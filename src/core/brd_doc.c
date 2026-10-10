@@ -1,6 +1,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "brd_doc.h"
+#include "brd_grid.h"
 
 /* ── lines array growth ────────────────────────────────────────────── */
 /*
@@ -51,10 +52,8 @@ static void touch_active_line(BrdLine *line)
 
 static void free_deriv(BrdLine *line)
 {
-    /* BrdDeriv carries no resources until the render milestone fills it
-     * in; keep the free site wired so that milestone doesn't have to
-     * hunt for all of them. */
-    (void)line;
+    brd_deriv_destroy(line->deriv);
+    line->deriv = NULL;
 }
 
 /* ── structural helpers: split / merge lines (Enter and its undo) ──── */

@@ -1,0 +1,37 @@
+#pragma once
+#include <stdint.h>
+#include <stdbool.h>
+
+/*
+ * brd_cluster.h — grapheme cluster walk over internal (WTF-8) bytes.
+ *
+ * Minimal UAX#29: Extend (Grapheme_Extend), ZWJ sequences (GB11:
+ * ExtPict Extend* ZWJ x ExtPict), regional-indicator pairs. bred4
+ * specifics:
+ *   - byte escapes U+DC00..U+DCFF are always standalone clusters —
+ *     they never absorb combining marks and never glue to anything;
+ *   - tab is a standalone cluster whose cell count reaches the next
+ *     multiple of tab_size.
+ *
+ * cells is the font-independent EAW estimate; the renderer coerces it
+ * from measured widths for non-simple rows.
+ */
+
+enum {
+    BRD_CLUSTER_NORMAL = 0,
+    BRD_CLUSTER_TAB    = 1,
+    BRD_CLUSTER_ESCAPE = 2,   /* U+DCxx byte escape, always 1 cell */
+};
+
+typedef struct {
+    uint32_t byte_off;
+    uint32_t byte_len;
+    uint16_t cells;
+    uint8_t  kind;
+    uint8_t  pad;
+} BrdCluster;
+
+/* Next cluster starting at byte_off. cell_col is the current cell
+ * coordinate (tab stops); tab_size >= 1. Returns false at end of text. */
+bool brd_cluster_next(const uint8_t *text, uint32_t len, uint32_t byte_off,
+                      int tab_size, uint32_t cell_col, BrdCluster *out);

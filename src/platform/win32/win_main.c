@@ -1,20 +1,210 @@
+#define _CRT_SECURE_NO_WARNINGS
 #include <windows.h>
 #include <commctrl.h>
+#include <shellapi.h>
+#include "win_edit.h"
+#include "win_log.h"
+#include "win_vmem.h"
+#include "core/brd_file.h"
+#include "core/brd_doc.h"
+#include "core/brd_grid.h"
+#include <stdlib.h>
 
-#define MAIN_WND_CLASS L"Bred4MainWnd"
+#define MAIN_WND_CLASS   L"Bred4MainWnd"
+#define IDM_ASSET_FIRST  100
 
-static HWND g_toolbar;
-static HWND g_status;
+#ifndef BRED4_ASSETS_DIR
+#define BRED4_ASSETS_DIR L"assets"
+#endif
+
+static HWND       g_toolbar, g_status, g_edit, g_main;
+static HINSTANCE  g_inst;
+static FloPool   *g_pool;
+static BrdFile   *g_file;
+static BrdDoc     *g_doc;
+static WCHAR    **g_asset_paths;
+static int        g_asset_count;
+
+static void free_doc(void)
+{
+    if (g_doc) {
+        brd_doc_close(g_doc);
+        g_doc = NULL;
+    }
+    if (g_file) {
+        brd_file_close(g_file);
+        g_file = NULL;
+    }
+}
+
+static double qpc_ms(LARGE_INTEGER from, LARGE_INTEGER to)
+{
+    LARGE_INTEGER freq;
+    QueryPerformanceFrequency(&freq);
+    return (double)(to.QuadPart - from.QuadPart) * 1000.0
+         / (double)freq.QuadPart;
+}
+
+static bool read_file_bytes(const WCHAR *path, uint8_t **out, size_t *out_len)
+{
+    *out = NULL;
+    *out_len = 0;
+    HANDLE f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL,
+                           OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (f == INVALID_HANDLE_VALUE) return false;
+
+    LARGE_INTEGER sz;
+    if (!GetFileSizeEx(f, &sz) || sz.QuadPart < 0
+        || (unsigned long long)sz.QuadPart > BRD_MAX_FILE_SIZE) {
+        CloseHandle(f);
+        return false;
+    }
+
+    uint8_t *buf = (uint8_t *)malloc((size_t)sz.QuadPart + 2);
+    if (!buf) {
+        CloseHandle(f);
+        return false;
+    }
+    DWORD got = 0;
+    BOOL ok = ReadFile(f, buf, (DWORD)sz.QuadPart, &got, NULL);
+    CloseHandle(f);
+    if (!ok || got != (DWORD)sz.QuadPart) {
+        free(buf);
+        return false;
+    }
+    buf[sz.QuadPart]     = 0;
+    buf[sz.QuadPart + 1] = 0;
+    *out     = buf;
+    *out_len = (size_t)sz.QuadPart;
+    return true;
+}
+
+static void load_path(const WCHAR *path)
+{
+    LARGE_INTEGER t0, t1;
+    QueryPerformanceCounter(&t0);
+
+    uint8_t *buf = NULL;
+    size_t len = 0;
+    if (!read_file_bytes(path, &buf, &len)) {
+        win_log(WIN_LOG_ERROR, "open failed: %ls", path);
+        return;
+    }
+
+    BrdFile *file = brd_file_from_mem(buf, len);
+    if (!file) return;
+    BrdDoc *doc = brd_doc_from_file(file, g_pool);
+    if (!doc) {
+        brd_file_close(file);
+        return;
+    }
+    brd_grid_recompute_max_cells(doc);
+
+    QueryPerformanceCounter(&t1);
+    win_log(WIN_LOG_INFO,
+            "loaded %ls: %Iu bytes, %d lines, max_cells=%u, %.1f ms",
+            path, len, doc->line_count, doc->max_cells,
+            qpc_ms(t0, t1));
+
+    free_doc();
+    g_file = file;
+    g_doc  = doc;
+    win_edit_set_doc(g_edit, doc);
+    SetWindowTextW(g_main, path);
+}
+
+/* ── Debug menu: every file under the assets directory ─────────────── */
+
+static void append_asset(const WCHAR *dir, const WIN32_FIND_DATAW *fd)
+{
+    WCHAR **paths = (WCHAR **)realloc(
+        g_asset_paths, (size_t)(g_asset_count + 1) * sizeof(WCHAR *));
+    if (!paths) return;
+    g_asset_paths = paths;
+
+    size_t n = wcslen(dir) + wcslen(fd->cFileName) + 2;
+    WCHAR *full = (WCHAR *)malloc(n * sizeof(WCHAR));
+    if (!full) return;
+    wcscpy(full, dir);
+    wcscat(full, L"\\");
+    wcscat(full, fd->cFileName);
+    g_asset_paths[g_asset_count++] = full;
+}
+
+static void build_debug_menu(HINSTANCE inst)
+{
+    HMENU bar = CreateMenu();
+    HMENU dbg = CreatePopupMenu();
+
+    WCHAR pattern[MAX_PATH];
+    wcscpy(pattern, BRED4_ASSETS_DIR);
+    wcscat(pattern, L"\\*");
+
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW(pattern, &fd);
+    if (h != INVALID_HANDLE_VALUE) {
+        do {
+            if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+            append_asset(BRED4_ASSETS_DIR, &fd);
+            AppendMenuW(dbg, MF_STRING,
+                        IDM_ASSET_FIRST + g_asset_count - 1,
+                        fd.cFileName);
+        } while (FindNextFileW(h, &fd));
+        FindClose(h);
+    }
+    AppendMenuW(bar, MF_POPUP, (UINT_PTR)dbg, L"Debug");
+    SetMenu(g_main, bar);
+    (void)inst;
+}
+
+/* ── layout ─────────────────────────────────────────────────────────── */
+
+static void layout_children(void)
+{
+    RECT rc;
+    GetClientRect(g_main, &rc);
+    int w = rc.right;
+    int h = rc.bottom;
+
+    SendMessageW(g_toolbar, WM_SIZE, 0, 0);
+    SendMessageW(g_status, WM_SIZE, 0, 0);
+
+    RECT rt = { 0 }, rs = { 0 };
+    GetWindowRect(g_toolbar, &rt);
+    GetWindowRect(g_status, &rs);
+    int th = rt.bottom - rt.top;
+    int sh = rs.bottom - rs.top;
+    if (g_edit)
+        MoveWindow(g_edit, 0, th, w, h - th - sh, TRUE);
+}
+
+/* ── main window ────────────────────────────────────────────────────── */
 
 static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
 {
     switch (msg) {
     case WM_SIZE:
-        if (g_toolbar)
-            SendMessageW(g_toolbar, WM_SIZE, 0, 0);
-        if (g_status)
-            SendMessageW(g_status, WM_SIZE, 0, 0);
+        layout_children();
         return 0;
+
+    case WM_COMMAND: {
+        int id = LOWORD(wp);
+        if (id >= IDM_ASSET_FIRST && id < IDM_ASSET_FIRST + g_asset_count)
+            load_path(g_asset_paths[id - IDM_ASSET_FIRST]);
+        return 0;
+    }
+
+    case WM_DPICHANGED: {
+        UINT dpi = LOWORD(wp);
+        const RECT *sug = (const RECT *)lp;
+        SetWindowPos(wnd, NULL, sug->left, sug->top,
+                     sug->right - sug->left, sug->bottom - sug->top,
+                     SWP_NOZORDER | SWP_NOACTIVATE);
+        if (g_edit)
+            win_edit_set_dpi(g_edit, dpi);
+        return 0;
+    }
+
     case WM_DESTROY:
         PostQuitMessage(0);
         return 0;
@@ -25,15 +215,15 @@ static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
 static ATOM register_main_class(HINSTANCE inst)
 {
     WNDCLASSEXW wc = { 0 };
-    wc.cbSize = sizeof(wc);
-    wc.style = CS_HREDRAW | CS_VREDRAW;
-    wc.lpfnWndProc = main_wnd_proc;
-    wc.hInstance = inst;
-    wc.hIcon = LoadIconW(NULL, IDI_APPLICATION);
-    wc.hIconSm = wc.hIcon;
-    wc.hCursor = LoadCursorW(NULL, IDC_ARROW);
-    wc.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1);
-    wc.lpszClassName = MAIN_WND_CLASS;
+    wc.cbSize        = sizeof(wc);
+    wc.style          = CS_HREDRAW | CS_VREDRAW;
+    wc.lpfnWndProc    = main_wnd_proc;
+    wc.hInstance      = inst;
+    wc.hIcon          = LoadIconW(NULL, IDI_APPLICATION);
+    wc.hIconSm        = wc.hIcon;
+    wc.hCursor        = LoadCursorW(NULL, IDC_ARROW);
+    wc.hbrBackground  = (HBRUSH)(COLOR_WINDOW + 1);
+    wc.lpszClassName  = MAIN_WND_CLASS;
     return RegisterClassExW(&wc);
 }
 
@@ -59,32 +249,60 @@ int APIENTRY wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
     (void)prev;
     (void)cmdline;
 
-    INITCOMMONCONTROLSEX icc = { sizeof(icc), ICC_BAR_CLASSES | ICC_STANDARD_CLASSES };
+    win_log_init();
+
+    INITCOMMONCONTROLSEX icc = {
+        sizeof(icc), ICC_BAR_CLASSES | ICC_STANDARD_CLASSES
+    };
     InitCommonControlsEx(&icc);
 
-    if (!register_main_class(inst))
+    if (!register_main_class(inst) || !win_edit_register(inst))
         return 1;
 
-    HWND wnd = CreateWindowExW(0, MAIN_WND_CLASS, L"Bred4",
+    g_pool = flo_pool_create(64, win_vmem_ops());
+    if (!g_pool) return 1;
+
+    g_main = CreateWindowExW(0, MAIN_WND_CLASS, L"Bred4",
         WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 1000, 700,
         NULL, NULL, inst, NULL);
-    if (!wnd)
-        return 1;
+    if (!g_main) return 1;
+    g_inst = inst;
 
-    g_toolbar = create_toolbar(wnd);
-    g_status = create_statusbar(wnd);
+    g_toolbar = create_toolbar(g_main);
+    g_status  = create_statusbar(g_main);
+    g_edit    = win_edit_create(g_main, inst);
+
+    build_debug_menu(inst);
+
+    int argc = 0;
+    LPWSTR *argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    if (argv) {
+        if (argc >= 2)
+            load_path(argv[1]);
+        LocalFree(argv);
+    }
+    if (!g_doc && g_asset_count > 0)
+        load_path(g_asset_paths[0]);
 
     RECT rc;
-    GetClientRect(wnd, &rc);
-    SendMessageW(wnd, WM_SIZE, SIZE_RESTORED, MAKELPARAM(rc.right, rc.bottom));
+    GetClientRect(g_main, &rc);
+    SendMessageW(g_main, WM_SIZE, SIZE_RESTORED,
+                 MAKELPARAM(rc.right, rc.bottom));
 
-    ShowWindow(wnd, show);
-    UpdateWindow(wnd);
+    ShowWindow(g_main, show);
+    UpdateWindow(g_main);
 
     MSG msg;
     while (GetMessageW(&msg, NULL, 0, 0) > 0) {
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }
+
+    free_doc();
+    for (int i = 0; i < g_asset_count; i++)
+        free(g_asset_paths[i]);
+    free(g_asset_paths);
+    flo_pool_destroy(g_pool);
+    win_log_shutdown();
     return (int)msg.wParam;
 }

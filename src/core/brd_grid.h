@@ -1,0 +1,120 @@
+#pragma once
+#include <stdint.h>
+#include <stdbool.h>
+#include "brd_doc.h"
+#include "brd_cluster.h"
+
+/*
+ * brd_grid.h — monospace grid core: cluster map, slicing, pixel/col math.
+ *
+ * The grid, not DirectWrite, is the layout truth. Two cache layers:
+ *
+ *   BrdDeriv (doc-side, font-independent): the cluster map — cluster
+ *   boundaries with EAW cell estimates and absolute cell coordinates.
+ *   Windowed for long lines: it covers a cell window around the current
+ *   scroll position and is rebuilt when the view scrolls outside it.
+ *
+ *   BrdSpan (view-side, font-dependent, built by the renderer): coerced
+ *   spans {byte_off, cells, left, width} where cells come from MEASURED
+ *   widths for non-simple rows (cells = max(1, round(w/cell_w))). All
+ *   pixel/column arithmetic — render, caret, clicks — reads spans only.
+ */
+
+#define BRD_TAB_SIZE        4     /* tab stop width in cells        */
+#define BRD_GRID_LINE_LIMIT 8000  /* bytes: longer lines get windowed maps */
+
+typedef struct {
+    uint32_t byte_off;
+    uint32_t byte_len;
+    uint32_t first_cell;   /* absolute cell coordinate of the cluster start */
+    uint16_t cells;
+    uint8_t  kind;
+    uint8_t  pad;
+} BrdCmapEntry;
+
+/* Concrete BrdDeriv (opaque in brd_doc.h). malloc'd by brd_grid, freed
+ * by the doc layer through brd_deriv_destroy. */
+struct BrdDeriv {
+    BrdCmapEntry *clusters;
+    uint32_t      count;
+    uint32_t      cap;
+    bool          whole;       /* map covers the entire line          */
+    bool          all_simple;  /* every cluster: cp < 0x1100, 1 cell, */
+                               /* kind NORMAL — renderer skips metrics */
+    uint32_t      version;     /* content_version the map was built at */
+    int           tab_size;
+};
+
+typedef struct {
+    uint32_t byte_off;
+    uint32_t byte_len;
+    float    left;    /* px from cell 0 of the line */
+    float    width;   /* cells * cell_w             */
+    uint16_t cells;
+    uint16_t pad;
+} BrdSpan;
+
+typedef struct {
+    uint32_t byte_off;
+    uint32_t u16_off;   /* offset in the converted UTF-16 buffer */
+    uint16_t u16_len;
+    uint8_t  kind;
+    uint8_t  pad;
+} BrdSliceCluster;
+
+/* ── cluster map ─────────────────────────────────────────────────────── */
+
+void brd_deriv_destroy(BrdDeriv *d);
+
+/* Ensure the map covers the cell window [first, first + span). Rebuilds
+ * when stale (content_version / tab size) or when the window moved out
+ * of the current map. Returns the deriv, NULL on allocation failure. */
+BrdDeriv *brd_grid_ensure_map(BrdDoc *doc, int row, uint32_t first, uint32_t span);
+
+BrdDeriv *brd_grid_ensure_map_whole(BrdDoc *doc, int row);
+
+/* Slice: byte range of the clusters intersecting cells
+ * [first - margin, first + span + margin) (clamped to >= 0 and to the
+ * map coverage). Edges are cluster boundaries by construction. */
+void brd_grid_slice(const BrdDeriv *d, uint32_t first, uint32_t span,
+                    uint32_t margin_cells,
+                    uint32_t *out_off, uint32_t *out_len);
+
+/* Whole-line cell count (fills the lazy line->cells scalar). */
+uint32_t brd_grid_line_cells(BrdDoc *doc, int row);
+
+/* Recompute doc->max_cells from all lines. O(file); call after load. */
+void brd_grid_recompute_max_cells(BrdDoc *doc);
+
+/* ── slice -> UTF-16 conversion ─────────────────────────────────────── */
+
+/* Convert a cluster-aligned byte range into UTF-16 for DirectWrite.
+ * Byte escapes become U+FFFD (surrogate codepoints must never reach a
+ * layout). show_invisibles substitutes TAB -> U+2192, SPACE -> U+00B7.
+ * cell_col is the cell coordinate of the range start (tab stops).
+ * out16 must hold at least `len` units, out_clusters at least the
+ * cluster count of the range (the map window count is a safe bound).
+ * Returns the cluster count written. */
+uint32_t brd_grid_slice_to_utf16(const uint8_t *text, uint32_t len,
+                                 uint32_t cell_col, bool show_invisibles,
+                                 uint16_t *out16,
+                                 BrdSliceCluster *out_clusters,
+                                 uint32_t max_clusters);
+
+/* ── pixel / column arithmetic over spans ────────────────────────────── */
+
+/* x (px, line-relative) -> byte column at a cluster boundary. Inside a
+ * cluster resolves to its leading edge; past the line end -> line_len. */
+uint32_t brd_grid_pixel_to_col(const BrdSpan *spans, uint32_t count,
+                               float x, uint32_t line_len);
+
+/* Byte column (cluster boundary) -> x. col == line_len gives the
+ * trailing edge of the last cluster. A col inside a cluster resolves
+ * to that cluster's left edge. */
+float brd_grid_col_to_x(const BrdSpan *spans, uint32_t count,
+                        uint32_t col, uint32_t line_len);
+
+/* One cluster step from byte column `col`, dir +1/-1, clamped to
+ * [0, line_len]. */
+uint32_t brd_grid_col_step(const BrdSpan *spans, uint32_t count,
+                           uint32_t line_len, uint32_t col, int dir);

@@ -1,11 +1,117 @@
 #ifndef WIN_D2D_WRAP_H
 #define WIN_D2D_WRAP_H
 
+#include <windows.h>
+
+/*
+ * win_d2d_wrap.h — pure-C bridge to Direct2D + DirectWrite.
+ *
+ * The single C++ TU (win_d2d_wrap.cpp) is the only file that includes
+ * d2d1.h / dwrite.h; the rest of the project sees the plain C surface
+ * below. Base level: D2D 1.0 / DWrite 1.0 (Windows 7) — no Factory2+,
+ * no TranslateColorGlyphRun, no font-fallback API (the renderer does
+ * its own per-range font segmentation).
+ */
+
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-unsigned long win_d2d_wrap_abi_tag(void);
+typedef void BrdD2DFactory;     /* ID2D1Factory            */
+typedef void BrdDWFactory;     /* IDWriteFactory          */
+typedef void BrdRenderParams;  /* IDWriteRenderingParams  */
+typedef void BrdTextFormat;    /* IDWriteTextFormat       */
+typedef void BrdTextLayout;    /* IDWriteTextLayout       */
+typedef void BrdRenderTarget;  /* ID2D1HwndRenderTarget   */
+typedef void BrdBrush;         /* ID2D1SolidColorBrush    */
+
+#ifndef D2DERR_RECREATE_TARGET
+#define D2DERR_RECREATE_TARGET ((HRESULT)0x88990001L)
+#endif
+
+typedef struct { float r, g, b, a; } BrdColor;
+
+/* ── factories ──────────────────────────────────────────────────────── */
+
+HRESULT brd_d2d_factory_create(BrdD2DFactory **out);
+void    brd_d2d_factory_release(BrdD2DFactory *f);
+
+HRESULT brd_dw_factory_create(BrdDWFactory **out);
+void    brd_dw_factory_release(BrdDWFactory *f);
+
+/* ClearType Natural rendering params from the system defaults. */
+BrdRenderParams *brd_dw_build_render_params(BrdDWFactory *f);
+void             brd_dw_render_params_release(BrdRenderParams *rp);
+
+/* ── text format ─────────────────────────────────────────────────────── */
+
+/* size_px is PHYSICAL pixels (the target runs identity 96 DPI).
+ * The format comes preconfigured: NO_WRAP and IncrementalTabStop(0). */
+HRESULT brd_dw_create_text_format(BrdDWFactory *f, const WCHAR *family,
+                                 float size_px, BrdTextFormat **out);
+void    brd_dw_text_format_release(BrdTextFormat *fmt);
+
+/* Monospace cell metrics: cell_w from 12 'M' snapped to 1/3 px (keeps
+ * ClearType subpixel phase), line height and baseline ascent from "Mg". */
+void    brd_dw_measure_cell(BrdDWFactory *f, BrdTextFormat *fmt,
+                            float *out_cell_w, float *out_line_h,
+                            float *out_ascent);
+
+/* ── text layout ─────────────────────────────────────────────────────── */
+
+HRESULT brd_dw_create_text_layout(BrdDWFactory *f, const WCHAR *str,
+                                  UINT32 len, BrdTextFormat *fmt,
+                                  float max_w, float max_h,
+                                  BrdTextLayout **out);
+void    brd_dw_text_layout_release(BrdTextLayout *layout);
+
+/* All cluster metrics of a single-line layout in one call. out must
+ * hold at least the text length (a cluster is never shorter than one
+ * code unit). Returns the count written, 0 on failure. */
+typedef struct { UINT32 length; float width; } BrdClusterMetrics;
+
+UINT32  brd_dw_text_layout_cluster_metrics(BrdTextLayout *layout,
+                                           BrdClusterMetrics *out,
+                                           UINT32 max);
+
+/* ── render target ───────────────────────────────────────────────────── */
+
+HRESULT brd_d2d_create_hwnd_target(BrdD2DFactory *f, HWND hwnd,
+                                   UINT32 w, UINT32 h, BrdRenderParams *rp,
+                                   BrdRenderTarget **out);
+void    brd_d2d_target_resize(BrdRenderTarget *rt, UINT32 w, UINT32 h);
+void    brd_d2d_target_release(BrdRenderTarget *rt);
+
+void    brd_d2d_target_begin_draw(BrdRenderTarget *rt);
+HRESULT brd_d2d_target_end_draw(BrdRenderTarget *rt);
+void    brd_d2d_target_clear(BrdRenderTarget *rt, BrdColor color);
+
+HRESULT brd_d2d_target_create_brush(BrdRenderTarget *rt, BrdColor color,
+                                    BrdBrush **out);
+void    brd_d2d_brush_release(BrdBrush *brush);
+
+void    brd_d2d_target_fill_rect(BrdRenderTarget *rt, float x, float y,
+                                 float w, float h, BrdBrush *brush);
+
+/* ── grid drawing: coerced advances ───────────────────────────────────── */
+
+/* One cluster of the drawn slice, in the layout's UTF-16 coordinates. */
+typedef struct {
+    UINT32 text_pos;   /* UTF-16 offset within the drawn text   */
+    float  left;       /* px from cell 0 of the line            */
+    UINT16 cols;       /* grid cells the cluster must occupy    */
+} BrdGlyphCluster;
+
+/* Draw `layout` through the custom IDWriteTextRenderer: every glyph
+ * run's advances are rewritten so each cluster starts at its grid
+ * position (first-glyph advance = cols*cell_w minus the natural tail),
+ * glyph offsets are zeroed and the run origin is snapped to 1/3 px.
+ * This is the single place that forces DirectWrite onto our grid. */
+void    brd_dw_draw_grid_text(BrdRenderTarget *rt, BrdTextLayout *layout,
+                              float origin_x, float baseline_y,
+                              BrdBrush *brush,
+                              const BrdGlyphCluster *clusters, UINT32 count,
+                              float cell_w);
 
 #ifdef __cplusplus
 }
