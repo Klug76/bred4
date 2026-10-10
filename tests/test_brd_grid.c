@@ -1,0 +1,316 @@
+/*
+ * tests/test_brd_grid.c — cluster map, slicing, UTF-16 conversion and
+ * pixel/column arithmetic. Pure-core: no DirectWrite, spans are synthetic.
+ */
+
+#include "utest.h"
+#include "core/flo_pool.h"
+#include "core/brd_doc.h"
+#include "core/brd_grid.h"
+#include "core/brd_wtf8.h"
+#include "test_vmem.h"
+#include <stdlib.h>
+#include <string.h>
+#include <stdio.h>
+
+struct GridFixture { FloPool *pool; BrdDoc *doc; };
+
+UTEST_F_SETUP(GridFixture)
+{
+    utest_fixture->pool = flo_pool_create(4, test_vmem_ops());
+    ASSERT_TRUE(utest_fixture->pool != NULL);
+    utest_fixture->doc = brd_doc_new(utest_fixture->pool);
+    ASSERT_TRUE(utest_fixture->doc != NULL);
+}
+
+UTEST_F_TEARDOWN(GridFixture)
+{
+    (void)utest_result;
+    brd_doc_close(utest_fixture->doc);
+    flo_pool_destroy(utest_fixture->pool);
+}
+
+static void insert_line(BrdDoc *doc, const char *text)
+{
+    BrdEditInfo ei;
+    int nr, nc;
+    brd_doc_insert_bytes(doc, 0, 0, (const uint8_t *)text,
+                         (uint32_t)strlen(text), &ei, &nr, &nc);
+}
+
+/* "ab" + CJK + TAB + "c": cells 1,1,2,4,1 at byte offsets 0,1,2,5,6 */
+static const char WIDE_LINE[] = "ab\xE4\xBD\xA0\tc";
+
+UTEST_F(GridFixture, map_whole_simple)
+{
+    insert_line(utest_fixture->doc, "abc");
+    BrdDeriv *d = brd_grid_ensure_map_whole(utest_fixture->doc, 0);
+    ASSERT_TRUE(d != NULL);
+    ASSERT_TRUE(d->whole);
+    ASSERT_TRUE(d->all_simple);
+    ASSERT_EQ(3u, d->count);
+    ASSERT_EQ(0u, d->clusters[0].first_cell);
+    ASSERT_EQ(1u, d->clusters[1].first_cell);
+    ASSERT_EQ(2u, d->clusters[2].first_cell);
+}
+
+UTEST_F(GridFixture, map_wide_tab_cells)
+{
+    insert_line(utest_fixture->doc, WIDE_LINE);
+    BrdDeriv *d = brd_grid_ensure_map_whole(utest_fixture->doc, 0);
+    ASSERT_TRUE(d != NULL);
+    ASSERT_EQ(5u, d->count);
+    ASSERT_FALSE(d->all_simple);
+
+    const uint32_t want_off[]   = { 0, 1, 2, 5, 6 };
+    const uint32_t want_cell[]  = { 0, 1, 2, 4, 8 };
+    const uint16_t want_cells[] = { 1, 1, 2, 4, 1 };
+    const uint8_t  want_kind[]  = {
+        BRD_CLUSTER_NORMAL, BRD_CLUSTER_NORMAL, BRD_CLUSTER_NORMAL,
+        BRD_CLUSTER_TAB, BRD_CLUSTER_NORMAL
+    };
+    for (uint32_t i = 0; i < d->count; i++) {
+        ASSERT_EQ(want_off[i], d->clusters[i].byte_off);
+        ASSERT_EQ(want_cell[i], d->clusters[i].first_cell);
+        ASSERT_EQ(want_cells[i], d->clusters[i].cells);
+        ASSERT_EQ(want_kind[i], d->clusters[i].kind);
+    }
+}
+
+UTEST_F(GridFixture, line_cells_and_max)
+{
+    insert_line(utest_fixture->doc, WIDE_LINE);
+    ASSERT_EQ(9u, brd_grid_line_cells(utest_fixture->doc, 0));
+    ASSERT_EQ(9u, brd_doc_line(utest_fixture->doc, 0)->cells);
+    brd_grid_recompute_max_cells(utest_fixture->doc);
+    ASSERT_EQ(9u, utest_fixture->doc->max_cells);
+}
+
+UTEST_F(GridFixture, slice_edges_on_clusters)
+{
+    insert_line(utest_fixture->doc, WIDE_LINE);
+    BrdDeriv *d = brd_grid_ensure_map_whole(utest_fixture->doc, 0);
+    ASSERT_TRUE(d != NULL);
+
+    uint32_t off = 77, len = 77;
+    brd_grid_slice(d, 4, 1, 0, &off, &len);       /* just the tab cluster */
+    ASSERT_EQ(5u, off);
+    ASSERT_EQ(1u, len);
+
+    brd_grid_slice(d, 4, 1, 4, &off, &len);       /* cell range [0,9): everything */
+    ASSERT_EQ(0u, off);
+    ASSERT_EQ(7u, len);
+
+    brd_grid_slice(d, 2, 1, 0, &off, &len);      /* the wide cluster */
+    ASSERT_EQ(2u, off);
+    ASSERT_EQ(3u, len);
+}
+
+UTEST_F(GridFixture, long_line_window_reuse)
+{
+    char buf[10001];
+    memset(buf, 'x', sizeof(buf));
+    insert_line(utest_fixture->doc, buf);
+
+    BrdDeriv *d = brd_grid_ensure_map(utest_fixture->doc, 0, 1000, 100);
+    ASSERT_TRUE(d != NULL);
+    ASSERT_FALSE(d->whole);
+    ASSERT_TRUE(d->count > 100u);
+    ASSERT_EQ(0u, d->clusters[0].first_cell);          /* window backed to 0 */
+    uint32_t count1 = d->count;
+
+    /* small move: must reuse without rebuilding */
+    d = brd_grid_ensure_map(utest_fixture->doc, 0, 1010, 100);
+    ASSERT_TRUE(d != NULL);
+    ASSERT_EQ(count1, d->count);
+
+    /* far move: rebuild, coverage follows the request */
+    d = brd_grid_ensure_map(utest_fixture->doc, 0, 9000, 100);
+    ASSERT_TRUE(d != NULL);
+    ASSERT_TRUE(d->clusters[0].first_cell <= 9000u);
+    const BrdCmapEntry *last = &d->clusters[d->count - 1];
+    ASSERT_TRUE(last->first_cell + last->cells >= 9100u);
+
+    uint32_t off = 0, len = 0;
+    brd_grid_slice(d, 9000, 100, 4, &off, &len);
+    ASSERT_EQ(9000u - 4u, off);                       /* pure ASCII: byte == cell */
+    ASSERT_EQ(108u, len);
+}
+
+UTEST(grid, slice_to_utf16_substitutes)
+{
+    /* "a b" + TAB + CJK + escape(0xFF) + rocket */
+    uint8_t buf[32];
+    uint32_t n = 0;
+    buf[n++] = 'a';
+    buf[n++] = ' ';
+    buf[n++] = 'b';
+    buf[n++] = '\t';
+    buf[n++] = 0xE4; buf[n++] = 0xBD; buf[n++] = 0xA0;       /* 你 */
+    buf[n++] = 0xED; buf[n++] = 0xB3; buf[n++] = 0xBF;       /* escape(0xFF) */
+    buf[n++] = 0xF0; buf[n++] = 0x9F; buf[n++] = 0x9A; buf[n++] = 0x80; /* 🚀 */
+
+    uint16_t u16[32];
+    BrdSliceCluster cl[16];
+    uint32_t cnt = brd_grid_slice_to_utf16(buf, n, 0, true, u16, cl, 16);
+    ASSERT_EQ(7u, cnt);
+
+    ASSERT_EQ('a', u16[0]);
+    ASSERT_EQ(0x00B7, u16[1]);                 /* space -> middle dot */
+    ASSERT_EQ('b', u16[2]);
+    ASSERT_EQ(0x2192, u16[3]);                 /* tab -> arrow        */
+    ASSERT_EQ(0x4F60, u16[4]);                 /* 你                  */
+    ASSERT_EQ(0xFFFD, u16[5]);                 /* escape -> FFFD      */
+    ASSERT_EQ(0xD83D, u16[6]);                 /* rocket high         */
+    ASSERT_EQ(0xDE80, u16[7]);                 /* rocket low          */
+
+    ASSERT_EQ(0u, cl[0].byte_off);             /* a                   */
+    ASSERT_EQ(1u, cl[1].byte_off);             /* space               */
+    ASSERT_EQ(2u, cl[2].byte_off);             /* b                   */
+    ASSERT_EQ(3u, cl[3].byte_off);             /* tab                 */
+    ASSERT_EQ(4u, cl[4].byte_off);
+    ASSERT_EQ(4u, cl[4].u16_off);              /* 你 starts at u16[4] */
+    ASSERT_EQ(1u, cl[4].u16_len);
+    ASSERT_EQ(7u, cl[5].byte_off);
+    ASSERT_EQ(5u, cl[5].u16_off);
+    ASSERT_EQ(1u, cl[5].u16_len);
+    ASSERT_EQ(BRD_CLUSTER_ESCAPE, cl[5].kind);
+    ASSERT_EQ(10u, cl[6].byte_off);
+    ASSERT_EQ(6u, cl[6].u16_off);
+    ASSERT_EQ(2u, cl[6].u16_len);
+}
+
+/* ── pixel / col math on synthetic spans ────────────────────────────── */
+
+/* line: [a][e+acute][你][x]; byte cols 0,1,4,7; line_len 8; cell_w 10 */
+static const BrdSpan SPANS[] = {
+    { 0, 1,  0.0f, 10.0f, 1, 0 },
+    { 1, 3, 10.0f, 10.0f, 1, 0 },
+    { 4, 3, 20.0f, 20.0f, 2, 0 },
+    { 7, 1, 40.0f, 10.0f, 1, 0 },
+};
+#define SPAN_COUNT 4u
+#define LINE_LEN   8u
+
+UTEST(grid, pixel_to_col_boundaries)
+{
+    EXPECT_EQ(0u, brd_grid_pixel_to_col(SPANS, SPAN_COUNT, 0.0f, LINE_LEN));
+    EXPECT_EQ(0u, brd_grid_pixel_to_col(SPANS, SPAN_COUNT, 5.0f, LINE_LEN));
+    EXPECT_EQ(1u, brd_grid_pixel_to_col(SPANS, SPAN_COUNT, 10.0f, LINE_LEN));
+    EXPECT_EQ(1u, brd_grid_pixel_to_col(SPANS, SPAN_COUNT, 15.0f, LINE_LEN));
+    EXPECT_EQ(4u, brd_grid_pixel_to_col(SPANS, SPAN_COUNT, 20.0f, LINE_LEN));
+    EXPECT_EQ(4u, brd_grid_pixel_to_col(SPANS, SPAN_COUNT, 35.0f, LINE_LEN));
+    EXPECT_EQ(7u, brd_grid_pixel_to_col(SPANS, SPAN_COUNT, 40.0f, LINE_LEN));
+    EXPECT_EQ(8u, brd_grid_pixel_to_col(SPANS, SPAN_COUNT, 55.0f, LINE_LEN));
+}
+
+UTEST(grid, col_to_x_trailing_edge)
+{
+    EXPECT_EQ(0.0f, brd_grid_col_to_x(SPANS, SPAN_COUNT, 0, LINE_LEN));
+    EXPECT_EQ(10.0f, brd_grid_col_to_x(SPANS, SPAN_COUNT, 1, LINE_LEN));
+    EXPECT_EQ(20.0f, brd_grid_col_to_x(SPANS, SPAN_COUNT, 4, LINE_LEN));
+    EXPECT_EQ(40.0f, brd_grid_col_to_x(SPANS, SPAN_COUNT, 7, LINE_LEN));
+    EXPECT_EQ(50.0f, brd_grid_col_to_x(SPANS, SPAN_COUNT, 8, LINE_LEN));
+}
+
+UTEST(grid, pixel_col_symmetry)
+{
+    const uint32_t bounds[] = { 0, 1, 4, 7, 8 };
+    for (size_t i = 0; i < sizeof(bounds) / sizeof(bounds[0]); i++) {
+        float x = brd_grid_col_to_x(SPANS, SPAN_COUNT, bounds[i], LINE_LEN);
+        uint32_t col = brd_grid_pixel_to_col(SPANS, SPAN_COUNT, x, LINE_LEN);
+        ASSERT_EQ(bounds[i], col);
+    }
+}
+
+UTEST(grid, col_step_walks_clusters)
+{
+    uint32_t col = 0;
+    for (int i = 0; i < 5; i++)
+        col = brd_grid_col_step(SPANS, SPAN_COUNT, LINE_LEN, col, +1);
+    ASSERT_EQ(LINE_LEN, col);
+    for (int i = 0; i < 5; i++)
+        col = brd_grid_col_step(SPANS, SPAN_COUNT, LINE_LEN, col, -1);
+    ASSERT_EQ(0u, col);
+    ASSERT_EQ(1u, brd_grid_col_step(SPANS, SPAN_COUNT, LINE_LEN, 0, +1));
+    ASSERT_EQ(4u, brd_grid_col_step(SPANS, SPAN_COUNT, LINE_LEN, 1, +1));
+    ASSERT_EQ(0u, brd_grid_col_step(SPANS, SPAN_COUNT, LINE_LEN, 0, -1));
+}
+
+/* ── the 2.3 MB single-line asset ───────────────────────────────────── */
+
+static uint8_t *read_file(const char *path, size_t *out_len)
+{
+    static const char *tries[] = {
+        "assets/", "../assets/", "../../assets/", "../../../assets/"
+    };
+    for (size_t i = 0; i < sizeof(tries) / sizeof(tries[0]); i++) {
+        char full[512];
+        snprintf(full, sizeof(full), "%s%s", tries[i], path);
+        FILE *f = fopen(full, "rb");
+        if (!f) continue;
+        fseek(f, 0, SEEK_END);
+        long sz = ftell(f);
+        fseek(f, 0, SEEK_SET);
+        if (sz <= 0) { fclose(f); return NULL; }
+        uint8_t *buf = (uint8_t *)malloc((size_t)sz + 2);
+        if (fread(buf, 1, (size_t)sz, f) != (size_t)sz) {
+            free(buf); fclose(f); return NULL;
+        }
+        fclose(f);
+        buf[sz] = buf[sz + 1] = 0;
+        *out_len = (size_t)sz;
+        return buf;
+    }
+    return NULL;
+}
+
+UTEST(grid, sample_minified_asset_windows_and_slices)
+{
+    size_t len = 0;
+    uint8_t *raw = read_file("sample_minified.js", &len);
+    if (!raw) {
+        printf("sample_minified.js not found, skipping (run from repo/build dir)\n");
+        return;
+    }
+    ASSERT_TRUE(len > 100000u);
+
+    FloPool *pool = flo_pool_create(64, test_vmem_ops());
+    ASSERT_TRUE(pool != NULL);
+    BrdFile *file = brd_file_from_mem(raw, len);
+    ASSERT_TRUE(file != NULL);
+    BrdDoc *doc = brd_doc_from_file(file, pool);
+    ASSERT_TRUE(doc != NULL);
+    ASSERT_EQ(1, doc->line_count);
+
+    for (uint32_t first = 0; first < 2000000u; first += 250000u) {
+        BrdDeriv *d = brd_grid_ensure_map(doc, 0, first, 100);
+        ASSERT_TRUE(d != NULL);
+        ASSERT_FALSE(d->whole);
+        const BrdCmapEntry *lo = &d->clusters[0];
+        const BrdCmapEntry *hi = &d->clusters[d->count - 1];
+        ASSERT_TRUE(lo->first_cell <= first);
+        ASSERT_TRUE(hi->first_cell + hi->cells >= first + 100u);
+
+        uint32_t off = 0, span = 0;
+        brd_grid_slice(d, first, 100, 4, &off, &span);
+        ASSERT_GT(span, 0u);
+        ASSERT_LT(span, 100u + 2u * 4u + 4u);
+    }
+
+    uint32_t cells = brd_grid_line_cells(doc, 0);
+    BrdLineBytes lb = brd_doc_line_bytes(doc, 0);
+    ASSERT_TRUE(cells > 2000000u);
+
+    bool uniform = true;   /* every byte is a 1-cell cluster */
+    for (uint32_t i = 0; i < lb.len; i++) {
+        if (lb.ptr[i] >= 0x80 || lb.ptr[i] == '\t') { uniform = false; break; }
+    }
+    if (uniform)
+        ASSERT_EQ(lb.len, cells);
+
+    brd_doc_close(doc);
+    flo_pool_destroy(pool);
+}
+
+UTEST_MAIN();

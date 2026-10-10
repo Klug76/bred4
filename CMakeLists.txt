@@ -19,6 +19,10 @@ add_library(bred4_core STATIC
   src/core/brd_gap.c
   src/core/brd_history.c
   src/core/brd_doc.c
+  src/core/brd_unicode_tables.c
+  src/core/brd_eaw.c
+  src/core/brd_cluster.c
+  src/core/brd_grid.c
 )
 target_include_directories(bred4_core PUBLIC src)
 
@@ -26,10 +30,16 @@ target_include_directories(bred4_core PUBLIC src)
 
 add_executable(bred4 WIN32
   src/platform/win32/win_main.c
+  src/platform/win32/win_edit.c
+  src/platform/win32/win_log.c
+  src/platform/win32/win_vmem.c
+  src/render/win_edit_renderer_d2d.c
   src/wrap/win_d2d_wrap.cpp
   res/app.manifest
 )
-target_link_libraries(bred4 PRIVATE comctl32)
+target_link_libraries(bred4 PRIVATE bred4_core comctl32 d2d1 dwrite shell32)
+target_compile_definitions(bred4 PRIVATE
+  "BRED4_ASSETS_DIR=L\"${CMAKE_CURRENT_SOURCE_DIR}/assets\"")
 
 # ── tests ──────────────────────────────────────────────────────────────
 
@@ -55,6 +65,19 @@ bred4_add_test(test_brd_wtf8)
 bred4_add_test(test_brd_gap)
 bred4_add_test(test_brd_history)
 bred4_add_test(test_brd_doc)
+bred4_add_test(test_brd_eaw)
+bred4_add_test(test_brd_cluster)
+bred4_add_test(test_brd_grid)
+
+# Coerced-width integration test: real DWrite fonts through the wrap.
+add_executable(test_render_win32 tests/test_render_win32.c
+  src/render/win_edit_renderer_d2d.c
+  src/wrap/win_d2d_wrap.cpp
+  src/platform/win32/win_log.c
+  ${VMEM_SRC}
+)
+target_link_libraries(test_render_win32 PRIVATE bred4_core d2d1 dwrite)
+add_test(NAME test_render_win32 COMMAND test_render_win32)
 
 add_test(NAME core_pure
          COMMAND ${CMAKE_COMMAND}

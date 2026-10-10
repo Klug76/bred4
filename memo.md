@@ -337,3 +337,116 @@ vmem оставлен (tests/posix_vmem.c — для будущего линук
 Следующий шаг: M2 — рендер-ядро «сетка» (EAW-таблица, кластеризация, слайсинг, coerced
 widths; escape-кластер с hex-боксом — новый открытый вопрос D6).
 
+## 2026-10-10 (9) — M2 выполнен: рендер-ядро «сетка»
+
+Решения (в рамках утверждённого плана):
+- **D6 закрыт:** escape-кластер (U+DC00–DCFF) — **1 ячейка**, заменяющий глиф U+FFFD;
+  escape — всегда самостоятельный кластер (не склеивается, не принимает combining).
+  В коэрсинге ширина escape берётся ИЗ СЕТКИ (как у TAB), не из замера: выяснилось,
+  что Consolas не содержит U+FFFD и DWrite молча подставляет fallback-шрифт — замер
+  давал ~1.5 ячейки → коэрсинг уводил в 2. Сетка — истина и здесь.
+- **RI-пары:** в Unicode 16 EAW региональных индикаторов = N (не Wide!) — паре вручную
+  присвоена оценка 2 ячейки (рендерится одним широким глифом флага), коэрсинг замером
+  подтверждает (автотест). Одиночный RI — 1 ячейка.
+- **Таблицы Unicode 16.0.0:** официальные данные скачаны в `temp/ucd/` (в SVN не
+  добавлять), `tools/gen_tables.py` генерирует `src/core/brd_unicode_tables.{h,c}`:
+  EAW W|F (122 диапазона), Grapheme_Extend (375), Extended_Pictographic (78).
+  Перегенерация: `python tools/gen_tables.py [data_dir]`.
+
+Файлы по слоям:
+- **core** (без windows.h, core_pure зелёный): `brd_unicode_tables` (ген.), `brd_eaw`
+  (клетки по EAW: W/F→2, остальное→1, ambiguous→1), `brd_cluster` (walk-кластеризация:
+  Grapheme_Extend, GB11 ZWJ-цепочки по Extended_Pictographic, RI-пары чётно, escape
+  изолирован, TAB до кратного), `brd_grid` (карта кластеров в `BrdDeriv`: оконная для
+  длинных строк — поля 1024 клеток назад / 256 вперёд, walk переиспользует старую карту
+  (бинарный поиск entry, ходьба вперёд); слайсер с краями по кластерам и margin;
+  `slice_to_utf16` — escape→U+FFFD, невидимые: пробел→U+00B7, TAB→U+2192;
+  `pixel_to_col`/`col_to_x`/`col_step` — чистые функции по спанам), `brd_view.h`
+  (BrdView: doc, скроллы в ячейках/строках, каретка байтовая, флаг невидимых).
+  `brd_doc.c`: `free_deriv` теперь вызывает `brd_deriv_destroy` (место было с M1).
+- **wrap** `win_d2d_wrap.{h,cpp}`: уровень Win7 (DWrite 1.0 — без TranslateColorGlyphRun
+  и fallback-API); фабрики, ClearType Natural (системные gamma/contrast + RGB),
+  HwndRenderTarget identity-96-DPI, форматы с NO_WRAP + IncrementalTabStop(0),
+  измерение клетки 12×'M' со снапом 1/3 px (+line_h/ascent по «Mg»), метрики кластеров
+  одним GetClusterMetrics, кастомный `IDWriteTextRenderer` (порт d2d_two_lines1):
+  переписывание advance'ов (`newAdvances[first] = cols*cell_w − Σ хвостовых`, хвостовые
+  естественные — сохранён шейпинг комбинирующих), offsets→0, origin раны = origin +
+  left кластера со снапом 1/3, `clusterMap` run-относительный + `textPosition`,
+  дебаг-проверка «сумма advance кластера == cols*cell_w» через win_log; brushes/fill;
+  D2DERR_RECREATE_TARGET.
+- **render** `src/render/win_edit_renderer.h` (vtable: create/destroy/resize/set_dpi/
+  draw/get_geometry/pixel_to_col/col_step/col_to_x) + `win_edit_renderer_d2d.c`:
+  кадр Clear → [заливки гуттера/рядов/колонок/селекции — заглушки, фазы зарезервированы]
+  → глифы по видимым рядам → EOL-знаки → каретка. Span-кэш 128 слотов, ключ
+  (row, doc-ptr, h_scroll, viewport, content_version, font_version, invisibles).
+  `all_simple` ряды (все кластеры NORMAL по 1 клетке, cp < 0x1100) — ноль DWrite-метрик,
+  один сегмент Consolas. Сложные ряды: сегментация по шрифтам (Consolas / Meiryo=CJK /
+  Segoe UI Symbol=emoji+2600-27BF), layout+метрики на сегмент, ширины DW-кластеров
+  суммируются в бакеты НАШИХ кластеров (RI/ZWJ-сшивки DW решаются автоматически),
+  coerced `cells = max(1, round(w/cell_w))`; TAB/escape — из сетки. Якорь коэрсинга:
+  первый span слайса ставится на EAW-оценку, дальше копятся коэрсированные ширины
+  (расхождение с глобальной позицией возможно только при VS16-подобных расхождениях
+  вне экрана — осознанный v1-компромисс). Дебаг-счётчики приёмки через win_log:
+  «layout длиннее слайса», коэрсинг широких кластеров по рядам.
+- **platform** `win_log.{h,c}`: уровни OFF/ERR/WRN/INF/DBG/TRC, runtime `debug_level`;
+  в _DEBUG включён (DBG) и пишет файл `bred4_dbg.log` **рядом с exe**
+  (GetModuleFileNameW; не в рабочем каталоге), UTF-8 append + дубль в
+  OutputDebugStringW (конверсия CP_UTF8); Release — выключен (уровень runtime
+  поднимается win_log_set_level). При старте: PID + конфигурация сборки.
+  `win_edit.c` (класс `Bred4EditCtrl`, GWLP_USERDATA/WM_NCCREATE/WM_NCDESTROY):
+  WM_PAINT→draw, WM_SIZE→resize+клампы скроллов (h в ячейках по max_cells, v по
+  line_count), клик→каретка (leading edge кластера), колесо: верт 3 строки, Shift —
+  3 клетки, Ctrl+Shift+8 — переключение невидимых, каретка статичная (blink — M3).
+  `win_main.c`: win_log_init; **меню «Debug»** перечисляет `assets/` через
+  FindFirstFileW (путь через CMake-дефайн `BRED4_ASSETS_DIR`, exe в build/); выбор
+  пункта или `argv[1]` → QPC вокруг (чтение + brd_file_from_mem + brd_doc_from_file +
+  recompute_max_cells) → лог «путь: байт, строк, max_cells, X.X мс»; WM_DPICHANGED →
+  win_edit_set_dpi (пересборка шрифтов, font_version++); layout тулбар/статус/панель.
+- Поля: pad_left 4 px, pad_top 2 px, **pad_right = 2 клетки** (гарантия необрезания
+  EOL-знаков), gutter_w = 0. Шрифт 12 pt.
+
+Невидимые: пробел `·`, TAB `→` в первой ячейке спана (ширина спана не меняется —
+выравнивание ASCII-таблиц живо), `\r` `←`, `\n` `↓` (CRLF: `←↓`) — рисуются ПОСЛЕ
+контента ряда, в cells не считаются; инвариант «сетка не зависит от режима» (юнит).
+
+Тесты (12/12 ctest, Ninja + VS-генератор, /W4 без предупреждений, core_pure зелёный):
+- test_brd_eaw (контрольные точки: ambiguous→1, W→2, halfwidth→1; свип всей плоскости),
+  test_brd_cluster (combining, GB11 ZWJ-цепь 18 байт = 1 кластер, ZWJ не-пикто не
+  склеивает, RI-пары, VS16, escape-изоляция, TAB-стопы, покрытие строки, случайный
+  корпус 200×64 байта через wtf8-decode), test_brd_grid (карта wide+tab, слайсер,
+  оконные карты + переиспользование без перестройки при малом сдвиге, sample_minified.js
+  2.3 МБ: окна/слайсы в пределах, cells==len для ASCII; pixel↔col симметрия, col_step,
+  подстановки utf16), test_render_win32 (реальный DWrite через шов: CJK 2, astral
+  emoji 2, escape 1; foo.txt: ряд «你 🚀» = 5 клеток, флаг-пара = 1 кластер 2 клетки;
+  frames.txt: box-глифы по 1 клетке).
+- Смоук bred4.exe (Debug, 6 c): лог pid/cell 8.667 (кратно 1/3)/автозагрузка первого
+  ассета 1.hx за 0.2 мс/коэрсинг рядов; окно живо, снят taskkill. Визуальная приёмка
+  (горизонтальный скролл 2.3-МБ строки, ASCII-таблицы/арт, клики-каретка, ←↓ при
+  смешанных EOL) — за автором через меню «Debug».
+
+Баги, пойманные в процессе (все покрыты):
+- escape→U+FFFD измерялся широким (тихий fallback DWrite) → ширина из сетки (D6).
+- `clusterMap` без `+textPosition` — все руны в левом поле (ловушка эксперимента,
+  учтена при порте; проверена бинарным FindCluster по абсолютной позиции).
+- `D2D1CreateFactory(..., void**)` в C++ резолвит ШАБЛОННУЮ перегрузку
+  (Factory=void) → C2786 `__uuidof(void)`; вызов типизированным `&factory`.
+- `win_log.h` без `extern "C"` → неразрешённые символы из cpp-шва.
+- `utest.h` объявляет свой QueryPerformanceCounter, если windows.h включён ПОСЛЕ него
+  → C4028 (в test_render_win32 порядок include изменён: windows.h первым).
+- RI: EAW=N, а не W — тест честно поймал, оценка исправлена в brd_cluster.
+
+Не вошло (осознанно): ввод/селекция/скроллбары/зум/blink — M3; содержимое гуттера —
+решить позже (структура готова: origin_x = gutter_w + pad_left, фазы кадра); стрелки
+продолжения ряда — Backlog.
+
+SVN: `svn add assets tools src/core/brd_unicode_tables.h src/core/brd_unicode_tables.c
+src/core/brd_eaw.h src/core/brd_eaw.c src/core/brd_cluster.h src/core/brd_cluster.c
+src/core/brd_grid.h src/core/brd_grid.c src/core/brd_view.h src/render
+src/platform/win32/win_edit.h src/platform/win32/win_edit.c
+src/platform/win32/win_log.h src/platform/win32/win_log.c
+tests/test_brd_eaw.c tests/test_brd_cluster.c tests/test_brd_grid.c
+tests/test_render_win32.c` — за пользователем.
+
+Следующий шаг: M3 — окно редактора: ввод, селекция, скролл (sticky goal_cell, скроллбары,
+зум, пиксельный скролл, grow-sync/shrink max_cells).
+
