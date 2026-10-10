@@ -1,0 +1,526 @@
+/*
+ * tests/test_brd_history.c — BrdHistory unit tests (byte payloads).
+ */
+
+#include "utest.h"
+#include "core/flo_pool.h"
+#include "core/brd_history.h"
+#include "test_vmem.h"
+#include <string.h>
+#include <stdlib.h>
+
+struct HistFixture { FloPool *pool; BrdHistory hist; };
+
+UTEST_F_SETUP(HistFixture)
+{
+    utest_fixture->pool = flo_pool_create(4, test_vmem_ops());
+    ASSERT_TRUE(utest_fixture->pool != NULL);
+    brd_history_init(&utest_fixture->hist);
+}
+
+UTEST_F_TEARDOWN(HistFixture)
+{
+    (void)utest_result;
+    brd_history_free(utest_fixture->pool, &utest_fixture->hist);
+    flo_pool_destroy(utest_fixture->pool);
+}
+
+/* ── helpers ──────────────────────────────────────────────────────────── */
+
+static bool op_text_eq(const BrdUndoOp *op, const char *expected)
+{
+    size_t elen = strlen(expected);
+    if (!op->text_handle) return elen == 0 && op->text_len == 0;
+    const uint8_t *got = (const uint8_t *)*op->text_handle;
+    return op->text_len == elen &&
+           (elen == 0 || memcmp(got, expected, elen) == 0);
+}
+
+/* ══════════════════════════════════════════════════════════════════════
+ * Tests
+ * ══════════════════════════════════════════════════════════════════════ */
+
+UTEST_F(HistFixture, PushAndUndoSingleInsert)
+{
+    BrdHistory *h = &utest_fixture->hist;
+    bool ok = brd_history_push(utest_fixture->pool, h,
+                               BRD_OP_INSERT, 0, 5,
+                               (const uint8_t *)"x", 1,
+                               0, 5, 0, 6);
+    ASSERT_TRUE(ok);
+
+    BrdUndoOp op;
+    ASSERT_TRUE(brd_history_undo(h, &op));
+    ASSERT_EQ((int)BRD_OP_INSERT, (int)op.type);
+    ASSERT_EQ(0, op.row);
+    ASSERT_EQ(5, op.col);
+    ASSERT_TRUE(op_text_eq(&op, "x"));
+    ASSERT_EQ(0, op.caret_row_before);
+    ASSERT_EQ(5, op.caret_col_before);
+    ASSERT_EQ(0, op.caret_row_after);
+    ASSERT_EQ(6, op.caret_col_after);
+
+    BrdUndoOp empty;
+    ASSERT_FALSE(brd_history_undo(h, &empty));
+}
+
+UTEST_F(HistFixture, UndoRedoRoundTrip)
+{
+    BrdHistory *h = &utest_fixture->hist;
+    brd_history_push(utest_fixture->pool, h,
+                     BRD_OP_INSERT, 2, 3, (const uint8_t *)"q", 1, 2, 3, 2, 4);
+
+    BrdUndoOp undone;
+    ASSERT_TRUE(brd_history_undo(h, &undone));
+
+    BrdUndoOp redone;
+    ASSERT_TRUE(brd_history_redo(h, &redone));
+    ASSERT_EQ(undone.type, redone.type);
+    ASSERT_EQ(undone.row,  redone.row);
+    ASSERT_EQ(undone.col,  redone.col);
+    ASSERT_TRUE(op_text_eq(&redone, "q"));
+}
+
+UTEST_F(HistFixture, EmptyHistoryUndoRedoFail)
+{
+    BrdHistory *h = &utest_fixture->hist;
+    BrdUndoOp op;
+    ASSERT_FALSE(brd_history_undo(h, &op));
+    ASSERT_FALSE(brd_history_redo(h, &op));
+}
+
+/* ── coalescing: INSERT ─────────────────────────────────────────────── */
+
+UTEST_F(HistFixture, InsertCoalescesAtAdjacentColumns)
+{
+    BrdHistory *h = &utest_fixture->hist;
+    brd_history_push(utest_fixture->pool, h,
+                     BRD_OP_INSERT, 0, 0, (const uint8_t *)"a", 1, 0, 0, 0, 1);
+    brd_history_push(utest_fixture->pool, h,
+                     BRD_OP_INSERT, 0, 1, (const uint8_t *)"b", 1, 0, 1, 0, 2);
+
+    ASSERT_EQ(1, h->pos);
+
+    BrdUndoOp op;
+    ASSERT_TRUE(brd_history_undo(h, &op));
+    ASSERT_TRUE(op_text_eq(&op, "ab"));
+    ASSERT_EQ(0, op.col);
+    ASSERT_EQ(0, op.caret_col_before);
+    ASSERT_EQ(2, op.caret_col_after);
+}
+
+/* Multi-byte codepoints coalesce the same way: adjacency is measured in
+ * bytes, and a 2-byte Cyrillic character advances the column by 2. */
+UTEST_F(HistFixture, InsertCoalescesAcrossMultibyteChars)
+{
+    BrdHistory *h = &utest_fixture->hist;
+    brd_history_push(utest_fixture->pool, h,
+                     BRD_OP_INSERT, 0, 0, (const uint8_t *)"\xD0\xBF", 2,
+                     0, 0, 0, 2);
+    brd_history_push(utest_fixture->pool, h,
+                     BRD_OP_INSERT, 0, 2, (const uint8_t *)"\xD1\x80", 2,
+                     0, 2, 0, 4);
+
+    ASSERT_EQ(1, h->pos);
+
+    BrdUndoOp op;
+    ASSERT_TRUE(brd_history_undo(h, &op));
+    ASSERT_EQ(4u, op.text_len);
+    ASSERT_EQ(0, memcmp(*(uint8_t **)op.text_handle, "\xD0\xBF\xD1\x80", 4));
+    ASSERT_EQ(0, op.col);
+}
+
+UTEST_F(HistFixture, InsertDoesNotCoalesceAcrossNonAdjacentColumn)
+{
+    BrdHistory *h = &utest_fixture->hist;
+    brd_history_push(utest_fixture->pool, h,
+                     BRD_OP_INSERT, 0, 0, (const uint8_t *)"a", 1, 0, 0, 0, 1);
+    brd_history_push(utest_fixture->pool, h,
+                     BRD_OP_INSERT, 0, 5, (const uint8_t *)"b", 1, 0, 5, 0, 6);
+
+    ASSERT_EQ(2, h->pos);
+}
+
+UTEST_F(HistFixture, InsertDoesNotCoalesceAcrossDifferentRow)
+{
+    BrdHistory *h = &utest_fixture->hist;
+    brd_history_push(utest_fixture->pool, h,
+                     BRD_OP_INSERT, 0, 0, (const uint8_t *)"a", 1, 0, 0, 0, 1);
+    brd_history_push(utest_fixture->pool, h,
+                     BRD_OP_INSERT, 1, 0, (const uint8_t *)"b", 1, 1, 0, 1, 1);
+
+    ASSERT_EQ(2, h->pos);
+}
+
+UTEST_F(HistFixture, InsertDoesNotCoalesceAcrossDifferentType)
+{
+    BrdHistory *h = &utest_fixture->hist;
+    brd_history_push(utest_fixture->pool, h,
+                     BRD_OP_INSERT, 0, 0, (const uint8_t *)"a", 1, 0, 0, 0, 1);
+    brd_history_push(utest_fixture->pool, h,
+                     BRD_OP_DELETE_FWD, 0, 1, (const uint8_t *)"x", 1, 0, 1, 0, 1);
+
+    ASSERT_EQ(2, h->pos);
+}
+
+UTEST_F(HistFixture, SealBreaksInsertCoalescing)
+{
+    BrdHistory *h = &utest_fixture->hist;
+    brd_history_push(utest_fixture->pool, h,
+                     BRD_OP_INSERT, 0, 0, (const uint8_t *)"a", 1, 0, 0, 0, 1);
+    brd_history_seal(h);
+    brd_history_push(utest_fixture->pool, h,
+                     BRD_OP_INSERT, 0, 1, (const uint8_t *)"b", 1, 0, 1, 0, 2);
+
+    ASSERT_EQ(2, h->pos);
+
+    BrdUndoOp second;
+    ASSERT_TRUE(brd_history_undo(h, &second));
+    ASSERT_TRUE(op_text_eq(&second, "b"));
+
+    BrdUndoOp first;
+    ASSERT_TRUE(brd_history_undo(h, &first));
+    ASSERT_TRUE(op_text_eq(&first, "a"));
+}
+
+/* ── coalescing: DELETE_FWD ──────────────────────────────────────────── */
+
+UTEST_F(HistFixture, DeleteFwdCoalescesAtSameColumn)
+{
+    BrdHistory *h = &utest_fixture->hist;
+    brd_history_push(utest_fixture->pool, h,
+                     BRD_OP_DELETE_FWD, 0, 3, (const uint8_t *)"x", 1, 0, 3, 0, 3);
+    brd_history_push(utest_fixture->pool, h,
+                     BRD_OP_DELETE_FWD, 0, 3, (const uint8_t *)"y", 1, 0, 3, 0, 3);
+
+    ASSERT_EQ(1, h->pos);
+
+    BrdUndoOp op;
+    ASSERT_TRUE(brd_history_undo(h, &op));
+    ASSERT_TRUE(op_text_eq(&op, "xy"));
+}
+
+/* ── coalescing: DELETE_BACK (backward growth) ───────────────────────── */
+
+UTEST_F(HistFixture, DeleteBackCoalescesAtAdjacentDecreasingColumns)
+{
+    BrdHistory *h = &utest_fixture->hist;
+    brd_history_push(utest_fixture->pool, h,
+                     BRD_OP_DELETE_BACK, 0, 1, (const uint8_t *)"b", 1, 0, 2, 0, 1);
+    brd_history_push(utest_fixture->pool, h,
+                     BRD_OP_DELETE_BACK, 0, 0, (const uint8_t *)"a", 1, 0, 1, 0, 0);
+
+    ASSERT_EQ(1, h->pos);
+
+    BrdUndoOp op;
+    ASSERT_TRUE(brd_history_undo(h, &op));
+    ASSERT_TRUE(op_text_eq(&op, "ab"));
+    ASSERT_EQ(0, op.col);
+    ASSERT_EQ(2, op.caret_col_before);
+    ASSERT_EQ(0, op.caret_col_after);
+}
+
+UTEST_F(HistFixture, DeleteBackCoalescesThroughThreePresses)
+{
+    BrdHistory *h = &utest_fixture->hist;
+    /* Backspacing "hello" from the end three times: 'o','l','l' — the
+     * PREPEND direction must restore the original left-to-right order. */
+    brd_history_push(utest_fixture->pool, h,
+                     BRD_OP_DELETE_BACK, 0, 4, (const uint8_t *)"o", 1, 0, 5, 0, 4);
+    brd_history_push(utest_fixture->pool, h,
+                     BRD_OP_DELETE_BACK, 0, 3, (const uint8_t *)"l", 1, 0, 4, 0, 3);
+    brd_history_push(utest_fixture->pool, h,
+                     BRD_OP_DELETE_BACK, 0, 2, (const uint8_t *)"l", 1, 0, 3, 0, 2);
+
+    ASSERT_EQ(1, h->pos);
+
+    BrdUndoOp op;
+    ASSERT_TRUE(brd_history_undo(h, &op));
+    ASSERT_TRUE(op_text_eq(&op, "llo"));
+    ASSERT_EQ(2, op.col);
+    ASSERT_EQ(5, op.caret_col_before);
+    ASSERT_EQ(2, op.caret_col_after);
+}
+
+UTEST_F(HistFixture, DeleteBackDoesNotCoalesceAcrossNonAdjacentColumn)
+{
+    BrdHistory *h = &utest_fixture->hist;
+    brd_history_push(utest_fixture->pool, h,
+                     BRD_OP_DELETE_BACK, 0, 4, (const uint8_t *)"b", 1, 0, 5, 0, 4);
+    brd_history_push(utest_fixture->pool, h,
+                     BRD_OP_DELETE_BACK, 0, 8, (const uint8_t *)"a", 1, 0, 9, 0, 8);
+
+    ASSERT_EQ(2, h->pos);
+}
+
+UTEST_F(HistFixture, DeleteBackDoesNotCoalesceAcrossDifferentRow)
+{
+    BrdHistory *h = &utest_fixture->hist;
+    brd_history_push(utest_fixture->pool, h,
+                     BRD_OP_DELETE_BACK, 0, 4, (const uint8_t *)"b", 1, 0, 5, 0, 4);
+    brd_history_push(utest_fixture->pool, h,
+                     BRD_OP_DELETE_BACK, 1, 0, (const uint8_t *)"a", 1, 1, 1, 1, 0);
+
+    ASSERT_EQ(2, h->pos);
+}
+
+UTEST_F(HistFixture, SealBreaksDeleteBackCoalescing)
+{
+    BrdHistory *h = &utest_fixture->hist;
+    brd_history_push(utest_fixture->pool, h,
+                     BRD_OP_DELETE_BACK, 0, 4, (const uint8_t *)"b", 1, 0, 5, 0, 4);
+    brd_history_seal(h);
+    brd_history_push(utest_fixture->pool, h,
+                     BRD_OP_DELETE_BACK, 0, 3, (const uint8_t *)"a", 1, 0, 4, 0, 3);
+
+    ASSERT_EQ(2, h->pos);
+}
+
+/* ── redo-tail invalidation ──────────────────────────────────────────── */
+
+UTEST_F(HistFixture, PushAfterUndoDropsRedoTail)
+{
+    BrdHistory *h = &utest_fixture->hist;
+    brd_history_push(utest_fixture->pool, h,
+                     BRD_OP_INSERT, 0, 0, (const uint8_t *)"a", 1, 0, 0, 0, 1);
+    brd_history_seal(h);
+    brd_history_push(utest_fixture->pool, h,
+                     BRD_OP_INSERT, 0, 1, (const uint8_t *)"b", 1, 0, 1, 0, 2);
+
+    BrdUndoOp op;
+    ASSERT_TRUE(brd_history_undo(h, &op));
+    ASSERT_EQ(1, h->pos);
+    ASSERT_EQ(2, h->count);
+
+    brd_history_push(utest_fixture->pool, h,
+                     BRD_OP_INSERT, 0, 1, (const uint8_t *)"c", 1, 0, 1, 0, 2);
+    ASSERT_EQ(2, h->pos);
+    ASSERT_EQ(2, h->count);
+
+    BrdUndoOp redo_attempt;
+    ASSERT_FALSE(brd_history_redo(h, &redo_attempt));
+
+    ASSERT_TRUE(brd_history_undo(h, &op));
+    ASSERT_TRUE(op_text_eq(&op, "c"));
+}
+
+/* ── ENTER / MERGE: zero-payload ops never coalesce ──────────────────── */
+
+UTEST_F(HistFixture, EnterNeverCoalescesEvenAtSamePosition)
+{
+    BrdHistory *h = &utest_fixture->hist;
+    brd_history_push(utest_fixture->pool, h,
+                     BRD_OP_ENTER, 5, 3, NULL, 0, 5, 3, 6, 0);
+    brd_history_push(utest_fixture->pool, h,
+                     BRD_OP_ENTER, 5, 3, NULL, 0, 5, 3, 6, 0);
+
+    ASSERT_EQ(2, h->pos);
+}
+
+UTEST_F(HistFixture, PushMergeStashesRestoreEol)
+{
+    BrdHistory *h = &utest_fixture->hist;
+    bool ok = brd_history_push_merge(utest_fixture->pool, h,
+                                     2, 7, BRD_EOL_CRLF,
+                                     3, 0, 2, 7);
+    ASSERT_TRUE(ok);
+    ASSERT_EQ(1, h->pos);
+
+    BrdUndoOp op;
+    ASSERT_TRUE(brd_history_undo(h, &op));
+    ASSERT_EQ((int)BRD_OP_MERGE, (int)op.type);
+    ASSERT_EQ(2, op.row);
+    ASSERT_EQ(7, op.col);
+    ASSERT_EQ((int)BRD_EOL_CRLF, (int)op.merge_head_eol);
+    ASSERT_EQ(0u, op.text_len);
+}
+
+UTEST_F(HistFixture, MergeEolDoesNotLeakIntoOtherOps)
+{
+    BrdHistory *h = &utest_fixture->hist;
+    brd_history_push_merge(utest_fixture->pool, h,
+                           0, 0, BRD_EOL_CRLF, 0, 0, 0, 0);
+    brd_history_seal(h);
+    brd_history_push(utest_fixture->pool, h,
+                     BRD_OP_INSERT, 0, 0, (const uint8_t *)"z", 1, 0, 0, 0, 1);
+
+    BrdUndoOp insert_op;
+    ASSERT_TRUE(brd_history_undo(h, &insert_op));
+    ASSERT_EQ((int)BRD_EOL_NONE, (int)insert_op.merge_head_eol);
+}
+
+/* ── explicit groups ─────────────────────────────────────────────────── */
+
+UTEST_F(HistFixture, StandalonePushIsItsOwnGroup)
+{
+    BrdHistory *h = &utest_fixture->hist;
+    brd_history_push(utest_fixture->pool, h,
+                     BRD_OP_ENTER, 0, 0, NULL, 0, 0, 0, 1, 0);
+    brd_history_seal(h);
+    brd_history_push(utest_fixture->pool, h,
+                     BRD_OP_ENTER, 1, 0, NULL, 0, 1, 0, 2, 0);
+
+    ASSERT_TRUE(h->ops[0].group_start);
+    ASSERT_TRUE(h->ops[1].group_start);
+}
+
+UTEST_F(HistFixture, GroupMarksOnlyItsFirstPush)
+{
+    BrdHistory *h = &utest_fixture->hist;
+    brd_history_begin_group(h);
+    brd_history_push_merge(utest_fixture->pool, h, 0, 5, BRD_EOL_LF, 0, 0, 0, 5);
+    brd_history_push_merge(utest_fixture->pool, h, 0, 8, BRD_EOL_LF, 0, 0, 0, 8);
+    brd_history_push(utest_fixture->pool, h,
+                     BRD_OP_DELETE_FWD, 0, 3, (const uint8_t *)"xxxxxxx", 7,
+                     0, 3, 0, 3);
+    brd_history_end_group(h);
+
+    ASSERT_EQ(3, h->pos);
+    ASSERT_TRUE (h->ops[0].group_start);
+    ASSERT_FALSE(h->ops[1].group_start);
+    ASSERT_FALSE(h->ops[2].group_start);
+}
+
+UTEST_F(HistFixture, NestedGroupsOnlyOutermostMarks)
+{
+    BrdHistory *h = &utest_fixture->hist;
+    brd_history_begin_group(h);
+      brd_history_push(utest_fixture->pool, h,
+                       BRD_OP_INSERT, 0, 0, (const uint8_t *)"a", 1, 0, 0, 0, 1);
+      brd_history_begin_group(h);
+        brd_history_push(utest_fixture->pool, h,
+                         BRD_OP_INSERT, 1, 0, (const uint8_t *)"b", 1, 1, 0, 1, 1);
+      brd_history_end_group(h);
+      brd_history_push(utest_fixture->pool, h,
+                       BRD_OP_INSERT, 2, 0, (const uint8_t *)"c", 1, 2, 0, 2, 1);
+    brd_history_end_group(h);
+
+    ASSERT_EQ(3, h->pos);
+    ASSERT_TRUE (h->ops[0].group_start);
+    ASSERT_FALSE(h->ops[1].group_start);
+    ASSERT_FALSE(h->ops[2].group_start);
+}
+
+UTEST_F(HistFixture, EmptyGroupIsHarmless)
+{
+    BrdHistory *h = &utest_fixture->hist;
+    brd_history_begin_group(h);
+    brd_history_end_group(h);
+
+    brd_history_push(utest_fixture->pool, h,
+                     BRD_OP_INSERT, 0, 0, (const uint8_t *)"a", 1, 0, 0, 0, 1);
+    ASSERT_TRUE(h->ops[0].group_start);
+}
+
+UTEST_F(HistFixture, EndGroupSealsAgainstFollowingPush)
+{
+    BrdHistory *h = &utest_fixture->hist;
+    brd_history_begin_group(h);
+    brd_history_push(utest_fixture->pool, h,
+                     BRD_OP_INSERT, 0, 0, (const uint8_t *)"a", 1, 0, 0, 0, 1);
+    brd_history_end_group(h);
+
+    brd_history_push(utest_fixture->pool, h,
+                     BRD_OP_INSERT, 0, 1, (const uint8_t *)"b", 1, 0, 1, 0, 2);
+
+    ASSERT_EQ(2, h->pos);
+    ASSERT_TRUE(h->ops[1].group_start);
+}
+
+UTEST_F(HistFixture, BeginGroupSealsAgainstPrecedingPush)
+{
+    BrdHistory *h = &utest_fixture->hist;
+    brd_history_push(utest_fixture->pool, h,
+                     BRD_OP_INSERT, 0, 0, (const uint8_t *)"a", 1, 0, 0, 0, 1);
+    brd_history_begin_group(h);
+    brd_history_push(utest_fixture->pool, h,
+                     BRD_OP_INSERT, 0, 1, (const uint8_t *)"b", 1, 0, 1, 0, 2);
+    brd_history_end_group(h);
+
+    ASSERT_EQ(2, h->pos);
+    ASSERT_TRUE(h->ops[0].group_start);
+    ASSERT_TRUE(h->ops[1].group_start);
+}
+
+UTEST_F(HistFixture, GroupRoundTripsAsOneActionViaUndoRedo)
+{
+    BrdHistory *h = &utest_fixture->hist;
+    brd_history_begin_group(h);
+    brd_history_push_merge(utest_fixture->pool, h, 0, 5, BRD_EOL_LF, 0, 3, 0, 5);
+    brd_history_push_merge(utest_fixture->pool, h, 0, 8, BRD_EOL_LF, 0, 3, 0, 8);
+    brd_history_push(utest_fixture->pool, h,
+                     BRD_OP_DELETE_FWD, 0, 3, (const uint8_t *)"lobigwo", 7,
+                     0, 3, 0, 3);
+    brd_history_end_group(h);
+    ASSERT_EQ(3, h->pos);
+
+    int steps = 0;
+    BrdUndoOp op;
+    do {
+        ASSERT_TRUE(brd_history_undo(h, &op));
+        steps++;
+    } while (!op.group_start);
+    ASSERT_EQ(3, steps);
+    ASSERT_EQ(0, h->pos);
+
+    steps = 0;
+    bool done;
+    do {
+        ASSERT_TRUE(brd_history_redo(h, &op));
+        steps++;
+        done = brd_history_redo_group_boundary(h);
+    } while (!done);
+    ASSERT_EQ(3, steps);
+    ASSERT_EQ(3, h->pos);
+}
+
+UTEST_F(HistFixture, GroupRangeAnnotatesFirstOp)
+{
+    BrdHistory *h = &utest_fixture->hist;
+    brd_history_begin_group_range(h, 0, 3, 2, 2, false);
+    brd_history_push_merge(utest_fixture->pool, h, 0, 5, BRD_EOL_LF, 0, 3, 0, 5);
+    brd_history_push_merge(utest_fixture->pool, h, 0, 8, BRD_EOL_LF, 0, 3, 0, 8);
+    brd_history_push(utest_fixture->pool, h,
+                     BRD_OP_DELETE_FWD, 0, 3, (const uint8_t *)"lobigwo", 7,
+                     0, 3, 0, 3);
+    brd_history_end_group(h);
+
+    ASSERT_TRUE (h->ops[0].group_start);
+    ASSERT_TRUE (h->ops[0].has_range);
+    ASSERT_EQ(0, h->ops[0].range_row0);
+    ASSERT_EQ(3, h->ops[0].range_col0);
+    ASSERT_EQ(2, h->ops[0].range_row1);
+    ASSERT_EQ(2, h->ops[0].range_col1);
+    ASSERT_FALSE(h->ops[0].range_is_insert);
+    ASSERT_FALSE(h->ops[1].has_range);
+    ASSERT_FALSE(h->ops[2].has_range);
+}
+
+UTEST_F(HistFixture, EmptyGroupRangeDoesNotLeakIntoNextGroup)
+{
+    BrdHistory *h = &utest_fixture->hist;
+    brd_history_begin_group_range(h, 0, 0, 5, 0, false);
+    brd_history_end_group(h);
+
+    brd_history_push(utest_fixture->pool, h,
+                     BRD_OP_INSERT, 0, 0, (const uint8_t *)"a", 1, 0, 0, 0, 1);
+    ASSERT_TRUE (h->ops[0].group_start);
+    ASSERT_FALSE(h->ops[0].has_range);
+}
+
+UTEST_F(HistFixture, NestedPlainGroupInsideRangeGroupKeepsTheRange)
+{
+    BrdHistory *h = &utest_fixture->hist;
+    brd_history_begin_group_range(h, 1, 0, 3, 4, true);
+      brd_history_begin_group(h);
+        brd_history_push(utest_fixture->pool, h,
+                         BRD_OP_INSERT, 0, 0, (const uint8_t *)"a", 1, 0, 0, 0, 1);
+      brd_history_end_group(h);
+    brd_history_end_group(h);
+
+    ASSERT_TRUE(h->ops[0].has_range);
+    ASSERT_EQ(1, h->ops[0].range_row0);
+    ASSERT_EQ(3, h->ops[0].range_row1);
+}
+
+UTEST_MAIN()

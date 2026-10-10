@@ -1,0 +1,212 @@
+#include <stdlib.h>
+#include <string.h>
+#include "brd_history.h"
+
+#define HIST_CAP_INIT  64
+
+void brd_history_init(BrdHistory *h)
+{
+    memset(h, 0, sizeof(*h));
+    h->last_col_end = -1;
+}
+
+void brd_history_free(FloPool *pool, BrdHistory *h)
+{
+    for (int i = 0; i < h->count; i++) {
+        BrdUndoOp *op = &h->ops[i];
+        if (op->text_handle && *op->text_handle)
+            flo_free(pool, *op->text_handle);
+    }
+    free(h->ops);
+    memset(h, 0, sizeof(*h));
+}
+
+void brd_history_seal(BrdHistory *h)
+{
+    if (h->pos > 0)
+        h->ops[h->pos - 1].sealed = true;
+    h->last_col_end = -1;
+}
+
+void brd_history_begin_group(BrdHistory *h)
+{
+    if (h->group_depth == 0) {
+        h->group_marked = false;
+        brd_history_seal(h);
+    }
+    h->group_depth++;
+}
+
+void brd_history_begin_group_range(BrdHistory *h, int r0, int c0, int r1, int c1,
+                                    bool is_insert)
+{
+    if (h->group_depth == 0) {
+        h->pending_range     = true;
+        h->pending_row0      = r0;
+        h->pending_col0      = c0;
+        h->pending_row1      = r1;
+        h->pending_col1      = c1;
+        h->pending_is_insert = is_insert;
+    }
+    brd_history_begin_group(h);
+}
+
+void brd_history_end_group(BrdHistory *h)
+{
+    if (h->group_depth > 0) h->group_depth--;
+    if (h->group_depth == 0) {
+        h->pending_range = false;   /* drop any unconsumed range (an empty
+                                     * group) so it can't leak forward */
+        brd_history_seal(h);
+    }
+}
+
+static bool hist_grow(BrdHistory *h)
+{
+    if (h->count < h->capacity) return true;
+    int nc = h->capacity ? h->capacity * 2 : HIST_CAP_INIT;
+    BrdUndoOp *r = (BrdUndoOp *)realloc(h->ops, (size_t)nc * sizeof(BrdUndoOp));
+    if (!r) return false;
+    h->ops      = r;
+    h->capacity = nc;
+    return true;
+}
+
+bool brd_history_push(FloPool     *pool,
+                       BrdHistory  *h,
+                       BrdOpType    type,
+                       int row, int col,
+                       const uint8_t *text, uint32_t text_len,
+                       int caret_rb, int caret_cb,
+                       int caret_ra, int caret_ca)
+{
+    /* Drop the redo tail (ops[pos..count-1]) */
+    for (int i = h->pos; i < h->count; i++) {
+        BrdUndoOp *op = &h->ops[i];
+        if (op->text_handle && *op->text_handle)
+            flo_free(pool, *op->text_handle);
+    }
+    h->count = h->pos;
+
+    /* ── attempt coalescing ── */
+    if (h->pos > 0 && text_len > 0 && h->last_col_end >= 0) {
+        BrdUndoOp *prev = &h->ops[h->pos - 1];
+        if (!prev->sealed && prev->row == row && prev->type == type) {
+
+            bool merge = false;
+            if (type == BRD_OP_INSERT && col == h->last_col_end)
+                merge = true;
+            if (type == BRD_OP_DELETE_FWD && col == prev->col)
+                merge = true;
+            /* DELETE_BACK grows BACKWARD: the new chunk sits immediately
+             * BEFORE the recorded one, so the push's END must land on the
+             * entry's current START. */
+            bool delete_back_merge =
+                type == BRD_OP_DELETE_BACK &&
+                col + (int)text_len == prev->col;
+            if (delete_back_merge) merge = true;
+
+            if (merge) {
+                flo_realloc(pool, *prev->text_handle,
+                             (size_t)(prev->text_len + text_len), 0);
+                uint8_t *buf = (uint8_t *)*prev->text_handle;
+                if (delete_back_merge) {
+                    /* Prepend; the entry's start moves left with it.
+                     * caret_before is left untouched so undo lands where
+                     * the caret was before the FIRST Backspace of the run. */
+                    memmove(buf + text_len, buf, prev->text_len);
+                    memcpy(buf, text, text_len);
+                    prev->col = col;
+                } else {
+                    memcpy(buf + prev->text_len, text, text_len);
+                }
+                prev->text_len       += text_len;
+                prev->caret_row_after = caret_ra;
+                prev->caret_col_after = caret_ca;
+                if (type == BRD_OP_INSERT)
+                    h->last_col_end = col + (int)text_len;
+                return true;
+            }
+        }
+    }
+
+    /* ── new entry ── */
+    if (!hist_grow(h)) return false;
+
+    BrdUndoOp *op = &h->ops[h->pos];
+    op->type              = type;
+    op->row               = row;
+    op->col               = col;
+    op->text_len          = text_len;
+    op->sealed            = false;
+    op->caret_row_before  = caret_rb;
+    op->caret_col_before  = caret_cb;
+    op->caret_row_after   = caret_ra;
+    op->caret_col_after   = caret_ca;
+    op->text_handle       = NULL;
+    op->merge_head_eol    = BRD_EOL_NONE;
+
+    if (h->group_depth == 0) {
+        op->group_start = true;
+        op->has_range   = false;
+    } else {
+        op->group_start = !h->group_marked;
+        h->group_marked = true;
+        if (op->group_start && h->pending_range) {
+            op->has_range        = true;
+            op->range_row0       = h->pending_row0;
+            op->range_col0       = h->pending_col0;
+            op->range_row1       = h->pending_row1;
+            op->range_col1       = h->pending_col1;
+            op->range_is_insert  = h->pending_is_insert;
+            h->pending_range     = false;
+        } else {
+            op->has_range = false;
+        }
+    }
+
+    if (text_len > 0) {
+        FLO_ALLOC(pool, &op->text_handle, text_len);
+        if (!op->text_handle) return false;
+        memcpy(*op->text_handle, text, text_len);
+    }
+
+    h->pos++;
+    h->count = h->pos;
+
+    h->last_type    = type;
+    h->last_row     = row;
+    h->last_col_end = (type == BRD_OP_INSERT) ? col + (int)text_len : col;
+    return true;
+}
+
+bool brd_history_push_merge(FloPool *pool, BrdHistory *h,
+                             int row, int col, BrdEol restore_head_eol,
+                             int caret_rb, int caret_cb,
+                             int caret_ra, int caret_ca)
+{
+    if (!brd_history_push(pool, h, BRD_OP_MERGE, row, col,
+                          NULL, 0, caret_rb, caret_cb, caret_ra, caret_ca))
+        return false;
+    h->ops[h->pos - 1].merge_head_eol = restore_head_eol;
+    return true;
+}
+
+bool brd_history_undo(BrdHistory *h, BrdUndoOp *out)
+{
+    if (h->pos == 0) return false;
+    *out = h->ops[--h->pos];
+    return true;
+}
+
+bool brd_history_redo(BrdHistory *h, BrdUndoOp *out)
+{
+    if (h->pos >= h->count) return false;
+    *out = h->ops[h->pos++];
+    return true;
+}
+
+bool brd_history_redo_group_boundary(const BrdHistory *h)
+{
+    return h->pos >= h->count || h->ops[h->pos].group_start;
+}

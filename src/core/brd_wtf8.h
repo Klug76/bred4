@@ -1,0 +1,84 @@
+#pragma once
+#include <stdint.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include "brd_file.h"
+
+/*
+ * brd_wtf8.h — internal text codec: file encoding <-> internal bytes.
+ *
+ * Internal representation is UTF-8 for real codepoints plus BYTE ESCAPES:
+ * the surrogate codepoints U+DC00..U+DCFF, encoded as their natural
+ * 3-byte UTF-8 sequences (ED B0 80 .. ED BF BF), each standing for ONE
+ * raw byte 0x00..0xFF of the source encoding. Escapes can never collide
+ * with real text because surrogate codepoints are not characters, and
+ * the decoders below never produce them as codepoints (surrogate
+ * sequences in UTF-8 input and unpaired surrogate units in UTF-16 input
+ * are decoded per-BYTE into escapes instead). This gives byte-exact
+ * round-trips for arbitrary binary-ish content:
+ *
+ *   UTF-8 file:   invalid sequence ED B2 80 -> escapes DCED,DCB2,DC80
+ *                 -> encode back -> ED B2 80 (identical bytes)
+ *   UTF-16 file:  unpaired surrogate unit D800 (LE: 00 D8) -> DC00,DCD8
+ *                 -> encode back -> 00 D8 (identical bytes)
+ *
+ * decode = used when a clean line is activated for editing (raw span of
+ * the file's encoding -> gap bytes). encode = used when an edited line is
+ * saved (gap bytes -> the file's encoding). Clean lines never pass
+ * through the codec at all; they are written back verbatim.
+ */
+
+/* Escape codepoint range <-> raw byte. */
+#define BRD_ESC_CP_FIRST  0xDC00u
+#define BRD_ESC_CP_LAST   0xDCFFu
+#define BRD_ESC_CP(b)     (0xDC00u + (uint32_t)(b))
+#define BRD_ESC_BYTE(cp)  ((uint8_t)((cp) - 0xDC00u))
+
+static inline bool brd_wtf8_is_escape_cp(uint32_t cp)
+{
+    return cp >= BRD_ESC_CP_FIRST && cp <= BRD_ESC_CP_LAST;
+}
+
+/* ── decode / encode ─────────────────────────────────────────────────── */
+
+/* Worst-case decoded (internal) size of a raw span of raw_len bytes
+ * (every raw byte becomes a 3-byte escape). */
+#define BRD_WTF8_DEC_MAX(raw_len)  (3u * (size_t)(raw_len))
+
+/* Worst-case encoded (raw) size of an internal span of len bytes
+ * (1-byte ASCII grows to a 2-byte UTF-16 unit). */
+#define BRD_WTF8_ENC_MAX(len)      (2u * (size_t)(len))
+
+/* Decode a raw span in `enc` into internal bytes (malloc'd, *out_len).
+ * Returns NULL for unsupported encodings (CP1251/CP866 tables arrive
+ * with the encodings milestone). */
+uint8_t *brd_wtf8_decode(BrdEncoding enc, const uint8_t *raw,
+                         size_t raw_len, size_t *out_len);
+
+/* Encode internal bytes back into `enc` (malloc'd, *out_len).
+ * Escapes become the raw bytes they stand for. */
+uint8_t *brd_wtf8_encode(BrdEncoding enc, const uint8_t *text,
+                         size_t len, size_t *out_len);
+
+/* ── walking internal bytes ──────────────────────────────────────────── */
+/* The internal form is valid UTF-8 by construction, so these are plain
+ * UTF-8 walkers; escape sequences are 3-byte sequences whose codepoint
+ * value falls in the escape range. */
+
+/* Length of the sequence starting at p (1..4). avail = bytes readable at
+ * p. A lead byte with no room / invalid continuations yields 1 (caller
+ * treats that byte as standalone). */
+uint32_t brd_wtf8_seq_len(const uint8_t *p, size_t avail);
+
+/* Codepoint of the sequence at p (escape sequences yield their escape
+ * codepoint, i.e. a value in U+DC00..U+DCFF). avail as above. */
+uint32_t brd_wtf8_cp_at(const uint8_t *p, size_t avail);
+
+/* Offset of the start of the sequence ENDING at offset `off`
+ * (off is a sequence boundary). Walks back through continuation bytes. */
+size_t brd_wtf8_prev_off(const uint8_t *start, size_t off);
+
+/* Encode one real codepoint into dst (>=4 bytes), returns length 1..4.
+ * Returns 0 without writing for surrogates and cp > 0x10FFFF — escapes
+ * are produced by decode only, never by callers. */
+int brd_wtf8_put_cp(uint8_t *dst, uint32_t cp);

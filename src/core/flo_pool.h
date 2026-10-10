@@ -1,0 +1,161 @@
+#pragma once
+#include <stdbool.h>
+#include <stddef.h>
+#include <string.h>   /* memset — needed for FLO_CALLOC */
+
+/*
+ * flo_pool.h — floating memory pool with relocatable blocks.
+ *
+ * Key idea:
+ *   Instead of a single pointer (void*), the client stores a double pointer (void**).
+ *   The pool keeps a back-pointer to the slot in the static area, so during
+ *   defragmentation it can move the block and automatically update the client's
+ *   void** without the client knowing.
+ *
+ *   Client rules:
+ *     • Store void** (handle), not void*.
+ *     • Access data only through *handle.
+ *     • Never pass *handle to OS or platform-specific APIs.
+ *
+ * Virtual address space layout:
+ *   [guard][static area: void* slots][guard][flo area: data blocks][guard]
+ *
+ * Pages are committed lazily and decommitted on flo_free/flo_squeeze.
+ *
+ * ─────────────────────────────────────────────────────────────────────
+ * Debug modes (set before including the header or via CMake):
+ *   0  — disabled
+ *   1  — magic check + poison memory on free
+ *   2  — + self_test before/after each defragmentation
+ *   3  — (reserved: concrete mixer)
+ */
+
+#ifndef FLO_DEBUG_MODE
+#  if defined(_DEBUG) || defined(DEBUG)
+#    define FLO_DEBUG_MODE 1
+#  else
+#    define FLO_DEBUG_MODE 0
+#  endif
+#endif
+
+/* ── Platform hook: virtual memory operations ────────────────────────── */
+
+typedef struct VMemOps {
+    /* Reserve a VA range (without physical memory).
+     * Returns a page-aligned address or NULL. */
+    void *(*reserve)  (size_t size);
+
+    /* Release a previously reserved range.
+     * size is informational. */
+    void  (*release)  (void *base, size_t size);
+
+    /* Commit pages [addr, addr+size).
+     * Guarantees zero-init. Returns false on OOM. */
+    bool  (*commit)   (void *addr, size_t size);
+
+    /* Decommit pages (return RAM to OS, VA stays). */
+    void  (*decommit) (void *addr, size_t size);
+} VMemOps;
+
+/* ── Pool ─────────────────────────────────────────────────────────────── */
+
+typedef struct FloPool FloPool;   /* opaque — defined in flo_pool.c */
+
+/* Create a pool.
+ *   max_flo_mb — maximum flo area size in megabytes.
+ *   vmem       — platform virtual memory operations.
+ * Returns NULL on error. */
+FloPool *flo_pool_create (size_t max_flo_mb, const VMemOps *vmem);
+
+/* Destroy the pool and release all virtual address space. */
+void     flo_pool_destroy(FloPool *pool);
+
+/* ── Allocation ───────────────────────────────────────────────────────── */
+
+/* Allocate size bytes. 'reserved' is the TOTAL block size to plan for:
+ * headroom for in-place growth = reserved - size (reserved <= size gives
+ * NO headroom — the value is silently ignored). The headroom is applied
+ * when the NEXT allocation is made: this block keeps that much slack so
+ * later flo_realloc() calls within it stay in place (no move, no copy).
+ * A freshly allocated block always absorbs the whole free tail until the
+ * next allocation trims it, so headroom matters for blocks that are NOT
+ * last in the chain (e.g. a document's line array with per-line gap
+ * buffers allocated after it).
+ * Returns void** — a stable handle in the static area. */
+void   **flo_alloc        (FloPool *pool, size_t size, size_t reserved);
+
+/* Allocate only a slot in the static area (without a flo block).
+ * Used for external persistent pointers. */
+void   **flo_alloc_static (FloPool *pool);
+
+/* Allocate a flo block for an existing back_ptr slot.
+ * Links slot ↔ block via back_ptr. */
+void     flo_alloc_dynamic(FloPool *pool, void **back_ptr, size_t size, size_t reserved);
+
+/* ── Freeing ──────────────────────────────────────────────────────────── */
+
+/* Free a block by DATA pointer (i.e. by *handle — passing the handle
+ * itself is the classic mistake; it corrupts the slot table). */
+void     flo_free  (FloPool *pool, void *ptr);
+
+/* ── Reallocation ─────────────────────────────────────────────────────── */
+
+/* Resize a block. Grows in place while the block's slack (block_size)
+ * covers it; otherwise moves the block (memcpy + back_ptr update).
+ * 'reserved' has the same TOTAL-size semantics as in flo_alloc(). */
+void     flo_realloc (FloPool *pool, void *ptr, size_t size, size_t reserved);
+
+/* Same, but zeroes added bytes. */
+void     flo_recalloc(FloPool *pool, void *ptr, size_t size, size_t reserved);
+
+/* ── Utilities ────────────────────────────────────────────────────────── */
+
+/* How many bytes are available in the flo area. */
+size_t   flo_avail  (FloPool *pool);
+
+/* Defragment + decommit unused pages. */
+void     flo_squeeze(FloPool *pool);
+
+/* Report to stderr: statistics + optional block dump. */
+void     flo_report (FloPool *pool, bool detailed);
+
+/* ── Debug ────────────────────────────────────────────────────────────── */
+
+void     flo_check_magic   (void *ptr);
+bool     flo_is_ptr_in_area(FloPool *pool, const void *ptr);
+
+/* Full self-test of pool structure integrity.
+ * detailed=true — additionally dumps each block to stderr. */
+void     flo_self_test     (FloPool *pool, bool detailed);
+
+/* ── Allocation macros ────────────────────────────────────────────────── */
+/*
+ * pp  — void*** (pointer to the handle to fill).
+ *
+ * Example:
+ *   void **buf;
+ *   FLO_ALLOC(pool, &buf, 256);
+ *   memcpy(*buf, src, 256);
+ */
+
+#define FLO_ALLOC(pool, pp, size) \
+    do { *(pp) = flo_alloc((pool), (size), 0); } while(0)
+
+#define FLO_ALLOC_RESERVE(pool, pp, size, reserved) \
+    do { *(pp) = flo_alloc((pool), (size), (reserved)); } while(0)
+
+#define FLO_CALLOC(pool, pp, size) \
+    do { \
+        size_t _flo_sz = (size); \
+        void **_flo_h  = flo_alloc((pool), _flo_sz, 0); \
+        *(pp) = _flo_h; \
+        if (_flo_h) memset(*_flo_h, 0, _flo_sz); \
+    } while(0)
+
+#define FLO_CALLOC_RESERVE(pool, pp, size, reserved) \
+    do { \
+        size_t _flo_sz  = (size); \
+        void **_flo_h   = flo_alloc((pool), _flo_sz, (reserved)); \
+        *(pp) = _flo_h; \
+        if (_flo_h) memset(*_flo_h, 0, _flo_sz); \
+    } while(0)

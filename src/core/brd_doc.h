@@ -1,0 +1,192 @@
+#pragma once
+#include <stdint.h>
+#include <stdbool.h>
+#include "flo_pool.h"
+#include "brd_file.h"
+#include "brd_gap.h"
+#include "brd_wtf8.h"
+#include "brd_history.h"
+
+/*
+ * brd_doc.h — editable document layer.
+ *
+ * Layers: BrdFile (raw bytes) → BrdDoc (editable lines) → views/renderer.
+ *
+ * Line storage: ONE contiguous BrdLine[] block in flo_pool (a single
+ * handle below); access goes through brd_doc_line() only, so the storage
+ * strategy stays an implementation detail (a chunked array can replace
+ * the flat block later without touching callers).
+ *
+ * Line states:
+ *   clean  — {raw_off, raw_len} reference into BrdFile.raw_buf, zero
+ *            copies, saved back verbatim (faithful save);
+ *   active — first edit decoded the raw span via brd_wtf8 into a per-line
+ *            gap buffer (internal bytes); the gap is the truth from then
+ *            on; saving re-encodes through brd_wtf8 (escapes restore the
+ *            original undecodable bytes exactly).
+ *
+ * All columns are BYTE OFFSETS into a line's internal representation.
+ *
+ * content_version is the single coarse invalidation key for everything
+ * derived from content (render caches in sibling panes, wrap tables,
+ * highlighting cascade); it is bumped by every edit and every undo/redo
+ * step.
+ *
+ * PORTING RULE: everything under src/core must compile without any
+ * platform headers.
+ */
+
+#define BRD_CELLS_UNKNOWN  UINT32_MAX
+
+enum {
+    BRD_LF_ACTIVE      = 1u << 0,   /* gap is authoritative          */
+    BRD_LF_CELLS_STALE = 1u << 1,   /* cells scalar must be recomputed */
+    BRD_LF_DERIV_STALE = 1u << 2,   /* deriv caches must be recomputed */
+};
+
+/* All future per-line derived caches (cluster map, highlighting spans,
+ * lexer end-state) hang off this malloc'd struct, never off BrdLine
+ * itself — the line struct must not grow. Fields arrive with the render
+ * milestone; the pointer + invalidation plumbing is wired now. */
+typedef struct BrdDeriv BrdDeriv;
+
+typedef struct {
+    uint32_t   raw_off;      /* clean: byte offset in BrdFile.raw_buf */
+    uint32_t   raw_len;      /* clean: byte length without EOL        */
+    uint32_t   cells;        /* lazy: total cell count; BRD_CELLS_UNKNOWN */
+    uint8_t    eol;          /* BrdEol */
+    uint8_t    flags;        /* BRD_LF_* */
+    uint16_t   pad;
+    BrdGap    *gap;          /* non-NULL when active (ctrl malloc'd,
+                              * text in flo_pool) */
+    BrdDeriv  *deriv;        /* lazy derived caches; NULL until needed */
+} BrdLine;
+
+/* ── BrdEditInfo ───────────────────────────────────────────────────── */
+/*
+ * Returned by every editing function so the platform layer can adjust
+ * cursors in OTHER panes sharing this document. Columns are byte
+ * offsets. Functions fill it for THEIR OWN single-step effect (delta_rows
+ * is 0 or ±1); the platform constructs is_range records by hand to
+ * describe the NET effect of a multi-step operation as ONE combined
+ * notification.
+ */
+typedef struct {
+    int  row, col;      /* is_range == false: edit position. true: (r0,c0). */
+    int  delta_rows;    /* 0 = same line, +N inserted lines, -N removed. */
+    int  delta_cols;    /* bytes added(+) / removed(-) on row; only
+                          * meaningful when delta_rows == 0; unused when
+                          * is_range == true. */
+    int  split_col;     /* delta_rows != 0: the split/join column. */
+    bool is_range;
+} BrdEditInfo;
+
+/* ── BrdDoc ────────────────────────────────────────────────────────── */
+
+typedef struct {
+    BrdFile   *file;           /* borrowed (NULL for new documents)   */
+    FloPool   *pool;           /* app-level pool                     */
+    void     **lines_handle;   /* flo_pool → BrdLine[] (one block)   */
+    int        line_count;
+    uint32_t   content_version;  /* bumped by every content change   */
+    uint32_t   max_cells;         /* widest line in cells; grow-sync,
+                                   * background shrink (render ms)   */
+    BrdHistory hist;
+    BrdEol     paste_eol;      /* EOL for new line breaks            */
+    bool       is_mixed_eol;
+    uint8_t   *scratch;        /* flatten target for active-line views */
+    uint32_t   scratch_cap;
+} BrdDoc;
+
+/* The ONLY way to reach a line struct. Re-read after any pool operation
+ * (the array block may have moved). */
+static inline BrdLine *brd_doc_line(BrdDoc *doc, int row)
+{
+    return &((BrdLine *)*doc->lines_handle)[row];
+}
+
+/* ── Lifecycle ─────────────────────────────────────────────────────── */
+
+BrdDoc *brd_doc_new(FloPool *pool);
+BrdDoc *brd_doc_from_file(BrdFile *file, FloPool *pool);
+void    brd_doc_close(BrdDoc *doc);
+
+/* ── Content access ────────────────────────────────────────────────── */
+
+/* A borrowed view of the line's internal bytes. A clean line points
+ * straight into raw_buf (zero copies). An active line is contiguous
+ * only while its gap sits at the end (right after append-typing);
+ * otherwise the view is a flatten into a doc-owned scratch buffer.
+ * CONTRACT: the view dies on any brd_doc_ or flo_pool call (the pool
+ * may move the block, the next view reuses the scratch); copy it out
+ * if it must survive. Single-threaded, synchronous use only. */
+typedef struct { const uint8_t *ptr; uint32_t len; } BrdLineBytes;
+
+BrdLineBytes brd_doc_line_bytes(BrdDoc *doc, int row);
+uint32_t     brd_doc_line_len(BrdDoc *doc, int row);   /* bytes */
+
+/* ── Single-line editing ───────────────────────────────────────────── */
+/* All functions fill *ei and report the new caret position. col/counts
+ * are byte offsets/lengths; the platform computes cluster byte widths
+ * through the renderer seam (col_step). */
+
+/* Insert one real codepoint (typed character). */
+void brd_doc_insert_cp(BrdDoc *doc, int row, int col, uint32_t cp,
+                       BrdEditInfo *ei, int *new_row, int *new_col);
+
+/* Overwrite mode: replace the sequence at col (or insert at line end). */
+void brd_doc_overwrite_cp(BrdDoc *doc, int row, int col, uint32_t cp,
+                          BrdEditInfo *ei, int *new_row, int *new_col);
+
+/* Insert raw internal bytes (paste; also the primitive insert_cp uses).
+ * src must not point into the pool. */
+void brd_doc_insert_bytes(BrdDoc *doc, int row, int col,
+                          const uint8_t *src, uint32_t len,
+                          BrdEditInfo *ei, int *new_row, int *new_col);
+
+/* Backspace: delete `count` bytes before col. At col==0 with row>0,
+ * merges this line into the previous one (ei->delta_rows == -1). */
+void brd_doc_backspace(BrdDoc *doc, int row, int col, int count,
+                       BrdEditInfo *ei, int *new_row, int *new_col);
+
+/* Delete key: delete `count` bytes starting at col. At end of line (not
+ * the last line) merges the next line into this one. Caret never moves. */
+void brd_doc_delete_fwd(BrdDoc *doc, int row, int col, int count,
+                        BrdEditInfo *ei);
+
+/* Enter: split line `row` at byte offset `col`. Head keeps [0,col) and
+ * gets doc->paste_eol as its terminator; the new line at row+1 holds the
+ * tail plus the ORIGINAL terminator of `row`. */
+void brd_doc_enter(BrdDoc *doc, int row, int col,
+                   BrdEditInfo *ei, int *new_row, int *new_col);
+
+/* ── Undo / Redo ───────────────────────────────────────────────────── */
+
+void brd_doc_undo_seal(BrdDoc *doc);
+void brd_doc_begin_group(BrdDoc *doc);
+void brd_doc_end_group(BrdDoc *doc);
+void brd_doc_begin_group_range(BrdDoc *doc, int r0, int c0, int r1, int c1,
+                               bool is_insert);
+
+typedef struct {
+    bool has_range;
+    int  row0, col0, row1, col1;
+    bool is_insert;
+} BrdGroupRange;
+
+/* Undo/redo ONE underlying op per call; *out_more == true means the
+ * group is not finished — keep calling (same direction) and treat the
+ * whole run as one user action. out_range (may be NULL) reports a
+ * range-annotated group exactly once, on the completing call. */
+bool brd_doc_undo(BrdDoc *doc, BrdEditInfo *ei, int *new_row, int *new_col,
+                  bool *out_more, BrdGroupRange *out_range);
+bool brd_doc_redo(BrdDoc *doc, BrdEditInfo *ei, int *new_row, int *new_col,
+                  bool *out_more, BrdGroupRange *out_range);
+
+/* ── Text extraction ───────────────────────────────────────────────── */
+
+/* malloc'd internal bytes of [r0,c0)..(r1,c1], lines joined with \r\n.
+ * NULL for an empty range. */
+uint8_t *brd_doc_get_text_range(BrdDoc *doc,
+                                int r0, int c0, int r1, int c1,
+                                uint32_t *out_len);

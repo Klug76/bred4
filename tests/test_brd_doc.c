@@ -1,0 +1,1035 @@
+/*
+ * tests/test_brd_doc.c — BrdDoc integration tests.
+ *
+ * Covers the editing stack together: gap buffer + history + line-array
+ * manipulation, the way the future edit control will drive it. Columns
+ * are byte offsets; ASCII test text keeps them equal to codepoint
+ * columns for readability.
+ *
+ * The NEW tests at the bottom cover the faithful-save foundation:
+ * clean lines are raw-buffer views (zero copies), edited lines round-trip
+ * byte-exactly through the escape codec, content_version is monotonic.
+ */
+
+#include "utest.h"
+#include "core/flo_pool.h"
+#include "core/brd_doc.h"
+#include "test_vmem.h"
+#include <string.h>
+#include <stdlib.h>
+
+struct DocFixture { FloPool *pool; BrdDoc *doc; };
+
+UTEST_F_SETUP(DocFixture)
+{
+    utest_fixture->pool = flo_pool_create(4, test_vmem_ops());
+    ASSERT_TRUE(utest_fixture->pool != NULL);
+    utest_fixture->doc = brd_doc_new(utest_fixture->pool);
+    ASSERT_TRUE(utest_fixture->doc != NULL);
+}
+
+UTEST_F_TEARDOWN(DocFixture)
+{
+    (void)utest_result;
+    brd_doc_close(utest_fixture->doc);
+    flo_pool_destroy(utest_fixture->pool);
+}
+
+/* ── helpers ──────────────────────────────────────────────────────────── */
+
+static bool line_eq(BrdDoc *doc, int row, const char *expected)
+{
+    BrdLineBytes lb = brd_doc_line_bytes(doc, row);
+    size_t elen = strlen(expected);
+    if (elen == 0) return lb.ptr == NULL || lb.len == 0;
+    if (!lb.ptr) return false;
+    return lb.len == elen && memcmp(lb.ptr, expected, elen) == 0;
+}
+
+static BrdFile *make_file(const uint8_t *content, size_t len)
+{
+    uint8_t *buf = (uint8_t *)malloc(len + 2);
+    memcpy(buf, content, len);
+    buf[len]     = 0;
+    buf[len + 1] = 0;
+    return brd_file_from_mem(buf, len);
+}
+
+static void type_text(BrdDoc *doc, int row, int *col, const char *text)
+{
+    for (const char *p = text; *p; p++) {
+        BrdEditInfo ei;
+        int nr, nc;
+        brd_doc_insert_cp(doc, row, *col, (uint32_t)(unsigned char)*p,
+                          &ei, &nr, &nc);
+        *col = nc;
+    }
+}
+
+/* ══════════════════════════════════════════════════════════════════════
+ * Insert
+ * ══════════════════════════════════════════════════════════════════════ */
+
+UTEST_F(DocFixture, InsertBuildsUpLine)
+{
+    int col = 0;
+    type_text(utest_fixture->doc, 0, &col, "hello");
+    ASSERT_EQ(5, col);
+    ASSERT_TRUE(line_eq(utest_fixture->doc, 0, "hello"));
+}
+
+UTEST_F(DocFixture, InsertInMiddleOfExistingText)
+{
+    int col = 0;
+    type_text(utest_fixture->doc, 0, &col, "helo");
+
+    BrdEditInfo ei;
+    int nr, nc;
+    brd_doc_insert_cp(utest_fixture->doc, 0, 3, 'l', &ei, &nr, &nc);
+
+    ASSERT_TRUE(line_eq(utest_fixture->doc, 0, "hello"));
+    ASSERT_EQ(0, ei.delta_rows);
+    ASSERT_EQ(1, ei.delta_cols);
+    ASSERT_EQ(4, nc);
+}
+
+/* Cyrillic codepoints occupy 2 bytes each; the byte column advances by
+ * the encoded length, and columns stay byte offsets. */
+UTEST_F(DocFixture, InsertMultibyteAdvancesByteColumn)
+{
+    BrdEditInfo ei;
+    int nr, nc;
+    brd_doc_insert_cp(utest_fixture->doc, 0, 0, 0x043F, &ei, &nr, &nc);  /* D0 BF */
+    ASSERT_EQ(2, nc);
+
+    brd_doc_insert_cp(utest_fixture->doc, 0, 2, 0x0440, &ei, &nr, &nc);  /* D1 80 */
+    ASSERT_EQ(4, nc);
+
+    /* Prepend U+0430 (D0 B0): line becomes D0 B0 D0 BF D1 80 */
+    brd_doc_insert_cp(utest_fixture->doc, 0, 0, 0x0430, &ei, &nr, &nc);
+    ASSERT_EQ(2, nc);
+    ASSERT_EQ(2, ei.delta_cols);
+
+    BrdLineBytes lb = brd_doc_line_bytes(utest_fixture->doc, 0);
+    const uint8_t want[] = { 0xD0, 0xB0, 0xD0, 0xBF, 0xD1, 0x80 };
+    ASSERT_EQ(6u, lb.len);
+    ASSERT_EQ(0, memcmp(lb.ptr, want, 6));
+}
+
+/* ══════════════════════════════════════════════════════════════════════
+ * Overwrite
+ * ══════════════════════════════════════════════════════════════════════ */
+
+UTEST_F(DocFixture, OverwriteReplacesCharInMiddle)
+{
+    int col = 0;
+    type_text(utest_fixture->doc, 0, &col, "cat");
+
+    BrdEditInfo ei;
+    int nr, nc;
+    brd_doc_overwrite_cp(utest_fixture->doc, 0, 1, 'u', &ei, &nr, &nc);
+
+    ASSERT_TRUE(line_eq(utest_fixture->doc, 0, "cut"));
+    ASSERT_EQ(2, nc);
+}
+
+UTEST_F(DocFixture, OverwriteAtEndOfLineBehavesAsInsert)
+{
+    int col = 0;
+    type_text(utest_fixture->doc, 0, &col, "cat");
+
+    BrdEditInfo ei;
+    int nr, nc;
+    brd_doc_overwrite_cp(utest_fixture->doc, 0, 3, 's', &ei, &nr, &nc);
+
+    ASSERT_TRUE(line_eq(utest_fixture->doc, 0, "cats"));
+}
+
+UTEST_F(DocFixture, OverwriteUndoIsOneUserAction)
+{
+    int col = 0;
+    type_text(utest_fixture->doc, 0, &col, "cat");
+
+    BrdEditInfo ei;
+    int nr, nc;
+    brd_doc_overwrite_cp(utest_fixture->doc, 0, 1, 'u', &ei, &nr, &nc);
+    ASSERT_TRUE(line_eq(utest_fixture->doc, 0, "cut"));
+
+    int steps = 0;
+    bool more;
+    do {
+        ASSERT_TRUE(brd_doc_undo(utest_fixture->doc, &ei, &nr, &nc, &more, NULL));
+        steps++;
+    } while (more);
+
+    ASSERT_EQ(2, steps);   /* DELETE_FWD 'a' + INSERT 'u', one group */
+    ASSERT_TRUE(line_eq(utest_fixture->doc, 0, "cat"));
+    ASSERT_EQ(0, nr);
+    ASSERT_EQ(1, nc);
+}
+
+/* Overwriting a 1-byte char with a 2-byte char: the byte column shifts
+ * by +1 and undo restores everything. */
+UTEST_F(DocFixture, OverwriteWideOverNarrow)
+{
+    int col = 0;
+    type_text(utest_fixture->doc, 0, &col, "cat");
+
+    BrdEditInfo ei;
+    int nr, nc;
+    brd_doc_overwrite_cp(utest_fixture->doc, 0, 1, 0x0430, &ei, &nr, &nc);
+
+    BrdLineBytes lb = brd_doc_line_bytes(utest_fixture->doc, 0);
+    ASSERT_EQ(4u, lb.len);
+    ASSERT_EQ(0, memcmp(lb.ptr, "c\xD0\xB0""t", 4));
+    ASSERT_EQ(3, nc);
+    ASSERT_EQ(1, ei.delta_cols);
+
+    bool more;
+    do {
+        ASSERT_TRUE(brd_doc_undo(utest_fixture->doc, &ei, &nr, &nc, &more, NULL));
+    } while (more);
+    ASSERT_TRUE(line_eq(utest_fixture->doc, 0, "cat"));
+}
+
+/* ══════════════════════════════════════════════════════════════════════
+ * Backspace / Delete — single character
+ * ══════════════════════════════════════════════════════════════════════ */
+
+UTEST_F(DocFixture, BackspaceRemovesPrecedingChar)
+{
+    int col = 0;
+    type_text(utest_fixture->doc, 0, &col, "abc");
+
+    BrdEditInfo ei;
+    int nr, nc;
+    brd_doc_backspace(utest_fixture->doc, 0, 3, 1, &ei, &nr, &nc);
+
+    ASSERT_TRUE(line_eq(utest_fixture->doc, 0, "ab"));
+    ASSERT_EQ(2, nc);
+    ASSERT_EQ(0, ei.delta_rows);
+}
+
+UTEST_F(DocFixture, BackspaceAtVeryStartIsNoOp)
+{
+    int col = 0;
+    type_text(utest_fixture->doc, 0, &col, "abc");
+
+    BrdEditInfo ei;
+    int nr, nc;
+    brd_doc_backspace(utest_fixture->doc, 0, 0, 1, &ei, &nr, &nc);
+
+    ASSERT_TRUE(line_eq(utest_fixture->doc, 0, "abc"));
+    ASSERT_EQ(0, nr);
+    ASSERT_EQ(0, nc);
+    ASSERT_EQ(1, utest_fixture->doc->line_count);
+}
+
+/* Backspace over a multi-byte character removes all its bytes as one
+ * atomic op (the platform passes the cluster's byte width as count). */
+UTEST_F(DocFixture, BackspaceRemovesMultibyteAtomically)
+{
+    BrdEditInfo ei;
+    int nr, nc, col = 0;
+    type_text(utest_fixture->doc, 0, &col, "ab");
+    brd_doc_insert_cp(utest_fixture->doc, 0, 2, 0x1F600, &ei, &nr, &nc);
+    type_text(utest_fixture->doc, 0, &nc, "cd");
+    ASSERT_EQ(8, (int)brd_doc_line_len(utest_fixture->doc, 0));
+
+    brd_doc_backspace(utest_fixture->doc, 0, 6, 4, &ei, &nr, &nc);
+    ASSERT_TRUE(line_eq(utest_fixture->doc, 0, "abcd"));
+    ASSERT_EQ(2, nc);
+
+    ASSERT_TRUE(brd_doc_undo(utest_fixture->doc, &ei, &nr, &nc, NULL, NULL));
+    ASSERT_EQ(8, (int)brd_doc_line_len(utest_fixture->doc, 0));
+}
+
+UTEST_F(DocFixture, DeleteFwdRemovesFollowingChar)
+{
+    int col = 0;
+    type_text(utest_fixture->doc, 0, &col, "abc");
+
+    BrdEditInfo ei;
+    brd_doc_delete_fwd(utest_fixture->doc, 0, 0, 1, &ei);
+
+    ASSERT_TRUE(line_eq(utest_fixture->doc, 0, "bc"));
+    ASSERT_EQ(0, ei.delta_rows);
+}
+
+UTEST_F(DocFixture, DeleteFwdAtEndOfOnlyLineIsNoOp)
+{
+    int col = 0;
+    type_text(utest_fixture->doc, 0, &col, "abc");
+
+    BrdEditInfo ei;
+    brd_doc_delete_fwd(utest_fixture->doc, 0, 3, 1, &ei);
+
+    ASSERT_TRUE(line_eq(utest_fixture->doc, 0, "abc"));
+    ASSERT_EQ(1, utest_fixture->doc->line_count);
+}
+
+/* ══════════════════════════════════════════════════════════════════════
+ * Enter (line split)
+ * ══════════════════════════════════════════════════════════════════════ */
+
+UTEST_F(DocFixture, EnterSplitsLineInTwo)
+{
+    int col = 0;
+    type_text(utest_fixture->doc, 0, &col, "helloworld");
+
+    BrdEditInfo ei;
+    int nr, nc;
+    brd_doc_enter(utest_fixture->doc, 0, 5, &ei, &nr, &nc);
+
+    ASSERT_EQ(2, utest_fixture->doc->line_count);
+    ASSERT_TRUE(line_eq(utest_fixture->doc, 0, "hello"));
+    ASSERT_TRUE(line_eq(utest_fixture->doc, 1, "world"));
+    ASSERT_EQ(1, nr);
+    ASSERT_EQ(0, nc);
+    ASSERT_EQ(1, ei.delta_rows);
+    ASSERT_EQ(5, ei.split_col);
+}
+
+UTEST_F(DocFixture, EnterAtStartOfLineLeavesHeadEmpty)
+{
+    int col = 0;
+    type_text(utest_fixture->doc, 0, &col, "abc");
+
+    BrdEditInfo ei;
+    int nr, nc;
+    brd_doc_enter(utest_fixture->doc, 0, 0, &ei, &nr, &nc);
+
+    ASSERT_TRUE(line_eq(utest_fixture->doc, 0, ""));
+    ASSERT_TRUE(line_eq(utest_fixture->doc, 1, "abc"));
+}
+
+UTEST_F(DocFixture, EnterAtEndOfLineLeavesTailEmpty)
+{
+    int col = 0;
+    type_text(utest_fixture->doc, 0, &col, "abc");
+
+    BrdEditInfo ei;
+    int nr, nc;
+    brd_doc_enter(utest_fixture->doc, 0, 3, &ei, &nr, &nc);
+
+    ASSERT_TRUE(line_eq(utest_fixture->doc, 0, "abc"));
+    ASSERT_TRUE(line_eq(utest_fixture->doc, 1, ""));
+}
+
+UTEST_F(DocFixture, EnterInMiddleLineShiftsFollowingLines)
+{
+    BrdEditInfo ei; int nr, nc;
+    int col = 0;
+    type_text(utest_fixture->doc, 0, &col, "line0");
+    brd_doc_enter(utest_fixture->doc, 0, 5, &ei, &nr, &nc);
+    col = 0;
+    type_text(utest_fixture->doc, 1, &col, "line1");
+    brd_doc_enter(utest_fixture->doc, 1, 5, &ei, &nr, &nc);
+    col = 0;
+    type_text(utest_fixture->doc, 2, &col, "line2");
+
+    ASSERT_EQ(3, utest_fixture->doc->line_count);
+
+    brd_doc_enter(utest_fixture->doc, 1, 2, &ei, &nr, &nc);
+
+    ASSERT_EQ(4, utest_fixture->doc->line_count);
+    ASSERT_TRUE(line_eq(utest_fixture->doc, 0, "line0"));
+    ASSERT_TRUE(line_eq(utest_fixture->doc, 1, "li"));
+    ASSERT_TRUE(line_eq(utest_fixture->doc, 2, "ne1"));
+    ASSERT_TRUE(line_eq(utest_fixture->doc, 3, "line2"));
+}
+
+UTEST_F(DocFixture, TypingAfterEnterAppendsToNewLine)
+{
+    int col = 0;
+    type_text(utest_fixture->doc, 0, &col, "abc");
+
+    BrdEditInfo ei;
+    int nr, nc;
+    brd_doc_enter(utest_fixture->doc, 0, 3, &ei, &nr, &nc);
+
+    col = nc;
+    type_text(utest_fixture->doc, nr, &col, "xyz");
+
+    ASSERT_TRUE(line_eq(utest_fixture->doc, 0, "abc"));
+    ASSERT_TRUE(line_eq(utest_fixture->doc, 1, "xyz"));
+}
+
+/* Enter inside a multi-byte sequence is the platform's job to prevent
+ * (col always lands on cluster boundaries); split at the byte level
+ * still must not corrupt anything — the sequence is simply cut. */
+UTEST_F(DocFixture, EnterBetweenMultibyteChars)
+{
+    BrdEditInfo ei; int nr, nc;
+    brd_doc_insert_cp(utest_fixture->doc, 0, 0, 0x0430, &ei, &nr, &nc);
+    brd_doc_insert_cp(utest_fixture->doc, 0, 2, 0x0431, &ei, &nr, &nc);   /* D0 B1 */
+    ASSERT_EQ(4, (int)brd_doc_line_len(utest_fixture->doc, 0));
+
+    brd_doc_enter(utest_fixture->doc, 0, 2, &ei, &nr, &nc);
+    ASSERT_EQ(2, utest_fixture->doc->line_count);
+
+    BrdLineBytes l0 = brd_doc_line_bytes(utest_fixture->doc, 0);
+    BrdLineBytes l1 = brd_doc_line_bytes(utest_fixture->doc, 1);
+    ASSERT_EQ(2u, l0.len);
+    ASSERT_EQ(2u, l1.len);
+    ASSERT_EQ(0xD0, l0.ptr[0]);
+    ASSERT_EQ(0xD0, l1.ptr[0]);
+}
+
+/* ── Enter: EOL handling ──────────────────────────────────────────────── */
+
+UTEST_F(DocFixture, EnterEolHeadGetsPasteEolTailKeepsOriginal)
+{
+    const uint8_t content[] = "first\r\nsecond\r\n";
+    BrdFile *f = make_file(content, sizeof content - 1);
+    BrdDoc  *doc = brd_doc_from_file(f, utest_fixture->pool);
+    ASSERT_TRUE(doc != NULL);
+    ASSERT_EQ((int)BRD_EOL_CRLF, (int)doc->paste_eol);
+
+    BrdEditInfo ei; int nr, nc;
+    brd_doc_enter(doc, 0, 2, &ei, &nr, &nc);
+
+    ASSERT_EQ((int)BRD_EOL_CRLF, (int)brd_doc_line(doc, 0)->eol);
+    ASSERT_EQ((int)BRD_EOL_CRLF, (int)brd_doc_line(doc, 1)->eol);
+    ASSERT_TRUE(line_eq(doc, 0, "fi"));
+    ASSERT_TRUE(line_eq(doc, 1, "rst"));
+    ASSERT_TRUE(line_eq(doc, 2, "second"));
+
+    brd_doc_close(doc);
+    brd_file_close(f);
+}
+
+/* ══════════════════════════════════════════════════════════════════════
+ * Backspace / Delete — line merge
+ * ══════════════════════════════════════════════════════════════════════ */
+
+UTEST_F(DocFixture, BackspaceAtCol0MergesWithPreviousLine)
+{
+    int col = 0;
+    type_text(utest_fixture->doc, 0, &col, "hello");
+    BrdEditInfo ei; int nr, nc;
+    brd_doc_enter(utest_fixture->doc, 0, 5, &ei, &nr, &nc);
+    col = 0;
+    type_text(utest_fixture->doc, 1, &col, "world");
+    ASSERT_EQ(2, utest_fixture->doc->line_count);
+
+    brd_doc_backspace(utest_fixture->doc, 1, 0, 1, &ei, &nr, &nc);
+
+    ASSERT_EQ(1, utest_fixture->doc->line_count);
+    ASSERT_TRUE(line_eq(utest_fixture->doc, 0, "helloworld"));
+    ASSERT_EQ(0, nr);
+    ASSERT_EQ(5, nc);
+    ASSERT_EQ(-1, ei.delta_rows);
+    ASSERT_EQ(5, ei.split_col);
+}
+
+UTEST_F(DocFixture, BackspaceAtCol0OnFirstLineIsNoOp)
+{
+    int col = 0;
+    type_text(utest_fixture->doc, 0, &col, "abc");
+    BrdEditInfo ei; int nr, nc;
+
+    brd_doc_backspace(utest_fixture->doc, 0, 0, 1, &ei, &nr, &nc);
+
+    ASSERT_EQ(1, utest_fixture->doc->line_count);
+    ASSERT_TRUE(line_eq(utest_fixture->doc, 0, "abc"));
+}
+
+UTEST_F(DocFixture, DeleteFwdAtEndOfLineMergesWithNextLine)
+{
+    int col = 0;
+    type_text(utest_fixture->doc, 0, &col, "hello");
+    BrdEditInfo ei; int nr, nc;
+    brd_doc_enter(utest_fixture->doc, 0, 5, &ei, &nr, &nc);
+    col = 0;
+    type_text(utest_fixture->doc, 1, &col, "world");
+
+    brd_doc_delete_fwd(utest_fixture->doc, 0, 5, 1, &ei);
+
+    ASSERT_EQ(1, utest_fixture->doc->line_count);
+    ASSERT_TRUE(line_eq(utest_fixture->doc, 0, "helloworld"));
+    ASSERT_EQ(-1, ei.delta_rows);
+    ASSERT_EQ(5, ei.split_col);
+}
+
+UTEST_F(DocFixture, DeleteFwdAtEndOfLastLineIsNoOp)
+{
+    int col = 0;
+    type_text(utest_fixture->doc, 0, &col, "abc");
+    BrdEditInfo ei;
+
+    brd_doc_delete_fwd(utest_fixture->doc, 0, 3, 1, &ei);
+
+    ASSERT_EQ(1, utest_fixture->doc->line_count);
+    ASSERT_TRUE(line_eq(utest_fixture->doc, 0, "abc"));
+}
+
+/* Merging a CLEAN next line (a raw view, not a gap) into an active line
+ * exercises the copy-out path that keeps raw/pool sources safe across
+ * the gap insert. */
+UTEST_F(DocFixture, MergeIntoActiveLineFromCleanLine)
+{
+    const uint8_t content[] = "hello world\nsecond line\n";
+    BrdFile *f = make_file(content, sizeof content - 1);
+    BrdDoc  *doc = brd_doc_from_file(f, utest_fixture->pool);
+
+    BrdEditInfo ei; int nr, nc;
+    brd_doc_insert_cp(doc, 0, 0, 'X', &ei, &nr, &nc);   /* activate line 0 */
+    ASSERT_TRUE(brd_doc_line(doc, 0)->flags & BRD_LF_ACTIVE);
+    ASSERT_FALSE(brd_doc_line(doc, 1)->flags & BRD_LF_ACTIVE);
+
+    brd_doc_delete_fwd(doc, 0, (int)brd_doc_line_len(doc, 0), 1, &ei);
+
+    ASSERT_EQ(1, doc->line_count);
+    ASSERT_EQ(0, memcmp(brd_doc_line_bytes(doc, 0).ptr,
+                        "Xhello worldsecond line", 23));
+
+    brd_doc_close(doc);
+    brd_file_close(f);
+}
+
+/* ── defensive clamps ─────────────────────────────────────────────────── */
+
+UTEST_F(DocFixture, BackspaceCountClampedAtLineStart)
+{
+    int col = 0;
+    type_text(utest_fixture->doc, 0, &col, "abc");
+
+    BrdEditInfo ei; int nr, nc;
+    brd_doc_backspace(utest_fixture->doc, 0, 2, 999, &ei, &nr, &nc);
+
+    ASSERT_TRUE(line_eq(utest_fixture->doc, 0, "c"));
+    ASSERT_EQ(0, nc);
+}
+
+UTEST_F(DocFixture, DeleteFwdCountClampedAtLineEnd)
+{
+    int col = 0;
+    type_text(utest_fixture->doc, 0, &col, "abc");
+
+    BrdEditInfo ei;
+    brd_doc_delete_fwd(utest_fixture->doc, 0, 1, 999, &ei);
+
+    ASSERT_TRUE(line_eq(utest_fixture->doc, 0, "a"));
+}
+
+/* ── merge: EOL handling ──────────────────────────────────────────────── */
+
+UTEST_F(DocFixture, BackspaceMergeInheritsRemovedLinesEol)
+{
+    const uint8_t content[] = "first\r\nsecond";
+    BrdFile *f = make_file(content, sizeof content - 1);
+    BrdDoc  *doc = brd_doc_from_file(f, utest_fixture->pool);
+
+    BrdEditInfo ei; int nr, nc;
+    brd_doc_backspace(doc, 1, 0, 1, &ei, &nr, &nc);
+
+    ASSERT_EQ(1, doc->line_count);
+    ASSERT_TRUE(line_eq(doc, 0, "firstsecond"));
+    ASSERT_EQ((int)BRD_EOL_NONE, (int)brd_doc_line(doc, 0)->eol);
+
+    brd_doc_close(doc);
+    brd_file_close(f);
+}
+
+/* ══════════════════════════════════════════════════════════════════════
+ * Undo / Redo
+ * ══════════════════════════════════════════════════════════════════════ */
+
+UTEST_F(DocFixture, UndoRevertsSingleInsert)
+{
+    BrdEditInfo ei; int nr, nc;
+    brd_doc_insert_cp(utest_fixture->doc, 0, 0, 'x', &ei, &nr, &nc);
+    ASSERT_TRUE(line_eq(utest_fixture->doc, 0, "x"));
+
+    ASSERT_TRUE(brd_doc_undo(utest_fixture->doc, &ei, &nr, &nc, NULL, NULL));
+    ASSERT_TRUE(line_eq(utest_fixture->doc, 0, ""));
+    ASSERT_EQ(0, nr);
+    ASSERT_EQ(0, nc);
+}
+
+UTEST_F(DocFixture, UndoRevertsWholeCoalescedWord)
+{
+    int col = 0;
+    type_text(utest_fixture->doc, 0, &col, "abc");
+    ASSERT_TRUE(line_eq(utest_fixture->doc, 0, "abc"));
+
+    BrdEditInfo ei; int nr, nc;
+    ASSERT_TRUE(brd_doc_undo(utest_fixture->doc, &ei, &nr, &nc, NULL, NULL));
+
+    ASSERT_TRUE(line_eq(utest_fixture->doc, 0, ""));
+    ASSERT_EQ(0, nc);
+}
+
+UTEST_F(DocFixture, UndoSealPreventsCoalescing)
+{
+    int col = 0;
+    type_text(utest_fixture->doc, 0, &col, "ab");
+    brd_doc_undo_seal(utest_fixture->doc);
+    type_text(utest_fixture->doc, 0, &col, "c");
+    ASSERT_TRUE(line_eq(utest_fixture->doc, 0, "abc"));
+
+    BrdEditInfo ei; int nr, nc;
+    ASSERT_TRUE(brd_doc_undo(utest_fixture->doc, &ei, &nr, &nc, NULL, NULL));
+    ASSERT_TRUE(line_eq(utest_fixture->doc, 0, "ab"));
+
+    ASSERT_TRUE(brd_doc_undo(utest_fixture->doc, &ei, &nr, &nc, NULL, NULL));
+    ASSERT_TRUE(line_eq(utest_fixture->doc, 0, ""));
+}
+
+UTEST_F(DocFixture, RedoReappliesUndoneInsert)
+{
+    int col = 0;
+    type_text(utest_fixture->doc, 0, &col, "abc");
+
+    BrdEditInfo ei; int nr, nc;
+    ASSERT_TRUE(brd_doc_undo(utest_fixture->doc, &ei, &nr, &nc, NULL, NULL));
+    ASSERT_TRUE(line_eq(utest_fixture->doc, 0, ""));
+
+    ASSERT_TRUE(brd_doc_redo(utest_fixture->doc, &ei, &nr, &nc, NULL, NULL));
+    ASSERT_TRUE(line_eq(utest_fixture->doc, 0, "abc"));
+    ASSERT_EQ(3, nc);
+}
+
+UTEST_F(DocFixture, EditAfterUndoDropsRedo)
+{
+    int col = 0;
+    type_text(utest_fixture->doc, 0, &col, "abc");
+    brd_doc_undo_seal(utest_fixture->doc);
+
+    BrdEditInfo ei; int nr, nc;
+    ASSERT_TRUE(brd_doc_undo(utest_fixture->doc, &ei, &nr, &nc, NULL, NULL));
+    ASSERT_TRUE(line_eq(utest_fixture->doc, 0, ""));
+
+    col = 0;
+    type_text(utest_fixture->doc, 0, &col, "xyz");
+    ASSERT_TRUE(line_eq(utest_fixture->doc, 0, "xyz"));
+
+    ASSERT_FALSE(brd_doc_redo(utest_fixture->doc, &ei, &nr, &nc, NULL, NULL));
+}
+
+UTEST_F(DocFixture, UndoRedoRoundTripOnEnter)
+{
+    int col = 0;
+    type_text(utest_fixture->doc, 0, &col, "helloworld");
+    BrdEditInfo ei; int nr, nc;
+    brd_doc_enter(utest_fixture->doc, 0, 5, &ei, &nr, &nc);
+    ASSERT_EQ(2, utest_fixture->doc->line_count);
+
+    ASSERT_TRUE(brd_doc_undo(utest_fixture->doc, &ei, &nr, &nc, NULL, NULL));
+    ASSERT_EQ(1, utest_fixture->doc->line_count);
+    ASSERT_TRUE(line_eq(utest_fixture->doc, 0, "helloworld"));
+    ASSERT_EQ(-1, ei.delta_rows);
+    ASSERT_EQ(0, nr);
+    ASSERT_EQ(5, nc);
+
+    ASSERT_TRUE(brd_doc_redo(utest_fixture->doc, &ei, &nr, &nc, NULL, NULL));
+    ASSERT_EQ(2, utest_fixture->doc->line_count);
+    ASSERT_TRUE(line_eq(utest_fixture->doc, 0, "hello"));
+    ASSERT_TRUE(line_eq(utest_fixture->doc, 1, "world"));
+    ASSERT_EQ(1, ei.delta_rows);
+}
+
+UTEST_F(DocFixture, UndoRedoRoundTripOnBackspaceMerge)
+{
+    int col = 0;
+    type_text(utest_fixture->doc, 0, &col, "hello");
+    BrdEditInfo ei; int nr, nc;
+    brd_doc_enter(utest_fixture->doc, 0, 5, &ei, &nr, &nc);
+    col = 0;
+    type_text(utest_fixture->doc, 1, &col, "world");
+
+    brd_doc_backspace(utest_fixture->doc, 1, 0, 1, &ei, &nr, &nc);
+    ASSERT_EQ(1, utest_fixture->doc->line_count);
+
+    ASSERT_TRUE(brd_doc_undo(utest_fixture->doc, &ei, &nr, &nc, NULL, NULL));
+    ASSERT_EQ(2, utest_fixture->doc->line_count);
+    ASSERT_TRUE(line_eq(utest_fixture->doc, 0, "hello"));
+    ASSERT_TRUE(line_eq(utest_fixture->doc, 1, "world"));
+    ASSERT_EQ(1, ei.delta_rows);
+    ASSERT_EQ(1, nr);
+    ASSERT_EQ(0, nc);
+
+    ASSERT_TRUE(brd_doc_redo(utest_fixture->doc, &ei, &nr, &nc, NULL, NULL));
+    ASSERT_EQ(1, utest_fixture->doc->line_count);
+    ASSERT_TRUE(line_eq(utest_fixture->doc, 0, "helloworld"));
+    ASSERT_EQ(-1, ei.delta_rows);
+}
+
+UTEST_F(DocFixture, UndoBackspaceMergeRestoresOriginalEol)
+{
+    const uint8_t content[] = "first\r\nsecond\r\n";
+    BrdFile *f = make_file(content, sizeof content - 1);
+    BrdDoc  *doc = brd_doc_from_file(f, utest_fixture->pool);
+    ASSERT_EQ((int)BRD_EOL_CRLF, (int)brd_doc_line(doc, 0)->eol);
+
+    BrdEditInfo ei; int nr, nc;
+    brd_doc_backspace(doc, 1, 0, 1, &ei, &nr, &nc);
+    ASSERT_EQ(1, doc->line_count);
+    ASSERT_EQ((int)BRD_EOL_CRLF, (int)brd_doc_line(doc, 0)->eol);
+
+    ASSERT_TRUE(brd_doc_undo(doc, &ei, &nr, &nc, NULL, NULL));
+    ASSERT_EQ(2, doc->line_count);
+    ASSERT_EQ((int)BRD_EOL_CRLF, (int)brd_doc_line(doc, 0)->eol);
+    ASSERT_EQ((int)BRD_EOL_CRLF, (int)brd_doc_line(doc, 1)->eol);
+    ASSERT_TRUE(line_eq(doc, 0, "first"));
+    ASSERT_TRUE(line_eq(doc, 1, "second"));
+
+    brd_doc_close(doc);
+    brd_file_close(f);
+}
+
+UTEST_F(DocFixture, EmptyDocUndoRedoFail)
+{
+    BrdEditInfo ei; int nr, nc;
+    ASSERT_FALSE(brd_doc_undo(utest_fixture->doc, &ei, &nr, &nc, NULL, NULL));
+    ASSERT_FALSE(brd_doc_redo(utest_fixture->doc, &ei, &nr, &nc, NULL, NULL));
+}
+
+/* ══════════════════════════════════════════════════════════════════════
+ * Multi-line selection delete (the composition the edit control will
+ * use) — group undo/redo end to end
+ * ══════════════════════════════════════════════════════════════════════ */
+
+static void delete_selection_like_edit_ctrl(BrdDoc *doc, int r0, int c0,
+                                            int r1, int c1)
+{
+    int orig_c1 = c1;
+
+    /* c1's equivalent offset in the eventually-merged row0 is the sum of
+     * the ORIGINAL lengths of every row in [r0, r1) — measured all at
+     * once, up front (re-deriving it inside the merge loop was the
+     * prototype's profiled off-by-N bug). */
+    for (int row = r0; row < r1; row++)
+        c1 += (int)brd_doc_line_len(doc, row);
+
+    BrdEditInfo ei;
+    brd_doc_begin_group_range(doc, r0, c0, r1, orig_c1, false);
+    for (int i = 0; i < r1 - r0; i++) {
+        int cur_len = (int)brd_doc_line_len(doc, r0);
+        brd_doc_delete_fwd(doc, r0, cur_len, 1, &ei);
+    }
+    brd_doc_delete_fwd(doc, r0, c0, c1 - c0, &ei);
+    brd_doc_end_group(doc);
+}
+
+UTEST_F(DocFixture, MultiLineSelectionDeleteReportsRangeOnUndoAndRedo)
+{
+    int col = 0;
+    type_text(utest_fixture->doc, 0, &col, "hello");
+    BrdEditInfo ei; int nr, nc;
+    brd_doc_enter(utest_fixture->doc, 0, 5, &ei, &nr, &nc);
+    col = 0;
+    type_text(utest_fixture->doc, 1, &col, "big");
+    brd_doc_enter(utest_fixture->doc, 1, 3, &ei, &nr, &nc);
+    col = 0;
+    type_text(utest_fixture->doc, 2, &col, "world");
+    brd_doc_undo_seal(utest_fixture->doc);
+
+    delete_selection_like_edit_ctrl(utest_fixture->doc, 0, 3, 2, 2);
+    ASSERT_TRUE(line_eq(utest_fixture->doc, 0, "helrld"));
+
+    bool more;
+    BrdGroupRange range;
+    bool saw_range = false;
+    BrdGroupRange seen = {0};
+    do {
+        ASSERT_TRUE(brd_doc_undo(utest_fixture->doc, &ei, &nr, &nc, &more, &range));
+        if (range.has_range) { saw_range = true; seen = range; }
+    } while (more);
+
+    ASSERT_TRUE(saw_range);
+    ASSERT_EQ(0, seen.row0); ASSERT_EQ(3, seen.col0);
+    ASSERT_EQ(2, seen.row1); ASSERT_EQ(2, seen.col1);
+    ASSERT_FALSE(seen.is_insert);
+    ASSERT_TRUE(line_eq(utest_fixture->doc, 0, "hello"));
+
+    saw_range = false;
+    memset(&seen, 0, sizeof seen);
+    do {
+        ASSERT_TRUE(brd_doc_redo(utest_fixture->doc, &ei, &nr, &nc, &more, &range));
+        if (range.has_range) { saw_range = true; seen = range; }
+    } while (more);
+
+    ASSERT_TRUE(saw_range);
+    ASSERT_EQ(0, seen.row0); ASSERT_EQ(3, seen.col0);
+    ASSERT_EQ(2, seen.row1); ASSERT_EQ(2, seen.col1);
+    ASSERT_TRUE(line_eq(utest_fixture->doc, 0, "helrld"));
+}
+
+UTEST_F(DocFixture, MultiLineSelectionDeleteAcrossThreeRows)
+{
+    int col = 0;
+    type_text(utest_fixture->doc, 0, &col, "hello");
+    BrdEditInfo ei; int nr, nc;
+    brd_doc_enter(utest_fixture->doc, 0, 5, &ei, &nr, &nc);
+    col = 0;
+    type_text(utest_fixture->doc, 1, &col, "big");
+    brd_doc_enter(utest_fixture->doc, 1, 3, &ei, &nr, &nc);
+    col = 0;
+    type_text(utest_fixture->doc, 2, &col, "planet");
+    ASSERT_EQ(3, utest_fixture->doc->line_count);
+
+    delete_selection_like_edit_ctrl(utest_fixture->doc, 0, 3, 2, 2);
+
+    ASSERT_EQ(1, utest_fixture->doc->line_count);
+    ASSERT_TRUE(line_eq(utest_fixture->doc, 0, "helanet"));
+}
+
+UTEST_F(DocFixture, MultiLineSelectionDeleteWholeFirstLineAsymmetricLengths)
+{
+    int col = 0;
+    type_text(utest_fixture->doc, 0, &col, "12345");
+    BrdEditInfo ei; int nr, nc;
+    brd_doc_enter(utest_fixture->doc, 0, 5, &ei, &nr, &nc);
+    col = 0;
+    type_text(utest_fixture->doc, 1, &col, "ab");
+    ASSERT_EQ(2, utest_fixture->doc->line_count);
+
+    delete_selection_like_edit_ctrl(utest_fixture->doc, 0, 0, 1, 0);
+
+    ASSERT_EQ(1, utest_fixture->doc->line_count);
+    ASSERT_TRUE(line_eq(utest_fixture->doc, 0, "ab"));
+}
+
+UTEST_F(DocFixture, MultiLineSelectionDeleteUndoesAndRedoesAsOneAction)
+{
+    int col = 0;
+    type_text(utest_fixture->doc, 0, &col, "hello");
+    BrdEditInfo ei; int nr, nc;
+    brd_doc_enter(utest_fixture->doc, 0, 5, &ei, &nr, &nc);
+    col = 0;
+    type_text(utest_fixture->doc, 1, &col, "big");
+    brd_doc_enter(utest_fixture->doc, 1, 3, &ei, &nr, &nc);
+    col = 0;
+    type_text(utest_fixture->doc, 2, &col, "world");
+    brd_doc_undo_seal(utest_fixture->doc);
+
+    delete_selection_like_edit_ctrl(utest_fixture->doc, 0, 3, 2, 2);
+    ASSERT_EQ(1, utest_fixture->doc->line_count);
+    ASSERT_TRUE(line_eq(utest_fixture->doc, 0, "helrld"));
+
+    int steps = 0;
+    bool more;
+    do {
+        ASSERT_TRUE(brd_doc_undo(utest_fixture->doc, &ei, &nr, &nc, &more, NULL));
+        steps++;
+    } while (more);
+
+    ASSERT_EQ(3, steps);
+    ASSERT_EQ(3, utest_fixture->doc->line_count);
+    ASSERT_TRUE(line_eq(utest_fixture->doc, 0, "hello"));
+    ASSERT_TRUE(line_eq(utest_fixture->doc, 1, "big"));
+    ASSERT_TRUE(line_eq(utest_fixture->doc, 2, "world"));
+
+    steps = 0;
+    do {
+        ASSERT_TRUE(brd_doc_redo(utest_fixture->doc, &ei, &nr, &nc, &more, NULL));
+        steps++;
+    } while (more);
+
+    ASSERT_EQ(3, steps);
+    ASSERT_EQ(1, utest_fixture->doc->line_count);
+    ASSERT_TRUE(line_eq(utest_fixture->doc, 0, "helrld"));
+}
+
+/* ══════════════════════════════════════════════════════════════════════
+ * Loading from BrdFile — clean-line editing activates on first touch
+ * ══════════════════════════════════════════════════════════════════════ */
+
+UTEST_F(DocFixture, EditingCleanLineFromFileWorks)
+{
+    const uint8_t content[] = "hello\nworld\n";
+    BrdFile *f = make_file(content, sizeof content - 1);
+    BrdDoc  *doc = brd_doc_from_file(f, utest_fixture->pool);
+    ASSERT_EQ(2, doc->line_count);
+    ASSERT_TRUE(line_eq(doc, 0, "hello"));
+    ASSERT_FALSE(brd_doc_line(doc, 0)->flags & BRD_LF_ACTIVE);
+
+    BrdEditInfo ei; int nr, nc;
+    brd_doc_insert_cp(doc, 0, 5, '!', &ei, &nr, &nc);
+
+    ASSERT_TRUE(brd_doc_line(doc, 0)->flags & BRD_LF_ACTIVE);
+    ASSERT_TRUE(line_eq(doc, 0, "hello!"));
+    ASSERT_TRUE(line_eq(doc, 1, "world"));
+
+    brd_doc_close(doc);
+    brd_file_close(f);
+}
+
+/* ══════════════════════════════════════════════════════════════════════
+ * NEW: faithful-save foundation
+ * ══════════════════════════════════════════════════════════════════════ */
+
+/* Clean lines must be zero-copy views straight into the file buffer. */
+UTEST_F(DocFixture, CleanLineIsRawBufferView)
+{
+    const uint8_t content[] = "first\r\nsecond\r\n";
+    BrdFile *f = make_file(content, sizeof content - 1);
+    BrdDoc  *doc = brd_doc_from_file(f, utest_fixture->pool);
+
+    for (int i = 0; i < doc->line_count; i++) {
+        BrdLineBytes lb = brd_doc_line_bytes(doc, i);
+        ASSERT_TRUE(lb.ptr == f->raw_buf + brd_doc_line(doc, i)->raw_off);
+        ASSERT_TRUE(lb.len == brd_doc_line(doc, i)->raw_len);
+    }
+
+    brd_doc_close(doc);
+    brd_file_close(f);
+}
+
+/* Edit every line of a file full of broken bytes, undo the edits, then
+ * re-encode every line through the codec: the result must equal the
+ * ORIGINAL raw bytes byte-for-byte (escape round-trip end to end). */
+UTEST_F(DocFixture, ActivatedBrokenLinesRoundTripByteExact)
+{
+    /* line0: invalid 0x80; line1: WTF-8 surrogate sequence ED B2 80;
+     * line2: valid UTF-8 + overlong C0 AF; */
+    const uint8_t content[] =
+        "a\x80\x80" "b\n"
+        "\xED\xB2\x80" "x\n"
+        "\xD0\xBF\xC0\xAF\n";
+    BrdFile *f = make_file(content, sizeof content - 1);
+    BrdDoc  *doc = brd_doc_from_file(f, utest_fixture->pool);
+    ASSERT_EQ(3, doc->line_count);
+
+    BrdEditInfo ei; int nr, nc;
+    for (int i = 0; i < doc->line_count; i++) {
+        brd_doc_insert_cp(doc, i, 0, 'Z', &ei, &nr, &nc);
+        ASSERT_TRUE(brd_doc_line(doc, i)->flags & BRD_LF_ACTIVE);
+    }
+    /* Undo each insert (one per coalesced group; groups were sealed by
+     * ENTER-free typing across different rows — undo until each line's
+     * edit is gone). */
+    for (int i = 0; i < 3; i++)
+        ASSERT_TRUE(brd_doc_undo(doc, &ei, &nr, &nc, NULL, NULL));
+
+    for (int i = 0; i < doc->line_count; i++) {
+        BrdLineBytes lb = brd_doc_line_bytes(doc, i);
+        size_t el = 0;
+        uint8_t *enc = brd_wtf8_encode(BRD_ENC_UTF8, lb.ptr, lb.len, &el);
+        ASSERT_TRUE(enc != NULL);
+
+        const BrdRawLine *rl = &f->raw_lines[i];
+        ASSERT_EQ((size_t)rl->len, el);
+        ASSERT_EQ(0, memcmp(enc, f->raw_buf + rl->off, rl->len));
+        free(enc);
+    }
+
+    brd_doc_close(doc);
+    brd_file_close(f);
+}
+
+/* An edited line re-encodes to the original bytes plus exactly the
+ * inserted bytes — the invariant the save path will rely on.
+ * Column spaces differ by line state: a CLEAN line reports its RAW byte
+ * length (4 here) until activated; edit columns are INTERNAL (the two
+ * broken bytes decode to two 3-byte escapes, so "ab" starts at internal
+ * byte 6 — where '!' is inserted below). The platform always takes
+ * columns from the rendered (internal-space) cluster map. */
+UTEST_F(DocFixture, EditedLineEncodesToRawPlusEdits)
+{
+    const uint8_t content[] = "\x80\x80" "ab\n";   /* 2 invalid bytes + "ab" */
+    BrdFile *f = make_file(content, sizeof content - 1);
+    BrdDoc  *doc = brd_doc_from_file(f, utest_fixture->pool);
+
+    ASSERT_EQ(4u, brd_doc_line_len(doc, 0));   /* raw length, still clean */
+
+    BrdEditInfo ei; int nr, nc;
+    brd_doc_insert_cp(doc, 0, 6, '!', &ei, &nr, &nc);
+    ASSERT_TRUE(brd_doc_line(doc, 0)->flags & BRD_LF_ACTIVE);
+
+    BrdLineBytes lb = brd_doc_line_bytes(doc, 0);
+    size_t el = 0;
+    uint8_t *enc = brd_wtf8_encode(BRD_ENC_UTF8, lb.ptr, lb.len, &el);
+    ASSERT_TRUE(enc != NULL);
+
+    const uint8_t want[] = { 0x80, 0x80, '!', 'a', 'b' };
+    ASSERT_EQ(5u, el);
+    ASSERT_EQ(0, memcmp(enc, want, 5));
+    free(enc);
+
+    brd_doc_close(doc);
+    brd_file_close(f);
+}
+
+/* content_version must be monotonic across every mutation kind,
+ * including undo and redo. */
+UTEST_F(DocFixture, ContentVersionMonotonic)
+{
+    BrdDoc *doc = utest_fixture->doc;
+    uint32_t v = doc->content_version;
+
+    BrdEditInfo ei; int nr, nc;
+    brd_doc_insert_cp(doc, 0, 0, 'a', &ei, &nr, &nc);
+    ASSERT_GT(doc->content_version, v); v = doc->content_version;
+
+    brd_doc_enter(doc, 0, 1, &ei, &nr, &nc);
+    ASSERT_GT(doc->content_version, v); v = doc->content_version;
+
+    brd_doc_backspace(doc, 1, 0, 1, &ei, &nr, &nc);
+    ASSERT_GT(doc->content_version, v); v = doc->content_version;
+
+    ASSERT_TRUE(brd_doc_undo(doc, &ei, &nr, &nc, NULL, NULL));
+    ASSERT_GT(doc->content_version, v); v = doc->content_version;
+
+    ASSERT_TRUE(brd_doc_redo(doc, &ei, &nr, &nc, NULL, NULL));
+    ASSERT_GT(doc->content_version, v);
+}
+
+/* cells scalar starts unknown and goes stale on edit (plumbing for the
+ * render milestone). */
+UTEST_F(DocFixture, CellsStartUnknownAndStaleOnEdit)
+{
+    BrdDoc *doc = utest_fixture->doc;
+    ASSERT_EQ(BRD_CELLS_UNKNOWN, brd_doc_line(doc, 0)->cells);
+
+    BrdEditInfo ei; int nr, nc;
+    brd_doc_insert_cp(doc, 0, 0, 'a', &ei, &nr, &nc);
+    BrdLine *ln = brd_doc_line(doc, 0);
+    ASSERT_EQ(BRD_CELLS_UNKNOWN, ln->cells);
+    ASSERT_TRUE(ln->flags & BRD_LF_CELLS_STALE);
+    ASSERT_TRUE(ln->flags & BRD_LF_DERIV_STALE);
+}
+
+/* ══════════════════════════════════════════════════════════════════════
+ * Text extraction
+ * ══════════════════════════════════════════════════════════════════════ */
+
+UTEST_F(DocFixture, GetTextRangeSingleLineSubstring)
+{
+    int col = 0;
+    type_text(utest_fixture->doc, 0, &col, "hello world");
+
+    uint32_t len = 0;
+    uint8_t *text = brd_doc_get_text_range(utest_fixture->doc, 0, 6, 0, 11, &len);
+    ASSERT_EQ(5u, len);
+    ASSERT_EQ(0, memcmp(text, "world", 5));
+    free(text);
+}
+
+UTEST_F(DocFixture, GetTextRangeSpansMultipleLinesWithCRLF)
+{
+    int col = 0;
+    type_text(utest_fixture->doc, 0, &col, "helloworld");
+    BrdEditInfo ei; int nr, nc;
+    brd_doc_enter(utest_fixture->doc, 0, 5, &ei, &nr, &nc);
+
+    uint32_t len = 0;
+    uint8_t *text = brd_doc_get_text_range(utest_fixture->doc, 0, 3, 1, 2, &len);
+    ASSERT_EQ(6u, len);
+    ASSERT_EQ(0, memcmp(text, "lo\r\nwo", 6));
+    free(text);
+}
+
+UTEST_F(DocFixture, GetTextRangeEmptySelectionReturnsNull)
+{
+    int col = 0;
+    type_text(utest_fixture->doc, 0, &col, "abc");
+    uint32_t len = 0xFFFFFFFFu;
+    uint8_t *text = brd_doc_get_text_range(utest_fixture->doc, 0, 2, 0, 2, &len);
+    ASSERT_EQ(0u, len);
+    ASSERT_TRUE(text == NULL);
+}
+
+UTEST_MAIN()
