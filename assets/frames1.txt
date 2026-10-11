@@ -1,0 +1,9 @@
+┌──────────────┐
+│ 📁 Documents │
+│ 📁 Downloads │
+│ 📄 file.txt  │
+│ 📄 readme.md │
+├──────────────┤
+│ [F1] Help    │
+│ [F10] Exit   │
+└──────────────┘

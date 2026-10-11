@@ -1,0 +1,9 @@
+┌──────────────┐
+│▶ 📁 Projects │
+│  📁 Archive  │
+│  📄 notes.txt│
+│  📄 todo.md  │
+├──────────────┤
+│ ⚙️ Settings  │
+│ 🚪 Exit      │
+└──────────────┘
