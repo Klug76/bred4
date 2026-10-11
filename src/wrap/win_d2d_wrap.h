@@ -51,11 +51,25 @@ HRESULT brd_dw_create_text_format(BrdDWFactory *f, const WCHAR *family,
                                  float size_px, BrdTextFormat **out);
 void    brd_dw_text_format_release(BrdTextFormat *fmt);
 
+/* Pick the first family from `candidates` that is installed in the
+ * system font collection (missing fonts silently fall back to wrong
+ * metrics inside DWrite layouts). Returns the index of the match, or
+ * -1 when none is present. */
+int     brd_dw_pick_font_family(BrdDWFactory *f,
+                                const WCHAR *const *candidates,
+                                UINT32 count);
+
 /* Monospace cell metrics: cell_w from 12 'M' snapped to 1/3 px (keeps
  * ClearType subpixel phase), line height and baseline ascent from "Mg". */
 void    brd_dw_measure_cell(BrdDWFactory *f, BrdTextFormat *fmt,
                             float *out_cell_w, float *out_line_h,
                             float *out_ascent);
+
+/* Baseline of a one-line "Mg" layout for this format. Fonts differ in
+ * ascent; per-slot baselines let the renderer put every font segment
+ * on the same row baseline. */
+void    brd_dw_measure_ascent(BrdDWFactory *f, BrdTextFormat *fmt,
+                              float *out_ascent);
 
 /* ── text layout ─────────────────────────────────────────────────────── */
 
@@ -100,16 +114,22 @@ typedef struct {
     UINT32 text_pos;   /* UTF-16 offset within the drawn text   */
     float  left;       /* px from cell 0 of the line            */
     UINT16 cols;       /* grid cells the cluster must occupy    */
+    UINT8  dim;        /* drawn with dim_brush (invisible chars) */
+    UINT8  pad[3];
 } BrdGlyphCluster;
 
 /* Draw `layout` through the custom IDWriteTextRenderer: every glyph
  * run's advances are rewritten so each cluster starts at its grid
  * position (first-glyph advance = cols*cell_w minus the natural tail),
  * glyph offsets are zeroed and the run origin is snapped to 1/3 px.
- * This is the single place that forces DirectWrite onto our grid. */
+ * This is the single place that forces DirectWrite onto our grid.
+ * origin_y is the layout's top-left corner: DWrite adds the line
+ * baseline itself before DrawGlyphRun. Clusters flagged dim are inked
+ * with dim_brush (NULL dim_brush: everything with brush). The renderer
+ * splits runs by dim-ness, one DrawGlyphRun per maximal sub-run. */
 void    brd_dw_draw_grid_text(BrdRenderTarget *rt, BrdTextLayout *layout,
-                              float origin_x, float baseline_y,
-                              BrdBrush *brush,
+                              float origin_x, float origin_y,
+                              BrdBrush *brush, BrdBrush *dim_brush,
                               const BrdGlyphCluster *clusters, UINT32 count,
                               float cell_w);
 

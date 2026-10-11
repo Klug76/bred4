@@ -6,6 +6,9 @@
  * OutputDebugStringW and bred4_dbg.log next to the exe (never in the
  * working directory). Release builds stay silent by default; the level
  * is runtime-adjustable, so a Release binary can be switched on too.
+ *
+ * The unhandled-exception filter (win_log_init) and the exit records
+ * bypass the level gate: a crash or shutdown is always logged.
  */
 
 typedef enum {

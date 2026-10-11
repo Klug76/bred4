@@ -1,3 +1,4 @@
+#define _CRT_SECURE_NO_WARNINGS
 #include "win_edit_renderer.h"
 #include "wrap/win_d2d_wrap.h"
 #include "platform/win32/win_log.h"
@@ -6,6 +7,7 @@
 #include "core/brd_wtf8.h"
 #include <stdlib.h>
 #include <string.h>
+#include <stdio.h>
 #include <math.h>
 
 /*
@@ -31,19 +33,25 @@
 #define PAD_LEFT_PX        4.0f
 #define PAD_TOP_PX         2.0f
 #define PAD_RIGHT_CELLS    2.0f    /* room for the EOL markers      */
+#define GUTTER_MIN_DIGITS  5       /* 4-digit line numbers + 1 reserve */
 #define SLICE_MARGIN_CELLS 4
 #define CACHE_SLOTS        128
 
 enum { FONT_BASE = 0, FONT_CJK = 1, FONT_SYMBOL = 2, FONT_COUNT = 3 };
 
-static const WCHAR *k_font_families[FONT_COUNT] = {
-    L"Consolas", L"Meiryo", L"Segoe UI Symbol"
+static const WCHAR *k_font_candidates[FONT_COUNT][5] = {
+    { L"Consolas", L"Cascadia Code", L"Courier New", NULL },
+    { L"Meiryo", L"Yu Gothic", L"MS Gothic", L"Segoe UI", NULL },
+    { L"Segoe UI Symbol", L"Segoe UI", NULL },
 };
 
-static const BrdColor COL_BG    = { 1.0f, 1.0f, 1.0f, 1.0f };
-static const BrdColor COL_TEXT  = { 0.0f, 0.0f, 0.0f, 1.0f };
-static const BrdColor COL_CARET = { 0.0f, 0.0f, 0.0f, 1.0f };
-static const BrdColor COL_DIM   = { 0.55f, 0.55f, 0.55f, 1.0f };
+static WCHAR g_font_families[FONT_COUNT][64];
+
+static const BrdColor COL_BG       = { 1.0f, 1.0f, 1.0f, 1.0f };
+static const BrdColor COL_TEXT     = { 0.0f, 0.0f, 0.0f, 1.0f };
+static const BrdColor COL_CARET    = { 0.0f, 0.0f, 0.0f, 1.0f };
+static const BrdColor COL_DIM      = { 0.55f, 0.55f, 0.55f, 1.0f };
+static const BrdColor COL_GUTTER   = { 0.94f, 0.94f, 0.94f, 1.0f };
 
 typedef struct {
     uint32_t u16_off;    /* segment text inside the row's UTF-16 buffer */
@@ -81,10 +89,13 @@ struct EditRenderer {
     BrdTextFormat   *fmt[FONT_COUNT];
     BrdRenderTarget *rt;
     BrdBrush        *brush_text, *brush_bg, *brush_caret, *brush_dim;
+    BrdBrush        *brush_gutter;
 
     UINT     dpi;
+    float    font_pt;
     float    font_px;
     float    cell_w, line_h, ascent;
+    float    font_ascent[FONT_COUNT];   /* baseline per font slot      */
     uint32_t font_version;
     HWND     hwnd;
     UINT     width, height;
@@ -110,9 +121,30 @@ static bool grow(void **p, uint32_t *cap, uint32_t need, size_t elem)
     return true;
 }
 
-static uint32_t viewport_cells(const EditRenderer *r)
+/* Gutter width in px: line-number digits (>= GUTTER_MIN_DIGITS) plus
+ * one cell of padding on each side. */
+static float gutter_w(const EditRenderer *r, const BrdDoc *doc)
 {
-    float w = (float)r->width - PAD_LEFT_PX - PAD_RIGHT_CELLS * r->cell_w;
+    int lines = doc ? doc->line_count : 1;
+    int digits = GUTTER_MIN_DIGITS;
+    while (lines >= 100) {
+        lines /= 10;
+        digits++;
+    }
+    return (float)(digits + 2) * r->cell_w;
+}
+
+/* Client x where span coordinates (cells from the line start) begin. */
+static float origin_x(const EditRenderer *r, const BrdView *view)
+{
+    return gutter_w(r, view->doc) + PAD_LEFT_PX
+         - (float)view->h_scroll * r->cell_w;
+}
+
+static uint32_t viewport_cells(const EditRenderer *r, const BrdDoc *doc)
+{
+    float w = (float)r->width - gutter_w(r, doc) - PAD_LEFT_PX
+            - PAD_RIGHT_CELLS * r->cell_w;
     if (w <= 0.0f || r->cell_w <= 0.0f) return 1;
     return (uint32_t)(w / r->cell_w) + 1u;
 }
@@ -157,6 +189,7 @@ static void release_device_resources(EditRenderer *r)
     brd_d2d_brush_release(r->brush_bg);    r->brush_bg    = NULL;
     brd_d2d_brush_release(r->brush_caret); r->brush_caret = NULL;
     brd_d2d_brush_release(r->brush_dim);   r->brush_dim   = NULL;
+    brd_d2d_brush_release(r->brush_gutter); r->brush_gutter = NULL;
     brd_d2d_target_release(r->rt);
     r->rt = NULL;
 }
@@ -171,11 +204,28 @@ static bool create_device_resources(EditRenderer *r)
     if (FAILED(brd_d2d_target_create_brush(r->rt, COL_TEXT, &r->brush_text))
         || FAILED(brd_d2d_target_create_brush(r->rt, COL_BG, &r->brush_bg))
         || FAILED(brd_d2d_target_create_brush(r->rt, COL_CARET, &r->brush_caret))
-        || FAILED(brd_d2d_target_create_brush(r->rt, COL_DIM, &r->brush_dim))) {
+        || FAILED(brd_d2d_target_create_brush(r->rt, COL_DIM, &r->brush_dim))
+        || FAILED(brd_d2d_target_create_brush(r->rt, COL_GUTTER,
+                                              &r->brush_gutter))) {
         release_device_resources(r);
         return false;
     }
     return true;
+}
+
+static void pick_font_families(EditRenderer *r)
+{
+    for (int i = 0; i < FONT_COUNT; i++) {
+        UINT32 n = 0;
+        while (k_font_candidates[i][n] != NULL) n++;
+        int pick = brd_dw_pick_font_family(r->dw, k_font_candidates[i], n);
+        const WCHAR *name = pick >= 0
+            ? k_font_candidates[i][pick] : k_font_candidates[i][0];
+        wcsncpy(g_font_families[i], name, 63);
+        g_font_families[i][63] = 0;
+        win_log(WIN_LOG_INFO, "font slot %d: '%ls'%s", i,
+                g_font_families[i], pick < 0 ? " (not found, default)" : "");
+    }
 }
 
 static void rebuild_fonts(EditRenderer *r)
@@ -183,11 +233,14 @@ static void rebuild_fonts(EditRenderer *r)
     for (int i = 0; i < FONT_COUNT; i++) {
         brd_dw_text_format_release(r->fmt[i]);
         r->fmt[i] = NULL;
-        brd_dw_create_text_format(r->dw, k_font_families[i],
+        brd_dw_create_text_format(r->dw, g_font_families[i],
                                   r->font_px, &r->fmt[i]);
+        brd_dw_measure_ascent(r->dw, r->fmt[i], &r->font_ascent[i]);
     }
     brd_dw_measure_cell(r->dw, r->fmt[FONT_BASE],
                         &r->cell_w, &r->line_h, &r->ascent);
+    win_log(WIN_LOG_INFO, "ascent: %.2f / %.2f / %.2f",
+            r->font_ascent[0], r->font_ascent[1], r->font_ascent[2]);
     r->font_version++;
 
     for (int i = 0; i < CACHE_SLOTS; i++)
@@ -214,14 +267,16 @@ static void coerce_segment(EditRenderer *r, RowCache *c, RowSegment *seg,
     uint32_t met_count = brd_dw_text_layout_cluster_metrics(
         layout, r->mets, seg->u16_len);
 
-    /* walk DW cluster metrics and our slice clusters together */
+    /* walk DW cluster metrics and our slice clusters together; the
+     * metrics are SEGMENT-relative (the layout was built from the
+     * segment text), so are the cluster positions below */
     uint32_t dw_i = 0, dw_pos = 0;
     uint32_t wide_count = 0;
     float left = c->spans[seg->first_cl].left;
 
     for (uint32_t k = 0; k < seg->cl_count; k++) {
         uint32_t i = seg->first_cl + k;
-        uint32_t cl_start = c->slice_cl[i].u16_off;
+        uint32_t cl_start = c->slice_cl[i].u16_off - seg->u16_off;
         uint32_t cl_end   = cl_start + c->slice_cl[i].u16_len;
 
         float w = 0.0f;
@@ -240,11 +295,21 @@ static void coerce_segment(EditRenderer *r, RowCache *c, RowSegment *seg,
             cells = ents[ent_base + k].cells;          /* grid arithmetic */
         else if (c->slice_cl[i].kind == BRD_CLUSTER_ESCAPE)
             cells = 1;   /* D6: escapes are one cell, font disagrees */
-        else if (covered)
-            cells = (uint32_t)lroundf(w / r->cell_w);
-        else
-            cells = ents[ent_base + k].cells;           /* defensive */
-        if (cells == 0) cells = 1;
+        else {
+            uint32_t map_cells = ents[ent_base + k].cells;
+            if (map_cells >= 2u) {
+                /* wide by EAW/grid decision: the grid wins — a fallback
+                 * font (or narrow RI glyphs) must not shrink or grow it */
+                cells = map_cells;
+            } else {
+                /* narrow/ambiguous estimate: measured refinement, at
+                 * most 2 cells (VS16-style presentation growth, junk
+                 * font protection) */
+                cells = (uint32_t)lroundf(w / r->cell_w);
+                if (cells > 2u) cells = 2u;
+                if (cells == 0) cells = 1;
+            }
+        }
 
         c->spans[i].byte_off  = c->slice_cl[i].byte_off;
         c->spans[i].byte_len  = ents[ent_base + k].byte_len;
@@ -254,6 +319,10 @@ static void coerce_segment(EditRenderer *r, RowCache *c, RowSegment *seg,
         c->spans[i].pad       = 0;
         left += c->spans[i].width;
         if (cells >= 2u) wide_count++;
+        if (win_log_get_level() >= WIN_LOG_TRACE)
+            win_log(WIN_LOG_TRACE,
+                    "  seg cl %u: measured %.2f covered=%d -> cells %u",
+                    i, w, (int)covered, cells);
     }
 
     if (wide_count && win_log_get_level() >= WIN_LOG_DEBUG)
@@ -270,13 +339,13 @@ static RowCache *ensure_row_cache(EditRenderer *r, const BrdView *view, int row)
     if (c->valid && c->row == row && c->invis == view->show_invisibles
         && c->doc == view->doc
         && c->h_scroll == view->h_scroll
-        && c->span_cells == viewport_cells(r)
+        && c->span_cells == viewport_cells(r, view->doc)
         && c->version == view->doc->content_version
         && c->font_version == r->font_version)
         return c;
 
     uint32_t first     = view->h_scroll > 0 ? (uint32_t)view->h_scroll : 0;
-    uint32_t span      = viewport_cells(r);
+    uint32_t span      = viewport_cells(r, view->doc);
 
     BrdDeriv *d = brd_grid_ensure_map(view->doc, row, first, span);
     if (!d) return NULL;
@@ -320,7 +389,12 @@ static RowCache *ensure_row_cache(EditRenderer *r, const BrdView *view, int row)
     uint32_t n = brd_grid_slice_to_utf16(
         lb.ptr + off, len, d->clusters[lo].first_cell, c->invis,
         c->u16, c->slice_cl, n_cl);
-    if (n != n_cl) return NULL;
+    if (n != n_cl) {
+        win_log(WIN_LOG_DEBUG,
+                "row %d: utf16 clusters %u != map %u (off %u len %u)",
+                row, n, n_cl, off, len);
+        return NULL;
+    }
     c->cl_count   = n;
     c->span_count = n;
     c->u16_len    = c->slice_cl[n - 1].u16_off + c->slice_cl[n - 1].u16_len;
@@ -343,7 +417,11 @@ static RowCache *ensure_row_cache(EditRenderer *r, const BrdView *view, int row)
         c->segs[0].cl_count = n;
         c->segs[0].slot     = FONT_BASE;
     } else {
-        /* segments: contiguous runs of clusters in the same font */
+        /* segments: contiguous runs of clusters in the same font; spans
+         * chain cumulatively from the first segment's EAW anchor so a
+         * mid-slice coercion divergence can never open a gap or overlap
+         * between segments */
+        float cursor = (float)ents[0].first_cell * r->cell_w;
         c->seg_count = 0;
         for (uint32_t i = 0; i < n; ) {
             uint8_t slot = cluster_font_slot(lb.ptr + off, len,
@@ -363,9 +441,9 @@ static RowCache *ensure_row_cache(EditRenderer *r, const BrdView *view, int row)
             seg->cl_count = j - i + 1;
             seg->slot     = slot;
 
-            /* anchor the first coerced span at the EAW estimate */
-            c->spans[i].left = (float)ents[i].first_cell * r->cell_w;
+            c->spans[i].left = cursor;
             coerce_segment(r, c, seg, ents, i);
+            cursor = c->spans[j].left + c->spans[j].width;
             i = j + 1;
         }
     }
@@ -378,6 +456,20 @@ static RowCache *ensure_row_cache(EditRenderer *r, const BrdView *view, int row)
                 "row %d: layout %u cells exceeds slice (span %u)",
                 row, slice_cells, span);
 
+    win_log(WIN_LOG_TRACE,
+            "row %d built: spans %u clusters %u segs %u len %u first_left %.1f last_right %.1f",
+            row, c->span_count, c->cl_count, c->seg_count, c->line_len,
+            c->spans[0].left,
+            c->spans[c->span_count - 1].left + c->spans[c->span_count - 1].width);
+
+    if (win_log_get_level() >= WIN_LOG_TRACE) {
+        for (uint32_t i = 0; i < c->span_count; i++)
+            win_log(WIN_LOG_TRACE,
+                    "row %d span[%u]: off=%u cells=%u left=%.1f w=%.1f",
+                    row, i, c->spans[i].byte_off, c->spans[i].cells,
+                    c->spans[i].left, c->spans[i].width);
+    }
+
     c->valid = true;
     return c;
 }
@@ -385,9 +477,9 @@ static RowCache *ensure_row_cache(EditRenderer *r, const BrdView *view, int row)
 /* ── frame ─────────────────────────────────────────────────────────── */
 
 static void draw_row(EditRenderer *r, const BrdView *view, RowCache *c,
-                     float baseline_y)
+                     float top_y)
 {
-    float origin_x = PAD_LEFT_PX - (float)view->h_scroll * r->cell_w;
+    float x0 = origin_x(r, view);
 
     for (uint32_t s = 0; s < c->seg_count; s++) {
         RowSegment *seg = &c->segs[s];
@@ -400,21 +492,26 @@ static void draw_row(EditRenderer *r, const BrdView *view, RowCache *c,
             r->draw_cl[k].text_pos = c->slice_cl[i].u16_off - seg->u16_off;
             r->draw_cl[k].left     = c->spans[i].left;
             r->draw_cl[k].cols     = c->spans[i].cells;
+            r->draw_cl[k].dim      = c->slice_cl[i].marker != 0;
         }
         BrdTextLayout *layout = NULL;
         if (FAILED(brd_dw_create_text_layout(
                 r->dw, c->u16 + seg->u16_off, seg->u16_len,
                 r->fmt[seg->slot], (float)r->width, r->line_h, &layout)))
             continue;
-        brd_dw_draw_grid_text(r->rt, layout, origin_x, baseline_y,
-                              r->brush_text, r->draw_cl, seg->cl_count,
-                              r->cell_w);
+        /* every font sits on the row's base-font baseline: DWrite adds
+         * its own per-format ascent to the layout origin */
+        float seg_top = top_y
+                      + (r->font_ascent[FONT_BASE] - r->font_ascent[seg->slot]);
+        brd_dw_draw_grid_text(r->rt, layout, x0, seg_top,
+                              r->brush_text, r->brush_dim,
+                              r->draw_cl, seg->cl_count, r->cell_w);
         brd_dw_text_layout_release(layout);
     }
 }
 
 static void draw_eol_markers(EditRenderer *r, const BrdView *view,
-                             RowCache *c, int row, float baseline_y)
+                             RowCache *c, int row, float top_y)
 {
     BrdLine *line = brd_doc_line(view->doc, row);
     uint16_t marks[2];
@@ -427,7 +524,7 @@ static void draw_eol_markers(EditRenderer *r, const BrdView *view,
 
     float line_end = brd_grid_col_to_x(c->spans, c->span_count,
                                        c->line_len, c->line_len);
-    float x = PAD_LEFT_PX + line_end - (float)view->h_scroll * r->cell_w;
+    float x = origin_x(r, view) + line_end;
     if (x > (float)r->width) return;
 
     BrdTextLayout *layout = NULL;
@@ -442,9 +539,43 @@ static void draw_eol_markers(EditRenderer *r, const BrdView *view,
         cl[i].left    = (float)i * r->cell_w;
         cl[i].cols    = 1;
     }
-    brd_dw_draw_grid_text(r->rt, layout, x, baseline_y,
-                          r->brush_dim, cl, n, r->cell_w);
+    brd_dw_draw_grid_text(r->rt, layout, x, top_y,
+                          r->brush_dim, NULL, cl, n, r->cell_w);
     brd_dw_text_layout_release(layout);
+}
+
+/* Gutter: filled band + right-aligned 1-based line numbers. Painted
+ * after the text so glyphs scrolled under it stay covered. */
+static void draw_gutter(EditRenderer *r, const BrdView *view,
+                        int first_row, int last_row)
+{
+    float gw = gutter_w(r, view->doc);
+    brd_d2d_target_fill_rect(r->rt, 0.0f, 0.0f, gw, (float)r->height,
+                             r->brush_gutter);
+
+    WCHAR num[16];
+    BrdGlyphCluster cl[16];
+    for (int row = first_row; row < last_row; row++) {
+        int len = swprintf(num, 16, L"%d", row + 1);
+        if (len <= 0) continue;
+        for (int i = 0; i < len; i++) {
+            cl[i].text_pos = (uint32_t)i;
+            cl[i].left     = (float)i * r->cell_w;
+            cl[i].cols     = 1;
+        }
+        BrdTextLayout *layout = NULL;
+        if (FAILED(brd_dw_create_text_layout(r->dw, num, (uint32_t)len,
+                                             r->fmt[FONT_BASE], gw,
+                                             r->line_h, &layout)))
+            continue;
+        float top_y = PAD_TOP_PX
+                    + (float)(row - view->v_scroll) * r->line_h;
+        brd_dw_draw_grid_text(r->rt, layout,
+                              gw - ((float)len + 1.0f) * r->cell_w, top_y,
+                              r->brush_dim, NULL, cl, (uint32_t)len,
+                              r->cell_w);
+        brd_dw_text_layout_release(layout);
+    }
 }
 
 static void d2d_draw(EditRenderer *r, HWND hwnd, const BrdView *view)
@@ -466,27 +597,74 @@ static void d2d_draw(EditRenderer *r, HWND hwnd, const BrdView *view)
     for (int row = first_row; row < last_row; row++) {
         RowCache *c = ensure_row_cache(r, view, row);
         if (!c) continue;
-        float baseline_y = PAD_TOP_PX
-                         + (float)(row - view->v_scroll) * r->line_h
-                         + r->ascent;
-        draw_row(r, view, c, baseline_y);
+        /* layout->Draw takes the row top; DWrite adds the line
+         * baseline itself (ascent) before DrawGlyphRun */
+        float top_y = PAD_TOP_PX
+                    + (float)(row - view->v_scroll) * r->line_h;
+        draw_row(r, view, c, top_y);
         if (view->show_invisibles)
-            draw_eol_markers(r, view, c, row, baseline_y);
+            draw_eol_markers(r, view, c, row, top_y);
+    }
+
+    draw_gutter(r, view, first_row, last_row);
+
+    /* end-of-document marker: dim hollow-square glyph right after the
+     * last line's content and its EOL arrows */
+    if (view->show_invisibles && view->doc->line_count > 0) {
+        int last = view->doc->line_count - 1;
+        if (last >= first_row && last < last_row) {
+            BrdLine *line = brd_doc_line(view->doc, last);
+            RowCache *c = ensure_row_cache(r, view, last);
+            if (c) {
+                uint32_t marks = 0;
+                if (line->eol == BRD_EOL_LF || line->eol == BRD_EOL_CRLF) marks++;
+                if (line->eol == BRD_EOL_CR || line->eol == BRD_EOL_CRLF) marks++;
+                float x = origin_x(r, view)
+                        + brd_grid_col_to_x(c->spans, c->span_count,
+                                            c->line_len, c->line_len)
+                        + (float)marks * r->cell_w;
+                if (x < (float)r->width) {
+                    static const WCHAR k_eof_cp = 0x25A1;    /* WHITE SQUARE */
+                    BrdTextLayout *layout = NULL;
+                    if (SUCCEEDED(brd_dw_create_text_layout(
+                            r->dw, &k_eof_cp, 1, r->fmt[FONT_SYMBOL],
+                            (float)r->width, r->line_h, &layout))) {
+                        BrdGlyphCluster cl;
+                        cl.text_pos = 0;
+                        cl.left     = 0.0f;
+                        cl.cols     = 1;
+                        cl.dim      = 0;
+                        cl.pad[0] = cl.pad[1] = cl.pad[2] = 0;
+                        float top_y = PAD_TOP_PX
+                                    + (float)(last - view->v_scroll) * r->line_h
+                                    + (r->font_ascent[FONT_BASE]
+                                     - r->font_ascent[FONT_SYMBOL]);
+                        brd_dw_draw_grid_text(r->rt, layout, x, top_y,
+                                              r->brush_dim, NULL, &cl, 1,
+                                              r->cell_w);
+                        brd_dw_text_layout_release(layout);
+                    }
+                }
+            }
+        }
     }
 
     if (view->caret_row >= first_row && view->caret_row < last_row) {
         RowCache *c = ensure_row_cache(r, view, view->caret_row);
         if (c) {
-            float x = PAD_LEFT_PX
+            float x = origin_x(r, view)
                     + brd_grid_col_to_x(c->spans, c->span_count,
-                                        (uint32_t)view->caret_col, c->line_len)
-                    - (float)view->h_scroll * r->cell_w;
-            if (x >= PAD_LEFT_PX - 1.0f && x < (float)r->width) {
+                                        (uint32_t)view->caret_col, c->line_len);
+            if (x >= gutter_w(r, view->doc) && x < (float)r->width) {
                 float y = PAD_TOP_PX
                         + (float)(view->caret_row - view->v_scroll) * r->line_h;
                 brd_d2d_target_fill_rect(r->rt, x, y + 1.0f,
                                          2.0f, r->line_h - 2.0f,
                                          r->brush_caret);
+                if (win_log_get_level() >= WIN_LOG_DEBUG)
+                    win_log(WIN_LOG_DEBUG,
+                            "caret draw: row=%d col=%d x=%.1f y=%.1f",
+                            view->caret_row, view->caret_col, x, y + 1.0f);
             }
         }
     }
@@ -502,9 +680,22 @@ static int d2d_pixel_to_col(EditRenderer *r, const BrdView *view,
                             int row, float client_x)
 {
     RowCache *c = ensure_row_cache(r, view, row);
-    if (!c) return 0;
-    float x = client_x - PAD_LEFT_PX + (float)view->h_scroll * r->cell_w;
-    return (int)brd_grid_pixel_to_col(c->spans, c->span_count, x, c->line_len);
+    if (!c) {
+        win_log(WIN_LOG_DEBUG, "p2c row %d: no cache", row);
+        return 0;
+    }
+    float x = client_x - origin_x(r, view);
+    uint32_t col = brd_grid_pixel_to_col(c->spans, c->span_count, x,
+                                         c->line_len);
+    if (col == 0 && x > 1.0f && c->span_count > 0
+        && win_log_get_level() >= WIN_LOG_DEBUG)
+        win_log(WIN_LOG_DEBUG,
+                "p2c row %d: x=%.1f origin=%.1f last.right=%.1f len=%u",
+                row, x, origin_x(r, view),
+                c->spans[c->span_count - 1].left
+                    + c->spans[c->span_count - 1].width,
+                c->line_len);
+    return (int)col;
 }
 
 static int d2d_col_step(EditRenderer *r, const BrdView *view,
@@ -521,7 +712,7 @@ static float d2d_col_to_x(EditRenderer *r, const BrdView *view,
 {
     RowCache *c = ensure_row_cache(r, view, row);
     if (!c) return 0.0f;
-    return PAD_LEFT_PX
+    return origin_x(r, view)
          + brd_grid_col_to_x(c->spans, c->span_count, (uint32_t)col, c->line_len)
          - (float)view->h_scroll * r->cell_w;
 }
@@ -560,7 +751,9 @@ static EditRenderer *d2d_create(HWND hwnd, UINT dpi)
         goto fail;
     r->rp = brd_dw_build_render_params(r->dw);
 
-    r->font_px = FONT_PT * (float)dpi / 72.0f;
+    pick_font_families(r);
+    r->font_pt = FONT_PT;
+    r->font_px = r->font_pt * (float)dpi / 72.0f;
     rebuild_fonts(r);
     if (!r->fmt[FONT_BASE] || r->cell_w <= 0.0f)
         goto fail;
@@ -591,20 +784,35 @@ static void d2d_resize(EditRenderer *r, UINT width, UINT height)
 static void d2d_set_dpi(EditRenderer *r, UINT dpi)
 {
     if (r->dpi == dpi) return;
-    r->dpi    = dpi;
-    r->font_px = FONT_PT * (float)dpi / 72.0f;
+    r->dpi     = dpi;
+    r->font_px = r->font_pt * (float)dpi / 72.0f;
     rebuild_fonts(r);
     win_log(WIN_LOG_INFO, "dpi changed: %u, font %.1f px, cell %.3f",
             dpi, r->font_px, r->cell_w);
 }
 
-static void d2d_get_geometry(EditRenderer *r, float *out_cw, float *out_ch,
+static void d2d_set_zoom(EditRenderer *r, int delta_pt)
+{
+    if (!r || delta_pt == 0) return;
+    float pt = r->font_pt + (float)delta_pt;
+    if (pt < 6.0f)  pt = 6.0f;
+    if (pt > 72.0f) pt = 72.0f;
+    if (pt == r->font_pt) return;
+    r->font_pt = pt;
+    r->font_px = pt * (float)r->dpi / 72.0f;
+    rebuild_fonts(r);
+    win_log(WIN_LOG_INFO, "zoom: %.0f pt, cell %.3f px, line %.3f px",
+            pt, r->cell_w, r->line_h);
+}
+
+static void d2d_get_geometry(EditRenderer *r, const BrdDoc *doc,
+                             float *out_cw, float *out_ch,
                              float *out_pad_left, float *out_pad_top,
                              float *out_pad_right)
 {
     *out_cw       = r ? r->cell_w  : 8.0f;
     *out_ch       = r ? r->line_h : 16.0f;
-    *out_pad_left = PAD_LEFT_PX;
+    *out_pad_left = r ? gutter_w(r, doc) + PAD_LEFT_PX : PAD_LEFT_PX;
     *out_pad_top  = PAD_TOP_PX;
     *out_pad_right = r ? PAD_RIGHT_CELLS * r->cell_w : 16.0f;
 }
@@ -614,6 +822,7 @@ static const EditRendererVtbl k_vtbl = {
     d2d_destroy,
     d2d_resize,
     d2d_set_dpi,
+    d2d_set_zoom,
     d2d_draw,
     d2d_get_geometry,
     d2d_pixel_to_col,

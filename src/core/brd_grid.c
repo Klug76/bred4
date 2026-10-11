@@ -255,7 +255,9 @@ uint32_t brd_grid_slice_to_utf16(const uint8_t *text, uint32_t len,
         out_cl[n].u16_off  = cpos;
         out_cl[n].u16_len  = (uint16_t)(u16 - cpos);
         out_cl[n].kind     = c.kind;
-        out_cl[n].pad      = 0;
+        out_cl[n].marker   = (show_invis && c.kind != BRD_CLUSTER_ESCAPE)
+                           ? (cp == 0x09u ? 2 : (cp == 0x20u ? 1 : 0))
+                           : 0;
         n++;
 
         cell += c.cells;
@@ -278,21 +280,31 @@ static uint32_t span_le(const BrdSpan *s, uint32_t count, uint32_t key)
     return lo == 0 ? 0 : lo - 1;
 }
 
+/* Boundary hits round-trip through float add/sub (origin + left, then
+ * minus origin); a hit within this tolerance resolves to the boundary
+ * itself instead of the neighboring cluster. */
+#define BRD_HIT_EPS 0.01f
+
 uint32_t brd_grid_pixel_to_col(const BrdSpan *spans, uint32_t count,
                                float x, uint32_t line_len)
 {
     if (count == 0) return 0;
     if (x < spans[0].left) return spans[0].byte_off;
-    if (x >= spans[count - 1].left + spans[count - 1].width)
+    if (x + BRD_HIT_EPS >= spans[count - 1].left + spans[count - 1].width)
         return line_len;
 
     uint32_t lo = 0, hi = count;
     while (lo < hi) {
         uint32_t mid = lo + (hi - lo) / 2;
-        if (spans[mid].left <= x) lo = mid + 1;
-        else                     hi = mid;
+        if (spans[mid].left <= x + BRD_HIT_EPS) lo = mid + 1;
+        else                                    hi = mid;
     }
-    return spans[lo - 1].byte_off;
+    const BrdSpan *s = &spans[lo - 1];
+    /* nearest edge of the enclosing cluster: a click in the right half
+     * puts the caret AFTER the cluster */
+    if (x >= s->left + s->width * 0.5f)
+        return s->byte_off + s->byte_len;
+    return s->byte_off;
 }
 
 float brd_grid_col_to_x(const BrdSpan *spans, uint32_t count,
@@ -321,4 +333,16 @@ uint32_t brd_grid_col_step(const BrdSpan *spans, uint32_t count,
     if (spans[i].byte_off == col)
         return i > 0 ? spans[i - 1].byte_off : 0;
     return spans[i].byte_off;
+}
+
+uint32_t brd_grid_char_col(const BrdDeriv *d, uint32_t byte_col)
+{
+    if (!d || d->count == 0) return 0;
+    uint32_t lo = 0, hi = d->count;
+    while (lo < hi) {
+        uint32_t mid = lo + (hi - lo) / 2;
+        if (d->clusters[mid].byte_off < byte_col) lo = mid + 1;
+        else                                      hi = mid;
+    }
+    return lo;
 }

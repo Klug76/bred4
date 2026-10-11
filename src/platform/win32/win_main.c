@@ -9,6 +9,7 @@
 #include "core/brd_doc.h"
 #include "core/brd_grid.h"
 #include <stdlib.h>
+#include <stdio.h>
 
 #define MAIN_WND_CLASS   L"Bred4MainWnd"
 #define IDM_ASSET_FIRST  100
@@ -169,6 +170,12 @@ static void layout_children(void)
     SendMessageW(g_toolbar, WM_SIZE, 0, 0);
     SendMessageW(g_status, WM_SIZE, 0, 0);
 
+    /* status parts: [Ln/Col][char at caret][rest] */
+    int edges[2];
+    edges[0] = w >= 300 ? 150 : w / 2;
+    edges[1] = w;
+    SendMessageW(g_status, SB_SETPARTS, 2, (LPARAM)edges);
+
     RECT rt = { 0 }, rs = { 0 };
     GetWindowRect(g_toolbar, &rt);
     GetWindowRect(g_status, &rs);
@@ -191,6 +198,27 @@ static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         int id = LOWORD(wp);
         if (id >= IDM_ASSET_FIRST && id < IDM_ASSET_FIRST + g_asset_count)
             load_path(g_asset_paths[id - IDM_ASSET_FIRST]);
+        return 0;
+    }
+
+    case BRED4WM_CARET: {
+        int ln, col;
+        win_edit_get_caret(g_edit, &ln, &col);
+        WCHAR buf[64];
+        swprintf(buf, 64, L"Ln %d, Col %d", ln, col);
+        SendMessageW(g_status, SB_SETTEXTW, 0, (LPARAM)buf);
+
+        WCHAR ch[4];
+        win_edit_get_char_at_caret(g_edit, ch, 4);
+        WCHAR hex[16] = L"";
+        if (ch[0]) {
+            uint32_t cp = ch[0];
+            if (cp >= 0xD800u && cp <= 0xDBFFu
+                && ch[1] >= 0xDC00u && ch[1] <= 0xDFFFu)
+                cp = 0x10000u + ((cp - 0xD800u) << 10) + (ch[1] - 0xDC00u);
+            swprintf(hex, 16, L"U+%04X", cp);
+        }
+        SendMessageW(g_status, SB_SETTEXTW, 1, (LPARAM)hex);
         return 0;
     }
 

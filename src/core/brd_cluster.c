@@ -67,6 +67,10 @@ bool brd_cluster_next(const uint8_t *text, uint32_t len, uint32_t off,
             uint32_t acp = brd_wtf8_cp_at(text + after, len - after);
             if (brd_wtf8_is_escape_cp(acp) || !cp_is_pict(acp)) break;
             end += nlen + brd_wtf8_seq_len(text + after, len - after);
+            /* no color ligature on the legacy render path: the fallback
+             * draws each component separately, so the grid must reserve
+             * a cell run per emoji, not one wide glyph for the chain */
+            out->cells = (uint16_t)(out->cells + brd_eaw_cells(acp));
             continue;
         }
         if (cp_is_ri(ncp)) {

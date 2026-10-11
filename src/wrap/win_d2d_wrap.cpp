@@ -45,6 +45,7 @@ struct GridContext {
     float origin_x;
     float cell_w;
     ID2D1SolidColorBrush *brush;
+    ID2D1SolidColorBrush *dim_brush;
 };
 
 static const DWRITE_GLYPH_OFFSET k_zero_offset = { 0.0f, 0.0f };
@@ -187,15 +188,35 @@ HRESULT STDMETHODCALLTYPE GridGlyphRenderer::DrawGlyphRun(
         i = j;
     }
 
-    const BrdGlyphCluster *first = find_cluster(g, run_text_base + cluster_map[0]);
-    float origin_x = g->origin_x + (first ? first->left : 0.0f);
-    origin_x = snap_to_third(origin_x);
-
     run.glyphAdvances = new_advances.data();
     run.glyphOffsets  = new_offsets.data();
 
-    GridGlyphRenderer::g_target->DrawGlyphRun(
-        D2D1::Point2F(origin_x, baseline_y), &run, g->brush, mode);
+    /* one DrawGlyphRun per maximal sub-run of equal dim-ness; ink brush
+     * follows the sub-run's flag, grid positions stay untouched */
+    UINT32 s = 0;
+    while (s < run.glyphCount) {
+        const BrdGlyphCluster *ci = find_cluster(g, run_text_base + cluster_map[s]);
+        bool dim = ci ? ci->dim != 0 : false;
+
+        UINT32 j = s + 1;
+        while (j < run.glyphCount) {
+            const BrdGlyphCluster *cj = find_cluster(g, run_text_base + cluster_map[j]);
+            if ((cj ? cj->dim != 0 : false) != dim) break;
+            j++;
+        }
+
+        DWRITE_GLYPH_RUN sub = run;
+        sub.glyphIndices  = run.glyphIndices + s;
+        sub.glyphAdvances = new_advances.data() + s;
+        sub.glyphOffsets  = new_offsets.data() + s;
+        sub.glyphCount    = j - s;
+
+        float origin_x = snap_to_third(g->origin_x + (ci ? ci->left : 0.0f));
+        GridGlyphRenderer::g_target->DrawGlyphRun(
+            D2D1::Point2F(origin_x, baseline_y), &sub,
+            dim && g->dim_brush ? g->dim_brush : g->brush, mode);
+        s = j;
+    }
     return S_OK;
 }
 
@@ -274,6 +295,27 @@ void brd_dw_text_format_release(BrdTextFormat *fmt)
     if (fmt) as_tf(fmt)->Release();
 }
 
+int brd_dw_pick_font_family(BrdDWFactory *f,
+                            const WCHAR *const *candidates, UINT32 count)
+{
+    IDWriteFontCollection *coll = NULL;
+    if (FAILED(as_dw(f)->GetSystemFontCollection(&coll, TRUE)) || !coll)
+        return -1;
+
+    int found = -1;
+    for (UINT32 i = 0; i < count; i++) {
+        UINT32 index = 0;
+        BOOL exists = FALSE;
+        if (SUCCEEDED(coll->FindFamilyName(candidates[i], &index, &exists))
+            && exists) {
+            found = (int)i;
+            break;
+        }
+    }
+    coll->Release();
+    return found;
+}
+
 void brd_dw_measure_cell(BrdDWFactory *f, BrdTextFormat *fmt,
                          float *out_cell_w, float *out_line_h,
                          float *out_ascent)
@@ -310,6 +352,22 @@ void brd_dw_measure_cell(BrdDWFactory *f, BrdTextFormat *fmt,
 
     win_log(WIN_LOG_INFO, "cell: w=%.3f h=%.3f ascent=%.3f",
             *out_cell_w, *out_line_h, *out_ascent);
+}
+
+void brd_dw_measure_ascent(BrdDWFactory *f, BrdTextFormat *fmt,
+                           float *out_ascent)
+{
+    *out_ascent = 0.0f;
+    const WCHAR k_line[] = L"Mg";
+    IDWriteTextLayout *tmp = NULL;
+    if (FAILED(as_dw(f)->CreateTextLayout(k_line, 2, as_tf(fmt),
+                                          100.0f, 100.0f, &tmp)))
+        return;
+    DWRITE_LINE_METRICS lm = { 0 };
+    UINT32 count = 0;
+    if (SUCCEEDED(tmp->GetLineMetrics(&lm, 1, &count)) && count >= 1)
+        *out_ascent = lm.baseline;
+    tmp->Release();
 }
 
 HRESULT brd_dw_create_text_layout(BrdDWFactory *f, const WCHAR *str,
@@ -419,20 +477,22 @@ void brd_d2d_target_fill_rect(BrdRenderTarget *rt, float x, float y,
 }
 
 void brd_dw_draw_grid_text(BrdRenderTarget *rt, BrdTextLayout *layout,
-                           float origin_x, float baseline_y, BrdBrush *brush,
+                           float origin_x, float origin_y, BrdBrush *brush,
+                           BrdBrush *dim_brush,
                            const BrdGlyphCluster *clusters, UINT32 count,
                            float cell_w)
 {
     if (!rt || !layout || !clusters || count == 0) return;
     GridContext ctx;
-    ctx.clusters = clusters;
-    ctx.count    = count;
-    ctx.origin_x = origin_x;
-    ctx.cell_w   = cell_w;
-    ctx.brush    = as_br(brush);
+    ctx.clusters  = clusters;
+    ctx.count     = count;
+    ctx.origin_x  = origin_x;
+    ctx.cell_w    = cell_w;
+    ctx.brush     = as_br(brush);
+    ctx.dim_brush = as_br(dim_brush);
 
     GridGlyphRenderer::g_target = as_rt(rt);
-    as_tl(layout)->Draw(&ctx, &g_grid_renderer, 0.0f, baseline_y);
+    as_tl(layout)->Draw(&ctx, &g_grid_renderer, 0.0f, origin_y);
     GridGlyphRenderer::g_target = NULL;
 }
 

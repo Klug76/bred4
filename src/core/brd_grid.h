@@ -59,7 +59,7 @@ typedef struct {
     uint32_t u16_off;   /* offset in the converted UTF-16 buffer */
     uint16_t u16_len;
     uint8_t  kind;
-    uint8_t  pad;
+    uint8_t  marker;    /* show_invisibles: 1 = space, 2 = tab; drawn dim */
 } BrdSliceCluster;
 
 /* ── cluster map ─────────────────────────────────────────────────────── */
@@ -103,8 +103,10 @@ uint32_t brd_grid_slice_to_utf16(const uint8_t *text, uint32_t len,
 
 /* ── pixel / column arithmetic over spans ────────────────────────────── */
 
-/* x (px, line-relative) -> byte column at a cluster boundary. Inside a
- * cluster resolves to its leading edge; past the line end -> line_len. */
+/* x (px, line-relative) -> byte column at a cluster boundary. Resolves
+ * to the NEAREST edge of the enclosing cluster (a click in the right
+ * half puts the caret after the cluster); past the line end ->
+ * line_len. */
 uint32_t brd_grid_pixel_to_col(const BrdSpan *spans, uint32_t count,
                                float x, uint32_t line_len);
 
@@ -118,3 +120,7 @@ float brd_grid_col_to_x(const BrdSpan *spans, uint32_t count,
  * [0, line_len]. */
 uint32_t brd_grid_col_step(const BrdSpan *spans, uint32_t count,
                            uint32_t line_len, uint32_t col, int dir);
+
+/* Byte column (cluster boundary) -> cluster index ("character" column
+ * as editors show it). Needs the whole-line map. */
+uint32_t brd_grid_char_col(const BrdDeriv *d, uint32_t byte_col);

@@ -47,8 +47,21 @@ static FILE *ensure_file(void)
     return g_file;
 }
 
+/* Bypasses the level gate: a crash must be logged even in Release. */
+static LONG WINAPI crash_filter(EXCEPTION_POINTERS *ep)
+{
+    g_level = WIN_LOG_ERROR;
+    win_log(WIN_LOG_ERROR, "=== CRASH: code 0x%08lX at address %p ===",
+            (unsigned long)ep->ExceptionRecord->ExceptionCode,
+            ep->ExceptionRecord->ExceptionAddress);
+    if (g_file) fflush(g_file);
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
 void win_log_init(void)
 {
+    SetUnhandledExceptionFilter(crash_filter);
+
 #ifdef _DEBUG
     g_level = WIN_LOG_DEBUG;
     win_log(WIN_LOG_INFO, "=== bred4 start ===");
@@ -60,10 +73,13 @@ void win_log_init(void)
 
 void win_log_shutdown(void)
 {
+    win_log_set_level(WIN_LOG_ERROR);
+    win_log(WIN_LOG_INFO, "=== bred4 exit ===");
     if (g_file) {
         fclose(g_file);
         g_file = NULL;
     }
+    g_level = WIN_LOG_OFF;
 }
 
 void win_log(WinLogLevel level, const char *fmt, ...)
