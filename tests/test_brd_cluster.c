@@ -70,8 +70,8 @@ UTEST(cluster, zwj_pict_chain_glues)
     ASSERT_EQ(18u, n);
     BrdCluster c = at(buf, n, 0, 4, 0);
     EXPECT_EQ(18u, c.byte_len);
-    EXPECT_EQ(2u, c.cells);
-    ASSERT_FALSE(brd_cluster_next(buf, n, 18, 4, 2, &c));
+    EXPECT_EQ(6u, c.cells);    /* sum of component EAW: 3 x 2 */
+    ASSERT_FALSE(brd_cluster_next(buf, n, 18, 4, 6, &c));
 }
 
 UTEST(cluster, zwj_nonpict_does_not_glue)

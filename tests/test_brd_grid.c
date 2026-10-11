@@ -77,6 +77,22 @@ UTEST_F(GridFixture, map_wide_tab_cells)
     }
 }
 
+UTEST_F(GridFixture, char_col_counts_clusters)
+{
+    insert_line(utest_fixture->doc, WIDE_LINE);
+    BrdDeriv *d = brd_grid_ensure_map_whole(utest_fixture->doc, 0);
+    ASSERT_TRUE(d != NULL);
+
+    /* byte offsets 0,1,2,5,6 are cluster boundaries -> indexes 0..4 */
+    ASSERT_EQ(0u, brd_grid_char_col(d, 0));
+    ASSERT_EQ(1u, brd_grid_char_col(d, 1));
+    ASSERT_EQ(2u, brd_grid_char_col(d, 2));
+    ASSERT_EQ(3u, brd_grid_char_col(d, 5));
+    ASSERT_EQ(4u, brd_grid_char_col(d, 6));
+    ASSERT_EQ(5u, brd_grid_char_col(d, 7));
+    ASSERT_EQ(5u, brd_grid_char_col(d, 100));
+}
+
 UTEST_F(GridFixture, line_cells_and_max)
 {
     insert_line(utest_fixture->doc, WIDE_LINE);
@@ -192,14 +208,16 @@ static const BrdSpan SPANS[] = {
 #define SPAN_COUNT 4u
 #define LINE_LEN   8u
 
-UTEST(grid, pixel_to_col_boundaries)
+UTEST(grid, pixel_to_col_nearest_edge)
 {
+    /* nearest edge of the enclosing cluster: left half -> leading,
+     * right half (mid inclusive) -> trailing, boundary -> next cluster */
     EXPECT_EQ(0u, brd_grid_pixel_to_col(SPANS, SPAN_COUNT, 0.0f, LINE_LEN));
-    EXPECT_EQ(0u, brd_grid_pixel_to_col(SPANS, SPAN_COUNT, 5.0f, LINE_LEN));
+    EXPECT_EQ(1u, brd_grid_pixel_to_col(SPANS, SPAN_COUNT, 5.0f, LINE_LEN));
     EXPECT_EQ(1u, brd_grid_pixel_to_col(SPANS, SPAN_COUNT, 10.0f, LINE_LEN));
-    EXPECT_EQ(1u, brd_grid_pixel_to_col(SPANS, SPAN_COUNT, 15.0f, LINE_LEN));
+    EXPECT_EQ(4u, brd_grid_pixel_to_col(SPANS, SPAN_COUNT, 15.0f, LINE_LEN));
     EXPECT_EQ(4u, brd_grid_pixel_to_col(SPANS, SPAN_COUNT, 20.0f, LINE_LEN));
-    EXPECT_EQ(4u, brd_grid_pixel_to_col(SPANS, SPAN_COUNT, 35.0f, LINE_LEN));
+    EXPECT_EQ(7u, brd_grid_pixel_to_col(SPANS, SPAN_COUNT, 35.0f, LINE_LEN));
     EXPECT_EQ(7u, brd_grid_pixel_to_col(SPANS, SPAN_COUNT, 40.0f, LINE_LEN));
     EXPECT_EQ(8u, brd_grid_pixel_to_col(SPANS, SPAN_COUNT, 55.0f, LINE_LEN));
 }
@@ -311,6 +329,40 @@ UTEST(grid, sample_minified_asset_windows_and_slices)
 
     brd_doc_close(doc);
     flo_pool_destroy(pool);
+}
+
+UTEST_F(GridFixture, tab_cjk_line_map_complete)
+{
+    /* the exact sample_lang_jp-style line: tabs, ASCII, CJK, ASCII tail */
+    static const char line[] =
+        "\t\td[\"yes for all\"]\t\t\t= \"\xE3\x81\x99\xE3\x81\xB9\xE3\x81"
+        "\xA6\xE3\x81\xAE\xE9\xAD\x9A\xE3\x81\xAB\xE5\xAF\xBE\xE3\x81\x97"
+        "\xE3\x81\xA6\xE9\x81\xA9\xE7\x94\xA8<br>{0}\";";
+    uint32_t len = (uint32_t)strlen(line);
+    ASSERT_EQ(66u, len);
+    insert_line(utest_fixture->doc, line);
+
+    BrdDeriv *d = brd_grid_ensure_map_whole(utest_fixture->doc, 0);
+    ASSERT_TRUE(d != NULL);
+    ASSERT_TRUE(d->whole);
+
+    /* walk the byte range and count clusters the map must contain */
+    uint32_t off = 0, cell = 0, n = 0;
+    BrdCluster c;
+    while (brd_cluster_next((const uint8_t *)line, len, off, BRD_TAB_SIZE,
+                            cell, &c)) {
+        ASSERT_LT(n, d->count);
+        ASSERT_EQ(off, d->clusters[n].byte_off);
+        ASSERT_EQ(cell, d->clusters[n].first_cell);
+        ASSERT_EQ(c.cells, d->clusters[n].cells);
+        off += c.byte_len;
+        cell += c.cells;
+        n++;
+    }
+    ASSERT_EQ(n, d->count);          /* map misses nothing */
+    ASSERT_EQ(44u, d->count);        /* 2+16+3+3+11+9 clusters */
+    ASSERT_EQ(70u, cell);            /* 8+16+12+3+22+9 cells  */
+    ASSERT_EQ(len, off);
 }
 
 UTEST_MAIN();

@@ -36,7 +36,7 @@ static bool ensure_renderer(void)
     RegisterClassExW(&wc);
 
     g_wnd = CreateWindowExW(0, L"Bred4RenderTest", NULL,
-                            WS_OVERLAPPEDWINDOW, 0, 0, 600, 400,
+                            WS_OVERLAPPEDWINDOW, 0, 0, 1200, 400,
                             NULL, NULL, wc.hInstance, NULL);
     if (!g_wnd) return false;
     g_ren = g_vt->create(g_wnd, 96);
@@ -63,8 +63,16 @@ static float step_width(BrdView *view, int row, uint32_t col, uint32_t next)
 static float cell_w(void)
 {
     float cw, lh, pl, pt, pr;
-    g_vt->get_geometry(g_ren, &cw, &lh, &pl, &pt, &pr);
+    g_vt->get_geometry(g_ren, NULL, &cw, &lh, &pl, &pt, &pr);
     return cw;
+}
+
+/* Text-area origin in client px (gutter + left pad). */
+static float origin_x(const BrdView *view)
+{
+    float cw, lh, pl, pt, pr;
+    g_vt->get_geometry(g_ren, view->doc, &cw, &lh, &pl, &pt, &pr);
+    return pl;
 }
 
 static uint8_t *read_file(const char *name, size_t *out_len)
@@ -132,6 +140,7 @@ UTEST(render, coerced_widths)
 UTEST(render, foo_asset_clusters)
 {
     ASSERT_TRUE(ensure_renderer());
+    win_log_set_level(WIN_LOG_TRACE);
 
     size_t len = 0;
     uint8_t *raw = read_file("foo.txt", &len);
@@ -155,6 +164,11 @@ UTEST(render, foo_asset_clusters)
     /* row 2: "🇯🇵 好" -> the flag pair is ONE cluster of 2 cells */
     ASSERT_EQ(8, g_vt->col_step(g_ren, &view, 2, 0, +1));
     ASSERT_LT(fabsf(step_width(&view, 2, 0, 8) - 2.0f * cell_w()), 0.2f);
+
+    /* row 3: ZWJ family 👩‍💻 is one cluster, one cell run per
+     * component emoji (legacy path draws them separately) */
+    ASSERT_EQ(11, g_vt->col_step(g_ren, &view, 3, 0, +1));
+    ASSERT_LT(fabsf(step_width(&view, 3, 0, 11) - 4.0f * cell_w()), 0.3f);
 
     brd_doc_close(doc);
     brd_file_close(file);
@@ -191,6 +205,90 @@ UTEST(render, frames_asset_box_chars_single_cell)
     brd_doc_close(doc);
     brd_file_close(file);
     flo_pool_destroy(pool);
+}
+
+UTEST(render, lang_jp_line_click_mapping)
+{
+    ASSERT_TRUE(ensure_renderer());
+    win_log_set_level(WIN_LOG_TRACE);
+
+    FloPool *pool = flo_pool_create(4, test_vmem_ops());
+    BrdDoc *doc = brd_doc_new(pool);
+    ASSERT_TRUE(doc != NULL);
+
+    /* the exact reported line: tabs at the start AND in the middle,
+     * a CJK run, then more ASCII */
+    static const uint8_t line[] =
+        "\t\td[\"yes for all\"]\t\t\t= \"\xE3\x81\x99\xE3\x81\xB9\xE3\x81"
+        "\xA6\xE3\x81\xAE\xE9\xAD\x9A\xE3\x81\xAB\xE5\xAF\xBE\xE3\x81\x97"
+        "\xE3\x81\xA6\xE9\x81\xA9\xE7\x94\xA8<br>{0}\";";
+    add_line(doc, line, sizeof(line) - 1);
+
+    BrdView view = { doc, 0, 0, 0, 0, false };
+    float cw = cell_w();
+    float origin = origin_x(&view);
+    uint32_t line_len = (uint32_t)sizeof(line) - 1;
+
+    /* click-simulate across the whole line: col must be monotonic and
+     * the caret x must never overshoot the click by more than one wide
+     * cluster (leading-edge rule) */
+    uint32_t prev_col = 0;
+    float prev_x = 0.0f;
+    for (float x = origin; x < origin + 90.0f * cw; x += 3.0f) {
+        uint32_t col = (uint32_t)g_vt->pixel_to_col(g_ren, &view, 0, x);
+        ASSERT_TRUE(col <= line_len);
+        ASSERT_TRUE(col >= prev_col);
+        float caret_x = g_vt->col_to_x(g_ren, &view, 0, (int)col) - origin;
+        ASSERT_TRUE(caret_x >= prev_x - 0.6f);
+        ASSERT_TRUE(caret_x <= (x - origin) + 2.0f * cw + 0.6f);
+        prev_col = col;
+        prev_x = caret_x;
+    }
+
+    /* boundary symmetry on a tab+CJK line: every cluster boundary maps
+     * to itself through x -> col -> x */
+    win_log_set_level(WIN_LOG_TRACE);
+    uint32_t col = 0;
+    while (col < line_len) {
+        float x = g_vt->col_to_x(g_ren, &view, 0, (int)col);
+        uint32_t back = (uint32_t)g_vt->pixel_to_col(g_ren, &view, 0, x);
+        if ((int)col != (int)back)
+            win_log(WIN_LOG_ERROR,
+                    "symmetry break: col %u -> x %.2f -> col %u",
+                    col, x, (float)back);
+        ASSERT_EQ((int)col, (int)back);
+        uint32_t next = (uint32_t)g_vt->col_step(g_ren, &view, 0, (int)col, +1);
+        ASSERT_TRUE(next > col);
+        col = next;
+    }
+
+    /* tab cells: with the two leading tabs, 'd' must start at cell 8 */
+    float d_x = g_vt->col_to_x(g_ren, &view, 0, 2) - origin;
+    ASSERT_LT(fabsf(d_x - 8.0f * cw), 0.3f);
+
+    brd_doc_close(doc);
+    flo_pool_destroy(pool);
+}
+
+UTEST(render, zoom_rescales_cell)
+{
+    ASSERT_TRUE(ensure_renderer());
+
+    float cw0    = cell_w();
+    g_vt->set_zoom(g_ren, +6);
+    float cw_big = cell_w();
+    ASSERT_TRUE(cw_big > cw0 * 1.2f);
+
+    g_vt->set_zoom(g_ren, -6);
+    ASSERT_LT(fabsf(cell_w() - cw0), 0.01f);
+
+    g_vt->set_zoom(g_ren, -1000);          /* clamps at the 6pt floor   */
+    ASSERT_TRUE(cell_w() < cw0);
+    g_vt->set_zoom(g_ren, +1000);          /* clamps at the 72pt ceiling */
+    ASSERT_TRUE(cell_w() > cw_big);
+
+    g_vt->set_zoom(g_ren, 12 - 72);        /* back to the default 12pt  */
+    ASSERT_LT(fabsf(cell_w() - cw0), 0.01f);
 }
 
 UTEST_STATE();
