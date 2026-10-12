@@ -1,0 +1,17 @@
+foo3: M2 visual - widths, chains, invisibles, mixed EOL
+sandwich: А🇯🇵Б猫В🔥Г
+grid: А日本語Б日本語В
+mixed: Привет👋日本語 ＡＢＣ、。
+halfwidth: ｱｲｳｴｵ ｶﾞｷﾞｸﾞ
+kana kanji: カタカナ ひらがな 憋鬱 𠮷skin: 👍🏻 👍🏽 👍🏿 👩‍🏻‍💻 🧑‍🏾‍💻
+family: 👨‍👩‍👧‍👦 👩‍👧‍👦 🐈‍⬛ 🏳️‍🌈
+keycap: 1️⃣ 2️⃣ 3️⃣ #️⃣ *️⃣
+vs: ⚠ ⚠️ ❤ ❤️ © ©️
+flags: 🇯🇵🇷🇺🇩🇪 🏱
+combining: й й е́ ё
+nbsp: x у z
+‌invis: a﻿b‍c
+tabs:	а		б
+
+
+end: file ends with CRLF, EOF square after the arrows
