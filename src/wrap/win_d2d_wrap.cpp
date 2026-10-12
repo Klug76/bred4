@@ -5,6 +5,7 @@
 #include <dwrite.h>
 
 #include <vector>
+#include <limits>
 #include <cmath>
 #include <cstdlib>
 
@@ -39,6 +40,40 @@ static D2D1_COLOR_F as_color(BrdColor c)
  * that forgot this piled every run at the left margin).
  */
 
+/* Natural x of a character inside the segment layout, sampled at
+ * DWrite cluster boundaries. nat[n-1] is the sentinel past the last
+ * cluster (start == total char count). */
+struct ClusterNat {
+    UINT32 start;
+    float  x;
+};
+
+static void fill_nat_metrics(IDWriteTextLayout *layout,
+                             std::vector<ClusterNat> *out)
+{
+    DWRITE_CLUSTER_METRICS mets[512];
+    UINT32 got = 0;
+    if (FAILED(layout->GetClusterMetrics(mets, 512, &got)) || !got)
+        return;
+    if (got == 512)   /* truncated lookups would lie; fail closed */
+        return;
+    UINT32 start = 0;
+    float x = 0.0f;
+    for (UINT32 i = 0; i < got; i++) {
+        out->push_back({start, x});
+        start += mets[i].length;
+        x += mets[i].width;
+    }
+    out->push_back({start, x});
+}
+
+static float nat_x_at(const ClusterNat *v, UINT32 n, UINT32 k)
+{
+    for (UINT32 i = 1; i < n; i++)
+        if (v[i].start > k) return v[i - 1].x;
+    return v[n - 1].x;
+}
+
 struct GridContext {
     const BrdGlyphCluster *clusters;
     UINT32 count;
@@ -46,6 +81,13 @@ struct GridContext {
     float cell_w;
     ID2D1SolidColorBrush *brush;
     ID2D1SolidColorBrush *dim_brush;
+    BrdGlyphPos *record;    /* NULL: draw; else: collect, paint nothing */
+    UINT32 record_cap;
+    UINT32 record_len;
+    UINT32 drawn;           /* glyphs handed to D2D in draw mode */
+    UINT32 nat_chars;       /* layout string length (== nat_count's sentinel) */
+    const ClusterNat *nat;  /* NULL: no piece anchoring */
+    UINT32 nat_count;
 };
 
 static const DWRITE_GLYPH_OFFSET k_zero_offset = { 0.0f, 0.0f };
@@ -60,6 +102,38 @@ static const BrdGlyphCluster *find_cluster(const GridContext *g, UINT32 pos)
     }
     if (lo == 0) return NULL;
     return &g->clusters[lo - 1];
+}
+
+/* Component of `ci` covering the UTF-16 offset `off` (relative to the
+ * cluster start); ci->comp_count when off lies past the table. */
+static UINT32 comp_index_of(const BrdGlyphCluster *ci, UINT32 off)
+{
+    UINT32 acc = 0;
+    for (UINT32 k = 0; k < ci->comp_count; k++) {
+        if (off < acc + ci->comp_u16[k]) return k;
+        acc += ci->comp_u16[k];
+    }
+    return ci->comp_count;
+}
+
+/* Component cells are EAW estimates; the span holds the coerced total.
+ * Chains are never coerced (estimate >= 2 is grid truth), so the scale
+ * is 1 there; single components scale to the coerced cols. */
+static float comp_scale(const BrdGlyphCluster *ci)
+{
+    UINT32 sum = 0;
+    for (UINT32 k = 0; k < ci->comp_count; k++) sum += ci->comp_cells[k];
+    return sum ? (float)ci->cols / (float)sum : 0.0f;
+}
+
+/* Cells of the components before index k, in px. */
+static float comp_left(const BrdGlyphCluster *ci, UINT32 k, float cell_w)
+{
+    float scale = comp_scale(ci);
+    float sum = 0.0f;
+    for (UINT32 t = 0; t < k && t < ci->comp_count; t++)
+        sum += (float)ci->comp_cells[t] * scale * cell_w;
+    return sum;
 }
 
 static float snap_to_third(float x)
@@ -90,11 +164,18 @@ public:
     }
     HRESULT STDMETHODCALLTYPE GetCurrentTransform(void *, DWRITE_MATRIX *out) override
     {
+        if (!g_target) {
+            out->m11 = 1.0f;  out->m12 = 0.0f;
+            out->m21 = 0.0f;  out->m22 = 1.0f;
+            out->dx  = 0.0f;  out->dy  = 0.0f;
+            return S_OK;
+        }
         as_rt(g_target)->GetTransform(reinterpret_cast<D2D1_MATRIX_3X2_F *>(out));
         return S_OK;
     }
     HRESULT STDMETHODCALLTYPE GetPixelsPerDip(void *, FLOAT *out) override
     {
+        if (!g_target) { *out = 1.0f; return S_OK; }
         FLOAT dpi_x, dpi_y;
         as_rt(g_target)->GetDpi(&dpi_x, &dpi_y);
         *out = dpi_x / 96.0f;
@@ -137,23 +218,69 @@ HRESULT STDMETHODCALLTYPE GridGlyphRenderer::DrawGlyphRun(
     IUnknown *)
 {
     GridContext *g = static_cast<GridContext *>(client_ctx);
-    if (!g || !g->clusters || g->count == 0 || !glyph_run || glyph_run->glyphCount == 0)
+    if (!g || !g->clusters || g->count == 0 || !glyph_run || glyph_run->glyphCount == 0) {
+        win_log(WIN_LOG_DEBUG,
+                "DrawGlyphRun rejected: ctx=%d clusters=%d count=%u "
+                "run=%d glyphs=%u",
+                g != NULL, g ? g->clusters != NULL : 0,
+                g ? g->count : 0u, glyph_run != NULL,
+                glyph_run ? glyph_run->glyphCount : 0u);
         return E_INVALIDARG;
+    }
 
     DWRITE_GLYPH_RUN run = *glyph_run;
     std::vector<FLOAT> new_advances(run.glyphCount);
     std::vector<DWRITE_GLYPH_OFFSET> new_offsets(run.glyphCount);
+    /* keep DWrite's offsets: zero-advance marks carry their placement
+     * over the base in them; zeroing draws each mark a cell right */
+    if (glyph_run->glyphOffsets)
+        for (UINT32 k = 0; k < run.glyphCount; k++)
+            new_offsets[k] = glyph_run->glyphOffsets[k];
 
-    UINT32 run_text_base = desc->textPosition;
-    UINT16 const *cluster_map = desc->clusterMap;
+    UINT32 run_text_base = desc ? desc->textPosition : 0;
+
+    /* desc->clusterMap is indexed by character: clusterMap[c] = first
+     * glyph of the cluster holding char c. The walk needs the inverse
+     * (per-glyph cluster start); reading it per glyph scrambles every
+     * composed cluster (й = two chars -> one glyph shifts all later
+     * mapping left). Values repeat within a cluster and step at cluster
+     * boundaries, so equal runs of entries share the glyph range up to
+     * the next distinct value. */
+    std::vector<UINT32> glyph_pos(run.glyphCount);
+    for (UINT32 q = 0; q < run.glyphCount; q++)
+        glyph_pos[q] = q;
+    if (desc && desc->clusterMap && desc->stringLength) {
+        UINT32 c = 0;
+        while (c < desc->stringLength) {
+            UINT32 g_first = desc->clusterMap[c];
+            UINT32 c2 = c + 1;
+            while (c2 < desc->stringLength
+                   && desc->clusterMap[c2] == g_first)
+                c2++;
+            UINT32 g_next = (c2 < desc->stringLength)
+                          ? desc->clusterMap[c2] : run.glyphCount;
+            for (UINT32 q = g_first;
+                 q < g_next && q < run.glyphCount; q++)
+                glyph_pos[q] = c;
+            c = c2;
+        }
+    }
     FLOAT const *orig_adv = run.glyphAdvances;
     DWRITE_GLYPH_OFFSET const *orig_off = run.glyphOffsets;
 
+    /* NaN: the glyph is not a split piece (full-run path below); the
+     * anchors are free to be slightly negative after ink clamping */
+    std::vector<FLOAT> piece_anchor(run.glyphCount,
+                                    std::numeric_limits<FLOAT>::quiet_NaN());
+
     const bool debug_checks = win_log_get_level() >= WIN_LOG_DEBUG;
+    const UINT32 record_base = g->record_len;
 
     UINT32 i = 0;
+    const BrdGlyphCluster *prev_ci = NULL;
+    UINT32 prev_comp = 0;
     while (i < run.glyphCount) {
-        UINT32 cluster_pos = run_text_base + cluster_map[i];
+        UINT32 cluster_pos = run_text_base + glyph_pos[i];
         const BrdGlyphCluster *ci = find_cluster(g, cluster_pos);
         if (!ci) {
             new_advances[i] = orig_adv ? orig_adv[i] : 0.0f;
@@ -163,28 +290,203 @@ HRESULT STDMETHODCALLTYPE GridGlyphRenderer::DrawGlyphRun(
         }
 
         UINT32 j = i + 1;
-        while (j < run.glyphCount && cluster_map[j] == cluster_map[i]) j++;
+        while (j < run.glyphCount && glyph_pos[j] == glyph_pos[i]) j++;
 
-        float tail = 0.0f;
-        for (UINT32 k = i + 1; k < j; k++)
-            tail += orig_adv ? orig_adv[k] : 0.0f;
-
-        float width = ci->cols * g->cell_w;
-        new_advances[i] = width - tail;
-        new_offsets[i]  = DWRITE_GLYPH_OFFSET{ 0.0f, 0.0f };
-        for (UINT32 k = i + 1; k < j; k++) {
-            new_advances[k] = orig_adv ? orig_adv[k] : 0.0f;
-            new_offsets[k]  = orig_off ? orig_off[k] : k_zero_offset;
+        /* A fallback font switch can split one cluster across runs and
+         * this run covers only part of its characters. Pieces are
+         * anchored from the layout's own metrics (sequential,
+         * proportionally to their natural widths); the full-run path
+         * below would re-anchor each piece at the cluster's left
+         * (stacking them) or stretch one piece over the whole slot. */
+        UINT32 ci_index = (UINT32)(ci - g->clusters);
+        UINT32 cluster_end = ci_index + 1 < g->count
+                           ? g->clusters[ci_index + 1].text_pos
+                           : g->nat_chars;
+        UINT32 run_end = run_text_base + (desc ? desc->stringLength : 0);
+        UINT32 piece_end = run_end < cluster_end ? run_end : cluster_end;
+        if (j < run.glyphCount) {
+            UINT32 next_gpos = run_text_base + glyph_pos[j];
+            if (next_gpos < piece_end) piece_end = next_gpos;
         }
+        bool piece = desc && g->nat && g->nat_count
+                     && (cluster_pos > ci->text_pos
+                         || piece_end < cluster_end);
 
-        if (debug_checks) {
-            float sum = new_advances[i];
-            for (UINT32 k = i + 1; k < j; k++) sum += new_advances[k];
-            if (std::fabs(sum - width) > 0.05f)
+        UINT32 comp_first = comp_index_of(ci, cluster_pos - ci->text_pos);
+        UINT32 comp_last = comp_index_of(ci, run_text_base + glyph_pos[j - 1]
+                                         - ci->text_pos);
+
+        if (piece) {
+            UINT32 piece_start = cluster_pos;
+            float slot = (float)ci->cols * g->cell_w;
+            float x0 = nat_x_at(g->nat, g->nat_count, ci->text_pos);
+            float nat_off = nat_x_at(g->nat, g->nat_count, piece_start) - x0;
+            float nat_piece = nat_x_at(g->nat, g->nat_count, piece_end)
+                            - nat_x_at(g->nat, g->nat_count, piece_start);
+            float nat_total = nat_x_at(g->nat, g->nat_count, cluster_end) - x0;
+            /* pieces must tile the slot exactly: the sub-run's pen walks
+             * the advances, so shares summing to anything else drift
+             * every later piece off its own cluster's slot */
+            float off = 0.0f, width = 0.0f;
+            if (nat_total >= 0.01f) {
+                off   = slot * (nat_off / nat_total);
+                width = slot * (nat_piece / nat_total);
+            }
+
+            float nat_sum = 0.0f;
+            for (UINT32 k = i; k < j; k++)
+                nat_sum += orig_adv ? orig_adv[k] : 0.0f;
+            for (UINT32 k = i; k < j; k++) {
+                if (orig_adv && nat_sum > 0.01f)
+                    new_advances[k] = width * (orig_adv[k] / nat_sum);
+                else
+                    new_advances[k] = (k == i) ? width : 0.0f;
+                piece_anchor[k] = off;
+            }
+            /* The ink of a zero-advance piece glyph (keycap plate) hangs
+             * around its pen by its own design extents, poking past the
+             * cluster's slot edge (into the EOL). Clamp the pen so the
+             * single glyph's ink stays inside [0, slot]. */
+            if (j == i + 1 && run.fontEmSize > 0.0f) {
+                DWRITE_FONT_METRICS fm;
+                run.fontFace->GetMetrics(&fm);
+                DWRITE_GLYPH_METRICS gm;
+                if (fm.designUnitsPerEm
+                    && SUCCEEDED(run.fontFace->GetDesignGlyphMetrics(
+                        run.glyphIndices + i, 1, &gm, FALSE))) {
+                float q = run.fontEmSize
+                        / (float)fm.designUnitsPerEm;
+                float ink_l = (float)gm.leftSideBearing * q;
+                float ink_r = ((float)gm.advanceWidth
+                             - (float)gm.rightSideBearing) * q;
+                float pen = off;
+                if (pen + ink_l < 0.0f)
+                    pen = -ink_l;
+                else if (pen + ink_r > slot)
+                    pen = slot - ink_r;
+                /* keep pen and its advance inside the slot; the piece
+                 * ink just never fits (mark over the zone, like a
+                 * combining accent) keeps its natural pen */
+                if (pen >= 0.0f && pen + width <= slot)
+                    piece_anchor[i] = pen;
+                }
+            }
+            if (g->record) {
+                for (UINT32 k = i; k < j; k++) {
+                    if (record_base + k >= g->record_cap) break;
+                    g->record[record_base + k].valid_left  = ci->left;
+                    g->record[record_base + k].valid_right =
+                        ci->left + (float)ci->cols * g->cell_w;
+                }
+            }
+            if (debug_checks)
                 win_log(WIN_LOG_DEBUG,
-                        "grid: cluster sum %.3f != cols*cell_w %.3f (cols=%u)",
-                        sum, width, ci->cols);
+                        "piece: pos=%u range=[%u,%u) width=%.2f "
+                        "nat=%.2f total=%.2f off=%.2f",
+                        ci->text_pos, piece_start, piece_end, width,
+                        nat_piece, nat_total, off);
+
+            prev_ci = ci;
+            prev_comp = comp_first;
+            i = j;
+            continue;
         }
+
+        /* sole: no other glyph of this cluster follows in this run —
+         * DWrite shaped the whole (rest of the) cluster into this
+         * group; the group's glyphs tile its remaining width */
+        bool sole = prev_ci != ci;
+        for (UINT32 k2 = j; sole && k2 < run.glyphCount; ) {
+            if (find_cluster(g, run_text_base + glyph_pos[k2]) == ci)
+                sole = false;
+            UINT32 j2 = k2 + 1;
+            while (j2 < run.glyphCount
+                   && glyph_pos[j2] == glyph_pos[k2])
+                j2++;
+            k2 = j2;
+        }
+
+        /* extent: consecutive groups of the same component split one
+         * width together (ｶ+ﾞ, RI pairs shaped apart) */
+        UINT32 extent_end = j;
+        while (extent_end < run.glyphCount && ci->comp_count && !sole) {
+            UINT32 p2 = run_text_base + glyph_pos[extent_end];
+            if (find_cluster(g, p2) != ci) break;
+            UINT32 c2 = comp_index_of(ci, p2 - ci->text_pos);
+            if (c2 < comp_first || c2 > comp_last || c2 >= ci->comp_count)
+                break;
+            UINT32 j2 = extent_end + 1;
+            while (j2 < run.glyphCount
+                   && glyph_pos[j2] == glyph_pos[extent_end])
+                j2++;
+            extent_end = j2;
+        }
+
+        float width = 0.0f;
+        if (!ci->comp_count || sole)
+            width = (float)ci->cols * g->cell_w
+                  - comp_left(ci, comp_first, g->cell_w);
+        else
+            width = (float)ci->comp_cells[comp_first] * comp_scale(ci)
+                  * g->cell_w;
+
+        bool allocated = (ci == prev_ci && comp_first == prev_comp);
+        if (!allocated) {
+            float nat_sum = 0.0f;
+            for (UINT32 k = i; k < extent_end; k++)
+                nat_sum += orig_adv ? orig_adv[k] : 0.0f;
+
+            /* the width tiles proportionally to the natural advances:
+             * zero-advance glyphs (combining marks, ZWJ) stay glued to
+             * the base instead of drifting a cell right; spacing
+             * glyphs (halfwidth marks, RI pairs) split the slot and
+             * never poke out of it */
+            for (UINT32 k = i; k < extent_end; k++) {
+                if (nat_sum > 0.01f && orig_adv)
+                    new_advances[k] = width * (orig_adv[k] / nat_sum);
+                else
+                    new_advances[k] = (k == i) ? width : 0.0f;
+            }
+
+            /* the slot each glyph must stay in: with a fine DW split
+             * the strict component cell run; when DWrite merged the
+             * cluster into one group the glyph-to-component mapping is
+             * not observable — slot by the whole cluster span */
+            if (g->record) {
+                float vl, vr;
+                if (!ci->comp_count || sole) {
+                    vl = ci->left;
+                    vr = ci->left + (float)ci->cols * g->cell_w;
+                } else {
+                    vl = ci->left + comp_left(ci, comp_first, g->cell_w);
+                    vr = vl + (float)ci->comp_cells[comp_first]
+                             * comp_scale(ci) * g->cell_w;
+                }
+                for (UINT32 k = i; k < extent_end; k++) {
+                    if (record_base + k >= g->record_cap) break;
+                    g->record[record_base + k].valid_left  = vl;
+                    g->record[record_base + k].valid_right = vr;
+                }
+            }
+
+            if (debug_checks) {
+                float sum = 0.0f;
+                for (UINT32 k = i; k < extent_end; k++)
+                    sum += new_advances[k];
+                if (std::fabs(sum - width) > 0.05f)
+                    win_log(WIN_LOG_DEBUG,
+                            "grid: cluster sum %.3f != width %.3f (cols=%u)",
+                            sum, width, ci->cols);
+                win_log(WIN_LOG_DEBUG,
+                        "alloc: pos=%u comp=%u/%u sole=%d width=%.2f "
+                        "extent=%u nat=%.2f",
+                        cluster_pos, comp_first, ci->comp_count, sole ? 1 : 0,
+                        width, extent_end - i, nat_sum);
+            }
+        }
+
+        prev_ci = ci;
+        prev_comp = comp_first;
         i = j;
     }
 
@@ -195,13 +497,14 @@ HRESULT STDMETHODCALLTYPE GridGlyphRenderer::DrawGlyphRun(
      * follows the sub-run's flag, grid positions stay untouched */
     UINT32 s = 0;
     while (s < run.glyphCount) {
-        const BrdGlyphCluster *ci = find_cluster(g, run_text_base + cluster_map[s]);
+        const BrdGlyphCluster *ci = find_cluster(g, run_text_base + glyph_pos[s]);
         bool dim = ci ? ci->dim != 0 : false;
 
         UINT32 j = s + 1;
         while (j < run.glyphCount) {
-            const BrdGlyphCluster *cj = find_cluster(g, run_text_base + cluster_map[j]);
+            const BrdGlyphCluster *cj = find_cluster(g, run_text_base + glyph_pos[j]);
             if ((cj ? cj->dim != 0 : false) != dim) break;
+            if (cj != ci) break;   /* each cluster starts at its own slot */
             j++;
         }
 
@@ -211,10 +514,32 @@ HRESULT STDMETHODCALLTYPE GridGlyphRenderer::DrawGlyphRun(
         sub.glyphOffsets  = new_offsets.data() + s;
         sub.glyphCount    = j - s;
 
-        float origin_x = snap_to_third(g->origin_x + (ci ? ci->left : 0.0f));
-        GridGlyphRenderer::g_target->DrawGlyphRun(
-            D2D1::Point2F(origin_x, baseline_y), &sub,
-            dim && g->dim_brush ? g->dim_brush : g->brush, mode);
+        float intra = 0.0f;
+        if (ci && ci->comp_count)
+            intra = comp_left(ci, comp_index_of(ci,
+                              run_text_base + glyph_pos[s] - ci->text_pos),
+                              g->cell_w);
+        if (ci && !std::isnan(piece_anchor[s]))
+            intra = piece_anchor[s];
+        float origin_x = snap_to_third(g->origin_x + (ci ? ci->left : 0.0f)
+                                       + intra);
+
+        if (g->record) {
+            float x = origin_x - g->origin_x;
+            for (UINT32 k2 = s; k2 < j; k2++) {
+                if (g->record_len >= g->record_cap) return S_OK;
+                BrdGlyphPos *rp = &g->record[g->record_len++];
+                rp->x        = x;
+                rp->adv      = new_advances[k2];
+                rp->text_pos = run_text_base + glyph_pos[k2];
+                x += rp->adv;
+            }
+        } else {
+            GridGlyphRenderer::g_target->DrawGlyphRun(
+                D2D1::Point2F(origin_x, baseline_y), &sub,
+                dim && g->dim_brush ? g->dim_brush : g->brush, mode);
+            g->drawn += sub.glyphCount;
+        }
         s = j;
     }
     return S_OK;
@@ -483,6 +808,8 @@ void brd_dw_draw_grid_text(BrdRenderTarget *rt, BrdTextLayout *layout,
                            float cell_w)
 {
     if (!rt || !layout || !clusters || count == 0) return;
+    std::vector<ClusterNat> nat;
+    fill_nat_metrics(as_tl(layout), &nat);
     GridContext ctx;
     ctx.clusters  = clusters;
     ctx.count     = count;
@@ -490,10 +817,173 @@ void brd_dw_draw_grid_text(BrdRenderTarget *rt, BrdTextLayout *layout,
     ctx.cell_w    = cell_w;
     ctx.brush     = as_br(brush);
     ctx.dim_brush = as_br(dim_brush);
+    ctx.record    = NULL;
+    ctx.record_cap = 0;
+    ctx.record_len = 0;
+    ctx.drawn     = 0;
+    ctx.nat       = nat.data();
+    ctx.nat_count = (UINT32)nat.size();
+    ctx.nat_chars = nat.empty() ? 0 : nat.back().start;
 
     GridGlyphRenderer::g_target = as_rt(rt);
-    as_tl(layout)->Draw(&ctx, &g_grid_renderer, 0.0f, origin_y);
+    HRESULT hr = as_tl(layout)->Draw(&ctx, &g_grid_renderer, 0.0f, origin_y);
     GridGlyphRenderer::g_target = NULL;
+    if (FAILED(hr) || win_log_get_level() >= WIN_LOG_TRACE)
+        win_log(WIN_LOG_TRACE, "grid text draw: glyphs=%u hr=0x%08lX",
+                (unsigned)ctx.drawn, (unsigned long)hr);
+}
+
+UINT32 brd_dw_draw_grid_text_recorded(BrdRenderTarget *rt,
+                                      BrdTextLayout *layout, float origin_x,
+                                      const BrdGlyphCluster *clusters,
+                                      UINT32 count, float cell_w,
+                                      BrdGlyphPos *out, UINT32 max)
+{
+    if (!layout || !out || max == 0) return 0;
+    std::vector<ClusterNat> nat;
+    fill_nat_metrics(as_tl(layout), &nat);
+    GridContext ctx;
+    ctx.clusters  = clusters;
+    ctx.count     = count;
+    ctx.origin_x  = origin_x;
+    ctx.cell_w    = cell_w;
+    ctx.brush     = NULL;
+    ctx.dim_brush = NULL;
+    ctx.record    = out;
+    ctx.record_cap = max;
+    ctx.record_len = 0;
+    ctx.drawn     = 0;
+    ctx.nat       = nat.data();
+    ctx.nat_count = (UINT32)nat.size();
+    ctx.nat_chars = nat.empty() ? 0 : nat.back().start;
+    ID2D1RenderTarget *save_target = GridGlyphRenderer::g_target;
+    GridGlyphRenderer::g_target = static_cast<ID2D1RenderTarget *>(rt);
+    HRESULT hr = as_tl(layout)->Draw(&ctx, &g_grid_renderer, 0.0f, 0.0f);
+    GridGlyphRenderer::g_target = save_target;
+    win_log(WIN_LOG_DEBUG, "recorded draw: hr=0x%08lX glyphs=%u",
+            (unsigned long)hr, ctx.record_len);
+    return ctx.record_len;
+}
+
+/* ── offscreen PNG canvas (WIC) ────────────────────────────────────── */
+
+#include <wincodec.h>
+#include <ole2.h>
+
+struct BrdPNGCanvasImpl {
+    IWICImagingFactory *wic;
+    IWICBitmap         *bitmap;
+    ID2D1RenderTarget  *rt;
+};
+
+static IWICImagingFactory *g_wic;
+
+static HRESULT ensure_wic(void)
+{
+    if (g_wic) return S_OK;
+    HRESULT hr = CoInitializeEx(
+        NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    if (FAILED(hr) && hr != RPC_E_CHANGED_MODE && hr != S_FALSE)
+        return hr;
+    hr = CoCreateInstance(CLSID_WICImagingFactory, NULL,
+                          CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&g_wic));
+    return hr;
+}
+
+HRESULT brd_png_canvas_create(BrdD2DFactory *d2d, UINT32 width, UINT32 height,
+                              BrdPNGCanvas **out)
+{
+    *out = NULL;
+    if (!d2d || !width || !height) return E_INVALIDARG;
+    HRESULT hr = ensure_wic();
+    if (!g_wic) {
+        win_log(WIN_LOG_ERROR, "png: WIC init failed hr=0x%08lX",
+                (unsigned long)hr);
+        return E_FAIL;
+    }
+
+    BrdPNGCanvasImpl *c = new (std::nothrow) BrdPNGCanvasImpl();
+    if (!c) return E_OUTOFMEMORY;
+    c->wic    = g_wic;
+    c->bitmap = NULL;
+    c->rt     = NULL;
+
+    hr = g_wic->CreateBitmap(width, height,
+                             GUID_WICPixelFormat32bppPBGRA,
+                             WICBitmapCacheOnDemand, &c->bitmap);
+    if (FAILED(hr)) {
+        win_log(WIN_LOG_ERROR, "png: bitmap w%u h%u hr=0x%08lX",
+                width, height, (unsigned long)hr);
+        delete c; return hr;
+    }
+
+    D2D1_RENDER_TARGET_PROPERTIES props = D2D1::RenderTargetProperties(
+        D2D1_RENDER_TARGET_TYPE_DEFAULT,
+        D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,
+                          D2D1_ALPHA_MODE_PREMULTIPLIED));
+    hr = as_d2d(d2d)->CreateWicBitmapRenderTarget(c->bitmap, &props, &c->rt);
+    if (FAILED(hr)) {
+        win_log(WIN_LOG_ERROR, "png: wic target hr=0x%08lX",
+                (unsigned long)hr);
+        c->bitmap->Release(); delete c; return hr;
+    }
+    c->rt->SetDpi(96.0f, 96.0f);
+    /* ClearType text silently drops on non-GDI-compatible targets; the
+     * default text rendering params still request ClearType, so reset
+     * them to match the AA mode we set */
+    c->rt->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+    c->rt->SetTextRenderingParams(NULL);
+
+    *out = static_cast<BrdPNGCanvas *>(c);
+    return S_OK;
+}
+
+BrdRenderTarget *brd_png_canvas_target(BrdPNGCanvas *p)
+{
+    if (!p) return NULL;
+    return static_cast<BrdRenderTarget *>(
+        static_cast<ID2D1RenderTarget *>(static_cast<BrdPNGCanvasImpl *>(p)->rt));
+}
+
+HRESULT brd_png_canvas_save(BrdPNGCanvas *p, const WCHAR *path)
+{
+    BrdPNGCanvasImpl *c = static_cast<BrdPNGCanvasImpl *>(p);
+    if (!c || !path || !c->rt) return E_POINTER;
+
+    IWICBitmapEncoder *enc = NULL;
+    HRESULT hr = c->wic->CreateEncoder(GUID_ContainerFormatPng, NULL, &enc);
+    if (FAILED(hr)) return hr;
+
+    IWICStream *stream = NULL;
+    hr = c->wic->CreateStream(&stream);
+    if (SUCCEEDED(hr)) {
+        hr = stream->InitializeFromFilename(path, GENERIC_WRITE);
+        if (SUCCEEDED(hr))
+            hr = enc->Initialize(stream, WICBitmapEncoderNoCache);
+        if (SUCCEEDED(hr)) {
+            IWICBitmapFrameEncode *frame = NULL;
+            IPropertyBag2 *props = NULL;
+            hr = enc->CreateNewFrame(&frame, &props);
+            if (SUCCEEDED(hr)) {
+                frame->Initialize(props);
+                hr = frame->WriteSource(c->bitmap, NULL);
+                hr = frame->Commit();
+            }
+            hr = enc->Commit();
+        }
+        stream->Release();
+    }
+    enc->Release();
+    return hr;
+}
+
+void brd_png_canvas_release(BrdPNGCanvas *p)
+{
+    if (!p) return;
+    BrdPNGCanvasImpl *c = static_cast<BrdPNGCanvasImpl *>(p);
+    if (c->rt) c->rt->Release();
+    if (c->bitmap) c->bitmap->Release();
+    delete c;
 }
 
 } /* extern "C" */

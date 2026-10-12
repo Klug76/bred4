@@ -116,13 +116,23 @@ typedef struct {
     UINT16 cols;       /* grid cells the cluster must occupy    */
     UINT8  dim;        /* drawn with dim_brush (invisible chars) */
     UINT8  pad[3];
+    /* Component split (see brd_cluster.h): the advance rewrite divides
+     * the cluster's cells across the DW cluster groups that map into
+     * it. NULL/0: the whole cols width goes to the cluster's first
+     * group in the run (tabs, escapes, overlong chains). */
+    const UINT16 *comp_cells;
+    const UINT8  *comp_u16;
+    UINT8  comp_count;
 } BrdGlyphCluster;
 
 /* Draw `layout` through the custom IDWriteTextRenderer: every glyph
- * run's advances are rewritten so each cluster starts at its grid
- * position (first-glyph advance = cols*cell_w minus the natural tail),
- * glyph offsets are zeroed and the run origin is snapped to 1/3 px.
- * This is the single place that forces DirectWrite onto our grid.
+ * run's advances are rewritten so each cluster component starts at its
+ * grid position (first-glyph advance of a component = its cells times
+ * cell_w minus the natural tail, later groups of the same component
+ * keep their natural advances), glyph offsets are zeroed and the run
+ * origin is snapped to 1/3 px — for a run starting mid-cluster, at the
+ * left edge plus the cells of the preceding components. This is the
+ * single place that forces DirectWrite onto our grid.
  * origin_y is the layout's top-left corner: DWrite adds the line
  * baseline itself before DrawGlyphRun. Clusters flagged dim are inked
  * with dim_brush (NULL dim_brush: everything with brush). The renderer
@@ -132,6 +142,37 @@ void    brd_dw_draw_grid_text(BrdRenderTarget *rt, BrdTextLayout *layout,
                               BrdBrush *brush, BrdBrush *dim_brush,
                               const BrdGlyphCluster *clusters, UINT32 count,
                               float cell_w);
+
+/* ── headless diagnostics ───────────────────────────────────────────── */
+
+/* One drawn glyph as the rewrite places it. x is line-relative px (the
+ * origin_x passed to draw subtracted); valid_* is the slot the glyph
+ * belongs to: its component's cell run, or the whole cluster span when
+ * the cluster has no component table. */
+typedef struct {
+    float   x, adv;
+    float   valid_left, valid_right;
+    UINT32  text_pos;
+} BrdGlyphPos;
+
+/* Same rewrite as brd_dw_draw_grid_text, but nothing is painted: every
+ * glyph of every run lands in `out` (draw order), x and adv as they
+ * would be drawn. rt may be NULL. Returns the glyph count written
+ * (clipped to max). */
+UINT32  brd_dw_draw_grid_text_recorded(BrdRenderTarget *rt,
+                              BrdTextLayout *layout, float origin_x,
+                              const BrdGlyphCluster *clusters, UINT32 count,
+                              float cell_w, BrdGlyphPos *out, UINT32 max);
+
+/* ── offscreen PNG canvas (render debugging) ────────────────────────── */
+
+typedef void BrdPNGCanvas;      /* WIC bitmap + ID2D1RenderTarget     */
+
+HRESULT brd_png_canvas_create(BrdD2DFactory *d2d, UINT32 width,
+                              UINT32 height, BrdPNGCanvas **out);
+BrdRenderTarget *brd_png_canvas_target(BrdPNGCanvas *png);
+HRESULT brd_png_canvas_save(BrdPNGCanvas *png, const WCHAR *path_utf16);
+void    brd_png_canvas_release(BrdPNGCanvas *png);
 
 #ifdef __cplusplus
 }

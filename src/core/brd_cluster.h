@@ -23,12 +23,26 @@ enum {
     BRD_CLUSTER_ESCAPE = 2,   /* U+DCxx byte escape, always 1 cell */
 };
 
+/* Max reported components of one cluster (base + ZWJ-chain pictographs).
+ * Longer chains report comp_count = 0 — the renderer falls back to
+ * whole-cluster advance allocation. */
+enum { BRD_CLUSTER_MAX_COMP = 16 };
+
 typedef struct {
     uint32_t byte_off;
     uint32_t byte_len;
     uint16_t cells;
     uint8_t  kind;
     uint8_t  pad;
+
+    /* Drawing split of the cluster: base with its marks is one
+     * component, every pictograph of a GB11 ZWJ chain is the next one
+     * (the ZWJ itself contributes 0 cells / 1 unit). comp_cells sums to
+     * cells; comp_u16 sums to the cluster's UTF-16 length. comp_count
+     * = 0 for escapes/tabs and on overflow. */
+    uint16_t comp_cells[BRD_CLUSTER_MAX_COMP];
+    uint8_t  comp_u16[BRD_CLUSTER_MAX_COMP];
+    uint8_t  comp_count;
 } BrdCluster;
 
 /* Next cluster starting at byte_off. cell_col is the current cell

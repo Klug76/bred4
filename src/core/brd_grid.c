@@ -224,6 +224,15 @@ static void put_u16(uint16_t *out, uint32_t *n, uint32_t cp)
     }
 }
 
+/* Default-ignorable characters with no glyph of their own; as cluster
+ * bases they draw nothing, so show-invisibles swaps in U+FFFD. When
+ * attached to a base they are shaped by DWrite and never substituted. */
+static bool cp_is_invis_base(uint32_t cp)
+{
+    return cp == 0x200Cu || cp == 0x200Du || cp == 0xFEFFu
+        || (cp >= 0xFE00u && cp <= 0xFE0Fu);
+}
+
 uint32_t brd_grid_slice_to_utf16(const uint8_t *text, uint32_t len,
                                  uint32_t cell_col, bool show_invis,
                                  uint16_t *out16,
@@ -240,6 +249,8 @@ uint32_t brd_grid_slice_to_utf16(const uint8_t *text, uint32_t len,
             put_u16(out16, &u16, 0xFFFDu);
         } else if (cp == 0x09u) {
             put_u16(out16, &u16, show_invis ? 0x2192u : 0x09u);
+        } else if (show_invis && cp_is_invis_base(cp)) {
+            put_u16(out16, &u16, 0xFFFDu);
         } else if (cp == 0x20u) {
             put_u16(out16, &u16, show_invis ? 0x00B7u : 0x20u);
         } else {
@@ -255,9 +266,19 @@ uint32_t brd_grid_slice_to_utf16(const uint8_t *text, uint32_t len,
         out_cl[n].u16_off  = cpos;
         out_cl[n].u16_len  = (uint16_t)(u16 - cpos);
         out_cl[n].kind     = c.kind;
-        out_cl[n].marker   = (show_invis && c.kind != BRD_CLUSTER_ESCAPE)
-                           ? (cp == 0x09u ? 2 : (cp == 0x20u ? 1 : 0))
-                           : 0;
+        out_cl[n].comp_count = c.comp_count;
+        if (c.comp_count) {
+            memcpy(out_cl[n].comp_cells, c.comp_cells,
+                   c.comp_count * sizeof(out_cl[n].comp_cells[0]));
+            memcpy(out_cl[n].comp_u16, c.comp_u16,
+                   c.comp_count * sizeof(out_cl[n].comp_u16[0]));
+        }
+        out_cl[n].marker   = 0;
+        if (show_invis && c.kind != BRD_CLUSTER_ESCAPE) {
+            if (cp == 0x09u)                        out_cl[n].marker = 2;
+            else if (cp == 0x20u)                   out_cl[n].marker = 1;
+            else if (cp_is_invis_base(cp))          out_cl[n].marker = 3;
+        }
         n++;
 
         cell += c.cells;

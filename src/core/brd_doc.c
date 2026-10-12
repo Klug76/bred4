@@ -145,11 +145,14 @@ static bool merge_lines_at(BrdDoc *doc, int row)
 
 /* ── lifecycle ─────────────────────────────────────────────────────── */
 
+static uint32_t g_doc_id;
+
 BrdDoc *brd_doc_new(FloPool *pool)
 {
     BrdDoc *doc = (BrdDoc *)calloc(1, sizeof(*doc));
     if (!doc) return NULL;
 
+    doc->doc_id    = ++g_doc_id;
     doc->pool      = pool;
     doc->paste_eol = BRD_EOL_CRLF;
     brd_history_init(&doc->hist);
@@ -169,6 +172,7 @@ BrdDoc *brd_doc_from_file(BrdFile *file, FloPool *pool)
     BrdDoc *doc = (BrdDoc *)calloc(1, sizeof(*doc));
     if (!doc) return NULL;
 
+    doc->doc_id     = ++g_doc_id;
     doc->file       = file;
     doc->pool       = pool;
     doc->line_count = file->line_count;

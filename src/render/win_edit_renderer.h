@@ -1,6 +1,7 @@
 #pragma once
 #include <windows.h>
 #include "core/brd_view.h"
+#include "wrap/win_d2d_wrap.h"
 
 /*
  * win_edit_renderer.h — backend-agnostic renderer seam.
@@ -39,6 +40,21 @@ typedef struct {
                               int row, int col, int dir);
     float         (*col_to_x)(EditRenderer *r, const BrdView *view,
                               int row, int col);
+
+    /* ── diagnostics (may be NULL) ──────────────────────────────────── */
+
+    /* Same rewrite that paints the row, but positions are collected:
+     * every glyph lands in `out` with its x (line-relative px), its
+     * advance, its text position and the slot (component cell run or
+     * cluster span) it must stay within. Returns the glyph count. */
+    UINT32        (*record_row_glyphs)(EditRenderer *r, const BrdView *view,
+                                       int row, BrdGlyphPos *out, UINT32 max);
+
+    /* Paint rows [first_row, first_row + row_count) into a PNG file
+     * (offscreen WIC target, same fonts/brushes/colors as on screen). */
+    void          (*render_png)(EditRenderer *r, const BrdView *view,
+                                int first_row, int row_count,
+                                const WCHAR *path_utf16);
 } EditRendererVtbl;
 
 const EditRendererVtbl *win_edit_renderer_d2d(void);

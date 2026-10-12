@@ -24,7 +24,7 @@ static inline bool brd_uni_range_has(const BrdUniRange *ranges,
 extern const BrdUniRange brd_uni_eaw_wide[];
 extern const uint32_t    brd_uni_eaw_wide_count;
 
-/* UAX#29 Grapheme_Extend (Mn/Me/Other_Grapheme_Extend): cluster continues. */
+/* UAX#29 GB9 Extend (Grapheme_Extend + Emoji_Modifier): cluster continues. */
 extern const BrdUniRange brd_uni_grapheme_extend[];
 extern const uint32_t    brd_uni_grapheme_extend_count;
 

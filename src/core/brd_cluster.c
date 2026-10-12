@@ -15,6 +15,11 @@ static bool cp_is_extend(uint32_t cp)
                              brd_uni_grapheme_extend_count, cp);
 }
 
+static bool cp_is_keycap_base(uint32_t cp)
+{
+    return (cp >= 0x30u && cp <= 0x39u) || cp == 0x23u || cp == 0x2Au;
+}
+
 static bool cp_is_pict(uint32_t cp)
 {
     return brd_uni_range_has(brd_uni_ext_pict, brd_uni_ext_pict_count, cp);
@@ -23,6 +28,11 @@ static bool cp_is_pict(uint32_t cp)
 static bool cp_is_ri(uint32_t cp)
 {
     return cp >= RI_FIRST && cp <= RI_LAST;
+}
+
+static uint8_t cp_u16_units(uint32_t cp)
+{
+    return cp >= 0x10000u ? 2 : 1;
 }
 
 bool brd_cluster_next(const uint8_t *text, uint32_t len, uint32_t off,
@@ -37,6 +47,7 @@ bool brd_cluster_next(const uint8_t *text, uint32_t len, uint32_t off,
     out->byte_off = off;
     out->byte_len = slen;
     out->kind     = BRD_CLUSTER_NORMAL;
+    out->comp_count = 0;
 
     if (brd_wtf8_is_escape_cp(cp)) {
         out->kind  = BRD_CLUSTER_ESCAPE;
@@ -55,6 +66,14 @@ bool brd_cluster_next(const uint8_t *text, uint32_t len, uint32_t off,
     bool pict     = cp_is_pict(cp);
     bool ri       = cp_is_ri(cp);
 
+    /* component 0 is the base with its marks (and the second RI of a
+     * flag pair); every GB11 pictograph starts the next one, the ZWJ
+     * itself joins the component it leads */
+    uint32_t ncomp = 1;
+    bool overflow = false;
+    out->comp_cells[0] = out->cells;
+    out->comp_u16[0]   = cp_u16_units(cp);
+
     while (end < len) {
         uint32_t ncp = brd_wtf8_cp_at(text + end, len - end);
         uint32_t nlen = brd_wtf8_seq_len(text + end, len - end);
@@ -66,11 +85,18 @@ bool brd_cluster_next(const uint8_t *text, uint32_t len, uint32_t off,
             if (!pict || after >= len) break;
             uint32_t acp = brd_wtf8_cp_at(text + after, len - after);
             if (brd_wtf8_is_escape_cp(acp) || !cp_is_pict(acp)) break;
+            if (ncomp >= BRD_CLUSTER_MAX_COMP) overflow = true;
             end += nlen + brd_wtf8_seq_len(text + after, len - after);
             /* no color ligature on the legacy render path: the fallback
              * draws each component separately, so the grid must reserve
              * a cell run per emoji, not one wide glyph for the chain */
             out->cells = (uint16_t)(out->cells + brd_eaw_cells(acp));
+            if (!overflow) {
+                out->comp_cells[ncomp] = (uint16_t)brd_eaw_cells(acp);
+                out->comp_u16[ncomp]   = (uint8_t)(cp_u16_units(ncp)
+                                                 + cp_u16_units(acp));
+                ncomp++;
+            }
             continue;
         }
         if (cp_is_ri(ncp)) {
@@ -78,15 +104,31 @@ bool brd_cluster_next(const uint8_t *text, uint32_t len, uint32_t off,
             end += nlen;
             ri = false;
             out->cells = 2;   /* a flag pair renders as one wide glyph */
+            if (!overflow) {
+                out->comp_cells[ncomp - 1] = 2;
+                out->comp_u16[ncomp - 1]  +=
+                    (uint8_t)cp_u16_units(ncp);
+            }
             continue;
         }
         if (cp_is_extend(ncp)) {
             end += nlen;
+            if (!overflow)
+                out->comp_u16[ncomp - 1] += (uint8_t)cp_u16_units(ncp);
+            /* VS16 sets emoji presentation: a narrow base that has one
+             * (keycap families) draws the presentation form 2 cells */
+            if (ncp == 0xFE0Fu && out->cells < 2u
+                && (pict || cp_is_keycap_base(cp))) {
+                out->cells = 2;
+                if (!overflow)
+                    out->comp_cells[ncomp - 1] = 2;
+            }
             continue;
         }
         break;
     }
 
     out->byte_len = end - off;
+    out->comp_count = overflow ? 0 : (uint8_t)ncomp;
     return true;
 }

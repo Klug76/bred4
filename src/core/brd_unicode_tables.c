@@ -47,7 +47,7 @@ const BrdUniRange brd_uni_eaw_wide[] = {
 };
 const uint32_t brd_uni_eaw_wide_count = 122;
 
-/* Grapheme_Extend ranges */
+/* UAX#29 GB9 Extend ranges */
 const BrdUniRange brd_uni_grapheme_extend[] = {
     {0x0300,0x036F}, {0x0483,0x0489}, {0x0591,0x05BD},
     {0x05BF,0x05BF}, {0x05C1,0x05C2}, {0x05C4,0x05C5},
@@ -173,9 +173,10 @@ const BrdUniRange brd_uni_grapheme_extend[] = {
     {0x1E023,0x1E024}, {0x1E026,0x1E02A}, {0x1E08F,0x1E08F},
     {0x1E130,0x1E136}, {0x1E2AE,0x1E2AE}, {0x1E2EC,0x1E2EF},
     {0x1E4EC,0x1E4EF}, {0x1E5EE,0x1E5EF}, {0x1E8D0,0x1E8D6},
-    {0x1E944,0x1E94A}, {0xE0020,0xE007F}, {0xE0100,0xE01EF},
+    {0x1E944,0x1E94A}, {0x1F3FB,0x1F3FF}, {0xE0020,0xE007F},
+    {0xE0100,0xE01EF},
 };
-const uint32_t brd_uni_grapheme_extend_count = 375;
+const uint32_t brd_uni_grapheme_extend_count = 376;
 
 /* Extended_Pictographic ranges */
 const BrdUniRange brd_uni_ext_pict[] = {

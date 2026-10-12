@@ -17,7 +17,7 @@
  * Frame: Clear -> [gutter fill: reserved, width 0] -> [row/column/
  * selection fills: reserved] -> glyphs -> EOL markers -> caret.
  *
- * Per-row span cache keyed (row, h_scroll, viewport, content_version,
+ * Per-row span cache keyed (row, doc_id, h_scroll, viewport, content_version,
  * font_version, invisibles). Simple rows (every cluster one cell, no
  * tabs/escapes) skip DirectWrite metrics entirely; complex rows are
  * measured per font segment and coerced: cells = max(1, round(w/cell_w)),
@@ -70,6 +70,7 @@ typedef struct {
     uint32_t version;
     uint32_t font_version;
     uint32_t line_len;
+    uint32_t doc_id;    /* not the pointer: malloc recycles addresses */
     const BrdDoc *doc;
 
     BrdSpan         *spans;
@@ -338,6 +339,7 @@ static RowCache *ensure_row_cache(EditRenderer *r, const BrdView *view, int row)
     RowCache *c = &r->rows[(uint32_t)row % CACHE_SLOTS];
     if (c->valid && c->row == row && c->invis == view->show_invisibles
         && c->doc == view->doc
+        && c->doc_id == view->doc->doc_id
         && c->h_scroll == view->h_scroll
         && c->span_cells == viewport_cells(r, view->doc)
         && c->version == view->doc->content_version
@@ -357,6 +359,7 @@ static RowCache *ensure_row_cache(EditRenderer *r, const BrdView *view, int row)
     c->row          = row;
     c->invis        = view->show_invisibles;
     c->doc          = view->doc;
+    c->doc_id       = view->doc->doc_id;
     c->h_scroll     = view->h_scroll;
     c->span_cells   = span;
     c->version      = view->doc->content_version;
@@ -476,6 +479,36 @@ static RowCache *ensure_row_cache(EditRenderer *r, const BrdView *view, int row)
 
 /* ── frame ─────────────────────────────────────────────────────────── */
 
+static void fill_draw_cl(EditRenderer *r, RowCache *c, RowSegment *s)
+{
+    if (!grow((void **)&r->draw_cl, &r->draw_cl_cap, s->cl_count,
+              sizeof(BrdGlyphCluster)))
+        return;
+    for (uint32_t k = 0; k < s->cl_count; k++) {
+        uint32_t i = s->first_cl + k;
+        r->draw_cl[k].text_pos = c->slice_cl[i].u16_off - s->u16_off;
+        r->draw_cl[k].left     = c->spans[i].left;
+        r->draw_cl[k].cols     = c->spans[i].cells;
+        r->draw_cl[k].dim      = c->slice_cl[i].marker != 0;
+        r->draw_cl[k].comp_cells = c->slice_cl[i].comp_count
+                               ? c->slice_cl[i].comp_cells : NULL;
+        r->draw_cl[k].comp_u16   = c->slice_cl[i].comp_count
+                               ? c->slice_cl[i].comp_u16 : NULL;
+        r->draw_cl[k].comp_count = c->slice_cl[i].comp_count;
+    }
+}
+
+static BrdTextLayout *make_seg_layout(EditRenderer *r, RowCache *c,
+                                      RowSegment *seg)
+{
+    BrdTextLayout *layout = NULL;
+    if (FAILED(brd_dw_create_text_layout(
+            r->dw, c->u16 + seg->u16_off, seg->u16_len,
+            r->fmt[seg->slot], (float)r->width, r->line_h, &layout)))
+        return NULL;
+    return layout;
+}
+
 static void draw_row(EditRenderer *r, const BrdView *view, RowCache *c,
                      float top_y)
 {
@@ -484,21 +517,9 @@ static void draw_row(EditRenderer *r, const BrdView *view, RowCache *c,
     for (uint32_t s = 0; s < c->seg_count; s++) {
         RowSegment *seg = &c->segs[s];
         if (seg->cl_count == 0) continue;
-        if (!grow((void **)&r->draw_cl, &r->draw_cl_cap, seg->cl_count,
-                  sizeof(BrdGlyphCluster)))
-            continue;
-        for (uint32_t k = 0; k < seg->cl_count; k++) {
-            uint32_t i = seg->first_cl + k;
-            r->draw_cl[k].text_pos = c->slice_cl[i].u16_off - seg->u16_off;
-            r->draw_cl[k].left     = c->spans[i].left;
-            r->draw_cl[k].cols     = c->spans[i].cells;
-            r->draw_cl[k].dim      = c->slice_cl[i].marker != 0;
-        }
-        BrdTextLayout *layout = NULL;
-        if (FAILED(brd_dw_create_text_layout(
-                r->dw, c->u16 + seg->u16_off, seg->u16_len,
-                r->fmt[seg->slot], (float)r->width, r->line_h, &layout)))
-            continue;
+        fill_draw_cl(r, c, seg);
+        BrdTextLayout *layout = make_seg_layout(r, c, seg);
+        if (!layout) continue;
         /* every font sits on the row's base-font baseline: DWrite adds
          * its own per-format ascent to the layout origin */
         float seg_top = top_y
@@ -538,6 +559,9 @@ static void draw_eol_markers(EditRenderer *r, const BrdView *view,
         cl[i].text_pos = i;
         cl[i].left    = (float)i * r->cell_w;
         cl[i].cols    = 1;
+        cl[i].comp_cells = NULL;
+        cl[i].comp_u16   = NULL;
+        cl[i].comp_count = 0;
     }
     brd_dw_draw_grid_text(r->rt, layout, x, top_y,
                           r->brush_dim, NULL, cl, n, r->cell_w);
@@ -562,6 +586,9 @@ static void draw_gutter(EditRenderer *r, const BrdView *view,
             cl[i].text_pos = (uint32_t)i;
             cl[i].left     = (float)i * r->cell_w;
             cl[i].cols     = 1;
+            cl[i].comp_cells = NULL;
+            cl[i].comp_u16   = NULL;
+            cl[i].comp_count = 0;
         }
         BrdTextLayout *layout = NULL;
         if (FAILED(brd_dw_create_text_layout(r->dw, num, (uint32_t)len,
@@ -578,11 +605,8 @@ static void draw_gutter(EditRenderer *r, const BrdView *view,
     }
 }
 
-static void d2d_draw(EditRenderer *r, HWND hwnd, const BrdView *view)
+static void d2d_paint_rows(EditRenderer *r, const BrdView *view)
 {
-    (void)hwnd;
-    if (!r->rt && !create_device_resources(r)) return;
-
     uint32_t vrows = viewport_rows(r);
     int first_row = view->v_scroll;
     int last_row  = first_row + (int)vrows;
@@ -635,6 +659,9 @@ static void d2d_draw(EditRenderer *r, HWND hwnd, const BrdView *view)
                         cl.cols     = 1;
                         cl.dim      = 0;
                         cl.pad[0] = cl.pad[1] = cl.pad[2] = 0;
+                        cl.comp_cells = NULL;
+                        cl.comp_u16   = NULL;
+                        cl.comp_count = 0;
                         float top_y = PAD_TOP_PX
                                     + (float)(last - view->v_scroll) * r->line_h
                                     + (r->font_ascent[FONT_BASE]
@@ -672,6 +699,105 @@ static void d2d_draw(EditRenderer *r, HWND hwnd, const BrdView *view)
     HRESULT hr = brd_d2d_target_end_draw(r->rt);
     if (hr == D2DERR_RECREATE_TARGET)
         release_device_resources(r);
+}
+
+static void d2d_draw(EditRenderer *r, HWND hwnd, const BrdView *view)
+{
+    (void)hwnd;
+    if (!r->rt && !create_device_resources(r)) return;
+    d2d_paint_rows(r, view);
+}
+
+static void d2d_render_png(EditRenderer *r, const BrdView *view,
+                           int first_row, int row_count, const WCHAR *path)
+{
+    if (!r->rt && !create_device_resources(r)) return;
+    if (first_row < 0 || first_row >= view->doc->line_count) return;
+    if (row_count <= 0
+        || first_row + row_count > view->doc->line_count)
+        row_count = view->doc->line_count - first_row;
+
+    UINT32 height = (UINT32)(PAD_TOP_PX + (float)row_count * r->line_h) + 2;
+    BrdPNGCanvas *png = NULL;
+    if (FAILED(brd_png_canvas_create(r->d2d, r->width, height, &png))) {
+        win_log(WIN_LOG_ERROR, "png: canvas create failed");
+        return;
+    }
+    BrdRenderTarget *target = brd_png_canvas_target(png);
+    BrdBrush *bt = NULL, *bb = NULL, *bc = NULL, *bd = NULL, *bg = NULL;
+    bool brushes_ok =
+        SUCCEEDED(brd_d2d_target_create_brush(target, COL_TEXT, &bt))
+        && SUCCEEDED(brd_d2d_target_create_brush(target, COL_BG, &bb))
+        && SUCCEEDED(brd_d2d_target_create_brush(target, COL_CARET, &bc))
+        && SUCCEEDED(brd_d2d_target_create_brush(target, COL_DIM, &bd))
+        && SUCCEEDED(brd_d2d_target_create_brush(target, COL_GUTTER, &bg));
+
+    if (brushes_ok) {
+        BrdRenderTarget *rt_save = r->rt;
+        BrdBrush *bts = r->brush_text, *bbs = r->brush_bg;
+        BrdBrush *bcs = r->brush_caret, *bds = r->brush_dim;
+        BrdBrush *bgs = r->brush_gutter;
+        UINT height_save = r->height;
+        r->rt           = target;
+        r->brush_text   = bt;
+        r->brush_bg     = bb;
+        r->brush_caret  = bc;
+        r->brush_dim    = bd;
+        r->brush_gutter = bg;
+        r->height       = height;
+        BrdView v = *view;
+        v.v_scroll = first_row;
+        d2d_paint_rows(r, &v);
+        r->height = height_save;
+        r->rt = rt_save;
+        r->brush_text = bts; r->brush_bg = bbs; r->brush_caret  = bcs;
+        r->brush_dim  = bds; r->brush_gutter = bgs;
+
+        if (FAILED(brd_png_canvas_save(png, path)))
+            win_log(WIN_LOG_ERROR, "png: save failed");
+    }
+
+    brd_d2d_brush_release(bt);
+    brd_d2d_brush_release(bb);
+    brd_d2d_brush_release(bc);
+    brd_d2d_brush_release(bd);
+    brd_d2d_brush_release(bg);
+    brd_png_canvas_release(png);
+}
+
+static UINT32 d2d_record_row_glyphs(EditRenderer *r, const BrdView *view,
+                                    int row, BrdGlyphPos *out, UINT32 max)
+{
+    RowCache *c = ensure_row_cache(r, view, row);
+    if (!c || !out || max == 0) {
+        win_log(WIN_LOG_DEBUG, "record row %d: no cache", row);
+        return 0;
+    }
+    if (win_log_get_level() >= WIN_LOG_DEBUG)
+        win_log(WIN_LOG_DEBUG,
+                "record row %d: segs=%u spans=%u line_len=%u",
+                row, c->seg_count, c->span_count, c->line_len);
+    for (UINT32 i = 0; i < max; i++) {
+        out[i].valid_left  = -1e6f;
+        out[i].valid_right = 1e6f;
+    }
+    float x0 = origin_x(r, view);
+    UINT32 n = 0;
+    for (uint32_t s = 0; s < c->seg_count && n < max; s++) {
+        RowSegment *seg = &c->segs[s];
+        if (seg->cl_count == 0) continue;
+        fill_draw_cl(r, c, seg);
+        BrdTextLayout *layout = make_seg_layout(r, c, seg);
+        if (!layout) {
+            win_log(WIN_LOG_DEBUG, "record row %d: seg %u no layout", row, s);
+            continue;
+        }
+        n += brd_dw_draw_grid_text_recorded(r->rt, layout, x0,
+                                            r->draw_cl, seg->cl_count,
+                                            r->cell_w, out + n, max - n);
+        brd_dw_text_layout_release(layout);
+    }
+    return n;
 }
 
 /* ── cursor primitives ─────────────────────────────────────────────── */
@@ -828,6 +954,8 @@ static const EditRendererVtbl k_vtbl = {
     d2d_pixel_to_col,
     d2d_col_step,
     d2d_col_to_x,
+    d2d_record_row_glyphs,
+    d2d_render_png,
 };
 
 const EditRendererVtbl *win_edit_renderer_d2d(void)

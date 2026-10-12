@@ -77,11 +77,14 @@ static bool scan_lines_8bit(const uint8_t *buf, uint32_t sz,
             } else {
                 continue;
             }
+        } else if (i == ls) {
+            /* file ends with EOL: no phantom empty final line */
+            break;
         }
 
         if (!idx_push(idx, base + ls, i - ls, eol)) return false;
-        ls  = i + skip;
-        i  += skip;
+        ls = i + skip;
+        if (skip) i += skip - 1;   /* the header ++ lands on i + skip */
     }
     return true;
 }

@@ -84,6 +84,8 @@ typedef struct {
 /* ── BrdDoc ────────────────────────────────────────────────────────── */
 
 typedef struct {
+    uint32_t   doc_id;         /* unique per BrdDoc instance; view caches
+                                key on it (malloc recycles pointers)  */
     BrdFile   *file;           /* borrowed (NULL for new documents)   */
     FloPool   *pool;           /* app-level pool                     */
     void     **lines_handle;   /* flo_pool → BrdLine[] (one block)   */
