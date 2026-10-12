@@ -102,6 +102,63 @@ UTEST_F(GridFixture, line_cells_and_max)
     ASSERT_EQ(9u, utest_fixture->doc->max_cells);
 }
 
+/* "А" + JP flag + "Б" + CJK cat + "В" + fire + "Г": cells 1-2-1-2-1-2-1 */
+static const char SANDWICH_LINE[] =
+    "\xD0\x90" "\xF0\x9F\x87\xAF\xF0\x9F\x87\xB5" "\xD0\x91"
+    "\xE7\x8C\xAB" "\xD0\x92" "\xF0\x9F\x94\xA5" "\xD0\x93";
+
+UTEST_F(GridFixture, sandwich_grid)
+{
+    insert_line(utest_fixture->doc, SANDWICH_LINE);
+    BrdDeriv *d = brd_grid_ensure_map_whole(utest_fixture->doc, 0);
+    ASSERT_TRUE(d != NULL);
+    ASSERT_EQ(7u, d->count);
+    ASSERT_FALSE(d->all_simple);
+
+    const uint32_t want_off[]   = { 0, 2, 10, 12, 15, 17, 21 };
+    const uint32_t want_cell[]  = { 0, 1,  3,  4,  6,  7,  9 };
+    const uint16_t want_cells[] = { 1, 2,  1,  2,  1,  2,  1 };
+    for (uint32_t i = 0; i < d->count; i++) {
+        ASSERT_EQ(want_off[i], d->clusters[i].byte_off);
+        ASSERT_EQ(want_cell[i], d->clusters[i].first_cell);
+        ASSERT_EQ(want_cells[i], d->clusters[i].cells);
+    }
+    ASSERT_EQ(10u, brd_grid_line_cells(utest_fixture->doc, 0));
+}
+
+/* "А日本語Б日本語В": Cyrillic columns stay on cells 0 / 7 / 14 */
+static const char CYR_CJK_LINE[] =
+    "\xD0\x90" "\xE6\x97\xA5\xE6\x9C\xAC\xE8\xAA\x9E" "\xD0\x91"
+    "\xE6\x97\xA5\xE6\x9C\xAC\xE8\xAA\x9E" "\xD0\x92";
+
+UTEST_F(GridFixture, cyr_cjk_alternation)
+{
+    insert_line(utest_fixture->doc, CYR_CJK_LINE);
+    BrdDeriv *d = brd_grid_ensure_map_whole(utest_fixture->doc, 0);
+    ASSERT_TRUE(d != NULL);
+    ASSERT_EQ(9u, d->count);
+
+    const uint32_t want_off[]   = { 0, 2, 5, 8, 11, 13, 16, 19, 22 };
+    const uint32_t want_cell[]  = { 0, 1, 3, 5,  7,  8, 10, 12, 14 };
+    const uint16_t want_cells[] = { 1, 2, 2, 2,  1,  2,  2,  2,  1 };
+    for (uint32_t i = 0; i < d->count; i++) {
+        ASSERT_EQ(want_off[i], d->clusters[i].byte_off);
+        ASSERT_EQ(want_cell[i], d->clusters[i].first_cell);
+        ASSERT_EQ(want_cells[i], d->clusters[i].cells);
+    }
+    ASSERT_EQ(15u, brd_grid_line_cells(utest_fixture->doc, 0));
+}
+
+UTEST_F(GridFixture, mixed_wide_line_cells)
+{
+    /* "Привет" + waving hand + "日本語" = 6 + 2 + 6 cells */
+    insert_line(utest_fixture->doc,
+                "\xD0\x9F\xD1\x80\xD0\xB8\xD0\xB2\xD0\xB5\xD1\x82"
+                "\xF0\x9F\x91\x8B"
+                "\xE6\x97\xA5\xE6\x9C\xAC\xE8\xAA\x9E");
+    ASSERT_EQ(14u, brd_grid_line_cells(utest_fixture->doc, 0));
+}
+
 UTEST_F(GridFixture, slice_edges_on_clusters)
 {
     insert_line(utest_fixture->doc, WIDE_LINE);
@@ -194,6 +251,62 @@ UTEST(grid, slice_to_utf16_substitutes)
     ASSERT_EQ(10u, cl[6].byte_off);
     ASSERT_EQ(6u, cl[6].u16_off);
     ASSERT_EQ(2u, cl[6].u16_len);
+}
+
+/* ZWNJ leads (extends always attach to a base, so a standalone ZWNJ is
+ * only possible at the slice start), ZWJ and FEFF stand alone mid-line
+ * (ZWJ glues only after a pictographic base) */
+static const uint8_t INVIS_LINE[] = {
+    0xE2, 0x80, 0x8C, 'a', 0xE2, 0x80, 0x8D, 'b',
+    0xEF, 0xBB, 0xBF, 'c', 'd',
+};
+
+UTEST(grid, slice_invisibles_do_not_move_grid)
+{
+    uint16_t plain[16], shown[16];
+    BrdSliceCluster cl_plain[7], cl_shown[7];
+    uint32_t n_plain = brd_grid_slice_to_utf16(INVIS_LINE, sizeof INVIS_LINE,
+                                               0, false, plain, cl_plain, 7);
+    uint32_t n_shown = brd_grid_slice_to_utf16(INVIS_LINE, sizeof INVIS_LINE,
+                                               0, true, shown, cl_shown, 7);
+    ASSERT_EQ(7u, n_plain);
+    ASSERT_EQ(n_plain, n_shown);
+    for (uint32_t i = 0; i < n_plain; i++) {
+        ASSERT_EQ(cl_plain[i].byte_off, cl_shown[i].byte_off);
+        ASSERT_EQ(cl_plain[i].u16_off, cl_shown[i].u16_off);
+        ASSERT_EQ(cl_plain[i].u16_len, cl_shown[i].u16_len);
+    }
+}
+
+UTEST(grid, slice_standalone_invisibles)
+{
+    uint16_t u16[16];
+    BrdSliceCluster cl[7];
+
+    uint32_t n = brd_grid_slice_to_utf16(INVIS_LINE, sizeof INVIS_LINE,
+                                         0, true, u16, cl, 7);
+    ASSERT_EQ(7u, n);
+    for (uint32_t i = 0; i < n; i++)
+        ASSERT_EQ(1u, cl[i].u16_len);
+    ASSERT_EQ(0xFFFD, u16[0]);       /* ZWNJ shown as replacement */
+    ASSERT_EQ('a', u16[1]);
+    ASSERT_EQ(0xFFFD, u16[2]);       /* ZWJ  */
+    ASSERT_EQ('b', u16[3]);
+    ASSERT_EQ(0xFFFD, u16[4]);       /* FEFF */
+    ASSERT_EQ('c', u16[5]);
+    ASSERT_EQ('d', u16[6]);
+    ASSERT_EQ(3, cl[0].marker);
+    ASSERT_EQ(3, cl[2].marker);
+    ASSERT_EQ(3, cl[4].marker);
+
+    n = brd_grid_slice_to_utf16(INVIS_LINE, sizeof INVIS_LINE,
+                                0, false, u16, cl, 7);
+    ASSERT_EQ(7u, n);
+    ASSERT_EQ(0x200C, u16[0]);       /* pass-through when hidden */
+    ASSERT_EQ(0x200D, u16[2]);
+    ASSERT_EQ(0xFEFF, u16[4]);
+    for (uint32_t i = 0; i < n; i++)
+        ASSERT_EQ(0, cl[i].marker);
 }
 
 /* ── pixel / col math on synthetic spans ────────────────────────────── */

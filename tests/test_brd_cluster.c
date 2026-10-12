@@ -113,7 +113,184 @@ UTEST(cluster, variation_selector_extends)
     ASSERT_EQ(6u, n);
     BrdCluster c = at(buf, n, 0, 4, 0);
     EXPECT_EQ(6u, c.byte_len);
-    EXPECT_EQ(1u, c.cells);          /* ambiguous base: EAW estimate 1 */
+    EXPECT_EQ(2u, c.cells);          /* VS16: emoji presentation, 2 cells */
+}
+
+UTEST(cluster, variation_selector_15_extends)
+{
+    uint8_t buf[6];
+    uint32_t n = 0;
+    n += put_cp(buf + n, 0x26A0);     /* warning sign           */
+    n += put_cp(buf + n, 0xFE0E);     /* VS15, text presentation */
+    ASSERT_EQ(6u, n);
+    BrdCluster c = at(buf, n, 0, 4, 0);
+    EXPECT_EQ(6u, c.byte_len);
+    EXPECT_EQ(1u, c.cells);           /* EAW-N base: estimate 1 */
+}
+
+UTEST(cluster, skin_tone_modifier_extends)
+{
+    /* UAX#29 GB9: Emoji_Modifier is Extend, the pair is one cluster;
+     * the modifier adds no cell (fitzpatrick glyph is not drawn apart) */
+    uint8_t buf[8];
+    uint32_t n = 0;
+    n += put_cp(buf + n, 0x1F44D);    /* thumbs up         */
+    n += put_cp(buf + n, 0x1F3FD);    /* medium skin tone  */
+    ASSERT_EQ(8u, n);
+    BrdCluster c = at(buf, n, 0, 4, 0);
+    EXPECT_EQ(8u, c.byte_len);
+    EXPECT_EQ(2u, c.cells);
+    ASSERT_FALSE(brd_cluster_next(buf, n, 8, 4, 2, &c));
+}
+
+UTEST(cluster, keycap_sequence)
+{
+    uint8_t buf[8];
+    uint32_t n = 0;
+    n += put_cp(buf + n, '1');
+    n += put_cp(buf + n, 0xFE0F);     /* VS16                       */
+    n += put_cp(buf + n, 0x20E3);     /* combining enclosing keycap */
+    ASSERT_EQ(7u, n);
+    BrdCluster c = at(buf, n, 0, 4, 0);
+    EXPECT_EQ(7u, c.byte_len);
+    EXPECT_EQ(2u, c.cells);           /* VS16: keycap draws its plate 2 wide */
+}
+
+UTEST(cluster, zwnj_joins_base)
+{
+    uint8_t buf[4];
+    uint32_t n = 0;
+    n += put_cp(buf + n, 'a');
+    n += put_cp(buf + n, 0x200C);     /* ZWNJ */
+    ASSERT_EQ(4u, n);
+    BrdCluster c = at(buf, n, 0, 4, 0);
+    EXPECT_EQ(4u, c.byte_len);
+    EXPECT_EQ(1u, c.cells);
+}
+
+UTEST(cluster, standalone_invisibles_are_own_clusters)
+{
+    /* no base to attach to: 1 cell each (editor rule, never 0) */
+    static const uint32_t cps[] = { 0xFEFF, 0x200C, 0x200D, 0xFE0F };
+    for (size_t i = 0; i < sizeof(cps) / sizeof(cps[0]); i++) {
+        uint8_t buf[4];
+        uint32_t n = put_cp(buf, cps[i]);
+        BrdCluster c = at(buf, n, 0, 4, 0);
+        EXPECT_EQ(n, c.byte_len);
+        EXPECT_EQ(1u, c.cells);
+    }
+}
+
+UTEST(cluster, halfwidth_kana_voicing)
+{
+    uint8_t buf[6];
+    uint32_t n = 0;
+    n += put_cp(buf + n, 0xFF73);     /* halfwidth ク */
+    n += put_cp(buf + n, 0xFF9E);     /* halfwidth voiced mark */
+    ASSERT_EQ(6u, n);
+    BrdCluster c = at(buf, n, 0, 4, 0);
+    EXPECT_EQ(6u, c.byte_len);
+    EXPECT_EQ(1u, c.cells);
+}
+
+UTEST(cluster, cyrillic_i_short_combining)
+{
+    uint8_t buf[4];
+    uint32_t n = 0;
+    n += put_cp(buf + n, 0x0438);     /* и               */
+    n += put_cp(buf + n, 0x0306);     /* combining breve */
+    ASSERT_EQ(4u, n);
+    BrdCluster c = at(buf, n, 0, 4, 0);
+    EXPECT_EQ(4u, c.byte_len);
+    EXPECT_EQ(1u, c.cells);
+}
+
+UTEST(cluster, component_split)
+{
+    uint8_t buf[40];
+    uint32_t n = 0;
+    BrdCluster c;
+
+    /* и + combining breve: base and mark are ONE component */
+    n += put_cp(buf + n, 0x0438);
+    n += put_cp(buf + n, 0x0306);
+    c = at(buf, n, 0, 4, 0);
+    EXPECT_EQ(1u, c.comp_count);
+    EXPECT_EQ(1u, c.comp_cells[0]);
+    EXPECT_EQ(2u, c.comp_u16[0]);
+
+    /* ｶ + halfwidth voicing: the mark is Extend — ONE component; the
+     * coerced 2-cell span is allocated through cols, mark natural */
+    n = 0;
+    n += put_cp(buf + n, 0xFF73);
+    n += put_cp(buf + n, 0xFF9E);
+    c = at(buf, n, 0, 4, 0);
+    EXPECT_EQ(1u, c.comp_count);
+    EXPECT_EQ(1u, c.comp_cells[0]);
+    EXPECT_EQ(2u, c.comp_u16[0]);
+
+    /* family of four: one component per emoji, the ZWJ leads its
+     * component (1 unit, 0 cells); sums equal cells / u16 length */
+    n = 0;
+    n += put_cp(buf + n, 0x1F468);
+    n += put_cp(buf + n, 0x200D);
+    n += put_cp(buf + n, 0x1F469);
+    n += put_cp(buf + n, 0x200D);
+    n += put_cp(buf + n, 0x1F467);
+    n += put_cp(buf + n, 0x200D);
+    n += put_cp(buf + n, 0x1F466);
+    c = at(buf, n, 0, 4, 0);
+    EXPECT_EQ(4u, c.comp_count);
+    EXPECT_EQ(2u, c.comp_cells[0]);
+    EXPECT_EQ(2u, c.comp_u16[0]);
+    for (uint32_t k = 1; k < 4; k++) {
+        EXPECT_EQ(2u, c.comp_cells[k]);
+        EXPECT_EQ(3u, c.comp_u16[k]);
+    }
+    uint32_t cells = 0, units = 0;
+    for (uint32_t k = 0; k < c.comp_count; k++) {
+        cells += c.comp_cells[k];
+        units += c.comp_u16[k];
+    }
+    EXPECT_EQ(8u, cells);
+    EXPECT_EQ(11u, units);
+
+    /* skin tone modifier merges into the base component */
+    n = 0;
+    n += put_cp(buf + n, 0x1F44D);
+    n += put_cp(buf + n, 0x1F3FD);
+    c = at(buf, n, 0, 4, 0);
+    EXPECT_EQ(1u, c.comp_count);
+    EXPECT_EQ(2u, c.comp_cells[0]);
+    EXPECT_EQ(4u, c.comp_u16[0]);
+
+    /* keycap sequence: one component, 2 cells (VS16 presentation) */
+    n = 0;
+    n += put_cp(buf + n, '1');
+    n += put_cp(buf + n, 0xFE0F);
+    n += put_cp(buf + n, 0x20E3);
+    c = at(buf, n, 0, 4, 0);
+    EXPECT_EQ(1u, c.comp_count);
+    EXPECT_EQ(2u, c.comp_cells[0]);
+    EXPECT_EQ(3u, c.comp_u16[0]);
+
+    /* flag pair: one component of 2 cells */
+    n = 0;
+    n += put_cp(buf + n, 0x1F1EF);
+    n += put_cp(buf + n, 0x1F1F5);
+    c = at(buf, n, 0, 4, 0);
+    EXPECT_EQ(1u, c.comp_count);
+    EXPECT_EQ(2u, c.comp_cells[0]);
+    EXPECT_EQ(4u, c.comp_u16[0]);
+
+    /* tab and escape carry no component table */
+    uint8_t tab_buf[1] = { '\t' };
+    c = at(tab_buf, 1, 0, 4, 0);
+    EXPECT_EQ(0u, c.comp_count);
+    uint8_t esc_buf[3];
+    put_escape(esc_buf, 0x80);
+    c = at(esc_buf, 3, 0, 4, 0);
+    EXPECT_EQ(0u, c.comp_count);
 }
 
 UTEST(cluster, escape_standalone)

@@ -679,6 +679,30 @@ UTEST_F(DocFixture, UndoBackspaceMergeRestoresOriginalEol)
     brd_file_close(f);
 }
 
+UTEST_F(DocFixture, MixedEolDocKeepsPerLineEol)
+{
+    static const uint8_t content[] = "a\r\nb\nc\rd";
+    BrdFile *f = make_file(content, sizeof content - 1);
+    BrdDoc  *doc = brd_doc_from_file(f, utest_fixture->pool);
+    ASSERT_TRUE(doc != NULL);
+    ASSERT_EQ(4, doc->line_count);
+    ASSERT_TRUE(doc->is_mixed_eol);
+
+    ASSERT_EQ((int)BRD_EOL_CRLF, (int)brd_doc_line(doc, 0)->eol);
+    ASSERT_EQ((int)BRD_EOL_LF,   (int)brd_doc_line(doc, 1)->eol);
+    ASSERT_EQ((int)BRD_EOL_CR,   (int)brd_doc_line(doc, 2)->eol);
+    ASSERT_EQ((int)BRD_EOL_NONE, (int)brd_doc_line(doc, 3)->eol);
+
+    /* line content carries no EOL bytes */
+    ASSERT_TRUE(line_eq(doc, 0, "a"));
+    ASSERT_TRUE(line_eq(doc, 1, "b"));
+    ASSERT_TRUE(line_eq(doc, 2, "c"));
+    ASSERT_TRUE(line_eq(doc, 3, "d"));
+
+    brd_doc_close(doc);
+    brd_file_close(f);
+}
+
 UTEST_F(DocFixture, EmptyDocUndoRedoFail)
 {
     BrdEditInfo ei; int nr, nc;

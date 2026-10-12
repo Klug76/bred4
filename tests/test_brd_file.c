@@ -56,6 +56,56 @@ UTEST(file, FileEndingWithEolHasNoExtraEmptyLine)
     brd_file_close(f);
 }
 
+UTEST(file, AdjacentCrlfEolsKeepEmptyLines)
+{
+    /* \r\n immediately followed by \r\n: the second terminator must
+     * start a new empty CRLF line, not leak into line content */
+    const uint8_t raw[] = "\r\na\r\n\r\nb";
+    BrdFile *f = make_file_n(raw, sizeof raw - 1);
+    ASSERT_TRUE(f != NULL);
+    ASSERT_EQ(4, f->line_count);
+
+    ASSERT_EQ(0u, f->raw_lines[0].off);
+    ASSERT_EQ(0u, f->raw_lines[0].len);
+    ASSERT_EQ(BRD_EOL_CRLF, f->raw_lines[0].eol);
+
+    ASSERT_EQ(2u, f->raw_lines[1].off);
+    ASSERT_EQ(1u, f->raw_lines[1].len);
+    ASSERT_EQ(BRD_EOL_CRLF, f->raw_lines[1].eol);
+
+    ASSERT_EQ(5u, f->raw_lines[2].off);
+    ASSERT_EQ(0u, f->raw_lines[2].len);
+    ASSERT_EQ(BRD_EOL_CRLF, f->raw_lines[2].eol);
+
+    ASSERT_EQ(7u, f->raw_lines[3].off);
+    ASSERT_EQ(1u, f->raw_lines[3].len);
+    ASSERT_EQ(BRD_EOL_NONE, f->raw_lines[3].eol);
+
+    brd_file_close(f);
+}
+
+UTEST(file, AdjacentLfEolsKeepEmptyLines)
+{
+    const uint8_t raw[] = "x\n\ny";
+    BrdFile *f = make_file_n(raw, sizeof raw - 1);
+    ASSERT_TRUE(f != NULL);
+    ASSERT_EQ(3, f->line_count);
+
+    ASSERT_EQ(0u, f->raw_lines[0].off);
+    ASSERT_EQ(1u, f->raw_lines[0].len);
+    ASSERT_EQ(BRD_EOL_LF, f->raw_lines[0].eol);
+
+    ASSERT_EQ(2u, f->raw_lines[1].off);
+    ASSERT_EQ(0u, f->raw_lines[1].len);
+    ASSERT_EQ(BRD_EOL_LF, f->raw_lines[1].eol);
+
+    ASSERT_EQ(3u, f->raw_lines[2].off);
+    ASSERT_EQ(1u, f->raw_lines[2].len);
+    ASSERT_EQ(BRD_EOL_NONE, f->raw_lines[2].eol);
+
+    brd_file_close(f);
+}
+
 UTEST(file, EmptyFileYieldsOneEmptyLine)
 {
     BrdFile *f = make_file_n((const uint8_t *)"", 0);

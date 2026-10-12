@@ -12,6 +12,7 @@ UTEST(eaw, control_points)
     EXPECT_EQ(1u, brd_eaw_cells('A'));
     EXPECT_EQ(1u, brd_eaw_cells(' '));
     EXPECT_EQ(1u, brd_eaw_cells(0x0431));      /* Cyrillic 'б'  */
+    EXPECT_EQ(1u, brd_eaw_cells(0x00A0));      /* NBSP          */
     /* ambiguous -> 1 (single-width policy, like vim's default) */
     EXPECT_EQ(1u, brd_eaw_cells(0x00B0));      /* degree sign   */
     EXPECT_EQ(1u, brd_eaw_cells(0x00B7));      /* middle dot    */
@@ -21,12 +22,18 @@ UTEST(eaw, control_points)
     /* wide / fullwidth */
     EXPECT_EQ(2u, brd_eaw_cells(0x1100));      /* Hangul Jamo   */
     EXPECT_EQ(2u, brd_eaw_cells(0x4F60));      /* CJK '你'      */
+    EXPECT_EQ(2u, brd_eaw_cells(0x3001));      /* CJK comma     */
     EXPECT_EQ(2u, brd_eaw_cells(0x3002));      /* CJK full stop */
     EXPECT_EQ(2u, brd_eaw_cells(0xFF21));      /* fullwidth 'Ａ' */
     EXPECT_EQ(2u, brd_eaw_cells(0xAC00));      /* Hangul '가'   */
     EXPECT_EQ(2u, brd_eaw_cells(0x20000));     /* CJK Ext B     */
+    EXPECT_EQ(2u, brd_eaw_cells(0x20BB7));     /* rare kanji 𠮷 */
     EXPECT_EQ(2u, brd_eaw_cells(0x1F680));     /* rocket emoji  */
     EXPECT_EQ(2u, brd_eaw_cells(0x231A));      /* watch (W)     */
+    EXPECT_EQ(2u, brd_eaw_cells(0x30AB));      /* katakana 'カ' */
+    EXPECT_EQ(2u, brd_eaw_cells(0x3072));      /* hiragana 'ひ' */
+    EXPECT_EQ(2u, brd_eaw_cells(0x618B));      /* kanji 憂     */
+    EXPECT_EQ(2u, brd_eaw_cells(0x9B31));      /* kanji 鬱     */
     /* halfwidth kana stays 1 */
     EXPECT_EQ(1u, brd_eaw_cells(0xFF71));      /* halfwidth 'ｱ' */
     /* boundaries */

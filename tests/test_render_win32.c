@@ -22,9 +22,25 @@ static HWND g_wnd;
 static const EditRendererVtbl *g_vt;
 static EditRenderer *g_ren;
 
+#ifdef _DEBUG
+#include <crtdbg.h>
+static void crt_reports_to_stderr(void)
+{
+    /* unattended runs: CRT debug checks pop a dialog and abort; route
+     * them to stderr instead */
+    for (int kind = _CRT_WARN; kind <= _CRT_ASSERT; kind++) {
+        _CrtSetReportMode(kind, _CRTDBG_MODE_FILE | _CRTDBG_MODE_DEBUG);
+        _CrtSetReportFile(kind, _CRTDBG_FILE_STDERR);
+    }
+}
+#endif
+
 static bool ensure_renderer(void)
 {
     if (g_ren) return true;
+#ifdef _DEBUG
+    crt_reports_to_stderr();
+#endif
     win_log_init();
     g_vt = win_edit_renderer_d2d();
 
@@ -169,6 +185,361 @@ UTEST(render, foo_asset_clusters)
      * component emoji (legacy path draws them separately) */
     ASSERT_EQ(11, g_vt->col_step(g_ren, &view, 3, 0, +1));
     ASSERT_LT(fabsf(step_width(&view, 3, 0, 11) - 4.0f * cell_w()), 0.3f);
+
+    /* paint the row: the wrap debug log exposes how the ZWJ chain was
+     * shaped (merged into one group vs component groups) and that the
+     * drawn advances fill the whole 4-cell span */
+    g_vt->draw(g_ren, g_wnd, &view);
+
+    brd_doc_close(doc);
+    brd_file_close(file);
+    flo_pool_destroy(pool);
+}
+
+UTEST(render, emoji_sandwich_row)
+{
+    ASSERT_TRUE(ensure_renderer());
+
+    FloPool *pool = flo_pool_create(4, test_vmem_ops());
+    BrdDoc *doc = brd_doc_new(pool);
+    ASSERT_TRUE(doc != NULL);
+
+    /* "А" + JP flag + "Б" + CJK cat + "В" + fire + "Г": the sandwich
+     * case — narrow and 2-cell clusters must strictly alternate */
+    static const uint8_t line[] =
+        "\xD0\x90" "\xF0\x9F\x87\xAF\xF0\x9F\x87\xB5" "\xD0\x91"
+        "\xE7\x8C\xAB" "\xD0\x92" "\xF0\x9F\x94\xA5" "\xD0\x93";
+    add_line(doc, line, sizeof(line) - 1);
+
+    BrdView view = { doc, 0, 0, 0, 0, false };
+    static const uint32_t want_step[] = { 2, 8, 2, 3, 2, 4, 2 };
+    static const uint16_t want_cells[] = { 1, 2, 1, 2, 1, 2, 1 };
+    uint32_t col = 0;
+    for (size_t i = 0; i < 7; i++) {
+        uint32_t next = (uint32_t)g_vt->col_step(g_ren, &view, 0, (int)col, +1);
+        ASSERT_EQ((int)(col + want_step[i]), (int)next);
+        ASSERT_LT(fabsf(step_width(&view, 0, col, next)
+                        - (float)want_cells[i] * cell_w()), 0.3f);
+        col = next;
+    }
+
+    brd_doc_close(doc);
+    flo_pool_destroy(pool);
+}
+
+UTEST(render, skin_tone_row)
+{
+    ASSERT_TRUE(ensure_renderer());
+
+    FloPool *pool = flo_pool_create(4, test_vmem_ops());
+    BrdDoc *doc = brd_doc_new(pool);
+    ASSERT_TRUE(doc != NULL);
+
+    /* thumbs up + medium skin tone: GB9 Extend pair, one cluster of
+     * exactly 2 cells — the modifier must not occupy its own cells */
+    static const uint8_t line[] = "\xF0\x9F\x91\x8D\xF0\x9F\x8F\xBD" "x";
+    add_line(doc, line, sizeof(line) - 1);
+
+    BrdView view = { doc, 0, 0, 0, 0, false };
+    ASSERT_EQ(8, g_vt->col_step(g_ren, &view, 0, 0, +1));
+    ASSERT_EQ(9, g_vt->col_step(g_ren, &view, 0, 8, +1));
+    ASSERT_LT(fabsf(step_width(&view, 0, 0, 8) - 2.0f * cell_w()), 0.3f);
+
+    brd_doc_close(doc);
+    flo_pool_destroy(pool);
+}
+
+UTEST(render, invisible_clusters_hold_cells)
+{
+    ASSERT_TRUE(ensure_renderer());
+
+    FloPool *pool = flo_pool_create(4, test_vmem_ops());
+    BrdDoc *doc = brd_doc_new(pool);
+    ASSERT_TRUE(doc != NULL);
+
+    /* "a" + FEFF + "b" + ZWJ + "c": baseless default-ignorables keep
+     * their 1-cell slot in the grid (editor rule: never width 0) */
+    static const uint8_t line[] = "a\xEF\xBB\xBF" "b\xE2\x80\x8D" "c";
+    add_line(doc, line, sizeof(line) - 1);
+
+    BrdView view = { doc, 0, 0, 0, 0, false };
+    static const uint32_t want_step[] = { 1, 3, 1, 3, 1 };
+    float prev_x = -1.0f;
+    uint32_t col = 0;
+    for (size_t i = 0; i < 5; i++) {
+        uint32_t next = (uint32_t)g_vt->col_step(g_ren, &view, 0, (int)col, +1);
+        ASSERT_EQ((int)(col + want_step[i]), (int)next);
+        float left = g_vt->col_to_x(g_ren, &view, 0, (int)col);
+        ASSERT_LT(fabsf(g_vt->col_to_x(g_ren, &view, 0, (int)next) - left
+                        - cell_w()), 0.2f);
+        ASSERT_TRUE(left > prev_x);
+        prev_x = left;
+        col = next;
+    }
+
+    /* every boundary round-trips through x -> col -> x */
+    col = 0;
+    while (col < sizeof(line) - 1) {
+        float x = g_vt->col_to_x(g_ren, &view, 0, (int)col);
+        ASSERT_EQ((int)col, (int)g_vt->pixel_to_col(g_ren, &view, 0, x));
+        col = (uint32_t)g_vt->col_step(g_ren, &view, 0, (int)col, +1);
+    }
+
+    brd_doc_close(doc);
+    flo_pool_destroy(pool);
+}
+
+UTEST(render, combining_not_widened)
+{
+    ASSERT_TRUE(ensure_renderer());
+    win_log_set_level(WIN_LOG_TRACE);
+
+    FloPool *pool = flo_pool_create(4, test_vmem_ops());
+    BrdDoc *doc = brd_doc_new(pool);
+    ASSERT_TRUE(doc != NULL);
+
+    /* "й й е́ ё": combining marks are zero-width, every cluster must
+     * stay exactly 1 cell (the screenshot showed a gap before the EOL
+     * arrows — a pair suspected of coercing to 2) */
+    static const uint8_t line[] =
+        "\xD0\xB9 \xD0\xB8\xCC\x86 \xD0\xB5\xCC\x81 \xD1\x91";
+    add_line(doc, line, sizeof(line) - 1);
+
+    BrdView view = { doc, 0, 0, 0, 0, false };
+    static const uint32_t want_step[] = { 2, 1, 4, 1, 4, 1, 2 };
+    uint32_t col = 0;
+    for (size_t i = 0; i < 7; i++) {
+        uint32_t next = (uint32_t)g_vt->col_step(g_ren, &view, 0, (int)col, +1);
+        ASSERT_EQ((int)(col + want_step[i]), (int)next);
+        ASSERT_LT(fabsf(step_width(&view, 0, col, next) - cell_w()), 0.2f);
+        col = next;
+    }
+
+    brd_doc_close(doc);
+    flo_pool_destroy(pool);
+}
+
+UTEST(render, foo3_asset_rows)
+{
+    ASSERT_TRUE(ensure_renderer());
+    win_log_set_level(WIN_LOG_TRACE);
+
+    size_t len = 0;
+    uint8_t *raw = read_file("foo3.txt", &len);
+    if (!raw) {
+        printf("foo3.txt not found, skipping\n");
+        return;
+    }
+
+    FloPool *pool = flo_pool_create(4, test_vmem_ops());
+    BrdFile *file = brd_file_from_mem(raw, len);
+    BrdDoc *doc = brd_doc_from_file(file, pool);
+    ASSERT_TRUE(doc != NULL);
+    BrdView view = { doc, 0, 0, 0, 0, false };
+    float cw = cell_w();
+    float origin = origin_x(&view);
+
+    /* row 7 "family: ...": a click anywhere in the line must resolve to
+     * a cluster boundary — never into the middle of a ZWJ family run */
+    uint32_t boundary[64], n_bound = 0;
+    uint32_t col = 0;
+    uint32_t line_len = brd_doc_line(doc, 7)->raw_len;
+    while (col < line_len && n_bound < 64) {
+        boundary[n_bound++] = col;
+        col = (uint32_t)g_vt->col_step(g_ren, &view, 7, (int)col, +1);
+    }
+    boundary[n_bound++] = line_len;
+
+    for (float x = origin; x < origin + 60.0f * cw; x += 2.0f) {
+        uint32_t hit = (uint32_t)g_vt->pixel_to_col(g_ren, &view, 7, x);
+        bool is_boundary = false;
+        for (uint32_t i = 0; i < n_bound; i++)
+            if (boundary[i] == hit) { is_boundary = true; break; }
+        if (!is_boundary)
+            win_log(WIN_LOG_ERROR, "p2c row 7: x=%.1f -> col %u (mid-cluster)",
+                    x - origin, hit);
+        ASSERT_TRUE(is_boundary);
+    }
+
+    /* paint rows 4 (halfwidth), 7 (family), 11 (combining): the wrap
+     * debug log exposes every drawn run origin/advance for inspection */
+    int rows[] = { 4, 7, 11 };
+    for (size_t i = 0; i < sizeof(rows) / sizeof(rows[0]); i++) {
+        view.v_scroll = rows[i];
+        view.caret_row = rows[i];
+        view.caret_col = 0;
+        g_vt->draw(g_ren, g_wnd, &view);
+    }
+    view.v_scroll = 0;
+
+    brd_doc_close(doc);
+    brd_file_close(file);
+    flo_pool_destroy(pool);
+}
+
+UTEST(render, glyph_slots_foo3_rows)
+{
+    ASSERT_TRUE(ensure_renderer());
+
+    size_t len = 0;
+    uint8_t *raw = read_file("foo3.txt", &len);
+    if (!raw) {
+        printf("foo3.txt not found, skipping\n");
+        return;
+    }
+
+    FloPool *pool = flo_pool_create(4, test_vmem_ops());
+    BrdFile *file = brd_file_from_mem(raw, len);
+    BrdDoc *doc = brd_doc_from_file(file, pool);
+    ASSERT_TRUE(doc != NULL);
+    /* invisibles ON: the Debug default and the harder case (markers) */
+    BrdView view = { doc, 0, 0, 0, 0, true };
+
+    static const int rows[] = { 1, 4, 7, 11 };   /* sandwich, halfwidth,
+                                                    family, combining */
+    int log_slots = getenv("BRED4_SLOTS_LOG") != NULL;
+    for (size_t t = 0; t < sizeof(rows) / sizeof(rows[0]); t++) {
+        BrdGlyphPos pos[512];
+        uint32_t n = g_vt->record_row_glyphs(g_ren, &view, rows[t],
+                                             pos, 512);
+        printf("record row %d: %u glyphs\n", rows[t], n);
+        if (log_slots)
+            for (uint32_t i = 0; i < n; i++)
+                printf("  g%02u text_pos=%3u x=%8.2f adv=%7.2f "
+                       "slot=[%8.2f, %8.2f]\n",
+                       i, pos[i].text_pos, pos[i].x, pos[i].adv,
+                       pos[i].valid_left, pos[i].valid_right);
+        ASSERT_TRUE(n > 0);
+        for (uint32_t i = 0; i < n; i++) {
+            ASSERT_TRUE(pos[i].valid_right > pos[i].valid_left);
+            if (pos[i].x < pos[i].valid_left - 0.65f
+                || pos[i].x + pos[i].adv > pos[i].valid_right + 0.65f)
+                win_log(WIN_LOG_ERROR,
+                        "row %d glyph %u (textpos %u): x %.2f..%.2f "
+                        "outside slot %.2f..%.2f",
+                        rows[t], i, pos[i].text_pos, pos[i].x,
+                        pos[i].x + pos[i].adv,
+                        pos[i].valid_left, pos[i].valid_right);
+            ASSERT_GE(pos[i].x, pos[i].valid_left - 0.65f);
+            ASSERT_LE(pos[i].x + pos[i].adv, pos[i].valid_right + 0.65f);
+        }
+    }
+
+    brd_doc_close(doc);
+    brd_file_close(file);
+    flo_pool_destroy(pool);
+}
+
+/* Split-piece clusters of the fallback shaping, moved off the visual
+ * assets: keycap emoji (VS16 → 2 cells) and the non-canonical skin
+ * pattern (modifier behind its ZWJ). Asserted through the record. */
+UTEST(render, stress_noncanonical_sequences)
+{
+    ASSERT_TRUE(ensure_renderer());
+
+    static const uint8_t lines_ro[] =
+        "    1\xEF\xB8\x8F\xE2\x83\xA3\n"
+        "    \xF0\x9F\xA7\x91\xE2\x80\x8D\xF0\x9F\x8F\xBE"
+        "\xE2\x80\x8D\xF0\x9F\x92\xBB\n";
+    /* brd_file_from_mem takes ownership and frees at close */
+    uint8_t *lines = (uint8_t *)malloc(sizeof(lines_ro));
+    ASSERT_TRUE(lines != NULL);
+    memcpy(lines, lines_ro, sizeof(lines_ro));
+    size_t len = sizeof(lines_ro) - 1;
+
+    FloPool *pool = flo_pool_create(4, test_vmem_ops());
+    BrdFile *file = brd_file_from_mem(lines, (uint32_t)len);
+    BrdDoc *doc = brd_doc_from_file(file, pool);
+    ASSERT_TRUE(doc != NULL);
+    ASSERT_GE(doc->line_count, 2);
+    BrdView view = { doc, 0, 0, 0, 0, true };
+
+    float cw = cell_w();
+    for (int row = 0; row < 2; row++) {
+        BrdGlyphPos pos[64];
+        uint32_t n = g_vt->record_row_glyphs(g_ren, &view, row, pos, 64);
+        printf("stress row %d: %u glyphs\n", row, n);
+        ASSERT_TRUE(n >= 5);
+        for (uint32_t i = 0; i < n; i++) {
+            ASSERT_TRUE(pos[i].valid_right > pos[i].valid_left);
+            ASSERT_GE(pos[i].x, pos[i].valid_left - 0.65f);
+            ASSERT_LE(pos[i].x + pos[i].adv, pos[i].valid_right + 0.65f);
+        }
+    }
+
+    /* 4 dim markers, then the pieces of the two symbols */
+    BrdGlyphPos pos[64];
+    g_vt->record_row_glyphs(g_ren, &view, 0, pos, 64);
+    BrdGlyphPos *tail = pos + 4;
+    ASSERT_TRUE(tail[1].x - tail[0].x >= 0.9f * cw);   /* plate after digit */
+    ASSERT_TRUE(tail[0].valid_right - tail[0].valid_left >= 1.9f * cw);
+
+    g_vt->record_row_glyphs(g_ren, &view, 1, pos, 64);
+    tail = pos + 4;
+    ASSERT_TRUE(tail[0].valid_right - tail[0].valid_left >= 1.9f * cw);
+    /* the {ZWJ modifier} cluster holds both fallback pieces, in order */
+    ASSERT_NEAR(tail[2].valid_left, tail[1].valid_left, 0.01f);
+    /* no stacking: the two pieces are not drawn at the same x (the
+     * mark-style re-anchor of the modifier may sit left of the marker) */
+    ASSERT_TRUE(tail[1].x - tail[2].x >= 0.1f * cw
+                || tail[2].x - tail[1].x >= 0.1f * cw);
+    ASSERT_LE(tail[2].x, tail[1].valid_right + 0.65f);
+    ASSERT_TRUE(tail[3].valid_right - tail[3].valid_left >= 1.9f * cw);
+    ASSERT_TRUE(tail[4].valid_right - tail[4].valid_left >= 1.9f * cw);
+
+    brd_doc_close(doc);
+    brd_file_close(file);
+    flo_pool_destroy(pool);
+}
+
+UTEST(render, png_dump_when_requested)
+{
+    const char *out = getenv("BRED4_PNG");
+    if (!out) return;
+    const char *asset = getenv("BRED4_PNG_ASSET");
+    if (!asset) asset = "foo3.txt";
+    float png_pt = 36.0f;
+    const char *pt_env = getenv("BRED4_PNG_PT");
+    if (pt_env) {
+        float v = (float)atof(pt_env);
+        if (v >= 1.0f) png_pt = v;
+    }
+    if (png_pt > 72.0f) png_pt = 72.0f;
+    if (png_pt < 6.0f)  png_pt = 6.0f;
+    ASSERT_TRUE(ensure_renderer());
+    win_log_set_level(WIN_LOG_TRACE);
+
+    size_t len = 0;
+    uint8_t *raw = read_file(asset, &len);
+    if (!raw) return;
+
+    FloPool *pool = flo_pool_create(4, test_vmem_ops());
+    BrdFile *file = brd_file_from_mem(raw, len);
+    BrdDoc *doc = brd_doc_from_file(file, pool);
+    ASSERT_TRUE(doc != NULL);
+    BrdView view = { doc, 0, 0, 0, 0, true };
+
+    WCHAR path[MAX_PATH];
+    size_t wlen = MultiByteToWideChar(CP_UTF8, 0, out, -1, NULL, 0);
+    MultiByteToWideChar(CP_UTF8, 0, out, -1, path, (int)wlen);
+    int delta = (int)png_pt - 12;   /* 12 = FONT_PT in win_edit_renderer_d2d.c; the
+                                     * 6..72 clamp above keeps -delta restore unclamped */
+    if (delta) g_vt->set_zoom(g_ren, delta);
+    g_vt->render_png(g_ren, &view, 0, doc->line_count, path);
+    if (delta) g_vt->set_zoom(g_ren, -delta);
+    printf("png written: %s (font %d pt)\n", out, 12 + delta);
+
+    for (uint32_t row = 0; row < (uint32_t)doc->line_count; row++) {
+        BrdGlyphPos pos[512];
+        uint32_t n = g_vt->record_row_glyphs(g_ren, &view, (int)row,
+                                             pos, 512);
+        printf("record row %u: %u glyphs\n", row, n);
+        for (uint32_t i = 0; i < n; i++)
+            printf("  g%02u text_pos=%3u x=%8.2f adv=%7.2f "
+                   "slot=[%8.2f, %8.2f]\n",
+                   i, pos[i].text_pos, pos[i].x, pos[i].adv,
+                   pos[i].valid_left, pos[i].valid_right);
+    }
 
     brd_doc_close(doc);
     brd_file_close(file);
