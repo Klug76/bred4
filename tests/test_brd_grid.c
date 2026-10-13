@@ -444,6 +444,32 @@ UTEST(grid, sample_minified_asset_windows_and_slices)
     flo_pool_destroy(pool);
 }
 
+UTEST_F(GridFixture, end_window_keeps_map_windowed)
+{
+    static uint8_t buf[9000];
+    memset(buf, 'a', sizeof buf);
+    BrdEditInfo ei;
+    int nr, nc;
+    brd_doc_insert_bytes(utest_fixture->doc, 0, 0, buf,
+                         (uint32_t)sizeof buf, &ei, &nr, &nc);
+
+    /* end window: the scan skips the prefix, so the map must not pose
+     * as whole */
+    BrdDeriv *d = brd_grid_ensure_map(utest_fixture->doc, 0, 8800, 100);
+    ASSERT_TRUE(d != NULL);
+    ASSERT_FALSE(d->whole);
+    ASSERT_GT(d->clusters[0].first_cell, 0u);
+
+    /* scroll back to the head: must rebuild and slice real bytes */
+    d = brd_grid_ensure_map(utest_fixture->doc, 0, 0, 100);
+    ASSERT_TRUE(d != NULL);
+    ASSERT_EQ(0u, d->clusters[0].first_cell);
+    uint32_t off = 0, span = 0;
+    brd_grid_slice(d, 0, 100, 4, &off, &span);
+    ASSERT_EQ(0u, off);
+    ASSERT_GT(span, 0u);
+}
+
 UTEST_F(GridFixture, tab_cjk_line_map_complete)
 {
     /* the exact sample_lang_jp-style line: tabs, ASCII, CJK, ASCII tail */

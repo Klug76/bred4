@@ -10,6 +10,7 @@
 #include "core/flo_pool.h"
 #include "core/brd_file.h"
 #include "core/brd_doc.h"
+#include "core/brd_grid.h"
 #include "render/win_edit_renderer.h"
 #include "platform/win32/win_log.h"
 #include "test_vmem.h"
@@ -641,6 +642,73 @@ UTEST(render, lang_jp_line_click_mapping)
     flo_pool_destroy(pool);
 }
 
+/* h_scroll > 0 exercise of the sliced row: the segmented (CJK) path
+ * must not crash, and click/caret columns stay line-absolute —
+ * pixel_to_col and col_to_x round-trip through the scrolled window. */
+UTEST(render, h_scroll_cjk_click_mapping)
+{
+    ASSERT_TRUE(ensure_renderer());
+
+    FloPool *pool = flo_pool_create(4, test_vmem_ops());
+    ASSERT_TRUE(pool != NULL);
+    BrdDoc *doc = brd_doc_new(pool);
+    ASSERT_TRUE(doc != NULL);
+
+    uint8_t buf[128];
+    uint32_t len = 0;
+    buf[len++] = 'a';
+    buf[len++] = 'b';
+    for (int i = 0; i < 24; i++) {   /* U+6F22 + 'a': 4 bytes, 3 cells */
+        buf[len++] = 0xE6; buf[len++] = 0xBC; buf[len++] = 0xA2;
+        buf[len++] = 'a';
+    }
+    buf[len++] = 'c';
+    buf[len++] = 'd';
+    add_line(doc, buf, len);
+
+    BrdView view = { doc, 9, 0, 0, 0, false };
+    float cw = cell_w();
+    float origin = origin_x(&view);
+
+    g_vt->debug_slice_overflows_reset(g_ren);
+    g_vt->draw(g_ren, g_wnd, &view);
+    ASSERT_EQ(0u, g_vt->debug_slice_overflows(g_ren));
+
+    /* click sweep: the caret lands within one wide cluster of the click
+     * and never moves backwards */
+    float prev_x = 0.0f;
+    for (float x = origin; x < origin + 60.0f * cw; x += 2.0f) {
+        uint32_t col = (uint32_t)g_vt->pixel_to_col(g_ren, &view, 0, x);
+        ASSERT_TRUE(col <= len);
+        float back_x = g_vt->col_to_x(g_ren, &view, 0, (int)col) - origin;
+        ASSERT_TRUE(back_x >= (x - origin) - 2.0f * cw - 0.6f);
+        ASSERT_TRUE(back_x <= (x - origin) + 2.0f * cw + 0.6f);
+        ASSERT_TRUE(back_x >= prev_x - 0.6f);
+        prev_x = back_x;
+    }
+
+    /* boundary symmetry: every cluster boundary maps to itself through
+     * x -> col -> x at the scrolled position */
+    uint32_t col = (uint32_t)g_vt->pixel_to_col(g_ren, &view, 0,
+                                               origin + 0.5f * cw);
+    uint32_t prev_col = 0;
+    while (col < len) {
+        float x = g_vt->col_to_x(g_ren, &view, 0, (int)col);
+        uint32_t back = (uint32_t)g_vt->pixel_to_col(g_ren, &view, 0, x);
+        if ((int)col != (int)back)
+            win_log(WIN_LOG_ERROR,
+                    "h_scroll symmetry: col %u -> x %.2f -> col %u",
+                    col, x, (float)back);
+        ASSERT_EQ((int)col, (int)back);
+        ASSERT_TRUE(col > prev_col);
+        prev_col = col;
+        col = (uint32_t)g_vt->col_step(g_ren, &view, 0, (int)col, +1);
+    }
+
+    brd_doc_close(doc);
+    flo_pool_destroy(pool);
+}
+
 UTEST(render, zoom_rescales_cell)
 {
     ASSERT_TRUE(ensure_renderer());
@@ -660,6 +728,81 @@ UTEST(render, zoom_rescales_cell)
 
     g_vt->set_zoom(g_ren, 12 - 72);        /* back to the default 12pt  */
     ASSERT_LT(fabsf(cell_w() - cw0), 0.01f);
+}
+
+/* M2 acceptance: frames of the 2.3-MB line render from slices only —
+ * the slice-overflow counter stays zero through an h_scroll sweep and
+ * every frame fits the time budget. */
+UTEST(render, sample_minified_h_scroll_frames)
+{
+    ASSERT_TRUE(ensure_renderer());
+
+    size_t len = 0;
+    uint8_t *raw = read_file("sample_minified.js", &len);
+    if (!raw) {
+        printf("sample_minified.js not found, skipping (run from repo/build dir)\n");
+        return;
+    }
+    ASSERT_TRUE(len > 100000u);
+
+    FloPool *pool = flo_pool_create(64, test_vmem_ops());
+    ASSERT_TRUE(pool != NULL);
+    BrdFile *file = brd_file_from_mem(raw, len);
+    ASSERT_TRUE(file != NULL);
+    BrdDoc *doc = brd_doc_from_file(file, pool);
+    ASSERT_TRUE(doc != NULL);
+    ASSERT_EQ(1, doc->line_count);
+
+    uint32_t cells = brd_grid_line_cells(doc, 0);
+    ASSERT_TRUE(cells > 2000000u);
+
+    BrdView view = { doc, 0, 0, 0, 0, false };
+
+    /* the wrap's per-cluster advance-sum check (the newAdvance
+     * multiplicity criterion) runs only with the log at DEBUG */
+    win_log_set_level(WIN_LOG_DEBUG);
+    view.h_scroll = 0;
+    g_vt->draw(g_ren, g_wnd, &view);              /* warm-up, untimed   */
+    g_vt->debug_slice_overflows_reset(g_ren);
+    ASSERT_EQ(0u, g_vt->debug_slice_overflows(g_ren));
+
+    LARGE_INTEGER qpf;
+    QueryPerformanceFrequency(&qpf);
+    float cw = cell_w();
+    double worst_ms = 0.0;
+    uint32_t sweep[] = {
+        123457u,
+        250000u, 500000u, 750000u, 1000000u, 1250000u,
+        1500000u, 1750000u, 2000000u,
+        cells - 300u, cells - 100u, cells - 1u
+    };
+    for (size_t i = 0; i < sizeof(sweep) / sizeof(sweep[0]); i++) {
+        view.h_scroll = (int32_t)sweep[i];
+        LARGE_INTEGER t0, t1;
+        QueryPerformanceCounter(&t0);
+        g_vt->draw(g_ren, g_wnd, &view);
+        QueryPerformanceCounter(&t1);
+        double ms = (double)(t1.QuadPart - t0.QuadPart) * 1000.0
+                  / (double)qpf.QuadPart;
+        printf("sample_minified h_scroll %u: %.2f ms\n", sweep[i], ms);
+        if (ms > worst_ms) worst_ms = ms;
+        ASSERT_EQ(0u, g_vt->debug_slice_overflows(g_ren));
+
+        /* the all-simple row keeps line-absolute columns at any
+         * scroll position */
+        float ox = origin_x(&view);
+        uint32_t c0 = (uint32_t)g_vt->pixel_to_col(g_ren, &view, 0,
+                                                  ox + 10.0f * cw);
+        float cx = g_vt->col_to_x(g_ren, &view, 0, (int)c0);
+        ASSERT_EQ((int)c0, (int)g_vt->pixel_to_col(g_ren, &view, 0, cx));
+    }
+    printf("sample_minified h_scroll sweep: %u frames, worst %.2f ms\n",
+           (unsigned)(sizeof(sweep) / sizeof(sweep[0])), worst_ms);
+    ASSERT_TRUE(worst_ms < 100.0);
+
+    brd_doc_close(doc);
+    brd_file_close(file);
+    flo_pool_destroy(pool);
 }
 
 UTEST_STATE();
