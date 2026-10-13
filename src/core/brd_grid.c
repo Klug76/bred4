@@ -103,7 +103,9 @@ static bool rebuild_map(BrdDoc *doc, int row, BrdDeriv *d,
         cell  = end_cell;
         if (!d->whole && cell >= win_last) break;
     }
-    if (off >= lb.len) d->whole = true;
+    /* only a map built from cell 0 covers the whole line */
+    if (off >= lb.len && d->count > 0 && d->clusters[0].first_cell == 0)
+        d->whole = true;
     return true;
 }
 

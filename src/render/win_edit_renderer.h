@@ -55,6 +55,11 @@ typedef struct {
     void          (*render_png)(EditRenderer *r, const BrdView *view,
                                 int first_row, int row_count,
                                 const WCHAR *path_utf16);
+
+    /* Rows whose built layout exceeded the slice window (M2 acceptance
+     * counter); reset before a measured run. */
+    uint32_t      (*debug_slice_overflows)(EditRenderer *r);
+    void          (*debug_slice_overflows_reset)(EditRenderer *r);
 } EditRendererVtbl;
 
 const EditRendererVtbl *win_edit_renderer_d2d(void);

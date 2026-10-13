@@ -106,6 +106,7 @@ struct EditRenderer {
     uint32_t          draw_cl_cap;
     BrdClusterMetrics *mets;
     uint32_t          mets_cap;
+    uint32_t          slice_overflows;
 };
 
 /* ── small helpers ─────────────────────────────────────────────────── */
@@ -312,7 +313,7 @@ static void coerce_segment(EditRenderer *r, RowCache *c, RowSegment *seg,
             }
         }
 
-        c->spans[i].byte_off  = c->slice_cl[i].byte_off;
+        c->spans[i].byte_off  = ents[ent_base + k].byte_off;
         c->spans[i].byte_len  = ents[ent_base + k].byte_len;
         c->spans[i].left      = left;
         c->spans[i].width     = (float)cells * r->cell_w;
@@ -406,7 +407,7 @@ static RowCache *ensure_row_cache(EditRenderer *r, const BrdView *view, int row)
 
     if (d->all_simple) {
         for (uint32_t i = 0; i < n; i++) {
-            c->spans[i].byte_off = c->slice_cl[i].byte_off;
+            c->spans[i].byte_off = ents[i].byte_off;
             c->spans[i].byte_len = ents[i].byte_len;
             c->spans[i].left     = (float)ents[i].first_cell * r->cell_w;
             c->spans[i].width    = (float)ents[i].cells * r->cell_w;
@@ -428,11 +429,11 @@ static RowCache *ensure_row_cache(EditRenderer *r, const BrdView *view, int row)
         c->seg_count = 0;
         for (uint32_t i = 0; i < n; ) {
             uint8_t slot = cluster_font_slot(lb.ptr + off, len,
-                                             c->slice_cl[i].byte_off - off);
+                                             c->slice_cl[i].byte_off);
             uint32_t j = i;
             while (j + 1 < n
                    && cluster_font_slot(lb.ptr + off, len,
-                                        c->slice_cl[j + 1].byte_off - off)
+                                        c->slice_cl[j + 1].byte_off)
                       == slot)
                 j++;
 
@@ -454,10 +455,12 @@ static RowCache *ensure_row_cache(EditRenderer *r, const BrdView *view, int row)
     /* acceptance counter: a layout must never exceed the slice        */
     uint32_t slice_cells = (ents[n_cl - 1].first_cell + ents[n_cl - 1].cells)
                          - ents[0].first_cell;
-    if (slice_cells > span + 2u * SLICE_MARGIN_CELLS + 8u)
+    if (slice_cells > span + 2u * SLICE_MARGIN_CELLS + 8u) {
+        r->slice_overflows++;
         win_log(WIN_LOG_DEBUG,
                 "row %d: layout %u cells exceeds slice (span %u)",
                 row, slice_cells, span);
+    }
 
     win_log(WIN_LOG_TRACE,
             "row %d built: spans %u clusters %u segs %u len %u first_left %.1f last_right %.1f",
@@ -839,8 +842,18 @@ static float d2d_col_to_x(EditRenderer *r, const BrdView *view,
     RowCache *c = ensure_row_cache(r, view, row);
     if (!c) return 0.0f;
     return origin_x(r, view)
-         + brd_grid_col_to_x(c->spans, c->span_count, (uint32_t)col, c->line_len)
-         - (float)view->h_scroll * r->cell_w;
+         + brd_grid_col_to_x(c->spans, c->span_count, (uint32_t)col,
+                             c->line_len);
+}
+
+static uint32_t d2d_debug_slice_overflows(EditRenderer *r)
+{
+    return r ? r->slice_overflows : 0;
+}
+
+static void d2d_debug_slice_overflows_reset(EditRenderer *r)
+{
+    if (r) r->slice_overflows = 0;
 }
 
 /* ── vtable plumbing ───────────────────────────────────────────────── */
@@ -956,6 +969,8 @@ static const EditRendererVtbl k_vtbl = {
     d2d_col_to_x,
     d2d_record_row_glyphs,
     d2d_render_png,
+    d2d_debug_slice_overflows,
+    d2d_debug_slice_overflows_reset,
 };
 
 const EditRendererVtbl *win_edit_renderer_d2d(void)

@@ -2,6 +2,9 @@
 #include "win_log.h"
 #include <stdio.h>
 #include <stdarg.h>
+#ifdef _DEBUG
+#include <dbghelp.h>
+#endif
 
 static WinLogLevel g_level = WIN_LOG_OFF;
 static FILE *g_file;
@@ -47,6 +50,105 @@ static FILE *ensure_file(void)
     return g_file;
 }
 
+#ifdef _DEBUG
+typedef BOOL (WINAPI *SymInitializeFn)(HANDLE, PCSTR, BOOL);
+typedef DWORD (WINAPI *SymSetOptionsFn)(DWORD);
+typedef BOOL (WINAPI *StackWalk64Fn)(DWORD, HANDLE, HANDLE, LPSTACKFRAME64,
+                                     PVOID, PREAD_PROCESS_MEMORY_ROUTINE64,
+                                     PFUNCTION_TABLE_ACCESS_ROUTINE64,
+                                     PGET_MODULE_BASE_ROUTINE64,
+                                     PTRANSLATE_ADDRESS_ROUTINE64);
+typedef PVOID (WINAPI *SymFunctionTableAccess64Fn)(HANDLE, DWORD64);
+typedef DWORD64 (WINAPI *SymGetModuleBase64Fn)(HANDLE, DWORD64);
+typedef BOOL (WINAPI *SymFromAddrFn)(HANDLE, DWORD64, PDWORD64,
+                                     PSYMBOL_INFO);
+typedef BOOL (WINAPI *SymGetLineFromAddr64Fn)(HANDLE, DWORD64, PDWORD,
+                                              PIMAGEHLP_LINE64);
+
+/* dbghelp is resolved at run time: no import dependency while healthy */
+static void log_crash_stack(const EXCEPTION_POINTERS *ep)
+{
+    HMODULE h = LoadLibraryW(L"dbghelp.dll");
+    if (!h) return;
+    SymSetOptionsFn sym_options =
+        (SymSetOptionsFn)GetProcAddress(h, "SymSetOptions");
+    SymInitializeFn sym_init =
+        (SymInitializeFn)GetProcAddress(h, "SymInitialize");
+    StackWalk64Fn walk = (StackWalk64Fn)GetProcAddress(h, "StackWalk64");
+    SymFunctionTableAccess64Fn table_access =
+        (SymFunctionTableAccess64Fn)GetProcAddress(h,
+                                                    "SymFunctionTableAccess64");
+    SymGetModuleBase64Fn module_base =
+        (SymGetModuleBase64Fn)GetProcAddress(h, "SymGetModuleBase64");
+    SymFromAddrFn sym_from = (SymFromAddrFn)GetProcAddress(h, "SymFromAddr");
+    SymGetLineFromAddr64Fn sym_line =
+        (SymGetLineFromAddr64Fn)GetProcAddress(h, "SymGetLineFromAddr64");
+    if (!sym_options || !sym_init || !walk || !table_access || !module_base
+        || !sym_from || !sym_line)
+        return;
+
+    sym_options(SYMOPT_UNDNAME | SYMOPT_LOAD_LINES);
+    if (!sym_init(GetCurrentProcess(), NULL, TRUE)) return;
+
+    CONTEXT ctx = *ep->ContextRecord;
+    STACKFRAME64 sf = { 0 };
+    sf.AddrPC.Offset    = ctx.Rip;
+    sf.AddrPC.Mode      = AddrModeFlat;
+    sf.AddrFrame.Offset = ctx.Rbp;
+    sf.AddrFrame.Mode   = AddrModeFlat;
+    sf.AddrStack.Offset = ctx.Rsp;
+    sf.AddrStack.Mode   = AddrModeFlat;
+
+    HANDLE proc = GetCurrentProcess();
+    DWORD64 pc = ctx.Rip;
+    for (int i = 0; pc && i < 64; i++) {
+        char sbuf[sizeof(SYMBOL_INFO) + 256] = { 0 };
+        SYMBOL_INFO *si = (SYMBOL_INFO *)sbuf;
+        si->SizeOfStruct = sizeof(SYMBOL_INFO);
+        si->MaxNameLen = 255;
+        DWORD64 disp = 0;
+        char name[280] = "";
+        if (sym_from(proc, pc, &disp, si) && si->Name[0])
+            snprintf(name, sizeof name, "%s+0x%llx",
+                     si->Name, (unsigned long long)disp);
+
+        char mod[64] = "?";
+        DWORD64 mb = module_base(proc, pc);
+        if (mb) {
+            WCHAR wpath[MAX_PATH];
+            DWORD n = GetModuleFileNameW((HMODULE)mb, wpath, MAX_PATH);
+            if (n) {
+                DWORD base = 0;
+                for (DWORD k = 0; k < n; k++)
+                    if (wpath[k] == L'\\' || wpath[k] == L'/') base = k + 1;
+                WideCharToMultiByte(CP_UTF8, 0, wpath + base, -1,
+                                    mod, sizeof mod, NULL, NULL);
+            }
+        }
+
+        IMAGEHLP_LINE64 ln = { 0 };
+        ln.SizeOfStruct = sizeof ln;
+        DWORD line_disp = 0;
+        if (sym_line(proc, pc, &line_disp, &ln))
+            win_log(WIN_LOG_ERROR,
+                    "  #%02d %016llX %s+0x%llX %s %s:%u",
+                    i, (unsigned long long)pc, mod,
+                    (unsigned long long)(pc - mb), name, ln.FileName,
+                    ln.LineNumber);
+        else
+            win_log(WIN_LOG_ERROR, "  #%02d %016llX %s+0x%llX %s",
+                    i, (unsigned long long)pc, mod,
+                    (unsigned long long)(pc - mb), name);
+
+        /* a native x64 walk must pass NULL as the read callback */
+        if (!walk(IMAGE_FILE_MACHINE_AMD64, proc, GetCurrentThread(),
+                  &sf, &ctx, NULL, table_access, module_base, NULL))
+            break;
+        pc = sf.AddrPC.Offset;
+    }
+}
+#endif
+
 /* Bypasses the level gate: a crash must be logged even in Release. */
 static LONG WINAPI crash_filter(EXCEPTION_POINTERS *ep)
 {
@@ -54,6 +156,17 @@ static LONG WINAPI crash_filter(EXCEPTION_POINTERS *ep)
     win_log(WIN_LOG_ERROR, "=== CRASH: code 0x%08lX at address %p ===",
             (unsigned long)ep->ExceptionRecord->ExceptionCode,
             ep->ExceptionRecord->ExceptionAddress);
+    if (ep->ExceptionRecord->ExceptionCode == EXCEPTION_ACCESS_VIOLATION
+        && ep->ExceptionRecord->NumberParameters >= 2) {
+        ULONG_PTR kind = ep->ExceptionRecord->ExceptionInformation[0];
+        win_log(WIN_LOG_ERROR, "AV: %s at address %p",
+                kind == 0 ? "read" : kind == 1 ? "write"
+                        : kind == 8 ? "execute" : "?",
+                (void *)ep->ExceptionRecord->ExceptionInformation[1]);
+    }
+#ifdef _DEBUG
+    log_crash_stack(ep);
+#endif
     if (g_file) fflush(g_file);
     return EXCEPTION_CONTINUE_SEARCH;
 }
