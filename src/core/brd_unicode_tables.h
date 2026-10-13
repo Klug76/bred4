@@ -31,3 +31,7 @@ extern const uint32_t    brd_uni_grapheme_extend_count;
 /* Extended_Pictographic (emoji-data.txt): ZWJ sequence glue. */
 extern const BrdUniRange brd_uni_ext_pict[];
 extern const uint32_t    brd_uni_ext_pict_count;
+
+/* Word-char bases: Alphabetic | Nd ('_' is special-cased in code). */
+extern const BrdUniRange brd_uni_word_char[];
+extern const uint32_t    brd_uni_word_char_count;

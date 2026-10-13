@@ -1,11 +1,15 @@
 #pragma once
 #include <windows.h>
+#include <stdbool.h>
 #include "core/brd_view.h"
 
 /*
  * win_edit.h — the edit pane: child HWND class Bred4EditCtrl.
- * M2 scope: render + click-to-caret + wheel scroll; typing, selection,
- * scrollbars and zoom arrive with M3.
+ *
+ * All keyboard commands live in WinEditCmd; the hotkey table in
+ * win_edit.c maps (vk, mods) onto them and win_edit_exec_command runs
+ * them — the future menu/accelerator layer (M7) reuses the same enum
+ * and executor.
  */
 
 BOOL win_edit_register(HINSTANCE inst);
@@ -14,7 +18,44 @@ HWND win_edit_create(HWND parent, HINSTANCE inst);
 /* Sent to the parent window whenever the caret position changes. */
 #define BRED4WM_CARET  (WM_APP + 1)
 
-/* Swap the document shown by the pane; resets scroll and caret. */
+typedef enum {
+    BRED4CMD_NONE = 0,
+    BRED4CMD_CHAR_LEFT,
+    BRED4CMD_CHAR_RIGHT,
+    BRED4CMD_WORD_LEFT,
+    BRED4CMD_WORD_RIGHT,
+    BRED4CMD_BLOCK_CHAR_LEFT,       /* Alt+arrows: move the block corner */
+    BRED4CMD_BLOCK_CHAR_RIGHT,
+    BRED4CMD_BLOCK_LINE_UP,
+    BRED4CMD_BLOCK_LINE_DOWN,
+    BRED4CMD_LINE_UP,
+    BRED4CMD_LINE_DOWN,
+    BRED4CMD_PAGE_UP,
+    BRED4CMD_PAGE_DOWN,
+    BRED4CMD_LINE_START,
+    BRED4CMD_LINE_END,
+    BRED4CMD_DOC_START,
+    BRED4CMD_DOC_END,
+    BRED4CMD_DELETE_BACK,
+    BRED4CMD_DELETE_FWD,
+    BRED4CMD_DELETE_LINE,           /* Ctrl+Y                             */
+    BRED4CMD_UNDO,
+    BRED4CMD_REDO,
+    BRED4CMD_SELECT_ALL,
+    BRED4CMD_CLEAR_SELECTION,       /* Esc                                */
+    BRED4CMD_TOGGLE_OVERWRITE,      /* Insert                             */
+    BRED4CMD_OUTDENT,               /* Shift+Tab                          */
+    BRED4CMD_TOGGLE_INVISIBLES,     /* Ctrl+Shift+8                       */
+    BRED4CMD_TOGGLE_CROSSHAIR,      /* Ctrl+Shift+9                       */
+    BRED4CMD_COPY,
+    BRED4CMD_CUT,
+    BRED4CMD_PASTE,
+} WinEditCmd;
+
+/* `extend` = Shift held: movement commands extend the selection from
+ * the anchor instead of collapsing it. */
+void win_edit_exec_command(HWND edit, WinEditCmd cmd, bool extend);
+
 void win_edit_set_doc(HWND edit, BrdDoc *doc);
 
 /* Current caret, display 1-based Ln/Col (Col counts characters, not
@@ -26,3 +67,20 @@ void win_edit_get_caret(HWND edit, int *out_line, int *out_col);
 void win_edit_get_char_at_caret(HWND edit, WCHAR *out, int out_cap);
 
 void win_edit_set_dpi(HWND edit, UINT dpi);
+
+/* Headless tests: the invisible window must never take the real
+ * system mouse capture (the user keeps working). */
+void win_edit_set_headless(HWND edit, bool headless);
+
+/* Copy of the pane's view state (headless tests). */
+void win_edit_debug_view(HWND edit, BrdView *out);
+
+/* Geometry of the pane's renderer (headless tests). */
+void win_edit_debug_geometry(HWND edit, BrdDoc *doc,
+                             float *out_cell_w, float *out_line_h,
+                             float *out_pad_left, float *out_pad_top,
+                             float *out_pad_right);
+
+/* Top-level forwards WM_ACTIVATEAPP / WM_SETTINGCHANGE here. */
+void win_edit_notify_app_active(HWND edit, bool active);
+void win_edit_notify_settings_changed(HWND edit);

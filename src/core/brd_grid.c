@@ -18,7 +18,56 @@ void brd_deriv_destroy(BrdDeriv *d)
 {
     if (!d) return;
     free(d->clusters);
+    free(d->mark_cell);
+    free(d->mark_byte);
     free(d);
+}
+
+/* ── landmarks: byte offsets at cell milestones of long lines ───────── */
+
+static void mark_clear(BrdDeriv *d)
+{
+    d->mark_count = 0;
+}
+
+static void mark_record(BrdDeriv *d, uint32_t cell, uint32_t byte_off)
+{
+    if (cell == 0) return;
+    if (d->mark_count
+        && cell <= d->mark_cell[d->mark_count - 1] + BRD_GRID_MARK_CELLS / 2)
+        return;   /* dense enough — only milestone gaps are recorded */
+
+    if (d->mark_count == d->mark_cap) {
+        uint32_t cap = d->mark_cap ? d->mark_cap * 2 : 16;
+        uint32_t *pc = (uint32_t *)realloc(d->mark_cell, cap * 4);
+        uint32_t *pb = (uint32_t *)realloc(d->mark_byte, cap * 4);
+        if (!pc || !pb) { free(pc); free(pb); return; }
+        d->mark_cell = pc;
+        d->mark_byte = pb;
+        d->mark_cap  = cap;
+    }
+    d->mark_cell[d->mark_count] = cell;
+    d->mark_byte[d->mark_count] = byte_off;
+    d->mark_count++;
+}
+
+static void mark_seed(BrdDeriv *d, uint32_t target_cell,
+                      uint32_t *off, uint32_t *cell)
+{
+    /* last mark at or before the target window; keeps a thumb-jump walk
+     * within BRD_GRID_MARK_CELLS instead of the whole prefix */
+    uint32_t lo = 0, hi = d->mark_count;
+    while (lo < hi) {
+        uint32_t mid = lo + (hi - lo) / 2;
+        if (d->mark_cell[mid] <= target_cell) lo = mid + 1;
+        else                                  hi = mid;
+    }
+    if (lo == 0) return;
+    uint32_t m_cell = d->mark_cell[lo - 1];
+    if (m_cell > *cell) {
+        *cell = m_cell;
+        *off  = d->mark_byte[lo - 1];
+    }
 }
 
 /* ── map build ───────────────────────────────────────────────────────── */
@@ -64,6 +113,8 @@ static bool rebuild_map(BrdDoc *doc, int row, BrdDeriv *d,
     bool old_usable = old && old_count > 0
         && d->version == doc->content_version
         && d->tab_size == BRD_TAB_SIZE;
+    if (d->version != doc->content_version)
+        mark_clear(d);   /* landmarks died with the edited content     */
 
     BrdLineBytes lb = brd_doc_line_bytes(doc, row);
 
@@ -81,6 +132,11 @@ static bool rebuild_map(BrdDoc *doc, int row, BrdDeriv *d,
         off  = old[lo - 1].byte_off;
         cell = old[lo - 1].first_cell;
     }
+    /* landmark seeding: a thumb-jump's walk must not rescan the prefix */
+    if (d->mark_count)
+        mark_seed(d, win_first, &off, &cell);
+    if (off == 0 && cell == 0)
+        mark_clear(d);
 
     d->count     = 0;
     d->whole     = lb.len <= BRD_GRID_LINE_LIMIT;
@@ -91,6 +147,7 @@ static bool rebuild_map(BrdDoc *doc, int row, BrdDeriv *d,
     BrdCluster c;
     while (off < lb.len
            && brd_cluster_next(lb.ptr, lb.len, off, BRD_TAB_SIZE, cell, &c)) {
+        mark_record(d, cell, off);
         uint32_t end_cell = cell + c.cells;
         if (!d->whole && end_cell <= win_first) {
             off  += c.byte_len;
@@ -205,12 +262,15 @@ uint32_t brd_grid_line_cells(BrdDoc *doc, int row)
 
 void brd_grid_recompute_max_cells(BrdDoc *doc)
 {
-    uint32_t m = 0;
+    uint32_t c, m = 0;
+    int arg = -1;
     for (int row = 0; row < doc->line_count; row++) {
-        uint32_t c = brd_grid_line_cells(doc, row);
-        if (c > m) m = c;
+        c = brd_grid_line_cells(doc, row);
+        if (c > m) { m = c; arg = row; }
     }
-    doc->max_cells = m;
+    doc->max_cells       = m;
+    doc->max_cells_row   = arg;
+    doc->max_scan_active = false;   /* fresh document state */
 }
 
 /* ── slice -> UTF-16 ─────────────────────────────────────────────────── */
@@ -368,4 +428,17 @@ uint32_t brd_grid_char_col(const BrdDeriv *d, uint32_t byte_col)
         else                                      hi = mid;
     }
     return lo;
+}
+
+uint32_t brd_grid_cell_to_byte(const BrdDeriv *d, uint32_t cell)
+{
+    if (!d || d->count == 0) return cell == 0 ? 0 : UINT32_MAX;
+    uint32_t lo = 0, hi = d->count;
+    while (lo < hi) {
+        uint32_t mid = lo + (hi - lo) / 2;
+        if (d->clusters[mid].first_cell <= cell) lo = mid + 1;
+        else                                     hi = mid;
+    }
+    const BrdCmapEntry *e = &d->clusters[lo - 1];
+    return cell < e->first_cell + e->cells ? e->byte_off : UINT32_MAX;
 }

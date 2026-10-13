@@ -233,6 +233,14 @@ static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
     }
 
+    case WM_ACTIVATEAPP:
+        if (g_edit) win_edit_notify_app_active(g_edit, wp != 0);
+        return 0;
+
+    case WM_SETTINGCHANGE:
+        if (g_edit) win_edit_notify_settings_changed(g_edit);
+        return 0;
+
     case WM_DESTROY:
         PostQuitMessage(0);
         return 0;
@@ -319,6 +327,7 @@ int APIENTRY wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
 
     ShowWindow(g_main, show);
     UpdateWindow(g_main);
+    SetFocus(g_edit);
 
     MSG msg;
     while (GetMessageW(&msg, NULL, 0, 0) > 0) {

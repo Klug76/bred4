@@ -22,6 +22,7 @@
 
 #define BRD_TAB_SIZE        4     /* tab stop width in cells        */
 #define BRD_GRID_LINE_LIMIT 8000  /* bytes: longer lines get windowed maps */
+#define BRD_GRID_MARK_CELLS 65536 /* landmark spacing for long-line maps  */
 
 typedef struct {
     uint32_t byte_off;
@@ -33,11 +34,18 @@ typedef struct {
 } BrdCmapEntry;
 
 /* Concrete BrdDeriv (opaque in brd_doc.h). malloc'd by brd_grid, freed
- * by the doc layer through brd_deriv_destroy. */
+ * by the doc layer through brd_deriv_destroy. The landmark pair lists
+ * let long-line window rebuilds seed a big scroll jump from the nearest
+ * passed cell instead of rescanning the whole prefix (thumb-drag cost;
+ * cleared when the line is edited — content_version moves). */
 struct BrdDeriv {
     BrdCmapEntry *clusters;
     uint32_t      count;
     uint32_t      cap;
+    uint32_t     *mark_cell;   /* sorted first, increasing             */
+    uint32_t     *mark_byte;   /* byte offset at mark_cell[i]          */
+    uint32_t      mark_count;
+    uint32_t      mark_cap;
     bool          whole;       /* map covers the entire line          */
     bool          all_simple;  /* every cluster: cp < 0x1100, 1 cell, */
                                /* kind NORMAL — renderer skips metrics */
@@ -133,3 +141,9 @@ uint32_t brd_grid_col_step(const BrdSpan *spans, uint32_t count,
 /* Byte column (cluster boundary) -> cluster index ("character" column
  * as editors show it). Needs the whole-line map. */
 uint32_t brd_grid_char_col(const BrdDeriv *d, uint32_t byte_col);
+
+/* CELL -> start byte of the cluster containing it (inside a multi-cell
+ * cluster: its first byte, per §10). UINT32_MAX when the cell is past
+ * the end of the map coverage — the caller must have ensured the map
+ * covers the cell first. */
+uint32_t brd_grid_cell_to_byte(const BrdDeriv *d, uint32_t cell);

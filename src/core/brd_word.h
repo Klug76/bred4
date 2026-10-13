@@ -1,0 +1,24 @@
+#pragma once
+#include <stdint.h>
+
+/*
+ * brd_word.h — word boundaries for double-click and Ctrl+Left/Right.
+ *
+ * Two classes: WORD = Alphabetic | Nd | '_' with its attached grapheme
+ * extends (é is one word), everything else (spaces, punctuation, TABs,
+ * byte escapes, emoji) is non-word. Movement covers ONE class run per
+ * press — the same run double-click selects.
+ *
+ * All offsets are byte offsets; callers hand cluster-boundary offsets.
+ */
+
+/* End of the class run starting at off (word runs include extends). */
+uint32_t brd_word_next(const uint8_t *text, uint32_t len, uint32_t off);
+
+/* Start of the class run ending at off. */
+uint32_t brd_word_prev(const uint8_t *text, uint32_t len, uint32_t off);
+
+/* Boundaries of the class run containing off (snapped into the
+ * enclosing cluster first); past the end yields {len, len}. */
+void brd_word_expand(const uint8_t *t, uint32_t len, uint32_t off,
+                     uint32_t *out_start, uint32_t *out_end);

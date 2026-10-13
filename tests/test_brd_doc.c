@@ -14,6 +14,8 @@
 #include "utest.h"
 #include "core/flo_pool.h"
 #include "core/brd_doc.h"
+#include "core/brd_grid.h"
+#include "core/brd_wtf8.h"
 #include "test_vmem.h"
 #include <string.h>
 #include <stdlib.h>
@@ -1001,9 +1003,9 @@ UTEST_F(DocFixture, ContentVersionMonotonic)
     ASSERT_GT(doc->content_version, v);
 }
 
-/* cells scalar starts unknown and goes stale on edit (plumbing for the
- * render milestone). */
-UTEST_F(DocFixture, CellsStartUnknownAndStaleOnEdit)
+/* cells scalar: since M3 growth is synchronous — short lines re-derive
+ * their cells at every edit; deriv stays stale for the render cache. */
+UTEST_F(DocFixture, CellsRederiveSyncOnEdit)
 {
     BrdDoc *doc = utest_fixture->doc;
     ASSERT_EQ(BRD_CELLS_UNKNOWN, brd_doc_line(doc, 0)->cells);
@@ -1011,9 +1013,12 @@ UTEST_F(DocFixture, CellsStartUnknownAndStaleOnEdit)
     BrdEditInfo ei; int nr, nc;
     brd_doc_insert_cp(doc, 0, 0, 'a', &ei, &nr, &nc);
     BrdLine *ln = brd_doc_line(doc, 0);
-    ASSERT_EQ(BRD_CELLS_UNKNOWN, ln->cells);
-    ASSERT_TRUE(ln->flags & BRD_LF_CELLS_STALE);
+    ASSERT_EQ(1u, ln->cells);
+    ASSERT_TRUE((ln->flags & BRD_LF_CELLS_STALE) == 0);
     ASSERT_TRUE(ln->flags & BRD_LF_DERIV_STALE);
+
+    brd_doc_insert_cp(doc, 0, 1, 0x4F60, &ei, &nr, &nc);   /* 你 */
+    ASSERT_EQ(3u, brd_doc_line(doc, 0)->cells);
 }
 
 /* ══════════════════════════════════════════════════════════════════════
@@ -1054,6 +1059,149 @@ UTEST_F(DocFixture, GetTextRangeEmptySelectionReturnsNull)
     uint8_t *text = brd_doc_get_text_range(utest_fixture->doc, 0, 2, 0, 2, &len);
     ASSERT_EQ(0u, len);
     ASSERT_TRUE(text == NULL);
+}
+
+/* ══════════════════════════════════════════════════════════════════════
+ * max_cells: synchronous growth, background shrink pass (M3)
+ * ══════════════════════════════════════════════════════════════════════ */
+
+UTEST_F(DocFixture, MaxCellsGrowsSyncAndShrinksViaScan)
+{
+    BrdDoc *doc = utest_fixture->doc;
+    int col = 0;
+    type_text(doc, 0, &col, "hi");
+    ASSERT_EQ(2u, doc->max_cells);
+    ASSERT_EQ(0, doc->max_cells_row);
+
+    BrdEditInfo ei; int nr, nc;
+    brd_doc_insert_cp(doc, 0, 2, 0x4F60, &ei, &nr, &nc);   /* 你: 2 cells */
+    ASSERT_EQ(4u, doc->max_cells);
+    ASSERT_EQ(0u, doc->max_cells_row);
+
+    /* "hi你" coalesced into ONE undo op — one Ctrl+Z reverts it all */
+    bool more = false;
+    ASSERT_TRUE(brd_doc_undo(doc, &ei, &nr, &nc, &more, NULL));
+    ASSERT_TRUE(line_eq(doc, 0, ""));
+    /* shrink is asynchronous: the argmax row shrank → pass armed */
+    ASSERT_TRUE(doc->max_scan_active);
+    ASSERT_EQ(4u, doc->max_cells);
+
+    bool done = false;
+    brd_doc_max_cells_scan_step(doc, 100u, &done);
+    ASSERT_TRUE(done);
+    ASSERT_FALSE(doc->max_scan_active);
+    ASSERT_EQ(0u, doc->max_cells);
+    /* empty doc: no line exceeded pass max 0 → argmax stays -1 */
+    ASSERT_EQ(-1, doc->max_cells_row);
+}
+
+UTEST_F(DocFixture, MaxCellsEnterAtWidestArmsScan)
+{
+    BrdDoc *doc = utest_fixture->doc;
+    int col = 0;
+    type_text(doc, 0, &col, "abcdef");
+    ASSERT_EQ(6u, doc->max_cells);
+
+    BrdEditInfo ei; int nr, nc;
+    brd_doc_enter(doc, 0, 3, &ei, &nr, &nc);
+    ASSERT_TRUE(doc->max_scan_active);
+    ASSERT_EQ(6u, doc->max_cells);          /* partial results do not publish */
+
+    bool done = false;
+    brd_doc_max_cells_scan_step(doc, 1u, &done);
+    ASSERT_FALSE(done);
+    ASSERT_EQ(6u, doc->max_cells);
+
+    brd_doc_max_cells_scan_step(doc, 100u, &done);
+    ASSERT_TRUE(done);
+    ASSERT_EQ(3u, doc->max_cells);
+    ASSERT_EQ(0, doc->max_cells_row);
+}
+
+UTEST_F(DocFixture, MaxCellsShrinkAfterDeletion)
+{
+    BrdDoc *doc = utest_fixture->doc;
+    int col = 0;
+    type_text(doc, 0, &col, "abcdef");
+    BrdEditInfo ei; int nr, nc;
+    brd_doc_enter(doc, 0, 3, &ei, &nr, &nc);
+    bool done = false;
+    brd_doc_max_cells_scan_step(doc, 100u, &done);
+    ASSERT_TRUE(done);
+    ASSERT_EQ(3u, doc->max_cells);
+
+    brd_doc_backspace(doc, 1, 0, 1, &ei, &nr, &nc);   /* merge back */
+    ASSERT_EQ(6u, doc->max_cells);
+    ASSERT_EQ(0, doc->max_cells_row);
+
+    brd_doc_delete_fwd(doc, 0, 3, 3, &ei);            /* drop "def" */
+    ASSERT_TRUE(doc->max_scan_active);
+    brd_doc_max_cells_scan_step(doc, 100u, &done);
+    ASSERT_TRUE(done);
+    ASSERT_EQ(3u, doc->max_cells);
+}
+
+UTEST_F(DocFixture, MaxCellsEditsDuringPassNeverShrinkBelow)
+{
+    BrdDoc *doc = utest_fixture->doc;
+    int col = 0;
+    type_text(doc, 0, &col, "wwww");
+    BrdEditInfo ei; int nr, nc;
+    brd_doc_enter(doc, 0, 4, &ei, &nr, &nc);
+    type_text(doc, 1, &col, "yy");
+    brd_doc_enter(doc, 1, 2, &ei, &nr, &nc);
+    ASSERT_EQ(4u, doc->max_cells);
+
+    brd_doc_delete_fwd(doc, 0, 0, 4, &ei);            /* argmax emptied */
+    ASSERT_TRUE(doc->max_scan_active);
+
+    bool done = false;
+    brd_doc_max_cells_scan_step(doc, 1u, &done);
+    ASSERT_FALSE(done);
+    ASSERT_EQ(4u, doc->max_cells);
+
+    col = 0;
+    type_text(doc, 1, &col, "zzzzzzzz");               /* "yy" + 8 = 10 */
+    ASSERT_EQ(10u, doc->max_cells);                    /* sync grow mid-pass */
+    ASSERT_TRUE(doc->max_scan_active);
+
+    brd_doc_max_cells_scan_step(doc, 100u, &done);
+    ASSERT_TRUE(done);
+    ASSERT_EQ(10u, doc->max_cells);
+}
+
+UTEST_F(DocFixture, MaxCellsLongLineEditArmsExactPublish)
+{
+    const uint32_t n = 70000;
+    uint8_t *buf = (uint8_t *)malloc(n + 4);
+    memset(buf, 'a', n);
+    buf[n] = '\n';
+    buf[n + 1] = 'b';
+    buf[n + 2] = 0;
+    buf[n + 3] = 0;
+    BrdFile *f = brd_file_from_mem(buf, n + 2);
+    BrdDoc *doc = brd_doc_from_file(f, utest_fixture->pool);
+    ASSERT_TRUE(doc != NULL);
+
+    brd_grid_recompute_max_cells(doc);
+    ASSERT_EQ(n, doc->max_cells);
+    ASSERT_EQ(0, doc->max_cells_row);
+
+    BrdEditInfo ei; int nr, nc;
+    brd_doc_insert_bytes(doc, 0, 100, (const uint8_t *)"xx", 2, &ei, &nr, &nc);
+    /* long line: no exact recompute, argmax edit arms the pass only */
+    ASSERT_TRUE(doc->max_scan_active);
+    ASSERT_EQ(n, doc->max_cells);
+
+    bool done = false;
+    brd_doc_max_cells_scan_step(doc, 1000u, &done);
+    ASSERT_TRUE(done);
+    ASSERT_EQ(n + 2, doc->max_cells);
+    BrdLine *ln = brd_doc_line(doc, 0);
+    ASSERT_EQ(n + 2, ln->cells);                       /* recomputed */
+
+    brd_doc_close(doc);
+    brd_file_close(f);
 }
 
 UTEST_MAIN()

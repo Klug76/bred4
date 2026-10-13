@@ -4,17 +4,57 @@
 #include "render/win_edit_renderer.h"
 #include "core/brd_grid.h"
 #include "core/brd_wtf8.h"
+#include "core/brd_word.h"
 #include <stdlib.h>
+#include <string.h>
+#include <math.h>
 
-#define EDIT_WND_CLASS  L"Bred4EditCtrl"
-#define WHEEL_CELLS     3
-#define WHEEL_LINES     3
+#define EDIT_WND_CLASS       L"Bred4EditCtrl"
+#define WHEEL_CELLS          3
+#define WHEEL_LINES          3
+#define V_SCROLL_MARGIN_ROWS 3
+#define H_SCROLL_MARGIN_CELLS 4
+#define UNDO_SEAL_MS         1500
+#define SCAN_INTERVAL_MS     15
+#define SCAN_BUDGET_MS       2.0
+#define SCAN_STEP_ROWS       64
+#define AUTOSCROLL_MS        50
+#define AUTOSCROLL_BASE_ROWS 20.0   /* rows/s at the edge, ramp start */
+#define AUTOSCROLL_MAX_ROWS  160.0  /* rows/s cap, reached after ramp */
+#define AUTOSCROLL_RAMP_MS   800.0
+
+enum {
+    TIMER_BLINK      = 1,
+    TIMER_UNDO_SEAL  = 2,
+    TIMER_SCAN       = 3,
+    TIMER_AUTOSCROLL = 4,
+};
+
+enum { HKMOD_CTRL = 1, HKMOD_ALT = 2, HKMOD_SHIFT = 4 };
 
 typedef struct {
     const EditRendererVtbl *vt;
     EditRenderer           *renderer;
     BrdView                 view;
     HWND                    self;
+    bool    has_focus;
+    bool    headless;                   /* no real mouse capture (tests) */
+    float   goal_cell;                  /* content cells; survives zoom  */
+    int32_t anchor_row, anchor_col;     /* stream anchor, bytes          */
+    int32_t banchor_row, banchor_cell;  /* block anchor corner, cells    */
+    bool    dragging;
+    bool    drag_block;
+    bool    word_drag;
+    POINT   last_cursor;
+    int     autoscroll_dir;
+    double  autoscroll_frac;
+    LARGE_INTEGER autoscroll_last;    /* last drive time (QPC)        */
+    LARGE_INTEGER autoscroll_since;   /* current direction start      */
+    WCHAR   pending_high;               /* WM_CHAR high surrogate        */
+    int     wheel_zoom_acc;
+    int     wheel_lines_acc;
+    int     wheel_cells_acc;
+    DWORD   last_dblclk;
 } EditState;
 
 static UINT window_dpi(HWND wnd)
@@ -25,41 +65,1180 @@ static UINT window_dpi(HWND wnd)
     return dpi ? dpi : 96;
 }
 
+static void kill_seal(EditState *st);
+
+/* ── geometry / scroll ─────────────────────────────────────────────── */
+
+static void get_geo(EditState *st, float *cw, float *lh,
+                    float *pl, float *pt, float *pr)
+{
+    st->vt->get_geometry(st->renderer, st->view.doc, cw, lh, pl, pt, pr);
+}
+
+static int32_t visible_rows(EditState *st)
+{
+    float cw, lh, pl, pt, pr;
+    RECT rc;
+    get_geo(st, &cw, &lh, &pl, &pt, &pr);
+    GetClientRect(st->self, &rc);
+    int32_t vp = lh > 0.0f ? (int32_t)(((float)rc.bottom - pt) / lh) : 1;
+    return vp < 1 ? 1 : vp;
+}
+
+static int32_t visible_cells(EditState *st)
+{
+    float cw, lh, pl, pt, pr;
+    RECT rc;
+    get_geo(st, &cw, &lh, &pl, &pt, &pr);
+    GetClientRect(st->self, &rc);
+    float area = (float)rc.right - pl - pr;
+    int32_t vp = area > 0.0f && cw > 0.0f ? (int32_t)(area / cw) + 1 : 1;
+    return vp < 1 ? 1 : vp;
+}
+
+/* Scroll margins ("past end" room) only appear once scrolling is
+ * already possible — a fitting document stays non-scrollable. */
+static int32_t max_scroll_v(EditState *st)
+{
+    int32_t max_v = st->view.doc->line_count - visible_rows(st);
+    if (max_v > 0) max_v += V_SCROLL_MARGIN_ROWS;
+    return max_v < 0 ? 0 : max_v;
+}
+
+static int32_t max_scroll_h(EditState *st)
+{
+    int32_t max_h = (int32_t)st->view.doc->max_cells - visible_cells(st);
+    if (max_h > 0) max_h += H_SCROLL_MARGIN_CELLS;
+    return max_h < 0 ? 0 : max_h;
+}
+
 static void clamp_scroll(EditState *st)
 {
     BrdView *v = &st->view;
     if (!v->doc || !st->renderer) return;
-
-    float cw, lh, pad_l, pad_t, pad_r;
-    st->vt->get_geometry(st->renderer, v->doc,
-                         &cw, &lh, &pad_l, &pad_t, &pad_r);
-
-    RECT rc;
-    GetClientRect(st->self, &rc);
-    float area_w = (float)rc.right - pad_l - pad_r;
-    int32_t vp_cells = area_w > 0.0f && cw > 0.0f
-        ? (int32_t)(area_w / cw) + 1 : 1;
-
-    int32_t max_h = (int32_t)v->doc->max_cells - vp_cells;
-    if (max_h < 0) max_h = 0;
     if (v->h_scroll < 0) v->h_scroll = 0;
-    if (v->h_scroll > max_h) v->h_scroll = max_h;
-
-    int32_t vp_rows = lh > 0.0f
-        ? (int32_t)(((float)rc.bottom - pad_t) / lh) : 1;
-    if (vp_rows < 1) vp_rows = 1;
-    int32_t max_v = v->doc->line_count - vp_rows;
-    if (max_v < 0) max_v = 0;
+    if (v->h_scroll > max_scroll_h(st)) v->h_scroll = max_scroll_h(st);
     if (v->v_scroll < 0) v->v_scroll = 0;
-    if (v->v_scroll > max_v) v->v_scroll = max_v;
+    if (v->v_scroll > max_scroll_v(st)) v->v_scroll = max_scroll_v(st);
 }
 
-static void scroll_delta(EditState *st, int32_t rows, int32_t cells)
+static void update_scrollbar(EditState *st)
 {
-    st->view.v_scroll += rows;
-    st->view.h_scroll += cells;
-    clamp_scroll(st);
+    if (!st->view.doc) return;
+    SCROLLINFO si;
+    int32_t cells = visible_cells(st), rows = visible_rows(st);
+    int32_t max_h = max_scroll_h(st), max_v = max_scroll_v(st);
+
+    si.cbSize = sizeof(si);
+    si.fMask  = SIF_RANGE | SIF_PAGE | SIF_POS | SIF_DISABLENOSCROLL;
+    si.nMin   = 0;
+    si.nMax   = max_h + cells - 1;
+    si.nPage  = (UINT)cells;
+    si.nPos   = st->view.h_scroll;
+    si.nTrackPos = 0;
+    SetScrollInfo(st->self, SB_HORZ, &si, TRUE);
+
+    si.nMax   = max_v + rows - 1;
+    si.nPage  = (UINT)rows;
+    si.nPos   = st->view.v_scroll;
+    SetScrollInfo(st->self, SB_VERT, &si, TRUE);
+}
+
+static void scroll_changed(EditState *st)
+{
+    update_scrollbar(st);
     InvalidateRect(st->self, NULL, FALSE);
+}
+
+static void scroll_to_rows(EditState *st, int32_t v)
+{
+    if (v < 0) v = 0;
+    if (v > max_scroll_v(st)) v = max_scroll_v(st);
+    if (st->view.v_scroll == v) return;
+    st->view.v_scroll = v;
+    scroll_changed(st);
+}
+
+static void scroll_to_cells(EditState *st, int32_t h)
+{
+    if (h < 0) h = 0;
+    if (h > max_scroll_h(st)) h = max_scroll_h(st);
+    if (st->view.h_scroll == h) return;
+    st->view.h_scroll = h;
+    scroll_changed(st);
+}
+
+/* ── caret / goal ──────────────────────────────────────────────────── */
+
+/* Content-cell coordinate of a caret byte column (scroll-independent;
+ * the fraction of a cell survives zoom and cluster widths). */
+static float cell_of_col(EditState *st, int row, int col)
+{
+    float cw, lh, pl, pt, pr;
+    get_geo(st, &cw, &lh, &pl, &pt, &pr);
+    float x = st->vt->col_to_x(st->renderer, &st->view, row, col);
+    return (x - pl) / cw + (float)st->view.h_scroll;
+}
+
+static float cell_of_client_x(EditState *st, float client_x)
+{
+    float cw, lh, pl, pt, pr;
+    get_geo(st, &cw, &lh, &pl, &pt, &pr);
+    return (client_x - pl) / cw + (float)st->view.h_scroll;
+}
+
+static int col_of_cell(EditState *st, int row, float cell)
+{
+    float cw, lh, pl, pt, pr;
+    get_geo(st, &cw, &lh, &pl, &pt, &pr);
+    float x = pl + (cell - (float)st->view.h_scroll) * cw;
+    return st->vt->pixel_to_col(st->renderer, &st->view, row, x);
+}
+
+static void goal_of_caret(EditState *st)
+{
+    BrdView *v = &st->view;
+    if (v->sel_mode == BRD_SEL_BLOCK)
+        st->goal_cell = (float)v->caret_cell;
+    else if (v->doc && v->caret_row < v->doc->line_count)
+        st->goal_cell = cell_of_col(st, v->caret_row, v->caret_col);
+}
+
+static uint32_t caret_line_len(EditState *st)
+{
+    BrdView *v = &st->view;
+    if (!v->doc || v->caret_row < 0 || v->caret_row >= v->doc->line_count)
+        return 0;
+    return brd_doc_line_len(v->doc, v->caret_row);
+}
+
+static void set_caret(EditState *st, int row, int col, bool update_goal)
+{
+    BrdView *v = &st->view;
+    if (!v->doc) return;
+    if (row < 0) row = 0;
+    if (row >= v->doc->line_count) row = v->doc->line_count - 1;
+    int len = (int)brd_doc_line_len(v->doc, row);
+    if (col < 0) col = 0;
+    if (col > len) col = len;
+    v->caret_row  = row;
+    v->caret_col  = col;
+    v->caret_cell = -1;
+    if (update_goal) goal_of_caret(st);
+}
+
+static void ensure_caret_visible(EditState *st)
+{
+    BrdView *v = &st->view;
+    if (!v->doc || !st->renderer) return;
+    int32_t rows = visible_rows(st);
+    if (v->caret_row < v->v_scroll)
+        scroll_to_rows(st, v->caret_row);
+    else if (v->caret_row >= v->v_scroll + rows)
+        scroll_to_rows(st, v->caret_row - rows + 1);
+
+    float cell;
+    if (v->sel_mode == BRD_SEL_BLOCK)
+        cell = (float)v->caret_cell;
+    else
+        cell = cell_of_col(st, v->caret_row, v->caret_col);
+    int32_t cells = visible_cells(st);
+    if (cell < (float)v->h_scroll)
+        scroll_to_cells(st, (int32_t)floorf(cell));
+    else if (cell >= (float)(v->h_scroll + cells - 1))
+        scroll_to_cells(st, (int32_t)floorf(cell) - cells + 1);
+}
+
+static void restart_blink(EditState *st)
+{
+    st->view.caret_visible = true;
+    KillTimer(st->self, TIMER_BLINK);
+    UINT ms = GetCaretBlinkTime();
+    if (!ms || ms == (UINT)-1) return;   /* accessibility: solid caret */
+    SetTimer(st->self, TIMER_BLINK, ms, NULL);
+}
+
+static void restart_seal_timer(EditState *st)
+{
+    KillTimer(st->self, TIMER_UNDO_SEAL);
+    SetTimer(st->self, TIMER_UNDO_SEAL, UNDO_SEAL_MS, NULL);
+}
+
+static void caret_changed(EditState *st)
+{
+    restart_blink(st);
+    restart_seal_timer(st);
+    ensure_caret_visible(st);
+    InvalidateRect(st->self, NULL, FALSE);
+    SendMessageW(GetParent(st->self), BRED4WM_CARET, 0, 0);
+}
+
+/* Tail shared by every caret-affecting action. */
+static void finish_caret(EditState *st)
+{
+    clamp_scroll(st);
+    update_scrollbar(st);
+    caret_changed(st);
+}
+
+/* ── selection helpers ─────────────────────────────────────────────── */
+
+/* Any edit drops a BLOCK selection to its caret (§10); block ops are M7. */
+static void drop_block(EditState *st)
+{
+    BrdView *v = &st->view;
+    if (v->sel_mode != BRD_SEL_BLOCK) return;
+    brd_view_clear_selection(v);
+    v->caret_cell = -1;
+}
+
+/* Active corner (row, cell) → byte offset for edits/status. */
+static void block_set_active(EditState *st, int row, int32_t cell)
+{
+    BrdView *v = &st->view;
+    BrdDoc *doc = v->doc;
+    if (row < 0) row = 0;
+    if (row >= doc->line_count) row = doc->line_count - 1;
+    if (cell < 0) cell = 0;
+
+    v->caret_row  = row;
+    v->caret_cell = cell;
+    BrdDeriv *d = brd_grid_ensure_map(doc, row,
+        cell > 0 ? (uint32_t)cell - 1u : 0u, 2u);
+    uint32_t byte = d ? brd_grid_cell_to_byte(d, (uint32_t)cell) : UINT32_MAX;
+    int len = (int)brd_doc_line_len(doc, row);
+    v->caret_col = (byte == UINT32_MAX || (int)byte > len) ? len : (int)byte;
+    goal_of_caret(st);
+}
+
+/* ── deletion of a stream selection (assume an outer undo group) ───── */
+
+/* The merged end column must be snapshotted BEFORE the merge loop —
+ * line lengths change under it (prototype trap #8). */
+static void delete_selection_ops(EditState *st)
+{
+    BrdView *v = &st->view;
+    BrdDoc *doc = v->doc;
+    int r0 = v->sel_row0, c0 = v->sel_col0;
+    int r1 = v->sel_row1, c1 = v->sel_col1;
+
+    int merged_c1 = c1;
+    for (int r = r0; r < r1; r++)
+        merged_c1 += (int)brd_doc_line_len(doc, r);
+
+    BrdEditInfo ei;
+    for (int r = r0; r < r1; r++)
+        brd_doc_delete_fwd(doc, r0, (int)brd_doc_line_len(doc, r0), 1, &ei);
+    brd_doc_delete_fwd(doc, r0, c0, merged_c1 - c0, &ei);
+
+    v->caret_row  = r0;
+    v->caret_col  = c0;
+    v->caret_cell = -1;
+    brd_view_clear_selection(v);
+}
+
+static void stream_sel_to_range(BrdView *v, int *r0, int *c0, int *r1, int *c1)
+{
+    *r0 = v->sel_row0; *c0 = v->sel_col0;
+    *r1 = v->sel_row1; *c1 = v->sel_col1;
+}
+
+static void delete_selection(EditState *st)
+{
+    BrdDoc *doc = st->view.doc;
+    int r0, c0, r1, c1;
+    stream_sel_to_range(&st->view, &r0, &c0, &r1, &c1);
+    brd_doc_begin_group_range(doc, r0, c0, r1, c1, false);
+    delete_selection_ops(st);
+    brd_doc_end_group(doc);
+}
+
+/* ── tail of an edit ───────────────────────────────────────────────── */
+
+static void after_edit(EditState *st, int new_row, int new_col)
+{
+    set_caret(st, new_row, new_col, true);
+    finish_caret(st);
+}
+
+/* ── typing ────────────────────────────────────────────────────────── */
+
+static void type_cp(EditState *st, uint32_t cp)
+{
+    BrdView *v = &st->view;
+    BrdDoc *doc = v->doc;
+    if (!doc) return;
+    drop_block(st);
+
+    int row = v->caret_row, col = v->caret_col;
+    BrdEditInfo ei;
+    int nr, nc;
+
+    if (v->has_selection) {
+        int r0, c0, r1, c1;
+        stream_sel_to_range(v, &r0, &c0, &r1, &c1);
+        brd_doc_begin_group_range(doc, r0, c0, r1, c1, true);
+        delete_selection_ops(st);
+        row = v->caret_row;
+        col = v->caret_col;
+        if (v->overwrite)
+            brd_doc_overwrite_cp(doc, row, col, cp, &ei, &nr, &nc);
+        else
+            brd_doc_insert_cp(doc, row, col, cp, &ei, &nr, &nc);
+        brd_doc_end_group(doc);
+    } else if (v->overwrite) {
+        brd_doc_overwrite_cp(doc, row, col, cp, &ei, &nr, &nc);
+    } else {
+        brd_doc_insert_cp(doc, row, col, cp, &ei, &nr, &nc);
+    }
+    after_edit(st, nr, nc);
+}
+
+static void type_enter(EditState *st)
+{
+    BrdView *v = &st->view;
+    BrdDoc *doc = v->doc;
+    if (!doc) return;
+    drop_block(st);
+
+    int row = v->caret_row, col = v->caret_col;
+    BrdEditInfo ei;
+    int nr, nc;
+
+    if (v->has_selection) {
+        int r0, c0, r1, c1;
+        stream_sel_to_range(v, &r0, &c0, &r1, &c1);
+        brd_doc_begin_group_range(doc, r0, c0, r1, c1, true);
+        delete_selection_ops(st);
+        brd_doc_enter(doc, v->caret_row, v->caret_col, &ei, &nr, &nc);
+        brd_doc_end_group(doc);
+    } else {
+        brd_doc_enter(doc, row, col, &ei, &nr, &nc);
+        (void)row; (void)col;
+    }
+    after_edit(st, nr, nc);
+}
+
+/* Shift+Tab: outdent the caret line by one step (a whole TAB, or up to
+ * tab_size leading spaces). Selection is dropped. */
+static void outdent_line(EditState *st)
+{
+    BrdView *v = &st->view;
+    BrdDoc *doc = v->doc;
+    if (!doc) return;
+    drop_block(st);
+    brd_view_clear_selection(v);
+
+    int row = v->caret_row;
+    BrdLineBytes lb = brd_doc_line_bytes(doc, row);
+    int ndel = 0;
+    if (lb.len > 0 && lb.ptr[0] == 0x09) {
+        ndel = 1;
+    } else {
+        while (ndel < (int)lb.len && ndel < BRD_TAB_SIZE
+               && lb.ptr[ndel] == 0x20)
+            ndel++;
+    }
+    if (ndel == 0) return;
+
+    BrdEditInfo ei;
+    brd_doc_delete_fwd(doc, row, 0, ndel, &ei);
+    after_edit(st, row, 0);
+}
+
+/* ── backspace / delete ────────────────────────────────────────────── */
+
+static void backspace(EditState *st)
+{
+    BrdView *v = &st->view;
+    BrdDoc *doc = v->doc;
+    if (!doc) return;
+
+    if (v->sel_mode == BRD_SEL_BLOCK) drop_block(st);
+
+    if (v->has_selection) {
+        delete_selection(st);
+        after_edit(st, v->caret_row, v->caret_col);
+        return;
+    }
+
+    int row = v->caret_row, col = v->caret_col;
+    if (row == 0 && col == 0) return;
+
+    int count;
+    if (col == 0) {
+        count = 1;                     /* brd_doc_backspace merges at col 0 */
+    } else {
+        count = col - st->vt->col_step(st->renderer, v, row, col, -1);
+        if (count < 1) count = 1;
+    }
+
+    BrdEditInfo ei;
+    int nr, nc;
+    brd_doc_backspace(doc, row, col, count, &ei, &nr, &nc);
+    after_edit(st, nr, nc);
+}
+
+static void delete_fwd(EditState *st)
+{
+    BrdView *v = &st->view;
+    BrdDoc *doc = v->doc;
+    if (!doc) return;
+
+    if (v->sel_mode == BRD_SEL_BLOCK) drop_block(st);
+
+    if (v->has_selection) {
+        delete_selection(st);
+        after_edit(st, v->caret_row, v->caret_col);
+        return;
+    }
+
+    int row = v->caret_row, col = v->caret_col;
+    if (col >= (int)caret_line_len(st) && row >= v->doc->line_count - 1)
+        return;
+
+    int count;
+    if (col >= (int)brd_doc_line_len(doc, row)) {
+        count = 1;                     /* delete_fwd at EOL merges */
+    } else {
+        count = st->vt->col_step(st->renderer, v, row, col, +1) - col;
+        if (count < 1) count = 1;
+    }
+
+    BrdEditInfo ei;
+    brd_doc_delete_fwd(doc, row, col, count, &ei);
+    after_edit(st, row, col);
+}
+
+/* Ctrl+Y: delete whole lines. STREAM selection → its rows; last line of
+ * the document only clears (its EOL has no successor to merge with). */
+static void delete_line(EditState *st)
+{
+    BrdView *v = &st->view;
+    BrdDoc *doc = v->doc;
+    if (!doc) return;
+
+    int r0, r1;
+    if (v->sel_mode == BRD_SEL_BLOCK) {
+        drop_block(st);
+        r0 = r1 = v->caret_row;
+    } else if (v->has_selection) {
+        r0 = v->sel_row0;
+        r1 = v->sel_row1;
+        brd_view_clear_selection(v);
+    } else {
+        r0 = r1 = v->caret_row;
+    }
+
+    int clears = r1 - r0 + 1;
+    BrdEditInfo ei;
+    brd_doc_begin_group_range(doc, r0, 0, r1,
+                              (int)brd_doc_line_len(doc, r1), false);
+    for (int r = r1; r >= r0; r--) {
+        int len = (int)brd_doc_line_len(doc, r);
+        if (len > 0) brd_doc_delete_fwd(doc, r, 0, len, &ei);
+    }
+    for (int i = 0; i < clears; i++)
+        brd_doc_delete_fwd(doc, r0, 0, 1, &ei);
+    brd_doc_end_group(doc);
+
+    after_edit(st, r0, 0);
+}
+
+/* ── undo / redo ───────────────────────────────────────────────────── */
+
+static void undo_redo(EditState *st, bool redo)
+{
+    BrdDoc *doc = st->view.doc;
+    if (!doc) return;
+
+    typedef bool (*StepFn)(BrdDoc *, BrdEditInfo *, int *, int *,
+                           bool *, BrdGroupRange *);
+    StepFn step = redo ? brd_doc_redo : brd_doc_undo;
+
+    BrdEditInfo ei;
+    int nr = 0, nc = 0;
+    bool more = false;
+    BrdGroupRange range;
+    memset(&range, 0, sizeof(range));
+    if (!step(doc, &ei, &nr, &nc, &more, &range)) return;
+    while (more)
+        step(doc, &ei, &nr, &nc, &more, &range);
+    brd_doc_undo_seal(doc);
+
+    /* land on the group pivot, never on the last op's own caret */
+    if (range.has_range) {
+        nr = range.row0;
+        nc = range.col0;
+    }
+    brd_view_clear_selection(&st->view);
+    after_edit(st, nr, nc);
+    goal_of_caret(st);
+}
+
+/* ── clipboard ─────────────────────────────────────────────────────── */
+
+static size_t utf16_units_of(const uint8_t *bytes, uint32_t len)
+{
+    size_t units = 0;
+    uint32_t off = 0;
+    while (off < len) {
+        uint32_t cp = brd_wtf8_cp_at(bytes + off, len - off);
+        uint32_t n = brd_wtf8_seq_len(bytes + off, len - off);
+        if (!n) n = 1;
+        off += n;
+        units += cp > 0xFFFFu ? 2u : 1u;
+    }
+    return units;
+}
+
+static void copy_selection(EditState *st)
+{
+    BrdDoc *doc = st->view.doc;
+    if (!doc || !st->view.has_selection
+        || st->view.sel_mode != BRD_SEL_STREAM)
+        return;
+
+    uint32_t len = 0;
+    uint8_t *bytes = brd_doc_get_text_range(doc,
+        st->view.sel_row0, st->view.sel_col0,
+        st->view.sel_row1, st->view.sel_col1, &len);
+    if (!bytes) return;
+
+    size_t units = utf16_units_of(bytes, len);
+    HGLOBAL g = GlobalAlloc(GMEM_MOVEABLE, (units + 1) * sizeof(WCHAR));
+    if (g) {
+        WCHAR *w = (WCHAR *)GlobalLock(g);
+        if (w) {
+            uint32_t off = 0;
+            size_t n = 0;
+            while (off < len) {
+                uint32_t cp = brd_wtf8_cp_at(bytes + off, len - off);
+                uint32_t n8 = brd_wtf8_seq_len(bytes + off, len - off);
+                if (!n8) n8 = 1;
+                off += n8;
+                if (cp >= 0xD800u && cp <= 0xDFFFu) cp = 0xFFFDu;
+                if (cp > 0xFFFFu) {
+                    cp -= 0x10000u;
+                    w[n++] = (WCHAR)(0xD800u + (cp >> 10));
+                    w[n++] = (WCHAR)(0xDC00u + (cp & 0x3FFu));
+                } else {
+                    w[n++] = (WCHAR)cp;
+                }
+            }
+            w[n] = 0;
+            GlobalUnlock(g);
+            if (OpenClipboard(st->self)) {
+                EmptyClipboard();
+                if (!SetClipboardData(CF_UNICODETEXT, g)) GlobalFree(g);
+                CloseClipboard();
+            } else {
+                GlobalFree(g);
+            }
+        } else {
+            GlobalFree(g);
+        }
+    }
+    free(bytes);
+}
+
+static void cmd_copy(EditState *st, bool cut)
+{
+    copy_selection(st);
+    if (cut && st->view.has_selection
+        && st->view.sel_mode == BRD_SEL_STREAM) {
+        delete_selection(st);
+        after_edit(st, st->view.caret_row, st->view.caret_col);
+    }
+}
+
+static void cmd_paste(EditState *st)
+{
+    BrdView *v = &st->view;
+    BrdDoc *doc = v->doc;
+    if (!doc || !IsClipboardFormatAvailable(CF_UNICODETEXT)) return;
+    if (!OpenClipboard(st->self)) return;
+
+    HANDLE h = GetClipboardData(CF_UNICODETEXT);
+    if (!h) { CloseClipboard(); return; }
+    SIZE_T sz = GlobalSize(h);
+    WCHAR *src = (WCHAR *)GlobalLock(h);
+    if (!src) { CloseClipboard(); return; }
+
+    /* own copy: the clipboard block dies at CloseClipboard */
+    WCHAR *text = (WCHAR *)malloc(sz ? sz : sizeof(WCHAR));
+    if (!text) { GlobalUnlock(h); CloseClipboard(); return; }
+    memcpy(text, src, sz ? sz : sizeof(WCHAR));
+    GlobalUnlock(h);
+    CloseClipboard();
+    if (sz / sizeof(WCHAR)) text[sz / sizeof(WCHAR) - 1] = 0;
+    size_t wlen = wcslen(text);
+
+    /* UTF-16 → internal bytes; lone surrogates (incl. the escape range)
+     * become U+FFFD. Text splits on CR LF / LF / CR runs into segments —
+     * EOL style of the paste follows doc->paste_eol via brd_doc_enter. */
+    uint8_t *bytes = (uint8_t *)malloc((size_t)wlen * 4u + 4u);
+    struct Seg { uint32_t off, len; } *seg =
+        (struct Seg *)malloc(((size_t)wlen + 1u) * sizeof(struct Seg));
+    if (!bytes || !seg) {
+        free(bytes); free(seg); free(text); return;
+    }
+    uint32_t n = 0, nseg = 0;
+    size_t i = 0;
+    for (;;) {
+        size_t end = i;
+        while (end < wlen && text[end] != L'\r' && text[end] != L'\n')
+            end++;
+        uint32_t so = n;
+        for (size_t k = i; k < end; k++) {
+            uint32_t cp = (uint32_t)text[k];
+            if (cp >= 0xD800u && cp <= 0xDBFFu) {
+                if (k + 1 < end && text[k + 1] >= 0xDC00u
+                                 && text[k + 1] <= 0xDFFFu) {
+                    cp = 0x10000u + ((cp - 0xD800u) << 10)
+                       + (uint32_t)(text[k + 1] - 0xDC00u);
+                    k++;
+                } else {
+                    cp = 0xFFFDu;
+                }
+            } else if (cp >= 0xDC00u && cp <= 0xDFFFu) {
+                cp = 0xFFFDu;
+            }
+            int nw = brd_wtf8_put_cp(bytes + n, cp);
+            n += nw > 0 ? (uint32_t)nw
+                        : (uint32_t)brd_wtf8_put_cp(bytes + n, 0xFFFDu);
+        }
+        seg[nseg].off = so;
+        seg[nseg].len = n - so;
+        nseg++;
+        if (end >= wlen) break;
+        i = end + ((text[end] == L'\r' && end + 1 < wlen
+                    && text[end + 1] == L'\n') ? 2u : 1u);
+    }
+
+    drop_block(st);
+
+    int row = v->caret_row, col = v->caret_col;
+    int sr0, sc0, sr1, sc1;
+    bool had_sel = v->has_selection;
+    if (had_sel) stream_sel_to_range(v, &sr0, &sc0, &sr1, &sc1);
+    else         sr0 = row, sc0 = col, sr1 = row, sc1 = col;
+
+    BrdEditInfo ei;
+    int nr = row, nc = col;
+    brd_doc_begin_group_range(doc, sr0, sc0, sr1, sc1, true);
+    if (had_sel) delete_selection_ops(st);
+    row = v->caret_row;
+    col = v->caret_col;
+    for (uint32_t s = 0; s < nseg; s++) {
+        if (seg[s].len) {
+            brd_doc_insert_bytes(doc, row, (uint32_t)col,
+                                 bytes + seg[s].off, seg[s].len,
+                                 &ei, &nr, &nc);
+            row = nr;
+            col = nc;
+        }
+        if (s + 1 < nseg) {
+            brd_doc_enter(doc, row, col, &ei, &nr, &nc);
+            row = nr;
+            col = nc;
+        }
+    }
+    brd_doc_end_group(doc);
+
+    free(seg);
+    free(bytes);
+    free(text);
+    after_edit(st, nr, nc);
+}
+
+/* ── movement ──────────────────────────────────────────────────────── */
+
+static int line_len_of(EditState *st, int row)
+{
+    BrdView *v = &st->view;
+    if (row < 0 || row >= v->doc->line_count) return 0;
+    return (int)brd_doc_line_len(v->doc, row);
+}
+
+/* Word run boundaries need the line's bytes fresh off the doc. */
+static void word_move(EditState *st, int dir, int *row, int *col)
+{
+    BrdView *v = &st->view;
+    BrdLineBytes lb = brd_doc_line_bytes(v->doc, *row);
+    int len = (int)lb.len;
+    if (dir < 0) {
+        if (*col == 0 && *row > 0) {
+            (*row)--;
+            *col = line_len_of(st, *row);
+            return;
+        }
+        *col = *col > 0 ? (int)brd_word_prev(lb.ptr, lb.len, (uint32_t)*col) : 0;
+        (void)len;
+    } else {
+        if (*col >= len && *row < v->doc->line_count - 1) {
+            (*row)++;
+            *col = 0;
+            return;
+        }
+        *col = (int)brd_word_next(lb.ptr, lb.len, (uint32_t)*col);
+    }
+}
+
+static void exec_block_move(EditState *st, WinEditCmd cmd, bool extend);
+
+static void exec_move(EditState *st, WinEditCmd cmd, bool extend)
+{
+    BrdView *v = &st->view;
+    BrdDoc *doc = v->doc;
+    if (!doc) return;
+
+    switch (cmd) {
+    case BRED4CMD_BLOCK_CHAR_LEFT:
+    case BRED4CMD_BLOCK_CHAR_RIGHT:
+    case BRED4CMD_BLOCK_LINE_UP:
+    case BRED4CMD_BLOCK_LINE_DOWN:
+        exec_block_move(st, cmd, extend);
+        return;
+    default:
+        break;
+    }
+
+    /* plain navigation with an active selection: collapse to an edge
+     * first (VS Code/Notepad convention); for LEFT/RIGHT the collapse
+     * is the whole move; any edit resets BLOCK → STREAM (§10) */
+    bool collapse_only = false;
+    if (!extend && v->sel_mode == BRD_SEL_BLOCK) {
+        drop_block(st);
+    } else if (!extend && v->has_selection
+               && v->sel_mode == BRD_SEL_STREAM) {
+        bool to_start =
+            cmd == BRED4CMD_CHAR_LEFT || cmd == BRED4CMD_WORD_LEFT
+         || cmd == BRED4CMD_LINE_UP || cmd == BRED4CMD_PAGE_UP
+         || cmd == BRED4CMD_LINE_START || cmd == BRED4CMD_DOC_START;
+        set_caret(st, to_start ? v->sel_row0 : v->sel_row1,
+                  to_start ? v->sel_col0 : v->sel_col1, true);
+        brd_view_clear_selection(v);
+        collapse_only = cmd == BRED4CMD_CHAR_LEFT
+                     || cmd == BRED4CMD_CHAR_RIGHT;
+    }
+
+    if (extend && !v->has_selection) {
+        st->anchor_row = v->caret_row;
+        st->anchor_col = v->caret_col;
+    }
+
+    int row = v->caret_row, col = v->caret_col;
+    bool vertical = false, bound_jump = false;
+    bool moved = false;
+
+    switch (cmd) {
+    case BRED4CMD_CHAR_LEFT:
+        if (col > 0) col = st->vt->col_step(st->renderer, v, row, col, -1);
+        else if (row > 0) { row--; col = line_len_of(st, row); }
+        moved = true;
+        break;
+    case BRED4CMD_CHAR_RIGHT: {
+        int len = line_len_of(st, row);
+        if (col < len) col = st->vt->col_step(st->renderer, v, row, col, +1);
+        else if (row < doc->line_count - 1) { row++; col = 0; }
+        moved = true;
+        break;
+    }
+    case BRED4CMD_WORD_LEFT:
+        word_move(st, -1, &row, &col);
+        moved = true;
+        break;
+    case BRED4CMD_WORD_RIGHT:
+        word_move(st, +1, &row, &col);
+        moved = true;
+        break;
+    case BRED4CMD_LINE_UP:
+        vertical = true;
+        if (row > 0) { row--; col = col_of_cell(st, row, st->goal_cell); }
+        else if (col != 0) { col = 0; bound_jump = true; }
+        moved = true;
+        break;
+    case BRED4CMD_LINE_DOWN:
+        vertical = true;
+        if (row < doc->line_count - 1) {
+            row++;
+            col = col_of_cell(st, row, st->goal_cell);
+        } else if (col != line_len_of(st, row)) {
+            col = line_len_of(st, row);
+            bound_jump = true;
+        }
+        moved = true;
+        break;
+    case BRED4CMD_PAGE_UP:
+        vertical = true;
+        if (row > 0) {
+            row -= visible_rows(st);
+            if (row < 0) row = 0;
+            col = col_of_cell(st, row, st->goal_cell);
+        } else if (col != 0) { col = 0; bound_jump = true; }
+        moved = true;
+        break;
+    case BRED4CMD_PAGE_DOWN:
+        vertical = true;
+        if (row < doc->line_count - 1) {
+            row += visible_rows(st);
+            if (row > doc->line_count - 1) row = doc->line_count - 1;
+            col = col_of_cell(st, row, st->goal_cell);
+        } else if (col != line_len_of(st, row)) {
+            col = line_len_of(st, row);
+            bound_jump = true;
+        }
+        moved = true;
+        break;
+    case BRED4CMD_LINE_START:
+        col = 0;
+        moved = true;
+        break;
+    case BRED4CMD_LINE_END:
+        col = line_len_of(st, row);
+        moved = true;
+        break;
+    case BRED4CMD_DOC_START:
+        row = 0;
+        col = 0;
+        moved = true;
+        break;
+    case BRED4CMD_DOC_END:
+        row = doc->line_count - 1;
+        col = line_len_of(st, row);
+        moved = true;
+        break;
+    default:
+        return;
+    }
+
+    if (!moved) return;
+
+    if (extend) {
+        brd_view_set_stream(v, st->anchor_row, st->anchor_col, row, col);
+        if (!vertical || bound_jump) goal_of_caret(st);
+    }
+    set_caret(st, row, col, !vertical || bound_jump);
+    finish_caret(st);
+}
+
+/* ── block commands (Shift+Alt+arrows, Alt+drag) ───────────────────── */
+
+static void exec_block_move(EditState *st, WinEditCmd cmd, bool extend)
+{
+    BrdView *v = &st->view;
+    (void)extend;
+    if (!v->doc) return;
+
+    int row = v->caret_row;
+    int32_t cell = v->caret_cell >= 0
+        ? v->caret_cell : (int32_t)cell_of_col(st, row, v->caret_col);
+
+    if (v->sel_mode != BRD_SEL_BLOCK) {
+        st->banchor_row  = row;
+        st->banchor_cell = cell;
+        v->sel_mode      = BRD_SEL_BLOCK;
+        v->has_selection = false;
+    }
+
+    switch (cmd) {
+    case BRED4CMD_BLOCK_CHAR_LEFT:  cell--; break;
+    case BRED4CMD_BLOCK_CHAR_RIGHT: cell++; break;
+    case BRED4CMD_BLOCK_LINE_UP:    row--; break;
+    case BRED4CMD_BLOCK_LINE_DOWN:  row++; break;
+    default: return;
+    }
+
+    brd_view_set_block(v, st->banchor_row, st->banchor_cell, row, cell);
+    block_set_active(st, row, cell);
+    finish_caret(st);
+}
+
+/* ── command execution ─────────────────────────────────────────────── */
+
+static void edit_exec(EditState *st, WinEditCmd cmd, bool extend)
+{
+    switch (cmd) {
+    case BRED4CMD_CHAR_LEFT:
+    case BRED4CMD_CHAR_RIGHT:
+    case BRED4CMD_WORD_LEFT:
+    case BRED4CMD_WORD_RIGHT:
+    case BRED4CMD_LINE_UP:
+    case BRED4CMD_LINE_DOWN:
+    case BRED4CMD_PAGE_UP:
+    case BRED4CMD_PAGE_DOWN:
+    case BRED4CMD_LINE_START:
+    case BRED4CMD_LINE_END:
+    case BRED4CMD_DOC_START:
+    case BRED4CMD_DOC_END:
+        exec_move(st, cmd, extend);
+        return;
+    case BRED4CMD_BLOCK_CHAR_LEFT:
+    case BRED4CMD_BLOCK_CHAR_RIGHT:
+    case BRED4CMD_BLOCK_LINE_UP:
+    case BRED4CMD_BLOCK_LINE_DOWN:
+        exec_block_move(st, cmd, extend);
+        return;
+    case BRED4CMD_DELETE_BACK:
+        backspace(st);
+        return;
+    case BRED4CMD_DELETE_FWD:
+        delete_fwd(st);
+        return;
+    case BRED4CMD_DELETE_LINE:
+        delete_line(st);
+        return;
+    case BRED4CMD_UNDO:
+        undo_redo(st, false);
+        return;
+    case BRED4CMD_REDO:
+        undo_redo(st, true);
+        return;
+    case BRED4CMD_SELECT_ALL: {
+        BrdView *v = &st->view;
+        if (!v->doc) return;
+        drop_block(st);
+        int last = v->doc->line_count - 1;
+        brd_view_set_stream(v, 0, 0, last, line_len_of(st, last));
+        set_caret(st, last, line_len_of(st, last), true);
+        finish_caret(st);
+        return;
+    }
+    case BRED4CMD_CLEAR_SELECTION:
+        brd_view_clear_selection(&st->view);
+        InvalidateRect(st->self, NULL, FALSE);
+        return;
+    case BRED4CMD_OUTDENT:
+        outdent_line(st);
+        return;
+    case BRED4CMD_TOGGLE_OVERWRITE:
+        st->view.overwrite = !st->view.overwrite;
+        brd_doc_undo_seal(st->view.doc);
+        kill_seal(st);
+        restart_blink(st);
+        InvalidateRect(st->self, NULL, FALSE);
+        win_log(WIN_LOG_INFO, "overwrite: %d", (int)st->view.overwrite);
+        return;
+    case BRED4CMD_TOGGLE_INVISIBLES:
+        st->view.show_invisibles = !st->view.show_invisibles;
+        InvalidateRect(st->self, NULL, FALSE);
+        win_log(WIN_LOG_INFO, "invisibles: %d", (int)st->view.show_invisibles);
+        return;
+    case BRED4CMD_TOGGLE_CROSSHAIR:
+        st->view.show_crosshair = !st->view.show_crosshair;
+        InvalidateRect(st->self, NULL, FALSE);
+        win_log(WIN_LOG_INFO, "crosshair: %d", (int)st->view.show_crosshair);
+        return;
+    case BRED4CMD_COPY:
+        cmd_copy(st, false);
+        return;
+    case BRED4CMD_CUT:
+        cmd_copy(st, true);
+        return;
+    case BRED4CMD_PASTE:
+        cmd_paste(st);
+        return;
+    default:
+        return;
+    }
+}
+
+static const struct { UINT vk; WORD mods; WinEditCmd cmd; } k_hotkeys[] = {
+    { 'Z', HKMOD_CTRL | HKMOD_SHIFT, BRED4CMD_REDO },
+    { 'Z', HKMOD_CTRL,               BRED4CMD_UNDO },
+    { VK_BACK, HKMOD_ALT | HKMOD_SHIFT, BRED4CMD_REDO },
+    { VK_BACK, HKMOD_ALT,               BRED4CMD_UNDO },
+    { 'Y', HKMOD_CTRL,               BRED4CMD_DELETE_LINE },
+    { 'A', HKMOD_CTRL,               BRED4CMD_SELECT_ALL },
+    { 'C', HKMOD_CTRL,               BRED4CMD_COPY },
+    { 'X', HKMOD_CTRL,               BRED4CMD_CUT },
+    { 'V', HKMOD_CTRL,               BRED4CMD_PASTE },
+    { VK_ESCAPE, 0,                  BRED4CMD_CLEAR_SELECTION },
+    { VK_INSERT, 0,                  BRED4CMD_TOGGLE_OVERWRITE },
+    { '8', HKMOD_CTRL,               BRED4CMD_TOGGLE_INVISIBLES },
+    { '9', HKMOD_CTRL,               BRED4CMD_TOGGLE_CROSSHAIR },
+    { VK_BACK, 0,                    BRED4CMD_DELETE_BACK },
+    { VK_DELETE, 0,                  BRED4CMD_DELETE_FWD },
+    { VK_LEFT,  HKMOD_ALT,           BRED4CMD_BLOCK_CHAR_LEFT },
+    { VK_RIGHT, HKMOD_ALT,           BRED4CMD_BLOCK_CHAR_RIGHT },
+    { VK_UP,    HKMOD_ALT,           BRED4CMD_BLOCK_LINE_UP },
+    { VK_DOWN,  HKMOD_ALT,           BRED4CMD_BLOCK_LINE_DOWN },
+    { VK_LEFT,  HKMOD_CTRL,          BRED4CMD_WORD_LEFT },
+    { VK_RIGHT, HKMOD_CTRL,          BRED4CMD_WORD_RIGHT },
+    { VK_LEFT,  0,                   BRED4CMD_CHAR_LEFT },
+    { VK_RIGHT, 0,                   BRED4CMD_CHAR_RIGHT },
+    { VK_UP,    0,                   BRED4CMD_LINE_UP },
+    { VK_DOWN,  0,                   BRED4CMD_LINE_DOWN },
+    { VK_PRIOR, 0,                   BRED4CMD_PAGE_UP },
+    { VK_NEXT,  0,                   BRED4CMD_PAGE_DOWN },
+    { VK_HOME,  HKMOD_CTRL,          BRED4CMD_DOC_START },
+    { VK_HOME,  0,                   BRED4CMD_LINE_START },
+    { VK_END,   HKMOD_CTRL,          BRED4CMD_DOC_END },
+    { VK_END,   0,                   BRED4CMD_LINE_END },
+};
+
+static bool exec_hotkey(EditState *st, UINT vk, bool ctrl, bool alt, bool shift)
+{
+    /* exact pass (Alt+Shift+Backspace), then a shift-blind pass so
+     * Shift-only stays the uniform "extend" modifier */
+    WORD with_shift = (WORD)((ctrl ? HKMOD_CTRL : 0)
+                           | (alt ? HKMOD_ALT : 0)
+                           | (shift ? HKMOD_SHIFT : 0));
+    WORD no_shift   = with_shift & (WORD)~HKMOD_SHIFT;
+    for (int pass = 0; pass < 2; pass++) {
+        WORD want = pass == 0 ? with_shift : no_shift;
+        for (size_t i = 0; i < sizeof(k_hotkeys) / sizeof(k_hotkeys[0]); i++)
+            if (k_hotkeys[i].vk == vk && k_hotkeys[i].mods == want) {
+                edit_exec(st, k_hotkeys[i].cmd, shift && pass == 1);
+                return true;
+            }
+        if (!shift) break;
+    }
+    return false;
+}
+
+/* ── mouse ─────────────────────────────────────────────────────────── */
+
+static void pixel_to_point(EditState *st, int x, int y, int *row, int *col)
+{
+    BrdView *v = &st->view;
+    float cw, lh, pl, pt, pr;
+    get_geo(st, &cw, &lh, &pl, &pt, &pr);
+    int r = v->v_scroll + (int)(((float)y - pt) / lh);
+    if (r < 0) r = 0;
+    if (r >= v->doc->line_count) r = v->doc->line_count - 1;
+    *row = r;
+    *col = st->vt->pixel_to_col(st->renderer, v, r, (float)x);
+}
+
+static void drag_update(EditState *st, int x, int y)
+{
+    BrdView *v = &st->view;
+    if (!v->doc) return;
+
+    int row, col;
+    pixel_to_point(st, x, y, &row, &col);
+
+    if (st->drag_block) {
+        block_set_active(st, row, (int32_t)cell_of_client_x(st, (float)x));
+        brd_view_set_block(v, st->banchor_row, st->banchor_cell,
+                           row, v->caret_cell);
+    } else {
+        if (st->word_drag) {
+            int len = line_len_of(st, row);
+            int arow = st->anchor_row;
+            uint32_t a_col = (uint32_t)st->anchor_col;
+            BrdLineBytes lb = brd_doc_line_bytes(v->doc, row);
+            if (row == arow && lb.ptr) {
+                uint32_t lo = st->anchor_col <= col
+                    ? a_col : (uint32_t)col;
+                uint32_t s, e;
+                brd_word_expand(lb.ptr, lb.len, lo, &s, &e);
+                if (st->anchor_col <= col) col = (int)e;
+                else                       col = (int)s;
+                (void)len;
+            }
+        }
+        v->caret_row = row;
+        v->caret_col = col;
+        v->caret_cell = -1;
+        goal_of_caret(st);
+        brd_view_set_stream(v, st->anchor_row, st->anchor_col, row, col);
+    }
+    restart_blink(st);
+    InvalidateRect(st->self, NULL, FALSE);
+    SendMessageW(GetParent(st->self), BRED4WM_CARET, 0, 0);
+}
+
+static void autoscroll_arm(EditState *st, int y)
+{
+    float cw, lh, pl, pt, pr;
+    get_geo(st, &cw, &lh, &pl, &pt, &pr);
+    int dir = 0;
+    if (y < (int)pt) dir = -1;
+    else if (y > (int)(pt + (float)visible_rows(st) * lh)) dir = +1;
+    if (st->autoscroll_dir != dir) {
+        st->autoscroll_dir = dir;
+        st->autoscroll_frac = 0.0;
+        QueryPerformanceCounter(&st->autoscroll_last);
+        st->autoscroll_since = st->autoscroll_last;
+        if (dir) SetTimer(st->self, TIMER_AUTOSCROLL, AUTOSCROLL_MS, NULL);
+        else     KillTimer(st->self, TIMER_AUTOSCROLL);
+    }
+}
+
+static void autoscroll_drive(EditState *st)
+{
+    if (!st->dragging || !st->autoscroll_dir || !st->view.doc) {
+        KillTimer(st->self, TIMER_AUTOSCROLL);
+        st->autoscroll_dir = 0;
+        return;
+    }
+    LARGE_INTEGER now, freq;
+    QueryPerformanceCounter(&now);
+    QueryPerformanceFrequency(&freq);
+    double dt   = (double)(now.QuadPart - st->autoscroll_last.QuadPart)
+                / (double)freq.QuadPart;
+    double hold = (double)(now.QuadPart - st->autoscroll_since.QuadPart)
+                / (double)freq.QuadPart;
+    double ramp = hold < AUTOSCROLL_RAMP_MS / 1000.0
+                ? hold / (AUTOSCROLL_RAMP_MS / 1000.0) : 1.0;
+    st->autoscroll_frac +=
+        (AUTOSCROLL_BASE_ROWS + (AUTOSCROLL_MAX_ROWS - AUTOSCROLL_BASE_ROWS)
+         * ramp) * dt;
+    if (st->autoscroll_frac < 1.0) return;
+    int32_t rows = (int32_t)st->autoscroll_frac;
+    st->autoscroll_frac -= (double)rows;
+    scroll_to_rows(st, st->view.v_scroll + st->autoscroll_dir * rows);
+    /* the same cursor position maps to a new row after scrolling */
+    drag_update(st, st->last_cursor.x, st->last_cursor.y);
+    st->autoscroll_last = now;
+}
+
+static void drag_end(EditState *st)
+{
+    st->dragging       = false;
+    st->word_drag      = false;
+    st->drag_block     = false;
+    st->autoscroll_dir = 0;
+    KillTimer(st->self, TIMER_AUTOSCROLL);
+}
+
+/* ── timers ────────────────────────────────────────────────────────── */
+
+static void scan_step_timer(EditState *st)
+{
+    BrdDoc *doc = st->view.doc;
+    if (!doc || !doc->max_scan_active) return;
+
+    LARGE_INTEGER f0, t0;
+    QueryPerformanceCounter(&t0);
+    QueryPerformanceFrequency(&f0);
+    bool done = false;
+    while (!done) {
+        brd_doc_max_cells_scan_step(doc, SCAN_STEP_ROWS, &done);
+        LARGE_INTEGER t1;
+        QueryPerformanceCounter(&t1);
+        if ((double)(t1.QuadPart - t0.QuadPart) / (double)f0.QuadPart
+            > SCAN_BUDGET_MS)
+            break;
+    }
+    if (!doc->max_scan_active) {   /* pass published */
+        clamp_scroll(st);
+        update_scrollbar(st);
+        InvalidateRect(st->self, NULL, FALSE);
+    }
+}
+
+static int row_from_cursor(EditState *st, int y)
+{
+    float cw, lh, pl, pt, pr;
+    get_geo(st, &cw, &lh, &pl, &pt, &pr);
+    int r = st->view.v_scroll + (int)(((float)y - pt) / lh);
+    if (r < 0) r = 0;
+    if (r >= st->view.doc->line_count) r = st->view.doc->line_count - 1;
+    return r;
 }
 
 static LRESULT CALLBACK edit_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
@@ -73,6 +1252,7 @@ static LRESULT CALLBACK edit_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         st->self = wnd;
 #ifdef _DEBUG
         st->view.show_invisibles = true;
+        st->view.show_crosshair  = true;
 #endif
         SetWindowLongPtrW(wnd, GWLP_USERDATA, (LONG_PTR)st);
         return TRUE;
@@ -87,7 +1267,16 @@ static LRESULT CALLBACK edit_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
 
     case WM_CREATE:
         st->renderer = st->vt->create(wnd, window_dpi(wnd));
-        return st->renderer ? 0 : -1;
+        if (!st->renderer) return -1;
+        SetTimer(wnd, TIMER_SCAN, SCAN_INTERVAL_MS, NULL);
+        return 0;
+
+    case WM_DESTROY:
+        KillTimer(wnd, TIMER_BLINK);
+        KillTimer(wnd, TIMER_UNDO_SEAL);
+        KillTimer(wnd, TIMER_SCAN);
+        KillTimer(wnd, TIMER_AUTOSCROLL);
+        return 0;
 
     case WM_PAINT: {
         PAINTSTRUCT ps;
@@ -105,72 +1294,329 @@ static LRESULT CALLBACK edit_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         if (st->renderer)
             st->vt->resize(st->renderer, LOWORD(lp), HIWORD(lp));
         clamp_scroll(st);
+        update_scrollbar(st);
         InvalidateRect(wnd, NULL, FALSE);
         return 0;
 
+    case WM_VSCROLL: {
+        if (!st->view.doc) break;
+        int32_t vp = visible_rows(st);
+        int32_t target = st->view.v_scroll;
+        switch (LOWORD(wp)) {
+        case SB_LINEUP:      target--; break;
+        case SB_LINEDOWN:    target++; break;
+        case SB_PAGEUP:      target -= vp; break;
+        case SB_PAGEDOWN:    target += vp; break;
+        case SB_TOP:         target = 0; break;
+        case SB_BOTTOM:      target = st->view.doc->line_count; break;
+        case SB_THUMBTRACK:
+        case SB_THUMBPOSITION: {
+            /* HIWORD(lp) is 16-bit — thumb tracking must go through
+             * GetScrollInfo(SIF_TRACKPOS) */
+            SCROLLINFO si = { .cbSize = sizeof(si), .fMask = SIF_TRACKPOS };
+            GetScrollInfo(wnd, SB_VERT, &si);
+            target = si.nTrackPos;
+            break;
+        }
+        default:
+            return 0;
+        }
+        scroll_to_rows(st, target);
+        return 0;
+    }
+
+    case WM_HSCROLL: {
+        if (!st->view.doc) break;
+        int32_t vp = visible_cells(st);
+        int32_t target = st->view.h_scroll;
+        switch (LOWORD(wp)) {
+        case SB_LINELEFT:    target--; break;
+        case SB_LINERIGHT:   target++; break;
+        case SB_PAGELEFT:    target -= vp; break;
+        case SB_PAGERIGHT:   target += vp; break;
+        case SB_LEFT:        target = 0; break;
+        case SB_RIGHT:       target = (int32_t)st->view.doc->max_cells; break;
+        case SB_THUMBTRACK:
+        case SB_THUMBPOSITION: {
+            SCROLLINFO si = { .cbSize = sizeof(si), .fMask = SIF_TRACKPOS };
+            GetScrollInfo(wnd, SB_HORZ, &si);
+            target = si.nTrackPos;
+            break;
+        }
+        default:
+            return 0;
+        }
+        scroll_to_cells(st, target);
+        return 0;
+    }
+
     case WM_MOUSEWHEEL: {
         if (!st->view.doc) break;
-        int steps = (int)(short)HIWORD(wp) / WHEEL_DELTA;
-        if (GetKeyState(VK_CONTROL) < 0) {
+        int delta = (int)(short)HIWORD(wp);
+        /* wheel messages carry their modifier flags in wParam */
+        if (wp & MK_CONTROL) {
+            st->wheel_zoom_acc += delta;
+            int steps = st->wheel_zoom_acc / WHEEL_DELTA;
+            st->wheel_zoom_acc -= steps * WHEEL_DELTA;
             if (steps && st->renderer) {
                 st->vt->set_zoom(st->renderer, steps);
                 clamp_scroll(st);
+                update_scrollbar(st);
+                ensure_caret_visible(st);
                 InvalidateRect(wnd, NULL, FALSE);
             }
             return 0;
         }
-        if ((wp & MK_SHIFT) != 0)
-            scroll_delta(st, 0, -steps * WHEEL_CELLS);
-        else
-            scroll_delta(st, -steps * WHEEL_LINES, 0);
+        if ((wp & MK_SHIFT) && !(wp & MK_CONTROL)) {
+            st->wheel_cells_acc += delta;
+            int steps = st->wheel_cells_acc / WHEEL_DELTA;
+            st->wheel_cells_acc -= steps * WHEEL_DELTA;
+            if (steps) scroll_to_cells(st, st->view.h_scroll
+                                         - steps * WHEEL_CELLS);
+            return 0;
+        }
+        st->wheel_lines_acc += delta;
+        int steps = st->wheel_lines_acc / WHEEL_DELTA;
+        st->wheel_lines_acc -= steps * WHEEL_DELTA;
+        if (!steps) return 0;
+        UINT lines = WHEEL_LINES;
+        SystemParametersInfoW(SPI_GETWHEELSCROLLLINES, 0, &lines, 0);
+        if (lines == WHEEL_PAGESCROLL)
+            scroll_to_rows(st, st->view.v_scroll - steps * visible_rows(st));
+        else if (lines)
+            scroll_to_rows(st, st->view.v_scroll
+                             - steps * (int32_t)lines);
         return 0;
     }
 
     case WM_LBUTTONDOWN: {
         if (!st->view.doc || !st->renderer) break;
         SetFocus(wnd);
-
-        float cw, lh, pad_l, pad_t, pad_r;
-        st->vt->get_geometry(st->renderer, st->view.doc,
-                             &cw, &lh, &pad_l, &pad_t, &pad_r);
         int x = (int)(short)LOWORD(lp);
         int y = (int)(short)HIWORD(lp);
+        bool shift = (wp & MK_SHIFT) != 0;
+        bool alt   = GetKeyState(VK_MENU) < 0;   /* wParam carries no Alt */
 
-        int row = st->view.v_scroll
-                + (int)(((float)y - pad_t) / lh);
-        if (row < 0) row = 0;
-        if (row >= st->view.doc->line_count)
-            row = st->view.doc->line_count - 1;
+        int row, col;
+        pixel_to_point(st, x, y, &row, &col);
+        BrdView *v = &st->view;
 
-        st->view.caret_row = row;
-        st->view.caret_col = st->vt->pixel_to_col(st->renderer, &st->view,
-                                                  row, (float)x);
-        win_log(WIN_LOG_DEBUG, "click: y=%d x=%d -> row=%d col=%d",
-                y, x, row, st->view.caret_col);
-        InvalidateRect(wnd, NULL, FALSE);
-        SendMessageW(GetParent(wnd), BRED4WM_CARET, 0, 0);
+        if (shift) {
+            if (!v->has_selection && v->sel_mode != BRD_SEL_BLOCK) {
+                st->anchor_row = v->caret_row;
+                st->anchor_col = v->caret_col;
+            }
+            st->dragging    = true;
+            st->drag_block  = false;
+            st->word_drag   = false;
+            st->last_cursor.x = x;
+            st->last_cursor.y = y;
+            if (v->sel_mode == BRD_SEL_BLOCK) {
+                block_set_active(st, row,
+                                 (int32_t)cell_of_client_x(st, (float)x));
+                brd_view_set_block(v, st->banchor_row, st->banchor_cell,
+                                   row, v->caret_cell);
+            } else {
+                drag_update(st, x, y);
+            }
+        } else if (alt) {
+            st->dragging      = true;
+            st->drag_block    = true;
+            st->word_drag     = false;
+            st->last_cursor.x = x;
+            st->last_cursor.y = y;
+            brd_view_clear_selection(v);
+            st->banchor_row  = row;
+            st->banchor_cell = (int32_t)cell_of_client_x(st, (float)x);
+            block_set_active(st, row, st->banchor_cell);
+            brd_view_set_block(v, st->banchor_row, st->banchor_cell,
+                               row, v->caret_cell);
+        } else {
+            brd_view_clear_selection(v);
+            set_caret(st, row, col, true);
+            st->anchor_row  = row;
+            st->anchor_col  = col;
+            st->banchor_row  = row;
+            st->banchor_cell = (int32_t)cell_of_client_x(st, (float)x);
+            st->dragging      = true;
+            st->drag_block    = false;
+            st->word_drag     = false;
+            st->last_cursor.x = x;
+            st->last_cursor.y = y;
+        }
+        if (st->dragging && !st->headless) SetCapture(wnd);
+        autoscroll_arm(st, y);
+        caret_changed(st);
+        return 0;
+    }
+
+    case WM_MOUSEMOVE: {
+        if (!st->dragging || !st->view.doc) break;
+        int x = (int)(short)LOWORD(lp);
+        int y = (int)(short)HIWORD(lp);
+        st->last_cursor.x = x;
+        st->last_cursor.y = y;
+        autoscroll_arm(st, y);
+        drag_update(st, x, y);
+        autoscroll_drive(st);
+        return 0;
+    }
+
+    case WM_LBUTTONUP:
+        if (st->dragging) {
+            st->dragging = false;      /* before ReleaseCapture: the
+                                        * resulting WM_CAPTURECHANGED
+                                        * must see no active drag */
+            drag_end(st);
+            if (!st->headless) ReleaseCapture();
+        }
+        return 0;
+
+    case WM_CAPTURECHANGED:
+        /* capture lost without a button-up (Alt+Tab, another window,
+         * a dialog): abort the drag, keep the selection as-is */
+        if (st->dragging) drag_end(st);
+        return 0;
+
+    case WM_LBUTTONDBLCLK: {
+        if (!st->view.doc || !st->renderer) break;
+        SetFocus(wnd);
+        DWORD now = GetMessageTime();
+        int x = (int)(short)LOWORD(lp);
+        int y = (int)(short)HIWORD(lp);
+        int row, col;
+        pixel_to_point(st, x, y, &row, &col);
+        BrdView *v = &st->view;
+
+        if (st->last_dblclk
+            && now - st->last_dblclk <= GetDoubleClickTime()
+            && row == v->caret_row) {
+            /* triple click: the whole logical row */
+            brd_view_set_stream(v, row, 0, row, line_len_of(st, row));
+            st->anchor_row = row;
+            st->anchor_col = 0;
+            st->word_drag  = false;
+            st->dragging   = true;
+            SetCapture(wnd);
+            caret_changed(st);
+            st->last_dblclk = now;
+            return 0;
+        }
+        st->last_dblclk = now;
+
+        BrdLineBytes lb = brd_doc_line_bytes(v->doc, row);
+        uint32_t s = (uint32_t)col, e = (uint32_t)col;
+        if (lb.ptr) brd_word_expand(lb.ptr, lb.len, (uint32_t)col, &s, &e);
+        brd_view_set_stream(v, row, (int)s, row, (int)e);
+        st->anchor_row = row;
+        st->anchor_col = (int)s;
+        st->dragging   = true;
+        st->word_drag  = true;
+        st->drag_block = false;
+        SetCapture(wnd);
+
+        set_caret(st, row, (int)e, true);
+        caret_changed(st);
         return 0;
     }
 
     case WM_KEYDOWN:
-        if (wp == '8' && GetKeyState(VK_CONTROL) < 0
-                      && GetKeyState(VK_SHIFT) < 0) {
-            st->view.show_invisibles = !st->view.show_invisibles;
+    case WM_SYSKEYDOWN: {
+        if (!st->view.doc) break;
+        UINT vk = (UINT)wp;
+        bool ctrl  = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
+        bool alt   = (GetKeyState(VK_MENU) & 0x8000) != 0
+                   || (lp & KF_ALTDOWN) != 0;
+        bool shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+        if (exec_hotkey(st, vk, ctrl, alt, shift)) return 0;
+        break;
+    }
+
+    case WM_SYSCHAR:
+        /* Alt-letter/Alt+Backspace combos must not leak into WM_CHAR;
+         * Alt+Space keeps its system-menu semantics */
+        if ((WCHAR)wp != L' ') return 0;
+        break;
+
+    case WM_CHAR: {
+        if (!st->view.doc) break;
+        WCHAR ch = (WCHAR)wp;
+        if (ch == 0x0D) { type_enter(st); return 0; }
+        if (ch == 0x09) {
+            if (GetKeyState(VK_SHIFT) < 0)
+                edit_exec(st, BRED4CMD_OUTDENT, false);
+            else
+                type_cp(st, 0x09);
+            return 0;
+        }
+        if (ch == 0x08 || ch == 0x1B || ch < 0x20) return 0;
+        if (ch >= 0xD800u && ch <= 0xDBFFu) {
+            st->pending_high = ch;
+            return 0;
+        }
+        if (ch >= 0xDC00u && ch <= 0xDFFFu) {
+            if (st->pending_high) {
+                uint32_t cp = 0x10000u
+                    + ((uint32_t)(st->pending_high - 0xD800u) << 10)
+                    + (uint32_t)(ch - 0xDC00u);
+                st->pending_high = 0;
+                type_cp(st, cp);
+            }
+            return 0;
+        }
+        st->pending_high = 0;
+        type_cp(st, (uint32_t)ch);
+        return 0;
+    }
+
+    case WM_SETFOCUS:
+        st->has_focus = true;
+        restart_blink(st);
+        InvalidateRect(wnd, NULL, FALSE);
+        return 0;
+
+    case WM_KILLFOCUS:
+        st->has_focus = false;
+        KillTimer(wnd, TIMER_BLINK);
+        st->view.caret_visible = false;
+        InvalidateRect(wnd, NULL, FALSE);
+        return 0;
+
+    case WM_TIMER:
+        switch (wp) {
+        case TIMER_BLINK:
+            st->view.caret_visible = !st->view.caret_visible;
             InvalidateRect(wnd, NULL, FALSE);
-            win_log(WIN_LOG_INFO, "invisibles: %d",
-                    st->view.show_invisibles);
+            return 0;
+        case TIMER_UNDO_SEAL:
+            if (st->view.doc) brd_doc_undo_seal(st->view.doc);
+            KillTimer(wnd, TIMER_UNDO_SEAL);
+            return 0;
+        case TIMER_SCAN:
+            scan_step_timer(st);
+            return 0;
+        case TIMER_AUTOSCROLL:
+            autoscroll_drive(st);
             return 0;
         }
         break;
+
+    case WM_DPICHANGED:
+        break;   /* handled through win_edit_set_dpi from the top level */
     }
     return DefWindowProcW(wnd, msg, wp, lp);
+}
+
+static void kill_seal(EditState *st)
+{
+    KillTimer(st->self, TIMER_UNDO_SEAL);
 }
 
 BOOL win_edit_register(HINSTANCE inst)
 {
     WNDCLASSEXW wc = { 0 };
     wc.cbSize      = sizeof(wc);
-    wc.style        = CS_HREDRAW | CS_VREDRAW;
+    wc.style        = CS_HREDRAW | CS_VREDRAW | CS_DBLCLKS;
     wc.lpfnWndProc  = edit_proc;
     wc.hInstance    = inst;
     wc.hCursor      = LoadCursorW(NULL, IDC_IBEAM);
@@ -182,7 +1628,7 @@ BOOL win_edit_register(HINSTANCE inst)
 HWND win_edit_create(HWND parent, HINSTANCE inst)
 {
     return CreateWindowExW(0, EDIT_WND_CLASS, NULL,
-                           WS_CHILD | WS_VISIBLE,
+                           WS_CHILD | WS_VISIBLE | WS_VSCROLL | WS_HSCROLL,
                            0, 0, 0, 0, parent, NULL, inst, NULL);
 }
 
@@ -196,7 +1642,11 @@ void win_edit_set_doc(HWND edit, BrdDoc *doc)
     v->v_scroll  = 0;
     v->caret_row = 0;
     v->caret_col = 0;
+    v->caret_cell = -1;
+    v->overwrite = false;
+    brd_view_clear_selection(v);
     clamp_scroll(st);
+    update_scrollbar(st);
     InvalidateRect(edit, NULL, FALSE);
     SendMessageW(GetParent(edit), BRED4WM_CARET, 0, 0);
 }
@@ -244,11 +1694,62 @@ void win_edit_get_char_at_caret(HWND edit, WCHAR *out, int out_cap)
     }
 }
 
+void win_edit_set_headless(HWND edit, bool headless)
+{
+    EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
+    if (!st) return;
+    st->headless = headless;
+}
+
 void win_edit_set_dpi(HWND edit, UINT dpi)
 {
     EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
     if (!st || !st->renderer) return;
     st->vt->set_dpi(st->renderer, dpi);
     clamp_scroll(st);
+    update_scrollbar(st);
     InvalidateRect(edit, NULL, FALSE);
+}
+
+void win_edit_exec_command(HWND edit, WinEditCmd cmd, bool extend)
+{
+    EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
+    if (st) edit_exec(st, cmd, extend);
+}
+
+void win_edit_debug_view(HWND edit, BrdView *out)
+{
+    EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
+    if (st) *out = st->view;
+}
+
+void win_edit_debug_geometry(HWND edit, BrdDoc *doc,
+                             float *out_cw, float *out_lh,
+                             float *out_pl, float *out_pt,
+                             float *out_pr)
+{
+    EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
+    if (st && st->renderer)
+        st->vt->get_geometry(st->renderer, doc, out_cw, out_lh,
+                             out_pl, out_pt, out_pr);
+}
+
+void win_edit_notify_app_active(HWND edit, bool active)
+{
+    EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
+    if (!st) return;
+    if (active) {
+        if (st->has_focus && st->view.doc) restart_blink(st);
+    } else {
+        KillTimer(st->self, TIMER_BLINK);
+        st->view.caret_visible = false;
+        InvalidateRect(st->self, NULL, FALSE);
+    }
+}
+
+void win_edit_notify_settings_changed(HWND edit)
+{
+    EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
+    if (!st || !st->has_focus || !st->view.doc) return;
+    restart_blink(st);
 }

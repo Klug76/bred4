@@ -128,7 +128,7 @@ UTEST(render, coerced_widths)
     ASSERT_TRUE(doc != NULL);
     ASSERT_EQ(1, doc->line_count);
 
-    BrdView view = { doc, 0, 0, 0, 0, false };
+    BrdView view = { .doc = doc, .h_scroll = 0, .show_invisibles = false };
 
     /* CJK: one cluster, 3 bytes, 2 cells */
     static const uint8_t cjk[] = { 0xE4, 0xBD, 0xA0, 'a' };       /* 你a */
@@ -170,7 +170,7 @@ UTEST(render, foo_asset_clusters)
     BrdFile *file = brd_file_from_mem(raw, len);
     BrdDoc *doc = brd_doc_from_file(file, pool);
     ASSERT_TRUE(doc != NULL);
-    BrdView view = { doc, 0, 0, 0, 0, false };
+    BrdView view = { .doc = doc, .h_scroll = 0, .show_invisibles = false };
 
     /* row 1: "你 🚀" -> 你(2 cells) + space(1) + rocket(2 cells) */
     ASSERT_EQ(3, g_vt->col_step(g_ren, &view, 1, 0, +1));
@@ -212,7 +212,7 @@ UTEST(render, emoji_sandwich_row)
         "\xE7\x8C\xAB" "\xD0\x92" "\xF0\x9F\x94\xA5" "\xD0\x93";
     add_line(doc, line, sizeof(line) - 1);
 
-    BrdView view = { doc, 0, 0, 0, 0, false };
+    BrdView view = { .doc = doc, .h_scroll = 0, .show_invisibles = false };
     static const uint32_t want_step[] = { 2, 8, 2, 3, 2, 4, 2 };
     static const uint16_t want_cells[] = { 1, 2, 1, 2, 1, 2, 1 };
     uint32_t col = 0;
@@ -241,7 +241,7 @@ UTEST(render, skin_tone_row)
     static const uint8_t line[] = "\xF0\x9F\x91\x8D\xF0\x9F\x8F\xBD" "x";
     add_line(doc, line, sizeof(line) - 1);
 
-    BrdView view = { doc, 0, 0, 0, 0, false };
+    BrdView view = { .doc = doc, .h_scroll = 0, .show_invisibles = false };
     ASSERT_EQ(8, g_vt->col_step(g_ren, &view, 0, 0, +1));
     ASSERT_EQ(9, g_vt->col_step(g_ren, &view, 0, 8, +1));
     ASSERT_LT(fabsf(step_width(&view, 0, 0, 8) - 2.0f * cell_w()), 0.3f);
@@ -263,7 +263,7 @@ UTEST(render, invisible_clusters_hold_cells)
     static const uint8_t line[] = "a\xEF\xBB\xBF" "b\xE2\x80\x8D" "c";
     add_line(doc, line, sizeof(line) - 1);
 
-    BrdView view = { doc, 0, 0, 0, 0, false };
+    BrdView view = { .doc = doc, .h_scroll = 0, .show_invisibles = false };
     static const uint32_t want_step[] = { 1, 3, 1, 3, 1 };
     float prev_x = -1.0f;
     uint32_t col = 0;
@@ -306,7 +306,7 @@ UTEST(render, combining_not_widened)
         "\xD0\xB9 \xD0\xB8\xCC\x86 \xD0\xB5\xCC\x81 \xD1\x91";
     add_line(doc, line, sizeof(line) - 1);
 
-    BrdView view = { doc, 0, 0, 0, 0, false };
+    BrdView view = { .doc = doc, .h_scroll = 0, .show_invisibles = false };
     static const uint32_t want_step[] = { 2, 1, 4, 1, 4, 1, 2 };
     uint32_t col = 0;
     for (size_t i = 0; i < 7; i++) {
@@ -336,7 +336,7 @@ UTEST(render, foo3_asset_rows)
     BrdFile *file = brd_file_from_mem(raw, len);
     BrdDoc *doc = brd_doc_from_file(file, pool);
     ASSERT_TRUE(doc != NULL);
-    BrdView view = { doc, 0, 0, 0, 0, false };
+    BrdView view = { .doc = doc, .h_scroll = 0, .show_invisibles = false };
     float cw = cell_w();
     float origin = origin_x(&view);
 
@@ -394,7 +394,7 @@ UTEST(render, glyph_slots_foo3_rows)
     BrdDoc *doc = brd_doc_from_file(file, pool);
     ASSERT_TRUE(doc != NULL);
     /* invisibles ON: the Debug default and the harder case (markers) */
-    BrdView view = { doc, 0, 0, 0, 0, true };
+    BrdView view = { .doc = doc, .h_scroll = 0, .show_invisibles = true };
 
     static const int rows[] = { 1, 4, 7, 11 };   /* sandwich, halfwidth,
                                                     family, combining */
@@ -453,7 +453,7 @@ UTEST(render, stress_noncanonical_sequences)
     BrdDoc *doc = brd_doc_from_file(file, pool);
     ASSERT_TRUE(doc != NULL);
     ASSERT_GE(doc->line_count, 2);
-    BrdView view = { doc, 0, 0, 0, 0, true };
+    BrdView view = { .doc = doc, .h_scroll = 0, .show_invisibles = true };
 
     float cw = cell_w();
     for (int row = 0; row < 2; row++) {
@@ -518,7 +518,7 @@ UTEST(render, png_dump_when_requested)
     BrdFile *file = brd_file_from_mem(raw, len);
     BrdDoc *doc = brd_doc_from_file(file, pool);
     ASSERT_TRUE(doc != NULL);
-    BrdView view = { doc, 0, 0, 0, 0, true };
+    BrdView view = { .doc = doc, .h_scroll = 0, .show_invisibles = true };
 
     WCHAR path[MAX_PATH];
     size_t wlen = MultiByteToWideChar(CP_UTF8, 0, out, -1, NULL, 0);
@@ -562,7 +562,7 @@ UTEST(render, frames_asset_box_chars_single_cell)
     BrdFile *file = brd_file_from_mem(raw, len);
     BrdDoc *doc = brd_doc_from_file(file, pool);
     ASSERT_TRUE(doc != NULL);
-    BrdView view = { doc, 0, 0, 0, 0, false };
+    BrdView view = { .doc = doc, .h_scroll = 0, .show_invisibles = false };
 
     /* row 0 starts with 9 box glyphs ("┌" + 8 "─"), 3 bytes each:
      * every step is one cluster of exactly one cell */
@@ -596,7 +596,7 @@ UTEST(render, lang_jp_line_click_mapping)
         "\xE3\x81\xA6\xE9\x81\xA9\xE7\x94\xA8<br>{0}\";";
     add_line(doc, line, sizeof(line) - 1);
 
-    BrdView view = { doc, 0, 0, 0, 0, false };
+    BrdView view = { .doc = doc, .h_scroll = 0, .show_invisibles = false };
     float cw = cell_w();
     float origin = origin_x(&view);
     uint32_t line_len = (uint32_t)sizeof(line) - 1;
@@ -666,7 +666,7 @@ UTEST(render, h_scroll_cjk_click_mapping)
     buf[len++] = 'd';
     add_line(doc, buf, len);
 
-    BrdView view = { doc, 9, 0, 0, 0, false };
+    BrdView view = { .doc = doc, .h_scroll = 9, .show_invisibles = false };
     float cw = cell_w();
     float origin = origin_x(&view);
 
@@ -756,7 +756,7 @@ UTEST(render, sample_minified_h_scroll_frames)
     uint32_t cells = brd_grid_line_cells(doc, 0);
     ASSERT_TRUE(cells > 2000000u);
 
-    BrdView view = { doc, 0, 0, 0, 0, false };
+    BrdView view = { .doc = doc, .h_scroll = 0, .show_invisibles = false };
 
     /* the wrap's per-cluster advance-sum check (the newAdvance
      * multiplicity criterion) runs only with the log at DEBUG */
@@ -797,6 +797,305 @@ UTEST(render, sample_minified_h_scroll_frames)
         ASSERT_EQ((int)c0, (int)g_vt->pixel_to_col(g_ren, &view, 0, cx));
     }
     printf("sample_minified h_scroll sweep: %u frames, worst %.2f ms\n",
+           (unsigned)(sizeof(sweep) / sizeof(sweep[0])), worst_ms);
+    ASSERT_TRUE(worst_ms < 100.0);
+
+    brd_doc_close(doc);
+    brd_file_close(file);
+    flo_pool_destroy(pool);
+}
+
+/* ── M3: frame fills (selection / crosshair / caret) ─────────────── */
+
+static BrdDoc *mem_doc(const char *rows_utf8, FloPool *pool, BrdFile **out_file)
+{
+    size_t n = strlen(rows_utf8);
+    uint8_t *buf = (uint8_t *)malloc(n + 1);
+    if (!buf) return NULL;
+    memcpy(buf, rows_utf8, n);
+    *out_file = brd_file_from_mem(buf, (uint32_t)n);
+    return *out_file ? brd_doc_from_file(*out_file, pool) : NULL;
+}
+
+static void close_mem_doc(BrdFile *file, BrdDoc *doc, FloPool *pool)
+{
+    brd_doc_close(doc);
+    brd_file_close(file);
+    flo_pool_destroy(pool);
+}
+
+static uint32_t find_fill(const BrdFillRect *f, uint32_t n, uint8_t kind,
+                          int32_t row)
+{
+    for (uint32_t i = 0; i < n; i++)
+        if (f[i].kind == kind && f[i].row == row) return i;
+    return UINT32_MAX;
+}
+
+UTEST(render, selection_stream_fills)
+{
+    ASSERT_TRUE(ensure_renderer());
+    FloPool *pool = flo_pool_create(4, test_vmem_ops());
+    BrdFile *file;
+    BrdDoc *doc = mem_doc("abc\xE4\xBD\xA0x\r\n\xE6\x97\xA5\xE6\x9C\xAC",
+                          pool, &file);
+    ASSERT_TRUE(doc != NULL);
+
+    BrdView view = { .doc = doc, .show_invisibles = false };
+
+    float cw, lh, pl, pt, pr;
+    g_vt->get_geometry(g_ren, doc, &cw, &lh, &pl, &pt, &pr);
+
+    BrdFillRect f[32];
+    uint32_t n;
+
+    /* single-row selection: [x(c0), x(c1)) over the cluster grid */
+    brd_view_set_stream(&view, 0, 2, 0, 7);
+    n = g_vt->record_frame_fills(g_ren, &view, f, 32);
+    uint32_t i0 = find_fill(f, n, BRD_FILL_SEL, 0);
+    ASSERT_TRUE(i0 != UINT32_MAX);
+    ASSERT_NEAR(f[i0].x, pl + 2.0f * cw, 0.05f);
+    ASSERT_NEAR(f[i0].w, 4.0f * cw, 0.05f);      /* c 你 x, cells 2..6 */
+
+    /* multi-row: first row runs to the viewport edge, last ends at x(c1) */
+    brd_view_set_stream(&view, 0, 0, 1, 6);
+    n = g_vt->record_frame_fills(g_ren, &view, f, 32);
+    i0 = find_fill(f, n, BRD_FILL_SEL, 0);
+    uint32_t i1 = find_fill(f, n, BRD_FILL_SEL, 1);
+    ASSERT_TRUE(i0 != UINT32_MAX && i1 != UINT32_MAX);
+    ASSERT_NEAR(f[i0].x, pl, 0.05f);
+    ASSERT_TRUE(f[i0].w > 8.0f * cw);
+    ASSERT_NEAR(f[i1].w, 4.0f * cw + 4.0f, 0.1f);
+    ASSERT_NEAR(f[i1].y, f[i0].y + lh, 0.05f);
+
+    close_mem_doc(file, doc, pool);
+}
+
+UTEST(render, selection_block_fills)
+{
+    ASSERT_TRUE(ensure_renderer());
+    FloPool *pool = flo_pool_create(4, test_vmem_ops());
+    BrdFile *file;
+    BrdDoc *doc = mem_doc("ab\r\nab", pool, &file);
+    ASSERT_TRUE(doc != NULL);
+
+    /* block columns 2..5 sit past the (2-cell) row end on purpose */
+    BrdView view = { .doc = doc, .show_invisibles = false };
+    brd_view_set_block(&view, 0, 2, 1, 5);
+
+    float cw, lh, pl, pt, pr;
+    g_vt->get_geometry(g_ren, doc, &cw, &lh, &pl, &pt, &pr);
+
+    BrdFillRect f[32];
+    uint32_t n = g_vt->record_frame_fills(g_ren, &view, f, 32);
+    for (int row = 0; row < 2; row++) {
+        uint32_t i = find_fill(f, n, BRD_FILL_SEL, row);
+        ASSERT_TRUE(i != UINT32_MAX);
+        ASSERT_NEAR(f[i].x, pl + 2.0f * cw, 0.05f);
+        ASSERT_NEAR(f[i].w, 3.0f * cw, 0.05f);
+        ASSERT_NEAR(f[i].h, lh, 0.05f);
+    }
+
+    close_mem_doc(file, doc, pool);
+}
+
+UTEST(render, crosshair_and_block_caret)
+{
+    ASSERT_TRUE(ensure_renderer());
+    FloPool *pool = flo_pool_create(4, test_vmem_ops());
+    BrdFile *file;
+    BrdDoc *doc = mem_doc("\xE6\xBC\xA2\xE5\xAD\x97\r\nab", pool, &file);
+    ASSERT_TRUE(doc != NULL);
+
+    BrdView view = { .doc = doc, .show_invisibles = false,
+                     .show_crosshair = true, .caret_visible = true,
+                     .overwrite = true, .caret_row = 0, .caret_col = 3 };
+
+    float cw, lh, pl, pt, pr;
+    g_vt->get_geometry(g_ren, doc, &cw, &lh, &pl, &pt, &pr);
+    float gw = pl - 4.0f;
+
+    BrdFillRect f[32];
+    uint32_t n = g_vt->record_frame_fills(g_ren, &view, f, 32);
+
+    uint32_t ir = find_fill(f, n, BRD_FILL_XHAIR_ROW, 0);
+    ASSERT_TRUE(ir != UINT32_MAX);
+    ASSERT_NEAR(f[ir].x, gw, 0.05f);
+    ASSERT_NEAR(f[ir].h, lh, 0.05f);
+    ASSERT_TRUE(f[ir].w > 100.0f);
+
+    /* caret on 字 (cell 2, 2 cells wide): column band is one cell wide
+     * regardless of the cluster under the caret */
+    uint32_t icol = find_fill(f, n, BRD_FILL_XHAIR_COL, 0);
+    uint32_t icar = find_fill(f, n, BRD_FILL_CARET, 0);
+    ASSERT_TRUE(icol != UINT32_MAX && icar != UINT32_MAX);
+    ASSERT_NEAR(f[icol].x, pl + 2.0f * cw, 0.05f);
+    ASSERT_NEAR(f[icol].w, cw, 0.05f);
+    ASSERT_NEAR(f[icar].x, pl + 2.0f * cw, 0.05f);
+    ASSERT_NEAR(f[icar].w, 2.0f * cw, 0.05f);
+    ASSERT_NEAR(f[icar].h, lh, 0.05f);
+
+    close_mem_doc(file, doc, pool);
+}
+
+UTEST(render, caret_past_eol_is_thin_bar)
+{
+    ASSERT_TRUE(ensure_renderer());
+    FloPool *pool = flo_pool_create(4, test_vmem_ops());
+    BrdFile *file;
+    BrdDoc *doc = mem_doc("\xE6\xBC\xA2\xE5\xAD\x97", pool, &file);
+    ASSERT_TRUE(doc != NULL);
+
+    BrdView view = { .doc = doc, .show_invisibles = false,
+                     .caret_visible = true, .overwrite = true,
+                     .caret_row = 0, .caret_col = 6 };
+
+    float cw, lh, pl, pt, pr;
+    g_vt->get_geometry(g_ren, doc, &cw, &lh, &pl, &pt, &pr);
+
+    BrdFillRect f[32];
+    uint32_t n = g_vt->record_frame_fills(g_ren, &view, f, 32);
+    uint32_t icar = find_fill(f, n, BRD_FILL_CARET, 0);
+    ASSERT_TRUE(icar != UINT32_MAX);
+    ASSERT_NEAR(f[icar].h, lh - 2.0f, 0.05f);   /* bar, not a block */
+
+    /* BLOCK caret is a CELL even past the line end (Т13 hook) */
+    (void)brd_view_set_block(&view, 0, 6, 0, 7);
+    view.caret_cell = 6;
+    n = g_vt->record_frame_fills(g_ren, &view, f, 32);
+    icar = find_fill(f, n, BRD_FILL_CARET, 0);
+    ASSERT_TRUE(icar != UINT32_MAX);
+    ASSERT_NEAR(f[icar].x, pl + 6.0f * cw, 0.05f);
+    ASSERT_NEAR(f[icar].w, cw, 0.05f);
+
+    close_mem_doc(file, doc, pool);
+}
+
+/* ── M3: scrollbar-driven thumb jumps on the 2.3 MB line ───────────── */
+
+UTEST(render, sample_minified_thumb_jump_cpu_cost)
+{
+    ASSERT_TRUE(ensure_renderer());
+
+    size_t len = 0;
+    uint8_t *raw = read_file("sample_minified.js", &len);
+    if (!raw) {
+        printf("sample_minified.js not found, skipping\n");
+        return;
+    }
+    FloPool *pool = flo_pool_create(64, test_vmem_ops());
+    BrdFile *file = brd_file_from_mem(raw, len);
+    BrdDoc *doc = brd_doc_from_file(file, pool);
+    ASSERT_TRUE(doc != NULL);
+    uint32_t cells = brd_grid_line_cells(doc, 0);
+
+    BrdView view = { .doc = doc, .h_scroll = 0, .show_invisibles = false };
+
+    /* CPU cost of a frame (no paint/present): map rebuild + span build
+     * for the single huge row. A COLD jump far past the landmarks
+     * rescans its whole prefix once (M2 acceptance budget); a thumb
+     * DRAG (monotonic positions) is bounded by the landmark spacing. */
+    LARGE_INTEGER qpf;
+    QueryPerformanceFrequency(&qpf);
+    double ms = 0.0;
+    BrdGlyphPos glyphs[512];
+
+    /* cold jump 0 -> 1M cells: the one full-prefix rescan */
+    g_vt->debug_slice_overflows_reset(g_ren);
+    view.h_scroll = (int32_t)1000000u;
+    LARGE_INTEGER t0, t1;
+    QueryPerformanceCounter(&t0);
+    g_vt->record_row_glyphs(g_ren, &view, 0, glyphs, 512);
+    QueryPerformanceCounter(&t1);
+    ms = (double)(t1.QuadPart - t0.QuadPart) * 1000.0
+       / (double)qpf.QuadPart;
+    printf("sample_minified thumb COLD jump 1M: %.2f ms\n", ms);
+    ASSERT_EQ(0u, g_vt->debug_slice_overflows(g_ren));
+    ASSERT_TRUE(ms < 100.0);
+
+    /* thumb drag: monotonic coarse positions, landmark-bounded */
+    double drag_worst = 0.0;
+    for (uint32_t pos = 0; pos <= 2200000u; pos += 200000u) {
+        if (pos >= cells - 300u) break;
+        view.h_scroll = (int32_t)pos;
+        g_vt->debug_slice_overflows_reset(g_ren);
+        QueryPerformanceCounter(&t0);
+        g_vt->record_row_glyphs(g_ren, &view, 0, glyphs, 512);
+        QueryPerformanceCounter(&t1);
+        ms = (double)(t1.QuadPart - t0.QuadPart) * 1000.0
+           / (double)qpf.QuadPart;
+        printf("sample_minified thumb-drag %u: %.2f ms\n", pos, ms);
+        if (ms > drag_worst) drag_worst = ms;
+        ASSERT_EQ(0u, g_vt->debug_slice_overflows(g_ren));
+    }
+    printf("sample_minified thumb-drag CPU: worst %.2f ms\n", drag_worst);
+    ASSERT_TRUE(drag_worst < 20.0);
+
+    /* big jump BACK is landmark-served */
+    view.h_scroll = (int32_t)200000u;
+    QueryPerformanceCounter(&t0);
+    g_vt->record_row_glyphs(g_ren, &view, 0, glyphs, 512);
+    QueryPerformanceCounter(&t1);
+    ms = (double)(t1.QuadPart - t0.QuadPart) * 1000.0
+       / (double)qpf.QuadPart;
+    printf("sample_minified thumb back-jump 200k: %.2f ms\n", ms);
+    ASSERT_TRUE(ms < 20.0);
+
+    brd_doc_close(doc);
+    brd_file_close(file);
+    flo_pool_destroy(pool);
+}
+
+/* ── M3: vertical scroll of a 10+ MB multi-line document ───────────── */
+
+UTEST(render, big_file_vscroll_frames)
+{
+    ASSERT_TRUE(ensure_renderer());
+
+    const uint32_t lines = 900000;               /* ~10.8 MB */
+    const uint32_t wline = 11;
+    size_t n = (size_t)lines * (wline + 1);
+    uint8_t *buf = (uint8_t *)malloc(n + 2);
+    ASSERT_TRUE(buf != NULL);
+    for (uint32_t i = 0; i < lines; i++) {
+        memset(buf + (size_t)i * (wline + 1), 'a', wline);
+        buf[(size_t)i * (wline + 1) + wline] = '\n';
+    }
+    buf[n] = 0; buf[n + 1] = 0;
+
+    FloPool *pool = flo_pool_create(64, test_vmem_ops());
+    BrdFile *file = brd_file_from_mem(buf, (uint32_t)n);
+    BrdDoc *doc = brd_doc_from_file(file, pool);
+    ASSERT_TRUE(doc != NULL);
+    ASSERT_EQ((int)lines, doc->line_count);
+    brd_grid_recompute_max_cells(doc);
+
+    BrdView view = { .doc = doc, .show_invisibles = false };
+
+    LARGE_INTEGER qpf;
+    QueryPerformanceFrequency(&qpf);
+    const uint32_t sweep[] = {
+        0u, 50000u, 150000u, 300000u, 450000u, 600000u,
+        750000u, 899000u, 880000u, 100000u
+    };
+    double worst_ms = 0.0;
+    for (size_t i = 0; i < sizeof(sweep) / sizeof(sweep[0]); i++) {
+        view.v_scroll = (int32_t)sweep[i];
+        g_vt->debug_slice_overflows_reset(g_ren);
+        LARGE_INTEGER t0, t1;
+        QueryPerformanceCounter(&t0);
+        BrdGlyphPos glyphs[512];
+        int last = (int)(sweep[i] + 19);
+        if (last >= doc->line_count) last = doc->line_count - 1;
+        for (int row = (int)sweep[i]; row <= last; row++)
+            g_vt->record_row_glyphs(g_ren, &view, row, glyphs, 512);
+        QueryPerformanceCounter(&t1);
+        double ms = (double)(t1.QuadPart - t0.QuadPart) * 1000.0
+                  / (double)qpf.QuadPart;
+        if (ms > worst_ms) worst_ms = ms;
+        ASSERT_EQ(0u, g_vt->debug_slice_overflows(g_ren));
+    }
+    printf("big-file v_scroll sweep: %u frames, worst %.2f ms\n",
            (unsigned)(sizeof(sweep) / sizeof(sweep[0])), worst_ms);
     ASSERT_TRUE(worst_ms < 100.0);
 

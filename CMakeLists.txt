@@ -19,10 +19,12 @@ add_library(bred4_core STATIC
   src/core/brd_gap.c
   src/core/brd_history.c
   src/core/brd_doc.c
+  src/core/brd_view.c
   src/core/brd_unicode_tables.c
   src/core/brd_eaw.c
   src/core/brd_cluster.c
   src/core/brd_grid.c
+  src/core/brd_word.c
 )
 target_include_directories(bred4_core PUBLIC src)
 
@@ -69,6 +71,8 @@ bred4_add_test(test_brd_doc)
 bred4_add_test(test_brd_eaw)
 bred4_add_test(test_brd_cluster)
 bred4_add_test(test_brd_grid)
+bred4_add_test(test_brd_view)
+bred4_add_test(test_brd_word)
 
 # Coerced-width integration test: real DWrite fonts through the wrap.
 add_executable(test_render_win32 tests/test_render_win32.c
@@ -80,6 +84,18 @@ add_executable(test_render_win32 tests/test_render_win32.c
 target_link_libraries(test_render_win32 PRIVATE bred4_core d2d1 dwrite
                                                 windowscodecs ole32)
 add_test(NAME test_render_win32 COMMAND test_render_win32)
+
+# Edit-control integration: real Bred4EditCtrl driven by SendMessage.
+add_executable(test_edit_win32 tests/test_edit_win32.c
+  src/platform/win32/win_edit.c
+  src/render/win_edit_renderer_d2d.c
+  src/wrap/win_d2d_wrap.cpp
+  src/platform/win32/win_log.c
+  ${VMEM_SRC}
+)
+target_link_libraries(test_edit_win32 PRIVATE bred4_core d2d1 dwrite
+                                              windowscodecs ole32)
+add_test(NAME test_edit_win32 COMMAND test_edit_win32)
 
 add_test(NAME core_pure
          COMMAND ${CMAKE_COMMAND}

@@ -19,6 +19,21 @@
 
 typedef struct EditRenderer EditRenderer;
 
+/* Fill rectangles of one frame, drawn by paint() and collectible by
+ * the diagnostics method below (client-px geometry). */
+typedef enum {
+    BRD_FILL_SEL = 0,       /* selection highlight (STREAM / BLOCK) */
+    BRD_FILL_XHAIR_ROW,     /* Т15 band behind the caret row        */
+    BRD_FILL_XHAIR_COL,     /* Т15 band behind the caret column     */
+    BRD_FILL_CARET,         /* caret bar / block                    */
+} BrdFillKind;
+
+typedef struct {
+    uint8_t kind;         /* BrdFillKind                     */
+    int32_t row;
+    float   x, y, w, h;   /* client pixels                   */
+} BrdFillRect;
+
 typedef struct {
     EditRenderer *(*create)(HWND hwnd, UINT dpi);
     void          (*destroy)(EditRenderer *r);
@@ -60,6 +75,12 @@ typedef struct {
      * counter); reset before a measured run. */
     uint32_t      (*debug_slice_overflows)(EditRenderer *r);
     void          (*debug_slice_overflows_reset)(EditRenderer *r);
+
+    /* Fill rectangles of one frame (selection, crosshair bands, caret) —
+     * exactly what draw() paints. Requires no paint target; caps at
+     * `max` and returns the count written. */
+    uint32_t      (*record_frame_fills)(EditRenderer *r, const BrdView *view,
+                                        BrdFillRect *out, uint32_t max);
 } EditRendererVtbl;
 
 const EditRendererVtbl *win_edit_renderer_d2d(void);

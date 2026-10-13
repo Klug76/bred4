@@ -1,0 +1,649 @@
+/*
+ * tests/test_edit_win32.c — Bred4EditCtrl keyboard/mouse/scroll tests.
+ *
+ * Drives the real edit control headlessly: a hidden parent window, a
+ * hidden child Bred4EditCtrl, SendMessage-based input. Modifier keys
+ * cannot inject into a background thread's key state, so Ctrl combos
+ * go through the public win_edit_exec_command (C1/C5 semantics); the
+ * Alt path exercises the hotkey TABLE itself via the message-carried
+ * KF_ALTDOWN flag. Wheel/wheel-zoom use MK_SHIFT/MK_CONTROL in wParam.
+ */
+
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include "utest.h"
+#include "platform/win32/win_edit.h"
+#include "core/flo_pool.h"
+#include "core/brd_doc.h"
+#include "core/brd_grid.h"
+#include "core/brd_wtf8.h"
+#include "test_vmem.h"
+#include <string.h>
+#include <stdlib.h>
+
+#define TIMER_BLINK      1
+#define TIMER_SCAN       3
+#define TIMER_AUTOSCROLL 4
+
+static HWND g_edit;
+
+static FloPool  *g_pool;
+static BrdFile  *g_file;
+static BrdDoc   *g_doc;
+
+static void doc_free(void)
+{
+    if (g_doc)  { brd_doc_close(g_doc);   g_doc  = NULL; }
+    if (g_file) { brd_file_close(g_file); g_file = NULL; }
+    if (g_pool) { flo_pool_destroy(g_pool); g_pool = NULL; }
+}
+
+static void open_text(const char *utf8)
+{
+    doc_free();
+    size_t n = strlen(utf8);
+    uint8_t *buf = (uint8_t *)malloc(n + 2);
+    memcpy(buf, utf8, n);
+    buf[n] = 0; buf[n + 1] = 0;
+    g_pool = flo_pool_create(8, test_vmem_ops());
+    g_file = brd_file_from_mem(buf, (uint32_t)n);
+    g_doc  = brd_doc_from_file(g_file, g_pool);
+    win_edit_set_doc(g_edit, g_doc);
+}
+
+static BrdView cur_view(void)
+{
+    BrdView v;
+    win_edit_debug_view(g_edit, &v);
+    return v;
+}
+
+static void exec(WinEditCmd cmd, bool extend)
+{
+    win_edit_exec_command(g_edit, cmd, extend);
+}
+
+static void send_char(WCHAR ch)
+{
+    SendMessageW(g_edit, WM_CHAR, (WPARAM)ch, 0);
+}
+
+static void send_wheel(WORD mods, int delta)
+{
+    SendMessageW(g_edit, WM_MOUSEWHEEL, MAKEWPARAM(mods, (short)delta), 0);
+}
+
+static void click_at_cell(int row, float cell)
+{
+    float cw, lh, pl, pt, pr;
+    win_edit_debug_geometry(g_edit, g_doc, &cw, &lh, &pl, &pt, &pr);
+    int x = (int)(pl + cell * cw);
+    int y = (int)(pt + ((float)row + 0.5f) * lh);
+    SendMessageW(g_edit, WM_LBUTTONDOWN, 0, MAKELPARAM((short)x, (short)y));
+    SendMessageW(g_edit, WM_LBUTTONUP, 0, MAKELPARAM((short)x, (short)y));
+}
+
+static bool line_is(int row, const char *expect)
+{
+    BrdLineBytes lb = brd_doc_line_bytes(g_doc, row);
+    size_t elen = strlen(expect);
+    if (elen == 0) return lb.ptr == NULL || lb.len == 0;
+    return lb.len == elen && memcmp(lb.ptr, expect, elen) == 0;
+}
+
+/* ── environment ───────────────────────────────────────────────────── */
+
+static LRESULT CALLBACK parent_proc(HWND w, UINT m, WPARAM wp, LPARAM lp)
+{
+    (void)w; (void)wp; (void)lp;
+    return DefWindowProcW(w, m, wp, lp);
+}
+
+static bool env_ensure(void)
+{
+    static bool done = false;
+    if (done && g_edit) return true;
+
+    HINSTANCE inst = GetModuleHandleW(NULL);
+    if (!win_edit_register(inst)) return false;
+
+    WNDCLASSEXW wc;
+    memset(&wc, 0, sizeof(wc));
+    wc.cbSize        = sizeof(wc);
+    wc.lpfnWndProc   = parent_proc;
+    wc.hInstance     = inst;
+    wc.lpszClassName = L"Bred4EditTestParent";
+    if (!RegisterClassExW(&wc)) return false;
+
+    HWND parent = CreateWindowExW(0, L"Bred4EditTestParent", L"t",
+                                  WS_OVERLAPPED, 0, 0, 1240, 440,
+                                  NULL, NULL, inst, NULL);
+    if (!parent) return false;
+    g_edit = win_edit_create(parent, inst);
+    if (!g_edit) return false;
+    win_edit_set_headless(g_edit, true);
+    MoveWindow(g_edit, 0, 0, 1184, 361, TRUE);
+    SendMessageW(g_edit, WM_SIZE, 0, MAKELPARAM(1184, 361));
+    done = true;
+    return true;
+}
+
+/* ══════════════════════════════════════════════════════════════════════ */
+
+UTEST(Edit, TypingBuildsLinesAndCoalescesUndo)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("");
+    send_char('h');
+    send_char('i');
+    BrdView v = cur_view();
+    ASSERT_EQ(0, v.caret_row);
+    ASSERT_EQ(2, v.caret_col);
+    ASSERT_TRUE(line_is(0, "hi"));
+
+    exec(BRED4CMD_UNDO, false);                  /* Ctrl+Z */
+    ASSERT_TRUE(line_is(0, ""));
+    ASSERT_EQ(0, cur_view().caret_col);
+
+    exec(BRED4CMD_REDO, false);                  /* Ctrl+Shift+Z */
+    ASSERT_TRUE(line_is(0, "hi"));
+}
+
+UTEST(Edit, BackspaceRemovesClusterAtomically)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("\xE4\xBD\xA0\xE5\xA5\xBD");       /* 你好 */
+    exec(BRED4CMD_LINE_END, false);
+    ASSERT_EQ(6, cur_view().caret_col);
+    exec(BRED4CMD_DELETE_BACK, false);
+    ASSERT_TRUE(line_is(0, "\xE4\xBD\xA0"));
+    ASSERT_EQ(3, cur_view().caret_col);
+    exec(BRED4CMD_DELETE_BACK, false);
+    ASSERT_TRUE(line_is(0, ""));
+}
+
+UTEST(Edit, AltBackspaceGoesThroughHotkeyTable)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("");
+    send_char('a');
+    send_char('b');
+    /* real Alt+Backspace arrives as WM_SYSKEYDOWN with KF_ALTDOWN */
+    SendMessageW(g_edit, WM_SYSKEYDOWN, VK_BACK, (LPARAM)KF_ALTDOWN);
+    ASSERT_TRUE(line_is(0, ""));
+    SendMessageW(g_edit, WM_SYSKEYDOWN, VK_BACK, (LPARAM)KF_ALTDOWN);
+    ASSERT_TRUE(line_is(0, ""));
+    exec(BRED4CMD_REDO, false);                  /* Alt+Shift+Backspace twin */
+    ASSERT_TRUE(line_is(0, "ab"));
+}
+
+UTEST(Edit, EnterOnMixedEolKeepsPasteEol)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("ab\rxyz\nq");                     /* paste_eol = CR (first EOL) */
+    exec(BRED4CMD_LINE_END, false);
+    exec(BRED4CMD_CHAR_LEFT, false);             /* "a|b" */
+    send_char(L'\r');
+    /* head keeps [0,col) with paste_eol; the tail inherits CR */
+    ASSERT_EQ(4, g_doc->line_count);
+    ASSERT_TRUE(line_is(0, "a"));
+    ASSERT_TRUE(line_is(1, "b"));
+    ASSERT_TRUE(line_is(2, "xyz"));
+    ASSERT_TRUE(line_is(3, "q"));
+    ASSERT_EQ((int)BRD_EOL_CR, (int)brd_doc_line(g_doc, 0)->eol);
+    exec(BRED4CMD_UNDO, false);                  /* merge back */
+    ASSERT_EQ(3, g_doc->line_count);
+    ASSERT_TRUE(line_is(0, "ab"));
+    ASSERT_TRUE(line_is(1, "xyz"));
+}
+
+UTEST(Edit, TabInsertsAndOutdentRemovesOneStep)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("ab");
+    exec(BRED4CMD_LINE_END, false);              /* caret at "ab|" */
+    send_char(L'\t');                            /* WM_CHAR without Shift */
+    ASSERT_TRUE(line_is(0, "ab\t"));
+
+    open_text("    indented");
+    exec(BRED4CMD_OUTDENT, false);               /* real Shift+Tab */
+    ASSERT_TRUE(line_is(0, "indented"));
+    exec(BRED4CMD_UNDO, false);
+    ASSERT_TRUE(line_is(0, "    indented"));
+
+    open_text("\tkeep");
+    exec(BRED4CMD_OUTDENT, false);
+    ASSERT_TRUE(line_is(0, "keep"));
+    exec(BRED4CMD_OUTDENT, false);
+    ASSERT_TRUE(line_is(0, "keep"));             /* no leading indent: no-op */
+}
+
+UTEST(Edit, OverwriteReplacesClusterInOneUndo)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("abc");
+    exec(BRED4CMD_TOGGLE_OVERWRITE, false);
+    BrdView v = cur_view();
+    ASSERT_TRUE(v.overwrite);
+    send_char('X');
+    ASSERT_TRUE(line_is(0, "Xbc"));
+    exec(BRED4CMD_UNDO, false);
+    ASSERT_TRUE(line_is(0, "abc"));
+}
+
+UTEST(Edit, CtrlYDeletesLineAndUndoesAsOne)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("one\r\ntwo\r\nthree\r\nfour");
+    exec(BRED4CMD_LINE_DOWN, false);             /* caret on row 1 */
+    exec(BRED4CMD_DELETE_LINE, false);           /* Ctrl+Y */
+    ASSERT_EQ(3, g_doc->line_count);
+    ASSERT_TRUE(line_is(1, "three"));
+    exec(BRED4CMD_UNDO, false);
+    ASSERT_EQ(4, g_doc->line_count);
+    ASSERT_TRUE(line_is(1, "two"));
+    ASSERT_TRUE(line_is(3, "four"));
+}
+
+UTEST(Edit, CtrlYWithSelectionDeletesCoveredRows)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("one\r\ntwo\r\nthree\r\nfour");
+    exec(BRED4CMD_LINE_DOWN, false);
+    exec(BRED4CMD_LINE_START, false);            /* (1,0), anchor here */
+    exec(BRED4CMD_LINE_DOWN, true);              /* extend to row 2 col 0 */
+    BrdView v = cur_view();
+    ASSERT_TRUE(v.has_selection);
+    ASSERT_EQ(1, v.sel_row0);
+    ASSERT_EQ(2, v.sel_row1);
+    exec(BRED4CMD_DELETE_LINE, false);
+    ASSERT_EQ(2, g_doc->line_count);
+    ASSERT_TRUE(line_is(0, "one"));
+    ASSERT_TRUE(line_is(1, "four"));
+    exec(BRED4CMD_UNDO, false);
+    ASSERT_EQ(4, g_doc->line_count);
+    ASSERT_TRUE(line_is(1, "two"));
+    ASSERT_TRUE(line_is(2, "three"));
+}
+
+UTEST(Edit, StickyGoalCellSurvivesUpDown)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("abcdef\r\nx");
+    click_at_cell(0, 5.5f);
+    int col_at_caret = cur_view().caret_col;
+    exec(BRED4CMD_LINE_DOWN, false);
+    ASSERT_EQ(1, cur_view().caret_row);
+    ASSERT_EQ(1, cur_view().caret_col);          /* "x" clamps to its len */
+    exec(BRED4CMD_LINE_UP, false);
+    ASSERT_EQ(0, cur_view().caret_row);
+    ASSERT_EQ(col_at_caret, cur_view().caret_col);
+}
+
+UTEST(Edit, ShiftArrowsExtendAndPlainKeyCollapses)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("abcdef");
+    exec(BRED4CMD_LINE_START, false);
+    exec(BRED4CMD_CHAR_RIGHT, true);
+    exec(BRED4CMD_CHAR_RIGHT, true);
+    exec(BRED4CMD_CHAR_RIGHT, true);
+    BrdView v = cur_view();
+    ASSERT_TRUE(v.has_selection);
+    ASSERT_EQ(0, v.sel_col0);
+    ASSERT_EQ(3, v.sel_col1);
+    exec(BRED4CMD_CHAR_LEFT, false);             /* collapse IS the move */
+    v = cur_view();
+    ASSERT_FALSE(v.has_selection);
+    ASSERT_EQ(0, v.caret_col);
+}
+
+UTEST(Edit, DragSelectsAcrossRowsAndCaptureLossKeepsIt)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("one\r\ntwo");
+    float cw, lh, pl, pt, pr;
+    win_edit_debug_geometry(g_edit, g_doc, &cw, &lh, &pl, &pt, &pr);
+    (void)cw; (void)pr;
+    int x0 = (int)pl;
+    int y0 = (int)(pt + 0.5f * lh);
+    int y1 = (int)(pt + 1.5f * lh);
+    SendMessageW(g_edit, WM_LBUTTONDOWN, 0, MAKELPARAM((short)x0, (short)y0));
+    SendMessageW(g_edit, WM_MOUSEMOVE, MK_LBUTTON,
+                 MAKELPARAM((short)x0, (short)y1));
+    SendMessageW(g_edit, WM_LBUTTONUP, 0, MAKELPARAM((short)x0, (short)y1));
+    BrdView v = cur_view();
+    ASSERT_TRUE(v.has_selection);
+    ASSERT_EQ(0, v.sel_row0);
+    ASSERT_EQ(1, v.sel_row1);
+
+    SendMessageW(g_edit, WM_LBUTTONDOWN, 0, MAKELPARAM((short)x0, (short)y0));
+    SendMessageW(g_edit, WM_MOUSEMOVE, MK_LBUTTON,
+                 MAKELPARAM((short)x0, (short)y1));
+    /* capture lost mid-drag (Alt+Tab et al): drag ends, selection stays */
+    SendMessageW(g_edit, WM_CAPTURECHANGED, 0, 0);
+    v = cur_view();
+    ASSERT_TRUE(v.has_selection);
+    ASSERT_EQ(0, v.sel_row0);
+    ASSERT_EQ(1, v.sel_row1);
+}
+
+UTEST(Edit, DoubleClickSelectsWord)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("foo bar");
+    float cw, lh, pl, pt, pr;
+    win_edit_debug_geometry(g_edit, g_doc, &cw, &lh, &pl, &pt, &pr);
+    (void)pr;
+    int x = (int)(pl + 4.5f * cw);               /* inside "bar" */
+    int y = (int)(pt + 0.5f * lh);
+    SendMessageW(g_edit, WM_LBUTTONDBLCLK, 0, MAKELPARAM((short)x, (short)y));
+    SendMessageW(g_edit, WM_LBUTTONUP, 0, MAKELPARAM((short)x, (short)y));
+    BrdView v = cur_view();
+    ASSERT_TRUE(v.has_selection);
+    ASSERT_EQ(4, v.sel_col0);
+    ASSERT_EQ(7, v.sel_col1);
+    ASSERT_EQ(7, v.caret_col);
+    (void)lh;
+}
+
+UTEST(Edit, BlockViaKeyboardCommandsAndTypingDropsIt)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("abcdef\r\nabc");
+    click_at_cell(0, 2.5f);                      /* cell 2: int truncate keeps
+                                                    leading edge → byte 2 */
+
+    exec(BRED4CMD_BLOCK_CHAR_RIGHT, true);       /* corner → cell 3 */
+    exec(BRED4CMD_BLOCK_LINE_DOWN, true);        /* corner → row 1 */
+    BrdView v = cur_view();
+    ASSERT_EQ(BRD_SEL_BLOCK, (int)v.sel_mode);
+    ASSERT_EQ(2, v.blk_c0);
+    ASSERT_EQ(3, v.blk_c1);
+    ASSERT_EQ(0, v.blk_r0);
+    ASSERT_EQ(1, v.blk_r1);
+
+    send_char('Z');                              /* drops to the caret */
+    v = cur_view();
+    ASSERT_FALSE(v.has_selection);
+    ASSERT_TRUE(line_is(1, "abcZ"));             /* active corner = row 1 */
+}
+
+UTEST(Edit, ScrollbarThumbTrackUsesFullRange)
+{
+    env_ensure();
+    doc_free();
+    const uint32_t n = 70000;
+    uint8_t *buf = (uint8_t *)malloc((size_t)n * 2 + 2);
+    for (uint32_t i = 0; i < n; i++) {
+        buf[i * 2] = 'a';
+        buf[i * 2 + 1] = '\n';
+    }
+    buf[n * 2] = 0; buf[n * 2 + 1] = 0;
+    g_pool = flo_pool_create(64, test_vmem_ops());
+    g_file = brd_file_from_mem(buf, n * 2);
+    g_doc  = brd_doc_from_file(g_file, g_pool);
+    brd_grid_recompute_max_cells(g_doc);
+    win_edit_set_doc(g_edit, g_doc);
+
+    SCROLLINFO si;
+    memset(&si, 0, sizeof(si));
+    si.cbSize = sizeof(si);
+    si.fMask  = SIF_ALL;
+    GetScrollInfo(g_edit, SB_VERT, &si);
+    ASSERT_TRUE(si.nMax > 32767);                /* range exceeds 16 bit */
+
+    si.fMask  = SIF_POS | SIF_TRACKPOS;
+    si.nPos = si.nTrackPos = 60000;
+    SetScrollInfo(g_edit, SB_VERT, &si, TRUE);
+    SendMessageW(g_edit, WM_VSCROLL, SB_THUMBTRACK, 0);
+    ASSERT_EQ(60000, cur_view().v_scroll);
+    SendMessageW(g_edit, WM_VSCROLL, SB_LINEDOWN, 0);
+    ASSERT_EQ(60001, cur_view().v_scroll);
+
+    doc_free();
+}
+
+UTEST(Edit, WheelAccumulatesHalfNotchesIntoOneStep)
+{
+    ASSERT_TRUE(env_ensure());
+    doc_free();
+    const int n = 40;
+    const int width = 150;                       /* wider than the viewport */
+    uint8_t *buf = (uint8_t *)malloc((size_t)n * (width + 1) + 2);
+    for (int i = 0; i < n; i++) {
+        memset(buf + (size_t)i * (width + 1), 'a', width);
+        buf[(size_t)i * (width + 1) + width] = '\n';
+    }
+    buf[(size_t)n * (width + 1)] = 0;
+    buf[(size_t)n * (width + 1) + 1] = 0;
+    g_pool = flo_pool_create(8, test_vmem_ops());
+    g_file = brd_file_from_mem(buf, (uint32_t)(n * (width + 1)));
+    g_doc  = brd_doc_from_file(g_file, g_pool);
+    brd_grid_recompute_max_cells(g_doc);
+    win_edit_set_doc(g_edit, g_doc);
+
+    send_wheel(0, -60);
+    send_wheel(0, -60);                          /* two half-notches */
+    int one_step = cur_view().v_scroll;
+    ASSERT_TRUE(one_step > 0);
+
+    SendMessageW(g_edit, WM_VSCROLL, SB_TOP, 0);
+    send_wheel(0, -120);                         /* one whole notch */
+    ASSERT_EQ(one_step, cur_view().v_scroll);
+
+    /* Shift-wheel is horizontal: v_scroll must not move */
+    send_wheel(MK_SHIFT, -120);
+    ASSERT_EQ(one_step, cur_view().v_scroll);
+    ASSERT_TRUE(cur_view().h_scroll > 0);
+
+    doc_free();
+}
+
+UTEST(Edit, BlinkTimerTogglesCaret)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("");
+    SendMessageW(g_edit, WM_SETFOCUS, 0, 0);
+    ASSERT_TRUE(cur_view().caret_visible);
+    SendMessageW(g_edit, WM_TIMER, TIMER_BLINK, 0);
+    ASSERT_FALSE(cur_view().caret_visible);
+    SendMessageW(g_edit, WM_KILLFOCUS, 0, 0);
+    ASSERT_FALSE(cur_view().caret_visible);
+}
+
+UTEST(Edit, ZoomKeepsScrollAndCaret)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("abcdef\r\nghijkl");
+    click_at_cell(0, 3.5f);
+    BrdView before = cur_view();
+    send_wheel(MK_CONTROL, +120);
+    send_wheel(MK_CONTROL, +120);
+    BrdView after = cur_view();
+    ASSERT_EQ(before.v_scroll, after.v_scroll);  /* cells survive the zoom */
+    ASSERT_EQ(before.h_scroll, after.h_scroll);
+    ASSERT_EQ(before.caret_col, after.caret_col);
+    ASSERT_EQ(before.caret_row, after.caret_row);
+}
+
+UTEST(Edit, ScanTimerShrinksMaxCells)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("aaaaaaaa\r\nb");
+    brd_grid_recompute_max_cells(g_doc);
+    ASSERT_EQ(8u, g_doc->max_cells);
+    exec(BRED4CMD_LINE_DOWN, false);             /* row 1 */
+    exec(BRED4CMD_LINE_END, false);
+    for (int i = 0; i < 8; i++)
+        exec(BRED4CMD_DELETE_BACK, false);       /* eats through the merge */
+    /* edits DURING a pass keep the generous max (by design); finish the
+     * pass, then one more delete re-arms from a clean version */
+    for (int i = 0; i < 20 && g_doc->max_scan_active; i++)
+        SendMessageW(g_edit, WM_TIMER, TIMER_SCAN, 0);
+    exec(BRED4CMD_LINE_END, false);
+    exec(BRED4CMD_DELETE_BACK, false);
+    for (int i = 0; i < 20 && g_doc->max_scan_active; i++)
+        SendMessageW(g_edit, WM_TIMER, TIMER_SCAN, 0);
+    ASSERT_TRUE(!g_doc->max_scan_active);
+    ASSERT_EQ(brd_doc_line_len(g_doc, 0), g_doc->max_cells);
+}
+
+UTEST(Edit, CtrlASelectsAllAndCopies)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("hello world");
+    exec(BRED4CMD_SELECT_ALL, false);
+    BrdView v = cur_view();
+    ASSERT_TRUE(v.has_selection);
+    ASSERT_EQ(0, v.sel_col0);
+    ASSERT_EQ(11, v.sel_col1);
+
+    exec(BRED4CMD_COPY, false);                  /* Ctrl+C */
+    if (!OpenClipboard(g_edit)) return;          /* clipboard busy: skip */
+    HANDLE h = GetClipboardData(CF_UNICODETEXT);
+    if (!h) { CloseClipboard(); return; }
+    const WCHAR *w = (const WCHAR *)GlobalLock(h);
+    ASSERT_TRUE(w != NULL);
+    ASSERT_EQ(0, lstrcmpW(w, L"hello world"));
+    GlobalUnlock(h);
+    CloseClipboard();
+}
+
+UTEST(Edit, PasteSplitsLinesAndUndoesAsOne)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("mid");
+
+    if (!OpenClipboard(g_edit)) return;          /* clipboard busy: skip */
+    EmptyClipboard();
+    HGLOBAL g = GlobalAlloc(GMEM_MOVEABLE, 7 * sizeof(WCHAR));
+    WCHAR *w = (WCHAR *)GlobalLock(g);
+    w[0] = 'A'; w[1] = 'B'; w[2] = L'\r';
+    w[3] = L'\n'; w[4] = 'C'; w[5] = 'D'; w[6] = 0;
+    GlobalUnlock(g);
+    SetClipboardData(CF_UNICODETEXT, g);
+    CloseClipboard();
+
+    exec(BRED4CMD_PASTE, false);                 /* Ctrl+V */
+    ASSERT_EQ(2, g_doc->line_count);
+    ASSERT_TRUE(line_is(0, "AB"));
+    ASSERT_TRUE(line_is(1, "CDmid"));
+    exec(BRED4CMD_UNDO, false);
+    ASSERT_EQ(1, g_doc->line_count);
+    ASSERT_TRUE(line_is(0, "mid"));
+}
+
+static void resize_edit(int w, int h)
+{
+    MoveWindow(g_edit, 0, 0, w, h, TRUE);
+    SendMessageW(g_edit, WM_SIZE, 0, MAKELPARAM((int)w, (int)h));
+}
+
+/* A 300-cell line seen through a ~10-cell viewport: the row cache
+ * slice must not leak its edges into caret math (End/Home bugs). */
+static void open_narrow_long_line(void)
+{
+    static char long_line[301];
+    memset(long_line, 'a', 300);
+    long_line[300] = 0;
+    open_text(long_line);
+    brd_grid_recompute_max_cells(g_doc);   /* live app does this at open */
+    float cw, lh, pl, pt, pr;
+    win_edit_debug_geometry(g_edit, g_doc, &cw, &lh, &pl, &pt, &pr);
+    resize_edit((int)((float)pl + 10.4f * cw + (float)pr), 120);
+}
+
+UTEST(Edit, EndKeepsCaretVisibleHorizontally)
+{
+    ASSERT_TRUE(env_ensure());
+    open_narrow_long_line();
+    float cw, lh, pl, pt, pr;
+    win_edit_debug_geometry(g_edit, g_doc, &cw, &lh, &pl, &pt, &pr);
+    RECT rc;
+    GetClientRect(g_edit, &rc);
+    exec(BRED4CMD_LINE_END, false);
+    BrdView v = cur_view();
+    ASSERT_EQ(300, v.caret_col);
+    float bar_x = (float)pl + (300.0f - (float)v.h_scroll) * cw;
+    ASSERT_TRUE((int)v.h_scroll > 0);
+    ASSERT_TRUE(bar_x >= pl);
+    ASSERT_TRUE(bar_x + 2.0f <= (float)rc.right - pr);
+    resize_edit(1184, 361);
+}
+
+UTEST(Edit, EndThenHomeScrollsBackToStart)
+{
+    ASSERT_TRUE(env_ensure());
+    open_narrow_long_line();
+    exec(BRED4CMD_LINE_END, false);
+    ASSERT_TRUE(cur_view().h_scroll > 0);
+    exec(BRED4CMD_LINE_START, false);
+    BrdView v = cur_view();
+    ASSERT_EQ(0, v.caret_col);
+    ASSERT_EQ(0, (int)v.h_scroll);
+    /* repeated End/Home cycles must not drift through slice edges */
+    for (int i = 0; i < 3; i++) {
+        exec(BRED4CMD_LINE_END, false);
+        exec(BRED4CMD_LINE_START, false);
+    }
+    v = cur_view();
+    ASSERT_EQ(0, v.caret_col);
+    ASSERT_EQ(0, (int)v.h_scroll);
+    resize_edit(1184, 361);
+}
+
+/* Drag autoscroll: speed ramps over ~1s to the cap; WM_MOUSEMOVE must
+ * advance the scroll too (a capture-flood starves WM_TIMER, and WM_TIMER
+ * is even lower priority than WM_PAINT). Timings are real-time based;
+ * sleep overshoots only grow the deltas. */
+UTEST(Edit, AutoscrollRampsWithLimitAndSurvivesMouseFlood)
+{
+    ASSERT_TRUE(env_ensure());
+    static char many[4 * 2000 + 1];
+    for (int i = 0; i < 2000; i++) memcpy(many + 4 * i, "ab\r\n", 4);
+    many[4 * 2000] = 0;
+    open_text(many);
+
+    int x = 200;
+    RECT rc;
+    GetClientRect(g_edit, &rc);
+    int y_edge = (int)rc.bottom + 200;
+    SendMessageW(g_edit, WM_LBUTTONDOWN, 0, MAKELPARAM(x, 100));
+    SendMessageW(g_edit, WM_MOUSEMOVE, 0, MAKELPARAM(x, y_edge));
+    int a0 = cur_view().v_scroll;
+
+    int early = 0;
+    for (int i = 0; i < 5; i++) {
+        Sleep(50);
+        SendMessageW(g_edit, WM_TIMER, TIMER_AUTOSCROLL, 0);
+    }
+    early = cur_view().v_scroll - a0;
+    ASSERT_TRUE(early >= 2);
+
+    for (int i = 0; i < 16; i++) {
+        Sleep(50);
+        SendMessageW(g_edit, WM_TIMER, TIMER_AUTOSCROLL, 0);
+    }
+    int late = cur_view().v_scroll - a0 - early;
+    ASSERT_TRUE(late > early * 3);
+
+    int c0 = cur_view().v_scroll;
+    for (int i = 0; i < 8; i++) {
+        Sleep(50);
+        SendMessageW(g_edit, WM_MOUSEMOVE, 0, MAKELPARAM(x, y_edge));
+    }
+    ASSERT_TRUE(cur_view().v_scroll - c0 > 10);
+
+    SendMessageW(g_edit, WM_LBUTTONUP, 0, 0);
+    resize_edit(1184, 361);
+}
+
+UTEST_STATE();
+int main(int argc, const char *const argv[])
+{
+    int rc = utest_main(argc, argv);
+    doc_free();
+    if (g_edit) DestroyWindow(GetParent(g_edit));
+    return rc;
+}

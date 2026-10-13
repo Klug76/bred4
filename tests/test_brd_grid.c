@@ -504,4 +504,49 @@ UTEST_F(GridFixture, tab_cjk_line_map_complete)
     ASSERT_EQ(len, off);
 }
 
+/* ── landmarks: seeding long-line window rebuilds (M3) ──────────────── */
+
+UTEST_F(GridFixture, LandmarksSeedLongLineJumps)
+{
+    BrdDoc *doc = utest_fixture->doc;
+    FloPool *pool = utest_fixture->pool;
+
+    const uint32_t cells = 200000;              /* 200 KB of 'a' */
+    uint32_t len = cells + 3;                   /* 'x' + a^n + 'y' */
+    uint8_t *raw = (uint8_t *)malloc(len + 2);
+    raw[0] = 'x';
+    memset(raw + 1, 'a', cells);
+    raw[len - 2] = 'y';
+    raw[len - 1] = 0;
+    raw[len] = 0;
+    BrdFile *file = brd_file_from_mem(raw, len);
+    ASSERT_TRUE(file != NULL);
+    BrdDoc *fdoc = brd_doc_from_file(file, pool);
+    ASSERT_TRUE(fdoc != NULL);
+
+    BrdDeriv *d = brd_grid_ensure_map(fdoc, 0, 150000, 100);
+    ASSERT_TRUE(d != NULL);
+    ASSERT_TRUE(d->mark_count >= 2);            /* milestones were recorded */
+
+    d = brd_grid_ensure_map(fdoc, 0, 1000, 100);
+    ASSERT_TRUE(d != NULL);
+    ASSERT_TRUE(d->clusters[0].first_cell <= 1000u);
+    uint32_t off, sl;
+    brd_grid_slice(d, 1000u, 100u, 4u, &off, &sl);
+    ASSERT_TRUE(sl > 0);
+
+    d = brd_grid_ensure_map(fdoc, 0, 199000, 100);
+    ASSERT_TRUE(d != NULL);
+    /* the jump is served by a landmark: coverage starts before 199900 */
+    ASSERT_TRUE(d->clusters[0].first_cell <= 199000u);
+    brd_grid_slice(d, 199000u, 100u, 4u, &off, &sl);
+    ASSERT_TRUE(sl > 0);
+    const uint32_t last = d->clusters[d->count - 1].first_cell
+                        + d->clusters[d->count - 1].cells;
+    ASSERT_TRUE(last >= 199100u + 4u);          /* margin included */
+
+    brd_doc_close(fdoc);
+    brd_file_close(file);
+}
+
 UTEST_MAIN();

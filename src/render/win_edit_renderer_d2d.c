@@ -52,6 +52,9 @@ static const BrdColor COL_TEXT     = { 0.0f, 0.0f, 0.0f, 1.0f };
 static const BrdColor COL_CARET    = { 0.0f, 0.0f, 0.0f, 1.0f };
 static const BrdColor COL_DIM      = { 0.55f, 0.55f, 0.55f, 1.0f };
 static const BrdColor COL_GUTTER   = { 0.94f, 0.94f, 0.94f, 1.0f };
+static const BrdColor COL_SEL      = { 0.678f, 0.839f, 1.0f, 1.0f };
+static const BrdColor COL_XHAIR    = { 0.937f, 0.937f, 0.937f, 1.0f };
+static const BrdColor COL_CARET_BLK = { 0.0f, 0.0f, 0.0f, 0.45f };
 
 typedef struct {
     uint32_t u16_off;    /* segment text inside the row's UTF-16 buffer */
@@ -70,6 +73,7 @@ typedef struct {
     uint32_t version;
     uint32_t font_version;
     uint32_t line_len;
+    uint32_t line_cells;
     uint32_t doc_id;    /* not the pointer: malloc recycles addresses */
     const BrdDoc *doc;
 
@@ -91,6 +95,7 @@ struct EditRenderer {
     BrdRenderTarget *rt;
     BrdBrush        *brush_text, *brush_bg, *brush_caret, *brush_dim;
     BrdBrush        *brush_gutter;
+    BrdBrush        *brush_sel, *brush_xhair, *brush_caret_blk;
 
     UINT     dpi;
     float    font_pt;
@@ -192,8 +197,31 @@ static void release_device_resources(EditRenderer *r)
     brd_d2d_brush_release(r->brush_caret); r->brush_caret = NULL;
     brd_d2d_brush_release(r->brush_dim);   r->brush_dim   = NULL;
     brd_d2d_brush_release(r->brush_gutter); r->brush_gutter = NULL;
+    brd_d2d_brush_release(r->brush_sel);        r->brush_sel        = NULL;
+    brd_d2d_brush_release(r->brush_xhair);      r->brush_xhair      = NULL;
+    brd_d2d_brush_release(r->brush_caret_blk);  r->brush_caret_blk  = NULL;
     brd_d2d_target_release(r->rt);
     r->rt = NULL;
+}
+
+static bool create_standard_brushes(EditRenderer *r)
+{
+    return SUCCEEDED(brd_d2d_target_create_brush(r->rt, COL_TEXT,
+                                                 &r->brush_text))
+        && SUCCEEDED(brd_d2d_target_create_brush(r->rt, COL_BG,
+                                                 &r->brush_bg))
+        && SUCCEEDED(brd_d2d_target_create_brush(r->rt, COL_CARET,
+                                                 &r->brush_caret))
+        && SUCCEEDED(brd_d2d_target_create_brush(r->rt, COL_DIM,
+                                                 &r->brush_dim))
+        && SUCCEEDED(brd_d2d_target_create_brush(r->rt, COL_GUTTER,
+                                                 &r->brush_gutter))
+        && SUCCEEDED(brd_d2d_target_create_brush(r->rt, COL_SEL,
+                                                 &r->brush_sel))
+        && SUCCEEDED(brd_d2d_target_create_brush(r->rt, COL_XHAIR,
+                                                 &r->brush_xhair))
+        && SUCCEEDED(brd_d2d_target_create_brush(r->rt, COL_CARET_BLK,
+                                                 &r->brush_caret_blk));
 }
 
 static bool create_device_resources(EditRenderer *r)
@@ -203,12 +231,7 @@ static bool create_device_resources(EditRenderer *r)
     HRESULT hr = brd_d2d_create_hwnd_target(
         r->d2d, r->hwnd, (UINT32)rc.right, (UINT32)rc.bottom, r->rp, &r->rt);
     if (FAILED(hr)) return false;
-    if (FAILED(brd_d2d_target_create_brush(r->rt, COL_TEXT, &r->brush_text))
-        || FAILED(brd_d2d_target_create_brush(r->rt, COL_BG, &r->brush_bg))
-        || FAILED(brd_d2d_target_create_brush(r->rt, COL_CARET, &r->brush_caret))
-        || FAILED(brd_d2d_target_create_brush(r->rt, COL_DIM, &r->brush_dim))
-        || FAILED(brd_d2d_target_create_brush(r->rt, COL_GUTTER,
-                                              &r->brush_gutter))) {
+    if (!create_standard_brushes(r)) {
         release_device_resources(r);
         return false;
     }
@@ -366,6 +389,7 @@ static RowCache *ensure_row_cache(EditRenderer *r, const BrdView *view, int row)
     c->version      = view->doc->content_version;
     c->font_version = r->font_version;
     c->line_len     = lb.len;
+    c->line_cells   = brd_grid_line_cells(view->doc, row);
     c->valid        = false;
 
     if (len == 0 || d->count == 0) {
@@ -534,6 +558,18 @@ static void draw_row(EditRenderer *r, const BrdView *view, RowCache *c,
     }
 }
 
+/* Line-relative px of a byte column, safe outside the span slice: the
+ * row cache spans cover only the viewport window, and cells are coerced
+ * to cell_w, so the line edges resolve from the whole-line cell count
+ * instead of a slice span. */
+static float row_col_x(const EditRenderer *r, const RowCache *c, uint32_t col)
+{
+    if (col == 0) return 0.0f;
+    if (col >= c->line_len)
+        return (float)c->line_cells * r->cell_w;
+    return brd_grid_col_to_x(c->spans, c->span_count, col, c->line_len);
+}
+
 static void draw_eol_markers(EditRenderer *r, const BrdView *view,
                              RowCache *c, int row, float top_y)
 {
@@ -546,8 +582,7 @@ static void draw_eol_markers(EditRenderer *r, const BrdView *view,
         marks[n++] = 0x2190;                       /* leftwards arrow   */
     if (n == 0) return;
 
-    float line_end = brd_grid_col_to_x(c->spans, c->span_count,
-                                       c->line_len, c->line_len);
+    float line_end = row_col_x(r, c, c->line_len);
     float x = origin_x(r, view) + line_end;
     if (x > (float)r->width) return;
 
@@ -608,6 +643,121 @@ static void draw_gutter(EditRenderer *r, const BrdView *view,
     }
 }
 
+/* ── frame fills ────────────────────────────────────────────────────── */
+/*
+ * Selection highlight, crosshair bands and the caret are computed once
+ * per frame here; paint() draws them in layer order (crosshair below
+ * everything, selection below glyphs, caret on top) and the diagnostics
+ * method hands the same geometry to tests.
+ */
+
+#define MAX_FRAME_FILLS 96
+
+static float row_top_y(const EditRenderer *r, const BrdView *view, int row)
+{
+    return PAD_TOP_PX + (float)(row - view->v_scroll) * r->line_h;
+}
+
+/* Caret placement in client px: x and the width of the cluster under
+ * it. STREAM derives from the row cache (col_step gives the next
+ * boundary); BLOCK uses the caret CELL directly. width 0 = past the
+ * line end. */
+static void caret_geom(EditRenderer *r, const BrdView *view,
+                       float *out_x, float *out_w)
+{
+    if (view->sel_mode == BRD_SEL_BLOCK) {
+        *out_x = origin_x(r, view) + (float)view->caret_cell * r->cell_w;
+        *out_w = r->cell_w;
+        return;
+    }
+    RowCache *c = ensure_row_cache(r, view, view->caret_row);
+    if (!c) { *out_x = 0.0f; *out_w = 0.0f; return; }
+    float x = origin_x(r, view) + row_col_x(r, c, (uint32_t)view->caret_col);
+    uint32_t next = brd_grid_col_step(c->spans, c->span_count, c->line_len,
+                                      (uint32_t)view->caret_col, +1);
+    *out_x = x;
+    *out_w = next > (uint32_t)view->caret_col
+        ? origin_x(r, view) + row_col_x(r, c, next) - x
+        : 0.0f;
+}
+
+static void push_fill(BrdFillRect *out, uint32_t cap, uint32_t *n,
+                      uint8_t kind, int row, float x, float y,
+                      float w, float h)
+{
+    if (*n >= cap) return;
+    out[*n].kind = kind;
+    out[*n].row  = row;
+    out[*n].x = x;  out[*n].y = y;
+    out[*n].w = w;  out[*n].h = h;
+    (*n)++;
+}
+
+static uint32_t compute_fills(EditRenderer *r, const BrdView *view,
+                              BrdFillRect *out, uint32_t cap)
+{
+    uint32_t n = 0;
+    int first_row = view->v_scroll;
+    int last_row  = first_row + (int)viewport_rows(r);
+    if (last_row > view->doc->line_count)
+        last_row = view->doc->line_count;
+    float gw = gutter_w(r, view->doc);
+    bool caret_on = view->caret_row >= first_row
+                 && view->caret_row < last_row;
+
+    if (view->show_crosshair && caret_on) {
+        float cx, cwd;
+        caret_geom(r, view, &cx, &cwd);
+        push_fill(out, cap, &n, BRD_FILL_XHAIR_ROW, view->caret_row,
+                  gw, row_top_y(r, view, view->caret_row),
+                  (float)r->width - gw, r->line_h);
+        push_fill(out, cap, &n, BRD_FILL_XHAIR_COL, view->caret_row,
+                  cx, 0.0f, r->cell_w, (float)r->height);
+    }
+
+    if (view->has_selection && view->sel_mode == BRD_SEL_STREAM) {
+        int r0 = view->sel_row0 >= first_row ? view->sel_row0 : first_row;
+        int r1 = view->sel_row1 < last_row ? view->sel_row1 : last_row - 1;
+        for (int row = r0; row <= r1; row++) {
+            RowCache *c = ensure_row_cache(r, view, row);
+            if (!c) continue;
+            float xa = row == view->sel_row0
+                ? origin_x(r, view) + row_col_x(r, c, (uint32_t)view->sel_col0)
+                : gw;
+            float xb = row == view->sel_row1
+                ? origin_x(r, view) + row_col_x(r, c, (uint32_t)view->sel_col1)
+                : (float)r->width;
+            if (xb > xa)
+                push_fill(out, cap, &n, BRD_FILL_SEL, row, xa,
+                          row_top_y(r, view, row), xb - xa, r->line_h);
+        }
+    } else if (view->has_selection && view->sel_mode == BRD_SEL_BLOCK) {
+        int r0 = view->blk_r0 >= first_row ? view->blk_r0 : first_row;
+        int r1 = view->blk_r1 < last_row ? view->blk_r1 : last_row - 1;
+        float xa = origin_x(r, view) + (float)view->blk_c0 * r->cell_w;
+        float w  = (float)(view->blk_c1 - view->blk_c0) * r->cell_w;
+        for (int row = r0; row <= r1; row++)
+            push_fill(out, cap, &n, BRD_FILL_SEL, row, xa,
+                      row_top_y(r, view, row), w, r->line_h);
+    }
+
+    if (caret_on) {
+        float cx, cwd;
+        caret_geom(r, view, &cx, &cwd);
+        bool block = view->sel_mode == BRD_SEL_BLOCK
+                  || (view->overwrite && cwd > 0.0f);
+        if (block)
+            push_fill(out, cap, &n, BRD_FILL_CARET, view->caret_row,
+                      cx, row_top_y(r, view, view->caret_row),
+                      cwd, r->line_h);
+        else
+            push_fill(out, cap, &n, BRD_FILL_CARET, view->caret_row,
+                      cx, row_top_y(r, view, view->caret_row) + 1.0f,
+                      2.0f, r->line_h - 2.0f);
+    }
+    return n;
+}
+
 static void d2d_paint_rows(EditRenderer *r, const BrdView *view)
 {
     uint32_t vrows = viewport_rows(r);
@@ -619,7 +769,24 @@ static void d2d_paint_rows(EditRenderer *r, const BrdView *view)
     brd_d2d_target_begin_draw(r->rt);
     brd_d2d_target_clear(r->rt, COL_BG);
 
-    /* gutter fill / row fill / column fill / selection: reserved */
+    BrdFillRect fills[MAX_FRAME_FILLS];
+    uint32_t nf = compute_fills(r, view, fills, MAX_FRAME_FILLS);
+
+    /* selection highlight below, crosshair bands above it — the bands
+     * stay readable over the selection; caret is painted topmost */
+    for (uint32_t i = 0; i < nf; i++) {
+        const BrdFillRect *f = &fills[i];
+        if (f->kind != BRD_FILL_SEL) continue;
+        brd_d2d_target_fill_rect(r->rt, f->x, f->y, f->w, f->h,
+                                 r->brush_sel);
+    }
+    for (uint32_t i = 0; i < nf; i++) {
+        const BrdFillRect *f = &fills[i];
+        if (f->kind != BRD_FILL_XHAIR_ROW && f->kind != BRD_FILL_XHAIR_COL)
+            continue;
+        brd_d2d_target_fill_rect(r->rt, f->x, f->y, f->w, f->h,
+                                 r->brush_xhair);
+    }
 
     for (int row = first_row; row < last_row; row++) {
         RowCache *c = ensure_row_cache(r, view, row);
@@ -647,8 +814,7 @@ static void d2d_paint_rows(EditRenderer *r, const BrdView *view)
                 if (line->eol == BRD_EOL_LF || line->eol == BRD_EOL_CRLF) marks++;
                 if (line->eol == BRD_EOL_CR || line->eol == BRD_EOL_CRLF) marks++;
                 float x = origin_x(r, view)
-                        + brd_grid_col_to_x(c->spans, c->span_count,
-                                            c->line_len, c->line_len)
+                        + row_col_x(r, c, c->line_len)
                         + (float)marks * r->cell_w;
                 if (x < (float)r->width) {
                     static const WCHAR k_eof_cp = 0x25A1;    /* WHITE SQUARE */
@@ -679,23 +845,19 @@ static void d2d_paint_rows(EditRenderer *r, const BrdView *view)
         }
     }
 
-    if (view->caret_row >= first_row && view->caret_row < last_row) {
-        RowCache *c = ensure_row_cache(r, view, view->caret_row);
-        if (c) {
-            float x = origin_x(r, view)
-                    + brd_grid_col_to_x(c->spans, c->span_count,
-                                        (uint32_t)view->caret_col, c->line_len);
-            if (x >= gutter_w(r, view->doc) && x < (float)r->width) {
-                float y = PAD_TOP_PX
-                        + (float)(view->caret_row - view->v_scroll) * r->line_h;
-                brd_d2d_target_fill_rect(r->rt, x, y + 1.0f,
-                                         2.0f, r->line_h - 2.0f,
-                                         r->brush_caret);
-                if (win_log_get_level() >= WIN_LOG_DEBUG)
-                    win_log(WIN_LOG_DEBUG,
-                            "caret draw: row=%d col=%d x=%.1f y=%.1f",
-                            view->caret_row, view->caret_col, x, y + 1.0f);
-            }
+    if (view->caret_visible) {
+        for (uint32_t i = 0; i < nf; i++) {
+            const BrdFillRect *f = &fills[i];
+            if (f->kind != BRD_FILL_CARET) continue;
+            bool block = f->h >= r->line_h;
+            brd_d2d_target_fill_rect(r->rt, f->x, f->y, f->w, f->h,
+                                     block ? r->brush_caret_blk
+                                           : r->brush_caret);
+            if (win_log_get_level() >= WIN_LOG_DEBUG)
+                win_log(WIN_LOG_DEBUG,
+                        "caret draw: row=%d col=%d x=%.1f y=%.1f block=%d",
+                        view->caret_row, view->caret_col, f->x, f->y,
+                        (int)block);
         }
     }
 
@@ -728,26 +890,35 @@ static void d2d_render_png(EditRenderer *r, const BrdView *view,
     }
     BrdRenderTarget *target = brd_png_canvas_target(png);
     BrdBrush *bt = NULL, *bb = NULL, *bc = NULL, *bd = NULL, *bg = NULL;
+    BrdBrush *bs = NULL, *bx = NULL, *bcb = NULL;
     bool brushes_ok =
         SUCCEEDED(brd_d2d_target_create_brush(target, COL_TEXT, &bt))
         && SUCCEEDED(brd_d2d_target_create_brush(target, COL_BG, &bb))
         && SUCCEEDED(brd_d2d_target_create_brush(target, COL_CARET, &bc))
         && SUCCEEDED(brd_d2d_target_create_brush(target, COL_DIM, &bd))
-        && SUCCEEDED(brd_d2d_target_create_brush(target, COL_GUTTER, &bg));
+        && SUCCEEDED(brd_d2d_target_create_brush(target, COL_GUTTER, &bg))
+        && SUCCEEDED(brd_d2d_target_create_brush(target, COL_SEL, &bs))
+        && SUCCEEDED(brd_d2d_target_create_brush(target, COL_XHAIR, &bx))
+        && SUCCEEDED(brd_d2d_target_create_brush(target, COL_CARET_BLK, &bcb));
 
     if (brushes_ok) {
         BrdRenderTarget *rt_save = r->rt;
         BrdBrush *bts = r->brush_text, *bbs = r->brush_bg;
         BrdBrush *bcs = r->brush_caret, *bds = r->brush_dim;
         BrdBrush *bgs = r->brush_gutter;
+        BrdBrush *bss = r->brush_sel, *bxs = r->brush_xhair;
+        BrdBrush *bcbs = r->brush_caret_blk;
         UINT height_save = r->height;
-        r->rt           = target;
-        r->brush_text   = bt;
-        r->brush_bg     = bb;
-        r->brush_caret  = bc;
-        r->brush_dim    = bd;
-        r->brush_gutter = bg;
-        r->height       = height;
+        r->rt            = target;
+        r->brush_text    = bt;
+        r->brush_bg      = bb;
+        r->brush_caret   = bc;
+        r->brush_dim     = bd;
+        r->brush_gutter  = bg;
+        r->brush_sel     = bs;
+        r->brush_xhair   = bx;
+        r->brush_caret_blk = bcb;
+        r->height        = height;
         BrdView v = *view;
         v.v_scroll = first_row;
         d2d_paint_rows(r, &v);
@@ -755,6 +926,8 @@ static void d2d_render_png(EditRenderer *r, const BrdView *view,
         r->rt = rt_save;
         r->brush_text = bts; r->brush_bg = bbs; r->brush_caret  = bcs;
         r->brush_dim  = bds; r->brush_gutter = bgs;
+        r->brush_sel  = bss; r->brush_xhair  = bxs;
+        r->brush_caret_blk = bcbs;
 
         if (FAILED(brd_png_canvas_save(png, path)))
             win_log(WIN_LOG_ERROR, "png: save failed");
@@ -765,6 +938,9 @@ static void d2d_render_png(EditRenderer *r, const BrdView *view,
     brd_d2d_brush_release(bc);
     brd_d2d_brush_release(bd);
     brd_d2d_brush_release(bg);
+    brd_d2d_brush_release(bs);
+    brd_d2d_brush_release(bx);
+    brd_d2d_brush_release(bcb);
     brd_png_canvas_release(png);
 }
 
@@ -841,9 +1017,13 @@ static float d2d_col_to_x(EditRenderer *r, const BrdView *view,
 {
     RowCache *c = ensure_row_cache(r, view, row);
     if (!c) return 0.0f;
-    return origin_x(r, view)
-         + brd_grid_col_to_x(c->spans, c->span_count, (uint32_t)col,
-                             c->line_len);
+    return origin_x(r, view) + row_col_x(r, c, (uint32_t)col);
+}
+
+static uint32_t d2d_record_frame_fills(EditRenderer *r, const BrdView *view,
+                                       BrdFillRect *out, uint32_t max)
+{
+    return compute_fills(r, view, out, max);
 }
 
 static uint32_t d2d_debug_slice_overflows(EditRenderer *r)
@@ -971,6 +1151,7 @@ static const EditRendererVtbl k_vtbl = {
     d2d_render_png,
     d2d_debug_slice_overflows,
     d2d_debug_slice_overflows_reset,
+    d2d_record_frame_fills,
 };
 
 const EditRendererVtbl *win_edit_renderer_d2d(void)

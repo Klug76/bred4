@@ -93,6 +93,12 @@ typedef struct {
     uint32_t   content_version;  /* bumped by every content change   */
     uint32_t   max_cells;         /* widest line in cells; grow-sync,
                                    * background shrink (render ms)   */
+    int        max_cells_row;     /* argmax row; -1 = unknown        */
+    bool       max_scan_active;   /* shrink pass running             */
+    int        max_scan_row;      /* next row of the running pass    */
+    uint32_t   max_scan_max;      /* pass maximum so far             */
+    int        max_scan_arg;      /* row holding max_scan_max        */
+    uint32_t   max_scan_version;  /* content_version at pass start   */
     BrdHistory hist;
     BrdEol     paste_eol;      /* EOL for new line breaks            */
     bool       is_mixed_eol;
@@ -184,6 +190,21 @@ bool brd_doc_undo(BrdDoc *doc, BrdEditInfo *ei, int *new_row, int *new_col,
                   bool *out_more, BrdGroupRange *out_range);
 bool brd_doc_redo(BrdDoc *doc, BrdEditInfo *ei, int *new_row, int *new_col,
                   bool *out_more, BrdGroupRange *out_range);
+
+/* ── max_cells upkeep ──────────────────────────────────────────────── */
+/* Growth is synchronous (every edit op re-derives its row); shrink runs
+ * as a background pass. The pass itself is pure — no clock — and must
+ * be stepped by the platform timer with a wall-clock budget. */
+
+/* Never restarts a running pass (a partial pass errs only in the
+ * generous direction); arms the shrink scan when the widest line
+ * changed shape or long-line cells went stale. */
+void brd_doc_max_cells_scan_begin(BrdDoc *doc);
+
+/* Process at most rows_cap rows. *done is set when the pass completed
+ * and published (only full passes publish). Always true, false on
+ * internal failure. */
+bool brd_doc_max_cells_scan_step(BrdDoc *doc, uint32_t rows_cap, bool *done);
 
 /* ── Text extraction ───────────────────────────────────────────────── */
 

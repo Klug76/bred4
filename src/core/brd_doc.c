@@ -56,6 +56,100 @@ static void free_deriv(BrdLine *line)
     line->deriv = NULL;
 }
 
+/* ── max_cells upkeep ──────────────────────────────────────────────── */
+/*
+ * Growth is synchronous: every mutation re-derives the edited row's
+ * cells. Exact recompute is a cluster walk O(line) — cheap for typical
+ * lines. Long lines (minified) skip it: they get a conservative grow
+ * bound from the inserted bytes, and ANY edit of the argmax row arms
+ * the background pass below (it errs only in the generous direction,
+ * so it publishes on full passes only).
+ */
+#define MAX_CELLS_EXACT_LIMIT (64u * 1024u)
+
+static uint32_t cells_walk(const uint8_t *text, uint32_t len)
+{
+    uint32_t off = 0, cell = 0;
+    BrdCluster c;
+    while (off < len
+           && brd_cluster_next(text, len, off, BRD_TAB_SIZE, cell, &c)) {
+        off  += c.byte_len;
+        cell += c.cells;
+    }
+    return cell;
+}
+
+static void cells_bump(BrdDoc *doc, int row, uint32_t added_cells)
+{
+    BrdLine *line = brd_doc_line(doc, row);
+    bool is_argmax = doc->max_cells_row == row && doc->max_cells > 0;
+    uint32_t len = (line->flags & BRD_LF_ACTIVE)
+        ? brd_gap_len(line->gap) : line->raw_len;
+
+    if (len > MAX_CELLS_EXACT_LIMIT) {
+        if (is_argmax) {
+            brd_doc_max_cells_scan_begin(doc);
+        } else if (added_cells > doc->max_cells) {
+            doc->max_cells     = added_cells;
+            doc->max_cells_row = row;
+        }
+        return;
+    }
+
+    uint32_t c = brd_grid_line_cells(doc, row);
+    if (c > doc->max_cells) {
+        doc->max_cells     = c;
+        doc->max_cells_row = row;
+    } else if (is_argmax && c < doc->max_cells) {
+        brd_doc_max_cells_scan_begin(doc);
+    }
+}
+
+void brd_doc_max_cells_scan_begin(BrdDoc *doc)
+{
+    if (doc->max_scan_active) return;
+    doc->max_scan_active  = true;
+    doc->max_scan_row     = 0;
+    doc->max_scan_max     = 0;
+    doc->max_scan_arg     = -1;
+    doc->max_scan_version = doc->content_version;
+}
+
+bool brd_doc_max_cells_scan_step(BrdDoc *doc, uint32_t rows_cap, bool *done)
+{
+    if (done) *done = false;
+    if (!doc->max_scan_active) {
+        if (done) *done = true;
+        return true;
+    }
+
+    int end = doc->max_scan_row + (int)rows_cap;
+    if (end > doc->line_count) end = doc->line_count;
+    for (int r = doc->max_scan_row; r < end; r++) {
+        uint32_t c = brd_grid_line_cells(doc, r);
+        if (c > doc->max_scan_max) {
+            doc->max_scan_max = c;
+            doc->max_scan_arg = r;
+        }
+    }
+    doc->max_scan_row = end;
+
+    if (doc->max_scan_row < doc->line_count) return true;
+
+    /* Publish only full passes: a partial maximum may be smaller than
+     * the true one — the forbidden direction. Edits during the pass grow
+     * the max synchronously, so a stale-high max is kept generously
+     * unless the pass covered one exact content_version. */
+    bool clean_pass = doc->content_version == doc->max_scan_version;
+    if (doc->max_scan_max >= doc->max_cells || clean_pass) {
+        doc->max_cells     = doc->max_scan_max;
+        doc->max_cells_row = doc->max_scan_arg;
+    }
+    doc->max_scan_active = false;
+    if (done) *done = true;
+    return true;
+}
+
 /* ── structural helpers: split / merge lines (Enter and its undo) ──── */
 
 /* Split line `row` at byte offset `col`. Line `row` keeps [0,col) and is
@@ -155,6 +249,7 @@ BrdDoc *brd_doc_new(FloPool *pool)
     doc->doc_id    = ++g_doc_id;
     doc->pool      = pool;
     doc->paste_eol = BRD_EOL_CRLF;
+    doc->max_cells_row = -1;
     brd_history_init(&doc->hist);
 
     size_t need = sizeof(BrdLine);
@@ -176,6 +271,7 @@ BrdDoc *brd_doc_from_file(BrdFile *file, FloPool *pool)
     doc->file       = file;
     doc->pool       = pool;
     doc->line_count = file->line_count;
+    doc->max_cells_row = -1;
     brd_history_init(&doc->hist);
 
     doc->paste_eol = BRD_EOL_CRLF;
@@ -285,6 +381,7 @@ void brd_doc_insert_bytes(BrdDoc *doc, int row, int col,
 
     *new_col = col + (int)len;
     doc->content_version++;
+    cells_bump(doc, row, cells_walk(src, len));
 
     brd_history_push(doc->pool, &doc->hist,
                      BRD_OP_INSERT, row, col,
@@ -345,6 +442,7 @@ void brd_doc_overwrite_cp(BrdDoc *doc, int row, int col, uint32_t cp,
     *new_col = col + new_len;
     ei->delta_cols = new_len - (int)old_len;
     doc->content_version++;
+    cells_bump(doc, row, cells_walk(new_seq, (uint32_t)new_len));
 
     /* DELETE old + INSERT new as one atomic group — a single Ctrl+Z must
      * restore the overwritten character, not need two presses. */
@@ -376,9 +474,12 @@ void brd_doc_backspace(BrdDoc *doc, int row, int col, int count,
         int    prev            = row - 1;
         int    join_col        = (int)brd_doc_line_len(doc, prev);
         BrdEol prev_eol_before = (BrdEol)brd_doc_line(doc, prev)->eol;
+        BrdLineBytes rb   = brd_doc_line_bytes(doc, row);
+        uint32_t added    = rb.ptr ? cells_walk(rb.ptr, rb.len) : 0;
 
         if (!merge_lines_at(doc, prev)) return;
         doc->content_version++;
+        cells_bump(doc, prev, added);
 
         *new_row = prev;
         *new_col = join_col;
@@ -408,6 +509,7 @@ void brd_doc_backspace(BrdDoc *doc, int row, int col, int count,
     line = brd_doc_line(doc, row);
     touch_active_line(line);
     doc->content_version++;
+    cells_bump(doc, row, 0);
 
     *new_col = col - count;
     ei->col  = col - count;
@@ -436,9 +538,12 @@ void brd_doc_delete_fwd(BrdDoc *doc, int row, int col, int count,
         if (row >= doc->line_count - 1) return;
 
         BrdEol head_eol_before = (BrdEol)brd_doc_line(doc, row)->eol;
+        BrdLineBytes nb = brd_doc_line_bytes(doc, row + 1);
+        uint32_t added = nb.ptr ? cells_walk(nb.ptr, nb.len) : 0;
 
         if (!merge_lines_at(doc, row)) return;
         doc->content_version++;
+        cells_bump(doc, row, added);
 
         *ei = (BrdEditInfo){
             .row = row, .col = col,
@@ -462,6 +567,7 @@ void brd_doc_delete_fwd(BrdDoc *doc, int row, int col, int count,
     line = brd_doc_line(doc, row);
     touch_active_line(line);
     doc->content_version++;
+    cells_bump(doc, row, 0);
     ei->delta_cols = -count;
 
     brd_history_push(doc->pool, &doc->hist,
@@ -480,6 +586,8 @@ void brd_doc_enter(BrdDoc *doc, int row, int col,
 
     if (!split_line_at(doc, row, col, doc->paste_eol)) return;
     doc->content_version++;
+    cells_bump(doc, row, 0);
+    cells_bump(doc, row + 1, 0);
 
     *ei = (BrdEditInfo){
         .row = row, .col = col,
@@ -550,8 +658,11 @@ bool brd_doc_undo(BrdDoc *doc, BrdEditInfo *ei, int *new_row, int *new_col,
         /* Undo a split = merge row+1 back into row. By LIFO order every
          * op that touched row+1 after the split has already been undone,
          * so row+1's current content is exactly what the split produced. */
+        BrdLineBytes nb = brd_doc_line_bytes(doc, op.row + 1);
+        uint32_t added  = nb.ptr ? cells_walk(nb.ptr, nb.len) : 0;
         if (!merge_lines_at(doc, op.row)) return false;
         doc->content_version++;
+        cells_bump(doc, op.row, added);
         *new_row = op.caret_row_before;
         *new_col = op.caret_col_before;
         *ei = (BrdEditInfo){
@@ -566,6 +677,8 @@ bool brd_doc_undo(BrdDoc *doc, BrdEditInfo *ei, int *new_row, int *new_col,
          * head's original EOL (merge_head_eol). */
         if (!split_line_at(doc, op.row, op.col, op.merge_head_eol)) return false;
         doc->content_version++;
+        cells_bump(doc, op.row, 0);
+        cells_bump(doc, op.row + 1, 0);
         *new_row = op.caret_row_before;
         *new_col = op.caret_col_before;
         *ei = (BrdEditInfo){
@@ -580,6 +693,8 @@ bool brd_doc_undo(BrdDoc *doc, BrdEditInfo *ei, int *new_row, int *new_col,
     BrdLine *line = brd_doc_line(doc, op.row);
     uint32_t plen = 0;
     uint8_t *txt = payload_copy(&op, &plen);
+    bool inserts = op.type == BRD_OP_DELETE_FWD || op.type == BRD_OP_DELETE_BACK;
+    uint32_t added = inserts && txt ? cells_walk(txt, plen) : 0;
 
     switch (op.type) {
     case BRD_OP_INSERT:
@@ -599,6 +714,7 @@ bool brd_doc_undo(BrdDoc *doc, BrdEditInfo *ei, int *new_row, int *new_col,
     line = brd_doc_line(doc, op.row);
     touch_active_line(line);
     doc->content_version++;
+    cells_bump(doc, op.row, added);
     *new_row = op.caret_row_before;
     *new_col = op.caret_col_before;
 
@@ -622,6 +738,8 @@ bool brd_doc_redo(BrdDoc *doc, BrdEditInfo *ei, int *new_row, int *new_col,
     if (op.type == BRD_OP_ENTER) {
         if (!split_line_at(doc, op.row, op.col, doc->paste_eol)) return false;
         doc->content_version++;
+        cells_bump(doc, op.row, 0);
+        cells_bump(doc, op.row + 1, 0);
         *new_row = op.caret_row_after;
         *new_col = op.caret_col_after;
         *ei = (BrdEditInfo){
@@ -632,8 +750,11 @@ bool brd_doc_redo(BrdDoc *doc, BrdEditInfo *ei, int *new_row, int *new_col,
     }
 
     if (op.type == BRD_OP_MERGE) {
+        BrdLineBytes nb = brd_doc_line_bytes(doc, op.row + 1);
+        uint32_t added  = nb.ptr ? cells_walk(nb.ptr, nb.len) : 0;
         if (!merge_lines_at(doc, op.row)) return false;
         doc->content_version++;
+        cells_bump(doc, op.row, added);
         *new_row = op.caret_row_after;
         *new_col = op.caret_col_after;
         *ei = (BrdEditInfo){
@@ -648,6 +769,8 @@ bool brd_doc_redo(BrdDoc *doc, BrdEditInfo *ei, int *new_row, int *new_col,
     BrdLine *line = brd_doc_line(doc, op.row);
     uint32_t plen = 0;
     uint8_t *txt = payload_copy(&op, &plen);
+    bool inserts = op.type == BRD_OP_INSERT;
+    uint32_t added = inserts && txt ? cells_walk(txt, plen) : 0;
 
     switch (op.type) {
     case BRD_OP_INSERT:
@@ -667,6 +790,7 @@ bool brd_doc_redo(BrdDoc *doc, BrdEditInfo *ei, int *new_row, int *new_col,
     line = brd_doc_line(doc, op.row);
     touch_active_line(line);
     doc->content_version++;
+    cells_bump(doc, op.row, added);
     *new_row = op.caret_row_after;
     *new_col = op.caret_col_after;
 
