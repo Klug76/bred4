@@ -4,7 +4,9 @@
 /*
  * win_log.h — debug log: level-filtered, DEBUG builds log to both
  * OutputDebugStringW and bred4_dbg.log next to the exe (never in the
- * working directory). Release builds stay silent by default; the level
+ * working directory). The file is rolled at ~10 MB into a single
+ * bred4_dbg.old backup (WIN_LOG_MAX_BYTES, overridable per build).
+ * Release builds stay silent by default; the level
  * is runtime-adjustable, so a Release binary can be switched on too.
  *
  * The unhandled-exception filter (win_log_init) and the exit records

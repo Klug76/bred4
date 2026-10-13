@@ -378,6 +378,65 @@ UTEST(render, foo3_asset_rows)
     flo_pool_destroy(pool);
 }
 
+/* The EOL marker anchor must sit at the drawn (coerced) content end,
+ * never inside it: the doc cell walk gives the halfwidth voicing
+ * pairs 1 cell while the mono font draws them 2 (regression:
+ * ｸﾞ rendered right of the ↓ marker on foo3 row 4). */
+UTEST(render, eol_marker_follows_content)
+{
+    ASSERT_TRUE(ensure_renderer());
+    win_log_set_level(WIN_LOG_OFF);
+
+    size_t len = 0;
+    uint8_t *raw = read_file("foo3.txt", &len);
+    if (!raw) {
+        printf("foo3.txt not found, skipping\n");
+        return;
+    }
+
+    FloPool *pool = flo_pool_create(4, test_vmem_ops());
+    BrdFile *file = brd_file_from_mem(raw, len);
+    BrdDoc *doc = brd_doc_from_file(file, pool);
+    ASSERT_TRUE(doc != NULL);
+    BrdView view = { .doc = doc, .h_scroll = 0, .show_invisibles = true };
+
+    static const int rows[] = { 1, 4, 7, 11, 12, 14 };
+    for (uint32_t t = 0; t < sizeof(rows) / sizeof(rows[0]); t++) {
+        BrdGlyphPos pos[512];
+        uint32_t n = g_vt->record_row_glyphs(g_ren, &view, rows[t],
+                                             pos, 512);
+        if (n == 0) continue;
+        float right = pos[0].valid_right;
+        for (uint32_t i = 1; i < n; i++)
+            if (pos[i].valid_right > right) right = pos[i].valid_right;
+
+        BrdLineBytes lb = brd_doc_line_bytes(doc, rows[t]);
+        float end_x = g_vt->col_to_x(g_ren, &view, rows[t], (int)lb.len)
+                    - origin_x(&view);
+        ASSERT_LE(right, end_x + 0.65f);
+        ASSERT_GE(end_x, right - 0.65f);
+    }
+
+    /* mid-line slice (h_scroll > 0): the end must still anchor at the
+     * drawn spans' right */
+    view.h_scroll = 3;
+    BrdGlyphPos pos[512];
+    uint32_t n = g_vt->record_row_glyphs(g_ren, &view, 4, pos, 512);
+    ASSERT_TRUE(n > 0);
+    float right = pos[0].valid_right;
+    for (uint32_t i = 1; i < n; i++)
+        if (pos[i].valid_right > right) right = pos[i].valid_right;
+    BrdLineBytes lb = brd_doc_line_bytes(doc, 4);
+    float end_x = g_vt->col_to_x(g_ren, &view, 4, (int)lb.len)
+                - origin_x(&view) + 3.0f * cell_w();
+    ASSERT_GE(end_x, right - 0.65f);
+    view.h_scroll = 0;
+
+    brd_doc_close(doc);
+    brd_file_close(file);
+    flo_pool_destroy(pool);
+}
+
 UTEST(render, glyph_slots_foo3_rows)
 {
     ASSERT_TRUE(ensure_renderer());

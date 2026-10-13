@@ -74,6 +74,7 @@ typedef struct {
     uint32_t font_version;
     uint32_t line_len;
     uint32_t line_cells;
+    bool     covers_end;   /* the slice includes the line's last cluster */
     uint32_t doc_id;    /* not the pointer: malloc recycles addresses */
     const BrdDoc *doc;
 
@@ -390,6 +391,7 @@ static RowCache *ensure_row_cache(EditRenderer *r, const BrdView *view, int row)
     c->font_version = r->font_version;
     c->line_len     = lb.len;
     c->line_cells   = brd_grid_line_cells(view->doc, row);
+    c->covers_end   = off + len == lb.len;
     c->valid        = false;
 
     if (len == 0 || d->count == 0) {
@@ -558,15 +560,27 @@ static void draw_row(EditRenderer *r, const BrdView *view, RowCache *c,
     }
 }
 
-/* Line-relative px of a byte column, safe outside the span slice: the
- * row cache spans cover only the viewport window, and cells are coerced
- * to cell_w, so the line edges resolve from the whole-line cell count
- * instead of a slice span. */
+/* Line-relative px of a byte column. In-span columns resolve from the
+ * drawn (coerced) spans; beyond the line end, the drawn span end wins
+ * when the slice reaches the line's last cluster, else the whole-line
+ * cell count stands in (the map only covers a viewport window there). */
+static float line_end_x(const EditRenderer *r, const RowCache *c)
+{
+    /* the drawn (coerced) span end is the truth when the slice reaches
+     * the line's last cluster: the doc cell count can lag it (a
+     * halfwidth voicing mark keeps its own mono-cell advance), and the
+     * EOL markers must never sit inside drawn content */
+    if (c->covers_end && c->span_count > 0)
+        return c->spans[c->span_count - 1].left
+             + c->spans[c->span_count - 1].width;
+    return (float)c->line_cells * r->cell_w;
+}
+
 static float row_col_x(const EditRenderer *r, const RowCache *c, uint32_t col)
 {
     if (col == 0) return 0.0f;
     if (col >= c->line_len)
-        return (float)c->line_cells * r->cell_w;
+        return line_end_x(r, c);
     return brd_grid_col_to_x(c->spans, c->span_count, col, c->line_len);
 }
 

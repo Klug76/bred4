@@ -2,12 +2,19 @@
 #include "win_log.h"
 #include <stdio.h>
 #include <stdarg.h>
+#include <string.h>
+#include <wchar.h>
 #ifdef _DEBUG
 #include <dbghelp.h>
 #endif
 
 static WinLogLevel g_level = WIN_LOG_OFF;
 static FILE *g_file;
+static long g_size;
+
+#ifndef WIN_LOG_MAX_BYTES
+#define WIN_LOG_MAX_BYTES (10 * 1024 * 1024)
+#endif
 
 static const char *level_name(WinLogLevel level)
 {
@@ -31,22 +38,52 @@ WinLogLevel win_log_get_level(void)
     return g_level;
 }
 
+static int log_paths(WCHAR path[MAX_PATH + 32], WCHAR bak[MAX_PATH + 32])
+{
+    WCHAR exe[MAX_PATH];
+    DWORD n = GetModuleFileNameW(NULL, exe, MAX_PATH);
+    if (n == 0 || n >= MAX_PATH) return 0;
+    while (n > 0 && exe[n - 1] != L'\\') n--;
+    if (n == 0) return 0;
+
+    memcpy(path, exe, n * sizeof(WCHAR));
+    memcpy(bak, exe, n * sizeof(WCHAR));
+    wcscpy(path + n, L"bred4_dbg.log");
+    wcscpy(bak + n, L"bred4_dbg.old");
+    return 1;
+}
+
+/* Failed rename means the log is held open elsewhere: keep appending to
+ * it, the roll retries after another WIN_LOG_MAX_BYTES. */
+static void rotate_file(void)
+{
+    WCHAR path[MAX_PATH + 32], bak[MAX_PATH + 32];
+    if (g_file) {
+        fclose(g_file);
+        g_file = NULL;
+    }
+    if (!log_paths(path, bak)) return;
+    _wremove(bak);
+    if (_wrename(path, bak) == 0)
+        g_file = _wfopen(path, L"wb");
+    else
+        g_file = _wfopen(path, L"ab");
+    g_size = 0;
+}
+
 static FILE *ensure_file(void)
 {
     if (g_file) return g_file;
 
-    WCHAR exe[MAX_PATH];
-    DWORD n = GetModuleFileNameW(NULL, exe, MAX_PATH);
-    if (n == 0 || n >= MAX_PATH) return NULL;
-    while (n > 0 && exe[n - 1] != L'\\') n--;
-    if (n == 0) return NULL;
-
-    WCHAR path[MAX_PATH + 32];
-    memcpy(path, exe, n * sizeof(WCHAR));
-    path[n] = 0;
-    wcscat(path, L"bred4_dbg.log");
+    WCHAR path[MAX_PATH + 32], bak[MAX_PATH + 32];
+    if (!log_paths(path, bak)) return NULL;
 
     g_file = _wfopen(path, L"ab");
+    if (!g_file) return NULL;
+
+    fseek(g_file, 0, SEEK_END);
+    g_size = ftell(g_file);
+    if (g_size >= WIN_LOG_MAX_BYTES) rotate_file();
     return g_file;
 }
 
@@ -218,6 +255,8 @@ void win_log(WinLogLevel level, const char *fmt, ...)
         fputs(buf, f);
         fputc('\n', f);
         fflush(f);
+        g_size += (long)strlen(buf) + 1;
+        if (g_size >= WIN_LOG_MAX_BYTES) rotate_file();
     }
 
     WCHAR w[2048];
