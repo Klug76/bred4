@@ -4,7 +4,8 @@
 Sources (place in the data dir, default <repo>/temp/ucd/):
   EastAsianWidth.txt         — W/F ranges -> 2 cells
   DerivedCoreProperties.txt  — Grapheme_Extend ranges (cluster continues)
-  emoji-data.txt             — Extended_Pictographic ranges (ZWJ chains)
+  emoji-data.txt             — Extended_Pictographic (ZWJ chains),
+                               Emoji_Modifier (GB9 skin-tone extends)
 
 Output (rewritten in full on each run):
   src/core/brd_unicode_tables.h  — declarations
@@ -28,6 +29,10 @@ LINE_RE = re.compile(r"^([0-9A-F]{4,6})(?:\.\.([0-9A-F]{4,6}))?\s*;\s*(\w+)")
 
 def parse_ucd(path, prop):
     """All codepoints carrying `prop` in a UCD semicolon file, as merged ranges."""
+    return merge_ranges(collect_ucd(path, prop))
+
+
+def collect_ucd(path, prop):
     ranges = []
     with open(path, encoding="utf-8") as f:
         for line in f:
@@ -39,6 +44,10 @@ def parse_ucd(path, prop):
             first = int(m.group(1), 16)
             last = int(m.group(2), 16) if m.group(2) else first
             ranges.append((first, last))
+    return ranges
+
+
+def merge_ranges(ranges):
     ranges.sort()
     merged = []
     for first, last in ranges:
@@ -77,15 +86,12 @@ def main():
     wide = []
     for prop in ("W", "F"):
         wide += parse_ucd(eaw_path, prop)
-    wide.sort()
-    merged_wide = []
-    for first, last in wide:
-        if merged_wide and first <= merged_wide[-1][1] + 1:
-            merged_wide[-1] = (merged_wide[-1][0], max(merged_wide[-1][1], last))
-        else:
-            merged_wide.append((first, last))
+    merged_wide = merge_ranges(wide)
 
-    extend = parse_ucd(dcp_path, "Grapheme_Extend")
+    # UAX#29 GB9: Extend = Grapheme_Extend | Emoji_Modifier (skin tones)
+    extend = collect_ucd(dcp_path, "Grapheme_Extend")
+    extend += collect_ucd(emo_path, "Emoji_Modifier")
+    extend = merge_ranges(extend)
     pict = parse_ucd(emo_path, "Extended_Pictographic")
 
     with open(OUT_H, "w", encoding="utf-8", newline="\n") as f:
@@ -115,7 +121,7 @@ static inline bool brd_uni_range_has(const BrdUniRange *ranges,
 extern const BrdUniRange brd_uni_eaw_wide[];
 extern const uint32_t    brd_uni_eaw_wide_count;
 
-/* UAX#29 Grapheme_Extend (Mn/Me/Other_Grapheme_Extend): cluster continues. */
+/* UAX#29 GB9 Extend (Grapheme_Extend + Emoji_Modifier): cluster continues. */
 extern const BrdUniRange brd_uni_grapheme_extend[];
 extern const uint32_t    brd_uni_grapheme_extend_count;
 
@@ -129,7 +135,7 @@ extern const uint32_t    brd_uni_ext_pict_count;
                 % eaw_ver)
         f.write('#include "brd_unicode_tables.h"\n\n')
         emit_array("eaw_wide", "EAW W|F ranges", merged_wide, f)
-        emit_array("grapheme_extend", "Grapheme_Extend ranges", extend, f)
+        emit_array("grapheme_extend", "UAX#29 GB9 Extend ranges", extend, f)
         emit_array("ext_pict", "Extended_Pictographic ranges", pict, f)
 
     print("eaw_wide: %d ranges, grapheme_extend: %d, ext_pict: %d -> %s"

@@ -23,3 +23,11 @@ CMake не в PATH. Использовать входящий в Visual Studio:
 ```
 C:/Program Files/Microsoft Visual Studio/18/Community/Common7/IDE/CommonExtensions/Microsoft/CMake/CMake/bin/cmake.exe
 ```
+
+`build.bat` запускать ТОЛЬКО из корня рабочей области: сначала `cd` в корень, затем:
+
+```
+MSYS_NO_PATHCONV=1 cmd /c build.bat Debug
+```
+
+Слэш-флаг `/c` — одиночный: `MSYS_NO_PATHCONV=1` отключает конверсию путей в Git Bash, поэтому `//c` уходит в cmd как есть, cmd его не понимает — печатает баннер и молча ничего не запускает. Альтернатива без env-переменной — `cmd //c build.bat Debug` (удвоение существует ради конвертации). Совмещать `MSYS_NO_PATHCONV=1` с `//c` нельзя. Из чужого каталога cmd не находит build.bat — сборка молча не выполняется, а прогон тестов гоняет старые бинарники (ошибка легко проскакивает мимо: grep по warning/error ничего не находит). Если есть сомнение, что сборка прошла, — сверить время build/*.exe с временем правок исходников.

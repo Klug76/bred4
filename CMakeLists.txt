@@ -37,7 +37,8 @@ add_executable(bred4 WIN32
   src/wrap/win_d2d_wrap.cpp
   res/app.manifest
 )
-target_link_libraries(bred4 PRIVATE bred4_core comctl32 d2d1 dwrite shell32)
+target_link_libraries(bred4 PRIVATE bred4_core comctl32 d2d1 dwrite
+                                   shell32 windowscodecs ole32)
 target_compile_definitions(bred4 PRIVATE
   "BRED4_ASSETS_DIR=L\"${CMAKE_CURRENT_SOURCE_DIR}/assets\"")
 
@@ -76,7 +77,8 @@ add_executable(test_render_win32 tests/test_render_win32.c
   src/platform/win32/win_log.c
   ${VMEM_SRC}
 )
-target_link_libraries(test_render_win32 PRIVATE bred4_core d2d1 dwrite)
+target_link_libraries(test_render_win32 PRIVATE bred4_core d2d1 dwrite
+                                                windowscodecs ole32)
 add_test(NAME test_render_win32 COMMAND test_render_win32)
 
 add_test(NAME core_pure
