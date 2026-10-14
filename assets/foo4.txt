@@ -1,0 +1,21 @@
+=== Console Render Test (monospace / direct write) ===
+Line 01: Hello, World! ABCDEFGHIJKLMNOPQRSTUVWXYZ 0123456789
+Line 02: Привет, мир! АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ
+Line 03: 你好，世界！ 中文测试：一二三四五六七八九十
+Line 04: こんにちは、世界！ 日本語テスト：あいうえお カキクケコ
+Line 05: CJK mixed: 漢字 한글 ひらがな カタカナ 繁體 简体
+Line 06: Emoji: 🚀 🌟 🔥 💻 🐍 🇯🇵 🇨🇳 🇷🇺 🇺🇸 ✅ ❌ ⚠️
+Line 07: Box drawing: ┌─┬─┐ │ │ │ ├─┼─┤ └─┴─┘ ─ │ ┌ ┐ └ ┘
+Line 08: Math & symbols: ∑ ∫ √ ∞ ≈ ≠ ≤ ≥ ± × ÷ π α β γ δ
+Line 09: Fullwidth: ＡＢＣＤＥＦＧ １２３４５ ！＠＃＄％
+Line 10: Narrow/wide mix: iIiI ｉＩｉＩ ||| ｜｜｜ lLlL ｌＬｌＬ
+Line 11: Russian proverb: Тише едешь — дальше будешь. 🐎
+Line 12: Chinese idiom: 一石二鸟 / 一石二鳥 🪨🐦🐦
+Line 13: Japanese: 桜の花が咲きました。🌸 今日はいい天気ですね。
+Line 14: Code-like: def hello(): print("こんにちは")  # 你好
+Line 15: Alignment test: | left | center | right | 左 | 中 | 右 |
+Line 16: Numbers: ①②③④⑤⑥⑦⑧⑨⑩ ⑴⑵⑶ ⅠⅡⅢⅣⅤ 一二三四五
+Line 17: Special CJK: ㍿ ㋿ ㌀ ㍻ 令和 平成 昭和 大正 明治
+Line 18: Emoji ZWJ: 👨‍👩‍👧‍👦 👩‍💻 👨‍💻 🏳️‍🌈 🏴‍☠️ ☢️
+Line 19: Edge cases: «кавычки» “quotes” 『日本語』 「中文」 【】〔〕
+Line 20: END OF TEST — 終わり — 结束 — Конец 🎉 ✅

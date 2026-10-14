@@ -78,6 +78,7 @@ struct GridContext {
     const BrdGlyphCluster *clusters;
     UINT32 count;
     float origin_x;
+    float base_baseline;   /* absolute y every sub-run is painted on */
     float cell_w;
     ID2D1SolidColorBrush *brush;
     ID2D1SolidColorBrush *dim_brush;
@@ -530,13 +531,14 @@ HRESULT STDMETHODCALLTYPE GridGlyphRenderer::DrawGlyphRun(
                 if (g->record_len >= g->record_cap) return S_OK;
                 BrdGlyphPos *rp = &g->record[g->record_len++];
                 rp->x        = x;
+                rp->y        = baseline_y;
                 rp->adv      = new_advances[k2];
                 rp->text_pos = run_text_base + glyph_pos[k2];
                 x += rp->adv;
             }
         } else {
             GridGlyphRenderer::g_target->DrawGlyphRun(
-                D2D1::Point2F(origin_x, baseline_y), &sub,
+                D2D1::Point2F(origin_x, g->base_baseline), &sub,
                 dim && g->dim_brush ? g->dim_brush : g->brush, mode);
             g->drawn += sub.glyphCount;
         }
@@ -802,7 +804,7 @@ void brd_d2d_target_fill_rect(BrdRenderTarget *rt, float x, float y,
 }
 
 void brd_dw_draw_grid_text(BrdRenderTarget *rt, BrdTextLayout *layout,
-                           float origin_x, float origin_y, BrdBrush *brush,
+                           float origin_x, float row_baseline, BrdBrush *brush,
                            BrdBrush *dim_brush,
                            const BrdGlyphCluster *clusters, UINT32 count,
                            float cell_w)
@@ -814,6 +816,7 @@ void brd_dw_draw_grid_text(BrdRenderTarget *rt, BrdTextLayout *layout,
     ctx.clusters  = clusters;
     ctx.count     = count;
     ctx.origin_x  = origin_x;
+    ctx.base_baseline = row_baseline;
     ctx.cell_w    = cell_w;
     ctx.brush     = as_br(brush);
     ctx.dim_brush = as_br(dim_brush);
@@ -826,7 +829,7 @@ void brd_dw_draw_grid_text(BrdRenderTarget *rt, BrdTextLayout *layout,
     ctx.nat_chars = nat.empty() ? 0 : nat.back().start;
 
     GridGlyphRenderer::g_target = as_rt(rt);
-    HRESULT hr = as_tl(layout)->Draw(&ctx, &g_grid_renderer, 0.0f, origin_y);
+    HRESULT hr = as_tl(layout)->Draw(&ctx, &g_grid_renderer, 0.0f, 0.0f);
     GridGlyphRenderer::g_target = NULL;
     if (FAILED(hr) || win_log_get_level() >= WIN_LOG_TRACE)
         win_log(WIN_LOG_TRACE, "grid text draw: glyphs=%u hr=0x%08lX",
@@ -853,6 +856,7 @@ UINT32 brd_dw_draw_grid_text_recorded(BrdRenderTarget *rt,
     ctx.record_cap = max;
     ctx.record_len = 0;
     ctx.drawn     = 0;
+    ctx.base_baseline = 0.0f;
     ctx.nat       = nat.data();
     ctx.nat_count = (UINT32)nat.size();
     ctx.nat_chars = nat.empty() ? 0 : nat.back().start;

@@ -53,7 +53,7 @@ static const BrdColor COL_CARET    = { 0.0f, 0.0f, 0.0f, 1.0f };
 static const BrdColor COL_DIM      = { 0.55f, 0.55f, 0.55f, 1.0f };
 static const BrdColor COL_GUTTER   = { 0.94f, 0.94f, 0.94f, 1.0f };
 static const BrdColor COL_SEL      = { 0.678f, 0.839f, 1.0f, 1.0f };
-static const BrdColor COL_XHAIR    = { 0.937f, 0.937f, 0.937f, 1.0f };
+static const BrdColor COL_XHAIR    = { 0.937f, 0.937f, 0.937f, 0.5f };
 static const BrdColor COL_CARET_BLK = { 0.0f, 0.0f, 0.0f, 0.45f };
 
 typedef struct {
@@ -168,13 +168,15 @@ static uint8_t cluster_font_slot(const uint8_t *text, uint32_t len,
                                  uint32_t byte_off)
 {
     uint32_t cp = brd_wtf8_cp_at(text + byte_off, len - byte_off);
-    if (cp >= 0x2E80u) {
-        if ((cp >= 0x1F000u && cp <= 0x1FAFFu)
-            || (cp >= 0x2600u && cp <= 0x27BFu))
-            return FONT_SYMBOL;
-        if (brd_eaw_cells(cp) == 2u)
-            return FONT_CJK;
-    }
+    /* BMP symbols/emoji (2600–27BF: ✅❤⌨…) astral emoji: Segoe UI
+     * Symbol slot, BEFORE the 2E80 gate — the gate must not swallow
+     * them into the base font: a fallback raised inside a Consolas
+     * layout lifts the whole segment's line baseline */
+    if ((cp >= 0x1F000u && cp <= 0x1FAFFu)
+        || (cp >= 0x2600u && cp <= 0x27BFu))
+        return FONT_SYMBOL;
+    if (cp >= 0x2E80u && brd_eaw_cells(cp) == 2u)
+        return FONT_CJK;
     return FONT_BASE;
 }
 
@@ -542,6 +544,10 @@ static void draw_row(EditRenderer *r, const BrdView *view, RowCache *c,
                      float top_y)
 {
     float x0 = origin_x(r, view);
+    /* the paint anchor is the row's base-font baseline; per-run, not
+     * per-segment: DWrite fallback fonts inflating a segment layout's
+     * line ascent must not shift that segment down */
+    float row_baseline = top_y + r->font_ascent[FONT_BASE];
 
     for (uint32_t s = 0; s < c->seg_count; s++) {
         RowSegment *seg = &c->segs[s];
@@ -549,11 +555,7 @@ static void draw_row(EditRenderer *r, const BrdView *view, RowCache *c,
         fill_draw_cl(r, c, seg);
         BrdTextLayout *layout = make_seg_layout(r, c, seg);
         if (!layout) continue;
-        /* every font sits on the row's base-font baseline: DWrite adds
-         * its own per-format ascent to the layout origin */
-        float seg_top = top_y
-                      + (r->font_ascent[FONT_BASE] - r->font_ascent[seg->slot]);
-        brd_dw_draw_grid_text(r->rt, layout, x0, seg_top,
+        brd_dw_draw_grid_text(r->rt, layout, x0, row_baseline,
                               r->brush_text, r->brush_dim,
                               r->draw_cl, seg->cl_count, r->cell_w);
         brd_dw_text_layout_release(layout);
@@ -615,7 +617,8 @@ static void draw_eol_markers(EditRenderer *r, const BrdView *view,
         cl[i].comp_u16   = NULL;
         cl[i].comp_count = 0;
     }
-    brd_dw_draw_grid_text(r->rt, layout, x, top_y,
+    brd_dw_draw_grid_text(r->rt, layout, x,
+                          top_y + r->font_ascent[FONT_BASE],
                           r->brush_dim, NULL, cl, n, r->cell_w);
     brd_dw_text_layout_release(layout);
 }
@@ -650,7 +653,8 @@ static void draw_gutter(EditRenderer *r, const BrdView *view,
         float top_y = PAD_TOP_PX
                     + (float)(row - view->v_scroll) * r->line_h;
         brd_dw_draw_grid_text(r->rt, layout,
-                              gw - ((float)len + 1.0f) * r->cell_w, top_y,
+                              gw - ((float)len + 1.0f) * r->cell_w,
+                              top_y + r->font_ascent[FONT_BASE],
                               r->brush_dim, NULL, cl, (uint32_t)len,
                               r->cell_w);
         brd_dw_text_layout_release(layout);
@@ -847,8 +851,7 @@ static void d2d_paint_rows(EditRenderer *r, const BrdView *view)
                         cl.comp_count = 0;
                         float top_y = PAD_TOP_PX
                                     + (float)(last - view->v_scroll) * r->line_h
-                                    + (r->font_ascent[FONT_BASE]
-                                     - r->font_ascent[FONT_SYMBOL]);
+                                    + r->font_ascent[FONT_BASE];
                         brd_dw_draw_grid_text(r->rt, layout, x, top_y,
                                               r->brush_dim, NULL, &cl, 1,
                                               r->cell_w);

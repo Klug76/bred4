@@ -133,8 +133,10 @@ typedef struct {
  * origin is snapped to 1/3 px — for a run starting mid-cluster, at the
  * left edge plus the cells of the preceding components. This is the
  * single place that forces DirectWrite onto our grid.
- * origin_y is the layout's top-left corner: DWrite adds the line
- * baseline itself before DrawGlyphRun. Clusters flagged dim are inked
+ * origin_y is the absolute baseline the glyphs are painted on (the
+ * row's base-font baseline; DWrite's per-run baseline values are
+ * deliberately ignored: a fallback font inflating the layout's line
+ * ascent must not shift the runs). Clusters flagged dim are inked
  * with dim_brush (NULL dim_brush: everything with brush). The renderer
  * splits runs by dim-ness, one DrawGlyphRun per maximal sub-run. */
 void    brd_dw_draw_grid_text(BrdRenderTarget *rt, BrdTextLayout *layout,
@@ -148,10 +150,15 @@ void    brd_dw_draw_grid_text(BrdRenderTarget *rt, BrdTextLayout *layout,
 /* One drawn glyph as the rewrite places it. x is line-relative px (the
  * origin_x passed to draw subtracted); valid_* is the slot the glyph
  * belongs to: its component's cell run, or the whole cluster span when
- * the cluster has no component table. */
+ * the cluster has no component table. y is the sub-run's own DWrite
+ * baseline (draw: the layout origin it was passed; record: the layout's
+ * line baseline, origin 0) — unequal y across segments means a fallback
+ * font inflated that segment's line ascent and the paint anchored it to
+ * the row baseline. */
 typedef struct {
     float   x, adv;
     float   valid_left, valid_right;
+    float   y;
     UINT32  text_pos;
 } BrdGlyphPos;
 

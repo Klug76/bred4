@@ -465,9 +465,9 @@ UTEST(render, glyph_slots_foo3_rows)
         printf("record row %d: %u glyphs\n", rows[t], n);
         if (log_slots)
             for (uint32_t i = 0; i < n; i++)
-                printf("  g%02u text_pos=%3u x=%8.2f adv=%7.2f "
+                printf("  g%02u text_pos=%3u x=%8.2f y=%7.2f adv=%7.2f "
                        "slot=[%8.2f, %8.2f]\n",
-                       i, pos[i].text_pos, pos[i].x, pos[i].adv,
+                       i, pos[i].text_pos, pos[i].x, pos[i].y, pos[i].adv,
                        pos[i].valid_left, pos[i].valid_right);
         ASSERT_TRUE(n > 0);
         for (uint32_t i = 0; i < n; i++) {
@@ -595,9 +595,9 @@ UTEST(render, png_dump_when_requested)
                                              pos, 512);
         printf("record row %u: %u glyphs\n", row, n);
         for (uint32_t i = 0; i < n; i++)
-            printf("  g%02u text_pos=%3u x=%8.2f adv=%7.2f "
+            printf("  g%02u text_pos=%3u x=%8.2f y=%7.2f adv=%7.2f "
                    "slot=[%8.2f, %8.2f]\n",
-                   i, pos[i].text_pos, pos[i].x, pos[i].adv,
+                   i, pos[i].text_pos, pos[i].x, pos[i].y, pos[i].adv,
                    pos[i].valid_left, pos[i].valid_right);
     }
 
@@ -954,6 +954,44 @@ UTEST(render, selection_block_fills)
         ASSERT_NEAR(f[i].w, 3.0f * cw, 0.05f);
         ASSERT_NEAR(f[i].h, lh, 0.05f);
     }
+
+    close_mem_doc(file, doc, pool);
+}
+
+/* bug.txt regression: two WWW words on one row must share the Consolas
+ * baseline. The ✅ (U+2705 < 0x2E80) used to fall through the symbol-slot
+ * gate into the base segment, its fallback run lifted the segment's
+ * line baseline and dragged the second WWW down ~0.5em. */
+UTEST(render, bug_www_one_baseline)
+{
+    ASSERT_TRUE(ensure_renderer());
+
+    FloPool *pool = flo_pool_create(4, test_vmem_ops());
+    BrdFile *file;
+    BrdDoc *doc = mem_doc("WWW \xF0\x9F\x8E\x89 WWW\xE2\x9C\x85", pool, &file);
+    ASSERT_TRUE(doc != NULL);
+    BrdView view = { .doc = doc, .h_scroll = 0, .show_invisibles = true };
+
+    float cw = cell_w();
+    BrdGlyphPos pos[32];
+    uint32_t n = g_vt->record_row_glyphs(g_ren, &view, 0, pos, 32);
+    printf("record bug row: %u glyphs\n", n);
+    for (uint32_t i = 0; i < n; i++)
+        printf("  g%02u text_pos=%3u x=%8.2f y=%7.2f slot=[%8.2f, %8.2f]\n",
+               i, pos[i].text_pos, pos[i].x, pos[i].y,
+               pos[i].valid_left, pos[i].valid_right);
+    ASSERT_EQ(10u, n);
+
+    /* both WWW runs keep the base-font baseline (consolas segments) */
+    ASSERT_NEAR(pos[0].y, pos[5].y, 0.25f);
+    ASSERT_NEAR(pos[0].y, pos[8].y, 0.25f);
+
+    /* grid: WWW 0..3, emoji 4..6, space 6..7, WWW 7..10, ✅ 10..12 */
+    ASSERT_NEAR(pos[4].x, 4.0f * cw, 0.3f);
+    ASSERT_NEAR(pos[5].x, 6.0f * cw, 0.3f);
+    ASSERT_NEAR(pos[6].x, 7.0f * cw, 0.3f);
+    ASSERT_NEAR(pos[9].x, 10.0f * cw, 0.3f);
+    ASSERT_NEAR(pos[9].valid_right - pos[9].valid_left, 2.0f * cw, 0.3f);
 
     close_mem_doc(file, doc, pool);
 }
