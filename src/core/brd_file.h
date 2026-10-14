@@ -16,6 +16,11 @@
  * scans 16-bit units (so a stray 0x0A byte at an odd offset is never a
  * false line break, and CR/LR detection uses real units).
  *
+ * The index always closes with an unterminated line: a file whose bytes
+ * end with an EOL gets one empty line after it (off = end, len = 0,
+ * EOL = NONE — it contributes 0 bytes on save). The document model holds
+ * "the last line always has EOL=NONE" on top of this.
+ *
  * Limit: 256 MB. Binary detection: a 0x00 byte in the first 8 KB
  * (skipped for UTF-16, where NUL bytes are normal).
  */
@@ -32,7 +37,7 @@ typedef enum {
 } BrdEncoding;
 
 typedef enum {
-    BRD_EOL_NONE = 0,   /* last line — no terminator */
+    BRD_EOL_NONE = 0,   /* the last line of the index always has this */
     BRD_EOL_LF   = 1,   /* \n      */
     BRD_EOL_CR   = 2,   /* \r      */
     BRD_EOL_CRLF = 3,   /* \r\n    */

@@ -916,16 +916,61 @@ UTEST(render, selection_stream_fills)
     ASSERT_NEAR(f[i0].x, pl + 2.0f * cw, 0.05f);
     ASSERT_NEAR(f[i0].w, 4.0f * cw, 0.05f);      /* c 你 x, cells 2..6 */
 
-    /* multi-row: first row runs to the viewport edge, last ends at x(c1) */
+    /* multi-row: every row runs to its own content end (VS Code style);
+     * the end row keeps EOL markers and the EOF square covered when
+     * invisibles are drawn */
     brd_view_set_stream(&view, 0, 0, 1, 6);
     n = g_vt->record_frame_fills(g_ren, &view, f, 32);
     i0 = find_fill(f, n, BRD_FILL_SEL, 0);
     uint32_t i1 = find_fill(f, n, BRD_FILL_SEL, 1);
     ASSERT_TRUE(i0 != UINT32_MAX && i1 != UINT32_MAX);
     ASSERT_NEAR(f[i0].x, pl, 0.05f);
-    ASSERT_TRUE(f[i0].w > 8.0f * cw);
-    ASSERT_NEAR(f[i1].w, 4.0f * cw + 4.0f, 0.1f);
+    ASSERT_NEAR(f[i0].w, 6.0f * cw, 0.05f);      /* the row's 6 cells     */
+    ASSERT_NEAR(f[i1].w, 4.0f * cw, 0.1f);
     ASSERT_NEAR(f[i1].y, f[i0].y + lh, 0.05f);
+
+    close_mem_doc(file, doc, pool);
+}
+
+/* Select-all on a document ending with an empty EOL-only line: the
+ * line's visible EOL markers (and the EOF square) must be highlighted
+ * like any other selected row's EOL zone. */
+UTEST(render, selection_empty_last_line_eol_zone)
+{
+    ASSERT_TRUE(ensure_renderer());
+    FloPool *pool = flo_pool_create(4, test_vmem_ops());
+    BrdFile *file;
+    BrdDoc *doc = mem_doc("ab\r\n\r\n", pool, &file);
+    ASSERT_TRUE(doc != NULL);
+    ASSERT_EQ(3, doc->line_count);   /* trailing empty line */
+
+    BrdView view = { .doc = doc, .show_invisibles = true };
+    /* select all: to the start of the trailing empty line */
+    brd_view_set_stream(&view, 0, 0, doc->line_count - 1, 0);
+
+    float cw, lh, pl, pt, pr;
+    g_vt->get_geometry(g_ren, doc, &cw, &lh, &pl, &pt, &pr);
+
+    BrdFillRect f[32];
+    uint32_t n = g_vt->record_frame_fills(g_ren, &view, f, 32);
+    uint32_t i0 = find_fill(f, n, BRD_FILL_SEL, 0);
+    uint32_t i1 = find_fill(f, n, BRD_FILL_SEL, 1);
+    ASSERT_TRUE(i0 != UINT32_MAX && i1 != UINT32_MAX);
+    /* row 0: ab (2 cells) + CRLF markers (2 cells) */
+    ASSERT_NEAR(f[i0].w, 4.0f * cw, 0.05f);
+    /* row 1: empty content, CRLF markers at 0; starts at the text origin
+     * (the leading pad is not selected); the EOF square is not covered */
+    ASSERT_NEAR(f[i1].x, pl, 0.05f);
+    ASSERT_NEAR(f[i1].w, 2.0f * cw, 0.05f);
+
+    /* a middle row selected to its own line end (EOL not in the range):
+     * its markers stay outside the fill */
+    brd_view_set_stream(&view, 0, 0, 0, 2);
+    n = g_vt->record_frame_fills(g_ren, &view, f, 32);
+    i0 = find_fill(f, n, BRD_FILL_SEL, 0);
+    ASSERT_TRUE(i0 != UINT32_MAX);
+    ASSERT_NEAR(f[i0].x, pl, 0.05f);
+    ASSERT_NEAR(f[i0].w, 2.0f * cw, 0.05f);
 
     close_mem_doc(file, doc, pool);
 }
@@ -1164,7 +1209,7 @@ UTEST(render, big_file_vscroll_frames)
     BrdFile *file = brd_file_from_mem(buf, (uint32_t)n);
     BrdDoc *doc = brd_doc_from_file(file, pool);
     ASSERT_TRUE(doc != NULL);
-    ASSERT_EQ((int)lines, doc->line_count);
+    ASSERT_EQ((int)lines + 1, doc->line_count);   /* trailing empty line */
     brd_grid_recompute_max_cells(doc);
 
     BrdView view = { .doc = doc, .show_invisibles = false };

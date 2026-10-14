@@ -372,6 +372,8 @@ void brd_doc_insert_bytes(BrdDoc *doc, int row, int col,
     *new_col = col;
 
     if (len == 0) { ei->delta_cols = 0; return; }
+    if (row < 0 || row >= doc->line_count) return;
+
     if (!activate_line(doc, row)) return;
     BrdLine *line = brd_doc_line(doc, row);
 
@@ -412,6 +414,7 @@ void brd_doc_overwrite_cp(BrdDoc *doc, int row, int col, uint32_t cp,
     *new_row = row;
     *new_col = col;
 
+    if (row < 0 || row >= doc->line_count) return;
     uint8_t new_seq[4];
     int new_len = brd_wtf8_put_cp(new_seq, cp);
     if (new_len == 0)
@@ -464,6 +467,8 @@ void brd_doc_backspace(BrdDoc *doc, int row, int col, int count,
     *ei = (BrdEditInfo){ .row = row, .col = col, .delta_rows = 0, .delta_cols = 0 };
     *new_row = row;
     *new_col = col;
+
+    if (row < 0 || row >= doc->line_count) return;
 
     if (col <= 0) {
         if (row <= 0) return;   /* nothing before the very first line */
@@ -527,7 +532,7 @@ void brd_doc_delete_fwd(BrdDoc *doc, int row, int col, int count,
                         BrdEditInfo *ei)
 {
     *ei = (BrdEditInfo){ .row = row, .col = col, .delta_rows = 0, .delta_cols = 0 };
-
+    if (row < 0 || row >= doc->line_count) return;
     if (!activate_line(doc, row)) return;
     BrdLine *line = brd_doc_line(doc, row);
     uint32_t len = brd_gap_len(line->gap);
@@ -804,6 +809,16 @@ bool brd_doc_redo(BrdDoc *doc, BrdEditInfo *ei, int *new_row, int *new_col,
 
 /* ── text extraction ───────────────────────────────────────────────── */
 
+static uint32_t eol_units(BrdEol eol)
+{
+    switch (eol) {
+    case BRD_EOL_CRLF: return 2;
+    case BRD_EOL_CR:
+    case BRD_EOL_LF:   return 1;
+    default:           return 0;
+    }
+}
+
 uint8_t *brd_doc_get_text_range(BrdDoc *doc,
                                 int r0, int c0, int r1, int c1,
                                 uint32_t *out_len)
@@ -819,7 +834,7 @@ uint8_t *brd_doc_get_text_range(BrdDoc *doc,
         if (from < 0) from = 0;
         if (to > (int)len) to = (int)len;
         if (to > from) total += (uint32_t)(to - from);
-        if (r < r1) total += 2;  /* \r\n separator */
+        if (r < r1) total += eol_units((BrdEol)brd_doc_line(doc, r)->eol);
     }
 
     uint8_t *buf = (uint8_t *)malloc(total ? total : 1);
@@ -836,7 +851,11 @@ uint8_t *brd_doc_get_text_range(BrdDoc *doc,
             memcpy(buf + pos, lb.ptr + from, (uint32_t)(to - from));
             pos += (uint32_t)(to - from);
         }
-        if (r < r1) { buf[pos++] = '\r'; buf[pos++] = '\n'; }
+        if (r < r1) {
+            BrdEol e = (BrdEol)brd_doc_line(doc, r)->eol;
+            if (e == BRD_EOL_CR || e == BRD_EOL_CRLF) buf[pos++] = '\r';
+            if (e == BRD_EOL_LF || e == BRD_EOL_CRLF) buf[pos++] = '\n';
+        }
     }
     *out_len = pos;
     return buf;

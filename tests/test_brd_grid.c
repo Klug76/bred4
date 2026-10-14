@@ -182,7 +182,8 @@ UTEST_F(GridFixture, slice_edges_on_clusters)
 UTEST_F(GridFixture, long_line_window_reuse)
 {
     char buf[10001];
-    memset(buf, 'x', sizeof(buf));
+    memset(buf, 'x', sizeof(buf) - 1);
+    buf[sizeof(buf) - 1] = 0;
     insert_line(utest_fixture->doc, buf);
 
     BrdDeriv *d = brd_grid_ensure_map(utest_fixture->doc, 0, 1000, 100);
@@ -208,6 +209,42 @@ UTEST_F(GridFixture, long_line_window_reuse)
     brd_grid_slice(d, 9000, 100, 4, &off, &len);
     ASSERT_EQ(9000u - 4u, off);                       /* pure ASCII: byte == cell */
     ASSERT_EQ(108u, len);
+}
+
+UTEST_F(GridFixture, cell_of_col_beyond_map_window)
+{
+    /* 30k bytes: a tab at byte 100 (+3 cells), a wide 世 at bytes 20000..2002
+     * (+1 cell). Bytes 103.. map to cell+3; bytes 20003.. map to cell+1. */
+    char buf[30001];
+    memset(buf, 'x', sizeof(buf) - 1);
+    buf[sizeof(buf) - 1] = 0;
+    buf[100] = '\t';
+    buf[20000] = '\xE4';
+    buf[20001] = '\xB8';
+    buf[20002] = '\x96';
+    insert_line(utest_fixture->doc, buf);
+    ASSERT_EQ(30002u, brd_grid_line_cells(utest_fixture->doc, 0));
+
+    /* walk without landmarks (no deriv on the fresh line): the tab
+     * shifts every later cell by +3, the wide 世 adds +1 */
+    ASSERT_EQ(5000u, brd_grid_cell_of_col(utest_fixture->doc, 0, 4997));
+    ASSERT_EQ(5003u, brd_grid_cell_of_col(utest_fixture->doc, 0, 5000));
+    ASSERT_EQ(100u, brd_grid_cell_of_col(utest_fixture->doc, 0, 100));
+    ASSERT_EQ(104u, brd_grid_cell_of_col(utest_fixture->doc, 0, 101));
+    ASSERT_EQ(105u, brd_grid_cell_of_col(utest_fixture->doc, 0, 102));
+    ASSERT_EQ(20003u, brd_grid_cell_of_col(utest_fixture->doc, 0, 20000));
+    ASSERT_EQ(20003u, brd_grid_cell_of_col(utest_fixture->doc, 0, 20002));
+    ASSERT_EQ(20005u, brd_grid_cell_of_col(utest_fixture->doc, 0, 20003));
+    ASSERT_EQ(20006u, brd_grid_cell_of_col(utest_fixture->doc, 0, 20004));
+    ASSERT_EQ(20008u, brd_grid_cell_of_col(utest_fixture->doc, 0, 20006));
+    ASSERT_EQ(30001u, brd_grid_cell_of_col(utest_fixture->doc, 0, 29999));
+
+    /* a windowed map exists now; the answer must not change */
+    BrdDeriv *d = brd_grid_ensure_map(utest_fixture->doc, 0, 28000, 100);
+    ASSERT_TRUE(d != NULL);
+    ASSERT_FALSE(d->whole);
+    ASSERT_EQ(20005u, brd_grid_cell_of_col(utest_fixture->doc, 0, 20003));
+    ASSERT_EQ(5003u, brd_grid_cell_of_col(utest_fixture->doc, 0, 5000));
 }
 
 UTEST(grid, slice_to_utf16_substitutes)
@@ -508,7 +545,6 @@ UTEST_F(GridFixture, tab_cjk_line_map_complete)
 
 UTEST_F(GridFixture, LandmarksSeedLongLineJumps)
 {
-    BrdDoc *doc = utest_fixture->doc;
     FloPool *pool = utest_fixture->pool;
 
     const uint32_t cells = 200000;              /* 200 KB of 'a' */

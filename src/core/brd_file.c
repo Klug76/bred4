@@ -78,7 +78,9 @@ static bool scan_lines_8bit(const uint8_t *buf, uint32_t sz,
                 continue;
             }
         } else if (i == ls) {
-            /* file ends with EOL: no phantom empty final line */
+            /* the file ends with an EOL: the index closes with the
+             * empty unterminated line (the doc invariant) */
+            if (!idx_push(idx, base + ls, 0, BRD_EOL_NONE)) return false;
             break;
         }
 
@@ -132,8 +134,11 @@ static bool scan_lines_utf16(const uint8_t *buf, uint32_t sz,
             if (!idx_push(idx, base + ls, i - ls, eol)) return false;
             ls = i + skip;
             i += skip;
-            if (ls >= sz) break;   /* file ends with EOL: no extra empty
-                                    * final line (matches the 8-bit scan) */
+            if (ls >= sz) {   /* the file ends with an EOL: close the index
+                               * with the empty unterminated line */
+                if (!idx_push(idx, base + ls, 0, BRD_EOL_NONE)) return false;
+                break;
+            }
         } else {
             i += 2;
         }

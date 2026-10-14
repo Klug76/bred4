@@ -474,6 +474,7 @@ UTEST_F(DocFixture, MergeIntoActiveLineFromCleanLine)
     const uint8_t content[] = "hello world\nsecond line\n";
     BrdFile *f = make_file(content, sizeof content - 1);
     BrdDoc  *doc = brd_doc_from_file(f, utest_fixture->pool);
+    ASSERT_EQ(3, doc->line_count);   /* trailing empty line */
 
     BrdEditInfo ei; int nr, nc;
     brd_doc_insert_cp(doc, 0, 0, 'X', &ei, &nr, &nc);   /* activate line 0 */
@@ -482,7 +483,7 @@ UTEST_F(DocFixture, MergeIntoActiveLineFromCleanLine)
 
     brd_doc_delete_fwd(doc, 0, (int)brd_doc_line_len(doc, 0), 1, &ei);
 
-    ASSERT_EQ(1, doc->line_count);
+    ASSERT_EQ(2, doc->line_count);
     ASSERT_EQ(0, memcmp(brd_doc_line_bytes(doc, 0).ptr,
                         "Xhello worldsecond line", 23));
 
@@ -664,14 +665,16 @@ UTEST_F(DocFixture, UndoBackspaceMergeRestoresOriginalEol)
     BrdFile *f = make_file(content, sizeof content - 1);
     BrdDoc  *doc = brd_doc_from_file(f, utest_fixture->pool);
     ASSERT_EQ((int)BRD_EOL_CRLF, (int)brd_doc_line(doc, 0)->eol);
+    ASSERT_EQ((int)BRD_EOL_NONE, (int)brd_doc_line(doc, 2)->eol);
 
     BrdEditInfo ei; int nr, nc;
     brd_doc_backspace(doc, 1, 0, 1, &ei, &nr, &nc);
-    ASSERT_EQ(1, doc->line_count);
+    ASSERT_EQ(2, doc->line_count);
     ASSERT_EQ((int)BRD_EOL_CRLF, (int)brd_doc_line(doc, 0)->eol);
+    ASSERT_EQ((int)BRD_EOL_NONE, (int)brd_doc_line(doc, 1)->eol);
 
     ASSERT_TRUE(brd_doc_undo(doc, &ei, &nr, &nc, NULL, NULL));
-    ASSERT_EQ(2, doc->line_count);
+    ASSERT_EQ(3, doc->line_count);
     ASSERT_EQ((int)BRD_EOL_CRLF, (int)brd_doc_line(doc, 0)->eol);
     ASSERT_EQ((int)BRD_EOL_CRLF, (int)brd_doc_line(doc, 1)->eol);
     ASSERT_TRUE(line_eq(doc, 0, "first"));
@@ -868,7 +871,7 @@ UTEST_F(DocFixture, EditingCleanLineFromFileWorks)
     const uint8_t content[] = "hello\nworld\n";
     BrdFile *f = make_file(content, sizeof content - 1);
     BrdDoc  *doc = brd_doc_from_file(f, utest_fixture->pool);
-    ASSERT_EQ(2, doc->line_count);
+    ASSERT_EQ(3, doc->line_count);   /* trailing empty line */
     ASSERT_TRUE(line_eq(doc, 0, "hello"));
     ASSERT_FALSE(brd_doc_line(doc, 0)->flags & BRD_LF_ACTIVE);
 
@@ -896,8 +899,11 @@ UTEST_F(DocFixture, CleanLineIsRawBufferView)
 
     for (int i = 0; i < doc->line_count; i++) {
         BrdLineBytes lb = brd_doc_line_bytes(doc, i);
-        ASSERT_TRUE(lb.ptr == f->raw_buf + brd_doc_line(doc, i)->raw_off);
-        ASSERT_TRUE(lb.len == brd_doc_line(doc, i)->raw_len);
+        uint32_t rl = brd_doc_line(doc, i)->raw_len;
+        ASSERT_EQ((size_t)lb.len, (size_t)rl);
+        /* the trailing empty line reports ptr NULL (len 0) */
+        ASSERT_TRUE(lb.len == 0
+                    || lb.ptr == f->raw_buf + brd_doc_line(doc, i)->raw_off);
     }
 
     brd_doc_close(doc);
@@ -917,7 +923,7 @@ UTEST_F(DocFixture, ActivatedBrokenLinesRoundTripByteExact)
         "\xD0\xBF\xC0\xAF\n";
     BrdFile *f = make_file(content, sizeof content - 1);
     BrdDoc  *doc = brd_doc_from_file(f, utest_fixture->pool);
-    ASSERT_EQ(3, doc->line_count);
+    ASSERT_EQ(4, doc->line_count);   /* 3 content rows + trailing empty line */
 
     BrdEditInfo ei; int nr, nc;
     for (int i = 0; i < doc->line_count; i++) {
@@ -927,7 +933,7 @@ UTEST_F(DocFixture, ActivatedBrokenLinesRoundTripByteExact)
     /* Undo each insert (one per coalesced group; groups were sealed by
      * ENTER-free typing across different rows — undo until each line's
      * edit is gone). */
-    for (int i = 0; i < 3; i++)
+    for (int i = 0; i < doc->line_count; i++)
         ASSERT_TRUE(brd_doc_undo(doc, &ei, &nr, &nc, NULL, NULL));
 
     for (int i = 0; i < doc->line_count; i++) {

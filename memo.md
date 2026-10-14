@@ -1,5 +1,19 @@
 # bred4 — технический журнал
 
+## 2026-10-14 (21:00) — Полировка: заливки SEL/EOL, мидлайн, EOF-модель VS Code (фантом) — ПРОДОЛЖЕНИЕ в docs/notes/handoff_m3_polish.md
+
+- Сделано и зелёное: фикс «WWW на разных высотах» (per-run базлайн + гейт
+  cluster_font_slot) + тест; crosshair alpha 0.5 (предложение автора);
+  унификация заливки SEL «строка + EOL» (VS Code style), EOF-квадрат в заливку
+  не входит; мидлайн за срезом — core `brd_grid_cell_of_col` + far-ветка
+  RowCache. Детали — запись (15:30) ниже + `docs/notes/handoff_m3_polish.md`.
+- НО НЕ ЗАВЕРШЕНО: EOF-модель VS Code (фантомная каретка (line_count, 0)) врезана
+  в core/platform/render/тесты — поодиночке все 26 тестов test_edit_win32
+  зелёные, ПОЛНЫЙ прогон бинарника — SEGFAULT (зависимость от порядка).
+  Отлаживать с `docs/notes/handoff_m3_polish.md` §2 (план + гипотезы).
+- ctest на середину хода был 16/16; после врезки фантома — 15/16
+  (test_edit_win32 SEGFAULT). НЕ коммитить до починки.
+
 ## 2026-10-14 (15:30) — WWW на разной высоте (bug.txt); crosshair поверх селекции; мидлайн за срезом; тормоза ввода в длинную строку
 
 ### Баг «слово WWW дважды в строке на разных Y» (assets/bug.txt: `WWW 🎉 WWW✅`)
@@ -45,28 +59,50 @@ Segoe UI Symbol (узкие текст-глифы, 1 клетка) вместо 
 моноширокий эмодзи; ✅ рисуется узким «✓ в рамке» вместо огромного бокса
 (Segoe UI Symbol текстовая презентация) — соответствуют mono-пути до M8.
 
-### Selection «не работает» — не селекция: её закрывал непрозрачный crosshair
+### Selection — два слоя: crosshair поверх селекции + неровная заливка рядов
 
-Live-репро (temp/sel_sim.ps1: PostMessage LB + MOUSEMOVE, скриншот, сэмплы
-цветов): селекция рисуется и сохраняется; в ряду каретки её полностью маскирует
-полоса crosshair (#EFEFEF opaque, на всю строку — решение 01:08; в 1-строчном
-bug.txt = вся селекция). По предложению автора **COL_XHAIR alpha 1.0 → 0.5**:
-над селекцией = (206,226,247) — синий читается сквозь полосу, на белом =
-(247,247,247). Порядок проходов (SEL ниже, XHAIR выше) не менялся.
+- Селекция рисуется; её в ряду каретки маскировала НЕПРОЗРАЧНАЯ полоса crosshair
+  (#EFEFEF, на всю строку — решение 01:08). По предложению автора
+  **COL_XHAIR alpha 1.0 → 0.5**: над селекцией = (206,226,247), синий читается
+  сквозь полосу; на белом полоса = (247,247,247). Порядок проходов (SEL ниже,
+  XHAIR выше) не менялся.
+- **Заливка SEL-рядов унифицирована «строка + EOL» (VS Code style, решение
+  автора)**: каждыд выделенный ряд — от начала покрытой части до конца его
+  контента (+ EOL-зона только когда EOL ряда ВХОДИТ в выделение), а НЕ до края
+  вьюпорта. Условие входа EOL: диапазон продолжается на следующую строку
+  (row < sel_row1) ИЛИ заканчивается на самом конце документа (row == doc-last
+  && sel_col1 == line_len — финальный EOL лежит перед EOF). Репро автора на
+  полировке: «строка выделена до своего конца на промежуточном ряду — заливка
+  показывала EOL зацепленным» — поправлено. EOF-квадрат заливкой не покрывается
+  (решение автора: он и не требуется).
+- Регресс-тесты: `render.selection_empty_last_line_eol_zone` (doc "ab\r\n\r\n",
+  select-all: ряд 0 = 2 клетки + 2 маркера, ряд 1 = 2 маркера от origin, EOF не
+  в заливке), `render.selection_stream_fills` обновлён (промежуточный ряд до
+  x(len), конец ряда до x(c1); невидимки OFF — расширений нет),
+  `Edit.SelectAllCoversEmptyEolLastLine` в test_edit_win32 (Ctrl+A на 1.hx-форме
+  "\r\n\r\n": sel (0,0)–(1,0) STREAM).
+- **Живые оконные симуляции (PostMessage-репро) больше не используются** (просьба
+  автора: три копии окна на экране мешали работе): замещены headless-тестом
+  test_edit_win32 + record_frame_fills-геометрией; скрипты sel_sim/triple_sim/
+  drag2_sim удалены из temp.
 
-### «Мидлайн за срезом» (перепроверка по коду) — подтвердилось, состояние
+### «Мидлайн за срезом» — реализовано (решение автора: делаем)
 
-`row_col_x`: col==0 → 0 (фикс 22:10), col ≥ line_len → line_end_x (фикс 02:36),
-иначе `brd_grid_col_to_x` по спанам СРЕЗА: колонка вне среза проецируется на
-ближайший спан внутри среза (левее среза — лево первого срезового спана, т.е. к
-краю вьюпорта; правее среза — лево последнего). Затронуты: caret_geom (бар
-каретки вне среза), `cell_of_col`/ensure (скролл по неточной клетке — каретка
-прилипает к краю, скролл ползёт по margin), STREAM-заливка с концом вне среза.
-Реальные пути: Ctrl+Left/Right на длинной строке за вьюпорт, undo/Ctrl+Y-пивоты,
-клеточные BLOCK-каретки за срезом. После скролла точность восстанавливается.
-Фикс-план (не сделан): эстимейт по ориентирам mark_cell/mark_byte (шаг 64k
-клеток) для колонок вне среза в row_col_x/cell_of_col + регресс на sample_minified;
-решение — отдельно (исправность обычных путей не рушит).
+`row_col_x`: col==0 → 0 (фикс 22:10), col ≥ line_len → line_end_x (02:36);
+колонки ВНЕ байтового среза (span_count > 0; строка длиннее окна вьюпорта)
+теперь считаются ТОЧНО в core: `brd_grid_cell_of_col(doc, row, col)` — ходьба
+кластеров от ближайшего ориентира ≤ col (марка по бинарному поиску в
+BrdDeriv.mark_cell/mark_byte; ходьба ≤ шага ориентиров, для строк без ориентиров
+— от начала); попутно записываются пройденные ориентиры (mark_record, шаг
+32k клеток); колонка ВНУТРИ кластера → старт кластера (тот же контракт, что у
+внутри-срезового col_to_x). Рендер: RowCache.far_col/far_x (один слот,
+инвалидация при перестройке кэша), ветка в row_col_x; затронуты caret_geom,
+клики (d2d_col_to_x), STREAM-заливка (xa/xb за срезом теперь точные — залитые
+прямоугольники за вьюпортом клипует D2D). Тест `GridFixture.cell_of_col_beyond_map_window`
+(30k строка: таб в 100 + 世 в 20000, клетки до/после таба/世; те же ответы ПОСЛЕ
+создания оконной карты 28000). Кэш строк: line_cells/скан не тронуты (тормоза
+ввода — backlog, см. ниже). Попутно починен латентный UB давнего
+GridFixture.long_line_window_reuse (memset съедал NUL — strlen ходил за массив).
 
 ### Тормоза ввода в 2.3-МБ строку: причина найдена, оптимизация отложена
 
@@ -79,10 +115,12 @@ bug.txt = вся селекция). По предложению автора **C
 
 ### SVN (за пользователем)
 
-Все правки — изменённые файлы (уже в репо): `src/wrap/win_d2d_wrap.h`,
-`src/wrap/win_d2d_wrap.cpp`, `src/render/win_edit_renderer_d2d.c`,
-`tests/test_render_win32.c`. Временные щупы/скрипты в temp/ (не добавлять):
-sel_sim.ps1, bug_y.py, row_y.py, sel_colors{,2}.py, bug.png, foo3.png, кропы.
+Изменённые (уже в репо): `src/wrap/win_d2d_wrap.h`, `src/wrap/win_d2d_wrap.cpp`,
+`src/render/win_edit_renderer_d2d.c`, `src/core/brd_grid.h`, `src/core/brd_grid.c`,
+`tests/test_render_win32.c`, `tests/test_brd_grid.c`, `tests/test_edit_win32.c`.
+Временные щупы/скрипты в temp/ (не добавлять): bug_y.py, row_y.py,
+sel_colors{,2,3}.py, bug.png, bugcrop/f3crop png. Оконные симуляции
+(sel_sim/triple_sim/drag2_sim) удалены — не воспроизводить.
 
 ## 2026-10-14 — Ротация debug-лога (~10 МБ)
 
@@ -1577,3 +1615,113 @@ h=0 и col=0, три полных цикла End/Home без дрейфа. Об�
 /W4 чисто; temp/foo3_fixed.png — стрелки после контента на всех строках (строка 5:
 `…キﾞクﾞ ↓`). SVN: оба файла уже в репо — коммит за пользователем
 (src/render/win_edit_renderer_d2d.c, tests/test_render_win32.c); temp/ в SVN не добавлять.
+
+## 2026-10-14 (21:30) — SEGFAULT в test_edit_win32: NULL-write в brd_doc_delete_eol
+
+Передача «handoff_m3_polish» предполагала падение только полным прогоном, по одиночке —
+зелёные. Фактически падало и в одиночке (`--filter=Edit.ShiftDownStepsThroughFinalEols`,
+AV write at 0 в `brd_doc_delete_eol`): сведения handoff устарели к моменту фикса. После
+первого Shift+Down на фантом каретка стоит на фантоме С селекцией (0,2)–(2,0) → Backspace
+уходит в `delete_selection` (селекция с фантом-концом), первым шагом — `brd_doc_delete_eol`
+(win_edit.c:352-354, употребить финальный EOL перед конвейером слива).
+
+**Корень** (`brd_doc.c`): контракт `brd_doc_delete_eol` — все out-параметры опциональны
+(в начале `if (new_row) *new_row = 0;`, ei через local), но в середине `*new_row = row;`
+и `*new_col = len;` писались без охраны; вызов из `delete_selection_ops` передаёт
+`NULL, NULL` → безусловный краш этой ветки. Остальные doc-функции разыменовывают
+`new_row/new_col` безусловно — таких, как здесь, больше нет.
+
+**Фикс**: охрана `if (new_row) / if (new_col)` в середине `brd_doc_delete_eol`.
+
+**Тест** (`ShiftDownStepsThroughFinalEols`): семантика «Backspace на фантоме = удалить
+только финальный EOL, каретка (line_count−1, 0)» (§3 handoff, подтверждено автором) —
+это путь ГОЛОГО фантомного Backspace. Селекция, оставшаяся от Shift+Down, вела Backspace
+в delete_selection (по §3 так и должно: селекция с фантом-концом съедает весь выделенный
+текст, финальный EOL — первым шагом). Перед Backspace добавлен `DOC_END` (extend=false):
+коллапс селекции к её концу = голая фантом-каретка. STEP-щупы сняты.
+
+**Диагностика осталась в тесте** (по плану handoff): `crt_reports_to_stderr()`,
+`win_log_init()` (unhandled-фильтр пишет стек с символами в bred4_dbg.log рядом с exe)
+и небуферизованный stdout — `[ RUN ]`-маркер utest переживает SEGV и сам называет
+падающий тест.
+
+Результаты: 26/26 test_edit_win32 (и полным бинарником, и через ctest), 16/16 ctest,
+/W4 чисто, stderr прогона пуст (нет CRT-репортов). SVN: src/core/brd_doc.c и
+tests/test_edit_win32.c уже в репо — коммит за пользователем.
+
+Открытые вопросы автору: (1) пустая NONE-хвостовая строка после Ctrl+Z от Backspace на
+фантоме — принято как есть; (2) Ctrl+Y на фантоме = no-op; (3) Backspace при селекции с
+фантом-концом = delete_selection (весь выделенный текст, не только EOL) — если нужен
+VS Code-вариант «только EOL», это отдельное решение.
+
+## 2026-10-15 (00:01) — Serena-bred3: индекс старого проекта e:\cpp\bred3
+
+Создан `E:\cpp\bred3\.serena\project.yml`: `language_servers: [cpp]`, `read_only: true`
+(все инструменты правки у этого сервера отключены), `ignored_paths`: .svn, .vs, Backup,
+DebugW, Colorer (сторонний код Colorer-take5), Old (старые версии исходников — дублировали
+бы символы).
+
+В `C:\Users\admin\.serena\serena_config.yml` bred3 добавлен в `projects` (регистрация =
+доверенный проект, без запроса при активации).
+
+В `E:\cpp\work\bred4\.zcode\config.json` добавлен второй MCP-сервер `serena-bred3`
+(serena.exe start-mcp-server --context claude-code --project E:\cpp\bred3
+--enable-web-dashboard false; дашборд выключен, чтобы не конфликтовать по порту с
+основным `serena`). Инструменты будут доступны как `mcp__serena-bred3__*` после
+перезапуска сессии.
+
+## 2026-10-15 (00:20) — Материализация хвостовой пустой строки: фантом как концепция удалён
+
+Решения автора по открытым вопросам handoff: (1) Ctrl+Y на последней АБСОЛЮТНО пустой
+строке = no-op — WordStar-традиция (Turbo Pascal/BC++/Far/MultiEdit), так же в bred3;
+(2) Backspace с селекцией — сначала селекция (Non-persistent, CUA), как в bred3 —
+в bred4 уже так; (3) **при загрузке файла, чьи байты кончаются EOL, сканер создаёт
+реальную пустую строку после него (len 0, EOL=NONE)** — инвариант «последняя строка
+всегда NONE», фантом (кареточная позиция row == line_count) исчезает как концепция.
+Терминология: фантом ≠ EOF-квадрат □ — фантом был кареточной ПОЗИЦИЕЙ (VS Code-модель
+«пустой строки после финального EOL», не материализуемой в байтах), □ — элемент рендера.
+
+**Почему сканер, а не doc-слой**: `ActivatedBrokenLinesRoundTripByteExact` ходит по
+`doc->line_count` в `f->raw_lines[i]` — индексы doc/файла обязаны остаться выровнены.
+Диапазон скролла численно совпадает со старым (terminated: N+1 рядов, unterminated: N —
+в обеих моделях).
+
+**Ядро** — brd_file.c: оба сканера вместо ветки «файл кончается EOL → break» пушат
+финальную `{base+ls, 0, BRD_EOL_NONE}` (scan_lines_8bit / scan_lines_utf16); комментарии
+brd_file.h обновлены. Инвариант замкнут: merge берёт EOL нижней, split оставляет хвосту
+исходный, load материализует, doc-from-file копирует дословно.
+- удалено: `brd_doc_delete_eol` целиком (+ декларация) — «удалить финальный EOL» теперь
+  = обычный merge пустой хвостовой строки; фантом-ветка `brd_doc_insert_bytes`
+  (вставка строкой ниже), валидация ужесточена до `row < 0 || row >= line_count`.
+- **Ctrl+Z теперь структурно точен**: undo merge'а = split → head получает прежний EOL,
+  хвост NONE — ровно исходное состояние (вопрос «лишней NONE-строки» снят, EOL-флип
+  не понадобился).
+
+**win_edit.c** — удалены: `phantom_exists`, фантом-ветки delete_selection_ops (поедание
+финального EOL первым шагом), type_enter (ремап на последнюю строку), backspace,
+LINE_DOWN/PAGE_DOWN-шаги; упрощены: max_scroll_v (без +1), goal_of_caret, set_caret
+(клэмп до line_count−1), DOC_END, SELECT_ALL (до (last, len)), pixel_to_point (клик ниже
+документа → хвостовая строка). Рендер — удалены `row_is_phantom` + короткий путь
+`caret_geom`; EOF-квадрат: `last = line_count−1` всегда (пустая хвостовая → x = origin =
+место старого фантома); `d2d_col_to_x` — защитный гард, комментарий переписан.
+Осознанные мелочи: каретка на хвостовой строке — тонкий бар (как на любой пустой строке,
+в т.ч. в overwrite); гуттер нумерует хвостовую строку (как VS Code).
+
+**Тесты**: test_brd_file — `FileEndingWithEolGetsTrailingEmptyLine` (инверсия),
+`Utf8BomSkipped` 2→3, `Utf16LeBomAndScan` 2→3 (хвостовая raw_lines[2]={12,0,NONE});
+test_brd_doc — счётчики +1 у terminated-входов (UndoBackspaceMerge 2/3,
+MergeIntoActive 2, EditingClean 3, ActivatedBroken 4 + undo-цикл по line_count),
+`CleanLineIsRawBufferView` толерантен к ptr NULL при len 0;
+test_edit_win32 — `SelectAllCoversTrailingEmptyLine` (3 строки, числа те же),
+`ShiftDownStepsThroughFinalEols` переписан под merge-семантику + **новый ассерт:
+Ctrl+Z восстанавливает точно (3 строки, CRLF/CRLF/NONE)**,
+`UnterminatedFileHasNoTrailingLine` (переименован, + line_count==1);
+test_render — `selection_empty_last_line_eol_zone` 3 строки + set_stream(line_count−1),
+`big_file_vscroll_frames` 900001; test_monkey — инвариант `caret_row < line_count`
++ ассерт концевой NONE-строки (каждые 250 опов).
+
+Результаты: 26/26 test_edit_win32, **16/16 ctest**, /W4 чисто; temp/foo3_materialized.png —
+□ на хвостовой строке 19 у origin, маркеры и контент не сдвинулись. SVN (за пользователем):
+src/core/brd_file.{h,c} brd_doc.{h,c}; src/platform/win32/win_edit.c;
+src/render/win_edit_renderer_d2d.c; tests/test_brd_file.c test_brd_doc.c
+test_edit_win32.c test_render_win32.c test_monkey_win32.c.

@@ -18,8 +18,23 @@
 #include "core/brd_grid.h"
 #include "core/brd_wtf8.h"
 #include "test_vmem.h"
+#include "platform/win32/win_log.h"
 #include <string.h>
 #include <stdlib.h>
+#include <stdio.h>
+
+#ifdef _DEBUG
+#include <crtdbg.h>
+static void crt_reports_to_stderr(void)
+{
+    /* unattended runs: CRT debug checks pop a dialog and abort; route
+     * them to stderr instead */
+    for (int kind = _CRT_WARN; kind <= _CRT_ASSERT; kind++) {
+        _CrtSetReportMode(kind, _CRTDBG_MODE_FILE | _CRTDBG_MODE_DEBUG);
+        _CrtSetReportFile(kind, _CRTDBG_FILE_STDERR);
+    }
+}
+#endif
 
 #define TIMER_BLINK      1
 #define TIMER_SCAN       3
@@ -510,6 +525,102 @@ UTEST(Edit, CtrlASelectsAllAndCopies)
     CloseClipboard();
 }
 
+UTEST(Edit, SelectAllCoversTrailingEmptyLine)
+{
+    ASSERT_TRUE(env_ensure());
+    /* a file ending "\r\n\r\n" (1.hx shape): the index closes with the
+     * empty unterminated line; select-all runs to its start, covering
+     * the file's final EOL */
+    open_text("ab\r\n\r\n");
+    ASSERT_EQ(3, g_doc->line_count);
+    ASSERT_TRUE(line_is(2, ""));
+    exec(BRED4CMD_SELECT_ALL, false);
+    BrdView v = cur_view();
+    ASSERT_TRUE(v.has_selection);
+    ASSERT_EQ(0, v.sel_row0);
+    ASSERT_EQ(0, v.sel_col0);
+    ASSERT_EQ(2, v.sel_row1);           /* the trailing empty line */
+    ASSERT_EQ(0, v.sel_col1);
+    ASSERT_EQ(2, v.caret_row);
+    ASSERT_EQ(0, v.caret_col);
+    ASSERT_EQ((int)BRD_SEL_STREAM, (int)v.sel_mode);
+
+    /* copy takes both final EOLs; the trailing line adds no bytes */
+    exec(BRED4CMD_COPY, false);
+    if (OpenClipboard(g_edit)) {
+        HANDLE h = GetClipboardData(CF_UNICODETEXT);
+        if (h) {
+            const WCHAR *w = (const WCHAR *)GlobalLock(h);
+            ASSERT_TRUE(w != NULL);
+            ASSERT_EQ(0, lstrcmpW(w, L"ab\r\n\r\n"));
+            GlobalUnlock(h);
+        }
+        CloseClipboard();
+    }
+}
+
+UTEST(Edit, ShiftDownStepsThroughFinalEols)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("ab\r\n\r\n");                    /* ab CRLF, "" CRLF, "" NONE */
+    exec(BRED4CMD_LINE_END, false);
+    BrdView v = cur_view();
+    ASSERT_EQ(2, v.caret_col);
+    exec(BRED4CMD_LINE_DOWN, true);
+    v = cur_view();
+    ASSERT_EQ(1, v.caret_row);
+    ASSERT_EQ(0, v.caret_col);
+    ASSERT_TRUE(v.has_selection);
+    ASSERT_EQ(0, v.sel_row0);
+    ASSERT_EQ(1, v.caret_row);
+    exec(BRED4CMD_LINE_DOWN, true);
+    v = cur_view();
+    ASSERT_EQ(2, v.caret_row);          /* the trailing empty line */
+    ASSERT_EQ(0, v.caret_col);
+    /* the extend leaves a selection: a Backspace under it would delete
+     * the selection, so collapse to the bare caret first */
+    exec(BRED4CMD_DOC_END, false);
+    /* Backspace merges the empty line in: the line above inherits the
+     * removed line's NONE terminator (the file loses its final EOL) */
+    exec(BRED4CMD_DELETE_BACK, false);
+    v = cur_view();
+    ASSERT_EQ(2, g_doc->line_count);
+    ASSERT_EQ(1, v.caret_row);
+    ASSERT_EQ(0, v.caret_col);
+    ASSERT_EQ((int)BRD_EOL_NONE, (int)brd_doc_line(g_doc, 1)->eol);
+    /* Ctrl+Z restores the doc exactly, trailing line included */
+    exec(BRED4CMD_UNDO, false);
+    ASSERT_EQ(3, g_doc->line_count);
+    ASSERT_EQ((int)BRD_EOL_CRLF, (int)brd_doc_line(g_doc, 0)->eol);
+    ASSERT_EQ((int)BRD_EOL_CRLF, (int)brd_doc_line(g_doc, 1)->eol);
+    ASSERT_EQ((int)BRD_EOL_NONE, (int)brd_doc_line(g_doc, 2)->eol);
+    /* and the merge repeats: down to the unterminated single line */
+    exec(BRED4CMD_DELETE_BACK, false);
+    exec(BRED4CMD_DELETE_BACK, false);
+    v = cur_view();
+    ASSERT_EQ(1, g_doc->line_count);
+    ASSERT_EQ(0, v.caret_row);
+    ASSERT_EQ(2, v.caret_col);
+}
+
+/* an unterminated file gains no trailing line: everything clamps to
+ * the last row, Ctrl+End = its end */
+UTEST(Edit, UnterminatedFileHasNoTrailingLine)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("ab");
+    ASSERT_EQ(1, g_doc->line_count);
+    exec(BRED4CMD_DOC_END, false);
+    BrdView v = cur_view();
+    ASSERT_EQ(0, v.caret_row);
+    ASSERT_EQ(2, v.caret_col);
+    exec(BRED4CMD_LINE_DOWN, true);
+    v = cur_view();
+    ASSERT_EQ(0, v.caret_row);
+    ASSERT_EQ(2, v.caret_col);          /* bound jump, no row below */
+    ASSERT_FALSE(v.has_selection);
+}
+
 UTEST(Edit, PasteSplitsLinesAndUndoesAsOne)
 {
     ASSERT_TRUE(env_ensure());
@@ -642,6 +753,13 @@ UTEST(Edit, AutoscrollRampsWithLimitAndSurvivesMouseFlood)
 UTEST_STATE();
 int main(int argc, const char *const argv[])
 {
+#ifdef _DEBUG
+    crt_reports_to_stderr();
+#endif
+    win_log_init();
+    /* utest prints [ RUN ] markers to stdout, fully buffered when piped:
+     * they must survive a crash to name the test under the segfault */
+    setvbuf(stdout, NULL, _IONBF, 0);
     int rc = utest_main(argc, argv);
     doc_free();
     if (g_edit) DestroyWindow(GetParent(g_edit));

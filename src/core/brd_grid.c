@@ -260,6 +260,50 @@ uint32_t brd_grid_line_cells(BrdDoc *doc, int row)
     return cell;
 }
 
+uint32_t brd_grid_cell_of_col(BrdDoc *doc, int row, uint32_t col)
+{
+    /* exact cell coordinate of a byte column for cols outside a
+     * windowed map: walk clusters from the nearest landmark at or
+     * before col, bounded by the mark spacing; milestones passed on
+     * the way are recorded so repeated lookups get cheaper. A col
+     * inside a cluster resolves to that cluster's start cell (same
+     * contract as the in-slice col_to_x). */
+    if (col == 0) return 0;
+    BrdLine *line = brd_doc_line(doc, row);
+    if (!line) return 0;
+    BrdLineBytes lb = brd_doc_line_bytes(doc, row);
+    if (!lb.ptr || col >= lb.len) return brd_grid_line_cells(doc, row);
+
+    uint32_t byte = 0, cell = 0;
+    BrdDeriv *d = line->deriv;
+    if (d && d->mark_count) {
+        uint32_t lo = 0, hi = d->mark_count;
+        while (lo < hi) {
+            uint32_t mid = lo + (hi - lo) / 2;
+            if (d->mark_byte[mid] <= col) lo = mid + 1;
+            else                          hi = mid;
+        }
+        if (lo > 0) {
+            byte = d->mark_byte[lo - 1];
+            cell = d->mark_cell[lo - 1];
+        }
+    }
+
+    uint32_t off = byte;
+    for (;;) {
+        if (off >= col) break;
+        BrdCluster c;
+        if (!brd_cluster_next(lb.ptr, lb.len, off, BRD_TAB_SIZE, cell, &c))
+            break;
+        uint32_t step_start = cell;
+        off += c.byte_len;
+        cell += c.cells;
+        if (d) mark_record(d, cell, off);
+        if (off > col) return step_start;
+    }
+    return cell;
+}
+
 void brd_grid_recompute_max_cells(BrdDoc *doc)
 {
     uint32_t c, m = 0;

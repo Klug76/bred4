@@ -176,6 +176,7 @@ static float cell_of_col(EditState *st, int row, int col)
 {
     float cw, lh, pl, pt, pr;
     get_geo(st, &cw, &lh, &pl, &pt, &pr);
+    if (row < 0 || row >= st->view.doc->line_count) return 0.0f;
     float x = st->vt->col_to_x(st->renderer, &st->view, row, col);
     return (x - pl) / cw + (float)st->view.h_scroll;
 }
@@ -200,7 +201,7 @@ static void goal_of_caret(EditState *st)
     BrdView *v = &st->view;
     if (v->sel_mode == BRD_SEL_BLOCK)
         st->goal_cell = (float)v->caret_cell;
-    else if (v->doc && v->caret_row < v->doc->line_count)
+    else if (v->doc)
         st->goal_cell = cell_of_col(st, v->caret_row, v->caret_col);
 }
 
@@ -216,8 +217,8 @@ static void set_caret(EditState *st, int row, int col, bool update_goal)
 {
     BrdView *v = &st->view;
     if (!v->doc) return;
-    if (row < 0) row = 0;
     if (row >= v->doc->line_count) row = v->doc->line_count - 1;
+    if (row < 0) row = 0;
     int len = (int)brd_doc_line_len(v->doc, row);
     if (col < 0) col = 0;
     if (col > len) col = len;
@@ -414,7 +415,6 @@ static void type_enter(EditState *st)
         brd_doc_end_group(doc);
     } else {
         brd_doc_enter(doc, row, col, &ei, &nr, &nc);
-        (void)row; (void)col;
     }
     after_edit(st, nr, nc);
 }
@@ -999,6 +999,8 @@ static void edit_exec(EditState *st, WinEditCmd cmd, bool extend)
         BrdView *v = &st->view;
         if (!v->doc) return;
         drop_block(st);
+        /* everything including the file's final EOL: the trailing empty
+         * line is part of the document (as in VS Code) */
         int last = v->doc->line_count - 1;
         brd_view_set_stream(v, 0, 0, last, line_len_of(st, last));
         set_caret(st, last, line_len_of(st, last), true);
@@ -1107,7 +1109,8 @@ static void pixel_to_point(EditState *st, int x, int y, int *row, int *col)
     get_geo(st, &cw, &lh, &pl, &pt, &pr);
     int r = v->v_scroll + (int)(((float)y - pt) / lh);
     if (r < 0) r = 0;
-    if (r >= v->doc->line_count) r = v->doc->line_count - 1;
+    if (r >= v->doc->line_count)
+        r = v->doc->line_count - 1;   /* below the document: the trailing line */
     *row = r;
     *col = st->vt->pixel_to_col(st->renderer, v, r, (float)x);
 }

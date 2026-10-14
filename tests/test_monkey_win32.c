@@ -359,8 +359,14 @@ UTEST(Monkey, sample_lang_jpRandomOps)
             if (op % 250 == 249) {
                 BrdView v = cur_view();
                 ASSERT_TRUE(g_doc->line_count >= 1);
-                ASSERT_TRUE(v.caret_row >= 0);
+                /* the caret never leaves the document */
                 ASSERT_TRUE(v.caret_row < g_doc->line_count);
+                ASSERT_TRUE(v.caret_col <=
+                    (int)brd_doc_line_len(g_doc, v.caret_row));
+                /* the document always closes with an unterminated line */
+                ASSERT_EQ((int)BRD_EOL_NONE,
+                          (int)brd_doc_line(g_doc,
+                                            g_doc->line_count - 1)->eol);
             }
         }
 

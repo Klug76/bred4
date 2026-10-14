@@ -47,12 +47,19 @@ UTEST(file, MixedEolUtf8)
     brd_file_close(f);
 }
 
-UTEST(file, FileEndingWithEolHasNoExtraEmptyLine)
+UTEST(file, FileEndingWithEolGetsTrailingEmptyLine)
 {
     const uint8_t raw[] = "a\r\n";
     BrdFile *f = make_file_n(raw, 3);
-    ASSERT_EQ(1, f->line_count);
+    ASSERT_EQ(2, f->line_count);
+    ASSERT_EQ(0u, f->raw_lines[0].off);
+    ASSERT_EQ(1u, f->raw_lines[0].len);
     ASSERT_EQ(BRD_EOL_CRLF, f->raw_lines[0].eol);
+    /* the index closes with the empty unterminated line (len 0, 0 bytes
+     * on save) */
+    ASSERT_EQ(3u, f->raw_lines[1].off);
+    ASSERT_EQ(0u, f->raw_lines[1].len);
+    ASSERT_EQ(BRD_EOL_NONE, f->raw_lines[1].eol);
     brd_file_close(f);
 }
 
@@ -121,11 +128,14 @@ UTEST(file, Utf8BomSkipped)
     BrdFile *f = make_file_n(raw, sizeof raw - 1);
     ASSERT_EQ(BRD_ENC_UTF8, f->encoding);
     ASSERT_EQ(3, f->bom_len);
-    ASSERT_EQ(2, f->line_count);
+    ASSERT_EQ(3, f->line_count);          /* trailing empty line */
     ASSERT_EQ(3u, f->raw_lines[0].off);   /* after BOM */
     ASSERT_EQ(1u, f->raw_lines[0].len);
     ASSERT_EQ(5u, f->raw_lines[1].off);
     ASSERT_EQ(1u, f->raw_lines[1].len);
+    ASSERT_EQ(7u, f->raw_lines[2].off);
+    ASSERT_EQ(0u, f->raw_lines[2].len);
+    ASSERT_EQ(BRD_EOL_NONE, f->raw_lines[2].eol);
     brd_file_close(f);
 }
 
@@ -178,7 +188,7 @@ UTEST(file, Utf16LeBomAndScan)
     ASSERT_EQ(BRD_ENC_UTF16_LE, f->encoding);
     ASSERT_EQ(2, f->bom_len);
     ASSERT_FALSE(f->is_binary);   /* NULs in UTF-16 are normal */
-    ASSERT_EQ(2, f->line_count);
+    ASSERT_EQ(3, f->line_count);  /* trailing empty line */
 
     ASSERT_EQ(2u, f->raw_lines[0].off);
     ASSERT_EQ(2u, f->raw_lines[0].len);
@@ -187,6 +197,10 @@ UTEST(file, Utf16LeBomAndScan)
     ASSERT_EQ(8u, f->raw_lines[1].off);
     ASSERT_EQ(2u, f->raw_lines[1].len);
     ASSERT_EQ(BRD_EOL_LF, f->raw_lines[1].eol);
+
+    ASSERT_EQ(12u, f->raw_lines[2].off);   /* after BOM + the final LF */
+    ASSERT_EQ(0u, f->raw_lines[2].len);
+    ASSERT_EQ(BRD_EOL_NONE, f->raw_lines[2].eol);
     brd_file_close(f);
 }
 

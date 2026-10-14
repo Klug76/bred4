@@ -98,6 +98,12 @@ void brd_grid_slice(const BrdDeriv *d, uint32_t first, uint32_t span,
 /* Whole-line cell count (fills the lazy line->cells scalar). */
 uint32_t brd_grid_line_cells(BrdDoc *doc, int row);
 
+/* Exact cell coordinate of a byte column. Walks clusters from the
+ * nearest landmark at or before col (bounded by the mark spacing; from
+ * byte 0 when the line has no landmarks yet). Serves carets/selection
+ * resolving to columns outside the current map window. */
+uint32_t brd_grid_cell_of_col(BrdDoc *doc, int row, uint32_t col);
+
 /* Recompute doc->max_cells from all lines. O(file); call after load. */
 void brd_grid_recompute_max_cells(BrdDoc *doc);
 
