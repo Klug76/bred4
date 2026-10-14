@@ -66,6 +66,7 @@ static UINT window_dpi(HWND wnd)
 }
 
 static void kill_seal(EditState *st);
+static void word_move(EditState *st, int dir, int *row, int *col);
 
 /* ── geometry / scroll ─────────────────────────────────────────────── */
 
@@ -510,6 +511,47 @@ static void delete_fwd(EditState *st)
     after_edit(st, row, col);
 }
 
+/* Ctrl+Backspace / Ctrl+Del: remove what ONE word-move press crosses
+ * (byte-run boundary of brd_word); a selection wins like plain Del. */
+static void delete_word(EditState *st, bool fwd)
+{
+    BrdView *v = &st->view;
+    BrdDoc *doc = v->doc;
+    if (!doc) return;
+
+    if (v->sel_mode == BRD_SEL_BLOCK) drop_block(st);
+
+    if (v->has_selection) {
+        delete_selection(st);
+        after_edit(st, v->caret_row, v->caret_col);
+        return;
+    }
+
+    int row = v->caret_row, col = v->caret_col;
+    int trow = row, tcol = col;
+    word_move(st, fwd ? +1 : -1, &trow, &tcol);
+
+    BrdEditInfo ei;
+    int nr, nc;
+    if (trow == row) {
+        int count = fwd ? tcol - col : col - tcol;
+        if (count < 1) return;
+        if (fwd) {
+            brd_doc_delete_fwd(doc, row, col, count, &ei);
+            after_edit(st, row, col);
+        } else {
+            brd_doc_backspace(doc, row, col, count, &ei, &nr, &nc);
+            after_edit(st, nr, nc);
+        }
+    } else if (fwd) {
+        brd_doc_delete_fwd(doc, row, col, 1, &ei);
+        after_edit(st, row, col);
+    } else {
+        brd_doc_backspace(doc, row, 0, 1, &ei, &nr, &nc);
+        after_edit(st, nr, nc);
+    }
+}
+
 /* Ctrl+Y: delete whole lines. STREAM selection → its rows; last line of
  * the document only clears (its EOL has no successor to merge with). */
 static void delete_line(EditState *st)
@@ -815,6 +857,7 @@ static void exec_move(EditState *st, WinEditCmd cmd, bool extend)
         bool to_start =
             cmd == BRED4CMD_CHAR_LEFT || cmd == BRED4CMD_WORD_LEFT
          || cmd == BRED4CMD_LINE_UP || cmd == BRED4CMD_PAGE_UP
+         || cmd == BRED4CMD_SCREEN_TOP
          || cmd == BRED4CMD_LINE_START || cmd == BRED4CMD_DOC_START;
         set_caret(st, to_start ? v->sel_row0 : v->sel_row1,
                   to_start ? v->sel_col0 : v->sel_col1, true);
@@ -891,6 +934,17 @@ static void exec_move(EditState *st, WinEditCmd cmd, bool extend)
         }
         moved = true;
         break;
+    case BRED4CMD_SCREEN_TOP:
+    case BRED4CMD_SCREEN_BOTTOM: {
+        vertical = true;
+        row = cmd == BRED4CMD_SCREEN_TOP
+            ? v->v_scroll
+            : v->v_scroll + visible_rows(st) - 1;
+        if (row >= doc->line_count) row = doc->line_count - 1;
+        col = col_of_cell(st, row, st->goal_cell);
+        moved = true;
+        break;
+    }
     case BRED4CMD_LINE_START:
         col = 0;
         moved = true;
@@ -972,6 +1026,8 @@ static void edit_exec(EditState *st, WinEditCmd cmd, bool extend)
     case BRED4CMD_LINE_END:
     case BRED4CMD_DOC_START:
     case BRED4CMD_DOC_END:
+    case BRED4CMD_SCREEN_TOP:
+    case BRED4CMD_SCREEN_BOTTOM:
         exec_move(st, cmd, extend);
         return;
     case BRED4CMD_BLOCK_CHAR_LEFT:
@@ -988,6 +1044,12 @@ static void edit_exec(EditState *st, WinEditCmd cmd, bool extend)
         return;
     case BRED4CMD_DELETE_LINE:
         delete_line(st);
+        return;
+    case BRED4CMD_DELETE_WORD_BACK:
+        delete_word(st, false);
+        return;
+    case BRED4CMD_DELETE_WORD_FWD:
+        delete_word(st, true);
         return;
     case BRED4CMD_UNDO:
         undo_redo(st, false);
@@ -1041,6 +1103,24 @@ static void edit_exec(EditState *st, WinEditCmd cmd, bool extend)
     case BRED4CMD_PASTE:
         cmd_paste(st);
         return;
+    case BRED4CMD_SCROLL_LINE_UP:
+        scroll_to_rows(st, st->view.v_scroll - 1);
+        return;
+    case BRED4CMD_SCROLL_LINE_DOWN:
+        scroll_to_rows(st, st->view.v_scroll + 1);
+        return;
+    case BRED4CMD_SCROLL_PAGE_UP:
+        scroll_to_rows(st, st->view.v_scroll - visible_rows(st));
+        return;
+    case BRED4CMD_SCROLL_PAGE_DOWN:
+        scroll_to_rows(st, st->view.v_scroll + visible_rows(st));
+        return;
+    case BRED4CMD_SCROLL_CHAR_LEFT:
+        scroll_to_cells(st, st->view.h_scroll - 1);
+        return;
+    case BRED4CMD_SCROLL_CHAR_RIGHT:
+        scroll_to_cells(st, st->view.h_scroll + 1);
+        return;
     default:
         return;
     }
@@ -1056,16 +1136,27 @@ static const struct { UINT vk; WORD mods; WinEditCmd cmd; } k_hotkeys[] = {
     { 'C', HKMOD_CTRL,               BRED4CMD_COPY },
     { 'X', HKMOD_CTRL,               BRED4CMD_CUT },
     { 'V', HKMOD_CTRL,               BRED4CMD_PASTE },
+    { VK_DELETE, HKMOD_SHIFT,        BRED4CMD_CUT },
+    { VK_INSERT, HKMOD_CTRL,         BRED4CMD_COPY },
+    { VK_INSERT, HKMOD_SHIFT,        BRED4CMD_PASTE },
     { VK_ESCAPE, 0,                  BRED4CMD_CLEAR_SELECTION },
     { VK_INSERT, 0,                  BRED4CMD_TOGGLE_OVERWRITE },
     { '8', HKMOD_CTRL,               BRED4CMD_TOGGLE_INVISIBLES },
     { '9', HKMOD_CTRL,               BRED4CMD_TOGGLE_CROSSHAIR },
     { VK_BACK, 0,                    BRED4CMD_DELETE_BACK },
+    { VK_BACK, HKMOD_CTRL,           BRED4CMD_DELETE_WORD_BACK },
+    { VK_DELETE, HKMOD_CTRL,         BRED4CMD_DELETE_WORD_FWD },
     { VK_DELETE, 0,                  BRED4CMD_DELETE_FWD },
-    { VK_LEFT,  HKMOD_ALT,           BRED4CMD_BLOCK_CHAR_LEFT },
-    { VK_RIGHT, HKMOD_ALT,           BRED4CMD_BLOCK_CHAR_RIGHT },
+    { VK_LEFT,  HKMOD_ALT,           BRED4CMD_SCROLL_CHAR_LEFT },
+    { VK_RIGHT, HKMOD_ALT,           BRED4CMD_SCROLL_CHAR_RIGHT },
     { VK_UP,    HKMOD_ALT,           BRED4CMD_BLOCK_LINE_UP },
     { VK_DOWN,  HKMOD_ALT,           BRED4CMD_BLOCK_LINE_DOWN },
+    { VK_UP,    HKMOD_CTRL,          BRED4CMD_SCROLL_LINE_UP },
+    { VK_DOWN,  HKMOD_CTRL,          BRED4CMD_SCROLL_LINE_DOWN },
+    { VK_PRIOR, HKMOD_ALT,           BRED4CMD_SCROLL_PAGE_UP },
+    { VK_NEXT,  HKMOD_ALT,           BRED4CMD_SCROLL_PAGE_DOWN },
+    { VK_PRIOR, HKMOD_CTRL,          BRED4CMD_SCREEN_TOP },
+    { VK_NEXT,  HKMOD_CTRL,          BRED4CMD_SCREEN_BOTTOM },
     { VK_LEFT,  HKMOD_CTRL,          BRED4CMD_WORD_LEFT },
     { VK_RIGHT, HKMOD_CTRL,          BRED4CMD_WORD_RIGHT },
     { VK_LEFT,  0,                   BRED4CMD_CHAR_LEFT },
@@ -1646,6 +1737,7 @@ void win_edit_set_doc(HWND edit, BrdDoc *doc)
     v->caret_row = 0;
     v->caret_col = 0;
     v->caret_cell = -1;
+    goal_of_caret(st);
     v->overwrite = false;
     brd_view_clear_selection(v);
     clamp_scroll(st);

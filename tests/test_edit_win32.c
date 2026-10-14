@@ -750,6 +750,143 @@ UTEST(Edit, AutoscrollRampsWithLimitAndSurvivesMouseFlood)
     resize_edit(1184, 361);
 }
 
+UTEST(Edit, CtrlBackspaceDeletesOneWordRun)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("foo bar baz");
+    click_at_cell(0, 7.5f);                      /* after "bar" */
+    exec(BRED4CMD_DELETE_WORD_BACK, false);
+    ASSERT_TRUE(line_is(0, "foo  baz"));
+    ASSERT_EQ(4, cur_view().caret_col);
+    exec(BRED4CMD_DELETE_WORD_BACK, false);      /* the space run */
+    ASSERT_TRUE(line_is(0, "foo baz"));
+    ASSERT_EQ(3, cur_view().caret_col);
+    exec(BRED4CMD_DELETE_WORD_BACK, false);
+    ASSERT_TRUE(line_is(0, " baz"));
+    ASSERT_EQ(0, cur_view().caret_col);
+    exec(BRED4CMD_DELETE_WORD_BACK, false);      /* at (0,0): no-op */
+    ASSERT_TRUE(line_is(0, " baz"));
+    exec(BRED4CMD_UNDO, false);
+    ASSERT_TRUE(line_is(0, "foo bar baz"));
+}
+
+UTEST(Edit, CtrlDeleteDeletesWordAndMerges)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("foo bar");
+    exec(BRED4CMD_DELETE_WORD_FWD, false);       /* "foo" */
+    ASSERT_TRUE(line_is(0, " bar"));
+    ASSERT_EQ(0, cur_view().caret_col);
+    exec(BRED4CMD_DELETE_WORD_FWD, false);       /* the space run */
+    ASSERT_TRUE(line_is(0, "bar"));
+    exec(BRED4CMD_DELETE_WORD_FWD, false);
+    ASSERT_TRUE(line_is(0, ""));
+
+    open_text("foo\r\nbar");
+    exec(BRED4CMD_LINE_END, false);              /* (0,3) */
+    exec(BRED4CMD_DELETE_WORD_FWD, false);       /* EOL edge: merge */
+    ASSERT_EQ(1, g_doc->line_count);
+    ASSERT_TRUE(line_is(0, "foobar"));
+    exec(BRED4CMD_UNDO, false);
+    ASSERT_EQ(2, g_doc->line_count);
+    ASSERT_TRUE(line_is(1, "bar"));
+
+    exec(BRED4CMD_LINE_DOWN, false);             /* sticky goal 3 → (1,3) */
+    ASSERT_EQ(1, cur_view().caret_row);
+    exec(BRED4CMD_DELETE_WORD_BACK, false);      /* deletes "bar" itself */
+    ASSERT_EQ(2, g_doc->line_count);
+    ASSERT_TRUE(line_is(1, ""));
+    exec(BRED4CMD_DELETE_WORD_BACK, false);      /* (1,0): merges upward */
+    ASSERT_EQ(1, g_doc->line_count);
+    ASSERT_TRUE(line_is(0, "foo"));
+    ASSERT_EQ(3, cur_view().caret_col);
+}
+
+UTEST(Edit, ScreenTopBottomJumpsToViewportEdges)
+{
+    ASSERT_TRUE(env_ensure());
+    static char many[200 * 3 + 1];
+    memset(many, 0, sizeof(many));
+    for (int i = 0; i < 200; i++) memcpy(many + 3 * i, "x\r\n", 3);
+    open_text(many);
+
+    SCROLLINFO si;
+    memset(&si, 0, sizeof(si));
+    si.cbSize = sizeof(si);
+    si.fMask  = SIF_POS | SIF_TRACKPOS;
+    si.nPos = si.nTrackPos = 50;
+    SetScrollInfo(g_edit, SB_VERT, &si, TRUE);
+    SendMessageW(g_edit, WM_VSCROLL, SB_THUMBTRACK, 0);
+    ASSERT_EQ(50, cur_view().v_scroll);
+
+    float cw, lh, pl, pt, pr;
+    win_edit_debug_geometry(g_edit, g_doc, &cw, &lh, &pl, &pt, &pr);
+    RECT rc;
+    GetClientRect(g_edit, &rc);
+    int rows = (int)(((float)rc.bottom - pt) / lh);
+    if (rows < 1) rows = 1;
+    (void)cw; (void)pl; (void)pr;
+
+    exec(BRED4CMD_SCREEN_BOTTOM, false);
+    BrdView v = cur_view();
+    ASSERT_EQ(50 + rows - 1, v.caret_row);
+    ASSERT_EQ(0, v.caret_col);
+    exec(BRED4CMD_SCREEN_TOP, false);
+    v = cur_view();
+    ASSERT_EQ(50, v.caret_row);
+    ASSERT_EQ(0, v.caret_col);
+
+    exec(BRED4CMD_SCREEN_BOTTOM, true);          /* Shift = stream extend */
+    v = cur_view();
+    ASSERT_TRUE(v.has_selection);
+    ASSERT_EQ(50, v.sel_row0);
+    ASSERT_EQ(50 + rows - 1, v.sel_row1);
+}
+
+UTEST(Edit, ScrollKeysLeaveTheCaretAlone)
+{
+    ASSERT_TRUE(env_ensure());
+    static char many[200 * 3 + 1];
+    memset(many, 0, sizeof(many));
+    for (int i = 0; i < 200; i++) memcpy(many + 3 * i, "x\r\n", 3);
+    open_text(many);
+
+    exec(BRED4CMD_SCROLL_LINE_DOWN, false);
+    BrdView v = cur_view();
+    ASSERT_EQ(1, v.v_scroll);
+    ASSERT_EQ(0, v.caret_row);
+    ASSERT_EQ(0, v.caret_col);
+
+    exec(BRED4CMD_SCROLL_PAGE_DOWN, false);
+    ASSERT_TRUE(cur_view().v_scroll > 2);
+    for (int i = 0; i < 50; i++) exec(BRED4CMD_SCROLL_PAGE_DOWN, false);
+    float cw, lh, pl, pt, pr;
+    win_edit_debug_geometry(g_edit, g_doc, &cw, &lh, &pl, &pt, &pr);
+    RECT rc;
+    GetClientRect(g_edit, &rc);
+    int rows = (int)(((float)rc.bottom - pt) / lh);
+    if (rows < 1) rows = 1;
+    ASSERT_EQ(g_doc->line_count - rows + 3, cur_view().v_scroll);  /* clamp */
+    v = cur_view();
+    ASSERT_EQ(0, v.caret_row);
+    ASSERT_EQ(0, v.caret_col);
+
+    exec(BRED4CMD_SCROLL_PAGE_UP, false);
+    ASSERT_TRUE(cur_view().v_scroll < g_doc->line_count);
+
+    /* Alt+Left via the hotkey table scrolls horizontally */
+    open_narrow_long_line();
+    exec(BRED4CMD_LINE_END, false);
+    int h0 = (int)cur_view().h_scroll;
+    ASSERT_TRUE(h0 > 0);
+    SendMessageW(g_edit, WM_SYSKEYDOWN, VK_LEFT, (LPARAM)KF_ALTDOWN);
+    ASSERT_EQ(h0 - 1, (int)cur_view().h_scroll);
+    exec(BRED4CMD_SCROLL_CHAR_RIGHT, false);
+    ASSERT_EQ(h0, (int)cur_view().h_scroll);
+    v = cur_view();
+    ASSERT_EQ(300, v.caret_col);
+    resize_edit(1184, 361);
+}
 UTEST_STATE();
 int main(int argc, const char *const argv[])
 {

@@ -1725,3 +1725,80 @@ test_render — `selection_empty_last_line_eol_zone` 3 строки + set_stream
 src/core/brd_file.{h,c} brd_doc.{h,c}; src/platform/win32/win_edit.c;
 src/render/win_edit_renderer_d2d.c; tests/test_brd_file.c test_brd_doc.c
 test_edit_win32.c test_render_win32.c test_monkey_win32.c.
+
+## 2026-10-15 (01:00) — bred3_r1: экспорт rev 1, индекс туда; сравнение клавиатуры bred3/bred4
+
+Уточнение истории bred3: E:\cpp\bred3 = rev 1 (импорт 2015, единственная ревизия) +
+незакоммиченная полузаброшенная переделка (KLiteral-стаб с пустым on_WM_KEYDOWN,
+win_objects.h в дереве вообще нет). Последнее рабочее дерево получено экспортом
+`svn export -r BASE E:\cpp\bred3 E:\cpp\bred3_r1` (43 файла, без .svn/.vs/DebugW;
+svn+ssh из сессии недоступен — экспорт из локальных pristine). Настоящий движок bred3 —
+Old/renderer.cpp: translate_accels (bCtrlK → hEdKAccel, однобуквенный префикс Ctrl+K),
+таблицы IDR_ED_ACCEL/IDR_ED_K_ACCEL из Literal.rc, загрузка в Old/util.cpp.
+E:\cpp\bred3\.serena удалён; serena-bred3 теперь --project E:\cpp\bred3_r1
+(.serena/project.yml: cpp, read_only; Old индексируется — там движок). Перезапуск сессии.
+
+Клавиатура (bred3: Literal.rc + Old/renderer.cpp; bred4: win_edit.c k_hotkeys,
+exec_hotkey shift-blind pass, WM_char). Совпадает: стрелки/Home/End/PgUp/PgDn (+выделение
+Shift), Ctrl+Home/End, Ctrl+←/→, BS, Del, Ctrl+C/X/V, Ctrl+A, Ctrl+Y, Ctrl+Z и Alt+BS
+(undo), Shift+Alt+BS и Ctrl+Shift+Z (redo), Insert, Tab, Enter.
+
+Различия. Только у bred3: Ctrl+Backspace/Ctrl+Del (delete word); Ctrl+K-префикс →
+C/V/Y/H (copy/move блок, delete selection, unselect; и с Ctrl); скролл без каретки
+Ctrl+↑↓, Alt+←→, Alt+PgUp/PgDn; Ctrl+PgUp/PgDn (верх/низ экрана + Shift-выделение);
+Ctrl+Tab (след. окно), Ctrl+Divide (сплит), Ctrl+Num5 (select all); VK_F16→BS
+(легаси); alias'ы CUA-эпохи Shift+Del/Ctrl+Ins/Shift+Ins; вертикальное выделение =
+Shift+Alt-матрица (стрелки/H/E/PgUp/PgDn + Ctrl-варианты); Tab = символ (Shift+Tab тоже);
+прикладной слой IDR_MAIN_ACCEL: Ctrl+N/O/S/P, Ctrl+F/H, F3/Shift+F3, Ctrl+W,
+Ctrl+Alt+V, F5, Alt+Enter, Ctrl+NumpadSub/Add (шрифт), F9, F4. Только у bred4:
+Esc = снять выделение; Shift+Tab = outdent; Ctrl+8/Ctrl+9 (invisibles/crosshair);
+блок = Alt+стрелки (угол блока, без Shift); прикладного слоя нет (M7 в планах).
+
+## 2026-10-15 (01:25) — Перенос bred3-клавиш: word-del, скролл без каретки, экран-jumps, CUA-alias'ы
+
+Список различий сохранён: docs/notes/keys_bred3_vs_bred4.md. Перенесено (запрос автора):
+Ctrl+Backspace/Ctrl+Del; Ctrl+↑/↓, Alt+←/→, Alt+PgUp/PgDn (скролл без каретки);
+Ctrl+PgUp/PgDn (каретка к верху/низу экрана, +Shift = выделение); Shift+Del (cut),
+Ctrl+Ins (copy), Shift+Ins (paste).
+
+**win_edit.h**: новые команды DELETE_WORD_BACK/FWD, SCREEN_TOP/BOTTOM,
+SCROLL_LINE_* / SCROLL_CHAR_* / SCROLL_PAGE_*.
+
+**win_edit.c**:
+- delete_word(): граница слова = то, что пересекает ОДИН ход Ctrl+←/→ (классовый
+  прогон brd_word — в bred4 движение по словам класс-прогонами, в bred3 смешанное
+  «слово+пробелы»; для самосогласованности взята семантика bred4). Вперёд —
+  brd_doc_delete_fwd, назад — brd_doc_backspace (push DELETE_BACK — иначе history
+  не слепляет серию и Ctrl+Z откатывает по одному прогону); selection > слово;
+  на границе строки = merge (как bs/del).
+- exec_move: SCREEN_TOP/BOTTOM (row = v_scroll / v_scroll+rows−1, колонка по
+  goal_cell; SCREEN_TOP в collapse-списке to_start).
+- edit_exec: скролл-команды — scroll_to_rows/cells (каретка не трогается,
+  выделение не трогается).
+- k_hotkeys: VK_DELETE+SHIFT→CUT, VK_INSERT+CTRL→COPY, VK_INSERT+SHIFT→PASTE,
+  VK_BACK+CTRL→DELETE_WORD_BACK, VK_DELETE+CTRL→DELETE_WORD_FWD, VK_↑↓+CTRL→скролл,
+  Alt+PgUp/PgDn→скролл-страница, Ctrl+PgUp/PgDn→SCREEN.
+  ЗАМЕНА: Alt+←/→ теперь скролл (было BLOCK_CHAR_LEFT/RIGHT — перемещение угла
+  блока по горизонтали потеряло hotkey; команды в enum остались (M7), блок
+  Alt+drag-мышью и Alt+↑/↓ не тронуты).
+- ИСПРАВЛЕН баг: win_edit_set_doc не сбрасывал EditState.goal_cell — sticky-столбец
+  перетекал из старого документа и при первом ↓/SCREEN прыжке каретку уводило по
+  чужой колонке (поймано тестом ScreenTopBottom как межтестовый flake).
+
+Тесты (test_edit_win32.c +4): CtrlBackspaceDeletesOneWordRun (три прогона,
+no-op в (0,0), один undo), CtrlDeleteDeletesWordAndMerges (fwd-прогоны, merge на
+EOL и Ctrl+BS-merge), ScreenTopBottomJumpsToViewportEdges (по v_scroll=50, +Shift
+= extend), ScrollKeysLeaveTheCaretAlone (+Alt+Left через WM_SYSKEYDOWN — таблица).
+
+Результаты: 30/30 test_edit_win32, 16/16 ctest, без warnings. SVN за пользователем:
+src/platform/win32/win_edit.{h,c}; docs/notes/keys_bred3_vs_bred4.md (новый);
+tests/test_edit_win32.c.
+
+Дополнение (01:37): новые команды включены и в monkey (test_monkey_win32.c):
+word-deletes — в бандл удалений (roll 36–39; DELETE_BACK сжался 39→36),
+скролл/экранные прыжки — новый бандл roll 94–98 (k_view_keys: SCROLL_* +
+SCREEN_*), plain-keys остался 98–99; шапка-комментарий обновлена. Прогон:
+monkey OK (undo-all byte-exact), ctest 16/16. Флейка: render.sample_minified_thumb_
+jump_cpu_cost падал дважды (worst 25.6/21.1 мс против порога 20) под фоновой
+нагрузкой (параллельные сеансы + два clangd), изолировано — 16.0/15.4 мс OK;
+к правкам клавиатуры отношения не имеет.

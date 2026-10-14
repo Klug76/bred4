@@ -2,9 +2,10 @@
  * tests/test_monkey_win32.c — headless "monkey at the keyboard".
  *
  * Opens assets/sample_lang_jp.hx in a hidden Bred4EditCtrl and fires a fixed-seed
- * random op stream: typing (ASCII/kana/CJK/astral), Enter/Tab, deletes,
- * caret moves (commands and raw WM_KEYDOWN VKs), mouse clicks, wheel
- * scroll/zoom, block corners, clipboard, undo/redo, scan/blink timer pumps.
+ * random op stream: typing (ASCII/kana/CJK/astral), Enter/Tab, deletes and
+ * word deletes, caret moves (commands and raw WM_KEYDOWN VKs), mouse clicks,
+ * wheel scroll/zoom, scroll-only keys and screen jumps, block corners,
+ * clipboard, undo/redo, scan/blink timer pumps.
  * Halfway through and at the end the whole history is undone; the document
  * must then byte-match the untouched BrdFile raw bytes (lines + EOLs, 1:1).
  * Seed is overridable via BRED4_MONKEY_SEED for reproduction.
@@ -212,8 +213,11 @@ static void monkey_op(void)
         send_char(L'\r');
     } else if (roll < 29) {
         send_char(L'\t');
-    } else if (roll < 39) {
+    } else if (roll < 36) {
         exec(BRED4CMD_DELETE_BACK, false);
+    } else if (roll < 39) {
+        exec(rnd_below(2) ? BRED4CMD_DELETE_WORD_BACK
+                          : BRED4CMD_DELETE_WORD_FWD, false);
     } else if (roll < 49) {
         exec(BRED4CMD_DELETE_FWD, false);
     } else if (roll < 52) {
@@ -250,6 +254,16 @@ static void monkey_op(void)
         exec(rnd_below(2) ? BRED4CMD_COPY : BRED4CMD_CUT, false);
     } else if (roll < 94 && g_clip_ok) {
         exec(BRED4CMD_PASTE, false);
+    } else if (roll < 98) {
+        static const WinEditCmd k_view_keys[] = {
+            BRED4CMD_SCROLL_LINE_UP,    BRED4CMD_SCROLL_LINE_DOWN,
+            BRED4CMD_SCROLL_CHAR_LEFT,  BRED4CMD_SCROLL_CHAR_RIGHT,
+            BRED4CMD_SCROLL_PAGE_UP,    BRED4CMD_SCROLL_PAGE_DOWN,
+            BRED4CMD_SCREEN_TOP,        BRED4CMD_SCREEN_BOTTOM,
+        };
+        exec(k_view_keys[rnd_below((int)sizeof(k_view_keys)
+                                   / (int)sizeof(k_view_keys[0]))],
+             false);
     } else {
         static const UINT k_edit_keys[] = { VK_BACK, VK_DELETE, VK_INSERT };
         send_key(k_edit_keys[rnd_below((int)(sizeof(k_edit_keys) / sizeof(k_edit_keys[0])))]);

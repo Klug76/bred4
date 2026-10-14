@@ -36,9 +36,13 @@ typedef enum {
     BRED4CMD_LINE_END,
     BRED4CMD_DOC_START,
     BRED4CMD_DOC_END,
+    BRED4CMD_SCREEN_TOP,            /* Ctrl+PgUp: first visible row       */
+    BRED4CMD_SCREEN_BOTTOM,         /* Ctrl+PgDn: last visible row        */
     BRED4CMD_DELETE_BACK,
     BRED4CMD_DELETE_FWD,
     BRED4CMD_DELETE_LINE,           /* Ctrl+Y                             */
+    BRED4CMD_DELETE_WORD_BACK,      /* Ctrl+Backspace                     */
+    BRED4CMD_DELETE_WORD_FWD,       /* Ctrl+Del                           */
     BRED4CMD_UNDO,
     BRED4CMD_REDO,
     BRED4CMD_SELECT_ALL,
@@ -50,6 +54,12 @@ typedef enum {
     BRED4CMD_COPY,
     BRED4CMD_CUT,
     BRED4CMD_PASTE,
+    BRED4CMD_SCROLL_LINE_UP,        /* Ctrl+Up: scroll, caret stays       */
+    BRED4CMD_SCROLL_LINE_DOWN,
+    BRED4CMD_SCROLL_CHAR_LEFT,      /* Alt+Left                           */
+    BRED4CMD_SCROLL_CHAR_RIGHT,
+    BRED4CMD_SCROLL_PAGE_UP,        /* Alt+PgUp                           */
+    BRED4CMD_SCROLL_PAGE_DOWN,
 } WinEditCmd;
 
 /* `extend` = Shift held: movement commands extend the selection from
