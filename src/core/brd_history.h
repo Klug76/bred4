@@ -60,7 +60,24 @@
  * combined cross-pane notification for the whole group instead of one
  * per underlying step (a profiled O(n²) trap in the prototype when
  * Ctrl+A→Del notified a sibling pane 300 times).
+ *
+ * Selection snapshots: begin_group_range() also carries the pane's
+ * selection+caret BEFORE the edit; it lands on the group's first entry
+ * (the one undo completes on). set_group_post() attaches the state AFTER
+ * a group to its last entry (the one redo completes on) — only commands
+ * that keep a selection alive call it. Both are value structs; history
+ * stays write-only at edit time (unlike per-traversal relinking).
  */
+
+/* Pane selection+caret at one moment. No pointers: records move on
+ * realloc. has_sel == false is the fallback flag (restore: clear). */
+typedef struct {
+    bool    has_sel;
+    bool    is_block;
+    int32_t sel_r0, sel_c0, sel_r1, sel_c1;  /* stream span, bytes  */
+    int32_t blk_r0, blk_c0, blk_r1, blk_c1;  /* block rect, cells   */
+    int32_t caret_row, caret_col, caret_cell;
+} BrdOpSelSnap;
 
 typedef enum {
     BRD_OP_INSERT      = 0,
@@ -95,6 +112,11 @@ typedef struct {
     int        range_row0, range_col0, range_row1, range_col1;
     bool       range_is_insert;      /* group's forward direction; undo is
                                        * the OPPOSITE, redo matches. */
+    BrdOpSelSnap pre_sel;            /* pane state before the edit;
+                                       * undo restores it when has_sel */
+    BrdOpSelSnap post_sel;           /* pane state after the edit (set by
+                                       * set_group_post); redo restores it
+                                       * when has_sel */
 } BrdUndoOp;
 
 typedef struct {
@@ -110,6 +132,8 @@ typedef struct {
     bool       pending_range;
     int        pending_row0, pending_col0, pending_row1, pending_col1;
     bool       pending_is_insert;
+    bool       pending_pre_set;
+    BrdOpSelSnap pending_pre;
 } BrdHistory;
 
 void brd_history_init(BrdHistory *h);
@@ -122,7 +146,12 @@ void brd_history_begin_group(BrdHistory *h);
 void brd_history_end_group(BrdHistory *h);
 
 void brd_history_begin_group_range(BrdHistory *h, int r0, int c0, int r1, int c1,
-                                    bool is_insert);
+                                   bool is_insert, const BrdOpSelSnap *pre);
+
+/* Attach the pane state AFTER the just-closed group to its last entry
+ * (call after end_group); redo restores it. NULL or has_sel == false:
+ * redo keeps falling back to clear. */
+void brd_history_set_group_post(BrdHistory *h, const BrdOpSelSnap *post);
 
 /* Push an operation, coalescing if possible.
  * text is copied into the pool; it must not point into the pool. */

@@ -313,6 +313,113 @@ UTEST(Edit, ShiftArrowsExtendAndPlainKeyCollapses)
     ASSERT_EQ(0, v.caret_col);
 }
 
+UTEST(Edit, UndoRestoresSelectionBeforeEdit)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("abc\r\ndef\r\nghi");
+    exec(BRED4CMD_LINE_DOWN, false);
+    exec(BRED4CMD_LINE_START, false);
+    exec(BRED4CMD_CHAR_RIGHT, false);            /* caret on 'e' */
+    exec(BRED4CMD_CHAR_RIGHT, true);
+    exec(BRED4CMD_CHAR_RIGHT, true);             /* "ef", caret at col 3 */
+    send_char('X');                              /* replaces the selection */
+    ASSERT_TRUE(line_is(1, "dX"));
+    ASSERT_FALSE(cur_view().has_selection);
+
+    exec(BRED4CMD_UNDO, false);                  /* Ctrl+Z */
+    ASSERT_TRUE(line_is(1, "def"));
+    BrdView v = cur_view();
+    ASSERT_TRUE(v.has_selection);
+    ASSERT_EQ((int)BRD_SEL_STREAM, (int)v.sel_mode);
+    ASSERT_EQ(1, v.sel_row0);
+    ASSERT_EQ(1, v.sel_col0);
+    ASSERT_EQ(1, v.sel_row1);
+    ASSERT_EQ(3, v.sel_col1);
+    ASSERT_EQ(1, v.caret_row);
+    ASSERT_EQ(3, v.caret_col);                   /* as it was pre-edit */
+    ASSERT_EQ(-1, v.caret_cell);
+
+    exec(BRED4CMD_CHAR_LEFT, true);              /* extend from the anchor */
+    v = cur_view();
+    ASSERT_EQ(1, v.sel_row0);
+    ASSERT_EQ(1, v.sel_col0);
+    ASSERT_EQ(1, v.sel_row1);
+    ASSERT_EQ(2, v.sel_col1);
+
+    exec(BRED4CMD_CLEAR_SELECTION, false);
+    exec(BRED4CMD_REDO, false);                  /* Ctrl+Shift+Z */
+    ASSERT_TRUE(line_is(1, "dX"));
+    v = cur_view();
+    ASSERT_FALSE(v.has_selection);               /* post-edit state */
+    ASSERT_EQ(1, v.caret_row);
+    ASSERT_EQ(2, v.caret_col);   /* redo lands on the last op's caret
+                                  * (pivot applies on undo only) */
+}
+
+UTEST(Edit, UndoRestoresBackwardSelectionCorner)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("abc\r\ndef\r\nghi");
+    exec(BRED4CMD_LINE_DOWN, false);
+    exec(BRED4CMD_LINE_END, false);              /* row 1, col 3 */
+    exec(BRED4CMD_CHAR_LEFT, true);
+    exec(BRED4CMD_CHAR_LEFT, true);              /* "ef", caret at col 1 */
+    send_char('O');
+    ASSERT_TRUE(line_is(1, "dO"));
+
+    exec(BRED4CMD_UNDO, false);
+    ASSERT_TRUE(line_is(1, "def"));
+    BrdView v = cur_view();
+    ASSERT_TRUE(v.has_selection);
+    ASSERT_EQ(1, v.sel_row0);
+    ASSERT_EQ(1, v.sel_col0);
+    ASSERT_EQ(1, v.sel_row1);
+    ASSERT_EQ(3, v.sel_col1);
+    ASSERT_EQ(1, v.caret_col);                   /* LEFT corner restored */
+}
+
+UTEST(Edit, UndoRestoresRowSelectionAfterDeleteLine)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("abc\r\ndef\r\nghi\r\njkl");
+    exec(BRED4CMD_LINE_START, false);
+    exec(BRED4CMD_LINE_DOWN, true);
+    exec(BRED4CMD_LINE_DOWN, true);              /* rows 0..2, caret (2,0) */
+    ASSERT_TRUE(cur_view().has_selection);
+
+    exec(BRED4CMD_DELETE_LINE, false);           /* Ctrl+Y */
+    ASSERT_TRUE(line_is(0, "jkl"));
+    ASSERT_FALSE(cur_view().has_selection);
+
+    exec(BRED4CMD_UNDO, false);
+    ASSERT_TRUE(line_is(0, "abc"));
+    ASSERT_TRUE(line_is(1, "def"));
+    ASSERT_TRUE(line_is(2, "ghi"));
+    ASSERT_TRUE(line_is(3, "jkl"));
+    BrdView v = cur_view();
+    ASSERT_TRUE(v.has_selection);
+    ASSERT_EQ(0, v.sel_row0);
+    ASSERT_EQ(0, v.sel_col0);
+    ASSERT_EQ(2, v.sel_row1);
+    ASSERT_EQ(0, v.sel_col1);
+    ASSERT_EQ(2, v.caret_row);
+    ASSERT_EQ(0, v.caret_col);
+}
+
+UTEST(Edit, TypingWithoutSelectionUndoKeepsNoSelection)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("");
+    send_char('h');
+    send_char('i');                              /* coalesced to one entry */
+    exec(BRED4CMD_UNDO, false);
+    ASSERT_TRUE(line_is(0, ""));
+    BrdView v = cur_view();
+    ASSERT_FALSE(v.has_selection);               /* fallback: stays clear */
+    ASSERT_EQ(0, v.caret_row);
+    ASSERT_EQ(0, v.caret_col);
+}
+
 UTEST(Edit, DragSelectsAcrossRowsAndCaptureLossKeepsIt)
 {
     ASSERT_TRUE(env_ensure());

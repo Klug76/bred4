@@ -618,9 +618,14 @@ void brd_doc_undo_seal(BrdDoc *doc)  { brd_history_seal(&doc->hist); }
 void brd_doc_begin_group(BrdDoc *doc){ brd_history_begin_group(&doc->hist); }
 void brd_doc_end_group(BrdDoc *doc)  { brd_history_end_group(&doc->hist); }
 void brd_doc_begin_group_range(BrdDoc *doc, int r0, int c0, int r1, int c1,
-                               bool is_insert)
+                               bool is_insert, const BrdOpSelSnap *pre)
 {
-    brd_history_begin_group_range(&doc->hist, r0, c0, r1, c1, is_insert);
+    brd_history_begin_group_range(&doc->hist, r0, c0, r1, c1, is_insert, pre);
+}
+
+void brd_doc_group_post_sel(BrdDoc *doc, const BrdOpSelSnap *post)
+{
+    brd_history_set_group_post(&doc->hist, post);
 }
 
 static void fill_range_out(const BrdUndoOp *op, BrdGroupRange *out_range)
@@ -648,10 +653,11 @@ static uint8_t *payload_copy(const BrdUndoOp *op, uint32_t *out_len)
 }
 
 bool brd_doc_undo(BrdDoc *doc, BrdEditInfo *ei, int *new_row, int *new_col,
-                  bool *out_more, BrdGroupRange *out_range)
+                  bool *out_more, BrdGroupRange *out_range, BrdOpSelSnap *out_pre)
 {
     BrdUndoOp op;
     if (!brd_history_undo(&doc->hist, &op)) return false;
+    if (out_pre) *out_pre = op.pre_sel;
     if (op.row < 0 || op.row >= doc->line_count) return false;
     if (out_more) *out_more = !op.group_start;
     /* has_range only ever lives on the group_start op — for undo walking
@@ -732,10 +738,11 @@ bool brd_doc_undo(BrdDoc *doc, BrdEditInfo *ei, int *new_row, int *new_col,
 }
 
 bool brd_doc_redo(BrdDoc *doc, BrdEditInfo *ei, int *new_row, int *new_col,
-                  bool *out_more, BrdGroupRange *out_range)
+                  bool *out_more, BrdGroupRange *out_range, BrdOpSelSnap *out_post)
 {
     BrdUndoOp op;
     if (!brd_history_redo(&doc->hist, &op)) return false;
+    if (out_post) *out_post = op.post_sel;
     if (op.row < 0 || op.row >= doc->line_count) return false;
     if (out_more) *out_more = !brd_history_redo_group_boundary(&doc->hist);
     fill_range_out(&op, out_range);

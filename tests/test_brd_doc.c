@@ -160,7 +160,7 @@ UTEST_F(DocFixture, OverwriteUndoIsOneUserAction)
     int steps = 0;
     bool more;
     do {
-        ASSERT_TRUE(brd_doc_undo(utest_fixture->doc, &ei, &nr, &nc, &more, NULL));
+        ASSERT_TRUE(brd_doc_undo(utest_fixture->doc, &ei, &nr, &nc, &more, NULL, NULL));
         steps++;
     } while (more);
 
@@ -189,7 +189,7 @@ UTEST_F(DocFixture, OverwriteWideOverNarrow)
 
     bool more;
     do {
-        ASSERT_TRUE(brd_doc_undo(utest_fixture->doc, &ei, &nr, &nc, &more, NULL));
+        ASSERT_TRUE(brd_doc_undo(utest_fixture->doc, &ei, &nr, &nc, &more, NULL, NULL));
     } while (more);
     ASSERT_TRUE(line_eq(utest_fixture->doc, 0, "cat"));
 }
@@ -242,7 +242,7 @@ UTEST_F(DocFixture, BackspaceRemovesMultibyteAtomically)
     ASSERT_TRUE(line_eq(utest_fixture->doc, 0, "abcd"));
     ASSERT_EQ(2, nc);
 
-    ASSERT_TRUE(brd_doc_undo(utest_fixture->doc, &ei, &nr, &nc, NULL, NULL));
+    ASSERT_TRUE(brd_doc_undo(utest_fixture->doc, &ei, &nr, &nc, NULL, NULL, NULL));
     ASSERT_EQ(8, (int)brd_doc_line_len(utest_fixture->doc, 0));
 }
 
@@ -545,7 +545,7 @@ UTEST_F(DocFixture, UndoRevertsSingleInsert)
     brd_doc_insert_cp(utest_fixture->doc, 0, 0, 'x', &ei, &nr, &nc);
     ASSERT_TRUE(line_eq(utest_fixture->doc, 0, "x"));
 
-    ASSERT_TRUE(brd_doc_undo(utest_fixture->doc, &ei, &nr, &nc, NULL, NULL));
+    ASSERT_TRUE(brd_doc_undo(utest_fixture->doc, &ei, &nr, &nc, NULL, NULL, NULL));
     ASSERT_TRUE(line_eq(utest_fixture->doc, 0, ""));
     ASSERT_EQ(0, nr);
     ASSERT_EQ(0, nc);
@@ -558,7 +558,7 @@ UTEST_F(DocFixture, UndoRevertsWholeCoalescedWord)
     ASSERT_TRUE(line_eq(utest_fixture->doc, 0, "abc"));
 
     BrdEditInfo ei; int nr, nc;
-    ASSERT_TRUE(brd_doc_undo(utest_fixture->doc, &ei, &nr, &nc, NULL, NULL));
+    ASSERT_TRUE(brd_doc_undo(utest_fixture->doc, &ei, &nr, &nc, NULL, NULL, NULL));
 
     ASSERT_TRUE(line_eq(utest_fixture->doc, 0, ""));
     ASSERT_EQ(0, nc);
@@ -573,10 +573,10 @@ UTEST_F(DocFixture, UndoSealPreventsCoalescing)
     ASSERT_TRUE(line_eq(utest_fixture->doc, 0, "abc"));
 
     BrdEditInfo ei; int nr, nc;
-    ASSERT_TRUE(brd_doc_undo(utest_fixture->doc, &ei, &nr, &nc, NULL, NULL));
+    ASSERT_TRUE(brd_doc_undo(utest_fixture->doc, &ei, &nr, &nc, NULL, NULL, NULL));
     ASSERT_TRUE(line_eq(utest_fixture->doc, 0, "ab"));
 
-    ASSERT_TRUE(brd_doc_undo(utest_fixture->doc, &ei, &nr, &nc, NULL, NULL));
+    ASSERT_TRUE(brd_doc_undo(utest_fixture->doc, &ei, &nr, &nc, NULL, NULL, NULL));
     ASSERT_TRUE(line_eq(utest_fixture->doc, 0, ""));
 }
 
@@ -586,10 +586,10 @@ UTEST_F(DocFixture, RedoReappliesUndoneInsert)
     type_text(utest_fixture->doc, 0, &col, "abc");
 
     BrdEditInfo ei; int nr, nc;
-    ASSERT_TRUE(brd_doc_undo(utest_fixture->doc, &ei, &nr, &nc, NULL, NULL));
+    ASSERT_TRUE(brd_doc_undo(utest_fixture->doc, &ei, &nr, &nc, NULL, NULL, NULL));
     ASSERT_TRUE(line_eq(utest_fixture->doc, 0, ""));
 
-    ASSERT_TRUE(brd_doc_redo(utest_fixture->doc, &ei, &nr, &nc, NULL, NULL));
+    ASSERT_TRUE(brd_doc_redo(utest_fixture->doc, &ei, &nr, &nc, NULL, NULL, NULL));
     ASSERT_TRUE(line_eq(utest_fixture->doc, 0, "abc"));
     ASSERT_EQ(3, nc);
 }
@@ -601,14 +601,14 @@ UTEST_F(DocFixture, EditAfterUndoDropsRedo)
     brd_doc_undo_seal(utest_fixture->doc);
 
     BrdEditInfo ei; int nr, nc;
-    ASSERT_TRUE(brd_doc_undo(utest_fixture->doc, &ei, &nr, &nc, NULL, NULL));
+    ASSERT_TRUE(brd_doc_undo(utest_fixture->doc, &ei, &nr, &nc, NULL, NULL, NULL));
     ASSERT_TRUE(line_eq(utest_fixture->doc, 0, ""));
 
     col = 0;
     type_text(utest_fixture->doc, 0, &col, "xyz");
     ASSERT_TRUE(line_eq(utest_fixture->doc, 0, "xyz"));
 
-    ASSERT_FALSE(brd_doc_redo(utest_fixture->doc, &ei, &nr, &nc, NULL, NULL));
+    ASSERT_FALSE(brd_doc_redo(utest_fixture->doc, &ei, &nr, &nc, NULL, NULL, NULL));
 }
 
 UTEST_F(DocFixture, UndoRedoRoundTripOnEnter)
@@ -619,14 +619,14 @@ UTEST_F(DocFixture, UndoRedoRoundTripOnEnter)
     brd_doc_enter(utest_fixture->doc, 0, 5, &ei, &nr, &nc);
     ASSERT_EQ(2, utest_fixture->doc->line_count);
 
-    ASSERT_TRUE(brd_doc_undo(utest_fixture->doc, &ei, &nr, &nc, NULL, NULL));
+    ASSERT_TRUE(brd_doc_undo(utest_fixture->doc, &ei, &nr, &nc, NULL, NULL, NULL));
     ASSERT_EQ(1, utest_fixture->doc->line_count);
     ASSERT_TRUE(line_eq(utest_fixture->doc, 0, "helloworld"));
     ASSERT_EQ(-1, ei.delta_rows);
     ASSERT_EQ(0, nr);
     ASSERT_EQ(5, nc);
 
-    ASSERT_TRUE(brd_doc_redo(utest_fixture->doc, &ei, &nr, &nc, NULL, NULL));
+    ASSERT_TRUE(brd_doc_redo(utest_fixture->doc, &ei, &nr, &nc, NULL, NULL, NULL));
     ASSERT_EQ(2, utest_fixture->doc->line_count);
     ASSERT_TRUE(line_eq(utest_fixture->doc, 0, "hello"));
     ASSERT_TRUE(line_eq(utest_fixture->doc, 1, "world"));
@@ -645,7 +645,7 @@ UTEST_F(DocFixture, UndoRedoRoundTripOnBackspaceMerge)
     brd_doc_backspace(utest_fixture->doc, 1, 0, 1, &ei, &nr, &nc);
     ASSERT_EQ(1, utest_fixture->doc->line_count);
 
-    ASSERT_TRUE(brd_doc_undo(utest_fixture->doc, &ei, &nr, &nc, NULL, NULL));
+    ASSERT_TRUE(brd_doc_undo(utest_fixture->doc, &ei, &nr, &nc, NULL, NULL, NULL));
     ASSERT_EQ(2, utest_fixture->doc->line_count);
     ASSERT_TRUE(line_eq(utest_fixture->doc, 0, "hello"));
     ASSERT_TRUE(line_eq(utest_fixture->doc, 1, "world"));
@@ -653,7 +653,7 @@ UTEST_F(DocFixture, UndoRedoRoundTripOnBackspaceMerge)
     ASSERT_EQ(1, nr);
     ASSERT_EQ(0, nc);
 
-    ASSERT_TRUE(brd_doc_redo(utest_fixture->doc, &ei, &nr, &nc, NULL, NULL));
+    ASSERT_TRUE(brd_doc_redo(utest_fixture->doc, &ei, &nr, &nc, NULL, NULL, NULL));
     ASSERT_EQ(1, utest_fixture->doc->line_count);
     ASSERT_TRUE(line_eq(utest_fixture->doc, 0, "helloworld"));
     ASSERT_EQ(-1, ei.delta_rows);
@@ -673,7 +673,7 @@ UTEST_F(DocFixture, UndoBackspaceMergeRestoresOriginalEol)
     ASSERT_EQ((int)BRD_EOL_CRLF, (int)brd_doc_line(doc, 0)->eol);
     ASSERT_EQ((int)BRD_EOL_NONE, (int)brd_doc_line(doc, 1)->eol);
 
-    ASSERT_TRUE(brd_doc_undo(doc, &ei, &nr, &nc, NULL, NULL));
+    ASSERT_TRUE(brd_doc_undo(doc, &ei, &nr, &nc, NULL, NULL, NULL));
     ASSERT_EQ(3, doc->line_count);
     ASSERT_EQ((int)BRD_EOL_CRLF, (int)brd_doc_line(doc, 0)->eol);
     ASSERT_EQ((int)BRD_EOL_CRLF, (int)brd_doc_line(doc, 1)->eol);
@@ -711,8 +711,8 @@ UTEST_F(DocFixture, MixedEolDocKeepsPerLineEol)
 UTEST_F(DocFixture, EmptyDocUndoRedoFail)
 {
     BrdEditInfo ei; int nr, nc;
-    ASSERT_FALSE(brd_doc_undo(utest_fixture->doc, &ei, &nr, &nc, NULL, NULL));
-    ASSERT_FALSE(brd_doc_redo(utest_fixture->doc, &ei, &nr, &nc, NULL, NULL));
+    ASSERT_FALSE(brd_doc_undo(utest_fixture->doc, &ei, &nr, &nc, NULL, NULL, NULL));
+    ASSERT_FALSE(brd_doc_redo(utest_fixture->doc, &ei, &nr, &nc, NULL, NULL, NULL));
 }
 
 /* ══════════════════════════════════════════════════════════════════════
@@ -733,7 +733,7 @@ static void delete_selection_like_edit_ctrl(BrdDoc *doc, int r0, int c0,
         c1 += (int)brd_doc_line_len(doc, row);
 
     BrdEditInfo ei;
-    brd_doc_begin_group_range(doc, r0, c0, r1, orig_c1, false);
+    brd_doc_begin_group_range(doc, r0, c0, r1, orig_c1, false, NULL);
     for (int i = 0; i < r1 - r0; i++) {
         int cur_len = (int)brd_doc_line_len(doc, r0);
         brd_doc_delete_fwd(doc, r0, cur_len, 1, &ei);
@@ -763,7 +763,7 @@ UTEST_F(DocFixture, MultiLineSelectionDeleteReportsRangeOnUndoAndRedo)
     bool saw_range = false;
     BrdGroupRange seen = {0};
     do {
-        ASSERT_TRUE(brd_doc_undo(utest_fixture->doc, &ei, &nr, &nc, &more, &range));
+        ASSERT_TRUE(brd_doc_undo(utest_fixture->doc, &ei, &nr, &nc, &more, &range, NULL));
         if (range.has_range) { saw_range = true; seen = range; }
     } while (more);
 
@@ -776,7 +776,7 @@ UTEST_F(DocFixture, MultiLineSelectionDeleteReportsRangeOnUndoAndRedo)
     saw_range = false;
     memset(&seen, 0, sizeof seen);
     do {
-        ASSERT_TRUE(brd_doc_redo(utest_fixture->doc, &ei, &nr, &nc, &more, &range));
+        ASSERT_TRUE(brd_doc_redo(utest_fixture->doc, &ei, &nr, &nc, &more, &range, NULL));
         if (range.has_range) { saw_range = true; seen = range; }
     } while (more);
 
@@ -841,7 +841,7 @@ UTEST_F(DocFixture, MultiLineSelectionDeleteUndoesAndRedoesAsOneAction)
     int steps = 0;
     bool more;
     do {
-        ASSERT_TRUE(brd_doc_undo(utest_fixture->doc, &ei, &nr, &nc, &more, NULL));
+        ASSERT_TRUE(brd_doc_undo(utest_fixture->doc, &ei, &nr, &nc, &more, NULL, NULL));
         steps++;
     } while (more);
 
@@ -853,7 +853,7 @@ UTEST_F(DocFixture, MultiLineSelectionDeleteUndoesAndRedoesAsOneAction)
 
     steps = 0;
     do {
-        ASSERT_TRUE(brd_doc_redo(utest_fixture->doc, &ei, &nr, &nc, &more, NULL));
+        ASSERT_TRUE(brd_doc_redo(utest_fixture->doc, &ei, &nr, &nc, &more, NULL, NULL));
         steps++;
     } while (more);
 
@@ -934,7 +934,7 @@ UTEST_F(DocFixture, ActivatedBrokenLinesRoundTripByteExact)
      * ENTER-free typing across different rows — undo until each line's
      * edit is gone). */
     for (int i = 0; i < doc->line_count; i++)
-        ASSERT_TRUE(brd_doc_undo(doc, &ei, &nr, &nc, NULL, NULL));
+        ASSERT_TRUE(brd_doc_undo(doc, &ei, &nr, &nc, NULL, NULL, NULL));
 
     for (int i = 0; i < doc->line_count; i++) {
         BrdLineBytes lb = brd_doc_line_bytes(doc, i);
@@ -1002,10 +1002,10 @@ UTEST_F(DocFixture, ContentVersionMonotonic)
     brd_doc_backspace(doc, 1, 0, 1, &ei, &nr, &nc);
     ASSERT_GT(doc->content_version, v); v = doc->content_version;
 
-    ASSERT_TRUE(brd_doc_undo(doc, &ei, &nr, &nc, NULL, NULL));
+    ASSERT_TRUE(brd_doc_undo(doc, &ei, &nr, &nc, NULL, NULL, NULL));
     ASSERT_GT(doc->content_version, v); v = doc->content_version;
 
-    ASSERT_TRUE(brd_doc_redo(doc, &ei, &nr, &nc, NULL, NULL));
+    ASSERT_TRUE(brd_doc_redo(doc, &ei, &nr, &nc, NULL, NULL, NULL));
     ASSERT_GT(doc->content_version, v);
 }
 
@@ -1086,7 +1086,7 @@ UTEST_F(DocFixture, MaxCellsGrowsSyncAndShrinksViaScan)
 
     /* "hi你" coalesced into ONE undo op — one Ctrl+Z reverts it all */
     bool more = false;
-    ASSERT_TRUE(brd_doc_undo(doc, &ei, &nr, &nc, &more, NULL));
+    ASSERT_TRUE(brd_doc_undo(doc, &ei, &nr, &nc, &more, NULL, NULL));
     ASSERT_TRUE(line_eq(doc, 0, ""));
     /* shrink is asynchronous: the argmax row shrank → pass armed */
     ASSERT_TRUE(doc->max_scan_active);

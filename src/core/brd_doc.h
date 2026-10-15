@@ -173,8 +173,13 @@ void brd_doc_enter(BrdDoc *doc, int row, int col,
 void brd_doc_undo_seal(BrdDoc *doc);
 void brd_doc_begin_group(BrdDoc *doc);
 void brd_doc_end_group(BrdDoc *doc);
+/* pre (nullable): pane selection+caret BEFORE the edit, stored on the
+ * group's first entry for undo restore. */
 void brd_doc_begin_group_range(BrdDoc *doc, int r0, int c0, int r1, int c1,
-                               bool is_insert);
+                               bool is_insert, const BrdOpSelSnap *pre);
+/* After end_group: commands that keep a selection alive report the state
+ * AFTER the edit; redo restores it (see brd_doc_redo). */
+void brd_doc_group_post_sel(BrdDoc *doc, const BrdOpSelSnap *post);
 
 typedef struct {
     bool has_range;
@@ -185,11 +190,13 @@ typedef struct {
 /* Undo/redo ONE underlying op per call; *out_more == true means the
  * group is not finished — keep calling (same direction) and treat the
  * whole run as one user action. out_range (may be NULL) reports a
- * range-annotated group exactly once, on the completing call. */
+ * range-annotated group exactly once, on the completing call. out_pre /
+ * out_post (may be NULL) carry the selection snapshot of the completing
+ * op: undo returns the pre-edit pane state, redo the post-edit one. */
 bool brd_doc_undo(BrdDoc *doc, BrdEditInfo *ei, int *new_row, int *new_col,
-                  bool *out_more, BrdGroupRange *out_range);
+                  bool *out_more, BrdGroupRange *out_range, BrdOpSelSnap *out_pre);
 bool brd_doc_redo(BrdDoc *doc, BrdEditInfo *ei, int *new_row, int *new_col,
-                  bool *out_more, BrdGroupRange *out_range);
+                  bool *out_more, BrdGroupRange *out_range, BrdOpSelSnap *out_post);
 
 /* ── max_cells upkeep ──────────────────────────────────────────────── */
 /* Growth is synchronous (every edit op re-derives its row); shrink runs

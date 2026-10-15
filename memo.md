@@ -1802,3 +1802,43 @@ monkey OK (undo-all byte-exact), ctest 16/16. Флейка: render.sample_minifi
 jump_cpu_cost падал дважды (worst 25.6/21.1 мс против порога 20) под фоновой
 нагрузкой (параллельные сеансы + два clangd), изолировано — 16.0/15.4 мс OK;
 к правкам клавиатуры отношения не имеет.
+
+## 2026-10-15 (13:58) — Handoff: undo вернёт выделение (bred3-вариант); заметка для split
+
+Решения автора по итогам анализа (см. docs/notes/keys_bred3_vs_bred4.md → вопросы
+undo/выделение): undo/redo делаем по bred3 — каждая запись истории хранит sel+caret
+до правки и восстанавливает их (VS Code-range и «просто снять» отклонены). Задача
+зарафлена в docs/notes/handoff_undo_bred3_parity_and_split.md (эталон cedit.cpp
+real_make_undo 643 / undo_redo_step 683 / real_do_undo_redo 724; план по brd_history:
+sel-поля в BrdUndoOp, возврат из undo/redo, восстановление в win_edit.c, тесты).
+
+Туда же — обязательная заметка для шагов split (M7): правка в активном view обязана
+уточнять caret/selection/scroll НЕактивных view (подрезка/сдвиг выделения по дельте;
+«съедена часть — флаг жив» запрещён из-за AV; scroll не прыгает), + двухпанельный тест.
+
+## 2026-10-15 (14:51) — Undo/redo возвращает выделение и каретку (снимки «до»/«после»)
+
+Реализован zaraffe-handoff (docs/notes/handoff_undo_bred3_parity_and_split.md) в упрощённом
+виде — не буквальный порт bred3, а два value-снимка на группу правок; история остаётся
+write-only в момент правки (в bred3 sel/pos перецеплялись при обходе для экономии памяти).
+- brd_history.h/.c: `BrdOpSelSnap` (has_sel/is_block/span/blk/каретка+caret_cell); в
+  `BrdUndoOp` — `pre_sel` (снимок «до», живёт на group_start; undo его возвращает) и
+  `post_sel` (снимок «после» — команда, оставляющая выделение, сообщает его
+  `brd_doc_group_post_sel` после end_group; redo возвращает); pending_pre по образцу
+  pending_range, потребление на первой записи группы, коалесценция не перетирает.
+  Подпись `brd_history_push` не менялась — снимок заходит через begin_group_range
+  (все правки с выделением уже идут через него, 5 сайтов win_edit.c).
+- brd_doc.h/.c: begin_group_range += `const BrdOpSelSnap *pre`; brd_doc_undo/redo +=
+  выходной `BrdOpSelSnap *` (pre с completing-group_start / post с последней записи).
+- win_edit.c: `sel_snap_of` (снимок до любых clear/delete), `restore_sel_state`
+  (span/блок + каретка + платформенные anchor/banchor = диагонально противоположный
+  угол); undo_redo: есть снимок → восстановить (каретка из снимка, не pivot), нет →
+  как раньше. delete_line: begin_group_range поднят выше clear_selection (иначе снимок
+  пуст). Обнаружено по ходу: на redo pivot никогда и не применялся (fill_range_out
+  перетирает has_range на последнем redo-шаге — range живёт только на group_start,
+  а redo достаёт его первым) — поведение сохранено, комментарий в undo_redo исправлен.
+- Тесты: test_brd_history +6 (снимок только на group_start, коалесценция, post_sel,
+  NULL-pre, пустая группа); test_edit_win32 +4 (undo возвращает выделение/каретку
+  прямое и обратное, Ctrl+Y-строки, fallback-печать); 26 вызовов brd_doc_undo/redo и
+  4 begin_group_range в тестах дополнены NULL. Прогон: history 35/35, doc 55/55,
+  view 4/4, edit_win32 34/34, render 24/24, monkey OK, остальные наборы OK.

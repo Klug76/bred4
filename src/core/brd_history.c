@@ -38,7 +38,7 @@ void brd_history_begin_group(BrdHistory *h)
 }
 
 void brd_history_begin_group_range(BrdHistory *h, int r0, int c0, int r1, int c1,
-                                    bool is_insert)
+                                   bool is_insert, const BrdOpSelSnap *pre)
 {
     if (h->group_depth == 0) {
         h->pending_range     = true;
@@ -47,16 +47,27 @@ void brd_history_begin_group_range(BrdHistory *h, int r0, int c0, int r1, int c1
         h->pending_row1      = r1;
         h->pending_col1      = c1;
         h->pending_is_insert = is_insert;
+        if (pre) {
+            h->pending_pre     = *pre;
+            h->pending_pre_set = true;
+        }
     }
     brd_history_begin_group(h);
+}
+
+void brd_history_set_group_post(BrdHistory *h, const BrdOpSelSnap *post)
+{
+    if (post && h->pos > 0)
+        h->ops[h->pos - 1].post_sel = *post;
 }
 
 void brd_history_end_group(BrdHistory *h)
 {
     if (h->group_depth > 0) h->group_depth--;
     if (h->group_depth == 0) {
-        h->pending_range = false;   /* drop any unconsumed range (an empty
-                                     * group) so it can't leak forward */
+        h->pending_range   = false;   /* drop any unconsumed range (an empty
+                                       * group) so it can't leak forward */
+        h->pending_pre_set = false;
         brd_history_seal(h);
     }
 }
@@ -145,6 +156,8 @@ bool brd_history_push(FloPool     *pool,
     op->caret_col_after   = caret_ca;
     op->text_handle       = NULL;
     op->merge_head_eol    = BRD_EOL_NONE;
+    op->pre_sel           = (BrdOpSelSnap){0};
+    op->post_sel          = (BrdOpSelSnap){0};
 
     if (h->group_depth == 0) {
         op->group_start = true;
@@ -163,6 +176,11 @@ bool brd_history_push(FloPool     *pool,
         } else {
             op->has_range = false;
         }
+    }
+
+    if (op->group_start && h->pending_pre_set) {
+        op->pre_sel        = h->pending_pre;
+        h->pending_pre_set = false;
     }
 
     if (text_len > 0) {

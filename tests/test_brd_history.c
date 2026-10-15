@@ -477,7 +477,7 @@ UTEST_F(HistFixture, GroupRoundTripsAsOneActionViaUndoRedo)
 UTEST_F(HistFixture, GroupRangeAnnotatesFirstOp)
 {
     BrdHistory *h = &utest_fixture->hist;
-    brd_history_begin_group_range(h, 0, 3, 2, 2, false);
+    brd_history_begin_group_range(h, 0, 3, 2, 2, false, NULL);
     brd_history_push_merge(utest_fixture->pool, h, 0, 5, BRD_EOL_LF, 0, 3, 0, 5);
     brd_history_push_merge(utest_fixture->pool, h, 0, 8, BRD_EOL_LF, 0, 3, 0, 8);
     brd_history_push(utest_fixture->pool, h,
@@ -499,7 +499,7 @@ UTEST_F(HistFixture, GroupRangeAnnotatesFirstOp)
 UTEST_F(HistFixture, EmptyGroupRangeDoesNotLeakIntoNextGroup)
 {
     BrdHistory *h = &utest_fixture->hist;
-    brd_history_begin_group_range(h, 0, 0, 5, 0, false);
+    brd_history_begin_group_range(h, 0, 0, 5, 0, false, NULL);
     brd_history_end_group(h);
 
     brd_history_push(utest_fixture->pool, h,
@@ -511,7 +511,7 @@ UTEST_F(HistFixture, EmptyGroupRangeDoesNotLeakIntoNextGroup)
 UTEST_F(HistFixture, NestedPlainGroupInsideRangeGroupKeepsTheRange)
 {
     BrdHistory *h = &utest_fixture->hist;
-    brd_history_begin_group_range(h, 1, 0, 3, 4, true);
+    brd_history_begin_group_range(h, 1, 0, 3, 4, true, NULL);
       brd_history_begin_group(h);
         brd_history_push(utest_fixture->pool, h,
                          BRD_OP_INSERT, 0, 0, (const uint8_t *)"a", 1, 0, 0, 0, 1);
@@ -521,6 +521,115 @@ UTEST_F(HistFixture, NestedPlainGroupInsideRangeGroupKeepsTheRange)
     ASSERT_TRUE(h->ops[0].has_range);
     ASSERT_EQ(1, h->ops[0].range_row0);
     ASSERT_EQ(3, h->ops[0].range_row1);
+}
+
+/* ── selection snapshots ─────────────────────────────────────────────── */
+
+static BrdOpSelSnap make_snap(bool live)
+{
+    BrdOpSelSnap s = {0};
+    s.has_sel   = live;
+    s.is_block  = false;
+    s.sel_r0 = 1; s.sel_c0 = 2;
+    s.sel_r1 = 1; s.sel_c1 = 9;
+    s.caret_row = 1; s.caret_col = 9; s.caret_cell = -1;
+    return s;
+}
+
+UTEST_F(HistFixture, PreSelLivesOnlyOnGroupStartOp)
+{
+    BrdHistory *h = &utest_fixture->hist;
+    BrdOpSelSnap pre = make_snap(true);
+    brd_history_begin_group_range(h, 1, 2, 1, 9, true, &pre);
+    brd_history_push(utest_fixture->pool, h,
+                     BRD_OP_DELETE_FWD, 1, 2, (const uint8_t *)"de", 2,
+                     1, 9, 1, 2);
+    brd_history_push(utest_fixture->pool, h,
+                     BRD_OP_INSERT, 1, 2, (const uint8_t *)"X", 1,
+                     1, 2, 1, 3);
+    brd_history_end_group(h);
+
+    ASSERT_TRUE(h->ops[0].group_start);
+    ASSERT_TRUE (h->ops[0].pre_sel.has_sel);
+    ASSERT_EQ(2, h->ops[0].pre_sel.sel_c0);
+    ASSERT_EQ(9, h->ops[0].pre_sel.caret_col);
+    ASSERT_FALSE(h->ops[0].post_sel.has_sel);
+    ASSERT_FALSE(h->ops[1].pre_sel.has_sel);
+}
+
+UTEST_F(HistFixture, CoalesceInsideGroupKeepsPreSel)
+{
+    BrdHistory *h = &utest_fixture->hist;
+    BrdOpSelSnap pre = make_snap(true);
+    brd_history_begin_group_range(h, 1, 2, 1, 4, false, &pre);
+    brd_history_push(utest_fixture->pool, h,
+                     BRD_OP_DELETE_FWD, 1, 2, (const uint8_t *)"de", 2,
+                     1, 9, 1, 2);
+    brd_history_push(utest_fixture->pool, h,
+                     BRD_OP_DELETE_FWD, 1, 2, (const uint8_t *)"fg", 2,
+                     1, 4, 1, 2);
+    brd_history_end_group(h);
+
+    ASSERT_EQ(1, h->pos);          /* the second delete merged in */
+    ASSERT_TRUE(h->ops[0].pre_sel.has_sel);   /* untouched by coalescing */
+    ASSERT_EQ(9, h->ops[0].pre_sel.caret_col);
+}
+
+UTEST_F(HistFixture, PostSelAttachesToTopEntry)
+{
+    BrdHistory *h = &utest_fixture->hist;
+    brd_history_push(utest_fixture->pool, h,
+                     BRD_OP_INSERT, 0, 0, (const uint8_t *)"a", 1, 0, 0, 0, 1);
+
+    BrdOpSelSnap post = make_snap(true);
+    brd_history_set_group_post(h, &post);
+    ASSERT_TRUE(h->ops[0].post_sel.has_sel);
+    ASSERT_EQ(9, h->ops[0].post_sel.caret_col);
+}
+
+UTEST_F(HistFixture, PostSelWithoutLiveSelectionIsNoOpForRestore)
+{
+    BrdHistory *h = &utest_fixture->hist;
+    brd_history_push(utest_fixture->pool, h,
+                     BRD_OP_INSERT, 0, 0, (const uint8_t *)"a", 1, 0, 0, 0, 1);
+
+    BrdOpSelSnap post = make_snap(false);
+    brd_history_set_group_post(h, &post);
+    ASSERT_FALSE(h->ops[0].post_sel.has_sel);
+}
+
+UTEST_F(HistFixture, PreSelDefaultsToNoneWithoutCapture)
+{
+    BrdHistory *h = &utest_fixture->hist;
+    brd_history_begin_group_range(h, 1, 2, 1, 9, true, NULL);
+    brd_history_push(utest_fixture->pool, h,
+                     BRD_OP_DELETE_FWD, 1, 2, (const uint8_t *)"de", 2,
+                     1, 9, 1, 2);
+    brd_history_push(utest_fixture->pool, h,
+                     BRD_OP_INSERT, 1, 2, (const uint8_t *)"X", 1,
+                     1, 2, 1, 3);
+    brd_history_end_group(h);
+
+    brd_history_push(utest_fixture->pool, h,
+                     BRD_OP_INSERT, 0, 0, (const uint8_t *)"z", 1, 0, 0, 0, 1);
+
+    ASSERT_FALSE(h->ops[0].pre_sel.has_sel);
+    ASSERT_FALSE(h->ops[1].pre_sel.has_sel);
+    ASSERT_FALSE(h->ops[2].pre_sel.has_sel);
+}
+
+UTEST_F(HistFixture, EmptyRangeGroupClearsPendingPre)
+{
+    BrdHistory *h = &utest_fixture->hist;
+    BrdOpSelSnap pre = make_snap(true);
+    brd_history_begin_group_range(h, 0, 0, 5, 0, false, &pre);
+    brd_history_end_group(h);
+
+    brd_history_push(utest_fixture->pool, h,
+                     BRD_OP_INSERT, 0, 0, (const uint8_t *)"a", 1, 0, 0, 0, 1);
+    ASSERT_TRUE (h->ops[0].group_start);
+    ASSERT_FALSE(h->ops[0].has_range);
+    ASSERT_FALSE(h->ops[0].pre_sel.has_sel);
 }
 
 UTEST_MAIN()

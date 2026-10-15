@@ -313,6 +313,64 @@ static void block_set_active(EditState *st, int row, int32_t cell)
     goal_of_caret(st);
 }
 
+/* Snapshot of the pane's selection+caret for the undo record; taken
+ * BEFORE any clear/delete along the edit path. */
+static BrdOpSelSnap sel_snap_of(const EditState *st)
+{
+    const BrdView *v = &st->view;
+    BrdOpSelSnap s = {0};
+    s.has_sel  = v->has_selection;
+    s.is_block = (v->sel_mode == BRD_SEL_BLOCK);
+    s.sel_r0 = v->sel_row0;  s.sel_c0 = v->sel_col0;
+    s.sel_r1 = v->sel_row1;  s.sel_c1 = v->sel_col1;
+    s.blk_r0 = v->blk_r0;    s.blk_c0 = v->blk_c0;
+    s.blk_r1 = v->blk_r1;    s.blk_c1 = v->blk_c1;
+    s.caret_row  = v->caret_row;
+    s.caret_col  = v->caret_col;
+    s.caret_cell = v->caret_cell;
+    return s;
+}
+
+/* Put a recorded selection snapshot back on the pane. The platform
+ * anchor becomes the corner opposite the caret so a following
+ * shift-move extends from the right end. */
+static void restore_sel_state(EditState *st, const BrdOpSelSnap *s)
+{
+    BrdView *v = &st->view;
+    v->has_selection = true;
+    if (s->is_block) {
+        bool caret_at_tl = s->caret_row == s->blk_r0 &&
+                           s->caret_cell == s->blk_c0;
+        bool caret_at_tr = s->caret_row == s->blk_r0 &&
+                           s->caret_cell == s->blk_c1;
+        bool caret_at_bl = s->caret_row == s->blk_r1 &&
+                           s->caret_cell == s->blk_c0;
+        /* anchor = the diagonal corner opposite the caret corner */
+        int ar = s->blk_r0, ac = s->blk_c0;
+        if (caret_at_tl)      { ar = s->blk_r1; ac = s->blk_c1; }
+        else if (caret_at_tr) { ar = s->blk_r1; ac = s->blk_c0; }
+        else if (caret_at_bl) { ar = s->blk_r0; ac = s->blk_c1; }
+        st->banchor_row  = ar;
+        st->banchor_cell = ac;
+        v->blk_r0 = s->blk_r0;  v->blk_c0 = s->blk_c0;
+        v->blk_r1 = s->blk_r1;  v->blk_c1 = s->blk_c1;
+        v->sel_mode      = BRD_SEL_BLOCK;
+        v->caret_row  = s->caret_row;
+        v->caret_col  = s->caret_col;
+        v->caret_cell = s->caret_cell;
+        return;
+    }
+
+    bool caret_at_end = s->caret_row == s->sel_r1 &&
+                        s->caret_col == s->sel_c1;
+    st->anchor_row = caret_at_end ? s->sel_r0 : s->sel_r1;
+    st->anchor_col = caret_at_end ? s->sel_c0 : s->sel_c1;
+    v->sel_row0 = s->sel_r0;  v->sel_col0 = s->sel_c0;
+    v->sel_row1 = s->sel_r1;  v->sel_col1 = s->sel_c1;
+    v->sel_mode      = BRD_SEL_STREAM;
+    set_caret(st, s->caret_row, s->caret_col, true);
+}
+
 /* ── deletion of a stream selection (assume an outer undo group) ───── */
 
 /* The merged end column must be snapshotted BEFORE the merge loop —
@@ -350,7 +408,8 @@ static void delete_selection(EditState *st)
     BrdDoc *doc = st->view.doc;
     int r0, c0, r1, c1;
     stream_sel_to_range(&st->view, &r0, &c0, &r1, &c1);
-    brd_doc_begin_group_range(doc, r0, c0, r1, c1, false);
+    BrdOpSelSnap pre = sel_snap_of(st);
+    brd_doc_begin_group_range(doc, r0, c0, r1, c1, false, &pre);
     delete_selection_ops(st);
     brd_doc_end_group(doc);
 }
@@ -379,7 +438,8 @@ static void type_cp(EditState *st, uint32_t cp)
     if (v->has_selection) {
         int r0, c0, r1, c1;
         stream_sel_to_range(v, &r0, &c0, &r1, &c1);
-        brd_doc_begin_group_range(doc, r0, c0, r1, c1, true);
+        BrdOpSelSnap pre = sel_snap_of(st);
+        brd_doc_begin_group_range(doc, r0, c0, r1, c1, true, &pre);
         delete_selection_ops(st);
         row = v->caret_row;
         col = v->caret_col;
@@ -410,7 +470,8 @@ static void type_enter(EditState *st)
     if (v->has_selection) {
         int r0, c0, r1, c1;
         stream_sel_to_range(v, &r0, &c0, &r1, &c1);
-        brd_doc_begin_group_range(doc, r0, c0, r1, c1, true);
+        BrdOpSelSnap pre = sel_snap_of(st);
+        brd_doc_begin_group_range(doc, r0, c0, r1, c1, true, &pre);
         delete_selection_ops(st);
         brd_doc_enter(doc, v->caret_row, v->caret_col, &ei, &nr, &nc);
         brd_doc_end_group(doc);
@@ -560,6 +621,8 @@ static void delete_line(EditState *st)
     BrdDoc *doc = v->doc;
     if (!doc) return;
 
+    BrdOpSelSnap pre = sel_snap_of(st);   /* before any drop/clear */
+
     int r0, r1;
     if (v->sel_mode == BRD_SEL_BLOCK) {
         drop_block(st);
@@ -575,7 +638,7 @@ static void delete_line(EditState *st)
     int clears = r1 - r0 + 1;
     BrdEditInfo ei;
     brd_doc_begin_group_range(doc, r0, 0, r1,
-                              (int)brd_doc_line_len(doc, r1), false);
+                              (int)brd_doc_line_len(doc, r1), false, &pre);
     for (int r = r1; r >= r0; r--) {
         int len = (int)brd_doc_line_len(doc, r);
         if (len > 0) brd_doc_delete_fwd(doc, r, 0, len, &ei);
@@ -595,7 +658,7 @@ static void undo_redo(EditState *st, bool redo)
     if (!doc) return;
 
     typedef bool (*StepFn)(BrdDoc *, BrdEditInfo *, int *, int *,
-                           bool *, BrdGroupRange *);
+                           bool *, BrdGroupRange *, BrdOpSelSnap *);
     StepFn step = redo ? brd_doc_redo : brd_doc_undo;
 
     BrdEditInfo ei;
@@ -603,18 +666,30 @@ static void undo_redo(EditState *st, bool redo)
     bool more = false;
     BrdGroupRange range;
     memset(&range, 0, sizeof(range));
-    if (!step(doc, &ei, &nr, &nc, &more, &range)) return;
+    BrdOpSelSnap snap = {0};   /* surviving value = the completing op's */
+    if (!step(doc, &ei, &nr, &nc, &more, &range, &snap)) return;
     while (more)
-        step(doc, &ei, &nr, &nc, &more, &range);
+        step(doc, &ei, &nr, &nc, &more, &range, &snap);
     brd_doc_undo_seal(doc);
 
-    /* land on the group pivot, never on the last op's own caret */
-    if (range.has_range) {
-        nr = range.row0;
-        nc = range.col0;
+    /* The recorded pane state wins; without one (snapshot-less push
+     * paths, commands that dropped the selection) fall back to the
+     * group pivot and no selection — the old behavior. */
+    if (snap.has_sel) {
+        restore_sel_state(st, &snap);
+        finish_caret(st);
+    } else {
+        /* No snapshot: the old behavior. On undo the completing op is
+         * the group-start, which carries the range — land on the pivot.
+         * Redo walks forward and completes on the group's LAST op (no
+         * range) — it lands on that op's own caret. */
+        if (range.has_range) {
+            nr = range.row0;
+            nc = range.col0;
+        }
+        brd_view_clear_selection(&st->view);
+        after_edit(st, nr, nc);
     }
-    brd_view_clear_selection(&st->view);
-    after_edit(st, nr, nc);
     goal_of_caret(st);
 }
 
@@ -758,6 +833,7 @@ static void cmd_paste(EditState *st)
                     && text[end + 1] == L'\n') ? 2u : 1u);
     }
 
+    BrdOpSelSnap pre = sel_snap_of(st);   /* before drop_block */
     drop_block(st);
 
     int row = v->caret_row, col = v->caret_col;
@@ -768,7 +844,7 @@ static void cmd_paste(EditState *st)
 
     BrdEditInfo ei;
     int nr = row, nc = col;
-    brd_doc_begin_group_range(doc, sr0, sc0, sr1, sc1, true);
+    brd_doc_begin_group_range(doc, sr0, sc0, sr1, sc1, true, &pre);
     if (had_sel) delete_selection_ops(st);
     row = v->caret_row;
     col = v->caret_col;
