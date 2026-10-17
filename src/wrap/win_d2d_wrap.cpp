@@ -381,7 +381,7 @@ HRESULT STDMETHODCALLTYPE GridGlyphRenderer::DrawGlyphRun(
                 }
             }
             if (debug_checks)
-                win_log(WIN_LOG_DEBUG,
+                win_log(WIN_LOG_TRACE,
                         "piece: pos=%u range=[%u,%u) width=%.2f "
                         "nat=%.2f total=%.2f off=%.2f",
                         ci->text_pos, piece_start, piece_end, width,
@@ -478,7 +478,7 @@ HRESULT STDMETHODCALLTYPE GridGlyphRenderer::DrawGlyphRun(
                     win_log(WIN_LOG_DEBUG,
                             "grid: cluster sum %.3f != width %.3f (cols=%u)",
                             sum, width, ci->cols);
-                win_log(WIN_LOG_DEBUG,
+                win_log(WIN_LOG_TRACE,
                         "alloc: pos=%u comp=%u/%u sole=%d width=%.2f "
                         "extent=%u nat=%.2f",
                         cluster_pos, comp_first, ci->comp_count, sole ? 1 : 0,
@@ -864,7 +864,7 @@ UINT32 brd_dw_draw_grid_text_recorded(BrdRenderTarget *rt,
     GridGlyphRenderer::g_target = static_cast<ID2D1RenderTarget *>(rt);
     HRESULT hr = as_tl(layout)->Draw(&ctx, &g_grid_renderer, 0.0f, 0.0f);
     GridGlyphRenderer::g_target = save_target;
-    win_log(WIN_LOG_DEBUG, "recorded draw: hr=0x%08lX glyphs=%u",
+    win_log(WIN_LOG_TRACE, "recorded draw: hr=0x%08lX glyphs=%u",
             (unsigned long)hr, ctx.record_len);
     return ctx.record_len;
 }

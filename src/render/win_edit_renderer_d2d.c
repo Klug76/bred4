@@ -357,7 +357,7 @@ static void coerce_segment(EditRenderer *r, RowCache *c, RowSegment *seg,
     }
 
     if (wide_count && win_log_get_level() >= WIN_LOG_DEBUG)
-        win_log(WIN_LOG_DEBUG, "row %d: %u wide clusters coerced",
+        win_log(WIN_LOG_TRACE, "row %d: %u wide clusters coerced",
                 c->row, wide_count);
 
     brd_dw_text_layout_release(layout);
@@ -908,8 +908,8 @@ static void d2d_paint_rows(EditRenderer *r, const BrdView *view)
             brd_d2d_target_fill_rect(r->rt, f->x, f->y, f->w, f->h,
                                      block ? r->brush_caret_blk
                                            : r->brush_caret);
-            if (win_log_get_level() >= WIN_LOG_DEBUG)
-                win_log(WIN_LOG_DEBUG,
+            if (win_log_get_level() >= WIN_LOG_TRACE)
+                win_log(WIN_LOG_TRACE,
                         "caret draw: row=%d col=%d x=%.1f y=%.1f block=%d",
                         view->caret_row, view->caret_col, f->x, f->y,
                         (int)block);
@@ -1007,8 +1007,8 @@ static UINT32 d2d_record_row_glyphs(EditRenderer *r, const BrdView *view,
         win_log(WIN_LOG_DEBUG, "record row %d: no cache", row);
         return 0;
     }
-    if (win_log_get_level() >= WIN_LOG_DEBUG)
-        win_log(WIN_LOG_DEBUG,
+    if (win_log_get_level() >= WIN_LOG_TRACE)
+        win_log(WIN_LOG_TRACE,
                 "record row %d: segs=%u spans=%u line_len=%u",
                 row, c->seg_count, c->span_count, c->line_len);
     for (UINT32 i = 0; i < max; i++) {

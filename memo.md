@@ -1,5 +1,69 @@
 # bred4 — технический журнал
 
+## 2026-10-17 (2) — Фикс: при Alt+Tab фокус не возвращался в edit (до клика)
+
+- Диагностика: временные DBG-логи в пути фокуса — `main activate/activateapp`, `focus: main
+  set`, `focus: edit set/kill, other=%p (класс)`. Живой Alt+Tab автора показал точную картину:
+  на КАЖДОЙ реактивации окна приходит `focus: main set` и на этом всё — до edit фокус не
+  доходит (каретки и клавиши нет до клика). Встроенной реставрации дочернего фокуса нет —
+  некому её подхватить: main_wnd_proc не обрабатывал WM_SETFOCUS.
+- Референс bred3 (по просьбе автора): `KMainWindow::on_WM_SETFOCUS` → `hEditWnd.SetFocus()`
+  (E:\cpp\bred3\main.cpp:1264-1268) — тот же паттерн «фрейм пересылает фокус в редактор».
+- Фикс: `main_wnd_proc` получил `case WM_SETFOCUS: if (g_edit) SetFocus(g_edit); return 0;`.
+  Побочно закрывает и клик по заголовку/таскбару (WA_CLICKACTIVE идёт тем же путём) —
+  фокус всегда возвращается в текст.
+- Диагностические логи фокуса ОСТАВЛЕНЫ на DEBUG (3-5 строк на переключение окон —
+  человеческий масштаб; в тесты не попадают: headless-гейт + отдельный тестовый лог).
+- Проверки: PowerShell-проба (%TEMP%, GetGUIThreadInfo→hwndFocus, SW_MINIMIZE/SW_RESTORE —
+  тот же путь реактивации, что Alt+Tab): до фикса после restore фокус у Bred4MainWnd,
+  после фикса — Bred4EditCtrl; в логе реактивация теперь `focus: main set` →
+  `focus: edit set, other=…(Bred4MainWnd)`. build.bat Debug зелёный. Финальная приёмка
+  живым Alt+Tab — за автором.
+
+## 2026-10-17 — Debug-лог перепрофилирован: журнал действий пользователя вместо спама рендера
+
+Мотивация (автор): `DBG alloc: pos=… comp=… sole=… …` — отлаженный класс, строки спамили
+сотнями на кадр; лог должен рассказывать, ЧТО делал пользователь: какой файл открыт, какие
+комбинации клавиш, что копируется/вставляется.
+
+- **Спам рендера убран с DEBUG на TRACE** (на уровне по умолчанию Debug-сборки — DBG —
+  больше не пишется; поднимается `win_log_set_level(WIN_LOG_TRACE)` при необходимости):
+  wrap (`win_d2d_wrap.cpp`) — `piece:`, `alloc:`, `recorded draw:`; render
+  (`win_edit_renderer_d2d.c`) — `wide clusters coerced`, `record row … segs=…`, `caret draw:`
+  (писался на каждый блинк курсора). На DEBUG оставлены ТОЛЬКО записи о реальных аномалиях:
+  `DrawGlyphRun rejected`, `grid: cluster sum != width`, `utf16 clusters != map`,
+  `layout exceeds slice`, `no cache/no layout`, краевой `p2c`.
+- **Журнал действий пользователя** (`win_edit.c`, уровень INFO, гейт `!st->headless` —
+  в headless-тестах не пишется): `key: Ctrl+Shift+Z` — срабатывание хоткея в `exec_hotkey`
+  (имя VK — новый `hotkey_name`, таблица хоткеев компактна: буквы/цифры + 14 именованных VK);
+  `key: Enter` и `key: Tab/Shift+Tab` — в WM_CHAR; `clipboard: copy|cut|paste N chars: "…"`
+  — превью текста UTF-16 → UTF-8 (новый `clip_preview`: эскейпы \r\n\t, контрол-символы →
+  `?`, суррогатные пары собираются, потолок ~190 байт + `...`). Открытие файла уже логировалось
+  (`load_path`: `open failed` / `loaded путь: байт, строк, max_cells, X мс`) — не тронуто.
+- **Тестам — отдельный лог** (предложение автора): тесты `test_render_win32`/`test_edit_win32`/
+  `test_monkey_win32` компилируют `win_log.c` с `WIN_LOG_TEST` (CMakeLists) → файл
+  `bred4_test_dbg.log` рядом с exe, ОТКРЫВАЕТСЯ «wb» (очищается при первой записи каждого
+  запуска) и БЕЗ ротации (`rotate_file` и её вызовы под `#ifndef WIN_LOG_TEST`). Приложение —
+  как прежде `bred4_dbg.log` с append и ротацией на 10 МБ. test_render, включающий себе TRACE,
+  больше не микшует свой спам в лог приложения.
+- **Попутный фикс `win_log_shutdown`**: запись `=== bred4 exit ===` шла на INFO ПОСЛЕ
+  сброса уровня в ERROR — фильтровалась и НЕ писалась никогда (противоречило контракту
+  шапки «shutdown is always logged»). Теперь пишется на ERROR (мимо гейта, в т.ч. Release).
+- Процесс: ошибка в синтаксисе бэкрекеренса replace_content (форма с восклицательным
+  знаком) вставила литерал и съела строки `add_test(...)` (cmake parse error) — блоки
+  восстановлены, CMakeLists сверён.
+
+Проверки: `build.bat Debug` зелёный (test_core), test_edit/monkey/render — код 0; в
+`bred4_test_dbg.log` ноль строк `key:`/`clipboard:` несмотря на copy/paste-шторм monkey-теста
+(гейт headless работает); тесты не создают `bred4_dbg.log`. Смоук bred4.exe (12 с, открытие
+1.hx, закрытие через WM_CLOSE): 9 строк — start/pid/fonts/cell/ascent/`loaded … 1.hx … 0.1 ms`/
+`ERR === bred4 exit ===`, ноль спама. Смотровая приёмка хоткеев/clipboard в живом приложении —
+за автором.
+
+Изменённые файлы (svn-коммиты за пользователем): `CMakeLists.txt`,
+`src/wrap/win_d2d_wrap.cpp`, `src/render/win_edit_renderer_d2d.c`,
+`src/platform/win32/win_edit.c`, `src/platform/win32/win_log.{c,h}`, `memo.md`.
+
 ## 2026-10-14 (21:00) — Полировка: заливки SEL/EOL, мидлайн, EOF-модель VS Code (фантом) — ПРОДОЛЖЕНИЕ в docs/notes/handoff_m3_polish.md
 
 - Сделано и зелёное: фикс «WWW на разных высотах» (per-run базлайн + гейт

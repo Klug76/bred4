@@ -260,6 +260,15 @@ static void restart_blink(EditState *st)
     SetTimer(st->self, TIMER_BLINK, ms, NULL);
 }
 
+static void log_focus(const char *what, HWND other)
+{
+    WCHAR cls[64];
+    cls[0] = 0;
+    if (other) GetClassNameW(other, cls, 64);
+    win_log(WIN_LOG_DEBUG, "focus: %s, other=%p (%ls)",
+            what, (void *)other, other ? cls : L"");
+}
+
 static void restart_seal_timer(EditState *st)
 {
     KillTimer(st->self, TIMER_UNDO_SEAL);
@@ -709,7 +718,55 @@ static size_t utf16_units_of(const uint8_t *bytes, uint32_t len)
     return units;
 }
 
-static void copy_selection(EditState *st)
+static void clip_preview(const WCHAR *text, size_t units, char out[200])
+{
+    size_t n = 0;
+    bool truncated = false;
+    for (size_t i = 0; i < units; i++) {
+        uint32_t cp = text[i];
+        if (cp >= 0xD800u && cp <= 0xDBFFu && i + 1 < units
+            && text[i + 1] >= 0xDC00u && text[i + 1] <= 0xDFFFu)
+            cp = 0x10000u + ((cp - 0xD800u) << 10)
+               + (uint32_t)text[++i] - 0xDC00u;
+        else if (cp >= 0xD800u && cp <= 0xDFFFu)
+            cp = 0xFFFDu;
+        if (n + 8 > 196) {
+            truncated = true;
+            break;
+        }
+        switch (cp) {
+        case '\r': out[n++] = '\\'; out[n++] = 'r'; break;
+        case '\n': out[n++] = '\\'; out[n++] = 'n'; break;
+        case '\t': out[n++] = '\\'; out[n++] = 't'; break;
+        default:
+            if (cp < 0x20u || cp == 0x7Fu) {
+                out[n++] = '?';
+            } else if (cp < 0x80u) {
+                out[n++] = (char)cp;
+            } else if (cp < 0x800u) {
+                out[n++] = (char)(0xC0u | (cp >> 6));
+                out[n++] = (char)(0x80u | (cp & 0x3Fu));
+            } else if (cp < 0x10000u) {
+                out[n++] = (char)(0xE0u | (cp >> 12));
+                out[n++] = (char)(0x80u | ((cp >> 6) & 0x3Fu));
+                out[n++] = (char)(0x80u | (cp & 0x3Fu));
+            } else {
+                out[n++] = (char)(0xF0u | (cp >> 18));
+                out[n++] = (char)(0x80u | ((cp >> 12) & 0x3Fu));
+                out[n++] = (char)(0x80u | ((cp >> 6) & 0x3Fu));
+                out[n++] = (char)(0x80u | (cp & 0x3Fu));
+            }
+        }
+    }
+    if (truncated) {
+        out[n++] = '.';
+        out[n++] = '.';
+        out[n++] = '.';
+    }
+    out[n] = '\0';
+}
+
+static void copy_selection(EditState *st, bool cut)
 {
     BrdDoc *doc = st->view.doc;
     if (!doc || !st->view.has_selection
@@ -744,11 +801,18 @@ static void copy_selection(EditState *st)
                 }
             }
             w[n] = 0;
+            char prev[200];
+            clip_preview(w, n, prev);
             GlobalUnlock(g);
             if (OpenClipboard(st->self)) {
                 EmptyClipboard();
-                if (!SetClipboardData(CF_UNICODETEXT, g)) GlobalFree(g);
+                bool placed = SetClipboardData(CF_UNICODETEXT, g) != NULL;
+                if (!placed) GlobalFree(g);
                 CloseClipboard();
+                if (placed && !st->headless)
+                    win_log(WIN_LOG_INFO,
+                            "clipboard: %s %Iu chars: \"%s\"",
+                            cut ? "cut" : "copy", n, prev);
             } else {
                 GlobalFree(g);
             }
@@ -761,7 +825,7 @@ static void copy_selection(EditState *st)
 
 static void cmd_copy(EditState *st, bool cut)
 {
-    copy_selection(st);
+    copy_selection(st, cut);
     if (cut && st->view.has_selection
         && st->view.sel_mode == BRD_SEL_STREAM) {
         delete_selection(st);
@@ -790,6 +854,12 @@ static void cmd_paste(EditState *st)
     CloseClipboard();
     if (sz / sizeof(WCHAR)) text[sz / sizeof(WCHAR) - 1] = 0;
     size_t wlen = wcslen(text);
+    if (!st->headless) {
+        char prev[200];
+        clip_preview(text, wlen, prev);
+        win_log(WIN_LOG_INFO, "clipboard: paste %Iu chars: \"%s\"",
+                wlen, prev);
+    }
 
     /* UTF-16 → internal bytes; lone surrogates (incl. the escape range)
      * become U+FFFD. Text splits on CR LF / LF / CR runs into segments —
@@ -1247,6 +1317,37 @@ static const struct { UINT vk; WORD mods; WinEditCmd cmd; } k_hotkeys[] = {
     { VK_END,   0,                   BRED4CMD_LINE_END },
 };
 
+static const char *hotkey_name(UINT vk)
+{
+    static char buf[5] = "vk";
+    switch (vk) {
+    case VK_BACK:   return "Back";
+    case VK_TAB:    return "Tab";
+    case VK_RETURN: return "Enter";
+    case VK_ESCAPE: return "Esc";
+    case VK_INSERT: return "Ins";
+    case VK_DELETE: return "Del";
+    case VK_LEFT:   return "Left";
+    case VK_RIGHT:  return "Right";
+    case VK_UP:     return "Up";
+    case VK_DOWN:   return "Down";
+    case VK_PRIOR:  return "PgUp";
+    case VK_NEXT:   return "PgDn";
+    case VK_HOME:   return "Home";
+    case VK_END:    return "End";
+    default:
+        if ((vk >= '0' && vk <= '9') || (vk >= 'A' && vk <= 'Z')) {
+            buf[2] = (char)vk;
+            buf[3] = '\0';
+            return buf;
+        }
+        buf[2] = "0123456789ABCDEF"[(vk >> 4) & 15];
+        buf[3] = "0123456789ABCDEF"[vk & 15];
+        buf[4] = '\0';
+        return buf;
+    }
+}
+
 static bool exec_hotkey(EditState *st, UINT vk, bool ctrl, bool alt, bool shift)
 {
     /* exact pass (Alt+Shift+Backspace), then a shift-blind pass so
@@ -1260,6 +1361,10 @@ static bool exec_hotkey(EditState *st, UINT vk, bool ctrl, bool alt, bool shift)
         for (size_t i = 0; i < sizeof(k_hotkeys) / sizeof(k_hotkeys[0]); i++)
             if (k_hotkeys[i].vk == vk && k_hotkeys[i].mods == want) {
                 edit_exec(st, k_hotkeys[i].cmd, shift && pass == 1);
+                if (!st->headless)
+                    win_log(WIN_LOG_INFO, "key: %s%s%s%s",
+                            ctrl ? "Ctrl+" : "", alt ? "Alt+" : "",
+                            shift ? "Shift+" : "", hotkey_name(vk));
                 return true;
             }
         if (!shift) break;
@@ -1711,9 +1816,17 @@ static LRESULT CALLBACK edit_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_CHAR: {
         if (!st->view.doc) break;
         WCHAR ch = (WCHAR)wp;
-        if (ch == 0x0D) { type_enter(st); return 0; }
+        if (ch == 0x0D) {
+            if (!st->headless) win_log(WIN_LOG_INFO, "key: Enter");
+            type_enter(st);
+            return 0;
+        }
         if (ch == 0x09) {
-            if (GetKeyState(VK_SHIFT) < 0)
+            bool outdent = GetKeyState(VK_SHIFT) < 0;
+            if (!st->headless)
+                win_log(WIN_LOG_INFO, "key: %sTab",
+                        outdent ? "Shift+" : "");
+            if (outdent)
                 edit_exec(st, BRED4CMD_OUTDENT, false);
             else
                 type_cp(st, 0x09);
@@ -1741,11 +1854,13 @@ static LRESULT CALLBACK edit_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
 
     case WM_SETFOCUS:
         st->has_focus = true;
+        log_focus("edit set", (HWND)wp);
         restart_blink(st);
         InvalidateRect(wnd, NULL, FALSE);
         return 0;
 
     case WM_KILLFOCUS:
+        log_focus("edit kill", (HWND)wp);
         st->has_focus = false;
         KillTimer(wnd, TIMER_BLINK);
         st->view.caret_visible = false;

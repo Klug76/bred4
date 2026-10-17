@@ -48,11 +48,16 @@ static int log_paths(WCHAR path[MAX_PATH + 32], WCHAR bak[MAX_PATH + 32])
 
     memcpy(path, exe, n * sizeof(WCHAR));
     memcpy(bak, exe, n * sizeof(WCHAR));
+#ifdef WIN_LOG_TEST
+    wcscpy(path + n, L"bred4_test_dbg.log");
+#else
     wcscpy(path + n, L"bred4_dbg.log");
+#endif
     wcscpy(bak + n, L"bred4_dbg.old");
     return 1;
 }
 
+#ifndef WIN_LOG_TEST
 /* Failed rename means the log is held open elsewhere: keep appending to
  * it, the roll retries after another WIN_LOG_MAX_BYTES. */
 static void rotate_file(void)
@@ -70,6 +75,7 @@ static void rotate_file(void)
         g_file = _wfopen(path, L"ab");
     g_size = 0;
 }
+#endif
 
 static FILE *ensure_file(void)
 {
@@ -78,12 +84,17 @@ static FILE *ensure_file(void)
     WCHAR path[MAX_PATH + 32], bak[MAX_PATH + 32];
     if (!log_paths(path, bak)) return NULL;
 
+#ifdef WIN_LOG_TEST
+    g_file = _wfopen(path, L"wb");
+    g_size = 0;
+#else
     g_file = _wfopen(path, L"ab");
     if (!g_file) return NULL;
 
     fseek(g_file, 0, SEEK_END);
     g_size = ftell(g_file);
     if (g_size >= WIN_LOG_MAX_BYTES) rotate_file();
+#endif
     return g_file;
 }
 
@@ -224,7 +235,7 @@ void win_log_init(void)
 void win_log_shutdown(void)
 {
     win_log_set_level(WIN_LOG_ERROR);
-    win_log(WIN_LOG_INFO, "=== bred4 exit ===");
+    win_log(WIN_LOG_ERROR, "=== bred4 exit ===");
     if (g_file) {
         fclose(g_file);
         g_file = NULL;
@@ -256,7 +267,9 @@ void win_log(WinLogLevel level, const char *fmt, ...)
         fputc('\n', f);
         fflush(f);
         g_size += (long)strlen(buf) + 1;
+#ifndef WIN_LOG_TEST
         if (g_size >= WIN_LOG_MAX_BYTES) rotate_file();
+#endif
     }
 
     WCHAR w[2048];

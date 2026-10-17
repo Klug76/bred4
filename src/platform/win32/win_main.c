@@ -233,7 +233,18 @@ static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
     }
 
+    case WM_ACTIVATE:
+        win_log(WIN_LOG_DEBUG, "main activate: state=%u min=%d",
+                (unsigned)LOWORD(wp), (int)(short)HIWORD(wp));
+        break;
+
+    case WM_SETFOCUS:
+        win_log(WIN_LOG_DEBUG, "focus: main set");
+        if (g_edit) SetFocus(g_edit);
+        return 0;
+
     case WM_ACTIVATEAPP:
+        win_log(WIN_LOG_DEBUG, "main activateapp: %d", (int)wp);
         if (g_edit) win_edit_notify_app_active(g_edit, wp != 0);
         return 0;
 

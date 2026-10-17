@@ -9,6 +9,10 @@
  * Release builds stay silent by default; the level
  * is runtime-adjustable, so a Release binary can be switched on too.
  *
+ * Tests compile this file with WIN_LOG_TEST: the log goes to
+ * bred4_test_dbg.log instead, truncated at the first write of each run
+ * and never rotated.
+ *
  * The unhandled-exception filter (win_log_init) and the exit records
  * bypass the level gate: a crash or shutdown is always logged.
  */

@@ -84,6 +84,7 @@ add_executable(test_render_win32 tests/test_render_win32.c
 target_link_libraries(test_render_win32 PRIVATE bred4_core d2d1 dwrite
                                                 windowscodecs ole32)
 add_test(NAME test_render_win32 COMMAND test_render_win32)
+target_compile_definitions(test_render_win32 PRIVATE WIN_LOG_TEST)
 
 # Edit-control integration: real Bred4EditCtrl driven by SendMessage.
 add_executable(test_edit_win32 tests/test_edit_win32.c
@@ -96,6 +97,7 @@ add_executable(test_edit_win32 tests/test_edit_win32.c
 target_link_libraries(test_edit_win32 PRIVATE bred4_core d2d1 dwrite
                                               windowscodecs ole32)
 add_test(NAME test_edit_win32 COMMAND test_edit_win32)
+target_compile_definitions(test_edit_win32 PRIVATE WIN_LOG_TEST)
 
 # Monkey test: random op storm over assets/sample_lang_jp.hx, full-undo 1:1 check.
 add_executable(test_monkey_win32 tests/test_monkey_win32.c
@@ -110,6 +112,7 @@ target_link_libraries(test_monkey_win32 PRIVATE bred4_core d2d1 dwrite
 target_compile_definitions(test_monkey_win32 PRIVATE
   BRED4_TEST_ASSETS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets")
 add_test(NAME test_monkey_win32 COMMAND test_monkey_win32)
+target_compile_definitions(test_monkey_win32 PRIVATE WIN_LOG_TEST)
 
 add_test(NAME core_pure
          COMMAND ${CMAKE_COMMAND}
