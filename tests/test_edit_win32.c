@@ -857,6 +857,24 @@ UTEST(Edit, AutoscrollRampsWithLimitAndSurvivesMouseFlood)
     resize_edit(1184, 361);
 }
 
+UTEST(Edit, CtrlBackspaceDoesNotLeakControlChar)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("one\r\ntwo three four");
+    exec(BRED4CMD_LINE_DOWN, false);
+    exec(BRED4CMD_LINE_END, false);
+    exec(BRED4CMD_DELETE_WORD_BACK, false);
+    ASSERT_TRUE(line_is(1, "two three "));
+
+    /* Windows follows the KEYDOWN with WM_CHAR 0x7F for Ctrl+Backspace;
+     * typing it used to insert an invisible DEL byte — the caret then
+     * looked stuck at the same spot and the undo stack grew a matching
+     * insert op per press. */
+    SendMessageW(g_edit, WM_CHAR, 0x7F, 0);
+    ASSERT_TRUE(line_is(1, "two three "));
+    ASSERT_EQ(1, g_doc->hist.count);             /* no stray insert op */
+}
+
 UTEST(Edit, CtrlBackspaceDeletesOneWordRun)
 {
     ASSERT_TRUE(env_ensure());

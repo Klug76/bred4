@@ -1842,3 +1842,17 @@ write-only в момент правки (в bred3 sel/pos перецепляли
   прямое и обратное, Ctrl+Y-строки, fallback-печать); 26 вызовов brd_doc_undo/redo и
   4 begin_group_range в тестах дополнены NULL. Прогон: history 35/35, doc 55/55,
   view 4/4, edit_win32 34/34, render 24/24, monkey OK, остальные наборы OK.
+
+## 2026-10-15 (19:16) — Bugfix: Ctrl+Backspace вставлял невидимый DEL (WM_CHAR 0x7F)
+
+Симптомы автора: «первый раз удаляет несколько символов, затем залипает на месте» +
+«странный стек undo». Headless-проба показала: само слово-удаление работает (по одному
+рану за нажатие, стек coalesced в одну запись). Отличие реального ввода: Windows после
+KEYDOWN VK_BACK c Ctrl шлёт WM_CHAR 0x7F; фильтр `ch < 0x20` его пропускал → `type_cp`
+вставлял невидимый байт DEL. Каждый Ctrl+BS = [DELETE_BACK слово][INSERT 0x7F]: каретка
+визуально «залипала» в конце строки (символ нулевой ширины), undo при первом Ctrl+Z
+убирал только невидимый символ (выглядит как «ничего не произошло»).
+Fix: в WM_CHAR игнорировать 0x7F (win_edit.c, одна строка). Регресс-тест
+`CtrlBackspaceDoesNotLeakControlChar` (KEYDOWN-команда + WM_CHAR 0x7F → текст и
+hist.count не меняются). Прогон: edit_win32 35/35, monkey OK, doc 55/55, history
+35/35, view 4/4, render 24/24, core OK.

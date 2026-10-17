@@ -1719,7 +1719,7 @@ static LRESULT CALLBACK edit_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
                 type_cp(st, 0x09);
             return 0;
         }
-        if (ch == 0x08 || ch == 0x1B || ch < 0x20) return 0;
+        if (ch == 0x08 || ch == 0x1B || ch == 0x7F || ch < 0x20) return 0;
         if (ch >= 0xD800u && ch <= 0xDBFFu) {
             st->pending_high = ch;
             return 0;
