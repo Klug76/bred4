@@ -63,6 +63,7 @@ static void open_text(const char *utf8)
     g_pool = flo_pool_create(8, test_vmem_ops());
     g_file = brd_file_from_mem(buf, (uint32_t)n);
     g_doc  = brd_doc_from_file(g_file, g_pool);
+    brd_grid_recompute_max_cells(g_doc);   /* load_path does the same */
     win_edit_set_doc(g_edit, g_doc);
 }
 
@@ -852,6 +853,50 @@ UTEST(Edit, AutoscrollRampsWithLimitAndSurvivesMouseFlood)
         SendMessageW(g_edit, WM_MOUSEMOVE, 0, MAKELPARAM(x, y_edge));
     }
     ASSERT_TRUE(cur_view().v_scroll - c0 > 10);
+
+    SendMessageW(g_edit, WM_LBUTTONUP, 0, 0);
+    resize_edit(1184, 361);
+}
+
+UTEST(Edit, AutoscrollHorizontalRampsAndStopsInside)
+{
+    ASSERT_TRUE(env_ensure());
+    static char line[2000 + 1];
+    memset(line, 'a', 2000);
+    line[2000] = 0;
+    open_text(line);
+
+    int y = 100;
+    RECT rc;
+    GetClientRect(g_edit, &rc);
+    int x_edge = (int)rc.right + 200;
+    SendMessageW(g_edit, WM_LBUTTONDOWN, 0, MAKELPARAM(100, y));
+    SendMessageW(g_edit, WM_MOUSEMOVE, 0, MAKELPARAM(x_edge, y));
+    int h0 = cur_view().h_scroll;
+
+    int early = 0;
+    for (int i = 0; i < 5; i++) {
+        Sleep(50);
+        SendMessageW(g_edit, WM_TIMER, TIMER_AUTOSCROLL, 0);
+    }
+    early = cur_view().h_scroll - h0;
+    ASSERT_TRUE(early >= 2);
+
+    for (int i = 0; i < 16; i++) {
+        Sleep(50);
+        SendMessageW(g_edit, WM_TIMER, TIMER_AUTOSCROLL, 0);
+    }
+    int late = cur_view().h_scroll - h0 - early;
+    ASSERT_TRUE(late > early * 3);
+
+    /* back inside the text area: the axis disarms, ticks become no-ops */
+    SendMessageW(g_edit, WM_MOUSEMOVE, 0, MAKELPARAM(100, y));
+    int c0 = cur_view().h_scroll;
+    for (int i = 0; i < 8; i++) {
+        Sleep(50);
+        SendMessageW(g_edit, WM_TIMER, TIMER_AUTOSCROLL, 0);
+    }
+    ASSERT_EQ(c0, cur_view().h_scroll);
 
     SendMessageW(g_edit, WM_LBUTTONUP, 0, 0);
     resize_edit(1184, 361);

@@ -62,6 +62,7 @@ ASCII-таблица и ASCII-art не разъезжаются при скро�
 
 `Bred4EditCtrl`: клавиатура (Char/Enter/Backspace/Delete/стрелки/Home/End/PgUp/PgDn,
 sticky goal_cell как доля ячейки), мышь (клик, double-click слово, drag-селекция,
+автоскролл выделения за край окна — вертикаль и горизонталь,
 колесо: обычное/Ctrl-зум/Shift-горизонталь), `h_scroll` в клетках (пиксели считает
 рендер, §8 ARCHITECTURE), grow-sync/shrink-background `max_line_width` (QPC-бюджет),
 скроллбары (`GetScrollInfo` SIF_TRACKPOS), селекция кластеро-осознанная с режимами

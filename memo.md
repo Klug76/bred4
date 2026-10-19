@@ -1,5 +1,62 @@
 # bred4 — технический журнал
 
+## 2026-10-17 (6) — Drag-автоскролл по горизонтали; хвосты M3
+
+- Автоскролл при drag-селекции за край окна работает по ОБЕИМ осям (была только вертикаль).
+  win_edit.c: у оси X своё состояние (`autoscroll_dir_x/frac_x/last_x/since_x`),
+  `autoscroll_arm(st, x, y)` — горизонтальный триггер за границами текстовой области
+  (`x < pl`, `x > rc.right − pr`), `autoscroll_drive` — два независимых блока с общей рампой
+  (общий хелпер `autoscroll_frac_step`; константы `AUTOSCROLL_*_ROWS` →
+  `AUTOSCROLL_RATE_BASE/MAX` — ед/с, строки или клетки), `drag_update` один раз на тик при
+  сдвиге хоть одной оси; таймер общий, гасится, когда обе оси неактивны. Подтягивание
+  каретки при вводе/стрелках и так работало (`ensure_caret_visible`) — не тронуто.
+- Тест `AutoscrollHorizontalRampsAndStopsInside` (test_edit_win32): строка 2000 клеток,
+  drag за правый край — разгон/лимит как в вертикальном тесте + возврат курсора в зону
+  гасит ось (дальнейшие тики — нули).
+- Решения автора: EOF-фантом закрыт КАК РУДИМЕНТ («строка-фантом» убрана за ненужностью
+  в одной из прошлых задач; визуально EOF в норме) — §2 в docs/notes/handoff_m3_polish.md
+  устарел; приёмка M3 на Win7-VM — за автором позже. Из незакрытого в M3 остаётся только
+  плавность ввода в очень длинные строки (Backlog, «не ранее M6»).
+- Проверки: build.bat Debug зелёный; test_edit/monkey/render — код 0. Живой drag за края
+  в свежей сборке — за автором.
+
+## 2026-10-17 (5) — Раздельные каталоги сборки: Debug → build\, остальные → build\<Конфиг>
+
+- Раньше `build.bat` клал ОБА конфига в один `build\`: Ninja одноконфигурационный, переключение
+  Debug↔Release перенастраивало каталог и затирало артефакты другого конфига.
+- Теперь (решение автора): Debug собирается в `build\` КАК РАНЬШЕ (латать clangd/Serena не нужно:
+  `compile_commands.json` остаётся в `build\`, путь не изменился, никакое копирование не требуется),
+  а все прочие конфиги (`build.bat Release` и т.д., в т.ч. вызов без аргумента — дефолт Release) —
+  в собственный `build\<Конфиг>`. Реализация: `set BUILDDIR` + `if /I not %CFG%==Debug`.
+- Попытка писать базу прямо в `build\` через `CMAKE_EXPORT_COMPILE_COMMANDS_PREFIX`
+  (CMake 4.3.1) НЕ сработала — переменная проигнорирована, строка из CMakeLists убрана
+  (CMakeLists вернулся к версии репозитория). Идея «переправить путь в Serena» тоже мимо:
+  Serena читает compile_commands.json только из корня проекта (захардкожено), настройке
+  поддаётся лишь каталог её трансформированной копии; аргументы clangd не пробрасываются.
+- Промежуточный вариант с copy compile_commands.json → корень в build.bat отозван автором.
+- Проверки: `build.bat Debug` зелёный (переиспользовал build\ без перекомпиляции),
+  build\compile_commands.json обновлён на месте; test_edit_win32/test_monkey_win32 из build\ —
+  код 0; лишний build\Debug удалён; svn: M build.bat, build — в ignore.
+
+## 2026-10-17 (4) — Serena (bred4): веб-дашборд выключен полностью
+
+`.zcode/config.json`: у инстанса serena `--open-web-dashboard false` заменён на
+`--enable-web-dashboard false` (как у serena-bred3): раньше не открывалась только вкладка
+браузера, но HTTP-сервер дашборда поднимался и писал логи. Дашборд — наблюдательский UI,
+на MCP-инструменты не влияет; исчезает лишь инструмент `open_dashboard` (не используется).
+Вступает в силу со следующей сессии. Если serena_config.yml (`web_dashboard: true`) когда-нибудь
+заставит другие проекты поднимать дашборд — выключить там же глобально.
+
+## 2026-10-17 (3) — Serena (bred3_r1): разрешён dry-replace поиск
+
+`E:\cpp\bred3_r1\.serena\project.yml`: `read_only: true` → `false` (режим «только dry-replace»
+у Serena отсутствует — read_only отключает и `replace_in_files`), при этом в `excluded_tools`
+явно выключены все остальные редактирующие инструменты (replace_content, replace_symbol_body,
+insert_after/before_symbol, rename_symbol, safe_delete_symbol, write/edit/delete/rename_memory).
+Проект остаётся фактически read-only: единственный активный пишущий инструмент —
+`replace_in_files`, для поиска в bred3 используется строго с `dry_run: true`. Вступает в силу
+со следующей сессии ZCode (конфиг читается при старте MCP-сервера).
+
 ## 2026-10-17 (2) — Фикс: при Alt+Tab фокус не возвращался в edit (до клика)
 
 - Диагностика: временные DBG-логи в пути фокуса — `main activate/activateapp`, `focus: main

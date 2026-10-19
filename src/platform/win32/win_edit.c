@@ -19,8 +19,8 @@
 #define SCAN_BUDGET_MS       2.0
 #define SCAN_STEP_ROWS       64
 #define AUTOSCROLL_MS        50
-#define AUTOSCROLL_BASE_ROWS 20.0   /* rows/s at the edge, ramp start */
-#define AUTOSCROLL_MAX_ROWS  160.0  /* rows/s cap, reached after ramp */
+#define AUTOSCROLL_RATE_BASE 20.0   /* rows or cells per second at the edge */
+#define AUTOSCROLL_RATE_MAX  160.0  /* cap, reached after the ramp */
 #define AUTOSCROLL_RAMP_MS   800.0
 
 enum {
@@ -50,6 +50,10 @@ typedef struct {
     double  autoscroll_frac;
     LARGE_INTEGER autoscroll_last;    /* last drive time (QPC)        */
     LARGE_INTEGER autoscroll_since;   /* current direction start      */
+    int     autoscroll_dir_x;
+    double  autoscroll_frac_x;
+    LARGE_INTEGER autoscroll_last_x;
+    LARGE_INTEGER autoscroll_since_x;
     WCHAR   pending_high;               /* WM_CHAR high surrogate        */
     int     wheel_zoom_acc;
     int     wheel_lines_acc;
@@ -1426,10 +1430,14 @@ static void drag_update(EditState *st, int x, int y)
     SendMessageW(GetParent(st->self), BRED4WM_CARET, 0, 0);
 }
 
-static void autoscroll_arm(EditState *st, int y)
+static void autoscroll_arm(EditState *st, int x, int y)
 {
     float cw, lh, pl, pt, pr;
     get_geo(st, &cw, &lh, &pl, &pt, &pr);
+    RECT rc;
+    GetClientRect(st->self, &rc);
+    bool was_active = st->autoscroll_dir || st->autoscroll_dir_x;
+
     int dir = 0;
     if (y < (int)pt) dir = -1;
     else if (y > (int)(pt + (float)visible_rows(st) * lh)) dir = +1;
@@ -1438,37 +1446,80 @@ static void autoscroll_arm(EditState *st, int y)
         st->autoscroll_frac = 0.0;
         QueryPerformanceCounter(&st->autoscroll_last);
         st->autoscroll_since = st->autoscroll_last;
-        if (dir) SetTimer(st->self, TIMER_AUTOSCROLL, AUTOSCROLL_MS, NULL);
-        else     KillTimer(st->self, TIMER_AUTOSCROLL);
     }
+
+    int dir_x = 0;
+    if (x < (int)pl) dir_x = -1;
+    else if (x > (int)((float)rc.right - pr)) dir_x = +1;
+    if (st->autoscroll_dir_x != dir_x) {
+        st->autoscroll_dir_x = dir_x;
+        st->autoscroll_frac_x = 0.0;
+        QueryPerformanceCounter(&st->autoscroll_last_x);
+        st->autoscroll_since_x = st->autoscroll_last_x;
+    }
+
+    if (!was_active && (dir || dir_x))
+        SetTimer(st->self, TIMER_AUTOSCROLL, AUTOSCROLL_MS, NULL);
+    else if (was_active && !dir && !dir_x)
+        KillTimer(st->self, TIMER_AUTOSCROLL);
+}
+
+static double autoscroll_frac_step(double frac, const LARGE_INTEGER *last,
+                                   const LARGE_INTEGER *since,
+                                   const LARGE_INTEGER *now,
+                                   const LARGE_INTEGER *freq)
+{
+    double dt   = (double)(now->QuadPart - last->QuadPart)
+                / (double)freq->QuadPart;
+    double hold = (double)(now->QuadPart - since->QuadPart)
+                / (double)freq->QuadPart;
+    double ramp = hold < AUTOSCROLL_RAMP_MS / 1000.0
+                ? hold / (AUTOSCROLL_RAMP_MS / 1000.0) : 1.0;
+    return frac + (AUTOSCROLL_RATE_BASE
+                 + (AUTOSCROLL_RATE_MAX - AUTOSCROLL_RATE_BASE) * ramp) * dt;
 }
 
 static void autoscroll_drive(EditState *st)
 {
-    if (!st->dragging || !st->autoscroll_dir || !st->view.doc) {
+    if (!st->dragging || !st->view.doc
+        || (!st->autoscroll_dir && !st->autoscroll_dir_x)) {
         KillTimer(st->self, TIMER_AUTOSCROLL);
         st->autoscroll_dir = 0;
+        st->autoscroll_dir_x = 0;
         return;
     }
     LARGE_INTEGER now, freq;
     QueryPerformanceCounter(&now);
     QueryPerformanceFrequency(&freq);
-    double dt   = (double)(now.QuadPart - st->autoscroll_last.QuadPart)
-                / (double)freq.QuadPart;
-    double hold = (double)(now.QuadPart - st->autoscroll_since.QuadPart)
-                / (double)freq.QuadPart;
-    double ramp = hold < AUTOSCROLL_RAMP_MS / 1000.0
-                ? hold / (AUTOSCROLL_RAMP_MS / 1000.0) : 1.0;
-    st->autoscroll_frac +=
-        (AUTOSCROLL_BASE_ROWS + (AUTOSCROLL_MAX_ROWS - AUTOSCROLL_BASE_ROWS)
-         * ramp) * dt;
-    if (st->autoscroll_frac < 1.0) return;
-    int32_t rows = (int32_t)st->autoscroll_frac;
-    st->autoscroll_frac -= (double)rows;
-    scroll_to_rows(st, st->view.v_scroll + st->autoscroll_dir * rows);
-    /* the same cursor position maps to a new row after scrolling */
-    drag_update(st, st->last_cursor.x, st->last_cursor.y);
-    st->autoscroll_last = now;
+    bool moved = false;
+
+    if (st->autoscroll_dir) {
+        st->autoscroll_frac = autoscroll_frac_step(st->autoscroll_frac,
+            &st->autoscroll_last, &st->autoscroll_since, &now, &freq);
+        if (st->autoscroll_frac >= 1.0) {
+            int32_t rows = (int32_t)st->autoscroll_frac;
+            st->autoscroll_frac -= (double)rows;
+            scroll_to_rows(st, st->view.v_scroll + st->autoscroll_dir * rows);
+            st->autoscroll_last = now;
+            moved = true;
+        }
+    }
+
+    if (st->autoscroll_dir_x) {
+        st->autoscroll_frac_x = autoscroll_frac_step(st->autoscroll_frac_x,
+            &st->autoscroll_last_x, &st->autoscroll_since_x, &now, &freq);
+        if (st->autoscroll_frac_x >= 1.0) {
+            int32_t cells = (int32_t)st->autoscroll_frac_x;
+            st->autoscroll_frac_x -= (double)cells;
+            scroll_to_cells(st, st->view.h_scroll + st->autoscroll_dir_x * cells);
+            st->autoscroll_last_x = now;
+            moved = true;
+        }
+    }
+
+    /* the same cursor position maps to a new point after scrolling */
+    if (moved)
+        drag_update(st, st->last_cursor.x, st->last_cursor.y);
 }
 
 static void drag_end(EditState *st)
@@ -1477,6 +1528,7 @@ static void drag_end(EditState *st)
     st->word_drag      = false;
     st->drag_block     = false;
     st->autoscroll_dir = 0;
+    st->autoscroll_dir_x = 0;
     KillTimer(st->self, TIMER_AUTOSCROLL);
 }
 
@@ -1720,7 +1772,7 @@ static LRESULT CALLBACK edit_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
             st->last_cursor.y = y;
         }
         if (st->dragging && !st->headless) SetCapture(wnd);
-        autoscroll_arm(st, y);
+        autoscroll_arm(st, x, y);
         caret_changed(st);
         return 0;
     }
@@ -1731,7 +1783,7 @@ static LRESULT CALLBACK edit_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         int y = (int)(short)HIWORD(lp);
         st->last_cursor.x = x;
         st->last_cursor.y = y;
-        autoscroll_arm(st, y);
+        autoscroll_arm(st, x, y);
         drag_update(st, x, y);
         autoscroll_drive(st);
         return 0;
