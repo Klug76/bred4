@@ -10,6 +10,15 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 add_compile_definitions(_WIN32_WINNT=0x0601 WINVER=0x0601 NTDDI_VERSION=0x06010000 UNICODE _UNICODE)
 add_compile_options(/W4 /utf-8)
 
+# DebugStatic: Debug parity on a static CRT — deploys to clean machines
+# without the non-redistributable VC debug DLLs (VCRUNTIME140d etc.)
+set(CMAKE_MSVC_RUNTIME_LIBRARY
+    "MultiThreaded$<$<CONFIG:Debug,DebugStatic>:Debug>$<$<NOT:$<CONFIG:DebugStatic>>:DLL>")
+foreach(lang C CXX)
+  set(CMAKE_${lang}_FLAGS_DEBUGSTATIC "${CMAKE_${lang}_FLAGS_DEBUG}")
+endforeach()
+set(CMAKE_EXE_LINKER_FLAGS_DEBUGSTATIC "${CMAKE_EXE_LINKER_FLAGS_DEBUG}")
+
 # ── core: portable C17, no windows.h (enforced by the core_pure test) ──
 
 add_library(bred4_core STATIC
@@ -41,8 +50,13 @@ add_executable(bred4 WIN32
 )
 target_link_libraries(bred4 PRIVATE bred4_core comctl32 d2d1 dwrite
                                    shell32 windowscodecs ole32)
-target_compile_definitions(bred4 PRIVATE
-  "BRED4_ASSETS_DIR=L\"${CMAKE_CURRENT_SOURCE_DIR}/assets\"")
+if(CMAKE_BUILD_TYPE STREQUAL "DebugStatic")
+  # deployable build: assets resolve next to the exe cwd
+  target_compile_definitions(bred4 PRIVATE "BRED4_ASSETS_DIR=L\"assets\"")
+else()
+  target_compile_definitions(bred4 PRIVATE
+    "BRED4_ASSETS_DIR=L\"${CMAKE_CURRENT_SOURCE_DIR}/assets\"")
+endif()
 
 # ── tests ──────────────────────────────────────────────────────────────
 

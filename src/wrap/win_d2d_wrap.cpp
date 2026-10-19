@@ -566,9 +566,15 @@ void brd_d2d_factory_release(BrdD2DFactory *f)
 
 HRESULT brd_dw_factory_create(BrdDWFactory **out)
 {
-    return DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED,
-                               BRD_IID(IDWriteFactory),
-                               reinterpret_cast<IUnknown **>(out));
+    LARGE_INTEGER ptc;
+    QueryPerformanceCounter(&ptc);
+    HRESULT hr = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED,
+                                     BRD_IID(IDWriteFactory),
+                                     reinterpret_cast<IUnknown **>(out));
+    if (win_log_prof())
+        win_log(WIN_LOG_INFO, "prof: dwrite factory %.1f ms",
+                win_log_prof_ms(ptc));
+    return hr;
 }
 
 void brd_dw_factory_release(BrdDWFactory *f)
@@ -625,9 +631,14 @@ void brd_dw_text_format_release(BrdTextFormat *fmt)
 int brd_dw_pick_font_family(BrdDWFactory *f,
                             const WCHAR *const *candidates, UINT32 count)
 {
+    LARGE_INTEGER ptc;
+    QueryPerformanceCounter(&ptc);
     IDWriteFontCollection *coll = NULL;
     if (FAILED(as_dw(f)->GetSystemFontCollection(&coll, TRUE)) || !coll)
         return -1;
+    if (win_log_prof())
+        win_log(WIN_LOG_INFO, "prof: font collection %.1f ms",
+                win_log_prof_ms(ptc));
 
     int found = -1;
     for (UINT32 i = 0; i < count; i++) {

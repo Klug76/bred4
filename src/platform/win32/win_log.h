@@ -36,6 +36,11 @@ void         win_log_set_level(WinLogLevel level);
 WinLogLevel  win_log_get_level(void);
 void         win_log(WinLogLevel level, const char *fmt, ...);
 
+/* Temporary startup/paint probes (cold-start analysis, removed after):
+ * enabled by BRED4_PROFILE=1, zero cost otherwise. */
+int          win_log_prof(void);
+double       win_log_prof_ms(LARGE_INTEGER t0);
+
 #ifdef __cplusplus
 }
 #endif

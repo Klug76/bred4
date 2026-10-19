@@ -261,6 +261,8 @@ static void pick_font_families(EditRenderer *r)
 
 static void rebuild_fonts(EditRenderer *r)
 {
+    LARGE_INTEGER ptc;
+    QueryPerformanceCounter(&ptc);
     for (int i = 0; i < FONT_COUNT; i++) {
         brd_dw_text_format_release(r->fmt[i]);
         r->fmt[i] = NULL;
@@ -272,6 +274,9 @@ static void rebuild_fonts(EditRenderer *r)
                         &r->cell_w, &r->line_h, &r->ascent);
     win_log(WIN_LOG_INFO, "ascent: %.2f / %.2f / %.2f",
             r->font_ascent[0], r->font_ascent[1], r->font_ascent[2]);
+    if (win_log_prof())
+        win_log(WIN_LOG_INFO, "prof: rebuild fonts %.1f ms",
+                win_log_prof_ms(ptc));
     r->font_version++;
 
     for (int i = 0; i < CACHE_SLOTS; i++)
@@ -815,6 +820,16 @@ static uint32_t compute_fills(EditRenderer *r, const BrdView *view,
 
 static void d2d_paint_rows(EditRenderer *r, const BrdView *view)
 {
+    static bool prof_first_frame = true;
+    static const BrdDoc *prof_prev_doc = NULL;
+    LARGE_INTEGER ptc = { 0 };
+    bool prof_frame = win_log_prof() != 0;
+    bool prof_new_doc = false;
+    if (prof_frame) {
+        prof_new_doc = view->doc != prof_prev_doc;
+        QueryPerformanceCounter(&ptc);
+    }
+
     uint32_t vrows = viewport_rows(r);
     int first_row = view->v_scroll;
     int last_row  = first_row + (int)vrows;
@@ -923,6 +938,17 @@ static void d2d_paint_rows(EditRenderer *r, const BrdView *view)
     HRESULT hr = brd_d2d_target_end_draw(r->rt);
     if (hr == D2DERR_RECREATE_TARGET)
         release_device_resources(r);
+    if (prof_frame) {
+        if (prof_first_frame) {
+            prof_first_frame = false;
+            win_log(WIN_LOG_INFO, "prof: first frame %.1f ms",
+                    win_log_prof_ms(ptc));
+        }
+        if (prof_new_doc)
+            win_log(WIN_LOG_INFO, "prof: frame with new doc %.1f ms",
+                    win_log_prof_ms(ptc));
+        prof_prev_doc = view->doc;
+    }
 }
 
 static void d2d_draw(EditRenderer *r, HWND hwnd, const BrdView *view)
@@ -1121,6 +1147,8 @@ static void d2d_destroy(EditRenderer *r)
 
 static EditRenderer *d2d_create(HWND hwnd, UINT dpi)
 {
+    LARGE_INTEGER ptc;
+    QueryPerformanceCounter(&ptc);
     EditRenderer *r = (EditRenderer *)calloc(1, sizeof(EditRenderer));
     if (!r) return NULL;
     r->hwnd = hwnd;
@@ -1144,6 +1172,9 @@ static EditRenderer *d2d_create(HWND hwnd, UINT dpi)
     r->height = (UINT)rc.bottom;
     if (!create_device_resources(r))
         goto fail;
+    if (win_log_prof())
+        win_log(WIN_LOG_INFO, "prof: d2d_create %.1f ms",
+                win_log_prof_ms(ptc));
     return r;
 
 fail:

@@ -38,6 +38,26 @@ WinLogLevel win_log_get_level(void)
     return g_level;
 }
 
+int win_log_prof(void)
+{
+    static int cached = -1;
+    if (cached < 0) {
+        WCHAR buf[8] = L"";
+        DWORD n = GetEnvironmentVariableW(L"BRED4_PROFILE", buf, 8);
+        cached = (n > 0 && n < 8 && buf[0] == L'1');
+    }
+    return cached;
+}
+
+double win_log_prof_ms(LARGE_INTEGER t0)
+{
+    LARGE_INTEGER now, freq;
+    QueryPerformanceCounter(&now);
+    QueryPerformanceFrequency(&freq);
+    return (double)(now.QuadPart - t0.QuadPart) * 1000.0
+         / (double)freq.QuadPart;
+}
+
 static int log_paths(WCHAR path[MAX_PATH + 32], WCHAR bak[MAX_PATH + 32])
 {
     WCHAR exe[MAX_PATH];

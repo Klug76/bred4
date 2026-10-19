@@ -99,6 +99,9 @@ static void load_path(const WCHAR *path)
         brd_file_close(file);
         return;
     }
+
+    LARGE_INTEGER tscan;
+    QueryPerformanceCounter(&tscan);
     brd_grid_recompute_max_cells(doc);
 
     QueryPerformanceCounter(&t1);
@@ -106,6 +109,9 @@ static void load_path(const WCHAR *path)
             "loaded %ls: %Iu bytes, %d lines, max_cells=%u, %.1f ms",
             path, len, doc->line_count, doc->max_cells,
             qpc_ms(t0, t1));
+    if (win_log_prof())
+        win_log(WIN_LOG_INFO, "prof: load doc %.1f ms / maxscan %.1f ms",
+                qpc_ms(t0, tscan), qpc_ms(tscan, t1));
 
     free_doc();
     g_file = file;
@@ -196,8 +202,11 @@ static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
 
     case WM_COMMAND: {
         int id = LOWORD(wp);
-        if (id >= IDM_ASSET_FIRST && id < IDM_ASSET_FIRST + g_asset_count)
+        if (id >= IDM_ASSET_FIRST && id < IDM_ASSET_FIRST + g_asset_count) {
+            if (win_log_prof())
+                win_log(WIN_LOG_INFO, "prof: menu cmd %d", id);
             load_path(g_asset_paths[id - IDM_ASSET_FIRST]);
+        }
         return 0;
     }
 
@@ -297,6 +306,12 @@ int APIENTRY wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
     (void)cmdline;
 
     win_log_init();
+    LARGE_INTEGER pt0;
+    QueryPerformanceCounter(&pt0);
+#define PROF_TMARK(name)                                                  \
+    do { if (win_log_prof())                                              \
+             win_log(WIN_LOG_INFO, "prof: t+%7.0f ms %s",                 \
+                     win_log_prof_ms(pt0), name); } while (0)
 
     INITCOMMONCONTROLSEX icc = {
         sizeof(icc), ICC_BAR_CLASSES | ICC_STANDARD_CLASSES
@@ -305,6 +320,7 @@ int APIENTRY wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
 
     if (!register_main_class(inst) || !win_edit_register(inst))
         return 1;
+    PROF_TMARK("classes");
 
     g_pool = flo_pool_create(64, win_vmem_ops());
     if (!g_pool) return 1;
@@ -315,11 +331,15 @@ int APIENTRY wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
     if (!g_main) return 1;
     g_inst = inst;
 
+    PROF_TMARK("main window");
+
     g_toolbar = create_toolbar(g_main);
     g_status  = create_statusbar(g_main);
     g_edit    = win_edit_create(g_main, inst);
+    PROF_TMARK("edit (fonts)");
 
     build_debug_menu(inst);
+    PROF_TMARK("menu");
 
     int argc = 0;
     LPWSTR *argv = CommandLineToArgvW(GetCommandLineW(), &argc);
@@ -330,6 +350,7 @@ int APIENTRY wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
     }
     if (!g_doc && g_asset_count > 0)
         load_path(g_asset_paths[0]);
+    PROF_TMARK("autoload");
 
     RECT rc;
     GetClientRect(g_main, &rc);
@@ -338,6 +359,8 @@ int APIENTRY wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
 
     ShowWindow(g_main, show);
     UpdateWindow(g_main);
+    PROF_TMARK("shown");
+#undef PROF_TMARK
     SetFocus(g_edit);
 
     MSG msg;
