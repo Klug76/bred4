@@ -80,6 +80,17 @@ static void get_geo(EditState *st, float *cw, float *lh,
     st->vt->get_geometry(st->renderer, st->view.doc, cw, lh, pl, pt, pr);
 }
 
+static float text_area_x(EditState *st, float x)
+{
+    float cw, lh, pl, pt, pr;
+    RECT rc;
+    get_geo(st, &cw, &lh, &pl, &pt, &pr);
+    GetClientRect(st->self, &rc);
+    if (x < pl) x = pl;
+    if (x > (float)rc.right - pr) x = (float)rc.right - pr;
+    return x;
+}
+
 static int32_t visible_rows(EditState *st)
 {
     float cw, lh, pl, pt, pr;
@@ -190,6 +201,7 @@ static float cell_of_client_x(EditState *st, float client_x)
 {
     float cw, lh, pl, pt, pr;
     get_geo(st, &cw, &lh, &pl, &pt, &pr);
+    client_x = text_area_x(st, client_x);
     return (client_x - pl) / cw + (float)st->view.h_scroll;
 }
 
@@ -1384,11 +1396,13 @@ static void pixel_to_point(EditState *st, int x, int y, int *row, int *col)
     float cw, lh, pl, pt, pr;
     get_geo(st, &cw, &lh, &pl, &pt, &pr);
     int r = v->v_scroll + (int)(((float)y - pt) / lh);
-    if (r < 0) r = 0;
+    int rmax = v->v_scroll + visible_rows(st) - 1;
+    if (r > rmax) r = rmax;
+    if (r < v->v_scroll) r = v->v_scroll;
     if (r >= v->doc->line_count)
         r = v->doc->line_count - 1;   /* below the document: the trailing line */
     *row = r;
-    *col = st->vt->pixel_to_col(st->renderer, v, r, (float)x);
+    *col = st->vt->pixel_to_col(st->renderer, v, r, text_area_x(st, (float)x));
 }
 
 static void drag_update(EditState *st, int x, int y)

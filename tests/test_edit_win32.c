@@ -902,6 +902,122 @@ UTEST(Edit, AutoscrollHorizontalRampsAndStopsInside)
     resize_edit(1184, 361);
 }
 
+/* Dragging into the gutter with h_scroll > 0 used to map the cursor
+ * to columns "under the gutter": the caret (and the selection edge)
+ * was painted right of the gutter, inside it. The mouse x must clamp
+ * to the text area, so the caret glues to the left visible edge. */
+UTEST(Edit, AutoscrollLeftCaretStaysInsideTextArea)
+{
+    ASSERT_TRUE(env_ensure());
+    static char line[2000 + 1];
+    memset(line, 'a', 2000);
+    line[2000] = 0;
+    open_text(line);
+
+    float cw, lh, pl, pt, pr;
+    win_edit_debug_geometry(g_edit, g_doc, &cw, &lh, &pl, &pt, &pr);
+    int y = 100;
+
+    SendMessageW(g_edit, WM_HSCROLL, MAKEWPARAM(SB_PAGERIGHT, 0), 0);
+    int h0 = (int)cur_view().h_scroll;
+    ASSERT_TRUE(h0 > 0);
+
+    SendMessageW(g_edit, WM_LBUTTONDOWN, 0, MAKELPARAM((int)pl + 40, y));
+    SendMessageW(g_edit, WM_MOUSEMOVE, 0, MAKELPARAM((int)pl - 20, y));
+    BrdView v = cur_view();
+    ASSERT_EQ(h0, (int)v.h_scroll);
+    ASSERT_EQ(h0, v.caret_col);
+
+    for (int i = 0; i < 5; i++) {
+        Sleep(50);
+        SendMessageW(g_edit, WM_TIMER, TIMER_AUTOSCROLL, 0);
+        v = cur_view();
+        ASSERT_TRUE(v.caret_col >= (int)v.h_scroll);
+    }
+    ASSERT_TRUE((int)cur_view().h_scroll < h0);
+
+    SendMessageW(g_edit, WM_LBUTTONUP, 0, 0);
+    resize_edit(1184, 361);
+}
+
+UTEST(Edit, BlockAutoscrollLeftCaretStaysInside)
+{
+    ASSERT_TRUE(env_ensure());
+    static char line[2000 + 1];
+    memset(line, 'a', 2000);
+    line[2000] = 0;
+    open_text(line);
+
+    float cw, lh, pl, pt, pr;
+    win_edit_debug_geometry(g_edit, g_doc, &cw, &lh, &pl, &pt, &pr);
+    int y = 100;
+
+    SendMessageW(g_edit, WM_HSCROLL, MAKEWPARAM(SB_PAGERIGHT, 0), 0);
+    int h0 = (int)cur_view().h_scroll;
+    ASSERT_TRUE(h0 > 0);
+
+    BYTE keys[256];
+    memset(keys, 0, sizeof(keys));
+    keys[VK_MENU] = 0x80;
+    SetKeyboardState(keys);   /* the Alt-drag branch reads GetKeyState */
+    SendMessageW(g_edit, WM_LBUTTONDOWN, 0, MAKELPARAM((int)pl + 40, y));
+    memset(keys, 0, sizeof(keys));
+    SetKeyboardState(keys);
+    SendMessageW(g_edit, WM_MOUSEMOVE, 0, MAKELPARAM((int)pl - 20, y));
+    BrdView v = cur_view();
+    ASSERT_EQ(BRD_SEL_BLOCK, (int)v.sel_mode);
+    ASSERT_EQ(h0, (int)v.caret_cell);
+
+    for (int i = 0; i < 5; i++) {
+        Sleep(50);
+        SendMessageW(g_edit, WM_TIMER, TIMER_AUTOSCROLL, 0);
+        v = cur_view();
+        ASSERT_TRUE(v.caret_cell >= (int)v.h_scroll);
+    }
+    ASSERT_TRUE((int)cur_view().h_scroll < h0);
+
+    SendMessageW(g_edit, WM_LBUTTONUP, 0, 0);
+    resize_edit(1184, 361);
+}
+
+UTEST(Edit, AutoscrollVerticalCaretStaysInside)
+{
+    ASSERT_TRUE(env_ensure());
+    static char many[4 * 2000 + 1];
+    for (int i = 0; i < 2000; i++) memcpy(many + 4 * i, "ab\r\n", 4);
+    many[4 * 2000] = 0;
+    open_text(many);
+
+    float cw, lh, pl, pt, pr;
+    win_edit_debug_geometry(g_edit, g_doc, &cw, &lh, &pl, &pt, &pr);
+    RECT rc;
+    GetClientRect(g_edit, &rc);
+    int32_t vrows = (int32_t)(((float)rc.bottom - pt) / lh);
+    ASSERT_TRUE(vrows >= 2);
+
+    int x = 200;
+    int y_edge = (int)rc.bottom + 200;
+    SendMessageW(g_edit, WM_LBUTTONDOWN, 0, MAKELPARAM(x, 100));
+    SendMessageW(g_edit, WM_MOUSEMOVE, 0, MAKELPARAM(x, y_edge));
+    BrdView v = cur_view();
+    ASSERT_TRUE(v.caret_row >= v.v_scroll);
+    ASSERT_TRUE(v.caret_row < v.v_scroll + vrows);
+
+    for (int i = 0; i < 5; i++) {
+        Sleep(50);
+        SendMessageW(g_edit, WM_TIMER, TIMER_AUTOSCROLL, 0);
+        v = cur_view();
+        ASSERT_TRUE(v.caret_row >= v.v_scroll);
+        ASSERT_TRUE(v.caret_row < v.v_scroll + vrows);
+    }
+
+    SendMessageW(g_edit, WM_LBUTTONUP, 0, 0);
+    v = cur_view();
+    ASSERT_TRUE(v.caret_row >= v.v_scroll);
+    ASSERT_TRUE(v.caret_row < v.v_scroll + vrows);
+    resize_edit(1184, 361);
+}
+
 UTEST(Edit, CtrlBackspaceDoesNotLeakControlChar)
 {
     ASSERT_TRUE(env_ensure());

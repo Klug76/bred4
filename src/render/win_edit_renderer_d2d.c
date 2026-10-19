@@ -744,14 +744,20 @@ static uint32_t compute_fills(EditRenderer *r, const BrdView *view,
     bool caret_on = view->caret_row >= first_row
                  && view->caret_row <= first_row + (int)viewport_rows(r);
 
-    if (view->show_crosshair && caret_on) {
-        float cx, cwd;
+    float cx = 0.0f, cwd = 0.0f;
+    bool caret_x_on = false;
+    if (caret_on) {
         caret_geom(r, view, &cx, &cwd);
+        caret_x_on = cx >= gw + PAD_LEFT_PX;
+    }
+
+    if (view->show_crosshair && caret_on) {
         push_fill(out, cap, &n, BRD_FILL_XHAIR_ROW, view->caret_row,
                   gw, row_top_y(r, view, view->caret_row),
                   (float)r->width - gw, r->line_h);
-        push_fill(out, cap, &n, BRD_FILL_XHAIR_COL, view->caret_row,
-                  cx, 0.0f, r->cell_w, (float)r->height);
+        if (caret_x_on)
+            push_fill(out, cap, &n, BRD_FILL_XHAIR_COL, view->caret_row,
+                      cx, 0.0f, r->cell_w, (float)r->height);
     }
 
     if (view->has_selection && view->sel_mode == BRD_SEL_STREAM) {
@@ -792,9 +798,7 @@ static uint32_t compute_fills(EditRenderer *r, const BrdView *view,
                       row_top_y(r, view, row), w, r->line_h);
     }
 
-    if (caret_on) {
-        float cx, cwd;
-        caret_geom(r, view, &cx, &cwd);
+    if (caret_on && caret_x_on) {
         bool block = view->sel_mode == BRD_SEL_BLOCK
                   || (view->overwrite && cwd > 0.0f);
         if (block)

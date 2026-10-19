@@ -1113,6 +1113,39 @@ UTEST(render, caret_past_eol_is_thin_bar)
     close_mem_doc(file, doc, pool);
 }
 
+/* A caret whose column is scrolled out to the left must not paint over
+ * the gutter (it is drawn topmost); the crosshair column band follows
+ * the caret, the row band only follows the row. */
+UTEST(render, caret_scrolled_out_left_is_not_drawn)
+{
+    ASSERT_TRUE(ensure_renderer());
+    FloPool *pool = flo_pool_create(4, test_vmem_ops());
+    BrdFile *file;
+    BrdDoc *doc = mem_doc("abcdef", pool, &file);
+    ASSERT_TRUE(doc != NULL);
+
+    BrdView view = { .doc = doc, .caret_visible = true,
+                     .show_crosshair = true, .caret_row = 0, .caret_col = 3 };
+
+    float cw, lh, pl, pt, pr;
+    g_vt->get_geometry(g_ren, doc, &cw, &lh, &pl, &pt, &pr);
+
+    BrdFillRect f[32];
+    uint32_t n = g_vt->record_frame_fills(g_ren, &view, f, 32);
+    uint32_t icar = find_fill(f, n, BRD_FILL_CARET, 0);
+    ASSERT_TRUE(icar != UINT32_MAX);
+    ASSERT_TRUE(f[icar].x >= pl - 0.05f);
+
+    view.h_scroll = 20;
+    n = g_vt->record_frame_fills(g_ren, &view, f, 32);
+    icar = find_fill(f, n, BRD_FILL_CARET, 0);
+    uint32_t icol = find_fill(f, n, BRD_FILL_XHAIR_COL, 0);
+    ASSERT_TRUE(icar == UINT32_MAX && icol == UINT32_MAX);
+    ASSERT_TRUE(find_fill(f, n, BRD_FILL_XHAIR_ROW, 0) != UINT32_MAX);
+
+    close_mem_doc(file, doc, pool);
+}
+
 /* ── M3: scrollbar-driven thumb jumps on the 2.3 MB line ───────────── */
 
 UTEST(render, sample_minified_thumb_jump_cpu_cost)
