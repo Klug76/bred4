@@ -22,6 +22,7 @@ UTEST_F_TEARDOWN(HistFixture)
 {
     (void)utest_result;
     brd_history_free(utest_fixture->pool, &utest_fixture->hist);
+    flo_self_test(utest_fixture->pool, false);
     flo_pool_destroy(utest_fixture->pool);
 }
 

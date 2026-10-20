@@ -37,6 +37,11 @@ UTEST_F_TEARDOWN(DocFixture)
 {
     (void)utest_result;
     brd_doc_close(utest_fixture->doc);
+    size_t live = 0, bytes = 0;
+    flo_live_state(utest_fixture->pool, &live, &bytes);
+    ASSERT_EQ(0, live);
+    ASSERT_EQ(0, bytes);
+    flo_self_test(utest_fixture->pool, false);
     flo_pool_destroy(utest_fixture->pool);
 }
 
@@ -239,6 +244,11 @@ UTEST_F(DocFixture, PasteStormDelUndoDelUndoCrash6363)
 
     brd_doc_close(doc);
     brd_file_close(f);       /* owns raw */
+    size_t live = 0, bytes = 0;
+    flo_live_state(storm_pool, &live, &bytes);
+    ASSERT_EQ(0, live);
+    ASSERT_EQ(0, bytes);
+    flo_self_test(storm_pool, false);
     flo_pool_destroy(storm_pool);
     free(clip_txt);
 }
@@ -1574,6 +1584,11 @@ UTEST_F(DocFixture, PasteIntoMegaLineDoesNotReplicateTailBlocks)
 
     brd_doc_close(doc);
     brd_file_close(f);       /* owns raw */
+    size_t live = 0, bytes = 0;
+    flo_live_state(storm_pool, &live, &bytes);
+    ASSERT_EQ(0, live);
+    ASSERT_EQ(0, bytes);
+    flo_self_test(storm_pool, false);
     flo_pool_destroy(storm_pool);
     free(clip);
 }
@@ -1715,6 +1730,11 @@ UTEST_F(DocFixture, InsertBlockMegaLineOneUndoStep)
     free(blob);
     brd_doc_close(doc);
     brd_file_close(f);       /* owns raw */
+    size_t live = 0, bytes = 0;
+    flo_live_state(storm_pool, &live, &bytes);
+    ASSERT_EQ(0, live);
+    ASSERT_EQ(0, bytes);
+    flo_self_test(storm_pool, false);
     flo_pool_destroy(storm_pool);
 }
 

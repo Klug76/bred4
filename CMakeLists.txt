@@ -37,6 +37,10 @@ add_library(bred4_core STATIC
   src/core/brd_word.c
 )
 target_include_directories(bred4_core PUBLIC src)
+# The app's Debug build plus every Debug test run the full verify chain;
+# Release stays silent (mode 0) for clean production paths.
+target_compile_definitions(bred4_core PRIVATE
+  $<$<CONFIG:Debug,DebugStatic>:FLO_DEBUG_MODE=2>)
 
 # ── app ────────────────────────────────────────────────────────────────
 

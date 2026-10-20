@@ -20,6 +20,7 @@ UTEST_F_SETUP(GapFixture)
 UTEST_F_TEARDOWN(GapFixture)
 {
     (void)utest_result;
+    flo_self_test(utest_fixture->pool, false);
     flo_pool_destroy(utest_fixture->pool);
 }
 

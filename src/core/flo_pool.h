@@ -119,6 +119,10 @@ void     flo_squeeze(FloPool *pool);
 /* Report to stderr: statistics + optional block dump. */
 void     flo_report (FloPool *pool, bool detailed);
 
+/* Live allocation census by the static slots (exit-time leak report). */
+void     flo_live_state(const FloPool *pool,
+                        size_t *live_blocks, size_t *live_bytes);
+
 /* ── Debug ────────────────────────────────────────────────────────────── */
 
 void     flo_check_magic   (void *ptr);

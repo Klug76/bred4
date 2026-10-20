@@ -9,6 +9,7 @@
 #include "core/brd_doc.h"
 #include "core/brd_grid.h"
 #include "core/brd_oom.h"
+#include "core/flo_pool.h"
 #include <stdlib.h>
 #include <stdio.h>
 
@@ -115,6 +116,7 @@ static void load_path(const WCHAR *path)
                 qpc_ms(t0, tscan), qpc_ms(tscan, t1));
 
     free_doc();
+    flo_squeeze(g_pool);   /* old doc's RAM back; the new doc already lives in the pool */
     g_file = file;
     g_doc  = doc;
     win_edit_set_doc(g_edit, doc);
@@ -379,6 +381,14 @@ int APIENTRY wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
     }
 
     free_doc();
+
+    size_t live_blocks = 0, live_bytes = 0;
+    flo_live_state(g_pool, &live_blocks, &live_bytes);
+    win_log_set_level(WIN_LOG_INFO);
+    win_log(live_blocks ? WIN_LOG_ERROR : WIN_LOG_INFO,
+            "flo exit: %Iu live blocks, %Iu bytes%s",
+            live_blocks, live_bytes, live_blocks ? " - LEAK" : "");
+
     for (int i = 0; i < g_asset_count; i++)
         free(g_asset_paths[i]);
     free(g_asset_paths);

@@ -25,6 +25,7 @@ UTEST_F_SETUP(PoolFixture)
 UTEST_F_TEARDOWN(PoolFixture)
 {
     (void)utest_result;
+    flo_self_test(utest_fixture->pool, false);
     flo_pool_destroy(utest_fixture->pool);
 }
 
@@ -259,6 +260,32 @@ UTEST(PoolSlots, TwoMillionLiveAllocations)
 
     flo_self_test(pool, false);
     flo_pool_destroy(pool);
+}
+
+/* flo_live_state drives the exit leak report: blocks by non-NULL slots,
+ * bytes as the used sizes (which include per-block headers). */
+UTEST_F(PoolFixture, LiveStateCountsLiveBlocks)
+{
+    void **a, **b, **c;
+    FLO_ALLOC(utest_fixture->pool, &a, 100);
+    FLO_ALLOC(utest_fixture->pool, &b, 200);
+    FLO_ALLOC(utest_fixture->pool, &c,  50);
+    ASSERT_TRUE(a && b && c);
+
+    size_t blocks = 9, bytes = 9;
+    flo_live_state(utest_fixture->pool, &blocks, &bytes);
+    ASSERT_EQ(3u, blocks);
+    ASSERT_LT(350u, bytes);
+
+    flo_free(utest_fixture->pool, *a);
+    flo_live_state(utest_fixture->pool, &blocks, &bytes);
+    ASSERT_EQ(2u, blocks);
+
+    flo_free(utest_fixture->pool, *b);
+    flo_free(utest_fixture->pool, *c);
+    flo_live_state(utest_fixture->pool, &blocks, &bytes);
+    ASSERT_EQ(0u, blocks);
+    ASSERT_EQ(0u, bytes);
 }
 
 UTEST_MAIN()

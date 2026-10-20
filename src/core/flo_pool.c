@@ -834,6 +834,19 @@ void flo_self_test(FloPool *pool, bool detailed)
  * Report
  * ══════════════════════════════════════════════════════════════════════ */
 
+void flo_live_state(const FloPool *pool, size_t *live_blocks, size_t *live_bytes)
+{
+    size_t blocks = 0, bytes = 0;
+    if (pool)
+        for (int i = 0; i < pool->static_page_count * FLO_PP_PAGE_SIZE; ++i)
+            if (pool->pp_array[i]) {
+                blocks++;
+                bytes += fhdr_used_size((FloHeader *)pool->pp_array[i] - 1);
+            }
+    if (live_blocks) *live_blocks = blocks;
+    if (live_bytes)  *live_bytes  = bytes;
+}
+
 void flo_report(FloPool *pool, bool detailed)
 {
 #if FLO_DEBUG_MODE > 0
@@ -842,22 +855,14 @@ void flo_report(FloPool *pool, bool detailed)
     (void)detailed;
 #endif
 
-    int    pp_count  = 0;
-    size_t used_size = 0;
-
-    for (int i = 0; i < pool->static_page_count * FLO_PP_PAGE_SIZE; ++i) {
-        if (pool->pp_array[i]) {
-            FloHeader *h = (FloHeader *)pool->pp_array[i] - 1;
-            used_size += fhdr_used_size(h);
-            ++pp_count;
-        }
-    }
+    size_t live = 0, used_size = 0;
+    flo_live_state(pool, &live, &used_size);
 
     size_t flo_size = pool->max_flo_pages * FLO_PAGE_SIZE - 2 * sizeof(FloHeader);
 
     fprintf(stderr,
         "__ FloPool report ________________________________\n"
-        "  live allocs:     %d\n"
+        "  live allocs:     %zu\n"
         "  used:            %zu bytes  (%zu%%)\n"
         "  avail:           %zu bytes  (%zu%%)\n"
         "  avail left:      %zu\n"
@@ -867,7 +872,7 @@ void flo_report(FloPool *pool, bool detailed)
         "  total reallocs:  %" PRId64 "  (%" PRId64 " moves, %" PRId64 " bytes moved)\n"
         "  defrag runs:     %" PRId64 "  (%" PRId64 " bytes moved)\n"
         "__________________________________________________\n",
-        pp_count,
+        live,
         used_size, flo_size ? used_size * 100 / flo_size : 0,
         pool->total_avail_size, flo_size ? pool->total_avail_size * 100 / flo_size : 0,
         pool->left_avail_size,

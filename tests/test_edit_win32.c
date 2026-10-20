@@ -50,7 +50,11 @@ static void doc_free(void)
 {
     if (g_doc)  { brd_doc_close(g_doc);   g_doc  = NULL; }
     if (g_file) { brd_file_close(g_file); g_file = NULL; }
-    if (g_pool) { flo_pool_destroy(g_pool); g_pool = NULL; }
+    if (g_pool) {
+        flo_self_test(g_pool, false);
+        flo_pool_destroy(g_pool);
+        g_pool = NULL;
+    }
 }
 
 static void open_text(const char *utf8)
