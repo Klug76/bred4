@@ -35,9 +35,11 @@ static bool activate_line(BrdDoc *doc, int row)
         if (!dec) return false;   /* encoding not supported yet (M5) */
     }
 
-    line->gap = brd_gap_create(doc->pool, dec, (uint32_t)dec_len);
+    BrdGap *gap = brd_gap_create(doc->pool, dec, (uint32_t)dec_len);
     free(dec);
-    if (!line->gap) return false;
+    if (!gap) return false;
+    line = brd_doc_line(doc, row);   /* create allocates: array may move */
+    line->gap = gap;
 
     line->flags |= BRD_LF_ACTIVE | BRD_LF_CELLS_STALE | BRD_LF_DERIV_STALE;
     line->cells  = BRD_CELLS_UNKNOWN;
@@ -176,21 +178,26 @@ static bool split_line_at(BrdDoc *doc, int row, int col, BrdEol new_head_eol)
     int old_count = doc->line_count;
     lines_resize(doc, old_count + 1);   /* may move the array */
 
-    BrdLine *lines = brd_doc_line(doc, 0);
-    memmove(lines + row + 2, lines + row + 1,
-            (size_t)(old_count - row - 1) * sizeof(BrdLine));
-
     BrdLine new_line = {
         .eol      = (uint8_t)old_eol,
         .flags    = BRD_LF_ACTIVE | BRD_LF_CELLS_STALE | BRD_LF_DERIV_STALE,
         .cells    = BRD_CELLS_UNKNOWN,
     };
     new_line.gap = brd_gap_create(doc->pool, tail, tail_len);
+    if (!new_line.gap) { free(tail); return false; }   /* array intact */
+
+    /* brd_gap_create allocates in the pool: it can defragment and MOVE
+     * the lines array, invalidating any earlier brd_doc_line pointer.
+     * Re-read before slicing (prototype trap: writing lines[row+1]
+     * through a stale pointer zeroed the slot at the new location). */
+    BrdLine *lines = brd_doc_line(doc, 0);
+    memmove(lines + row + 2, lines + row + 1,
+            (size_t)(old_count - row - 1) * sizeof(BrdLine));
     lines[row + 1] = new_line;
 
     free(tail);
     doc->line_count = old_count + 1;
-    return new_line.gap != NULL;
+    return true;
 }
 
 /* Merge line `row+1` into line `row` (the inverse of split_line_at).
@@ -747,6 +754,7 @@ static bool blob_insert_content(BrdDoc *doc, int row, uint32_t col,
         uint8_t eol;
         if (!blob_piece_at(b, len, &pos, &text, &tlen, &eol)) return false;
         BrdLine *line = brd_doc_line(doc, cur);
+        if (!line->gap) return false;
         if (tlen) {
             brd_gap_insert_bytes(doc->pool, line->gap, col_cur, text, tlen);
             line = brd_doc_line(doc, cur);

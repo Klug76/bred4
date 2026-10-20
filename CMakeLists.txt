@@ -82,6 +82,8 @@ bred4_add_test(test_brd_wtf8)
 bred4_add_test(test_brd_gap)
 bred4_add_test(test_brd_history)
 bred4_add_test(test_brd_doc)
+target_compile_definitions(test_brd_doc PRIVATE
+  BRED4_TEST_ASSETS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets")
 bred4_add_test(test_brd_eaw)
 bred4_add_test(test_brd_cluster)
 bred4_add_test(test_brd_grid)

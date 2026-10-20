@@ -24,7 +24,10 @@ struct DocFixture { FloPool *pool; BrdDoc *doc; };
 
 UTEST_F_SETUP(DocFixture)
 {
-    utest_fixture->pool = flo_pool_create(4, test_vmem_ops());
+    size_t pool_mb = 4;
+    const char *env = getenv("REPRO_POOL_MB");
+    if (env && *env) pool_mb = (size_t)atoi(env);
+    utest_fixture->pool = flo_pool_create(pool_mb, test_vmem_ops());
     ASSERT_TRUE(utest_fixture->pool != NULL);
     utest_fixture->doc = brd_doc_new(utest_fixture->pool);
     ASSERT_TRUE(utest_fixture->doc != NULL);
@@ -66,6 +69,178 @@ static void type_text(BrdDoc *doc, int row, int *col, const char *text)
                           &ei, &nr, &nc);
         *col = nc;
     }
+}
+
+/* ── paste simulation: replays cmd_paste's doc API sequence ───────────── */
+
+static void paste_sim_doc(BrdDoc *doc, int *row, int *col, const char *text)
+{
+    /* split text on '\r'?'\n' segments like the clipboard path does */
+    int nseg = 0;
+    for (const char *p = text; *p; p++)
+        if (*p == '\n') nseg++;
+    if (*text && !nseg) nseg = 1;
+    struct Seg { int off, len; } *seg =
+        (struct Seg *)malloc(((size_t)nseg + 1) * sizeof(struct Seg));
+    int  so   = 0;
+    nseg = 0;
+    for (const char *p = text; ; p++) {
+        if (*p == '\n' || *p == 0) {
+            int len = (int)(p - text) - so;
+            if ((p != text && p[-1] == '\r') && len > 0) len--;
+            seg[nseg].off = so;
+            seg[nseg].len = len;
+            nseg++;
+            if (!*p) break;
+            so = (int)(p - text) + 1;
+        }
+    }
+
+    int r = *row, c = *col;
+    int sr0 = r, sc0 = c, sr1 = r, sc1 = c;
+    BrdOpSelSnap pre = {0};
+    brd_doc_begin_group_range(doc, sr0, sc0, sr1, sc1, true, &pre);
+    BrdEditInfo ei;
+    int nr = r, nc = c;
+    for (int s = 0; s < nseg; s++) {
+        if (seg[s].len) {
+            brd_doc_insert_bytes(doc, r, c,
+                                 (const uint8_t *)text + seg[s].off,
+                                 (uint32_t)seg[s].len, &ei, &nr, &nc);
+            r = nr; c = nc;
+        }
+        if (s + 1 < nseg) {
+            brd_doc_enter(doc, r, c, &ei, &nr, &nc);
+            r = nr; c = nc;
+        }
+    }
+    brd_doc_end_group(doc);
+    free(seg);
+    *row = nr;
+    *col = nc;
+}
+
+static void full_undo_doc(BrdDoc *doc)
+{
+    BrdEditInfo ei;
+    int nr, nc;
+    bool more = false;
+    if (!brd_doc_undo(doc, &ei, &nr, &nc, &more, NULL, NULL)) return;
+    bool more_local = more;
+    while (more_local) {
+        more_local = false;
+        if (!brd_doc_undo(doc, &ei, &nr, &nc, &more_local, NULL, NULL)) break;
+    }
+}
+
+/* broken lines: ACTIVE flag set with a NULL gap (activate trusts the flag) */
+static int count_broken_lines(BrdDoc *doc)
+{
+    int bad = 0;
+    for (int r = 0; r < doc->line_count; r++)
+        if ((brd_doc_line(doc, r)->flags & BRD_LF_ACTIVE) && !brd_doc_line(doc, r)->gap)
+            bad++;
+    return bad;
+}
+
+/* Paste-storm regression for the paste+Del+undo crash (dbg log 2026-10-20).
+ * split_line_at used to write the new line through a stale lines pointer
+ * left over from lines_resize: brd_gap_create allocates in the pool and
+ * can defragment + MOVE the lines array, so the slot arrived zeroed at
+ * its new location and the next undo insert ran into line->gap == NULL.
+ *
+ * Requires pool pressure to reproduce: default profile mirrors the app
+ * crash (sample_lang_jp.hx as the clip, 4 MB pool, 14 pastes). Env overrides
+ * REPRO_FILE / REPRO_POOL_MB / REPRO_SEGS / REPRO_PASTES for experiments;
+ * without the asset file falls back to synthetic text (smoke only). */
+#ifndef BRED4_TEST_ASSETS_DIR
+#define BRED4_TEST_ASSETS_DIR ""
+#endif
+
+static const char *g_repro_file;
+static size_t g_pool_mb = 4;
+static int    g_segs    = 522;
+static int    g_pastes  = 14;
+
+UTEST_F(DocFixture, PasteStormDelUndoDelUndoCrash6363)
+{
+    char  *clip_txt = NULL;
+    int    clip_len = 0;
+
+    if (!g_repro_file) {
+        static char path[512];
+        snprintf(path, sizeof path, "%s\\sample_lang_jp.hx", BRED4_TEST_ASSETS_DIR);
+        FILE *probe = fopen(path, "rb");
+        if (probe) { fclose(probe); g_repro_file = path; }
+    }
+
+    if (g_repro_file) {
+        FILE *fp = fopen(g_repro_file, "rb");
+        ASSERT_TRUE(fp != NULL);
+        fseek(fp, 0, SEEK_END);
+        long fsz = ftell(fp);
+        fseek(fp, 0, SEEK_SET);
+        char *buf = (char *)malloc((size_t)fsz + 1);
+        ASSERT_TRUE(buf != NULL);
+        clip_len = (int)fread(buf, 1, (size_t)fsz, fp);
+        fclose(fp);
+        buf[clip_len] = 0;
+        clip_txt = buf;
+    } else {
+        clip_txt = (char *)malloc((size_t)g_segs * 64 + 16);
+        ASSERT_TRUE(clip_txt != NULL);
+        int w = 0;
+        for (int i = 0; i < g_segs; i++)
+            w += sprintf(clip_txt + w, "paste-segment %04d %s\r\n",
+                         i, "0123456789abcdef0123456789abcdef");
+        clip_txt[w] = 0;
+        clip_len = w;
+    }
+    const char *clip = clip_txt;
+
+    int bw = clip_len + 14;
+    uint8_t *raw = (uint8_t *)malloc((size_t)bw + 2);
+    ASSERT_TRUE(raw != NULL);
+    memcpy(raw, clip, (size_t)clip_len);
+    memcpy(raw + clip_len, "doc-base line", 13);
+    raw[bw] = 0;
+    raw[bw + 1] = 0;
+
+    BrdFile *f = brd_file_from_mem(raw, (uint32_t)bw);
+    ASSERT_TRUE(f != NULL);
+    FloPool *storm_pool = flo_pool_create(g_pool_mb, test_vmem_ops());
+    ASSERT_TRUE(storm_pool != NULL);
+    BrdDoc  *doc = brd_doc_from_file(f, storm_pool);
+    ASSERT_TRUE(doc != NULL);
+
+    int row = 0, col = 0;
+    for (int i = 0; i < g_pastes; i++)
+        paste_sim_doc(doc, &row, &col, clip);
+
+    int want = doc->line_count;
+    ASSERT_TRUE(want > 100);
+
+    BrdEditInfo ei0;
+    int last = want - 1;
+    brd_doc_delete_range(doc, 0, 0, last, (int)brd_doc_line_len(doc, last), &ei0);
+    ASSERT_EQ(1, doc->line_count);
+    ASSERT_EQ(0, count_broken_lines(doc));
+
+    full_undo_doc(doc);
+    ASSERT_EQ(want, doc->line_count);
+
+    last = doc->line_count - 1;
+    brd_doc_delete_range(doc, 0, 0, last, (int)brd_doc_line_len(doc, last), &ei0);
+    ASSERT_EQ(1, doc->line_count);
+
+    full_undo_doc(doc);
+    ASSERT_EQ(want, doc->line_count);
+    ASSERT_EQ(0, count_broken_lines(doc));
+
+    brd_doc_close(doc);
+    brd_file_close(f);       /* owns raw */
+    flo_pool_destroy(storm_pool);
+    free(clip_txt);
 }
 
 /* ══════════════════════════════════════════════════════════════════════
@@ -1346,4 +1521,14 @@ UTEST_F(DocFixture, DeleteRangeSingleLine)
     ASSERT_TRUE(line_eq(utest_fixture->doc, 0, "aef"));
 }
 
-UTEST_MAIN()
+UTEST_STATE();
+int main(int argc, const char *const argv[])
+{
+    (void)argc; (void)argv;
+    g_repro_file = getenv("REPRO_FILE");
+    const char *env;
+    if ((env = getenv("REPRO_POOL_MB")) && *env) g_pool_mb = (size_t)atoi(env);
+    if ((env = getenv("REPRO_SEGS"))    && *env) g_segs    = atoi(env);
+    if ((env = getenv("REPRO_PASTES"))  && *env) g_pastes  = atoi(env);
+    return utest_main(argc, argv);
+}
