@@ -403,22 +403,15 @@ static void restore_sel_state(EditState *st, const BrdOpSelSnap *s)
 static void delete_selection_ops(EditState *st)
 {
     BrdView *v = &st->view;
-    BrdDoc *doc = v->doc;
     int r0 = v->sel_row0, c0 = v->sel_col0;
     int r1 = v->sel_row1, c1 = v->sel_col1;
 
-    int merged_c1 = c1;
-    for (int r = r0; r < r1; r++)
-        merged_c1 += (int)brd_doc_line_len(doc, r);
-
     BrdEditInfo ei;
-    for (int r = r0; r < r1; r++)
-        brd_doc_delete_fwd(doc, r0, (int)brd_doc_line_len(doc, r0), 1, &ei);
-    brd_doc_delete_fwd(doc, r0, c0, merged_c1 - c0, &ei);
-
-    v->caret_row  = r0;
-    v->caret_col  = c0;
-    v->caret_cell = -1;
+    if (brd_doc_delete_range(v->doc, r0, c0, r1, c1, &ei)) {
+        v->caret_row  = r0;
+        v->caret_col  = c0;
+        v->caret_cell = -1;
+    }
     brd_view_clear_selection(v);
 }
 
@@ -430,6 +423,9 @@ static void stream_sel_to_range(BrdView *v, int *r0, int *c0, int *r1, int *c1)
 
 static void delete_selection(EditState *st)
 {
+    LARGE_INTEGER ptc = { 0 };
+    int prof = win_log_prof();
+    if (prof) QueryPerformanceCounter(&ptc);
     BrdDoc *doc = st->view.doc;
     int r0, c0, r1, c1;
     stream_sel_to_range(&st->view, &r0, &c0, &r1, &c1);
@@ -437,20 +433,32 @@ static void delete_selection(EditState *st)
     brd_doc_begin_group_range(doc, r0, c0, r1, c1, false, &pre);
     delete_selection_ops(st);
     brd_doc_end_group(doc);
+    if (prof)
+        win_log(WIN_LOG_INFO, "prof: delete_selection %.1f ms",
+                win_log_prof_ms(ptc));
 }
 
 /* ── tail of an edit ───────────────────────────────────────────────── */
 
 static void after_edit(EditState *st, int new_row, int new_col)
 {
+    LARGE_INTEGER ptc = { 0 };
+    int prof = win_log_prof();
+    if (prof) QueryPerformanceCounter(&ptc);
     set_caret(st, new_row, new_col, true);
     finish_caret(st);
+    if (prof)
+        win_log(WIN_LOG_INFO, "prof: after_edit %.1f ms",
+                win_log_prof_ms(ptc));
 }
 
 /* ── typing ────────────────────────────────────────────────────────── */
 
 static void type_cp(EditState *st, uint32_t cp)
 {
+    LARGE_INTEGER ptc = { 0 };
+    int prof = win_log_prof();
+    if (prof) QueryPerformanceCounter(&ptc);
     BrdView *v = &st->view;
     BrdDoc *doc = v->doc;
     if (!doc) return;
@@ -479,6 +487,8 @@ static void type_cp(EditState *st, uint32_t cp)
         brd_doc_insert_cp(doc, row, col, cp, &ei, &nr, &nc);
     }
     after_edit(st, nr, nc);
+    if (prof)
+        win_log(WIN_LOG_INFO, "prof: type_cp %.1f ms", win_log_prof_ms(ptc));
 }
 
 static void type_enter(EditState *st)

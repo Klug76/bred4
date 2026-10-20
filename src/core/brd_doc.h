@@ -162,6 +162,12 @@ void brd_doc_backspace(BrdDoc *doc, int row, int col, int count,
 void brd_doc_delete_fwd(BrdDoc *doc, int row, int col, int count,
                         BrdEditInfo *ei);
 
+/* Bulk delete of a stream byte range over [r0, r1] inclusively: line r0
+ * keeps [0, c0), line r1 keeps [c1, end), lines in between vanish; the
+ * merged line takes r1's EOL. One history op — byte-exact undo. */
+bool brd_doc_delete_range(BrdDoc *doc, int r0, int c0, int r1, int c1,
+                          BrdEditInfo *ei);
+
 /* Enter: split line `row` at byte offset `col`. Head keeps [0,col) and
  * gets doc->paste_eol as its terminator; the new line at row+1 holds the
  * tail plus the ORIGINAL terminator of `row`. */

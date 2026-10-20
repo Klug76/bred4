@@ -368,6 +368,10 @@ static void coerce_segment(EditRenderer *r, RowCache *c, RowSegment *seg,
     brd_dw_text_layout_release(layout);
 }
 
+/* prof (BRED4_PROFILE): per-frame row-rebuild accumulators, reset by paint */
+static uint32_t prof_rows_built;
+static double   prof_rows_ms;
+
 static RowCache *ensure_row_cache(EditRenderer *r, const BrdView *view, int row)
 {
     if (row < 0 || row >= view->doc->line_count) return NULL;
@@ -380,6 +384,10 @@ static RowCache *ensure_row_cache(EditRenderer *r, const BrdView *view, int row)
         && c->version == view->doc->content_version
         && c->font_version == r->font_version)
         return c;
+
+    LARGE_INTEGER ptc = { 0 };
+    bool prof = win_log_prof() != 0;
+    if (prof) QueryPerformanceCounter(&ptc);
 
     uint32_t first     = view->h_scroll > 0 ? (uint32_t)view->h_scroll : 0;
     uint32_t span      = viewport_cells(r, view->doc);
@@ -411,6 +419,10 @@ static RowCache *ensure_row_cache(EditRenderer *r, const BrdView *view, int row)
         c->u16_len    = 0;
         c->far_col    = UINT32_MAX;
         c->valid      = true;
+        if (prof) {
+            prof_rows_ms += win_log_prof_ms(ptc);
+            prof_rows_built++;
+        }
         return c;
     }
 
@@ -515,6 +527,10 @@ static RowCache *ensure_row_cache(EditRenderer *r, const BrdView *view, int row)
     }
 
     c->valid = true;
+    if (prof) {
+        prof_rows_ms += win_log_prof_ms(ptc);
+        prof_rows_built++;
+    }
     return c;
 }
 
@@ -821,13 +837,12 @@ static uint32_t compute_fills(EditRenderer *r, const BrdView *view,
 static void d2d_paint_rows(EditRenderer *r, const BrdView *view)
 {
     static bool prof_first_frame = true;
-    static const BrdDoc *prof_prev_doc = NULL;
     LARGE_INTEGER ptc = { 0 };
     bool prof_frame = win_log_prof() != 0;
-    bool prof_new_doc = false;
     if (prof_frame) {
-        prof_new_doc = view->doc != prof_prev_doc;
         QueryPerformanceCounter(&ptc);
+        prof_rows_built = 0;
+        prof_rows_ms = 0.0;
     }
 
     uint32_t vrows = viewport_rows(r);
@@ -944,10 +959,8 @@ static void d2d_paint_rows(EditRenderer *r, const BrdView *view)
             win_log(WIN_LOG_INFO, "prof: first frame %.1f ms",
                     win_log_prof_ms(ptc));
         }
-        if (prof_new_doc)
-            win_log(WIN_LOG_INFO, "prof: frame with new doc %.1f ms",
-                    win_log_prof_ms(ptc));
-        prof_prev_doc = view->doc;
+        win_log(WIN_LOG_INFO, "prof: frame %.1f ms, rows +%u in %.1f ms",
+                win_log_prof_ms(ptc), prof_rows_built, prof_rows_ms);
     }
 }
 

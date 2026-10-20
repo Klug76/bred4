@@ -902,6 +902,34 @@ UTEST(Edit, AutoscrollHorizontalRampsAndStopsInside)
     resize_edit(1184, 361);
 }
 
+/* Del (Delete fwd) after Ctrl+A collapses to a single bulk range op:
+ * one undo step restores the byte-exact document. */
+UTEST(Edit, DeleteRangeAfterSelectAllSingleUndo)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("one\r\ntwo\r\nthree");
+    exec(BRED4CMD_SELECT_ALL, false);
+    exec(BRED4CMD_DELETE_FWD, false);
+
+    BrdView v = cur_view();
+    ASSERT_EQ(1, g_doc->line_count);
+    ASSERT_TRUE(line_is(0, ""));
+    ASSERT_EQ(0, v.caret_row);
+    ASSERT_EQ(0, v.caret_col);
+
+    exec(BRED4CMD_UNDO, false);
+    ASSERT_EQ(3, g_doc->line_count);
+    ASSERT_TRUE(line_is(0, "one"));
+    ASSERT_TRUE(line_is(1, "two"));
+    ASSERT_TRUE(line_is(2, "three"));
+    v = cur_view();
+    ASSERT_TRUE(v.has_selection);
+
+    exec(BRED4CMD_REDO, false);
+    ASSERT_EQ(1, g_doc->line_count);
+    ASSERT_TRUE(line_is(0, ""));
+}
+
 /* Dragging into the gutter with h_scroll > 0 used to map the cursor
  * to columns "under the gutter": the caret (and the selection edge)
  * was painted right of the gutter, inside it. The mouse x must clamp

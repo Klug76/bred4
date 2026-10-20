@@ -1210,4 +1210,140 @@ UTEST_F(DocFixture, MaxCellsLongLineEditArmsExactPublish)
     brd_file_close(f);
 }
 
+/* ══════════════════════════════════════════════════════════════════════
+ * Bulk range delete (Del after a multi-line selection)
+ * ══════════════════════════════════════════════════════════════════════ */
+
+UTEST_F(DocFixture, DeleteRangeSpansLinesUndoRedoByteExact)
+{
+    /* a file ending with a terminator has a trailing empty line (NONE) */
+    const uint8_t content[] = "ab\r\ncd\r\nef\r\ngh\r\n";
+    BrdFile *f = make_file(content, sizeof content - 1);
+    BrdDoc  *doc = brd_doc_from_file(f, utest_fixture->pool);
+    ASSERT_TRUE(doc != NULL);
+    ASSERT_EQ(5, doc->line_count);
+
+    BrdEditInfo ei;
+    ASSERT_TRUE(brd_doc_delete_range(doc, 1, 1, 3, 0, &ei));
+
+    ASSERT_EQ(3, doc->line_count);
+    ASSERT_TRUE(line_eq(doc, 0, "ab"));
+    ASSERT_TRUE(line_eq(doc, 1, "cgh"));   /* "c" keeps, tail of "gh" joins */
+    ASSERT_EQ((int)BRD_EOL_CRLF, (int)brd_doc_line(doc, 1)->eol);
+    ASSERT_TRUE(line_eq(doc, 2, ""));      /* shifted trailing line */
+    ASSERT_EQ((int)BRD_EOL_NONE, (int)brd_doc_line(doc, 2)->eol);
+
+    BrdEditInfo uei; int nr, nc;
+    ASSERT_TRUE(brd_doc_undo(doc, &uei, &nr, &nc, NULL, NULL, NULL));
+    ASSERT_EQ(5, doc->line_count);
+    for (int r = 0; r < 5; r++) {
+        static const char *want[5] = { "ab", "cd", "ef", "gh", "" };
+        ASSERT_TRUE(line_eq(doc, r, want[r]));
+        ASSERT_EQ(r < 4 ? (int)BRD_EOL_CRLF : (int)BRD_EOL_NONE,
+                  (int)brd_doc_line(doc, r)->eol);
+    }
+
+    ASSERT_TRUE(brd_doc_redo(doc, &uei, &nr, &nc, NULL, NULL, NULL));
+    ASSERT_EQ(3, doc->line_count);
+    ASSERT_TRUE(line_eq(doc, 1, "cgh"));
+
+    brd_doc_close(doc);
+    brd_file_close(f);
+}
+
+UTEST_F(DocFixture, DeleteRangeWholeDocUndoRedoByteExact)
+{
+    const uint8_t content[] = "one\r\ntwo\r\nthree";
+    BrdFile *f = make_file(content, sizeof content - 1);
+    BrdDoc  *doc = brd_doc_from_file(f, utest_fixture->pool);
+    ASSERT_TRUE(doc != NULL);
+    ASSERT_EQ(3, doc->line_count);
+
+    BrdEditInfo ei;
+    int last = doc->line_count - 1;
+    ASSERT_TRUE(brd_doc_delete_range(doc, 0, 0, last,
+                                     (int)brd_doc_line_len(doc, last), &ei));
+
+    ASSERT_EQ(1, doc->line_count);
+    ASSERT_TRUE(line_eq(doc, 0, ""));
+    ASSERT_EQ((int)BRD_EOL_NONE, (int)brd_doc_line(doc, 0)->eol);
+
+    bool done = false;
+    brd_doc_max_cells_scan_step(doc, 100u, &done);
+    ASSERT_TRUE(done);
+    ASSERT_EQ(0u, doc->max_cells);         /* clean pass publishes */
+
+    BrdEditInfo uei; int nr, nc;
+    ASSERT_TRUE(brd_doc_undo(doc, &uei, &nr, &nc, NULL, NULL, NULL));
+    ASSERT_EQ(3, doc->line_count);
+    ASSERT_TRUE(line_eq(doc, 0, "one"));
+    ASSERT_TRUE(line_eq(doc, 1, "two"));
+    ASSERT_TRUE(line_eq(doc, 2, "three"));
+    ASSERT_EQ((int)BRD_EOL_NONE, (int)brd_doc_line(doc, 2)->eol);
+
+    ASSERT_TRUE(brd_doc_redo(doc, &uei, &nr, &nc, NULL, NULL, NULL));
+    ASSERT_EQ(1, doc->line_count);
+    ASSERT_TRUE(line_eq(doc, 0, ""));
+
+    brd_doc_close(doc);
+    brd_file_close(f);
+}
+
+UTEST_F(DocFixture, DeleteRangeMixedEolRawBytesRoundTrip)
+{
+    const uint8_t content[] = "aa\r\n\xED\xA0\x80\rzz\nend";
+    BrdFile *f = make_file(content, sizeof content - 1);
+    BrdDoc  *doc = brd_doc_from_file(f, utest_fixture->pool);
+    ASSERT_TRUE(doc != NULL);
+    ASSERT_EQ(4, doc->line_count);
+
+    BrdEditInfo ei;
+    ASSERT_TRUE(brd_doc_delete_range(doc, 0, 1, 2, 1, &ei));
+
+    ASSERT_EQ(2, doc->line_count);
+    ASSERT_TRUE(line_eq(doc, 0, "az"));    /* "a" + tail "z" */
+    ASSERT_EQ((int)BRD_EOL_LF, (int)brd_doc_line(doc, 0)->eol);
+    ASSERT_TRUE(line_eq(doc, 1, "end"));
+
+    BrdEditInfo uei; int nr, nc;
+    ASSERT_TRUE(brd_doc_undo(doc, &uei, &nr, &nc, NULL, NULL, NULL));
+    ASSERT_EQ(4, doc->line_count);
+    {
+        static const char *want[4] = { "aa", "\xED\xA0\x80", "zz", "end" };
+        static const int   eol[4]  = { BRD_EOL_CRLF, BRD_EOL_CR,
+                                       BRD_EOL_LF, BRD_EOL_NONE };
+        for (int r = 0; r < 4; r++) {
+            ASSERT_TRUE(line_eq(doc, r, want[r]));
+            ASSERT_EQ(eol[r], (int)brd_doc_line(doc, r)->eol);
+        }
+    }
+
+    ASSERT_TRUE(brd_doc_redo(doc, &uei, &nr, &nc, NULL, NULL, NULL));
+    ASSERT_EQ(2, doc->line_count);
+    ASSERT_TRUE(line_eq(doc, 0, "az"));
+    ASSERT_EQ((int)BRD_EOL_LF, (int)brd_doc_line(doc, 0)->eol);
+
+    brd_doc_close(doc);
+    brd_file_close(f);
+}
+
+UTEST_F(DocFixture, DeleteRangeSingleLine)
+{
+    int col = 0;
+    type_text(utest_fixture->doc, 0, &col, "abcdef");
+
+    BrdEditInfo ei;
+    ASSERT_TRUE(brd_doc_delete_range(utest_fixture->doc, 0, 1, 0, 4, &ei));
+
+    ASSERT_TRUE(line_eq(utest_fixture->doc, 0, "aef"));
+    ASSERT_EQ(-3, ei.delta_cols);
+    ASSERT_EQ(0, ei.delta_rows);
+
+    BrdEditInfo uei; int nr, nc;
+    ASSERT_TRUE(brd_doc_undo(utest_fixture->doc, &uei, &nr, &nc, NULL, NULL, NULL));
+    ASSERT_TRUE(line_eq(utest_fixture->doc, 0, "abcdef"));
+    ASSERT_TRUE(brd_doc_redo(utest_fixture->doc, &uei, &nr, &nc, NULL, NULL, NULL));
+    ASSERT_TRUE(line_eq(utest_fixture->doc, 0, "aef"));
+}
+
 UTEST_MAIN()

@@ -634,7 +634,9 @@ int brd_dw_pick_font_family(BrdDWFactory *f,
     LARGE_INTEGER ptc;
     QueryPerformanceCounter(&ptc);
     IDWriteFontCollection *coll = NULL;
-    if (FAILED(as_dw(f)->GetSystemFontCollection(&coll, TRUE)) || !coll)
+    /* FALSE: the family set is fixed and picked once at startup; skip
+     * the per-call update check (slowest on a cold OS font cache) */
+    if (FAILED(as_dw(f)->GetSystemFontCollection(&coll, FALSE)) || !coll)
         return -1;
     if (win_log_prof())
         win_log(WIN_LOG_INFO, "prof: font collection %.1f ms",

@@ -89,6 +89,9 @@ typedef enum {
     BRD_OP_MERGE       = 4,   /* line merge. text_len == 0. Mirror of
                                * ENTER: undo re-splits using (row, col,
                                * merge_head_eol); redo re-merges. */
+    BRD_OP_DELETE_RANGE = 5,  /* bulk delete of a stream range (possibly
+                               * many lines). text_len = blob payload;
+                               * undo re-inserts it, redo re-deletes. */
 } BrdOpType;
 
 typedef struct {
