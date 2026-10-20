@@ -92,6 +92,11 @@ typedef enum {
     BRD_OP_DELETE_RANGE = 5,  /* bulk delete of a stream range (possibly
                                * many lines). text_len = blob payload;
                                * undo re-inserts it, redo re-deletes. */
+    BRD_OP_INSERT_RANGE = 6,  /* bulk insert of the same piece format at
+                               * (row, col) — the paste fast path (one
+                               * tail copy instead of a split per line).
+                               * undo re-deletes the inserted range,
+                               * redo re-inserts it. */
 } BrdOpType;
 
 typedef struct {

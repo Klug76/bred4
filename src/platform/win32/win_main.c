@@ -8,6 +8,7 @@
 #include "core/brd_file.h"
 #include "core/brd_doc.h"
 #include "core/brd_grid.h"
+#include "core/brd_oom.h"
 #include <stdlib.h>
 #include <stdio.h>
 
@@ -300,12 +301,20 @@ static HWND create_statusbar(HWND parent)
         0, 0, 0, 0, parent, NULL, GetModuleHandleW(NULL), NULL);
 }
 
+static void app_oom_report(const char *source, const char *site,
+                           size_t bytes, const char *detail)
+{
+    win_log(WIN_LOG_ERROR, "OOM: %s %s %Iu bytes%s",
+            source, site, bytes, detail ? detail : "");
+}
+
 int APIENTRY wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
 {
     (void)prev;
     (void)cmdline;
 
     win_log_init();
+    brd_oom_set_hook(app_oom_report);
     LARGE_INTEGER pt0;
     QueryPerformanceCounter(&pt0);
 #define PROF_TMARK(name)                                                  \
@@ -322,7 +331,7 @@ int APIENTRY wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
         return 1;
     PROF_TMARK("classes");
 
-    g_pool = flo_pool_create(64, win_vmem_ops());
+    g_pool = flo_pool_create(512, win_vmem_ops());
     if (!g_pool) return 1;
 
     g_main = CreateWindowExW(0, MAIN_WND_CLASS, L"Bred4",

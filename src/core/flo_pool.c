@@ -1,4 +1,5 @@
 #include "flo_pool.h"
+#include "brd_oom.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -153,11 +154,16 @@ static inline FloHeader *fhdr_next(const FloHeader *h)
 /* Commit one more static area page */
 static void pool_grow_static(FloPool *pool)
 {
+    if ((size_t)pool->static_page_count >= pool->max_static_pages)
+        brd_oom_report("flo", "static_slots", 0, "static area full");
     FLO_VERIFY((size_t)pool->static_page_count < pool->max_static_pages);
 
     void *page = (char *)pool->pp_array
                + (size_t)pool->static_page_count * FLO_PAGE_SIZE;
-    FLO_VERIFY(pool->vmem->commit(page, FLO_PAGE_SIZE));
+    bool ok = pool->vmem->commit(page, FLO_PAGE_SIZE);
+    if (!ok)
+        brd_oom_report("flo", "commit_static_page", FLO_PAGE_SIZE, NULL);
+    FLO_VERIFY(ok);
 
     pool->avail_in_static_page[pool->static_page_count] = FLO_PP_PAGE_SIZE;
     ++pool->static_page_count;
@@ -263,7 +269,11 @@ static void pool_commit_pages(FloPool *pool,
     pool_page_range(pool, prev_used, from, cb, next_block, &p1, &p2);
     if (p1 < p2) {
         char *addr = (char *)pool->first_header + (size_t)p1 * FLO_PAGE_SIZE;
-        FLO_VERIFY(pool->vmem->commit(addr, (size_t)(p2 - p1) * FLO_PAGE_SIZE));
+        size_t cc  = (size_t)(p2 - p1) * FLO_PAGE_SIZE;
+        bool ok = pool->vmem->commit(addr, cc);
+        if (!ok)
+            brd_oom_report("flo", "commit_flo_pages", cc, NULL);
+        FLO_VERIFY(ok);
     }
 }
 
@@ -383,6 +393,11 @@ static FloHeader *pool_make_flo_header(FloPool *pool,
                                         size_t reserved)
 {
     if (new_used_size > pool->total_avail_size) {
+        char detail[96];
+        snprintf(detail, sizeof detail, " — pool avail %zu (left %zu, right %zu)",
+                 pool->total_avail_size, pool->left_avail_size,
+                 pool->right_avail_size);
+        brd_oom_report("flo", "make_flo_header", new_used_size, detail);
         fprintf(stderr, "FloPool: OOM — requested %zu, available %zu\n",
                 new_used_size, pool->total_avail_size);
         flo_report(pool, false);
@@ -627,8 +642,11 @@ FloPool *flo_pool_create(size_t max_flo_mb, const VMemOps *vmem)
     pool->last_header    = (FloHeader *)(virt_mem + flo_offset + max_blk_size);
 
     /* Commit the two sentinel headers */
-    FLO_VERIFY(vmem->commit(pool->first_header, sizeof(FloHeader)));
-    FLO_VERIFY(vmem->commit(pool->last_header,  sizeof(FloHeader)));
+    bool ok1 = vmem->commit(pool->first_header, sizeof(FloHeader));
+    bool ok2 = ok1 && vmem->commit(pool->last_header, sizeof(FloHeader));
+    if (!ok2)
+        brd_oom_report("flo", "create_commit", 2 * sizeof(FloHeader), NULL);
+    FLO_VERIFY(ok1 && ok2);
 
     /* first_header: dummy block covering the entire flo area */
     pool->first_header->magic      = FLO_MAGIC;

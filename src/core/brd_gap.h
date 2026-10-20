@@ -57,6 +57,13 @@ bool      brd_gap_insert_bytes(FloPool *pool, BrdGap *g,
 /* Delete count bytes starting at logical pos. */
 void      brd_gap_delete(BrdGap *g, uint32_t pos, uint32_t count);
 
+/* Collapse a block whose capacity far exceeds its content (a split-off
+ * head of a huge line would otherwise keep the removed tail's block
+ * size forever): compact the gap to the end and flo_realloc down to
+ * len + BRD_GAP_INITIAL. No-op for small blocks; a down-shrink never
+ * moves the block, so the BrdGap struct and *handle stay valid. */
+void      brd_gap_shrink(FloPool *pool, BrdGap *g);
+
 /* Write logical content to dst (must hold >= brd_gap_len(g) bytes).
  * Returns byte count written. Reads only — no pool operations. */
 uint32_t  brd_gap_flatten_to(const BrdGap *g, uint8_t *dst);

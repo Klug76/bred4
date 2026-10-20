@@ -168,6 +168,17 @@ void brd_doc_delete_fwd(BrdDoc *doc, int row, int col, int count,
 bool brd_doc_delete_range(BrdDoc *doc, int r0, int c0, int r1, int c1,
                           BrdEditInfo *ei);
 
+/* Bulk insert of a pre-built blob (the piece format delete_range stores:
+ * u32 piece_count, then per piece u32 len + bytes + u8 BrdEol marker,
+ * the last piece's marker EOL_NONE) at (row, col) as ONE history op.
+ * Piece 0 joins the target line, pieces 1..n-1 become new lines, the
+ * original tail lands after the last piece. One tail copy — the paste
+ * fast path (per-segment insert+enter copied the whole remaining tail
+ * of a huge line once per clip line). */
+bool brd_doc_insert_block(BrdDoc *doc, int row, uint32_t col,
+                          const uint8_t *blob, uint32_t blob_len,
+                          BrdEditInfo *ei, int *new_row, int *new_col);
+
 /* Enter: split line `row` at byte offset `col`. Head keeps [0,col) and
  * gets doc->paste_eol as its terminator; the new line at row+1 holds the
  * tail plus the ORIGINAL terminator of `row`. */

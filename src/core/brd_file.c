@@ -1,5 +1,6 @@
 #include <stdlib.h>
 #include <string.h>
+#include "brd_oom.h"
 #include "brd_file.h"
 
 /* ── encoding / BOM detection ─────────────────────────────────────── */
@@ -48,7 +49,11 @@ static bool idx_push(LineIdx *idx, uint32_t off, uint32_t len, BrdEol eol)
         idx->cap *= 2;
         BrdRawLine *r = (BrdRawLine *)realloc(
             idx->lines, (size_t)idx->cap * sizeof(BrdRawLine));
-        if (!r) return false;
+        if (!r) {
+            brd_oom_report("malloc", "brd_file.idx_push",
+                           (size_t)idx->cap * sizeof(BrdRawLine), NULL);
+            return false;
+        }
         idx->lines = r;
     }
     idx->lines[idx->count++] = (BrdRawLine){ .off = off, .len = len, .eol = eol };
@@ -150,7 +155,11 @@ static bool build_line_index(BrdFile *f)
 {
     LineIdx idx = { NULL, 0, 256 };
     idx.lines = (BrdRawLine *)malloc((size_t)idx.cap * sizeof(BrdRawLine));
-    if (!idx.lines) return false;
+    if (!idx.lines) {
+        brd_oom_report("malloc", "brd_file.line_index",
+                       (size_t)idx.cap * sizeof(BrdRawLine), NULL);
+        return false;
+    }
 
     const uint8_t *buf = f->raw_buf + f->bom_len;
     uint32_t       sz  = (uint32_t)(f->raw_size - f->bom_len);
@@ -181,7 +190,11 @@ static bool build_line_index(BrdFile *f)
 BrdFile *brd_file_from_mem(uint8_t *raw_buf, size_t raw_size)
 {
     BrdFile *f = (BrdFile *)calloc(1, sizeof(*f));
-    if (!f) { free(raw_buf); return NULL; }
+    if (!f) {
+        brd_oom_report("malloc", "brd_file.from_mem", sizeof(*f), NULL);
+        free(raw_buf);
+        return NULL;
+    }
 
     f->raw_buf  = raw_buf;   /* takes ownership */
     f->raw_size = raw_size;

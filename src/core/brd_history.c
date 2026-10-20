@@ -1,5 +1,6 @@
 #include <stdlib.h>
 #include <string.h>
+#include "brd_oom.h"
 #include "brd_history.h"
 
 #define HIST_CAP_INIT  64
@@ -77,7 +78,11 @@ static bool hist_grow(BrdHistory *h)
     if (h->count < h->capacity) return true;
     int nc = h->capacity ? h->capacity * 2 : HIST_CAP_INIT;
     BrdUndoOp *r = (BrdUndoOp *)realloc(h->ops, (size_t)nc * sizeof(BrdUndoOp));
-    if (!r) return false;
+    if (!r) {
+        brd_oom_report("malloc", "brd_history.grow_ops",
+                       (size_t)nc * sizeof(BrdUndoOp), NULL);
+        return false;
+    }
     h->ops      = r;
     h->capacity = nc;
     return true;

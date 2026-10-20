@@ -5,9 +5,11 @@
 #include "core/brd_grid.h"
 #include "core/brd_wtf8.h"
 #include "core/brd_word.h"
+#include "core/brd_oom.h"
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
+#include <stdio.h>
 
 #define EDIT_WND_CLASS       L"Bred4EditCtrl"
 #define WHEEL_CELLS          3
@@ -715,10 +717,10 @@ static void undo_redo(EditState *st, bool redo)
         finish_caret(st);
     } else {
         /* No snapshot: the old behavior. On undo the completing op is
-         * the group-start, which carries the range — land on the pivot.
-         * Redo walks forward and completes on the group's LAST op (no
-         * range) — it lands on that op's own caret. */
-        if (range.has_range) {
+         * the group-start, which carries the range — deletes land on the
+         * pivot. Insert groups (the single-op paste) complete on the op
+         * itself: its caret_after, the end of the inserted block. */
+        if (range.has_range && !range.is_insert) {
             nr = range.row0;
             nc = range.col0;
         }
@@ -792,6 +794,24 @@ static void clip_preview(const WCHAR *text, size_t units, char out[200])
     out[n] = '\0';
 }
 
+static const char *pos_suffix(EditState *st, char *buf, size_t cap)
+{
+    BrdView *v = &st->view;
+    if (v->has_selection) {
+        if (v->sel_mode == BRD_SEL_BLOCK)
+            snprintf(buf, cap, " (caret %d:%d c%d, blk %d:%d-%d:%d)",
+                     v->caret_row, v->caret_col, v->caret_cell,
+                     v->blk_r0, v->blk_c0, v->blk_r1, v->blk_c1);
+        else
+            snprintf(buf, cap, " (caret %d:%d, sel %d:%d-%d:%d)",
+                     v->caret_row, v->caret_col,
+                     v->sel_row0, v->sel_col0, v->sel_row1, v->sel_col1);
+    } else {
+        snprintf(buf, cap, " (caret %d:%d)", v->caret_row, v->caret_col);
+    }
+    return buf;
+}
+
 static void copy_selection(EditState *st, bool cut)
 {
     BrdDoc *doc = st->view.doc;
@@ -835,16 +855,22 @@ static void copy_selection(EditState *st, bool cut)
                 bool placed = SetClipboardData(CF_UNICODETEXT, g) != NULL;
                 if (!placed) GlobalFree(g);
                 CloseClipboard();
-                if (placed && !st->headless)
+                if (placed && !st->headless) {
+                    char sbuf[128];
                     win_log(WIN_LOG_INFO,
-                            "clipboard: %s %Iu chars: \"%s\"",
-                            cut ? "cut" : "copy", n, prev);
+                            "clipboard: %s %Iu chars%s: \"%s\"",
+                            cut ? "cut" : "copy", n,
+                            pos_suffix(st, sbuf, sizeof sbuf), prev);
+                }
             } else {
                 GlobalFree(g);
             }
         } else {
             GlobalFree(g);
         }
+    } else {
+        brd_oom_report("malloc", "win_edit.copy.GlobalAlloc",
+                       (units + 1) * sizeof(WCHAR), NULL);
     }
     free(bytes);
 }
@@ -874,7 +900,12 @@ static void cmd_paste(EditState *st)
 
     /* own copy: the clipboard block dies at CloseClipboard */
     WCHAR *text = (WCHAR *)malloc(sz ? sz : sizeof(WCHAR));
-    if (!text) { GlobalUnlock(h); CloseClipboard(); return; }
+    if (!text) {
+        brd_oom_report("malloc", "win_edit.paste.clip_copy", sz ? sz : sizeof(WCHAR), NULL);
+        GlobalUnlock(h);
+        CloseClipboard();
+        return;
+    }
     memcpy(text, src, sz ? sz : sizeof(WCHAR));
     GlobalUnlock(h);
     CloseClipboard();
@@ -882,9 +913,10 @@ static void cmd_paste(EditState *st)
     size_t wlen = wcslen(text);
     if (!st->headless) {
         char prev[200];
+        char sbuf[128];
         clip_preview(text, wlen, prev);
-        win_log(WIN_LOG_INFO, "clipboard: paste %Iu chars: \"%s\"",
-                wlen, prev);
+        win_log(WIN_LOG_INFO, "clipboard: paste %Iu chars%s: \"%s\"",
+                wlen, pos_suffix(st, sbuf, sizeof sbuf), prev);
     }
 
     /* UTF-16 → internal bytes; lone surrogates (incl. the escape range)
@@ -893,6 +925,11 @@ static void cmd_paste(EditState *st)
     uint8_t *bytes = (uint8_t *)malloc((size_t)wlen * 4u + 4u);
     struct Seg { uint32_t off, len; } *seg =
         (struct Seg *)malloc(((size_t)wlen + 1u) * sizeof(struct Seg));
+    if (!bytes)
+        brd_oom_report("malloc", "win_edit.paste.utf8", (size_t)wlen * 4u + 4u, NULL);
+    if (!seg)
+        brd_oom_report("malloc", "win_edit.paste.segments",
+                       ((size_t)wlen + 1u) * sizeof(struct Seg), NULL);
     if (!bytes || !seg) {
         free(bytes); free(seg); free(text); return;
     }
@@ -944,19 +981,39 @@ static void cmd_paste(EditState *st)
     if (had_sel) delete_selection_ops(st);
     row = v->caret_row;
     col = v->caret_col;
-    for (uint32_t s = 0; s < nseg; s++) {
-        if (seg[s].len) {
-            brd_doc_insert_bytes(doc, row, (uint32_t)col,
-                                 bytes + seg[s].off, seg[s].len,
-                                 &ei, &nr, &nc);
-            row = nr;
-            col = nc;
+
+    /* One bulk insert op: the per-segment insert+enter loop split the
+     * line once per clip line, and every split of a huge line copied
+     * its whole remaining tail into a fresh pool block (a 26 KB paste
+     * into a 2.3 MB line OOM'd the pool mid-paste). */
+    uint32_t blob_len = 4;
+    for (uint32_t s = 0; s < nseg; s++)
+        blob_len += 5 + seg[s].len;
+    uint8_t *blob = (uint8_t *)malloc(blob_len);
+    if (blob) {
+        uint8_t *p = blob;
+        *p++ = (uint8_t)nseg;
+        *p++ = (uint8_t)(nseg >> 8);
+        *p++ = (uint8_t)(nseg >> 16);
+        *p++ = (uint8_t)(nseg >> 24);
+        for (uint32_t s = 0; s < nseg; s++) {
+            uint32_t sl = seg[s].len;
+            *p++ = (uint8_t)sl;
+            *p++ = (uint8_t)(sl >> 8);
+            *p++ = (uint8_t)(sl >> 16);
+            *p++ = (uint8_t)(sl >> 24);
+            if (sl) memcpy(p, bytes + seg[s].off, sl);
+            p += sl;
+            *p++ = (s + 1 < nseg) ? (uint8_t)doc->paste_eol
+                                  : (uint8_t)BRD_EOL_NONE;
         }
-        if (s + 1 < nseg) {
-            brd_doc_enter(doc, row, col, &ei, &nr, &nc);
-            row = nr;
-            col = nc;
-        }
+        if (!brd_doc_insert_block(doc, row, (uint32_t)col, blob, blob_len,
+                                  &ei, &nr, &nc))
+            nr = row, nc = col;
+        free(blob);
+    } else {
+        brd_oom_report("malloc", "win_edit.paste.blob", blob_len, NULL);
+        nr = row, nc = col;
     }
     brd_doc_end_group(doc);
 
@@ -1387,10 +1444,13 @@ static bool exec_hotkey(EditState *st, UINT vk, bool ctrl, bool alt, bool shift)
         for (size_t i = 0; i < sizeof(k_hotkeys) / sizeof(k_hotkeys[0]); i++)
             if (k_hotkeys[i].vk == vk && k_hotkeys[i].mods == want) {
                 edit_exec(st, k_hotkeys[i].cmd, shift && pass == 1);
-                if (!st->headless)
-                    win_log(WIN_LOG_INFO, "key: %s%s%s%s",
+                if (!st->headless) {
+                    char sbuf[128];
+                    win_log(WIN_LOG_INFO, "key: %s%s%s%s%s",
                             ctrl ? "Ctrl+" : "", alt ? "Alt+" : "",
-                            shift ? "Shift+" : "", hotkey_name(vk));
+                            shift ? "Shift+" : "", hotkey_name(vk),
+                            pos_suffix(st, sbuf, sizeof sbuf));
+                }
                 return true;
             }
         if (!shift) break;
@@ -1893,19 +1953,26 @@ static LRESULT CALLBACK edit_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         if (!st->view.doc) break;
         WCHAR ch = (WCHAR)wp;
         if (ch == 0x0D) {
-            if (!st->headless) win_log(WIN_LOG_INFO, "key: Enter");
             type_enter(st);
+            if (!st->headless) {
+                char sbuf[128];
+                win_log(WIN_LOG_INFO, "key: Enter%s",
+                        pos_suffix(st, sbuf, sizeof sbuf));
+            }
             return 0;
         }
         if (ch == 0x09) {
             bool outdent = GetKeyState(VK_SHIFT) < 0;
-            if (!st->headless)
-                win_log(WIN_LOG_INFO, "key: %sTab",
-                        outdent ? "Shift+" : "");
             if (outdent)
                 edit_exec(st, BRED4CMD_OUTDENT, false);
             else
                 type_cp(st, 0x09);
+            if (!st->headless) {
+                char sbuf[128];
+                win_log(WIN_LOG_INFO, "key: %sTab%s",
+                        outdent ? "Shift+" : "",
+                        pos_suffix(st, sbuf, sizeof sbuf));
+            }
             return 0;
         }
         if (ch == 0x08 || ch == 0x1B || ch == 0x7F || ch < 0x20) return 0;

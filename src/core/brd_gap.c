@@ -1,5 +1,6 @@
 #include <stdlib.h>
 #include <string.h>
+#include "brd_oom.h"
 #include "brd_gap.h"
 
 /* ── internal: move gap to logical position pos ────────────────────── */
@@ -55,7 +56,10 @@ static bool gap_grow(FloPool *pool, BrdGap *g, uint32_t need)
 BrdGap *brd_gap_create(FloPool *pool, const uint8_t *text, uint32_t len)
 {
     BrdGap *g = (BrdGap *)calloc(1, sizeof(*g));
-    if (!g) return NULL;
+    if (!g) {
+        brd_oom_report("malloc", "brd_gap.create_ctrl", sizeof(*g), NULL);
+        return NULL;
+    }
 
     uint32_t cap = len + BRD_GAP_INITIAL;
     FLO_ALLOC(pool, &g->handle, cap);
@@ -100,6 +104,17 @@ void brd_gap_delete(BrdGap *g, uint32_t pos, uint32_t count)
     g->gap_end += count;   /* expand gap right to swallow the bytes */
 }
 
+void brd_gap_shrink(FloPool *pool, BrdGap *g)
+{
+    uint32_t len     = brd_gap_len(g);
+    uint32_t new_cap = len + BRD_GAP_INITIAL;
+    if (g->capacity <= new_cap + BRD_GAP_GROW) return;
+    gap_move_to(g, len);
+    flo_realloc(pool, *g->handle, new_cap, 0);
+    g->capacity = new_cap;
+    g->gap_end  = new_cap;
+}
+
 uint32_t brd_gap_flatten_to(const BrdGap *g, uint8_t *dst)
 {
     const uint8_t *buf = (const uint8_t *)*g->handle;
@@ -119,10 +134,24 @@ uint8_t *brd_gap_extract(const BrdGap *g,
     uint32_t n = to - from;
 
     uint8_t *buf = (uint8_t *)malloc(n ? n : 1);
-    if (!buf) { *out_len = 0; return NULL; }
+    if (!buf) {
+        brd_oom_report("malloc", "brd_gap.extract", n ? n : 1, NULL);
+        *out_len = 0;
+        return NULL;
+    }
 
-    for (uint32_t i = 0; i < n; i++)
-        buf[i] = brd_gap_byte_at(g, from + i);
+    /* The range may straddle the gap: copy the two physical runs. */
+    const uint8_t *src = (const uint8_t *)*g->handle;
+    uint32_t head_end = to < g->gap_start ? to : g->gap_start;
+    if (from < head_end)
+        memcpy(buf, src + from, head_end - from);
+    if (to > g->gap_start) {
+        uint32_t from_r = from > g->gap_start ? from : g->gap_start;
+        uint32_t copied = head_end > from ? head_end - from : 0;
+        memcpy(buf + copied,
+               src + g->gap_end + (from_r - g->gap_start),
+               to - from_r);
+    }
     *out_len = n;
     return buf;
 }

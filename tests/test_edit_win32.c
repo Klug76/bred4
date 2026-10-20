@@ -633,6 +633,52 @@ UTEST(Edit, CtrlASelectsAllAndCopies)
     CloseClipboard();
 }
 
+UTEST(Edit, PasteMultiLineIsOneUndoStep)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("mega");
+
+    /* Put a 3-line clip on the clipboard (own HGLOBAL). Clipboard-busy
+     * or format failure skips the test rather than failing the run. */
+    const WCHAR *clip = L"aa\r\n\r\nbb";
+    HGLOBAL g = GlobalAlloc(GMEM_MOVEABLE,
+                            (lstrlenW(clip) + 1) * sizeof(WCHAR));
+    ASSERT_TRUE(g != NULL);
+    WCHAR *w = (WCHAR *)GlobalLock(g);
+    ASSERT_TRUE(w != NULL);
+    lstrcpyW(w, clip);
+    GlobalUnlock(g);
+    if (!OpenClipboard(g_edit)) return;
+    if (!EmptyClipboard() || SetClipboardData(CF_UNICODETEXT, g) == NULL) {
+        CloseClipboard();
+        return;
+    }
+    CloseClipboard();
+
+    exec(BRED4CMD_PASTE, false);
+    /* paste at (0,0): piece 0 becomes the line, the original content
+     * ("mega") lands after the last piece */
+    ASSERT_EQ(3, g_doc->line_count);
+    ASSERT_TRUE(line_is(0, "aa"));
+    ASSERT_TRUE(line_is(1, ""));
+    ASSERT_TRUE(line_is(2, "bbmega"));
+    BrdView v = cur_view();
+    ASSERT_EQ(2, v.caret_row);
+    ASSERT_EQ(2, v.caret_col);   /* after "bb", before the displaced "mega" */
+
+    /* ONE undo removes the whole pasted block; ONE redo re-applies it. */
+    exec(BRED4CMD_UNDO, false);
+    ASSERT_EQ(1, g_doc->line_count);
+    ASSERT_TRUE(line_is(0, "mega"));
+    exec(BRED4CMD_REDO, false);
+    ASSERT_EQ(3, g_doc->line_count);
+    ASSERT_TRUE(line_is(0, "aa"));
+    ASSERT_TRUE(line_is(2, "bbmega"));
+    v = cur_view();
+    ASSERT_EQ(2, v.caret_row);
+    ASSERT_EQ(2, v.caret_col);
+}
+
 UTEST(Edit, SelectAllCoversTrailingEmptyLine)
 {
     ASSERT_TRUE(env_ensure());

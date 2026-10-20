@@ -23,6 +23,7 @@ set(CMAKE_EXE_LINKER_FLAGS_DEBUGSTATIC "${CMAKE_EXE_LINKER_FLAGS_DEBUG}")
 
 add_library(bred4_core STATIC
   src/core/flo_pool.c
+  src/core/brd_oom.c
   src/core/brd_file.c
   src/core/brd_wtf8.c
   src/core/brd_gap.c

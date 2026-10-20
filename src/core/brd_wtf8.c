@@ -1,5 +1,6 @@
 #include <stdlib.h>
 #include <string.h>
+#include "brd_oom.h"
 #include "brd_wtf8.h"
 
 /* ── walking internal bytes ─────────────────────────────────────────── */
@@ -251,12 +252,18 @@ uint8_t *brd_wtf8_decode(BrdEncoding enc, const uint8_t *raw,
     if (!raw_len) {
         /* Empty span decodes to an empty owned buffer, not NULL, so the
          * caller does not need a separate empty case. */
-        return (uint8_t *)malloc(1);
+        uint8_t *empty = (uint8_t *)malloc(1);
+        if (!empty) brd_oom_report("malloc", "brd_wtf8.decode", 1, NULL);
+        return empty;
     }
     if (!raw) return NULL;
 
     uint8_t *dst = (uint8_t *)malloc(BRD_WTF8_DEC_MAX(raw_len));
-    if (!dst) return NULL;
+    if (!dst) {
+        brd_oom_report("malloc", "brd_wtf8.decode",
+                       BRD_WTF8_DEC_MAX(raw_len), NULL);
+        return NULL;
+    }
 
     size_t n;
     switch (enc) {
@@ -283,7 +290,11 @@ uint8_t *brd_wtf8_encode(BrdEncoding enc, const uint8_t *text,
 {
     *out_len = 0;
     uint8_t *dst = (uint8_t *)malloc(len ? BRD_WTF8_ENC_MAX(len) : 1);
-    if (!dst) return NULL;
+    if (!dst) {
+        brd_oom_report("malloc", "brd_wtf8.encode",
+                       len ? BRD_WTF8_ENC_MAX(len) : 1, NULL);
+        return NULL;
+    }
 
     size_t n;
     switch (enc) {

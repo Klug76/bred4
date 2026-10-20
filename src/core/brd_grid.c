@@ -1,5 +1,6 @@
 #include "brd_grid.h"
 #include "brd_wtf8.h"
+#include "brd_oom.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -41,7 +42,12 @@ static void mark_record(BrdDeriv *d, uint32_t cell, uint32_t byte_off)
         uint32_t cap = d->mark_cap ? d->mark_cap * 2 : 16;
         uint32_t *pc = (uint32_t *)realloc(d->mark_cell, cap * 4);
         uint32_t *pb = (uint32_t *)realloc(d->mark_byte, cap * 4);
-        if (!pc || !pb) { free(pc); free(pb); return; }
+        if (!pc || !pb) {
+            brd_oom_report("malloc", "brd_grid.marks", (size_t)cap * 4, NULL);
+            free(pc);
+            free(pb);
+            return;
+        }
         d->mark_cell = pc;
         d->mark_byte = pb;
         d->mark_cap  = cap;
@@ -78,7 +84,11 @@ static bool deriv_push(BrdDeriv *d, const BrdCmapEntry *e)
         uint32_t cap = d->cap ? d->cap * 2 : 256;
         BrdCmapEntry *p = (BrdCmapEntry *)realloc(d->clusters,
                                                   (size_t)cap * sizeof *p);
-        if (!p) return false;
+        if (!p) {
+            brd_oom_report("malloc", "brd_grid.deriv_push",
+                           (size_t)cap * sizeof *p, NULL);
+            return false;
+        }
         d->clusters = p;
         d->cap      = cap;
     }
@@ -183,7 +193,10 @@ BrdDeriv *brd_grid_ensure_map(BrdDoc *doc, int row, uint32_t first, uint32_t spa
 
     if (!line->deriv) {
         line->deriv = (BrdDeriv *)calloc(1, sizeof(BrdDeriv));
-        if (!line->deriv) return NULL;
+        if (!line->deriv) {
+            brd_oom_report("malloc", "brd_grid.ensure_map", sizeof(BrdDeriv), NULL);
+            return NULL;
+        }
     }
     BrdDeriv *d = line->deriv;
 

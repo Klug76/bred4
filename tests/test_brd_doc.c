@@ -1521,6 +1521,203 @@ UTEST_F(DocFixture, DeleteRangeSingleLine)
     ASSERT_TRUE(line_eq(utest_fixture->doc, 0, "aef"));
 }
 
+/* Paste into a document holding one huge line: every split of the mega
+ * line used to allocate a fresh full-tail gap block, and the split-off
+ * head kept its old block — a K-line clip cost ~K * line_size of pool
+ * (a 26 KB paste into a 2.35 MB line OOM'd a 512 MB pool). 8 MB pool
+ * survives only when the tail block is not replicated per split. */
+UTEST_F(DocFixture, PasteIntoMegaLineDoesNotReplicateTailBlocks)
+{
+    const uint32_t MEGA = 256u * 1024u;
+    uint8_t *raw = (uint8_t *)malloc(MEGA + 2);
+    ASSERT_TRUE(raw != NULL);
+    memset(raw, 'x', MEGA);
+    raw[MEGA]     = 0;
+    raw[MEGA + 1] = 0;
+
+    BrdFile *f = brd_file_from_mem(raw, MEGA);
+    ASSERT_TRUE(f != NULL);
+    FloPool *storm_pool = flo_pool_create(8, test_vmem_ops());
+    ASSERT_TRUE(storm_pool != NULL);
+    BrdDoc *doc = brd_doc_from_file(f, storm_pool);
+    ASSERT_TRUE(doc != NULL);
+
+    char *clip = (char *)malloc(3 * 500 + 1);
+    ASSERT_TRUE(clip != NULL);
+    int w = 0;
+    for (int i = 0; i < 500; i++) {
+        clip[w++] = (char)('a' + i % 26);
+        clip[w++] = '\r';
+        clip[w++] = '\n';
+    }
+    clip[w] = 0;
+
+    int row = 0, col = 0;
+    paste_sim_doc(doc, &row, &col, clip);
+
+    ASSERT_EQ(501, doc->line_count);
+    for (int r = 0; r < 500; r++) {
+        char expect[2] = { (char)('a' + r % 26), 0 };
+        ASSERT_TRUE(line_eq(doc, r, expect));
+    }
+    BrdLineBytes tail = brd_doc_line_bytes(doc, 500);
+    ASSERT_EQ(MEGA, tail.len);
+    ASSERT_TRUE(tail.ptr != NULL && tail.ptr[0] == 'x'
+                && tail.ptr[MEGA / 2] == 'x' && tail.ptr[MEGA - 1] == 'x');
+    ASSERT_EQ(0, count_broken_lines(doc));
+
+    full_undo_doc(doc);
+    ASSERT_EQ(1, doc->line_count);
+    tail = brd_doc_line_bytes(doc, 0);
+    ASSERT_EQ(MEGA, tail.len);
+    ASSERT_TRUE(tail.ptr != NULL && tail.ptr[0] == 'x');
+
+    brd_doc_close(doc);
+    brd_file_close(f);       /* owns raw */
+    flo_pool_destroy(storm_pool);
+    free(clip);
+}
+
+/* Build an insert blob (the delete_range piece format) from C strings;
+ * mid_eol terminates every piece but the last, which gets EOL_NONE. */
+static uint8_t *make_blob(const char *const *pieces, int count,
+                          BrdEol mid_eol, uint32_t *out_len)
+{
+    uint32_t total = 4;
+    for (int i = 0; i < count; i++)
+        total += 5 + (uint32_t)strlen(pieces[i]);
+    uint8_t *b = (uint8_t *)malloc(total);
+    if (!b) return NULL;
+    uint8_t *p = b;
+    *p++ = (uint8_t)count;
+    *p++ = (uint8_t)(count >> 8);
+    *p++ = (uint8_t)(count >> 16);
+    *p++ = (uint8_t)(count >> 24);
+    for (int i = 0; i < count; i++) {
+        uint32_t sl = (uint32_t)strlen(pieces[i]);
+        *p++ = (uint8_t)sl;
+        *p++ = (uint8_t)(sl >> 8);
+        *p++ = (uint8_t)(sl >> 16);
+        *p++ = (uint8_t)(sl >> 24);
+        memcpy(p, pieces[i], sl);
+        p += sl;
+        *p++ = (i + 1 < count) ? (uint8_t)mid_eol : (uint8_t)BRD_EOL_NONE;
+    }
+    *out_len = total;
+    return b;
+}
+
+UTEST_F(DocFixture, InsertBlockBulkAndSingleStepUndo)
+{
+    BrdFile *f = make_file((const uint8_t *)"head\r\ntail", 10);
+    ASSERT_TRUE(f != NULL);
+    BrdDoc *doc = brd_doc_from_file(f, utest_fixture->pool);
+    ASSERT_TRUE(doc != NULL);
+
+    const char *pieces[] = { "AB", "", "XY" };
+    uint32_t blen = 0;
+    uint8_t *blob = make_blob(pieces, 3, BRD_EOL_LF, &blen);
+    ASSERT_TRUE(blob != NULL);
+
+    BrdEditInfo ei;
+    int nr = 0, nc = 0;
+    ASSERT_TRUE(brd_doc_insert_block(doc, 0, 2, blob, blen, &ei, &nr, &nc));
+    ASSERT_EQ(4, doc->line_count);
+    ASSERT_TRUE(line_eq(doc, 0, "heAB"));
+    ASSERT_TRUE(line_eq(doc, 1, ""));
+    ASSERT_TRUE(line_eq(doc, 2, "XYad"));
+    ASSERT_TRUE(line_eq(doc, 3, "tail"));
+    ASSERT_EQ((int)BRD_EOL_LF, brd_doc_line(doc, 0)->eol);
+    ASSERT_EQ((int)BRD_EOL_LF, brd_doc_line(doc, 1)->eol);
+    ASSERT_EQ((int)BRD_EOL_CRLF, brd_doc_line(doc, 2)->eol);
+    ASSERT_EQ(2, nr);
+    ASSERT_EQ(2, nc);   /* after "XY", before the displaced "ad" */
+    ASSERT_EQ(0, count_broken_lines(doc));
+
+    /* ONE undo removes the whole block; ONE redo re-applies it. */
+    BrdEditInfo uei;
+    int ur = 0, uc = 0;
+    ASSERT_TRUE(brd_doc_undo(doc, &uei, &ur, &uc, NULL, NULL, NULL));
+    ASSERT_EQ(2, doc->line_count);
+    ASSERT_TRUE(line_eq(doc, 0, "head"));
+    ASSERT_TRUE(line_eq(doc, 1, "tail"));
+    ASSERT_TRUE(brd_doc_redo(doc, &uei, &ur, &uc, NULL, NULL, NULL));
+    ASSERT_EQ(4, doc->line_count);
+    ASSERT_TRUE(line_eq(doc, 2, "XYad"));
+    ASSERT_TRUE(line_eq(doc, 3, "tail"));
+
+    free(blob);
+    brd_doc_close(doc);
+    brd_file_close(f);
+}
+
+UTEST_F(DocFixture, InsertBlockMegaLineOneUndoStep)
+{
+    const uint32_t MEGA = 1000u * 1000u;
+    uint8_t *raw = (uint8_t *)malloc(MEGA + 2);
+    ASSERT_TRUE(raw != NULL);
+    memset(raw, 'x', MEGA);
+    raw[MEGA]     = 0;
+    raw[MEGA + 1] = 0;
+
+    BrdFile *f = brd_file_from_mem(raw, MEGA);
+    ASSERT_TRUE(f != NULL);
+    FloPool *storm_pool = flo_pool_create(8, test_vmem_ops());
+    ASSERT_TRUE(storm_pool != NULL);
+    BrdDoc *doc = brd_doc_from_file(f, storm_pool);
+    ASSERT_TRUE(doc != NULL);
+
+    const uint32_t NPIECES = 2000;
+    uint32_t blen = 4 + NPIECES * 6;
+    uint8_t *blob = (uint8_t *)malloc(blen);
+    ASSERT_TRUE(blob != NULL);
+    uint8_t *p = blob;
+    *p++ = (uint8_t)NPIECES;
+    *p++ = (uint8_t)(NPIECES >> 8);
+    *p++ = (uint8_t)(NPIECES >> 16);
+    *p++ = (uint8_t)(NPIECES >> 24);
+    for (uint32_t i = 0; i < NPIECES; i++) {
+        *p++ = 1; *p++ = 0; *p++ = 0; *p++ = 0;
+        *p++ = (uint8_t)('a' + i % 26);
+        *p++ = (i + 1 < NPIECES) ? (uint8_t)BRD_EOL_LF
+                                 : (uint8_t)BRD_EOL_NONE;
+    }
+
+    BrdEditInfo ei;
+    int nr = 0, nc = 0;
+    ASSERT_TRUE(brd_doc_insert_block(doc, 0, 0, blob, blen, &ei, &nr, &nc));
+    /* piece 0 joins the mega line: 2000 lines total; the last one holds
+     * the last piece plus the original 1 MB tail */
+    ASSERT_EQ(2000, doc->line_count);
+    ASSERT_EQ(1999, nr);          /* caret: end of the inserted block */
+    ASSERT_EQ(1, nc);             /* after 'x', not past the 1 MB tail */
+    ASSERT_TRUE(line_eq(doc, 0, "a"));
+    ASSERT_TRUE(line_eq(doc, 1, "b"));
+    ASSERT_EQ(0, count_broken_lines(doc));
+
+    /* The whole block is ONE history op: a single undo restores the
+     * mega line, a single redo re-applies the block. */
+    BrdEditInfo uei;
+    int ur = 0, uc = 0;
+    ASSERT_TRUE(brd_doc_undo(doc, &uei, &ur, &uc, NULL, NULL, NULL));
+    ASSERT_EQ(1, doc->line_count);
+    BrdLineBytes tail = brd_doc_line_bytes(doc, 0);
+    ASSERT_EQ(MEGA, tail.len);
+    ASSERT_TRUE(tail.ptr != NULL && tail.ptr[0] == 'x');
+    ASSERT_TRUE(brd_doc_redo(doc, &uei, &ur, &uc, NULL, NULL, NULL));
+    ASSERT_EQ(2000, doc->line_count);
+    ASSERT_TRUE(line_eq(doc, 0, "a"));
+    tail = brd_doc_line_bytes(doc, 1999);       /* 'a'+1999%26 == 'x' */
+    ASSERT_EQ(MEGA + 1, tail.len);
+    ASSERT_TRUE(tail.ptr != NULL && tail.ptr[0] == 'x'
+                && tail.ptr[1] == 'x' && tail.ptr[MEGA] == 'x');
+
+    free(blob);
+    brd_doc_close(doc);
+    brd_file_close(f);       /* owns raw */
+    flo_pool_destroy(storm_pool);
+}
+
 UTEST_STATE();
 int main(int argc, const char *const argv[])
 {
