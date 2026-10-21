@@ -78,3 +78,10 @@
 **Измерения:** frame-cost ×2 панели (content_version бампает row-кэши обеих; опасно на мега-строке в обеих панелях); грубая инвалидация соседа при autorepeat (при плохом замере — точечная по строкам диапазона); TIMER_SCAN с двумя таймерами (бюджет 2мс/15мс); память — row-кэш ×2 + BrdDeriv-остаток.
 
 **Порядок работ:** core apply_edit → notify-точки по всем путям правок (grep brd_doc_* в win_edit.c) → win_main layout/toggle/фокус → хоткеи → двухпанельные тесты → измерения → ручная проверка (DPI, Win7). Приёмка по PLAN.md. Реализация не начата — пауза по запросу автора.
+## 2026-10-21 — Shared ID2D1Factory/IDWriteFactory на процесс (подготовка M4)
+
+**Правка** (win_d2d_wrap.cpp, единственный C++ TU): обе фабрики теперь process-wide с ref-счётчиком в обёртке — `s_d2d_factory`/`s_dw_factory` + `*_refs`; создать при первом `brd_*_factory_create` (проф-строка «prof: dwrite factory» — только при фактическом создании), Release при декременте в 0 в `brd_*_factory_release`; несинхронный указатель (не из create) релизится напрямую. Мотив: MS-рекомендация однной фабрики на процесс + ARCHITECTURE §6 «обе фабрики одни на приложение» (так же в прототипе) + готовность к двум панелям M4 (раньше каждая панель дала бы свою пару фабрик, с QPC-логом на каждую).
+
+**Верификация**: Debug-сборка 8/8 чисто; ctest 16/16 (0.5–8.7 с.). Прогон test_render_win32 с `BRED4_PROFILE=1`: в `build/bred4_test_dbg.log` ровно одна строка «prof: dwrite factory» на прогон из 25 тестов. Оговорка: харнесс `ensure_renderer`/`env_ensure` кэшируют единственный renderer — многократный цикл create/release автотестами пока не покрывается; полный док появится в двухпанельных тестах M4 (renderer ≥2). Пары create/release сверены в d2d_create/d2d_destroy (в т.ч. fail-путь через d2d_destroy; release(NULL) — no-op).
+
+**Файлы**: src/wrap/win_d2d_wrap.cpp. SVN — за пользователем.

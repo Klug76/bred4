@@ -551,35 +551,64 @@ HRESULT STDMETHODCALLTYPE GridGlyphRenderer::DrawGlyphRun(
 
 extern "C" {
 
+static ID2D1Factory   *s_d2d_factory      = NULL;
+static int             s_d2d_factory_refs = 0;
+static IDWriteFactory *s_dw_factory       = NULL;
+static int             s_dw_factory_refs  = 0;
+
 HRESULT brd_d2d_factory_create(BrdD2DFactory **out)
 {
-    ID2D1Factory *f = NULL;
-    HRESULT hr = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, &f);
-    *out = f;
-    return hr;
+    *out = NULL;
+    if (!s_d2d_factory) {
+        ID2D1Factory *f = NULL;
+        HRESULT hr = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, &f);
+        if (FAILED(hr)) return hr;
+        s_d2d_factory = f;
+    }
+    s_d2d_factory_refs++;
+    *out = s_d2d_factory;
+    return S_OK;
 }
 
 void brd_d2d_factory_release(BrdD2DFactory *f)
 {
-    if (f) as_d2d(f)->Release();
+    if (!f) return;
+    if (f != s_d2d_factory) { as_d2d(f)->Release(); return; }
+    if (s_d2d_factory_refs > 0 && --s_d2d_factory_refs == 0) {
+        as_d2d(f)->Release();
+        s_d2d_factory = NULL;
+    }
 }
 
 HRESULT brd_dw_factory_create(BrdDWFactory **out)
 {
-    LARGE_INTEGER ptc;
-    QueryPerformanceCounter(&ptc);
-    HRESULT hr = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED,
-                                     BRD_IID(IDWriteFactory),
-                                     reinterpret_cast<IUnknown **>(out));
-    if (win_log_prof())
-        win_log(WIN_LOG_INFO, "prof: dwrite factory %.1f ms",
-                win_log_prof_ms(ptc));
-    return hr;
+    *out = NULL;
+    if (!s_dw_factory) {
+        LARGE_INTEGER ptc;
+        QueryPerformanceCounter(&ptc);
+        IDWriteFactory *f = NULL;
+        HRESULT hr = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED,
+                                         BRD_IID(IDWriteFactory),
+                                         reinterpret_cast<IUnknown **>(&f));
+        if (FAILED(hr)) return hr;
+        s_dw_factory = f;
+        if (win_log_prof())
+            win_log(WIN_LOG_INFO, "prof: dwrite factory %.1f ms",
+                    win_log_prof_ms(ptc));
+    }
+    s_dw_factory_refs++;
+    *out = s_dw_factory;
+    return S_OK;
 }
 
 void brd_dw_factory_release(BrdDWFactory *f)
 {
-    if (f) as_dw(f)->Release();
+    if (!f) return;
+    if (f != s_dw_factory) { as_dw(f)->Release(); return; }
+    if (s_dw_factory_refs > 0 && --s_dw_factory_refs == 0) {
+        as_dw(f)->Release();
+        s_dw_factory = NULL;
+    }
 }
 
 BrdRenderParams *brd_dw_build_render_params(BrdDWFactory *f)
