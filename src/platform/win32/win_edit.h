@@ -43,7 +43,7 @@ typedef enum {
     BRED4CMD_CHAR_RIGHT,
     BRED4CMD_WORD_LEFT,
     BRED4CMD_WORD_RIGHT,
-    BRED4CMD_BLOCK_CHAR_LEFT,       /* Alt+arrows: move the block corner */
+    BRED4CMD_BLOCK_CHAR_LEFT,       /* Alt+Shift+Left/Right: move the block corner */
     BRED4CMD_BLOCK_CHAR_RIGHT,
     BRED4CMD_BLOCK_LINE_UP,
     BRED4CMD_BLOCK_LINE_DOWN,
@@ -90,6 +90,11 @@ typedef enum {
 void win_edit_exec_command(HWND edit, WinEditCmd cmd, bool extend);
 
 void win_edit_set_doc(HWND edit, BrdDoc *doc);
+
+/* Hand a sibling pane's full view state (both-axis scroll, caret,
+ * selection, drag anchors) over to dst; dst keeps its display settings
+ * (invisibles, overwrite, crosshair) and blink phase. */
+void win_edit_copy_view(HWND dst, HWND src);
 
 /* Current caret, display 1-based Ln/Col (Col counts characters, not
  * bytes). */

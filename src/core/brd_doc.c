@@ -90,15 +90,13 @@ static void cells_bump(BrdDoc *doc, int row, uint32_t added_cells)
         ? brd_gap_len(line->gap) : line->raw_len;
 
     if (len > MAX_CELLS_EXACT_LIMIT) {
-        if (is_argmax) {
-            brd_doc_max_cells_scan_begin(doc);
-        } else if (added_cells > doc->max_cells) {
+        /* cells are stale for >64K rows: added_cells may undercount
+         * the row, so every change there needs a verifying pass */
+        if (added_cells > doc->max_cells && !is_argmax) {
             doc->max_cells     = added_cells;
             doc->max_cells_row = row;
-            /* added_cells alone ignores the line prefix: a provisional
-             * max must not survive as the scroll bound */
-            brd_doc_max_cells_scan_begin(doc);
         }
+        brd_doc_max_cells_scan_begin(doc);
         return;
     }
 
@@ -706,6 +704,7 @@ static bool delete_range_content(BrdDoc *doc, int r0, uint32_t c0,
     }
 
     uint8_t *tail = NULL;
+    uint32_t tail_cells = 0;
     if (c1 < r1b.len) {
         uint32_t tlen = r1b.len - c1;
         tail = (uint8_t *)malloc(tlen);   /* pool-safe copy */
@@ -714,6 +713,7 @@ static bool delete_range_content(BrdDoc *doc, int r0, uint32_t c0,
             return false;
         }
         memcpy(tail, r1b.ptr + c1, tlen);
+        tail_cells = cells_walk(tail, tlen);
     }
 
     BrdLine *head = brd_doc_line(doc, r0);
@@ -744,7 +744,7 @@ static bool delete_range_content(BrdDoc *doc, int r0, uint32_t c0,
     lines_resize(doc, doc->line_count);
 
     doc->content_version++;
-    cells_bump(doc, r0, 0);
+    cells_bump(doc, r0, tail_cells);
     if (doc->max_cells_row >= r0 && doc->max_cells_row <= r1)
         brd_doc_max_cells_scan_begin(doc);
     return true;
@@ -788,11 +788,12 @@ static bool insert_range_content(BrdDoc *doc, int row, uint32_t col,
 
     /* With more than one piece the original tail moves once, into the
      * last new line. */
-    uint32_t tlen = 0;
+    uint32_t tlen = 0, tail_cells = 0;
     uint8_t *tail = NULL;
     if (n > 1) {
         tail = brd_gap_extract(line->gap, col, lilen, &tlen);
         if (!tail) return false;
+        tail_cells = cells_walk(tail, tlen);
         brd_gap_delete(line->gap, col, lilen - col);
         brd_gap_shrink(doc->pool, line->gap);
     }
@@ -841,7 +842,8 @@ static bool insert_range_content(BrdDoc *doc, int row, uint32_t col,
             }
             lines = brd_doc_line(doc, 0);    /* re-read: pool may move */
             lines[cur] = nl;
-            cells_bump(doc, cur, 0);
+            cells_bump(doc, cur, cells_walk(text, tlen_p)
+                                   + (i + 1 == n ? tail_cells : 0));
         }
         cur++;
     }

@@ -342,6 +342,53 @@ UTEST(Edit, ShiftArrowsExtendAndPlainKeyCollapses)
     ASSERT_EQ(0, v.caret_col);
 }
 
+UTEST(Edit, PlainArrowsOnSelectionCollapseExactlyToEdge)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("abcdef\r\nghijkl");
+    exec(BRED4CMD_CHAR_RIGHT, false);
+    exec(BRED4CMD_CHAR_RIGHT, false);   /* caret col 2 */
+    exec(BRED4CMD_CHAR_RIGHT, true);
+    exec(BRED4CMD_CHAR_RIGHT, true);
+    exec(BRED4CMD_CHAR_RIGHT, true);    /* sel 2..5, caret at 5 */
+    exec(BRED4CMD_CHAR_LEFT, false);    /* no extra step past the edge */
+    BrdView v = cur_view();
+    ASSERT_FALSE(v.has_selection);
+    ASSERT_EQ(2, v.caret_col);
+
+    exec(BRED4CMD_CHAR_RIGHT, true);
+    exec(BRED4CMD_CHAR_RIGHT, true);
+    exec(BRED4CMD_CHAR_RIGHT, true);    /* sel 2..5 again */
+    exec(BRED4CMD_CHAR_RIGHT, false);
+    v = cur_view();
+    ASSERT_FALSE(v.has_selection);
+    ASSERT_EQ(5, v.caret_col);
+}
+
+UTEST(Edit, PlainArrowsOnLineEdgeSelectionStayPut)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("abc\r\ndef\r\nghi");
+    exec(BRED4CMD_LINE_DOWN, false);    /* caret (1,0) */
+    exec(BRED4CMD_CHAR_RIGHT, true);
+    exec(BRED4CMD_CHAR_RIGHT, true);
+    exec(BRED4CMD_CHAR_RIGHT, true);    /* "def" selected */
+    exec(BRED4CMD_CHAR_LEFT, false);
+    BrdView v = cur_view();
+    ASSERT_FALSE(v.has_selection);
+    ASSERT_EQ(1, v.caret_row);
+    ASSERT_EQ(0, v.caret_col);
+
+    exec(BRED4CMD_CHAR_RIGHT, true);
+    exec(BRED4CMD_CHAR_RIGHT, true);
+    exec(BRED4CMD_CHAR_RIGHT, true);    /* "def" selected again */
+    exec(BRED4CMD_CHAR_RIGHT, false);
+    v = cur_view();
+    ASSERT_FALSE(v.has_selection);
+    ASSERT_EQ(1, v.caret_row);
+    ASSERT_EQ(3, v.caret_col);
+}
+
 UTEST(Edit, UndoRestoresSelectionBeforeEdit)
 {
     ASSERT_TRUE(env_ensure());
@@ -1248,6 +1295,62 @@ UTEST(Edit, ScrollKeysLeaveTheCaretAlone)
     ASSERT_EQ(300, v.caret_col);
     resize_edit(1184, 361);
 }
+
+UTEST(Edit, AltArrowsScrollAllAxesAltShiftUpSteersBlock)
+{
+    ASSERT_TRUE(env_ensure());
+    static char many[200 * 3 + 1];
+    memset(many, 0, sizeof(many));
+    for (int i = 0; i < 200; i++) memcpy(many + 3 * i, "x\r\n", 3);
+    open_text(many);
+    exec(BRED4CMD_LINE_DOWN, false);
+    exec(BRED4CMD_SCROLL_LINE_DOWN, false);
+    exec(BRED4CMD_SCROLL_LINE_DOWN, false);     /* caret (1,0), v_scroll 2 */
+    BrdView v = cur_view();
+    ASSERT_EQ(1, v.caret_row);
+    SendMessageW(g_edit, WM_SYSKEYDOWN, VK_UP, (LPARAM)KF_ALTDOWN);
+    v = cur_view();
+    ASSERT_EQ(1, (int)v.v_scroll);              /* Alt+Up scrolls, caret stays */
+    ASSERT_EQ(1, v.caret_row);
+    ASSERT_EQ(0, v.caret_col);
+    ASSERT_FALSE(v.has_selection);
+
+    BYTE keys[256] = {0};
+    keys[VK_SHIFT] = 0x80;
+    keys[VK_MENU]  = 0x80;
+    SetKeyboardState(keys);
+    SendMessageW(g_edit, WM_SYSKEYDOWN, VK_UP, (LPARAM)KF_ALTDOWN);
+    memset(keys, 0, sizeof(keys));
+    SetKeyboardState(keys);
+    v = cur_view();
+    ASSERT_EQ((int)BRD_SEL_BLOCK, (int)v.sel_mode);
+    ASSERT_TRUE(v.has_selection);
+    ASSERT_EQ(0, (int)v.v_scroll);              /* corner row revealed */
+    ASSERT_EQ(0, v.caret_row);                  /* active corner moved up */
+    ASSERT_EQ(0, v.caret_col);
+
+    int h0 = (int)v.h_scroll;
+    keys[VK_SHIFT] = 0x80;
+    keys[VK_MENU]  = 0x80;
+    SetKeyboardState(keys);
+    SendMessageW(g_edit, WM_SYSKEYDOWN, VK_RIGHT, (LPARAM)KF_ALTDOWN);
+    v = cur_view();
+    ASSERT_EQ(1, v.blk_c1);                     /* corner widened right */
+    ASSERT_EQ(0, v.blk_c0);
+    ASSERT_EQ(1, v.caret_col);
+    ASSERT_EQ(h0, (int)v.h_scroll);             /* steer does not scroll */
+
+    SendMessageW(g_edit, WM_SYSKEYDOWN, VK_LEFT, (LPARAM)KF_ALTDOWN);
+    SendMessageW(g_edit, WM_SYSKEYDOWN, VK_LEFT, (LPARAM)KF_ALTDOWN);
+    memset(keys, 0, sizeof(keys));
+    SetKeyboardState(keys);
+    v = cur_view();
+    ASSERT_EQ(0, v.blk_c0);                     /* clamped, never negative */
+    ASSERT_EQ(0, v.blk_c1);
+    ASSERT_EQ(0, v.caret_col);
+    ASSERT_TRUE(v.has_selection);               /* rows 0..1 stay selected */
+    ASSERT_EQ(1, v.blk_r1);
+}
 /* ── two panes on one document (split, M4) ─────────────────────────── */
 
 static BrdView cur_view_p(HWND edit)
@@ -1475,6 +1578,135 @@ UTEST(Edit, SplitKeyboardFocusRevealsPulledCaret)
     SendMessageW(g_edit2, WM_KILLFOCUS, 0, 0);
 }
 
+UTEST(Edit, SplitCopyViewHandsOverFullState)
+{
+    ASSERT_TRUE(env_ensure2());
+    open_text("r0\nr1\nr2\nr3\nr4\nr5\nr6\nr7\nr8\nr9\n"
+              "r10\nr11\nr12\nr13\nr14\nr15\nr16\nr17\nr18\nr19\n");
+
+    exec_p(g_edit2, BRED4CMD_TOGGLE_OVERWRITE, false); /* dst keeps its own */
+    click_at_cell_p(g_edit, 3, 1.0f);
+    exec(BRED4CMD_DOC_END, true);               /* stream selection to EOF */
+    BrdView v = cur_view();
+    ASSERT_TRUE(v.has_selection);
+
+    win_edit_copy_view(g_edit2, g_edit);        /* the reveal hand-over   */
+    BrdView s = cur_view_p(g_edit2);
+    ASSERT_TRUE(s.overwrite);
+    ASSERT_EQ((int64_t)v.v_scroll, (int64_t)s.v_scroll);
+    ASSERT_EQ((int64_t)v.h_scroll, (int64_t)s.h_scroll);
+    ASSERT_EQ((int64_t)v.caret_row, (int64_t)s.caret_row);
+    ASSERT_EQ((int64_t)v.caret_col, (int64_t)s.caret_col);
+    ASSERT_TRUE(s.has_selection);
+    ASSERT_EQ((int64_t)v.sel_row0, (int64_t)s.sel_row0);
+    ASSERT_EQ((int64_t)v.sel_col0, (int64_t)s.sel_col0);
+    ASSERT_EQ((int64_t)v.sel_row1, (int64_t)s.sel_row1);
+    ASSERT_EQ((int64_t)v.sel_col1, (int64_t)s.sel_col1);
+}
+
+UTEST(Edit, SplitCopyViewFollowsSelectionOff)
+{
+    ASSERT_TRUE(env_ensure2());
+    open_text("abc\ndef\n");
+
+    click_at_cell_p(g_edit, 0, 0.0f);
+    exec(BRED4CMD_LINE_END, true);              /* selected "abc"         */
+    ASSERT_TRUE(cur_view().has_selection);
+    win_edit_copy_view(g_edit2, g_edit);
+    ASSERT_TRUE(cur_view_p(g_edit2).has_selection);
+
+    exec(BRED4CMD_CLEAR_SELECTION, false);
+    ASSERT_FALSE(cur_view().has_selection);
+    BrdView v = cur_view();
+    win_edit_copy_view(g_edit2, g_edit);
+    BrdView s = cur_view_p(g_edit2);
+    ASSERT_FALSE(s.has_selection);
+    ASSERT_EQ((int64_t)v.caret_row, (int64_t)s.caret_row);
+    ASSERT_EQ((int64_t)v.caret_col, (int64_t)s.caret_col);
+}
+
+/* undo restore of a deleted >64K row (sample_minified.js shape: rows "" +
+ * 70000 'x') must regrow the shrunken max_cells through its piece bumps
+ * and re-reveal the end-of-row caret it restores. */
+static void pump_max_scan(HWND edit)
+{
+    for (int k = 0; k < 200 && g_doc->max_scan_active; k++)
+        SendMessageW(edit, WM_TIMER, TIMER_SCAN, 0);
+}
+
+static void open_mega_split(void)
+{
+    static char big[70010];
+    memset(big, 'x', 70000);
+    big[70000] = 0;
+    open_text(big);
+    send_char('\r');                            /* rows: "" + 70000 'x'   */
+    pump_max_scan(g_edit);
+}
+
+UTEST(Edit, UndoRestoredMegaLineReveals)
+{
+    ASSERT_TRUE(env_ensure());
+    open_mega_split();
+
+    exec(BRED4CMD_LINE_END, false);             /* caret (1,70000) deep h */
+    BrdView v = cur_view();
+    ASSERT_EQ(1, v.caret_row);
+    ASSERT_EQ(70000, v.caret_col);
+    int deep_h = (int)v.h_scroll;
+
+    exec(BRED4CMD_LINE_START, false);           /* h back to 0            */
+    exec(BRED4CMD_LINE_UP, false);              /* (0,0)                  */
+    exec(BRED4CMD_LINE_DOWN, true);             /* sel 0:0-1:0            */
+    exec(BRED4CMD_LINE_DOWN, true);             /* caret (1,70000), sel all */
+    exec(BRED4CMD_DELETE_FWD, false);
+    pump_max_scan(g_edit);                      /* the shrink publishes   */
+    v = cur_view();
+    ASSERT_EQ(0, (int)v.h_scroll);
+    ASSERT_TRUE((int)g_doc->max_cells < 70000);
+
+    exec(BRED4CMD_UNDO, false);                 /* restore rows + sel     */
+    pump_max_scan(g_edit);
+    v = cur_view();
+    ASSERT_EQ(1, v.caret_row);
+    ASSERT_EQ(70000, v.caret_col);
+    ASSERT_TRUE(v.has_selection);
+    ASSERT_TRUE((int)g_doc->max_cells >= 70000); /* not stuck on the max  */
+    ASSERT_EQ(deep_h, (int)v.h_scroll);          /* and revealed          */
+}
+
+UTEST(Edit, UndoRestoredMegaLineRevealsAfterCopy)
+{
+    ASSERT_TRUE(env_ensure2());
+    open_mega_split();
+    SendMessageW(g_edit2, WM_SETFOCUS, 0, 0);   /* pane 1 takes focus     */
+
+    exec(BRED4CMD_LINE_END, false);             /* pane 0 at the row end  */
+    win_edit_copy_view(g_edit2, g_edit);        /* the split hand-over    */
+    exec_p(g_edit2, BRED4CMD_LINE_START, false);
+    exec_p(g_edit2, BRED4CMD_LINE_UP, false);   /* (0,0)                  */
+    exec_p(g_edit2, BRED4CMD_LINE_DOWN, true);  /* sel 0:0-1:0            */
+    exec_p(g_edit2, BRED4CMD_LINE_DOWN, true);  /* (1,70000): the reveal  */
+    BrdView v = cur_view_p(g_edit2);
+    ASSERT_EQ(1, v.caret_row);
+    ASSERT_EQ(70000, v.caret_col);
+    int deep_h = (int)v.h_scroll;
+
+    exec_p(g_edit2, BRED4CMD_DELETE_FWD, false);
+    pump_max_scan(g_edit2);
+    v = cur_view_p(g_edit2);
+    ASSERT_EQ(0, (int)v.h_scroll);
+    ASSERT_TRUE((int)g_doc->max_cells < 70000);
+
+    exec_p(g_edit2, BRED4CMD_UNDO, false);
+    pump_max_scan(g_edit2);
+    v = cur_view_p(g_edit2);
+    ASSERT_EQ(1, v.caret_row);
+    ASSERT_EQ(70000, v.caret_col);
+    ASSERT_TRUE((int)g_doc->max_cells >= 70000);
+    ASSERT_EQ(deep_h, (int)v.h_scroll);
+}
+
 /* sample_mega.json repro: a >64K single-line clip pasted at the end of a
  * NON-argmax line. The provisional max_cells (inserted cells only) must
  * park the caret off-clip at first, and the scan publish must scroll it
@@ -1600,6 +1832,86 @@ UTEST(Edit, UpFromMegaLineLandsAtPrevLineEnd)
     ASSERT_EQ(16, v.caret_col);                 /* row 0's end, NOT 0 */
 
     fake_clip_utf8("");
+}
+
+static void open_lines(int n)
+{
+    char *buf = (char *)malloc((size_t)n * 12 + 1);
+    for (int i = 0; i < n; i++)
+        memcpy(buf + i * 12, "0123456789\r\n", 12);
+    buf[n * 12] = 0;
+    open_text(buf);
+    free(buf);   /* open_text copies */
+}
+
+/* Pane-level stand-in for WM_DPICHANGED: the top level calls
+ * win_edit_set_dpi on every monitor with another scale. Both cell
+ * metrics remeasure and the caret stays where it was logically. */
+UTEST(Edit, SetDpiRemeasuresBothAxesAndKeepsCaret)
+{
+    ASSERT_TRUE(env_ensure());
+    win_edit_set_dpi(g_edit, 96);   /* normalize past the early-return guard */
+    open_lines(20);
+    float cw1, lh1, pl1, pt1, pr1;
+    win_edit_debug_geometry(g_edit, g_doc, &cw1, &lh1, &pl1, &pt1, &pr1);
+    click_at_cell(6, 5.0f);
+    BrdView v1 = cur_view();
+    ASSERT_EQ(6, v1.caret_row);
+
+    win_edit_set_dpi(g_edit, 144);
+    float cw2, lh2, pl2, pt2, pr2;
+    win_edit_debug_geometry(g_edit, g_doc, &cw2, &lh2, &pl2, &pt2, &pr2);
+    (void)pl1; (void)pt1; (void)pr1; (void)pl2; (void)pt2; (void)pr2;
+    ASSERT_TRUE(cw2 > 1.35f * cw1 && cw2 < 1.65f * cw1);
+    ASSERT_TRUE(lh2 > 1.35f * lh1 && lh2 < 1.65f * lh1);
+    BrdView v2 = cur_view();
+    ASSERT_EQ(v1.caret_row, v2.caret_row);
+    ASSERT_EQ(v1.caret_col, v2.caret_col);
+
+    win_edit_set_dpi(g_edit, 96);
+}
+
+/* A caret on the last visible row falls below the fold when the line
+ * height grows 1.5x: a focused pane must reveal it, same contract as
+ * the scan-published handler. */
+UTEST(Edit, SetDpiRevealsFocusedCaretAtBottomEdge)
+{
+    ASSERT_TRUE(env_ensure());
+    win_edit_set_dpi(g_edit, 96);
+    open_lines(24);
+    SendMessageW(g_edit, WM_SETFOCUS, 0, 0);
+
+    float cw, lh, pl, pt, pr;
+    win_edit_debug_geometry(g_edit, g_doc, &cw, &lh, &pl, &pt, &pr);
+    (void)cw;
+    RECT rc;
+    GetClientRect(g_edit, &rc);
+    int caret_row = (int)(((float)rc.bottom - pt) / lh) - 1;
+    ASSERT_TRUE(caret_row > 0 && caret_row < 24);
+    click_at_cell(caret_row, 2.0f);
+    BrdView v1 = cur_view();
+    ASSERT_EQ(caret_row, v1.caret_row);
+    ASSERT_EQ(0, (int)v1.v_scroll);
+
+    win_edit_set_dpi(g_edit, 144);
+    float cw2, lh2, pl2, pt2, pr2;
+    win_edit_debug_geometry(g_edit, g_doc, &cw2, &lh2, &pl2, &pt2, &pr2);
+    (void)cw2;
+    int rows_after = (int)(((float)rc.bottom - pt2) / lh2);
+    ASSERT_TRUE(rows_after < caret_row);
+    BrdView v2 = cur_view();
+    ASSERT_EQ(caret_row, v2.caret_row);
+    ASSERT_TRUE(v2.caret_row >= v2.v_scroll);
+    ASSERT_TRUE(v2.caret_row < v2.v_scroll + rows_after);
+    int32_t cell = (int32_t)brd_grid_cell_of_col(g_doc,
+                            (unsigned)v2.caret_row, (unsigned)v2.caret_col);
+    float area = (float)rc.right - pl2 - pr2;
+    int cells_after = (int)(area / cw2) + 1;
+    ASSERT_TRUE(cell >= v2.h_scroll);
+    ASSERT_TRUE(cell <= v2.h_scroll + cells_after - 2);
+
+    SendMessageW(g_edit, WM_KILLFOCUS, 0, 0);
+    win_edit_set_dpi(g_edit, 96);
 }
 
 UTEST_STATE();

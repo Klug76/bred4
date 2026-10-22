@@ -250,6 +250,21 @@ static void statusbar_from_pane(HWND pane)
     SendMessageW(g_status, SB_SETTEXTW, 1, (LPARAM)hex);
 }
 
+/* Reveal the hidden pane with the active pane's view state handed over;
+ * the caller owns focus — it may move only after layout_children(). */
+static void split_reveal_pane(void)
+{
+    if (!g_panes[1]) return;
+    /* size the sibling before the hand-over: the copy's clamp must see
+     * the final stack geometry, and a later WM_SIZE cannot undo a
+     * shrink done against stale (pre-layout) metrics */
+    layout_children();
+    win_edit_copy_view(g_panes[1],
+                       g_panes[1] == g_active_pane ? g_panes[0]
+                                                   : g_active_pane);
+    ShowWindow(g_panes[1], SW_SHOWNOACTIVATE);
+}
+
 static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
 {
     switch (msg) {
@@ -296,9 +311,18 @@ static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
 
     case BRED4WM_TOGGLE_SPLIT:
         g_split_on = !g_split_on;
-        if (g_panes[1])
-            ShowWindow(g_panes[1], g_split_on ? SW_SHOWNOACTIVATE : SW_HIDE);
-        layout_children();
+        if (g_split_on) {
+            split_reveal_pane();
+            if (g_panes[1]) SetFocus(g_panes[1]);
+        } else {
+            /* unsplit keeps the active pane's state: if it was the lower
+             * one, hand its view to the pane that stays on screen */
+            bool lower = g_panes[1] && g_active_pane == g_panes[1];
+            if (lower) win_edit_copy_view(g_panes[0], g_panes[1]);
+            if (g_panes[1]) ShowWindow(g_panes[1], SW_HIDE);
+            if (lower) SetFocus(g_panes[0]);
+            layout_children();
+        }
         win_log(WIN_LOG_INFO, "split: %d (pane %d)",
                 (int)g_split_on, pane_index(g_active_pane));
         return 0;
@@ -306,8 +330,7 @@ static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
     case BRED4WM_FOCUS_NEXT_PANE:
         if (!g_split_on) {
             g_split_on = true;
-            if (g_panes[1]) ShowWindow(g_panes[1], SW_SHOWNOACTIVATE);
-            layout_children();
+            split_reveal_pane();
             win_log(WIN_LOG_INFO, "split: %d (pane %d)",
                     (int)g_split_on, pane_index(g_active_pane));
         }

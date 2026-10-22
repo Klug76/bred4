@@ -1244,6 +1244,11 @@ static void exec_move(EditState *st, WinEditCmd cmd, bool extend)
                      || cmd == BRED4CMD_CHAR_RIGHT;
     }
 
+    if (collapse_only) {
+        finish_caret(st);
+        return;
+    }
+
     if (extend && !v->has_selection) {
         st->anchor_row = v->caret_row;
         st->anchor_col = v->caret_col;
@@ -1393,6 +1398,8 @@ static void exec_block_move(EditState *st, WinEditCmd cmd, bool extend)
     default: return;
     }
 
+    if (row < 0) row = 0;
+    if (cell < 0) cell = 0;
     brd_view_set_block(v, st->banchor_row, st->banchor_cell, row, cell);
     block_set_active(st, row, cell);
     finish_caret(st);
@@ -1544,8 +1551,12 @@ static const struct { UINT vk; WORD mods; WinEditCmd cmd; } k_hotkeys[] = {
     { VK_DELETE, 0,                  BRED4CMD_DELETE_FWD },
     { VK_LEFT,  HKMOD_ALT,           BRED4CMD_SCROLL_CHAR_LEFT },
     { VK_RIGHT, HKMOD_ALT,           BRED4CMD_SCROLL_CHAR_RIGHT },
-    { VK_UP,    HKMOD_ALT,           BRED4CMD_BLOCK_LINE_UP },
-    { VK_DOWN,  HKMOD_ALT,           BRED4CMD_BLOCK_LINE_DOWN },
+    { VK_UP,    HKMOD_ALT,           BRED4CMD_SCROLL_LINE_UP },
+    { VK_DOWN,  HKMOD_ALT,           BRED4CMD_SCROLL_LINE_DOWN },
+    { VK_UP,    HKMOD_ALT | HKMOD_SHIFT, BRED4CMD_BLOCK_LINE_UP },
+    { VK_DOWN,  HKMOD_ALT | HKMOD_SHIFT, BRED4CMD_BLOCK_LINE_DOWN },
+    { VK_LEFT,  HKMOD_ALT | HKMOD_SHIFT, BRED4CMD_BLOCK_CHAR_LEFT },
+    { VK_RIGHT, HKMOD_ALT | HKMOD_SHIFT, BRED4CMD_BLOCK_CHAR_RIGHT },
     { VK_UP,    HKMOD_CTRL,          BRED4CMD_SCROLL_LINE_UP },
     { VK_DOWN,  HKMOD_CTRL,          BRED4CMD_SCROLL_LINE_DOWN },
     { VK_PRIOR, HKMOD_ALT,           BRED4CMD_SCROLL_PAGE_UP },
@@ -2277,6 +2288,35 @@ void win_edit_set_doc(HWND edit, BrdDoc *doc)
     SendMessageW(GetParent(edit), BRED4WM_CARET, (WPARAM)edit, 0);
 }
 
+void win_edit_copy_view(HWND dst, HWND src)
+{
+    if (!dst || dst == src) return;
+    EditState *s = (EditState *)GetWindowLongPtrW(src, GWLP_USERDATA);
+    EditState *d = (EditState *)GetWindowLongPtrW(dst, GWLP_USERDATA);
+    if (!s || !d || !d->view.doc || d->view.doc != s->view.doc) return;
+
+    BrdView *v = &d->view;
+    BrdDoc *doc      = v->doc;
+    bool show_inv    = v->show_invisibles;
+    bool blink       = v->caret_visible;
+    bool overwrite   = v->overwrite;
+    bool crosshair   = v->show_crosshair;
+    *v = s->view;
+    v->doc             = doc;
+    v->show_invisibles = show_inv;
+    v->caret_visible   = blink;
+    v->overwrite       = overwrite;
+    v->show_crosshair  = crosshair;
+    d->anchor_row   = s->anchor_row;
+    d->anchor_col   = s->anchor_col;
+    d->banchor_row  = s->banchor_row;
+    d->banchor_cell = s->banchor_cell;
+    goal_of_caret(d);
+    clamp_scroll(d);
+    update_scrollbar(d);
+    InvalidateRect(dst, NULL, FALSE);
+}
+
 void win_edit_get_caret(HWND edit, int *out_line, int *out_col)
 {
     EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
@@ -2339,6 +2379,9 @@ void win_edit_set_dpi(HWND edit, UINT dpi)
     if (!st || !st->renderer) return;
     st->vt->set_dpi(st->renderer, dpi);
     clamp_scroll(st);
+    /* grown metrics can park a focused caret outside the viewport
+     * (last visible row, deep h) — reveal it like the scan publish */
+    if (st->has_focus) ensure_caret_visible(st);
     update_scrollbar(st);
     InvalidateRect(edit, NULL, FALSE);
 }
