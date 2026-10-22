@@ -20,13 +20,36 @@
 #define BRED4_ASSETS_DIR L"assets"
 #endif
 
-static HWND       g_toolbar, g_status, g_edit, g_main;
+static HWND       g_toolbar, g_status, g_main;
+static HWND       g_panes[2];
+static HWND       g_active_pane;
+static bool       g_split_on;
+static UINT       g_dpi = 96;
 static HINSTANCE  g_inst;
 static FloPool   *g_pool;
 static BrdFile   *g_file;
 static BrdDoc     *g_doc;
 static WCHAR    **g_asset_paths;
 static int        g_asset_count;
+
+static void panes_set_doc(BrdDoc *doc)
+{
+    for (int i = 0; i < 2; i++)
+        if (g_panes[i]) win_edit_set_doc(g_panes[i], doc);
+}
+
+static void panes_set_dpi(UINT dpi)
+{
+    for (int i = 0; i < 2; i++)
+        if (g_panes[i]) win_edit_set_dpi(g_panes[i], dpi);
+}
+
+static int pane_index(HWND pane)
+{
+    for (int i = 0; i < 2; i++)
+        if (g_panes[i] == pane) return i;
+    return -1;
+}
 
 static void free_doc(void)
 {
@@ -119,7 +142,7 @@ static void load_path(const WCHAR *path)
     flo_squeeze(g_pool);   /* old doc's RAM back; the new doc already lives in the pool */
     g_file = file;
     g_doc  = doc;
-    win_edit_set_doc(g_edit, doc);
+    panes_set_doc(doc);
     SetWindowTextW(g_main, path);
 }
 
@@ -190,11 +213,42 @@ static void layout_children(void)
     GetWindowRect(g_status, &rs);
     int th = rt.bottom - rt.top;
     int sh = rs.bottom - rs.top;
-    if (g_edit)
-        MoveWindow(g_edit, 0, th, w, h - th - sh, TRUE);
+    if (!g_panes[0]) return;
+    if (!g_split_on) {
+        MoveWindow(g_panes[0], 0, th, w, h - th - sh, TRUE);
+        return;
+    }
+    /* stacked 50/50 with a thin dpi-scaled divider gap between the panes */
+    int div = MulDiv(4, (int)g_dpi, 96);
+    int half = (h - th - sh - div) / 2;
+    MoveWindow(g_panes[0], 0, th, w, half, TRUE);
+    MoveWindow(g_panes[1], 0, th + half + div, w,
+               h - th - sh - half - div, TRUE);
 }
 
 /* ── main window ────────────────────────────────────────────────────── */
+
+static void statusbar_from_pane(HWND pane)
+{
+    if (!pane || !g_status) return;
+    int ln, col;
+    win_edit_get_caret(pane, &ln, &col);
+    WCHAR buf[64];
+    swprintf(buf, 64, L"Ln %d, Col %d", ln, col);
+    SendMessageW(g_status, SB_SETTEXTW, 0, (LPARAM)buf);
+
+    WCHAR ch[4];
+    win_edit_get_char_at_caret(pane, ch, 4);
+    WCHAR hex[16] = L"";
+    if (ch[0]) {
+        uint32_t cp = ch[0];
+        if (cp >= 0xD800u && cp <= 0xDBFFu
+            && ch[1] >= 0xDC00u && ch[1] <= 0xDFFFu)
+            cp = 0x10000u + ((cp - 0xD800u) << 10) + (ch[1] - 0xDC00u);
+        swprintf(hex, 16, L"U+%04X", cp);
+    }
+    SendMessageW(g_status, SB_SETTEXTW, 1, (LPARAM)hex);
+}
 
 static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
 {
@@ -213,26 +267,52 @@ static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
     }
 
-    case BRED4WM_CARET: {
-        int ln, col;
-        win_edit_get_caret(g_edit, &ln, &col);
-        WCHAR buf[64];
-        swprintf(buf, 64, L"Ln %d, Col %d", ln, col);
-        SendMessageW(g_status, SB_SETTEXTW, 0, (LPARAM)buf);
+    case BRED4WM_CARET:
+        statusbar_from_pane((HWND)wp);
+        return 0;
 
-        WCHAR ch[4];
-        win_edit_get_char_at_caret(g_edit, ch, 4);
-        WCHAR hex[16] = L"";
-        if (ch[0]) {
-            uint32_t cp = ch[0];
-            if (cp >= 0xD800u && cp <= 0xDBFFu
-                && ch[1] >= 0xDC00u && ch[1] <= 0xDFFFu)
-                cp = 0x10000u + ((cp - 0xD800u) << 10) + (ch[1] - 0xDC00u);
-            swprintf(hex, 16, L"U+%04X", cp);
-        }
-        SendMessageW(g_status, SB_SETTEXTW, 1, (LPARAM)hex);
+    case BRED4WM_PANE_FOCUSED:
+        g_active_pane = (HWND)wp;
+        statusbar_from_pane(g_active_pane);
+        return 0;
+
+    case BRED4WM_DOC_CHANGED: {
+        /* synchronous fan-out: lp points to a stack BrdEditInfo of the
+         * sending pane and must reach every sibling before the sender's
+         * call frame unwinds */
+        HWND src = (HWND)wp;
+        if (!src) src = g_active_pane;
+        for (int i = 0; i < 2; i++)
+            if (g_panes[i] && g_panes[i] != src)
+                SendMessageW(g_panes[i], BRED4WM_DOC_APPLY, 0, lp);
         return 0;
     }
+
+    case BRED4WM_SCAN_PUBLISHED:
+        for (int i = 0; i < 2; i++)
+            if (g_panes[i])
+                SendMessageW(g_panes[i], BRED4WM_SCAN_PUBLISHED, 0, 0);
+        return 0;
+
+    case BRED4WM_TOGGLE_SPLIT:
+        g_split_on = !g_split_on;
+        if (g_panes[1])
+            ShowWindow(g_panes[1], g_split_on ? SW_SHOWNOACTIVATE : SW_HIDE);
+        layout_children();
+        win_log(WIN_LOG_INFO, "split: %d (pane %d)",
+                (int)g_split_on, pane_index(g_active_pane));
+        return 0;
+
+    case BRED4WM_FOCUS_NEXT_PANE:
+        if (!g_split_on) {
+            g_split_on = true;
+            if (g_panes[1]) ShowWindow(g_panes[1], SW_SHOWNOACTIVATE);
+            layout_children();
+            win_log(WIN_LOG_INFO, "split: %d (pane %d)",
+                    (int)g_split_on, pane_index(g_active_pane));
+        }
+        SetFocus(g_active_pane == g_panes[0] ? g_panes[1] : g_panes[0]);
+        return 0;
 
     case WM_DPICHANGED: {
         UINT dpi = LOWORD(wp);
@@ -240,8 +320,8 @@ static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         SetWindowPos(wnd, NULL, sug->left, sug->top,
                      sug->right - sug->left, sug->bottom - sug->top,
                      SWP_NOZORDER | SWP_NOACTIVATE);
-        if (g_edit)
-            win_edit_set_dpi(g_edit, dpi);
+        g_dpi = dpi;
+        panes_set_dpi(dpi);
         return 0;
     }
 
@@ -252,16 +332,20 @@ static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
 
     case WM_SETFOCUS:
         win_log(WIN_LOG_DEBUG, "focus: main set");
-        if (g_edit) SetFocus(g_edit);
+        if (g_active_pane) SetFocus(g_active_pane);
         return 0;
 
     case WM_ACTIVATEAPP:
         win_log(WIN_LOG_DEBUG, "main activateapp: %d", (int)wp);
-        if (g_edit) win_edit_notify_app_active(g_edit, wp != 0);
+        for (int i = 0; i < 2; i++)
+            if (g_panes[i])
+                win_edit_notify_app_active(g_panes[i], wp != 0);
         return 0;
 
     case WM_SETTINGCHANGE:
-        if (g_edit) win_edit_notify_settings_changed(g_edit);
+        for (int i = 0; i < 2; i++)
+            if (g_panes[i])
+                win_edit_notify_settings_changed(g_panes[i]);
         return 0;
 
     case WM_DESTROY:
@@ -346,8 +430,25 @@ int APIENTRY wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
 
     g_toolbar = create_toolbar(g_main);
     g_status  = create_statusbar(g_main);
-    g_edit    = win_edit_create(g_main, inst);
-    PROF_TMARK("edit (fonts)");
+    {
+        HDC hdc = GetDC(g_main);
+        g_dpi = (UINT)GetDeviceCaps(hdc, LOGPIXELSX);
+        ReleaseDC(g_main, hdc);
+    }
+
+    /* both panes exist from the start; the sibling only shows on
+     * Ctrl+Divide (in Debug it is on immediately, like invisibles) */
+    g_panes[0] = win_edit_create(g_main, inst);
+    g_panes[1] = win_edit_create(g_main, inst);
+    if (g_panes[0]) win_edit_set_pane_index(g_panes[0], 0);
+    if (g_panes[1]) win_edit_set_pane_index(g_panes[1], 1);
+    g_active_pane = g_panes[0];
+#ifdef _DEBUG
+    g_split_on = true;
+#endif
+    if (g_panes[1])
+        ShowWindow(g_panes[1], g_split_on ? SW_SHOWNOACTIVATE : SW_HIDE);
+    PROF_TMARK("edit (fonts, 2 panes)");
 
     build_debug_menu(inst);
     PROF_TMARK("menu");
@@ -372,7 +473,7 @@ int APIENTRY wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
     UpdateWindow(g_main);
     PROF_TMARK("shown");
 #undef PROF_TMARK
-    SetFocus(g_edit);
+    SetFocus(g_active_pane);
 
     MSG msg;
     while (GetMessageW(&msg, NULL, 0, 0) > 0) {

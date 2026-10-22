@@ -41,3 +41,128 @@ void brd_view_set_block(BrdView *v, int r0, int c0, int r1, int c1)
     v->sel_mode      = BRD_SEL_BLOCK;
     v->has_selection = true;
 }
+
+/* Where a point (sr,sc) lands after the edit `ei` describes. Mirrors
+ * edit_adjust_cursor of the split prototype: a single-line edit shifts
+ * columns to the right of the edit point (clamping into the edit point,
+ * which absorbs positions inside the deleted span); a split moves the
+ * tail corner down, a merge folds it up; a range collapses its interior
+ * onto the range start and shifts the far edge by the (row,split_col)
+ * column. Delete and insert range formulas are exact inverses of each
+ * other. */
+static void apply_edit_point(int32_t sr, int32_t sc,
+                             const BrdEditInfo *ei,
+                             int32_t *nr, int32_t *nc)
+{
+    *nr = sr;
+    *nc = sc;
+    if (!ei->is_range && ei->delta_rows == 0) {
+        if (sr == ei->row && sc > ei->col) {
+            *nc = sc + ei->delta_cols;
+            if (*nc < ei->col) *nc = ei->col;
+        }
+        return;
+    }
+    if (ei->is_range) {
+        /* a zero-row range is a same-line replace; its direction is told
+         * only by the sign of delta_cols (brd_doc_delete_range keeps it
+         * negative on a same-line range, insert_block never makes it
+         * negative) */
+        if (ei->delta_rows < 0 || (ei->delta_rows == 0 && ei->delta_cols < 0)) {
+            /* DELETE: (row,col)..(far_row,split_col) collapses onto
+             * (row,col); far_row = row - delta_rows. */
+            int far_row = ei->row - ei->delta_rows;
+            if (sr < ei->row || (sr == ei->row && sc <= ei->col))
+                return;
+            if (sr > far_row) {
+                *nr = sr + ei->delta_rows;
+                return;
+            }
+            if (sr == far_row && sc >= ei->split_col) {
+                *nr = ei->row;
+                *nc = ei->col + (sc - ei->split_col);
+                return;
+            }
+            *nr = ei->row;
+            *nc = ei->col;
+            return;
+        }
+        /* INSERT: content at (row,col) pushes the old tail of ei->row
+         * out to (far_row,split_col); far_row = row + delta_rows. */
+        int far_row = ei->row + ei->delta_rows;
+        if (sr < ei->row || (sr == ei->row && sc < ei->col))
+            return;
+        if (sr == ei->row) {
+            *nr = far_row;
+            *nc = ei->split_col + (sc - ei->col);
+            return;
+        }
+        *nr = sr + ei->delta_rows;
+        return;
+    }
+    if (ei->delta_rows > 0) {
+        /* Split (Enter): columns >= split_col move to row + delta_rows. */
+        if (sr > ei->row) {
+            *nr = sr + ei->delta_rows;
+        } else if (sr == ei->row && sc >= ei->split_col) {
+            *nr = ei->row + ei->delta_rows;
+            *nc = sc - ei->split_col;
+        }
+        return;
+    }
+    /* Merge: line ei->row + 1 folded back into ei->row at split_col. */
+    if (sr > ei->row + 1) {
+        *nr = sr + ei->delta_rows;
+    } else if (sr == ei->row + 1) {
+        *nr = ei->row;
+        *nc = sc + ei->split_col;
+    }
+}
+
+static void clamp_point(BrdDoc *doc, int32_t *row, int32_t *col)
+{
+    if (*row < 0) *row = 0;
+    if (*row >= doc->line_count) *row = doc->line_count - 1;
+    int len = (int)brd_doc_line_len(doc, *row);
+    if (*col < 0) *col = 0;
+    if (*col > len) *col = len;
+}
+
+/* set_caret keeps every created caret inside the document; the sibling's
+ * caret is never set_caret-ed though — the collapsed range start can sit
+ * past a line_count that just shrank, so apply clamps the same way. */
+void brd_view_apply_edit(BrdView *v, const BrdEditInfo *ei)
+{
+    if (!v || !ei) return;   /* doc may be NULL: clamps are skipped then */
+
+    int32_t nr, nc;
+    apply_edit_point(v->caret_row, v->caret_col, ei, &nr, &nc);
+    if (v->doc) clamp_point(v->doc, &nr, &nc);
+    v->caret_row = nr;
+    v->caret_col = nc;
+
+    if (v->sel_mode == BRD_SEL_BLOCK) {
+        brd_view_clear_selection(v);
+        v->caret_cell = -1;
+        return;
+    }
+    if (!v->has_selection) return;
+
+    int32_t r0, c0, r1, c1;
+    apply_edit_point(v->sel_row0, v->sel_col0, ei, &r0, &c0);
+    apply_edit_point(v->sel_row1, v->sel_col1, ei, &r1, &c1);
+    if (v->doc) {
+        clamp_point(v->doc, &r0, &c0);
+        clamp_point(v->doc, &r1, &c1);
+    }
+    if (r0 == r1 && c0 == c1) {
+        /* the span was eaten whole; a partially-eaten live flag is
+         * forbidden (stale coordinates are an AV risk) */
+        brd_view_clear_selection(v);
+        return;
+    }
+    v->sel_row0 = r0;
+    v->sel_col0 = c0;
+    v->sel_row1 = r1;
+    v->sel_col1 = c1;
+}

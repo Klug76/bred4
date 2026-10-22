@@ -153,3 +153,10 @@ uint32_t brd_grid_char_col(const BrdDeriv *d, uint32_t byte_col);
  * the end of the map coverage — the caller must have ensured the map
  * covers the cell first. */
 uint32_t brd_grid_cell_to_byte(const BrdDeriv *d, uint32_t cell);
+
+/* CELL (goal) -> byte column, doc-level: cell < 0 -> 0, cell >=
+ * line_cells -> line_len; a cell inside a multi-cell cluster lands
+ * before it while left of the cell midpoint (2*(cell - first) < cells)
+ * and after it from the midpoint on — the integer form of the click's
+ * mid-inclusive half rule. Anchors the windowed map at the goal. */
+uint32_t brd_grid_col_of_cell(BrdDoc *doc, int row, int32_t cell);

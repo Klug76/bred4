@@ -116,6 +116,7 @@ struct EditRenderer {
     BrdClusterMetrics *mets;
     uint32_t          mets_cap;
     uint32_t          slice_overflows;
+    int32_t   caretclip_row, caretclip_col, caretclip_scroll;
 };
 
 /* ── small helpers ─────────────────────────────────────────────────── */
@@ -770,6 +771,22 @@ static uint32_t compute_fills(EditRenderer *r, const BrdView *view,
     if (caret_on) {
         caret_geom(r, view, &cx, &cwd);
         caret_x_on = cx >= gw + PAD_LEFT_PX;
+        if (caret_x_on && cx + cwd > (float)r->width) {
+            caret_x_on = false;
+            if (r->caretclip_row != view->caret_row
+                || r->caretclip_col != view->caret_col
+                || r->caretclip_scroll != view->h_scroll) {
+                r->caretclip_row    = view->caret_row;
+                r->caretclip_col    = view->caret_col;
+                r->caretclip_scroll = view->h_scroll;
+                win_log(WIN_LOG_DEBUG,
+                        "hwnd %p: caret %d:%d out of clip (x %.0f w %.0f"
+                        " scroll %d cells %u width %u)",
+                        (void *)r->hwnd, view->caret_row, view->caret_col,
+                        cx, cwd, view->h_scroll,
+                        viewport_cells(r, view->doc), r->width);
+            }
+        }
     }
 
     if (view->show_crosshair && caret_on) {
@@ -1106,6 +1123,23 @@ static int d2d_col_step(EditRenderer *r, const BrdView *view,
 {
     RowCache *c = ensure_row_cache(r, view, row);
     if (!c) return col;
+    if (dir < 0 && (uint32_t)col >= c->line_len && c->span_count > 0) {
+        /* col >= line_len: for a windowed map the drawn spans' last
+         * cluster is the window edge, not the true line end; the
+         * previous boundary is the cluster holding the last cell, so
+         * anchor the map window at the line end */
+        if (c->covers_end)
+            return (int)c->spans[c->span_count - 1].byte_off;
+        if (c->line_cells > 0) {
+            uint32_t span  = c->span_cells;
+            uint32_t first = c->line_cells > span ? c->line_cells - span : 0;
+            BrdDeriv *d = brd_grid_ensure_map(view->doc, row, first, span);
+            uint32_t b = d ? brd_grid_cell_to_byte(d, c->line_cells - 1)
+                           : UINT32_MAX;
+            if (b != UINT32_MAX) return (int)b;
+        }
+        return 0;
+    }
     return (int)brd_grid_col_step(c->spans, c->span_count, c->line_len,
                                   (uint32_t)col, dir);
 }
@@ -1166,6 +1200,7 @@ static EditRenderer *d2d_create(HWND hwnd, UINT dpi)
     if (!r) return NULL;
     r->hwnd = hwnd;
     r->dpi  = dpi;
+    r->caretclip_row = INT32_MIN;
 
     if (FAILED(brd_d2d_factory_create(&r->d2d))
         || FAILED(brd_dw_factory_create(&r->dw)))

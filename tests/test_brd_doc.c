@@ -1395,6 +1395,47 @@ UTEST_F(DocFixture, MaxCellsLongLineEditArmsExactPublish)
     brd_file_close(f);
 }
 
+UTEST_F(DocFixture, MaxCellsNonArgmaxLineGrowsArmsExactPublish)
+{
+    /* the pasta repro: growth of a >64K line that is NOT the argmax —
+     * the provisional max (inserted cells only) must arm the pass, and
+     * the publish must replace it with the exact line cells */
+    const uint32_t na = 200, nb = 100, nc = 70000;
+    uint8_t *buf = (uint8_t *)malloc(na + 1 + nb + 2);
+    memset(buf, 'a', na);
+    buf[na] = '\n';
+    memset(buf + na + 1, 'b', nb);
+    buf[na + 1 + nb]     = 0;
+    buf[na + 1 + nb + 1] = 0;
+    BrdFile *f = brd_file_from_mem(buf, (uint32_t)(na + 1 + nb));
+    BrdDoc *doc = brd_doc_from_file(f, utest_fixture->pool);
+    ASSERT_TRUE(doc != NULL);
+
+    brd_grid_recompute_max_cells(doc);
+    ASSERT_EQ(na, doc->max_cells);
+    ASSERT_EQ(0, doc->max_cells_row);
+
+    uint8_t *ins = (uint8_t *)malloc(nc);
+    memset(ins, 'c', nc);
+    BrdEditInfo ei; int nr, ncol;
+    brd_doc_insert_bytes(doc, 1, (int)nb, ins, nc, &ei, &nr, &ncol);
+
+    ASSERT_TRUE(doc->max_scan_active);                 /* arming is the fix */
+    ASSERT_EQ(nc, doc->max_cells);                     /* provisional       */
+    ASSERT_EQ(1, doc->max_cells_row);
+
+    bool done = false;
+    brd_doc_max_cells_scan_step(doc, 1000u, &done);
+    ASSERT_TRUE(done);
+    ASSERT_FALSE(doc->max_scan_active);
+    ASSERT_EQ(nb + nc, doc->max_cells);                /* prefix counted    */
+    ASSERT_EQ(1, doc->max_cells_row);
+
+    free(ins);
+    brd_doc_close(doc);
+    brd_file_close(f);
+}
+
 /* ══════════════════════════════════════════════════════════════════════
  * Bulk range delete (Del after a multi-line selection)
  * ══════════════════════════════════════════════════════════════════════ */

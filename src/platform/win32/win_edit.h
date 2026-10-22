@@ -15,8 +15,27 @@
 BOOL win_edit_register(HINSTANCE inst);
 HWND win_edit_create(HWND parent, HINSTANCE inst);
 
-/* Sent to the parent window whenever the caret position changes. */
+/* Sent to the parent window whenever the caret position changes;
+ * wParam = the sending pane HWND. */
 #define BRED4WM_CARET  (WM_APP + 1)
+
+/* Split-view sync. After every edit a pane sends DOC_CHANGED to its
+ * parent SYNCHRONOUSLY (lParam is a pointer to a stack BrdEditInfo —
+ * PostMessage would be use-after-free); the parent forwards the message
+ * as DOC_APPLY to every other pane of the document, whose handler runs
+ * brd_view_apply_edit on its own view. */
+#define BRED4WM_DOC_CHANGED   (WM_APP + 2)
+#define BRED4WM_DOC_APPLY     (WM_APP + 3)
+#define BRED4WM_TOGGLE_SPLIT  (WM_APP + 4)
+#define BRED4WM_FOCUS_NEXT_PANE (WM_APP + 5)
+#define BRED4WM_PANE_FOCUSED  (WM_APP + 6)
+
+/* A background max_cells scan pass has published new scroll limits;
+ * the sending pane broadcasts it to the parent so every pane can
+ * re-clamp its scroll (the focused one also re-reveals its caret —
+ * it may have parked short of max_scroll_h while the limits were
+ * undercounted). wParam is ignored, lParam unused. */
+#define BRED4WM_SCAN_PUBLISHED (WM_APP + 7)
 
 typedef enum {
     BRED4CMD_NONE = 0,
@@ -60,6 +79,10 @@ typedef enum {
     BRED4CMD_SCROLL_CHAR_RIGHT,
     BRED4CMD_SCROLL_PAGE_UP,        /* Alt+PgUp                           */
     BRED4CMD_SCROLL_PAGE_DOWN,
+    /* window-level commands: they are forwarded to the parent, which
+     * owns the pane layout */
+    BRED4CMD_TOGGLE_SPLIT,          /* Ctrl+/: two panes on one doc       */
+    BRED4CMD_FOCUS_NEXT_PANE,       /* F6                                 */
 } WinEditCmd;
 
 /* `extend` = Shift held: movement commands extend the selection from
@@ -81,6 +104,19 @@ void win_edit_set_dpi(HWND edit, UINT dpi);
 /* Headless tests: the invisible window must never take the real
  * system mouse capture (the user keeps working). */
 void win_edit_set_headless(HWND edit, bool headless);
+
+/* Index of the pane inside its top-level g_panes[2], for the log. */
+void win_edit_set_pane_index(HWND edit, int pane);
+
+/* Fake clipboard for headless tests: while on, copy/paste never touch
+ * the system clipboard; the text is internal bytes with CR/LF
+ * separators of its own. NULL bytes switches back to the system
+ * clipboard. */
+void    win_edit_use_fake_clipboard(const uint8_t *bytes, uint32_t len);
+
+/* Fake clipboard contents (caller frees); NULL when the fake is off
+ * or empty. */
+uint8_t *win_edit_fake_clipboard_copy(uint32_t *out_len);
 
 /* Copy of the pane's view state (headless tests). */
 void win_edit_debug_view(HWND edit, BrdView *out);

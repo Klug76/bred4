@@ -52,3 +52,12 @@ void brd_view_set_stream(BrdView *v, int arow, int acol, int brow, int bcol);
 
 /* two corners in cell coords; a degenerate point clears. */
 void brd_view_set_block(BrdView *v, int r0, int c0, int r1, int c1);
+
+/* Sibling-pane sync (M4): apply to this non-active view an edit performed
+ * in another pane of the same document. Pure byte-coordinate arithmetic
+ * over the caret and the stream selection span (a block selection is
+ * dropped on any edit); scroll is NOT touched here — its limits are
+ * platform-owned. Undo restores the editing pane's own state from
+ * history; a sibling corrected by this function is not restored, it just
+ * stays consistent with the document. */
+void brd_view_apply_edit(BrdView *v, const BrdEditInfo *ei);

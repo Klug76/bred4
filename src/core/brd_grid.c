@@ -428,7 +428,10 @@ static uint32_t span_le(const BrdSpan *s, uint32_t count, uint32_t key)
 uint32_t brd_grid_pixel_to_col(const BrdSpan *spans, uint32_t count,
                                float x, uint32_t line_len)
 {
-    if (count == 0) return 0;
+    /* count == 0 means no SPANS: either an empty line (line_len 0) or
+     * an empty slice — the line's content lies outside the map window
+     * (a goal cell beyond it); either way the answer is the line end */
+    if (count == 0) return line_len;
     if (x < spans[0].left) return spans[0].byte_off;
     if (x + BRD_HIT_EPS >= spans[count - 1].left + spans[count - 1].width)
         return line_len;
@@ -498,4 +501,29 @@ uint32_t brd_grid_cell_to_byte(const BrdDeriv *d, uint32_t cell)
     }
     const BrdCmapEntry *e = &d->clusters[lo - 1];
     return cell < e->first_cell + e->cells ? e->byte_off : UINT32_MAX;
+}
+
+uint32_t brd_grid_col_of_cell(BrdDoc *doc, int row, int32_t cell)
+{
+    if (cell <= 0) return 0;
+    if (row < 0 || row >= doc->line_count) return UINT32_MAX;
+    uint32_t cells = brd_grid_line_cells(doc, row);
+    if ((uint32_t)cell >= cells)
+        return brd_doc_line_len(doc, row);
+
+    /* anchor the map window at the goal: [cell-1024, cell+256] always
+     * covers the (much narrower) cluster containing it */
+    BrdDeriv *d = brd_grid_ensure_map(doc, row, (uint32_t)cell, 0);
+    if (!d || d->count == 0) return UINT32_MAX;
+
+    uint32_t lo = 0, hi = d->count;
+    while (lo < hi) {
+        uint32_t mid = lo + (hi - lo) / 2;
+        if (d->clusters[mid].first_cell <= (uint32_t)cell) lo = mid + 1;
+        else                                               hi = mid;
+    }
+    const BrdCmapEntry *e = &d->clusters[lo - 1];
+    uint32_t into = (uint32_t)cell - e->first_cell;
+    if (2 * into < e->cells) return e->byte_off;
+    return e->byte_off + e->byte_len;
 }

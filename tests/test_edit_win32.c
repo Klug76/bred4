@@ -41,6 +41,7 @@ static void crt_reports_to_stderr(void)
 #define TIMER_AUTOSCROLL 4
 
 static HWND g_edit;
+static HWND g_edit2;   /* second pane in the split tests, NULL otherwise */
 
 static FloPool  *g_pool;
 static BrdFile  *g_file;
@@ -69,6 +70,7 @@ static void open_text(const char *utf8)
     g_doc  = brd_doc_from_file(g_file, g_pool);
     brd_grid_recompute_max_cells(g_doc);   /* load_path does the same */
     win_edit_set_doc(g_edit, g_doc);
+    if (g_edit2) win_edit_set_doc(g_edit2, g_doc);
 }
 
 static BrdView cur_view(void)
@@ -111,11 +113,33 @@ static bool line_is(int row, const char *expect)
     return lb.len == elen && memcmp(lb.ptr, expect, elen) == 0;
 }
 
+/* NULL text = switch back to the (unused) system clipboard. */
+static void fake_clip_utf8(const char *text)
+{
+    size_t n = text ? strlen(text) : 0;
+    win_edit_use_fake_clipboard((const uint8_t *)text, (uint32_t)n);
+}
+
 /* ── environment ───────────────────────────────────────────────────── */
 
 static LRESULT CALLBACK parent_proc(HWND w, UINT m, WPARAM wp, LPARAM lp)
 {
-    (void)w; (void)wp; (void)lp;
+    /* the win_main contract in miniature: forward doc changes to every
+     * pane except the sender; lp is the sender's stack pointer */
+    if (m == BRED4WM_DOC_CHANGED) {
+        HWND src = (HWND)wp;
+        if (g_edit  && g_edit  != src)
+            SendMessageW(g_edit, BRED4WM_DOC_APPLY, 0, lp);
+        if (g_edit2 && g_edit2 != src)
+            SendMessageW(g_edit2, BRED4WM_DOC_APPLY, 0, lp);
+        return 0;
+    }
+    if (m == BRED4WM_SCAN_PUBLISHED) {
+        if (g_edit)  SendMessageW(g_edit, BRED4WM_SCAN_PUBLISHED, 0, 0);
+        if (g_edit2) SendMessageW(g_edit2, BRED4WM_SCAN_PUBLISHED, 0, 0);
+        return 0;
+    }
+    (void)w;
     return DefWindowProcW(w, m, wp, lp);
 }
 
@@ -619,6 +643,7 @@ UTEST(Edit, ScanTimerShrinksMaxCells)
 UTEST(Edit, CtrlASelectsAllAndCopies)
 {
     ASSERT_TRUE(env_ensure());
+    fake_clip_utf8("");          /* tests never touch the system clipboard */
     open_text("hello world");
     exec(BRED4CMD_SELECT_ALL, false);
     BrdView v = cur_view();
@@ -627,14 +652,12 @@ UTEST(Edit, CtrlASelectsAllAndCopies)
     ASSERT_EQ(11, v.sel_col1);
 
     exec(BRED4CMD_COPY, false);                  /* Ctrl+C */
-    if (!OpenClipboard(g_edit)) return;          /* clipboard busy: skip */
-    HANDLE h = GetClipboardData(CF_UNICODETEXT);
-    if (!h) { CloseClipboard(); return; }
-    const WCHAR *w = (const WCHAR *)GlobalLock(h);
-    ASSERT_TRUE(w != NULL);
-    ASSERT_EQ(0, lstrcmpW(w, L"hello world"));
-    GlobalUnlock(h);
-    CloseClipboard();
+    uint32_t clen = 0;
+    uint8_t *c = win_edit_fake_clipboard_copy(&clen);
+    ASSERT_TRUE(c != NULL);
+    ASSERT_EQ((int64_t)clen, 11);
+    ASSERT_TRUE(memcmp(c, "hello world", 11) == 0);
+    free(c);
 }
 
 UTEST(Edit, PasteMultiLineIsOneUndoStep)
@@ -642,22 +665,7 @@ UTEST(Edit, PasteMultiLineIsOneUndoStep)
     ASSERT_TRUE(env_ensure());
     open_text("mega");
 
-    /* Put a 3-line clip on the clipboard (own HGLOBAL). Clipboard-busy
-     * or format failure skips the test rather than failing the run. */
-    const WCHAR *clip = L"aa\r\n\r\nbb";
-    HGLOBAL g = GlobalAlloc(GMEM_MOVEABLE,
-                            (lstrlenW(clip) + 1) * sizeof(WCHAR));
-    ASSERT_TRUE(g != NULL);
-    WCHAR *w = (WCHAR *)GlobalLock(g);
-    ASSERT_TRUE(w != NULL);
-    lstrcpyW(w, clip);
-    GlobalUnlock(g);
-    if (!OpenClipboard(g_edit)) return;
-    if (!EmptyClipboard() || SetClipboardData(CF_UNICODETEXT, g) == NULL) {
-        CloseClipboard();
-        return;
-    }
-    CloseClipboard();
+    fake_clip_utf8("aa\r\n\r\nbb");              /* a 3-line fake clip */
 
     exec(BRED4CMD_PASTE, false);
     /* paste at (0,0): piece 0 becomes the line, the original content
@@ -704,17 +712,14 @@ UTEST(Edit, SelectAllCoversTrailingEmptyLine)
     ASSERT_EQ((int)BRD_SEL_STREAM, (int)v.sel_mode);
 
     /* copy takes both final EOLs; the trailing line adds no bytes */
+    fake_clip_utf8("");
     exec(BRED4CMD_COPY, false);
-    if (OpenClipboard(g_edit)) {
-        HANDLE h = GetClipboardData(CF_UNICODETEXT);
-        if (h) {
-            const WCHAR *w = (const WCHAR *)GlobalLock(h);
-            ASSERT_TRUE(w != NULL);
-            ASSERT_EQ(0, lstrcmpW(w, L"ab\r\n\r\n"));
-            GlobalUnlock(h);
-        }
-        CloseClipboard();
-    }
+    uint32_t clen = 0;
+    uint8_t *c = win_edit_fake_clipboard_copy(&clen);
+    ASSERT_TRUE(c != NULL);
+    ASSERT_EQ((int64_t)clen, 6);
+    ASSERT_TRUE(memcmp(c, "ab\r\n\r\n", 6) == 0);
+    free(c);
 }
 
 UTEST(Edit, ShiftDownStepsThroughFinalEols)
@@ -784,15 +789,7 @@ UTEST(Edit, PasteSplitsLinesAndUndoesAsOne)
     ASSERT_TRUE(env_ensure());
     open_text("mid");
 
-    if (!OpenClipboard(g_edit)) return;          /* clipboard busy: skip */
-    EmptyClipboard();
-    HGLOBAL g = GlobalAlloc(GMEM_MOVEABLE, 7 * sizeof(WCHAR));
-    WCHAR *w = (WCHAR *)GlobalLock(g);
-    w[0] = 'A'; w[1] = 'B'; w[2] = L'\r';
-    w[3] = L'\n'; w[4] = 'C'; w[5] = 'D'; w[6] = 0;
-    GlobalUnlock(g);
-    SetClipboardData(CF_UNICODETEXT, g);
-    CloseClipboard();
+    fake_clip_utf8("AB\r\nCD");
 
     exec(BRED4CMD_PASTE, false);                 /* Ctrl+V */
     ASSERT_EQ(2, g_doc->line_count);
@@ -1251,6 +1248,360 @@ UTEST(Edit, ScrollKeysLeaveTheCaretAlone)
     ASSERT_EQ(300, v.caret_col);
     resize_edit(1184, 361);
 }
+/* ── two panes on one document (split, M4) ─────────────────────────── */
+
+static BrdView cur_view_p(HWND edit)
+{
+    BrdView v;
+    win_edit_debug_view(edit, &v);
+    return v;
+}
+
+static void exec_p(HWND edit, WinEditCmd cmd, bool extend)
+{
+    win_edit_exec_command(edit, cmd, extend);
+}
+
+static void click_at_cell_p(HWND edit, int row, float cell)
+{
+    float cw, lh, pl, pt, pr;
+    win_edit_debug_geometry(edit, g_doc, &cw, &lh, &pl, &pt, &pr);
+    (void)pr;
+    int x = (int)(pl + cell * cw);
+    int y = (int)(pt + ((float)row + 0.5f) * lh);
+    SendMessageW(edit, WM_LBUTTONDOWN, 0, MAKELPARAM((short)x, (short)y));
+    SendMessageW(edit, WM_LBUTTONUP, 0, MAKELPARAM((short)x, (short)y));
+}
+
+static bool env_ensure2(void)
+{
+    if (!env_ensure()) return false;
+    if (g_edit2) return true;
+    g_edit2 = win_edit_create(GetParent(g_edit), GetModuleHandleW(NULL));
+    if (!g_edit2) return false;
+    win_edit_set_headless(g_edit2, true);
+    MoveWindow(g_edit2, 0, 320, 1184, 100, TRUE);
+    SendMessageW(g_edit2, WM_SIZE, 0, MAKELPARAM(1184, 100));
+    if (g_doc) win_edit_set_doc(g_edit2, g_doc);
+    return true;
+}
+
+UTEST(Edit, SplitSiblingCaretShiftsWithTyping)
+{
+    ASSERT_TRUE(env_ensure2());
+    open_text("1234567890\nabcdefghij\n");
+
+    click_at_cell_p(g_edit2, 1, 5.0f);          /* sibling parked at (1,5) */
+    click_at_cell_p(g_edit, 1, 0.0f);           /* editor at (1,0) */
+    send_char('X');
+    BrdView v = cur_view_p(g_edit2);
+    ASSERT_EQ(1, v.caret_row);
+    ASSERT_EQ(6, v.caret_col);
+
+    exec(BRED4CMD_DELETE_BACK, false);          /* the 'X' goes away */
+    v = cur_view_p(g_edit2);
+    ASSERT_EQ(1, v.caret_row);
+    ASSERT_EQ(5, v.caret_col);
+    ASSERT_EQ(0, (int)v.has_selection);
+}
+
+UTEST(Edit, SplitSiblingCaretEnterAndMerge)
+{
+    ASSERT_TRUE(env_ensure2());
+    open_text("1234\nabcdefg\n");
+
+    click_at_cell_p(g_edit2, 1, 5.0f);
+    click_at_cell_p(g_edit, 1, 2.0f);           /* between b and c */
+    send_char('\r');
+    BrdView v = cur_view_p(g_edit2);
+    ASSERT_EQ(2, v.caret_row);
+    ASSERT_EQ(3, v.caret_col);
+    ASSERT_TRUE(line_is(2, "cdefg"));
+
+    exec(BRED4CMD_DELETE_BACK, false);          /* back at (2,0): merges */
+    v = cur_view_p(g_edit2);
+    ASSERT_EQ(1, v.caret_row);
+    ASSERT_EQ(5, v.caret_col);
+    ASSERT_TRUE(line_is(1, "abcdefg"));
+}
+
+UTEST(Edit, SplitSiblingSelectionEatenWhole)
+{
+    ASSERT_TRUE(env_ensure2());
+    open_text("aaaa\nBBBBBBBBBB\ncccc\n");
+
+    click_at_cell_p(g_edit2, 1, 3.0f);
+    exec_p(g_edit2, BRED4CMD_CHAR_RIGHT, true);
+    exec_p(g_edit2, BRED4CMD_CHAR_RIGHT, true);
+    exec_p(g_edit2, BRED4CMD_CHAR_RIGHT, true);
+    exec_p(g_edit2, BRED4CMD_CHAR_RIGHT, true);
+    BrdView v = cur_view_p(g_edit2);
+    ASSERT_TRUE(v.has_selection);
+    ASSERT_EQ(3, v.sel_col0);
+    ASSERT_EQ(7, v.sel_col1);
+
+    click_at_cell_p(g_edit, 1, 3.0f);           /* editor spans the same */
+    exec(BRED4CMD_CHAR_RIGHT, true);
+    exec(BRED4CMD_CHAR_RIGHT, true);
+    exec(BRED4CMD_CHAR_RIGHT, true);
+    exec(BRED4CMD_CHAR_RIGHT, true);
+    exec(BRED4CMD_DELETE_FWD, false);
+
+    v = cur_view_p(g_edit2);
+    ASSERT_FALSE(v.has_selection);              /* eaten whole, flag off */
+    ASSERT_EQ(3, v.caret_col);
+}
+
+UTEST(Edit, SplitSiblingSelectionWidenedByInsert)
+{
+    ASSERT_TRUE(env_ensure2());
+    open_text("abcdefgh\n");
+
+    click_at_cell_p(g_edit2, 0, 2.0f);
+    exec_p(g_edit2, BRED4CMD_CHAR_RIGHT, true);
+    exec_p(g_edit2, BRED4CMD_CHAR_RIGHT, true);
+    BrdView v = cur_view_p(g_edit2);
+    ASSERT_EQ(2, v.sel_col0);
+    ASSERT_EQ(4, v.sel_col1);
+
+    click_at_cell_p(g_edit, 0, 3.0f);           /* inside the sibling span */
+    send_char('Q');
+    v = cur_view_p(g_edit2);
+    ASSERT_TRUE(v.has_selection);
+    ASSERT_EQ(2, v.sel_col0);
+    ASSERT_EQ(5, v.sel_col1);
+}
+
+UTEST(Edit, SplitSiblingUndoGroupRange)
+{
+    ASSERT_TRUE(env_ensure2());
+    open_text("l0\nl1\nl2\nl3\nl4\n");
+
+    click_at_cell_p(g_edit2, 3, 0.0f);          /* a visible row */
+    exec_p(g_edit2, BRED4CMD_LINE_DOWN, false); /* sibling caret at (4,0) */
+    click_at_cell_p(g_edit, 1, 0.0f);
+    exec(BRED4CMD_DOC_END, true);               /* select to EOF */
+    exec(BRED4CMD_DELETE_FWD, false);           /* lines 1..4 gone */
+
+    BrdView v = cur_view_p(g_edit2);
+    /* inside the deleted range → (1,0); the doc keeps its two rows
+     * ("l0" + the trailing empty line), so no clamp is needed yet */
+    ASSERT_EQ(1, v.caret_row);
+    ASSERT_EQ(0, v.caret_col);
+    ASSERT_EQ(2, g_doc->line_count);
+
+    exec(BRED4CMD_UNDO, false);                 /* 6 rows back */
+    v = cur_view_p(g_edit2);
+    /* known v1 limitation: the eaten sibling caret does not come back;
+     * the undo-insert rides it to the far edge of the restored range */
+    ASSERT_EQ(5, v.caret_row);
+    ASSERT_EQ(0, v.caret_col);
+    ASSERT_TRUE(line_is(4, "l4"));
+
+    exec(BRED4CMD_REDO, false);
+    v = cur_view_p(g_edit2);
+    ASSERT_EQ(1, v.caret_row);
+    ASSERT_EQ(0, v.caret_col);
+    ASSERT_EQ(2, g_doc->line_count);
+}
+
+UTEST(Edit, SplitSiblingScrollStaysAndClamps)
+{
+    ASSERT_TRUE(env_ensure2());
+    open_text("r0\nr1\nr2\nr3\nr4\nr5\nr6\nr7\nr8\nr9\n"
+              "r10\nr11\nr12\nr13\nr14\nr15\nr16\nr17\nr18\nr19\n");
+
+    for (int i = 0; i < 60; i++)                 /* scroll to the cap */
+        exec_p(g_edit2, BRED4CMD_SCROLL_LINE_DOWN, false);
+    BrdView v = cur_view_p(g_edit2);
+    int parked = (int)v.v_scroll;
+    ASSERT_TRUE(parked > 0);
+
+    click_at_cell_p(g_edit, 0, 0.0f);
+    send_char('X');                             /* edit above the viewport */
+    v = cur_view_p(g_edit2);
+    ASSERT_EQ((int64_t)parked, v.v_scroll);     /* sibling stays put */
+
+    exec(BRED4CMD_DOC_END, false);              /* the empty trailing row */
+    exec(BRED4CMD_LINE_UP, false);              /* last real row, "r19" */
+    exec(BRED4CMD_DELETE_LINE, false);          /* one line less */
+    v = cur_view_p(g_edit2);
+    ASSERT_EQ((int64_t)(parked - 1), v.v_scroll); /* clamped in place */
+}
+
+UTEST(Edit, SplitSiblingBlockDropsOnEdit)
+{
+    ASSERT_TRUE(env_ensure2());
+    open_text("abcdefg\nhijklmn\n");
+
+    click_at_cell_p(g_edit2, 0, 2.0f);
+    exec_p(g_edit2, BRED4CMD_BLOCK_CHAR_RIGHT, true);
+    exec_p(g_edit2, BRED4CMD_BLOCK_LINE_DOWN, true);
+    BrdView v = cur_view_p(g_edit2);
+    ASSERT_EQ(BRD_SEL_BLOCK, (int)v.sel_mode);
+
+    click_at_cell_p(g_edit, 1, 2.0f);
+    send_char('Q');
+    v = cur_view_p(g_edit2);
+    ASSERT_FALSE(v.has_selection);
+    ASSERT_EQ((int64_t)-1, v.caret_cell);
+}
+
+UTEST(Edit, SplitKeyboardFocusRevealsPulledCaret)
+{
+    ASSERT_TRUE(env_ensure2());
+    open_text("00\n11\n22\n33\n44\n55\n66\n77\n");
+
+    click_at_cell_p(g_edit2, 3, 0.0f);          /* sibling at (3,0) */
+    click_at_cell_p(g_edit, 3, 0.0f);           /* editor at (3,0) */
+    for (int i = 0; i < 4; i++)
+        send_char('\r');                        /* sibling rides to (7,0) */
+    BrdView v = cur_view_p(g_edit2);
+    ASSERT_EQ(7, v.caret_row);
+    ASSERT_EQ(0, (int)v.v_scroll);              /* sibling did not jump */
+
+    float cw, lh, pl, pt, pr;
+    win_edit_debug_geometry(g_edit2, g_doc, &cw, &lh, &pl, &pt, &pr);
+    (void)cw; (void)pl; (void)pr;
+    RECT rc2;
+    GetClientRect(g_edit2, &rc2);
+    int rows = (int)(((float)rc2.bottom - pt) / lh);
+    if (rows < 1) rows = 1;
+
+    SendMessageW(g_edit2, WM_SETFOCUS, 0, 0);   /* keyboard activation */
+    v = cur_view_p(g_edit2);                    /* reveals the caret */
+    ASSERT_TRUE(v.caret_row >= v.v_scroll);
+    ASSERT_TRUE(v.caret_row < v.v_scroll + rows);
+    SendMessageW(g_edit2, WM_KILLFOCUS, 0, 0);
+}
+
+/* sample_mega.json repro: a >64K single-line clip pasted at the end of a
+ * NON-argmax line. The provisional max_cells (inserted cells only) must
+ * park the caret off-clip at first, and the scan publish must scroll it
+ * back (BRED4WM_SCAN_PUBLISHED reveal); Left at the line end must step
+ * exactly one cluster, not to the drawn window's edge. */
+UTEST(Edit, SplitPasteMegaClipRevealsAfterScanPublish)
+{
+    ASSERT_TRUE(env_ensure2());
+    static char clip[70001];
+    memset(clip, 'a', 70000);
+    clip[70000] = 0;
+    fake_clip_utf8(clip);
+
+    char src[128];
+    memset(src, 'x', 60);
+    src[60] = '\n';                             /* argmax row 0 (60 cells) */
+    memset(src + 61, 'y', 44);
+    src[105] = '\n';                            /* row 1: 44 cells */
+    src[106] = 0;
+    open_text(src);
+
+    click_at_cell_p(g_edit, 1, 44.0f);          /* line-2 end, pane focused */
+    SendMessageW(g_edit, WM_SETFOCUS, 0, 0);
+    ASSERT_EQ(1, cur_view().caret_row);
+    ASSERT_EQ(44, cur_view().caret_col);
+
+    exec(BRED4CMD_PASTE, false);
+    BrdView v = cur_view();
+    ASSERT_EQ(1, v.caret_row);
+    ASSERT_EQ(44 + 70000, v.caret_col);
+
+    float cw, lh, pl, pt, pr;
+    win_edit_debug_geometry(g_edit, g_doc, &cw, &lh, &pl, &pt, &pr);
+    RECT rc;
+    GetClientRect(g_edit, &rc);
+    int cells = (int)(((float)rc.right - pl - pr) / cw) + 1;
+    ASSERT_TRUE(cells > 4);
+
+    /* the reveal parked: max_cells was still the insert-only bound */
+    v = cur_view();
+    ASSERT_TRUE(v.h_scroll > 0);
+    ASSERT_TRUE((float)v.caret_col >= (float)v.h_scroll + (float)cells);
+
+    /* finish the pass; the publish re-reveals the focused pane */
+    for (int i = 0; i < 20 && g_doc->max_scan_active; i++)
+        SendMessageW(g_edit, WM_TIMER, TIMER_SCAN, 0);
+    ASSERT_TRUE(!g_doc->max_scan_active);
+
+    v = cur_view();
+    ASSERT_EQ(44 + 70000, g_doc->max_cells);    /* exact: prefix counted   */
+    ASSERT_EQ(44 + 70000 - cells + 2, v.h_scroll); /* settled at cells−2 */
+    ASSERT_TRUE((float)v.caret_col < (float)v.h_scroll + (float)cells);
+
+    exec(BRED4CMD_CHAR_LEFT, false);
+    v = cur_view();
+    ASSERT_EQ(44 + 70000 - 1, v.caret_col);     /* one cluster, not −45 */
+    ASSERT_TRUE((float)v.caret_col < (float)v.h_scroll + (float)cells);
+
+    fake_clip_utf8("");
+}
+
+/* Vertical moves are integer-cell (int32 goal): a goal that lands inside
+ * a wide char resolves by the CELL midpoint (2*(cell-first) vs cells) —
+ * the same landing as the click's half rule, no pixel math involved. */
+UTEST(Edit, UpDownWideCharLandsByCellCenter)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("\xE4\xBD\xA0\xE5\xA5\xBD" "a\nx\n"); /* 你好a / x */
+
+    click_at_cell(0, 3.5f);        /* right half of 好: after it -> caret 6 */
+    BrdView v = cur_view();
+    ASSERT_EQ(0, v.caret_row);
+    ASSERT_EQ(6, v.caret_col);
+
+    exec(BRED4CMD_LINE_DOWN, false);   /* goal 4 vs "x": clamps to its end */
+    v = cur_view();
+    ASSERT_EQ(1, v.caret_row);
+    ASSERT_EQ(1, v.caret_col);
+
+    exec(BRED4CMD_LINE_UP, false);     /* sticky goal 4: at the 'a' edge */
+    v = cur_view();
+    ASSERT_EQ(0, v.caret_row);
+    ASSERT_EQ(6, v.caret_col);
+
+    click_at_cell(0, 0.5f);        /* left half of 你: before it -> byte 0 */
+    ASSERT_EQ(0, cur_view().caret_col);
+    exec(BRED4CMD_LINE_DOWN, false);
+    v = cur_view();
+    ASSERT_EQ(1, v.caret_row);
+    ASSERT_EQ(0, v.caret_col);
+    exec(BRED4CMD_LINE_UP, false);
+    v = cur_view();
+    ASSERT_EQ(0, v.caret_row);
+    ASSERT_EQ(0, v.caret_col);
+}
+
+/* Up across a shorter neighbor: the mega line's goal cell is far beyond
+ * the neighbor's 16 cells and its map slice there is EMPTY; the landing
+ * column must clamp to the neighbor's end, not collapse to 0
+ * (sample_mega.json repro: End on the mega line, Up -> the previous line start). */
+UTEST(Edit, UpFromMegaLineLandsAtPrevLineEnd)
+{
+    ASSERT_TRUE(env_ensure());
+    static char clip[70001];
+    memset(clip, 'a', 70000);
+    clip[70000] = 0;
+    fake_clip_utf8(clip);
+    open_text("0123456789abcdef\nxy\n");        /* rows: 16, 2 cells */
+
+    click_at_cell(1, 0.0f);
+    exec(BRED4CMD_PASTE, false);                /* row 1: "a…a" + "xy" */
+    BrdView v = cur_view();
+    ASSERT_EQ(1, v.caret_row);
+    ASSERT_EQ(70000, v.caret_col);              /* before the displaced tail */
+
+    exec(BRED4CMD_LINE_END, false);
+    v = cur_view();
+    ASSERT_EQ(70002, v.caret_col);              /* the line end ("xy" tail) */
+
+    exec(BRED4CMD_LINE_UP, false);
+    v = cur_view();
+    ASSERT_EQ(0, v.caret_row);
+    ASSERT_EQ(16, v.caret_col);                 /* row 0's end, NOT 0 */
+
+    fake_clip_utf8("");
+}
+
 UTEST_STATE();
 int main(int argc, const char *const argv[])
 {
@@ -1263,6 +1614,7 @@ int main(int argc, const char *const argv[])
     setvbuf(stdout, NULL, _IONBF, 0);
     int rc = utest_main(argc, argv);
     doc_free();
+    win_edit_use_fake_clipboard(NULL, 0);        /* release the fake clip */
     if (g_edit) DestroyWindow(GetParent(g_edit));
     return rc;
 }

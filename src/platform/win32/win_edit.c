@@ -41,7 +41,8 @@ typedef struct {
     HWND                    self;
     bool    has_focus;
     bool    headless;                   /* no real mouse capture (tests) */
-    float   goal_cell;                  /* content cells; survives zoom  */
+    int     pane;                       /* index set by win_main (log)   */
+    int32_t goal_cell;                  /* content cells; survives zoom  */
     int32_t anchor_row, anchor_col;     /* stream anchor, bytes          */
     int32_t banchor_row, banchor_cell;  /* block anchor corner, cells    */
     bool    dragging;
@@ -188,15 +189,12 @@ static void scroll_to_cells(EditState *st, int32_t h)
 
 /* ── caret / goal ──────────────────────────────────────────────────── */
 
-/* Content-cell coordinate of a caret byte column (scroll-independent;
- * the fraction of a cell survives zoom and cluster widths). */
-static float cell_of_col(EditState *st, int row, int col)
+/* Visual cell -> byte column of the goal on row `row`; -1 on conversion
+ * failure keeps the caller's column in place. */
+static int col_of_cell(EditState *st, int row, int32_t cell)
 {
-    float cw, lh, pl, pt, pr;
-    get_geo(st, &cw, &lh, &pl, &pt, &pr);
-    if (row < 0 || row >= st->view.doc->line_count) return 0.0f;
-    float x = st->vt->col_to_x(st->renderer, &st->view, row, col);
-    return (x - pl) / cw + (float)st->view.h_scroll;
+    uint32_t col = brd_grid_col_of_cell(st->view.doc, row, cell);
+    return col == UINT32_MAX ? -1 : (int)col;
 }
 
 static float cell_of_client_x(EditState *st, float client_x)
@@ -207,21 +205,14 @@ static float cell_of_client_x(EditState *st, float client_x)
     return (client_x - pl) / cw + (float)st->view.h_scroll;
 }
 
-static int col_of_cell(EditState *st, int row, float cell)
-{
-    float cw, lh, pl, pt, pr;
-    get_geo(st, &cw, &lh, &pl, &pt, &pr);
-    float x = pl + (cell - (float)st->view.h_scroll) * cw;
-    return st->vt->pixel_to_col(st->renderer, &st->view, row, x);
-}
-
 static void goal_of_caret(EditState *st)
 {
     BrdView *v = &st->view;
     if (v->sel_mode == BRD_SEL_BLOCK)
-        st->goal_cell = (float)v->caret_cell;
+        st->goal_cell = v->caret_cell;
     else if (v->doc)
-        st->goal_cell = cell_of_col(st, v->caret_row, v->caret_col);
+        st->goal_cell = (int32_t)brd_grid_cell_of_col(v->doc, v->caret_row,
+                                                      (uint32_t)v->caret_col);
 }
 
 static uint32_t caret_line_len(EditState *st)
@@ -257,16 +248,19 @@ static void ensure_caret_visible(EditState *st)
     else if (v->caret_row >= v->v_scroll + rows)
         scroll_to_rows(st, v->caret_row - rows + 1);
 
-    float cell;
+    int32_t cell;
     if (v->sel_mode == BRD_SEL_BLOCK)
-        cell = (float)v->caret_cell;
+        cell = v->caret_cell;
     else
-        cell = cell_of_col(st, v->caret_row, v->caret_col);
+        cell = (int32_t)brd_grid_cell_of_col(v->doc, v->caret_row,
+                                             (uint32_t)v->caret_col);
     int32_t cells = visible_cells(st);
-    if (cell < (float)v->h_scroll)
-        scroll_to_cells(st, (int32_t)floorf(cell));
-    else if (cell >= (float)(v->h_scroll + cells - 1))
-        scroll_to_cells(st, (int32_t)floorf(cell) - cells + 1);
+    if (cell < v->h_scroll)
+        scroll_to_cells(st, cell);
+    else if (cell >= v->h_scroll + cells - 1)
+        /* settle one column short of the last one: the rightmost column
+         * borders the EOL-marker pad, where the caret bar clips off */
+        scroll_to_cells(st, cell - cells + 2);
 }
 
 static void restart_blink(EditState *st)
@@ -299,7 +293,8 @@ static void caret_changed(EditState *st)
     restart_seal_timer(st);
     ensure_caret_visible(st);
     InvalidateRect(st->self, NULL, FALSE);
-    SendMessageW(GetParent(st->self), BRED4WM_CARET, 0, 0);
+    SendMessageW(GetParent(st->self), BRED4WM_CARET,
+                 (WPARAM)st->self, 0);
 }
 
 /* Tail shared by every caret-affecting action. */
@@ -400,6 +395,12 @@ static void restore_sel_state(EditState *st, const BrdOpSelSnap *s)
 
 /* ── deletion of a stream selection (assume an outer undo group) ───── */
 
+/* notify helpers are defined after after_edit; declared here because
+ * delete_selection notifies first */
+static void notify_doc_changed(EditState *st, const BrdEditInfo *ei);
+static void notify_range_changed(EditState *st, int r0, int c0, int r1,
+                                 int c1, bool is_insert);
+
 /* The merged end column must be snapshotted BEFORE the merge loop —
  * line lengths change under it (prototype trap #8). */
 static void delete_selection_ops(EditState *st)
@@ -435,6 +436,7 @@ static void delete_selection(EditState *st)
     brd_doc_begin_group_range(doc, r0, c0, r1, c1, false, &pre);
     delete_selection_ops(st);
     brd_doc_end_group(doc);
+    notify_range_changed(st, r0, c0, r1, c1, false);
     if (prof)
         win_log(WIN_LOG_INFO, "prof: delete_selection %.1f ms",
                 win_log_prof_ms(ptc));
@@ -454,6 +456,34 @@ static void after_edit(EditState *st, int new_row, int new_col)
                 win_log_prof_ms(ptc));
 }
 
+/* ── cross-pane doc-change notification (split) ─────────────────────── */
+
+/* SYNCHRONOUS: the parent forwards the stack pointer to the sibling
+ * panes; PostMessage would be use-after-free. */
+static void notify_doc_changed(EditState *st, const BrdEditInfo *ei)
+{
+    SendMessageW(GetParent(st->self), BRED4WM_DOC_CHANGED,
+                 (WPARAM)st->self, (LPARAM)ei);
+}
+
+/* One range-shaped notification for a whole range multi-step edit. On a
+ * zero-row range the sign of delta_cols carries the direction (delete
+ * keeps it negative, insert never negative) because delta_rows carries
+ * nothing; brd_view_apply_edit reads it as the discriminator. */
+static void notify_range_changed(EditState *st, int r0, int c0, int r1,
+                                 int c1, bool is_insert)
+{
+    BrdEditInfo ei = {
+        .row        = r0,
+        .col        = c0,
+        .delta_rows = is_insert ? (r1 - r0) : -(r1 - r0),
+        .delta_cols = is_insert ? 1 : -1,
+        .split_col  = c1,
+        .is_range   = true,
+    };
+    notify_doc_changed(st, &ei);
+}
+
 /* ── typing ────────────────────────────────────────────────────────── */
 
 static void type_cp(EditState *st, uint32_t cp)
@@ -469,9 +499,10 @@ static void type_cp(EditState *st, uint32_t cp)
     int row = v->caret_row, col = v->caret_col;
     BrdEditInfo ei;
     int nr, nc;
+    bool had_sel = v->has_selection;
+    int r0 = 0, c0 = 0, r1 = 0, c1 = 0;
 
-    if (v->has_selection) {
-        int r0, c0, r1, c1;
+    if (had_sel) {
         stream_sel_to_range(v, &r0, &c0, &r1, &c1);
         BrdOpSelSnap pre = sel_snap_of(st);
         brd_doc_begin_group_range(doc, r0, c0, r1, c1, true, &pre);
@@ -489,6 +520,9 @@ static void type_cp(EditState *st, uint32_t cp)
         brd_doc_insert_cp(doc, row, col, cp, &ei, &nr, &nc);
     }
     after_edit(st, nr, nc);
+    if (had_sel)
+        notify_range_changed(st, r0, c0, r1, c1, false);
+    notify_doc_changed(st, &ei);
     if (prof)
         win_log(WIN_LOG_INFO, "prof: type_cp %.1f ms", win_log_prof_ms(ptc));
 }
@@ -503,9 +537,10 @@ static void type_enter(EditState *st)
     int row = v->caret_row, col = v->caret_col;
     BrdEditInfo ei;
     int nr, nc;
+    bool had_sel = v->has_selection;
+    int r0 = 0, c0 = 0, r1 = 0, c1 = 0;
 
-    if (v->has_selection) {
-        int r0, c0, r1, c1;
+    if (had_sel) {
         stream_sel_to_range(v, &r0, &c0, &r1, &c1);
         BrdOpSelSnap pre = sel_snap_of(st);
         brd_doc_begin_group_range(doc, r0, c0, r1, c1, true, &pre);
@@ -516,6 +551,9 @@ static void type_enter(EditState *st)
         brd_doc_enter(doc, row, col, &ei, &nr, &nc);
     }
     after_edit(st, nr, nc);
+    if (had_sel)
+        notify_range_changed(st, r0, c0, r1, c1, false);
+    notify_doc_changed(st, &ei);
 }
 
 /* Shift+Tab: outdent the caret line by one step (a whole TAB, or up to
@@ -543,6 +581,7 @@ static void outdent_line(EditState *st)
     BrdEditInfo ei;
     brd_doc_delete_fwd(doc, row, 0, ndel, &ei);
     after_edit(st, row, 0);
+    notify_doc_changed(st, &ei);
 }
 
 /* ── backspace / delete ────────────────────────────────────────────── */
@@ -576,6 +615,7 @@ static void backspace(EditState *st)
     int nr, nc;
     brd_doc_backspace(doc, row, col, count, &ei, &nr, &nc);
     after_edit(st, nr, nc);
+    notify_doc_changed(st, &ei);
 }
 
 static void delete_fwd(EditState *st)
@@ -607,6 +647,7 @@ static void delete_fwd(EditState *st)
     BrdEditInfo ei;
     brd_doc_delete_fwd(doc, row, col, count, &ei);
     after_edit(st, row, col);
+    notify_doc_changed(st, &ei);
 }
 
 /* Ctrl+Backspace / Ctrl+Del: remove what ONE word-move press crosses
@@ -637,16 +678,20 @@ static void delete_word(EditState *st, bool fwd)
         if (fwd) {
             brd_doc_delete_fwd(doc, row, col, count, &ei);
             after_edit(st, row, col);
+            notify_doc_changed(st, &ei);
         } else {
             brd_doc_backspace(doc, row, col, count, &ei, &nr, &nc);
             after_edit(st, nr, nc);
+            notify_doc_changed(st, &ei);
         }
     } else if (fwd) {
         brd_doc_delete_fwd(doc, row, col, 1, &ei);
         after_edit(st, row, col);
+        notify_doc_changed(st, &ei);
     } else {
         brd_doc_backspace(doc, row, 0, 1, &ei, &nr, &nc);
         after_edit(st, nr, nc);
+        notify_doc_changed(st, &ei);
     }
 }
 
@@ -673,9 +718,9 @@ static void delete_line(EditState *st)
     }
 
     int clears = r1 - r0 + 1;
+    int last_len = (int)brd_doc_line_len(doc, r1);
     BrdEditInfo ei;
-    brd_doc_begin_group_range(doc, r0, 0, r1,
-                              (int)brd_doc_line_len(doc, r1), false, &pre);
+    brd_doc_begin_group_range(doc, r0, 0, r1, last_len, false, &pre);
     for (int r = r1; r >= r0; r--) {
         int len = (int)brd_doc_line_len(doc, r);
         if (len > 0) brd_doc_delete_fwd(doc, r, 0, len, &ei);
@@ -685,6 +730,7 @@ static void delete_line(EditState *st)
     brd_doc_end_group(doc);
 
     after_edit(st, r0, 0);
+    notify_range_changed(st, r0, 0, r1, last_len, false);
 }
 
 /* ── undo / redo ───────────────────────────────────────────────────── */
@@ -726,6 +772,17 @@ static void undo_redo(EditState *st, bool redo)
         }
         brd_view_clear_selection(&st->view);
         after_edit(st, nr, nc);
+    }
+
+    /* One notification for the whole group; undo runs the group's store
+     * direction backwards, redo runs it forwards (the insert case of a
+     * future multi-line paste then works without rethinking). */
+    if (range.has_range) {
+        notify_range_changed(st, range.row0, range.col0, range.row1,
+                             range.col1,
+                             redo ? range.is_insert : !range.is_insert);
+    } else {
+        notify_doc_changed(st, &ei);
     }
     goal_of_caret(st);
 }
@@ -799,17 +856,63 @@ static const char *pos_suffix(EditState *st, char *buf, size_t cap)
     BrdView *v = &st->view;
     if (v->has_selection) {
         if (v->sel_mode == BRD_SEL_BLOCK)
-            snprintf(buf, cap, " (caret %d:%d c%d, blk %d:%d-%d:%d)",
-                     v->caret_row, v->caret_col, v->caret_cell,
+            snprintf(buf, cap,
+                     " (pane %d, caret %d:%d c%d goal %d"
+                     " scroll %d:%d, blk %d:%d-%d:%d)",
+                     st->pane, v->caret_row, v->caret_col, v->caret_cell,
+                     st->goal_cell, v->h_scroll, v->v_scroll,
                      v->blk_r0, v->blk_c0, v->blk_r1, v->blk_c1);
         else
-            snprintf(buf, cap, " (caret %d:%d, sel %d:%d-%d:%d)",
-                     v->caret_row, v->caret_col,
+            snprintf(buf, cap,
+                     " (pane %d, caret %d:%d goal %d scroll %d:%d,"
+                     " sel %d:%d-%d:%d)",
+                     st->pane, v->caret_row, v->caret_col, st->goal_cell,
+                     v->h_scroll, v->v_scroll,
                      v->sel_row0, v->sel_col0, v->sel_row1, v->sel_col1);
     } else {
-        snprintf(buf, cap, " (caret %d:%d)", v->caret_row, v->caret_col);
+        snprintf(buf, cap,
+                 " (pane %d, caret %d:%d goal %d scroll %d:%d)",
+                 st->pane, v->caret_row, v->caret_col, st->goal_cell,
+                 v->h_scroll, v->v_scroll);
     }
     return buf;
+}
+
+/* ── fake clipboard (headless tests) ────────────────────────────────── */
+
+/* While the fake is on, copy/paste bypass the Win32 clipboard entirely —
+ * every test run otherwise wipes the user's real clipboard with its
+ * own EmptyClipboard calls. The fake stores the text as internal bytes;
+ * NULL bytes in win_edit_use_fake_clipboard switches back to the
+ * system clipboard. */
+static bool     g_clip_fake      = false;
+static uint8_t *g_clip_fake_text = NULL;
+static uint32_t g_clip_fake_len  = 0;
+
+void win_edit_use_fake_clipboard(const uint8_t *bytes, uint32_t len)
+{
+    g_clip_fake      = bytes != NULL;
+    free(g_clip_fake_text);
+    g_clip_fake_text = NULL;
+    g_clip_fake_len  = 0;
+    if (g_clip_fake && len) {
+        g_clip_fake_text = (uint8_t *)malloc((size_t)len);
+        if (g_clip_fake_text) {
+            memcpy(g_clip_fake_text, bytes, (size_t)len);
+            g_clip_fake_len = len;
+        }
+    }
+}
+
+uint8_t *win_edit_fake_clipboard_copy(uint32_t *out_len)
+{
+    *out_len = 0;
+    if (!g_clip_fake || !g_clip_fake_len) return NULL;
+    uint8_t *copy = (uint8_t *)malloc((size_t)g_clip_fake_len);
+    if (!copy) return NULL;
+    memcpy(copy, g_clip_fake_text, (size_t)g_clip_fake_len);
+    *out_len = g_clip_fake_len;
+    return copy;
 }
 
 static void copy_selection(EditState *st, bool cut)
@@ -824,6 +927,21 @@ static void copy_selection(EditState *st, bool cut)
         st->view.sel_row0, st->view.sel_col0,
         st->view.sel_row1, st->view.sel_col1, &len);
     if (!bytes) return;
+
+    if (g_clip_fake) {
+        free(g_clip_fake_text);
+        g_clip_fake_text = NULL;
+        g_clip_fake_len  = 0;
+        if (len) {
+            g_clip_fake_text = (uint8_t *)malloc((size_t)len);
+            if (g_clip_fake_text) {
+                memcpy(g_clip_fake_text, bytes, (size_t)len);
+                g_clip_fake_len = len;
+            }
+        }
+        free(bytes);
+        return;
+    }
 
     size_t units = utf16_units_of(bytes, len);
     HGLOBAL g = GlobalAlloc(GMEM_MOVEABLE, (units + 1) * sizeof(WCHAR));
@@ -856,7 +974,7 @@ static void copy_selection(EditState *st, bool cut)
                 if (!placed) GlobalFree(g);
                 CloseClipboard();
                 if (placed && !st->headless) {
-                    char sbuf[128];
+                    char sbuf[160];
                     win_log(WIN_LOG_INFO,
                             "clipboard: %s %Iu chars%s: \"%s\"",
                             cut ? "cut" : "copy", n,
@@ -889,61 +1007,71 @@ static void cmd_paste(EditState *st)
 {
     BrdView *v = &st->view;
     BrdDoc *doc = v->doc;
-    if (!doc || !IsClipboardFormatAvailable(CF_UNICODETEXT)) return;
-    if (!OpenClipboard(st->self)) return;
+    if (!doc) return;
 
-    HANDLE h = GetClipboardData(CF_UNICODETEXT);
-    if (!h) { CloseClipboard(); return; }
-    SIZE_T sz = GlobalSize(h);
-    WCHAR *src = (WCHAR *)GlobalLock(h);
-    if (!src) { CloseClipboard(); return; }
+    /* ─ source text as internal bytes ─
+     * The fake clipboard (headless tests) hands them over as is; the
+     * system clipboard goes through CF_UNICODETEXT. */
+    uint8_t *bytes = NULL;
+    uint32_t n = 0;
 
-    /* own copy: the clipboard block dies at CloseClipboard */
-    WCHAR *text = (WCHAR *)malloc(sz ? sz : sizeof(WCHAR));
-    if (!text) {
-        brd_oom_report("malloc", "win_edit.paste.clip_copy", sz ? sz : sizeof(WCHAR), NULL);
+    if (g_clip_fake) {
+        if (g_clip_fake_len) {
+            bytes = (uint8_t *)malloc((size_t)g_clip_fake_len);
+            if (!bytes) {
+                brd_oom_report("malloc", "win_edit.paste.fake",
+                               (size_t)g_clip_fake_len, NULL);
+                return;
+            }
+            memcpy(bytes, g_clip_fake_text, (size_t)g_clip_fake_len);
+            n = g_clip_fake_len;
+        }
+        /* an empty fake pastes nothing: the no-op path still runs */
+    } else {
+        if (!IsClipboardFormatAvailable(CF_UNICODETEXT)) return;
+        if (!OpenClipboard(st->self)) return;
+
+        HANDLE h = GetClipboardData(CF_UNICODETEXT);
+        if (!h) { CloseClipboard(); return; }
+        SIZE_T sz = GlobalSize(h);
+        WCHAR *src = (WCHAR *)GlobalLock(h);
+        if (!src) { CloseClipboard(); return; }
+
+        /* own copy: the clipboard block dies at CloseClipboard */
+        WCHAR *text = (WCHAR *)malloc(sz ? sz : sizeof(WCHAR));
+        if (!text) {
+            brd_oom_report("malloc", "win_edit.paste.clip_copy",
+                           sz ? sz : sizeof(WCHAR), NULL);
+            GlobalUnlock(h);
+            CloseClipboard();
+            return;
+        }
+        memcpy(text, src, sz ? sz : sizeof(WCHAR));
         GlobalUnlock(h);
         CloseClipboard();
-        return;
-    }
-    memcpy(text, src, sz ? sz : sizeof(WCHAR));
-    GlobalUnlock(h);
-    CloseClipboard();
-    if (sz / sizeof(WCHAR)) text[sz / sizeof(WCHAR) - 1] = 0;
-    size_t wlen = wcslen(text);
-    if (!st->headless) {
-        char prev[200];
-        char sbuf[128];
-        clip_preview(text, wlen, prev);
-        win_log(WIN_LOG_INFO, "clipboard: paste %Iu chars%s: \"%s\"",
-                wlen, pos_suffix(st, sbuf, sizeof sbuf), prev);
-    }
+        if (sz / sizeof(WCHAR)) text[sz / sizeof(WCHAR) - 1] = 0;
+        size_t wlen = wcslen(text);
+        if (!st->headless) {
+            char prev[200];
+            char sbuf[160];
+            clip_preview(text, wlen, prev);
+            win_log(WIN_LOG_INFO, "clipboard: paste %Iu chars%s: \"%s\"",
+                    wlen, pos_suffix(st, sbuf, sizeof sbuf), prev);
+        }
 
-    /* UTF-16 → internal bytes; lone surrogates (incl. the escape range)
-     * become U+FFFD. Text splits on CR LF / LF / CR runs into segments —
-     * EOL style of the paste follows doc->paste_eol via brd_doc_enter. */
-    uint8_t *bytes = (uint8_t *)malloc((size_t)wlen * 4u + 4u);
-    struct Seg { uint32_t off, len; } *seg =
-        (struct Seg *)malloc(((size_t)wlen + 1u) * sizeof(struct Seg));
-    if (!bytes)
-        brd_oom_report("malloc", "win_edit.paste.utf8", (size_t)wlen * 4u + 4u, NULL);
-    if (!seg)
-        brd_oom_report("malloc", "win_edit.paste.segments",
-                       ((size_t)wlen + 1u) * sizeof(struct Seg), NULL);
-    if (!bytes || !seg) {
-        free(bytes); free(seg); free(text); return;
-    }
-    uint32_t n = 0, nseg = 0;
-    size_t i = 0;
-    for (;;) {
-        size_t end = i;
-        while (end < wlen && text[end] != L'\r' && text[end] != L'\n')
-            end++;
-        uint32_t so = n;
-        for (size_t k = i; k < end; k++) {
+        /* UTF-16 → internal bytes; lone surrogates (incl. the escape
+         * range) become U+FFFD */
+        bytes = (uint8_t *)malloc((size_t)wlen * 4u + 4u);
+        if (!bytes) {
+            brd_oom_report("malloc", "win_edit.paste.utf8",
+                           (size_t)wlen * 4u + 4u, NULL);
+            free(text);
+            return;
+        }
+        for (size_t k = 0; k < wlen; k++) {
             uint32_t cp = (uint32_t)text[k];
             if (cp >= 0xD800u && cp <= 0xDBFFu) {
-                if (k + 1 < end && text[k + 1] >= 0xDC00u
+                if (k + 1 < wlen && text[k + 1] >= 0xDC00u
                                  && text[k + 1] <= 0xDFFFu) {
                     cp = 0x10000u + ((cp - 0xD800u) << 10)
                        + (uint32_t)(text[k + 1] - 0xDC00u);
@@ -958,12 +1086,32 @@ static void cmd_paste(EditState *st)
             n += nw > 0 ? (uint32_t)nw
                         : (uint32_t)brd_wtf8_put_cp(bytes + n, 0xFFFDu);
         }
-        seg[nseg].off = so;
-        seg[nseg].len = n - so;
+        free(text);
+    }
+
+    /* ─ split into paste lines: CR LF / LF / CR bytes; UTF-8 keeps the
+     * 0x0D/0x0A bytes only inside line breaks, so a plain byte scan is
+     * safe. EOL style of the paste follows doc->paste_eol. */
+    struct Seg { uint32_t off, len; } *seg =
+        (struct Seg *)malloc(((size_t)n + 2u) * sizeof(struct Seg));
+    if (!seg) {
+        brd_oom_report("malloc", "win_edit.paste.segments",
+                       ((size_t)n + 2u) * sizeof(struct Seg), NULL);
+        free(bytes);
+        return;
+    }
+    uint32_t nseg = 0;
+    uint32_t i = 0;
+    for (;;) {
+        uint32_t end = i;
+        while (end < n && bytes[end] != 0x0D && bytes[end] != 0x0A)
+            end++;
+        seg[nseg].off = i;
+        seg[nseg].len = end - i;
         nseg++;
-        if (end >= wlen) break;
-        i = end + ((text[end] == L'\r' && end + 1 < wlen
-                    && text[end + 1] == L'\n') ? 2u : 1u);
+        if (end >= n) break;
+        i = end + ((bytes[end] == 0x0D && end + 1 < n
+                    && bytes[end + 1] == 0x0A) ? 2u : 1u);
     }
 
     BrdOpSelSnap pre = sel_snap_of(st);   /* before drop_block */
@@ -1019,8 +1167,9 @@ static void cmd_paste(EditState *st)
 
     free(seg);
     free(bytes);
-    free(text);
     after_edit(st, nr, nc);
+    if (had_sel) notify_range_changed(st, sr0, sc0, sr1, sc1, false);
+    notify_range_changed(st, row, col, nr, nc, true);
 }
 
 /* ── movement ──────────────────────────────────────────────────────── */
@@ -1127,15 +1276,20 @@ static void exec_move(EditState *st, WinEditCmd cmd, bool extend)
         break;
     case BRED4CMD_LINE_UP:
         vertical = true;
-        if (row > 0) { row--; col = col_of_cell(st, row, st->goal_cell); }
-        else if (col != 0) { col = 0; bound_jump = true; }
+        if (row > 0) {
+            row--;
+            int c = col_of_cell(st, row, st->goal_cell);
+            if (c >= 0) col = c;
+        } else if (col != 0) { col = 0; bound_jump = true; }
         moved = true;
         break;
     case BRED4CMD_LINE_DOWN:
         vertical = true;
         if (row < doc->line_count - 1) {
+            int c;
             row++;
-            col = col_of_cell(st, row, st->goal_cell);
+            c = col_of_cell(st, row, st->goal_cell);
+            if (c >= 0) col = c;
         } else if (col != line_len_of(st, row)) {
             col = line_len_of(st, row);
             bound_jump = true;
@@ -1145,18 +1299,22 @@ static void exec_move(EditState *st, WinEditCmd cmd, bool extend)
     case BRED4CMD_PAGE_UP:
         vertical = true;
         if (row > 0) {
+            int c;
             row -= visible_rows(st);
             if (row < 0) row = 0;
-            col = col_of_cell(st, row, st->goal_cell);
+            c = col_of_cell(st, row, st->goal_cell);
+            if (c >= 0) col = c;
         } else if (col != 0) { col = 0; bound_jump = true; }
         moved = true;
         break;
     case BRED4CMD_PAGE_DOWN:
         vertical = true;
         if (row < doc->line_count - 1) {
+            int c;
             row += visible_rows(st);
             if (row > doc->line_count - 1) row = doc->line_count - 1;
-            col = col_of_cell(st, row, st->goal_cell);
+            c = col_of_cell(st, row, st->goal_cell);
+            if (c >= 0) col = c;
         } else if (col != line_len_of(st, row)) {
             col = line_len_of(st, row);
             bound_jump = true;
@@ -1170,7 +1328,8 @@ static void exec_move(EditState *st, WinEditCmd cmd, bool extend)
             ? v->v_scroll
             : v->v_scroll + visible_rows(st) - 1;
         if (row >= doc->line_count) row = doc->line_count - 1;
-        col = col_of_cell(st, row, st->goal_cell);
+        int c = col_of_cell(st, row, st->goal_cell);
+        if (c >= 0) col = c;
         moved = true;
         break;
     }
@@ -1216,7 +1375,8 @@ static void exec_block_move(EditState *st, WinEditCmd cmd, bool extend)
 
     int row = v->caret_row;
     int32_t cell = v->caret_cell >= 0
-        ? v->caret_cell : (int32_t)cell_of_col(st, row, v->caret_col);
+        ? v->caret_cell
+        : (int32_t)brd_grid_cell_of_col(v->doc, row, (uint32_t)v->caret_col);
 
     if (v->sel_mode != BRD_SEL_BLOCK) {
         st->banchor_row  = row;
@@ -1323,6 +1483,12 @@ static void edit_exec(EditState *st, WinEditCmd cmd, bool extend)
         InvalidateRect(st->self, NULL, FALSE);
         win_log(WIN_LOG_INFO, "crosshair: %d", (int)st->view.show_crosshair);
         return;
+    case BRED4CMD_TOGGLE_SPLIT:
+        SendMessageW(GetParent(st->self), BRED4WM_TOGGLE_SPLIT, 0, 0);
+        return;
+    case BRED4CMD_FOCUS_NEXT_PANE:
+        SendMessageW(GetParent(st->self), BRED4WM_FOCUS_NEXT_PANE, 0, 0);
+        return;
     case BRED4CMD_COPY:
         cmd_copy(st, false);
         return;
@@ -1398,6 +1564,8 @@ static const struct { UINT vk; WORD mods; WinEditCmd cmd; } k_hotkeys[] = {
     { VK_HOME,  0,                   BRED4CMD_LINE_START },
     { VK_END,   HKMOD_CTRL,          BRED4CMD_DOC_END },
     { VK_END,   0,                   BRED4CMD_LINE_END },
+    { VK_DIVIDE, HKMOD_CTRL,         BRED4CMD_TOGGLE_SPLIT },
+    { VK_F6, 0,                      BRED4CMD_FOCUS_NEXT_PANE },
 };
 
 static const char *hotkey_name(UINT vk)
@@ -1445,7 +1613,7 @@ static bool exec_hotkey(EditState *st, UINT vk, bool ctrl, bool alt, bool shift)
             if (k_hotkeys[i].vk == vk && k_hotkeys[i].mods == want) {
                 edit_exec(st, k_hotkeys[i].cmd, shift && pass == 1);
                 if (!st->headless) {
-                    char sbuf[128];
+                    char sbuf[160];
                     win_log(WIN_LOG_INFO, "key: %s%s%s%s%s",
                             ctrl ? "Ctrl+" : "", alt ? "Alt+" : "",
                             shift ? "Shift+" : "", hotkey_name(vk),
@@ -1511,7 +1679,8 @@ static void drag_update(EditState *st, int x, int y)
     }
     restart_blink(st);
     InvalidateRect(st->self, NULL, FALSE);
-    SendMessageW(GetParent(st->self), BRED4WM_CARET, 0, 0);
+    SendMessageW(GetParent(st->self), BRED4WM_CARET,
+                 (WPARAM)st->self, 0);
 }
 
 static void autoscroll_arm(EditState *st, int x, int y)
@@ -1638,6 +1807,8 @@ static void scan_step_timer(EditState *st)
     if (!doc->max_scan_active) {   /* pass published */
         clamp_scroll(st);
         update_scrollbar(st);
+        SendMessageW(GetParent(st->self), BRED4WM_SCAN_PUBLISHED,
+                     (WPARAM)st->self, 0);
         InvalidateRect(st->self, NULL, FALSE);
     }
 }
@@ -1955,7 +2126,7 @@ static LRESULT CALLBACK edit_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         if (ch == 0x0D) {
             type_enter(st);
             if (!st->headless) {
-                char sbuf[128];
+                char sbuf[160];
                 win_log(WIN_LOG_INFO, "key: Enter%s",
                         pos_suffix(st, sbuf, sizeof sbuf));
             }
@@ -1968,7 +2139,7 @@ static LRESULT CALLBACK edit_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
             else
                 type_cp(st, 0x09);
             if (!st->headless) {
-                char sbuf[128];
+                char sbuf[160];
                 win_log(WIN_LOG_INFO, "key: %sTab%s",
                         outdent ? "Shift+" : "",
                         pos_suffix(st, sbuf, sizeof sbuf));
@@ -1995,10 +2166,36 @@ static LRESULT CALLBACK edit_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
     }
 
+    case BRED4WM_DOC_APPLY:
+        if (st->view.doc) {
+            /* another pane edited the shared document: correct this
+             * pane's caret/selection; scroll only clamps in place */
+            brd_view_apply_edit(&st->view, (const BrdEditInfo *)lp);
+            goal_of_caret(st);
+            clamp_scroll(st);
+            update_scrollbar(st);
+            InvalidateRect(wnd, NULL, FALSE);
+        }
+        return 0;
+
+    case BRED4WM_SCAN_PUBLISHED:
+        /* max_cells became exact: scroll limits may have grown and a
+         * caret parked short of the old max_scroll_h must come back */
+        clamp_scroll(st);
+        if (st->has_focus) ensure_caret_visible(st);
+        update_scrollbar(st);
+        InvalidateRect(wnd, NULL, FALSE);
+        return 0;
+
     case WM_SETFOCUS:
         st->has_focus = true;
         log_focus("edit set", (HWND)wp);
         restart_blink(st);
+        /* keyboard activation (F6) must reveal a caret that a sibling's
+         * edits may have moved out of this pane's viewport */
+        ensure_caret_visible(st);
+        SendMessageW(GetParent(st->self), BRED4WM_PANE_FOCUSED,
+                     (WPARAM)st->self, 0);
         InvalidateRect(wnd, NULL, FALSE);
         return 0;
 
@@ -2077,7 +2274,7 @@ void win_edit_set_doc(HWND edit, BrdDoc *doc)
     clamp_scroll(st);
     update_scrollbar(st);
     InvalidateRect(edit, NULL, FALSE);
-    SendMessageW(GetParent(edit), BRED4WM_CARET, 0, 0);
+    SendMessageW(GetParent(edit), BRED4WM_CARET, (WPARAM)edit, 0);
 }
 
 void win_edit_get_caret(HWND edit, int *out_line, int *out_col)
@@ -2128,6 +2325,12 @@ void win_edit_set_headless(HWND edit, bool headless)
     EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
     if (!st) return;
     st->headless = headless;
+}
+
+void win_edit_set_pane_index(HWND edit, int pane)
+{
+    EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
+    if (st) st->pane = pane;
 }
 
 void win_edit_set_dpi(HWND edit, UINT dpi)

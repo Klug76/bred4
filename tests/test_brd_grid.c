@@ -247,6 +247,42 @@ UTEST_F(GridFixture, cell_of_col_beyond_map_window)
     ASSERT_EQ(5003u, brd_grid_cell_of_col(utest_fixture->doc, 0, 5000));
 }
 
+UTEST_F(GridFixture, col_of_cell_lands_by_cell_center)
+{
+    /* row 0: 你好a — bytes 0-2/3-5/6, cells 0-1/2-3/4 (len 7, cells 5) */
+    insert_line(utest_fixture->doc, "\xE4\xBD\xA0\xE5\xA5\xBD" "a");
+    BrdEditInfo ei; int nr, nc;
+    brd_doc_enter(utest_fixture->doc, 0, 7, &ei, &nr, &nc);
+    brd_doc_insert_bytes(utest_fixture->doc, 1, 0, (const uint8_t *)"\ta",
+                         2, &ei, &nr, &nc);          /* row 1: tab = 4 cells */
+    BrdDoc *doc = utest_fixture->doc;
+
+    ASSERT_EQ(0u, brd_grid_col_of_cell(doc, 0, 0));
+    ASSERT_EQ(3u, brd_grid_col_of_cell(doc, 0, 1));   /* mid 你 -> after    */
+    ASSERT_EQ(3u, brd_grid_col_of_cell(doc, 0, 2));   /* start of 好       */
+    ASSERT_EQ(6u, brd_grid_col_of_cell(doc, 0, 3));   /* mid 好 -> after   */
+    ASSERT_EQ(6u, brd_grid_col_of_cell(doc, 0, 4));   /* at a               */
+    ASSERT_EQ(7u, brd_grid_col_of_cell(doc, 0, 5));   /* clamp: line end    */
+    ASSERT_EQ(7u, brd_grid_col_of_cell(doc, 0, 100));
+    ASSERT_EQ(0u, brd_grid_col_of_cell(doc, 0, -1));
+
+    /* tab covers cells 0..3: lands after it from the midpoint on */
+    ASSERT_EQ(0u, brd_grid_col_of_cell(doc, 1, 1));   /* left of midpoint   */
+    ASSERT_EQ(1u, brd_grid_col_of_cell(doc, 1, 2));   /* from midpoint on   */
+    ASSERT_EQ(2u, brd_grid_col_of_cell(doc, 1, 5));   /* clamp: line end    */
+
+    /* windowed line (>8000): far cell, beyond any window built so far —
+     * the goal-anchored window must reach it */
+    brd_doc_enter(utest_fixture->doc, 1, 2, &ei, &nr, &nc);   /* row 2 empty */
+    char buf[12001];
+    memset(buf, 'x', sizeof(buf) - 1);
+    buf[sizeof(buf) - 1] = 0;
+    brd_doc_insert_bytes(utest_fixture->doc, 2, 0, (const uint8_t *)buf,
+                         12000, &ei, &nr, &nc);
+    ASSERT_EQ(11000u, brd_grid_col_of_cell(doc, 2, 11000));
+    ASSERT_EQ(11999u, brd_grid_col_of_cell(doc, 2, 11999));
+}
+
 UTEST(grid, slice_to_utf16_substitutes)
 {
     /* "a b" + TAB + CJK + escape(0xFF) + rocket */
@@ -370,6 +406,15 @@ UTEST(grid, pixel_to_col_nearest_edge)
     EXPECT_EQ(7u, brd_grid_pixel_to_col(SPANS, SPAN_COUNT, 35.0f, LINE_LEN));
     EXPECT_EQ(7u, brd_grid_pixel_to_col(SPANS, SPAN_COUNT, 40.0f, LINE_LEN));
     EXPECT_EQ(8u, brd_grid_pixel_to_col(SPANS, SPAN_COUNT, 55.0f, LINE_LEN));
+}
+
+UTEST(grid, pixel_to_col_empty_slice_lands_at_eol)
+{
+    /* count == 0 means no SPANS, not an empty line: the caller may ask
+     * for a cell beyond the map window (goal of a wider neighbor) and
+     * the answer must still clamp to the line end */
+    EXPECT_EQ(LINE_LEN, brd_grid_pixel_to_col(SPANS, 0, 55.0f, LINE_LEN));
+    EXPECT_EQ(0u, brd_grid_pixel_to_col(SPANS, 0, 55.0f, 0));
 }
 
 UTEST(grid, col_to_x_trailing_edge)

@@ -95,6 +95,9 @@ static void cells_bump(BrdDoc *doc, int row, uint32_t added_cells)
         } else if (added_cells > doc->max_cells) {
             doc->max_cells     = added_cells;
             doc->max_cells_row = row;
+            /* added_cells alone ignores the line prefix: a provisional
+             * max must not survive as the scroll bound */
+            brd_doc_max_cells_scan_begin(doc);
         }
         return;
     }
