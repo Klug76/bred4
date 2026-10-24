@@ -41,6 +41,7 @@ typedef struct {
     HWND                    self;
     bool    has_focus;
     bool    headless;                   /* no real mouse capture (tests) */
+    bool    preview;                   /* preview pane: no bars/gutter   */
     int     pane;                       /* index set by win_main (log)   */
     int32_t goal_cell;                  /* content cells; survives zoom  */
     int32_t anchor_row, anchor_col;     /* stream anchor, bytes          */
@@ -144,6 +145,10 @@ static void clamp_scroll(EditState *st)
 static void update_scrollbar(EditState *st)
 {
     if (!st->view.doc) return;
+    if (st->preview) {
+        ShowScrollBar(st->self, SB_BOTH, FALSE);
+        return;
+    }
     SCROLLINFO si;
     int32_t cells = visible_cells(st), rows = visible_rows(st);
     int32_t max_h = max_scroll_h(st), max_v = max_scroll_v(st);
@@ -2286,6 +2291,21 @@ void win_edit_set_doc(HWND edit, BrdDoc *doc)
     update_scrollbar(st);
     InvalidateRect(edit, NULL, FALSE);
     SendMessageW(GetParent(edit), BRED4WM_CARET, (WPARAM)edit, 0);
+}
+
+void win_edit_set_preview(HWND edit, bool on)
+{
+    EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
+    if (!st || st->preview == on) return;
+    st->preview = on;
+    if (st->renderer) st->vt->set_gutter(st->renderer, !on);
+    if (on) {
+        st->view.h_scroll = 0;
+        ShowScrollBar(edit, SB_BOTH, FALSE);
+    } else {
+        update_scrollbar(st);
+    }
+    InvalidateRect(edit, NULL, TRUE);
 }
 
 void win_edit_copy_view(HWND dst, HWND src)

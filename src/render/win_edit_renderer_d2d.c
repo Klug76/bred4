@@ -107,6 +107,7 @@ struct EditRenderer {
     float    cell_w, line_h, ascent;
     float    font_ascent[FONT_COUNT];   /* baseline per font slot      */
     uint32_t font_version;
+    bool     show_gutter;
     HWND     hwnd;
     UINT     width, height;
 
@@ -146,16 +147,22 @@ static float gutter_w(const EditRenderer *r, const BrdDoc *doc)
     return (float)(digits + 2) * r->cell_w;
 }
 
+/* Gutter width as used by layout: 0 when the gutter is off (preview). */
+static float gutter_w_on(const EditRenderer *r, const BrdDoc *doc)
+{
+    return r->show_gutter ? gutter_w(r, doc) : 0.0f;
+}
+
 /* Client x where span coordinates (cells from the line start) begin. */
 static float origin_x(const EditRenderer *r, const BrdView *view)
 {
-    return gutter_w(r, view->doc) + PAD_LEFT_PX
+    return gutter_w_on(r, view->doc) + PAD_LEFT_PX
          - (float)view->h_scroll * r->cell_w;
 }
 
 static uint32_t viewport_cells(const EditRenderer *r, const BrdDoc *doc)
 {
-    float w = (float)r->width - gutter_w(r, doc) - PAD_LEFT_PX
+    float w = (float)r->width - gutter_w_on(r, doc) - PAD_LEFT_PX
             - PAD_RIGHT_CELLS * r->cell_w;
     if (w <= 0.0f || r->cell_w <= 0.0f) return 1;
     return (uint32_t)(w / r->cell_w) + 1u;
@@ -670,7 +677,8 @@ static void draw_eol_markers(EditRenderer *r, const BrdView *view,
 static void draw_gutter(EditRenderer *r, const BrdView *view,
                         int first_row, int last_row)
 {
-    float gw = gutter_w(r, view->doc);
+    float gw = gutter_w_on(r, view->doc);
+    if (gw <= 0.0f) return;
     brd_d2d_target_fill_rect(r->rt, 0.0f, 0.0f, gw, (float)r->height,
                              r->brush_gutter);
 
@@ -762,7 +770,7 @@ static uint32_t compute_fills(EditRenderer *r, const BrdView *view,
     int last_row  = first_row + (int)viewport_rows(r);
     if (last_row > view->doc->line_count)
         last_row = view->doc->line_count;
-    float gw = gutter_w(r, view->doc);
+    float gw = gutter_w_on(r, view->doc);
     bool caret_on = view->caret_row >= first_row
                  && view->caret_row <= first_row + (int)viewport_rows(r);
 
@@ -1201,6 +1209,7 @@ static EditRenderer *d2d_create(HWND hwnd, UINT dpi)
     r->hwnd = hwnd;
     r->dpi  = dpi;
     r->caretclip_row = INT32_MIN;
+    r->show_gutter = true;
 
     if (FAILED(brd_d2d_factory_create(&r->d2d))
         || FAILED(brd_dw_factory_create(&r->dw)))
@@ -1264,6 +1273,11 @@ static void d2d_set_zoom(EditRenderer *r, int delta_pt)
             pt, r->cell_w, r->line_h);
 }
 
+static void d2d_set_gutter(EditRenderer *r, bool on)
+{
+    if (r) r->show_gutter = on;
+}
+
 static void d2d_get_geometry(EditRenderer *r, const BrdDoc *doc,
                              float *out_cw, float *out_ch,
                              float *out_pad_left, float *out_pad_top,
@@ -1271,7 +1285,7 @@ static void d2d_get_geometry(EditRenderer *r, const BrdDoc *doc,
 {
     *out_cw       = r ? r->cell_w  : 8.0f;
     *out_ch       = r ? r->line_h : 16.0f;
-    *out_pad_left = r ? gutter_w(r, doc) + PAD_LEFT_PX : PAD_LEFT_PX;
+    *out_pad_left = r ? gutter_w_on(r, doc) + PAD_LEFT_PX : PAD_LEFT_PX;
     *out_pad_top  = PAD_TOP_PX;
     *out_pad_right = r ? PAD_RIGHT_CELLS * r->cell_w : 16.0f;
 }
@@ -1282,6 +1296,7 @@ static const EditRendererVtbl k_vtbl = {
     d2d_resize,
     d2d_set_dpi,
     d2d_set_zoom,
+    d2d_set_gutter,
     d2d_draw,
     d2d_get_geometry,
     d2d_pixel_to_col,

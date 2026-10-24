@@ -42,6 +42,9 @@ typedef struct {
     /* Ctrl+wheel zoom: add delta font points (can be negative), clamp
      * and rebuild font-dependent state. */
     void          (*set_zoom)(EditRenderer *r, int delta_pt);
+    /* Preview panes run without the line-number gutter; geometry
+     * (pad_left, hit tests) follows the flag. */
+    void          (*set_gutter)(EditRenderer *r, bool on);
     void          (*draw)(EditRenderer *r, HWND hwnd, const BrdView *view);
 
     void          (*get_geometry)(EditRenderer *r, const BrdDoc *doc,
