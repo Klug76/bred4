@@ -2,6 +2,7 @@
 #include <string.h>
 #include "brd_oom.h"
 #include "brd_wtf8.h"
+#include "brd_codepages.h"
 
 /* ── walking internal bytes ─────────────────────────────────────────── */
 
@@ -186,6 +187,33 @@ static size_t decode_utf16(const uint8_t *raw, size_t raw_len, bool be,
     return (size_t)(d - dst);
 }
 
+/* ── decode: single-byte codepages ──────────────────────────────────── */
+/*
+ * Every byte maps through the codepage table; an undefined byte (cp1251
+ * 0x98 is the only one) becomes an escape like any undecodable byte.
+ */
+static size_t decode_sbcs(BrdEncoding enc, const uint8_t *raw,
+                          size_t raw_len, uint8_t *dst)
+{
+    const uint8_t *p = raw, *end = raw + raw_len;
+    uint8_t *d = dst;
+
+    while (p < end) {
+        uint8_t b = *p++;
+        if (b < 0x80) {
+            *d++ = b;
+            continue;
+        }
+        uint32_t cp = brd_cp_byte_to_cp(enc, b);
+        if (!cp) {
+            emit_escape(&d, b);
+            continue;
+        }
+        d += brd_wtf8_put_cp(d, cp);
+    }
+    return (size_t)(d - dst);
+}
+
 /* ── encode ─────────────────────────────────────────────────────────── */
 /*
  * Universal: escape codepoint -> its single raw byte; real codepoint ->
@@ -243,6 +271,26 @@ static size_t encode_utf16(const uint8_t *text, size_t len, uint8_t *dst,
     return (size_t)(d - dst);
 }
 
+static size_t encode_sbcs(BrdEncoding enc, const uint8_t *text, size_t len,
+                          uint8_t *dst)
+{
+    const uint8_t *p = text, *end = text + len;
+    uint8_t *d = dst;
+
+    while (p < end) {
+        uint32_t n = brd_wtf8_seq_len(p, (size_t)(end - p));
+        uint32_t cp = brd_wtf8_cp_at(p, n);
+        if (brd_wtf8_is_escape_cp(cp)) {
+            *d++ = BRD_ESC_BYTE(cp);
+        } else {
+            int byte = brd_cp_cp_to_byte(enc, cp);
+            *d++ = byte >= 0 ? (uint8_t)byte : '?';
+        }
+        p += n;
+    }
+    return (size_t)(d - dst);
+}
+
 /* ── public API ─────────────────────────────────────────────────────── */
 
 uint8_t *brd_wtf8_decode(BrdEncoding enc, const uint8_t *raw,
@@ -276,9 +324,14 @@ uint8_t *brd_wtf8_decode(BrdEncoding enc, const uint8_t *raw,
     case BRD_ENC_UTF16_BE:
         n = decode_utf16(raw, raw_len, true, dst);
         break;
+    case BRD_ENC_CP1251:
+    case BRD_ENC_CP866:
+    case BRD_ENC_KOI8_R:
+        n = decode_sbcs(enc, raw, raw_len, dst);
+        break;
     default:
         free(dst);
-        return NULL;    /* CP1251/CP866 tables: encodings milestone (M5) */
+        return NULL;
     }
 
     *out_len = n;
@@ -307,9 +360,14 @@ uint8_t *brd_wtf8_encode(BrdEncoding enc, const uint8_t *text,
     case BRD_ENC_UTF16_BE:
         n = encode_utf16(text, len, dst, true);
         break;
+    case BRD_ENC_CP1251:
+    case BRD_ENC_CP866:
+    case BRD_ENC_KOI8_R:
+        n = encode_sbcs(enc, text, len, dst);
+        break;
     default:
         free(dst);
-        return NULL;    /* CP1251/CP866 tables: encodings milestone (M5) */
+        return NULL;
     }
 
     *out_len = n;

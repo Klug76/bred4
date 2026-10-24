@@ -96,6 +96,12 @@ void win_edit_set_doc(HWND edit, BrdDoc *doc);
  * (invisibles, overwrite, crosshair) and blink phase. */
 void win_edit_copy_view(HWND dst, HWND src);
 
+/* Reload As: apply a saved snapshot of this pane's view against the
+ * reloaded document; scroll/caret/selection are clamped, display
+ * settings stay. */
+void win_edit_restore_view(HWND edit, const BrdView *snapshot,
+                           int anchor_row, int anchor_col);
+
 /* Current caret, display 1-based Ln/Col (Col counts characters, not
  * bytes). */
 void win_edit_get_caret(HWND edit, int *out_line, int *out_col);

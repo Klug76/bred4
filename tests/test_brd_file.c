@@ -1,11 +1,28 @@
 /*
- * tests/test_brd_file.c — raw line index tests (encoding-aware scanner).
+ * tests/test_brd_file.c — line index tests (raw_buf is the file already
+ * decoded into internal bytes; offsets/lengths below are internal).
  */
 
 #include "utest.h"
 #include "core/brd_file.h"
 #include <string.h>
 #include <stdlib.h>
+
+UTEST(file, EncListStableOrderAndNames)
+{
+    const BrdEncoding *list;
+    size_t n = 0;
+    brd_enc_list(&list, &n);
+    ASSERT_EQ(6u, n);
+    ASSERT_EQ(BRD_ENC_UTF8, list[0]);
+    ASSERT_EQ(BRD_ENC_UTF16_LE, list[1]);
+    ASSERT_EQ(BRD_ENC_UTF16_BE, list[2]);
+    ASSERT_EQ(BRD_ENC_CP1251, list[3]);
+    ASSERT_EQ(BRD_ENC_CP866, list[4]);
+    ASSERT_EQ(BRD_ENC_KOI8_R, list[5]);
+    for (size_t i = 0; i < n; i++)
+        ASSERT_STRNE("Unknown", brd_enc_name(list[i]));
+}
 
 static BrdFile *make_file_n(const uint8_t *bytes, size_t n)
 {
@@ -14,6 +31,15 @@ static BrdFile *make_file_n(const uint8_t *bytes, size_t n)
     buf[n]     = 0;
     buf[n + 1] = 0;
     return brd_file_from_mem(buf, n);
+}
+
+static BrdFile *force_file(const uint8_t *bytes, size_t n, BrdEncoding enc)
+{
+    uint8_t *buf = (uint8_t *)malloc(n + 2);
+    memcpy(buf, bytes, n);
+    buf[n]     = 0;
+    buf[n + 1] = 0;
+    return brd_file_from_mem_force(buf, n, enc);
 }
 
 /* ── UTF-8 / 8-bit ───────────────────────────────────────────────────── */
@@ -129,11 +155,11 @@ UTEST(file, Utf8BomSkipped)
     ASSERT_EQ(BRD_ENC_UTF8, f->encoding);
     ASSERT_EQ(3, f->bom_len);
     ASSERT_EQ(3, f->line_count);          /* trailing empty line */
-    ASSERT_EQ(3u, f->raw_lines[0].off);   /* after BOM */
+    ASSERT_EQ(0u, f->raw_lines[0].off);   /* the BOM is decoded away */
     ASSERT_EQ(1u, f->raw_lines[0].len);
-    ASSERT_EQ(5u, f->raw_lines[1].off);
+    ASSERT_EQ(2u, f->raw_lines[1].off);
     ASSERT_EQ(1u, f->raw_lines[1].len);
-    ASSERT_EQ(7u, f->raw_lines[2].off);
+    ASSERT_EQ(4u, f->raw_lines[2].off);
     ASSERT_EQ(0u, f->raw_lines[2].len);
     ASSERT_EQ(BRD_EOL_NONE, f->raw_lines[2].eol);
     brd_file_close(f);
@@ -142,26 +168,29 @@ UTEST(file, Utf8BomSkipped)
 UTEST(file, HighBytesAreNotEol)
 {
     /* High bytes (e.g. 1251 text or broken UTF-8) never act as EOL for
-     * the 8-bit scan; CR/LF bytes are always single-byte chars there. */
+     * the 8-bit scan; each broken byte decodes into a 3-byte escape. */
     const uint8_t raw[] = { 0xF1, '\r', '\n', 0xE2 };
     BrdFile *f = make_file_n(raw, 4);
     ASSERT_EQ(2, f->line_count);
-    ASSERT_EQ(1u, f->raw_lines[0].len);
+    ASSERT_EQ(3u, f->raw_lines[0].len);
     ASSERT_EQ(BRD_EOL_CRLF, f->raw_lines[0].eol);
-    ASSERT_EQ(1u, f->raw_lines[1].len);
+    ASSERT_EQ(3u, f->raw_lines[1].len);
     ASSERT_EQ(BRD_EOL_NONE, f->raw_lines[1].eol);
     brd_file_close(f);
 }
 
-UTEST(file, NulInPrefixMeansBinary)
+UTEST(file, NulInPrefixMeansBinaryButStillIndexed)
 {
     uint8_t raw[16];
     memset(raw, 'x', sizeof raw);
     raw[3] = 0x00;
     BrdFile *f = make_file_n(raw, sizeof raw);
     ASSERT_TRUE(f->is_binary);
-    ASSERT_EQ(0, f->line_count);   /* no index built for binary */
-    ASSERT_TRUE(f->raw_lines == NULL);
+    /* opened as text: NUL is a valid codepoint and stays a single 0x00
+     * byte internally — same length as the raw span, round-trip intact */
+    ASSERT_EQ(1, f->line_count);
+    ASSERT_TRUE(f->raw_lines != NULL);
+    ASSERT_EQ(16u, f->raw_lines[0].len);
     brd_file_close(f);
 }
 
@@ -190,15 +219,16 @@ UTEST(file, Utf16LeBomAndScan)
     ASSERT_FALSE(f->is_binary);   /* NULs in UTF-16 are normal */
     ASSERT_EQ(3, f->line_count);  /* trailing empty line */
 
-    ASSERT_EQ(2u, f->raw_lines[0].off);
-    ASSERT_EQ(2u, f->raw_lines[0].len);
+    /* decoded to "A\r\nB\n": offsets are internal-UTF-8 */
+    ASSERT_EQ(0u, f->raw_lines[0].off);
+    ASSERT_EQ(1u, f->raw_lines[0].len);
     ASSERT_EQ(BRD_EOL_CRLF, f->raw_lines[0].eol);
 
-    ASSERT_EQ(8u, f->raw_lines[1].off);
-    ASSERT_EQ(2u, f->raw_lines[1].len);
+    ASSERT_EQ(3u, f->raw_lines[1].off);
+    ASSERT_EQ(1u, f->raw_lines[1].len);
     ASSERT_EQ(BRD_EOL_LF, f->raw_lines[1].eol);
 
-    ASSERT_EQ(12u, f->raw_lines[2].off);   /* after BOM + the final LF */
+    ASSERT_EQ(5u, f->raw_lines[2].off);
     ASSERT_EQ(0u, f->raw_lines[2].len);
     ASSERT_EQ(BRD_EOL_NONE, f->raw_lines[2].eol);
     brd_file_close(f);
@@ -219,20 +249,20 @@ UTEST(file, Utf16BeBomScan)
     ASSERT_EQ(2, f->bom_len);
     ASSERT_EQ(2, f->line_count);
 
-    ASSERT_EQ(2u, f->raw_lines[0].off);
-    ASSERT_EQ(2u, f->raw_lines[0].len);
+    ASSERT_EQ(0u, f->raw_lines[0].off);
+    ASSERT_EQ(1u, f->raw_lines[0].len);
     ASSERT_EQ(BRD_EOL_CRLF, f->raw_lines[0].eol);
 
-    ASSERT_EQ(8u, f->raw_lines[1].off);
-    ASSERT_EQ(2u, f->raw_lines[1].len);
+    ASSERT_EQ(3u, f->raw_lines[1].off);
+    ASSERT_EQ(1u, f->raw_lines[1].len);
     ASSERT_EQ(BRD_EOL_NONE, f->raw_lines[1].eol);
     brd_file_close(f);
 }
 
 UTEST(file, Utf16OddTailByteIsNotAnEol)
 {
-    /* 'A' + one stray 0x0D byte: unit scan must not see CR — the stray
-     * byte stays inside the final line's span. */
+    /* 'A' + one stray 0x0D byte: the stray byte decodes into a 3-byte
+     * escape inside the final line's span — it is never a line break */
     uint8_t raw[8];
     size_t n = 0;
     put16(raw + n, 0xFEFF, false); n += 2;
@@ -242,7 +272,7 @@ UTEST(file, Utf16OddTailByteIsNotAnEol)
     BrdFile *f = make_file_n(raw, n);
     ASSERT_EQ(BRD_ENC_UTF16_LE, f->encoding);
     ASSERT_EQ(1, f->line_count);
-    ASSERT_EQ(3u, f->raw_lines[0].len);   /* 'A' (2) + stray byte (1) */
+    ASSERT_EQ(4u, f->raw_lines[0].len);   /* 'A' (1) + escape (3) */
     ASSERT_EQ(BRD_EOL_NONE, f->raw_lines[0].eol);
     brd_file_close(f);
 }
@@ -268,8 +298,43 @@ UTEST(file, Utf16BeBomDetected)
     ASSERT_EQ(BRD_ENC_UTF16_BE, f->encoding);
     ASSERT_EQ(2, f->bom_len);
     ASSERT_EQ(1, f->line_count);   /* BOM only -> one empty line */
-    ASSERT_EQ(2u, f->raw_lines[0].off);
+    ASSERT_EQ(0u, f->raw_lines[0].off);
     ASSERT_EQ(0u, f->raw_lines[0].len);
+    brd_file_close(f);
+}
+
+UTEST(file, ForcedEncodingBomRules)
+{
+    /* force never lets a BOM choose the encoding; a BOM matching the
+     * forced enc is consumed, a foreign one is plain data */
+    const uint8_t le_bom[] = { 0xFF, 0xFE, 'A', 0x00 };
+
+    BrdFile *f = make_file_n(le_bom, sizeof le_bom);
+    ASSERT_EQ(BRD_ENC_UTF16_LE, f->encoding);   /* auto: BOM wins */
+    ASSERT_EQ(2, f->bom_len);
+    brd_file_close(f);
+
+    f = force_file(le_bom, sizeof le_bom, BRD_ENC_UTF16_LE);
+    ASSERT_TRUE(f != NULL);
+    ASSERT_EQ(BRD_ENC_UTF16_LE, f->encoding);
+    ASSERT_EQ(2, f->bom_len);                   /* matching BOM consumed */
+    ASSERT_EQ(1u, f->raw_lines[0].len);         /* unit 'A', no U+FFFE */
+    brd_file_close(f);
+
+    f = force_file(le_bom, sizeof le_bom, BRD_ENC_CP1251);
+    ASSERT_TRUE(f != NULL);
+    ASSERT_EQ(BRD_ENC_CP1251, f->encoding);
+    ASSERT_EQ(0, f->bom_len);                   /* foreign BOM is data */
+    /* FF/FE become two 1251 letters (2 internal bytes each) + 'A' + NUL */
+    ASSERT_EQ(6u, f->raw_lines[0].len);
+    brd_file_close(f);
+
+    const uint8_t u8_bom[] = { 0xEF, 0xBB, 0xBF, 'a' };
+    f = force_file(u8_bom, sizeof u8_bom, BRD_ENC_UTF8);
+    ASSERT_TRUE(f != NULL);
+    ASSERT_EQ(BRD_ENC_UTF8, f->encoding);
+    ASSERT_EQ(3, f->bom_len);                   /* matching BOM consumed */
+    ASSERT_EQ(1u, f->raw_lines[0].len);
     brd_file_close(f);
 }
 

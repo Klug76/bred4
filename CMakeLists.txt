@@ -25,10 +25,13 @@ add_library(bred4_core STATIC
   src/core/flo_pool.c
   src/core/brd_oom.c
   src/core/brd_file.c
+  src/core/brd_codepages.c
+  src/core/brd_detect.c
   src/core/brd_wtf8.c
   src/core/brd_gap.c
   src/core/brd_history.c
   src/core/brd_doc.c
+  src/core/brd_save.c
   src/core/brd_view.c
   src/core/brd_unicode_tables.c
   src/core/brd_eaw.c
@@ -47,14 +50,21 @@ target_compile_definitions(bred4_core PRIVATE
 add_executable(bred4 WIN32
   src/platform/win32/win_main.c
   src/platform/win32/win_edit.c
+  src/platform/win32/win_file_io.c
+  src/platform/win32/win_toast.c
+  src/platform/win32/win_dlg_open.c
+  src/platform/win32/win_dlg_save.c
   src/platform/win32/win_log.c
   src/platform/win32/win_vmem.c
   src/render/win_edit_renderer_d2d.c
   src/wrap/win_d2d_wrap.cpp
   res/app.manifest
+  res/bred4.rc
 )
+target_include_directories(bred4 PRIVATE res)
 target_link_libraries(bred4 PRIVATE bred4_core comctl32 d2d1 dwrite
-                                   shell32 windowscodecs ole32)
+                                   shell32 windowscodecs ole32
+                                   comdlg32 uxtheme)
 if(CMAKE_BUILD_TYPE STREQUAL "DebugStatic")
   # deployable build: assets resolve next to the exe cwd
   target_compile_definitions(bred4 PRIVATE "BRED4_ASSETS_DIR=L\"assets\"")
@@ -84,6 +94,11 @@ bred4_add_test(test_core)
 bred4_add_test(test_flo_pool)
 bred4_add_test(test_brd_file)
 bred4_add_test(test_brd_wtf8)
+bred4_add_test(test_brd_codepages)
+bred4_add_test(test_brd_detect)
+target_compile_definitions(test_brd_detect PRIVATE
+  BRED4_TEST_ASSETS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets")
+bred4_add_test(test_brd_save)
 bred4_add_test(test_brd_gap)
 bred4_add_test(test_brd_history)
 bred4_add_test(test_brd_doc)

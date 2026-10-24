@@ -270,17 +270,35 @@ UTEST(wtf8, RandomCorpusRoundTripsUtf16BothEndians)
 }
 
 /* ══════════════════════════════════════════════════════════════════════
- * Unsupported encodings (until M5 tables)
+ * Single-byte codepages (1251/866/koi8-r, tables from brd_codepages)
  * ══════════════════════════════════════════════════════════════════════ */
 
-UTEST(wtf8, CpTablesFailCleanlyUntilM5)
+UTEST(wtf8, SingleByteCyrillicRoundTrips)
 {
-    const uint8_t raw[] = { 0xF1 };
+    /* "тест" in cp1251: 4 bytes -> 4 letters -> 8 internal bytes */
+    const uint8_t raw[] = { 0xF2, 0xE5, 0xF1, 0xF2 };
+    const uint8_t utf8[] = "\xd1\x82\xd0\xb5\xd1\x81\xd1\x82";
     size_t dl = 0;
-    ASSERT_TRUE(brd_wtf8_decode(BRD_ENC_CP1251, raw, 1, &dl) == NULL);
-    ASSERT_TRUE(brd_wtf8_decode(BRD_ENC_CP866, raw, 1, &dl) == NULL);
-    ASSERT_TRUE(brd_wtf8_encode(BRD_ENC_CP1251, raw, 1, &dl) == NULL);
-    ASSERT_TRUE(brd_wtf8_encode(BRD_ENC_CP866, raw, 1, &dl) == NULL);
+    uint8_t *d = brd_wtf8_decode(BRD_ENC_CP1251, raw, sizeof raw, &dl);
+    ASSERT_TRUE(d != NULL);
+    ASSERT_EQ(sizeof utf8 - 1, dl);
+    ASSERT_EQ(0, memcmp(d, utf8, dl));
+    size_t el = 0;
+    uint8_t *e = brd_wtf8_encode(BRD_ENC_CP1251, d, dl, &el);
+    free(d);
+    ASSERT_TRUE(e != NULL);
+    ASSERT_EQ(sizeof raw, el);
+    ASSERT_EQ(0, memcmp(e, raw, el));
+    free(e);
+
+    /* KOI8-R: "т" is D4, "а" is C1 (transliteration layout) */
+    const uint8_t koi[] = { 0xD4, 0xC5, 0xD3, 0xD4 };
+    size_t kl = 0;
+    d = brd_wtf8_decode(BRD_ENC_KOI8_R, koi, sizeof koi, &kl);
+    ASSERT_TRUE(d != NULL);
+    ASSERT_EQ(sizeof utf8 - 1, kl);
+    ASSERT_EQ(0, memcmp(d, utf8, kl));
+    free(d);
 }
 
 /* ══════════════════════════════════════════════════════════════════════

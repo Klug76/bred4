@@ -1127,9 +1127,19 @@ UTEST_F(DocFixture, ActivatedBrokenLinesRoundTripByteExact)
         uint8_t *enc = brd_wtf8_encode(BRD_ENC_UTF8, lb.ptr, lb.len, &el);
         ASSERT_TRUE(enc != NULL);
 
+        /* the gap text equals the file's internal span... */
         const BrdRawLine *rl = &f->raw_lines[i];
-        ASSERT_EQ((size_t)rl->len, el);
-        ASSERT_EQ(0, memcmp(enc, f->raw_buf + rl->off, rl->len));
+        ASSERT_EQ((size_t)rl->len, lb.len);
+        ASSERT_EQ(0, memcmp(lb.ptr, f->raw_buf + rl->off, lb.len));
+        /* ...and re-encodes to the original raw bytes */
+        static const uint8_t want[4][5] = {
+            { 'a', 0x80, 0x80, 'b' },
+            { 0xED, 0xB2, 0x80, 'x' },
+            { 0xD0, 0xBF, 0xC0, 0xAF },
+        };
+        static const size_t want_len[4] = { 4, 4, 4, 0 };
+        ASSERT_EQ(want_len[i], el);
+        if (el) ASSERT_EQ(0, memcmp(enc, want[i], el));
         free(enc);
     }
 
@@ -1139,18 +1149,17 @@ UTEST_F(DocFixture, ActivatedBrokenLinesRoundTripByteExact)
 
 /* An edited line re-encodes to the original bytes plus exactly the
  * inserted bytes — the invariant the save path will rely on.
- * Column spaces differ by line state: a CLEAN line reports its RAW byte
- * length (4 here) until activated; edit columns are INTERNAL (the two
- * broken bytes decode to two 3-byte escapes, so "ab" starts at internal
- * byte 6 — where '!' is inserted below). The platform always takes
- * columns from the rendered (internal-space) cluster map. */
+ * Columns are INTERNAL everywhere (the two broken bytes are two 3-byte
+ * escapes, so "ab" starts at internal byte 6 — where '!' is inserted
+ * below); a clean line reports the same internal length after the
+ * load-time decode. */
 UTEST_F(DocFixture, EditedLineEncodesToRawPlusEdits)
 {
     const uint8_t content[] = "\x80\x80" "ab\n";   /* 2 invalid bytes + "ab" */
     BrdFile *f = make_file(content, sizeof content - 1);
     BrdDoc  *doc = brd_doc_from_file(f, utest_fixture->pool);
 
-    ASSERT_EQ(4u, brd_doc_line_len(doc, 0));   /* raw length, still clean */
+    ASSERT_EQ(8u, brd_doc_line_len(doc, 0));  /* 2 escapes (3+3) + "ab" */
 
     BrdEditInfo ei; int nr, nc;
     brd_doc_insert_cp(doc, 0, 6, '!', &ei, &nr, &nc);
@@ -1535,7 +1544,13 @@ UTEST_F(DocFixture, DeleteRangeMixedEolRawBytesRoundTrip)
     ASSERT_TRUE(brd_doc_undo(doc, &uei, &nr, &nc, NULL, NULL, NULL));
     ASSERT_EQ(4, doc->line_count);
     {
-        static const char *want[4] = { "aa", "\xED\xA0\x80", "zz", "end" };
+        /* want[1] is the internal form: the WTF-8 sequence ED A0 80
+         * decodes into three escapes (U+DCED, U+DCA0, U+DC80) */
+        static const char *want[4] = {
+            "aa",
+            "\xED\xB3\xAD\xED\xB2\xA0\xED\xB2\x80",
+            "zz", "end"
+        };
         static const int   eol[4]  = { BRD_EOL_CRLF, BRD_EOL_CR,
                                        BRD_EOL_LF, BRD_EOL_NONE };
         for (int r = 0; r < 4; r++) {

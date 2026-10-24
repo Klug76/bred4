@@ -18,12 +18,13 @@
  * the flat block later without touching callers).
  *
  * Line states:
- *   clean  — {raw_off, raw_len} reference into BrdFile.raw_buf, zero
- *            copies, saved back verbatim (faithful save);
- *   active — first edit decoded the raw span via brd_wtf8 into a per-line
- *            gap buffer (internal bytes); the gap is the truth from then
- *            on; saving re-encodes through brd_wtf8 (escapes restore the
- *            original undecodable bytes exactly).
+ *   clean  — {raw_off, raw_len} reference into BrdFile.raw_buf, which is
+ *            the file already decoded into internal bytes; zero copies;
+ *   active — first edit copied the raw span into a per-line gap buffer;
+ *            the gap is the truth from then on.
+ * Saving (brd_save) walks internal bytes and re-encodes them into the
+ * target encoding; escapes restore the original undecodable bytes
+ * exactly, so a save into the file's own encoding is byte-exact.
  *
  * All columns are BYTE OFFSETS into a line's internal representation.
  *
@@ -232,8 +233,8 @@ bool brd_doc_max_cells_scan_step(BrdDoc *doc, uint32_t rows_cap, bool *done);
 
 /* ── Text extraction ───────────────────────────────────────────────── */
 
-/* malloc'd internal bytes of [r0,c0)..(r1,c1], lines joined with \r\n.
- * NULL for an empty range. */
+/* malloc'd internal bytes of [r0,c0)..(r1,c1]; each line keeps its own
+ * EOL bytes. NULL for an empty range. */
 uint8_t *brd_doc_get_text_range(BrdDoc *doc,
                                 int r0, int c0, int r1, int c1,
                                 uint32_t *out_len);

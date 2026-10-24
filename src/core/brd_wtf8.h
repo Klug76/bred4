@@ -22,10 +22,9 @@
  *   UTF-16 file:  unpaired surrogate unit D800 (LE: 00 D8) -> DC00,DCD8
  *                 -> encode back -> 00 D8 (identical bytes)
  *
- * decode = used when a clean line is activated for editing (raw span of
- * the file's encoding -> gap bytes). encode = used when an edited line is
- * saved (gap bytes -> the file's encoding). Clean lines never pass
- * through the codec at all; they are written back verbatim.
+ * decode = the whole file body becomes internal bytes at load time
+ * (brd_file). encode = used when a line is saved (internal bytes ->
+ * the file's encoding); escapes restore the original raw bytes.
  */
 
 /* Escape codepoint range <-> raw byte. */
@@ -50,13 +49,14 @@ static inline bool brd_wtf8_is_escape_cp(uint32_t cp)
 #define BRD_WTF8_ENC_MAX(len)      (2u * (size_t)(len))
 
 /* Decode a raw span in `enc` into internal bytes (malloc'd, *out_len).
- * Returns NULL for unsupported encodings (CP1251/CP866 tables arrive
- * with the encodings milestone). */
+ * Returns NULL only on OOM. */
 uint8_t *brd_wtf8_decode(BrdEncoding enc, const uint8_t *raw,
                          size_t raw_len, size_t *out_len);
 
 /* Encode internal bytes back into `enc` (malloc'd, *out_len).
- * Escapes become the raw bytes they stand for. */
+ * Escapes become the raw bytes they stand for. In a single-byte target
+ * a real codepoint the codepage cannot represent becomes '?'; counting
+ * the replacements is the save layer's job, not the codec's. */
 uint8_t *brd_wtf8_encode(BrdEncoding enc, const uint8_t *text,
                          size_t len, size_t *out_len);
 

@@ -1,0 +1,161 @@
+#include <stdlib.h>
+#include <string.h>
+#include "brd_save.h"
+#include "brd_codepages.h"
+#include "brd_oom.h"
+
+static uint8_t *put_cp_utf16(uint8_t *d, uint32_t cp, bool be)
+{
+    if (cp < 0x10000) {
+        if (be) { d[0] = (uint8_t)(cp >> 8); d[1] = (uint8_t)cp; }
+        else    { d[0] = (uint8_t)cp; d[1] = (uint8_t)(cp >> 8); }
+        return d + 2;
+    }
+    uint32_t c2 = cp - 0x10000;
+    uint32_t hi = 0xD800 | (c2 >> 10);
+    uint32_t lo = 0xDC00 | (c2 & 0x3FF);
+    if (be) {
+        d[0] = (uint8_t)(hi >> 8); d[1] = (uint8_t)hi;
+        d[2] = (uint8_t)(lo >> 8); d[3] = (uint8_t)lo;
+    } else {
+        d[0] = (uint8_t)hi; d[1] = (uint8_t)(hi >> 8);
+        d[2] = (uint8_t)lo; d[3] = (uint8_t)(lo >> 8);
+    }
+    return d + 4;
+}
+
+/* Terminator of line `row` under the options: a forced EOL applies to
+ * every line but the last, whose own EOL is NONE by the document model;
+ * as-is keeps whatever the line carries. */
+static BrdEol line_term(BrdDoc *doc, int row, const BrdSaveOpts *o)
+{
+    BrdEol own = (BrdEol)brd_doc_line(doc, row)->eol;
+    if (o->eol_override == BRD_EOL_NONE) return own;
+    return row == doc->line_count - 1 ? BRD_EOL_NONE : o->eol_override;
+}
+
+/* Emit (dst != NULL) or just size (dst == NULL) the line's bytes plus
+ * its terminator. One walk serves both; stats fill only in count mode
+ * (the fill pass must not double-count, so it runs stats-free). */
+static size_t emit_line(BrdDoc *doc, int row, const BrdSaveOpts *o,
+                        uint8_t *dst, BrdSaveStats *st)
+{
+    BrdLineBytes lb = brd_doc_line_bytes(doc, row);
+    size_t n = 0;
+
+    BrdEol term = line_term(doc, row, o);
+
+    uint32_t off = 0;
+    while (off < lb.len) {
+        uint32_t seq = brd_wtf8_seq_len(lb.ptr + off, lb.len - off);
+        uint32_t cp = brd_wtf8_cp_at(lb.ptr + off, seq);
+        if (brd_wtf8_is_escape_cp(cp)) {
+            if (dst) dst[n] = BRD_ESC_BYTE(cp);
+            if (st) st->has_escapes = true;
+            n += 1;
+            off += seq;
+            continue;
+        }
+        switch (o->encoding) {
+        case BRD_ENC_UTF8:
+            if (dst) memcpy(dst + n, lb.ptr + off, seq);
+            n += seq;
+            break;
+        case BRD_ENC_UTF16_LE:
+        case BRD_ENC_UTF16_BE:
+            if (dst) {
+                (void)put_cp_utf16(dst + n, cp,
+                                   o->encoding == BRD_ENC_UTF16_BE);
+            }
+            n += cp < 0x10000 ? 2 : 4;
+            break;
+        default:
+            {
+                int byte = brd_cp_cp_to_byte(o->encoding, cp);
+                if (byte < 0) {
+                    byte = '?';
+                    if (st) {
+                        if (st->unrepr_row0 < 0) st->unrepr_row0 = row;
+                        st->unrepr_count++;
+                    }
+                }
+                if (dst) dst[n] = (uint8_t)byte;
+                n += 1;
+            }
+            break;
+        }
+        off += seq;
+    }
+
+    if (term == BRD_EOL_NONE) return n;
+
+    bool u16 = o->encoding == BRD_ENC_UTF16_LE
+            || o->encoding == BRD_ENC_UTF16_BE;
+    bool be = o->encoding == BRD_ENC_UTF16_BE;
+    uint32_t units[2];
+    int nu = 0;
+    if (term == BRD_EOL_CR || term == BRD_EOL_CRLF) units[nu++] = 0x0D;
+    if (term == BRD_EOL_LF || term == BRD_EOL_CRLF) units[nu++] = 0x0A;
+    for (int k = 0; k < nu; k++) {
+        if (dst) {
+            if (u16) put_cp_utf16(dst + n, units[k], be);
+            else dst[n] = (uint8_t)units[k];
+        }
+        n += u16 ? 2 : 1;
+    }
+    return n;
+}
+
+uint8_t *brd_doc_serialize(BrdDoc *doc, const BrdSaveOpts *opts,
+                           size_t *out_len, BrdSaveStats *stats)
+{
+    BrdSaveStats zero = { 0, -1, false };
+    BrdSaveStats st = zero;
+
+    size_t total = 0;
+    if (opts->bom) total += opts->encoding == BRD_ENC_UTF8 ? 3 : 2;
+    for (int r = 0; r < doc->line_count; r++) {
+        size_t part = emit_line(doc, r, opts, NULL, &st);
+        if (part == (size_t)-1) {
+            *out_len = 0;
+            return NULL;
+        }
+        total += part;
+    }
+    if (stats) *stats = st;
+
+    uint8_t *buf = (uint8_t *)malloc(total ? total : 1);
+    if (!buf) {
+        brd_oom_report("malloc", "brd_save.serialize",
+                       total ? total : 1, NULL);
+        *out_len = 0;
+        return NULL;
+    }
+
+    size_t pos = 0;
+    if (total) {
+        if (opts->bom) {
+            if (opts->encoding == BRD_ENC_UTF8) {
+                buf[0] = 0xEF; buf[1] = 0xBB; buf[2] = 0xBF;
+                pos = 3;
+            } else if (opts->encoding == BRD_ENC_UTF16_LE) {
+                buf[pos++] = 0xFF;
+                buf[pos++] = 0xFE;
+            } else if (opts->encoding == BRD_ENC_UTF16_BE) {
+                buf[pos++] = 0xFE;
+                buf[pos++] = 0xFF;
+            }
+        }
+        for (int r = 0; r < doc->line_count; r++) {
+            size_t part = emit_line(doc, r, opts, buf + pos, NULL);
+            if (part == (size_t)-1) {
+                free(buf);
+                *out_len = 0;
+                return NULL;
+            }
+            pos += part;
+        }
+    }
+    *out_len = pos;
+    return buf;
+}

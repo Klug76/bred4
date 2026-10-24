@@ -27,17 +27,13 @@ static bool activate_line(BrdDoc *doc, int row)
     BrdLine *line = brd_doc_line(doc, row);
     if (line->flags & BRD_LF_ACTIVE) return true;
 
-    size_t dec_len = 0;
-    uint8_t *dec = NULL;
-    if (line->raw_len > 0) {
-        dec = brd_wtf8_decode(doc->file->encoding,
-                              doc->file->raw_buf + line->raw_off,
-                              line->raw_len, &dec_len);
-        if (!dec) return false;   /* encoding not supported yet (M5) */
-    }
-
-    BrdGap *gap = brd_gap_create(doc->pool, dec, (uint32_t)dec_len);
-    free(dec);
+    /* raw spans are internal bytes already (the load decoded the file);
+     * activation is a plain copy into a gap */
+    BrdGap *gap = brd_gap_create(doc->pool,
+                                 line->raw_len
+                                     ? doc->file->raw_buf + line->raw_off
+                                     : NULL,
+                                 line->raw_len);
     if (!gap) return false;
     line = brd_doc_line(doc, row);   /* create allocates: array may move */
     line->gap = gap;

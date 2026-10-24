@@ -1,0 +1,36 @@
+// bred4 dialog templates. Both follow the bred3 scheme: control id 1119
+// (stc32) is the placeholder the common dialog docks its standard content
+// into; the rest of the template is ours (the strip below stc32). Labels
+// are ASCII literals here; runtime SetWindowText is for dynamic texts only.
+#include <windows.h>
+#include "dlg_ids.h"
+
+IDD_OPEN_PREVIEW DIALOGEX 0, 0, 380, 44
+STYLE DS_SETFONT | DS_CONTROL | WS_CHILD | WS_CLIPSIBLINGS | WS_CLIPCHILDREN
+FONT 8, "MS Shell Dlg", 400, 0, 0x1
+BEGIN
+    LTEXT           "",1119,0,0,205,20
+    LTEXT           "Encoding:",IDC_ENC_STATIC,8,29,48,10,NOT WS_GROUP
+    COMBOBOX        IDC_ENC_COMBO,58,27,110,110,CBS_DROPDOWNLIST |
+                    WS_VSCROLL | WS_TABSTOP
+    CONTROL         "Auto-detect",IDC_AUTO_DETECT,"Button",
+                    BS_AUTOCHECKBOX | WS_TABSTOP,174,28,64,10
+    LTEXT           "",IDC_ENC_DETECTED,240,29,130,10,NOT WS_GROUP
+    CONTROL         "",IDC_PREVIEW,"Bred4EditCtrl",WS_CLIPSIBLINGS,
+                    206,3,168,20,WS_EX_CLIENTEDGE
+END
+
+IDD_SAVE_META DIALOGEX 0, 0, 285, 44
+STYLE DS_SETFONT | DS_CONTROL | WS_CHILD | WS_CLIPSIBLINGS | WS_CLIPCHILDREN
+FONT 8, "MS Shell Dlg", 400, 0, 0x1
+BEGIN
+    LTEXT           "",1119,0,0,285,20
+    LTEXT           "Encoding:",IDC_S_ENC_STATIC,8,29,52,10,NOT WS_GROUP
+    COMBOBOX        IDC_S_ENC_COMBO,63,27,80,110,CBS_DROPDOWNLIST |
+                    WS_VSCROLL | WS_TABSTOP
+    LTEXT           "EOL:",IDC_S_EOL_STATIC,149,29,24,10,NOT WS_GROUP
+    COMBOBOX        IDC_S_EOL_COMBO,176,27,48,80,CBS_DROPDOWNLIST |
+                    WS_VSCROLL | WS_TABSTOP
+    CONTROL         "Insert BOM",IDC_S_BOM,"Button",BS_AUTOCHECKBOX |
+                    WS_TABSTOP,230,28,52,10
+END

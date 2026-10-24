@@ -1914,6 +1914,54 @@ UTEST(Edit, SetDpiRevealsFocusedCaretAtBottomEdge)
     win_edit_set_dpi(g_edit, 96);
 }
 
+/* ── preview pane: static view, no input of any kind ───────────────── */
+/* placed at the file end: it flips a global pane-level mode on g_edit */
+
+UTEST(edit, PreviewModeGatesAllInput)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("alpha\r\nbravo\r\ncharlie");
+    float cw0, lh0, pl0, pt0, pr0;
+    win_edit_debug_geometry(g_edit, g_doc, &cw0, &lh0, &pl0, &pt0, &pr0);
+
+    win_edit_set_preview(g_edit, true);
+
+    /* typing is a no-op */
+    send_char(L'x');
+    ASSERT_TRUE(line_is(0, "alpha"));
+
+    /* click does not move the caret or select */
+    click_at_cell(1, 2.5);
+    BrdView v = cur_view();
+    ASSERT_EQ(0, v.caret_row);
+    ASSERT_EQ(0, v.caret_col);
+    ASSERT_FALSE(v.has_selection);
+
+    /* wheel does not scroll */
+    send_wheel(0, -240);
+    v = cur_view();
+    ASSERT_EQ(0, v.v_scroll);
+
+    /* Ctrl+wheel does not zoom */
+    send_wheel(MK_CONTROL, 240);
+    float cw1, lh1, pl1, pt1, pr1;
+    win_edit_debug_geometry(g_edit, g_doc, &cw1, &lh1, &pl1, &pt1, &pr1);
+    ASSERT_EQ(cw0, cw1);
+    ASSERT_EQ(lh0, lh1);
+
+    /* focus arms no blink timer: the caret stays hidden */
+    SendMessageW(g_edit, WM_SETFOCUS, 0, 0);
+    v = cur_view();
+    ASSERT_FALSE(v.caret_visible);
+    SendMessageW(g_edit, WM_KILLFOCUS, 0, 0);
+
+    win_edit_set_preview(g_edit, false);
+    SendMessageW(g_edit, WM_SETFOCUS, 0, 0);
+    v = cur_view();
+    ASSERT_TRUE(v.caret_visible);
+    SendMessageW(g_edit, WM_KILLFOCUS, 0, 0);
+}
+
 UTEST_STATE();
 int main(int argc, const char *const argv[])
 {

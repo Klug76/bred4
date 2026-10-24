@@ -794,6 +794,8 @@ static void undo_redo(EditState *st, bool redo)
 
 /* ── clipboard ─────────────────────────────────────────────────────── */
 
+/* Units the system clipboard text takes: every line terminator becomes
+ * a CRLF pair (the CF_UNICODETEXT convention), a lone LF or CR too. */
 static size_t utf16_units_of(const uint8_t *bytes, uint32_t len)
 {
     size_t units = 0;
@@ -803,7 +805,16 @@ static size_t utf16_units_of(const uint8_t *bytes, uint32_t len)
         uint32_t n = brd_wtf8_seq_len(bytes + off, len - off);
         if (!n) n = 1;
         off += n;
-        units += cp > 0xFFFFu ? 2u : 1u;
+        if (cp == 0x0Du || cp == 0x0Au) {
+            /* a CRLF pair in the stream is one terminator: skip both */
+            if (cp == 0x0Du && off < len && bytes[off] == 0x0A) {
+                uint32_t n2 = brd_wtf8_seq_len(bytes + off, len - off);
+                off += n2;
+            }
+            units += 2;
+        } else {
+            units += cp > 0xFFFFu ? 2u : 1u;
+        }
     }
     return units;
 }
@@ -959,6 +970,21 @@ static void copy_selection(EditState *st, bool cut)
                 uint32_t cp = brd_wtf8_cp_at(bytes + off, len - off);
                 uint32_t n8 = brd_wtf8_seq_len(bytes + off, len - off);
                 if (!n8) n8 = 1;
+                /* line terminators must land as CRLF (0x0D/0x0A bytes
+                 * appear only as terminators — safe to scan raw) */
+                if (cp == 0x0Du || cp == 0x0Au) {
+                    if (cp == 0x0Du && n8 == 1 && off + n8 < len
+                        && bytes[off + n8] == 0x0A) {
+                        uint32_t nlf = brd_wtf8_seq_len(bytes + off + n8,
+                                                        len - off - n8);
+                        off += n8 + nlf;
+                    } else {
+                        off += n8;
+                    }
+                    w[n++] = 0x0Du;
+                    w[n++] = 0x0Au;
+                    continue;
+                }
                 off += n8;
                 if (cp >= 0xD800u && cp <= 0xDFFFu) cp = 0xFFFDu;
                 if (cp > 0xFFFFu) {
@@ -1842,6 +1868,31 @@ static int row_from_cursor(EditState *st, int y)
 static LRESULT CALLBACK edit_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
 {
     EditState *st = (EditState *)GetWindowLongPtrW(wnd, GWLP_USERDATA);
+    if (st && st->preview) {
+        /* preview pane: render only — the open dialog shows a static
+         * page, no input of any kind reaches the document */
+        switch (msg) {
+        case WM_CHAR: case WM_UNICHAR: case WM_IME_CHAR:
+        case WM_KEYDOWN: case WM_KEYUP:
+        case WM_SYSKEYDOWN: case WM_SYSKEYUP: case WM_SYSCHAR:
+        case WM_LBUTTONDOWN: case WM_LBUTTONUP:
+        case WM_LBUTTONDBLCLK: case WM_MOUSEMOVE:
+        case WM_CAPTURECHANGED:
+        case WM_MOUSEWHEEL: case WM_VSCROLL: case WM_HSCROLL:
+            return 0;
+        case WM_SETFOCUS:
+            st->has_focus = true;
+            InvalidateRect(wnd, NULL, FALSE);
+            return 0;
+        case WM_KILLFOCUS:
+            st->has_focus = false;
+            return 0;
+        case WM_TIMER:
+            if (wp == TIMER_SCAN) scan_step_timer(st);
+            return 0;   /* blink/autoscroll timers are never armed */
+        }
+        /* paint, size, dpi, doc-apply run through the main switch */
+    }
     switch (msg) {
     case WM_NCCREATE:
         st = (EditState *)calloc(1, sizeof(EditState));
@@ -2300,6 +2351,9 @@ void win_edit_set_preview(HWND edit, bool on)
     st->preview = on;
     if (st->renderer) st->vt->set_gutter(st->renderer, !on);
     if (on) {
+        KillTimer(edit, TIMER_BLINK);
+        st->view.caret_visible = false;
+        st->dragging = false;
         st->view.h_scroll = 0;
         ShowScrollBar(edit, SB_BOTH, FALSE);
     } else {
@@ -2335,6 +2389,39 @@ void win_edit_copy_view(HWND dst, HWND src)
     clamp_scroll(d);
     update_scrollbar(d);
     InvalidateRect(dst, NULL, FALSE);
+}
+
+/* Reload As: bring back the pane's view against the reloaded document —
+ * scroll/caret/selection are clamped to the new geometry. Display
+ * settings and timers of the pane stay as they were. */
+void win_edit_restore_view(HWND edit, const BrdView *snapshot,
+                           int anchor_row, int anchor_col)
+{
+    EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
+    if (!st || !snapshot || !st->view.doc) return;
+
+    BrdView *v = &st->view;
+    BrdDoc *doc      = v->doc;
+    bool show_inv    = v->show_invisibles;
+    bool blink       = v->caret_visible;
+    bool overwrite   = v->overwrite;
+    bool crosshair   = v->show_crosshair;
+    *v = *snapshot;
+    v->doc             = doc;
+    v->show_invisibles = show_inv;
+    v->caret_visible   = blink;
+    v->overwrite       = overwrite;
+    v->show_crosshair  = crosshair;
+
+    st->anchor_row  = anchor_row;
+    st->anchor_col  = anchor_col;
+    st->banchor_row = anchor_row;
+    st->banchor_cell = (int32_t)brd_grid_cell_of_col(
+        doc, v->caret_row, (unsigned)v->caret_col);
+    goal_of_caret(st);
+    clamp_scroll(st);
+    update_scrollbar(st);
+    InvalidateRect(st->self, NULL, FALSE);
 }
 
 void win_edit_get_caret(HWND edit, int *out_line, int *out_col)
