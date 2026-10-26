@@ -42,6 +42,24 @@ void brd_view_set_block(BrdView *v, int r0, int c0, int r1, int c1)
     v->has_selection = true;
 }
 
+void brd_view_shift_rows(BrdView *v, int r0, int r1, const int8_t *deltas)
+{
+    if (!v || !deltas || r0 > r1) return;
+    int32_t  rows[3] = { v->caret_row, v->sel_row0, v->sel_row1 };
+    int32_t *cols[3] = { &v->caret_col, &v->sel_col0, &v->sel_col1 };
+    for (int i = 0; i < 3; i++) {
+        if (rows[i] < r0 || rows[i] > r1) continue;
+        int32_t c = *cols[i] + deltas[rows[i] - r0];
+        if (c < 0) c = 0;
+        if (v->doc) {
+            int32_t len = (int32_t)brd_doc_line_len(v->doc, rows[i]);
+            if (c > len) c = len;
+        }
+        *cols[i] = c;
+    }
+    v->caret_cell = -1;
+}
+
 /* Where a point (sr,sc) lands after the edit `ei` describes. Mirrors
  * edit_adjust_cursor of the split prototype: a single-line edit shifts
  * columns to the right of the edit point (clamping into the edit point,
@@ -56,6 +74,15 @@ static void apply_edit_point(int32_t sr, int32_t sc,
 {
     *nr = sr;
     *nc = sc;
+    if (ei->is_line_prefix) {
+        int far = ei->row + ei->delta_rows;
+        if (sr >= ei->row && sr <= far) {
+            int d = ei->line_deltas ? ei->line_deltas[sr - ei->row]
+                                    : ei->delta_cols;
+            *nc = sc + d;
+        }
+        return;
+    }
     if (!ei->is_range && ei->delta_rows == 0) {
         if (sr == ei->row && sc > ei->col) {
             *nc = sc + ei->delta_cols;
@@ -126,6 +153,17 @@ static void clamp_point(BrdDoc *doc, int32_t *row, int32_t *col)
     int len = (int)brd_doc_line_len(doc, *row);
     if (*col < 0) *col = 0;
     if (*col > len) *col = len;
+}
+
+void brd_view_apply_edit_point(BrdView *v, const BrdEditInfo *ei,
+                               int32_t *row, int32_t *col)
+{
+    if (!v || !ei || !row || !col) return;
+    int32_t nr, nc;
+    apply_edit_point(*row, *col, ei, &nr, &nc);
+    if (v->doc) clamp_point(v->doc, &nr, &nc);
+    *row = nr;
+    *col = nc;
 }
 
 /* set_caret keeps every created caret inside the document; the sibling's

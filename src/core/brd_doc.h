@@ -80,6 +80,11 @@ typedef struct {
                           * is_range == true. */
     int  split_col;     /* delta_rows != 0: the split/join column. */
     bool is_range;
+    bool is_line_prefix;        /* rows [row, row+delta_rows] shifted at
+                                 * col 0 by a per-row byte delta */
+    const int8_t *line_deltas;  /* is_line_prefix: signed delta per row;
+                                 * NULL => uniform delta_cols. Valid only
+                                 * during the synchronous notify call. */
 } BrdEditInfo;
 
 /* ── BrdDoc ────────────────────────────────────────────────────────── */
@@ -134,6 +139,10 @@ typedef struct { const uint8_t *ptr; uint32_t len; } BrdLineBytes;
 BrdLineBytes brd_doc_line_bytes(BrdDoc *doc, int row);
 uint32_t     brd_doc_line_len(BrdDoc *doc, int row);   /* bytes */
 
+/* Clamp col to the row's byte length and snap it back to the start of
+ * the grapheme cluster that contains it. Returns 0 for an invalid row. */
+uint32_t     brd_doc_snap_col(BrdDoc *doc, int row, uint32_t col);
+
 /* ── Single-line editing ───────────────────────────────────────────── */
 /* All functions fill *ei and report the new caret position. col/counts
  * are byte offsets/lengths; the platform computes cluster byte widths
@@ -180,6 +189,18 @@ bool brd_doc_insert_block(BrdDoc *doc, int row, uint32_t col,
                           const uint8_t *blob, uint32_t blob_len,
                           BrdEditInfo *ei, int *new_row, int *new_col);
 
+/* Indent/outdent every row in [r0, r1] as ONE history op:
+ *   indent  — insert one TAB at col 0;
+ *   outdent — remove one leading TAB, else up to BRD_TAB_SIZE spaces.
+ * deltas receives the signed byte change of every row (r1-r0+1 entries).
+ * Rows whose delta is 0 stay clean. caret_row/col describe the pane caret
+ * before the edit; the returned op stores the shifted caret for undo/redo
+ * fallbacks. Returns false (document untouched) when outdent removes
+ * nothing or a pre-allocation fails. */
+bool brd_doc_indent_range(BrdDoc *doc, int r0, int r1, bool outdent,
+                          int caret_row, int caret_col,
+                          int8_t *deltas, BrdEditInfo *ei);
+
 /* Enter: split line `row` at byte offset `col`. Head keeps [0,col) and
  * gets doc->paste_eol as its terminator; the new line at row+1 holds the
  * tail plus the ORIGINAL terminator of `row`. */
@@ -190,6 +211,9 @@ void brd_doc_enter(BrdDoc *doc, int row, int col,
 
 void brd_doc_undo_seal(BrdDoc *doc);
 void brd_doc_begin_group(BrdDoc *doc);
+/* pre (nullable): pane selection+caret BEFORE the edit, stored on the
+ * group's first entry for undo restore; no compact range. */
+void brd_doc_begin_group_pre(BrdDoc *doc, const BrdOpSelSnap *pre);
 void brd_doc_end_group(BrdDoc *doc);
 /* pre (nullable): pane selection+caret BEFORE the edit, stored on the
  * group's first entry for undo restore. */

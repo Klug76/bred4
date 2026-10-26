@@ -48,6 +48,12 @@ static inline uint8_t brd_gap_byte_at(const BrdGap *g, uint32_t i)
 
 /* Create a gap buffer pre-loaded with text[0..len-1]. text may be NULL. */
 BrdGap   *brd_gap_create(FloPool *pool, const uint8_t *text, uint32_t len);
+
+/* Create a gap buffer holding a then b; each part may be NULL/empty. */
+BrdGap   *brd_gap_create_parts(FloPool *pool,
+                               const uint8_t *a, uint32_t alen,
+                               const uint8_t *b, uint32_t blen);
+
 void      brd_gap_destroy(FloPool *pool, BrdGap *g);
 
 /* Insert len bytes at logical position pos (see CLIENT RULES for src). */

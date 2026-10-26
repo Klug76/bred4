@@ -1964,6 +1964,307 @@ UTEST(edit, PreviewModeGatesAllInput)
     SendMessageW(g_edit, WM_KILLFOCUS, 0, 0);
 }
 
+UTEST(Edit, TabSingleLineSelectionReplacesWithTab)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("abcdef");
+    win_edit_debug_set_selection(g_edit, 0, 1, 0, 3);
+    int hist_before = g_doc->hist.count;
+
+    send_char(L'\t');
+    ASSERT_TRUE(line_is(0, "a\tdef"));
+    ASSERT_TRUE(g_doc->hist.count > hist_before);
+    BrdView v = cur_view();
+    ASSERT_FALSE(v.has_selection);
+    ASSERT_EQ(0, v.caret_row);
+    ASSERT_EQ(2, v.caret_col);
+
+    exec(BRED4CMD_UNDO, false);                 /* one user action */
+    ASSERT_TRUE(line_is(0, "abcdef"));
+}
+
+UTEST(Edit, TabMultiLineIndentsAndUndoesAsOne)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("aaa\r\nbbb\r\nccc");
+    win_edit_debug_set_selection(g_edit, 0, 1, 1, 3);
+
+    send_char(L'\t');
+    ASSERT_TRUE(line_is(0, "\taaa"));
+    ASSERT_TRUE(line_is(1, "\tbbb"));
+    ASSERT_TRUE(line_is(2, "ccc"));
+    ASSERT_EQ(1, g_doc->hist.count);
+
+    BrdView v = cur_view();
+    ASSERT_TRUE(v.has_selection);
+    ASSERT_EQ(0, v.sel_row0); ASSERT_EQ(2, v.sel_col0);
+    ASSERT_EQ(1, v.sel_row1); ASSERT_EQ(4, v.sel_col1);
+    ASSERT_EQ(1, v.caret_row); ASSERT_EQ(4, v.caret_col);
+
+    exec(BRED4CMD_UNDO, false);
+    ASSERT_TRUE(line_is(0, "aaa"));
+    ASSERT_TRUE(line_is(1, "bbb"));
+    v = cur_view();
+    ASSERT_TRUE(v.has_selection);
+    ASSERT_EQ(1, v.sel_col0);
+    ASSERT_EQ(3, v.sel_col1);
+    ASSERT_EQ(3, v.caret_col);
+
+    exec(BRED4CMD_REDO, false);
+    ASSERT_TRUE(line_is(0, "\taaa"));
+    ASSERT_TRUE(line_is(1, "\tbbb"));
+    v = cur_view();
+    ASSERT_TRUE(v.has_selection);
+    ASSERT_EQ(2, v.sel_col0);
+    ASSERT_EQ(4, v.sel_col1);
+    ASSERT_EQ(4, v.caret_col);
+}
+
+UTEST(Edit, TabMultiLineEndAtColZeroSkipsLastRow)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("aaa\r\nbbb\r\nccc");
+    win_edit_debug_set_selection(g_edit, 0, 0, 1, 0);
+
+    send_char(L'\t');
+    ASSERT_TRUE(line_is(0, "\taaa"));
+    ASSERT_TRUE(line_is(1, "bbb"));
+    ASSERT_TRUE(line_is(2, "ccc"));
+
+    BrdView v = cur_view();
+    ASSERT_TRUE(v.has_selection);
+    ASSERT_EQ(0, v.sel_row0); ASSERT_EQ(1, v.sel_col0);
+    ASSERT_EQ(1, v.sel_row1); ASSERT_EQ(0, v.sel_col1);
+    ASSERT_EQ(1, v.caret_row); ASSERT_EQ(0, v.caret_col);
+}
+
+UTEST(Edit, TabMultiLineRtlKeepsDirection)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("aaa\r\nbbb\r\nccc");
+    win_edit_debug_set_selection(g_edit, 1, 2, 0, 1);
+
+    send_char(L'\t');
+    ASSERT_TRUE(line_is(0, "\taaa"));
+    ASSERT_TRUE(line_is(1, "\tbbb"));
+
+    BrdView v;
+    int ar, ac, br, bc;
+    win_edit_debug_selection(g_edit, &v, &ar, &ac, &br, &bc);
+    ASSERT_TRUE(v.has_selection);
+    ASSERT_EQ(0, v.sel_row0); ASSERT_EQ(2, v.sel_col0);
+    ASSERT_EQ(1, v.sel_row1); ASSERT_EQ(3, v.sel_col1);
+    ASSERT_EQ(0, v.caret_row); ASSERT_EQ(2, v.caret_col);
+    ASSERT_EQ(1, ar); ASSERT_EQ(3, ac);
+
+    exec(BRED4CMD_UNDO, false);
+    v = cur_view();
+    ASSERT_EQ(0, v.caret_row); ASSERT_EQ(1, v.caret_col);
+    ASSERT_EQ(1, v.sel_col0); ASSERT_EQ(2, v.sel_col1);
+}
+
+UTEST(Edit, OutdentMultiLineMixedPrefixes)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("\ta\r\n    b\r\n  c\r\nd");
+    win_edit_debug_set_selection(g_edit, 0, 0, 3, 1);
+
+    win_edit_debug_tab(g_edit, true);
+    ASSERT_TRUE(line_is(0, "a"));
+    ASSERT_TRUE(line_is(1, "b"));
+    ASSERT_TRUE(line_is(2, "c"));
+    ASSERT_TRUE(line_is(3, "d"));
+    ASSERT_EQ(1, g_doc->hist.count);
+
+    BrdView v = cur_view();
+    ASSERT_TRUE(v.has_selection);
+    ASSERT_EQ(0, v.sel_col0);
+    ASSERT_EQ(3, v.sel_row1); ASSERT_EQ(1, v.sel_col1);
+    ASSERT_EQ(3, v.caret_row); ASSERT_EQ(1, v.caret_col);
+
+    exec(BRED4CMD_UNDO, false);
+    ASSERT_TRUE(line_is(0, "\ta"));
+    ASSERT_TRUE(line_is(1, "    b"));
+    ASSERT_TRUE(line_is(2, "  c"));
+    ASSERT_TRUE(line_is(3, "d"));
+    v = cur_view();
+    ASSERT_EQ(0, v.sel_col0);
+    ASSERT_EQ(3, v.caret_row); ASSERT_EQ(1, v.sel_col1);
+}
+
+UTEST(Edit, OutdentSingleLineSelectionKept)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("    abc");
+    win_edit_debug_set_selection(g_edit, 0, 4, 0, 7);
+
+    win_edit_debug_tab(g_edit, true);
+    ASSERT_TRUE(line_is(0, "abc"));
+    ASSERT_EQ(1, g_doc->hist.count);
+
+    BrdView v;
+    int ar, ac, br, bc;
+    win_edit_debug_selection(g_edit, &v, &ar, &ac, &br, &bc);
+    ASSERT_TRUE(v.has_selection);
+    ASSERT_EQ(0, v.sel_col0);
+    ASSERT_EQ(3, v.sel_col1);
+    ASSERT_EQ(3, v.caret_col);
+    ASSERT_EQ(0, ar); ASSERT_EQ(0, ac);
+
+    exec(BRED4CMD_UNDO, false);
+    ASSERT_TRUE(line_is(0, "    abc"));
+    v = cur_view();
+    ASSERT_TRUE(v.has_selection);
+    ASSERT_EQ(4, v.sel_col0);
+    ASSERT_EQ(7, v.sel_col1);
+    ASSERT_EQ(7, v.caret_col);
+}
+
+UTEST(Edit, OutdentNoOpLeavesHistoryAlone)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("abc");
+    win_edit_debug_set_selection(g_edit, 0, 1, 0, 2);
+    int hist_before = g_doc->hist.count;
+
+    win_edit_debug_tab(g_edit, true);
+    ASSERT_EQ(hist_before, g_doc->hist.count);
+    ASSERT_TRUE(line_is(0, "abc"));
+    BrdView v = cur_view();
+    ASSERT_TRUE(v.has_selection);
+    ASSERT_EQ(1, v.sel_col0);
+    ASSERT_EQ(2, v.sel_col1);
+    ASSERT_EQ(2, v.caret_col);
+}
+
+UTEST(Edit, SplitSiblingIndentShiftsAndUndoRestores)
+{
+    ASSERT_TRUE(env_ensure2());
+    open_text("aaa\r\nbbb\r\nccc");
+    win_edit_debug_set_selection(g_edit2, 1, 1, 1, 1);
+    win_edit_debug_set_selection(g_edit, 0, 1, 1, 3);
+
+    send_char(L'\t');
+    BrdView s = cur_view_p(g_edit2);
+    ASSERT_EQ(1, s.caret_row);
+    ASSERT_EQ(2, s.caret_col);
+    ASSERT_FALSE(s.has_selection);
+
+    exec(BRED4CMD_UNDO, false);
+    s = cur_view_p(g_edit2);
+    ASSERT_EQ(1, s.caret_row);
+    ASSERT_EQ(1, s.caret_col);
+}
+
+UTEST(Edit, CtrlAAnchorsSelectionAtDocumentStart)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("abc\r\ndef");
+    win_edit_debug_set_selection(g_edit, 1, 2, 1, 2);
+
+    exec(BRED4CMD_SELECT_ALL, false);
+    BrdView v;
+    int ar, ac, br, bc;
+    win_edit_debug_selection(g_edit, &v, &ar, &ac, &br, &bc);
+    ASSERT_TRUE(v.has_selection);
+    ASSERT_EQ(0, ar); ASSERT_EQ(0, ac);
+    ASSERT_EQ(1, v.caret_row); ASSERT_EQ(3, v.caret_col);
+    ASSERT_EQ(0, v.sel_row0); ASSERT_EQ(0, v.sel_col0);
+    ASSERT_EQ(1, v.sel_row1); ASSERT_EQ(3, v.sel_col1);
+
+    exec(BRED4CMD_CHAR_LEFT, true);
+    v = cur_view();
+    ASSERT_TRUE(v.has_selection);
+    ASSERT_EQ(0, v.sel_row0); ASSERT_EQ(0, v.sel_col0);
+    ASSERT_EQ(1, v.sel_row1); ASSERT_EQ(2, v.sel_col1);
+    ASSERT_EQ(1, v.caret_row); ASSERT_EQ(2, v.caret_col);
+}
+
+UTEST(Edit, SplitSiblingAnchorFollowsEdit)
+{
+    ASSERT_TRUE(env_ensure2());
+    open_text("aaaa\r\nbbbb\r\ncccc");
+
+    win_edit_debug_set_selection(g_edit2, 1, 1, 1, 3);
+    win_edit_debug_set_selection(g_edit, 1, 0, 1, 0);
+    send_char('X');
+
+    BrdView s;
+    int ar, ac, br, bc;
+    win_edit_debug_selection(g_edit2, &s, &ar, &ac, &br, &bc);
+    ASSERT_TRUE(s.has_selection);
+    ASSERT_EQ(1, s.sel_row0); ASSERT_EQ(2, s.sel_col0);
+    ASSERT_EQ(1, s.sel_row1); ASSERT_EQ(4, s.sel_col1);
+    ASSERT_EQ(1, s.caret_row); ASSERT_EQ(4, s.caret_col);
+    ASSERT_EQ(1, ar); ASSERT_EQ(2, ac);
+
+    win_edit_exec_command(g_edit2, BRED4CMD_CHAR_LEFT, true);
+    s = cur_view_p(g_edit2);
+    ASSERT_TRUE(s.has_selection);
+    ASSERT_EQ(1, s.sel_row0); ASSERT_EQ(2, s.sel_col0);
+    ASSERT_EQ(1, s.sel_row1); ASSERT_EQ(3, s.sel_col1);
+    ASSERT_EQ(1, s.caret_row); ASSERT_EQ(3, s.caret_col);
+
+    open_text("aaaa\r\nbbbb\r\ncccc");
+    win_edit_debug_set_selection(g_edit2, 1, 3, 1, 1);
+    win_edit_debug_set_selection(g_edit, 1, 0, 1, 0);
+    send_char('X');
+
+    win_edit_debug_selection(g_edit2, &s, &ar, &ac, &br, &bc);
+    ASSERT_TRUE(s.has_selection);
+    ASSERT_EQ(1, s.sel_row0); ASSERT_EQ(2, s.sel_col0);
+    ASSERT_EQ(1, s.sel_row1); ASSERT_EQ(4, s.sel_col1);
+    ASSERT_EQ(1, s.caret_row); ASSERT_EQ(2, s.caret_col);
+    ASSERT_EQ(1, ar); ASSERT_EQ(4, ac);
+
+    win_edit_exec_command(g_edit2, BRED4CMD_CHAR_LEFT, true);
+    s = cur_view_p(g_edit2);
+    ASSERT_TRUE(s.has_selection);
+    ASSERT_EQ(1, s.sel_row0); ASSERT_EQ(1, s.sel_col0);
+    ASSERT_EQ(1, s.sel_row1); ASSERT_EQ(4, s.sel_col1);
+    ASSERT_EQ(1, s.caret_row); ASSERT_EQ(1, s.caret_col);
+}
+
+UTEST(Edit, RestoreViewKeepsCaretClearsSelection)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("abc\r\ndef\r\nghi");
+    win_edit_debug_set_selection(g_edit, 0, 1, 2, 2);
+    BrdView snap;
+    win_edit_debug_view(g_edit, &snap);
+    ASSERT_TRUE(snap.has_selection);
+
+    open_text("x");
+    win_edit_restore_view(g_edit, &snap);
+
+    BrdView v;
+    int ar, ac, br, bc;
+    win_edit_debug_selection(g_edit, &v, &ar, &ac, &br, &bc);
+    ASSERT_FALSE(v.has_selection);
+    ASSERT_EQ(0, v.caret_row); ASSERT_EQ(1, v.caret_col);
+    ASSERT_EQ(0, ar); ASSERT_EQ(1, ac);
+    ASSERT_EQ(1, win_edit_debug_goal(g_edit));
+}
+
+UTEST(Edit, RestoreViewSnapsToCluster)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("\xE4\xBD\xA0");                  /* 你, 3 bytes */
+
+    BrdView snap = { 0 };
+    snap.caret_row = 0;
+    snap.caret_col = 2;                         /* inside the cluster */
+    win_edit_restore_view(g_edit, &snap);
+
+    BrdView v;
+    int ar, ac, br, bc;
+    win_edit_debug_selection(g_edit, &v, &ar, &ac, &br, &bc);
+    ASSERT_FALSE(v.has_selection);
+    ASSERT_EQ(0, v.caret_row); ASSERT_EQ(0, v.caret_col);
+    ASSERT_EQ(0, ar); ASSERT_EQ(0, ac);
+    ASSERT_EQ(0, win_edit_debug_goal(g_edit));
+}
+
 UTEST_STATE();
 int main(int argc, const char *const argv[])
 {

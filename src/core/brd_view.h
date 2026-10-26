@@ -53,6 +53,11 @@ void brd_view_set_stream(BrdView *v, int arow, int acol, int brow, int bcol);
 /* two corners in cell coords; a degenerate point clears. */
 void brd_view_set_block(BrdView *v, int r0, int c0, int r1, int c1);
 
+/* Shift the caret and both stream-selection corners on rows [r0, r1] by
+ * the per-row signed byte delta (clamped to the line). A block selection
+ * must be dropped by the caller first. */
+void brd_view_shift_rows(BrdView *v, int r0, int r1, const int8_t *deltas);
+
 /* Sibling-pane sync (M4): apply to this non-active view an edit performed
  * in another pane of the same document. Pure byte-coordinate arithmetic
  * over the caret and the stream selection span (a block selection is
@@ -61,3 +66,9 @@ void brd_view_set_block(BrdView *v, int r0, int c0, int r1, int c1);
  * history; a sibling corrected by this function is not restored, it just
  * stays consistent with the document. */
 void brd_view_apply_edit(BrdView *v, const BrdEditInfo *ei);
+
+/* Map one document point through the same edit as brd_view_apply_edit
+ * (caret/span math + post-edit clamp). The platform uses it for
+ * EditState.anchor_*, which is not part of BrdView. */
+void brd_view_apply_edit_point(BrdView *v, const BrdEditInfo *ei,
+                               int32_t *row, int32_t *col);

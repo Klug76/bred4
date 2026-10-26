@@ -38,6 +38,15 @@ void brd_history_begin_group(BrdHistory *h)
     h->group_depth++;
 }
 
+void brd_history_begin_group_pre(BrdHistory *h, const BrdOpSelSnap *pre)
+{
+    if (h->group_depth == 0 && pre) {
+        h->pending_pre     = *pre;
+        h->pending_pre_set = true;
+    }
+    brd_history_begin_group(h);
+}
+
 void brd_history_begin_group_range(BrdHistory *h, int r0, int c0, int r1, int c1,
                                    bool is_insert, const BrdOpSelSnap *pre)
 {
@@ -163,6 +172,8 @@ bool brd_history_push(FloPool     *pool,
     op->merge_head_eol    = BRD_EOL_NONE;
     op->pre_sel           = (BrdOpSelSnap){0};
     op->post_sel          = (BrdOpSelSnap){0};
+    op->row1              = row;
+    op->prefix_insert     = false;
 
     if (h->group_depth == 0) {
         op->group_start = true;
@@ -212,6 +223,22 @@ bool brd_history_push_merge(FloPool *pool, BrdHistory *h,
                           NULL, 0, caret_rb, caret_cb, caret_ra, caret_ca))
         return false;
     h->ops[h->pos - 1].merge_head_eol = restore_head_eol;
+    return true;
+}
+
+bool brd_history_push_prefix(FloPool *pool, BrdHistory *h,
+                             int r0, int r1, bool insert,
+                             const uint8_t *text, uint32_t text_len,
+                             int caret_rb, int caret_cb,
+                             int caret_ra, int caret_ca)
+{
+    if (!brd_history_push(pool, h, BRD_OP_PREFIX_RANGE, r0, 0,
+                          text, text_len, caret_rb, caret_cb,
+                          caret_ra, caret_ca))
+        return false;
+    BrdUndoOp *op = &h->ops[h->pos - 1];
+    op->row1          = r1;
+    op->prefix_insert = insert;
     return true;
 }
 

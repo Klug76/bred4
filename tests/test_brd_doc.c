@@ -15,6 +15,7 @@
 #include "core/flo_pool.h"
 #include "core/brd_doc.h"
 #include "core/brd_grid.h"
+#include "core/brd_save.h"
 #include "core/brd_wtf8.h"
 #include "test_vmem.h"
 #include <string.h>
@@ -63,6 +64,28 @@ static BrdFile *make_file(const uint8_t *content, size_t len)
     buf[len]     = 0;
     buf[len + 1] = 0;
     return brd_file_from_mem(buf, len);
+}
+
+static BrdDoc *open_doc(FloPool *pool, const char *text, BrdFile **file_out)
+{
+    BrdFile *f = make_file((const uint8_t *)text, strlen(text));
+    BrdDoc *d = brd_doc_from_file(f, pool);
+    brd_grid_recompute_max_cells(d);
+    *file_out = f;
+    return d;
+}
+
+static bool doc_bytes_eq(BrdDoc *doc, const char *expected)
+{
+    BrdSaveOpts opts = { .encoding = BRD_ENC_UTF8,
+                         .eol_override = BRD_EOL_NONE, .bom = false };
+    size_t len = 0;
+    uint8_t *raw = brd_doc_serialize(doc, &opts, &len, NULL);
+    size_t elen = strlen(expected);
+    bool ok = (len == elen)
+           && (elen == 0 || (raw && memcmp(raw, expected, elen) == 0));
+    free(raw);
+    return ok;
 }
 
 static void type_text(BrdDoc *doc, int row, int *col, const char *text)
@@ -1792,6 +1815,253 @@ UTEST_F(DocFixture, InsertBlockMegaLineOneUndoStep)
     ASSERT_EQ(0, bytes);
     flo_self_test(storm_pool, false);
     flo_pool_destroy(storm_pool);
+}
+
+UTEST_F(DocFixture, SnapColToClusterBoundary)
+{
+    BrdDoc *doc = utest_fixture->doc;
+    BrdEditInfo ei;
+    int nr, nc;
+    const uint8_t text[] = "a\xE4\xBD\xA0" "b\xF0\x9F\x98\x80" "\tc";
+    brd_doc_insert_bytes(doc, 0, 0, text, (uint32_t)sizeof(text) - 1,
+                         &ei, &nr, &nc);
+
+    ASSERT_EQ((uint32_t)0,  brd_doc_snap_col(doc, 0, 0));
+    ASSERT_EQ((uint32_t)1,  brd_doc_snap_col(doc, 0, 1));
+    ASSERT_EQ((uint32_t)1,  brd_doc_snap_col(doc, 0, 2));
+    ASSERT_EQ((uint32_t)1,  brd_doc_snap_col(doc, 0, 3));
+    ASSERT_EQ((uint32_t)4,  brd_doc_snap_col(doc, 0, 4));
+    ASSERT_EQ((uint32_t)5,  brd_doc_snap_col(doc, 0, 5));
+    ASSERT_EQ((uint32_t)5,  brd_doc_snap_col(doc, 0, 8));
+    ASSERT_EQ((uint32_t)9,  brd_doc_snap_col(doc, 0, 9));
+    ASSERT_EQ((uint32_t)10, brd_doc_snap_col(doc, 0, 10));
+    ASSERT_EQ((uint32_t)11, brd_doc_snap_col(doc, 0, 11));
+    ASSERT_EQ((uint32_t)11, brd_doc_snap_col(doc, 0, 99));
+    ASSERT_EQ((uint32_t)0,  brd_doc_snap_col(doc, -1, 2));
+    ASSERT_EQ((uint32_t)0,  brd_doc_snap_col(doc, 5, 2));
+}
+
+/* ── bulk line-prefix (indent / outdent) ───────────────────────────── */
+
+UTEST_F(DocFixture, IndentRangeInsertsTabOnEveryRow)
+{
+    BrdDoc *doc = utest_fixture->doc;
+    BrdEditInfo ei;
+    int nr, nc;
+
+    brd_doc_insert_bytes(doc, 0, 0, (const uint8_t *)"a", 1, &ei, &nr, &nc);
+    brd_doc_enter(doc, 0, 1, &ei, &nr, &nc);
+    brd_doc_insert_bytes(doc, 1, 0, (const uint8_t *)"b", 1, &ei, &nr, &nc);
+    brd_doc_enter(doc, 1, 1, &ei, &nr, &nc);
+    ASSERT_EQ(3, doc->line_count);
+    int hist_before = doc->hist.count;
+
+    int8_t deltas[3] = { 0, 0, 0 };
+    ASSERT_TRUE(brd_doc_indent_range(doc, 0, 2, false, 0, 0, deltas, &ei));
+    ASSERT_EQ(1, deltas[0]);
+    ASSERT_EQ(1, deltas[1]);
+    ASSERT_EQ(1, deltas[2]);
+    ASSERT_TRUE(line_eq(doc, 0, "\ta"));
+    ASSERT_TRUE(line_eq(doc, 1, "\tb"));
+    ASSERT_TRUE(line_eq(doc, 2, "\t"));
+    ASSERT_EQ(3, doc->line_count);
+    ASSERT_EQ(BRD_EOL_CRLF, (int)brd_doc_line(doc, 0)->eol);
+    ASSERT_EQ(BRD_EOL_CRLF, (int)brd_doc_line(doc, 1)->eol);
+    ASSERT_EQ(BRD_EOL_NONE, (int)brd_doc_line(doc, 2)->eol);
+    ASSERT_EQ(hist_before + 1, doc->hist.count);
+    ASSERT_TRUE(ei.is_line_prefix);
+    ASSERT_EQ(0, ei.row);
+    ASSERT_EQ(2, ei.delta_rows);
+    ASSERT_EQ(1, ei.delta_cols);
+
+    BrdEditInfo uei;
+    int unr, unc;
+    bool more = true;
+    ASSERT_TRUE(brd_doc_undo(doc, &uei, &unr, &unc, &more, NULL, NULL));
+    ASSERT_FALSE(more);
+    ASSERT_TRUE(line_eq(doc, 0, "a"));
+    ASSERT_TRUE(line_eq(doc, 1, "b"));
+    ASSERT_TRUE(line_eq(doc, 2, ""));
+
+    more = true;
+    ASSERT_TRUE(brd_doc_redo(doc, &uei, &unr, &unc, &more, NULL, NULL));
+    ASSERT_FALSE(more);
+    ASSERT_TRUE(line_eq(doc, 0, "\ta"));
+    ASSERT_TRUE(line_eq(doc, 1, "\tb"));
+    ASSERT_TRUE(line_eq(doc, 2, "\t"));
+}
+
+UTEST(IndentRange, OutdentMixedPrefixesKeepsCleanRows)
+{
+    FloPool *pool = flo_pool_create(4, test_vmem_ops());
+    ASSERT_TRUE(pool != NULL);
+    BrdFile *f = NULL;
+    BrdDoc *doc = open_doc(pool, "\ta\n    b\n  c\nd", &f);
+    ASSERT_TRUE(doc != NULL);
+    for (int r = 0; r < 4; r++)
+        ASSERT_FALSE(brd_doc_line(doc, r)->flags & BRD_LF_ACTIVE);
+
+    int8_t deltas[4] = { 0, 0, 0, 0 };
+    BrdEditInfo ei;
+    ASSERT_TRUE(brd_doc_indent_range(doc, 0, 3, true, 0, 0, deltas, &ei));
+    ASSERT_EQ(-1, deltas[0]);
+    ASSERT_EQ(-4, deltas[1]);
+    ASSERT_EQ(-2, deltas[2]);
+    ASSERT_EQ(0, deltas[3]);
+    ASSERT_TRUE(line_eq(doc, 0, "a"));
+    ASSERT_TRUE(line_eq(doc, 1, "b"));
+    ASSERT_TRUE(line_eq(doc, 2, "c"));
+    ASSERT_TRUE(line_eq(doc, 3, "d"));
+    ASSERT_TRUE(brd_doc_line(doc, 0)->flags & BRD_LF_ACTIVE);
+    ASSERT_TRUE(brd_doc_line(doc, 1)->flags & BRD_LF_ACTIVE);
+    ASSERT_TRUE(brd_doc_line(doc, 2)->flags & BRD_LF_ACTIVE);
+    ASSERT_FALSE(brd_doc_line(doc, 3)->flags & BRD_LF_ACTIVE);
+    ASSERT_EQ(1, doc->hist.count);
+    ASSERT_TRUE(doc_bytes_eq(doc, "a\nb\nc\nd"));
+
+    BrdEditInfo uei;
+    int unr, unc;
+    bool more = true;
+    ASSERT_TRUE(brd_doc_undo(doc, &uei, &unr, &unc, &more, NULL, NULL));
+    ASSERT_FALSE(more);
+    ASSERT_TRUE(doc_bytes_eq(doc, "\ta\n    b\n  c\nd"));
+
+    more = true;
+    ASSERT_TRUE(brd_doc_redo(doc, &uei, &unr, &unc, &more, NULL, NULL));
+    ASSERT_FALSE(more);
+    ASSERT_TRUE(doc_bytes_eq(doc, "a\nb\nc\nd"));
+
+    brd_doc_close(doc);
+    brd_file_close(f);
+    size_t live = 0, bytes = 0;
+    flo_live_state(pool, &live, &bytes);
+    ASSERT_EQ(0, live);
+    ASSERT_EQ(0, bytes);
+    flo_self_test(pool, false);
+    flo_pool_destroy(pool);
+}
+
+UTEST_F(DocFixture, OutdentRangeNoOpLeavesHistoryAlone)
+{
+    BrdDoc *doc = utest_fixture->doc;
+    BrdEditInfo ei;
+    int nr, nc;
+    brd_doc_insert_bytes(doc, 0, 0, (const uint8_t *)"abc", 3,
+                         &ei, &nr, &nc);
+    int hist_before = doc->hist.count;
+
+    int8_t deltas[1] = { 42 };
+    ASSERT_FALSE(brd_doc_indent_range(doc, 0, 0, true, 0, 0, deltas, &ei));
+    ASSERT_EQ(hist_before, doc->hist.count);
+    ASSERT_EQ(42, deltas[0]);
+    ASSERT_TRUE(line_eq(doc, 0, "abc"));
+}
+
+UTEST_F(DocFixture, IndentRangeUpdatesCells)
+{
+    BrdDoc *doc = utest_fixture->doc;
+    BrdEditInfo ei;
+    int nr, nc;
+    brd_doc_insert_bytes(doc, 0, 0, (const uint8_t *)"x", 1, &ei, &nr, &nc);
+    ASSERT_EQ(1, brd_grid_line_cells(doc, 0));
+
+    int8_t deltas[1] = { 0 };
+    ASSERT_TRUE(brd_doc_indent_range(doc, 0, 0, false, 0, 0, deltas, &ei));
+    ASSERT_EQ(5, brd_grid_line_cells(doc, 0));
+    ASSERT_TRUE(doc->max_cells >= 5u);
+
+    ASSERT_TRUE(brd_doc_indent_range(doc, 0, 0, true, 0, 1, deltas, &ei));
+    ASSERT_EQ(1, brd_grid_line_cells(doc, 0));
+}
+
+UTEST(IndentRange, KeepsPerLineEol)
+{
+    FloPool *pool = flo_pool_create(4, test_vmem_ops());
+    ASSERT_TRUE(pool != NULL);
+    BrdFile *f = NULL;
+    BrdDoc *doc = open_doc(pool, "a\r\nb\nc\rd", &f);
+    ASSERT_TRUE(doc != NULL);
+
+    int8_t deltas[4] = { 0, 0, 0, 0 };
+    BrdEditInfo ei;
+    ASSERT_TRUE(brd_doc_indent_range(doc, 0, 3, false, 0, 0, deltas, &ei));
+    ASSERT_TRUE(doc_bytes_eq(doc, "\ta\r\n\tb\n\tc\r\td"));
+
+    BrdEditInfo uei;
+    int unr, unc;
+    bool more = true;
+    ASSERT_TRUE(brd_doc_undo(doc, &uei, &unr, &unc, &more, NULL, NULL));
+    ASSERT_FALSE(more);
+    ASSERT_TRUE(doc_bytes_eq(doc, "a\r\nb\nc\rd"));
+
+    brd_doc_close(doc);
+    brd_file_close(f);
+    size_t live = 0, bytes = 0;
+    flo_live_state(pool, &live, &bytes);
+    ASSERT_EQ(0, live);
+    ASSERT_EQ(0, bytes);
+    flo_self_test(pool, false);
+    flo_pool_destroy(pool);
+}
+
+UTEST(IndentRange, TenThousandRowsOneUndo)
+{
+    FloPool *pool = flo_pool_create(16, test_vmem_ops());
+    ASSERT_TRUE(pool != NULL);
+
+    int n = 10000;
+    uint8_t *buf = (uint8_t *)malloc((size_t)n * 2);
+    ASSERT_TRUE(buf != NULL);
+    for (int i = 0; i < n; i++) {
+        buf[2 * i]     = 'x';
+        buf[2 * i + 1] = '\n';
+    }
+    BrdFile *f = brd_file_from_mem(buf, (uint32_t)n * 2);
+    BrdDoc *doc = brd_doc_from_file(f, pool);
+    brd_grid_recompute_max_cells(doc);
+    ASSERT_EQ(n + 1, doc->line_count);
+
+    int8_t *deltas = (int8_t *)malloc((size_t)n);
+    ASSERT_TRUE(deltas != NULL);
+    BrdEditInfo ei;
+    ASSERT_TRUE(brd_doc_indent_range(doc, 0, n - 1, false, 0, 0,
+                                     deltas, &ei));
+    ASSERT_EQ(1, doc->hist.count);
+    ASSERT_TRUE(line_eq(doc, 0, "\tx"));
+    ASSERT_TRUE(line_eq(doc, n - 1, "\tx"));
+
+    BrdSaveOpts opts = { .encoding = BRD_ENC_UTF8,
+                         .eol_override = BRD_EOL_NONE, .bom = false };
+    size_t len = 0;
+    uint8_t *raw = brd_doc_serialize(doc, &opts, &len, NULL);
+    ASSERT_EQ((size_t)n * 3, len);
+    ASSERT_TRUE(raw[0] == '\t' && raw[1] == 'x' && raw[2] == '\n');
+    ASSERT_TRUE(raw[len - 3] == '\t' && raw[len - 2] == 'x'
+                && raw[len - 1] == '\n');
+    free(raw);
+
+    BrdEditInfo uei;
+    int unr, unc;
+    bool more = true;
+    ASSERT_TRUE(brd_doc_undo(doc, &uei, &unr, &unc, &more, NULL, NULL));
+    ASSERT_FALSE(more);
+    size_t ulen = 0;
+    uint8_t *uraw = brd_doc_serialize(doc, &opts, &ulen, NULL);
+    ASSERT_EQ((size_t)n * 2, ulen);
+    ASSERT_TRUE(uraw && uraw[0] == 'x' && uraw[1] == '\n');
+    free(uraw);
+    ASSERT_TRUE(line_eq(doc, 0, "x"));
+    ASSERT_TRUE(line_eq(doc, n - 1, "x"));
+
+    free(deltas);
+    brd_doc_close(doc);
+    brd_file_close(f);
+    size_t live = 0, bytes = 0;
+    flo_live_state(pool, &live, &bytes);
+    ASSERT_EQ(0, live);
+    ASSERT_EQ(0, bytes);
+    flo_self_test(pool, false);
+    flo_pool_destroy(pool);
 }
 
 UTEST_STATE();

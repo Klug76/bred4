@@ -374,6 +374,25 @@ uint32_t brd_doc_line_len(BrdDoc *doc, int row)
     return brd_doc_line_bytes(doc, row).len;
 }
 
+uint32_t brd_doc_snap_col(BrdDoc *doc, int row, uint32_t col)
+{
+    if (!doc || row < 0 || row >= doc->line_count) return 0;
+    BrdLineBytes lb = brd_doc_line_bytes(doc, row);
+    if (!lb.ptr || lb.len == 0) return 0;
+    if (col > lb.len) col = lb.len;
+
+    uint32_t off = 0, cell = 0;
+    while (off < col) {
+        BrdCluster c;
+        if (!brd_cluster_next(lb.ptr, lb.len, off, BRD_TAB_SIZE, cell, &c))
+            break;
+        if (off + c.byte_len > col) return off;
+        off += c.byte_len;
+        cell += c.cells;
+    }
+    return off;
+}
+
 /* ── single-line editing ───────────────────────────────────────────── */
 
 void brd_doc_insert_bytes(BrdDoc *doc, int row, int col,
@@ -959,6 +978,178 @@ bool brd_doc_insert_block(BrdDoc *doc, int row, uint32_t col,
     return ok;
 }
 
+/* Indent/outdent over a row range as ONE history op. The final line
+ * contents are built in fresh gap blocks before the first mutation, so a
+ * failed allocation leaves the document untouched. Rows whose delta is 0
+ * stay clean (outdent of a non-indented line). */
+bool brd_doc_indent_range(BrdDoc *doc, int r0, int r1, bool outdent,
+                          int caret_row, int caret_col,
+                          int8_t *deltas, BrdEditInfo *ei)
+{
+    if (!doc || !deltas || !ei) return false;
+    if (r0 < 0) r0 = 0;
+    if (r1 >= doc->line_count) r1 = doc->line_count - 1;
+    if (r0 > r1) return false;
+
+    int n = r1 - r0 + 1;
+    BrdGap **gaps = (BrdGap **)calloc((size_t)n, sizeof(*gaps));
+    if (!gaps) {
+        brd_oom_report("calloc", "brd_doc.indent.gaps",
+                       (size_t)n * sizeof(*gaps), NULL);
+        return false;
+    }
+
+    uint8_t *removed = NULL;
+    uint8_t *payload = NULL;
+    uint32_t payload_len = 0;
+
+    if (outdent) {
+        removed = (uint8_t *)calloc((size_t)n, 1);
+        if (!removed) {
+            brd_oom_report("calloc", "brd_doc.indent.removed", (size_t)n, NULL);
+            free(gaps);
+            return false;
+        }
+        uint32_t total = 0;
+        for (int i = 0; i < n; i++) {
+            BrdLineBytes lb = brd_doc_line_bytes(doc, r0 + i);
+            uint32_t cnt = 0;
+            if (lb.len > 0) {
+                if (lb.ptr[0] == 0x09) {
+                    cnt = 1;
+                } else {
+                    while (cnt < lb.len && cnt < BRD_TAB_SIZE
+                           && lb.ptr[cnt] == 0x20)
+                        cnt++;
+                }
+            }
+            removed[i] = (uint8_t)cnt;
+            total += cnt;
+        }
+        if (total == 0) {
+            free(removed);
+            free(gaps);
+            return false;
+        }
+
+        payload_len = (uint32_t)(2 * n) + total;
+        payload = (uint8_t *)malloc(payload_len);
+        if (!payload) {
+            brd_oom_report("malloc", "brd_doc.indent.payload", payload_len, NULL);
+            free(removed);
+            free(gaps);
+            return false;
+        }
+        uint32_t pos = (uint32_t)(2 * n);
+        for (int i = 0; i < n; i++) {
+            uint8_t cnt = removed[i];
+            payload[i] = cnt;
+            payload[(uint32_t)n + i] = (uint8_t)(int8_t)(-(int)cnt);
+            if (cnt) {
+                BrdLineBytes lb = brd_doc_line_bytes(doc, r0 + i);
+                memcpy(payload + pos, lb.ptr, cnt);
+                pos += cnt;
+            }
+        }
+    }
+
+    bool ok = true;
+    for (int i = 0; i < n && ok; i++) {
+        int r = r0 + i;
+        uint32_t skip = outdent ? removed[i] : 0;
+        if (outdent && skip == 0) {
+            deltas[i] = 0;
+            continue;
+        }
+        BrdLineBytes lb = brd_doc_line_bytes(doc, r);
+        const uint8_t *src = lb.ptr ? lb.ptr + skip : NULL;
+        uint32_t src_len = lb.len - skip;
+        uint8_t *tmp = NULL;
+
+        /* An active line's bytes may live in the pool; brd_gap_create_parts
+         * allocates there and can move them. Clean lines point into the
+         * file's malloc'd raw buffer and need no copy. */
+        if ((brd_doc_line(doc, r)->flags & BRD_LF_ACTIVE) && src_len) {
+            tmp = (uint8_t *)malloc(src_len);
+            if (!tmp) {
+                brd_oom_report("malloc", "brd_doc.indent.src", src_len, NULL);
+                ok = false;
+                break;
+            }
+            memcpy(tmp, src, src_len);
+            src = tmp;
+        }
+
+        if (outdent) {
+            deltas[i] = (int8_t)-(int)skip;
+            gaps[i] = brd_gap_create_parts(doc->pool, NULL, 0,
+                                           src, src_len);
+        } else {
+            deltas[i] = 1;
+            gaps[i] = brd_gap_create_parts(doc->pool,
+                                           (const uint8_t *)"\t", 1,
+                                           src, src_len);
+        }
+        free(tmp);
+        if (!gaps[i]) ok = false;
+    }
+
+    if (!ok) {
+        for (int i = 0; i < n; i++)
+            if (gaps[i]) brd_gap_destroy(doc->pool, gaps[i]);
+        free(gaps);
+        free(removed);
+        free(payload);
+        return false;
+    }
+
+    for (int i = 0; i < n; i++) {
+        if (!gaps[i]) continue;
+        int r = r0 + i;
+        BrdLine *line = brd_doc_line(doc, r);
+        if (line->flags & BRD_LF_ACTIVE)
+            brd_gap_destroy(doc->pool, line->gap);
+        line = brd_doc_line(doc, r);
+        line->gap = gaps[i];
+        line->flags |= BRD_LF_ACTIVE | BRD_LF_CELLS_STALE | BRD_LF_DERIV_STALE;
+        line->cells = BRD_CELLS_UNKNOWN;
+    }
+
+    doc->content_version++;
+    for (int i = 0; i < n; i++) {
+        if (deltas[i] == 0) continue;
+        cells_bump(doc, r0 + i,
+                   outdent ? 0u : (uint32_t)BRD_TAB_SIZE);
+    }
+
+    int cr = caret_row, cc = caret_col;
+    if (cr >= r0 && cr <= r1) {
+        cc += deltas[cr - r0];
+        int len = (int)brd_doc_line_len(doc, cr);
+        if (cc < 0) cc = 0;
+        if (cc > len) cc = len;
+    }
+
+    *ei = (BrdEditInfo){
+        .row = r0,
+        .col = 0,
+        .delta_rows = n - 1,
+        .delta_cols = outdent ? 0 : 1,
+        .is_line_prefix = true,
+        .line_deltas = deltas,
+    };
+
+    brd_history_push_prefix(doc->pool, &doc->hist, r0, r1, !outdent,
+                            payload, payload_len,
+                            caret_row, caret_col, cr, cc);
+    brd_history_seal(&doc->hist);
+
+    free(gaps);
+    free(removed);
+    free(payload);
+    return true;
+}
+
 void brd_doc_enter(BrdDoc *doc, int row, int col,
                    BrdEditInfo *ei, int *new_row, int *new_col)
 {
@@ -993,6 +1184,10 @@ void brd_doc_enter(BrdDoc *doc, int row, int col,
 
 void brd_doc_undo_seal(BrdDoc *doc)  { brd_history_seal(&doc->hist); }
 void brd_doc_begin_group(BrdDoc *doc){ brd_history_begin_group(&doc->hist); }
+void brd_doc_begin_group_pre(BrdDoc *doc, const BrdOpSelSnap *pre)
+{
+    brd_history_begin_group_pre(&doc->hist, pre);
+}
 void brd_doc_end_group(BrdDoc *doc)  { brd_history_end_group(&doc->hist); }
 void brd_doc_begin_group_range(BrdDoc *doc, int r0, int c0, int r1, int c1,
                                bool is_insert, const BrdOpSelSnap *pre)
@@ -1136,6 +1331,67 @@ bool brd_doc_undo(BrdDoc *doc, BrdEditInfo *ei, int *new_row, int *new_col,
         return true;
     }
 
+    if (op.type == BRD_OP_PREFIX_RANGE) {
+        int n = op.row1 - op.row + 1;
+        uint32_t plen = 0;
+        uint8_t *txt = payload_copy(&op, &plen);
+        bool ok = true;
+
+        if (op.prefix_insert) {
+            for (int r = op.row; r <= op.row1; r++) {
+                if (!activate_line(doc, r)) { ok = false; break; }
+                BrdLine *line = brd_doc_line(doc, r);
+                brd_gap_delete(line->gap, 0, 1);
+                brd_gap_shrink(doc->pool, line->gap);
+                touch_active_line(brd_doc_line(doc, r));
+            }
+        } else {
+            if (!txt || plen < (uint32_t)(2 * n)) {
+                ok = false;
+            }
+            uint32_t pos = (uint32_t)(2 * n);
+            for (int i = 0; ok && i < n; i++) {
+                uint8_t cnt = txt[i];
+                if (cnt) {
+                    int r = op.row + i;
+                    if (!activate_line(doc, r)) { ok = false; break; }
+                    BrdLine *line = brd_doc_line(doc, r);
+                    if (!brd_gap_insert_bytes(doc->pool, line->gap, 0,
+                                              txt + pos, cnt)) {
+                        ok = false;
+                        break;
+                    }
+                    touch_active_line(brd_doc_line(doc, r));
+                }
+                pos += cnt;
+            }
+        }
+        if (!ok) {
+            free(txt);
+            brd_history_undo_restore(&doc->hist);
+            return false;
+        }
+
+        doc->content_version++;
+        for (int i = 0; i < n; i++) {
+            uint8_t cnt = op.prefix_insert ? 1 : txt[i];
+            if (cnt) cells_bump(doc, op.row + i, 0);
+        }
+        free(txt);
+        *new_row = op.caret_row_before;
+        *new_col = op.caret_col_before;
+        *ei = (BrdEditInfo){
+            .row = op.row, .col = 0, .delta_rows = n - 1,
+            .is_line_prefix = true,
+        };
+        if (op.prefix_insert) {
+            ei->delta_cols = -1;
+        } else {
+            ei->line_deltas = (const int8_t *)*op.text_handle;
+        }
+        return true;
+    }
+
     if (!activate_line(doc, op.row)) {
         brd_history_undo_restore(&doc->hist);
         return false;
@@ -1172,11 +1428,13 @@ bool brd_doc_undo(BrdDoc *doc, BrdEditInfo *ei, int *new_row, int *new_col,
     *new_row = op.caret_row_before;
     *new_col = op.caret_col_before;
 
-    ei->row        = op.row;
-    ei->col        = op.col;
-    ei->delta_rows = 0;
-    ei->delta_cols = (op.type == BRD_OP_INSERT) ? -(int)op.text_len
-                                                 : (int)op.text_len;
+    *ei = (BrdEditInfo){
+        .row        = op.row,
+        .col        = op.col,
+        .delta_rows = 0,
+        .delta_cols = (op.type == BRD_OP_INSERT) ? -(int)op.text_len
+                                                 : (int)op.text_len,
+    };
     return true;
 }
 
@@ -1275,6 +1533,64 @@ bool brd_doc_redo(BrdDoc *doc, BrdEditInfo *ei, int *new_row, int *new_col,
         return true;
     }
 
+    if (op.type == BRD_OP_PREFIX_RANGE) {
+        int n = op.row1 - op.row + 1;
+        uint32_t plen = 0;
+        uint8_t *txt = payload_copy(&op, &plen);
+        bool ok = true;
+
+        if (op.prefix_insert) {
+            for (int r = op.row; r <= op.row1; r++) {
+                if (!activate_line(doc, r)) { ok = false; break; }
+                BrdLine *line = brd_doc_line(doc, r);
+                if (!brd_gap_insert_bytes(doc->pool, line->gap, 0,
+                                          (const uint8_t *)"\t", 1)) {
+                    ok = false;
+                    break;
+                }
+                touch_active_line(brd_doc_line(doc, r));
+            }
+        } else {
+            if (!txt || plen < (uint32_t)(2 * n)) ok = false;
+            for (int i = 0; ok && i < n; i++) {
+                uint8_t cnt = txt[i];
+                if (cnt) {
+                    int r = op.row + i;
+                    if (!activate_line(doc, r)) { ok = false; break; }
+                    BrdLine *line = brd_doc_line(doc, r);
+                    brd_gap_delete(line->gap, 0, cnt);
+                    brd_gap_shrink(doc->pool, line->gap);
+                    touch_active_line(brd_doc_line(doc, r));
+                }
+            }
+        }
+        if (!ok) {
+            free(txt);
+            brd_history_redo_restore(&doc->hist);
+            return false;
+        }
+
+        doc->content_version++;
+        for (int i = 0; i < n; i++) {
+            uint8_t cnt = op.prefix_insert ? 1 : txt[i];
+            if (cnt) cells_bump(doc, op.row + i, 0);
+        }
+        free(txt);
+        *new_row = op.caret_row_after;
+        *new_col = op.caret_col_after;
+        *ei = (BrdEditInfo){
+            .row = op.row, .col = 0, .delta_rows = n - 1,
+            .is_line_prefix = true,
+        };
+        if (op.prefix_insert) {
+            ei->delta_cols = 1;
+        } else {
+            const uint8_t *p = (const uint8_t *)*op.text_handle;
+            ei->line_deltas = (const int8_t *)(p + n);
+        }
+        return true;
+    }
+
     if (!activate_line(doc, op.row)) {
         brd_history_redo_restore(&doc->hist);
         return false;
@@ -1311,11 +1627,13 @@ bool brd_doc_redo(BrdDoc *doc, BrdEditInfo *ei, int *new_row, int *new_col,
     *new_row = op.caret_row_after;
     *new_col = op.caret_col_after;
 
-    ei->row        = op.row;
-    ei->col        = op.col;
-    ei->delta_rows = 0;
-    ei->delta_cols = (op.type == BRD_OP_INSERT) ? (int)op.text_len
-                                                 : -(int)op.text_len;
+    *ei = (BrdEditInfo){
+        .row        = op.row,
+        .col        = op.col,
+        .delta_rows = 0,
+        .delta_cols = (op.type == BRD_OP_INSERT) ? (int)op.text_len
+                                                 : -(int)op.text_len,
+    };
     return true;
 }
 

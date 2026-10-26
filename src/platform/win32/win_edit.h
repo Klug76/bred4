@@ -96,11 +96,9 @@ void win_edit_set_doc(HWND edit, BrdDoc *doc);
  * (invisibles, overwrite, crosshair) and blink phase. */
 void win_edit_copy_view(HWND dst, HWND src);
 
-/* Reload As: apply a saved snapshot of this pane's view against the
- * reloaded document; scroll/caret/selection are clamped, display
- * settings stay. */
-void win_edit_restore_view(HWND edit, const BrdView *snapshot,
-                           int anchor_row, int anchor_col);
+/* Reload As: keep the pane's scroll and caret against the reloaded
+ * document; the selection is cleared. Display settings stay. */
+void win_edit_restore_view(HWND edit, const BrdView *snapshot);
 
 /* Current caret, display 1-based Ln/Col (Col counts characters, not
  * bytes). */
@@ -135,6 +133,26 @@ uint8_t *win_edit_fake_clipboard_copy(uint32_t *out_len);
 
 /* Copy of the pane's view state (headless tests). */
 void win_edit_debug_view(HWND edit, BrdView *out);
+
+/* Install an exact stream selection (anchor -> caret) and caret. */
+void win_edit_debug_set_selection(HWND edit, int anchor_row, int anchor_col,
+                                  int caret_row, int caret_col);
+
+/* Install an exact block selection (anchor corner -> active caret). */
+void win_edit_debug_set_block(HWND edit, int anchor_row, int anchor_cell,
+                              int caret_row, int caret_cell);
+
+/* View plus the platform-only anchors (selection direction). */
+void win_edit_debug_selection(HWND edit, BrdView *out_view,
+                              int *out_anchor_row, int *out_anchor_col,
+                              int *out_banchor_row, int *out_banchor_cell);
+
+/* Dispatch through the real hotkey table / WM_CHAR Tab branch. */
+void win_edit_debug_hotkey(HWND edit, UINT vk, bool ctrl, bool alt, bool shift);
+void win_edit_debug_tab(HWND edit, bool shift);
+
+/* Current sticky vertical goal cell. */
+int32_t win_edit_debug_goal(HWND edit);
 
 /* Geometry of the pane's renderer (headless tests). */
 void win_edit_debug_geometry(HWND edit, BrdDoc *doc,

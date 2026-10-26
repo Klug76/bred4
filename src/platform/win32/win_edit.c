@@ -562,32 +562,84 @@ static void type_enter(EditState *st)
     notify_doc_changed(st, &ei);
 }
 
-/* Shift+Tab: outdent the caret line by one step (a whole TAB, or up to
- * tab_size leading spaces). Selection is dropped. */
-static void outdent_line(EditState *st)
+/* Tab over a multi-line selection indent every touched row; Shift+Tab
+ * outdents them. One bulk doc op, one history entry, one notification. */
+static void indent_lines(EditState *st, bool outdent)
 {
     BrdView *v = &st->view;
     BrdDoc *doc = v->doc;
     if (!doc) return;
     drop_block(st);
-    brd_view_clear_selection(v);
 
-    int row = v->caret_row;
-    BrdLineBytes lb = brd_doc_line_bytes(doc, row);
-    int ndel = 0;
-    if (lb.len > 0 && lb.ptr[0] == 0x09) {
-        ndel = 1;
+    int r0, r1;
+    if (v->has_selection && v->sel_mode == BRD_SEL_STREAM) {
+        r0 = v->sel_row0;
+        r1 = (v->sel_col1 > 0) ? v->sel_row1 : v->sel_row1 - 1;
+        if (r1 < r0) r1 = r0;
     } else {
-        while (ndel < (int)lb.len && ndel < BRD_TAB_SIZE
-               && lb.ptr[ndel] == 0x20)
-            ndel++;
+        r0 = r1 = v->caret_row;
     }
-    if (ndel == 0) return;
 
+    if (outdent) {
+        bool any = false;
+        for (int r = r0; r <= r1 && !any; r++) {
+            BrdLineBytes lb = brd_doc_line_bytes(doc, r);
+            if (lb.len > 0 && (lb.ptr[0] == 0x09 || lb.ptr[0] == 0x20))
+                any = true;
+        }
+        if (!any) return;
+    }
+
+    int n = r1 - r0 + 1;
+    int8_t *deltas = (int8_t *)malloc((size_t)n);
+    if (!deltas) {
+        brd_oom_report("malloc", "win_edit.indent.deltas", (size_t)n, NULL);
+        return;
+    }
+
+    int caret_row = v->caret_row, caret_col = v->caret_col;
+    BrdOpSelSnap pre = sel_snap_of(st);
     BrdEditInfo ei;
-    brd_doc_delete_fwd(doc, row, 0, ndel, &ei);
-    after_edit(st, row, 0);
+    brd_doc_begin_group_pre(doc, &pre);
+    bool ok = brd_doc_indent_range(doc, r0, r1, outdent,
+                                   caret_row, caret_col, deltas, &ei);
+    brd_doc_end_group(doc);
+    if (!ok) {
+        free(deltas);
+        return;
+    }
+
+    if (st->anchor_row >= r0 && st->anchor_row <= r1) {
+        int arow = st->anchor_row;
+        int acol = st->anchor_col + deltas[arow - r0];
+        int len = (int)brd_doc_line_len(doc, arow);
+        if (acol < 0) acol = 0;
+        if (acol > len) acol = len;
+        st->anchor_col = acol;
+    }
+    brd_view_shift_rows(v, r0, r1, deltas);
+    after_edit(st, v->caret_row, v->caret_col);
+
+    BrdOpSelSnap post = sel_snap_of(st);
+    brd_doc_group_post_sel(doc, &post);
+
     notify_doc_changed(st, &ei);
+    free(deltas);
+}
+
+static void handle_tab(EditState *st, bool shift)
+{
+    BrdView *v = &st->view;
+    if (shift) {
+        indent_lines(st, true);
+        return;
+    }
+    if (v->has_selection && v->sel_mode == BRD_SEL_STREAM
+        && v->sel_row0 != v->sel_row1) {
+        indent_lines(st, false);
+        return;
+    }
+    type_cp(st, 0x09);
 }
 
 /* ── backspace / delete ────────────────────────────────────────────── */
@@ -750,7 +802,7 @@ static void undo_redo(EditState *st, bool redo)
                            bool *, BrdGroupRange *, BrdOpSelSnap *);
     StepFn step = redo ? brd_doc_redo : brd_doc_undo;
 
-    BrdEditInfo ei;
+    BrdEditInfo ei = { 0 };
     int nr = 0, nc = 0;
     bool more = false;
     BrdGroupRange range;
@@ -760,6 +812,18 @@ static void undo_redo(EditState *st, bool redo)
     while (more)
         step(doc, &ei, &nr, &nc, &more, &range, &snap);
     brd_doc_undo_seal(doc);
+
+    /* Notify before the local restore: a line-prefix op's line_deltas
+     * may point into the history payload, and restore/finish can touch
+     * the pool. One notification for the whole group; undo runs the
+     * group's store direction backwards, redo runs it forwards. */
+    if (range.has_range) {
+        notify_range_changed(st, range.row0, range.col0, range.row1,
+                             range.col1,
+                             redo ? range.is_insert : !range.is_insert);
+    } else {
+        notify_doc_changed(st, &ei);
+    }
 
     /* The recorded pane state wins; without one (snapshot-less push
      * paths, commands that dropped the selection) fall back to the
@@ -778,17 +842,8 @@ static void undo_redo(EditState *st, bool redo)
         }
         brd_view_clear_selection(&st->view);
         after_edit(st, nr, nc);
-    }
-
-    /* One notification for the whole group; undo runs the group's store
-     * direction backwards, redo runs it forwards (the insert case of a
-     * future multi-line paste then works without rethinking). */
-    if (range.has_range) {
-        notify_range_changed(st, range.row0, range.col0, range.row1,
-                             range.col1,
-                             redo ? range.is_insert : !range.is_insert);
-    } else {
-        notify_doc_changed(st, &ei);
+        st->anchor_row = st->view.caret_row;
+        st->anchor_col = st->view.caret_col;
     }
     goal_of_caret(st);
 }
@@ -1523,6 +1578,8 @@ static void edit_exec(EditState *st, WinEditCmd cmd, bool extend)
         BrdView *v = &st->view;
         if (!v->doc) return;
         drop_block(st);
+        st->anchor_row = 0;
+        st->anchor_col = 0;
         /* everything including the file's final EOL: the trailing empty
          * line is part of the document (as in VS Code) */
         int last = v->doc->line_count - 1;
@@ -1536,7 +1593,7 @@ static void edit_exec(EditState *st, WinEditCmd cmd, bool extend)
         InvalidateRect(st->self, NULL, FALSE);
         return;
     case BRED4CMD_OUTDENT:
-        outdent_line(st);
+        indent_lines(st, true);
         return;
     case BRED4CMD_TOGGLE_OVERWRITE:
         st->view.overwrite = !st->view.overwrite;
@@ -2240,10 +2297,7 @@ static LRESULT CALLBACK edit_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         }
         if (ch == 0x09) {
             bool outdent = GetKeyState(VK_SHIFT) < 0;
-            if (outdent)
-                edit_exec(st, BRED4CMD_OUTDENT, false);
-            else
-                type_cp(st, 0x09);
+            handle_tab(st, outdent);
             if (!st->headless) {
                 char sbuf[160];
                 win_log(WIN_LOG_INFO, "key: %sTab%s",
@@ -2276,7 +2330,12 @@ static LRESULT CALLBACK edit_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         if (st->view.doc) {
             /* another pane edited the shared document: correct this
              * pane's caret/selection; scroll only clamps in place */
-            brd_view_apply_edit(&st->view, (const BrdEditInfo *)lp);
+            const BrdEditInfo *ei = (const BrdEditInfo *)lp;
+            int32_t ar = st->anchor_row, ac = st->anchor_col;
+            brd_view_apply_edit(&st->view, ei);
+            brd_view_apply_edit_point(&st->view, ei, &ar, &ac);
+            st->anchor_row = ar;
+            st->anchor_col = ac;
             goal_of_caret(st);
             clamp_scroll(st);
             update_scrollbar(st);
@@ -2383,6 +2442,10 @@ void win_edit_set_doc(HWND edit, BrdDoc *doc)
     st->wheel_zoom_acc  = 0;
     st->wheel_lines_acc = 0;
     st->wheel_cells_acc = 0;
+    st->anchor_row    = 0;
+    st->anchor_col    = 0;
+    st->banchor_row   = 0;
+    st->banchor_cell  = 0;
     clamp_scroll(st);
     update_scrollbar(st);
     InvalidateRect(edit, NULL, FALSE);
@@ -2439,8 +2502,7 @@ void win_edit_copy_view(HWND dst, HWND src)
 /* Reload As: bring back the pane's view against the reloaded document —
  * scroll/caret/selection are clamped to the new geometry. Display
  * settings and timers of the pane stay as they were. */
-void win_edit_restore_view(HWND edit, const BrdView *snapshot,
-                           int anchor_row, int anchor_col)
+void win_edit_restore_view(HWND edit, const BrdView *snapshot)
 {
     EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
     if (!st || !snapshot || !st->view.doc) return;
@@ -2451,20 +2513,31 @@ void win_edit_restore_view(HWND edit, const BrdView *snapshot,
     bool blink       = v->caret_visible;
     bool overwrite   = v->overwrite;
     bool crosshair   = v->show_crosshair;
+
+    int row = snapshot->caret_row;
+    if (row < 0) row = 0;
+    if (row >= doc->line_count) row = doc->line_count - 1;
+    int col = snapshot->caret_col < 0
+        ? 0
+        : (int)brd_doc_snap_col(doc, row, (uint32_t)snapshot->caret_col);
+
     *v = *snapshot;
     v->doc             = doc;
     v->show_invisibles = show_inv;
     v->caret_visible   = blink;
     v->overwrite       = overwrite;
     v->show_crosshair  = crosshair;
+    brd_view_clear_selection(v);
+    set_caret(st, row, col, true);
 
-    st->anchor_row  = anchor_row;
-    st->anchor_col  = anchor_col;
-    st->banchor_row = anchor_row;
+    st->anchor_row  = v->caret_row;
+    st->anchor_col  = v->caret_col;
+    st->banchor_row = v->caret_row;
     st->banchor_cell = (int32_t)brd_grid_cell_of_col(
         doc, v->caret_row, (unsigned)v->caret_col);
     goal_of_caret(st);
     clamp_scroll(st);
+    if (st->has_focus) ensure_caret_visible(st);
     update_scrollbar(st);
     InvalidateRect(st->self, NULL, FALSE);
 }
@@ -2548,6 +2621,91 @@ void win_edit_debug_view(HWND edit, BrdView *out)
 {
     EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
     if (st) *out = st->view;
+}
+
+void win_edit_debug_set_selection(HWND edit, int anchor_row, int anchor_col,
+                                  int caret_row, int caret_col)
+{
+    EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
+    if (!st || !st->view.doc) return;
+    BrdDoc *doc = st->view.doc;
+
+    if (anchor_row < 0) anchor_row = 0;
+    if (anchor_row >= doc->line_count) anchor_row = doc->line_count - 1;
+    int alen = (int)brd_doc_line_len(doc, anchor_row);
+    if (anchor_col < 0) anchor_col = 0;
+    if (anchor_col > alen) anchor_col = alen;
+
+    if (caret_row < 0) caret_row = 0;
+    if (caret_row >= doc->line_count) caret_row = doc->line_count - 1;
+    int clen = (int)brd_doc_line_len(doc, caret_row);
+    if (caret_col < 0) caret_col = 0;
+    if (caret_col > clen) caret_col = clen;
+
+    st->anchor_row = anchor_row;
+    st->anchor_col = anchor_col;
+    brd_view_set_stream(&st->view, anchor_row, anchor_col,
+                        caret_row, caret_col);
+    set_caret(st, caret_row, caret_col, true);
+    goal_of_caret(st);
+    clamp_scroll(st);
+    update_scrollbar(st);
+    InvalidateRect(edit, NULL, FALSE);
+}
+
+void win_edit_debug_set_block(HWND edit, int anchor_row, int anchor_cell,
+                              int caret_row, int caret_cell)
+{
+    EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
+    if (!st || !st->view.doc) return;
+    BrdDoc *doc = st->view.doc;
+
+    if (anchor_row < 0) anchor_row = 0;
+    if (anchor_row >= doc->line_count) anchor_row = doc->line_count - 1;
+    if (anchor_cell < 0) anchor_cell = 0;
+    if (caret_row < 0) caret_row = 0;
+    if (caret_row >= doc->line_count) caret_row = doc->line_count - 1;
+    if (caret_cell < 0) caret_cell = 0;
+
+    st->banchor_row  = anchor_row;
+    st->banchor_cell = anchor_cell;
+    brd_view_set_block(&st->view, anchor_row, anchor_cell,
+                       caret_row, caret_cell);
+    block_set_active(st, caret_row, caret_cell);
+    clamp_scroll(st);
+    update_scrollbar(st);
+    InvalidateRect(edit, NULL, FALSE);
+}
+
+void win_edit_debug_selection(HWND edit, BrdView *out_view,
+                              int *out_anchor_row, int *out_anchor_col,
+                              int *out_banchor_row, int *out_banchor_cell)
+{
+    EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
+    if (!st) return;
+    if (out_view)       *out_view = st->view;
+    if (out_anchor_row) *out_anchor_row = st->anchor_row;
+    if (out_anchor_col) *out_anchor_col = st->anchor_col;
+    if (out_banchor_row)  *out_banchor_row = st->banchor_row;
+    if (out_banchor_cell) *out_banchor_cell = st->banchor_cell;
+}
+
+void win_edit_debug_hotkey(HWND edit, UINT vk, bool ctrl, bool alt, bool shift)
+{
+    EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
+    if (st) exec_hotkey(st, vk, ctrl, alt, shift);
+}
+
+void win_edit_debug_tab(HWND edit, bool shift)
+{
+    EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
+    if (st) handle_tab(st, shift);
+}
+
+int32_t win_edit_debug_goal(HWND edit)
+{
+    EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
+    return st ? st->goal_cell : 0;
 }
 
 void win_edit_debug_geometry(HWND edit, BrdDoc *doc,

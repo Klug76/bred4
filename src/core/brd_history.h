@@ -97,6 +97,13 @@ typedef enum {
                                * tail copy instead of a split per line).
                                * undo re-deletes the inserted range,
                                * redo re-inserts it. */
+    BRD_OP_PREFIX_RANGE = 7,  /* bulk line-prefix edit over [row, row1]:
+                               * prefix_insert=true  — one TAB inserted at
+                               *   col 0 of every row;
+                               * prefix_insert=false — per-row leading
+                               *   whitespace removed (payload: counts +
+                               *   removed bytes).
+                               * One undo action for the whole range. */
 } BrdOpType;
 
 typedef struct {
@@ -125,6 +132,9 @@ typedef struct {
     BrdOpSelSnap post_sel;           /* pane state after the edit (set by
                                        * set_group_post); redo restores it
                                        * when has_sel */
+    int        row1;                 /* BRD_OP_PREFIX_RANGE: last row      */
+    bool       prefix_insert;        /* BRD_OP_PREFIX_RANGE: indent vs
+                                       * outdent                           */
 } BrdUndoOp;
 
 typedef struct {
@@ -151,6 +161,9 @@ void brd_history_free(FloPool *pool, BrdHistory *h);
 void brd_history_seal(BrdHistory *h);
 
 void brd_history_begin_group(BrdHistory *h);
+/* Same as begin_group, plus a pre-edit pane snapshot for undo restore.
+ * Use when the group needs no compact range. */
+void brd_history_begin_group_pre(BrdHistory *h, const BrdOpSelSnap *pre);
 void brd_history_end_group(BrdHistory *h);
 
 void brd_history_begin_group_range(BrdHistory *h, int r0, int c0, int r1, int c1,
@@ -173,6 +186,14 @@ bool brd_history_push(FloPool     *pool,
 
 bool brd_history_push_merge(FloPool *pool, BrdHistory *h,
                              int row, int col, BrdEol restore_head_eol,
+                             int caret_rb, int caret_cb,
+                             int caret_ra, int caret_ca);
+
+/* Push a BRD_OP_PREFIX_RANGE over rows [r0, r1]. text/text_len carry the
+ * outdent payload (per-row counts + removed bytes); NULL for indent. */
+bool brd_history_push_prefix(FloPool *pool, BrdHistory *h,
+                             int r0, int r1, bool insert,
+                             const uint8_t *text, uint32_t text_len,
                              int caret_rb, int caret_cb,
                              int caret_ra, int caret_ca);
 

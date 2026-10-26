@@ -323,4 +323,106 @@ UTEST(BrdView, ApplyEditDropsBlockSelection)
     ASSERT_EQ((int64_t)-1, v.caret_cell);
 }
 
+UTEST(BrdView, ShiftRowsMovesCaretAndSelection)
+{
+    BrdView v;
+    memset(&v, 0, sizeof v);
+    brd_view_set_stream(&v, 0, 1, 2, 4);
+    v.caret_row = 2; v.caret_col = 4; v.caret_cell = 9;
+
+    int8_t d[3] = { +1, 0, -2 };
+    brd_view_shift_rows(&v, 0, 2, d);
+    ASSERT_EQ((int64_t)2, v.sel_col0);
+    ASSERT_EQ((int64_t)2, v.sel_col1);
+    ASSERT_EQ((int64_t)2, v.caret_col);
+    ASSERT_EQ((int64_t)-1, v.caret_cell);
+
+    int8_t neg[1] = { -5 };
+    v.caret_row = 0; v.caret_col = 3;
+    brd_view_shift_rows(&v, 0, 0, neg);
+    ASSERT_EQ((int64_t)0, v.caret_col);
+}
+
+UTEST(BrdView, ApplyEditLinePrefixShiftsPerRow)
+{
+    BrdView v;
+    memset(&v, 0, sizeof v);
+    brd_view_set_stream(&v, 0, 2, 2, 5);
+    v.caret_row = 2; v.caret_col = 5;
+
+    int8_t d[3] = { +1, 0, -2 };
+    BrdEditInfo ei = { .row = 0, .delta_rows = 2,
+                       .is_line_prefix = true, .line_deltas = d };
+    brd_view_apply_edit(&v, &ei);
+    ASSERT_EQ((int64_t)3, v.sel_col0);
+    ASSERT_EQ((int64_t)3, v.sel_col1);
+    ASSERT_EQ((int64_t)3, v.caret_col);
+
+    memset(&v, 0, sizeof v);
+    v.caret_row = 1; v.caret_col = 0;
+    BrdEditInfo uniform = { .row = 0, .delta_rows = 1,
+                            .delta_cols = 1, .is_line_prefix = true };
+    brd_view_apply_edit(&v, &uniform);
+    ASSERT_EQ((int64_t)1, v.caret_col);
+}
+
+UTEST(BrdView, ApplyEditPointMatchesView)
+{
+    BrdView v;
+    memset(&v, 0, sizeof v);
+    int32_t r, c;
+
+    static const BrdEditInfo ins = { .row = 1, .col = 2, .delta_rows = 0,
+                                     .delta_cols = 2 };
+    r = 1; c = 3;
+    brd_view_apply_edit_point(&v, &ins, &r, &c);
+    ASSERT_EQ(1, r); ASSERT_EQ(5, c);
+    r = 1; c = 2;
+    brd_view_apply_edit_point(&v, &ins, &r, &c);
+    ASSERT_EQ(1, r); ASSERT_EQ(2, c);
+    r = 1; c = 1;
+    brd_view_apply_edit_point(&v, &ins, &r, &c);
+    ASSERT_EQ(1, r); ASSERT_EQ(1, c);
+
+    static const BrdEditInfo merge = { .row = 1, .col = 0, .delta_rows = -1,
+                                       .split_col = 2 };
+    r = 2; c = 3;
+    brd_view_apply_edit_point(&v, &merge, &r, &c);
+    ASSERT_EQ(1, r); ASSERT_EQ(5, c);
+    r = 3; c = 0;
+    brd_view_apply_edit_point(&v, &merge, &r, &c);
+    ASSERT_EQ(2, r); ASSERT_EQ(0, c);
+    r = 1; c = 4;
+    brd_view_apply_edit_point(&v, &merge, &r, &c);
+    ASSERT_EQ(1, r); ASSERT_EQ(4, c);
+
+    static const BrdEditInfo rng = { .row = 1, .col = 2, .delta_rows = -1,
+                                     .split_col = 4, .is_range = true };
+    r = 2; c = 3;
+    brd_view_apply_edit_point(&v, &rng, &r, &c);
+    ASSERT_EQ(1, r); ASSERT_EQ(2, c);
+    r = 2; c = 5;
+    brd_view_apply_edit_point(&v, &rng, &r, &c);
+    ASSERT_EQ(1, r); ASSERT_EQ(3, c);
+    r = 1; c = 1;
+    brd_view_apply_edit_point(&v, &rng, &r, &c);
+    ASSERT_EQ(1, r); ASSERT_EQ(1, c);
+    r = 3; c = 0;
+    brd_view_apply_edit_point(&v, &rng, &r, &c);
+    ASSERT_EQ(2, r); ASSERT_EQ(0, c);
+
+    int8_t d[3] = { +1, 0, -2 };
+    BrdEditInfo pre = { .row = 0, .delta_rows = 2,
+                        .is_line_prefix = true, .line_deltas = d };
+    r = 0; c = 2;
+    brd_view_apply_edit_point(&v, &pre, &r, &c);
+    ASSERT_EQ(0, r); ASSERT_EQ(3, c);
+    r = 1; c = 2;
+    brd_view_apply_edit_point(&v, &pre, &r, &c);
+    ASSERT_EQ(1, r); ASSERT_EQ(2, c);
+    r = 2; c = 2;
+    brd_view_apply_edit_point(&v, &pre, &r, &c);
+    ASSERT_EQ(2, r); ASSERT_EQ(0, c);
+}
+
 UTEST_MAIN()

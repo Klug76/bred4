@@ -391,18 +391,13 @@ static void reload_as_flow(int enc)
         return;
     }
 
-    BrdView snap;
-    int ar = 0, ac = 0;
-    if (g_active_pane) {
-        win_edit_debug_view(g_active_pane, &snap);
-        ar = snap.caret_row;
-        ac = snap.caret_col;
-    }
+    BrdView snap = { 0 };
+    if (g_active_pane) win_edit_debug_view(g_active_pane, &snap);
 
     if (!doc_load_enc(g_meta.path, enc)) return;
     /* restore the position against the new geometry */
     if (g_active_pane) {
-        win_edit_restore_view(g_active_pane, &snap, ar, ac);
+        win_edit_restore_view(g_active_pane, &snap);
         if (g_panes[1] && g_split_on)
             win_edit_copy_view(g_panes[1], g_active_pane);
     }

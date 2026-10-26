@@ -76,6 +76,32 @@ BrdGap *brd_gap_create(FloPool *pool, const uint8_t *text, uint32_t len)
     return g;
 }
 
+BrdGap *brd_gap_create_parts(FloPool *pool,
+                             const uint8_t *a, uint32_t alen,
+                             const uint8_t *b, uint32_t blen)
+{
+    BrdGap *g = (BrdGap *)calloc(1, sizeof(*g));
+    if (!g) {
+        brd_oom_report("malloc", "brd_gap.create_parts_ctrl",
+                       sizeof(*g), NULL);
+        return NULL;
+    }
+
+    uint32_t len = alen + blen;
+    uint32_t cap = len + BRD_GAP_INITIAL;
+    FLO_ALLOC(pool, &g->handle, cap);
+    if (!g->handle) { free(g); return NULL; }
+
+    g->capacity  = cap;
+    g->gap_start = len;
+    g->gap_end   = cap;
+
+    uint8_t *buf = (uint8_t *)*g->handle;
+    if (a && alen > 0) memcpy(buf, a, alen);
+    if (b && blen > 0) memcpy(buf + alen, b, blen);
+    return g;
+}
+
 void brd_gap_destroy(FloPool *pool, BrdGap *g)
 {
     if (!g) return;
