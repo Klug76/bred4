@@ -15,5 +15,5 @@ void win_toast_layout(HWND parent, int width, int y_above_status);
 /* Append a message; shows it unless another is being displayed. */
 void win_toast_show(const WCHAR *text);
 
-/* Seconds one toast stays on screen. */
-#define BRED4_TOAST_MS  5000
+/* Time one toast stays on screen, milliseconds. */
+#define BRED4_TOAST_MS  7000
