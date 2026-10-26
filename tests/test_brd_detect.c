@@ -108,6 +108,54 @@ UTEST(detect, Utf16BeWithoutBom)
     ASSERT_EQ(BRD_ENC_UTF16_BE, brd_detect_no_bom(buf, 2 * n, BRD_HINT_NONE));
 }
 
+/* ── UTF-16 without BOM, Cyrillic (no zero half) ────────────────────── */
+
+UTEST(detect, Utf16CyrillicWithoutBomLe)
+{
+    struct Raw r = enc_text(BRD_ENC_UTF16_LE, "Привет\r\nМир\r\nТест");
+    ASSERT_TRUE(r.bytes);
+    ASSERT_EQ(BRD_ENC_UTF16_LE, detect(&r, BRD_HINT_NONE));
+    free(r.bytes);
+}
+
+UTEST(detect, Utf16CyrillicWithoutBomBe)
+{
+    struct Raw r = enc_text(BRD_ENC_UTF16_BE, "Привет\r\nМир\r\nТест");
+    ASSERT_TRUE(r.bytes);
+    ASSERT_EQ(BRD_ENC_UTF16_BE, detect(&r, BRD_HINT_NONE));
+    free(r.bytes);
+}
+
+UTEST(detect, Utf16CyrillicNoWhitespaceAtAll)
+{
+    struct Raw r = enc_text(BRD_ENC_UTF16_LE, "ПриветМирТест");
+    ASSERT_TRUE(r.bytes);
+    ASSERT_EQ(BRD_ENC_UTF16_LE, detect(&r, BRD_HINT_NONE));
+    free(r.bytes);
+}
+
+UTEST(detect, Utf16CyrillicWithEmoji)
+{
+    struct Raw r = enc_text(BRD_ENC_UTF16_LE, "Привет \xF0\x9F\x98\x80 мир");
+    ASSERT_TRUE(r.bytes);
+    ASSERT_EQ(BRD_ENC_UTF16_LE, detect(&r, BRD_HINT_NONE));
+    free(r.bytes);
+}
+
+UTEST(detect, SingleByteCyrillicIsNotUtf16)
+{
+    static const BrdEncoding encs[] = {
+        BRD_ENC_CP1251, BRD_ENC_CP866, BRD_ENC_KOI8_R,
+    };
+    for (size_t i = 0; i < sizeof encs / sizeof *encs; i++) {
+        struct Raw r = enc_text(encs[i], "тест тест");
+        ASSERT_TRUE(r.bytes);
+        BrdEncoding got = detect(&r, BRD_HINT_NONE);
+        ASSERT_TRUE(got != BRD_ENC_UTF16_LE && got != BRD_ENC_UTF16_BE);
+        free(r.bytes);
+    }
+}
+
 /* ── single-byte scoring ────────────────────────────────────────────── */
 
 UTEST(detect, Cyrillic1251WithTypography)
@@ -235,6 +283,15 @@ UTEST(detect, AssetUtf8MinifiedJs)
     uint8_t *buf = load_asset("sample_minified.js", &n);
     ASSERT_TRUE(buf != NULL);
     ASSERT_EQ(BRD_ENC_UTF8, brd_detect_no_bom(buf, n, BRD_HINT_NONE));
+    free(buf);
+}
+
+UTEST(detect, AssetUtf16NoBomCyrillic)
+{
+    size_t n = 0;
+    uint8_t *buf = load_asset("utf16_no_bom.txt", &n);
+    ASSERT_TRUE(buf != NULL);
+    ASSERT_EQ(BRD_ENC_UTF16_LE, brd_detect_no_bom(buf, n, BRD_HINT_NONE));
     free(buf);
 }
 

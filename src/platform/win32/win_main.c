@@ -903,15 +903,12 @@ int APIENTRY wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
     win_toast_init(g_main, inst);
 
     /* both panes exist from the start; the sibling only shows on
-     * Ctrl+Divide (in Debug it is on immediately, like invisibles) */
+     * Ctrl+Divide */
     g_panes[0] = win_edit_create(g_main, inst);
     g_panes[1] = win_edit_create(g_main, inst);
     if (g_panes[0]) win_edit_set_pane_index(g_panes[0], 0);
     if (g_panes[1]) win_edit_set_pane_index(g_panes[1], 1);
     g_active_pane = g_panes[0];
-#ifdef _DEBUG
-    g_split_on = true;
-#endif
     if (g_panes[1])
         ShowWindow(g_panes[1], g_split_on ? SW_SHOWNOACTIVATE : SW_HIDE);
     PROF_TMARK("edit (fonts, 2 panes)");
@@ -932,8 +929,6 @@ int APIENTRY wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
             doc_load_enc(argv[1], BRD_DET_AUTO);
         LocalFree(argv);
     }
-    if (!g_doc && g_asset_count > 0)
-        doc_load_enc(g_asset_paths[0], BRD_DET_AUTO);
     if (!g_doc) {
         /* no file at startup: an empty NoName document */
         g_doc = brd_doc_new(g_pool);

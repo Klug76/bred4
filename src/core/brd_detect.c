@@ -122,6 +122,36 @@ static BrdEncoding sbcs_winner(int64_t s1251, int64_t s866, int64_t skoi8,
     return hint == BRD_HINT_CP866 ? BRD_ENC_CP866 : BRD_ENC_CP1251;
 }
 
+/* UTF-16 without BOM in Cyrillic: units are 0x04xx or ASCII, so no NUL
+ * half exists and the zero-parity test above never fires. Decode both
+ * parities and accept a wholly text-like stream with a Cyrillic share;
+ * pairs of single-byte Cyrillic bytes land in PUA/Hangul/surrogate
+ * ranges and fail the whitelist. */
+static bool utf16_cyr_text(const uint8_t *raw, size_t pairs, bool le)
+{
+    size_t cyr = 0;
+    for (size_t p = 0; p < pairs; p++) {
+        uint32_t u = le
+            ? (uint32_t)raw[2 * p] | ((uint32_t)raw[2 * p + 1] << 8)
+            : ((uint32_t)raw[2 * p] << 8) | (uint32_t)raw[2 * p + 1];
+        if (u >= 0xD800 && u <= 0xDBFF && p + 1 < pairs) {
+            uint32_t lo = le
+                ? (uint32_t)raw[2 * p + 2] | ((uint32_t)raw[2 * p + 3] << 8)
+                : ((uint32_t)raw[2 * p + 2] << 8) | (uint32_t)raw[2 * p + 3];
+            if (lo >= 0xDC00 && lo <= 0xDFFF) { p++; continue; }
+        }
+        if (u >= 0x0400 && u <= 0x04FF) { cyr++; continue; }
+        if (u == '\t' || u == '\r' || u == '\n') continue;
+        if (u >= 0x20 && u <= 0x7E) continue;
+        if (u >= 0x00A0 && u <= 0x00FF) continue;
+        if (u >= 0x2010 && u <= 0x203A) continue;
+        if (u == 0x2116 || u == 0x2122 || u == 0x20AC) continue;
+        if (u >= 0x2500 && u <= 0x259F) continue;
+        return false;
+    }
+    return cyr > 0 && cyr * 8 >= pairs;
+}
+
 BrdEncoding brd_detect_no_bom(const uint8_t *raw, size_t len, BrdEncHint hint)
 {
     if (!raw || len == 0) return BRD_ENC_UTF8;
@@ -144,6 +174,16 @@ BrdEncoding brd_detect_no_bom(const uint8_t *raw, size_t len, BrdEncHint hint)
                     >= pairs * BRD_DETECT_UTF16_ZERO_NUM
                 && zo * BRD_DETECT_UTF16_CLEAN_DEN <= pairs)
                 return BRD_ENC_UTF16_BE;
+        }
+    }
+
+    /* UTF-16 without BOM, Cyrillic units: the zero half is absent. */
+    {
+        size_t pairs = len / 2;
+        if (pairs >= 4) {
+            bool le = utf16_cyr_text(raw, pairs, true);
+            bool be = utf16_cyr_text(raw, pairs, false);
+            if (le != be) return le ? BRD_ENC_UTF16_LE : BRD_ENC_UTF16_BE;
         }
     }
 
