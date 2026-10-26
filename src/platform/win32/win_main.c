@@ -292,7 +292,7 @@ static bool write_and_commit_meta(const WCHAR *path, BrdEncoding enc,
     QueryPerformanceCounter(&t0);
     BrdSaveOpts o = { enc, eol, bom };
     size_t len = 0;
-    BrdSaveStats st = { 0, -1, false };
+    BrdSaveStats st = { .unrepr_row0 = -1 };
     uint8_t *bytes = g_doc ? brd_doc_serialize(g_doc, &o, &len, &st) : NULL;
     if (!bytes) return false;
     bool ok = win_file_write_bytes(path, bytes, len);
@@ -322,12 +322,22 @@ static bool write_and_commit_meta(const WCHAR *path, BrdEncoding enc,
             "%s %ls: %Iu bytes, enc %d, eol %d, bom %d, %.1f ms",
             what, g_meta.path, len, (int)enc, (int)eol, (int)bom,
             qpc_ms(t0, t1));
-    if (st.unrepr_count > 0) {
-        WCHAR t[160];
-        swprintf(t, 160, L"%d character(s) do not exist in %ls and were "
-                 L"saved as '?'.", st.unrepr_count,
-                 win_dlg_enc_name_w(enc));
-        win_toast_show(t);
+    if (st.unrepr_count > 0 || st.escape_count > 0) {
+        WCHAR nm[24];
+        win_dlg_enc_name_w(enc, nm, ARRAYSIZE(nm));
+        if (st.unrepr_count > 0) {
+            WCHAR t[160];
+            swprintf(t, 160, L"%d character(s) do not exist in %ls and were "
+                     L"saved as '?'.", st.unrepr_count, nm);
+            win_toast_show(t);
+        }
+        if (st.escape_count > 0) {
+            WCHAR t[160];
+            swprintf(t, 160, L"%d undecodable byte(s) from the original "
+                     L"encoding were saved as '?' in %ls.",
+                     st.escape_count, nm);
+            win_toast_show(t);
+        }
     }
     return true;
 }
@@ -366,7 +376,7 @@ static bool save_as_flow(void)
     }
 
     BrdEncoding old_enc = g_meta.encoding;
-    win_dlg_save_context(g_doc, old_enc, g_meta.bom);
+    win_dlg_save_context(old_enc, g_meta.bom);
     win_log(WIN_LOG_DEBUG, "save-as: opening dialog (cur enc %d)",
             (int)old_enc);
     BrdEncoding enc = old_enc;
@@ -531,8 +541,9 @@ static void update_status_doc(void)
     if (!g_status) return;
     /* part 2: encoding [+BOM], part 3: EOL */
     WCHAR enc[40];
-    swprintf(enc, 40, L"%ls%ls", win_dlg_enc_name_w(g_meta.encoding),
-             g_meta.bom ? L", BOM" : L"");
+    WCHAR nm[24];
+    win_dlg_enc_name_w(g_meta.encoding, nm, ARRAYSIZE(nm));
+    swprintf(enc, 40, L"%ls%ls", nm, g_meta.bom ? L", BOM" : L"");
     SendMessageW(g_status, SB_SETTEXTW, 2, (LPARAM)enc);
     SendMessageW(g_status, SB_SETTEXTW, 3, (LPARAM)doc_eol_summary());
 }
@@ -581,6 +592,20 @@ static void layout_children(void)
     MoveWindow(g_panes[0], 0, th, w, half, TRUE);
     MoveWindow(g_panes[1], 0, th + half + div, w,
                h - th - sh - half - div, TRUE);
+}
+
+/* The toast is an owned popup, so it does not follow the main window
+ * automatically; WM_MOVE re-anchors it above the status bar. */
+static void toast_relayout(void)
+{
+    if (!g_main || !g_toolbar || !g_status) return;
+    RECT rc = { 0 }, rt = { 0 }, rs = { 0 };
+    GetClientRect(g_main, &rc);
+    GetWindowRect(g_toolbar, &rt);
+    GetWindowRect(g_status, &rs);
+    int th = rt.bottom - rt.top;
+    int sh = rs.bottom - rs.top;
+    win_toast_layout(g_main, rc.right, th + (rc.bottom - th - sh));
 }
 
 /* ── main window ────────────────────────────────────────────────────── */
@@ -647,6 +672,10 @@ static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
     switch (msg) {
     case WM_SIZE:
         layout_children();
+        return 0;
+
+    case WM_MOVE:
+        toast_relayout();
         return 0;
 
     case WM_COMMAND: {

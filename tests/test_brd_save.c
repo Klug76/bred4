@@ -103,7 +103,7 @@ UTEST_F(SaveFixture, RoundTripAllEncodings)
         ASSERT_TRUE(doc != NULL);
         uint8_t *out = NULL;
         size_t out_len = 0;
-        BrdSaveStats st = { 0, -1, false };
+        BrdSaveStats st = { .unrepr_row0 = -1 };
         serialize_of(doc, cases[i].enc, false, &out, &out_len, &st);
         ASSERT_TRUE(out != NULL);
         ASSERT_EQ(cases[i].len, out_len);
@@ -201,7 +201,7 @@ UTEST_F(SaveFixture, EditedLineOnlyLineChanges)
 
     uint8_t *out = NULL;
     size_t out_len = 0;
-    BrdSaveStats st = { 0, -1, false };
+    BrdSaveStats st = { .unrepr_row0 = -1 };
     serialize_of(doc, BRD_ENC_CP1251, false, &out, &out_len, &st);
     ASSERT_TRUE(out != NULL);
 
@@ -284,7 +284,7 @@ UTEST_F(SaveFixture, UnrepresentableCountedAndReplaced)
     brd_doc_insert_bytes(doc, 0, 2, mid, 3, &ei, &nr, &nc);
 
     size_t out_len = 0;
-    BrdSaveStats st = { 0, -1, false };
+    BrdSaveStats st = { .unrepr_row0 = -1 };
     BrdSaveOpts o = { BRD_ENC_CP1251, BRD_EOL_NONE, false };
     uint8_t *out = brd_doc_serialize(doc, &o, &out_len, &st);
     ASSERT_TRUE(out != NULL);
@@ -295,26 +295,99 @@ UTEST_F(SaveFixture, UnrepresentableCountedAndReplaced)
     close_doc(doc);
 }
 
-UTEST_F(SaveFixture, OldEncodingEscapeFlagged)
+UTEST_F(SaveFixture, CrossEncodingEscapeReplaced)
 {
-    const uint8_t raw[] = "\xd2\xe5\xf1\xf2\x98";   /* 0x98: 1251 escape */
+    const uint8_t raw[] = "\xd2\xe5\xf1\xf2\x98";   /* 0x98: 1251 escape;
+                                                     * 0xD2 = capital Т */
     BrdDoc *doc = doc_from_bytes(utest_fixture, raw, 5, BRD_ENC_CP1251);
     ASSERT_TRUE(doc != NULL);
 
-    /* saving into another encoding: the clean line walks the codec too,
-     * its 0x98 byte rides an escape -> has_escapes -> the save layer
-     * blocks the write */
+    /* another target encoding: the escape cannot be carried over, it
+     * becomes '?' and is counted */
     BrdSaveOpts o = { BRD_ENC_CP866, BRD_EOL_NONE, false };
     size_t out_len = 0;
-    BrdSaveStats st = { 0, -1, false };
+    BrdSaveStats st = { .unrepr_row0 = -1 };
     uint8_t *out = brd_doc_serialize(doc, &o, &out_len, &st);
     ASSERT_TRUE(out != NULL);
-    ASSERT_TRUE(st.has_escapes);
-    /* the 0x98 byte still rides the escape into the 866 file: it was the
-     * file's own byte, and 866 can represent 0x98 */
-    const uint8_t want[] = { 0x92, 0xA5, 0xE1, 0xE2, 0x98 };
+    ASSERT_FALSE(st.has_escapes);
+    ASSERT_EQ(1, st.escape_count);
+    ASSERT_EQ(0, st.unrepr_count);
+    const uint8_t want[] = { 0x92, 0xA5, 0xE1, 0xE2, 0x3F };
     ASSERT_EQ(sizeof want, out_len);
     ASSERT_EQ(0, memcmp(out, want, sizeof want));
+    free(out);
+    close_doc(doc);
+}
+
+UTEST_F(SaveFixture, CrossEncodingEscapeToUtf8IsValid)
+{
+    const uint8_t raw[] = "\xd2\xe5\xf1\xf2\x98";
+    BrdDoc *doc = doc_from_bytes(utest_fixture, raw, 5, BRD_ENC_CP1251);
+    ASSERT_TRUE(doc != NULL);
+
+    uint8_t *out = NULL;
+    size_t out_len = 0;
+    BrdSaveStats st = { .unrepr_row0 = -1 };
+    serialize_of(doc, BRD_ENC_UTF8, false, &out, &out_len, &st);
+    ASSERT_TRUE(out != NULL);
+    ASSERT_EQ(1, st.escape_count);
+    /* valid UTF-8 throughout: the escape turned into '?' */
+    const uint8_t want[] = { 0xD0, 0xA2, 0xD0, 0xB5, 0xD1, 0x81, 0xD1, 0x82,
+                             0x3F };
+    ASSERT_EQ(sizeof want, out_len);
+    ASSERT_EQ(0, memcmp(out, want, sizeof want));
+    free(out);
+    close_doc(doc);
+}
+
+UTEST_F(SaveFixture, CrossEncodingEscapeToUtf16)
+{
+    const uint8_t raw[] = "\xd2\xe5\xf1\xf2\x98";
+    BrdDoc *doc = doc_from_bytes(utest_fixture, raw, 5, BRD_ENC_CP1251);
+    ASSERT_TRUE(doc != NULL);
+
+    uint8_t *out = NULL;
+    size_t out_len = 0;
+    BrdSaveStats st = { .unrepr_row0 = -1 };
+    serialize_of(doc, BRD_ENC_UTF16_LE, false, &out, &out_len, &st);
+    ASSERT_TRUE(out != NULL);
+    ASSERT_EQ(1, st.escape_count);
+    /* two-byte units, so the replaced escape also takes two bytes */
+    const uint8_t want[] = { 0x22, 0x04, 0x35, 0x04, 0x41, 0x04, 0x42, 0x04,
+                             0x3F, 0x00 };
+    ASSERT_EQ(sizeof want, out_len);
+    ASSERT_EQ(0, memcmp(out, want, sizeof want));
+    free(out);
+    close_doc(doc);
+}
+
+UTEST_F(SaveFixture, SameEncodingSaveTouchesOnlyEditedBytes)
+{
+    /* binary-ish 1251: NUL is ordinary text, 0x98 is an escape */
+    static const uint8_t raw[] = {
+        'a', 'b', 0x98, 0x00, 'c', 'd', '\r', '\n', 'e', 'f', 0x98, 'g', 'h'
+    };
+    BrdDoc *doc = doc_from_bytes(utest_fixture, raw, sizeof raw,
+                                 BRD_ENC_CP1251);
+    ASSERT_TRUE(doc != NULL);
+
+    BrdEditInfo ei;
+    int nr, nc;
+    brd_doc_insert_bytes(doc, 0, 2, (const uint8_t *)"Z", 1, &ei, &nr, &nc);
+
+    uint8_t *out = NULL;
+    size_t out_len = 0;
+    BrdSaveStats st = { .unrepr_row0 = -1 };
+    serialize_of(doc, BRD_ENC_CP1251, false, &out, &out_len, &st);
+    ASSERT_TRUE(out != NULL);
+    static const uint8_t want[] = {
+        'a', 'b', 'Z', 0x98, 0x00, 'c', 'd', '\r', '\n',
+        'e', 'f', 0x98, 'g', 'h'
+    };
+    ASSERT_EQ(sizeof want, out_len);
+    ASSERT_EQ(0, memcmp(out, want, sizeof want));
+    ASSERT_EQ(0, st.escape_count);
+    ASSERT_TRUE(st.has_escapes);
     free(out);
     close_doc(doc);
 }
@@ -334,7 +407,7 @@ UTEST_F(SaveFixture, SameEncodingEscapeRestoresByte)
 
     uint8_t *out = NULL;
     size_t out_len = 0;
-    BrdSaveStats st = { 0, -1, false };
+    BrdSaveStats st = { .unrepr_row0 = -1 };
     serialize_of(doc, BRD_ENC_CP1251, false, &out, &out_len, &st);
     ASSERT_TRUE(out != NULL);
     const uint8_t want[] = "go\xd2\xe5\xf1\xf2\x98\ndone";
@@ -342,33 +415,6 @@ UTEST_F(SaveFixture, SameEncodingEscapeRestoresByte)
     ASSERT_EQ(0, memcmp(out, want, sizeof want - 1));
     ASSERT_TRUE(st.has_escapes);
     free(out);
-    close_doc(doc);
-}
-
-UTEST_F(SaveFixture, HasEscapesScan)
-{
-    /* clean UTF-8: no escapes */
-    const uint8_t plain[] = "plain ascii line\nsecond";
-    BrdDoc *doc = doc_from_bytes(utest_fixture, plain, 23, BRD_ENC_UTF8);
-    ASSERT_TRUE(doc != NULL);
-    ASSERT_FALSE(brd_doc_has_escapes(doc));
-    close_doc(doc);
-
-    /* 1251 with 0x98: the byte rides an escape */
-    const uint8_t raw[] = "\xd2\xe5\x98";
-    doc = doc_from_bytes(utest_fixture, raw, 3, BRD_ENC_CP1251);
-    ASSERT_TRUE(doc != NULL);
-    ASSERT_TRUE(brd_doc_has_escapes(doc));
-    close_doc(doc);
-
-    /* an escape typed into a formerly clean doc is seen too */
-    doc = doc_from_bytes(utest_fixture, plain, 23, BRD_ENC_UTF8);
-    ASSERT_TRUE(doc != NULL);
-    BrdEditInfo ei;
-    int nr, nc;
-    const uint8_t esc[] = { 0xED, 0xB0, 0x80 };     /* U+DC00 escape */
-    brd_doc_insert_bytes(doc, 1, 0, esc, 3, &ei, &nr, &nc);
-    ASSERT_TRUE(brd_doc_has_escapes(doc));
     close_doc(doc);
 }
 

@@ -362,7 +362,7 @@ uint32_t brd_grid_slice_to_utf16(const uint8_t *text, uint32_t len,
         uint32_t cpos = u16;
 
         if (c.kind == BRD_CLUSTER_ESCAPE) {
-            put_u16(out16, &u16, 0xFFFDu);
+            put_u16(out16, &u16, 0x00D7u);
         } else if (cp == 0x09u) {
             put_u16(out16, &u16, show_invis ? 0x2192u : 0x09u);
         } else if (show_invis && cp_is_invis_base(cp)) {
@@ -390,7 +390,9 @@ uint32_t brd_grid_slice_to_utf16(const uint8_t *text, uint32_t len,
                    c.comp_count * sizeof(out_cl[n].comp_u16[0]));
         }
         out_cl[n].marker   = 0;
-        if (show_invis && c.kind != BRD_CLUSTER_ESCAPE) {
+        if (c.kind == BRD_CLUSTER_ESCAPE) {
+            out_cl[n].marker = 4;
+        } else if (show_invis) {
             if (cp == 0x09u)                        out_cl[n].marker = 2;
             else if (cp == 0x20u)                   out_cl[n].marker = 1;
             else if (cp_is_invis_base(cp))          out_cl[n].marker = 3;

@@ -73,8 +73,9 @@ typedef struct {
     uint32_t u16_off;   /* offset in the converted UTF-16 buffer */
     uint16_t u16_len;
     uint8_t  kind;
-    uint8_t  marker;    /* show_invisibles: 1 = space, 2 = tab,
-                            3 = invisible cluster; drawn dim */
+    uint8_t  marker;    /* non-zero is drawn dim: 4 = escape (always),
+                            1 = space, 2 = tab, 3 = invisible cluster
+                            (1-3 only with show_invisibles) */
 
     /* drawing split of the cluster (brd_cluster.h comp_*): 0 when the
      * cluster has no component table (tab/escape/overflow) */
@@ -116,9 +117,10 @@ void brd_grid_recompute_max_cells(BrdDoc *doc);
 /* ── slice -> UTF-16 conversion ─────────────────────────────────────── */
 
 /* Convert a cluster-aligned byte range into UTF-16 for DirectWrite.
- * Byte escapes become U+FFFD (surrogate codepoints must never reach a
- * layout). show_invisibles substitutes TAB -> U+2192, SPACE -> U+00B7
- * and standalone invisibles (ZWNJ/ZWJ/BOM/variation selectors without a
+ * Byte escapes become U+00D7 (a dim multiplication sign; surrogate
+ * codepoints must never reach a layout) and take marker=4.
+ * show_invisibles substitutes TAB -> U+2192, SPACE -> U+00B7 and
+ * standalone invisibles (ZWNJ/ZWJ/BOM/variation selectors without a
  * base) -> U+FFFD, marking them marker=3; they render as nothing
  * otherwise. cell_col is the cell coordinate of the range start (tab
  * stops). out16 must hold at least `len` units, out_clusters at least

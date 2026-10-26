@@ -60,12 +60,13 @@ BrdEncHint win_dlg_ext_hint(const WCHAR *path)
     return BRD_HINT_NONE;
 }
 
-const WCHAR *win_dlg_enc_name_w(BrdEncoding e)
+void win_dlg_enc_name_w(BrdEncoding e, WCHAR *out, size_t cap)
 {
     /* the core brd_enc_name is the single source; widen it on the fly */
-    static WCHAR w[24];
-    MultiByteToWideChar(CP_UTF8, 0, brd_enc_name(e), -1, w, 24);
-    return w;
+    if (!out || cap == 0) return;
+    out[0] = 0;
+    MultiByteToWideChar(CP_UTF8, 0, brd_enc_name(e), -1, out, (int)cap);
+    out[cap - 1] = 0;
 }
 
 /* ── per-hook state (module static: one dialog at a time) ───────────── */
@@ -102,13 +103,14 @@ static void stretch_preview(HWND hdlg)
 static void set_detected(HWND hdlg, const BrdFile *file, bool manual)
 {
     WCHAR det[192];
+    WCHAR nm[24];
     if (manual) {
-        swprintf(det, 192, L"Selected: %ls%s",
-                 win_dlg_enc_name_w(g_manual_enc),
+        win_dlg_enc_name_w(g_manual_enc, nm, ARRAYSIZE(nm));
+        swprintf(det, 192, L"Selected: %ls%s", nm,
                  file->bom_len ? L" (BOM bytes skipped)" : L"");
     } else {
-        swprintf(det, 192, L"Detected: %ls%s",
-                 win_dlg_enc_name_w(file->encoding),
+        win_dlg_enc_name_w(file->encoding, nm, ARRAYSIZE(nm));
+        swprintf(det, 192, L"Detected: %ls%s", nm,
                  file->bom_len ? L", BOM" : L"");
         /* soft deviation hint when the ext table disagrees */
         WCHAR ext_path[MAX_PATH];
@@ -226,9 +228,11 @@ static UINT_PTR CALLBACK open_hook(HWND hdlg, UINT msg, WPARAM wp, LPARAM lp)
             const BrdEncoding *list;
             size_t n = 0;
             brd_enc_list(&list, &n);
-            for (size_t i = 0; i < n; i++)
-                SendMessageW(combo, CB_ADDSTRING, 0,
-                             (LPARAM)win_dlg_enc_name_w(list[i]));
+            for (size_t i = 0; i < n; i++) {
+                WCHAR nm[24];
+                win_dlg_enc_name_w(list[i], nm, ARRAYSIZE(nm));
+                SendMessageW(combo, CB_ADDSTRING, 0, (LPARAM)nm);
+            }
             g_manual_enc = BRD_ENC_UTF8;
             SendMessageW(combo, CB_SETCURSEL,
                          win_enc_combo_index(g_manual_enc), 0);

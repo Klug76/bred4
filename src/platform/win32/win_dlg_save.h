@@ -2,19 +2,16 @@
 #include <windows.h>
 #include <stdbool.h>
 #include "core/brd_file.h"
-#include "core/brd_doc.h"
 
 /*
  * win_dlg_save.h — GetSaveFileName with the stc32 template carrying the
  * "File As" row: Encoding (default = the file's), EOL [As-is|LF|CRLF|CR],
- * BOM (only for UTF targets). The escape-block check runs in the hook so
- * a rejected File→OK keeps the dialog open.
+ * BOM (only for UTF targets).
  */
 
-/* Set the hook context before each run: the escape-block check needs
- * the current document and its encoding/BOM. */
-void win_dlg_save_context(const BrdDoc *doc, BrdEncoding cur_enc,
-                          bool cur_bom);
+/* Set the hook context before each run: the BOM default for "keep the
+ * same encoding" follows the file's current BOM state. */
+void win_dlg_save_context(BrdEncoding cur_enc, bool cur_bom);
 
 /* Shows the dialog. On OK: path/encoding/EOL/BOM are written back.
  * Returns false on cancel/failure. */

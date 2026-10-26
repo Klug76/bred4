@@ -339,7 +339,7 @@ UTEST(grid, slice_to_utf16_substitutes)
     ASSERT_EQ('b', u16[2]);
     ASSERT_EQ(0x2192, u16[3]);                 /* tab -> arrow        */
     ASSERT_EQ(0x4F60, u16[4]);                 /* 你                  */
-    ASSERT_EQ(0xFFFD, u16[5]);                 /* escape -> FFFD      */
+    ASSERT_EQ(0x00D7, u16[5]);                 /* escape -> dim ×     */
     ASSERT_EQ(0xD83D, u16[6]);                 /* rocket high         */
     ASSERT_EQ(0xDE80, u16[7]);                 /* rocket low          */
 
@@ -354,6 +354,7 @@ UTEST(grid, slice_to_utf16_substitutes)
     ASSERT_EQ(5u, cl[5].u16_off);
     ASSERT_EQ(1u, cl[5].u16_len);
     ASSERT_EQ(BRD_CLUSTER_ESCAPE, cl[5].kind);
+    ASSERT_EQ(4, cl[5].marker);
     ASSERT_EQ(10u, cl[6].byte_off);
     ASSERT_EQ(6u, cl[6].u16_off);
     ASSERT_EQ(2u, cl[6].u16_len);

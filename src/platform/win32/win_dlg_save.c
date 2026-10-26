@@ -3,18 +3,14 @@
 #include "win_dlg_open.h"
 #include "win_log.h"
 #include "core/brd_file.h"
-#include "core/brd_save.h"
-#include "core/brd_doc.h"
 #include <commdlg.h>
 #include <uxtheme.h>
-#include <wchar.h>
 #include <string.h>
-#include <stdlib.h>
 
 /*
- * Save As dialog (GetSaveFileName + stc32 template). The hook keeps the
- * dialog open when the escape-of-old-encoding rule blocks the chosen
- * encoding; extension-conflict warnings are toasts on the win_main side.
+ * Save As dialog (GetSaveFileName + stc32 template). Extension-conflict
+ * warnings are toasts on the win_main side; the dialog only collects the
+ * encoding/EOL/BOM choice.
  */
 
 /* EOL choices are dialog semantics (NONE = "As-is"), so this small
@@ -25,7 +21,6 @@ static const struct { BrdEol eol; const WCHAR *name; } k_eols[] = {
 };
 
 /* set by the caller before ShowDialog */
-static const BrdDoc *g_doc;         /* for the escape-block check */
 static BrdEncoding   g_cur_enc;     /* the file's current encoding */
 static bool          g_cur_bom;     /* its current BOM state */
 
@@ -56,14 +51,6 @@ static BrdEol combo_cur_eol(HWND hdlg)
                                                      : BRD_EOL_NONE;
 }
 
-/* escape-of-old-encoding rule (D1 solution): switching the encoding is
- * blocked while escapes exist */
-static bool enc_change_blocked(void)
-{
-    if (g_saved_enc == g_cur_enc || !g_doc) return false;
-    return brd_doc_has_escapes(g_doc);
-}
-
 static bool bom_default_checked(BrdEncoding target)
 {
     if (target == g_cur_enc) return g_cur_bom;   /* "keep as was" */
@@ -89,9 +76,11 @@ static UINT_PTR CALLBACK save_hook(HWND hdlg, UINT msg, WPARAM wp, LPARAM lp)
             const BrdEncoding *list;
             size_t n = 0;
             brd_enc_list(&list, &n);
-            for (size_t i = 0; i < n; i++)
-                SendMessageW(combo, CB_ADDSTRING, 0,
-                             (LPARAM)win_dlg_enc_name_w(list[i]));
+            for (size_t i = 0; i < n; i++) {
+                WCHAR nm[24];
+                win_dlg_enc_name_w(list[i], nm, ARRAYSIZE(nm));
+                SendMessageW(combo, CB_ADDSTRING, 0, (LPARAM)nm);
+            }
             HWND eol = GetDlgItem(hdlg, IDC_S_EOL_COMBO);
             for (size_t i = 0; i < ARRAYSIZE(k_eols); i++)
                 SendMessageW(eol, CB_ADDSTRING, 0,
@@ -110,27 +99,12 @@ static UINT_PTR CALLBACK save_hook(HWND hdlg, UINT msg, WPARAM wp, LPARAM lp)
     case WM_NOTIFY: {
         OFNOTIFYW *on = (OFNOTIFYW *)lp;
         if (on->hdr.code == CDN_FILEOK) {
-            /* read the live combo state at OK time (the combos are live)
-             * and validate: the escape rule may hold the dialog open */
+            /* read the live combo state at OK time (the combos are live) */
             g_saved_enc = combo_cur_enc(hdlg);
             g_saved_eol = combo_cur_eol(hdlg);
             g_bom_checked = SendMessageW(GetDlgItem(hdlg, IDC_S_BOM),
                                          BM_GETCHECK, 0, 0) == BST_CHECKED;
             g_saved_bom = g_bom_checked;
-            if (enc_change_blocked()) {
-                WCHAR text[256];
-                swprintf(text, 256,
-                    L"This file contains undecodable bytes (%ls). Converting "
-                    L"to %ls would lose them.\n"
-                    L"Keep %ls or save to the same encoding.",
-                    win_dlg_enc_name_w(g_cur_enc),
-                    win_dlg_enc_name_w(g_saved_enc),
-                    win_dlg_enc_name_w(g_cur_enc));
-                MessageBoxW(hdlg, text, L"Bred4",
-                            MB_OK | MB_ICONWARNING);
-                SetWindowLongPtrW(hdlg, DWLP_MSGRESULT, 1);
-                return 0;
-            }
         }
         return 0;
     }
@@ -195,10 +169,8 @@ bool win_dlg_save_as(HWND owner, WCHAR *path, BrdEncoding *out_encoding,
 }
 
 /* call before each dialog run so the hook sees the current state */
-void win_dlg_save_context(const BrdDoc *doc, BrdEncoding cur_enc,
-                          bool cur_bom)
+void win_dlg_save_context(BrdEncoding cur_enc, bool cur_bom)
 {
-    g_doc = doc;
     g_cur_enc = cur_enc;
     g_cur_bom = cur_bom;
 }

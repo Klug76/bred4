@@ -13,7 +13,8 @@ static HWND   g_wnd;
 static HFONT  g_font;
 static int    g_h = 24;
 static int    g_w;          /* last layout width, 0 until first layout */
-static int    g_y;          /* last layout top */
+static int    g_x;          /* last layout left, screen coords */
+static int    g_y;          /* last layout top, screen coords */
 static int    g_swipe_min = 64;
 static bool   g_swipe_on;
 static int    g_swipe_x0;
@@ -114,8 +115,8 @@ BOOL win_toast_init(HWND parent, HINSTANCE inst)
     SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof ncm, &ncm, 0);
     g_font = CreateFontIndirectW(&ncm.lfMessageFont);
 
-    g_wnd = CreateWindowExW(WS_EX_NOACTIVATE,
-                            TOAST_CLASS, L"", WS_CHILD, 0, 0, 10, g_h,
+    g_wnd = CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
+                            TOAST_CLASS, L"", WS_POPUP, 0, 0, 10, g_h,
                             parent, NULL, inst, NULL);
     return g_wnd != NULL;
 }
@@ -129,9 +130,13 @@ void win_toast_layout(HWND parent, int width, int y_above_status)
     g_h = MulDiv(22, (int)dpi, 96);
     g_swipe_min = MulDiv(64, (int)dpi, 96);
     if (g_swipe_min < 16) g_swipe_min = 16;
+    POINT pt = { 0, y_above_status - g_h };
+    ClientToScreen(parent, &pt);
     g_w = width;
-    g_y = y_above_status - g_h;
-    SetWindowPos(g_wnd, HWND_TOP, 0, g_y, width, g_h, SWP_NOACTIVATE);
+    g_x = pt.x;
+    g_y = pt.y;
+    SetWindowPos(g_wnd, NULL, g_x, g_y, width, g_h,
+                 SWP_NOACTIVATE | SWP_NOZORDER);
 }
 
 void win_toast_show(const WCHAR *text)
@@ -149,8 +154,8 @@ void win_toast_show(const WCHAR *text)
     if (g_count == 1) {
         g_swipe_on = false;
         if (g_w > 0)
-            SetWindowPos(g_wnd, HWND_TOP, 0, g_y, g_w, g_h,
-                         SWP_NOACTIVATE);
+            SetWindowPos(g_wnd, NULL, g_x, g_y, g_w, g_h,
+                         SWP_NOACTIVATE | SWP_NOZORDER);
         ShowWindow(g_wnd, SW_SHOWNOACTIVATE);
         SetTimer(g_wnd, TOAST_TIMER, BRED4_TOAST_MS, NULL);
         InvalidateRect(g_wnd, NULL, FALSE);

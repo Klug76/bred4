@@ -18,7 +18,7 @@
 BrdEncHint win_dlg_ext_hint(const WCHAR *path);
 
 /* Wide encoding name for the UI (the core brd_enc_name is UTF-8). */
-const WCHAR *win_dlg_enc_name_w(BrdEncoding enc);
+void win_dlg_enc_name_w(BrdEncoding enc, WCHAR *out, size_t cap);
 
 /* Encoding combo plumbing shared by the Open and Save As dialogs: the
  * combo mirrors the core's brd_enc_list (stable order); an index exists
