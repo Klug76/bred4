@@ -106,16 +106,18 @@ static size_t emit_line(BrdDoc *doc, int row, const BrdSaveOpts *o,
     return n;
 }
 
-uint8_t *brd_doc_serialize(BrdDoc *doc, const BrdSaveOpts *opts,
+uint8_t *brd_doc_serialize(const BrdDoc *doc, const BrdSaveOpts *opts,
                            size_t *out_len, BrdSaveStats *stats)
 {
+    /* line views may fill the doc's scratch cache (const-in-name only) */
+    BrdDoc *d = (BrdDoc *)doc;
     BrdSaveStats zero = { 0, -1, false };
     BrdSaveStats st = zero;
 
     size_t total = 0;
     if (opts->bom) total += opts->encoding == BRD_ENC_UTF8 ? 3 : 2;
-    for (int r = 0; r < doc->line_count; r++) {
-        size_t part = emit_line(doc, r, opts, NULL, &st);
+    for (int r = 0; r < d->line_count; r++) {
+        size_t part = emit_line(d, r, opts, NULL, &st);
         if (part == (size_t)-1) {
             *out_len = 0;
             return NULL;
@@ -146,8 +148,8 @@ uint8_t *brd_doc_serialize(BrdDoc *doc, const BrdSaveOpts *opts,
                 buf[pos++] = 0xFF;
             }
         }
-        for (int r = 0; r < doc->line_count; r++) {
-            size_t part = emit_line(doc, r, opts, buf + pos, NULL);
+        for (int r = 0; r < d->line_count; r++) {
+            size_t part = emit_line(d, r, opts, buf + pos, NULL);
             if (part == (size_t)-1) {
                 free(buf);
                 *out_len = 0;
@@ -158,4 +160,21 @@ uint8_t *brd_doc_serialize(BrdDoc *doc, const BrdSaveOpts *opts,
     }
     *out_len = pos;
     return buf;
+}
+
+bool brd_doc_has_escapes(const BrdDoc *doc)
+{
+    BrdDoc *d = (BrdDoc *)doc;
+    if (!d) return false;
+    for (int r = 0; r < d->line_count; r++) {
+        BrdLineBytes lb = brd_doc_line_bytes(d, r);
+        uint32_t off = 0;
+        while (off < lb.len) {
+            uint32_t avail = lb.len - off;
+            if (brd_wtf8_is_escape_cp(brd_wtf8_cp_at(lb.ptr + off, avail)))
+                return true;
+            off += brd_wtf8_seq_len(lb.ptr + off, avail);
+        }
+    }
+    return false;
 }

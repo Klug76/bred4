@@ -1,7 +1,9 @@
 #define _CRT_SECURE_NO_WARNINGS
 #include "win_log.h"
 #include <stdio.h>
+#include <stdlib.h>
 #include <stdarg.h>
+#include <share.h>
 #include <string.h>
 #include <wchar.h>
 #ifdef _DEBUG
@@ -90,9 +92,9 @@ static void rotate_file(void)
     if (!log_paths(path, bak)) return;
     _wremove(bak);
     if (_wrename(path, bak) == 0)
-        g_file = _wfopen(path, L"wb");
+        g_file = _wfsopen(path, L"wb", _SH_DENYNO);
     else
-        g_file = _wfopen(path, L"ab");
+        g_file = _wfsopen(path, L"ab", _SH_DENYNO);
     g_size = 0;
 }
 #endif
@@ -105,10 +107,10 @@ static FILE *ensure_file(void)
     if (!log_paths(path, bak)) return NULL;
 
 #ifdef WIN_LOG_TEST
-    g_file = _wfopen(path, L"wb");
+    g_file = _wfsopen(path, L"wb", _SH_DENYNO);
     g_size = 0;
 #else
-    g_file = _wfopen(path, L"ab");
+    g_file = _wfsopen(path, L"ab", _SH_DENYNO);
     if (!g_file) return NULL;
 
     fseek(g_file, 0, SEEK_END);
@@ -242,6 +244,7 @@ static LONG WINAPI crash_filter(EXCEPTION_POINTERS *ep)
 void win_log_init(void)
 {
     SetUnhandledExceptionFilter(crash_filter);
+    atexit(win_log_shutdown);
 
 #ifdef _DEBUG
     g_level = WIN_LOG_DEBUG;
@@ -254,6 +257,9 @@ void win_log_init(void)
 
 void win_log_shutdown(void)
 {
+    static int done;
+    if (done) return;
+    done = 1;
     win_log_set_level(WIN_LOG_ERROR);
     win_log(WIN_LOG_ERROR, "=== bred4 exit ===");
     if (g_file) {

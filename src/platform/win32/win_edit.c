@@ -1,6 +1,7 @@
 #include <windows.h>
 #include "win_edit.h"
 #include "win_log.h"
+#include "win_toast.h"
 #include "render/win_edit_renderer.h"
 #include "core/brd_grid.h"
 #include "core/brd_wtf8.h"
@@ -794,26 +795,41 @@ static void undo_redo(EditState *st, bool redo)
 
 /* ── clipboard ─────────────────────────────────────────────────────── */
 
-/* Units the system clipboard text takes: every line terminator becomes
- * a CRLF pair (the CF_UNICODETEXT convention), a lone LF or CR too. */
-static size_t utf16_units_of(const uint8_t *bytes, uint32_t len)
+/* Internal bytes -> UTF-16 with CRLF terminators (the CF_UNICODETEXT
+ * convention); a lone LF or CR also becomes a pair. Sizes when w is
+ * NULL, fills otherwise (w must hold the sized count). */
+static size_t clip_units_of(const uint8_t *bytes, uint32_t len, WCHAR *w)
 {
     size_t units = 0;
     uint32_t off = 0;
     while (off < len) {
         uint32_t cp = brd_wtf8_cp_at(bytes + off, len - off);
-        uint32_t n = brd_wtf8_seq_len(bytes + off, len - off);
+        uint32_t n  = brd_wtf8_seq_len(bytes + off, len - off);
         if (!n) n = 1;
-        off += n;
         if (cp == 0x0Du || cp == 0x0Au) {
             /* a CRLF pair in the stream is one terminator: skip both */
-            if (cp == 0x0Du && off < len && bytes[off] == 0x0A) {
-                uint32_t n2 = brd_wtf8_seq_len(bytes + off, len - off);
-                off += n2;
+            if (cp == 0x0Du && off + n < len && bytes[off + n] == 0x0A)
+                n += brd_wtf8_seq_len(bytes + off + n, len - off - n);
+            off += n;
+            if (w) {
+                w[units]     = 0x0Du;
+                w[units + 1] = 0x0Au;
+            }
+            units += 2;
+            continue;
+        }
+        off += n;
+        if (cp >= 0xD800u && cp <= 0xDFFFu) cp = 0xFFFDu;
+        if (cp > 0xFFFFu) {
+            cp -= 0x10000u;
+            if (w) {
+                w[units]     = (WCHAR)(0xD800u + (cp >> 10));
+                w[units + 1] = (WCHAR)(0xDC00u + (cp & 0x3FFu));
             }
             units += 2;
         } else {
-            units += cp > 0xFFFFu ? 2u : 1u;
+            if (w) w[units] = (WCHAR)cp;
+            units += 1;
         }
     }
     return units;
@@ -934,9 +950,13 @@ uint8_t *win_edit_fake_clipboard_copy(uint32_t *out_len)
 static void copy_selection(EditState *st, bool cut)
 {
     BrdDoc *doc = st->view.doc;
-    if (!doc || !st->view.has_selection
-        || st->view.sel_mode != BRD_SEL_STREAM)
+    if (!doc || !st->view.has_selection) return;
+    if (st->view.sel_mode != BRD_SEL_STREAM) {
+        /* block operations are M7 (T12) — say so instead of a silent
+         * no-op */
+        win_toast_show(L"Block selection: copy/cut arrive in M7.");
         return;
+    }
 
     uint32_t len = 0;
     uint8_t *bytes = brd_doc_get_text_range(doc,
@@ -959,42 +979,12 @@ static void copy_selection(EditState *st, bool cut)
         return;
     }
 
-    size_t units = utf16_units_of(bytes, len);
+    size_t units = clip_units_of(bytes, len, NULL);
     HGLOBAL g = GlobalAlloc(GMEM_MOVEABLE, (units + 1) * sizeof(WCHAR));
     if (g) {
         WCHAR *w = (WCHAR *)GlobalLock(g);
         if (w) {
-            uint32_t off = 0;
-            size_t n = 0;
-            while (off < len) {
-                uint32_t cp = brd_wtf8_cp_at(bytes + off, len - off);
-                uint32_t n8 = brd_wtf8_seq_len(bytes + off, len - off);
-                if (!n8) n8 = 1;
-                /* line terminators must land as CRLF (0x0D/0x0A bytes
-                 * appear only as terminators — safe to scan raw) */
-                if (cp == 0x0Du || cp == 0x0Au) {
-                    if (cp == 0x0Du && n8 == 1 && off + n8 < len
-                        && bytes[off + n8] == 0x0A) {
-                        uint32_t nlf = brd_wtf8_seq_len(bytes + off + n8,
-                                                        len - off - n8);
-                        off += n8 + nlf;
-                    } else {
-                        off += n8;
-                    }
-                    w[n++] = 0x0Du;
-                    w[n++] = 0x0Au;
-                    continue;
-                }
-                off += n8;
-                if (cp >= 0xD800u && cp <= 0xDFFFu) cp = 0xFFFDu;
-                if (cp > 0xFFFFu) {
-                    cp -= 0x10000u;
-                    w[n++] = (WCHAR)(0xD800u + (cp >> 10));
-                    w[n++] = (WCHAR)(0xDC00u + (cp & 0x3FFu));
-                } else {
-                    w[n++] = (WCHAR)cp;
-                }
-            }
+            size_t n = clip_units_of(bytes, len, w);
             w[n] = 0;
             char prev[200];
             clip_preview(w, n, prev);
@@ -1034,116 +1024,178 @@ static void cmd_copy(EditState *st, bool cut)
     }
 }
 
+/* ── paste: source, segmentation, blob ─────────────────────────────── */
+
+struct PasteSeg { uint32_t off, len; };
+
+/* Clip source as internal bytes (malloc'd, caller frees). Returns false
+ * when there is nothing to paste at all (no format, OOM); an EMPTY clip
+ * is true with *out_bytes == NULL / *out_len == 0 — the paste still runs
+ * (an empty clip pasted over a selection yields one undoable delete). */
+static bool paste_source_bytes(EditState *st, uint8_t **out_bytes,
+                               uint32_t *out_len)
+{
+    *out_bytes = NULL;
+    *out_len   = 0;
+
+    if (g_clip_fake) {
+        if (!g_clip_fake_len) return true;
+        uint8_t *bytes = (uint8_t *)malloc((size_t)g_clip_fake_len);
+        if (!bytes) {
+            brd_oom_report("malloc", "win_edit.paste.fake",
+                           (size_t)g_clip_fake_len, NULL);
+            return false;
+        }
+        memcpy(bytes, g_clip_fake_text, (size_t)g_clip_fake_len);
+        *out_bytes = bytes;
+        *out_len   = g_clip_fake_len;
+        return true;
+    }
+
+    if (!IsClipboardFormatAvailable(CF_UNICODETEXT)) return false;
+    if (!OpenClipboard(st->self)) return false;
+
+    HANDLE h = GetClipboardData(CF_UNICODETEXT);
+    if (!h) { CloseClipboard(); return false; }
+    SIZE_T sz = GlobalSize(h);
+    WCHAR *src = (WCHAR *)GlobalLock(h);
+    if (!src) { CloseClipboard(); return false; }
+
+    /* own copy: the clipboard block dies at CloseClipboard. A malformed
+     * source may hand out an odd byte count — round down to whole units
+     * and force a terminator so wcslen stays inside */
+    size_t cap = sz / sizeof(WCHAR);
+    if (cap == 0) cap = 1;
+    WCHAR *text = (WCHAR *)malloc(cap * sizeof(WCHAR));
+    if (!text) {
+        brd_oom_report("malloc", "win_edit.paste.clip_copy",
+                       cap * sizeof(WCHAR), NULL);
+        GlobalUnlock(h);
+        CloseClipboard();
+        return false;
+    }
+    memcpy(text, src, cap * sizeof(WCHAR));
+    GlobalUnlock(h);
+    CloseClipboard();
+    text[cap - 1] = 0;
+    size_t wlen = wcslen(text);
+    if (!st->headless) {
+        char prev[200];
+        char sbuf[160];
+        clip_preview(text, wlen, prev);
+        win_log(WIN_LOG_INFO, "clipboard: paste %Iu chars%s: \"%s\"",
+                wlen, pos_suffix(st, sbuf, sizeof sbuf), prev);
+    }
+
+    /* UTF-16 -> internal bytes; lone surrogates (incl. the escape range)
+     * become U+FFFD */
+    uint8_t *bytes = (uint8_t *)malloc(wlen * 4u + 4u);
+    if (!bytes) {
+        brd_oom_report("malloc", "win_edit.paste.utf8", wlen * 4u + 4u, NULL);
+        free(text);
+        return false;
+    }
+    uint32_t n = 0;
+    for (size_t k = 0; k < wlen; k++) {
+        uint32_t cp = (uint32_t)text[k];
+        if (cp >= 0xD800u && cp <= 0xDBFFu) {
+            if (k + 1 < wlen && text[k + 1] >= 0xDC00u
+                             && text[k + 1] <= 0xDFFFu) {
+                cp = 0x10000u + ((cp - 0xD800u) << 10)
+                   + (uint32_t)(text[k + 1] - 0xDC00u);
+                k++;
+            } else {
+                cp = 0xFFFDu;
+            }
+        } else if (cp >= 0xDC00u && cp <= 0xDFFFu) {
+            cp = 0xFFFDu;
+        }
+        int nw = brd_wtf8_put_cp(bytes + n, cp);
+        n += nw > 0 ? (uint32_t)nw
+                    : (uint32_t)brd_wtf8_put_cp(bytes + n, 0xFFFDu);
+    }
+    free(text);
+    *out_bytes = bytes;
+    *out_len   = n;
+    return true;
+}
+
+/* Split internal bytes into paste lines: a plain CR/LF byte scan (UTF-8
+ * keeps 0x0D/0x0A bytes only inside line breaks). Returns the segment
+ * count; fills seg when non-NULL (must hold the counted number). */
+static uint32_t paste_segments(const uint8_t *bytes, uint32_t n,
+                               struct PasteSeg *seg)
+{
+    uint32_t count = 0, i = 0;
+    for (;;) {
+        uint32_t end = i;
+        while (end < n && bytes[end] != 0x0D && bytes[end] != 0x0A)
+            end++;
+        if (seg) {
+            seg[count].off = i;
+            seg[count].len = end - i;
+        }
+        count++;
+        if (end >= n) break;
+        i = end + ((bytes[end] == 0x0D && end + 1 < n
+                    && bytes[end + 1] == 0x0A) ? 2u : 1u);
+    }
+    return count;
+}
+
+/* Piece-format blob (see brd_doc.h insert_block): every segment with its
+ * own EOL marker, the last one BRD_EOL_NONE. NULL on OOM. */
+static uint8_t *paste_blob_build(const struct PasteSeg *seg, uint32_t nseg,
+                                 const uint8_t *bytes, BrdEol eol,
+                                 uint32_t *out_len)
+{
+    uint32_t len = 4;
+    for (uint32_t s = 0; s < nseg; s++)
+        len += 5 + seg[s].len;
+    uint8_t *blob = (uint8_t *)malloc(len);
+    if (!blob) {
+        brd_oom_report("malloc", "win_edit.paste.blob", len, NULL);
+        return NULL;
+    }
+    uint8_t *p = blob;
+    *p++ = (uint8_t)nseg;
+    *p++ = (uint8_t)(nseg >> 8);
+    *p++ = (uint8_t)(nseg >> 16);
+    *p++ = (uint8_t)(nseg >> 24);
+    for (uint32_t s = 0; s < nseg; s++) {
+        uint32_t sl = seg[s].len;
+        *p++ = (uint8_t)sl;
+        *p++ = (uint8_t)(sl >> 8);
+        *p++ = (uint8_t)(sl >> 16);
+        *p++ = (uint8_t)(sl >> 24);
+        if (sl) memcpy(p, bytes + seg[s].off, sl);
+        p += sl;
+        *p++ = (s + 1 < nseg) ? (uint8_t)eol : (uint8_t)BRD_EOL_NONE;
+    }
+    *out_len = len;
+    return blob;
+}
+
 static void cmd_paste(EditState *st)
 {
     BrdView *v = &st->view;
     BrdDoc *doc = v->doc;
     if (!doc) return;
 
-    /* ─ source text as internal bytes ─
-     * The fake clipboard (headless tests) hands them over as is; the
-     * system clipboard goes through CF_UNICODETEXT. */
     uint8_t *bytes = NULL;
     uint32_t n = 0;
+    if (!paste_source_bytes(st, &bytes, &n)) return;
 
-    if (g_clip_fake) {
-        if (g_clip_fake_len) {
-            bytes = (uint8_t *)malloc((size_t)g_clip_fake_len);
-            if (!bytes) {
-                brd_oom_report("malloc", "win_edit.paste.fake",
-                               (size_t)g_clip_fake_len, NULL);
-                return;
-            }
-            memcpy(bytes, g_clip_fake_text, (size_t)g_clip_fake_len);
-            n = g_clip_fake_len;
-        }
-        /* an empty fake pastes nothing: the no-op path still runs */
-    } else {
-        if (!IsClipboardFormatAvailable(CF_UNICODETEXT)) return;
-        if (!OpenClipboard(st->self)) return;
-
-        HANDLE h = GetClipboardData(CF_UNICODETEXT);
-        if (!h) { CloseClipboard(); return; }
-        SIZE_T sz = GlobalSize(h);
-        WCHAR *src = (WCHAR *)GlobalLock(h);
-        if (!src) { CloseClipboard(); return; }
-
-        /* own copy: the clipboard block dies at CloseClipboard */
-        WCHAR *text = (WCHAR *)malloc(sz ? sz : sizeof(WCHAR));
-        if (!text) {
-            brd_oom_report("malloc", "win_edit.paste.clip_copy",
-                           sz ? sz : sizeof(WCHAR), NULL);
-            GlobalUnlock(h);
-            CloseClipboard();
-            return;
-        }
-        memcpy(text, src, sz ? sz : sizeof(WCHAR));
-        GlobalUnlock(h);
-        CloseClipboard();
-        if (sz / sizeof(WCHAR)) text[sz / sizeof(WCHAR) - 1] = 0;
-        size_t wlen = wcslen(text);
-        if (!st->headless) {
-            char prev[200];
-            char sbuf[160];
-            clip_preview(text, wlen, prev);
-            win_log(WIN_LOG_INFO, "clipboard: paste %Iu chars%s: \"%s\"",
-                    wlen, pos_suffix(st, sbuf, sizeof sbuf), prev);
-        }
-
-        /* UTF-16 → internal bytes; lone surrogates (incl. the escape
-         * range) become U+FFFD */
-        bytes = (uint8_t *)malloc((size_t)wlen * 4u + 4u);
-        if (!bytes) {
-            brd_oom_report("malloc", "win_edit.paste.utf8",
-                           (size_t)wlen * 4u + 4u, NULL);
-            free(text);
-            return;
-        }
-        for (size_t k = 0; k < wlen; k++) {
-            uint32_t cp = (uint32_t)text[k];
-            if (cp >= 0xD800u && cp <= 0xDBFFu) {
-                if (k + 1 < wlen && text[k + 1] >= 0xDC00u
-                                 && text[k + 1] <= 0xDFFFu) {
-                    cp = 0x10000u + ((cp - 0xD800u) << 10)
-                       + (uint32_t)(text[k + 1] - 0xDC00u);
-                    k++;
-                } else {
-                    cp = 0xFFFDu;
-                }
-            } else if (cp >= 0xDC00u && cp <= 0xDFFFu) {
-                cp = 0xFFFDu;
-            }
-            int nw = brd_wtf8_put_cp(bytes + n, cp);
-            n += nw > 0 ? (uint32_t)nw
-                        : (uint32_t)brd_wtf8_put_cp(bytes + n, 0xFFFDu);
-        }
-        free(text);
-    }
-
-    /* ─ split into paste lines: CR LF / LF / CR bytes; UTF-8 keeps the
-     * 0x0D/0x0A bytes only inside line breaks, so a plain byte scan is
-     * safe. EOL style of the paste follows doc->paste_eol. */
-    struct Seg { uint32_t off, len; } *seg =
-        (struct Seg *)malloc(((size_t)n + 2u) * sizeof(struct Seg));
+    uint32_t nseg = paste_segments(bytes, n, NULL);
+    struct PasteSeg *seg =
+        (struct PasteSeg *)malloc((size_t)nseg * sizeof *seg);
     if (!seg) {
         brd_oom_report("malloc", "win_edit.paste.segments",
-                       ((size_t)n + 2u) * sizeof(struct Seg), NULL);
+                       (size_t)nseg * sizeof *seg, NULL);
         free(bytes);
         return;
     }
-    uint32_t nseg = 0;
-    uint32_t i = 0;
-    for (;;) {
-        uint32_t end = i;
-        while (end < n && bytes[end] != 0x0D && bytes[end] != 0x0A)
-            end++;
-        seg[nseg].off = i;
-        seg[nseg].len = end - i;
-        nseg++;
-        if (end >= n) break;
-        i = end + ((bytes[end] == 0x0D && end + 1 < n
-                    && bytes[end + 1] == 0x0A) ? 2u : 1u);
-    }
+    paste_segments(bytes, n, seg);
 
     BrdOpSelSnap pre = sel_snap_of(st);   /* before drop_block */
     drop_block(st);
@@ -1161,37 +1213,19 @@ static void cmd_paste(EditState *st)
     row = v->caret_row;
     col = v->caret_col;
 
-    /* One bulk insert op: the per-segment insert+enter loop split the
-     * line once per clip line, and every split of a huge line copied
-     * its whole remaining tail into a fresh pool block (a 26 KB paste
-     * into a 2.3 MB line OOM'd the pool mid-paste). */
-    uint32_t blob_len = 4;
-    for (uint32_t s = 0; s < nseg; s++)
-        blob_len += 5 + seg[s].len;
-    uint8_t *blob = (uint8_t *)malloc(blob_len);
+    /* One bulk insert op: a split per clip line copied the whole remaining
+     * tail of a huge line into a fresh pool block every time (a 26 KB
+     * paste into a 2.3 MB line was enough to exhaust the pool). */
+    uint32_t blob_len = 0;
+    uint8_t *blob = paste_blob_build(seg, nseg, bytes, doc->paste_eol,
+                                     &blob_len);
+    bool inserted = false;
     if (blob) {
-        uint8_t *p = blob;
-        *p++ = (uint8_t)nseg;
-        *p++ = (uint8_t)(nseg >> 8);
-        *p++ = (uint8_t)(nseg >> 16);
-        *p++ = (uint8_t)(nseg >> 24);
-        for (uint32_t s = 0; s < nseg; s++) {
-            uint32_t sl = seg[s].len;
-            *p++ = (uint8_t)sl;
-            *p++ = (uint8_t)(sl >> 8);
-            *p++ = (uint8_t)(sl >> 16);
-            *p++ = (uint8_t)(sl >> 24);
-            if (sl) memcpy(p, bytes + seg[s].off, sl);
-            p += sl;
-            *p++ = (s + 1 < nseg) ? (uint8_t)doc->paste_eol
-                                  : (uint8_t)BRD_EOL_NONE;
-        }
-        if (!brd_doc_insert_block(doc, row, (uint32_t)col, blob, blob_len,
-                                  &ei, &nr, &nc))
-            nr = row, nc = col;
+        inserted = brd_doc_insert_block(doc, row, (uint32_t)col, blob,
+                                        blob_len, &ei, &nr, &nc);
+        if (!inserted) nr = row, nc = col;
         free(blob);
     } else {
-        brd_oom_report("malloc", "win_edit.paste.blob", blob_len, NULL);
         nr = row, nc = col;
     }
     brd_doc_end_group(doc);
@@ -1200,7 +1234,8 @@ static void cmd_paste(EditState *st)
     free(bytes);
     after_edit(st, nr, nc);
     if (had_sel) notify_range_changed(st, sr0, sc0, sr1, sc1, false);
-    notify_range_changed(st, row, col, nr, nc, true);
+    if (inserted)
+        notify_range_changed(st, row, col, nr, nc, true);
 }
 
 /* ── movement ──────────────────────────────────────────────────────── */
@@ -1927,6 +1962,10 @@ static LRESULT CALLBACK edit_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         KillTimer(wnd, TIMER_AUTOSCROLL);
         return 0;
 
+    case WM_DROPFILES:
+        /* the top-level window owns the open flow and DragFinish */
+        return SendMessageW(GetParent(wnd), WM_DROPFILES, wp, lp);
+
     case WM_PAINT: {
         PAINTSTRUCT ps;
         BeginPaint(wnd, &ps);
@@ -2146,7 +2185,7 @@ static LRESULT CALLBACK edit_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
             st->anchor_col = 0;
             st->word_drag  = false;
             st->dragging   = true;
-            SetCapture(wnd);
+            if (!st->headless) SetCapture(wnd);
             caret_changed(st);
             st->last_dblclk = now;
             return 0;
@@ -2162,7 +2201,7 @@ static LRESULT CALLBACK edit_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         st->dragging   = true;
         st->word_drag  = true;
         st->drag_block = false;
-        SetCapture(wnd);
+        if (!st->headless) SetCapture(wnd);
 
         set_caret(st, row, (int)e, true);
         caret_changed(st);
@@ -2338,6 +2377,12 @@ void win_edit_set_doc(HWND edit, BrdDoc *doc)
     goal_of_caret(st);
     v->overwrite = false;
     brd_view_clear_selection(v);
+    /* per-document input state: nothing may leak into the next file */
+    st->pending_high  = 0;
+    st->last_dblclk   = 0;
+    st->wheel_zoom_acc  = 0;
+    st->wheel_lines_acc = 0;
+    st->wheel_cells_acc = 0;
     clamp_scroll(st);
     update_scrollbar(st);
     InvalidateRect(edit, NULL, FALSE);

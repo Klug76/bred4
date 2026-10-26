@@ -35,7 +35,7 @@
 #define PAD_RIGHT_CELLS    2.0f    /* room for the EOL markers      */
 #define GUTTER_MIN_DIGITS  5       /* 4-digit line numbers + 1 reserve */
 #define SLICE_MARGIN_CELLS 4
-#define CACHE_SLOTS        128
+#define CACHE_SLOTS        256
 
 enum { FONT_BASE = 0, FONT_CJK = 1, FONT_SYMBOL = 2, FONT_COUNT = 3 };
 
@@ -719,7 +719,7 @@ static void draw_gutter(EditRenderer *r, const BrdView *view,
  * method hands the same geometry to tests.
  */
 
-#define MAX_FRAME_FILLS 96
+#define MAX_FRAME_FILLS 256
 
 static float row_top_y(const EditRenderer *r, const BrdView *view, int row)
 {

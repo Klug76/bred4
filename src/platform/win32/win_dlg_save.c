@@ -57,17 +57,11 @@ static BrdEol combo_cur_eol(HWND hdlg)
 }
 
 /* escape-of-old-encoding rule (D1 solution): switching the encoding is
- * blocked while escapes exist; serialize in count mode reports them */
+ * blocked while escapes exist */
 static bool enc_change_blocked(void)
 {
     if (g_saved_enc == g_cur_enc || !g_doc) return false;
-    BrdSaveOpts o = { g_saved_enc, BRD_EOL_NONE, false };
-    size_t len = 0;
-    BrdSaveStats st = { 0, -1, false };
-    BrdDoc *doc = (BrdDoc *)g_doc;
-    uint8_t *probe = brd_doc_serialize(doc, &o, &len, &st);
-    free(probe);
-    return st.has_escapes;
+    return brd_doc_has_escapes(g_doc);
 }
 
 static bool bom_default_checked(BrdEncoding target)

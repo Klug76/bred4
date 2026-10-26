@@ -70,6 +70,11 @@ FloPool *flo_pool_create (size_t max_flo_mb, const VMemOps *vmem);
 /* Destroy the pool and release all virtual address space. */
 void     flo_pool_destroy(FloPool *pool);
 
+/* POOL EXHAUSTION IS FATAL: a failed flo_alloc/flo_realloc (flo area
+ * exhausted, static slots full, commit refused) reports through the
+ * brd_oom hook and aborts the process in every configuration. Callers
+ * never see a pool failure and need no failure paths. */
+
 /* ── Allocation ───────────────────────────────────────────────────────── */
 
 /* Allocate size bytes. 'reserved' is the TOTAL block size to plan for:

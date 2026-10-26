@@ -229,6 +229,16 @@ bool brd_history_redo(BrdHistory *h, BrdUndoOp *out)
     return true;
 }
 
+void brd_history_undo_restore(BrdHistory *h)
+{
+    if (h->pos < h->count) h->pos++;
+}
+
+void brd_history_redo_restore(BrdHistory *h)
+{
+    if (h->pos > 0) h->pos--;
+}
+
 bool brd_history_redo_group_boundary(const BrdHistory *h)
 {
     return h->pos >= h->count || h->ops[h->pos].group_start;

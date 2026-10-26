@@ -182,6 +182,12 @@ bool brd_history_undo(BrdHistory *h, BrdUndoOp *out);
 /* Restore the last redoable entry into *out. Returns false when empty. */
 bool brd_history_redo(BrdHistory *h, BrdUndoOp *out);
 
+/* Return the entry handed out by the last undo/redo back to the stack:
+ * call when the APPLY failed after the pop, so the operation stays
+ * reachable (the failed apply must not have modified the document). */
+void brd_history_undo_restore(BrdHistory *h);
+void brd_history_redo_restore(BrdHistory *h);
+
 /* Call AFTER brd_history_redo(): true when the redone group is complete
  * (nothing left to redo, or the next op starts a new group). */
 bool brd_history_redo_group_boundary(const BrdHistory *h);

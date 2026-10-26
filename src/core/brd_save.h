@@ -28,5 +28,10 @@ typedef struct {
     bool has_escapes;          /* escapes present (old-encoding block) */
 } BrdSaveStats;
 
-uint8_t *brd_doc_serialize(BrdDoc *doc, const BrdSaveOpts *opts,
+uint8_t *brd_doc_serialize(const BrdDoc *doc, const BrdSaveOpts *opts,
                            size_t *out_len, BrdSaveStats *stats);
+
+/* True when any line carries a byte escape (an undecodable byte of the
+ * source encoding). A cheap read-only scan — the Save As escape rule
+ * needs only this bit, not a full serialization. */
+bool brd_doc_has_escapes(const BrdDoc *doc);

@@ -12,6 +12,11 @@
  *
  * Ported from C++ (amemory.cpp / amemory.h, 2005).
  * No platform headers — only VMemOps vtable.
+ *
+ * Pool exhaustion is FATAL: after the brd_oom_report hook (app log) the
+ * process aborts in every configuration. An exhausted pool cannot serve
+ * an allocation, and half of the codebase relies on flo_realloc/flo_alloc
+ * never failing — silent continuation would corrupt memory.
  */
 
 /* ══════════════════════════════════════════════════════════════════════
@@ -154,16 +159,17 @@ static inline FloHeader *fhdr_next(const FloHeader *h)
 /* Commit one more static area page */
 static void pool_grow_static(FloPool *pool)
 {
-    if ((size_t)pool->static_page_count >= pool->max_static_pages)
+    if ((size_t)pool->static_page_count >= pool->max_static_pages) {
         brd_oom_report("flo", "static_slots", 0, "static area full");
-    FLO_VERIFY((size_t)pool->static_page_count < pool->max_static_pages);
+        abort();
+    }
 
     void *page = (char *)pool->pp_array
                + (size_t)pool->static_page_count * FLO_PAGE_SIZE;
-    bool ok = pool->vmem->commit(page, FLO_PAGE_SIZE);
-    if (!ok)
+    if (!pool->vmem->commit(page, FLO_PAGE_SIZE)) {
         brd_oom_report("flo", "commit_static_page", FLO_PAGE_SIZE, NULL);
-    FLO_VERIFY(ok);
+        abort();
+    }
 
     pool->avail_in_static_page[pool->static_page_count] = FLO_PP_PAGE_SIZE;
     ++pool->static_page_count;
@@ -270,10 +276,10 @@ static void pool_commit_pages(FloPool *pool,
     if (p1 < p2) {
         char *addr = (char *)pool->first_header + (size_t)p1 * FLO_PAGE_SIZE;
         size_t cc  = (size_t)(p2 - p1) * FLO_PAGE_SIZE;
-        bool ok = pool->vmem->commit(addr, cc);
-        if (!ok)
+        if (!pool->vmem->commit(addr, cc)) {
             brd_oom_report("flo", "commit_flo_pages", cc, NULL);
-        FLO_VERIFY(ok);
+            abort();
+        }
     }
 }
 
@@ -401,7 +407,7 @@ static FloHeader *pool_make_flo_header(FloPool *pool,
         fprintf(stderr, "FloPool: OOM — requested %zu, available %zu\n",
                 new_used_size, pool->total_avail_size);
         flo_report(pool, false);
-        FLO_VERIFY(!"FloPool out of memory");
+        abort();
     }
 
     size_t solid_size = new_used_size > FLO_MIN_SOLID ? new_used_size : FLO_MIN_SOLID;
@@ -644,9 +650,13 @@ FloPool *flo_pool_create(size_t max_flo_mb, const VMemOps *vmem)
     /* Commit the two sentinel headers */
     bool ok1 = vmem->commit(pool->first_header, sizeof(FloHeader));
     bool ok2 = ok1 && vmem->commit(pool->last_header, sizeof(FloHeader));
-    if (!ok2)
+    if (!ok2) {
         brd_oom_report("flo", "create_commit", 2 * sizeof(FloHeader), NULL);
-    FLO_VERIFY(ok1 && ok2);
+        vmem->release(virt_mem, total_reserve);
+        free(pool->avail_in_static_page);
+        free(pool);
+        return NULL;
+    }
 
     /* first_header: dummy block covering the entire flo area */
     pool->first_header->magic      = FLO_MAGIC;

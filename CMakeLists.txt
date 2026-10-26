@@ -125,6 +125,7 @@ target_compile_definitions(test_render_win32 PRIVATE WIN_LOG_TEST)
 # Edit-control integration: real Bred4EditCtrl driven by SendMessage.
 add_executable(test_edit_win32 tests/test_edit_win32.c
   src/platform/win32/win_edit.c
+  src/platform/win32/win_toast.c
   src/render/win_edit_renderer_d2d.c
   src/wrap/win_d2d_wrap.cpp
   src/platform/win32/win_log.c
@@ -139,6 +140,7 @@ target_compile_definitions(test_edit_win32 PRIVATE WIN_LOG_TEST)
 add_executable(test_monkey_win32 tests/test_monkey_win32.c
   tests/monkey_common.c
   src/platform/win32/win_edit.c
+  src/platform/win32/win_toast.c
   src/render/win_edit_renderer_d2d.c
   src/wrap/win_d2d_wrap.cpp
   src/platform/win32/win_log.c
@@ -156,6 +158,7 @@ target_compile_definitions(test_monkey_win32 PRIVATE WIN_LOG_TEST)
 add_executable(test_monkey_split_win32 tests/test_monkey_split_win32.c
   tests/monkey_common.c
   src/platform/win32/win_edit.c
+  src/platform/win32/win_toast.c
   src/render/win_edit_renderer_d2d.c
   src/wrap/win_d2d_wrap.cpp
   src/platform/win32/win_log.c

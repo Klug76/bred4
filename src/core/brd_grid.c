@@ -19,8 +19,7 @@ void brd_deriv_destroy(BrdDeriv *d)
 {
     if (!d) return;
     free(d->clusters);
-    free(d->mark_cell);
-    free(d->mark_byte);
+    free(d->marks);
     free(d);
 }
 
@@ -31,29 +30,27 @@ static void mark_clear(BrdDeriv *d)
     d->mark_count = 0;
 }
 
-static void mark_record(BrdDeriv *d, uint32_t cell, uint32_t byte_off)
+static void mark_record(BrdDeriv *d, uint32_t cell, uint32_t byte)
 {
     if (cell == 0) return;
     if (d->mark_count
-        && cell <= d->mark_cell[d->mark_count - 1] + BRD_GRID_MARK_CELLS / 2)
+        && cell <= d->marks[d->mark_count - 1].cell + BRD_GRID_MARK_CELLS / 2)
         return;   /* dense enough — only milestone gaps are recorded */
 
     if (d->mark_count == d->mark_cap) {
         uint32_t cap = d->mark_cap ? d->mark_cap * 2 : 16;
-        uint32_t *pc = (uint32_t *)realloc(d->mark_cell, cap * 4);
-        uint32_t *pb = (uint32_t *)realloc(d->mark_byte, cap * 4);
-        if (!pc || !pb) {
-            brd_oom_report("malloc", "brd_grid.marks", (size_t)cap * 4, NULL);
-            free(pc);
-            free(pb);
+        BrdGridMark *m = (BrdGridMark *)realloc(d->marks,
+                                                (size_t)cap * sizeof *m);
+        if (!m) {
+            brd_oom_report("malloc", "brd_grid.marks",
+                           (size_t)cap * sizeof *m, NULL);
             return;
         }
-        d->mark_cell = pc;
-        d->mark_byte = pb;
-        d->mark_cap  = cap;
+        d->marks    = m;
+        d->mark_cap = cap;
     }
-    d->mark_cell[d->mark_count] = cell;
-    d->mark_byte[d->mark_count] = byte_off;
+    d->marks[d->mark_count].cell = cell;
+    d->marks[d->mark_count].byte = byte;
     d->mark_count++;
 }
 
@@ -65,14 +62,14 @@ static void mark_seed(BrdDeriv *d, uint32_t target_cell,
     uint32_t lo = 0, hi = d->mark_count;
     while (lo < hi) {
         uint32_t mid = lo + (hi - lo) / 2;
-        if (d->mark_cell[mid] <= target_cell) lo = mid + 1;
-        else                                  hi = mid;
+        if (d->marks[mid].cell <= target_cell) lo = mid + 1;
+        else                                   hi = mid;
     }
     if (lo == 0) return;
-    uint32_t m_cell = d->mark_cell[lo - 1];
+    uint32_t m_cell = d->marks[lo - 1].cell;
     if (m_cell > *cell) {
         *cell = m_cell;
-        *off  = d->mark_byte[lo - 1];
+        *off  = d->marks[lo - 1].byte;
     }
 }
 
@@ -293,12 +290,12 @@ uint32_t brd_grid_cell_of_col(BrdDoc *doc, int row, uint32_t col)
         uint32_t lo = 0, hi = d->mark_count;
         while (lo < hi) {
             uint32_t mid = lo + (hi - lo) / 2;
-            if (d->mark_byte[mid] <= col) lo = mid + 1;
-            else                          hi = mid;
+            if (d->marks[mid].byte <= col) lo = mid + 1;
+            else                           hi = mid;
         }
         if (lo > 0) {
-            byte = d->mark_byte[lo - 1];
-            cell = d->mark_cell[lo - 1];
+            byte = d->marks[lo - 1].byte;
+            cell = d->marks[lo - 1].cell;
         }
     }
 

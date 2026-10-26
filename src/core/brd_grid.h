@@ -33,17 +33,23 @@ typedef struct {
     uint8_t  pad;
 } BrdCmapEntry;
 
+/* cell→byte landmark of a long-line map (see BrdDeriv.marks). */
+typedef struct {
+    uint32_t cell;
+    uint32_t byte;   /* byte offset of the cluster starting at cell */
+} BrdGridMark;
+
 /* Concrete BrdDeriv (opaque in brd_doc.h). malloc'd by brd_grid, freed
- * by the doc layer through brd_deriv_destroy. The landmark pair lists
- * let long-line window rebuilds seed a big scroll jump from the nearest
+ * by the doc layer through brd_deriv_destroy. The landmark list lets
+ * long-line window rebuilds seed a big scroll jump from the nearest
  * passed cell instead of rescanning the whole prefix (thumb-drag cost;
  * cleared when the line is edited — content_version moves). */
 struct BrdDeriv {
     BrdCmapEntry *clusters;
     uint32_t      count;
     uint32_t      cap;
-    uint32_t     *mark_cell;   /* sorted first, increasing             */
-    uint32_t     *mark_byte;   /* byte offset at mark_cell[i]          */
+    BrdGridMark  *marks;        /* one array: a failed grow leaves the
+                                 * old block valid (cell-increasing)   */
     uint32_t      mark_count;
     uint32_t      mark_cap;
     bool          whole;       /* map covers the entire line          */

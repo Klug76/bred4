@@ -30,6 +30,7 @@
 #define TIMER_SCAN  3
 
 static MonkeyEnv g_m;
+static HWND g_parent;
 
 static LRESULT CALLBACK parent_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp)
 {
@@ -51,8 +52,7 @@ static LRESULT CALLBACK parent_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp)
 
 static bool env_ensure(MonkeyEnv *m)
 {
-    static HWND parent;
-    if (parent && m->edit[0] && m->edit[1]) return true;
+    if (g_parent && m->edit[0] && m->edit[1]) return true;
 
     HINSTANCE inst = GetModuleHandleW(NULL);
     if (!win_edit_register(inst)) return false;
@@ -65,13 +65,13 @@ static bool env_ensure(MonkeyEnv *m)
     wc.lpszClassName = L"Bred4MonkeySplitTestParent";
     if (!RegisterClassExW(&wc)) return false;
 
-    parent = CreateWindowExW(0, L"Bred4MonkeySplitTestParent", L"t",
-                             WS_OVERLAPPED, 0, 0, 1240, 440,
-                             NULL, NULL, inst, NULL);
-    if (!parent) return false;
+    g_parent = CreateWindowExW(0, L"Bred4MonkeySplitTestParent", L"t",
+                               WS_OVERLAPPED, 0, 0, 1240, 440,
+                               NULL, NULL, inst, NULL);
+    if (!g_parent) return false;
 
-    m->edit[0] = win_edit_create(parent, inst);
-    m->edit[1] = win_edit_create(parent, inst);
+    m->edit[0] = win_edit_create(g_parent, inst);
+    m->edit[1] = win_edit_create(g_parent, inst);
     if (!m->edit[0] || !m->edit[1]) return false;
     m->cur = 0;
     win_edit_set_headless(m->edit[0], true);
@@ -199,4 +199,11 @@ UTEST(MonkeySplit, sample_lang_jpTwoPanes)
     monkey_free_doc(m);
 }
 
-UTEST_MAIN()
+UTEST_STATE();
+int main(int argc, const char *const argv[])
+{
+    int rc = utest_main(argc, argv);
+    win_edit_use_fake_clipboard(NULL, 0);        /* release the fake clip */
+    if (g_parent) DestroyWindow(g_parent);   /* both panes + renderers */
+    return rc;
+}

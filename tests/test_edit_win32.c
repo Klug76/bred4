@@ -536,6 +536,8 @@ UTEST(Edit, DoubleClickSelectsWord)
     int x = (int)(pl + 4.5f * cw);               /* inside "bar" */
     int y = (int)(pt + 0.5f * lh);
     SendMessageW(g_edit, WM_LBUTTONDBLCLK, 0, MAKELPARAM((short)x, (short)y));
+    /* headless pane must never steal the system mouse capture */
+    ASSERT_TRUE(GetCapture() == NULL);
     SendMessageW(g_edit, WM_LBUTTONUP, 0, MAKELPARAM((short)x, (short)y));
     BrdView v = cur_view();
     ASSERT_TRUE(v.has_selection);

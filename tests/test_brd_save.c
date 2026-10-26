@@ -345,4 +345,31 @@ UTEST_F(SaveFixture, SameEncodingEscapeRestoresByte)
     close_doc(doc);
 }
 
+UTEST_F(SaveFixture, HasEscapesScan)
+{
+    /* clean UTF-8: no escapes */
+    const uint8_t plain[] = "plain ascii line\nsecond";
+    BrdDoc *doc = doc_from_bytes(utest_fixture, plain, 23, BRD_ENC_UTF8);
+    ASSERT_TRUE(doc != NULL);
+    ASSERT_FALSE(brd_doc_has_escapes(doc));
+    close_doc(doc);
+
+    /* 1251 with 0x98: the byte rides an escape */
+    const uint8_t raw[] = "\xd2\xe5\x98";
+    doc = doc_from_bytes(utest_fixture, raw, 3, BRD_ENC_CP1251);
+    ASSERT_TRUE(doc != NULL);
+    ASSERT_TRUE(brd_doc_has_escapes(doc));
+    close_doc(doc);
+
+    /* an escape typed into a formerly clean doc is seen too */
+    doc = doc_from_bytes(utest_fixture, plain, 23, BRD_ENC_UTF8);
+    ASSERT_TRUE(doc != NULL);
+    BrdEditInfo ei;
+    int nr, nc;
+    const uint8_t esc[] = { 0xED, 0xB0, 0x80 };     /* U+DC00 escape */
+    brd_doc_insert_bytes(doc, 1, 0, esc, 3, &ei, &nr, &nc);
+    ASSERT_TRUE(brd_doc_has_escapes(doc));
+    close_doc(doc);
+}
+
 UTEST_MAIN()

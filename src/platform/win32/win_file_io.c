@@ -53,6 +53,11 @@ bool win_file_write_bytes(const WCHAR *path, const uint8_t *bytes,
     DWORD written = 0;
     BOOL ok = len ? WriteFile(f, bytes, (DWORD)len, &written, NULL) : TRUE;
     if (ok && (DWORD)len != written) ok = FALSE;
+    if (ok && !FlushFileBuffers(f)) {
+        win_log(WIN_LOG_ERROR, "flush failed: %ls (err %lu)",
+                path, GetLastError());
+        ok = FALSE;
+    }
     if (!ok)
         win_log(WIN_LOG_ERROR, "write failed: %ls (err %lu)",
                 path, GetLastError());

@@ -5,14 +5,18 @@
  * brd_oom.h — cross-module out-of-memory reporting hook.
  *
  * Core stays portable (no platform headers, no logging of its own): an
- * empty allocation goes through brd_oom_report() instead. The platform
- * side installs a hook that routes the report into the app log; with no
- * hook installed the report is dropped (tests keep the plain stderr
- * prints).
+ * exhausted allocation goes through brd_oom_report() instead. The
+ * platform side installs a hook that routes the report into the app log;
+ * with no hook installed the report is dropped (tests keep the plain
+ * stderr prints).
  *
  * source: "flo"    — the floating pool is exhausted (doc text, gap
- *                    buffers, line arrays all live in it);
+ *                    buffers, line arrays all live in it). The pool
+ *                    itself aborts right after the report: callers never
+ *                    see a failure, no graceful path exists.
  *         "malloc" — the C heap ran out (control structs, temp buffers).
+ *                    The caller returns a graceful NULL / partial-op
+ *                    failure; the report is informational.
  * site:   name of the failing allocation; bytes: requested size (0 when
  *         not applicable, e.g. slot exhaustion); detail: extra formatted
  *         info or NULL.

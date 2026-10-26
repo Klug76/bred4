@@ -51,12 +51,24 @@ struct ClusterNat {
 static void fill_nat_metrics(IDWriteTextLayout *layout,
                              std::vector<ClusterNat> *out)
 {
-    DWRITE_CLUSTER_METRICS mets[512];
+    /* a segment can exceed any fixed cap at small zoom (a viewport is
+     * hundreds of cells wide): take the exact count from the truncation
+     * report instead of failing closed */
+    DWRITE_CLUSTER_METRICS stack_mets[64];
     UINT32 got = 0;
-    if (FAILED(layout->GetClusterMetrics(mets, 512, &got)) || !got)
+    HRESULT hr = layout->GetClusterMetrics(stack_mets, 64, &got);
+    std::vector<DWRITE_CLUSTER_METRICS> heap;
+    const DWRITE_CLUSTER_METRICS *mets = stack_mets;
+    if (hr == E_NOT_SUFFICIENT_BUFFER && got > 64) {
+        heap.resize(got);
+        UINT32 got2 = 0;
+        if (FAILED(layout->GetClusterMetrics(heap.data(), got, &got2)))
+            return;
+        got  = got2;
+        mets = heap.data();
+    } else if (FAILED(hr) || !got) {
         return;
-    if (got == 512)   /* truncated lookups would lie; fail closed */
-        return;
+    }
     UINT32 start = 0;
     float x = 0.0f;
     for (UINT32 i = 0; i < got; i++) {

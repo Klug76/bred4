@@ -12,6 +12,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
+#ifdef _DEBUG
+#include <crtdbg.h>
+#endif
 
 struct GridFixture { FloPool *pool; BrdDoc *doc; };
 
@@ -36,6 +39,36 @@ static void insert_line(BrdDoc *doc, const char *text)
     int nr, nc;
     brd_doc_insert_bytes(doc, 0, 0, (const uint8_t *)text,
                          (uint32_t)strlen(text), &ei, &nr, &nc);
+}
+
+/* A range delete must drop the deriv of EVERY removed line, not only of
+ * the activated ones: a rendered clean line carries a cluster map too.
+ * The CRT debug heap makes the leak visible as a net allocation. */
+UTEST_F(GridFixture, range_delete_frees_clean_line_deriv)
+{
+#ifdef _DEBUG
+    _CrtMemState s0, s1, diff;
+    _CrtMemCheckpoint(&s0);
+
+    uint8_t *raw = (uint8_t *)malloc(15);
+    ASSERT_TRUE(raw != NULL);
+    memcpy(raw, "aaa\r\nbbb\r\nccc", 15);
+    BrdFile *f = brd_file_from_mem(raw, 13);
+    ASSERT_TRUE(f != NULL);
+    BrdDoc *doc = brd_doc_from_file(f, utest_fixture->pool);
+    ASSERT_TRUE(doc != NULL);
+    ASSERT_TRUE(brd_grid_ensure_map_whole(doc, 1) != NULL);  /* clean row */
+
+    BrdEditInfo ei;
+    ASSERT_TRUE(brd_doc_delete_range(doc, 0, 0, 2, 0, &ei));
+    ASSERT_EQ(1, doc->line_count);
+
+    brd_doc_close(doc);
+    brd_file_close(f);   /* owns raw */
+
+    _CrtMemCheckpoint(&s1);
+    ASSERT_EQ(0, _CrtMemDifference(&diff, &s0, &s1));
+#endif
 }
 
 /* "ab" + CJK + TAB + "c": cells 1,1,2,4,1 at byte offsets 0,1,2,5,6 */
@@ -523,6 +556,7 @@ UTEST(grid, sample_minified_asset_windows_and_slices)
         ASSERT_EQ(lb.len, cells);
 
     brd_doc_close(doc);
+    brd_file_close(file);   /* owns raw */
     flo_pool_destroy(pool);
 }
 

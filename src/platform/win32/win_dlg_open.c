@@ -75,9 +75,7 @@ static BrdFile  *g_prev_file;
 static BrdDoc   *g_prev_doc;
 static bool      g_detect;       /* checkbox state */
 static bool      g_preview_ok;   /* layout sanity for the log */
-static WCHAR     g_last_preview[MAX_PATH];
 static BrdEncoding g_manual_enc; /* the combo's encoding (UTF-8 init) */
-static WORD      g_prev_template_w;
 
 static void close_preview(void)
 {
@@ -99,11 +97,6 @@ static void stretch_preview(HWND hdlg)
     if (h > 0) g_preview_ok = true;
     SetWindowPos(pv, NULL, 0, 0, r2.right - r2.left, h,
                  SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
-}
-
-static bool same_path(const WCHAR *a, const WCHAR *b)
-{
-    return _wcsicmp(a, b) == 0;
 }
 
 static void set_detected(HWND hdlg, const BrdFile *file, bool manual)
@@ -182,10 +175,7 @@ static void load_preview(HWND hdlg)
     BrdFile *file = g_detect
         ? brd_file_from_mem_enc(buf, rd, enc)
         : brd_file_from_mem_force(buf, rd, enc);
-    if (!file) {
-        free(buf);
-        return;
-    }
+    if (!file) return;   /* from_mem_* consumed the buffer */
     BrdDoc *doc = brd_doc_from_file(file, g_pool);
     if (!doc) {
         brd_file_close(file);
@@ -199,8 +189,6 @@ static void load_preview(HWND hdlg)
     close_preview();
     g_prev_file = file;
     g_prev_doc  = doc;
-    wcsncpy(g_last_preview, path, MAX_PATH - 1);
-    g_last_preview[MAX_PATH - 1] = 0;
     win_log(WIN_LOG_INFO,
             "open-dlg: preview %ls (%Iu bytes, %d lines, enc %d)",
             path, rd, doc->line_count, (int)file->encoding);
@@ -214,7 +202,7 @@ static void empty_preview(HWND hdlg)
     empty[0] = 0;
     empty[1] = 0;
     BrdFile *f0 = brd_file_from_mem(empty, 0);
-    if (!f0) { free(empty); return; }
+    if (!f0) return;   /* from_mem consumed the buffer */
     BrdDoc *d0 = brd_doc_from_file(f0, g_pool);
     if (d0) {
         brd_grid_recompute_max_cells(d0);
@@ -297,7 +285,6 @@ static UINT_PTR CALLBACK open_hook(HWND hdlg, UINT msg, WPARAM wp, LPARAM lp)
 bool win_dlg_open_file(HWND owner, FloPool *pool, WCHAR *out_path,
                        int *out_encoding)
 {
-    memset(g_last_preview, 0, sizeof g_last_preview);
     g_pool = pool;
     g_detect = true;
     g_manual_enc = BRD_ENC_UTF8;

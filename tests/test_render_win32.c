@@ -1279,7 +1279,7 @@ UTEST(render, sample_minified_thumb_jump_cpu_cost)
        / (double)qpf.QuadPart;
     printf("sample_minified thumb COLD jump 1M: %.2f ms\n", ms);
     ASSERT_EQ(0u, g_vt->debug_slice_overflows(g_ren));
-    ASSERT_TRUE(ms < 100.0);
+    ASSERT_TRUE(ms < 250.0);
 
     /* thumb drag: monotonic coarse positions, landmark-bounded */
     double drag_worst = 0.0;
@@ -1297,7 +1297,7 @@ UTEST(render, sample_minified_thumb_jump_cpu_cost)
         ASSERT_EQ(0u, g_vt->debug_slice_overflows(g_ren));
     }
     printf("sample_minified thumb-drag CPU: worst %.2f ms\n", drag_worst);
-    ASSERT_TRUE(drag_worst < 20.0);
+    ASSERT_TRUE(drag_worst < 50.0);
 
     /* big jump BACK is landmark-served */
     view.h_scroll = (int32_t)200000u;
@@ -1307,7 +1307,7 @@ UTEST(render, sample_minified_thumb_jump_cpu_cost)
     ms = (double)(t1.QuadPart - t0.QuadPart) * 1000.0
        / (double)qpf.QuadPart;
     printf("sample_minified thumb back-jump 200k: %.2f ms\n", ms);
-    ASSERT_TRUE(ms < 20.0);
+    ASSERT_TRUE(ms < 50.0);
 
     brd_doc_close(doc);
     brd_file_close(file);

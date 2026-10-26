@@ -119,8 +119,8 @@ void win_edit_set_headless(HWND edit, bool headless);
 /* Index of the pane inside its top-level g_panes[2], for the log. */
 void win_edit_set_pane_index(HWND edit, int pane);
 
-/* Preview pane (open-dialog preview): scroll bars and the line-number
- * gutter are off; mouse selection and wheel stay live. */
+/* Preview pane (open-dialog preview): render only — scroll bars and the
+ * line-number gutter are off and every input message is swallowed. */
 void win_edit_set_preview(HWND edit, bool on);
 
 /* Fake clipboard for headless tests: while on, copy/paste never touch

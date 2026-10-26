@@ -32,7 +32,7 @@ typedef enum {
     IDM_FILE_SAVE,
     IDM_FILE_SAVE_AS,
     IDM_FILE_EXIT,
-    IDM_RELOAD_FIRST,           /* submenu; values are 1 + BrdEncoding */
+    IDM_RELOAD_FIRST,           /* submenu: AUTO first, then the encodings */
     IDM_RELOAD_AUTO = IDM_RELOAD_FIRST,
     IDM_RELOAD_UTF8,
     IDM_RELOAD_UTF16_LE,
@@ -114,8 +114,6 @@ static double qpc_ms(LARGE_INTEGER from, LARGE_INTEGER to)
 
 /* -1 = auto-detect (the ext hint feeds the detector); otherwise an
  * explicit BrdEncoding for a no-BOM file (Reload As). */
-#define LOAD_ENC_AUTO  ((int)-1)
-
 static void update_status_doc(void);
 static bool doc_load_enc(const WCHAR *path, int enc);
 
@@ -179,7 +177,7 @@ static bool doc_load_enc(const WCHAR *path, int enc)
     LARGE_INTEGER t0, t1;
     QueryPerformanceCounter(&t0);
 
-    bool enc_auto = enc == LOAD_ENC_AUTO;
+    bool enc_auto = enc == BRD_DET_AUTO;
 
     uint8_t *buf = NULL;
     size_t len = 0;
@@ -189,7 +187,7 @@ static bool doc_load_enc(const WCHAR *path, int enc)
         return false;
     }
 
-    if (enc == LOAD_ENC_AUTO) {
+    if (enc == BRD_DET_AUTO) {
         size_t slice = len < BRD_DETECT_SLICE ? len : BRD_DETECT_SLICE;
         enc = (int)brd_detect_no_bom(buf, slice, win_dlg_ext_hint(path));
     }
@@ -284,6 +282,56 @@ static void save_ext_warnings(const WCHAR *path, BrdEncoding enc, bool bom)
     }
 }
 
+/* Serialize, write and commit the document metadata for one save
+ * operation (both Ctrl+S and Save As converge here). Toasts on failure
+ * and on unrepresentable characters. */
+static bool write_and_commit_meta(const WCHAR *path, BrdEncoding enc,
+                                  BrdEol eol, bool bom, const char *what)
+{
+    LARGE_INTEGER t0;
+    QueryPerformanceCounter(&t0);
+    BrdSaveOpts o = { enc, eol, bom };
+    size_t len = 0;
+    BrdSaveStats st = { 0, -1, false };
+    uint8_t *bytes = g_doc ? brd_doc_serialize(g_doc, &o, &len, &st) : NULL;
+    if (!bytes) return false;
+    bool ok = win_file_write_bytes(path, bytes, len);
+    free(bytes);
+    if (!ok) {
+        win_log(WIN_LOG_ERROR, "%s failed: %ls", what, path);
+        win_toast_show(L"Write failed.");
+        return false;
+    }
+    LARGE_INTEGER t1;
+    QueryPerformanceCounter(&t1);
+
+    wcsncpy(g_meta.path, path, MAX_PATH - 1);
+    g_meta.path[MAX_PATH - 1] = 0;
+    g_meta.encoding = enc;
+    g_meta.bom = bom;
+    g_meta.eol_policy = eol;
+    /* the chosen EOL policy drives new line breaks from now on */
+    if (eol != BRD_EOL_NONE && g_doc) g_doc->paste_eol = eol;
+    g_meta.disk = win_file_stat(g_meta.path);
+    g_meta.saved_once = true;
+    g_meta.dirty = false;
+    update_title();
+    update_status_doc();
+    save_ext_warnings(g_meta.path, enc, bom);
+    win_log(WIN_LOG_INFO,
+            "%s %ls: %Iu bytes, enc %d, eol %d, bom %d, %.1f ms",
+            what, g_meta.path, len, (int)enc, (int)eol, (int)bom,
+            qpc_ms(t0, t1));
+    if (st.unrepr_count > 0) {
+        WCHAR t[160];
+        swprintf(t, 160, L"%d character(s) do not exist in %ls and were "
+                 L"saved as '?'.", st.unrepr_count,
+                 win_dlg_enc_name_w(enc));
+        win_toast_show(t);
+    }
+    return true;
+}
+
 static bool doc_save(void)
 {
     if (!g_meta.path[0]) return save_as_flow();
@@ -305,38 +353,8 @@ static bool doc_save(void)
         /* IDNO: overwrite the newer file as the user asked */
     }
 
-    LARGE_INTEGER t0;
-    QueryPerformanceCounter(&t0);
-    BrdSaveOpts o = { g_meta.encoding, g_meta.eol_policy, g_meta.bom };
-    size_t len = 0;
-    BrdSaveStats st = { 0, -1, false };
-    uint8_t *bytes = brd_doc_serialize(g_doc, &o, &len, &st);
-    if (!bytes) return false;
-    bool ok = win_file_write_bytes(g_meta.path, bytes, len);
-    free(bytes);
-    if (!ok) {
-        win_log(WIN_LOG_ERROR, "save failed: %ls", g_meta.path);
-        win_toast_show(L"Write failed.");
-        return false;
-    }
-    LARGE_INTEGER t1;
-    QueryPerformanceCounter(&t1);
-    g_meta.disk = win_file_stat(g_meta.path);
-    g_meta.saved_once = true;
-    g_meta.dirty = false;
-    update_title();
-    update_status_doc();
-    save_ext_warnings(g_meta.path, g_meta.encoding, g_meta.bom);
-    win_log(WIN_LOG_INFO, "saved %ls: %Iu bytes, enc %d, %.1f ms",
-            g_meta.path, len, (int)g_meta.encoding, qpc_ms(t0, t1));
-    if (st.unrepr_count > 0) {
-        WCHAR t[160];
-        swprintf(t, 160, L"%d character(s) do not exist in %ls and were "
-                 L"saved as '?'.", st.unrepr_count,
-                 win_dlg_enc_name_w(g_meta.encoding));
-        win_toast_show(t);
-    }
-    return true;
+    return write_and_commit_meta(g_meta.path, g_meta.encoding,
+                                 g_meta.eol_policy, g_meta.bom, "saved");
 }
 
 static bool save_as_flow(void)
@@ -356,48 +374,7 @@ static bool save_as_flow(void)
     bool bom = g_meta.bom;
     if (!win_dlg_save_as(g_main, path, &enc, &eol, &bom)) return false;
 
-    BrdSaveOpts o = { enc, eol, bom };
-    LARGE_INTEGER t0;
-    QueryPerformanceCounter(&t0);
-    size_t len = 0;
-    BrdSaveStats st = { 0, -1, false };
-    uint8_t *bytes = brd_doc_serialize(g_doc, &o, &len, &st);
-    if (!bytes) return false;
-    bool ok = win_file_write_bytes(path, bytes, len);
-    free(bytes);
-    if (!ok) {
-        win_log(WIN_LOG_ERROR, "save-as failed: %ls", path);
-        win_toast_show(L"Write failed.");
-        return false;
-    }
-    LARGE_INTEGER t1;
-    QueryPerformanceCounter(&t1);
-
-    wcsncpy(g_meta.path, path, MAX_PATH - 1);
-    g_meta.path[MAX_PATH - 1] = 0;
-    g_meta.encoding = enc;
-    g_meta.bom = bom;
-    g_meta.eol_policy = eol;
-    /* the chosen EOL policy drives new line breaks from now on */
-    if (eol != BRD_EOL_NONE && g_doc) g_doc->paste_eol = eol;
-    g_meta.disk = win_file_stat(g_meta.path);
-    g_meta.saved_once = true;
-    g_meta.dirty = false;
-    update_title();
-    update_status_doc();
-    save_ext_warnings(g_meta.path, enc, bom);
-    win_log(WIN_LOG_INFO,
-            "save-as %ls: %Iu bytes, enc %d, eol %d, bom %d, %.1f ms",
-            g_meta.path, len, (int)enc, (int)eol, (int)bom,
-            qpc_ms(t0, t1));
-    if (st.unrepr_count > 0) {
-        WCHAR t[160];
-        swprintf(t, 160, L"%d character(s) do not exist in %ls and were "
-                 L"saved as '?'.", st.unrepr_count,
-                 win_dlg_enc_name_w(enc));
-        win_toast_show(t);
-    }
-    return true;
+    return write_and_commit_meta(path, enc, eol, bom, "save-as");
 }
 
 /* Reload As: reload the same path under an explicit encoding (or auto),
@@ -673,7 +650,7 @@ static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
             && id < IDM_ASSET_FIRST + g_asset_count) {
             if (prompt_save_changes())
                 doc_load_enc(g_asset_paths[id - IDM_ASSET_FIRST],
-                             LOAD_ENC_AUTO);
+                             BRD_DET_AUTO);
         } else switch (id) {
         case IDM_FILE_NEW:
             if (prompt_save_changes()) doc_new();
@@ -691,7 +668,7 @@ static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
             win_log(WIN_LOG_INFO, "exit: by menu");
             DestroyWindow(wnd);
             break;
-        case IDM_RELOAD_AUTO:    reload_as_flow(LOAD_ENC_AUTO);       break;
+        case IDM_RELOAD_AUTO:    reload_as_flow(BRD_DET_AUTO);       break;
         case IDM_RELOAD_UTF8:    reload_as_flow((int)BRD_ENC_UTF8);    break;
         case IDM_RELOAD_UTF16_LE: reload_as_flow((int)BRD_ENC_UTF16_LE); break;
         case IDM_RELOAD_UTF16_BE: reload_as_flow((int)BRD_ENC_UTF16_BE); break;
@@ -719,7 +696,7 @@ static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         WCHAR path[MAX_PATH];
         if (DragQueryFileW((HDROP)wp, 0, path, MAX_PATH)
             && prompt_save_changes())
-            doc_load_enc(path, LOAD_ENC_AUTO);
+            doc_load_enc(path, BRD_DET_AUTO);
         DragFinish((HDROP)wp);
         return 0;
     }
@@ -913,7 +890,10 @@ int APIENTRY wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
     g_main = CreateWindowExW(0, MAIN_WND_CLASS, L"NoName - Bred4.0.1",
         WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 1000, 700,
         NULL, NULL, inst, NULL);
-    if (!g_main) return 1;
+    if (!g_main) {
+        flo_pool_destroy(g_pool);
+        return 1;
+    }
     g_inst = inst;
 
     PROF_TMARK("main window");
@@ -954,11 +934,11 @@ int APIENTRY wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
     LPWSTR *argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     if (argv) {
         if (argc >= 2)
-            doc_load_enc(argv[1], LOAD_ENC_AUTO);
+            doc_load_enc(argv[1], BRD_DET_AUTO);
         LocalFree(argv);
     }
     if (!g_doc && g_asset_count > 0)
-        doc_load_enc(g_asset_paths[0], LOAD_ENC_AUTO);
+        doc_load_enc(g_asset_paths[0], BRD_DET_AUTO);
     if (!g_doc) {
         /* no file at startup: an empty NoName document */
         g_doc = brd_doc_new(g_pool);
@@ -981,7 +961,8 @@ int APIENTRY wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
     SetFocus(g_active_pane);
 
     MSG msg;
-    while (GetMessageW(&msg, NULL, 0, 0) > 0) {
+    BOOL got;
+    while ((got = GetMessageW(&msg, NULL, 0, 0)) > 0) {
         if (g_accel && TranslateAcceleratorW(g_main, g_accel, &msg))
             continue;
         TranslateMessage(&msg);
@@ -1002,5 +983,6 @@ int APIENTRY wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
     free(g_asset_paths);
     flo_pool_destroy(g_pool);
     win_log_shutdown();
+    if (got < 0) return 1;          /* GetMessage error: msg is undefined */
     return (int)msg.wParam;
 }

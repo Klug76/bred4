@@ -2,6 +2,34 @@
 #include <windows.h>
 #include "win_vmem.h"
 
+#ifdef _DEBUG
+#include <crtdbg.h>
+#include <stdlib.h>
+#include <stdio.h>
+
+/* Every binary links this TU (the app and all tests): the CRT startup
+ * section runs before main and routes the exit-time malloc leak dump to
+ * stderr. Report only — nothing fails on leaks. BRED4_BREAK_ALLOC=<n>
+ * int3's on allocation #n (run under a debugger to get its stack). */
+/* Every binary links this TU (the app and all tests): the CRT startup
+ * section runs before main and routes the exit-time malloc leak dump to
+ * stderr. Report only — nothing fails on leaks. BRED4_BREAK_ALLOC=<n>
+ * int3's on allocation #n (run under a debugger to get its stack). */
+static void brd_crt_leak_report_init(void)
+{
+    _CrtSetDbgFlag(_CRTDBG_ALLOC_MEM_DF | _CRTDBG_LEAK_CHECK_DF);
+    _CrtSetReportMode(_CRT_WARN, _CRTDBG_MODE_FILE | _CRTDBG_MODE_DEBUG);
+    _CrtSetReportFile(_CRT_WARN, _CRTDBG_FILE_STDERR);
+    WCHAR buf[16] = L"";
+    if (GetEnvironmentVariableW(L"BRED4_BREAK_ALLOC", buf, 16) > 0)
+        _CrtSetBreakAlloc((long)wcstoul(buf, NULL, 10));
+}
+
+#pragma section(".CRT$XCU", read)
+__declspec(allocate(".CRT$XCU"))
+static void (*const brd_crt_leak_report_p)(void) = brd_crt_leak_report_init;
+#endif
+
 /*
  * win_vmem.c — Win32 implementation of VMemOps for flo_pool.
  *
