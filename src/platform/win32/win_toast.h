@@ -4,7 +4,8 @@
 /*
  * win_toast.h — non-modal warning line above the status bar (M5-minimal):
  * a queue of up to 3 messages shown one by one for a few seconds each.
- * Never takes focus; mouse events pass through.
+ * Never takes keyboard focus; a horizontal hover movement over the strip
+ * or a click dismisses the current message.
  */
 
 BOOL win_toast_init(HWND parent, HINSTANCE inst);

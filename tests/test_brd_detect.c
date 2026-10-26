@@ -295,4 +295,14 @@ UTEST(detect, AssetUtf16NoBomCyrillic)
     free(buf);
 }
 
+UTEST(detect, AssetF2e5IsCp1251)
+{
+    size_t n = 0;
+    uint8_t *buf = load_asset("f2e5.txt", &n);
+    ASSERT_TRUE(buf != NULL);
+    ASSERT_EQ(5, n);   /* F2 E5 F1 F2 98: 1251 has a 0x98 escape */
+    ASSERT_EQ(BRD_ENC_CP1251, brd_detect_no_bom(buf, n, BRD_HINT_NONE));
+    free(buf);
+}
+
 UTEST_MAIN()

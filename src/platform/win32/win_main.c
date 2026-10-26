@@ -391,16 +391,27 @@ static void reload_as_flow(int enc)
         return;
     }
 
-    BrdView snap = { 0 };
-    if (g_active_pane) win_edit_debug_view(g_active_pane, &snap);
+    BrdView snap[2];
+    int32_t snap_cell[2] = { 0, 0 };
+    bool snap_ok[2] = { false, false };
+    for (int i = 0; i < 2; i++) {
+        if (!g_panes[i]) continue;
+        if (i == 1 && !g_split_on) continue;
+        win_edit_get_view(g_panes[i], &snap[i]);
+        if (g_doc && snap[i].caret_col >= 0)
+            snap_cell[i] = (int32_t)brd_grid_cell_of_col(
+                g_doc, snap[i].caret_row, (uint32_t)snap[i].caret_col);
+        snap_ok[i] = true;
+    }
 
     if (!doc_load_enc(g_meta.path, enc)) return;
-    /* restore the position against the new geometry */
-    if (g_active_pane) {
-        win_edit_restore_view(g_active_pane, &snap);
-        if (g_panes[1] && g_split_on)
-            win_edit_copy_view(g_panes[1], g_active_pane);
-    }
+    /* the encoding changed, so restore the visual cell, not the byte */
+    for (int i = 0; i < 2; i++)
+        if (snap_ok[i])
+            win_edit_restore_view_at_cell(g_panes[i], &snap[i],
+                                          snap_cell[i]);
+    if (g_active_pane)
+        SendMessageW(g_main, BRED4WM_CARET, (WPARAM)g_active_pane, 0);
     win_log(WIN_LOG_INFO, "reload-as: %ls enc %d", g_meta.path, enc);
 }
 

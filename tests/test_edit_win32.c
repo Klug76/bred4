@@ -1925,8 +1925,12 @@ UTEST(edit, PreviewModeGatesAllInput)
     open_text("alpha\r\nbravo\r\ncharlie");
     float cw0, lh0, pl0, pt0, pr0;
     win_edit_debug_geometry(g_edit, g_doc, &cw0, &lh0, &pl0, &pt0, &pr0);
+    BrdView before = cur_view();
 
     win_edit_set_preview(g_edit, true);
+    BrdView pv = cur_view();
+    ASSERT_FALSE(pv.show_crosshair);
+    ASSERT_FALSE(pv.show_invisibles);
 
     /* typing is a no-op */
     send_char(L'x');
@@ -1958,6 +1962,9 @@ UTEST(edit, PreviewModeGatesAllInput)
     SendMessageW(g_edit, WM_KILLFOCUS, 0, 0);
 
     win_edit_set_preview(g_edit, false);
+    v = cur_view();
+    ASSERT_EQ(before.show_crosshair, v.show_crosshair);
+    ASSERT_EQ(before.show_invisibles, v.show_invisibles);
     SendMessageW(g_edit, WM_SETFOCUS, 0, 0);
     v = cur_view();
     ASSERT_TRUE(v.caret_visible);
@@ -2263,6 +2270,31 @@ UTEST(Edit, RestoreViewSnapsToCluster)
     ASSERT_EQ(0, v.caret_row); ASSERT_EQ(0, v.caret_col);
     ASSERT_EQ(0, ar); ASSERT_EQ(0, ac);
     ASSERT_EQ(0, win_edit_debug_goal(g_edit));
+}
+
+UTEST(Edit, RestoreViewAtCellKeepsVisualColumn)
+{
+    ASSERT_TRUE(env_ensure());
+    /* U+2584 (3 UTF-8 bytes, 1 cell) x5 — the CP866 reading of 0xDC */
+    open_text("\xE2\x96\x84\xE2\x96\x84\xE2\x96\x84\xE2\x96\x84"
+              "\xE2\x96\x84");
+    win_edit_debug_set_selection(g_edit, 0, 6, 0, 6);
+    BrdView snap = cur_view();
+    ASSERT_EQ(6, snap.caret_col);
+    ASSERT_EQ(2, (int)brd_grid_cell_of_col(g_doc, 0, 6));
+
+    /* U+042C (2 UTF-8 bytes, 1 cell) x5 — the CP1251 reading of 0xDC */
+    open_text("\xD0\xAC\xD0\xAC\xD0\xAC\xD0\xAC\xD0\xAC");
+    win_edit_restore_view_at_cell(g_edit, &snap, 2);
+
+    BrdView v = cur_view();
+    ASSERT_FALSE(v.has_selection);
+    ASSERT_EQ(0, v.caret_row);
+    ASSERT_EQ(4, v.caret_col);
+    int ln = 0, col = 0;
+    win_edit_get_caret(g_edit, &ln, &col);
+    ASSERT_EQ(1, ln);
+    ASSERT_EQ(3, col);
 }
 
 UTEST_STATE();

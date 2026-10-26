@@ -43,6 +43,8 @@ typedef struct {
     bool    has_focus;
     bool    headless;                   /* no real mouse capture (tests) */
     bool    preview;                   /* preview pane: no bars/gutter   */
+    bool    preview_saved_crosshair;
+    bool    preview_saved_invisibles;
     int     pane;                       /* index set by win_main (log)   */
     int32_t goal_cell;                  /* content cells; survives zoom  */
     int32_t anchor_row, anchor_col;     /* stream anchor, bytes          */
@@ -2459,12 +2461,18 @@ void win_edit_set_preview(HWND edit, bool on)
     st->preview = on;
     if (st->renderer) st->vt->set_gutter(st->renderer, !on);
     if (on) {
+        st->preview_saved_crosshair = st->view.show_crosshair;
+        st->preview_saved_invisibles = st->view.show_invisibles;
+        st->view.show_crosshair = false;
+        st->view.show_invisibles = false;
         KillTimer(edit, TIMER_BLINK);
         st->view.caret_visible = false;
         st->dragging = false;
         st->view.h_scroll = 0;
         ShowScrollBar(edit, SB_BOTH, FALSE);
     } else {
+        st->view.show_crosshair = st->preview_saved_crosshair;
+        st->view.show_invisibles = st->preview_saved_invisibles;
         update_scrollbar(st);
     }
     InvalidateRect(edit, NULL, TRUE);
@@ -2542,6 +2550,23 @@ void win_edit_restore_view(HWND edit, const BrdView *snapshot)
     InvalidateRect(st->self, NULL, FALSE);
 }
 
+void win_edit_restore_view_at_cell(HWND edit, const BrdView *snapshot,
+                                   int32_t caret_cell)
+{
+    EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
+    if (!st || !snapshot || !st->view.doc) return;
+
+    BrdView snap = *snapshot;
+    int row = snap.caret_row;
+    if (row < 0) row = 0;
+    if (row >= st->view.doc->line_count) row = st->view.doc->line_count - 1;
+    if (caret_cell >= 0) {
+        uint32_t col = brd_grid_col_of_cell(st->view.doc, row, caret_cell);
+        if (col != UINT32_MAX) snap.caret_col = (int32_t)col;
+    }
+    win_edit_restore_view(edit, &snap);
+}
+
 void win_edit_get_caret(HWND edit, int *out_line, int *out_col)
 {
     EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
@@ -2617,10 +2642,15 @@ void win_edit_exec_command(HWND edit, WinEditCmd cmd, bool extend)
     if (st) edit_exec(st, cmd, extend);
 }
 
-void win_edit_debug_view(HWND edit, BrdView *out)
+void win_edit_get_view(HWND edit, BrdView *out)
 {
     EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
-    if (st) *out = st->view;
+    if (st && out) *out = st->view;
+}
+
+void win_edit_debug_view(HWND edit, BrdView *out)
+{
+    win_edit_get_view(edit, out);
 }
 
 void win_edit_debug_set_selection(HWND edit, int anchor_row, int anchor_col,

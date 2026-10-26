@@ -1,6 +1,7 @@
 #define _CRT_SECURE_NO_WARNINGS
 #include "win_toast.h"
 #include <commctrl.h>
+#include <stdbool.h>
 #include <stdlib.h>
 #include <wchar.h>
 
@@ -11,6 +12,11 @@
 static HWND   g_wnd;
 static HFONT  g_font;
 static int    g_h = 24;
+static int    g_w;          /* last layout width, 0 until first layout */
+static int    g_y;          /* last layout top */
+static int    g_swipe_min = 64;
+static bool   g_swipe_on;
+static int    g_swipe_x0;
 
 static WCHAR  g_queue[TOAST_QUEUE][192];
 static int    g_count;      /* queued entries (index 0 is on screen) */
@@ -28,6 +34,25 @@ static void paint(HWND wnd, HDC dc)
     DrawTextW(dc, g_queue[0], -1, &pad, DT_SINGLELINE | DT_VCENTER);
 }
 
+/* Drop the current message; show the next one or hide. */
+static void toast_advance(HWND wnd)
+{
+    KillTimer(wnd, TOAST_TIMER);
+    g_swipe_on = false;
+    if (g_count > 0) {
+        memmove(g_queue, g_queue + 1,
+                (size_t)(g_count - 1) * sizeof g_queue[0]);
+        g_count--;
+    }
+    if (g_count > 0) {
+        SetTimer(wnd, TOAST_TIMER, BRED4_TOAST_MS, NULL);
+        InvalidateRect(wnd, NULL, FALSE);
+        UpdateWindow(wnd);
+    } else {
+        ShowWindow(wnd, SW_HIDE);
+    }
+}
+
 static LRESULT CALLBACK toast_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
 {
     switch (msg) {
@@ -39,22 +64,32 @@ static LRESULT CALLBACK toast_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
     }
     case WM_TIMER:
-        KillTimer(wnd, TOAST_TIMER);
-        if (g_count > 0) {
-            memmove(g_queue, g_queue + 1,
-                    (size_t)(g_count - 1) * sizeof g_queue[0]);
-            g_count--;
-        }
-        if (g_count > 0) {
-            SetTimer(wnd, TOAST_TIMER, BRED4_TOAST_MS, NULL);
-            InvalidateRect(wnd, NULL, FALSE);
-        } else {
-            ShowWindow(wnd, SW_HIDE);
+        if (wp == TOAST_TIMER) toast_advance(wnd);
+        return 0;
+    case WM_MOUSEMOVE: {
+        int x = (int)(short)LOWORD(lp);
+        if (!g_swipe_on) {
+            TRACKMOUSEEVENT tme;
+            memset(&tme, 0, sizeof tme);
+            tme.cbSize = sizeof tme;
+            tme.dwFlags = TME_LEAVE;
+            tme.hwndTrack = wnd;
+            TrackMouseEvent(&tme);
+            g_swipe_on = true;
+            g_swipe_x0 = x;
+        } else if (abs(x - g_swipe_x0) >= g_swipe_min) {
+            toast_advance(wnd);
         }
         return 0;
-    /* not ours to steal: focusless, click-through */
-    case WM_NCHITTEST:
-        return HTTRANSPARENT;
+    }
+    case WM_MOUSELEAVE:
+        g_swipe_on = false;
+        return 0;
+    case WM_LBUTTONDOWN:
+        toast_advance(wnd);
+        return 0;
+    case WM_MOUSEACTIVATE:
+        return MA_NOACTIVATE;
     case WM_NCCREATE:
         return TRUE;
     }
@@ -79,7 +114,7 @@ BOOL win_toast_init(HWND parent, HINSTANCE inst)
     SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof ncm, &ncm, 0);
     g_font = CreateFontIndirectW(&ncm.lfMessageFont);
 
-    g_wnd = CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TRANSPARENT,
+    g_wnd = CreateWindowExW(WS_EX_NOACTIVATE,
                             TOAST_CLASS, L"", WS_CHILD, 0, 0, 10, g_h,
                             parent, NULL, inst, NULL);
     return g_wnd != NULL;
@@ -92,26 +127,33 @@ void win_toast_layout(HWND parent, int width, int y_above_status)
     UINT dpi = (UINT)GetDeviceCaps(hdc, LOGPIXELSX);
     ReleaseDC(parent, hdc);
     g_h = MulDiv(22, (int)dpi, 96);
-    SetWindowPos(g_wnd, HWND_TOP, 0, y_above_status - g_h, width, g_h,
-                 SWP_NOACTIVATE);
+    g_swipe_min = MulDiv(64, (int)dpi, 96);
+    if (g_swipe_min < 16) g_swipe_min = 16;
+    g_w = width;
+    g_y = y_above_status - g_h;
+    SetWindowPos(g_wnd, HWND_TOP, 0, g_y, width, g_h, SWP_NOACTIVATE);
 }
 
 void win_toast_show(const WCHAR *text)
 {
     if (!g_wnd || !text || !text[0]) return;
-    if (g_count < TOAST_QUEUE) {
-        wcsncpy(g_queue[g_count], text, 191);
-        g_queue[g_count][191] = 0;
-        g_count++;
-    } else {
-        /* replace the pending tail with the freshest one */
-        wcsncpy(g_queue[TOAST_QUEUE - 1], text, 191);
-        g_queue[TOAST_QUEUE - 1][191] = 0;
-        return;
+    if (g_count >= TOAST_QUEUE) {
+        /* room comes from the oldest pending message, not the newest */
+        memmove(g_queue + 1, g_queue + 2,
+                (size_t)(TOAST_QUEUE - 2) * sizeof g_queue[0]);
+        g_count = TOAST_QUEUE - 1;
     }
+    wcsncpy(g_queue[g_count], text, 191);
+    g_queue[g_count][191] = 0;
+    g_count++;
     if (g_count == 1) {
+        g_swipe_on = false;
+        if (g_w > 0)
+            SetWindowPos(g_wnd, HWND_TOP, 0, g_y, g_w, g_h,
+                         SWP_NOACTIVATE);
         ShowWindow(g_wnd, SW_SHOWNOACTIVATE);
         SetTimer(g_wnd, TOAST_TIMER, BRED4_TOAST_MS, NULL);
         InvalidateRect(g_wnd, NULL, FALSE);
+        UpdateWindow(g_wnd);
     }
 }

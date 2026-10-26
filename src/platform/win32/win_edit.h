@@ -100,6 +100,14 @@ void win_edit_copy_view(HWND dst, HWND src);
  * document; the selection is cleared. Display settings stay. */
 void win_edit_restore_view(HWND edit, const BrdView *snapshot);
 
+/* Reload As across a re-decode: the snapshot's byte column belongs to
+ * the old text, so the caret is placed by visual cell instead. */
+void win_edit_restore_view_at_cell(HWND edit, const BrdView *snapshot,
+                                   int32_t caret_cell);
+
+/* Production snapshot of the pane's view (debug_view is the test seam). */
+void win_edit_get_view(HWND edit, BrdView *out);
+
 /* Current caret, display 1-based Ln/Col (Col counts characters, not
  * bytes). */
 void win_edit_get_caret(HWND edit, int *out_line, int *out_col);
