@@ -1,5 +1,7 @@
+#define _CRT_SECURE_NO_WARNINGS
 #include "win_file_io.h"
 #include "win_log.h"
+#include <wchar.h>
 
 bool win_file_read_bytes(const WCHAR *path, uint8_t **out, size_t *out_len)
 {
@@ -35,8 +37,8 @@ bool win_file_read_bytes(const WCHAR *path, uint8_t **out, size_t *out_len)
     return true;
 }
 
-bool win_file_write_bytes(const WCHAR *path, const uint8_t *bytes,
-                          size_t len)
+bool win_file_write_parts(const WCHAR *path, const WinFilePart *parts,
+                          size_t count)
 {
     /* TRUNCATE_EXISTING keeps NTFS streams/MOTW of an existing file;
      * a save into a NEW name has nothing to truncate — create it */
@@ -50,9 +52,21 @@ bool win_file_write_bytes(const WCHAR *path, const uint8_t *bytes,
                 path, GetLastError());
         return false;
     }
-    DWORD written = 0;
-    BOOL ok = len ? WriteFile(f, bytes, (DWORD)len, &written, NULL) : TRUE;
-    if (ok && (DWORD)len != written) ok = FALSE;
+
+    BOOL ok = TRUE;
+    for (size_t i = 0; ok && i < count; i++) {
+        const uint8_t *p = parts[i].bytes;
+        size_t left = parts[i].len;
+        if (left && !p) { ok = FALSE; break; }
+        while (ok && left) {
+            DWORD chunk = left > 0x40000000u ? 0x40000000u : (DWORD)left;
+            DWORD written = 0;
+            ok = WriteFile(f, p, chunk, &written, NULL);
+            if (ok && written != chunk) ok = FALSE;
+            p += chunk;
+            left -= chunk;
+        }
+    }
     if (ok && !FlushFileBuffers(f)) {
         win_log(WIN_LOG_ERROR, "flush failed: %ls (err %lu)",
                 path, GetLastError());
@@ -62,7 +76,14 @@ bool win_file_write_bytes(const WCHAR *path, const uint8_t *bytes,
         win_log(WIN_LOG_ERROR, "write failed: %ls (err %lu)",
                 path, GetLastError());
     CloseHandle(f);
-    return ok;
+    return ok != FALSE;
+}
+
+bool win_file_write_bytes(const WCHAR *path, const uint8_t *bytes,
+                          size_t len)
+{
+    WinFilePart part = { bytes, len };
+    return win_file_write_parts(path, &part, 1);
 }
 
 WinFileStat win_file_stat(const WCHAR *path)
@@ -89,4 +110,53 @@ bool win_file_stat_equal(const WinFileStat *a, const WinFileStat *b)
     return a->exists == b->exists && a->size == b->size
         && a->mtime.dwLowDateTime == b->mtime.dwLowDateTime
         && a->mtime.dwHighDateTime == b->mtime.dwHighDateTime;
+}
+
+bool win_path_canonical(const WCHAR *path, WCHAR out[MAX_PATH])
+{
+    out[0] = 0;
+    if (!path || !path[0]) return true;
+
+    WCHAR full[MAX_PATH];
+    DWORD n = GetFullPathNameW(path, MAX_PATH, full, NULL);
+    if (n == 0 || n >= MAX_PATH) return false;
+    for (WCHAR *p = full; *p; p++)
+        if (*p == L'/') *p = L'\\';
+
+    HANDLE h = CreateFileW(full, 0,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE
+                           | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
+                           FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    if (h != INVALID_HANDLE_VALUE) {
+        WCHAR fin[MAX_PATH];
+        DWORD m = GetFinalPathNameByHandleW(h, fin, MAX_PATH,
+                                            VOLUME_NAME_DOS);
+        CloseHandle(h);
+        if (m > 0 && m < MAX_PATH) {
+            if (wcsncmp(fin, L"\\\\?\\UNC\\", 8) == 0) {
+                int k = swprintf(out, MAX_PATH, L"\\\\%ls", fin + 8);
+                if (k > 0 && k < MAX_PATH) return true;
+            } else if (wcsncmp(fin, L"\\\\?\\", 4) == 0) {
+                if (wcslen(fin + 4) < MAX_PATH) {
+                    wcscpy(out, fin + 4);
+                    return true;
+                }
+            } else if (wcslen(fin) < MAX_PATH) {
+                wcscpy(out, fin);
+                return true;
+            }
+        }
+    }
+
+    wcscpy(out, full);
+    return true;
+}
+
+bool win_path_equal(const WCHAR *a, const WCHAR *b)
+{
+    WCHAR ca[MAX_PATH], cb[MAX_PATH];
+    if (!win_path_canonical(a, ca) || !win_path_canonical(b, cb))
+        return false;
+    if (!ca[0] || !cb[0]) return ca[0] == cb[0];
+    return CompareStringOrdinal(ca, -1, cb, -1, TRUE) == CSTR_EQUAL;
 }

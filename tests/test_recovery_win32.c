@@ -1,0 +1,516 @@
+#define _CRT_SECURE_NO_WARNINGS
+/*
+ * tests/test_recovery_win32.c — recovery container end to end.
+ *
+ * Write -> claim (different case/slashes) -> peek -> load -> unclaim;
+ * repeated writes keep one tracked file; foreign paths do not match;
+ * canonical paths compare case-insensitively; cleanup drops invalid
+ * .brd and stale .tmp, and reclaims a stale .claim.
+ */
+
+#include <windows.h>
+#include "utest.h"
+#include "core/flo_pool.h"
+#include "core/brd_doc.h"
+#include "core/brd_save.h"
+#include "platform/win32/win_recovery.h"
+#include "platform/win32/win_log.h"
+#include "test_vmem.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <wchar.h>
+
+#ifdef _DEBUG
+#include <crtdbg.h>
+static void quiet_crt(void)
+{
+    SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX
+                 | SEM_NOOPENFILEERRORBOX);
+    for (int kind = _CRT_WARN; kind <= _CRT_ASSERT; kind++) {
+        _CrtSetReportMode(kind, _CRTDBG_MODE_FILE | _CRTDBG_MODE_DEBUG);
+        _CrtSetReportFile(kind, _CRTDBG_FILE_STDERR);
+    }
+}
+#endif
+
+struct RecFixture {
+    WCHAR    dir[MAX_PATH];
+    FloPool *pool;
+};
+
+static bool write_file_text(const WCHAR *path, const char *text)
+{
+    DWORD len = (DWORD)strlen(text);
+    HANDLE h = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS,
+                           FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    DWORD written = 0;
+    bool ok = WriteFile(h, text, len, &written, NULL) != FALSE
+           && written == len;
+    CloseHandle(h);
+    return ok;
+}
+
+static bool set_file_time_old(const WCHAR *path)
+{
+    HANDLE h = CreateFileW(path, FILE_WRITE_ATTRIBUTES,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE
+                           | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
+                           FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    FILETIME now;
+    GetSystemTimeAsFileTime(&now);
+    ULARGE_INTEGER u;
+    u.LowPart  = now.dwLowDateTime;
+    u.HighPart = now.dwHighDateTime;
+    u.QuadPart -= 2ull * 86400ull * 10000000ull;
+    FILETIME old;
+    old.dwLowDateTime  = u.LowPart;
+    old.dwHighDateTime = u.HighPart;
+    bool ok = SetFileTime(h, NULL, NULL, &old) != FALSE;
+    CloseHandle(h);
+    return ok;
+}
+
+static void remove_tree(const WCHAR *dir)
+{
+    WCHAR pattern[MAX_PATH];
+    if (swprintf(pattern, MAX_PATH, L"%ls\\*", dir) > 0) {
+        WIN32_FIND_DATAW fd;
+        HANDLE h = FindFirstFileW(pattern, &fd);
+        if (h != INVALID_HANDLE_VALUE) {
+            do {
+                if (wcscmp(fd.cFileName, L".") == 0
+                    || wcscmp(fd.cFileName, L"..") == 0)
+                    continue;
+                WCHAR path[MAX_PATH];
+                if (swprintf(path, MAX_PATH, L"%ls\\%ls", dir,
+                             fd.cFileName) > 0)
+                    DeleteFileW(path);
+            } while (FindNextFileW(h, &fd));
+            FindClose(h);
+        }
+    }
+    RemoveDirectoryW(dir);
+}
+
+UTEST_F_SETUP(RecFixture)
+{
+    WCHAR tmp[MAX_PATH];
+    DWORD n = GetTempPathW(MAX_PATH, tmp);
+    ASSERT_TRUE(n > 0 && n < MAX_PATH);
+
+    static unsigned seq;
+    int k = swprintf(utest_fixture->dir, MAX_PATH, L"%lsbred4_rec_%lu_%u",
+                     tmp, (unsigned long)GetCurrentProcessId(), ++seq);
+    ASSERT_TRUE(k > 0 && k < MAX_PATH);
+    if (!CreateDirectoryW(utest_fixture->dir, NULL))
+        ASSERT_EQ((DWORD)ERROR_ALREADY_EXISTS, GetLastError());
+    ASSERT_TRUE(SetEnvironmentVariableW(BRED4_RECOVERY_DIR_ENV,
+                                        utest_fixture->dir));
+
+    utest_fixture->pool = flo_pool_create(4, test_vmem_ops());
+    ASSERT_TRUE(utest_fixture->pool != NULL);
+}
+
+UTEST_F_TEARDOWN(RecFixture)
+{
+    (void)utest_result;
+    if (utest_fixture->pool) {
+        size_t live = 0, bytes = 0;
+        flo_live_state(utest_fixture->pool, &live, &bytes);
+        ASSERT_EQ(0, live);
+        ASSERT_EQ(0, bytes);
+        flo_self_test(utest_fixture->pool, false);
+        flo_pool_destroy(utest_fixture->pool);
+    }
+    SetEnvironmentVariableW(BRED4_RECOVERY_DIR_ENV, NULL);
+    remove_tree(utest_fixture->dir);
+}
+
+static BrdDoc *make_doc(FloPool *pool, const char *text)
+{
+    size_t len = strlen(text);
+    uint8_t *buf = (uint8_t *)malloc(len + 2);
+    if (!buf) return NULL;
+    memcpy(buf, text, len);
+    buf[len] = 0;
+    buf[len + 1] = 0;
+    BrdFile *file = brd_file_from_mem_enc(buf, len, BRD_ENC_UTF8);
+    if (!file) return NULL;
+    BrdDoc *doc = brd_doc_from_file(file, pool);
+    if (!doc) brd_file_close(file);
+    return doc;
+}
+
+static void close_doc(BrdDoc *doc)
+{
+    if (!doc) return;
+    brd_file_close(doc->file);
+    doc->file = NULL;
+    brd_doc_close(doc);
+}
+
+static bool doc_text_eq(BrdDoc *doc, const char *expected)
+{
+    BrdSaveOpts o = { BRD_ENC_UTF8, BRD_EOL_NONE, false };
+    size_t len = 0;
+    uint8_t *bytes = brd_doc_serialize(doc, &o, &len, NULL);
+    size_t elen = strlen(expected);
+    bool eq = bytes && len == elen
+           && (elen == 0 || memcmp(bytes, expected, elen) == 0);
+    free(bytes);
+    return eq;
+}
+
+static bool fill_info(RecoveryInfo *info, const WCHAR *path)
+{
+    memset(info, 0, sizeof(*info));
+    if (path && !win_path_canonical(path, info->path)) return false;
+    info->save_encoding = BRD_ENC_UTF8;
+    info->save_bom      = false;
+    info->eol_policy    = BRD_EOL_CRLF;
+    if (path) info->disk = win_file_stat(path);
+    info->caret_row  = 1;
+    info->caret_col  = 3;
+    info->caret_cell = 3;
+    info->h_scroll   = 5;
+    info->v_scroll   = 2;
+    info->placement.length = (UINT)sizeof(WINDOWPLACEMENT);
+    info->placement.showCmd = SW_SHOWNORMAL;
+    info->placement.rcNormalPosition.left   = 100;
+    info->placement.rcNormalPosition.top    = 120;
+    info->placement.rcNormalPosition.right  = 800;
+    info->placement.rcNormalPosition.bottom = 620;
+    return true;
+}
+
+static unsigned count_brd(const WCHAR *dir)
+{
+    WCHAR pattern[MAX_PATH];
+    if (swprintf(pattern, MAX_PATH, L"%ls\\*.brd", dir) <= 0) return 0;
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW(pattern, &fd);
+    if (h == INVALID_HANDLE_VALUE) return 0;
+    unsigned count = 0;
+    do {
+        if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) count++;
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+    return count;
+}
+
+UTEST_F(RecFixture, WriteClaimPeekLoadUnclaim)
+{
+    WCHAR target[MAX_PATH];
+    ASSERT_TRUE(swprintf(target, MAX_PATH, L"%ls\\target.txt",
+                         utest_fixture->dir) > 0);
+    ASSERT_TRUE(write_file_text(target, "disk\r\ncopy"));
+
+    BrdDoc *doc = make_doc(utest_fixture->pool, "recovered\r\ntext");
+    ASSERT_TRUE(doc != NULL);
+    RecoveryInfo info;
+    ASSERT_TRUE(fill_info(&info, target));
+
+    WCHAR tracked[MAX_PATH] = L"";
+    ASSERT_TRUE(win_recovery_write(doc, &info, tracked));
+    ASSERT_TRUE(tracked[0] != 0);
+    ASSERT_EQ(1u, count_brd(utest_fixture->dir));
+
+    RecoveryInfo peek;
+    ASSERT_TRUE(win_recovery_peek(tracked, &peek));
+    ASSERT_EQ(0, wcscmp(peek.path, info.path));
+    ASSERT_EQ((int)BRD_ENC_UTF8, (int)peek.save_encoding);
+    ASSERT_FALSE(peek.save_bom);
+    ASSERT_EQ((int)BRD_EOL_CRLF, (int)peek.eol_policy);
+    ASSERT_TRUE(peek.disk.exists);
+    ASSERT_EQ(info.disk.size, peek.disk.size);
+    ASSERT_EQ(info.caret_row, peek.caret_row);
+    ASSERT_EQ(info.caret_col, peek.caret_col);
+    ASSERT_EQ(info.caret_cell, peek.caret_cell);
+    ASSERT_EQ(info.h_scroll, peek.h_scroll);
+    ASSERT_EQ(info.v_scroll, peek.v_scroll);
+    ASSERT_EQ(info.placement.rcNormalPosition.left,
+              peek.placement.rcNormalPosition.left);
+    ASSERT_EQ(info.placement.rcNormalPosition.bottom,
+              peek.placement.rcNormalPosition.bottom);
+
+    /* the same path with forward slashes and a different case */
+    WCHAR variant[MAX_PATH];
+    wcscpy(variant, info.path);
+    for (WCHAR *p = variant; *p; p++)
+        if (*p == L'\\') *p = L'/';
+    CharUpperW(variant);
+
+    WCHAR claim[MAX_PATH];
+    ASSERT_TRUE(win_recovery_claim_next(variant, claim));
+
+    RecoveryInfo loaded_info;
+    BrdFile *loaded_file = NULL;
+    BrdDoc *loaded = win_recovery_load(claim, utest_fixture->pool,
+                                       &loaded_info, &loaded_file);
+    ASSERT_TRUE(loaded != NULL);
+    ASSERT_TRUE(loaded_file != NULL);
+    ASSERT_TRUE(loaded_file == loaded->file);
+    ASSERT_TRUE(doc_text_eq(loaded, "recovered\r\ntext"));
+    ASSERT_EQ(2, loaded->line_count);
+    ASSERT_EQ(0, wcscmp(loaded_info.path, info.path));
+    ASSERT_EQ(info.caret_col, loaded_info.caret_col);
+    ASSERT_EQ(info.v_scroll, loaded_info.v_scroll);
+
+    WCHAR unclaimed[MAX_PATH];
+    ASSERT_TRUE(win_recovery_unclaim(claim, unclaimed));
+    ASSERT_EQ(0, wcscmp(unclaimed, tracked));
+    ASSERT_TRUE(GetFileAttributesW(unclaimed) != INVALID_FILE_ATTRIBUTES);
+    ASSERT_EQ(INVALID_FILE_ATTRIBUTES, GetFileAttributesW(claim));
+
+    close_doc(loaded);
+    win_recovery_delete(unclaimed);
+    close_doc(doc);
+}
+
+UTEST_F(RecFixture, ForeignPathDoesNotMatch)
+{
+    WCHAR a[MAX_PATH], b[MAX_PATH];
+    ASSERT_TRUE(swprintf(a, MAX_PATH, L"%ls\\a.txt", utest_fixture->dir) > 0);
+    ASSERT_TRUE(swprintf(b, MAX_PATH, L"%ls\\b.txt", utest_fixture->dir) > 0);
+    ASSERT_TRUE(write_file_text(a, "a"));
+    ASSERT_TRUE(write_file_text(b, "b"));
+
+    BrdDoc *doc = make_doc(utest_fixture->pool, "buffer");
+    ASSERT_TRUE(doc != NULL);
+    RecoveryInfo info;
+    ASSERT_TRUE(fill_info(&info, a));
+    WCHAR tracked[MAX_PATH] = L"";
+    ASSERT_TRUE(win_recovery_write(doc, &info, tracked));
+
+    WCHAR claim[MAX_PATH];
+    ASSERT_FALSE(win_recovery_claim_next(b, claim));
+    ASSERT_TRUE(GetFileAttributesW(tracked) != INVALID_FILE_ATTRIBUTES);
+
+    ASSERT_TRUE(win_recovery_claim_next(a, claim));
+    WCHAR back[MAX_PATH];
+    ASSERT_TRUE(win_recovery_unclaim(claim, back));
+    win_recovery_delete(back);
+    close_doc(doc);
+}
+
+UTEST_F(RecFixture, RewriteKeepsOneTrackedFile)
+{
+    WCHAR target[MAX_PATH];
+    ASSERT_TRUE(swprintf(target, MAX_PATH, L"%ls\\target.txt",
+                         utest_fixture->dir) > 0);
+    ASSERT_TRUE(write_file_text(target, "disk"));
+
+    BrdDoc *doc = make_doc(utest_fixture->pool, "one");
+    ASSERT_TRUE(doc != NULL);
+    RecoveryInfo info;
+    ASSERT_TRUE(fill_info(&info, target));
+
+    WCHAR tracked[MAX_PATH] = L"";
+    ASSERT_TRUE(win_recovery_write(doc, &info, tracked));
+
+    BrdEditInfo ei;
+    int nr = 0, nc = 0;
+    static const uint8_t two[] = "two";
+    brd_doc_insert_bytes(doc, 0, 3, two, 3, &ei, &nr, &nc);
+    ASSERT_TRUE(win_recovery_write(doc, &info, tracked));
+    ASSERT_EQ(1u, count_brd(utest_fixture->dir));
+
+    RecoveryInfo loaded_info;
+    BrdFile *loaded_file = NULL;
+    BrdDoc *loaded = win_recovery_load(tracked, utest_fixture->pool,
+                                       &loaded_info, &loaded_file);
+    ASSERT_TRUE(loaded != NULL);
+    ASSERT_TRUE(doc_text_eq(loaded, "onetwo"));
+    close_doc(loaded);
+
+    win_recovery_delete(tracked);
+    close_doc(doc);
+}
+
+UTEST_F(RecFixture, CleanupDropsInvalidAndStale)
+{
+    WCHAR bad[MAX_PATH], old_tmp[MAX_PATH];
+    ASSERT_TRUE(swprintf(bad, MAX_PATH, L"%ls\\bad.brd",
+                         utest_fixture->dir) > 0);
+    ASSERT_TRUE(swprintf(old_tmp, MAX_PATH, L"%ls\\old.tmp",
+                         utest_fixture->dir) > 0);
+    static const char junk[64] = { 0 };
+    HANDLE h = CreateFileW(bad, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS,
+                           FILE_ATTRIBUTE_NORMAL, NULL);
+    ASSERT_TRUE(h != INVALID_HANDLE_VALUE);
+    DWORD written = 0;
+    ASSERT_TRUE(WriteFile(h, junk, sizeof junk, &written, NULL));
+    CloseHandle(h);
+    ASSERT_TRUE(write_file_text(old_tmp, "tmp"));
+    ASSERT_TRUE(set_file_time_old(old_tmp));
+
+    WCHAR claim[MAX_PATH];
+    ASSERT_FALSE(win_recovery_claim_next(NULL, claim));
+    win_recovery_cleanup();
+    ASSERT_EQ(INVALID_FILE_ATTRIBUTES, GetFileAttributesW(bad));
+    ASSERT_EQ(INVALID_FILE_ATTRIBUTES, GetFileAttributesW(old_tmp));
+
+    /* a stale claim goes back to its .brd name, a valid .brd stays */
+    WCHAR target[MAX_PATH];
+    ASSERT_TRUE(swprintf(target, MAX_PATH, L"%ls\\target.txt",
+                         utest_fixture->dir) > 0);
+    ASSERT_TRUE(write_file_text(target, "disk"));
+    BrdDoc *doc = make_doc(utest_fixture->pool, "buffer");
+    ASSERT_TRUE(doc != NULL);
+    RecoveryInfo info;
+    ASSERT_TRUE(fill_info(&info, target));
+    WCHAR tracked[MAX_PATH] = L"";
+    ASSERT_TRUE(win_recovery_write(doc, &info, tracked));
+
+    WCHAR stale[MAX_PATH];
+    ASSERT_TRUE(swprintf(stale, MAX_PATH, L"%ls.%lu.claim", tracked,
+                         (unsigned long)GetCurrentProcessId()) > 0);
+    ASSERT_TRUE(MoveFileExW(tracked, stale, 0));
+    ASSERT_TRUE(set_file_time_old(stale));
+    win_recovery_cleanup();
+    ASSERT_TRUE(GetFileAttributesW(tracked) != INVALID_FILE_ATTRIBUTES);
+    ASSERT_EQ(INVALID_FILE_ATTRIBUTES, GetFileAttributesW(stale));
+
+    win_recovery_cleanup();   /* valid .brd is never aged out */
+    ASSERT_TRUE(GetFileAttributesW(tracked) != INVALID_FILE_ATTRIBUTES);
+
+    win_recovery_delete(tracked);
+    close_doc(doc);
+}
+
+UTEST_F(RecFixture, FanOutSkipsClaimed)
+{
+    WCHAR a[MAX_PATH], b[MAX_PATH];
+    ASSERT_TRUE(swprintf(a, MAX_PATH, L"%ls\\a.txt", utest_fixture->dir) > 0);
+    ASSERT_TRUE(swprintf(b, MAX_PATH, L"%ls\\b.txt", utest_fixture->dir) > 0);
+    ASSERT_TRUE(write_file_text(a, "a"));
+    ASSERT_TRUE(write_file_text(b, "b"));
+
+    BrdDoc *doc = make_doc(utest_fixture->pool, "buffer");
+    ASSERT_TRUE(doc != NULL);
+
+    RecoveryInfo info;
+    ASSERT_TRUE(fill_info(&info, a));
+    WCHAR tracked_a[MAX_PATH] = L"";
+    ASSERT_TRUE(win_recovery_write(doc, &info, tracked_a));
+    ASSERT_TRUE(fill_info(&info, b));
+    WCHAR tracked_b[MAX_PATH] = L"";
+    ASSERT_TRUE(win_recovery_write(doc, &info, tracked_b));
+    ASSERT_EQ(2u, count_brd(utest_fixture->dir));
+
+    WCHAR claim1[MAX_PATH], claim2[MAX_PATH];
+    ASSERT_TRUE(win_recovery_claim_next(NULL, claim1));
+    ASSERT_EQ(1u, count_brd(utest_fixture->dir));   /* the claim is hidden */
+    ASSERT_TRUE(win_recovery_claim_next(NULL, claim2));
+    ASSERT_EQ(0u, count_brd(utest_fixture->dir));
+    ASSERT_NE(0, wcscmp(claim1, claim2));
+
+    WCHAR back1[MAX_PATH], back2[MAX_PATH];
+    ASSERT_TRUE(win_recovery_unclaim(claim1, back1));
+    ASSERT_TRUE(win_recovery_unclaim(claim2, back2));
+    win_recovery_delete(back1);
+    win_recovery_delete(back2);
+    close_doc(doc);
+}
+
+UTEST_F(RecFixture, FreshClaimSurvivesCleanup)
+{
+    WCHAR target[MAX_PATH];
+    ASSERT_TRUE(swprintf(target, MAX_PATH, L"%ls\\target.txt",
+                         utest_fixture->dir) > 0);
+    ASSERT_TRUE(write_file_text(target, "disk"));
+
+    BrdDoc *doc = make_doc(utest_fixture->pool, "buffer");
+    ASSERT_TRUE(doc != NULL);
+    RecoveryInfo info;
+    ASSERT_TRUE(fill_info(&info, target));
+    WCHAR tracked[MAX_PATH] = L"";
+    ASSERT_TRUE(win_recovery_write(doc, &info, tracked));
+
+    /* an old recovery still produces a fresh claim: rename keeps mtime,
+     * so claim_next has to touch it */
+    ASSERT_TRUE(set_file_time_old(tracked));
+    WCHAR claim[MAX_PATH];
+    ASSERT_TRUE(win_recovery_claim_next(NULL, claim));
+    win_recovery_cleanup();
+    ASSERT_TRUE(GetFileAttributesW(claim) != INVALID_FILE_ATTRIBUTES);
+
+    WCHAR back[MAX_PATH];
+    ASSERT_TRUE(win_recovery_unclaim(claim, back));
+    ASSERT_TRUE(GetFileAttributesW(back) != INVALID_FILE_ATTRIBUTES);
+    win_recovery_delete(back);
+    close_doc(doc);
+}
+
+UTEST_F(RecFixture, PathCanonicalEqual)
+{
+    WCHAR empty_canon[MAX_PATH];
+    ASSERT_TRUE(win_path_canonical(L"", empty_canon));
+    ASSERT_EQ(0, empty_canon[0]);
+    ASSERT_TRUE(win_path_equal(L"", L""));
+    ASSERT_FALSE(win_path_equal(L"", L"x"));
+
+    WCHAR a[MAX_PATH], b[MAX_PATH];
+    ASSERT_TRUE(swprintf(a, MAX_PATH, L"%ls\\a.txt", utest_fixture->dir) > 0);
+    ASSERT_TRUE(swprintf(b, MAX_PATH, L"%ls\\b.txt", utest_fixture->dir) > 0);
+    ASSERT_TRUE(write_file_text(a, "a"));
+    ASSERT_TRUE(write_file_text(b, "b"));
+
+    WCHAR upper[MAX_PATH], slashes[MAX_PATH];
+    wcscpy(upper, a);
+    CharUpperW(upper);
+    wcscpy(slashes, a);
+    for (WCHAR *p = slashes; *p; p++)
+        if (*p == L'\\') *p = L'/';
+
+    ASSERT_TRUE(win_path_equal(a, a));
+    ASSERT_TRUE(win_path_equal(a, upper));
+    ASSERT_TRUE(win_path_equal(a, slashes));
+    ASSERT_FALSE(win_path_equal(a, b));
+
+    /* relative paths resolve against the current directory */
+    WCHAR cwd[MAX_PATH];
+    DWORD n = GetCurrentDirectoryW(MAX_PATH, cwd);
+    ASSERT_TRUE(n > 0 && n < MAX_PATH);
+    WCHAR name[64];
+    ASSERT_TRUE(swprintf(name, 64, L"bred4_rec_rel_%lu.txt",
+                         (unsigned long)GetCurrentProcessId()) > 0);
+    WCHAR abs[MAX_PATH], rel_dot[96], rel_up[128];
+    ASSERT_TRUE(swprintf(abs, MAX_PATH, L"%ls\\%ls", cwd, name) > 0);
+    ASSERT_TRUE(swprintf(rel_dot, 96, L".\\%ls", name) > 0);
+    ASSERT_TRUE(swprintf(rel_up, 128, L"nonexistent\\..\\%ls", name) > 0);
+    ASSERT_TRUE(write_file_text(abs, "x"));
+    ASSERT_TRUE(win_path_equal(name, abs));
+    ASSERT_TRUE(win_path_equal(rel_dot, abs));
+    ASSERT_TRUE(win_path_equal(rel_up, abs));
+    DeleteFileW(abs);
+}
+
+UTEST_F(RecFixture, ChildFileEnv)
+{
+    (void)utest_fixture;
+    WCHAR out[MAX_PATH];
+    ASSERT_FALSE(win_recovery_child_file(out));
+    ASSERT_TRUE(SetEnvironmentVariableW(BRED4_RECOVERY_ENV,
+                                        L"C:\\rec\\x.claim"));
+    ASSERT_TRUE(win_recovery_child_file(out));
+    ASSERT_EQ(0, wcscmp(out, L"C:\\rec\\x.claim"));
+    WCHAR check[8];
+    ASSERT_EQ(0u, GetEnvironmentVariableW(BRED4_RECOVERY_ENV, check, 8));
+}
+
+UTEST_STATE();
+int main(int argc, const char *const argv[])
+{
+#ifdef _DEBUG
+    quiet_crt();
+#endif
+    win_log_init();
+    setvbuf(stdout, NULL, _IONBF, 0);
+    int rc = utest_main(argc, argv);
+    win_log_shutdown();
+    return rc;
+}

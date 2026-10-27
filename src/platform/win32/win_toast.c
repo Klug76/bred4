@@ -8,6 +8,7 @@
 #define TOAST_CLASS  L"Bred4ToastWnd"
 #define TOAST_TIMER  7     /* app-unique id */
 #define TOAST_QUEUE  3
+#define TOAST_TEXT   (MAX_PATH + 32)   /* lead + the path the app can hold */
 
 static HWND   g_wnd;
 static HFONT  g_font;
@@ -19,8 +20,14 @@ static int    g_swipe_min = 64;
 static bool   g_swipe_on;
 static int    g_swipe_x0;
 
-static WCHAR  g_queue[TOAST_QUEUE][192];
+typedef struct {
+    WCHAR text[TOAST_TEXT];
+    int   path_off;         /* 0 = plain message */
+} ToastMsg;
+
+static ToastMsg g_queue[TOAST_QUEUE];
 static int    g_count;      /* queued entries (index 0 is on screen) */
+static bool   g_active;     /* the countdown runs only while the app is active */
 
 static void paint(HWND wnd, HDC dc)
 {
@@ -32,7 +39,28 @@ static void paint(HWND wnd, HDC dc)
     SetTextColor(dc, GetSysColor(COLOR_INFOTEXT));
     RECT pad = rc;
     pad.left += 6;
-    DrawTextW(dc, g_queue[0], -1, &pad, DT_SINGLELINE | DT_VCENTER);
+
+    const ToastMsg *m = &g_queue[0];
+    if (m->path_off > 0 && m->path_off < (int)wcslen(m->text)) {
+        SIZE lead;
+        GetTextExtentPoint32W(dc, m->text, m->path_off, &lead);
+        DrawTextW(dc, m->text, m->path_off, &pad,
+                  DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
+        pad.left += lead.cx;
+        DrawTextW(dc, m->text + m->path_off, -1, &pad,
+                  DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX
+                  | DT_PATH_ELLIPSIS);
+    } else {
+        DrawTextW(dc, m->text, -1, &pad, DT_SINGLELINE | DT_VCENTER);
+    }
+}
+
+static void toast_timer_sync(HWND wnd)
+{
+    if (g_active && g_count > 0)
+        SetTimer(wnd, TOAST_TIMER, BRED4_TOAST_MS, NULL);
+    else
+        KillTimer(wnd, TOAST_TIMER);
 }
 
 /* Drop the current message; show the next one or hide. */
@@ -46,7 +74,7 @@ static void toast_advance(HWND wnd)
         g_count--;
     }
     if (g_count > 0) {
-        SetTimer(wnd, TOAST_TIMER, BRED4_TOAST_MS, NULL);
+        toast_timer_sync(wnd);
         InvalidateRect(wnd, NULL, FALSE);
         UpdateWindow(wnd);
     } else {
@@ -69,6 +97,7 @@ static LRESULT CALLBACK toast_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
     case WM_MOUSEMOVE: {
         int x = (int)(short)LOWORD(lp);
+        if (!g_active) return 0;
         if (!g_swipe_on) {
             TRACKMOUSEEVENT tme;
             memset(&tme, 0, sizeof tme);
@@ -87,6 +116,9 @@ static LRESULT CALLBACK toast_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         g_swipe_on = false;
         return 0;
     case WM_LBUTTONDOWN:
+        /* a click is an intentional act, so it brings the app forward;
+         * the toast itself stays non-activating */
+        if (!g_active) SetForegroundWindow(GetParent(wnd));
         toast_advance(wnd);
         return 0;
     case WM_MOUSEACTIVATE:
@@ -102,6 +134,7 @@ BOOL win_toast_init(HWND parent, HINSTANCE inst)
     WNDCLASSEXW wc;
     memset(&wc, 0, sizeof(wc));
     wc.cbSize        = sizeof(wc);
+    wc.style         = CS_HREDRAW | CS_VREDRAW;
     wc.lpfnWndProc   = toast_proc;
     wc.hInstance     = inst;
     wc.hCursor       = LoadCursorW(NULL, IDC_ARROW);
@@ -139,7 +172,7 @@ void win_toast_layout(HWND parent, int width, int y_above_status)
                  SWP_NOACTIVATE | SWP_NOZORDER);
 }
 
-void win_toast_show(const WCHAR *text)
+static void toast_push(const WCHAR *text, int path_off)
 {
     if (!g_wnd || !text || !text[0]) return;
     if (g_count >= TOAST_QUEUE) {
@@ -148,8 +181,10 @@ void win_toast_show(const WCHAR *text)
                 (size_t)(TOAST_QUEUE - 2) * sizeof g_queue[0]);
         g_count = TOAST_QUEUE - 1;
     }
-    wcsncpy(g_queue[g_count], text, 191);
-    g_queue[g_count][191] = 0;
+    ToastMsg *m = &g_queue[g_count];
+    wcsncpy(m->text, text, TOAST_TEXT - 1);
+    m->text[TOAST_TEXT - 1] = 0;
+    m->path_off = path_off;
     g_count++;
     if (g_count == 1) {
         g_swipe_on = false;
@@ -157,8 +192,36 @@ void win_toast_show(const WCHAR *text)
             SetWindowPos(g_wnd, NULL, g_x, g_y, g_w, g_h,
                          SWP_NOACTIVATE | SWP_NOZORDER);
         ShowWindow(g_wnd, SW_SHOWNOACTIVATE);
-        SetTimer(g_wnd, TOAST_TIMER, BRED4_TOAST_MS, NULL);
+        toast_timer_sync(g_wnd);
         InvalidateRect(g_wnd, NULL, FALSE);
         UpdateWindow(g_wnd);
     }
+}
+
+void win_toast_show_path(const WCHAR *lead, const WCHAR *path)
+{
+    if (!g_wnd || !lead || !path || !path[0]) return;
+    WCHAR text[TOAST_TEXT];
+    size_t off = wcslen(lead);
+    if (off > (size_t)TOAST_TEXT - 2) off = (size_t)TOAST_TEXT - 2;
+    wmemcpy(text, lead, off);
+    size_t room = (size_t)TOAST_TEXT - 1 - off;
+    size_t len = wcslen(path);
+    if (len > room) len = room;
+    wmemcpy(text + off, path, len);
+    text[off + len] = 0;
+    toast_push(text, (int)off);
+}
+
+void win_toast_show(const WCHAR *text)
+{
+    toast_push(text, 0);
+}
+
+void win_toast_notify_app_active(bool active)
+{
+    if (active == g_active) return;
+    g_active = active;
+    if (!active) g_swipe_on = false;
+    if (g_wnd) toast_timer_sync(g_wnd);
 }

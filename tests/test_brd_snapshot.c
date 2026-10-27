@@ -1,0 +1,305 @@
+/*
+ * tests/test_brd_snapshot.c — lossless document snapshots.
+ *
+ * Round-trips: a CP1251 file with an escape and an edit, mixed EOLs, and a
+ * fileless NoName document. Serialization before and after the snapshot
+ * must be byte-identical in the source encoding. Corrupt/truncated blobs
+ * must be rejected before the document is built.
+ */
+
+#if defined(_WIN32)
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#endif
+#include "utest.h"
+#include "core/flo_pool.h"
+#include "core/brd_snapshot.h"
+#include "core/brd_save.h"
+#include "core/brd_doc.h"
+#include "test_vmem.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#if defined(_WIN32) && defined(_DEBUG)
+#include <crtdbg.h>
+static void quiet_crt(void)
+{
+    SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX
+                 | SEM_NOOPENFILEERRORBOX);
+    for (int kind = _CRT_WARN; kind <= _CRT_ASSERT; kind++) {
+        _CrtSetReportMode(kind, _CRTDBG_MODE_FILE | _CRTDBG_MODE_DEBUG);
+        _CrtSetReportFile(kind, _CRTDBG_FILE_STDERR);
+    }
+}
+#endif
+
+struct SnapFixture { FloPool *pool; };
+
+UTEST_F_SETUP(SnapFixture)
+{
+    utest_fixture->pool = flo_pool_create(4, test_vmem_ops());
+    ASSERT_TRUE(utest_fixture->pool != NULL);
+}
+
+UTEST_F_TEARDOWN(SnapFixture)
+{
+    (void)utest_result;
+    size_t live = 0, bytes = 0;
+    flo_live_state(utest_fixture->pool, &live, &bytes);
+    ASSERT_EQ(0, live);
+    ASSERT_EQ(0, bytes);
+    flo_self_test(utest_fixture->pool, false);
+    flo_pool_destroy(utest_fixture->pool);
+}
+
+static uint8_t *load_asset(const char *name, size_t *out_len)
+{
+    char path[512];
+    snprintf(path, sizeof path, "%s\\%s", BRED4_TEST_ASSETS_DIR, name);
+    FILE *f = fopen(path, "rb");
+    if (!f) return NULL;
+    fseek(f, 0, SEEK_END);
+    long sz = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    uint8_t *buf = (uint8_t *)malloc((size_t)sz + 2);
+    if (!buf) { fclose(f); return NULL; }
+    size_t got = fread(buf, 1, (size_t)sz, f);
+    fclose(f);
+    if (got != (size_t)sz) { free(buf); return NULL; }
+    buf[sz] = 0;
+    buf[sz + 1] = 0;
+    *out_len = got;
+    return buf;
+}
+
+static BrdDoc *doc_from_bytes(FloPool *pool, const uint8_t *bytes, size_t len,
+                              BrdEncoding enc)
+{
+    uint8_t *buf = (uint8_t *)malloc(len + 2);
+    if (!buf) return NULL;
+    memcpy(buf, bytes, len);
+    buf[len] = 0;
+    buf[len + 1] = 0;
+    BrdFile *file = brd_file_from_mem_enc(buf, len, enc);
+    if (!file) return NULL;   /* from_mem_enc frees buf on failure */
+    BrdDoc *doc = brd_doc_from_file(file, pool);
+    if (!doc) {
+        brd_file_close(file);
+        return NULL;
+    }
+    return doc;
+}
+
+static void close_doc(BrdDoc *doc)
+{
+    if (!doc) return;
+    brd_file_close(doc->file);
+    doc->file = NULL;
+    brd_doc_close(doc);
+}
+
+static bool serialize_equal(BrdDoc *a, BrdDoc *b, BrdEncoding enc, bool bom)
+{
+    BrdSaveOpts o = { enc, BRD_EOL_NONE, bom };
+    size_t la = 0, lb = 0;
+    uint8_t *ba = brd_doc_serialize(a, &o, &la, NULL);
+    uint8_t *bb = brd_doc_serialize(b, &o, &lb, NULL);
+    bool eq = ba && bb && la == lb && (la == 0 || memcmp(ba, bb, la) == 0);
+    free(ba);
+    free(bb);
+    return eq;
+}
+
+static BrdDoc *snap_roundtrip(FloPool *pool, BrdDoc *doc)
+{
+    size_t len = 0;
+    uint8_t *blob = brd_doc_snapshot(doc, &len);
+    if (!blob) return NULL;
+    BrdDoc *back = brd_doc_from_snapshot(blob, len, pool);
+    free(blob);
+    return back;
+}
+
+UTEST_F(SnapFixture, Cp1251EscapeWithEdit)
+{
+    size_t n = 0;
+    uint8_t *bytes = load_asset("f2e5.txt", &n);
+    ASSERT_TRUE(bytes != NULL);
+    BrdDoc *doc = doc_from_bytes(utest_fixture->pool, bytes, n,
+                                 BRD_ENC_CP1251);
+    free(bytes);
+    ASSERT_TRUE(doc != NULL);
+
+    BrdEditInfo ei;
+    int nr = 0, nc = 0;
+    static const uint8_t ins[] = "X";
+    brd_doc_insert_bytes(doc, 0, 1, ins, 1, &ei, &nr, &nc);
+
+    BrdDoc *back = snap_roundtrip(utest_fixture->pool, doc);
+    ASSERT_TRUE(back != NULL);
+    ASSERT_TRUE(back->file != NULL);
+    ASSERT_EQ(doc->line_count, back->line_count);
+    ASSERT_EQ((int)doc->paste_eol, (int)back->paste_eol);
+    ASSERT_EQ(doc->is_mixed_eol, back->is_mixed_eol);
+    ASSERT_EQ((int)BRD_ENC_CP1251, (int)back->file->encoding);
+    ASSERT_EQ(0, (int)back->file->bom_len);
+    ASSERT_TRUE(serialize_equal(doc, back, BRD_ENC_CP1251, false));
+
+    /* restored lines are clean raw-buffer views, ready for editing */
+    BrdLine *line0 = brd_doc_line(back, 0);
+    ASSERT_TRUE((line0->flags & BRD_LF_ACTIVE) == 0);
+    ASSERT_EQ(0u, line0->raw_off);
+    brd_doc_insert_bytes(back, back->line_count - 1, 0, ins, 1,
+                         &ei, &nr, &nc);
+
+    close_doc(back);
+    close_doc(doc);
+}
+
+UTEST_F(SnapFixture, MixedEol)
+{
+    static const char text[] = "a\r\nb\nc\rd";
+    size_t len = strlen(text);
+    BrdDoc *doc = doc_from_bytes(utest_fixture->pool,
+                                 (const uint8_t *)text, len, BRD_ENC_UTF8);
+    ASSERT_TRUE(doc != NULL);
+    ASSERT_TRUE(doc->is_mixed_eol);
+    ASSERT_EQ((int)BRD_EOL_CRLF, (int)doc->paste_eol);
+
+    BrdEditInfo ei;
+    int nr = 0, nc = 0;
+    static const uint8_t ins[] = "Z";
+    brd_doc_insert_bytes(doc, 1, 1, ins, 1, &ei, &nr, &nc);
+
+    BrdDoc *back = snap_roundtrip(utest_fixture->pool, doc);
+    ASSERT_TRUE(back != NULL);
+    ASSERT_TRUE(back->is_mixed_eol);
+    ASSERT_EQ((int)BRD_EOL_CRLF, (int)back->paste_eol);
+    ASSERT_TRUE(serialize_equal(doc, back, BRD_ENC_UTF8, false));
+    ASSERT_EQ(doc->line_count, back->line_count);
+
+    close_doc(back);
+    close_doc(doc);
+}
+
+UTEST_F(SnapFixture, NewNoNameDoc)
+{
+    BrdDoc *doc = brd_doc_new(utest_fixture->pool);
+    ASSERT_TRUE(doc != NULL);
+    doc->paste_eol = BRD_EOL_LF;
+
+    BrdEditInfo ei;
+    int nr = 0, nc = 0;
+    static const uint8_t hello[] = "hello";
+    static const uint8_t world[] = "world";
+    brd_doc_insert_bytes(doc, 0, 0, hello, 5, &ei, &nr, &nc);
+    brd_doc_enter(doc, 0, 5, &ei, &nr, &nc);
+    brd_doc_insert_bytes(doc, 1, 0, world, 5, &ei, &nr, &nc);
+
+    BrdDoc *back = snap_roundtrip(utest_fixture->pool, doc);
+    ASSERT_TRUE(back != NULL);
+    ASSERT_TRUE(back->file != NULL);
+    ASSERT_EQ(2, back->line_count);
+    ASSERT_EQ((int)BRD_ENC_UTF8, (int)back->file->encoding);
+    ASSERT_EQ(0, (int)back->file->bom_len);
+    ASSERT_FALSE(back->file->is_binary);
+    ASSERT_EQ((int)BRD_EOL_LF, (int)back->paste_eol);
+    ASSERT_TRUE(serialize_equal(doc, back, BRD_ENC_UTF8, false));
+
+    close_doc(back);
+    close_doc(doc);
+
+    BrdDoc *empty = brd_doc_new(utest_fixture->pool);
+    ASSERT_TRUE(empty != NULL);
+    BrdDoc *empty_back = snap_roundtrip(utest_fixture->pool, empty);
+    ASSERT_TRUE(empty_back != NULL);
+    ASSERT_EQ(1, empty_back->line_count);
+    ASSERT_TRUE(serialize_equal(empty, empty_back, BRD_ENC_UTF8, false));
+    close_doc(empty_back);
+    close_doc(empty);
+}
+
+static uint32_t get32(const uint8_t *p)
+{
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8)
+         | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+UTEST_F(SnapFixture, RejectsCorrupt)
+{
+    BrdDoc *doc = brd_doc_new(utest_fixture->pool);
+    ASSERT_TRUE(doc != NULL);
+    BrdEditInfo ei;
+    int nr = 0, nc = 0;
+    static const uint8_t abc[] = "abc";
+    static const uint8_t def[] = "def";
+    brd_doc_insert_bytes(doc, 0, 0, abc, 3, &ei, &nr, &nc);
+    brd_doc_enter(doc, 0, 3, &ei, &nr, &nc);
+    brd_doc_insert_bytes(doc, 1, 0, def, 3, &ei, &nr, &nc);
+
+    size_t len = 0;
+    uint8_t *snap = brd_doc_snapshot(doc, &len);
+    ASSERT_TRUE(snap != NULL);
+    uint8_t *copy = (uint8_t *)malloc(len);
+    ASSERT_TRUE(copy != NULL);
+
+    ASSERT_TRUE(brd_doc_from_snapshot(NULL, 0, utest_fixture->pool) == NULL);
+    ASSERT_TRUE(brd_doc_from_snapshot(snap, len / 2,
+                                      utest_fixture->pool) == NULL);
+
+    memcpy(copy, snap, len);
+    copy[0] ^= 0xFF;
+    ASSERT_TRUE(brd_doc_from_snapshot(copy, len, utest_fixture->pool) == NULL);
+
+    memcpy(copy, snap, len);
+    copy[4] = 2;
+    ASSERT_TRUE(brd_doc_from_snapshot(copy, len, utest_fixture->pool) == NULL);
+
+    memcpy(copy, snap, len);
+    copy[8] = copy[9] = copy[10] = copy[11] = 0;   /* line_count = 0 */
+    ASSERT_TRUE(brd_doc_from_snapshot(copy, len, utest_fixture->pool) == NULL);
+
+    memcpy(copy, snap, len);
+    uint32_t body = get32(snap + 12) + 1u;
+    memcpy(copy + 12, &body, 4);
+    ASSERT_TRUE(brd_doc_from_snapshot(copy, len, utest_fixture->pool) == NULL);
+
+    memcpy(copy, snap, len);
+    copy[16] = 6;                                   /* bad encoding */
+    ASSERT_TRUE(brd_doc_from_snapshot(copy, len, utest_fixture->pool) == NULL);
+
+    memcpy(copy, snap, len);
+    copy[17] = 1;                                   /* bad BOM length */
+    ASSERT_TRUE(brd_doc_from_snapshot(copy, len, utest_fixture->pool) == NULL);
+
+    memcpy(copy, snap, len);
+    copy[24 + 4] = (uint8_t)BRD_EOL_LF;             /* non-last line */
+    BrdDoc *ok = brd_doc_from_snapshot(copy, len, utest_fixture->pool);
+    ASSERT_TRUE(ok != NULL);
+    close_doc(ok);
+
+    memcpy(copy, snap, len);
+    uint32_t lines = get32(copy + 8);
+    copy[24 + (size_t)(lines - 1) * 8 + 4] = (uint8_t)BRD_EOL_LF;
+    ASSERT_TRUE(brd_doc_from_snapshot(copy, len, utest_fixture->pool) == NULL);
+
+    memcpy(copy, snap, len);
+    uint32_t huge = 0xFFFFFFFFu;
+    memcpy(copy + 24, &huge, 4);
+    ASSERT_TRUE(brd_doc_from_snapshot(copy, len, utest_fixture->pool) == NULL);
+
+    free(copy);
+    free(snap);
+    close_doc(doc);
+}
+
+UTEST_STATE();
+int main(int argc, const char *const argv[])
+{
+#if defined(_WIN32) && defined(_DEBUG)
+    quiet_crt();
+#endif
+    setvbuf(stdout, NULL, _IONBF, 0);
+    return utest_main(argc, argv);
+}

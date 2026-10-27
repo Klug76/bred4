@@ -32,6 +32,7 @@ add_library(bred4_core STATIC
   src/core/brd_history.c
   src/core/brd_doc.c
   src/core/brd_save.c
+  src/core/brd_snapshot.c
   src/core/brd_view.c
   src/core/brd_unicode_tables.c
   src/core/brd_eaw.c
@@ -51,6 +52,7 @@ add_executable(bred4 WIN32
   src/platform/win32/win_main.c
   src/platform/win32/win_edit.c
   src/platform/win32/win_file_io.c
+  src/platform/win32/win_recovery.c
   src/platform/win32/win_toast.c
   src/platform/win32/win_dlg_open.c
   src/platform/win32/win_dlg_save.c
@@ -99,6 +101,9 @@ bred4_add_test(test_brd_detect)
 target_compile_definitions(test_brd_detect PRIVATE
   BRED4_TEST_ASSETS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets")
 bred4_add_test(test_brd_save)
+bred4_add_test(test_brd_snapshot)
+target_compile_definitions(test_brd_snapshot PRIVATE
+  BRED4_TEST_ASSETS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets")
 bred4_add_test(test_brd_gap)
 bred4_add_test(test_brd_history)
 bred4_add_test(test_brd_doc)
@@ -185,6 +190,18 @@ target_compile_definitions(test_monkey_split_win32 PRIVATE
   BRED4_TEST_ASSETS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets")
 add_test(NAME test_monkey_split_win32 COMMAND test_monkey_split_win32)
 target_compile_definitions(test_monkey_split_win32 PRIVATE WIN_LOG_TEST)
+
+# Recovery container: write/claim/peek/load/unclaim, path canonicalization,
+# cleanup of stale/invalid files (own temp directory via env override).
+add_executable(test_recovery_win32 tests/test_recovery_win32.c
+  src/platform/win32/win_recovery.c
+  src/platform/win32/win_file_io.c
+  src/platform/win32/win_log.c
+  ${VMEM_SRC}
+)
+target_link_libraries(test_recovery_win32 PRIVATE bred4_core shell32)
+target_compile_definitions(test_recovery_win32 PRIVATE WIN_LOG_TEST)
+add_test(NAME test_recovery_win32 COMMAND test_recovery_win32)
 
 add_test(NAME core_pure
          COMMAND ${CMAKE_COMMAND}

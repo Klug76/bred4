@@ -87,3 +87,20 @@ typedef struct {
 } EditRendererVtbl;
 
 const EditRendererVtbl *win_edit_renderer_d2d(void);
+
+/* Cell-run policy for a measured cluster. Wide-by-map clusters keep the
+ * map width. A narrow single-unit cluster whose fallback shaping needs
+ * two or more cells cannot fit the mono grid: it collapses to one dim
+ * marker cell instead of overflowing its neighbour. Clusters the grid
+ * already marks (space/tab/invisible, marker != 0), formatting joiners
+ * (ZWJ, ZWNJ, FEFF, variation selectors), lone surrogate units and
+ * multi-unit clusters are never substituted: rewriting them would break
+ * the sequence or duplicate an existing marker. */
+typedef struct {
+    uint32_t cells;
+    bool     substitute;
+} BrdCoerceCells;
+
+BrdCoerceCells brd_render_coerce_cells(uint32_t map_cells, float measured_px,
+                                       float cell_w, uint32_t cp,
+                                       bool single_unit);

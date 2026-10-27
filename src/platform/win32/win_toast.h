@@ -1,5 +1,6 @@
 #pragma once
 #include <windows.h>
+#include <stdbool.h>
 
 /*
  * win_toast.h — non-modal warning line above the status bar (M5-minimal):
@@ -15,6 +16,14 @@ void win_toast_layout(HWND parent, int width, int y_above_status);
 
 /* Append a message; shows it unless another is being displayed. */
 void win_toast_show(const WCHAR *text);
+
+/* Same, with a file path after the lead text (which carries its own
+ * separator); the path is shortened in the middle when it does not fit. */
+void win_toast_show_path(const WCHAR *lead, const WCHAR *path);
+
+/* The countdown runs only while the app is active: a message shown while
+ * inactive stays on screen until the app is activated. */
+void win_toast_notify_app_active(bool active);
 
 /* Time one toast stays on screen, milliseconds. */
 #define BRED4_TOAST_MS  7000

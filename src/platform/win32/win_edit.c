@@ -41,6 +41,7 @@ typedef struct {
     BrdView                 view;
     HWND                    self;
     bool    has_focus;
+    bool    app_active;
     bool    headless;                   /* no real mouse capture (tests) */
     bool    preview;                   /* preview pane: no bars/gutter   */
     bool    preview_saved_crosshair;
@@ -2136,6 +2137,15 @@ static LRESULT CALLBACK edit_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
     }
 
+    case WM_MOUSEACTIVATE:
+        if (!st->app_active && st->view.has_selection) {
+            /* VS Code rule: with a selection the activating click only
+             * gives focus; without one the caret may follow the click */
+            SetFocus(wnd);
+            return MA_ACTIVATEANDEAT;
+        }
+        break;
+
     case WM_LBUTTONDOWN: {
         if (!st->view.doc || !st->renderer) break;
         SetFocus(wnd);
@@ -2753,6 +2763,7 @@ void win_edit_notify_app_active(HWND edit, bool active)
 {
     EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
     if (!st) return;
+    st->app_active = active;
     if (active) {
         if (st->has_focus && st->view.doc) restart_blink(st);
     } else {

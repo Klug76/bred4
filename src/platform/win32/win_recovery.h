@@ -1,0 +1,69 @@
+#pragma once
+#include <windows.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include "win_file_io.h"
+#include "core/brd_doc.h"
+
+/*
+ * win_recovery.h — session-end recovery container.
+ *
+ * A recovery file is the core snapshot (brd_snapshot.h) wrapped in win
+ * metadata: the original path, save encoding/BOM/EOL policy, the base
+ * disk stat, the pane view scalars and WINDOWPLACEMENT. Files live in
+ * %LOCALAPPDATA%\Bred4\Recovery (override: BRED4_RECOVERY_DIR) and are
+ * written atomically (.tmp + MoveFileExW). A file is claimed by renaming
+ * it to "<name>.<pid>.claim" before loading; unclaim renames it back.
+ *
+ * Policy lives in win_main: this module only stores, finds and restores.
+ */
+
+#define BRED4_RECOVERY_ENV      L"BRED4_RECOVER_FILE"
+#define BRED4_RECOVERY_DIR_ENV  L"BRED4_RECOVERY_DIR"
+
+typedef struct {
+    WCHAR          path[MAX_PATH];   /* canonical; empty = NoName */
+    BrdEncoding    save_encoding;
+    bool           save_bom;
+    BrdEol         eol_policy;
+    WinFileStat    disk;             /* base stat captured with the buffer */
+    int32_t        caret_row;
+    int32_t        caret_col;
+    int32_t        caret_cell;
+    int32_t        h_scroll;
+    int32_t        v_scroll;
+    WINDOWPLACEMENT placement;
+} RecoveryInfo;
+
+/* Writes (or atomically replaces) the recovery file. When *inout_file is
+ * empty a new name is generated and stored there; otherwise that tracked
+ * file is replaced. */
+bool win_recovery_write(BrdDoc *doc, const RecoveryInfo *info,
+                        WCHAR inout_file[MAX_PATH]);
+
+/* Claims the newest valid recovery, or the newest one whose path matches
+ * only_path (NULL/empty = any, including NoName). */
+bool win_recovery_claim_next(const WCHAR *only_path,
+                             WCHAR out_claim[MAX_PATH]);
+
+/* Header only; does not claim or modify the file. */
+bool win_recovery_peek(const WCHAR *file, RecoveryInfo *info);
+
+/* Renames a claim back to its .brd name and returns that path. */
+bool win_recovery_unclaim(const WCHAR *claim, WCHAR out_file[MAX_PATH]);
+
+/* Reads and clears BRED4_RECOVER_FILE. */
+bool win_recovery_child_file(WCHAR out[MAX_PATH]);
+
+/* Loads a claimed recovery into a document + its backing BrdFile. */
+BrdDoc *win_recovery_load(const WCHAR *file, FloPool *pool,
+                          RecoveryInfo *info, BrdFile **out_file);
+
+/* Starts a child process restoring one claim; on failure unclaims it. */
+bool win_recovery_spawn(const WCHAR *claim);
+
+void win_recovery_delete(const WCHAR *file);
+
+/* Drops invalid .brd files, .tmp older than a day, and unclaims stale
+ * .claim files. Valid recovery files are never removed by age. */
+void win_recovery_cleanup(void);

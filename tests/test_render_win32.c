@@ -596,11 +596,27 @@ UTEST(render, png_dump_when_requested)
     win_log_set_level(WIN_LOG_TRACE);
 
     size_t len = 0;
-    uint8_t *raw = read_file(asset, &len);
-    if (!raw) return;
+    const char *case_name = getenv("BRED4_PNG_CASE");
+    bool odd_malayalam = case_name
+                      && strcmp(case_name, "odd_malayalam") == 0;
+    uint8_t *raw = NULL;
+    if (odd_malayalam) {
+        /* U+0D0A (Malayalam UU) + a trailing escape byte: the shaped
+         * fallback cluster cannot fit the mono grid */
+        static const uint8_t bytes[] = { 0x0A, 0x0D, 0x41 };
+        raw = (uint8_t *)malloc(sizeof bytes);
+        if (!raw) return;
+        memcpy(raw, bytes, sizeof bytes);
+        len = sizeof bytes;
+    } else {
+        raw = read_file(asset, &len);
+        if (!raw) return;
+    }
 
     FloPool *pool = flo_pool_create(4, test_vmem_ops());
-    BrdFile *file = brd_file_from_mem(raw, len);
+    BrdFile *file = odd_malayalam
+        ? brd_file_from_mem_force(raw, len, BRD_ENC_UTF16_LE)
+        : brd_file_from_mem(raw, len);
     BrdDoc *doc = brd_doc_from_file(file, pool);
     ASSERT_TRUE(doc != NULL);
     BrdView view = { .doc = doc, .h_scroll = 0, .show_invisibles = true };
@@ -1370,6 +1386,45 @@ UTEST(render, big_file_vscroll_frames)
     brd_doc_close(doc);
     brd_file_close(file);
     flo_pool_destroy(pool);
+}
+
+UTEST(render, coerce_cells_policy)
+{
+    /* wide-by-map clusters keep the grid width */
+    BrdCoerceCells c = brd_render_coerce_cells(2u, 2.9f, 8.0f, 0x0D0Au, true);
+    ASSERT_EQ(2u, c.cells);
+    ASSERT_FALSE(c.substitute);
+
+    /* ordinary narrow text: nearest whole cell */
+    c = brd_render_coerce_cells(1u, 8.0f, 8.0f, 'a', true);
+    ASSERT_EQ(1u, c.cells);
+    ASSERT_FALSE(c.substitute);
+    c = brd_render_coerce_cells(1u, 11.2f, 8.0f, 'a', true);
+    ASSERT_EQ(1u, c.cells);
+    ASSERT_FALSE(c.substitute);
+
+    /* a single-unit fallback cluster needing 2+ cells: one dim marker */
+    c = brd_render_coerce_cells(1u, 12.8f, 8.0f, 0x0D0Au, true);
+    ASSERT_EQ(1u, c.cells);
+    ASSERT_TRUE(c.substitute);
+    c = brd_render_coerce_cells(1u, 20.8f, 8.0f, 0x0D0Au, true);
+    ASSERT_EQ(1u, c.cells);
+    ASSERT_TRUE(c.substitute);
+
+    /* formatting joiners, surrogate units and multi-unit clusters are
+     * never rewritten */
+    c = brd_render_coerce_cells(1u, 12.8f, 8.0f, 0x200Du, true);  /* ZWJ */
+    ASSERT_EQ(2u, c.cells);
+    ASSERT_FALSE(c.substitute);
+    c = brd_render_coerce_cells(1u, 12.8f, 8.0f, 0xDC00u, true);  /* surrogate */
+    ASSERT_EQ(2u, c.cells);
+    ASSERT_FALSE(c.substitute);
+    c = brd_render_coerce_cells(1u, 12.8f, 8.0f, 0x0D0Au, false);
+    ASSERT_EQ(2u, c.cells);
+    ASSERT_FALSE(c.substitute);
+    c = brd_render_coerce_cells(1u, 20.8f, 0.0f, 0x0D0Au, true);
+    ASSERT_EQ(1u, c.cells);
+    ASSERT_FALSE(c.substitute);
 }
 
 UTEST_STATE();
