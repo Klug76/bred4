@@ -54,6 +54,7 @@ uint8_t *brd_doc_snapshot(BrdDoc *doc, size_t *out_len)
 {
     if (out_len) *out_len = 0;
     if (!doc || doc->line_count < 1) return NULL;
+    brd_doc_verify(doc, "snapshot");
 
     uint64_t body_len = 0;
     for (int i = 0; i < doc->line_count; i++) {
@@ -136,7 +137,6 @@ BrdDoc *brd_doc_from_snapshot(const uint8_t *buf, size_t len, FloPool *pool)
     uint8_t paste  = buf[19];
     uint8_t mixed  = buf[20];
     uint8_t odd    = buf[21];
-    uint32_t escapes = get_u32(buf + 22);
 
     if (line_count < 1 || line_count > (uint32_t)INT_MAX) return NULL;
     if (enc > (uint8_t)BRD_ENC_KOI8_R) return NULL;
@@ -179,6 +179,16 @@ BrdDoc *brd_doc_from_snapshot(const uint8_t *buf, size_t len, FloPool *pool)
     raw[body_len]     = 0;
     raw[body_len + 1] = 0;
 
+    /* Recovery is untrusted input: the body must be valid internal text.
+     * The header escape count is not trusted; recount from the body. */
+    BrdTextAudit audit;
+    if (!brd_sesc_audit(raw, body_len, &audit)) {
+        free(file);
+        free(lines);
+        free(raw);
+        return NULL;
+    }
+
     uint32_t off = 0;
     for (uint32_t i = 0; i < line_count; i++) {
         const uint8_t *lp = buf + SNAP_HEADER_SIZE
@@ -196,7 +206,7 @@ BrdDoc *brd_doc_from_snapshot(const uint8_t *buf, size_t len, FloPool *pool)
     file->bom_len    = bom;
     file->is_binary  = binary != 0;
     file->odd_tail   = odd != 0;
-    file->escape_count = escapes;
+    file->escape_count = audit.escapes;
     file->raw_lines  = lines;
     file->line_count = (int)line_count;
 

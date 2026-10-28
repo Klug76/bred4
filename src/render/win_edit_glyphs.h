@@ -1,0 +1,26 @@
+#pragma once
+#include <stdint.h>
+#include <stdbool.h>
+#include "core/brd_cluster.h"
+
+/* Display-side cluster: core owns cells/kind/byte offsets; this struct
+ * carries the UTF-16 text and the presentation-only dim flag. */
+typedef struct {
+    uint32_t byte_off;
+    uint32_t u16_off;
+    uint16_t u16_len;
+    uint8_t  kind;
+    uint8_t  dim;
+    uint16_t comp_cells[BRD_CLUSTER_MAX_COMP];
+    uint8_t  comp_u16[BRD_CLUSTER_MAX_COMP];
+    uint8_t  comp_count;
+} BrdDisplayCluster;
+
+/* Build the UTF-16 display text for a cluster-aligned internal byte range.
+ * cell_col is the cell coordinate of the range start (tab stops). The
+ * substitutions are one UTF-16 unit each. Returns the cluster count, or 0
+ * when out16/out capacity is too small. */
+uint32_t win_edit_glyphs_build(const uint8_t *text, uint32_t len,
+                               uint32_t cell_col, bool show_invis,
+                               uint16_t *out16, uint32_t out16_cap,
+                               BrdDisplayCluster *out, uint32_t max);

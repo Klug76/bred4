@@ -27,7 +27,7 @@ add_library(bred4_core STATIC
   src/core/brd_file.c
   src/core/brd_codepages.c
   src/core/brd_detect.c
-  src/core/brd_wtf8.c
+  src/core/brd_sesc.c
   src/core/brd_gap.c
   src/core/brd_history.c
   src/core/brd_doc.c
@@ -50,6 +50,11 @@ target_include_directories(bred4_core PUBLIC src)
 target_compile_definitions(bred4_core PRIVATE
   $<$<CONFIG:Debug,DebugStatic>:FLO_DEBUG_MODE=2>)
 
+# Render-side presentation policy: display glyphs, dim flags, UTF-16
+# conversion. Plain C with core headers; no Win32 or DirectWrite.
+add_library(bred4_glyphs STATIC src/render/win_edit_glyphs.c)
+target_link_libraries(bred4_glyphs PUBLIC bred4_core)
+
 # ── app ────────────────────────────────────────────────────────────────
 
 add_executable(bred4 WIN32
@@ -69,7 +74,7 @@ add_executable(bred4 WIN32
   res/bred4.rc
 )
 target_include_directories(bred4 PRIVATE res)
-target_link_libraries(bred4 PRIVATE bred4_core comctl32 d2d1 dwrite
+target_link_libraries(bred4 PRIVATE bred4_core bred4_glyphs comctl32 d2d1 dwrite
                                    shell32 windowscodecs ole32
                                    comdlg32 uxtheme)
 if(CMAKE_BUILD_TYPE STREQUAL "DebugStatic")
@@ -100,7 +105,7 @@ endfunction()
 bred4_add_test(test_core)
 bred4_add_test(test_flo_pool)
 bred4_add_test(test_brd_file)
-bred4_add_test(test_brd_wtf8)
+bred4_add_test(test_brd_sesc)
 bred4_add_test(test_brd_codepages)
 bred4_add_test(test_brd_detect)
 target_compile_definitions(test_brd_detect PRIVATE
@@ -122,6 +127,12 @@ bred4_add_test(test_brd_view)
 bred4_add_test(test_brd_word)
 bred4_add_test(test_brd_mru)
 
+# Render presentation policy: glyph selection, UTF-16 output, dim flags.
+add_executable(test_render_glyphs tests/test_render_glyphs.c ${VMEM_SRC})
+target_link_libraries(test_render_glyphs PRIVATE bred4_glyphs)
+target_compile_definitions(test_render_glyphs PRIVATE FLO_DEBUG_MODE=2)
+add_test(NAME test_render_glyphs COMMAND test_render_glyphs)
+
 # Coerced-width integration test: real DWrite fonts through the wrap.
 add_executable(test_render_win32 tests/test_render_win32.c
   src/render/win_edit_renderer_d2d.c
@@ -129,7 +140,7 @@ add_executable(test_render_win32 tests/test_render_win32.c
   src/platform/win32/win_log.c
   ${VMEM_SRC}
 )
-target_link_libraries(test_render_win32 PRIVATE bred4_core d2d1 dwrite
+target_link_libraries(test_render_win32 PRIVATE bred4_core bred4_glyphs d2d1 dwrite
                                                 windowscodecs ole32)
 add_test(NAME test_render_win32 COMMAND test_render_win32)
 target_compile_definitions(test_render_win32 PRIVATE WIN_LOG_TEST)
@@ -143,7 +154,7 @@ add_executable(test_edit_win32 tests/test_edit_win32.c
   src/platform/win32/win_log.c
   ${VMEM_SRC}
 )
-target_link_libraries(test_edit_win32 PRIVATE bred4_core d2d1 dwrite
+target_link_libraries(test_edit_win32 PRIVATE bred4_core bred4_glyphs d2d1 dwrite
                                               windowscodecs ole32)
 add_test(NAME test_edit_win32 COMMAND test_edit_win32)
 target_compile_definitions(test_edit_win32 PRIVATE WIN_LOG_TEST)
@@ -158,7 +169,7 @@ add_executable(test_edit_matrix_win32 tests/test_edit_matrix_win32.c
   src/platform/win32/win_log.c
   ${VMEM_SRC}
 )
-target_link_libraries(test_edit_matrix_win32 PRIVATE bred4_core d2d1 dwrite
+target_link_libraries(test_edit_matrix_win32 PRIVATE bred4_core bred4_glyphs d2d1 dwrite
                                                      windowscodecs ole32)
 add_test(NAME test_edit_matrix_win32 COMMAND test_edit_matrix_win32)
 target_compile_definitions(test_edit_matrix_win32 PRIVATE WIN_LOG_TEST)
@@ -173,7 +184,7 @@ add_executable(test_monkey_win32 tests/test_monkey_win32.c
   src/platform/win32/win_log.c
   ${VMEM_SRC}
 )
-target_link_libraries(test_monkey_win32 PRIVATE bred4_core d2d1 dwrite
+target_link_libraries(test_monkey_win32 PRIVATE bred4_core bred4_glyphs d2d1 dwrite
                                                 windowscodecs ole32)
 target_compile_definitions(test_monkey_win32 PRIVATE
   BRED4_TEST_ASSETS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets")
@@ -191,7 +202,7 @@ add_executable(test_monkey_split_win32 tests/test_monkey_split_win32.c
   src/platform/win32/win_log.c
   ${VMEM_SRC}
 )
-target_link_libraries(test_monkey_split_win32 PRIVATE bred4_core d2d1 dwrite
+target_link_libraries(test_monkey_split_win32 PRIVATE bred4_core bred4_glyphs d2d1 dwrite
                                                       windowscodecs ole32)
 target_compile_definitions(test_monkey_split_win32 PRIVATE
   BRED4_TEST_ASSETS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets")
@@ -240,3 +251,9 @@ add_test(NAME fs_policy
 add_executable(bred4_bench tests/bench_flo_pool.c ${VMEM_SRC})
 target_link_libraries(bred4_bench PRIVATE bred4_core)
 target_compile_definitions(bred4_bench PRIVATE FLO_DEBUG_MODE=0)
+
+if (WIN32)
+  add_executable(bench_decode_mem_win32 tests/bench_decode_mem_win32.c ${VMEM_SRC})
+  target_link_libraries(bench_decode_mem_win32 PRIVATE bred4_core psapi)
+  target_compile_definitions(bench_decode_mem_win32 PRIVATE FLO_DEBUG_MODE=0)
+endif()

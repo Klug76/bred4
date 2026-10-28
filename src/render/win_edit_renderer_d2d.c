@@ -1,10 +1,11 @@
 #define _CRT_SECURE_NO_WARNINGS
 #include "win_edit_renderer.h"
+#include "win_edit_glyphs.h"
 #include "wrap/win_d2d_wrap.h"
 #include "platform/win32/win_log.h"
 #include "core/brd_grid.h"
 #include "core/brd_eaw.h"
-#include "core/brd_wtf8.h"
+#include "core/brd_sesc.h"
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
@@ -74,7 +75,7 @@ typedef struct {
 
     BrdSpan         *spans;
     uint32_t         span_count, span_cap;
-    BrdSliceCluster *slice_cl;
+    BrdDisplayCluster *slice_cl;
     uint32_t         cl_count, cl_cap;
     uint16_t        *u16;
     uint32_t         u16_len, u16_cap;
@@ -170,7 +171,7 @@ static uint32_t viewport_rows(const EditRenderer *r)
 static uint8_t cluster_font_slot(const uint8_t *text, uint32_t len,
                                  uint32_t byte_off)
 {
-    uint32_t cp = brd_wtf8_cp_at(text + byte_off, len - byte_off);
+    uint32_t cp = brd_sesc_cp_at(text + byte_off, len - byte_off);
     /* BMP symbols/emoji (2600–27BF: ✅❤⌨…) astral emoji: Segoe UI
      * Symbol slot, BEFORE the 2E80 gate — the gate must not swallow
      * them into the base font: a fallback raised inside a Consolas
@@ -349,14 +350,14 @@ static RowCache *ensure_row_cache(EditRenderer *r, const BrdView *view, int row)
 
     if (!grow((void **)&c->spans, &c->span_cap, n_cl, sizeof(BrdSpan))
         || !grow((void **)&c->slice_cl, &c->cl_cap, n_cl,
-                 sizeof(BrdSliceCluster))
+                 sizeof(BrdDisplayCluster))
         || !grow((void **)&c->u16, &c->u16_cap, len + 2u, sizeof(uint16_t))
         || !grow((void **)&c->segs, &c->seg_cap, n_cl, sizeof(RowSegment)))
         return NULL;
 
-    uint32_t n = brd_grid_slice_to_utf16(
+    uint32_t n = win_edit_glyphs_build(
         lb.ptr + off, len, d->clusters[lo].first_cell, c->invis,
-        c->u16, c->slice_cl, n_cl);
+        c->u16, c->u16_cap, c->slice_cl, n_cl);
     if (n != n_cl) {
         win_log(WIN_LOG_DEBUG,
                 "row %d: utf16 clusters %u != map %u (off %u len %u)",
@@ -455,7 +456,7 @@ static void fill_draw_cl(EditRenderer *r, RowCache *c, RowSegment *s)
         r->draw_cl[k].text_pos = c->slice_cl[i].u16_off - s->u16_off;
         r->draw_cl[k].left     = c->spans[i].left;
         r->draw_cl[k].cols     = c->spans[i].cells;
-        r->draw_cl[k].dim      = c->slice_cl[i].marker != 0;
+        r->draw_cl[k].dim      = c->slice_cl[i].dim != 0;
         r->draw_cl[k].comp_cells = c->slice_cl[i].comp_count
                                ? c->slice_cl[i].comp_cells : NULL;
         r->draw_cl[k].comp_u16   = c->slice_cl[i].comp_count

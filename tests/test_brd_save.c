@@ -9,7 +9,7 @@
 #include "core/flo_pool.h"
 #include "core/brd_save.h"
 #include "core/brd_doc.h"
-#include "core/brd_wtf8.h"
+#include "core/brd_sesc.h"
 #include "test_vmem.h"
 #include <string.h>
 #include <stdlib.h>
@@ -476,11 +476,11 @@ UTEST_F(SaveFixture, OddTailAppendIsFlagged)
     ASSERT_TRUE(re->odd_tail);
     const uint8_t *p = re->raw_buf + re->raw_lines[0].off;
     size_t n = re->raw_lines[0].len;
-    ASSERT_EQ('A', brd_wtf8_cp_at(p, n));
-    uint32_t s = brd_wtf8_seq_len(p, n);
-    ASSERT_EQ(0x4241u, brd_wtf8_cp_at(p + s, n - s));
-    s += brd_wtf8_seq_len(p + s, n - s);
-    ASSERT_EQ(0xDC00u, brd_wtf8_cp_at(p + s, n - s));
+    ASSERT_EQ('A', brd_sesc_cp_at(p, n));
+    uint32_t s = brd_sesc_seq_len(p, n);
+    ASSERT_EQ(0x4241u, brd_sesc_cp_at(p + s, n - s));
+    s += brd_sesc_seq_len(p + s, n - s);
+    ASSERT_EQ(0xDC00u, brd_sesc_cp_at(p + s, n - s));
     brd_file_close(re);
     close_doc(doc);
 }

@@ -58,6 +58,29 @@
 
 Старые разделы ниже (варианты A–D, Malayalam-only) — история проектирования.
 
+## 0b. P3.3/P3.4 закрыты (2026-10-28)
+
+- **P3.3.** `brd_sesc_decode` (бывший `brd_wtf8_decode`) делает счётный и записывающий
+  проходы одним кодом, аллоцирует ровно `need + 2`, padding нулевой; `BRD_WTF8_DEC_MAX`
+  удалён. Бенчмарк `bench_decode_mem_win32`: 256 MiB ASCII — private +256 MiB (было
+  +768), peak 515 MiB (было ~1027); 3×-выход (invalid/CP box) остаётся ~1 GiB
+  неизбежно. `tests/test_brd_sesc.c` проверяет точные размеры и аллокацию.
+- **P3.4.1.** `brd_sesc_audit` + `brd_doc_validate/verify`: канонический UTF-8, только
+  `ED B0..B3 80..BF` как escape'ы, сверка `escape_count`. `count_escapes_in` сужен до
+  `ED B0..B3`; snapshot всегда пересчитывает счётчик из тела и отвергает невалидное
+  тело; `brd_doc_insert_external_bytes` санитизирует внешний UTF-8 (суррогаты/escape'ы/
+  битые байты → U+FFFD). Debug-проверки: загрузка (round-trip decode→encode), save,
+  snapshot, вставки; `ASSERT_ESCAPES` дополнен validate.
+- **P3.4.2.** `brd_grid_slice_to_utf16` и `BrdSliceCluster` удалены из core; выбор
+  глифов/dim — `src/render/win_edit_glyphs.c` (`BrdDisplayCluster`), core отдаёт
+  cells/kind/byte offsets. Новый `test_render_glyphs`; PNG `malayalam`/`foo3`/`foo4`
+  до/после выноса совпали байт-в-байт.
+- **P3.4.3.** `brd_wtf8` переименован в `brd_sesc` (`brd_sesc.c/h`, `test_brd_sesc`,
+  suite `sesc`); `BRD_ESC_*` сохранены; текущие доки говорят «UTF-8 + surrogateescape
+  (PEP 383)», endpoint исправлен на `ED B3 BF`.
+- **Проверка:** Debug `/W4` чисто, ctest **28/28** (добавлен `test_render_glyphs`),
+  monkey зелёные; PNG рендера не менялись.
+
 ## 1. Где мы сейчас
 
 - P1: `escape_count`/`odd_tail` в `BrdFile`, `is_binary` для UTF-16, snapshot v2,
@@ -177,10 +200,10 @@ DirectWrite делает fallback и шейпит изолированный `U+
 
 1. **Многоюнитовые кластеры** (база + marks): `glyph_count`/потолок ширины; сейчас такие
    кластеры не подменяются и при ширине > 2 клеток могут наезжать.
-2. **Память декодера**: убрать безусловный 3× резерв (`BRD_WTF8_DEC_MAX`), двухпроходный
-   точный размер или growable-буфер; бенчмарк 256 МБ.
-3. **Архитектура**: вынести выбор глифа из core в рендерер; переименовать/задокументировать
-   `brd_wtf8` как surrogateescape; debug-валидатор инварианта «escape только из decode».
+2. **Память декодера** — сделано в §0b: точный двухпроходный размер вместо 3× резерва,
+   бенчмарк 256 МБ; growable/raw-adopt не понадобились.
+3. **Архитектура** — сделано в §0b: выбор глифа вынесен в `win_edit_glyphs`, `brd_wtf8`
+   переименован в `brd_sesc`, добавлены `brd_sesc_audit`/`brd_doc_validate/verify`.
 4. **Поиск/замена (M7)**: должен ли видимый `×` находиться поиском; отдельный режим
    «битый байт». F3 оставить под Find.
 5. **Тесты**: шов для тостов (`win_toast` peek/log), render-кейсы в регулярном CI,

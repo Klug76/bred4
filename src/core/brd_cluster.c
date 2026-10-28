@@ -1,5 +1,5 @@
 #include "brd_cluster.h"
-#include "brd_wtf8.h"
+#include "brd_sesc.h"
 #include "brd_width.h"
 #include "brd_unicode_tables.h"
 
@@ -41,15 +41,15 @@ bool brd_cluster_next(const uint8_t *text, uint32_t len, uint32_t off,
     if (off >= len) return false;
 
     uint32_t avail = len - off;
-    uint32_t cp    = brd_wtf8_cp_at(text + off, avail);
-    uint32_t slen  = brd_wtf8_seq_len(text + off, avail);
+    uint32_t cp    = brd_sesc_cp_at(text + off, avail);
+    uint32_t slen  = brd_sesc_seq_len(text + off, avail);
 
     out->byte_off = off;
     out->byte_len = slen;
     out->kind     = BRD_CLUSTER_NORMAL;
     out->comp_count = 0;
 
-    if (brd_wtf8_is_escape_cp(cp)) {
+    if (brd_sesc_is_escape_cp(cp)) {
         out->kind  = BRD_CLUSTER_ESCAPE;
         out->cells = 1;
         return true;
@@ -75,18 +75,18 @@ bool brd_cluster_next(const uint8_t *text, uint32_t len, uint32_t off,
     out->comp_u16[0]   = cp_u16_units(cp);
 
     while (end < len) {
-        uint32_t ncp = brd_wtf8_cp_at(text + end, len - end);
-        uint32_t nlen = brd_wtf8_seq_len(text + end, len - end);
+        uint32_t ncp = brd_sesc_cp_at(text + end, len - end);
+        uint32_t nlen = brd_sesc_seq_len(text + end, len - end);
 
-        if (brd_wtf8_is_escape_cp(ncp) || ncp == BRD_CP_TAB) break;
+        if (brd_sesc_is_escape_cp(ncp) || ncp == BRD_CP_TAB) break;
 
         if (ncp == BRD_CP_ZWJ) {
             uint32_t after = end + nlen;
             if (!pict || after >= len) break;
-            uint32_t acp = brd_wtf8_cp_at(text + after, len - after);
-            if (brd_wtf8_is_escape_cp(acp) || !cp_is_pict(acp)) break;
+            uint32_t acp = brd_sesc_cp_at(text + after, len - after);
+            if (brd_sesc_is_escape_cp(acp) || !cp_is_pict(acp)) break;
             if (ncomp >= BRD_CLUSTER_MAX_COMP) overflow = true;
-            end += nlen + brd_wtf8_seq_len(text + after, len - after);
+            end += nlen + brd_sesc_seq_len(text + after, len - after);
             /* no color ligature on the legacy render path: the fallback
              * draws each component separately, so the grid must reserve
              * a cell run per emoji, not one wide glyph for the chain */

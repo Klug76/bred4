@@ -3,7 +3,8 @@
 #include <stdbool.h>
 
 /*
- * brd_cluster.h — grapheme cluster walk over internal (WTF-8) bytes.
+ * brd_cluster.h — grapheme cluster walk over internal (UTF-8 +
+ * surrogateescape) bytes.
  *
  * Minimal UAX#29: Extend (Grapheme_Extend), ZWJ sequences (GB11:
  * ExtPict Extend* ZWJ x ExtPict), regional-indicator pairs. bred4

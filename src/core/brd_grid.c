@@ -1,6 +1,6 @@
 #include "brd_grid.h"
-#include "brd_wtf8.h"
-#include "brd_invis.h"
+#include "brd_cluster.h"
+#include "brd_sesc.h"
 #include "brd_oom.h"
 #include <stdlib.h>
 #include <string.h>
@@ -162,7 +162,7 @@ static bool rebuild_map(BrdDoc *doc, int row, BrdDeriv *d,
             cell  = end_cell;
             continue;
         }
-        uint32_t cp = brd_wtf8_cp_at(lb.ptr + off, lb.len - off);
+        uint32_t cp = brd_sesc_cp_at(lb.ptr + off, lb.len - off);
         if (!push_entry(d, off, cell, &c, cp)) return false;
         off  += c.byte_len;
         cell  = end_cell;
@@ -326,79 +326,6 @@ void brd_grid_recompute_max_cells(BrdDoc *doc)
     doc->max_cells       = m;
     doc->max_cells_row   = arg;
     doc->max_scan_active = false;   /* fresh document state */
-}
-
-/* ── slice -> UTF-16 ─────────────────────────────────────────────────── */
-
-static void put_u16(uint16_t *out, uint32_t *n, uint32_t cp)
-{
-    if (cp <= 0xFFFFu) {
-        out[(*n)++] = (uint16_t)cp;
-    } else {
-        cp -= 0x10000u;
-        out[(*n)++] = (uint16_t)(0xD800u + (cp >> 10));
-        out[(*n)++] = (uint16_t)(0xDC00u + (cp & 0x3FFu));
-    }
-}
-
-/* Default-ignorable characters with no glyph of their own; as cluster
- * bases they draw nothing, so show-invisibles swaps in U+FFFD. When
- * attached to a base they are shaped by DWrite and never substituted. */
-
-uint32_t brd_grid_slice_to_utf16(const uint8_t *text, uint32_t len,
-                                 uint32_t cell_col, bool show_invis,
-                                 uint16_t *out16,
-                                 BrdSliceCluster *out_cl, uint32_t max_cl)
-{
-    uint32_t off = 0, u16 = 0, n = 0, cell = cell_col;
-    BrdCluster c;
-    while (off < len && n < max_cl
-           && brd_cluster_next(text, len, off, BRD_TAB_SIZE, cell, &c)) {
-        uint32_t cp   = brd_wtf8_cp_at(text + off, len - off);
-        uint32_t cpos = u16;
-
-        if (c.kind == BRD_CLUSTER_ESCAPE) {
-            put_u16(out16, &u16, 0x00D7u);
-        } else if (cp == 0x09u) {
-            put_u16(out16, &u16, show_invis ? 0x2192u : 0x09u);
-        } else if (show_invis && brd_invis_base(cp)) {
-            put_u16(out16, &u16, 0xFFFDu);
-        } else if (cp == 0x20u) {
-            put_u16(out16, &u16, show_invis ? 0x00B7u : 0x20u);
-        } else {
-            put_u16(out16, &u16, cp);
-        }
-        uint32_t p = off + brd_wtf8_seq_len(text + off, len - off);
-        while (p < off + c.byte_len) {
-            put_u16(out16, &u16, brd_wtf8_cp_at(text + p, len - p));
-            p += brd_wtf8_seq_len(text + p, len - p);
-        }
-
-        out_cl[n].byte_off = off;
-        out_cl[n].u16_off  = cpos;
-        out_cl[n].u16_len  = (uint16_t)(u16 - cpos);
-        out_cl[n].kind     = c.kind;
-        out_cl[n].comp_count = c.comp_count;
-        if (c.comp_count) {
-            memcpy(out_cl[n].comp_cells, c.comp_cells,
-                   c.comp_count * sizeof(out_cl[n].comp_cells[0]));
-            memcpy(out_cl[n].comp_u16, c.comp_u16,
-                   c.comp_count * sizeof(out_cl[n].comp_u16[0]));
-        }
-        out_cl[n].marker   = 0;
-        if (c.kind == BRD_CLUSTER_ESCAPE) {
-            out_cl[n].marker = 4;
-        } else if (show_invis) {
-            if (cp == 0x09u)                        out_cl[n].marker = 2;
-            else if (cp == 0x20u)                   out_cl[n].marker = 1;
-            else if (brd_invis_base(cp))           out_cl[n].marker = 3;
-        }
-        n++;
-
-        cell += c.cells;
-        off  += c.byte_len;
-    }
-    return n;
 }
 
 /* ── pixel / column math over spans ──────────────────────────────────── */

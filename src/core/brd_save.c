@@ -52,9 +52,9 @@ static size_t emit_line(BrdDoc *doc, int row, const BrdSaveOpts *o,
 
     uint32_t off = 0;
     while (off < lb.len) {
-        uint32_t seq = brd_wtf8_seq_len(lb.ptr + off, lb.len - off);
-        uint32_t cp = brd_wtf8_cp_at(lb.ptr + off, seq);
-        if (brd_wtf8_is_escape_cp(cp)) {
+        uint32_t seq = brd_sesc_seq_len(lb.ptr + off, lb.len - off);
+        uint32_t cp = brd_sesc_cp_at(lb.ptr + off, seq);
+        if (brd_sesc_is_escape_cp(cp)) {
             if (raw_escapes) {
                 if (dst) dst[n] = BRD_ESC_BYTE(cp);
                 if (st) st->has_escapes = true;
@@ -136,6 +136,7 @@ uint8_t *brd_doc_serialize(const BrdDoc *doc, const BrdSaveOpts *opts,
 {
     /* line views may fill the doc's scratch cache (const-in-name only) */
     BrdDoc *d = (BrdDoc *)doc;
+    brd_doc_verify(d, "save");
     BrdSaveStats st = { .unrepr_row0 = -1 };
 
     BrdEncoding src = d->file ? d->file->encoding : BRD_ENC_UTF8;

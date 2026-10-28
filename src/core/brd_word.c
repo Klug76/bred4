@@ -2,7 +2,7 @@
 #include "brd_cluster.h"
 #include "brd_grid.h"
 #include "brd_unicode_tables.h"
-#include "brd_wtf8.h"
+#include "brd_sesc.h"
 
 static bool cp_is_word(uint32_t cp)
 {
@@ -24,7 +24,7 @@ static bool cluster_class(const uint8_t *t, uint32_t len, uint32_t off,
     BrdCluster c;
     if (!brd_cluster_next(t, len, off, BRD_TAB_SIZE, 0, &c))
         return false;
-    uint32_t cp = brd_wtf8_cp_at(t + off, len - off);
+    uint32_t cp = brd_sesc_cp_at(t + off, len - off);
     *out_word = c.kind == BRD_CLUSTER_NORMAL && cp_is_word(cp);
     *out_len  = c.byte_len;
     return true;
@@ -45,10 +45,10 @@ static uint32_t prev_seq_start(const uint8_t *t, uint32_t off)
 static uint32_t cluster_start_before(const uint8_t *t, uint32_t off)
 {
     uint32_t q  = prev_seq_start(t, off);
-    uint32_t cp = brd_wtf8_cp_at(t + q, off - q);
+    uint32_t cp = brd_sesc_cp_at(t + q, off - q);
     while (q > 0 && cp_is_extend(cp)) {
         uint32_t nq = prev_seq_start(t, q);
-        cp = brd_wtf8_cp_at(t + nq, q - nq);
+        cp = brd_sesc_cp_at(t + nq, q - nq);
         q  = nq;
     }
     return q;
@@ -106,7 +106,7 @@ void brd_word_expand(const uint8_t *t, uint32_t len, uint32_t off,
     /* snap into the enclosing cluster (an extend sequence at off) */
     uint32_t q = off;
     while (q > 0
-           && cp_is_extend(brd_wtf8_cp_at(t + q, len - q))) {
+           && cp_is_extend(brd_sesc_cp_at(t + q, len - q))) {
         q = prev_seq_start(t, q);
     }
 

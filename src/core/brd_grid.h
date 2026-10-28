@@ -2,7 +2,6 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include "brd_doc.h"
-#include "brd_cluster.h"
 
 /*
  * brd_grid.h — monospace grid core: cluster map, slicing, pixel/col math.
@@ -70,22 +69,6 @@ typedef struct {
     uint16_t pad;
 } BrdSpan;
 
-typedef struct {
-    uint32_t byte_off;
-    uint32_t u16_off;   /* offset in the converted UTF-16 buffer */
-    uint16_t u16_len;
-    uint8_t  kind;
-    uint8_t  marker;    /* non-zero is drawn dim: 4 = escape (always),
-                            1 = space, 2 = tab, 3 = invisible cluster
-                            (1-3 only with show_invisibles) */
-
-    /* drawing split of the cluster (brd_cluster.h comp_*): 0 when the
-     * cluster has no component table (tab/escape/overflow) */
-    uint16_t comp_cells[BRD_CLUSTER_MAX_COMP];
-    uint8_t  comp_u16[BRD_CLUSTER_MAX_COMP];
-    uint8_t  comp_count;
-} BrdSliceCluster;
-
 /* ── cluster map ─────────────────────────────────────────────────────── */
 
 void brd_deriv_destroy(BrdDeriv *d);
@@ -115,24 +98,6 @@ uint32_t brd_grid_cell_of_col(BrdDoc *doc, int row, uint32_t col);
 
 /* Recompute doc->max_cells from all lines. O(file); call after load. */
 void brd_grid_recompute_max_cells(BrdDoc *doc);
-
-/* ── slice -> UTF-16 conversion ─────────────────────────────────────── */
-
-/* Convert a cluster-aligned byte range into UTF-16 for DirectWrite.
- * Byte escapes become U+00D7 (a dim multiplication sign; surrogate
- * codepoints must never reach a layout) and take marker=4.
- * show_invisibles substitutes TAB -> U+2192, SPACE -> U+00B7 and
- * standalone invisibles (ZWNJ/ZWJ/BOM/variation selectors without a
- * base) -> U+FFFD, marking them marker=3; they render as nothing
- * otherwise. cell_col is the cell coordinate of the range start (tab
- * stops). out16 must hold at least `len` units, out_clusters at least
- * the cluster count of the range (the map window count is a safe bound).
- * Returns the cluster count written. */
-uint32_t brd_grid_slice_to_utf16(const uint8_t *text, uint32_t len,
-                                 uint32_t cell_col, bool show_invisibles,
-                                 uint16_t *out16,
-                                 BrdSliceCluster *out_clusters,
-                                 uint32_t max_clusters);
 
 /* ── pixel / column arithmetic over spans ────────────────────────────── */
 

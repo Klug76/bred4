@@ -90,7 +90,7 @@ static void utf8_pass(const uint8_t *raw, size_t n,
                 (seq == 4 && cp < 0x10000))
                 ok = false;                               /* overlong */
             else if (cp >= 0xD800 && cp <= 0xDFFF)
-                ok = false;                               /* WTF-8 form */
+                ok = false;                               /* surrogate form */
             else if (cp > 0x10FFFF)
                 ok = false;
         }

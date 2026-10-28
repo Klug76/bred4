@@ -16,7 +16,7 @@
 #include "core/brd_doc.h"
 #include "core/brd_grid.h"
 #include "core/brd_save.h"
-#include "core/brd_wtf8.h"
+#include "core/brd_sesc.h"
 #include "test_vmem.h"
 #include <string.h>
 #include <stdlib.h>
@@ -98,6 +98,7 @@ static BrdDoc *open_doc_bytes(FloPool *pool, const uint8_t *bytes, size_t len,
 #define ASSERT_ESCAPES(doc, want) do { \
     ASSERT_EQ((uint32_t)(want), (doc)->escape_count); \
     ASSERT_EQ((doc)->escape_count, brd_doc_recount_escapes(doc)); \
+    ASSERT_TRUE(brd_doc_validate((doc), NULL)); \
 } while (0)
 
 static bool doc_bytes_eq(BrdDoc *doc, const char *expected)
@@ -1148,7 +1149,7 @@ UTEST_F(DocFixture, CleanLineIsRawBufferView)
  * ORIGINAL raw bytes byte-for-byte (escape round-trip end to end). */
 UTEST_F(DocFixture, ActivatedBrokenLinesRoundTripByteExact)
 {
-    /* line0: invalid 0x80; line1: WTF-8 surrogate sequence ED B2 80;
+    /* line0: invalid 0x80; line1: surrogate sequence ED B2 80;
      * line2: valid UTF-8 + overlong C0 AF; */
     const uint8_t content[] =
         "a\x80\x80" "b\n"
@@ -1172,7 +1173,7 @@ UTEST_F(DocFixture, ActivatedBrokenLinesRoundTripByteExact)
     for (int i = 0; i < doc->line_count; i++) {
         BrdLineBytes lb = brd_doc_line_bytes(doc, i);
         size_t el = 0;
-        uint8_t *enc = brd_wtf8_encode(BRD_ENC_UTF8, lb.ptr, lb.len, &el);
+        uint8_t *enc = brd_sesc_encode(BRD_ENC_UTF8, lb.ptr, lb.len, &el);
         ASSERT_TRUE(enc != NULL);
 
         /* the gap text equals the file's internal span... */
@@ -1215,7 +1216,7 @@ UTEST_F(DocFixture, EditedLineEncodesToRawPlusEdits)
 
     BrdLineBytes lb = brd_doc_line_bytes(doc, 0);
     size_t el = 0;
-    uint8_t *enc = brd_wtf8_encode(BRD_ENC_UTF8, lb.ptr, lb.len, &el);
+    uint8_t *enc = brd_sesc_encode(BRD_ENC_UTF8, lb.ptr, lb.len, &el);
     ASSERT_TRUE(enc != NULL);
 
     const uint8_t want[] = { 0x80, 0x80, '!', 'a', 'b' };
@@ -1592,8 +1593,8 @@ UTEST_F(DocFixture, DeleteRangeMixedEolRawBytesRoundTrip)
     ASSERT_TRUE(brd_doc_undo(doc, &uei, &nr, &nc, NULL, NULL, NULL));
     ASSERT_EQ(4, doc->line_count);
     {
-        /* want[1] is the internal form: the WTF-8 sequence ED A0 80
-         * decodes into three escapes (U+DCED, U+DCA0, U+DC80) */
+        /* want[1] is the internal form: the surrogate bytes ED A0 80
+         * decode into three escapes (U+DCED, U+DCA0, U+DC80) */
         static const char *want[4] = {
             "aa",
             "\xED\xB3\xAD\xED\xB2\xA0\xED\xB2\x80",
@@ -2213,6 +2214,33 @@ UTEST_F(DocFixture, FindEscapeForwardBackward)
 
     brd_doc_close(doc);
     brd_file_close(file);
+}
+
+UTEST_F(DocFixture, ExternalInsertSanitizes)
+{
+    static const uint8_t ext[] = {
+        'a',
+        0xED, 0xB2, 0x80,   /* escape-looking U+DC80 -> U+FFFD */
+        0xED, 0xA0, 0x80,   /* high surrogate U+D800 -> U+FFFD */
+        0xE2, 0x82, 0xAC,   /* valid euro */
+        0x80                /* stray continuation -> U+FFFD */
+    };
+    BrdEditInfo ei;
+    int nr = 0, nc = 0;
+    brd_doc_insert_external_bytes(utest_fixture->doc, 0, 0,
+                                   ext, sizeof ext, &ei, &nr, &nc);
+    ASSERT_ESCAPES(utest_fixture->doc, 0);
+
+    static const uint8_t want[] = {
+        'a',
+        0xEF, 0xBF, 0xBD,
+        0xEF, 0xBF, 0xBD,
+        0xE2, 0x82, 0xAC,
+        0xEF, 0xBF, 0xBD
+    };
+    BrdLineBytes lb = brd_doc_line_bytes(utest_fixture->doc, 0);
+    ASSERT_EQ((uint32_t)sizeof want, lb.len);
+    ASSERT_EQ(0, memcmp(lb.ptr, want, sizeof want));
 }
 
 UTEST_STATE();

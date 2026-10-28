@@ -4,7 +4,7 @@
 #include "win_toast.h"
 #include "render/win_edit_renderer.h"
 #include "core/brd_grid.h"
-#include "core/brd_wtf8.h"
+#include "core/brd_sesc.h"
 #include "core/brd_word.h"
 #include "core/brd_oom.h"
 #include <stdlib.h>
@@ -863,13 +863,13 @@ static size_t clip_units_of(const uint8_t *bytes, uint32_t len, WCHAR *w)
     size_t units = 0;
     uint32_t off = 0;
     while (off < len) {
-        uint32_t cp = brd_wtf8_cp_at(bytes + off, len - off);
-        uint32_t n  = brd_wtf8_seq_len(bytes + off, len - off);
+        uint32_t cp = brd_sesc_cp_at(bytes + off, len - off);
+        uint32_t n  = brd_sesc_seq_len(bytes + off, len - off);
         if (!n) n = 1;
         if (cp == 0x0Du || cp == 0x0Au) {
             /* a CRLF pair in the stream is one terminator: skip both */
             if (cp == 0x0Du && off + n < len && bytes[off + n] == 0x0A)
-                n += brd_wtf8_seq_len(bytes + off + n, len - off - n);
+                n += brd_sesc_seq_len(bytes + off + n, len - off - n);
             off += n;
             if (w) {
                 w[units]     = 0x0Du;
@@ -1178,9 +1178,9 @@ static bool paste_source_bytes(EditState *st, uint8_t **out_bytes,
         } else if (cp >= 0xDC00u && cp <= 0xDFFFu) {
             cp = 0xFFFDu;
         }
-        int nw = brd_wtf8_put_cp(bytes + n, cp);
+        int nw = brd_sesc_put_cp(bytes + n, cp);
         n += nw > 0 ? (uint32_t)nw
-                    : (uint32_t)brd_wtf8_put_cp(bytes + n, 0xFFFDu);
+                    : (uint32_t)brd_sesc_put_cp(bytes + n, 0xFFFDu);
     }
     free(text);
     *out_bytes = bytes;
@@ -2644,7 +2644,7 @@ void win_edit_get_char_at_caret(HWND edit, WCHAR *out, int out_cap)
 
     BrdLineBytes lb = brd_doc_line_bytes(st->view.doc, row);
     if ((uint32_t)col >= lb.len) return;
-    uint32_t cp = brd_wtf8_cp_at(lb.ptr + col, lb.len - col);
+    uint32_t cp = brd_sesc_cp_at(lb.ptr + col, lb.len - col);
     if (cp >= 0xDC00u && cp <= 0xDCFFu) {
         /* byte escape: keep the value, the status bar shows the raw byte */
     } else if (cp >= 0xD800u && cp <= 0xDFFFu) {
@@ -2717,12 +2717,15 @@ void win_edit_debug_set_selection(HWND edit, int anchor_row, int anchor_col,
     int alen = (int)brd_doc_line_len(doc, anchor_row);
     if (anchor_col < 0) anchor_col = 0;
     if (anchor_col > alen) anchor_col = alen;
+    anchor_col = (int)brd_doc_snap_col(doc, anchor_row,
+                                       (uint32_t)anchor_col);
 
     if (caret_row < 0) caret_row = 0;
     if (caret_row >= doc->line_count) caret_row = doc->line_count - 1;
     int clen = (int)brd_doc_line_len(doc, caret_row);
     if (caret_col < 0) caret_col = 0;
     if (caret_col > clen) caret_col = clen;
+    caret_col = (int)brd_doc_snap_col(doc, caret_row, (uint32_t)caret_col);
 
     st->anchor_row = anchor_row;
     st->anchor_col = anchor_col;

@@ -134,7 +134,9 @@ UTEST_F(SnapFixture, Cp1251EscapeWithEdit)
     BrdEditInfo ei;
     int nr = 0, nc = 0;
     static const uint8_t ins[] = "X";
-    brd_doc_insert_bytes(doc, 0, 1, ins, 1, &ei, &nr, &nc);
+    /* col 2 is the boundary after the first CP1251 character; inserting
+     * inside a UTF-8 sequence would break the internal-text invariant. */
+    brd_doc_insert_bytes(doc, 0, 2, ins, 1, &ei, &nr, &nc);
 
     BrdDoc *back = snap_roundtrip(utest_fixture->pool, doc);
     ASSERT_TRUE(back != NULL);
@@ -288,6 +290,82 @@ UTEST_F(SnapFixture, RejectsCorrupt)
     uint32_t huge = 0xFFFFFFFFu;
     memcpy(copy + 32, &huge, 4);
     ASSERT_TRUE(brd_doc_from_snapshot(copy, len, utest_fixture->pool) == NULL);
+
+    free(copy);
+    free(snap);
+    close_doc(doc);
+}
+
+UTEST_F(SnapFixture, RecountsHeaderEscapes)
+{
+    static const uint8_t raw[] = { 'a', 0x80, 'b' };   /* one byte escape */
+    BrdDoc *doc = doc_from_bytes(utest_fixture->pool, raw, sizeof raw,
+                                 BRD_ENC_UTF8);
+    ASSERT_TRUE(doc != NULL);
+    ASSERT_EQ(1u, doc->escape_count);
+
+    size_t len = 0;
+    uint8_t *snap = brd_doc_snapshot(doc, &len);
+    ASSERT_TRUE(snap != NULL);
+
+    /* The header count is untrusted: a wrong value is ignored. */
+    uint8_t *copy = (uint8_t *)malloc(len);
+    ASSERT_TRUE(copy != NULL);
+    memcpy(copy, snap, len);
+    uint32_t wrong = 0;
+    memcpy(copy + 22, &wrong, 4);
+    BrdDoc *back = brd_doc_from_snapshot(copy, len, utest_fixture->pool);
+    ASSERT_TRUE(back != NULL);
+    ASSERT_EQ(1u, back->escape_count);
+    ASSERT_TRUE(brd_doc_validate(back, NULL));
+    close_doc(back);
+
+    memcpy(copy, snap, len);
+    wrong = 999;
+    memcpy(copy + 22, &wrong, 4);
+    back = brd_doc_from_snapshot(copy, len, utest_fixture->pool);
+    ASSERT_TRUE(back != NULL);
+    ASSERT_EQ(1u, back->escape_count);
+    close_doc(back);
+
+    free(copy);
+    free(snap);
+    close_doc(doc);
+}
+
+UTEST_F(SnapFixture, RejectsInvalidBody)
+{
+    BrdDoc *doc = brd_doc_new(utest_fixture->pool);
+    ASSERT_TRUE(doc != NULL);
+    BrdEditInfo ei;
+    int nr = 0, nc = 0;
+    static const uint8_t abc[] = "abc";
+    brd_doc_insert_bytes(doc, 0, 0, abc, 3, &ei, &nr, &nc);
+
+    size_t len = 0;
+    uint8_t *snap = brd_doc_snapshot(doc, &len);
+    ASSERT_TRUE(snap != NULL);
+    uint8_t *copy = (uint8_t *)malloc(len);
+    ASSERT_TRUE(copy != NULL);
+    size_t body = 32u + (size_t)get32(snap + 8) * 8u;
+    ASSERT_EQ(3u, get32(snap + 12));
+
+    memcpy(copy, snap, len);
+    copy[body] = 0xED; copy[body + 1] = 0xA0; copy[body + 2] = 0x80;
+    ASSERT_TRUE(brd_doc_from_snapshot(copy, len, utest_fixture->pool) == NULL);
+
+    memcpy(copy, snap, len);
+    copy[body] = 0xED; copy[body + 1] = 0xB4; copy[body + 2] = 0x80;
+    ASSERT_TRUE(brd_doc_from_snapshot(copy, len, utest_fixture->pool) == NULL);
+
+    /* A well-formed escape is valid internal text; the header count is
+     * recounted from the body. */
+    memcpy(copy, snap, len);
+    copy[body] = 0xED; copy[body + 1] = 0xB2; copy[body + 2] = 0x80;
+    BrdDoc *back = brd_doc_from_snapshot(copy, len, utest_fixture->pool);
+    ASSERT_TRUE(back != NULL);
+    ASSERT_EQ(1u, back->escape_count);
+    close_doc(back);
 
     free(copy);
     free(snap);

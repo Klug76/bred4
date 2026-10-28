@@ -16,7 +16,7 @@
 #include "core/flo_pool.h"
 #include "core/brd_doc.h"
 #include "core/brd_grid.h"
-#include "core/brd_wtf8.h"
+#include "core/brd_sesc.h"
 #include "test_vmem.h"
 #include "platform/win32/win_log.h"
 #include <string.h>

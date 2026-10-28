@@ -1,19 +1,21 @@
 #include <stdlib.h>
 #include <string.h>
+#include <stdio.h>
 #include "brd_oom.h"
 #include "brd_doc.h"
 #include "brd_grid.h"
+#include "brd_cluster.h"
 
 /* ── escape counter ────────────────────────────────────────────────── */
 
-/* Escape codepoints U+DC00..U+DCFF are exactly ED B0..BF 80..BF in the
+/* Escape codepoints U+DC00..U+DCFF are exactly ED B0..B3 80..BF in the
  * internal bytes; real surrogates never reach the internal form. */
 static uint32_t count_escapes_in(const uint8_t *p, size_t len)
 {
     uint32_t n = 0;
     if (!p) return 0;
     for (size_t i = 0; i + 2 < len; i++) {
-        if (p[i] == 0xED && p[i + 1] >= 0xB0 && p[i + 1] <= 0xBF
+        if (p[i] == 0xED && p[i + 1] >= 0xB0 && p[i + 1] <= 0xB3
             && (p[i + 2] & 0xC0) == 0x80) {
             n++;
             i += 2;
@@ -32,6 +34,18 @@ static void escapes_sub(BrdDoc *doc, uint32_t n)
     if (n > doc->escape_count) n = doc->escape_count;
     doc->escape_count -= n;
 }
+
+#if FLO_DEBUG_MODE > 0
+static void text_verify(const uint8_t *p, size_t len, const char *where)
+{
+    BrdTextAudit a;
+    if (!brd_sesc_audit(p, len, &a)) {
+        fprintf(stderr, "bred4: invalid internal text in %s: %s at %zu\n",
+                where, a.why ? a.why : "?", a.bad_off);
+        abort();
+    }
+}
+#endif
 
 /* ── lines array growth ────────────────────────────────────────────── *//*
  * The BrdLine[] block is grown with headroom (flo_pool 'reserved' is the
@@ -339,6 +353,7 @@ BrdDoc *brd_doc_from_file(BrdFile *file, FloPool *pool)
             .cells   = BRD_CELLS_UNKNOWN,
         };
     }
+    brd_doc_verify(doc, "load");
     return doc;
 }
 
@@ -414,6 +429,57 @@ uint32_t brd_doc_recount_escapes(const BrdDoc *doc)
     return n;
 }
 
+bool brd_doc_validate(const BrdDoc *doc, BrdDocAudit *out)
+{
+    BrdDocAudit a = { 0, -1, 0, 0, NULL, false };
+    if (!doc) {
+        a.why = "null document";
+        if (out) *out = a;
+        return false;
+    }
+
+    uint32_t sum = 0;
+    for (int r = 0; r < doc->line_count; r++) {
+        BrdLineBytes lb = brd_doc_line_bytes((BrdDoc *)doc, r);
+        BrdTextAudit ta;
+        if (!brd_sesc_audit(lb.ptr, lb.len, &ta)) {
+            a.escapes = sum + ta.escapes;
+            a.bad_row = r;
+            a.bad_col = ta.bad_off > UINT32_MAX ? UINT32_MAX
+                                                : (uint32_t)ta.bad_off;
+            a.bad_byte = ta.bad_byte;
+            a.why = ta.why;
+            if (out) *out = a;
+            return false;
+        }
+        sum += ta.escapes;
+    }
+
+    a.escapes = sum;
+    a.counter_mismatch = (sum != doc->escape_count);
+    if (out) *out = a;
+    return !a.counter_mismatch;
+}
+
+void brd_doc_verify(const BrdDoc *doc, const char *where)
+{
+#if FLO_DEBUG_MODE > 0
+    BrdDocAudit a;
+    if (!brd_doc_validate(doc, &a)) {
+        fprintf(stderr,
+                "bred4: text invariant failed in %s: row %d col %u "
+                "byte 0x%02X (%s), escapes %u, counter %u\n",
+                where ? where : "?", a.bad_row, a.bad_col, a.bad_byte,
+                a.why ? a.why : "escape counter mismatch",
+                a.escapes, doc ? doc->escape_count : 0);
+        abort();
+    }
+#else
+    (void)doc;
+    (void)where;
+#endif
+}
+
 bool brd_doc_find_escape(BrdDoc *doc, int from_row, uint32_t from_col,
                          int dir, int *out_row, uint32_t *out_col)
 {
@@ -428,15 +494,15 @@ bool brd_doc_find_escape(BrdDoc *doc, int from_row, uint32_t from_col,
             if (off > b.len) off = b.len;
 
             if (r == from_row && off < b.len) {
-                uint32_t n = brd_wtf8_seq_len(b.ptr + off, b.len - off);
-                if (brd_wtf8_is_escape_cp(
-                        brd_wtf8_cp_at(b.ptr + off, b.len - off)))
+                uint32_t n = brd_sesc_seq_len(b.ptr + off, b.len - off);
+                if (brd_sesc_is_escape_cp(
+                        brd_sesc_cp_at(b.ptr + off, b.len - off)))
                     off += n;
             }
             while (off < b.len) {
-                uint32_t cp = brd_wtf8_cp_at(b.ptr + off, b.len - off);
-                uint32_t n  = brd_wtf8_seq_len(b.ptr + off, b.len - off);
-                if (brd_wtf8_is_escape_cp(cp)) {
+                uint32_t cp = brd_sesc_cp_at(b.ptr + off, b.len - off);
+                uint32_t n  = brd_sesc_seq_len(b.ptr + off, b.len - off);
+                if (brd_sesc_is_escape_cp(cp)) {
                     *out_row = r;
                     *out_col = off;
                     return true;
@@ -455,9 +521,9 @@ bool brd_doc_find_escape(BrdDoc *doc, int from_row, uint32_t from_col,
 
         uint32_t off = 0, last = UINT32_MAX;
         while (off < limit) {
-            uint32_t cp = brd_wtf8_cp_at(b.ptr + off, b.len - off);
-            uint32_t n  = brd_wtf8_seq_len(b.ptr + off, b.len - off);
-            if (brd_wtf8_is_escape_cp(cp)) last = off;
+            uint32_t cp = brd_sesc_cp_at(b.ptr + off, b.len - off);
+            uint32_t n  = brd_sesc_seq_len(b.ptr + off, b.len - off);
+            if (brd_sesc_is_escape_cp(cp)) last = off;
             off += n ? n : 1;
         }
         if (last != UINT32_MAX) {
@@ -501,6 +567,9 @@ void brd_doc_insert_bytes(BrdDoc *doc, int row, int col,
 
     if (len == 0) { ei->delta_cols = 0; return; }
     if (row < 0 || row >= doc->line_count) return;
+#if FLO_DEBUG_MODE > 0
+    text_verify(src, len, "insert");
+#endif
 
     if (!activate_line(doc, row)) return;
     BrdLine *line = brd_doc_line(doc, row);
@@ -521,16 +590,34 @@ void brd_doc_insert_bytes(BrdDoc *doc, int row, int col,
                      *new_row, *new_col);
 }
 
+void brd_doc_insert_external_bytes(BrdDoc *doc, int row, int col,
+                                    const uint8_t *src, uint32_t len,
+                                    BrdEditInfo *ei, int *new_row, int *new_col)
+{
+    size_t clean_len = 0;
+    uint8_t *clean = brd_sesc_sanitize_external(src, len, &clean_len);
+    if ((!clean && len) || clean_len > UINT32_MAX) {
+        free(clean);
+        *ei = (BrdEditInfo){ .row = row, .col = col, .delta_rows = 0,
+                             .delta_cols = 0 };
+        *new_row = row;
+        *new_col = col;
+        return;
+    }
+    brd_doc_insert_bytes(doc, row, col, clean, (uint32_t)clean_len,
+                         ei, new_row, new_col);
+    free(clean);
+}
+
 void brd_doc_insert_cp(BrdDoc *doc, int row, int col, uint32_t cp,
                        BrdEditInfo *ei, int *new_row, int *new_col)
-{
-    uint8_t tmp[4];
-    int n = brd_wtf8_put_cp(tmp, cp);
+{    uint8_t tmp[4];
+    int n = brd_sesc_put_cp(tmp, cp);
     if (n == 0) {
         /* Unassignable input (lone surrogate / out of range) — typed
          * characters are real codepoints; the platform layer maps them
          * to U+FFFD before reaching here. */
-        n = brd_wtf8_put_cp(tmp, 0xFFFD);
+        n = brd_sesc_put_cp(tmp, 0xFFFD);
     }
     brd_doc_insert_bytes(doc, row, col, tmp, (uint32_t)n,
                          ei, new_row, new_col);
@@ -545,9 +632,9 @@ void brd_doc_overwrite_cp(BrdDoc *doc, int row, int col, uint32_t cp,
 
     if (row < 0 || row >= doc->line_count) return;
     uint8_t new_seq[4];
-    int new_len = brd_wtf8_put_cp(new_seq, cp);
+    int new_len = brd_sesc_put_cp(new_seq, cp);
     if (new_len == 0)
-        new_len = brd_wtf8_put_cp(new_seq, 0xFFFD);
+        new_len = brd_sesc_put_cp(new_seq, 0xFFFD);
 
     if (!activate_line(doc, row)) return;
     BrdLine *line = brd_doc_line(doc, row);
@@ -562,7 +649,7 @@ void brd_doc_overwrite_cp(BrdDoc *doc, int row, int col, uint32_t cp,
     /* Snapshot the old sequence before any pool operation. */
     uint8_t old_seq[4];
     BrdLineBytes lb = brd_doc_line_bytes(doc, row);
-    uint32_t old_len = brd_wtf8_seq_len(lb.ptr + col, lb.len - (uint32_t)col);
+    uint32_t old_len = brd_sesc_seq_len(lb.ptr + col, lb.len - (uint32_t)col);
     memcpy(old_seq, lb.ptr + col, old_len);
 
     line = brd_doc_line(doc, row);
@@ -909,6 +996,9 @@ static bool insert_range_content(BrdDoc *doc, int row, uint32_t col,
             free(pieces);
             return false;
         }
+#if FLO_DEBUG_MODE > 0
+        text_verify(pieces[i].text, pieces[i].len, "range insert");
+#endif
         if (i + 1 < n && (BrdEol)pieces[i].eol == BRD_EOL_NONE) {
             free(pieces);
             return false;

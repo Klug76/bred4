@@ -1,8 +1,9 @@
 #include <stdlib.h>
 #include <string.h>
+#include <stdio.h>
 #include "brd_oom.h"
 #include "brd_file.h"
-#include "brd_wtf8.h"
+#include "brd_sesc.h"
 
 /* ── encoding / BOM detection ─────────────────────────────────────── */
 
@@ -177,8 +178,30 @@ static BrdFile *file_from_decoded(uint8_t *raw_buf, size_t raw_size,
      * Every reader — renderer, edits, save — sees internal bytes. */
     size_t dec_len = 0;
     uint32_t escapes = 0;
-    uint8_t *dec = brd_wtf8_decode(enc, raw_buf + bom_len, body_size,
+    uint8_t *dec = brd_sesc_decode(enc, raw_buf + bom_len, body_size,
                                    &dec_len, &escapes);
+#ifdef _DEBUG
+    if (dec) {
+        BrdTextAudit audit;
+        if (!brd_sesc_audit(dec, dec_len, &audit)) {
+            fprintf(stderr, "bred4: decoder produced invalid text: %s at %zu\n",
+                    audit.why ? audit.why : "?", audit.bad_off);
+            abort();
+        }
+    }
+    /* Byte-exact proof for every encoding; skip only huge debug loads. */
+    if (dec && body_size <= (16u << 20)) {
+        size_t back_len = 0;
+        uint8_t *back = brd_sesc_encode(enc, dec, dec_len, &back_len);
+        if (!back || back_len != body_size
+            || (body_size && memcmp(back, raw_buf + bom_len, body_size) != 0)) {
+            fprintf(stderr, "bred4: decode round-trip failed (enc %d, %zu bytes)\n",
+                    (int)enc, body_size);
+            abort();
+        }
+        free(back);
+    }
+#endif
     free(raw_buf);
     if (!dec) {
         free(f);

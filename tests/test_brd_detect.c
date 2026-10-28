@@ -1,12 +1,12 @@
 /*
  * tests/test_brd_detect.c — no-BOM encoding detection. Synthetic corpus
- * built through brd_wtf8_encode (so expected bytes match the codec) plus
+ * built through brd_sesc_encode (so expected bytes match the codec) plus
  * the real asset files the author calibrated on.
  */
 
 #include "utest.h"
 #include "core/brd_detect.h"
-#include "core/brd_wtf8.h"
+#include "core/brd_sesc.h"
 #include "core/brd_file.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -24,7 +24,7 @@ struct Raw { uint8_t *bytes; size_t len; };
 static struct Raw enc_text(BrdEncoding enc, const char *utf8)
 {
     struct Raw r = { NULL, 0 };
-    r.bytes = brd_wtf8_encode(enc, (const uint8_t *)utf8,
+    r.bytes = brd_sesc_encode(enc, (const uint8_t *)utf8,
                               strlen(utf8), &r.len);
     return r;
 }

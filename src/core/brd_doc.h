@@ -4,7 +4,7 @@
 #include "flo_pool.h"
 #include "brd_file.h"
 #include "brd_gap.h"
-#include "brd_wtf8.h"
+#include "brd_sesc.h"
 #include "brd_history.h"
 
 /*
@@ -144,6 +144,23 @@ uint32_t     brd_doc_line_len(BrdDoc *doc, int row);   /* bytes */
  * live counter is doc->escape_count, maintained by every edit. */
 uint32_t     brd_doc_recount_escapes(const BrdDoc *doc);
 
+/* Strict internal-text audit: canonical UTF-8 plus only U+DC00..DCFF
+ * escapes, and doc->escape_count must match the walk. Release-safe,
+ * allocation-free. out (optional) describes the first violation. */
+typedef struct {
+    uint32_t escapes;
+    int      bad_row;       /* -1 when the text itself is valid */
+    uint32_t bad_col;
+    uint8_t  bad_byte;
+    const char *why;        /* static string; NULL when valid */
+    bool     counter_mismatch;
+} BrdDocAudit;
+
+bool         brd_doc_validate(const BrdDoc *doc, BrdDocAudit *out);
+
+/* Debug-only invariant check; aborts on violation, no-op in Release. */
+void         brd_doc_verify(const BrdDoc *doc, const char *where);
+
 /* Next (dir > 0) or previous (dir < 0) byte escape from (from_row,
  * from_col), without wrapping. The escape at the caret is skipped for
  * forward search. Returns false when none exists. */
@@ -172,6 +189,13 @@ void brd_doc_overwrite_cp(BrdDoc *doc, int row, int col, uint32_t cp,
 void brd_doc_insert_bytes(BrdDoc *doc, int row, int col,
                           const uint8_t *src, uint32_t len,
                           BrdEditInfo *ei, int *new_row, int *new_col);
+
+/* Insert untrusted external UTF-8: surrogates, escape-range sequences and
+ * malformed bytes are replaced with U+FFFD. The document never gains an
+ * escape through this entry point. Same caret result as insert_bytes. */
+void brd_doc_insert_external_bytes(BrdDoc *doc, int row, int col,
+                                   const uint8_t *src, uint32_t len,
+                                   BrdEditInfo *ei, int *new_row, int *new_col);
 
 /* Backspace: delete `count` bytes before col. At col==0 with row>0,
  * merges this line into the previous one (ei->delta_rows == -1). */

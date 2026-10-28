@@ -544,7 +544,10 @@ BrdDoc *win_recovery_load(const WCHAR *file, FloPool *pool,
 
     BrdDoc *doc = brd_doc_from_snapshot(snap, snap_len, pool);
     free(snap);
-    if (!doc) return NULL;
+    if (!doc) {
+        win_log(WIN_LOG_ERROR, "recovery: snapshot rejected by core");
+        return NULL;
+    }
     if (info) *info = tmp;
     if (out_file) *out_file = doc->file;
     return doc;

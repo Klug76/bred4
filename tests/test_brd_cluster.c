@@ -1,18 +1,18 @@
 /*
  * tests/test_brd_cluster.c — grapheme cluster walk over internal bytes.
- * Escapes are written by hand: brd_wtf8_put_cp refuses surrogate
+ * Escapes are written by hand: brd_sesc_put_cp refuses surrogate
  * codepoints, escapes only ever come out of the decoder.
  */
 
 #include "utest.h"
 #include "core/brd_cluster.h"
-#include "core/brd_wtf8.h"
+#include "core/brd_sesc.h"
 #include <stdlib.h>
 #include <string.h>
 
 static uint32_t put_cp(uint8_t *buf, uint32_t cp)
 {
-    return (uint32_t)brd_wtf8_put_cp(buf, cp);
+    return (uint32_t)brd_sesc_put_cp(buf, cp);
 }
 
 static uint32_t put_escape(uint8_t *buf, uint8_t raw)
@@ -429,7 +429,7 @@ UTEST(cluster, random_corpus_coverage)
             raw[i] = (uint8_t)(seed >> 24);
         }
         size_t dec_len = 0;
-        uint8_t *text = brd_wtf8_decode(BRD_ENC_UTF8, raw, sizeof(raw), &dec_len, NULL);
+        uint8_t *text = brd_sesc_decode(BRD_ENC_UTF8, raw, sizeof(raw), &dec_len, NULL);
         ASSERT_TRUE(text != NULL || dec_len == 0);
         if (!text) continue;
 
