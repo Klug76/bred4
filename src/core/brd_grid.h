@@ -15,9 +15,11 @@
  *   outside it.
  *
  *   BrdSpan (view-side, built by the renderer): spans {byte_off, cells,
- *   left, width} copied from the map (left = first_cell*cell_w, width =
- *   cells*cell_w). All pixel/column arithmetic — render, caret, clicks —
- *   reads spans only.
+ *   left, width} copied from the map (left = (first_cell - window_first)
+ *   * cell_w, width = cells*cell_w). All pixel/column arithmetic —
+ *   render, caret, clicks — reads spans only. Positions are relative to
+ *   the rendered window, never to the line start: at a few million px a
+ *   float step is a whole pixel.
  */
 
 #define BRD_TAB_SIZE        4     /* tab stop width in cells        */
@@ -63,8 +65,8 @@ struct BrdDeriv {
 typedef struct {
     uint32_t byte_off;
     uint32_t byte_len;
-    float    left;    /* px from cell 0 of the line */
-    float    width;   /* cells * cell_w             */
+    float    left;    /* px from the window's first cell */
+    float    width;   /* cells * cell_w                 */
     uint16_t cells;
     uint16_t pad;
 } BrdSpan;
@@ -78,6 +80,14 @@ void brd_deriv_destroy(BrdDeriv *d);
  * of the current map. Returns the deriv, NULL on allocation failure. */
 BrdDeriv *brd_grid_ensure_map(BrdDoc *doc, int row, uint32_t first, uint32_t span);
 
+/* Same window, built from a known cluster boundary: the walk starts at
+ * (seed_cell, seed_byte) instead of scanning the prefix or consulting
+ * landmarks. Wrapped visual rows use this — the wrap layout knows the
+ * row's exact start, so a window build costs one row width. */
+BrdDeriv *brd_grid_ensure_map_seeded(BrdDoc *doc, int row, uint32_t first,
+                                     uint32_t span, uint32_t seed_cell,
+                                     uint32_t seed_byte);
+
 BrdDeriv *brd_grid_ensure_map_whole(BrdDoc *doc, int row);
 
 /* Slice: byte range of the clusters intersecting cells
@@ -90,6 +100,15 @@ void brd_grid_slice(const BrdDeriv *d, uint32_t first, uint32_t span,
 /* Whole-line cell count (fills the lazy line->cells scalar). */
 uint32_t brd_grid_line_cells(BrdDoc *doc, int row);
 
+/* An edit replaced bytes [edit_byte, edit_byte+old_len) with new_len bytes
+ * on `row`. Shifts the cached landmarks onto the new content (dropping the
+ * ones inside the removed range) and invalidates the map entries, so the
+ * next window rebuild seeds from a nearby landmark instead of rescanning
+ * the whole prefix. `delta_cells` is the exact whole-line cell delta. */
+void brd_grid_note_edit(BrdDoc *doc, int row, uint32_t edit_byte,
+                        uint32_t old_len, uint32_t new_len,
+                        int64_t delta_cells);
+
 /* Exact cell coordinate of a byte column. Walks clusters from the
  * nearest landmark at or before col (bounded by the mark spacing; from
  * byte 0 when the line has no landmarks yet). Serves carets/selection
@@ -101,7 +120,8 @@ void brd_grid_recompute_max_cells(BrdDoc *doc);
 
 /* ── pixel / column arithmetic over spans ────────────────────────────── */
 
-/* x (px, line-relative) -> byte column at a cluster boundary. Resolves
+/* x (px, relative to the window's first cell) -> byte column at a
+ * cluster boundary. Resolves
  * to the NEAREST edge of the enclosing cluster (a click in the right
  * half puts the caret after the cluster); past the line end ->
  * line_len. */

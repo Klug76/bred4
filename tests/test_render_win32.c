@@ -624,7 +624,7 @@ UTEST(render, eol_marker_follows_content)
         if (pos[i].valid_right > right) right = pos[i].valid_right;
     BrdLineBytes lb = brd_doc_line_bytes(doc, 4);
     float end_x = g_vt->col_to_x(g_ren, &view, 4, (int)lb.len)
-                - origin_x(&view) + 3.0f * cell_w();
+                - origin_x(&view);
     ASSERT_GE(end_x, right - 0.65f);
     view.h_scroll = 0;
 
@@ -1381,6 +1381,13 @@ UTEST(render, caret_past_eol_is_thin_bar)
     ASSERT_NEAR(f[icar].x, pl + 6.0f * cw, 0.05f);
     ASSERT_NEAR(f[icar].w, cw, 0.05f);
 
+    /* the window start lives in the spans, not in the text origin */
+    view.h_scroll = 2;
+    n = g_vt->record_frame_fills(g_ren, &view, f, 32);
+    icar = find_fill(f, n, BRD_FILL_CARET, 0);
+    ASSERT_TRUE(icar != UINT32_MAX);
+    ASSERT_NEAR(f[icar].x, pl + 4.0f * cw, 0.05f);
+
     close_mem_doc(file, doc, pool);
 }
 
@@ -1413,6 +1420,13 @@ UTEST(render, caret_scrolled_out_left_is_not_drawn)
     uint32_t icol = find_fill(f, n, BRD_FILL_XHAIR_COL, 0);
     ASSERT_TRUE(icar == UINT32_MAX && icol == UINT32_MAX);
     ASSERT_TRUE(find_fill(f, n, BRD_FILL_XHAIR_ROW, 0) != UINT32_MAX);
+
+    /* inside the window the caret sits at cell minus the window start */
+    view.h_scroll = 2;
+    n = g_vt->record_frame_fills(g_ren, &view, f, 32);
+    icar = find_fill(f, n, BRD_FILL_CARET, 0);
+    ASSERT_TRUE(icar != UINT32_MAX);
+    ASSERT_NEAR(f[icar].x, pl + 1.0f * cw, 0.05f);   /* caret col 3 = cell 3 */
 
     close_mem_doc(file, doc, pool);
 }
@@ -1545,6 +1559,432 @@ UTEST(render, big_file_vscroll_frames)
            (unsigned)(sizeof(sweep) / sizeof(sweep[0])), worst_ms);
     ASSERT_TRUE(worst_ms < 100.0);
 
+    brd_doc_close(doc);
+    brd_file_close(file);
+    flo_pool_destroy(pool);
+}
+
+/* ── word wrap (M6) ─────────────────────────────────────────────────── */
+
+/* One active line of `cells` ASCII 'a' (byte columns equal cell columns). */
+static BrdDoc *wrapped_doc(FloPool **out_pool, uint32_t cells)
+{
+    FloPool *pool = flo_pool_create(8, test_vmem_ops());
+    if (!pool) return NULL;
+    BrdDoc *doc = brd_doc_new(pool);
+    if (!doc) { flo_pool_destroy(pool); return NULL; }
+    uint8_t *text = (uint8_t *)malloc(cells);
+    if (!text) { brd_doc_close(doc); flo_pool_destroy(pool); return NULL; }
+    memset(text, 'a', cells);
+    BrdEditInfo ei;
+    int nr, nc;
+    brd_doc_insert_bytes(doc, 0, 0, text, cells, &ei, &nr, &nc);
+    free(text);
+    *out_pool = pool;
+    return doc;
+}
+
+/* A wrapped visual row renders exactly its cell window, and the row
+ * origin shifts by the window start (not by h_scroll). */
+UTEST(render, wrap_row_slice_and_origin)
+{
+    ASSERT_TRUE(ensure_renderer());
+    FloPool *pool = NULL;
+    BrdDoc *doc = wrapped_doc(&pool, 35);
+    ASSERT_TRUE(doc != NULL);
+
+    BrdWrap *w = brd_wrap_create();
+    ASSERT_TRUE(w != NULL);
+    ASSERT_TRUE(brd_wrap_reset(w, 1));
+    ASSERT_TRUE(brd_wrap_set_width(w, 1, 10));
+
+    BrdView view = { .doc = doc, .wrap = true, .wrap_state = w };
+    float cw = cell_w();
+    float pl = origin_x(&view);
+
+    BrdWrapRow wr;
+    ASSERT_TRUE(brd_wrap_ensure_line(w, doc, 0));
+    ASSERT_TRUE(brd_wrap_visual_to_row(w, doc, 1, &wr));
+    ASSERT_EQ(0, wr.line);              /* the pane's only logical line */
+    ASSERT_EQ(10u, wr.start_cell);
+    ASSERT_EQ(20u, wr.end_cell);
+
+    BrdGlyphPos pos[64];
+    UINT32 n = g_vt->record_row_glyphs_at(g_ren, &view, wr.line,
+                                          wr.start_cell,
+                                          wr.end_cell - wr.start_cell,
+                                          0, pos, 64);
+    ASSERT_EQ(10u, n);
+    /* recorded glyphs are window-relative: the row's window starts at
+     * cell 10, so the first glyph sits at 0 */
+    ASSERT_LT(fabsf(pos[0].x), 0.65f);
+    for (UINT32 i = 1; i < n; i++)
+        ASSERT_LT(fabsf(pos[i].x - ((float)i * cw)), 0.65f);
+
+    /* pixel_to_col_slice works inside the row window */
+    int c = g_vt->pixel_to_col_slice(g_ren, &view, wr.line, 1,
+                                     wr.start_cell,
+                                     wr.end_cell - wr.start_cell,
+                                     wr.start_byte, wr.end_byte,
+                                     pl + 4.5f * cw);
+    ASSERT_EQ(15, c);
+    c = g_vt->pixel_to_col_slice(g_ren, &view, wr.line, 1,
+                                 wr.start_cell,
+                                 wr.end_cell - wr.start_cell,
+                                 wr.start_byte, wr.end_byte,
+                                 pl + 40.0f * cw);
+    ASSERT_EQ(20, c);                    /* past the row: its end byte */
+
+    brd_wrap_destroy(w);
+    brd_doc_close(doc);
+    flo_pool_destroy(pool);
+}
+
+/* Every x of a wrapped row is computed from window-relative positions:
+ * an absolute line-relative float at a few million pixels loses whole
+ * pixels, so re-breaking the line (a tab edit moves the row starts)
+ * made glyphs of the same row jitter by one pixel. */
+UTEST(render, wrap_row_positions_exact_far_into_line)
+{
+    ASSERT_TRUE(ensure_renderer());
+    FloPool *pool = NULL;
+    BrdDoc *doc = wrapped_doc(&pool, 1000000);
+    ASSERT_TRUE(doc != NULL);
+
+    BrdWrap *w = brd_wrap_create();
+    ASSERT_TRUE(w != NULL);
+    ASSERT_TRUE(brd_wrap_reset(w, 1));
+    ASSERT_TRUE(brd_wrap_set_width(w, 1, 40));
+
+    BrdView view = { .doc = doc, .wrap = true, .wrap_state = w };
+
+    BrdWrapRow wr;
+    ASSERT_TRUE(brd_wrap_ensure_line(w, doc, 0));
+    ASSERT_TRUE(brd_wrap_visual_to_row(w, doc, 20000, &wr));
+    ASSERT_TRUE(wr.start_cell > 700000u);   /* deep in the line */
+
+    float cw = cell_w();
+    float pl = origin_x(&view);
+
+    /* caret/selection geometry: cell k of the row sits at pl + k*cell_w */
+    for (uint32_t k = 0; k <= 8; k++) {
+        float x = g_vt->col_to_x(g_ren, &view, wr.line,
+                                 (int)(wr.start_byte + k));
+        ASSERT_LT(fabsf(x - (pl + (float)k * cw)), 0.05f);
+    }
+
+    /* drawn glyphs of the same row: relative to the window start */
+    BrdGlyphPos pos[64];
+    UINT32 n = g_vt->record_row_glyphs_at(g_ren, &view, wr.line,
+                                          wr.start_cell,
+                                          wr.end_cell - wr.start_cell,
+                                          0, pos, 64);
+    ASSERT_TRUE(n >= 8);
+    for (UINT32 i = 0; i < 8; i++)
+        ASSERT_LT(fabsf(pos[i].x - (float)i * cw), 0.02f);
+
+    brd_wrap_destroy(w);
+    brd_doc_close(doc);
+    flo_pool_destroy(pool);
+}
+
+/* STREAM selection and the caret in wrap mode: every visible visual row
+ * gets its own fill, the caret lands on the row of its cell. */
+UTEST(render, wrap_selection_fills_across_rows)
+{
+    ASSERT_TRUE(ensure_renderer());
+    FloPool *pool = NULL;
+    BrdDoc *doc = wrapped_doc(&pool, 35);
+    ASSERT_TRUE(doc != NULL);
+
+    BrdWrap *w = brd_wrap_create();
+    ASSERT_TRUE(w != NULL);
+    ASSERT_TRUE(brd_wrap_reset(w, 1));
+    ASSERT_TRUE(brd_wrap_set_width(w, 1, 10));
+
+    BrdView view = {
+        .doc = doc, .wrap = true, .wrap_state = w,
+        .caret_row = 0, .caret_col = 25, .caret_affinity = 0,
+        .has_selection = true, .sel_mode = BRD_SEL_STREAM,
+        .sel_row0 = 0, .sel_col0 = 12, .sel_row1 = 0, .sel_col1 = 25,
+    };
+    float cw = cell_w();
+    float pl = origin_x(&view);
+    float lh = 0.0f, pt = 0.0f;
+    {
+        float c = 0.0f, pr = 0.0f;
+        g_vt->get_geometry(g_ren, view.doc, &c, &lh, &pl, &pt, &pr);
+    }
+
+    BrdFillRect fills[32];
+    uint32_t n = g_vt->record_frame_fills(g_ren, &view, fills, 32);
+    ASSERT_TRUE(n >= 3);
+
+    int sel_seen = 0, caret_seen = 0;
+    for (uint32_t i = 0; i < n; i++) {
+        const BrdFillRect *f = &fills[i];
+        if (f->kind == BRD_FILL_SEL) {
+            sel_seen++;
+            if (sel_seen == 1) {
+                /* row 1 [10,20): selection starts at byte 12 */
+                ASSERT_LT(fabsf(f->y - (pt + 1.0f * lh)), 0.5f);
+                ASSERT_LT(fabsf(f->x - (pl + 2.0f * cw)), 0.65f);
+                ASSERT_LT(fabsf(f->w - 8.0f * cw), 0.65f);
+            } else if (sel_seen == 2) {
+                /* row 2 [20,30): selection ends at byte 25 */
+                ASSERT_LT(fabsf(f->y - (pt + 2.0f * lh)), 0.5f);
+                ASSERT_LT(fabsf(f->x - pl), 0.65f);
+                ASSERT_LT(fabsf(f->w - 5.0f * cw), 0.65f);
+            }
+        } else if (f->kind == BRD_FILL_CARET) {
+            caret_seen++;
+            /* the non-block caret is a 2px bar one pixel below the row top */
+            ASSERT_LT(fabsf(f->y - (pt + 2.0f * lh + 1.0f)), 0.5f);
+            ASSERT_LT(fabsf(f->x - (pl + 5.0f * cw)), 0.65f);
+        }
+    }
+    ASSERT_EQ(2, sel_seen);
+    ASSERT_EQ(1, caret_seen);
+
+    /* a caret exactly on a break belongs to the upper row's end with END
+     * affinity and to the lower row's start with START affinity */
+    view.caret_col = 20;
+    view.caret_affinity = 1;            /* BRD_WRAP_AFFINITY_END */
+    n = g_vt->record_frame_fills(g_ren, &view, fills, 32);
+    caret_seen = 0;
+    for (uint32_t i = 0; i < n && caret_seen < 2; i++) {
+        if (fills[i].kind != BRD_FILL_CARET) continue;
+        caret_seen++;
+        ASSERT_LT(fabsf(fills[i].y - (pt + 1.0f * lh + 1.0f)), 0.5f);
+        ASSERT_LT(fabsf(fills[i].x - (pl + 10.0f * cw)), 0.65f);
+    }
+    ASSERT_EQ(1, caret_seen);
+
+    view.caret_affinity = 0;            /* BRD_WRAP_AFFINITY_START */
+    n = g_vt->record_frame_fills(g_ren, &view, fills, 32);
+    caret_seen = 0;
+    for (uint32_t i = 0; i < n && caret_seen < 2; i++) {
+        if (fills[i].kind != BRD_FILL_CARET) continue;
+        caret_seen++;
+        ASSERT_LT(fabsf(fills[i].y - (pt + 2.0f * lh + 1.0f)), 0.5f);
+        ASSERT_LT(fabsf(fills[i].x - pl), 0.65f);
+    }
+    ASSERT_EQ(1, caret_seen);
+
+    brd_wrap_destroy(w);
+    brd_doc_close(doc);
+    flo_pool_destroy(pool);
+}
+
+/* M6 acceptance: the 2.3-MB single line in wrap mode renders from its
+ * cached breaks — the cold frame measures the line once, a thumb jump
+ * into its middle does not re-walk and stays within the frame budget. */
+UTEST(render, sample_minified_wrap_frames)
+{
+    ASSERT_TRUE(ensure_renderer());
+
+    size_t len = 0;
+    uint8_t *raw = read_file("sample_minified.js", &len);
+    if (!raw) {
+        printf("sample_minified.js not found, skipping (run from repo/build dir)\n");
+        return;
+    }
+
+    FloPool *pool = flo_pool_create(64, test_vmem_ops());
+    ASSERT_TRUE(pool != NULL);
+    BrdFile *file = brd_file_from_mem(raw, len);
+    ASSERT_TRUE(file != NULL);
+    BrdDoc *doc = brd_doc_from_file(file, pool);
+    ASSERT_TRUE(doc != NULL);
+
+    uint32_t cells = brd_grid_line_cells(doc, 0);
+    ASSERT_TRUE(cells > 2000000u);
+
+    BrdWrap *w = brd_wrap_create();
+    ASSERT_TRUE(w != NULL);
+    ASSERT_TRUE(brd_wrap_reset(w, 1));
+    /* the pane's real width in cells: a wrapped row never exceeds it */
+    {
+        float cw = 0.0f, lh = 0.0f, pl = 0.0f, pt = 0.0f, pr = 0.0f;
+        RECT rc;
+        GetClientRect(g_wnd, &rc);
+        g_vt->get_geometry(g_ren, doc, &cw, &lh, &pl, &pt, &pr);
+        uint32_t pane_cells = cw > 0.0f
+            ? (uint32_t)(((float)rc.right - pl - pr) / cw) : 100u;
+        ASSERT_TRUE(pane_cells > 20u);
+        ASSERT_TRUE(brd_wrap_set_width(w, 1, pane_cells));
+    }
+
+    BrdView view = { .doc = doc, .wrap = true, .wrap_state = w };
+    win_log_set_level(WIN_LOG_DEBUG);
+    g_vt->debug_slice_overflows_reset(g_ren);
+
+    LARGE_INTEGER qpf, t0, t1;
+    QueryPerformanceFrequency(&qpf);
+
+    /* cold: the visible rows measure the line once */
+    QueryPerformanceCounter(&t0);
+    g_vt->draw(g_ren, g_wnd, &view);
+    QueryPerformanceCounter(&t1);
+    double cold = (double)(t1.QuadPart - t0.QuadPart) * 1000.0
+                / (double)qpf.QuadPart;
+    printf("sample_minified wrap cold frame: %.2f ms\n", cold);
+    ASSERT_TRUE(cold < 1000.0);
+    ASSERT_EQ(0u, g_vt->debug_slice_overflows(g_ren));
+
+    /* thumb jumps into the middle of the mega line: cached breaks */
+    int64_t total = (int64_t)brd_wrap_total_rows(w);
+    ASSERT_TRUE(total > 1000);
+    double worst = 0.0;
+    int64_t jumps[] = { total / 4, total / 2, total - 40, 100, 0 };
+    for (size_t i = 0; i < sizeof(jumps) / sizeof(jumps[0]); i++) {
+        view.v_scroll = (int32_t)jumps[i];
+        QueryPerformanceCounter(&t0);
+        g_vt->draw(g_ren, g_wnd, &view);
+        QueryPerformanceCounter(&t1);
+        double ms = (double)(t1.QuadPart - t0.QuadPart) * 1000.0
+                  / (double)qpf.QuadPart;
+        printf("sample_minified wrap v_scroll %lld: %.2f ms\n",
+               (long long)jumps[i], ms);
+        if (ms > worst) worst = ms;
+        ASSERT_EQ(0u, g_vt->debug_slice_overflows(g_ren));
+    }
+    ASSERT_TRUE(worst < 100.0);        /* cached breaks: no line re-walk */
+
+    brd_wrap_destroy(w);
+    brd_doc_close(doc);
+    brd_file_close(file);
+    flo_pool_destroy(pool);
+}
+
+/* Regression (29.10): Home lands the caret at a continuation row's
+ * start; the float round-trip through the slice origin pushed x a hair
+ * left of the text origin (pl - 1.5e-5) and the caret was not painted at
+ * all. Every visual-row start must produce a CARET fill at x == pl. */
+UTEST(render, wrap_caret_painted_at_row_starts)
+{
+    ASSERT_TRUE(ensure_renderer());
+    size_t len = 0;
+    uint8_t *raw = read_file("1.hx", &len);
+    if (!raw) {
+        printf("1.hx not found, skipping (run from repo/build dir)\n");
+        return;
+    }
+    FloPool *pool = flo_pool_create(8, test_vmem_ops());
+    BrdFile *file = brd_file_from_mem(raw, len);
+    BrdDoc *doc = brd_doc_from_file(file, pool);
+    ASSERT_TRUE(doc != NULL);
+
+    float cw = 0.0f, lh = 0.0f, pl = 0.0f, pt = 0.0f, pr = 0.0f;
+    g_vt->get_geometry(g_ren, doc, &cw, &lh, &pl, &pt, &pr);
+
+    int painted = 0, missing = 0, off_x = 0;
+    for (uint32_t width = 10; width <= 60; width++) {
+        BrdWrap *w = brd_wrap_create();
+        ASSERT_TRUE(w != NULL);
+        ASSERT_TRUE(brd_wrap_reset(w, doc->line_count));
+        ASSERT_TRUE(brd_wrap_set_width(w, doc->line_count, width));
+        for (int line = 0; line < doc->line_count; line++) {
+            ASSERT_TRUE(brd_wrap_ensure_line(w, doc, line));
+            uint32_t rows = brd_wrap_line_rows(w, line);
+            uint64_t base = brd_wrap_line_first_row(w, line);
+            for (uint32_t r = 0; r < rows; r++) {
+                BrdWrapRow wr;
+                ASSERT_TRUE(brd_wrap_visual_to_row(w, doc,
+                                                   (int64_t)(base + r), &wr));
+                BrdView view = {
+                    .doc = doc, .wrap = true, .wrap_state = w,
+                    .caret_row = wr.line,
+                    .caret_col = (int32_t)wr.start_byte,
+                    .caret_affinity = 0, .v_scroll = 0,
+                };
+                BrdFillRect fills[64];
+                uint32_t n = g_vt->record_frame_fills(g_ren, &view, fills, 64);
+                bool caret = false;
+                for (uint32_t i = 0; i < n; i++) {
+                    if (fills[i].kind != BRD_FILL_CARET) continue;
+                    caret = true;
+                    if (r > 0 && fabsf(fills[i].x - pl) > 0.65f)
+                        off_x++;
+                }
+                if (caret) painted++;
+                else       missing++;
+            }
+        }
+        brd_wrap_destroy(w);
+    }
+    ASSERT_TRUE(painted > 100);
+    ASSERT_EQ(0, missing);
+    ASSERT_EQ(0, off_x);
+
+    brd_doc_close(doc);
+    brd_file_close(file);
+    flo_pool_destroy(pool);
+}
+
+/* CPU side of a wrapped repaint: 20 visible visual rows of the 1-MB
+ * single-line sample_mega.json. A caret move repaints the whole client, so the
+ * per-row glyph pipeline runs on every arrow press; a full-screen of
+ * text used to recreate layouts and rewrite every advance per frame.
+ * The rows are ASCII (all_simple), i.e. the fast path, and the row
+ * caches/layouts/metrics must be reused across frames. */
+UTEST(render, mega_wrap_glyph_pipeline_cost)
+{
+    ASSERT_TRUE(ensure_renderer());
+    size_t len = 0;
+    uint8_t *raw = read_file("sample_mega.json", &len);
+    if (!raw) {
+        printf("sample_mega.json not found, skipping (run from repo/build dir)\n");
+        return;
+    }
+    FloPool *pool = flo_pool_create(64, test_vmem_ops());
+    BrdFile *file = brd_file_from_mem(raw, len);
+    BrdDoc *doc = brd_doc_from_file(file, pool);
+    ASSERT_TRUE(doc != NULL);
+
+    float cw = 0.0f, lh = 0.0f, pl = 0.0f, pt = 0.0f, pr = 0.0f;
+    RECT rc;
+    GetClientRect(g_wnd, &rc);
+    g_vt->get_geometry(g_ren, doc, &cw, &lh, &pl, &pt, &pr);
+    uint32_t pane_cells = (uint32_t)(((float)rc.right - pl - pr) / cw);
+    ASSERT_TRUE(pane_cells > 20);
+
+    BrdWrap *w = brd_wrap_create();
+    ASSERT_TRUE(w != NULL);
+    ASSERT_TRUE(brd_wrap_reset(w, doc->line_count));
+    ASSERT_TRUE(brd_wrap_set_width(w, doc->line_count, pane_cells));
+
+    BrdView view = { .doc = doc, .wrap = true, .wrap_state = w,
+                     .caret_row = 0, .caret_col = 500000 };
+    g_vt->draw(g_ren, g_wnd, &view);             /* warm-up */
+
+    BrdGlyphPos *pos = (BrdGlyphPos *)malloc(4096 * sizeof *pos);
+    ASSERT_TRUE(pos != NULL);
+    LARGE_INTEGER qpf, t0, t1;
+    QueryPerformanceFrequency(&qpf);
+    double sum = 0.0;
+    const int N = 20;
+    for (int it = 0; it < N; it++) {
+        view.caret_col = 500001 + it;            /* an arrow press */
+        QueryPerformanceCounter(&t0);
+        for (int r = 0; r < 20; r++) {
+            BrdWrapRow wr;
+            if (!brd_wrap_visual_to_row(w, doc, r, &wr)) break;
+            g_vt->record_row_glyphs_at(g_ren, &view, wr.line,
+                                       wr.start_cell,
+                                       wr.end_cell - wr.start_cell, 0,
+                                       pos, 4096);
+        }
+        QueryPerformanceCounter(&t1);
+        sum += (double)(t1.QuadPart - t0.QuadPart) * 1000.0
+             / (double)qpf.QuadPart;
+    }
+    double per_pass = sum / N;
+    printf("mega wrap glyph pipeline: %.2f ms / 20 rows\n", per_pass);
+    ASSERT_TRUE(per_pass < 20.0);                /* Debug; was 6-12 slow */
+
+    free(pos);
+    brd_wrap_destroy(w);
     brd_doc_close(doc);
     brd_file_close(file);
     flo_pool_destroy(pool);

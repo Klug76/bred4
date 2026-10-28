@@ -34,6 +34,10 @@ static bool gap_grow(FloPool *pool, BrdGap *g, uint32_t need)
 
     uint32_t add    = need - cur;
     if (add < BRD_GAP_GROW) add = BRD_GAP_GROW;
+    /* Typing into a mega line grew the block by 256 bytes at a time and
+     * relocated the whole line on every step: reserve 1/8 of the block so
+     * a burst of keystrokes costs one move. */
+    if (add < g->capacity / 8) add = g->capacity / 8;
     uint32_t new_cap = g->capacity + add;
     uint32_t rlen    = g->capacity - g->gap_end;   /* right text length */
 
@@ -134,6 +138,9 @@ void brd_gap_shrink(FloPool *pool, BrdGap *g)
 {
     uint32_t len     = brd_gap_len(g);
     uint32_t new_cap = len + BRD_GAP_INITIAL;
+    /* keep the growth reserve of a large block (see gap_grow) so a
+     * delete does not throw away the headroom typing just paid for */
+    if (len >= 4096) new_cap += len / 8;
     if (g->capacity <= new_cap + BRD_GAP_GROW) return;
     gap_move_to(g, len);
     flo_realloc(pool, *g->handle, new_cap, 0);

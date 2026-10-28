@@ -1,0 +1,639 @@
+/*
+ * tests/test_brd_wrap.c — word-wrap layout: greedy break rules, block
+ * sums, visual<->logical mapping, edit realignment and the background
+ * refinement pass. Pure core, no renderer.
+ */
+
+#include "utest.h"
+#include "core/flo_pool.h"
+#include "core/brd_doc.h"
+#include "core/brd_grid.h"
+#include "core/brd_wrap.h"
+#include "test_vmem.h"
+#include <stdlib.h>
+#include <string.h>
+
+struct WrapFixture { FloPool *pool; BrdDoc *doc; };
+
+UTEST_F_SETUP(WrapFixture)
+{
+    utest_fixture->pool = flo_pool_create(4, test_vmem_ops());
+    ASSERT_TRUE(utest_fixture->pool != NULL);
+    utest_fixture->doc = brd_doc_new(utest_fixture->pool);
+    ASSERT_TRUE(utest_fixture->doc != NULL);
+}
+
+UTEST_F_TEARDOWN(WrapFixture)
+{
+    (void)utest_result;
+    brd_doc_close(utest_fixture->doc);
+    flo_pool_destroy(utest_fixture->pool);
+}
+
+static void put_text(BrdDoc *doc, int row, int col, const char *text)
+{
+    BrdEditInfo ei;
+    int nr, nc;
+    brd_doc_insert_bytes(doc, row, col, (const uint8_t *)text,
+                         (uint32_t)strlen(text), &ei, &nr, &nc);
+}
+
+static BrdWrap *wrap_for(BrdDoc *doc, uint32_t width)
+{
+    BrdWrap *w = brd_wrap_create();
+    if (!w) return NULL;
+    if (!brd_wrap_reset(w, doc->line_count)
+        || !brd_wrap_set_width(w, doc->line_count, width)) {
+        brd_wrap_destroy(w);
+        return NULL;
+    }
+    return w;
+}
+
+static void assert_row(int *utest_result, BrdWrap *w, BrdDoc *doc,
+                       int64_t vrow, int line,
+                       uint32_t sc, uint32_t ec,
+                       uint32_t sb, uint32_t eb)
+{
+    BrdWrapRow r;
+    ASSERT_TRUE(brd_wrap_visual_to_row(w, doc, vrow, &r));
+    ASSERT_EQ(line, r.line);
+    ASSERT_EQ(sc, r.start_cell);
+    ASSERT_EQ(ec, r.end_cell);
+    ASSERT_EQ(sb, r.start_byte);
+    ASSERT_EQ(eb, r.end_byte);
+}
+
+/* Every row of `line` must match a freshly measured wrap state. */
+static void assert_matches_fresh(int *utest_result, BrdWrap *w, BrdDoc *doc,
+                                 int line, uint32_t width)
+{
+    BrdWrap *ref = wrap_for(doc, width);
+    ASSERT_TRUE(ref != NULL);
+    ASSERT_TRUE(brd_wrap_ensure_line(ref, doc, line));
+
+    uint32_t want_rows = brd_wrap_line_rows(ref, line);
+    ASSERT_EQ(want_rows, brd_wrap_line_rows(w, line));
+
+    uint64_t base_w = brd_wrap_line_first_row(w, line);
+    uint64_t base_r = brd_wrap_line_first_row(ref, line);
+    for (uint32_t r = 0; r < want_rows; r++) {
+        BrdWrapRow a, b;
+        ASSERT_TRUE(brd_wrap_visual_to_row(w, doc, (int64_t)(base_w + r), &a));
+        ASSERT_TRUE(brd_wrap_visual_to_row(ref, doc, (int64_t)(base_r + r), &b));
+        ASSERT_EQ(b.start_cell, a.start_cell);
+        ASSERT_EQ(b.end_cell, a.end_cell);
+        ASSERT_EQ(b.start_byte, a.start_byte);
+        ASSERT_EQ(b.end_byte, a.end_byte);
+    }
+    brd_wrap_destroy(ref);
+}
+
+/* The whole layout — every line's breaks and the row total — must match
+ * a fresh measurement of every line. */
+static void assert_layout_matches_fresh(int *utest_result, BrdWrap *w,
+                                        BrdDoc *doc, uint32_t width)
+{
+    BrdWrap *ref = wrap_for(doc, width);
+    ASSERT_TRUE(ref != NULL);
+    for (int i = 0; i < doc->line_count; i++)
+        ASSERT_TRUE(brd_wrap_ensure_line(ref, doc, i));
+
+    ASSERT_EQ(doc->line_count, brd_wrap_line_count(w));
+    ASSERT_EQ(brd_wrap_total_rows(ref), brd_wrap_total_rows(w));
+
+    for (int i = 0; i < doc->line_count; i++) {
+        uint32_t rows = brd_wrap_line_rows(ref, i);
+        ASSERT_EQ(rows, brd_wrap_line_rows(w, i));
+        uint64_t base_w = brd_wrap_line_first_row(w, i);
+        uint64_t base_r = brd_wrap_line_first_row(ref, i);
+        for (uint32_t r = 0; r < rows; r++) {
+            BrdWrapRow a, b;
+            ASSERT_TRUE(brd_wrap_visual_to_row(w, doc,
+                                               (int64_t)(base_w + r), &a));
+            ASSERT_TRUE(brd_wrap_visual_to_row(ref, doc,
+                                               (int64_t)(base_r + r), &b));
+            ASSERT_EQ(i, a.line);
+            ASSERT_EQ(b.start_cell, a.start_cell);
+            ASSERT_EQ(b.end_cell, a.end_cell);
+            ASSERT_EQ(b.start_byte, a.start_byte);
+            ASSERT_EQ(b.end_byte, a.end_byte);
+        }
+    }
+    brd_wrap_destroy(ref);
+}
+
+/* ── basic shapes ──────────────────────────────────────────────────── */
+
+UTEST_F(WrapFixture, empty_line_is_one_row)
+{
+    BrdWrap *w = wrap_for(utest_fixture->doc, 5);
+    ASSERT_TRUE(w != NULL);
+    ASSERT_TRUE(brd_wrap_ensure_line(w, utest_fixture->doc, 0));
+    ASSERT_EQ(1u, brd_wrap_line_rows(w, 0));
+    ASSERT_EQ(1u, brd_wrap_total_rows(w));
+    assert_row(utest_result, w, utest_fixture->doc, 0, 0, 0, 0, 0, 0);
+    brd_wrap_destroy(w);
+}
+
+UTEST_F(WrapFixture, exact_fit_stays_one_row)
+{
+    put_text(utest_fixture->doc, 0, 0, "abcde");
+    BrdWrap *w = wrap_for(utest_fixture->doc, 5);
+    ASSERT_TRUE(w != NULL);
+    ASSERT_TRUE(brd_wrap_ensure_line(w, utest_fixture->doc, 0));
+    ASSERT_EQ(1u, brd_wrap_line_rows(w, 0));
+    assert_row(utest_result, w, utest_fixture->doc, 0, 0, 0, 5, 0, 5);
+    brd_wrap_destroy(w);
+}
+
+UTEST_F(WrapFixture, one_over_splits_at_cluster)
+{
+    put_text(utest_fixture->doc, 0, 0, "abcdef");
+    BrdWrap *w = wrap_for(utest_fixture->doc, 5);
+    ASSERT_TRUE(w != NULL);
+    ASSERT_EQ(2u, (brd_wrap_ensure_line(w, utest_fixture->doc, 0),
+                   brd_wrap_line_rows(w, 0)));
+    assert_row(utest_result, w, utest_fixture->doc, 0, 0, 0, 5, 0, 5);
+    assert_row(utest_result, w, utest_fixture->doc, 1, 0, 5, 6, 5, 6);
+    brd_wrap_destroy(w);
+}
+
+UTEST_F(WrapFixture, breaks_after_space)
+{
+    put_text(utest_fixture->doc, 0, 0, "hello world");
+    BrdWrap *w = wrap_for(utest_fixture->doc, 6);
+    ASSERT_TRUE(w != NULL);
+    brd_wrap_ensure_line(w, utest_fixture->doc, 0);
+    ASSERT_EQ(2u, brd_wrap_line_rows(w, 0));
+    /* the space ends the first row */
+    assert_row(utest_result, w, utest_fixture->doc, 0, 0, 0, 6, 0, 6);
+    assert_row(utest_result, w, utest_fixture->doc, 1, 0, 6, 11, 6, 11);
+    brd_wrap_destroy(w);
+}
+
+UTEST_F(WrapFixture, long_word_char_wraps)
+{
+    put_text(utest_fixture->doc, 0, 0, "abcdefgh");
+    BrdWrap *w = wrap_for(utest_fixture->doc, 3);
+    ASSERT_TRUE(w != NULL);
+    brd_wrap_ensure_line(w, utest_fixture->doc, 0);
+    ASSERT_EQ(3u, brd_wrap_line_rows(w, 0));
+    assert_row(utest_result, w, utest_fixture->doc, 0, 0, 0, 3, 0, 3);
+    assert_row(utest_result, w, utest_fixture->doc, 1, 0, 3, 6, 3, 6);
+    assert_row(utest_result, w, utest_fixture->doc, 2, 0, 6, 8, 6, 8);
+    brd_wrap_destroy(w);
+}
+
+UTEST_F(WrapFixture, space_run_last_fitting_space_wins)
+{
+    put_text(utest_fixture->doc, 0, 0, "aa    bb");
+    BrdWrap *w = wrap_for(utest_fixture->doc, 4);
+    ASSERT_TRUE(w != NULL);
+    brd_wrap_ensure_line(w, utest_fixture->doc, 0);
+    ASSERT_EQ(2u, brd_wrap_line_rows(w, 0));
+    assert_row(utest_result, w, utest_fixture->doc, 0, 0, 0, 4, 0, 4);
+    assert_row(utest_result, w, utest_fixture->doc, 1, 0, 4, 8, 4, 8);
+    brd_wrap_destroy(w);
+}
+
+UTEST_F(WrapFixture, tab_fits_exactly)
+{
+    put_text(utest_fixture->doc, 0, 0, "\tab");
+    BrdWrap *w = wrap_for(utest_fixture->doc, 4);
+    ASSERT_TRUE(w != NULL);
+    brd_wrap_ensure_line(w, utest_fixture->doc, 0);
+    ASSERT_EQ(2u, brd_wrap_line_rows(w, 0));
+    assert_row(utest_result, w, utest_fixture->doc, 0, 0, 0, 4, 0, 1);
+    assert_row(utest_result, w, utest_fixture->doc, 1, 0, 4, 6, 1, 3);
+    brd_wrap_destroy(w);
+}
+
+UTEST_F(WrapFixture, tab_wider_than_width_gets_its_own_row)
+{
+    put_text(utest_fixture->doc, 0, 0, "\tab");
+    BrdWrap *w = wrap_for(utest_fixture->doc, 2);
+    ASSERT_TRUE(w != NULL);
+    brd_wrap_ensure_line(w, utest_fixture->doc, 0);
+    ASSERT_EQ(2u, brd_wrap_line_rows(w, 0));
+    assert_row(utest_result, w, utest_fixture->doc, 0, 0, 0, 4, 0, 1);
+    assert_row(utest_result, w, utest_fixture->doc, 1, 0, 4, 6, 1, 3);
+    brd_wrap_destroy(w);
+}
+
+UTEST_F(WrapFixture, wide_cluster_wider_than_width)
+{
+    /* CJK (2 cells) at width 1: each cluster gets its own row */
+    static const char text[] = "\xE4\xBD\xA0" "a";
+    put_text(utest_fixture->doc, 0, 0, text);
+    BrdWrap *w = wrap_for(utest_fixture->doc, 1);
+    ASSERT_TRUE(w != NULL);
+    brd_wrap_ensure_line(w, utest_fixture->doc, 0);
+    ASSERT_EQ(2u, brd_wrap_line_rows(w, 0));
+    assert_row(utest_result, w, utest_fixture->doc, 0, 0, 0, 2, 0, 3);
+    assert_row(utest_result, w, utest_fixture->doc, 1, 0, 2, 3, 3, 4);
+    brd_wrap_destroy(w);
+}
+
+UTEST_F(WrapFixture, escape_is_one_cell)
+{
+    static const char text[] = "\xED\xB0\x80" "a";
+    put_text(utest_fixture->doc, 0, 0, text);
+    BrdWrap *w = wrap_for(utest_fixture->doc, 1);
+    ASSERT_TRUE(w != NULL);
+    brd_wrap_ensure_line(w, utest_fixture->doc, 0);
+    ASSERT_EQ(2u, brd_wrap_line_rows(w, 0));
+    assert_row(utest_result, w, utest_fixture->doc, 0, 0, 0, 1, 0, 3);
+    assert_row(utest_result, w, utest_fixture->doc, 1, 0, 1, 2, 3, 4);
+    brd_wrap_destroy(w);
+}
+
+/* ── mapping and affinity ──────────────────────────────────────────── */
+
+UTEST_F(WrapFixture, mapping_roundtrip_and_affinity)
+{
+    put_text(utest_fixture->doc, 0, 0, "abcdef");
+    BrdWrap *w = wrap_for(utest_fixture->doc, 3);
+    ASSERT_TRUE(w != NULL);
+
+    ASSERT_EQ(1u, brd_wrap_row_of_cell(w, utest_fixture->doc, 0, 4,
+                                      BRD_WRAP_AFFINITY_START));
+    /* a cell exactly on the break belongs to the row above when the
+     * affinity says "the wrap point is my end" */
+    ASSERT_EQ(0u, brd_wrap_row_of_cell(w, utest_fixture->doc, 0, 3,
+                                      BRD_WRAP_AFFINITY_END));
+    ASSERT_EQ(1u, brd_wrap_row_of_cell(w, utest_fixture->doc, 0, 3,
+                                      BRD_WRAP_AFFINITY_START));
+    ASSERT_EQ(1u, brd_wrap_row_of_cell(w, utest_fixture->doc, 0, 6,
+                                      BRD_WRAP_AFFINITY_END));
+
+    ASSERT_EQ(1u, brd_wrap_cell_to_visual(w, utest_fixture->doc, 0, 3,
+                                          BRD_WRAP_AFFINITY_START));
+    ASSERT_EQ(0u, brd_wrap_cell_to_visual(w, utest_fixture->doc, 0, 3,
+                                          BRD_WRAP_AFFINITY_END));
+
+    BrdWrapRow r;
+    ASSERT_TRUE(brd_wrap_visual_to_row(w, utest_fixture->doc, 1, &r));
+    ASSERT_EQ(1u, r.row);
+    ASSERT_EQ(1u, brd_wrap_row_of_cell(w, utest_fixture->doc, 0,
+                                      r.start_cell,
+                                      BRD_WRAP_AFFINITY_START));
+    brd_wrap_destroy(w);
+}
+
+/* ── estimates and the background pass ─────────────────────────────── */
+
+UTEST_F(WrapFixture, estimates_converge_with_scan)
+{
+    BrdDoc *doc = utest_fixture->doc;
+    BrdEditInfo ei;
+    int nr, nc;
+    for (int i = 0; i < 600; i++) {
+        put_text(doc, i, 0, "abcde");
+        if (i + 1 < 600) brd_doc_enter(doc, i, 5, &ei, &nr, &nc);
+    }
+    ASSERT_EQ(600, doc->line_count);
+
+    BrdWrap *w = wrap_for(doc, 3);
+    ASSERT_TRUE(w != NULL);
+    ASSERT_EQ(600u, (uint32_t)brd_wrap_total_rows(w));   /* all estimates */
+    ASSERT_FALSE(brd_wrap_line_exact(w, 0));
+
+    bool done = false;
+    ASSERT_TRUE(brd_wrap_scan_step(w, doc, 256, &done));
+    ASSERT_FALSE(done);
+    ASSERT_TRUE(brd_wrap_line_exact(w, 0));
+    ASSERT_TRUE(brd_wrap_line_exact(w, 255));
+    ASSERT_FALSE(brd_wrap_line_exact(w, 256));
+
+    ASSERT_TRUE(brd_wrap_scan_step(w, doc, 256, &done));
+    ASSERT_TRUE(brd_wrap_scan_step(w, doc, 256, &done));
+    ASSERT_TRUE(done);
+    /* "abcde" at width 3 -> 2 rows each */
+    ASSERT_EQ(1200u, (uint32_t)brd_wrap_total_rows(w));
+    brd_wrap_destroy(w);
+}
+
+UTEST_F(WrapFixture, width_change_returns_to_estimates)
+{
+    put_text(utest_fixture->doc, 0, 0, "abcdef");
+    BrdWrap *w = wrap_for(utest_fixture->doc, 3);
+    ASSERT_TRUE(w != NULL);
+    brd_wrap_ensure_line(w, utest_fixture->doc, 0);
+    ASSERT_EQ(2u, brd_wrap_line_rows(w, 0));
+
+    ASSERT_TRUE(brd_wrap_set_width(w, utest_fixture->doc->line_count, 6));
+    ASSERT_FALSE(brd_wrap_line_exact(w, 0));
+    ASSERT_EQ(1u, brd_wrap_total_rows(w));
+    ASSERT_TRUE(brd_wrap_ensure_line(w, utest_fixture->doc, 0));
+    ASSERT_EQ(1u, brd_wrap_line_rows(w, 0));
+
+    ASSERT_TRUE(brd_wrap_set_width(w, utest_fixture->doc->line_count, 2));
+    ASSERT_TRUE(brd_wrap_ensure_line(w, utest_fixture->doc, 0));
+    ASSERT_EQ(3u, brd_wrap_line_rows(w, 0));
+    brd_wrap_destroy(w);
+}
+
+/* ── structural edits ──────────────────────────────────────────────── */
+
+UTEST_F(WrapFixture, inserted_lines_shift_mapping)
+{
+    BrdDoc *doc = utest_fixture->doc;
+    BrdEditInfo ei;
+    int nr, nc;
+    put_text(doc, 0, 0, "abcdef");
+    brd_doc_enter(doc, 0, 6, &ei, &nr, &nc);
+    put_text(doc, 1, 0, "xyz");
+
+    BrdWrap *w = wrap_for(doc, 3);
+    ASSERT_TRUE(w != NULL);
+    ASSERT_TRUE(brd_wrap_ensure_line(w, doc, 0));
+    ASSERT_TRUE(brd_wrap_ensure_line(w, doc, 1));
+    ASSERT_EQ(2u, brd_wrap_line_rows(w, 0));
+    ASSERT_EQ(1u, brd_wrap_line_rows(w, 1));
+    ASSERT_EQ(3u, brd_wrap_total_rows(w));
+
+    /* a third line appears above line 1 */
+    ASSERT_TRUE(brd_wrap_lines_inserted(w, 1, 1));
+    ASSERT_EQ(3, brd_wrap_line_count(w));
+    ASSERT_EQ(4u, brd_wrap_total_rows(w));   /* the new line is an estimate */
+    ASSERT_EQ(2u, brd_wrap_line_rows(w, 0));
+    ASSERT_EQ(1u, brd_wrap_line_rows(w, 2));
+
+    BrdWrapRow r;
+    ASSERT_TRUE(brd_wrap_visual_to_row(w, doc, 3, &r));
+    ASSERT_EQ(2, r.line);
+
+    ASSERT_TRUE(brd_wrap_lines_removed(w, 1, 1));
+    ASSERT_EQ(2, brd_wrap_line_count(w));
+    ASSERT_EQ(3u, brd_wrap_total_rows(w));
+    ASSERT_TRUE(brd_wrap_visual_to_row(w, doc, 2, &r));
+    ASSERT_EQ(1, r.line);
+    brd_wrap_destroy(w);
+}
+
+/* ── edit realignment ──────────────────────────────────────────────── */
+
+static void repeat_text(char *dst, const char *unit, int times)
+{
+    size_t n = strlen(unit);
+    dst[0] = 0;
+    for (int i = 0; i < times; i++) memcpy(dst + (size_t)i * n, unit, n);
+    dst[(size_t)times * n] = 0;
+}
+
+UTEST_F(WrapFixture, edit_at_end_keeps_rows)
+{
+    static char text[601];
+    repeat_text(text, "word ", 120);
+    put_text(utest_fixture->doc, 0, 0, text);
+
+    BrdWrap *w = wrap_for(utest_fixture->doc, 12);
+    ASSERT_TRUE(w != NULL);
+    ASSERT_TRUE(brd_wrap_ensure_line(w, utest_fixture->doc, 0));
+    uint32_t before = brd_wrap_line_rows(w, 0);
+    ASSERT_TRUE(before > 50u);
+
+    uint32_t len = (uint32_t)strlen(text);
+    uint32_t edit_cell = brd_grid_line_cells(utest_fixture->doc, 0);
+    put_text(utest_fixture->doc, 0, (int)len, "z");
+    brd_wrap_line_edited(w, utest_fixture->doc, 0, edit_cell, len,
+                         0, 1);
+
+    assert_matches_fresh(utest_result, w, utest_fixture->doc, 0, 12);
+    brd_wrap_destroy(w);
+}
+
+UTEST_F(WrapFixture, edit_in_middle_realign_check)
+{
+    static char text[601];
+    repeat_text(text, "alpha beta ", 50);
+    put_text(utest_fixture->doc, 0, 0, text);
+
+    BrdWrap *w = wrap_for(utest_fixture->doc, 9);
+    ASSERT_TRUE(w != NULL);
+    ASSERT_TRUE(brd_wrap_ensure_line(w, utest_fixture->doc, 0));
+
+    /* insert a word in the middle */
+    int col = 120;
+    put_text(utest_fixture->doc, 0, col, "XY");
+    uint32_t edit_cell = brd_grid_cell_of_col(utest_fixture->doc, 0,
+                                              (uint32_t)col);
+    brd_wrap_line_edited(w, utest_fixture->doc, 0, edit_cell,
+                         (uint32_t)col, 0, 2);
+    assert_matches_fresh(utest_result, w, utest_fixture->doc, 0, 9);
+
+    /* delete a chunk */
+    BrdEditInfo ei;
+    brd_doc_delete_range(utest_fixture->doc, 0, 40, 0, 90, &ei);
+    uint32_t del_cell = brd_grid_cell_of_col(utest_fixture->doc, 0, 40);
+    brd_wrap_line_edited(w, utest_fixture->doc, 0, del_cell, 40, 50, 0);
+    assert_matches_fresh(utest_result, w, utest_fixture->doc, 0, 9);
+
+    brd_wrap_destroy(w);
+}
+
+UTEST_F(WrapFixture, edit_shrinks_to_one_row)
+{
+    put_text(utest_fixture->doc, 0, 0, "aaaa bbbb cccc dddd");
+    BrdWrap *w = wrap_for(utest_fixture->doc, 5);
+    ASSERT_TRUE(w != NULL);
+    ASSERT_TRUE(brd_wrap_ensure_line(w, utest_fixture->doc, 0));
+    ASSERT_TRUE(brd_wrap_line_rows(w, 0) > 1u);
+
+    BrdEditInfo ei;
+    brd_doc_delete_range(utest_fixture->doc, 0, 4, 0, 19, &ei);
+    uint32_t del_cell = brd_grid_cell_of_col(utest_fixture->doc, 0, 4);
+    brd_wrap_line_edited(w, utest_fixture->doc, 0, del_cell, 4, 15, 0);
+
+    ASSERT_EQ(1u, brd_wrap_line_rows(w, 0));
+    assert_matches_fresh(utest_result, w, utest_fixture->doc, 0, 5);
+    brd_wrap_destroy(w);
+}
+
+UTEST_F(WrapFixture, edit_grows_past_width)
+{
+    put_text(utest_fixture->doc, 0, 0, "abc");
+    BrdWrap *w = wrap_for(utest_fixture->doc, 3);
+    ASSERT_TRUE(w != NULL);
+    ASSERT_TRUE(brd_wrap_ensure_line(w, utest_fixture->doc, 0));
+    ASSERT_EQ(1u, brd_wrap_line_rows(w, 0));
+
+    put_text(utest_fixture->doc, 0, 3, "def");
+    brd_wrap_line_edited(w, utest_fixture->doc, 0, 3, 3, 0, 3);
+    ASSERT_EQ(2u, brd_wrap_line_rows(w, 0));
+    assert_matches_fresh(utest_result, w, utest_fixture->doc, 0, 3);
+    brd_wrap_destroy(w);
+}
+
+/* Typing spaces into a long unbroken line must keep the layout exact:
+ * every space is a new break candidate for the row it lands in and for
+ * the rows whose window it falls into. */
+UTEST_F(WrapFixture, typing_spaces_in_mega_line)
+{
+    static char text[1001];
+    memset(text, 'a', 1000);
+    text[1000] = 0;
+    put_text(utest_fixture->doc, 0, 0, text);
+
+    BrdWrap *w = wrap_for(utest_fixture->doc, 40);
+    ASSERT_TRUE(w != NULL);
+    ASSERT_TRUE(brd_wrap_ensure_line(w, utest_fixture->doc, 0));
+    ASSERT_EQ(25u, brd_wrap_line_rows(w, 0));
+
+    for (int i = 0; i < 5; i++) {
+        int col = 10 + 2 * i;
+        put_text(utest_fixture->doc, 0, col, " ");
+        uint32_t cell = brd_grid_cell_of_col(utest_fixture->doc, 0,
+                                             (uint32_t)col);
+        brd_wrap_line_edited(w, utest_fixture->doc, 0, cell,
+                             (uint32_t)col, 0, 1);
+        assert_matches_fresh(utest_result, w, utest_fixture->doc, 0, 40);
+    }
+    brd_wrap_destroy(w);
+}
+
+/* Random single-line insert/delete storm: the realigned breaks must stay
+ * identical to a fresh measurement after every step. */
+UTEST_F(WrapFixture, random_line_edits_keep_layout)
+{
+    enum { TEXT = 400, OPS = 200, WIDTH = 40 };
+    static char text[TEXT + OPS + 1];
+    uint32_t seed = 12345;
+    BrdDoc *doc = utest_fixture->doc;
+
+    for (int i = 0; i < TEXT; i++) {
+        seed = seed * 1103515245u + 12345u;
+        text[i] = "ab\tcd e"[(seed >> 16) % 7u];
+    }
+    text[TEXT] = 0;
+    put_text(doc, 0, 0, text);
+
+    BrdWrap *w = wrap_for(doc, WIDTH);
+    ASSERT_TRUE(w != NULL);
+    ASSERT_TRUE(brd_wrap_ensure_line(w, doc, 0));
+
+    for (int i = 0; i < OPS; i++) {
+        seed = seed * 1103515245u + 12345u;
+        int len = (int)brd_doc_line_len(doc, 0);
+        int col = (int)((seed >> 16) % (uint32_t)len);
+        bool del = ((seed >> 8) & 1u) != 0;
+
+        if (del && col + 1 < len) {
+            BrdEditInfo ei;
+            brd_doc_delete_range(doc, 0, col, 0, col + 1, &ei);
+            uint32_t cell = brd_grid_cell_of_col(doc, 0, (uint32_t)col);
+            brd_wrap_line_edited(w, doc, 0, cell, (uint32_t)col, 1, 0);
+        } else {
+            const char ins = " x\t"[(seed >> 12) % 3u];
+            put_text(doc, 0, col, (char[]){ ins, 0 });
+            uint32_t cell = brd_grid_cell_of_col(doc, 0, (uint32_t)col);
+            brd_wrap_line_edited(w, doc, 0, cell, (uint32_t)col, 0, 1);
+        }
+        assert_matches_fresh(utest_result, w, doc, 0, WIDTH);
+    }
+    brd_wrap_destroy(w);
+}
+
+/* Enter in a mega line must not collapse the layout to estimates: the
+ * rows above the cut stay exact, the tail realigns, the total grows by
+ * exactly one row. */
+UTEST_F(WrapFixture, split_mega_line_stays_exact)
+{
+    static char text[1001];
+    memset(text, 'a', 1000);
+    text[1000] = 0;
+    put_text(utest_fixture->doc, 0, 0, text);
+
+    BrdWrap *w = wrap_for(utest_fixture->doc, 40);
+    ASSERT_TRUE(w != NULL);
+    ASSERT_TRUE(brd_wrap_ensure_line(w, utest_fixture->doc, 0));
+    uint32_t rows_before = brd_wrap_line_rows(w, 0);
+    ASSERT_EQ(25u, rows_before);
+
+    BrdEditInfo ei;
+    int nr, nc;
+    brd_doc_enter(utest_fixture->doc, 0, 410, &ei, &nr, &nc);
+    ASSERT_EQ(1, ei.delta_rows);
+    ASSERT_TRUE(brd_wrap_line_split(w, utest_fixture->doc, 0,
+                                    (uint32_t)ei.col));
+
+    /* no estimate anywhere: the caret reveal can trust the row numbers */
+    ASSERT_TRUE(brd_wrap_line_exact(w, 0));
+    ASSERT_TRUE(brd_wrap_line_exact(w, 1));
+    /* the cut is inside row 10, so the truncated row is a new row */
+    ASSERT_EQ(rows_before + 1u, (uint32_t)brd_wrap_total_rows(w));
+    assert_layout_matches_fresh(utest_result, w, utest_fixture->doc, 40);
+    brd_wrap_destroy(w);
+}
+
+/* Random split/merge storm: after every step the whole layout must equal
+ * a fresh measurement, estimates included. */
+UTEST_F(WrapFixture, random_split_merge_keep_layout_exact)
+{
+    enum { WIDTH = 12, OPS = 120 };
+    BrdDoc *doc = utest_fixture->doc;
+    uint32_t seed = 777;
+    static const char *const lines[] = {
+        "alpha beta gamma delta epsilon zeta eta theta iota kappa",
+        "ab\tcd ef\tgh ij\tkl mn op qr st uv wx yz",
+        "one two three four five six seven eight nine ten eleven",
+        "x",
+    };
+
+    for (int i = 0; i < 4; i++) {
+        if (i) {
+            BrdEditInfo ei;
+            int nr, nc;
+            int len = (int)brd_doc_line_len(doc, i - 1);
+            brd_doc_enter(doc, i - 1, len, &ei, &nr, &nc);
+        }
+        put_text(doc, i, 0, lines[i]);
+    }
+
+    BrdWrap *w = wrap_for(doc, WIDTH);
+    ASSERT_TRUE(w != NULL);
+    for (int i = 0; i < doc->line_count; i++)
+        ASSERT_TRUE(brd_wrap_ensure_line(w, doc, i));
+
+    for (int op = 0; op < OPS; op++) {
+        seed = seed * 1103515245u + 12345u;
+        int r = (int)((seed >> 16) % (uint32_t)doc->line_count);
+        bool merge = ((seed >> 9) & 1u) != 0 && r + 1 < doc->line_count;
+
+        if (merge) {
+            BrdEditInfo ei;
+            int nr, nc;
+            brd_doc_backspace(doc, r + 1, 0, 1, &ei, &nr, &nc);
+            ASSERT_EQ(-1, ei.delta_rows);
+            ASSERT_EQ(r, ei.row);
+            ASSERT_TRUE(brd_wrap_line_merge(w, doc, r, (uint32_t)ei.col));
+        } else {
+            int len = (int)brd_doc_line_len(doc, r);
+            int col = (int)((seed >> 12) % (uint32_t)(len + 1));
+            BrdEditInfo ei;
+            int nr, nc;
+            brd_doc_enter(doc, r, col, &ei, &nr, &nc);
+            ASSERT_EQ(1, ei.delta_rows);
+            ASSERT_TRUE(brd_wrap_line_split(w, doc, r, (uint32_t)ei.col));
+        }
+        assert_layout_matches_fresh(utest_result, w, doc, WIDTH);
+    }
+    brd_wrap_destroy(w);
+}
+
+/* Estimates must never be touched by edit notifications. */
+UTEST_F(WrapFixture, edited_estimate_stays_estimate)
+{
+    put_text(utest_fixture->doc, 0, 0, "abcdef");
+    BrdWrap *w = wrap_for(utest_fixture->doc, 3);
+    ASSERT_TRUE(w != NULL);
+    ASSERT_FALSE(brd_wrap_line_exact(w, 0));
+    put_text(utest_fixture->doc, 0, 6, "x");
+    brd_wrap_line_edited(w, utest_fixture->doc, 0, 6, 6, 0, 1);
+    ASSERT_FALSE(brd_wrap_line_exact(w, 0));
+    ASSERT_EQ(1u, brd_wrap_line_rows(w, 0));
+    brd_wrap_destroy(w);
+}
+
+UTEST_MAIN();

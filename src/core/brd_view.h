@@ -2,6 +2,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include "brd_doc.h"
+#include "brd_wrap.h"
 
 /*
  * brd_view.h — snapshot of one pane's state. The pane (Bred4EditCtrl)
@@ -19,7 +20,7 @@ typedef enum {
 typedef struct {
     BrdDoc *doc;           /* borrowed */
     int32_t h_scroll;      /* cells                                     */
-    int32_t v_scroll;      /* logical rows                              */
+    int32_t v_scroll;      /* logical rows; visual rows when wrap is on */
     int32_t caret_row;
     int32_t caret_col;     /* byte offset in the line (cluster boundary) */
 
@@ -40,6 +41,14 @@ typedef struct {
     bool    caret_visible;   /* blink phase; renderer draws when set */
     bool    overwrite;
     bool    show_crosshair;  /* Т15: row + column behind the caret   */
+
+    /* Soft wrap (M6): the layout lives per view (pane width in cells)
+     * and is borrowed by the renderer for the duration of a call.
+     * v_scroll and goal_cell switch to visual-row/screen-column units
+     * while wrap is on. */
+    bool     wrap;
+    BrdWrap *wrap_state;     /* borrowed; NULL when wrap is off      */
+    uint8_t  caret_affinity; /* BrdWrapAffinity at a break point     */
 } BrdView;
 
 /* Lexicographic (row,col) ordering. */

@@ -8,6 +8,7 @@
 #include <limits>
 #include <cmath>
 #include <cstdlib>
+#include <new>
 
 #define BRD_IID(T) __uuidof(T)
 
@@ -15,7 +16,6 @@ static inline ID2D1Factory           *as_d2d(BrdD2DFactory  *p) { return static_
 static inline IDWriteFactory         *as_dw (BrdDWFactory   *p) { return static_cast<IDWriteFactory *>(p); }
 static inline IDWriteRenderingParams *as_rp (BrdRenderParams *p) { return static_cast<IDWriteRenderingParams *>(p); }
 static inline IDWriteTextFormat      *as_tf (BrdTextFormat *p) { return static_cast<IDWriteTextFormat *>(p); }
-static inline IDWriteTextLayout      *as_tl (BrdTextLayout *p) { return static_cast<IDWriteTextLayout *>(p); }
 static inline ID2D1HwndRenderTarget  *as_rt (BrdRenderTarget *p) { return static_cast<ID2D1HwndRenderTarget *>(p); }
 static inline ID2D1SolidColorBrush    *as_br (BrdBrush       *p) { return static_cast<ID2D1SolidColorBrush *>(p); }
 
@@ -86,12 +86,43 @@ static float nat_x_at(const ClusterNat *v, UINT32 n, UINT32 k)
     return v[n - 1].x;
 }
 
+/* Handle behind BrdTextLayout: the COM layout plus its DWrite cluster
+ * metrics. GetClusterMetrics is a COM round-trip; a row cache reuses one
+ * layout across frames, so the metrics are computed once per layout. */
+struct BrdLayoutImpl {
+    IDWriteTextLayout       *tl;
+    std::vector<ClusterNat>  nat;
+    bool                     nat_ready;
+};
+
+static inline BrdLayoutImpl *as_li(BrdTextLayout *p)
+{
+    return static_cast<BrdLayoutImpl *>(p);
+}
+
+static inline IDWriteTextLayout *li_tl(BrdTextLayout *p)
+{
+    return as_li(p)->tl;
+}
+
+static const ClusterNat *layout_nat(BrdTextLayout *layout, UINT32 *out_count)
+{
+    BrdLayoutImpl *li = as_li(layout);
+    if (!li->nat_ready) {
+        fill_nat_metrics(li->tl, &li->nat);
+        li->nat_ready = true;
+    }
+    *out_count = (UINT32)li->nat.size();
+    return li->nat.empty() ? NULL : li->nat.data();
+}
+
 struct GridContext {
     const BrdGlyphCluster *clusters;
     UINT32 count;
     float origin_x;
     float base_baseline;   /* absolute y every sub-run is painted on */
     float cell_w;
+    bool  all_simple;      /* every cluster: one cell, one glyph, one char */
     ID2D1SolidColorBrush *brush;
     ID2D1SolidColorBrush *dim_brush;
     BrdGlyphPos *record;    /* NULL: draw; else: collect, paint nothing */
@@ -242,6 +273,53 @@ HRESULT STDMETHODCALLTYPE GridGlyphRenderer::DrawGlyphRun(
     }
 
     DWRITE_GLYPH_RUN run = *glyph_run;
+
+    /* Simple row (every cluster one cell, one glyph, one char, one run):
+     * the grid advance is exactly cell_w and the offsets are zero, so the
+     * whole per-glyph rewrite below is skipped. Repainting a whole
+     * viewport on every caret move used to pay it for every visible row.
+     * The diagnostic recorder walks the same path, so the numeric glyph
+     * tests cover it. */
+    if (g->all_simple && desc && desc->textPosition == 0
+        && desc->stringLength == glyph_run->glyphCount
+        && g->count == glyph_run->glyphCount
+        && glyph_run->glyphOffsets == NULL) {
+        UINT32 n = glyph_run->glyphCount;
+        static std::vector<FLOAT> adv;
+        if (!g->record) adv.assign(n, g->cell_w);
+        UINT32 s = 0;
+        while (s < n) {
+            bool dim = g->clusters[s].dim != 0;
+            UINT32 j = s + 1;
+            while (j < n && (g->clusters[j].dim != 0) == dim) j++;
+            if (g->record) {
+                for (UINT32 k = s; k < j && g->record_len < g->record_cap; k++) {
+                    BrdGlyphPos *rp = &g->record[g->record_len++];
+                    rp->x      = g->clusters[k].left;
+                    rp->y      = baseline_y;
+                    rp->adv    = g->cell_w;
+                    rp->text_pos = g->clusters[k].text_pos;
+                    rp->valid_left  = g->clusters[k].left;
+                    rp->valid_right = g->clusters[k].left + g->cell_w;
+                }
+                s = j;
+                continue;
+            }
+            DWRITE_GLYPH_RUN sub = run;
+            sub.glyphIndices  = run.glyphIndices + s;
+            sub.glyphAdvances = adv.data() + s;
+            sub.glyphOffsets  = NULL;
+            sub.glyphCount    = j - s;
+            float origin = snap_to_third(g->origin_x + g->clusters[s].left);
+            GridGlyphRenderer::g_target->DrawGlyphRun(
+                D2D1::Point2F(origin, g->base_baseline), &sub,
+                dim && g->dim_brush ? g->dim_brush : g->brush, mode);
+            g->drawn += j - s;
+            s = j;
+        }
+        return S_OK;
+    }
+
     std::vector<FLOAT> new_advances(run.glyphCount);
     std::vector<DWRITE_GLYPH_OFFSET> new_offsets(run.glyphCount);
     /* keep DWrite's offsets: zero-advance marks carry their placement
@@ -756,16 +834,29 @@ HRESULT brd_dw_create_text_layout(BrdDWFactory *f, const WCHAR *str,
                                   float max_w, float max_h,
                                   BrdTextLayout **out)
 {
+    *out = NULL;
     IDWriteTextLayout *layout = NULL;
     HRESULT hr = as_dw(f)->CreateTextLayout(str, len, as_tf(fmt),
                                             max_w, max_h, &layout);
-    *out = layout;
-    return hr;
+    if (FAILED(hr) || !layout) return FAILED(hr) ? hr : E_FAIL;
+
+    BrdLayoutImpl *li = new (std::nothrow) BrdLayoutImpl;
+    if (!li) {
+        layout->Release();
+        return E_OUTOFMEMORY;
+    }
+    li->tl        = layout;
+    li->nat_ready = false;
+    *out = reinterpret_cast<BrdTextLayout *>(li);
+    return S_OK;
 }
 
 void brd_dw_text_layout_release(BrdTextLayout *layout)
 {
-    if (layout) as_tl(layout)->Release();
+    if (!layout) return;
+    BrdLayoutImpl *li = as_li(layout);
+    li->tl->Release();
+    delete li;
 }
 
 HRESULT brd_d2d_create_hwnd_target(BrdD2DFactory *f, HWND hwnd,
@@ -844,29 +935,30 @@ void brd_dw_draw_grid_text(BrdRenderTarget *rt, BrdTextLayout *layout,
                            float origin_x, float row_baseline, BrdBrush *brush,
                            BrdBrush *dim_brush,
                            const BrdGlyphCluster *clusters, UINT32 count,
-                           float cell_w)
+                           float cell_w, bool all_simple)
 {
     if (!rt || !layout || !clusters || count == 0) return;
-    std::vector<ClusterNat> nat;
-    fill_nat_metrics(as_tl(layout), &nat);
+    UINT32 nat_count = 0;
+    const ClusterNat *nat = layout_nat(layout, &nat_count);
     GridContext ctx;
-    ctx.clusters  = clusters;
-    ctx.count     = count;
-    ctx.origin_x  = origin_x;
+    ctx.clusters   = clusters;
+    ctx.count      = count;
+    ctx.origin_x   = origin_x;
     ctx.base_baseline = row_baseline;
-    ctx.cell_w    = cell_w;
-    ctx.brush     = as_br(brush);
-    ctx.dim_brush = as_br(dim_brush);
+    ctx.cell_w     = cell_w;
+    ctx.all_simple = all_simple;
+    ctx.brush      = as_br(brush);
+    ctx.dim_brush  = as_br(dim_brush);
     ctx.record    = NULL;
     ctx.record_cap = 0;
     ctx.record_len = 0;
     ctx.drawn     = 0;
-    ctx.nat       = nat.data();
-    ctx.nat_count = (UINT32)nat.size();
-    ctx.nat_chars = nat.empty() ? 0 : nat.back().start;
+    ctx.nat       = nat;
+    ctx.nat_count = nat_count;
+    ctx.nat_chars = nat_count ? nat[nat_count - 1].start : 0;
 
     GridGlyphRenderer::g_target = as_rt(rt);
-    HRESULT hr = as_tl(layout)->Draw(&ctx, &g_grid_renderer, 0.0f, 0.0f);
+    HRESULT hr = li_tl(layout)->Draw(&ctx, &g_grid_renderer, 0.0f, 0.0f);
     GridGlyphRenderer::g_target = NULL;
     if (FAILED(hr) || win_log_get_level() >= WIN_LOG_TRACE)
         win_log(WIN_LOG_TRACE, "grid text draw: glyphs=%u hr=0x%08lX",
@@ -877,29 +969,31 @@ UINT32 brd_dw_draw_grid_text_recorded(BrdRenderTarget *rt,
                                       BrdTextLayout *layout, float origin_x,
                                       const BrdGlyphCluster *clusters,
                                       UINT32 count, float cell_w,
+                                      bool all_simple,
                                       BrdGlyphPos *out, UINT32 max)
 {
     if (!layout || !out || max == 0) return 0;
-    std::vector<ClusterNat> nat;
-    fill_nat_metrics(as_tl(layout), &nat);
+    UINT32 nat_count = 0;
+    const ClusterNat *nat = layout_nat(layout, &nat_count);
     GridContext ctx;
-    ctx.clusters  = clusters;
-    ctx.count     = count;
-    ctx.origin_x  = origin_x;
-    ctx.cell_w    = cell_w;
-    ctx.brush     = NULL;
-    ctx.dim_brush = NULL;
-    ctx.record    = out;
+    ctx.clusters   = clusters;
+    ctx.count      = count;
+    ctx.origin_x   = origin_x;
+    ctx.cell_w     = cell_w;
+    ctx.all_simple = all_simple;
+    ctx.brush      = NULL;
+    ctx.dim_brush  = NULL;
+    ctx.record     = out;
     ctx.record_cap = max;
     ctx.record_len = 0;
     ctx.drawn     = 0;
     ctx.base_baseline = 0.0f;
-    ctx.nat       = nat.data();
-    ctx.nat_count = (UINT32)nat.size();
-    ctx.nat_chars = nat.empty() ? 0 : nat.back().start;
+    ctx.nat       = nat;
+    ctx.nat_count = nat_count;
+    ctx.nat_chars = nat_count ? nat[nat_count - 1].start : 0;
     ID2D1RenderTarget *save_target = GridGlyphRenderer::g_target;
     GridGlyphRenderer::g_target = static_cast<ID2D1RenderTarget *>(rt);
-    HRESULT hr = as_tl(layout)->Draw(&ctx, &g_grid_renderer, 0.0f, 0.0f);
+    HRESULT hr = li_tl(layout)->Draw(&ctx, &g_grid_renderer, 0.0f, 0.0f);
     GridGlyphRenderer::g_target = save_target;
     win_log(WIN_LOG_TRACE, "recorded draw: hr=0x%08lX glyphs=%u",
             (unsigned long)hr, ctx.record_len);

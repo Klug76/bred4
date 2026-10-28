@@ -158,6 +158,12 @@ static LRESULT CALLBACK parent_proc(HWND w, UINT m, WPARAM wp, LPARAM lp)
         if (g_edit2) SendMessageW(g_edit2, BRED4WM_SCAN_PUBLISHED, 0, 0);
         return 0;
     }
+    if (m == BRED4WM_SET_WRAP) {
+        /* the win_main contract: one window-wide state, every pane */
+        if (g_edit)  win_edit_set_wrap(g_edit, wp != 0);
+        if (g_edit2) win_edit_set_wrap(g_edit2, wp != 0);
+        return 0;
+    }
     (void)w;
     return DefWindowProcW(w, m, wp, lp);
 }
@@ -2410,6 +2416,589 @@ UTEST(Edit, ToastPathSeamRecordsLeadAndPath)
                         win_toast_test_last_text()));
     ASSERT_EQ((int)wcslen(L"Restored unsaved changes: "),
               win_toast_test_last_path_off());
+}
+
+/* ── word wrap (M6) ─────────────────────────────────────────────────── */
+
+static void wrap_off_all(void)
+{
+    win_edit_set_wrap(g_edit, false);
+    if (g_edit2) win_edit_set_wrap(g_edit2, false);
+}
+
+/* ASCII text of `cells` chars ('a'), so byte columns equal cell columns. */
+static char *runs_of_a(size_t cells)
+{
+    char *s = (char *)malloc(cells + 1);
+    if (!s) return NULL;
+    memset(s, 'a', cells);
+    s[cells] = 0;
+    return s;
+}
+
+static void click_at_visual(int vrow, float cell)
+{
+    BrdView v = cur_view();
+    float cw, lh, pl, pt, pr;
+    win_edit_debug_geometry(g_edit, g_doc, &cw, &lh, &pl, &pt, &pr);
+    int x = (int)(pl + cell * cw);
+    int y = (int)(pt + ((float)(vrow - v.v_scroll) + 0.5f) * lh);
+    SendMessageW(g_edit, WM_LBUTTONDOWN, 0,
+                 MAKELPARAM((short)x, (short)y));
+    SendMessageW(g_edit, WM_LBUTTONUP, 0,
+                 MAKELPARAM((short)x, (short)y));
+}
+
+UTEST(Edit, WrapToggleKeepsCaretAndMapsRows)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("");
+    wrap_off_all();
+
+    char *line = runs_of_a(300);
+    ASSERT_TRUE(line != NULL);
+    open_text(line);
+    free(line);
+    win_edit_debug_set_selection(g_edit, 0, 150, 0, 150);
+
+    win_edit_set_wrap(g_edit, true);
+    ASSERT_TRUE(win_edit_get_wrap(g_edit));
+
+    uint32_t w = 0;
+    int64_t cvrow = -1;
+    /* the caret query also measures the caret's line */
+    win_edit_debug_wrap(g_edit, &w, NULL, &cvrow);
+    uint64_t total = 0;
+    win_edit_debug_wrap(g_edit, NULL, &total, NULL);
+    ASSERT_TRUE(w > 0);
+    ASSERT_EQ(0, cur_view().caret_row);
+    ASSERT_EQ(150, cur_view().caret_col);           /* byte position kept */
+    ASSERT_EQ((uint64_t)((300 + w - 1) / w), total);
+    ASSERT_EQ(150u / w, (uint32_t)cvrow);
+
+    win_edit_set_wrap(g_edit, false);
+    ASSERT_FALSE(win_edit_get_wrap(g_edit));
+    ASSERT_EQ(0, cur_view().caret_row);
+    ASSERT_EQ(150, cur_view().caret_col);
+    int64_t off = -1;
+    win_edit_debug_wrap(g_edit, NULL, NULL, &off);
+    ASSERT_EQ(-1, off);
+}
+
+UTEST(Edit, WrapArrowDownKeepsScreenColumn)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("");
+    wrap_off_all();
+
+    win_edit_set_wrap(g_edit, true);
+    uint32_t w = 0;
+    win_edit_debug_wrap(g_edit, &w, NULL, NULL);
+    ASSERT_TRUE(w > 8);
+
+    char *line = runs_of_a((size_t)w * 3u + 5u);
+    ASSERT_TRUE(line != NULL);
+    open_text(line);
+    free(line);
+    win_edit_set_wrap(g_edit, true);
+    win_edit_debug_set_selection(g_edit, 0, (int)(w / 2), 0, (int)(w / 2));
+
+    exec(BRED4CMD_LINE_DOWN, false);
+    ASSERT_EQ(0, cur_view().caret_row);
+    ASSERT_EQ((int)(w + w / 2), cur_view().caret_col);
+
+    exec(BRED4CMD_LINE_DOWN, false);
+    ASSERT_EQ((int)(2u * w + w / 2), cur_view().caret_col);
+
+    exec(BRED4CMD_LINE_UP, false);
+    exec(BRED4CMD_LINE_UP, false);
+    ASSERT_EQ((int)(w / 2), cur_view().caret_col);
+    ASSERT_EQ((int32_t)(w / 2), win_edit_debug_goal(g_edit));
+}
+
+UTEST(Edit, WrapHomeAndEndPerVisualRow)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("");
+    wrap_off_all();
+    win_edit_set_wrap(g_edit, true);
+
+    uint32_t w = 0;
+    win_edit_debug_wrap(g_edit, &w, NULL, NULL);
+    ASSERT_TRUE(w > 8);
+
+    char *line = runs_of_a((size_t)w * 3u + 5u);
+    ASSERT_TRUE(line != NULL);
+    open_text(line);
+    free(line);
+    win_edit_set_wrap(g_edit, true);
+
+    win_edit_debug_set_selection(g_edit, 0, (int)(w + 3), 0, (int)(w + 3));
+    exec(BRED4CMD_LINE_START, false);
+    ASSERT_EQ((int)w, cur_view().caret_col);          /* row start, not col 0 */
+    ASSERT_EQ(0, win_edit_debug_goal(g_edit));
+
+    exec(BRED4CMD_LINE_END, false);
+    ASSERT_EQ((int)(2u * w), cur_view().caret_col);   /* row end */
+    ASSERT_EQ((int32_t)w, win_edit_debug_goal(g_edit));
+
+    /* End at the row end, then Down: the next row at the same screen
+     * column stays inside the row (clamped) */
+    exec(BRED4CMD_LINE_DOWN, false);
+    ASSERT_EQ((int)(3u * w), cur_view().caret_col);
+}
+
+UTEST(Edit, WrapPageDownMovesVisualRows)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("");
+    wrap_off_all();
+    win_edit_set_wrap(g_edit, true);
+
+    uint32_t w = 0;
+    win_edit_debug_wrap(g_edit, &w, NULL, NULL);
+    ASSERT_TRUE(w > 4);
+
+    char *line = runs_of_a((size_t)w * 100u);
+    ASSERT_TRUE(line != NULL);
+    open_text(line);
+    free(line);
+    win_edit_set_wrap(g_edit, true);
+
+    int64_t before = -1;
+    win_edit_debug_wrap(g_edit, NULL, NULL, &before);
+    ASSERT_EQ(0, before);
+
+    float cw, lh, pl, pt, pr;
+    RECT rc;
+    win_edit_debug_geometry(g_edit, g_doc, &cw, &lh, &pl, &pt, &pr);
+    GetClientRect(g_edit, &rc);
+    int64_t vis = (int64_t)(((float)rc.bottom - pt) / lh);
+    ASSERT_TRUE(vis > 0);
+
+    exec(BRED4CMD_PAGE_DOWN, false);
+    int64_t after = -1;
+    win_edit_debug_wrap(g_edit, NULL, NULL, &after);
+    ASSERT_EQ(vis, after);              /* one page of visual rows down */
+    BrdView v = cur_view();
+    ASSERT_TRUE(after >= (int64_t)v.v_scroll);
+    ASSERT_TRUE(after < (int64_t)v.v_scroll + vis);
+}
+
+UTEST(Edit, WrapMouseClickMapsContinuationRow)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("");
+    wrap_off_all();
+    win_edit_set_wrap(g_edit, true);
+
+    uint32_t w = 0;
+    win_edit_debug_wrap(g_edit, &w, NULL, NULL);
+    ASSERT_TRUE(w > 8);
+
+    char *line = runs_of_a((size_t)w * 3u + 5u);
+    ASSERT_TRUE(line != NULL);
+    open_text(line);
+    free(line);
+    win_edit_set_wrap(g_edit, true);
+
+    click_at_visual(1, 5.0f);
+    ASSERT_EQ((int)(w + 5u), cur_view().caret_col);
+    int64_t cv = -1;
+    win_edit_debug_wrap(g_edit, NULL, NULL, &cv);
+    ASSERT_EQ(1, cv);
+}
+
+UTEST(Edit, WrapDisablesBlockSelection)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("abcdef\r\nghijkl");
+    wrap_off_all();
+
+    win_edit_debug_set_block(g_edit, 0, 0, 0, 3);
+    BrdView v = cur_view();
+    ASSERT_EQ(BRD_SEL_BLOCK, v.sel_mode);
+
+    win_edit_set_wrap(g_edit, true);
+    v = cur_view();
+    ASSERT_TRUE(v.has_selection == false);
+    ASSERT_TRUE(v.sel_mode != BRD_SEL_BLOCK);
+
+    /* the block commands are no-ops while wrap is on */
+    int row = v.caret_row, col = v.caret_col;
+    exec(BRED4CMD_BLOCK_LINE_DOWN, false);
+    v = cur_view();
+    ASSERT_EQ(row, v.caret_row);
+    ASSERT_EQ(col, v.caret_col);
+    ASSERT_TRUE(v.sel_mode != BRD_SEL_BLOCK);
+}
+
+UTEST(Edit, WrapTypingRelayoutsAndUndoRestores)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("");
+    wrap_off_all();
+    win_edit_set_wrap(g_edit, true);
+
+    uint32_t w = 0;
+    win_edit_debug_wrap(g_edit, &w, NULL, NULL);
+    ASSERT_TRUE(w > 4);
+
+    char *line = runs_of_a(w);          /* exactly one visual row */
+    ASSERT_TRUE(line != NULL);
+    open_text(line);
+    free(line);
+    win_edit_set_wrap(g_edit, true);
+
+    uint64_t total = 0;
+    win_edit_debug_wrap(g_edit, NULL, &total, NULL);
+    ASSERT_EQ(1u, total);
+
+    win_edit_debug_set_selection(g_edit, 0, (int)w, 0, (int)w);
+    send_char('x');
+    win_edit_debug_wrap(g_edit, NULL, &total, NULL);
+    ASSERT_EQ(2u, total);               /* crossed the width */
+    ASSERT_EQ((int)(w + 1u), cur_view().caret_col);
+
+    exec(BRED4CMD_UNDO, false);
+    win_edit_debug_wrap(g_edit, NULL, &total, NULL);
+    ASSERT_EQ(1u, total);
+    ASSERT_EQ((int)w, cur_view().caret_col);
+}
+
+/* Typing spaces into a long unbroken line must not add rows: the total
+ * must match a fresh measurement of the same final text. */
+UTEST(Edit, WrapTypingSpacesInMegaLineKeepsLayout)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("");
+    wrap_off_all();
+
+    char *line = runs_of_a(1000);
+    ASSERT_TRUE(line != NULL);
+    open_text(line);
+    free(line);
+    win_edit_set_wrap(g_edit, true);
+
+    static const int cols[] = { 10, 12, 14, 16, 18 };
+    for (int i = 0; i < 5; i++) {
+        win_edit_debug_set_selection(g_edit, 0, cols[i], 0, cols[i]);
+        send_char(' ');
+    }
+    int64_t cv = -1;
+    win_edit_debug_wrap(g_edit, NULL, NULL, &cv);   /* measures the line */
+    uint64_t inc = 0;
+    win_edit_debug_wrap(g_edit, NULL, &inc, NULL);
+
+    BrdLineBytes lb = brd_doc_line_bytes(g_doc, 0);
+    char *final = (char *)malloc(lb.len + 1);
+    ASSERT_TRUE(final != NULL);
+    memcpy(final, lb.ptr, lb.len);
+    final[lb.len] = 0;
+
+    wrap_off_all();
+    open_text(final);
+    free(final);
+    win_edit_set_wrap(g_edit, true);
+    win_edit_debug_wrap(g_edit, NULL, NULL, &cv);
+    uint64_t fresh = 0;
+    win_edit_debug_wrap(g_edit, NULL, &fresh, NULL);
+
+    ASSERT_EQ(fresh, inc);
+    wrap_off_all();
+}
+
+/* Enter in a mega line: the split keeps the layout exact, so the caret
+ * reveal lands on the caret's real row and it stays visible. */
+UTEST(Edit, WrapEnterInMegaLineKeepsCaretVisible)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("");
+    wrap_off_all();
+
+    char *line = runs_of_a(100000);
+    ASSERT_TRUE(line != NULL);
+    open_text(line);
+    free(line);
+    win_edit_set_wrap(g_edit, true);
+
+    /* the user is at the end of the line: reveal parks the view there */
+    exec(BRED4CMD_DOC_END, false);
+    BrdView before = cur_view();
+    ASSERT_TRUE(before.v_scroll > 100);   /* deep inside the line */
+
+    send_char(0x0D);
+    /* let any estimate settle (the paint measures the visible rows) */
+    SendMessageW(g_edit, WM_TIMER, TIMER_SCAN, 0);
+
+    BrdView v = cur_view();
+    ASSERT_EQ(1, v.caret_row);
+    ASSERT_EQ(0, v.caret_col);
+    int64_t cv = -1;
+    win_edit_debug_wrap(g_edit, NULL, NULL, &cv);
+    ASSERT_TRUE(cv >= v.v_scroll);
+    ASSERT_TRUE(cv < (int64_t)v.v_scroll + 40);
+
+    /* Backspace at the line start merges back: same invariant */
+    exec(BRED4CMD_DELETE_BACK, false);
+    SendMessageW(g_edit, WM_TIMER, TIMER_SCAN, 0);
+    v = cur_view();
+    ASSERT_EQ(0, v.caret_row);
+    cv = -1;
+    win_edit_debug_wrap(g_edit, NULL, NULL, &cv);
+    ASSERT_TRUE(cv >= v.v_scroll);
+    ASSERT_TRUE(cv < (int64_t)v.v_scroll + 40);
+
+    wrap_off_all();
+}
+
+UTEST(Edit, WrapResizeRemeasures)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("");
+    wrap_off_all();
+    win_edit_set_wrap(g_edit, true);
+
+    char *line = runs_of_a(400);
+    ASSERT_TRUE(line != NULL);
+    open_text(line);
+    free(line);
+    win_edit_set_wrap(g_edit, true);
+
+    uint32_t w1 = 0;
+    int64_t cv = -1;
+    win_edit_debug_wrap(g_edit, &w1, NULL, &cv);   /* measures the line */
+    uint64_t total1 = 0;
+    win_edit_debug_wrap(g_edit, NULL, &total1, NULL);
+
+    MoveWindow(g_edit, 0, 0, 640, 361, TRUE);
+    SendMessageW(g_edit, WM_SIZE, 0, MAKELPARAM(640, 361));
+
+    uint32_t w2 = 0;
+    win_edit_debug_wrap(g_edit, &w2, NULL, &cv);
+    uint64_t total2 = 0;
+    win_edit_debug_wrap(g_edit, NULL, &total2, NULL);
+    ASSERT_TRUE(w2 > 0 && w2 < w1);
+    ASSERT_TRUE(total2 > total1);
+
+    MoveWindow(g_edit, 0, 0, 1184, 361, TRUE);
+    SendMessageW(g_edit, WM_SIZE, 0, MAKELPARAM(1184, 361));
+    uint32_t w3 = 0;
+    win_edit_debug_wrap(g_edit, &w3, NULL, NULL);
+    uint64_t total3 = 0;
+    win_edit_debug_wrap(g_edit, NULL, &total3, NULL);
+    /* the scrollbars take their share of the client area after the first
+     * real resize, so the wide layout is back within one scrollbar width */
+    ASSERT_TRUE(w3 > w2);
+    ASSERT_TRUE(w3 + 5 >= w1);
+    ASSERT_TRUE(total3 < total2);
+}
+
+UTEST(Edit, WrapHotkeyAltZTogglesThroughParent)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("short");
+    wrap_off_all();
+    ASSERT_FALSE(win_edit_get_wrap(g_edit));
+
+    /* the pane forwards one window-wide state to its parent */
+    SendMessageW(g_edit, WM_SYSKEYDOWN, 'Z', (LPARAM)KF_ALTDOWN);
+    ASSERT_TRUE(win_edit_get_wrap(g_edit));
+
+    SendMessageW(g_edit, WM_SYSKEYDOWN, 'Z', (LPARAM)KF_ALTDOWN);
+    ASSERT_FALSE(win_edit_get_wrap(g_edit));
+}
+
+/* Home at a wrapped row end goes to THAT row's start (the caret is
+ * displayed at the row's end via END affinity; flipping the affinity
+ * before resolving the row used to walk into the next row instead). */
+UTEST(Edit, WrapHomeAtRowEndStaysInThatRow)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("");
+    wrap_off_all();
+    win_edit_set_wrap(g_edit, true);
+
+    uint32_t w = 0;
+    win_edit_debug_wrap(g_edit, &w, NULL, NULL);
+    ASSERT_TRUE(w > 8);
+
+    char *line = runs_of_a((size_t)w * 3u + 5u);
+    ASSERT_TRUE(line != NULL);
+    open_text(line);
+    free(line);
+    win_edit_set_wrap(g_edit, true);
+
+    win_edit_debug_set_selection(g_edit, 0, 0, 0, 0);
+    exec(BRED4CMD_LINE_END, false);
+    ASSERT_EQ((int)w, cur_view().caret_col);      /* row 0's end = a break */
+    exec(BRED4CMD_LINE_START, false);
+    ASSERT_EQ(0, cur_view().caret_col);           /* row 0's start, not row 1's */
+    ASSERT_EQ(0, win_edit_debug_goal(g_edit));
+
+    /* a continuation row's own start is a no-op for Home */
+    win_edit_debug_set_selection(g_edit, 0, (int)w, 0, (int)w);
+    exec(BRED4CMD_LINE_START, false);
+    ASSERT_EQ((int)w, cur_view().caret_col);
+}
+
+/* Arrow-key latency on the 1-MB single-line sample_mega.json. Wrap fills the
+ * viewport with visual rows of that one line, so each press resolves the
+ * caret cell and re-maps a visual row; a per-key walk of the whole line
+ * or the layout here would show up as tens of milliseconds (regression
+ * guard, budget in Debug). */
+static uint8_t *read_asset_bytes(const char *name, size_t *out_len)
+{
+    static const char *tries[] = {
+        "assets/", "../assets/", "../../assets/"
+    };
+    for (size_t i = 0; i < sizeof(tries) / sizeof(tries[0]); i++) {
+        char full[512];
+        snprintf(full, sizeof full, "%s%s", tries[i], name);
+        FILE *f = fopen(full, "rb");
+        if (!f) continue;
+        fseek(f, 0, SEEK_END);
+        long sz = ftell(f);
+        fseek(f, 0, SEEK_SET);
+        if (sz <= 0) { fclose(f); return NULL; }
+        uint8_t *buf = (uint8_t *)malloc((size_t)sz + 2);
+        if (fread(buf, 1, (size_t)sz, f) != (size_t)sz) {
+            free(buf); fclose(f); return NULL;
+        }
+        fclose(f);
+        buf[sz] = buf[sz + 1] = 0;
+        *out_len = (size_t)sz;
+        return buf;
+    }
+    return NULL;
+}
+
+static double arrow_bench_ms(int n, WinEditCmd cmd)
+{
+    LARGE_INTEGER f, t0, t1;
+    QueryPerformanceFrequency(&f);
+    QueryPerformanceCounter(&t0);
+    for (int i = 0; i < n; i++) exec(cmd, false);
+    QueryPerformanceCounter(&t1);
+    return (double)(t1.QuadPart - t0.QuadPart) * 1000.0
+         / (double)f.QuadPart / n;
+}
+
+UTEST(Edit, MegaLineArrowExecCost)
+{
+    ASSERT_TRUE(env_ensure());
+    size_t len = 0;
+    uint8_t *raw = read_asset_bytes("sample_mega.json", &len);
+    if (!raw) {
+        printf("sample_mega.json not found, skipping (run from repo/build dir)\n");
+        return;
+    }
+
+    doc_free();
+    g_pool = flo_pool_create(64, test_vmem_ops());
+    g_file = brd_file_from_mem(raw, (uint32_t)len);
+    g_doc  = brd_doc_from_file(g_file, g_pool);
+    ASSERT_TRUE(g_doc != NULL);
+    win_edit_set_doc(g_edit, g_doc);
+    win_edit_set_wrap(g_edit, false);
+
+    win_edit_debug_set_selection(g_edit, 0, 500000, 0, 500000);
+    double nw_right = arrow_bench_ms(20, BRED4CMD_CHAR_RIGHT);
+    double nw_left  = arrow_bench_ms(20, BRED4CMD_CHAR_LEFT);
+    printf("mega arrows no-wrap: right %.3f, left %.3f ms/key\n",
+           nw_right, nw_left);
+    ASSERT_TRUE(nw_right < 10.0);
+    ASSERT_TRUE(nw_left < 10.0);
+
+    win_edit_set_wrap(g_edit, true);
+    win_edit_debug_set_selection(g_edit, 0, 500000, 0, 500000);
+    double w_right = arrow_bench_ms(20, BRED4CMD_CHAR_RIGHT);
+    double w_left  = arrow_bench_ms(20, BRED4CMD_CHAR_LEFT);
+    printf("mega arrows wrap: right %.3f, left %.3f ms/key\n",
+           w_right, w_left);
+    ASSERT_TRUE(w_right < 50.0);
+    ASSERT_TRUE(w_left < 50.0);
+    win_edit_set_wrap(g_edit, false);
+}
+
+/* Right at the start of a continuation row must move into that row: the
+ * step used to resolve the row above (its own end), where the byte
+ * cannot advance, so the caret looked stuck. */
+UTEST(Edit, WrapRightArrowFromContinuationRowStart)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("");
+    wrap_off_all();
+    win_edit_set_wrap(g_edit, true);
+
+    uint32_t w = 0;
+    win_edit_debug_wrap(g_edit, &w, NULL, NULL);
+    ASSERT_TRUE(w > 8);
+
+    char *line = runs_of_a((size_t)w * 3u + 5u);
+    ASSERT_TRUE(line != NULL);
+    open_text(line);
+    free(line);
+    win_edit_set_wrap(g_edit, true);
+
+    int64_t vrow = -1;
+    win_edit_debug_set_selection(g_edit, 0, 0, 0, 0);
+    exec(BRED4CMD_LINE_END, false);              /* row 0's end = a break */
+    ASSERT_EQ((int)w, cur_view().caret_col);
+    win_edit_debug_wrap(g_edit, NULL, NULL, &vrow);
+    ASSERT_EQ(0, vrow);
+
+    exec(BRED4CMD_CHAR_RIGHT, false);            /* crosses into row 1 */
+    ASSERT_EQ((int)w, cur_view().caret_col);
+    win_edit_debug_wrap(g_edit, NULL, NULL, &vrow);
+    ASSERT_EQ(1, vrow);
+
+    exec(BRED4CMD_CHAR_RIGHT, false);            /* the reported no-move */
+    ASSERT_EQ((int)(w + 1u), cur_view().caret_col);
+    win_edit_debug_wrap(g_edit, NULL, NULL, &vrow);
+    ASSERT_EQ(1, vrow);
+
+    exec(BRED4CMD_CHAR_LEFT, false);             /* back to row 1's start */
+    ASSERT_EQ((int)w, cur_view().caret_col);
+    win_edit_debug_wrap(g_edit, NULL, NULL, &vrow);
+    ASSERT_EQ(1, vrow);
+
+    exec(BRED4CMD_CHAR_LEFT, false);             /* last cluster of row 0 */
+    ASSERT_EQ((int)(w - 1u), cur_view().caret_col);
+    win_edit_debug_wrap(g_edit, NULL, NULL, &vrow);
+    ASSERT_EQ(0, vrow);
+}
+
+/* Delete at a visual row end removes the whole next cluster (the byte
+ * after the break), never one byte of a multi-byte cluster. */
+UTEST(Edit, WrapDeleteAtRowEndRemovesWholeCluster)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("");
+    wrap_off_all();
+    win_edit_set_wrap(g_edit, true);
+
+    uint32_t w = 0;
+    win_edit_debug_wrap(g_edit, &w, NULL, NULL);
+    ASSERT_TRUE(w > 4);
+
+    char *line = (char *)malloc((size_t)w + 5);
+    ASSERT_TRUE(line != NULL);
+    memset(line, 'a', w);
+    memcpy(line + w, "\xE4\xBD\xA0" "b", 4);     /* CJK (3 bytes) + 'b' */
+    line[w + 4] = 0;
+    open_text(line);
+    free(line);
+    win_edit_set_wrap(g_edit, true);
+
+    win_edit_debug_set_selection(g_edit, 0, 0, 0, 0);
+    exec(BRED4CMD_LINE_END, false);              /* byte w, END affinity */
+    ASSERT_EQ((int)w, cur_view().caret_col);
+    exec(BRED4CMD_DELETE_FWD, false);
+    ASSERT_EQ((int)w, cur_view().caret_col);
+    BrdLineBytes lb = brd_doc_line_bytes(g_doc, 0);
+    ASSERT_EQ((uint32_t)w + 1u, lb.len);
+    ASSERT_EQ('b', lb.ptr[w]);
 }
 
 UTEST_STATE();

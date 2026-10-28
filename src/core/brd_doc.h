@@ -111,6 +111,10 @@ typedef struct {
     bool       is_mixed_eol;
     uint8_t   *scratch;        /* flatten target for active-line views */
     uint32_t   scratch_cap;
+    uint32_t   scratch_row;    /* row flattened in scratch; UINT32_MAX = none */
+    uint32_t   scratch_version;/* content_version the flatten was made at */
+    uint32_t   scratch_gap_start; /* gap position the flatten was made at */
+    uint32_t   scratch_gap_end;
 } BrdDoc;
 
 /* The ONLY way to reach a line struct. Re-read after any pool operation

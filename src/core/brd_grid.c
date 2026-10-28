@@ -114,7 +114,8 @@ static bool push_entry(BrdDeriv *d, uint32_t off, uint32_t cell,
 }
 
 static bool rebuild_map(BrdDoc *doc, int row, BrdDeriv *d,
-                        uint32_t first, uint32_t span)
+                        uint32_t first, uint32_t span,
+                        bool have_seed, uint32_t seed_off, uint32_t seed_cell)
 {
     BrdCmapEntry *old      = d->clusters;
     uint32_t      old_count = d->count;
@@ -130,7 +131,10 @@ static bool rebuild_map(BrdDoc *doc, int row, BrdDeriv *d,
     uint32_t win_last  = first + span + MAP_FWD_MARGIN;
 
     uint32_t off = 0, cell = 0;
-    if (old_usable && old[0].first_cell <= win_first) {
+    if (have_seed) {
+        off  = seed_off;
+        cell = seed_cell;
+    } else if (old_usable && old[0].first_cell <= win_first) {
         uint32_t lo = 0, hi = old_count;
         while (lo < hi) {
             uint32_t mid = lo + (hi - lo) / 2;
@@ -141,13 +145,17 @@ static bool rebuild_map(BrdDoc *doc, int row, BrdDeriv *d,
         cell = old[lo - 1].first_cell;
     }
     /* landmark seeding: a thumb-jump's walk must not rescan the prefix */
-    if (d->mark_count)
+    if (!have_seed && d->mark_count)
         mark_seed(d, win_first, &off, &cell);
-    if (off == 0 && cell == 0)
-        mark_clear(d);
+    /* A rebuild from cell 0 keeps the landmarks recorded by earlier
+     * walks: they are valid for this content version (a mismatch cleared
+     * them above) and a far window in a sibling pane still needs them —
+     * dropping them here made every such window re-walk the prefix.
+     * mark_record then skips the cells the kept marks already cover. */
 
     d->count     = 0;
-    d->whole     = lb.len <= BRD_GRID_LINE_LIMIT;
+    /* a walk seeded past the line start never covers the whole line */
+    d->whole     = lb.len <= BRD_GRID_LINE_LIMIT && (!have_seed || seed_cell == 0);
     d->all_simple = true;
     d->version   = doc->content_version;
     d->tab_size  = BRD_TAB_SIZE;
@@ -184,7 +192,9 @@ static bool map_covers(const BrdDeriv *d, uint32_t first, uint32_t span)
         && (hi->first_cell + hi->cells) >= (first + span);
 }
 
-BrdDeriv *brd_grid_ensure_map(BrdDoc *doc, int row, uint32_t first, uint32_t span)
+static BrdDeriv *ensure_map_common(BrdDoc *doc, int row, uint32_t first,
+                                   uint32_t span, bool have_seed,
+                                   uint32_t seed_cell, uint32_t seed_byte)
 {
     if (row < 0 || row >= doc->line_count) return NULL;
     BrdLine *line = brd_doc_line(doc, row);
@@ -204,9 +214,22 @@ BrdDeriv *brd_grid_ensure_map(BrdDoc *doc, int row, uint32_t first, uint32_t spa
         && (d->whole || d->count > 0);
     if (valid && map_covers(d, first, span)) return d;
 
-    if (!rebuild_map(doc, row, d, first, span)) return NULL;
+    if (!rebuild_map(doc, row, d, first, span, have_seed, seed_byte, seed_cell))
+        return NULL;
     line->flags &= (uint8_t)~BRD_LF_DERIV_STALE;
     return d;
+}
+
+BrdDeriv *brd_grid_ensure_map(BrdDoc *doc, int row, uint32_t first, uint32_t span)
+{
+    return ensure_map_common(doc, row, first, span, false, 0, 0);
+}
+
+BrdDeriv *brd_grid_ensure_map_seeded(BrdDoc *doc, int row, uint32_t first,
+                                     uint32_t span, uint32_t seed_cell,
+                                     uint32_t seed_byte)
+{
+    return ensure_map_common(doc, row, first, span, true, seed_cell, seed_byte);
 }
 
 BrdDeriv *brd_grid_ensure_map_whole(BrdDoc *doc, int row)
@@ -271,6 +294,50 @@ uint32_t brd_grid_line_cells(BrdDoc *doc, int row)
     return cell;
 }
 
+void brd_grid_note_edit(BrdDoc *doc, int row, uint32_t edit_byte,
+                        uint32_t old_len, uint32_t new_len,
+                        int64_t delta_cells)
+{
+    if (row < 0 || row >= doc->line_count) return;
+    BrdLine *line = brd_doc_line(doc, row);
+    BrdDeriv *d = line->deriv;
+    if (!d) return;
+
+    /* the landmarks are valid only for the content version they were
+     * recorded at; a map that skipped an edit has no usable landmarks */
+    if (d->version != doc->content_version - 1) {
+        mark_clear(d);
+        d->count  = 0;
+        d->whole  = false;
+        d->version = doc->content_version;
+        return;
+    }
+
+    int64_t  delta_byte = (int64_t)new_len - (int64_t)old_len;
+    uint32_t old_end    = edit_byte + old_len;
+    uint32_t keep = 0;
+    for (uint32_t i = 0; i < d->mark_count; i++) {
+        uint32_t b = d->marks[i].byte;
+        if (b <= edit_byte) {
+            d->marks[keep++] = d->marks[i];
+            continue;
+        }
+        if (b < old_end) continue;   /* inside the removed bytes */
+        int64_t nb = (int64_t)b + delta_byte;
+        int64_t nc = (int64_t)d->marks[i].cell + delta_cells;
+        if (nb < 0 || nc < 0) continue;
+        d->marks[keep].byte = (uint32_t)nb;
+        d->marks[keep].cell = (uint32_t)nc;
+        keep++;
+    }
+    d->mark_count = keep;
+    d->version    = doc->content_version;
+    /* entries are stale, landmarks are not: a rebuild seeded from a
+     * landmark walks at most one BRD_GRID_MARK_CELLS window */
+    d->count  = 0;
+    d->whole  = false;
+}
+
 uint32_t brd_grid_cell_of_col(BrdDoc *doc, int row, uint32_t col)
 {
     /* exact cell coordinate of a byte column for cols outside a
@@ -287,6 +354,9 @@ uint32_t brd_grid_cell_of_col(BrdDoc *doc, int row, uint32_t col)
 
     uint32_t byte = 0, cell = 0;
     BrdDeriv *d = line->deriv;
+    /* landmarks live at their content version; a map that skipped an
+     * edit must not seed the walk */
+    if (d && d->version != doc->content_version) d = NULL;
     if (d && d->mark_count) {
         uint32_t lo = 0, hi = d->mark_count;
         while (lo < hi) {

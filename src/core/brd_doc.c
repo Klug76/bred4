@@ -147,6 +147,81 @@ static void cells_bump(BrdDoc *doc, int row, uint32_t added_cells)
     }
 }
 
+/* ── incremental cell accounting ────────────────────────────────────── */
+/*
+ * Single-line edits keep line->cells exact instead of invalidating it:
+ * the first frame after a keystroke no longer walks the whole line (a
+ * 2.3M-cell minified line cost tens of ms per typed character). Only
+ * tab widths depend on the position, so the delta of the edited region
+ * suffices plus the tab run after it, scanned until the accumulated
+ * cell shift is a multiple of the tab size (from there on every tab
+ * keeps its width) or the text ends.
+ */
+
+/* Cells of text[0..len) when the first cluster starts at `start`. */
+static uint32_t cells_from(const uint8_t *text, uint32_t len, uint32_t start)
+{
+    uint32_t off = 0, cell = start;
+    BrdCluster c;
+    while (off < len
+           && brd_cluster_next(text, len, off, BRD_TAB_SIZE, cell, &c)) {
+        off  += c.byte_len;
+        cell += c.cells;
+    }
+    return cell - start;
+}
+
+/* Whole-line cell delta of replacing [edit_byte, edit_byte+old_len) with
+ * new_len bytes at cell `edit_cell`. */
+static int64_t cells_after_edit(BrdDoc *doc, int row, uint32_t edit_cell,
+                                uint32_t edit_byte,
+                                const uint8_t *old_text, uint32_t old_len,
+                                uint32_t new_len)
+{
+    BrdLineBytes lb = brd_doc_line_bytes(doc, row);
+
+    uint32_t new_cells = (new_len && lb.ptr)
+        ? cells_from(lb.ptr + edit_byte, new_len, edit_cell) : 0;
+    uint32_t old_cells = (old_text && old_len)
+        ? cells_from(old_text, old_len, edit_cell) : 0;
+
+    int64_t  shift = (int64_t)new_cells - (int64_t)old_cells;
+    uint32_t off   = edit_byte + new_len;
+    uint32_t cell  = edit_cell + new_cells;
+
+    if (off < lb.len && shift % BRD_TAB_SIZE != 0
+        && !memchr(lb.ptr + off, 0x09, lb.len - off))
+        return shift;   /* no tab downstream: widths are fixed */
+
+    while (off < lb.len && shift % BRD_TAB_SIZE != 0) {
+        BrdCluster c;
+        if (!brd_cluster_next(lb.ptr, lb.len, off, BRD_TAB_SIZE, cell, &c))
+            break;
+        if (c.kind == BRD_CLUSTER_TAB) {
+            uint32_t old_start = (uint32_t)((int64_t)cell - shift);
+            uint32_t old_w = (uint32_t)BRD_TAB_SIZE
+                           - old_start % (uint32_t)BRD_TAB_SIZE;
+            shift += (int64_t)c.cells - (int64_t)old_w;
+        }
+        off  += c.byte_len;
+        cell += c.cells;
+    }
+    return shift;
+}
+
+/* max_cells upkeep after an exact cells update. */
+static void cells_publish(BrdDoc *doc, int row)
+{
+    uint32_t c = brd_doc_line(doc, row)->cells;
+    bool is_argmax = doc->max_cells_row == row && doc->max_cells > 0;
+    if (c > doc->max_cells) {
+        doc->max_cells     = c;
+        doc->max_cells_row = row;
+    } else if (is_argmax && c < doc->max_cells) {
+        brd_doc_max_cells_scan_begin(doc);
+    }
+}
+
 void brd_doc_max_cells_scan_begin(BrdDoc *doc)
 {
     if (doc->max_scan_active) return;
@@ -302,6 +377,7 @@ BrdDoc *brd_doc_new(FloPool *pool)
     doc->pool      = pool;
     doc->paste_eol = BRD_EOL_CRLF;
     doc->max_cells_row = -1;
+    doc->scratch_row = UINT32_MAX;
     brd_history_init(&doc->hist);
 
     size_t need = sizeof(BrdLine);
@@ -325,6 +401,7 @@ BrdDoc *brd_doc_from_file(BrdFile *file, FloPool *pool)
     doc->line_count = file->line_count;
     doc->escape_count = file->escape_count;
     doc->max_cells_row = -1;
+    doc->scratch_row = UINT32_MAX;
     brd_history_init(&doc->hist);
 
     doc->paste_eol = BRD_EOL_CRLF;
@@ -387,10 +464,20 @@ BrdLineBytes brd_doc_line_bytes(BrdDoc *doc, int row)
 
         /* The pool block is [LEFT|GAP|RIGHT]; it is a valid logical view
          * only when the gap is parked at the end. Otherwise flatten into
-         * the doc scratch buffer. */
+         * the doc scratch buffer. The flatten is cached per (row,
+         * content_version): a wrapped line asks for the same row once per
+         * visual row, and every call used to copy the whole line. */
         uint8_t *buf = (uint8_t *)*line->gap->handle;
         if (line->gap->gap_end == line->gap->capacity) {
             b.ptr = buf;
+            return b;
+        }
+        if (doc->scratch_row == (uint32_t)row
+            && doc->scratch_version == doc->content_version
+            && doc->scratch_gap_start == line->gap->gap_start
+            && doc->scratch_gap_end == line->gap->gap_end
+            && doc->scratch_cap >= b.len) {
+            b.ptr = doc->scratch;
             return b;
         }
         if (doc->scratch_cap < b.len) {
@@ -406,6 +493,10 @@ BrdLineBytes brd_doc_line_bytes(BrdDoc *doc, int row)
         }
         brd_gap_flatten_to(line->gap, doc->scratch);
         b.ptr = doc->scratch;
+        doc->scratch_row       = (uint32_t)row;
+        doc->scratch_version   = doc->content_version;
+        doc->scratch_gap_start = line->gap->gap_start;
+        doc->scratch_gap_end   = line->gap->gap_end;
     } else {
         b.len = line->raw_len;
         b.ptr = b.len ? doc->file->raw_buf + line->raw_off : NULL;
@@ -473,6 +564,24 @@ void brd_doc_verify(const BrdDoc *doc, const char *where)
                 a.why ? a.why : "escape counter mismatch",
                 a.escapes, doc ? doc->escape_count : 0);
         abort();
+    }
+
+    /* incremental accounting keeps the scalar exact: unknown or stale
+     * rows are skipped, a published one must match a full walk */
+    for (int r = 0; r < doc->line_count; r++) {
+        BrdLine *line = brd_doc_line((BrdDoc *)doc, r);
+        if ((line->flags & BRD_LF_CELLS_STALE)
+            || line->cells == BRD_CELLS_UNKNOWN)
+            continue;
+        BrdLineBytes lb = brd_doc_line_bytes((BrdDoc *)doc, r);
+        uint32_t walk = cells_walk(lb.ptr, lb.len);
+        if (walk != line->cells) {
+            fprintf(stderr,
+                    "bred4: cells invariant failed in %s: row %d cached %u "
+                    "walked %u\n",
+                    where ? where : "?", r, line->cells, walk);
+            abort();
+        }
     }
 #else
     (void)doc;
@@ -572,16 +681,26 @@ void brd_doc_insert_bytes(BrdDoc *doc, int row, int col,
 #endif
 
     if (!activate_line(doc, row)) return;
+
+    /* exact cells before the edit: the delta below is relative to them */
+    uint32_t cells_before = brd_grid_line_cells(doc, row);
+    uint32_t edit_cell    = brd_grid_cell_of_col(doc, row, (uint32_t)col);
+
     BrdLine *line = brd_doc_line(doc, row);
 
     brd_gap_insert_bytes(doc->pool, line->gap, (uint32_t)col, src, len);
     line = brd_doc_line(doc, row);   /* pool may have moved the array */
-    touch_active_line(line);
     escapes_add(doc, count_escapes_in(src, len));
 
     *new_col = col + (int)len;
     doc->content_version++;
-    cells_bump(doc, row, cells_walk(src, len));
+    int64_t delta = cells_after_edit(doc, row, edit_cell, (uint32_t)col,
+                                     NULL, 0, len);
+    line = brd_doc_line(doc, row);
+    line->cells = (uint32_t)((int64_t)cells_before + delta);
+    line->flags &= (uint8_t)~BRD_LF_CELLS_STALE;
+    brd_grid_note_edit(doc, row, (uint32_t)col, 0, len, delta);
+    cells_publish(doc, row);
 
     brd_history_push(doc->pool, &doc->hist,
                      BRD_OP_INSERT, row, col,
@@ -652,18 +771,27 @@ void brd_doc_overwrite_cp(BrdDoc *doc, int row, int col, uint32_t cp,
     uint32_t old_len = brd_sesc_seq_len(lb.ptr + col, lb.len - (uint32_t)col);
     memcpy(old_seq, lb.ptr + col, old_len);
 
+    uint32_t cells_before = brd_grid_line_cells(doc, row);
+    uint32_t edit_cell    = brd_grid_cell_of_col(doc, row, (uint32_t)col);
+
     line = brd_doc_line(doc, row);
     brd_gap_delete(line->gap, (uint32_t)col, old_len);
     brd_gap_insert_bytes(doc->pool, line->gap, (uint32_t)col,
                          new_seq, (uint32_t)new_len);
     line = brd_doc_line(doc, row);
-    touch_active_line(line);
     *new_col = col + new_len;
     ei->delta_cols = new_len - (int)old_len;
     escapes_sub(doc, count_escapes_in(old_seq, old_len));
     escapes_add(doc, count_escapes_in(new_seq, (size_t)new_len));
     doc->content_version++;
-    cells_bump(doc, row, cells_walk(new_seq, (uint32_t)new_len));
+    int64_t delta = cells_after_edit(doc, row, edit_cell, (uint32_t)col,
+                                     old_seq, old_len, (uint32_t)new_len);
+    line = brd_doc_line(doc, row);
+    line->cells = (uint32_t)((int64_t)cells_before + delta);
+    line->flags &= (uint8_t)~BRD_LF_CELLS_STALE;
+    brd_grid_note_edit(doc, row, (uint32_t)col, old_len, (uint32_t)new_len,
+                       delta);
+    cells_publish(doc, row);
 
     /* DELETE old + INSERT new as one atomic group — a single Ctrl+Z must
      * restore the overwritten character, not need two presses. */
@@ -723,18 +851,27 @@ void brd_doc_backspace(BrdDoc *doc, int row, int col, int count,
     if (count > col) count = col;
 
     if (!activate_line(doc, row)) return;
+
+    uint32_t cells_before = brd_grid_line_cells(doc, row);
+    uint32_t del_pos = (uint32_t)(col - count);
+    uint32_t edit_cell = brd_grid_cell_of_col(doc, row, del_pos);
+
     BrdLine *line = brd_doc_line(doc, row);
 
-    uint32_t del_pos = (uint32_t)(col - count);
     uint32_t del_len = 0;
     uint8_t *del_text = brd_gap_extract(line->gap, del_pos, (uint32_t)col, &del_len);
     brd_gap_delete(line->gap, del_pos, (uint32_t)count);
     brd_gap_shrink(doc->pool, line->gap);
     line = brd_doc_line(doc, row);
-    touch_active_line(line);
     escapes_sub(doc, count_escapes_in(del_text, del_len));
     doc->content_version++;
-    cells_bump(doc, row, 0);
+    int64_t delta = cells_after_edit(doc, row, edit_cell, del_pos,
+                                     del_text, del_len, 0);
+    line = brd_doc_line(doc, row);
+    line->cells = (uint32_t)((int64_t)cells_before + delta);
+    line->flags &= (uint8_t)~BRD_LF_CELLS_STALE;
+    brd_grid_note_edit(doc, row, del_pos, del_len, 0, delta);
+    cells_publish(doc, row);
 
     *new_col = col - count;
     ei->col  = col - count;
@@ -785,16 +922,24 @@ void brd_doc_delete_fwd(BrdDoc *doc, int row, int col, int count,
     if (count < 1) count = 1;
     if (col + count > (int)len) count = (int)len - col;
 
+    uint32_t cells_before = brd_grid_line_cells(doc, row);
+    uint32_t edit_cell = brd_grid_cell_of_col(doc, row, (uint32_t)col);
+
     uint32_t del_len = 0;
     uint8_t *del_text = brd_gap_extract(line->gap, (uint32_t)col,
                                         (uint32_t)(col + count), &del_len);
     brd_gap_delete(line->gap, (uint32_t)col, (uint32_t)count);
     brd_gap_shrink(doc->pool, line->gap);
     line = brd_doc_line(doc, row);
-    touch_active_line(line);
     escapes_sub(doc, count_escapes_in(del_text, del_len));
     doc->content_version++;
-    cells_bump(doc, row, 0);
+    int64_t delta = cells_after_edit(doc, row, edit_cell, (uint32_t)col,
+                                     del_text, del_len, 0);
+    line = brd_doc_line(doc, row);
+    line->cells = (uint32_t)((int64_t)cells_before + delta);
+    line->flags &= (uint8_t)~BRD_LF_CELLS_STALE;
+    brd_grid_note_edit(doc, row, (uint32_t)col, del_len, 0, delta);
+    cells_publish(doc, row);
     ei->delta_cols = -count;
 
     brd_history_push(doc->pool, &doc->hist,
@@ -1090,6 +1235,8 @@ static bool insert_range_content(BrdDoc *doc, int row, uint32_t col,
     BrdLine *line = brd_doc_line(doc, row);   /* re-read: pool may move */
     touch_active_line(line);
     if (n > 1) line->eol = pieces[0].eol;
+    escapes_add(doc, added);
+    doc->content_version++;
     cells_bump(doc, row, cells_walk(pieces[0].text, pieces[0].len));
     for (uint32_t i = 1; i < n; i++)
         cells_bump(doc, row + (int)i, cells_walk(pieces[i].text, pieces[i].len)
@@ -1097,8 +1244,6 @@ static bool insert_range_content(BrdDoc *doc, int row, uint32_t col,
 
     free(gaps);
     free(tail);
-    escapes_add(doc, added);
-    doc->content_version++;
     *out_rows    = n - 1;
     /* caret lands after the pasted text; the displaced tail trails it */
     *out_end_col = (n == 1) ? (int)(col + pieces[0].len)
@@ -1602,11 +1747,13 @@ bool brd_doc_undo(BrdDoc *doc, BrdEditInfo *ei, int *new_row, int *new_col,
         return false;
     }
 
+    uint32_t cells_before = brd_grid_line_cells(doc, op.row);
+    uint32_t edit_cell = brd_grid_cell_of_col(doc, op.row, (uint32_t)op.col);
+
     BrdLine *line = brd_doc_line(doc, op.row);
     uint32_t plen = 0;
     uint8_t *txt = payload_copy(&op, &plen);
     bool inserts = op.type == BRD_OP_DELETE_FWD || op.type == BRD_OP_DELETE_BACK;
-    uint32_t added = inserts && txt ? cells_walk(txt, plen) : 0;
 
     switch (op.type) {
     case BRD_OP_INSERT:
@@ -1626,13 +1773,27 @@ bool brd_doc_undo(BrdDoc *doc, BrdEditInfo *ei, int *new_row, int *new_col,
     case BRD_OP_INSERT_RANGE:
         break;   /* handled above; unreachable here */
     }
-    free(txt);
-
-    line = brd_doc_line(doc, op.row);
-    touch_active_line(line);
     doc->content_version++;
-    cells_bump(doc, op.row, added);
-    *new_row = op.caret_row_before;
+    uint32_t old_len = inserts ? 0 : op.text_len;
+    uint32_t new_len = inserts ? plen : 0;
+    bool exact = txt != NULL && (op.text_len == 0 || plen == op.text_len);
+    if (exact) {
+        int64_t delta = cells_after_edit(doc, op.row, edit_cell,
+                                         (uint32_t)op.col,
+                                         old_len ? txt : NULL, old_len,
+                                         new_len);
+        line = brd_doc_line(doc, op.row);
+        line->cells = (uint32_t)((int64_t)cells_before + delta);
+        line->flags &= (uint8_t)~BRD_LF_CELLS_STALE;
+        brd_grid_note_edit(doc, op.row, (uint32_t)op.col, old_len, new_len,
+                           delta);
+        cells_publish(doc, op.row);
+    } else {
+        line = brd_doc_line(doc, op.row);
+        touch_active_line(line);
+        cells_bump(doc, op.row, 0);
+    }
+    free(txt);    *new_row = op.caret_row_before;
     *new_col = op.caret_col_before;
 
     *ei = (BrdEditInfo){
@@ -1803,11 +1964,13 @@ bool brd_doc_redo(BrdDoc *doc, BrdEditInfo *ei, int *new_row, int *new_col,
         return false;
     }
 
+    uint32_t cells_before = brd_grid_line_cells(doc, op.row);
+    uint32_t edit_cell = brd_grid_cell_of_col(doc, op.row, (uint32_t)op.col);
+
     BrdLine *line = brd_doc_line(doc, op.row);
     uint32_t plen = 0;
     uint8_t *txt = payload_copy(&op, &plen);
     bool inserts = op.type == BRD_OP_INSERT;
-    uint32_t added = inserts && txt ? cells_walk(txt, plen) : 0;
 
     switch (op.type) {
     case BRD_OP_INSERT:
@@ -1827,13 +1990,27 @@ bool brd_doc_redo(BrdDoc *doc, BrdEditInfo *ei, int *new_row, int *new_col,
     case BRD_OP_INSERT_RANGE:
         break;   /* handled above; unreachable here */
     }
-    free(txt);
-
-    line = brd_doc_line(doc, op.row);
-    touch_active_line(line);
     doc->content_version++;
-    cells_bump(doc, op.row, added);
-    *new_row = op.caret_row_after;
+    uint32_t old_len = inserts ? 0 : op.text_len;
+    uint32_t new_len = inserts ? plen : 0;
+    bool exact = txt != NULL && (op.text_len == 0 || plen == op.text_len);
+    if (exact) {
+        int64_t delta = cells_after_edit(doc, op.row, edit_cell,
+                                         (uint32_t)op.col,
+                                         old_len ? txt : NULL, old_len,
+                                         new_len);
+        line = brd_doc_line(doc, op.row);
+        line->cells = (uint32_t)((int64_t)cells_before + delta);
+        line->flags &= (uint8_t)~BRD_LF_CELLS_STALE;
+        brd_grid_note_edit(doc, op.row, (uint32_t)op.col, old_len, new_len,
+                           delta);
+        cells_publish(doc, op.row);
+    } else {
+        line = brd_doc_line(doc, op.row);
+        touch_active_line(line);
+        cells_bump(doc, op.row, 0);
+    }
+    free(txt);    *new_row = op.caret_row_after;
     *new_col = op.caret_col_after;
 
     *ei = (BrdEditInfo){

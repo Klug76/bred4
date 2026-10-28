@@ -6,6 +6,7 @@
 #include "core/brd_grid.h"
 #include "core/brd_eaw.h"
 #include "core/brd_sesc.h"
+#include "core/brd_wrap.h"
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
@@ -57,19 +58,24 @@ typedef struct {
     uint32_t first_cl;   /* index of the first slice cluster            */
     uint32_t cl_count;
     uint8_t  slot;
+    BrdTextLayout *layout; /* shaped once per row-cache lifetime (device-
+                            * independent), released on invalidation */
 } RowSegment;
 
 typedef struct {
     int      row;
     bool     valid;
     bool     invis;
-    int32_t  h_scroll;
+    int32_t  slice_first;   /* first cell of the built window (h_scroll
+                             * in plain mode, the visual row start in wrap) */
     uint32_t span_cells;
+    uint32_t margin;        /* slice margin cells the layout was built with */
     uint32_t version;
     uint32_t font_version;
     uint32_t line_len;
     uint32_t line_cells;
     bool     covers_end;   /* the slice includes the line's last cluster */
+    bool     all_simple;   /* map window: every cluster 1 cell / 1 glyph */
     uint32_t doc_id;    /* not the pointer: malloc recycles addresses */
     const BrdDoc *doc;
 
@@ -83,7 +89,7 @@ typedef struct {
     uint32_t         seg_count, seg_cap;
 
     uint32_t         far_col;   /* last out-of-slice column looked up    */
-    float            far_x;     /* its exact line-relative px            */
+    float            far_x;     /* its exact window-relative px          */
 } RowCache;
 
 struct EditRenderer {
@@ -114,6 +120,8 @@ struct EditRenderer {
 };
 
 /* ── small helpers ─────────────────────────────────────────────────── */
+
+static void row_cache_release_layouts(RowCache *c);
 
 static bool grow(void **p, uint32_t *cap, uint32_t need, size_t elem)
 {
@@ -146,11 +154,12 @@ static float gutter_w_on(const EditRenderer *r, const BrdDoc *doc)
     return r->show_gutter ? gutter_w(r, doc) : 0.0f;
 }
 
-/* Client x where span coordinates (cells from the line start) begin. */
+/* Client x where the text area starts. Span coordinates are relative to
+ * the rendered window's first cell (h_scroll or the wrapped row start),
+ * so h_scroll is not part of the origin. */
 static float origin_x(const EditRenderer *r, const BrdView *view)
 {
-    return gutter_w_on(r, view->doc) + PAD_LEFT_PX
-         - (float)view->h_scroll * r->cell_w;
+    return gutter_w_on(r, view->doc) + PAD_LEFT_PX;
 }
 
 static uint32_t viewport_cells(const EditRenderer *r, const BrdDoc *doc)
@@ -280,52 +289,81 @@ static void rebuild_fonts(EditRenderer *r)
                 win_log_prof_ms(ptc));
     r->font_version++;
 
-    for (int i = 0; i < CACHE_SLOTS; i++)
+    for (int i = 0; i < CACHE_SLOTS; i++) {
+        row_cache_release_layouts(&r->rows[i]);
         r->rows[i].valid = false;
+    }
 }
 
 /* prof (BRED4_PROFILE): per-frame row-rebuild accumulators, reset by paint */
 static uint32_t prof_rows_built;
 static double   prof_rows_ms;
 
-static RowCache *ensure_row_cache(EditRenderer *r, const BrdView *view, int row)
+static void row_cache_release_layouts(RowCache *c)
+{
+    for (uint32_t i = 0; i < c->seg_count; i++) {
+        if (c->segs[i].layout) {
+            brd_dw_text_layout_release(c->segs[i].layout);
+            c->segs[i].layout = NULL;
+        }
+    }
+    c->seg_count = 0;
+}
+
+static RowCache *ensure_row_cache_at(EditRenderer *r, const BrdView *view,
+                                     int row, uint32_t first, uint32_t span,
+                                     uint32_t margin, bool have_seed,
+                                     uint32_t seed_cell, uint32_t seed_byte,
+                                     uint32_t slot)
 {
     if (row < 0 || row >= view->doc->line_count) return NULL;
-    RowCache *c = &r->rows[(uint32_t)row % CACHE_SLOTS];
+    /* the slot follows the SCREEN position: all visual rows of one
+     * wrapped logical line share `row`, so keying the cache by the
+     * logical row made every wrapped row evict the others and each
+     * repaint rebuilt the whole viewport */
+    RowCache *c = &r->rows[slot % CACHE_SLOTS];
     if (c->valid && c->row == row && c->invis == view->show_invisibles
         && c->doc == view->doc
         && c->doc_id == view->doc->doc_id
-        && c->h_scroll == view->h_scroll
-        && c->span_cells == viewport_cells(r, view->doc)
+        && c->slice_first == (int32_t)first
+        && c->span_cells == span
+        && c->margin == margin
         && c->version == view->doc->content_version
         && c->font_version == r->font_version)
         return c;
+
+    row_cache_release_layouts(c);
 
     LARGE_INTEGER ptc = { 0 };
     bool prof = win_log_prof() != 0;
     if (prof) QueryPerformanceCounter(&ptc);
 
-    uint32_t first     = view->h_scroll > 0 ? (uint32_t)view->h_scroll : 0;
-    uint32_t span      = viewport_cells(r, view->doc);
-
-    BrdDeriv *d = brd_grid_ensure_map(view->doc, row, first, span);
+    /* A wrapped row's start is a known cluster boundary: seed the window
+     * build there instead of scanning the line prefix (every visible row
+     * of one long line would otherwise rebuild the same map). */
+    BrdDeriv *d = have_seed
+        ? brd_grid_ensure_map_seeded(view->doc, row, first, span,
+                                     seed_cell, seed_byte)
+        : brd_grid_ensure_map(view->doc, row, first, span);
     if (!d) return NULL;
 
     BrdLineBytes lb = brd_doc_line_bytes(view->doc, row);
     uint32_t off = 0, len = 0;
-    brd_grid_slice(d, first, span, SLICE_MARGIN_CELLS, &off, &len);
+    brd_grid_slice(d, first, span, margin, &off, &len);
 
     c->row          = row;
     c->invis        = view->show_invisibles;
     c->doc          = view->doc;
     c->doc_id       = view->doc->doc_id;
-    c->h_scroll     = view->h_scroll;
+    c->slice_first  = (int32_t)first;
     c->span_cells   = span;
+    c->margin       = margin;
     c->version      = view->doc->content_version;
     c->font_version = r->font_version;
     c->line_len     = lb.len;
     c->line_cells   = brd_grid_line_cells(view->doc, row);
     c->covers_end   = off + len == lb.len;
+    c->all_simple   = d->all_simple;
     c->valid        = false;
 
     if (len == 0 || d->count == 0) {
@@ -374,7 +412,11 @@ static RowCache *ensure_row_cache(EditRenderer *r, const BrdView *view, int row)
     for (uint32_t i = 0; i < n; i++) {
         c->spans[i].byte_off = ents[i].byte_off;
         c->spans[i].byte_len = ents[i].byte_len;
-        c->spans[i].left     = (float)ents[i].first_cell * r->cell_w;
+        /* window-relative, in double: the absolute cell of a row deep in
+         * a mega line is millions of px, where a float step is a pixel —
+         * glyphs of one row would land on different sub-pixels */
+        c->spans[i].left     = (float)(((double)ents[i].first_cell
+                                        - (double)first) * (double)r->cell_w);
         c->spans[i].width    = (float)ents[i].cells * r->cell_w;
         c->spans[i].cells    = ents[i].cells;
         c->spans[i].pad      = 0;
@@ -387,6 +429,7 @@ static RowCache *ensure_row_cache(EditRenderer *r, const BrdView *view, int row)
         c->segs[0].first_cl = 0;
         c->segs[0].cl_count = n;
         c->segs[0].slot     = FONT_BASE;
+        c->segs[0].layout   = NULL;
     } else {
         /* segments: contiguous runs of clusters in the same font */
         c->seg_count = 0;
@@ -407,6 +450,7 @@ static RowCache *ensure_row_cache(EditRenderer *r, const BrdView *view, int row)
             seg->first_cl = i;
             seg->cl_count = j - i + 1;
             seg->slot     = slot;
+            seg->layout   = NULL;
 
             i = j + 1;
         }
@@ -444,6 +488,16 @@ static RowCache *ensure_row_cache(EditRenderer *r, const BrdView *view, int row)
     return c;
 }
 
+/* Plain (non-wrap) row window: the horizontal scroll position. */
+static RowCache *ensure_row_cache(EditRenderer *r, const BrdView *view, int row)
+{
+    uint32_t first = view->h_scroll > 0 ? (uint32_t)view->h_scroll : 0;
+    return ensure_row_cache_at(r, view, row, first,
+                               viewport_cells(r, view->doc),
+                               SLICE_MARGIN_CELLS, false, 0, 0,
+                               (uint32_t)row);
+}
+
 /* ── frame ─────────────────────────────────────────────────────────── */
 
 static void fill_draw_cl(EditRenderer *r, RowCache *c, RowSegment *s)
@@ -465,14 +519,20 @@ static void fill_draw_cl(EditRenderer *r, RowCache *c, RowSegment *s)
     }
 }
 
-static BrdTextLayout *make_seg_layout(EditRenderer *r, RowCache *c,
-                                      RowSegment *seg)
+/* Shaped layout of one segment, built once per row-cache lifetime: the
+ * layout is device-independent, and recreating it on every frame made a
+ * wrapped viewport of a long line pay the full shaping cost per repaint
+ * (a caret move repaints the whole client area). */
+static BrdTextLayout *seg_layout(EditRenderer *r, RowCache *c,
+                                 RowSegment *seg)
 {
+    if (seg->layout) return seg->layout;
     BrdTextLayout *layout = NULL;
     if (FAILED(brd_dw_create_text_layout(
             r->dw, c->u16 + seg->u16_off, seg->u16_len,
             r->fmt[seg->slot], (float)r->width, r->line_h, &layout)))
         return NULL;
+    seg->layout = layout;
     return layout;
 }
 
@@ -489,16 +549,16 @@ static void draw_row(EditRenderer *r, const BrdView *view, RowCache *c,
         RowSegment *seg = &c->segs[s];
         if (seg->cl_count == 0) continue;
         fill_draw_cl(r, c, seg);
-        BrdTextLayout *layout = make_seg_layout(r, c, seg);
+        BrdTextLayout *layout = seg_layout(r, c, seg);
         if (!layout) continue;
         brd_dw_draw_grid_text(r->rt, layout, x0, row_baseline,
                               r->brush_text, r->brush_dim,
-                              r->draw_cl, seg->cl_count, r->cell_w);
-        brd_dw_text_layout_release(layout);
+                              r->draw_cl, seg->cl_count, r->cell_w,
+                              c->all_simple);
     }
 }
 
-/* Line-relative px of a byte column. In-span columns resolve from the
+/* Window-relative px of the line end. In-span columns resolve from the
  * map spans; beyond the line end, the last map span wins when the slice
  * reaches the line's last cluster, else the whole-line cell count stands
  * in (the map only covers a viewport window there). */
@@ -507,7 +567,8 @@ static float line_end_x(const EditRenderer *r, const RowCache *c)
     if (c->covers_end && c->span_count > 0)
         return c->spans[c->span_count - 1].left
              + c->spans[c->span_count - 1].width;
-    return (float)c->line_cells * r->cell_w;
+    return (float)(((double)c->line_cells - (double)c->slice_first)
+                   * (double)r->cell_w);
 }
 
 static float row_col_x(EditRenderer *r, const BrdView *view, int row,
@@ -529,7 +590,8 @@ static float row_col_x(EditRenderer *r, const BrdView *view, int row,
     if (c->far_col == col) return c->far_x;
     uint32_t cell = brd_grid_cell_of_col(view->doc, row, col);
     c->far_col = col;
-    c->far_x   = (float)cell * r->cell_w;
+    c->far_x   = (float)(((double)cell - (double)c->slice_first)
+                         * (double)r->cell_w);
     return c->far_x;
 }
 
@@ -566,47 +628,154 @@ static void draw_eol_markers(EditRenderer *r, const BrdView *view,
     }
     brd_dw_draw_grid_text(r->rt, layout, x,
                           top_y + r->font_ascent[FONT_BASE],
-                          r->brush_dim, NULL, cl, n, r->cell_w);
+                          r->brush_dim, NULL, cl, n, r->cell_w, false);
     brd_dw_text_layout_release(layout);
 }
 
 /* Gutter: filled band + right-aligned 1-based line numbers. Painted
- * after the text so glyphs scrolled under it stay covered. */
-static void draw_gutter(EditRenderer *r, const BrdView *view,
-                        int first_row, int last_row)
+ * after the text so glyphs scrolled under it stay covered. Wrapped rows
+ * keep the number on the line's first visual row only. */
+static void draw_gutter_band(EditRenderer *r, const BrdView *view)
 {
     float gw = gutter_w_on(r, view->doc);
     if (gw <= 0.0f) return;
     brd_d2d_target_fill_rect(r->rt, 0.0f, 0.0f, gw, (float)r->height,
                              r->brush_gutter);
+}
 
+static void draw_gutter_number(EditRenderer *r, const BrdView *view,
+                               int line, float top_y)
+{
+    float gw = gutter_w_on(r, view->doc);
+    if (gw <= 0.0f) return;
     WCHAR num[16];
     BrdGlyphCluster cl[16];
-    for (int row = first_row; row < last_row; row++) {
-        int len = swprintf(num, 16, L"%d", row + 1);
-        if (len <= 0) continue;
-        for (int i = 0; i < len; i++) {
-            cl[i].text_pos = (uint32_t)i;
-            cl[i].left     = (float)i * r->cell_w;
-            cl[i].cols     = 1;
-            cl[i].comp_cells = NULL;
-            cl[i].comp_u16   = NULL;
-            cl[i].comp_count = 0;
-        }
-        BrdTextLayout *layout = NULL;
-        if (FAILED(brd_dw_create_text_layout(r->dw, num, (uint32_t)len,
-                                             r->fmt[FONT_BASE], gw,
-                                             r->line_h, &layout)))
-            continue;
-        float top_y = PAD_TOP_PX
-                    + (float)(row - view->v_scroll) * r->line_h;
-        brd_dw_draw_grid_text(r->rt, layout,
-                              gw - ((float)len + 1.0f) * r->cell_w,
-                              top_y + r->font_ascent[FONT_BASE],
-                              r->brush_dim, NULL, cl, (uint32_t)len,
-                              r->cell_w);
-        brd_dw_text_layout_release(layout);
+    int len = swprintf(num, 16, L"%d", line + 1);
+    if (len <= 0) return;
+    for (int i = 0; i < len; i++) {
+        cl[i].text_pos = (uint32_t)i;
+        cl[i].left     = (float)i * r->cell_w;
+        cl[i].cols     = 1;
+        cl[i].comp_cells = NULL;
+        cl[i].comp_u16   = NULL;
+        cl[i].comp_count = 0;
     }
+    BrdTextLayout *layout = NULL;
+    if (FAILED(brd_dw_create_text_layout(r->dw, num, (uint32_t)len,
+                                         r->fmt[FONT_BASE], gw,
+                                         r->line_h, &layout)))
+        return;
+    brd_dw_draw_grid_text(r->rt, layout,
+                          gw - ((float)len + 1.0f) * r->cell_w,
+                          top_y + r->font_ascent[FONT_BASE],
+                          r->brush_dim, NULL, cl, (uint32_t)len,
+                          r->cell_w, false);
+    brd_dw_text_layout_release(layout);
+}
+
+/* ── wrap view helpers ──────────────────────────────────────────────── */
+
+static bool view_wrap(const BrdView *view)
+{
+    return view->wrap && view->wrap_state != NULL;
+}
+
+/* Content cell of the caret on its logical line. */
+static uint32_t caret_cell_of(const BrdView *view)
+{
+    if (view->sel_mode == BRD_SEL_BLOCK)
+        return view->caret_cell > 0 ? (uint32_t)view->caret_cell : 0u;
+    return brd_grid_cell_of_col(view->doc, view->caret_row,
+                                (uint32_t)view->caret_col);
+}
+
+/* Visual row holding the caret (wrap mode). */
+static int64_t wrap_caret_vrow(const BrdView *view)
+{
+    BrdWrapAffinity aff = view->caret_affinity == BRD_WRAP_AFFINITY_END
+        ? BRD_WRAP_AFFINITY_END : BRD_WRAP_AFFINITY_START;
+    return (int64_t)brd_wrap_cell_to_visual(view->wrap_state, view->doc,
+                                            view->caret_row,
+                                            caret_cell_of(view), aff);
+}
+
+/* Row cache of one visual row; span 0 is an empty wrapped row. */
+static RowCache *wrap_row_cache(EditRenderer *r, const BrdView *view,
+                                const BrdWrapRow *wr, int64_t vrow)
+{
+    return ensure_row_cache_at(r, view, wr->line, wr->start_cell,
+                               wr->end_cell - wr->start_cell, 0,
+                               true, wr->start_cell, wr->start_byte,
+                               vrow < 0 ? 0u : (uint32_t)vrow);
+}
+
+/* End-of-document marker: a dim hollow square after the last line's
+ * content and its EOL arrows (on the line's last visual row in wrap). */
+static void draw_eof_square(EditRenderer *r, float x, float top_y)
+{
+    if (x >= (float)r->width) return;
+    static const WCHAR k_eof_cp = 0x25A1;    /* WHITE SQUARE */
+    BrdTextLayout *layout = NULL;
+    if (FAILED(brd_dw_create_text_layout(r->dw, &k_eof_cp, 1,
+                                         r->fmt[FONT_SYMBOL],
+                                         (float)r->width, r->line_h,
+                                         &layout)))
+        return;
+    BrdGlyphCluster cl;
+    cl.text_pos = 0;
+    cl.left     = 0.0f;
+    cl.cols     = 1;
+    cl.dim      = 0;
+    cl.pad[0] = cl.pad[1] = cl.pad[2] = 0;
+    cl.comp_cells = NULL;
+    cl.comp_u16   = NULL;
+    cl.comp_count = 0;
+    brd_dw_draw_grid_text(r->rt, layout, x, top_y, r->brush_dim, NULL, &cl,
+                          1, r->cell_w, false);
+    brd_dw_text_layout_release(layout);
+}
+
+static void draw_eof_marker(EditRenderer *r, const BrdView *view,
+                            int64_t first_v, int64_t last_v, bool wrap)
+{
+    if (!view->show_invisibles || view->doc->line_count == 0) return;
+    int last = view->doc->line_count - 1;
+
+    if (!wrap) {
+        if (last < first_v || last > last_v + 1) return;
+        float x = origin_x(r, view);
+        BrdLine *line = brd_doc_line(view->doc, last);
+        RowCache *c = ensure_row_cache(r, view, last);
+        uint32_t marks = 0;
+        if (c && line) {
+            if (line->eol == BRD_EOL_LF || line->eol == BRD_EOL_CRLF) marks++;
+            if (line->eol == BRD_EOL_CR || line->eol == BRD_EOL_CRLF) marks++;
+            x += row_col_x(r, view, last, c, c->line_len)
+               + (float)marks * r->cell_w;
+        }
+        draw_eof_square(r, x, PAD_TOP_PX
+                        + (float)(last - first_v) * r->line_h
+                        + r->font_ascent[FONT_BASE]);
+        return;
+    }
+
+    if (!brd_wrap_ensure_line(view->wrap_state, view->doc, last)) return;
+    int64_t lr = (int64_t)brd_wrap_line_first_row(view->wrap_state, last)
+               + (int64_t)brd_wrap_line_rows(view->wrap_state, last) - 1;
+    if (lr < first_v || lr > last_v) return;
+    BrdWrapRow wr;
+    if (!brd_wrap_visual_to_row(view->wrap_state, view->doc, lr, &wr)) return;
+    RowCache *c = wrap_row_cache(r, view, &wr, lr);
+    if (!c) return;
+    BrdLine *line = brd_doc_line(view->doc, last);
+    uint32_t marks = 0;
+    if (line->eol == BRD_EOL_LF || line->eol == BRD_EOL_CRLF) marks++;
+    if (line->eol == BRD_EOL_CR || line->eol == BRD_EOL_CRLF) marks++;
+    float x = origin_x(r, view)
+            + row_col_x(r, view, last, c, c->line_len)
+            + (float)marks * r->cell_w;
+    draw_eof_square(r, x, PAD_TOP_PX + (float)(lr - first_v) * r->line_h
+                        + r->font_ascent[FONT_BASE]);
 }
 
 /* ── frame fills ────────────────────────────────────────────────────── */
@@ -631,20 +800,44 @@ static float row_top_y(const EditRenderer *r, const BrdView *view, int row)
 static void caret_geom(EditRenderer *r, const BrdView *view,
                        float *out_x, float *out_w)
 {
+    *out_x = 0.0f;
+    *out_w = 0.0f;
     if (view->sel_mode == BRD_SEL_BLOCK) {
-        *out_x = origin_x(r, view) + (float)view->caret_cell * r->cell_w;
+        *out_x = origin_x(r, view)
+               + ((float)view->caret_cell - (float)view->h_scroll) * r->cell_w;
         *out_w = r->cell_w;
         return;
     }
-    RowCache *c = ensure_row_cache(r, view, view->caret_row);
-    if (!c) { *out_x = 0.0f; *out_w = 0.0f; return; }
-    float x = origin_x(r, view) + row_col_x(r, view, view->caret_row, c,
-                                           (uint32_t)view->caret_col);
+    RowCache *c = NULL;
+    float x_lo = 0.0f, x_hi = 0.0f;
+    bool bounded = false;
+    if (view_wrap(view)) {
+        BrdWrapRow wr;
+        int64_t vrow = wrap_caret_vrow(view);
+        if (!brd_wrap_visual_to_row(view->wrap_state, view->doc, vrow, &wr))
+            return;
+        c = wrap_row_cache(r, view, &wr, vrow);
+        if (!c) return;
+        /* the caret must stay inside its visual row */
+        x_lo = gutter_w_on(r, view->doc) + PAD_LEFT_PX;
+        x_hi = x_lo + (float)(wr.end_cell - wr.start_cell) * r->cell_w;
+        bounded = true;
+    } else {
+        c = ensure_row_cache(r, view, view->caret_row);
+    }
+    if (!c) return;
+    float x0 = origin_x(r, view);
+    float x = x0 + row_col_x(r, view, view->caret_row, c,
+                             (uint32_t)view->caret_col);
+    if (bounded) {
+        if (x < x_lo) x = x_lo;
+        if (x > x_hi) x = x_hi;
+    }
     uint32_t next = brd_grid_col_step(c->spans, c->span_count, c->line_len,
                                       (uint32_t)view->caret_col, +1);
     *out_x = x;
     *out_w = next > (uint32_t)view->caret_col
-        ? origin_x(r, view) + row_col_x(r, view, view->caret_row, c, next) - x
+        ? x0 + row_col_x(r, view, view->caret_row, c, next) - x
         : 0.0f;
 }
 
@@ -664,18 +857,31 @@ static uint32_t compute_fills(EditRenderer *r, const BrdView *view,
                               BrdFillRect *out, uint32_t cap)
 {
     uint32_t n = 0;
-    int first_row = view->v_scroll;
-    int last_row  = first_row + (int)viewport_rows(r);
-    if (last_row > view->doc->line_count)
-        last_row = view->doc->line_count;
+    bool wrap = view_wrap(view);
+    int32_t vrows = (int32_t)viewport_rows(r);
+    int64_t first_v = view->v_scroll;
+    if (wrap) {
+        /* the estimate undercounts until measured (see d2d_paint_rows) */
+        BrdWrapRow top;
+        brd_wrap_visual_to_row(view->wrap_state, view->doc, first_v, &top);
+    }
+    int64_t total = wrap ? (int64_t)brd_wrap_total_rows(view->wrap_state)
+                         : (int64_t)view->doc->line_count;
+    int64_t last_v = first_v + vrows;
+    if (last_v > total) last_v = total;
+
     float gw = gutter_w_on(r, view->doc);
-    bool caret_on = view->caret_row >= first_row
-                 && view->caret_row <= first_row + (int)viewport_rows(r);
+
+    int64_t caret_v = wrap ? wrap_caret_vrow(view)
+                           : (int64_t)view->caret_row;
+    bool caret_on = caret_v >= first_v && caret_v < first_v + vrows;
+    float caret_y = PAD_TOP_PX + (float)(caret_v - first_v) * r->line_h;
 
     float cx = 0.0f, cwd = 0.0f;
     bool caret_x_on = false;
     if (caret_on) {
         caret_geom(r, view, &cx, &cwd);
+        /* a caret scrolled out to the left of the window stays hidden */
         caret_x_on = cx >= gw + PAD_LEFT_PX;
         if (caret_x_on && cx + cwd > (float)r->width) {
             caret_x_on = false;
@@ -697,45 +903,87 @@ static uint32_t compute_fills(EditRenderer *r, const BrdView *view,
 
     if (view->show_crosshair && caret_on) {
         push_fill(out, cap, &n, BRD_FILL_XHAIR_ROW, view->caret_row,
-                  gw, row_top_y(r, view, view->caret_row),
-                  (float)r->width - gw, r->line_h);
+                  gw, caret_y, (float)r->width - gw, r->line_h);
         if (caret_x_on)
             push_fill(out, cap, &n, BRD_FILL_XHAIR_COL, view->caret_row,
                       cx, 0.0f, r->cell_w, (float)r->height);
     }
 
     if (view->has_selection && view->sel_mode == BRD_SEL_STREAM) {
-        /* per-row: the covered columns of each row plus its EOL zone,
-         * not to the viewport edge (VS Code style) */
-        int r0 = view->sel_row0 >= first_row ? view->sel_row0 : first_row;
-        int r1 = view->sel_row1 < last_row ? view->sel_row1 : last_row - 1;
-        for (int row = r0; row <= r1; row++) {
-            RowCache *c = ensure_row_cache(r, view, row);
-            if (!c) continue;
-            uint32_t c0 = row == view->sel_row0
-                        ? (uint32_t)view->sel_col0 : 0u;
-            uint32_t c1 = row == view->sel_row1
-                        ? (uint32_t)view->sel_col1 : c->line_len;
-            bool eol_included = row < view->sel_row1;
-            float xa = origin_x(r, view) + row_col_x(r, view, row, c, c0);
-            float xb = origin_x(r, view) + row_col_x(r, view, row, c, c1);
-            if (view->show_invisibles && eol_included) {
-                BrdLine *line = brd_doc_line(view->doc, row);
-                uint32_t marks = 0;
-                if (line->eol == BRD_EOL_LF || line->eol == BRD_EOL_CRLF)
-                    marks++;
-                if (line->eol == BRD_EOL_CR || line->eol == BRD_EOL_CRLF)
-                    marks++;
-                xb += (float)marks * r->cell_w;
+        if (!wrap) {
+            /* per-row: the covered columns of each row plus its EOL zone,
+             * not to the viewport edge (VS Code style) */
+            int r0 = view->sel_row0 >= first_v ? view->sel_row0
+                                               : (int)first_v;
+            int r1 = view->sel_row1 < (int)last_v ? view->sel_row1
+                                                  : (int)last_v - 1;
+            for (int row = r0; row <= r1; row++) {
+                RowCache *c = ensure_row_cache(r, view, row);
+                if (!c) continue;
+                uint32_t c0 = row == view->sel_row0
+                            ? (uint32_t)view->sel_col0 : 0u;
+                uint32_t c1 = row == view->sel_row1
+                            ? (uint32_t)view->sel_col1 : c->line_len;
+                bool eol_included = row < view->sel_row1;
+                float xa = origin_x(r, view) + row_col_x(r, view, row, c, c0);
+                float xb = origin_x(r, view) + row_col_x(r, view, row, c, c1);
+                if (view->show_invisibles && eol_included) {
+                    BrdLine *line = brd_doc_line(view->doc, row);
+                    uint32_t marks = 0;
+                    if (line->eol == BRD_EOL_LF || line->eol == BRD_EOL_CRLF)
+                        marks++;
+                    if (line->eol == BRD_EOL_CR || line->eol == BRD_EOL_CRLF)
+                        marks++;
+                    xb += (float)marks * r->cell_w;
+                }
+                if (xb > xa)
+                    push_fill(out, cap, &n, BRD_FILL_SEL, row, xa,
+                              row_top_y(r, view, row), xb - xa, r->line_h);
             }
-            if (xb > xa)
-                push_fill(out, cap, &n, BRD_FILL_SEL, row, xa,
-                          row_top_y(r, view, row), xb - xa, r->line_h);
+        } else {
+            /* every visible visual row: the byte span of the row clipped
+             * by the selection's span on its logical line */
+            for (int64_t v = first_v; v < last_v; v++) {
+                BrdWrapRow wr;
+                if (!brd_wrap_visual_to_row(view->wrap_state, view->doc,
+                                            v, &wr))
+                    break;
+                if (wr.line < view->sel_row0 || wr.line > view->sel_row1)
+                    continue;
+                RowCache *c = wrap_row_cache(r, view, &wr, v);
+                if (!c) continue;
+                uint32_t s0 = wr.line == view->sel_row0
+                            ? (uint32_t)view->sel_col0 : 0u;
+                uint32_t s1 = wr.line == view->sel_row1
+                            ? (uint32_t)view->sel_col1 : c->line_len;
+                uint32_t a0 = wr.start_byte > s0 ? wr.start_byte : s0;
+                uint32_t a1 = wr.end_byte < s1 ? wr.end_byte : s1;
+                if (a0 >= a1) continue;
+                float x0 = origin_x(r, view);
+                float xa = x0 + row_col_x(r, view, wr.line, c, a0);
+                float xb = x0 + row_col_x(r, view, wr.line, c, a1);
+                if (view->show_invisibles && wr.end_byte == c->line_len
+                    && wr.line < view->sel_row1) {
+                    BrdLine *line = brd_doc_line(view->doc, wr.line);
+                    uint32_t marks = 0;
+                    if (line->eol == BRD_EOL_LF || line->eol == BRD_EOL_CRLF)
+                        marks++;
+                    if (line->eol == BRD_EOL_CR || line->eol == BRD_EOL_CRLF)
+                        marks++;
+                    xb += (float)marks * r->cell_w;
+                }
+                if (xb > xa)
+                    push_fill(out, cap, &n, BRD_FILL_SEL, wr.line, xa,
+                              PAD_TOP_PX + (float)(v - first_v) * r->line_h,
+                              xb - xa, r->line_h);
+            }
         }
-    } else if (view->has_selection && view->sel_mode == BRD_SEL_BLOCK) {
-        int r0 = view->blk_r0 >= first_row ? view->blk_r0 : first_row;
-        int r1 = view->blk_r1 < last_row ? view->blk_r1 : last_row - 1;
-        float xa = origin_x(r, view) + (float)view->blk_c0 * r->cell_w;
+    } else if (!wrap && view->has_selection
+               && view->sel_mode == BRD_SEL_BLOCK) {
+        int r0 = view->blk_r0 >= first_v ? view->blk_r0 : (int)first_v;
+        int r1 = view->blk_r1 < (int)last_v ? view->blk_r1 : (int)last_v - 1;
+        float xa = origin_x(r, view)
+                 + ((float)view->blk_c0 - (float)view->h_scroll) * r->cell_w;
         float w  = (float)(view->blk_c1 - view->blk_c0) * r->cell_w;
         for (int row = r0; row <= r1; row++)
             push_fill(out, cap, &n, BRD_FILL_SEL, row, xa,
@@ -747,12 +995,10 @@ static uint32_t compute_fills(EditRenderer *r, const BrdView *view,
                   || (view->overwrite && cwd > 0.0f);
         if (block)
             push_fill(out, cap, &n, BRD_FILL_CARET, view->caret_row,
-                      cx, row_top_y(r, view, view->caret_row),
-                      cwd, r->line_h);
+                      cx, caret_y, cwd, r->line_h);
         else
             push_fill(out, cap, &n, BRD_FILL_CARET, view->caret_row,
-                      cx, row_top_y(r, view, view->caret_row) + 1.0f,
-                      2.0f, r->line_h - 2.0f);
+                      cx, caret_y + 1.0f, 2.0f, r->line_h - 2.0f);
     }
     return n;
 }
@@ -768,11 +1014,19 @@ static void d2d_paint_rows(EditRenderer *r, const BrdView *view)
         prof_rows_ms = 0.0;
     }
 
+    bool wrap = view_wrap(view);
     uint32_t vrows = viewport_rows(r);
-    int first_row = view->v_scroll;
-    int last_row  = first_row + (int)vrows;
-    if (last_row > view->doc->line_count)
-        last_row = view->doc->line_count;
+    int64_t first_v = view->v_scroll;
+    if (wrap) {
+        /* measure the top line before the visible range is bounded: an
+         * estimate undercounts the rows the frame must paint */
+        BrdWrapRow top;
+        brd_wrap_visual_to_row(view->wrap_state, view->doc, first_v, &top);
+    }
+    int64_t total = wrap ? (int64_t)brd_wrap_total_rows(view->wrap_state)
+                         : (int64_t)view->doc->line_count;
+    int64_t last_v = first_v + (int64_t)vrows;
+    if (last_v > total) last_v = total;
 
     brd_d2d_target_begin_draw(r->rt);
     brd_d2d_target_clear(r->rt, COL_BG);
@@ -796,66 +1050,44 @@ static void d2d_paint_rows(EditRenderer *r, const BrdView *view)
                                  r->brush_xhair);
     }
 
-    for (int row = first_row; row < last_row; row++) {
-        RowCache *c = ensure_row_cache(r, view, row);
-        if (!c) continue;
+    for (int64_t v = first_v; v < last_v; v++) {
         /* layout->Draw takes the row top; DWrite adds the line
          * baseline itself (ascent) before DrawGlyphRun */
-        float top_y = PAD_TOP_PX
-                    + (float)(row - view->v_scroll) * r->line_h;
-        draw_row(r, view, c, top_y);
-        if (view->show_invisibles)
-            draw_eol_markers(r, view, c, row, top_y);
-    }
-
-    draw_gutter(r, view, first_row, last_row);
-
-    /* end-of-document marker: dim hollow-square glyph on the row after
-     * the last line's content and its EOL arrows (the trailing empty
-     * line: at the row start). */
-    if (view->show_invisibles && view->doc->line_count > 0) {
-        int last = view->doc->line_count - 1;
-        if (last >= first_row && last <= last_row + 1) {
-            float x = origin_x(r, view);
-            {
-                BrdLine *line = brd_doc_line(view->doc, last);
-                RowCache *c = ensure_row_cache(r, view, last);
-                uint32_t marks = 0;
-                if (c && line) {
-                    if (line->eol == BRD_EOL_LF
-                        || line->eol == BRD_EOL_CRLF) marks++;
-                    if (line->eol == BRD_EOL_CR
-                        || line->eol == BRD_EOL_CRLF) marks++;
-                    x += row_col_x(r, view, last, c, c->line_len)
-                       + (float)marks * r->cell_w;
-                }
-            }
-            if (x < (float)r->width) {
-                static const WCHAR k_eof_cp = 0x25A1;    /* WHITE SQUARE */
-                BrdTextLayout *layout = NULL;
-                if (SUCCEEDED(brd_dw_create_text_layout(
-                        r->dw, &k_eof_cp, 1, r->fmt[FONT_SYMBOL],
-                        (float)r->width, r->line_h, &layout))) {
-                    BrdGlyphCluster cl;
-                    cl.text_pos = 0;
-                    cl.left     = 0.0f;
-                    cl.cols     = 1;
-                    cl.dim      = 0;
-                    cl.pad[0] = cl.pad[1] = cl.pad[2] = 0;
-                    cl.comp_cells = NULL;
-                    cl.comp_u16   = NULL;
-                    cl.comp_count = 0;
-                    float top_y = PAD_TOP_PX
-                                + (float)(last - view->v_scroll) * r->line_h
-                                + r->font_ascent[FONT_BASE];
-                    brd_dw_draw_grid_text(r->rt, layout, x, top_y,
-                                          r->brush_dim, NULL, &cl, 1,
-                                          r->cell_w);
-                    brd_dw_text_layout_release(layout);
-                }
-            }
+        float top_y = PAD_TOP_PX + (float)(v - first_v) * r->line_h;
+        RowCache *c;
+        if (wrap) {
+            BrdWrapRow wr;
+            if (!brd_wrap_visual_to_row(view->wrap_state, view->doc, v, &wr))
+                break;
+            c = wrap_row_cache(r, view, &wr, v);
+            if (!c) continue;
+            draw_row(r, view, c, top_y);
+            if (view->show_invisibles && wr.end_byte == c->line_len)
+                draw_eol_markers(r, view, c, wr.line, top_y);
+        } else {
+            c = ensure_row_cache(r, view, (int)v);
+            if (!c) continue;
+            draw_row(r, view, c, top_y);
+            if (view->show_invisibles)
+                draw_eol_markers(r, view, c, (int)v, top_y);
         }
     }
+
+    draw_gutter_band(r, view);
+    for (int64_t v = first_v; v < last_v; v++) {
+        float top_y = PAD_TOP_PX + (float)(v - first_v) * r->line_h;
+        if (wrap) {
+            BrdWrapRow wr;
+            if (!brd_wrap_visual_to_row(view->wrap_state, view->doc, v, &wr))
+                break;
+            if (wr.row == 0)
+                draw_gutter_number(r, view, wr.line, top_y);
+        } else {
+            draw_gutter_number(r, view, (int)v, top_y);
+        }
+    }
+
+    draw_eof_marker(r, view, first_v, last_v, wrap);
 
     if (view->caret_visible) {
         for (uint32_t i = 0; i < nf; i++) {
@@ -965,10 +1197,13 @@ static void d2d_render_png(EditRenderer *r, const BrdView *view,
     brd_png_canvas_release(png);
 }
 
-static UINT32 d2d_record_row_glyphs(EditRenderer *r, const BrdView *view,
-                                    int row, BrdGlyphPos *out, UINT32 max)
+static UINT32 d2d_record_row_glyphs_at(EditRenderer *r, const BrdView *view,
+                                       int row, uint32_t first,
+                                       uint32_t span, uint32_t margin,
+                                       BrdGlyphPos *out, UINT32 max)
 {
-    RowCache *c = ensure_row_cache(r, view, row);
+    RowCache *c = ensure_row_cache_at(r, view, row, first, span, margin,
+                                      false, 0, 0, (uint32_t)row);
     if (!c || !out || max == 0) {
         win_log(WIN_LOG_DEBUG, "record row %d: no cache", row);
         return 0;
@@ -987,17 +1222,26 @@ static UINT32 d2d_record_row_glyphs(EditRenderer *r, const BrdView *view,
         RowSegment *seg = &c->segs[s];
         if (seg->cl_count == 0) continue;
         fill_draw_cl(r, c, seg);
-        BrdTextLayout *layout = make_seg_layout(r, c, seg);
+        BrdTextLayout *layout = seg_layout(r, c, seg);
         if (!layout) {
             win_log(WIN_LOG_DEBUG, "record row %d: seg %u no layout", row, s);
             continue;
         }
         n += brd_dw_draw_grid_text_recorded(r->rt, layout, x0,
                                             r->draw_cl, seg->cl_count,
-                                            r->cell_w, out + n, max - n);
-        brd_dw_text_layout_release(layout);
+                                            r->cell_w, c->all_simple,
+                                            out + n, max - n);
     }
     return n;
+}
+
+static UINT32 d2d_record_row_glyphs(EditRenderer *r, const BrdView *view,
+                                    int row, BrdGlyphPos *out, UINT32 max)
+{
+    uint32_t first = view->h_scroll > 0 ? (uint32_t)view->h_scroll : 0;
+    return d2d_record_row_glyphs_at(r, view, row, first,
+                                    viewport_cells(r, view->doc),
+                                    SLICE_MARGIN_CELLS, out, max);
 }
 
 /* ── cursor primitives ─────────────────────────────────────────────── */
@@ -1024,9 +1268,52 @@ static int d2d_pixel_to_col(EditRenderer *r, const BrdView *view,
     return (int)col;
 }
 
+/* Wrap mode: client x -> byte column inside the visual row starting at
+ * `first` and spanning `span` cells; `end_byte` is the row's end, so a
+ * click past the row content lands there. */
+static int d2d_pixel_to_col_slice(EditRenderer *r, const BrdView *view,
+                                  int row, uint32_t vrow, uint32_t first,
+                                  uint32_t span, uint32_t start_byte,
+                                  uint32_t end_byte, float client_x)
+{
+    RowCache *c = ensure_row_cache_at(r, view, row, first, span, 0,
+                                      true, first, start_byte, vrow);
+    if (!c) return 0;
+    float x = client_x - origin_x(r, view);
+    return (int)brd_grid_pixel_to_col(c->spans, c->span_count, x, end_byte);
+}
+
 static int d2d_col_step(EditRenderer *r, const BrdView *view,
                         int row, int col, int dir)
 {
+    if (view_wrap(view)) {
+        uint32_t cell = brd_grid_cell_of_col(view->doc, row, (uint32_t)col);
+        /* resolve the row the caret is DISPLAYED on: at a break with END
+         * affinity that is the row above (the wrap point is its end), so
+         * a left step leaves that row and a right step crosses over */
+        BrdWrapAffinity aff = view->caret_affinity == BRD_WRAP_AFFINITY_END
+            ? BRD_WRAP_AFFINITY_END : BRD_WRAP_AFFINITY_START;
+        uint32_t rrow = brd_wrap_row_of_cell(view->wrap_state, view->doc,
+                                             row, cell, aff);
+        uint64_t vrow = brd_wrap_line_first_row(view->wrap_state, row) + rrow;
+        BrdWrapRow wr;
+        if (!brd_wrap_visual_to_row(view->wrap_state, view->doc,
+                                    (int64_t)vrow, &wr))
+            return col;
+        /* a step left from a continuation row's first cluster belongs to
+         * the previous row: the row slice alone cannot see it */
+        if (dir < 0 && (uint32_t)col == wr.start_byte && wr.start_cell > 0) {
+            BrdDeriv *d = brd_grid_ensure_map(view->doc, row,
+                                              wr.start_cell - 1u, 1u);
+            uint32_t b = d ? brd_grid_cell_to_byte(d, wr.start_cell - 1u)
+                           : UINT32_MAX;
+            if (b != UINT32_MAX) return (int)b;
+        }
+        RowCache *c = wrap_row_cache(r, view, &wr, vrow);
+        if (!c) return col;
+        return (int)brd_grid_col_step(c->spans, c->span_count,
+                                      wr.end_byte, (uint32_t)col, dir);
+    }
     RowCache *c = ensure_row_cache(r, view, row);
     if (!c) return col;
     if (dir < 0 && (uint32_t)col >= c->line_len && c->span_count > 0) {
@@ -1055,6 +1342,21 @@ static float d2d_col_to_x(EditRenderer *r, const BrdView *view,
 {
     if (row >= view->doc->line_count)
         return origin_x(r, view);   /* defensive: rows are clamped upstream */
+    if (view_wrap(view)) {
+        uint32_t cell = brd_grid_cell_of_col(view->doc, row, (uint32_t)col);
+        uint32_t rrow = brd_wrap_row_of_cell(view->wrap_state, view->doc,
+                                             row, cell,
+                                             BRD_WRAP_AFFINITY_START);
+        uint64_t vrow = brd_wrap_line_first_row(view->wrap_state, row) + rrow;
+        BrdWrapRow wr;
+        if (!brd_wrap_visual_to_row(view->wrap_state, view->doc,
+                                    (int64_t)vrow, &wr))
+            return 0.0f;
+        RowCache *c = wrap_row_cache(r, view, &wr, vrow);
+        if (!c) return 0.0f;
+        return origin_x(r, view)
+             + row_col_x(r, view, row, c, (uint32_t)col);
+    }
     RowCache *c = ensure_row_cache(r, view, row);
     if (!c) return 0.0f;
     return origin_x(r, view) + row_col_x(r, view, row, c, (uint32_t)col);
@@ -1088,6 +1390,7 @@ static void d2d_destroy(EditRenderer *r)
     brd_dw_factory_release(r->dw);
     brd_d2d_factory_release(r->d2d);
     for (int i = 0; i < CACHE_SLOTS; i++) {
+        row_cache_release_layouts(&r->rows[i]);
         free(r->rows[i].spans);
         free(r->rows[i].slice_cl);
         free(r->rows[i].u16);
@@ -1142,8 +1445,10 @@ static void d2d_resize(EditRenderer *r, UINT width, UINT height)
     r->height = height;
     if (r->rt)
         brd_d2d_target_resize(r->rt, width, height);
-    for (int i = 0; i < CACHE_SLOTS; i++)
+    for (int i = 0; i < CACHE_SLOTS; i++) {
+        row_cache_release_layouts(&r->rows[i]);
         r->rows[i].valid = false;
+    }
 }
 
 static void d2d_set_dpi(EditRenderer *r, UINT dpi)
@@ -1197,9 +1502,11 @@ static const EditRendererVtbl k_vtbl = {
     d2d_draw,
     d2d_get_geometry,
     d2d_pixel_to_col,
+    d2d_pixel_to_col_slice,
     d2d_col_step,
     d2d_col_to_x,
     d2d_record_row_glyphs,
+    d2d_record_row_glyphs_at,
     d2d_render_png,
     d2d_debug_slice_overflows,
     d2d_debug_slice_overflows_reset,

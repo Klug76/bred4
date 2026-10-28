@@ -37,6 +37,11 @@ HWND win_edit_create(HWND parent, HINSTANCE inst);
  * undercounted). wParam is ignored, lParam unused. */
 #define BRED4WM_SCAN_PUBLISHED (WM_APP + 7)
 
+/* Word wrap is a window-wide toggle (the wrapper pane forwards the
+ * command): the parent applies wParam = TRUE/FALSE to every pane, each
+ * keeping its own layout for its own width. */
+#define BRED4WM_SET_WRAP      (WM_APP + 8)
+
 typedef enum {
     BRED4CMD_NONE = 0,
     BRED4CMD_CHAR_LEFT,
@@ -72,6 +77,7 @@ typedef enum {
     BRED4CMD_OUTDENT,               /* Shift+Tab                          */
     BRED4CMD_TOGGLE_INVISIBLES,     /* Ctrl+Shift+8                       */
     BRED4CMD_TOGGLE_CROSSHAIR,      /* Ctrl+Shift+9                       */
+    BRED4CMD_TOGGLE_WRAP,           /* Alt+Z: window-wide word wrap       */
     BRED4CMD_COPY,
     BRED4CMD_CUT,
     BRED4CMD_PASTE,
@@ -92,6 +98,13 @@ typedef enum {
 void win_edit_exec_command(HWND edit, WinEditCmd cmd, bool extend);
 
 void win_edit_set_doc(HWND edit, BrdDoc *doc);
+
+/* Word wrap for one pane. The command path applies the window-wide state
+ * to every pane; the layout is per pane (its own width in cells). The
+ * caret byte position survives the toggle; the view re-anchors around
+ * it. No-op in preview panes. */
+void win_edit_set_wrap(HWND edit, bool on);
+bool win_edit_get_wrap(HWND edit);
 
 /* Hand a sibling pane's full view state (both-axis scroll, caret,
  * selection, drag anchors) over to dst; dst keeps its display settings
@@ -168,6 +181,12 @@ void win_edit_debug_tab(HWND edit, bool shift);
 
 /* Current sticky vertical goal cell. */
 int32_t win_edit_debug_goal(HWND edit);
+
+/* Wrap diagnostics: pane width in cells, total visual rows, and the
+ * caret's visual row (-1 when wrap is off). */
+void    win_edit_debug_wrap(HWND edit, uint32_t *out_width,
+                            uint64_t *out_total_rows,
+                            int64_t *out_caret_vrow);
 
 /* Geometry of the pane's renderer (headless tests). */
 void win_edit_debug_geometry(HWND edit, BrdDoc *doc,

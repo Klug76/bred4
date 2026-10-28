@@ -41,6 +41,7 @@ add_library(bred4_core STATIC
   src/core/brd_width_table.c
   src/core/brd_cluster.c
   src/core/brd_grid.c
+  src/core/brd_wrap.c
   src/core/brd_word.c
   src/core/brd_mru.c
 )
@@ -123,6 +124,7 @@ bred4_add_test(test_brd_eaw)
 bred4_add_test(test_brd_width)
 bred4_add_test(test_brd_cluster)
 bred4_add_test(test_brd_grid)
+bred4_add_test(test_brd_wrap)
 bred4_add_test(test_brd_view)
 bred4_add_test(test_brd_word)
 bred4_add_test(test_brd_mru)

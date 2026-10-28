@@ -17,6 +17,7 @@
 #include "core/brd_grid.h"
 #include "core/brd_save.h"
 #include "core/brd_sesc.h"
+#include "core/brd_cluster.h"
 #include "test_vmem.h"
 #include <string.h>
 #include <stdlib.h>
@@ -1419,7 +1420,7 @@ UTEST_F(DocFixture, MaxCellsEditsDuringPassNeverShrinkBelow)
     ASSERT_EQ(10u, doc->max_cells);
 }
 
-UTEST_F(DocFixture, MaxCellsLongLineEditArmsExactPublish)
+UTEST_F(DocFixture, MaxCellsLongLineEditStaysExact)
 {
     const uint32_t n = 70000;
     uint8_t *buf = (uint8_t *)malloc(n + 4);
@@ -1438,26 +1439,23 @@ UTEST_F(DocFixture, MaxCellsLongLineEditArmsExactPublish)
 
     BrdEditInfo ei; int nr, nc;
     brd_doc_insert_bytes(doc, 0, 100, (const uint8_t *)"xx", 2, &ei, &nr, &nc);
-    /* long line: no exact recompute, argmax edit arms the pass only */
-    ASSERT_TRUE(doc->max_scan_active);
-    ASSERT_EQ(n, doc->max_cells);
-
-    bool done = false;
-    brd_doc_max_cells_scan_step(doc, 1000u, &done);
-    ASSERT_TRUE(done);
+    /* incremental accounting: even a >64K line stays exact, no pass */
+    ASSERT_FALSE(doc->max_scan_active);
     ASSERT_EQ(n + 2, doc->max_cells);
+    ASSERT_EQ(n + 2, brd_doc_line(doc, 0)->cells);
+
     BrdLine *ln = brd_doc_line(doc, 0);
-    ASSERT_EQ(n + 2, ln->cells);                       /* recomputed */
+    ASSERT_TRUE((ln->flags & BRD_LF_CELLS_STALE) == 0);
 
     brd_doc_close(doc);
     brd_file_close(f);
 }
 
-UTEST_F(DocFixture, MaxCellsNonArgmaxLineGrowsArmsExactPublish)
+UTEST_F(DocFixture, MaxCellsNonArgmaxLineGrowsStaysExact)
 {
-    /* the pasta repro: growth of a >64K line that is NOT the argmax —
-     * the provisional max (inserted cells only) must arm the pass, and
-     * the publish must replace it with the exact line cells */
+    /* growth of a >64K line that is NOT the argmax: the exact new width
+     * publishes synchronously — the old provisional value and the
+     * background pass are gone */
     const uint32_t na = 200, nb = 100, nc = 70000;
     uint8_t *buf = (uint8_t *)malloc(na + 1 + nb + 2);
     memset(buf, 'a', na);
@@ -1478,16 +1476,10 @@ UTEST_F(DocFixture, MaxCellsNonArgmaxLineGrowsArmsExactPublish)
     BrdEditInfo ei; int nr, ncol;
     brd_doc_insert_bytes(doc, 1, (int)nb, ins, nc, &ei, &nr, &ncol);
 
-    ASSERT_TRUE(doc->max_scan_active);                 /* arming is the fix */
-    ASSERT_EQ(nc, doc->max_cells);                     /* provisional       */
-    ASSERT_EQ(1, doc->max_cells_row);
-
-    bool done = false;
-    brd_doc_max_cells_scan_step(doc, 1000u, &done);
-    ASSERT_TRUE(done);
     ASSERT_FALSE(doc->max_scan_active);
-    ASSERT_EQ(nb + nc, doc->max_cells);                /* prefix counted    */
+    ASSERT_EQ(nb + nc, doc->max_cells);
     ASSERT_EQ(1, doc->max_cells_row);
+    ASSERT_EQ(nb + nc, brd_doc_line(doc, 1)->cells);
 
     free(ins);
     brd_doc_close(doc);
@@ -2241,6 +2233,93 @@ UTEST_F(DocFixture, ExternalInsertSanitizes)
     BrdLineBytes lb = brd_doc_line_bytes(utest_fixture->doc, 0);
     ASSERT_EQ((uint32_t)sizeof want, lb.len);
     ASSERT_EQ(0, memcmp(lb.ptr, want, sizeof want));
+}
+
+/* ── incremental cell accounting ───────────────────────────────────── */
+
+static uint32_t walk_cells_full(BrdDoc *doc, int row)
+{
+    BrdLineBytes lb = brd_doc_line_bytes(doc, row);
+    uint32_t off = 0, cell = 0;
+    BrdCluster c;
+    while (off < lb.len
+           && brd_cluster_next(lb.ptr, lb.len, off, BRD_TAB_SIZE, cell, &c)) {
+        off  += c.byte_len;
+        cell += c.cells;
+    }
+    return cell;
+}
+
+static bool prev_cluster_bytes(BrdDoc *doc, int row, uint32_t col,
+                               uint32_t *out_start, uint32_t *out_len)
+{
+    BrdLineBytes lb = brd_doc_line_bytes(doc, row);
+    uint32_t off = 0;
+    BrdCluster c;
+    while (off < col
+           && brd_cluster_next(lb.ptr, lb.len, off, BRD_TAB_SIZE, 0, &c)) {
+        if (off + c.byte_len == col) {
+            *out_start = off;
+            *out_len   = c.byte_len;
+            return true;
+        }
+        off += c.byte_len;
+    }
+    return false;
+}
+
+/* Deterministic storm of single-line inserts, deletes, overwrites and
+ * undos over tabs, spaces, wide clusters, escapes and ASCII: the cached
+ * scalar must stay exact after every step (a stale one would silently
+ * degrade to a full walk and hide the regression). */
+UTEST_F(DocFixture, IncrementalCellsStayExact)
+{
+    BrdDoc *doc = utest_fixture->doc;
+    BrdEditInfo ei;
+    int nr, nc;
+    uint32_t state = 0x9E3779B9u;
+    static const char *units[] = { "a", " ", "\t", "\xE4\xBD\xA0", "bc",
+                                    "\xED\xB0\x80" };
+
+    for (int i = 0; i < 800; i++) {
+        state = state * 1664525u + 1013904223u;
+        uint32_t len = brd_doc_line_len(doc, 0);
+
+        if ((state & 7u) == 0u && len > 0) {
+            /* delete one cluster before a random boundary */
+            uint32_t col = brd_doc_snap_col(doc, 0,
+                                            (state >> 8) % (len + 1));
+            uint32_t start = 0, n = 0;
+            if (col > 0 && prev_cluster_bytes(doc, 0, col, &start, &n))
+                brd_doc_backspace(doc, 0, (int)col, (int)n, &ei, &nr, &nc);
+        } else if ((state & 15u) == 1u && len > 0) {
+            /* overwrite one cluster with a wide codepoint */
+            uint32_t col = brd_doc_snap_col(doc, 0,
+                                            (state >> 8) % (len + 1));
+            brd_doc_overwrite_cp(doc, 0, (int)col, 0x4F60u, &ei, &nr, &nc);
+        } else if ((state & 31u) == 2u) {
+            bool more = false;
+            if (brd_doc_undo(doc, &ei, &nr, &nc, &more, NULL, NULL)) {
+                BrdLine *line = brd_doc_line(doc, 0);
+                ASSERT_TRUE((line->flags & BRD_LF_CELLS_STALE) == 0);
+                ASSERT_EQ(walk_cells_full(doc, 0), line->cells);
+            }
+            continue;
+        } else {
+            uint32_t col = brd_doc_snap_col(doc, 0,
+                                            (state >> 8) % (len + 1));
+            const char *u = units[(state >> 20) % 6u];
+            brd_doc_insert_bytes(doc, 0, (int)col, (const uint8_t *)u,
+                                 (uint32_t)strlen(u), &ei, &nr, &nc);
+        }
+
+        BrdLine *line = brd_doc_line(doc, 0);
+        ASSERT_TRUE((line->flags & BRD_LF_CELLS_STALE) == 0);
+        ASSERT_EQ(walk_cells_full(doc, 0), line->cells);
+    }
+
+    ASSERT_EQ(walk_cells_full(doc, 0), brd_grid_line_cells(doc, 0));
+    brd_doc_verify(doc, "cells storm");
 }
 
 UTEST_STATE();

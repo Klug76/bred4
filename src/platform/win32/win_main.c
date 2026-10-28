@@ -51,6 +51,7 @@ typedef enum {
     IDM_FILE_MRU_LAST  = IDM_FILE_MRU_FIRST + BRD_MRU_CAP - 1,
     IDM_SEARCH_NEXT_UNDECODABLE = 400,
     IDM_SEARCH_PREV_UNDECODABLE,
+    IDM_VIEW_WRAP = 500,
 } WinMainCmd;
 
 /* Serialization state of the current document: path/encoding/BOM live
@@ -92,6 +93,7 @@ static bool       g_mru_loaded;
 static HMENU      g_recent_menu;
 static HMENU      g_file_menu;
 static HMENU      g_search_menu;
+static HMENU      g_view_menu;
 static size_t     g_mru_cmd_entry[BRD_MRU_CAP];
 static size_t     g_mru_cmd_count;
 
@@ -879,6 +881,13 @@ static void build_menus(HINSTANCE inst)
     AppendMenuW(file, MF_STRING, IDM_FILE_EXIT, L"E&xit");
     AppendMenuW(bar, MF_POPUP, (UINT_PTR)(HMENU)file, L"&File");
 
+    /* View: word wrap is the first (window-wide) option; the rest of the
+     * menu arrives with M7 */
+    HMENU view = CreatePopupMenu();
+    g_view_menu = view;
+    AppendMenuW(view, MF_STRING, IDM_VIEW_WRAP, L"&Word Wrap\tAlt+Z");
+    AppendMenuW(bar, MF_POPUP, (UINT_PTR)view, L"&View");
+
     /* Search: Find/Replace land here later; the two diagnostics entries
      * stay flat and have no accelerators (F3 is reserved for Find). */
     HMENU search = CreatePopupMenu();
@@ -937,6 +946,15 @@ static void file_menu_update_state(void)
                    | (g_meta.dirty ? MF_ENABLED : MF_GRAYED));
     EnableMenuItem(g_file_menu, IDM_RELOAD_MENU, MF_BYCOMMAND
                    | (g_meta.path[0] ? MF_ENABLED : MF_GRAYED));
+}
+
+/* The wrap flag is window-wide: any pane reports the same state. */
+static void view_menu_update_state(void)
+{
+    if (!g_view_menu) return;
+    bool on = g_active_pane && win_edit_get_wrap(g_active_pane);
+    CheckMenuItem(g_view_menu, IDM_VIEW_WRAP,
+                  MF_BYCOMMAND | (on ? MF_CHECKED : MF_UNCHECKED));
 }
 
 /* document EOL line for the status bar (wide-name table: brd_eol_name
@@ -1309,6 +1327,13 @@ static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
                 win_edit_exec_command(g_active_pane,
                                       BRED4CMD_PREV_UNDECODABLE, false);
             break;
+        case IDM_VIEW_WRAP: {
+            bool on = g_active_pane && win_edit_get_wrap(g_active_pane);
+            for (int i = 0; i < 2; i++)
+                if (g_panes[i]) win_edit_set_wrap(g_panes[i], !on);
+            view_menu_update_state();
+            break;
+        }
         default:
             break;
         }
@@ -1353,6 +1378,7 @@ static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
     case BRED4WM_PANE_FOCUSED:
         g_active_pane = (HWND)wp;
         statusbar_from_pane(g_active_pane);
+        view_menu_update_state();
         return 0;
 
     case BRED4WM_DOC_CHANGED: {
@@ -1374,6 +1400,16 @@ static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
             if (g_panes[i])
                 SendMessageW(g_panes[i], BRED4WM_SCAN_PUBLISHED, 0, 0);
         return 0;
+
+    case BRED4WM_SET_WRAP: {
+        /* the pane's Alt+Z / the View menu ask for one window-wide state;
+         * each pane keeps its own width-dependent layout */
+        bool on = wp != 0;
+        for (int i = 0; i < 2; i++)
+            if (g_panes[i]) win_edit_set_wrap(g_panes[i], on);
+        view_menu_update_state();
+        return 0;
+    }
 
     case BRED4WM_TOGGLE_SPLIT:
         g_split_on = !g_split_on;

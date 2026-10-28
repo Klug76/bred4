@@ -54,6 +54,16 @@ typedef struct {
 
     int           (*pixel_to_col)(EditRenderer *r, const BrdView *view,
                                  int row, float client_x);
+    /* Wrap mode: client x -> byte column inside the visual row that starts
+     * at first_cell/start_byte and spans span_cells cells; a click past
+     * the row's content resolves to end_byte. vrow is the row's screen
+     * index (the row-cache slot). */
+    int           (*pixel_to_col_slice)(EditRenderer *r, const BrdView *view,
+                                        int row, uint32_t vrow,
+                                        uint32_t first_cell,
+                                        uint32_t span_cells,
+                                        uint32_t start_byte,
+                                        uint32_t end_byte, float client_x);
     int           (*col_step)(EditRenderer *r, const BrdView *view,
                               int row, int col, int dir);
     float         (*col_to_x)(EditRenderer *r, const BrdView *view,
@@ -62,11 +72,18 @@ typedef struct {
     /* ── diagnostics (may be NULL) ──────────────────────────────────── */
 
     /* Same rewrite that paints the row, but positions are collected:
-     * every glyph lands in `out` with its x (line-relative px), its
-     * advance, its text position and the slot (component cell run or
-     * cluster span) it must stay within. Returns the glyph count. */
+     * every glyph lands in `out` with its x (px from the window's first
+     * cell), its advance, its text position and the slot (component cell
+     * run or cluster span) it must stay within. Returns the glyph count. */
     UINT32        (*record_row_glyphs)(EditRenderer *r, const BrdView *view,
                                        int row, BrdGlyphPos *out, UINT32 max);
+    /* Same over an explicit window (a wrapped visual row). */
+    UINT32        (*record_row_glyphs_at)(EditRenderer *r,
+                                          const BrdView *view, int row,
+                                          uint32_t first_cell,
+                                          uint32_t span_cells,
+                                          uint32_t margin,
+                                          BrdGlyphPos *out, UINT32 max);
 
     /* Paint rows [first_row, first_row + row_count) into a PNG file
      * (offscreen WIC target, same fonts/brushes/colors as on screen). */

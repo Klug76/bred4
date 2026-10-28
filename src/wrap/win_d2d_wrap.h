@@ -103,7 +103,7 @@ void    brd_d2d_target_fill_rect(BrdRenderTarget *rt, float x, float y,
 /* One cluster of the drawn slice, in the layout's UTF-16 coordinates. */
 typedef struct {
     UINT32 text_pos;   /* UTF-16 offset within the drawn text   */
-    float  left;       /* px from cell 0 of the line            */
+    float  left;       /* px from the window's first cell       */
     UINT16 cols;       /* grid cells the cluster must occupy    */
     UINT8  dim;        /* drawn with dim_brush (invisible chars) */
     UINT8  pad[3];
@@ -134,11 +134,11 @@ void    brd_dw_draw_grid_text(BrdRenderTarget *rt, BrdTextLayout *layout,
                               float origin_x, float origin_y,
                               BrdBrush *brush, BrdBrush *dim_brush,
                               const BrdGlyphCluster *clusters, UINT32 count,
-                              float cell_w);
+                              float cell_w, bool all_simple);
 
 /* ── headless diagnostics ───────────────────────────────────────────── */
 
-/* One drawn glyph as the rewrite places it. x is line-relative px (the
+/* One drawn glyph as the rewrite places it. x is window-relative px (the
  * origin_x passed to draw subtracted); valid_* is the slot the glyph
  * belongs to: its component's cell run, or the whole cluster span when
  * the cluster has no component table. y is the sub-run's own DWrite
@@ -160,7 +160,8 @@ typedef struct {
 UINT32  brd_dw_draw_grid_text_recorded(BrdRenderTarget *rt,
                               BrdTextLayout *layout, float origin_x,
                               const BrdGlyphCluster *clusters, UINT32 count,
-                              float cell_w, BrdGlyphPos *out, UINT32 max);
+                              float cell_w, bool all_simple,
+                              BrdGlyphPos *out, UINT32 max);
 
 /* ── offscreen PNG canvas (render debugging) ────────────────────────── */
 
