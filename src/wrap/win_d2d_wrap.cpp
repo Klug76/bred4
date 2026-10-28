@@ -129,9 +129,9 @@ static UINT32 comp_index_of(const BrdGlyphCluster *ci, UINT32 off)
     return ci->comp_count;
 }
 
-/* Component cells are EAW estimates; the span holds the coerced total.
- * Chains are never coerced (estimate >= 2 is grid truth), so the scale
- * is 1 there; single components scale to the coerced cols. */
+/* Component cells come from the core width table and sum to the span
+ * cells; the ratio stays for defensive mismatches (overflow clusters
+ * carry no component table at all). */
 static float comp_scale(const BrdGlyphCluster *ci)
 {
     UINT32 sum = 0;
@@ -766,23 +766,6 @@ HRESULT brd_dw_create_text_layout(BrdDWFactory *f, const WCHAR *str,
 void brd_dw_text_layout_release(BrdTextLayout *layout)
 {
     if (layout) as_tl(layout)->Release();
-}
-
-UINT32 brd_dw_text_layout_cluster_metrics(BrdTextLayout *layout,
-                                          BrdClusterMetrics *out,
-                                          UINT32 max)
-{
-    if (!layout || !out || max == 0) return 0;
-    std::vector<DWRITE_CLUSTER_METRICS> cm(max);
-    UINT32 actual = 0;
-    if (FAILED(as_tl(layout)->GetClusterMetrics(cm.data(), max, &actual)))
-        return 0;
-    if (actual > max) actual = max;
-    for (UINT32 i = 0; i < actual; i++) {
-        out[i].length = cm[i].length;
-        out[i].width  = cm[i].width;
-    }
-    return actual;
 }
 
 HRESULT brd_d2d_create_hwnd_target(BrdD2DFactory *f, HWND hwnd,

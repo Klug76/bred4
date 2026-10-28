@@ -5,6 +5,59 @@
 ширины скриптов, не возвращая смешение `×` (битый байт) и «валидный символ не влез в
 моно-сетку».
 
+## 0. Решение (2026-10-28): консервативная core-таблица
+
+Реализован общий принцип вместо Malayalam-only таблицы: 1 клетка — только точное
+покрытие основного шрифта, всё остальное — 2 клетки. Переоценка в большую сторону
+намеренная.
+
+- `src/core/brd_width.c/h`: `brd_width_cells(cp)` — 1 для кодпоинтов, которые основной
+  шрифт (Consolas) реально покрывает с одноместным advance. Таблица генерируется
+  `tools/gen_width_table.py` (cmap + hmtx, `round(advance/cell) == 1`) в
+  `src/core/brd_width_table.c/h` (114 диапазонов, 2482 кодпоинта). Исключения:
+  baseless combining marks и halfwidth-формы — 1; baseless invisibles
+  (ZWNJ/ZWJ/BOM/VS) — 2, потому что рисуются как широкий U+FFFD; emoji-модификаторы — 2.
+  `EAW W/F` всегда 2; всё остальное, включая Malayalam/Indic/Arabic, отсутствующие
+  в шрифте символы, private-use и незанятые кодпоинты, — 2 клетки.
+- `brd_cluster_next` берёт `cells` из `brd_width_cells`; половинная катакана
+  + дакутэн получает 2 клетки в core; `TAB`/`ESCAPE`/RI/ZWJ/VS16 не менялись.
+- Рендерер больше не измеряет ширину: `coerce_segment` и `GetClusterMetrics` для
+  ширины удалены, spans заполняются из карты (`left = first_cell*cell_w`,
+  `width = cells*cell_w`). DirectWrite остаётся только для шейпинга/отрисовки.
+- `×` — только недекодируемый байт; второго marker'а нет.
+- Известное ограничение: baseline/fallback-роутинг неподдерживаемых скриптов не менялся.
+  Malayalam остаётся в `FONT_BASE`; автоматический fallback DirectWrite внутри
+  Consolas-сегмента может, как и раньше, приподнять базовую линию сегмента.
+- Проверка: Debug `/W4` чисто, ctest **27/27**. PNG: `temp/malayalam_pre.png` →
+  `temp/malayalam_post.png`; `temp/foo3_invis.png` — ромбики 2 клетки, `b`/`c` не
+  наезжают; `temp/foo4_numbers.png` — `①–⑩` 1 клетка, `⑴⑵⑶`/`Ⅰ–Ⅴ` 2. Тесты:
+  `test_brd_width`, `test_brd_cluster.malayalam_letter_two_cells`,
+  `test_brd_cluster.number_forms_and_enclosed`,
+  `test_brd_grid.malayalam_letter_and_escape`,
+  `test_render_win32.malayalam_letter_two_cells`,
+  `test_render_win32.width_regressions`.
+
+## 0a. Фикс регрессий foo3/foo4 (2026-10-28)
+
+Блочный 1-клеточный whitelist заменён точной таблицей покрытия Consolas: Consolas
+покрывает блоки неравномерно. `U+2460–2473` (`①–⑩`) есть, `U+2474+` (`⑴`…) нет;
+`U+2153–215E` (дроби) есть, `U+2160+` (римские) нет; `U+200C/200D/FEFF/FE0F` в шрифте
+есть, но при `show_invisibles` заменяются на `U+FFFD`, которого в Consolas нет
+(fallback ≈1.7 клетки). Поэтому ромбики и `⑴⑵⑶`/`Ⅰ–Ⅴ` наезжали на соседей.
+
+- `src/core/brd_invis.c/h`: общий `brd_invis_base(cp)` для `brd_grid.c` (подстановка)
+  и `brd_width.c` (ширина 2).
+- `tools/gen_width_table.py` + `src/core/brd_width_table.c/h`: статическая таблица,
+  runtime без вызовов шрифта. Per-font таблицы для Cascadia/Courier и проверка
+  покрытия Consolas на Win7 — backlog/M8.
+- `test_render_win32.width_regressions` читает реальные `foo3.txt`/`foo4.txt`,
+  находит строки по содержимому (смешанные EOL), проверяет line cells 16/57,
+  step widths и слоты; `BRED4_PNG_ROW` добавлен для PNG-диагностики нужного ряда.
+- `invisible_clusters_hold_cells` и `stress_noncanonical_sequences` обновлены:
+  baseless invisibles — 2 клетки.
+
+Старые разделы ниже (варианты A–D, Malayalam-only) — история проектирования.
+
 ## 1. Где мы сейчас
 
 - P1: `escape_count`/`odd_tail` в `BrdFile`, `is_binary` для UTF-16, snapshot v2,

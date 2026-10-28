@@ -36,6 +36,9 @@ add_library(bred4_core STATIC
   src/core/brd_view.c
   src/core/brd_unicode_tables.c
   src/core/brd_eaw.c
+  src/core/brd_invis.c
+  src/core/brd_width.c
+  src/core/brd_width_table.c
   src/core/brd_cluster.c
   src/core/brd_grid.c
   src/core/brd_word.c
@@ -112,6 +115,7 @@ bred4_add_test(test_brd_doc)
 target_compile_definitions(test_brd_doc PRIVATE
   BRED4_TEST_ASSETS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets")
 bred4_add_test(test_brd_eaw)
+bred4_add_test(test_brd_width)
 bred4_add_test(test_brd_cluster)
 bred4_add_test(test_brd_grid)
 bred4_add_test(test_brd_view)

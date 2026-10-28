@@ -1,8 +1,8 @@
 /*
- * tests/test_render_win32.c — coerced-width integration test through the
- * real renderer seam (real DWrite fonts, real coercion). Verifies the
- * M2 acceptance: CJK/emoji occupy exactly 2 cells, escapes exactly 1,
- * on constructed lines and on the foo.txt/frames.txt assets.
+ * tests/test_render_win32.c — grid-width integration test through the
+ * real renderer seam (real DWrite fonts, spans driven by the core map).
+ * Verifies the M2 acceptance: CJK/emoji occupy exactly 2 cells, escapes
+ * exactly 1, on constructed lines and on the foo.txt/frames.txt assets.
  */
 
 #include <windows.h>
@@ -118,7 +118,20 @@ static uint8_t *read_file(const char *name, size_t *out_len)
     return NULL;
 }
 
-UTEST(render, coerced_widths)
+/* Mixed EOL in the assets means a physical line is not a doc row. */
+static int find_row(BrdDoc *doc, const char *needle)
+{
+    size_t nlen = strlen(needle);
+    for (int row = 0; row < doc->line_count; row++) {
+        BrdLineBytes lb = brd_doc_line_bytes(doc, row);
+        for (uint32_t i = 0; i + nlen <= lb.len; i++)
+            if (memcmp(lb.ptr + i, needle, nlen) == 0)
+                return row;
+    }
+    return -1;
+}
+
+UTEST(render, map_widths)
 {
     ASSERT_TRUE(ensure_renderer());
 
@@ -151,6 +164,162 @@ UTEST(render, coerced_widths)
     ASSERT_LT(fabsf(step_width(&view, 2, 0, 3) - cell_w()), 0.2f);
 
     brd_doc_close(doc);
+    flo_pool_destroy(pool);
+}
+
+/* An unlisted-script letter in a line that would otherwise take the
+ * all-simple fast path: the core map must reserve two cells, and the
+ * glyph must stay inside its slot instead of overrunning "b". */
+UTEST(render, malayalam_letter_two_cells)
+{
+    ASSERT_TRUE(ensure_renderer());
+
+    FloPool *pool = flo_pool_create(4, test_vmem_ops());
+    ASSERT_TRUE(pool != NULL);
+    BrdDoc *doc = brd_doc_new(pool);
+    ASSERT_TRUE(doc != NULL);
+
+    /* a + MALAYALAM LETTER UU (U+0D0A) + b; the literal split keeps the
+     * hex escape from swallowing the following 'b' */
+    static const uint8_t line[] = "a\xE0\xB4\x8A" "b";
+    add_line(doc, line, sizeof(line) - 1);
+
+    BrdView view = { .doc = doc, .h_scroll = 0, .show_invisibles = false };
+    float cw = cell_w();
+    float origin = origin_x(&view);
+
+    ASSERT_EQ(1, g_vt->col_step(g_ren, &view, 0, 0, +1));
+    ASSERT_EQ(4, g_vt->col_step(g_ren, &view, 0, 1, +1));
+    ASSERT_EQ(5, g_vt->col_step(g_ren, &view, 0, 4, +1));
+    ASSERT_LT(fabsf(step_width(&view, 0, 0, 1) - cw), 0.1f);
+    ASSERT_LT(fabsf(step_width(&view, 0, 1, 4) - 2.0f * cw), 0.3f);
+    ASSERT_LT(fabsf(step_width(&view, 0, 4, 5) - cw), 0.1f);
+
+    BrdGlyphPos pos[32];
+    uint32_t n = g_vt->record_row_glyphs(g_ren, &view, 0, pos, 32);
+    ASSERT_TRUE(n > 0);
+    bool found = false;
+    for (uint32_t i = 0; i < n; i++) {
+        ASSERT_TRUE(pos[i].valid_right > pos[i].valid_left);
+        ASSERT_GE(pos[i].x, pos[i].valid_left - 0.65f);
+        ASSERT_LE(pos[i].x + pos[i].adv, pos[i].valid_right + 0.65f);
+        if (pos[i].text_pos == 1) {
+            found = true;
+            ASSERT_GE(pos[i].valid_right - pos[i].valid_left, 1.9f * cw);
+        }
+    }
+    ASSERT_TRUE(found);
+
+    ASSERT_EQ(4u, brd_grid_line_cells(doc, 0));
+    brd_grid_recompute_max_cells(doc);
+    ASSERT_EQ(4u, doc->max_cells);
+    ASSERT_EQ(3u, brd_grid_cell_of_col(doc, 0, 4));
+
+    ASSERT_EQ(1, g_vt->pixel_to_col(g_ren, &view, 0, origin + 1.5f * cw));
+    ASSERT_EQ(4, g_vt->pixel_to_col(g_ren, &view, 0, origin + 2.5f * cw));
+    ASSERT_EQ(5, g_vt->pixel_to_col(g_ren, &view, 0, origin + 3.5f * cw));
+    ASSERT_LT(fabsf(g_vt->col_to_x(g_ren, &view, 0, 4)
+                    - (origin + 3.0f * cw)), 0.3f);
+
+    brd_doc_close(doc);
+    flo_pool_destroy(pool);
+}
+
+/* Reported regressions: foo3's baseless invisibles and foo4's number
+ * forms. Both used to rely on measured widths; the map must reserve the
+ * same cells the fallback glyphs need. */
+UTEST(render, width_regressions)
+{
+    ASSERT_TRUE(ensure_renderer());
+
+    size_t len = 0;
+    uint8_t *raw = read_file("foo3.txt", &len);
+    ASSERT_TRUE(raw != NULL);
+    FloPool *pool = flo_pool_create(4, test_vmem_ops());
+    BrdFile *file = brd_file_from_mem(raw, len);
+    BrdDoc *doc = brd_doc_from_file(file, pool);
+    ASSERT_TRUE(doc != NULL);
+
+    float cw = cell_w();
+    int row3 = find_row(doc, "invis: a");
+    ASSERT_GE(row3, 0);
+    BrdView view = { .doc = doc, .h_scroll = 0, .show_invisibles = true };
+    ASSERT_EQ(16u, brd_grid_line_cells(doc, row3));
+    ASSERT_LT(fabsf(step_width(&view, row3, 0, 3) - 2.0f * cw), 0.2f);
+    ASSERT_LT(fabsf(step_width(&view, row3, 11, 14) - 2.0f * cw), 0.2f);
+    ASSERT_LT(fabsf(step_width(&view, row3, 15, 18) - 2.0f * cw), 0.2f);
+
+    BrdGlyphPos pos[64];
+    uint32_t n = g_vt->record_row_glyphs(g_ren, &view, row3, pos, 64);
+    ASSERT_TRUE(n > 0);
+    bool zwnj = false, bom = false, zwj = false;
+    for (uint32_t i = 0; i < n; i++) {
+        if (pos[i].text_pos == 0) {
+            zwnj = true;
+            ASSERT_GE(pos[i].valid_right - pos[i].valid_left, 1.9f * cw);
+        }
+        if (pos[i].text_pos == 9) {
+            bom = true;
+            ASSERT_GE(pos[i].valid_right - pos[i].valid_left, 1.9f * cw);
+        }
+        if (pos[i].text_pos == 11) {
+            zwj = true;
+            ASSERT_GE(pos[i].valid_right - pos[i].valid_left, 1.9f * cw);
+        }
+    }
+    ASSERT_TRUE(zwnj);
+    ASSERT_TRUE(bom);
+    ASSERT_TRUE(zwj);
+
+    brd_doc_close(doc);
+    brd_file_close(file);
+    flo_pool_destroy(pool);
+
+    raw = read_file("foo4.txt", &len);
+    ASSERT_TRUE(raw != NULL);
+    pool = flo_pool_create(4, test_vmem_ops());
+    file = brd_file_from_mem(raw, len);
+    doc = brd_doc_from_file(file, pool);
+    ASSERT_TRUE(doc != NULL);
+
+    int row4 = find_row(doc, "Line 16: Numbers:");
+    ASSERT_GE(row4, 0);
+    view = (BrdView){ .doc = doc, .h_scroll = 0, .show_invisibles = false };
+    ASSERT_EQ(57u, brd_grid_line_cells(doc, row4));
+    ASSERT_LT(fabsf(step_width(&view, row4, 18, 21) - cw), 0.2f);
+    ASSERT_LT(fabsf(step_width(&view, row4, 49, 52) - 2.0f * cw), 0.2f);
+    ASSERT_LT(fabsf(step_width(&view, row4, 59, 62) - 2.0f * cw), 0.2f);
+    ASSERT_LT(fabsf(step_width(&view, row4, 75, 78) - 2.0f * cw), 0.2f);
+
+    ASSERT_EQ(29u, brd_grid_cell_of_col(doc, row4, 49));
+    ASSERT_EQ(49u, brd_grid_col_of_cell(doc, row4, 29));
+    ASSERT_EQ(36u, brd_grid_cell_of_col(doc, row4, 59));
+    ASSERT_EQ(59u, brd_grid_col_of_cell(doc, row4, 36));
+
+    n = g_vt->record_row_glyphs(g_ren, &view, row4, pos, 64);
+    ASSERT_TRUE(n > 0);
+    bool circled = false, paren = false, roman = false;
+    for (uint32_t i = 0; i < n; i++) {
+        if (pos[i].text_pos == 18) {
+            circled = true;
+            ASSERT_LT(fabsf((pos[i].valid_right - pos[i].valid_left) - cw),
+                      0.1f);
+        }
+        if (pos[i].text_pos == 29) {
+            paren = true;
+            ASSERT_GE(pos[i].valid_right - pos[i].valid_left, 1.9f * cw);
+        }
+        if (pos[i].text_pos == 33) {
+            roman = true;
+            ASSERT_GE(pos[i].valid_right - pos[i].valid_left, 1.9f * cw);
+        }
+    }
+    ASSERT_TRUE(circled);
+    ASSERT_TRUE(paren);
+    ASSERT_TRUE(roman);
+
+    brd_doc_close(doc);
+    brd_file_close(file);
     flo_pool_destroy(pool);
 }
 
@@ -284,13 +453,14 @@ UTEST(render, invisible_clusters_hold_cells)
     BrdDoc *doc = brd_doc_new(pool);
     ASSERT_TRUE(doc != NULL);
 
-    /* "a" + FEFF + "b" + ZWJ + "c": baseless default-ignorables keep
-     * their 1-cell slot in the grid (editor rule: never width 0) */
+    /* "a" + FEFF + "b" + ZWJ + "c": baseless invisibles are drawn as the
+     * wide U+FFFD substitute, so each takes two cells */
     static const uint8_t line[] = "a\xEF\xBB\xBF" "b\xE2\x80\x8D" "c";
     add_line(doc, line, sizeof(line) - 1);
 
     BrdView view = { .doc = doc, .h_scroll = 0, .show_invisibles = false };
     static const uint32_t want_step[] = { 1, 3, 1, 3, 1 };
+    static const uint16_t want_cells[] = { 1, 2, 1, 2, 1 };
     float prev_x = -1.0f;
     uint32_t col = 0;
     for (size_t i = 0; i < 5; i++) {
@@ -298,7 +468,7 @@ UTEST(render, invisible_clusters_hold_cells)
         ASSERT_EQ((int)(col + want_step[i]), (int)next);
         float left = g_vt->col_to_x(g_ren, &view, 0, (int)col);
         ASSERT_LT(fabsf(g_vt->col_to_x(g_ren, &view, 0, (int)next) - left
-                        - cell_w()), 0.2f);
+                        - (float)want_cells[i] * cell_w()), 0.2f);
         ASSERT_TRUE(left > prev_x);
         prev_x = left;
         col = next;
@@ -404,10 +574,10 @@ UTEST(render, foo3_asset_rows)
     flo_pool_destroy(pool);
 }
 
-/* The EOL marker anchor must sit at the drawn (coerced) content end,
- * never inside it: the doc cell walk gives the halfwidth voicing
- * pairs 1 cell while the mono font draws them 2 (regression:
- * ｸﾞ rendered right of the ↓ marker on foo3 row 4). */
+/* The EOL marker anchor must sit at the map content end, never inside
+ * it: halfwidth voicing pairs take two cells in the core map, matching
+ * the mono font (regression: ｸﾞ rendered right of the ↓ marker on foo3
+ * row 4). */
 UTEST(render, eol_marker_follows_content)
 {
     ASSERT_TRUE(ensure_renderer());
@@ -570,6 +740,7 @@ UTEST(render, stress_noncanonical_sequences)
     ASSERT_TRUE(tail[1].x - tail[2].x >= 0.1f * cw
                 || tail[2].x - tail[1].x >= 0.1f * cw);
     ASSERT_LE(tail[2].x, tail[1].valid_right + 0.65f);
+    /* the baseless ZWJ is drawn as the wide U+FFFD substitute: 2 cells */
     ASSERT_TRUE(tail[3].valid_right - tail[3].valid_left >= 1.9f * cw);
     ASSERT_TRUE(tail[4].valid_right - tail[4].valid_left >= 1.9f * cw);
 
@@ -605,13 +776,20 @@ UTEST(render, png_dump_when_requested)
     ASSERT_TRUE(doc != NULL);
     BrdView view = { .doc = doc, .h_scroll = 0, .show_invisibles = true };
 
+    int first_row = 0;
+    const char *row_env = getenv("BRED4_PNG_ROW");
+    if (row_env) first_row = atoi(row_env);
+    if (first_row < 0) first_row = 0;
+    if (first_row > doc->line_count) first_row = doc->line_count;
+    view.v_scroll = first_row;
+
     WCHAR path[MAX_PATH];
     size_t wlen = MultiByteToWideChar(CP_UTF8, 0, out, -1, NULL, 0);
     MultiByteToWideChar(CP_UTF8, 0, out, -1, path, (int)wlen);
     int delta = (int)png_pt - 12;   /* 12 = FONT_PT in win_edit_renderer_d2d.c; the
                                      * 6..72 clamp above keeps -delta restore unclamped */
     if (delta) g_vt->set_zoom(g_ren, delta);
-    g_vt->render_png(g_ren, &view, 0, doc->line_count, path);
+    g_vt->render_png(g_ren, &view, first_row, doc->line_count, path);
     if (delta) g_vt->set_zoom(g_ren, -delta);
     printf("png written: %s (font %d pt)\n", out, 12 + delta);
 

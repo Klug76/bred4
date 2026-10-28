@@ -79,15 +79,6 @@ HRESULT brd_dw_create_text_layout(BrdDWFactory *f, const WCHAR *str,
                                   BrdTextLayout **out);
 void    brd_dw_text_layout_release(BrdTextLayout *layout);
 
-/* All cluster metrics of a single-line layout in one call. out must
- * hold at least the text length (a cluster is never shorter than one
- * code unit). Returns the count written, 0 on failure. */
-typedef struct { UINT32 length; float width; } BrdClusterMetrics;
-
-UINT32  brd_dw_text_layout_cluster_metrics(BrdTextLayout *layout,
-                                           BrdClusterMetrics *out,
-                                           UINT32 max);
-
 /* ── render target ───────────────────────────────────────────────────── */
 
 HRESULT brd_d2d_create_hwnd_target(BrdD2DFactory *f, HWND hwnd,

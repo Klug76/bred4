@@ -13,8 +13,8 @@
  *   - tab is a standalone cluster whose cell count reaches the next
  *     multiple of tab_size.
  *
- * cells is the font-independent EAW estimate; the renderer coerces it
- * from measured widths for non-simple rows.
+ * cells is the font-independent width from the core table (brd_width);
+ * the renderer uses it directly for spans, carets and clicks.
  */
 
 enum {

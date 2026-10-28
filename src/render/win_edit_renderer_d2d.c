@@ -8,7 +8,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
-#include <math.h>
 
 /*
  * win_edit_renderer_d2d.c — HwndRenderTarget backend (D2D 1.0 / DWrite
@@ -18,15 +17,10 @@
  * selection fills: reserved] -> glyphs -> EOL markers -> caret.
  *
  * Per-row span cache keyed (row, doc_id, h_scroll, viewport, content_version,
- * font_version, invisibles). Simple rows (every cluster one cell, no
- * tabs/escapes) skip DirectWrite metrics entirely; complex rows are
- * measured per font segment and coerced: cells = max(1, round(w/cell_w)),
- * tab cells come from grid arithmetic, never from a measurement.
- *
- * Cell coordinates anchor to the EAW estimate at the slice start;
- * coerced widths accumulate inside the slice (off-screen prefixes are
- * not measured — divergence is possible only where EAW disagrees with
- * the rendered width, i.e. rare VS16-style cases).
+ * font_version, invisibles). Span cells come from the core cluster map
+ * (BrdCluster.cells); DirectWrite is used for shaping and drawing only,
+ * never for width decisions. Simple rows (every cluster one cell, no
+ * tabs/escapes) skip per-cluster font-slot segmentation.
  */
 
 #define FONT_PT            12.0f
@@ -114,8 +108,6 @@ struct EditRenderer {
     RowCache         rows[CACHE_SLOTS];
     BrdGlyphCluster  *draw_cl;
     uint32_t          draw_cl_cap;
-    BrdClusterMetrics *mets;
-    uint32_t          mets_cap;
     uint32_t          slice_overflows;
     int32_t   caretclip_row, caretclip_col, caretclip_scroll;
 };
@@ -291,85 +283,6 @@ static void rebuild_fonts(EditRenderer *r)
         r->rows[i].valid = false;
 }
 
-/* ── row cache: spans with coerced cells ───────────────────────────── */
-
-static void coerce_segment(EditRenderer *r, RowCache *c, RowSegment *seg,
-                           const BrdCmapEntry *ents, uint32_t ent_base)
-{
-    BrdTextLayout *layout = NULL;
-    if (FAILED(brd_dw_create_text_layout(r->dw, c->u16 + seg->u16_off,
-                                         seg->u16_len, r->fmt[seg->slot],
-                                         (float)r->width, r->line_h,
-                                         &layout)))
-        return;
-
-    if (!grow((void **)&r->mets, &r->mets_cap, seg->u16_len,
-              sizeof(BrdClusterMetrics))) {
-        brd_dw_text_layout_release(layout);
-        return;
-    }
-    uint32_t met_count = brd_dw_text_layout_cluster_metrics(
-        layout, r->mets, seg->u16_len);
-
-    /* walk DW cluster metrics and our slice clusters together; the
-     * metrics are SEGMENT-relative (the layout was built from the
-     * segment text), so are the cluster positions below */
-    uint32_t dw_i = 0, dw_pos = 0;
-    uint32_t wide_count = 0;
-    float left = c->spans[seg->first_cl].left;
-
-    for (uint32_t k = 0; k < seg->cl_count; k++) {
-        uint32_t i = seg->first_cl + k;
-        uint32_t cl_start = c->slice_cl[i].u16_off - seg->u16_off;
-        uint32_t cl_end   = cl_start + c->slice_cl[i].u16_len;
-
-        float w = 0.0f;
-        bool covered = false;
-        while (dw_i < met_count && dw_pos < cl_end) {
-            if (dw_pos + r->mets[dw_i].length > cl_start) {
-                w += r->mets[dw_i].width;
-                covered = true;
-            }
-            dw_pos += r->mets[dw_i].length;
-            dw_i++;
-        }
-
-        uint32_t cells;
-        uint32_t map_cells = ents[ent_base + k].cells;
-        if (c->slice_cl[i].kind == BRD_CLUSTER_TAB)
-            cells = map_cells;                         /* grid arithmetic */
-        else if (c->slice_cl[i].kind == BRD_CLUSTER_ESCAPE)
-            cells = 1;   /* escapes are one cell, the font may disagree */
-        else if (map_cells >= 2u)
-            cells = map_cells;                         /* CJK, emoji, flags */
-        else {
-            float need = r->cell_w > 0.0f ? w / r->cell_w : 1.0f;
-            cells = (uint32_t)lroundf(need);
-            if (cells > 2u) cells = 2u;
-            if (cells == 0u) cells = 1u;
-        }
-
-        c->spans[i].byte_off  = ents[ent_base + k].byte_off;
-        c->spans[i].byte_len  = ents[ent_base + k].byte_len;
-        c->spans[i].left      = left;
-        c->spans[i].width     = (float)cells * r->cell_w;
-        c->spans[i].cells     = (uint16_t)cells;
-        c->spans[i].pad       = 0;
-        left += c->spans[i].width;
-        if (cells >= 2u) wide_count++;
-        if (win_log_get_level() >= WIN_LOG_TRACE)
-            win_log(WIN_LOG_TRACE,
-                    "  seg cl %u: measured %.2f covered=%d -> cells %u",
-                    i, w, (int)covered, cells);
-    }
-
-    if (wide_count && win_log_get_level() >= WIN_LOG_DEBUG)
-        win_log(WIN_LOG_TRACE, "row %d: %u wide clusters coerced",
-                c->row, wide_count);
-
-    brd_dw_text_layout_release(layout);
-}
-
 /* prof (BRED4_PROFILE): per-frame row-rebuild accumulators, reset by paint */
 static uint32_t prof_rows_built;
 static double   prof_rows_ms;
@@ -457,15 +370,16 @@ static RowCache *ensure_row_cache(EditRenderer *r, const BrdView *view, int row)
 
     const BrdCmapEntry *ents = d->clusters + lo;
 
+    for (uint32_t i = 0; i < n; i++) {
+        c->spans[i].byte_off = ents[i].byte_off;
+        c->spans[i].byte_len = ents[i].byte_len;
+        c->spans[i].left     = (float)ents[i].first_cell * r->cell_w;
+        c->spans[i].width    = (float)ents[i].cells * r->cell_w;
+        c->spans[i].cells    = ents[i].cells;
+        c->spans[i].pad      = 0;
+    }
+
     if (d->all_simple) {
-        for (uint32_t i = 0; i < n; i++) {
-            c->spans[i].byte_off = ents[i].byte_off;
-            c->spans[i].byte_len = ents[i].byte_len;
-            c->spans[i].left     = (float)ents[i].first_cell * r->cell_w;
-            c->spans[i].width    = (float)ents[i].cells * r->cell_w;
-            c->spans[i].cells    = ents[i].cells;
-            c->spans[i].pad      = 0;
-        }
         c->seg_count = 1;
         c->segs[0].u16_off  = 0;
         c->segs[0].u16_len  = c->u16_len;
@@ -473,11 +387,7 @@ static RowCache *ensure_row_cache(EditRenderer *r, const BrdView *view, int row)
         c->segs[0].cl_count = n;
         c->segs[0].slot     = FONT_BASE;
     } else {
-        /* segments: contiguous runs of clusters in the same font; spans
-         * chain cumulatively from the first segment's EAW anchor so a
-         * mid-slice coercion divergence can never open a gap or overlap
-         * between segments */
-        float cursor = (float)ents[0].first_cell * r->cell_w;
+        /* segments: contiguous runs of clusters in the same font */
         c->seg_count = 0;
         for (uint32_t i = 0; i < n; ) {
             uint8_t slot = cluster_font_slot(lb.ptr + off, len,
@@ -497,9 +407,6 @@ static RowCache *ensure_row_cache(EditRenderer *r, const BrdView *view, int row)
             seg->cl_count = j - i + 1;
             seg->slot     = slot;
 
-            c->spans[i].left = cursor;
-            coerce_segment(r, c, seg, ents, i);
-            cursor = c->spans[j].left + c->spans[j].width;
             i = j + 1;
         }
     }
@@ -591,15 +498,11 @@ static void draw_row(EditRenderer *r, const BrdView *view, RowCache *c,
 }
 
 /* Line-relative px of a byte column. In-span columns resolve from the
- * drawn (coerced) spans; beyond the line end, the drawn span end wins
- * when the slice reaches the line's last cluster, else the whole-line
- * cell count stands in (the map only covers a viewport window there). */
+ * map spans; beyond the line end, the last map span wins when the slice
+ * reaches the line's last cluster, else the whole-line cell count stands
+ * in (the map only covers a viewport window there). */
 static float line_end_x(const EditRenderer *r, const RowCache *c)
 {
-    /* the drawn (coerced) span end is the truth when the slice reaches
-     * the line's last cluster: the doc cell count can lag it (a
-     * halfwidth voicing mark keeps its own mono-cell advance), and the
-     * EOL markers must never sit inside drawn content */
     if (c->covers_end && c->span_count > 0)
         return c->spans[c->span_count - 1].left
              + c->spans[c->span_count - 1].width;
@@ -1190,7 +1093,6 @@ static void d2d_destroy(EditRenderer *r)
         free(r->rows[i].segs);
     }
     free(r->draw_cl);
-    free(r->mets);
     free(r);
 }
 

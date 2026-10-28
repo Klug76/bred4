@@ -1,6 +1,6 @@
 #include "brd_cluster.h"
 #include "brd_wtf8.h"
-#include "brd_eaw.h"
+#include "brd_width.h"
 #include "brd_unicode_tables.h"
 
 #define BRD_CP_TAB 0x09u
@@ -60,7 +60,7 @@ bool brd_cluster_next(const uint8_t *text, uint32_t len, uint32_t off,
         return true;
     }
 
-    out->cells = (uint16_t)brd_eaw_cells(cp);
+    out->cells = brd_width_cells(cp);
 
     uint32_t end  = off + slen;
     bool pict     = cp_is_pict(cp);
@@ -90,9 +90,9 @@ bool brd_cluster_next(const uint8_t *text, uint32_t len, uint32_t off,
             /* no color ligature on the legacy render path: the fallback
              * draws each component separately, so the grid must reserve
              * a cell run per emoji, not one wide glyph for the chain */
-            out->cells = (uint16_t)(out->cells + brd_eaw_cells(acp));
+            out->cells = (uint16_t)(out->cells + brd_width_cells(acp));
             if (!overflow) {
-                out->comp_cells[ncomp] = (uint16_t)brd_eaw_cells(acp);
+                out->comp_cells[ncomp] = brd_width_cells(acp);
                 out->comp_u16[ncomp]   = (uint8_t)(cp_u16_units(ncp)
                                                  + cp_u16_units(acp));
                 ncomp++;
@@ -115,6 +115,13 @@ bool brd_cluster_next(const uint8_t *text, uint32_t len, uint32_t off,
             end += nlen;
             if (!overflow)
                 out->comp_u16[ncomp - 1] += (uint8_t)cp_u16_units(ncp);
+            /* the mono font draws a halfwidth voicing mark as its own
+             * halfwidth cell: reserve two for the pair */
+            if (cp >= 0xFF61u && cp <= 0xFF9Fu && out->cells < 2u) {
+                out->cells = 2;
+                if (!overflow)
+                    out->comp_cells[ncomp - 1] = 2;
+            }
             /* VS16 sets emoji presentation: a narrow base that has one
              * (keycap families) draws the presentation form 2 cells */
             if (ncp == 0xFE0Fu && out->cells < 2u

@@ -1,5 +1,6 @@
 #include "brd_grid.h"
 #include "brd_wtf8.h"
+#include "brd_invis.h"
 #include "brd_oom.h"
 #include <stdlib.h>
 #include <string.h>
@@ -343,11 +344,6 @@ static void put_u16(uint16_t *out, uint32_t *n, uint32_t cp)
 /* Default-ignorable characters with no glyph of their own; as cluster
  * bases they draw nothing, so show-invisibles swaps in U+FFFD. When
  * attached to a base they are shaped by DWrite and never substituted. */
-static bool cp_is_invis_base(uint32_t cp)
-{
-    return cp == 0x200Cu || cp == 0x200Du || cp == 0xFEFFu
-        || (cp >= 0xFE00u && cp <= 0xFE0Fu);
-}
 
 uint32_t brd_grid_slice_to_utf16(const uint8_t *text, uint32_t len,
                                  uint32_t cell_col, bool show_invis,
@@ -365,7 +361,7 @@ uint32_t brd_grid_slice_to_utf16(const uint8_t *text, uint32_t len,
             put_u16(out16, &u16, 0x00D7u);
         } else if (cp == 0x09u) {
             put_u16(out16, &u16, show_invis ? 0x2192u : 0x09u);
-        } else if (show_invis && cp_is_invis_base(cp)) {
+        } else if (show_invis && brd_invis_base(cp)) {
             put_u16(out16, &u16, 0xFFFDu);
         } else if (cp == 0x20u) {
             put_u16(out16, &u16, show_invis ? 0x00B7u : 0x20u);
@@ -395,7 +391,7 @@ uint32_t brd_grid_slice_to_utf16(const uint8_t *text, uint32_t len,
         } else if (show_invis) {
             if (cp == 0x09u)                        out_cl[n].marker = 2;
             else if (cp == 0x20u)                   out_cl[n].marker = 1;
-            else if (cp_is_invis_base(cp))          out_cl[n].marker = 3;
+            else if (brd_invis_base(cp))           out_cl[n].marker = 3;
         }
         n++;
 

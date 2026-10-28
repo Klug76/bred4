@@ -125,7 +125,9 @@ UTEST(cluster, variation_selector_15_extends)
     ASSERT_EQ(6u, n);
     BrdCluster c = at(buf, n, 0, 4, 0);
     EXPECT_EQ(6u, c.byte_len);
-    EXPECT_EQ(1u, c.cells);           /* EAW-N base: estimate 1 */
+    /* conservative policy: symbol bases take two cells; VS15 does not
+     * widen further */
+    EXPECT_EQ(2u, c.cells);
 }
 
 UTEST(cluster, skin_tone_modifier_extends)
@@ -170,14 +172,15 @@ UTEST(cluster, zwnj_joins_base)
 
 UTEST(cluster, standalone_invisibles_are_own_clusters)
 {
-    /* no base to attach to: 1 cell each (editor rule, never 0) */
+    /* no base to attach to; the U+FFFD substitute is a wide fallback
+     * glyph, so each takes two cells */
     static const uint32_t cps[] = { 0xFEFF, 0x200C, 0x200D, 0xFE0F };
     for (size_t i = 0; i < sizeof(cps) / sizeof(cps[0]); i++) {
         uint8_t buf[4];
         uint32_t n = put_cp(buf, cps[i]);
         BrdCluster c = at(buf, n, 0, 4, 0);
         EXPECT_EQ(n, c.byte_len);
-        EXPECT_EQ(1u, c.cells);
+        EXPECT_EQ(2u, c.cells);
     }
 }
 
@@ -190,6 +193,30 @@ UTEST(cluster, halfwidth_kana_voicing)
     ASSERT_EQ(6u, n);
     BrdCluster c = at(buf, n, 0, 4, 0);
     EXPECT_EQ(6u, c.byte_len);
+    /* the mono font draws the voicing mark as its own halfwidth cell */
+    EXPECT_EQ(2u, c.cells);
+}
+
+UTEST(cluster, number_forms_and_enclosed)
+{
+    uint8_t buf[4];
+
+    uint32_t n = put_cp(buf, 0x2160);   /* ROMAN NUMERAL ONE */
+    BrdCluster c = at(buf, n, 0, 4, 0);
+    EXPECT_EQ(2u, c.cells);
+    EXPECT_EQ(2u, c.comp_cells[0]);
+
+    n = put_cp(buf, 0x2474);            /* PARENTHESIZED DIGIT ONE */
+    c = at(buf, n, 0, 4, 0);
+    EXPECT_EQ(2u, c.cells);
+    EXPECT_EQ(2u, c.comp_cells[0]);
+
+    n = put_cp(buf, 0x2460);            /* CIRCLED DIGIT ONE */
+    c = at(buf, n, 0, 4, 0);
+    EXPECT_EQ(1u, c.cells);
+
+    n = put_cp(buf, 0x2153);            /* VULGAR FRACTION ONE THIRD */
+    c = at(buf, n, 0, 4, 0);
     EXPECT_EQ(1u, c.cells);
 }
 
@@ -203,6 +230,32 @@ UTEST(cluster, cyrillic_i_short_combining)
     BrdCluster c = at(buf, n, 0, 4, 0);
     EXPECT_EQ(4u, c.byte_len);
     EXPECT_EQ(1u, c.cells);
+}
+
+UTEST(cluster, malayalam_letter_two_cells)
+{
+    uint8_t buf[8];
+
+    /* unlisted script: conservative two-cell estimate, no language data */
+    uint32_t n = put_cp(buf, 0x0D0A);
+    BrdCluster c = at(buf, n, 0, 4, 0);
+    EXPECT_EQ(3u, c.byte_len);
+    EXPECT_EQ(2u, c.cells);
+    EXPECT_EQ(1u, c.comp_count);
+    EXPECT_EQ(2u, c.comp_cells[0]);
+    EXPECT_EQ(1u, c.comp_u16[0]);
+
+    /* its digits are over-estimated too */
+    n = put_cp(buf, 0x0D66);
+    c = at(buf, n, 0, 4, 0);
+    EXPECT_EQ(2u, c.cells);
+
+    /* tab stops start from the widened cell coordinate */
+    n = put_cp(buf, 0x0D0A);
+    n += put_cp(buf + n, '\t');
+    c = at(buf, n, 3, 4, 2);
+    EXPECT_EQ(BRD_CLUSTER_TAB, c.kind);
+    EXPECT_EQ(2u, c.cells);
 }
 
 UTEST(cluster, component_split)
@@ -220,13 +273,13 @@ UTEST(cluster, component_split)
     EXPECT_EQ(2u, c.comp_u16[0]);
 
     /* ｶ + halfwidth voicing: the mark is Extend — ONE component; the
-     * coerced 2-cell span is allocated through cols, mark natural */
+     * pair takes two cells, the mark stays inside the base component */
     n = 0;
     n += put_cp(buf + n, 0xFF73);
     n += put_cp(buf + n, 0xFF9E);
     c = at(buf, n, 0, 4, 0);
     EXPECT_EQ(1u, c.comp_count);
-    EXPECT_EQ(1u, c.comp_cells[0]);
+    EXPECT_EQ(2u, c.comp_cells[0]);
     EXPECT_EQ(2u, c.comp_u16[0]);
 
     /* family of four: one component per emoji, the ZWJ leads its
@@ -387,7 +440,7 @@ UTEST(cluster, random_corpus_coverage)
             ASSERT_GT(c.byte_len, 0u);
             if (c.kind == BRD_CLUSTER_ESCAPE)
                 ASSERT_EQ(3u, c.byte_len);
-            ASSERT_TRUE(c.cells >= 1u && c.cells <= 8u);
+            ASSERT_TRUE(c.cells >= 1u && c.cells <= 2u * BRD_CLUSTER_MAX_COMP);
             off += c.byte_len;
             cell += c.cells;
         }

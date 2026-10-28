@@ -10,14 +10,15 @@
  * The grid, not DirectWrite, is the layout truth. Two cache layers:
  *
  *   BrdDeriv (doc-side, font-independent): the cluster map — cluster
- *   boundaries with EAW cell estimates and absolute cell coordinates.
- *   Windowed for long lines: it covers a cell window around the current
- *   scroll position and is rebuilt when the view scrolls outside it.
+ *   boundaries with core width-table cells and absolute cell
+ *   coordinates. Windowed for long lines: it covers a cell window around
+ *   the current scroll position and is rebuilt when the view scrolls
+ *   outside it.
  *
- *   BrdSpan (view-side, font-dependent, built by the renderer): coerced
- *   spans {byte_off, cells, left, width} where cells come from MEASURED
- *   widths for non-simple rows (cells = max(1, round(w/cell_w))). All
- *   pixel/column arithmetic — render, caret, clicks — reads spans only.
+ *   BrdSpan (view-side, built by the renderer): spans {byte_off, cells,
+ *   left, width} copied from the map (left = first_cell*cell_w, width =
+ *   cells*cell_w). All pixel/column arithmetic — render, caret, clicks —
+ *   reads spans only.
  */
 
 #define BRD_TAB_SIZE        4     /* tab stop width in cells        */
@@ -54,7 +55,8 @@ struct BrdDeriv {
     uint32_t      mark_cap;
     bool          whole;       /* map covers the entire line          */
     bool          all_simple;  /* every cluster: cp < 0x1100, 1 cell, */
-                               /* kind NORMAL — renderer skips metrics */
+                               /* kind NORMAL — renderer skips font-slot */
+                               /* segmentation                           */
     uint32_t      version;     /* content_version the map was built at */
     int           tab_size;
 };

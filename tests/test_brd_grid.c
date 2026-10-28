@@ -110,6 +110,47 @@ UTEST_F(GridFixture, map_wide_tab_cells)
     }
 }
 
+UTEST_F(GridFixture, malayalam_letter_and_escape)
+{
+    /* odd_malayalam.bin forced to UTF-16 LE: U+0D0A + odd byte 0xFF */
+    static const uint8_t line[] = { 0xE0, 0xB4, 0x8A, 0xED, 0xB3, 0xBF };
+    BrdEditInfo ei;
+    int nr, nc;
+    brd_doc_insert_bytes(utest_fixture->doc, 0, 0, line, sizeof line,
+                         &ei, &nr, &nc);
+
+    BrdDeriv *d = brd_grid_ensure_map_whole(utest_fixture->doc, 0);
+    ASSERT_TRUE(d != NULL);
+    ASSERT_FALSE(d->all_simple);
+    ASSERT_EQ(2u, d->count);
+    ASSERT_EQ(0u, d->clusters[0].first_cell);
+    ASSERT_EQ(2u, d->clusters[0].cells);
+    ASSERT_EQ(BRD_CLUSTER_NORMAL, d->clusters[0].kind);
+    ASSERT_EQ(3u, d->clusters[1].byte_off);
+    ASSERT_EQ(2u, d->clusters[1].first_cell);
+    ASSERT_EQ(1u, d->clusters[1].cells);
+    ASSERT_EQ(BRD_CLUSTER_ESCAPE, d->clusters[1].kind);
+
+    ASSERT_EQ(3u, brd_grid_line_cells(utest_fixture->doc, 0));
+    brd_grid_recompute_max_cells(utest_fixture->doc);
+    ASSERT_EQ(3u, utest_fixture->doc->max_cells);
+
+    ASSERT_EQ(2u, brd_grid_cell_of_col(utest_fixture->doc, 0, 3));
+    ASSERT_EQ(0u, brd_grid_col_of_cell(utest_fixture->doc, 0, 0));
+    ASSERT_EQ(3u, brd_grid_col_of_cell(utest_fixture->doc, 0, 1));
+    ASSERT_EQ(3u, brd_grid_col_of_cell(utest_fixture->doc, 0, 2));
+    ASSERT_EQ(6u, brd_grid_col_of_cell(utest_fixture->doc, 0, 3));
+
+    uint16_t u16[8];
+    BrdSliceCluster cl[4];
+    uint32_t n = brd_grid_slice_to_utf16(line, sizeof line, 0, true,
+                                         u16, cl, 4);
+    ASSERT_EQ(2u, n);
+    ASSERT_EQ(0x0D0A, u16[0]);
+    ASSERT_EQ(0x00D7, u16[1]);
+    ASSERT_EQ(4, cl[1].marker);
+}
+
 UTEST_F(GridFixture, char_col_counts_clusters)
 {
     insert_line(utest_fixture->doc, WIDE_LINE);
