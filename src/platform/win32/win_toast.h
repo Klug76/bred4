@@ -27,3 +27,12 @@ void win_toast_notify_app_active(bool active);
 
 /* Time one toast stays on screen, milliseconds. */
 #define BRED4_TOAST_MS  7000
+
+#ifdef WIN_TOAST_TEST
+/* Test seam: pushes are recorded even without a toast window. */
+void          win_toast_test_reset(void);
+unsigned      win_toast_test_count(void);
+const WCHAR  *win_toast_test_last_text(void);      /* "" when none */
+int           win_toast_test_last_path_off(void);  /* 0 = plain message */
+unsigned      win_toast_test_duration_ms(void);
+#endif

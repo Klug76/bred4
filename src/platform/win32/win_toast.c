@@ -29,6 +29,39 @@ static ToastMsg g_queue[TOAST_QUEUE];
 static int    g_count;      /* queued entries (index 0 is on screen) */
 static bool   g_active;     /* the countdown runs only while the app is active */
 
+#ifdef WIN_TOAST_TEST
+static unsigned g_test_count;
+static WCHAR    g_test_last[TOAST_TEXT];
+static int      g_test_path_off;
+
+void win_toast_test_reset(void)
+{
+    g_test_count = 0;
+    g_test_last[0] = 0;
+    g_test_path_off = 0;
+}
+
+unsigned win_toast_test_count(void)
+{
+    return g_test_count;
+}
+
+const WCHAR *win_toast_test_last_text(void)
+{
+    return g_test_last;
+}
+
+int win_toast_test_last_path_off(void)
+{
+    return g_test_path_off;
+}
+
+unsigned win_toast_test_duration_ms(void)
+{
+    return BRED4_TOAST_MS;
+}
+#endif
+
 static void paint(HWND wnd, HDC dc)
 {
     RECT rc;
@@ -174,7 +207,14 @@ void win_toast_layout(HWND parent, int width, int y_above_status)
 
 static void toast_push(const WCHAR *text, int path_off)
 {
-    if (!g_wnd || !text || !text[0]) return;
+    if (!text || !text[0]) return;
+#ifdef WIN_TOAST_TEST
+    g_test_count++;
+    wcsncpy(g_test_last, text, TOAST_TEXT - 1);
+    g_test_last[TOAST_TEXT - 1] = 0;
+    g_test_path_off = path_off;
+#endif
+    if (!g_wnd) return;
     if (g_count >= TOAST_QUEUE) {
         /* room comes from the oldest pending message, not the newest */
         memmove(g_queue + 1, g_queue + 2,
@@ -200,7 +240,7 @@ static void toast_push(const WCHAR *text, int path_off)
 
 void win_toast_show_path(const WCHAR *lead, const WCHAR *path)
 {
-    if (!g_wnd || !lead || !path || !path[0]) return;
+    if (!lead || !path || !path[0]) return;
     WCHAR text[TOAST_TEXT];
     size_t off = wcslen(lead);
     if (off > (size_t)TOAST_TEXT - 2) off = (size_t)TOAST_TEXT - 2;

@@ -12,6 +12,7 @@
 #include <windows.h>
 #include "utest.h"
 #include "platform/win32/win_edit.h"
+#include "platform/win32/win_toast.h"
 #include "core/flo_pool.h"
 #include "core/brd_doc.h"
 #include "core/brd_grid.h"
@@ -850,8 +851,10 @@ UTEST(EditMatrix, Clipboard)
 {
     ASSERT_TRUE(env_ensure());
     g_fail = 0;
+    win_toast_test_reset();
     run_group(k_clipboard, sizeof(k_clipboard) / sizeof(k_clipboard[0]));
     ASSERT_EQ(0, g_fail);
+    ASSERT_EQ(0u, win_toast_test_count());
 }
 
 UTEST(EditMatrix, MovementAndCollapse)

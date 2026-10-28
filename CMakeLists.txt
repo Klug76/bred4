@@ -157,7 +157,7 @@ add_executable(test_edit_win32 tests/test_edit_win32.c
 target_link_libraries(test_edit_win32 PRIVATE bred4_core bred4_glyphs d2d1 dwrite
                                               windowscodecs ole32)
 add_test(NAME test_edit_win32 COMMAND test_edit_win32)
-target_compile_definitions(test_edit_win32 PRIVATE WIN_LOG_TEST)
+target_compile_definitions(test_edit_win32 PRIVATE WIN_LOG_TEST WIN_TOAST_TEST)
 
 # Deterministic keyboard matrix: every input over document x selection
 # shapes, undo/redo, hotkey-table equivalence and an invariant sweep.
@@ -172,7 +172,7 @@ add_executable(test_edit_matrix_win32 tests/test_edit_matrix_win32.c
 target_link_libraries(test_edit_matrix_win32 PRIVATE bred4_core bred4_glyphs d2d1 dwrite
                                                      windowscodecs ole32)
 add_test(NAME test_edit_matrix_win32 COMMAND test_edit_matrix_win32)
-target_compile_definitions(test_edit_matrix_win32 PRIVATE WIN_LOG_TEST)
+target_compile_definitions(test_edit_matrix_win32 PRIVATE WIN_LOG_TEST WIN_TOAST_TEST)
 
 # Monkey test: random op storm over assets/sample_lang_jp.hx, full-undo 1:1 check.
 add_executable(test_monkey_win32 tests/test_monkey_win32.c
@@ -189,7 +189,7 @@ target_link_libraries(test_monkey_win32 PRIVATE bred4_core bred4_glyphs d2d1 dwr
 target_compile_definitions(test_monkey_win32 PRIVATE
   BRED4_TEST_ASSETS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets")
 add_test(NAME test_monkey_win32 COMMAND test_monkey_win32)
-target_compile_definitions(test_monkey_win32 PRIVATE WIN_LOG_TEST)
+target_compile_definitions(test_monkey_win32 PRIVATE WIN_LOG_TEST WIN_TOAST_TEST)
 
 # Split monkey: two panes on one document, pane flips and sibling
 # hide/show; same op stream invariants plus cross-pane consistency.
@@ -207,7 +207,7 @@ target_link_libraries(test_monkey_split_win32 PRIVATE bred4_core bred4_glyphs d2
 target_compile_definitions(test_monkey_split_win32 PRIVATE
   BRED4_TEST_ASSETS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets")
 add_test(NAME test_monkey_split_win32 COMMAND test_monkey_split_win32)
-target_compile_definitions(test_monkey_split_win32 PRIVATE WIN_LOG_TEST)
+target_compile_definitions(test_monkey_split_win32 PRIVATE WIN_LOG_TEST WIN_TOAST_TEST)
 
 # Recovery container: write/claim/peek/load/unclaim, path canonicalization,
 # cleanup of stale/invalid files (own temp directory via env override).

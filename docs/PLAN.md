@@ -377,22 +377,45 @@ non-UTF-8 кодировок паттерн конвертируется в ко
   snapshot-валидатор и вынос выбора глифа в render-policy (P3.4), переименование
   `brd_sesc` — сделаны 28.10; per-font таблицы для Cascadia/Courier и Win7-проверка —
   backlog; многоюнитовые кластеры; поиск по `×` (M7).
+- P3.2 — многоюнитовые кластеры (`comp_count`/`BRD_CLUSTER_MAX_COMP`): карта суммирует
+  компоненты, но шейпинг может оказаться шире `cells` и наехать на соседа. Триггер
+  возврата — реальный наезд на целевом тексте (латиница/кириллица/греческий, ja/zh,
+  emoji), не «любой multi-unit кластер». Кандидаты: `glyph_count`, потолок ширины,
+  clip/scale; полный GB9a/GB9c — только при решении поддерживать Indic/Arabic.
+- Per-font/Win7: `brd_width_table.c` сгенерирован из Consolas 7.00; таблицы для
+  Cascadia/Courier и проверка покрытия Consolas на Win7 — регенерация/проверка в M8.
+- Stage 2 — configurable glyph policy и backend hooks: таблица маркеров (escape/TAB/
+  space/invisible), стиль (dim/underline/цвет), порядок fallback-шрифтов и версия
+  политики в ключе `RowCache` — в данные/настройки, чтобы D3D/GDI-бэкенды и темы
+  отображали ту же карту клеток без правок core (см. §5 `handoff_p3_tails.md`).
+- P3.5 — поиск/замена и видимый `×`: решить в M7, ищется ли `×`, нужен ли режим «битый
+  байт»; F3 остаётся под Find.
+- P3.6c — детерминированный soak `test_brd_soak` (50–200 корпусов, env
+  `BRED4_SOAK_ITERS`/`BRED4_SOAK_SEED`, decode→edit→save→reload+snapshot) — backlog.
 
 ## Стратегия тестов (сквозная)
 
-- **Smoke-набор** (минуты): flo_pool, gap, history-база, doc-инварианты, слайсер, сетка
-  на ассетах. Запускается при каждой сборке.
-- **Полный прогон**: все юнит-тесты + бенчи + стрессы (sample_minified.js, кривые байты,
-  круговые сохранения) — после больших изменений и перед релизными точками.
-- Визуальные критерии (ASCII-таблицы, кратность advance) — автоматизированы в дебаг-сборке.
+- **`build.bat`**: собирает все цели и запускает только тривиальный `test_core`; это не
+  smoke-набор, а проверка, что бинарники собрались.
+- **Полный `ctest`** (28 целей, 2026-10-28): core + render numeric + edit/matrix/monkey +
+  recovery/MRU + `core_pure`/`fs_policy` — ручной гейт после крупных изменений; бенчи и
+  стрессы в него не входят.
+- **PNG/визуальные критерии**: пиксельные эталоны — env-gated/manual (`BRED4_PNG`,
+  `BRED4_PNG_ASSET`, `BRED4_PNG_PT`, `BRED4_PNG_ROW`); ASCII-таблицы и slot-тесты
+  автоматизированы в ctest.
+- **Fuzz/soak** decode→edit→save→reload — backlog (P3.6c).
 
 ## Риски и меры
 
 | Риск | Мера |
 |---|---|
-| Повтор провала прототипа: дробные ширины emoji/CJK | Coerced widths + собственная сетка как истина; тесты кратности в дебаг-сборке; ASCII-таблицы как визуальный критерий |
+| Повтор провала прототипа: дробные ширины emoji/CJK | Точная таблица покрытия `brd_width_cells` (Consolas, `tools/gen_width_table.py`) + собственная сетка как истина; numeric slot-тесты в ctest; ASCII-таблицы как визуальный критерий |
 | Тормоза на длинных строках | Слайсинг с порогом и запасом; счётчик «layout длиннее слайса» как ассерт; стресс sample_minified.js с M2 |
-| Win7-специфика (нет fallback DWrite, системный DPI) | Свой выбор шрифта по диапазонам в сегментации; тесты на Win7-VM в приёмке M0/M3/M5 |
+| Win7-специфика (нет fallback DWrite, системный DPI) | Свой выбор шрифта по диапазонам в сегментации; прогон на Win7-VM отложен до M8; per-font таблицы Cascadia/Courier и проверка Consolas на Win7 — backlog |
 | O(rows) memmove на Enter в огромных файлах | Осознанный лимит v1 (256 МБ); задел — будущий piece-массив строк (не в v1) |
 | Потеря байтов при сохранении (дыра U+FFFD прототипа) | D1 закрыт в M5 (круговые побайтовые тесты); остаточный риск — `odd_tail_shifted` после правки за нечётным UTF-16-хвостом, предупреждение при save (audit 28.10) |
 | Расползание объёма M2 | Рендер-ядро принимается без редактирования; ввод/селекция — M3 |
+| Тосты не покрыты тестами (load/save/recovery в `win_main.c`) | Шов `WIN_TOAST_TEST` пишет pushes в тестовых целях с `win_toast.c`; тосты `win_main.c` остаются manual (нет тестовой цели с `win_main.c`) |
+| Визуальные регрессии рендера | Numeric-кейсы в ctest (`test_render_win32`, `test_render_glyphs`, edit/matrix/monkey); PNG-эталоны — env-gated/manual |
+| Нет fuzz/soak decode→edit→save→reload | Random-корпус кодека и отдельные save/snapshot/edit-тесты; комбинированный soak — backlog P3.6c |
+| Ink overflow многоюнитового кластера | P3.2 backlog: `comp_count`/`BRD_CLUSTER_MAX_COMP`; триггер — реальный наезд на целевом тексте; кандидаты `glyph_count`/потолок/clip |

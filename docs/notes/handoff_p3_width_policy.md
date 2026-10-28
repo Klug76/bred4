@@ -81,13 +81,28 @@
 - **Проверка:** Debug `/W4` чисто, ctest **28/28** (добавлен `test_render_glyphs`),
   monkey зелёные; PNG рендера не менялись.
 
+## 0c. P3.6a/P3.7 закрыты (2026-10-28)
+
+- **P3.6a.** Тестовый шов `WIN_TOAST_TEST` в `win_toast.h/.c`: счётчик pushes, последний
+  текст и `path_off`, длительность `BRED4_TOAST_MS`; запись идёт до проверки `g_wnd`,
+  поэтому тосты наблюдаются без `win_toast_init`. Макрос определён только у тестовых
+  целей, компилирующих `win_toast.c` (`test_edit_win32`, `test_edit_matrix_win32`,
+  `test_monkey_win32`, `test_monkey_split_win32`). Тесты: block-copy тост, Search→
+  Undecodable (тост и тишина на escape'ах), `show_path`/`path_off`, stream-copy в матрице
+  без тоста. Тосты `win_main.c` остаются manual.
+- **P3.7.** D1/§11 `ARCHITECTURE.md`, риск-таблица/стратегия тестов/backlog `PLAN.md`,
+  датированные поправки в `audit_2026-10-28.md`; исторические handoff помечены
+  `SUPERSEDED`; `BRED4_PNG_CASE` заменён на фактические env.
+- **Проверка.** Debug `/W4` чисто, ctest **28/28**; `bred4.exe` не запускался.
+
 ## 1. Где мы сейчас
 
 - P1: `escape_count`/`odd_tail` в `BrdFile`, `is_binary` для UTF-16, snapshot v2,
   статус-бар `×N`/`bin`, удалена overwide-подмена, `odd_tail_shifted`, обрезка preview.
 - P2: live-счётчик `BrdDoc.escape_count`, меню `Search` с «Next/Previous Undecodable
   Byte» (без hotkeys), clipboard-политика `U+FFFD` закреплена тестом, проба `is_binary`.
-- Debug `/W4` чисто (прежние C4996/C4100 в `test_brd_doc.c`), ctest **26/26**.
+- Debug `/W4` чисто (прежние C4996/C4100 в `test_brd_doc.c`), ctest **28/28**
+  (после P3.6a/P3.7 — §0c).
 - `×` сейчас означает **только** недекодируемый байт. Валидные символы не подменяются.
 - F3 не занята (зарезервирована под Find); навигация к битым байтам — только меню
   `Search`. `bred4.exe` без разрешения автора не запускать; SVN не трогать.
@@ -121,8 +136,9 @@ DirectWrite делает fallback и шейпит изолированный `U+
   `0A 0D` → `U+0D0A` (MALAYALAM LETTER UU), `41` → нечётный хвост → `×`.
 - Старый эталон с двумя `×` (смешение) — история:
   `archive/odd_malayalam_final_pre_p1_2026-10-28.png`.
-- PNG-диагностика: `test_render_win32` (env `BRED4_PNG`, `BRED4_PNG_CASE`), после решения
-  нужен новый кейс/эталон; старый `odd_malayalam` PNG-кейс удалён.
+- PNG-диагностика: `test_render_win32` (env `BRED4_PNG`, `BRED4_PNG_ASSET`,
+  `BRED4_PNG_PT`, `BRED4_PNG_ROW`), после решения нужен новый кейс/эталон; старый
+  `odd_malayalam` PNG-кейс удалён.
 - Текущий `test_brd_grid` проверяет только escape → `×` + `marker=4`; overwide-тест
   `coerce_cells_policy` удалён вместе с подменой.
 

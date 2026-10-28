@@ -19,9 +19,11 @@
 #include "core/brd_sesc.h"
 #include "test_vmem.h"
 #include "platform/win32/win_log.h"
+#include "platform/win32/win_toast.h"
 #include <string.h>
 #include <stdlib.h>
 #include <stdio.h>
+#include <wchar.h>
 
 #ifdef _DEBUG
 #include <crtdbg.h>
@@ -69,6 +71,23 @@ static void open_text(const char *utf8)
     g_file = brd_file_from_mem(buf, (uint32_t)n);
     g_doc  = brd_doc_from_file(g_file, g_pool);
     brd_grid_recompute_max_cells(g_doc);   /* load_path does the same */
+    win_edit_set_doc(g_edit, g_doc);
+    if (g_edit2) win_edit_set_doc(g_edit2, g_doc);
+}
+
+/* Forced encoding: internal escapes need bytes the UTF-8 decoder rejects,
+ * while auto-detection would read them as a one-byte codepage. */
+static void open_text_forced(const char *bytes, BrdEncoding enc)
+{
+    doc_free();
+    size_t n = strlen(bytes);
+    uint8_t *buf = (uint8_t *)malloc(n + 2);
+    memcpy(buf, bytes, n);
+    buf[n] = 0; buf[n + 1] = 0;
+    g_pool = flo_pool_create(8, test_vmem_ops());
+    g_file = brd_file_from_mem_force(buf, (uint32_t)n, enc);
+    g_doc  = brd_doc_from_file(g_file, g_pool);
+    brd_grid_recompute_max_cells(g_doc);
     win_edit_set_doc(g_edit, g_doc);
     if (g_edit2) win_edit_set_doc(g_edit2, g_doc);
 }
@@ -2313,6 +2332,84 @@ UTEST(Edit, ClipboardUnitsMapEscapesToFffd)
     ASSERT_EQ(2u, n);
     ASSERT_EQ(0xD83D, out[0]);
     ASSERT_EQ(0xDE80, out[1]);
+}
+
+/* ── toast test seam (P3.6a) ─────────────────────────────────────────── */
+
+UTEST(Edit, ToastBlockCopyExplainsM7)
+{
+    ASSERT_TRUE(env_ensure());
+    win_toast_test_reset();
+    fake_clip_utf8("sentinel");
+    open_text("abcdef\r\nabc");
+    click_at_cell(0, 2.5f);
+    exec(BRED4CMD_BLOCK_CHAR_RIGHT, true);
+    exec(BRED4CMD_BLOCK_LINE_DOWN, true);
+    ASSERT_EQ((int)BRD_SEL_BLOCK, (int)cur_view().sel_mode);
+
+    exec(BRED4CMD_COPY, false);
+
+    ASSERT_EQ(1u, win_toast_test_count());
+    ASSERT_EQ(0, wcscmp(L"Block selection: copy/cut arrive in M7.",
+                        win_toast_test_last_text()));
+    ASSERT_EQ(0, win_toast_test_last_path_off());
+    ASSERT_EQ((unsigned)BRED4_TOAST_MS, win_toast_test_duration_ms());
+
+    uint32_t n = 0;
+    uint8_t *c = win_edit_fake_clipboard_copy(&n);
+    ASSERT_TRUE(c != NULL);
+    ASSERT_EQ(8u, n);
+    ASSERT_TRUE(memcmp(c, "sentinel", 8) == 0);
+    free(c);
+}
+
+UTEST(Edit, ToastFindEscapeWithoutEscapes)
+{
+    ASSERT_TRUE(env_ensure());
+    win_toast_test_reset();
+    open_text("abc");
+    exec(BRED4CMD_NEXT_UNDECODABLE, false);
+
+    ASSERT_EQ(1u, win_toast_test_count());
+    ASSERT_EQ(0, wcscmp(L"No undecodable byte found.",
+                        win_toast_test_last_text()));
+    ASSERT_EQ(0, win_toast_test_last_path_off());
+    BrdView v = cur_view();
+    ASSERT_EQ(0, v.caret_row);
+    ASSERT_EQ(0, v.caret_col);
+}
+
+UTEST(Edit, ToastFindEscapeWithEscapesIsSilent)
+{
+    ASSERT_TRUE(env_ensure());
+    win_toast_test_reset();
+    open_text_forced("a\xB2" "bc\xB2", BRD_ENC_UTF8);
+
+    exec(BRED4CMD_NEXT_UNDECODABLE, false);
+    ASSERT_EQ(0u, win_toast_test_count());
+    ASSERT_EQ(1, cur_view().caret_col);
+
+    exec(BRED4CMD_NEXT_UNDECODABLE, false);
+    ASSERT_EQ(0u, win_toast_test_count());
+    ASSERT_EQ(6, cur_view().caret_col);
+
+    exec(BRED4CMD_PREV_UNDECODABLE, false);
+    ASSERT_EQ(0u, win_toast_test_count());
+    ASSERT_EQ(1, cur_view().caret_col);
+}
+
+UTEST(Edit, ToastPathSeamRecordsLeadAndPath)
+{
+    ASSERT_TRUE(env_ensure());
+    win_toast_test_reset();
+
+    win_toast_show_path(L"Restored unsaved changes: ", L"C:\\x.txt");
+
+    ASSERT_EQ(1u, win_toast_test_count());
+    ASSERT_EQ(0, wcscmp(L"Restored unsaved changes: C:\\x.txt",
+                        win_toast_test_last_text()));
+    ASSERT_EQ((int)wcslen(L"Restored unsaved changes: "),
+              win_toast_test_last_path_off());
 }
 
 UTEST_STATE();
