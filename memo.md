@@ -110,3 +110,8 @@
 **P3.4.3 (имя).** `brd_wtf8` переименован в `brd_sesc` (`brd_sesc.c/h`, `test_brd_sesc`, suite `sesc`); `BRD_ESC_*` сохранены; текущие доки — «UTF-8 + surrogateescape (PEP 383)», endpoint `ED B3 BF`. Исторические audit/legacy-заметки оставлены как есть.
 
 **Проверка.** Debug `/W4` чисто (только прежние C4996/C4100 в `test_brd_doc.c`), ctest **28/28**, monkey зелёные. `bred4.exe` не запускался; SVN не трогался. Для переименованных файлов автору нужен `svn add`/`svn rm`; новые файлы — `tools/gen_width_table.py`, `src/core/brd_width_table.*`, `src/core/brd_invis.*`, `src/core/brd_sesc.*`, `src/render/win_edit_glyphs.*`, `tests/test_render_glyphs.c`, `tests/bench_decode_mem_win32.c`, `assets/malayalam.txt`.
+## 2026-10-28 — P3-хвосты: план сохранён
+
+**План.** Создан `docs/notes/handoff_p3_tails.md`: P3.2 (общие multi-unit кластеры) — backlog для целевых языков/emoji/CJK с триггером «реальный наезд»; per-font/Win7 — backlog/M8; P3.5 (поиск/замена, видимый `×`) — отложено до M7; Stage 2 (configurable glyph policy, D3D/GDI hooks) — backlog; P3.6b закрыт на numeric-уровне (`test_render_win32`/`test_render_glyphs` в ctest, PNG manual); P3.6c soak — backlog. Активные работы следующей задачи: P3.6a toast-шов (`WIN_TOAST_TEST`, тесты block-copy/no-escape) и P3.7 доки/backlog.
+
+**Состояние.** Код в этом шаге не менялся; последняя проверка — Debug `/W4`, ctest 28/28. `bred4.exe` не запускался, SVN не трогался.
