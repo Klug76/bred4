@@ -54,6 +54,8 @@ typedef struct {
     uint8_t     bom_len;        /* BOM of the original file, 0/2/3 (flag;
                                  * raw_buf starts after it)                  */
     bool        is_binary;
+    bool        odd_tail;       /* UTF-16 body had an odd byte count at load */
+    uint32_t    escape_count;   /* byte escapes in raw_buf (load time)       */
     BrdRawLine *raw_lines;      /* malloc'd index array                  */
     int         line_count;
 } BrdFile;
@@ -80,6 +82,20 @@ BrdFile    *brd_file_from_mem_force(uint8_t *raw_buf, size_t raw_size,
 
 const char *brd_enc_name(BrdEncoding enc);
 const char *brd_eol_name(BrdEol eol);
+
+/* Encoding selected by a BOM at the start of `raw`; *bom_len is 0 when
+ * there is none, otherwise 3 (UTF-8) or 2 (UTF-16). */
+BrdEncoding brd_file_detect_bom(const uint8_t *raw, size_t len,
+                                uint8_t *bom_len);
+
+/* Longest prefix of a raw slice that ends on a complete encoding unit:
+ * a truncated UTF-8 sequence or a UTF-16 high surrogate without its low
+ * half is dropped. For a slice known to be a prefix of a longer stream;
+ * an invalid sequence whose available bytes do not form a continuation
+ * prefix is data, not a cut, and stays. Previews use it so the 64-KB cut
+ * does not render a phantom escape; SBCS has no incomplete units. */
+size_t brd_file_slice_complete_len(BrdEncoding enc, const uint8_t *raw,
+                                   size_t len);
 
 /* Supported encodings in a stable UI order (UTF-8 first). */
 void brd_enc_list(const BrdEncoding **list, size_t *count);

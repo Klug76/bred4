@@ -75,6 +75,31 @@ static BrdDoc *open_doc(FloPool *pool, const char *text, BrdFile **file_out)
     return d;
 }
 
+static BrdDoc *open_doc_bytes(FloPool *pool, const uint8_t *bytes, size_t len,
+                              BrdEncoding enc, BrdFile **file_out)
+{
+    uint8_t *buf = (uint8_t *)malloc(len + 2);
+    if (!buf) return NULL;
+    memcpy(buf, bytes, len);
+    buf[len]     = 0;
+    buf[len + 1] = 0;
+    BrdFile *f = brd_file_from_mem_enc(buf, len, enc);
+    if (!f) return NULL;
+    BrdDoc *d = brd_doc_from_file(f, pool);
+    if (!d) {
+        brd_file_close(f);
+        return NULL;
+    }
+    brd_grid_recompute_max_cells(d);
+    *file_out = f;
+    return d;
+}
+
+#define ASSERT_ESCAPES(doc, want) do { \
+    ASSERT_EQ((uint32_t)(want), (doc)->escape_count); \
+    ASSERT_EQ((doc)->escape_count, brd_doc_recount_escapes(doc)); \
+} while (0)
+
 static bool doc_bytes_eq(BrdDoc *doc, const char *expected)
 {
     BrdSaveOpts opts = { .encoding = BRD_ENC_UTF8,
@@ -2062,6 +2087,132 @@ UTEST(IndentRange, TenThousandRowsOneUndo)
     ASSERT_EQ(0, bytes);
     flo_self_test(pool, false);
     flo_pool_destroy(pool);
+}
+
+UTEST_F(DocFixture, EscapeCounterEditsAndUndo)
+{
+    static const uint8_t raw[] = { 0xB2 };   /* invalid UTF-8 -> one escape */
+    BrdFile *file = NULL;
+    BrdDoc *doc = open_doc_bytes(utest_fixture->pool, raw, sizeof raw,
+                                 BRD_ENC_UTF8, &file);
+    ASSERT_TRUE(doc != NULL);
+    ASSERT_ESCAPES(doc, 1);
+    ASSERT_EQ(3u, brd_doc_line_len(doc, 0));
+
+    BrdEditInfo ei;
+    int nr = 0, nc = 0;
+    static const uint8_t ab[] = { 'A', 'B' };
+    brd_doc_insert_bytes(doc, 0, 0, ab, sizeof ab, &ei, &nr, &nc);
+    ASSERT_ESCAPES(doc, 1);
+
+    ASSERT_TRUE(brd_doc_delete_range(doc, 0, 2, 0, 5, &ei));
+    ASSERT_ESCAPES(doc, 0);
+    ASSERT_TRUE(brd_doc_undo(doc, &ei, &nr, &nc, NULL, NULL, NULL));
+    ASSERT_ESCAPES(doc, 1);
+    ASSERT_TRUE(brd_doc_redo(doc, &ei, &nr, &nc, NULL, NULL, NULL));
+    ASSERT_ESCAPES(doc, 0);
+    ASSERT_TRUE(brd_doc_undo(doc, &ei, &nr, &nc, NULL, NULL, NULL));
+    ASSERT_ESCAPES(doc, 1);
+
+    brd_doc_backspace(doc, 0, 5, 3, &ei, &nr, &nc);
+    ASSERT_ESCAPES(doc, 0);
+    ASSERT_TRUE(brd_doc_undo(doc, &ei, &nr, &nc, NULL, NULL, NULL));
+    ASSERT_ESCAPES(doc, 1);
+
+    brd_doc_overwrite_cp(doc, 0, 2, 'C', &ei, &nr, &nc);
+    ASSERT_ESCAPES(doc, 0);
+    bool more = false;
+    do {
+        ASSERT_TRUE(brd_doc_undo(doc, &ei, &nr, &nc, &more, NULL, NULL));
+    } while (more);
+    ASSERT_ESCAPES(doc, 1);
+
+    static const uint8_t esc[] = { 0xED, 0xB2, 0x80 };
+    brd_doc_insert_bytes(doc, 0, 0, esc, sizeof esc, &ei, &nr, &nc);
+    ASSERT_ESCAPES(doc, 2);
+    ASSERT_TRUE(brd_doc_undo(doc, &ei, &nr, &nc, NULL, NULL, NULL));
+    ASSERT_ESCAPES(doc, 1);
+
+    brd_doc_close(doc);
+    brd_file_close(file);
+}
+
+UTEST_F(DocFixture, EscapeCounterBlockAndLineOps)
+{
+    static const uint8_t raw[] = { 0xB2 };
+    BrdFile *file = NULL;
+    BrdDoc *doc = open_doc_bytes(utest_fixture->pool, raw, sizeof raw,
+                                 BRD_ENC_UTF8, &file);
+    ASSERT_TRUE(doc != NULL);
+    ASSERT_ESCAPES(doc, 1);
+
+    /* One-piece insert blob: u32 count, u32 len, bytes, EOL_NONE. */
+    const uint8_t blob[] = { 1, 0, 0, 0, 3, 0, 0, 0,
+                             0xED, 0xB2, 0x80, BRD_EOL_NONE };
+    BrdEditInfo ei;
+    int nr = 0, nc = 0;
+    ASSERT_TRUE(brd_doc_insert_block(doc, 0, 0, blob, sizeof blob,
+                                     &ei, &nr, &nc));
+    ASSERT_ESCAPES(doc, 2);
+    ASSERT_TRUE(brd_doc_undo(doc, &ei, &nr, &nc, NULL, NULL, NULL));
+    ASSERT_ESCAPES(doc, 1);
+    ASSERT_TRUE(brd_doc_redo(doc, &ei, &nr, &nc, NULL, NULL, NULL));
+    ASSERT_ESCAPES(doc, 2);
+
+    brd_doc_enter(doc, 0, 3, &ei, &nr, &nc);
+    ASSERT_ESCAPES(doc, 2);
+    ASSERT_TRUE(brd_doc_undo(doc, &ei, &nr, &nc, NULL, NULL, NULL));
+    ASSERT_ESCAPES(doc, 2);
+
+    int8_t deltas[1] = { 0 };
+    ASSERT_TRUE(brd_doc_indent_range(doc, 0, 0, false, 0, 0, deltas, &ei));
+    ASSERT_ESCAPES(doc, 2);
+    ASSERT_TRUE(brd_doc_indent_range(doc, 0, 0, true, 0, 0, deltas, &ei));
+    ASSERT_ESCAPES(doc, 2);
+
+    brd_doc_close(doc);
+    brd_file_close(file);
+}
+
+UTEST_F(DocFixture, FindEscapeForwardBackward)
+{
+    static const uint8_t raw[] = { 0xB2, '\n', 'A', 0xB2, '\n', 0xB2 };
+    BrdFile *file = NULL;
+    BrdDoc *doc = open_doc_bytes(utest_fixture->pool, raw, sizeof raw,
+                                 BRD_ENC_UTF8, &file);
+    ASSERT_TRUE(doc != NULL);
+    ASSERT_EQ(3, doc->line_count);
+    ASSERT_ESCAPES(doc, 3);
+
+    int r = -1;
+    uint32_t c = 0;
+
+    /* forward skips the escape under the caret */
+    ASSERT_TRUE(brd_doc_find_escape(doc, 0, 0, +1, &r, &c));
+    ASSERT_EQ(1, r);
+    ASSERT_EQ(1u, c);
+    ASSERT_TRUE(brd_doc_find_escape(doc, 0, 3, +1, &r, &c));
+    ASSERT_EQ(1, r);
+    ASSERT_EQ(1u, c);
+    ASSERT_TRUE(brd_doc_find_escape(doc, 1, 4, +1, &r, &c));
+    ASSERT_EQ(2, r);
+    ASSERT_EQ(0u, c);
+    ASSERT_FALSE(brd_doc_find_escape(doc, 2, 3, +1, &r, &c));
+
+    /* backward is strictly before the caret */
+    ASSERT_TRUE(brd_doc_find_escape(doc, 2, 3, -1, &r, &c));
+    ASSERT_EQ(2, r);
+    ASSERT_EQ(0u, c);
+    ASSERT_TRUE(brd_doc_find_escape(doc, 1, 1, -1, &r, &c));
+    ASSERT_EQ(0, r);
+    ASSERT_EQ(0u, c);
+    ASSERT_TRUE(brd_doc_find_escape(doc, 1, 4, -1, &r, &c));
+    ASSERT_EQ(1, r);
+    ASSERT_EQ(1u, c);
+    ASSERT_FALSE(brd_doc_find_escape(doc, 0, 0, -1, &r, &c));
+
+    brd_doc_close(doc);
+    brd_file_close(file);
 }
 
 UTEST_STATE();

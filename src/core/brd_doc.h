@@ -97,6 +97,7 @@ typedef struct {
     void     **lines_handle;   /* flo_pool → BrdLine[] (one block)   */
     int        line_count;
     uint32_t   content_version;  /* bumped by every content change   */
+    uint32_t   escape_count;     /* live byte escapes in the document */
     uint32_t   max_cells;         /* widest line in cells; grow-sync,
                                    * background shrink (render ms)   */
     int        max_cells_row;     /* argmax row; -1 = unknown        */
@@ -138,6 +139,16 @@ typedef struct { const uint8_t *ptr; uint32_t len; } BrdLineBytes;
 
 BrdLineBytes brd_doc_line_bytes(BrdDoc *doc, int row);
 uint32_t     brd_doc_line_len(BrdDoc *doc, int row);   /* bytes */
+
+/* O(n) escape count over the current document, for tests/debug. The
+ * live counter is doc->escape_count, maintained by every edit. */
+uint32_t     brd_doc_recount_escapes(const BrdDoc *doc);
+
+/* Next (dir > 0) or previous (dir < 0) byte escape from (from_row,
+ * from_col), without wrapping. The escape at the caret is skipped for
+ * forward search. Returns false when none exists. */
+bool         brd_doc_find_escape(BrdDoc *doc, int from_row, uint32_t from_col,
+                                 int dir, int *out_row, uint32_t *out_col);
 
 /* Clamp col to the row's byte length and snap it back to the start of
  * the grapheme cluster that contains it. Returns 0 for an invalid row. */

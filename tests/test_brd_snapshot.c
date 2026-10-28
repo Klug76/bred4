@@ -253,7 +253,7 @@ UTEST_F(SnapFixture, RejectsCorrupt)
     ASSERT_TRUE(brd_doc_from_snapshot(copy, len, utest_fixture->pool) == NULL);
 
     memcpy(copy, snap, len);
-    copy[4] = 2;
+    copy[4] = 3;
     ASSERT_TRUE(brd_doc_from_snapshot(copy, len, utest_fixture->pool) == NULL);
 
     memcpy(copy, snap, len);
@@ -274,23 +274,63 @@ UTEST_F(SnapFixture, RejectsCorrupt)
     ASSERT_TRUE(brd_doc_from_snapshot(copy, len, utest_fixture->pool) == NULL);
 
     memcpy(copy, snap, len);
-    copy[24 + 4] = (uint8_t)BRD_EOL_LF;             /* non-last line */
+    copy[32 + 4] = (uint8_t)BRD_EOL_LF;             /* non-last line */
     BrdDoc *ok = brd_doc_from_snapshot(copy, len, utest_fixture->pool);
     ASSERT_TRUE(ok != NULL);
     close_doc(ok);
 
     memcpy(copy, snap, len);
     uint32_t lines = get32(copy + 8);
-    copy[24 + (size_t)(lines - 1) * 8 + 4] = (uint8_t)BRD_EOL_LF;
+    copy[32 + (size_t)(lines - 1) * 8 + 4] = (uint8_t)BRD_EOL_LF;
     ASSERT_TRUE(brd_doc_from_snapshot(copy, len, utest_fixture->pool) == NULL);
 
     memcpy(copy, snap, len);
     uint32_t huge = 0xFFFFFFFFu;
-    memcpy(copy + 24, &huge, 4);
+    memcpy(copy + 32, &huge, 4);
     ASSERT_TRUE(brd_doc_from_snapshot(copy, len, utest_fixture->pool) == NULL);
 
     free(copy);
     free(snap);
+    close_doc(doc);
+}
+
+UTEST_F(SnapFixture, LoadDiagnosticsRoundTrip)
+{
+    const uint8_t raw[] = { 0x41, 0x00, 0x41 };
+    BrdDoc *doc = doc_from_bytes(utest_fixture->pool, raw, sizeof raw,
+                                 BRD_ENC_UTF16_LE);
+    ASSERT_TRUE(doc != NULL);
+    ASSERT_TRUE(doc->file->odd_tail);
+    ASSERT_EQ(1u, doc->file->escape_count);
+
+    BrdDoc *back = snap_roundtrip(utest_fixture->pool, doc);
+    ASSERT_TRUE(back != NULL);
+    ASSERT_TRUE(back->file->odd_tail);
+    ASSERT_EQ(1u, back->file->escape_count);
+    ASSERT_EQ(BRD_ENC_UTF16_LE, back->file->encoding);
+
+    close_doc(back);
+    close_doc(doc);
+}
+
+UTEST_F(SnapFixture, LiveEscapeCountRoundTrip)
+{
+    static const uint8_t raw[] = { 0xB2, '\n', 0xB2 };
+    BrdDoc *doc = doc_from_bytes(utest_fixture->pool, raw, sizeof raw,
+                                 BRD_ENC_UTF8);
+    ASSERT_TRUE(doc != NULL);
+    ASSERT_EQ(2u, doc->escape_count);
+
+    BrdEditInfo ei;
+    ASSERT_TRUE(brd_doc_delete_range(doc, 0, 0, 0, 3, &ei));
+    ASSERT_EQ(1u, doc->escape_count);
+
+    BrdDoc *back = snap_roundtrip(utest_fixture->pool, doc);
+    ASSERT_TRUE(back != NULL);
+    ASSERT_EQ(1u, back->escape_count);
+    ASSERT_EQ(back->escape_count, brd_doc_recount_escapes(back));
+
+    close_doc(back);
     close_doc(doc);
 }
 

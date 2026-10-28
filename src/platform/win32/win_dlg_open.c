@@ -154,10 +154,13 @@ static void load_preview(HWND hdlg)
         win_log(WIN_LOG_WARN, "open-dlg: read failed: %ls", path);
         return;
     }
-    LARGE_INTEGER sz;
-    GetFileSizeEx(h, &sz);
-    size_t n = sz.QuadPart < BRD_DETECT_SLICE ? (size_t)sz.QuadPart
-                                              : BRD_DETECT_SLICE;
+    LARGE_INTEGER sz = { 0 };
+    if (!GetFileSizeEx(h, &sz) || sz.QuadPart < 0) {
+        CloseHandle(h);
+        return;
+    }
+    size_t n = (unsigned long long)sz.QuadPart < BRD_DETECT_SLICE
+             ? (size_t)sz.QuadPart : BRD_DETECT_SLICE;
     uint8_t *buf = (uint8_t *)malloc(n + 2);
     DWORD rd = 0;
     if (buf && !ReadFile(h, buf, (DWORD)n, &rd, NULL)) rd = 0;
@@ -171,6 +174,15 @@ static void load_preview(HWND hdlg)
         enc = brd_detect_no_bom(buf, rd, win_dlg_ext_hint(path));
     } else {
         enc = g_manual_enc;
+    }
+
+    /* a preview cut mid-unit must not render a phantom escape; auto
+     * respects a BOM, a manual pick forces its encoding */
+    if ((unsigned long long)sz.QuadPart > rd) {
+        uint8_t bom_len = 0;
+        BrdEncoding bom_enc = brd_file_detect_bom(buf, rd, &bom_len);
+        BrdEncoding trim_enc = (g_detect && bom_len) ? bom_enc : enc;
+        rd = (DWORD)brd_file_slice_complete_len(trim_enc, buf, rd);
     }
 
     /* auto keeps BOM priority; a manual pick overrides it (force) */
@@ -287,7 +299,7 @@ static UINT_PTR CALLBACK open_hook(HWND hdlg, UINT msg, WPARAM wp, LPARAM lp)
 }
 
 bool win_dlg_open_file(HWND owner, FloPool *pool, WCHAR *out_path,
-                       int *out_encoding)
+                       int *out_encoding, const WCHAR *initial_dir)
 {
     g_pool = pool;
     g_detect = true;
@@ -306,11 +318,12 @@ bool win_dlg_open_file(HWND owner, FloPool *pool, WCHAR *out_path,
     ofn.lpstrFile     = path;
     ofn.nMaxFile      = MAX_PATH;
     ofn.nFilterIndex  = 1;
+    ofn.lpstrInitialDir = initial_dir;
     ofn.lpfnHook      = open_hook;
     ofn.lpTemplateName = MAKEINTRESOURCEW(IDD_OPEN_PREVIEW);
     ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_HIDEREADONLY |
                 OFN_EXPLORER | OFN_ENABLESIZING | OFN_ENABLEHOOK |
-                OFN_ENABLETEMPLATE;
+                OFN_ENABLETEMPLATE | OFN_NOCHANGEDIR;
 
     BOOL ok = GetOpenFileNameW(&ofn);
     bool chosen = ok && path[0];

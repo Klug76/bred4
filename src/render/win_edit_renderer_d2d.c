@@ -293,39 +293,6 @@ static void rebuild_fonts(EditRenderer *r)
 
 /* ── row cache: spans with coerced cells ───────────────────────────── */
 
-static bool cp_is_format(uint32_t cp)
-{
-    return cp == 0x200Bu || cp == 0x200Cu || cp == 0x200Du
-        || cp == 0xFEFFu
-        || (cp >= 0xFE00u && cp <= 0xFE0Fu)
-        || (cp >= 0x2060u && cp <= 0x206Fu)
-        || (cp >= 0xE0000u && cp <= 0xE007Fu);
-}
-
-BrdCoerceCells brd_render_coerce_cells(uint32_t map_cells, float measured_px,
-                                       float cell_w, uint32_t cp,
-                                       bool single_unit)
-{
-    BrdCoerceCells r = { map_cells, false };
-    if (map_cells >= 2u) return r;
-
-    float need = cell_w > 0.0f ? measured_px / cell_w : 1.0f;
-    bool can = single_unit && cp >= 0x20u
-            && !(cp >= 0xD800u && cp <= 0xDFFFu)   /* lone surrogate unit */
-            && !cp_is_format(cp);
-    if (can && need >= 1.5f) {
-        r.cells = 1;
-        r.substitute = true;
-        return r;
-    }
-
-    uint32_t cells = (uint32_t)lroundf(need);
-    if (cells > 2u) cells = 2u;
-    if (cells == 0u) cells = 1u;
-    r.cells = cells;
-    return r;
-}
-
 static void coerce_segment(EditRenderer *r, RowCache *c, RowSegment *seg,
                            const BrdCmapEntry *ents, uint32_t ent_base)
 {
@@ -368,29 +335,18 @@ static void coerce_segment(EditRenderer *r, RowCache *c, RowSegment *seg,
         }
 
         uint32_t cells;
+        uint32_t map_cells = ents[ent_base + k].cells;
         if (c->slice_cl[i].kind == BRD_CLUSTER_TAB)
-            cells = ents[ent_base + k].cells;          /* grid arithmetic */
+            cells = map_cells;                         /* grid arithmetic */
         else if (c->slice_cl[i].kind == BRD_CLUSTER_ESCAPE)
-            cells = 1;   /* D6: escapes are one cell, font disagrees */
+            cells = 1;   /* escapes are one cell, the font may disagree */
+        else if (map_cells >= 2u)
+            cells = map_cells;                         /* CJK, emoji, flags */
         else {
-            uint32_t off = c->slice_cl[i].u16_off;
-            uint32_t len = c->slice_cl[i].u16_len;
-            BrdCoerceCells cc = brd_render_coerce_cells(
-                ents[ent_base + k].cells, w, r->cell_w,
-                len > 0 ? c->u16[off] : 0u,
-                len == 1 && c->slice_cl[i].marker == 0);
-            cells = cc.cells;
-            if (cc.substitute) {
-                /* shaped fallback cluster wider than the mono grid:
-                 * draw one dim marker instead of overlapping the next
-                 * cluster; the unit count stays, so all offsets hold */
-                if (len > 0) {
-                    c->u16[off] = 0x00D7;              /* × */
-                    for (uint32_t u = 1; u < len; u++)
-                        c->u16[off + u] = 0x200B;      /* ZWSP */
-                }
-                c->slice_cl[i].marker = 4;
-            }
+            float need = r->cell_w > 0.0f ? w / r->cell_w : 1.0f;
+            cells = (uint32_t)lroundf(need);
+            if (cells > 2u) cells = 2u;
+            if (cells == 0u) cells = 1u;
         }
 
         c->spans[i].byte_off  = ents[ent_base + k].byte_off;

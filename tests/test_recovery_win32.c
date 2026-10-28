@@ -296,6 +296,41 @@ UTEST_F(RecFixture, ForeignPathDoesNotMatch)
     close_doc(doc);
 }
 
+UTEST_F(RecFixture, ClaimScanDoesNotOpenRecordedPath)
+{
+    BrdDoc *doc = make_doc(utest_fixture->pool, "buffer");
+    ASSERT_TRUE(doc != NULL);
+
+    RecoveryInfo info;
+    memset(&info, 0, sizeof info);
+    wcscpy(info.path, L"\\\\192.0.2.1\\share\\doc.txt");
+    info.save_encoding = BRD_ENC_UTF8;
+    info.eol_policy    = BRD_EOL_CRLF;
+    info.placement.length  = (UINT)sizeof(WINDOWPLACEMENT);
+    info.placement.showCmd = SW_SHOWNORMAL;
+
+    WCHAR tracked[MAX_PATH] = L"";
+    ASSERT_TRUE(win_recovery_write(doc, &info, tracked));
+    ASSERT_TRUE(tracked[0] != 0);
+
+    WCHAR only[MAX_PATH];
+    ASSERT_TRUE(swprintf(only, MAX_PATH, L"%ls\\local.txt",
+                         utest_fixture->dir) > 0);
+
+    LARGE_INTEGER t0, t1, freq;
+    QueryPerformanceCounter(&t0);
+    WCHAR claim[MAX_PATH];
+    ASSERT_FALSE(win_recovery_claim_next(only, claim));
+    QueryPerformanceCounter(&t1);
+    QueryPerformanceFrequency(&freq);
+    double ms = (double)(t1.QuadPart - t0.QuadPart) * 1000.0
+              / (double)freq.QuadPart;
+    ASSERT_TRUE_MSG(ms < 100.0, "claim scan must not open recorded paths");
+
+    win_recovery_delete(tracked);
+    close_doc(doc);
+}
+
 UTEST_F(RecFixture, RewriteKeepsOneTrackedFile)
 {
     WCHAR target[MAX_PATH];
@@ -450,8 +485,8 @@ UTEST_F(RecFixture, PathCanonicalEqual)
     WCHAR empty_canon[MAX_PATH];
     ASSERT_TRUE(win_path_canonical(L"", empty_canon));
     ASSERT_EQ(0, empty_canon[0]);
-    ASSERT_TRUE(win_path_equal(L"", L""));
-    ASSERT_FALSE(win_path_equal(L"", L"x"));
+    ASSERT_TRUE(win_path_equal_canonical(L"", L""));
+    ASSERT_FALSE(win_path_equal_canonical(L"", L"x"));
 
     WCHAR a[MAX_PATH], b[MAX_PATH];
     ASSERT_TRUE(swprintf(a, MAX_PATH, L"%ls\\a.txt", utest_fixture->dir) > 0);
@@ -466,10 +501,10 @@ UTEST_F(RecFixture, PathCanonicalEqual)
     for (WCHAR *p = slashes; *p; p++)
         if (*p == L'\\') *p = L'/';
 
-    ASSERT_TRUE(win_path_equal(a, a));
-    ASSERT_TRUE(win_path_equal(a, upper));
-    ASSERT_TRUE(win_path_equal(a, slashes));
-    ASSERT_FALSE(win_path_equal(a, b));
+    ASSERT_TRUE(win_path_equal_canonical(a, a));
+    ASSERT_TRUE(win_path_equal_canonical(a, upper));
+    ASSERT_TRUE(win_path_equal_canonical(a, slashes));
+    ASSERT_FALSE(win_path_equal_canonical(a, b));
 
     /* relative paths resolve against the current directory */
     WCHAR cwd[MAX_PATH];
@@ -483,9 +518,9 @@ UTEST_F(RecFixture, PathCanonicalEqual)
     ASSERT_TRUE(swprintf(rel_dot, 96, L".\\%ls", name) > 0);
     ASSERT_TRUE(swprintf(rel_up, 128, L"nonexistent\\..\\%ls", name) > 0);
     ASSERT_TRUE(write_file_text(abs, "x"));
-    ASSERT_TRUE(win_path_equal(name, abs));
-    ASSERT_TRUE(win_path_equal(rel_dot, abs));
-    ASSERT_TRUE(win_path_equal(rel_up, abs));
+    ASSERT_TRUE(win_path_equal_canonical(name, abs));
+    ASSERT_TRUE(win_path_equal_canonical(rel_dot, abs));
+    ASSERT_TRUE(win_path_equal_canonical(rel_up, abs));
     DeleteFileW(abs);
 }
 
@@ -500,6 +535,16 @@ UTEST_F(RecFixture, ChildFileEnv)
     ASSERT_EQ(0, wcscmp(out, L"C:\\rec\\x.claim"));
     WCHAR check[8];
     ASSERT_EQ(0u, GetEnvironmentVariableW(BRED4_RECOVERY_ENV, check, 8));
+
+    ASSERT_EQ(0u, win_recovery_child_parent());
+    ASSERT_TRUE(SetEnvironmentVariableW(BRED4_RECOVERY_PARENT_ENV, L"1234"));
+    ASSERT_EQ(1234u, win_recovery_child_parent());
+    ASSERT_EQ(0u, GetEnvironmentVariableW(BRED4_RECOVERY_PARENT_ENV,
+                                          check, 8));
+    ASSERT_TRUE(SetEnvironmentVariableW(BRED4_RECOVERY_PARENT_ENV, L"abc"));
+    ASSERT_EQ(0u, win_recovery_child_parent());
+    ASSERT_EQ(0u, GetEnvironmentVariableW(BRED4_RECOVERY_PARENT_ENV,
+                                          check, 8));
 }
 
 UTEST_STATE();

@@ -5,8 +5,9 @@
 #include "brd_oom.h"
 #include "brd_snapshot.h"
 
-/* Header: magic/version/line_count/body_len + source encoding flags. */
-#define SNAP_HEADER_SIZE  24u
+/* Header: magic/version/line_count/body_len + source encoding flags and
+ * the load-time escape diagnostics. */
+#define SNAP_HEADER_SIZE  32u
 #define SNAP_LINE_SIZE    8u
 
 static uint8_t *put_u16(uint8_t *p, uint16_t v)
@@ -84,6 +85,11 @@ uint8_t *brd_doc_snapshot(BrdDoc *doc, size_t *out_len)
     *p++ = (src && src->is_binary) ? 1 : 0;
     *p++ = (uint8_t)doc->paste_eol;
     *p++ = doc->is_mixed_eol ? 1 : 0;
+    *p++ = (src && src->odd_tail) ? 1 : 0;
+    p = put_u32(p, doc->escape_count);
+    *p++ = 0;
+    *p++ = 0;
+    *p++ = 0;
     *p++ = 0;
     *p++ = 0;
     *p++ = 0;
@@ -129,11 +135,13 @@ BrdDoc *brd_doc_from_snapshot(const uint8_t *buf, size_t len, FloPool *pool)
     uint8_t binary = buf[18];
     uint8_t paste  = buf[19];
     uint8_t mixed  = buf[20];
+    uint8_t odd    = buf[21];
+    uint32_t escapes = get_u32(buf + 22);
 
     if (line_count < 1 || line_count > (uint32_t)INT_MAX) return NULL;
     if (enc > (uint8_t)BRD_ENC_KOI8_R) return NULL;
     if (bom != 0 && bom != 2 && bom != 3) return NULL;
-    if (binary > 1 || mixed > 1) return NULL;
+    if (binary > 1 || mixed > 1 || odd > 1) return NULL;
     if (paste > (uint8_t)BRD_EOL_CRLF) return NULL;
 
     uint64_t index_size = (uint64_t)SNAP_HEADER_SIZE
@@ -187,6 +195,8 @@ BrdDoc *brd_doc_from_snapshot(const uint8_t *buf, size_t len, FloPool *pool)
     file->encoding   = (BrdEncoding)enc;
     file->bom_len    = bom;
     file->is_binary  = binary != 0;
+    file->odd_tail   = odd != 0;
+    file->escape_count = escapes;
     file->raw_lines  = lines;
     file->line_count = (int)line_count;
 

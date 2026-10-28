@@ -27,6 +27,7 @@ typedef struct {
     int  unrepr_count;         /* real characters replaced with '?'    */
     int  unrepr_row0;          /* first row bearing a replacement, -1  */
     bool has_escapes;          /* escapes written raw (same encoding)  */
+    bool odd_tail_shifted;     /* raw escape no longer UTF-16-aligned  */
     int  escape_count;         /* escapes replaced with '?'            */
 } BrdSaveStats;
 

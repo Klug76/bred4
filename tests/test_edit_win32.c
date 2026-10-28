@@ -2297,6 +2297,24 @@ UTEST(Edit, RestoreViewAtCellKeepsVisualColumn)
     ASSERT_EQ(3, col);
 }
 
+UTEST(Edit, ClipboardUnitsMapEscapesToFffd)
+{
+    const uint8_t in[] = { 'A', 0xED, 0xB2, 0x80, '\r', '\n' };
+    WCHAR out[8] = { 0 };
+    size_t n = win_edit_debug_clip_units(in, (uint32_t)sizeof in, out, 8);
+    ASSERT_EQ(4u, n);
+    ASSERT_EQ(L'A', out[0]);
+    ASSERT_EQ(0xFFFD, out[1]);
+    ASSERT_EQ(L'\r', out[2]);
+    ASSERT_EQ(L'\n', out[3]);
+
+    const uint8_t emoji[] = { 0xF0, 0x9F, 0x9A, 0x80 };
+    n = win_edit_debug_clip_units(emoji, (uint32_t)sizeof emoji, out, 8);
+    ASSERT_EQ(2u, n);
+    ASSERT_EQ(0xD83D, out[0]);
+    ASSERT_EQ(0xDE80, out[1]);
+}
+
 UTEST_STATE();
 int main(int argc, const char *const argv[])
 {

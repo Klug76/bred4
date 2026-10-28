@@ -1,0 +1,61 @@
+#pragma once
+#include <stdint.h>
+#include <stdbool.h>
+#include <stddef.h>
+
+/*
+ * brd_mru.h — recent-files list and its text form.
+ *
+ * Paths are opaque UTF-8 strings supplied by the platform; this module
+ * performs no filesystem access. Entries are ordered most recent first.
+ * The format is line-oriented: "version=2", then a [recent] section with
+ * one tab-separated record per line (encoding precedes the path; -1 means
+ * auto-detect). Numeric BrdEncoding values are part of the format: append
+ * new encodings, never reorder the existing ones. Malformed records are
+ * dropped individually; a bad header rejects the whole file.
+ */
+
+#define BRD_MRU_CAP 16
+#define BRD_MRU_ENC_AUTO (-1)
+
+typedef struct {
+    char    *path;         /* UTF-8, owned */
+    uint64_t used_ft;      /* FILETIME; orders entries across processes */
+    int32_t  encoding;     /* BRD_MRU_ENC_AUTO or a BrdEncoding value */
+    int32_t  caret_row;
+    int32_t  caret_col;
+    int32_t  caret_cell;
+    int32_t  h_scroll;
+    int32_t  v_scroll;
+} BrdMruEntry;
+
+typedef struct {
+    BrdMruEntry *items;
+    size_t       count;
+} BrdMru;
+
+void brd_mru_init(BrdMru *m);
+void brd_mru_free(BrdMru *m);
+
+/* Insert or refresh an entry and lift it to the front. path and the view
+ * fields (including encoding) are copied; view->path is ignored and view
+ * may be NULL (a new entry then gets BRD_MRU_ENC_AUTO). */
+bool brd_mru_touch(BrdMru *m, const char *path, const BrdMruEntry *view);
+
+/* Refresh an existing entry only; a missing path is not inserted. */
+bool brd_mru_update_view(BrdMru *m, const char *path,
+                         const BrdMruEntry *view);
+
+bool brd_mru_remove(BrdMru *m, const char *path);
+void brd_mru_clear(BrdMru *m);
+
+/* Union by path, newer used_ft wins; the result is capped and ordered. */
+void brd_mru_merge(BrdMru *dst, const BrdMru *src);
+
+/* Serialize to a malloc'd NUL-terminated buffer; *out_len excludes the
+ * terminator. NULL on allocation failure. */
+char *brd_mru_serialize(const BrdMru *m, size_t *out_len);
+
+/* Replace m with the parsed contents. Returns false on a bad/absent
+ * header (m is left empty); bad records are skipped. */
+bool brd_mru_parse(BrdMru *m, const char *text, size_t len);

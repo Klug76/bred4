@@ -28,6 +28,7 @@ BrdEncoding win_enc_at_combo_index(int index);
 
 /* Shows the dialog. On OK (file chosen): *out_path receives the path,
  * *out_encoding the chosen encoding (BRD_DET_AUTO = auto-detect).
+ * initial_dir seeds the starting folder (NULL = shell default).
  * Returns false on cancel/failure. */
 bool win_dlg_open_file(HWND owner, FloPool *pool, WCHAR *out_path,
-                       int *out_encoding);
+                       int *out_encoding, const WCHAR *initial_dir);

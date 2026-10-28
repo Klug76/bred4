@@ -49,9 +49,11 @@ static inline bool brd_wtf8_is_escape_cp(uint32_t cp)
 #define BRD_WTF8_ENC_MAX(len)      (2u * (size_t)(len))
 
 /* Decode a raw span in `enc` into internal bytes (malloc'd, *out_len).
- * Returns NULL only on OOM. */
+ * escape_count, when non-NULL, receives the number of byte escapes the
+ * decode produced. Returns NULL only on OOM. */
 uint8_t *brd_wtf8_decode(BrdEncoding enc, const uint8_t *raw,
-                         size_t raw_len, size_t *out_len);
+                         size_t raw_len, size_t *out_len,
+                         uint32_t *escape_count);
 
 /* Encode internal bytes back into `enc` (malloc'd, *out_len).
  * Escapes become the raw bytes they stand for. In a single-byte target

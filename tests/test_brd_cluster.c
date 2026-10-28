@@ -376,7 +376,7 @@ UTEST(cluster, random_corpus_coverage)
             raw[i] = (uint8_t)(seed >> 24);
         }
         size_t dec_len = 0;
-        uint8_t *text = brd_wtf8_decode(BRD_ENC_UTF8, raw, sizeof(raw), &dec_len);
+        uint8_t *text = brd_wtf8_decode(BRD_ENC_UTF8, raw, sizeof(raw), &dec_len, NULL);
         ASSERT_TRUE(text != NULL || dec_len == 0);
         if (!text) continue;
 

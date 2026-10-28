@@ -3,30 +3,48 @@
 #include "win_log.h"
 #include <wchar.h>
 
-bool win_file_read_bytes(const WCHAR *path, uint8_t **out, size_t *out_len)
+bool win_file_read_bytes(const WCHAR *path, uint8_t **out, size_t *out_len,
+                         DWORD *out_err)
 {
     *out = NULL;
     *out_len = 0;
+    if (out_err) *out_err = 0;
+
     HANDLE f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL,
                            OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
-    if (f == INVALID_HANDLE_VALUE) return false;
+    if (f == INVALID_HANDLE_VALUE) {
+        if (out_err) *out_err = GetLastError();
+        return false;
+    }
 
-    LARGE_INTEGER sz;
-    if (!GetFileSizeEx(f, &sz) || sz.QuadPart < 0
+    LARGE_INTEGER sz = { 0 };
+    if (!GetFileSizeEx(f, &sz)) {
+        if (out_err) *out_err = GetLastError();
+        CloseHandle(f);
+        return false;
+    }
+    if (sz.QuadPart < 0
         || (unsigned long long)sz.QuadPart > BRD_MAX_FILE_SIZE) {
+        if (out_err) *out_err = ERROR_FILE_TOO_LARGE;
         CloseHandle(f);
         return false;
     }
 
     uint8_t *buf = (uint8_t *)malloc((size_t)sz.QuadPart + 2);
     if (!buf) {
+        if (out_err) *out_err = ERROR_NOT_ENOUGH_MEMORY;
         CloseHandle(f);
         return false;
     }
     DWORD got = 0;
     BOOL ok = ReadFile(f, buf, (DWORD)sz.QuadPart, &got, NULL);
+    if (ok && got != (DWORD)sz.QuadPart) {
+        ok = FALSE;
+        SetLastError(ERROR_READ_FAULT);
+    }
+    if (!ok && out_err) *out_err = GetLastError();
     CloseHandle(f);
-    if (!ok || got != (DWORD)sz.QuadPart) {
+    if (!ok) {
         free(buf);
         return false;
     }
@@ -112,7 +130,7 @@ bool win_file_stat_equal(const WinFileStat *a, const WinFileStat *b)
         && a->mtime.dwHighDateTime == b->mtime.dwHighDateTime;
 }
 
-bool win_path_canonical(const WCHAR *path, WCHAR out[MAX_PATH])
+bool win_path_lexical(const WCHAR *path, WCHAR out[MAX_PATH])
 {
     out[0] = 0;
     if (!path || !path[0]) return true;
@@ -120,8 +138,33 @@ bool win_path_canonical(const WCHAR *path, WCHAR out[MAX_PATH])
     WCHAR full[MAX_PATH];
     DWORD n = GetFullPathNameW(path, MAX_PATH, full, NULL);
     if (n == 0 || n >= MAX_PATH) return false;
-    for (WCHAR *p = full; *p; p++)
-        if (*p == L'/') *p = L'\\';
+
+    const WCHAR *src = full;
+    size_t prefix = 0;
+    if (wcsncmp(full, L"\\\\?\\UNC\\", 8) == 0) {
+        src = full + 8;
+        prefix = 2;
+    } else if (wcsncmp(full, L"\\\\?\\", 4) == 0) {
+        src = full + 4;
+    }
+
+    size_t o = 0;
+    for (size_t i = 0; i < prefix; i++) out[o++] = L'\\';
+    for (; *src; src++) {
+        if (o + 1 >= MAX_PATH) return false;
+        out[o++] = *src == L'/' ? L'\\' : *src;
+    }
+    out[o] = 0;
+    return true;
+}
+
+bool win_path_canonical(const WCHAR *path, WCHAR out[MAX_PATH])
+{
+    out[0] = 0;
+    if (!path || !path[0]) return true;
+
+    WCHAR full[MAX_PATH];
+    if (!win_path_lexical(path, full)) return false;
 
     HANDLE h = CreateFileW(full, 0,
                            FILE_SHARE_READ | FILE_SHARE_WRITE
@@ -152,11 +195,36 @@ bool win_path_canonical(const WCHAR *path, WCHAR out[MAX_PATH])
     return true;
 }
 
-bool win_path_equal(const WCHAR *a, const WCHAR *b)
+bool win_path_equal_canonical(const WCHAR *a, const WCHAR *b)
 {
     WCHAR ca[MAX_PATH], cb[MAX_PATH];
     if (!win_path_canonical(a, ca) || !win_path_canonical(b, cb))
         return false;
     if (!ca[0] || !cb[0]) return ca[0] == cb[0];
     return CompareStringOrdinal(ca, -1, cb, -1, TRUE) == CSTR_EQUAL;
+}
+
+WinPathMedia win_path_media_class(const WCHAR *path)
+{
+    if (!path || !path[0]) return WIN_PATH_MEDIA_OTHER;
+    if (path[0] == L'\\' && path[1] == L'\\') return WIN_PATH_MEDIA_REMOTE;
+
+    bool letter = (path[0] >= L'A' && path[0] <= L'Z')
+               || (path[0] >= L'a' && path[0] <= L'z');
+    if (!letter || path[1] != L':') return WIN_PATH_MEDIA_OTHER;
+
+    WCHAR root[4] = { path[0], L':', L'\\', 0 };
+    switch (GetDriveTypeW(root)) {
+    case DRIVE_FIXED:     return WIN_PATH_MEDIA_FIXED;
+    case DRIVE_REMOVABLE: return WIN_PATH_MEDIA_REMOVABLE;
+    case DRIVE_REMOTE:    return WIN_PATH_MEDIA_REMOTE;
+    case DRIVE_RAMDISK:   return WIN_PATH_MEDIA_RAMDISK;
+    default:              return WIN_PATH_MEDIA_OTHER;
+    }
+}
+
+bool win_path_media_store_allowed(const WCHAR *path)
+{
+    WinPathMedia media = win_path_media_class(path);
+    return media == WIN_PATH_MEDIA_FIXED || media == WIN_PATH_MEDIA_RAMDISK;
 }

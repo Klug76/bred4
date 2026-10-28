@@ -45,6 +45,11 @@ static size_t emit_line(BrdDoc *doc, int row, const BrdSaveOpts *o,
 
     BrdEol term = line_term(doc, row, o);
 
+    bool u16_raw = raw_escapes
+                && (o->encoding == BRD_ENC_UTF16_LE
+                    || o->encoding == BRD_ENC_UTF16_BE);
+    bool escape_pending = false;
+
     uint32_t off = 0;
     while (off < lb.len) {
         uint32_t seq = brd_wtf8_seq_len(lb.ptr + off, lb.len - off);
@@ -53,6 +58,7 @@ static size_t emit_line(BrdDoc *doc, int row, const BrdSaveOpts *o,
             if (raw_escapes) {
                 if (dst) dst[n] = BRD_ESC_BYTE(cp);
                 if (st) st->has_escapes = true;
+                if (u16_raw) escape_pending = !escape_pending;
                 n += 1;
             } else if (o->encoding == BRD_ENC_UTF16_LE
                        || o->encoding == BRD_ENC_UTF16_BE) {
@@ -69,6 +75,10 @@ static size_t emit_line(BrdDoc *doc, int row, const BrdSaveOpts *o,
             }
             off += seq;
             continue;
+        }
+        if (u16_raw && escape_pending) {
+            if (st) st->odd_tail_shifted = true;
+            escape_pending = false;
         }
         switch (o->encoding) {
         case BRD_ENC_UTF8:
@@ -102,6 +112,7 @@ static size_t emit_line(BrdDoc *doc, int row, const BrdSaveOpts *o,
     }
 
     if (term == BRD_EOL_NONE) return n;
+    if (u16_raw && escape_pending && st) st->odd_tail_shifted = true;
 
     bool u16 = o->encoding == BRD_ENC_UTF16_LE
             || o->encoding == BRD_ENC_UTF16_BE;

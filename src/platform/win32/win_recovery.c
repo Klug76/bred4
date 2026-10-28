@@ -492,6 +492,23 @@ bool win_recovery_child_file(WCHAR out[MAX_PATH])
     return true;
 }
 
+DWORD win_recovery_child_parent(void)
+{
+    WCHAR buf[32];
+    DWORD n = GetEnvironmentVariableW(BRED4_RECOVERY_PARENT_ENV, buf,
+                                      ARRAYSIZE(buf));
+    if (n == 0 || n >= ARRAYSIZE(buf)) {
+        SetEnvironmentVariableW(BRED4_RECOVERY_PARENT_ENV, NULL);
+        return 0;
+    }
+    SetEnvironmentVariableW(BRED4_RECOVERY_PARENT_ENV, NULL);
+
+    WCHAR *end = NULL;
+    unsigned long pid = wcstoul(buf, &end, 10);
+    if (!end || *end || pid == 0) return 0;
+    return (DWORD)pid;
+}
+
 BrdDoc *win_recovery_load(const WCHAR *file, FloPool *pool,
                           RecoveryInfo *info, BrdFile **out_file)
 {
@@ -501,7 +518,7 @@ BrdDoc *win_recovery_load(const WCHAR *file, FloPool *pool,
     uint32_t header_size = 0, snap_len = 0;
     if (!recovery_read_header(file, &tmp, &header_size, &snap_len, NULL))
         return NULL;
-    if (snap_len < 24 || snap_len > REC_MAX_BYTES) return NULL;
+    if (snap_len < 32 || snap_len > REC_MAX_BYTES) return NULL;
 
     uint8_t *snap = (uint8_t *)malloc(snap_len);
     if (!snap) return NULL;
@@ -553,6 +570,14 @@ bool win_recovery_spawn(const WCHAR *claim)
         return false;
     }
 
+    /* The child shows itself below the window that started the fan-out;
+     * the pid is stable where a raw hwnd is not worth serializing. */
+    WCHAR parent[32];
+    int plen = swprintf(parent, ARRAYSIZE(parent), L"%lu",
+                        (unsigned long)GetCurrentProcessId());
+    if (plen > 0)
+        SetEnvironmentVariableW(BRED4_RECOVERY_PARENT_ENV, parent);
+
     STARTUPINFOW si;
     memset(&si, 0, sizeof(si));
     si.cb = sizeof(si);
@@ -565,6 +590,7 @@ bool win_recovery_spawn(const WCHAR *claim)
                              &si, &pi);
     DWORD err = ok ? 0 : GetLastError();
     SetEnvironmentVariableW(BRED4_RECOVERY_ENV, NULL);
+    SetEnvironmentVariableW(BRED4_RECOVERY_PARENT_ENV, NULL);
     if (ok) {
         CloseHandle(pi.hThread);
         CloseHandle(pi.hProcess);
@@ -592,6 +618,7 @@ void win_recovery_delete(const WCHAR *file)
 
 typedef struct {
     WCHAR    path[MAX_PATH];
+    WCHAR    orig[MAX_PATH];
     uint64_t time;
 } RecCand;
 
@@ -631,8 +658,6 @@ bool win_recovery_claim_next(const WCHAR *only_path, WCHAR out_claim[MAX_PATH])
         uint64_t time_ft = 0;
         if (!recovery_read_header(path, &info, NULL, NULL, &time_ft))
             continue;
-        if (only_path && !win_path_equal(info.path, only_path))
-            continue;
 
         if (count == cap) {
             size_t ncap = cap ? cap * 2 : 8;
@@ -646,6 +671,8 @@ bool win_recovery_claim_next(const WCHAR *only_path, WCHAR out_claim[MAX_PATH])
             cap = ncap;
         }
         wcscpy(cands[count].path, path);
+        wcsncpy(cands[count].orig, info.path, MAX_PATH - 1);
+        cands[count].orig[MAX_PATH - 1] = 0;
         cands[count].time = time_ft;
         count++;
     } while (FindNextFileW(h, &fd));
@@ -654,6 +681,36 @@ bool win_recovery_claim_next(const WCHAR *only_path, WCHAR out_claim[MAX_PATH])
     if (!count) {
         free(cands);
         return false;
+    }
+
+    if (only_path && only_path[0]) {
+        WCHAR want[MAX_PATH];
+        if (!win_path_lexical(only_path, want) || !want[0]) {
+            free(cands);
+            return false;
+        }
+        size_t kept = 0;
+        for (size_t i = 0; i < count; i++) {
+            if (CompareStringOrdinal(cands[i].orig, -1, want, -1, TRUE)
+                == CSTR_EQUAL)
+                cands[kept++] = cands[i];
+        }
+        if (kept == 0) {
+            if (!win_path_canonical(only_path, want) || !want[0]) {
+                free(cands);
+                return false;
+            }
+            for (size_t i = 0; i < count; i++) {
+                if (CompareStringOrdinal(cands[i].orig, -1, want, -1, TRUE)
+                    == CSTR_EQUAL)
+                    cands[kept++] = cands[i];
+            }
+        }
+        count = kept;
+        if (!count) {
+            free(cands);
+            return false;
+        }
     }
     qsort(cands, count, sizeof(*cands), cand_cmp);
 

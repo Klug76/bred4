@@ -4,8 +4,36 @@
 #include "brd_doc.h"
 #include "brd_grid.h"
 
-/* ── lines array growth ────────────────────────────────────────────── */
-/*
+/* ── escape counter ────────────────────────────────────────────────── */
+
+/* Escape codepoints U+DC00..U+DCFF are exactly ED B0..BF 80..BF in the
+ * internal bytes; real surrogates never reach the internal form. */
+static uint32_t count_escapes_in(const uint8_t *p, size_t len)
+{
+    uint32_t n = 0;
+    if (!p) return 0;
+    for (size_t i = 0; i + 2 < len; i++) {
+        if (p[i] == 0xED && p[i + 1] >= 0xB0 && p[i + 1] <= 0xBF
+            && (p[i + 2] & 0xC0) == 0x80) {
+            n++;
+            i += 2;
+        }
+    }
+    return n;
+}
+
+static void escapes_add(BrdDoc *doc, uint32_t n)
+{
+    doc->escape_count += n;
+}
+
+static void escapes_sub(BrdDoc *doc, uint32_t n)
+{
+    if (n > doc->escape_count) n = doc->escape_count;
+    doc->escape_count -= n;
+}
+
+/* ── lines array growth ────────────────────────────────────────────── *//*
  * The BrdLine[] block is grown with headroom (flo_pool 'reserved' is the
  * TOTAL block size): per-line gap buffers get allocated after it, so the
  * array is rarely the last block in the chain and without headroom every
@@ -281,6 +309,7 @@ BrdDoc *brd_doc_from_file(BrdFile *file, FloPool *pool)
     doc->file       = file;
     doc->pool       = pool;
     doc->line_count = file->line_count;
+    doc->escape_count = file->escape_count;
     doc->max_cells_row = -1;
     brd_history_init(&doc->hist);
 
@@ -374,6 +403,72 @@ uint32_t brd_doc_line_len(BrdDoc *doc, int row)
     return brd_doc_line_bytes(doc, row).len;
 }
 
+uint32_t brd_doc_recount_escapes(const BrdDoc *doc)
+{
+    if (!doc) return 0;
+    uint32_t n = 0;
+    for (int i = 0; i < doc->line_count; i++) {
+        BrdLineBytes b = brd_doc_line_bytes((BrdDoc *)doc, i);
+        n += count_escapes_in(b.ptr, b.len);
+    }
+    return n;
+}
+
+bool brd_doc_find_escape(BrdDoc *doc, int from_row, uint32_t from_col,
+                         int dir, int *out_row, uint32_t *out_col)
+{
+    if (!doc || !out_row || !out_col || dir == 0) return false;
+    if (from_row < 0 || from_row >= doc->line_count) return false;
+
+    if (dir > 0) {
+        for (int r = from_row; r < doc->line_count; r++) {
+            BrdLineBytes b = brd_doc_line_bytes(doc, r);
+            if (!b.ptr || b.len == 0) continue;
+            uint32_t off = (r == from_row) ? from_col : 0;
+            if (off > b.len) off = b.len;
+
+            if (r == from_row && off < b.len) {
+                uint32_t n = brd_wtf8_seq_len(b.ptr + off, b.len - off);
+                if (brd_wtf8_is_escape_cp(
+                        brd_wtf8_cp_at(b.ptr + off, b.len - off)))
+                    off += n;
+            }
+            while (off < b.len) {
+                uint32_t cp = brd_wtf8_cp_at(b.ptr + off, b.len - off);
+                uint32_t n  = brd_wtf8_seq_len(b.ptr + off, b.len - off);
+                if (brd_wtf8_is_escape_cp(cp)) {
+                    *out_row = r;
+                    *out_col = off;
+                    return true;
+                }
+                off += n ? n : 1;
+            }
+        }
+        return false;
+    }
+
+    for (int r = from_row; r >= 0; r--) {
+        BrdLineBytes b = brd_doc_line_bytes(doc, r);
+        if (!b.ptr || b.len == 0) continue;
+        uint32_t limit = (r == from_row) ? from_col : b.len;
+        if (limit > b.len) limit = b.len;
+
+        uint32_t off = 0, last = UINT32_MAX;
+        while (off < limit) {
+            uint32_t cp = brd_wtf8_cp_at(b.ptr + off, b.len - off);
+            uint32_t n  = brd_wtf8_seq_len(b.ptr + off, b.len - off);
+            if (brd_wtf8_is_escape_cp(cp)) last = off;
+            off += n ? n : 1;
+        }
+        if (last != UINT32_MAX) {
+            *out_row = r;
+            *out_col = last;
+            return true;
+        }
+    }
+    return false;
+}
+
 uint32_t brd_doc_snap_col(BrdDoc *doc, int row, uint32_t col)
 {
     if (!doc || row < 0 || row >= doc->line_count) return 0;
@@ -413,6 +508,7 @@ void brd_doc_insert_bytes(BrdDoc *doc, int row, int col,
     brd_gap_insert_bytes(doc->pool, line->gap, (uint32_t)col, src, len);
     line = brd_doc_line(doc, row);   /* pool may have moved the array */
     touch_active_line(line);
+    escapes_add(doc, count_escapes_in(src, len));
 
     *new_col = col + (int)len;
     doc->content_version++;
@@ -477,6 +573,8 @@ void brd_doc_overwrite_cp(BrdDoc *doc, int row, int col, uint32_t cp,
     touch_active_line(line);
     *new_col = col + new_len;
     ei->delta_cols = new_len - (int)old_len;
+    escapes_sub(doc, count_escapes_in(old_seq, old_len));
+    escapes_add(doc, count_escapes_in(new_seq, (size_t)new_len));
     doc->content_version++;
     cells_bump(doc, row, cells_walk(new_seq, (uint32_t)new_len));
 
@@ -547,6 +645,7 @@ void brd_doc_backspace(BrdDoc *doc, int row, int col, int count,
     brd_gap_shrink(doc->pool, line->gap);
     line = brd_doc_line(doc, row);
     touch_active_line(line);
+    escapes_sub(doc, count_escapes_in(del_text, del_len));
     doc->content_version++;
     cells_bump(doc, row, 0);
 
@@ -606,6 +705,7 @@ void brd_doc_delete_fwd(BrdDoc *doc, int row, int col, int count,
     brd_gap_shrink(doc->pool, line->gap);
     line = brd_doc_line(doc, row);
     touch_active_line(line);
+    escapes_sub(doc, count_escapes_in(del_text, del_len));
     doc->content_version++;
     cells_bump(doc, row, 0);
     ei->delta_cols = -count;
@@ -702,21 +802,31 @@ static bool delete_range_content(BrdDoc *doc, int r0, uint32_t c0,
     if (!activate_line(doc, r0)) return false;
     if (!activate_line(doc, r1)) return false;
 
-    BrdLineBytes r0b = brd_doc_line_bytes(doc, r0);
-    if (c0 > r0b.len) return false;
-    BrdLineBytes r1b = brd_doc_line_bytes(doc, r1);
-    if (c1 > r1b.len) return false;
-
     if (r0 == r1) {
+        BrdLineBytes b = brd_doc_line_bytes(doc, r0);
+        if (c0 > b.len || c1 > b.len) return false;
+        uint32_t removed = count_escapes_in(b.ptr + c0, c1 - c0);
         BrdLine *line = brd_doc_line(doc, r0);
         brd_gap_delete(line->gap, c0, c1 - c0);
         brd_gap_shrink(doc->pool, line->gap);
         line = brd_doc_line(doc, r0);
         touch_active_line(line);
+        escapes_sub(doc, removed);
         doc->content_version++;
         cells_bump(doc, r0, 0);
         return true;
     }
+
+    BrdLineBytes b0 = brd_doc_line_bytes(doc, r0);
+    if (c0 > b0.len) return false;
+    uint32_t removed = count_escapes_in(b0.ptr + c0, b0.len - c0);
+    for (int r = r0 + 1; r < r1; r++) {
+        BrdLineBytes b = brd_doc_line_bytes(doc, r);
+        removed += count_escapes_in(b.ptr, b.len);
+    }
+    BrdLineBytes r1b = brd_doc_line_bytes(doc, r1);
+    if (c1 > r1b.len) return false;
+    removed += count_escapes_in(r1b.ptr, c1);
 
     uint8_t *tail = NULL;
     uint32_t tail_cells = 0;
@@ -757,6 +867,7 @@ static bool delete_range_content(BrdDoc *doc, int r0, uint32_t c0,
     lines_resize(doc, doc->line_count);
 
     doc->content_version++;
+    escapes_sub(doc, removed);
     cells_bump(doc, r0, tail_cells);
     if (doc->max_cells_row >= r0 && doc->max_cells_row <= r1)
         brd_doc_max_cells_scan_begin(doc);
@@ -858,6 +969,9 @@ static bool insert_range_content(BrdDoc *doc, int row, uint32_t col,
     }
 
     /* Structural phase — nothing below can fail. */
+    uint32_t added = 0;
+    for (uint32_t i = 0; i < n; i++)
+        added += count_escapes_in(pieces[i].text, pieces[i].len);
     if (n > 1) {
         brd_gap_delete(row_gap, col, lilen - col);
         brd_gap_shrink(doc->pool, row_gap);
@@ -893,6 +1007,7 @@ static bool insert_range_content(BrdDoc *doc, int row, uint32_t col,
 
     free(gaps);
     free(tail);
+    escapes_add(doc, added);
     doc->content_version++;
     *out_rows    = n - 1;
     /* caret lands after the pasted text; the displaced tail trails it */
@@ -1407,11 +1522,13 @@ bool brd_doc_undo(BrdDoc *doc, BrdEditInfo *ei, int *new_row, int *new_col,
     case BRD_OP_INSERT:
         brd_gap_delete(line->gap, (uint32_t)op.col, op.text_len);
         brd_gap_shrink(doc->pool, line->gap);
+        escapes_sub(doc, count_escapes_in(txt, plen));
         break;
     case BRD_OP_DELETE_FWD:
     case BRD_OP_DELETE_BACK:
         if (txt) brd_gap_insert_bytes(doc->pool, line->gap,
                                       (uint32_t)op.col, txt, plen);
+        escapes_add(doc, count_escapes_in(txt, plen));
         break;
     case BRD_OP_ENTER:
     case BRD_OP_MERGE:
@@ -1606,11 +1723,13 @@ bool brd_doc_redo(BrdDoc *doc, BrdEditInfo *ei, int *new_row, int *new_col,
     case BRD_OP_INSERT:
         if (txt) brd_gap_insert_bytes(doc->pool, line->gap,
                                       (uint32_t)op.col, txt, plen);
+        escapes_add(doc, count_escapes_in(txt, plen));
         break;
     case BRD_OP_DELETE_FWD:
     case BRD_OP_DELETE_BACK:
         brd_gap_delete(line->gap, (uint32_t)op.col, op.text_len);
         brd_gap_shrink(doc->pool, line->gap);
+        escapes_sub(doc, count_escapes_in(txt, plen));
         break;
     case BRD_OP_ENTER:
     case BRD_OP_MERGE:

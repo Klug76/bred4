@@ -57,6 +57,8 @@ typedef enum {
     BRED4CMD_DOC_END,
     BRED4CMD_SCREEN_TOP,            /* Ctrl+PgUp: first visible row       */
     BRED4CMD_SCREEN_BOTTOM,         /* Ctrl+PgDn: last visible row        */
+    BRED4CMD_NEXT_UNDECODABLE,      /* Search menu: next byte escape      */
+    BRED4CMD_PREV_UNDECODABLE,      /* Search menu: previous byte escape  */
     BRED4CMD_DELETE_BACK,
     BRED4CMD_DELETE_FWD,
     BRED4CMD_DELETE_LINE,           /* Ctrl+Y                             */
@@ -138,6 +140,11 @@ void    win_edit_use_fake_clipboard(const uint8_t *bytes, uint32_t len);
 /* Fake clipboard contents (caller frees); NULL when the fake is off
  * or empty. */
 uint8_t *win_edit_fake_clipboard_copy(uint32_t *out_len);
+
+/* Test seam for the CF_UNICODETEXT conversion: returns the unit count,
+ * fills out when cap is large enough. Byte escapes become U+FFFD. */
+size_t win_edit_debug_clip_units(const uint8_t *bytes, uint32_t len,
+                                 WCHAR *out, size_t cap);
 
 /* Copy of the pane's view state (headless tests). */
 void win_edit_debug_view(HWND edit, BrdView *out);

@@ -18,7 +18,7 @@
 static bool dec_roundtrip_utf8(const uint8_t *raw, size_t n)
 {
     size_t dl = 1;
-    uint8_t *d = brd_wtf8_decode(BRD_ENC_UTF8, raw, n, &dl);
+    uint8_t *d = brd_wtf8_decode(BRD_ENC_UTF8, raw, n, &dl, NULL);
     if (!d && n > 0) return false;
     size_t el = 1;
     uint8_t *e = brd_wtf8_encode(BRD_ENC_UTF8, d, dl, &el);
@@ -33,7 +33,7 @@ static bool dec_roundtrip_utf16(const uint8_t *raw, size_t n, bool be)
 {
     size_t dl = 1;
     uint8_t *d = brd_wtf8_decode(be ? BRD_ENC_UTF16_BE : BRD_ENC_UTF16_LE,
-                                 raw, n, &dl);
+                                 raw, n, &dl, NULL);
     if (!d && n > 0) return false;
     size_t el = 1;
     uint8_t *e = brd_wtf8_encode(be ? BRD_ENC_UTF16_BE : BRD_ENC_UTF16_LE,
@@ -49,7 +49,7 @@ static size_t decode_to(BrdEncoding enc, const uint8_t *raw, size_t n,
                         uint8_t *out, size_t out_cap)
 {
     size_t dl = 0;
-    uint8_t *d = brd_wtf8_decode(enc, raw, n, &dl);
+    uint8_t *d = brd_wtf8_decode(enc, raw, n, &dl, NULL);
     if (!d) return (size_t)-1;
     if (dl > out_cap) { free(d); return (size_t)-1; }
     memcpy(out, d, dl);
@@ -279,7 +279,7 @@ UTEST(wtf8, SingleByteCyrillicRoundTrips)
     const uint8_t raw[] = { 0xF2, 0xE5, 0xF1, 0xF2 };
     const uint8_t utf8[] = "\xd1\x82\xd0\xb5\xd1\x81\xd1\x82";
     size_t dl = 0;
-    uint8_t *d = brd_wtf8_decode(BRD_ENC_CP1251, raw, sizeof raw, &dl);
+    uint8_t *d = brd_wtf8_decode(BRD_ENC_CP1251, raw, sizeof raw, &dl, NULL);
     ASSERT_TRUE(d != NULL);
     ASSERT_EQ(sizeof utf8 - 1, dl);
     ASSERT_EQ(0, memcmp(d, utf8, dl));
@@ -294,7 +294,7 @@ UTEST(wtf8, SingleByteCyrillicRoundTrips)
     /* KOI8-R: "т" is D4, "а" is C1 (transliteration layout) */
     const uint8_t koi[] = { 0xD4, 0xC5, 0xD3, 0xD4 };
     size_t kl = 0;
-    d = brd_wtf8_decode(BRD_ENC_KOI8_R, koi, sizeof koi, &kl);
+    d = brd_wtf8_decode(BRD_ENC_KOI8_R, koi, sizeof koi, &kl, NULL);
     ASSERT_TRUE(d != NULL);
     ASSERT_EQ(sizeof utf8 - 1, kl);
     ASSERT_EQ(0, memcmp(d, utf8, kl));
@@ -340,7 +340,7 @@ UTEST(wtf8, PutCpRejectsSurrogatesAndOutOfRange)
 UTEST(wtf8, DecodeEmptySpanGivesOwnedEmptyBuffer)
 {
     size_t dl = 99;
-    uint8_t *d = brd_wtf8_decode(BRD_ENC_UTF8, NULL, 0, &dl);
+    uint8_t *d = brd_wtf8_decode(BRD_ENC_UTF8, NULL, 0, &dl, NULL);
     ASSERT_TRUE(d != NULL);
     ASSERT_EQ(0u, dl);
     free(d);

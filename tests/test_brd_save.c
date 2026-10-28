@@ -418,4 +418,71 @@ UTEST_F(SaveFixture, SameEncodingEscapeRestoresByte)
     close_doc(doc);
 }
 
+UTEST_F(SaveFixture, OddTailUnchangedIsNotFlagged)
+{
+    const uint8_t raw[] = { 0x41, 0x00, 0x41 };
+    BrdDoc *doc = doc_from_bytes(utest_fixture, raw, sizeof raw,
+                                 BRD_ENC_UTF16_LE);
+    ASSERT_TRUE(doc != NULL);
+
+    uint8_t *out = NULL;
+    size_t out_len = 0;
+    BrdSaveStats st = { .unrepr_row0 = -1 };
+    serialize_of(doc, BRD_ENC_UTF16_LE, false, &out, &out_len, &st);
+    ASSERT_TRUE(out != NULL);
+    ASSERT_EQ(sizeof raw, out_len);
+    ASSERT_EQ(0, memcmp(out, raw, sizeof raw));
+    ASSERT_FALSE(st.odd_tail_shifted);
+    ASSERT_TRUE(st.has_escapes);
+    free(out);
+    close_doc(doc);
+}
+
+UTEST_F(SaveFixture, OddTailAppendIsFlagged)
+{
+    const uint8_t raw[] = { 0x41, 0x00, 0x41 };
+    BrdDoc *doc = doc_from_bytes(utest_fixture, raw, sizeof raw,
+                                 BRD_ENC_UTF16_LE);
+    ASSERT_TRUE(doc != NULL);
+    ASSERT_EQ(1, doc->line_count);
+    ASSERT_EQ(4u, brd_doc_line_len(doc, 0));   /* 'A' + 3-byte escape */
+
+    BrdEditInfo ei;
+    int nr, nc;
+    brd_doc_insert_bytes(doc, 0, 4, (const uint8_t *)"B", 1, &ei, &nr, &nc);
+    ASSERT_EQ(5, nc);
+
+    uint8_t *out = NULL;
+    size_t out_len = 0;
+    BrdSaveStats st = { .unrepr_row0 = -1 };
+    serialize_of(doc, BRD_ENC_UTF16_LE, false, &out, &out_len, &st);
+    ASSERT_TRUE(out != NULL);
+    const uint8_t want[] = { 0x41, 0x00, 0x41, 0x42, 0x00 };
+    ASSERT_EQ(sizeof want, out_len);
+    ASSERT_EQ(0, memcmp(out, want, sizeof want));
+    ASSERT_TRUE(st.odd_tail_shifted);
+    ASSERT_TRUE(st.has_escapes);
+
+    uint8_t *copy = (uint8_t *)malloc(out_len + 2);
+    ASSERT_TRUE(copy != NULL);
+    memcpy(copy, out, out_len);
+    copy[out_len]     = 0;
+    copy[out_len + 1] = 0;
+    free(out);
+
+    BrdFile *re = brd_file_from_mem_enc(copy, out_len, BRD_ENC_UTF16_LE);
+    ASSERT_TRUE(re != NULL);
+    ASSERT_EQ(1u, re->escape_count);
+    ASSERT_TRUE(re->odd_tail);
+    const uint8_t *p = re->raw_buf + re->raw_lines[0].off;
+    size_t n = re->raw_lines[0].len;
+    ASSERT_EQ('A', brd_wtf8_cp_at(p, n));
+    uint32_t s = brd_wtf8_seq_len(p, n);
+    ASSERT_EQ(0x4241u, brd_wtf8_cp_at(p + s, n - s));
+    s += brd_wtf8_seq_len(p + s, n - s);
+    ASSERT_EQ(0xDC00u, brd_wtf8_cp_at(p + s, n - s));
+    brd_file_close(re);
+    close_doc(doc);
+}
+
 UTEST_MAIN()

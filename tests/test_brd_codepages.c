@@ -75,7 +75,7 @@ UTEST(codepages, RoundTripAllBytes1251)
     for (int i = 0; i < 256; i++) raw[i] = (uint8_t)i;
 
     size_t dl = 0, el = 0;
-    uint8_t *d = brd_wtf8_decode(BRD_ENC_CP1251, raw, 256, &dl);
+    uint8_t *d = brd_wtf8_decode(BRD_ENC_CP1251, raw, 256, &dl, NULL);
     ASSERT_NE(NULL, d);
     uint8_t *e = brd_wtf8_encode(BRD_ENC_CP1251, d, dl, &el);
     free(d);
@@ -97,7 +97,7 @@ UTEST(codepages, RoundTripAllBytes866)
     for (int i = 0; i < 256; i++) raw[i] = (uint8_t)i;
 
     size_t dl = 0, el = 0;
-    uint8_t *d = brd_wtf8_decode(BRD_ENC_CP866, raw, 256, &dl);
+    uint8_t *d = brd_wtf8_decode(BRD_ENC_CP866, raw, 256, &dl, NULL);
     ASSERT_NE(NULL, d);
     uint8_t *e = brd_wtf8_encode(BRD_ENC_CP866, d, dl, &el);
     free(d);
@@ -113,7 +113,7 @@ UTEST(codepages, RoundTripAllBytesKoi8R)
     for (int i = 0; i < 256; i++) raw[i] = (uint8_t)i;
 
     size_t dl = 0, el = 0;
-    uint8_t *d = brd_wtf8_decode(BRD_ENC_KOI8_R, raw, 256, &dl);
+    uint8_t *d = brd_wtf8_decode(BRD_ENC_KOI8_R, raw, 256, &dl, NULL);
     ASSERT_NE(NULL, d);
     uint8_t *e = brd_wtf8_encode(BRD_ENC_KOI8_R, d, dl, &el);
     free(d);
@@ -131,7 +131,7 @@ UTEST(codepages, CyrillicSampleDecodes)
         0xEC, 0xE8, 0xF0, '!'
     };
     size_t dl = 0;
-    uint8_t *d = brd_wtf8_decode(BRD_ENC_CP1251, raw, sizeof raw, &dl);
+    uint8_t *d = brd_wtf8_decode(BRD_ENC_CP1251, raw, sizeof raw, &dl, NULL);
     ASSERT_NE(NULL, d);
     /* UTF-8 of "Привет, мир!" — each cyrillic letter is D0/D1 + byte */
     const uint8_t want[] = {
@@ -148,7 +148,7 @@ UTEST(codepages, UndefinedByteBecomesEscape)
 {
     const uint8_t raw[] = { 'a', 0x98, 'b' };
     size_t dl = 0;
-    uint8_t *d = brd_wtf8_decode(BRD_ENC_CP1251, raw, 3, &dl);
+    uint8_t *d = brd_wtf8_decode(BRD_ENC_CP1251, raw, 3, &dl, NULL);
     ASSERT_NE(NULL, d);
     /* escape U+DC98 = ED B2 98 */
     const uint8_t want[] = { 'a', 0xED, 0xB2, 0x98, 'b' };
@@ -181,7 +181,7 @@ UTEST(codepages, PseudoGraphicsSurvive866)
     /* box-drawing bytes from Codepages.txt-style art */
     const uint8_t raw[] = { 0xC4, 0xB3, 0xDB, 0xB0 };
     size_t dl = 0, el = 0;
-    uint8_t *d = brd_wtf8_decode(BRD_ENC_CP866, raw, 4, &dl);
+    uint8_t *d = brd_wtf8_decode(BRD_ENC_CP866, raw, 4, &dl, NULL);
     ASSERT_NE(NULL, d);
     uint8_t *e = brd_wtf8_encode(BRD_ENC_CP866, d, dl, &el);
     free(d);

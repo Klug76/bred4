@@ -149,7 +149,8 @@ bool win_dlg_save_as(HWND owner, WCHAR *path, BrdEncoding *out_encoding,
     ofn.lpfnHook      = save_hook;
     ofn.lpTemplateName = MAKEINTRESOURCEW(IDD_SAVE_META);
     ofn.Flags = OFN_OVERWRITEPROMPT | OFN_HIDEREADONLY | OFN_EXPLORER
-              | OFN_ENABLESIZING | OFN_ENABLEHOOK | OFN_ENABLETEMPLATE;
+              | OFN_ENABLESIZING | OFN_ENABLEHOOK | OFN_ENABLETEMPLATE
+              | OFN_NOCHANGEDIR;
 
     if (!GetSaveFileNameW(&ofn) || !path[0]) {
         DWORD err = CommDlgExtendedError();

@@ -7,6 +7,7 @@
 #include "core/brd_file.h"
 #include <string.h>
 #include <stdlib.h>
+#include <stdio.h>
 
 UTEST(file, EncListStableOrderAndNames)
 {
@@ -335,6 +336,125 @@ UTEST(file, ForcedEncodingBomRules)
     ASSERT_EQ(BRD_ENC_UTF8, f->encoding);
     ASSERT_EQ(3, f->bom_len);                   /* matching BOM consumed */
     ASSERT_EQ(1u, f->raw_lines[0].len);
+    brd_file_close(f);
+}
+
+UTEST(file, LoadDiagnosticsUtf16)
+{
+    const uint8_t odd[] = { 0x41, 0x00, 0x41 };
+    BrdFile *f = force_file(odd, sizeof odd, BRD_ENC_UTF16_LE);
+    ASSERT_TRUE(f != NULL);
+    ASSERT_TRUE(f->odd_tail);
+    ASSERT_EQ(1u, f->escape_count);
+    ASSERT_FALSE(f->is_binary);
+    ASSERT_EQ(4u, f->raw_lines[0].len);   /* 'A' + one 3-byte escape */
+    brd_file_close(f);
+
+    const uint8_t lone[] = { 0x41, 0x00, 0x00, 0xD8 };
+    f = force_file(lone, sizeof lone, BRD_ENC_UTF16_LE);
+    ASSERT_TRUE(f != NULL);
+    ASSERT_FALSE(f->odd_tail);
+    ASSERT_EQ(2u, f->escape_count);
+    ASSERT_FALSE(f->is_binary);
+    brd_file_close(f);
+}
+
+UTEST(file, LoadDiagnosticsOtherEncodings)
+{
+    const uint8_t bad_utf8[] = { 0xE4, 0x41 };
+    BrdFile *f = force_file(bad_utf8, sizeof bad_utf8, BRD_ENC_UTF8);
+    ASSERT_TRUE(f != NULL);
+    ASSERT_EQ(1u, f->escape_count);
+    ASSERT_FALSE(f->odd_tail);
+    brd_file_close(f);
+
+    const uint8_t bad_1251[] = { 0x98 };
+    f = force_file(bad_1251, sizeof bad_1251, BRD_ENC_CP1251);
+    ASSERT_TRUE(f != NULL);
+    ASSERT_EQ(1u, f->escape_count);
+    ASSERT_FALSE(f->odd_tail);
+    brd_file_close(f);
+}
+
+UTEST(file, Utf16BinaryDetection)
+{
+    const uint8_t text[] = { 'H', 0, 'e', 0, 'l', 0, 'l', 0, 'o', 0 };
+    BrdFile *f = force_file(text, sizeof text, BRD_ENC_UTF16_LE);
+    ASSERT_TRUE(f != NULL);
+    ASSERT_FALSE(f->is_binary);
+    brd_file_close(f);
+
+    const uint8_t cyr[] = { 0x1F, 0x04, 0x40, 0x04 };   /* ПР */
+    f = force_file(cyr, sizeof cyr, BRD_ENC_UTF16_LE);
+    ASSERT_TRUE(f != NULL);
+    ASSERT_FALSE(f->is_binary);
+    brd_file_close(f);
+
+    uint8_t bin[64];
+    for (int i = 0; i < 32; i++) {
+        bin[2 * i]     = (uint8_t)i;
+        bin[2 * i + 1] = 0;
+    }
+    f = force_file(bin, sizeof bin, BRD_ENC_UTF16_LE);
+    ASSERT_TRUE(f != NULL);
+    ASSERT_TRUE(f->is_binary);
+    brd_file_close(f);
+}
+
+UTEST(file, SliceCompleteLen)
+{
+    const uint8_t u2[] = { 'A', 0xC3, 0xA9 };
+    ASSERT_EQ(1u, brd_file_slice_complete_len(BRD_ENC_UTF8, u2, 2));
+    ASSERT_EQ(3u, brd_file_slice_complete_len(BRD_ENC_UTF8, u2, 3));
+
+    const uint8_t u3[] = { 0xE4, 0xBD, 0xA0 };
+    ASSERT_EQ(0u, brd_file_slice_complete_len(BRD_ENC_UTF8, u3, 1));
+    ASSERT_EQ(0u, brd_file_slice_complete_len(BRD_ENC_UTF8, u3, 2));
+    ASSERT_EQ(3u, brd_file_slice_complete_len(BRD_ENC_UTF8, u3, 3));
+
+    const uint8_t u4[] = { 0xF0, 0x9F, 0x9A, 0x80 };
+    ASSERT_EQ(0u, brd_file_slice_complete_len(BRD_ENC_UTF8, u4, 1));
+    ASSERT_EQ(0u, brd_file_slice_complete_len(BRD_ENC_UTF8, u4, 2));
+    ASSERT_EQ(0u, brd_file_slice_complete_len(BRD_ENC_UTF8, u4, 3));
+    ASSERT_EQ(4u, brd_file_slice_complete_len(BRD_ENC_UTF8, u4, 4));
+
+    /* an invalid sequence is data, not a cut */
+    const uint8_t bad[] = { 0xE4, 'A' };
+    ASSERT_EQ(2u, brd_file_slice_complete_len(BRD_ENC_UTF8, bad, 2));
+
+    const uint8_t le[] = { 0x41, 0x00, 0x3D, 0xD8, 0x00, 0xDE };
+    ASSERT_EQ(2u, brd_file_slice_complete_len(BRD_ENC_UTF16_LE, le, 4));
+    ASSERT_EQ(2u, brd_file_slice_complete_len(BRD_ENC_UTF16_LE, le, 5));
+    ASSERT_EQ(6u, brd_file_slice_complete_len(BRD_ENC_UTF16_LE, le, 6));
+    ASSERT_EQ(2u, brd_file_slice_complete_len(BRD_ENC_UTF16_LE, le, 3));
+
+    const uint8_t be[] = { 0x00, 0x41, 0xD8, 0x3D, 0xDE, 0x00 };
+    ASSERT_EQ(2u, brd_file_slice_complete_len(BRD_ENC_UTF16_BE, be, 4));
+    ASSERT_EQ(6u, brd_file_slice_complete_len(BRD_ENC_UTF16_BE, be, 6));
+
+    ASSERT_EQ(3u, brd_file_slice_complete_len(BRD_ENC_CP1251, u2, 3));
+    ASSERT_EQ(3u, brd_file_slice_complete_len(BRD_ENC_UTF8, u3, 3));
+}
+
+UTEST(file, Utf16BinaryProbe)
+{
+    /* read a real PE image; never execute it */
+    FILE *fp = fopen("test_core.exe", "rb");
+    if (!fp) return;
+    uint8_t buf[65536];
+    size_t n = fread(buf, 1, sizeof buf, fp);
+    fclose(fp);
+    if (n < 4096) return;
+
+    uint8_t *raw = (uint8_t *)malloc(n + 2);
+    ASSERT_TRUE(raw != NULL);
+    memcpy(raw, buf, n);
+    raw[n]     = 0;
+    raw[n + 1] = 0;
+
+    BrdFile *f = brd_file_from_mem_force(raw, n, BRD_ENC_UTF16_LE);
+    ASSERT_TRUE(f != NULL);
+    ASSERT_TRUE(f->is_binary);
     brd_file_close(f);
 }
 

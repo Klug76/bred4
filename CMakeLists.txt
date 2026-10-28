@@ -39,6 +39,7 @@ add_library(bred4_core STATIC
   src/core/brd_cluster.c
   src/core/brd_grid.c
   src/core/brd_word.c
+  src/core/brd_mru.c
 )
 target_include_directories(bred4_core PUBLIC src)
 # The app's Debug build plus every Debug test run the full verify chain;
@@ -53,6 +54,7 @@ add_executable(bred4 WIN32
   src/platform/win32/win_edit.c
   src/platform/win32/win_file_io.c
   src/platform/win32/win_recovery.c
+  src/platform/win32/win_mru.c
   src/platform/win32/win_toast.c
   src/platform/win32/win_dlg_open.c
   src/platform/win32/win_dlg_save.c
@@ -114,6 +116,7 @@ bred4_add_test(test_brd_cluster)
 bred4_add_test(test_brd_grid)
 bred4_add_test(test_brd_view)
 bred4_add_test(test_brd_word)
+bred4_add_test(test_brd_mru)
 
 # Coerced-width integration test: real DWrite fonts through the wrap.
 add_executable(test_render_win32 tests/test_render_win32.c
@@ -202,11 +205,31 @@ add_executable(test_recovery_win32 tests/test_recovery_win32.c
 target_link_libraries(test_recovery_win32 PRIVATE bred4_core shell32)
 target_compile_definitions(test_recovery_win32 PRIVATE WIN_LOG_TEST)
 add_test(NAME test_recovery_win32 COMMAND test_recovery_win32)
+set_tests_properties(test_recovery_win32 PROPERTIES TIMEOUT 30)
+
+# MRU store: settings-file round-trip, merge between instances, media
+# filtering without touching the network (own temp directory via env).
+add_executable(test_mru_win32 tests/test_mru_win32.c
+  src/platform/win32/win_mru.c
+  src/platform/win32/win_file_io.c
+  src/platform/win32/win_log.c
+  ${VMEM_SRC}
+)
+target_link_libraries(test_mru_win32 PRIVATE bred4_core shell32)
+target_compile_definitions(test_mru_win32 PRIVATE WIN_LOG_TEST)
+add_test(NAME test_mru_win32 COMMAND test_mru_win32)
 
 add_test(NAME core_pure
          COMMAND ${CMAKE_COMMAND}
                  -DBRED4_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}
                  -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_core_pure.cmake)
+
+# Filesystem-access policy: no direct FS calls outside the modules that
+# own file I/O and the documented hot-path exceptions.
+add_test(NAME fs_policy
+         COMMAND ${CMAKE_COMMAND}
+                 -DBRED4_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}
+                 -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fs_policy.cmake)
 
 # ── bench (separate binary, not in ctest) ─────────────────────────────
 

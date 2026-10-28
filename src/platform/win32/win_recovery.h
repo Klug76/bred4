@@ -18,8 +18,9 @@
  * Policy lives in win_main: this module only stores, finds and restores.
  */
 
-#define BRED4_RECOVERY_ENV      L"BRED4_RECOVER_FILE"
-#define BRED4_RECOVERY_DIR_ENV  L"BRED4_RECOVERY_DIR"
+#define BRED4_RECOVERY_ENV         L"BRED4_RECOVER_FILE"
+#define BRED4_RECOVERY_DIR_ENV     L"BRED4_RECOVERY_DIR"
+#define BRED4_RECOVERY_PARENT_ENV  L"BRED4_RECOVER_PARENT"
 
 typedef struct {
     WCHAR          path[MAX_PATH];   /* canonical; empty = NoName */
@@ -42,7 +43,8 @@ bool win_recovery_write(BrdDoc *doc, const RecoveryInfo *info,
                         WCHAR inout_file[MAX_PATH]);
 
 /* Claims the newest valid recovery, or the newest one whose path matches
- * only_path (NULL/empty = any, including NoName). */
+ * only_path (NULL/empty = any). Paths are compared as stored canonical
+ * strings; only the requested path may be canonicalized as a fallback. */
 bool win_recovery_claim_next(const WCHAR *only_path,
                              WCHAR out_claim[MAX_PATH]);
 
@@ -54,6 +56,9 @@ bool win_recovery_unclaim(const WCHAR *claim, WCHAR out_file[MAX_PATH]);
 
 /* Reads and clears BRED4_RECOVER_FILE. */
 bool win_recovery_child_file(WCHAR out[MAX_PATH]);
+
+/* Reads and clears BRED4_RECOVER_PARENT; 0 when absent. */
+DWORD win_recovery_child_parent(void);
 
 /* Loads a claimed recovery into a document + its backing BrdFile. */
 BrdDoc *win_recovery_load(const WCHAR *file, FloPool *pool,

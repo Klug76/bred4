@@ -69,13 +69,14 @@ int brd_wtf8_put_cp(uint8_t *dst, uint32_t cp)
     return 4;
 }
 
-static void emit_escape(uint8_t **dst, uint8_t byte)
+static void emit_escape(uint8_t **dst, uint8_t byte, uint32_t *count)
 {
     uint32_t cp = BRD_ESC_CP(byte);
     (*dst)[0] = (uint8_t)(0xE0 | (cp >> 12));
     (*dst)[1] = (uint8_t)(0x80 | ((cp >> 6) & 0x3F));
     (*dst)[2] = (uint8_t)(0x80 | (cp & 0x3F));
     *dst += 3;
+    if (count) (*count)++;
 }
 
 /* ── decode: UTF-8 ──────────────────────────────────────────────────── */
@@ -88,7 +89,8 @@ static void emit_escape(uint8_t **dst, uint8_t byte)
  * byte is judged independently. That per-byte fallback is what makes the
  * round-trip byte-exact for arbitrarily broken input.
  */
-static size_t decode_utf8(const uint8_t *raw, size_t raw_len, uint8_t *dst)
+static size_t decode_utf8(const uint8_t *raw, size_t raw_len, uint8_t *dst,
+                          uint32_t *count)
 {
     const uint8_t *p = raw, *end = raw + raw_len;
     uint8_t *d = dst;
@@ -105,9 +107,9 @@ static size_t decode_utf8(const uint8_t *raw, size_t raw_len, uint8_t *dst)
         if      ((b & 0xE0) == 0xC0) n = 2;
         else if ((b & 0xF0) == 0xE0) n = 3;
         else if ((b & 0xF8) == 0xF0) n = 4;
-        else { emit_escape(&d, b); p++; continue; }
+        else { emit_escape(&d, b, count); p++; continue; }
 
-        if ((size_t)(end - p) < n) { emit_escape(&d, b); p++; continue; }
+        if ((size_t)(end - p) < n) { emit_escape(&d, b, count); p++; continue; }
 
         uint32_t cp = (uint32_t)(b & (0xFF >> (n + 1)));
         bool ok = true;
@@ -126,7 +128,7 @@ static size_t decode_utf8(const uint8_t *raw, size_t raw_len, uint8_t *dst)
             else if (cp > 0x10FFFF)
                 ok = false;
         }
-        if (!ok) { emit_escape(&d, b); p++; continue; }
+        if (!ok) { emit_escape(&d, b, count); p++; continue; }
 
         memcpy(d, p, n);
         d += n;
@@ -148,14 +150,14 @@ static uint32_t unit_at(const uint8_t *p, bool be)
 }
 
 static size_t decode_utf16(const uint8_t *raw, size_t raw_len, bool be,
-                           uint8_t *dst)
+                           uint8_t *dst, uint32_t *count)
 {
     const uint8_t *p = raw, *end = raw + raw_len;
     uint8_t *d = dst;
 
     while (p < end) {
         if (end - p < 2) {                     /* odd trailing byte */
-            emit_escape(&d, p[0]);
+            emit_escape(&d, p[0], count);
             p++;
             continue;
         }
@@ -170,14 +172,14 @@ static size_t decode_utf16(const uint8_t *raw, size_t raw_len, bool be,
                     continue;
                 }
             }
-            emit_escape(&d, p[0]);             /* unpaired high surrogate */
-            emit_escape(&d, p[1]);
+            emit_escape(&d, p[0], count);      /* unpaired high surrogate */
+            emit_escape(&d, p[1], count);
             p += 2;
             continue;
         }
         if (u >= 0xDC00 && u <= 0xDFFF) {      /* unpaired low surrogate */
-            emit_escape(&d, p[0]);
-            emit_escape(&d, p[1]);
+            emit_escape(&d, p[0], count);
+            emit_escape(&d, p[1], count);
             p += 2;
             continue;
         }
@@ -193,7 +195,7 @@ static size_t decode_utf16(const uint8_t *raw, size_t raw_len, bool be,
  * 0x98 is the only one) becomes an escape like any undecodable byte.
  */
 static size_t decode_sbcs(BrdEncoding enc, const uint8_t *raw,
-                          size_t raw_len, uint8_t *dst)
+                          size_t raw_len, uint8_t *dst, uint32_t *count)
 {
     const uint8_t *p = raw, *end = raw + raw_len;
     uint8_t *d = dst;
@@ -206,7 +208,7 @@ static size_t decode_sbcs(BrdEncoding enc, const uint8_t *raw,
         }
         uint32_t cp = brd_cp_byte_to_cp(enc, b);
         if (!cp) {
-            emit_escape(&d, b);
+            emit_escape(&d, b, count);
             continue;
         }
         d += brd_wtf8_put_cp(d, cp);
@@ -294,9 +296,11 @@ static size_t encode_sbcs(BrdEncoding enc, const uint8_t *text, size_t len,
 /* ── public API ─────────────────────────────────────────────────────── */
 
 uint8_t *brd_wtf8_decode(BrdEncoding enc, const uint8_t *raw,
-                         size_t raw_len, size_t *out_len)
+                         size_t raw_len, size_t *out_len,
+                         uint32_t *escape_count)
 {
     *out_len = 0;
+    if (escape_count) *escape_count = 0;
     if (!raw_len) {
         /* Empty span decodes to an empty owned buffer, not NULL, so the
          * caller does not need a separate empty case. */
@@ -316,18 +320,18 @@ uint8_t *brd_wtf8_decode(BrdEncoding enc, const uint8_t *raw,
     size_t n;
     switch (enc) {
     case BRD_ENC_UTF8:
-        n = decode_utf8(raw, raw_len, dst);
+        n = decode_utf8(raw, raw_len, dst, escape_count);
         break;
     case BRD_ENC_UTF16_LE:
-        n = decode_utf16(raw, raw_len, false, dst);
+        n = decode_utf16(raw, raw_len, false, dst, escape_count);
         break;
     case BRD_ENC_UTF16_BE:
-        n = decode_utf16(raw, raw_len, true, dst);
+        n = decode_utf16(raw, raw_len, true, dst, escape_count);
         break;
     case BRD_ENC_CP1251:
     case BRD_ENC_CP866:
     case BRD_ENC_KOI8_R:
-        n = decode_sbcs(enc, raw, raw_len, dst);
+        n = decode_sbcs(enc, raw, raw_len, dst, escape_count);
         break;
     default:
         free(dst);

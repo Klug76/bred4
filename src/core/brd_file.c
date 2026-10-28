@@ -6,8 +6,8 @@
 
 /* ── encoding / BOM detection ─────────────────────────────────────── */
 
-static BrdEncoding detect_encoding(const uint8_t *buf, size_t size,
-                                   uint8_t *bom_len_out)
+BrdEncoding brd_file_detect_bom(const uint8_t *buf, size_t size,
+                                uint8_t *bom_len_out)
 {
     *bom_len_out = 0;
 
@@ -33,6 +33,33 @@ static bool detect_binary(BrdEncoding enc, const uint8_t *buf, size_t size)
     size_t scan = size < BRD_BINARY_SCAN_SZ ? size : BRD_BINARY_SCAN_SZ;
     for (size_t i = 0; i < scan; i++)
         if (buf[i] == 0x00) return true;
+    return false;
+}
+
+/* UTF-16 text and binary both contain NUL halves or exotic units, so the
+ * raw NUL heuristic cannot be used. Judge the decoded text instead: real
+ * U+0000 bytes, controls outside common whitespace, and a substantial
+ * run of escapes all point at binary content. Thresholds are tuned on
+ * synthetic text/binary pairs; a single broken byte stays non-binary. */
+#define BRD_BIN16_ESCAPE_MIN 8u    /* absolute floor, escapes           */
+#define BRD_BIN16_ESCAPE_DEN 30u   /* escape bytes >= 1/DEN of the body */
+#define BRD_BIN16_CTRL_DEN   5u    /* control bytes >= 1/DEN of scan    */
+
+static bool detect_binary_utf16(const uint8_t *text, size_t len,
+                                uint32_t escape_count)
+{
+    size_t scan = len < BRD_BINARY_SCAN_SZ ? len : BRD_BINARY_SCAN_SZ;
+    if (detect_binary(BRD_ENC_UTF8, text, scan)) return true;
+
+    size_t ctrl = 0;
+    for (size_t i = 0; i < scan; i++) {
+        uint8_t b = text[i];
+        if (b < 0x20 && b != '\t' && b != '\r' && b != '\n') ctrl++;
+    }
+    if (scan && ctrl * BRD_BIN16_CTRL_DEN >= scan) return true;
+    if (escape_count >= BRD_BIN16_ESCAPE_MIN
+        && (size_t)escape_count * BRD_BIN16_ESCAPE_DEN >= len)
+        return true;
     return false;
 }
 
@@ -140,14 +167,18 @@ static BrdFile *file_from_decoded(uint8_t *raw_buf, size_t raw_size,
     f->raw_size = raw_size;
     f->encoding = enc;
     f->bom_len  = bom_len;
-    f->is_binary = detect_binary(enc, raw_buf, raw_size);
+    size_t body_size = raw_size - bom_len;
+    bool utf16 = enc == BRD_ENC_UTF16_LE || enc == BRD_ENC_UTF16_BE;
+    f->odd_tail = utf16 && (body_size & 1) != 0;
+    f->is_binary = utf16 ? false : detect_binary(enc, raw_buf, raw_size);
 
     /* raw_buf becomes the internal text: one whole-file decode into
      * UTF-8 + byte escapes (a BOM is stripped when bom_len says so).
      * Every reader — renderer, edits, save — sees internal bytes. */
     size_t dec_len = 0;
-    uint8_t *dec = brd_wtf8_decode(enc, raw_buf + bom_len,
-                                   raw_size - bom_len, &dec_len);
+    uint32_t escapes = 0;
+    uint8_t *dec = brd_wtf8_decode(enc, raw_buf + bom_len, body_size,
+                                   &dec_len, &escapes);
     free(raw_buf);
     if (!dec) {
         free(f);
@@ -155,6 +186,8 @@ static BrdFile *file_from_decoded(uint8_t *raw_buf, size_t raw_size,
     }
     f->raw_buf  = dec;
     f->raw_size = dec_len;
+    f->escape_count = escapes;
+    if (utf16) f->is_binary = detect_binary_utf16(dec, dec_len, escapes);
 
     /* a binary file still gets its line index: it opens as text (NULs
      * become <xx> escapes, byte-exact round-trip) with a warning toast */
@@ -171,7 +204,7 @@ BrdFile *brd_file_from_mem_enc(uint8_t *raw_buf, size_t raw_size,
                                BrdEncoding enc_no_bom)
 {
     uint8_t bom_len = 0;
-    BrdEncoding enc = detect_encoding(raw_buf, raw_size, &bom_len);
+    BrdEncoding enc = brd_file_detect_bom(raw_buf, raw_size, &bom_len);
     if (!bom_len) enc = enc_no_bom;
     return file_from_decoded(raw_buf, raw_size, enc, bom_len);
 }
@@ -182,7 +215,7 @@ BrdFile *brd_file_from_mem_force(uint8_t *raw_buf, size_t raw_size,
     /* explicit user choice: a BOM matching enc is still a BOM (consume
      * it); a foreign one is plain data for enc */
     uint8_t bom_len = 0;
-    BrdEncoding det = detect_encoding(raw_buf, raw_size, &bom_len);
+    BrdEncoding det = brd_file_detect_bom(raw_buf, raw_size, &bom_len);
     if (bom_len && det != enc) bom_len = 0;
     return file_from_decoded(raw_buf, raw_size, enc, bom_len);
 }
@@ -221,6 +254,57 @@ void brd_enc_list(const BrdEncoding **list, size_t *count)
     };
     *list  = k_list;
     *count = sizeof k_list / sizeof *k_list;
+}
+
+size_t brd_file_slice_complete_len(BrdEncoding enc, const uint8_t *raw,
+                                   size_t len)
+{
+    if (!raw || !len) return 0;
+
+    if (enc == BRD_ENC_UTF16_LE || enc == BRD_ENC_UTF16_BE) {
+        if (len & 1) len--;
+        if (len >= 2) {
+            uint32_t u = enc == BRD_ENC_UTF16_BE
+                ? ((uint32_t)raw[len - 2] << 8) | raw[len - 1]
+                : ((uint32_t)raw[len - 1] << 8) | raw[len - 2];
+            if (u >= 0xD800 && u <= 0xDBFF) len -= 2;
+        }
+        return len;
+    }
+    if (enc != BRD_ENC_UTF8) return len;
+
+    size_t i = 0;
+    while (i < len) {
+        uint8_t b = raw[i];
+        size_t need;
+        if (b < 0x80) need = 1;
+        else if ((b & 0xE0) == 0xC0) need = 2;
+        else if ((b & 0xF0) == 0xE0) need = 3;
+        else if ((b & 0xF8) == 0xF0) need = 4;
+        else { i++; continue; }
+
+        if (i + need > len) {
+            bool cut = true;
+            for (size_t k = 1; i + k < len; k++) {
+                if ((raw[i + k] & 0xC0) != 0x80) {
+                    cut = false;
+                    break;
+                }
+            }
+            if (cut) return i;
+            i++;
+            continue;
+        }
+        bool ok = true;
+        for (size_t k = 1; k < need; k++) {
+            if ((raw[i + k] & 0xC0) != 0x80) {
+                ok = false;
+                break;
+            }
+        }
+        i += ok ? need : 1;
+    }
+    return len;
 }
 
 const char *brd_eol_name(BrdEol eol)

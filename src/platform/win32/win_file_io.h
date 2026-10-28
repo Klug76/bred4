@@ -14,8 +14,10 @@
  */
 
 /* Reads the whole file; *out is malloc'd with 2 null-pad bytes. Returns
- * false on any error, including BRD_MAX_FILE_SIZE overflow. */
-bool win_file_read_bytes(const WCHAR *path, uint8_t **out, size_t *out_len);
+ * false on any error, including BRD_MAX_FILE_SIZE overflow. out_err (may
+ * be NULL) receives the Win32 error that caused a failure. */
+bool win_file_read_bytes(const WCHAR *path, uint8_t **out, size_t *out_len,
+                         DWORD *out_err);
 
 /* Writes the buffer over the existing path (TRUNCATE_EXISTING),
  * share-mode read-only so readers are fine. */
@@ -49,5 +51,29 @@ bool win_file_stat_equal(const WinFileStat *a, const WinFileStat *b);
  * yields an empty canonical string (NoName). */
 bool win_path_canonical(const WCHAR *path, WCHAR out[MAX_PATH]);
 
-/* Canonical, case-insensitive comparison (CompareStringOrdinal). */
-bool win_path_equal(const WCHAR *a, const WCHAR *b);
+/* Absolute path with slashes normalized and the \\?\ prefix stripped.
+ * Purely lexical: does not open the file, so it is safe on sleeping or
+ * disconnected media. Empty input yields an empty string. */
+bool win_path_lexical(const WCHAR *path, WCHAR out[MAX_PATH]);
+
+/* Canonical, case-insensitive comparison. Opens BOTH paths; never call
+ * it on paths that may live on sleeping or disconnected media. Hot-path
+ * callers compare stored/canonical strings with CompareStringOrdinal. */
+bool win_path_equal_canonical(const WCHAR *a, const WCHAR *b);
+
+/* Media class of an absolute lexical path. UNC paths are recognized
+ * without touching the network; drive letters go through GetDriveTypeW,
+ * which reads the mount manager, not the media. Callers use this only
+ * when a file has just been opened or saved. */
+typedef enum {
+    WIN_PATH_MEDIA_FIXED = 0,
+    WIN_PATH_MEDIA_REMOVABLE,
+    WIN_PATH_MEDIA_REMOTE,
+    WIN_PATH_MEDIA_RAMDISK,
+    WIN_PATH_MEDIA_OTHER,
+} WinPathMedia;
+
+WinPathMedia win_path_media_class(const WCHAR *path);
+
+/* True for media where an MRU entry is allowed (fixed/ramdisk). */
+bool win_path_media_store_allowed(const WCHAR *path);

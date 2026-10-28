@@ -855,7 +855,9 @@ static void undo_redo(EditState *st, bool redo)
 
 /* Internal bytes -> UTF-16 with CRLF terminators (the CF_UNICODETEXT
  * convention); a lone LF or CR also becomes a pair. Sizes when w is
- * NULL, fills otherwise (w must hold the sized count). */
+ * NULL, fills otherwise (w must hold the sized count). Byte escapes
+ * have no Unicode representation: they become U+FFFD (valid to other
+ * apps); the raw bytes survive only in the document/save path. */
 static size_t clip_units_of(const uint8_t *bytes, uint32_t len, WCHAR *w)
 {
     size_t units = 0;
@@ -891,6 +893,14 @@ static size_t clip_units_of(const uint8_t *bytes, uint32_t len, WCHAR *w)
         }
     }
     return units;
+}
+
+size_t win_edit_debug_clip_units(const uint8_t *bytes, uint32_t len,
+                                 WCHAR *out, size_t cap)
+{
+    size_t need = clip_units_of(bytes, len, NULL);
+    if (out && cap >= need) clip_units_of(bytes, len, out);
+    return need;
 }
 
 static void clip_preview(const WCHAR *text, size_t units, char out[200])
@@ -1531,6 +1541,28 @@ static void exec_block_move(EditState *st, WinEditCmd cmd, bool extend)
 
 /* ── command execution ─────────────────────────────────────────────── */
 
+static void exec_find_escape(EditState *st, int dir)
+{
+    if (!st->view.doc) return;
+    int out_row = 0;
+    uint32_t out_col = 0;
+    if (!brd_doc_find_escape(st->view.doc, st->view.caret_row,
+                             (uint32_t)st->view.caret_col, dir,
+                             &out_row, &out_col)) {
+        win_toast_show(L"No undecodable byte found.");
+        return;
+    }
+
+    drop_block(st);
+    brd_view_clear_selection(&st->view);
+    st->anchor_row = out_row;
+    st->anchor_col = (int)out_col;
+    st->banchor_row = out_row;
+    st->banchor_cell = brd_grid_cell_of_col(st->view.doc, out_row, out_col);
+    set_caret(st, out_row, (int)out_col, true);
+    finish_caret(st);
+}
+
 static void edit_exec(EditState *st, WinEditCmd cmd, bool extend)
 {
     switch (cmd) {
@@ -1549,6 +1581,12 @@ static void edit_exec(EditState *st, WinEditCmd cmd, bool extend)
     case BRED4CMD_SCREEN_TOP:
     case BRED4CMD_SCREEN_BOTTOM:
         exec_move(st, cmd, extend);
+        return;
+    case BRED4CMD_NEXT_UNDECODABLE:
+        exec_find_escape(st, +1);
+        return;
+    case BRED4CMD_PREV_UNDECODABLE:
+        exec_find_escape(st, -1);
         return;
     case BRED4CMD_BLOCK_CHAR_LEFT:
     case BRED4CMD_BLOCK_CHAR_RIGHT:
@@ -2607,7 +2645,11 @@ void win_edit_get_char_at_caret(HWND edit, WCHAR *out, int out_cap)
     BrdLineBytes lb = brd_doc_line_bytes(st->view.doc, row);
     if ((uint32_t)col >= lb.len) return;
     uint32_t cp = brd_wtf8_cp_at(lb.ptr + col, lb.len - col);
-    if (cp >= 0xD800u && cp <= 0xDFFFu) cp = 0xFFFDu;   /* byte escape */
+    if (cp >= 0xDC00u && cp <= 0xDCFFu) {
+        /* byte escape: keep the value, the status bar shows the raw byte */
+    } else if (cp >= 0xD800u && cp <= 0xDFFFu) {
+        cp = 0xFFFDu;
+    }
 
     if (cp <= 0xFFFFu) {
         out[0] = (WCHAR)cp;

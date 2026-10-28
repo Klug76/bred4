@@ -1,0 +1,281 @@
+/*
+ * tests/test_brd_mru.c — MRU list semantics and text format.
+ *
+ * Covers ordering, case-insensitive dedup, the entry cap, view-only
+ * updates, removal/clear, merge across processes, escaping round-trip
+ * for non-ASCII and control bytes, and tolerant parsing of hand-edited
+ * or damaged files.
+ */
+
+#if defined(_WIN32)
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#endif
+#include "utest.h"
+#include "core/brd_mru.h"
+#include "core/brd_file.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static BrdMruEntry mk_view(uint64_t used_ft, int32_t row, int32_t col)
+{
+    BrdMruEntry v;
+    memset(&v, 0, sizeof v);
+    v.used_ft   = used_ft;
+    v.encoding  = BRD_MRU_ENC_AUTO;
+    v.caret_row = row;
+    v.caret_col = col;
+    v.caret_cell = col * 2;
+    v.h_scroll  = row;
+    v.v_scroll  = col;
+    return v;
+}
+
+static bool touch(BrdMru *m, const char *path, uint64_t used_ft)
+{
+    BrdMruEntry v = mk_view(used_ft, (int32_t)(used_ft % 7),
+                            (int32_t)(used_ft % 11));
+    return brd_mru_touch(m, path, &v);
+}
+
+UTEST(Mru, OrderAndDedup)
+{
+    BrdMru m;
+    brd_mru_init(&m);
+
+    ASSERT_TRUE(touch(&m, "C:\\a.txt", 100));
+    ASSERT_TRUE(touch(&m, "C:\\b.txt", 200));
+    ASSERT_TRUE(touch(&m, "C:\\c.txt", 300));
+    ASSERT_EQ(3u, m.count);
+    ASSERT_STREQ("C:\\c.txt", m.items[0].path);
+    ASSERT_STREQ("C:\\b.txt", m.items[1].path);
+    ASSERT_STREQ("C:\\a.txt", m.items[2].path);
+
+    ASSERT_TRUE(touch(&m, "c:\\A.TXT", 400));
+    ASSERT_EQ(3u, m.count);
+    ASSERT_STREQ("C:\\a.txt", m.items[0].path);
+    ASSERT_STREQ("C:\\c.txt", m.items[1].path);
+    ASSERT_EQ(400u, m.items[0].used_ft);
+
+    brd_mru_free(&m);
+}
+
+UTEST(Mru, CapDropsOldest)
+{
+    BrdMru m;
+    brd_mru_init(&m);
+
+    char path[32];
+    for (unsigned i = 0; i < BRD_MRU_CAP + 5; i++) {
+        snprintf(path, sizeof path, "C:\\f%u.txt", i);
+        ASSERT_TRUE(touch(&m, path, 100 + i));
+    }
+    ASSERT_EQ((size_t)BRD_MRU_CAP, m.count);
+    ASSERT_STREQ("C:\\f20.txt", m.items[0].path);
+    ASSERT_STREQ("C:\\f5.txt", m.items[BRD_MRU_CAP - 1].path);
+
+    brd_mru_free(&m);
+}
+
+UTEST(Mru, UpdateViewDoesNotInsert)
+{
+    BrdMru m;
+    brd_mru_init(&m);
+
+    BrdMruEntry v = mk_view(100, 4, 8);
+    ASSERT_FALSE(brd_mru_update_view(&m, "C:\\none.txt", &v));
+    ASSERT_EQ(0u, m.count);
+
+    ASSERT_TRUE(touch(&m, "C:\\a.txt", 100));
+    BrdMruEntry nv = mk_view(200, 9, 13);
+    ASSERT_TRUE(brd_mru_update_view(&m, "c:\\A.txt", &nv));
+    ASSERT_EQ(1u, m.count);
+    ASSERT_EQ(9, m.items[0].caret_row);
+    ASSERT_EQ(13, m.items[0].caret_col);
+
+    brd_mru_free(&m);
+}
+
+UTEST(Mru, RemoveAndClear)
+{
+    BrdMru m;
+    brd_mru_init(&m);
+
+    ASSERT_TRUE(touch(&m, "C:\\a.txt", 100));
+    ASSERT_TRUE(touch(&m, "C:\\b.txt", 200));
+    ASSERT_TRUE(brd_mru_remove(&m, "c:\\A.TXT"));
+    ASSERT_EQ(1u, m.count);
+    ASSERT_STREQ("C:\\b.txt", m.items[0].path);
+    ASSERT_FALSE(brd_mru_remove(&m, "C:\\a.txt"));
+
+    brd_mru_clear(&m);
+    ASSERT_EQ(0u, m.count);
+
+    brd_mru_free(&m);
+}
+
+UTEST(Mru, SerializeParseRoundTrip)
+{
+    BrdMru m;
+    brd_mru_init(&m);
+
+    const char *odd = "C:\\dir\\\xD0\x9F\xD1\x80\xD0\xB8\xD0\xB2\xD0\xB5"
+                      "\xD1\x82 100%\tline\nnext\x01.bin";
+    BrdMruEntry v = mk_view(0x123456789abcdefull, 3, 5);
+    v.encoding = BRD_ENC_CP1251;
+    v.h_scroll = -1;
+    v.v_scroll = 7;
+    ASSERT_TRUE(brd_mru_touch(&m, odd, &v));
+    ASSERT_TRUE(touch(&m, "C:\\plain.txt", 10));
+
+    size_t len = 0;
+    char *text = brd_mru_serialize(&m, &len);
+    ASSERT_TRUE(text != NULL);
+    ASSERT_EQ(len, strlen(text));
+    ASSERT_STRNEQ("version=2\n[recent]\n", text, 19);
+    ASSERT_TRUE(strstr(text, "%25") != NULL);
+
+    BrdMru back;
+    brd_mru_init(&back);
+    ASSERT_TRUE(brd_mru_parse(&back, text, len));
+    ASSERT_EQ(2u, back.count);
+    ASSERT_STREQ("C:\\plain.txt", back.items[0].path);
+    ASSERT_EQ(BRD_MRU_ENC_AUTO, back.items[0].encoding);
+    ASSERT_STREQ(odd, back.items[1].path);
+    ASSERT_EQ(BRD_ENC_CP1251, back.items[1].encoding);
+    ASSERT_EQ(0x123456789abcdefull, back.items[1].used_ft);
+    ASSERT_EQ(3, back.items[1].caret_row);
+    ASSERT_EQ(5, back.items[1].caret_col);
+    ASSERT_EQ(10, back.items[1].caret_cell);
+    ASSERT_EQ(-1, back.items[1].h_scroll);
+    ASSERT_EQ(7, back.items[1].v_scroll);
+
+    free(text);
+    brd_mru_free(&back);
+    brd_mru_free(&m);
+}
+
+UTEST(Mru, ParseTolerance)
+{
+    BrdMru m;
+    brd_mru_init(&m);
+
+    ASSERT_FALSE(brd_mru_parse(&m, "", 0));
+    ASSERT_EQ(0u, m.count);
+
+    const char bad_version[] = "version=1\n[recent]\n";
+    ASSERT_FALSE(brd_mru_parse(&m, bad_version,
+                               sizeof bad_version - 1));
+    ASSERT_EQ(0u, m.count);
+
+    const char bad_version3[] = "version=3\n[recent]\n";
+    ASSERT_FALSE(brd_mru_parse(&m, bad_version3,
+                               sizeof bad_version3 - 1));
+    ASSERT_EQ(0u, m.count);
+
+    const char no_header[] = "[recent]\n";
+    ASSERT_FALSE(brd_mru_parse(&m, no_header, sizeof no_header - 1));
+
+    const char mixed[] =
+        "; hand-edited\r\n"
+        "version=2\r\n"
+        "[future]\r\n"
+        "0000000000000005\t1\t2\t3\t4\t5\t-1\tC:\\skipped.txt\r\n"
+        "[recent]\r\n"
+        "000000000000000a\t1\t2\t3\t4\t5\t-1\tC:\\old.txt\r\n"
+        "garbage line\r\n"
+        "0000000000000014\t1\tx\t3\t4\t5\t3\tC:\\bad.txt\r\n"
+        "000000000000001e\t1\t2\t3\t4\t5\t3\tC:\\new.txt\r\n"
+        "0000000000000028\t1\t2\t3\t4\t5\t99\tC:\\badenc.txt\r\n"
+        "0000000000000005\t1\t2\t3\t4\t5\t-1\tc:\\OLD.TXT\r\n";
+    ASSERT_TRUE(brd_mru_parse(&m, mixed, sizeof mixed - 1));
+    ASSERT_EQ(3u, m.count);
+    ASSERT_STREQ("C:\\badenc.txt", m.items[0].path);
+    ASSERT_EQ(BRD_MRU_ENC_AUTO, m.items[0].encoding);
+    ASSERT_STREQ("C:\\new.txt", m.items[1].path);
+    ASSERT_EQ(BRD_ENC_CP1251, m.items[1].encoding);
+    ASSERT_STREQ("C:\\old.txt", m.items[2].path);
+    ASSERT_EQ(BRD_MRU_ENC_AUTO, m.items[2].encoding);
+    ASSERT_EQ(0x28u, m.items[0].used_ft);
+
+    brd_mru_free(&m);
+}
+
+UTEST(Mru, MergeKeepsNewer)
+{
+    BrdMru a, b;
+    brd_mru_init(&a);
+    brd_mru_init(&b);
+
+    ASSERT_TRUE(touch(&a, "C:\\a.txt", 100));
+    ASSERT_TRUE(touch(&a, "C:\\b.txt", 500));
+
+    BrdMruEntry v = mk_view(600, 42, 43);
+    v.encoding = BRD_ENC_CP866;
+    ASSERT_TRUE(brd_mru_touch(&b, "C:\\b.txt", &v));
+    ASSERT_TRUE(touch(&b, "C:\\c.txt", 700));
+
+    brd_mru_merge(&a, &b);
+    ASSERT_EQ(3u, a.count);
+    ASSERT_STREQ("C:\\c.txt", a.items[0].path);
+    ASSERT_STREQ("C:\\b.txt", a.items[1].path);
+    ASSERT_EQ(42, a.items[1].caret_row);
+    ASSERT_EQ(BRD_ENC_CP866, a.items[1].encoding);
+    ASSERT_STREQ("C:\\a.txt", a.items[2].path);
+
+    brd_mru_free(&b);
+    brd_mru_free(&a);
+}
+
+UTEST(Mru, MergeHonoursCap)
+{
+    BrdMru a, b;
+    brd_mru_init(&a);
+    brd_mru_init(&b);
+
+    char path[32];
+    for (unsigned i = 0; i < BRD_MRU_CAP; i++) {
+        snprintf(path, sizeof path, "C:\\a%u.txt", i);
+        ASSERT_TRUE(touch(&a, path, 100 + i));
+    }
+    for (unsigned i = 0; i < BRD_MRU_CAP; i++) {
+        snprintf(path, sizeof path, "C:\\b%u.txt", i);
+        ASSERT_TRUE(touch(&b, path, 1000 + i));
+    }
+
+    brd_mru_merge(&a, &b);
+    ASSERT_EQ((size_t)BRD_MRU_CAP, a.count);
+    ASSERT_STREQ("C:\\b15.txt", a.items[0].path);
+    ASSERT_STREQ("C:\\b0.txt", a.items[BRD_MRU_CAP - 1].path);
+
+    brd_mru_free(&b);
+    brd_mru_free(&a);
+}
+
+UTEST(Mru, NullViewStillOrders)
+{
+    BrdMru m;
+    brd_mru_init(&m);
+
+    ASSERT_TRUE(brd_mru_touch(&m, "C:\\a.txt", NULL));
+    ASSERT_TRUE(brd_mru_touch(&m, "C:\\b.txt", NULL));
+    ASSERT_EQ(2u, m.count);
+    ASSERT_TRUE(m.items[0].used_ft > m.items[1].used_ft);
+    ASSERT_STREQ("C:\\b.txt", m.items[0].path);
+    ASSERT_EQ(0, m.items[0].caret_row);
+    ASSERT_EQ(BRD_MRU_ENC_AUTO, m.items[0].encoding);
+
+    brd_mru_free(&m);
+}
+
+UTEST_STATE();
+int main(int argc, const char *const argv[])
+{
+#if defined(_WIN32) && defined(_DEBUG)
+    SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX
+                 | SEM_NOOPENFILEERRORBOX);
+#endif
+    setvbuf(stdout, NULL, _IONBF, 0);
+    return utest_main(argc, argv);
+}

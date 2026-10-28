@@ -18,7 +18,7 @@
  */
 
 #define BRD_SNAPSHOT_MAGIC   0x34524442u
-#define BRD_SNAPSHOT_VERSION 1u
+#define BRD_SNAPSHOT_VERSION 2u
 
 /* malloc'd blob; *out_len receives its size. NULL on failure. */
 uint8_t *brd_doc_snapshot(BrdDoc *doc, size_t *out_len);
