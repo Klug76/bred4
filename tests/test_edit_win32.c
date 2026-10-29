@@ -3203,6 +3203,282 @@ UTEST(Edit, WrapResizeAcrossFloorClampsHScroll)
     resize_edit(1184, 361);
 }
 
+/* ── wrap reflow across a width change ─────────────────────────────── */
+
+/* `lines` lines of `cells` 'a': byte columns equal cell columns. */
+static char *many_a_lines(size_t lines, size_t cells)
+{
+    if (lines == 0) return NULL;
+    size_t n = lines * cells + (lines - 1);
+    char *s = (char *)malloc(n + 1);
+    if (!s) return NULL;
+    size_t p = 0;
+    for (size_t i = 0; i < lines; i++) {
+        memset(s + p, 'a', cells);
+        p += cells;
+        if (i + 1 < lines) s[p++] = '\n';
+    }
+    s[p] = 0;
+    return s;
+}
+
+static bool top_row_of(BrdView *v, int *line, uint32_t *start_cell)
+{
+    BrdWrapRow wr;
+    if (!v->wrap_state || !v->doc
+        || !brd_wrap_visual_to_row(v->wrap_state, v->doc, v->v_scroll, &wr))
+        return false;
+    if (line) *line = wr.line;
+    if (start_cell) *start_cell = wr.start_cell;
+    return true;
+}
+
+static int64_t caret_vrow(BrdView *v)
+{
+    BrdWrapAffinity aff = v->caret_affinity == BRD_WRAP_AFFINITY_END
+        ? BRD_WRAP_AFFINITY_END : BRD_WRAP_AFFINITY_START;
+    uint32_t cell = brd_grid_cell_of_col(v->doc, v->caret_row,
+                                         (uint32_t)v->caret_col);
+    return (int64_t)brd_wrap_cell_to_visual(v->wrap_state, v->doc,
+                                            v->caret_row, cell, aff);
+}
+
+static int caret_screen_col(BrdView *v)
+{
+    BrdWrapAffinity aff = v->caret_affinity == BRD_WRAP_AFFINITY_END
+        ? BRD_WRAP_AFFINITY_END : BRD_WRAP_AFFINITY_START;
+    uint32_t cell = brd_grid_cell_of_col(v->doc, v->caret_row,
+                                         (uint32_t)v->caret_col);
+    int64_t vr = (int64_t)brd_wrap_cell_to_visual(v->wrap_state, v->doc,
+                                                  v->caret_row, cell, aff);
+    BrdWrapRow wr;
+    if (!brd_wrap_visual_to_row(v->wrap_state, v->doc, vr, &wr))
+        return -1;
+    return (int)cell - (int)wr.start_cell;
+}
+
+static void pump_wrap_scan(void)
+{
+    for (int i = 0; i < 64; i++)
+        SendMessageW(g_edit, WM_TIMER, TIMER_SCAN, 0);
+}
+
+/* A width change invalidates every break while v_scroll keeps its number;
+ * the row that was on top must stay on top, both right after WM_SIZE and
+ * after the scan has made the rows above it exact. */
+UTEST(Edit, WrapResizeKeepsTopRow)
+{
+    ASSERT_TRUE(env_ensure());
+    SendMessageW(g_edit, WM_KILLFOCUS, 0, 0);
+    resize_edit(1184, 361);
+    open_text("");
+    wrap_off_all();
+    win_edit_set_wrap(g_edit, true);
+
+    char *text = many_a_lines(300, 100);
+    ASSERT_TRUE(text != NULL);
+    open_text(text);
+    free(text);
+    brd_grid_recompute_max_cells(g_doc);
+    win_edit_set_wrap(g_edit, true);
+
+    float cw, lh, pl, pt, pr;
+    win_edit_debug_geometry(g_edit, g_doc, &cw, &lh, &pl, &pt, &pr);
+    resize_edit((int)((float)pl + 40.0f * cw + (float)pr), 361);
+    uint32_t w1 = 0;
+    win_edit_debug_wrap(g_edit, &w1, NULL, NULL);
+    ASSERT_TRUE(w1 > 16);
+    pump_wrap_scan();
+
+    exec(BRED4CMD_DOC_END, false);
+    BrdView before = cur_view();
+    ASSERT_TRUE(before.v_scroll > 0);
+    int line0 = -1;
+    uint32_t cell0 = 0;
+    ASSERT_TRUE(top_row_of(&before, &line0, &cell0));
+
+    resize_edit((int)((float)pl + 28.0f * cw + (float)pr), 361);
+    uint32_t w2 = 0;
+    win_edit_debug_wrap(g_edit, &w2, NULL, NULL);
+    ASSERT_TRUE(w2 > 0 && w2 < w1);
+
+    BrdView after = cur_view();
+    int line1 = -1;
+    uint32_t cell1 = 0;
+    ASSERT_TRUE(top_row_of(&after, &line1, &cell1));
+    ASSERT_EQ((int64_t)line0, (int64_t)line1);
+    ASSERT_EQ((int64_t)cell0, (int64_t)cell1);
+
+    pump_wrap_scan();
+
+    BrdView scanned = cur_view();
+    int line2 = -1;
+    uint32_t cell2 = 0;
+    ASSERT_TRUE(top_row_of(&scanned, &line2, &cell2));
+    ASSERT_EQ((int64_t)line0, (int64_t)line2);
+    ASSERT_EQ((int64_t)cell0, (int64_t)cell2);
+
+    uint64_t per_line = (100u + w2 - 1u) / w2;
+    ASSERT_EQ((int64_t)(300ull * per_line),
+              (int64_t)brd_wrap_total_rows(scanned.wrap_state));
+    ASSERT_TRUE(scanned.v_scroll != after.v_scroll);
+}
+
+/* With focus the reflow may reveal the caret; the top captured right
+ * after WM_SIZE must survive the scan, and the caret must stay visible. */
+UTEST(Edit, WrapResizeFocusedScanKeepsCaret)
+{
+    ASSERT_TRUE(env_ensure());
+    resize_edit(1184, 361);
+    open_text("");
+    wrap_off_all();
+    win_edit_set_wrap(g_edit, true);
+
+    char *text = many_a_lines(300, 100);
+    ASSERT_TRUE(text != NULL);
+    open_text(text);
+    free(text);
+    brd_grid_recompute_max_cells(g_doc);
+    win_edit_set_wrap(g_edit, true);
+
+    float cw, lh, pl, pt, pr;
+    win_edit_debug_geometry(g_edit, g_doc, &cw, &lh, &pl, &pt, &pr);
+    resize_edit((int)((float)pl + 40.0f * cw + (float)pr), 361);
+    pump_wrap_scan();
+
+    SendMessageW(g_edit, WM_SETFOCUS, 0, 0);
+    exec(BRED4CMD_DOC_END, false);
+
+    resize_edit((int)((float)pl + 28.0f * cw + (float)pr), 361);
+
+    RECT rc;
+    GetClientRect(g_edit, &rc);
+    int vis = (int)(((float)rc.bottom - pt) / lh);
+
+    BrdView after = cur_view();
+    int line0 = -1;
+    uint32_t cell0 = 0;
+    ASSERT_TRUE(top_row_of(&after, &line0, &cell0));
+    int64_t vr0 = caret_vrow(&after);
+    ASSERT_TRUE(vr0 >= after.v_scroll && vr0 < after.v_scroll + vis);
+
+    pump_wrap_scan();
+
+    BrdView scanned = cur_view();
+    int line1 = -1;
+    uint32_t cell1 = 0;
+    ASSERT_TRUE(top_row_of(&scanned, &line1, &cell1));
+    ASSERT_EQ((int64_t)line0, (int64_t)line1);
+    ASSERT_EQ((int64_t)cell0, (int64_t)cell1);
+    int64_t vr1 = caret_vrow(&scanned);
+    ASSERT_TRUE(vr1 >= scanned.v_scroll && vr1 < scanned.v_scroll + vis);
+}
+
+/* The wrap goal is a screen column; a width change moves the row starts,
+ * so Up/Down must use the column the caret is displayed at now. */
+UTEST(Edit, WrapResizeReanchorsGoal)
+{
+    ASSERT_TRUE(env_ensure());
+    SendMessageW(g_edit, WM_KILLFOCUS, 0, 0);
+    resize_edit(1184, 361);
+    open_text("");
+    wrap_off_all();
+    win_edit_set_wrap(g_edit, true);
+
+    char *line = runs_of_a(400);
+    ASSERT_TRUE(line != NULL);
+    open_text(line);
+    free(line);
+    brd_grid_recompute_max_cells(g_doc);
+    win_edit_set_wrap(g_edit, true);
+
+    float cw, lh, pl, pt, pr;
+    win_edit_debug_geometry(g_edit, g_doc, &cw, &lh, &pl, &pt, &pr);
+    int wide_px   = (int)((float)pl + 40.0f * cw + (float)pr);
+    int narrow_px = (int)((float)pl + 28.0f * cw + (float)pr);
+
+    resize_edit(narrow_px, 361);
+    uint32_t w_narrow = 0;
+    win_edit_debug_wrap(g_edit, &w_narrow, NULL, NULL);
+    resize_edit(wide_px, 361);
+    uint32_t w_wide = 0;
+    win_edit_debug_wrap(g_edit, &w_wide, NULL, NULL);
+    ASSERT_TRUE(w_wide > w_narrow && w_narrow > 16);
+
+    /* a cell in row 2 whose screen column differs between the widths */
+    int base = 2 * (int)w_wide;
+    int cell = base + 1;
+    while (cell < base + (int)w_wide
+           && cell % (int)w_wide == cell % (int)w_narrow)
+        cell++;
+    ASSERT_TRUE(cell < base + (int)w_wide);
+    ASSERT_TRUE(cell % (int)w_wide != cell % (int)w_narrow);
+
+    win_edit_debug_set_selection(g_edit, 0, cell, 0, cell);
+    BrdView v0 = cur_view();
+    int screen_before = caret_screen_col(&v0);
+    ASSERT_EQ((int64_t)(cell % (int)w_wide), (int64_t)screen_before);
+
+    resize_edit(narrow_px, 361);
+    BrdView v1 = cur_view();
+    int screen_after = caret_screen_col(&v1);
+    ASSERT_TRUE(screen_after >= 0 && screen_after != screen_before);
+
+    exec(BRED4CMD_LINE_DOWN, false);
+
+    BrdView v2 = cur_view();
+    ASSERT_EQ((int64_t)screen_after, (int64_t)win_edit_debug_goal(g_edit));
+    ASSERT_EQ((int64_t)screen_after, (int64_t)caret_screen_col(&v2));
+    ASSERT_TRUE(v2.caret_col > v1.caret_col);
+}
+
+/* A focused pane whose caret was scrolled out of view must keep its
+ * viewport on a width change instead of jumping back to the caret. */
+UTEST(Edit, WrapResizeOffscreenCaretKeepsView)
+{
+    ASSERT_TRUE(env_ensure());
+    resize_edit(1184, 361);
+    open_text("");
+    wrap_off_all();
+    win_edit_set_wrap(g_edit, true);
+
+    char *text = many_a_lines(300, 100);
+    ASSERT_TRUE(text != NULL);
+    open_text(text);
+    free(text);
+    brd_grid_recompute_max_cells(g_doc);
+    win_edit_set_wrap(g_edit, true);
+
+    float cw, lh, pl, pt, pr;
+    win_edit_debug_geometry(g_edit, g_doc, &cw, &lh, &pl, &pt, &pr);
+    resize_edit((int)((float)pl + 40.0f * cw + (float)pr), 361);
+    pump_wrap_scan();
+
+    SendMessageW(g_edit, WM_SETFOCUS, 0, 0);
+    exec(BRED4CMD_DOC_END, false);
+
+    RECT rc;
+    GetClientRect(g_edit, &rc);
+    int vis = (int)(((float)rc.bottom - pt) / lh);
+    for (int i = 0; i < 5; i++)
+        SendMessageW(g_edit, WM_VSCROLL, SB_PAGEUP, 0);
+
+    BrdView before = cur_view();
+    ASSERT_TRUE(caret_vrow(&before) >= before.v_scroll + vis);
+    int line0 = -1;
+    uint32_t cell0 = 0;
+    ASSERT_TRUE(top_row_of(&before, &line0, &cell0));
+
+    resize_edit((int)((float)pl + 28.0f * cw + (float)pr), 361);
+
+    BrdView after = cur_view();
+    int line1 = -1;
+    uint32_t cell1 = 0;
+    ASSERT_TRUE(top_row_of(&after, &line1, &cell1));
+    ASSERT_EQ((int64_t)line0, (int64_t)line1);
+    ASSERT_EQ((int64_t)cell0, (int64_t)cell1);
+}
+
 UTEST(Edit, WrapHotkeyAltZTogglesThroughParent)
 {
     ASSERT_TRUE(env_ensure());

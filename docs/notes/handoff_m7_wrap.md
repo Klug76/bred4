@@ -46,6 +46,15 @@
 (`caret_cell − start_cell` визуального ряда). Вертикальные ходы: `cell = clamp(row.start_cell
 + goal, start, end)`, кламп к `end` даёт affinity END.
 
+**Смена ширины (ресайз/зум/DPI).** Раскладка переводится в EST, поэтому `v_scroll` в прежнем
+числе указывает на другой контент: верхний ряд захватывается как `(line, cell)` до commit'а
+ширины и перепривязывается после, а пока скан доводит ряды выше якоря, `v_scroll`
+пересчитывается от якоря на каждом тике. Видимое окно измеряется синхронно — иначе ряды
+между якорем и кареткой дорастают при уточнении оценок и каретка сползает. Ресайз не
+раскрывает каретку, уведённую скроллом из вида (дублирующий WM_SIZE с той же шириной — тоже).
+`goal_cell` после смены ширины перевыводится лениво, на первом вертикальном ходе
+(`goal_sync_layout` по несовпадению ширины, записанной при `goal_of_caret`).
+
 **Affinity и стрелки.** Перенос — одна позиция стрелок с двумя сторонами: END — конец
 верхнего ряда, START — начало нижнего. Правила: End/Up-кламп/клик у правого края → END; шаг
 на перенос остаётся на своей стороне (шли слева → END, справа → START); следующий шаг того
@@ -100,8 +109,8 @@ visual→logical и обнуляет `h_scroll`/wrap-поля; `restore_view` в
 ## 4. Подозрительные зоны (для поиска багов)
 
 1. **live-resize** панели с видимой мега-строкой: `WM_SIZE` → `wrap_sync_layout` → все строки
-   в EST → видимая мега-строка перемеряется на каждый шаг. Known issue v1 (кандидат —
-   дебаунс `W`).
+   в EST → видимая мега-строка перемеряется на каждый шаг. Лаг перемера остаётся (кандидат —
+   дебаунс `W`); двойной прыжок вида закрыт якорем верхнего ряда (`wrap_anchor`).
 2. **Правка в начале мега-строки** ресинкает брейки до конца (O(хвоста)); в конце строки —
    O(ряда). Проверять на sample_minified/sample_mega.json.
 3. **Фоновый скан** (`scan_step` в TIMER_SCAN) headless-тестами не гоняется; `wrap_scan_idle`
@@ -135,7 +144,7 @@ visual→logical и обнуляет `h_scroll`/wrap-поля; `restore_view` в
 
 ```
 MSYS_NO_PATHCONV=1 cmd /c build.bat Debug      # сборка + test_core (только из корня!)
-./build/test_edit_win32.exe                    # 101 тест (wrap: 20)
+./build/test_edit_win32.exe                    # 105 тестов (wrap: 24)
 ./build/test_render_win32.exe                  # 36 тестов (wrap numeric: 7)
 ./build/test_brd_wrap.exe                      # 23 core-теста раскладки
 "…/ctest.exe" --test-dir build --output-on-failure   # полный гейт 29/29
@@ -144,8 +153,8 @@ Release обычно тоже собирается (`build.bat Release`, тес�
 29.10 автор просил его не собирать для экономии времени — на следующей задаче уточнить.
 
 Бюджеты (Debug): `render.mega_wrap_glyph_pipeline_cost` < 20 мс (сейчас 1.85 Debug / 0.76
-Release); `Edit.MegaLineArrowExecCost` wrap < 50 мс/клавишу, no-wrap < 10 (сейчас 3.1/3.0 и
-0.04/3.9).
+Release); `Edit.MegaLineArrowExecCost` wrap < 50 мс/клавишу, no-wrap < 10 (сейчас 4.2/4.1 и
+4.3/0.02 после якоря ресайза).
 
 **Что гонять после чего:**
 - трогал раскладку (`wrap_walk`/ресинк/split/merge) → `test_brd_wrap` целиком (в нём два
@@ -154,7 +163,10 @@ Release); `Edit.MegaLineArrowExecCost` wrap < 50 мс/клавишу, no-wrap < 
   `render.wrap_row_h_scrolled_geometry`;
 - трогал каретку/affinity/горизонталь → `WrapArrowsAtRowEnds`,
   `WrapArrowsAcrossLineBoundaries`, `WrapEnterInMegaLineKeepsCaretVisible`;
-- трогал ширину/скроллбар → три теста пола (§1, последняя строка).
+- трогал ширину/скроллбар → три теста пола (§1, последняя строка);
+- трогал ресайз/якорь/сходимость скана → `Edit.WrapResizeKeepsTopRow`,
+  `Edit.WrapResizeFocusedScanKeepsCaret`, `Edit.WrapResizeOffscreenCaretKeepsView`;
+- трогал goal/перепривязку к ширине → `Edit.WrapResizeReanchorsGoal`.
 
 ## 6. Следующая задача
 
