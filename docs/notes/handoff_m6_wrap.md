@@ -22,7 +22,11 @@
 
 **BrdView (core).** `wrap`, `wrap_state` (borrowed; владелец — `EditState.wrap_layout`),
 `caret_affinity` (`BRD_WRAP_AFFINITY_START/END`). `v_scroll` — логические строки без wrap
-и **визуальные ряды** с wrap; `h_scroll` в wrap принудительно 0.
+и **визуальные ряды** с wrap. `h_scroll` в wrap — экранный сдвиг внутри ряда; он существует
+только пока панель уже `WRAP_MIN_WIDTH_CELLS = 16` (пол ширины раскладки): диапазон =
+`16 − visible_cells`, бар/Shift-колесо/WM_HSCROLL/Alt+←/→/автоскролл включены, ряд рисуется
+от сдвинутого origin при полном окне ряда. Шире пола — `h_scroll` всегда 0, бар disabled.
+В MRU/recovery у wrap-панели `h_scroll` не переносится.
 
 **goal_cell.** Без wrap — контентная клетка каретки. В wrap — **экранная колонка**
 (`caret_cell − start_cell` визуального ряда). Тоггл переякоривает цель к каретке
@@ -92,7 +96,7 @@ origin = `pad` (h_scroll в него НЕ входит, он сидит в left)
 desc->stringLength == glyphCount && clusters.count == glyphCount && offsets == NULL`.
 Тогда advance = `cell_w`, offsets NULL, саб-раны по `dim`; `record`-режим идёт этим же
 путём (numeric-тесты покрывают fast-path). Любое изменение условий — проверить
-`test_render_win32` (35 тестов).
+`test_render_win32` (36 тестов).
 
 **Ввод.** Инкрементальные `cells` только на insert/overwrite/backspace/delete_fwd и
 однострочных undo/redo (обход района правки + ран табов до первого не-таба; «несущая»
@@ -135,17 +139,20 @@ desc->stringLength == glyphCount && clusters.count == glyphCount && offsets == N
 12. **Маршрут `notify_range_changed`**: `delta_cols` только знак; при новых
     редакторах range-уведомлений не забыть, что wrap-инвалидация опирается на `is_range`
     и `delta_rows`.
-13. **Ширина панели W** = `floor((client_w − gutter − pads)/cell_w)` (`wrap_width_cells`);
-    рендер рисует ряд ровно на эту ширину. Проверять зум/DPI/сплит: `wrap_sync_layout`
-    должен срабатывать на всех путях смены `cell_w`.
+13. **Ширина панели W** = `max(16, floor((client_w − gutter − pads)/cell_w))`
+    (`wrap_width_cells`, пол `WRAP_MIN_WIDTH_CELLS = 16`); рендер рисует ряд ровно на эту
+    ширину. Ниже пола работает h_scroll (см. §2); граница: при `fit == 15` ширина уже 16,
+    но `visible_cells = fit + 1 = 16` ⇒ `max_scroll_h == 0` — конец ряда виден в правом паде
+    (PAD_RIGHT_CELLS = 2), скролл реально включается с `fit <= 14`. Проверять зум/DPI/сплит:
+    `wrap_sync_layout` должен срабатывать на всех путях смены `cell_w`.
 14. **Preview-панель** wrap не получает (`win_edit_set_wrap` no-op при `st->preview`).
 
 ## 4. Как проверять
 
 ```
 MSYS_NO_PATHCONV=1 cmd /c build.bat Debug      # сборка + test_core
-./build/test_edit_win32.exe                     # 98 тестов (wrap: 17)
-./build/test_render_win32.exe                   # 35 тестов (wrap numeric: 6)
+./build/test_edit_win32.exe                     # 101 тест (wrap: 20)
+./build/test_render_win32.exe                   # 36 тестов (wrap numeric: 7)
 ./build/test_brd_wrap.exe                       # 23 core-теста раскладки
 "…/ctest.exe" --test-dir build --output-on-failure   # полный гейт 29/29
 ```

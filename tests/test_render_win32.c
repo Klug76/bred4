@@ -1640,6 +1640,74 @@ UTEST(render, wrap_row_slice_and_origin)
     flo_pool_destroy(pool);
 }
 
+/* Below the wrap width floor the pane scrolls horizontally: the row keeps
+ * its full window (no row-cache rebuild on scroll) and the drawing origin
+ * shifts by h_scroll cells. */
+UTEST(render, wrap_row_h_scrolled_geometry)
+{
+    ASSERT_TRUE(ensure_renderer());
+    FloPool *pool = NULL;
+    BrdDoc *doc = wrapped_doc(&pool, 40);
+    ASSERT_TRUE(doc != NULL);
+
+    BrdWrap *w = brd_wrap_create();
+    ASSERT_TRUE(w != NULL);
+    ASSERT_TRUE(brd_wrap_reset(w, 1));
+    ASSERT_TRUE(brd_wrap_set_width(w, 1, 16));
+
+    const int32_t k = 5;                 /* h_scroll cells */
+    BrdView view = { .doc = doc, .wrap = true, .wrap_state = w,
+                     .h_scroll = k, .caret_visible = true,
+                     .caret_row = 0, .caret_col = 16 + k };
+    float cw = cell_w();
+    float pl = origin_x(&view);
+    float lh = 0.0f, pt = 0.0f;
+    {
+        float c = 0.0f, pr = 0.0f;
+        g_vt->get_geometry(g_ren, view.doc, &c, &lh, &pl, &pt, &pr);
+    }
+    g_vt->debug_slice_overflows_reset(g_ren);
+
+    BrdWrapRow wr;
+    ASSERT_TRUE(brd_wrap_ensure_line(w, doc, 0));
+    ASSERT_TRUE(brd_wrap_visual_to_row(w, doc, 1, &wr));
+    ASSERT_EQ(16u, wr.start_cell);
+    ASSERT_EQ(32u, wr.end_cell);
+
+    /* every cell of the row sits h_scroll cells left of the pane origin */
+    for (uint32_t j = 0; j <= 8; j++) {
+        float x = g_vt->col_to_x(g_ren, &view, wr.line,
+                                 (int)(wr.start_byte + j));
+        ASSERT_LT(fabsf(x - (pl - (float)k * cw + (float)j * cw)), 0.05f);
+    }
+
+    /* a click at the row's screen column j lands on that cell */
+    for (uint32_t j = 0; j <= 8; j++) {
+        float x = pl - (float)k * cw + ((float)j + 0.1f) * cw;
+        int c = g_vt->pixel_to_col_slice(g_ren, &view, wr.line, 1,
+                                         wr.start_cell,
+                                         wr.end_cell - wr.start_cell,
+                                         wr.start_byte, wr.end_byte, x);
+        ASSERT_EQ((int)(wr.start_byte + j), c);
+    }
+
+    /* the caret at screen column k is exactly at the pane origin */
+    BrdFillRect f[32];
+    uint32_t n = g_vt->record_frame_fills(g_ren, &view, f, 32);
+    uint32_t icar = UINT32_MAX;
+    for (uint32_t i = 0; i < n; i++)
+        if (f[i].kind == BRD_FILL_CARET) { icar = i; break; }
+    ASSERT_TRUE(icar != UINT32_MAX);
+    ASSERT_LT(fabsf(f[icar].x - pl), 0.05f);
+    ASSERT_LT(fabsf(f[icar].y - (pt + 1.0f * lh + 1.0f)), 0.5f);
+
+    ASSERT_EQ(0u, g_vt->debug_slice_overflows(g_ren));
+
+    brd_wrap_destroy(w);
+    brd_doc_close(doc);
+    flo_pool_destroy(pool);
+}
+
 /* Every x of a wrapped row is computed from window-relative positions:
  * an absolute line-relative float at a few million pixels loses whole
  * pixels, so re-breaking the line (a tab edit moves the row starts)

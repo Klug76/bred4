@@ -154,12 +154,22 @@ static float gutter_w_on(const EditRenderer *r, const BrdDoc *doc)
     return r->show_gutter ? gutter_w(r, doc) : 0.0f;
 }
 
-/* Client x where the text area starts. Span coordinates are relative to
- * the rendered window's first cell (h_scroll or the wrapped row start),
- * so h_scroll is not part of the origin. */
+static bool view_wrap(const BrdView *view)
+{
+    return view->wrap && view->wrap_state != NULL;
+}
+
+/* Client x where the rendered window starts. Span coordinates are
+ * relative to the window's first cell — h_scroll in plain mode, the
+ * wrapped row start in wrap — so only in wrap is the horizontal offset a
+ * shift of the origin (it exists below the wrap width floor only, and
+ * scrolling then costs no row rebuilds). */
 static float origin_x(const EditRenderer *r, const BrdView *view)
 {
-    return gutter_w_on(r, view->doc) + PAD_LEFT_PX;
+    float x = gutter_w_on(r, view->doc) + PAD_LEFT_PX;
+    if (view_wrap(view) && view->h_scroll > 0)
+        x -= (float)view->h_scroll * r->cell_w;
+    return x;
 }
 
 static uint32_t viewport_cells(const EditRenderer *r, const BrdDoc *doc)
@@ -675,11 +685,6 @@ static void draw_gutter_number(EditRenderer *r, const BrdView *view,
 
 /* ── wrap view helpers ──────────────────────────────────────────────── */
 
-static bool view_wrap(const BrdView *view)
-{
-    return view->wrap && view->wrap_state != NULL;
-}
-
 /* Content cell of the caret on its logical line. */
 static uint32_t caret_cell_of(const BrdView *view)
 {
@@ -819,7 +824,7 @@ static void caret_geom(EditRenderer *r, const BrdView *view,
         c = wrap_row_cache(r, view, &wr, vrow);
         if (!c) return;
         /* the caret must stay inside its visual row */
-        x_lo = gutter_w_on(r, view->doc) + PAD_LEFT_PX;
+        x_lo = origin_x(r, view);
         x_hi = x_lo + (float)(wr.end_cell - wr.start_cell) * r->cell_w;
         bounded = true;
     } else {

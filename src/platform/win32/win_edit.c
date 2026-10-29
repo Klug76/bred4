@@ -18,6 +18,11 @@
 #define WHEEL_LINES          3
 #define V_SCROLL_MARGIN_ROWS 3
 #define H_SCROLL_MARGIN_CELLS 4
+/* Word wrap never packs rows tighter than this: an arbitrarily narrow pane
+ * would otherwise turn a mega line into one row per cell (millions of
+ * break points, long measurements). Below the floor the layout keeps this
+ * width and horizontal scrolling comes back (bred3 had the same 16). */
+#define WRAP_MIN_WIDTH_CELLS 16
 #define UNDO_SEAL_MS         1500
 #define SCAN_INTERVAL_MS     15
 #define SCAN_BUDGET_MS       2.0
@@ -131,7 +136,8 @@ static bool wrap_on(EditState *st)
     return st->view.wrap && st->view.wrap_state != NULL;
 }
 
-/* Full cells that fit in the text area: a wrapped row never exceeds it. */
+/* Full cells that fit in the text area, floored at the wrap minimum: a
+ * wrapped row is never narrower than WRAP_MIN_WIDTH_CELLS. */
 static uint32_t wrap_width_cells(EditState *st)
 {
     float cw, lh, pl, pt, pr;
@@ -139,9 +145,9 @@ static uint32_t wrap_width_cells(EditState *st)
     get_geo(st, &cw, &lh, &pl, &pt, &pr);
     GetClientRect(st->self, &rc);
     float area = (float)rc.right - pl - pr;
-    if (area <= 0.0f || cw <= 0.0f) return 1;
+    if (area <= 0.0f || cw <= 0.0f) return WRAP_MIN_WIDTH_CELLS;
     int32_t w = (int32_t)(area / cw);
-    return w < 1 ? 1u : (uint32_t)w;
+    return w < WRAP_MIN_WIDTH_CELLS ? WRAP_MIN_WIDTH_CELLS : (uint32_t)w;
 }
 
 static bool wrap_ensure_layout(EditState *st)
@@ -223,9 +229,15 @@ static int32_t max_scroll_v(EditState *st)
     return max_v < 0 ? 0 : (int32_t)max_v;
 }
 
+/* Content width in cells: the wrapped row width under wrap (which is at
+ * least WRAP_MIN_WIDTH_CELLS, so the range is positive only while the
+ * pane is narrower than the floor), the widest line otherwise. */
 static int32_t max_scroll_h(EditState *st)
 {
-    int32_t max_h = (int32_t)st->view.doc->max_cells - visible_cells(st);
+    int32_t content = wrap_on(st)
+        ? (int32_t)brd_wrap_width(st->view.wrap_state)
+        : (int32_t)st->view.doc->max_cells;
+    int32_t max_h = content - visible_cells(st);
     if (max_h > 0) max_h += H_SCROLL_MARGIN_CELLS;
     return max_h < 0 ? 0 : max_h;
 }
@@ -234,12 +246,8 @@ static void clamp_scroll(EditState *st)
 {
     BrdView *v = &st->view;
     if (!v->doc || !st->renderer) return;
-    if (wrap_on(st)) {
-        v->h_scroll = 0;
-    } else {
-        if (v->h_scroll < 0) v->h_scroll = 0;
-        if (v->h_scroll > max_scroll_h(st)) v->h_scroll = max_scroll_h(st);
-    }
+    if (v->h_scroll < 0) v->h_scroll = 0;
+    if (v->h_scroll > max_scroll_h(st)) v->h_scroll = max_scroll_h(st);
     if (v->v_scroll < 0) v->v_scroll = 0;
     if (v->v_scroll > max_scroll_v(st)) v->v_scroll = max_scroll_v(st);
 }
@@ -258,8 +266,8 @@ static void update_scrollbar(EditState *st)
     si.cbSize = sizeof(si);
     si.fMask  = SIF_RANGE | SIF_PAGE | SIF_POS | SIF_DISABLENOSCROLL;
     si.nMin   = 0;
-    if (wrap_on(st)) {
-        /* wrapped panes never scroll horizontally */
+    if (wrap_on(st) && max_h == 0) {
+        /* the wrapped rows fit the pane: no horizontal scrolling at all */
         si.nMax   = 0;
         si.nPage  = 1;
         si.nPos   = 0;
@@ -377,6 +385,7 @@ static void ensure_caret_visible(EditState *st)
     BrdView *v = &st->view;
     if (!v->doc || !st->renderer) return;
     int32_t rows = visible_rows(st);
+    int32_t cells = visible_cells(st);
 
     if (wrap_on(st)) {
         int64_t vr = (int64_t)wrap_caret_visual(st);
@@ -384,6 +393,16 @@ static void ensure_caret_visible(EditState *st)
             scroll_to_rows(st, (int32_t)vr);
         else if (vr >= (int64_t)v->v_scroll + rows)
             scroll_to_rows(st, (int32_t)(vr - rows + 1));
+
+        /* the horizontal offset is a screen column inside the visual row;
+         * it only exists while the pane is below the wrap width floor */
+        BrdWrapRow wr;
+        if (!brd_wrap_visual_to_row(v->wrap_state, v->doc, vr, &wr)) return;
+        int32_t screen = (int32_t)wrap_caret_cell(st) - (int32_t)wr.start_cell;
+        if (screen < v->h_scroll)
+            scroll_to_cells(st, screen);
+        else if (screen >= v->h_scroll + cells - 1)
+            scroll_to_cells(st, screen - cells + 2);
         return;
     }
 
@@ -398,7 +417,6 @@ static void ensure_caret_visible(EditState *st)
     else
         cell = (int32_t)brd_grid_cell_of_col(v->doc, v->caret_row,
                                              (uint32_t)v->caret_col);
-    int32_t cells = visible_cells(st);
     if (cell < v->h_scroll)
         scroll_to_cells(st, cell);
     else if (cell >= v->h_scroll + cells - 1)
@@ -2072,11 +2090,9 @@ static void edit_exec(EditState *st, WinEditCmd cmd, bool extend)
         scroll_to_rows(st, st->view.v_scroll + visible_rows(st));
         return;
     case BRED4CMD_SCROLL_CHAR_LEFT:
-        if (wrap_on(st)) return;   /* no horizontal scroll under wrap */
         scroll_to_cells(st, st->view.h_scroll - 1);
         return;
     case BRED4CMD_SCROLL_CHAR_RIGHT:
-        if (wrap_on(st)) return;
         scroll_to_cells(st, st->view.h_scroll + 1);
         return;
     default:
@@ -2307,7 +2323,8 @@ static void autoscroll_arm(EditState *st, int x, int y)
     int dir_x = 0;
     if (x < (int)pl) dir_x = -1;
     else if (x > (int)((float)rc.right - pr)) dir_x = +1;
-    if (wrap_on(st)) dir_x = 0;   /* no horizontal scroll under wrap */
+    /* wrap has a horizontal range only below the width floor */
+    if (wrap_on(st) && max_scroll_h(st) == 0) dir_x = 0;
     if (st->autoscroll_dir_x != dir_x) {
         st->autoscroll_dir_x = dir_x;
         st->autoscroll_frac_x = 0.0;
@@ -2581,7 +2598,6 @@ static LRESULT CALLBACK edit_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
 
     case WM_HSCROLL: {
         if (!st->view.doc) break;
-        if (wrap_on(st)) return 0;   /* wrapped panes have no h scroll */
         int32_t vp = visible_cells(st);
         int32_t target = st->view.h_scroll;
         switch (LOWORD(wp)) {
@@ -2590,7 +2606,10 @@ static LRESULT CALLBACK edit_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         case SB_PAGELEFT:    target -= vp; break;
         case SB_PAGERIGHT:   target += vp; break;
         case SB_LEFT:        target = 0; break;
-        case SB_RIGHT:       target = (int32_t)st->view.doc->max_cells; break;
+        case SB_RIGHT:       target = wrap_on(st)
+                                    ? (int32_t)brd_wrap_width(st->view.wrap_state)
+                                    : (int32_t)st->view.doc->max_cells;
+                             break;
         case SB_THUMBTRACK:
         case SB_THUMBPOSITION: {
             SCROLLINFO si = { .cbSize = sizeof(si), .fMask = SIF_TRACKPOS };
@@ -2624,7 +2643,6 @@ static LRESULT CALLBACK edit_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
             return 0;
         }
         if ((wp & MK_SHIFT) && !(wp & MK_CONTROL)) {
-            if (wrap_on(st)) return 0;   /* no horizontal scroll under wrap */
             st->wheel_cells_acc += delta;
             int steps = st->wheel_cells_acc / WHEEL_DELTA;
             st->wheel_cells_acc -= steps * WHEEL_DELTA;
@@ -3000,7 +3018,8 @@ void win_edit_set_wrap(HWND edit, bool on)
         if (top >= v->doc->line_count) top = v->doc->line_count - 1;
         int64_t vr = (int64_t)brd_wrap_line_first_row(v->wrap_state, top);
         v->v_scroll = vr > INT32_MAX ? INT32_MAX : (int32_t)vr;
-        v->h_scroll = 0;
+        /* h_scroll survives as a screen offset; clamp_scroll below puts it
+         * into the wrap range (0 unless the pane is below the width floor) */
         v->caret_affinity = BRD_WRAP_AFFINITY_START;
         set_caret(st, v->caret_row, v->caret_col, true);
     } else {
@@ -3249,6 +3268,9 @@ void win_edit_get_view(HWND edit, BrdView *out)
         if (brd_wrap_visual_to_row(out->wrap_state, out->doc,
                                    out->v_scroll, &wr))
             out->v_scroll = wr.line;
+        /* a wrap h offset only exists below the width floor, and it means
+         * cells inside a row: meaningless at another pane width */
+        out->h_scroll = 0;
     }
     out->wrap       = false;
     out->wrap_state = NULL;

@@ -3063,6 +3063,146 @@ UTEST(Edit, WrapResizeRemeasures)
     ASSERT_TRUE(total3 < total2);
 }
 
+/* The wrap layout never packs rows tighter than WRAP_MIN_WIDTH_CELLS: a
+ * pane below that keeps 16-cell rows and horizontal scrolling comes
+ * back (scrollbar, Alt+arrows, Shift+wheel). */
+UTEST(Edit, WrapNarrowPaneKeepsMinimumWidthAndScrollsH)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("");
+    wrap_off_all();
+    win_edit_set_wrap(g_edit, true);
+
+    char *line = runs_of_a(60);
+    ASSERT_TRUE(line != NULL);
+    open_text(line);
+    free(line);
+    brd_grid_recompute_max_cells(g_doc);
+
+    /* ~10 visible cells: below the 16-cell floor */
+    float cw, lh, pl, pt, pr;
+    win_edit_debug_geometry(g_edit, g_doc, &cw, &lh, &pl, &pt, &pr);
+    resize_edit((int)((float)pl + 10.4f * cw + (float)pr), 200);
+    win_edit_set_wrap(g_edit, true);
+
+    uint32_t w = 0;
+    int64_t cv = -1;
+    win_edit_debug_wrap(g_edit, &w, NULL, &cv);
+    ASSERT_EQ(16u, w);
+    uint64_t total = 0;
+    win_edit_debug_wrap(g_edit, NULL, &total, NULL);
+    ASSERT_EQ(4u, total);              /* 60 cells / 16 per row */
+
+    /* the horizontal range exists, and the bar shows it */
+    SCROLLINFO si = { .cbSize = sizeof(si), .fMask = SIF_RANGE | SIF_PAGE };
+    GetScrollInfo(g_edit, SB_HORZ, &si);
+    ASSERT_TRUE(si.nMax > 0);
+
+    /* End of the first visual row: the caret is revealed, not off-window */
+    win_edit_debug_set_selection(g_edit, 0, 0, 0, 0);
+    exec(BRED4CMD_LINE_END, false);
+    BrdView v = cur_view();
+    RECT rc;
+    GetClientRect(g_edit, &rc);
+    int cells = (int)(((float)rc.right - pl - pr) / cw) + 1;
+    ASSERT_EQ(16, v.caret_col);
+    ASSERT_TRUE(v.h_scroll > 0);
+    ASSERT_TRUE(16 < (int)v.h_scroll + cells);   /* row end inside the view */
+    ASSERT_TRUE(16 >= (int)v.h_scroll);          /* and not scrolled past it */
+
+    /* Alt+Left / Alt+Right scroll the row */
+    int h0 = (int)v.h_scroll;
+    exec(BRED4CMD_SCROLL_CHAR_LEFT, false);
+    ASSERT_EQ(h0 - 1, (int)cur_view().h_scroll);
+    exec(BRED4CMD_SCROLL_CHAR_RIGHT, false);
+    ASSERT_EQ(h0, (int)cur_view().h_scroll);
+
+    /* Shift+wheel scrolls horizontally too (it used to be a no-op) */
+    send_wheel(MK_SHIFT, WHEEL_DELTA);           /* up = scroll left */
+    ASSERT_TRUE(cur_view().h_scroll < h0);
+
+    /* Home brings the row back to its start */
+    exec(BRED4CMD_LINE_START, false);
+    ASSERT_EQ(0, (int)cur_view().h_scroll);
+
+    resize_edit(1184, 361);
+}
+
+/* Above the floor the wrapped rows fit the pane: no horizontal offset and
+ * the bar stays in its disabled shape. */
+UTEST(Edit, WrapWidePaneDisablesHScroll)
+{
+    ASSERT_TRUE(env_ensure());
+    resize_edit(1184, 361);
+    open_text("");
+    wrap_off_all();
+    win_edit_set_wrap(g_edit, true);
+
+    char *line = runs_of_a(300);
+    ASSERT_TRUE(line != NULL);
+    open_text(line);
+    free(line);
+    win_edit_set_wrap(g_edit, true);
+
+    uint32_t w = 0;
+    win_edit_debug_wrap(g_edit, &w, NULL, NULL);
+    ASSERT_TRUE(w > 16);
+
+    win_edit_debug_set_selection(g_edit, 0, 0, 0, 0);
+    exec(BRED4CMD_LINE_END, false);
+    BrdView v = cur_view();
+    ASSERT_EQ((int)w, v.caret_col);
+    ASSERT_EQ(0, (int)v.h_scroll);
+
+    SCROLLINFO si = { .cbSize = sizeof(si), .fMask = SIF_RANGE | SIF_PAGE };
+    GetScrollInfo(g_edit, SB_HORZ, &si);
+    ASSERT_EQ(0, (int)si.nMax);
+    ASSERT_EQ(1u, (UINT)si.nPage);
+}
+
+/* Crossing the floor while resizing clamps the offset away and brings the
+ * bar back to its normal range. */
+UTEST(Edit, WrapResizeAcrossFloorClampsHScroll)
+{
+    ASSERT_TRUE(env_ensure());
+    resize_edit(1184, 361);
+    open_text("");
+    wrap_off_all();
+    win_edit_set_wrap(g_edit, true);
+
+    char *line = runs_of_a(60);
+    ASSERT_TRUE(line != NULL);
+    open_text(line);
+    free(line);
+    brd_grid_recompute_max_cells(g_doc);
+
+    float cw, lh, pl, pt, pr;
+    win_edit_debug_geometry(g_edit, g_doc, &cw, &lh, &pl, &pt, &pr);
+    int narrow = (int)((float)pl + 10.4f * cw + (float)pr);
+    resize_edit(narrow, 200);
+    win_edit_set_wrap(g_edit, true);
+
+    win_edit_debug_set_selection(g_edit, 0, 0, 0, 0);
+    exec(BRED4CMD_LINE_END, false);
+    ASSERT_TRUE(cur_view().h_scroll > 0);
+
+    resize_edit(1184, 361);
+    BrdView v = cur_view();
+    ASSERT_EQ(0, (int)v.h_scroll);
+    uint32_t w = 0;
+    win_edit_debug_wrap(g_edit, &w, NULL, NULL);
+    ASSERT_TRUE(w > 16);
+    SCROLLINFO si = { .cbSize = sizeof(si), .fMask = SIF_RANGE };
+    GetScrollInfo(g_edit, SB_HORZ, &si);
+    ASSERT_EQ(0, (int)si.nMax);
+
+    /* back below the floor: the range is there again */
+    resize_edit(narrow, 200);
+    GetScrollInfo(g_edit, SB_HORZ, &si);
+    ASSERT_TRUE(si.nMax > 0);
+    resize_edit(1184, 361);
+}
+
 UTEST(Edit, WrapHotkeyAltZTogglesThroughParent)
 {
     ASSERT_TRUE(env_ensure());
