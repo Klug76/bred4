@@ -16,6 +16,7 @@
 #include "core/flo_pool.h"
 #include "core/brd_doc.h"
 #include "core/brd_grid.h"
+#include "core/brd_wrap.h"
 #include "core/brd_sesc.h"
 #include "test_vmem.h"
 #include "platform/win32/win_log.h"
@@ -2548,6 +2549,231 @@ UTEST(Edit, WrapHomeAndEndPerVisualRow)
     ASSERT_EQ((int)(3u * w), cur_view().caret_col);
 }
 
+/* Arrow steps at wrap row ends: a break is ONE arrow position — the end
+ * of the upper row. A step onto it lands there, the next step of the same
+ * direction crosses into the other row without moving the caret, and the
+ * reverse direction retraces exactly. */
+UTEST(Edit, WrapArrowsAtRowEnds)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("");
+    wrap_off_all();
+    win_edit_set_wrap(g_edit, true);
+
+    uint32_t w = 0;
+    win_edit_debug_wrap(g_edit, &w, NULL, NULL);
+    ASSERT_TRUE(w > 8);
+
+    /* short rows: spaces, tabs and wide clusters give soft and hard
+     * breaks */
+    static char text[1200];
+    int n = 0;
+    for (int i = 0; i < 60; i++) {
+        const char *piece = "ab \xE3\x81\x82\tcd ";
+        size_t pn = strlen(piece);
+        for (size_t k = 0; k < pn && n < (int)sizeof(text) - 1; k++)
+            text[n++] = piece[k];
+    }
+    text[n] = 0;
+    open_text(text);
+    win_edit_set_wrap(g_edit, true);
+
+    BrdView v0 = cur_view();
+    ASSERT_TRUE(v0.wrap_state != NULL);
+    int64_t cv = -1;
+    uint64_t total = 0;
+    win_edit_debug_wrap(g_edit, NULL, NULL, &cv);          /* measures */
+    win_edit_debug_wrap(g_edit, NULL, &total, NULL);
+    ASSERT_TRUE(total > 6);
+
+    for (int64_t vr = 0; vr + 1 < (int64_t)total; vr++) {
+        BrdWrapRow wr;
+        ASSERT_TRUE(brd_wrap_visual_to_row(v0.wrap_state, g_doc, vr, &wr));
+        if (wr.end_byte == wr.start_byte) continue;       /* empty row */
+        int start = (int)wr.start_byte;
+        int end   = (int)wr.end_byte;
+        int64_t got = -1;
+        int guard = 0;
+
+        /* walk right to the row end: every step stays on the row and the
+         * last one lands on the break showing this row's end */
+        win_edit_debug_set_selection(g_edit, wr.line, start,
+                                     wr.line, start);
+        win_edit_debug_set_affinity(g_edit, false);
+        while (cur_view().caret_col < end && guard++ < 4096) {
+            exec(BRED4CMD_CHAR_RIGHT, false);
+            win_edit_debug_wrap(g_edit, NULL, NULL, &got);
+            ASSERT_EQ(vr, got);
+        }
+        ASSERT_EQ(end, cur_view().caret_col);
+
+        /* one more step crosses into the next row, column unchanged */
+        exec(BRED4CMD_CHAR_RIGHT, false);
+        ASSERT_EQ(end, cur_view().caret_col);
+        win_edit_debug_wrap(g_edit, NULL, NULL, &got);
+        ASSERT_EQ(vr + 1, got);
+
+        /* left returns to the row end, then walks the row back */
+        exec(BRED4CMD_CHAR_LEFT, false);
+        ASSERT_EQ(end, cur_view().caret_col);
+        win_edit_debug_wrap(g_edit, NULL, NULL, &got);
+        ASSERT_EQ(vr, got);
+        guard = 0;
+        while (cur_view().caret_col > start && guard++ < 4096) {
+            exec(BRED4CMD_CHAR_LEFT, false);
+            win_edit_debug_wrap(g_edit, NULL, NULL, &got);
+            ASSERT_EQ(vr, got);
+        }
+        ASSERT_EQ(start, cur_view().caret_col);
+    }
+
+    /* End, Right, Left returns exactly to the post-End position */
+    BrdWrapRow wr3;
+    ASSERT_TRUE(brd_wrap_visual_to_row(v0.wrap_state, g_doc, 3, &wr3));
+    win_edit_debug_set_selection(g_edit, wr3.line, (int)wr3.start_byte,
+                                 wr3.line, (int)wr3.start_byte);
+    win_edit_debug_set_affinity(g_edit, false);
+    exec(BRED4CMD_LINE_END, false);
+    int end3 = cur_view().caret_col;
+    int64_t got = -1;
+    win_edit_debug_wrap(g_edit, NULL, NULL, &got);
+    ASSERT_EQ(3, got);                     /* the row end shows that row */
+
+    exec(BRED4CMD_CHAR_RIGHT, false);
+    exec(BRED4CMD_CHAR_LEFT, false);
+    ASSERT_EQ(end3, cur_view().caret_col);
+    win_edit_debug_wrap(g_edit, NULL, NULL, &got);
+    ASSERT_EQ(3, got);
+
+    /* Down then Up from the row end comes back to it */
+    exec(BRED4CMD_LINE_END, false);
+    exec(BRED4CMD_LINE_DOWN, false);
+    exec(BRED4CMD_LINE_UP, false);
+    ASSERT_EQ(end3, cur_view().caret_col);
+    win_edit_debug_wrap(g_edit, NULL, NULL, &got);
+    ASSERT_EQ(3, got);
+
+    /* the last row: its end is the line end, nothing below it */
+    BrdWrapRow wrl;
+    ASSERT_TRUE(brd_wrap_visual_to_row(v0.wrap_state, g_doc, total - 1,
+                                      &wrl));
+    win_edit_debug_set_selection(g_edit, wrl.line, (int)wrl.start_byte,
+                                 wrl.line, (int)wrl.start_byte);
+    win_edit_debug_set_affinity(g_edit, false);
+    exec(BRED4CMD_LINE_END, false);
+    int endl = cur_view().caret_col;
+    ASSERT_EQ((int)wrl.end_byte, endl);
+    win_edit_debug_wrap(g_edit, NULL, NULL, &got);
+    ASSERT_EQ((int64_t)total - 1, got);
+
+    exec(BRED4CMD_CHAR_RIGHT, false);      /* document end: no move */
+    ASSERT_EQ(endl, cur_view().caret_col);
+    exec(BRED4CMD_CHAR_LEFT, false);       /* one cluster back */
+    ASSERT_TRUE(cur_view().caret_col < endl);
+
+    wrap_off_all();
+}
+
+UTEST(Edit, WrapArrowsAcrossLineBoundaries)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("");
+    wrap_off_all();
+    win_edit_set_wrap(g_edit, true);
+
+    uint32_t w = 0;
+    win_edit_debug_wrap(g_edit, &w, NULL, NULL);
+    ASSERT_TRUE(w > 8);
+
+    /* three lines, each two and a half wrapped rows */
+    size_t len0 = (size_t)w * 2u + w / 2u;
+    char *l0 = runs_of_a(len0);
+    ASSERT_TRUE(l0 != NULL);
+    char *all = (char *)malloc(len0 * 3 + 5);
+    ASSERT_TRUE(all != NULL);
+    memcpy(all, l0, len0);
+    all[len0] = '\r';
+    all[len0 + 1] = '\n';
+    memcpy(all + len0 + 2, l0, len0);
+    all[len0 * 2 + 2] = '\r';
+    all[len0 * 2 + 3] = '\n';
+    memcpy(all + len0 * 2 + 4, l0, len0);
+    all[len0 * 3 + 4] = 0;
+    open_text(all);
+    free(all); free(l0);
+    win_edit_set_wrap(g_edit, true);
+    ASSERT_EQ(3, g_doc->line_count);
+
+    int len = (int)len0;
+    int64_t vr = -1;
+    /* line 0's last row end (End on the line end), then Right one row */
+    win_edit_debug_set_selection(g_edit, 0, len, 0, len);
+    exec(BRED4CMD_LINE_END, false);
+    win_edit_debug_wrap(g_edit, NULL, NULL, &vr);
+    printf("line end: col %d vr %d (rows/line %d)\n",
+           cur_view().caret_col, (int)vr, (int)brd_wrap_line_rows(
+               cur_view().wrap_state, 0));
+
+    exec(BRED4CMD_CHAR_RIGHT, false);
+    BrdView v = cur_view();
+    win_edit_debug_wrap(g_edit, NULL, NULL, &vr);
+    printf("right from line end: row %d col %d vr %d\n",
+           v.caret_row, v.caret_col, (int)vr);
+    if (v.caret_row != 1 || v.caret_col != 0) {
+        ASSERT_EQ(1, v.caret_row);
+        ASSERT_EQ(0, v.caret_col);
+    }
+
+    exec(BRED4CMD_CHAR_LEFT, false);
+    v = cur_view();
+    win_edit_debug_wrap(g_edit, NULL, NULL, &vr);
+    printf("left from line 1 start: row %d col %d vr %d\n",
+           v.caret_row, v.caret_col, (int)vr);
+    if (v.caret_row != 0 || v.caret_col != len) {
+        ASSERT_EQ(0, v.caret_row);
+        ASSERT_EQ(len, v.caret_col);
+    }
+
+    /* Down from line 0's last row end: line 1's first row */
+    win_edit_debug_set_selection(g_edit, 0, len, 0, len);
+    exec(BRED4CMD_LINE_END, false);
+    int64_t vr0 = -1;
+    win_edit_debug_wrap(g_edit, NULL, NULL, &vr0);
+    exec(BRED4CMD_LINE_DOWN, false);
+    v = cur_view();
+    win_edit_debug_wrap(g_edit, NULL, NULL, &vr);
+    printf("down from line end: row %d col %d vr %d -> %d\n",
+           v.caret_row, v.caret_col, (int)vr0, (int)vr);
+    if (v.caret_row != 1 || vr != vr0 + 1) {
+        ASSERT_EQ(1, v.caret_row);
+        ASSERT_EQ(vr0 + 1, vr);
+    }
+
+    /* Up from line 1's first row start: line 0's last row */
+    win_edit_debug_set_selection(g_edit, 1, 0, 1, 0);
+    exec(BRED4CMD_LINE_START, false);
+    int64_t vr1 = -1;
+    win_edit_debug_wrap(g_edit, NULL, NULL, &vr1);
+    exec(BRED4CMD_LINE_UP, false);
+    v = cur_view();
+    win_edit_debug_wrap(g_edit, NULL, NULL, &vr);
+    printf("up from line 1 start: row %d col %d vr %d -> %d\n",
+           v.caret_row, v.caret_col, (int)vr1, (int)vr);
+    if (v.caret_row != 0 || vr != vr1 - 1) {
+        ASSERT_EQ(0, v.caret_row);
+        ASSERT_EQ(vr1 - 1, vr);
+    }
+
+    /* Right at the very end of the document must stay put (one line left) */
+    win_edit_debug_set_selection(g_edit, 2, len, 2, len);
+    exec(BRED4CMD_CHAR_RIGHT, false);
+    v = cur_view();
+    ASSERT_EQ(2, v.caret_row);
+    ASSERT_EQ(len, v.caret_col);
+
+    wrap_off_all();
+}
+
 UTEST(Edit, WrapPageDownMovesVisualRows)
 {
     ASSERT_TRUE(env_ensure());
@@ -2631,6 +2857,49 @@ UTEST(Edit, WrapDisablesBlockSelection)
     ASSERT_EQ(row, v.caret_row);
     ASSERT_EQ(col, v.caret_col);
     ASSERT_TRUE(v.sel_mode != BRD_SEL_BLOCK);
+}
+
+/* A STREAM selection is logical (byte columns), so toggling wrap must
+ * keep it; only BLOCK — unavailable under wrap — is dropped. */
+UTEST(Edit, WrapToggleKeepsStreamSelection)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("alpha beta\r\ngamma delta\r\nepsilon zeta");
+    wrap_off_all();
+
+    win_edit_debug_set_selection(g_edit, 0, 3, 2, 5);
+    BrdView v = cur_view();
+    ASSERT_TRUE(v.has_selection);
+    ASSERT_EQ(BRD_SEL_STREAM, v.sel_mode);
+    ASSERT_EQ(0, v.sel_row0);
+    ASSERT_EQ(2, v.sel_row1);
+
+    win_edit_set_wrap(g_edit, true);
+    ASSERT_TRUE(win_edit_get_wrap(g_edit));
+    v = cur_view();
+    ASSERT_TRUE(v.has_selection);
+    ASSERT_EQ(BRD_SEL_STREAM, v.sel_mode);
+    ASSERT_EQ(0, v.sel_row0);
+    ASSERT_EQ(3, v.sel_col0);
+    ASSERT_EQ(2, v.sel_row1);
+    ASSERT_EQ(5, v.sel_col1);
+    ASSERT_EQ(2, v.caret_row);
+    ASSERT_EQ(5, v.caret_col);
+
+    /* the selection still works as a selection: a typed char replaces it */
+    win_edit_set_wrap(g_edit, false);
+    v = cur_view();
+    ASSERT_TRUE(v.has_selection);
+    ASSERT_EQ(0, v.sel_row0);
+    ASSERT_EQ(3, v.sel_col0);
+    ASSERT_EQ(2, v.sel_row1);
+    ASSERT_EQ(5, v.sel_col1);
+
+    send_char('X');
+    v = cur_view();
+    ASSERT_FALSE(v.has_selection);
+    ASSERT_TRUE(line_is(0, "alpXon zeta"));
+    wrap_off_all();
 }
 
 UTEST(Edit, WrapTypingRelayoutsAndUndoRestores)
@@ -2921,9 +3190,11 @@ UTEST(Edit, MegaLineArrowExecCost)
     win_edit_set_wrap(g_edit, false);
 }
 
-/* Right at the start of a continuation row must move into that row: the
- * step used to resolve the row above (its own end), where the byte
- * cannot advance, so the caret looked stuck. */
+/* Arrow steps across a wrap point: the break is one arrow position (the
+ * end of the upper row), so Right from it crosses into the next row and
+ * Left comes back to it — never one cluster past it. The step used to
+ * resolve the row above (its own end) where the byte cannot advance, so
+ * the caret looked stuck one way and skipped a cluster the other. */
 UTEST(Edit, WrapRightArrowFromContinuationRowStart)
 {
     ASSERT_TRUE(env_ensure());
@@ -2958,10 +3229,15 @@ UTEST(Edit, WrapRightArrowFromContinuationRowStart)
     win_edit_debug_wrap(g_edit, NULL, NULL, &vrow);
     ASSERT_EQ(1, vrow);
 
-    exec(BRED4CMD_CHAR_LEFT, false);             /* back to row 1's start */
+    exec(BRED4CMD_CHAR_LEFT, false);             /* back to the break */
     ASSERT_EQ((int)w, cur_view().caret_col);
     win_edit_debug_wrap(g_edit, NULL, NULL, &vrow);
-    ASSERT_EQ(1, vrow);
+    ASSERT_EQ(1, vrow);                          /* arrived from the right */
+
+    exec(BRED4CMD_CHAR_LEFT, false);             /* cross to row 0's end */
+    ASSERT_EQ((int)w, cur_view().caret_col);
+    win_edit_debug_wrap(g_edit, NULL, NULL, &vrow);
+    ASSERT_EQ(0, vrow);
 
     exec(BRED4CMD_CHAR_LEFT, false);             /* last cluster of row 0 */
     ASSERT_EQ((int)(w - 1u), cur_view().caret_col);

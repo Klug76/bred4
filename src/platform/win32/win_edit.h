@@ -182,6 +182,9 @@ void win_edit_debug_tab(HWND edit, bool shift);
 /* Current sticky vertical goal cell. */
 int32_t win_edit_debug_goal(HWND edit);
 
+/* Set the wrap caret affinity (a break has two visual sides). */
+void win_edit_debug_set_affinity(HWND edit, bool at_row_end);
+
 /* Wrap diagnostics: pane width in cells, total visual rows, and the
  * caret's visual row (-1 when wrap is off). */
 void    win_edit_debug_wrap(HWND edit, uint32_t *out_width,

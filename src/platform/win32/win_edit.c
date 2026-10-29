@@ -1585,6 +1585,46 @@ static void word_move(EditState *st, int dir, int *row, int *col)
 
 static void exec_block_move(EditState *st, WinEditCmd cmd, bool extend);
 
+/* One horizontal step in wrap mode. A wrap break is one arrow position
+ * seen from two sides: the END of the upper row and the START of the
+ * lower one. A step onto the break lands on the side it came from; the
+ * next step of the same direction crosses to the other side without
+ * moving the logical position. Both directions therefore retrace each
+ * other exactly, and the row end reached by End or a click is a position
+ * arrows can stop at (a Left from a row's start used to jump one cluster
+ * past the row end, so End→Right→Left lost a position). */
+static void wrap_step_horiz(EditState *st, int *row, int *col, int dir)
+{
+    BrdView *v = &st->view;
+    int64_t vr = (int64_t)wrap_caret_visual(st);
+    BrdWrapRow wr;
+    if (!brd_wrap_visual_to_row(v->wrap_state, v->doc, vr, &wr)) {
+        *col = st->vt->col_step(st->renderer, v, *row, *col, dir);
+        v->caret_affinity = BRD_WRAP_AFFINITY_START;
+        return;
+    }
+
+    bool end_aff = v->caret_affinity == BRD_WRAP_AFFINITY_END;
+    if (dir > 0 && end_aff && wr.end_byte > wr.start_byte
+        && (uint32_t)*col == wr.end_byte) {
+        v->caret_affinity = BRD_WRAP_AFFINITY_START;
+        return;
+    }
+    if (dir < 0 && !end_aff && wr.start_cell > 0
+        && (uint32_t)*col == wr.start_byte) {
+        v->caret_affinity = BRD_WRAP_AFFINITY_END;
+        return;
+    }
+
+    *col = st->vt->col_step(st->renderer, v, *row, *col, dir);
+
+    /* the step stays inside the row above; landing on its end is a break
+     * seen from the left */
+    v->caret_affinity = (dir > 0 && wr.end_byte > wr.start_byte
+                         && (uint32_t)*col == wr.end_byte)
+                        ? BRD_WRAP_AFFINITY_END : BRD_WRAP_AFFINITY_START;
+}
+
 /* Move the caret to visual row `target` of the wrapped layout. The goal
  * is a screen column, so the caret keeps its offset across continuation
  * rows and clamps to the row ends; the affinity follows the clamp. */
@@ -1669,16 +1709,30 @@ static void exec_move(EditState *st, WinEditCmd cmd, bool extend)
 
     switch (cmd) {
     case BRED4CMD_CHAR_LEFT:
-        if (col > 0) col = st->vt->col_step(st->renderer, v, row, col, -1);
-        else if (row > 0) { row--; col = line_len_of(st, row); }
-        v->caret_affinity = BRD_WRAP_AFFINITY_START;
+        if (wrap_on(st) && col > 0) {
+            wrap_step_horiz(st, &row, &col, -1);
+        } else if (col > 0) {
+            col = st->vt->col_step(st->renderer, v, row, col, -1);
+            v->caret_affinity = BRD_WRAP_AFFINITY_START;
+        } else if (row > 0) {
+            row--; col = line_len_of(st, row);
+            v->caret_affinity = BRD_WRAP_AFFINITY_START;
+        }
         moved = true;
         break;
     case BRED4CMD_CHAR_RIGHT: {
         int len = line_len_of(st, row);
-        if (col < len) col = st->vt->col_step(st->renderer, v, row, col, +1);
-        else if (row < doc->line_count - 1) { row++; col = 0; }
-        v->caret_affinity = BRD_WRAP_AFFINITY_START;
+        if (col < len && wrap_on(st)) {
+            wrap_step_horiz(st, &row, &col, +1);
+        } else if (col < len) {
+            col = st->vt->col_step(st->renderer, v, row, col, +1);
+            v->caret_affinity = BRD_WRAP_AFFINITY_START;
+        } else if (row < doc->line_count - 1) {
+            row++; col = 0;
+            v->caret_affinity = BRD_WRAP_AFFINITY_START;
+        } else {
+            v->caret_affinity = BRD_WRAP_AFFINITY_START;
+        }
         moved = true;
         break;
     }
@@ -2936,8 +2990,9 @@ void win_edit_set_wrap(HWND edit, bool on)
 
     if (on) {
         if (!wrap_ensure_layout(st)) return;
+        /* a STREAM selection is logical (byte columns), so it survives the
+         * toggle; BLOCK is unavailable under wrap and has to go */
         if (v->sel_mode == BRD_SEL_BLOCK) drop_block(st);
-        if (v->has_selection) brd_view_clear_selection(v);
 
         /* the top logical line becomes the top visual row */
         int32_t top = v->v_scroll;
@@ -3291,6 +3346,14 @@ int32_t win_edit_debug_goal(HWND edit)
 {
     EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
     return st ? st->goal_cell : 0;
+}
+
+void win_edit_debug_set_affinity(HWND edit, bool at_row_end)
+{
+    EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
+    if (!st) return;
+    st->view.caret_affinity = at_row_end ? BRD_WRAP_AFFINITY_END
+                                         : BRD_WRAP_AFFINITY_START;
 }
 
 void win_edit_debug_wrap(HWND edit, uint32_t *out_width,
