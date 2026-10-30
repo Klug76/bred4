@@ -4,12 +4,11 @@
 #include "brd_unicode_tables.h"
 
 #define BRD_CP_TAB 0x09u
-#define BRD_CP_ZWJ 0x200Du
 
 #define RI_FIRST 0x1F1E6u
 #define RI_LAST  0x1F1FFu
 
-static bool cp_is_extend(uint32_t cp)
+bool brd_cluster_cp_is_extend(uint32_t cp)
 {
     return brd_uni_range_has(brd_uni_grapheme_extend,
                              brd_uni_grapheme_extend_count, cp);
@@ -28,6 +27,11 @@ static bool cp_is_pict(uint32_t cp)
 static bool cp_is_ri(uint32_t cp)
 {
     return cp >= RI_FIRST && cp <= RI_LAST;
+}
+
+bool brd_cluster_cp_joins_left(uint32_t cp)
+{
+    return brd_cluster_cp_is_extend(cp) || cp == BRD_CP_ZWJ || cp_is_ri(cp);
 }
 
 static uint8_t cp_u16_units(uint32_t cp)
@@ -111,7 +115,7 @@ bool brd_cluster_next(const uint8_t *text, uint32_t len, uint32_t off,
             }
             continue;
         }
-        if (cp_is_extend(ncp)) {
+        if (brd_cluster_cp_is_extend(ncp)) {
             end += nlen;
             if (!overflow)
                 out->comp_u16[ncomp - 1] += (uint8_t)cp_u16_units(ncp);

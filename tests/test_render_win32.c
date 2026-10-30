@@ -23,6 +23,8 @@ static HWND g_wnd;
 static const EditRendererVtbl *g_vt;
 static EditRenderer *g_ren;
 
+static BrdDoc *wrapped_doc(FloPool **out_pool, uint32_t cells);
+
 #ifdef _DEBUG
 #include <crtdbg.h>
 static void crt_reports_to_stderr(void)
@@ -1351,7 +1353,7 @@ UTEST(render, crosshair_and_block_caret)
     close_mem_doc(file, doc, pool);
 }
 
-UTEST(render, caret_past_eol_is_thin_bar)
+UTEST(render, caret_past_eol_shape)
 {
     ASSERT_TRUE(ensure_renderer());
     FloPool *pool = flo_pool_create(4, test_vmem_ops());
@@ -1360,7 +1362,7 @@ UTEST(render, caret_past_eol_is_thin_bar)
     ASSERT_TRUE(doc != NULL);
 
     BrdView view = { .doc = doc, .show_invisibles = false,
-                     .caret_visible = true, .overwrite = true,
+                     .caret_visible = true,
                      .caret_row = 0, .caret_col = 6 };
 
     float cw, lh, pl, pt, pr;
@@ -1370,9 +1372,29 @@ UTEST(render, caret_past_eol_is_thin_bar)
     uint32_t n = g_vt->record_frame_fills(g_ren, &view, f, 32);
     uint32_t icar = find_fill(f, n, BRD_FILL_CARET, 0);
     ASSERT_TRUE(icar != UINT32_MAX);
-    ASSERT_NEAR(f[icar].h, lh - 2.0f, 0.05f);   /* bar, not a block */
+    ASSERT_NEAR(f[icar].x, pl + 4.0f * cw, 0.05f);
+    ASSERT_NEAR(f[icar].h, lh - 2.0f, 0.05f);   /* insert: bar, not a block */
+
+    /* overwrite stays a block: one cell past the last cluster */
+    view.overwrite = true;
+    n = g_vt->record_frame_fills(g_ren, &view, f, 32);
+    icar = find_fill(f, n, BRD_FILL_CARET, 0);
+    ASSERT_TRUE(icar != UINT32_MAX);
+    ASSERT_NEAR(f[icar].x, pl + 4.0f * cw, 0.05f);
+    ASSERT_NEAR(f[icar].w, cw, 0.05f);
+    ASSERT_NEAR(f[icar].h, lh, 0.05f);
+
+    /* the window start lives in the spans, not in the text origin */
+    view.h_scroll = 2;
+    n = g_vt->record_frame_fills(g_ren, &view, f, 32);
+    icar = find_fill(f, n, BRD_FILL_CARET, 0);
+    ASSERT_TRUE(icar != UINT32_MAX);
+    ASSERT_NEAR(f[icar].x, pl + 2.0f * cw, 0.05f);
+    ASSERT_NEAR(f[icar].w, cw, 0.05f);
 
     /* BLOCK caret is a CELL even past the line end (Т13 hook) */
+    view.overwrite = false;
+    view.h_scroll = 0;
     (void)brd_view_set_block(&view, 0, 6, 0, 7);
     view.caret_cell = 6;
     n = g_vt->record_frame_fills(g_ren, &view, f, 32);
@@ -1381,7 +1403,6 @@ UTEST(render, caret_past_eol_is_thin_bar)
     ASSERT_NEAR(f[icar].x, pl + 6.0f * cw, 0.05f);
     ASSERT_NEAR(f[icar].w, cw, 0.05f);
 
-    /* the window start lives in the spans, not in the text origin */
     view.h_scroll = 2;
     n = g_vt->record_frame_fills(g_ren, &view, f, 32);
     icar = find_fill(f, n, BRD_FILL_CARET, 0);
@@ -1389,6 +1410,72 @@ UTEST(render, caret_past_eol_is_thin_bar)
     ASSERT_NEAR(f[icar].x, pl + 4.0f * cw, 0.05f);
 
     close_mem_doc(file, doc, pool);
+}
+
+/* Overwrite keeps the block on both sides of a wrap break: the END side
+ * is the upper row's right pad, the START side the lower row's first
+ * cluster. Insert mode stays a thin bar. */
+UTEST(render, wrap_overwrite_caret_at_row_ends)
+{
+    ASSERT_TRUE(ensure_renderer());
+    FloPool *pool = NULL;
+    BrdDoc *doc = wrapped_doc(&pool, 25);
+    ASSERT_TRUE(doc != NULL);
+
+    BrdWrap *w = brd_wrap_create();
+    ASSERT_TRUE(w != NULL);
+    ASSERT_TRUE(brd_wrap_reset(w, 1));
+    ASSERT_TRUE(brd_wrap_set_width(w, 1, 10));
+
+    BrdView view = { .doc = doc, .wrap = true, .wrap_state = w,
+                     .caret_visible = true, .overwrite = true,
+                     .caret_row = 0, .caret_col = 10,
+                     .caret_affinity = BRD_WRAP_AFFINITY_END };
+    float cw, lh, pl, pt, pr;
+    g_vt->get_geometry(g_ren, doc, &cw, &lh, &pl, &pt, &pr);
+
+    BrdFillRect f[32];
+    uint32_t n = g_vt->record_frame_fills(g_ren, &view, f, 32);
+    uint32_t icar = find_fill(f, n, BRD_FILL_CARET, 0);
+    ASSERT_TRUE(icar != UINT32_MAX);
+    ASSERT_NEAR(f[icar].x, pl + 10.0f * cw, 0.65f);
+    ASSERT_NEAR(f[icar].y, pt, 0.5f);
+    ASSERT_NEAR(f[icar].w, cw, 0.65f);
+    ASSERT_NEAR(f[icar].h, lh, 0.5f);
+
+    /* START: the same byte is the lower row's first cluster */
+    view.caret_affinity = BRD_WRAP_AFFINITY_START;
+    n = g_vt->record_frame_fills(g_ren, &view, f, 32);
+    icar = find_fill(f, n, BRD_FILL_CARET, 0);
+    ASSERT_TRUE(icar != UINT32_MAX);
+    ASSERT_NEAR(f[icar].x, pl, 0.65f);
+    ASSERT_NEAR(f[icar].y, pt + lh, 0.5f);
+    ASSERT_NEAR(f[icar].w, cw, 0.65f);
+    ASSERT_NEAR(f[icar].h, lh, 0.5f);
+
+    /* insert at the same break: the bar on the END side */
+    view.overwrite = false;
+    view.caret_affinity = BRD_WRAP_AFFINITY_END;
+    n = g_vt->record_frame_fills(g_ren, &view, f, 32);
+    icar = find_fill(f, n, BRD_FILL_CARET, 0);
+    ASSERT_TRUE(icar != UINT32_MAX);
+    ASSERT_NEAR(f[icar].x, pl + 10.0f * cw, 0.65f);
+    ASSERT_NEAR(f[icar].y, pt + 1.0f, 0.5f);
+    ASSERT_NEAR(f[icar].w, 2.0f, 0.05f);
+    ASSERT_NEAR(f[icar].h, lh - 2.0f, 0.05f);
+
+    /* h_scroll shifts the row: the block follows the row end */
+    view.overwrite = true;
+    view.h_scroll = 3;
+    n = g_vt->record_frame_fills(g_ren, &view, f, 32);
+    icar = find_fill(f, n, BRD_FILL_CARET, 0);
+    ASSERT_TRUE(icar != UINT32_MAX);
+    ASSERT_NEAR(f[icar].x, pl + 7.0f * cw, 0.65f);
+    ASSERT_NEAR(f[icar].w, cw, 0.65f);
+
+    brd_wrap_destroy(w);
+    brd_doc_close(doc);
+    flo_pool_destroy(pool);
 }
 
 /* A caret whose column is scrolled out to the left must not paint over
@@ -1842,6 +1929,116 @@ UTEST(render, wrap_selection_fills_across_rows)
     brd_wrap_destroy(w);
     brd_doc_close(doc);
     flo_pool_destroy(pool);
+}
+
+/* A selection in a horizontally scrolled wrapped row keeps its widths and
+ * shifts with the row origin by -h_scroll*cell_w. */
+UTEST(render, wrap_selection_fills_h_scrolled)
+{
+    ASSERT_TRUE(ensure_renderer());
+    FloPool *pool = NULL;
+    BrdDoc *doc = wrapped_doc(&pool, 35);
+    ASSERT_TRUE(doc != NULL);
+
+    BrdWrap *w = brd_wrap_create();
+    ASSERT_TRUE(w != NULL);
+    ASSERT_TRUE(brd_wrap_reset(w, 1));
+    ASSERT_TRUE(brd_wrap_set_width(w, 1, 10));
+
+    BrdView view = {
+        .doc = doc, .wrap = true, .wrap_state = w,
+        .caret_row = 0, .caret_col = 25, .caret_affinity = 0,
+        .has_selection = true, .sel_mode = BRD_SEL_STREAM,
+        .sel_row0 = 0, .sel_col0 = 12, .sel_row1 = 0, .sel_col1 = 25,
+    };
+    float cw, lh, pl, pt, pr;
+    g_vt->get_geometry(g_ren, doc, &cw, &lh, &pl, &pt, &pr);
+
+    float sx[4], sw[4], sy[4];
+    uint32_t sn = 0;
+    BrdFillRect f[32];
+    uint32_t n = g_vt->record_frame_fills(g_ren, &view, f, 32);
+    for (uint32_t i = 0; i < n && sn < 4; i++) {
+        if (f[i].kind != BRD_FILL_SEL) continue;
+        sx[sn] = f[i].x; sw[sn] = f[i].w; sy[sn] = f[i].y; sn++;
+    }
+    ASSERT_EQ(2u, sn);
+    ASSERT_NEAR(sx[0], pl + 2.0f * cw, 0.65f);
+    ASSERT_NEAR(sw[0], 8.0f * cw, 0.65f);
+    ASSERT_NEAR(sy[0], pt + 1.0f * lh, 0.5f);
+    ASSERT_NEAR(sx[1], pl, 0.65f);
+    ASSERT_NEAR(sw[1], 5.0f * cw, 0.65f);
+    ASSERT_NEAR(sy[1], pt + 2.0f * lh, 0.5f);
+
+    /* one cell of horizontal scroll: both fills move left by one cell */
+    view.h_scroll = 1;
+    sn = 0;
+    n = g_vt->record_frame_fills(g_ren, &view, f, 32);
+    for (uint32_t i = 0; i < n && sn < 4; i++) {
+        if (f[i].kind != BRD_FILL_SEL) continue;
+        sx[sn] = f[i].x; sw[sn] = f[i].w; sy[sn] = f[i].y; sn++;
+    }
+    ASSERT_EQ(2u, sn);
+    ASSERT_NEAR(sx[0], pl + 1.0f * cw, 0.65f);
+    ASSERT_NEAR(sw[0], 8.0f * cw, 0.65f);
+    ASSERT_NEAR(sx[1], pl - 1.0f * cw, 0.65f);
+    ASSERT_NEAR(sw[1], 5.0f * cw, 0.65f);
+    ASSERT_NEAR(sy[0], pt + 1.0f * lh, 0.5f);
+    ASSERT_NEAR(sy[1], pt + 2.0f * lh, 0.5f);
+
+    brd_wrap_destroy(w);
+    brd_doc_close(doc);
+    flo_pool_destroy(pool);
+}
+
+/* The EOL zone belongs to the logical line's last visual row: the
+ * selection fill there is widened by the CRLF cells, continuation rows
+ * are not. The arrows themselves are painted through a non-recording
+ * path, so this pins the predicate and the zone width, not the glyphs. */
+UTEST(render, wrap_eol_zone_only_on_last_row)
+{
+    ASSERT_TRUE(ensure_renderer());
+    FloPool *pool = flo_pool_create(4, test_vmem_ops());
+    BrdFile *file;
+    char text[35 + 2 + 4 + 1];
+    memset(text, 'a', 35);
+    memcpy(text + 35, "\r\ntail", 7);
+    BrdDoc *doc = mem_doc(text, pool, &file);
+    ASSERT_TRUE(doc != NULL);
+    ASSERT_EQ(2, doc->line_count);
+
+    BrdWrap *w = brd_wrap_create();
+    ASSERT_TRUE(w != NULL);
+    ASSERT_TRUE(brd_wrap_reset(w, doc->line_count));
+    ASSERT_TRUE(brd_wrap_set_width(w, doc->line_count, 10));
+
+    BrdView view = {
+        .doc = doc, .wrap = true, .wrap_state = w,
+        .show_invisibles = true,
+        .caret_row = 0, .caret_col = 5, .caret_affinity = 0,
+        .has_selection = true, .sel_mode = BRD_SEL_STREAM,
+        .sel_row0 = 0, .sel_col0 = 5, .sel_row1 = 1, .sel_col1 = 2,
+    };
+    float cw, lh, pl, pt, pr;
+    g_vt->get_geometry(g_ren, doc, &cw, &lh, &pl, &pt, &pr);
+
+    /* rows [0,10) [10,20) [20,30) [30,35) then the "tail" line */
+    static const float want_cells[] = { 5.0f, 10.0f, 10.0f, 7.0f, 2.0f };
+    static const float want_x[] = { 5.0f, 0.0f, 0.0f, 0.0f, 0.0f };
+    uint32_t sel = 0;
+    BrdFillRect f[64];
+    uint32_t n = g_vt->record_frame_fills(g_ren, &view, f, 64);
+    for (uint32_t i = 0; i < n && sel < 5; i++) {
+        if (f[i].kind != BRD_FILL_SEL) continue;
+        ASSERT_NEAR(f[i].x, pl + want_x[sel] * cw, 0.65f);
+        ASSERT_NEAR(f[i].w, want_cells[sel] * cw, 0.65f);
+        ASSERT_NEAR(f[i].y, pt + (float)sel * lh, 0.5f);
+        sel++;
+    }
+    ASSERT_EQ(5u, sel);
+
+    brd_wrap_destroy(w);
+    close_mem_doc(file, doc, pool);
 }
 
 /* M6 acceptance: the 2.3-MB single line in wrap mode renders from its

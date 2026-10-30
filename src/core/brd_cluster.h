@@ -46,7 +46,19 @@ typedef struct {
     uint8_t  comp_count;
 } BrdCluster;
 
+/* U+200D ZERO WIDTH JOINER (GB11 chains). */
+#define BRD_CP_ZWJ 0x200Du
+
 /* Next cluster starting at byte_off. cell_col is the current cell
  * coordinate (tab stops); tab_size >= 1. Returns false at end of text. */
 bool brd_cluster_next(const uint8_t *text, uint32_t len, uint32_t byte_off,
                       int tab_size, uint32_t cell_col, BrdCluster *out);
+
+/* Grapheme_Extend (UAX #29 GB9). */
+bool brd_cluster_cp_is_extend(uint32_t cp);
+
+/* True when cp can attach to the preceding cluster: Extend, ZWJ, or a
+ * regional indicator (flag pair). Conservative for cell accounting: a
+ * false positive only costs a recount, a false negative would leave a
+ * stale line cell count. */
+bool brd_cluster_cp_joins_left(uint32_t cp);

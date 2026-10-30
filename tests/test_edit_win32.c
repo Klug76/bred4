@@ -165,6 +165,11 @@ static LRESULT CALLBACK parent_proc(HWND w, UINT m, WPARAM wp, LPARAM lp)
         if (g_edit2) win_edit_set_wrap(g_edit2, wp != 0);
         return 0;
     }
+    if (m == BRED4WM_SET_INVIS) {
+        if (g_edit)  win_edit_set_invisibles(g_edit, wp != 0);
+        if (g_edit2) win_edit_set_invisibles(g_edit2, wp != 0);
+        return 0;
+    }
     (void)w;
     return DefWindowProcW(w, m, wp, lp);
 }
@@ -299,6 +304,34 @@ UTEST(Edit, OverwriteReplacesClusterInOneUndo)
     ASSERT_TRUE(line_is(0, "Xbc"));
     exec(BRED4CMD_UNDO, false);
     ASSERT_TRUE(line_is(0, "abc"));
+}
+
+UTEST(Edit, InvisiblesSetterGetter)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("a");
+    win_edit_set_invisibles(g_edit, true);
+    ASSERT_TRUE(win_edit_get_invisibles(g_edit));
+    exec(BRED4CMD_TOGGLE_INVISIBLES, false);
+    ASSERT_FALSE(win_edit_get_invisibles(g_edit));
+    exec(BRED4CMD_TOGGLE_INVISIBLES, false);
+    ASSERT_TRUE(win_edit_get_invisibles(g_edit));
+}
+
+UTEST(Edit, CharAtCaretReturnsWholeCluster)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("a\xCC\x81" "b");             /* a + U+0301 + b */
+    WCHAR ch[32];
+    win_edit_get_char_at_caret(g_edit, ch, 32);
+    ASSERT_EQ('a', (int)ch[0]);
+    ASSERT_EQ(0x0301, (int)ch[1]);
+    ASSERT_EQ(0, (int)ch[2]);
+
+    open_text("x");
+    win_edit_get_char_at_caret(g_edit, ch, 32);
+    ASSERT_EQ('x', (int)ch[0]);
+    ASSERT_EQ(0, (int)ch[1]);
 }
 
 UTEST(Edit, CtrlYDeletesLineAndUndoesAsOne)
@@ -881,6 +914,30 @@ static void resize_edit(int w, int h)
     SendMessageW(g_edit, WM_SIZE, 0, MAKELPARAM((int)w, (int)h));
 }
 
+/* Resize so that floor((client.right - pl - pr)/cw) == fit. The window
+ * keeps its vertical scrollbar, so the client width trails the outer one
+ * by a fixed delta measured on a probe resize. */
+static void resize_to_fit(int fit, int h)
+{
+    float cw, lh, pl, pt, pr;
+    win_edit_debug_geometry(g_edit, g_doc, &cw, &lh, &pl, &pt, &pr);
+    RECT rc;
+    int probe = 500;
+    MoveWindow(g_edit, 0, 0, probe, h, TRUE);
+    SendMessageW(g_edit, WM_SIZE, 0, MAKELPARAM(probe, h));
+    GetClientRect(g_edit, &rc);
+    int delta = probe - (int)rc.right;
+    int outer = delta + (int)((float)pl + ((float)fit + 0.5f) * cw
+                             + (float)pr);
+    for (int i = 0; i < 4; i++) {
+        resize_edit(outer, h);
+        GetClientRect(g_edit, &rc);
+        int got = (int)(((float)rc.right - pl - pr) / cw);
+        if (got == fit) return;
+        outer += (int)((float)(fit - got) * cw);
+    }
+}
+
 /* A 300-cell line seen through a ~10-cell viewport: the row cache
  * slice must not leak its edges into caret math (End/Home bugs). */
 static void open_narrow_long_line(void)
@@ -1097,6 +1154,11 @@ UTEST(Edit, BlockAutoscrollLeftCaretStaysInside)
     memset(line, 'a', 2000);
     line[2000] = 0;
     open_text(line);
+
+    /* the click below calls SetFocus; acquire it before scrolling so the
+     * focus reveal cannot reset h_scroll in the middle of the test */
+    SendMessageW(g_edit, WM_LBUTTONDOWN, 0, MAKELPARAM(10, 10));
+    SendMessageW(g_edit, WM_LBUTTONUP, 0, 0);
 
     float cw, lh, pl, pt, pr;
     win_edit_debug_geometry(g_edit, g_doc, &cw, &lh, &pl, &pt, &pr);
@@ -2560,6 +2622,12 @@ UTEST(Edit, WrapArrowsAtRowEnds)
     wrap_off_all();
     win_edit_set_wrap(g_edit, true);
 
+    /* a fixed narrow width: the row walk below needs more than a handful
+     * of rows regardless of what the previous test left behind */
+    float cw, lh, pl, pt, pr;
+    win_edit_debug_geometry(g_edit, g_doc, &cw, &lh, &pl, &pt, &pr);
+    resize_edit((int)((float)pl + 48.0f * cw + (float)pr), 361);
+
     uint32_t w = 0;
     win_edit_debug_wrap(g_edit, &w, NULL, NULL);
     ASSERT_TRUE(w > 8);
@@ -2671,7 +2739,88 @@ UTEST(Edit, WrapArrowsAtRowEnds)
     exec(BRED4CMD_CHAR_LEFT, false);       /* one cluster back */
     ASSERT_TRUE(cur_view().caret_col < endl);
 
+    resize_edit(1184, 361);
     wrap_off_all();
+}
+
+/* Shift+arrows keep the cross-step contract: at a break the first step
+ * flips affinity without moving the byte (and without growing the
+ * selection), the second crosses into the next row. */
+UTEST(Edit, WrapShiftSelectionAcrossBreak)
+{
+    ASSERT_TRUE(env_ensure());
+    resize_edit(1184, 361);
+    open_text("");
+    wrap_off_all();
+    win_edit_set_wrap(g_edit, true);
+
+    char *line = runs_of_a(50);
+    ASSERT_TRUE(line != NULL);
+    open_text(line);
+    free(line);
+    brd_grid_recompute_max_cells(g_doc);
+    win_edit_set_wrap(g_edit, true);
+    resize_to_fit(20, 361);
+
+    uint32_t w = 0;
+    win_edit_debug_wrap(g_edit, &w, NULL, NULL);
+    ASSERT_EQ(20u, w);
+
+    win_edit_debug_set_selection(g_edit, 0, 0, 0, 0);
+    exec(BRED4CMD_LINE_END, false);
+    BrdView v = cur_view();
+    ASSERT_EQ(20, v.caret_col);
+    ASSERT_EQ((int)BRD_WRAP_AFFINITY_END, (int)v.caret_affinity);
+
+    exec(BRED4CMD_CHAR_RIGHT, true);    /* affinity flips, no byte move */
+    v = cur_view();
+    ASSERT_EQ(20, v.caret_col);
+    ASSERT_EQ((int)BRD_WRAP_AFFINITY_START, (int)v.caret_affinity);
+    ASSERT_FALSE(v.has_selection);
+
+    exec(BRED4CMD_CHAR_RIGHT, true);    /* one cluster into the next row */
+    v = cur_view();
+    ASSERT_EQ(21, v.caret_col);
+    ASSERT_TRUE(v.has_selection);
+    ASSERT_EQ(BRD_SEL_STREAM, v.sel_mode);
+    ASSERT_EQ(0, v.sel_row0);
+    ASSERT_EQ(20, v.sel_col0);
+    ASSERT_EQ(0, v.sel_row1);
+    ASSERT_EQ(21, v.sel_col1);
+
+    exec(BRED4CMD_CHAR_RIGHT, true);
+    v = cur_view();
+    ASSERT_EQ(22, v.caret_col);
+    ASSERT_EQ(22, v.sel_col1);
+
+    exec(BRED4CMD_CHAR_LEFT, true);
+    v = cur_view();
+    ASSERT_EQ(21, v.caret_col);
+    ASSERT_EQ(21, v.sel_col1);
+    ASSERT_TRUE(v.has_selection);
+
+    exec(BRED4CMD_CHAR_LEFT, true);     /* collapse at the break */
+    v = cur_view();
+    ASSERT_EQ(20, v.caret_col);
+    ASSERT_EQ((int)BRD_WRAP_AFFINITY_START, (int)v.caret_affinity);
+    ASSERT_FALSE(v.has_selection);
+
+    exec(BRED4CMD_CHAR_LEFT, true);     /* affinity flips back to END */
+    v = cur_view();
+    ASSERT_EQ(20, v.caret_col);
+    ASSERT_EQ((int)BRD_WRAP_AFFINITY_END, (int)v.caret_affinity);
+    ASSERT_FALSE(v.has_selection);
+
+    exec(BRED4CMD_CHAR_LEFT, true);     /* one cluster into the upper row */
+    v = cur_view();
+    ASSERT_EQ(19, v.caret_col);
+    ASSERT_TRUE(v.has_selection);
+    ASSERT_EQ(0, v.sel_row0);
+    ASSERT_EQ(19, v.sel_col0);
+    ASSERT_EQ(0, v.sel_row1);
+    ASSERT_EQ(20, v.sel_col1);
+
+    resize_edit(1184, 361);
 }
 
 UTEST(Edit, WrapArrowsAcrossLineBoundaries)
@@ -2977,6 +3126,42 @@ UTEST(Edit, WrapTypingSpacesInMegaLineKeepsLayout)
     wrap_off_all();
 }
 
+/* Open Recent / MRU restore under wrap: rows above the target are still
+ * estimates (one each), so the first reveal can land the viewport short.
+ * The restored caret must end up visible after the estimates settle. */
+UTEST(Edit, WrapRestoreViewRevealsCaret)
+{
+    ASSERT_TRUE(env_ensure());
+    wrap_off_all();
+
+    static char text[40 * 5001 + 1];
+    size_t n = 0;
+    for (int line = 0; line < 40; line++) {
+        memset(text + n, 'a', 5000);
+        n += 5000;
+        text[n++] = '\n';
+    }
+    text[n] = 0;
+    open_text(text);
+
+    win_edit_set_wrap(g_edit, true);
+
+    BrdView snap;
+    memset(&snap, 0, sizeof snap);
+    snap.doc        = g_doc;
+    snap.caret_row  = 30;
+    snap.caret_col  = 0;
+    snap.caret_cell = 0;
+    win_edit_restore_view_at_cell(g_edit, &snap, 0);
+
+    BrdView v = cur_view();
+    int64_t cv = -1;
+    win_edit_debug_wrap(g_edit, NULL, NULL, &cv);
+    ASSERT_EQ(30, v.caret_row);
+    ASSERT_TRUE(cv >= v.v_scroll);
+    ASSERT_TRUE(cv < (int64_t)v.v_scroll + 40);
+}
+
 /* Enter in a mega line: the split keeps the layout exact, so the caret
  * reveal lands on the caret's real row and it stays visible. */
 UTEST(Edit, WrapEnterInMegaLineKeepsCaretVisible)
@@ -3200,6 +3385,73 @@ UTEST(Edit, WrapResizeAcrossFloorClampsHScroll)
     resize_edit(narrow, 200);
     GetScrollInfo(g_edit, SB_HORZ, &si);
     ASSERT_TRUE(si.nMax > 0);
+    resize_edit(1184, 361);
+}
+
+/* The wrap floor's edge: at fit == 15 the 16-cell row end sits in the
+ * right pad and the H bar is dead; at fit == 14 the same end scrolls. */
+UTEST(Edit, WrapFloorFitFifteen)
+{
+    ASSERT_TRUE(env_ensure());
+    resize_edit(1184, 361);
+    open_text("");
+    wrap_off_all();
+    win_edit_set_wrap(g_edit, true);
+
+    char *line = runs_of_a(60);
+    ASSERT_TRUE(line != NULL);
+    open_text(line);
+    free(line);
+    brd_grid_recompute_max_cells(g_doc);
+    win_edit_set_wrap(g_edit, true);
+
+    float cw, lh, pl, pt, pr;
+    win_edit_debug_geometry(g_edit, g_doc, &cw, &lh, &pl, &pt, &pr);
+    RECT rc;
+
+    resize_to_fit(15, 361);
+    GetClientRect(g_edit, &rc);
+    int fit = (int)(((float)rc.right - pl - pr) / cw);
+    ASSERT_EQ(15, fit);
+    int cells = fit + 1;
+    ASSERT_EQ(16, cells);
+
+    uint32_t w = 0;
+    win_edit_debug_wrap(g_edit, &w, NULL, NULL);
+    ASSERT_EQ(16u, w);
+    uint64_t total = 0;
+    win_edit_debug_wrap(g_edit, NULL, &total, NULL);
+    ASSERT_EQ(4u, total);               /* 60 cells / 16 per row */
+
+    SCROLLINFO si = { .cbSize = sizeof(si), .fMask = SIF_RANGE | SIF_PAGE };
+    GetScrollInfo(g_edit, SB_HORZ, &si);
+    ASSERT_EQ(0, (int)si.nMax);
+    ASSERT_EQ(1u, (UINT)si.nPage);
+
+    win_edit_debug_set_selection(g_edit, 0, 0, 0, 0);
+    exec(BRED4CMD_LINE_END, false);
+    ASSERT_EQ(16, cur_view().caret_col);
+    ASSERT_EQ(0, (int)cur_view().h_scroll);
+
+    /* one cell narrower: fit 14 and the same row end needs scrolling */
+    resize_to_fit(14, 361);
+    GetClientRect(g_edit, &rc);
+    fit = (int)(((float)rc.right - pl - pr) / cw);
+    ASSERT_EQ(14, fit);
+    cells = fit + 1;
+    ASSERT_EQ(15, cells);
+    GetScrollInfo(g_edit, SB_HORZ, &si);
+    ASSERT_TRUE(si.nMax > 0);
+    ASSERT_EQ(15u, (UINT)si.nPage);
+
+    win_edit_debug_set_selection(g_edit, 0, 0, 0, 0);
+    exec(BRED4CMD_LINE_END, false);
+    BrdView v = cur_view();
+    ASSERT_EQ(16, v.caret_col);
+    ASSERT_TRUE(v.h_scroll > 0);
+    ASSERT_TRUE(16 < (int)v.h_scroll + cells);
+    ASSERT_TRUE(16 >= (int)v.h_scroll);
+
     resize_edit(1184, 361);
 }
 
@@ -3477,6 +3729,65 @@ UTEST(Edit, WrapResizeOffscreenCaretKeepsView)
     ASSERT_TRUE(top_row_of(&after, &line1, &cell1));
     ASSERT_EQ((int64_t)line0, (int64_t)line1);
     ASSERT_EQ((int64_t)cell0, (int64_t)cell1);
+}
+
+/* Two documents with the same line count: the layout must be rebuilt for
+ * the new doc_id instead of keeping the old breaks (equal line counts
+ * hide a missing reset). */
+UTEST(Edit, WrapDocSwitchSameLineCount)
+{
+    ASSERT_TRUE(env_ensure());
+    resize_edit(1184, 361);
+    open_text("");
+    wrap_off_all();
+    win_edit_set_wrap(g_edit, true);
+
+    char *a = many_a_lines(3, 100);
+    ASSERT_TRUE(a != NULL);
+    open_text(a);
+    free(a);
+    brd_grid_recompute_max_cells(g_doc);
+    win_edit_set_wrap(g_edit, true);
+    resize_to_fit(40, 361);
+    pump_wrap_scan();
+
+    uint32_t w = 0;
+    win_edit_debug_wrap(g_edit, &w, NULL, NULL);
+    ASSERT_TRUE(w > 16 && w < 100);
+    uint64_t total = 0;
+    win_edit_debug_wrap(g_edit, NULL, &total, NULL);
+    uint64_t per = (100u + w - 1u) / w;
+    ASSERT_EQ((int64_t)(3ull * per), (int64_t)total);
+
+    BrdView va = cur_view();
+    BrdWrapRow wr;
+    ASSERT_TRUE(brd_wrap_visual_to_row(va.wrap_state, g_doc, 0, &wr));
+    ASSERT_EQ(0u, wr.start_cell);
+    ASSERT_EQ(w, wr.end_cell);
+
+    /* same line count (3), other line lengths: the layout must reset */
+    char *b = many_a_lines(3, 10);
+    ASSERT_TRUE(b != NULL);
+    open_text(b);
+    free(b);
+    brd_grid_recompute_max_cells(g_doc);
+    ASSERT_EQ(3, g_doc->line_count);
+    ASSERT_TRUE(win_edit_get_wrap(g_edit));
+    BrdView vb = cur_view();
+    ASSERT_EQ(0, (int)vb.v_scroll);
+    ASSERT_EQ(0, vb.caret_row);
+    ASSERT_EQ(0, vb.caret_col);
+
+    pump_wrap_scan();
+    win_edit_debug_wrap(g_edit, NULL, &total, NULL);
+    ASSERT_EQ(3u, total);
+    ASSERT_TRUE(brd_wrap_line_exact(vb.wrap_state, 0));
+    ASSERT_EQ(1u, brd_wrap_line_rows(vb.wrap_state, 0));
+    ASSERT_TRUE(brd_wrap_visual_to_row(vb.wrap_state, g_doc, 0, &wr));
+    ASSERT_EQ(0u, wr.start_cell);
+    ASSERT_EQ(10u, wr.end_cell);
+
+    resize_edit(1184, 361);
 }
 
 UTEST(Edit, WrapHotkeyAltZTogglesThroughParent)

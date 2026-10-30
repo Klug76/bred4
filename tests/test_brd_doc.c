@@ -2237,6 +2237,55 @@ UTEST_F(DocFixture, ExternalInsertSanitizes)
 
 /* ── incremental cell accounting ───────────────────────────────────── */
 
+/* Inserting a codepoint that merges the following cluster must not leave
+ * the cached cell count inflated: U+200C is an Extend, so a space before
+ * a line-leading ZWNJ turns its 2-cell cluster into one 1-cell cluster. */
+UTEST_F(DocFixture, CellsAfterExtendJunction)
+{
+    BrdDoc *doc = utest_fixture->doc;
+    BrdEditInfo ei;
+    int nr, nc;
+    const uint8_t line[] = "\xE2\x80\x8C" "abc";
+
+    brd_doc_insert_bytes(doc, 0, 0, line, (uint32_t)(sizeof line - 1),
+                         &ei, &nr, &nc);
+    ASSERT_EQ(5u, brd_grid_line_cells(doc, 0));
+
+    brd_doc_insert_bytes(doc, 0, 0, (const uint8_t *)" ", 1, &ei, &nr, &nc);
+    ASSERT_EQ(4u, brd_grid_line_cells(doc, 0));
+    ASSERT_EQ(4u, brd_doc_line(doc, 0)->cells);
+    ASSERT_TRUE(line_eq(doc, 0, " \xE2\x80\x8C" "abc"));
+}
+
+UTEST_F(DocFixture, CellsAfterCombiningInsert)
+{
+    BrdDoc *doc = utest_fixture->doc;
+    BrdEditInfo ei;
+    int nr, nc;
+
+    brd_doc_insert_bytes(doc, 0, 0, (const uint8_t *)"abc", 3, &ei, &nr, &nc);
+    ASSERT_EQ(3u, brd_grid_line_cells(doc, 0));
+
+    brd_doc_insert_bytes(doc, 0, 1, (const uint8_t *)"\xCC\x81", 2,
+                         &ei, &nr, &nc);
+    ASSERT_EQ(3u, brd_grid_line_cells(doc, 0));
+    ASSERT_EQ(3u, brd_doc_line(doc, 0)->cells);
+}
+
+UTEST_F(DocFixture, CellsAfterCombiningDelete)
+{
+    BrdDoc *doc = utest_fixture->doc;
+    BrdEditInfo ei;
+    int nr, nc;
+
+    brd_doc_insert_bytes(doc, 0, 0, (const uint8_t *)"a\xCC\x81" "b", 4,
+                         &ei, &nr, &nc);
+    ASSERT_EQ(2u, brd_grid_line_cells(doc, 0));
+    brd_doc_delete_fwd(doc, 0, 0, 1, &ei);
+    ASSERT_EQ(2u, brd_grid_line_cells(doc, 0));
+    ASSERT_EQ(2u, brd_doc_line(doc, 0)->cells);
+}
+
 static uint32_t walk_cells_full(BrdDoc *doc, int row)
 {
     BrdLineBytes lb = brd_doc_line_bytes(doc, row);
@@ -2279,7 +2328,8 @@ UTEST_F(DocFixture, IncrementalCellsStayExact)
     int nr, nc;
     uint32_t state = 0x9E3779B9u;
     static const char *units[] = { "a", " ", "\t", "\xE4\xBD\xA0", "bc",
-                                    "\xED\xB0\x80" };
+                                    "\xED\xB0\x80", "\xE2\x80\x8C",
+                                    "\xCC\x81" };
 
     for (int i = 0; i < 800; i++) {
         state = state * 1664525u + 1013904223u;
@@ -2308,7 +2358,7 @@ UTEST_F(DocFixture, IncrementalCellsStayExact)
         } else {
             uint32_t col = brd_doc_snap_col(doc, 0,
                                             (state >> 8) % (len + 1));
-            const char *u = units[(state >> 20) % 6u];
+            const char *u = units[(state >> 20) % 8u];
             brd_doc_insert_bytes(doc, 0, (int)col, (const uint8_t *)u,
                                  (uint32_t)strlen(u), &ei, &nr, &nc);
         }

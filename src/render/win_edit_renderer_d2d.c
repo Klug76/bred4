@@ -996,14 +996,17 @@ static uint32_t compute_fills(EditRenderer *r, const BrdView *view,
     }
 
     if (caret_on && caret_x_on) {
-        bool block = view->sel_mode == BRD_SEL_BLOCK
-                  || (view->overwrite && cwd > 0.0f);
-        if (block)
+        /* overwrite must stay visible as a block even where there is no
+         * cluster to cover: the line end, a row end, an empty line */
+        bool block = view->sel_mode == BRD_SEL_BLOCK || view->overwrite;
+        if (block) {
+            float w = cwd > 0.0f ? cwd : r->cell_w;
             push_fill(out, cap, &n, BRD_FILL_CARET, view->caret_row,
-                      cx, caret_y, cwd, r->line_h);
-        else
+                      cx, caret_y, w, r->line_h);
+        } else {
             push_fill(out, cap, &n, BRD_FILL_CARET, view->caret_row,
                       cx, caret_y + 1.0f, 2.0f, r->line_h - 2.0f);
+        }
     }
     return n;
 }

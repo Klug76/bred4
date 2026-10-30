@@ -449,4 +449,18 @@ UTEST(cluster, random_corpus_coverage)
     }
 }
 
+UTEST(cluster, joins_left_predicate)
+{
+    EXPECT_TRUE(brd_cluster_cp_is_extend(0x0301u));   /* combining acute */
+    EXPECT_TRUE(brd_cluster_cp_is_extend(0x200Cu));   /* ZWNJ             */
+    EXPECT_FALSE(brd_cluster_cp_is_extend(0x200Du));  /* ZWJ is separate  */
+    EXPECT_FALSE(brd_cluster_cp_is_extend('a'));
+
+    EXPECT_TRUE(brd_cluster_cp_joins_left(0x0301u));
+    EXPECT_TRUE(brd_cluster_cp_joins_left(0x200Cu));
+    EXPECT_TRUE(brd_cluster_cp_joins_left(0x200Du));
+    EXPECT_TRUE(brd_cluster_cp_joins_left(0x1F1EFu));  /* regional indicator */
+    EXPECT_FALSE(brd_cluster_cp_joins_left('a'));
+}
+
 UTEST_MAIN();

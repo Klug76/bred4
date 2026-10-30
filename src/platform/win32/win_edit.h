@@ -42,6 +42,10 @@ HWND win_edit_create(HWND parent, HINSTANCE inst);
  * keeping its own layout for its own width. */
 #define BRED4WM_SET_WRAP      (WM_APP + 8)
 
+/* Invisibles are window-wide too: the pane forwards the requested state
+ * and the parent applies wParam = TRUE/FALSE to every pane. */
+#define BRED4WM_SET_INVIS     (WM_APP + 9)
+
 typedef enum {
     BRED4CMD_NONE = 0,
     BRED4CMD_CHAR_LEFT,
@@ -106,6 +110,10 @@ void win_edit_set_doc(HWND edit, BrdDoc *doc);
 void win_edit_set_wrap(HWND edit, bool on);
 bool win_edit_get_wrap(HWND edit);
 
+/* Window-wide display flag, applied to every pane. No-op in preview. */
+void win_edit_set_invisibles(HWND edit, bool on);
+bool win_edit_get_invisibles(HWND edit);
+
 /* Hand a sibling pane's full view state (both-axis scroll, caret,
  * selection, drag anchors) over to dst; dst keeps its display settings
  * (invisibles, overwrite, crosshair) and blink phase. */
@@ -127,8 +135,9 @@ void win_edit_get_view(HWND edit, BrdView *out);
  * bytes). */
 void win_edit_get_caret(HWND edit, int *out_line, int *out_col);
 
-/* UTF-16 of the cluster to the RIGHT of the caret (L"" if none). out
- * must hold at least 3 WCHARs. */
+/* UTF-16 of the grapheme cluster to the RIGHT of the caret (base plus
+ * combining marks / ZWJ components), up to out_cap-1 units; L"" if none.
+ * out must hold at least 3 WCHARs. */
 void win_edit_get_char_at_caret(HWND edit, WCHAR *out, int out_cap);
 
 void win_edit_set_dpi(HWND edit, UINT dpi);

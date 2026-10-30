@@ -52,6 +52,7 @@ typedef enum {
     IDM_SEARCH_NEXT_UNDECODABLE = 400,
     IDM_SEARCH_PREV_UNDECODABLE,
     IDM_VIEW_WRAP = 500,
+    IDM_VIEW_INVIS,
 } WinMainCmd;
 
 /* Serialization state of the current document: path/encoding/BOM live
@@ -65,7 +66,7 @@ typedef struct {
     BrdEol       eol_policy;            /* BRD_EOL_NONE = as-is */
     bool         dirty;
     bool         saved_once;            /* dirty becomes sticky after it */
-    bool         notified_changed;      /* activation toasts once per state */
+    bool         notified_changed;      /* activation prompt/toast once per state */
     WinFileStat  disk;                  /* mtime/size of the loaded file */
 } DocMeta;
 
@@ -87,6 +88,14 @@ static DocMeta    g_meta;
 static WCHAR    **g_asset_paths;
 static int        g_asset_count;
 static HACCEL     g_accel;
+
+/* Options are compiled in until a settings UI exists (see PLAN backlog). */
+typedef struct {
+    bool prompt_reload_on_activate;
+} WinOptions;
+
+static WinOptions g_opt = { .prompt_reload_on_activate = true };
+static int        g_dlg_depth;
 
 static BrdMru     g_mru;
 static bool       g_mru_loaded;
@@ -160,6 +169,48 @@ static bool doc_load_enc(const WCHAR *path, int enc);
 static bool doc_load_enc_err(const WCHAR *path, int enc, DWORD *out_err);
 static void mru_capture_view(void);
 static void mru_touch_current(void);
+
+enum {
+    DLG_BTN_RELOAD = 100,
+    DLG_BTN_OVERWRITE,
+    DLG_BTN_RESTORE,
+    DLG_BTN_OPEN_DISK,
+    DLG_BTN_SAVE,
+    DLG_BTN_DISCARD,
+    DLG_BTN_RELOAD_NOW,
+};
+
+/* Explicit button labels instead of Yes/No; Esc, close and a failed
+ * dialog all return cancel_id (a safe no-op for every caller). */
+static int dlg_buttons(PCWSTR icon, const WCHAR *instruction,
+                       const WCHAR *content,
+                       const TASKDIALOG_BUTTON *btns, UINT n,
+                       int default_id, int cancel_id)
+{
+    TASKDIALOGCONFIG cfg = { 0 };
+    cfg.cbSize = sizeof cfg;
+    cfg.hwndParent = g_main;
+    cfg.hInstance = g_inst;
+    cfg.dwFlags = TDF_ALLOW_DIALOG_CANCELLATION
+                | TDF_POSITION_RELATIVE_TO_WINDOW;
+    cfg.pszWindowTitle = L"Bred4";
+    cfg.pszMainIcon = icon;
+    cfg.pszMainInstruction = instruction;
+    cfg.pszContent = content;
+    cfg.pButtons = btns;
+    cfg.cButtons = n;
+    cfg.nDefaultButton = default_id;
+
+    int rc = cancel_id;
+    g_dlg_depth++;
+    HRESULT hr = TaskDialogIndirect(&cfg, &rc, NULL, NULL);
+    g_dlg_depth--;
+    if (FAILED(hr)) {
+        win_log(WIN_LOG_ERROR, "task dialog failed: 0x%08X", (unsigned)hr);
+        return cancel_id;
+    }
+    return rc;
+}
 
 static const WCHAR *file_name_only(const WCHAR *path)
 {
@@ -377,6 +428,14 @@ static void recovery_write_if_dirty(void)
         win_log(WIN_LOG_ERROR, "recovery: write failed");
 }
 
+/* Restore a minimized window and ask the shell for the foreground.
+ * Returns false when the request was refused. */
+static bool main_bring_to_front(HWND h)
+{
+    if (IsIconic(h)) ShowWindowAsync(h, SW_RESTORE);
+    return SetForegroundWindow(h) != 0;
+}
+
 /* CLI startup: a second launch of a file that is already open brings the
  * existing window up instead of creating another one. Marker titles are
  * canonical, so comparing them against the lexical CLI path first avoids
@@ -394,8 +453,7 @@ static bool activate_matching(const WCHAR *target)
         if (CompareStringOrdinal(title, -1, target, -1, TRUE) != CSTR_EQUAL)
             continue;
 
-        if (IsIconic(h)) ShowWindowAsync(h, SW_RESTORE);
-        if (!SetForegroundWindow(h)) {
+        if (!main_bring_to_front(h)) {
             FLASHWINFO fi;
             memset(&fi, 0, sizeof(fi));
             fi.cbSize  = (UINT)sizeof(fi);
@@ -576,19 +634,22 @@ static bool doc_open_with_recovery(const WCHAR *path, int enc,
 
     WinFileStat cur = win_file_stat(path);
     if (!win_file_stat_equal(&cur, &info.disk)) {
-        int rc = MessageBoxW(g_main,
+        static const TASKDIALOG_BUTTON btns[] = {
+            { DLG_BTN_RESTORE, L"Restore Buffer" },
+            { DLG_BTN_OPEN_DISK, L"Open from Disk" },
+            { IDCANCEL, L"Cancel" },
+        };
+        int rc = dlg_buttons(TD_WARNING_ICON,
             L"The file has changed on disk since the unsaved changes "
-            L"were captured.\n\n"
-            L"Yes = restore the unsaved buffer\n"
-            L"No = open the file from disk (the buffer is discarded)\n"
-            L"Cancel = do nothing",
-            L"Bred4", MB_YESNOCANCEL | MB_ICONWARNING);
+            L"were captured.",
+            L"Choose which copy to keep.",
+            btns, (UINT)ARRAYSIZE(btns), IDCANCEL, IDCANCEL);
         if (rc == IDCANCEL) {
             WCHAR back[MAX_PATH];
             win_recovery_unclaim(claim, back);
             return false;
         }
-        if (rc != IDYES) {
+        if (rc != DLG_BTN_RESTORE) {
             if (doc_load_enc_err(path, enc, out_err)) {
                 win_recovery_delete(claim);
                 return true;
@@ -623,9 +684,15 @@ static bool prompt_save_changes(void)
                                        : L"NoName";
     WCHAR text[600];
     swprintf(text, 600, L"Do you want to save changes to %ls?", name);
-    int rc = MessageBoxW(g_main, text, L"Bred4",
-                         MB_YESNOCANCEL | MB_ICONWARNING);
-    if (rc == IDNO) return true;
+    static const TASKDIALOG_BUTTON btns[] = {
+        { DLG_BTN_SAVE, L"Save" },
+        { DLG_BTN_DISCARD, L"Don't Save" },
+        { IDCANCEL, L"Cancel" },
+    };
+    int rc = dlg_buttons(TD_WARNING_ICON, text, NULL,
+                         btns, (UINT)ARRAYSIZE(btns),
+                         DLG_BTN_SAVE, IDCANCEL);
+    if (rc == DLG_BTN_DISCARD) return true;
     if (rc == IDCANCEL) return false;
     return doc_save();
 }
@@ -650,9 +717,34 @@ static void doc_new(void)
     win_log(WIN_LOG_INFO, "new doc: UTF-8, no BOM, CRLF");
 }
 
+/* Reload the current path keeping the caret/scroll of each visible pane. */
+static bool doc_reload_preserve_view(int enc)
+{
+    BrdView snap[2];
+    int32_t snap_cell[2] = { 0, 0 };
+    bool snap_ok[2] = { false, false };
+    for (int i = 0; i < 2; i++) {
+        if (!g_panes[i]) continue;
+        if (i == 1 && !g_split_on) continue;
+        win_edit_get_view(g_panes[i], &snap[i]);
+        if (g_doc && snap[i].caret_col >= 0)
+            snap_cell[i] = (int32_t)brd_grid_cell_of_col(
+                g_doc, snap[i].caret_row, (uint32_t)snap[i].caret_col);
+        snap_ok[i] = true;
+    }
+
+    if (!doc_load_enc(g_meta.path, enc)) return false;
+    for (int i = 0; i < 2; i++)
+        if (snap_ok[i])
+            win_edit_restore_view_at_cell(g_panes[i], &snap[i], snap_cell[i]);
+    if (g_active_pane)
+        SendMessageW(g_main, BRED4WM_CARET, (WPARAM)g_active_pane, 0);
+    return true;
+}
+
 static void disk_changed_reload(void)
 {
-    doc_load_enc(g_meta.path, (int)g_meta.encoding);
+    doc_reload_preserve_view((int)g_meta.encoding);
 }
 
 /* soft warnings for the ext table; toasts, never blocking */
@@ -708,6 +800,7 @@ static bool write_and_commit_meta(const WCHAR *path, BrdEncoding enc,
     /* the chosen EOL policy drives new line breaks from now on */
     if (eol != BRD_EOL_NONE && g_doc) g_doc->paste_eol = eol;
     g_meta.disk = win_file_stat(g_meta.path);
+    g_meta.notified_changed = false;
     g_meta.saved_once = true;
     g_meta.dirty = false;
     recovery_forget();
@@ -752,18 +845,21 @@ static bool doc_save(void)
     /* mtime conflict: the user decides with an explicit dialog */
     WinFileStat cur = win_file_stat(g_meta.path);
     if (!win_file_stat_equal(&cur, &g_meta.disk)) {
-        int rc = MessageBoxW(g_main,
-            L"The file has been changed on disk.\n\n"
-            L"Yes = reload from disk (edits are lost)\n"
-            L"No = save over the newer file\n"
-            L"Cancel = do nothing",
-            L"Bred4", MB_YESNOCANCEL | MB_ICONWARNING);
-        if (rc == IDYES) {
+        static const TASKDIALOG_BUTTON btns[] = {
+            { DLG_BTN_RELOAD, L"Reload from Disk" },
+            { DLG_BTN_OVERWRITE, L"Save Over" },
+            { IDCANCEL, L"Cancel" },
+        };
+        int rc = dlg_buttons(TD_WARNING_ICON,
+                             L"The file has changed on disk.",
+                             L"Choose which copy to keep.",
+                             btns, (UINT)ARRAYSIZE(btns), IDCANCEL, IDCANCEL);
+        if (rc == DLG_BTN_RELOAD) {
             disk_changed_reload();
             return false;    /* the save itself is abandoned */
         }
-        if (rc == IDCANCEL) return false;
-        /* IDNO: overwrite the newer file as the user asked */
+        if (rc != DLG_BTN_OVERWRITE) return false;
+        /* DLG_BTN_OVERWRITE: overwrite the newer file as the user asked */
     }
 
     return write_and_commit_meta(g_meta.path, g_meta.encoding,
@@ -796,28 +892,7 @@ static void reload_as_flow(int enc)
 {
     if (!g_meta.path[0]) return;
     if (!prompt_save_changes()) return;
-
-    BrdView snap[2];
-    int32_t snap_cell[2] = { 0, 0 };
-    bool snap_ok[2] = { false, false };
-    for (int i = 0; i < 2; i++) {
-        if (!g_panes[i]) continue;
-        if (i == 1 && !g_split_on) continue;
-        win_edit_get_view(g_panes[i], &snap[i]);
-        if (g_doc && snap[i].caret_col >= 0)
-            snap_cell[i] = (int32_t)brd_grid_cell_of_col(
-                g_doc, snap[i].caret_row, (uint32_t)snap[i].caret_col);
-        snap_ok[i] = true;
-    }
-
-    if (!doc_load_enc(g_meta.path, enc)) return;
-    /* the encoding changed, so restore the visual cell, not the byte */
-    for (int i = 0; i < 2; i++)
-        if (snap_ok[i])
-            win_edit_restore_view_at_cell(g_panes[i], &snap[i],
-                                          snap_cell[i]);
-    if (g_active_pane)
-        SendMessageW(g_main, BRED4WM_CARET, (WPARAM)g_active_pane, 0);
+    if (!doc_reload_preserve_view(enc)) return;
     win_log(WIN_LOG_INFO, "reload-as: %ls enc %d", g_meta.path, enc);
 }
 
@@ -881,11 +956,13 @@ static void build_menus(HINSTANCE inst)
     AppendMenuW(file, MF_STRING, IDM_FILE_EXIT, L"E&xit");
     AppendMenuW(bar, MF_POPUP, (UINT_PTR)(HMENU)file, L"&File");
 
-    /* View: word wrap is the first (window-wide) option; the rest of the
-     * menu arrives with M7 */
+    /* View: window-wide display options; the rest of the menu arrives
+     * with M7 */
     HMENU view = CreatePopupMenu();
     g_view_menu = view;
     AppendMenuW(view, MF_STRING, IDM_VIEW_WRAP, L"&Word Wrap\tAlt+Z");
+    AppendMenuW(view, MF_STRING, IDM_VIEW_INVIS,
+                L"Show &Invisibles\tCtrl+8");
     AppendMenuW(bar, MF_POPUP, (UINT_PTR)view, L"&View");
 
     /* Search: Find/Replace land here later; the two diagnostics entries
@@ -948,13 +1025,16 @@ static void file_menu_update_state(void)
                    | (g_meta.path[0] ? MF_ENABLED : MF_GRAYED));
 }
 
-/* The wrap flag is window-wide: any pane reports the same state. */
+/* Both display flags are window-wide: any pane reports the same state. */
 static void view_menu_update_state(void)
 {
     if (!g_view_menu) return;
-    bool on = g_active_pane && win_edit_get_wrap(g_active_pane);
+    bool wrap = g_active_pane && win_edit_get_wrap(g_active_pane);
     CheckMenuItem(g_view_menu, IDM_VIEW_WRAP,
-                  MF_BYCOMMAND | (on ? MF_CHECKED : MF_UNCHECKED));
+                  MF_BYCOMMAND | (wrap ? MF_CHECKED : MF_UNCHECKED));
+    bool invis = g_active_pane && win_edit_get_invisibles(g_active_pane);
+    CheckMenuItem(g_view_menu, IDM_VIEW_INVIS,
+                  MF_BYCOMMAND | (invis ? MF_CHECKED : MF_UNCHECKED));
 }
 
 /* document EOL line for the status bar (wide-name table: brd_eol_name
@@ -1013,14 +1093,18 @@ static void layout_children(void)
 
     /* status parts: [Ln/Col][char at caret][encoding][EOL][diagnostics].
      * Edges are 96-dpi base sizes scaled up; on a narrow window the
-     * parts fall back to proportional fifths. */
-    static const int base[5] = { 150, 260, 410, 500, 600 };
+     * weighted fallback keeps the two-codepoint cell readable. */
+    static const int base[5] = { 170, 350, 500, 570, 640 };
+    static const int pct[5]  = { 20, 28, 22, 15, 15 };   /* cumulative */
     int edges[5];
     for (int i = 0; i < 5; i++)
         edges[i] = MulDiv(base[i], (int)g_dpi, 96);
     if (w < edges[4]) {
-        for (int i = 0; i < 5; i++)
-            edges[i] = w * (i + 1) / 5;
+        int acc = 0;
+        for (int i = 0; i < 5; i++) {
+            acc += pct[i];
+            edges[i] = w * acc / 100;
+        }
     }
     SendMessageW(g_status, SB_SETPARTS, 5, (LPARAM)edges);
 
@@ -1068,18 +1152,29 @@ static void statusbar_from_pane(HWND pane)
     swprintf(buf, 64, L"Ln %d, Col %d", ln, col);
     SendMessageW(g_status, SB_SETTEXTW, 0, (LPARAM)buf);
 
-    WCHAR ch[4];
-    win_edit_get_char_at_caret(pane, ch, 4);
-    WCHAR hex[16] = L"";
+    WCHAR ch[32];
+    win_edit_get_char_at_caret(pane, ch, 32);
+    WCHAR hex[32] = L"";
     if (ch[0]) {
-        uint32_t cp = ch[0];
-        if (cp >= 0xDC00u && cp <= 0xDCFFu) {
-            swprintf(hex, 16, L"byte 0x%02X", cp - 0xDC00u);
+        if (ch[0] >= 0xDC00u && ch[0] <= 0xDCFFu) {
+            swprintf(hex, 32, L"byte 0x%02X", ch[0] - 0xDC00u);
         } else {
-            if (cp >= 0xD800u && cp <= 0xDBFFu
-                && ch[1] >= 0xDC00u && ch[1] <= 0xDFFFu)
-                cp = 0x10000u + ((cp - 0xD800u) << 10) + (ch[1] - 0xDC00u);
-            swprintf(hex, 16, L"U+%04X", cp);
+            /* base plus the first combining mark/ZWJ component, e.g.
+             * U+0065+U+0301; longer chains do not fit the part */
+            size_t used = 0;
+            for (int pos = 0, cp_n = 0; ch[pos] && cp_n < 2; cp_n++) {
+                uint32_t cp = ch[pos];
+                int units = 1;
+                if (cp >= 0xD800u && cp <= 0xDBFFu
+                    && ch[pos + 1] >= 0xDC00u && ch[pos + 1] <= 0xDFFFu) {
+                    cp = 0x10000u + ((cp - 0xD800u) << 10)
+                       + (ch[pos + 1] - 0xDC00u);
+                    units = 2;
+                }
+                used += (size_t)swprintf(hex + used, 32 - used,
+                                         cp_n ? L"+U+%04X" : L"U+%04X", cp);
+                pos += units;
+            }
         }
     }
     SendMessageW(g_status, SB_SETTEXTW, 1, (LPARAM)hex);
@@ -1251,6 +1346,40 @@ static void mru_open_entry(size_t idx)
     free(want);
 }
 
+/* A clean buffer asks before replacing its contents; a dirty one only
+ * gets the toast (a reload would lose edits). notified_changed is set
+ * before the dialog: TaskDialog pumps messages and can deliver another
+ * WM_ACTIVATE, and a prompt must not re-enter itself. */
+static void activate_disk_check(void)
+{
+    if (!g_meta.path[0] || g_meta.notified_changed || g_dlg_depth > 0)
+        return;
+
+    WinFileStat cur = win_file_stat(g_meta.path);
+    if (win_file_stat_equal(&cur, &g_meta.disk)) return;
+
+    g_meta.notified_changed = true;
+    win_log(WIN_LOG_INFO, "mtime: changed on disk: %ls", g_meta.path);
+
+    if (g_opt.prompt_reload_on_activate && !g_meta.dirty) {
+        static const TASKDIALOG_BUTTON btns[] = {
+            { DLG_BTN_RELOAD_NOW, L"Reload" },
+            { IDCANCEL, L"Not Now" },
+        };
+        int rc = dlg_buttons(TD_INFORMATION_ICON,
+                             L"The file has changed on disk.",
+                             L"Reload it now? The editor has no unsaved changes.",
+                             btns, (UINT)ARRAYSIZE(btns),
+                             DLG_BTN_RELOAD_NOW, IDCANCEL);
+        if (rc == DLG_BTN_RELOAD_NOW) {
+            if (doc_reload_preserve_view((int)g_meta.encoding))
+                win_log(WIN_LOG_INFO, "mtime: reloaded: %ls", g_meta.path);
+            return;
+        }
+    }
+    win_toast_show(L"The file has changed on disk.");
+}
+
 static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
 {
     switch (msg) {
@@ -1265,6 +1394,7 @@ static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_INITMENUPOPUP:
         if ((HMENU)wp == g_file_menu) file_menu_update_state();
         if ((HMENU)wp == g_recent_menu) mru_fill_menu();
+        if ((HMENU)wp == g_view_menu) view_menu_update_state();
         if ((HMENU)wp == g_search_menu) {
             bool has = g_doc && g_doc->escape_count > 0;
             UINT state = MF_BYCOMMAND | (has ? MF_ENABLED : MF_GRAYED);
@@ -1334,6 +1464,13 @@ static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
             view_menu_update_state();
             break;
         }
+        case IDM_VIEW_INVIS: {
+            bool on = g_active_pane && win_edit_get_invisibles(g_active_pane);
+            for (int i = 0; i < 2; i++)
+                if (g_panes[i]) win_edit_set_invisibles(g_panes[i], !on);
+            view_menu_update_state();
+            break;
+        }
         default:
             break;
         }
@@ -1353,6 +1490,31 @@ static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
     }
 
     case WM_CLOSE:
+        if (!IsWindowEnabled(wnd)) {
+            /* a modal dialog disables the owner: raise the dialog instead */
+            HWND popup = GetLastActivePopup(wnd);
+            if (popup && popup != wnd) {
+                if (IsIconic(popup)) ShowWindow(popup, SW_RESTORE);
+                SetForegroundWindow(popup);
+            }
+            win_log(WIN_LOG_INFO, "close: ignored, modal popup raised");
+            return 0;
+        }
+        if (g_meta.dirty) {
+            /* the taskbar close button does not activate the window: bring
+             * it up so the save prompt is visible */
+            if (IsIconic(wnd)) ShowWindow(wnd, SW_RESTORE);
+            if (!SetForegroundWindow(wnd)) {
+                /* foreground lock: flash the taskbar button */
+                FLASHWINFO fi;
+                memset(&fi, 0, sizeof(fi));
+                fi.cbSize  = (UINT)sizeof(fi);
+                fi.hwnd    = wnd;
+                fi.dwFlags = FLASHW_TRAY | FLASHW_TIMERNOFG;
+                fi.uCount  = 3;
+                FlashWindowEx(&fi);
+            }
+        }
         if (!prompt_save_changes()) return 0;
         mru_capture_view();
         recovery_forget();
@@ -1411,6 +1573,14 @@ static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
     }
 
+    case BRED4WM_SET_INVIS: {
+        bool on = wp != 0;
+        for (int i = 0; i < 2; i++)
+            if (g_panes[i]) win_edit_set_invisibles(g_panes[i], on);
+        view_menu_update_state();
+        return 0;
+    }
+
     case BRED4WM_TOGGLE_SPLIT:
         g_split_on = !g_split_on;
         if (g_split_on) {
@@ -1453,16 +1623,8 @@ static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_ACTIVATE:
         win_log(WIN_LOG_DEBUG, "main activate: state=%u min=%d",
                 (unsigned)LOWORD(wp), (int)(short)HIWORD(wp));
-        if (g_meta.path[0] && LOWORD(wp) != WA_INACTIVE
-            && !g_meta.notified_changed) {
-            WinFileStat cur = win_file_stat(g_meta.path);
-            if (!win_file_stat_equal(&cur, &g_meta.disk)) {
-                g_meta.notified_changed = true;
-                win_toast_show(L"The file has changed on disk.");
-                win_log(WIN_LOG_INFO, "mtime: changed on disk: %ls",
-                        g_meta.path);
-            }
-        }
+        if (LOWORD(wp) != WA_INACTIVE)
+            activate_disk_check();
         break;
 
     case WM_SETFOCUS:

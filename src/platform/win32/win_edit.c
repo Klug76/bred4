@@ -2199,9 +2199,9 @@ static void edit_exec(EditState *st, WinEditCmd cmd, bool extend)
         win_log(WIN_LOG_INFO, "overwrite: %d", (int)st->view.overwrite);
         return;
     case BRED4CMD_TOGGLE_INVISIBLES:
-        st->view.show_invisibles = !st->view.show_invisibles;
-        InvalidateRect(st->self, NULL, FALSE);
-        win_log(WIN_LOG_INFO, "invisibles: %d", (int)st->view.show_invisibles);
+        /* window-wide like wrap: the parent applies it to every pane */
+        SendMessageW(GetParent(st->self), BRED4WM_SET_INVIS,
+                     (WPARAM)(st->view.show_invisibles ? FALSE : TRUE), 0);
         return;
     case BRED4CMD_TOGGLE_CROSSHAIR:
         st->view.show_crosshair = !st->view.show_crosshair;
@@ -3221,6 +3221,22 @@ bool win_edit_get_wrap(HWND edit)
     return st && wrap_on(st);
 }
 
+void win_edit_set_invisibles(HWND edit, bool on)
+{
+    EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
+    if (!st || !st->view.doc || st->preview) return;
+    if (st->view.show_invisibles == on) return;
+    st->view.show_invisibles = on;
+    InvalidateRect(edit, NULL, FALSE);
+    win_log(WIN_LOG_INFO, "invisibles: %d", (int)on);
+}
+
+bool win_edit_get_invisibles(HWND edit)
+{
+    EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
+    return st && st->view.show_invisibles;
+}
+
 void win_edit_set_preview(HWND edit, bool on)
 {
     EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
@@ -3330,7 +3346,25 @@ void win_edit_restore_view(HWND edit, const BrdView *snapshot)
     st->banchor_cell = (int32_t)brd_grid_cell_of_col(
         doc, v->caret_row, (unsigned)v->caret_col);
     goal_of_caret(st);
-    clamp_scroll(st);
+    if (wrap_on(st)) {
+        /* Rows above the caret are estimates (one row each) until the
+         * scan measures them, so the usual reveal can park the viewport
+         * short and leave the caret off screen. Pin the caret's row as
+         * the viewport top and keep it anchored while the scan refines. */
+        uint32_t cell = wrap_caret_cell(st);
+        uint32_t rrow = brd_wrap_row_of_cell(v->wrap_state, doc, v->caret_row,
+                                             cell, BRD_WRAP_AFFINITY_START);
+        int64_t vr = (int64_t)brd_wrap_line_first_row(v->wrap_state,
+                                                     v->caret_row) + rrow;
+        if (vr < 0) vr = 0;
+        if (vr > INT32_MAX) vr = INT32_MAX;
+        v->v_scroll = (int32_t)vr;
+        wrap_measure_viewport(st);
+        clamp_scroll(st);
+        wrap_anchor_reseat(st);
+    } else {
+        clamp_scroll(st);
+    }
     if (st->has_focus || wrap_on(st)) ensure_caret_visible(st);
     update_scrollbar(st);
     InvalidateRect(st->self, NULL, FALSE);
@@ -3382,22 +3416,31 @@ void win_edit_get_char_at_caret(HWND edit, WCHAR *out, int out_cap)
 
     BrdLineBytes lb = brd_doc_line_bytes(st->view.doc, row);
     if ((uint32_t)col >= lb.len) return;
-    uint32_t cp = brd_sesc_cp_at(lb.ptr + col, lb.len - col);
-    if (cp >= 0xDC00u && cp <= 0xDCFFu) {
-        /* byte escape: keep the value, the status bar shows the raw byte */
-    } else if (cp >= 0xD800u && cp <= 0xDFFFu) {
-        cp = 0xFFFDu;
-    }
 
-    if (cp <= 0xFFFFu) {
-        out[0] = (WCHAR)cp;
-        out[1] = 0;
-    } else {
-        cp -= 0x10000u;
-        out[0] = (WCHAR)(0xD800u + (cp >> 10));
-        out[1] = (WCHAR)(0xDC00u + (cp & 0x3FFu));
-        out[2] = 0;
+    uint32_t off = (uint32_t)col;
+    uint32_t end = off + brd_sesc_seq_len(lb.ptr + off, lb.len - off);
+    BrdCluster c;
+    if (brd_cluster_next(lb.ptr, lb.len, off, BRD_TAB_SIZE, 0, &c))
+        end = off + c.byte_len;
+
+    int n = 0;
+    while (off < end && n + 2 < out_cap) {
+        uint32_t cp = brd_sesc_cp_at(lb.ptr + off, lb.len - off);
+        off += brd_sesc_seq_len(lb.ptr + off, lb.len - off);
+        /* byte escapes keep their raw value; real surrogates are invalid
+         * in internal bytes and were already mapped to U+FFFD on load */
+        if (cp >= 0xD800u && cp <= 0xDFFFu
+            && !(cp >= 0xDC00u && cp <= 0xDCFFu))
+            cp = 0xFFFDu;
+        if (cp <= 0xFFFFu) {
+            out[n++] = (WCHAR)cp;
+        } else {
+            cp -= 0x10000u;
+            out[n++] = (WCHAR)(0xD800u + (cp >> 10));
+            out[n++] = (WCHAR)(0xDC00u + (cp & 0x3FFu));
+        }
     }
+    out[n] = 0;
 }
 
 void win_edit_set_headless(HWND edit, bool headless)

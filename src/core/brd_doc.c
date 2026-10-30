@@ -171,14 +171,56 @@ static uint32_t cells_from(const uint8_t *text, uint32_t len, uint32_t start)
     return cell - start;
 }
 
+/* Last codepoint of a byte range (0 when empty). */
+static uint32_t last_cp_at(const uint8_t *text, uint32_t len)
+{
+    uint32_t off = 0, cp = 0;
+    while (off < len) {
+        cp   = brd_sesc_cp_at(text + off, len - off);
+        off += brd_sesc_seq_len(text + off, len - off);
+    }
+    return cp;
+}
+
+static bool cp_joins_left_at(const uint8_t *text, uint32_t len)
+{
+    return text && len
+        && brd_cluster_cp_joins_left(brd_sesc_cp_at(text, len));
+}
+
 /* Whole-line cell delta of replacing [edit_byte, edit_byte+old_len) with
- * new_len bytes at cell `edit_cell`. */
-static int64_t cells_after_edit(BrdDoc *doc, int row, uint32_t edit_cell,
-                                uint32_t edit_byte,
+ * new_len bytes at cell `edit_cell`. cells_before is the line total the
+ * caller read before the edit. */
+static int64_t cells_after_edit(BrdDoc *doc, int row, uint32_t cells_before,
+                                uint32_t edit_cell, uint32_t edit_byte,
                                 const uint8_t *old_text, uint32_t old_len,
                                 uint32_t new_len)
 {
     BrdLineBytes lb = brd_doc_line_bytes(doc, row);
+
+    /* An extend/ZWJ/RI at either side of the junction can merge clusters,
+     * so the byte-local delta below would count the neighbours wrong. */
+    bool junction = false;
+    if (new_len && lb.ptr) {
+        junction = cp_joins_left_at(lb.ptr + edit_byte, new_len)
+                || last_cp_at(lb.ptr + edit_byte, new_len) == BRD_CP_ZWJ;
+    }
+    if (!junction && lb.ptr && edit_byte + new_len < lb.len)
+        junction = cp_joins_left_at(lb.ptr + edit_byte + new_len,
+                                    lb.len - edit_byte - new_len);
+    if (!junction && old_text && old_len) {
+        junction = cp_joins_left_at(old_text, old_len)
+                || last_cp_at(old_text, old_len) == BRD_CP_ZWJ;
+        if (!junction && lb.ptr && edit_byte < lb.len)
+            junction = cp_joins_left_at(lb.ptr + edit_byte,
+                                        lb.len - edit_byte);
+    }
+    if (junction) {
+        BrdLine *line = brd_doc_line(doc, row);
+        line->flags |= BRD_LF_CELLS_STALE;
+        uint32_t total = brd_grid_line_cells(doc, row);
+        return (int64_t)total - (int64_t)cells_before;
+    }
 
     uint32_t new_cells = (new_len && lb.ptr)
         ? cells_from(lb.ptr + edit_byte, new_len, edit_cell) : 0;
@@ -694,8 +736,8 @@ void brd_doc_insert_bytes(BrdDoc *doc, int row, int col,
 
     *new_col = col + (int)len;
     doc->content_version++;
-    int64_t delta = cells_after_edit(doc, row, edit_cell, (uint32_t)col,
-                                     NULL, 0, len);
+    int64_t delta = cells_after_edit(doc, row, cells_before, edit_cell,
+                                     (uint32_t)col, NULL, 0, len);
     line = brd_doc_line(doc, row);
     line->cells = (uint32_t)((int64_t)cells_before + delta);
     line->flags &= (uint8_t)~BRD_LF_CELLS_STALE;
@@ -784,8 +826,9 @@ void brd_doc_overwrite_cp(BrdDoc *doc, int row, int col, uint32_t cp,
     escapes_sub(doc, count_escapes_in(old_seq, old_len));
     escapes_add(doc, count_escapes_in(new_seq, (size_t)new_len));
     doc->content_version++;
-    int64_t delta = cells_after_edit(doc, row, edit_cell, (uint32_t)col,
-                                     old_seq, old_len, (uint32_t)new_len);
+    int64_t delta = cells_after_edit(doc, row, cells_before, edit_cell,
+                                     (uint32_t)col, old_seq, old_len,
+                                     (uint32_t)new_len);
     line = brd_doc_line(doc, row);
     line->cells = (uint32_t)((int64_t)cells_before + delta);
     line->flags &= (uint8_t)~BRD_LF_CELLS_STALE;
@@ -865,8 +908,8 @@ void brd_doc_backspace(BrdDoc *doc, int row, int col, int count,
     line = brd_doc_line(doc, row);
     escapes_sub(doc, count_escapes_in(del_text, del_len));
     doc->content_version++;
-    int64_t delta = cells_after_edit(doc, row, edit_cell, del_pos,
-                                     del_text, del_len, 0);
+    int64_t delta = cells_after_edit(doc, row, cells_before, edit_cell,
+                                     del_pos, del_text, del_len, 0);
     line = brd_doc_line(doc, row);
     line->cells = (uint32_t)((int64_t)cells_before + delta);
     line->flags &= (uint8_t)~BRD_LF_CELLS_STALE;
@@ -933,8 +976,8 @@ void brd_doc_delete_fwd(BrdDoc *doc, int row, int col, int count,
     line = brd_doc_line(doc, row);
     escapes_sub(doc, count_escapes_in(del_text, del_len));
     doc->content_version++;
-    int64_t delta = cells_after_edit(doc, row, edit_cell, (uint32_t)col,
-                                     del_text, del_len, 0);
+    int64_t delta = cells_after_edit(doc, row, cells_before, edit_cell,
+                                     (uint32_t)col, del_text, del_len, 0);
     line = brd_doc_line(doc, row);
     line->cells = (uint32_t)((int64_t)cells_before + delta);
     line->flags &= (uint8_t)~BRD_LF_CELLS_STALE;
@@ -1778,8 +1821,8 @@ bool brd_doc_undo(BrdDoc *doc, BrdEditInfo *ei, int *new_row, int *new_col,
     uint32_t new_len = inserts ? plen : 0;
     bool exact = txt != NULL && (op.text_len == 0 || plen == op.text_len);
     if (exact) {
-        int64_t delta = cells_after_edit(doc, op.row, edit_cell,
-                                         (uint32_t)op.col,
+        int64_t delta = cells_after_edit(doc, op.row, cells_before,
+                                         edit_cell, (uint32_t)op.col,
                                          old_len ? txt : NULL, old_len,
                                          new_len);
         line = brd_doc_line(doc, op.row);
@@ -1995,8 +2038,8 @@ bool brd_doc_redo(BrdDoc *doc, BrdEditInfo *ei, int *new_row, int *new_col,
     uint32_t new_len = inserts ? plen : 0;
     bool exact = txt != NULL && (op.text_len == 0 || plen == op.text_len);
     if (exact) {
-        int64_t delta = cells_after_edit(doc, op.row, edit_cell,
-                                         (uint32_t)op.col,
+        int64_t delta = cells_after_edit(doc, op.row, cells_before,
+                                         edit_cell, (uint32_t)op.col,
                                          old_len ? txt : NULL, old_len,
                                          new_len);
         line = brd_doc_line(doc, op.row);

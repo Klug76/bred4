@@ -372,6 +372,10 @@ static LRESULT CALLBACK parent_proc(HWND w, UINT m, WPARAM wp, LPARAM lp)
         if (g_edit) SendMessageW(g_edit, BRED4WM_SCAN_PUBLISHED, 0, 0);
         return 0;
     }
+    if (m == BRED4WM_SET_INVIS) {
+        if (g_edit) win_edit_set_invisibles(g_edit, wp != 0);
+        return 0;
+    }
     (void)w;
     return DefWindowProcW(w, m, wp, lp);
 }

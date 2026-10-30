@@ -1,5 +1,5 @@
 ┌──────────────┐
-│▶ 📁 Projects │
+│▶📁 Projects │
 │  📁 Archive  │
 │  📄 notes.txt│
 │  📄 todo.md  │

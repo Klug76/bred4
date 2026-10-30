@@ -55,6 +55,11 @@
 `goal_cell` после смены ширины перевыводится лениво, на первом вертикальном ходе
 (`goal_sync_layout` по несовпадению ширины, записанной при `goal_of_caret`).
 
+**Форма каретки.** Insert — 2px-бар; overwrite — блок шириной кластера, а на конце строки или
+визуального ряда — ровно клетка: на END-стороне брейка это правый пад верхнего ряда, на
+START-стороне — блок над первым кластером нижнего. Блок полупрозрачный (0.45), EOL-стрелки под
+ним видны.
+
 **Affinity и стрелки.** Перенос — одна позиция стрелок с двумя сторонами: END — конец
 верхнего ряда, START — начало нижнего. Правила: End/Up-кламп/клик у правого края → END; шаг
 на перенос остаётся на своей стороне (шли слева → END, справа → START); следующий шаг того
@@ -144,8 +149,8 @@ visual→logical и обнуляет `h_scroll`/wrap-поля; `restore_view` в
 
 ```
 MSYS_NO_PATHCONV=1 cmd /c build.bat Debug      # сборка + test_core (только из корня!)
-./build/test_edit_win32.exe                    # 105 тестов (wrap: 24)
-./build/test_render_win32.exe                  # 36 тестов (wrap numeric: 7)
+./build/test_edit_win32.exe                    # 108 тестов (wrap: 27)
+./build/test_render_win32.exe                  # 39 тестов (wrap numeric: 9)
 ./build/test_brd_wrap.exe                      # 23 core-теста раскладки
 "…/ctest.exe" --test-dir build --output-on-failure   # полный гейт 29/29
 ```
@@ -162,8 +167,14 @@ Release); `Edit.MegaLineArrowExecCost` wrap < 50 мс/клавишу, no-wrap < 
 - трогал x/origin/спаны → `render.wrap_row_positions_exact_far_into_line` +
   `render.wrap_row_h_scrolled_geometry`;
 - трогал каретку/affinity/горизонталь → `WrapArrowsAtRowEnds`,
-  `WrapArrowsAcrossLineBoundaries`, `WrapEnterInMegaLineKeepsCaretVisible`;
-- трогал ширину/скроллбар → три теста пола (§1, последняя строка);
+  `WrapArrowsAcrossLineBoundaries`, `WrapEnterInMegaLineKeepsCaretVisible`,
+  `WrapShiftSelectionAcrossBreak`;
+- трогал ширину/скроллбар → три теста пола (§1, последняя строка) +
+  `Edit.WrapFloorFitFifteen`;
+- трогал выделение/горизонтальный сдвиг → `render.wrap_selection_fills_across_rows`,
+  `render.wrap_selection_fills_h_scrolled`;
+- трогал EOL-зону/последний ряд → `render.wrap_eol_zone_only_on_last_row`;
+- трогал смену документа/`wrap_doc_id` → `Edit.WrapDocSwitchSameLineCount`;
 - трогал ресайз/якорь/сходимость скана → `Edit.WrapResizeKeepsTopRow`,
   `Edit.WrapResizeFocusedScanKeepsCaret`, `Edit.WrapResizeOffscreenCaretKeepsView`;
 - трогал goal/перепривязку к ширине → `Edit.WrapResizeReanchorsGoal`.

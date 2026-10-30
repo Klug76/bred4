@@ -10,12 +10,6 @@ static bool cp_is_word(uint32_t cp)
     return brd_uni_range_has(brd_uni_word_char, brd_uni_word_char_count, cp);
 }
 
-static bool cp_is_extend(uint32_t cp)
-{
-    return brd_uni_range_has(brd_uni_grapheme_extend,
-                             brd_uni_grapheme_extend_count, cp);
-}
-
 /* Word-ness and byte length of the cluster starting at off. TAB and byte
  * escape clusters are never words. */
 static bool cluster_class(const uint8_t *t, uint32_t len, uint32_t off,
@@ -46,7 +40,7 @@ static uint32_t cluster_start_before(const uint8_t *t, uint32_t off)
 {
     uint32_t q  = prev_seq_start(t, off);
     uint32_t cp = brd_sesc_cp_at(t + q, off - q);
-    while (q > 0 && cp_is_extend(cp)) {
+    while (q > 0 && brd_cluster_cp_is_extend(cp)) {
         uint32_t nq = prev_seq_start(t, q);
         cp = brd_sesc_cp_at(t + nq, q - nq);
         q  = nq;
@@ -106,7 +100,7 @@ void brd_word_expand(const uint8_t *t, uint32_t len, uint32_t off,
     /* snap into the enclosing cluster (an extend sequence at off) */
     uint32_t q = off;
     while (q > 0
-           && cp_is_extend(brd_sesc_cp_at(t + q, len - q))) {
+           && brd_cluster_cp_is_extend(brd_sesc_cp_at(t + q, len - q))) {
         q = prev_seq_start(t, q);
     }
 
