@@ -231,6 +231,18 @@ static void breaks_free(WrapBreaks *br)
     free(br);
 }
 
+/* Frees the break lists of one block. Only slots below count can hold live
+ * pointers; slots at or above count must be NULL and are not touched (a
+ * stale duplicate there would be freed twice). */
+static void block_breaks_free(WrapBlock *blk)
+{
+    if (!blk->breaks) return;
+    for (uint32_t i = 0; i < blk->count; i++)
+        breaks_free(blk->breaks[i]);
+    free(blk->breaks);
+    blk->breaks = NULL;
+}
+
 /* Store (or clear, when br is NULL) the break list of one line. False
  * when the per-block slot array could not be allocated (the new list is
  * freed; the old one stays). */
@@ -535,11 +547,7 @@ void brd_wrap_destroy(BrdWrap *w)
 {
     if (!w) return;
     for (uint32_t b = 0; b < w->nblocks; b++) {
-        if (w->blocks[b].breaks) {
-            for (uint32_t i = 0; i < WRAP_BLOCK_LINES; i++)
-                breaks_free(w->blocks[b].breaks[i]);
-            free(w->blocks[b].breaks);
-        }
+        block_breaks_free(&w->blocks[b]);
         free(w->blocks[b].rows);
     }
     free(w->blocks);
@@ -553,14 +561,9 @@ bool brd_wrap_reset(BrdWrap *w, int line_count)
 {
     if (!w) return false;
     for (uint32_t b = 0; b < w->nblocks; b++) {
-        if (w->blocks[b].breaks) {
-            for (uint32_t i = 0; i < WRAP_BLOCK_LINES; i++)
-                breaks_free(w->blocks[b].breaks[i]);
-            free(w->blocks[b].breaks);
-        }
+        block_breaks_free(&w->blocks[b]);
         free(w->blocks[b].rows);
         w->blocks[b].rows   = NULL;
-        w->blocks[b].breaks = NULL;
     }
     w->nblocks = 0;
     w->scan_row = 0;
@@ -609,12 +612,7 @@ bool brd_wrap_set_width(BrdWrap *w, int line_count, uint32_t width_cells)
 
     w->width = width_cells;
     for (uint32_t b = 0; b < w->nblocks; b++) {
-        if (w->blocks[b].breaks) {
-            for (uint32_t i = 0; i < WRAP_BLOCK_LINES; i++)
-                breaks_free(w->blocks[b].breaks[i]);
-            free(w->blocks[b].breaks);
-            w->blocks[b].breaks = NULL;
-        }
+        block_breaks_free(&w->blocks[b]);
         memset(w->blocks[b].rows, 0xFF,
                (size_t)WRAP_BLOCK_LINES * sizeof *w->blocks[b].rows);
         w->blocks[b].sum = w->blocks[b].count;
@@ -872,6 +870,9 @@ bool brd_wrap_lines_removed(BrdWrap *w, int at, int count)
         if (blk->breaks) {
             memmove(blk->breaks + off, blk->breaks + off + 1,
                     (size_t)(blk->count - off - 1) * sizeof *blk->breaks);
+            /* The tail slot keeps a duplicate of the last live pointer after
+             * the shift; free paths walk count slots only, so clear it. */
+            blk->breaks[blk->count - 1] = NULL;
         }
         blk->count--;
         block_apply(w, b, -(int64_t)rows, -1);

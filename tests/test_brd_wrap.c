@@ -636,4 +636,82 @@ UTEST_F(WrapFixture, edited_estimate_stays_estimate)
     brd_wrap_destroy(w);
 }
 
+/* ── block-boundary removals ───────────────────────────────────────── */
+
+/* Every line is two rows at width 3, so block 0 has live break lists in
+ * all 256 slots. */
+static void build_multirow_lines(BrdDoc *doc, int count)
+{
+    BrdEditInfo ei;
+    int nr, nc;
+    for (int i = 0; i < count; i++) {
+        put_text(doc, i, 0, "abcde");
+        if (i + 1 < count) brd_doc_enter(doc, i, 5, &ei, &nr, &nc);
+    }
+}
+
+static BrdWrap *measured_wrap(BrdDoc *doc, uint32_t width)
+{
+    BrdWrap *w = wrap_for(doc, width);
+    if (!w) return NULL;
+    for (int i = 0; i < doc->line_count; i++) {
+        if (!brd_wrap_ensure_line(w, doc, i)) {
+            brd_wrap_destroy(w);
+            return NULL;
+        }
+    }
+    return w;
+}
+
+/* Joins line 1 into line 0: a non-last removal inside the full block 0,
+ * which used to leave a duplicate pointer in the vacated tail slot. */
+static void merge_middle_line(int *utest_result, BrdDoc *doc, BrdWrap *w)
+{
+    BrdEditInfo ei;
+    int nr, nc;
+    brd_doc_backspace(doc, 1, 0, 1, &ei, &nr, &nc);
+    ASSERT_EQ(-1, ei.delta_rows);
+    ASSERT_EQ(0, ei.row);
+    ASSERT_TRUE(brd_wrap_line_merge(w, doc, 0, (uint32_t)ei.col));
+}
+
+UTEST_F(WrapFixture, removed_middle_line_destroy_survives)
+{
+    BrdDoc *doc = utest_fixture->doc;
+    build_multirow_lines(doc, 300);
+    BrdWrap *w = measured_wrap(doc, 3);
+    ASSERT_TRUE(w != NULL);
+    ASSERT_TRUE(brd_wrap_line_exact(w, 255));
+
+    merge_middle_line(utest_result, doc, w);
+    ASSERT_EQ(doc->line_count, brd_wrap_line_count(w));
+    brd_wrap_destroy(w);
+}
+
+UTEST_F(WrapFixture, removed_middle_line_set_width_survives)
+{
+    BrdDoc *doc = utest_fixture->doc;
+    build_multirow_lines(doc, 300);
+    BrdWrap *w = measured_wrap(doc, 3);
+    ASSERT_TRUE(w != NULL);
+    ASSERT_TRUE(brd_wrap_line_exact(w, 255));
+
+    merge_middle_line(utest_result, doc, w);
+    ASSERT_TRUE(brd_wrap_set_width(w, doc->line_count, 4));
+    brd_wrap_destroy(w);
+}
+
+UTEST_F(WrapFixture, removed_middle_line_reset_survives)
+{
+    BrdDoc *doc = utest_fixture->doc;
+    build_multirow_lines(doc, 300);
+    BrdWrap *w = measured_wrap(doc, 3);
+    ASSERT_TRUE(w != NULL);
+    ASSERT_TRUE(brd_wrap_line_exact(w, 255));
+
+    merge_middle_line(utest_result, doc, w);
+    ASSERT_TRUE(brd_wrap_reset(w, doc->line_count));
+    brd_wrap_destroy(w);
+}
+
 UTEST_MAIN();
