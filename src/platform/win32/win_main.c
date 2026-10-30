@@ -776,8 +776,14 @@ static bool write_and_commit_meta(const WCHAR *path, BrdEncoding enc,
     size_t len = 0;
     BrdSaveStats st = { .unrepr_row0 = -1 };
     uint8_t *bytes = g_doc ? brd_doc_serialize(g_doc, &o, &len, &st) : NULL;
-    if (!bytes) return false;
-    bool ok = win_file_write_bytes(path, bytes, len);
+    if (!bytes) {
+        /* OOM already went through brd_oom_report; the toast is the user's
+         * only signal for any serialize failure */
+        win_log(WIN_LOG_ERROR, "%s: serialize failed: %ls", what, path);
+        win_toast_show_path(L"Save failed: ", path);
+        return false;
+    }
+    bool ok = win_file_write_atomic(path, bytes, len);
     free(bytes);
     if (!ok) {
         win_log(WIN_LOG_ERROR, "%s failed: %ls", what, path);
@@ -1893,10 +1899,10 @@ int APIENTRY wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
             }
         }
 
-        /* one window per dirty document, silently */
-        while (win_recovery_claim_next(NULL, claim)) {
-            if (win_recovery_spawn(claim)) restored++;
-        }
+        /* one window per dirty document, silently; a spawn failure stops
+         * the fan-out and leaves the rest of the .brd files for the next
+         * launch instead of re-claiming them in a loop */
+        restored += win_recovery_spawn_all(win_recovery_spawn);
         recovery_unclaim_tracked();
     }
     PROF_TMARK("autoload");

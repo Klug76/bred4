@@ -1,0 +1,297 @@
+#define _CRT_SECURE_NO_WARNINGS
+/*
+ * tests/test_file_io_win32.c — atomic save on a real volume: ReplaceFileW
+ * keeps the old file object's creation time and alternate data streams
+ * (Mark-of-the-Web), a hard-linked target is written in place so the other
+ * names follow, and a failed save leaves the original bytes untouched.
+ */
+
+#include <windows.h>
+#include "utest.h"
+#include "platform/win32/win_file_io.h"
+#include "platform/win32/win_log.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <wchar.h>
+
+#ifdef _DEBUG
+#include <crtdbg.h>
+static void quiet_crt(void)
+{
+    SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX
+                 | SEM_NOOPENFILEERRORBOX);
+    for (int kind = _CRT_WARN; kind <= _CRT_ASSERT; kind++) {
+        _CrtSetReportMode(kind, _CRTDBG_MODE_FILE | _CRTDBG_MODE_DEBUG);
+        _CrtSetReportFile(kind, _CRTDBG_FILE_STDERR);
+    }
+}
+#endif
+
+struct IoFixture {
+    WCHAR dir[MAX_PATH];
+};
+
+UTEST_F_SETUP(IoFixture)
+{
+    WCHAR tmp[MAX_PATH];
+    DWORD n = GetTempPathW(MAX_PATH, tmp);
+    ASSERT_TRUE(n > 0 && n < MAX_PATH);
+
+    static unsigned seq;
+    int k = swprintf(utest_fixture->dir, MAX_PATH, L"%lsbred4_io_%lu_%u",
+                     tmp, (unsigned long)GetCurrentProcessId(), ++seq);
+    ASSERT_TRUE(k > 0 && k < MAX_PATH);
+    if (!CreateDirectoryW(utest_fixture->dir, NULL))
+        ASSERT_EQ((DWORD)ERROR_ALREADY_EXISTS, GetLastError());
+}
+
+static void remove_tree(const WCHAR *dir)
+{
+    WCHAR pattern[MAX_PATH];
+    if (swprintf(pattern, MAX_PATH, L"%ls\\*", dir) > 0) {
+        WIN32_FIND_DATAW fd;
+        HANDLE h = FindFirstFileW(pattern, &fd);
+        if (h != INVALID_HANDLE_VALUE) {
+            do {
+                if (wcscmp(fd.cFileName, L".") == 0
+                    || wcscmp(fd.cFileName, L"..") == 0)
+                    continue;
+                WCHAR path[MAX_PATH];
+                if (swprintf(path, MAX_PATH, L"%ls\\%ls", dir,
+                             fd.cFileName) > 0)
+                    DeleteFileW(path);
+            } while (FindNextFileW(h, &fd));
+            FindClose(h);
+        }
+    }
+    RemoveDirectoryW(dir);
+}
+
+UTEST_F_TEARDOWN(IoFixture)
+{
+    (void)utest_result;
+    remove_tree(utest_fixture->dir);
+}
+
+static bool path_in(const WCHAR *dir, const WCHAR *name,
+                    WCHAR out[MAX_PATH])
+{
+    int k = swprintf(out, MAX_PATH, L"%ls\\%ls", dir, name);
+    return k > 0 && k < MAX_PATH;
+}
+
+static bool write_all(const WCHAR *path, const char *text)
+{
+    DWORD len = (DWORD)strlen(text);
+    HANDLE h = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS,
+                           FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    DWORD written = 0;
+    bool ok = WriteFile(h, text, len, &written, NULL) != FALSE
+           && written == len;
+    CloseHandle(h);
+    return ok;
+}
+
+static bool read_all(const WCHAR *path, char *buf, size_t cap,
+                     size_t *out_len)
+{
+    *out_len = 0;
+    HANDLE h = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL,
+                           OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    DWORD got = 0;
+    bool ok = ReadFile(h, buf, (DWORD)(cap - 1), &got, NULL) != FALSE;
+    CloseHandle(h);
+    if (!ok) return false;
+    buf[got] = 0;
+    *out_len = got;
+    return true;
+}
+
+static bool stream_write(const WCHAR *path, const WCHAR *stream,
+                         const char *text)
+{
+    WCHAR full[MAX_PATH];
+    int k = swprintf(full, MAX_PATH, L"%ls%ls", path, stream);
+    if (k <= 0 || k >= MAX_PATH) return false;
+    return write_all(full, text);
+}
+
+static bool stream_read(const WCHAR *path, const WCHAR *stream,
+                        char *buf, size_t cap, size_t *out_len)
+{
+    WCHAR full[MAX_PATH];
+    int k = swprintf(full, MAX_PATH, L"%ls%ls", path, stream);
+    if (k <= 0 || k >= MAX_PATH) return false;
+    return read_all(full, buf, cap, out_len);
+}
+
+static unsigned count_spec(const WCHAR *dir, const WCHAR *spec)
+{
+    WCHAR pattern[MAX_PATH];
+    if (swprintf(pattern, MAX_PATH, L"%ls\\%ls", dir, spec) <= 0) return 0;
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW(pattern, &fd);
+    if (h == INVALID_HANDLE_VALUE) return 0;
+    unsigned count = 0;
+    do {
+        if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) count++;
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+    return count;
+}
+
+static bool creation_time(const WCHAR *path, FILETIME *out)
+{
+    HANDLE h = CreateFileW(path, 0,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE
+                           | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
+                           FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    bool ok = GetFileTime(h, out, NULL, NULL) != FALSE;
+    CloseHandle(h);
+    return ok;
+}
+
+static unsigned long link_count(const WCHAR *path)
+{
+    HANDLE h = CreateFileW(path, 0,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE
+                           | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
+                           FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h == INVALID_HANDLE_VALUE) return 0;
+    BY_HANDLE_FILE_INFORMATION fi;
+    unsigned long n = GetFileInformationByHandle(h, &fi)
+                    ? fi.nNumberOfLinks : 0;
+    CloseHandle(h);
+    return n;
+}
+
+UTEST_F(IoFixture, AtomicSaveReplacesContent)
+{
+    WCHAR p[MAX_PATH];
+    ASSERT_TRUE(path_in(utest_fixture->dir, L"doc.txt", p));
+    ASSERT_TRUE(write_all(p, "old"));
+
+    FILETIME before;
+    ASSERT_TRUE(creation_time(p, &before));
+
+    ASSERT_TRUE(win_file_write_atomic(p, (const uint8_t *)"new text", 8));
+
+    char buf[64];
+    size_t len = 0;
+    ASSERT_TRUE(read_all(p, buf, sizeof buf, &len));
+    ASSERT_EQ(8u, len);
+    ASSERT_TRUE(memcmp(buf, "new text", 8) == 0);
+    ASSERT_EQ(0u, count_spec(utest_fixture->dir, L"*.tmp"));
+
+    /* ReplaceFileW reuses the file object's identity; delete+rename would
+     * give the new contents a fresh creation time */
+    FILETIME after;
+    ASSERT_TRUE(creation_time(p, &after));
+    ASSERT_EQ(0, CompareFileTime(&before, &after));
+}
+
+UTEST_F(IoFixture, AtomicSaveCreatesNewFile)
+{
+    WCHAR p[MAX_PATH];
+    ASSERT_TRUE(path_in(utest_fixture->dir, L"fresh.txt", p));
+    ASSERT_EQ(INVALID_FILE_ATTRIBUTES, GetFileAttributesW(p));
+
+    ASSERT_TRUE(win_file_write_atomic(p, (const uint8_t *)"hello", 5));
+
+    char buf[64];
+    size_t len = 0;
+    ASSERT_TRUE(read_all(p, buf, sizeof buf, &len));
+    ASSERT_EQ(5u, len);
+    ASSERT_TRUE(memcmp(buf, "hello", 5) == 0);
+    ASSERT_EQ(0u, count_spec(utest_fixture->dir, L"*.tmp"));
+}
+
+UTEST_F(IoFixture, AtomicSaveKeepsMotwStream)
+{
+    static const char motw[] = "[ZoneTransfer]\r\nZoneId=3\r\n";
+    WCHAR p[MAX_PATH];
+    ASSERT_TRUE(path_in(utest_fixture->dir, L"downloaded.txt", p));
+    ASSERT_TRUE(write_all(p, "old"));
+    if (!stream_write(p, L":Zone.Identifier", motw))
+        UTEST_SKIP("volume has no alternate data streams");
+
+    ASSERT_TRUE(win_file_write_atomic(p, (const uint8_t *)"new", 3));
+
+    char buf[128];
+    size_t len = 0;
+    ASSERT_TRUE(stream_read(p, L":Zone.Identifier", buf, sizeof buf, &len));
+    ASSERT_EQ((size_t)(sizeof motw - 1), len);
+    ASSERT_TRUE(memcmp(buf, motw, sizeof motw - 1) == 0);
+    ASSERT_EQ(0u, count_spec(utest_fixture->dir, L"*.tmp"));
+}
+
+UTEST_F(IoFixture, AtomicSaveKeepsHardLinks)
+{
+    WCHAR p[MAX_PATH], link[MAX_PATH];
+    ASSERT_TRUE(path_in(utest_fixture->dir, L"linked.txt", p));
+    ASSERT_TRUE(path_in(utest_fixture->dir, L"other-name.txt", link));
+    ASSERT_TRUE(write_all(p, "old"));
+    DeleteFileW(link);
+    if (!CreateHardLinkW(link, p, NULL))
+        UTEST_SKIP("volume has no hard links");
+    ASSERT_EQ(2ul, link_count(p));
+
+    ASSERT_TRUE(win_file_write_atomic(p, (const uint8_t *)"new", 3));
+
+    char buf[64];
+    size_t len = 0;
+    ASSERT_TRUE(read_all(p, buf, sizeof buf, &len));
+    ASSERT_EQ(3u, len);
+    ASSERT_TRUE(memcmp(buf, "new", 3) == 0);
+    /* a replacement would be a new file object: the second name would keep
+     * the old contents and the link count would drop to one */
+    ASSERT_TRUE(read_all(link, buf, sizeof buf, &len));
+    ASSERT_EQ(3u, len);
+    ASSERT_TRUE(memcmp(buf, "new", 3) == 0);
+    ASSERT_EQ(2ul, link_count(p));
+    ASSERT_EQ(0u, count_spec(utest_fixture->dir, L"*.tmp"));
+}
+
+UTEST_F(IoFixture, AtomicSaveFailureKeepsOriginal)
+{
+    WCHAR p[MAX_PATH];
+    ASSERT_TRUE(path_in(utest_fixture->dir, L"busy.txt", p));
+    ASSERT_TRUE(write_all(p, "old"));
+
+    /* no sharing: the replace step cannot swap the target */
+    HANDLE hold = CreateFileW(p, GENERIC_READ, 0, NULL, OPEN_EXISTING,
+                              FILE_ATTRIBUTE_NORMAL, NULL);
+    ASSERT_TRUE(hold != INVALID_HANDLE_VALUE);
+    ASSERT_FALSE(win_file_write_atomic(p, (const uint8_t *)"new text", 8));
+    CloseHandle(hold);
+
+    char buf[64];
+    size_t len = 0;
+    ASSERT_TRUE(read_all(p, buf, sizeof buf, &len));
+    ASSERT_EQ(3u, len);
+    ASSERT_TRUE(memcmp(buf, "old", 3) == 0);
+    ASSERT_EQ(0u, count_spec(utest_fixture->dir, L"*.tmp"));
+
+    /* the failed attempt must not poison the next save */
+    ASSERT_TRUE(win_file_write_atomic(p, (const uint8_t *)"new text", 8));
+    ASSERT_TRUE(read_all(p, buf, sizeof buf, &len));
+    ASSERT_EQ(8u, len);
+    ASSERT_TRUE(memcmp(buf, "new text", 8) == 0);
+}
+
+UTEST_STATE();
+int main(int argc, const char *const argv[])
+{
+#ifdef _DEBUG
+    quiet_crt();
+#endif
+    win_log_init();
+    setvbuf(stdout, NULL, _IONBF, 0);
+    int rc = utest_main(argc, argv);
+    win_log_shutdown();
+    return rc;
+}

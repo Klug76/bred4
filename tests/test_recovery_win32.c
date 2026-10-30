@@ -186,10 +186,10 @@ static bool fill_info(RecoveryInfo *info, const WCHAR *path)
     return true;
 }
 
-static unsigned count_brd(const WCHAR *dir)
+static unsigned count_spec(const WCHAR *dir, const WCHAR *spec)
 {
     WCHAR pattern[MAX_PATH];
-    if (swprintf(pattern, MAX_PATH, L"%ls\\*.brd", dir) <= 0) return 0;
+    if (swprintf(pattern, MAX_PATH, L"%ls\\%ls", dir, spec) <= 0) return 0;
     WIN32_FIND_DATAW fd;
     HANDLE h = FindFirstFileW(pattern, &fd);
     if (h == INVALID_HANDLE_VALUE) return 0;
@@ -199,6 +199,49 @@ static unsigned count_brd(const WCHAR *dir)
     } while (FindNextFileW(h, &fd));
     FindClose(h);
     return count;
+}
+
+static unsigned count_brd(const WCHAR *dir)
+{
+    return count_spec(dir, L"*.brd");
+}
+
+/* Two independent recovery candidates (the newest is written last). */
+static bool write_rec_pair(const WCHAR *dir, FloPool *pool)
+{
+    WCHAR a[MAX_PATH], b[MAX_PATH];
+    if (swprintf(a, MAX_PATH, L"%ls\\a.txt", dir) <= 0) return false;
+    if (swprintf(b, MAX_PATH, L"%ls\\b.txt", dir) <= 0) return false;
+    if (!write_file_text(a, "a") || !write_file_text(b, "b")) return false;
+
+    BrdDoc *doc = make_doc(pool, "buffer");
+    if (!doc) return false;
+    RecoveryInfo info;
+    WCHAR tracked[MAX_PATH] = L"";
+    bool ok = fill_info(&info, a) && win_recovery_write(doc, &info, tracked);
+    tracked[0] = 0;
+    ok = ok && fill_info(&info, b) && win_recovery_write(doc, &info, tracked);
+    close_doc(doc);
+    return ok;
+}
+
+static int g_spawn_calls;
+static int g_spawn_fail_at;      /* 1-based call number that fails; 0 never */
+
+/* Mirrors win_recovery_spawn's contract: the claim is handed over on
+ * success and put back on failure. Fails exactly once, so a loop that
+ * retries the same claim would succeed on the next call and show up in
+ * the call count instead of hanging the test. */
+static bool fake_spawn(const WCHAR *claim)
+{
+    g_spawn_calls++;
+    if (g_spawn_fail_at && g_spawn_calls == g_spawn_fail_at) {
+        WCHAR back[MAX_PATH];
+        win_recovery_unclaim(claim, back);
+        return false;
+    }
+    win_recovery_delete(claim);
+    return true;
 }
 
 UTEST_F(RecFixture, WriteClaimPeekLoadUnclaim)
@@ -449,6 +492,32 @@ UTEST_F(RecFixture, FanOutSkipsClaimed)
     win_recovery_delete(back1);
     win_recovery_delete(back2);
     close_doc(doc);
+}
+
+UTEST_F(RecFixture, SpawnAllStopsOnFailure)
+{
+    ASSERT_TRUE(write_rec_pair(utest_fixture->dir, utest_fixture->pool));
+    ASSERT_EQ(2u, count_brd(utest_fixture->dir));
+
+    g_spawn_calls = 0;
+    g_spawn_fail_at = 1;
+    ASSERT_EQ(0, win_recovery_spawn_all(fake_spawn));
+    ASSERT_EQ(1, g_spawn_calls);            /* a retry would claim it again */
+    ASSERT_EQ(2u, count_brd(utest_fixture->dir));
+    ASSERT_EQ(0u, count_spec(utest_fixture->dir, L"*.claim"));
+}
+
+UTEST_F(RecFixture, SpawnAllKeepsRestAfterFailure)
+{
+    ASSERT_TRUE(write_rec_pair(utest_fixture->dir, utest_fixture->pool));
+    ASSERT_EQ(2u, count_brd(utest_fixture->dir));
+
+    g_spawn_calls = 0;
+    g_spawn_fail_at = 2;
+    ASSERT_EQ(1, win_recovery_spawn_all(fake_spawn));
+    ASSERT_EQ(2, g_spawn_calls);
+    ASSERT_EQ(1u, count_brd(utest_fixture->dir));  /* failed one went back */
+    ASSERT_EQ(0u, count_spec(utest_fixture->dir, L"*.claim"));
 }
 
 UTEST_F(RecFixture, FreshClaimSurvivesCleanup)

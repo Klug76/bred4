@@ -67,6 +67,16 @@ BrdDoc *win_recovery_load(const WCHAR *file, FloPool *pool,
 /* Starts a child process restoring one claim; on failure unclaims it. */
 bool win_recovery_spawn(const WCHAR *claim);
 
+/* Claim consumer for the fan-out (production: win_recovery_spawn). It owns
+ * the claim — releases it on success by handing it to the child, or puts it
+ * back on failure. */
+typedef bool (*WinRecoverySpawnFn)(const WCHAR *claim);
+
+/* Starts one child per remaining claim. A failed spawn ends the fan-out:
+ * its claim went back to the .brd name, so retrying in this process would
+ * re-claim the same file forever. Returns the number of children started. */
+int win_recovery_spawn_all(WinRecoverySpawnFn spawn);
+
 void win_recovery_delete(const WCHAR *file);
 
 /* Drops invalid .brd files, .tmp older than a day, and unclaims stale

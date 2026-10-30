@@ -55,22 +55,9 @@ bool win_file_read_bytes(const WCHAR *path, uint8_t **out, size_t *out_len,
     return true;
 }
 
-bool win_file_write_parts(const WCHAR *path, const WinFilePart *parts,
-                          size_t count)
+static bool write_parts_handle(HANDLE f, const WCHAR *path,
+                               const WinFilePart *parts, size_t count)
 {
-    /* TRUNCATE_EXISTING keeps NTFS streams/MOTW of an existing file;
-     * a save into a NEW name has nothing to truncate — create it */
-    HANDLE f = CreateFileW(path, GENERIC_WRITE, FILE_SHARE_READ, NULL,
-                           TRUNCATE_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
-    if (f == INVALID_HANDLE_VALUE && GetLastError() == ERROR_FILE_NOT_FOUND)
-        f = CreateFileW(path, GENERIC_WRITE, FILE_SHARE_READ, NULL,
-                        CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
-    if (f == INVALID_HANDLE_VALUE) {
-        win_log(WIN_LOG_ERROR, "write open failed: %ls (err %lu)",
-                path, GetLastError());
-        return false;
-    }
-
     BOOL ok = TRUE;
     for (size_t i = 0; ok && i < count; i++) {
         const uint8_t *p = parts[i].bytes;
@@ -93,15 +80,117 @@ bool win_file_write_parts(const WCHAR *path, const WinFilePart *parts,
     if (!ok)
         win_log(WIN_LOG_ERROR, "write failed: %ls (err %lu)",
                 path, GetLastError());
-    CloseHandle(f);
     return ok != FALSE;
 }
 
-bool win_file_write_bytes(const WCHAR *path, const uint8_t *bytes,
-                          size_t len)
+bool win_file_write_parts_direct(const WCHAR *path, const WinFilePart *parts,
+                                 size_t count)
+{
+    /* TRUNCATE_EXISTING keeps the file object, so NTFS streams/MOTW of an
+     * existing file survive; a NEW name has nothing to truncate — create it */
+    HANDLE f = CreateFileW(path, GENERIC_WRITE, FILE_SHARE_READ, NULL,
+                           TRUNCATE_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (f == INVALID_HANDLE_VALUE && GetLastError() == ERROR_FILE_NOT_FOUND)
+        f = CreateFileW(path, GENERIC_WRITE, FILE_SHARE_READ, NULL,
+                        CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (f == INVALID_HANDLE_VALUE) {
+        win_log(WIN_LOG_ERROR, "write open failed: %ls (err %lu)",
+                path, GetLastError());
+        return false;
+    }
+    bool ok = write_parts_handle(f, path, parts, count);
+    CloseHandle(f);
+    return ok;
+}
+
+bool win_file_write_bytes_direct(const WCHAR *path, const uint8_t *bytes,
+                                 size_t len)
 {
     WinFilePart part = { bytes, len };
-    return win_file_write_parts(path, &part, 1);
+    return win_file_write_parts_direct(path, &part, 1);
+}
+
+bool win_file_write_atomic(const WCHAR *path, const uint8_t *bytes,
+                           size_t len)
+{
+    if (!path || !path[0]) return false;
+
+    DWORD attrs = GetFileAttributesW(path);
+    bool exists = attrs != INVALID_FILE_ATTRIBUTES;
+    if (exists) {
+        bool in_place = (attrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
+        if (!in_place) {
+            HANDLE h = CreateFileW(path, 0,
+                                   FILE_SHARE_READ | FILE_SHARE_WRITE
+                                   | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
+                                   FILE_ATTRIBUTE_NORMAL, NULL);
+            if (h != INVALID_HANDLE_VALUE) {
+                BY_HANDLE_FILE_INFORMATION fi;
+                if (GetFileInformationByHandle(h, &fi)
+                    && fi.nNumberOfLinks > 1)
+                    in_place = true;
+                CloseHandle(h);
+            }
+        }
+        if (in_place) {
+            /* a replacement is a new file object: the other names would
+             * keep the old contents, a symlink would be replaced itself */
+            win_log(WIN_LOG_INFO, "save: linked target, writing in place: %ls",
+                    path);
+            return win_file_write_bytes_direct(path, bytes, len);
+        }
+    }
+
+    WCHAR tmp[MAX_PATH];
+    int k = swprintf(tmp, MAX_PATH, L"%ls.tmp", path);
+    if (k <= 0 || k >= MAX_PATH) {
+        win_log(WIN_LOG_WARN, "save: no room for a temp name, in place: %ls",
+                path);
+        return win_file_write_bytes_direct(path, bytes, len);
+    }
+
+    HANDLE f = CreateFileW(tmp, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS,
+                           FILE_ATTRIBUTE_NORMAL, NULL);
+    if (f == INVALID_HANDLE_VALUE) {
+        /* directory ACLs may forbid a sibling while the file itself is
+         * writable: keep saving, just without the atomic swap */
+        win_log(WIN_LOG_WARN,
+                "save: temp open failed: %ls (err %lu), writing in place",
+                tmp, GetLastError());
+        return win_file_write_bytes_direct(path, bytes, len);
+    }
+    WinFilePart part = { bytes, len };
+    bool ok = write_parts_handle(f, tmp, &part, 1);
+    CloseHandle(f);
+    if (!ok) {
+        DeleteFileW(tmp);
+        return false;
+    }
+
+    if (exists) {
+        /* metadata merge errors (ACLs, streams) must not fail the save;
+         * the data is already on disk and the old contents are gone only
+         * once the swap succeeds */
+        if (!ReplaceFileW(path, tmp, NULL, REPLACEFILE_IGNORE_MERGE_ERRORS,
+                          NULL, NULL)) {
+            DWORD err = GetLastError();
+            DeleteFileW(tmp);
+            win_log(WIN_LOG_ERROR, "replace failed: %ls (err %lu)",
+                    path, err);
+            return false;
+        }
+        return true;
+    }
+
+    if (!MoveFileExW(tmp, path,
+                     MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        DWORD err = GetLastError();
+        DeleteFileW(tmp);
+        win_log(WIN_LOG_ERROR, "write move failed: %ls (err %lu)",
+                path, err);
+        return false;
+    }
+    return true;
 }
 
 WinFileStat win_file_stat(const WCHAR *path)

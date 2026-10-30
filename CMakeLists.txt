@@ -236,6 +236,18 @@ target_link_libraries(test_mru_win32 PRIVATE bred4_core shell32)
 target_compile_definitions(test_mru_win32 PRIVATE WIN_LOG_TEST)
 add_test(NAME test_mru_win32 COMMAND test_mru_win32)
 
+# Atomic save: ReplaceFileW keeps the old file object's streams (MOTW) and
+# creation time, hard-linked targets fall back to an in-place write, and a
+# failed save leaves the original bytes intact.
+add_executable(test_file_io_win32 tests/test_file_io_win32.c
+  src/platform/win32/win_file_io.c
+  src/platform/win32/win_log.c
+  ${VMEM_SRC}
+)
+target_link_libraries(test_file_io_win32 PRIVATE bred4_core shell32)
+target_compile_definitions(test_file_io_win32 PRIVATE WIN_LOG_TEST)
+add_test(NAME test_file_io_win32 COMMAND test_file_io_win32)
+
 add_test(NAME core_pure
          COMMAND ${CMAKE_COMMAND}
                  -DBRED4_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}

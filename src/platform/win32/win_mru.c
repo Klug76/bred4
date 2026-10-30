@@ -191,7 +191,7 @@ static bool save_internal(BrdMru *m, bool merge)
         return false;
     }
 
-    bool ok = win_file_write_bytes(tmp, (const uint8_t *)out, out_len);
+    bool ok = win_file_write_bytes_direct(tmp, (const uint8_t *)out, out_len);
     free(out);
     if (ok) ok = replace_retry(tmp, file);
     if (!ok) DeleteFileW(tmp);

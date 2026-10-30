@@ -8,9 +8,13 @@
 /*
  * win_file_io.h — file reads, faithful writes and staleness checks.
  *
- * The write path opens with TRUNCATE_EXISTING (not CREATE_ALWAYS): the
- * file object survives, so NTFS ADS (Mark-of-the-Web), hard links and
- * permissions all survive saving.
+ * Document saves go through win_file_write_atomic(): the bytes land in
+ * "<path>.tmp" beside the target, are flushed, and ReplaceFileW swaps the
+ * file object in. A failed save leaves the original intact, and everything
+ * the old object carried — NTFS ADS (Mark-of-the-Web), ACLs, creation
+ * time — is merged onto the new contents. A target with several hard links
+ * or a reparse point is written in place instead: replacing it would break
+ * the other names.
  */
 
 /* Reads the whole file; *out is malloc'd with 2 null-pad bytes. Returns
@@ -19,10 +23,18 @@
 bool win_file_read_bytes(const WCHAR *path, uint8_t **out, size_t *out_len,
                          DWORD *out_err);
 
-/* Writes the buffer over the existing path (TRUNCATE_EXISTING),
- * share-mode read-only so readers are fine. */
-bool win_file_write_bytes(const WCHAR *path, const uint8_t *bytes,
-                          size_t len);
+/* Atomic replace of `path`. On any failure the original file is untouched
+ * and the temp file is removed. Targets that cannot be replaced (hard
+ * links, reparse points) and directories that refuse a temp file fall back
+ * to a direct write: the save still happens, atomicity does not. */
+bool win_file_write_atomic(const WCHAR *path, const uint8_t *bytes,
+                           size_t len);
+
+/* Direct single-buffer write into the path's own file object
+ * (TRUNCATE_EXISTING, share read-only). NOT atomic: for callers that write
+ * their own temp and rename it (recovery, MRU settings). */
+bool win_file_write_bytes_direct(const WCHAR *path, const uint8_t *bytes,
+                                 size_t len);
 
 /* Same, but the payload is a sequence of buffers — recovery writes its
  * header and the document blob without joining them in memory. */
@@ -31,8 +43,8 @@ typedef struct {
     size_t         len;
 } WinFilePart;
 
-bool win_file_write_parts(const WCHAR *path, const WinFilePart *parts,
-                          size_t count);
+bool win_file_write_parts_direct(const WCHAR *path, const WinFilePart *parts,
+                                 size_t count);
 
 /* Stat snapshot for "file changed on disk". */
 typedef struct {

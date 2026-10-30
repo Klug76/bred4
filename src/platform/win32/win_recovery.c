@@ -436,7 +436,7 @@ bool win_recovery_write(BrdDoc *doc, const RecoveryInfo *info,
         { hdr, header_size },
         { snap, snap_len },
     };
-    bool ok = win_file_write_parts(tmp, parts, 2);
+    bool ok = win_file_write_parts_direct(tmp, parts, 2);
     free(snap);
     if (!ok) {
         DeleteFileW(tmp);
@@ -606,6 +606,18 @@ bool win_recovery_spawn(const WCHAR *claim)
     WCHAR back[MAX_PATH];
     win_recovery_unclaim(claim, back);
     return false;
+}
+
+int win_recovery_spawn_all(WinRecoverySpawnFn spawn)
+{
+    if (!spawn) return 0;
+    int spawned = 0;
+    WCHAR claim[MAX_PATH];
+    while (win_recovery_claim_next(NULL, claim)) {
+        if (!spawn(claim)) break;
+        spawned++;
+    }
+    return spawned;
 }
 
 void win_recovery_delete(const WCHAR *file)
