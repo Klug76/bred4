@@ -64,6 +64,18 @@ DWORD win_recovery_child_parent(void);
 BrdDoc *win_recovery_load(const WCHAR *file, FloPool *pool,
                           RecoveryInfo *info, BrdFile **out_file);
 
+typedef enum {
+    WIN_RECOVERY_LOAD_OK = 0,
+    WIN_RECOVERY_LOAD_INVALID,   /* container or snapshot rejected */
+    WIN_RECOVERY_LOAD_NO_POOL,   /* valid snapshot, line index over budget */
+} WinRecoveryLoadStatus;
+
+/* Same as win_recovery_load, with the failure reason for the caller's
+ * keep-or-drop policy. */
+BrdDoc *win_recovery_load_ex(const WCHAR *file, FloPool *pool,
+                             RecoveryInfo *info, BrdFile **out_file,
+                             WinRecoveryLoadStatus *out_status);
+
 /* Starts a child process restoring one claim; on failure unclaims it. */
 bool win_recovery_spawn(const WCHAR *claim);
 
@@ -79,6 +91,14 @@ int win_recovery_spawn_all(WinRecoverySpawnFn spawn);
 
 void win_recovery_delete(const WCHAR *file);
 
-/* Drops invalid .brd files, .tmp older than a day, and unclaims stale
- * .claim files. Valid recovery files are never removed by age. */
+/* Moves a file out of the recovery namespace by renaming it to
+ * <file>.<tag> (or <file>.<tag>.<n> when that name is taken). Never
+ * deletes: an unreadable or unrestorable snapshot stays on disk. */
+bool win_recovery_quarantine(const WCHAR *file, const WCHAR *tag,
+                             WCHAR out_quarantined[MAX_PATH]);
+
+/* Drops stale .tmp files, quarantines invalid .brd files as .bad, keeps
+ * snapshots written by another format version, and reclaims stale claims
+ * only when their owner process is gone. Valid recovery files are never
+ * removed by age. */
 void win_recovery_cleanup(void);

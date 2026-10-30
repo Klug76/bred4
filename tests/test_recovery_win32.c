@@ -39,17 +39,21 @@ struct RecFixture {
     FloPool *pool;
 };
 
-static bool write_file_text(const WCHAR *path, const char *text)
+static bool write_bytes(const WCHAR *path, const void *data, DWORD len)
 {
-    DWORD len = (DWORD)strlen(text);
     HANDLE h = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS,
                            FILE_ATTRIBUTE_NORMAL, NULL);
     if (h == INVALID_HANDLE_VALUE) return false;
     DWORD written = 0;
-    bool ok = WriteFile(h, text, len, &written, NULL) != FALSE
-           && written == len;
+    bool ok = !len || (WriteFile(h, data, len, &written, NULL) != FALSE
+                       && written == len);
     CloseHandle(h);
     return ok;
+}
+
+static bool write_file_text(const WCHAR *path, const char *text)
+{
+    return write_bytes(path, text, (DWORD)strlen(text));
 }
 
 static bool set_file_time_old(const WCHAR *path)
@@ -408,20 +412,16 @@ UTEST_F(RecFixture, RewriteKeepsOneTrackedFile)
     close_doc(doc);
 }
 
-UTEST_F(RecFixture, CleanupDropsInvalidAndStale)
+UTEST_F(RecFixture, CleanupQuarantinesInvalidAndDropsStaleTmp)
 {
-    WCHAR bad[MAX_PATH], old_tmp[MAX_PATH];
+    WCHAR bad[MAX_PATH], bad_q[MAX_PATH], old_tmp[MAX_PATH];
     ASSERT_TRUE(swprintf(bad, MAX_PATH, L"%ls\\bad.brd",
                          utest_fixture->dir) > 0);
+    ASSERT_TRUE(swprintf(bad_q, MAX_PATH, L"%ls.bad", bad) > 0);
     ASSERT_TRUE(swprintf(old_tmp, MAX_PATH, L"%ls\\old.tmp",
                          utest_fixture->dir) > 0);
     static const char junk[64] = { 0 };
-    HANDLE h = CreateFileW(bad, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS,
-                           FILE_ATTRIBUTE_NORMAL, NULL);
-    ASSERT_TRUE(h != INVALID_HANDLE_VALUE);
-    DWORD written = 0;
-    ASSERT_TRUE(WriteFile(h, junk, sizeof junk, &written, NULL));
-    CloseHandle(h);
+    ASSERT_TRUE(write_bytes(bad, junk, (DWORD)sizeof junk));
     ASSERT_TRUE(write_file_text(old_tmp, "tmp"));
     ASSERT_TRUE(set_file_time_old(old_tmp));
 
@@ -429,13 +429,42 @@ UTEST_F(RecFixture, CleanupDropsInvalidAndStale)
     ASSERT_FALSE(win_recovery_claim_next(NULL, claim));
     win_recovery_cleanup();
     ASSERT_EQ(INVALID_FILE_ATTRIBUTES, GetFileAttributesW(bad));
+    ASSERT_TRUE(GetFileAttributesW(bad_q) != INVALID_FILE_ATTRIBUTES);
     ASSERT_EQ(INVALID_FILE_ATTRIBUTES, GetFileAttributesW(old_tmp));
 
-    /* a stale claim goes back to its .brd name, a valid .brd stays */
+    win_recovery_delete(bad_q);
+}
+
+/* A snapshot from another REC_VERSION is not ours to judge: cleanup keeps
+ * it untouched and the claim scan skips it. */
+UTEST_F(RecFixture, CleanupKeepsForeignVersion)
+{
+    WCHAR future[MAX_PATH];
+    ASSERT_TRUE(swprintf(future, MAX_PATH, L"%ls\\future.brd",
+                         utest_fixture->dir) > 0);
+    uint8_t hdr[64];
+    memset(hdr, 0, sizeof hdr);
+    hdr[0] = 0x52; hdr[1] = 0x44; hdr[2] = 0x52; hdr[3] = 0x34; /* magic */
+    hdr[4] = 99;                                                /* version */
+    ASSERT_TRUE(write_bytes(future, hdr, (DWORD)sizeof hdr));
+
+    WCHAR claim[MAX_PATH];
+    ASSERT_FALSE(win_recovery_claim_next(NULL, claim));
+    win_recovery_cleanup();
+    ASSERT_TRUE(GetFileAttributesW(future) != INVALID_FILE_ATTRIBUTES);
+
+    win_recovery_delete(future);
+}
+
+/* The owner is this very process: its stale claim must survive cleanup.
+ * A claim naming a dead pid is reclaimed. */
+UTEST_F(RecFixture, CleanupKeepsLiveClaimReclaimsDead)
+{
     WCHAR target[MAX_PATH];
     ASSERT_TRUE(swprintf(target, MAX_PATH, L"%ls\\target.txt",
                          utest_fixture->dir) > 0);
     ASSERT_TRUE(write_file_text(target, "disk"));
+
     BrdDoc *doc = make_doc(utest_fixture->pool, "buffer");
     ASSERT_TRUE(doc != NULL);
     RecoveryInfo info;
@@ -443,20 +472,82 @@ UTEST_F(RecFixture, CleanupDropsInvalidAndStale)
     WCHAR tracked[MAX_PATH] = L"";
     ASSERT_TRUE(win_recovery_write(doc, &info, tracked));
 
-    WCHAR stale[MAX_PATH];
-    ASSERT_TRUE(swprintf(stale, MAX_PATH, L"%ls.%lu.claim", tracked,
+    WCHAR live[MAX_PATH];
+    ASSERT_TRUE(swprintf(live, MAX_PATH, L"%ls.%lu.claim", tracked,
                          (unsigned long)GetCurrentProcessId()) > 0);
-    ASSERT_TRUE(MoveFileExW(tracked, stale, 0));
-    ASSERT_TRUE(set_file_time_old(stale));
+    ASSERT_TRUE(MoveFileExW(tracked, live, 0));
+    ASSERT_TRUE(set_file_time_old(live));
+
     win_recovery_cleanup();
+    ASSERT_TRUE(GetFileAttributesW(live) != INVALID_FILE_ATTRIBUTES);
+    ASSERT_EQ(INVALID_FILE_ATTRIBUTES, GetFileAttributesW(tracked));
+
+    WCHAR dead[MAX_PATH];
+    ASSERT_TRUE(swprintf(dead, MAX_PATH, L"%ls.%lu.claim", tracked,
+                         4294967294ul) > 0);
+    ASSERT_TRUE(MoveFileExW(live, dead, 0));
+    ASSERT_TRUE(set_file_time_old(dead));
+
+    win_recovery_cleanup();
+    ASSERT_EQ(INVALID_FILE_ATTRIBUTES, GetFileAttributesW(dead));
     ASSERT_TRUE(GetFileAttributesW(tracked) != INVALID_FILE_ATTRIBUTES);
-    ASSERT_EQ(INVALID_FILE_ATTRIBUTES, GetFileAttributesW(stale));
 
     win_recovery_cleanup();   /* valid .brd is never aged out */
     ASSERT_TRUE(GetFileAttributesW(tracked) != INVALID_FILE_ATTRIBUTES);
 
     win_recovery_delete(tracked);
     close_doc(doc);
+}
+
+UTEST_F(RecFixture, QuarantineKeepsEveryCopy)
+{
+    WCHAR snap[MAX_PATH];
+    ASSERT_TRUE(swprintf(snap, MAX_PATH, L"%ls\\snap.brd",
+                         utest_fixture->dir) > 0);
+
+    ASSERT_TRUE(write_file_text(snap, "one"));
+    WCHAR q1[MAX_PATH];
+    ASSERT_TRUE(win_recovery_quarantine(snap, L"oversize", q1));
+    ASSERT_EQ(INVALID_FILE_ATTRIBUTES, GetFileAttributesW(snap));
+    ASSERT_TRUE(GetFileAttributesW(q1) != INVALID_FILE_ATTRIBUTES);
+    ASSERT_TRUE(wcsstr(q1, L".brd.oversize") != NULL);
+
+    ASSERT_TRUE(write_file_text(snap, "two"));
+    WCHAR q2[MAX_PATH];
+    ASSERT_TRUE(win_recovery_quarantine(snap, L"oversize", q2));
+    ASSERT_NE(0, wcscmp(q1, q2));
+    ASSERT_TRUE(GetFileAttributesW(q1) != INVALID_FILE_ATTRIBUTES);
+    ASSERT_TRUE(GetFileAttributesW(q2) != INVALID_FILE_ATTRIBUTES);
+}
+
+/* 200k lines need ~7.2 MB of line index; the fixture pool is 4 MB, so a
+ * snapshot that was fine to write is refused with the budget reason. */
+UTEST_F(RecFixture, LoadReportsPoolBudget)
+{
+    FloPool *big = flo_pool_create(64, test_vmem_ops());
+    ASSERT_TRUE(big != NULL);
+
+    static char text[200001];
+    memset(text, '\n', 200000);
+    text[200000] = 0;
+
+    BrdDoc *doc = make_doc(big, text);
+    ASSERT_TRUE(doc != NULL);
+
+    RecoveryInfo info;
+    ASSERT_TRUE(fill_info(&info, NULL));
+    WCHAR tracked[MAX_PATH] = L"";
+    ASSERT_TRUE(win_recovery_write(doc, &info, tracked));
+
+    WinRecoveryLoadStatus status = WIN_RECOVERY_LOAD_OK;
+    BrdDoc *loaded = win_recovery_load_ex(tracked, utest_fixture->pool,
+                                          NULL, NULL, &status);
+    ASSERT_TRUE(loaded == NULL);
+    ASSERT_EQ(WIN_RECOVERY_LOAD_NO_POOL, status);
+
+    close_doc(doc);
+    flo_pool_destroy(big);
+    win_recovery_delete(tracked);
 }
 
 UTEST_F(RecFixture, FanOutSkipsClaimed)

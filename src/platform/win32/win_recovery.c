@@ -6,6 +6,7 @@
 #include <string.h>
 #include <wchar.h>
 #include <stdint.h>
+#include <limits.h>
 #include "win_recovery.h"
 #include "win_file_io.h"
 #include "win_log.h"
@@ -164,7 +165,7 @@ static bool recovery_dir(WCHAR out[MAX_PATH])
     return dir_ensure(out);
 }
 
-static bool claim_base(const WCHAR *claim, WCHAR out[MAX_PATH])
+static bool claim_base(const WCHAR *claim, WCHAR out[MAX_PATH], DWORD *out_pid)
 {
     size_t n = wcslen(claim);
     const size_t suffix = 6;             /* ".claim" */
@@ -175,6 +176,15 @@ static bool claim_base(const WCHAR *claim, WCHAR out[MAX_PATH])
     size_t j = i;
     while (j > 0 && claim[j - 1] >= L'0' && claim[j - 1] <= L'9') j--;
     if (j == i || j == 0 || claim[j - 1] != L'.') return false;
+
+    if (out_pid) {
+        uint64_t pid = 0;
+        for (size_t k = j; k < i; k++) {
+            pid = pid * 10 + (uint64_t)(claim[k] - L'0');
+            if (pid > 0xFFFFFFFFull) return false;
+        }
+        *out_pid = (DWORD)pid;
+    }
 
     size_t base = j - 1;
     if (base == 0 || base >= MAX_PATH) return false;
@@ -199,29 +209,25 @@ static void touch_now(const WCHAR *file)
     CloseHandle(h);
 }
 
-static bool recovery_read_header(const WCHAR *file, RecoveryInfo *info,
-                                 uint32_t *out_header_size,
-                                 uint32_t *out_snapshot_len,
-                                 uint64_t *out_time)
+/* Parses the header from an open handle and leaves the file pointer at
+ * header_size, the start of the snapshot body. */
+static bool read_header_handle(HANDLE h, RecoveryInfo *info,
+                               uint32_t *out_header_size,
+                               uint32_t *out_snapshot_len,
+                               uint64_t *out_time)
 {
-    HANDLE h = CreateFileW(file, GENERIC_READ,
-                           FILE_SHARE_READ | FILE_SHARE_WRITE
-                           | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
-                           FILE_ATTRIBUTE_NORMAL, NULL);
-    if (h == INVALID_HANDLE_VALUE) return false;
+    LARGE_INTEGER zero;
+    zero.QuadPart = 0;
+    if (!SetFilePointerEx(h, zero, NULL, FILE_BEGIN)) return false;
 
     LARGE_INTEGER sz;
-    if (!GetFileSizeEx(h, &sz) || sz.QuadPart < (LONGLONG)REC_PRE) {
-        CloseHandle(h);
+    if (!GetFileSizeEx(h, &sz) || sz.QuadPart < (LONGLONG)REC_PRE)
         return false;
-    }
 
     uint8_t hdr[REC_FIXED + MAX_PATH * 2];
     DWORD got = 0;
-    if (!ReadFile(h, hdr, REC_PRE, &got, NULL) || got != REC_PRE) {
-        CloseHandle(h);
+    if (!ReadFile(h, hdr, REC_PRE, &got, NULL) || got != REC_PRE)
         return false;
-    }
 
     Rd pre = { hdr, 0, REC_PRE, true };
     uint32_t magic       = rd_u32(&pre);
@@ -231,33 +237,21 @@ static bool recovery_read_header(const WCHAR *file, RecoveryInfo *info,
     uint32_t snap_len    = rd_u32(&pre);
     uint64_t time_ft     = rd_u64(&pre);
     uint32_t path_chars  = rd_u32(&pre);
-    if (!pre.ok || magic != REC_MAGIC || version != REC_VERSION) {
-        CloseHandle(h);
+    if (!pre.ok || magic != REC_MAGIC || version != REC_VERSION)
         return false;
-    }
-    if (path_chars >= MAX_PATH) {
-        CloseHandle(h);
-        return false;
-    }
+    if (path_chars >= MAX_PATH) return false;
 
     uint64_t expected = (uint64_t)REC_FIXED + (uint64_t)path_chars * 2;
-    if ((uint64_t)header_size != expected || expected > sizeof(hdr)) {
-        CloseHandle(h);
+    if ((uint64_t)header_size != expected || expected > sizeof(hdr))
         return false;
-    }
     if ((uint64_t)sz.QuadPart < expected
-        || (uint64_t)snap_len > (uint64_t)sz.QuadPart - expected) {
-        CloseHandle(h);
+        || (uint64_t)snap_len > (uint64_t)sz.QuadPart - expected)
         return false;
-    }
 
     DWORD rest = (DWORD)(expected - REC_PRE);
     if (rest && (!ReadFile(h, hdr + REC_PRE, rest, &got, NULL)
-                 || got != rest)) {
-        CloseHandle(h);
+                 || got != rest))
         return false;
-    }
-    CloseHandle(h);
 
     size_t post_off = (size_t)REC_PRE + (size_t)path_chars * 2;
     Rd p = { hdr, post_off, (size_t)expected, true };
@@ -322,6 +316,52 @@ static bool recovery_read_header(const WCHAR *file, RecoveryInfo *info,
     if (out_snapshot_len) *out_snapshot_len = snap_len;
     if (out_time) *out_time = time_ft;
     return true;
+}
+
+static bool recovery_read_header(const WCHAR *file, RecoveryInfo *info,
+                                 uint32_t *out_header_size,
+                                 uint32_t *out_snapshot_len,
+                                 uint64_t *out_time)
+{
+    HANDLE h = CreateFileW(file, GENERIC_READ,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE
+                           | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
+                           FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    bool ok = read_header_handle(h, info, out_header_size, out_snapshot_len,
+                                 out_time);
+    CloseHandle(h);
+    return ok;
+}
+
+typedef enum {
+    REC_PROBE_NOT_OURS = 0,
+    REC_PROBE_CURRENT,
+    REC_PROBE_FOREIGN,
+} RecProbe;
+
+/* Magic and version only: cleanup must not destroy a snapshot written by
+ * another Bred4 format version. */
+static RecProbe recovery_probe(const WCHAR *file, uint16_t *out_version)
+{
+    HANDLE h = CreateFileW(file, GENERIC_READ,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE
+                           | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
+                           FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h == INVALID_HANDLE_VALUE) return REC_PROBE_NOT_OURS;
+
+    uint8_t pre[REC_PRE];
+    DWORD got = 0;
+    bool ok = ReadFile(h, pre, REC_PRE, &got, NULL) && got == REC_PRE;
+    CloseHandle(h);
+    if (!ok) return REC_PROBE_NOT_OURS;
+
+    Rd r = { pre, 0, REC_PRE, true };
+    uint32_t magic   = rd_u32(&r);
+    uint16_t version = rd_u16(&r);
+    if (!r.ok || magic != REC_MAGIC) return REC_PROBE_NOT_OURS;
+    if (out_version) *out_version = version;
+    return version == REC_VERSION ? REC_PROBE_CURRENT : REC_PROBE_FOREIGN;
 }
 
 bool win_recovery_write(BrdDoc *doc, const RecoveryInfo *info,
@@ -467,7 +507,7 @@ bool win_recovery_peek(const WCHAR *file, RecoveryInfo *info)
 bool win_recovery_unclaim(const WCHAR *claim, WCHAR out_file[MAX_PATH])
 {
     WCHAR base[MAX_PATH];
-    if (!claim || !out_file || !claim_base(claim, base)) return false;
+    if (!claim || !out_file || !claim_base(claim, base, NULL)) return false;
     if (!MoveFileExW(claim, base, MOVEFILE_WRITE_THROUGH)) {
         win_log(WIN_LOG_WARN, "recovery: unclaim failed: %ls (err %lu)",
                 claim, GetLastError());
@@ -512,23 +552,33 @@ DWORD win_recovery_child_parent(void)
 BrdDoc *win_recovery_load(const WCHAR *file, FloPool *pool,
                           RecoveryInfo *info, BrdFile **out_file)
 {
+    return win_recovery_load_ex(file, pool, info, out_file, NULL);
+}
+
+BrdDoc *win_recovery_load_ex(const WCHAR *file, FloPool *pool,
+                             RecoveryInfo *info, BrdFile **out_file,
+                             WinRecoveryLoadStatus *out_status)
+{
+    if (out_status) *out_status = WIN_RECOVERY_LOAD_INVALID;
     if (out_file) *out_file = NULL;
-
-    RecoveryInfo tmp;
-    uint32_t header_size = 0, snap_len = 0;
-    if (!recovery_read_header(file, &tmp, &header_size, &snap_len, NULL))
-        return NULL;
-    if (snap_len < 32 || snap_len > REC_MAX_BYTES) return NULL;
-
-    uint8_t *snap = (uint8_t *)malloc(snap_len);
-    if (!snap) return NULL;
 
     HANDLE h = CreateFileW(file, GENERIC_READ,
                            FILE_SHARE_READ | FILE_SHARE_WRITE
                            | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
                            FILE_ATTRIBUTE_NORMAL, NULL);
-    if (h == INVALID_HANDLE_VALUE) {
-        free(snap);
+    if (h == INVALID_HANDLE_VALUE) return NULL;
+
+    RecoveryInfo tmp;
+    uint32_t header_size = 0, snap_len = 0;
+    if (!read_header_handle(h, &tmp, &header_size, &snap_len, NULL)
+        || snap_len < 32 || snap_len > REC_MAX_BYTES) {
+        CloseHandle(h);
+        return NULL;
+    }
+
+    uint8_t *snap = (uint8_t *)malloc(snap_len);
+    if (!snap) {
+        CloseHandle(h);
         return NULL;
     }
     LARGE_INTEGER off;
@@ -543,11 +593,19 @@ BrdDoc *win_recovery_load(const WCHAR *file, FloPool *pool,
     }
 
     BrdDoc *doc = brd_doc_from_snapshot(snap, snap_len, pool);
-    free(snap);
     if (!doc) {
-        win_log(WIN_LOG_ERROR, "recovery: snapshot rejected by core");
+        uint32_t lines = brd_snapshot_line_count(snap, snap_len);
+        if (out_status && lines > 0 && lines <= (uint32_t)INT_MAX
+            && brd_doc_line_array_bytes((int)lines) > flo_avail(pool))
+            *out_status = WIN_RECOVERY_LOAD_NO_POOL;
+        free(snap);
+        win_log(WIN_LOG_ERROR, "recovery: snapshot rejected by core (%ls)",
+                out_status && *out_status == WIN_RECOVERY_LOAD_NO_POOL
+                    ? "pool budget" : "invalid");
         return NULL;
     }
+    free(snap);
+    if (out_status) *out_status = WIN_RECOVERY_LOAD_OK;
     if (info) *info = tmp;
     if (out_file) *out_file = doc->file;
     return doc;
@@ -629,6 +687,32 @@ void win_recovery_delete(const WCHAR *file)
             win_log(WIN_LOG_WARN, "recovery: delete failed: %ls (err %lu)",
                     file, e);
     }
+}
+
+bool win_recovery_quarantine(const WCHAR *file, const WCHAR *tag,
+                             WCHAR out_quarantined[MAX_PATH])
+{
+    if (out_quarantined) out_quarantined[0] = 0;
+    if (!file || !file[0] || !tag || !tag[0]) return false;
+
+    for (unsigned attempt = 0; attempt < 64; attempt++) {
+        WCHAR dst[MAX_PATH];
+        int k = attempt
+            ? swprintf(dst, MAX_PATH, L"%ls.%ls.%u", file, tag, attempt)
+            : swprintf(dst, MAX_PATH, L"%ls.%ls", file, tag);
+        if (k <= 0 || k >= MAX_PATH) return false;
+        if (GetFileAttributesW(dst) != INVALID_FILE_ATTRIBUTES) continue;
+        if (!MoveFileExW(file, dst, MOVEFILE_WRITE_THROUGH)) {
+            win_log(WIN_LOG_WARN, "recovery: quarantine failed: %ls (err %lu)",
+                    file, GetLastError());
+            return false;
+        }
+        win_log(WIN_LOG_WARN, "recovery: quarantined %ls as %ls", file, dst);
+        if (out_quarantined) wcscpy(out_quarantined, dst);
+        return true;
+    }
+    win_log(WIN_LOG_WARN, "recovery: no free quarantine name for %ls", file);
+    return false;
 }
 
 typedef struct {
@@ -735,9 +819,10 @@ bool win_recovery_claim_next(const WCHAR *only_path, WCHAR out_claim[MAX_PATH])
         int k = swprintf(claim, MAX_PATH, L"%ls.%lu.claim", cands[i].path,
                          (unsigned long)GetCurrentProcessId());
         if (k <= 0 || k >= MAX_PATH) continue;
-        /* a leftover claim under our own pid cannot belong to a live
-         * process — ours is the only one with this pid */
-        DeleteFileW(claim);
+        /* A leftover claim under our own pid may come from a previous
+         * process whose pid was recycled: preserve it. */
+        if (GetFileAttributesW(claim) != INVALID_FILE_ATTRIBUTES)
+            win_recovery_quarantine(claim, L"orphan", NULL);
         if (MoveFileExW(cands[i].path, claim, 0)) {
             touch_now(claim);
             wcscpy(out_claim, claim);
@@ -808,6 +893,18 @@ static WCHAR *scan_files(const WCHAR *dir, const WCHAR *spec, size_t *count,
     return paths;
 }
 
+static bool claim_owner_alive(DWORD pid)
+{
+    if (pid == 0) return false;
+    HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE,
+                           FALSE, pid);
+    if (!h) return false;
+    DWORD code = 0;
+    bool alive = GetExitCodeProcess(h, &code) && code == STILL_ACTIVE;
+    CloseHandle(h);
+    return alive;
+}
+
 void win_recovery_cleanup(void)
 {
     WCHAR dir[MAX_PATH];
@@ -817,12 +914,19 @@ void win_recovery_cleanup(void)
     FILETIME *times = NULL;
     WCHAR *paths = scan_files(dir, L"*.brd", &count, &times);
     for (size_t i = 0; i < count; i++) {
+        WCHAR *path = paths + i * MAX_PATH;
         RecoveryInfo info;
-        if (recovery_read_header(paths + i * MAX_PATH, &info, NULL, NULL, NULL))
+        if (recovery_read_header(path, &info, NULL, NULL, NULL))
             continue;
-        win_log(WIN_LOG_WARN, "recovery: dropping invalid %ls",
-                paths + i * MAX_PATH);
-        DeleteFileW(paths + i * MAX_PATH);
+        uint16_t version = 0;
+        if (recovery_probe(path, &version) == REC_PROBE_FOREIGN) {
+            win_log(WIN_LOG_WARN,
+                    "recovery: keeping snapshot of version %u: %ls",
+                    (unsigned)version, path);
+            continue;
+        }
+        win_log(WIN_LOG_WARN, "recovery: quarantining invalid %ls", path);
+        win_recovery_quarantine(path, L"bad", NULL);
     }
     free(paths);
     free(times);
@@ -840,10 +944,16 @@ void win_recovery_cleanup(void)
     paths = scan_files(dir, L"*.claim", &count, &times);
     for (size_t i = 0; i < count; i++) {
         if (!older_than(&times[i], REC_STALE_SECS)) continue;
+        WCHAR *path = paths + i * MAX_PATH;
         WCHAR base[MAX_PATH];
-        if (win_recovery_unclaim(paths + i * MAX_PATH, base))
-            win_log(WIN_LOG_INFO, "recovery: reclaimed stale %ls",
-                    paths + i * MAX_PATH);
+        DWORD pid = 0;
+        if (!claim_base(path, base, &pid)) continue;
+        if (claim_owner_alive(pid)) {
+            win_log(WIN_LOG_INFO, "recovery: keeping live claim %ls", path);
+            continue;
+        }
+        if (win_recovery_unclaim(path, base))
+            win_log(WIN_LOG_INFO, "recovery: reclaimed stale %ls", path);
     }
     free(paths);
     free(times);

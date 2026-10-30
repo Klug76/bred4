@@ -123,6 +123,14 @@ uint8_t *brd_doc_snapshot(BrdDoc *doc, size_t *out_len)
     return out;
 }
 
+uint32_t brd_snapshot_line_count(const uint8_t *buf, size_t len)
+{
+    if (!buf || len < SNAP_HEADER_SIZE) return 0;
+    if (get_u32(buf) != BRD_SNAPSHOT_MAGIC) return 0;
+    if (get_u16(buf + 4) != BRD_SNAPSHOT_VERSION) return 0;
+    return get_u32(buf + 8);
+}
+
 BrdDoc *brd_doc_from_snapshot(const uint8_t *buf, size_t len, FloPool *pool)
 {
     if (!buf || !pool || len < SNAP_HEADER_SIZE) return NULL;

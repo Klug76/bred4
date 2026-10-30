@@ -26,3 +26,7 @@ uint8_t *brd_doc_snapshot(BrdDoc *doc, size_t *out_len);
 /* Rebuilds a document from a snapshot; NULL for truncated/corrupt input.
  * The caller owns the returned doc (and doc->file). */
 BrdDoc *brd_doc_from_snapshot(const uint8_t *buf, size_t len, FloPool *pool);
+
+/* Line count from a recognizable snapshot header; 0 when the input is not
+ * a snapshot of the current format version. */
+uint32_t brd_snapshot_line_count(const uint8_t *buf, size_t len);

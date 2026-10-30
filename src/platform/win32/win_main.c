@@ -325,11 +325,13 @@ static void recovery_unclaim_tracked(void)
 /* Replaces the current document with a claimed recovery. use_placement
  * is true only for startup restores; Open/DnD keeps the window geometry.
  * The claim stays tracked until the caller finishes its startup work. */
-static bool recovery_install(const WCHAR *claim, bool use_placement)
+static bool recovery_install(const WCHAR *claim, bool use_placement,
+                             WinRecoveryLoadStatus *out_status)
 {
     RecoveryInfo info;
     BrdFile *file = NULL;
-    BrdDoc *doc = win_recovery_load(claim, g_pool, &info, &file);
+    BrdDoc *doc = win_recovery_load_ex(claim, g_pool, &info, &file,
+                                       out_status);
     if (!doc) {
         win_log(WIN_LOG_ERROR, "recovery: load failed: %ls", claim);
         win_toast_show(L"A recovered document could not be restored.");
@@ -384,6 +386,21 @@ static bool recovery_install(const WCHAR *claim, bool use_placement)
             info.path[0] ? info.path : L"NoName", g_doc->line_count,
             g_recovery_file);
     return true;
+}
+
+/* A failed restore must not destroy the snapshot: put the claim back under
+ * its .brd name and move it out of the scan namespace. A pool-budget
+ * refusal is kept as .oversize, any other failure as .bad. */
+static void recovery_quarantine_claim(const WCHAR *claim,
+                                      WinRecoveryLoadStatus status)
+{
+    WCHAR file[MAX_PATH];
+    if (!win_recovery_unclaim(claim, file)) {
+        win_recovery_quarantine(claim, L"bad", NULL);
+        return;
+    }
+    win_recovery_quarantine(file,
+        status == WIN_RECOVERY_LOAD_NO_POOL ? L"oversize" : L"bad", NULL);
 }
 
 static void recovery_write_if_dirty(void)
@@ -641,7 +658,7 @@ static bool doc_open_with_recovery(const WCHAR *path, int enc,
 
     RecoveryInfo info;
     if (!win_recovery_peek(claim, &info)) {
-        win_recovery_delete(claim);
+        recovery_quarantine_claim(claim, WIN_RECOVERY_LOAD_INVALID);
         return doc_load_enc_err(path, enc, out_err);
     }
 
@@ -673,13 +690,14 @@ static bool doc_open_with_recovery(const WCHAR *path, int enc,
         }
     }
 
-    if (recovery_install(claim, false)) {
+    WinRecoveryLoadStatus status = WIN_RECOVERY_LOAD_INVALID;
+    if (recovery_install(claim, false, &status)) {
         recovery_unclaim_tracked();
         apply_pending_view();
         if (out_from_recovery) *out_from_recovery = true;
         return true;
     }
-    win_recovery_delete(claim);
+    recovery_quarantine_claim(claim, status);
     return doc_load_enc_err(path, enc, out_err);
 }
 
@@ -1871,12 +1889,13 @@ int APIENTRY wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
     if (!child_mode) win_recovery_cleanup();
 
     if (child_mode) {
-        if (recovery_install(child_claim, true)) {
+        WinRecoveryLoadStatus status = WIN_RECOVERY_LOAD_INVALID;
+        if (recovery_install(child_claim, true, &status)) {
             recovery_unclaim_tracked();
             restored = 1;
             primary_restored = true;
         } else {
-            win_recovery_delete(child_claim);
+            recovery_quarantine_claim(child_claim, status);
             win_log(WIN_LOG_ERROR, "recovery: child restore failed: %ls",
                     child_claim);
             app_shutdown();
@@ -1886,11 +1905,12 @@ int APIENTRY wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
         WCHAR claim[MAX_PATH];
         if (cli_path[0]) {
             if (win_recovery_claim_next(cli_path, claim)) {
-                if (recovery_install(claim, true)) {
+                WinRecoveryLoadStatus status = WIN_RECOVERY_LOAD_INVALID;
+                if (recovery_install(claim, true, &status)) {
                     restored = 1;
                     primary_restored = true;
                 } else {
-                    win_recovery_delete(claim);
+                    recovery_quarantine_claim(claim, status);
                     doc_load_enc(cli_path, BRD_DET_AUTO);
                 }
             } else {
@@ -1898,14 +1918,15 @@ int APIENTRY wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
             }
         } else {
             /* the newest recovery becomes the primary window; a broken
-             * one is dropped and the next is tried */
+             * one is quarantined and the next is tried */
             while (win_recovery_claim_next(NULL, claim)) {
-                if (recovery_install(claim, true)) {
+                WinRecoveryLoadStatus status = WIN_RECOVERY_LOAD_INVALID;
+                if (recovery_install(claim, true, &status)) {
                     restored = 1;
                     primary_restored = true;
                     break;
                 }
-                win_recovery_delete(claim);
+                recovery_quarantine_claim(claim, status);
             }
         }
 
