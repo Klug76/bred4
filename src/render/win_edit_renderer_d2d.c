@@ -1011,7 +1011,8 @@ static uint32_t compute_fills(EditRenderer *r, const BrdView *view,
     return n;
 }
 
-static void d2d_paint_rows(EditRenderer *r, const BrdView *view)
+static void d2d_paint_rows(EditRenderer *r, const BrdView *view,
+                           bool window_target)
 {
     static bool prof_first_frame = true;
     LARGE_INTEGER ptc = { 0 };
@@ -1114,8 +1115,18 @@ static void d2d_paint_rows(EditRenderer *r, const BrdView *view)
     }
 
     HRESULT hr = brd_d2d_target_end_draw(r->rt);
-    if (hr == D2DERR_RECREATE_TARGET)
-        release_device_resources(r);
+    if (FAILED(hr)) {
+        /* the PNG path swaps a caller-owned target and brushes into r;
+         * releasing them here would hand the caller dangling pointers */
+        if (window_target && brd_d2d_hresult_is_recreate(hr)) {
+            release_device_resources(r);
+            InvalidateRect(r->hwnd, NULL, FALSE);
+            win_log(WIN_LOG_WARN, "device lost: target released");
+        } else {
+            win_log(WIN_LOG_ERROR, "EndDraw failed: 0x%08lX",
+                    (unsigned long)hr);
+        }
+    }
     if (prof_frame) {
         if (prof_first_frame) {
             prof_first_frame = false;
@@ -1131,7 +1142,7 @@ static void d2d_draw(EditRenderer *r, HWND hwnd, const BrdView *view)
 {
     (void)hwnd;
     if (!r->rt && !create_device_resources(r)) return;
-    d2d_paint_rows(r, view);
+    d2d_paint_rows(r, view, true);
 }
 
 static void d2d_render_png(EditRenderer *r, const BrdView *view,
@@ -1182,7 +1193,7 @@ static void d2d_render_png(EditRenderer *r, const BrdView *view,
         r->height        = height;
         BrdView v = *view;
         v.v_scroll = first_row;
-        d2d_paint_rows(r, &v);
+        d2d_paint_rows(r, &v, false);
         r->height = height_save;
         r->rt = rt_save;
         r->brush_text = bts; r->brush_bg = bbs; r->brush_caret  = bcs;

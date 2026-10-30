@@ -12,6 +12,7 @@
 #include "core/brd_doc.h"
 #include "core/brd_grid.h"
 #include "render/win_edit_renderer.h"
+#include "wrap/win_d2d_wrap.h"
 #include "platform/win32/win_log.h"
 #include "test_vmem.h"
 #include <stdlib.h>
@@ -2253,6 +2254,16 @@ UTEST(render, mega_wrap_glyph_pipeline_cost)
     brd_doc_close(doc);
     brd_file_close(file);
     flo_pool_destroy(pool);
+}
+
+/* Real device loss cannot be provoked in a test; the classifier and the
+ * SDK constant pinned by static_assert in the wrapper are the seam. */
+UTEST(render, d2d_device_loss_classifier)
+{
+    ASSERT_TRUE(brd_d2d_hresult_is_recreate((HRESULT)0x8899000CL));
+    ASSERT_FALSE(brd_d2d_hresult_is_recreate((HRESULT)0x88990001L));
+    ASSERT_FALSE(brd_d2d_hresult_is_recreate(S_OK));
+    ASSERT_FALSE(brd_d2d_hresult_is_recreate(E_POINTER));
 }
 
 UTEST_STATE();

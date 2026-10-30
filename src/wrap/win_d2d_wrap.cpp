@@ -901,6 +901,14 @@ HRESULT brd_d2d_target_end_draw(BrdRenderTarget *rt)
     return as_rt(rt)->EndDraw();
 }
 
+int brd_d2d_hresult_is_recreate(HRESULT hr)
+{
+    static_assert((unsigned long)D2DERR_RECREATE_TARGET == 0x8899000CL,
+                  "D2DERR_RECREATE_TARGET moved: device-loss recovery is "
+                  "keyed to 0x8899000C");
+    return hr == D2DERR_RECREATE_TARGET;
+}
+
 void brd_d2d_target_clear(BrdRenderTarget *rt, BrdColor color)
 {
     if (!rt) return;

@@ -25,10 +25,6 @@ typedef void BrdTextLayout;    /* IDWriteTextLayout       */
 typedef void BrdRenderTarget;  /* ID2D1HwndRenderTarget   */
 typedef void BrdBrush;         /* ID2D1SolidColorBrush    */
 
-#ifndef D2DERR_RECREATE_TARGET
-#define D2DERR_RECREATE_TARGET ((HRESULT)0x88990001L)
-#endif
-
 typedef struct { float r, g, b, a; } BrdColor;
 
 /* ── factories ──────────────────────────────────────────────────────── */
@@ -89,6 +85,11 @@ void    brd_d2d_target_release(BrdRenderTarget *rt);
 
 void    brd_d2d_target_begin_draw(BrdRenderTarget *rt);
 HRESULT brd_d2d_target_end_draw(BrdRenderTarget *rt);
+
+/* Nonzero when hr reports a lost device: the target's device resources
+ * must be released and the target recreated. int rather than bool keeps
+ * this header usable before stdbool.h is in scope. */
+int     brd_d2d_hresult_is_recreate(HRESULT hr);
 void    brd_d2d_target_clear(BrdRenderTarget *rt, BrdColor color);
 
 HRESULT brd_d2d_target_create_brush(BrdRenderTarget *rt, BrdColor color,
