@@ -18,6 +18,7 @@
 #include "core/brd_save.h"
 #include "core/brd_sesc.h"
 #include "core/brd_cluster.h"
+#include "core/brd_alloc.h"
 #include "test_vmem.h"
 #include <string.h>
 #include <stdlib.h>
@@ -2480,6 +2481,263 @@ UTEST(Doc, FromFileRefusesLineIndexOverPoolBudget)
     ASSERT_EQ(0, bytes);
     flo_pool_destroy(big);
 
+    brd_file_close(f);
+}
+
+/* ── OOM: a failed edit leaves the document untouched ───────────────── */
+
+static BrdDoc *fresh_doc(FloPool *pool, const char *text)
+{
+    BrdFile *f = make_file((const uint8_t *)text, strlen(text));
+    return f ? brd_doc_from_file(f, pool) : NULL;
+}
+
+static uint8_t *serialize_doc(BrdDoc *doc, size_t *out_len)
+{
+    BrdSaveOpts o = { BRD_ENC_UTF8, BRD_EOL_NONE, false };
+    return brd_doc_serialize(doc, &o, out_len, NULL);
+}
+
+static void op_enter(BrdDoc *d)
+{
+    BrdEditInfo ei; int nr, nc;
+    brd_doc_enter(d, 0, 2, &ei, &nr, &nc);
+}
+static void op_backspace(BrdDoc *d)
+{
+    BrdEditInfo ei; int nr, nc;
+    brd_doc_backspace(d, 0, 3, 1, &ei, &nr, &nc);
+}
+static void op_delete_fwd(BrdDoc *d)
+{
+    BrdEditInfo ei;
+    brd_doc_delete_fwd(d, 0, 2, 1, &ei);
+}
+static void op_insert(BrdDoc *d)
+{
+    BrdEditInfo ei; int nr, nc;
+    brd_doc_insert_bytes(d, 0, 1, (const uint8_t *)"XY", 2, &ei, &nr, &nc);
+}
+static void op_overwrite(BrdDoc *d)
+{
+    BrdEditInfo ei; int nr, nc;
+    brd_doc_overwrite_cp(d, 0, 1, 'Z', &ei, &nr, &nc);
+}
+static void op_delete_range(BrdDoc *d)
+{
+    BrdEditInfo ei;
+    brd_doc_delete_range(d, 0, 1, 0, 3, &ei);
+}
+static void op_insert_block(BrdDoc *d)
+{
+    const char *pieces[] = { "XY" };
+    uint32_t blen = 0;
+    uint8_t *blob = make_blob(pieces, 1, BRD_EOL_LF, &blen);
+    if (!blob) return;
+    BrdEditInfo ei; int nr, nc;
+    brd_doc_insert_block(d, 0, 1, blob, blen, &ei, &nr, &nc);
+    free(blob);
+}
+static void op_indent(BrdDoc *d)
+{
+    int8_t deltas[2];
+    BrdEditInfo ei;
+    brd_doc_indent_range(d, 0, 1, false, 0, 0, deltas, &ei);
+}
+
+/* One user-level undo: explicit groups (overwrite) take several ops. */
+static bool undo_one_action(BrdDoc *d)
+{
+    bool more = false;
+    do {
+        BrdEditInfo ei; int nr, nc;
+        if (!brd_doc_undo(d, &ei, &nr, &nc, &more, NULL, NULL)) return false;
+    } while (more);
+    return true;
+}
+
+/* Fail the 1st, 2nd, ... allocation of one edit. Every outcome must be
+ * the full edit (and one undo restores the original) or no edit at all
+ * (and no history entry). Stops once an injection count exceeds the
+ * allocations the edit makes. */
+static bool check_oom_atomic(FloPool *pool, const char *text,
+                             const char *what, void (*op)(BrdDoc *))
+{
+    BrdDoc *ref = fresh_doc(pool, text);
+    if (!ref) return false;
+    op(ref);
+    size_t exp_len = 0;
+    uint8_t *expected = serialize_doc(ref, &exp_len);
+    brd_doc_close(ref);
+    if (!expected) return false;
+
+    bool ok = true, saw_fail = false, saw_apply = false;
+    for (unsigned k = 1; k <= 12 && !saw_apply && ok; k++) {
+        BrdDoc *d = fresh_doc(pool, text);
+        size_t blen = 0;
+        uint8_t *before = d ? serialize_doc(d, &blen) : NULL;
+        if (!d || !before) {
+            fprintf(stderr, "oom %s k=%u: setup failed\n", what, k);
+            free(before);
+            brd_doc_close(d);
+            ok = false;
+            break;
+        }
+
+        brd_alloc_fail_at(k);
+        op(d);
+        brd_alloc_fail_at(0);
+
+        size_t alen = 0;
+        uint8_t *after = serialize_doc(d, &alen);
+        bool changed = after && (alen != blen
+                              || memcmp(after, before, blen) != 0);
+        if (!after) {
+            ok = false;
+        } else if (changed) {
+            if (alen != exp_len || memcmp(after, expected, alen) != 0) {
+                fprintf(stderr, "oom %s k=%u: partial edit\n", what, k);
+                ok = false;
+            } else {
+                if (!undo_one_action(d)) {
+                    fprintf(stderr, "oom %s k=%u: applied without undo\n",
+                            what, k);
+                    ok = false;
+                } else {
+                    size_t ulen = 0;
+                    uint8_t *u = serialize_doc(d, &ulen);
+                    if (!u || ulen != blen
+                        || memcmp(u, before, ulen) != 0) {
+                        fprintf(stderr, "oom %s k=%u: undo mismatch\n",
+                                what, k);
+                        ok = false;
+                    }
+                    free(u);
+                }
+                saw_apply = true;
+            }
+        } else {
+            saw_fail = true;
+            if (undo_one_action(d)) {
+                fprintf(stderr, "oom %s k=%u: phantom history entry\n",
+                        what, k);
+                ok = false;
+            }
+        }
+        free(after);
+        free(before);
+        brd_doc_close(d);
+    }
+    if (ok && !saw_fail) {
+        fprintf(stderr, "oom %s: allocation failure never happened\n", what);
+        ok = false;
+    }
+    if (ok && !saw_apply) {
+        fprintf(stderr, "oom %s: edit never applied\n", what);
+        ok = false;
+    }
+    free(expected);
+    return ok;
+}
+
+UTEST_F(DocFixture, OomSingleLineEditsAreAtomic)
+{
+    ASSERT_TRUE(check_oom_atomic(utest_fixture->pool, "abcdef", "enter",
+                                 op_enter));
+    ASSERT_TRUE(check_oom_atomic(utest_fixture->pool, "abcdef", "backspace",
+                                 op_backspace));
+    ASSERT_TRUE(check_oom_atomic(utest_fixture->pool, "abcdef", "delete",
+                                 op_delete_fwd));
+    ASSERT_TRUE(check_oom_atomic(utest_fixture->pool, "abcdef", "insert",
+                                 op_insert));
+    ASSERT_TRUE(check_oom_atomic(utest_fixture->pool, "abcdef", "overwrite",
+                                 op_overwrite));
+}
+
+UTEST_F(DocFixture, OomRangeEditsAreAtomic)
+{
+    ASSERT_TRUE(check_oom_atomic(utest_fixture->pool, "abcdef",
+                                 "delete-range", op_delete_range));
+    ASSERT_TRUE(check_oom_atomic(utest_fixture->pool, "abcdef",
+                                 "insert-block", op_insert_block));
+    ASSERT_TRUE(check_oom_atomic(utest_fixture->pool, "aa\nbb", "indent",
+                                 op_indent));
+}
+
+UTEST_F(DocFixture, OomUndoKeepsOpAndDocument)
+{
+    BrdFile *f = make_file((const uint8_t *)"abcdef", 6);
+    BrdDoc *doc = brd_doc_from_file(f, utest_fixture->pool);
+    ASSERT_TRUE(doc != NULL);
+
+    BrdEditInfo ei; int nr, nc;
+    brd_doc_delete_fwd(doc, 0, 1, 2, &ei);
+    ASSERT_TRUE(line_eq(doc, 0, "adef"));
+    brd_doc_undo_seal(doc);
+
+    brd_alloc_fail_at(1);                 /* payload_copy inside undo */
+    ASSERT_FALSE(brd_doc_undo(doc, &ei, &nr, &nc, NULL, NULL, NULL));
+    brd_alloc_fail_at(0);
+    ASSERT_TRUE(line_eq(doc, 0, "adef"));   /* untouched, op kept */
+
+    ASSERT_TRUE(brd_doc_undo(doc, &ei, &nr, &nc, NULL, NULL, NULL));
+    ASSERT_TRUE(line_eq(doc, 0, "abcdef"));
+
+    brd_doc_close(doc);
+    brd_file_close(f);
+}
+
+UTEST_F(DocFixture, OomPrefixUndoKeepsOpAndDocument)
+{
+    const uint8_t content[] = "\taa\n\tbb";
+    BrdFile *f = make_file(content, sizeof content - 1);
+    BrdDoc *doc = brd_doc_from_file(f, utest_fixture->pool);
+    ASSERT_TRUE(doc != NULL);
+
+    int8_t deltas[2];
+    BrdEditInfo ei;
+    ASSERT_TRUE(brd_doc_indent_range(doc, 0, 1, true, 0, 1, deltas, &ei));
+    ASSERT_TRUE(line_eq(doc, 0, "aa"));
+    brd_doc_undo_seal(doc);
+
+    int nr = 0, nc = 0;
+    brd_alloc_fail_at(1);                 /* payload_copy inside undo */
+    ASSERT_FALSE(brd_doc_undo(doc, &ei, &nr, &nc, NULL, NULL, NULL));
+    brd_alloc_fail_at(0);
+    ASSERT_TRUE(line_eq(doc, 0, "aa"));     /* untouched, op kept */
+
+    ASSERT_TRUE(brd_doc_undo(doc, &ei, &nr, &nc, NULL, NULL, NULL));
+    ASSERT_TRUE(line_eq(doc, 0, "\taa"));
+    ASSERT_TRUE(line_eq(doc, 1, "\tbb"));
+
+    brd_doc_close(doc);
+    brd_file_close(f);
+}
+
+UTEST_F(DocFixture, LineBytesSurvivesScratchFailure)
+{
+    BrdFile *f = make_file((const uint8_t *)"abcdef", 6);
+    BrdDoc *doc = brd_doc_from_file(f, utest_fixture->pool);
+    ASSERT_TRUE(doc != NULL);
+
+    BrdEditInfo ei; int nr, nc;
+    brd_doc_insert_bytes(doc, 0, 0, (const uint8_t *)"X", 1, &ei, &nr, &nc);
+    ASSERT_TRUE(line_eq(doc, 0, "Xabcdef"));
+
+    /* drop the flatten cache: the next read must grow (and fail to) it */
+    free(doc->scratch);
+    doc->scratch = NULL;
+    doc->scratch_cap = 0;
+    doc->scratch_row = UINT32_MAX;
+
+    brd_alloc_fail_at(1);
+    BrdLineBytes lb = brd_doc_line_bytes(doc, 0);
+    brd_alloc_fail_at(0);
+    ASSERT_EQ(7u, lb.len);
+    ASSERT_TRUE(lb.ptr != NULL);
+    ASSERT_TRUE(memcmp(lb.ptr, "Xabcdef", 7) == 0);
+
+    brd_doc_close(doc);
     brd_file_close(f);
 }
 

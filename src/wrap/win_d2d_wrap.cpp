@@ -81,9 +81,16 @@ static void fill_nat_metrics(IDWriteTextLayout *layout,
 
 static float nat_x_at(const ClusterNat *v, UINT32 n, UINT32 k)
 {
-    for (UINT32 i = 1; i < n; i++)
-        if (v[i].start > k) return v[i - 1].x;
-    return v[n - 1].x;
+    /* first entry whose cluster starts past k; the previous one holds x */
+    UINT32 lo = 0, hi = n;
+    while (lo < hi) {
+        UINT32 mid = lo + (hi - lo) / 2;
+        if (v[mid].start <= k) lo = mid + 1;
+        else                   hi = mid;
+    }
+    if (lo == 0) return v[0].x;
+    if (lo >= n) return v[n - 1].x;
+    return v[lo - 1].x;
 }
 
 /* Handle behind BrdTextLayout: the COM layout plus its DWrite cluster
@@ -320,8 +327,14 @@ HRESULT STDMETHODCALLTYPE GridGlyphRenderer::DrawGlyphRun(
         return S_OK;
     }
 
-    std::vector<FLOAT> new_advances(run.glyphCount);
-    std::vector<DWRITE_GLYPH_OFFSET> new_offsets(run.glyphCount);
+    /* Scratch buffers reused across runs: the renderer is single-threaded
+     * and nothing here re-enters DrawGlyphRun. */
+    static std::vector<FLOAT> new_advances;
+    static std::vector<DWRITE_GLYPH_OFFSET> new_offsets;
+    static std::vector<UINT32> glyph_pos;
+    static std::vector<FLOAT> piece_anchor;
+    new_advances.assign(run.glyphCount, 0.0f);
+    new_offsets.assign(run.glyphCount, k_zero_offset);
     /* keep DWrite's offsets: zero-advance marks carry their placement
      * over the base in them; zeroing draws each mark a cell right */
     if (glyph_run->glyphOffsets)
@@ -337,7 +350,7 @@ HRESULT STDMETHODCALLTYPE GridGlyphRenderer::DrawGlyphRun(
      * mapping left). Values repeat within a cluster and step at cluster
      * boundaries, so equal runs of entries share the glyph range up to
      * the next distinct value. */
-    std::vector<UINT32> glyph_pos(run.glyphCount);
+    glyph_pos.resize(run.glyphCount);
     for (UINT32 q = 0; q < run.glyphCount; q++)
         glyph_pos[q] = q;
     if (desc && desc->clusterMap && desc->stringLength) {
@@ -361,8 +374,8 @@ HRESULT STDMETHODCALLTYPE GridGlyphRenderer::DrawGlyphRun(
 
     /* NaN: the glyph is not a split piece (full-run path below); the
      * anchors are free to be slightly negative after ink clamping */
-    std::vector<FLOAT> piece_anchor(run.glyphCount,
-                                    std::numeric_limits<FLOAT>::quiet_NaN());
+    piece_anchor.assign(run.glyphCount,
+                        std::numeric_limits<FLOAT>::quiet_NaN());
 
     const bool debug_checks = win_log_get_level() >= WIN_LOG_DEBUG;
     const UINT32 record_base = g->record_len;
@@ -487,15 +500,11 @@ HRESULT STDMETHODCALLTYPE GridGlyphRenderer::DrawGlyphRun(
          * DWrite shaped the whole (rest of the) cluster into this
          * group; the group's glyphs tile its remaining width */
         bool sole = prev_ci != ci;
-        for (UINT32 k2 = j; sole && k2 < run.glyphCount; ) {
-            if (find_cluster(g, run_text_base + glyph_pos[k2]) == ci)
-                sole = false;
-            UINT32 j2 = k2 + 1;
-            while (j2 < run.glyphCount
-                   && glyph_pos[j2] == glyph_pos[k2])
-                j2++;
-            k2 = j2;
-        }
+        /* glyph_pos is non-decreasing: the run's last group's cluster
+         * decides whether this cluster reappears later */
+        if (sole && j < run.glyphCount)
+            sole = find_cluster(g, run_text_base
+                                   + glyph_pos[run.glyphCount - 1]) != ci;
 
         /* extent: consecutive groups of the same component split one
          * width together (ｶ+ﾞ, RI pairs shaped apart) */
@@ -966,7 +975,15 @@ void brd_dw_draw_grid_text(BrdRenderTarget *rt, BrdTextLayout *layout,
     ctx.nat_chars = nat_count ? nat[nat_count - 1].start : 0;
 
     GridGlyphRenderer::g_target = as_rt(rt);
-    HRESULT hr = li_tl(layout)->Draw(&ctx, &g_grid_renderer, 0.0f, 0.0f);
+    HRESULT hr;
+    try {
+        hr = li_tl(layout)->Draw(&ctx, &g_grid_renderer, 0.0f, 0.0f);
+    } catch (...) {
+        /* a std::bad_alloc out of the callback must not unwind through the
+         * C frames above */
+        win_log(WIN_LOG_ERROR, "grid text draw: C++ exception");
+        hr = E_FAIL;
+    }
     GridGlyphRenderer::g_target = NULL;
     if (FAILED(hr) || win_log_get_level() >= WIN_LOG_TRACE)
         win_log(WIN_LOG_TRACE, "grid text draw: glyphs=%u hr=0x%08lX",
@@ -1001,7 +1018,13 @@ UINT32 brd_dw_draw_grid_text_recorded(BrdRenderTarget *rt,
     ctx.nat_chars = nat_count ? nat[nat_count - 1].start : 0;
     ID2D1RenderTarget *save_target = GridGlyphRenderer::g_target;
     GridGlyphRenderer::g_target = static_cast<ID2D1RenderTarget *>(rt);
-    HRESULT hr = li_tl(layout)->Draw(&ctx, &g_grid_renderer, 0.0f, 0.0f);
+    HRESULT hr;
+    try {
+        hr = li_tl(layout)->Draw(&ctx, &g_grid_renderer, 0.0f, 0.0f);
+    } catch (...) {
+        win_log(WIN_LOG_ERROR, "recorded draw: C++ exception");
+        hr = E_FAIL;
+    }
     GridGlyphRenderer::g_target = save_target;
     win_log(WIN_LOG_TRACE, "recorded draw: hr=0x%08lX glyphs=%u",
             (unsigned long)hr, ctx.record_len);

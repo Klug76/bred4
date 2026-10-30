@@ -1,5 +1,6 @@
 #include <stdlib.h>
 #include <string.h>
+#include "brd_alloc.h"
 #include "brd_oom.h"
 #include "brd_gap.h"
 
@@ -59,7 +60,7 @@ static bool gap_grow(FloPool *pool, BrdGap *g, uint32_t need)
 
 BrdGap *brd_gap_create(FloPool *pool, const uint8_t *text, uint32_t len)
 {
-    BrdGap *g = (BrdGap *)calloc(1, sizeof(*g));
+    BrdGap *g = (BrdGap *)brd_calloc(1, sizeof(*g));
     if (!g) {
         brd_oom_report("malloc", "brd_gap.create_ctrl", sizeof(*g), NULL);
         return NULL;
@@ -84,7 +85,7 @@ BrdGap *brd_gap_create_parts(FloPool *pool,
                              const uint8_t *a, uint32_t alen,
                              const uint8_t *b, uint32_t blen)
 {
-    BrdGap *g = (BrdGap *)calloc(1, sizeof(*g));
+    BrdGap *g = (BrdGap *)brd_calloc(1, sizeof(*g));
     if (!g) {
         brd_oom_report("malloc", "brd_gap.create_parts_ctrl",
                        sizeof(*g), NULL);
@@ -157,6 +158,16 @@ uint32_t brd_gap_flatten_to(const BrdGap *g, uint8_t *dst)
     return g->gap_start + rlen;
 }
 
+void brd_gap_park(BrdGap *g)
+{
+    uint32_t right = g->capacity - g->gap_end;
+    if (!right) return;
+    uint8_t *buf = (uint8_t *)*g->handle;
+    memmove(buf + g->gap_start, buf + g->gap_end, right);
+    g->gap_start += right;
+    g->gap_end    = g->capacity;
+}
+
 uint8_t *brd_gap_extract(const BrdGap *g,
                          uint32_t from, uint32_t to, uint32_t *out_len)
 {
@@ -166,7 +177,7 @@ uint8_t *brd_gap_extract(const BrdGap *g,
     if (to   < from) to  = from;
     uint32_t n = to - from;
 
-    uint8_t *buf = (uint8_t *)malloc(n ? n : 1);
+    uint8_t *buf = (uint8_t *)brd_malloc(n ? n : 1);
     if (!buf) {
         brd_oom_report("malloc", "brd_gap.extract", n ? n : 1, NULL);
         *out_len = 0;

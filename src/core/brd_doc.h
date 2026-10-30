@@ -187,7 +187,10 @@ uint32_t     brd_doc_snap_col(BrdDoc *doc, int row, uint32_t col);
 /* ── Single-line editing ───────────────────────────────────────────── */
 /* All functions fill *ei and report the new caret position. col/counts
  * are byte offsets/lengths; the platform computes cluster byte widths
- * through the renderer seam (col_step). */
+ * through the renderer seam (col_step).
+ *
+ * Atomic on heap exhaustion: an edit either applies completely together
+ * with its undo entry, or leaves the document and the history untouched. */
 
 /* Insert one real codepoint (typed character). */
 void brd_doc_insert_cp(BrdDoc *doc, int row, int col, uint32_t cp,

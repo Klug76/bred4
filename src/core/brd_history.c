@@ -1,5 +1,6 @@
 #include <stdlib.h>
 #include <string.h>
+#include "brd_alloc.h"
 #include "brd_oom.h"
 #include "brd_history.h"
 
@@ -82,11 +83,12 @@ void brd_history_end_group(BrdHistory *h)
     }
 }
 
-static bool hist_grow(BrdHistory *h)
+static bool hist_grow_min(BrdHistory *h, int need)
 {
-    if (h->count < h->capacity) return true;
-    int nc = h->capacity ? h->capacity * 2 : HIST_CAP_INIT;
-    BrdUndoOp *r = (BrdUndoOp *)realloc(h->ops, (size_t)nc * sizeof(BrdUndoOp));
+    if (need <= h->capacity) return true;
+    int nc = h->capacity ? h->capacity : HIST_CAP_INIT;
+    while (nc < need) nc *= 2;
+    BrdUndoOp *r = (BrdUndoOp *)brd_realloc(h->ops, (size_t)nc * sizeof(BrdUndoOp));
     if (!r) {
         brd_oom_report("malloc", "brd_history.grow_ops",
                        (size_t)nc * sizeof(BrdUndoOp), NULL);
@@ -95,6 +97,17 @@ static bool hist_grow(BrdHistory *h)
     h->ops      = r;
     h->capacity = nc;
     return true;
+}
+
+static bool hist_grow(BrdHistory *h)
+{
+    return hist_grow_min(h, h->pos + 1);
+}
+
+bool brd_history_reserve(BrdHistory *h, int n)
+{
+    if (n <= 0) return true;
+    return hist_grow_min(h, h->pos + n);
 }
 
 bool brd_history_push(FloPool     *pool,

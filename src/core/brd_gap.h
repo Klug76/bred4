@@ -74,6 +74,10 @@ void      brd_gap_shrink(FloPool *pool, BrdGap *g);
  * Returns byte count written. Reads only — no pool operations. */
 uint32_t  brd_gap_flatten_to(const BrdGap *g, uint8_t *dst);
 
+/* Move the gap to the end in place: the logical bytes become one run at
+ * *handle, ready to be borrowed. No allocation, no pool operation. */
+void      brd_gap_park(BrdGap *g);
+
 /* Return a malloc'd copy of logical range [from, to). Caller frees. */
 uint8_t  *brd_gap_extract(const BrdGap *g,
                           uint32_t from, uint32_t to, uint32_t *out_len);

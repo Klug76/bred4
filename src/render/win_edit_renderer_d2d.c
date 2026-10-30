@@ -283,26 +283,57 @@ static void rebuild_fonts(EditRenderer *r)
 {
     LARGE_INTEGER ptc;
     QueryPerformanceCounter(&ptc);
+
+    /* build the new set first: a failed creation must not leave NULL
+     * formats behind (measure_* dereferences them) and the old set stays
+     * usable until the swap */
+    BrdTextFormat *nfmt[FONT_COUNT] = { NULL };
+    bool ok = true;
+    for (int i = 0; i < FONT_COUNT; i++) {
+        if (FAILED(brd_dw_create_text_format(r->dw, g_font_families[i],
+                                             r->font_px, &nfmt[i]))
+            || !nfmt[i]) {
+            win_log(WIN_LOG_ERROR, "font format failed: '%ls'",
+                    g_font_families[i]);
+            ok = false;
+            break;
+        }
+    }
+    if (!ok) {
+        for (int i = 0; i < FONT_COUNT; i++)
+            if (nfmt[i]) brd_dw_text_format_release(nfmt[i]);
+        win_log(WIN_LOG_ERROR, "rebuild fonts: keeping the previous set");
+        return;
+    }
+
+    for (int i = 0; i < CACHE_SLOTS; i++) {
+        row_cache_release_layouts(&r->rows[i]);
+        r->rows[i].valid = false;
+    }
     for (int i = 0; i < FONT_COUNT; i++) {
         brd_dw_text_format_release(r->fmt[i]);
-        r->fmt[i] = NULL;
-        brd_dw_create_text_format(r->dw, g_font_families[i],
-                                  r->font_px, &r->fmt[i]);
-        brd_dw_measure_ascent(r->dw, r->fmt[i], &r->font_ascent[i]);
+        r->fmt[i] = nfmt[i];
     }
-    brd_dw_measure_cell(r->dw, r->fmt[FONT_BASE],
-                        &r->cell_w, &r->line_h, &r->ascent);
+    for (int i = 0; i < FONT_COUNT; i++) {
+        float asc = 0.0f;
+        brd_dw_measure_ascent(r->dw, r->fmt[i], &asc);
+        if (asc > 0.0f) r->font_ascent[i] = asc;
+    }
+    float cw = 0.0f, lh = 0.0f, asc = 0.0f;
+    brd_dw_measure_cell(r->dw, r->fmt[FONT_BASE], &cw, &lh, &asc);
+    if (cw > 0.0f && lh > 0.0f) {
+        r->cell_w = cw;
+        r->line_h = lh;
+        r->ascent = asc;
+    } else {
+        win_log(WIN_LOG_ERROR, "font metrics unavailable, keeping the old ones");
+    }
     win_log(WIN_LOG_INFO, "ascent: %.2f / %.2f / %.2f",
             r->font_ascent[0], r->font_ascent[1], r->font_ascent[2]);
     if (win_log_prof())
         win_log(WIN_LOG_INFO, "prof: rebuild fonts %.1f ms",
                 win_log_prof_ms(ptc));
     r->font_version++;
-
-    for (int i = 0; i < CACHE_SLOTS; i++) {
-        row_cache_release_layouts(&r->rows[i]);
-        r->rows[i].valid = false;
-    }
 }
 
 /* prof (BRED4_PROFILE): per-frame row-rebuild accumulators, reset by paint */
@@ -510,11 +541,11 @@ static RowCache *ensure_row_cache(EditRenderer *r, const BrdView *view, int row)
 
 /* ── frame ─────────────────────────────────────────────────────────── */
 
-static void fill_draw_cl(EditRenderer *r, RowCache *c, RowSegment *s)
+static bool fill_draw_cl(EditRenderer *r, RowCache *c, RowSegment *s)
 {
     if (!grow((void **)&r->draw_cl, &r->draw_cl_cap, s->cl_count,
               sizeof(BrdGlyphCluster)))
-        return;
+        return false;
     for (uint32_t k = 0; k < s->cl_count; k++) {
         uint32_t i = s->first_cl + k;
         r->draw_cl[k].text_pos = c->slice_cl[i].u16_off - s->u16_off;
@@ -527,6 +558,7 @@ static void fill_draw_cl(EditRenderer *r, RowCache *c, RowSegment *s)
                                ? c->slice_cl[i].comp_u16 : NULL;
         r->draw_cl[k].comp_count = c->slice_cl[i].comp_count;
     }
+    return true;
 }
 
 /* Shaped layout of one segment, built once per row-cache lifetime: the
@@ -558,7 +590,8 @@ static void draw_row(EditRenderer *r, const BrdView *view, RowCache *c,
     for (uint32_t s = 0; s < c->seg_count; s++) {
         RowSegment *seg = &c->segs[s];
         if (seg->cl_count == 0) continue;
-        fill_draw_cl(r, c, seg);
+        if (!fill_draw_cl(r, c, seg))
+            continue;   /* grow failed: drawing with a short buffer would read past it */
         BrdTextLayout *layout = seg_layout(r, c, seg);
         if (!layout) continue;
         brd_dw_draw_grid_text(r->rt, layout, x0, row_baseline,
@@ -1403,11 +1436,6 @@ static void d2d_destroy(EditRenderer *r)
 {
     if (!r) return;
     release_device_resources(r);
-    for (int i = 0; i < FONT_COUNT; i++)
-        brd_dw_text_format_release(r->fmt[i]);
-    brd_dw_render_params_release(r->rp);
-    brd_dw_factory_release(r->dw);
-    brd_d2d_factory_release(r->d2d);
     for (int i = 0; i < CACHE_SLOTS; i++) {
         row_cache_release_layouts(&r->rows[i]);
         free(r->rows[i].spans);
@@ -1415,6 +1443,11 @@ static void d2d_destroy(EditRenderer *r)
         free(r->rows[i].u16);
         free(r->rows[i].segs);
     }
+    for (int i = 0; i < FONT_COUNT; i++)
+        brd_dw_text_format_release(r->fmt[i]);
+    brd_dw_render_params_release(r->rp);
+    brd_dw_factory_release(r->dw);
+    brd_d2d_factory_release(r->d2d);
     free(r->draw_cl);
     free(r);
 }

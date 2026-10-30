@@ -185,6 +185,11 @@ bool brd_history_push(FloPool     *pool,
                        int caret_rb, int caret_cb,
                        int caret_ra, int caret_ca);
 
+/* Make room for `n` further pushes without allocating. A mutating caller
+ * reserves before its first change, so the trailing push cannot fail and
+ * the edit never lands without its undo entry. */
+bool brd_history_reserve(BrdHistory *h, int n);
+
 bool brd_history_push_merge(FloPool *pool, BrdHistory *h,
                              int row, int col, BrdEol restore_head_eol,
                              int caret_rb, int caret_cb,

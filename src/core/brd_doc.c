@@ -1,6 +1,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
+#include "brd_alloc.h"
 #include "brd_oom.h"
 #include "brd_doc.h"
 #include "brd_grid.h"
@@ -332,12 +333,22 @@ static bool split_line_at(BrdDoc *doc, int row, int col, BrdEol new_head_eol)
 
     uint32_t tail_len = 0;
     uint8_t *tail = brd_gap_extract(line->gap, at, len, &tail_len);
+    if (!tail) return false;   /* heap exhausted: the line is untouched */
 
+    /* The tail block is created before the split deletes anything: its
+     * control struct comes from the heap and may fail, and a failure here
+     * must leave the document as it was. */
+    BrdGap *new_gap = brd_gap_create(doc->pool, tail, tail_len);
+    free(tail);
+    if (!new_gap) return false;
+
+    line = brd_doc_line(doc, row);   /* pool ops above may have moved the array */
+    BrdEol old_eol = (BrdEol)line->eol;
     brd_gap_delete(line->gap, at, len - at);
     brd_gap_shrink(doc->pool, line->gap);
+    line = brd_doc_line(doc, row);
     touch_active_line(line);
-    BrdEol old_eol = (BrdEol)line->eol;
-    line->eol      = (uint8_t)new_head_eol;
+    line->eol = (uint8_t)new_head_eol;
 
     int old_count = doc->line_count;
     lines_resize(doc, old_count + 1);   /* may move the array */
@@ -346,20 +357,13 @@ static bool split_line_at(BrdDoc *doc, int row, int col, BrdEol new_head_eol)
         .eol      = (uint8_t)old_eol,
         .flags    = BRD_LF_ACTIVE | BRD_LF_CELLS_STALE | BRD_LF_DERIV_STALE,
         .cells    = BRD_CELLS_UNKNOWN,
+        .gap      = new_gap,
     };
-    new_line.gap = brd_gap_create(doc->pool, tail, tail_len);
-    if (!new_line.gap) { free(tail); return false; }   /* array intact */
 
-    /* brd_gap_create allocates in the pool: it can defragment and MOVE
-     * the lines array, invalidating any earlier brd_doc_line pointer.
-     * Re-read before slicing (prototype trap: writing lines[row+1]
-     * through a stale pointer zeroed the slot at the new location). */
     BrdLine *lines = brd_doc_line(doc, 0);
     memmove(lines + row + 2, lines + row + 1,
             (size_t)(old_count - row - 1) * sizeof(BrdLine));
     lines[row + 1] = new_line;
-
-    free(tail);
     doc->line_count = old_count + 1;
     return true;
 }
@@ -380,7 +384,7 @@ static bool merge_lines_at(BrdDoc *doc, int row)
      * across the pool call — a latent use-after-move. */
     BrdLine *next = brd_doc_line(doc, row + 1);
     uint32_t next_len = brd_gap_len(next->gap);
-    uint8_t *next_copy = (uint8_t *)malloc(next_len ? next_len : 1);
+    uint8_t *next_copy = (uint8_t *)brd_malloc(next_len ? next_len : 1);
     if (!next_copy) {
         brd_oom_report("malloc", "brd_doc.merge_lines.copy_next",
                        next_len ? next_len : 1, NULL);
@@ -418,7 +422,7 @@ static uint32_t g_doc_id;
 
 BrdDoc *brd_doc_new(FloPool *pool)
 {
-    BrdDoc *doc = (BrdDoc *)calloc(1, sizeof(*doc));
+    BrdDoc *doc = (BrdDoc *)brd_calloc(1, sizeof(*doc));
     if (!doc) return NULL;
 
     doc->doc_id    = ++g_doc_id;
@@ -448,7 +452,7 @@ size_t brd_doc_line_array_bytes(int line_count)
 
 BrdDoc *brd_doc_from_file(BrdFile *file, FloPool *pool)
 {
-    BrdDoc *doc = (BrdDoc *)calloc(1, sizeof(*doc));
+    BrdDoc *doc = (BrdDoc *)brd_calloc(1, sizeof(*doc));
     if (!doc) return NULL;
 
     doc->doc_id     = ++g_doc_id;
@@ -546,10 +550,14 @@ BrdLineBytes brd_doc_line_bytes(BrdDoc *doc, int row)
         }
         if (doc->scratch_cap < b.len) {
             uint32_t cap = b.len < 256 ? 256 : b.len;
-            uint8_t *ns = (uint8_t *)realloc(doc->scratch, cap);
+            uint8_t *ns = (uint8_t *)brd_realloc(doc->scratch, cap);
             if (!ns) {
+                /* reads must not fail: park the gap and lend the pool block
+                 * instead (callers cannot tell an empty line from a failed
+                 * flatten) */
                 brd_oom_report("malloc", "brd_doc.line_bytes.scratch", cap, NULL);
-                b.len = 0;
+                brd_gap_park(line->gap);
+                b.ptr = (uint8_t *)*line->gap->handle;
                 return b;
             }
             doc->scratch    = ns;
@@ -744,6 +752,7 @@ void brd_doc_insert_bytes(BrdDoc *doc, int row, int col,
     text_verify(src, len, "insert");
 #endif
 
+    if (!brd_history_reserve(&doc->hist, 1)) return;
     if (!activate_line(doc, row)) return;
 
     /* exact cells before the edit: the delta below is relative to them */
@@ -830,6 +839,10 @@ void brd_doc_overwrite_cp(BrdDoc *doc, int row, int col, uint32_t cp,
         return;
     }
 
+    /* the group below pushes two ops: reserve both before the first
+     * mutation so neither push can fail after it */
+    if (!brd_history_reserve(&doc->hist, 2)) return;
+
     /* Snapshot the old sequence before any pool operation. */
     uint8_t old_seq[4];
     BrdLineBytes lb = brd_doc_line_bytes(doc, row);
@@ -895,6 +908,7 @@ void brd_doc_backspace(BrdDoc *doc, int row, int col, int count,
         BrdLineBytes rb   = brd_doc_line_bytes(doc, row);
         uint32_t added    = rb.ptr ? cells_walk(rb.ptr, rb.len) : 0;
 
+        if (!brd_history_reserve(&doc->hist, 1)) return;
         if (!merge_lines_at(doc, prev)) return;
         doc->content_version++;
         cells_bump(doc, prev, added);
@@ -927,6 +941,8 @@ void brd_doc_backspace(BrdDoc *doc, int row, int col, int count,
 
     uint32_t del_len = 0;
     uint8_t *del_text = brd_gap_extract(line->gap, del_pos, (uint32_t)col, &del_len);
+    if (!del_text) return;   /* heap exhausted: nothing deleted */
+    if (!brd_history_reserve(&doc->hist, 1)) { free(del_text); return; }
     brd_gap_delete(line->gap, del_pos, (uint32_t)count);
     brd_gap_shrink(doc->pool, line->gap);
     line = brd_doc_line(doc, row);
@@ -971,6 +987,7 @@ void brd_doc_delete_fwd(BrdDoc *doc, int row, int col, int count,
         BrdLineBytes nb = brd_doc_line_bytes(doc, row + 1);
         uint32_t added = nb.ptr ? cells_walk(nb.ptr, nb.len) : 0;
 
+        if (!brd_history_reserve(&doc->hist, 1)) return;
         if (!merge_lines_at(doc, row)) return;
         doc->content_version++;
         cells_bump(doc, row, added);
@@ -996,6 +1013,8 @@ void brd_doc_delete_fwd(BrdDoc *doc, int row, int col, int count,
     uint32_t del_len = 0;
     uint8_t *del_text = brd_gap_extract(line->gap, (uint32_t)col,
                                         (uint32_t)(col + count), &del_len);
+    if (!del_text) return;   /* heap exhausted: nothing deleted */
+    if (!brd_history_reserve(&doc->hist, 1)) { free(del_text); return; }
     brd_gap_delete(line->gap, (uint32_t)col, (uint32_t)count);
     brd_gap_shrink(doc->pool, line->gap);
     line = brd_doc_line(doc, row);
@@ -1068,7 +1087,7 @@ static bool blob_build(BrdDoc *doc, int r0, uint32_t c0, int r1, uint32_t c1,
         uint32_t to   = (r == r1) ? c1 : lb.len;
         size += 5 + (size_t)(to > from ? to - from : 0);
     }
-    uint8_t *b = (uint8_t *)malloc(size);
+    uint8_t *b = (uint8_t *)brd_malloc(size);
     if (!b) {
         brd_oom_report("malloc", "brd_doc.blob_build", size, NULL);
         return false;
@@ -1134,7 +1153,7 @@ static bool delete_range_content(BrdDoc *doc, int r0, uint32_t c0,
     uint32_t tail_cells = 0;
     if (c1 < r1b.len) {
         uint32_t tlen = r1b.len - c1;
-        tail = (uint8_t *)malloc(tlen);   /* pool-safe copy */
+        tail = (uint8_t *)brd_malloc(tlen);   /* pool-safe copy */
         if (!tail) {
             brd_oom_report("malloc", "brd_doc.delete_range.tail", tlen, NULL);
             return false;
@@ -1198,7 +1217,7 @@ static bool insert_range_content(BrdDoc *doc, int row, uint32_t col,
      * allocation BEFORE the first structural change: a failure must
      * leave the document untouched, not half-inserted. */
     struct Piece { const uint8_t *text; uint32_t len; uint8_t eol; };
-    struct Piece *pieces = (struct Piece *)malloc((size_t)n * sizeof *pieces);
+    struct Piece *pieces = (struct Piece *)brd_malloc((size_t)n * sizeof *pieces);
     if (!pieces) {
         brd_oom_report("malloc", "brd_doc.insert_range.pieces",
                        (size_t)n * sizeof *pieces, NULL);
@@ -1243,7 +1262,7 @@ static bool insert_range_content(BrdDoc *doc, int row, uint32_t col,
      * lines array — no BrdLine pointer is held across this loop). */
     BrdGap **gaps = NULL;
     if (n > 1) {
-        gaps = (BrdGap **)calloc(n - 1, sizeof *gaps);
+        gaps = (BrdGap **)brd_calloc(n - 1, sizeof *gaps);
         if (!gaps) {
             brd_oom_report("malloc", "brd_doc.insert_range.gaps",
                            (size_t)(n - 1) * sizeof *gaps, NULL);
@@ -1357,6 +1376,7 @@ bool brd_doc_delete_range(BrdDoc *doc, int r0, int c0, int r1, int c1,
     uint8_t *blob = NULL;
     uint32_t blen = 0;
     if (!blob_build(doc, r0, c0, r1, c1, &blob, &blen)) return false;
+    if (!brd_history_reserve(&doc->hist, 1)) { free(blob); return false; }
     if (!delete_range_content(doc, r0, c0, r1, c1)) {
         free(blob);
         return false;
@@ -1382,6 +1402,7 @@ bool brd_doc_insert_block(BrdDoc *doc, int row, uint32_t col,
 {
     *ei = (BrdEditInfo){ .row = row, .col = (int)col,
                          .delta_rows = 0, .delta_cols = 0 };
+    if (!brd_history_reserve(&doc->hist, 1)) return false;
     int rows = 0, end_col = 0;
     if (!insert_range_content(doc, row, col, blob, blob_len, &rows, &end_col))
         return false;
@@ -1411,8 +1432,10 @@ bool brd_doc_indent_range(BrdDoc *doc, int r0, int r1, bool outdent,
     if (r1 >= doc->line_count) r1 = doc->line_count - 1;
     if (r0 > r1) return false;
 
+    if (!brd_history_reserve(&doc->hist, 1)) return false;
+
     int n = r1 - r0 + 1;
-    BrdGap **gaps = (BrdGap **)calloc((size_t)n, sizeof(*gaps));
+    BrdGap **gaps = (BrdGap **)brd_calloc((size_t)n, sizeof(*gaps));
     if (!gaps) {
         brd_oom_report("calloc", "brd_doc.indent.gaps",
                        (size_t)n * sizeof(*gaps), NULL);
@@ -1424,7 +1447,7 @@ bool brd_doc_indent_range(BrdDoc *doc, int r0, int r1, bool outdent,
     uint32_t payload_len = 0;
 
     if (outdent) {
-        removed = (uint8_t *)calloc((size_t)n, 1);
+        removed = (uint8_t *)brd_calloc((size_t)n, 1);
         if (!removed) {
             brd_oom_report("calloc", "brd_doc.indent.removed", (size_t)n, NULL);
             free(gaps);
@@ -1453,7 +1476,7 @@ bool brd_doc_indent_range(BrdDoc *doc, int r0, int r1, bool outdent,
         }
 
         payload_len = (uint32_t)(2 * n) + total;
-        payload = (uint8_t *)malloc(payload_len);
+        payload = (uint8_t *)brd_malloc(payload_len);
         if (!payload) {
             brd_oom_report("malloc", "brd_doc.indent.payload", payload_len, NULL);
             free(removed);
@@ -1490,7 +1513,7 @@ bool brd_doc_indent_range(BrdDoc *doc, int r0, int r1, bool outdent,
          * allocates there and can move them. Clean lines point into the
          * file's malloc'd raw buffer and need no copy. */
         if ((brd_doc_line(doc, r)->flags & BRD_LF_ACTIVE) && src_len) {
-            tmp = (uint8_t *)malloc(src_len);
+            tmp = (uint8_t *)brd_malloc(src_len);
             if (!tmp) {
                 brd_oom_report("malloc", "brd_doc.indent.src", src_len, NULL);
                 ok = false;
@@ -1577,6 +1600,7 @@ void brd_doc_enter(BrdDoc *doc, int row, int col,
     *new_row = row;
     *new_col = col;
 
+    if (!brd_history_reserve(&doc->hist, 1)) return;
     if (!split_line_at(doc, row, col, doc->paste_eol)) return;
     doc->content_version++;
     cells_bump(doc, row, 0);
@@ -1638,7 +1662,7 @@ static uint8_t *payload_copy(const BrdUndoOp *op, uint32_t *out_len)
 {
     *out_len = op->text_len;
     if (!op->text_len || !op->text_handle) return NULL;
-    uint8_t *buf = (uint8_t *)malloc(op->text_len);
+    uint8_t *buf = (uint8_t *)brd_malloc(op->text_len);
     if (!buf)
         brd_oom_report("malloc", "brd_doc.undo.payload_copy", op->text_len, NULL);
     else
@@ -1754,41 +1778,41 @@ bool brd_doc_undo(BrdDoc *doc, BrdEditInfo *ei, int *new_row, int *new_col,
         int n = op.row1 - op.row + 1;
         uint32_t plen = 0;
         uint8_t *txt = payload_copy(&op, &plen);
-        bool ok = true;
+        if (!op.prefix_insert && (!txt || plen < (uint32_t)(2 * n))) {
+            free(txt);
+            brd_history_undo_restore(&doc->hist);
+            return false;
+        }
+        /* activate every row before the first change: gap creation is the
+         * only fallible step and it must not interrupt a half-applied run */
+        for (int r = op.row; r <= op.row1; r++) {
+            if (!activate_line(doc, r)) {
+                free(txt);
+                brd_history_undo_restore(&doc->hist);
+                return false;
+            }
+        }
 
         if (op.prefix_insert) {
             for (int r = op.row; r <= op.row1; r++) {
-                if (!activate_line(doc, r)) { ok = false; break; }
                 BrdLine *line = brd_doc_line(doc, r);
                 brd_gap_delete(line->gap, 0, 1);
                 brd_gap_shrink(doc->pool, line->gap);
                 touch_active_line(brd_doc_line(doc, r));
             }
         } else {
-            if (!txt || plen < (uint32_t)(2 * n)) {
-                ok = false;
-            }
             uint32_t pos = (uint32_t)(2 * n);
-            for (int i = 0; ok && i < n; i++) {
+            for (int i = 0; i < n; i++) {
                 uint8_t cnt = txt[i];
                 if (cnt) {
                     int r = op.row + i;
-                    if (!activate_line(doc, r)) { ok = false; break; }
                     BrdLine *line = brd_doc_line(doc, r);
-                    if (!brd_gap_insert_bytes(doc->pool, line->gap, 0,
-                                              txt + pos, cnt)) {
-                        ok = false;
-                        break;
-                    }
+                    brd_gap_insert_bytes(doc->pool, line->gap, 0,
+                                         txt + pos, cnt);
                     touch_active_line(brd_doc_line(doc, r));
                 }
                 pos += cnt;
             }
-        }
-        if (!ok) {
-            free(txt);
-            brd_history_undo_restore(&doc->hist);
-            return false;
         }
 
         doc->content_version++;
@@ -1811,7 +1835,18 @@ bool brd_doc_undo(BrdDoc *doc, BrdEditInfo *ei, int *new_row, int *new_col,
         return true;
     }
 
+    uint32_t plen = 0;
+    uint8_t *txt = payload_copy(&op, &plen);
+    bool inserts = op.type == BRD_OP_DELETE_FWD || op.type == BRD_OP_DELETE_BACK;
+    if (op.text_len && !txt) {
+        /* without the payload neither the text nor its escape count can be
+         * restored: keep the op, leave the document alone */
+        brd_history_undo_restore(&doc->hist);
+        return false;
+    }
+
     if (!activate_line(doc, op.row)) {
+        free(txt);
         brd_history_undo_restore(&doc->hist);
         return false;
     }
@@ -1820,9 +1855,6 @@ bool brd_doc_undo(BrdDoc *doc, BrdEditInfo *ei, int *new_row, int *new_col,
     uint32_t edit_cell = brd_grid_cell_of_col(doc, op.row, (uint32_t)op.col);
 
     BrdLine *line = brd_doc_line(doc, op.row);
-    uint32_t plen = 0;
-    uint8_t *txt = payload_copy(&op, &plen);
-    bool inserts = op.type == BRD_OP_DELETE_FWD || op.type == BRD_OP_DELETE_BACK;
 
     switch (op.type) {
     case BRD_OP_INSERT:
@@ -1977,37 +2009,39 @@ bool brd_doc_redo(BrdDoc *doc, BrdEditInfo *ei, int *new_row, int *new_col,
         int n = op.row1 - op.row + 1;
         uint32_t plen = 0;
         uint8_t *txt = payload_copy(&op, &plen);
-        bool ok = true;
+        if (!op.prefix_insert && (!txt || plen < (uint32_t)(2 * n))) {
+            free(txt);
+            brd_history_redo_restore(&doc->hist);
+            return false;
+        }
+        /* activate every row before the first change: gap creation is the
+         * only fallible step and it must not interrupt a half-applied run */
+        for (int r = op.row; r <= op.row1; r++) {
+            if (!activate_line(doc, r)) {
+                free(txt);
+                brd_history_redo_restore(&doc->hist);
+                return false;
+            }
+        }
 
         if (op.prefix_insert) {
             for (int r = op.row; r <= op.row1; r++) {
-                if (!activate_line(doc, r)) { ok = false; break; }
                 BrdLine *line = brd_doc_line(doc, r);
-                if (!brd_gap_insert_bytes(doc->pool, line->gap, 0,
-                                          (const uint8_t *)"\t", 1)) {
-                    ok = false;
-                    break;
-                }
+                brd_gap_insert_bytes(doc->pool, line->gap, 0,
+                                     (const uint8_t *)"\t", 1);
                 touch_active_line(brd_doc_line(doc, r));
             }
         } else {
-            if (!txt || plen < (uint32_t)(2 * n)) ok = false;
-            for (int i = 0; ok && i < n; i++) {
+            for (int i = 0; i < n; i++) {
                 uint8_t cnt = txt[i];
                 if (cnt) {
                     int r = op.row + i;
-                    if (!activate_line(doc, r)) { ok = false; break; }
                     BrdLine *line = brd_doc_line(doc, r);
                     brd_gap_delete(line->gap, 0, cnt);
                     brd_gap_shrink(doc->pool, line->gap);
                     touch_active_line(brd_doc_line(doc, r));
                 }
             }
-        }
-        if (!ok) {
-            free(txt);
-            brd_history_redo_restore(&doc->hist);
-            return false;
         }
 
         doc->content_version++;
@@ -2031,7 +2065,18 @@ bool brd_doc_redo(BrdDoc *doc, BrdEditInfo *ei, int *new_row, int *new_col,
         return true;
     }
 
+    uint32_t plen = 0;
+    uint8_t *txt = payload_copy(&op, &plen);
+    bool inserts = op.type == BRD_OP_INSERT;
+    if (op.text_len && !txt) {
+        /* without the payload neither the text nor its escape count can be
+         * replayed: keep the op, leave the document alone */
+        brd_history_redo_restore(&doc->hist);
+        return false;
+    }
+
     if (!activate_line(doc, op.row)) {
+        free(txt);
         brd_history_redo_restore(&doc->hist);
         return false;
     }
@@ -2040,9 +2085,6 @@ bool brd_doc_redo(BrdDoc *doc, BrdEditInfo *ei, int *new_row, int *new_col,
     uint32_t edit_cell = brd_grid_cell_of_col(doc, op.row, (uint32_t)op.col);
 
     BrdLine *line = brd_doc_line(doc, op.row);
-    uint32_t plen = 0;
-    uint8_t *txt = payload_copy(&op, &plen);
-    bool inserts = op.type == BRD_OP_INSERT;
 
     switch (op.type) {
     case BRD_OP_INSERT:
@@ -2126,7 +2168,7 @@ uint8_t *brd_doc_get_text_range(BrdDoc *doc,
         if (r < r1) total += eol_units((BrdEol)brd_doc_line(doc, r)->eol);
     }
 
-    uint8_t *buf = (uint8_t *)malloc(total ? total : 1);
+    uint8_t *buf = (uint8_t *)brd_malloc(total ? total : 1);
     if (!buf) {
         brd_oom_report("malloc", "brd_doc.get_text_range", total ? total : 1, NULL);
         return NULL;

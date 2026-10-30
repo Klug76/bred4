@@ -15,8 +15,9 @@
  *                    itself aborts right after the report: callers never
  *                    see a failure, no graceful path exists.
  *         "malloc" — the C heap ran out (control structs, temp buffers).
- *                    The caller returns a graceful NULL / partial-op
- *                    failure; the report is informational.
+ *                    The caller returns a graceful NULL; an edit refuses
+ *                    the whole operation and leaves the document untouched
+ *                    (brd_doc.h), so the report is informational.
  * site:   name of the failing allocation; bytes: requested size (0 when
  *         not applicable, e.g. slot exhaustion); detail: extra formatted
  *         info or NULL.
