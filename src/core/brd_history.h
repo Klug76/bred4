@@ -84,11 +84,11 @@ typedef enum {
     BRD_OP_DELETE_FWD  = 1,
     BRD_OP_DELETE_BACK = 2,
     BRD_OP_ENTER       = 3,   /* line split. text_len == 0 — never
-                               * coalesced; undo/redo re-run split/merge
-                               * from (row, col) alone. */
+                               * coalesced; undo re-merges, redo re-splits
+                               * with the recorded head_eol. */
     BRD_OP_MERGE       = 4,   /* line merge. text_len == 0. Mirror of
                                * ENTER: undo re-splits using (row, col,
-                               * merge_head_eol); redo re-merges. */
+                               * head_eol); redo re-merges. */
     BRD_OP_DELETE_RANGE = 5,  /* bulk delete of a stream range (possibly
                                * many lines). text_len = blob payload;
                                * undo re-inserts it, redo re-deletes. */
@@ -114,10 +114,11 @@ typedef struct {
     int        caret_row_before, caret_col_before;
     int        caret_row_after,  caret_col_after;
     bool       sealed;               /* next push starts a new group     */
-    BrdEol     merge_head_eol;       /* BRD_OP_MERGE only: the head's EOL
-                                       * before the merge — the one value
-                                       * split_line_at cannot recover
-                                       * from current state. */
+    BrdEol     head_eol;             /* BRD_OP_MERGE: the head's EOL before
+                                       * the merge; BRD_OP_ENTER: the EOL the
+                                       * split applied. The one value
+                                       * split_line_at cannot recover from
+                                       * current state. */
     bool       group_start;          /* first op of an explicit group (or
                                        * a standalone 1-op group); undo
                                        * stops popping right after it. */
@@ -186,6 +187,13 @@ bool brd_history_push(FloPool     *pool,
 
 bool brd_history_push_merge(FloPool *pool, BrdHistory *h,
                              int row, int col, BrdEol restore_head_eol,
+                             int caret_rb, int caret_cb,
+                             int caret_ra, int caret_ca);
+
+/* BRD_OP_ENTER with the EOL the split applied: redo re-applies that value
+ * even after doc->paste_eol has changed (Save As EOL override, reload). */
+bool brd_history_push_enter(FloPool *pool, BrdHistory *h,
+                             int row, int col, BrdEol head_eol,
                              int caret_rb, int caret_cb,
                              int caret_ra, int caret_ca);
 

@@ -296,7 +296,7 @@ uint32_t brd_grid_line_cells(BrdDoc *doc, int row)
 
 void brd_grid_note_edit(BrdDoc *doc, int row, uint32_t edit_byte,
                         uint32_t old_len, uint32_t new_len,
-                        int64_t delta_cells)
+                        int64_t delta_cells, uint32_t stable_byte)
 {
     if (row < 0 || row >= doc->line_count) return;
     BrdLine *line = brd_doc_line(doc, row);
@@ -322,7 +322,8 @@ void brd_grid_note_edit(BrdDoc *doc, int row, uint32_t edit_byte,
             d->marks[keep++] = d->marks[i];
             continue;
         }
-        if (b < old_end) continue;   /* inside the removed bytes */
+        if (b < old_end) continue;      /* inside the replaced bytes */
+        if (b < stable_byte) continue;  /* tab stops: shift not uniform yet */
         int64_t nb = (int64_t)b + delta_byte;
         int64_t nc = (int64_t)d->marks[i].cell + delta_cells;
         if (nb < 0 || nc < 0) continue;

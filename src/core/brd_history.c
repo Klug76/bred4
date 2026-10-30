@@ -169,7 +169,7 @@ bool brd_history_push(FloPool     *pool,
     op->caret_row_after   = caret_ra;
     op->caret_col_after   = caret_ca;
     op->text_handle       = NULL;
-    op->merge_head_eol    = BRD_EOL_NONE;
+    op->head_eol          = BRD_EOL_NONE;
     op->pre_sel           = (BrdOpSelSnap){0};
     op->post_sel          = (BrdOpSelSnap){0};
     op->row1              = row;
@@ -222,7 +222,19 @@ bool brd_history_push_merge(FloPool *pool, BrdHistory *h,
     if (!brd_history_push(pool, h, BRD_OP_MERGE, row, col,
                           NULL, 0, caret_rb, caret_cb, caret_ra, caret_ca))
         return false;
-    h->ops[h->pos - 1].merge_head_eol = restore_head_eol;
+    h->ops[h->pos - 1].head_eol = restore_head_eol;
+    return true;
+}
+
+bool brd_history_push_enter(FloPool *pool, BrdHistory *h,
+                             int row, int col, BrdEol head_eol,
+                             int caret_rb, int caret_cb,
+                             int caret_ra, int caret_ca)
+{
+    if (!brd_history_push(pool, h, BRD_OP_ENTER, row, col,
+                          NULL, 0, caret_rb, caret_cb, caret_ra, caret_ca))
+        return false;
+    h->ops[h->pos - 1].head_eol = head_eol;
     return true;
 }
 

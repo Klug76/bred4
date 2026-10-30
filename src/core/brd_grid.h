@@ -101,13 +101,15 @@ void brd_grid_slice(const BrdDeriv *d, uint32_t first, uint32_t span,
 uint32_t brd_grid_line_cells(BrdDoc *doc, int row);
 
 /* An edit replaced bytes [edit_byte, edit_byte+old_len) with new_len bytes
- * on `row`. Shifts the cached landmarks onto the new content (dropping the
- * ones inside the removed range) and invalidates the map entries, so the
- * next window rebuild seeds from a nearby landmark instead of rescanning
- * the whole prefix. `delta_cells` is the exact whole-line cell delta. */
+ * on `row`. Shifts the cached landmarks onto the new content and invalidates
+ * the map entries, so the next window rebuild seeds from a nearby landmark
+ * instead of rescanning the whole prefix. `delta_cells` is the exact
+ * whole-line cell delta, valid only from `stable_byte` on: before that point
+ * tab stops make the shift non-uniform, so those landmarks are dropped
+ * (UINT32_MAX = no uniform point at all). */
 void brd_grid_note_edit(BrdDoc *doc, int row, uint32_t edit_byte,
                         uint32_t old_len, uint32_t new_len,
-                        int64_t delta_cells);
+                        int64_t delta_cells, uint32_t stable_byte);
 
 /* Exact cell coordinate of a byte column. Walks clusters from the
  * nearest landmark at or before col (bounded by the mark spacing; from

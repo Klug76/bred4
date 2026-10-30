@@ -598,4 +598,64 @@ UTEST_F(GridFixture, LandmarksSeedLongLineJumps)
     brd_file_close(file);
 }
 
+/* Same walk as brd_grid_cell_of_col, without landmarks: the reference the
+ * landmark-seeded answer must match. */
+static uint32_t walk_cell_of_col(BrdDoc *doc, int row, uint32_t col)
+{
+    BrdLineBytes lb = brd_doc_line_bytes(doc, row);
+    uint32_t off = 0, cell = 0;
+    while (off < col) {
+        BrdCluster c;
+        if (!brd_cluster_next(lb.ptr, lb.len, off, BRD_TAB_SIZE, cell, &c))
+            break;
+        uint32_t step_start = cell;
+        off  += c.byte_len;
+        cell += c.cells;
+        if (off > col) return step_start;
+    }
+    return cell;
+}
+
+/* An edit before a tab makes the cell shift non-uniform: landmarks between
+ * the edit and the tab must be dropped, not moved by the final delta. */
+UTEST_F(GridFixture, EditBeforeTabDropsStaleLandmarks)
+{
+    const uint32_t pre = 40000;
+    uint32_t len = pre + 1 + 3;                 /* a^pre, TAB, "bbb" */
+    uint8_t *raw = (uint8_t *)malloc(len + 2);
+    ASSERT_TRUE(raw != NULL);
+    memset(raw, 'a', pre);
+    raw[pre] = '\t';
+    memcpy(raw + pre + 1, "bbb", 3);
+    raw[len] = 0;
+    raw[len + 1] = 0;
+    BrdFile *file = brd_file_from_mem(raw, len);
+    ASSERT_TRUE(file != NULL);
+    BrdDoc *doc = brd_doc_from_file(file, utest_fixture->pool);
+    ASSERT_TRUE(doc != NULL);
+
+    /* a window past the 32768-cell milestone records landmarks; a bare
+     * cell_of_col call does not create the deriv */
+    BrdDeriv *d = brd_grid_ensure_map(doc, 0, pre - 1000, 100);
+    ASSERT_TRUE(d != NULL);
+    ASSERT_TRUE(d->mark_count > 0);
+
+    /* one cell inserted before the tab: between edit and tab cells move by
+     * +1, after the tab the closing-up tab stop cancels it (delta 0) */
+    BrdEditInfo ei; int nr, nc;
+    brd_doc_insert_bytes(doc, 0, 10, (const uint8_t *)"q", 1, &ei, &nr, &nc);
+
+    /* between the landmark and the tab the local shift (+1) differs from
+     * the final delta (0); past the tab the tab stop absorbs the error, so
+     * only the pre-tab columns expose a stale landmark */
+    const uint32_t cols[] = { 33000, 35000, 39000 };
+    for (size_t i = 0; i < sizeof cols / sizeof cols[0]; i++) {
+        uint32_t want = walk_cell_of_col(doc, 0, cols[i]);
+        ASSERT_EQ(want, brd_grid_cell_of_col(doc, 0, cols[i]));
+    }
+
+    brd_doc_close(doc);
+    brd_file_close(file);
+}
+
 UTEST_MAIN();

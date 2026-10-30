@@ -170,6 +170,14 @@ static bool save_internal(BrdMru *m, bool merge)
     if (!settings_paths(dir, file, tmp)) return false;
 
     bool locked = mutex_acquire();
+    if (!locked) {
+        /* another instance holds the lock: an unlocked read-modify-write
+         * would drop its entries, so leave the file alone and retry on
+         * the next save */
+        win_log(WIN_LOG_WARN, "mru: lock not acquired, save skipped: %ls",
+                file);
+        return false;
+    }
 
     if (merge) {
         BrdMru disk;

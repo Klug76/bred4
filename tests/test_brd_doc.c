@@ -636,6 +636,34 @@ UTEST_F(DocFixture, EnterEolHeadGetsPasteEolTailKeepsOriginal)
     brd_file_close(f);
 }
 
+UTEST_F(DocFixture, RedoEnterKeepsRecordedEol)
+{
+    const uint8_t content[] = "ab\r\ncd";
+    BrdFile *f = make_file(content, sizeof content - 1);
+    BrdDoc  *doc = brd_doc_from_file(f, utest_fixture->pool);
+    ASSERT_TRUE(doc != NULL);
+    ASSERT_EQ((int)BRD_EOL_CRLF, (int)doc->paste_eol);
+
+    BrdEditInfo ei; int nr, nc;
+    brd_doc_enter(doc, 0, 1, &ei, &nr, &nc);
+    ASSERT_TRUE(line_eq(doc, 0, "a"));
+    ASSERT_TRUE(line_eq(doc, 1, "b"));
+    ASSERT_EQ((int)BRD_EOL_CRLF, (int)brd_doc_line(doc, 0)->eol);
+
+    /* a Save As EOL override after the split must not rewrite its redo */
+    doc->paste_eol = BRD_EOL_LF;
+    BrdEditInfo uei; int ur, uc;
+    ASSERT_TRUE(brd_doc_undo(doc, &uei, &ur, &uc, NULL, NULL, NULL));
+    ASSERT_TRUE(line_eq(doc, 0, "ab"));
+    ASSERT_TRUE(brd_doc_redo(doc, &uei, &ur, &uc, NULL, NULL, NULL));
+    ASSERT_TRUE(line_eq(doc, 0, "a"));
+    ASSERT_TRUE(line_eq(doc, 1, "b"));
+    ASSERT_EQ((int)BRD_EOL_CRLF, (int)brd_doc_line(doc, 0)->eol);
+
+    brd_doc_close(doc);
+    brd_file_close(f);
+}
+
 /* ══════════════════════════════════════════════════════════════════════
  * Backspace / Delete — line merge
  * ══════════════════════════════════════════════════════════════════════ */

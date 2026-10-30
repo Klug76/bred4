@@ -1420,22 +1420,31 @@ uint8_t *win_edit_fake_clipboard_copy(uint32_t *out_len)
     return copy;
 }
 
-static void copy_selection(EditState *st, bool cut)
+/* Copies the stream selection to the clipboard. True when the text really
+ * reached the buffer (or there was nothing to copy), so a cut can delete
+ * the selection only after the copy succeeded. */
+static bool copy_selection(EditState *st, bool cut)
 {
     BrdDoc *doc = st->view.doc;
-    if (!doc || !st->view.has_selection) return;
+    if (!doc || !st->view.has_selection) return false;
     if (st->view.sel_mode != BRD_SEL_STREAM) {
         /* block operations are M7 (T12) — say so instead of a silent
          * no-op */
         win_toast_show(L"Block selection: copy/cut arrive in M7.");
-        return;
+        return false;
     }
+    if (st->view.sel_row0 == st->view.sel_row1
+        && st->view.sel_col0 == st->view.sel_col1)
+        return true;   /* empty selection: nothing to copy or lose */
 
     uint32_t len = 0;
     uint8_t *bytes = brd_doc_get_text_range(doc,
         st->view.sel_row0, st->view.sel_col0,
         st->view.sel_row1, st->view.sel_col1, &len);
-    if (!bytes) return;
+    if (!bytes) {
+        win_log(WIN_LOG_ERROR, "clipboard: cannot read the selection");
+        return false;
+    }
 
     if (g_clip_fake) {
         free(g_clip_fake_text);
@@ -1443,58 +1452,77 @@ static void copy_selection(EditState *st, bool cut)
         g_clip_fake_len  = 0;
         if (len) {
             g_clip_fake_text = (uint8_t *)malloc((size_t)len);
-            if (g_clip_fake_text) {
-                memcpy(g_clip_fake_text, bytes, (size_t)len);
-                g_clip_fake_len = len;
+            if (!g_clip_fake_text) {
+                brd_oom_report("malloc", "win_edit.copy.fake", len, NULL);
+                free(bytes);
+                return false;
             }
+            memcpy(g_clip_fake_text, bytes, (size_t)len);
+            g_clip_fake_len = len;
         }
         free(bytes);
-        return;
+        return true;
     }
 
     size_t units = clip_units_of(bytes, len, NULL);
     HGLOBAL g = GlobalAlloc(GMEM_MOVEABLE, (units + 1) * sizeof(WCHAR));
-    if (g) {
-        WCHAR *w = (WCHAR *)GlobalLock(g);
-        if (w) {
-            size_t n = clip_units_of(bytes, len, w);
-            w[n] = 0;
-            char prev[200];
-            clip_preview(w, n, prev);
-            GlobalUnlock(g);
-            if (OpenClipboard(st->self)) {
-                EmptyClipboard();
-                bool placed = SetClipboardData(CF_UNICODETEXT, g) != NULL;
-                if (!placed) GlobalFree(g);
-                CloseClipboard();
-                if (placed && !st->headless) {
-                    char sbuf[160];
-                    win_log(WIN_LOG_INFO,
-                            "clipboard: %s %Iu chars%s: \"%s\"",
-                            cut ? "cut" : "copy", n,
-                            pos_suffix(st, sbuf, sizeof sbuf), prev);
-                }
-            } else {
-                GlobalFree(g);
-            }
-        } else {
-            GlobalFree(g);
-        }
-    } else {
+    if (!g) {
         brd_oom_report("malloc", "win_edit.copy.GlobalAlloc",
                        (units + 1) * sizeof(WCHAR), NULL);
+        free(bytes);
+        return false;
+    }
+    WCHAR *w = (WCHAR *)GlobalLock(g);
+    if (!w) {
+        win_log(WIN_LOG_ERROR, "clipboard: GlobalLock failed (err %lu)",
+                GetLastError());
+        GlobalFree(g);
+        free(bytes);
+        return false;
+    }
+    size_t n = clip_units_of(bytes, len, w);
+    w[n] = 0;
+    char prev[200];
+    clip_preview(w, n, prev);
+    GlobalUnlock(g);
+    if (!OpenClipboard(st->self)) {
+        win_log(WIN_LOG_ERROR, "clipboard: open failed (err %lu)",
+                GetLastError());
+        GlobalFree(g);
+        free(bytes);
+        return false;
+    }
+    EmptyClipboard();
+    bool placed = SetClipboardData(CF_UNICODETEXT, g) != NULL;
+    if (!placed) {
+        win_log(WIN_LOG_ERROR, "clipboard: SetClipboardData failed (err %lu)",
+                GetLastError());
+        GlobalFree(g);
+    }
+    CloseClipboard();
+    if (placed && !st->headless) {
+        char sbuf[160];
+        win_log(WIN_LOG_INFO, "clipboard: %s %Iu chars%s: \"%s\"",
+                cut ? "cut" : "copy", n,
+                pos_suffix(st, sbuf, sizeof sbuf), prev);
     }
     free(bytes);
+    return placed;
 }
 
 static void cmd_copy(EditState *st, bool cut)
 {
-    copy_selection(st, cut);
-    if (cut && st->view.has_selection
-        && st->view.sel_mode == BRD_SEL_STREAM) {
-        delete_selection(st);
-        after_edit(st, st->view.caret_row, st->view.caret_col);
+    bool stream_sel = st->view.has_selection
+                   && st->view.sel_mode == BRD_SEL_STREAM;
+    if (!copy_selection(st, cut)) {
+        if (stream_sel)
+            win_toast_show(L"Clipboard unavailable: the selection was not "
+                           L"copied.");
+        return;
     }
+    if (!cut || !stream_sel) return;
+    delete_selection(st);
+    after_edit(st, st->view.caret_row, st->view.caret_col);
 }
 
 /* ── paste: source, segmentation, blob ─────────────────────────────── */

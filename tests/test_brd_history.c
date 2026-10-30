@@ -332,7 +332,23 @@ UTEST_F(HistFixture, PushMergeStashesRestoreEol)
     ASSERT_EQ((int)BRD_OP_MERGE, (int)op.type);
     ASSERT_EQ(2, op.row);
     ASSERT_EQ(7, op.col);
-    ASSERT_EQ((int)BRD_EOL_CRLF, (int)op.merge_head_eol);
+    ASSERT_EQ((int)BRD_EOL_CRLF, (int)op.head_eol);
+    ASSERT_EQ(0u, op.text_len);
+}
+
+UTEST_F(HistFixture, PushEnterStashesEol)
+{
+    BrdHistory *h = &utest_fixture->hist;
+    bool ok = brd_history_push_enter(utest_fixture->pool, h,
+                                     4, 2, BRD_EOL_LF,
+                                     4, 2, 5, 0);
+    ASSERT_TRUE(ok);
+    ASSERT_EQ(1, h->pos);
+
+    BrdUndoOp op;
+    ASSERT_TRUE(brd_history_undo(h, &op));
+    ASSERT_EQ((int)BRD_OP_ENTER, (int)op.type);
+    ASSERT_EQ((int)BRD_EOL_LF, (int)op.head_eol);
     ASSERT_EQ(0u, op.text_len);
 }
 
@@ -347,7 +363,7 @@ UTEST_F(HistFixture, MergeEolDoesNotLeakIntoOtherOps)
 
     BrdUndoOp insert_op;
     ASSERT_TRUE(brd_history_undo(h, &insert_op));
-    ASSERT_EQ((int)BRD_EOL_NONE, (int)insert_op.merge_head_eol);
+    ASSERT_EQ((int)BRD_EOL_NONE, (int)insert_op.head_eol);
 }
 
 /* ── explicit groups ─────────────────────────────────────────────────── */

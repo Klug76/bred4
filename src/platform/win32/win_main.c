@@ -719,12 +719,21 @@ static void app_close_request(void)
 static void doc_new(void)
 {
     mru_capture_view();
+
+    /* create first: on failure the current document, panes and recovery
+     * tracker stay untouched (they used to be freed before this call) */
+    BrdDoc *nd = brd_doc_new(g_pool);
+    if (!nd) {
+        win_log(WIN_LOG_ERROR, "new doc: create failed");
+        win_toast_show(L"Cannot create a new document: out of memory.");
+        return;
+    }
+
     recovery_forget();
     free_doc();
     flo_squeeze(g_pool);
     g_file = NULL;
-    g_doc = brd_doc_new(g_pool);
-    if (!g_doc) return;
+    g_doc = nd;
     panes_set_doc(g_doc);
     meta_after_new();
     win_log(WIN_LOG_INFO, "new doc: UTF-8, no BOM, CRLF");
