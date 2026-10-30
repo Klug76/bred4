@@ -1763,6 +1763,46 @@ UTEST_F(DocFixture, InsertBlockBulkAndSingleStepUndo)
     brd_file_close(f);
 }
 
+UTEST_F(DocFixture, InsertBlockEmptyPieceUndoIsNoOp)
+{
+    BrdFile *f = make_file((const uint8_t *)"head", 4);
+    ASSERT_TRUE(f != NULL);
+    BrdDoc *doc = brd_doc_from_file(f, utest_fixture->pool);
+    ASSERT_TRUE(doc != NULL);
+
+    /* a real edit first: the zero-length bulk insert must not shadow it */
+    BrdEditInfo ei;
+    int nr = 0, nc = 0;
+    brd_doc_insert_bytes(doc, 0, 2, (const uint8_t *)"Z", 1, &ei, &nr, &nc);
+    brd_doc_undo_seal(doc);
+
+    const char *empty[] = { "" };
+    uint32_t blen = 0;
+    uint8_t *blob = make_blob(empty, 1, BRD_EOL_LF, &blen);
+    ASSERT_TRUE(blob != NULL);
+    ASSERT_TRUE(brd_doc_insert_block(doc, 0, 3, blob, blen, &ei, &nr, &nc));
+    ASSERT_TRUE(line_eq(doc, 0, "heZad"));
+    free(blob);
+
+    /* the empty insert is consumed as a no-op; the undo behind it stays
+     * reachable instead of becoming a barrier */
+    BrdEditInfo uei;
+    int ur = 0, uc = 0;
+    ASSERT_TRUE(brd_doc_undo(doc, &uei, &ur, &uc, NULL, NULL, NULL));
+    ASSERT_TRUE(line_eq(doc, 0, "heZad"));
+    ASSERT_TRUE(brd_doc_undo(doc, &uei, &ur, &uc, NULL, NULL, NULL));
+    ASSERT_TRUE(line_eq(doc, 0, "head"));
+    ASSERT_FALSE(brd_doc_undo(doc, &uei, &ur, &uc, NULL, NULL, NULL));
+
+    ASSERT_TRUE(brd_doc_redo(doc, &uei, &ur, &uc, NULL, NULL, NULL));
+    ASSERT_TRUE(line_eq(doc, 0, "heZad"));
+    ASSERT_TRUE(brd_doc_redo(doc, &uei, &ur, &uc, NULL, NULL, NULL));
+    ASSERT_TRUE(line_eq(doc, 0, "heZad"));
+
+    brd_doc_close(doc);
+    brd_file_close(f);
+}
+
 UTEST_F(DocFixture, InsertBlockMegaLineOneUndoStep)
 {
     const uint32_t MEGA = 1000u * 1000u;

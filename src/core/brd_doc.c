@@ -1073,7 +1073,7 @@ static bool delete_range_content(BrdDoc *doc, int r0, uint32_t c0,
                                  int r1, uint32_t c1)
 {
     if (r0 < 0 || r1 < r0 || r1 >= doc->line_count) return false;
-    if (r0 == r1 && c1 <= c0) return false;
+    if (r0 == r1 && c1 <= c0) return true;   /* empty range: no op */
     if (!activate_line(doc, r0)) return false;
     if (!activate_line(doc, r1)) return false;
 

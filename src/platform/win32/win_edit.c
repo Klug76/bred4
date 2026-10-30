@@ -1659,16 +1659,26 @@ static void cmd_paste(EditState *st)
     uint32_t n = 0;
     if (!paste_source_bytes(st, &bytes, &n)) return;
 
-    uint32_t nseg = paste_segments(bytes, n, NULL);
-    struct PasteSeg *seg =
-        (struct PasteSeg *)malloc((size_t)nseg * sizeof *seg);
-    if (!seg) {
-        brd_oom_report("malloc", "win_edit.paste.segments",
-                       (size_t)nseg * sizeof *seg, NULL);
+    /* An empty clip with nothing selected has nothing to paste; a bulk
+     * insert of zero bytes would leave a zero-length undo op behind. */
+    if (n == 0 && !v->has_selection) {
         free(bytes);
         return;
     }
-    paste_segments(bytes, n, seg);
+
+    uint32_t nseg = 0;
+    struct PasteSeg *seg = NULL;
+    if (n > 0) {
+        nseg = paste_segments(bytes, n, NULL);
+        seg = (struct PasteSeg *)malloc((size_t)nseg * sizeof *seg);
+        if (!seg) {
+            brd_oom_report("malloc", "win_edit.paste.segments",
+                           (size_t)nseg * sizeof *seg, NULL);
+            free(bytes);
+            return;
+        }
+        paste_segments(bytes, n, seg);
+    }
 
     BrdOpSelSnap pre = sel_snap_of(st);   /* before drop_block */
     drop_block(st);
@@ -1680,26 +1690,28 @@ static void cmd_paste(EditState *st)
     else         sr0 = row, sc0 = col, sr1 = row, sc1 = col;
 
     BrdEditInfo ei;
-    int nr = row, nc = col;
+    int nr, nc;
     brd_doc_begin_group_range(doc, sr0, sc0, sr1, sc1, true, &pre);
     if (had_sel) delete_selection_ops(st);
     row = v->caret_row;
     col = v->caret_col;
+    nr = row;
+    nc = col;
 
     /* One bulk insert op: a split per clip line copied the whole remaining
      * tail of a huge line into a fresh pool block every time (a 26 KB
      * paste into a 2.3 MB line was enough to exhaust the pool). */
-    uint32_t blob_len = 0;
-    uint8_t *blob = paste_blob_build(seg, nseg, bytes, doc->paste_eol,
-                                     &blob_len);
     bool inserted = false;
-    if (blob) {
-        inserted = brd_doc_insert_block(doc, row, (uint32_t)col, blob,
-                                        blob_len, &ei, &nr, &nc);
-        if (!inserted) nr = row, nc = col;
-        free(blob);
-    } else {
-        nr = row, nc = col;
+    if (n > 0) {
+        uint32_t blob_len = 0;
+        uint8_t *blob = paste_blob_build(seg, nseg, bytes, doc->paste_eol,
+                                         &blob_len);
+        if (blob) {
+            inserted = brd_doc_insert_block(doc, row, (uint32_t)col, blob,
+                                            blob_len, &ei, &nr, &nc);
+            if (!inserted) nr = row, nc = col;
+            free(blob);
+        }
     }
     brd_doc_end_group(doc);
 

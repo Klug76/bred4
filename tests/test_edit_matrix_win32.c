@@ -705,6 +705,8 @@ static const Case k_clipboard[] = {
       EXP(1,1), UNDO_OK },
     { .name="paste-empty", .doc="abc", NO_SEL(0,1), .kind=IN_CMD,
       .cmd=BRED4CMD_PASTE, .clip="", EXP(0,1) },
+    { .name="paste-empty-sel", .doc="abc", SEL(0,1,0,2), .kind=IN_CMD,
+      .cmd=BRED4CMD_PASTE, .clip="", .expect_doc="ac", EXP(0,1), UNDO_OK },
     { .name="paste-over-2line", .doc=D3, SEL(0,1,1,2), .kind=IN_CMD,
       .cmd=BRED4CMD_PASTE, .clip="XY", .expect_doc="aXYf\r\nghi",
       EXP(0,3), UNDO_OK },

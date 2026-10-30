@@ -51,3 +51,13 @@
 **Проверки.** Debug `/W4`: новых предупреждений нет (остаётся предсуществующий C4457 `slot` в `win_edit_renderer_d2d.c:447`). `test_render_win32` — 40/40. Полный `ctest --output-on-failure -j1` — 29/29, 58.85 s; `test_edit_win32`, matrix, monkey, monkey split в нём зелёные.
 
 **Доки.** В `docs/notes/audit_2026-10-30.md` §1 и §2.2 переклассифицированы: константа не была активной (`winerror.h` подключается безусловно, `.obj` сравнивал с `8899000Ch`), реальные дефекты — литерал-ловушка в C-заголовке, отсутствие `InvalidateRect` и диагностики; поправлены строка в «Порядке работ» и пункт 3.5 о повторном release в PNG-пути, в приложение добавлено уточнение. SVN не трогался.
+
+## 2026-10-30 — пустая вставка: no-op вместо барьера undo (P0 1.5)
+
+**Причина.** Пустой `CF_UNICODETEXT` давал blob из одного пустого piece; `brd_doc_insert_block` писал `BRD_OP_INSERT_RANGE` (payload 9 б, `text_len > 0`), а undo вычислял диапазон `[col, col)` — `delete_range_content` возвращал `false` на раннем выходе `r0 == r1 && c1 <= c0`, и операция через `brd_history_undo_restore` возвращалась в стек: каждый следующий Ctrl+Z снова упирался в неё. Поверх выделения `delete_selection_ops` уже удалял текст, поэтому undo не возвращал и его — реальная потеря до перезапуска.
+
+**Фикс.** Platform (`win_edit.c`, `cmd_paste`): пустой клип без выделения — early return до `drop_block`/группы, никакой операции; пустой клип поверх выделения — только удаление (blob и `insert_block` при `n == 0` не строятся, курсор `nr/nc` берётся после удаления, а не из до-удалённого состояния). Core (`brd_doc.c`, `delete_range_content`): пустой диапазон — no-op `true`, как в публичном `brd_doc_delete_range`; так нулевая `BRD_OP_INSERT_RANGE` от любого вызывающего разбирается undo, redo её повторяет.
+
+**Тесты.** `test_brd_doc`: `InsertBlockEmptyPieceUndoIsNoOp` — реальная правка, затем пустой блок: undo разбирает пустой оп (док не меняется), следующий undo снимает правку, затем две redo. `test_edit_win32`: `PasteEmptyOverSelectionDeletesAndUndoes` (пустой клип поверх «b»: документ «ac», один undo возвращает «abc» и выделение 0,1–0,2) и `PasteEmptyWithoutSelectionKeepsUndoStack` (пустая вставка не съедает undo предыдущей вставки «X»). Матрица: кейс `paste-empty-sel` с `UNDO_OK`; старый `paste-empty` без выделения дефект не ловил — документ до и после совпадает.
+
+**Проверки.** Debug `/W4`: новых предупреждений нет (C4996/C4100 в `test_brd_doc.c` — прежние). `test_brd_doc` 80/80, `test_edit_win32` 113/113, `test_edit_matrix_win32` 9/9. Полный `ctest --output-on-failure -j1` — 29/29, 46.93 s. В `docs/notes/audit_2026-10-30.md` §2.5 дополнен фактическим фиксом и тестами. SVN не трогался.

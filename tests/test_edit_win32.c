@@ -799,6 +799,52 @@ UTEST(Edit, PasteMultiLineIsOneUndoStep)
     ASSERT_EQ(2, v.caret_col);
 }
 
+UTEST(Edit, PasteEmptyOverSelectionDeletesAndUndoes)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("abc");
+    fake_clip_utf8("");                         /* empty clip */
+    win_edit_debug_set_selection(g_edit, 0, 1, 0, 2);
+
+    exec(BRED4CMD_PASTE, false);
+    ASSERT_EQ(1, g_doc->line_count);
+    ASSERT_TRUE(line_is(0, "ac"));
+    BrdView v = cur_view();
+    ASSERT_EQ(0, v.caret_row);
+    ASSERT_EQ(1, v.caret_col);
+
+    /* the delete is one undoable step; the empty insert leaves no op
+     * behind that could block it */
+    exec(BRED4CMD_UNDO, false);
+    ASSERT_TRUE(line_is(0, "abc"));
+    v = cur_view();
+    ASSERT_TRUE(v.has_selection);
+    ASSERT_EQ(0, v.sel_row0);
+    ASSERT_EQ(1, v.sel_col0);
+    ASSERT_EQ(0, v.sel_row1);
+    ASSERT_EQ(2, v.sel_col1);
+}
+
+UTEST(Edit, PasteEmptyWithoutSelectionKeepsUndoStack)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("abc");
+
+    fake_clip_utf8("X");
+    exec(BRED4CMD_PASTE, false);
+    ASSERT_TRUE(line_is(0, "Xabc"));
+
+    fake_clip_utf8("");                         /* nothing to paste */
+    exec(BRED4CMD_PASTE, false);
+    ASSERT_TRUE(line_is(0, "Xabc"));
+
+    exec(BRED4CMD_UNDO, false);                 /* undoes the "X" paste */
+    ASSERT_TRUE(line_is(0, "abc"));
+    BrdView v = cur_view();
+    ASSERT_EQ(0, v.caret_row);
+    ASSERT_EQ(0, v.caret_col);
+}
+
 UTEST(Edit, SelectAllCoversTrailingEmptyLine)
 {
     ASSERT_TRUE(env_ensure());
