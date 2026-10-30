@@ -3434,13 +3434,8 @@ void win_edit_get_caret(HWND edit, int *out_line, int *out_col)
     if (st && st->view.doc) {
         row = st->view.caret_row;
         col = st->view.caret_col;
-        BrdLine *line = brd_doc_line(st->view.doc, row);
-        /* char column needs the whole map; skip windowed-only long
-         * lines (byte column is close enough there) */
-        if (line && line->raw_len <= BRD_GRID_LINE_LIMIT) {
-            BrdDeriv *d = brd_grid_ensure_map_whole(st->view.doc, row);
-            if (d) col = (int)brd_grid_char_col(d, (uint32_t)col);
-        }
+        BrdDeriv *d = brd_grid_ensure_map_whole(st->view.doc, row);
+        if (d) col = (int)brd_grid_char_col(d, (uint32_t)col);
     }
     *out_line = row + 1;
     *out_col  = col + 1;

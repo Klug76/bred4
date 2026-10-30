@@ -277,6 +277,42 @@ UTEST_F(GridFixture, long_line_window_reuse)
     ASSERT_EQ(108u, len);
 }
 
+UTEST_F(GridFixture, whole_map_only_within_line_limit)
+{
+    static char at_limit[BRD_GRID_LINE_LIMIT + 1];
+    memset(at_limit, 'x', BRD_GRID_LINE_LIMIT);
+    at_limit[BRD_GRID_LINE_LIMIT] = 0;
+    insert_line(utest_fixture->doc, at_limit);
+
+    BrdDeriv *d = brd_grid_ensure_map_whole(utest_fixture->doc, 0);
+    ASSERT_TRUE(d != NULL);
+    ASSERT_TRUE(d->whole);
+    ASSERT_EQ((uint32_t)BRD_GRID_LINE_LIMIT, d->count);
+}
+
+UTEST_F(GridFixture, long_line_whole_map_is_refused)
+{
+    static char long_line[20001];
+    memset(long_line, 'x', 20000);
+    long_line[20000] = 0;
+    insert_line(utest_fixture->doc, long_line);
+
+    BrdDeriv *w = brd_grid_ensure_map(utest_fixture->doc, 0, 15000, 100);
+    ASSERT_TRUE(w != NULL);
+    ASSERT_FALSE(w->whole);
+    uint32_t count = w->count;
+    uint32_t first_cell = w->clusters[0].first_cell;
+    ASSERT_GT(first_cell, 0u);
+    ASSERT_EQ(UINT32_MAX, brd_grid_char_col(w, 15000));
+
+    ASSERT_TRUE(brd_grid_ensure_map_whole(utest_fixture->doc, 0) == NULL);
+
+    BrdDeriv *again = brd_grid_ensure_map(utest_fixture->doc, 0, 15000, 100);
+    ASSERT_TRUE(again == w);          /* the renderer window is untouched */
+    ASSERT_EQ(count, again->count);
+    ASSERT_EQ(first_cell, again->clusters[0].first_cell);
+}
+
 UTEST_F(GridFixture, cell_of_col_beyond_map_window)
 {
     /* 30k bytes: a tab at byte 100 (+3 cells), a wide 世 at bytes 20000..2002

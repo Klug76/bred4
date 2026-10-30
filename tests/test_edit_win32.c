@@ -2431,6 +2431,64 @@ UTEST(Edit, RestoreViewAtCellKeepsVisualColumn)
     ASSERT_EQ(3, col);
 }
 
+UTEST(Edit, GetCaretByteColOnLoadedLongLine)
+{
+    ASSERT_TRUE(env_ensure());
+    static char long_line[10001];
+    memset(long_line, 'a', 10000);
+    long_line[10000] = 0;
+    open_text(long_line);
+
+    win_edit_debug_set_selection(g_edit, 0, 9000, 0, 9000);
+    int ln = 0, col = 0;
+    win_edit_get_caret(g_edit, &ln, &col);
+    ASSERT_EQ(1, ln);
+    ASSERT_EQ(9001, col);           /* byte column: the long-line fallback */
+}
+
+UTEST(Edit, GetCaretByteColOnPastedLongLine)
+{
+    ASSERT_TRUE(env_ensure());
+    static char clip[10001];
+    memset(clip, 'a', 10000);
+    clip[10000] = 0;
+    fake_clip_utf8(clip);
+    open_text("");
+
+    exec(BRED4CMD_PASTE, false);
+    fake_clip_utf8("");
+
+    BrdView v = cur_view();
+    ASSERT_EQ(0, v.caret_row);
+    ASSERT_EQ(10000, v.caret_col);
+    int ln = 0, col = 0;
+    win_edit_get_caret(g_edit, &ln, &col);
+    ASSERT_EQ(1, ln);
+    ASSERT_EQ(10001, col);          /* not the window's cluster count */
+}
+
+UTEST(Edit, GetCaretCharColAfterLongLineShrinks)
+{
+    ASSERT_TRUE(env_ensure());
+    static char long_line[10001];
+    memset(long_line, 'a', 10000);
+    long_line[10000] = 0;
+    open_text(long_line);
+
+    exec(BRED4CMD_SELECT_ALL, false);
+    fake_clip_utf8("\xCE\xB1\xCE\xB2\xCE\xB3");   /* alpha-beta-gamma: 3 clusters */
+    exec(BRED4CMD_PASTE, false);
+    fake_clip_utf8("");
+
+    BrdView v = cur_view();
+    ASSERT_EQ(0, v.caret_row);
+    ASSERT_EQ(6, v.caret_col);
+    int ln = 0, col = 0;
+    win_edit_get_caret(g_edit, &ln, &col);
+    ASSERT_EQ(1, ln);
+    ASSERT_EQ(4, col);              /* stale raw_len must not force bytes */
+}
+
 UTEST(Edit, ClipboardUnitsMapEscapesToFffd)
 {
     const uint8_t in[] = { 'A', 0xED, 0xB2, 0x80, '\r', '\n' };

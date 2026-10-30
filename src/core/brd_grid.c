@@ -234,7 +234,9 @@ BrdDeriv *brd_grid_ensure_map_seeded(BrdDoc *doc, int row, uint32_t first,
 
 BrdDeriv *brd_grid_ensure_map_whole(BrdDoc *doc, int row)
 {
-    return brd_grid_ensure_map(doc, row, 0, 0);
+    if (brd_doc_line_len(doc, row) > BRD_GRID_LINE_LIMIT) return NULL;
+    BrdDeriv *d = brd_grid_ensure_map(doc, row, 0, 0);
+    return (d && d->whole) ? d : NULL;
 }
 
 /* ── slicing ─────────────────────────────────────────────────────────── */
@@ -473,7 +475,8 @@ uint32_t brd_grid_col_step(const BrdSpan *spans, uint32_t count,
 
 uint32_t brd_grid_char_col(const BrdDeriv *d, uint32_t byte_col)
 {
-    if (!d || d->count == 0) return 0;
+    if (!d || !d->whole) return UINT32_MAX;
+    if (d->count == 0) return 0;
     uint32_t lo = 0, hi = d->count;
     while (lo < hi) {
         uint32_t mid = lo + (hi - lo) / 2;

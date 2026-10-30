@@ -88,6 +88,8 @@ BrdDeriv *brd_grid_ensure_map_seeded(BrdDoc *doc, int row, uint32_t first,
                                      uint32_t span, uint32_t seed_cell,
                                      uint32_t seed_byte);
 
+/* Whole-line cluster map, or NULL when the line is longer than
+ * BRD_GRID_LINE_LIMIT (its map is windowed) or allocation fails. */
 BrdDeriv *brd_grid_ensure_map_whole(BrdDoc *doc, int row);
 
 /* Slice: byte range of the clusters intersecting cells
@@ -142,7 +144,8 @@ uint32_t brd_grid_col_step(const BrdSpan *spans, uint32_t count,
                            uint32_t line_len, uint32_t col, int dir);
 
 /* Byte column (cluster boundary) -> cluster index ("character" column
- * as editors show it). Needs the whole-line map. */
+ * as editors show it). Requires a whole-line map: returns UINT32_MAX
+ * for a windowed map of a long line. */
 uint32_t brd_grid_char_col(const BrdDeriv *d, uint32_t byte_col);
 
 /* CELL -> start byte of the cluster containing it (inside a multi-cell
