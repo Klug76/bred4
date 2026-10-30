@@ -1,7 +1,10 @@
+#define _CRT_SECURE_NO_WARNINGS
 /* tests/monkey_common.c — see monkey_common.h. */
 #include "monkey_common.h"
 #include "test_vmem.h"
 #include "core/brd_grid.h"
+#include "core/brd_sesc.h"
+#include "core/brd_wrap.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -13,6 +16,8 @@ void monkey_seed(MonkeyEnv *m, uint32_t seed)
     memset(m, 0, sizeof(*m));
     m->rng      = seed;
     m->zoom_dir = 1;
+    m->trace    = getenv("BRED4_MONKEY_TRACE") != NULL;
+    m->validate = getenv("BRED4_MONKEY_VALIDATE") != NULL;
 }
 
 void monkey_free_doc(MonkeyEnv *m)
@@ -139,6 +144,18 @@ static void type_random_char(MonkeyEnv *m)
     }
 }
 
+static void resize_random(MonkeyEnv *m)
+{
+    HWND edit = edit_of(m);
+    RECT rc;
+    GetWindowRect(edit, &rc);
+    int h = (int)(rc.bottom - rc.top);
+    if (h < 80) h = 80;
+    int w = 200 + rnd_below(m, 1100);
+    MoveWindow(edit, 0, 0, w, h, TRUE);
+    SendMessageW(edit, WM_SIZE, 0, MAKELPARAM(w, h));
+}
+
 /* ── the op table (weights match the single-pane baseline) ──────────── */
 
 void monkey_op(MonkeyEnv *m)
@@ -160,6 +177,27 @@ void monkey_op(MonkeyEnv *m)
     };
 
     int roll = rnd_below(m, 100);
+    m->op_no++;
+    if (m->trace) {
+        BrdView v;
+        win_edit_debug_view(edit_of(m), &v);
+        uint32_t ww = 0;
+        uint64_t wr = 0;
+        int64_t cv = -1;
+        win_edit_debug_wrap(edit_of(m), &ww, &wr, &cv);
+        printf("op %u roll %d pane %d caret %d:%d sel %d %d:%d-%d:%d "
+               "lines %d wrap %d width %u total %llu line:",
+               m->op_no, roll, m->cur, v.caret_row, v.caret_col,
+               v.has_selection ? 1 : 0, v.sel_row0, v.sel_col0,
+               v.sel_row1, v.sel_col1, m->doc->line_count,
+               cv >= 0, ww, (unsigned long long)wr);
+        if (v.caret_row >= 0 && v.caret_row < m->doc->line_count) {
+            BrdLineBytes lb = brd_doc_line_bytes(m->doc, v.caret_row);
+            for (uint32_t k = 0; k < lb.len && k < 16; k++)
+                printf(" %02X", lb.ptr[k]);
+        }
+        printf("\n");
+    }
     if (roll < 24) {
         int n = 1 + rnd_below(m, 3);
         for (int i = 0; i < n; i++) type_random_char(m);
@@ -177,13 +215,17 @@ void monkey_op(MonkeyEnv *m)
     } else if (roll < 52) {
         exec(m, BRED4CMD_DELETE_LINE, false);
     } else if (roll < 64) {
-        if (rnd_below(m, 2))
-            exec(m, k_moves[rnd_below(m, (int)(sizeof(k_moves)
-                                                     / sizeof(k_moves[0])))],
-                 rnd_below(m, 4) == 0);
-        else
-            send_key(m, k_move_vks[rnd_below(m, (int)(sizeof(k_move_vks)
-                                                        / sizeof(k_move_vks[0])))]);
+        if (rnd_below(m, 2)) {
+            bool ext = rnd_below(m, 4) == 0;   /* MSVC arg order: right first */
+            int mi = rnd_below(m, (int)(sizeof(k_moves) / sizeof(k_moves[0])));
+            if (m->trace) printf("  move cmd %d extend %d\n", k_moves[mi], ext);
+            exec(m, k_moves[mi], ext);
+        } else {
+            int mi = rnd_below(m, (int)(sizeof(k_move_vks)
+                                        / sizeof(k_move_vks[0])));
+            if (m->trace) printf("  move key %u\n", k_move_vks[mi]);
+            send_key(m, k_move_vks[mi]);
+        }
     } else if (roll < 68) {
         click_at_cell(m, rnd_below(m, 30), (float)rnd_below(m, 100));
     } else if (roll < 71) {
@@ -208,11 +250,15 @@ void monkey_op(MonkeyEnv *m)
         exec(m, k_block_moves[rnd_below(m, (int)(sizeof(k_block_moves)
                                                        / sizeof(k_block_moves[0])))],
              true);
-    } else if (roll < 92) {
+    } else if (roll < 91) {
         exec(m, rnd_below(m, 2) ? BRED4CMD_COPY : BRED4CMD_CUT, false);
-    } else if (roll < 94 && m->clip_ok) {
+    } else if (roll < 92) {
+        exec(m, BRED4CMD_TOGGLE_WRAP, false);
+    } else if (roll < 93) {
+        resize_random(m);
+    } else if (roll < 95 && m->clip_ok) {
         exec(m, BRED4CMD_PASTE, false);
-    } else if (roll < 98) {
+    } else if (roll < 99) {
         static const WinEditCmd k_view_keys[] = {
             BRED4CMD_SCROLL_LINE_UP,    BRED4CMD_SCROLL_LINE_DOWN,
             BRED4CMD_SCROLL_CHAR_LEFT,  BRED4CMD_SCROLL_CHAR_RIGHT,
@@ -248,45 +294,116 @@ void monkey_show_sibling(MonkeyEnv *m)
 
 /* ── verification ───────────────────────────────────────────────────── */
 
+static bool invariant_fail(int *out_pane, int pane, const char *why)
+{
+    printf("monkey: invariant failed (pane %d): %s\n", pane, why);
+    *out_pane = pane;
+    return false;
+}
+
 bool monkey_invariants(MonkeyEnv *m, int *out_pane)
 {
     for (int i = 0; i < 2; i++) {
         if (!m->edit[i]) continue;
         BrdView v;
         win_edit_debug_view(m->edit[i], &v);
-        if (m->doc->line_count < 1)            { *out_pane = i; return false; }
-        if (v.caret_row < 0
-            || v.caret_row >= m->doc->line_count) { *out_pane = i; return false; }
+        if (m->doc->line_count < 1)
+            return invariant_fail(out_pane, i, "document has no lines");
+        if (v.caret_row < 0 || v.caret_row >= m->doc->line_count)
+            return invariant_fail(out_pane, i, "caret row outside the document");
         if (v.caret_col < 0
-            || v.caret_col > (int)brd_doc_line_len(m->doc, v.caret_row)) {
-            *out_pane = i;
-            return false;
-        }
+            || v.caret_col > (int)brd_doc_line_len(m->doc, v.caret_row))
+            return invariant_fail(out_pane, i, "caret column outside the line");
         if (v.has_selection
             && v.sel_mode != BRD_SEL_STREAM
-            && v.sel_mode != BRD_SEL_BLOCK)    { *out_pane = i; return false; }
+            && v.sel_mode != BRD_SEL_BLOCK)
+            return invariant_fail(out_pane, i, "unknown selection mode");
         if (v.has_selection && v.sel_mode == BRD_SEL_STREAM) {
             int r0 = v.sel_row0, c0 = v.sel_col0;
             int r1 = v.sel_row1, c1 = v.sel_col1;
-            if (r0 < 0 || r1 < r0 || r1 >= m->doc->line_count) {
-                *out_pane = i;
-                return false;
-            }
+            if (r0 < 0 || r1 < r0 || r1 >= m->doc->line_count)
+                return invariant_fail(out_pane, i, "selection row out of range");
             if (c0 < 0 || c0 > (int)brd_doc_line_len(m->doc, r0)
-                || c1 < 0 || c1 > (int)brd_doc_line_len(m->doc, r1)) {
-                *out_pane = i;
-                return false;
+                || c1 < 0 || c1 > (int)brd_doc_line_len(m->doc, r1))
+                return invariant_fail(out_pane, i, "selection column out of range");
+        }
+        uint32_t wrap_width = 0;
+        uint64_t wrap_rows = 0;
+        int64_t caret_vrow = -1;
+        win_edit_debug_wrap(m->edit[i], &wrap_width, &wrap_rows, &caret_vrow);
+        if (caret_vrow >= 0) {          /* wrap is on */
+            if (wrap_width < 1
+                || wrap_rows < (uint64_t)m->doc->line_count
+                || (uint64_t)caret_vrow >= wrap_rows) {
+                printf("monkey: wrap width %u rows %llu caret %lld lines %d\n",
+                       wrap_width, (unsigned long long)wrap_rows,
+                       (long long)caret_vrow, m->doc->line_count);
+                return invariant_fail(out_pane, i, "wrap layout incoherent");
             }
         }
     }
     if (m->doc->line_count < 1
         || brd_doc_line(m->doc, m->doc->line_count - 1)->eol != BRD_EOL_NONE)
-        { *out_pane = -1; return false; }
+        return invariant_fail(out_pane, -1, "final line has an EOL");
     return true;
 }
 
 static const char *k_eol_txt[BRD_EOL_CRLF + 1] = { "", "\n", "\r", "\r\n" };
 static const size_t k_eol_len[BRD_EOL_CRLF + 1] = { 0, 1, 1, 2 };
+
+bool monkey_text_valid(const MonkeyEnv *m, int *out_pane, int *out_row,
+                       size_t *out_off, const char **out_why)
+{
+    for (int i = 0; i < 2; i++) {
+        if (!m->edit[i]) continue;
+        BrdView v;
+        win_edit_debug_view(m->edit[i], &v);
+        if (v.wrap && v.wrap_state
+            && brd_wrap_line_count(v.wrap_state) != m->doc->line_count) {
+            if (out_pane) *out_pane = i;
+            if (out_row) *out_row = -1;
+            if (out_off) *out_off = (size_t)brd_wrap_line_count(v.wrap_state);
+            if (out_why) *out_why = "wrap line count desync";
+            return false;
+        }
+        if (v.caret_row >= 0 && v.caret_row < m->doc->line_count
+            && brd_doc_snap_col(m->doc, v.caret_row, (uint32_t)v.caret_col)
+               != (uint32_t)v.caret_col) {
+            if (out_pane) *out_pane = i;
+            if (out_row) *out_row = v.caret_row;
+            if (out_off) *out_off = (size_t)v.caret_col;
+            if (out_why) *out_why = "caret is not on a cluster boundary";
+            return false;
+        }
+        if (v.has_selection && v.sel_mode == BRD_SEL_STREAM
+            && v.sel_row0 >= 0 && v.sel_row0 < m->doc->line_count
+            && v.sel_row1 >= 0 && v.sel_row1 < m->doc->line_count) {
+            if (brd_doc_snap_col(m->doc, v.sel_row0, (uint32_t)v.sel_col0)
+                    != (uint32_t)v.sel_col0
+                || brd_doc_snap_col(m->doc, v.sel_row1, (uint32_t)v.sel_col1)
+                    != (uint32_t)v.sel_col1) {
+                if (out_pane) *out_pane = i;
+                if (out_row) *out_row = v.sel_row1;
+                if (out_off) *out_off = (size_t)v.sel_col1;
+                if (out_why) *out_why = "selection edge is not a cluster boundary";
+                return false;
+            }
+        }
+    }
+    for (int r = 0; r < m->doc->line_count; r++) {
+        BrdLineBytes lb = brd_doc_line_bytes(m->doc, r);
+        if (!lb.len) continue;
+        BrdTextAudit a;
+        if (!brd_sesc_audit(lb.ptr, lb.len, &a)) {
+            if (out_pane) *out_pane = -1;
+            if (out_row) *out_row = r;
+            if (out_off) *out_off = a.bad_off;
+            if (out_why) *out_why = a.why ? a.why : "?";
+            return false;
+        }
+    }
+    return true;
+}
 
 bool monkey_doc_matches_raw(const MonkeyEnv *m, int *out_bad_row)
 {

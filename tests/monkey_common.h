@@ -21,6 +21,9 @@ typedef struct MonkeyEnv {
     int       cur;       /* pane that receives the ops */
     bool      clip_ok;
     int       zoom_dir;
+    unsigned  op_no;     /* 1-based op counter for diagnostics */
+    bool      trace;     /* BRED4_MONKEY_TRACE: print every roll */
+    bool      validate;  /* BRED4_MONKEY_VALIDATE: audit text after ops */
 } MonkeyEnv;
 
 /* registers nothing; the caller must have created both HWNDs already */
@@ -46,5 +49,10 @@ bool monkey_invariants(MonkeyEnv *m, int *out_pane);
 
 /* whole history back to the raw file's bytes (lines + EOLs, 1:1) */
 bool monkey_doc_matches_raw(const MonkeyEnv *m, int *out_bad_row);
+
+/* Internal-text audit of every line plus cluster-boundary alignment of
+ * both panes' carets/selection edges; false names the first bad spot. */
+bool monkey_text_valid(const MonkeyEnv *m, int *out_pane, int *out_row,
+                       size_t *out_off, const char **out_why);
 
 bool monkey_clip_prime(MonkeyEnv *m);

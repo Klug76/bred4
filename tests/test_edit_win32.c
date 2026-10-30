@@ -3909,6 +3909,58 @@ UTEST(Edit, WrapHotkeyAltZTogglesThroughParent)
     ASSERT_FALSE(win_edit_get_wrap(g_edit));
 }
 
+/* Ctrl+Y clears the line and removes its EOL: the wrap layout must lose
+ * the same line the document did. It used to be notified as a same-line
+ * edit, so the next vertical move read a stale row and could land inside
+ * a UTF-8 sequence. */
+UTEST(Edit, CtrlYWithWrapKeepsLayoutLineCount)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("\xCE\xB1\xCE\xB2\xCE\xB3\r\nxy\r\nz");
+    wrap_off_all();
+    win_edit_set_wrap(g_edit, true);
+    ASSERT_EQ(3, g_doc->line_count);
+    ASSERT_EQ(g_doc->line_count, win_edit_debug_wrap_lines(g_edit));
+
+    win_edit_debug_set_selection(g_edit, 0, 0, 0, 0);
+    exec(BRED4CMD_DELETE_LINE, false);
+    ASSERT_EQ(2, g_doc->line_count);
+    ASSERT_EQ(g_doc->line_count, win_edit_debug_wrap_lines(g_edit));
+
+    exec(BRED4CMD_UNDO, false);
+    ASSERT_EQ(3, g_doc->line_count);
+    ASSERT_EQ(g_doc->line_count, win_edit_debug_wrap_lines(g_edit));
+    exec(BRED4CMD_REDO, false);
+    ASSERT_EQ(2, g_doc->line_count);
+    ASSERT_EQ(g_doc->line_count, win_edit_debug_wrap_lines(g_edit));
+
+    exec(BRED4CMD_PAGE_UP, false);
+    BrdView v = cur_view();
+    ASSERT_EQ((int)brd_doc_snap_col(g_doc, v.caret_row, (uint32_t)v.caret_col),
+              v.caret_col);
+    win_edit_set_wrap(g_edit, false);
+}
+
+/* Overwriting a base right before a joining codepoint (an emoji skin-tone
+ * modifier is Extend) merges both into one cluster: the caret at the end
+ * of the typed byte used to sit inside that cluster. */
+UTEST(Edit, OverwriteBeforeJoiningMarkKeepsClusterBoundary)
+{
+    ASSERT_TRUE(env_ensure());
+    /* U+3044 + U+1F3FE (Extend) + U+3052 */
+    open_text("\xE3\x81\x84\xF0\x9F\x8F\xBE\xE3\x81\x92");
+    exec(BRED4CMD_TOGGLE_OVERWRITE, false);
+    win_edit_debug_set_selection(g_edit, 0, 0, 0, 0);
+    send_char(L'G');
+
+    BrdView v = cur_view();
+    ASSERT_EQ(0, v.caret_row);
+    ASSERT_EQ(5, v.caret_col);          /* G + modifier are one cluster */
+    ASSERT_EQ((int)brd_doc_snap_col(g_doc, 0, (uint32_t)v.caret_col),
+              v.caret_col);
+    exec(BRED4CMD_TOGGLE_OVERWRITE, false);
+}
+
 /* Home at a wrapped row end goes to THAT row's start (the caret is
  * displayed at the row's end via END affinity; flipping the affinity
  * before resolving the row used to walk into the next row instead). */

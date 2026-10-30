@@ -517,6 +517,28 @@ static void set_caret(EditState *st, int row, int col, bool update_goal)
     int len = (int)brd_doc_line_len(v->doc, row);
     if (col < 0) col = 0;
     if (col > len) col = len;
+    /* An edit that leaves a joining codepoint (Extend/ZWJ/RI) right after
+     * the caret merges it into the preceding cluster: the byte position is
+     * no longer a cluster boundary. Move past the merged cluster. */
+    if (col > 0 && col < len) {
+        BrdLineBytes lb = brd_doc_line_bytes(v->doc, row);
+        uint32_t cp = brd_sesc_cp_at(lb.ptr + col, lb.len - (uint32_t)col);
+        if (brd_cluster_cp_joins_left(cp)) {
+            uint32_t off = 0, cell = 0;
+            while (off < lb.len) {
+                BrdCluster c;
+                if (!brd_cluster_next(lb.ptr, lb.len, off, BRD_TAB_SIZE,
+                                      cell, &c))
+                    break;
+                if (off + c.byte_len > (uint32_t)col) {
+                    col = (int)(off + c.byte_len);
+                    break;
+                }
+                off += c.byte_len;
+                cell += c.cells;
+            }
+        }
+    }
     v->caret_row  = row;
     v->caret_col  = col;
     v->caret_cell = -1;
@@ -764,9 +786,24 @@ static void wrap_note_edit_apply(EditState *st, const BrdEditInfo *ei)
 
 /* The edit shifted rows and breaks: re-pin the viewport content so the
  * convergence of the new estimates does not move it. */
+/* Apply the edit's row delta, then reconcile the layout with the actual
+ * line count: a group note describes one range (say, the selection part
+ * of a paste), while the group may also insert or remove rows. Fixing the
+ * difference at the edit point keeps every other line's breaks. */
 static void wrap_note_edit(EditState *st, const BrdEditInfo *ei)
 {
     wrap_note_edit_apply(st, ei);
+    if (wrap_on(st) && st->view.wrap_state) {
+        BrdWrap *w = st->view.wrap_state;
+        int diff = st->view.doc->line_count - brd_wrap_line_count(w);
+        int at = ei->row + 1;
+        if (at >= brd_wrap_line_count(w)) at = brd_wrap_line_count(w) - 1;
+        if (at < 0) at = 0;
+        if (diff > 0)
+            brd_wrap_lines_inserted(w, at, diff);
+        else if (diff < 0)
+            brd_wrap_lines_removed(w, at, -diff);
+    }
     if (wrap_on(st) && st->wrap_anchor) wrap_anchor_reseat(st);
 }
 
@@ -1184,8 +1221,16 @@ static void delete_line(EditState *st)
 
     int clears = r1 - r0 + 1;
     int last_len = (int)brd_doc_line_len(doc, r1);
+    /* Clearing a non-final row also removes the EOL after it and pulls
+     * the next line into r0: the range that really changes is [r0, r1+1]
+     * (join at col 0). Reporting r0..r1 desynced the wrap layout and a
+     * later vertical move then took a stale row's byte position. */
+    bool has_tail = r1 + 1 < doc->line_count;
+    int far_row = has_tail ? r1 + 1 : r1;
+    int far_col = has_tail ? 0 : last_len;
+    int before = doc->line_count;
     BrdEditInfo ei;
-    brd_doc_begin_group_range(doc, r0, 0, r1, last_len, false, &pre);
+    brd_doc_begin_group_range(doc, r0, 0, far_row, far_col, false, &pre);
     for (int r = r1; r >= r0; r--) {
         int len = (int)brd_doc_line_len(doc, r);
         if (len > 0) brd_doc_delete_fwd(doc, r, 0, len, &ei);
@@ -1194,7 +1239,10 @@ static void delete_line(EditState *st)
         brd_doc_delete_fwd(doc, r0, 0, 1, &ei);
     brd_doc_end_group(doc);
 
-    BrdEditInfo rei = range_ei(r0, 0, r1, last_len, false);
+    int removed = before - doc->line_count;
+    BrdEditInfo rei = removed > 0
+        ? range_ei(r0, 0, far_row, far_col, false)
+        : range_ei(r0, 0, r1, last_len, false);
     wrap_note_edit(st, &rei);
     after_edit(st, r0, 0);
     notify_doc_changed(st, &rei);
@@ -3644,6 +3692,13 @@ void win_edit_debug_wrap(HWND edit, uint32_t *out_width,
         *out_total_rows = on ? brd_wrap_total_rows(st->view.wrap_state) : 0u;
     if (out_caret_vrow)
         *out_caret_vrow = on ? (int64_t)wrap_caret_visual(st) : -1;
+}
+
+int win_edit_debug_wrap_lines(HWND edit)
+{
+    EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
+    if (!st || !wrap_on(st)) return -1;
+    return brd_wrap_line_count(st->view.wrap_state);
 }
 
 void win_edit_debug_geometry(HWND edit, BrdDoc *doc,

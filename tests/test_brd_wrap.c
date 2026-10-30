@@ -714,4 +714,98 @@ UTEST_F(WrapFixture, removed_middle_line_reset_survives)
     brd_wrap_destroy(w);
 }
 
+/* ── block-boundary structural edits ───────────────────────────────── */
+
+/* Remove line at+1 and merge it into `at`, the way the edit glue does. */
+static void drop_next_line(int *utest_result, BrdDoc *doc, BrdWrap *w, int at)
+{
+    BrdEditInfo ei;
+    ASSERT_TRUE(brd_doc_delete_range(doc, at, 0, at + 1, 0, &ei));
+    ASSERT_EQ(-1, ei.delta_rows);
+    ASSERT_EQ(at, ei.row);
+    ASSERT_TRUE(brd_wrap_line_merge(w, doc, at, (uint32_t)ei.col));
+}
+
+UTEST_F(WrapFixture, insert_at_block_boundary_keeps_layout)
+{
+    BrdDoc *doc = utest_fixture->doc;
+    build_multirow_lines(doc, 600);
+    BrdWrap *w = measured_wrap(doc, 3);
+    ASSERT_TRUE(w != NULL);
+
+    /* line 256 is the first line of a full block: the insert splits it */
+    BrdEditInfo ei;
+    int nr, nc;
+    int len = (int)brd_doc_line_len(doc, 255);
+    brd_doc_enter(doc, 255, len, &ei, &nr, &nc);
+    ASSERT_EQ(1, ei.delta_rows);
+    ASSERT_TRUE(brd_wrap_lines_inserted(w, 256, 1));
+    assert_layout_matches_fresh(utest_result, w, doc, 3);
+
+    brd_wrap_destroy(w);
+}
+
+UTEST_F(WrapFixture, append_when_last_block_full_keeps_layout)
+{
+    BrdDoc *doc = utest_fixture->doc;
+    build_multirow_lines(doc, 512);
+    BrdWrap *w = measured_wrap(doc, 3);
+    ASSERT_TRUE(w != NULL);
+
+    BrdEditInfo ei;
+    int nr, nc;
+    int last = doc->line_count - 1;
+    int len = (int)brd_doc_line_len(doc, last);
+    brd_doc_enter(doc, last, len, &ei, &nr, &nc);
+    ASSERT_EQ(1, ei.delta_rows);
+    ASSERT_TRUE(brd_wrap_lines_inserted(w, last + 1, 1));
+    assert_layout_matches_fresh(utest_result, w, doc, 3);
+
+    brd_wrap_destroy(w);
+}
+
+UTEST_F(WrapFixture, empty_block_by_removal_keeps_layout)
+{
+    BrdDoc *doc = utest_fixture->doc;
+    build_multirow_lines(doc, 600);
+    BrdWrap *w = measured_wrap(doc, 3);
+    ASSERT_TRUE(w != NULL);
+
+    /* dropping every line of block 1 empties and frees it; the blocks
+     * after it shift down. Line 255 stays the last line of block 0. */
+    for (int i = 0; i < 256; i++)
+        drop_next_line(utest_result, doc, w, 255);
+
+    ASSERT_EQ(600 - 256, doc->line_count);
+    ASSERT_EQ(doc->line_count, brd_wrap_line_count(w));
+    assert_layout_matches_fresh(utest_result, w, doc, 3);
+
+    brd_wrap_destroy(w);
+}
+
+UTEST_F(WrapFixture, split_merge_at_block_boundary_keeps_layout)
+{
+    BrdDoc *doc = utest_fixture->doc;
+    build_multirow_lines(doc, 520);
+    BrdWrap *w = measured_wrap(doc, 3);
+    ASSERT_TRUE(w != NULL);
+
+    /* split the last line of block 0: the new line starts block 1 */
+    BrdEditInfo ei;
+    int nr, nc;
+    brd_doc_enter(doc, 255, 2, &ei, &nr, &nc);
+    ASSERT_EQ(1, ei.delta_rows);
+    ASSERT_TRUE(brd_wrap_line_split(w, doc, 255, (uint32_t)ei.col));
+    assert_layout_matches_fresh(utest_result, w, doc, 3);
+
+    /* merge it back: the first line of block 1 disappears */
+    brd_doc_backspace(doc, 256, 0, 1, &ei, &nr, &nc);
+    ASSERT_EQ(-1, ei.delta_rows);
+    ASSERT_EQ(255, ei.row);
+    ASSERT_TRUE(brd_wrap_line_merge(w, doc, 255, (uint32_t)ei.col));
+    assert_layout_matches_fresh(utest_result, w, doc, 3);
+
+    brd_wrap_destroy(w);
+}
+
 UTEST_MAIN();

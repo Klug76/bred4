@@ -102,6 +102,7 @@ function(bred4_add_test name)
   target_link_libraries(${name} PRIVATE bred4_core)
   target_compile_definitions(${name} PRIVATE FLO_DEBUG_MODE=2)
   add_test(NAME ${name} COMMAND ${name})
+  set_tests_properties(${name} PROPERTIES TIMEOUT 120)
 endfunction()
 
 bred4_add_test(test_core)
@@ -119,6 +120,7 @@ target_compile_definitions(test_brd_snapshot PRIVATE
 bred4_add_test(test_brd_gap)
 bred4_add_test(test_brd_history)
 bred4_add_test(test_brd_doc)
+set_tests_properties(test_brd_doc PROPERTIES TIMEOUT 300)
 target_compile_definitions(test_brd_doc PRIVATE
   BRED4_TEST_ASSETS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets")
 bred4_add_test(test_brd_eaw)
@@ -135,6 +137,7 @@ add_executable(test_render_glyphs tests/test_render_glyphs.c ${VMEM_SRC})
 target_link_libraries(test_render_glyphs PRIVATE bred4_glyphs)
 target_compile_definitions(test_render_glyphs PRIVATE FLO_DEBUG_MODE=2)
 add_test(NAME test_render_glyphs COMMAND test_render_glyphs)
+set_tests_properties(test_render_glyphs PROPERTIES TIMEOUT 60)
 
 # Coerced-width integration test: real DWrite fonts through the wrap.
 add_executable(test_render_win32 tests/test_render_win32.c
@@ -146,6 +149,7 @@ add_executable(test_render_win32 tests/test_render_win32.c
 target_link_libraries(test_render_win32 PRIVATE bred4_core bred4_glyphs d2d1 dwrite
                                                 windowscodecs ole32)
 add_test(NAME test_render_win32 COMMAND test_render_win32)
+set_tests_properties(test_render_win32 PROPERTIES TIMEOUT 120)
 target_compile_definitions(test_render_win32 PRIVATE WIN_LOG_TEST)
 
 # Edit-control integration: real Bred4EditCtrl driven by SendMessage.
@@ -160,6 +164,7 @@ add_executable(test_edit_win32 tests/test_edit_win32.c
 target_link_libraries(test_edit_win32 PRIVATE bred4_core bred4_glyphs d2d1 dwrite
                                               windowscodecs ole32)
 add_test(NAME test_edit_win32 COMMAND test_edit_win32)
+set_tests_properties(test_edit_win32 PROPERTIES TIMEOUT 120)
 target_compile_definitions(test_edit_win32 PRIVATE WIN_LOG_TEST WIN_TOAST_TEST)
 
 # Deterministic keyboard matrix: every input over document x selection
@@ -175,6 +180,7 @@ add_executable(test_edit_matrix_win32 tests/test_edit_matrix_win32.c
 target_link_libraries(test_edit_matrix_win32 PRIVATE bred4_core bred4_glyphs d2d1 dwrite
                                                      windowscodecs ole32)
 add_test(NAME test_edit_matrix_win32 COMMAND test_edit_matrix_win32)
+set_tests_properties(test_edit_matrix_win32 PROPERTIES TIMEOUT 120)
 target_compile_definitions(test_edit_matrix_win32 PRIVATE WIN_LOG_TEST WIN_TOAST_TEST)
 
 # Monkey test: random op storm over assets/sample_lang_jp.hx, full-undo 1:1 check.
@@ -192,6 +198,7 @@ target_link_libraries(test_monkey_win32 PRIVATE bred4_core bred4_glyphs d2d1 dwr
 target_compile_definitions(test_monkey_win32 PRIVATE
   BRED4_TEST_ASSETS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets")
 add_test(NAME test_monkey_win32 COMMAND test_monkey_win32)
+set_tests_properties(test_monkey_win32 PROPERTIES TIMEOUT 120)
 target_compile_definitions(test_monkey_win32 PRIVATE WIN_LOG_TEST WIN_TOAST_TEST)
 
 # Split monkey: two panes on one document, pane flips and sibling
@@ -210,6 +217,7 @@ target_link_libraries(test_monkey_split_win32 PRIVATE bred4_core bred4_glyphs d2
 target_compile_definitions(test_monkey_split_win32 PRIVATE
   BRED4_TEST_ASSETS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets")
 add_test(NAME test_monkey_split_win32 COMMAND test_monkey_split_win32)
+set_tests_properties(test_monkey_split_win32 PROPERTIES TIMEOUT 120)
 target_compile_definitions(test_monkey_split_win32 PRIVATE WIN_LOG_TEST WIN_TOAST_TEST)
 
 # Recovery container: write/claim/peek/load/unclaim, path canonicalization,
@@ -236,6 +244,7 @@ add_executable(test_mru_win32 tests/test_mru_win32.c
 target_link_libraries(test_mru_win32 PRIVATE bred4_core shell32)
 target_compile_definitions(test_mru_win32 PRIVATE WIN_LOG_TEST)
 add_test(NAME test_mru_win32 COMMAND test_mru_win32)
+set_tests_properties(test_mru_win32 PROPERTIES TIMEOUT 60)
 
 # Atomic save: ReplaceFileW keeps the old file object's streams (MOTW) and
 # creation time, hard-linked targets fall back to an in-place write, and a
@@ -248,11 +257,13 @@ add_executable(test_file_io_win32 tests/test_file_io_win32.c
 target_link_libraries(test_file_io_win32 PRIVATE bred4_core shell32)
 target_compile_definitions(test_file_io_win32 PRIVATE WIN_LOG_TEST)
 add_test(NAME test_file_io_win32 COMMAND test_file_io_win32)
+set_tests_properties(test_file_io_win32 PROPERTIES TIMEOUT 60)
 
 add_test(NAME core_pure
          COMMAND ${CMAKE_COMMAND}
                  -DBRED4_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}
                  -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_core_pure.cmake)
+set_tests_properties(core_pure PROPERTIES TIMEOUT 60)
 
 # Filesystem-access policy: no direct FS calls outside the modules that
 # own file I/O and the documented hot-path exceptions.
@@ -260,6 +271,7 @@ add_test(NAME fs_policy
          COMMAND ${CMAKE_COMMAND}
                  -DBRED4_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}
                  -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fs_policy.cmake)
+set_tests_properties(fs_policy PROPERTIES TIMEOUT 60)
 
 # ── bench (separate binary, not in ctest) ─────────────────────────────
 

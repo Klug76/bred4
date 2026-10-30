@@ -200,6 +200,9 @@ void    win_edit_debug_wrap(HWND edit, uint32_t *out_width,
                             uint64_t *out_total_rows,
                             int64_t *out_caret_vrow);
 
+/* Layout line count (-1 when wrap is off). */
+int     win_edit_debug_wrap_lines(HWND edit);
+
 /* Geometry of the pane's renderer (headless tests). */
 void win_edit_debug_geometry(HWND edit, BrdDoc *doc,
                              float *out_cell_w, float *out_line_h,

@@ -13,6 +13,16 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _DEBUG
+#include <crtdbg.h>
+static void crt_reports_to_stderr(void)
+{
+    for (int kind = _CRT_WARN; kind <= _CRT_ASSERT; kind++) {
+        _CrtSetReportMode(kind, _CRTDBG_MODE_FILE | _CRTDBG_MODE_DEBUG);
+        _CrtSetReportFile(kind, _CRTDBG_FILE_STDERR);
+    }
+}
+#endif
 
 #define OPS_PER_PHASE       2500
 #define MONKEY_DEFAULT_SEED 0x5EEDBEEF
@@ -25,9 +35,13 @@ static HWND g_parent;
 
 static LRESULT CALLBACK parent_proc(HWND w, UINT msg, WPARAM wp, LPARAM lp)
 {
-    (void)wp; (void)lp;
+    (void)lp;
     if (msg == BRED4WM_DOC_CHANGED)
         return 0;                 /* no second pane in the baseline */
+    if (msg == BRED4WM_SET_WRAP) {
+        if (g_m.edit[0]) win_edit_set_wrap(g_m.edit[0], wp != 0);
+        return 0;
+    }
     (void)w;
     return DefWindowProcW(w, msg, wp, lp);
 }
@@ -100,6 +114,25 @@ UTEST(Monkey, sample_lang_jpRandomOps)
     for (int phase = 0; phase < 2; phase++) {
         for (int op = 0; op < OPS_PER_PHASE; op++) {
             monkey_op(m);
+            if (m->validate) {
+                int bad_pane = -1, bad_row = -1;
+                size_t bad_off = 0;
+                const char *why = "";
+                if (!monkey_text_valid(m, &bad_pane, &bad_row, &bad_off,
+                                       &why)) {
+                    printf("monkey: invalid text after op %u (phase %d): "
+                           "pane %d row %d off %zu: %s\n",
+                           m->op_no, phase, bad_pane, bad_row, bad_off, why);
+                    if (bad_row >= 0) {
+                        BrdLineBytes lb = brd_doc_line_bytes(m->doc, bad_row);
+                        printf("line %d len %u:", bad_row, lb.len);
+                        for (uint32_t k = 0; k < lb.len && k < 24; k++)
+                            printf(" %02X", lb.ptr[k]);
+                        printf("\n");
+                    }
+                    ASSERT_TRUE(false);
+                }
+            }
             if (op % 40 == 39) {
                 for (int k = 0; k < 200 && m->doc->max_scan_active; k++)
                     SendMessageW(m->edit[0], WM_TIMER, TIMER_SCAN, 0);
@@ -161,6 +194,9 @@ UTEST(Monkey, sample_lang_jpRandomOps)
 UTEST_STATE();
 int main(int argc, const char *const argv[])
 {
+#ifdef _DEBUG
+    crt_reports_to_stderr();
+#endif
     int rc = utest_main(argc, argv);
     win_edit_use_fake_clipboard(NULL, 0);        /* release the fake clip */
     if (g_parent) DestroyWindow(g_parent);   /* pane state + renderer */
