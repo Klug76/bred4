@@ -127,7 +127,16 @@ static inline BrdLine *brd_doc_line(BrdDoc *doc, int row)
 /* ── Lifecycle ─────────────────────────────────────────────────────── */
 
 BrdDoc *brd_doc_new(FloPool *pool);
+
+/* Adopts `file` into a document; the file stays with the caller on NULL.
+ * A line array that does not fit the pool's free space is refused instead
+ * of letting the pool abort, so the caller can report the refusal. */
 BrdDoc *brd_doc_from_file(BrdFile *file, FloPool *pool);
+
+/* Bytes brd_doc_from_file requests from the pool for `line_count` lines:
+ * the BrdLine array plus its growth headroom. */
+size_t brd_doc_line_array_bytes(int line_count);
+
 void    brd_doc_close(BrdDoc *doc);
 
 /* ── Content access ────────────────────────────────────────────────── */

@@ -2412,6 +2412,49 @@ UTEST_F(DocFixture, IncrementalCellsStayExact)
     brd_doc_verify(doc, "cells storm");
 }
 
+/* ── pool guard: a document that cannot fit is refused, not fatal ────── */
+
+UTEST(Doc, FromFileRefusesLineIndexOverPoolBudget)
+{
+    const int lines = 400000;            /* 400k * 32 * 9/8 ≈ 14.4 MB */
+    uint8_t *raw = (uint8_t *)malloc((size_t)lines * 2);
+    ASSERT_TRUE(raw != NULL);
+    for (int i = 0; i < lines; i++) {
+        raw[(size_t)i * 2]     = 'x';
+        raw[(size_t)i * 2 + 1] = '\n';
+    }
+    BrdFile *f = brd_file_from_mem(raw, (size_t)lines * 2);
+    ASSERT_TRUE(f != NULL);
+    ASSERT_EQ(lines + 1, f->line_count);
+
+    FloPool *small = flo_pool_create(8, test_vmem_ops());
+    ASSERT_TRUE(small != NULL);
+    ASSERT_TRUE(brd_doc_line_array_bytes(f->line_count) > flo_avail(small));
+    ASSERT_TRUE(brd_doc_from_file(f, small) == NULL);   /* refused, no abort */
+
+    size_t live = 0, bytes = 0;
+    flo_live_state(small, &live, &bytes);
+    ASSERT_EQ(0, live);
+    ASSERT_EQ(0, bytes);
+    flo_pool_destroy(small);
+
+    /* the same file is adopted once the pool can hold its line index */
+    FloPool *big = flo_pool_create(64, test_vmem_ops());
+    ASSERT_TRUE(big != NULL);
+    BrdDoc *doc = brd_doc_from_file(f, big);
+    ASSERT_TRUE(doc != NULL);
+    ASSERT_EQ(lines + 1, doc->line_count);
+    ASSERT_TRUE(line_eq(doc, 0, "x"));
+    ASSERT_TRUE(line_eq(doc, lines, ""));               /* trailing empty */
+    brd_doc_close(doc);
+    flo_live_state(big, &live, &bytes);
+    ASSERT_EQ(0, live);
+    ASSERT_EQ(0, bytes);
+    flo_pool_destroy(big);
+
+    brd_file_close(f);
+}
+
 UTEST_STATE();
 int main(int argc, const char *const argv[])
 {

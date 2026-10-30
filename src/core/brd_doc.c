@@ -432,6 +432,14 @@ BrdDoc *brd_doc_new(FloPool *pool)
     return doc;
 }
 
+size_t brd_doc_line_array_bytes(int line_count)
+{
+    if (line_count < 1) line_count = 1;
+    size_t n  = (size_t)line_count;
+    size_t hr = (n / 8 >= 64 ? n / 8 : 64u);
+    return (n + hr) * sizeof(BrdLine);
+}
+
 BrdDoc *brd_doc_from_file(BrdFile *file, FloPool *pool)
 {
     BrdDoc *doc = (BrdDoc *)calloc(1, sizeof(*doc));
@@ -457,10 +465,18 @@ BrdDoc *brd_doc_from_file(BrdFile *file, FloPool *pool)
         }
     }
 
-    size_t need = (size_t)doc->line_count * sizeof(BrdLine);
-    size_t hr   = ((size_t)doc->line_count / 8 >= 64
-                   ? (size_t)doc->line_count / 8 : 64u) * sizeof(BrdLine);
-    FLO_ALLOC_RESERVE(pool, &doc->lines_handle, need, need + hr);
+    size_t need     = (size_t)doc->line_count * sizeof(BrdLine);
+    size_t reserved = brd_doc_line_array_bytes(doc->line_count);
+    if (reserved > flo_avail(pool)) {
+        /* the pool contract makes exhaustion fatal; a document that cannot
+         * fit at all is refused here so the caller can tell the user */
+        char detail[64];
+        snprintf(detail, sizeof detail, "pool avail %zu", flo_avail(pool));
+        brd_oom_report("flo", "brd_doc.from_file.guard", reserved, detail);
+        free(doc);
+        return NULL;
+    }
+    FLO_ALLOC_RESERVE(pool, &doc->lines_handle, need, reserved);
     if (!doc->lines_handle) { free(doc); return NULL; }
 
     BrdLine *lines = (BrdLine *)*doc->lines_handle;

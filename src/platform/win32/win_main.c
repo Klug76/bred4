@@ -332,6 +332,7 @@ static bool recovery_install(const WCHAR *claim, bool use_placement)
     BrdDoc *doc = win_recovery_load(claim, g_pool, &info, &file);
     if (!doc) {
         win_log(WIN_LOG_ERROR, "recovery: load failed: %ls", claim);
+        win_toast_show(L"A recovered document could not be restored.");
         return false;
     }
 
@@ -576,6 +577,18 @@ static bool doc_load_enc_err(const WCHAR *path, int enc, DWORD *out_err)
     if (!file) return false;
     BrdDoc *doc = brd_doc_from_file(file, g_pool);
     if (!doc) {
+        size_t need = brd_doc_line_array_bytes(file->line_count);
+        if (need > flo_avail(g_pool)) {
+            win_log(WIN_LOG_ERROR,
+                    "open: line index does not fit the pool: %d lines, "
+                    "need %Iu B, avail %Iu B: %ls",
+                    file->line_count, need, flo_avail(g_pool), path);
+            win_toast_show(L"File is too large to open: not enough memory "
+                           L"for its line index.");
+        } else {
+            win_log(WIN_LOG_ERROR, "open: document create failed: %ls", path);
+            win_toast_show_path(L"Cannot open file: ", path);
+        }
         brd_file_close(file);
         return false;
     }
