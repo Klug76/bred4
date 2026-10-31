@@ -49,3 +49,10 @@
 **§6.2.** Закрыт срезом P2 A (`WinSession` — единственный владелец doc/file/meta, dirty через `win_session_note_doc_changed`). Предикат `content_version != saved_version` отклонён: версия монотонна и растёт на undo/redo, откат к сохранённому тексту не давал бы clean; оставлено правило 24.10 (до первого save — `hist.pos`, после — sticky), покрыто `test_session_win32`. Открытых пунктов P2 нет.
 
 **Проверки.** Debug ctest 31/31 (47.08 s), ASan 31/31 (66.12 s), `/W4 /WX` чисто. SVN не трогался.
+## 2026-10-31 — Esc без выделения закрывает окно
+
+**Поведение.** Добавлена команда `BRED4CMD_ESCAPE` (привязка `VK_ESCAPE` в `k_hotkeys[]`): при `view.sel_mode != BRD_SEL_NONE` она снимает потоковое выделение или блочный режим, а когда снимать нечего — посылает родителю `BRED4WM_CLOSE_REQUEST`. `BRED4CMD_CLEAR_SELECTION` остался чистой командой снятия: меню, тесты и monkey сохраняют прежнюю семантику.
+
+**Close-политика.** Панель не закрывает окно сама: `win_main.c` обрабатывает `BRED4WM_CLOSE_REQUEST` вызовом `app_close_request()` → `PostMessageW(g_main, WM_CLOSE)`, то есть все закрытия по-прежнему идут через единый путь с вопросом о сохранении и recovery. `SendMessage` из панели безопасен, потому что закрытие только постится. Номер сообщения — `WM_APP + 10` в `win_edit.h`.
+
+**Тесты и доки.** `Edit.EscClearsSelectionOrRequestsClose` в `test_edit_win32.c`: тестовый parent_proc считает `BRED4WM_CLOSE_REQUEST` — пустое состояние даёт запрос, потоковое выделение и блок только снимаются. Строка `esc` в `HotkeyTable` (`test_edit_matrix_win32`) переведена на `BRED4CMD_ESCAPE`; `docs/keys.md` обновлён. Debug `/W4 /WX` чисто, ctest 31/31 (47.03 s). SVN не трогался.

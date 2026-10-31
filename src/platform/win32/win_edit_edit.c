@@ -1549,6 +1549,14 @@ void edit_exec(EditState *st, WinEditCmd cmd, bool extend)
         finish_caret(st);
         return;
     }
+    case BRED4CMD_ESCAPE:
+        if (st->view.sel_mode == BRD_SEL_NONE) {
+            SendMessageW(GetParent(st->self), BRED4WM_CLOSE_REQUEST, 0, 0);
+            return;
+        }
+        brd_view_clear_selection(&st->view);
+        InvalidateRect(st->self, NULL, FALSE);
+        return;
     case BRED4CMD_CLEAR_SELECTION:
         brd_view_clear_selection(&st->view);
         InvalidateRect(st->self, NULL, FALSE);
@@ -1631,7 +1639,7 @@ static const struct { UINT vk; WORD mods; WinEditCmd cmd; } k_hotkeys[] = {
     { VK_DELETE, HKMOD_SHIFT,        BRED4CMD_CUT },
     { VK_INSERT, HKMOD_CTRL,         BRED4CMD_COPY },
     { VK_INSERT, HKMOD_SHIFT,        BRED4CMD_PASTE },
-    { VK_ESCAPE, 0,                  BRED4CMD_CLEAR_SELECTION },
+    { VK_ESCAPE, 0,                  BRED4CMD_ESCAPE },
     { VK_INSERT, 0,                  BRED4CMD_TOGGLE_OVERWRITE },
     { '8', HKMOD_CTRL,               BRED4CMD_TOGGLE_INVISIBLES },
     { '9', HKMOD_CTRL,               BRED4CMD_TOGGLE_CROSSHAIR },

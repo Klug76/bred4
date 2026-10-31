@@ -688,6 +688,10 @@ static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
     }
 
+    case BRED4WM_CLOSE_REQUEST:
+        app_close_request();
+        return 0;
+
     case BRED4WM_TOGGLE_SPLIT:
         g_split_on = !g_split_on;
         if (g_split_on) {

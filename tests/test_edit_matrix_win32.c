@@ -895,7 +895,7 @@ static const Binding k_bindings[] = {
     { VK_DELETE, false, false, true, BRED4CMD_CUT, false, "shift-del" },
     { VK_INSERT, true,  false, false, BRED4CMD_COPY, false, "ctrl-ins" },
     { VK_INSERT, false, false, true, BRED4CMD_PASTE, false, "shift-ins" },
-    { VK_ESCAPE, false, false, false, BRED4CMD_CLEAR_SELECTION, false,
+    { VK_ESCAPE, false, false, false, BRED4CMD_ESCAPE, false,
       "esc" },
     { VK_INSERT, false, false, false, BRED4CMD_TOGGLE_OVERWRITE, false,
       "insert" },

@@ -46,6 +46,11 @@ HWND win_edit_create(HWND parent, HINSTANCE inst);
  * and the parent applies wParam = TRUE/FALSE to every pane. */
 #define BRED4WM_SET_INVIS     (WM_APP + 9)
 
+/* Esc with nothing to cancel asks the frame to close. The pane does not
+ * own the close policy: the frame funnels every close entry through
+ * app_close_request() and WM_CLOSE (unsaved prompt, recovery). */
+#define BRED4WM_CLOSE_REQUEST (WM_APP + 10)
+
 typedef enum {
     BRED4CMD_NONE = 0,
     BRED4CMD_CHAR_LEFT,
@@ -76,7 +81,9 @@ typedef enum {
     BRED4CMD_UNDO,
     BRED4CMD_REDO,
     BRED4CMD_SELECT_ALL,
-    BRED4CMD_CLEAR_SELECTION,       /* Esc                                */
+    BRED4CMD_CLEAR_SELECTION,
+    BRED4CMD_ESCAPE,                /* Esc: clear selection/block, else
+                                     * ask the frame to close             */
     BRED4CMD_TOGGLE_OVERWRITE,      /* Insert                             */
     BRED4CMD_OUTDENT,               /* Shift+Tab                          */
     BRED4CMD_TOGGLE_INVISIBLES,     /* Ctrl+Shift+8                       */

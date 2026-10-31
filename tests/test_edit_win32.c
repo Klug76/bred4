@@ -47,6 +47,7 @@ static void crt_reports_to_stderr(void)
 static HWND g_edit;
 static HWND g_edit2;   /* second pane in the split tests, NULL otherwise */
 static unsigned g_doc_changed_count;   /* BRED4WM_DOC_CHANGED seen by the parent */
+static unsigned g_close_requests;     /* BRED4WM_CLOSE_REQUEST seen by the parent */
 
 static FloPool  *g_pool;
 static BrdFile  *g_file;
@@ -171,6 +172,10 @@ static LRESULT CALLBACK parent_proc(HWND w, UINT m, WPARAM wp, LPARAM lp)
     if (m == BRED4WM_SET_INVIS) {
         if (g_edit)  win_edit_set_invisibles(g_edit, wp != 0);
         if (g_edit2) win_edit_set_invisibles(g_edit2, wp != 0);
+        return 0;
+    }
+    if (m == BRED4WM_CLOSE_REQUEST) {
+        g_close_requests++;
         return 0;
     }
     (void)w;
@@ -439,6 +444,30 @@ UTEST(Edit, ShiftArrowsExtendAndPlainKeyCollapses)
     v = cur_view();
     ASSERT_FALSE(v.has_selection);
     ASSERT_EQ(0, v.caret_col);
+}
+
+UTEST(Edit, EscClearsSelectionOrRequestsClose)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("abcdef");
+    g_close_requests = 0;
+
+    SendMessageW(g_edit, WM_KEYDOWN, VK_ESCAPE, 0);
+    ASSERT_EQ(1, (int)g_close_requests);
+
+    exec(BRED4CMD_CHAR_RIGHT, true);
+    exec(BRED4CMD_CHAR_RIGHT, true);
+    ASSERT_TRUE(cur_view().has_selection);
+    SendMessageW(g_edit, WM_KEYDOWN, VK_ESCAPE, 0);
+    ASSERT_EQ(1, (int)g_close_requests);
+    ASSERT_EQ((int)BRD_SEL_NONE, (int)cur_view().sel_mode);
+
+    win_edit_set_wrap(g_edit, false);
+    exec(BRED4CMD_BLOCK_CHAR_RIGHT, false);
+    ASSERT_EQ((int)BRD_SEL_BLOCK, (int)cur_view().sel_mode);
+    SendMessageW(g_edit, WM_KEYDOWN, VK_ESCAPE, 0);
+    ASSERT_EQ(1, (int)g_close_requests);
+    ASSERT_EQ((int)BRD_SEL_NONE, (int)cur_view().sel_mode);
 }
 
 UTEST(Edit, PlainArrowsOnSelectionCollapseExactlyToEdge)
