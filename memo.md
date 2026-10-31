@@ -40,3 +40,12 @@
 **Fills.** `compute_fills` теперь пушит CARET первым, затем XHAIR, затем SEL: при переполнении cap теряются только выделение/перекрестие; `record_frame_fills` по-прежнему возвращает каретку.
 
 **Тесты.** `render.cache_keeps_many_visual_rows` (6 pt, окно >256 рядов, 320 строк: 320 hits, 0 evictions) и `render.caret_fill_wins_over_selection_truncation` (cap 1/3/4). Debug `/W4 /WX` чисто; полный ctest Debug 31/31 (48.33 s), ASan 31/31 (66.55 s). Доки: audit §6.4/§9, ARCHITECTURE §6. SVN не трогался.
+## 2026-10-31 — P2: link cleanup, дрейф доков, статус §6.2
+
+**CMake.** `windowscodecs`/`ole32` убраны из `bred4`, `test_edit_win32`, `test_edit_matrix_win32`, `test_monkey_win32`, `test_monkey_split_win32`: WIC/OLE остались только в diagnostics-пути `win_d2d_wrap.cpp`, который компилируется лишь у `test_render_win32`; линковка остальных целей проверена сборкой. `struct BrdPNGCanvasImpl` в `win_d2d_wrap.h` перенесён под `BRED4_RENDER_DIAGNOSTICS`.
+
+**Дрейф §10.** ARCHITECTURE: убрано обещание GDI-фолбэка (шов — возможность, реализован только D2D), `BrdFile`/`raw_lines` описаны как декодирование во внутренние байты + байтовый индекс, «256 МБ ≈ 600–700 МБ пула» заменено нормативом memo (пул 512 МБ; 25–30 МБ коротких строк / 100–110 МБ при 1 КБ; активная строка `2·len+~170` Б). PLAN: пул фатален во всех конфигурациях, кандидат «детерминизм OOM в Release» снят. REQUIREMENTS О3: `/WX` для всех целей кроме `bred4_bench`, CI нет.
+
+**§6.2.** Закрыт срезом P2 A (`WinSession` — единственный владелец doc/file/meta, dirty через `win_session_note_doc_changed`). Предикат `content_version != saved_version` отклонён: версия монотонна и растёт на undo/redo, откат к сохранённому тексту не давал бы clean; оставлено правило 24.10 (до первого save — `hist.pos`, после — sticky), покрыто `test_session_win32`. Открытых пунктов P2 нет.
+
+**Проверки.** Debug ctest 31/31 (47.08 s), ASan 31/31 (66.12 s), `/W4 /WX` чисто. SVN не трогался.

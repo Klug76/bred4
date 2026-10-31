@@ -23,7 +23,9 @@ struct IDWriteTextFormat;
 struct ID2D1RenderTarget;
 struct ID2D1SolidColorBrush;
 struct BrdLayoutImpl;      /* text layout + cluster metrics wrapper */
+#ifdef BRED4_RENDER_DIAGNOSTICS
 struct BrdPNGCanvasImpl;   /* offscreen WIC canvas wrapper         */
+#endif
 
 #ifdef __cplusplus
 extern "C" {

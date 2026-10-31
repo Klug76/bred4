@@ -107,8 +107,7 @@ add_executable(bred4 WIN32
 target_include_directories(bred4 PRIVATE res)
 bred4_warnings_as_errors(bred4)
 target_link_libraries(bred4 PRIVATE bred4_core bred4_glyphs comctl32 d2d1 dwrite
-                                   shell32 windowscodecs ole32
-                                   comdlg32 uxtheme)
+                                   shell32 comdlg32 uxtheme)
 if(CMAKE_BUILD_TYPE STREQUAL "DebugStatic")
   # deployable build: assets resolve next to the exe cwd
   target_compile_definitions(bred4 PRIVATE "BRED4_ASSETS_DIR=L\"assets\"")
@@ -212,8 +211,7 @@ add_executable(test_edit_win32 tests/test_edit_win32.c
   src/platform/win32/win_log.c
   ${VMEM_SRC}
 )
-target_link_libraries(test_edit_win32 PRIVATE bred4_core bred4_glyphs d2d1 dwrite
-                                              windowscodecs ole32)
+target_link_libraries(test_edit_win32 PRIVATE bred4_core bred4_glyphs d2d1 dwrite)
 bred4_warnings_as_errors(test_edit_win32)
 add_test(NAME test_edit_win32 COMMAND test_edit_win32)
 set_tests_properties(test_edit_win32 PROPERTIES TIMEOUT 120)
@@ -232,8 +230,7 @@ add_executable(test_edit_matrix_win32 tests/test_edit_matrix_win32.c
   src/platform/win32/win_log.c
   ${VMEM_SRC}
 )
-target_link_libraries(test_edit_matrix_win32 PRIVATE bred4_core bred4_glyphs d2d1 dwrite
-                                                     windowscodecs ole32)
+target_link_libraries(test_edit_matrix_win32 PRIVATE bred4_core bred4_glyphs d2d1 dwrite)
 bred4_warnings_as_errors(test_edit_matrix_win32)
 add_test(NAME test_edit_matrix_win32 COMMAND test_edit_matrix_win32)
 set_tests_properties(test_edit_matrix_win32 PROPERTIES TIMEOUT 120)
@@ -252,8 +249,7 @@ add_executable(test_monkey_win32 tests/test_monkey_win32.c
   src/platform/win32/win_log.c
   ${VMEM_SRC}
 )
-target_link_libraries(test_monkey_win32 PRIVATE bred4_core bred4_glyphs d2d1 dwrite
-                                                windowscodecs ole32)
+target_link_libraries(test_monkey_win32 PRIVATE bred4_core bred4_glyphs d2d1 dwrite)
 bred4_warnings_as_errors(test_monkey_win32)
 target_compile_definitions(test_monkey_win32 PRIVATE
   BRED4_TEST_ASSETS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets")
@@ -275,8 +271,7 @@ add_executable(test_monkey_split_win32 tests/test_monkey_split_win32.c
   src/platform/win32/win_log.c
   ${VMEM_SRC}
 )
-target_link_libraries(test_monkey_split_win32 PRIVATE bred4_core bred4_glyphs d2d1 dwrite
-                                                      windowscodecs ole32)
+target_link_libraries(test_monkey_split_win32 PRIVATE bred4_core bred4_glyphs d2d1 dwrite)
 bred4_warnings_as_errors(test_monkey_split_win32)
 target_compile_definitions(test_monkey_split_win32 PRIVATE
   BRED4_TEST_ASSETS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets")
