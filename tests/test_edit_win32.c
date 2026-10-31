@@ -3619,6 +3619,53 @@ static void pump_wrap_scan(void)
         SendMessageW(g_edit, WM_TIMER, TIMER_SCAN, 0);
 }
 
+/* Toggling wrap with the caret visible near the end of a file whose lines
+ * wrap must leave it in view: the toggle pins the top line and measures
+ * the lines between it and the caret before deciding whether to reveal. */
+UTEST(Edit, WrapToggleNearDocEndKeepsCaretVisible)
+{
+    ASSERT_TRUE(env_ensure());
+    SendMessageW(g_edit, WM_KILLFOCUS, 0, 0);
+    resize_edit(1184, 361);
+    open_text("");
+    wrap_off_all();
+
+    char *text = many_a_lines(200, 5000);
+    ASSERT_TRUE(text != NULL);
+    open_text(text);
+    free(text);
+    brd_grid_recompute_max_cells(g_doc);
+
+    exec(BRED4CMD_DOC_END, false);
+    BrdView before = cur_view();
+    ASSERT_EQ(199, before.caret_row);
+    ASSERT_TRUE(before.v_scroll > 0);
+
+    float cw, lh, pl, pt, pr;
+    win_edit_debug_geometry(g_edit, g_doc, &cw, &lh, &pl, &pt, &pr);
+    RECT rc;
+    GetClientRect(g_edit, &rc);
+    int vis = (int)(((float)rc.bottom - pt) / lh);
+    ASSERT_TRUE(vis > 0);
+
+    win_edit_set_wrap(g_edit, true);
+
+    BrdView v = cur_view();
+    int64_t cv = caret_vrow(&v);
+    ASSERT_TRUE(cv >= v.v_scroll);
+    ASSERT_TRUE(cv < (int64_t)v.v_scroll + vis);
+
+    /* the background scan turns the rows above the anchor into true counts:
+     * the anchored content and the caret must both stay put */
+    pump_wrap_scan();
+    v = cur_view();
+    cv = caret_vrow(&v);
+    ASSERT_TRUE(cv >= v.v_scroll);
+    ASSERT_TRUE(cv < (int64_t)v.v_scroll + vis);
+
+    wrap_off_all();
+}
+
 /* A width change invalidates every break while v_scroll keeps its number;
  * the row that was on top must stay on top, both right after WM_SIZE and
  * after the scan has made the rows above it exact. */

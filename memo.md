@@ -40,3 +40,14 @@
 **Тесты.** Новая цель `test_session_win32` (без HWND: `win_session.c` + `win_file_io.c` + `win_log.c` + VMEM, `WIN_LOG_TEST`, TIMEOUT 30): 7/7 — new clean; edit/undo до первого save; save sticky; install_file (path/enc/bom/disk, нормализация `/`→`\`, disk_matches до и после дописывания); install_recovery (dirty при `hist.pos == 0`, paste_eol); round-trip `fill_recovery_info`; NoName; замена документа и destroy (`flo_live_state` = 0). Нюанс: `out_more` у `brd_doc_undo` означает незавершённую группу, а не пустую историю — helper крутит undo до `hist.pos == 0`.
 
 **Проверки.** Debug `/W4 /WX` — чисто. `ctest -j1`: 31/31, 47.52 s; ASan `build/DebugAsan`: 31/31, 66.63 s; core_pure и fs_policy зелёные. `docs/ARCHITECTURE.md` — win_session в карте platform; handoff P2 помечен: срез A закрыт, следующий B. Ручная приёмка `bred4.exe` (title `*`, Save enabled, prompt внешних изменений, recovery, Save As/Reload/New/MRU) — ждёт разрешения автора. `memo.md` ротирован (>40 КБ): старый лог — `archive/memo-full-2026-10-31b.md`. SVN не трогался.
+## 2026-10-31 — wrap: тоггл на проскролленном конце файла терял каретку
+
+**Симптом.** sample_lib.xml (13093 строки), каретка у последних строк, Alt+Z: каретка исчезает из вида. Лог: `key: Alt+vkZ (pane 0, caret 13088:0 goal 0 scroll 0:13067)`; следующие кадры — `rows +27`, `rows +30`.
+
+**Причина.** `win_edit_set_wrap` при включении сбрасывал `wrap_anchor` и не ставил его заново: `v_scroll` переводился в визуальный ряд по оценкам (неразмеренные строки = 1 ряд), затем `ensure_caret_visible` считал ряд каретки по тем же оценкам и не скроллил, а первый же `wrap_measure_viewport`/paint измерял строки между верхом и кареткой — каждая разворачивалась в десятки рядов, и каретка уезжала за низ вьюпорта. Тот же класс бага, что фиксы 29–30.10 (ресайз: `wrap_anchor` в `wrap_sync_layout`; Open Recent: верх = ряд каретки + `wrap_anchor_reseat`), но тоггл остался без якоря.
+
+**Фикс (`win_edit.c`, `win_edit_set_wrap`, ветка `on`).** Если каретка была в старом вьюпорте, перед reveal синхронно измеряются строки `top..caret_row` через `brd_wrap_ensure_line` (не больше `visible_rows` штук); верхний логический ряд закрепляется `wrap_anchor` (line=top, row=0) — `wrap_anchor_apply` в TIMER_SCAN удерживает контент, пока скан уточняет строки выше, `scroll_to_rows` перецепляет якорь, если reveal всё-таки сдвинул вид. Для каретки вне вьюпорта поведение прежнее (вид не прыгает).
+
+**Тест.** `Edit.WrapToggleNearDocEndKeepsCaretVisible`: 200 строк × 5000 «a», Ctrl+End, тоггл — каретка в вьюпорте сразу и после полного фонового скана. Проверено, что без фикса тест падает (фикс временно откатывался).
+
+**Проверки.** `test_edit_win32` 119/119; полный ctest Debug 31/31 (47.44 s) и ASan 31/31 (67.69 s); `/W4 /WX` чисто. SVN не трогался. Ручная перепроверка автора на sample_lib.xml — за ним.

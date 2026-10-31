@@ -3279,8 +3279,27 @@ void win_edit_set_wrap(HWND edit, bool on)
         int32_t top = v->v_scroll;
         if (top < 0) top = 0;
         if (top >= v->doc->line_count) top = v->doc->line_count - 1;
+        int32_t rows = visible_rows(st);
+        bool caret_in_view = v->caret_row >= top
+                          && v->caret_row < top + rows;
         int64_t vr = (int64_t)brd_wrap_line_first_row(v->wrap_state, top);
         v->v_scroll = vr > INT32_MAX ? INT32_MAX : (int32_t)vr;
+
+        /* Unmeasured lines read as one row: measure the ones the reveal
+         * decision depends on first, or the first paint reflows them and
+         * the caret drops below the viewport. */
+        if (caret_in_view) {
+            for (int line = top; line <= v->caret_row; line++)
+                brd_wrap_ensure_line(v->wrap_state, v->doc, line);
+        }
+
+        /* Pin the top line while the background scan turns the rows above
+         * it from estimates into real counts; scroll_to_rows reseats the
+         * anchor when the reveal below moves the viewport. */
+        st->wrap_anchor      = true;
+        st->wrap_anchor_line = top;
+        st->wrap_anchor_row  = 0;
+        st->wrap_anchor_vrow = v->v_scroll;
         /* h_scroll survives as a screen offset; clamp_scroll below puts it
          * into the wrap range (0 unless the pane is below the width floor) */
         v->caret_affinity = BRD_WRAP_AFFINITY_START;
