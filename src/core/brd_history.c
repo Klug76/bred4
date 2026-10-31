@@ -104,19 +104,30 @@ static bool hist_grow(BrdHistory *h)
     return hist_grow_min(h, h->pos + 1);
 }
 
+/* A push must be preceded by brd_history_reserve(): the undo entry is the
+ * other half of a document change that has already happened, so a growth
+ * failure here is a contract violation, not a recoverable error. */
+static void hist_grow_or_abort(BrdHistory *h)
+{
+    if (hist_grow(h)) return;
+    brd_oom_report("malloc", "history.push.unreserved",
+                   (size_t)(h->pos + 1) * sizeof(BrdUndoOp), NULL);
+    abort();
+}
+
 bool brd_history_reserve(BrdHistory *h, int n)
 {
     if (n <= 0) return true;
     return hist_grow_min(h, h->pos + n);
 }
 
-bool brd_history_push(FloPool     *pool,
-                       BrdHistory  *h,
-                       BrdOpType    type,
-                       int row, int col,
-                       const uint8_t *text, uint32_t text_len,
-                       int caret_rb, int caret_cb,
-                       int caret_ra, int caret_ca)
+void brd_history_push(FloPool     *pool,
+                      BrdHistory  *h,
+                      BrdOpType    type,
+                      int row, int col,
+                      const uint8_t *text, uint32_t text_len,
+                      int caret_rb, int caret_cb,
+                      int caret_ra, int caret_ca)
 {
     /* Drop the redo tail (ops[pos..count-1]) */
     for (int i = h->pos; i < h->count; i++) {
@@ -163,13 +174,13 @@ bool brd_history_push(FloPool     *pool,
                 prev->caret_col_after = caret_ca;
                 if (type == BRD_OP_INSERT)
                     h->last_col_end = col + (int)text_len;
-                return true;
+                return;
             }
         }
     }
 
     /* ── new entry ── */
-    if (!hist_grow(h)) return false;
+    hist_grow_or_abort(h);
 
     BrdUndoOp *op = &h->ops[h->pos];
     op->type              = type;
@@ -214,7 +225,6 @@ bool brd_history_push(FloPool     *pool,
 
     if (text_len > 0) {
         FLO_ALLOC(pool, &op->text_handle, text_len);
-        if (!op->text_handle) return false;
         memcpy(*op->text_handle, text, text_len);
     }
 
@@ -224,47 +234,40 @@ bool brd_history_push(FloPool     *pool,
     h->last_type    = type;
     h->last_row     = row;
     h->last_col_end = (type == BRD_OP_INSERT) ? col + (int)text_len : col;
-    return true;
 }
 
-bool brd_history_push_merge(FloPool *pool, BrdHistory *h,
-                             int row, int col, BrdEol restore_head_eol,
-                             int caret_rb, int caret_cb,
-                             int caret_ra, int caret_ca)
+void brd_history_push_merge(FloPool *pool, BrdHistory *h,
+                            int row, int col, BrdEol restore_head_eol,
+                            int caret_rb, int caret_cb,
+                            int caret_ra, int caret_ca)
 {
-    if (!brd_history_push(pool, h, BRD_OP_MERGE, row, col,
-                          NULL, 0, caret_rb, caret_cb, caret_ra, caret_ca))
-        return false;
+    brd_history_push(pool, h, BRD_OP_MERGE, row, col,
+                     NULL, 0, caret_rb, caret_cb, caret_ra, caret_ca);
     h->ops[h->pos - 1].head_eol = restore_head_eol;
-    return true;
 }
 
-bool brd_history_push_enter(FloPool *pool, BrdHistory *h,
-                             int row, int col, BrdEol head_eol,
-                             int caret_rb, int caret_cb,
-                             int caret_ra, int caret_ca)
+void brd_history_push_enter(FloPool *pool, BrdHistory *h,
+                            int row, int col, BrdEol head_eol,
+                            int caret_rb, int caret_cb,
+                            int caret_ra, int caret_ca)
 {
-    if (!brd_history_push(pool, h, BRD_OP_ENTER, row, col,
-                          NULL, 0, caret_rb, caret_cb, caret_ra, caret_ca))
-        return false;
+    brd_history_push(pool, h, BRD_OP_ENTER, row, col,
+                     NULL, 0, caret_rb, caret_cb, caret_ra, caret_ca);
     h->ops[h->pos - 1].head_eol = head_eol;
-    return true;
 }
 
-bool brd_history_push_prefix(FloPool *pool, BrdHistory *h,
+void brd_history_push_prefix(FloPool *pool, BrdHistory *h,
                              int r0, int r1, bool insert,
                              const uint8_t *text, uint32_t text_len,
                              int caret_rb, int caret_cb,
                              int caret_ra, int caret_ca)
 {
-    if (!brd_history_push(pool, h, BRD_OP_PREFIX_RANGE, r0, 0,
-                          text, text_len, caret_rb, caret_cb,
-                          caret_ra, caret_ca))
-        return false;
+    brd_history_push(pool, h, BRD_OP_PREFIX_RANGE, r0, 0,
+                     text, text_len, caret_rb, caret_cb,
+                     caret_ra, caret_ca);
     BrdUndoOp *op = &h->ops[h->pos - 1];
     op->row1          = r1;
     op->prefix_insert = insert;
-    return true;
 }
 
 bool brd_history_undo(BrdHistory *h, BrdUndoOp *out)

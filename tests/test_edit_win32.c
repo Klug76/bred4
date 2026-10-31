@@ -15,6 +15,7 @@
 #include "platform/win32/win_edit.h"
 #include "core/flo_pool.h"
 #include "core/brd_doc.h"
+#include "core/brd_alloc.h"
 #include "core/brd_grid.h"
 #include "core/brd_wrap.h"
 #include "core/brd_sesc.h"
@@ -45,6 +46,7 @@ static void crt_reports_to_stderr(void)
 
 static HWND g_edit;
 static HWND g_edit2;   /* second pane in the split tests, NULL otherwise */
+static unsigned g_doc_changed_count;   /* BRED4WM_DOC_CHANGED seen by the parent */
 
 static FloPool  *g_pool;
 static BrdFile  *g_file;
@@ -147,6 +149,7 @@ static LRESULT CALLBACK parent_proc(HWND w, UINT m, WPARAM wp, LPARAM lp)
     /* the win_main contract in miniature: forward doc changes to every
      * pane except the sender; lp is the sender's stack pointer */
     if (m == BRED4WM_DOC_CHANGED) {
+        g_doc_changed_count++;
         HWND src = (HWND)wp;
         if (g_edit  && g_edit  != src)
             SendMessageW(g_edit, BRED4WM_DOC_APPLY, 0, lp);
@@ -222,6 +225,43 @@ UTEST(Edit, TypingBuildsLinesAndCoalescesUndo)
 
     exec(BRED4CMD_REDO, false);                  /* Ctrl+Shift+Z */
     ASSERT_TRUE(line_is(0, "hi"));
+}
+
+/* One keystroke with the k-th allocation failing: either the edit is
+ * refused (no doc change, no notification) or it applies completely with
+ * exactly one notification. Returns true when the applied case was seen. */
+static bool oom_key_sweep(const char *base, bool caret_to_end,
+                          bool char_msg, WPARAM key,
+                          const char *applied, int applied_lines)
+{
+    for (unsigned k = 1; k <= 8; k++) {
+        open_text(base);
+        exec(caret_to_end ? BRED4CMD_DOC_END : BRED4CMD_DOC_START, false);
+        g_doc_changed_count = 0;
+
+        brd_alloc_fail_at(k);
+        if (char_msg) send_char((WCHAR)key);
+        else          SendMessageW(g_edit, WM_KEYDOWN, key, 0);
+        brd_alloc_fail_at(0);
+
+        if (g_doc->line_count == 1 && line_is(0, base)) {
+            if (g_doc_changed_count != 0) return false;
+            continue;
+        }
+        return g_doc->line_count == applied_lines
+            && line_is(0, applied)
+            && g_doc_changed_count == 1;
+    }
+    return false;
+}
+
+UTEST(Edit, OomKeystrokeEmitsNoNotification)
+{
+    ASSERT_TRUE(env_ensure());
+    ASSERT_TRUE(oom_key_sweep("abc", true,  true,  'X',       "abcX", 1));
+    ASSERT_TRUE(oom_key_sweep("abc", true,  false, VK_BACK,   "ab",   1));
+    ASSERT_TRUE(oom_key_sweep("abc", false, false, VK_DELETE, "bc",   1));
+    ASSERT_TRUE(oom_key_sweep("abc", true,  true,  0x0D,      "abc",  2));
 }
 
 UTEST(Edit, BackspaceRemovesClusterAtomically)

@@ -158,8 +158,11 @@ uint32_t     brd_doc_line_len(BrdDoc *doc, int row);   /* bytes */
 uint32_t     brd_doc_recount_escapes(const BrdDoc *doc);
 
 /* Strict internal-text audit: canonical UTF-8 plus only U+DC00..DCFF
- * escapes, and doc->escape_count must match the walk. Release-safe,
- * allocation-free. out (optional) describes the first violation. */
+ * escapes, and doc->escape_count must match the walk. Release-safe.
+ * An active line whose gap is not parked is flattened through the
+ * doc-owned scratch buffer, which may grow it (heap); an out-of-heap
+ * flatten parks the gap into the pool block instead, so the audit itself
+ * never fails. out (optional) describes the first violation. */
 typedef struct {
     uint32_t escapes;
     int      bad_row;       /* -1 when the text itself is valid */
@@ -185,42 +188,46 @@ bool         brd_doc_find_escape(BrdDoc *doc, int from_row, uint32_t from_col,
 uint32_t     brd_doc_snap_col(BrdDoc *doc, int row, uint32_t col);
 
 /* ── Single-line editing ───────────────────────────────────────────── */
-/* All functions fill *ei and report the new caret position. col/counts
- * are byte offsets/lengths; the platform computes cluster byte widths
- * through the renderer seam (col_step).
+/* All functions fill *ei on success and report the new caret position.
+ * col/counts are byte offsets/lengths; the platform computes cluster byte
+ * widths through the renderer seam (col_step).
+ *
+ * Contract: false means the document and the history are untouched and
+ * *ei is zeroed; a caller must not send a change notification then.
+ * true means the edit (and its undo entry) applied completely.
  *
  * Atomic on heap exhaustion: an edit either applies completely together
  * with its undo entry, or leaves the document and the history untouched. */
 
 /* Insert one real codepoint (typed character). */
-void brd_doc_insert_cp(BrdDoc *doc, int row, int col, uint32_t cp,
+bool brd_doc_insert_cp(BrdDoc *doc, int row, int col, uint32_t cp,
                        BrdEditInfo *ei, int *new_row, int *new_col);
 
 /* Overwrite mode: replace the sequence at col (or insert at line end). */
-void brd_doc_overwrite_cp(BrdDoc *doc, int row, int col, uint32_t cp,
+bool brd_doc_overwrite_cp(BrdDoc *doc, int row, int col, uint32_t cp,
                           BrdEditInfo *ei, int *new_row, int *new_col);
 
 /* Insert raw internal bytes (paste; also the primitive insert_cp uses).
  * src must not point into the pool. */
-void brd_doc_insert_bytes(BrdDoc *doc, int row, int col,
+bool brd_doc_insert_bytes(BrdDoc *doc, int row, int col,
                           const uint8_t *src, uint32_t len,
                           BrdEditInfo *ei, int *new_row, int *new_col);
 
 /* Insert untrusted external UTF-8: surrogates, escape-range sequences and
  * malformed bytes are replaced with U+FFFD. The document never gains an
  * escape through this entry point. Same caret result as insert_bytes. */
-void brd_doc_insert_external_bytes(BrdDoc *doc, int row, int col,
+bool brd_doc_insert_external_bytes(BrdDoc *doc, int row, int col,
                                    const uint8_t *src, uint32_t len,
                                    BrdEditInfo *ei, int *new_row, int *new_col);
 
 /* Backspace: delete `count` bytes before col. At col==0 with row>0,
  * merges this line into the previous one (ei->delta_rows == -1). */
-void brd_doc_backspace(BrdDoc *doc, int row, int col, int count,
+bool brd_doc_backspace(BrdDoc *doc, int row, int col, int count,
                        BrdEditInfo *ei, int *new_row, int *new_col);
 
 /* Delete key: delete `count` bytes starting at col. At end of line (not
  * the last line) merges the next line into this one. Caret never moves. */
-void brd_doc_delete_fwd(BrdDoc *doc, int row, int col, int count,
+bool brd_doc_delete_fwd(BrdDoc *doc, int row, int col, int count,
                         BrdEditInfo *ei);
 
 /* Bulk delete of a stream byte range over [r0, r1] inclusively: line r0
@@ -255,7 +262,7 @@ bool brd_doc_indent_range(BrdDoc *doc, int r0, int r1, bool outdent,
 /* Enter: split line `row` at byte offset `col`. Head keeps [0,col) and
  * gets doc->paste_eol as its terminator; the new line at row+1 holds the
  * tail plus the ORIGINAL terminator of `row`. */
-void brd_doc_enter(BrdDoc *doc, int row, int col,
+bool brd_doc_enter(BrdDoc *doc, int row, int col,
                    BrdEditInfo *ei, int *new_row, int *new_col);
 
 /* ── Undo / Redo ───────────────────────────────────────────────────── */
@@ -302,8 +309,9 @@ bool brd_doc_redo(BrdDoc *doc, BrdEditInfo *ei, int *new_row, int *new_col,
 void brd_doc_max_cells_scan_begin(BrdDoc *doc);
 
 /* Process at most rows_cap rows. *done is set when the pass completed
- * and published (only full passes publish). Always true, false on
- * internal failure. */
+ * and published (only full passes publish). The pass cannot fail, so the
+ * result is always true; the return value only lets timer-driven callers
+ * keep a uniform step signature. */
 bool brd_doc_max_cells_scan_step(BrdDoc *doc, uint32_t rows_cap, bool *done);
 
 /* ── Text extraction ───────────────────────────────────────────────── */

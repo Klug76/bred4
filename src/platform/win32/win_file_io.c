@@ -193,22 +193,38 @@ bool win_file_write_atomic(const WCHAR *path, const uint8_t *bytes,
     return true;
 }
 
-WinFileStat win_file_stat(const WCHAR *path)
+bool win_file_stat_ex(const WCHAR *path, WinFileStat *out)
 {
     WinFileStat s = { false, 0, { 0, 0 } };
     HANDLE f = CreateFileW(path, 0 /* attributes only */,
                            FILE_SHARE_READ | FILE_SHARE_WRITE
                            | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
                            FILE_ATTRIBUTE_NORMAL, NULL);
-    if (f == INVALID_HANDLE_VALUE) return s;
+    if (f == INVALID_HANDLE_VALUE) {
+        DWORD e = GetLastError();
+        *out = s;
+        /* a missing file is a valid "does not exist" baseline; any other
+         * error (sharing violation, access denied) is a failed stat */
+        return e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND;
+    }
 
+    bool ok = false;
     LARGE_INTEGER sz;
     if (GetFileSizeEx(f, &sz) && sz.QuadPart >= 0
         && GetFileTime(f, NULL, NULL, &s.mtime)) {
         s.exists = true;
         s.size = (size_t)sz.QuadPart;
+        ok = true;
     }
     CloseHandle(f);
+    *out = s;
+    return ok;
+}
+
+WinFileStat win_file_stat(const WCHAR *path)
+{
+    WinFileStat s;
+    win_file_stat_ex(path, &s);
     return s;
 }
 

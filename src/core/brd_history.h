@@ -176,35 +176,40 @@ void brd_history_begin_group_range(BrdHistory *h, int r0, int c0, int r1, int c1
 void brd_history_set_group_post(BrdHistory *h, const BrdOpSelSnap *post);
 
 /* Push an operation, coalescing if possible.
- * text is copied into the pool; it must not point into the pool. */
-bool brd_history_push(FloPool     *pool,
-                       BrdHistory  *h,
-                       BrdOpType    type,
-                       int row, int col,
-                       const uint8_t *text, uint32_t text_len,
-                       int caret_rb, int caret_cb,
-                       int caret_ra, int caret_ca);
+ * text is copied into the pool; it must not point into the pool.
+ *
+ * A mutating caller reserves capacity first (brd_history_reserve) and
+ * pushes only after its document change: the push itself cannot fail.
+ * A push without the reserved capacity is a contract violation — the
+ * array growth failure reports OOM and aborts. */
+void brd_history_push(FloPool     *pool,
+                      BrdHistory  *h,
+                      BrdOpType    type,
+                      int row, int col,
+                      const uint8_t *text, uint32_t text_len,
+                      int caret_rb, int caret_cb,
+                      int caret_ra, int caret_ca);
 
 /* Make room for `n` further pushes without allocating. A mutating caller
  * reserves before its first change, so the trailing push cannot fail and
  * the edit never lands without its undo entry. */
 bool brd_history_reserve(BrdHistory *h, int n);
 
-bool brd_history_push_merge(FloPool *pool, BrdHistory *h,
-                             int row, int col, BrdEol restore_head_eol,
-                             int caret_rb, int caret_cb,
-                             int caret_ra, int caret_ca);
+void brd_history_push_merge(FloPool *pool, BrdHistory *h,
+                            int row, int col, BrdEol restore_head_eol,
+                            int caret_rb, int caret_cb,
+                            int caret_ra, int caret_ca);
 
 /* BRD_OP_ENTER with the EOL the split applied: redo re-applies that value
  * even after doc->paste_eol has changed (Save As EOL override, reload). */
-bool brd_history_push_enter(FloPool *pool, BrdHistory *h,
-                             int row, int col, BrdEol head_eol,
-                             int caret_rb, int caret_cb,
-                             int caret_ra, int caret_ca);
+void brd_history_push_enter(FloPool *pool, BrdHistory *h,
+                            int row, int col, BrdEol head_eol,
+                            int caret_rb, int caret_cb,
+                            int caret_ra, int caret_ca);
 
 /* Push a BRD_OP_PREFIX_RANGE over rows [r0, r1]. text/text_len carry the
  * outdent payload (per-row counts + removed bytes); NULL for indent. */
-bool brd_history_push_prefix(FloPool *pool, BrdHistory *h,
+void brd_history_push_prefix(FloPool *pool, BrdHistory *h,
                              int r0, int r1, bool insert,
                              const uint8_t *text, uint32_t text_len,
                              int caret_rb, int caret_cb,

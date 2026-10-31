@@ -28,10 +28,10 @@ static void gap_move_to(BrdGap *g, uint32_t pos)
 
 /* ── internal: grow the gap by at least `need` more bytes ──────────── */
 
-static bool gap_grow(FloPool *pool, BrdGap *g, uint32_t need)
+static void gap_grow(FloPool *pool, BrdGap *g, uint32_t need)
 {
     uint32_t cur = g->gap_end - g->gap_start;
-    if (cur >= need) return true;
+    if (cur >= need) return;
 
     uint32_t add    = need - cur;
     if (add < BRD_GAP_GROW) add = BRD_GAP_GROW;
@@ -53,7 +53,6 @@ static bool gap_grow(FloPool *pool, BrdGap *g, uint32_t need)
 
     g->gap_end  = new_cap - rlen;
     g->capacity = new_cap;
-    return true;
 }
 
 /* ── public API ────────────────────────────────────────────────────── */
@@ -68,7 +67,6 @@ BrdGap *brd_gap_create(FloPool *pool, const uint8_t *text, uint32_t len)
 
     uint32_t cap = len + BRD_GAP_INITIAL;
     FLO_ALLOC(pool, &g->handle, cap);
-    if (!g->handle) { free(g); return NULL; }
 
     /* Text on the left; gap fills the rest (gap is at the end). */
     g->capacity  = cap;
@@ -95,7 +93,6 @@ BrdGap *brd_gap_create_parts(FloPool *pool,
     uint32_t len = alen + blen;
     uint32_t cap = len + BRD_GAP_INITIAL;
     FLO_ALLOC(pool, &g->handle, cap);
-    if (!g->handle) { free(g); return NULL; }
 
     g->capacity  = cap;
     g->gap_start = len;
@@ -115,15 +112,14 @@ void brd_gap_destroy(FloPool *pool, BrdGap *g)
     free(g);
 }
 
-bool brd_gap_insert_bytes(FloPool *pool, BrdGap *g,
+void brd_gap_insert_bytes(FloPool *pool, BrdGap *g,
                           uint32_t pos, const uint8_t *src, uint32_t len)
 {
-    if (len == 0) return true;
-    if (!gap_grow(pool, g, len)) return false;
+    if (len == 0) return;
+    gap_grow(pool, g, len);
     gap_move_to(g, pos);
     memcpy((uint8_t *)*g->handle + g->gap_start, src, len);
     g->gap_start += len;
-    return true;
 }
 
 void brd_gap_delete(BrdGap *g, uint32_t pos, uint32_t count)

@@ -5,6 +5,7 @@
 #include "utest.h"
 #include "core/flo_pool.h"
 #include "core/brd_history.h"
+#include "core/brd_alloc.h"
 #include "test_vmem.h"
 #include <string.h>
 #include <stdlib.h>
@@ -44,11 +45,10 @@ static bool op_text_eq(const BrdUndoOp *op, const char *expected)
 UTEST_F(HistFixture, PushAndUndoSingleInsert)
 {
     BrdHistory *h = &utest_fixture->hist;
-    bool ok = brd_history_push(utest_fixture->pool, h,
-                               BRD_OP_INSERT, 0, 5,
-                               (const uint8_t *)"x", 1,
-                               0, 5, 0, 6);
-    ASSERT_TRUE(ok);
+    brd_history_push(utest_fixture->pool, h,
+                     BRD_OP_INSERT, 0, 5,
+                     (const uint8_t *)"x", 1,
+                     0, 5, 0, 6);
 
     BrdUndoOp op;
     ASSERT_TRUE(brd_history_undo(h, &op));
@@ -63,6 +63,25 @@ UTEST_F(HistFixture, PushAndUndoSingleInsert)
 
     BrdUndoOp empty;
     ASSERT_FALSE(brd_history_undo(h, &empty));
+}
+
+UTEST_F(HistFixture, ReserveRefusesGrowthAtCapacity)
+{
+    BrdHistory *h = &utest_fixture->hist;
+    for (int i = 0; i < 64; i++)
+        brd_history_push(utest_fixture->pool, h, BRD_OP_INSERT, i, 0,
+                         (const uint8_t *)"x", 1, i, 0, i, 1);
+    ASSERT_EQ(64, h->capacity);
+    int pos = h->pos;
+
+    brd_alloc_fail_at(1);
+    ASSERT_FALSE(brd_history_reserve(h, 1));
+    brd_alloc_fail_at(0);
+    ASSERT_EQ(pos, h->pos);
+    ASSERT_EQ(64, h->count);
+
+    ASSERT_TRUE(brd_history_reserve(h, 1));
+    ASSERT_EQ(128, h->capacity);
 }
 
 UTEST_F(HistFixture, UndoRedoRoundTrip)
@@ -321,10 +340,9 @@ UTEST_F(HistFixture, EnterNeverCoalescesEvenAtSamePosition)
 UTEST_F(HistFixture, PushMergeStashesRestoreEol)
 {
     BrdHistory *h = &utest_fixture->hist;
-    bool ok = brd_history_push_merge(utest_fixture->pool, h,
-                                     2, 7, BRD_EOL_CRLF,
-                                     3, 0, 2, 7);
-    ASSERT_TRUE(ok);
+    brd_history_push_merge(utest_fixture->pool, h,
+                           2, 7, BRD_EOL_CRLF,
+                           3, 0, 2, 7);
     ASSERT_EQ(1, h->pos);
 
     BrdUndoOp op;
@@ -339,10 +357,9 @@ UTEST_F(HistFixture, PushMergeStashesRestoreEol)
 UTEST_F(HistFixture, PushEnterStashesEol)
 {
     BrdHistory *h = &utest_fixture->hist;
-    bool ok = brd_history_push_enter(utest_fixture->pool, h,
-                                     4, 2, BRD_EOL_LF,
-                                     4, 2, 5, 0);
-    ASSERT_TRUE(ok);
+    brd_history_push_enter(utest_fixture->pool, h,
+                           4, 2, BRD_EOL_LF,
+                           4, 2, 5, 0);
     ASSERT_EQ(1, h->pos);
 
     BrdUndoOp op;

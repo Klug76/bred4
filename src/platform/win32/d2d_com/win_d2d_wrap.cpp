@@ -713,8 +713,10 @@ void brd_dw_factory_release(BrdDWFactory *f)
 BrdRenderParams *brd_dw_build_render_params(BrdDWFactory *f)
 {
     IDWriteRenderingParams *defaults = NULL;
-    if (FAILED(as_dw(f)->CreateRenderingParams(&defaults)))
+    if (FAILED(as_dw(f)->CreateRenderingParams(&defaults)) || !defaults) {
+        win_log(WIN_LOG_WARN, "render params: system defaults unavailable");
         return NULL;
+    }
 
     FLOAT gamma    = defaults->GetGamma();
     FLOAT contrast = defaults->GetEnhancedContrast();
@@ -722,11 +724,16 @@ BrdRenderParams *brd_dw_build_render_params(BrdDWFactory *f)
     defaults->Release();
 
     IDWriteRenderingParams *custom = NULL;
-    as_dw(f)->CreateCustomRenderingParams(
+    HRESULT hr = as_dw(f)->CreateCustomRenderingParams(
         gamma, contrast, ct,
         DWRITE_PIXEL_GEOMETRY_RGB,
         DWRITE_RENDERING_MODE_CLEARTYPE_NATURAL,
         &custom);
+    if (FAILED(hr) || !custom) {
+        win_log(WIN_LOG_WARN, "render params: custom set failed: hr=0x%08lX",
+                (unsigned long)hr);
+        return NULL;
+    }
     return custom;
 }
 
@@ -744,8 +751,10 @@ HRESULT brd_dw_create_text_format(BrdDWFactory *f, const WCHAR *family,
         DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL,
         DWRITE_FONT_STRETCH_NORMAL, size_px, L"", &fmt);
     if (SUCCEEDED(hr)) {
-        fmt->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
-        fmt->SetIncrementalTabStop(0.0f);
+        HR_CHECK_ASSERT(fmt->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP),
+                        "SetWordWrapping");
+        HR_CHECK_ASSERT(fmt->SetIncrementalTabStop(0.0f),
+                        "SetIncrementalTabStop");
     }
     *out = fmt;
     return hr;
@@ -798,7 +807,7 @@ void brd_dw_measure_cell(BrdDWFactory *f, BrdTextFormat *fmt,
                                           1000.0f, 100.0f, &tmp)))
         return;
     DWRITE_TEXT_METRICS m = { 0 };
-    tmp->GetMetrics(&m);
+    HR_CHECK(tmp->GetMetrics(&m), "cell metrics");
     tmp->Release();
 
     float w = m.widthIncludingTrailingWhitespace / 12.0f;
@@ -809,13 +818,16 @@ void brd_dw_measure_cell(BrdDWFactory *f, BrdTextFormat *fmt,
                                           100.0f, 100.0f, &tmp)))
         return;
     DWRITE_TEXT_METRICS lm_metrics = { 0 };
-    tmp->GetMetrics(&lm_metrics);
+    HR_CHECK(tmp->GetMetrics(&lm_metrics), "line metrics");
     *out_line_h = lm_metrics.height;
 
     DWRITE_LINE_METRICS lm = { 0 };
     UINT32 lm_count = 0;
-    if (SUCCEEDED(tmp->GetLineMetrics(&lm, 1, &lm_count)) && lm_count >= 1)
+    HRESULT hr = tmp->GetLineMetrics(&lm, 1, &lm_count);
+    if (SUCCEEDED(hr) && lm_count >= 1)
         *out_ascent = lm.baseline;
+    else if (FAILED(hr))
+        win_log(WIN_LOG_WARN, "line ascent: hr=0x%08lX", (unsigned long)hr);
     tmp->Release();
 
     win_log(WIN_LOG_INFO, "cell: w=%.3f h=%.3f ascent=%.3f",
@@ -833,8 +845,11 @@ void brd_dw_measure_ascent(BrdDWFactory *f, BrdTextFormat *fmt,
         return;
     DWRITE_LINE_METRICS lm = { 0 };
     UINT32 count = 0;
-    if (SUCCEEDED(tmp->GetLineMetrics(&lm, 1, &count)) && count >= 1)
+    HRESULT hr = tmp->GetLineMetrics(&lm, 1, &count);
+    if (SUCCEEDED(hr) && count >= 1)
         *out_ascent = lm.baseline;
+    else if (FAILED(hr))
+        win_log(WIN_LOG_WARN, "font ascent: hr=0x%08lX", (unsigned long)hr);
     tmp->Release();
 }
 
@@ -889,9 +904,10 @@ HRESULT brd_d2d_create_hwnd_target(BrdD2DFactory *f, HWND hwnd,
     return hr;
 }
 
-void brd_d2d_target_resize(BrdRenderTarget *rt, UINT32 w, UINT32 h)
+HRESULT brd_d2d_target_resize(BrdRenderTarget *rt, UINT32 w, UINT32 h)
 {
-    if (rt) as_rt(rt)->Resize(D2D1::SizeU(w, h));
+    if (!rt) return E_POINTER;
+    return as_rt(rt)->Resize(D2D1::SizeU(w, h));
 }
 
 void brd_d2d_target_release(BrdRenderTarget *rt)
@@ -955,32 +971,31 @@ void brd_dw_draw_grid_text(BrdRenderTarget *rt, BrdTextLayout *layout,
                            float cell_w, bool all_simple)
 {
     if (!rt || !layout || !clusters || count == 0) return;
-    UINT32 nat_count = 0;
-    const ClusterNat *nat = layout_nat(layout, &nat_count);
     GridContext ctx;
-    ctx.clusters   = clusters;
-    ctx.count      = count;
-    ctx.origin_x   = origin_x;
-    ctx.base_baseline = row_baseline;
-    ctx.cell_w     = cell_w;
-    ctx.all_simple = all_simple;
-    ctx.brush      = as_br(brush);
-    ctx.dim_brush  = as_br(dim_brush);
-    ctx.record    = NULL;
-    ctx.record_cap = 0;
-    ctx.record_len = 0;
-    ctx.drawn     = 0;
-    ctx.nat       = nat;
-    ctx.nat_count = nat_count;
-    ctx.nat_chars = nat_count ? nat[nat_count - 1].start : 0;
-
+    ctx.drawn = 0;
     GridGlyphRenderer::g_target = as_rt(rt);
-    HRESULT hr;
+    HRESULT hr = E_FAIL;
     try {
+        /* layout_nat and the callback's vector scratch can throw
+         * bad_alloc; nothing may unwind through the C frames above */
+        UINT32 nat_count = 0;
+        const ClusterNat *nat = layout_nat(layout, &nat_count);
+        ctx.clusters   = clusters;
+        ctx.count      = count;
+        ctx.origin_x   = origin_x;
+        ctx.base_baseline = row_baseline;
+        ctx.cell_w     = cell_w;
+        ctx.all_simple = all_simple;
+        ctx.brush      = as_br(brush);
+        ctx.dim_brush  = as_br(dim_brush);
+        ctx.record     = NULL;
+        ctx.record_cap = 0;
+        ctx.record_len = 0;
+        ctx.nat        = nat;
+        ctx.nat_count  = nat_count;
+        ctx.nat_chars  = nat_count ? nat[nat_count - 1].start : 0;
         hr = li_tl(layout)->Draw(&ctx, &g_grid_renderer, 0.0f, 0.0f);
     } catch (...) {
-        /* a std::bad_alloc out of the callback must not unwind through the
-         * C frames above */
         win_log(WIN_LOG_ERROR, "grid text draw: C++ exception");
         hr = E_FAIL;
     }
@@ -998,28 +1013,30 @@ UINT32 brd_dw_draw_grid_text_recorded(BrdRenderTarget *rt,
                                       BrdGlyphPos *out, UINT32 max)
 {
     if (!layout || !out || max == 0) return 0;
-    UINT32 nat_count = 0;
-    const ClusterNat *nat = layout_nat(layout, &nat_count);
     GridContext ctx;
-    ctx.clusters   = clusters;
-    ctx.count      = count;
-    ctx.origin_x   = origin_x;
-    ctx.cell_w     = cell_w;
-    ctx.all_simple = all_simple;
-    ctx.brush      = NULL;
-    ctx.dim_brush  = NULL;
-    ctx.record     = out;
-    ctx.record_cap = max;
     ctx.record_len = 0;
-    ctx.drawn     = 0;
-    ctx.base_baseline = 0.0f;
-    ctx.nat       = nat;
-    ctx.nat_count = nat_count;
-    ctx.nat_chars = nat_count ? nat[nat_count - 1].start : 0;
+    ctx.drawn      = 0;
     ID2D1RenderTarget *save_target = GridGlyphRenderer::g_target;
     GridGlyphRenderer::g_target = static_cast<ID2D1RenderTarget *>(rt);
-    HRESULT hr;
+    HRESULT hr = E_FAIL;
     try {
+        /* layout_nat and the callback's vector scratch can throw
+         * bad_alloc; nothing may unwind through the C frames above */
+        UINT32 nat_count = 0;
+        const ClusterNat *nat = layout_nat(layout, &nat_count);
+        ctx.clusters   = clusters;
+        ctx.count      = count;
+        ctx.origin_x   = origin_x;
+        ctx.cell_w     = cell_w;
+        ctx.all_simple = all_simple;
+        ctx.brush      = NULL;
+        ctx.dim_brush  = NULL;
+        ctx.record     = out;
+        ctx.record_cap = max;
+        ctx.base_baseline = 0.0f;
+        ctx.nat        = nat;
+        ctx.nat_count  = nat_count;
+        ctx.nat_chars  = nat_count ? nat[nat_count - 1].start : 0;
         hr = li_tl(layout)->Draw(&ctx, &g_grid_renderer, 0.0f, 0.0f);
     } catch (...) {
         win_log(WIN_LOG_ERROR, "recorded draw: C++ exception");
@@ -1118,28 +1135,44 @@ HRESULT brd_png_canvas_save(BrdPNGCanvas *p, const WCHAR *path)
 
     IWICBitmapEncoder *enc = NULL;
     HRESULT hr = c->wic->CreateEncoder(GUID_ContainerFormatPng, NULL, &enc);
-    if (FAILED(hr)) return hr;
+    if (SUCCEEDED(hr) && !enc) hr = E_FAIL;
 
     IWICStream *stream = NULL;
-    hr = c->wic->CreateStream(&stream);
+    bool file_touched = false;
+    if (SUCCEEDED(hr)) {
+        hr = c->wic->CreateStream(&stream);
+        if (SUCCEEDED(hr) && !stream) hr = E_FAIL;
+    }
     if (SUCCEEDED(hr)) {
         hr = stream->InitializeFromFilename(path, GENERIC_WRITE);
-        if (SUCCEEDED(hr))
-            hr = enc->Initialize(stream, WICBitmapEncoderNoCache);
-        if (SUCCEEDED(hr)) {
-            IWICBitmapFrameEncode *frame = NULL;
-            IPropertyBag2 *props = NULL;
-            hr = enc->CreateNewFrame(&frame, &props);
-            if (SUCCEEDED(hr)) {
-                frame->Initialize(props);
-                hr = frame->WriteSource(c->bitmap, NULL);
-                hr = frame->Commit();
-            }
-            hr = enc->Commit();
-        }
-        stream->Release();
+        if (SUCCEEDED(hr)) file_touched = true;
     }
-    enc->Release();
+    if (SUCCEEDED(hr))
+        hr = enc->Initialize(stream, WICBitmapEncoderNoCache);
+
+    if (SUCCEEDED(hr)) {
+        IWICBitmapFrameEncode *frame = NULL;
+        IPropertyBag2 *props = NULL;
+        hr = enc->CreateNewFrame(&frame, &props);
+        if (SUCCEEDED(hr) && !frame) hr = E_FAIL;
+        if (SUCCEEDED(hr)) hr = frame->Initialize(props);
+        if (SUCCEEDED(hr)) hr = frame->WriteSource(c->bitmap, NULL);
+        if (SUCCEEDED(hr)) hr = frame->Commit();
+        if (frame) frame->Release();
+        if (props) props->Release();
+    }
+    if (SUCCEEDED(hr)) hr = enc->Commit();
+
+    if (stream) stream->Release();
+    if (enc) enc->Release();
+
+    if (FAILED(hr)) {
+        /* only the target file may be removed: a failure before the stream
+         * opened it must not delete an unrelated pre-existing file */
+        if (file_touched) DeleteFileW(path);
+        win_log(WIN_LOG_ERROR, "png: save failed hr=0x%08lX",
+                (unsigned long)hr);
+    }
     return hr;
 }
 

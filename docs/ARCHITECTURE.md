@@ -188,6 +188,7 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
 - Win7-совместимость: автоматический fallback шрифтов в `IDWriteTextLayout` появился только в Win8.1; на Win7 — свой выбор шрифта по диапазонам codepoint (Consolas → CJK-шрифт → Segoe UI Symbol и т.п.) на уровне сегментации слайса. Мы и так сегментируем — ложится в архитектуру. Цветные emoji в v1 недоступны принципиально (bitmap-глифы требуют `ID2D1DeviceContext4`); на Win7+ — монохром через fallback. См. M8.
 - ClearType: Natural, системные gamma/contrast/level; `IsPixelSnappingDisabled = FALSE` в кастомном рендерере критично.
 - Потеря устройства: `EndDraw == D2DERR_RECREATE_TARGET` → пересоздание device-ресурсов таргета. Разделение ресурсов (прототип): фабрики/fallback/рендер-параметры — общие на процесс; таргет/кисти/формат — на панель.
+- Ошибки COM проверяются макросами `HR_CHECK`/`HR_CHECK_ASSERT` (`win_d2d_wrap.h`) — ERROR-лог с сайтом и `hr`; `try/catch` на границе C++ TU оборачивает и построение cluster-metrics, и `Draw`; `brd_d2d_target_resize` возвращает HRESULT, `render_png` — bool (неудачный кадр не оставляет частичный файл).
 - D3D-бэкенд (M8, «если система позволяет»): тот же vtable; за QI — D3D11+DXGI flip+`ID2D1DeviceContext4`, цветные bitmap/COLR-глифы; оживлённый образец — `d2d_two_lines2` (правки под SDK 26100 — см. memo.md). Включение по возможности системы, A/B-замер CPU за тем же швом.
 
 ## 7. Undo/Redo

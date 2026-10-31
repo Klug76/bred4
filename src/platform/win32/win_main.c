@@ -135,7 +135,9 @@ static void update_title(void)
 static void update_doc_marker(void)
 {
     if (!g_marker) return;
-    SetWindowTextW(g_marker, g_session.meta.canon);
+    if (!SetWindowTextW(g_marker, g_session.meta.canon))
+        win_log(WIN_LOG_WARN, "marker: title update failed (err %lu)",
+                GetLastError());
 }
 
 void doc_ui_refresh(void)
@@ -856,8 +858,14 @@ int APIENTRY wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
     };
     InitCommonControlsEx(&icc);
 
-    if (!register_main_class(inst) || !win_edit_register(inst))
+    if (!register_main_class(inst)) {
+        win_log(WIN_LOG_ERROR, "startup: window classes failed");
         return 1;
+    }
+    if (!win_edit_register(inst)) {
+        win_log(WIN_LOG_ERROR, "startup: edit control class failed");
+        return 1;
+    }
     PROF_TMARK("classes");
 
     g_pool = flo_pool_create(512, win_vmem_ops());
@@ -885,12 +893,17 @@ int APIENTRY wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
         g_dpi = (UINT)GetDeviceCaps(hdc, LOGPIXELSX);
         ReleaseDC(g_main, hdc);
     }
-    win_toast_init(g_main, inst);
+    if (!win_toast_init(g_main, inst))
+        win_log(WIN_LOG_WARN, "startup: toast window unavailable");
 
     /* both panes exist from the start; the sibling only shows on
      * Ctrl+Divide */
     g_panes[0] = win_edit_create(g_main, inst);
     g_panes[1] = win_edit_create(g_main, inst);
+    if (!g_panes[0])
+        win_log(WIN_LOG_ERROR, "startup: edit pane create failed");
+    if (!g_panes[1])
+        win_log(WIN_LOG_WARN, "startup: sibling pane create failed");
     if (g_panes[0]) win_edit_set_pane_index(g_panes[0], 0);
     if (g_panes[1]) win_edit_set_pane_index(g_panes[1], 1);
     g_active_pane = g_panes[0];
@@ -985,6 +998,8 @@ int APIENTRY wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
                 win_session_install_new(&g_session, nd);
                 panes_set_doc(g_session.doc);
                 doc_ui_refresh();
+            } else {
+                win_log(WIN_LOG_ERROR, "startup: empty document create failed");
             }
         }
 

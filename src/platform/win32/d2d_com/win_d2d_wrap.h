@@ -17,6 +17,26 @@
 extern "C" {
 #endif
 
+/* HRESULT checks. HR_CHECK reports a failure the caller handles (device
+ * loss, OOM) with the failing site; HR_CHECK_ASSERT marks a call whose
+ * failure the API does not produce in practice. The macros expand at the
+ * use site, so the including TU provides win_log(). */
+#define HR_CHECK(hr, what)                                              \
+    do {                                                                \
+        HRESULT hr_ = (hr);                                             \
+        if (FAILED(hr_))                                                \
+            win_log(WIN_LOG_ERROR, "%s: hr=0x%08lX", (what),            \
+                    (unsigned long)hr_);                                \
+    } while (0)
+
+#define HR_CHECK_ASSERT(hr, what)                                       \
+    do {                                                                \
+        HRESULT hr_ = (hr);                                             \
+        if (FAILED(hr_))                                                \
+            win_log(WIN_LOG_ERROR, "unexpected %s: hr=0x%08lX", (what), \
+                    (unsigned long)hr_);                                \
+    } while (0)
+
 typedef void BrdD2DFactory;     /* ID2D1Factory            */
 typedef void BrdDWFactory;     /* IDWriteFactory          */
 typedef void BrdRenderParams;  /* IDWriteRenderingParams  */
@@ -80,7 +100,7 @@ void    brd_dw_text_layout_release(BrdTextLayout *layout);
 HRESULT brd_d2d_create_hwnd_target(BrdD2DFactory *f, HWND hwnd,
                                    UINT32 w, UINT32 h, BrdRenderParams *rp,
                                    BrdRenderTarget **out);
-void    brd_d2d_target_resize(BrdRenderTarget *rt, UINT32 w, UINT32 h);
+HRESULT brd_d2d_target_resize(BrdRenderTarget *rt, UINT32 w, UINT32 h);
 void    brd_d2d_target_release(BrdRenderTarget *rt);
 
 void    brd_d2d_target_begin_draw(BrdRenderTarget *rt);

@@ -678,15 +678,14 @@ int win_recovery_spawn_all(WinRecoverySpawnFn spawn)
     return spawned;
 }
 
-void win_recovery_delete(const WCHAR *file)
+bool win_recovery_delete(const WCHAR *file)
 {
-    if (!file || !file[0]) return;
-    if (!DeleteFileW(file)) {
-        DWORD e = GetLastError();
-        if (e != ERROR_FILE_NOT_FOUND && e != ERROR_PATH_NOT_FOUND)
-            win_log(WIN_LOG_WARN, "recovery: delete failed: %ls (err %lu)",
-                    file, e);
-    }
+    if (!file || !file[0]) return true;
+    if (DeleteFileW(file)) return true;
+    DWORD e = GetLastError();
+    if (e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND) return true;
+    win_log(WIN_LOG_WARN, "recovery: delete failed: %ls (err %lu)", file, e);
+    return false;
 }
 
 bool win_recovery_quarantine(const WCHAR *file, const WCHAR *tag,

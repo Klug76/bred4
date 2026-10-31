@@ -12,20 +12,24 @@ static void notify_range_changed(EditState *st, int r0, int c0, int r1,
 static BrdEditInfo range_ei(int r0, int c0, int r1, int c1, bool is_insert);
 
 /* The merged end column must be snapshotted BEFORE the merge loop —
- * line lengths change under it (prototype trap #8). */
-static void delete_selection_ops(EditState *st)
+ * line lengths change under it (prototype trap #8). Returns false when
+ * the document edit was refused; the selection then stays as it was. */
+static bool delete_selection_ops(EditState *st)
 {
     BrdView *v = &st->view;
     int r0 = v->sel_row0, c0 = v->sel_col0;
     int r1 = v->sel_row1, c1 = v->sel_col1;
 
     BrdEditInfo ei;
-    if (brd_doc_delete_range(v->doc, r0, c0, r1, c1, &ei)) {
-        v->caret_row  = r0;
-        v->caret_col  = c0;
-        v->caret_cell = -1;
+    if (!brd_doc_delete_range(v->doc, r0, c0, r1, c1, &ei)) {
+        win_log(WIN_LOG_ERROR, "delete selection: edit failed");
+        return false;
     }
+    v->caret_row  = r0;
+    v->caret_col  = c0;
+    v->caret_cell = -1;
     brd_view_clear_selection(v);
+    return true;
 }
 
 static void stream_sel_to_range(BrdView *v, int *r0, int *c0, int *r1, int *c1)
@@ -34,7 +38,7 @@ static void stream_sel_to_range(BrdView *v, int *r0, int *c0, int *r1, int *c1)
     *r1 = v->sel_row1; *c1 = v->sel_col1;
 }
 
-static void delete_selection(EditState *st)
+static bool delete_selection(EditState *st)
 {
     LARGE_INTEGER ptc = { 0 };
     int prof = win_log_prof();
@@ -44,14 +48,16 @@ static void delete_selection(EditState *st)
     stream_sel_to_range(&st->view, &r0, &c0, &r1, &c1);
     BrdOpSelSnap pre = sel_snap_of(st);
     brd_doc_begin_group_range(doc, r0, c0, r1, c1, false, &pre);
-    delete_selection_ops(st);
+    bool ok = delete_selection_ops(st);
     brd_doc_end_group(doc);
+    if (!ok) return false;
     BrdEditInfo rei = range_ei(r0, c0, r1, c1, false);
     wrap_note_edit(st, &rei);
     notify_range_changed(st, r0, c0, r1, c1, false);
     if (prof)
         win_log(WIN_LOG_INFO, "prof: delete_selection %.1f ms",
                 win_log_prof_ms(ptc));
+    return true;
 }
 
 /* ── tail of an edit ───────────────────────────────────────────────── */
@@ -116,26 +122,44 @@ void type_cp(EditState *st, uint32_t cp)
 
     int row = v->caret_row, col = v->caret_col;
     BrdEditInfo ei;
-    int nr, nc;
+    int nr = row, nc = col;
     bool had_sel = v->has_selection;
     int r0 = 0, c0 = 0, r1 = 0, c1 = 0;
+    bool ok;
 
     if (had_sel) {
         stream_sel_to_range(v, &r0, &c0, &r1, &c1);
         BrdOpSelSnap pre = sel_snap_of(st);
         brd_doc_begin_group_range(doc, r0, c0, r1, c1, true, &pre);
-        delete_selection_ops(st);
-        row = v->caret_row;
-        col = v->caret_col;
-        if (v->overwrite)
-            brd_doc_overwrite_cp(doc, row, col, cp, &ei, &nr, &nc);
-        else
-            brd_doc_insert_cp(doc, row, col, cp, &ei, &nr, &nc);
+        bool del_ok = delete_selection_ops(st);
+        if (del_ok) {
+            row = v->caret_row;
+            col = v->caret_col;
+            if (v->overwrite)
+                ok = brd_doc_overwrite_cp(doc, row, col, cp, &ei, &nr, &nc);
+            else
+                ok = brd_doc_insert_cp(doc, row, col, cp, &ei, &nr, &nc);
+        } else {
+            ok = false;
+        }
         brd_doc_end_group(doc);
+        if (!del_ok) return;
     } else if (v->overwrite) {
-        brd_doc_overwrite_cp(doc, row, col, cp, &ei, &nr, &nc);
+        ok = brd_doc_overwrite_cp(doc, row, col, cp, &ei, &nr, &nc);
     } else {
-        brd_doc_insert_cp(doc, row, col, cp, &ei, &nr, &nc);
+        ok = brd_doc_insert_cp(doc, row, col, cp, &ei, &nr, &nc);
+    }
+    if (!ok) {
+        win_log(WIN_LOG_ERROR, "type: edit failed");
+        if (had_sel) {
+            /* the selection delete landed, the insert did not: report
+             * what really changed (multi-step rollback is out of scope) */
+            BrdEditInfo rei = range_ei(r0, c0, r1, c1, false);
+            wrap_note_edit(st, &rei);
+            after_edit(st, v->caret_row, v->caret_col);
+            notify_range_changed(st, r0, c0, r1, c1, false);
+        }
+        return;
     }
     if (had_sel) {
         BrdEditInfo rei = range_ei(r0, c0, r1, c1, false);
@@ -159,19 +183,34 @@ void type_enter(EditState *st)
 
     int row = v->caret_row, col = v->caret_col;
     BrdEditInfo ei;
-    int nr, nc;
+    int nr = row, nc = col;
     bool had_sel = v->has_selection;
     int r0 = 0, c0 = 0, r1 = 0, c1 = 0;
+    bool ok;
 
     if (had_sel) {
         stream_sel_to_range(v, &r0, &c0, &r1, &c1);
         BrdOpSelSnap pre = sel_snap_of(st);
         brd_doc_begin_group_range(doc, r0, c0, r1, c1, true, &pre);
-        delete_selection_ops(st);
-        brd_doc_enter(doc, v->caret_row, v->caret_col, &ei, &nr, &nc);
+        bool del_ok = delete_selection_ops(st);
+        if (del_ok)
+            ok = brd_doc_enter(doc, v->caret_row, v->caret_col, &ei, &nr, &nc);
+        else
+            ok = false;
         brd_doc_end_group(doc);
+        if (!del_ok) return;
     } else {
-        brd_doc_enter(doc, row, col, &ei, &nr, &nc);
+        ok = brd_doc_enter(doc, row, col, &ei, &nr, &nc);
+    }
+    if (!ok) {
+        win_log(WIN_LOG_ERROR, "enter: edit failed");
+        if (had_sel) {
+            BrdEditInfo rei = range_ei(r0, c0, r1, c1, false);
+            wrap_note_edit(st, &rei);
+            after_edit(st, v->caret_row, v->caret_col);
+            notify_range_changed(st, r0, c0, r1, c1, false);
+        }
+        return;
     }
     if (had_sel) {
         BrdEditInfo rei = range_ei(r0, c0, r1, c1, false);
@@ -227,6 +266,7 @@ static void indent_lines(EditState *st, bool outdent)
                                    caret_row, caret_col, deltas, &ei);
     brd_doc_end_group(doc);
     if (!ok) {
+        win_log(WIN_LOG_ERROR, "%s: edit failed", outdent ? "outdent" : "indent");
         free(deltas);
         return;
     }
@@ -276,7 +316,7 @@ static void backspace(EditState *st)
     if (v->sel_mode == BRD_SEL_BLOCK) drop_block(st);
 
     if (v->has_selection) {
-        delete_selection(st);
+        if (!delete_selection(st)) return;
         after_edit(st, v->caret_row, v->caret_col);
         return;
     }
@@ -294,7 +334,10 @@ static void backspace(EditState *st)
 
     BrdEditInfo ei;
     int nr, nc;
-    brd_doc_backspace(doc, row, col, count, &ei, &nr, &nc);
+    if (!brd_doc_backspace(doc, row, col, count, &ei, &nr, &nc)) {
+        win_log(WIN_LOG_ERROR, "backspace: edit failed");
+        return;
+    }
     wrap_note_edit(st, &ei);
     after_edit(st, nr, nc);
     notify_doc_changed(st, &ei);
@@ -309,7 +352,7 @@ static void delete_fwd(EditState *st)
     if (v->sel_mode == BRD_SEL_BLOCK) drop_block(st);
 
     if (v->has_selection) {
-        delete_selection(st);
+        if (!delete_selection(st)) return;
         after_edit(st, v->caret_row, v->caret_col);
         return;
     }
@@ -337,7 +380,10 @@ static void delete_fwd(EditState *st)
     }
 
     BrdEditInfo ei;
-    brd_doc_delete_fwd(doc, row, col, count, &ei);
+    if (!brd_doc_delete_fwd(doc, row, col, count, &ei)) {
+        win_log(WIN_LOG_ERROR, "delete: edit failed");
+        return;
+    }
     wrap_note_edit(st, &ei);
     after_edit(st, row, col);
     notify_doc_changed(st, &ei);
@@ -354,7 +400,7 @@ static void delete_word(EditState *st, bool fwd)
     if (v->sel_mode == BRD_SEL_BLOCK) drop_block(st);
 
     if (v->has_selection) {
-        delete_selection(st);
+        if (!delete_selection(st)) return;
         after_edit(st, v->caret_row, v->caret_col);
         return;
     }
@@ -365,27 +411,44 @@ static void delete_word(EditState *st, bool fwd)
 
     BrdEditInfo ei;
     int nr, nc;
+    bool ok;
     if (trow == row) {
         int count = fwd ? tcol - col : col - tcol;
         if (count < 1) return;
         if (fwd) {
-            brd_doc_delete_fwd(doc, row, col, count, &ei);
+            ok = brd_doc_delete_fwd(doc, row, col, count, &ei);
+            if (!ok) {
+                win_log(WIN_LOG_ERROR, "delete word: edit failed");
+                return;
+            }
             wrap_note_edit(st, &ei);
             after_edit(st, row, col);
             notify_doc_changed(st, &ei);
         } else {
-            brd_doc_backspace(doc, row, col, count, &ei, &nr, &nc);
+            ok = brd_doc_backspace(doc, row, col, count, &ei, &nr, &nc);
+            if (!ok) {
+                win_log(WIN_LOG_ERROR, "delete word: edit failed");
+                return;
+            }
             wrap_note_edit(st, &ei);
             after_edit(st, nr, nc);
             notify_doc_changed(st, &ei);
         }
     } else if (fwd) {
-        brd_doc_delete_fwd(doc, row, col, 1, &ei);
+        ok = brd_doc_delete_fwd(doc, row, col, 1, &ei);
+        if (!ok) {
+            win_log(WIN_LOG_ERROR, "delete word: edit failed");
+            return;
+        }
         wrap_note_edit(st, &ei);
         after_edit(st, row, col);
         notify_doc_changed(st, &ei);
     } else {
-        brd_doc_backspace(doc, row, 0, 1, &ei, &nr, &nc);
+        ok = brd_doc_backspace(doc, row, 0, 1, &ei, &nr, &nc);
+        if (!ok) {
+            win_log(WIN_LOG_ERROR, "delete word: edit failed");
+            return;
+        }
         wrap_note_edit(st, &ei);
         after_edit(st, nr, nc);
         notify_doc_changed(st, &ei);
@@ -425,14 +488,17 @@ static void delete_line(EditState *st)
     int far_col = has_tail ? 0 : last_len;
     int before = doc->line_count;
     BrdEditInfo ei;
+    bool ok = true;
     brd_doc_begin_group_range(doc, r0, 0, far_row, far_col, false, &pre);
-    for (int r = r1; r >= r0; r--) {
+    for (int r = r1; r >= r0 && ok; r--) {
         int len = (int)brd_doc_line_len(doc, r);
-        if (len > 0) brd_doc_delete_fwd(doc, r, 0, len, &ei);
+        if (len > 0) ok = brd_doc_delete_fwd(doc, r, 0, len, &ei);
     }
-    for (int i = 0; i < clears; i++)
-        brd_doc_delete_fwd(doc, r0, 0, 1, &ei);
+    for (int i = 0; i < clears && ok; i++)
+        ok = brd_doc_delete_fwd(doc, r0, 0, 1, &ei);
     brd_doc_end_group(doc);
+    if (!ok)
+        win_log(WIN_LOG_ERROR, "delete line: edit failed, group stopped");
 
     int removed = before - doc->line_count;
     BrdEditInfo rei = removed > 0
@@ -460,9 +526,17 @@ static void undo_redo(EditState *st, bool redo)
     BrdGroupRange range;
     memset(&range, 0, sizeof(range));
     BrdOpSelSnap snap = {0};   /* surviving value = the completing op's */
-    if (!step(doc, &ei, &nr, &nc, &more, &range, &snap)) return;
-    while (more)
-        step(doc, &ei, &nr, &nc, &more, &range, &snap);
+    if (!step(doc, &ei, &nr, &nc, &more, &range, &snap)) {
+        win_log(WIN_LOG_ERROR, "%s: step failed", redo ? "redo" : "undo");
+        return;
+    }
+    while (more) {
+        if (!step(doc, &ei, &nr, &nc, &more, &range, &snap)) {
+            win_log(WIN_LOG_ERROR, "%s: group stopped on a failed step",
+                    redo ? "redo" : "undo");
+            break;
+        }
+    }
     brd_doc_undo_seal(doc);
 
     /* Notify before the local restore: a line-prefix op's line_deltas
@@ -764,7 +838,7 @@ static void cmd_copy(EditState *st, bool cut)
         return;
     }
     if (!cut || !stream_sel) return;
-    delete_selection(st);
+    if (!delete_selection(st)) return;
     after_edit(st, st->view.caret_row, st->view.caret_col);
 }
 
@@ -980,8 +1054,17 @@ static void cmd_paste(EditState *st)
         if (blob) {
             inserted = brd_doc_insert_block(doc, row, (uint32_t)col, blob,
                                             blob_len, &ei, &nr, &nc);
-            if (!inserted) nr = row, nc = col;
+            if (!inserted) {
+                /* the selection delete above may have landed already;
+                 * multi-step rollback is out of scope */
+                win_log(WIN_LOG_ERROR, "paste: edit failed");
+                win_toast_show(L"Cannot paste: out of memory.");
+                nr = row, nc = col;
+            }
             free(blob);
+        } else {
+            win_log(WIN_LOG_ERROR, "paste: blob build failed");
+            win_toast_show(L"Cannot paste: out of memory.");
         }
     }
     brd_doc_end_group(doc);

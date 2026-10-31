@@ -21,16 +21,29 @@ static void append_asset(const WCHAR *dir, const WIN32_FIND_DATAW *fd)
 void build_menus(HINSTANCE inst)
 {
     HMENU bar = CreateMenu();
+    if (!bar) {
+        win_log(WIN_LOG_ERROR, "menu: CreateMenu failed");
+        return;
+    }
 
     /* File */
     HMENU file = CreatePopupMenu();
+    if (!file) {
+        win_log(WIN_LOG_ERROR, "menu: file popup failed");
+        DestroyMenu(bar);
+        return;
+    }
     g_file_menu = file;
     AppendMenuW(file, MF_STRING, IDM_FILE_NEW, L"&New\tCtrl+N");
     AppendMenuW(file, MF_STRING, IDM_FILE_OPEN, L"&Open...\tCtrl+O");
     g_recent_menu = CreatePopupMenu();
+    if (!g_recent_menu)
+        win_log(WIN_LOG_ERROR, "menu: recent popup failed");
     AppendMenuW(file, MF_POPUP, (UINT_PTR)g_recent_menu, L"Open &Recent");
     AppendMenuW(file, MF_SEPARATOR, 0, NULL);
     HMENU sub = CreatePopupMenu();
+    if (!sub)
+        win_log(WIN_LOG_ERROR, "menu: reload popup failed");
     AppendMenuW(sub, MF_STRING, IDM_RELOAD_AUTO,
                 L"Auto-detect");
     AppendMenuW(sub, MF_STRING, IDM_RELOAD_UTF8,
@@ -63,6 +76,8 @@ void build_menus(HINSTANCE inst)
     /* View: window-wide display options; the rest of the menu arrives
      * with M7 */
     HMENU view = CreatePopupMenu();
+    if (!view)
+        win_log(WIN_LOG_ERROR, "menu: view popup failed");
     g_view_menu = view;
     AppendMenuW(view, MF_STRING, IDM_VIEW_WRAP, L"&Word Wrap\tAlt+Z");
     AppendMenuW(view, MF_STRING, IDM_VIEW_INVIS,
@@ -72,6 +87,8 @@ void build_menus(HINSTANCE inst)
     /* Search: Find/Replace land here later; the two diagnostics entries
      * stay flat and have no accelerators (F3 is reserved for Find). */
     HMENU search = CreatePopupMenu();
+    if (!search)
+        win_log(WIN_LOG_ERROR, "menu: search popup failed");
     g_search_menu = search;
     AppendMenuW(search, MF_STRING, IDM_SEARCH_NEXT_UNDECODABLE,
                 L"&Next Undecodable Byte");
@@ -82,6 +99,8 @@ void build_menus(HINSTANCE inst)
     /* Debug menu: every file under the assets directory, capped by the
      * command id range reserved for it */
     HMENU dbg = CreatePopupMenu();
+    if (!dbg)
+        win_log(WIN_LOG_ERROR, "menu: debug popup failed");
     WCHAR pattern[MAX_PATH];
     wcscpy(pattern, BRED4_ASSETS_DIR);
     wcscat(pattern, L"\\*");
@@ -108,7 +127,9 @@ void build_menus(HINSTANCE inst)
         FindClose(h);
     }
     AppendMenuW(bar, MF_POPUP, (UINT_PTR)(HMENU)dbg, L"&Debug");
-    SetMenu(g_main, bar);
+    if (!SetMenu(g_main, bar))
+        win_log(WIN_LOG_ERROR, "menu: SetMenu failed (err %lu)",
+                GetLastError());
 
     ACCEL acc[] = {
         { FVIRTKEY | FCONTROL,          'N', IDM_FILE_NEW },
@@ -117,6 +138,8 @@ void build_menus(HINSTANCE inst)
         { FVIRTKEY | FCONTROL | FSHIFT, 'S', IDM_FILE_SAVE_AS },
     };
     g_accel = CreateAcceleratorTableW(acc, 4);
+    if (!g_accel)
+        win_log(WIN_LOG_ERROR, "menu: accelerator table failed");
     (void)inst;
 }
 

@@ -3,7 +3,11 @@
 void recovery_forget(void)
 {
     if (!g_recovery_file[0]) return;
-    win_recovery_delete(g_recovery_file);
+    if (!win_recovery_delete(g_recovery_file)) {
+        win_log(WIN_LOG_WARN, "recovery: delete failed, still tracking %ls",
+                g_recovery_file);
+        return;
+    }
     win_log(WIN_LOG_INFO, "recovery: dropped %ls", g_recovery_file);
     g_recovery_file[0] = 0;
 }
@@ -46,7 +50,9 @@ void apply_pending_placement(void)
     if (!g_has_pending_placement) return;
     g_has_pending_placement = false;
     clamp_placement(&g_pending_placement);
-    SetWindowPlacement(g_main, &g_pending_placement);
+    if (!SetWindowPlacement(g_main, &g_pending_placement))
+        win_log(WIN_LOG_WARN, "placement: restore failed (err %lu)",
+                GetLastError());
 }
 
 void apply_pending_view(void)
@@ -106,7 +112,9 @@ bool recovery_install(const WCHAR *claim, bool use_placement,
     g_has_pending_view = true;
 
     g_has_pending_placement = false;
-    if (use_placement) {
+    if (use_placement && info.placement.length == sizeof(WINDOWPLACEMENT)
+        && info.placement.showCmd >= SW_SHOWNORMAL
+        && info.placement.showCmd <= SW_SHOWMAXIMIZED) {
         g_pending_placement = info.placement;
         g_has_pending_placement = true;
     }
@@ -159,8 +167,14 @@ void recovery_write_if_dirty(void)
         info.v_scroll   = v.v_scroll;
     }
     if (g_main) {
-        info.placement.length = (UINT)sizeof(WINDOWPLACEMENT);
-        GetWindowPlacement(g_main, &info.placement);
+        WINDOWPLACEMENT wp;
+        memset(&wp, 0, sizeof(wp));
+        wp.length = sizeof(wp);
+        if (GetWindowPlacement(g_main, &wp))
+            info.placement = wp;
+        else
+            win_log(WIN_LOG_WARN, "placement: save failed (err %lu)",
+                    GetLastError());
     }
 
     if (!win_recovery_write(g_session.doc, &info, g_recovery_file))

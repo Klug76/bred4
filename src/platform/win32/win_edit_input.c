@@ -340,7 +340,9 @@ LRESULT CALLBACK edit_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_CREATE:
         st->renderer = st->vt->create(wnd, window_dpi(wnd));
         if (!st->renderer) return -1;
-        SetTimer(wnd, TIMER_SCAN, SCAN_INTERVAL_MS, NULL);
+        if (!SetTimer(wnd, TIMER_SCAN, SCAN_INTERVAL_MS, NULL))
+            win_log(WIN_LOG_ERROR, "scan timer: SetTimer failed (err %lu)",
+                    GetLastError());
         return 0;
 
     case WM_DESTROY:
@@ -402,9 +404,10 @@ LRESULT CALLBACK edit_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         case SB_THUMBTRACK:
         case SB_THUMBPOSITION: {
             /* HIWORD(lp) is 16-bit — thumb tracking must go through
-             * GetScrollInfo(SIF_TRACKPOS) */
+             * GetScrollInfo(SIF_TRACKPOS); a failed query keeps the
+             * current position instead of jumping to 0 */
             SCROLLINFO si = { .cbSize = sizeof(si), .fMask = SIF_TRACKPOS };
-            GetScrollInfo(wnd, SB_VERT, &si);
+            if (!GetScrollInfo(wnd, SB_VERT, &si)) return 0;
             target = si.nTrackPos;
             break;
         }
@@ -432,7 +435,7 @@ LRESULT CALLBACK edit_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         case SB_THUMBTRACK:
         case SB_THUMBPOSITION: {
             SCROLLINFO si = { .cbSize = sizeof(si), .fMask = SIF_TRACKPOS };
-            GetScrollInfo(wnd, SB_HORZ, &si);
+            if (!GetScrollInfo(wnd, SB_HORZ, &si)) return 0;
             target = si.nTrackPos;
             break;
         }

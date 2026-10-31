@@ -232,8 +232,9 @@ static void release_device_resources(EditRenderer *r)
 
 static bool create_standard_brushes(EditRenderer *r)
 {
-    return SUCCEEDED(brd_d2d_target_create_brush(r->rt, COL_TEXT,
-                                                 &r->brush_text))
+    bool ok =
+        SUCCEEDED(brd_d2d_target_create_brush(r->rt, COL_TEXT,
+                                              &r->brush_text))
         && SUCCEEDED(brd_d2d_target_create_brush(r->rt, COL_BG,
                                                  &r->brush_bg))
         && SUCCEEDED(brd_d2d_target_create_brush(r->rt, COL_CARET,
@@ -248,6 +249,9 @@ static bool create_standard_brushes(EditRenderer *r)
                                                  &r->brush_xhair))
         && SUCCEEDED(brd_d2d_target_create_brush(r->rt, COL_CARET_BLK,
                                                  &r->brush_caret_blk));
+    if (!ok)
+        win_log(WIN_LOG_ERROR, "device resources: brush creation failed");
+    return ok;
 }
 
 static bool create_device_resources(EditRenderer *r)
@@ -1044,7 +1048,7 @@ static uint32_t compute_fills(EditRenderer *r, const BrdView *view,
     return n;
 }
 
-static void d2d_paint_rows(EditRenderer *r, const BrdView *view,
+static bool d2d_paint_rows(EditRenderer *r, const BrdView *view,
                            bool window_target)
 {
     static bool prof_first_frame = true;
@@ -1148,7 +1152,8 @@ static void d2d_paint_rows(EditRenderer *r, const BrdView *view,
     }
 
     HRESULT hr = brd_d2d_target_end_draw(r->rt);
-    if (FAILED(hr)) {
+    bool ok = SUCCEEDED(hr);
+    if (!ok) {
         /* the PNG path swaps a caller-owned target and brushes into r;
          * releasing them here would hand the caller dangling pointers */
         if (window_target && brd_d2d_hresult_is_recreate(hr)) {
@@ -1169,20 +1174,24 @@ static void d2d_paint_rows(EditRenderer *r, const BrdView *view,
         win_log(WIN_LOG_INFO, "prof: frame %.1f ms, rows +%u in %.1f ms",
                 win_log_prof_ms(ptc), prof_rows_built, prof_rows_ms);
     }
+    return ok;
 }
 
 static void d2d_draw(EditRenderer *r, HWND hwnd, const BrdView *view)
 {
     (void)hwnd;
-    if (!r->rt && !create_device_resources(r)) return;
+    if (!r->rt && !create_device_resources(r)) {
+        win_log(WIN_LOG_ERROR, "draw: device resources unavailable");
+        return;
+    }
     d2d_paint_rows(r, view, true);
 }
 
-static void d2d_render_png(EditRenderer *r, const BrdView *view,
+static bool d2d_render_png(EditRenderer *r, const BrdView *view,
                            int first_row, int row_count, const WCHAR *path)
 {
-    if (!r->rt && !create_device_resources(r)) return;
-    if (first_row < 0 || first_row >= view->doc->line_count) return;
+    if (!r->rt && !create_device_resources(r)) return false;
+    if (first_row < 0 || first_row >= view->doc->line_count) return false;
     if (row_count <= 0
         || first_row + row_count > view->doc->line_count)
         row_count = view->doc->line_count - first_row;
@@ -1191,7 +1200,7 @@ static void d2d_render_png(EditRenderer *r, const BrdView *view,
     BrdPNGCanvas *png = NULL;
     if (FAILED(brd_png_canvas_create(r->d2d, r->width, height, &png))) {
         win_log(WIN_LOG_ERROR, "png: canvas create failed");
-        return;
+        return false;
     }
     BrdRenderTarget *target = brd_png_canvas_target(png);
     BrdBrush *bt = NULL, *bb = NULL, *bc = NULL, *bd = NULL, *bg = NULL;
@@ -1206,7 +1215,10 @@ static void d2d_render_png(EditRenderer *r, const BrdView *view,
         && SUCCEEDED(brd_d2d_target_create_brush(target, COL_XHAIR, &bx))
         && SUCCEEDED(brd_d2d_target_create_brush(target, COL_CARET_BLK, &bcb));
 
-    if (brushes_ok) {
+    bool saved = false;
+    if (!brushes_ok) {
+        win_log(WIN_LOG_ERROR, "png: brush creation failed");
+    } else {
         BrdRenderTarget *rt_save = r->rt;
         BrdBrush *bts = r->brush_text, *bbs = r->brush_bg;
         BrdBrush *bcs = r->brush_caret, *bds = r->brush_dim;
@@ -1226,7 +1238,7 @@ static void d2d_render_png(EditRenderer *r, const BrdView *view,
         r->height        = height;
         BrdView v = *view;
         v.v_scroll = first_row;
-        d2d_paint_rows(r, &v, false);
+        bool painted = d2d_paint_rows(r, &v, false);
         r->height = height_save;
         r->rt = rt_save;
         r->brush_text = bts; r->brush_bg = bbs; r->brush_caret  = bcs;
@@ -1234,8 +1246,11 @@ static void d2d_render_png(EditRenderer *r, const BrdView *view,
         r->brush_sel  = bss; r->brush_xhair  = bxs;
         r->brush_caret_blk = bcbs;
 
-        if (FAILED(brd_png_canvas_save(png, path)))
-            win_log(WIN_LOG_ERROR, "png: save failed");
+        if (!painted) {
+            win_log(WIN_LOG_ERROR, "png: frame failed, file not written");
+        } else if (SUCCEEDED(brd_png_canvas_save(png, path))) {
+            saved = true;
+        }
     }
 
     brd_d2d_brush_release(bt);
@@ -1247,6 +1262,7 @@ static void d2d_render_png(EditRenderer *r, const BrdView *view,
     brd_d2d_brush_release(bx);
     brd_d2d_brush_release(bcb);
     brd_png_canvas_release(png);
+    return saved;
 }
 
 static UINT32 d2d_record_row_glyphs_at(EditRenderer *r, const BrdView *view,
@@ -1495,8 +1511,19 @@ static void d2d_resize(EditRenderer *r, UINT width, UINT height)
 {
     r->width  = width;
     r->height = height;
-    if (r->rt)
-        brd_d2d_target_resize(r->rt, width, height);
+    if (r->rt) {
+        HRESULT hr = brd_d2d_target_resize(r->rt, width, height);
+        if (FAILED(hr)) {
+            if (brd_d2d_hresult_is_recreate(hr)) {
+                release_device_resources(r);
+                InvalidateRect(r->hwnd, NULL, FALSE);
+                win_log(WIN_LOG_WARN, "device lost: resize");
+            } else {
+                win_log(WIN_LOG_ERROR, "resize failed: hr=0x%08lX",
+                        (unsigned long)hr);
+            }
+        }
+    }
     for (int i = 0; i < CACHE_SLOTS; i++) {
         row_cache_release_layouts(&r->rows[i]);
         r->rows[i].valid = false;

@@ -1,5 +1,6 @@
 #include <stdlib.h>
 #include <string.h>
+#include "brd_alloc.h"
 #include "brd_oom.h"
 #include "brd_sesc.h"
 #include "brd_codepages.h"
@@ -217,7 +218,7 @@ uint8_t *brd_sesc_sanitize_external(const uint8_t *src, size_t len,
     }
     if (need > (size_t)-1 - 2) return NULL;
 
-    uint8_t *dst = (uint8_t *)malloc(need + 2);
+    uint8_t *dst = (uint8_t *)brd_malloc(need + 2);
     if (!dst) {
         brd_oom_report("malloc", "brd_sesc.sanitize", need + 2, NULL);
         return NULL;

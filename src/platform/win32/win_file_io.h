@@ -55,6 +55,11 @@ typedef struct {
 
 WinFileStat win_file_stat(const WCHAR *path);
 
+/* Stat that tells a missing file apart from a failed stat: returns false
+ * when the file exists but could not be queried (sharing violation,
+ * access denied); *out then keeps the "not present" baseline. */
+bool win_file_stat_ex(const WCHAR *path, WinFileStat *out);
+
 bool win_file_stat_equal(const WinFileStat *a, const WinFileStat *b);
 
 /* Canonical absolute path: GetFullPathNameW, then the final name through

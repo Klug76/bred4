@@ -56,8 +56,10 @@ BrdGap   *brd_gap_create_parts(FloPool *pool,
 
 void      brd_gap_destroy(FloPool *pool, BrdGap *g);
 
-/* Insert len bytes at logical position pos (see CLIENT RULES for src). */
-bool      brd_gap_insert_bytes(FloPool *pool, BrdGap *g,
+/* Insert len bytes at logical position pos (see CLIENT RULES for src).
+ * Growth happens in the pool, whose exhaustion is fatal: the insert
+ * always completes. */
+void      brd_gap_insert_bytes(FloPool *pool, BrdGap *g,
                                uint32_t pos, const uint8_t *src, uint32_t len);
 
 /* Delete count bytes starting at logical pos. */

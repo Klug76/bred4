@@ -86,8 +86,10 @@ typedef struct {
                                           BrdGlyphPos *out, UINT32 max);
 
     /* Paint rows [first_row, first_row + row_count) into a PNG file
-     * (offscreen WIC target, same fonts/brushes/colors as on screen). */
-    void          (*render_png)(EditRenderer *r, const BrdView *view,
+     * (offscreen WIC target, same fonts/brushes/colors as on screen).
+     * True when the file was written completely; a failed frame leaves
+     * no partial file behind. */
+    bool          (*render_png)(EditRenderer *r, const BrdView *view,
                                 int first_row, int row_count,
                                 const WCHAR *path_utf16);
 

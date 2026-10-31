@@ -752,6 +752,39 @@ UTEST(render, stress_noncanonical_sequences)
     flo_pool_destroy(pool);
 }
 
+UTEST(render, png_reports_success)
+{
+    ASSERT_TRUE(ensure_renderer());
+    static const char text[] = "hello\nworld";
+    size_t n = sizeof text - 1;
+    uint8_t *raw = (uint8_t *)malloc(n + 2);
+    ASSERT_TRUE(raw != NULL);
+    memcpy(raw, text, n);
+    raw[n] = raw[n + 1] = 0;
+
+    FloPool *pool = flo_pool_create(1, test_vmem_ops());
+    BrdFile *file = brd_file_from_mem(raw, (uint32_t)n);
+    BrdDoc *doc = brd_doc_from_file(file, pool);
+    ASSERT_TRUE(doc != NULL);
+    BrdView view = { .doc = doc, .h_scroll = 0, .show_invisibles = false };
+
+    WCHAR tmp[MAX_PATH];
+    DWORD dirlen = GetTempPathW(MAX_PATH, tmp);
+    ASSERT_TRUE(dirlen > 0 && dirlen < MAX_PATH);
+    WCHAR path[MAX_PATH];
+    int k = swprintf(path, MAX_PATH, L"%lsbred4-png-%lu.png", tmp,
+                     (unsigned long)GetCurrentProcessId());
+    ASSERT_TRUE(k > 0 && k < MAX_PATH);
+
+    ASSERT_TRUE(g_vt->render_png(g_ren, &view, 0, doc->line_count, path));
+    ASSERT_TRUE(GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES);
+    DeleteFileW(path);
+
+    brd_doc_close(doc);
+    brd_file_close(file);
+    flo_pool_destroy(pool);
+}
+
 UTEST(render, png_dump_when_requested)
 {
     const char *out = getenv("BRED4_PNG");

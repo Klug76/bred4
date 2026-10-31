@@ -1,5 +1,6 @@
 #define _CRT_SECURE_NO_WARNINGS
 #include "win_session.h"
+#include "win_log.h"
 #include <string.h>
 #include <wchar.h>
 
@@ -117,7 +118,12 @@ void win_session_save_committed(WinSession *s, const WCHAR *path,
     s->meta.eol_policy = eol;
     if (eol != BRD_EOL_NONE && s->doc)
         s->doc->paste_eol = eol;
-    s->meta.disk = win_file_stat(s->meta.path);
+    WinFileStat st;
+    if (win_file_stat_ex(s->meta.path, &st))
+        s->meta.disk = st;
+    else
+        win_log(WIN_LOG_WARN, "save: disk stat failed, keeping the old "
+                "baseline: %ls", s->meta.path);
     s->meta.notified_changed = false;
     s->meta.saved_once = true;
     s->meta.dirty = false;

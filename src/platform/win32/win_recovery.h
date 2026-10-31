@@ -89,7 +89,9 @@ typedef bool (*WinRecoverySpawnFn)(const WCHAR *claim);
  * re-claim the same file forever. Returns the number of children started. */
 int win_recovery_spawn_all(WinRecoverySpawnFn spawn);
 
-void win_recovery_delete(const WCHAR *file);
+/* Delete a snapshot; true when the file is gone (an already missing file
+ * counts as success). A failure to delete is logged. */
+bool win_recovery_delete(const WCHAR *file);
 
 /* Moves a file out of the recovery namespace by renaming it to
  * <file>.<tag> (or <file>.<tag>.<n> when that name is taken). Never
