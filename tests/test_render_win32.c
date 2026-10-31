@@ -73,6 +73,32 @@ static void add_line(BrdDoc *doc, const uint8_t *bytes, uint32_t len)
     brd_doc_enter(doc, row, (int)len, &ei, &nr, &nc);
 }
 
+/* `rows` identical LF-terminated lines. The caller closes doc, then
+ * doc->file, then the returned pool. */
+static BrdDoc *uniform_doc(const char *line, int rows, FloPool **out_pool)
+{
+    size_t ll = strlen(line);
+    size_t n  = (ll + 1) * (size_t)rows;
+    uint8_t *raw = (uint8_t *)malloc(n + 2);
+    if (!raw) return NULL;
+    for (int i = 0; i < rows; i++) {
+        memcpy(raw + (ll + 1) * (size_t)i, line, ll);
+        raw[(ll + 1) * (size_t)i + ll] = '\n';
+    }
+    raw[n] = raw[n + 1] = 0;
+
+    FloPool *pool = flo_pool_create(4, test_vmem_ops());
+    BrdFile *file = brd_file_from_mem(raw, (uint32_t)n);
+    BrdDoc *doc = brd_doc_from_file(file, pool);
+    if (!doc) {
+        brd_file_close(file);
+        flo_pool_destroy(pool);
+        return NULL;
+    }
+    *out_pool = pool;
+    return doc;
+}
+
 static float step_width(BrdView *view, int row, uint32_t col, uint32_t next)
 {
     float a = g_vt->col_to_x(g_ren, view, row, (int)col);
@@ -746,6 +772,98 @@ UTEST(render, stress_noncanonical_sequences)
     /* the baseless ZWJ is drawn as the wide U+FFFD substitute: 2 cells */
     ASSERT_TRUE(tail[3].valid_right - tail[3].valid_left >= 1.9f * cw);
     ASSERT_TRUE(tail[4].valid_right - tail[4].valid_left >= 1.9f * cw);
+
+    brd_doc_close(doc);
+    brd_file_close(file);
+    flo_pool_destroy(pool);
+}
+
+/* The keyed cache must keep every visible row of a viewport taller than
+ * the old fixed 256 slots: a second pass over 320 rows is all hits. */
+UTEST(render, cache_keeps_many_visual_rows)
+{
+    ASSERT_TRUE(ensure_renderer());
+
+    FloPool *pool = NULL;
+    BrdDoc *doc = uniform_doc("a", 320, &pool);
+    ASSERT_TRUE(doc != NULL);
+    BrdFile *file = doc->file;
+    BrdView view = { .doc = doc };
+
+    g_vt->set_zoom(g_ren, -6);                  /* 12 → 6 pt */
+    float cw, lh, pl, pt, pr;
+    g_vt->get_geometry(g_ren, NULL, &cw, &lh, &pl, &pt, &pr);
+    ASSERT_TRUE(lh > 0.0f);
+    UINT tall = (UINT)(lh * 270.0f) + 8;        /* > 256 viewport rows */
+    g_vt->resize(g_ren, 1184, tall);
+
+    g_vt->debug_cache_stats_reset(g_ren);
+    g_vt->debug_slice_overflows_reset(g_ren);
+
+    for (int pass = 0; pass < 2; pass++)
+        for (int row = 0; row < 320; row++)
+            g_vt->col_to_x(g_ren, &view, row, 0);
+
+    uint32_t hits, misses, evictions, cap, used;
+    g_vt->debug_cache_stats(g_ren, &hits, &misses, &evictions, &cap, &used);
+    ASSERT_EQ(320u, hits);
+    ASSERT_EQ(320u, misses);
+    ASSERT_EQ(0u, evictions);
+    ASSERT_EQ(320u, used);
+    ASSERT_GE(cap, 320u);
+    ASSERT_EQ(0u, g_vt->debug_slice_overflows(g_ren));
+
+    g_vt->set_zoom(g_ren, 6);
+    RECT rc;
+    GetClientRect(g_wnd, &rc);
+    g_vt->resize(g_ren, (UINT)rc.right, (UINT)rc.bottom);
+
+    brd_doc_close(doc);
+    brd_file_close(file);
+    flo_pool_destroy(pool);
+}
+
+/* The caret fill is pushed first: a small cap truncates selection/
+ * crosshair fills, never the caret. */
+UTEST(render, caret_fill_wins_over_selection_truncation)
+{
+    ASSERT_TRUE(ensure_renderer());
+
+    FloPool *pool = NULL;
+    BrdDoc *doc = uniform_doc("aa", 300, &pool);
+    ASSERT_TRUE(doc != NULL);
+    BrdFile *file = doc->file;
+
+    BrdView view = { .doc = doc };
+    view.has_selection = true;
+    view.sel_mode      = BRD_SEL_STREAM;
+    view.sel_row0      = 0;
+    view.sel_col0      = 0;
+    view.sel_row1      = 299;
+    view.sel_col1      = 2;
+    view.caret_row     = 0;
+    view.caret_col     = 0;
+    view.caret_visible = true;
+    view.show_crosshair = true;
+
+    BrdFillRect fills[8];
+
+    uint32_t n = g_vt->record_frame_fills(g_ren, &view, fills, 1);
+    ASSERT_EQ(1u, n);
+    ASSERT_EQ(BRD_FILL_CARET, fills[0].kind);
+
+    n = g_vt->record_frame_fills(g_ren, &view, fills, 3);
+    ASSERT_EQ(3u, n);
+    ASSERT_EQ(BRD_FILL_CARET, fills[0].kind);
+    ASSERT_EQ(BRD_FILL_XHAIR_ROW, fills[1].kind);
+    ASSERT_EQ(BRD_FILL_XHAIR_COL, fills[2].kind);
+
+    n = g_vt->record_frame_fills(g_ren, &view, fills, 4);
+    ASSERT_EQ(4u, n);
+    ASSERT_EQ(BRD_FILL_CARET, fills[0].kind);
+    ASSERT_EQ(BRD_FILL_XHAIR_ROW, fills[1].kind);
+    ASSERT_EQ(BRD_FILL_XHAIR_COL, fills[2].kind);
+    ASSERT_EQ(BRD_FILL_SEL, fills[3].kind);
 
     brd_doc_close(doc);
     brd_file_close(file);

@@ -2,6 +2,7 @@
 #define WIN_D2D_WRAP_H
 
 #include <windows.h>
+#include <stdbool.h>
 
 /*
  * win_d2d_wrap.h — pure-C bridge to Direct2D + DirectWrite.
@@ -12,6 +13,17 @@
  * no TranslateColorGlyphRun, no font-fallback API (the renderer does
  * its own per-range font segmentation).
  */
+
+/* Forward declarations of the real COM interfaces: no SDK header leaks
+ * into C consumers, while the C++ TU gets exact types (no void* casts). */
+struct ID2D1Factory;
+struct IDWriteFactory;
+struct IDWriteRenderingParams;
+struct IDWriteTextFormat;
+struct ID2D1RenderTarget;
+struct ID2D1SolidColorBrush;
+struct BrdLayoutImpl;      /* text layout + cluster metrics wrapper */
+struct BrdPNGCanvasImpl;   /* offscreen WIC canvas wrapper         */
 
 #ifdef __cplusplus
 extern "C" {
@@ -37,13 +49,16 @@ extern "C" {
                     (unsigned long)hr_);                                \
     } while (0)
 
-typedef void BrdD2DFactory;     /* ID2D1Factory            */
-typedef void BrdDWFactory;     /* IDWriteFactory          */
-typedef void BrdRenderParams;  /* IDWriteRenderingParams  */
-typedef void BrdTextFormat;    /* IDWriteTextFormat       */
-typedef void BrdTextLayout;    /* IDWriteTextLayout       */
-typedef void BrdRenderTarget;  /* ID2D1HwndRenderTarget   */
-typedef void BrdBrush;         /* ID2D1SolidColorBrush    */
+typedef struct ID2D1Factory           BrdD2DFactory;
+typedef struct IDWriteFactory         BrdDWFactory;
+typedef struct IDWriteRenderingParams BrdRenderParams;
+typedef struct IDWriteTextFormat      BrdTextFormat;
+typedef struct BrdLayoutImpl          BrdTextLayout;
+/* Base render-target interface: serves both the window target
+ * (ID2D1HwndRenderTarget) and the offscreen WIC target. Resize is
+ * Hwnd-only and is reached through QueryInterface inside the wrapper. */
+typedef struct ID2D1RenderTarget      BrdRenderTarget;
+typedef struct ID2D1SolidColorBrush   BrdBrush;
 
 typedef struct { float r, g, b, a; } BrdColor;
 
@@ -174,6 +189,7 @@ typedef struct {
     UINT32  text_pos;
 } BrdGlyphPos;
 
+#ifdef BRED4_RENDER_DIAGNOSTICS
 /* Same rewrite as brd_dw_draw_grid_text, but nothing is painted: every
  * glyph of every run lands in `out` (draw order), x and adv as they
  * would be drawn. rt may be NULL. Returns the glyph count written
@@ -186,13 +202,14 @@ UINT32  brd_dw_draw_grid_text_recorded(BrdRenderTarget *rt,
 
 /* ── offscreen PNG canvas (render debugging) ────────────────────────── */
 
-typedef void BrdPNGCanvas;      /* WIC bitmap + ID2D1RenderTarget     */
+typedef struct BrdPNGCanvasImpl BrdPNGCanvas;
 
 HRESULT brd_png_canvas_create(BrdD2DFactory *d2d, UINT32 width,
                               UINT32 height, BrdPNGCanvas **out);
 BrdRenderTarget *brd_png_canvas_target(BrdPNGCanvas *png);
 HRESULT brd_png_canvas_save(BrdPNGCanvas *png, const WCHAR *path_utf16);
 void    brd_png_canvas_release(BrdPNGCanvas *png);
+#endif /* BRED4_RENDER_DIAGNOSTICS */
 
 #ifdef __cplusplus
 }

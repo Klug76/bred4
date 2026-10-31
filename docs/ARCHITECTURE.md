@@ -189,6 +189,9 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
 - ClearType: Natural, системные gamma/contrast/level; `IsPixelSnappingDisabled = FALSE` в кастомном рендерере критично.
 - Потеря устройства: `EndDraw == D2DERR_RECREATE_TARGET` → пересоздание device-ресурсов таргета. Разделение ресурсов (прототип): фабрики/fallback/рендер-параметры — общие на процесс; таргет/кисти/формат — на панель.
 - Ошибки COM проверяются макросами `HR_CHECK`/`HR_CHECK_ASSERT` (`win_d2d_wrap.h`) — ERROR-лог с сайтом и `hr`; `try/catch` на границе C++ TU оборачивает и построение cluster-metrics, и `Draw`; `brd_d2d_target_resize` возвращает HRESULT, `render_png` — bool (неудачный кадр не оставляет частичный файл).
+- Handles моста типизированы forward-declared COM-интерфейсами; `BrdRenderTarget` — базовый `ID2D1RenderTarget` (обслуживает оконный и WIC-таргет). `Resize` есть только у `ID2D1HwndRenderTarget`, поэтому обёртка делает QueryInterface; UB-каст `void* → Hwnd` удалён.
+- Диагностика renderer (`record_*`, `render_png`, `debug_slice_*`, статистика кэша) существует только под `BRED4_RENDER_DIAGNOSTICS` (define у `test_render_win32`); production vtable содержит лишь отрисовку и геометрию.
+- Кэш рядов — open-addressing hash по полному ключу (`doc_id/row/slice/versions`) с intrusive LRU (`O(1)` hit/evict); ёмкость `max(256, viewport_rows*2+8)` с потолком 4096, память — куча (не пул). В `compute_fills` каретка пушится первой, поэтому переполнение cap отбрасывает только SEL/XHAIR.
 - D3D-бэкенд (M8, «если система позволяет»): тот же vtable; за QI — D3D11+DXGI flip+`ID2D1DeviceContext4`, цветные bitmap/COLR-глифы; оживлённый образец — `d2d_two_lines2` (правки под SDK 26100 — см. memo.md). Включение по возможности системы, A/B-замер CPU за тем же швом.
 
 ## 7. Undo/Redo

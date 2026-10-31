@@ -12,13 +12,6 @@
 
 #define BRD_IID(T) __uuidof(T)
 
-static inline ID2D1Factory           *as_d2d(BrdD2DFactory  *p) { return static_cast<ID2D1Factory *>(p); }
-static inline IDWriteFactory         *as_dw (BrdDWFactory   *p) { return static_cast<IDWriteFactory *>(p); }
-static inline IDWriteRenderingParams *as_rp (BrdRenderParams *p) { return static_cast<IDWriteRenderingParams *>(p); }
-static inline IDWriteTextFormat      *as_tf (BrdTextFormat *p) { return static_cast<IDWriteTextFormat *>(p); }
-static inline ID2D1HwndRenderTarget  *as_rt (BrdRenderTarget *p) { return static_cast<ID2D1HwndRenderTarget *>(p); }
-static inline ID2D1SolidColorBrush    *as_br (BrdBrush       *p) { return static_cast<ID2D1SolidColorBrush *>(p); }
-
 static D2D1_COLOR_F as_color(BrdColor c)
 {
     D2D1_COLOR_F out = { c.r, c.g, c.b, c.a };
@@ -102,19 +95,14 @@ struct BrdLayoutImpl {
     bool                     nat_ready;
 };
 
-static inline BrdLayoutImpl *as_li(BrdTextLayout *p)
-{
-    return static_cast<BrdLayoutImpl *>(p);
-}
-
 static inline IDWriteTextLayout *li_tl(BrdTextLayout *p)
 {
-    return as_li(p)->tl;
+    return p->tl;
 }
 
 static const ClusterNat *layout_nat(BrdTextLayout *layout, UINT32 *out_count)
 {
-    BrdLayoutImpl *li = as_li(layout);
+    BrdLayoutImpl *li = layout;
     if (!li->nat_ready) {
         fill_nat_metrics(li->tl, &li->nat);
         li->nat_ready = true;
@@ -221,14 +209,14 @@ public:
             out->dx  = 0.0f;  out->dy  = 0.0f;
             return S_OK;
         }
-        as_rt(g_target)->GetTransform(reinterpret_cast<D2D1_MATRIX_3X2_F *>(out));
+        g_target->GetTransform(reinterpret_cast<D2D1_MATRIX_3X2_F *>(out));
         return S_OK;
     }
     HRESULT STDMETHODCALLTYPE GetPixelsPerDip(void *, FLOAT *out) override
     {
         if (!g_target) { *out = 1.0f; return S_OK; }
         FLOAT dpi_x, dpi_y;
-        as_rt(g_target)->GetDpi(&dpi_x, &dpi_y);
+        g_target->GetDpi(&dpi_x, &dpi_y);
         *out = dpi_x / 96.0f;
         return S_OK;
     }
@@ -672,9 +660,9 @@ HRESULT brd_d2d_factory_create(BrdD2DFactory **out)
 void brd_d2d_factory_release(BrdD2DFactory *f)
 {
     if (!f) return;
-    if (f != s_d2d_factory) { as_d2d(f)->Release(); return; }
+    if (f != s_d2d_factory) { f->Release(); return; }
     if (s_d2d_factory_refs > 0 && --s_d2d_factory_refs == 0) {
-        as_d2d(f)->Release();
+        f->Release();
         s_d2d_factory = NULL;
     }
 }
@@ -703,9 +691,9 @@ HRESULT brd_dw_factory_create(BrdDWFactory **out)
 void brd_dw_factory_release(BrdDWFactory *f)
 {
     if (!f) return;
-    if (f != s_dw_factory) { as_dw(f)->Release(); return; }
+    if (f != s_dw_factory) { f->Release(); return; }
     if (s_dw_factory_refs > 0 && --s_dw_factory_refs == 0) {
-        as_dw(f)->Release();
+        f->Release();
         s_dw_factory = NULL;
     }
 }
@@ -713,7 +701,7 @@ void brd_dw_factory_release(BrdDWFactory *f)
 BrdRenderParams *brd_dw_build_render_params(BrdDWFactory *f)
 {
     IDWriteRenderingParams *defaults = NULL;
-    if (FAILED(as_dw(f)->CreateRenderingParams(&defaults)) || !defaults) {
+    if (FAILED(f->CreateRenderingParams(&defaults)) || !defaults) {
         win_log(WIN_LOG_WARN, "render params: system defaults unavailable");
         return NULL;
     }
@@ -724,7 +712,7 @@ BrdRenderParams *brd_dw_build_render_params(BrdDWFactory *f)
     defaults->Release();
 
     IDWriteRenderingParams *custom = NULL;
-    HRESULT hr = as_dw(f)->CreateCustomRenderingParams(
+    HRESULT hr = f->CreateCustomRenderingParams(
         gamma, contrast, ct,
         DWRITE_PIXEL_GEOMETRY_RGB,
         DWRITE_RENDERING_MODE_CLEARTYPE_NATURAL,
@@ -739,14 +727,14 @@ BrdRenderParams *brd_dw_build_render_params(BrdDWFactory *f)
 
 void brd_dw_render_params_release(BrdRenderParams *rp)
 {
-    if (rp) as_rp(rp)->Release();
+    if (rp) rp->Release();
 }
 
 HRESULT brd_dw_create_text_format(BrdDWFactory *f, const WCHAR *family,
                                   float size_px, BrdTextFormat **out)
 {
     IDWriteTextFormat *fmt = NULL;
-    HRESULT hr = as_dw(f)->CreateTextFormat(
+    HRESULT hr = f->CreateTextFormat(
         family, NULL,
         DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL,
         DWRITE_FONT_STRETCH_NORMAL, size_px, L"", &fmt);
@@ -762,7 +750,7 @@ HRESULT brd_dw_create_text_format(BrdDWFactory *f, const WCHAR *family,
 
 void brd_dw_text_format_release(BrdTextFormat *fmt)
 {
-    if (fmt) as_tf(fmt)->Release();
+    if (fmt) fmt->Release();
 }
 
 int brd_dw_pick_font_family(BrdDWFactory *f,
@@ -773,7 +761,7 @@ int brd_dw_pick_font_family(BrdDWFactory *f,
     IDWriteFontCollection *coll = NULL;
     /* FALSE: the family set is fixed and picked once at startup; skip
      * the per-call update check (slowest on a cold OS font cache) */
-    if (FAILED(as_dw(f)->GetSystemFontCollection(&coll, FALSE)) || !coll)
+    if (FAILED(f->GetSystemFontCollection(&coll, FALSE)) || !coll)
         return -1;
     if (win_log_prof())
         win_log(WIN_LOG_INFO, "prof: font collection %.1f ms",
@@ -803,7 +791,7 @@ void brd_dw_measure_cell(BrdDWFactory *f, BrdTextFormat *fmt,
 
     const WCHAR k_probe[] = L"MMMMMMMMMMMM";
     IDWriteTextLayout *tmp = NULL;
-    if (FAILED(as_dw(f)->CreateTextLayout(k_probe, 12, as_tf(fmt),
+    if (FAILED(f->CreateTextLayout(k_probe, 12, fmt,
                                           1000.0f, 100.0f, &tmp)))
         return;
     DWRITE_TEXT_METRICS m = { 0 };
@@ -814,7 +802,7 @@ void brd_dw_measure_cell(BrdDWFactory *f, BrdTextFormat *fmt,
     *out_cell_w = snap_to_third(w);
 
     const WCHAR k_line[] = L"Mg";
-    if (FAILED(as_dw(f)->CreateTextLayout(k_line, 2, as_tf(fmt),
+    if (FAILED(f->CreateTextLayout(k_line, 2, fmt,
                                           100.0f, 100.0f, &tmp)))
         return;
     DWRITE_TEXT_METRICS lm_metrics = { 0 };
@@ -840,7 +828,7 @@ void brd_dw_measure_ascent(BrdDWFactory *f, BrdTextFormat *fmt,
     *out_ascent = 0.0f;
     const WCHAR k_line[] = L"Mg";
     IDWriteTextLayout *tmp = NULL;
-    if (FAILED(as_dw(f)->CreateTextLayout(k_line, 2, as_tf(fmt),
+    if (FAILED(f->CreateTextLayout(k_line, 2, fmt,
                                           100.0f, 100.0f, &tmp)))
         return;
     DWRITE_LINE_METRICS lm = { 0 };
@@ -860,7 +848,7 @@ HRESULT brd_dw_create_text_layout(BrdDWFactory *f, const WCHAR *str,
 {
     *out = NULL;
     IDWriteTextLayout *layout = NULL;
-    HRESULT hr = as_dw(f)->CreateTextLayout(str, len, as_tf(fmt),
+    HRESULT hr = f->CreateTextLayout(str, len, fmt,
                                             max_w, max_h, &layout);
     if (FAILED(hr) || !layout) return FAILED(hr) ? hr : E_FAIL;
 
@@ -871,14 +859,14 @@ HRESULT brd_dw_create_text_layout(BrdDWFactory *f, const WCHAR *str,
     }
     li->tl        = layout;
     li->nat_ready = false;
-    *out = reinterpret_cast<BrdTextLayout *>(li);
+    *out = li;
     return S_OK;
 }
 
 void brd_dw_text_layout_release(BrdTextLayout *layout)
 {
     if (!layout) return;
-    BrdLayoutImpl *li = as_li(layout);
+    BrdLayoutImpl *li = layout;
     li->tl->Release();
     delete li;
 }
@@ -888,7 +876,7 @@ HRESULT brd_d2d_create_hwnd_target(BrdD2DFactory *f, HWND hwnd,
                                    BrdRenderTarget **out)
 {
     ID2D1HwndRenderTarget *target = NULL;
-    HRESULT hr = as_d2d(f)->CreateHwndRenderTarget(
+    HRESULT hr = f->CreateHwndRenderTarget(
         D2D1::RenderTargetProperties(
             D2D1_RENDER_TARGET_TYPE_DEFAULT,
             D2D1::PixelFormat(),
@@ -898,8 +886,8 @@ HRESULT brd_d2d_create_hwnd_target(BrdD2DFactory *f, HWND hwnd,
 
     if (SUCCEEDED(hr)) {
         target->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE);
-        if (rp) target->SetTextRenderingParams(as_rp(rp));
-        *out = target;
+        if (rp) target->SetTextRenderingParams(rp);
+        *out = target;                   /* derived → base */
     }
     return hr;
 }
@@ -907,23 +895,31 @@ HRESULT brd_d2d_create_hwnd_target(BrdD2DFactory *f, HWND hwnd,
 HRESULT brd_d2d_target_resize(BrdRenderTarget *rt, UINT32 w, UINT32 h)
 {
     if (!rt) return E_POINTER;
-    return as_rt(rt)->Resize(D2D1::SizeU(w, h));
+    /* Resize lives on ID2D1HwndRenderTarget only; a WIC target cannot be
+     * resized at all, so the interface query is also the type check. */
+    ID2D1HwndRenderTarget *hw = NULL;
+    HRESULT hr = rt->QueryInterface(BRD_IID(ID2D1HwndRenderTarget),
+                                    reinterpret_cast<void **>(&hw));
+    if (FAILED(hr) || !hw) return FAILED(hr) ? hr : E_FAIL;
+    hr = hw->Resize(D2D1::SizeU(w, h));
+    hw->Release();
+    return hr;
 }
 
 void brd_d2d_target_release(BrdRenderTarget *rt)
 {
-    if (rt) as_rt(rt)->Release();
+    if (rt) rt->Release();
 }
 
 void brd_d2d_target_begin_draw(BrdRenderTarget *rt)
 {
-    if (rt) as_rt(rt)->BeginDraw();
+    if (rt) rt->BeginDraw();
 }
 
 HRESULT brd_d2d_target_end_draw(BrdRenderTarget *rt)
 {
     if (!rt) return E_POINTER;
-    return as_rt(rt)->EndDraw();
+    return rt->EndDraw();
 }
 
 int brd_d2d_hresult_is_recreate(HRESULT hr)
@@ -938,7 +934,7 @@ void brd_d2d_target_clear(BrdRenderTarget *rt, BrdColor color)
 {
     if (!rt) return;
     D2D1_COLOR_F c = as_color(color);
-    as_rt(rt)->Clear(&c);
+    rt->Clear(&c);
 }
 
 HRESULT brd_d2d_target_create_brush(BrdRenderTarget *rt, BrdColor color,
@@ -946,14 +942,14 @@ HRESULT brd_d2d_target_create_brush(BrdRenderTarget *rt, BrdColor color,
 {
     if (!rt) return E_POINTER;
     ID2D1SolidColorBrush *brush = NULL;
-    HRESULT hr = as_rt(rt)->CreateSolidColorBrush(as_color(color), &brush);
+    HRESULT hr = rt->CreateSolidColorBrush(as_color(color), &brush);
     *out = brush;
     return hr;
 }
 
 void brd_d2d_brush_release(BrdBrush *brush)
 {
-    if (brush) as_br(brush)->Release();
+    if (brush) brush->Release();
 }
 
 void brd_d2d_target_fill_rect(BrdRenderTarget *rt, float x, float y,
@@ -961,7 +957,7 @@ void brd_d2d_target_fill_rect(BrdRenderTarget *rt, float x, float y,
 {
     if (!rt || w <= 0.0f || h <= 0.0f) return;
     D2D1_RECT_F rect = { x, y, x + w, y + h };
-    as_rt(rt)->FillRectangle(&rect, as_br(brush));
+    rt->FillRectangle(&rect, brush);
 }
 
 void brd_dw_draw_grid_text(BrdRenderTarget *rt, BrdTextLayout *layout,
@@ -973,7 +969,7 @@ void brd_dw_draw_grid_text(BrdRenderTarget *rt, BrdTextLayout *layout,
     if (!rt || !layout || !clusters || count == 0) return;
     GridContext ctx;
     ctx.drawn = 0;
-    GridGlyphRenderer::g_target = as_rt(rt);
+    GridGlyphRenderer::g_target = rt;
     HRESULT hr = E_FAIL;
     try {
         /* layout_nat and the callback's vector scratch can throw
@@ -986,8 +982,8 @@ void brd_dw_draw_grid_text(BrdRenderTarget *rt, BrdTextLayout *layout,
         ctx.base_baseline = row_baseline;
         ctx.cell_w     = cell_w;
         ctx.all_simple = all_simple;
-        ctx.brush      = as_br(brush);
-        ctx.dim_brush  = as_br(dim_brush);
+        ctx.brush      = brush;
+        ctx.dim_brush  = dim_brush;
         ctx.record     = NULL;
         ctx.record_cap = 0;
         ctx.record_len = 0;
@@ -1005,6 +1001,7 @@ void brd_dw_draw_grid_text(BrdRenderTarget *rt, BrdTextLayout *layout,
                 (unsigned)ctx.drawn, (unsigned long)hr);
 }
 
+#ifdef BRED4_RENDER_DIAGNOSTICS
 UINT32 brd_dw_draw_grid_text_recorded(BrdRenderTarget *rt,
                                       BrdTextLayout *layout, float origin_x,
                                       const BrdGlyphCluster *clusters,
@@ -1017,7 +1014,7 @@ UINT32 brd_dw_draw_grid_text_recorded(BrdRenderTarget *rt,
     ctx.record_len = 0;
     ctx.drawn      = 0;
     ID2D1RenderTarget *save_target = GridGlyphRenderer::g_target;
-    GridGlyphRenderer::g_target = static_cast<ID2D1RenderTarget *>(rt);
+    GridGlyphRenderer::g_target = rt;
     HRESULT hr = E_FAIL;
     try {
         /* layout_nat and the callback's vector scratch can throw
@@ -1104,7 +1101,7 @@ HRESULT brd_png_canvas_create(BrdD2DFactory *d2d, UINT32 width, UINT32 height,
         D2D1_RENDER_TARGET_TYPE_DEFAULT,
         D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,
                           D2D1_ALPHA_MODE_PREMULTIPLIED));
-    hr = as_d2d(d2d)->CreateWicBitmapRenderTarget(c->bitmap, &props, &c->rt);
+    hr = d2d->CreateWicBitmapRenderTarget(c->bitmap, &props, &c->rt);
     if (FAILED(hr)) {
         win_log(WIN_LOG_ERROR, "png: wic target hr=0x%08lX",
                 (unsigned long)hr);
@@ -1117,20 +1114,19 @@ HRESULT brd_png_canvas_create(BrdD2DFactory *d2d, UINT32 width, UINT32 height,
     c->rt->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
     c->rt->SetTextRenderingParams(NULL);
 
-    *out = static_cast<BrdPNGCanvas *>(c);
+    *out = c;
     return S_OK;
 }
 
 BrdRenderTarget *brd_png_canvas_target(BrdPNGCanvas *p)
 {
     if (!p) return NULL;
-    return static_cast<BrdRenderTarget *>(
-        static_cast<ID2D1RenderTarget *>(static_cast<BrdPNGCanvasImpl *>(p)->rt));
+    return p->rt;
 }
 
 HRESULT brd_png_canvas_save(BrdPNGCanvas *p, const WCHAR *path)
 {
-    BrdPNGCanvasImpl *c = static_cast<BrdPNGCanvasImpl *>(p);
+    BrdPNGCanvasImpl *c = p;
     if (!c || !path || !c->rt) return E_POINTER;
 
     IWICBitmapEncoder *enc = NULL;
@@ -1179,10 +1175,11 @@ HRESULT brd_png_canvas_save(BrdPNGCanvas *p, const WCHAR *path)
 void brd_png_canvas_release(BrdPNGCanvas *p)
 {
     if (!p) return;
-    BrdPNGCanvasImpl *c = static_cast<BrdPNGCanvasImpl *>(p);
+    BrdPNGCanvasImpl *c = p;
     if (c->rt) c->rt->Release();
     if (c->bitmap) c->bitmap->Release();
     delete c;
 }
+#endif /* BRED4_RENDER_DIAGNOSTICS */
 
 } /* extern "C" */

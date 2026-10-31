@@ -29,3 +29,14 @@
 **Стеки в bred4_dbg.log**: атрибуция по ближайшим ПУБЛИЧНЫМ символам, статические функции doc-ядра (blob_*, split_line_at…) показываются именами соседей — не доверять именам в стеке без сверки по PDB/дизасму; DebugStatic — /Od без инлайна/RTC, но лог-функция стека (win_log.c) всё равно может промахнуться по функциональному границу.
 
 <!-- LOG -->
+## 2026-10-31 — P2 §6.4: renderer (typed handles, diagnostics seam, keyed cache)
+
+**Handles.** В `win_d2d_wrap.h` `typedef void` заменены на forward-declared COM-типы (`ID2D1Factory`, `IDWriteFactory`, `ID2D1RenderTarget`, …); `BrdRenderTarget` — базовый `ID2D1RenderTarget` для оконного и WIC-таргета, `BrdTextLayout`/`BrdPNGCanvas` — собственные wrapper-структуры. Каст-хелперы `as_*` удалены; `Resize` (есть только у `ID2D1HwndRenderTarget`) вызывается через QueryInterface, UB-каст WIC→Hwnd устранён. `k_vtbl` переведён на designated initializers.
+
+**Диагностика.** Шесть членов vtable (`record_*`, `render_png`, `debug_slice_*`), `record_frame_fills` и cache stats, а также PNG/WIC-цепочка и `brd_dw_draw_grid_text_recorded` компилируются только под `BRED4_RENDER_DIAGNOSTICS`; define задан только `test_render_win32`. `bred4.exe` больше не содержит этот код; `slice_overflows` и его DEBUG-лог оставлены в production. `BrdGlyphPos` и ветки `GridContext.record` в `DrawGlyphRun` оставлены (один указатель, `record` всегда NULL в production).
+
+**Кэш рядов.** `rows[256]` по `slot % 256` заменён на open-addressing таблицу с ключом `doc_id/row/slice_first/span/margin/invis/version/font_version` и intrusive LRU-списком индексов: поиск линейным пробированием, hit/evict O(1), при полной таблице вытесняется хвост LRU и вставка заново пробирует от домашнего слота. Ёмкость `max(256, viewport_rows*2+8)`, потолок 4096, растёт на create/resize/zoom/DPI/PNG, не уменьшается. `used` ставится только после успешной постройки (исправлена «valid-пустая» запись при сбое `ensure_map`); при вытеснении layouts освобождаются, массивы переиспользуются. Память — malloc/calloc/realloc, не flo и не brd_alloc: отказ не фатален, пул не конкурирует с текстом, OOM-инъекции документных тестов не съедаются. Параметр `slot` убран из `ensure_row_cache_at` и всех вызывающих; ключ различает срезы одной wrap-строки.
+
+**Fills.** `compute_fills` теперь пушит CARET первым, затем XHAIR, затем SEL: при переполнении cap теряются только выделение/перекрестие; `record_frame_fills` по-прежнему возвращает каретку.
+
+**Тесты.** `render.cache_keeps_many_visual_rows` (6 pt, окно >256 рядов, 320 строк: 320 hits, 0 evictions) и `render.caret_fill_wins_over_selection_truncation` (cap 1/3/4). Debug `/W4 /WX` чисто; полный ctest Debug 31/31 (48.33 s), ASan 31/31 (66.55 s). Доки: audit §6.4/§9, ARCHITECTURE §6. SVN не трогался.

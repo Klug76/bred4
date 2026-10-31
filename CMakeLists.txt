@@ -197,7 +197,8 @@ target_link_libraries(test_render_win32 PRIVATE bred4_core bred4_glyphs d2d1 dwr
 bred4_warnings_as_errors(test_render_win32)
 add_test(NAME test_render_win32 COMMAND test_render_win32)
 set_tests_properties(test_render_win32 PROPERTIES TIMEOUT 120)
-target_compile_definitions(test_render_win32 PRIVATE WIN_LOG_TEST)
+target_compile_definitions(test_render_win32 PRIVATE WIN_LOG_TEST
+                                                      BRED4_RENDER_DIAGNOSTICS)
 
 # Edit-control integration: real Bred4EditCtrl driven by SendMessage.
 add_executable(test_edit_win32 tests/test_edit_win32.c

@@ -69,8 +69,9 @@ typedef struct {
     float         (*col_to_x)(EditRenderer *r, const BrdView *view,
                               int row, int col);
 
-    /* ── diagnostics (may be NULL) ──────────────────────────────────── */
+    /* ── diagnostics (may be NULL, test builds only) ─────────────────── */
 
+#ifdef BRED4_RENDER_DIAGNOSTICS
     /* Same rewrite that paints the row, but positions are collected:
      * every glyph lands in `out` with its x (px from the window's first
      * cell), its advance, its text position and the slot (component cell
@@ -103,6 +104,14 @@ typedef struct {
      * `max` and returns the count written. */
     uint32_t      (*record_frame_fills)(EditRenderer *r, const BrdView *view,
                                         BrdFillRect *out, uint32_t max);
+
+    /* Row-cache counters of the last debug_cache_stats reset. */
+    void          (*debug_cache_stats)(EditRenderer *r,
+                                       uint32_t *hits, uint32_t *misses,
+                                       uint32_t *evictions,
+                                       uint32_t *capacity, uint32_t *used);
+    void          (*debug_cache_stats_reset)(EditRenderer *r);
+#endif
 } EditRendererVtbl;
 
 const EditRendererVtbl *win_edit_renderer_d2d(void);

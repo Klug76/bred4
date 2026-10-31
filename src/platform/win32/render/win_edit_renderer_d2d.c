@@ -31,7 +31,9 @@
 #define PAD_RIGHT_CELLS    2.0f    /* room for the EOL markers      */
 #define GUTTER_MIN_DIGITS  5       /* 4-digit line numbers + 1 reserve */
 #define SLICE_MARGIN_CELLS 4
-#define CACHE_SLOTS        256
+#define CACHE_MIN_SLOTS    256
+#define CACHE_MAX_SLOTS    4096
+#define CACHE_NONE         UINT32_MAX
 
 enum { FONT_BASE = 0, FONT_CJK = 1, FONT_SYMBOL = 2, FONT_COUNT = 3 };
 
@@ -63,9 +65,9 @@ typedef struct {
 } RowSegment;
 
 typedef struct {
-    int      row;
-    bool     valid;
+    bool     used;          /* slot holds a ready entry for its key */
     bool     invis;
+    int      row;
     int32_t  slice_first;   /* first cell of the built window (h_scroll
                              * in plain mode, the visual row start in wrap) */
     uint32_t span_cells;
@@ -77,7 +79,8 @@ typedef struct {
     bool     covers_end;   /* the slice includes the line's last cluster */
     bool     all_simple;   /* map window: every cluster 1 cell / 1 glyph */
     uint32_t doc_id;    /* not the pointer: malloc recycles addresses */
-    const BrdDoc *doc;
+
+    uint32_t lru_prev, lru_next;   /* indexes in the slot table; CACHE_NONE */
 
     BrdSpan         *spans;
     uint32_t         span_count, span_cap;
@@ -91,6 +94,19 @@ typedef struct {
     uint32_t         far_col;   /* last out-of-slice column looked up    */
     float            far_x;     /* its exact window-relative px          */
 } RowCache;
+
+/* Identity of a row-cache entry. The doc pointer is deliberately absent:
+ * doc_id is unique per instance and malloc recycles addresses. */
+typedef struct {
+    uint32_t doc_id;
+    int      row;
+    int32_t  slice_first;
+    uint32_t span_cells;
+    uint32_t margin;
+    bool     invis;
+    uint32_t version;
+    uint32_t font_version;
+} RowKey;
 
 struct EditRenderer {
     BrdD2DFactory  *d2d;
@@ -112,7 +128,10 @@ struct EditRenderer {
     HWND     hwnd;
     UINT     width, height;
 
-    RowCache         rows[CACHE_SLOTS];
+    RowCache         *cache;         /* open-addressing slot table */
+    uint32_t          row_cap, row_used;
+    uint32_t          lru_head, lru_tail;
+    uint32_t          cache_hits, cache_misses, cache_evictions;
     BrdGlyphCluster  *draw_cl;
     uint32_t          draw_cl_cap;
     uint32_t          slice_overflows;
@@ -122,6 +141,8 @@ struct EditRenderer {
 /* ── small helpers ─────────────────────────────────────────────────── */
 
 static void row_cache_release_layouts(RowCache *c);
+static void cache_clear(EditRenderer *r);
+static bool cache_reserve(EditRenderer *r, uint32_t need);
 
 static bool grow(void **p, uint32_t *cap, uint32_t need, size_t elem)
 {
@@ -310,10 +331,7 @@ static void rebuild_fonts(EditRenderer *r)
         return;
     }
 
-    for (int i = 0; i < CACHE_SLOTS; i++) {
-        row_cache_release_layouts(&r->rows[i]);
-        r->rows[i].valid = false;
-    }
+    cache_clear(r);
     for (int i = 0; i < FONT_COUNT; i++) {
         brd_dw_text_format_release(r->fmt[i]);
         r->fmt[i] = nfmt[i];
@@ -338,6 +356,7 @@ static void rebuild_fonts(EditRenderer *r)
         win_log(WIN_LOG_INFO, "prof: rebuild fonts %.1f ms",
                 win_log_prof_ms(ptc));
     r->font_version++;
+    cache_reserve(r, viewport_rows(r) * 2 + 8);
 }
 
 /* prof (BRED4_PROFILE): per-frame row-rebuild accumulators, reset by paint */
@@ -355,29 +374,228 @@ static void row_cache_release_layouts(RowCache *c)
     c->seg_count = 0;
 }
 
+/* ── row-cache table: open addressing + intrusive LRU ──────────────── */
+/*
+ * Entries are identified by a full key (doc_id, row, window, versions),
+ * so visual rows of one wrapped line and different slices of the same
+ * row no longer collide. Capacity follows the viewport; the table never
+ * shrinks. Memory is plain heap, not flo_pool: a cache refusal must not
+ * be fatal, and the pool's relocatable blocks would require handles.
+ */
+
+static uint32_t row_key_hash(const RowKey *k)
+{
+    uint32_t h = 2166136261u;
+#define MIX32(v) do { h ^= (uint32_t)(v); h *= 16777619u; } while (0)
+    MIX32(k->doc_id);
+    MIX32((uint32_t)k->row);
+    MIX32((uint32_t)k->slice_first);
+    MIX32(k->span_cells);
+    MIX32(k->margin);
+    MIX32(k->invis ? 1u : 0u);
+    MIX32(k->version);
+    MIX32(k->font_version);
+#undef MIX32
+    return h;
+}
+
+static bool row_key_eq(const RowCache *c, const RowKey *k)
+{
+    return c->doc_id      == k->doc_id
+        && c->row          == k->row
+        && c->slice_first  == k->slice_first
+        && c->span_cells   == k->span_cells
+        && c->margin       == k->margin
+        && c->invis        == k->invis
+        && c->version      == k->version
+        && c->font_version == k->font_version;
+}
+
+static void row_key_of(const RowCache *c, RowKey *k)
+{
+    k->doc_id      = c->doc_id;
+    k->row         = c->row;
+    k->slice_first = c->slice_first;
+    k->span_cells  = c->span_cells;
+    k->margin      = c->margin;
+    k->invis       = c->invis;
+    k->version     = c->version;
+    k->font_version = c->font_version;
+}
+
+static void lru_unlink(EditRenderer *r, uint32_t i)
+{
+    RowCache *c = &r->cache[i];
+    if (c->lru_prev != CACHE_NONE)
+        r->cache[c->lru_prev].lru_next = c->lru_next;
+    else
+        r->lru_head = c->lru_next;
+    if (c->lru_next != CACHE_NONE)
+        r->cache[c->lru_next].lru_prev = c->lru_prev;
+    else
+        r->lru_tail = c->lru_prev;
+    c->lru_prev = c->lru_next = CACHE_NONE;
+}
+
+static void lru_push_front(EditRenderer *r, uint32_t i)
+{
+    RowCache *c = &r->cache[i];
+    c->lru_prev = CACHE_NONE;
+    c->lru_next = r->lru_head;
+    if (r->lru_head != CACHE_NONE)
+        r->cache[r->lru_head].lru_prev = i;
+    r->lru_head = i;
+    if (r->lru_tail == CACHE_NONE)
+        r->lru_tail = i;
+}
+
+static void lru_touch(EditRenderer *r, uint32_t i)
+{
+    if (r->lru_head == i) return;
+    lru_unlink(r, i);
+    lru_push_front(r, i);
+}
+
+/* Grow the table when the viewport needs more slots. A failed growth
+ * keeps the old table: the cache degrades, drawing does not fail. */
+static bool cache_reserve(EditRenderer *r, uint32_t need)
+{
+    if (need < CACHE_MIN_SLOTS) need = CACHE_MIN_SLOTS;
+    if (need > CACHE_MAX_SLOTS) need = CACHE_MAX_SLOTS;
+    uint32_t cap = CACHE_MIN_SLOTS;
+    while (cap < need) cap <<= 1;
+    if (cap <= r->row_cap) return true;
+
+    RowCache *nt = (RowCache *)calloc(cap, sizeof(*nt));
+    if (!nt) {
+        win_log(WIN_LOG_WARN, "row cache: table grow to %u failed", cap);
+        return false;
+    }
+
+    uint32_t head = CACHE_NONE, tail = CACHE_NONE;
+    if (r->cache) {
+        uint32_t mask = cap - 1;
+        for (uint32_t i = r->lru_head; i != CACHE_NONE;
+             i = r->cache[i].lru_next) {
+            RowKey k;
+            row_key_of(&r->cache[i], &k);
+            uint32_t slot = row_key_hash(&k) & mask;
+            while (nt[slot].used) slot = (slot + 1) & mask;
+            nt[slot] = r->cache[i];
+            nt[slot].lru_prev = tail;
+            nt[slot].lru_next = CACHE_NONE;
+            if (tail != CACHE_NONE) nt[tail].lru_next = slot;
+            else                    head = slot;
+            tail = slot;
+        }
+    }
+    free(r->cache);
+    r->cache    = nt;
+    r->row_cap  = cap;
+    r->lru_head = head;
+    r->lru_tail = tail;
+    return true;
+}
+
+/* Drop every keyed entry but keep its heap buffers for reuse. */
+static void cache_clear(EditRenderer *r)
+{
+    for (uint32_t i = 0; i < r->row_cap; i++) {
+        RowCache *c = &r->cache[i];
+        row_cache_release_layouts(c);
+        c->used = false;
+        c->lru_prev = c->lru_next = CACHE_NONE;
+    }
+    r->row_used = 0;
+    r->lru_head = r->lru_tail = CACHE_NONE;
+}
+
+static RowCache *cache_lookup(EditRenderer *r, const RowKey *k,
+                              uint32_t *out_index)
+{
+    if (r->row_cap == 0) return NULL;
+    uint32_t mask = r->row_cap - 1;
+    uint32_t i = row_key_hash(k) & mask;
+    for (uint32_t n = 0; n < r->row_cap; n++, i = (i + 1) & mask) {
+        RowCache *c = &r->cache[i];
+        if (!c->used) return NULL;
+        if (row_key_eq(c, k)) {
+            *out_index = i;
+            return c;
+        }
+    }
+    return NULL;
+}
+
+/* A slot the caller may build into. Evicts the LRU tail only when the
+ * table is full; the single freed slot is then reachable by re-probing
+ * from the new key's home position. */
+static RowCache *cache_take_slot(EditRenderer *r, const RowKey *k,
+                                 uint32_t *out_index)
+{
+    if (r->row_cap == 0 && !cache_reserve(r, CACHE_MIN_SLOTS)) return NULL;
+    uint32_t mask = r->row_cap - 1;
+    uint32_t i = row_key_hash(k) & mask;
+    for (uint32_t n = 0; n < r->row_cap; n++, i = (i + 1) & mask) {
+        if (!r->cache[i].used) {
+            *out_index = i;
+            return &r->cache[i];
+        }
+    }
+
+    uint32_t v = r->lru_tail;
+    if (v == CACHE_NONE) return NULL;   /* full => every entry is linked */
+    row_cache_release_layouts(&r->cache[v]);
+    r->cache[v].used = false;
+    lru_unlink(r, v);
+    r->row_used--;
+#ifdef BRED4_RENDER_DIAGNOSTICS
+    r->cache_evictions++;
+#endif
+
+    i = row_key_hash(k) & mask;
+    while (r->cache[i].used) i = (i + 1) & mask;
+    *out_index = i;
+    return &r->cache[i];
+}
+
 static RowCache *ensure_row_cache_at(EditRenderer *r, const BrdView *view,
                                      int row, uint32_t first, uint32_t span,
                                      uint32_t margin, bool have_seed,
-                                     uint32_t seed_cell, uint32_t seed_byte,
-                                     uint32_t slot)
+                                     uint32_t seed_cell, uint32_t seed_byte)
 {
     if (row < 0 || row >= view->doc->line_count) return NULL;
-    /* the slot follows the SCREEN position: all visual rows of one
-     * wrapped logical line share `row`, so keying the cache by the
-     * logical row made every wrapped row evict the others and each
-     * repaint rebuilt the whole viewport */
-    RowCache *c = &r->rows[slot % CACHE_SLOTS];
-    if (c->valid && c->row == row && c->invis == view->show_invisibles
-        && c->doc == view->doc
-        && c->doc_id == view->doc->doc_id
-        && c->slice_first == (int32_t)first
-        && c->span_cells == span
-        && c->margin == margin
-        && c->version == view->doc->content_version
-        && c->font_version == r->font_version)
-        return c;
 
+    RowKey key = {
+        .doc_id       = view->doc->doc_id,
+        .row          = row,
+        .slice_first  = (int32_t)first,
+        .span_cells   = span,
+        .margin       = margin,
+        .invis        = view->show_invisibles,
+        .version      = view->doc->content_version,
+        .font_version = r->font_version,
+    };
+
+    uint32_t idx = 0;
+    RowCache *c = cache_lookup(r, &key, &idx);
+    if (c) {
+#ifdef BRED4_RENDER_DIAGNOSTICS
+        r->cache_hits++;
+#endif
+        lru_touch(r, idx);
+        return c;
+    }
+#ifdef BRED4_RENDER_DIAGNOSTICS
+    r->cache_misses++;
+#endif
+
+    c = cache_take_slot(r, &key, &idx);
+    if (!c) return NULL;
+
+    /* An evicted or cleared slot may still own text layouts. */
     row_cache_release_layouts(c);
+    c->used = false;
 
     LARGE_INTEGER ptc = { 0 };
     bool prof = win_log_prof() != 0;
@@ -396,136 +614,131 @@ static RowCache *ensure_row_cache_at(EditRenderer *r, const BrdView *view,
     uint32_t off = 0, len = 0;
     brd_grid_slice(d, first, span, margin, &off, &len);
 
+    c->doc_id       = key.doc_id;
     c->row          = row;
-    c->invis        = view->show_invisibles;
-    c->doc          = view->doc;
-    c->doc_id       = view->doc->doc_id;
-    c->slice_first  = (int32_t)first;
+    c->invis        = key.invis;
+    c->slice_first  = key.slice_first;
     c->span_cells   = span;
     c->margin       = margin;
-    c->version      = view->doc->content_version;
-    c->font_version = r->font_version;
+    c->version      = key.version;
+    c->font_version = key.font_version;
     c->line_len     = lb.len;
     c->line_cells   = brd_grid_line_cells(view->doc, row);
     c->covers_end   = off + len == lb.len;
     c->all_simple   = d->all_simple;
-    c->valid        = false;
+    c->far_col      = UINT32_MAX;
 
     if (len == 0 || d->count == 0) {
         c->span_count = 0;
         c->cl_count   = 0;
         c->seg_count  = 0;
         c->u16_len    = 0;
-        c->far_col    = UINT32_MAX;
-        c->valid      = true;
-        if (prof) {
-            prof_rows_ms += win_log_prof_ms(ptc);
-            prof_rows_built++;
-        }
-        return c;
-    }
-
-    uint32_t lo = cmap_index_of_byte(d, off);
-    uint32_t hi = lo;
-    while (hi + 1 < d->count && d->clusters[hi + 1].byte_off < off + len)
-        hi++;
-    uint32_t n_cl = hi - lo + 1;
-
-    if (!grow((void **)&c->spans, &c->span_cap, n_cl, sizeof(BrdSpan))
-        || !grow((void **)&c->slice_cl, &c->cl_cap, n_cl,
-                 sizeof(BrdDisplayCluster))
-        || !grow((void **)&c->u16, &c->u16_cap, len + 2u, sizeof(uint16_t))
-        || !grow((void **)&c->segs, &c->seg_cap, n_cl, sizeof(RowSegment)))
-        return NULL;
-
-    uint32_t n = win_edit_glyphs_build(
-        lb.ptr + off, len, d->clusters[lo].first_cell, c->invis,
-        c->u16, c->u16_cap, c->slice_cl, n_cl);
-    if (n != n_cl) {
-        win_log(WIN_LOG_DEBUG,
-                "row %d: utf16 clusters %u != map %u (off %u len %u)",
-                row, n, n_cl, off, len);
-        return NULL;
-    }
-    c->cl_count   = n;
-    c->span_count = n;
-    c->u16_len    = c->slice_cl[n - 1].u16_off + c->slice_cl[n - 1].u16_len;
-    c->far_col    = UINT32_MAX;
-
-    const BrdCmapEntry *ents = d->clusters + lo;
-
-    for (uint32_t i = 0; i < n; i++) {
-        c->spans[i].byte_off = ents[i].byte_off;
-        c->spans[i].byte_len = ents[i].byte_len;
-        /* window-relative, in double: the absolute cell of a row deep in
-         * a mega line is millions of px, where a float step is a pixel —
-         * glyphs of one row would land on different sub-pixels */
-        c->spans[i].left     = (float)(((double)ents[i].first_cell
-                                        - (double)first) * (double)r->cell_w);
-        c->spans[i].width    = (float)ents[i].cells * r->cell_w;
-        c->spans[i].cells    = ents[i].cells;
-        c->spans[i].pad      = 0;
-    }
-
-    if (d->all_simple) {
-        c->seg_count = 1;
-        c->segs[0].u16_off  = 0;
-        c->segs[0].u16_len  = c->u16_len;
-        c->segs[0].first_cl = 0;
-        c->segs[0].cl_count = n;
-        c->segs[0].slot     = FONT_BASE;
-        c->segs[0].layout   = NULL;
     } else {
-        /* segments: contiguous runs of clusters in the same font */
-        c->seg_count = 0;
-        for (uint32_t i = 0; i < n; ) {
-            uint8_t font_slot = cluster_font_slot(lb.ptr + off, len,
-                                                  c->slice_cl[i].byte_off);
-            uint32_t j = i;
-            while (j + 1 < n
-                   && cluster_font_slot(lb.ptr + off, len,
-                                        c->slice_cl[j + 1].byte_off)
-                      == font_slot)
-                j++;
+        uint32_t lo = cmap_index_of_byte(d, off);
+        uint32_t hi = lo;
+        while (hi + 1 < d->count && d->clusters[hi + 1].byte_off < off + len)
+            hi++;
+        uint32_t n_cl = hi - lo + 1;
 
-            RowSegment *seg = &c->segs[c->seg_count++];
-            seg->u16_off  = c->slice_cl[i].u16_off;
-            seg->u16_len  = c->slice_cl[j].u16_off
-                          + c->slice_cl[j].u16_len - seg->u16_off;
-            seg->first_cl = i;
-            seg->cl_count = j - i + 1;
-            seg->slot     = font_slot;
-            seg->layout   = NULL;
+        if (!grow((void **)&c->spans, &c->span_cap, n_cl, sizeof(BrdSpan))
+            || !grow((void **)&c->slice_cl, &c->cl_cap, n_cl,
+                     sizeof(BrdDisplayCluster))
+            || !grow((void **)&c->u16, &c->u16_cap, len + 2u, sizeof(uint16_t))
+            || !grow((void **)&c->segs, &c->seg_cap, n_cl, sizeof(RowSegment)))
+            return NULL;
 
-            i = j + 1;
+        uint32_t n = win_edit_glyphs_build(
+            lb.ptr + off, len, d->clusters[lo].first_cell, c->invis,
+            c->u16, c->u16_cap, c->slice_cl, n_cl);
+        if (n != n_cl) {
+            win_log(WIN_LOG_DEBUG,
+                    "row %d: utf16 clusters %u != map %u (off %u len %u)",
+                    row, n, n_cl, off, len);
+            return NULL;
+        }
+        c->cl_count   = n;
+        c->span_count = n;
+        c->u16_len    = c->slice_cl[n - 1].u16_off + c->slice_cl[n - 1].u16_len;
+
+        const BrdCmapEntry *ents = d->clusters + lo;
+
+        for (uint32_t i = 0; i < n; i++) {
+            c->spans[i].byte_off = ents[i].byte_off;
+            c->spans[i].byte_len = ents[i].byte_len;
+            /* window-relative, in double: the absolute cell of a row deep
+             * in a mega line is millions of px, where a float step is a
+             * pixel — glyphs of one row would land on different sub-pixels */
+            c->spans[i].left     = (float)(((double)ents[i].first_cell
+                                            - (double)first) * (double)r->cell_w);
+            c->spans[i].width    = (float)ents[i].cells * r->cell_w;
+            c->spans[i].cells    = ents[i].cells;
+            c->spans[i].pad      = 0;
+        }
+
+        if (d->all_simple) {
+            c->seg_count = 1;
+            c->segs[0].u16_off  = 0;
+            c->segs[0].u16_len  = c->u16_len;
+            c->segs[0].first_cl = 0;
+            c->segs[0].cl_count = n;
+            c->segs[0].slot     = FONT_BASE;
+            c->segs[0].layout   = NULL;
+        } else {
+            /* segments: contiguous runs of clusters in the same font */
+            c->seg_count = 0;
+            for (uint32_t i = 0; i < n; ) {
+                uint8_t font_slot = cluster_font_slot(lb.ptr + off, len,
+                                                      c->slice_cl[i].byte_off);
+                uint32_t j = i;
+                while (j + 1 < n
+                       && cluster_font_slot(lb.ptr + off, len,
+                                            c->slice_cl[j + 1].byte_off)
+                          == font_slot)
+                    j++;
+
+                RowSegment *seg = &c->segs[c->seg_count++];
+                seg->u16_off  = c->slice_cl[i].u16_off;
+                seg->u16_len  = c->slice_cl[j].u16_off
+                              + c->slice_cl[j].u16_len - seg->u16_off;
+                seg->first_cl = i;
+                seg->cl_count = j - i + 1;
+                seg->slot     = font_slot;
+                seg->layout   = NULL;
+
+                i = j + 1;
+            }
+        }
+
+        /* acceptance counter: a layout must never exceed the slice    */
+        uint32_t slice_cells = (ents[n_cl - 1].first_cell
+                                + ents[n_cl - 1].cells)
+                             - ents[0].first_cell;
+        if (slice_cells > span + 2u * SLICE_MARGIN_CELLS + 8u) {
+            r->slice_overflows++;
+            win_log(WIN_LOG_DEBUG,
+                    "row %d: layout %u cells exceeds slice (span %u)",
+                    row, slice_cells, span);
+        }
+
+        win_log(WIN_LOG_TRACE,
+                "row %d built: spans %u clusters %u segs %u len %u first_left %.1f last_right %.1f",
+                row, c->span_count, c->cl_count, c->seg_count, c->line_len,
+                c->spans[0].left,
+                c->spans[c->span_count - 1].left
+                    + c->spans[c->span_count - 1].width);
+
+        if (win_log_get_level() >= WIN_LOG_TRACE) {
+            for (uint32_t i = 0; i < c->span_count; i++)
+                win_log(WIN_LOG_TRACE,
+                        "row %d span[%u]: off=%u cells=%u left=%.1f w=%.1f",
+                        row, i, c->spans[i].byte_off, c->spans[i].cells,
+                        c->spans[i].left, c->spans[i].width);
         }
     }
 
-    /* acceptance counter: a layout must never exceed the slice        */
-    uint32_t slice_cells = (ents[n_cl - 1].first_cell + ents[n_cl - 1].cells)
-                         - ents[0].first_cell;
-    if (slice_cells > span + 2u * SLICE_MARGIN_CELLS + 8u) {
-        r->slice_overflows++;
-        win_log(WIN_LOG_DEBUG,
-                "row %d: layout %u cells exceeds slice (span %u)",
-                row, slice_cells, span);
-    }
-
-    win_log(WIN_LOG_TRACE,
-            "row %d built: spans %u clusters %u segs %u len %u first_left %.1f last_right %.1f",
-            row, c->span_count, c->cl_count, c->seg_count, c->line_len,
-            c->spans[0].left,
-            c->spans[c->span_count - 1].left + c->spans[c->span_count - 1].width);
-
-    if (win_log_get_level() >= WIN_LOG_TRACE) {
-        for (uint32_t i = 0; i < c->span_count; i++)
-            win_log(WIN_LOG_TRACE,
-                    "row %d span[%u]: off=%u cells=%u left=%.1f w=%.1f",
-                    row, i, c->spans[i].byte_off, c->spans[i].cells,
-                    c->spans[i].left, c->spans[i].width);
-    }
-
-    c->valid = true;
+    c->used = true;
+    lru_push_front(r, idx);
+    r->row_used++;
     if (prof) {
         prof_rows_ms += win_log_prof_ms(ptc);
         prof_rows_built++;
@@ -539,8 +752,7 @@ static RowCache *ensure_row_cache(EditRenderer *r, const BrdView *view, int row)
     uint32_t first = view->h_scroll > 0 ? (uint32_t)view->h_scroll : 0;
     return ensure_row_cache_at(r, view, row, first,
                                viewport_cells(r, view->doc),
-                               SLICE_MARGIN_CELLS, false, 0, 0,
-                               (uint32_t)row);
+                               SLICE_MARGIN_CELLS, false, 0, 0);
 }
 
 /* ── frame ─────────────────────────────────────────────────────────── */
@@ -743,12 +955,11 @@ static int64_t wrap_caret_vrow(const BrdView *view)
 
 /* Row cache of one visual row; span 0 is an empty wrapped row. */
 static RowCache *wrap_row_cache(EditRenderer *r, const BrdView *view,
-                                const BrdWrapRow *wr, int64_t vrow)
+                                const BrdWrapRow *wr)
 {
     return ensure_row_cache_at(r, view, wr->line, wr->start_cell,
                                wr->end_cell - wr->start_cell, 0,
-                               true, wr->start_cell, wr->start_byte,
-                               vrow < 0 ? 0u : (uint32_t)vrow);
+                               true, wr->start_cell, wr->start_byte);
 }
 
 /* End-of-document marker: a dim hollow square after the last line's
@@ -807,7 +1018,7 @@ static void draw_eof_marker(EditRenderer *r, const BrdView *view,
     if (lr < first_v || lr > last_v) return;
     BrdWrapRow wr;
     if (!brd_wrap_visual_to_row(view->wrap_state, view->doc, lr, &wr)) return;
-    RowCache *c = wrap_row_cache(r, view, &wr, lr);
+    RowCache *c = wrap_row_cache(r, view, &wr);
     if (!c) return;
     BrdLine *line = brd_doc_line(view->doc, last);
     uint32_t marks = 0;
@@ -858,7 +1069,7 @@ static void caret_geom(EditRenderer *r, const BrdView *view,
         int64_t vrow = wrap_caret_vrow(view);
         if (!brd_wrap_visual_to_row(view->wrap_state, view->doc, vrow, &wr))
             return;
-        c = wrap_row_cache(r, view, &wr, vrow);
+        c = wrap_row_cache(r, view, &wr);
         if (!c) return;
         /* the caret must stay inside its visual row */
         x_lo = origin_x(r, view);
@@ -943,6 +1154,22 @@ static uint32_t compute_fills(EditRenderer *r, const BrdView *view,
         }
     }
 
+    /* The caret is pushed first so a small cap can only truncate
+     * selection/crosshair fills, never the caret itself. */
+    if (caret_on && caret_x_on) {
+        /* overwrite must stay visible as a block even where there is no
+         * cluster to cover: the line end, a row end, an empty line */
+        bool block = view->sel_mode == BRD_SEL_BLOCK || view->overwrite;
+        if (block) {
+            float w = cwd > 0.0f ? cwd : r->cell_w;
+            push_fill(out, cap, &n, BRD_FILL_CARET, view->caret_row,
+                      cx, caret_y, w, r->line_h);
+        } else {
+            push_fill(out, cap, &n, BRD_FILL_CARET, view->caret_row,
+                      cx, caret_y + 1.0f, 2.0f, r->line_h - 2.0f);
+        }
+    }
+
     if (view->show_crosshair && caret_on) {
         push_fill(out, cap, &n, BRD_FILL_XHAIR_ROW, view->caret_row,
                   gw, caret_y, (float)r->width - gw, r->line_h);
@@ -992,7 +1219,7 @@ static uint32_t compute_fills(EditRenderer *r, const BrdView *view,
                     break;
                 if (wr.line < view->sel_row0 || wr.line > view->sel_row1)
                     continue;
-                RowCache *c = wrap_row_cache(r, view, &wr, v);
+                RowCache *c = wrap_row_cache(r, view, &wr);
                 if (!c) continue;
                 uint32_t s0 = wr.line == view->sel_row0
                             ? (uint32_t)view->sel_col0 : 0u;
@@ -1032,19 +1259,6 @@ static uint32_t compute_fills(EditRenderer *r, const BrdView *view,
                       row_top_y(r, view, row), w, r->line_h);
     }
 
-    if (caret_on && caret_x_on) {
-        /* overwrite must stay visible as a block even where there is no
-         * cluster to cover: the line end, a row end, an empty line */
-        bool block = view->sel_mode == BRD_SEL_BLOCK || view->overwrite;
-        if (block) {
-            float w = cwd > 0.0f ? cwd : r->cell_w;
-            push_fill(out, cap, &n, BRD_FILL_CARET, view->caret_row,
-                      cx, caret_y, w, r->line_h);
-        } else {
-            push_fill(out, cap, &n, BRD_FILL_CARET, view->caret_row,
-                      cx, caret_y + 1.0f, 2.0f, r->line_h - 2.0f);
-        }
-    }
     return n;
 }
 
@@ -1105,7 +1319,7 @@ static bool d2d_paint_rows(EditRenderer *r, const BrdView *view,
             BrdWrapRow wr;
             if (!brd_wrap_visual_to_row(view->wrap_state, view->doc, v, &wr))
                 break;
-            c = wrap_row_cache(r, view, &wr, v);
+            c = wrap_row_cache(r, view, &wr);
             if (!c) continue;
             draw_row(r, view, c, top_y);
             if (view->show_invisibles && wr.end_byte == c->line_len)
@@ -1187,6 +1401,7 @@ static void d2d_draw(EditRenderer *r, HWND hwnd, const BrdView *view)
     d2d_paint_rows(r, view, true);
 }
 
+#ifdef BRED4_RENDER_DIAGNOSTICS
 static bool d2d_render_png(EditRenderer *r, const BrdView *view,
                            int first_row, int row_count, const WCHAR *path)
 {
@@ -1236,6 +1451,7 @@ static bool d2d_render_png(EditRenderer *r, const BrdView *view,
         r->brush_xhair   = bx;
         r->brush_caret_blk = bcb;
         r->height        = height;
+        cache_reserve(r, viewport_rows(r) * 2 + 8);
         BrdView v = *view;
         v.v_scroll = first_row;
         bool painted = d2d_paint_rows(r, &v, false);
@@ -1271,7 +1487,7 @@ static UINT32 d2d_record_row_glyphs_at(EditRenderer *r, const BrdView *view,
                                        BrdGlyphPos *out, UINT32 max)
 {
     RowCache *c = ensure_row_cache_at(r, view, row, first, span, margin,
-                                      false, 0, 0, (uint32_t)row);
+                                      false, 0, 0);
     if (!c || !out || max == 0) {
         win_log(WIN_LOG_DEBUG, "record row %d: no cache", row);
         return 0;
@@ -1311,6 +1527,7 @@ static UINT32 d2d_record_row_glyphs(EditRenderer *r, const BrdView *view,
                                     viewport_cells(r, view->doc),
                                     SLICE_MARGIN_CELLS, out, max);
 }
+#endif /* BRED4_RENDER_DIAGNOSTICS */
 
 /* ── cursor primitives ─────────────────────────────────────────────── */
 
@@ -1344,8 +1561,9 @@ static int d2d_pixel_to_col_slice(EditRenderer *r, const BrdView *view,
                                   uint32_t span, uint32_t start_byte,
                                   uint32_t end_byte, float client_x)
 {
+    (void)vrow;
     RowCache *c = ensure_row_cache_at(r, view, row, first, span, 0,
-                                      true, first, start_byte, vrow);
+                                      true, first, start_byte);
     if (!c) return 0;
     float x = client_x - origin_x(r, view);
     return (int)brd_grid_pixel_to_col(c->spans, c->span_count, x, end_byte);
@@ -1377,7 +1595,7 @@ static int d2d_col_step(EditRenderer *r, const BrdView *view,
                            : UINT32_MAX;
             if (b != UINT32_MAX) return (int)b;
         }
-        RowCache *c = wrap_row_cache(r, view, &wr, vrow);
+        RowCache *c = wrap_row_cache(r, view, &wr);
         if (!c) return col;
         return (int)brd_grid_col_step(c->spans, c->span_count,
                                       wr.end_byte, (uint32_t)col, dir);
@@ -1420,7 +1638,7 @@ static float d2d_col_to_x(EditRenderer *r, const BrdView *view,
         if (!brd_wrap_visual_to_row(view->wrap_state, view->doc,
                                     (int64_t)vrow, &wr))
             return 0.0f;
-        RowCache *c = wrap_row_cache(r, view, &wr, vrow);
+        RowCache *c = wrap_row_cache(r, view, &wr);
         if (!c) return 0.0f;
         return origin_x(r, view)
              + row_col_x(r, view, row, c, (uint32_t)col);
@@ -1430,10 +1648,28 @@ static float d2d_col_to_x(EditRenderer *r, const BrdView *view,
     return origin_x(r, view) + row_col_x(r, view, row, c, (uint32_t)col);
 }
 
+#ifdef BRED4_RENDER_DIAGNOSTICS
 static uint32_t d2d_record_frame_fills(EditRenderer *r, const BrdView *view,
                                        BrdFillRect *out, uint32_t max)
 {
     return compute_fills(r, view, out, max);
+}
+
+static void d2d_cache_stats(EditRenderer *r, uint32_t *hits, uint32_t *misses,
+                            uint32_t *evictions, uint32_t *capacity,
+                            uint32_t *used)
+{
+    *hits      = r ? r->cache_hits : 0;
+    *misses    = r ? r->cache_misses : 0;
+    *evictions = r ? r->cache_evictions : 0;
+    *capacity  = r ? r->row_cap : 0;
+    *used      = r ? r->row_used : 0;
+}
+
+static void d2d_cache_stats_reset(EditRenderer *r)
+{
+    if (!r) return;
+    r->cache_hits = r->cache_misses = r->cache_evictions = 0;
 }
 
 static uint32_t d2d_debug_slice_overflows(EditRenderer *r)
@@ -1445,6 +1681,7 @@ static void d2d_debug_slice_overflows_reset(EditRenderer *r)
 {
     if (r) r->slice_overflows = 0;
 }
+#endif
 
 /* ── vtable plumbing ───────────────────────────────────────────────── */
 
@@ -1452,12 +1689,17 @@ static void d2d_destroy(EditRenderer *r)
 {
     if (!r) return;
     release_device_resources(r);
-    for (int i = 0; i < CACHE_SLOTS; i++) {
-        row_cache_release_layouts(&r->rows[i]);
-        free(r->rows[i].spans);
-        free(r->rows[i].slice_cl);
-        free(r->rows[i].u16);
-        free(r->rows[i].segs);
+    if (r->cache) {
+        for (uint32_t i = 0; i < r->row_cap; i++) {
+            RowCache *c = &r->cache[i];
+            row_cache_release_layouts(c);
+            free(c->spans);
+            free(c->slice_cl);
+            free(c->u16);
+            free(c->segs);
+        }
+        free(r->cache);
+        r->cache = NULL;
     }
     for (int i = 0; i < FONT_COUNT; i++)
         brd_dw_text_format_release(r->fmt[i]);
@@ -1478,6 +1720,7 @@ static EditRenderer *d2d_create(HWND hwnd, UINT dpi)
     r->dpi  = dpi;
     r->caretclip_row = INT32_MIN;
     r->show_gutter = true;
+    r->lru_head = r->lru_tail = CACHE_NONE;
 
     if (FAILED(brd_d2d_factory_create(&r->d2d))
         || FAILED(brd_dw_factory_create(&r->dw)))
@@ -1495,6 +1738,7 @@ static EditRenderer *d2d_create(HWND hwnd, UINT dpi)
     GetClientRect(hwnd, &rc);
     r->width  = (UINT)rc.right;
     r->height = (UINT)rc.bottom;
+    cache_reserve(r, viewport_rows(r) * 2 + 8);
     if (!create_device_resources(r))
         goto fail;
     if (win_log_prof())
@@ -1524,10 +1768,8 @@ static void d2d_resize(EditRenderer *r, UINT width, UINT height)
             }
         }
     }
-    for (int i = 0; i < CACHE_SLOTS; i++) {
-        row_cache_release_layouts(&r->rows[i]);
-        r->rows[i].valid = false;
-    }
+    cache_clear(r);
+    cache_reserve(r, viewport_rows(r) * 2 + 8);
 }
 
 static void d2d_set_dpi(EditRenderer *r, UINT dpi)
@@ -1572,24 +1814,28 @@ static void d2d_get_geometry(EditRenderer *r, const BrdDoc *doc,
 }
 
 static const EditRendererVtbl k_vtbl = {
-    d2d_create,
-    d2d_destroy,
-    d2d_resize,
-    d2d_set_dpi,
-    d2d_set_zoom,
-    d2d_set_gutter,
-    d2d_draw,
-    d2d_get_geometry,
-    d2d_pixel_to_col,
-    d2d_pixel_to_col_slice,
-    d2d_col_step,
-    d2d_col_to_x,
-    d2d_record_row_glyphs,
-    d2d_record_row_glyphs_at,
-    d2d_render_png,
-    d2d_debug_slice_overflows,
-    d2d_debug_slice_overflows_reset,
-    d2d_record_frame_fills,
+    .create                      = d2d_create,
+    .destroy                     = d2d_destroy,
+    .resize                      = d2d_resize,
+    .set_dpi                     = d2d_set_dpi,
+    .set_zoom                    = d2d_set_zoom,
+    .set_gutter                  = d2d_set_gutter,
+    .draw                        = d2d_draw,
+    .get_geometry                = d2d_get_geometry,
+    .pixel_to_col                = d2d_pixel_to_col,
+    .pixel_to_col_slice          = d2d_pixel_to_col_slice,
+    .col_step                    = d2d_col_step,
+    .col_to_x                    = d2d_col_to_x,
+#ifdef BRED4_RENDER_DIAGNOSTICS
+    .record_row_glyphs           = d2d_record_row_glyphs,
+    .record_row_glyphs_at        = d2d_record_row_glyphs_at,
+    .render_png                  = d2d_render_png,
+    .debug_slice_overflows       = d2d_debug_slice_overflows,
+    .debug_slice_overflows_reset = d2d_debug_slice_overflows_reset,
+    .record_frame_fills          = d2d_record_frame_fills,
+    .debug_cache_stats           = d2d_cache_stats,
+    .debug_cache_stats_reset     = d2d_cache_stats_reset,
+#endif
 };
 
 const EditRendererVtbl *win_edit_renderer_d2d(void)
