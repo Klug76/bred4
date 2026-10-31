@@ -1,0 +1,932 @@
+#include "win_main_internal.h"
+#include "win_find.h"
+#include <uxtheme.h>
+#include <vssym32.h>
+
+/*
+ * win_find.c — find/replace widget: an OWNED POPUP laid over the
+ * top-right corner of the active pane, built from standard comctl v6
+ * controls (the editor and its dialogs are light-themed; dark controls
+ * do not exist on the Win7 floor).
+ *
+ * A popup rather than a child of the frame: the panes paint their whole
+ * client area through Direct2D and carry no WS_CLIPSIBLINGS, so a child
+ * sibling would be overpainted by every pane frame (only the controls
+ * repainted by mouse hover stayed visible). The toast solves the same
+ * overlap the same way.
+ *
+ * Owned state is frame-wide: pattern, replacement, options and history
+ * survive closing the widget and are shared by both panes. The current
+ * match is per pane (win_edit); the counter shows the active pane's own
+ * match. Navigation, the counter and replace-all all use the shared
+ * non-overlapping enumeration in brd_search.
+ */
+
+#define FIND_WND_CLASS   L"Bred4FindWnd"
+#define FIND_HIST_MAX    16
+#define FIND_TEXT_MAX    1024
+
+/* BrdFindPrefs option bits beyond BRD_FIND_* (which are 1 and 2). */
+#define FIND_PREF_WRAP    4u
+#define FIND_PREF_EXPAND  8u
+
+enum {
+    FC_FIND = 100,
+    FC_REPLACE,
+    FC_COUNTER,
+    FC_CASE,
+    FC_WORD,
+    FC_WRAP,
+    FC_PREV,
+    FC_NEXT,
+    FC_REPLACE_ONE,
+    FC_REPLACE_ALL,
+    FC_EXPAND,
+};
+
+typedef WCHAR FindHistRow[FIND_TEXT_MAX];
+
+static struct {
+    HWND self, parent, pane;
+    HWND tooltip;
+    HWND combo_find, combo_rep, counter;
+    HWND btn_case, btn_word, btn_wrap;
+    HWND btn_prev, btn_next, btn_replace, btn_all, btn_expand;
+    HFONT font;
+    UINT dpi;
+    bool open;
+    bool with_replace;
+    uint32_t flags;
+    bool wrap;
+    WCHAR pattern[FIND_TEXT_MAX];
+    WCHAR replace[FIND_TEXT_MAX];
+    FindHistRow find_hist[FIND_HIST_MAX];
+    int find_hist_count;
+    FindHistRow rep_hist[FIND_HIST_MAX];
+    int rep_hist_count;
+    bool inited;
+    bool prefs_loaded;
+} F;
+
+static int find_scale(int dip)
+{
+    return MulDiv(dip, (int)(F.dpi ? F.dpi : 96), 96);
+}
+
+/* ── small helpers ───────────────────────────────────────────────────── */
+
+static uint32_t read_text_utf8(HWND ctl, char *buf, int cap)
+{
+    WCHAR w[FIND_TEXT_MAX];
+    int n = GetWindowTextW(ctl, w, FIND_TEXT_MAX);
+    if (n <= 0) return 0;
+    int bytes = WideCharToMultiByte(CP_UTF8, 0, w, n, buf, cap, NULL, NULL);
+    return bytes > 0 ? (uint32_t)bytes : 0;
+}
+
+static void set_counter_text(const WCHAR *text)
+{
+    if (F.counter) SetWindowTextW(F.counter, text);
+}
+
+static void set_counter_match(int rank, int total)
+{
+    WCHAR b[64];
+    swprintf(b, 64, L"%d of %d", rank, total);
+    set_counter_text(b);
+}
+
+static void counter_from_pane(void)
+{
+    if (!F.pane) return;
+    BrdFindOutcome o;
+    if (!win_edit_find_state(F.pane, &o)) {
+        set_counter_text(L"\u2014");
+        return;
+    }
+    if (o.total == 0) {
+        set_counter_text(L"No results");
+        return;
+    }
+    set_counter_match(o.rank, o.total);
+}
+
+static void hist_push(FindHistRow hist[FIND_HIST_MAX], int *count,
+                      const WCHAR *text)
+{
+    if (!text || !text[0]) return;
+    int at = -1;
+    for (int i = 0; i < *count; i++)
+        if (wcscmp(hist[i], text) == 0) {
+            at = i;
+            break;
+        }
+    int last;
+    if (at >= 0) {
+        last = at;
+    } else {
+        last = *count < FIND_HIST_MAX ? (*count)++ : FIND_HIST_MAX - 1;
+    }
+    for (int i = last; i > 0; i--)
+        lstrcpynW(hist[i], hist[i - 1], FIND_TEXT_MAX);
+    lstrcpynW(hist[0], text, FIND_TEXT_MAX);
+}
+
+static void hist_fill_combo(HWND combo, FindHistRow hist[FIND_HIST_MAX],
+                            int count)
+{
+    /* CB_RESETCONTENT clears the edit text of an editable combo: keep it */
+    WCHAR text[FIND_TEXT_MAX];
+    int n = GetWindowTextW(combo, text, FIND_TEXT_MAX);
+    SendMessageW(combo, CB_RESETCONTENT, 0, 0);
+    for (int i = 0; i < count; i++)
+        SendMessageW(combo, CB_ADDSTRING, 0, (LPARAM)hist[i]);
+    if (n > 0) SetWindowTextW(combo, text);
+}
+
+static void read_options(void)
+{
+    F.flags = 0;
+    if (SendMessageW(F.btn_case, BM_GETCHECK, 0, 0) == BST_CHECKED)
+        F.flags |= BRD_FIND_MATCH_CASE;
+    if (SendMessageW(F.btn_word, BM_GETCHECK, 0, 0) == BST_CHECKED)
+        F.flags |= BRD_FIND_WHOLE_WORD;
+    F.wrap = SendMessageW(F.btn_wrap, BM_GETCHECK, 0, 0) == BST_CHECKED;
+}
+
+/* A single ordinary character (letter, digit, space or TAB) is almost
+ * always an accidental search and would push real queries out of the
+ * 16-entry history; a single punctuation or exotic character may be a
+ * meaningful query. Multi-unit texts (including surrogate pairs) pass. */
+static bool hist_worth_remembering(const WCHAR *text)
+{
+    if (!text || !text[0]) return false;
+    if (text[1] != 0) return true;
+    if (text[0] == L'\t') return false;
+    WORD type = 0;
+    if (!GetStringTypeW(CT_CTYPE1, text, 1, &type)) return true;
+    return (type & (C1_ALPHA | C1_DIGIT | C1_SPACE)) == 0;
+}
+
+static void remember_find(void)
+{
+    GetWindowTextW(F.combo_find, F.pattern, FIND_TEXT_MAX);
+    if (hist_worth_remembering(F.pattern)) {
+        hist_push(F.find_hist, &F.find_hist_count, F.pattern);
+        hist_fill_combo(F.combo_find, F.find_hist, F.find_hist_count);
+    }
+}
+
+static void remember_replace(void)
+{
+    GetWindowTextW(F.combo_rep, F.replace, FIND_TEXT_MAX);
+    if (hist_worth_remembering(F.replace)) {
+        hist_push(F.rep_hist, &F.rep_hist_count, F.replace);
+        hist_fill_combo(F.combo_rep, F.rep_hist, F.rep_hist_count);
+    }
+}
+
+/* ── persistence (settings.ini v3 through the shared MRU owner) ──────── */
+
+static void hist_from_prefs(const BrdHistEntry *src, int count,
+                            FindHistRow dst[FIND_HIST_MAX], int *out)
+{
+    *out = 0;
+    for (int i = 0; i < count && i < FIND_HIST_MAX; i++) {
+        int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS,
+                                    (const char *)src[i].text, src[i].len,
+                                    dst[i], FIND_TEXT_MAX - 1);
+        if (n > 0) {
+            dst[i][n] = 0;
+            (*out)++;
+        }
+    }
+}
+
+static void hist_to_prefs(const FindHistRow src[FIND_HIST_MAX], int count,
+                          BrdHistEntry *dst, int *out)
+{
+    *out = 0;
+    for (int i = 0; i < count && *out < BRD_HIST_CAP; i++) {
+        int wlen = lstrlenW(src[i]);
+        if (wlen <= 0) continue;
+        char buf[BRD_HIST_TEXT_MAX + 1];
+        int bytes = WideCharToMultiByte(CP_UTF8, 0, src[i], wlen, buf,
+                                         BRD_HIST_TEXT_MAX, NULL, NULL);
+        if (bytes <= 0) continue;   /* does not fit: not remembered */
+        dst[*out].len = (uint16_t)bytes;
+        memcpy(dst[*out].text, buf, (size_t)bytes);
+        (*out)++;
+    }
+}
+
+static void prefs_load(void)
+{
+    if (F.prefs_loaded) return;
+    F.prefs_loaded = true;
+    mru_ensure_loaded();
+
+    const BrdFindPrefs *p = &g_mru.find;
+    F.flags = p->flags & (BRD_FIND_MATCH_CASE | BRD_FIND_WHOLE_WORD);
+    F.wrap = (p->flags & FIND_PREF_WRAP) != 0;
+    F.with_replace = (p->flags & FIND_PREF_EXPAND) != 0;
+    hist_from_prefs(p->find, p->find_count, F.find_hist,
+                    &F.find_hist_count);
+    hist_from_prefs(p->replace, p->replace_count, F.rep_hist,
+                    &F.rep_hist_count);
+    if (F.find_hist_count > 0)
+        lstrcpynW(F.pattern, F.find_hist[0], FIND_TEXT_MAX);
+
+    SendMessageW(F.btn_case, BM_SETCHECK,
+                 (F.flags & BRD_FIND_MATCH_CASE) ? BST_CHECKED
+                                                : BST_UNCHECKED, 0);
+    SendMessageW(F.btn_word, BM_SETCHECK,
+                 (F.flags & BRD_FIND_WHOLE_WORD) ? BST_CHECKED
+                                                : BST_UNCHECKED, 0);
+    SendMessageW(F.btn_wrap, BM_SETCHECK,
+                 F.wrap ? BST_CHECKED : BST_UNCHECKED, 0);
+    InvalidateRect(F.btn_expand, NULL, FALSE);
+}
+
+static void prefs_save(void)
+{
+    if (!F.prefs_loaded) return;
+    mru_ensure_loaded();
+
+    uint32_t flags = F.flags & (BRD_FIND_MATCH_CASE | BRD_FIND_WHOLE_WORD);
+    if (F.wrap) flags |= FIND_PREF_WRAP;
+    if (F.with_replace) flags |= FIND_PREF_EXPAND;
+    g_mru.find.flags = flags;
+    hist_to_prefs(F.find_hist, F.find_hist_count,
+                  g_mru.find.find, &g_mru.find.find_count);
+    hist_to_prefs(F.rep_hist, F.rep_hist_count,
+                  g_mru.find.replace, &g_mru.find.replace_count);
+    win_mru_save(&g_mru);
+}
+
+/* ── search actions ──────────────────────────────────────────────────── */
+
+static void do_search(bool backward, bool restart)
+{
+    if (!F.pane) return;
+    char pat[FIND_TEXT_MAX * 4];
+    uint32_t plen = read_text_utf8(F.combo_find, pat, (int)sizeof pat);
+    if (!plen) {
+        set_counter_text(L"No results");
+        return;
+    }
+    remember_find();
+
+    BrdFindOutcome o;
+    win_edit_find(F.pane, (const uint8_t *)pat, plen, F.flags, backward,
+                  F.wrap, restart, &o);
+    if (o.found) {
+        set_counter_match(o.rank, o.total);
+    } else if (o.total == 0) {
+        set_counter_text(L"No results");
+        win_toast_show(L"No matches found.");
+    } else {
+        win_toast_show(L"No more matches.");
+    }
+}
+
+static void do_replace_one(void)
+{
+    if (!F.pane) return;
+    char pat[FIND_TEXT_MAX * 4];
+    char rep[FIND_TEXT_MAX * 4];
+    uint32_t plen = read_text_utf8(F.combo_find, pat, (int)sizeof pat);
+    if (!plen) return;
+    uint32_t rlen = read_text_utf8(F.combo_rep, rep, (int)sizeof rep);
+    remember_find();
+    remember_replace();
+
+    BrdFindOutcome o;
+    bool ok = win_edit_replace_one(F.pane, (const uint8_t *)pat, plen,
+                                   F.flags, (const uint8_t *)rep, rlen,
+                                   F.wrap, &o);
+    if (!ok) {
+        if (!o.found && o.total == 0) {
+            set_counter_text(L"No results");
+            win_toast_show(L"No matches found.");
+        }
+        return;
+    }
+    if (o.found) {
+        set_counter_match(o.rank, o.total);
+    } else if (o.total == 0) {
+        set_counter_text(L"No results");
+    } else {
+        win_toast_show(L"No more matches.");
+    }
+}
+
+static void do_replace_all(void)
+{
+    if (!F.pane) return;
+    char pat[FIND_TEXT_MAX * 4];
+    char rep[FIND_TEXT_MAX * 4];
+    uint32_t plen = read_text_utf8(F.combo_find, pat, (int)sizeof pat);
+    if (!plen) return;
+    uint32_t rlen = read_text_utf8(F.combo_rep, rep, (int)sizeof rep);
+    remember_find();
+    remember_replace();
+
+    int32_t count = 0;
+    if (!win_edit_find_count(F.pane, (const uint8_t *)pat, plen, F.flags,
+                             &count)
+        || count == 0) {
+        set_counter_text(L"No results");
+        win_toast_show(L"No matches found.");
+        return;
+    }
+
+    WCHAR content[128];
+    swprintf(content, 128, L"Replace %d occurrence(s)?", count);
+    TASKDIALOG_BUTTON btns[2] = {
+        { 1, L"Replace" },
+        { 2, L"Cancel" },
+    };
+    if (dlg_buttons(NULL, L"Replace All", content, btns, 2, 1, 2) != 1)
+        return;
+
+    int32_t replaced = 0;
+    if (!win_edit_replace_all(F.pane, (const uint8_t *)pat, plen, F.flags,
+                              (const uint8_t *)rep, rlen, &replaced))
+        return;
+
+    WCHAR msg[128];
+    swprintf(msg, 128, L"Replaced %d occurrence(s).", replaced);
+    win_toast_show(msg);
+    set_counter_text(L"No results");
+}
+
+/* ── layout ──────────────────────────────────────────────────────────── */
+
+static void layout_controls(int w, int h)
+{
+    (void)h;
+    const int pad  = find_scale(4);
+    const int gap  = find_scale(4);
+    const int row_gap = find_scale(8);
+    const int row  = find_scale(28);
+    const int chev = find_scale(24);
+    const int cnt  = find_scale(120);
+    const int tog1 = find_scale(30);
+    const int tog2 = find_scale(30);
+    const int tog3 = find_scale(48);
+    const int nav  = find_scale(28);
+
+    int y = pad;
+    int x = pad;
+    MoveWindow(F.btn_expand, x, y, chev, row, TRUE);
+    x += chev + gap;
+
+    /* every item after the combo is preceded by one gap: leading gap,
+     * five inter-item gaps, then the right pad */
+    int fixed = gap + cnt + gap + tog1 + gap + tog2 + gap + tog3 + gap
+              + nav + gap + nav;
+    int combo_w = w - x - fixed - pad;
+    if (combo_w < find_scale(80)) combo_w = find_scale(80);
+    MoveWindow(F.combo_find, x, y, combo_w, row, TRUE);
+    x += combo_w + gap;
+
+    MoveWindow(F.counter, x, y, cnt, row, TRUE);
+    x += cnt + gap;
+    MoveWindow(F.btn_case, x, y, tog1, row, TRUE);
+    x += tog1 + gap;
+    MoveWindow(F.btn_word, x, y, tog2, row, TRUE);
+    x += tog2 + gap;
+    MoveWindow(F.btn_wrap, x, y, tog3, row, TRUE);
+    x += tog3 + gap;
+    MoveWindow(F.btn_prev, x, y, nav, row, TRUE);
+    x += nav + gap;
+    MoveWindow(F.btn_next, x, y, nav, row, TRUE);
+
+    y += row + row_gap;
+    x = pad + chev + gap;
+    int all_w = find_scale(96);
+    int rep_w = find_scale(80);
+    int rep_x = w - pad - all_w - gap - rep_w;
+    int rep_combo_w = rep_x - gap - x;
+    if (rep_combo_w < find_scale(80)) rep_combo_w = find_scale(80);
+    MoveWindow(F.combo_rep, x, y, rep_combo_w, row, TRUE);
+    MoveWindow(F.btn_replace, rep_x, y, rep_w, row, TRUE);
+    MoveWindow(F.btn_all, w - pad - all_w, y, all_w, row, TRUE);
+
+    int show_rep = F.with_replace ? SW_SHOW : SW_HIDE;
+    ShowWindow(F.combo_rep, show_rep);
+    ShowWindow(F.btn_replace, show_rep);
+    ShowWindow(F.btn_all, show_rep);
+}
+
+/* The combo window height includes its drop-down list; keeping it at the
+ * row height would leave a one-item list without CB_SETMINVISIBLE (Vista+
+ * comctl v6, our Win7 floor). The minimum visible-item count keeps the
+ * list usable while the window itself never overlaps the row below — the
+ * un-dropped part of a tall combo window paints its own (white) background
+ * and would cover the next row and the widget frame. */
+
+static void widget_relayout(void)
+{
+    if (!F.self || !F.parent) return;
+    F.dpi = g_dpi ? g_dpi : 96;
+
+    const int pad  = find_scale(4);
+    const int row_gap = find_scale(8);
+    const int row  = find_scale(28);
+    /* the combo sits optically low in its slot, so the bottom edge needs
+     * a little more air than the top one */
+    const int pad_bottom = find_scale(8);
+    int w = find_scale(540);
+    int h = pad + row + (F.with_replace ? row_gap + row : 0) + pad_bottom;
+
+    /* screen coordinates of the pane's CLIENT area: the widget must not
+     * cover the scroll bars (they are non-client) */
+    HWND anchor = F.pane ? F.pane : g_panes[0];
+    RECT cr;
+    GetClientRect(anchor, &cr);
+    MapWindowPoints(anchor, NULL, (POINT *)&cr, 2);
+    int x = cr.right - w - find_scale(8);
+    int y = cr.top + find_scale(4);
+    if (x < cr.left) x = cr.left;
+
+    UINT flags = SWP_NOACTIVATE | (F.open ? SWP_SHOWWINDOW : SWP_HIDEWINDOW);
+    SetWindowPos(F.self, HWND_TOP, x, y, w, h, flags);
+    /* a popup shown with SWP_SHOWWINDOW may only get its changed area in
+     * the update region; the frame must be drawn on every layout */
+    if (F.open) InvalidateRect(F.self, NULL, TRUE);
+    layout_controls(w, h);
+}
+
+/* ── window proc ─────────────────────────────────────────────────────── */
+
+static void on_toggle(void)
+{
+    read_options();
+    char pat[FIND_TEXT_MAX * 4];
+    if (read_text_utf8(F.combo_find, pat, (int)sizeof pat) > 0)
+        do_search(false, true);   /* re-evaluate the current match */
+}
+
+static void toggle_expand(void)
+{
+    F.with_replace = !F.with_replace;
+    InvalidateRect(F.btn_expand, NULL, FALSE);
+    widget_relayout();
+}
+
+/* Owner-draw chevron: a text glyph sits low in its em box, so the two
+ * strokes are drawn geometrically centered instead. */
+static void draw_expand_button(const DRAWITEMSTRUCT *dis)
+{
+    HDC dc = dis->hDC;
+    RECT rc = dis->rcItem;
+    bool pressed = (dis->itemState & ODS_SELECTED) != 0;
+
+    HTHEME theme = OpenThemeData(dis->hwndItem, L"BUTTON");
+    if (theme) {
+        DrawThemeBackground(theme, dc, BP_PUSHBUTTON,
+                             pressed ? PBS_PRESSED : PBS_NORMAL, &rc, NULL);
+        CloseThemeData(theme);
+    } else {
+        DrawFrameControl(dc, &rc, DFC_BUTTON,
+                         DFCS_BUTTONPUSH | (pressed ? DFCS_PUSHED : 0));
+    }
+
+    int cx = (rc.left + rc.right) / 2;
+    int cy = (rc.top + rc.bottom) / 2;
+    if (pressed) {
+        cx += 1;
+        cy += 1;
+    }
+    HPEN pen = CreatePen(PS_SOLID, 2, GetSysColor(COLOR_BTNTEXT));
+    HGDIOBJ old = SelectObject(dc, pen);
+    if (F.with_replace) {
+        MoveToEx(dc, cx - 4, cy - 2, NULL);
+        LineTo(dc, cx, cy + 2);
+        LineTo(dc, cx + 4, cy - 2);
+    } else {
+        MoveToEx(dc, cx - 2, cy - 4, NULL);
+        LineTo(dc, cx + 2, cy);
+        LineTo(dc, cx - 2, cy + 4);
+    }
+    SelectObject(dc, old);
+    DeleteObject(pen);
+}
+
+static LRESULT CALLBACK find_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
+{
+    switch (msg) {
+    case WM_CTLCOLORSTATIC:
+        SetBkColor((HDC)wp, GetSysColor(COLOR_BTNFACE));
+        SetTextColor((HDC)wp, GetSysColor(COLOR_BTNTEXT));
+        return (LRESULT)GetSysColorBrush(COLOR_BTNFACE);
+
+    case WM_COMMAND: {
+        int id = LOWORD(wp);
+        int code = HIWORD(wp);
+        if (id == IDOK) {
+            HWND f = GetFocus();
+            bool on_replace = f && (f == F.combo_rep
+                                    || IsChild(F.combo_rep, f));
+            bool shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+            bool ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
+            if (on_replace && !shift && !ctrl)
+                do_replace_one();
+            else if (ctrl)
+                do_replace_one();
+            else
+                do_search(shift, false);
+            return 0;
+        }
+        if (id == IDCANCEL) {
+            win_find_close();
+            return 0;
+        }
+        switch (id) {
+        case FC_FIND:
+            if (code == CBN_EDITCHANGE) set_counter_text(L"\u2014");
+            return 0;
+        case FC_REPLACE:
+            return 0;
+        case FC_CASE:
+        case FC_WORD:
+        case FC_WRAP:
+            on_toggle();
+            return 0;
+        case FC_PREV:
+            do_search(true, false);
+            return 0;
+        case FC_NEXT:
+            do_search(false, false);
+            return 0;
+        case FC_REPLACE_ONE:
+            do_replace_one();
+            return 0;
+        case FC_REPLACE_ALL:
+            do_replace_all();
+            return 0;
+        case FC_EXPAND:
+            toggle_expand();
+            return 0;
+        default:
+            return 0;
+        }
+    }
+
+    case WM_DRAWITEM: {
+        const DRAWITEMSTRUCT *dis = (const DRAWITEMSTRUCT *)lp;
+        if (dis && dis->CtlID == FC_EXPAND) draw_expand_button(dis);
+        return TRUE;
+    }
+
+    case WM_ERASEBKGND:
+        return 1;   /* the whole client is repainted in WM_PAINT */
+
+    case WM_PAINT: {
+        PAINTSTRUCT ps;
+        HDC dc = BeginPaint(wnd, &ps);
+        RECT rc;
+        GetClientRect(wnd, &rc);
+        FillRect(dc, &rc, GetSysColorBrush(COLOR_BTNFACE));
+        FrameRect(dc, &rc, GetSysColorBrush(COLOR_BTNSHADOW));
+        EndPaint(wnd, &ps);
+        return 0;
+    }
+
+    default:
+        break;
+    }
+    return DefWindowProcW(wnd, msg, wp, lp);
+}
+
+/* ── control creation ────────────────────────────────────────────────── */
+
+static HWND make_control(const WCHAR *cls, const WCHAR *text, DWORD style,
+                         int id)
+{
+    HWND h = CreateWindowExW(0, cls, text,
+                             WS_CHILD | style, 0, 0, 10, 10,
+                             F.self, (HMENU)(INT_PTR)id, g_inst, NULL);
+    if (h && F.font) SendMessageW(h, WM_SETFONT, (WPARAM)F.font, TRUE);
+    return h;
+}
+
+static void add_tool(HWND ctl, const WCHAR *text)
+{
+    if (!F.tooltip || !ctl) return;
+    TOOLINFOW ti;
+    memset(&ti, 0, sizeof ti);
+    ti.cbSize   = sizeof ti;
+    ti.uFlags   = TTF_IDISHWND | TTF_SUBCLASS;
+    ti.hwnd     = F.self;
+    ti.uId      = (UINT_PTR)ctl;
+    ti.lpszText = (WCHAR *)text;
+    SendMessageW(F.tooltip, TTM_ADDTOOLW, 0, (LPARAM)&ti);
+}
+
+bool win_find_init(HWND parent, HINSTANCE inst)
+{
+    if (F.inited) return true;
+    memset(&F, 0, sizeof F);
+    F.parent = parent;
+
+    WNDCLASSEXW wc;
+    memset(&wc, 0, sizeof wc);
+    wc.cbSize        = sizeof wc;
+    wc.lpfnWndProc   = find_proc;
+    wc.hInstance     = inst;
+    wc.hCursor       = LoadCursorW(NULL, IDC_ARROW);
+    wc.hbrBackground = (HBRUSH)(COLOR_BTNFACE + 1);
+    wc.lpszClassName = FIND_WND_CLASS;
+    if (!RegisterClassExW(&wc) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS)
+        return false;
+
+    F.self = CreateWindowExW(WS_EX_TOOLWINDOW, FIND_WND_CLASS, NULL,
+                             WS_POPUP, 0, 0, 0, 0, parent, NULL, inst,
+                             NULL);
+    if (!F.self) return false;
+
+    NONCLIENTMETRICSW ncm;
+    memset(&ncm, 0, sizeof ncm);
+    ncm.cbSize = sizeof ncm;
+    if (SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof ncm, &ncm, 0))
+        F.font = CreateFontIndirectW(&ncm.lfMessageFont);
+
+    F.tooltip = CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, NULL,
+                                WS_POPUP | TTS_ALWAYSTIP | TTS_NOPREFIX,
+                                0, 0, 0, 0, F.self, NULL, inst, NULL);
+
+    F.btn_expand = make_control(L"BUTTON", NULL,
+                                WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
+                                FC_EXPAND);
+    F.combo_find = make_control(L"COMBOBOX", NULL,
+                                WS_VISIBLE | WS_TABSTOP | WS_VSCROLL
+                                    | CBS_DROPDOWN | CBS_AUTOHSCROLL,
+                                FC_FIND);
+    F.counter    = make_control(L"STATIC", L"\u2014",
+                                WS_VISIBLE | SS_CENTERIMAGE | SS_LEFTNOWORDWRAP,
+                                FC_COUNTER);
+    F.btn_case   = make_control(L"BUTTON", L"Aa",
+                                WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX
+                                    | BS_PUSHLIKE,
+                                FC_CASE);
+    F.btn_word   = make_control(L"BUTTON", L"ab",
+                                WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX
+                                    | BS_PUSHLIKE,
+                                FC_WORD);
+    F.btn_wrap   = make_control(L"BUTTON", L"Wrap",
+                                WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX
+                                    | BS_PUSHLIKE,
+                                FC_WRAP);
+    F.btn_prev   = make_control(L"BUTTON", L"\u25B2",
+                                WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+                                FC_PREV);
+    F.btn_next   = make_control(L"BUTTON", L"\u25BC",
+                                WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+                                FC_NEXT);
+    F.combo_rep  = make_control(L"COMBOBOX", NULL,
+                                WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWN
+                                    | CBS_AUTOHSCROLL,
+                                FC_REPLACE);
+    F.btn_replace = make_control(L"BUTTON", L"Replace",
+                                 WS_TABSTOP | BS_PUSHBUTTON,
+                                 FC_REPLACE_ONE);
+    F.btn_all     = make_control(L"BUTTON", L"Replace All",
+                                 WS_TABSTOP | BS_PUSHBUTTON,
+                                 FC_REPLACE_ALL);
+
+    if (!F.combo_find || !F.combo_rep || !F.counter || !F.btn_case
+        || !F.btn_word || !F.btn_wrap || !F.btn_prev || !F.btn_next
+        || !F.btn_replace || !F.btn_all || !F.btn_expand)
+        return false;
+
+    SendMessageW(F.combo_find, CB_LIMITTEXT, FIND_TEXT_MAX - 1, 0);
+    SendMessageW(F.combo_rep, CB_LIMITTEXT, FIND_TEXT_MAX - 1, 0);
+    SendMessageW(F.combo_find, CB_SETMINVISIBLE, 12, 0);
+    SendMessageW(F.combo_rep, CB_SETMINVISIBLE, 12, 0);
+
+    add_tool(F.btn_case, L"Match Case (Alt+C)");
+    add_tool(F.btn_word, L"Match Whole Word (Alt+W)");
+    add_tool(F.btn_wrap, L"Wrap Around (Alt+O)");
+    add_tool(F.btn_expand, L"Show Replace");
+
+    F.dpi = g_dpi ? g_dpi : 96;
+    F.inited = true;
+    return true;
+}
+
+void win_find_destroy(void)
+{
+    prefs_save();
+    if (F.self) DestroyWindow(F.self);
+    if (F.font) DeleteObject(F.font);
+    memset(&F, 0, sizeof F);
+}
+
+/* ── frame API ───────────────────────────────────────────────────────── */
+
+bool win_find_is_open(void)
+{
+    return F.inited && F.open;
+}
+
+void win_find_layout(HWND parent)
+{
+    if (!F.inited) return;
+    if (parent) F.parent = parent;
+    widget_relayout();
+}
+
+void win_find_set_pane(HWND pane)
+{
+    if (!F.inited || !pane) return;
+    if (F.open && F.pane && F.pane != pane) {
+        win_edit_set_find_open(F.pane, false);
+        win_edit_set_find_open(pane, true);
+    }
+    F.pane = pane;
+    if (F.open) {
+        widget_relayout();
+        counter_from_pane();
+    }
+}
+
+void win_find_open(HWND pane, bool with_replace)
+{
+    if (!F.inited) return;
+    F.pane = pane;
+    prefs_load();
+
+    if (!F.open) {
+        /* fill the dropdowns first: CB_RESETCONTENT also clears the edit
+         * text of an editable combo */
+        hist_fill_combo(F.combo_find, F.find_hist, F.find_hist_count);
+        hist_fill_combo(F.combo_rep, F.rep_hist, F.rep_hist_count);
+
+        WCHAR pre[257];
+        size_t n = win_edit_find_prefill(pane, pre, 257);
+        if (n > 0)
+            SetWindowTextW(F.combo_find, pre);
+        else if (F.pattern[0])
+            SetWindowTextW(F.combo_find, F.pattern);
+        /* the replacement field starts empty: the last used text is one
+         * click away in the dropdown */
+        F.replace[0] = 0;
+        SetWindowTextW(F.combo_rep, L"");
+
+        F.open = true;
+        win_edit_set_find_open(pane, true);
+        counter_from_pane();
+    }
+    if (with_replace && !F.with_replace) {
+        F.with_replace = true;
+        InvalidateRect(F.btn_expand, NULL, FALSE);
+    }
+    F.dpi = g_dpi ? g_dpi : 96;
+    widget_relayout();
+    SetFocus(F.combo_find);
+    SendMessageW(F.combo_find, CB_SETEDITSEL, 0, MAKELPARAM(0, -1));
+    win_log(WIN_LOG_INFO, "find: widget open (replace %d, pane %d)",
+            F.with_replace ? 1 : 0,
+            (int)(F.pane == g_panes[1]));
+}
+
+void win_find_close(void)
+{
+    if (!F.inited || !F.open) return;
+    F.open = false;
+    ShowWindow(F.self, SW_HIDE);
+    win_edit_set_find_open(g_panes[0], false);
+    win_edit_set_find_open(g_panes[1], false);
+    if (F.pane) SetFocus(F.pane);
+    prefs_save();
+    win_log(WIN_LOG_INFO, "find: widget closed");
+}
+
+void win_find_repeat(HWND pane, bool backward)
+{
+    if (!F.inited) return;
+    F.pane = pane;
+    if (!F.pattern[0]) {
+        win_find_open(pane, false);
+        return;
+    }
+    SetWindowTextW(F.combo_find, F.pattern);
+    do_search(backward, false);
+}
+
+static void toggle_button(HWND btn);
+
+bool win_find_dialog_message(MSG *msg)
+{
+    if (!F.inited || !F.open || !msg) return false;
+    HWND f = GetFocus();
+    if (!f || (f != F.self && !IsChild(F.self, f))) return false;
+
+    /* option mnemonics: the toggle labels are the VSCode glyphs, so they
+     * carry no '&' accelerators of their own */
+    if (msg->message == WM_SYSKEYDOWN
+        && (msg->lParam & (1L << 29)) != 0) {
+        switch (msg->wParam) {
+        case 'C': toggle_button(F.btn_case); return true;
+        case 'W': toggle_button(F.btn_word); return true;
+        case 'O': toggle_button(F.btn_wrap); return true;
+        default: break;
+        }
+    }
+    return IsDialogMessageW(F.self, msg) != 0;
+}
+
+/* ── test seams ──────────────────────────────────────────────────────── */
+
+void win_find_debug_set_text(const WCHAR *find_text, const WCHAR *replace_text)
+{
+    if (!F.inited) return;
+    if (find_text) SetWindowTextW(F.combo_find, find_text);
+    if (replace_text) SetWindowTextW(F.combo_rep, replace_text);
+}
+
+static void toggle_button(HWND btn)
+{
+    LRESULT st = SendMessageW(btn, BM_GETCHECK, 0, 0);
+    SendMessageW(btn, BM_SETCHECK,
+                 st == BST_CHECKED ? BST_UNCHECKED : BST_CHECKED, 0);
+    on_toggle();
+}
+
+static void debug_toggle(HWND btn)
+{
+    toggle_button(btn);
+}
+
+void win_find_debug_exec(int cmd)
+{
+    if (!F.inited) return;
+    switch (cmd) {
+    case WIN_FIND_CMD_NEXT:         do_search(false, false); break;
+    case WIN_FIND_CMD_PREV:         do_search(true, false);  break;
+    case WIN_FIND_CMD_REPLACE_ONE:  do_replace_one();        break;
+    case WIN_FIND_CMD_REPLACE_ALL:  do_replace_all();        break;
+    case WIN_FIND_CMD_TOGGLE_CASE:  debug_toggle(F.btn_case); break;
+    case WIN_FIND_CMD_TOGGLE_WORD:  debug_toggle(F.btn_word); break;
+    case WIN_FIND_CMD_TOGGLE_WRAP:  debug_toggle(F.btn_wrap); break;
+    case WIN_FIND_CMD_TOGGLE_EXPAND:
+        toggle_expand();
+        break;
+    case WIN_FIND_CMD_ESCAPE:       win_find_close(); break;
+    default: break;
+    }
+}
+
+int win_find_debug_counter(WCHAR *out, int cap)
+{
+    if (!F.inited || !out || cap <= 0) return 0;
+    return GetWindowTextW(F.counter, out, cap);
+}
+
+int win_find_debug_text(WCHAR *find_out, int cap, WCHAR *rep_out, int rep_cap)
+{
+    if (!F.inited) return 0;
+    int n = 0;
+    if (find_out && cap > 0)
+        n = GetWindowTextW(F.combo_find, find_out, cap);
+    if (rep_out && rep_cap > 0)
+        GetWindowTextW(F.combo_rep, rep_out, rep_cap);
+    return n;
+}
+
+int win_find_debug_hist(int replace_list, int index, WCHAR *out, int cap)
+{
+    if (!F.inited || !out || cap <= 0) return 0;
+    FindHistRow *hist = replace_list ? F.rep_hist : F.find_hist;
+    int count = replace_list ? F.rep_hist_count : F.find_hist_count;
+    if (index < 0 || index >= count) {
+        out[0] = 0;
+        return 0;
+    }
+    lstrcpynW(out, hist[index], cap);
+    return lstrlenW(out);
+}
+
+int win_find_debug_combo_count(int replace_list)
+{
+    if (!F.inited) return 0;
+    return (int)SendMessageW(replace_list ? F.combo_rep : F.combo_find,
+                             CB_GETCOUNT, 0, 0);
+}
+
+int win_find_debug_combo_item(int replace_list, int index, WCHAR *out,
+                              int cap)
+{
+    if (!F.inited || !out || cap <= 0 || index < 0) return 0;
+    HWND combo = replace_list ? F.combo_rep : F.combo_find;
+    LRESULT len = SendMessageW(combo, CB_GETLBTEXTLEN, (WPARAM)index, 0);
+    if (len < 0 || len >= cap) {
+        out[0] = 0;
+        return 0;
+    }
+    SendMessageW(combo, CB_GETLBTEXT, (WPARAM)index, (LPARAM)out);
+    return (int)len;
+}

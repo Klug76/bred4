@@ -84,12 +84,19 @@ void build_menus(HINSTANCE inst)
                 L"Show &Invisibles\tCtrl+8");
     AppendMenuW(bar, MF_POPUP, (UINT_PTR)view, L"&View");
 
-    /* Search: Find/Replace land here later; the two diagnostics entries
-     * stay flat and have no accelerators (F3 is reserved for Find). */
+    /* Search: find/replace first, the two diagnostics entries last */
     HMENU search = CreatePopupMenu();
     if (!search)
         win_log(WIN_LOG_ERROR, "menu: search popup failed");
     g_search_menu = search;
+    AppendMenuW(search, MF_STRING, IDM_SEARCH_FIND, L"&Find...\tCtrl+F");
+    AppendMenuW(search, MF_STRING, IDM_SEARCH_REPLACE,
+                L"&Replace...\tCtrl+H");
+    AppendMenuW(search, MF_STRING, IDM_SEARCH_FIND_NEXT,
+                L"Find &Next\tF3");
+    AppendMenuW(search, MF_STRING, IDM_SEARCH_FIND_PREV,
+                L"Find &Previous\tShift+F3");
+    AppendMenuW(search, MF_SEPARATOR, 0, NULL);
     AppendMenuW(search, MF_STRING, IDM_SEARCH_NEXT_UNDECODABLE,
                 L"&Next Undecodable Byte");
     AppendMenuW(search, MF_STRING, IDM_SEARCH_PREV_UNDECODABLE,
@@ -136,8 +143,12 @@ void build_menus(HINSTANCE inst)
         { FVIRTKEY | FCONTROL,          'O', IDM_FILE_OPEN },
         { FVIRTKEY | FCONTROL,          'S', IDM_FILE_SAVE },
         { FVIRTKEY | FCONTROL | FSHIFT, 'S', IDM_FILE_SAVE_AS },
+        { FVIRTKEY | FCONTROL,          'F', IDM_SEARCH_FIND },
+        { FVIRTKEY | FCONTROL,          'H', IDM_SEARCH_REPLACE },
+        { FVIRTKEY,                     VK_F3, IDM_SEARCH_FIND_NEXT },
+        { FVIRTKEY | FSHIFT,            VK_F3, IDM_SEARCH_FIND_PREV },
     };
-    g_accel = CreateAcceleratorTableW(acc, 4);
+    g_accel = CreateAcceleratorTableW(acc, 8);
     if (!g_accel)
         win_log(WIN_LOG_ERROR, "menu: accelerator table failed");
     (void)inst;

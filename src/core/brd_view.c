@@ -60,6 +60,36 @@ void brd_view_shift_rows(BrdView *v, int r0, int r1, const int8_t *deltas)
     v->caret_cell = -1;
 }
 
+/* Series quads are {row, col_before, old_len, new_len, col_after} u32 LE
+ * values packed into a byte payload (see brd_edit_series_u32). */
+#define SERIES_QUAD_U32 5
+
+static int series_row_lo(const BrdEditInfo *ei, int32_t r)
+{
+    int lo = 0, hi = ei->series_count;
+    while (lo < hi) {
+        int mid = lo + (hi - lo) / 2;
+        if ((int32_t)brd_edit_series_u32(ei, mid, 0) < r)
+            lo = mid + 1;
+        else
+            hi = mid;
+    }
+    return lo;
+}
+
+static int series_row_hi(const BrdEditInfo *ei, int32_t r)
+{
+    int lo = 0, hi = ei->series_count;
+    while (lo < hi) {
+        int mid = lo + (hi - lo) / 2;
+        if ((int32_t)brd_edit_series_u32(ei, mid, 0) <= r)
+            lo = mid + 1;
+        else
+            hi = mid;
+    }
+    return lo;
+}
+
 /* Where a point (sr,sc) lands after the edit `ei` describes. Mirrors
  * edit_adjust_cursor of the split prototype: a single-line edit shifts
  * columns to the right of the edit point (clamping into the edit point,
@@ -74,6 +104,30 @@ static void apply_edit_point(int32_t sr, int32_t sc,
 {
     *nr = sr;
     *nc = sc;
+    if (ei->is_series) {
+        int lo = series_row_lo(ei, sr);
+        int hi = series_row_hi(ei, sr);
+        int32_t delta = 0;
+        for (int i = lo; i < hi; i++) {
+            uint32_t old_len = brd_edit_series_u32(
+                ei, i, ei->series_undo ? 3 : 2);
+            uint32_t new_len = brd_edit_series_u32(
+                ei, i, ei->series_undo ? 2 : 3);
+            uint32_t at      = brd_edit_series_u32(
+                ei, i, ei->series_undo ? 4 : 1);
+            if (sc >= (int32_t)(at + old_len)) {
+                delta += (int32_t)new_len - (int32_t)old_len;
+                continue;
+            }
+            if (sc <= (int32_t)at) break;
+            /* inside the replaced span: clamp into the replacement */
+            uint32_t off = (uint32_t)sc - at;
+            *nc = (int32_t)(at + (off < new_len ? off : new_len)) + delta;
+            return;
+        }
+        *nc = sc + delta;
+        return;
+    }
     if (ei->is_line_prefix) {
         int far = ei->row + ei->delta_rows;
         if (sr >= ei->row && sr <= far) {

@@ -63,6 +63,8 @@ add_library(bred4_core STATIC
   src/core/brd_grid.c
   src/core/brd_wrap.c
   src/core/brd_word.c
+  src/core/brd_fold_table.c
+  src/core/brd_search.c
   src/core/brd_mru.c
 )
 target_include_directories(bred4_core PUBLIC src)
@@ -95,6 +97,7 @@ add_executable(bred4 WIN32
   src/platform/win32/win_recovery.c
   src/platform/win32/win_mru.c
   src/platform/win32/win_toast.c
+  src/platform/win32/win_find.c
   src/platform/win32/win_dlg_open.c
   src/platform/win32/win_dlg_save.c
   src/platform/win32/win_log.c
@@ -160,6 +163,7 @@ bred4_add_test(test_brd_grid)
 bred4_add_test(test_brd_wrap)
 bred4_add_test(test_brd_view)
 bred4_add_test(test_brd_word)
+bred4_add_test(test_brd_search)
 bred4_add_test(test_brd_mru)
 
 # Document session: ownership of the file/document pair, the dirty rule,
@@ -307,6 +311,30 @@ target_compile_definitions(test_mru_win32 PRIVATE WIN_LOG_TEST)
 add_test(NAME test_mru_win32 COMMAND test_mru_win32)
 set_tests_properties(test_mru_win32 PROPERTIES TIMEOUT 60)
 
+# Find widget: the real widget over real panes, driven through its test
+# seams; the frame-owned globals are defined by the test itself.
+add_executable(test_find_win32 tests/test_find_win32.c
+  src/platform/win32/win_find.c
+  src/platform/win32/win_mru.c
+  src/platform/win32/win_file_io.c
+  src/platform/win32/win_toast.c
+  src/platform/win32/win_edit_view.c
+  src/platform/win32/win_edit_edit.c
+  src/platform/win32/win_edit_input.c
+  src/platform/win32/win_edit_ctl.c
+  src/platform/win32/render/win_edit_renderer_d2d.c
+  src/platform/win32/d2d_com/win_d2d_wrap.cpp
+  src/platform/win32/win_log.c
+  ${VMEM_SRC}
+)
+target_link_libraries(test_find_win32 PRIVATE bred4_core bred4_glyphs d2d1
+                                               dwrite shell32 comctl32
+                                               uxtheme)
+bred4_warnings_as_errors(test_find_win32)
+target_compile_definitions(test_find_win32 PRIVATE WIN_LOG_TEST WIN_TOAST_TEST)
+add_test(NAME test_find_win32 COMMAND test_find_win32)
+set_tests_properties(test_find_win32 PROPERTIES TIMEOUT 120)
+
 # Atomic save: ReplaceFileW keeps the old file object's streams (MOTW) and
 # creation time, hard-linked targets fall back to an in-place write, and a
 # failed save leaves the original bytes intact.
@@ -340,6 +368,12 @@ set_tests_properties(fs_policy PROPERTIES TIMEOUT 60)
 add_executable(bred4_bench tests/bench_flo_pool.c ${VMEM_SRC})
 target_link_libraries(bred4_bench PRIVATE bred4_core)
 target_compile_definitions(bred4_bench PRIVATE FLO_DEBUG_MODE=0)
+
+# Search/replace timings on the 2.3-MB minified asset and a 10-MB document.
+add_executable(bench_search tests/bench_search.c ${VMEM_SRC})
+target_link_libraries(bench_search PRIVATE bred4_core)
+target_compile_definitions(bench_search PRIVATE FLO_DEBUG_MODE=0
+  BRED4_TEST_ASSETS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets")
 
 if (WIN32)
   add_executable(bench_decode_mem_win32 tests/bench_decode_mem_win32.c ${VMEM_SRC})

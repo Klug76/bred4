@@ -1,0 +1,66 @@
+#pragma once
+#include <windows.h>
+#include <stdbool.h>
+
+/*
+ * win_find.h — the VSCode-style find/replace widget (M7).
+ *
+ * An owned popup overlaid on the top-right corner of the active pane (a
+ * popup, not a child: the panes repaint their whole Direct2D client area
+ * and would overpaint a child sibling). The frame owns the command
+ * policy: Ctrl+F/Ctrl+H open it, F3/Shift+F3 repeat the last search, and
+ * a bare Esc closes it before it can close the window. The pattern,
+ * options and history are shared by both panes; each pane keeps its own
+ * current match (win_edit).
+ */
+
+bool win_find_init(HWND parent, HINSTANCE inst);
+void win_find_destroy(void);
+
+/* Show (and focus) the widget over `pane`; with_replace reveals the
+ * replace row. Reopening keeps the last search pattern, options and
+ * history; the replacement field always starts empty (the last used text
+ * is one click away in its dropdown). */
+void win_find_open(HWND pane, bool with_replace);
+void win_find_close(void);
+bool win_find_is_open(void);
+
+/* The active pane changed (split toggle / F6 / click). While the widget
+ * is open it moves over the new pane and the counter follows that pane's
+ * own current match. */
+void win_find_set_pane(HWND pane);
+
+/* Frame resize / DPI change: reposition over the active pane. */
+void win_find_layout(HWND parent);
+
+/* F3 / Shift+F3 with the widget closed (and from inside it via the
+ * accel table): repeat the last search in the given pane. Opens the
+ * widget when no pattern exists yet. */
+void win_find_repeat(HWND pane, bool backward);
+
+/* Message-loop hook: true when the message was consumed by the widget's
+ * dialog navigation (Tab between controls, Enter -> next, Esc -> close). */
+bool win_find_dialog_message(MSG *msg);
+
+/* ── test seams (not used by the app) ────────────────────────────────── */
+
+enum {
+    WIN_FIND_CMD_NEXT = 1,
+    WIN_FIND_CMD_PREV,
+    WIN_FIND_CMD_REPLACE_ONE,
+    WIN_FIND_CMD_REPLACE_ALL,
+    WIN_FIND_CMD_TOGGLE_CASE,
+    WIN_FIND_CMD_TOGGLE_WORD,
+    WIN_FIND_CMD_TOGGLE_WRAP,
+    WIN_FIND_CMD_TOGGLE_EXPAND,
+    WIN_FIND_CMD_ESCAPE,
+};
+
+void win_find_debug_set_text(const WCHAR *find_text, const WCHAR *replace_text);
+void win_find_debug_exec(int cmd);
+int  win_find_debug_counter(WCHAR *out, int cap);
+int  win_find_debug_text(WCHAR *find_out, int cap, WCHAR *rep_out, int rep_cap);
+int  win_find_debug_hist(int replace_list, int index, WCHAR *out, int cap);
+int  win_find_debug_combo_count(int replace_list);
+int  win_find_debug_combo_item(int replace_list, int index, WCHAR *out,
+                               int cap);

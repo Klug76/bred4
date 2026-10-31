@@ -486,10 +486,121 @@ void ensure_caret_visible(EditState *st)
         scroll_to_cells(st, cell - cells + 2);
 }
 
+/* Find reveal: the caret sits on the far edge of the search direction, so
+ * the caret-only reveal above can leave the match itself outside the
+ * viewport (a long line scrolled right: caret at the right edge, the word
+ * left of h_scroll). Show the whole match when it fits; otherwise keep
+ * the caret visible and about MATCH_PEEK_CELLS cells of the match next to
+ * it. Called after finish_caret, so the caret is already on screen and
+ * this pass only adjusts the scroll. */
+#define MATCH_PEEK_CELLS 8
+
+static void match_visible_cells(EditState *st, int32_t S, int32_t E,
+                                bool caret_at_end)
+{
+    BrdView *v = &st->view;
+    int32_t cells = visible_cells(st);
+    if (cells < 3) return;
+    int32_t room = cells - 2;                 /* last cell is the EOL pad */
+    int32_t peek = MATCH_PEEK_CELLS < room ? MATCH_PEEK_CELLS : room;
+    int32_t h = v->h_scroll;
+    int32_t len = E - S;
+
+    if (len <= room) {
+        if (S >= h && E <= h + room) return;
+        if (S < h) h = S;
+        if (E > h + room) h = E - cells + 2;
+    } else if (caret_at_end) {
+        if (E > h + room) h = E - cells + 2;
+        if (E - peek < h) h = E - peek;
+    } else {
+        if (S < h) h = S;
+        if (S + peek > h + room) h = S + peek - cells + 2;
+        if (h > S) h = S;
+    }
+    scroll_to_cells(st, h);
+}
+
+void ensure_match_visible(EditState *st)
+{
+    BrdView *v = &st->view;
+    if (!v->doc || v->sel_mode != BRD_SEL_STREAM) return;
+    if (!v->has_selection || v->sel_row0 != v->sel_row1) return;
+
+    int32_t S = (int32_t)brd_grid_cell_of_col(
+        v->doc, v->sel_row0, (uint32_t)v->sel_col0);
+    int32_t E = (int32_t)brd_grid_cell_of_col(
+        v->doc, v->sel_row1, (uint32_t)v->sel_col1);
+    bool caret_at_end = v->caret_row == v->sel_row1
+                     && v->caret_col == v->sel_col1;
+
+    if (!wrap_on(st)) {
+        match_visible_cells(st, S, E, caret_at_end);
+        return;
+    }
+
+    int32_t cells = visible_cells(st);
+    int32_t room = cells - 2;
+    if (cells < 3) return;
+    int32_t peek = MATCH_PEEK_CELLS < room ? MATCH_PEEK_CELLS : room;
+
+    BrdWrap *w = v->wrap_state;
+    int32_t last = E > S ? E - 1 : E;
+    uint64_t vS = brd_wrap_cell_to_visual(w, v->doc, v->sel_row0,
+                                         (uint32_t)S,
+                                         BRD_WRAP_AFFINITY_START);
+    uint64_t vE = brd_wrap_cell_to_visual(w, v->doc, v->sel_row1,
+                                         (uint32_t)last,
+                                         BRD_WRAP_AFFINITY_START);
+
+    if (vS == vE) {
+        BrdWrapRow wr;
+        if (!brd_wrap_visual_to_row(w, v->doc, (int64_t)vS, &wr)) return;
+        int32_t base = (int32_t)wr.start_cell;
+        match_visible_cells(st, S - base, E - base, caret_at_end);
+        return;
+    }
+
+    /* the match crosses a soft break: show both rows when they fit */
+    int32_t rows = visible_rows(st);
+    if ((int64_t)vE - (int64_t)vS + 1 <= rows) {
+        int32_t lo = (int32_t)(vE - (uint64_t)rows + 1);
+        if (lo < 0) lo = 0;
+        int32_t vtop = v->v_scroll;
+        if (vtop > (int32_t)vS) vtop = (int32_t)vS;
+        if (vtop < lo) vtop = lo;
+        scroll_to_rows(st, vtop);
+    }
+
+    /* horizontal follow-up in the caret's own visual row */
+    int64_t caret_vrow = caret_at_end ? (int64_t)vE : (int64_t)vS;
+    BrdWrapRow wr;
+    if (!brd_wrap_visual_to_row(w, v->doc, caret_vrow, &wr)) return;
+    int32_t base = (int32_t)wr.start_cell;
+    int32_t cs = (caret_at_end ? E : S) - base;
+    int32_t h = v->h_scroll;
+    if (caret_at_end) {
+        if (cs - peek < h) h = cs - peek;
+    } else {
+        if (cs + peek > h + room) h = cs + peek - cells + 2;
+    }
+    scroll_to_cells(st, h);
+}
+
 void restart_blink(EditState *st)
 {
-    st->view.caret_visible = true;
     KillTimer(st->self, TIMER_BLINK);
+    /* edits and find actions run in an unfocused pane too (the focus is
+     * in the find widget): a caret must never blink on a pane that does
+     * not have the focus */
+    if (!st->has_focus) {
+        if (st->view.caret_visible) {
+            st->view.caret_visible = false;
+            InvalidateRect(st->self, NULL, FALSE);
+        }
+        return;
+    }
+    st->view.caret_visible = true;
     UINT ms = GetCaretBlinkTime();
     if (!ms || ms == (UINT)-1) return;   /* accessibility: solid caret */
     SetTimer(st->self, TIMER_BLINK, ms, NULL);
@@ -629,6 +740,16 @@ static void wrap_note_edit_apply(EditState *st, const BrdEditInfo *ei)
     BrdWrap *w   = v->wrap_state;
     BrdDoc  *doc = v->doc;
     st->wrap_scan_idle = false;
+
+    if (ei->is_series) {
+        /* replace-all: same line count, per-row in-line spans */
+        for (int i = 0; i < ei->series_count; i++) {
+            int r = (int)brd_edit_series_u32(ei, i, 0);
+            if (r >= 0 && r < doc->line_count)
+                brd_wrap_line_invalidate(w, r);
+        }
+        return;
+    }
 
     if (ei->is_line_prefix) {
         /* indent/outdent: prefixes changed, the line count did not */

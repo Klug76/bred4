@@ -27,11 +27,15 @@ bred4/
   docs/                   # план, требования, эта архитектура, research, legacy
   src/
     core/                 # C17, без windows.h: flo_pool, brd_file, brd_doc, brd_gap,
-                          # brd_history, brd_mru (список последних файлов), text grid/layout
+                          # brd_history, brd_mru (список последних файлов, история
+                          # поиска/замены), brd_search (Two-Way memmem, Unicode fold,
+                          # перечисление совпадений), brd_fold_table (генерируемая
+                          # CaseFolding C+S), text grid/layout
     platform/win32/       # win_main (контроллер) + win_main_save/menu/mru/recovery
                           #   + win_main_internal.h; win_session (владелец документа),
                           # win_edit_ctl/input/edit/view + win_edit_internal.h (панель),
-                          # win_file_io, win_mru (settings.ini), win_vmem (VirtualAlloc),
+                          # win_find (виджет поиска/замены), win_file_io, win_mru
+                          # (settings.ini), win_vmem (VirtualAlloc),
                           # render/ (vtable + d2d-реализация + glyph-policy),
                           # d2d_com/ (win_d2d_wrap.cpp — единственный C++ файл),
                           # меню/тулбар/статусбар/диалоги
@@ -371,6 +375,9 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
   «1.5 клетки» и измерение ширины удалены; рендерер читает `BrdCluster.cells`.
   Per-font таблицы для Cascadia/Courier и проверка покрытия Consolas на Win7 —
   backlog (см. `docs/notes/handoff_p3_width_policy.md`).
-- **D7 (новый, M7).** Поиск/замена «в выделении» (Т11) при активной блочной селекции
-  (Т12): семантика диапазона — посегментная по строкам прямоугольника или потоковая
-  поверх строк. Решить при совмещении фич в M7.
+- **D7 (новый, M7) — ЗАКРЫТ 2026-10-31.** Поиск/замена «в выделении» (Т11) при активной
+  блочной селекции (Т12): семантика диапазона — посегментная по строкам прямоугольника
+  или потоковая поверх строк. Решение: в v1 поиска «в выделении» нет вообще (Т11
+  скорректирован, REQUIREMENTS); фича отложена в backlog до реализации Т12/мультикурсора,
+  тогда диапазон будет потоковым (STREAM) с явным запретом при BLOCK — как и
+  задумывалось. Причина: без блочных операций семантика прямоугольника не проверяема.

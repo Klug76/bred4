@@ -47,7 +47,7 @@ static void crt_reports_to_stderr(void)
 static HWND g_edit;
 static HWND g_edit2;   /* second pane in the split tests, NULL otherwise */
 static unsigned g_doc_changed_count;   /* BRED4WM_DOC_CHANGED seen by the parent */
-static unsigned g_close_requests;     /* BRED4WM_CLOSE_REQUEST seen by the parent */
+static unsigned g_escape_requests;     /* BRED4WM_ESCAPE seen by the parent */
 
 static FloPool  *g_pool;
 static BrdFile  *g_file;
@@ -174,8 +174,8 @@ static LRESULT CALLBACK parent_proc(HWND w, UINT m, WPARAM wp, LPARAM lp)
         if (g_edit2) win_edit_set_invisibles(g_edit2, wp != 0);
         return 0;
     }
-    if (m == BRED4WM_CLOSE_REQUEST) {
-        g_close_requests++;
+    if (m == BRED4WM_ESCAPE) {
+        g_escape_requests++;
         return 0;
     }
     (void)w;
@@ -450,23 +450,37 @@ UTEST(Edit, EscClearsSelectionOrRequestsClose)
 {
     ASSERT_TRUE(env_ensure());
     open_text("abcdef");
-    g_close_requests = 0;
+    g_escape_requests = 0;
+    win_edit_set_find_open(g_edit, false);
 
     SendMessageW(g_edit, WM_KEYDOWN, VK_ESCAPE, 0);
-    ASSERT_EQ(1, (int)g_close_requests);
+    ASSERT_EQ(1, (int)g_escape_requests);
 
     exec(BRED4CMD_CHAR_RIGHT, true);
     exec(BRED4CMD_CHAR_RIGHT, true);
     ASSERT_TRUE(cur_view().has_selection);
     SendMessageW(g_edit, WM_KEYDOWN, VK_ESCAPE, 0);
-    ASSERT_EQ(1, (int)g_close_requests);
+    ASSERT_EQ(1, (int)g_escape_requests);
     ASSERT_EQ((int)BRD_SEL_NONE, (int)cur_view().sel_mode);
+
+    /* an open find widget owns the first Esc level: the match selection
+     * stays and the frame is asked to close the widget */
+    exec(BRED4CMD_CHAR_RIGHT, true);
+    ASSERT_TRUE(cur_view().has_selection);
+    win_edit_set_find_open(g_edit, true);
+    SendMessageW(g_edit, WM_KEYDOWN, VK_ESCAPE, 0);
+    ASSERT_EQ(2, (int)g_escape_requests);
+    ASSERT_TRUE(cur_view().has_selection);
+    win_edit_set_find_open(g_edit, false);
+    SendMessageW(g_edit, WM_KEYDOWN, VK_ESCAPE, 0);
+    ASSERT_EQ(2, (int)g_escape_requests);
+    ASSERT_FALSE(cur_view().has_selection);
 
     win_edit_set_wrap(g_edit, false);
     exec(BRED4CMD_BLOCK_CHAR_RIGHT, false);
     ASSERT_EQ((int)BRD_SEL_BLOCK, (int)cur_view().sel_mode);
     SendMessageW(g_edit, WM_KEYDOWN, VK_ESCAPE, 0);
-    ASSERT_EQ(1, (int)g_close_requests);
+    ASSERT_EQ(2, (int)g_escape_requests);
     ASSERT_EQ((int)BRD_SEL_NONE, (int)cur_view().sel_mode);
 }
 
@@ -4274,6 +4288,337 @@ UTEST(Edit, WrapDeleteAtRowEndRemovesWholeCluster)
     BrdLineBytes lb = brd_doc_line_bytes(g_doc, 0);
     ASSERT_EQ((uint32_t)w + 1u, lb.len);
     ASSERT_EQ('b', lb.ptr[w]);
+}
+
+/* ── find / replace (M7) ─────────────────────────────────────────────── */
+
+UTEST(Edit, FindNextPrevCounterAndWrap)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("foo bar foo\nfoo");
+    win_edit_set_find_open(g_edit, false);
+
+    const uint8_t *pat = (const uint8_t *)"foo";
+    BrdFindOutcome o;
+
+    ASSERT_TRUE(win_edit_find(g_edit, pat, 3, 0, false, false, false, &o));
+    ASSERT_TRUE(o.found);
+    ASSERT_EQ(3, o.total);
+    ASSERT_EQ(1, o.rank);
+    BrdView v = cur_view();
+    ASSERT_EQ(0, v.sel_row0);
+    ASSERT_EQ(0, v.sel_col0);
+    ASSERT_EQ(0, v.sel_row1);
+    ASSERT_EQ(3, v.sel_col1);
+    ASSERT_EQ(3, v.caret_col);          /* forward: caret at the far edge */
+
+    ASSERT_TRUE(win_edit_find(g_edit, pat, 3, 0, false, false, false, &o));
+    ASSERT_EQ(2, o.rank);
+    v = cur_view();
+    ASSERT_EQ(8, v.sel_col0);
+    ASSERT_EQ(11, v.caret_col);
+
+    ASSERT_TRUE(win_edit_find(g_edit, pat, 3, 0, false, false, false, &o));
+    ASSERT_EQ(3, o.rank);
+    ASSERT_EQ(1, cur_view().caret_row);
+    ASSERT_EQ(3, cur_view().caret_col);
+
+    /* document end without wrap: the current match stays */
+    ASSERT_FALSE(win_edit_find(g_edit, pat, 3, 0, false, false, false, &o));
+    ASSERT_EQ(3, o.total);
+    ASSERT_EQ(0, o.rank);
+    ASSERT_TRUE(cur_view().has_selection);
+
+    /* wrap restarts from the top */
+    ASSERT_TRUE(win_edit_find(g_edit, pat, 3, 0, false, true, false, &o));
+    ASSERT_EQ(1, o.rank);
+    ASSERT_EQ(0, cur_view().caret_row);
+
+    /* backward: caret lands on the match start */
+    win_edit_debug_set_selection(g_edit, 0, 8, 0, 8);
+    ASSERT_TRUE(win_edit_find(g_edit, pat, 3, 0, true, false, false, &o));
+    ASSERT_EQ(1, o.rank);
+    v = cur_view();
+    ASSERT_EQ(0, v.sel_col0);
+    ASSERT_EQ(3, v.sel_col1);
+    ASSERT_EQ(0, v.caret_col);
+    {
+        BrdView out_view;
+        int anchor_row = 0, anchor_col = 0, banchor_row = 0, banchor_cell = 0;
+        win_edit_debug_selection(g_edit, &out_view, &anchor_row, &anchor_col,
+                                 &banchor_row, &banchor_cell);
+        ASSERT_EQ(3, anchor_col);
+    }
+}
+
+UTEST(Edit, FindCaseAndWholeWord)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("Foo foo FOOBAR foo-bar");
+    const uint8_t *pat = (const uint8_t *)"foo";
+    BrdFindOutcome o;
+
+    ASSERT_TRUE(win_edit_find(g_edit, pat, 3, 0, false, false, false, &o));
+    ASSERT_EQ(4, o.total);
+
+    ASSERT_TRUE(win_edit_find(g_edit, pat, 3, BRD_FIND_MATCH_CASE, false,
+                              false, false, &o));
+    ASSERT_EQ(2, o.total);
+
+    ASSERT_TRUE(win_edit_find(g_edit, pat, 3, BRD_FIND_WHOLE_WORD, false,
+                              false, false, &o));
+    ASSERT_EQ(3, o.total);
+
+    win_edit_debug_set_selection(g_edit, 0, 0, 0, 0);
+    ASSERT_TRUE(win_edit_find(g_edit, pat, 3,
+                              BRD_FIND_WHOLE_WORD | BRD_FIND_MATCH_CASE,
+                              false, false, false, &o));
+    ASSERT_EQ(2, o.total);
+
+    int32_t count = -1;
+    ASSERT_TRUE(win_edit_find_count(g_edit, pat, 3, 0, &count));
+    ASSERT_EQ(4, count);
+}
+
+UTEST(Edit, FindStateSurvivesToolbarButNotEdits)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("foo foo");
+    const uint8_t *pat = (const uint8_t *)"foo";
+    BrdFindOutcome o;
+
+    ASSERT_TRUE(win_edit_find(g_edit, pat, 3, 0, false, false, false, &o));
+    ASSERT_TRUE(win_edit_find_state(g_edit, &o));
+    ASSERT_EQ(2, o.total);
+    ASSERT_EQ(1, o.rank);
+
+    exec(BRED4CMD_CHAR_RIGHT, false);      /* caret move: still fresh */
+    ASSERT_TRUE(win_edit_find_state(g_edit, &o));
+
+    send_char('x');                        /* any edit invalidates */
+    ASSERT_FALSE(win_edit_find_state(g_edit, &o));
+    ASSERT_EQ(0, o.total);
+}
+
+UTEST(Edit, ReplaceOneUndoAndAdvance)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("foo foo");
+    const uint8_t *pat = (const uint8_t *)"foo";
+    BrdFindOutcome o;
+
+    ASSERT_TRUE(win_edit_find(g_edit, pat, 3, 0, false, false, false, &o));
+    ASSERT_TRUE(win_edit_replace_one(g_edit, pat, 3, 0,
+                                     (const uint8_t *)"X", 1, false, &o));
+    ASSERT_TRUE(line_is(0, "X foo"));
+    ASSERT_TRUE(o.found);
+    ASSERT_EQ(1, o.total);
+    ASSERT_EQ(1, o.rank);
+
+    exec(BRED4CMD_UNDO, false);
+    ASSERT_TRUE(line_is(0, "foo foo"));
+    /* undo restores the pre-replace match selection */
+    ASSERT_TRUE(cur_view().has_selection);
+    ASSERT_EQ(0, cur_view().sel_col0);
+    ASSERT_EQ(3, cur_view().sel_col1);
+
+    exec(BRED4CMD_REDO, false);
+    ASSERT_TRUE(line_is(0, "X foo"));
+}
+
+UTEST(Edit, ReplaceAllSeriesAndSiblingSync)
+{
+    ASSERT_TRUE(env_ensure2());
+    open_text("foo bar foo\nfoo");
+    win_edit_debug_set_selection(g_edit2, 0, 11, 0, 11);
+
+    int32_t replaced = 0;
+    ASSERT_TRUE(win_edit_replace_all(g_edit, (const uint8_t *)"foo", 3, 0,
+                                      (const uint8_t *)"LONG", 4,
+                                      &replaced));
+    ASSERT_EQ(3, replaced);
+    ASSERT_TRUE(line_is(0, "LONG bar LONG"));
+    ASSERT_TRUE(line_is(1, "LONG"));
+    ASSERT_FALSE(cur_view().has_selection);
+
+    /* the sibling caret maps through the series notification: two
+     * earlier spans on its row, +1 byte each */
+    BrdView sib = cur_view_p(g_edit2);
+    ASSERT_EQ(0, sib.caret_row);
+    ASSERT_EQ(13, sib.caret_col);
+
+    exec(BRED4CMD_UNDO, false);
+    ASSERT_TRUE(line_is(0, "foo bar foo"));
+    ASSERT_TRUE(line_is(1, "foo"));
+    sib = cur_view_p(g_edit2);
+    ASSERT_EQ(11, sib.caret_col);
+}
+
+UTEST(Edit, FindInWrapMode)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("aaaaaaaaaa bbbbbbbbbb cccccccccc dddddddddd "
+              "eeeeeeeeee ffffffffff gggggggggg hhhhhhhhhh "
+              "iiiiiiiiii jjjjjjjjjj kkkkkkkkkk llllllllll "
+              "mmmmmmmmmm nnnnnnnnnn oooooooooo pppppppppp needle");
+    win_edit_set_wrap(g_edit, true);
+
+    BrdFindOutcome o;
+    ASSERT_TRUE(win_edit_find(g_edit, (const uint8_t *)"needle", 6, 0,
+                              false, false, false, &o));
+    ASSERT_TRUE(o.found);
+    ASSERT_EQ(1, o.total);
+    ASSERT_EQ(0, cur_view().caret_row);
+    ASSERT_EQ((int)strlen("aaaaaaaaaa bbbbbbbbbb cccccccccc dddddddddd "
+                          "eeeeeeeeee ffffffffff gggggggggg hhhhhhhhhh "
+                          "iiiiiiiiii jjjjjjjjjj kkkkkkkkkk llllllllll "
+                          "mmmmmmmmmm nnnnnnnnnn oooooooooo pppppppppp "
+                          "needle"), cur_view().caret_col);
+
+    win_edit_set_wrap(g_edit, false);
+}
+
+UTEST(Edit, FindRevealsShortMatchLeftOfView)
+{
+    ASSERT_TRUE(env_ensure());
+    static char text[900];
+    memset(text, 'x', sizeof text - 1);
+    text[sizeof text - 1] = 0;
+    memcpy(text + 400, "needle", 6);
+    memcpy(text + 660, "targetword", 10);
+    open_text(text);
+
+    BrdFindOutcome o;
+    ASSERT_TRUE(win_edit_find(g_edit, (const uint8_t *)"targetword", 10,
+                              BRD_FIND_MATCH_CASE, false, false, false, &o));
+    ASSERT_TRUE(o.found);
+    /* park the caret in the visible right part (no scroll change) */
+    win_edit_debug_set_selection(g_edit, 0, 650, 0, 650);
+
+    /* forward search with wrap: the match lies left of h_scroll, and the
+     * caret reveal alone would park the caret at the match end with the
+     * word still off-screen left */
+    ASSERT_TRUE(win_edit_find(g_edit, (const uint8_t *)"needle", 6,
+                              BRD_FIND_MATCH_CASE, false, true, false, &o));
+    int V = 0, R = 0;
+    win_edit_debug_metrics(g_edit, &V, &R);
+    ASSERT_TRUE(V > 20);
+    BrdView v = cur_view();
+    ASSERT_TRUE(v.h_scroll <= 400);
+    ASSERT_TRUE(406 <= v.h_scroll + V - 2);
+    ASSERT_EQ(406, v.caret_col);
+}
+
+UTEST(Edit, FindRevealsShortMatchRightOfView)
+{
+    ASSERT_TRUE(env_ensure());
+    static char text[900];
+    memset(text, 'x', sizeof text - 1);
+    text[sizeof text - 1] = 0;
+    memcpy(text + 700, "needle", 6);
+    open_text(text);
+
+    /* caret right of the view, view scrolled back to the start */
+    win_edit_debug_set_selection(g_edit, 0, 750, 0, 750);
+    for (int i = 0; i < 800; i++)
+        exec(BRED4CMD_SCROLL_CHAR_LEFT, false);
+    ASSERT_EQ(0, cur_view().h_scroll);
+
+    BrdFindOutcome o;
+    ASSERT_TRUE(win_edit_find(g_edit, (const uint8_t *)"needle", 6,
+                              BRD_FIND_MATCH_CASE, true, false, false, &o));
+    int V = 0, R = 0;
+    win_edit_debug_metrics(g_edit, &V, &R);
+    BrdView v = cur_view();
+    ASSERT_EQ(700, v.caret_col);       /* backward: caret at the start */
+    ASSERT_TRUE(v.h_scroll <= 700);
+    ASSERT_TRUE(706 <= v.h_scroll + V - 2);
+}
+
+UTEST(Edit, FindRevealsLongMatchPeekLeftOfCaret)
+{
+    ASSERT_TRUE(env_ensure());
+    static char text[1000];
+    memset(text, 'x', 900);
+    text[900] = 0;
+    memset(text, 'y', 300);            /* the long match 0..300 */
+    memcpy(text + 660, "targetword", 10);
+    open_text(text);
+
+    BrdFindOutcome o;
+    ASSERT_TRUE(win_edit_find(g_edit, (const uint8_t *)"targetword", 10,
+                              BRD_FIND_MATCH_CASE, false, false, false, &o));
+    ASSERT_TRUE(o.found);
+    win_edit_debug_set_selection(g_edit, 0, 650, 0, 650);
+
+    static char pat[301];
+    memset(pat, 'y', 300);
+    pat[300] = 0;
+    ASSERT_TRUE(win_edit_find(g_edit, (const uint8_t *)pat, 300,
+                              BRD_FIND_MATCH_CASE, false, true, false, &o));
+    int V = 0, R = 0;
+    win_edit_debug_metrics(g_edit, &V, &R);
+    BrdView v = cur_view();
+    ASSERT_EQ(300, v.caret_col);       /* forward: caret at the end */
+    ASSERT_TRUE(v.h_scroll + 8 <= 300);
+    ASSERT_TRUE(300 <= v.h_scroll + V - 2);
+}
+
+UTEST(Edit, FindRevealsLongMatchPeekRightOfCaret)
+{
+    ASSERT_TRUE(env_ensure());
+    static char text[1300];
+    memset(text, 'x', 1200);
+    text[1200] = 0;
+    memset(text + 700, 'y', 300);      /* 700..1000 */
+    open_text(text);
+
+    win_edit_debug_set_selection(g_edit, 0, 1100, 0, 1100);
+    for (int i = 0; i < 1200; i++)
+        exec(BRED4CMD_SCROLL_CHAR_LEFT, false);
+    ASSERT_EQ(0, cur_view().h_scroll);
+
+    static char pat[301];
+    memset(pat, 'y', 300);
+    pat[300] = 0;
+    BrdFindOutcome o;
+    ASSERT_TRUE(win_edit_find(g_edit, (const uint8_t *)pat, 300,
+                              BRD_FIND_MATCH_CASE, true, false, false, &o));
+    int V = 0, R = 0;
+    win_edit_debug_metrics(g_edit, &V, &R);
+    BrdView v = cur_view();
+    ASSERT_EQ(700, v.caret_col);       /* backward: caret at the start */
+    ASSERT_TRUE(v.h_scroll <= 700);
+    ASSERT_TRUE(708 <= v.h_scroll + V - 2);
+}
+
+UTEST(Edit, FindDoesNotScrollShortLine)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("foo bar foo");
+    BrdFindOutcome o;
+    ASSERT_TRUE(win_edit_find(g_edit, (const uint8_t *)"foo", 3, 0,
+                              false, false, false, &o));
+    ASSERT_EQ(0, cur_view().h_scroll);
+    ASSERT_TRUE(win_edit_find(g_edit, (const uint8_t *)"foo", 3, 0,
+                              false, false, false, &o));
+    ASSERT_EQ(0, cur_view().h_scroll);
+}
+
+UTEST(Edit, FindDoesNotBlinkUnfocusedPane)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("foo foo");
+    /* simulate the real focus loss when the find widget's popup takes it */
+    SendMessageW(g_edit, WM_KILLFOCUS, 0, 0);
+    ASSERT_FALSE(cur_view().caret_visible);
+
+    /* the find runs in the pane while the widget owns the focus: the
+     * caret must stay hidden (no second focus) */
+    BrdFindOutcome o;
+    ASSERT_TRUE(win_edit_find(g_edit, (const uint8_t *)"foo", 3, 0,
+                              false, false, false, &o));
+    ASSERT_FALSE(cur_view().caret_visible);
 }
 
 UTEST_STATE();

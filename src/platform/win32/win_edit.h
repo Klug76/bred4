@@ -2,6 +2,7 @@
 #include <windows.h>
 #include <stdbool.h>
 #include "core/brd_view.h"
+#include "core/brd_search.h"
 
 /*
  * win_edit.h — the edit pane: child HWND class Bred4EditCtrl.
@@ -50,6 +51,11 @@ HWND win_edit_create(HWND parent, HINSTANCE inst);
  * own the close policy: the frame funnels every close entry through
  * app_close_request() and WM_CLOSE (unsaved prompt, recovery). */
 #define BRED4WM_CLOSE_REQUEST (WM_APP + 10)
+
+/* Bare Esc at the pane level (no widget consumed it locally). The pane
+ * reports the event; the frame owns the policy: the open find widget
+ * closes first, only then does the window close. */
+#define BRED4WM_ESCAPE (WM_APP + 11)
 
 typedef enum {
     BRED4CMD_NONE = 0,
@@ -207,6 +213,9 @@ void    win_edit_debug_wrap(HWND edit, uint32_t *out_width,
                             uint64_t *out_total_rows,
                             int64_t *out_caret_vrow);
 
+/* Visible text area in whole cells and rows (find reveal tests). */
+void    win_edit_debug_metrics(HWND edit, int *out_cells, int *out_rows);
+
 /* Layout line count (-1 when wrap is off). */
 int     win_edit_debug_wrap_lines(HWND edit);
 
@@ -219,3 +228,59 @@ void win_edit_debug_geometry(HWND edit, BrdDoc *doc,
 /* Top-level forwards WM_ACTIVATEAPP / WM_SETTINGCHANGE here. */
 void win_edit_notify_app_active(HWND edit, bool active);
 void win_edit_notify_settings_changed(HWND edit);
+
+/* ── find / replace (M7) ─────────────────────────────────────────────── */
+
+typedef struct {
+    bool    found;
+    int32_t total;   /* matches in the whole document */
+    int32_t rank;    /* 1-based rank of the hit; 0 = none */
+} BrdFindOutcome;
+
+/* Search for `pattern` (external UTF-8 — the pane sanitizes it). The
+ * start point is the pane caret; when the caret sits inside the pane's
+ * current match of the same document version, the search continues from
+ * the match's far edge (end for forward, start for backward). `wrap`
+ * restarts from the document start/end when the edge is reached.
+ * `restart` starts exactly at the current match start (option toggles
+ * re-evaluate the same match). On a hit the match becomes the pane's
+ * STREAM selection with the caret on the far side of the direction, and
+ * the caret is revealed. Both directions, the document-wide counter and
+ * the hit rank come from one pass of the shared enumeration. False when
+ * nothing qualifies (the pane's current match, if any, is left
+ * untouched). */
+bool win_edit_find(HWND edit, const uint8_t *pattern, uint32_t len,
+                   uint32_t flags, bool backward, bool wrap, bool restart,
+                   BrdFindOutcome *out);
+
+/* Cached counter of the pane's current match: false (and zeros) when the
+ * document changed since the last search. No rescan. */
+bool win_edit_find_state(HWND edit, BrdFindOutcome *out);
+
+/* Number of matches in the document (confirmation dialog). */
+bool win_edit_find_count(HWND edit, const uint8_t *pattern, uint32_t len,
+                         uint32_t flags, int32_t *out_count);
+
+/* Initial pattern suggestion for the widget: a single-line STREAM
+ * selection (up to 256 bytes), else the word run under the caret.
+ * UTF-16, NUL-terminated; returns the unit count (0 = nothing). */
+size_t win_edit_find_prefill(HWND edit, WCHAR *out, size_t cap);
+
+/* Replace the pane's current match with `rep` (external UTF-8) as ONE
+ * undo step, then search for the next match. Without a fresh current
+ * match the call searches first (like Replace with a stale state). */
+bool win_edit_replace_one(HWND edit, const uint8_t *pattern, uint32_t len,
+                          uint32_t flags, const uint8_t *rep,
+                          uint32_t rep_len, bool wrap, BrdFindOutcome *out);
+
+/* Replace every match as ONE undo step and ONE cross-pane notification;
+ * the confirmation is the frame's job (win_edit_find_count supplies the
+ * number). The pane selection is cleared and the caret stays mapped. */
+bool win_edit_replace_all(HWND edit, const uint8_t *pattern, uint32_t len,
+                          uint32_t flags, const uint8_t *rep,
+                          uint32_t rep_len, int32_t *out_replaced);
+
+/* The frame tells the pane whether the find widget is open over it: a
+ * bare Esc then leaves the match selection alone and asks the frame
+ * (BRED4WM_ESCAPE) to close the widget. */
+void win_edit_set_find_open(HWND edit, bool open);

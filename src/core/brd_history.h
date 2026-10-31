@@ -104,6 +104,14 @@ typedef enum {
                                *   whitespace removed (payload: counts +
                                *   removed bytes).
                                * One undo action for the whole range. */
+    BRD_OP_REPLACE_SERIES = 8,/* replace-all: sorted per-line span
+                               * replacements, line count unchanged.
+                               * Payload: u32 count, u32 rep_len,
+                               * count quads {row, col_before, old_len,
+                               * new_len, col_after}, rep bytes, old
+                               * bytes concatenated. Undo restores the
+                               * old spans; redo re-applies. One undo
+                               * action, one content_version. */
 } BrdOpType;
 
 typedef struct {
@@ -214,6 +222,14 @@ void brd_history_push_prefix(FloPool *pool, BrdHistory *h,
                              const uint8_t *text, uint32_t text_len,
                              int caret_rb, int caret_cb,
                              int caret_ra, int caret_ca);
+
+/* Push a BRD_OP_REPLACE_SERIES at the group's first span. The payload
+ * layout is documented at BrdOpType. */
+void brd_history_push_replace_series(FloPool *pool, BrdHistory *h,
+                                     int row, int col,
+                                     const uint8_t *payload, uint32_t len,
+                                     int caret_rb, int caret_cb,
+                                     int caret_ra, int caret_ca);
 
 /* Pop the last undoable entry into *out. Returns false when empty. */
 bool brd_history_undo(BrdHistory *h, BrdUndoOp *out);

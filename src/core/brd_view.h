@@ -81,3 +81,15 @@ void brd_view_apply_edit(BrdView *v, const BrdEditInfo *ei);
  * EditState.anchor_*, which is not part of BrdView. */
 void brd_view_apply_edit_point(BrdView *v, const BrdEditInfo *ei,
                                int32_t *row, int32_t *col);
+
+/* Replace-series notification accessor (see BrdEditInfo): field is
+ * 0 = row, 1 = col_before, 2 = old_len, 3 = new_len, 4 = col_after.
+ * Quads are 20 bytes of little-endian u32. */
+static inline uint32_t brd_edit_series_u32(const BrdEditInfo *ei, int span,
+                                           int field)
+{
+    const uint8_t *p = ei->series + (size_t)span * 20u
+                     + (size_t)field * 4u;
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8)
+         | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}

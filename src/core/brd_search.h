@@ -1,0 +1,60 @@
+#pragma once
+#include <stdint.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include "brd_doc.h"
+
+/*
+ * brd_search.h — literal search over internal document bytes (M7).
+ *
+ * Text is always the internal form (UTF-8 + byte escapes, see brd_doc.h),
+ * so a query matches identically for every file encoding. The pattern must
+ * be sanitized internal text without escapes (brd_sesc_sanitize_external):
+ * such a pattern can never match inside an escape sequence, so escapes are
+ * structurally invisible to search.
+ *
+ * Matches of one query are enumerated forward, non-overlapping (the next
+ * candidate starts at the previous match end). Next/previous navigation,
+ * the "N of M" counter and replace-all share this one enumeration, so
+ * they cannot disagree. One call answers everything in a single linear
+ * pass over the document.
+ */
+
+enum {
+    BRD_FIND_MATCH_CASE = 1u << 0,   /* byte-exact instead of caseless */
+    BRD_FIND_WHOLE_WORD = 1u << 1,   /* both neighbours are non-word   */
+};
+
+typedef struct {
+    uint32_t       flags;
+    const uint8_t *bytes;   /* sanitized internal UTF-8, no escapes */
+    uint32_t       len;
+} BrdFindQuery;
+
+typedef struct {
+    int32_t total;   /* matches in the whole document               */
+    int32_t rank;    /* 1-based index of the returned hit; 0 = none */
+} BrdFindStats;
+
+/* First occurrence of needle in haystack, or NULL. An empty needle yields
+ * hay; a needle longer than the haystack yields NULL. Two-Way
+ * (Crochemore–Perrin) search: O(n) worst case, no allocation. */
+const uint8_t *brd_memmem(const uint8_t *hay, size_t hay_len,
+                          const uint8_t *needle, size_t needle_len);
+
+/* One pass over the document:
+ *   backward == false — the first match starting at or after
+ *                       (from_row, from_col);
+ *   backward == true  — the last match ending at or before
+ *                       (from_row, from_col).
+ * hit (nullable) is left untouched when nothing qualifies. stats
+ * (nullable) always receives the document-wide total and the hit's rank.
+ * Returns false for an invalid/empty query or when nothing qualifies. */
+bool brd_find_search(BrdDoc *doc, const BrdFindQuery *q,
+                     int32_t from_row, uint32_t from_col, bool backward,
+                     BrdFindMatch *hit, BrdFindStats *stats);
+
+/* All matches in document order (malloc'd array, caller frees). Used by
+ * replace-all after confirmation. False on OOM or an invalid query. */
+bool brd_find_collect(BrdDoc *doc, const BrdFindQuery *q,
+                      BrdFindMatch **out_matches, int32_t *out_count);

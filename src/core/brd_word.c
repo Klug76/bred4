@@ -90,6 +90,24 @@ uint32_t brd_word_prev(const uint8_t *t, uint32_t len, uint32_t off)
     return run_start_before(t, len, q, word);
 }
 
+bool brd_word_cluster_is_word(const uint8_t *t, uint32_t len, uint32_t off)
+{
+    uint32_t clen;
+    bool word;
+    if (off >= len) return false;
+    return cluster_class(t, len, off, &clen, &word) && word;
+}
+
+bool brd_word_cluster_is_word_before(const uint8_t *t, uint32_t len,
+                                     uint32_t off)
+{
+    if (off == 0 || off > len) return false;
+    uint32_t q = cluster_start_before(t, off);
+    uint32_t clen;
+    bool word;
+    return cluster_class(t, len, q, &clen, &word) && word;
+}
+
 void brd_word_expand(const uint8_t *t, uint32_t len, uint32_t off,
                      uint32_t *out_start, uint32_t *out_end)
 {

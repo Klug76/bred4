@@ -133,7 +133,7 @@ UTEST(Mru, SerializeParseRoundTrip)
     char *text = brd_mru_serialize(&m, &len);
     ASSERT_TRUE(text != NULL);
     ASSERT_EQ(len, strlen(text));
-    ASSERT_STRNEQ("version=2\n[recent]\n", text, 19);
+    ASSERT_STRNEQ("version=3\n[recent]\n", text, 19);
     ASSERT_TRUE(strstr(text, "%25") != NULL);
 
     BrdMru back;
@@ -169,17 +169,17 @@ UTEST(Mru, ParseTolerance)
                                sizeof bad_version - 1));
     ASSERT_EQ(0u, m.count);
 
-    const char bad_version3[] = "version=3\n[recent]\n";
-    ASSERT_FALSE(brd_mru_parse(&m, bad_version3,
-                               sizeof bad_version3 - 1));
+    const char empty_v3[] = "version=3\n[recent]\n";
+    ASSERT_TRUE(brd_mru_parse(&m, empty_v3, sizeof empty_v3 - 1));
     ASSERT_EQ(0u, m.count);
+    ASSERT_EQ(0, m.find.find_count);
 
     const char no_header[] = "[recent]\n";
     ASSERT_FALSE(brd_mru_parse(&m, no_header, sizeof no_header - 1));
 
     const char mixed[] =
         "; hand-edited\r\n"
-        "version=2\r\n"
+        "version=3\r\n"
         "[future]\r\n"
         "0000000000000005\t1\t2\t3\t4\t5\t-1\tC:\\skipped.txt\r\n"
         "[recent]\r\n"
@@ -267,6 +267,130 @@ UTEST(Mru, NullViewStillOrders)
     ASSERT_EQ(BRD_MRU_ENC_AUTO, m.items[0].encoding);
 
     brd_mru_free(&m);
+}
+
+/* ── find/replace history (settings format v3) ───────────────────────── */
+
+UTEST(Mru, HistPushDedupesAndCaps)
+{
+    BrdHistEntry list[BRD_HIST_CAP];
+    int count = 0;
+    memset(list, 0, sizeof list);
+
+    brd_hist_push(list, &count, (const uint8_t *)"alpha", 5);
+    brd_hist_push(list, &count, (const uint8_t *)"beta", 4);
+    ASSERT_EQ(2, count);
+    ASSERT_EQ(4, (int)list[0].len);
+    ASSERT_TRUE(memcmp(list[0].text, "beta", 4) == 0);
+
+    /* an existing entry moves to the front without duplication */
+    brd_hist_push(list, &count, (const uint8_t *)"alpha", 5);
+    ASSERT_EQ(2, count);
+    ASSERT_TRUE(memcmp(list[0].text, "alpha", 5) == 0);
+
+    char buf[32];
+    for (int i = 0; i < 30; i++) {
+        int n = snprintf(buf, sizeof buf, "p%02d", i);
+        brd_hist_push(list, &count, (const uint8_t *)buf, (uint32_t)n);
+    }
+    ASSERT_EQ(BRD_HIST_CAP, count);
+    ASSERT_TRUE(memcmp(list[0].text, "p29", 3) == 0);
+
+    /* texts beyond the storage cap are not remembered */
+    const uint8_t *first = list[0].text;
+    uint16_t first_len = list[0].len;
+    static uint8_t big[BRD_HIST_TEXT_MAX + 1];
+    memset(big, 'x', sizeof big);
+    brd_hist_push(list, &count, big, (uint32_t)sizeof big);
+    ASSERT_EQ(BRD_HIST_CAP, count);
+    ASSERT_EQ(first_len, list[0].len);
+    ASSERT_TRUE(memcmp(list[0].text, first, first_len) == 0);
+}
+
+UTEST(Mru, FindPrefsRoundTrip)
+{
+    BrdMru m;
+    brd_mru_init(&m);
+    BrdMruEntry v = mk_view(1, 0, 0);
+    ASSERT_TRUE(brd_mru_touch(&m, "C:\\a.txt", &v));
+
+    m.find.flags = 0x0Du;   /* case + wrap + replace row open */
+    static const uint8_t p1[] = {
+        0xC3, 0x9C, 'n', 0xC3, 0xAF, ' ', '%', '2', '5', ' ',
+        0xD0, 0xBF, 0xD1, 0x80, 0xD0, 0xB8,
+    };
+    brd_hist_push(m.find.find, &m.find.find_count, p1,
+                  (uint32_t)sizeof p1);
+    brd_hist_push(m.find.find, &m.find.find_count,
+                  (const uint8_t *)"plain", 5);
+    ASSERT_EQ(2, m.find.find_count);
+    brd_hist_push(m.find.replace, &m.find.replace_count,
+                  (const uint8_t *)"rep\tace", 7);
+
+    size_t len = 0;
+    char *text = brd_mru_serialize(&m, &len);
+    ASSERT_TRUE(text != NULL);
+    ASSERT_TRUE(strstr(text, "version=3") != NULL);
+    ASSERT_TRUE(strstr(text, "[find]") != NULL);
+    ASSERT_TRUE(strstr(text, "[replace]") != NULL);
+
+    BrdMru r;
+    brd_mru_init(&r);
+    ASSERT_TRUE(brd_mru_parse(&r, text, len));
+    free(text);
+
+    ASSERT_EQ(1u, r.count);
+    ASSERT_EQ(0x0Du, r.find.flags);
+    ASSERT_EQ(2, r.find.find_count);
+    /* most recent first: "plain" was pushed after p1 */
+    ASSERT_EQ(5, (int)r.find.find[0].len);
+    ASSERT_TRUE(memcmp(r.find.find[0].text, "plain", 5) == 0);
+    ASSERT_EQ((int)sizeof p1, (int)r.find.find[1].len);
+    ASSERT_TRUE(memcmp(r.find.find[1].text, p1, sizeof p1) == 0);
+    ASSERT_EQ(1, r.find.replace_count);
+    ASSERT_EQ(7, (int)r.find.replace[0].len);
+    ASSERT_TRUE(memcmp(r.find.replace[0].text, "rep\tace", 7) == 0);
+
+    brd_mru_free(&r);
+    brd_mru_free(&m);
+}
+
+UTEST(Mru, Version2Rejected)
+{
+    BrdMru m;
+    brd_mru_init(&m);
+    static const char doc[] =
+        "version=2\n[recent]\n"
+        "0000000000000001\t0\t0\t0\t0\t0\t-1\tC:\\a.txt\n";
+    ASSERT_FALSE(brd_mru_parse(&m, doc, sizeof doc - 1));
+    ASSERT_EQ(0u, m.count);
+    ASSERT_EQ(0, m.find.find_count);
+    brd_mru_free(&m);
+}
+
+UTEST(Mru, MergeFillsFindPrefsOnlyWhenMemoryNeverTouched)
+{
+    BrdMru mem, disk, other;
+    brd_mru_init(&mem);
+    brd_mru_init(&disk);
+    brd_mru_init(&other);
+
+    disk.find.flags = 2;
+    brd_hist_push(disk.find.find, &disk.find.find_count,
+                  (const uint8_t *)"disk", 4);
+    brd_mru_merge(&mem, &disk);
+    ASSERT_EQ(2u, mem.find.flags);
+    ASSERT_EQ(1, mem.find.find_count);
+
+    /* a writer that owns find prefs keeps them */
+    other.find.flags = 5;
+    brd_mru_merge(&mem, &other);
+    ASSERT_EQ(2u, mem.find.flags);
+    ASSERT_EQ(1, mem.find.find_count);
+
+    brd_mru_free(&other);
+    brd_mru_free(&disk);
+    brd_mru_free(&mem);
 }
 
 UTEST_STATE();

@@ -1,5 +1,6 @@
 #pragma once
 #include <stdint.h>
+#include <stdbool.h>
 
 /*
  * brd_word.h — word boundaries for double-click and Ctrl+Left/Right.
@@ -22,3 +23,11 @@ uint32_t brd_word_prev(const uint8_t *text, uint32_t len, uint32_t off);
  * enclosing cluster first); past the end yields {len, len}. */
 void brd_word_expand(const uint8_t *t, uint32_t len, uint32_t off,
                      uint32_t *out_start, uint32_t *out_end);
+
+/* Word-ness of the cluster starting at off (false past the end).
+ * TAB and byte-escape clusters are never words. */
+bool brd_word_cluster_is_word(const uint8_t *t, uint32_t len, uint32_t off);
+
+/* Word-ness of the cluster ending at off (false at 0). */
+bool brd_word_cluster_is_word_before(const uint8_t *t, uint32_t len,
+                                     uint32_t off);

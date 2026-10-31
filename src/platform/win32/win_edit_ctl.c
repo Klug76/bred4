@@ -55,10 +55,24 @@ void win_edit_set_doc(HWND edit, BrdDoc *doc)
     st->anchor_col    = 0;
     st->banchor_row   = 0;
     st->banchor_cell  = 0;
+    st->find_hit_valid = false;
     clamp_scroll(st);
     update_scrollbar(st);
     InvalidateRect(edit, NULL, FALSE);
     SendMessageW(GetParent(edit), BRED4WM_CARET, (WPARAM)edit, 0);
+}
+
+void win_edit_debug_metrics(HWND edit, int *out_cells, int *out_rows)
+{
+    EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
+    if (out_cells) *out_cells = st ? visible_cells(st) : 0;
+    if (out_rows)  *out_rows  = st ? visible_rows(st) : 0;
+}
+
+void win_edit_set_find_open(HWND edit, bool open)
+{
+    EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
+    if (st) st->find_open = open;
 }
 
 void win_edit_set_wrap(HWND edit, bool on)

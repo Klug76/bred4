@@ -350,6 +350,8 @@ bool doc_open_with_recovery(const WCHAR *path, int enc,
 
 /* ── layout ─────────────────────────────────────────────────────────── */
 
+static void toast_relayout(void);
+
 static void layout_children(void)
 {
     RECT rc;
@@ -382,10 +384,11 @@ static void layout_children(void)
     GetWindowRect(g_status, &rs);
     int th = rt.bottom - rt.top;
     int sh = rs.bottom - rs.top;
-    win_toast_layout(g_main, w, th + (h - th - sh));
+    toast_relayout();
     if (!g_panes[0]) return;
     if (!g_split_on) {
         MoveWindow(g_panes[0], 0, th, w, h - th - sh, TRUE);
+        win_find_layout(g_main);
         return;
     }
     /* stacked 50/50 with a thin dpi-scaled divider gap between the panes */
@@ -394,10 +397,13 @@ static void layout_children(void)
     MoveWindow(g_panes[0], 0, th, w, half, TRUE);
     MoveWindow(g_panes[1], 0, th + half + div, w,
                h - th - sh - half - div, TRUE);
+    win_find_layout(g_main);
 }
 
 /* The toast is an owned popup, so it does not follow the main window
- * automatically; WM_MOVE re-anchors it above the status bar. */
+ * automatically; WM_MOVE re-anchors it. Scroll bars are non-client: the
+ * strip stops short of the vertical bar and sits above the horizontal one
+ * so it never hides them. */
 static void toast_relayout(void)
 {
     if (!g_main || !g_toolbar || !g_status) return;
@@ -407,7 +413,11 @@ static void toast_relayout(void)
     GetWindowRect(g_status, &rs);
     int th = rt.bottom - rt.top;
     int sh = rs.bottom - rs.top;
-    win_toast_layout(g_main, rc.right, th + (rc.bottom - th - sh));
+    int vsb = MulDiv(GetSystemMetrics(SM_CXVSCROLL), (int)g_dpi, 96);
+    int hsb = MulDiv(GetSystemMetrics(SM_CYHSCROLL), (int)g_dpi, 96);
+    int w = rc.right - vsb;
+    if (w < MulDiv(80, (int)g_dpi, 96)) w = rc.right;
+    win_toast_layout(g_main, w, th + (rc.bottom - th - sh) - hsb);
 }
 
 /* ── main window ────────────────────────────────────────────────────── */
@@ -496,6 +506,7 @@ static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
 
     case WM_MOVE:
         toast_relayout();
+        win_find_layout(g_main);
         return 0;
 
     case WM_INITMENUPOPUP:
@@ -563,6 +574,18 @@ static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
             if (g_active_pane)
                 win_edit_exec_command(g_active_pane,
                                       BRED4CMD_PREV_UNDECODABLE, false);
+            break;
+        case IDM_SEARCH_FIND:
+            if (g_active_pane) win_find_open(g_active_pane, false);
+            break;
+        case IDM_SEARCH_REPLACE:
+            if (g_active_pane) win_find_open(g_active_pane, true);
+            break;
+        case IDM_SEARCH_FIND_NEXT:
+            if (g_active_pane) win_find_repeat(g_active_pane, false);
+            break;
+        case IDM_SEARCH_FIND_PREV:
+            if (g_active_pane) win_find_repeat(g_active_pane, true);
             break;
         case IDM_VIEW_WRAP: {
             bool on = g_active_pane && win_edit_get_wrap(g_active_pane);
@@ -646,6 +669,7 @@ static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
 
     case BRED4WM_PANE_FOCUSED:
         g_active_pane = (HWND)wp;
+        win_find_set_pane(g_active_pane);
         statusbar_from_pane(g_active_pane);
         view_menu_update_state();
         return 0;
@@ -692,6 +716,15 @@ static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         app_close_request();
         return 0;
 
+    case BRED4WM_ESCAPE:
+        /* bare Esc at the pane level: the open find widget owns the
+         * first level, only then does the window close */
+        if (win_find_is_open())
+            win_find_close();
+        else
+            app_close_request();
+        return 0;
+
     case BRED4WM_TOGGLE_SPLIT:
         g_split_on = !g_split_on;
         if (g_split_on) {
@@ -728,6 +761,7 @@ static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
                      SWP_NOZORDER | SWP_NOACTIVATE);
         g_dpi = dpi;
         panes_set_dpi(dpi);
+        win_find_layout(g_main);
         return 0;
     }
 
@@ -913,6 +947,8 @@ int APIENTRY wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
     g_active_pane = g_panes[0];
     if (g_panes[1])
         ShowWindow(g_panes[1], g_split_on ? SW_SHOWNOACTIVATE : SW_HIDE);
+    if (!win_find_init(g_main, inst))
+        win_log(WIN_LOG_WARN, "startup: find widget unavailable");
     PROF_TMARK("edit (fonts, 2 panes)");
 
     build_menus(inst);
@@ -1057,10 +1093,13 @@ int APIENTRY wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
     while ((got = GetMessageW(&msg, NULL, 0, 0)) > 0) {
         if (g_accel && TranslateAcceleratorW(g_main, g_accel, &msg))
             continue;
+        if (win_find_dialog_message(&msg))
+            continue;
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }
 
+    win_find_destroy();
     app_shutdown();
     if (got < 0) return 1;          /* GetMessage error: msg is undefined */
     return (int)msg.wParam;

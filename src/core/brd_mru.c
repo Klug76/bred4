@@ -4,7 +4,7 @@
 #include <string.h>
 #include <stdio.h>
 
-static const char k_header[] = "version=2\n[recent]\n";
+static const char k_header[] = "version=3\n[recent]\n";
 
 static int is_fold(int c)
 {
@@ -74,10 +74,35 @@ static bool insert_front(BrdMru *m, const BrdMruEntry *e)
     return true;
 }
 
+void brd_hist_push(BrdHistEntry *list, int *count,
+                   const uint8_t *text, uint32_t len)
+{
+    if (!list || !count || !text || len == 0) return;
+    if (len > BRD_HIST_TEXT_MAX) return;
+
+    int at = -1;
+    for (int i = 0; i < *count; i++)
+        if (list[i].len == len && memcmp(list[i].text, text, len) == 0) {
+            at = i;
+            break;
+        }
+    int last;
+    if (at >= 0)
+        last = at;
+    else if (*count < BRD_HIST_CAP)
+        last = (*count)++;
+    else
+        last = BRD_HIST_CAP - 1;
+    for (int i = last; i > 0; i--) list[i] = list[i - 1];
+    list[0].len = (uint16_t)len;
+    memcpy(list[0].text, text, len);
+}
+
 void brd_mru_init(BrdMru *m)
 {
     m->items = NULL;
     m->count = 0;
+    memset(&m->find, 0, sizeof m->find);
 }
 
 void brd_mru_free(BrdMru *m)
@@ -188,9 +213,24 @@ static void normalize(BrdMru *m)
     m->count = kept;
 }
 
+/* The writer owns its find prefs; a disk copy fills them only when the
+ * in-memory side never touched find (a second instance that only saved
+ * the recent list must not wipe the history). */
+static void merge_find_prefs(BrdFindPrefs *dst, const BrdFindPrefs *src)
+{
+    bool dst_empty = dst->find_count == 0 && dst->replace_count == 0
+                  && dst->flags == 0;
+    bool src_has   = src->find_count > 0 || src->replace_count > 0
+                  || src->flags != 0;
+    if (dst_empty && src_has) *dst = *src;
+}
+
 void brd_mru_merge(BrdMru *dst, const BrdMru *src)
 {
-    if (!dst || !src || src->count == 0) return;
+    if (!dst || !src) return;
+
+    merge_find_prefs(&dst->find, &src->find);
+    if (src->count == 0) return;
 
     BrdMruEntry tmp[BRD_MRU_CAP * 2];
     size_t n = 0;
@@ -268,17 +308,23 @@ static void out_put(Out *o, const char *s, size_t n)
     o->p[o->len] = 0;
 }
 
-static void escaped_put(Out *o, const char *s)
+static void escaped_put_n(Out *o, const uint8_t *s, size_t n)
 {
     static const char hex[] = "0123456789ABCDEF";
-    for (const unsigned char *p = (const unsigned char *)s; *p; p++) {
-        if (*p == '%' || *p < 0x20 || *p == 0x7f) {
-            char e[3] = { '%', hex[*p >> 4], hex[*p & 15] };
+    for (size_t i = 0; i < n; i++) {
+        unsigned char c = s[i];
+        if (c == '%' || c < 0x20 || c == 0x7f) {
+            char e[3] = { '%', hex[c >> 4], hex[c & 15] };
             out_put(o, e, 3);
         } else {
-            out_put(o, (const char *)p, 1);
+            out_put(o, (const char *)&s[i], 1);
         }
     }
+}
+
+static void escaped_put(Out *o, const char *s)
+{
+    escaped_put_n(o, (const uint8_t *)s, strlen(s));
 }
 
 char *brd_mru_serialize(const BrdMru *m, size_t *out_len)
@@ -300,6 +346,28 @@ char *brd_mru_serialize(const BrdMru *m, size_t *out_len)
         out_put(&o, num, (size_t)k);
         escaped_put(&o, e->path);
         out_put(&o, "\n", 1);
+    }
+
+    if (m && o.ok) {
+        char num[32];
+        out_put(&o, "[find]\n", 7);
+        int k = snprintf(num, sizeof num, "flags=%u\n",
+                         (unsigned)m->find.flags);
+        if (k <= 0 || (size_t)k >= sizeof num) o.ok = false;
+        else out_put(&o, num, (size_t)k);
+        for (int i = 0; i < m->find.find_count && o.ok; i++) {
+            out_put(&o, "pattern=", 8);
+            escaped_put_n(&o, m->find.find[i].text,
+                          m->find.find[i].len);
+            out_put(&o, "\n", 1);
+        }
+        out_put(&o, "[replace]\n", 10);
+        for (int i = 0; i < m->find.replace_count && o.ok; i++) {
+            out_put(&o, "text=", 5);
+            escaped_put_n(&o, m->find.replace[i].text,
+                          m->find.replace[i].len);
+            out_put(&o, "\n", 1);
+        }
     }
 
     if (!o.ok) {
@@ -427,14 +495,69 @@ static bool parse_record(BrdMru *m, const char *line, size_t len)
     return true;
 }
 
+static bool hist_decode(const char *s, size_t n, BrdHistEntry *out)
+{
+    if (n == 0 || n > BRD_HIST_TEXT_MAX) return false;
+    char *dec = escaped_decode(s, n);
+    if (!dec) return false;
+    size_t dlen = strlen(dec);
+    bool ok = dlen > 0 && dlen <= BRD_HIST_TEXT_MAX;
+    if (ok) {
+        out->len = (uint16_t)dlen;
+        memcpy(out->text, dec, dlen);
+    }
+    free(dec);
+    return ok;
+}
+
+static void parse_find_line(BrdMru *m, const char *line, size_t len)
+{
+    size_t eq = 0;
+    while (eq < len && line[eq] != '=') eq++;
+    if (eq == len) return;
+    const char *val = line + eq + 1;
+    size_t vlen = len - eq - 1;
+
+    if (eq == 5 && memcmp(line, "flags", 5) == 0) {
+        char tmp[16];
+        if (vlen == 0 || vlen >= sizeof tmp) return;
+        memcpy(tmp, val, vlen);
+        tmp[vlen] = 0;
+        char *end = NULL;
+        unsigned long v = strtoul(tmp, &end, 10);
+        if (end == tmp + vlen) m->find.flags = (uint32_t)v;
+        return;
+    }
+    if (eq == 7 && memcmp(line, "pattern", 7) == 0) {
+        if (m->find.find_count >= BRD_HIST_CAP) return;
+        BrdHistEntry e;
+        if (hist_decode(val, vlen, &e))
+            m->find.find[m->find.find_count++] = e;
+    }
+}
+
+static void parse_replace_line(BrdMru *m, const char *line, size_t len)
+{
+    size_t eq = 0;
+    while (eq < len && line[eq] != '=') eq++;
+    if (eq == len) return;
+    if (eq != 4 || memcmp(line, "text", 4) != 0) return;
+    if (m->find.replace_count >= BRD_HIST_CAP) return;
+    BrdHistEntry e;
+    if (hist_decode(line + eq + 1, len - eq - 1, &e))
+        m->find.replace[m->find.replace_count++] = e;
+}
+
 bool brd_mru_parse(BrdMru *m, const char *text, size_t len)
 {
     if (!m) return false;
     brd_mru_clear(m);
+    memset(&m->find, 0, sizeof m->find);
     if (!text || len == 0) return false;
 
+    enum { SEC_NONE, SEC_RECENT, SEC_FIND, SEC_REPLACE };
     bool version_seen = false;
-    bool in_recent = false;
+    int section = SEC_NONE;
     size_t pos = 0;
 
     while (pos < len) {
@@ -448,10 +571,11 @@ bool brd_mru_parse(BrdMru *m, const char *text, size_t len)
         if (line_len == 0 || line[0] == ';' || line[0] == '#') continue;
 
         if (!version_seen) {
-            static const char ver[] = "version=2";
+            static const char ver[] = "version=3";
             if (line_len != sizeof ver - 1
                 || memcmp(line, ver, sizeof ver - 1) != 0) {
                 brd_mru_clear(m);
+                memset(&m->find, 0, sizeof m->find);
                 return false;
             }
             version_seen = true;
@@ -459,21 +583,36 @@ bool brd_mru_parse(BrdMru *m, const char *text, size_t len)
         }
 
         if (line[0] == '[') {
-            static const char recent[] = "[recent]";
-            in_recent = line_len == sizeof recent - 1
-                     && memcmp(line, recent, sizeof recent - 1) == 0;
+            if (line_len == 8 && memcmp(line, "[recent]", 8) == 0)
+                section = SEC_RECENT;
+            else if (line_len == 6 && memcmp(line, "[find]", 6) == 0)
+                section = SEC_FIND;
+            else if (line_len == 9 && memcmp(line, "[replace]", 9) == 0)
+                section = SEC_REPLACE;
+            else
+                section = SEC_NONE;
             continue;
         }
-        if (!in_recent) continue;
+        if (section == SEC_FIND) {
+            parse_find_line(m, line, line_len);
+            continue;
+        }
+        if (section == SEC_REPLACE) {
+            parse_replace_line(m, line, line_len);
+            continue;
+        }
+        if (section != SEC_RECENT) continue;
 
         if (!parse_record(m, line, line_len)) {
             brd_mru_clear(m);
+            memset(&m->find, 0, sizeof m->find);
             return false;
         }
     }
 
     if (!version_seen) {
         brd_mru_clear(m);
+        memset(&m->find, 0, sizeof m->find);
         return false;
     }
     normalize(m);

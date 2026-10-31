@@ -63,6 +63,14 @@ typedef struct {
     BrdDeriv  *deriv;        /* lazy derived caches; NULL until needed */
 } BrdLine;
 
+/* A match span as reported by brd_search and consumed by
+ * brd_doc_replace_matches. Columns are byte offsets. */
+typedef struct {
+    int32_t  row;
+    uint32_t col;
+    uint32_t len;
+} BrdFindMatch;
+
 /* ── BrdEditInfo ───────────────────────────────────────────────────── */
 /*
  * Returned by every editing function so the platform layer can adjust
@@ -85,6 +93,15 @@ typedef struct {
     const int8_t *line_deltas;  /* is_line_prefix: signed delta per row;
                                  * NULL => uniform delta_cols. Valid only
                                  * during the synchronous notify call. */
+    /* Replace-all series: same line count, arbitrary in-line span
+     * replacements. series holds series_count quads of 5 u32 each:
+     * {row, col_before, old_len, new_len, col_after}; rows never move.
+     * col_before/new_len describe the forward direction, col_after the
+     * undo direction. Valid only during the synchronous notify call. */
+    bool is_series;
+    bool series_undo;           /* spans describe the reverse direction */
+    const uint8_t *series;
+    int  series_count;
 } BrdEditInfo;
 
 /* ── BrdDoc ────────────────────────────────────────────────────────── */
@@ -258,6 +275,20 @@ bool brd_doc_insert_block(BrdDoc *doc, int row, uint32_t col,
 bool brd_doc_indent_range(BrdDoc *doc, int r0, int r1, bool outdent,
                           int caret_row, int caret_col,
                           int8_t *deltas, BrdEditInfo *ei);
+
+/* Replace every span of `matches` with `rep` as ONE history entry: one
+ * undo step, one content_version bump, one series notification. Spans
+ * must be sorted, non-overlapping and come from brd_find_collect on this
+ * document; `rep` must be sanitized internal bytes without EOLs (v1
+ * replacement is single-line, so the line count never changes). The caret
+ * parameters describe the pane caret; the returned notification carries
+ * the caret mapped through the series for redo. False (document and
+ * history untouched) on an invalid argument or a failed pre-allocation. */
+bool brd_doc_replace_matches(BrdDoc *doc,
+                             const BrdFindMatch *matches, int32_t count,
+                             const uint8_t *rep, uint32_t rep_len,
+                             int caret_row, int caret_col,
+                             BrdEditInfo *ei);
 
 /* Enter: split line `row` at byte offset `col`. Head keeps [0,col) and
  * gets doc->paste_eol as its terminator; the new line at row+1 holds the

@@ -4,15 +4,19 @@
 #include <stddef.h>
 
 /*
- * brd_mru.h — recent-files list and its text form.
+ * brd_mru.h — recent-files list, find/replace history and their text form.
  *
  * Paths are opaque UTF-8 strings supplied by the platform; this module
  * performs no filesystem access. Entries are ordered most recent first.
- * The format is line-oriented: "version=2", then a [recent] section with
- * one tab-separated record per line (encoding precedes the path; -1 means
- * auto-detect). Numeric BrdEncoding values are part of the format: append
- * new encodings, never reorder the existing ones. Malformed records are
- * dropped individually; a bad header rejects the whole file.
+ * The format is line-oriented: "version=3", then sections [recent],
+ * [find] and [replace]. A [recent] line is a tab-separated record
+ * (encoding precedes the path; -1 means auto-detect). A [find] line is
+ * "flags=<decimal>" or "pattern=<percent-escaped UTF-8>"; a [replace]
+ * line is "text=<percent-escaped UTF-8>". Numeric BrdEncoding values are
+ * part of the format: append new encodings, never reorder the existing
+ * ones. Malformed records are dropped individually; a bad header rejects
+ * the whole file. version=2 files are not read: the list resets once
+ * (the project is not beta).
  */
 
 #define BRD_MRU_CAP 16
@@ -29,10 +33,37 @@ typedef struct {
     int32_t  v_scroll;
 } BrdMruEntry;
 
+/* Find/replace history entries: internal UTF-8 bytes without NUL. Texts
+ * longer than this are not remembered, which keeps the settings file
+ * small (32 entries fit comfortably in the 64-KiB read budget). */
+#define BRD_HIST_CAP 16
+#define BRD_HIST_TEXT_MAX 256
+
+typedef struct {
+    uint16_t len;
+    uint8_t  text[BRD_HIST_TEXT_MAX];
+} BrdHistEntry;
+
+/* Find options, persisted with the history: bit 0 = match case,
+ * bit 1 = whole word, bit 2 = wrap around, bit 3 = replace row open. */
+typedef struct {
+    BrdHistEntry find[BRD_HIST_CAP];
+    int          find_count;
+    BrdHistEntry replace[BRD_HIST_CAP];
+    int          replace_count;
+    uint32_t     flags;
+} BrdFindPrefs;
+
 typedef struct {
     BrdMruEntry *items;
     size_t       count;
+    BrdFindPrefs find;
 } BrdMru;
+
+/* Push text to the front of one history list: exact dedupe, capped, and
+ * texts beyond BRD_HIST_TEXT_MAX are not stored. */
+void brd_hist_push(BrdHistEntry *list, int *count,
+                   const uint8_t *text, uint32_t len);
 
 void brd_mru_init(BrdMru *m);
 void brd_mru_free(BrdMru *m);

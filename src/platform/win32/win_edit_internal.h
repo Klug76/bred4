@@ -92,6 +92,14 @@ typedef struct {
     uint32_t wrap_anchor_row;
     int32_t  wrap_anchor_vrow;          /* v_scroll currently showing it   */
     DWORD   last_dblclk;
+    /* find (M7): per-pane current match and its cached counter. The
+     * pattern, options and history are frame-owned and shared by the
+     * panes; a match survives closing the widget so F3 continues. */
+    bool         find_open;             /* widget open over this pane       */
+    bool         find_hit_valid;
+    BrdFindMatch find_hit;
+    uint32_t     find_hit_version;      /* content_version of the hit       */
+    int32_t      find_total, find_rank; /* cached counter                   */
 } EditState;
 
 /* Functions defined in one win_edit TU and used by another. */
@@ -120,6 +128,7 @@ void goal_sync_layout(EditState *st);
 uint32_t caret_line_len(EditState *st);
 void set_caret(EditState *st, int row, int col, bool update_goal);
 void ensure_caret_visible(EditState *st);
+void ensure_match_visible(EditState *st);
 void restart_blink(EditState *st);
 void log_focus(const char *what, HWND other);
 void caret_changed(EditState *st);

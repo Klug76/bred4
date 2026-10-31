@@ -13,6 +13,7 @@
 #include "win_vmem.h"
 #include "win_dlg_open.h"
 #include "win_dlg_save.h"
+#include "win_find.h"
 #include "core/brd_file.h"
 #include "core/brd_doc.h"
 #include "core/brd_save.h"
@@ -52,6 +53,10 @@ typedef enum {
     IDM_FILE_MRU_LAST  = IDM_FILE_MRU_FIRST + BRD_MRU_CAP - 1,
     IDM_SEARCH_NEXT_UNDECODABLE = 400,
     IDM_SEARCH_PREV_UNDECODABLE,
+    IDM_SEARCH_FIND,
+    IDM_SEARCH_REPLACE,
+    IDM_SEARCH_FIND_NEXT,
+    IDM_SEARCH_FIND_PREV,
     IDM_VIEW_WRAP = 500,
     IDM_VIEW_INVIS,
 } WinMainCmd;
