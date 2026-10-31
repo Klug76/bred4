@@ -7,7 +7,7 @@
  * win_edit.h — the edit pane: child HWND class Bred4EditCtrl.
  *
  * All keyboard commands live in WinEditCmd; the hotkey table in
- * win_edit.c maps (vk, mods) onto them and win_edit_exec_command runs
+ * win_edit_edit.c maps (vk, mods) onto them and win_edit_exec_command runs
  * them — the future menu/accelerator layer (M7) reuses the same enum
  * and executor.
  */

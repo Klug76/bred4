@@ -83,7 +83,10 @@ bred4_warnings_as_errors(bred4_glyphs)
 add_executable(bred4 WIN32
   src/platform/win32/win_main.c
   src/platform/win32/win_session.c
-  src/platform/win32/win_edit.c
+  src/platform/win32/win_edit_view.c
+  src/platform/win32/win_edit_edit.c
+  src/platform/win32/win_edit_input.c
+  src/platform/win32/win_edit_ctl.c
   src/platform/win32/win_file_io.c
   src/platform/win32/win_recovery.c
   src/platform/win32/win_mru.c
@@ -194,7 +197,10 @@ target_compile_definitions(test_render_win32 PRIVATE WIN_LOG_TEST)
 
 # Edit-control integration: real Bred4EditCtrl driven by SendMessage.
 add_executable(test_edit_win32 tests/test_edit_win32.c
-  src/platform/win32/win_edit.c
+  src/platform/win32/win_edit_view.c
+  src/platform/win32/win_edit_edit.c
+  src/platform/win32/win_edit_input.c
+  src/platform/win32/win_edit_ctl.c
   src/platform/win32/win_toast.c
   src/render/win_edit_renderer_d2d.c
   src/wrap/win_d2d_wrap.cpp
@@ -211,7 +217,10 @@ target_compile_definitions(test_edit_win32 PRIVATE WIN_LOG_TEST WIN_TOAST_TEST)
 # Deterministic keyboard matrix: every input over document x selection
 # shapes, undo/redo, hotkey-table equivalence and an invariant sweep.
 add_executable(test_edit_matrix_win32 tests/test_edit_matrix_win32.c
-  src/platform/win32/win_edit.c
+  src/platform/win32/win_edit_view.c
+  src/platform/win32/win_edit_edit.c
+  src/platform/win32/win_edit_input.c
+  src/platform/win32/win_edit_ctl.c
   src/platform/win32/win_toast.c
   src/render/win_edit_renderer_d2d.c
   src/wrap/win_d2d_wrap.cpp
@@ -228,7 +237,10 @@ target_compile_definitions(test_edit_matrix_win32 PRIVATE WIN_LOG_TEST WIN_TOAST
 # Monkey test: random op storm over assets/sample_lang_jp.hx, full-undo 1:1 check.
 add_executable(test_monkey_win32 tests/test_monkey_win32.c
   tests/monkey_common.c
-  src/platform/win32/win_edit.c
+  src/platform/win32/win_edit_view.c
+  src/platform/win32/win_edit_edit.c
+  src/platform/win32/win_edit_input.c
+  src/platform/win32/win_edit_ctl.c
   src/platform/win32/win_toast.c
   src/render/win_edit_renderer_d2d.c
   src/wrap/win_d2d_wrap.cpp
@@ -248,7 +260,10 @@ target_compile_definitions(test_monkey_win32 PRIVATE WIN_LOG_TEST WIN_TOAST_TEST
 # hide/show; same op stream invariants plus cross-pane consistency.
 add_executable(test_monkey_split_win32 tests/test_monkey_split_win32.c
   tests/monkey_common.c
-  src/platform/win32/win_edit.c
+  src/platform/win32/win_edit_view.c
+  src/platform/win32/win_edit_edit.c
+  src/platform/win32/win_edit_input.c
+  src/platform/win32/win_edit_ctl.c
   src/platform/win32/win_toast.c
   src/render/win_edit_renderer_d2d.c
   src/wrap/win_d2d_wrap.cpp

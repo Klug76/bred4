@@ -1,0 +1,141 @@
+#pragma once
+#include <windows.h>
+#include "win_edit.h"
+#include "win_log.h"
+#include "win_toast.h"
+#include "render/win_edit_renderer.h"
+#include "core/brd_grid.h"
+#include "core/brd_cluster.h"
+#include "core/brd_sesc.h"
+#include "core/brd_word.h"
+#include "core/brd_oom.h"
+#include <stdlib.h>
+#include <string.h>
+#include <math.h>
+#include <stdio.h>
+
+/* Shared between the win_edit translation units. */
+
+#define EDIT_WND_CLASS       L"Bred4EditCtrl"
+#define WHEEL_CELLS          3
+#define WHEEL_LINES          3
+#define V_SCROLL_MARGIN_ROWS 3
+#define H_SCROLL_MARGIN_CELLS 4
+/* Word wrap never packs rows tighter than this: an arbitrarily narrow pane
+ * would otherwise turn a mega line into one row per cell (millions of
+ * break points, long measurements). Below the floor the layout keeps this
+ * width and horizontal scrolling comes back (bred3 had the same 16). */
+#define WRAP_MIN_WIDTH_CELLS 16
+#define UNDO_SEAL_MS         1500
+#define SCAN_INTERVAL_MS     15
+#define SCAN_BUDGET_MS       2.0
+#define SCAN_STEP_ROWS       64
+#define AUTOSCROLL_MS        50
+#define AUTOSCROLL_RATE_BASE 20.0   /* rows or cells per second at the edge */
+#define AUTOSCROLL_RATE_MAX  160.0  /* cap, reached after the ramp */
+#define AUTOSCROLL_RAMP_MS   800.0
+
+enum {
+    TIMER_BLINK      = 1,
+    TIMER_UNDO_SEAL  = 2,
+    TIMER_SCAN       = 3,
+    TIMER_AUTOSCROLL = 4,
+};
+
+enum { HKMOD_CTRL = 1, HKMOD_ALT = 2, HKMOD_SHIFT = 4 };
+
+enum {
+    WRAP_SYNC_WIDTH_CHANGED = 1u,
+    WRAP_SYNC_CARET_VISIBLE = 2u,
+};
+
+typedef struct {
+    const EditRendererVtbl *vt;
+    EditRenderer           *renderer;
+    BrdView                 view;
+    BrdWrap                *wrap_layout; /* owned; view.wrap_state borrows */
+    HWND                    self;
+    bool    has_focus;
+    bool    app_active;
+    bool    headless;                   /* no real mouse capture (tests) */
+    bool    preview;                   /* preview pane: no bars/gutter   */
+    bool    preview_saved_crosshair;
+    bool    preview_saved_invisibles;
+    int     pane;                       /* index set by win_main (log)   */
+    int32_t goal_cell;                  /* no-wrap cells; wrap screen col */
+    uint32_t goal_width;                /* wrap width the goal belongs to */
+    int32_t anchor_row, anchor_col;     /* stream anchor, bytes          */
+    int32_t banchor_row, banchor_cell;  /* block anchor corner, cells    */
+    bool    dragging;
+    bool    drag_block;
+    bool    word_drag;
+    POINT   last_cursor;
+    int     autoscroll_dir;
+    double  autoscroll_frac;
+    LARGE_INTEGER autoscroll_last;    /* last drive time (QPC)        */
+    LARGE_INTEGER autoscroll_since;   /* current direction start      */
+    int     autoscroll_dir_x;
+    double  autoscroll_frac_x;
+    LARGE_INTEGER autoscroll_last_x;
+    LARGE_INTEGER autoscroll_since_x;
+    WCHAR   pending_high;               /* WM_CHAR high surrogate        */
+    int     wheel_zoom_acc;
+    int     wheel_lines_acc;
+    int     wheel_cells_acc;
+    bool    wrap_scan_idle;             /* no estimates left to refine     */
+    uint32_t wrap_doc_id;               /* document the layout belongs to  */
+    /* Top visual row pinned across a width reflow: v_scroll indexes rows
+     * the new width invalidated, so it is recomputed from this anchor
+     * while the scan makes the rows above exact. */
+    bool     wrap_anchor;
+    int      wrap_anchor_line;
+    uint32_t wrap_anchor_row;
+    int32_t  wrap_anchor_vrow;          /* v_scroll currently showing it   */
+    DWORD   last_dblclk;
+} EditState;
+
+/* Functions defined in one win_edit TU and used by another. */
+void get_geo(EditState *st, float *cw, float *lh, float *pl, float *pt, float *pr);
+float text_area_x(EditState *st, float x);
+int32_t visible_rows(EditState *st);
+int32_t visible_cells(EditState *st);
+bool wrap_on(EditState *st);
+bool wrap_ensure_layout(EditState *st);
+void wrap_measure_viewport(EditState *st);
+uint32_t wrap_sync_layout(EditState *st);
+uint32_t wrap_caret_cell(EditState *st);
+uint64_t wrap_caret_visual(EditState *st);
+void wrap_anchor_clear(EditState *st);
+void wrap_anchor_reseat(EditState *st);
+void wrap_anchor_apply(EditState *st);
+int32_t max_scroll_h(EditState *st);
+void clamp_scroll(EditState *st);
+void update_scrollbar(EditState *st);
+void scroll_to_rows(EditState *st, int32_t v);
+void scroll_to_cells(EditState *st, int32_t h);
+int col_of_cell(EditState *st, int row, int32_t cell);
+float cell_of_client_x(EditState *st, float client_x);
+void goal_of_caret(EditState *st);
+void goal_sync_layout(EditState *st);
+uint32_t caret_line_len(EditState *st);
+void set_caret(EditState *st, int row, int col, bool update_goal);
+void ensure_caret_visible(EditState *st);
+void restart_blink(EditState *st);
+void log_focus(const char *what, HWND other);
+void caret_changed(EditState *st);
+void finish_caret(EditState *st);
+void drop_block(EditState *st);
+void block_set_active(EditState *st, int row, int32_t cell);
+BrdOpSelSnap sel_snap_of(const EditState *st);
+void restore_sel_state(EditState *st, const BrdOpSelSnap *s);
+void wrap_note_edit(EditState *st, const BrdEditInfo *ei);
+bool exec_hotkey(EditState *st, UINT vk, bool ctrl, bool alt, bool shift);
+void handle_tab(EditState *st, bool shift);
+int line_len_of(EditState *st, int row);
+void type_cp(EditState *st, uint32_t cp);
+void type_enter(EditState *st);
+void edit_exec(EditState *st, WinEditCmd cmd, bool extend);
+const char *pos_suffix(EditState *st, char *buf, size_t cap);
+LRESULT CALLBACK edit_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp);
+void kill_seal(EditState *st);
+

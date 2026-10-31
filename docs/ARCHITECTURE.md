@@ -29,7 +29,8 @@ bred4/
     core/                 # C17, без windows.h: flo_pool, brd_file, brd_doc, brd_gap,
                           # brd_history, brd_mru (список последних файлов), text grid/layout
     platform/win32/       # win_main, win_session (владелец документа и его метаданных),
-                          # win_edit (HWND-класс), win_file_io, win_mru (settings.ini),
+                          # win_edit_ctl/input/edit/view + win_edit_internal.h (панель),
+                          # win_file_io, win_mru (settings.ini),
                           # win_vmem (VirtualAlloc), меню/тулбар/статусбар/диалоги
     render/               # win_edit_renderer.h (vtable), реализация d2d (HwndRenderTarget), gdi-stub
     wrap/                 # win_d2d_wrap.cpp — единственный C++ файл

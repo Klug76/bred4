@@ -51,3 +51,10 @@
 **Тест.** `Edit.WrapToggleNearDocEndKeepsCaretVisible`: 200 строк × 5000 «a», Ctrl+End, тоггл — каретка в вьюпорте сразу и после полного фонового скана. Проверено, что без фикса тест падает (фикс временно откатывался).
 
 **Проверки.** `test_edit_win32` 119/119; полный ctest Debug 31/31 (47.44 s) и ASan 31/31 (67.69 s); `/W4 /WX` чисто. SVN не трогался. Ручная перепроверка автора на sample_lib.xml — за ним.
+## 2026-10-31 — P2 B: разрез `win_edit.c` на четыре TU
+
+**Что.** `win_edit.c` (3760 строк) разрезан механически, без изменения поведения и публичного `win_edit.h`: `win_edit_internal.h` (EditState, макросы/константы, enums, прототипы cross-TU), `win_edit_view.c` (geometry/scroll, wrap-glue, caret/goal, selection, wrap invalidation), `win_edit_edit.c` (delete-selection, after_edit, cross-pane notify, typing/delete, undo/redo, clipboard/paste, movement, block, command execution), `win_edit_input.c` (mouse, timers, `edit_proc`, `window_dpi`), `win_edit_ctl.c` (registration/creation, set_doc, wrap/DPI, public API, debug seams). Границы — прежние секционные комментарии; исходный файл удалён.
+
+**Связи.** 40 функций, вызываемых из соседних TU, переведены из `static` во внешние и объявлены в internal header (плюс `pos_suffix`, `kill_seal`, `edit_proc`); внутренние остались `static`. `WRAP_SYNC_*` перенесён в header (нужен input-обработчику WM_SIZE). CMake: во всех пяти целях (`bred4`, `test_edit_win32`, `test_edit_matrix_win32`, оба monkey) `win_edit.c` заменён списком четырёх TU.
+
+**Проверки.** Debug `/W4 /WX` чисто; `test_edit_win32` 119/119; полный ctest Debug 31/31 (54.36 s) и ASan 31/31 (67.21 s); matrix, оба monkey, render зелёные. Доки: ARCHITECTURE (карта platform), комментарий в `win_edit.h`, `docs/keys.md`. SVN не трогался.
