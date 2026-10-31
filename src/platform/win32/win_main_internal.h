@@ -1,0 +1,139 @@
+#pragma once
+#define _CRT_SECURE_NO_WARNINGS
+#include <windows.h>
+#include <commctrl.h>
+#include <shellapi.h>
+#include "win_edit.h"
+#include "win_file_io.h"
+#include "win_recovery.h"
+#include "win_session.h"
+#include "win_mru.h"
+#include "win_toast.h"
+#include "win_log.h"
+#include "win_vmem.h"
+#include "win_dlg_open.h"
+#include "win_dlg_save.h"
+#include "core/brd_file.h"
+#include "core/brd_doc.h"
+#include "core/brd_save.h"
+#include "core/brd_detect.h"
+#include "core/brd_grid.h"
+#include "core/brd_oom.h"
+#include "core/flo_pool.h"
+#include <stdlib.h>
+#include <stdio.h>
+#include <string.h>
+#include <wchar.h>
+
+#define MAIN_WND_CLASS   L"Bred4MainWnd"
+#define DOC_MARKER_CLASS L"Bred4DocPath"
+#define IDM_ASSET_FIRST  100
+#define IDM_FILE_FIRST   200
+#define APP_VERSION      L"0.1"
+
+typedef enum {
+    IDM_FILE_NEW = IDM_FILE_FIRST,
+    IDM_FILE_OPEN,
+    IDM_FILE_SAVE,
+    IDM_FILE_SAVE_AS,
+    IDM_FILE_EXIT,
+    IDM_RELOAD_FIRST,           /* submenu: AUTO first, then the encodings */
+    IDM_RELOAD_AUTO = IDM_RELOAD_FIRST,
+    IDM_RELOAD_UTF8,
+    IDM_RELOAD_UTF16_LE,
+    IDM_RELOAD_UTF16_BE,
+    IDM_RELOAD_CP1251,
+    IDM_RELOAD_CP866,
+    IDM_RELOAD_KOI8R,
+    IDM_RELOAD_MENU,
+    IDM_FILE_MRU_CLEAR = 300,
+    IDM_FILE_MRU_EMPTY,
+    IDM_FILE_MRU_FIRST = 310,
+    IDM_FILE_MRU_LAST  = IDM_FILE_MRU_FIRST + BRD_MRU_CAP - 1,
+    IDM_SEARCH_NEXT_UNDECODABLE = 400,
+    IDM_SEARCH_PREV_UNDECODABLE,
+    IDM_VIEW_WRAP = 500,
+    IDM_VIEW_INVIS,
+} WinMainCmd;
+
+#ifndef BRED4_ASSETS_DIR
+#define BRED4_ASSETS_DIR L"assets"
+#endif
+
+/* Options are compiled in until a settings UI exists (see PLAN backlog). */
+typedef struct {
+    bool prompt_reload_on_activate;
+} WinOptions;
+
+extern HWND g_toolbar, g_status, g_main;
+extern HWND g_marker;
+extern HWND g_panes[2];
+extern HWND g_active_pane;
+extern bool g_split_on;
+extern UINT g_dpi;
+extern HINSTANCE g_inst;
+extern FloPool *g_pool;
+extern WinSession g_session;
+extern WCHAR **g_asset_paths;
+extern int g_asset_count;
+extern HACCEL g_accel;
+extern WinOptions g_opt;
+extern int g_dlg_depth;
+extern BrdMru g_mru;
+extern bool g_mru_loaded;
+extern HMENU g_recent_menu;
+extern HMENU g_file_menu;
+extern HMENU g_search_menu;
+extern HMENU g_view_menu;
+extern size_t g_mru_cmd_entry[BRD_MRU_CAP];
+extern size_t g_mru_cmd_count;
+extern WCHAR g_recovery_file[MAX_PATH];
+extern BrdView g_pending_view;
+extern bool g_has_pending_view;
+extern WINDOWPLACEMENT g_pending_placement;
+extern bool g_has_pending_placement;
+
+enum {
+    DLG_BTN_RELOAD = 100,
+    DLG_BTN_OVERWRITE,
+    DLG_BTN_RESTORE,
+    DLG_BTN_OPEN_DISK,
+    DLG_BTN_SAVE,
+    DLG_BTN_DISCARD,
+    DLG_BTN_RELOAD_NOW,
+};
+
+/* Functions used across the win_main TUs. */
+void panes_set_doc(BrdDoc *doc);
+void recovery_forget(void);
+double qpc_ms(LARGE_INTEGER from, LARGE_INTEGER to);
+int dlg_buttons(PCWSTR icon, const WCHAR *instruction, const WCHAR *content, const TASKDIALOG_BUTTON *btns, UINT n, int default_id, int cancel_id);
+const WCHAR *file_name_only(const WCHAR *path);
+void doc_ui_refresh(void);
+void apply_pending_placement(void);
+void apply_pending_view(void);
+void recovery_unclaim_tracked(void);
+bool recovery_install(const WCHAR *claim, bool use_placement, WinRecoveryLoadStatus *out_status);
+void recovery_quarantine_claim(const WCHAR *claim, WinRecoveryLoadStatus status);
+void recovery_write_if_dirty(void);
+bool doc_load_enc(const WCHAR *path, int enc);
+bool doc_open_with_recovery(const WCHAR *path, int enc, bool *out_from_recovery, DWORD *out_err);
+bool prompt_save_changes(void);
+void app_close_request(void);
+void doc_new(void);
+bool doc_reload_preserve_view(int enc);
+bool doc_save(void);
+bool save_as_flow(void);
+void reload_as_flow(int enc);
+void build_menus(HINSTANCE inst);
+void file_menu_update_state(void);
+void view_menu_update_state(void);
+void update_status_doc(void);
+void mru_ensure_loaded(void);
+void mru_capture_view(void);
+void mru_touch_current(void);
+void mru_fill_menu(void);
+void mru_open_entry(size_t idx);
+void activate_disk_check(void);
+void recovery_toast(int restored, bool primary_restored, bool child);
+

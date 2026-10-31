@@ -1,0 +1,186 @@
+#include "win_main_internal.h"
+
+void recovery_forget(void)
+{
+    if (!g_recovery_file[0]) return;
+    win_recovery_delete(g_recovery_file);
+    win_log(WIN_LOG_INFO, "recovery: dropped %ls", g_recovery_file);
+    g_recovery_file[0] = 0;
+}
+
+static void clamp_placement(WINDOWPLACEMENT *wp)
+{
+    RECT *r = &wp->rcNormalPosition;
+    if (r->right <= r->left || r->bottom <= r->top) return;
+
+    HMONITOR mon = MonitorFromRect(r, MONITOR_DEFAULTTONULL);
+    if (!mon)
+        mon = MonitorFromPoint((POINT){ 0, 0 }, MONITOR_DEFAULTTOPRIMARY);
+    MONITORINFO mi;
+    memset(&mi, 0, sizeof(mi));
+    mi.cbSize = sizeof(mi);
+    if (!GetMonitorInfoW(mon, &mi)) return;
+
+    const RECT w = mi.rcWork;
+    int width  = r->right - r->left;
+    int height = r->bottom - r->top;
+    if (width > w.right - w.left) width = w.right - w.left;
+    if (height > w.bottom - w.top) height = w.bottom - w.top;
+
+    if (r->left < w.left) r->left = w.left;
+    if (r->top < w.top) r->top = w.top;
+    r->right  = r->left + width;
+    r->bottom = r->top + height;
+    if (r->right > w.right) {
+        r->right = w.right;
+        r->left = r->right - width;
+    }
+    if (r->bottom > w.bottom) {
+        r->bottom = w.bottom;
+        r->top = r->bottom - height;
+    }
+}
+
+void apply_pending_placement(void)
+{
+    if (!g_has_pending_placement) return;
+    g_has_pending_placement = false;
+    clamp_placement(&g_pending_placement);
+    SetWindowPlacement(g_main, &g_pending_placement);
+}
+
+void apply_pending_view(void)
+{
+    if (!g_has_pending_view) return;
+    g_has_pending_view = false;
+    if (!g_active_pane) g_active_pane = g_panes[0];
+    if (!g_active_pane) return;
+    win_edit_restore_view_at_cell(g_active_pane, &g_pending_view,
+                                  g_pending_view.caret_cell);
+    SendMessageW(g_main, BRED4WM_CARET, (WPARAM)g_active_pane, 0);
+}
+
+/* A primary restore keeps its claim until the fan-out is done: the claim
+ * is invisible to the *.brd scan, so the same document cannot be spawned
+ * into a second window. */
+void recovery_unclaim_tracked(void)
+{
+    if (!g_recovery_file[0]) return;
+    WCHAR base[MAX_PATH];
+    if (win_recovery_unclaim(g_recovery_file, base)) {
+        wcsncpy(g_recovery_file, base, MAX_PATH - 1);
+        g_recovery_file[MAX_PATH - 1] = 0;
+        win_log(WIN_LOG_INFO, "recovery: tracking %ls", g_recovery_file);
+    }
+}
+
+/* Replaces the current document with a claimed recovery. use_placement
+ * is true only for startup restores; Open/DnD keeps the window geometry.
+ * The claim stays tracked until the caller finishes its startup work. */
+bool recovery_install(const WCHAR *claim, bool use_placement,
+                             WinRecoveryLoadStatus *out_status)
+{
+    RecoveryInfo info;
+    BrdFile *file = NULL;
+    BrdDoc *doc = win_recovery_load_ex(claim, g_pool, &info, &file,
+                                       out_status);
+    if (!doc) {
+        win_log(WIN_LOG_ERROR, "recovery: load failed: %ls", claim);
+        win_toast_show(L"A recovered document could not be restored.");
+        return false;
+    }
+
+    brd_grid_recompute_max_cells(doc);
+    recovery_forget();
+    win_session_install_recovery(&g_session, file, doc, &info);
+    flo_squeeze(g_pool);
+    panes_set_doc(g_session.doc);
+
+    memset(&g_pending_view, 0, sizeof(g_pending_view));
+    g_pending_view.doc        = g_session.doc;
+    g_pending_view.caret_row  = info.caret_row;
+    g_pending_view.caret_col  = info.caret_col;
+    g_pending_view.caret_cell = info.caret_cell;
+    g_pending_view.h_scroll   = info.h_scroll;
+    g_pending_view.v_scroll   = info.v_scroll;
+    g_has_pending_view = true;
+
+    g_has_pending_placement = false;
+    if (use_placement) {
+        g_pending_placement = info.placement;
+        g_has_pending_placement = true;
+    }
+
+    wcsncpy(g_recovery_file, claim, MAX_PATH - 1);
+    g_recovery_file[MAX_PATH - 1] = 0;
+
+    doc_ui_refresh();
+    win_log(WIN_LOG_INFO, "recovery: restored %ls (%d lines, claim %ls)",
+            info.path[0] ? info.path : L"NoName", g_session.doc->line_count,
+            g_recovery_file);
+    return true;
+}
+
+/* A failed restore must not destroy the snapshot: put the claim back under
+ * its .brd name and move it out of the scan namespace. A pool-budget
+ * refusal is kept as .oversize, any other failure as .bad. */
+void recovery_quarantine_claim(const WCHAR *claim,
+                                      WinRecoveryLoadStatus status)
+{
+    WCHAR file[MAX_PATH];
+    if (!win_recovery_unclaim(claim, file)) {
+        win_recovery_quarantine(claim, L"bad", NULL);
+        return;
+    }
+    win_recovery_quarantine(file,
+        status == WIN_RECOVERY_LOAD_NO_POOL ? L"oversize" : L"bad", NULL);
+}
+
+void recovery_write_if_dirty(void)
+{
+    if (!g_session.doc || !win_session_dirty(&g_session)) {
+        recovery_forget();
+        return;
+    }
+
+    RecoveryInfo info;
+    memset(&info, 0, sizeof(info));
+    win_session_fill_recovery_info(&g_session, &info);
+
+    HWND pane = g_active_pane ? g_active_pane : g_panes[0];
+    if (pane) {
+        BrdView v;
+        memset(&v, 0, sizeof(v));
+        win_edit_get_view(pane, &v);
+        info.caret_row  = v.caret_row;
+        info.caret_col  = v.caret_col;
+        info.caret_cell = v.caret_cell;
+        info.h_scroll   = v.h_scroll;
+        info.v_scroll   = v.v_scroll;
+    }
+    if (g_main) {
+        info.placement.length = (UINT)sizeof(WINDOWPLACEMENT);
+        GetWindowPlacement(g_main, &info.placement);
+    }
+
+    if (!win_recovery_write(g_session.doc, &info, g_recovery_file))
+        win_log(WIN_LOG_ERROR, "recovery: write failed");
+}
+
+/* Restore a minimized window and ask the shell for the foreground.
+ * Returns false when the request was refused. */
+void recovery_toast(int restored, bool primary_restored, bool child)
+{
+    if (child || restored <= 0) return;
+    if (restored == 1 && primary_restored) {
+        if (g_session.meta.path[0])
+            win_toast_show_path(L"Restored unsaved changes: ", g_session.meta.path);
+        else
+            win_toast_show(L"Restored unsaved changes.");
+        return;
+    }
+    WCHAR text[96];
+    swprintf(text, 96, L"Restored %d unsaved document(s).", restored);
+    win_toast_show(text);
+}
+

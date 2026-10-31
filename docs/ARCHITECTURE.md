@@ -28,7 +28,8 @@ bred4/
   src/
     core/                 # C17, без windows.h: flo_pool, brd_file, brd_doc, brd_gap,
                           # brd_history, brd_mru (список последних файлов), text grid/layout
-    platform/win32/       # win_main, win_session (владелец документа и его метаданных),
+    platform/win32/       # win_main (контроллер) + win_main_save/menu/mru/recovery
+                          #   + win_main_internal.h; win_session (владелец документа),
                           # win_edit_ctl/input/edit/view + win_edit_internal.h (панель),
                           # win_file_io, win_mru (settings.ini), win_vmem (VirtualAlloc),
                           # render/ (vtable + d2d-реализация + glyph-policy),

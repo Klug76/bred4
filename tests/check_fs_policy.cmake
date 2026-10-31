@@ -43,7 +43,7 @@ foreach(src IN LISTS platform_sources)
         continue()
       endif()
       # The Debug menu still scans assets at startup; it is removed later.
-      if(name STREQUAL "win_main.c"
+      if((name STREQUAL "win_main.c" OR name STREQUAL "win_main_menu.c")
          AND (api STREQUAL "FindFirstFileW("
               OR api STREQUAL "FindNextFileW("
               OR api STREQUAL "FindClose("))

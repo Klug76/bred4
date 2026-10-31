@@ -1,108 +1,39 @@
-#define _CRT_SECURE_NO_WARNINGS
-#include <windows.h>
-#include <commctrl.h>
-#include <shellapi.h>
-#include "win_edit.h"
-#include "win_file_io.h"
-#include "win_recovery.h"
-#include "win_session.h"
-#include "win_mru.h"
-#include "win_toast.h"
-#include "win_log.h"
-#include "win_vmem.h"
-#include "win_dlg_open.h"
-#include "win_dlg_save.h"
-#include "core/brd_file.h"
-#include "core/brd_doc.h"
-#include "core/brd_save.h"
-#include "core/brd_detect.h"
-#include "core/brd_grid.h"
-#include "core/brd_oom.h"
-#include "core/flo_pool.h"
-#include <stdlib.h>
-#include <stdio.h>
-#include <string.h>
-#include <wchar.h>
+#include "win_main_internal.h"
 
-#define MAIN_WND_CLASS   L"Bred4MainWnd"
-#define DOC_MARKER_CLASS L"Bred4DocPath"
-#define IDM_ASSET_FIRST  100
-#define IDM_FILE_FIRST   200
-#define APP_VERSION      L"0.1"
+/* Application-wide state; declared in win_main_internal.h. */
+HWND       g_toolbar, g_status, g_main;
+HWND       g_marker;
+HWND       g_panes[2];
+HWND       g_active_pane;
+bool       g_split_on;
+UINT       g_dpi = 96;
+HINSTANCE  g_inst;
+FloPool   *g_pool;
+WinSession g_session;
+WCHAR    **g_asset_paths;
+int        g_asset_count;
+HACCEL     g_accel;
+WinOptions g_opt = { .prompt_reload_on_activate = true };
+int        g_dlg_depth;
 
-/* File menu command ids. */
-typedef enum {
-    IDM_FILE_NEW = IDM_FILE_FIRST,
-    IDM_FILE_OPEN,
-    IDM_FILE_SAVE,
-    IDM_FILE_SAVE_AS,
-    IDM_FILE_EXIT,
-    IDM_RELOAD_FIRST,           /* submenu: AUTO first, then the encodings */
-    IDM_RELOAD_AUTO = IDM_RELOAD_FIRST,
-    IDM_RELOAD_UTF8,
-    IDM_RELOAD_UTF16_LE,
-    IDM_RELOAD_UTF16_BE,
-    IDM_RELOAD_CP1251,
-    IDM_RELOAD_CP866,
-    IDM_RELOAD_KOI8R,
-    IDM_RELOAD_MENU,
-    IDM_FILE_MRU_CLEAR = 300,
-    IDM_FILE_MRU_EMPTY,
-    IDM_FILE_MRU_FIRST = 310,
-    IDM_FILE_MRU_LAST  = IDM_FILE_MRU_FIRST + BRD_MRU_CAP - 1,
-    IDM_SEARCH_NEXT_UNDECODABLE = 400,
-    IDM_SEARCH_PREV_UNDECODABLE,
-    IDM_VIEW_WRAP = 500,
-    IDM_VIEW_INVIS,
-} WinMainCmd;
-
-/* Serialization state of the current document lives in WinSession:
- * path/encoding/BOM are not in BrdFile, so a File New document has them. */
-
-#ifndef BRED4_ASSETS_DIR
-#define BRED4_ASSETS_DIR L"assets"
-#endif
-
-static HWND       g_toolbar, g_status, g_main;
-static HWND       g_marker;
-static HWND       g_panes[2];
-static HWND       g_active_pane;
-static bool       g_split_on;
-static UINT       g_dpi = 96;
-static HINSTANCE  g_inst;
-static FloPool   *g_pool;
-static WinSession g_session;
-static WCHAR    **g_asset_paths;
-static int        g_asset_count;
-static HACCEL     g_accel;
-
-/* Options are compiled in until a settings UI exists (see PLAN backlog). */
-typedef struct {
-    bool prompt_reload_on_activate;
-} WinOptions;
-
-static WinOptions g_opt = { .prompt_reload_on_activate = true };
-static int        g_dlg_depth;
-
-static BrdMru     g_mru;
-static bool       g_mru_loaded;
-static HMENU      g_recent_menu;
-static HMENU      g_file_menu;
-static HMENU      g_search_menu;
-static HMENU      g_view_menu;
-static size_t     g_mru_cmd_entry[BRD_MRU_CAP];
-static size_t     g_mru_cmd_count;
-
+BrdMru     g_mru;
+bool       g_mru_loaded;
+HMENU      g_recent_menu;
+HMENU      g_file_menu;
+HMENU      g_search_menu;
+HMENU      g_view_menu;
+size_t     g_mru_cmd_entry[BRD_MRU_CAP];
+size_t     g_mru_cmd_count;
 /* Recovery state: the tracked file is the one this window rewrites at
  * session end; the pending view/placement belong to a just-restored
  * document and are applied once the final geometry exists. */
-static WCHAR      g_recovery_file[MAX_PATH];
-static BrdView    g_pending_view;
-static bool       g_has_pending_view;
-static WINDOWPLACEMENT g_pending_placement;
-static bool       g_has_pending_placement;
+WCHAR      g_recovery_file[MAX_PATH];
+BrdView    g_pending_view;
+bool       g_has_pending_view;
+WINDOWPLACEMENT g_pending_placement;
+bool       g_has_pending_placement;
 
-static void panes_set_doc(BrdDoc *doc)
+void panes_set_doc(BrdDoc *doc)
 {
     for (int i = 0; i < 2; i++)
         if (g_panes[i]) win_edit_set_doc(g_panes[i], doc);
@@ -121,15 +52,7 @@ static int pane_index(HWND pane)
     return -1;
 }
 
-static void recovery_forget(void)
-{
-    if (!g_recovery_file[0]) return;
-    win_recovery_delete(g_recovery_file);
-    win_log(WIN_LOG_INFO, "recovery: dropped %ls", g_recovery_file);
-    g_recovery_file[0] = 0;
-}
-
-static double qpc_ms(LARGE_INTEGER from, LARGE_INTEGER to)
+double qpc_ms(LARGE_INTEGER from, LARGE_INTEGER to)
 {
     LARGE_INTEGER freq;
     QueryPerformanceFrequency(&freq);
@@ -139,25 +62,9 @@ static double qpc_ms(LARGE_INTEGER from, LARGE_INTEGER to)
 
 /* -1 = auto-detect (the ext hint feeds the detector); otherwise an
  * explicit BrdEncoding for a no-BOM file (Reload As). */
-static void update_status_doc(void);
-static bool doc_load_enc(const WCHAR *path, int enc);
-static bool doc_load_enc_err(const WCHAR *path, int enc, DWORD *out_err);
-static void mru_capture_view(void);
-static void mru_touch_current(void);
-
-enum {
-    DLG_BTN_RELOAD = 100,
-    DLG_BTN_OVERWRITE,
-    DLG_BTN_RESTORE,
-    DLG_BTN_OPEN_DISK,
-    DLG_BTN_SAVE,
-    DLG_BTN_DISCARD,
-    DLG_BTN_RELOAD_NOW,
-};
-
 /* Explicit button labels instead of Yes/No; Esc, close and a failed
  * dialog all return cancel_id (a safe no-op for every caller). */
-static int dlg_buttons(PCWSTR icon, const WCHAR *instruction,
+int dlg_buttons(PCWSTR icon, const WCHAR *instruction,
                        const WCHAR *content,
                        const TASKDIALOG_BUTTON *btns, UINT n,
                        int default_id, int cancel_id)
@@ -187,7 +94,7 @@ static int dlg_buttons(PCWSTR icon, const WCHAR *instruction,
     return rc;
 }
 
-static const WCHAR *file_name_only(const WCHAR *path)
+const WCHAR *file_name_only(const WCHAR *path)
 {
     const WCHAR *slash = wcsrchr(path, L'\\');
     const WCHAR *slash2 = wcsrchr(path, L'/');
@@ -231,174 +138,13 @@ static void update_doc_marker(void)
     SetWindowTextW(g_marker, g_session.meta.canon);
 }
 
-static void doc_ui_refresh(void)
+void doc_ui_refresh(void)
 {
     update_title();
     update_status_doc();
     update_doc_marker();
 }
 
-static void clamp_placement(WINDOWPLACEMENT *wp)
-{
-    RECT *r = &wp->rcNormalPosition;
-    if (r->right <= r->left || r->bottom <= r->top) return;
-
-    HMONITOR mon = MonitorFromRect(r, MONITOR_DEFAULTTONULL);
-    if (!mon)
-        mon = MonitorFromPoint((POINT){ 0, 0 }, MONITOR_DEFAULTTOPRIMARY);
-    MONITORINFO mi;
-    memset(&mi, 0, sizeof(mi));
-    mi.cbSize = sizeof(mi);
-    if (!GetMonitorInfoW(mon, &mi)) return;
-
-    const RECT w = mi.rcWork;
-    int width  = r->right - r->left;
-    int height = r->bottom - r->top;
-    if (width > w.right - w.left) width = w.right - w.left;
-    if (height > w.bottom - w.top) height = w.bottom - w.top;
-
-    if (r->left < w.left) r->left = w.left;
-    if (r->top < w.top) r->top = w.top;
-    r->right  = r->left + width;
-    r->bottom = r->top + height;
-    if (r->right > w.right) {
-        r->right = w.right;
-        r->left = r->right - width;
-    }
-    if (r->bottom > w.bottom) {
-        r->bottom = w.bottom;
-        r->top = r->bottom - height;
-    }
-}
-
-static void apply_pending_placement(void)
-{
-    if (!g_has_pending_placement) return;
-    g_has_pending_placement = false;
-    clamp_placement(&g_pending_placement);
-    SetWindowPlacement(g_main, &g_pending_placement);
-}
-
-static void apply_pending_view(void)
-{
-    if (!g_has_pending_view) return;
-    g_has_pending_view = false;
-    if (!g_active_pane) g_active_pane = g_panes[0];
-    if (!g_active_pane) return;
-    win_edit_restore_view_at_cell(g_active_pane, &g_pending_view,
-                                  g_pending_view.caret_cell);
-    SendMessageW(g_main, BRED4WM_CARET, (WPARAM)g_active_pane, 0);
-}
-
-/* A primary restore keeps its claim until the fan-out is done: the claim
- * is invisible to the *.brd scan, so the same document cannot be spawned
- * into a second window. */
-static void recovery_unclaim_tracked(void)
-{
-    if (!g_recovery_file[0]) return;
-    WCHAR base[MAX_PATH];
-    if (win_recovery_unclaim(g_recovery_file, base)) {
-        wcsncpy(g_recovery_file, base, MAX_PATH - 1);
-        g_recovery_file[MAX_PATH - 1] = 0;
-        win_log(WIN_LOG_INFO, "recovery: tracking %ls", g_recovery_file);
-    }
-}
-
-/* Replaces the current document with a claimed recovery. use_placement
- * is true only for startup restores; Open/DnD keeps the window geometry.
- * The claim stays tracked until the caller finishes its startup work. */
-static bool recovery_install(const WCHAR *claim, bool use_placement,
-                             WinRecoveryLoadStatus *out_status)
-{
-    RecoveryInfo info;
-    BrdFile *file = NULL;
-    BrdDoc *doc = win_recovery_load_ex(claim, g_pool, &info, &file,
-                                       out_status);
-    if (!doc) {
-        win_log(WIN_LOG_ERROR, "recovery: load failed: %ls", claim);
-        win_toast_show(L"A recovered document could not be restored.");
-        return false;
-    }
-
-    brd_grid_recompute_max_cells(doc);
-    recovery_forget();
-    win_session_install_recovery(&g_session, file, doc, &info);
-    flo_squeeze(g_pool);
-    panes_set_doc(g_session.doc);
-
-    memset(&g_pending_view, 0, sizeof(g_pending_view));
-    g_pending_view.doc        = g_session.doc;
-    g_pending_view.caret_row  = info.caret_row;
-    g_pending_view.caret_col  = info.caret_col;
-    g_pending_view.caret_cell = info.caret_cell;
-    g_pending_view.h_scroll   = info.h_scroll;
-    g_pending_view.v_scroll   = info.v_scroll;
-    g_has_pending_view = true;
-
-    g_has_pending_placement = false;
-    if (use_placement) {
-        g_pending_placement = info.placement;
-        g_has_pending_placement = true;
-    }
-
-    wcsncpy(g_recovery_file, claim, MAX_PATH - 1);
-    g_recovery_file[MAX_PATH - 1] = 0;
-
-    doc_ui_refresh();
-    win_log(WIN_LOG_INFO, "recovery: restored %ls (%d lines, claim %ls)",
-            info.path[0] ? info.path : L"NoName", g_session.doc->line_count,
-            g_recovery_file);
-    return true;
-}
-
-/* A failed restore must not destroy the snapshot: put the claim back under
- * its .brd name and move it out of the scan namespace. A pool-budget
- * refusal is kept as .oversize, any other failure as .bad. */
-static void recovery_quarantine_claim(const WCHAR *claim,
-                                      WinRecoveryLoadStatus status)
-{
-    WCHAR file[MAX_PATH];
-    if (!win_recovery_unclaim(claim, file)) {
-        win_recovery_quarantine(claim, L"bad", NULL);
-        return;
-    }
-    win_recovery_quarantine(file,
-        status == WIN_RECOVERY_LOAD_NO_POOL ? L"oversize" : L"bad", NULL);
-}
-
-static void recovery_write_if_dirty(void)
-{
-    if (!g_session.doc || !win_session_dirty(&g_session)) {
-        recovery_forget();
-        return;
-    }
-
-    RecoveryInfo info;
-    memset(&info, 0, sizeof(info));
-    win_session_fill_recovery_info(&g_session, &info);
-
-    HWND pane = g_active_pane ? g_active_pane : g_panes[0];
-    if (pane) {
-        BrdView v;
-        memset(&v, 0, sizeof(v));
-        win_edit_get_view(pane, &v);
-        info.caret_row  = v.caret_row;
-        info.caret_col  = v.caret_col;
-        info.caret_cell = v.caret_cell;
-        info.h_scroll   = v.h_scroll;
-        info.v_scroll   = v.v_scroll;
-    }
-    if (g_main) {
-        info.placement.length = (UINT)sizeof(WINDOWPLACEMENT);
-        GetWindowPlacement(g_main, &info.placement);
-    }
-
-    if (!win_recovery_write(g_session.doc, &info, g_recovery_file))
-        win_log(WIN_LOG_ERROR, "recovery: write failed");
-}
-
-/* Restore a minimized window and ask the shell for the foreground.
- * Returns false when the request was refused. */
 static bool main_bring_to_front(HWND h)
 {
     if (IsIconic(h)) ShowWindowAsync(h, SW_RESTORE);
@@ -537,7 +283,7 @@ static bool doc_load_enc_err(const WCHAR *path, int enc, DWORD *out_err)
     return true;
 }
 
-static bool doc_load_enc(const WCHAR *path, int enc)
+bool doc_load_enc(const WCHAR *path, int enc)
 {
     return doc_load_enc_err(path, enc, NULL);
 }
@@ -545,7 +291,7 @@ static bool doc_load_enc(const WCHAR *path, int enc)
 /* Open/DnD: a recovery for the chosen path wins over the disk copy when
  * its base stat still matches; a changed file asks first. Debug assets,
  * Reload As and mtime reloads never come here. */
-static bool doc_open_with_recovery(const WCHAR *path, int enc,
+bool doc_open_with_recovery(const WCHAR *path, int enc,
                                    bool *out_from_recovery, DWORD *out_err)
 {
     if (out_from_recovery) *out_from_recovery = false;
@@ -598,411 +344,6 @@ static bool doc_open_with_recovery(const WCHAR *path, int enc,
     }
     recovery_quarantine_claim(claim, status);
     return doc_load_enc_err(path, enc, out_err);
-}
-
-/* ── save / new / reload ────────────────────────────────────────────── */
-
-static bool save_as_flow(void);
-static bool doc_save(void);
-
-/* the single dirty prompt: Save / Don't save / Cancel. Only paths that
- * replace or close the document reach it. */
-static bool prompt_save_changes(void)
-{
-    if (!win_session_dirty(&g_session)) return true;
-    const WCHAR *name = g_session.meta.path[0] ? file_name_only(g_session.meta.path)
-                                       : L"NoName";
-    WCHAR text[600];
-    swprintf(text, 600, L"Do you want to save changes to %ls?", name);
-    static const TASKDIALOG_BUTTON btns[] = {
-        { DLG_BTN_SAVE, L"Save" },
-        { DLG_BTN_DISCARD, L"Don't Save" },
-        { IDCANCEL, L"Cancel" },
-    };
-    int rc = dlg_buttons(TD_WARNING_ICON, text, NULL,
-                         btns, (UINT)ARRAYSIZE(btns),
-                         DLG_BTN_SAVE, IDCANCEL);
-    if (rc == DLG_BTN_DISCARD) return true;
-    if (rc == IDCANCEL) return false;
-    return doc_save();
-}
-
-/* Every close entry funnels here; WM_CLOSE owns the unsaved prompt. */
-static void app_close_request(void)
-{
-    PostMessageW(g_main, WM_CLOSE, 0, 0);
-}
-
-static void doc_new(void)
-{
-    mru_capture_view();
-
-    /* create first: on failure the current document, panes and recovery
-     * tracker stay untouched (they used to be freed before this call) */
-    BrdDoc *nd = brd_doc_new(g_pool);
-    if (!nd) {
-        win_log(WIN_LOG_ERROR, "new doc: create failed");
-        win_toast_show(L"Cannot create a new document: out of memory.");
-        return;
-    }
-
-    recovery_forget();
-    win_session_install_new(&g_session, nd);
-    flo_squeeze(g_pool);
-    panes_set_doc(g_session.doc);
-    doc_ui_refresh();
-    win_log(WIN_LOG_INFO, "new doc: UTF-8, no BOM, CRLF");
-}
-
-/* Reload the current path keeping the caret/scroll of each visible pane. */
-static bool doc_reload_preserve_view(int enc)
-{
-    BrdView snap[2];
-    int32_t snap_cell[2] = { 0, 0 };
-    bool snap_ok[2] = { false, false };
-    for (int i = 0; i < 2; i++) {
-        if (!g_panes[i]) continue;
-        if (i == 1 && !g_split_on) continue;
-        win_edit_get_view(g_panes[i], &snap[i]);
-        if (g_session.doc && snap[i].caret_col >= 0)
-            snap_cell[i] = (int32_t)brd_grid_cell_of_col(
-                g_session.doc, snap[i].caret_row, (uint32_t)snap[i].caret_col);
-        snap_ok[i] = true;
-    }
-
-    if (!doc_load_enc(g_session.meta.path, enc)) return false;
-    for (int i = 0; i < 2; i++)
-        if (snap_ok[i])
-            win_edit_restore_view_at_cell(g_panes[i], &snap[i], snap_cell[i]);
-    if (g_active_pane)
-        SendMessageW(g_main, BRED4WM_CARET, (WPARAM)g_active_pane, 0);
-    return true;
-}
-
-static void disk_changed_reload(void)
-{
-    doc_reload_preserve_view((int)g_session.meta.encoding);
-}
-
-/* soft warnings for the ext table; toasts, never blocking */
-static void save_ext_warnings(const WCHAR *path, BrdEncoding enc, bool bom)
-{
-    BrdEncHint hint = win_dlg_ext_hint(path);
-    if (hint == BRD_HINT_UTF8 && enc != BRD_ENC_UTF8) {
-        win_toast_show(L"Saved under a different encoding than the type "
-                       L"expects (UTF-8).");
-    }
-    if (hint == BRD_HINT_UTF8 && enc == BRD_ENC_UTF8 && bom) {
-        win_toast_show(L"BOM is unusual for this file type.");
-    }
-    if (hint == BRD_HINT_CP866 && enc != BRD_ENC_CP866) {
-        win_toast_show(L"Saved under a different encoding than the type "
-                       L"expects (OEM-866).");
-    }
-}
-
-/* Serialize, write and commit the document metadata for one save
- * operation (both Ctrl+S and Save As converge here). Toasts on failure
- * and on unrepresentable characters. */
-static bool write_and_commit_meta(const WCHAR *path, BrdEncoding enc,
-                                  BrdEol eol, bool bom, const char *what)
-{
-    LARGE_INTEGER t0;
-    QueryPerformanceCounter(&t0);
-    BrdSaveOpts o = { enc, eol, bom };
-    size_t len = 0;
-    BrdSaveStats st = { .unrepr_row0 = -1 };
-    uint8_t *bytes = g_session.doc ? brd_doc_serialize(g_session.doc, &o, &len, &st) : NULL;
-    if (!bytes) {
-        /* OOM already went through brd_oom_report; the toast is the user's
-         * only signal for any serialize failure */
-        win_log(WIN_LOG_ERROR, "%s: serialize failed: %ls", what, path);
-        win_toast_show_path(L"Save failed: ", path);
-        return false;
-    }
-    bool ok = win_file_write_atomic(path, bytes, len);
-    free(bytes);
-    if (!ok) {
-        win_log(WIN_LOG_ERROR, "%s failed: %ls", what, path);
-        win_toast_show_path(L"Write failed: ", path);
-        return false;
-    }
-    LARGE_INTEGER t1;
-    QueryPerformanceCounter(&t1);
-
-    win_session_save_committed(&g_session, path, enc, bom, eol);
-    recovery_forget();
-    doc_ui_refresh();
-    mru_touch_current();
-    save_ext_warnings(g_session.meta.path, enc, bom);
-    win_log(WIN_LOG_INFO,
-            "%s %ls: %Iu bytes, enc %d, eol %d, bom %d, %.1f ms",
-            what, g_session.meta.path, len, (int)enc, (int)eol, (int)bom,
-            qpc_ms(t0, t1));
-    if (st.unrepr_count > 0 || st.escape_count > 0) {
-        WCHAR nm[24];
-        win_dlg_enc_name_w(enc, nm, ARRAYSIZE(nm));
-        if (st.unrepr_count > 0) {
-            WCHAR t[160];
-            swprintf(t, 160, L"%d character(s) do not exist in %ls and were "
-                     L"saved as '?'.", st.unrepr_count, nm);
-            win_toast_show(t);
-        }
-        if (st.escape_count > 0) {
-            WCHAR t[160];
-            swprintf(t, 160, L"%d undecodable byte(s) from the original "
-                     L"encoding were saved as '?' in %ls.",
-                     st.escape_count, nm);
-            win_toast_show(t);
-        }
-    }
-    if (st.odd_tail_shifted) {
-        win_toast_show(L"The saved file has an undecodable byte inside a "
-                       L"UTF-16 unit; the text after it will change when "
-                       L"reopened.");
-    }
-    return true;
-}
-
-static bool doc_save(void)
-{
-    if (!g_session.meta.path[0]) return save_as_flow();
-
-    /* mtime conflict: the user decides with an explicit dialog */
-    WinFileStat cur = win_file_stat(g_session.meta.path);
-    if (!win_session_disk_matches(&g_session, &cur)) {
-        static const TASKDIALOG_BUTTON btns[] = {
-            { DLG_BTN_RELOAD, L"Reload from Disk" },
-            { DLG_BTN_OVERWRITE, L"Save Over" },
-            { IDCANCEL, L"Cancel" },
-        };
-        int rc = dlg_buttons(TD_WARNING_ICON,
-                             L"The file has changed on disk.",
-                             L"Choose which copy to keep.",
-                             btns, (UINT)ARRAYSIZE(btns), IDCANCEL, IDCANCEL);
-        if (rc == DLG_BTN_RELOAD) {
-            disk_changed_reload();
-            return false;    /* the save itself is abandoned */
-        }
-        if (rc != DLG_BTN_OVERWRITE) return false;
-        /* DLG_BTN_OVERWRITE: overwrite the newer file as the user asked */
-    }
-
-    return write_and_commit_meta(g_session.meta.path, g_session.meta.encoding,
-                                 g_session.meta.eol_policy, g_session.meta.bom, "saved");
-}
-
-static bool save_as_flow(void)
-{
-    WCHAR path[MAX_PATH] = L"";
-    if (g_session.meta.path[0]) {
-        wcsncpy(path, g_session.meta.path, MAX_PATH - 1);
-        path[MAX_PATH - 1] = 0;
-    }
-
-    BrdEncoding old_enc = g_session.meta.encoding;
-    win_dlg_save_context(old_enc, g_session.meta.bom);
-    win_log(WIN_LOG_DEBUG, "save-as: opening dialog (cur enc %d)",
-            (int)old_enc);
-    BrdEncoding enc = old_enc;
-    BrdEol eol = BRD_EOL_NONE;
-    bool bom = g_session.meta.bom;
-    if (!win_dlg_save_as(g_main, path, &enc, &eol, &bom)) return false;
-
-    return write_and_commit_meta(path, enc, eol, bom, "save-as");
-}
-
-/* Reload As: reload the same path under an explicit encoding (or auto),
- * dirty prompt first, caret/scroll position restored */
-static void reload_as_flow(int enc)
-{
-    if (!g_session.meta.path[0]) return;
-    if (!prompt_save_changes()) return;
-    if (!doc_reload_preserve_view(enc)) return;
-    win_log(WIN_LOG_INFO, "reload-as: %ls enc %d", g_session.meta.path, enc);
-}
-
-/* ── menus and accelerators ─────────────────────────────────────────── */
-
-static void append_asset(const WCHAR *dir, const WIN32_FIND_DATAW *fd)
-{
-    WCHAR **paths = (WCHAR **)realloc(
-        g_asset_paths, (size_t)(g_asset_count + 1) * sizeof(WCHAR *));
-    if (!paths) return;
-    g_asset_paths = paths;
-
-    size_t n = wcslen(dir) + wcslen(fd->cFileName) + 2;
-    WCHAR *full = (WCHAR *)malloc(n * sizeof(WCHAR));
-    if (!full) return;
-    wcscpy(full, dir);
-    wcscat(full, L"\\");
-    wcscat(full, fd->cFileName);
-    g_asset_paths[g_asset_count++] = full;
-}
-
-static void build_menus(HINSTANCE inst)
-{
-    HMENU bar = CreateMenu();
-
-    /* File */
-    HMENU file = CreatePopupMenu();
-    g_file_menu = file;
-    AppendMenuW(file, MF_STRING, IDM_FILE_NEW, L"&New\tCtrl+N");
-    AppendMenuW(file, MF_STRING, IDM_FILE_OPEN, L"&Open...\tCtrl+O");
-    g_recent_menu = CreatePopupMenu();
-    AppendMenuW(file, MF_POPUP, (UINT_PTR)g_recent_menu, L"Open &Recent");
-    AppendMenuW(file, MF_SEPARATOR, 0, NULL);
-    HMENU sub = CreatePopupMenu();
-    AppendMenuW(sub, MF_STRING, IDM_RELOAD_AUTO,
-                L"Auto-detect");
-    AppendMenuW(sub, MF_STRING, IDM_RELOAD_UTF8,
-                L"UTF-8");
-    AppendMenuW(sub, MF_STRING, IDM_RELOAD_UTF16_LE,
-                L"UTF-16 LE");
-    AppendMenuW(sub, MF_STRING, IDM_RELOAD_UTF16_BE,
-                L"UTF-16 BE");
-    AppendMenuW(sub, MF_STRING, IDM_RELOAD_CP1251,
-                L"windows-1251");
-    AppendMenuW(sub, MF_STRING, IDM_RELOAD_CP866,
-                L"OEM-866");
-    AppendMenuW(sub, MF_STRING, IDM_RELOAD_KOI8R,
-                L"KOI8-R");
-    AppendMenuW(file, MF_POPUP, (UINT_PTR)sub, L"Reload As");
-    MENUITEMINFO mii;
-    memset(&mii, 0, sizeof mii);
-    mii.cbSize = (UINT)sizeof mii;
-    mii.fMask  = MIIM_ID;
-    mii.wID    = IDM_RELOAD_MENU;
-    SetMenuItemInfoW(file, (UINT)GetMenuItemCount(file) - 1, TRUE, &mii);
-    AppendMenuW(file, MF_SEPARATOR, 0, NULL);
-    AppendMenuW(file, MF_STRING, IDM_FILE_SAVE, L"&Save\tCtrl+S");
-    AppendMenuW(file, MF_STRING, IDM_FILE_SAVE_AS,
-                L"Save &As...\tCtrl+Shift+S");
-    AppendMenuW(file, MF_SEPARATOR, 0, NULL);
-    AppendMenuW(file, MF_STRING, IDM_FILE_EXIT, L"E&xit");
-    AppendMenuW(bar, MF_POPUP, (UINT_PTR)(HMENU)file, L"&File");
-
-    /* View: window-wide display options; the rest of the menu arrives
-     * with M7 */
-    HMENU view = CreatePopupMenu();
-    g_view_menu = view;
-    AppendMenuW(view, MF_STRING, IDM_VIEW_WRAP, L"&Word Wrap\tAlt+Z");
-    AppendMenuW(view, MF_STRING, IDM_VIEW_INVIS,
-                L"Show &Invisibles\tCtrl+8");
-    AppendMenuW(bar, MF_POPUP, (UINT_PTR)view, L"&View");
-
-    /* Search: Find/Replace land here later; the two diagnostics entries
-     * stay flat and have no accelerators (F3 is reserved for Find). */
-    HMENU search = CreatePopupMenu();
-    g_search_menu = search;
-    AppendMenuW(search, MF_STRING, IDM_SEARCH_NEXT_UNDECODABLE,
-                L"&Next Undecodable Byte");
-    AppendMenuW(search, MF_STRING, IDM_SEARCH_PREV_UNDECODABLE,
-                L"&Previous Undecodable Byte");
-    AppendMenuW(bar, MF_POPUP, (UINT_PTR)search, L"&Search");
-
-    /* Debug menu: every file under the assets directory, capped by the
-     * command id range reserved for it */
-    HMENU dbg = CreatePopupMenu();
-    WCHAR pattern[MAX_PATH];
-    wcscpy(pattern, BRED4_ASSETS_DIR);
-    wcscat(pattern, L"\\*");
-
-    WIN32_FIND_DATAW fd;
-    HANDLE h = FindFirstFileW(pattern, &fd);
-    if (h != INVALID_HANDLE_VALUE) {
-        do {
-            if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
-            if (g_asset_count >= IDM_FILE_FIRST - IDM_ASSET_FIRST) {
-                static bool warned;
-                if (!warned) {
-                    warned = true;
-                    win_log(WIN_LOG_ERROR,
-                            "debug menu full: %ls skipped", fd.cFileName);
-                }
-                continue;
-            }
-            append_asset(BRED4_ASSETS_DIR, &fd);
-            AppendMenuW(dbg, MF_STRING,
-                        IDM_ASSET_FIRST + g_asset_count - 1,
-                        fd.cFileName);
-        } while (FindNextFileW(h, &fd));
-        FindClose(h);
-    }
-    AppendMenuW(bar, MF_POPUP, (UINT_PTR)(HMENU)dbg, L"&Debug");
-    SetMenu(g_main, bar);
-
-    ACCEL acc[] = {
-        { FVIRTKEY | FCONTROL,          'N', IDM_FILE_NEW },
-        { FVIRTKEY | FCONTROL,          'O', IDM_FILE_OPEN },
-        { FVIRTKEY | FCONTROL,          'S', IDM_FILE_SAVE },
-        { FVIRTKEY | FCONTROL | FSHIFT, 'S', IDM_FILE_SAVE_AS },
-    };
-    g_accel = CreateAcceleratorTableW(acc, 4);
-    (void)inst;
-}
-
-static void file_menu_update_state(void)
-{
-    if (!g_file_menu) return;
-    EnableMenuItem(g_file_menu, IDM_FILE_SAVE, MF_BYCOMMAND
-                   | (win_session_dirty(&g_session) ? MF_ENABLED : MF_GRAYED));
-    EnableMenuItem(g_file_menu, IDM_RELOAD_MENU, MF_BYCOMMAND
-                   | (g_session.meta.path[0] ? MF_ENABLED : MF_GRAYED));
-}
-
-/* Both display flags are window-wide: any pane reports the same state. */
-static void view_menu_update_state(void)
-{
-    if (!g_view_menu) return;
-    bool wrap = g_active_pane && win_edit_get_wrap(g_active_pane);
-    CheckMenuItem(g_view_menu, IDM_VIEW_WRAP,
-                  MF_BYCOMMAND | (wrap ? MF_CHECKED : MF_UNCHECKED));
-    bool invis = g_active_pane && win_edit_get_invisibles(g_active_pane);
-    CheckMenuItem(g_view_menu, IDM_VIEW_INVIS,
-                  MF_BYCOMMAND | (invis ? MF_CHECKED : MF_UNCHECKED));
-}
-
-/* document EOL line for the status bar (wide-name table: brd_eol_name
- * is a core UTF-8 helper, unusable in %ls formatting) */
-static const WCHAR *w_eol_name(BrdEol e)
-{
-    switch (e) {
-    case BRD_EOL_LF:   return L"LF";
-    case BRD_EOL_CR:   return L"CR";
-    case BRD_EOL_CRLF: return L"CRLF";
-    default:           return L"CRLF";
-    }
-}
-
-static const WCHAR *doc_eol_summary(void)
-{
-    if (!g_session.doc) return L"CRLF";
-    return g_session.doc->is_mixed_eol ? L"Mixed"
-                               : w_eol_name(g_session.doc->paste_eol);
-}
-
-static void update_status_doc(void)
-{
-    if (!g_status) return;
-    /* part 2: encoding [+BOM], part 3: EOL, part 4: load diagnostics */
-    WCHAR enc[40];
-    WCHAR nm[24];
-    win_dlg_enc_name_w(g_session.meta.encoding, nm, ARRAYSIZE(nm));
-    swprintf(enc, 40, L"%ls%ls", nm, g_session.meta.bom ? L", BOM" : L"");
-    SendMessageW(g_status, SB_SETTEXTW, 2, (LPARAM)enc);
-    SendMessageW(g_status, SB_SETTEXTW, 3, (LPARAM)doc_eol_summary());
-
-    WCHAR diag[32] = L"";
-    if (g_session.doc && g_session.doc->escape_count) {
-        swprintf(diag, ARRAYSIZE(diag), L"\u00D7%u", g_session.doc->escape_count);
-    }
-    if (g_session.file && g_session.file->is_binary) {
-        size_t used = wcslen(diag);
-        wcsncat(diag, used ? L" bin" : L"bin",
-                ARRAYSIZE(diag) - used - 1);
-    }
-    SendMessageW(g_status, SB_SETTEXTW, 4, (LPARAM)diag);
 }
 
 /* ── layout ─────────────────────────────────────────────────────────── */
@@ -1142,166 +483,6 @@ static void open_flow(void)
     mru_capture_view();
     if (doc_open_with_recovery(path, enc, NULL, NULL))
         mru_touch_current();
-}
-
-/* ── MRU ────────────────────────────────────────────────────────────── */
-
-static void mru_ensure_loaded(void)
-{
-    if (g_mru_loaded) return;
-    g_mru_loaded = true;
-    win_mru_load(&g_mru);
-}
-
-static bool mru_current_view(BrdView *out)
-{
-    HWND pane = g_active_pane ? g_active_pane : g_panes[0];
-    if (!pane || !g_session.doc) return false;
-    win_edit_get_view(pane, out);
-    return out->doc == g_session.doc;
-}
-
-static void mru_capture_view(void)
-{
-    if (!g_session.meta.path[0] || !g_session.doc) return;
-    BrdView v;
-    if (!mru_current_view(&v)) return;
-    mru_ensure_loaded();
-    if (win_mru_capture_entry(&g_mru, g_session.meta.path, &v,
-                              win_session_mru_encoding(&g_session)))
-        win_mru_save(&g_mru);
-}
-
-static void mru_touch_current(void)
-{
-    if (!g_session.meta.path[0]) return;
-    mru_ensure_loaded();
-    BrdView v;
-    bool has_view = mru_current_view(&v);
-    if (!win_mru_touch(&g_mru, g_session.meta.path, has_view ? &v : NULL,
-                       win_session_mru_encoding(&g_session)))
-        return;
-    win_mru_save(&g_mru);
-}
-
-static void mru_fill_menu(void)
-{
-    while (GetMenuItemCount(g_recent_menu) > 0)
-        DeleteMenu(g_recent_menu, 0, MF_BYPOSITION);
-    g_mru_cmd_count = 0;
-
-    mru_ensure_loaded();
-
-    for (size_t i = 0; i < g_mru.count; i++) {
-        WCHAR path[MAX_PATH], brief[MAX_PATH], text[MAX_PATH + 16];
-        if (!win_mru_path_to_wide(g_mru.items[i].path, path)) continue;
-        win_mru_brief_path(path, brief);
-        WCHAR label[2];
-        label[0] = i < 10 ? (WCHAR)(L'0' + i) : (WCHAR)(L'a' + (i - 10));
-        label[1] = 0;
-        int k = swprintf(text, MAX_PATH + 16, L"%ls  %ls", label, brief);
-        if (k <= 0 || k >= MAX_PATH + 16) continue;
-        UINT id = IDM_FILE_MRU_FIRST + (UINT)g_mru_cmd_count;
-        AppendMenuW(g_recent_menu, MF_STRING, id, text);
-        g_mru_cmd_entry[g_mru_cmd_count++] = i;
-    }
-
-    if (g_mru_cmd_count == 0)
-        AppendMenuW(g_recent_menu, MF_STRING | MF_GRAYED,
-                    IDM_FILE_MRU_EMPTY, L"(empty)");
-    AppendMenuW(g_recent_menu, MF_SEPARATOR, 0, NULL);
-    AppendMenuW(g_recent_menu,
-                MF_STRING | (g_mru_cmd_count ? 0 : MF_GRAYED),
-                IDM_FILE_MRU_CLEAR, L"Clear List");
-}
-
-static void mru_open_entry(size_t idx)
-{
-    if (idx >= g_mru.count || !g_mru.items[idx].path) return;
-
-    BrdMruEntry e = g_mru.items[idx];
-    int open_enc = e.encoding == BRD_MRU_ENC_AUTO
-                 ? BRD_DET_AUTO : (int)e.encoding;
-    if (open_enc != BRD_DET_AUTO
-        && (open_enc < 0 || open_enc > (int)BRD_ENC_KOI8_R))
-        open_enc = BRD_DET_AUTO;
-    size_t n = strlen(e.path) + 1;
-    char *want = (char *)malloc(n);
-    if (!want) return;
-    memcpy(want, e.path, n);
-
-    WCHAR path[MAX_PATH];
-    bool converted = win_mru_path_to_wide(want, path);
-    if (!converted || !prompt_save_changes()) {
-        free(want);
-        return;
-    }
-
-    mru_capture_view();
-
-    bool from_recovery = false;
-    DWORD err = 0;
-    if (!doc_open_with_recovery(path, open_enc, &from_recovery, &err)) {
-        if (win_mru_error_is_gone(err)) {
-            brd_mru_remove(&g_mru, want);
-            win_mru_save_exact(&g_mru);
-        }
-        free(want);
-        return;
-    }
-
-    if (!from_recovery) {
-        BrdView v;
-        memset(&v, 0, sizeof v);
-        v.doc        = g_session.doc;
-        v.caret_row  = e.caret_row;
-        v.caret_col  = e.caret_col;
-        v.caret_cell = e.caret_cell;
-        v.h_scroll   = e.h_scroll;
-        v.v_scroll   = e.v_scroll;
-        HWND pane = g_active_pane ? g_active_pane : g_panes[0];
-        if (pane && g_session.doc) {
-            win_edit_restore_view_at_cell(pane, &v, e.caret_cell);
-            SendMessageW(g_main, BRED4WM_CARET, (WPARAM)pane, 0);
-        }
-    }
-
-    mru_touch_current();
-    free(want);
-}
-
-/* A clean buffer asks before replacing its contents; a dirty one only
- * gets the toast (a reload would lose edits). notified_changed is set
- * before the dialog: TaskDialog pumps messages and can deliver another
- * WM_ACTIVATE, and a prompt must not re-enter itself. */
-static void activate_disk_check(void)
-{
-    if (!g_session.meta.path[0] || g_session.meta.notified_changed || g_dlg_depth > 0)
-        return;
-
-    WinFileStat cur = win_file_stat(g_session.meta.path);
-    if (win_session_disk_matches(&g_session, &cur)) return;
-
-    g_session.meta.notified_changed = true;
-    win_log(WIN_LOG_INFO, "mtime: changed on disk: %ls", g_session.meta.path);
-
-    if (g_opt.prompt_reload_on_activate && !win_session_dirty(&g_session)) {
-        static const TASKDIALOG_BUTTON btns[] = {
-            { DLG_BTN_RELOAD_NOW, L"Reload" },
-            { IDCANCEL, L"Not Now" },
-        };
-        int rc = dlg_buttons(TD_INFORMATION_ICON,
-                             L"The file has changed on disk.",
-                             L"Reload it now? The editor has no unsaved changes.",
-                             btns, (UINT)ARRAYSIZE(btns),
-                             DLG_BTN_RELOAD_NOW, IDCANCEL);
-        if (rc == DLG_BTN_RELOAD_NOW) {
-            if (doc_reload_preserve_view((int)g_session.meta.encoding))
-                win_log(WIN_LOG_INFO, "mtime: reloaded: %ls", g_session.meta.path);
-            return;
-        }
-    }
-    win_toast_show(L"The file has changed on disk.");
 }
 
 static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
@@ -1623,21 +804,6 @@ static void app_oom_report(const char *source, const char *site,
 {
     win_log(WIN_LOG_ERROR, "OOM: %s %s %Iu bytes%s",
             source, site, bytes, detail ? detail : "");
-}
-
-static void recovery_toast(int restored, bool primary_restored, bool child)
-{
-    if (child || restored <= 0) return;
-    if (restored == 1 && primary_restored) {
-        if (g_session.meta.path[0])
-            win_toast_show_path(L"Restored unsaved changes: ", g_session.meta.path);
-        else
-            win_toast_show(L"Restored unsaved changes.");
-        return;
-    }
-    WCHAR text[96];
-    swprintf(text, 96, L"Restored %d unsaved document(s).", restored);
-    win_toast_show(text);
 }
 
 static void app_shutdown(void)

@@ -11,7 +11,11 @@
 > `win_edit.c`) выполнен 2026-10-31**: `win_edit_internal.h` +
 > `win_edit_view/edit/input/ctl.c`, поведение и публичный `win_edit.h` не
 > менялись, ctest 31/31 в Debug и ASan, `test_edit_win32` 119/119.
-> Следующие — разрез `win_main.c` и единый error contract.
+> **Разрез `win_main.c` выполнен 2026-10-31**: контроллер + `win_main_save.c`
+> (save/new/reload), `win_main_menu.c` (меню/статус), `win_main_mru.c` (MRU UI),
+> `win_main_recovery.c` (recovery orchestration), `win_main_internal.h`
+> (extern-состояние и прототипы); ctest 31/31 в Debug и ASan.
+> **Следующий — единый error contract (§6.3).**
 > Ниже — установленные факты и шаги (A и B оставлены как отчёт).
 
 Дата: 2026-10-31. Debug и ASan — `ctest 30/30` (47.7 s / 67.3 s). Открытых

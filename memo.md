@@ -65,3 +65,10 @@
 **Правки.** Корень include по-прежнему `src`: обновлены 6 include-строк (`win_edit_internal.h`, `win_edit_renderer.h`, `win_edit_renderer_d2d.c`, `test_render_win32.c` ×2, `test_render_glyphs.c`) и 13 путей в CMake (`bred4_glyphs` + renderer/wrap в шести целях). `ARCHITECTURE.md`: карта каталогов и путь glyph-policy. `fs_policy` переведён на `GLOB_RECURSE` (иначе перенесённые подкаталоги выпадали из скана); рендерер и d2d_com файловых вызовов не содержат, политика зелёная.
 
 **Проверки.** Debug `/W4 /WX` чисто; полный ctest 31/31 (47.73 s), ASan 31/31 (67.16 s). SVN-перемещения сделаны автором; include/CMake/доки и тесты — этот проход.
+## 2026-10-31 — P2: разрез `win_main.c`
+
+**Что.** `win_main.c` (1881 строка) разделён по плану: контроллер `win_main.c` (1047 строк) + `win_main_save.c` (224: save/new/reload, dirty prompt, commit, reload с сохранением вида), `win_main_menu.c` (185: меню, акселераторы, статус-бар/EOL-сводка), `win_main_mru.c` (162: MRU UI + activate_disk_check), `win_main_recovery.c` (186: recovery_forget/install/quarantine/write, pending view/placement, recovery_toast), `win_main_internal.h` (139: WinMainCmd/DLG enums, WinOptions, extern-состояние, 32 прототипа cross-TU). Порядок и поведение не менялись; сессия осталась в `WinSession`.
+
+**Связи.** 32 функции externalized (вызываются из другого TU); 27 объектов состояния (30 переменных) стали `extern` с определениями в `win_main.c`. `fs_policy` поймал перенесённый Debug-скан ассетов (`FindFirstFileW` в `win_main_menu.c`) — исключение политики расширено на новый TU. `win_edit.h`/`win_edit_internal.h` не тронуты.
+
+**Проверки.** Debug `/W4 /WX` чисто; полный ctest 31/31 (46.65 s), ASan 31/31 (65.96 s). SVN не трогался.

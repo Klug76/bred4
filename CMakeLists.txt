@@ -82,6 +82,10 @@ bred4_warnings_as_errors(bred4_glyphs)
 
 add_executable(bred4 WIN32
   src/platform/win32/win_main.c
+  src/platform/win32/win_main_save.c
+  src/platform/win32/win_main_menu.c
+  src/platform/win32/win_main_mru.c
+  src/platform/win32/win_main_recovery.c
   src/platform/win32/win_session.c
   src/platform/win32/win_edit_view.c
   src/platform/win32/win_edit_edit.c
