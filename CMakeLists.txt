@@ -74,7 +74,7 @@ target_compile_definitions(bred4_core PRIVATE
 
 # Render-side presentation policy: display glyphs, dim flags, UTF-16
 # conversion. Plain C with core headers; no Win32 or DirectWrite.
-add_library(bred4_glyphs STATIC src/render/win_edit_glyphs.c)
+add_library(bred4_glyphs STATIC src/platform/win32/render/win_edit_glyphs.c)
 target_link_libraries(bred4_glyphs PUBLIC bred4_core)
 bred4_warnings_as_errors(bred4_glyphs)
 
@@ -95,8 +95,8 @@ add_executable(bred4 WIN32
   src/platform/win32/win_dlg_save.c
   src/platform/win32/win_log.c
   src/platform/win32/win_vmem.c
-  src/render/win_edit_renderer_d2d.c
-  src/wrap/win_d2d_wrap.cpp
+  src/platform/win32/render/win_edit_renderer_d2d.c
+  src/platform/win32/d2d_com/win_d2d_wrap.cpp
   res/app.manifest
   res/bred4.rc
 )
@@ -183,8 +183,8 @@ set_tests_properties(test_render_glyphs PROPERTIES TIMEOUT 60)
 
 # Coerced-width integration test: real DWrite fonts through the wrap.
 add_executable(test_render_win32 tests/test_render_win32.c
-  src/render/win_edit_renderer_d2d.c
-  src/wrap/win_d2d_wrap.cpp
+  src/platform/win32/render/win_edit_renderer_d2d.c
+  src/platform/win32/d2d_com/win_d2d_wrap.cpp
   src/platform/win32/win_log.c
   ${VMEM_SRC}
 )
@@ -202,8 +202,8 @@ add_executable(test_edit_win32 tests/test_edit_win32.c
   src/platform/win32/win_edit_input.c
   src/platform/win32/win_edit_ctl.c
   src/platform/win32/win_toast.c
-  src/render/win_edit_renderer_d2d.c
-  src/wrap/win_d2d_wrap.cpp
+  src/platform/win32/render/win_edit_renderer_d2d.c
+  src/platform/win32/d2d_com/win_d2d_wrap.cpp
   src/platform/win32/win_log.c
   ${VMEM_SRC}
 )
@@ -222,8 +222,8 @@ add_executable(test_edit_matrix_win32 tests/test_edit_matrix_win32.c
   src/platform/win32/win_edit_input.c
   src/platform/win32/win_edit_ctl.c
   src/platform/win32/win_toast.c
-  src/render/win_edit_renderer_d2d.c
-  src/wrap/win_d2d_wrap.cpp
+  src/platform/win32/render/win_edit_renderer_d2d.c
+  src/platform/win32/d2d_com/win_d2d_wrap.cpp
   src/platform/win32/win_log.c
   ${VMEM_SRC}
 )
@@ -242,8 +242,8 @@ add_executable(test_monkey_win32 tests/test_monkey_win32.c
   src/platform/win32/win_edit_input.c
   src/platform/win32/win_edit_ctl.c
   src/platform/win32/win_toast.c
-  src/render/win_edit_renderer_d2d.c
-  src/wrap/win_d2d_wrap.cpp
+  src/platform/win32/render/win_edit_renderer_d2d.c
+  src/platform/win32/d2d_com/win_d2d_wrap.cpp
   src/platform/win32/win_log.c
   ${VMEM_SRC}
 )
@@ -265,8 +265,8 @@ add_executable(test_monkey_split_win32 tests/test_monkey_split_win32.c
   src/platform/win32/win_edit_input.c
   src/platform/win32/win_edit_ctl.c
   src/platform/win32/win_toast.c
-  src/render/win_edit_renderer_d2d.c
-  src/wrap/win_d2d_wrap.cpp
+  src/platform/win32/render/win_edit_renderer_d2d.c
+  src/platform/win32/d2d_com/win_d2d_wrap.cpp
   src/platform/win32/win_log.c
   ${VMEM_SRC}
 )

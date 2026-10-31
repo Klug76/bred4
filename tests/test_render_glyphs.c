@@ -5,7 +5,7 @@
  */
 
 #include "utest.h"
-#include "render/win_edit_glyphs.h"
+#include "platform/win32/render/win_edit_glyphs.h"
 #include <string.h>
 
 static const uint8_t INVIS_LINE[] = {

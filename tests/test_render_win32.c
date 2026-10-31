@@ -11,8 +11,8 @@
 #include "core/brd_file.h"
 #include "core/brd_doc.h"
 #include "core/brd_grid.h"
-#include "render/win_edit_renderer.h"
-#include "wrap/win_d2d_wrap.h"
+#include "platform/win32/render/win_edit_renderer.h"
+#include "platform/win32/d2d_com/win_d2d_wrap.h"
 #include "platform/win32/win_log.h"
 #include "test_vmem.h"
 #include <stdlib.h>

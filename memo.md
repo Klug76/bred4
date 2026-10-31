@@ -58,3 +58,10 @@
 **Связи.** 40 функций, вызываемых из соседних TU, переведены из `static` во внешние и объявлены в internal header (плюс `pos_suffix`, `kill_seal`, `edit_proc`); внутренние остались `static`. `WRAP_SYNC_*` перенесён в header (нужен input-обработчику WM_SIZE). CMake: во всех пяти целях (`bred4`, `test_edit_win32`, `test_edit_matrix_win32`, оба monkey) `win_edit.c` заменён списком четырёх TU.
 
 **Проверки.** Debug `/W4 /WX` чисто; `test_edit_win32` 119/119; полный ctest Debug 31/31 (54.36 s) и ASan 31/31 (67.21 s); matrix, оба monkey, render зелёные. Доки: ARCHITECTURE (карта platform), комментарий в `win_edit.h`, `docs/keys.md`. SVN не трогался.
+## 2026-10-31 — каталоги render/ и wrap/ переехали под platform/win32
+
+**Перемещение (SVN, сделано автором в UI).** `src/render/` → `src/platform/win32/render/` (vtable `win_edit_renderer.h`, `win_edit_renderer_d2d.c`, glyph-policy `win_edit_glyphs.{c,h}`); `src/wrap/` → `src/platform/win32/d2d_com/` (`win_d2d_wrap.{h,cpp}` — единственный C++ TU). Мотив: правило ARCHITECTURE «весь Win32 — в platform/win32» стало верным; `wrap` в проекте означает word wrap, каталог переименован в `d2d_com`.
+
+**Правки.** Корень include по-прежнему `src`: обновлены 6 include-строк (`win_edit_internal.h`, `win_edit_renderer.h`, `win_edit_renderer_d2d.c`, `test_render_win32.c` ×2, `test_render_glyphs.c`) и 13 путей в CMake (`bred4_glyphs` + renderer/wrap в шести целях). `ARCHITECTURE.md`: карта каталогов и путь glyph-policy. `fs_policy` переведён на `GLOB_RECURSE` (иначе перенесённые подкаталоги выпадали из скана); рендерер и d2d_com файловых вызовов не содержат, политика зелёная.
+
+**Проверки.** Debug `/W4 /WX` чисто; полный ctest 31/31 (47.73 s), ASan 31/31 (67.16 s). SVN-перемещения сделаны автором; include/CMake/доки и тесты — этот проход.

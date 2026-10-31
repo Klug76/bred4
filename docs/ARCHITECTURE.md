@@ -30,10 +30,10 @@ bred4/
                           # brd_history, brd_mru (список последних файлов), text grid/layout
     platform/win32/       # win_main, win_session (владелец документа и его метаданных),
                           # win_edit_ctl/input/edit/view + win_edit_internal.h (панель),
-                          # win_file_io, win_mru (settings.ini),
-                          # win_vmem (VirtualAlloc), меню/тулбар/статусбар/диалоги
-    render/               # win_edit_renderer.h (vtable), реализация d2d (HwndRenderTarget), gdi-stub
-    wrap/                 # win_d2d_wrap.cpp — единственный C++ файл
+                          # win_file_io, win_mru (settings.ini), win_vmem (VirtualAlloc),
+                          # render/ (vtable + d2d-реализация + glyph-policy),
+                          # d2d_com/ (win_d2d_wrap.cpp — единственный C++ файл),
+                          # меню/тулбар/статусбар/диалоги
   tests/                  # utest.h (sheredom) + ubench.h; posix_vmem.c для запуска ядра нативно
   assets/                 # sample_minified.js (2.3 МБ, одна строка), emoji/CJK/RI-файлы, ascii-таблицы
 ```
@@ -355,7 +355,7 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
   добавляются (класс тома проверяется при открытии, UNC — лексически), при показе меню
   ФС по путям списка не трогается вообще.
 - **D6 (M2).** РЕШЕНО: escape — отдельный кластер ровно в 1 клетку; core отдаёт `kind`,
-  а render-policy (`src/render/win_edit_glyphs.c`) выбирает тусклый `×` U+00D7 и `dim`.
+  а render-policy (`src/platform/win32/render/win_edit_glyphs.c`) выбирает тусклый `×` U+00D7 и `dim`.
   Ширина валидных кластеров — `brd_width_cells`: 1 клетка для кодпоинтов,
   которые основной шрифт (Consolas) реально покрывает с одноместным advance (таблица
   генерируется `tools/gen_width_table.py`), плюс исключения для combining/halfwidth;

@@ -14,7 +14,9 @@ if(NOT BRED4_SOURCE_DIR)
 endif()
 
 set(platform_dir "${BRED4_SOURCE_DIR}/src/platform/win32")
-file(GLOB platform_sources "${platform_dir}/*.c")
+# The platform layer has subdirectories (render/, d2d_com/): recurse so a
+# new module cannot dodge the policy by moving down a level.
+file(GLOB_RECURSE platform_sources "${platform_dir}/*.c")
 
 set(fs_owner_files
     win_file_io.c win_recovery.c win_mru.c win_log.c
@@ -70,9 +72,9 @@ foreach(src IN LISTS platform_sources)
   endif()
 endforeach()
 
-file(GLOB all_sources
-     "${BRED4_SOURCE_DIR}/src/*/*.c"
-     "${BRED4_SOURCE_DIR}/src/*/*.cpp")
+file(GLOB_RECURSE all_sources
+     "${BRED4_SOURCE_DIR}/src/*.c"
+     "${BRED4_SOURCE_DIR}/src/*.cpp")
 
 foreach(forbidden
         SHGetFileInfoW GetVolumeInformationW GetLogicalDrives

@@ -3,7 +3,7 @@
 #include "win_edit.h"
 #include "win_log.h"
 #include "win_toast.h"
-#include "render/win_edit_renderer.h"
+#include "platform/win32/render/win_edit_renderer.h"
 #include "core/brd_grid.h"
 #include "core/brd_cluster.h"
 #include "core/brd_sesc.h"
