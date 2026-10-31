@@ -1,3 +1,4 @@
+#define _CRT_SECURE_NO_WARNINGS
 /*
  * tests/test_brd_doc.c — BrdDoc integration tests.
  *
@@ -220,6 +221,7 @@ static int    g_pastes  = 14;
 
 UTEST_F(DocFixture, PasteStormDelUndoDelUndoCrash6363)
 {
+    (void)utest_fixture;
     char  *clip_txt = NULL;
     int    clip_len = 0;
 
@@ -1664,6 +1666,7 @@ UTEST_F(DocFixture, DeleteRangeSingleLine)
  * survives only when the tail block is not replicated per split. */
 UTEST_F(DocFixture, PasteIntoMegaLineDoesNotReplicateTailBlocks)
 {
+    (void)utest_fixture;
     const uint32_t MEGA = 256u * 1024u;
     uint8_t *raw = (uint8_t *)malloc(MEGA + 2);
     ASSERT_TRUE(raw != NULL);
@@ -1834,6 +1837,7 @@ UTEST_F(DocFixture, InsertBlockEmptyPieceUndoIsNoOp)
 
 UTEST_F(DocFixture, InsertBlockMegaLineOneUndoStep)
 {
+    (void)utest_fixture;
     const uint32_t MEGA = 1000u * 1000u;
     uint8_t *raw = (uint8_t *)malloc(MEGA + 2);
     ASSERT_TRUE(raw != NULL);

@@ -5,6 +5,7 @@
 #include "win_edit.h"
 #include "win_file_io.h"
 #include "win_recovery.h"
+#include "win_session.h"
 #include "win_mru.h"
 #include "win_toast.h"
 #include "win_log.h"
@@ -55,20 +56,8 @@ typedef enum {
     IDM_VIEW_INVIS,
 } WinMainCmd;
 
-/* Serialization state of the current document: path/encoding/BOM live
- * here, not in BrdFile, so a File New document has them too. */
-typedef struct {
-    WCHAR        path[MAX_PATH];        /* empty = NoName */
-    WCHAR        canon[MAX_PATH];       /* path captured while the file is hot */
-    int32_t      mru_encoding;          /* requested encoding or BRD_MRU_ENC_AUTO */
-    BrdEncoding  encoding;
-    bool         bom;
-    BrdEol       eol_policy;            /* BRD_EOL_NONE = as-is */
-    bool         dirty;
-    bool         saved_once;            /* dirty becomes sticky after it */
-    bool         notified_changed;      /* activation prompt/toast once per state */
-    WinFileStat  disk;                  /* mtime/size of the loaded file */
-} DocMeta;
+/* Serialization state of the current document lives in WinSession:
+ * path/encoding/BOM are not in BrdFile, so a File New document has them. */
 
 #ifndef BRED4_ASSETS_DIR
 #define BRED4_ASSETS_DIR L"assets"
@@ -82,9 +71,7 @@ static bool       g_split_on;
 static UINT       g_dpi = 96;
 static HINSTANCE  g_inst;
 static FloPool   *g_pool;
-static BrdFile   *g_file;
-static BrdDoc     *g_doc;
-static DocMeta    g_meta;
+static WinSession g_session;
 static WCHAR    **g_asset_paths;
 static int        g_asset_count;
 static HACCEL     g_accel;
@@ -132,18 +119,6 @@ static int pane_index(HWND pane)
     for (int i = 0; i < 2; i++)
         if (g_panes[i] == pane) return i;
     return -1;
-}
-
-static void free_doc(void)
-{
-    if (g_doc) {
-        brd_doc_close(g_doc);
-        g_doc = NULL;
-    }
-    if (g_file) {
-        brd_file_close(g_file);
-        g_file = NULL;
-    }
 }
 
 static void recovery_forget(void)
@@ -240,10 +215,10 @@ static void dir_name_only(const WCHAR *path, WCHAR out[MAX_PATH])
 static void update_title(void)
 {
     WCHAR buf[MAX_PATH + 64];
-    const WCHAR *name = g_meta.path[0] ? file_name_only(g_meta.path)
+    const WCHAR *name = g_session.meta.path[0] ? file_name_only(g_session.meta.path)
                                        : L"NoName";
     swprintf(buf, MAX_PATH + 64, L"%ls%ls - Bred4.%ls",
-             g_meta.dirty ? L"*" : L"", name, APP_VERSION);
+             win_session_dirty(&g_session) ? L"*" : L"", name, APP_VERSION);
     SetWindowTextW(g_main, buf);
 }
 
@@ -253,7 +228,14 @@ static void update_title(void)
 static void update_doc_marker(void)
 {
     if (!g_marker) return;
-    SetWindowTextW(g_marker, g_meta.canon);
+    SetWindowTextW(g_marker, g_session.meta.canon);
+}
+
+static void doc_ui_refresh(void)
+{
+    update_title();
+    update_status_doc();
+    update_doc_marker();
 }
 
 static void clamp_placement(WINDOWPLACEMENT *wp)
@@ -340,29 +322,12 @@ static bool recovery_install(const WCHAR *claim, bool use_placement,
 
     brd_grid_recompute_max_cells(doc);
     recovery_forget();
-    free_doc();
+    win_session_install_recovery(&g_session, file, doc, &info);
     flo_squeeze(g_pool);
-    g_file = file;
-    g_doc  = doc;
-    panes_set_doc(doc);
-
-    wcsncpy(g_meta.path, info.path, MAX_PATH - 1);
-    g_meta.path[MAX_PATH - 1] = 0;
-    wcsncpy(g_meta.canon, info.path, MAX_PATH - 1);
-    g_meta.canon[MAX_PATH - 1] = 0;
-    g_meta.encoding   = info.save_encoding;
-    g_meta.mru_encoding = info.save_encoding;
-    g_meta.bom        = info.save_bom;
-    g_meta.eol_policy = info.eol_policy;
-    g_meta.disk       = info.disk;
-    g_meta.dirty      = true;
-    g_meta.saved_once = true;
-    g_meta.notified_changed = false;
-    if (info.eol_policy != BRD_EOL_NONE)
-        g_doc->paste_eol = info.eol_policy;
+    panes_set_doc(g_session.doc);
 
     memset(&g_pending_view, 0, sizeof(g_pending_view));
-    g_pending_view.doc        = g_doc;
+    g_pending_view.doc        = g_session.doc;
     g_pending_view.caret_row  = info.caret_row;
     g_pending_view.caret_col  = info.caret_col;
     g_pending_view.caret_cell = info.caret_cell;
@@ -379,11 +344,9 @@ static bool recovery_install(const WCHAR *claim, bool use_placement,
     wcsncpy(g_recovery_file, claim, MAX_PATH - 1);
     g_recovery_file[MAX_PATH - 1] = 0;
 
-    update_title();
-    update_status_doc();
-    update_doc_marker();
+    doc_ui_refresh();
     win_log(WIN_LOG_INFO, "recovery: restored %ls (%d lines, claim %ls)",
-            info.path[0] ? info.path : L"NoName", g_doc->line_count,
+            info.path[0] ? info.path : L"NoName", g_session.doc->line_count,
             g_recovery_file);
     return true;
 }
@@ -405,26 +368,14 @@ static void recovery_quarantine_claim(const WCHAR *claim,
 
 static void recovery_write_if_dirty(void)
 {
-    if (!g_doc || !g_meta.dirty) {
+    if (!g_session.doc || !win_session_dirty(&g_session)) {
         recovery_forget();
         return;
     }
 
     RecoveryInfo info;
     memset(&info, 0, sizeof(info));
-    if (g_meta.canon[0]) {
-        wcsncpy(info.path, g_meta.canon, MAX_PATH - 1);
-        info.path[MAX_PATH - 1] = 0;
-    } else if (g_meta.path[0]) {
-        if (!win_path_lexical(g_meta.path, info.path)) {
-            wcsncpy(info.path, g_meta.path, MAX_PATH - 1);
-            info.path[MAX_PATH - 1] = 0;
-        }
-    }
-    info.save_encoding = g_meta.encoding;
-    info.save_bom      = g_meta.bom;
-    info.eol_policy    = g_meta.eol_policy;
-    info.disk          = g_meta.disk;
+    win_session_fill_recovery_info(&g_session, &info);
 
     HWND pane = g_active_pane ? g_active_pane : g_panes[0];
     if (pane) {
@@ -442,7 +393,7 @@ static void recovery_write_if_dirty(void)
         GetWindowPlacement(g_main, &info.placement);
     }
 
-    if (!win_recovery_write(g_doc, &info, g_recovery_file))
+    if (!win_recovery_write(g_session.doc, &info, g_recovery_file))
         win_log(WIN_LOG_ERROR, "recovery: write failed");
 }
 
@@ -513,57 +464,6 @@ static HWND find_main_window_for_pid(DWORD pid)
     return NULL;
 }
 
-static void meta_after_load(const WCHAR *path, BrdEncoding enc, bool bom)
-{
-    if (path) {
-        wcsncpy(g_meta.path, path, MAX_PATH - 1);
-        g_meta.path[MAX_PATH - 1] = 0;
-        /* CMake-style source paths carry forward slashes; the file APIs
-         * accept them but the file dialogs reject the name outright
-         * (FNERR_INVALIDFILENAME) */
-        for (WCHAR *p = g_meta.path; *p; p++)
-            if (*p == L'/') *p = L'\\';
-    } else {
-        g_meta.path[0] = 0;
-    }
-    if (g_meta.path[0]) {
-        if (!win_path_canonical(g_meta.path, g_meta.canon)) {
-            wcsncpy(g_meta.canon, g_meta.path, MAX_PATH - 1);
-            g_meta.canon[MAX_PATH - 1] = 0;
-        }
-    } else {
-        g_meta.canon[0] = 0;
-    }
-    g_meta.encoding   = enc;
-    g_meta.bom        = bom;
-    g_meta.eol_policy = BRD_EOL_NONE;
-    g_meta.dirty      = false;
-    g_meta.saved_once = false;
-    g_meta.notified_changed = false;
-    g_meta.disk       = win_file_stat(g_meta.path);
-    update_title();
-    update_status_doc();
-    update_doc_marker();
-}
-
-static void meta_after_new(void)
-{
-    g_meta.path[0]    = 0;
-    g_meta.canon[0]   = 0;
-    g_meta.mru_encoding = BRD_MRU_ENC_AUTO;
-    g_meta.encoding   = BRD_ENC_UTF8;
-    g_meta.bom        = false;
-    g_meta.eol_policy = BRD_EOL_NONE;
-    g_meta.dirty      = false;
-    g_meta.saved_once = false;
-    g_meta.notified_changed = false;
-    g_meta.disk.exists = false;
-    if (g_doc) g_doc->paste_eol = BRD_EOL_CRLF;
-    update_title();
-    update_status_doc();
-    update_doc_marker();
-}
-
 static bool doc_load_enc_err(const WCHAR *path, int enc, DWORD *out_err)
 {
     if (out_err) *out_err = 0;
@@ -623,13 +523,12 @@ static bool doc_load_enc_err(const WCHAR *path, int enc, DWORD *out_err)
                 qpc_ms(t0, tscan), qpc_ms(tscan, t1));
 
     recovery_forget();
-    free_doc();
+    win_session_install_file(&g_session, file, doc, path, file->encoding,
+                             file->bom_len != 0,
+                             enc_auto ? BRD_MRU_ENC_AUTO : enc);
     flo_squeeze(g_pool);   /* old doc's RAM back; the new doc already lives in the pool */
-    g_file = file;
-    g_doc  = doc;
-    panes_set_doc(doc);
-    meta_after_load(path, file->encoding, file->bom_len != 0);
-    g_meta.mru_encoding = enc_auto ? BRD_MRU_ENC_AUTO : enc;
+    panes_set_doc(g_session.doc);
+    doc_ui_refresh();
     if (file->odd_tail)
         win_toast_show(L"Odd file size: the last byte is shown as '\u00D7'.");
     if (file->is_binary && file->encoding != BRD_ENC_UTF16_LE
@@ -710,8 +609,8 @@ static bool doc_save(void);
  * replace or close the document reach it. */
 static bool prompt_save_changes(void)
 {
-    if (!g_meta.dirty) return true;
-    const WCHAR *name = g_meta.path[0] ? file_name_only(g_meta.path)
+    if (!win_session_dirty(&g_session)) return true;
+    const WCHAR *name = g_session.meta.path[0] ? file_name_only(g_session.meta.path)
                                        : L"NoName";
     WCHAR text[600];
     swprintf(text, 600, L"Do you want to save changes to %ls?", name);
@@ -748,12 +647,10 @@ static void doc_new(void)
     }
 
     recovery_forget();
-    free_doc();
+    win_session_install_new(&g_session, nd);
     flo_squeeze(g_pool);
-    g_file = NULL;
-    g_doc = nd;
-    panes_set_doc(g_doc);
-    meta_after_new();
+    panes_set_doc(g_session.doc);
+    doc_ui_refresh();
     win_log(WIN_LOG_INFO, "new doc: UTF-8, no BOM, CRLF");
 }
 
@@ -767,13 +664,13 @@ static bool doc_reload_preserve_view(int enc)
         if (!g_panes[i]) continue;
         if (i == 1 && !g_split_on) continue;
         win_edit_get_view(g_panes[i], &snap[i]);
-        if (g_doc && snap[i].caret_col >= 0)
+        if (g_session.doc && snap[i].caret_col >= 0)
             snap_cell[i] = (int32_t)brd_grid_cell_of_col(
-                g_doc, snap[i].caret_row, (uint32_t)snap[i].caret_col);
+                g_session.doc, snap[i].caret_row, (uint32_t)snap[i].caret_col);
         snap_ok[i] = true;
     }
 
-    if (!doc_load_enc(g_meta.path, enc)) return false;
+    if (!doc_load_enc(g_session.meta.path, enc)) return false;
     for (int i = 0; i < 2; i++)
         if (snap_ok[i])
             win_edit_restore_view_at_cell(g_panes[i], &snap[i], snap_cell[i]);
@@ -784,7 +681,7 @@ static bool doc_reload_preserve_view(int enc)
 
 static void disk_changed_reload(void)
 {
-    doc_reload_preserve_view((int)g_meta.encoding);
+    doc_reload_preserve_view((int)g_session.meta.encoding);
 }
 
 /* soft warnings for the ext table; toasts, never blocking */
@@ -815,7 +712,7 @@ static bool write_and_commit_meta(const WCHAR *path, BrdEncoding enc,
     BrdSaveOpts o = { enc, eol, bom };
     size_t len = 0;
     BrdSaveStats st = { .unrepr_row0 = -1 };
-    uint8_t *bytes = g_doc ? brd_doc_serialize(g_doc, &o, &len, &st) : NULL;
+    uint8_t *bytes = g_session.doc ? brd_doc_serialize(g_session.doc, &o, &len, &st) : NULL;
     if (!bytes) {
         /* OOM already went through brd_oom_report; the toast is the user's
          * only signal for any serialize failure */
@@ -833,31 +730,14 @@ static bool write_and_commit_meta(const WCHAR *path, BrdEncoding enc,
     LARGE_INTEGER t1;
     QueryPerformanceCounter(&t1);
 
-    wcsncpy(g_meta.path, path, MAX_PATH - 1);
-    g_meta.path[MAX_PATH - 1] = 0;
-    if (!win_path_canonical(g_meta.path, g_meta.canon)) {
-        wcsncpy(g_meta.canon, g_meta.path, MAX_PATH - 1);
-        g_meta.canon[MAX_PATH - 1] = 0;
-    }
-    g_meta.encoding = enc;
-    g_meta.mru_encoding = enc;
-    g_meta.bom = bom;
-    g_meta.eol_policy = eol;
-    /* the chosen EOL policy drives new line breaks from now on */
-    if (eol != BRD_EOL_NONE && g_doc) g_doc->paste_eol = eol;
-    g_meta.disk = win_file_stat(g_meta.path);
-    g_meta.notified_changed = false;
-    g_meta.saved_once = true;
-    g_meta.dirty = false;
+    win_session_save_committed(&g_session, path, enc, bom, eol);
     recovery_forget();
-    update_title();
-    update_status_doc();
-    update_doc_marker();
+    doc_ui_refresh();
     mru_touch_current();
-    save_ext_warnings(g_meta.path, enc, bom);
+    save_ext_warnings(g_session.meta.path, enc, bom);
     win_log(WIN_LOG_INFO,
             "%s %ls: %Iu bytes, enc %d, eol %d, bom %d, %.1f ms",
-            what, g_meta.path, len, (int)enc, (int)eol, (int)bom,
+            what, g_session.meta.path, len, (int)enc, (int)eol, (int)bom,
             qpc_ms(t0, t1));
     if (st.unrepr_count > 0 || st.escape_count > 0) {
         WCHAR nm[24];
@@ -886,11 +766,11 @@ static bool write_and_commit_meta(const WCHAR *path, BrdEncoding enc,
 
 static bool doc_save(void)
 {
-    if (!g_meta.path[0]) return save_as_flow();
+    if (!g_session.meta.path[0]) return save_as_flow();
 
     /* mtime conflict: the user decides with an explicit dialog */
-    WinFileStat cur = win_file_stat(g_meta.path);
-    if (!win_file_stat_equal(&cur, &g_meta.disk)) {
+    WinFileStat cur = win_file_stat(g_session.meta.path);
+    if (!win_session_disk_matches(&g_session, &cur)) {
         static const TASKDIALOG_BUTTON btns[] = {
             { DLG_BTN_RELOAD, L"Reload from Disk" },
             { DLG_BTN_OVERWRITE, L"Save Over" },
@@ -908,25 +788,25 @@ static bool doc_save(void)
         /* DLG_BTN_OVERWRITE: overwrite the newer file as the user asked */
     }
 
-    return write_and_commit_meta(g_meta.path, g_meta.encoding,
-                                 g_meta.eol_policy, g_meta.bom, "saved");
+    return write_and_commit_meta(g_session.meta.path, g_session.meta.encoding,
+                                 g_session.meta.eol_policy, g_session.meta.bom, "saved");
 }
 
 static bool save_as_flow(void)
 {
     WCHAR path[MAX_PATH] = L"";
-    if (g_meta.path[0]) {
-        wcsncpy(path, g_meta.path, MAX_PATH - 1);
+    if (g_session.meta.path[0]) {
+        wcsncpy(path, g_session.meta.path, MAX_PATH - 1);
         path[MAX_PATH - 1] = 0;
     }
 
-    BrdEncoding old_enc = g_meta.encoding;
-    win_dlg_save_context(old_enc, g_meta.bom);
+    BrdEncoding old_enc = g_session.meta.encoding;
+    win_dlg_save_context(old_enc, g_session.meta.bom);
     win_log(WIN_LOG_DEBUG, "save-as: opening dialog (cur enc %d)",
             (int)old_enc);
     BrdEncoding enc = old_enc;
     BrdEol eol = BRD_EOL_NONE;
-    bool bom = g_meta.bom;
+    bool bom = g_session.meta.bom;
     if (!win_dlg_save_as(g_main, path, &enc, &eol, &bom)) return false;
 
     return write_and_commit_meta(path, enc, eol, bom, "save-as");
@@ -936,10 +816,10 @@ static bool save_as_flow(void)
  * dirty prompt first, caret/scroll position restored */
 static void reload_as_flow(int enc)
 {
-    if (!g_meta.path[0]) return;
+    if (!g_session.meta.path[0]) return;
     if (!prompt_save_changes()) return;
     if (!doc_reload_preserve_view(enc)) return;
-    win_log(WIN_LOG_INFO, "reload-as: %ls enc %d", g_meta.path, enc);
+    win_log(WIN_LOG_INFO, "reload-as: %ls enc %d", g_session.meta.path, enc);
 }
 
 /* ── menus and accelerators ─────────────────────────────────────────── */
@@ -1066,9 +946,9 @@ static void file_menu_update_state(void)
 {
     if (!g_file_menu) return;
     EnableMenuItem(g_file_menu, IDM_FILE_SAVE, MF_BYCOMMAND
-                   | (g_meta.dirty ? MF_ENABLED : MF_GRAYED));
+                   | (win_session_dirty(&g_session) ? MF_ENABLED : MF_GRAYED));
     EnableMenuItem(g_file_menu, IDM_RELOAD_MENU, MF_BYCOMMAND
-                   | (g_meta.path[0] ? MF_ENABLED : MF_GRAYED));
+                   | (g_session.meta.path[0] ? MF_ENABLED : MF_GRAYED));
 }
 
 /* Both display flags are window-wide: any pane reports the same state. */
@@ -1097,9 +977,9 @@ static const WCHAR *w_eol_name(BrdEol e)
 
 static const WCHAR *doc_eol_summary(void)
 {
-    if (!g_doc) return L"CRLF";
-    return g_doc->is_mixed_eol ? L"Mixed"
-                               : w_eol_name(g_doc->paste_eol);
+    if (!g_session.doc) return L"CRLF";
+    return g_session.doc->is_mixed_eol ? L"Mixed"
+                               : w_eol_name(g_session.doc->paste_eol);
 }
 
 static void update_status_doc(void)
@@ -1108,16 +988,16 @@ static void update_status_doc(void)
     /* part 2: encoding [+BOM], part 3: EOL, part 4: load diagnostics */
     WCHAR enc[40];
     WCHAR nm[24];
-    win_dlg_enc_name_w(g_meta.encoding, nm, ARRAYSIZE(nm));
-    swprintf(enc, 40, L"%ls%ls", nm, g_meta.bom ? L", BOM" : L"");
+    win_dlg_enc_name_w(g_session.meta.encoding, nm, ARRAYSIZE(nm));
+    swprintf(enc, 40, L"%ls%ls", nm, g_session.meta.bom ? L", BOM" : L"");
     SendMessageW(g_status, SB_SETTEXTW, 2, (LPARAM)enc);
     SendMessageW(g_status, SB_SETTEXTW, 3, (LPARAM)doc_eol_summary());
 
     WCHAR diag[32] = L"";
-    if (g_doc && g_doc->escape_count) {
-        swprintf(diag, ARRAYSIZE(diag), L"\u00D7%u", g_doc->escape_count);
+    if (g_session.doc && g_session.doc->escape_count) {
+        swprintf(diag, ARRAYSIZE(diag), L"\u00D7%u", g_session.doc->escape_count);
     }
-    if (g_file && g_file->is_binary) {
+    if (g_session.file && g_session.file->is_binary) {
         size_t used = wcslen(diag);
         wcsncat(diag, used ? L" bin" : L"bin",
                 ARRAYSIZE(diag) - used - 1);
@@ -1246,11 +1126,8 @@ static void split_reveal_pane(void)
  * any edit dirties and only save/load/new clean up (sticky, safe side) */
 static void doc_dirty_recheck(void)
 {
-    bool d = g_meta.saved_once || (g_doc && g_doc->hist.pos > 0);
-    if (d != g_meta.dirty) {
-        g_meta.dirty = d;
+    if (win_session_note_doc_changed(&g_session))
         update_title();
-    }
 }
 
 static void open_flow(void)
@@ -1258,7 +1135,7 @@ static void open_flow(void)
     WCHAR path[MAX_PATH] = L"";
     int enc = BRD_DET_AUTO;
     WCHAR dir[MAX_PATH];
-    dir_name_only(g_meta.path, dir);
+    dir_name_only(g_session.meta.path, dir);
     if (!win_dlg_open_file(g_main, g_pool, path, &enc,
                            dir[0] ? dir : NULL))
         return;
@@ -1279,29 +1156,30 @@ static void mru_ensure_loaded(void)
 static bool mru_current_view(BrdView *out)
 {
     HWND pane = g_active_pane ? g_active_pane : g_panes[0];
-    if (!pane || !g_doc) return false;
+    if (!pane || !g_session.doc) return false;
     win_edit_get_view(pane, out);
-    return out->doc == g_doc;
+    return out->doc == g_session.doc;
 }
 
 static void mru_capture_view(void)
 {
-    if (!g_meta.path[0] || !g_doc) return;
+    if (!g_session.meta.path[0] || !g_session.doc) return;
     BrdView v;
     if (!mru_current_view(&v)) return;
     mru_ensure_loaded();
-    if (win_mru_capture_entry(&g_mru, g_meta.path, &v, g_meta.mru_encoding))
+    if (win_mru_capture_entry(&g_mru, g_session.meta.path, &v,
+                              win_session_mru_encoding(&g_session)))
         win_mru_save(&g_mru);
 }
 
 static void mru_touch_current(void)
 {
-    if (!g_meta.path[0]) return;
+    if (!g_session.meta.path[0]) return;
     mru_ensure_loaded();
     BrdView v;
     bool has_view = mru_current_view(&v);
-    if (!win_mru_touch(&g_mru, g_meta.path, has_view ? &v : NULL,
-                       g_meta.mru_encoding))
+    if (!win_mru_touch(&g_mru, g_session.meta.path, has_view ? &v : NULL,
+                       win_session_mru_encoding(&g_session)))
         return;
     win_mru_save(&g_mru);
 }
@@ -1375,14 +1253,14 @@ static void mru_open_entry(size_t idx)
     if (!from_recovery) {
         BrdView v;
         memset(&v, 0, sizeof v);
-        v.doc        = g_doc;
+        v.doc        = g_session.doc;
         v.caret_row  = e.caret_row;
         v.caret_col  = e.caret_col;
         v.caret_cell = e.caret_cell;
         v.h_scroll   = e.h_scroll;
         v.v_scroll   = e.v_scroll;
         HWND pane = g_active_pane ? g_active_pane : g_panes[0];
-        if (pane && g_doc) {
+        if (pane && g_session.doc) {
             win_edit_restore_view_at_cell(pane, &v, e.caret_cell);
             SendMessageW(g_main, BRED4WM_CARET, (WPARAM)pane, 0);
         }
@@ -1398,16 +1276,16 @@ static void mru_open_entry(size_t idx)
  * WM_ACTIVATE, and a prompt must not re-enter itself. */
 static void activate_disk_check(void)
 {
-    if (!g_meta.path[0] || g_meta.notified_changed || g_dlg_depth > 0)
+    if (!g_session.meta.path[0] || g_session.meta.notified_changed || g_dlg_depth > 0)
         return;
 
-    WinFileStat cur = win_file_stat(g_meta.path);
-    if (win_file_stat_equal(&cur, &g_meta.disk)) return;
+    WinFileStat cur = win_file_stat(g_session.meta.path);
+    if (win_session_disk_matches(&g_session, &cur)) return;
 
-    g_meta.notified_changed = true;
-    win_log(WIN_LOG_INFO, "mtime: changed on disk: %ls", g_meta.path);
+    g_session.meta.notified_changed = true;
+    win_log(WIN_LOG_INFO, "mtime: changed on disk: %ls", g_session.meta.path);
 
-    if (g_opt.prompt_reload_on_activate && !g_meta.dirty) {
+    if (g_opt.prompt_reload_on_activate && !win_session_dirty(&g_session)) {
         static const TASKDIALOG_BUTTON btns[] = {
             { DLG_BTN_RELOAD_NOW, L"Reload" },
             { IDCANCEL, L"Not Now" },
@@ -1418,8 +1296,8 @@ static void activate_disk_check(void)
                              btns, (UINT)ARRAYSIZE(btns),
                              DLG_BTN_RELOAD_NOW, IDCANCEL);
         if (rc == DLG_BTN_RELOAD_NOW) {
-            if (doc_reload_preserve_view((int)g_meta.encoding))
-                win_log(WIN_LOG_INFO, "mtime: reloaded: %ls", g_meta.path);
+            if (doc_reload_preserve_view((int)g_session.meta.encoding))
+                win_log(WIN_LOG_INFO, "mtime: reloaded: %ls", g_session.meta.path);
             return;
         }
     }
@@ -1442,7 +1320,7 @@ static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         if ((HMENU)wp == g_recent_menu) mru_fill_menu();
         if ((HMENU)wp == g_view_menu) view_menu_update_state();
         if ((HMENU)wp == g_search_menu) {
-            bool has = g_doc && g_doc->escape_count > 0;
+            bool has = g_session.doc && g_session.doc->escape_count > 0;
             UINT state = MF_BYCOMMAND | (has ? MF_ENABLED : MF_GRAYED);
             EnableMenuItem(g_search_menu, IDM_SEARCH_NEXT_UNDECODABLE, state);
             EnableMenuItem(g_search_menu, IDM_SEARCH_PREV_UNDECODABLE, state);
@@ -1470,7 +1348,7 @@ static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
             if (prompt_save_changes()) open_flow();
             break;
         case IDM_FILE_SAVE:
-            if (g_meta.dirty) doc_save();
+            if (win_session_dirty(&g_session)) doc_save();
             break;
         case IDM_FILE_SAVE_AS:
             save_as_flow();
@@ -1546,7 +1424,7 @@ static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
             win_log(WIN_LOG_INFO, "close: ignored, modal popup raised");
             return 0;
         }
-        if (g_meta.dirty) {
+        if (win_session_dirty(&g_session)) {
             /* the taskbar close button does not activate the window: bring
              * it up so the save prompt is visible */
             if (IsIconic(wnd)) ShowWindow(wnd, SW_RESTORE);
@@ -1751,8 +1629,8 @@ static void recovery_toast(int restored, bool primary_restored, bool child)
 {
     if (child || restored <= 0) return;
     if (restored == 1 && primary_restored) {
-        if (g_meta.path[0])
-            win_toast_show_path(L"Restored unsaved changes: ", g_meta.path);
+        if (g_session.meta.path[0])
+            win_toast_show_path(L"Restored unsaved changes: ", g_session.meta.path);
         else
             win_toast_show(L"Restored unsaved changes.");
         return;
@@ -1768,7 +1646,7 @@ static void app_shutdown(void)
         DestroyWindow(g_main);
         g_main = NULL;
     }
-    free_doc();
+    win_session_destroy(&g_session);
 
     if (g_pool) {
         size_t live_blocks = 0, live_bytes = 0;
@@ -1798,6 +1676,7 @@ int APIENTRY wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
     (void)cmdline;
 
     win_log_init();
+    win_session_init(&g_session);
     brd_oom_set_hook(app_oom_report);
     LARGE_INTEGER pt0;
     QueryPerformanceCounter(&pt0);
@@ -1930,15 +1809,16 @@ int APIENTRY wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
             }
         }
 
-        if (cli_path[0] && g_meta.path[0])
+        if (cli_path[0] && g_session.meta.path[0])
             mru_touch_current();
 
-        if (!g_doc) {
+        if (!g_session.doc) {
             /* no file at startup: an empty NoName document */
-            g_doc = brd_doc_new(g_pool);
-            if (g_doc) {
-                panes_set_doc(g_doc);
-                meta_after_new();
+            BrdDoc *nd = brd_doc_new(g_pool);
+            if (nd) {
+                win_session_install_new(&g_session, nd);
+                panes_set_doc(g_session.doc);
+                doc_ui_refresh();
             }
         }
 

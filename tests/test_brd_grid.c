@@ -53,7 +53,9 @@ UTEST_F(GridFixture, range_delete_frees_clean_line_deriv)
 
     uint8_t *raw = (uint8_t *)malloc(15);
     ASSERT_TRUE(raw != NULL);
-    memcpy(raw, "aaa\r\nbbb\r\nccc", 15);
+    static const char k_text[] = "aaa\r\nbbb\r\nccc";
+    memcpy(raw, k_text, sizeof k_text);
+    raw[sizeof k_text] = 0;
     BrdFile *f = brd_file_from_mem(raw, 13);
     ASSERT_TRUE(f != NULL);
     BrdDoc *doc = brd_doc_from_file(f, utest_fixture->pool);

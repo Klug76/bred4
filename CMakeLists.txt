@@ -10,6 +10,25 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 add_compile_definitions(_WIN32_WINNT=0x0601 WINVER=0x0601 NTDDI_VERSION=0x06010000 UNICODE _UNICODE)
 add_compile_options(/W4 /utf-8)
 
+# AddressSanitizer (MSVC). /RTC1 conflicts with the instrumentation.
+option(BRED4_ASAN "Build with AddressSanitizer" OFF)
+if (BRED4_ASAN)
+  if (NOT MSVC)
+    message(FATAL_ERROR "BRED4_ASAN requires MSVC")
+  endif()
+  string(REPLACE "/RTC1" "" CMAKE_C_FLAGS_DEBUG "${CMAKE_C_FLAGS_DEBUG}")
+  string(REPLACE "/RTC1" "" CMAKE_CXX_FLAGS_DEBUG "${CMAKE_CXX_FLAGS_DEBUG}")
+  add_compile_options(/fsanitize=address)
+  add_link_options(/fsanitize=address)
+endif()
+
+# Warnings are errors for our code; bred4_bench (vendored ubench.h) is exempt.
+function(bred4_warnings_as_errors target)
+  if (MSVC)
+    target_compile_options(${target} PRIVATE /WX)
+  endif()
+endfunction()
+
 # DebugStatic: Debug parity on a static CRT — deploys to clean machines
 # without the non-redistributable VC debug DLLs (VCRUNTIME140d etc.)
 set(CMAKE_MSVC_RUNTIME_LIBRARY
@@ -47,6 +66,7 @@ add_library(bred4_core STATIC
   src/core/brd_mru.c
 )
 target_include_directories(bred4_core PUBLIC src)
+bred4_warnings_as_errors(bred4_core)
 # The app's Debug build plus every Debug test run the full verify chain;
 # Release stays silent (mode 0) for clean production paths.
 target_compile_definitions(bred4_core PRIVATE
@@ -56,11 +76,13 @@ target_compile_definitions(bred4_core PRIVATE
 # conversion. Plain C with core headers; no Win32 or DirectWrite.
 add_library(bred4_glyphs STATIC src/render/win_edit_glyphs.c)
 target_link_libraries(bred4_glyphs PUBLIC bred4_core)
+bred4_warnings_as_errors(bred4_glyphs)
 
 # ── app ────────────────────────────────────────────────────────────────
 
 add_executable(bred4 WIN32
   src/platform/win32/win_main.c
+  src/platform/win32/win_session.c
   src/platform/win32/win_edit.c
   src/platform/win32/win_file_io.c
   src/platform/win32/win_recovery.c
@@ -76,6 +98,7 @@ add_executable(bred4 WIN32
   res/bred4.rc
 )
 target_include_directories(bred4 PRIVATE res)
+bred4_warnings_as_errors(bred4)
 target_link_libraries(bred4 PRIVATE bred4_core bred4_glyphs comctl32 d2d1 dwrite
                                    shell32 windowscodecs ole32
                                    comdlg32 uxtheme)
@@ -101,6 +124,7 @@ function(bred4_add_test name)
   add_executable(${name} tests/${name}.c ${VMEM_SRC})
   target_link_libraries(${name} PRIVATE bred4_core)
   target_compile_definitions(${name} PRIVATE FLO_DEBUG_MODE=2)
+  bred4_warnings_as_errors(${name})
   add_test(NAME ${name} COMMAND ${name})
   set_tests_properties(${name} PROPERTIES TIMEOUT 120)
 endfunction()
@@ -132,10 +156,25 @@ bred4_add_test(test_brd_view)
 bred4_add_test(test_brd_word)
 bred4_add_test(test_brd_mru)
 
+# Document session: ownership of the file/document pair, the dirty rule,
+# and the recovery record round-trip; no window, no HWND.
+add_executable(test_session_win32 tests/test_session_win32.c
+  src/platform/win32/win_session.c
+  src/platform/win32/win_file_io.c
+  src/platform/win32/win_log.c
+  ${VMEM_SRC}
+)
+target_link_libraries(test_session_win32 PRIVATE bred4_core shell32)
+bred4_warnings_as_errors(test_session_win32)
+target_compile_definitions(test_session_win32 PRIVATE WIN_LOG_TEST)
+add_test(NAME test_session_win32 COMMAND test_session_win32)
+set_tests_properties(test_session_win32 PROPERTIES TIMEOUT 30)
+
 # Render presentation policy: glyph selection, UTF-16 output, dim flags.
 add_executable(test_render_glyphs tests/test_render_glyphs.c ${VMEM_SRC})
 target_link_libraries(test_render_glyphs PRIVATE bred4_glyphs)
 target_compile_definitions(test_render_glyphs PRIVATE FLO_DEBUG_MODE=2)
+bred4_warnings_as_errors(test_render_glyphs)
 add_test(NAME test_render_glyphs COMMAND test_render_glyphs)
 set_tests_properties(test_render_glyphs PROPERTIES TIMEOUT 60)
 
@@ -148,6 +187,7 @@ add_executable(test_render_win32 tests/test_render_win32.c
 )
 target_link_libraries(test_render_win32 PRIVATE bred4_core bred4_glyphs d2d1 dwrite
                                                 windowscodecs ole32)
+bred4_warnings_as_errors(test_render_win32)
 add_test(NAME test_render_win32 COMMAND test_render_win32)
 set_tests_properties(test_render_win32 PROPERTIES TIMEOUT 120)
 target_compile_definitions(test_render_win32 PRIVATE WIN_LOG_TEST)
@@ -163,6 +203,7 @@ add_executable(test_edit_win32 tests/test_edit_win32.c
 )
 target_link_libraries(test_edit_win32 PRIVATE bred4_core bred4_glyphs d2d1 dwrite
                                               windowscodecs ole32)
+bred4_warnings_as_errors(test_edit_win32)
 add_test(NAME test_edit_win32 COMMAND test_edit_win32)
 set_tests_properties(test_edit_win32 PROPERTIES TIMEOUT 120)
 target_compile_definitions(test_edit_win32 PRIVATE WIN_LOG_TEST WIN_TOAST_TEST)
@@ -179,6 +220,7 @@ add_executable(test_edit_matrix_win32 tests/test_edit_matrix_win32.c
 )
 target_link_libraries(test_edit_matrix_win32 PRIVATE bred4_core bred4_glyphs d2d1 dwrite
                                                      windowscodecs ole32)
+bred4_warnings_as_errors(test_edit_matrix_win32)
 add_test(NAME test_edit_matrix_win32 COMMAND test_edit_matrix_win32)
 set_tests_properties(test_edit_matrix_win32 PROPERTIES TIMEOUT 120)
 target_compile_definitions(test_edit_matrix_win32 PRIVATE WIN_LOG_TEST WIN_TOAST_TEST)
@@ -195,6 +237,7 @@ add_executable(test_monkey_win32 tests/test_monkey_win32.c
 )
 target_link_libraries(test_monkey_win32 PRIVATE bred4_core bred4_glyphs d2d1 dwrite
                                                 windowscodecs ole32)
+bred4_warnings_as_errors(test_monkey_win32)
 target_compile_definitions(test_monkey_win32 PRIVATE
   BRED4_TEST_ASSETS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets")
 add_test(NAME test_monkey_win32 COMMAND test_monkey_win32)
@@ -214,6 +257,7 @@ add_executable(test_monkey_split_win32 tests/test_monkey_split_win32.c
 )
 target_link_libraries(test_monkey_split_win32 PRIVATE bred4_core bred4_glyphs d2d1 dwrite
                                                       windowscodecs ole32)
+bred4_warnings_as_errors(test_monkey_split_win32)
 target_compile_definitions(test_monkey_split_win32 PRIVATE
   BRED4_TEST_ASSETS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets")
 add_test(NAME test_monkey_split_win32 COMMAND test_monkey_split_win32)
@@ -229,6 +273,7 @@ add_executable(test_recovery_win32 tests/test_recovery_win32.c
   ${VMEM_SRC}
 )
 target_link_libraries(test_recovery_win32 PRIVATE bred4_core shell32)
+bred4_warnings_as_errors(test_recovery_win32)
 target_compile_definitions(test_recovery_win32 PRIVATE WIN_LOG_TEST)
 add_test(NAME test_recovery_win32 COMMAND test_recovery_win32)
 set_tests_properties(test_recovery_win32 PROPERTIES TIMEOUT 30)
@@ -242,6 +287,7 @@ add_executable(test_mru_win32 tests/test_mru_win32.c
   ${VMEM_SRC}
 )
 target_link_libraries(test_mru_win32 PRIVATE bred4_core shell32)
+bred4_warnings_as_errors(test_mru_win32)
 target_compile_definitions(test_mru_win32 PRIVATE WIN_LOG_TEST)
 add_test(NAME test_mru_win32 COMMAND test_mru_win32)
 set_tests_properties(test_mru_win32 PROPERTIES TIMEOUT 60)
@@ -255,6 +301,7 @@ add_executable(test_file_io_win32 tests/test_file_io_win32.c
   ${VMEM_SRC}
 )
 target_link_libraries(test_file_io_win32 PRIVATE bred4_core shell32)
+bred4_warnings_as_errors(test_file_io_win32)
 target_compile_definitions(test_file_io_win32 PRIVATE WIN_LOG_TEST)
 add_test(NAME test_file_io_win32 COMMAND test_file_io_win32)
 set_tests_properties(test_file_io_win32 PROPERTIES TIMEOUT 60)
@@ -283,4 +330,19 @@ if (WIN32)
   add_executable(bench_decode_mem_win32 tests/bench_decode_mem_win32.c ${VMEM_SRC})
   target_link_libraries(bench_decode_mem_win32 PRIVATE bred4_core psapi)
   target_compile_definitions(bench_decode_mem_win32 PRIVATE FLO_DEBUG_MODE=0)
+endif()
+
+# The ASan runtime DLL sits next to cl.exe; copy it next to the binaries so
+# ctest can be started from a shell without vcvars.
+if (BRED4_ASAN AND MSVC)
+  get_filename_component(_msvc_bin "${CMAKE_CXX_COMPILER}" DIRECTORY)
+  file(GLOB _asan_dlls "${_msvc_bin}/clang_rt.asan_*dynamic-x86_64.dll")
+  if (_asan_dlls)
+    add_custom_target(asan_runtime ALL
+      COMMAND ${CMAKE_COMMAND} -E copy_if_different ${_asan_dlls}
+              "${CMAKE_BINARY_DIR}"
+      COMMENT "Copying the ASan runtime next to the binaries")
+  else()
+    message(WARNING "BRED4_ASAN: no clang_rt.asan_*dynamic DLL next to cl.exe")
+  endif()
 endif()

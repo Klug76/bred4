@@ -1,0 +1,78 @@
+#pragma once
+#include <windows.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include "win_file_io.h"
+#include "win_recovery.h"
+#include "core/brd_file.h"
+#include "core/brd_doc.h"
+#include "core/brd_mru.h"
+
+/*
+ * win_session.h — the single owner of the current document and its
+ * serialization state.
+ *
+ * A session owns one BrdDoc and the BrdFile behind it (doc->file == file;
+ * file is NULL for a new document) plus the metadata that has no home in
+ * either: path/canon, the save target encoding/BOM/EOL policy, the
+ * requested MRU encoding, the disk stat of the loaded file. Documents are
+ * replaced only through win_session_install_*(), which close the outgoing
+ * doc and then its file.
+ *
+ * dirty follows the 24.10 rule: until the first save it mirrors the
+ * history depth (undo back to zero cleans it); after the first save any
+ * change dirties it and only save/load/new clean up. The field is written
+ * only by this module; callers ask win_session_dirty().
+ */
+
+typedef struct {
+    WCHAR        path[MAX_PATH];        /* empty = NoName */
+    WCHAR        canon[MAX_PATH];       /* path captured while the file is hot */
+    int32_t      mru_encoding;          /* requested encoding or BRD_MRU_ENC_AUTO */
+    BrdEncoding  encoding;
+    bool         bom;
+    BrdEol       eol_policy;            /* BRD_EOL_NONE = as-is */
+    bool         dirty;
+    bool         saved_once;            /* dirty becomes sticky after it */
+    bool         notified_changed;      /* activation prompt/toast once per state */
+    WinFileStat  disk;                  /* mtime/size of the loaded file */
+} WinDocMeta;
+
+typedef struct {
+    WinDocMeta meta;
+    BrdFile   *file;
+    BrdDoc    *doc;
+} WinSession;
+
+void win_session_init(WinSession *s);
+
+/* Closes the document, then the file. */
+void win_session_destroy(WinSession *s);
+
+/* Installs adopt both objects; the outgoing pair is closed. */
+void win_session_install_new(WinSession *s, BrdDoc *doc);
+void win_session_install_file(WinSession *s, BrdFile *file, BrdDoc *doc,
+                              const WCHAR *path, BrdEncoding enc, bool bom,
+                              int32_t mru_encoding);
+void win_session_install_recovery(WinSession *s, BrdFile *file, BrdDoc *doc,
+                                  const RecoveryInfo *info);
+
+/* A committed save makes path/encoding/BOM/EOL the new target and turns
+ * the document clean; saved_once keeps later unsaved edits dirty. */
+void win_session_save_committed(WinSession *s, const WCHAR *path,
+                                BrdEncoding enc, bool bom, BrdEol eol);
+
+/* Re-applies the dirty rule after BRED4WM_DOC_CHANGED. Returns true when
+ * the state flipped and the title needs an update. */
+bool win_session_note_doc_changed(WinSession *s);
+
+bool win_session_dirty(const WinSession *s);
+
+/* Compares a fresh stat of the document path with the loaded one. */
+bool win_session_disk_matches(const WinSession *s, const WinFileStat *cur);
+
+/* Fills the session-owned half of a recovery record (path, save target,
+ * base disk stat); view/placement stay with the caller. */
+void win_session_fill_recovery_info(const WinSession *s, RecoveryInfo *info);
+
+int32_t win_session_mru_encoding(const WinSession *s);

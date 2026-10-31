@@ -62,9 +62,11 @@ foreach(src IN LISTS platform_sources)
   if(NOT pos EQUAL -1
      AND NOT name STREQUAL "win_file_io.c"
      AND NOT name STREQUAL "win_main.c"
-     AND NOT name STREQUAL "win_recovery.c")
+     AND NOT name STREQUAL "win_recovery.c"
+     AND NOT name STREQUAL "win_session.c")
     message(FATAL_ERROR
-      "${name}: win_path_canonical is restricted to win_file_io.c/win_main.c/win_recovery.c")
+      "${name}: win_path_canonical is restricted to "
+      "win_file_io.c/win_main.c/win_recovery.c/win_session.c")
   endif()
 endforeach()
 

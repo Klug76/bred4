@@ -475,13 +475,13 @@ static RowCache *ensure_row_cache_at(EditRenderer *r, const BrdView *view,
         /* segments: contiguous runs of clusters in the same font */
         c->seg_count = 0;
         for (uint32_t i = 0; i < n; ) {
-            uint8_t slot = cluster_font_slot(lb.ptr + off, len,
-                                             c->slice_cl[i].byte_off);
+            uint8_t font_slot = cluster_font_slot(lb.ptr + off, len,
+                                                  c->slice_cl[i].byte_off);
             uint32_t j = i;
             while (j + 1 < n
                    && cluster_font_slot(lb.ptr + off, len,
                                         c->slice_cl[j + 1].byte_off)
-                      == slot)
+                      == font_slot)
                 j++;
 
             RowSegment *seg = &c->segs[c->seg_count++];
@@ -490,7 +490,7 @@ static RowCache *ensure_row_cache_at(EditRenderer *r, const BrdView *view,
                           + c->slice_cl[j].u16_len - seg->u16_off;
             seg->first_cl = i;
             seg->cl_count = j - i + 1;
-            seg->slot     = slot;
+            seg->slot     = font_slot;
             seg->layout   = NULL;
 
             i = j + 1;

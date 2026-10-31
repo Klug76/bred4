@@ -1,0 +1,392 @@
+#define _CRT_SECURE_NO_WARNINGS
+/*
+ * tests/test_session_win32.c — WinSession ownership and the dirty rule
+ * without any window: installs close the outgoing doc/file pair, the
+ * 24.10 rule survives save/undo, a recovery install starts dirty, the
+ * recovery record round-trips, and destroy leaves the pool empty.
+ */
+
+#include <windows.h>
+#include "utest.h"
+#include "core/flo_pool.h"
+#include "core/brd_doc.h"
+#include "platform/win32/win_session.h"
+#include "platform/win32/win_log.h"
+#include "test_vmem.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <wchar.h>
+
+#ifdef _DEBUG
+#include <crtdbg.h>
+static void quiet_crt(void)
+{
+    SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX
+                 | SEM_NOOPENFILEERRORBOX);
+    for (int kind = _CRT_WARN; kind <= _CRT_ASSERT; kind++) {
+        _CrtSetReportMode(kind, _CRTDBG_MODE_FILE | _CRTDBG_MODE_DEBUG);
+        _CrtSetReportFile(kind, _CRTDBG_FILE_STDERR);
+    }
+}
+#endif
+
+struct SessionFixture {
+    WCHAR      dir[MAX_PATH];
+    FloPool   *pool;
+    WinSession s;
+};
+
+UTEST_F_SETUP(SessionFixture)
+{
+    WCHAR tmp[MAX_PATH];
+    DWORD n = GetTempPathW(MAX_PATH, tmp);
+    ASSERT_TRUE(n > 0 && n < MAX_PATH);
+
+    static unsigned seq;
+    int k = swprintf(utest_fixture->dir, MAX_PATH, L"%lsbred4_ses_%lu_%u",
+                     tmp, (unsigned long)GetCurrentProcessId(), ++seq);
+    ASSERT_TRUE(k > 0 && k < MAX_PATH);
+    if (!CreateDirectoryW(utest_fixture->dir, NULL))
+        ASSERT_EQ((DWORD)ERROR_ALREADY_EXISTS, GetLastError());
+
+    utest_fixture->pool = flo_pool_create(4, test_vmem_ops());
+    ASSERT_TRUE(utest_fixture->pool != NULL);
+    win_session_init(&utest_fixture->s);
+}
+
+static void remove_tree(const WCHAR *dir)
+{
+    WCHAR pattern[MAX_PATH];
+    if (swprintf(pattern, MAX_PATH, L"%ls\\*", dir) > 0) {
+        WIN32_FIND_DATAW fd;
+        HANDLE h = FindFirstFileW(pattern, &fd);
+        if (h != INVALID_HANDLE_VALUE) {
+            do {
+                if (wcscmp(fd.cFileName, L".") == 0
+                    || wcscmp(fd.cFileName, L"..") == 0)
+                    continue;
+                WCHAR path[MAX_PATH];
+                if (swprintf(path, MAX_PATH, L"%ls\\%ls", dir,
+                             fd.cFileName) > 0)
+                    DeleteFileW(path);
+            } while (FindNextFileW(h, &fd));
+            FindClose(h);
+        }
+    }
+    RemoveDirectoryW(dir);
+}
+
+UTEST_F_TEARDOWN(SessionFixture)
+{
+    (void)utest_result;
+    win_session_destroy(&utest_fixture->s);
+    if (utest_fixture->pool) {
+        size_t live = 0, bytes = 0;
+        flo_live_state(utest_fixture->pool, &live, &bytes);
+        ASSERT_EQ(0, live);
+        ASSERT_EQ(0, bytes);
+        flo_self_test(utest_fixture->pool, false);
+        flo_pool_destroy(utest_fixture->pool);
+    }
+    remove_tree(utest_fixture->dir);
+}
+
+static bool path_in(const WCHAR *dir, const WCHAR *name, WCHAR out[MAX_PATH])
+{
+    int k = swprintf(out, MAX_PATH, L"%ls\\%ls", dir, name);
+    return k > 0 && k < MAX_PATH;
+}
+
+static bool write_all(const WCHAR *path, const char *text)
+{
+    DWORD len = (DWORD)strlen(text);
+    HANDLE h = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS,
+                           FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    DWORD written = 0;
+    bool ok = WriteFile(h, text, len, &written, NULL) != FALSE
+           && written == len;
+    CloseHandle(h);
+    return ok;
+}
+
+static bool append_all(const WCHAR *path, const char *text)
+{
+    DWORD len = (DWORD)strlen(text);
+    HANDLE h = CreateFileW(path, FILE_APPEND_DATA, 0, NULL, OPEN_EXISTING,
+                           FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    DWORD written = 0;
+    bool ok = WriteFile(h, text, len, &written, NULL) != FALSE
+           && written == len;
+    CloseHandle(h);
+    return ok;
+}
+
+static BrdDoc *make_doc(FloPool *pool, const char *text, BrdFile **out_file)
+{
+    size_t len = strlen(text);
+    uint8_t *buf = (uint8_t *)malloc(len + 2);
+    if (!buf) return NULL;
+    memcpy(buf, text, len);
+    buf[len] = 0;
+    buf[len + 1] = 0;
+    BrdFile *file = brd_file_from_mem_enc(buf, len, BRD_ENC_UTF8);
+    if (!file) return NULL;
+    BrdDoc *doc = brd_doc_from_file(file, pool);
+    if (!doc) {
+        brd_file_close(file);
+        return NULL;
+    }
+    if (out_file) *out_file = file;
+    return doc;
+}
+
+static void edit_one(BrdDoc *doc)
+{
+    BrdEditInfo ei;
+    memset(&ei, 0, sizeof(ei));
+    int row = 0, col = 0;
+    brd_doc_insert_cp(doc, 0, 0, 'A', &ei, &row, &col);
+}
+
+static bool undo_all(BrdDoc *doc)
+{
+    for (int guard = 0; doc->hist.pos > 0; guard++) {
+        if (guard > 1000) return false;
+        BrdEditInfo ei;
+        int row = 0, col = 0;
+        bool more = false;
+        memset(&ei, 0, sizeof(ei));
+        if (!brd_doc_undo(doc, &ei, &row, &col, &more, NULL, NULL))
+            return false;
+    }
+    return true;
+}
+
+UTEST_F(SessionFixture, NewIsClean)
+{
+    BrdDoc *doc = brd_doc_new(utest_fixture->pool);
+    ASSERT_TRUE(doc != NULL);
+    win_session_install_new(&utest_fixture->s, doc);
+
+    ASSERT_TRUE(utest_fixture->s.doc == doc);
+    ASSERT_TRUE(utest_fixture->s.file == NULL);
+    ASSERT_TRUE(doc->file == NULL);
+    ASSERT_FALSE(win_session_dirty(&utest_fixture->s));
+    ASSERT_FALSE(utest_fixture->s.meta.saved_once);
+    ASSERT_EQ(0, wcscmp(utest_fixture->s.meta.path, L""));
+    ASSERT_EQ(0, wcscmp(utest_fixture->s.meta.canon, L""));
+    ASSERT_EQ(BRD_MRU_ENC_AUTO, utest_fixture->s.meta.mru_encoding);
+    ASSERT_EQ(BRD_ENC_UTF8, utest_fixture->s.meta.encoding);
+    ASSERT_EQ(BRD_EOL_NONE, utest_fixture->s.meta.eol_policy);
+    ASSERT_FALSE(utest_fixture->s.meta.bom);
+    ASSERT_EQ(BRD_EOL_CRLF, doc->paste_eol);
+}
+
+UTEST_F(SessionFixture, EditUndoBeforeFirstSave)
+{
+    BrdDoc *doc = brd_doc_new(utest_fixture->pool);
+    ASSERT_TRUE(doc != NULL);
+    win_session_install_new(&utest_fixture->s, doc);
+
+    edit_one(doc);
+    ASSERT_TRUE(doc->hist.pos > 0);
+    ASSERT_TRUE(win_session_note_doc_changed(&utest_fixture->s));
+    ASSERT_TRUE(win_session_dirty(&utest_fixture->s));
+
+    ASSERT_TRUE(undo_all(doc));
+    ASSERT_EQ(0, doc->hist.pos);
+    ASSERT_TRUE(win_session_note_doc_changed(&utest_fixture->s));
+    ASSERT_FALSE(win_session_dirty(&utest_fixture->s));
+
+    ASSERT_FALSE(win_session_note_doc_changed(&utest_fixture->s));
+}
+
+UTEST_F(SessionFixture, SaveCommitsAndSticks)
+{
+    WCHAR path[MAX_PATH];
+    ASSERT_TRUE(path_in(utest_fixture->dir, L"saved.txt", path));
+    ASSERT_TRUE(write_all(path, "abc"));
+
+    BrdDoc *doc = brd_doc_new(utest_fixture->pool);
+    ASSERT_TRUE(doc != NULL);
+    win_session_install_new(&utest_fixture->s, doc);
+    edit_one(doc);
+    ASSERT_TRUE(win_session_note_doc_changed(&utest_fixture->s));
+    ASSERT_TRUE(win_session_dirty(&utest_fixture->s));
+
+    win_session_save_committed(&utest_fixture->s, path, BRD_ENC_CP1251,
+                               true, BRD_EOL_LF);
+    ASSERT_FALSE(win_session_dirty(&utest_fixture->s));
+    ASSERT_TRUE(utest_fixture->s.meta.saved_once);
+    ASSERT_FALSE(utest_fixture->s.meta.notified_changed);
+    ASSERT_EQ(0, wcscmp(utest_fixture->s.meta.path, path));
+    ASSERT_TRUE(utest_fixture->s.meta.canon[0] != 0);
+    ASSERT_EQ(BRD_ENC_CP1251, utest_fixture->s.meta.encoding);
+    ASSERT_EQ(BRD_ENC_CP1251, utest_fixture->s.meta.mru_encoding);
+    ASSERT_TRUE(utest_fixture->s.meta.bom);
+    ASSERT_EQ(BRD_EOL_LF, utest_fixture->s.meta.eol_policy);
+    ASSERT_EQ(BRD_EOL_LF, doc->paste_eol);
+    ASSERT_TRUE(utest_fixture->s.meta.disk.exists);
+    ASSERT_EQ((size_t)3, utest_fixture->s.meta.disk.size);
+    ASSERT_TRUE(win_session_disk_matches(
+        &utest_fixture->s, &utest_fixture->s.meta.disk));
+
+    edit_one(doc);
+    ASSERT_TRUE(win_session_note_doc_changed(&utest_fixture->s));
+    ASSERT_TRUE(win_session_dirty(&utest_fixture->s));
+
+    ASSERT_TRUE(undo_all(doc));
+    ASSERT_EQ(0, doc->hist.pos);
+    ASSERT_FALSE(win_session_note_doc_changed(&utest_fixture->s));
+    ASSERT_TRUE(win_session_dirty(&utest_fixture->s));
+}
+
+UTEST_F(SessionFixture, InstallFileFillsMeta)
+{
+    WCHAR path[MAX_PATH];
+    ASSERT_TRUE(path_in(utest_fixture->dir, L"doc.txt", path));
+    ASSERT_TRUE(write_all(path, "abc"));
+
+    BrdFile *file = NULL;
+    BrdDoc *doc = make_doc(utest_fixture->pool, "abc", &file);
+    ASSERT_TRUE(doc != NULL && file != NULL);
+
+    WCHAR slash_path[MAX_PATH];
+    wcscpy(slash_path, path);
+    for (WCHAR *p = slash_path; *p; p++)
+        if (*p == L'\\') *p = L'/';
+
+    win_session_install_file(&utest_fixture->s, file, doc, slash_path,
+                             BRD_ENC_UTF8, false, BRD_MRU_ENC_AUTO);
+    ASSERT_TRUE(utest_fixture->s.doc == doc);
+    ASSERT_TRUE(utest_fixture->s.file == file);
+    ASSERT_TRUE(doc->file == file);
+    ASSERT_EQ(0, wcscmp(utest_fixture->s.meta.path, path));
+    ASSERT_TRUE(utest_fixture->s.meta.canon[0] != 0);
+    ASSERT_FALSE(win_session_dirty(&utest_fixture->s));
+    ASSERT_FALSE(utest_fixture->s.meta.saved_once);
+    ASSERT_EQ(BRD_ENC_UTF8, utest_fixture->s.meta.encoding);
+    ASSERT_FALSE(utest_fixture->s.meta.bom);
+    ASSERT_EQ(BRD_EOL_NONE, utest_fixture->s.meta.eol_policy);
+    ASSERT_EQ(BRD_MRU_ENC_AUTO, utest_fixture->s.meta.mru_encoding);
+    ASSERT_TRUE(utest_fixture->s.meta.disk.exists);
+    ASSERT_EQ((size_t)3, utest_fixture->s.meta.disk.size);
+
+    WinFileStat cur = win_file_stat(path);
+    ASSERT_TRUE(win_session_disk_matches(&utest_fixture->s, &cur));
+
+    ASSERT_TRUE(append_all(path, "d"));
+    cur = win_file_stat(path);
+    ASSERT_FALSE(win_session_disk_matches(&utest_fixture->s, &cur));
+}
+
+UTEST_F(SessionFixture, InstallRecoveryRoundTrip)
+{
+    WCHAR path[MAX_PATH];
+    ASSERT_TRUE(path_in(utest_fixture->dir, L"rec.txt", path));
+    ASSERT_TRUE(write_all(path, "xy"));
+
+    BrdFile *file = NULL;
+    BrdDoc *doc = make_doc(utest_fixture->pool, "xy", &file);
+    ASSERT_TRUE(doc != NULL && file != NULL);
+
+    RecoveryInfo info;
+    memset(&info, 0, sizeof(info));
+    ASSERT_TRUE(win_path_canonical(path, info.path));
+    info.save_encoding = BRD_ENC_CP866;
+    info.save_bom = true;
+    info.eol_policy = BRD_EOL_LF;
+    info.disk = win_file_stat(path);
+
+    win_session_install_recovery(&utest_fixture->s, file, doc, &info);
+    ASSERT_TRUE(win_session_dirty(&utest_fixture->s));
+    ASSERT_TRUE(utest_fixture->s.meta.saved_once);
+    ASSERT_EQ(0, doc->hist.pos);
+    ASSERT_EQ(0, wcscmp(utest_fixture->s.meta.path, info.path));
+    ASSERT_EQ(0, wcscmp(utest_fixture->s.meta.canon, info.path));
+    ASSERT_EQ(BRD_ENC_CP866, utest_fixture->s.meta.encoding);
+    ASSERT_EQ(BRD_ENC_CP866, utest_fixture->s.meta.mru_encoding);
+    ASSERT_TRUE(utest_fixture->s.meta.bom);
+    ASSERT_EQ(BRD_EOL_LF, utest_fixture->s.meta.eol_policy);
+    ASSERT_EQ(BRD_EOL_LF, doc->paste_eol);
+
+    RecoveryInfo out;
+    memset(&out, 0, sizeof(out));
+    win_session_fill_recovery_info(&utest_fixture->s, &out);
+    ASSERT_EQ(0, wcscmp(out.path, info.path));
+    ASSERT_EQ(BRD_ENC_CP866, out.save_encoding);
+    ASSERT_TRUE(out.save_bom);
+    ASSERT_EQ(BRD_EOL_LF, out.eol_policy);
+    ASSERT_TRUE(win_file_stat_equal(&out.disk, &info.disk));
+}
+
+UTEST_F(SessionFixture, NoNameRecoveryRoundTrip)
+{
+    BrdDoc *doc = brd_doc_new(utest_fixture->pool);
+    ASSERT_TRUE(doc != NULL);
+
+    RecoveryInfo info;
+    memset(&info, 0, sizeof(info));
+    info.save_encoding = BRD_ENC_UTF8;
+    info.eol_policy = BRD_EOL_CRLF;
+
+    win_session_install_recovery(&utest_fixture->s, NULL, doc, &info);
+    ASSERT_TRUE(win_session_dirty(&utest_fixture->s));
+    ASSERT_TRUE(utest_fixture->s.file == NULL);
+    ASSERT_EQ(0, wcscmp(utest_fixture->s.meta.path, L""));
+
+    RecoveryInfo out;
+    memset(&out, 'x', sizeof(out));
+    win_session_fill_recovery_info(&utest_fixture->s, &out);
+    ASSERT_EQ(0, wcscmp(out.path, L""));
+    ASSERT_EQ(BRD_ENC_UTF8, out.save_encoding);
+    ASSERT_FALSE(out.save_bom);
+}
+
+UTEST_F(SessionFixture, InstallReplacesAndDestroyFrees)
+{
+    WCHAR path[MAX_PATH];
+    ASSERT_TRUE(path_in(utest_fixture->dir, L"old.txt", path));
+    ASSERT_TRUE(write_all(path, "old"));
+
+    BrdFile *file = NULL;
+    BrdDoc *doc = make_doc(utest_fixture->pool, "old", &file);
+    ASSERT_TRUE(doc != NULL && file != NULL);
+    win_session_install_file(&utest_fixture->s, file, doc, path,
+                             BRD_ENC_UTF8, false, BRD_MRU_ENC_AUTO);
+
+    BrdDoc *nd = brd_doc_new(utest_fixture->pool);
+    ASSERT_TRUE(nd != NULL);
+    win_session_install_new(&utest_fixture->s, nd);
+    ASSERT_TRUE(utest_fixture->s.doc == nd);
+    ASSERT_TRUE(utest_fixture->s.file == NULL);
+    ASSERT_EQ(0, wcscmp(utest_fixture->s.meta.path, L""));
+
+    win_session_destroy(&utest_fixture->s);
+    ASSERT_TRUE(utest_fixture->s.doc == NULL);
+    ASSERT_TRUE(utest_fixture->s.file == NULL);
+
+    size_t live = 0, bytes = 0;
+    flo_live_state(utest_fixture->pool, &live, &bytes);
+    ASSERT_EQ(0, live);
+    ASSERT_EQ(0, bytes);
+
+    win_session_init(&utest_fixture->s);
+    ASSERT_EQ(BRD_MRU_ENC_AUTO, win_session_mru_encoding(&utest_fixture->s));
+}
+
+UTEST_STATE();
+int main(int argc, const char *const argv[])
+{
+#ifdef _DEBUG
+    quiet_crt();
+#endif
+    win_log_init();
+    setvbuf(stdout, NULL, _IONBF, 0);
+    int rc = utest_main(argc, argv);
+    win_log_shutdown();
+    return rc;
+}

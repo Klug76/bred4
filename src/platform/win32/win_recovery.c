@@ -599,7 +599,7 @@ BrdDoc *win_recovery_load_ex(const WCHAR *file, FloPool *pool,
             && brd_doc_line_array_bytes((int)lines) > flo_avail(pool))
             *out_status = WIN_RECOVERY_LOAD_NO_POOL;
         free(snap);
-        win_log(WIN_LOG_ERROR, "recovery: snapshot rejected by core (%ls)",
+        win_log(WIN_LOG_ERROR, "recovery: snapshot rejected by core (%s)",
                 out_status && *out_status == WIN_RECOVERY_LOAD_NO_POOL
                     ? "pool budget" : "invalid");
         return NULL;

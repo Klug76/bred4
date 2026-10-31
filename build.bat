@@ -8,8 +8,16 @@ call "%VSDIR%\VC\Auxiliary\Build\vcvars64.bat" || goto :fail
 rem Debug lives in build\ (clangd discovers its compile_commands.json only there);
 rem other configs get their own dir and never touch the Debug artifacts
 set "BUILDDIR=%~dp0build"
-if /I not "%CFG%"=="Debug" set "BUILDDIR=%~dp0build\%CFG%"
-cmake -S "%~dp0." -B "%BUILDDIR%" -G Ninja -DCMAKE_BUILD_TYPE=%CFG% || goto :fail
+set "BUILDTYPE=%CFG%"
+set "ASANOPT="
+if /I "%CFG%"=="DebugAsan" (
+  set "BUILDTYPE=Debug"
+  set "BUILDDIR=%~dp0build\DebugAsan"
+  set "ASANOPT=-DBRED4_ASAN=ON"
+) else (
+  if /I not "%CFG%"=="Debug" set "BUILDDIR=%~dp0build\%CFG%"
+)
+cmake -S "%~dp0." -B "%BUILDDIR%" -G Ninja -DCMAKE_BUILD_TYPE=%BUILDTYPE% %ASANOPT% || goto :fail
 cmake --build "%BUILDDIR%" || goto :fail
 "%BUILDDIR%\test_core.exe" || goto :fail
 exit /b 0

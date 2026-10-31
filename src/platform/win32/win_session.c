@@ -1,0 +1,166 @@
+#define _CRT_SECURE_NO_WARNINGS
+#include "win_session.h"
+#include <string.h>
+#include <wchar.h>
+
+static void session_release(WinSession *s)
+{
+    if (s->doc) {
+        brd_doc_close(s->doc);
+        s->doc = NULL;
+    }
+    if (s->file) {
+        brd_file_close(s->file);
+        s->file = NULL;
+    }
+}
+
+static void meta_canon(WinDocMeta *m)
+{
+    if (!win_path_canonical(m->path, m->canon)) {
+        wcsncpy(m->canon, m->path, MAX_PATH - 1);
+        m->canon[MAX_PATH - 1] = 0;
+    }
+}
+
+static void meta_set_load_path(WinDocMeta *m, const WCHAR *path)
+{
+    if (path) {
+        wcsncpy(m->path, path, MAX_PATH - 1);
+        m->path[MAX_PATH - 1] = 0;
+        /* CMake-style source paths carry forward slashes; the file APIs
+         * accept them but the file dialogs reject the name outright
+         * (FNERR_INVALIDFILENAME) */
+        for (WCHAR *p = m->path; *p; p++)
+            if (*p == L'/') *p = L'\\';
+    } else {
+        m->path[0] = 0;
+    }
+    if (m->path[0])
+        meta_canon(m);
+    else
+        m->canon[0] = 0;
+}
+
+void win_session_init(WinSession *s)
+{
+    memset(s, 0, sizeof(*s));
+    s->meta.mru_encoding = BRD_MRU_ENC_AUTO;
+}
+
+void win_session_destroy(WinSession *s)
+{
+    if (!s) return;
+    session_release(s);
+    memset(s, 0, sizeof(*s));
+}
+
+void win_session_install_new(WinSession *s, BrdDoc *doc)
+{
+    session_release(s);
+    s->file = NULL;
+    s->doc = doc;
+    memset(&s->meta, 0, sizeof(s->meta));
+    s->meta.mru_encoding = BRD_MRU_ENC_AUTO;
+    s->meta.encoding = BRD_ENC_UTF8;
+    s->meta.eol_policy = BRD_EOL_NONE;
+    if (doc) doc->paste_eol = BRD_EOL_CRLF;
+}
+
+void win_session_install_file(WinSession *s, BrdFile *file, BrdDoc *doc,
+                              const WCHAR *path, BrdEncoding enc, bool bom,
+                              int32_t mru_encoding)
+{
+    session_release(s);
+    s->file = file;
+    s->doc = doc;
+    memset(&s->meta, 0, sizeof(s->meta));
+    meta_set_load_path(&s->meta, path);
+    s->meta.encoding = enc;
+    s->meta.bom = bom;
+    s->meta.eol_policy = BRD_EOL_NONE;
+    s->meta.mru_encoding = mru_encoding;
+    s->meta.disk = win_file_stat(s->meta.path);
+}
+
+void win_session_install_recovery(WinSession *s, BrdFile *file, BrdDoc *doc,
+                                  const RecoveryInfo *info)
+{
+    session_release(s);
+    s->file = file;
+    s->doc = doc;
+    memset(&s->meta, 0, sizeof(s->meta));
+    wcsncpy(s->meta.path, info->path, MAX_PATH - 1);
+    s->meta.path[MAX_PATH - 1] = 0;
+    wcsncpy(s->meta.canon, info->path, MAX_PATH - 1);
+    s->meta.canon[MAX_PATH - 1] = 0;
+    s->meta.encoding = info->save_encoding;
+    s->meta.mru_encoding = info->save_encoding;
+    s->meta.bom = info->save_bom;
+    s->meta.eol_policy = info->eol_policy;
+    s->meta.disk = info->disk;
+    s->meta.dirty = true;
+    s->meta.saved_once = true;
+    if (doc && info->eol_policy != BRD_EOL_NONE)
+        doc->paste_eol = info->eol_policy;
+}
+
+void win_session_save_committed(WinSession *s, const WCHAR *path,
+                                BrdEncoding enc, bool bom, BrdEol eol)
+{
+    wcsncpy(s->meta.path, path, MAX_PATH - 1);
+    s->meta.path[MAX_PATH - 1] = 0;
+    meta_canon(&s->meta);
+    s->meta.encoding = enc;
+    s->meta.mru_encoding = enc;
+    s->meta.bom = bom;
+    s->meta.eol_policy = eol;
+    if (eol != BRD_EOL_NONE && s->doc)
+        s->doc->paste_eol = eol;
+    s->meta.disk = win_file_stat(s->meta.path);
+    s->meta.notified_changed = false;
+    s->meta.saved_once = true;
+    s->meta.dirty = false;
+}
+
+bool win_session_note_doc_changed(WinSession *s)
+{
+    bool d = s->meta.saved_once || (s->doc && s->doc->hist.pos > 0);
+    if (d == s->meta.dirty) return false;
+    s->meta.dirty = d;
+    return true;
+}
+
+bool win_session_dirty(const WinSession *s)
+{
+    return s->meta.dirty;
+}
+
+bool win_session_disk_matches(const WinSession *s, const WinFileStat *cur)
+{
+    return win_file_stat_equal(cur, &s->meta.disk);
+}
+
+void win_session_fill_recovery_info(const WinSession *s, RecoveryInfo *info)
+{
+    if (s->meta.canon[0]) {
+        wcsncpy(info->path, s->meta.canon, MAX_PATH - 1);
+        info->path[MAX_PATH - 1] = 0;
+    } else if (s->meta.path[0]) {
+        if (!win_path_lexical(s->meta.path, info->path)) {
+            wcsncpy(info->path, s->meta.path, MAX_PATH - 1);
+            info->path[MAX_PATH - 1] = 0;
+        }
+    } else {
+        info->path[0] = 0;
+    }
+    info->save_encoding = s->meta.encoding;
+    info->save_bom = s->meta.bom;
+    info->eol_policy = s->meta.eol_policy;
+    info->disk = s->meta.disk;
+}
+
+int32_t win_session_mru_encoding(const WinSession *s)
+{
+    return s->meta.mru_encoding;
+}
