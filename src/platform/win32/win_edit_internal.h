@@ -5,6 +5,7 @@
 #include "win_toast.h"
 #include "platform/win32/render/win_edit_renderer.h"
 #include "core/brd_grid.h"
+#include "core/brd_wrap.h"
 #include "core/brd_cluster.h"
 #include "core/brd_sesc.h"
 #include "core/brd_word.h"
@@ -48,6 +49,18 @@ enum {
     WRAP_SYNC_WIDTH_CHANGED = 1u,
     WRAP_SYNC_CARET_VISIBLE = 2u,
 };
+
+/* Per-operation accumulator for the BRED4_PROFILE probes: the categories
+ * overlap (goal includes its cell resolution, reveal includes the visual
+ * mapping) — the breakdown is for attribution, not for summing. */
+typedef struct {
+    int           depth;
+    LARGE_INTEGER t0;
+    double   caret_cell_ms, goal_ms, col_ms, visual_ms, reveal_ms, measure_ms;
+    unsigned caret_cell_n, goal_n, col_n, visual_n, reveal_n, measure_n;
+    BrdGridWalkStats grid0;
+    BrdWrapWalkStats wrap0;
+} EditProf;
 
 typedef struct {
     const EditRendererVtbl *vt;
@@ -100,7 +113,15 @@ typedef struct {
     BrdFindMatch find_hit;
     uint32_t     find_hit_version;      /* content_version of the hit       */
     int32_t      find_total, find_rank; /* cached counter                   */
+    EditProf     prof;
 } EditState;
+
+/* BRED4_PROFILE probes (win_edit_view.c): the op-level pair nests; only
+ * the outermost begin resets and only the outermost end logs. */
+bool prof_begin(EditState *st);
+void prof_end(EditState *st, const char *what, double min_ms);
+bool prof_probe_begin(LARGE_INTEGER *t0);
+void prof_probe_add(bool on, LARGE_INTEGER t0, double *ms, unsigned *n);
 
 /* Functions defined in one win_edit TU and used by another. */
 void get_geo(EditState *st, float *cw, float *lh, float *pl, float *pt, float *pr);

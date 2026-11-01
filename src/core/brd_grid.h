@@ -160,3 +160,20 @@ uint32_t brd_grid_cell_to_byte(const BrdDeriv *d, uint32_t cell);
  * and after it from the midpoint on — the integer form of the click's
  * mid-inclusive half rule. Anchors the windowed map at the goal. */
 uint32_t brd_grid_col_of_cell(BrdDoc *doc, int row, int32_t cell);
+
+/* ── debug seams ─────────────────────────────────────────────────────── */
+
+/* Cumulative cost of the long-line walk paths; the platform logs the
+ * per-operation deltas under BRED4_PROFILE. "From zero" counts walks that
+ * had no landmark/old-map seed and started at byte 0. */
+typedef struct {
+    uint64_t cell_of_col_calls;
+    uint64_t cell_of_col_clusters;
+    uint64_t cell_of_col_clusters_cold;
+    uint64_t rebuild_clusters;
+    uint64_t rebuild_clusters_from_zero;
+    uint64_t line_cells_walks;
+    uint64_t line_cells_clusters;
+} BrdGridWalkStats;
+
+void brd_grid_debug_walk_stats(BrdGridWalkStats *out);

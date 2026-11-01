@@ -830,6 +830,19 @@ static float line_end_x(const EditRenderer *r, const RowCache *c)
                    * (double)r->cell_w);
 }
 
+/* Byte column -> cell coordinate with wrap row resolution when the view
+ * wraps: the target visual row is found by binary search, the rest is a
+ * walk inside that row. The grid landmark path stays for no-wrap and for
+ * lines whose layout is not exact (or single-row). */
+static uint32_t view_cell_of_col(const BrdView *view, int row, uint32_t col)
+{
+    uint32_t cell = 0;
+    if (view_wrap(view)
+        && brd_wrap_byte_cell(view->wrap_state, view->doc, row, col, &cell))
+        return cell;
+    return brd_grid_cell_of_col(view->doc, row, col);
+}
+
 static float row_col_x(EditRenderer *r, const BrdView *view, int row,
                        RowCache *c, uint32_t col)
 {
@@ -847,7 +860,7 @@ static float row_col_x(EditRenderer *r, const BrdView *view, int row,
     /* column outside the slice: exact cell via the line's landmarks so
      * caret/selection geometry holds before the scroll catches up */
     if (c->far_col == col) return c->far_x;
-    uint32_t cell = brd_grid_cell_of_col(view->doc, row, col);
+    uint32_t cell = view_cell_of_col(view, row, col);
     c->far_col = col;
     c->far_x   = (float)(((double)cell - (double)c->slice_first)
                          * (double)r->cell_w);
@@ -939,8 +952,8 @@ static uint32_t caret_cell_of(const BrdView *view)
 {
     if (view->sel_mode == BRD_SEL_BLOCK)
         return view->caret_cell > 0 ? (uint32_t)view->caret_cell : 0u;
-    return brd_grid_cell_of_col(view->doc, view->caret_row,
-                                (uint32_t)view->caret_col);
+    return view_cell_of_col(view, view->caret_row,
+                            (uint32_t)view->caret_col);
 }
 
 /* Visual row holding the caret (wrap mode). */
@@ -1573,7 +1586,7 @@ static int d2d_col_step(EditRenderer *r, const BrdView *view,
                         int row, int col, int dir)
 {
     if (view_wrap(view)) {
-        uint32_t cell = brd_grid_cell_of_col(view->doc, row, (uint32_t)col);
+        uint32_t cell = view_cell_of_col(view, row, (uint32_t)col);
         /* resolve the row the caret is DISPLAYED on: at a break with END
          * affinity that is the row above (the wrap point is its end), so
          * a left step leaves that row and a right step crosses over */
@@ -1629,7 +1642,7 @@ static float d2d_col_to_x(EditRenderer *r, const BrdView *view,
     if (row >= view->doc->line_count)
         return origin_x(r, view);   /* defensive: rows are clamped upstream */
     if (view_wrap(view)) {
-        uint32_t cell = brd_grid_cell_of_col(view->doc, row, (uint32_t)col);
+        uint32_t cell = view_cell_of_col(view, row, (uint32_t)col);
         uint32_t rrow = brd_wrap_row_of_cell(view->wrap_state, view->doc,
                                              row, cell,
                                              BRD_WRAP_AFFINITY_START);

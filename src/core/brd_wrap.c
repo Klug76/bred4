@@ -21,6 +21,13 @@
 #define WRAP_BLOCK_LINES 256u
 #define WRAP_EST          UINT32_MAX
 
+static BrdWrapWalkStats g_walk;
+
+void brd_wrap_debug_walk_stats(BrdWrapWalkStats *out)
+{
+    if (out) *out = g_walk;
+}
+
 typedef struct {
     uint32_t cell;
     uint32_t byte;
@@ -340,6 +347,7 @@ static bool wrap_walk(BrdWrap *w, const WrapWalk *walk, WrapPoint start,
                       uint32_t *out_rejoin, int64_t *out_delta_call)
 {
     uint32_t n = 0;
+    g_walk.walks++;
     if (!scratch_push(w, &n, start)) return false;
 
     uint32_t off      = start.byte;
@@ -356,6 +364,7 @@ static bool wrap_walk(BrdWrap *w, const WrapWalk *walk, WrapPoint start,
         if (!brd_cluster_next(walk->text, walk->len, off, BRD_TAB_SIZE,
                               cell, &c))
             break;
+        g_walk.walk_clusters++;
         uint32_t end_cell = cell + (uint32_t)c.cells;
 
         if (end_cell - row_cell > walk->width && off != row_byte) {
@@ -653,6 +662,7 @@ bool brd_wrap_ensure_line(BrdWrap *w, BrdDoc *doc, int line)
     uint32_t b = block_of_line(w, line, &off);
     if (w->blocks[b].rows[off] != WRAP_EST) return true;
 
+    g_walk.ensure_line_measures++;
     BrdLineBytes lb = brd_doc_line_bytes(doc, line);
     WrapWalk walk = { lb.ptr, lb.len, w->width, 0, 0, NULL, 0 };
     WrapPoint start = { 0, 0 };
@@ -1148,6 +1158,83 @@ uint64_t brd_wrap_cell_to_visual(BrdWrap *w, BrdDoc *doc, int line,
     if (!w || !doc || line < 0 || line >= w->line_count) return 0;
     return brd_wrap_line_first_row(w, line)
          + brd_wrap_row_of_cell(w, doc, line, cell, affinity);
+}
+
+bool brd_wrap_byte_cell(BrdWrap *w, BrdDoc *doc, int line, uint32_t byte,
+                        uint32_t *out_cell)
+{
+    if (!w || !doc || !out_cell) return false;
+    if (line < 0 || line >= w->line_count) return false;
+    if (!brd_wrap_ensure_line(w, doc, line)) return false;
+    WrapBreaks *br = line_breaks(w, line);
+    if (!br || br->count < 2) return false;
+
+    BrdLineBytes lb = brd_doc_line_bytes(doc, line);
+    if (!lb.ptr) return false;
+    if (byte >= lb.len) {
+        *out_cell = brd_grid_line_cells(doc, line);
+        return true;
+    }
+
+    uint32_t k    = point_of_byte(br, byte);
+    uint32_t off  = br->pts[k].byte;
+    uint32_t cell = br->pts[k].cell;
+    for (;;) {
+        if (off >= byte) break;
+        BrdCluster c;
+        if (!brd_cluster_next(lb.ptr, lb.len, off, BRD_TAB_SIZE, cell, &c))
+            break;
+        uint32_t step_start = cell;
+        off  += c.byte_len;
+        cell += c.cells;
+        if (off > byte) {
+            *out_cell = step_start;
+            return true;
+        }
+    }
+    *out_cell = cell;
+    return true;
+}
+
+bool brd_wrap_cell_col(BrdWrap *w, BrdDoc *doc, int line, uint32_t cell,
+                       uint32_t *out_byte)
+{
+    if (!w || !doc || !out_byte) return false;
+    if (line < 0 || line >= w->line_count) return false;
+    if (!brd_wrap_ensure_line(w, doc, line)) return false;
+    WrapBreaks *br = line_breaks(w, line);
+    if (!br || br->count < 2) return false;
+
+    BrdLineBytes lb = brd_doc_line_bytes(doc, line);
+    if (!lb.ptr) return false;
+    uint32_t cells = brd_grid_line_cells(doc, line);
+    if (cell >= cells) {
+        *out_byte = lb.len;
+        return true;
+    }
+    if (cell == 0) {
+        *out_byte = 0;
+        return true;
+    }
+
+    uint32_t k   = point_of_cell(br, cell);
+    uint32_t off = br->pts[k].byte;
+    uint32_t at  = br->pts[k].cell;
+    for (;;) {
+        BrdCluster c;
+        if (!brd_cluster_next(lb.ptr, lb.len, off, BRD_TAB_SIZE, at, &c))
+            break;
+        uint32_t end_cell = at + (uint32_t)c.cells;
+        if (cell < end_cell) {
+            *out_byte = (2u * (cell - at) < c.cells)
+                ? off : off + c.byte_len;
+            return true;
+        }
+        off = off + c.byte_len;
+        at  = end_cell;
+    }
+    *out_byte = lb.len;
+    return true;
 }
 
 bool brd_wrap_visual_to_row(BrdWrap *w, BrdDoc *doc, int64_t vrow,

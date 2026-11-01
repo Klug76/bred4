@@ -127,6 +127,7 @@ void type_cp(EditState *st, uint32_t cp)
     bool had_sel = v->has_selection;
     int r0 = 0, c0 = 0, r1 = 0, c1 = 0;
     bool ok;
+    LARGE_INTEGER pins = { 0 };
 
     if (had_sel) {
         stream_sel_to_range(v, &r0, &c0, &r1, &c1);
@@ -146,9 +147,17 @@ void type_cp(EditState *st, uint32_t cp)
         brd_doc_end_group(doc);
         if (!del_ok) return;
     } else if (v->overwrite) {
+        if (prof) QueryPerformanceCounter(&pins);
         ok = brd_doc_overwrite_cp(doc, row, col, cp, &ei, &nr, &nc);
+        if (prof)
+            win_log(WIN_LOG_INFO, "prof: insert %.1f ms",
+                    win_log_prof_ms(pins));
     } else {
+        if (prof) QueryPerformanceCounter(&pins);
         ok = brd_doc_insert_cp(doc, row, col, cp, &ei, &nr, &nc);
+        if (prof)
+            win_log(WIN_LOG_INFO, "prof: insert %.1f ms",
+                    win_log_prof_ms(pins));
     }
     if (!ok) {
         win_log(WIN_LOG_ERROR, "type: edit failed");
@@ -1725,7 +1734,9 @@ bool exec_hotkey(EditState *st, UINT vk, bool ctrl, bool alt, bool shift)
         WORD want = pass == 0 ? with_shift : no_shift;
         for (size_t i = 0; i < sizeof(k_hotkeys) / sizeof(k_hotkeys[0]); i++)
             if (k_hotkeys[i].vk == vk && k_hotkeys[i].mods == want) {
+                prof_begin(st);
                 edit_exec(st, k_hotkeys[i].cmd, shift && pass == 1);
+                prof_end(st, hotkey_name(vk), 0.0);
                 if (!st->headless) {
                     char sbuf[160];
                     win_log(WIN_LOG_INFO, "key: %s%s%s%s%s",

@@ -80,6 +80,21 @@ uint64_t brd_wrap_cell_to_visual(BrdWrap *w, BrdDoc *doc, int line,
 uint32_t brd_wrap_row_of_cell(BrdWrap *w, BrdDoc *doc, int line,
                              uint32_t cell, BrdWrapAffinity affinity);
 
+/* Byte column -> cell coordinate through the stored break points: the row
+ * start is a binary search, the rest is a walk inside that row only.
+ * Same contract as brd_grid_cell_of_col (a byte inside a cluster resolves
+ * to the cluster's first cell). False when the line has no exact layout
+ * (still an estimate, or a single row without break points) — the caller
+ * then falls back to the grid map. */
+bool brd_wrap_byte_cell(BrdWrap *w, BrdDoc *doc, int line, uint32_t byte,
+                        uint32_t *out_cell);
+
+/* Cell coordinate -> byte column through the break points (same fallback
+ * contract); a cell inside a multi-cell cluster resolves by the same
+ * midpoint rule as brd_grid_col_of_cell. */
+bool brd_wrap_cell_col(BrdWrap *w, BrdDoc *doc, int line, uint32_t cell,
+                       uint32_t *out_byte);
+
 /* A line was edited: `edit_cell` is the cell coordinate (in the new cell
  * space) where the changed region starts, bytes [edit_byte,
  * edit_byte + old_len) were replaced by new_len bytes. The breaks are
@@ -119,3 +134,16 @@ bool brd_wrap_line_merge(BrdWrap *w, BrdDoc *doc, int line,
  * lines from the scan cursor; *done is set when a full pass finished. */
 bool brd_wrap_scan_step(BrdWrap *w, BrdDoc *doc, uint32_t lines_cap,
                         bool *done);
+
+/* ── debug seams ─────────────────────────────────────────────────────── */
+
+/* Cumulative walk cost; the platform logs per-operation deltas under
+ * BRED4_PROFILE. `walks` counts every wrap_walk (measures, resyncs,
+ * split/merge), not only the full-line measures. */
+typedef struct {
+    uint64_t walks;
+    uint64_t walk_clusters;
+    uint64_t ensure_line_measures;
+} BrdWrapWalkStats;
+
+void brd_wrap_debug_walk_stats(BrdWrapWalkStats *out);

@@ -4203,6 +4203,153 @@ UTEST(Edit, MegaLineArrowExecCost)
     win_edit_set_wrap(g_edit, false);
 }
 
+static LARGE_INTEGER qpc_now(void)
+{
+    LARGE_INTEGER t;
+    QueryPerformanceCounter(&t);
+    return t;
+}
+
+static double qpc_ms_since(LARGE_INTEGER t0)
+{
+    LARGE_INTEGER t1, f;
+    QueryPerformanceCounter(&t1);
+    QueryPerformanceFrequency(&f);
+    return (double)(t1.QuadPart - t0.QuadPart) * 1000.0
+         / (double)f.QuadPart;
+}
+
+static void print_walk_delta(const char *label,
+                             const BrdGridWalkStats *g0,
+                             const BrdWrapWalkStats *w0)
+{
+    BrdGridWalkStats g;
+    BrdWrapWalkStats w;
+    brd_grid_debug_walk_stats(&g);
+    brd_wrap_debug_walk_stats(&w);
+    printf("  %s walks: cellofcol %llu calls / %llu cl (%llu cold),"
+           " rebuild %llu cl (%llu from0), linecells %llu cl;"
+           " wrap %llu cl / %llu walks / %llu measures\n",
+           label,
+           (unsigned long long)(g.cell_of_col_calls - g0->cell_of_col_calls),
+           (unsigned long long)(g.cell_of_col_clusters
+                                - g0->cell_of_col_clusters),
+           (unsigned long long)(g.cell_of_col_clusters_cold
+                                - g0->cell_of_col_clusters_cold),
+           (unsigned long long)(g.rebuild_clusters - g0->rebuild_clusters),
+           (unsigned long long)(g.rebuild_clusters_from_zero
+                                - g0->rebuild_clusters_from_zero),
+           (unsigned long long)(g.line_cells_clusters
+                                - g0->line_cells_clusters),
+           (unsigned long long)(w.walk_clusters - w0->walk_clusters),
+           (unsigned long long)(w.walks - w0->walks),
+           (unsigned long long)(w.ensure_line_measures
+                                - w0->ensure_line_measures));
+}
+
+/* Caret/mouse cost on the 2.35-MB single-line sample_minified.js under wrap,
+ * measured near the end of the line: the diagnostic for the long-line
+ * freeze (byte->cell landmark walks and full-line measures). Prints QPC
+ * numbers plus core walk-counter deltas; no budget until the fix. */
+UTEST(Edit, MegaWrapCaretCost)
+{
+    ASSERT_TRUE(env_ensure());
+    size_t len = 0;
+    uint8_t *raw = read_asset_bytes("sample_minified.js", &len);
+    if (!raw) {
+        printf("sample_minified.js not found, skipping (run from repo/build dir)\n");
+        return;
+    }
+
+    doc_free();
+    g_pool = flo_pool_create(64, test_vmem_ops());
+    g_file = brd_file_from_mem(raw, (uint32_t)len);
+    g_doc  = brd_doc_from_file(g_file, g_pool);
+    ASSERT_TRUE(g_doc != NULL);
+    win_edit_set_doc(g_edit, g_doc);
+    win_edit_set_wrap(g_edit, false);
+
+    BrdGridWalkStats g0;
+    BrdWrapWalkStats w0;
+    brd_grid_debug_walk_stats(&g0);
+    brd_wrap_debug_walk_stats(&w0);
+
+    LARGE_INTEGER t0 = qpc_now();
+    win_edit_set_wrap(g_edit, true);
+    printf("sample_minified wrap toggle: %.1f ms\n", qpc_ms_since(t0));
+    print_walk_delta("toggle", &g0, &w0);
+
+    uint32_t w = 0;
+    uint64_t rows = 0;
+    win_edit_debug_wrap(g_edit, &w, &rows, NULL);
+    printf("sample_minified wrap: width %u cells, %llu visual rows\n",
+           w, (unsigned long long)rows);
+
+    uint32_t line_len = brd_doc_line_len(g_doc, 0);
+    int end_col = line_len > 1000 ? (int)line_len - 1000 : 0;
+
+    brd_grid_debug_walk_stats(&g0);
+    brd_wrap_debug_walk_stats(&w0);
+    t0 = qpc_now();
+    win_edit_debug_set_selection(g_edit, 0, end_col, 0, end_col);
+    printf("sample_minified wrap: placement at byte %d: %.1f ms\n",
+           end_col, qpc_ms_since(t0));
+    print_walk_delta("place", &g0, &w0);
+
+    exec(BRED4CMD_LINE_START, false);
+
+    static const struct { WinEditCmd cmd; const char *name; } moves[] = {
+        { BRED4CMD_LINE_UP,    "up" },
+        { BRED4CMD_LINE_DOWN,  "down" },
+        { BRED4CMD_CHAR_LEFT,  "left" },
+        { BRED4CMD_CHAR_RIGHT, "right" },
+        { BRED4CMD_LINE_START, "home" },
+        { BRED4CMD_LINE_END,   "end" },
+    };
+    for (size_t i = 0; i < sizeof(moves) / sizeof(moves[0]); i++) {
+        brd_grid_debug_walk_stats(&g0);
+        brd_wrap_debug_walk_stats(&w0);
+        double ms = arrow_bench_ms(20, moves[i].cmd);
+        printf("sample_minified wrap arrows %-5s %.3f ms/key\n", moves[i].name, ms);
+        print_walk_delta(moves[i].name, &g0, &w0);
+    }
+
+    int64_t caret_vrow = -1;
+    win_edit_debug_wrap(g_edit, NULL, NULL, &caret_vrow);
+    printf("sample_minified wrap: caret visual row %lld\n", (long long)caret_vrow);
+
+    brd_grid_debug_walk_stats(&g0);
+    brd_wrap_debug_walk_stats(&w0);
+    double worst = 0.0;
+    for (int k = 0; k < 8; k++) {
+        t0 = qpc_now();
+        click_at_cell(2 + k, 30.0f);
+        double ms = qpc_ms_since(t0);
+        if (ms > worst) worst = ms;
+        printf("sample_minified wrap click viewport row %d: %.3f ms\n", 2 + k, ms);
+    }
+    printf("sample_minified wrap clicks worst %.3f ms\n", worst);
+    print_walk_delta("click", &g0, &w0);
+
+    /* past the row's right edge: the caret lands at the visual row end
+     * with END affinity — the state that made every repaint walk the
+     * whole line */
+    brd_grid_debug_walk_stats(&g0);
+    brd_wrap_debug_walk_stats(&w0);
+    worst = 0.0;
+    for (int k = 0; k < 4; k++) {
+        t0 = qpc_now();
+        click_at_cell(4 + k, (float)w);
+        double ms = qpc_ms_since(t0);
+        if (ms > worst) worst = ms;
+        printf("sample_minified wrap click row-end %d: %.3f ms\n", 4 + k, ms);
+    }
+    printf("sample_minified wrap row-end clicks worst %.3f ms\n", worst);
+    print_walk_delta("row-end click", &g0, &w0);
+
+    win_edit_set_wrap(g_edit, false);
+}
+
 /* Arrow steps across a wrap point: the break is one arrow position (the
  * end of the upper row), so Right from it crosses into the next row and
  * Left comes back to it — never one cluster past it. The step used to

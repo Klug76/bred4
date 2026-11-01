@@ -65,6 +65,7 @@ static void drag_update(EditState *st, int x, int y)
     BrdView *v = &st->view;
     if (!v->doc) return;
 
+    prof_begin(st);
     int row, col;
     pixel_to_point(st, x, y, &row, &col);
 
@@ -98,6 +99,7 @@ static void drag_update(EditState *st, int x, int y)
     InvalidateRect(st->self, NULL, FALSE);
     SendMessageW(GetParent(st->self), BRED4WM_CARET,
                  (WPARAM)st->self, 0);
+    prof_end(st, "drag", 2.0);
 }
 
 static void autoscroll_arm(EditState *st, int x, int y)
@@ -206,6 +208,18 @@ static void drag_end(EditState *st)
 
 /* ── timers ────────────────────────────────────────────────────────── */
 
+static void scan_prof_log(LARGE_INTEGER t0, LARGE_INTEGER f0)
+{
+    if (!win_log_prof()) return;
+    LARGE_INTEGER t1;
+    QueryPerformanceCounter(&t1);
+    double ms = (double)(t1.QuadPart - t0.QuadPart) * 1000.0
+              / (double)f0.QuadPart;
+    if (ms < 5.0) return;
+    win_log(WIN_LOG_INFO, "prof: scan step %.1f ms (budget %.0f)",
+            ms, (double)SCAN_BUDGET_MS);
+}
+
 static void scan_step_timer(EditState *st)
 {
     BrdDoc *doc = st->view.doc;
@@ -234,7 +248,10 @@ static void scan_step_timer(EditState *st)
         }
     }
 
-    if (!wrap_on(st) || st->wrap_scan_idle) return;
+    if (!wrap_on(st) || st->wrap_scan_idle) {
+        scan_prof_log(t0, f0);
+        return;
+    }
 
     /* a viewport move outside the reflow makes the old anchor stale;
      * re-pin before the sums change under it */
@@ -275,6 +292,7 @@ static void scan_step_timer(EditState *st)
             InvalidateRect(st->self, NULL, FALSE);
         if (st->wrap_scan_idle) wrap_anchor_clear(st);
     }
+    scan_prof_log(t0, f0);
 }
 
 static int row_from_cursor(EditState *st, int y)
@@ -497,6 +515,7 @@ LRESULT CALLBACK edit_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
 
     case WM_LBUTTONDOWN: {
         if (!st->view.doc || !st->renderer) break;
+        prof_begin(st);
         SetFocus(wnd);
         int x = (int)(short)LOWORD(lp);
         int y = (int)(short)HIWORD(lp);
@@ -555,6 +574,7 @@ LRESULT CALLBACK edit_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         if (st->dragging && !st->headless) SetCapture(wnd);
         autoscroll_arm(st, x, y);
         caret_changed(st);
+        prof_end(st, "click", 0.0);
         return 0;
     }
 

@@ -16,6 +16,13 @@
 #define MAP_BACK_MARGIN 1024u
 #define MAP_FWD_MARGIN   256u
 
+static BrdGridWalkStats g_walk;
+
+void brd_grid_debug_walk_stats(BrdGridWalkStats *out)
+{
+    if (out) *out = g_walk;
+}
+
 void brd_deriv_destroy(BrdDeriv *d)
 {
     if (!d) return;
@@ -147,6 +154,7 @@ static bool rebuild_map(BrdDoc *doc, int row, BrdDeriv *d,
     /* landmark seeding: a thumb-jump's walk must not rescan the prefix */
     if (!have_seed && d->mark_count)
         mark_seed(d, win_first, &off, &cell);
+    bool from_zero = off == 0 && cell == 0;
     /* A rebuild from cell 0 keeps the landmarks recorded by earlier
      * walks: they are valid for this content version (a mismatch cleared
      * them above) and a far window in a sibling pane still needs them —
@@ -163,6 +171,8 @@ static bool rebuild_map(BrdDoc *doc, int row, BrdDeriv *d,
     BrdCluster c;
     while (off < lb.len
            && brd_cluster_next(lb.ptr, lb.len, off, BRD_TAB_SIZE, cell, &c)) {
+        g_walk.rebuild_clusters++;
+        if (from_zero) g_walk.rebuild_clusters_from_zero++;
         mark_record(d, cell, off);
         uint32_t end_cell = cell + c.cells;
         if (!d->whole && end_cell <= win_first) {
@@ -286,8 +296,10 @@ uint32_t brd_grid_line_cells(BrdDoc *doc, int row)
     BrdLineBytes lb = brd_doc_line_bytes(doc, row);
     uint32_t off = 0, cell = 0;
     BrdCluster c;
+    g_walk.line_cells_walks++;
     while (off < lb.len
            && brd_cluster_next(lb.ptr, lb.len, off, BRD_TAB_SIZE, cell, &c)) {
+        g_walk.line_cells_clusters++;
         off += c.byte_len;
         cell += c.cells;
     }
@@ -349,6 +361,7 @@ uint32_t brd_grid_cell_of_col(BrdDoc *doc, int row, uint32_t col)
      * the way are recorded so repeated lookups get cheaper. A col
      * inside a cluster resolves to that cluster's start cell (same
      * contract as the in-slice col_to_x). */
+    g_walk.cell_of_col_calls++;
     if (col == 0) return 0;
     BrdLine *line = brd_doc_line(doc, row);
     if (!line) return 0;
@@ -374,11 +387,14 @@ uint32_t brd_grid_cell_of_col(BrdDoc *doc, int row, uint32_t col)
     }
 
     uint32_t off = byte;
+    bool from_zero = off == 0;
     for (;;) {
         if (off >= col) break;
         BrdCluster c;
         if (!brd_cluster_next(lb.ptr, lb.len, off, BRD_TAB_SIZE, cell, &c))
             break;
+        g_walk.cell_of_col_clusters++;
+        if (from_zero) g_walk.cell_of_col_clusters_cold++;
         uint32_t step_start = cell;
         off += c.byte_len;
         cell += c.cells;

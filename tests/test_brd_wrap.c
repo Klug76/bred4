@@ -808,4 +808,103 @@ UTEST_F(WrapFixture, split_merge_at_block_boundary_keeps_layout)
     brd_wrap_destroy(w);
 }
 
+/* byte<->cell through the break points must agree with the grid
+ * reference everywhere: row starts, mid-row bytes, wide clusters (the
+ * midpoint rule) and past the line end. */
+UTEST_F(WrapFixture, byte_cell_matches_grid)
+{
+    BrdDoc *doc = utest_fixture->doc;
+    static char text[8192];
+    static const char unit[] = "abc\tde f\xE6\xBC\xA2gh ";  /* 漢: 3 B, 2 cells */
+    size_t ulen = sizeof unit - 1;
+    size_t n = 0;
+    while (n + ulen < sizeof text) {
+        memcpy(text + n, unit, ulen);
+        n += ulen;
+    }
+    text[n] = 0;
+    put_text(doc, 0, 0, text);
+
+    BrdWrap *w = wrap_for(doc, 16);
+    ASSERT_TRUE(w != NULL);
+    ASSERT_TRUE(brd_wrap_ensure_line(w, doc, 0));
+
+    uint32_t len   = brd_doc_line_len(doc, 0);
+    uint32_t cells = brd_grid_line_cells(doc, 0);
+    ASSERT_TRUE(len > 4096);
+    ASSERT_TRUE(brd_wrap_line_rows(w, 0) > 100);
+
+    uint32_t got = 0;
+    for (uint32_t b = 0; b <= len; b += 97) {
+        ASSERT_TRUE(brd_wrap_byte_cell(w, doc, 0, b, &got));
+        ASSERT_EQ(brd_grid_cell_of_col(doc, 0, b), got);
+    }
+    for (uint32_t c = 0; c <= cells; c += 71) {
+        ASSERT_TRUE(brd_wrap_cell_col(w, doc, 0, c, &got));
+        ASSERT_EQ(brd_grid_col_of_cell(doc, 0, (int32_t)c), got);
+    }
+
+    uint32_t rows = brd_wrap_line_rows(w, 0);
+    for (uint32_t r = 0; r < rows; r += 13) {
+        BrdWrapRow wr;
+        ASSERT_TRUE(brd_wrap_visual_to_row(w, doc, (int64_t)r, &wr));
+        ASSERT_TRUE(brd_wrap_byte_cell(w, doc, 0, wr.start_byte, &got));
+        ASSERT_EQ(wr.start_cell, got);
+        ASSERT_TRUE(brd_wrap_cell_col(w, doc, 0, wr.start_cell, &got));
+        ASSERT_EQ(wr.start_byte, got);
+        if (wr.end_cell > wr.start_cell + 1) {
+            ASSERT_TRUE(brd_wrap_cell_col(w, doc, 0, wr.start_cell + 1, &got));
+            ASSERT_EQ(brd_grid_col_of_cell(doc, 0, (int32_t)wr.start_cell + 1),
+                      got);
+        }
+        if (wr.end_byte > wr.start_byte) {
+            ASSERT_TRUE(brd_wrap_byte_cell(w, doc, 0, wr.end_byte - 1, &got));
+            ASSERT_EQ(brd_grid_cell_of_col(doc, 0, wr.end_byte - 1), got);
+        }
+    }
+    brd_wrap_destroy(w);
+}
+
+/* Random inserts into a mixed line: after every edit a fresh exact layout
+ * must resolve bytes/cells exactly like the grid reference. */
+UTEST_F(WrapFixture, byte_cell_after_edits)
+{
+    BrdDoc *doc = utest_fixture->doc;
+    static char text[6000];
+    static const char unit[] = "ab\tcd ef ";
+    size_t ulen = sizeof unit - 1;
+    size_t n = 0;
+    while (n + ulen < sizeof text) {
+        memcpy(text + n, unit, ulen);
+        n += ulen;
+    }
+    text[n] = 0;
+    put_text(doc, 0, 0, text);
+
+    uint32_t seed = 24601;
+    for (int step = 0; step < 4; step++) {
+        uint32_t len = brd_doc_line_len(doc, 0);
+        seed = seed * 1103515245u + 12345u;
+        uint32_t col = brd_doc_snap_col(doc, 0, seed % len);
+        put_text(doc, 0, (int)col, "\xE6\xBC\xA2\txy");
+
+        BrdWrap *w = wrap_for(doc, 16);
+        ASSERT_TRUE(w != NULL);
+        ASSERT_TRUE(brd_wrap_ensure_line(w, doc, 0));
+
+        uint32_t n2 = brd_doc_line_len(doc, 0);
+        uint32_t got = 0;
+        for (uint32_t b = 0; b <= n2; b += 137) {
+            ASSERT_TRUE(brd_wrap_byte_cell(w, doc, 0, b, &got));
+            ASSERT_EQ(brd_grid_cell_of_col(doc, 0, b), got);
+        }
+        uint32_t cells = brd_grid_line_cells(doc, 0);
+        for (uint32_t c = 0; c <= cells; c += 149) {
+            ASSERT_TRUE(brd_wrap_cell_col(w, doc, 0, c, &got));
+            ASSERT_EQ(brd_grid_col_of_cell(doc, 0, (int32_t)c), got);
+        }
+        brd_wrap_destroy(w);
+    }
+}
+
 UTEST_MAIN();

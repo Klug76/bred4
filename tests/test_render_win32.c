@@ -2268,6 +2268,29 @@ UTEST(render, sample_minified_wrap_frames)
     }
     ASSERT_TRUE(worst < 100.0);        /* cached breaks: no line re-walk */
 
+    /* caret at a visual row end near the end of the line: the row-end
+     * fallback used to resolve the far column with the landmark walk on
+     * every repaint (caret blink), which froze the frame */
+    BrdWrapRow caret_row;
+    ASSERT_TRUE(brd_wrap_visual_to_row(w, doc, total - 5, &caret_row));
+    BrdView cview = view;
+    cview.v_scroll       = (int32_t)(total > 20 ? total - 20 : 0);
+    cview.caret_row      = caret_row.line;
+    cview.caret_col      = (int32_t)caret_row.end_byte;
+    cview.caret_affinity = BRD_WRAP_AFFINITY_END;
+    double worst_caret = 0.0;
+    for (int i = 0; i < 6; i++) {
+        QueryPerformanceCounter(&t0);
+        g_vt->draw(g_ren, g_wnd, &cview);
+        QueryPerformanceCounter(&t1);
+        double ms = (double)(t1.QuadPart - t0.QuadPart) * 1000.0
+                  / (double)qpf.QuadPart;
+        printf("sample_minified wrap row-end caret frame %d: %.2f ms\n", i, ms);
+        if (ms > worst_caret) worst_caret = ms;
+        ASSERT_EQ(0u, g_vt->debug_slice_overflows(g_ren));
+    }
+    printf("sample_minified wrap row-end caret frames worst: %.2f ms\n", worst_caret);
+
     brd_wrap_destroy(w);
     brd_doc_close(doc);
     brd_file_close(file);
