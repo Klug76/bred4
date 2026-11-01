@@ -4182,6 +4182,7 @@ UTEST(Edit, MegaLineArrowExecCost)
     g_doc  = brd_doc_from_file(g_file, g_pool);
     ASSERT_TRUE(g_doc != NULL);
     win_edit_set_doc(g_edit, g_doc);
+    if (g_edit2) win_edit_set_doc(g_edit2, g_doc);
     win_edit_set_wrap(g_edit, false);
 
     win_edit_debug_set_selection(g_edit, 0, 500000, 0, 500000);
@@ -4267,6 +4268,7 @@ UTEST(Edit, MegaWrapCaretCost)
     g_doc  = brd_doc_from_file(g_file, g_pool);
     ASSERT_TRUE(g_doc != NULL);
     win_edit_set_doc(g_edit, g_doc);
+    if (g_edit2) win_edit_set_doc(g_edit2, g_doc);
     win_edit_set_wrap(g_edit, false);
 
     BrdGridWalkStats g0;
@@ -4346,6 +4348,16 @@ UTEST(Edit, MegaWrapCaretCost)
     }
     printf("sample_minified wrap row-end clicks worst %.3f ms\n", worst);
     print_walk_delta("row-end click", &g0, &w0);
+
+    /* typing at the end of the line: the doc core must not resolve the
+     * edit cell for tab-free text (was ~213 ms for the first char) */
+    brd_grid_debug_walk_stats(&g0);
+    brd_wrap_debug_walk_stats(&w0);
+    t0 = qpc_now();
+    for (int k = 0; k < 5; k++)
+        send_char(L'a');
+    printf("sample_minified wrap typing 5 chars: %.3f ms total\n", qpc_ms_since(t0));
+    print_walk_delta("typing", &g0, &w0);
 
     win_edit_set_wrap(g_edit, false);
 }

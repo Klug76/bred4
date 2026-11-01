@@ -31,6 +31,7 @@
 #define SCAN_INTERVAL_MS     15
 #define SCAN_BUDGET_MS       2.0
 #define SCAN_STEP_ROWS       64
+#define WRAP_SCAN_CLUSTER_CAP 8192   /* background measure quantum */
 #define AUTOSCROLL_MS        50
 #define AUTOSCROLL_RATE_BASE 20.0   /* rows or cells per second at the edge */
 #define AUTOSCROLL_RATE_MAX  160.0  /* cap, reached after the ramp */

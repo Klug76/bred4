@@ -130,10 +130,14 @@ bool brd_wrap_line_split(BrdWrap *w, BrdDoc *doc, int line,
 bool brd_wrap_line_merge(BrdWrap *w, BrdDoc *doc, int line,
                          uint32_t join_byte);
 
-/* Background refinement of estimates. Processes at most `lines_cap`
- * lines from the scan cursor; *done is set when a full pass finished. */
+/* Background refinement of estimates. Processes at most `lines_cap` lines
+ * and at most `clusters_cap` clusters (0 = no in-line limit) from the scan
+ * cursor, so a megabyte line is measured across several calls instead of
+ * blocking one timer tick. A partially measured line stays an estimate; a
+ * later brd_wrap_ensure_line() on it cancels the pending walk and measures
+ * it synchronously. *done is set when a full pass finished. */
 bool brd_wrap_scan_step(BrdWrap *w, BrdDoc *doc, uint32_t lines_cap,
-                        bool *done);
+                        uint32_t clusters_cap, bool *done);
 
 /* ── debug seams ─────────────────────────────────────────────────────── */
 

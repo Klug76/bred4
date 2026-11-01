@@ -263,7 +263,7 @@ static void scan_step_timer(EditState *st)
     for (;;) {
         bool done = false;
         if (!brd_wrap_scan_step(st->view.wrap_state, doc, SCAN_STEP_ROWS,
-                                &done))
+                                WRAP_SCAN_CLUSTER_CAP, &done))
             break;
         any = true;
         if (done) {

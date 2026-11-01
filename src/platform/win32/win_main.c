@@ -471,6 +471,7 @@ static void split_reveal_pane(void)
     win_edit_copy_view(g_panes[1],
                        g_panes[1] == g_active_pane ? g_panes[0]
                                                    : g_active_pane);
+    win_edit_set_wrap(g_panes[1], win_edit_get_wrap(g_active_pane));
     ShowWindow(g_panes[1], SW_SHOWNOACTIVATE);
 }
 
@@ -700,8 +701,11 @@ static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         /* the pane's Alt+Z / the View menu ask for one window-wide state;
          * each pane keeps its own width-dependent layout */
         bool on = wp != 0;
+        /* a hidden pane keeps its wrap state without the synchronous
+         * viewport measure: the split reveal applies wrap when shown */
         for (int i = 0; i < 2; i++)
-            if (g_panes[i]) win_edit_set_wrap(g_panes[i], on);
+            if (g_panes[i] && (g_split_on || i == 0))
+                win_edit_set_wrap(g_panes[i], on);
         view_menu_update_state();
         return 0;
     }

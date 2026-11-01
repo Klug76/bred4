@@ -3056,6 +3056,41 @@ UTEST_F(DocFixture, LineBytesSurvivesScratchFailure)
     brd_file_close(f);
 }
 
+/* A tab-free edit has a phase-free cell delta: the doc core must not
+ * resolve the absolute cell (an O(line) walk on a mega line). The walk
+ * counter seam proves it; tab-bearing edits still resolve and stay exact. */
+UTEST_F(DocFixture, TabFreeEditSkipsCellResolution)
+{
+    BrdDoc *doc = utest_fixture->doc;
+    static char text[40001];
+    memset(text, 'a', sizeof text - 1);
+    text[sizeof text - 1] = 0;
+
+    BrdEditInfo ei;
+    int nr, nc;
+    ASSERT_TRUE(brd_doc_insert_bytes(doc, 0, 0, (const uint8_t *)text,
+                                     40000, &ei, &nr, &nc));
+    ASSERT_EQ(40000u, brd_grid_line_cells(doc, 0));
+
+    BrdGridWalkStats g0, g1;
+    brd_grid_debug_walk_stats(&g0);
+    ASSERT_TRUE(brd_doc_insert_bytes(doc, 0, 39990, (const uint8_t *)"xy",
+                                     2, &ei, &nr, &nc));
+    ASSERT_EQ(40002u, brd_grid_line_cells(doc, 0));
+    ASSERT_TRUE(brd_doc_undo(doc, &ei, &nr, &nc, NULL, NULL, NULL));
+    ASSERT_EQ(40000u, brd_grid_line_cells(doc, 0));
+    brd_grid_debug_walk_stats(&g1);
+    ASSERT_EQ(g0.cell_of_col_calls, g1.cell_of_col_calls);
+
+    /* a tab at cell phase 1 spans 3 cells; the phase needs the cell */
+    uint64_t calls = g1.cell_of_col_calls;
+    ASSERT_TRUE(brd_doc_insert_bytes(doc, 0, 39985, (const uint8_t *)"\t",
+                                     1, &ei, &nr, &nc));
+    ASSERT_EQ(40003u, brd_grid_line_cells(doc, 0));
+    brd_grid_debug_walk_stats(&g1);
+    ASSERT_TRUE(g1.cell_of_col_calls > calls);
+}
+
 UTEST_STATE();
 int main(int argc, const char *const argv[])
 {

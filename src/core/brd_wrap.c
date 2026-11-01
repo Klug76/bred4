@@ -58,6 +58,15 @@ struct BrdWrap {
     int        scan_row;
     WrapPoint *scratch;
     uint32_t   scratch_cap;
+    /* one line being measured across scan steps (mega lines) */
+    bool     scan_active;
+    int      scan_line;
+    uint32_t scan_version;
+    uint32_t scan_n;         /* points already pushed into scratch */
+    uint32_t scan_off, scan_cell;
+    uint32_t scan_row_cell, scan_row_byte;
+    uint32_t scan_opp_cell, scan_opp_byte;
+    bool     scan_have_opp;
 };
 
 /* ── Fenwick ───────────────────────────────────────────────────────── */
@@ -342,12 +351,44 @@ static uint32_t wrap_match_old(const WrapWalk *walk, WrapPoint p,
  * compatible cell shift), the walk stops and reports that index together
  * with the cell shift: everything from there on wraps exactly as
  * before, shifted. */
+/* A pending scan walk holds points in w->scratch: anything that walks the
+ * line (measure, resync, split/merge) or reshapes the layout drops it. */
+static void scan_cancel(BrdWrap *w)
+{
+    w->scan_active = false;
+}
+
+/* The greedy break rule shared by the full walk and the scan walker: a
+ * cluster that overflows the current row breaks it at the last whitespace
+ * that fits, else before the cluster itself (a row never starts and ends
+ * on the same cluster). */
+static bool wrap_row_break(uint32_t width, uint32_t row_cell,
+                           uint32_t row_byte, uint32_t cell, uint32_t off,
+                           uint32_t end_cell, bool have_opp,
+                           uint32_t opp_cell, uint32_t opp_byte,
+                           WrapPoint *out)
+{
+    if (end_cell - row_cell <= width || off == row_byte) return false;
+    out->cell = have_opp ? opp_cell : cell;
+    out->byte = have_opp ? opp_byte : off;
+    return true;
+}
+
+/* A space or a tab: a break may land after it. */
+static bool wrap_break_opportunity(const BrdCluster *c, const uint8_t *text,
+                                   uint32_t off_after)
+{
+    return c->kind == BRD_CLUSTER_TAB
+        || (c->byte_len == 1 && text[off_after - 1] == 0x20);
+}
+
 static bool wrap_walk(BrdWrap *w, const WrapWalk *walk, WrapPoint start,
                       uint32_t *out_count, uint32_t *out_total,
                       uint32_t *out_rejoin, int64_t *out_delta_call)
 {
     uint32_t n = 0;
     g_walk.walks++;
+    scan_cancel(w);
     if (!scratch_push(w, &n, start)) return false;
 
     uint32_t off      = start.byte;
@@ -367,17 +408,9 @@ static bool wrap_walk(BrdWrap *w, const WrapWalk *walk, WrapPoint start,
         g_walk.walk_clusters++;
         uint32_t end_cell = cell + (uint32_t)c.cells;
 
-        if (end_cell - row_cell > walk->width && off != row_byte) {
-            /* the cluster overflows the row: break at the last whitespace
-             * that fits, else before the cluster */
-            WrapPoint p;
-            if (have_opp) {
-                p.cell = opp_cell;
-                p.byte = opp_byte;
-            } else {
-                p.cell = cell;
-                p.byte = off;
-            }
+        WrapPoint p;
+        if (wrap_row_break(walk->width, row_cell, row_byte, cell, off,
+                           end_cell, have_opp, opp_cell, opp_byte, &p)) {
             if (!scratch_push(w, &n, p)) return false;
             row_cell = p.cell;
             row_byte = p.byte;
@@ -395,8 +428,7 @@ static bool wrap_walk(BrdWrap *w, const WrapWalk *walk, WrapPoint start,
 
         off  += c.byte_len;
         cell  = end_cell;
-        if (c.kind == BRD_CLUSTER_TAB
-            || (c.byte_len == 1 && walk->text[off - 1] == 0x20)) {
+        if (wrap_break_opportunity(&c, walk->text, off)) {
             have_opp = true;
             opp_cell = cell;
             opp_byte = off;
@@ -569,6 +601,7 @@ void brd_wrap_destroy(BrdWrap *w)
 bool brd_wrap_reset(BrdWrap *w, int line_count)
 {
     if (!w) return false;
+    scan_cancel(w);
     for (uint32_t b = 0; b < w->nblocks; b++) {
         block_breaks_free(&w->blocks[b]);
         free(w->blocks[b].rows);
@@ -610,6 +643,7 @@ bool brd_wrap_reset(BrdWrap *w, int line_count)
 bool brd_wrap_set_width(BrdWrap *w, int line_count, uint32_t width_cells)
 {
     if (!w) return false;
+    scan_cancel(w);
     if (width_cells < 1) width_cells = 1;
     int lc = line_count > 0 ? line_count : 0;
     if (w->line_count != lc) {
@@ -854,6 +888,7 @@ static bool wrap_insert_line(BrdWrap *w, int at)
 bool brd_wrap_lines_inserted(BrdWrap *w, int at, int count)
 {
     if (!w || count <= 0) return true;
+    scan_cancel(w);
     if (at < 0) at = 0;
     for (int i = 0; i < count; i++) {
         if (!wrap_insert_line(w, at + i)) return false;
@@ -864,6 +899,7 @@ bool brd_wrap_lines_inserted(BrdWrap *w, int at, int count)
 bool brd_wrap_lines_removed(BrdWrap *w, int at, int count)
 {
     if (!w || count <= 0) return true;
+    scan_cancel(w);
     if (at < 0) at = 0;
     for (int i = 0; i < count; i++) {
         if (at >= w->line_count) break;
@@ -1290,8 +1326,112 @@ bool brd_wrap_visual_to_row(BrdWrap *w, BrdDoc *doc, int64_t vrow,
 
 /* ── background refinement ────────────────────────────────────────── */
 
+static bool line_is_estimate(const BrdWrap *w, int line)
+{
+    uint32_t off;
+    uint32_t b = block_of_line(w, line, &off);
+    return w->blocks[b].rows[off] == WRAP_EST;
+}
+
+/* Start measuring `line` from its first cluster; the points live in
+ * w->scratch until scan_finish() installs them. */
+static bool scan_begin(BrdWrap *w, BrdDoc *doc, int line)
+{
+    WrapPoint start = { 0, 0 };
+    w->scan_active   = false;
+    w->scan_n        = 0;
+    if (!scratch_push(w, &w->scan_n, start)) return false;
+    w->scan_line     = line;
+    w->scan_version  = doc->content_version;
+    w->scan_off      = 0;
+    w->scan_cell     = 0;
+    w->scan_row_cell = 0;
+    w->scan_row_byte = 0;
+    w->scan_have_opp = false;
+    w->scan_active   = true;
+    g_walk.walks++;
+    return true;
+}
+
+/* Continue the pending walk within a cluster budget. *finished reports the
+ * end of the line; *used counts decoded clusters. False only on OOM. */
+static bool scan_chunk(BrdWrap *w, BrdDoc *doc, uint32_t cap,
+                       uint32_t *used, bool *finished)
+{
+    *used     = 0;
+    *finished = false;
+    BrdLineBytes lb = brd_doc_line_bytes(doc, w->scan_line);
+    uint32_t off  = w->scan_off;
+    uint32_t cell = w->scan_cell;
+    bool stopped  = false;   /* decode failure: finish at the current point */
+
+    while (off < lb.len && *used < cap) {
+        BrdCluster c;
+        if (!brd_cluster_next(lb.ptr, lb.len, off, BRD_TAB_SIZE, cell, &c)) {
+            stopped = true;
+            break;
+        }
+        (*used)++;
+        g_walk.walk_clusters++;
+        uint32_t end_cell = cell + (uint32_t)c.cells;
+        WrapPoint p;
+        if (wrap_row_break(w->width, w->scan_row_cell, w->scan_row_byte,
+                           cell, off, end_cell, w->scan_have_opp,
+                           w->scan_opp_cell, w->scan_opp_byte, &p)) {
+            if (!scratch_push(w, &w->scan_n, p)) return false;
+            w->scan_row_cell = p.cell;
+            w->scan_row_byte = p.byte;
+            w->scan_have_opp = false;
+            off  = p.byte;
+            cell = p.cell;
+            continue;
+        }
+        off  += c.byte_len;
+        cell  = end_cell;
+        if (wrap_break_opportunity(&c, lb.ptr, off)) {
+            w->scan_have_opp = true;
+            w->scan_opp_cell = cell;
+            w->scan_opp_byte = off;
+        }
+    }
+
+    w->scan_off  = off;
+    w->scan_cell = cell;
+    if (!stopped && off < lb.len) return true;   /* budget exhausted */
+    WrapPoint endp = { cell, off };
+    if (!scratch_push(w, &w->scan_n, endp)) return false;
+    *finished = true;
+    return true;
+}
+
+/* Install the completed walk exactly like a synchronous measure. */
+static bool scan_finish(BrdWrap *w, BrdDoc *doc)
+{
+    uint32_t n = w->scan_n;
+    w->scan_active = false;
+    if (n < 2) return true;                    /* defensive: nothing walked */
+    uint32_t rows = n - 1;
+    WrapBreaks *br = NULL;
+    if (rows > 1) {
+        br = breaks_alloc(n);
+        if (!br) return false;
+        memcpy(br->pts, w->scratch, (size_t)n * sizeof *br->pts);
+    }
+    uint32_t off;
+    uint32_t b = block_of_line(w, w->scan_line, &off);
+    if (!block_set_breaks(w, b, off, br)) return false;
+    w->blocks[b].rows[off] = rows - 1;
+    block_apply(w, b, (int64_t)rows - 1, 0);
+
+    BrdLine *ln = brd_doc_line(doc, w->scan_line);
+    ln->cells = w->scan_cell;
+    ln->flags &= (uint8_t)~BRD_LF_CELLS_STALE;
+    g_walk.ensure_line_measures++;
+    return true;
+}
+
 bool brd_wrap_scan_step(BrdWrap *w, BrdDoc *doc, uint32_t lines_cap,
-                        bool *done)
+                        uint32_t clusters_cap, bool *done)
 {
     if (done) *done = false;
     if (!w || !doc || w->line_count <= 0) {
@@ -1300,20 +1440,40 @@ bool brd_wrap_scan_step(BrdWrap *w, BrdDoc *doc, uint32_t lines_cap,
     }
     if (lines_cap == 0) lines_cap = 1;
 
-    int end = w->scan_row + (int)lines_cap;
-    if (end > w->line_count) end = w->line_count;
-    for (int r = w->scan_row; r < end; r++) {
-        uint32_t off;
-        uint32_t b = block_of_line(w, r, &off);
-        if (w->blocks[b].rows[off] == WRAP_EST) {
-            if (!brd_wrap_ensure_line(w, doc, r))
-                return false;   /* out of memory: retry on the next tick */
+    uint32_t budget     = clusters_cap ? clusters_cap : UINT32_MAX;
+    uint32_t done_lines = 0;
+
+    while (done_lines < lines_cap) {
+        if (w->scan_active
+            && (w->scan_version != doc->content_version
+                || w->scan_line < 0
+                || w->scan_line >= doc->line_count
+                || !line_is_estimate(w, w->scan_line)))
+            scan_cancel(w);       /* the layout moved on: restart later */
+        if (!w->scan_active) {
+            int r = w->scan_row;
+            while (r < w->line_count && !line_is_estimate(w, r)) r++;
+            if (r >= w->line_count) {
+                w->scan_row = 0;
+                if (done) *done = true;
+                return true;
+            }
+            w->scan_row = r;
+            if (!scan_begin(w, doc, r)) return false;
         }
-    }
-    w->scan_row = end;
-    if (w->scan_row >= w->line_count) {
-        w->scan_row = 0;
-        if (done) *done = true;
+        uint32_t used = 0;
+        bool finished = false;
+        if (!scan_chunk(w, doc, budget, &used, &finished)) {
+            scan_cancel(w);
+            return false;   /* out of memory: retry on the next tick */
+        }
+        budget = used >= budget ? 0 : budget - used;
+        if (!finished) return true;     /* budget exhausted inside the line */
+        int line = w->scan_line;
+        if (!scan_finish(w, doc)) return false;
+        w->scan_row = line + 1;
+        done_lines++;
+        if (budget == 0) return true;
     }
     return true;
 }

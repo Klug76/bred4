@@ -300,17 +300,48 @@ UTEST_F(WrapFixture, estimates_converge_with_scan)
     ASSERT_FALSE(brd_wrap_line_exact(w, 0));
 
     bool done = false;
-    ASSERT_TRUE(brd_wrap_scan_step(w, doc, 256, &done));
+    ASSERT_TRUE(brd_wrap_scan_step(w, doc, 256, 0, &done));
     ASSERT_FALSE(done);
     ASSERT_TRUE(brd_wrap_line_exact(w, 0));
     ASSERT_TRUE(brd_wrap_line_exact(w, 255));
     ASSERT_FALSE(brd_wrap_line_exact(w, 256));
 
-    ASSERT_TRUE(brd_wrap_scan_step(w, doc, 256, &done));
-    ASSERT_TRUE(brd_wrap_scan_step(w, doc, 256, &done));
+    ASSERT_TRUE(brd_wrap_scan_step(w, doc, 256, 0, &done));
+    ASSERT_TRUE(brd_wrap_scan_step(w, doc, 256, 0, &done));
     ASSERT_TRUE(done);
     /* "abcde" at width 3 -> 2 rows each */
     ASSERT_EQ(1200u, (uint32_t)brd_wrap_total_rows(w));
+    brd_wrap_destroy(w);
+}
+
+/* A cluster quantum bounds the work of one scan step: a megabyte line is
+ * measured across many steps and lands on the same breaks as one full
+ * synchronous measure. */
+UTEST_F(WrapFixture, scan_step_respects_cluster_budget)
+{
+    BrdDoc *doc = utest_fixture->doc;
+    static char text[60001];
+    memset(text, 'a', sizeof text - 1);
+    put_text(doc, 0, 0, text);
+
+    BrdWrap *w = wrap_for(doc, 40);
+    ASSERT_TRUE(w != NULL);
+    ASSERT_FALSE(brd_wrap_line_exact(w, 0));
+
+    uint32_t steps = 0;
+    bool done = false;
+    while (!done) {
+        BrdWrapWalkStats before, after;
+        brd_wrap_debug_walk_stats(&before);
+        ASSERT_TRUE(brd_wrap_scan_step(w, doc, 64, 1000, &done));
+        brd_wrap_debug_walk_stats(&after);
+        ASSERT_TRUE(after.walk_clusters - before.walk_clusters <= 1000);
+        steps++;
+        ASSERT_TRUE(steps < 1000);
+    }
+    ASSERT_TRUE(steps > 10);              /* one step cannot do it all */
+    ASSERT_TRUE(brd_wrap_line_exact(w, 0));
+    assert_layout_matches_fresh(utest_result, w, doc, 40);
     brd_wrap_destroy(w);
 }
 
