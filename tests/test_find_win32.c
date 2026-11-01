@@ -50,7 +50,8 @@ void mru_ensure_loaded(void)
 {
     if (g_mru_loaded) return;
     g_mru_loaded = true;
-    win_mru_load(&g_mru);
+    if (!win_mru_load(&g_mru))
+        g_mru.find.flags |= BRD_FIND_PREF_WRAP;
 }
 
 int dlg_buttons(PCWSTR icon, const WCHAR *instruction, const WCHAR *content,
@@ -265,7 +266,7 @@ UTEST_F(FindFixture, OpenPrefillsFromSelectionOrWord)
     ASSERT_FALSE(win_find_is_open());
 }
 
-UTEST_F(FindFixture, FindNextCounterAndNoMoreToast)
+UTEST_F(FindFixture, FindNextCounterAndLoopToggle)
 {
     (void)utest_fixture;
     open_text("alpha beta alpha");
@@ -287,7 +288,15 @@ UTEST_F(FindFixture, FindNextCounterAndNoMoreToast)
     win_find_debug_counter(c, 64);
     ASSERT_TRUE(wcscmp(c, L"2 of 2") == 0);
 
-    /* non-circular default: the edge stops on the last match */
+    /* loop is on by default: the next match wraps to the top */
+    win_find_debug_exec(WIN_FIND_CMD_NEXT);
+    win_find_debug_counter(c, 64);
+    ASSERT_TRUE(wcscmp(c, L"1 of 2") == 0);
+    ASSERT_EQ(0u, win_toast_test_count());
+
+    /* with wrap off the edge stops on the last match */
+    win_find_debug_exec(WIN_FIND_CMD_NEXT);          /* 2 of 2 */
+    win_find_debug_exec(WIN_FIND_CMD_TOGGLE_WRAP);
     win_find_debug_exec(WIN_FIND_CMD_NEXT);
     win_find_debug_counter(c, 64);
     ASSERT_TRUE(wcscmp(c, L"2 of 2") == 0);
@@ -297,7 +306,7 @@ UTEST_F(FindFixture, FindNextCounterAndNoMoreToast)
     ASSERT_EQ(16, v.caret_col);
 }
 
-UTEST_F(FindFixture, WrapToggleContinuesFromTop)
+UTEST_F(FindFixture, WrapOnByDefaultAndToggle)
 {
     (void)utest_fixture;
     open_text("alpha beta alpha");
@@ -308,16 +317,26 @@ UTEST_F(FindFixture, WrapToggleContinuesFromTop)
     win_find_debug_exec(WIN_FIND_CMD_NEXT);          /* 1 of 2 */
     win_find_debug_exec(WIN_FIND_CMD_NEXT);          /* 2 of 2 */
 
-    win_find_debug_exec(WIN_FIND_CMD_TOGGLE_WRAP);   /* re-evaluates 2 of 2 */
-    win_find_debug_counter(c, 64);
-    ASSERT_TRUE(wcscmp(c, L"2 of 2") == 0);
-
-    win_find_debug_exec(WIN_FIND_CMD_NEXT);          /* wraps to 1 of 2 */
+    /* default: loop on, next wraps to the first match */
+    win_find_debug_exec(WIN_FIND_CMD_NEXT);
     win_find_debug_counter(c, 64);
     ASSERT_TRUE(wcscmp(c, L"1 of 2") == 0);
     BrdView v;
     cur_view_p(g_edit, &v);
     ASSERT_EQ(0, v.caret_row);
+
+    /* toggled off: from 1 of 2 one step reaches 2 of 2, the next stops */
+    win_find_debug_exec(WIN_FIND_CMD_TOGGLE_WRAP);
+    win_find_debug_exec(WIN_FIND_CMD_NEXT);
+    win_find_debug_exec(WIN_FIND_CMD_NEXT);
+    win_find_debug_counter(c, 64);
+    ASSERT_TRUE(wcscmp(c, L"2 of 2") == 0);
+
+    /* back on: from 2 of 2 the next wraps to 1 of 2 */
+    win_find_debug_exec(WIN_FIND_CMD_TOGGLE_WRAP);
+    win_find_debug_exec(WIN_FIND_CMD_NEXT);
+    win_find_debug_counter(c, 64);
+    ASSERT_TRUE(wcscmp(c, L"1 of 2") == 0);
 }
 
 UTEST_F(FindFixture, CaseAndWordTogglesReevaluate)
@@ -461,6 +480,12 @@ UTEST_F(FindFixture, HistoryAndOptionsSurviveRestart)
     WCHAR c[64];
     win_find_debug_counter(c, 64);
     ASSERT_TRUE(wcscmp(c, L"1 of 1") == 0);
+
+    /* the saved wrap-off survived: the edge stops with a toast */
+    win_toast_test_reset();
+    win_find_debug_exec(WIN_FIND_CMD_NEXT);
+    ASSERT_EQ(1u, win_toast_test_count());
+    ASSERT_TRUE(wcscmp(win_toast_test_last_text(), L"No more matches.") == 0);
 }
 
 UTEST_F(FindFixture, HistoryListUpdatesWithoutReopen)
@@ -530,6 +555,230 @@ UTEST_F(FindFixture, NoPatternOpensFromRepeat)
     WCHAR f[64] = L"", r[64] = L"";
     win_find_debug_text(f, 64, r, 64);
     ASSERT_TRUE(wcscmp(f, L"alpha") == 0);   /* prefill from the word */
+}
+
+/* Build a line of 'x' with `word` starting at cell `col`. */
+static void line_with_word(char *out, int cap, int col, const char *word)
+{
+    int n = col;
+    int wl = (int)strlen(word);
+    if (n + wl + 1 > cap) n = cap - wl - 1;
+    if (n < 0) n = 0;
+    memset(out, 'x', (size_t)n);
+    memcpy(out + n, word, (size_t)wl + 1);
+}
+
+static bool rects_intersect(const RECT *a, const RECT *b)
+{
+    return a->left < b->right && b->left < a->right
+        && a->top < b->bottom && b->top < a->bottom;
+}
+
+UTEST_F(FindFixture, WidgetMovesOffMatchAtTopRight)
+{
+    (void)utest_fixture;
+    char line[160], text[224];
+    line_with_word(line, (int)sizeof line, 100, "needle");
+    snprintf(text, sizeof text, "%s\nsecond\nthird\n", line);
+    open_text(text);
+
+    win_edit_debug_set_selection(g_edit, 0, 0, 0, 0);
+    win_find_open(g_edit, false);
+    win_find_debug_set_text(L"needle", L"");
+    win_find_debug_exec(WIN_FIND_CMD_NEXT);
+
+    /* a short document cannot be scrolled: the widget itself must yield */
+    ASSERT_EQ(WIN_FIND_CORNER_BOTTOM_RIGHT, win_find_debug_corner());
+    RECT wr, mr;
+    ASSERT_TRUE(win_find_debug_rect(&wr));
+    ASSERT_TRUE(win_edit_match_rect(g_edit, &mr));
+    ASSERT_FALSE(rects_intersect(&wr, &mr));
+}
+
+UTEST_F(FindFixture, WidgetMovesOffBackwardLongMatch)
+{
+    (void)utest_fixture;
+    static char line[260];
+    memset(line, 'x', 100);
+    memset(line + 100, 'y', 80);
+    line[180] = 0;
+    open_text(line);
+
+    /* the anchor is the match end, the caret its start: the box must cover
+     * the whole span, not a point at the anchor */
+    win_edit_debug_set_selection(g_edit, 0, 180, 0, 180);
+    win_find_open(g_edit, false);
+    WCHAR pat[81];
+    for (int i = 0; i < 80; i++) pat[i] = L'y';
+    pat[80] = 0;
+    win_find_debug_set_text(pat, L"");
+    win_find_debug_exec(WIN_FIND_CMD_PREV);
+
+    ASSERT_EQ(WIN_FIND_CORNER_BOTTOM_RIGHT, win_find_debug_corner());
+    RECT wr, mr;
+    ASSERT_TRUE(win_find_debug_rect(&wr));
+    ASSERT_TRUE(win_edit_match_rect(g_edit, &mr));
+    ASSERT_FALSE(rects_intersect(&wr, &mr));
+}
+
+UTEST_F(FindFixture, WidgetStaysWhenMatchLeftOfIt)
+{
+    (void)utest_fixture;
+    open_text("needle beta gamma");
+
+    win_edit_debug_set_selection(g_edit, 0, 0, 0, 0);
+    win_find_open(g_edit, false);
+    win_find_debug_set_text(L"needle", L"");
+    win_find_debug_exec(WIN_FIND_CMD_NEXT);
+
+    ASSERT_EQ(WIN_FIND_CORNER_TOP_RIGHT, win_find_debug_corner());
+    RECT wr, mr;
+    ASSERT_TRUE(win_find_debug_rect(&wr));
+    ASSERT_TRUE(win_edit_match_rect(g_edit, &mr));
+    ASSERT_FALSE(rects_intersect(&wr, &mr));
+}
+
+UTEST_F(FindFixture, WidgetStaysWhenMatchBelowIt)
+{
+    (void)utest_fixture;
+    char line[160], text[320];
+    line_with_word(line, (int)sizeof line, 100, "needle");
+    snprintf(text, sizeof text, "l0\nl1\nl2\nl3\nl4\n%s\n", line);
+    open_text(text);
+
+    win_edit_debug_set_selection(g_edit, 0, 0, 0, 0);
+    win_find_open(g_edit, false);
+    win_find_debug_set_text(L"needle", L"");
+    win_find_debug_exec(WIN_FIND_CMD_NEXT);
+
+    ASSERT_EQ(WIN_FIND_CORNER_TOP_RIGHT, win_find_debug_corner());
+    RECT wr, mr;
+    ASSERT_TRUE(win_find_debug_rect(&wr));
+    ASSERT_TRUE(win_edit_match_rect(g_edit, &mr));
+    ASSERT_FALSE(rects_intersect(&wr, &mr));
+}
+
+UTEST_F(FindFixture, WidgetMovesOffWrappedMatchAtTopRight)
+{
+    (void)utest_fixture;
+    char line[200];
+    line_with_word(line, (int)sizeof line, 120, "needle");
+    open_text(line);
+    win_edit_set_wrap(g_edit, true);
+
+    win_edit_debug_set_selection(g_edit, 0, 0, 0, 0);
+    win_find_open(g_edit, false);
+    win_find_debug_set_text(L"needle", L"");
+    win_find_debug_exec(WIN_FIND_CMD_NEXT);
+
+    ASSERT_EQ(WIN_FIND_CORNER_BOTTOM_RIGHT, win_find_debug_corner());
+    RECT wr, mr;
+    ASSERT_TRUE(win_find_debug_rect(&wr));
+    ASSERT_TRUE(win_edit_match_rect(g_edit, &mr));
+    ASSERT_FALSE(rects_intersect(&wr, &mr));
+
+    win_edit_set_wrap(g_edit, false);
+}
+
+UTEST_F(FindFixture, WidgetMovesOffMatchAfterPaneSwitch)
+{
+    (void)utest_fixture;
+    char line[160], text[224];
+    line_with_word(line, (int)sizeof line, 100, "target");
+    snprintf(text, sizeof text, "needle\n%s\n", line);
+    open_text(text);
+
+    win_edit_debug_set_selection(g_edit, 0, 0, 0, 0);
+    win_find_open(g_edit, false);
+    win_find_debug_set_text(L"needle", L"");
+    win_find_debug_exec(WIN_FIND_CMD_NEXT);
+    ASSERT_EQ(WIN_FIND_CORNER_TOP_RIGHT, win_find_debug_corner());
+
+    /* the sibling's current match sits under the same corner */
+    win_edit_debug_set_selection(g_edit2, 1, 100, 1, 106);
+    win_find_set_pane(g_edit2);
+
+    ASSERT_EQ(WIN_FIND_CORNER_BOTTOM_RIGHT, win_find_debug_corner());
+    RECT wr, mr;
+    ASSERT_TRUE(win_find_debug_rect(&wr));
+    ASSERT_TRUE(win_edit_match_rect(g_edit2, &mr));
+    ASSERT_FALSE(rects_intersect(&wr, &mr));
+}
+
+UTEST_F(FindFixture, ExpandedWidgetHeightIsAccountedFor)
+{
+    (void)utest_fixture;
+    char line[160], text[320];
+    line_with_word(line, (int)sizeof line, 100, "needle");
+    snprintf(text, sizeof text, "l0\nl1\nl2\n%s\nl4\n", line);
+    open_text(text);
+
+    win_edit_debug_set_selection(g_edit, 0, 0, 0, 0);
+    win_find_open(g_edit, true);            /* replace row: 76 DIP */
+    win_find_debug_set_text(L"needle", L"");
+    win_find_debug_exec(WIN_FIND_CMD_NEXT);
+
+    /* the match is below the collapsed 40 DIP box but under the expanded one */
+    ASSERT_EQ(WIN_FIND_CORNER_BOTTOM_RIGHT, win_find_debug_corner());
+    RECT wr, mr;
+    ASSERT_TRUE(win_find_debug_rect(&wr));
+    ASSERT_TRUE(win_edit_match_rect(g_edit, &mr));
+    ASSERT_FALSE(rects_intersect(&wr, &mr));
+}
+
+UTEST_F(FindFixture, FindOpenCollapsesReplaceRow)
+{
+    (void)utest_fixture;
+    open_text("alpha beta gamma");
+    RECT r;
+
+    /* Ctrl+H: expanded */
+    win_find_open(g_edit, true);
+    ASSERT_TRUE(win_find_debug_rect(&r));
+    int expanded = r.bottom - r.top;
+    ASSERT_TRUE(expanded > 0);
+
+    /* Ctrl+F while open: back to the collapsed widget */
+    win_find_open(g_edit, false);
+    ASSERT_TRUE(win_find_debug_rect(&r));
+    ASSERT_TRUE((r.bottom - r.top) < expanded);
+
+    /* the chevron expands; closing and Ctrl+F still starts collapsed */
+    win_find_debug_exec(WIN_FIND_CMD_TOGGLE_EXPAND);
+    ASSERT_TRUE(win_find_debug_rect(&r));
+    ASSERT_EQ(expanded, r.bottom - r.top);
+    win_find_close();
+    win_find_open(g_edit, false);
+    ASSERT_TRUE(win_find_debug_rect(&r));
+    ASSERT_TRUE((r.bottom - r.top) < expanded);
+}
+
+UTEST_F(FindFixture, CloseButtonClosesWidget)
+{
+    (void)utest_fixture;
+    open_text("alpha beta gamma");
+    win_find_open(g_edit, false);
+    ASSERT_TRUE(win_find_is_open());
+
+    win_find_debug_exec(WIN_FIND_CMD_CLOSE);
+    ASSERT_FALSE(win_find_is_open());
+}
+
+UTEST_F(FindFixture, WidgetDimsWhenFocusLeaves)
+{
+    (void)utest_fixture;
+    open_text("alpha beta gamma");
+    win_find_open(g_edit, false);
+    ASSERT_EQ(255, win_find_debug_alpha());
+
+    /* the pane took the focus (frame -> win_find_set_pane path) */
+    SetFocus(g_edit);
+    win_find_set_pane(g_edit);
+    ASSERT_EQ(191, win_find_debug_alpha());
+
+    /* reopening moves the focus back into the widget */
+    win_find_open(g_edit, false);
+    ASSERT_EQ(255, win_find_debug_alpha());
 }
 
 UTEST_STATE();

@@ -4605,6 +4605,58 @@ UTEST(Edit, FindDoesNotScrollShortLine)
     ASSERT_EQ(0, cur_view().h_scroll);
 }
 
+UTEST(Edit, MatchRectCoversRevealedMatch)
+{
+    ASSERT_TRUE(env_ensure());
+    win_edit_set_wrap(g_edit, false);
+    static char text[900];
+    memset(text, 'x', sizeof text - 1);
+    text[sizeof text - 1] = 0;
+    memcpy(text + 400, "needle", 6);
+    open_text(text);
+
+    win_edit_debug_set_selection(g_edit, 0, 0, 0, 0);
+    BrdFindOutcome o;
+    ASSERT_TRUE(win_edit_find(g_edit, (const uint8_t *)"needle", 6, 0,
+                              false, false, false, &o));
+
+    RECT mr, cr;
+    ASSERT_TRUE(win_edit_match_rect(g_edit, &mr));
+    GetClientRect(g_edit, &cr);
+    ASSERT_TRUE(mr.left >= 0 && mr.right <= cr.right);
+    ASSERT_TRUE(mr.top >= 0 && mr.bottom <= cr.bottom);
+
+    float cw = 0.0f, lh = 0.0f, pl = 0.0f, pt = 0.0f, pr = 0.0f;
+    win_edit_debug_geometry(g_edit, g_doc, &cw, &lh, &pl, &pt, &pr);
+    ASSERT_EQ(6, (int)((float)(mr.right - mr.left) / cw + 0.5f));
+    ASSERT_TRUE((float)(mr.bottom - mr.top) >= lh);
+}
+
+UTEST(Edit, MatchRectUnderWrap)
+{
+    ASSERT_TRUE(env_ensure());
+    static char text[600];
+    memset(text, 'a', sizeof text - 1);
+    text[sizeof text - 1] = 0;
+    memcpy(text + 400, "needle", 6);
+    open_text(text);
+    win_edit_set_wrap(g_edit, true);
+    win_edit_debug_set_selection(g_edit, 0, 0, 0, 0);
+
+    BrdFindOutcome o;
+    ASSERT_TRUE(win_edit_find(g_edit, (const uint8_t *)"needle", 6, 0,
+                              false, false, false, &o));
+    ASSERT_TRUE(cur_view().wrap);
+
+    RECT mr, cr;
+    ASSERT_TRUE(win_edit_match_rect(g_edit, &mr));
+    GetClientRect(g_edit, &cr);
+    ASSERT_TRUE(mr.left >= 0 && mr.right <= cr.right);
+    ASSERT_TRUE(mr.top >= 0 && mr.bottom <= cr.bottom);
+
+    win_edit_set_wrap(g_edit, false);
+}
+
 UTEST(Edit, FindDoesNotBlinkUnfocusedPane)
 {
     ASSERT_TRUE(env_ensure());

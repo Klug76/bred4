@@ -8,15 +8,15 @@
  *
  * Paths are opaque UTF-8 strings supplied by the platform; this module
  * performs no filesystem access. Entries are ordered most recent first.
- * The format is line-oriented: "version=3", then sections [recent],
+ * The format is line-oriented: "version=4", then sections [recent],
  * [find] and [replace]. A [recent] line is a tab-separated record
  * (encoding precedes the path; -1 means auto-detect). A [find] line is
  * "flags=<decimal>" or "pattern=<percent-escaped UTF-8>"; a [replace]
  * line is "text=<percent-escaped UTF-8>". Numeric BrdEncoding values are
  * part of the format: append new encodings, never reorder the existing
  * ones. Malformed records are dropped individually; a bad header rejects
- * the whole file. version=2 files are not read: the list resets once
- * (the project is not beta).
+ * the whole file. version<=3 files are not read: the list and the find
+ * history reset once (the project is not beta).
  */
 
 #define BRD_MRU_CAP 16
@@ -44,8 +44,13 @@ typedef struct {
     uint8_t  text[BRD_HIST_TEXT_MAX];
 } BrdHistEntry;
 
+/* Persisted [find] option bits. Bits 0-1 are BrdFindFlags; the platform
+ * adds wrap (default on). The replace row is not persisted: Ctrl+F always
+ * opens it collapsed and Ctrl+H always expands it. */
+#define BRD_FIND_PREF_WRAP    4u
+
 /* Find options, persisted with the history: bit 0 = match case,
- * bit 1 = whole word, bit 2 = wrap around, bit 3 = replace row open. */
+ * bit 1 = whole word, bit 2 = wrap around. */
 typedef struct {
     BrdHistEntry find[BRD_HIST_CAP];
     int          find_count;

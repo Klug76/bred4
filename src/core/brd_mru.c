@@ -4,7 +4,7 @@
 #include <string.h>
 #include <stdio.h>
 
-static const char k_header[] = "version=3\n[recent]\n";
+static const char k_header[] = "version=4\n[recent]\n";
 
 static int is_fold(int c)
 {
@@ -571,7 +571,7 @@ bool brd_mru_parse(BrdMru *m, const char *text, size_t len)
         if (line_len == 0 || line[0] == ';' || line[0] == '#') continue;
 
         if (!version_seen) {
-            static const char ver[] = "version=3";
+            static const char ver[] = "version=4";
             if (line_len != sizeof ver - 1
                 || memcmp(line, ver, sizeof ver - 1) != 0) {
                 brd_mru_clear(m);

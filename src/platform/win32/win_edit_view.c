@@ -495,6 +495,23 @@ void ensure_caret_visible(EditState *st)
  * this pass only adjusts the scroll. */
 #define MATCH_PEEK_CELLS 8
 
+/* Cells of the pane's current single-line match. Reveal and the occlusion
+ * query must agree on the span, so both start here. */
+static bool match_cells(EditState *st, int32_t *out_s, int32_t *out_e,
+                        bool *out_caret_at_end)
+{
+    BrdView *v = &st->view;
+    if (!v->doc || v->sel_mode != BRD_SEL_STREAM) return false;
+    if (!v->has_selection || v->sel_row0 != v->sel_row1) return false;
+    *out_s = (int32_t)brd_grid_cell_of_col(v->doc, v->sel_row0,
+                                           (uint32_t)v->sel_col0);
+    *out_e = (int32_t)brd_grid_cell_of_col(v->doc, v->sel_row1,
+                                           (uint32_t)v->sel_col1);
+    *out_caret_at_end = v->caret_row == v->sel_row1
+                     && v->caret_col == v->sel_col1;
+    return true;
+}
+
 static void match_visible_cells(EditState *st, int32_t S, int32_t E,
                                 bool caret_at_end)
 {
@@ -524,15 +541,9 @@ static void match_visible_cells(EditState *st, int32_t S, int32_t E,
 void ensure_match_visible(EditState *st)
 {
     BrdView *v = &st->view;
-    if (!v->doc || v->sel_mode != BRD_SEL_STREAM) return;
-    if (!v->has_selection || v->sel_row0 != v->sel_row1) return;
-
-    int32_t S = (int32_t)brd_grid_cell_of_col(
-        v->doc, v->sel_row0, (uint32_t)v->sel_col0);
-    int32_t E = (int32_t)brd_grid_cell_of_col(
-        v->doc, v->sel_row1, (uint32_t)v->sel_col1);
-    bool caret_at_end = v->caret_row == v->sel_row1
-                     && v->caret_col == v->sel_col1;
+    int32_t S, E;
+    bool caret_at_end;
+    if (!match_cells(st, &S, &E, &caret_at_end)) return;
 
     if (!wrap_on(st)) {
         match_visible_cells(st, S, E, caret_at_end);
@@ -585,6 +596,71 @@ void ensure_match_visible(EditState *st)
         if (cs + peek > h + room) h = cs + peek - cells + 2;
     }
     scroll_to_cells(st, h);
+}
+
+/* Client-pixel box of the pane's current single-line match. A match that
+ * wraps over several visual rows is expanded to the full width of the
+ * intermediate rows: that is where its text is, and the caller only needs
+ * a conservative overlap test. */
+bool win_edit_match_rect(HWND hwnd, RECT *out)
+{
+    EditState *st = (EditState *)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
+    if (!st || !out) return false;
+    int32_t a, b;
+    bool caret_at_end;
+    if (!match_cells(st, &a, &b, &caret_at_end)) return false;
+    (void)caret_at_end;
+
+    /* a backward search puts the anchor at the match end: the box covers
+     * the span between the two selection edges, not the anchor/caret */
+    int32_t S = a < b ? a : b;
+    int32_t E = a < b ? b : a;
+
+    float cw, lh, pl, pt, pr;
+    get_geo(st, &cw, &lh, &pl, &pt, &pr);
+    if (cw <= 0.0f || lh <= 0.0f) return false;
+
+    BrdView *v = &st->view;
+    RECT rc;
+    GetClientRect(st->self, &rc);
+
+    float x0, x1, y0, y1;
+    if (!wrap_on(st)) {
+        x0 = pl + (float)(S - v->h_scroll) * cw;
+        x1 = pl + (float)(E - v->h_scroll) * cw;
+        y0 = pt + (float)(v->sel_row0 - v->v_scroll) * lh;
+        y1 = y0 + lh;
+    } else {
+        int32_t last = E > S ? E - 1 : E;
+        uint64_t vS = brd_wrap_cell_to_visual(v->wrap_state, v->doc,
+                                             v->sel_row0, (uint32_t)S,
+                                             BRD_WRAP_AFFINITY_START);
+        uint64_t vE = brd_wrap_cell_to_visual(v->wrap_state, v->doc,
+                                             v->sel_row1, (uint32_t)last,
+                                             BRD_WRAP_AFFINITY_START);
+        BrdWrapRow ws, we;
+        if (!brd_wrap_visual_to_row(v->wrap_state, v->doc, (int64_t)vS, &ws)
+            || !brd_wrap_visual_to_row(v->wrap_state, v->doc, (int64_t)vE,
+                                       &we))
+            return false;
+        x0 = pl + (float)(S - (int32_t)ws.start_cell - v->h_scroll) * cw;
+        x1 = pl + (float)(E - (int32_t)we.start_cell - v->h_scroll) * cw;
+        if (vS != vE) {
+            float right = (float)rc.right - pr;
+            if (x0 > pl) x0 = pl;
+            if (x1 < right) x1 = right;
+        }
+        y0 = pt + (float)((int64_t)vS - v->v_scroll) * lh;
+        y1 = pt + (float)((int64_t)vE - v->v_scroll + 1) * lh;
+    }
+
+    out->left   = (LONG)(x0 + 0.5f);
+    out->top    = (LONG)(y0 + 0.5f);
+    out->right  = (LONG)(x1 + 0.5f);
+    out->bottom = (LONG)(y1 + 0.5f);
+    if (out->right <= out->left) out->right = out->left + 1;
+    if (out->bottom <= out->top) out->bottom = out->top + 1;
+    return true;
 }
 
 void restart_blink(EditState *st)

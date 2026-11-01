@@ -25,10 +25,9 @@
 #define FIND_WND_CLASS   L"Bred4FindWnd"
 #define FIND_HIST_MAX    16
 #define FIND_TEXT_MAX    1024
-
-/* BrdFindPrefs option bits beyond BRD_FIND_* (which are 1 and 2). */
-#define FIND_PREF_WRAP    4u
-#define FIND_PREF_EXPAND  8u
+/* The widget is an overlay: without the keyboard focus it fades so the
+ * text under it stays readable. */
+#define FIND_ALPHA_PCT    75
 
 enum {
     FC_FIND = 100,
@@ -42,6 +41,7 @@ enum {
     FC_REPLACE_ONE,
     FC_REPLACE_ALL,
     FC_EXPAND,
+    FC_CLOSE,
 };
 
 typedef WCHAR FindHistRow[FIND_TEXT_MAX];
@@ -51,7 +51,7 @@ static struct {
     HWND tooltip;
     HWND combo_find, combo_rep, counter;
     HWND btn_case, btn_word, btn_wrap;
-    HWND btn_prev, btn_next, btn_replace, btn_all, btn_expand;
+    HWND btn_prev, btn_next, btn_replace, btn_all, btn_expand, btn_close;
     HFONT font;
     UINT dpi;
     bool open;
@@ -66,11 +66,31 @@ static struct {
     int rep_hist_count;
     bool inited;
     bool prefs_loaded;
+    WinFindCorner corner;
+    BYTE alpha;
 } F;
+
+static void find_avoid_occlusion(void);
 
 static int find_scale(int dip)
 {
     return MulDiv(dip, (int)(F.dpi ? F.dpi : 96), 96);
+}
+
+static void find_apply_alpha(BYTE alpha)
+{
+    if (!F.self || F.alpha == alpha) return;
+    F.alpha = alpha;
+    SetLayeredWindowAttributes(F.self, 0, alpha, LWA_ALPHA);
+}
+
+static void find_update_alpha(void)
+{
+    if (!F.open) return;
+    HWND f = GetFocus();
+    bool focused = f == F.self || (f && IsChild(F.self, f));
+    find_apply_alpha(focused ? 255
+                             : (BYTE)MulDiv(255, FIND_ALPHA_PCT, 100));
 }
 
 /* ── small helpers ───────────────────────────────────────────────────── */
@@ -186,7 +206,7 @@ static void remember_replace(void)
     }
 }
 
-/* ── persistence (settings.ini v3 through the shared MRU owner) ──────── */
+/* ── persistence (settings.ini v4 through the shared MRU owner) ──────── */
 
 static void hist_from_prefs(const BrdHistEntry *src, int count,
                             FindHistRow dst[FIND_HIST_MAX], int *out)
@@ -228,8 +248,7 @@ static void prefs_load(void)
 
     const BrdFindPrefs *p = &g_mru.find;
     F.flags = p->flags & (BRD_FIND_MATCH_CASE | BRD_FIND_WHOLE_WORD);
-    F.wrap = (p->flags & FIND_PREF_WRAP) != 0;
-    F.with_replace = (p->flags & FIND_PREF_EXPAND) != 0;
+    F.wrap = (p->flags & BRD_FIND_PREF_WRAP) != 0;
     hist_from_prefs(p->find, p->find_count, F.find_hist,
                     &F.find_hist_count);
     hist_from_prefs(p->replace, p->replace_count, F.rep_hist,
@@ -254,8 +273,7 @@ static void prefs_save(void)
     mru_ensure_loaded();
 
     uint32_t flags = F.flags & (BRD_FIND_MATCH_CASE | BRD_FIND_WHOLE_WORD);
-    if (F.wrap) flags |= FIND_PREF_WRAP;
-    if (F.with_replace) flags |= FIND_PREF_EXPAND;
+    if (F.wrap) flags |= BRD_FIND_PREF_WRAP;
     g_mru.find.flags = flags;
     hist_to_prefs(F.find_hist, F.find_hist_count,
                   g_mru.find.find, &g_mru.find.find_count);
@@ -282,6 +300,7 @@ static void do_search(bool backward, bool restart)
                   F.wrap, restart, &o);
     if (o.found) {
         set_counter_match(o.rank, o.total);
+        find_avoid_occlusion();
     } else if (o.total == 0) {
         set_counter_text(L"No results");
         win_toast_show(L"No matches found.");
@@ -319,6 +338,7 @@ static void do_replace_one(void)
     } else {
         win_toast_show(L"No more matches.");
     }
+    find_avoid_occlusion();
 }
 
 static void do_replace_all(void)
@@ -382,10 +402,10 @@ static void layout_controls(int w, int h)
     MoveWindow(F.btn_expand, x, y, chev, row, TRUE);
     x += chev + gap;
 
-    /* every item after the combo is preceded by one gap: leading gap,
-     * five inter-item gaps, then the right pad */
+    /* every item after the combo is preceded by one gap, then the right
+     * pad: counter, three toggles, prev, next, close */
     int fixed = gap + cnt + gap + tog1 + gap + tog2 + gap + tog3 + gap
-              + nav + gap + nav;
+              + nav + gap + nav + gap + nav;
     int combo_w = w - x - fixed - pad;
     if (combo_w < find_scale(80)) combo_w = find_scale(80);
     MoveWindow(F.combo_find, x, y, combo_w, row, TRUE);
@@ -402,6 +422,8 @@ static void layout_controls(int w, int h)
     MoveWindow(F.btn_prev, x, y, nav, row, TRUE);
     x += nav + gap;
     MoveWindow(F.btn_next, x, y, nav, row, TRUE);
+    x += nav + gap;
+    MoveWindow(F.btn_close, x, y, nav, row, TRUE);
 
     y += row + row_gap;
     x = pad + chev + gap;
@@ -427,29 +449,66 @@ static void layout_controls(int w, int h)
  * un-dropped part of a tall combo window paints its own (white) background
  * and would cover the next row and the widget frame. */
 
-static void widget_relayout(void)
+static void widget_size(int *out_w, int *out_h)
 {
-    if (!F.self || !F.parent) return;
-    F.dpi = g_dpi ? g_dpi : 96;
-
     const int pad  = find_scale(4);
     const int row_gap = find_scale(8);
     const int row  = find_scale(28);
     /* the combo sits optically low in its slot, so the bottom edge needs
      * a little more air than the top one */
     const int pad_bottom = find_scale(8);
-    int w = find_scale(540);
-    int h = pad + row + (F.with_replace ? row_gap + row : 0) + pad_bottom;
+    *out_w = find_scale(540);
+    *out_h = pad + row + (F.with_replace ? row_gap + row : 0) + pad_bottom;
+}
 
-    /* screen coordinates of the pane's CLIENT area: the widget must not
-     * cover the scroll bars (they are non-client) */
+/* Widget origin inside the anchor's CLIENT rect for a dock corner. */
+static void widget_origin(const RECT *client, int w, int h,
+                          WinFindCorner corner, int *out_x, int *out_y)
+{
+    bool at_right = corner == WIN_FIND_CORNER_TOP_RIGHT
+                 || corner == WIN_FIND_CORNER_BOTTOM_RIGHT;
+    bool at_bottom = corner == WIN_FIND_CORNER_BOTTOM_RIGHT
+                  || corner == WIN_FIND_CORNER_BOTTOM_LEFT;
+    int x = at_right ? client->right - w - find_scale(8)
+                     : client->left + find_scale(8);
+    int y = at_bottom ? client->bottom - h - find_scale(4)
+                      : client->top + find_scale(4);
+    if (x < client->left) x = client->left;
+    if (y < client->top) y = client->top;
+    *out_x = x;
+    *out_y = y;
+}
+
+static void widget_rect_client(const RECT *client, int w, int h,
+                               WinFindCorner corner, RECT *out)
+{
+    int x, y;
+    widget_origin(client, w, h, corner, &x, &y);
+    out->left = x;
+    out->top = y;
+    out->right = x + w;
+    out->bottom = y + h;
+}
+
+static void widget_relayout(void)
+{
+    if (!F.self || !F.parent) return;
+    F.dpi = g_dpi ? g_dpi : 96;
+
+    int w, h;
+    widget_size(&w, &h);
+
+    /* the widget must not cover the scroll bars (they are non-client), so
+     * the corner is computed in CLIENT coordinates and moved to the screen */
     HWND anchor = F.pane ? F.pane : g_panes[0];
-    RECT cr;
-    GetClientRect(anchor, &cr);
-    MapWindowPoints(anchor, NULL, (POINT *)&cr, 2);
-    int x = cr.right - w - find_scale(8);
-    int y = cr.top + find_scale(4);
-    if (x < cr.left) x = cr.left;
+    RECT client;
+    GetClientRect(anchor, &client);
+    int cx, cy;
+    widget_origin(&client, w, h, F.corner, &cx, &cy);
+    POINT origin = { 0, 0 };
+    ClientToScreen(anchor, &origin);
+    int x = origin.x + cx;
+    int y = origin.y + cy;
 
     UINT flags = SWP_NOACTIVATE | (F.open ? SWP_SHOWWINDOW : SWP_HIDEWINDOW);
     SetWindowPos(F.self, HWND_TOP, x, y, w, h, flags);
@@ -457,6 +516,86 @@ static void widget_relayout(void)
      * the update region; the frame must be drawn on every layout */
     if (F.open) InvalidateRect(F.self, NULL, TRUE);
     layout_controls(w, h);
+}
+
+static int64_t rect_overlap_area(const RECT *a, const RECT *b)
+{
+    LONG l = a->left > b->left ? a->left : b->left;
+    LONG t = a->top > b->top ? a->top : b->top;
+    LONG r = a->right < b->right ? a->right : b->right;
+    LONG btm = a->bottom < b->bottom ? a->bottom : b->bottom;
+    if (r <= l || btm <= t) return 0;
+    return (int64_t)(r - l) * (int64_t)(btm - t);
+}
+
+/* The current match must stay visible: when the widget covers it, move
+ * the widget to the nearest free corner. Text, scroll and layout stay
+ * untouched — a short document cannot be scrolled out of trouble. */
+static void find_avoid_occlusion(void)
+{
+    if (!F.inited || !F.open || !F.pane) return;
+
+    RECT match;
+    if (!win_edit_match_rect(F.pane, &match)) return;
+
+    RECT client;
+    GetClientRect(F.pane, &client);
+    int w, h;
+    widget_size(&w, &h);
+
+    int gap = find_scale(4);
+    RECT inflated = { match.left - gap, match.top - gap,
+                      match.right + gap, match.bottom + gap };
+
+    RECT cur;
+    widget_rect_client(&client, w, h, F.corner, &cur);
+    int64_t cur_area = rect_overlap_area(&cur, &inflated);
+    if (cur_area == 0) return;
+
+    /* mirrors first (smallest jump), then the diagonal */
+    WinFindCorner candidates[3];
+    switch (F.corner) {
+    case WIN_FIND_CORNER_TOP_RIGHT:
+        candidates[0] = WIN_FIND_CORNER_BOTTOM_RIGHT;
+        candidates[1] = WIN_FIND_CORNER_TOP_LEFT;
+        candidates[2] = WIN_FIND_CORNER_BOTTOM_LEFT;
+        break;
+    case WIN_FIND_CORNER_BOTTOM_RIGHT:
+        candidates[0] = WIN_FIND_CORNER_TOP_RIGHT;
+        candidates[1] = WIN_FIND_CORNER_BOTTOM_LEFT;
+        candidates[2] = WIN_FIND_CORNER_TOP_LEFT;
+        break;
+    case WIN_FIND_CORNER_TOP_LEFT:
+        candidates[0] = WIN_FIND_CORNER_BOTTOM_LEFT;
+        candidates[1] = WIN_FIND_CORNER_TOP_RIGHT;
+        candidates[2] = WIN_FIND_CORNER_BOTTOM_RIGHT;
+        break;
+    default:
+        candidates[0] = WIN_FIND_CORNER_TOP_LEFT;
+        candidates[1] = WIN_FIND_CORNER_BOTTOM_RIGHT;
+        candidates[2] = WIN_FIND_CORNER_TOP_RIGHT;
+        break;
+    }
+
+    WinFindCorner best = F.corner;
+    int64_t best_area = cur_area;
+    for (int i = 0; i < 3; i++) {
+        RECT r;
+        widget_rect_client(&client, w, h, candidates[i], &r);
+        int64_t area = rect_overlap_area(&r, &inflated);
+        if (area == 0) {
+            best = candidates[i];
+            break;
+        }
+        if (area < best_area) {
+            best = candidates[i];
+            best_area = area;
+        }
+    }
+    if (best != F.corner) {
+        F.corner = best;
+        widget_relayout();
+    }
 }
 
 /* ── window proc ─────────────────────────────────────────────────────── */
@@ -474,6 +613,7 @@ static void toggle_expand(void)
     F.with_replace = !F.with_replace;
     InvalidateRect(F.btn_expand, NULL, FALSE);
     widget_relayout();
+    find_avoid_occlusion();
 }
 
 /* Owner-draw chevron: a text glyph sits low in its em box, so the two
@@ -544,6 +684,7 @@ static LRESULT CALLBACK find_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
             win_find_close();
             return 0;
         }
+        find_update_alpha();
         switch (id) {
         case FC_FIND:
             if (code == CBN_EDITCHANGE) set_counter_text(L"\u2014");
@@ -553,22 +694,25 @@ static LRESULT CALLBACK find_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         case FC_CASE:
         case FC_WORD:
         case FC_WRAP:
-            on_toggle();
+            if (code == BN_CLICKED) on_toggle();
             return 0;
         case FC_PREV:
-            do_search(true, false);
+            if (code == BN_CLICKED) do_search(true, false);
             return 0;
         case FC_NEXT:
-            do_search(false, false);
+            if (code == BN_CLICKED) do_search(false, false);
             return 0;
         case FC_REPLACE_ONE:
-            do_replace_one();
+            if (code == BN_CLICKED) do_replace_one();
             return 0;
         case FC_REPLACE_ALL:
-            do_replace_all();
+            if (code == BN_CLICKED) do_replace_all();
             return 0;
         case FC_EXPAND:
-            toggle_expand();
+            if (code == BN_CLICKED) toggle_expand();
+            return 0;
+        case FC_CLOSE:
+            if (code == BN_CLICKED) win_find_close();
             return 0;
         default:
             return 0;
@@ -594,6 +738,13 @@ static LRESULT CALLBACK find_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         EndPaint(wnd, &ps);
         return 0;
     }
+
+    case WM_SETFOCUS:
+    case WM_KILLFOCUS:
+    case WM_ACTIVATE:
+    case WM_ACTIVATEAPP:
+        find_update_alpha();
+        break;
 
     default:
         break;
@@ -643,8 +794,8 @@ bool win_find_init(HWND parent, HINSTANCE inst)
     if (!RegisterClassExW(&wc) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS)
         return false;
 
-    F.self = CreateWindowExW(WS_EX_TOOLWINDOW, FIND_WND_CLASS, NULL,
-                             WS_POPUP, 0, 0, 0, 0, parent, NULL, inst,
+    F.self = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_LAYERED, FIND_WND_CLASS,
+                             NULL, WS_POPUP, 0, 0, 0, 0, parent, NULL, inst,
                              NULL);
     if (!F.self) return false;
 
@@ -659,7 +810,8 @@ bool win_find_init(HWND parent, HINSTANCE inst)
                                 0, 0, 0, 0, F.self, NULL, inst, NULL);
 
     F.btn_expand = make_control(L"BUTTON", NULL,
-                                WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
+                                WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW
+                                    | BS_NOTIFY,
                                 FC_EXPAND);
     F.combo_find = make_control(L"COMBOBOX", NULL,
                                 WS_VISIBLE | WS_TABSTOP | WS_VSCROLL
@@ -670,36 +822,42 @@ bool win_find_init(HWND parent, HINSTANCE inst)
                                 FC_COUNTER);
     F.btn_case   = make_control(L"BUTTON", L"Aa",
                                 WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX
-                                    | BS_PUSHLIKE,
+                                    | BS_PUSHLIKE | BS_NOTIFY,
                                 FC_CASE);
     F.btn_word   = make_control(L"BUTTON", L"ab",
                                 WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX
-                                    | BS_PUSHLIKE,
+                                    | BS_PUSHLIKE | BS_NOTIFY,
                                 FC_WORD);
     F.btn_wrap   = make_control(L"BUTTON", L"Wrap",
                                 WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX
-                                    | BS_PUSHLIKE,
+                                    | BS_PUSHLIKE | BS_NOTIFY,
                                 FC_WRAP);
     F.btn_prev   = make_control(L"BUTTON", L"\u25B2",
-                                WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+                                WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON
+                                    | BS_NOTIFY,
                                 FC_PREV);
     F.btn_next   = make_control(L"BUTTON", L"\u25BC",
-                                WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+                                WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON
+                                    | BS_NOTIFY,
                                 FC_NEXT);
+    F.btn_close  = make_control(L"BUTTON", L"\u00D7",
+                                WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON
+                                    | BS_NOTIFY,
+                                FC_CLOSE);
     F.combo_rep  = make_control(L"COMBOBOX", NULL,
                                 WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWN
                                     | CBS_AUTOHSCROLL,
                                 FC_REPLACE);
     F.btn_replace = make_control(L"BUTTON", L"Replace",
-                                 WS_TABSTOP | BS_PUSHBUTTON,
+                                 WS_TABSTOP | BS_PUSHBUTTON | BS_NOTIFY,
                                  FC_REPLACE_ONE);
     F.btn_all     = make_control(L"BUTTON", L"Replace All",
-                                 WS_TABSTOP | BS_PUSHBUTTON,
+                                 WS_TABSTOP | BS_PUSHBUTTON | BS_NOTIFY,
                                  FC_REPLACE_ALL);
 
     if (!F.combo_find || !F.combo_rep || !F.counter || !F.btn_case
         || !F.btn_word || !F.btn_wrap || !F.btn_prev || !F.btn_next
-        || !F.btn_replace || !F.btn_all || !F.btn_expand)
+        || !F.btn_replace || !F.btn_all || !F.btn_expand || !F.btn_close)
         return false;
 
     SendMessageW(F.combo_find, CB_LIMITTEXT, FIND_TEXT_MAX - 1, 0);
@@ -711,6 +869,7 @@ bool win_find_init(HWND parent, HINSTANCE inst)
     add_tool(F.btn_word, L"Match Whole Word (Alt+W)");
     add_tool(F.btn_wrap, L"Wrap Around (Alt+O)");
     add_tool(F.btn_expand, L"Show Replace");
+    add_tool(F.btn_close, L"Close (Esc)");
 
     F.dpi = g_dpi ? g_dpi : 96;
     F.inited = true;
@@ -737,6 +896,7 @@ void win_find_layout(HWND parent)
     if (!F.inited) return;
     if (parent) F.parent = parent;
     widget_relayout();
+    find_avoid_occlusion();
 }
 
 void win_find_set_pane(HWND pane)
@@ -750,6 +910,8 @@ void win_find_set_pane(HWND pane)
     if (F.open) {
         widget_relayout();
         counter_from_pane();
+        find_avoid_occlusion();
+        find_update_alpha();
     }
 }
 
@@ -777,15 +939,18 @@ void win_find_open(HWND pane, bool with_replace)
         SetWindowTextW(F.combo_rep, L"");
 
         F.open = true;
+        F.corner = WIN_FIND_CORNER_TOP_RIGHT;
         win_edit_set_find_open(pane, true);
         counter_from_pane();
     }
-    if (with_replace && !F.with_replace) {
-        F.with_replace = true;
+    bool was_replace = F.with_replace;
+    F.with_replace = with_replace;
+    if (F.with_replace != was_replace)
         InvalidateRect(F.btn_expand, NULL, FALSE);
-    }
     F.dpi = g_dpi ? g_dpi : 96;
+    find_apply_alpha(255);
     widget_relayout();
+    find_avoid_occlusion();
     SetFocus(F.combo_find);
     SendMessageW(F.combo_find, CB_SETEDITSEL, 0, MAKELPARAM(0, -1));
     win_log(WIN_LOG_INFO, "find: widget open (replace %d, pane %d)",
@@ -876,6 +1041,9 @@ void win_find_debug_exec(int cmd)
         toggle_expand();
         break;
     case WIN_FIND_CMD_ESCAPE:       win_find_close(); break;
+    case WIN_FIND_CMD_CLOSE:
+        if (F.btn_close) SendMessageW(F.btn_close, BM_CLICK, 0, 0);
+        break;
     default: break;
     }
 }
@@ -929,4 +1097,25 @@ int win_find_debug_combo_item(int replace_list, int index, WCHAR *out,
     }
     SendMessageW(combo, CB_GETLBTEXT, (WPARAM)index, (LPARAM)out);
     return (int)len;
+}
+
+int win_find_debug_corner(void)
+{
+    return F.inited ? (int)F.corner : -1;
+}
+
+int win_find_debug_alpha(void)
+{
+    return F.inited ? (int)F.alpha : -1;
+}
+
+bool win_find_debug_rect(RECT *out)
+{
+    if (!F.inited || !F.open || !F.pane || !out) return false;
+    RECT client;
+    GetClientRect(F.pane, &client);
+    int w, h;
+    widget_size(&w, &h);
+    widget_rect_client(&client, w, h, F.corner, out);
+    return true;
 }

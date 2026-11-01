@@ -133,7 +133,7 @@ UTEST(Mru, SerializeParseRoundTrip)
     char *text = brd_mru_serialize(&m, &len);
     ASSERT_TRUE(text != NULL);
     ASSERT_EQ(len, strlen(text));
-    ASSERT_STRNEQ("version=3\n[recent]\n", text, 19);
+    ASSERT_STRNEQ("version=4\n[recent]\n", text, 19);
     ASSERT_TRUE(strstr(text, "%25") != NULL);
 
     BrdMru back;
@@ -169,8 +169,13 @@ UTEST(Mru, ParseTolerance)
                                sizeof bad_version - 1));
     ASSERT_EQ(0u, m.count);
 
-    const char empty_v3[] = "version=3\n[recent]\n";
-    ASSERT_TRUE(brd_mru_parse(&m, empty_v3, sizeof empty_v3 - 1));
+    /* v3 is rejected as a whole: the format bump resets the settings */
+    const char old_v3[] = "version=3\n[recent]\n";
+    ASSERT_FALSE(brd_mru_parse(&m, old_v3, sizeof old_v3 - 1));
+    ASSERT_EQ(0u, m.count);
+
+    const char empty_v4[] = "version=4\n[recent]\n";
+    ASSERT_TRUE(brd_mru_parse(&m, empty_v4, sizeof empty_v4 - 1));
     ASSERT_EQ(0u, m.count);
     ASSERT_EQ(0, m.find.find_count);
 
@@ -179,7 +184,7 @@ UTEST(Mru, ParseTolerance)
 
     const char mixed[] =
         "; hand-edited\r\n"
-        "version=3\r\n"
+        "version=4\r\n"
         "[future]\r\n"
         "0000000000000005\t1\t2\t3\t4\t5\t-1\tC:\\skipped.txt\r\n"
         "[recent]\r\n"
@@ -269,7 +274,7 @@ UTEST(Mru, NullViewStillOrders)
     brd_mru_free(&m);
 }
 
-/* ── find/replace history (settings format v3) ───────────────────────── */
+/* ── find/replace history (settings format v4) ───────────────────────── */
 
 UTEST(Mru, HistPushDedupesAndCaps)
 {
@@ -314,7 +319,7 @@ UTEST(Mru, FindPrefsRoundTrip)
     BrdMruEntry v = mk_view(1, 0, 0);
     ASSERT_TRUE(brd_mru_touch(&m, "C:\\a.txt", &v));
 
-    m.find.flags = 0x0Du;   /* case + wrap + replace row open */
+    m.find.flags = 0x07u;   /* case + whole word + wrap */
     static const uint8_t p1[] = {
         0xC3, 0x9C, 'n', 0xC3, 0xAF, ' ', '%', '2', '5', ' ',
         0xD0, 0xBF, 0xD1, 0x80, 0xD0, 0xB8,
@@ -330,7 +335,7 @@ UTEST(Mru, FindPrefsRoundTrip)
     size_t len = 0;
     char *text = brd_mru_serialize(&m, &len);
     ASSERT_TRUE(text != NULL);
-    ASSERT_TRUE(strstr(text, "version=3") != NULL);
+    ASSERT_TRUE(strstr(text, "version=4") != NULL);
     ASSERT_TRUE(strstr(text, "[find]") != NULL);
     ASSERT_TRUE(strstr(text, "[replace]") != NULL);
 
@@ -340,7 +345,7 @@ UTEST(Mru, FindPrefsRoundTrip)
     free(text);
 
     ASSERT_EQ(1u, r.count);
-    ASSERT_EQ(0x0Du, r.find.flags);
+    ASSERT_EQ(0x07u, r.find.flags);
     ASSERT_EQ(2, r.find.find_count);
     /* most recent first: "plain" was pushed after p1 */
     ASSERT_EQ(5, (int)r.find.find[0].len);

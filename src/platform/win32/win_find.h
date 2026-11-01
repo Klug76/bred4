@@ -44,6 +44,13 @@ bool win_find_dialog_message(MSG *msg);
 
 /* ── test seams (not used by the app) ────────────────────────────────── */
 
+typedef enum {
+    WIN_FIND_CORNER_TOP_RIGHT = 0,
+    WIN_FIND_CORNER_BOTTOM_RIGHT,
+    WIN_FIND_CORNER_TOP_LEFT,
+    WIN_FIND_CORNER_BOTTOM_LEFT,
+} WinFindCorner;
+
 enum {
     WIN_FIND_CMD_NEXT = 1,
     WIN_FIND_CMD_PREV,
@@ -54,6 +61,7 @@ enum {
     WIN_FIND_CMD_TOGGLE_WRAP,
     WIN_FIND_CMD_TOGGLE_EXPAND,
     WIN_FIND_CMD_ESCAPE,
+    WIN_FIND_CMD_CLOSE,
 };
 
 void win_find_debug_set_text(const WCHAR *find_text, const WCHAR *replace_text);
@@ -64,3 +72,6 @@ int  win_find_debug_hist(int replace_list, int index, WCHAR *out, int cap);
 int  win_find_debug_combo_count(int replace_list);
 int  win_find_debug_combo_item(int replace_list, int index, WCHAR *out,
                                int cap);
+int  win_find_debug_corner(void);
+bool win_find_debug_rect(RECT *out);
+int  win_find_debug_alpha(void);

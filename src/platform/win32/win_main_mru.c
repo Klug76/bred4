@@ -6,7 +6,9 @@ void mru_ensure_loaded(void)
 {
     if (g_mru_loaded) return;
     g_mru_loaded = true;
-    win_mru_load(&g_mru);
+    /* a fresh or rejected settings file starts with loop on */
+    if (!win_mru_load(&g_mru))
+        g_mru.find.flags |= BRD_FIND_PREF_WRAP;
 }
 
 static bool mru_current_view(BrdView *out)

@@ -284,3 +284,8 @@ bool win_edit_replace_all(HWND edit, const uint8_t *pattern, uint32_t len,
  * bare Esc then leaves the match selection alone and asks the frame
  * (BRED4WM_ESCAPE) to close the widget. */
 void win_edit_set_find_open(HWND edit, bool open);
+
+/* Client-pixel rectangle of the pane's current single-line STREAM match;
+ * false when there is no such selection. The find widget uses it to keep
+ * itself off the match. */
+bool win_edit_match_rect(HWND edit, RECT *out);

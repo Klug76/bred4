@@ -692,6 +692,8 @@ static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         for (int i = 0; i < 2; i++)
             if (g_panes[i])
                 SendMessageW(g_panes[i], BRED4WM_SCAN_PUBLISHED, 0, 0);
+        /* the scan may move visual rows under the open find widget */
+        if (win_find_is_open()) win_find_layout(g_main);
         return 0;
 
     case BRED4WM_SET_WRAP: {
