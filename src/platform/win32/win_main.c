@@ -468,10 +468,17 @@ static void split_reveal_pane(void)
      * the final stack geometry, and a later WM_SIZE cannot undo a
      * shrink done against stale (pre-layout) metrics */
     layout_children();
+    /* wrap before the hand-over when it is on: the copy then resolves the
+     * caret's goal through the wrap layout instead of walking the grid
+     * landmarks to the caret byte */
+    bool wrap = win_edit_get_wrap(g_active_pane);
+    if (wrap)
+        win_edit_set_wrap(g_panes[1], true);
     win_edit_copy_view(g_panes[1],
                        g_panes[1] == g_active_pane ? g_panes[0]
                                                    : g_active_pane);
-    win_edit_set_wrap(g_panes[1], win_edit_get_wrap(g_active_pane));
+    if (!wrap)
+        win_edit_set_wrap(g_panes[1], false);
     ShowWindow(g_panes[1], SW_SHOWNOACTIVATE);
 }
 
