@@ -319,7 +319,8 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
   `test_monkey_split_win32`, `test_recovery_win32`, `test_mru_win32` и статические
   `core_pure`/`fs_policy`. `build.bat` собирает всё, но запускает только тривиальный
   `test_core`; полный `ctest` — ручной гейт после крупных изменений (бенчи и стрессы в
-  него не входят).
+  него не входят). `gate.bat` прогоняет этот гейт в обоих конфигурациях — Debug и
+  Release; Release — поставляемая сборка, её агрегатная компиляция входит в гейт.
 - Рендер: numeric-кейсы (сетка, слоты, реальный шейпинг, edit-control, monkey) в ctest;
   PNG-дампы — env-gated/manual (`BRED4_PNG`, `BRED4_PNG_ASSET`, `BRED4_PNG_PT`,
   `BRED4_PNG_ROW`), в ctest не входят. В дебаг-сборке рендер пишет лог-ассерты

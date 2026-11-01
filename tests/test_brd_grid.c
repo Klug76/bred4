@@ -42,12 +42,12 @@ static void insert_line(BrdDoc *doc, const char *text)
                          (uint32_t)strlen(text), &ei, &nr, &nc);
 }
 
+#ifdef _DEBUG
 /* A range delete must drop the deriv of EVERY removed line, not only of
  * the activated ones: a rendered clean line carries a cluster map too.
  * The CRT debug heap makes the leak visible as a net allocation. */
 UTEST_F(GridFixture, range_delete_frees_clean_line_deriv)
 {
-#ifdef _DEBUG
     _CrtMemState s0, s1, diff;
     _CrtMemCheckpoint(&s0);
 
@@ -71,8 +71,8 @@ UTEST_F(GridFixture, range_delete_frees_clean_line_deriv)
 
     _CrtMemCheckpoint(&s1);
     ASSERT_EQ(0, _CrtMemDifference(&diff, &s0, &s1));
-#endif
 }
+#endif
 
 /* "ab" + CJK + TAB + "c": cells 1,1,2,4,1 at byte offsets 0,1,2,5,6 */
 static const char WIDE_LINE[] = "ab\xE4\xBD\xA0\tc";
