@@ -60,6 +60,12 @@ struct BrdDeriv {
                                /* segmentation                           */
     uint32_t      version;     /* content_version the map was built at */
     int           tab_size;
+    /* Known cluster boundary: byte offset of a cluster start and its
+     * absolute cell. Independent of `version` — brd_grid_note_edit
+     * translates it on every content edit of this line. */
+    uint32_t      ck_byte;
+    uint32_t      ck_cell;
+    bool          ck_valid;
 };
 
 typedef struct {
@@ -112,6 +118,21 @@ uint32_t brd_grid_line_cells(BrdDoc *doc, int row);
 void brd_grid_note_edit(BrdDoc *doc, int row, uint32_t edit_byte,
                         uint32_t old_len, uint32_t new_len,
                         int64_t delta_cells, uint32_t stable_byte);
+
+/* Record a known cluster boundary (byte offset of a cluster start and
+ * its absolute cell). A long line without BrdDeriv gets a minimal one;
+ * short lines without one are ignored because walking them is cheap.
+ * Allocation failure is silent. */
+void brd_grid_note_cell(BrdDoc *doc, int row, uint32_t byte, uint32_t cell);
+
+/* Read the recorded boundary; false when there is none or it no longer
+ * fits the line. */
+bool brd_grid_known_cell(BrdDoc *doc, int row, uint32_t *out_byte,
+                         uint32_t *out_cell);
+
+/* Drop the recorded boundary (structural edits that move content without
+ * brd_grid_note_edit). */
+void brd_grid_forget_cell(BrdDoc *doc, int row);
 
 /* Exact cell coordinate of a byte column. Walks clusters from the
  * nearest landmark at or before col (bounded by the mark spacing; from
@@ -174,6 +195,11 @@ typedef struct {
     uint64_t rebuild_clusters_from_zero;
     uint64_t line_cells_walks;
     uint64_t line_cells_clusters;
+    uint64_t snap_calls;
+    uint64_t snap_clusters;
 } BrdGridWalkStats;
 
 void brd_grid_debug_walk_stats(BrdGridWalkStats *out);
+
+/* Snap counters live here because brd_doc_snap_col walks in the doc layer. */
+void brd_grid_debug_note_snap(uint32_t calls, uint32_t clusters);

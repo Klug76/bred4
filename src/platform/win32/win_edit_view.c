@@ -53,8 +53,8 @@ void prof_end(EditState *st, const char *what, double min_ms)
             "prof: %s %.1f ms [cell %.1f x%u, goal %.1f x%u, col %.1f x%u,"
             " visual %.1f x%u, reveal %.1f x%u, measure %.1f x%u]"
             " walks: cellofcol %llu cl (%llu cold), rebuild %llu cl"
-            " (%llu from0), linecells %llu cl; wrap %llu cl / %llu walks"
-            " / %llu measures",
+            " (%llu from0), linecells %llu cl, snap %llu cl / %llu calls;"
+            " wrap %llu cl / %llu walks / %llu measures",
             what, total,
             st->prof.caret_cell_ms, st->prof.caret_cell_n,
             st->prof.goal_ms, st->prof.goal_n,
@@ -72,6 +72,9 @@ void prof_end(EditState *st, const char *what, double min_ms)
                                  - st->prof.grid0.rebuild_clusters_from_zero),
             (unsigned long long)(g.line_cells_clusters
                                  - st->prof.grid0.line_cells_clusters),
+            (unsigned long long)(g.snap_clusters
+                                 - st->prof.grid0.snap_clusters),
+            (unsigned long long)(g.snap_calls - st->prof.grid0.snap_calls),
             (unsigned long long)(w.walk_clusters
                                  - st->prof.wrap0.walk_clusters),
             (unsigned long long)(w.walks - st->prof.wrap0.walks),
@@ -265,7 +268,7 @@ uint32_t wrap_sync_layout(EditState *st)
  * target visual row, so a megabyte-deep column costs one row walk instead
  * of a prefix scan; no wrap / estimate / single-row lines keep the grid
  * path. */
-static uint32_t edit_cell_of_col(EditState *st, int row, uint32_t col)
+uint32_t edit_cell_of_col(EditState *st, int row, uint32_t col)
 {
     BrdView *v = &st->view;
     uint32_t cell = 0;
@@ -273,6 +276,34 @@ static uint32_t edit_cell_of_col(EditState *st, int row, uint32_t col)
         && brd_wrap_byte_cell(v->wrap_state, v->doc, row, col, &cell))
         return cell;
     return brd_grid_cell_of_col(v->doc, row, col);
+}
+
+/* The platform already knows positions the doc core would otherwise walk
+ * to: let it record the boundary so a tab edit does not rescan the line.
+ * Only cluster boundaries are passed here (caret/selection columns). */
+void note_cell_at(EditState *st, int row, uint32_t col)
+{
+    BrdView *v = &st->view;
+    if (!wrap_on(st) || !v->doc) return;
+    if (row < 0 || row >= v->doc->line_count) return;
+    /* never measure a line just to record a seed; the caret line is
+     * already exact, and offscreen selection ends are not worth it */
+    if (!brd_wrap_line_exact(v->wrap_state, row)) return;
+    uint32_t sb, sc;
+    if (brd_wrap_snap_byte(v->wrap_state, v->doc, row, col, &sb, &sc))
+        brd_grid_note_cell(v->doc, row, sb, sc);
+}
+
+void note_caret_cell(EditState *st)
+{
+    note_cell_at(st, st->view.caret_row, (uint32_t)st->view.caret_col);
+}
+
+uint32_t win_edit_cell_of_col(HWND edit, int row, uint32_t col)
+{
+    EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
+    if (!st || !st->view.doc) return 0;
+    return edit_cell_of_col(st, row, col);
 }
 
 uint32_t wrap_caret_cell(EditState *st)
@@ -943,9 +974,10 @@ void restore_sel_state(EditState *st, const BrdOpSelSnap *s)
 /* ── wrap invalidation after an edit ────────────────────────────────── */
 
 /* Apply one edit notification to the pane's wrap layout: a single-line
- * edit realigns its breaks in place; structural and range edits shift
- * the layout and re-measure the surviving lines. Runs in the editing
- * pane before the caret reveal and in every sibling on DOC_APPLY. */
+ * edit realigns its breaks in place; structural and multi-row range
+ * edits shift the layout and re-measure the surviving lines. Runs in the
+ * editing pane before the caret reveal and in every sibling on
+ * DOC_APPLY. */
 static void wrap_note_edit_apply(EditState *st, const BrdEditInfo *ei)
 {
     BrdView *v = &st->view;
@@ -973,7 +1005,7 @@ static void wrap_note_edit_apply(EditState *st, const BrdEditInfo *ei)
         return;
     }
 
-    if (ei->is_range) {
+    if (ei->is_range && ei->delta_rows != 0) {
         if (ei->delta_rows > 0) {
             brd_wrap_lines_inserted(w, ei->row + 1, ei->delta_rows);
             int r1 = ei->row + ei->delta_rows;

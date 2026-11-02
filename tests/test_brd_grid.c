@@ -696,4 +696,150 @@ UTEST_F(GridFixture, EditBeforeTabDropsStaleLandmarks)
     brd_file_close(file);
 }
 
+/* ── per-line (byte, cell) checkpoint ───────────────────────────────── */
+
+static void fill_long_line(int *utest_result, BrdDoc *doc, uint32_t len)
+{
+    static char text[40001];
+    memset(text, 'a', sizeof text - 1);
+    text[sizeof text - 1] = 0;
+    ASSERT_TRUE(len < sizeof text);
+    BrdEditInfo ei;
+    int nr, nc;
+    ASSERT_TRUE(brd_doc_insert_bytes(doc, 0, 0, (const uint8_t *)text, len,
+                                     &ei, &nr, &nc));
+}
+
+/* A checkpoint lives per line: an edit on another row must not drop it,
+ * and it must seed the walk even when the cluster map is version-stale. */
+UTEST_F(GridFixture, CheckpointSurvivesUnrelatedEdit)
+{
+    BrdDoc *doc = utest_fixture->doc;
+    fill_long_line(utest_result, doc, 40000);
+    BrdEditInfo ei;
+    int nr, nc;
+    ASSERT_TRUE(brd_doc_enter(doc, 0, 40000, &ei, &nr, &nc));
+    ASSERT_TRUE(brd_doc_insert_bytes(doc, 1, 0, (const uint8_t *)"z", 1,
+                                     &ei, &nr, &nc));
+    brd_grid_note_cell(doc, 0, 30000, 30000);
+
+    BrdGridWalkStats g0, g1;
+    brd_grid_debug_walk_stats(&g0);
+    ASSERT_TRUE(brd_doc_insert_bytes(doc, 1, 0, (const uint8_t *)"q", 1,
+                                     &ei, &nr, &nc));
+    uint32_t kb, kc;
+    ASSERT_TRUE(brd_grid_known_cell(doc, 0, &kb, &kc));
+    ASSERT_EQ(30000u, kb);
+    ASSERT_EQ(30000u, kc);
+    ASSERT_EQ(30005u, brd_grid_cell_of_col(doc, 0, 30005));
+    brd_grid_debug_walk_stats(&g1);
+    ASSERT_TRUE(g1.cell_of_col_clusters - g0.cell_of_col_clusters <= 5);
+}
+
+/* Insert a tab at the end (the doc must resolve the absolute cell), then
+ * edit before it: the checkpoint shifts by bytes/cells and the end query
+ * still answers without a line walk. */
+UTEST_F(GridFixture, CheckpointTranslatesTabEdit)
+{
+    BrdDoc *doc = utest_fixture->doc;
+    fill_long_line(utest_result, doc, 40000);
+    brd_grid_note_cell(doc, 0, 40000, 40000);
+    BrdEditInfo ei;
+    int nr, nc;
+
+    BrdGridWalkStats g0, g1;
+    brd_grid_debug_walk_stats(&g0);
+    ASSERT_TRUE(brd_doc_insert_bytes(doc, 0, 40000, (const uint8_t *)"\t", 1,
+                                     &ei, &nr, &nc));
+    ASSERT_EQ(40004u, brd_grid_line_cells(doc, 0));
+    brd_grid_debug_walk_stats(&g1);
+    ASSERT_EQ(0u, (uint32_t)(g1.cell_of_col_clusters
+                             - g0.cell_of_col_clusters));
+
+    /* append "bbb" after the tab; a tab-free edit after the tab must not
+     * resolve a cell, then the end checkpoint shifts on an insert/undo */
+    ASSERT_TRUE(brd_doc_insert_bytes(doc, 0, 40001, (const uint8_t *)"bbb", 3,
+                                     &ei, &nr, &nc));
+    ASSERT_EQ(40007u, brd_grid_line_cells(doc, 0));
+    brd_grid_note_cell(doc, 0, 40004, 40007);
+    ASSERT_TRUE(brd_doc_insert_bytes(doc, 0, 40002, (const uint8_t *)"x", 1,
+                                     &ei, &nr, &nc));
+    ASSERT_EQ(40008u, brd_grid_line_cells(doc, 0));
+
+    BrdLine *line = brd_doc_line(doc, 0);
+    line->cells = BRD_CELLS_UNKNOWN;
+    line->flags |= BRD_LF_CELLS_STALE;
+    brd_grid_debug_walk_stats(&g0);
+    ASSERT_EQ(40008u, brd_grid_cell_of_col(doc, 0, 40005));
+    brd_grid_debug_walk_stats(&g1);
+    ASSERT_EQ(0u, (uint32_t)(g1.cell_of_col_clusters
+                             - g0.cell_of_col_clusters));
+    ASSERT_EQ(0u, (uint32_t)(g1.line_cells_walks - g0.line_cells_walks));
+
+    /* undo the insert: the checkpoint translates back to the new end */
+    ASSERT_TRUE(brd_doc_undo(doc, &ei, &nr, &nc, NULL, NULL, NULL));
+    line = brd_doc_line(doc, 0);
+    line->cells = BRD_CELLS_UNKNOWN;
+    line->flags |= BRD_LF_CELLS_STALE;
+    brd_grid_debug_walk_stats(&g0);
+    ASSERT_EQ(40007u, brd_grid_cell_of_col(doc, 0, 40004));
+    brd_grid_debug_walk_stats(&g1);
+    ASSERT_EQ(0u, (uint32_t)(g1.cell_of_col_clusters
+                             - g0.cell_of_col_clusters));
+    ASSERT_EQ(0u, (uint32_t)(g1.line_cells_walks - g0.line_cells_walks));
+}
+
+/* Structural edits move content without note_edit: a checkpoint past the
+ * cut must not seed later queries. The deletion case is observable: a
+ * kept (unshifted) checkpoint would answer 24000 instead of 24500. */
+UTEST_F(GridFixture, CheckpointStructuralInvalidation)
+{
+    BrdDoc *doc = utest_fixture->doc;
+    fill_long_line(utest_result, doc, 40000);
+    BrdEditInfo ei;
+    int nr, nc;
+    uint32_t kb, kc;
+
+    brd_grid_note_cell(doc, 0, 30000, 30000);
+    ASSERT_TRUE(brd_doc_enter(doc, 0, 35000, &ei, &nr, &nc));  /* split */
+    ASSERT_TRUE(brd_grid_known_cell(doc, 0, &kb, &kc));
+    ASSERT_EQ(30000u, kb);
+    ASSERT_TRUE(brd_doc_enter(doc, 0, 10000, &ei, &nr, &nc));  /* past ck */
+    ASSERT_TRUE(!brd_grid_known_cell(doc, 0, &kb, &kc) || kb <= 10000);
+
+    /* line 1 is a^25000; deleting 500 bytes before its checkpoint must
+       not leave the old (unshifted) boundary in place */
+    brd_grid_note_cell(doc, 1, 20000, 20000);
+    ASSERT_TRUE(brd_doc_delete_range(doc, 1, 10000, 1, 10500, &ei));
+    uint32_t kb2, kc2;
+    ASSERT_TRUE(!brd_grid_known_cell(doc, 1, &kb2, &kc2) || kb2 != 20000);
+}
+
+/* Regression for the landmark translation: stable_byte is in NEW byte
+ * coordinates, so the shifted (not the old) byte decides. */
+UTEST_F(GridFixture, NoteEditDropsStaleMarkBeforeStable)
+{
+    BrdDoc *doc = utest_fixture->doc;
+    fill_long_line(utest_result, doc, 40000);
+    BrdDeriv *d = brd_grid_ensure_map(doc, 0, 39000, 100);
+    ASSERT_TRUE(d != NULL);
+    ASSERT_TRUE(d->mark_count > 0);
+
+    d->marks[0].byte = 32780;
+    d->marks[0].cell = 32780;
+    d->mark_count = 1;
+    d->version = doc->content_version - 1;
+    brd_grid_note_edit(doc, 0, 10, 10, 0, -10, 32780);
+    ASSERT_EQ(0u, d->mark_count);            /* 32770 < stable */
+
+    d->marks[0].byte = 32800;
+    d->marks[0].cell = 32800;
+    d->mark_count = 1;
+    d->version = doc->content_version - 1;
+    brd_grid_note_edit(doc, 0, 10, 10, 0, -10, 32780);
+    ASSERT_EQ(1u, d->mark_count);            /* 32790 >= stable */
+    ASSERT_EQ(32790u, d->marks[0].byte);
+    ASSERT_EQ(32790u, d->marks[0].cell);
+}
+
 UTEST_MAIN();

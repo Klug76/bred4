@@ -144,6 +144,10 @@ void win_edit_restore_view_at_cell(HWND edit, const BrdView *snapshot,
 /* Production snapshot of the pane's view (debug_view is the test seam). */
 void win_edit_get_view(HWND edit, BrdView *out);
 
+/* Byte column -> cell coordinate through the pane's wrap layout when it
+ * has one (wrapped rows resolve inside the row), grid otherwise. */
+uint32_t win_edit_cell_of_col(HWND edit, int row, uint32_t col);
+
 /* Current caret, display 1-based Ln/Col (Col counts characters, not
  * bytes). */
 void win_edit_get_caret(HWND edit, int *out_line, int *out_col);

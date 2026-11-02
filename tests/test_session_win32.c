@@ -283,6 +283,31 @@ UTEST_F(SessionFixture, InstallFileFillsMeta)
     ASSERT_FALSE(win_session_disk_matches(&utest_fixture->s, &cur));
 }
 
+/* Reload passes s->meta.path itself into install_file: the meta reset
+ * must not wipe the source before it is copied (the path used to come
+ * out empty and "Reload As" grayed itself out). */
+UTEST_F(SessionFixture, InstallFileAcceptsSelfPath)
+{
+    WCHAR path[MAX_PATH];
+    ASSERT_TRUE(path_in(utest_fixture->dir, L"self.txt", path));
+    ASSERT_TRUE(write_all(path, "abc"));
+
+    BrdFile *file = NULL;
+    BrdDoc *doc = make_doc(utest_fixture->pool, "abc", &file);
+    ASSERT_TRUE(doc != NULL && file != NULL);
+    win_session_install_file(&utest_fixture->s, file, doc, path,
+                             BRD_ENC_UTF8, false, BRD_MRU_ENC_AUTO);
+
+    BrdFile *file2 = NULL;
+    BrdDoc *doc2 = make_doc(utest_fixture->pool, "abc", &file2);
+    ASSERT_TRUE(doc2 != NULL && file2 != NULL);
+    win_session_install_file(&utest_fixture->s, file2, doc2,
+                             utest_fixture->s.meta.path,
+                             BRD_ENC_UTF8, false, BRD_MRU_ENC_AUTO);
+    ASSERT_EQ(0, wcscmp(utest_fixture->s.meta.path, path));
+    ASSERT_TRUE(utest_fixture->s.meta.canon[0] != 0);
+}
+
 UTEST_F(SessionFixture, InstallRecoveryRoundTrip)
 {
     WCHAR path[MAX_PATH];

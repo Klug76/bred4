@@ -70,26 +70,38 @@ pending: любой `wrap_walk`, `reset`/`set_width`, `lines_inserted/removed`, 
 `BRED4_PROFILE=1` → строки `prof:` в `bred4_dbg.log` (рядом с exe):
 
 - `prof: key|click|drag <ms> [cell xN, goal, col, visual, reveal, measure] walks: cellofcol
-  <cl> (<cold>), rebuild <cl>, linecells <cl>; wrap <cl> / walks / measures` — операции
-  каретки/мыши; `drag` логируется только при >2 мс.
+  <cl> (<cold>), rebuild <cl>, linecells <cl>, snap <cl> / <calls>; wrap <cl> / walks /
+  measures` — операции каретки/мыши; `drag` логируется только при >2 мс.
 - `prof: insert|wrap_note|after_edit|type_cp <ms>` — путь правки.
 - `prof: wrap viewport <ms>` / `prof: scan step <ms>` — standalone-события (>5 мс).
 - `prof: frame <ms>, rows +N in <ms>` — отрисовка (рендерер).
-- Счётчики: `brd_grid_debug_walk_stats` (cell_of_col calls/clusters/cold, rebuild, linecells)
-  и `brd_wrap_debug_walk_stats` (walks/clusters/ensure measures) — всегда включены, дельты.
+- Счётчики: `brd_grid_debug_walk_stats` (cell_of_col calls/clusters/cold, rebuild,
+  linecells, snap calls/clusters) и `brd_wrap_debug_walk_stats` (walks/clusters/ensure
+  measures) — всегда включены, дельты.
 
 Тесты: `tests/test_brd_wrap.c` — `byte_cell_matches_grid`, `byte_cell_after_edits`,
-`scan_step_respects_cluster_budget`, `estimates_converge_with_scan`; `test_brd_doc.c` —
-`TabFreeEditSkipsCellResolution`; `test_edit_win32.c` — `Edit.MegaWrapCaretCost` (клики,
-стрелки, клики за правый край ряда, ввод 5 символов; печать, бюджетов нет);
-`test_render_win32.c` — `render.sample_minified_wrap_frames` (+ фаза кадров с кареткой в конце
-ряда). Debug-ориентир: все 33 цели ctest зелёные (~56 s).
+`wrap_snap_matches_grid`, `scan_step_respects_cluster_budget`,
+`estimates_converge_with_scan`; `test_brd_grid.c` — `CheckpointSurvivesUnrelatedEdit`,
+`CheckpointTranslatesTabEdit`, `CheckpointStructuralInvalidation`,
+`NoteEditDropsStaleMarkBeforeStable`; `test_brd_doc.c` —
+`TabFreeEditSkipsCellResolution`, `TabEditUsesCheckpoint`, `SnapColUsesCheckpoint`;
+`test_edit_win32.c` — `Edit.MegaWrapCaretCost` (клики, стрелки, клики за правый край,
+ввод 5 символов; печать, бюджетов нет); `test_render_win32.c` —
+`render.sample_minified_wrap_frames` (+ фаза кадров с кареткой в конце ряда). Debug-ориентир:
+все 33 цели ctest зелёные (~48 s), DebugAsan 33/33 (~68 s).
 
 ## 4. Контракты, которые нельзя ломать
 
 - `brd_wrap_byte_cell/cell_col` — только точная раскладка; семантика внутри кластера и
   за концом строки должна оставаться эквивалентной grid-функциям (это сторожат
   unit-тесты с эталоном).
+- Чекпойнт `(ck_byte, ck_cell)` в `BrdDeriv` — row-local, **не** привязан к `version`
+  карты: `brd_grid_note_edit` транслирует его до early-return по версии, а
+  `brd_grid_cell_of_col` читает даже при stale-карте. Seed — только границы кластеров
+  (`brd_grid_note_cell` из `note_cell_at`/`cell_of_col`/`snap_col`); структурные
+  операции (`split/merge/range/indent/replace-series`) обязаны его сбрасывать, иначе
+  следующий запрос получит неверную клетку. `line_cells` заполняет чекпойнт только
+  если он ещё не задан — иначе терялись бы mid-line seed'ы.
 - EST-строка считается одним рядом; чанкированный скан не имеет права ставить брейки
   до конца строки. Всё, что использует `w->scratch`, обязано отменять pending-скан
   (это делает `wrap_walk`; новые места — добавлять `scan_cancel`).
@@ -120,21 +132,29 @@ pending: любой `wrap_walk`, `reset`/`set_width`, `lines_inserted/removed`, 
    **частичной раскладки строки** (измеренный префикс + оценка хвоста) — это же снимет
    known issue live-resize с видимой мега-строкой. Большая архитектурная тема, отдельный
    раунд.
-2. **Правки в таб-содержащих мега-строках** всё ещё O(offset): `cells_after_edit`
-   разрешает клетку через `brd_grid_cell_of_col`, а landmark-сетка в wrap вырождена
-   (marks пишутся только проходами, seeded-обходы ряд не пересекают milestone; на
-   разрывах `content_version` marks очищаются). Кандидат — memo `(byte,cell)` в
-   `BrdLine`, переживающий сброс deriv, обновляемый `brd_grid_note_edit`.
-3. **`brd_doc_snap_col` — O(col)** (`brd_doc.c`), используется в restore-view
-   (`win_edit_ctl.c:243`) и как тестовый шов. На мега-строке в конце файла — разовый
-   O(offset) при восстановлении вида.
-4. **Известный ASan-флейк** `render.sample_minified_h_scroll_frames`: порог 100 мс, на ASan
-   стабильно 109–117 мс на кадре h_scroll 2349877 (no-wrap тест, к правкам отношения не
-   имеет); изолированные повторы проходят (93–95 мс). При желании — поднять порог или
-   разобраться отдельно.
+2. ~~**Правки в таб-содержащих мега-строках** O(offset)~~ **Закрыто 2026-11-02**:
+   `BrdDeriv` несёт чекпойнт `(byte, cell)`; платформа сеет его у каретки/selection
+   (`note_cell_at`) перед правками под wrap, `cell_of_col`/`snap_col` обновляют его
+   после walk, `note_edit` транслирует через insert/delete/undo/redo. Первый
+   tab-edit у каретки — 0–1 кластер вместо O(offset). Попутно исправлен latent-баг
+   marks: сравнивать надо `nb` (новые координаты) с `stable_byte`, а не старый `b`.
+3. ~~**`brd_doc_snap_col` — O(col)**~~ **Закрыто 2026-11-02**: снап сидится
+   чекпойнтом и обновляет его; повторный снап и конец строки — O(1). Restore-view
+   под wrap использует `brd_wrap_snap_byte` (Debug placement 463 → 0,1 мс в
+   `Edit.MegaWrapCaretCost`), Reload As — `brd_wrap_cell_col` + `ensure_line`;
+   `banchor_cell` в restore-view переведён на wrap-aware `edit_cell_of_col`.
+   На свежем документе без чекпойнта первый глубокий снап остаётся O(col).
+4. ~~**Известный ASan-флейк** `render.sample_minified_h_scroll_frames`~~ **Закрыто 2026-11-02**:
+   бюджет стоял на worst из 12 полных отрисовок (порог 100 мс); под ASan в полных
+   прогонах спорадически подскакивали один-два кадра (109–117 мс при изолированных
+   93–95). Оба worst-бюджета полных отрисовок (`sample_minified_h_scroll_frames` и прыжки
+   `sample_minified_wrap_frames`) переведены на медиану (`frames_median`, порог 100 сохранён,
+   worst остался в печати): одиночный выброс не роняет тест, устойчивая деградация
+   ловится.
 5. **No-wrap мега-строка**: `wrap_cell_of_col`-путь не используется, cell_of_col живёт на
-   landmark'ах; при h-скролле окна карт seeded, но плотность marks низкая. Если появятся
-   жалобы на no-wrap — тот же memo-подход (п.2).
+   landmark'ах; при h-скролле окна карт seeded, но плотность marks низкая. **Частично
+   закрыто 2026-11-02**: чекпойнт обновляется `cell_of_col`/`snap_col`/`line_cells` и
+   сеет `rebuild_map`; первый глубокий запрос на свежем документе по-прежнему O(col).
 
 ## 7. Тестовые тонкости
 

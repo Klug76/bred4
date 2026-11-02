@@ -938,4 +938,45 @@ UTEST_F(WrapFixture, byte_cell_after_edits)
     }
 }
 
+/* The layout-based snap must agree with the grid reference on every byte,
+ * and must decline a one-row line (the grid path is cheap there). */
+UTEST_F(WrapFixture, wrap_snap_matches_grid)
+{
+    BrdDoc *doc = utest_fixture->doc;
+    static char text[8192];
+    static const char unit[] = "abc\tde f\xE6\xBC\xA2gh ";
+    size_t ulen = sizeof unit - 1;
+    size_t n = 0;
+    while (n + ulen < sizeof text) {
+        memcpy(text + n, unit, ulen);
+        n += ulen;
+    }
+    text[n] = 0;
+    put_text(doc, 0, 0, text);
+
+    uint32_t seed = 24601;
+    for (int step = 0; step < 3; step++) {
+        BrdWrap *w = wrap_for(doc, 16);
+        ASSERT_TRUE(w != NULL);
+        ASSERT_TRUE(brd_wrap_ensure_line(w, doc, 0));
+        uint32_t len = brd_doc_line_len(doc, 0);
+        uint32_t sb, sc;
+        for (uint32_t b = 0; b <= len; b += 41) {
+            ASSERT_TRUE(brd_wrap_snap_byte(w, doc, 0, b, &sb, &sc));
+            ASSERT_EQ(brd_doc_snap_col(doc, 0, b), sb);
+            ASSERT_EQ(brd_grid_cell_of_col(doc, 0, sb), sc);
+        }
+        brd_wrap_destroy(w);
+
+        BrdWrap *one = wrap_for(doc, 100000);
+        ASSERT_TRUE(one != NULL);
+        ASSERT_FALSE(brd_wrap_snap_byte(one, doc, 0, len / 2, &sb, &sc));
+        brd_wrap_destroy(one);
+
+        seed = seed * 1103515245u + 12345u;
+        uint32_t col = brd_doc_snap_col(doc, 0, seed % len);
+        put_text(doc, 0, (int)col, "\xE6\xBC\xA2\txy");
+    }
+}
+
 UTEST_MAIN();

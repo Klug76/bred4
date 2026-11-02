@@ -65,8 +65,8 @@ bool doc_reload_preserve_view(int enc)
         if (i == 1 && !g_split_on) continue;
         win_edit_get_view(g_panes[i], &snap[i]);
         if (g_session.doc && snap[i].caret_col >= 0)
-            snap_cell[i] = (int32_t)brd_grid_cell_of_col(
-                g_session.doc, snap[i].caret_row, (uint32_t)snap[i].caret_col);
+            snap_cell[i] = (int32_t)win_edit_cell_of_col(
+                g_panes[i], snap[i].caret_row, (uint32_t)snap[i].caret_col);
         snap_ok[i] = true;
     }
 

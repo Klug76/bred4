@@ -95,6 +95,12 @@ bool brd_wrap_byte_cell(BrdWrap *w, BrdDoc *doc, int line, uint32_t byte,
 bool brd_wrap_cell_col(BrdWrap *w, BrdDoc *doc, int line, uint32_t cell,
                        uint32_t *out_byte);
 
+/* Byte column -> the start of the cluster containing it, with that
+ * cluster's first cell (same contract as brd_doc_snap_col). False when
+ * the line has no exact layout; the caller then snaps through the grid. */
+bool brd_wrap_snap_byte(BrdWrap *w, BrdDoc *doc, int line, uint32_t byte,
+                        uint32_t *out_byte, uint32_t *out_cell);
+
 /* A line was edited: `edit_cell` is the cell coordinate (in the new cell
  * space) where the changed region starts, bytes [edit_byte,
  * edit_byte + old_len) were replaced by new_len bytes. The breaks are

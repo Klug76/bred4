@@ -220,6 +220,21 @@ void win_edit_copy_view(HWND dst, HWND src)
 /* Reload As: bring back the pane's view against the reloaded document —
  * scroll/caret/selection are clamped to the new geometry. Display
  * settings and timers of the pane stay as they were. */
+static int snap_col_here(EditState *st, int row, uint32_t col)
+{
+    BrdView *v = &st->view;
+    if (!v->doc || row < 0 || row >= v->doc->line_count) return 0;
+    if (v->wrap && wrap_ensure_layout(st)
+        && brd_wrap_ensure_line(v->wrap_state, v->doc, row)) {
+        uint32_t sb, sc;
+        if (brd_wrap_snap_byte(v->wrap_state, v->doc, row, col, &sb, &sc)) {
+            brd_grid_note_cell(v->doc, row, sb, sc);
+            return (int)sb;
+        }
+    }
+    return (int)brd_doc_snap_col(v->doc, row, col);
+}
+
 void win_edit_restore_view(HWND edit, const BrdView *snapshot)
 {
     EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
@@ -240,7 +255,7 @@ void win_edit_restore_view(HWND edit, const BrdView *snapshot)
     if (row >= doc->line_count) row = doc->line_count - 1;
     int col = snapshot->caret_col < 0
         ? 0
-        : (int)brd_doc_snap_col(doc, row, (uint32_t)snapshot->caret_col);
+        : snap_col_here(st, row, (uint32_t)snapshot->caret_col);
 
     *v = *snapshot;
     v->doc             = doc;
@@ -264,8 +279,8 @@ void win_edit_restore_view(HWND edit, const BrdView *snapshot)
     st->anchor_row  = v->caret_row;
     st->anchor_col  = v->caret_col;
     st->banchor_row = v->caret_row;
-    st->banchor_cell = (int32_t)brd_grid_cell_of_col(
-        doc, v->caret_row, (unsigned)v->caret_col);
+    st->banchor_cell = (int32_t)edit_cell_of_col(st, v->caret_row,
+                                                 (uint32_t)v->caret_col);
     goal_of_caret(st);
     if (wrap_on(st)) {
         /* Rows above the caret are estimates (one row each) until the
@@ -302,7 +317,19 @@ void win_edit_restore_view_at_cell(HWND edit, const BrdView *snapshot,
     if (row < 0) row = 0;
     if (row >= st->view.doc->line_count) row = st->view.doc->line_count - 1;
     if (caret_cell >= 0) {
-        uint32_t col = brd_grid_col_of_cell(st->view.doc, row, caret_cell);
+        uint32_t col = UINT32_MAX;
+        BrdView *v = &st->view;
+        if (v->wrap && wrap_ensure_layout(st)
+            && brd_wrap_ensure_line(v->wrap_state, v->doc, row)
+            && brd_wrap_cell_col(v->wrap_state, v->doc, row,
+                                 (uint32_t)caret_cell, &col)) {
+            uint32_t note_cell;
+            if (brd_wrap_byte_cell(v->wrap_state, v->doc, row, col,
+                                   &note_cell))
+                brd_grid_note_cell(v->doc, row, col, note_cell);
+        } else {
+            col = brd_grid_col_of_cell(st->view.doc, row, caret_cell);
+        }
         if (col != UINT32_MAX) snap.caret_col = (int32_t)col;
     }
     win_edit_restore_view(edit, &snap);
@@ -430,15 +457,14 @@ void win_edit_debug_set_selection(HWND edit, int anchor_row, int anchor_col,
     int alen = (int)brd_doc_line_len(doc, anchor_row);
     if (anchor_col < 0) anchor_col = 0;
     if (anchor_col > alen) anchor_col = alen;
-    anchor_col = (int)brd_doc_snap_col(doc, anchor_row,
-                                       (uint32_t)anchor_col);
+    anchor_col = snap_col_here(st, anchor_row, (uint32_t)anchor_col);
 
     if (caret_row < 0) caret_row = 0;
     if (caret_row >= doc->line_count) caret_row = doc->line_count - 1;
     int clen = (int)brd_doc_line_len(doc, caret_row);
     if (caret_col < 0) caret_col = 0;
     if (caret_col > clen) caret_col = clen;
-    caret_col = (int)brd_doc_snap_col(doc, caret_row, (uint32_t)caret_col);
+    caret_col = snap_col_here(st, caret_row, (uint32_t)caret_col);
 
     st->anchor_row = anchor_row;
     st->anchor_col = anchor_col;

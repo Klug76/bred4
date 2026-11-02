@@ -347,6 +347,10 @@ static bool split_line_at(BrdDoc *doc, int row, int col, BrdEol new_head_eol)
     uint32_t at   = (col < 0) ? 0 : (uint32_t)col;
     if (at > len) at = len;
 
+    uint32_t ck_byte, ck_cell;
+    if (brd_grid_known_cell(doc, row, &ck_byte, &ck_cell) && ck_byte >= at)
+        brd_grid_forget_cell(doc, row);
+
     uint32_t tail_len = 0;
     uint8_t *tail = brd_gap_extract(line->gap, at, len, &tail_len);
     if (!tail) return false;   /* heap exhausted: the line is untouched */
@@ -392,6 +396,12 @@ static bool merge_lines_at(BrdDoc *doc, int row)
     if (row < 0 || row + 1 >= doc->line_count) return false;
     if (!activate_line(doc, row)) return false;
     if (!activate_line(doc, row + 1)) return false;
+
+    uint32_t join_col = brd_doc_line_len(doc, row);
+    uint32_t ck_byte, ck_cell;
+    if (brd_grid_known_cell(doc, row, &ck_byte, &ck_cell)
+        && ck_byte >= join_col)
+        brd_grid_forget_cell(doc, row);
 
     /* Copy the next line's bytes OUT of the pool before inserting into
      * this line's gap: the insert can grow the gap (flo_realloc →
@@ -737,15 +747,30 @@ uint32_t brd_doc_snap_col(BrdDoc *doc, int row, uint32_t col)
     if (!lb.ptr || lb.len == 0) return 0;
     if (col > lb.len) col = lb.len;
 
+    brd_grid_debug_note_snap(1, 0);
     uint32_t off = 0, cell = 0;
+    uint32_t ck_byte, ck_cell;
+    if (brd_grid_known_cell(doc, row, &ck_byte, &ck_cell) && ck_byte <= col) {
+        off  = ck_byte;
+        cell = ck_cell;
+    }
+
+    uint32_t walked = 0;
     while (off < col) {
         BrdCluster c;
         if (!brd_cluster_next(lb.ptr, lb.len, off, BRD_TAB_SIZE, cell, &c))
             break;
-        if (off + c.byte_len > col) return off;
+        walked++;
+        if (off + c.byte_len > col) {
+            brd_grid_debug_note_snap(0, walked);
+            brd_grid_note_cell(doc, row, off, cell);
+            return off;
+        }
         off += c.byte_len;
         cell += c.cells;
     }
+    brd_grid_debug_note_snap(0, walked);
+    brd_grid_note_cell(doc, row, off, cell);
     return off;
 }
 
@@ -1146,6 +1171,9 @@ static bool delete_range_content(BrdDoc *doc, int r0, uint32_t c0,
     if (r0 == r1) {
         BrdLineBytes b = brd_doc_line_bytes(doc, r0);
         if (c0 > b.len || c1 > b.len) return false;
+        uint32_t ck_byte, ck_cell;
+        if (brd_grid_known_cell(doc, r0, &ck_byte, &ck_cell) && ck_byte >= c0)
+            brd_grid_forget_cell(doc, r0);
         uint32_t removed = count_escapes_in(b.ptr + c0, c1 - c0);
         BrdLine *line = brd_doc_line(doc, r0);
         brd_gap_delete(line->gap, c0, c1 - c0);
@@ -1184,6 +1212,9 @@ static bool delete_range_content(BrdDoc *doc, int r0, uint32_t c0,
 
     BrdLine *head = brd_doc_line(doc, r0);
     uint32_t hlen = brd_gap_len(head->gap);
+    uint32_t ck_byte, ck_cell;
+    if (brd_grid_known_cell(doc, r0, &ck_byte, &ck_cell) && ck_byte >= c0)
+        brd_grid_forget_cell(doc, r0);
     brd_gap_delete(head->gap, c0, hlen - c0);
     head = brd_doc_line(doc, r0);   /* pool may have moved it */
     if (tail) {
@@ -1311,6 +1342,9 @@ static bool insert_range_content(BrdDoc *doc, int row, uint32_t col,
     }
 
     /* Structural phase — nothing below can fail. */
+    uint32_t ck_byte, ck_cell;
+    if (brd_grid_known_cell(doc, row, &ck_byte, &ck_cell) && ck_byte >= col)
+        brd_grid_forget_cell(doc, row);
     uint32_t added = 0;
     for (uint32_t i = 0; i < n; i++)
         added += count_escapes_in(pieces[i].text, pieces[i].len);
@@ -1577,6 +1611,7 @@ bool brd_doc_indent_range(BrdDoc *doc, int r0, int r1, bool outdent,
         line->gap = gaps[i];
         line->flags |= BRD_LF_ACTIVE | BRD_LF_CELLS_STALE | BRD_LF_DERIV_STALE;
         line->cells = BRD_CELLS_UNKNOWN;
+        brd_grid_forget_cell(doc, r);
     }
 
     doc->content_version++;
@@ -1855,6 +1890,7 @@ static bool apply_replace_series(BrdDoc *doc, const uint8_t *b, uint32_t len,
         line->flags |= BRD_LF_ACTIVE | BRD_LF_CELLS_STALE
                      | BRD_LF_DERIV_STALE;
         line->cells   = BRD_CELLS_UNKNOWN;
+        brd_grid_forget_cell(doc, rows[r]);
     }
 
     if (forward) escapes_sub(doc, esc_removed);

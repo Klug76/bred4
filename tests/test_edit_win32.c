@@ -4229,7 +4229,8 @@ static void print_walk_delta(const char *label,
     brd_grid_debug_walk_stats(&g);
     brd_wrap_debug_walk_stats(&w);
     printf("  %s walks: cellofcol %llu calls / %llu cl (%llu cold),"
-           " rebuild %llu cl (%llu from0), linecells %llu cl;"
+           " rebuild %llu cl (%llu from0), linecells %llu cl,"
+           " snap %llu cl / %llu calls;"
            " wrap %llu cl / %llu walks / %llu measures\n",
            label,
            (unsigned long long)(g.cell_of_col_calls - g0->cell_of_col_calls),
@@ -4242,6 +4243,8 @@ static void print_walk_delta(const char *label,
                                 - g0->rebuild_clusters_from_zero),
            (unsigned long long)(g.line_cells_clusters
                                 - g0->line_cells_clusters),
+           (unsigned long long)(g.snap_clusters - g0->snap_clusters),
+           (unsigned long long)(g.snap_calls - g0->snap_calls),
            (unsigned long long)(w.walk_clusters - w0->walk_clusters),
            (unsigned long long)(w.walks - w0->walks),
            (unsigned long long)(w.ensure_line_measures
@@ -4358,6 +4361,19 @@ UTEST(Edit, MegaWrapCaretCost)
         send_char(L'a');
     printf("sample_minified wrap typing 5 chars: %.3f ms total\n", qpc_ms_since(t0));
     print_walk_delta("typing", &g0, &w0);
+
+    /* selection delete inside one row: the range notify used to drop the
+     * line into estimates (line_invalidate), so the reveal re-measured
+     * the whole line (~260 ms Debug) */
+    brd_grid_debug_walk_stats(&g0);
+    brd_wrap_debug_walk_stats(&w0);
+    uint32_t dlen = brd_doc_line_len(g_doc, 0);
+    win_edit_debug_set_selection(g_edit, 0, (int)dlen - 900,
+                                 0, (int)dlen - 400);
+    t0 = qpc_now();
+    exec(BRED4CMD_DELETE_FWD, false);
+    printf("sample_minified wrap selection delete: %.3f ms\n", qpc_ms_since(t0));
+    print_walk_delta("sel-delete", &g0, &w0);
 
     win_edit_set_wrap(g_edit, false);
 }

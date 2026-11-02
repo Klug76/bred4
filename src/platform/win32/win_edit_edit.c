@@ -22,6 +22,8 @@ static bool delete_selection_ops(EditState *st)
     int r1 = v->sel_row1, c1 = v->sel_col1;
 
     BrdEditInfo ei;
+    note_cell_at(st, r0, (uint32_t)c0);
+    note_cell_at(st, r1, (uint32_t)c1);
     if (!brd_doc_delete_range(v->doc, r0, c0, r1, c1, &ei)) {
         win_log(WIN_LOG_ERROR, "delete selection: edit failed");
         return false;
@@ -128,6 +130,7 @@ void type_cp(EditState *st, uint32_t cp)
     int r0 = 0, c0 = 0, r1 = 0, c1 = 0;
     bool ok;
     LARGE_INTEGER pins = { 0 };
+    note_caret_cell(st);
 
     if (had_sel) {
         stream_sel_to_range(v, &r0, &c0, &r1, &c1);
@@ -197,6 +200,7 @@ void type_enter(EditState *st)
     bool had_sel = v->has_selection;
     int r0 = 0, c0 = 0, r1 = 0, c1 = 0;
     bool ok;
+    note_caret_cell(st);
 
     if (had_sel) {
         stream_sel_to_range(v, &r0, &c0, &r1, &c1);
@@ -324,6 +328,7 @@ static void backspace(EditState *st)
     if (!doc) return;
 
     if (v->sel_mode == BRD_SEL_BLOCK) drop_block(st);
+    note_caret_cell(st);
 
     if (v->has_selection) {
         if (!delete_selection(st)) return;
@@ -360,6 +365,7 @@ static void delete_fwd(EditState *st)
     if (!doc) return;
 
     if (v->sel_mode == BRD_SEL_BLOCK) drop_block(st);
+    note_caret_cell(st);
 
     if (v->has_selection) {
         if (!delete_selection(st)) return;
@@ -408,6 +414,7 @@ static void delete_word(EditState *st, bool fwd)
     if (!doc) return;
 
     if (v->sel_mode == BRD_SEL_BLOCK) drop_block(st);
+    note_caret_cell(st);
 
     if (v->has_selection) {
         if (!delete_selection(st)) return;
@@ -1052,6 +1059,7 @@ static void cmd_paste(EditState *st)
     col = v->caret_col;
     nr = row;
     nc = col;
+    note_caret_cell(st);
 
     /* One bulk insert op: a split per clip line copied the whole remaining
      * tail of a huge line into a fresh pool block every time (a 26 KB

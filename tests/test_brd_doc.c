@@ -3091,6 +3091,75 @@ UTEST_F(DocFixture, TabFreeEditSkipsCellResolution)
     ASSERT_TRUE(g1.cell_of_col_calls > calls);
 }
 
+/* A tab edit before a downstream tab needs the absolute edit cell; when
+ * the platform has recorded the boundary, that resolve is O(1) and not a
+ * prefix walk. The counter delta proves the checkpoint path. */
+UTEST_F(DocFixture, TabEditUsesCheckpoint)
+{
+    BrdDoc *doc = utest_fixture->doc;
+    static char text[40002];
+    memset(text, 'a', 40000);
+    text[40000] = '\t';
+    text[40001] = 0;
+
+    BrdEditInfo ei;
+    int nr, nc;
+    ASSERT_TRUE(brd_doc_insert_bytes(doc, 0, 0, (const uint8_t *)text, 40001,
+                                     &ei, &nr, &nc));
+    ASSERT_EQ(40004u, brd_grid_line_cells(doc, 0));
+
+    brd_grid_note_cell(doc, 0, 39990, 39990);
+    BrdGridWalkStats g0, g1;
+    brd_grid_debug_walk_stats(&g0);
+    ASSERT_TRUE(brd_doc_insert_bytes(doc, 0, 39990, (const uint8_t *)"xy", 2,
+                                     &ei, &nr, &nc));
+    brd_grid_debug_walk_stats(&g1);
+    ASSERT_TRUE(g1.cell_of_col_calls > g0.cell_of_col_calls);
+    ASSERT_EQ(0u, (uint32_t)(g1.cell_of_col_clusters
+                             - g0.cell_of_col_clusters));
+    ASSERT_EQ(40004u, brd_grid_line_cells(doc, 0));
+
+    brd_grid_debug_walk_stats(&g0);
+    ASSERT_TRUE(brd_doc_undo(doc, &ei, &nr, &nc, NULL, NULL, NULL));
+    brd_grid_debug_walk_stats(&g1);
+    ASSERT_TRUE(g1.cell_of_col_calls > g0.cell_of_col_calls);
+    ASSERT_EQ(0u, (uint32_t)(g1.cell_of_col_clusters
+                             - g0.cell_of_col_clusters));
+    ASSERT_EQ(40004u, brd_grid_line_cells(doc, 0));
+}
+
+UTEST_F(DocFixture, SnapColUsesCheckpoint)
+{
+    BrdDoc *doc = utest_fixture->doc;
+    static char text[40001];
+    memset(text, 'a', 40000);
+    text[40000] = 0;
+
+    BrdEditInfo ei;
+    int nr, nc;
+    ASSERT_TRUE(brd_doc_insert_bytes(doc, 0, 0, (const uint8_t *)text, 40000,
+                                     &ei, &nr, &nc));
+    brd_grid_note_cell(doc, 0, 30000, 30000);
+
+    BrdGridWalkStats g0, g1;
+    brd_grid_debug_walk_stats(&g0);
+    ASSERT_EQ(30010u, brd_doc_snap_col(doc, 0, 30010));
+    brd_grid_debug_walk_stats(&g1);
+    ASSERT_EQ(1u, (uint32_t)(g1.snap_calls - g0.snap_calls));
+    ASSERT_TRUE(g1.snap_clusters - g0.snap_clusters <= 10);
+
+    brd_grid_debug_walk_stats(&g0);
+    ASSERT_EQ(30010u, brd_doc_snap_col(doc, 0, 30010));
+    brd_grid_debug_walk_stats(&g1);
+    ASSERT_EQ(0u, (uint32_t)(g1.snap_clusters - g0.snap_clusters));
+
+    brd_grid_note_cell(doc, 0, 40000, 40000);
+    brd_grid_debug_walk_stats(&g0);
+    ASSERT_EQ(40000u, brd_doc_snap_col(doc, 0, 40000));
+    brd_grid_debug_walk_stats(&g1);
+    ASSERT_EQ(0u, (uint32_t)(g1.snap_clusters - g0.snap_clusters));
+}
+
 UTEST_STATE();
 int main(int argc, const char *const argv[])
 {

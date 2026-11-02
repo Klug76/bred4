@@ -1273,6 +1273,19 @@ bool brd_wrap_cell_col(BrdWrap *w, BrdDoc *doc, int line, uint32_t cell,
     return true;
 }
 
+bool brd_wrap_snap_byte(BrdWrap *w, BrdDoc *doc, int line, uint32_t byte,
+                        uint32_t *out_byte, uint32_t *out_cell)
+{
+    if (!out_byte || !out_cell) return false;
+    uint32_t cell;
+    if (!brd_wrap_byte_cell(w, doc, line, byte, &cell)) return false;
+    uint32_t snapped;
+    if (!brd_wrap_cell_col(w, doc, line, cell, &snapped)) return false;
+    *out_byte = snapped;
+    *out_cell = cell;
+    return true;
+}
+
 bool brd_wrap_visual_to_row(BrdWrap *w, BrdDoc *doc, int64_t vrow,
                             BrdWrapRow *out)
 {

@@ -72,11 +72,17 @@ void win_session_install_file(WinSession *s, BrdFile *file, BrdDoc *doc,
                               const WCHAR *path, BrdEncoding enc, bool bom,
                               int32_t mru_encoding)
 {
+    /* doc_reload passes s->meta.path itself: copy before the meta reset */
+    WCHAR path_copy[MAX_PATH] = L"";
+    if (path) {
+        wcsncpy(path_copy, path, MAX_PATH - 1);
+        path_copy[MAX_PATH - 1] = 0;
+    }
     session_release(s);
     s->file = file;
     s->doc = doc;
     memset(&s->meta, 0, sizeof(s->meta));
-    meta_set_load_path(&s->meta, path);
+    meta_set_load_path(&s->meta, path_copy);
     s->meta.encoding = enc;
     s->meta.bom = bom;
     s->meta.eol_policy = BRD_EOL_NONE;

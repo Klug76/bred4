@@ -1,0 +1,33 @@
+## 2026-11-02 — гейт: Release-конфигурация (фикс Debug-only теста + gate.bat)
+
+**Причина.** Все замеры раунда wrap-perf сняты в Debug, а Release-сборка не компилировалась с 31.10: в `tests/test_brd_grid.c` тело `UTEST_F(GridFixture, range_delete_frees_clean_line_deriv)` целиком лежало под `#ifdef _DEBUG`, в Release параметры фикстуры не используются → C4100 и `/WX` ронял агрегатную сборку (аудит 2026-10-30 это уже фиксировал строкой «`test_brd_grid.c:50-73` компилируется только в `_DEBUG`»). Сам `bred4` в Release собирался — падали только тестовые цели.
+
+**Фикс.** `#ifdef _DEBUG` вынесен за `UTEST_F`: в Release тест не регистрируется (проверка построена на `_CrtMemCheckpoint`, в Release она невозможна). Поведение Debug/DebugAsan/DebugStatic не изменилось.
+
+**Гейт.** В корень добавлен `gate.bat`: `build.bat Debug` → `ctest` в `build\` → `build.bat Release` → `ctest` в `build\Release`, `-j1`, fail-fast. AGENTS.md (раздел «Сборка») и `docs/ARCHITECTURE.md` §11 обновлены: Release — поставляемая конфигурация, её агрегатная компиляция входит в гейт; DebugAsan остаётся отдельным прогоном (известный флейк `sample_minified_h_scroll_frames`).
+
+**Release-замеры** (`Edit.MegaWrapCaretCost`, sample_minified.js, 22 379 рядов): тоггл wrap 112,9 мс / один `wrap_walk` 2 814 981 кластер (Debug 250–310); стрелки 0,024–0,052 мс; клики 0,013–0,035 мс (первый 3,1); ввод 5 символов 1,87 мс; постановка каретки в тестовом шве (2× `brd_doc_snap_col`) 176,4 мс — самый дорогой остаток, при этом walk-счётчики нулевые, то есть это doc-side O(col), а не wrap. В `win_edit_restore_view` рядом есть прямой `brd_grid_cell_of_col` (`win_edit_ctl.c:267`), не переведённый на wrap-aware путь, — вместе с `snap_col` кандидаты следующего шага (doc-side чекпойнт `(byte,cell)`).
+
+**Гейты.** `gate.bat` прогнан целиком: Debug ctest 33/33, Release build + ctest 33/33 (26,5 с). Журнал ротирован в `archive/memo-full-2026-11-02.md`; «Дежурное» обновлено (Сборка, ссылка на архив). SVN не трогался; `bred4.exe` не запускался.
+## 2026-11-02 — doc-ядро: чекпойнт (byte, cell) — tab-правки, snap, restore
+
+**Задача.** Закрыть остатки §6.2/§6.3 хендоффа wrap-perf: правки в таб-содержащих мега-строках шли O(offset) через `brd_grid_cell_of_col`; `brd_doc_snap_col` — O(col); `win_edit_restore_view`/`_at_cell` — ещё два O(offset) (прямой `brd_grid_cell_of_col` в banchor и `brd_grid_col_of_cell` при reload). Release в раунде не собирался (решение автора), гейт — Debug + DebugAsan.
+
+**Хранение.** В `BrdDeriv` добавлены `ck_byte/ck_cell/ck_valid` — row-local граница кластера с абсолютной клеткой. `BrdLine` не растёт (правило brd_doc.h). Для длинных строк без deriv — минимальная ленивая аллокация (`deriv_memo`, только len > BRD_GRID_LINE_LIMIT); короткие строки не аллоцируются, ошибка malloc молчаливая. Чекпойнт не привязан к `version` карты: `brd_grid_note_edit` транслирует его **до** early-return по версии (иначе правка другой строки/пропущенная правка его бы убивала), а `cell_of_col` читает даже при stale-карте.
+
+**Трансляция/инвалидация.** Правило: ck ≤ edit_byte — без изменений; внутри заменяемых байт — invalid; после — `nb = ck + new_len − old_len`, клетка += delta_cells только при `nb ≥ stable_byte` (stable в новых координатах), иначе invalid. Структурные операции, меняющие контент без `note_edit`, сбрасывают ck: split (ck ≥ split_col), merge (ck ≥ join_col), delete_range (обе ветки — многострочная и same-row, вторую тест и поймал), insert_range (ck ≥ col), indent_range, apply_replace_series. `activate_line` (DERIV_STALE без контента) ck не трогает. Попутно исправлен latent-баг marks: с `stable_byte` надо сравнивать `nb` (новые координаты), а не старый `b` — при удалении с табами мог сохраниться landmark с неверной клеткой.
+
+**Потребители.** `cell_of_col`: seed из лучшего из (ck, ближайший mark ≤ col), после walk ck := (off, cell); при col ≥ len и ck на конце — возврат без `line_cells`. `snap_col`: seed/update + счётчики `snap_calls/snap_clusters`; `line_cells` заполняет ck только если он ещё не задан (иначе `cells_before` каждой правки затирал mid-line seed'ы — тест поймал). `rebuild_map` сеет окно от ck. Новые швы `brd_grid_note_cell/known_cell/forget_cell`, `brd_wrap_snap_byte` (byte→cell→cluster-start).
+
+**Платформа.** `note_cell_at` (только wrap + exact layout, snap → граница) вызывается перед правками: type_cp/type_enter/backspace/delete_fwd/delete_word, оба конца delete_selection_ops, paste после удаления выделения. Restore-view: `snap_col_here` (wrap-snap + ensure_line, иначе `brd_doc_snap_col`), `banchor_cell` → wrap-aware `edit_cell_of_col`; `restore_view_at_cell` — `brd_wrap_ensure_line` + `brd_wrap_cell_col` + seed; `doc_reload_preserve_view` — новый шов `win_edit_cell_of_col`. Профиль печатает snap-дельты.
+
+**Замеры.** `Edit.MegaWrapCaretCost` Debug: placement (2× snap) 463 → **0,1 мс** (cellofcol 0, grid snap 0), стрелки 0,04–0,08 мс, клики без изменений; тоггл 280–317 мс (не трогали). Остаток §6.5 (no-wrap, свежий документ) — первый глубокий запрос всё ещё O(col).
+
+**Тесты.** test_brd_grid +4 (`CheckpointSurvivesUnrelatedEdit`, `CheckpointTranslatesTabEdit`, `CheckpointStructuralInvalidation`, `NoteEditDropsStaleMarkBeforeStable`), test_brd_doc +2 (`TabEditUsesCheckpoint` — tab-путь вызывает cell_of_col, но 0 кластеров; `SnapColUsesCheckpoint`), test_brd_wrap +1 (`wrap_snap_matches_grid`, включая false для однорядной строки); диагностика печатает snap. Debug ctest 33/33 (47,9 s), DebugAsan 33/33 (67,6 s). Доки: handoff §3/§4/§6.2/§6.3/§6.5, ARCHITECTURE §8. Release не собирался, gate.bat не запускался, bred4.exe не запускался; SVN не трогался.
+## 2026-11-02 — гейт: ASan-флейк sample_minified_h_scroll_frames закрыт (бюджет на медиане)
+
+**Причина.** Бюджет стоял на worst из 12 полных отрисовок (порог 100 мс); под ASan в полных прогонах спорадически подскакивали один-два кадра (наблюдения 109–117 мс при изолированных 93–95), и каждый N-й полный прогон краснел. Тот же хрупкий worst-паттерн был и в `render.sample_minified_wrap_frames` (5 прыжков, worst < 100) — флейк там ждал своего часа.
+
+**Фикс.** Оба worst-бюджета полных отрисовок переведены на медиану (`frames_median` в test_render_win32, порог 100 сохранён, worst остался в печати): одиночный выброс тест не роняет, устойчивая деградация ловится. Замеры под рукой: Debug h_scroll медиана 33 мс (worst 50), ASan изолированно медиана 52–67 (worst 50–86), wrap-прыжки 16,5/31,3. Остальные бюджеты (`< 250`, `< 500`, `< 1000`, thumb-drag `< 50`) не тронуты — запас большой либо измерение CPU-only.
+
+**Гейты.** Debug ctest 33/33 (48,5 s), DebugAsan 33/33 (69,0 s); ASan `h_scroll` ×3 подряд зелёные (worst 50–86). handoff §6.4 закрыт. SVN не трогался; bred4.exe не запускался.
