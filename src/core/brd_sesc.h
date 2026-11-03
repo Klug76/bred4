@@ -59,6 +59,15 @@ uint8_t *brd_sesc_decode(BrdEncoding enc, const uint8_t *raw,
 uint8_t *brd_sesc_encode(BrdEncoding enc, const uint8_t *text,
                          size_t len, size_t *out_len);
 
+/* Source-image helpers: the raw byte layer behind an internal span.
+ * source_len is the length the span takes in `enc`; source_to_text maps
+ * a raw offset back to the start of the internal sequence containing it
+ * (the inverse of encoding the prefix). Both follow brd_sesc_encode's
+ * unit rules, so source_to_text(source_len(text)) == len. */
+size_t brd_sesc_source_len(BrdEncoding enc, const uint8_t *text, size_t len);
+bool brd_sesc_source_to_text(BrdEncoding enc, const uint8_t *text, size_t len,
+                             size_t src_off, size_t *out_text_off);
+
 /* Strict audit of internal text: canonical UTF-8 for real scalars, and
  * only ED B0 80..ED B3 BF for byte escapes. Rejects other surrogates,
  * overlong/truncated sequences and values above U+10FFFF. No allocation;

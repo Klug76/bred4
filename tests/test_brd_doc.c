@@ -1659,6 +1659,207 @@ UTEST_F(DocFixture, DeleteRangeSingleLine)
     ASSERT_TRUE(line_eq(utest_fixture->doc, 0, "aef"));
 }
 
+/* The same-row delete updates the line's cell scalar from the removed
+ * span; a tab pair around that span is the sharp case — both tabs
+ * re-phase and the total is unchanged, so naive subtraction would be off
+ * by the removed width. */
+UTEST_F(DocFixture, DeleteRangeSameRowCellsStayExact)
+{
+    BrdDoc *doc = utest_fixture->doc;
+    int col = 0;
+    type_text(doc, 0, &col, "abcd\tXY\tef");
+    uint32_t before = brd_grid_line_cells(doc, 0);
+    ASSERT_EQ(14u, before);
+
+    BrdGridWalkStats g0, g1;
+    brd_grid_debug_walk_stats(&g0);
+    BrdEditInfo ei;
+    ASSERT_TRUE(brd_doc_delete_range(doc, 0, 5, 0, 7, &ei));
+    brd_grid_debug_walk_stats(&g1);
+
+    ASSERT_TRUE(line_eq(doc, 0, "abcd\t\tef"));
+    ASSERT_EQ(0u, (uint32_t)(g1.line_cells_walks - g0.line_cells_walks));
+    ASSERT_FALSE(doc->max_scan_active);
+    ASSERT_EQ(before, brd_doc_line(doc, 0)->cells);
+
+    /* the incremental value matches a fresh walk */
+    brd_doc_line(doc, 0)->flags |= BRD_LF_CELLS_STALE;
+    ASSERT_EQ(before, brd_grid_line_cells(doc, 0));
+}
+
+UTEST_F(DocFixture, DeleteRangeSameRowCellsDecreaseBySpan)
+{
+    BrdDoc *doc = utest_fixture->doc;
+    int col = 0;
+    type_text(doc, 0, &col, "abcdefgh");
+    ASSERT_EQ(8u, brd_doc_line(doc, 0)->cells);
+
+    BrdGridWalkStats g0, g1;
+    brd_grid_debug_walk_stats(&g0);
+    BrdEditInfo ei;
+    ASSERT_TRUE(brd_doc_delete_range(doc, 0, 2, 0, 5, &ei));
+    brd_grid_debug_walk_stats(&g1);
+
+    ASSERT_EQ(5u, brd_doc_line(doc, 0)->cells);
+    ASSERT_EQ(0u, (uint32_t)(g1.line_cells_walks - g0.line_cells_walks));
+    /* the argmax row shrank: the background pass is armed */
+    ASSERT_TRUE(doc->max_scan_active);
+}
+
+/* A >64K row keeps stale cells by design; a same-row delete only
+ * shrinks it, so max_cells stays a valid upper bound and neither a walk
+ * nor the background pass is needed. */
+UTEST_F(DocFixture, DeleteRangeSameRowStaleMegaLineSkipsScan)
+{
+    const uint32_t n = 70000;
+    uint8_t *raw = (uint8_t *)malloc(n + 1);
+    ASSERT_TRUE(raw != NULL);
+    memset(raw, 'a', n);
+    raw[n] = '\n';
+    BrdFile *f = make_file(raw, n + 1);
+    free(raw);
+    BrdDoc *doc = brd_doc_from_file(f, utest_fixture->pool);
+    ASSERT_TRUE(doc != NULL);
+    ASSERT_EQ(2, doc->line_count);
+
+    BrdLine *line = brd_doc_line(doc, 0);
+    line->flags |= BRD_LF_CELLS_STALE;
+    line->cells = BRD_CELLS_UNKNOWN;
+    uint32_t max_before = doc->max_cells;
+
+    BrdGridWalkStats g0, g1;
+    brd_grid_debug_walk_stats(&g0);
+    BrdEditInfo ei;
+    ASSERT_TRUE(brd_doc_delete_range(doc, 0, 10, 0, 110, &ei));
+    brd_grid_debug_walk_stats(&g1);
+
+    ASSERT_EQ(n - 100, brd_doc_line_len(doc, 0));
+    ASSERT_EQ(0u, (uint32_t)(g1.line_cells_walks - g0.line_cells_walks));
+    ASSERT_FALSE(doc->max_scan_active);
+    ASSERT_EQ(max_before, doc->max_cells);
+
+    brd_doc_close(doc);
+    brd_file_close(f);
+}
+
+UTEST_F(DocFixture, DeleteRangeSameRowShortStaleLineRecomputes)
+{
+    BrdDoc *doc = utest_fixture->doc;
+    int col = 0;
+    type_text(doc, 0, &col, "abcdefgh");
+    BrdLine *line = brd_doc_line(doc, 0);
+    line->flags |= BRD_LF_CELLS_STALE;
+    line->cells = BRD_CELLS_UNKNOWN;
+
+    BrdEditInfo ei;
+    ASSERT_TRUE(brd_doc_delete_range(doc, 0, 2, 0, 5, &ei));
+    ASSERT_TRUE(line_eq(doc, 0, "abfgh"));
+    ASSERT_EQ(5u, brd_doc_line(doc, 0)->cells);
+}
+
+/* A tab edit on a >64K line with no usable landmark must not walk the
+ * line synchronously: the cell scalar goes stale and the background
+ * pass recomputes it (the >64K cells policy). */
+UTEST_F(DocFixture, TabEditOnMegaLineWithoutAnchorStaysStale)
+{
+    BrdDoc *doc = utest_fixture->doc;
+    static char text[70001];
+    memset(text, 'a', 70000);
+    text[70000] = 0;
+    BrdEditInfo ei; int nr, nc;
+    ASSERT_TRUE(brd_doc_insert_bytes(doc, 0, 0, (const uint8_t *)text,
+                                     70000, &ei, &nr, &nc));
+    ASSERT_EQ(70000u, brd_grid_line_cells(doc, 0));
+    ASSERT_FALSE(doc->max_scan_active);
+
+    BrdGridWalkStats g0, g1;
+    brd_grid_debug_walk_stats(&g0);
+    ASSERT_TRUE(brd_doc_insert_bytes(doc, 0, 68000, (const uint8_t *)"\t",
+                                     1, &ei, &nr, &nc));
+    brd_grid_debug_walk_stats(&g1);
+
+    ASSERT_TRUE(brd_doc_line(doc, 0)->flags & BRD_LF_CELLS_STALE);
+    ASSERT_EQ(0u, (uint32_t)(g1.cell_of_col_clusters
+                             - g0.cell_of_col_clusters));
+    ASSERT_EQ(0u, (uint32_t)(g1.line_cells_clusters
+                             - g0.line_cells_clusters));
+    ASSERT_TRUE(doc->max_scan_active);
+    ASSERT_EQ(70001u, brd_doc_line_len(doc, 0));
+    /* content is exact; only the cell scalar is deferred to the pass */
+    ASSERT_EQ(70004u, brd_grid_line_cells(doc, 0));
+}
+
+UTEST_F(DocFixture, TabEditOnMegaLineWithAnchorStaysExact)
+{
+    BrdDoc *doc = utest_fixture->doc;
+    static char text[70001];
+    memset(text, 'a', 70000);
+    text[70000] = 0;
+    BrdEditInfo ei; int nr, nc;
+    ASSERT_TRUE(brd_doc_insert_bytes(doc, 0, 0, (const uint8_t *)text,
+                                     70000, &ei, &nr, &nc));
+    ASSERT_EQ(70000u, brd_grid_line_cells(doc, 0));
+    brd_grid_note_cell(doc, 0, 68000, 68000);
+
+    BrdGridWalkStats g0, g1;
+    brd_grid_debug_walk_stats(&g0);
+    ASSERT_TRUE(brd_doc_insert_bytes(doc, 0, 68000, (const uint8_t *)"\t",
+                                     1, &ei, &nr, &nc));
+    brd_grid_debug_walk_stats(&g1);
+
+    BrdLine *line = brd_doc_line(doc, 0);
+    ASSERT_FALSE(line->flags & BRD_LF_CELLS_STALE);
+    ASSERT_EQ(70004u, line->cells);
+    ASSERT_EQ(0u, (uint32_t)(g1.cell_of_col_clusters
+                             - g0.cell_of_col_clusters));
+    ASSERT_FALSE(doc->max_scan_active);
+}
+
+/* Range undo/redo steps report the byte delta the platform accumulates
+ * for the wrap note: single-piece blobs stay on one row (delta_cols is
+ * the exact byte count), multi-piece ones must not guess. */
+UTEST_F(DocFixture, RangeUndoRedoReportsByteDelta)
+{
+    BrdDoc *doc = utest_fixture->doc;
+    int col = 0;
+    type_text(doc, 0, &col, "abcdef");
+    BrdEditInfo ei; int nr, nc;
+    ASSERT_TRUE(brd_doc_enter(doc, 0, 6, &ei, &nr, &nc));
+    int col1 = 0;
+    type_text(doc, 1, &col1, "ghij");
+
+    ASSERT_TRUE(brd_doc_delete_range(doc, 0, 1, 0, 4, &ei));
+    ASSERT_EQ(0, ei.delta_rows);
+    ASSERT_EQ(-3, ei.delta_cols);
+
+    BrdEditInfo uei;
+    ASSERT_TRUE(brd_doc_undo(doc, &uei, &nr, &nc, NULL, NULL, NULL));
+    ASSERT_TRUE(line_eq(doc, 0, "abcdef"));
+    ASSERT_EQ(0, uei.delta_rows);
+    ASSERT_EQ(3, uei.delta_cols);
+
+    ASSERT_TRUE(brd_doc_redo(doc, &uei, &nr, &nc, NULL, NULL, NULL));
+    ASSERT_TRUE(line_eq(doc, 0, "aef"));
+    ASSERT_EQ(0, uei.delta_rows);
+    ASSERT_EQ(-3, uei.delta_cols);
+
+    ASSERT_TRUE(brd_doc_undo(doc, &uei, &nr, &nc, NULL, NULL, NULL));
+    ASSERT_TRUE(brd_doc_delete_range(doc, 0, 1, 1, 2, &ei));
+    ASSERT_EQ(-1, ei.delta_rows);
+    ASSERT_TRUE(line_eq(doc, 0, "aij"));
+
+    ASSERT_TRUE(brd_doc_undo(doc, &uei, &nr, &nc, NULL, NULL, NULL));
+    ASSERT_EQ(1, uei.delta_rows);
+    ASSERT_EQ(0, uei.delta_cols);   /* multi-piece: length unknown */
+    ASSERT_TRUE(line_eq(doc, 0, "abcdef"));
+    ASSERT_TRUE(line_eq(doc, 1, "ghij"));
+
+    ASSERT_TRUE(brd_doc_redo(doc, &uei, &nr, &nc, NULL, NULL, NULL));
+    ASSERT_EQ(-1, uei.delta_rows);
+    ASSERT_EQ(0, uei.delta_cols);
+    ASSERT_TRUE(line_eq(doc, 0, "aij"));
+}
+
 /* Paste into a document holding one huge line: every split of the mega
  * line used to allocate a fresh full-tail gap block, and the split-off
  * head kept its old block — a K-line clip cost ~K * line_size of pool

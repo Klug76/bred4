@@ -55,6 +55,7 @@ void win_edit_set_doc(HWND edit, BrdDoc *doc)
     st->anchor_col    = 0;
     st->banchor_row   = 0;
     st->banchor_cell  = 0;
+    st->reload_src_valid = false;
     st->find_hit_valid = false;
     clamp_scroll(st);
     update_scrollbar(st);
@@ -209,6 +210,15 @@ void win_edit_copy_view(HWND dst, HWND src)
     d->anchor_col   = s->anchor_col;
     d->banchor_row  = s->banchor_row;
     d->banchor_cell = s->banchor_cell;
+    d->reload_src_valid = s->reload_src_valid;
+    d->reload_src_off = s->reload_src_off;
+    d->reload_src_line_off = s->reload_src_line_off;
+    d->reload_src_at_eol = s->reload_src_at_eol;
+    d->reload_src_affinity = s->reload_src_affinity;
+    d->reload_src_doc_id = s->reload_src_doc_id;
+    d->reload_src_version = s->reload_src_version;
+    d->reload_src_row = s->reload_src_row;
+    d->reload_src_col = s->reload_src_col;
     wrap_anchor_clear(d);
     goal_of_caret(d);
     clamp_scroll(d);
@@ -265,7 +275,8 @@ void win_edit_restore_view(HWND edit, const BrdView *snapshot)
     v->show_crosshair  = crosshair;
     v->wrap            = wrap;
     v->wrap_state      = wstate;
-    v->caret_affinity  = BRD_WRAP_AFFINITY_START;
+    v->caret_affinity  = snapshot->caret_affinity == BRD_WRAP_AFFINITY_END
+        ? BRD_WRAP_AFFINITY_END : BRD_WRAP_AFFINITY_START;
     if (wrap) {
         /* the snapshot's v_scroll is logical (it comes from get_view):
          * in a wrapped pane the caret drives the view instead */
@@ -288,8 +299,10 @@ void win_edit_restore_view(HWND edit, const BrdView *snapshot)
          * short and leave the caret off screen. Pin the caret's row as
          * the viewport top and keep it anchored while the scan refines. */
         uint32_t cell = wrap_caret_cell(st);
+        BrdWrapAffinity aff = v->caret_affinity == BRD_WRAP_AFFINITY_END
+            ? BRD_WRAP_AFFINITY_END : BRD_WRAP_AFFINITY_START;
         uint32_t rrow = brd_wrap_row_of_cell(v->wrap_state, doc, v->caret_row,
-                                             cell, BRD_WRAP_AFFINITY_START);
+                                             cell, aff);
         int64_t vr = (int64_t)brd_wrap_line_first_row(v->wrap_state,
                                                      v->caret_row) + rrow;
         if (vr < 0) vr = 0;
@@ -333,6 +346,153 @@ void win_edit_restore_view_at_cell(HWND edit, const BrdView *snapshot,
         if (col != UINT32_MAX) snap.caret_col = (int32_t)col;
     }
     win_edit_restore_view(edit, &snap);
+}
+
+static uint8_t affinity_of(uint8_t a)
+{
+    return a == BRD_WRAP_AFFINITY_END ? BRD_WRAP_AFFINITY_END
+                                      : BRD_WRAP_AFFINITY_START;
+}
+
+bool win_edit_capture_reload_anchor(HWND edit, const BrdSaveOpts *disk_opts,
+                                    WinEditReloadAnchor *out)
+{
+    EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
+    if (!st || !out) return false;
+    memset(out, 0, sizeof *out);
+    out->cell = -1;
+
+    BrdView *v = &st->view;
+    if (!v->doc) return false;
+
+    int row = v->caret_row;
+    if (row < 0) row = 0;
+    if (row >= v->doc->line_count) row = v->doc->line_count - 1;
+    uint32_t len = brd_doc_line_len(v->doc, row);
+    uint32_t col = v->caret_col < 0 ? 0 : (uint32_t)v->caret_col;
+    if (col > len) col = len;
+
+    out->affinity = affinity_of(v->caret_affinity);
+    out->at_eol = (col == len);
+
+    if (disk_opts && v->doc->file) {
+        if (st->reload_src_valid
+            && v->doc->doc_id == st->reload_src_doc_id
+            && v->doc->content_version == st->reload_src_version
+            && v->caret_row == st->reload_src_row
+            && v->caret_col == st->reload_src_col) {
+            out->source = true;
+            out->sticky = true;
+            out->src_off = st->reload_src_off;
+            out->line_off = st->reload_src_line_off;
+            out->at_eol = st->reload_src_at_eol;
+            out->affinity = affinity_of(st->reload_src_affinity);
+            return true;
+        }
+        BrdSourceOffsets so;
+        if (brd_doc_source_offsets(v->doc, disk_opts, row, col, &so)) {
+            st->reload_src_valid = false;
+            out->source = true;
+            out->src_off = so.caret;
+            out->line_off = so.line;
+            return true;
+        }
+    }
+
+    st->reload_src_valid = false;
+    out->source = false;
+    out->cell = out->at_eol ? 0 : (int32_t)edit_cell_of_col(st, row, col);
+    return true;
+}
+
+static bool restore_source_impl(EditState *st, HWND edit,
+                                const BrdView *snapshot,
+                                size_t src_off, size_t line_off,
+                                bool at_eol, uint8_t affinity)
+{
+    BrdDoc *doc = st->view.doc;
+    if (!doc || !doc->file || !snapshot) return false;
+
+    int row = 0;
+    uint32_t col = 0;
+    if (at_eol) {
+        if (!brd_file_source_line_start(doc->file, line_off, &row))
+            return false;
+        if (row < 0) row = 0;
+        if (row >= doc->line_count) row = doc->line_count - 1;
+        col = brd_doc_line_len(doc, row);
+    } else {
+        if (!brd_file_source_point(doc->file, src_off, &row, &col, NULL))
+            return false;
+        if (row < 0) row = 0;
+        if (row >= doc->line_count) row = doc->line_count - 1;
+        uint32_t len = brd_doc_line_len(doc, row);
+        if (col > len) col = len;
+    }
+
+    BrdView snap = *snapshot;
+    snap.caret_row = row;
+    snap.caret_col = (int32_t)col;
+    snap.caret_affinity = affinity_of(affinity);
+    win_edit_restore_view(edit, &snap);
+    return true;
+}
+
+void win_edit_restore_view_at_source(HWND edit, const BrdView *snapshot,
+                                     size_t src_off, size_t line_off,
+                                     bool at_eol, uint8_t affinity)
+{
+    EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
+    if (!st || !snapshot || !st->view.doc) return;
+    if (!restore_source_impl(st, edit, snapshot, src_off, line_off,
+                              at_eol, affinity))
+        win_edit_restore_view(edit, snapshot);
+}
+
+void win_edit_restore_reload_anchor(HWND edit, const BrdView *snapshot,
+                                    const WinEditReloadAnchor *anchor)
+{
+    EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
+    if (!st || !snapshot || !anchor || !st->view.doc) return;
+    BrdDoc *doc = st->view.doc;
+
+    if (anchor->source
+        && restore_source_impl(st, edit, snapshot, anchor->src_off,
+                               anchor->line_off, anchor->at_eol,
+                               anchor->affinity)) {
+        st->reload_src_valid = true;
+        st->reload_src_off = anchor->src_off;
+        st->reload_src_line_off = anchor->line_off;
+        st->reload_src_at_eol = anchor->at_eol;
+        st->reload_src_affinity = affinity_of(anchor->affinity);
+        st->reload_src_doc_id = doc->doc_id;
+        st->reload_src_version = doc->content_version;
+        st->reload_src_row = st->view.caret_row;
+        st->reload_src_col = st->view.caret_col;
+        return;
+    }
+
+    st->reload_src_valid = false;
+    BrdView snap = *snapshot;
+    snap.caret_affinity = affinity_of(anchor->affinity);
+    if (anchor->at_eol) {
+        int row = snap.caret_row;
+        if (row < 0) row = 0;
+        if (row >= doc->line_count) row = doc->line_count - 1;
+        snap.caret_row = row;
+        snap.caret_col = (int32_t)brd_doc_line_len(doc, row);
+        win_edit_restore_view(edit, &snap);
+    } else if (anchor->cell >= 0) {
+        win_edit_restore_view_at_cell(edit, &snap, anchor->cell);
+    } else {
+        win_edit_restore_view(edit, &snap);
+    }
+}
+
+void win_edit_reload_anchor_clear(HWND edit)
+{
+    EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
+    if (st) st->reload_src_valid = false;
 }
 
 void win_edit_get_caret(HWND edit, int *out_line, int *out_col)
@@ -425,7 +585,7 @@ void win_edit_get_view(HWND edit, BrdView *out)
     if (!st || !out) return;
     *out = st->view;
     /* the saved view is always logical: a wrapped pane stores its top
-     * visual row, so convert it here (MRU/recovery formats stay v2) */
+     * visual row, so convert it here (persisted formats stay logical) */
     if (out->wrap && out->wrap_state && out->doc) {
         BrdWrapRow wr;
         if (brd_wrap_visual_to_row(out->wrap_state, out->doc,

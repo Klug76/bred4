@@ -4,7 +4,7 @@
 #include <string.h>
 #include <stdio.h>
 
-static const char k_header[] = "version=4\n[recent]\n";
+static const char k_header[] = "version=5\n[recent]\n";
 
 static int is_fold(int c)
 {
@@ -40,12 +40,15 @@ static BrdMruEntry *find_mut(BrdMru *m, const char *path)
 static void view_copy(BrdMruEntry *dst, const BrdMruEntry *view)
 {
     if (!view) return;
-    dst->encoding   = view->encoding;
-    dst->caret_row  = view->caret_row;
-    dst->caret_col  = view->caret_col;
-    dst->caret_cell = view->caret_cell;
-    dst->h_scroll   = view->h_scroll;
-    dst->v_scroll   = view->v_scroll;
+    dst->encoding       = view->encoding;
+    dst->caret_row      = view->caret_row;
+    dst->caret_col      = view->caret_col;
+    dst->src_off        = view->src_off;
+    dst->src_line_off   = view->src_line_off;
+    dst->src_at_eol     = view->src_at_eol;
+    dst->src_affinity   = view->src_affinity;
+    dst->h_scroll       = view->h_scroll;
+    dst->v_scroll       = view->v_scroll;
 }
 
 static uint64_t stamp(const BrdMru *m, uint64_t requested)
@@ -128,6 +131,7 @@ bool brd_mru_touch(BrdMru *m, const char *path, const BrdMruEntry *view)
 
     BrdMruEntry ne;
     memset(&ne, 0, sizeof ne);
+    ne.src_off = UINT64_MAX;
     ne.path = dup_str(path);
     if (!ne.path) return false;
     ne.encoding = BRD_MRU_ENC_AUTO;
@@ -337,11 +341,14 @@ char *brd_mru_serialize(const BrdMru *m, size_t *out_len)
         if (!e->path) continue;
         char num[128];
         int k = snprintf(num, sizeof num,
-                         "%016llx\t%d\t%d\t%d\t%d\t%d\t%d\t",
+                         "%016llx\t%d\t%d\t%016llx\t%016llx\t%d\t%d\t%d\t%d\t%d\t",
                          (unsigned long long)e->used_ft,
                          (int)e->caret_row, (int)e->caret_col,
-                         (int)e->caret_cell, (int)e->h_scroll,
-                         (int)e->v_scroll, (int)e->encoding);
+                         (unsigned long long)e->src_off,
+                         (unsigned long long)e->src_line_off,
+                         e->src_at_eol ? 1 : 0, (int)e->src_affinity,
+                         (int)e->h_scroll, (int)e->v_scroll,
+                         (int)e->encoding);
         if (k <= 0 || (size_t)k >= sizeof num) { o.ok = false; break; }
         out_put(&o, num, (size_t)k);
         escaped_put(&o, e->path);
@@ -453,16 +460,16 @@ static bool append_entry(BrdMru *m, BrdMruEntry *e)
 
 static bool parse_record(BrdMru *m, const char *line, size_t len)
 {
-    size_t tab[7];
+    size_t tab[10];
     int nt = 0;
-    for (size_t i = 0; i < len && nt < 7; i++)
+    for (size_t i = 0; i < len && nt < 10; i++)
         if (line[i] == '\t') tab[nt++] = i;
-    if (nt < 7) return true;
+    if (nt < 10) return true;
 
-    const char *f[7];
-    size_t fl[7];
+    const char *f[10];
+    size_t fl[10];
     size_t start = 0;
-    for (int i = 0; i < 7; i++) {
+    for (int i = 0; i < 10; i++) {
         f[i]  = line + start;
         fl[i] = tab[i] - start;
         start = tab[i] + 1;
@@ -474,14 +481,22 @@ static bool parse_record(BrdMru *m, const char *line, size_t len)
     BrdMruEntry e;
     memset(&e, 0, sizeof e);
     int32_t enc = BRD_MRU_ENC_AUTO;
+    int32_t at_eol = 0, affinity = 0;
     if (!parse_u64(f[0], fl[0], &e.used_ft)
         || !parse_i32(f[1], fl[1], &e.caret_row)
         || !parse_i32(f[2], fl[2], &e.caret_col)
-        || !parse_i32(f[3], fl[3], &e.caret_cell)
-        || !parse_i32(f[4], fl[4], &e.h_scroll)
-        || !parse_i32(f[5], fl[5], &e.v_scroll))
+        || !parse_u64(f[3], fl[3], &e.src_off)
+        || !parse_u64(f[4], fl[4], &e.src_line_off)
+        || !parse_i32(f[5], fl[5], &at_eol)
+        || !parse_i32(f[6], fl[6], &affinity)
+        || !parse_i32(f[7], fl[7], &e.h_scroll)
+        || !parse_i32(f[8], fl[8], &e.v_scroll))
         return true;
-    if (!parse_i32(f[6], fl[6], &enc)
+    if ((at_eol != 0 && at_eol != 1) || (affinity != 0 && affinity != 1))
+        return true;
+    e.src_at_eol = at_eol != 0;
+    e.src_affinity = (uint8_t)affinity;
+    if (!parse_i32(f[9], fl[9], &enc)
         || enc < BRD_MRU_ENC_AUTO || enc > BRD_ENC_KOI8_R)
         enc = BRD_MRU_ENC_AUTO;
     e.encoding = enc;
@@ -571,7 +586,7 @@ bool brd_mru_parse(BrdMru *m, const char *text, size_t len)
         if (line_len == 0 || line[0] == ';' || line[0] == '#') continue;
 
         if (!version_seen) {
-            static const char ver[] = "version=4";
+            static const char ver[] = "version=5";
             if (line_len != sizeof ver - 1
                 || memcmp(line, ver, sizeof ver - 1) != 0) {
                 brd_mru_clear(m);

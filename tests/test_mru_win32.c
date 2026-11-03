@@ -113,7 +113,6 @@ static BrdView make_view(int32_t row, int32_t col)
     memset(&v, 0, sizeof v);
     v.caret_row  = row;
     v.caret_col  = col;
-    v.caret_cell = col * 2;
     v.h_scroll   = row + 1;
     v.v_scroll   = col + 2;
     return v;
@@ -123,7 +122,9 @@ static bool touch_path_enc(BrdMru *m, const WCHAR *path, int32_t row,
                            int32_t col, int encoding)
 {
     BrdView v = make_view(row, col);
-    return win_mru_touch(m, path, &v, encoding);
+    return win_mru_touch(m, path, &v, encoding, (uint64_t)col * 2,
+                         (uint64_t)col, (col % 2) != 0,
+                         (uint8_t)(col % 2));
 }
 
 static bool touch_path(BrdMru *m, const WCHAR *path, int32_t row,
@@ -181,7 +182,10 @@ UTEST_F(MruFixture, SaveLoadRoundTrip)
     ASSERT_EQ(0, _wcsicmp(stored, path));
     ASSERT_EQ(12, back.items[0].caret_row);
     ASSERT_EQ(34, back.items[0].caret_col);
-    ASSERT_EQ(68, back.items[0].caret_cell);
+    ASSERT_EQ(68u, back.items[0].src_off);
+    ASSERT_EQ(34u, back.items[0].src_line_off);
+    ASSERT_FALSE(back.items[0].src_at_eol);
+    ASSERT_EQ(0, back.items[0].src_affinity);
     ASSERT_EQ(13, back.items[0].h_scroll);
     ASSERT_EQ(36, back.items[0].v_scroll);
     ASSERT_EQ(BRD_ENC_CP1251, back.items[0].encoding);
@@ -201,7 +205,8 @@ UTEST_F(MruFixture, NetworkPathRefusedQuickly)
     BrdMru m;
     brd_mru_init(&m);
     win_mru_load(&m);
-    ASSERT_FALSE(win_mru_touch(&m, unc, NULL, BRD_MRU_ENC_AUTO));
+    ASSERT_FALSE(win_mru_touch(&m, unc, NULL, BRD_MRU_ENC_AUTO,
+                               UINT64_MAX, 0, false, 0));
     ASSERT_EQ(0u, m.count);
     brd_mru_free(&m);
 
@@ -361,12 +366,14 @@ UTEST_F(MruFixture, CaptureOnlyUpdatesExisting)
     win_mru_load(&m);
 
     BrdView v = make_view(9, 9);
-    ASSERT_FALSE(win_mru_capture_entry(&m, a, &v, BRD_MRU_ENC_AUTO));
+    ASSERT_FALSE(win_mru_capture_entry(&m, a, &v, BRD_MRU_ENC_AUTO,
+                                       18, 9, true, 1));
     ASSERT_EQ(0u, m.count);
 
     ASSERT_TRUE(touch_path(&m, a, 1, 1));
     v = make_view(42, 43);
-    ASSERT_TRUE(win_mru_capture_entry(&m, a, &v, BRD_ENC_CP866));
+    ASSERT_TRUE(win_mru_capture_entry(&m, a, &v, BRD_ENC_CP866,
+                                      86, 43, true, 1));
     ASSERT_EQ(1u, m.count);
     ASSERT_EQ(42, m.items[0].caret_row);
     ASSERT_EQ(43, m.items[0].caret_col);

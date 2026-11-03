@@ -33,3 +33,13 @@ typedef struct {
 
 uint8_t *brd_doc_serialize(const BrdDoc *doc, const BrdSaveOpts *opts,
                            size_t *out_len, BrdSaveStats *stats);
+
+/* Raw-file offsets of a document point under `opts`: the caret byte and
+ * the start of its line, both absolute (BOM included). Mirrors emit_line. */
+typedef struct {
+    size_t caret;
+    size_t line;
+} BrdSourceOffsets;
+
+bool brd_doc_source_offsets(const BrdDoc *doc, const BrdSaveOpts *opts,
+                            int row, uint32_t col, BrdSourceOffsets *out);

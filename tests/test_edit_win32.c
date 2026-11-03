@@ -3313,6 +3313,157 @@ UTEST(Edit, WrapTypingSpacesInMegaLineKeepsLayout)
     wrap_off_all();
 }
 
+/* Measure the caret line, then rebuild the wrap layout from scratch.
+ * Returns the edited total and the fresh one: a precise-but-wrong
+ * realignment hides behind the "exact" flag, so the caller compares. */
+static void wrap_rows_edited_and_fresh(uint64_t *out_inc, uint64_t *out_fresh)
+{
+    int64_t cv = -1;
+    win_edit_debug_wrap(g_edit, NULL, NULL, &cv);
+    *out_inc = 0;
+    win_edit_debug_wrap(g_edit, NULL, out_inc, NULL);
+    win_edit_set_wrap(g_edit, false);
+    win_edit_set_wrap(g_edit, true);
+    win_edit_debug_wrap(g_edit, NULL, NULL, &cv);
+    *out_fresh = 0;
+    win_edit_debug_wrap(g_edit, NULL, out_fresh, NULL);
+}
+
+/* A same-row range edit under wrap must land on the same layout as a
+ * fresh measurement of the final text: the range note carries real byte
+ * lengths and the breaks realign in place. Tabs around the spanned bytes
+ * re-phase every downstream tab, so a wrong length shifts the layout by
+ * more than its own width (the 1-vs-418 regression shape). */
+UTEST(Edit, WrapRangeEditKeepsLayout)
+{
+    ASSERT_TRUE(env_ensure());
+    wrap_off_all();
+
+    static char text[601];
+    size_t n = 0;
+    for (int i = 0; i < 100; i++) {
+        text[n++] = 'a'; text[n++] = 'b'; text[n++] = 'c';
+        text[n++] = '\t'; text[n++] = 'X'; text[n++] = 'Y';
+    }
+    text[n] = 0;
+    open_text(text);
+    win_edit_set_wrap(g_edit, true);
+
+    int64_t cv = -1;
+    win_edit_debug_wrap(g_edit, NULL, NULL, &cv);       /* measures the line */
+
+    BrdWrapWalkStats w0, w1;
+    brd_wrap_debug_walk_stats(&w0);
+    win_edit_debug_set_selection(g_edit, 0, 100, 0, 160);
+    exec(BRED4CMD_DELETE_FWD, false);
+    brd_wrap_debug_walk_stats(&w1);
+    ASSERT_TRUE(w1.walks > w0.walks);         /* precise, not invalidate */
+    {
+        uint64_t inc = 0, fresh = 0;
+        wrap_rows_edited_and_fresh(&inc, &fresh);
+        ASSERT_EQ(fresh, inc);
+    }
+
+    fake_clip_utf8("Z\t\tWxY\t");
+    brd_wrap_debug_walk_stats(&w0);
+    win_edit_debug_set_selection(g_edit, 0, 40, 0, 70);
+    exec(BRED4CMD_PASTE, false);
+    brd_wrap_debug_walk_stats(&w1);
+    ASSERT_TRUE(w1.walks > w0.walks);
+    {
+        uint64_t inc = 0, fresh = 0;
+        wrap_rows_edited_and_fresh(&inc, &fresh);
+        ASSERT_EQ(fresh, inc);
+    }
+
+    brd_wrap_debug_walk_stats(&w0);
+    exec(BRED4CMD_UNDO, false);
+    brd_wrap_debug_walk_stats(&w1);
+    ASSERT_TRUE(w1.walks > w0.walks);
+    {
+        uint64_t inc = 0, fresh = 0;
+        wrap_rows_edited_and_fresh(&inc, &fresh);
+        ASSERT_EQ(fresh, inc);
+    }
+
+    exec(BRED4CMD_REDO, false);
+    {
+        uint64_t inc = 0, fresh = 0;
+        wrap_rows_edited_and_fresh(&inc, &fresh);
+        ASSERT_EQ(fresh, inc);
+    }
+
+    wrap_off_all();
+}
+
+/* Undo of a Tab edit near the end of the mega line. The undo step
+ * re-resolves the tab's absolute cell through cells_after_edit; without
+ * a grid checkpoint a naive resolve walks the line from byte 0. A >64K
+ * line must degrade to stale cells instead (cells_after_edit is
+ * bounded), so no cold walk is allowed here. */
+static uint8_t *read_asset_bytes(const char *name, size_t *out_len);
+
+UTEST(Edit, MegaWrapTabUndoCost)
+{
+    ASSERT_TRUE(env_ensure());
+    size_t len = 0;
+    uint8_t *raw = read_asset_bytes("sample_minified.js", &len);
+    if (!raw) {
+        printf("sample_minified.js not found, skipping\n");
+        return;
+    }
+
+    doc_free();
+    g_pool = flo_pool_create(64, test_vmem_ops());
+    g_file = brd_file_from_mem(raw, (uint32_t)len);
+    g_doc  = brd_doc_from_file(g_file, g_pool);
+    ASSERT_TRUE(g_doc != NULL);
+    win_edit_set_doc(g_edit, g_doc);
+    if (g_edit2) win_edit_set_doc(g_edit2, g_doc);
+    win_edit_set_wrap(g_edit, true);
+
+    int64_t cv = -1;
+    win_edit_debug_wrap(g_edit, NULL, NULL, &cv);   /* measures the line */
+
+    uint32_t dlen = brd_doc_line_len(g_doc, 0);
+    int end = (int)dlen;
+    win_edit_debug_set_selection(g_edit, 0, end - 7, 0, end);
+    send_char(L'\t');                    /* Tab replaces the 7-byte selection */
+    send_char(L'\t');
+    send_char(L'\r');
+    send_char(L'\r');
+    exec(BRED4CMD_DELETE_LINE, false);   /* Ctrl+Y on the last line */
+
+    for (int i = 0; i < 5; i++) {
+        BrdGridWalkStats g0, g1;
+        brd_grid_debug_walk_stats(&g0);
+        exec(BRED4CMD_UNDO, false);
+        brd_grid_debug_walk_stats(&g1);
+        BrdView v = cur_view();
+        printf("sample_minified tab-undo %d: cellofcol %llu cl (%llu cold),"
+               " linecells %llu cl; caret %d:%d lines %d len %u\n",
+               i,
+               (unsigned long long)(g1.cell_of_col_clusters
+                                    - g0.cell_of_col_clusters),
+               (unsigned long long)(g1.cell_of_col_clusters_cold
+                                    - g0.cell_of_col_clusters_cold),
+               (unsigned long long)(g1.line_cells_clusters
+                                    - g0.line_cells_clusters),
+               v.caret_row, v.caret_col, g_doc->line_count,
+               g_doc->line_count > 0 ? brd_doc_line_len(g_doc, 0) : 0u);
+        ASSERT_EQ(g0.cell_of_col_clusters_cold,
+                  g1.cell_of_col_clusters_cold);
+        /* end-of-line resolves must stay row-bounded too (the merge
+         * step counts a tiny line; nothing may re-walk the mega line) */
+        ASSERT_TRUE(g1.line_cells_clusters - g0.line_cells_clusters <= 4096u);
+    }
+
+    ASSERT_EQ(1, g_doc->line_count);
+    ASSERT_EQ(dlen, brd_doc_line_len(g_doc, 0));
+
+    win_edit_set_wrap(g_edit, false);
+}
+
 /* Open Recent / MRU restore under wrap: rows above the target are still
  * estimates (one each), so the first reveal can land the viewport short.
  * The restored caret must end up visible after the estimates settle. */
@@ -4251,10 +4402,11 @@ static void print_walk_delta(const char *label,
                                 - w0->ensure_line_measures));
 }
 
-/* Caret/mouse cost on the 2.35-MB single-line sample_minified.js under wrap,
- * measured near the end of the line: the diagnostic for the long-line
- * freeze (byte->cell landmark walks and full-line measures). Prints QPC
- * numbers plus core walk-counter deltas; no budget until the fix. */
+/* Caret/mouse/range-edit cost on the 2.35-MB single-line sample_minified.js
+ * under wrap, measured near the end of the line: the diagnostic for the
+ * long-line freeze (byte->cell landmark walks and full-line measures).
+ * Prints QPC numbers plus core walk-counter deltas; the range-edit
+ * phases assert that no full-linecells pass runs. */
 UTEST(Edit, MegaWrapCaretCost)
 {
     ASSERT_TRUE(env_ensure());
@@ -4362,9 +4514,10 @@ UTEST(Edit, MegaWrapCaretCost)
     printf("sample_minified wrap typing 5 chars: %.3f ms total\n", qpc_ms_since(t0));
     print_walk_delta("typing", &g0, &w0);
 
-    /* selection delete inside one row: the range notify used to drop the
-     * line into estimates (line_invalidate), so the reveal re-measured
-     * the whole line (~260 ms Debug) */
+    /* selection delete inside one row: the range note carries the real
+     * byte lengths, so the breaks realign in place — no full-line
+     * re-measure and no linecells walk on the mega line. */
+    BrdGridWalkStats g1;
     brd_grid_debug_walk_stats(&g0);
     brd_wrap_debug_walk_stats(&w0);
     uint32_t dlen = brd_doc_line_len(g_doc, 0);
@@ -4372,8 +4525,71 @@ UTEST(Edit, MegaWrapCaretCost)
                                  0, (int)dlen - 400);
     t0 = qpc_now();
     exec(BRED4CMD_DELETE_FWD, false);
-    printf("sample_minified wrap selection delete: %.3f ms\n", qpc_ms_since(t0));
+    double sel_del_ms = qpc_ms_since(t0);
+    printf("sample_minified wrap selection delete: %.3f ms\n", sel_del_ms);
     print_walk_delta("sel-delete", &g0, &w0);
+    brd_grid_debug_walk_stats(&g1);
+    ASSERT_EQ(g0.line_cells_clusters, g1.line_cells_clusters);
+    ASSERT_TRUE(sel_del_ms < 100.0);
+
+    /* paste over a selection: both the delete and the insert notes
+     * realign precisely */
+    char *clip = runs_of_a(200);
+    ASSERT_TRUE(clip != NULL);
+    fake_clip_utf8(clip);
+    free(clip);
+    dlen = brd_doc_line_len(g_doc, 0);
+    win_edit_debug_set_selection(g_edit, 0, (int)dlen - 1200,
+                                 0, (int)dlen - 900);
+    brd_grid_debug_walk_stats(&g0);
+    brd_wrap_debug_walk_stats(&w0);
+    t0 = qpc_now();
+    exec(BRED4CMD_PASTE, false);
+    double paste_ms = qpc_ms_since(t0);
+    printf("sample_minified wrap paste over selection: %.3f ms\n", paste_ms);
+    print_walk_delta("paste", &g0, &w0);
+    brd_grid_debug_walk_stats(&g1);
+    ASSERT_EQ(g0.line_cells_clusters, g1.line_cells_clusters);
+    ASSERT_TRUE(paste_ms < 100.0);
+
+    /* undo of the paste: the lengths accumulated over the group's blob
+     * steps drive the same precise realignment */
+    brd_grid_debug_walk_stats(&g0);
+    brd_wrap_debug_walk_stats(&w0);
+    t0 = qpc_now();
+    exec(BRED4CMD_UNDO, false);
+    double undo_ms = qpc_ms_since(t0);
+    printf("sample_minified wrap undo: %.3f ms\n", undo_ms);
+    print_walk_delta("undo", &g0, &w0);
+    brd_grid_debug_walk_stats(&g1);
+    ASSERT_EQ(g0.line_cells_clusters, g1.line_cells_clusters);
+    ASSERT_TRUE(undo_ms < 100.0);
+
+    /* Tab insert and its undo at the line end: cells_after_edit needs
+     * the absolute edit cell when the edited span is a tab byte, so the
+     * undo path must seed a grid checkpoint instead of resolving from
+     * byte 0 on the mega line. */
+    dlen = brd_doc_line_len(g_doc, 0);
+    win_edit_debug_set_selection(g_edit, 0, (int)dlen - 600,
+                                 0, (int)dlen - 600);
+    brd_grid_debug_walk_stats(&g0);
+    brd_wrap_debug_walk_stats(&w0);
+    t0 = qpc_now();
+    send_char(L'\t');
+    double tab_ms = qpc_ms_since(t0);
+    printf("sample_minified wrap tab insert: %.3f ms\n", tab_ms);
+    print_walk_delta("tab", &g0, &w0);
+
+    brd_grid_debug_walk_stats(&g0);
+    brd_wrap_debug_walk_stats(&w0);
+    t0 = qpc_now();
+    exec(BRED4CMD_UNDO, false);
+    double tab_undo_ms = qpc_ms_since(t0);
+    printf("sample_minified wrap tab undo: %.3f ms\n", tab_undo_ms);
+    print_walk_delta("tab-undo", &g0, &w0);
+    brd_grid_debug_walk_stats(&g1);
+    ASSERT_EQ(g0.cell_of_col_clusters, g1.cell_of_col_clusters);
+    ASSERT_TRUE(tab_undo_ms < 100.0);
 
     win_edit_set_wrap(g_edit, false);
 }
@@ -4846,6 +5062,185 @@ UTEST(Edit, FindDoesNotBlinkUnfocusedPane)
     ASSERT_TRUE(win_edit_find(g_edit, (const uint8_t *)"foo", 3, 0,
                               false, false, false, &o));
     ASSERT_FALSE(cur_view().caret_visible);
+}
+
+UTEST(Edit, ReloadSourceAnchorRoundTrip)
+{
+    ASSERT_TRUE(env_ensure());
+    static const char text[] = "abcdefghijklmnopqrstuvwxyz012345";
+
+    open_text_forced(text, BRD_ENC_UTF8);
+    win_edit_debug_set_selection(g_edit, 0, 7, 0, 7);
+    BrdView snap = cur_view();
+
+    BrdSaveOpts u8 = { BRD_ENC_UTF8, BRD_EOL_NONE, false };
+    WinEditReloadAnchor a;
+    ASSERT_TRUE(win_edit_capture_reload_anchor(g_edit, &u8, &a));
+    ASSERT_TRUE(a.source);
+    ASSERT_EQ(7u, a.src_off);
+    ASSERT_EQ(0u, a.line_off);
+    ASSERT_FALSE(a.at_eol);
+
+    open_text_forced(text, BRD_ENC_UTF16_LE);
+    win_edit_restore_reload_anchor(g_edit, &snap, &a);
+    ASSERT_EQ(0, cur_view().caret_row);
+    ASSERT_EQ(9, cur_view().caret_col);         /* CJK units: 3 bytes each */
+
+    BrdSaveOpts u16 = { BRD_ENC_UTF16_LE, BRD_EOL_NONE, false };
+    WinEditReloadAnchor b;
+    ASSERT_TRUE(win_edit_capture_reload_anchor(g_edit, &u16, &b));
+    ASSERT_TRUE(b.source);
+    ASSERT_EQ(7u, b.src_off);                   /* sticky keeps the raw byte */
+
+    snap = cur_view();
+    open_text_forced(text, BRD_ENC_UTF8);
+    win_edit_restore_reload_anchor(g_edit, &snap, &b);
+    ASSERT_EQ(0, cur_view().caret_row);
+    ASSERT_EQ(7, cur_view().caret_col);
+}
+
+UTEST(Edit, ReloadSourceAnchorEol)
+{
+    ASSERT_TRUE(env_ensure());
+    static const char text[] = "abcdefghijklmnopqrstuvwxyz012345";
+
+    open_text_forced(text, BRD_ENC_UTF8);
+    win_edit_debug_set_selection(g_edit, 0, 32, 0, 32);
+    BrdView snap = cur_view();
+
+    BrdSaveOpts u8 = { BRD_ENC_UTF8, BRD_EOL_NONE, false };
+    WinEditReloadAnchor a;
+    ASSERT_TRUE(win_edit_capture_reload_anchor(g_edit, &u8, &a));
+    ASSERT_TRUE(a.source);
+    ASSERT_TRUE(a.at_eol);
+    ASSERT_EQ(32u, a.src_off);
+    ASSERT_EQ(0u, a.line_off);
+
+    open_text_forced(text, BRD_ENC_UTF16_LE);
+    win_edit_restore_reload_anchor(g_edit, &snap, &a);
+    ASSERT_EQ(0, cur_view().caret_row);
+    ASSERT_EQ(48, cur_view().caret_col);        /* 16 units x 3 bytes */
+
+    BrdSaveOpts u16 = { BRD_ENC_UTF16_LE, BRD_EOL_NONE, false };
+    WinEditReloadAnchor b;
+    ASSERT_TRUE(win_edit_capture_reload_anchor(g_edit, &u16, &b));
+    ASSERT_TRUE(b.at_eol);
+
+    snap = cur_view();
+    open_text_forced(text, BRD_ENC_UTF8);
+    win_edit_restore_reload_anchor(g_edit, &snap, &b);
+    ASSERT_EQ(0, cur_view().caret_row);
+    ASSERT_EQ(32, cur_view().caret_col);
+}
+
+UTEST(Edit, ReloadSourceAnchorEolEmptyLine)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("a\n");
+    win_edit_debug_set_selection(g_edit, 1, 0, 1, 0);
+
+    BrdSaveOpts u8 = { BRD_ENC_UTF8, BRD_EOL_NONE, false };
+    WinEditReloadAnchor a;
+    ASSERT_TRUE(win_edit_capture_reload_anchor(g_edit, &u8, &a));
+    ASSERT_TRUE(a.source);
+    ASSERT_TRUE(a.at_eol);
+    ASSERT_EQ(2u, a.src_off);                   /* body end */
+    ASSERT_EQ(2u, a.line_off);
+
+    BrdView snap = cur_view();
+    open_text("a\n");
+    win_edit_restore_reload_anchor(g_edit, &snap, &a);
+    ASSERT_EQ(1, cur_view().caret_row);         /* the empty trailing line */
+    ASSERT_EQ(0, cur_view().caret_col);
+}
+
+UTEST(Edit, ReloadSourceAnchorWrapBreakAffinity)
+{
+    ASSERT_TRUE(env_ensure());
+    char *line = runs_of_a(3000);
+    ASSERT_TRUE(line != NULL);
+    open_text(line);
+    free(line);
+    win_edit_set_wrap(g_edit, true);
+
+    uint32_t w = 0;
+    uint64_t total = 0;
+    win_edit_debug_wrap(g_edit, &w, &total, NULL);
+    ASSERT_TRUE(w > 8);
+    ASSERT_TRUE(total > 2);
+
+    BrdView v0 = cur_view();
+    ASSERT_TRUE(v0.wrap_state != NULL);
+    BrdWrapRow wr;
+    ASSERT_TRUE(brd_wrap_visual_to_row(v0.wrap_state, g_doc, 1, &wr));
+    ASSERT_TRUE(wr.end_byte > wr.start_byte);
+
+    int at = (int)wr.start_byte;
+    win_edit_debug_set_selection(g_edit, wr.line, at, wr.line, at);
+    win_edit_debug_set_affinity(g_edit, true);  /* the upper row's end */
+    int64_t before = -1;
+    win_edit_debug_wrap(g_edit, NULL, NULL, &before);
+    ASSERT_EQ(0, before);
+
+    BrdView snap = cur_view();
+    BrdSaveOpts u8 = { BRD_ENC_UTF8, BRD_EOL_NONE, false };
+    WinEditReloadAnchor a;
+    ASSERT_TRUE(win_edit_capture_reload_anchor(g_edit, &u8, &a));
+    ASSERT_TRUE(a.source);
+    ASSERT_EQ((size_t)at, a.src_off);
+    ASSERT_EQ(1, a.affinity);
+
+    line = runs_of_a(3000);
+    ASSERT_TRUE(line != NULL);
+    open_text(line);
+    free(line);
+    win_edit_set_wrap(g_edit, true);
+    win_edit_restore_reload_anchor(g_edit, &snap, &a);
+
+    BrdView v = cur_view();
+    ASSERT_EQ(1, v.caret_affinity);
+    int64_t after = -1;
+    win_edit_debug_wrap(g_edit, NULL, NULL, &after);
+    ASSERT_EQ(0, after);
+}
+
+UTEST(Edit, ReloadSourceAnchorClampsPastEnd)
+{
+    ASSERT_TRUE(env_ensure());
+    static const char text[] = "abcdefghijklmnopqrstuvwxyz012345";
+    open_text_forced(text, BRD_ENC_UTF8);
+    win_edit_debug_set_selection(g_edit, 0, 30, 0, 30);
+
+    BrdSaveOpts u8 = { BRD_ENC_UTF8, BRD_EOL_NONE, false };
+    WinEditReloadAnchor a;
+    ASSERT_TRUE(win_edit_capture_reload_anchor(g_edit, &u8, &a));
+    ASSERT_TRUE(a.source);
+    ASSERT_EQ(30u, a.src_off);
+
+    BrdView snap = cur_view();
+    open_text("0123456789");
+    win_edit_restore_reload_anchor(g_edit, &snap, &a);
+    ASSERT_EQ(0, cur_view().caret_row);
+    ASSERT_EQ(10, cur_view().caret_col);
+}
+
+UTEST(Edit, ReloadSourceAnchorFallsBackToCell)
+{
+    ASSERT_TRUE(env_ensure());
+    static const char text[] = "abcdefghijklmnopqrstuvwxyz012345";
+    open_text(text);
+    win_edit_debug_set_selection(g_edit, 0, 15, 0, 15);
+
+    WinEditReloadAnchor a;
+    ASSERT_TRUE(win_edit_capture_reload_anchor(g_edit, NULL, &a));
+    ASSERT_FALSE(a.source);
+    ASSERT_EQ(15, a.cell);
+
+    BrdView snap = cur_view();
+    open_text("01234567890123456789");
+    win_edit_restore_reload_anchor(g_edit, &snap, &a);
+    ASSERT_EQ(0, cur_view().caret_row);
+    ASSERT_EQ(15, cur_view().caret_col);
 }
 
 UTEST_STATE();

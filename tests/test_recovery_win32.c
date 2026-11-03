@@ -179,6 +179,7 @@ static bool fill_info(RecoveryInfo *info, const WCHAR *path)
     info->caret_row  = 1;
     info->caret_col  = 3;
     info->caret_cell = 3;
+    info->caret_affinity = 1;
     info->h_scroll   = 5;
     info->v_scroll   = 2;
     info->placement.length = (UINT)sizeof(WINDOWPLACEMENT);
@@ -276,6 +277,7 @@ UTEST_F(RecFixture, WriteClaimPeekLoadUnclaim)
     ASSERT_EQ(info.caret_row, peek.caret_row);
     ASSERT_EQ(info.caret_col, peek.caret_col);
     ASSERT_EQ(info.caret_cell, peek.caret_cell);
+    ASSERT_EQ(info.caret_affinity, peek.caret_affinity);
     ASSERT_EQ(info.h_scroll, peek.h_scroll);
     ASSERT_EQ(info.v_scroll, peek.v_scroll);
     ASSERT_EQ(info.placement.rcNormalPosition.left,

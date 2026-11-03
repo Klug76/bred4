@@ -974,10 +974,12 @@ void restore_sel_state(EditState *st, const BrdOpSelSnap *s)
 /* ── wrap invalidation after an edit ────────────────────────────────── */
 
 /* Apply one edit notification to the pane's wrap layout: a single-line
- * edit realigns its breaks in place; structural and multi-row range
- * edits shift the layout and re-measure the surviving lines. Runs in the
- * editing pane before the caret reveal and in every sibling on
- * DOC_APPLY. */
+ * edit realigns its breaks in place; structural and range edits shift
+ * the layout and re-measure the surviving lines. Runs in the editing
+ * pane before the caret reveal and in every sibling on DOC_APPLY.
+ * Range notifications carry only the SIGN of delta_cols (brd_view.c);
+ * their real byte lengths travel in range_* and, when known, a
+ * same-row range realigns precisely instead of re-measuring. */
 static void wrap_note_edit_apply(EditState *st, const BrdEditInfo *ei)
 {
     BrdView *v = &st->view;
@@ -1005,7 +1007,7 @@ static void wrap_note_edit_apply(EditState *st, const BrdEditInfo *ei)
         return;
     }
 
-    if (ei->is_range && ei->delta_rows != 0) {
+    if (ei->is_range) {
         if (ei->delta_rows > 0) {
             brd_wrap_lines_inserted(w, ei->row + 1, ei->delta_rows);
             int r1 = ei->row + ei->delta_rows;
@@ -1015,6 +1017,12 @@ static void wrap_note_edit_apply(EditState *st, const BrdEditInfo *ei)
         } else if (ei->delta_rows < 0) {
             brd_wrap_lines_removed(w, ei->row + 1, -ei->delta_rows);
             brd_wrap_line_invalidate(w, ei->row);
+        } else if (ei->range_len_known && brd_wrap_line_exact(w, ei->row)) {
+            /* same-row range with real byte lengths: realign in place */
+            uint32_t edit_byte = ei->col > 0 ? (uint32_t)ei->col : 0u;
+            uint32_t edit_cell = edit_cell_of_col(st, ei->row, edit_byte);
+            brd_wrap_line_edited(w, doc, ei->row, edit_cell, edit_byte,
+                                 ei->range_old_len, ei->range_new_len);
         } else {
             brd_wrap_line_invalidate(w, ei->row);
         }

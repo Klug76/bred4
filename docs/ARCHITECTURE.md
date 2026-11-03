@@ -269,6 +269,14 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
   недоступна (Т12), STREAM-выделение тоггл переживает (координаты логические). MRU/recovery-формат остаётся логическим: `win_edit_get_view` конвертирует
   v_scroll visual→logical при записи, `restore_view` в wrap-панели игнорирует v_scroll (вид
   выводится от каретки). Состояние wrap не персистится (M7).
+- Persisted view anchor (Reload As/MRU, 03.11): каретка восстанавливается по
+  абсолютным source-offsets в файле — `(src_off, line_off, at_eol, affinity)`.
+  `brd_doc_source_offsets` (зеркалит `emit_line`) ↔ `brd_file_source_point`/
+  `brd_file_source_line_start` + `brd_sesc_source_to_text`; это переживает смену
+  кодировки, cell/byte-col — фолбэк. Anchor применяется безусловно: при изменении
+  файла offset дрейфует и клампится, контекстных привязок нет. Sticky per pane живёт,
+  пока каретка не двигалась; save с тем же target его сохраняет (байты те же), смена
+  encoding/EOL/BOM — сбрасывает. Recovery v2 хранит `caret_affinity`.
 - Скролл (уточнение M1): `h_scroll` хранится **в ячейках**, не в пикселях — ширины из
   core-таблицы дают точное `x = k·cell_w`, поэтому зум/смена DPI вообще не трогают значение скролла
   (rescale-логика прототипа не нужна); пиксели считает рендер. `v_scroll` — логические

@@ -8,14 +8,15 @@
  *
  * Paths are opaque UTF-8 strings supplied by the platform; this module
  * performs no filesystem access. Entries are ordered most recent first.
- * The format is line-oriented: "version=4", then sections [recent],
+ * The format is line-oriented: "version=5", then sections [recent],
  * [find] and [replace]. A [recent] line is a tab-separated record
- * (encoding precedes the path; -1 means auto-detect). A [find] line is
+ * (used_ft, caret row/col, raw-file anchor offsets, h/v scroll, encoding;
+ * encoding precedes the path, -1 means auto-detect). A [find] line is
  * "flags=<decimal>" or "pattern=<percent-escaped UTF-8>"; a [replace]
  * line is "text=<percent-escaped UTF-8>". Numeric BrdEncoding values are
  * part of the format: append new encodings, never reorder the existing
  * ones. Malformed records are dropped individually; a bad header rejects
- * the whole file. version<=3 files are not read: the list and the find
+ * the whole file. version<=4 files are not read: the list and the find
  * history reset once (the project is not beta).
  */
 
@@ -28,7 +29,10 @@ typedef struct {
     int32_t  encoding;     /* BRD_MRU_ENC_AUTO or a BrdEncoding value */
     int32_t  caret_row;
     int32_t  caret_col;
-    int32_t  caret_cell;
+    uint64_t src_off;      /* UINT64_MAX = no raw-file anchor */
+    uint64_t src_line_off;
+    bool     src_at_eol;
+    uint8_t  src_affinity; /* BRD_WRAP_AFFINITY_* */
     int32_t  h_scroll;
     int32_t  v_scroll;
 } BrdMruEntry;

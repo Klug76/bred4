@@ -31,6 +31,7 @@ typedef struct {
     int32_t        caret_row;
     int32_t        caret_col;
     int32_t        caret_cell;
+    uint8_t        caret_affinity;
     int32_t        h_scroll;
     int32_t        v_scroll;
     WINDOWPLACEMENT placement;

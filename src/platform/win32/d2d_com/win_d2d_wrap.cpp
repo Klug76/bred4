@@ -741,8 +741,9 @@ HRESULT brd_dw_create_text_format(BrdDWFactory *f, const WCHAR *family,
     if (SUCCEEDED(hr)) {
         HR_CHECK_ASSERT(fmt->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP),
                         "SetWordWrapping");
-        HR_CHECK_ASSERT(fmt->SetIncrementalTabStop(0.0f),
-                        "SetIncrementalTabStop");
+        /* DWrite rejects SetIncrementalTabStop(0) with E_INVALIDARG. The
+         * default zero stop is the state this renderer wants: tabs are
+         * laid out by the cell map, never by DWrite. */
     }
     *out = fmt;
     return hr;

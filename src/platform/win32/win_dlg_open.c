@@ -78,6 +78,8 @@ static bool      g_detect;       /* checkbox state */
 static bool      g_preview_ok;   /* layout sanity for the log */
 static BrdEncoding g_manual_enc; /* the combo's encoding (UTF-8 init) */
 
+static void empty_preview(HWND hdlg);
+
 static void close_preview(void)
 {
     if (g_prev_doc)  { brd_doc_close(g_prev_doc);  g_prev_doc  = NULL; }
@@ -146,6 +148,15 @@ static void load_preview(HWND hdlg)
                       (LPARAM)path) || !path[0])
         return;
 
+    /* a folder or an incomplete typed path is not a preview candidate:
+     * CreateFileW would fail on a directory and the WRN would be noise */
+    DWORD attrs = GetFileAttributesW(path);
+    if (attrs == INVALID_FILE_ATTRIBUTES
+        || (attrs & FILE_ATTRIBUTE_DIRECTORY)) {
+        empty_preview(hdlg);
+        return;
+    }
+
     HANDLE h = CreateFileW(path, GENERIC_READ,
                            FILE_SHARE_READ | FILE_SHARE_WRITE
                            | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
@@ -213,6 +224,7 @@ static void empty_preview(HWND hdlg)
     HWND pv = GetDlgItem(hdlg, IDC_PREVIEW);
     uint8_t *empty = (uint8_t *)malloc(2);   /* brd_file takes ownership */
     if (!empty || !pv) { free(empty); return; }
+    SetWindowTextW(GetDlgItem(hdlg, IDC_ENC_DETECTED), L"");
     empty[0] = 0;
     empty[1] = 0;
     BrdFile *f0 = brd_file_from_mem(empty, 0);

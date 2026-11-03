@@ -57,23 +57,40 @@ void doc_new(void)
 /* Reload the current path keeping the caret/scroll of each visible pane. */
 bool doc_reload_preserve_view(int enc)
 {
+    BrdSaveOpts opts = {
+        .encoding     = g_session.meta.encoding,
+        .eol_override = g_session.meta.eol_policy,
+        .bom          = g_session.meta.bom,
+    };
     BrdView snap[2];
-    int32_t snap_cell[2] = { 0, 0 };
+    WinEditReloadAnchor anc[2];
     bool snap_ok[2] = { false, false };
+
     for (int i = 0; i < 2; i++) {
         if (!g_panes[i]) continue;
         if (i == 1 && !g_split_on) continue;
         win_edit_get_view(g_panes[i], &snap[i]);
-        if (g_session.doc && snap[i].caret_col >= 0)
-            snap_cell[i] = (int32_t)win_edit_cell_of_col(
-                g_panes[i], snap[i].caret_row, (uint32_t)snap[i].caret_col);
-        snap_ok[i] = true;
+        if (!g_session.doc) continue;
+        snap_ok[i] = win_edit_capture_reload_anchor(g_panes[i], &opts,
+                                                    &anc[i]);
     }
 
     if (!doc_load_enc(g_session.meta.path, enc)) return false;
     for (int i = 0; i < 2; i++)
         if (snap_ok[i])
-            win_edit_restore_view_at_cell(g_panes[i], &snap[i], snap_cell[i]);
+            win_edit_restore_reload_anchor(g_panes[i], &snap[i], &anc[i]);
+    for (int i = 0; i < 2; i++) {
+        if (!snap_ok[i]) continue;
+        BrdView after;
+        win_edit_get_view(g_panes[i], &after);
+        win_log(WIN_LOG_INFO,
+                "reload: pane %d old %d:%d anchor src=%Iu line=%Iu "
+                "eol=%d aff=%d source=%d sticky=%d cell=%d -> new %d:%d",
+                i, snap[i].caret_row, snap[i].caret_col,
+                anc[i].src_off, anc[i].line_off, (int)anc[i].at_eol,
+                (int)anc[i].affinity, (int)anc[i].source, (int)anc[i].sticky,
+                (int)anc[i].cell, after.caret_row, after.caret_col);
+    }
     if (g_active_pane)
         SendMessageW(g_main, BRED4WM_CARET, (WPARAM)g_active_pane, 0);
     return true;
@@ -109,6 +126,14 @@ static bool write_and_commit_meta(const WCHAR *path, BrdEncoding enc,
 {
     LARGE_INTEGER t0;
     QueryPerformanceCounter(&t0);
+    /* a changed target rewrites the raw bytes; the per-pane reload
+     * anchor is expressed in those bytes and must not survive it */
+    BrdEncoding old_enc = g_session.meta.encoding;
+    BrdEol old_eol = g_session.meta.eol_policy;
+    bool old_bom = g_session.meta.bom;
+    bool target_changed = enc != old_enc
+                       || eol != old_eol
+                       || bom != old_bom;
     BrdSaveOpts o = { enc, eol, bom };
     size_t len = 0;
     BrdSaveStats st = { .unrepr_row0 = -1 };
@@ -131,6 +156,15 @@ static bool write_and_commit_meta(const WCHAR *path, BrdEncoding enc,
     QueryPerformanceCounter(&t1);
 
     win_session_save_committed(&g_session, path, enc, bom, eol);
+    if (target_changed) {
+        win_log(WIN_LOG_INFO,
+                "reload anchor: cleared (save target enc %d->%d eol %d->%d "
+                "bom %d->%d)",
+                (int)old_enc, (int)enc, (int)old_eol, (int)eol,
+                (int)old_bom, (int)bom);
+        for (int i = 0; i < 2; i++)
+            if (g_panes[i]) win_edit_reload_anchor_clear(g_panes[i]);
+    }
     recovery_forget();
     doc_ui_refresh();
     mru_touch_current();

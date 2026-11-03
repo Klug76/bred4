@@ -88,6 +88,11 @@ typedef struct {
                           * is_range == true. */
     int  split_col;     /* delta_rows != 0: the split/join column. */
     bool is_range;
+    /* is_range: exact byte counts of the changed same-row span, filled
+     * only where the platform knows them. The view keeps using the
+     * delta_cols sign; these are for wrap/cells updates. */
+    bool range_len_known;
+    uint32_t range_old_len, range_new_len;
     bool is_line_prefix;        /* rows [row, row+delta_rows] shifted at
                                  * col 0 by a per-row byte delta */
     const int8_t *line_deltas;  /* is_line_prefix: signed delta per row;

@@ -630,3 +630,58 @@ uint8_t *brd_sesc_encode(BrdEncoding enc, const uint8_t *text,
     *out_len = n;
     return dst;
 }
+
+static size_t source_cp_len(BrdEncoding enc, uint32_t cp, uint32_t seq)
+{
+    if (brd_sesc_is_escape_cp(cp)) return 1;
+    switch (enc) {
+    case BRD_ENC_UTF8:
+        return seq;
+    case BRD_ENC_UTF16_LE:
+    case BRD_ENC_UTF16_BE:
+        return cp < 0x10000 ? 2u : 4u;
+    case BRD_ENC_CP1251:
+    case BRD_ENC_CP866:
+    case BRD_ENC_KOI8_R:
+        return 1;
+    default:
+        return 0;
+    }
+}
+
+size_t brd_sesc_source_len(BrdEncoding enc, const uint8_t *text, size_t len)
+{
+    if (!text || !len) return 0;
+    size_t total = 0;
+    for (size_t off = 0; off < len; ) {
+        uint32_t n = brd_sesc_seq_len(text + off, len - off);
+        uint32_t cp = brd_sesc_cp_at(text + off, n);
+        total += source_cp_len(enc, cp, n);
+        off += n;
+    }
+    return total;
+}
+
+bool brd_sesc_source_to_text(BrdEncoding enc, const uint8_t *text, size_t len,
+                             size_t src_off, size_t *out_text_off)
+{
+    if (!out_text_off) return false;
+    *out_text_off = 0;
+    if (!text || !len) return true;
+
+    size_t acc = 0;
+    for (size_t off = 0; off < len; ) {
+        uint32_t n = brd_sesc_seq_len(text + off, len - off);
+        uint32_t cp = brd_sesc_cp_at(text + off, n);
+        size_t sl = source_cp_len(enc, cp, n);
+        if (!sl) return false;
+        if (src_off < acc + sl) {
+            *out_text_off = off;
+            return true;
+        }
+        acc += sl;
+        off += n;
+    }
+    *out_text_off = len;
+    return true;
+}

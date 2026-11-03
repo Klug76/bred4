@@ -30,11 +30,13 @@ bool win_mru_save_exact(BrdMru *m);
  * and a stale entry for the same path is dropped and persisted. encoding
  * is BRD_MRU_ENC_AUTO or a BrdEncoding value. */
 bool win_mru_touch(BrdMru *m, const WCHAR *path, const BrdView *view,
-                   int encoding);
+                   int encoding, uint64_t src_off, uint64_t src_line_off,
+                   bool src_at_eol, uint8_t src_affinity);
 
 /* Refresh an entry that is already present; never inserts. */
 bool win_mru_capture_entry(BrdMru *m, const WCHAR *path, const BrdView *view,
-                           int encoding);
+                           int encoding, uint64_t src_off, uint64_t src_line_off,
+                           bool src_at_eol, uint8_t src_affinity);
 
 bool win_mru_path_to_wide(const char *utf8, WCHAR out[MAX_PATH]);
 

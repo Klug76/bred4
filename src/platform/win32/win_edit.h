@@ -3,6 +3,7 @@
 #include <stdbool.h>
 #include "core/brd_view.h"
 #include "core/brd_search.h"
+#include "core/brd_save.h"
 
 /*
  * win_edit.h — the edit pane: child HWND class Bred4EditCtrl.
@@ -140,6 +141,38 @@ void win_edit_restore_view(HWND edit, const BrdView *snapshot);
  * the old text, so the caret is placed by visual cell instead. */
 void win_edit_restore_view_at_cell(HWND edit, const BrdView *snapshot,
                                    int32_t caret_cell);
+
+/* Raw-file anchor for Reload As/MRU: absolute offsets in the file bytes
+ * plus the EOL/affinity bits a cell cannot carry. source is false when
+ * the offsets are unavailable; cell is then the fallback. */
+typedef struct {
+    size_t   src_off;
+    size_t   line_off;
+    bool     at_eol;
+    uint8_t  affinity;
+    bool     source;
+    bool     sticky;   /* the previous reload's desired anchor was reused */
+    int32_t  cell;
+} WinEditReloadAnchor;
+
+/* Snapshot the pane's caret as a raw-file anchor. With disk_opts the
+ * offsets are recomputed from the document and its save target; without
+ * it the anchor falls back to the cell. */
+bool win_edit_capture_reload_anchor(HWND edit, const BrdSaveOpts *disk_opts,
+                                    WinEditReloadAnchor *out);
+
+/* Restore an anchor captured before a reload; the source path records
+ * the per-pane sticky anchor until the caret moves. */
+void win_edit_restore_reload_anchor(HWND edit, const BrdView *snapshot,
+                                    const WinEditReloadAnchor *anchor);
+
+/* One-shot raw-anchor restore (MRU): no sticky state is recorded. */
+void win_edit_restore_view_at_source(HWND edit, const BrdView *snapshot,
+                                     size_t src_off, size_t line_off,
+                                     bool at_eol, uint8_t affinity);
+
+/* Drop the sticky anchor (document switch or a changed save target). */
+void win_edit_reload_anchor_clear(HWND edit);
 
 /* Production snapshot of the pane's view (debug_view is the test seam). */
 void win_edit_get_view(HWND edit, BrdView *out);

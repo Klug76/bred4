@@ -91,8 +91,9 @@ body: конкатенация внутренних байтов строк че
 
 `RecoveryInfo` (в `win_recovery.h`): `WCHAR path[MAX_PATH]` (канонический, пусто =
 NoName), `BrdEncoding save_encoding`, `bool save_bom`, `BrdEol eol_policy`,
-`WinFileStat disk`, `BrdView`-скаляры `{caret_row, caret_col, caret_cell, h_scroll,
-v_scroll}`, `WINDOWPLACEMENT placement` (normal rect + show cmd).
+`WinFileStat disk`, `BrdView`-скаляры `{caret_row, caret_col, caret_cell,
+caret_affinity, h_scroll, v_scroll}`, `WINDOWPLACEMENT placement` (normal rect +
+show cmd).
 
 - Каталог: `%LOCALAPPDATA%\Bred4\Recovery\` (`SHGetFolderPathW(CSIDL_LOCAL_APPDATA,
   CSIDL_FLAG_CREATE)`, затем `CreateDirectoryW` для `Bred4` и `Recovery`; ошибки
@@ -104,9 +105,11 @@ v_scroll}`, `WINDOWPLACEMENT placement` (normal rect + show cmd).
   вернуть имя. При ошибке старый файл остаётся целым; `.tmp` убирается.
 - Заголовок (явный LE + проверки границ): `magic/version`, `header_size`, `snapshot_len`,
   время (`FILETIME` как u64), `path_chars` + UTF-16 путь, `save_encoding/save_bom/
-  eol_policy`, `disk {exists, size, mtime}`, вид, `WINDOWPLACEMENT`; затем core-blob.
+  eol_policy`, `disk {exists, size, mtime}`, вид (`caret_affinity` — u32 после
+  `v_scroll`), `WINDOWPLACEMENT`; затем core-blob. `REC_VERSION` 2: v1-файлы не
+  читаются и остаются foreign (не удаляются); миграции нет (проект не бета).
   Валидация: `path_chars < MAX_PATH`, `snapshot_len` в пределах файла, `header_size`
-  совпадает с ожидаемым.
+  совпадает с ожидаемым, `caret_affinity <= 1`.
 - API:
   - `bool win_recovery_write(BrdDoc *doc, const RecoveryInfo *info, WCHAR inout_file[MAX_PATH]);`
   - `bool win_recovery_claim_next(const WCHAR *only_path, WCHAR out_claim[MAX_PATH]);`

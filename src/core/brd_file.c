@@ -339,3 +339,63 @@ const char *brd_eol_name(BrdEol eol)
         default:           return "\xe2\x80\x94";   /* — */
     }
 }
+
+static int line_of_internal(const BrdFile *f, size_t off)
+{
+    int lo = 0, hi = f->line_count - 1;
+    while (lo < hi) {
+        int mid = lo + (hi - lo + 1) / 2;
+        if ((size_t)f->raw_lines[mid].off <= off) lo = mid;
+        else hi = mid - 1;
+    }
+    return lo;
+}
+
+static bool source_internal_off(const BrdFile *f, size_t src_off,
+                                size_t *out_internal)
+{
+    if (!f || !f->raw_lines || f->line_count <= 0 || !out_internal)
+        return false;
+    if (src_off < f->bom_len) {
+        *out_internal = 0;
+        return true;
+    }
+    return brd_sesc_source_to_text(f->encoding, f->raw_buf, f->raw_size,
+                                   src_off - f->bom_len, out_internal);
+}
+
+bool brd_file_source_point(const BrdFile *f, size_t src_off,
+                           int *out_line, uint32_t *out_col,
+                           bool *out_at_content_end)
+{
+    size_t internal = 0;
+    if (!out_line || !out_col || !source_internal_off(f, src_off, &internal))
+        return false;
+
+    int r = line_of_internal(f, internal);
+    const BrdRawLine *ln = &f->raw_lines[r];
+    size_t end = (size_t)ln->off + (size_t)ln->len;
+    *out_line = r;
+    if (internal <= end) {
+        *out_col = (uint32_t)(internal - ln->off);
+        if (out_at_content_end) *out_at_content_end = internal == end;
+    } else {
+        *out_col = ln->len;
+        if (out_at_content_end) *out_at_content_end = true;
+    }
+    return true;
+}
+
+bool brd_file_source_line_start(const BrdFile *f, size_t src_off,
+                                int *out_line)
+{
+    size_t internal = 0;
+    if (!out_line || !source_internal_off(f, src_off, &internal))
+        return false;
+
+    int r = line_of_internal(f, internal);
+    size_t end = (size_t)f->raw_lines[r].off + (size_t)f->raw_lines[r].len;
+    if (internal > end && r + 1 < f->line_count) r++;
+    *out_line = r;
+    return true;
+}

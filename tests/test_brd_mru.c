@@ -26,7 +26,10 @@ static BrdMruEntry mk_view(uint64_t used_ft, int32_t row, int32_t col)
     v.encoding  = BRD_MRU_ENC_AUTO;
     v.caret_row = row;
     v.caret_col = col;
-    v.caret_cell = col * 2;
+    v.src_off = (uint64_t)col * 2;
+    v.src_line_off = (uint64_t)col;
+    v.src_at_eol = (col % 2) != 0;
+    v.src_affinity = (uint8_t)(col % 2);
     v.h_scroll  = row;
     v.v_scroll  = col;
     return v;
@@ -133,7 +136,7 @@ UTEST(Mru, SerializeParseRoundTrip)
     char *text = brd_mru_serialize(&m, &len);
     ASSERT_TRUE(text != NULL);
     ASSERT_EQ(len, strlen(text));
-    ASSERT_STRNEQ("version=4\n[recent]\n", text, 19);
+    ASSERT_STRNEQ("version=5\n[recent]\n", text, 19);
     ASSERT_TRUE(strstr(text, "%25") != NULL);
 
     BrdMru back;
@@ -147,7 +150,10 @@ UTEST(Mru, SerializeParseRoundTrip)
     ASSERT_EQ(0x123456789abcdefull, back.items[1].used_ft);
     ASSERT_EQ(3, back.items[1].caret_row);
     ASSERT_EQ(5, back.items[1].caret_col);
-    ASSERT_EQ(10, back.items[1].caret_cell);
+    ASSERT_EQ(10u, back.items[1].src_off);
+    ASSERT_EQ(5u, back.items[1].src_line_off);
+    ASSERT_TRUE(back.items[1].src_at_eol);
+    ASSERT_EQ(1, back.items[1].src_affinity);
     ASSERT_EQ(-1, back.items[1].h_scroll);
     ASSERT_EQ(7, back.items[1].v_scroll);
 
@@ -169,13 +175,17 @@ UTEST(Mru, ParseTolerance)
                                sizeof bad_version - 1));
     ASSERT_EQ(0u, m.count);
 
-    /* v3 is rejected as a whole: the format bump resets the settings */
+    /* v3/v4 are rejected as a whole: the format bump resets the settings */
     const char old_v3[] = "version=3\n[recent]\n";
     ASSERT_FALSE(brd_mru_parse(&m, old_v3, sizeof old_v3 - 1));
     ASSERT_EQ(0u, m.count);
 
-    const char empty_v4[] = "version=4\n[recent]\n";
-    ASSERT_TRUE(brd_mru_parse(&m, empty_v4, sizeof empty_v4 - 1));
+    const char old_v4[] = "version=4\n[recent]\n";
+    ASSERT_FALSE(brd_mru_parse(&m, old_v4, sizeof old_v4 - 1));
+    ASSERT_EQ(0u, m.count);
+
+    const char empty_v5[] = "version=5\n[recent]\n";
+    ASSERT_TRUE(brd_mru_parse(&m, empty_v5, sizeof empty_v5 - 1));
     ASSERT_EQ(0u, m.count);
     ASSERT_EQ(0, m.find.find_count);
 
@@ -184,16 +194,16 @@ UTEST(Mru, ParseTolerance)
 
     const char mixed[] =
         "; hand-edited\r\n"
-        "version=4\r\n"
+        "version=5\r\n"
         "[future]\r\n"
-        "0000000000000005\t1\t2\t3\t4\t5\t-1\tC:\\skipped.txt\r\n"
+        "0000000000000005\t1\t2\t0000000000000000\t0000000000000000\t0\t0\t4\t5\t-1\tC:\\skipped.txt\r\n"
         "[recent]\r\n"
-        "000000000000000a\t1\t2\t3\t4\t5\t-1\tC:\\old.txt\r\n"
+        "000000000000000a\t1\t2\t0000000000000000\t0000000000000000\t0\t0\t4\t5\t-1\tC:\\old.txt\r\n"
         "garbage line\r\n"
-        "0000000000000014\t1\tx\t3\t4\t5\t3\tC:\\bad.txt\r\n"
-        "000000000000001e\t1\t2\t3\t4\t5\t3\tC:\\new.txt\r\n"
-        "0000000000000028\t1\t2\t3\t4\t5\t99\tC:\\badenc.txt\r\n"
-        "0000000000000005\t1\t2\t3\t4\t5\t-1\tc:\\OLD.TXT\r\n";
+        "0000000000000014\t1\tx\t0000000000000000\t0000000000000000\t0\t0\t4\t5\t3\tC:\\bad.txt\r\n"
+        "000000000000001e\t1\t2\t0000000000000000\t0000000000000000\t0\t0\t4\t5\t3\tC:\\new.txt\r\n"
+        "0000000000000028\t1\t2\t0000000000000000\t0000000000000000\t0\t0\t4\t5\t99\tC:\\badenc.txt\r\n"
+        "0000000000000005\t1\t2\t0000000000000000\t0000000000000000\t0\t0\t4\t5\t-1\tc:\\OLD.TXT\r\n";
     ASSERT_TRUE(brd_mru_parse(&m, mixed, sizeof mixed - 1));
     ASSERT_EQ(3u, m.count);
     ASSERT_STREQ("C:\\badenc.txt", m.items[0].path);
@@ -335,7 +345,7 @@ UTEST(Mru, FindPrefsRoundTrip)
     size_t len = 0;
     char *text = brd_mru_serialize(&m, &len);
     ASSERT_TRUE(text != NULL);
-    ASSERT_TRUE(strstr(text, "version=4") != NULL);
+    ASSERT_TRUE(strstr(text, "version=5") != NULL);
     ASSERT_TRUE(strstr(text, "[find]") != NULL);
     ASSERT_TRUE(strstr(text, "[replace]") != NULL);
 

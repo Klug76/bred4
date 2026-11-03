@@ -330,7 +330,8 @@ static int32_t enc_normalize(int encoding)
 }
 
 bool win_mru_touch(BrdMru *m, const WCHAR *path, const BrdView *view,
-                   int encoding)
+                   int encoding, uint64_t src_off, uint64_t src_line_off,
+                   bool src_at_eol, uint8_t src_affinity)
 {
     if (!m || !path || !path[0]) return false;
 
@@ -352,18 +353,23 @@ bool win_mru_touch(BrdMru *m, const WCHAR *path, const BrdView *view,
     e.path     = utf8;
     e.encoding = enc_normalize(encoding);
     e.used_ft  = now_ft();
+    e.src_off  = UINT64_MAX;
     if (view) {
-        e.caret_row  = view->caret_row;
-        e.caret_col  = view->caret_col;
-        e.caret_cell = view->caret_cell;
-        e.h_scroll   = view->h_scroll;
-        e.v_scroll   = view->v_scroll;
+        e.caret_row     = view->caret_row;
+        e.caret_col     = view->caret_col;
+        e.src_off       = src_off;
+        e.src_line_off  = src_line_off;
+        e.src_at_eol    = src_at_eol;
+        e.src_affinity  = src_affinity;
+        e.h_scroll      = view->h_scroll;
+        e.v_scroll      = view->v_scroll;
     }
     return brd_mru_touch(m, utf8, &e);
 }
 
 bool win_mru_capture_entry(BrdMru *m, const WCHAR *path, const BrdView *view,
-                           int encoding)
+                           int encoding, uint64_t src_off, uint64_t src_line_off,
+                           bool src_at_eol, uint8_t src_affinity)
 {
     if (!m || !path || !path[0]) return false;
 
@@ -378,12 +384,16 @@ bool win_mru_capture_entry(BrdMru *m, const WCHAR *path, const BrdView *view,
     e.path     = utf8;
     e.encoding = enc_normalize(encoding);
     e.used_ft  = now_ft();
+    e.src_off  = UINT64_MAX;
     if (view) {
-        e.caret_row  = view->caret_row;
-        e.caret_col  = view->caret_col;
-        e.caret_cell = view->caret_cell;
-        e.h_scroll   = view->h_scroll;
-        e.v_scroll   = view->v_scroll;
+        e.caret_row     = view->caret_row;
+        e.caret_col     = view->caret_col;
+        e.src_off       = src_off;
+        e.src_line_off  = src_line_off;
+        e.src_at_eol    = src_at_eol;
+        e.src_affinity  = src_affinity;
+        e.h_scroll      = view->h_scroll;
+        e.v_scroll      = view->v_scroll;
     }
     return brd_mru_update_view(m, utf8, &e);
 }

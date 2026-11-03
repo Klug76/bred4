@@ -20,7 +20,7 @@
  *   u32 snapshot_len; u64 time; u32 path_chars; WCHAR path[path_chars];
  *   u32 save_encoding; u32 save_bom; u32 eol_policy;
  *   u32 disk_exists; u64 disk_size; u64 disk_mtime;
- *   i32 caret_row, caret_col, caret_cell, h_scroll, v_scroll;
+ *   i32 caret_row, caret_col, caret_cell, h_scroll, v_scroll; u32 caret_affinity;
  *   u32 wp_length, wp_flags, wp_show;
  *   i32 ptmin_x, ptmin_y, ptmax_x, ptmax_y;
  *   i32 normal_left, normal_top, normal_right, normal_bottom;
@@ -30,9 +30,9 @@
  */
 
 #define REC_MAGIC    0x34524452u
-#define REC_VERSION  1u
+#define REC_VERSION  2u
 #define REC_PRE      28u    /* through path_chars */
-#define REC_POST     96u    /* after the variable path */
+#define REC_POST     100u   /* after the variable path */
 #define REC_FIXED   (REC_PRE + REC_POST)
 
 #define REC_STALE_SECS  86400ull
@@ -266,6 +266,7 @@ static bool read_header_handle(HANDLE h, RecoveryInfo *info,
     int32_t caret_cell  = rd_i32(&p);
     int32_t h_scroll    = rd_i32(&p);
     int32_t v_scroll    = rd_i32(&p);
+    uint32_t caret_affinity = rd_u32(&p);
     (void)rd_u32(&p);                    /* placement length */
     uint32_t wp_flags   = rd_u32(&p);
     uint32_t wp_show    = rd_u32(&p);
@@ -279,7 +280,7 @@ static bool read_header_handle(HANDLE h, RecoveryInfo *info,
     int32_t norm_bottom = rd_i32(&p);
 
     if (!p.ok || enc > (uint32_t)BRD_ENC_KOI8_R || bom > 1
-        || eol > (uint32_t)BRD_EOL_CRLF || exists > 1)
+        || eol > (uint32_t)BRD_EOL_CRLF || exists > 1 || caret_affinity > 1)
         return false;
 #if SIZE_MAX < UINT64_MAX
     if (disk_size > (uint64_t)SIZE_MAX) return false;
@@ -298,6 +299,7 @@ static bool read_header_handle(HANDLE h, RecoveryInfo *info,
     info->caret_row  = caret_row;
     info->caret_col  = caret_col;
     info->caret_cell = caret_cell;
+    info->caret_affinity = (uint8_t)caret_affinity;
     info->h_scroll   = h_scroll;
     info->v_scroll   = v_scroll;
     info->placement.length = sizeof(WINDOWPLACEMENT);
@@ -456,6 +458,7 @@ bool win_recovery_write(BrdDoc *doc, const RecoveryInfo *info,
     wr_i32(&w, info->caret_cell);
     wr_i32(&w, info->h_scroll);
     wr_i32(&w, info->v_scroll);
+    wr_u32(&w, info->caret_affinity ? 1u : 0u);
     wr_u32(&w, (uint32_t)sizeof(WINDOWPLACEMENT));
     wr_u32(&w, info->placement.flags);
     wr_u32(&w, info->placement.showCmd);

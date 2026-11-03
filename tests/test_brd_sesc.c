@@ -464,4 +464,82 @@ UTEST(sesc, AuditAcceptsOnlyCanonicalAndEscapes)
     ASSERT_FALSE(brd_sesc_audit(stray, sizeof stray, &a));
 }
 
+static size_t source_len_of(BrdEncoding enc, const uint8_t *raw, size_t n)
+{
+    size_t dl = 0;
+    uint8_t *d = brd_sesc_decode(enc, raw, n, &dl, NULL);
+    if (!d && n) return (size_t)-1;
+    size_t sl = brd_sesc_source_len(enc, d, dl);
+    free(d);
+    return sl;
+}
+
+UTEST(sesc, SourceLenMatchesEncode)
+{
+    const uint8_t u8[] = "\xd0\xbf" "A";
+    ASSERT_EQ(3u, source_len_of(BRD_ENC_UTF8, u8, sizeof u8 - 1));
+
+    const uint8_t broken[] = { 0xE4, 0xBD };    /* truncated -> escapes */
+    ASSERT_EQ(2u, source_len_of(BRD_ENC_UTF8, broken, sizeof broken));
+
+    const uint8_t u16[] = { 0x41, 0x00, 0x90, 0x04 };   /* A, U+0410 */
+    ASSERT_EQ(4u, source_len_of(BRD_ENC_UTF16_LE, u16, sizeof u16));
+
+    const uint8_t pair[] = { 0x3D, 0xD8, 0x00, 0xDE };  /* U+1F600 */
+    ASSERT_EQ(4u, source_len_of(BRD_ENC_UTF16_LE, pair, sizeof pair));
+
+    const uint8_t lone[] = { 0x00, 0xD8 };      /* unpaired surrogate */
+    ASSERT_EQ(2u, source_len_of(BRD_ENC_UTF16_LE, lone, sizeof lone));
+
+    const uint8_t sb[] = { 0xC0, 0xFF };
+    ASSERT_EQ(2u, source_len_of(BRD_ENC_CP1251, sb, sizeof sb));
+}
+
+UTEST(sesc, SourceToTextFloorsUnit)
+{
+    const uint8_t u16[] = { 0x41, 0x00 };
+    size_t dl = 0;
+    uint8_t *d = brd_sesc_decode(BRD_ENC_UTF16_LE, u16, sizeof u16,
+                                 &dl, NULL);
+    ASSERT_TRUE(d != NULL);
+    size_t t = (size_t)-1;
+    ASSERT_TRUE(brd_sesc_source_to_text(BRD_ENC_UTF16_LE, d, dl, 0, &t));
+    ASSERT_EQ(0u, t);
+    ASSERT_TRUE(brd_sesc_source_to_text(BRD_ENC_UTF16_LE, d, dl, 1, &t));
+    ASSERT_EQ(0u, t);                           /* second byte of the unit */
+    ASSERT_TRUE(brd_sesc_source_to_text(BRD_ENC_UTF16_LE, d, dl, 2, &t));
+    ASSERT_EQ(dl, t);                           /* past the last unit */
+    free(d);
+
+    const uint8_t pair[] = { 0x3D, 0xD8, 0x00, 0xDE };
+    dl = 0;
+    d = brd_sesc_decode(BRD_ENC_UTF16_LE, pair, sizeof pair, &dl, NULL);
+    ASSERT_TRUE(d != NULL);
+    ASSERT_TRUE(brd_sesc_source_to_text(BRD_ENC_UTF16_LE, d, dl, 2, &t));
+    ASSERT_EQ(0u, t);                           /* middle of the pair */
+    ASSERT_TRUE(brd_sesc_source_to_text(BRD_ENC_UTF16_LE, d, dl, 4, &t));
+    ASSERT_EQ(dl, t);
+    free(d);
+
+    const uint8_t u8[] = { 0xD0, 0xBF };
+    dl = 0;
+    d = brd_sesc_decode(BRD_ENC_UTF8, u8, sizeof u8, &dl, NULL);
+    ASSERT_TRUE(d != NULL);
+    ASSERT_TRUE(brd_sesc_source_to_text(BRD_ENC_UTF8, d, dl, 1, &t));
+    ASSERT_EQ(0u, t);                           /* continuation byte */
+    ASSERT_TRUE(brd_sesc_source_to_text(BRD_ENC_UTF8, d, dl, 2, &t));
+    ASSERT_EQ(dl, t);
+    free(d);
+
+    const uint8_t lone[] = { 0x00, 0xD8 };
+    dl = 0;
+    d = brd_sesc_decode(BRD_ENC_UTF16_LE, lone, sizeof lone, &dl, NULL);
+    ASSERT_TRUE(d != NULL);
+    ASSERT_TRUE(brd_sesc_source_to_text(BRD_ENC_UTF16_LE, d, dl, 1, &t));
+    ASSERT_EQ(3u, t);                           /* second escape */
+    ASSERT_TRUE(brd_sesc_source_to_text(BRD_ENC_UTF16_LE, d, dl, 2, &t));
+    ASSERT_EQ(dl, t);
+    free(d);
+}
+
 UTEST_MAIN()

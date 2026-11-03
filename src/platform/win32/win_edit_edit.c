@@ -8,14 +8,21 @@ static void word_move(EditState *st, int dir, int *row, int *col);
 /* notify helpers are defined after after_edit; declared here because
  * delete_selection notifies first */
 static void notify_doc_changed(EditState *st, const BrdEditInfo *ei);
-static void notify_range_changed(EditState *st, int r0, int c0, int r1,
-                                 int c1, bool is_insert);
 static BrdEditInfo range_ei(int r0, int c0, int r1, int c1, bool is_insert);
+static BrdEditInfo range_ei_len(int r0, int c0, int r1, int c1,
+                                bool is_insert, uint32_t old_len,
+                                uint32_t new_len);
+static bool range_delete_bytes(const BrdEditInfo *del_ei, uint32_t *out_len);
+static bool range_insert_bytes(const BrdEditInfo *ins_ei, uint32_t *out_len);
+static BrdEditInfo range_delete_ei(int r0, int c0, int r1, int c1,
+                                   const BrdEditInfo *del_ei);
+static bool acc_step_delta(const BrdEditInfo *ei, uint32_t *old_len,
+                           uint32_t *new_len);
 
 /* The merged end column must be snapshotted BEFORE the merge loop —
  * line lengths change under it (prototype trap #8). Returns false when
  * the document edit was refused; the selection then stays as it was. */
-static bool delete_selection_ops(EditState *st)
+static bool delete_selection_ops(EditState *st, BrdEditInfo *out_ei)
 {
     BrdView *v = &st->view;
     int r0 = v->sel_row0, c0 = v->sel_col0;
@@ -28,6 +35,7 @@ static bool delete_selection_ops(EditState *st)
         win_log(WIN_LOG_ERROR, "delete selection: edit failed");
         return false;
     }
+    if (out_ei) *out_ei = ei;
     v->caret_row  = r0;
     v->caret_col  = c0;
     v->caret_cell = -1;
@@ -51,12 +59,13 @@ static bool delete_selection(EditState *st)
     stream_sel_to_range(&st->view, &r0, &c0, &r1, &c1);
     BrdOpSelSnap pre = sel_snap_of(st);
     brd_doc_begin_group_range(doc, r0, c0, r1, c1, false, &pre);
-    bool ok = delete_selection_ops(st);
+    BrdEditInfo del_ei;
+    bool ok = delete_selection_ops(st, &del_ei);
     brd_doc_end_group(doc);
     if (!ok) return false;
-    BrdEditInfo rei = range_ei(r0, c0, r1, c1, false);
+    BrdEditInfo rei = range_delete_ei(r0, c0, r1, c1, &del_ei);
     wrap_note_edit(st, &rei);
-    notify_range_changed(st, r0, c0, r1, c1, false);
+    notify_doc_changed(st, &rei);
     if (prof)
         win_log(WIN_LOG_INFO, "prof: delete_selection %.1f ms",
                 win_log_prof_ms(ptc));
@@ -90,7 +99,8 @@ static void notify_doc_changed(EditState *st, const BrdEditInfo *ei)
 /* One range-shaped notification for a whole range multi-step edit. On a
  * zero-row range the sign of delta_cols carries the direction (delete
  * keeps it negative, insert never negative) because delta_rows carries
- * nothing; brd_view_apply_edit reads it as the discriminator. */
+ * nothing; brd_view_apply_edit reads it as the discriminator. Byte
+ * lengths travel in range_* only — never in delta_cols. */
 static BrdEditInfo range_ei(int r0, int c0, int r1, int c1, bool is_insert)
 {
     BrdEditInfo ei = {
@@ -104,11 +114,41 @@ static BrdEditInfo range_ei(int r0, int c0, int r1, int c1, bool is_insert)
     return ei;
 }
 
-static void notify_range_changed(EditState *st, int r0, int c0, int r1,
-                                 int c1, bool is_insert)
+static BrdEditInfo range_ei_len(int r0, int c0, int r1, int c1,
+                                bool is_insert, uint32_t old_len,
+                                uint32_t new_len)
 {
     BrdEditInfo ei = range_ei(r0, c0, r1, c1, is_insert);
-    notify_doc_changed(st, &ei);
+    ei.range_len_known = true;
+    ei.range_old_len   = old_len;
+    ei.range_new_len   = new_len;
+    return ei;
+}
+
+/* Byte length of a same-row delete reported by brd_doc_delete_range;
+ * false when the edit spanned rows (structural notification). */
+static bool range_delete_bytes(const BrdEditInfo *del_ei, uint32_t *out_len)
+{
+    if (del_ei->delta_rows != 0 || del_ei->delta_cols >= 0) return false;
+    *out_len = (uint32_t)(-del_ei->delta_cols);
+    return true;
+}
+
+/* Same for a bulk insert: single-piece blobs stay on one row. */
+static bool range_insert_bytes(const BrdEditInfo *ins_ei, uint32_t *out_len)
+{
+    if (ins_ei->delta_rows != 0 || ins_ei->delta_cols <= 0) return false;
+    *out_len = (uint32_t)ins_ei->delta_cols;
+    return true;
+}
+
+static BrdEditInfo range_delete_ei(int r0, int c0, int r1, int c1,
+                                   const BrdEditInfo *del_ei)
+{
+    uint32_t old_len = 0;
+    if (range_delete_bytes(del_ei, &old_len))
+        return range_ei_len(r0, c0, r1, c1, false, old_len, 0);
+    return range_ei(r0, c0, r1, c1, false);
 }
 
 /* ── typing ────────────────────────────────────────────────────────── */
@@ -125,6 +165,7 @@ void type_cp(EditState *st, uint32_t cp)
 
     int row = v->caret_row, col = v->caret_col;
     BrdEditInfo ei;
+    BrdEditInfo del_ei = {0};
     int nr = row, nc = col;
     bool had_sel = v->has_selection;
     int r0 = 0, c0 = 0, r1 = 0, c1 = 0;
@@ -136,7 +177,7 @@ void type_cp(EditState *st, uint32_t cp)
         stream_sel_to_range(v, &r0, &c0, &r1, &c1);
         BrdOpSelSnap pre = sel_snap_of(st);
         brd_doc_begin_group_range(doc, r0, c0, r1, c1, true, &pre);
-        bool del_ok = delete_selection_ops(st);
+        bool del_ok = delete_selection_ops(st, &del_ei);
         if (del_ok) {
             row = v->caret_row;
             col = v->caret_col;
@@ -167,21 +208,21 @@ void type_cp(EditState *st, uint32_t cp)
         if (had_sel) {
             /* the selection delete landed, the insert did not: report
              * what really changed (multi-step rollback is out of scope) */
-            BrdEditInfo rei = range_ei(r0, c0, r1, c1, false);
+            BrdEditInfo rei = range_delete_ei(r0, c0, r1, c1, &del_ei);
             wrap_note_edit(st, &rei);
             after_edit(st, v->caret_row, v->caret_col);
-            notify_range_changed(st, r0, c0, r1, c1, false);
+            notify_doc_changed(st, &rei);
         }
         return;
     }
+    BrdEditInfo rei = {0};
     if (had_sel) {
-        BrdEditInfo rei = range_ei(r0, c0, r1, c1, false);
+        rei = range_delete_ei(r0, c0, r1, c1, &del_ei);
         wrap_note_edit(st, &rei);
     }
     wrap_note_edit(st, &ei);
     after_edit(st, nr, nc);
-    if (had_sel)
-        notify_range_changed(st, r0, c0, r1, c1, false);
+    if (had_sel) notify_doc_changed(st, &rei);
     notify_doc_changed(st, &ei);
     if (prof)
         win_log(WIN_LOG_INFO, "prof: type_cp %.1f ms", win_log_prof_ms(ptc));
@@ -196,6 +237,7 @@ void type_enter(EditState *st)
 
     int row = v->caret_row, col = v->caret_col;
     BrdEditInfo ei;
+    BrdEditInfo del_ei = {0};
     int nr = row, nc = col;
     bool had_sel = v->has_selection;
     int r0 = 0, c0 = 0, r1 = 0, c1 = 0;
@@ -206,7 +248,7 @@ void type_enter(EditState *st)
         stream_sel_to_range(v, &r0, &c0, &r1, &c1);
         BrdOpSelSnap pre = sel_snap_of(st);
         brd_doc_begin_group_range(doc, r0, c0, r1, c1, true, &pre);
-        bool del_ok = delete_selection_ops(st);
+        bool del_ok = delete_selection_ops(st, &del_ei);
         if (del_ok)
             ok = brd_doc_enter(doc, v->caret_row, v->caret_col, &ei, &nr, &nc);
         else
@@ -219,21 +261,21 @@ void type_enter(EditState *st)
     if (!ok) {
         win_log(WIN_LOG_ERROR, "enter: edit failed");
         if (had_sel) {
-            BrdEditInfo rei = range_ei(r0, c0, r1, c1, false);
+            BrdEditInfo rei = range_delete_ei(r0, c0, r1, c1, &del_ei);
             wrap_note_edit(st, &rei);
             after_edit(st, v->caret_row, v->caret_col);
-            notify_range_changed(st, r0, c0, r1, c1, false);
+            notify_doc_changed(st, &rei);
         }
         return;
     }
+    BrdEditInfo rei = {0};
     if (had_sel) {
-        BrdEditInfo rei = range_ei(r0, c0, r1, c1, false);
+        rei = range_delete_ei(r0, c0, r1, c1, &del_ei);
         wrap_note_edit(st, &rei);
     }
     wrap_note_edit(st, &ei);
     after_edit(st, nr, nc);
-    if (had_sel)
-        notify_range_changed(st, r0, c0, r1, c1, false);
+    if (had_sel) notify_doc_changed(st, &rei);
     notify_doc_changed(st, &ei);
 }
 
@@ -518,15 +560,33 @@ static void delete_line(EditState *st)
         win_log(WIN_LOG_ERROR, "delete line: edit failed, group stopped");
 
     int removed = before - doc->line_count;
-    BrdEditInfo rei = removed > 0
-        ? range_ei(r0, 0, far_row, far_col, false)
-        : range_ei(r0, 0, r1, last_len, false);
+    BrdEditInfo rei;
+    if (removed > 0)
+        rei = range_ei(r0, 0, far_row, far_col, false);
+    else if (r0 == r1)
+        rei = range_ei_len(r0, 0, r1, last_len, false,
+                           (uint32_t)last_len, 0);
+    else
+        rei = range_ei(r0, 0, r1, last_len, false);
     wrap_note_edit(st, &rei);
     after_edit(st, r0, 0);
     notify_doc_changed(st, &rei);
 }
 
 /* ── undo / redo ───────────────────────────────────────────────────── */
+
+/* Add one undo/redo step's byte delta to the group total; false when the
+ * step is not a same-row in-place edit with a known length. */
+static bool acc_step_delta(const BrdEditInfo *ei, uint32_t *old_len,
+                           uint32_t *new_len)
+{
+    if (ei->is_range || ei->is_series || ei->is_line_prefix
+        || ei->delta_rows != 0 || ei->delta_cols == 0)
+        return false;
+    if (ei->delta_cols < 0) *old_len += (uint32_t)(-ei->delta_cols);
+    else                    *new_len += (uint32_t)ei->delta_cols;
+    return true;
+}
 
 static void undo_redo(EditState *st, bool redo)
 {
@@ -543,16 +603,20 @@ static void undo_redo(EditState *st, bool redo)
     BrdGroupRange range;
     memset(&range, 0, sizeof(range));
     BrdOpSelSnap snap = {0};   /* surviving value = the completing op's */
+    uint32_t acc_old = 0, acc_new = 0;
+    bool acc_ok = true;
     if (!step(doc, &ei, &nr, &nc, &more, &range, &snap)) {
         win_log(WIN_LOG_ERROR, "%s: step failed", redo ? "redo" : "undo");
         return;
     }
+    acc_ok = acc_step_delta(&ei, &acc_old, &acc_new) && acc_ok;
     while (more) {
         if (!step(doc, &ei, &nr, &nc, &more, &range, &snap)) {
             win_log(WIN_LOG_ERROR, "%s: group stopped on a failed step",
                     redo ? "redo" : "undo");
             break;
         }
+        acc_ok = acc_step_delta(&ei, &acc_old, &acc_new) && acc_ok;
     }
     brd_doc_undo_seal(doc);
 
@@ -560,10 +624,17 @@ static void undo_redo(EditState *st, bool redo)
      * may point into the history payload, and restore/finish can touch
      * the pool. One notification for the whole group; undo runs the
      * group's store direction backwards, redo runs it forwards. */
-    BrdEditInfo note = range.has_range
-        ? range_ei(range.row0, range.col0, range.row1, range.col1,
-                   redo ? range.is_insert : !range.is_insert)
-        : ei;
+    BrdEditInfo note;
+    if (range.has_range) {
+        note = (acc_ok && range.row0 == range.row1)
+            ? range_ei_len(range.row0, range.col0, range.row1, range.col1,
+                           redo ? range.is_insert : !range.is_insert,
+                           acc_old, acc_new)
+            : range_ei(range.row0, range.col0, range.row1, range.col1,
+                       redo ? range.is_insert : !range.is_insert);
+    } else {
+        note = ei;
+    }
     wrap_note_edit(st, &note);
     notify_doc_changed(st, &note);
 
@@ -1052,9 +1123,10 @@ static void cmd_paste(EditState *st)
     else         sr0 = row, sc0 = col, sr1 = row, sc1 = col;
 
     BrdEditInfo ei;
+    BrdEditInfo del_ei = {0};
     int nr, nc;
     brd_doc_begin_group_range(doc, sr0, sc0, sr1, sc1, true, &pre);
-    if (had_sel) delete_selection_ops(st);
+    if (had_sel) delete_selection_ops(st, &del_ei);
     row = v->caret_row;
     col = v->caret_col;
     nr = row;
@@ -1089,18 +1161,22 @@ static void cmd_paste(EditState *st)
 
     free(seg);
     free(bytes);
+    BrdEditInfo rdel = {0};
     if (had_sel) {
-        BrdEditInfo rdel = range_ei(sr0, sc0, sr1, sc1, false);
+        rdel = range_delete_ei(sr0, sc0, sr1, sc1, &del_ei);
         wrap_note_edit(st, &rdel);
     }
+    BrdEditInfo rins = {0};
     if (inserted) {
-        BrdEditInfo rins = range_ei(row, col, nr, nc, true);
+        uint32_t new_len = 0;
+        rins = range_insert_bytes(&ei, &new_len)
+            ? range_ei_len(row, col, nr, nc, true, 0, new_len)
+            : range_ei(row, col, nr, nc, true);
         wrap_note_edit(st, &rins);
     }
     after_edit(st, nr, nc);
-    if (had_sel) notify_range_changed(st, sr0, sc0, sr1, sc1, false);
-    if (inserted)
-        notify_range_changed(st, row, col, nr, nc, true);
+    if (had_sel) notify_doc_changed(st, &rdel);
+    if (inserted) notify_doc_changed(st, &rins);
 }
 
 /* ── movement ──────────────────────────────────────────────────────── */
@@ -2007,12 +2083,11 @@ bool win_edit_replace_one(HWND hwnd, const uint8_t *pattern, uint32_t len,
         win_log(WIN_LOG_ERROR, "replace: edit failed");
         if (del_ok) {
             /* the delete landed, the insert did not: report what changed */
-            BrdEditInfo rei = range_ei(hit.row, (int)hit.col, hit.row,
-                                       (int)(hit.col + hit.len), false);
+            BrdEditInfo rei = range_delete_ei(hit.row, (int)hit.col, hit.row,
+                                              (int)(hit.col + hit.len), &dei);
             wrap_note_edit(st, &rei);
             after_edit(st, hit.row, (int)hit.col);
-            notify_range_changed(st, hit.row, (int)hit.col, hit.row,
-                                 (int)(hit.col + hit.len), false);
+            notify_doc_changed(st, &rei);
         }
         st->find_hit_valid = false;
         return false;
@@ -2025,8 +2100,10 @@ bool win_edit_replace_one(HWND hwnd, const uint8_t *pattern, uint32_t len,
     };
     wrap_note_edit(st, &nei);
     after_edit(st, nr, nc);
-    notify_range_changed(st, hit.row, (int)hit.col, hit.row,
-                         (int)(hit.col + hit.len), true);
+    BrdEditInfo rnet = range_ei_len(hit.row, (int)hit.col, hit.row,
+                                    (int)(hit.col + hit.len), true,
+                                    hit.len, (uint32_t)inserted);
+    notify_doc_changed(st, &rnet);
     st->find_hit_valid = false;
     win_log(WIN_LOG_INFO, "replace: r:%d c:%u len %u -> %d byte(s) "
             "(pane %d)", hit.row, hit.col, hit.len, inserted,

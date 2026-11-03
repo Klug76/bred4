@@ -1207,10 +1207,10 @@ bool brd_wrap_byte_cell(BrdWrap *w, BrdDoc *doc, int line, uint32_t byte,
 
     BrdLineBytes lb = brd_doc_line_bytes(doc, line);
     if (!lb.ptr) return false;
-    if (byte >= lb.len) {
-        *out_cell = brd_grid_line_cells(doc, line);
-        return true;
-    }
+    /* the end of the line is just the end of the last row: walking that
+     * row keeps the resolve bounded instead of a whole-line cell count
+     * (stale on >64K lines after an unresolved tab edit) */
+    if (byte > lb.len) byte = lb.len;
 
     uint32_t k    = point_of_byte(br, byte);
     uint32_t off  = br->pts[k].byte;

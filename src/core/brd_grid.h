@@ -140,6 +140,13 @@ void brd_grid_forget_cell(BrdDoc *doc, int row);
  * resolving to columns outside the current map window. */
 uint32_t brd_grid_cell_of_col(BrdDoc *doc, int row, uint32_t col);
 
+/* Same resolve with a cluster budget: false when the walk would be
+ * longer than max_clusters, and never falls back to a whole-line walk.
+ * Callers on mega lines degrade to stale cells instead of an O(line)
+ * scan. */
+bool brd_grid_cell_of_col_bounded(BrdDoc *doc, int row, uint32_t col,
+                                  uint32_t max_clusters, uint32_t *out_cell);
+
 /* Recompute doc->max_cells from all lines. O(file); call after load. */
 void brd_grid_recompute_max_cells(BrdDoc *doc);
 

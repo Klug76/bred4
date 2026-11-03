@@ -456,26 +456,36 @@ void brd_grid_note_edit(BrdDoc *doc, int row, uint32_t edit_byte,
     d->whole  = false;
 }
 
-uint32_t brd_grid_cell_of_col(BrdDoc *doc, int row, uint32_t col)
+static bool cell_of_col_impl(BrdDoc *doc, int row, uint32_t col,
+                             uint32_t budget, uint32_t *out_cell)
 {
     /* exact cell coordinate of a byte column for cols outside a
      * windowed map: walk clusters from the nearest landmark at or
      * before col, bounded by the mark spacing; milestones passed on
      * the way are recorded so repeated lookups get cheaper. A col
      * inside a cluster resolves to that cluster's start cell (same
-     * contract as the in-slice col_to_x). */
+     * contract as the in-slice col_to_x). With a finite `budget` the
+     * walk gives up after that many clusters and the whole-line
+     * fallback is refused: callers on mega lines then leave the cell
+     * scalar stale instead of walking the line from byte 0. */
     g_walk.cell_of_col_calls++;
-    if (col == 0) return 0;
+    *out_cell = 0;
+    if (col == 0) return true;
     BrdLine *line = brd_doc_line(doc, row);
-    if (!line) return 0;
+    if (!line) return true;
     BrdLineBytes lb = brd_doc_line_bytes(doc, row);
     BrdDeriv *d = line->deriv;
     if (!d && lb.ptr && lb.len > BRD_GRID_LINE_LIMIT)
         d = deriv_memo(doc, line, lb.len);
 
     if (!lb.ptr || col >= lb.len) {
-        if (d && d->ck_valid && d->ck_byte == lb.len) return d->ck_cell;
-        return brd_grid_line_cells(doc, row);
+        if (d && d->ck_valid && d->ck_byte == lb.len) {
+            *out_cell = d->ck_cell;
+            return true;
+        }
+        if (budget != UINT32_MAX) return false;   /* no whole-line walk */
+        *out_cell = brd_grid_line_cells(doc, row);
+        return true;
     }
 
     /* landmarks live at their content version; a map that skipped an
@@ -504,6 +514,11 @@ uint32_t brd_grid_cell_of_col(BrdDoc *doc, int row, uint32_t col)
 
     uint32_t off = byte;
     bool from_zero = off == 0;
+    /* no usable landmark and a far column: a cold walk on a mega line is
+     * exactly the cost the finite budget exists to avoid */
+    if (budget != UINT32_MAX && from_zero && col > BRD_GRID_MARK_CELLS)
+        return false;
+    uint32_t walked = 0;
     for (;;) {
         if (off >= col) break;
         BrdCluster c;
@@ -511,6 +526,7 @@ uint32_t brd_grid_cell_of_col(BrdDoc *doc, int row, uint32_t col)
             break;
         g_walk.cell_of_col_clusters++;
         if (from_zero) g_walk.cell_of_col_clusters_cold++;
+        if (++walked > budget) return false;
         uint32_t step_byte = off;
         uint32_t step_cell = cell;
         off += c.byte_len;
@@ -522,7 +538,8 @@ uint32_t brd_grid_cell_of_col(BrdDoc *doc, int row, uint32_t col)
                 d->ck_cell  = step_cell;
                 d->ck_valid = true;
             }
-            return step_cell;
+            *out_cell = step_cell;
+            return true;
         }
     }
     if (d) {
@@ -530,7 +547,21 @@ uint32_t brd_grid_cell_of_col(BrdDoc *doc, int row, uint32_t col)
         d->ck_cell  = cell;
         d->ck_valid = true;
     }
+    *out_cell = cell;
+    return true;
+}
+
+uint32_t brd_grid_cell_of_col(BrdDoc *doc, int row, uint32_t col)
+{
+    uint32_t cell = 0;
+    (void)cell_of_col_impl(doc, row, col, UINT32_MAX, &cell);
     return cell;
+}
+
+bool brd_grid_cell_of_col_bounded(BrdDoc *doc, int row, uint32_t col,
+                                  uint32_t max_clusters, uint32_t *out_cell)
+{
+    return cell_of_col_impl(doc, row, col, max_clusters, out_cell);
 }
 
 void brd_grid_recompute_max_cells(BrdDoc *doc)

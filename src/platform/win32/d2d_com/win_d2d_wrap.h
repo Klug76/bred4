@@ -79,7 +79,8 @@ void             brd_dw_render_params_release(BrdRenderParams *rp);
 /* ── text format ─────────────────────────────────────────────────────── */
 
 /* size_px is PHYSICAL pixels (the target runs identity 96 DPI).
- * The format comes preconfigured: NO_WRAP and IncrementalTabStop(0). */
+ * The format comes preconfigured: NO_WRAP; the incremental tab stop is
+ * left at DWrite's default (tabs are laid out by the cell map). */
 HRESULT brd_dw_create_text_format(BrdDWFactory *f, const WCHAR *family,
                                  float size_px, BrdTextFormat **out);
 void    brd_dw_text_format_release(BrdTextFormat *fmt);

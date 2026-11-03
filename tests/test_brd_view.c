@@ -213,11 +213,43 @@ UTEST(BrdView, ApplyEditRangeDeleteSingleLine)
     ASSERT_EQ((int64_t)4, v.caret_row);
 }
 
+/* Real byte lengths in range_* must never leak into the caret
+ * arithmetic: brd_view reads only the delta_cols sign, so a zero-row
+ * range with known lengths applies exactly like the sign-only record. */
+UTEST(BrdView, ApplyEditRangeWithKnownLengths)
+{
+    static const BrdEditInfo del = { .row = 3, .col = 10, .delta_rows = 0,
+                                     .delta_cols = -1, .split_col = 15,
+                                     .is_range = true,
+                                     .range_len_known = true,
+                                     .range_old_len = 5,
+                                     .range_new_len = 0 };
+    static const BrdEditInfo ins = { .row = 3, .col = 10, .delta_rows = 0,
+                                     .delta_cols = 1, .split_col = 15,
+                                     .is_range = true,
+                                     .range_len_known = true,
+                                     .range_old_len = 0,
+                                     .range_new_len = 5 };
+
+    BrdView v;
+    memset(&v, 0, sizeof v);
+    v.caret_row = 3; v.caret_col = 20;
+    brd_view_apply_edit(&v, &del);
+    ASSERT_EQ((int64_t)3, v.caret_row); ASSERT_EQ((int64_t)15, v.caret_col);
+
+    v.caret_row = 3; v.caret_col = 12;
+    brd_view_apply_edit(&v, &del);
+    ASSERT_EQ((int64_t)3, v.caret_row); ASSERT_EQ((int64_t)10, v.caret_col);
+
+    v.caret_row = 3; v.caret_col = 20;
+    brd_view_apply_edit(&v, &ins);
+    ASSERT_EQ((int64_t)3, v.caret_row); ASSERT_EQ((int64_t)25, v.caret_col);
+}
+
 UTEST(BrdView, ApplyEditRangeInsert)
 {
     static const BrdEditInfo ei = { .row = 2, .col = 10, .delta_rows = 3,
                                     .split_col = 7, .is_range = true };
-
     BrdView v;
     memset(&v, 0, sizeof v);
 

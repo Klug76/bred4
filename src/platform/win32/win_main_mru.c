@@ -19,14 +19,58 @@ static bool mru_current_view(BrdView *out)
     return out->doc == g_session.doc;
 }
 
+static void mru_source_anchor(const BrdView *v, uint64_t *src_off,
+                              uint64_t *line_off, bool *at_eol,
+                              uint8_t *affinity)
+{
+    *src_off = UINT64_MAX;
+    *line_off = 0;
+    *at_eol = false;
+    *affinity = 0;
+    if (!v || !v->doc || !v->doc->file || v->caret_col < 0) return;
+
+    int row = v->caret_row;
+    if (row < 0) row = 0;
+    if (row >= v->doc->line_count) row = v->doc->line_count - 1;
+    uint32_t col = (uint32_t)v->caret_col;
+    uint32_t len = brd_doc_line_len(v->doc, row);
+    if (col > len) col = len;
+
+    BrdSaveOpts o = {
+        .encoding     = g_session.meta.encoding,
+        .eol_override = g_session.meta.eol_policy,
+        .bom          = g_session.meta.bom,
+    };
+    BrdSourceOffsets so;
+    if (!brd_doc_source_offsets(v->doc, &o, row, col, &so)) return;
+    *src_off = (uint64_t)so.caret;
+    *line_off = (uint64_t)so.line;
+    *at_eol = (col == len);
+    *affinity = v->caret_affinity == BRD_WRAP_AFFINITY_END
+        ? BRD_WRAP_AFFINITY_END : BRD_WRAP_AFFINITY_START;
+}
+
 void mru_capture_view(void)
 {
     if (!g_session.meta.path[0] || !g_session.doc) return;
     BrdView v;
     if (!mru_current_view(&v)) return;
+    uint64_t src_off, line_off;
+    bool at_eol;
+    uint8_t affinity;
+    mru_source_anchor(&v, &src_off, &line_off, &at_eol, &affinity);
     mru_ensure_loaded();
-    if (win_mru_capture_entry(&g_mru, g_session.meta.path, &v,
-                              win_session_mru_encoding(&g_session)))
+    bool ok = win_mru_capture_entry(&g_mru, g_session.meta.path, &v,
+                                    win_session_mru_encoding(&g_session),
+                                    src_off, line_off, at_eol, affinity);
+    win_log(WIN_LOG_INFO,
+            "mru: capture %ls enc %d source=%d src=%llu line=%llu eol=%d "
+            "aff=%d caret=%d:%d ok=%d",
+            g_session.meta.path, win_session_mru_encoding(&g_session),
+            src_off != UINT64_MAX, (unsigned long long)src_off,
+            (unsigned long long)line_off, (int)at_eol, (int)affinity,
+            v.caret_row, v.caret_col, ok);
+    if (ok)
         win_mru_save(&g_mru);
 }
 
@@ -36,8 +80,23 @@ void mru_touch_current(void)
     mru_ensure_loaded();
     BrdView v;
     bool has_view = mru_current_view(&v);
-    if (!win_mru_touch(&g_mru, g_session.meta.path, has_view ? &v : NULL,
-                       win_session_mru_encoding(&g_session)))
+    uint64_t src_off = UINT64_MAX, line_off = 0;
+    bool at_eol = false;
+    uint8_t affinity = 0;
+    if (has_view)
+        mru_source_anchor(&v, &src_off, &line_off, &at_eol, &affinity);
+    bool ok = win_mru_touch(&g_mru, g_session.meta.path,
+                            has_view ? &v : NULL,
+                            win_session_mru_encoding(&g_session),
+                            src_off, line_off, at_eol, affinity);
+    win_log(WIN_LOG_INFO,
+            "mru: touch %ls enc %d view=%d source=%d src=%llu line=%llu "
+            "eol=%d aff=%d caret=%d:%d ok=%d",
+            g_session.meta.path, win_session_mru_encoding(&g_session),
+            has_view, src_off != UINT64_MAX, (unsigned long long)src_off,
+            (unsigned long long)line_off, (int)at_eol, (int)affinity,
+            has_view ? v.caret_row : -1, has_view ? v.caret_col : -1, ok);
+    if (!ok)
         return;
     win_mru_save(&g_mru);
 }
@@ -114,12 +173,30 @@ void mru_open_entry(size_t idx)
         v.doc        = g_session.doc;
         v.caret_row  = e.caret_row;
         v.caret_col  = e.caret_col;
-        v.caret_cell = e.caret_cell;
+        v.caret_affinity = e.src_affinity == BRD_WRAP_AFFINITY_END
+            ? BRD_WRAP_AFFINITY_END : BRD_WRAP_AFFINITY_START;
         v.h_scroll   = e.h_scroll;
         v.v_scroll   = e.v_scroll;
         HWND pane = g_active_pane ? g_active_pane : g_panes[0];
         if (pane && g_session.doc) {
-            win_edit_restore_view_at_cell(pane, &v, e.caret_cell);
+            if (e.src_off != UINT64_MAX)
+                win_edit_restore_view_at_source(pane, &v, (size_t)e.src_off,
+                                                (size_t)e.src_line_off,
+                                                e.src_at_eol,
+                                                e.src_affinity);
+            else
+                win_edit_restore_view(pane, &v);
+            BrdView after;
+            win_edit_get_view(pane, &after);
+            win_log(WIN_LOG_INFO,
+                    "mru: open %ls enc %d source=%d src=%llu line=%llu "
+                    "eol=%d aff=%d entry=%d:%d -> %d:%d",
+                    path, open_enc, e.src_off != UINT64_MAX,
+                    (unsigned long long)e.src_off,
+                    (unsigned long long)e.src_line_off,
+                    (int)e.src_at_eol, (int)e.src_affinity,
+                    e.caret_row, e.caret_col,
+                    after.caret_row, after.caret_col);
             SendMessageW(g_main, BRED4WM_CARET, (WPARAM)pane, 0);
         }
     }

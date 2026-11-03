@@ -105,6 +105,17 @@ typedef struct {
     int      wrap_anchor_line;
     uint32_t wrap_anchor_row;
     int32_t  wrap_anchor_vrow;          /* v_scroll currently showing it   */
+    /* Reload As raw anchor: the requested file offsets survive a chain of
+     * re-decodes while the caret stays where the last restore put it. */
+    bool     reload_src_valid;
+    size_t   reload_src_off;
+    size_t   reload_src_line_off;
+    bool     reload_src_at_eol;
+    uint8_t  reload_src_affinity;
+    uint32_t reload_src_doc_id;
+    uint32_t reload_src_version;
+    int32_t  reload_src_row;
+    int32_t  reload_src_col;
     DWORD   last_dblclk;
     /* find (M7): per-pane current match and its cached counter. The
      * pattern, options and history are frame-owned and shared by the

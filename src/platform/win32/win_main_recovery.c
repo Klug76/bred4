@@ -63,6 +63,13 @@ void apply_pending_view(void)
     if (!g_active_pane) return;
     win_edit_restore_view_at_cell(g_active_pane, &g_pending_view,
                                   g_pending_view.caret_cell);
+    BrdView after;
+    win_edit_get_view(g_active_pane, &after);
+    win_log(WIN_LOG_INFO,
+            "recovery: view stored %d:%d cell=%d aff=%d -> %d:%d aff=%d",
+            g_pending_view.caret_row, g_pending_view.caret_col,
+            (int)g_pending_view.caret_cell, (int)g_pending_view.caret_affinity,
+            after.caret_row, after.caret_col, (int)after.caret_affinity);
     SendMessageW(g_main, BRED4WM_CARET, (WPARAM)g_active_pane, 0);
 }
 
@@ -107,6 +114,7 @@ bool recovery_install(const WCHAR *claim, bool use_placement,
     g_pending_view.caret_row  = info.caret_row;
     g_pending_view.caret_col  = info.caret_col;
     g_pending_view.caret_cell = info.caret_cell;
+    g_pending_view.caret_affinity = info.caret_affinity;
     g_pending_view.h_scroll   = info.h_scroll;
     g_pending_view.v_scroll   = info.v_scroll;
     g_has_pending_view = true;
@@ -163,6 +171,7 @@ void recovery_write_if_dirty(void)
         info.caret_row  = v.caret_row;
         info.caret_col  = v.caret_col;
         info.caret_cell = v.caret_cell;
+        info.caret_affinity = v.caret_affinity;
         info.h_scroll   = v.h_scroll;
         info.v_scroll   = v.v_scroll;
     }

@@ -2315,6 +2315,36 @@ UTEST(render, sample_minified_wrap_frames)
     }
     printf("sample_minified wrap row-end caret frames worst: %.2f ms\n", worst_caret);
 
+    /* range edit near the end of the mega line: the layout realigns in
+     * place from the real byte lengths (the platform's precise range
+     * note) — frames after it stay on cached breaks */
+    uint32_t edit_byte = (uint32_t)(brd_doc_line_len(doc, 0) - 900);
+    uint32_t edit_old = 500;
+    BrdEditInfo ei;
+    ASSERT_TRUE(brd_doc_delete_range(doc, 0, edit_byte,
+                                     0, edit_byte + edit_old, &ei));
+    uint32_t edit_cell = 0;
+    ASSERT_TRUE(brd_wrap_byte_cell(w, doc, 0, edit_byte, &edit_cell));
+    brd_wrap_line_edited(w, doc, 0, edit_cell, edit_byte, edit_old, 0);
+
+    int64_t total2 = (int64_t)brd_wrap_total_rows(w);
+    BrdView eview = view;
+    eview.v_scroll = (int32_t)(total2 > 30 ? total2 - 30 : 0);
+    double edit_ms[6];
+    for (int i = 0; i < 6; i++) {
+        QueryPerformanceCounter(&t0);
+        g_vt->draw(g_ren, g_wnd, &eview);
+        QueryPerformanceCounter(&t1);
+        edit_ms[i] = (double)(t1.QuadPart - t0.QuadPart) * 1000.0
+                   / (double)qpf.QuadPart;
+        printf("sample_minified wrap range-edit frame %d: %.2f ms\n", i, edit_ms[i]);
+        ASSERT_EQ(0u, g_vt->debug_slice_overflows(g_ren));
+    }
+    printf("sample_minified wrap range-edit frames median: %.2f ms\n",
+           frames_median(edit_ms, sizeof(edit_ms) / sizeof(edit_ms[0])));
+    ASSERT_TRUE(frames_median(edit_ms, sizeof(edit_ms) / sizeof(edit_ms[0]))
+                < 100.0);
+
     brd_wrap_destroy(w);
     brd_doc_close(doc);
     brd_file_close(file);

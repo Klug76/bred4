@@ -97,5 +97,18 @@ BrdEncoding brd_file_detect_bom(const uint8_t *raw, size_t len,
 size_t brd_file_slice_complete_len(BrdEncoding enc, const uint8_t *raw,
                                    size_t len);
 
+/* Raw byte offset -> internal point. The offset is absolute in the file
+ * (BOM included); a mid-unit offset resolves to the start of the decoded
+ * unit containing it. An offset inside a line terminator maps to the end
+ * of that line; an offset past the body clamps to the last line end. */
+bool brd_file_source_point(const BrdFile *f, size_t src_off,
+                           int *out_line, uint32_t *out_col,
+                           bool *out_at_content_end);
+
+/* Raw offset -> the line whose content starts at or after it: an offset
+ * inside a line terminator advances to the next line. */
+bool brd_file_source_line_start(const BrdFile *f, size_t src_off,
+                                int *out_line);
+
 /* Supported encodings in a stable UI order (UTF-8 first). */
 void brd_enc_list(const BrdEncoding **list, size_t *count);

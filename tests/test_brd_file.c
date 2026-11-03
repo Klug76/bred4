@@ -458,4 +458,55 @@ UTEST(file, Utf16BinaryProbe)
     brd_file_close(f);
 }
 
+UTEST(file, SourcePointBomEol)
+{
+    /* UTF-16 LE BOM; the body is A, LF, B */
+    const uint8_t raw[] = { 0xFF, 0xFE, 0x41, 0x00, 0x0A, 0x00, 0x42, 0x00 };
+    BrdFile *f = make_file_n(raw, sizeof raw);
+    ASSERT_TRUE(f != NULL);
+
+    int line = -1;
+    uint32_t col = 99;
+    bool end = true;
+    ASSERT_TRUE(brd_file_source_point(f, 0, &line, &col, &end));
+    ASSERT_EQ(0, line); ASSERT_EQ(0u, col);     /* BOM prefix */
+    ASSERT_TRUE(brd_file_source_point(f, 2, &line, &col, &end));
+    ASSERT_EQ(0, line); ASSERT_EQ(0u, col); ASSERT_FALSE(end);
+    ASSERT_TRUE(brd_file_source_point(f, 4, &line, &col, &end));
+    ASSERT_EQ(0, line); ASSERT_EQ(1u, col); ASSERT_TRUE(end);   /* LF start */
+    ASSERT_TRUE(brd_file_source_point(f, 5, &line, &col, &end));
+    ASSERT_EQ(0, line); ASSERT_EQ(1u, col); ASSERT_TRUE(end);   /* second byte */
+    ASSERT_TRUE(brd_file_source_point(f, 6, &line, &col, &end));
+    ASSERT_EQ(1, line); ASSERT_EQ(0u, col); ASSERT_FALSE(end);
+    ASSERT_TRUE(brd_file_source_point(f, 8, &line, &col, &end));
+    ASSERT_EQ(1, line); ASSERT_EQ(1u, col); ASSERT_TRUE(end);   /* body end */
+    brd_file_close(f);
+}
+
+UTEST(file, SourceLineStartEmptyLine)
+{
+    const uint8_t empty_last[] = "a\n";
+    BrdFile *f = make_file_n(empty_last, sizeof empty_last - 1);
+    ASSERT_TRUE(f != NULL);
+    int line = -1;
+    ASSERT_TRUE(brd_file_source_line_start(f, 2, &line));
+    ASSERT_EQ(1, line);                         /* the trailing empty line */
+    uint32_t col = 99;
+    bool end = false;
+    ASSERT_TRUE(brd_file_source_point(f, 2, &line, &col, &end));
+    ASSERT_EQ(1, line); ASSERT_EQ(0u, col); ASSERT_TRUE(end);
+    brd_file_close(f);
+
+    const uint8_t crlf[] = "a\r\nb";
+    f = make_file_n(crlf, sizeof crlf - 1);
+    ASSERT_TRUE(f != NULL);
+    ASSERT_TRUE(brd_file_source_line_start(f, 1, &line));
+    ASSERT_EQ(0, line);                         /* CR starts the EOL */
+    ASSERT_TRUE(brd_file_source_line_start(f, 2, &line));
+    ASSERT_EQ(1, line);                         /* LF inside the gap */
+    ASSERT_TRUE(brd_file_source_line_start(f, 3, &line));
+    ASSERT_EQ(1, line);                         /* next content byte */
+    brd_file_close(f);
+}
+
 UTEST_MAIN()
