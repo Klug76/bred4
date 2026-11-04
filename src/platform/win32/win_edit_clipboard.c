@@ -159,6 +159,13 @@ uint8_t *win_edit_fake_clipboard_copy(uint32_t *out_len)
     return copy;
 }
 
+bool win_edit_can_paste(HWND edit)
+{
+    (void)edit;
+    if (g_clip_fake) return g_clip_fake_len > 0;
+    return IsClipboardFormatAvailable(CF_UNICODETEXT) != FALSE;
+}
+
 /* Copies the stream selection to the clipboard. True when the text really
  * reached the buffer (or there was nothing to copy), so a cut can delete
  * the selection only after the copy succeeded. */

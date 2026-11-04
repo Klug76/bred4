@@ -446,7 +446,7 @@ static void layout_controls(int w, int h)
     const int cnt  = find_scale(120);
     const int tog1 = find_scale(30);
     const int tog2 = find_scale(30);
-    const int tog3 = find_scale(48);
+    const int tog3 = find_scale(30);
     const int nav  = find_scale(28);
 
     int y = pad;
@@ -880,7 +880,7 @@ bool win_find_init(HWND parent, HINSTANCE inst)
                                 WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX
                                     | BS_PUSHLIKE | BS_NOTIFY,
                                 FC_WORD);
-    F.btn_wrap   = make_control(L"BUTTON", L"Wrap",
+    F.btn_wrap   = make_control(L"BUTTON", L"\u21BB",
                                 WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX
                                     | BS_PUSHLIKE | BS_NOTIFY,
                                 FC_WRAP);

@@ -34,7 +34,8 @@ bred4/
                           # перечисление совпадений), brd_fold_table (генерируемая
                           # CaseFolding C+S), text grid/layout
     platform/win32/       # win_main (контроллер) + win_main_save/menu/mru/recovery
-                          #   + win_main_layout + win_main_internal.h; win_session
+                          #   + win_main_layout + win_toolbar + win_main_internal.h;
+                          # win_session
                           # (владелец документа), win_edit_ctl/input/edit/view
                           # + win_edit_clipboard/win_edit_move + win_edit_internal.h
                           # (панель), win_find (виджет поиска/замены), win_file_io,
@@ -42,7 +43,8 @@ bred4/
                           # render/ (vtable + win_edit_renderer_types.h +
                           # d2d-реализация + glyph-policy),
                           # d2d_com/ (win_d2d_wrap.cpp — единственный C++ файл),
-                          # меню/тулбар/статусбар/диалоги
+                          # меню/тулбар/статусбар/диалоги (меню и контекстное
+                          # меню собираются кодом, тулбар — win_toolbar.c)
   tests/                  # utest.h (sheredom) + ubench.h; posix_vmem.c для запуска ядра нативно
   assets/                 # sample_minified.js (2.3 МБ, одна строка), emoji/CJK/RI-файлы, ascii-таблицы
 ```
@@ -292,6 +294,7 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
   `Bred4MainWnd`; edit-панель — дочерний HWND-класс `Bred4EditCtrl` (состояние в `GWLP_USERDATA`, аллокация в `WM_NCCREATE`, освобождение в `WM_NCDESTROY`).
 - Split: панели разделяют один `BrdDoc`, у каждой свой `EditorView` (в v1 — фиксированный split как в прототипе, перетаскиваемый разделитель — в полировке). Синхронизация: `WM_APP_DOC_CHANGED` **только через SendMessage** (lParam — указатель на стек; PostMessage = use-after-free), корректировка курсора соседней панели: однострочный дельта-режим, split/merge ±1 строка, range-режим произвольной формы.
 - DPI: PerMonitorV2-манифест; `WM_DPICHANGED` приходит только top-level — пересылается панелям приватным сообщением. На Win7 — системный DPI, зум ручной. Все DIP-величины предмасштабируются (см. §6).
+- Тулбар: comctl32 `TOOLBARCLASSNAME`; иконки `res/tools24.bmp` (24px, bred3), кнопка 32×32 при 96 dpi. При смене DPI тулбар пересобирается, иконки масштабируются `StretchBlt` (nearest-neighbour, чтобы фон-цвет-ключ `COLOR_BTNFACE` оставался точным). Кнопки без текста (`iString = -1`), тултипы приходят через `TBN_GETINFOTIP`. Кнопка Open — `TBSTYLE_DROPDOWN`: иконка открывает диалог, стрелка — MRU-меню. Состояние кнопок событийное (`BRED4WM_CARET`/`DOC_CHANGED`/`PANE_FOCUSED`/`SET_WRAP`), Paste обновляется по `WM_CLIPBOARDUPDATE`; повторные обновления гасит кэш битовой маски.
 
 ## 10. Каретка и селекция
 

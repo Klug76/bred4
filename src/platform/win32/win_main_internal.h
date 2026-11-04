@@ -28,7 +28,6 @@
 
 #define MAIN_WND_CLASS   L"Bred4MainWnd"
 #define DOC_MARKER_CLASS L"Bred4DocPath"
-#define IDM_ASSET_FIRST  100
 #define IDM_FILE_FIRST   200
 #define APP_VERSION      L"0.1"
 
@@ -59,11 +58,15 @@ typedef enum {
     IDM_SEARCH_FIND_PREV,
     IDM_VIEW_WRAP = 500,
     IDM_VIEW_INVIS,
+    IDM_VIEW_SPLIT,
+    IDM_EDIT_UNDO = 600,
+    IDM_EDIT_REDO,
+    IDM_EDIT_CUT,
+    IDM_EDIT_COPY,
+    IDM_EDIT_PASTE,
+    IDM_EDIT_DELETE,
+    IDM_EDIT_SELECT_ALL,
 } WinMainCmd;
-
-#ifndef BRED4_ASSETS_DIR
-#define BRED4_ASSETS_DIR L"assets"
-#endif
 
 /* Options are compiled in until a settings UI exists (see PLAN backlog). */
 typedef struct {
@@ -84,11 +87,15 @@ extern FloPool *g_pool;
 FloPool *win_pool_create(void);
 void     win_pool_replace(FloPool *new_pool);
 extern WinSession g_session;
-extern WCHAR **g_asset_paths;
 
 void win_main_layout(void);
 void win_main_toast_relayout(void);
-extern int g_asset_count;
+HWND win_toolbar_create(HWND parent, HINSTANCE inst, UINT dpi);
+void win_toolbar_set_dpi(UINT dpi);
+void win_toolbar_update_state(void);
+void win_toolbar_refresh_clipboard(void);
+void win_toolbar_tip(int cmd, WCHAR *out, int cap);
+void win_toolbar_destroy(void);
 extern HACCEL g_accel;
 extern WinOptions g_opt;
 extern int g_dlg_depth;
@@ -98,6 +105,7 @@ extern HMENU g_recent_menu;
 extern HMENU g_file_menu;
 extern HMENU g_search_menu;
 extern HMENU g_view_menu;
+extern HMENU g_edit_menu;
 extern size_t g_mru_cmd_entry[BRD_MRU_CAP];
 extern size_t g_mru_cmd_count;
 extern WCHAR g_recovery_file[MAX_PATH];
@@ -140,12 +148,15 @@ bool save_as_flow(void);
 void reload_as_flow(int enc);
 void build_menus(HINSTANCE inst);
 void file_menu_update_state(void);
+void edit_menu_update_state(void);
 void view_menu_update_state(void);
+void win_edit_context_menu_show(HWND pane, POINT pt);
 void update_status_doc(void);
 void mru_ensure_loaded(void);
 void mru_capture_view(void);
 void mru_touch_current(void);
-void mru_fill_menu(void);
+void mru_fill_menu(HMENU menu);
+void mru_show_dropdown(const NMTOOLBARW *nmtb);
 void mru_open_entry(size_t idx);
 void activate_disk_check(void);
 void recovery_toast(int restored, bool primary_restored, bool child);

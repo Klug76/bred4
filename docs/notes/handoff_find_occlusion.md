@@ -74,7 +74,7 @@ wrap и раскладка панелей не меняются.
 
 - `win_find.c`: оверлей, релэйаут open/close/pane switch/DPI, `F.pane`,
   `win_edit_set_find_open`, история/опции settings.ini v4, TaskDialog замены,
-  кнопка × (закрытие), loop (Wrap) включён по умолчанию, Ctrl+F всегда
+  кнопка × (закрытие), loop (↻) включён по умолчанию, Ctrl+F всегда
   открывает строку замены свёрнутой, Ctrl+H — раскрытой (состояние не
   персистится), `F.corner` + `find_avoid_occlusion`, `WS_EX_LAYERED` +
   alpha 75% без фокуса (`find_update_alpha`; кнопки несут `BS_NOTIFY`,

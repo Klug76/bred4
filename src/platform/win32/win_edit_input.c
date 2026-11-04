@@ -341,6 +341,69 @@ static int row_from_cursor(EditState *st, int y)
     return r;
 }
 
+static bool point_in_selection(EditState *st, int row, int col, int x)
+{
+    const BrdView *v = &st->view;
+    if (!v->has_selection) return false;
+    if (v->sel_mode == BRD_SEL_BLOCK) {
+        int32_t cell = (int32_t)cell_of_client_x(st, (float)x);
+        return row >= v->blk_r0 && row <= v->blk_r1
+            && cell >= v->blk_c0 && cell <= v->blk_c1;
+    }
+    if (v->sel_mode != BRD_SEL_STREAM) return false;
+    return brd_view_point_le(v->sel_row0, v->sel_col0, row, col)
+        && brd_view_point_le(row, col, v->sel_row1, v->sel_col1);
+}
+
+/* Caret rectangle in client pixels, for the keyboard context menu. */
+static bool caret_client_rect(EditState *st, RECT *out)
+{
+    BrdView *v = &st->view;
+    if (!v->doc) return false;
+    float cw, lh, pl, pt, pr;
+    get_geo(st, &cw, &lh, &pl, &pt, &pr);
+    if (cw <= 0.0f || lh <= 0.0f) return false;
+
+    float x, y;
+    if (wrap_on(st)) {
+        uint64_t vr = wrap_caret_visual(st);
+        int32_t cell = (int32_t)wrap_caret_cell(st);
+        BrdWrapRow wr;
+        if (!brd_wrap_visual_to_row(v->wrap_state, v->doc, (int64_t)vr,
+                                    &wr))
+            return false;
+        x = pl + (float)(cell - (int32_t)wr.start_cell - v->h_scroll) * cw;
+        y = pt + (float)((int64_t)vr - v->v_scroll) * lh;
+    } else {
+        int32_t cell = edit_cell_of_col(st, v->caret_row,
+                                        (uint32_t)v->caret_col);
+        x = pl + (float)(cell - v->h_scroll) * cw;
+        y = pt + (float)(v->caret_row - v->v_scroll) * lh;
+    }
+    out->left   = (LONG)(x + 0.5f);
+    out->top    = (LONG)(y + 0.5f);
+    out->right  = out->left + (LONG)(cw + 0.5f);
+    out->bottom = out->top + (LONG)(lh + 0.5f);
+    return true;
+}
+
+static void send_context_menu(HWND wnd, EditState *st)
+{
+    RECT rc;
+    POINT pt;
+    if (caret_client_rect(st, &rc)) {
+        pt.x = rc.left;
+        pt.y = rc.bottom;
+    } else {
+        GetClientRect(wnd, &rc);
+        pt.x = rc.left + 8;
+        pt.y = rc.top + 8;
+    }
+    ClientToScreen(wnd, &pt);
+    SendMessageW(GetParent(wnd), BRED4WM_CONTEXT_MENU,
+                 (WPARAM)wnd, (LPARAM)&pt);
+}
+
 LRESULT CALLBACK edit_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
 {
     EditState *st = (EditState *)GetWindowLongPtrW(wnd, GWLP_USERDATA);
@@ -353,6 +416,8 @@ LRESULT CALLBACK edit_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         case WM_SYSKEYDOWN: case WM_SYSKEYUP: case WM_SYSCHAR:
         case WM_LBUTTONDOWN: case WM_LBUTTONUP:
         case WM_LBUTTONDBLCLK: case WM_MOUSEMOVE:
+        case WM_RBUTTONDOWN: case WM_RBUTTONUP:
+        case WM_RBUTTONDBLCLK: case WM_CONTEXTMENU:
         case WM_CAPTURECHANGED:
         case WM_MOUSEWHEEL: case WM_VSCROLL: case WM_HSCROLL:
             return 0;
@@ -552,6 +617,41 @@ LRESULT CALLBACK edit_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         }
         break;
 
+    case WM_CONTEXTMENU: {
+        if (!st->view.doc || !st->renderer) return 0;
+        if (lp == (LPARAM)-1) {
+            if (!st->has_focus) SetFocus(wnd);
+            send_context_menu(wnd, st);
+            return 0;
+        }
+        POINT pt;
+        pt.x = (int)(short)LOWORD(lp);
+        pt.y = (int)(short)HIWORD(lp);
+        POINT client = pt;
+        ScreenToClient(wnd, &client);
+        RECT cr;
+        GetClientRect(wnd, &cr);
+        if (PtInRect(&cr, client)) {
+            int row, col;
+            pixel_to_point(st, client.x, client.y, &row, &col);
+            if (!point_in_selection(st, row, col, client.x)) {
+                drop_block(st);
+                brd_view_clear_selection(&st->view);
+                set_caret(st, row, col, true);
+                st->anchor_row = st->view.caret_row;
+                st->anchor_col = st->view.caret_col;
+                st->banchor_row = st->view.caret_row;
+                st->banchor_cell =
+                    (int32_t)cell_of_client_x(st, (float)client.x);
+                finish_caret(st);
+            }
+        }
+        if (!st->has_focus) SetFocus(wnd);
+        SendMessageW(GetParent(wnd), BRED4WM_CONTEXT_MENU,
+                     (WPARAM)wnd, (LPARAM)&pt);
+        return 0;
+    }
+
     case WM_LBUTTONDOWN: {
         if (!st->view.doc || !st->renderer) break;
         prof_begin(st);
@@ -696,6 +796,10 @@ LRESULT CALLBACK edit_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         bool alt   = (GetKeyState(VK_MENU) & 0x8000) != 0
                    || (lp & KF_ALTDOWN) != 0;
         bool shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+        if (vk == VK_APPS || (vk == VK_F10 && shift)) {
+            send_context_menu(wnd, st);
+            return 0;
+        }
         if (exec_hotkey(st, vk, ctrl, alt, shift)) return 0;
         break;
     }

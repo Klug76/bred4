@@ -101,10 +101,11 @@ void mru_touch_current(void)
     win_mru_save(&g_mru);
 }
 
-void mru_fill_menu(void)
+void mru_fill_menu(HMENU menu)
 {
-    while (GetMenuItemCount(g_recent_menu) > 0)
-        DeleteMenu(g_recent_menu, 0, MF_BYPOSITION);
+    if (!menu) return;
+    while (GetMenuItemCount(menu) > 0)
+        DeleteMenu(menu, 0, MF_BYPOSITION);
     g_mru_cmd_count = 0;
 
     mru_ensure_loaded();
@@ -119,17 +120,46 @@ void mru_fill_menu(void)
         int k = swprintf(text, MAX_PATH + 16, L"%ls  %ls", label, brief);
         if (k <= 0 || k >= MAX_PATH + 16) continue;
         UINT id = IDM_FILE_MRU_FIRST + (UINT)g_mru_cmd_count;
-        AppendMenuW(g_recent_menu, MF_STRING, id, text);
+        AppendMenuW(menu, MF_STRING, id, text);
         g_mru_cmd_entry[g_mru_cmd_count++] = i;
     }
 
     if (g_mru_cmd_count == 0)
-        AppendMenuW(g_recent_menu, MF_STRING | MF_GRAYED,
+        AppendMenuW(menu, MF_STRING | MF_GRAYED,
                     IDM_FILE_MRU_EMPTY, L"(empty)");
-    AppendMenuW(g_recent_menu, MF_SEPARATOR, 0, NULL);
-    AppendMenuW(g_recent_menu,
+    AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(menu,
                 MF_STRING | (g_mru_cmd_count ? 0 : MF_GRAYED),
                 IDM_FILE_MRU_CLEAR, L"Clear List");
+}
+
+/* The Open toolbar button's arrow: a throwaway popup under the button,
+ * rebuilt from the MRU on every drop. */
+void mru_show_dropdown(const NMTOOLBARW *nmtb)
+{
+    if (!g_toolbar || !nmtb || !IsWindow(g_toolbar)) return;
+
+    POINT pt;
+    RECT rc;
+    if (SendMessageW(g_toolbar, TB_GETRECT, (WPARAM)nmtb->iItem,
+                     (LPARAM)&rc)) {
+        pt.x = rc.left;
+        pt.y = rc.bottom;
+        MapWindowPoints(g_toolbar, HWND_DESKTOP, &pt, 1);
+    } else {
+        GetWindowRect(g_toolbar, &rc);
+        pt.x = rc.left + MulDiv(8, (int)g_dpi, 96);
+        pt.y = rc.bottom;
+    }
+
+    HMENU menu = CreatePopupMenu();
+    if (!menu) return;
+    mru_fill_menu(menu);
+    UINT cmd = (UINT)TrackPopupMenuEx(menu,
+        TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_LEFTALIGN | TPM_TOPALIGN,
+        pt.x, pt.y, g_main, NULL);
+    DestroyMenu(menu);
+    if (cmd) SendMessageW(g_main, WM_COMMAND, cmd, 0);
 }
 
 void mru_open_entry(size_t idx)

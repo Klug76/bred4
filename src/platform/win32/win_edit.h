@@ -58,6 +58,11 @@ HWND win_edit_create(HWND parent, HINSTANCE inst);
  * closes first, only then does the window close. */
 #define BRED4WM_ESCAPE (WM_APP + 11)
 
+/* The pane asks the frame to show its edit context menu: wParam = pane
+ * HWND, lParam = POINT* in screen coordinates. Synchronous SendMessage:
+ * the point lives on the caller's stack, like BRED4WM_DOC_CHANGED. */
+#define BRED4WM_CONTEXT_MENU (WM_APP + 12)
+
 typedef enum {
     BRED4CMD_NONE = 0,
     BRED4CMD_CHAR_LEFT,
@@ -114,6 +119,14 @@ typedef enum {
 /* `extend` = Shift held: movement commands extend the selection from
  * the anchor instead of collapsing it. */
 void win_edit_exec_command(HWND edit, WinEditCmd cmd, bool extend);
+
+/* True when Cut/Copy/Delete can act on the pane's selection: a non-empty
+ * STREAM span. Block selections are not editable in v1. */
+bool win_edit_can_copy(HWND edit);
+
+/* True when the system (or fake test) clipboard holds Unicode text, the
+ * only format win_edit_cmd_paste can read. */
+bool win_edit_can_paste(HWND edit);
 
 void win_edit_set_doc(HWND edit, BrdDoc *doc);
 

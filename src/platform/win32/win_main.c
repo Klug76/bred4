@@ -10,8 +10,6 @@ UINT       g_dpi = 96;
 HINSTANCE  g_inst;
 FloPool   *g_pool;
 WinSession g_session;
-WCHAR    **g_asset_paths;
-int        g_asset_count;
 HACCEL     g_accel;
 WinOptions g_opt = { .prompt_reload_on_activate = true };
 int        g_dlg_depth;
@@ -22,6 +20,7 @@ HMENU      g_recent_menu;
 HMENU      g_file_menu;
 HMENU      g_search_menu;
 HMENU      g_view_menu;
+HMENU      g_edit_menu;
 size_t     g_mru_cmd_entry[BRD_MRU_CAP];
 size_t     g_mru_cmd_count;
 /* Recovery state: the tracked file is the one this window rewrites at
@@ -165,6 +164,7 @@ void doc_ui_refresh(void)
     update_title();
     update_status_doc();
     update_doc_marker();
+    win_toolbar_update_state();
 }
 
 static bool main_bring_to_front(HWND h)
@@ -474,6 +474,12 @@ static void open_flow(void)
         mru_touch_current();
 }
 
+/* Menu, toolbar and context-menu commands share one execution path. */
+static void active_pane_command(WinEditCmd cmd)
+{
+    if (g_active_pane) win_edit_exec_command(g_active_pane, cmd, false);
+}
+
 static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
 {
     switch (msg) {
@@ -488,7 +494,8 @@ static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
 
     case WM_INITMENUPOPUP:
         if ((HMENU)wp == g_file_menu) file_menu_update_state();
-        if ((HMENU)wp == g_recent_menu) mru_fill_menu();
+        if ((HMENU)wp == g_recent_menu) mru_fill_menu(g_recent_menu);
+        if ((HMENU)wp == g_edit_menu) edit_menu_update_state();
         if ((HMENU)wp == g_view_menu) view_menu_update_state();
         if ((HMENU)wp == g_search_menu) {
             bool has = g_session.doc && g_session.doc->escape_count > 0;
@@ -504,13 +511,6 @@ static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         if (id >= IDM_FILE_MRU_FIRST && id <= IDM_FILE_MRU_LAST) {
             size_t k = (size_t)(id - IDM_FILE_MRU_FIRST);
             if (k < g_mru_cmd_count) mru_open_entry(g_mru_cmd_entry[k]);
-            return 0;
-        }
-        if (id >= IDM_ASSET_FIRST && id < IDM_FILE_FIRST
-            && id < IDM_ASSET_FIRST + g_asset_count) {
-            if (prompt_save_changes())
-                doc_load_enc(g_asset_paths[id - IDM_ASSET_FIRST],
-                             BRD_DET_AUTO);
         } else switch (id) {
         case IDM_FILE_NEW:
             if (prompt_save_changes()) doc_new();
@@ -542,15 +542,18 @@ static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         case IDM_RELOAD_CP1251: reload_as_flow((int)BRD_ENC_CP1251);  break;
         case IDM_RELOAD_CP866:  reload_as_flow((int)BRD_ENC_CP866);   break;
         case IDM_RELOAD_KOI8R:  reload_as_flow((int)BRD_ENC_KOI8_R);  break;
+        case IDM_EDIT_UNDO:       active_pane_command(BRED4CMD_UNDO);       break;
+        case IDM_EDIT_REDO:       active_pane_command(BRED4CMD_REDO);       break;
+        case IDM_EDIT_CUT:        active_pane_command(BRED4CMD_CUT);        break;
+        case IDM_EDIT_COPY:       active_pane_command(BRED4CMD_COPY);       break;
+        case IDM_EDIT_PASTE:      active_pane_command(BRED4CMD_PASTE);      break;
+        case IDM_EDIT_DELETE:     active_pane_command(BRED4CMD_DELETE_FWD); break;
+        case IDM_EDIT_SELECT_ALL: active_pane_command(BRED4CMD_SELECT_ALL); break;
         case IDM_SEARCH_NEXT_UNDECODABLE:
-            if (g_active_pane)
-                win_edit_exec_command(g_active_pane,
-                                      BRED4CMD_NEXT_UNDECODABLE, false);
+            active_pane_command(BRED4CMD_NEXT_UNDECODABLE);
             break;
         case IDM_SEARCH_PREV_UNDECODABLE:
-            if (g_active_pane)
-                win_edit_exec_command(g_active_pane,
-                                      BRED4CMD_PREV_UNDECODABLE, false);
+            active_pane_command(BRED4CMD_PREV_UNDECODABLE);
             break;
         case IDM_SEARCH_FIND:
             if (g_active_pane) win_find_open(g_active_pane, false);
@@ -566,23 +569,49 @@ static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
             break;
         case IDM_VIEW_WRAP: {
             bool on = g_active_pane && win_edit_get_wrap(g_active_pane);
-            for (int i = 0; i < 2; i++)
-                if (g_panes[i]) win_edit_set_wrap(g_panes[i], !on);
-            view_menu_update_state();
+            SendMessageW(wnd, BRED4WM_SET_WRAP,
+                         (WPARAM)(on ? FALSE : TRUE), 0);
             break;
         }
         case IDM_VIEW_INVIS: {
             bool on = g_active_pane && win_edit_get_invisibles(g_active_pane);
-            for (int i = 0; i < 2; i++)
-                if (g_panes[i]) win_edit_set_invisibles(g_panes[i], !on);
-            view_menu_update_state();
+            SendMessageW(wnd, BRED4WM_SET_INVIS,
+                         (WPARAM)(on ? FALSE : TRUE), 0);
             break;
         }
+        case IDM_VIEW_SPLIT:
+            SendMessageW(wnd, BRED4WM_TOGGLE_SPLIT, 0, 0);
+            break;
         default:
             break;
         }
+        if (g_toolbar && IsWindow(g_toolbar))
+            win_toolbar_refresh_clipboard();
         return 0;
     }
+
+    case WM_NOTIFY: {
+        const NMHDR *nm = (const NMHDR *)lp;
+        if (nm->hwndFrom == g_toolbar
+            && nm->code == (UINT)TBN_GETINFOTIP) {
+            NMTBGETINFOTIPW *tip = (NMTBGETINFOTIPW *)lp;
+            win_toolbar_tip(tip->iItem, tip->pszText, tip->cchTextMax);
+            return 0;
+        }
+        if (nm->hwndFrom == g_toolbar
+            && nm->code == (UINT)TBN_DROPDOWN) {
+            const NMTOOLBARW *tb = (const NMTOOLBARW *)lp;
+            if (tb->iItem == IDM_FILE_OPEN) {
+                mru_show_dropdown(tb);
+                return TBDDRET_DEFAULT;
+            }
+        }
+        break;
+    }
+
+    case WM_CLIPBOARDUPDATE:
+        win_toolbar_refresh_clipboard();
+        return 0;
 
     case WM_DROPFILES: {
         WCHAR path[MAX_PATH];
@@ -642,6 +671,7 @@ static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
 
     case BRED4WM_CARET:
         statusbar_from_pane((HWND)wp);
+        win_toolbar_update_state();
         return 0;
 
     case BRED4WM_PANE_FOCUSED:
@@ -649,6 +679,7 @@ static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         win_find_set_pane(g_active_pane);
         statusbar_from_pane(g_active_pane);
         view_menu_update_state();
+        win_toolbar_update_state();
         return 0;
 
     case BRED4WM_DOC_CHANGED: {
@@ -662,6 +693,7 @@ static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
                 SendMessageW(g_panes[i], BRED4WM_DOC_APPLY, 0, lp);
         doc_dirty_recheck();
         update_status_doc();
+        win_toolbar_update_state();
         return 0;
     }
 
@@ -683,6 +715,7 @@ static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
             if (g_panes[i] && (g_split_on || i == 0))
                 win_edit_set_wrap(g_panes[i], on);
         view_menu_update_state();
+        win_toolbar_update_state();
         return 0;
     }
 
@@ -707,6 +740,13 @@ static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
             app_close_request();
         return 0;
 
+    case BRED4WM_CONTEXT_MENU: {
+        HWND pane = (HWND)wp;
+        const POINT *pt = (const POINT *)lp;
+        if (pane && pt) win_edit_context_menu_show(pane, *pt);
+        return 0;
+    }
+
     case BRED4WM_TOGGLE_SPLIT:
         g_split_on = !g_split_on;
         if (g_split_on) {
@@ -723,6 +763,7 @@ static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         }
         win_log(WIN_LOG_INFO, "split: %d (pane %d)",
                 (int)g_split_on, pane_index(g_active_pane));
+        view_menu_update_state();
         return 0;
 
     case BRED4WM_FOCUS_NEXT_PANE:
@@ -731,6 +772,7 @@ static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
             split_reveal_pane();
             win_log(WIN_LOG_INFO, "split: %d (pane %d)",
                     (int)g_split_on, pane_index(g_active_pane));
+            view_menu_update_state();
         }
         SetFocus(g_active_pane == g_panes[0] ? g_panes[1] : g_panes[0]);
         return 0;
@@ -738,11 +780,13 @@ static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_DPICHANGED: {
         UINT dpi = LOWORD(wp);
         const RECT *sug = (const RECT *)lp;
+        g_dpi = dpi;
+        panes_set_dpi(dpi);
+        win_toolbar_set_dpi(dpi);
         SetWindowPos(wnd, NULL, sug->left, sug->top,
                      sug->right - sug->left, sug->bottom - sug->top,
                      SWP_NOZORDER | SWP_NOACTIVATE);
-        g_dpi = dpi;
-        panes_set_dpi(dpi);
+        win_main_layout();
         win_find_layout(g_main);
         return 0;
     }
@@ -765,6 +809,7 @@ static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         for (int i = 0; i < 2; i++)
             if (g_panes[i])
                 win_edit_notify_app_active(g_panes[i], wp != 0);
+        win_toolbar_refresh_clipboard();
         return 0;
 
     case WM_SETTINGCHANGE:
@@ -774,6 +819,7 @@ static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
 
     case WM_DESTROY:
+        RemoveClipboardFormatListener(wnd);
         g_main = NULL;
         PostQuitMessage(0);
         return 0;
@@ -802,16 +848,6 @@ static ATOM register_main_class(HINSTANCE inst)
     mc.lpszClassName = DOC_MARKER_CLASS;
     if (!RegisterClassExW(&mc)) return 0;
     return 1;
-}
-
-static HWND create_toolbar(HWND parent)
-{
-    HWND tb = CreateWindowExW(0, TOOLBARCLASSNAMEW, NULL,
-        WS_CHILD | WS_VISIBLE | TBSTYLE_FLAT | TBSTYLE_TOOLTIPS,
-        0, 0, 0, 0, parent, NULL, GetModuleHandleW(NULL), NULL);
-    if (tb)
-        SendMessageW(tb, TB_BUTTONSTRUCTSIZE, (WPARAM)sizeof(TBBUTTON), 0);
-    return tb;
 }
 
 static HWND create_statusbar(HWND parent)
@@ -845,11 +881,7 @@ static void app_shutdown(void)
                 live_blocks, live_bytes, live_blocks ? " - LEAK" : "");
     }
 
-    for (int i = 0; i < g_asset_count; i++)
-        free(g_asset_paths[i]);
-    free(g_asset_paths);
-    g_asset_paths = NULL;
-    g_asset_count = 0;
+    win_toolbar_destroy();
     brd_mru_free(&g_mru);
     if (g_pool) {
         flo_pool_destroy(g_pool);
@@ -924,13 +956,16 @@ int APIENTRY wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
 
     PROF_TMARK("main window");
 
-    g_toolbar = create_toolbar(g_main);
-    g_status  = create_statusbar(g_main);
     {
         HDC hdc = GetDC(g_main);
         g_dpi = (UINT)GetDeviceCaps(hdc, LOGPIXELSX);
         ReleaseDC(g_main, hdc);
     }
+    g_toolbar = win_toolbar_create(g_main, inst, g_dpi);
+    g_status  = create_statusbar(g_main);
+    if (!AddClipboardFormatListener(g_main))
+        win_log(WIN_LOG_WARN, "clipboard: listener failed (err %lu)",
+                GetLastError());
     if (!win_toast_init(g_main, inst))
         win_log(WIN_LOG_WARN, "startup: toast window unavailable");
 
@@ -1062,6 +1097,7 @@ int APIENTRY wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
                  MAKELPARAM(rc.right, rc.bottom));
 
     apply_pending_view();
+    win_toolbar_refresh_clipboard();
 
     if (placement_show == SW_SHOWMINIMIZED
         || placement_show == SW_SHOWMAXIMIZED)

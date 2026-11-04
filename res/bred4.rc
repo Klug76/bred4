@@ -4,6 +4,9 @@
 // are ASCII literals here; runtime SetWindowText is for dynamic texts only.
 #include <windows.h>
 #include "dlg_ids.h"
+#include "res_ids.h"
+
+IDB_TOOLBAR24 BITMAP "tools24.bmp"
 
 IDD_OPEN_PREVIEW DIALOGEX 0, 0, 380, 44
 STYLE DS_SETFONT | DS_CONTROL | WS_CHILD | WS_CLIPSIBLINGS | WS_CLIPCHILDREN

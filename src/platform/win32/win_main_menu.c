@@ -2,20 +2,70 @@
 
 /* ── menus and accelerators ─────────────────────────────────────────── */
 
-static void append_asset(const WCHAR *dir, const WIN32_FIND_DATAW *fd)
+static HMENU build_edit_popup(void)
 {
-    WCHAR **paths = (WCHAR **)realloc(
-        g_asset_paths, (size_t)(g_asset_count + 1) * sizeof(WCHAR *));
-    if (!paths) return;
-    g_asset_paths = paths;
+    HMENU m = CreatePopupMenu();
+    if (!m) {
+        win_log(WIN_LOG_ERROR, "menu: edit popup failed");
+        return NULL;
+    }
+    AppendMenuW(m, MF_STRING, IDM_EDIT_UNDO, L"&Undo\tCtrl+Z");
+    AppendMenuW(m, MF_STRING, IDM_EDIT_REDO, L"&Redo\tCtrl+Shift+Z");
+    AppendMenuW(m, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(m, MF_STRING, IDM_EDIT_CUT, L"Cu&t\tCtrl+X");
+    AppendMenuW(m, MF_STRING, IDM_EDIT_COPY, L"&Copy\tCtrl+C");
+    AppendMenuW(m, MF_STRING, IDM_EDIT_PASTE, L"&Paste\tCtrl+V");
+    AppendMenuW(m, MF_STRING, IDM_EDIT_DELETE, L"&Delete\tDel");
+    AppendMenuW(m, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(m, MF_STRING, IDM_EDIT_SELECT_ALL, L"Select &All\tCtrl+A");
+    return m;
+}
 
-    size_t n = wcslen(dir) + wcslen(fd->cFileName) + 2;
-    WCHAR *full = (WCHAR *)malloc(n * sizeof(WCHAR));
-    if (!full) return;
-    wcscpy(full, dir);
-    wcscat(full, L"\\");
-    wcscat(full, fd->cFileName);
-    g_asset_paths[g_asset_count++] = full;
+static void edit_menu_apply_state(HMENU menu)
+{
+    if (!menu) return;
+    bool doc   = g_session.doc != NULL;
+    bool undo  = doc && brd_doc_can_undo(g_session.doc);
+    bool redo  = doc && brd_doc_can_redo(g_session.doc);
+    bool sel   = doc && g_active_pane && win_edit_can_copy(g_active_pane);
+    bool paste = doc && win_edit_can_paste(g_active_pane);
+    bool text  = doc && (g_session.doc->line_count > 1
+                         || brd_doc_line_len(g_session.doc, 0) > 0);
+
+    EnableMenuItem(menu, IDM_EDIT_UNDO, MF_BYCOMMAND
+                   | (undo ? MF_ENABLED : MF_GRAYED));
+    EnableMenuItem(menu, IDM_EDIT_REDO, MF_BYCOMMAND
+                   | (redo ? MF_ENABLED : MF_GRAYED));
+    EnableMenuItem(menu, IDM_EDIT_CUT, MF_BYCOMMAND
+                   | (sel ? MF_ENABLED : MF_GRAYED));
+    EnableMenuItem(menu, IDM_EDIT_COPY, MF_BYCOMMAND
+                   | (sel ? MF_ENABLED : MF_GRAYED));
+    EnableMenuItem(menu, IDM_EDIT_PASTE, MF_BYCOMMAND
+                   | (paste ? MF_ENABLED : MF_GRAYED));
+    EnableMenuItem(menu, IDM_EDIT_DELETE, MF_BYCOMMAND
+                   | (sel ? MF_ENABLED : MF_GRAYED));
+    EnableMenuItem(menu, IDM_EDIT_SELECT_ALL, MF_BYCOMMAND
+                   | (text ? MF_ENABLED : MF_GRAYED));
+}
+
+void edit_menu_update_state(void)
+{
+    edit_menu_apply_state(g_edit_menu);
+}
+
+/* The pane reports the right click; the frame owns the menu. Commands go
+ * through the same WM_COMMAND path as the Edit menu. */
+void win_edit_context_menu_show(HWND pane, POINT pt)
+{
+    (void)pane;
+    HMENU menu = build_edit_popup();
+    if (!menu) return;
+    edit_menu_apply_state(menu);
+    UINT cmd = (UINT)TrackPopupMenuEx(menu,
+        TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_LEFTALIGN | TPM_TOPALIGN,
+        pt.x, pt.y, g_main, NULL);
+    DestroyMenu(menu);
+    if (cmd) SendMessageW(g_main, WM_COMMAND, cmd, 0);
 }
 
 void build_menus(HINSTANCE inst)
@@ -73,8 +123,12 @@ void build_menus(HINSTANCE inst)
     AppendMenuW(file, MF_STRING, IDM_FILE_EXIT, L"E&xit");
     AppendMenuW(bar, MF_POPUP, (UINT_PTR)(HMENU)file, L"&File");
 
-    /* View: window-wide display options; the rest of the menu arrives
-     * with M7 */
+    /* Edit: the same popup builder serves the pane context menu */
+    g_edit_menu = build_edit_popup();
+    if (g_edit_menu)
+        AppendMenuW(bar, MF_POPUP, (UINT_PTR)g_edit_menu, L"&Edit");
+
+    /* View: window-wide display options */
     HMENU view = CreatePopupMenu();
     if (!view)
         win_log(WIN_LOG_ERROR, "menu: view popup failed");
@@ -82,6 +136,9 @@ void build_menus(HINSTANCE inst)
     AppendMenuW(view, MF_STRING, IDM_VIEW_WRAP, L"&Word Wrap\tAlt+Z");
     AppendMenuW(view, MF_STRING, IDM_VIEW_INVIS,
                 L"Show &Invisibles\tCtrl+8");
+    AppendMenuW(view, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(view, MF_STRING, IDM_VIEW_SPLIT,
+                L"&Split View\tCtrl+/");
     AppendMenuW(bar, MF_POPUP, (UINT_PTR)view, L"&View");
 
     /* Search: find/replace first, the two diagnostics entries last */
@@ -103,37 +160,6 @@ void build_menus(HINSTANCE inst)
                 L"&Previous Undecodable Byte");
     AppendMenuW(bar, MF_POPUP, (UINT_PTR)search, L"&Search");
 
-    /* Debug menu: every file under the assets directory, capped by the
-     * command id range reserved for it */
-    HMENU dbg = CreatePopupMenu();
-    if (!dbg)
-        win_log(WIN_LOG_ERROR, "menu: debug popup failed");
-    WCHAR pattern[MAX_PATH];
-    wcscpy(pattern, BRED4_ASSETS_DIR);
-    wcscat(pattern, L"\\*");
-
-    WIN32_FIND_DATAW fd;
-    HANDLE h = FindFirstFileW(pattern, &fd);
-    if (h != INVALID_HANDLE_VALUE) {
-        do {
-            if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
-            if (g_asset_count >= IDM_FILE_FIRST - IDM_ASSET_FIRST) {
-                static bool warned;
-                if (!warned) {
-                    warned = true;
-                    win_log(WIN_LOG_ERROR,
-                            "debug menu full: %ls skipped", fd.cFileName);
-                }
-                continue;
-            }
-            append_asset(BRED4_ASSETS_DIR, &fd);
-            AppendMenuW(dbg, MF_STRING,
-                        IDM_ASSET_FIRST + g_asset_count - 1,
-                        fd.cFileName);
-        } while (FindNextFileW(h, &fd));
-        FindClose(h);
-    }
-    AppendMenuW(bar, MF_POPUP, (UINT_PTR)(HMENU)dbg, L"&Debug");
     if (!SetMenu(g_main, bar))
         win_log(WIN_LOG_ERROR, "menu: SetMenu failed (err %lu)",
                 GetLastError());
@@ -173,6 +199,8 @@ void view_menu_update_state(void)
     bool invis = g_active_pane && win_edit_get_invisibles(g_active_pane);
     CheckMenuItem(g_view_menu, IDM_VIEW_INVIS,
                   MF_BYCOMMAND | (invis ? MF_CHECKED : MF_UNCHECKED));
+    CheckMenuItem(g_view_menu, IDM_VIEW_SPLIT,
+                  MF_BYCOMMAND | (g_split_on ? MF_CHECKED : MF_UNCHECKED));
 }
 
 /* document EOL line for the status bar (wide-name table: brd_eol_name

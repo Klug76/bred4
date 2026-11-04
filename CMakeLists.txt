@@ -156,6 +156,7 @@ add_executable(bred4 WIN32
   src/platform/win32/win_main_mru.c
   src/platform/win32/win_main_recovery.c
   src/platform/win32/win_main_layout.c
+  src/platform/win32/win_toolbar.c
   src/platform/win32/win_session.c
   src/platform/win32/win_file_io.c
   src/platform/win32/win_recovery.c
@@ -175,13 +176,6 @@ target_include_directories(bred4 PRIVATE res)
 bred4_warnings_as_errors(bred4)
 target_link_libraries(bred4 PRIVATE bred4_core bred4_glyphs comctl32 d2d1 dwrite
                                    shell32 comdlg32 uxtheme)
-if(CMAKE_BUILD_TYPE STREQUAL "DebugStatic")
-  # deployable build: assets resolve next to the exe cwd
-  target_compile_definitions(bred4 PRIVATE "BRED4_ASSETS_DIR=L\"assets\"")
-else()
-  target_compile_definitions(bred4 PRIVATE
-    "BRED4_ASSETS_DIR=L\"${CMAKE_CURRENT_SOURCE_DIR}/assets\"")
-endif()
 
 # ── tests ──────────────────────────────────────────────────────────────
 

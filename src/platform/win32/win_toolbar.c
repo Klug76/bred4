@@ -1,0 +1,275 @@
+#include "win_main_internal.h"
+#include "res_ids.h"
+
+/* Toolbar: bred3's 24px icon strip. Buttons are autosized to the image
+ * plus TB_ICON_PAD on every side (4px at 96 dpi -> 32x32), which centers
+ * the image vertically as well. The bitmap is rebuilt for the current
+ * DPI by a nearest-neighbour stretch, which keeps the palette's
+ * COLOR_BTNFACE background exact so the toolbar's colour-key mask stays
+ * clean. */
+
+#define TB_ICON_PAD    4   /* per side at 96 dpi */
+#define TB_LEFT_INSET  6   /* first button offset at 96 dpi */
+#define TB_BTN         (TBSTYLE_BUTTON | TBSTYLE_AUTOSIZE)
+#define TB_BTN_CHECK   (TB_BTN | TBSTYLE_CHECK)
+
+static HBITMAP  s_bitmap;      /* owned until the toolbar is destroyed */
+static uint32_t s_bits;        /* last applied enabled-button mask */
+static bool     s_state_valid;
+static bool     s_wrap;
+static bool     s_can_paste;
+
+enum {
+    TB_BIT_SAVE  = 1u << 0,
+    TB_BIT_UNDO  = 1u << 1,
+    TB_BIT_REDO  = 1u << 2,
+    TB_BIT_CUT   = 1u << 3,
+    TB_BIT_COPY  = 1u << 4,
+    TB_BIT_PASTE = 1u << 5,
+};
+
+/* iBitmap indices into tools24.bmp (bred3 order). Buttons carry no text:
+ * TBN_GETINFOTIP supplies the tooltips (see win_toolbar_tip). */
+static const TBBUTTON k_buttons[] = {
+    { .iBitmap = 0, .idCommand = IDM_FILE_NEW, .fsState = TBSTATE_ENABLED,
+      .fsStyle = TB_BTN, .iString = -1 },
+    { .iBitmap = 1, .idCommand = IDM_FILE_OPEN, .fsState = TBSTATE_ENABLED,
+      .fsStyle = TB_BTN | TBSTYLE_DROPDOWN, .iString = -1 },
+    { .iBitmap = 2, .idCommand = IDM_FILE_SAVE, .fsState = TBSTATE_ENABLED,
+      .fsStyle = TB_BTN, .iString = -1 },
+    { .fsStyle = TBSTYLE_SEP, .iString = -1 },
+    { .iBitmap = 5, .idCommand = IDM_EDIT_UNDO, .fsState = TBSTATE_ENABLED,
+      .fsStyle = TB_BTN, .iString = -1 },
+    { .iBitmap = 6, .idCommand = IDM_EDIT_REDO, .fsState = TBSTATE_ENABLED,
+      .fsStyle = TB_BTN, .iString = -1 },
+    { .fsStyle = TBSTYLE_SEP, .iString = -1 },
+    { .iBitmap = 8, .idCommand = IDM_EDIT_CUT, .fsState = TBSTATE_ENABLED,
+      .fsStyle = TB_BTN, .iString = -1 },
+    { .iBitmap = 3, .idCommand = IDM_EDIT_COPY, .fsState = TBSTATE_ENABLED,
+      .fsStyle = TB_BTN, .iString = -1 },
+    { .iBitmap = 4, .idCommand = IDM_EDIT_PASTE, .fsState = TBSTATE_ENABLED,
+      .fsStyle = TB_BTN, .iString = -1 },
+    { .fsStyle = TBSTYLE_SEP, .iString = -1 },
+    { .iBitmap = 9, .idCommand = IDM_SEARCH_FIND, .fsState = TBSTATE_ENABLED,
+      .fsStyle = TB_BTN, .iString = -1 },
+    { .iBitmap = 10, .idCommand = IDM_SEARCH_REPLACE,
+      .fsState = TBSTATE_ENABLED, .fsStyle = TB_BTN, .iString = -1 },
+    { .fsStyle = TBSTYLE_SEP, .iString = -1 },
+    { .iBitmap = 11, .idCommand = IDM_VIEW_WRAP, .fsState = TBSTATE_ENABLED,
+      .fsStyle = TB_BTN_CHECK, .iString = -1 },
+};
+
+static const struct { int cmd; const WCHAR *tip; } k_tips[] = {
+    { IDM_FILE_NEW,      L"New" },
+    { IDM_FILE_OPEN,     L"Open" },
+    { IDM_FILE_SAVE,     L"Save" },
+    { IDM_EDIT_UNDO,     L"Undo" },
+    { IDM_EDIT_REDO,     L"Redo" },
+    { IDM_EDIT_CUT,      L"Cut" },
+    { IDM_EDIT_COPY,     L"Copy" },
+    { IDM_EDIT_PASTE,    L"Paste" },
+    { IDM_SEARCH_FIND,   L"Find" },
+    { IDM_SEARCH_REPLACE, L"Replace" },
+    { IDM_VIEW_WRAP,     L"Word Wrap" },
+};
+
+void win_toolbar_tip(int cmd, WCHAR *out, int cap)
+{
+    if (!out || cap <= 0) return;
+    out[0] = 0;
+    for (size_t i = 0; i < sizeof(k_tips) / sizeof(k_tips[0]); i++) {
+        if (k_tips[i].cmd != cmd) continue;
+        wcsncpy(out, k_tips[i].tip, (size_t)cap - 1);
+        out[cap - 1] = 0;
+        return;
+    }
+}
+
+static HBITMAP load_toolbar_bitmap(HINSTANCE inst, UINT dpi, int *out_icon,
+                                   int *out_count)
+{
+    HBITMAP src = (HBITMAP)LoadImageW(inst, MAKEINTRESOURCEW(IDB_TOOLBAR24),
+                                      IMAGE_BITMAP, 0, 0,
+                                      LR_DEFAULTSIZE | LR_LOADMAP3DCOLORS);
+    if (!src) {
+        win_log(WIN_LOG_ERROR, "toolbar: bitmap load failed (err %lu)",
+                GetLastError());
+        return NULL;
+    }
+
+    BITMAP bm;
+    if (!GetObjectW(src, (int)sizeof bm, &bm)
+        || bm.bmWidth <= 0 || bm.bmHeight <= 0) {
+        DeleteObject(src);
+        return NULL;
+    }
+
+    int icon  = bm.bmHeight;
+    int count = bm.bmWidth / bm.bmHeight;
+    if (count < 1) count = 1;
+    *out_icon = icon;
+    *out_count = count;
+
+    int scaled = MulDiv(icon, (int)dpi, 96);
+    if (scaled < icon) scaled = icon;
+    if (scaled == icon) return src;
+
+    HDC screen = GetDC(NULL);
+    if (!screen) {
+        DeleteObject(src);
+        return NULL;
+    }
+
+    /* A plain DDB, not a 32bpp DIB: TB_ADDBITMAP uses the button-face
+     * colour as the transparency key, so the bitmap must not carry an
+     * alpha channel (zeros would be read as fully transparent). */
+    HBITMAP dst = CreateCompatibleBitmap(screen, count * scaled, scaled);
+    HDC mem = CreateCompatibleDC(screen);
+    HDC src_dc = CreateCompatibleDC(screen);
+    bool ok = dst && mem && src_dc;
+    if (ok) {
+        HGDIOBJ old_dst = SelectObject(mem, dst);
+        HGDIOBJ old_src = SelectObject(src_dc, src);
+        SetStretchBltMode(mem, COLORONCOLOR);
+        ok = StretchBlt(mem, 0, 0, count * scaled, scaled,
+                        src_dc, 0, 0, bm.bmWidth, bm.bmHeight,
+                        SRCCOPY) != 0;
+        SelectObject(mem, old_dst);
+        SelectObject(src_dc, old_src);
+    }
+    if (mem) DeleteDC(mem);
+    if (src_dc) DeleteDC(src_dc);
+    ReleaseDC(NULL, screen);
+    DeleteObject(src);
+    if (!ok) {
+        if (dst) DeleteObject(dst);
+        return NULL;
+    }
+    return dst;
+}
+
+static void toolbar_enable(int cmd, bool on)
+{
+    SendMessageW(g_toolbar, TB_ENABLEBUTTON, (WPARAM)cmd,
+                 (LPARAM)MAKELONG(on ? 1 : 0, 0));
+}
+
+void win_toolbar_update_state(void)
+{
+    if (!g_toolbar || !IsWindow(g_toolbar)) return;
+
+    BrdDoc *doc = g_session.doc;
+    uint32_t bits = 0;
+    if (win_session_dirty(&g_session)) bits |= TB_BIT_SAVE;
+    if (doc && brd_doc_can_undo(doc)) bits |= TB_BIT_UNDO;
+    if (doc && brd_doc_can_redo(doc)) bits |= TB_BIT_REDO;
+    if (doc && g_active_pane && win_edit_can_copy(g_active_pane))
+        bits |= TB_BIT_CUT | TB_BIT_COPY;
+    if (doc && s_can_paste) bits |= TB_BIT_PASTE;
+    bool wrap = g_active_pane && win_edit_get_wrap(g_active_pane);
+
+    static const struct { uint32_t bit; int cmd; } buttons[] = {
+        { TB_BIT_SAVE,  IDM_FILE_SAVE },
+        { TB_BIT_UNDO,  IDM_EDIT_UNDO },
+        { TB_BIT_REDO,  IDM_EDIT_REDO },
+        { TB_BIT_CUT,   IDM_EDIT_CUT },
+        { TB_BIT_COPY,  IDM_EDIT_COPY },
+        { TB_BIT_PASTE, IDM_EDIT_PASTE },
+    };
+    for (size_t i = 0; i < sizeof(buttons) / sizeof(buttons[0]); i++) {
+        bool was = s_state_valid && (s_bits & buttons[i].bit) != 0;
+        bool now = (bits & buttons[i].bit) != 0;
+        if (!s_state_valid || was != now)
+            toolbar_enable(buttons[i].cmd, now);
+    }
+    if (!s_state_valid || wrap != s_wrap) {
+        SendMessageW(g_toolbar, TB_CHECKBUTTON, (WPARAM)IDM_VIEW_WRAP,
+                     (LPARAM)MAKELONG(wrap ? 1 : 0, 0));
+        s_wrap = wrap;
+    }
+    s_bits = bits;
+    s_state_valid = true;
+}
+
+void win_toolbar_refresh_clipboard(void)
+{
+    s_can_paste = win_edit_can_paste(g_active_pane);
+    win_toolbar_update_state();
+}
+
+HWND win_toolbar_create(HWND parent, HINSTANCE inst, UINT dpi)
+{
+    HWND tb = CreateWindowExW(0, TOOLBARCLASSNAMEW, NULL,
+        WS_CHILD | WS_VISIBLE | TBSTYLE_FLAT | TBSTYLE_TOOLTIPS
+            | CCS_NODIVIDER,
+        0, 0, 0, 0, parent, NULL, inst, NULL);
+    if (!tb) {
+        win_log(WIN_LOG_ERROR, "toolbar: create failed (err %lu)",
+                GetLastError());
+        return NULL;
+    }
+    SendMessageW(tb, TB_BUTTONSTRUCTSIZE, (WPARAM)sizeof(TBBUTTON), 0);
+    SendMessageW(tb, TB_SETEXTENDEDSTYLE, 0,
+                 (LPARAM)TBSTYLE_EX_DRAWDDARROWS);
+
+    s_state_valid = false;
+    s_bits = 0;
+    s_wrap = false;
+    if (s_bitmap) {
+        DeleteObject(s_bitmap);
+        s_bitmap = NULL;
+    }
+
+    int icon = 0, count = 0;
+    s_bitmap = load_toolbar_bitmap(inst, dpi, &icon, &count);
+    if (!s_bitmap) {
+        win_log(WIN_LOG_ERROR, "toolbar: no bitmaps, buttons skipped");
+        return tb;
+    }
+
+    int pad = MulDiv(TB_ICON_PAD, (int)dpi, 96);
+    int btn = icon + 2 * pad;
+    SendMessageW(tb, TB_SETINDENT,
+                 (WPARAM)MulDiv(TB_LEFT_INSET, (int)dpi, 96), 0);
+    SendMessageW(tb, TB_SETBITMAPSIZE, 0, (LPARAM)MAKELONG(icon, icon));
+    SendMessageW(tb, TB_SETBUTTONSIZE, 0, (LPARAM)MAKELONG(btn, btn));
+    SendMessageW(tb, TB_SETPADDING, 0, (LPARAM)MAKELONG(pad, pad));
+
+    TBADDBITMAP add = { 0 };
+    add.nID = (UINT_PTR)s_bitmap;
+    LRESULT first = SendMessageW(tb, TB_ADDBITMAP, (WPARAM)count,
+                                 (LPARAM)&add);
+    if (first < 0)
+        win_log(WIN_LOG_ERROR, "toolbar: bitmap add failed");
+    SendMessageW(tb, TB_ADDBUTTONS,
+                 (WPARAM)(sizeof(k_buttons) / sizeof(k_buttons[0])),
+                 (LPARAM)k_buttons);
+    return tb;
+}
+
+void win_toolbar_set_dpi(UINT dpi)
+{
+    if (!g_main) return;
+
+    if (g_toolbar && IsWindow(g_toolbar))
+        DestroyWindow(g_toolbar);
+    g_toolbar = NULL;
+    if (s_bitmap) {
+        DeleteObject(s_bitmap);
+        s_bitmap = NULL;
+    }
+    s_state_valid = false;
+
+    g_toolbar = win_toolbar_create(g_main, g_inst, dpi);
+    win_toolbar_refresh_clipboard();
+}
+
+void win_toolbar_destroy(void)
+{
+    if (s_bitmap) {
+        DeleteObject(s_bitmap);
+        s_bitmap = NULL;
+    }
+    s_state_valid = false;
+    s_bits = 0;
+}
