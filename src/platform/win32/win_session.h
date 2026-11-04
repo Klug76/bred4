@@ -76,6 +76,21 @@ bool win_session_has_text(const WinSession *s);
 /* Compares a fresh stat of the document path with the loaded one. */
 bool win_session_disk_matches(const WinSession *s, const WinFileStat *cur);
 
+/* What the frame should do on activation after a disk-change check. The
+ * helper is pure: it neither sets notified_changed nor shows UI. */
+typedef enum {
+    WIN_ACT_NONE = 0,       /* no path, already notified, modal, or unchanged */
+    WIN_ACT_TOAST,
+    WIN_ACT_ASK_CLEAN,
+    WIN_ACT_ASK_DIRTY,
+    WIN_ACT_AUTO_RELOAD,
+} WinActivateAction;
+
+WinActivateAction win_session_activate_action(const WinSession *s,
+                                              const WinFileStat *cur,
+                                              BrdReloadOnActivate mode,
+                                              bool modal_open);
+
 /* Fills the session-owned half of a recovery record (path, save target,
  * base disk stat); view/placement stay with the caller. */
 void win_session_fill_recovery_info(const WinSession *s, RecoveryInfo *info);

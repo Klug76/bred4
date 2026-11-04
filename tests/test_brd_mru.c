@@ -408,6 +408,97 @@ UTEST(Mru, MergeFillsFindPrefsOnlyWhenMemoryNeverTouched)
     brd_mru_free(&mem);
 }
 
+UTEST(Mru, SettingsRoundTrip)
+{
+    BrdMru m;
+    brd_mru_init(&m);
+    ASSERT_EQ(BRD_RELOAD_AUTO, m.settings.reload_on_activate);
+    m.settings.reload_on_activate = BRD_RELOAD_TOAST;
+    m.settings_dirty = true;
+
+    size_t len = 0;
+    char *text = brd_mru_serialize(&m, &len);
+    ASSERT_TRUE(text != NULL);
+    ASSERT_TRUE(strstr(text, "[settings]") != NULL);
+    ASSERT_TRUE(strstr(text, "reload_on_activate=0") != NULL);
+
+    BrdMru r;
+    brd_mru_init(&r);
+    ASSERT_TRUE(brd_mru_parse(&r, text, len));
+    free(text);
+    ASSERT_EQ(BRD_RELOAD_TOAST, r.settings.reload_on_activate);
+    ASSERT_FALSE(r.settings_dirty);
+    brd_mru_free(&r);
+
+    m.settings.reload_on_activate = BRD_RELOAD_ASK;
+    text = brd_mru_serialize(&m, &len);
+    ASSERT_TRUE(text != NULL);
+    ASSERT_TRUE(strstr(text, "reload_on_activate=1") != NULL);
+    brd_mru_init(&r);
+    ASSERT_TRUE(brd_mru_parse(&r, text, len));
+    free(text);
+    ASSERT_EQ(BRD_RELOAD_ASK, r.settings.reload_on_activate);
+    brd_mru_free(&r);
+
+    brd_mru_free(&m);
+}
+
+UTEST(Mru, SettingsDefaultsAndTolerance)
+{
+    BrdMru m;
+    brd_mru_init(&m);
+    ASSERT_EQ(BRD_RELOAD_AUTO, m.settings.reload_on_activate);
+
+    static const char no_section[] = "version=5\n[recent]\n";
+    ASSERT_TRUE(brd_mru_parse(&m, no_section, sizeof no_section - 1));
+    ASSERT_EQ(BRD_RELOAD_AUTO, m.settings.reload_on_activate);
+
+    /* the old key is not read any more */
+    static const char legacy[] =
+        "version=5\n[settings]\nprompt_reload=0\n";
+    ASSERT_TRUE(brd_mru_parse(&m, legacy, sizeof legacy - 1));
+    ASSERT_EQ(BRD_RELOAD_AUTO, m.settings.reload_on_activate);
+
+    static const char bad[] =
+        "version=5\n[settings]\nreload_on_activate=3\n";
+    ASSERT_TRUE(brd_mru_parse(&m, bad, sizeof bad - 1));
+    ASSERT_EQ(BRD_RELOAD_AUTO, m.settings.reload_on_activate);
+
+    static const char toast[] =
+        "version=5\n[settings]\nreload_on_activate=0\n";
+    ASSERT_TRUE(brd_mru_parse(&m, toast, sizeof toast - 1));
+    ASSERT_EQ(BRD_RELOAD_TOAST, m.settings.reload_on_activate);
+
+    static const char ask[] =
+        "version=5\n[settings]\nreload_on_activate=1\n";
+    ASSERT_TRUE(brd_mru_parse(&m, ask, sizeof ask - 1));
+    ASSERT_EQ(BRD_RELOAD_ASK, m.settings.reload_on_activate);
+
+    brd_mru_free(&m);
+}
+
+UTEST(Mru, MergeSettingsOnlyWhenNotDirty)
+{
+    BrdMru mem, disk;
+    brd_mru_init(&mem);
+    brd_mru_init(&disk);
+    disk.settings.reload_on_activate = BRD_RELOAD_TOAST;
+
+    brd_mru_merge(&mem, &disk);
+    ASSERT_EQ(BRD_RELOAD_TOAST, mem.settings.reload_on_activate);
+
+    BrdMru own;
+    brd_mru_init(&own);
+    own.settings.reload_on_activate = BRD_RELOAD_ASK;
+    own.settings_dirty = true;
+    brd_mru_merge(&own, &disk);
+    ASSERT_EQ(BRD_RELOAD_ASK, own.settings.reload_on_activate);
+
+    brd_mru_free(&own);
+    brd_mru_free(&disk);
+    brd_mru_free(&mem);
+}
+
 UTEST_STATE();
 int main(int argc, const char *const argv[])
 {

@@ -70,9 +70,9 @@ typedef enum {
     IDM_HELP_ABOUT = 800,
 } WinMainCmd;
 
-/* Options are compiled in until a settings UI exists (see PLAN backlog). */
+/* Runtime options; reload_on_activate is persisted in [settings]. */
 typedef struct {
-    bool prompt_reload_on_activate;
+    BrdReloadOnActivate reload_on_activate;
 } WinOptions;
 
 extern HWND g_toolbar, g_status, g_main;

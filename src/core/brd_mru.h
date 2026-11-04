@@ -9,15 +9,17 @@
  * Paths are opaque UTF-8 strings supplied by the platform; this module
  * performs no filesystem access. Entries are ordered most recent first.
  * The format is line-oriented: "version=5", then sections [recent],
- * [find] and [replace]. A [recent] line is a tab-separated record
- * (used_ft, caret row/col, raw-file anchor offsets, h/v scroll, encoding;
- * encoding precedes the path, -1 means auto-detect). A [find] line is
- * "flags=<decimal>" or "pattern=<percent-escaped UTF-8>"; a [replace]
- * line is "text=<percent-escaped UTF-8>". Numeric BrdEncoding values are
- * part of the format: append new encodings, never reorder the existing
- * ones. Malformed records are dropped individually; a bad header rejects
- * the whole file. version<=4 files are not read: the list and the find
- * history reset once (the project is not beta).
+ * [find], [replace] and [settings]. A [recent] line is a tab-separated
+ * record (used_ft, caret row/col, raw-file anchor offsets, h/v scroll,
+ * encoding; encoding precedes the path, -1 means auto-detect). A [find]
+ * line is "flags=<decimal>" or "pattern=<percent-escaped UTF-8>"; a
+ * [replace] line is "text=<percent-escaped UTF-8>"; a [settings] line is
+ * "reload_on_activate=0|1|2" (0 = toast, 1 = ask, 2 = automatic; absent
+ * means automatic). Numeric BrdEncoding values are part of the format:
+ * append new encodings, never reorder the existing ones. Malformed records
+ * are dropped individually; a bad header rejects the whole file.
+ * version<=4 files are not read: the list and the find history reset once
+ * (the project is not beta).
  */
 
 #define BRD_MRU_CAP 16
@@ -63,10 +65,26 @@ typedef struct {
     uint32_t     flags;
 } BrdFindPrefs;
 
+/* What to do on window activation when the file changed on disk. */
+typedef enum {
+    BRD_RELOAD_TOAST = 0,   /* notify only */
+    BRD_RELOAD_ASK   = 1,   /* ask before reloading */
+    BRD_RELOAD_AUTO  = 2,   /* silent reload of a clean buffer; default */
+} BrdReloadOnActivate;
+
+/* Application options persisted in [settings]. */
+typedef struct {
+    BrdReloadOnActivate reload_on_activate;
+} BrdSettings;
+
 typedef struct {
     BrdMruEntry *items;
     size_t       count;
     BrdFindPrefs find;
+    BrdSettings  settings;
+    /* An explicit in-memory change wins over the disk copy during the
+     * read-merge-write in win_mru_save(). */
+    bool         settings_dirty;
 } BrdMru;
 
 /* Push text to the front of one history list: exact dedupe, capped, and

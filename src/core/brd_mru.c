@@ -101,11 +101,27 @@ void brd_hist_push(BrdHistEntry *list, int *count,
     memcpy(list[0].text, text, len);
 }
 
+static void settings_defaults(BrdSettings *s)
+{
+    s->reload_on_activate = BRD_RELOAD_AUTO;
+}
+
 void brd_mru_init(BrdMru *m)
 {
     m->items = NULL;
     m->count = 0;
     memset(&m->find, 0, sizeof m->find);
+    settings_defaults(&m->settings);
+    m->settings_dirty = false;
+}
+
+/* A rejected or absent header leaves the caller with defaults. */
+static void reset_parsed(BrdMru *m)
+{
+    brd_mru_clear(m);
+    memset(&m->find, 0, sizeof m->find);
+    settings_defaults(&m->settings);
+    m->settings_dirty = false;
 }
 
 void brd_mru_free(BrdMru *m)
@@ -234,6 +250,8 @@ void brd_mru_merge(BrdMru *dst, const BrdMru *src)
     if (!dst || !src) return;
 
     merge_find_prefs(&dst->find, &src->find);
+    if (!dst->settings_dirty)
+        dst->settings = src->settings;
     if (src->count == 0) return;
 
     BrdMruEntry tmp[BRD_MRU_CAP * 2];
@@ -375,6 +393,12 @@ char *brd_mru_serialize(const BrdMru *m, size_t *out_len)
                           m->find.replace[i].len);
             out_put(&o, "\n", 1);
         }
+        out_put(&o, "[settings]\n", 11);
+        out_put(&o, "reload_on_activate=", 19);
+        char v = (char)('0' + (int)m->settings.reload_on_activate);
+        if (v < '0' || v > '2') v = '1';
+        out_put(&o, &v, 1);
+        out_put(&o, "\n", 1);
     }
 
     if (!o.ok) {
@@ -563,14 +587,25 @@ static void parse_replace_line(BrdMru *m, const char *line, size_t len)
         m->find.replace[m->find.replace_count++] = e;
 }
 
+static void parse_settings_line(BrdMru *m, const char *line, size_t len)
+{
+    static const char key[] = "reload_on_activate=";
+    if (len <= sizeof key - 1 || memcmp(line, key, sizeof key - 1) != 0)
+        return;
+    const char *val = line + sizeof key - 1;
+    size_t vlen = len - (sizeof key - 1);
+    if (vlen != 1) return;
+    if (val[0] < '0' || val[0] > '2') return;
+    m->settings.reload_on_activate = (BrdReloadOnActivate)(val[0] - '0');
+}
+
 bool brd_mru_parse(BrdMru *m, const char *text, size_t len)
 {
     if (!m) return false;
-    brd_mru_clear(m);
-    memset(&m->find, 0, sizeof m->find);
+    reset_parsed(m);
     if (!text || len == 0) return false;
 
-    enum { SEC_NONE, SEC_RECENT, SEC_FIND, SEC_REPLACE };
+    enum { SEC_NONE, SEC_RECENT, SEC_FIND, SEC_REPLACE, SEC_SETTINGS };
     bool version_seen = false;
     int section = SEC_NONE;
     size_t pos = 0;
@@ -589,8 +624,7 @@ bool brd_mru_parse(BrdMru *m, const char *text, size_t len)
             static const char ver[] = "version=5";
             if (line_len != sizeof ver - 1
                 || memcmp(line, ver, sizeof ver - 1) != 0) {
-                brd_mru_clear(m);
-                memset(&m->find, 0, sizeof m->find);
+                reset_parsed(m);
                 return false;
             }
             version_seen = true;
@@ -604,6 +638,8 @@ bool brd_mru_parse(BrdMru *m, const char *text, size_t len)
                 section = SEC_FIND;
             else if (line_len == 9 && memcmp(line, "[replace]", 9) == 0)
                 section = SEC_REPLACE;
+            else if (line_len == 10 && memcmp(line, "[settings]", 10) == 0)
+                section = SEC_SETTINGS;
             else
                 section = SEC_NONE;
             continue;
@@ -616,18 +652,20 @@ bool brd_mru_parse(BrdMru *m, const char *text, size_t len)
             parse_replace_line(m, line, line_len);
             continue;
         }
+        if (section == SEC_SETTINGS) {
+            parse_settings_line(m, line, line_len);
+            continue;
+        }
         if (section != SEC_RECENT) continue;
 
         if (!parse_record(m, line, line_len)) {
-            brd_mru_clear(m);
-            memset(&m->find, 0, sizeof m->find);
+            reset_parsed(m);
             return false;
         }
     }
 
     if (!version_seen) {
-        brd_mru_clear(m);
-        memset(&m->find, 0, sizeof m->find);
+        reset_parsed(m);
         return false;
     }
     normalize(m);

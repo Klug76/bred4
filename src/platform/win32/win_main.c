@@ -1,4 +1,6 @@
 #include "win_main_internal.h"
+#include "win_dlg_settings.h"
+#include "res_ids.h"
 
 /* Application-wide state; declared in win_main_internal.h. */
 HWND       g_toolbar, g_status, g_main;
@@ -11,7 +13,7 @@ HINSTANCE  g_inst;
 FloPool   *g_pool;
 WinSession g_session;
 HACCEL     g_accel;
-WinOptions g_opt = { .prompt_reload_on_activate = true };
+WinOptions g_opt = { .reload_on_activate = BRD_RELOAD_AUTO };
 int        g_dlg_depth;
 
 BrdMru     g_mru;
@@ -485,8 +487,50 @@ static void about_flow(void)
     g_dlg_depth++;
     TaskDialog(g_main, g_inst, L"About Bred4", L"Bred4",
                L"Version " APP_VERSION, TDCBF_OK_BUTTON,
-               TD_INFORMATION_ICON, NULL);
+               MAKEINTRESOURCEW(IDI_APP), NULL);
     g_dlg_depth--;
+}
+
+/* Current type key: the file's extension, or ".txt (default)" for a
+ * NoName/extensionless document. */
+static void current_type_label(WCHAR *out, size_t cap)
+{
+    if (!out || cap == 0) return;
+    const WCHAR *path = g_session.meta.path;
+    const WCHAR *name = file_name_only(path);
+    const WCHAR *dot = path[0] ? wcsrchr(name, L'.') : NULL;
+    if (!dot || !dot[1]) {
+        wcsncpy(out, L".txt (default)", cap - 1);
+        out[cap - 1] = 0;
+        return;
+    }
+    wcsncpy(out, dot, cap - 1);
+    out[cap - 1] = 0;
+    CharLowerBuffW(out, (DWORD)wcslen(out));
+}
+
+static void settings_flow(void)
+{
+    WinSettings s = {
+        .reload_on_activate = g_opt.reload_on_activate,
+    };
+    WCHAR type[40];
+    current_type_label(type, ARRAYSIZE(type));
+
+    g_dlg_depth++;
+    INT_PTR rc = win_dlg_settings(g_main, g_inst, &s, type);
+    g_dlg_depth--;
+    if (rc != IDOK) return;
+    if (s.reload_on_activate == g_opt.reload_on_activate)
+        return;
+
+    g_opt.reload_on_activate = s.reload_on_activate;
+    mru_ensure_loaded();
+    g_mru.settings.reload_on_activate =
+        g_opt.reload_on_activate;
+    g_mru.settings_dirty = true;
+    if (!win_mru_save(&g_mru))
+        win_log(WIN_LOG_WARN, "settings: save failed");
 }
 
 static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
@@ -591,7 +635,7 @@ static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
             SendMessageW(wnd, BRED4WM_TOGGLE_SPLIT, 0, 0);
             break;
         case IDM_TOOLS_SETTINGS:
-            win_toast_show(L"Settings are not implemented yet.");
+            settings_flow();
             break;
         case IDM_HELP_ABOUT:
             about_flow();
@@ -848,8 +892,16 @@ static ATOM register_main_class(HINSTANCE inst)
     wc.style          = CS_HREDRAW | CS_VREDRAW;
     wc.lpfnWndProc    = main_wnd_proc;
     wc.hInstance      = inst;
-    wc.hIcon          = LoadIconW(NULL, IDI_APPLICATION);
-    wc.hIconSm        = wc.hIcon;
+    wc.hIcon          = LoadIconW(inst, MAKEINTRESOURCEW(IDI_APP));
+    if (!wc.hIcon)
+        wc.hIcon = LoadIconW(NULL, IDI_APPLICATION);
+    wc.hIconSm        = (HICON)LoadImageW(inst, MAKEINTRESOURCEW(IDI_APP),
+                                          IMAGE_ICON,
+                                          GetSystemMetrics(SM_CXSMICON),
+                                          GetSystemMetrics(SM_CYSMICON),
+                                          LR_SHARED);
+    if (!wc.hIconSm)
+        wc.hIconSm = wc.hIcon;
     wc.hCursor        = LoadCursorW(NULL, IDC_ARROW);
     wc.hbrBackground  = (HBRUSH)(COLOR_WINDOW + 1);
     wc.lpszClassName  = MAIN_WND_CLASS;
@@ -921,6 +973,9 @@ int APIENTRY wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
 
     win_log_init();
     win_session_init(&g_session);
+    mru_ensure_loaded();
+    g_opt.reload_on_activate =
+        g_mru.settings.reload_on_activate;
     win_find_set_services(&(WinFindServices){
         .pane               = main_pane_source,
         .dpi                = main_dpi_source,

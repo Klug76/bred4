@@ -254,7 +254,7 @@ static void remember_replace(void)
     }
 }
 
-/* ── persistence (settings.ini v4 through the shared MRU owner) ──────── */
+/* ── persistence (settings.ini v5 through the shared MRU owner) ──────── */
 
 static void hist_from_prefs(const BrdHistEntry *src, int count,
                             FindHistRow dst[FIND_HIST_MAX], int *out)

@@ -485,6 +485,56 @@ UTEST_F(SessionFixture, InstallKeepsReadStatBaseline)
     ASSERT_EQ(3u, utest_fixture->s.meta.disk.size);
 }
 
+UTEST_F(SessionFixture, ActivateActionMatrix)
+{
+    WCHAR path[MAX_PATH];
+    ASSERT_TRUE(path_in(utest_fixture->dir, L"act.txt", path));
+    ASSERT_TRUE(write_all(path, "abc"));
+
+    BrdFile *file = NULL;
+    BrdDoc *doc = make_doc(utest_fixture->pool, "abc", &file);
+    ASSERT_TRUE(doc != NULL && file != NULL);
+    win_session_install_file(&utest_fixture->s, file, doc, path,
+                             BRD_ENC_UTF8, false, BRD_MRU_ENC_AUTO, NULL);
+
+    WinFileStat cur = win_file_stat(path);
+    ASSERT_EQ(WIN_ACT_NONE, win_session_activate_action(
+        &utest_fixture->s, &cur, BRD_RELOAD_ASK, false));
+
+    ASSERT_TRUE(append_all(path, "d"));
+    cur = win_file_stat(path);
+    ASSERT_EQ(WIN_ACT_ASK_CLEAN, win_session_activate_action(
+        &utest_fixture->s, &cur, BRD_RELOAD_ASK, false));
+    ASSERT_EQ(WIN_ACT_TOAST, win_session_activate_action(
+        &utest_fixture->s, &cur, BRD_RELOAD_TOAST, false));
+    ASSERT_EQ(WIN_ACT_AUTO_RELOAD, win_session_activate_action(
+        &utest_fixture->s, &cur, BRD_RELOAD_AUTO, false));
+
+    edit_one(doc);
+    ASSERT_TRUE(win_session_note_doc_changed(&utest_fixture->s));
+    ASSERT_TRUE(win_session_dirty(&utest_fixture->s));
+    ASSERT_EQ(WIN_ACT_ASK_DIRTY, win_session_activate_action(
+        &utest_fixture->s, &cur, BRD_RELOAD_ASK, false));
+    ASSERT_EQ(WIN_ACT_ASK_DIRTY, win_session_activate_action(
+        &utest_fixture->s, &cur, BRD_RELOAD_AUTO, false));
+    ASSERT_EQ(WIN_ACT_TOAST, win_session_activate_action(
+        &utest_fixture->s, &cur, BRD_RELOAD_TOAST, false));
+
+    utest_fixture->s.meta.notified_changed = true;
+    ASSERT_EQ(WIN_ACT_NONE, win_session_activate_action(
+        &utest_fixture->s, &cur, BRD_RELOAD_ASK, false));
+    utest_fixture->s.meta.notified_changed = false;
+
+    ASSERT_EQ(WIN_ACT_NONE, win_session_activate_action(
+        &utest_fixture->s, &cur, BRD_RELOAD_ASK, true));
+
+    WinSession empty;
+    win_session_init(&empty);
+    ASSERT_EQ(WIN_ACT_NONE, win_session_activate_action(
+        &empty, &cur, BRD_RELOAD_ASK, false));
+    win_session_destroy(&empty);
+}
+
 UTEST_STATE();
 int main(int argc, const char *const argv[])
 {

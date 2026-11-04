@@ -157,7 +157,10 @@ UTEST_F(MruFixture, SaveLoadRoundTrip)
     win_mru_load(&m);
     ASSERT_TRUE(touch_path_enc(&m, path, 12, 34, BRD_ENC_CP1251));
     ASSERT_EQ(1u, m.count);
+    m.settings.reload_on_activate = BRD_RELOAD_TOAST;
+    m.settings_dirty = true;
     ASSERT_TRUE(win_mru_save(&m));
+    ASSERT_FALSE(m.settings_dirty);
     brd_mru_free(&m);
 
     WCHAR file[MAX_PATH], check[MAX_PATH];
@@ -189,6 +192,8 @@ UTEST_F(MruFixture, SaveLoadRoundTrip)
     ASSERT_EQ(13, back.items[0].h_scroll);
     ASSERT_EQ(36, back.items[0].v_scroll);
     ASSERT_EQ(BRD_ENC_CP1251, back.items[0].encoding);
+    ASSERT_EQ(BRD_RELOAD_TOAST, back.settings.reload_on_activate);
+    ASSERT_FALSE(back.settings_dirty);
     brd_mru_free(&back);
 }
 

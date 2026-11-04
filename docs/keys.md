@@ -96,12 +96,21 @@
 ## Меню и контекстное меню
 
 Главное меню: File (New/Open/Open Recent, Reload As, Save/Save As, Exit), Edit
-(Undo/Redo, Cut/Copy/Paste/Delete, Select All), View (Word Wrap, Show Invisibles,
-Split View), Search, Tools (Settings — заглушка), Help (About). Недоступные
-пункты серятся; на пустом документе (одна пустая строка) серые Select All,
-все пункты Search и кнопки Find/Replace тулбара. Горячие клавиши Edit/View
-обрабатывает таблица клавиш панели, поэтому они работают при фокусе в тексте и
-не отбираются у поля ввода виджета поиска.
+(Undo/Redo, Cut/Copy/Paste/Delete, Select All), Search, View (Word Wrap, Show
+Invisibles, Split View), Tools (Settings — модальный диалог), Help (About).
+Недоступные пункты серятся; на пустом документе (одна пустая строка) серые
+Select All, все пункты Search и кнопки Find/Replace тулбара. Горячие клавиши
+Edit/View обрабатывает таблица клавиш панели, поэтому они работают при фокусе
+в тексте и не отбираются у поля ввода виджета поиска.
+
+Settings: слева список разделов (Application, Defaults, Current type: ext),
+справа опции. Application — режим при изменении файла на диске и активации окна:
+`Reload automatically` (по умолчанию), `Ask before reloading`, `Notify with a toast`.
+В Ask/Auto при несохранённых правках показывается `Reload and Discard` /
+`Keep Changes` (default Keep); Toast всегда только уведомляет. Auto после
+успешного перечитывания показывает тост `Reloaded: <путь>`. Сохраняется в
+`[settings]` как `reload_on_activate=0|1|2`. Defaults и Current type показывают
+выключенный Virtual space (не реализован).
 
 Контекстное меню панели (правый клик, Shift+F10 или VK_APPS) повторяет пункты Edit.
 Правый клик ставит каретку в точку клика; если точка внутри выделения, выделение

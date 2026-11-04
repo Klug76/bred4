@@ -38,7 +38,9 @@ bred4/
                           # win_session
                           # (владелец документа), win_edit_ctl/input/edit/view
                           # + win_edit_clipboard/win_edit_move + win_edit_internal.h
-                          # (панель), win_find (виджет поиска/замены), win_file_io,
+                          # (панель), win_find (виджет поиска/замены),
+                          # win_dlg_settings (Settings: список разделов +
+                          # страницы), win_file_io,
                           # win_mru (settings.ini), win_vmem (VirtualAlloc),
                           # render/ (vtable + win_edit_renderer_types.h +
                           # d2d-реализация + glyph-policy),
@@ -370,13 +372,16 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
   видимое окно, конверсия в рендере (M2; simdutf — вопрос D3, вендорить исходники).
 - **D3. simdutf: исходники или dll** (вопрос меморандума). По умолчанию — вендорить исходники; dll не нужен.
 - **D4. Перетаскиваемый разделитель split** — в v1 фиксированный 50/50 (как в прототипе) или сразу draggable. Решить в M4 (прототип оставил TODO).
-- **D5. Хранилище настроек и MRU.** РЕШЕНО (M5.5, формат v2 в M5.5.1): файл
-  `%LOCALAPPDATA%\Bred4\settings.ini` (UTF-8, `version=2` + секция `[recent]`; запись —
-  `<used_ft>\t<caret_row>\t<caret_col>\t<caret_cell>\t<h_scroll>\t<v_scroll>\t<encoding>\t<путь>`
-  с percent-escaping; `encoding` = `-1` (auto) или значение `BrdEncoding` 0..5). v1 не
-  читается: старый список один раз сбрасывается (проект не бета). Запись атомарная:
-  `settings.ini.<pid>.tmp` + `MoveFileExW`, чтение и слияние под `Local\Bred4Mru`; каталог
-  для тестов переопределяется `BRED4_SETTINGS_DIR`.
+- **D5. Хранилище настроек и MRU.** РЕШЕНО (M5.5; текущий формат — v5): файл
+  `%LOCALAPPDATA%\Bred4\settings.ini` (UTF-8, `version=5`). Секции: `[recent]`
+  (запись `used_ft\tcaret_row\tcaret_col\tsrc_off\tsrc_line_off\tsrc_at_eol\tsrc_affinity\th_scroll\tv_scroll\tencoding\t<путь>`
+  с percent-escaping; `encoding` = `-1` (auto) или `BrdEncoding` 0..5), `[find]`
+  (`flags=` + `pattern=`), `[replace]` (`text=`), `[settings]` (`reload_on_activate=0|1|2`;
+  0 = toast, 1 = ask, 2 = auto; отсутствие ключа — default `2`). v≤4 не читаются: список/история сбрасываются
+  (проект не бета). `[settings]` аддитивна в рамках v5: старые сборки игнорируют её
+  при чтении и теряют при своей записи — допустимо до беты. Запись атомарная:
+  `settings.ini.<pid>.tmp` + `MoveFileExW`, чтение и слияние под `Local\Bred4Mru`;
+  каталог для тестов переопределяется `BRED4_SETTINGS_DIR`.
   Реестр отклонён: MRU машинно-локален (не должен роумиться вместе с `HKCU\Software`),
   тесты изолируются env-переменной, нет portable-режима и простой инспекции. JSON
   отклонён: all-or-nothing при порче (построчный формат теряет максимум одну запись) и

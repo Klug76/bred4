@@ -143,19 +143,6 @@ void build_menus(HINSTANCE inst)
     if (g_edit_menu)
         AppendMenuW(bar, MF_POPUP, (UINT_PTR)g_edit_menu, L"&Edit");
 
-    /* View: window-wide display options */
-    HMENU view = CreatePopupMenu();
-    if (!view)
-        win_log(WIN_LOG_ERROR, "menu: view popup failed");
-    g_view_menu = view;
-    AppendMenuW(view, MF_STRING, IDM_VIEW_WRAP, L"&Word Wrap\tAlt+Z");
-    AppendMenuW(view, MF_STRING, IDM_VIEW_INVIS,
-                L"Show &Invisibles\tCtrl+8");
-    AppendMenuW(view, MF_SEPARATOR, 0, NULL);
-    AppendMenuW(view, MF_STRING, IDM_VIEW_SPLIT,
-                L"&Split View\tCtrl+/");
-    AppendMenuW(bar, MF_POPUP, (UINT_PTR)view, L"&View");
-
     /* Search: find/replace first, the two diagnostics entries last */
     HMENU search = CreatePopupMenu();
     if (!search)
@@ -174,6 +161,19 @@ void build_menus(HINSTANCE inst)
     AppendMenuW(search, MF_STRING, IDM_SEARCH_PREV_UNDECODABLE,
                 L"&Previous Undecodable Byte");
     AppendMenuW(bar, MF_POPUP, (UINT_PTR)search, L"&Search");
+
+    /* View: window-wide display options */
+    HMENU view = CreatePopupMenu();
+    if (!view)
+        win_log(WIN_LOG_ERROR, "menu: view popup failed");
+    g_view_menu = view;
+    AppendMenuW(view, MF_STRING, IDM_VIEW_WRAP, L"&Word Wrap\tAlt+Z");
+    AppendMenuW(view, MF_STRING, IDM_VIEW_INVIS,
+                L"Show &Invisibles\tCtrl+8");
+    AppendMenuW(view, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(view, MF_STRING, IDM_VIEW_SPLIT,
+                L"&Split View\tCtrl+/");
+    AppendMenuW(bar, MF_POPUP, (UINT_PTR)view, L"&View");
 
     /* Tools: the settings UI is a stub for now */
     HMENU tools = CreatePopupMenu();

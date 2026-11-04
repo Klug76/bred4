@@ -7,6 +7,7 @@
 #include "res_ids.h"
 
 IDB_TOOLBAR24 BITMAP "tools24.bmp"
+IDI_APP ICON "ico1.ico"
 
 IDD_OPEN_PREVIEW DIALOGEX 0, 0, 380, 44
 STYLE DS_SETFONT | DS_CONTROL | WS_CHILD | WS_CLIPSIBLINGS | WS_CLIPCHILDREN
@@ -36,4 +37,57 @@ BEGIN
                     WS_VSCROLL | WS_TABSTOP
     CONTROL         "Insert BOM",IDC_S_BOM,"Button",BS_AUTOCHECKBOX |
                     WS_TABSTOP,230,28,52,10
+END
+
+IDD_SETTINGS DIALOGEX 0, 0, 360, 240
+STYLE DS_SETFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION |
+      WS_SYSMENU
+FONT 8, "MS Shell Dlg", 400, 0, 0x1
+BEGIN
+    LISTBOX         IDC_SETTINGS_SECTIONS,7,7,100,204,LBS_NOTIFY |
+                    LBS_NOINTEGRALHEIGHT | WS_VSCROLL | WS_BORDER |
+                    WS_TABSTOP
+    CONTROL         "",IDC_SETTINGS_PAGE_AREA,"Static",SS_ETCHEDFRAME,
+                    113,7,240,204
+    DEFPUSHBUTTON   "OK",IDOK,247,218,50,14
+    PUSHBUTTON      "Cancel",IDCANCEL,301,218,52,14
+END
+
+IDD_SETTINGS_APP DIALOGEX 0, 0, 240, 204
+STYLE DS_SETFONT | DS_CONTROL | WS_CHILD
+FONT 8, "MS Shell Dlg", 400, 0, 0x1
+BEGIN
+    LTEXT           "When the file has changed on disk and the window is activated:",
+                    IDC_STATIC,4,4,232,20
+    CONTROL         "Reload automatically",IDC_SETTINGS_RELOAD_AUTO,"Button",
+                    BS_AUTORADIOBUTTON | WS_GROUP | WS_TABSTOP,4,28,232,12
+    CONTROL         "Ask before reloading",IDC_SETTINGS_RELOAD_ASK,"Button",
+                    BS_AUTORADIOBUTTON,4,42,232,12
+    CONTROL         "Notify with a toast",IDC_SETTINGS_RELOAD_TOAST,"Button",
+                    BS_AUTORADIOBUTTON,4,56,232,12
+    LTEXT           "Automatic reload is skipped when there are unsaved changes; you will be asked before discarding them.",
+                    IDC_STATIC,20,72,216,20
+END
+
+IDD_SETTINGS_DEFAULTS DIALOGEX 0, 0, 240, 204
+STYLE DS_SETFONT | DS_CONTROL | WS_CHILD
+FONT 8, "MS Shell Dlg", 400, 0, 0x1
+BEGIN
+    LTEXT           "Options for file types without their own settings.",
+                    IDC_STATIC,4,4,232,10
+    CONTROL         "Virtual space",IDC_SETTINGS_VSPACE_DEF,"Button",
+                    BS_AUTOCHECKBOX | WS_DISABLED | WS_TABSTOP,4,20,232,12
+    LTEXT           "Not implemented yet.",IDC_STATIC,20,34,216,10
+END
+
+IDD_SETTINGS_TYPE DIALOGEX 0, 0, 240, 204
+STYLE DS_SETFONT | DS_CONTROL | WS_CHILD
+FONT 8, "MS Shell Dlg", 400, 0, 0x1
+BEGIN
+    LTEXT           "",IDC_SETTINGS_TYPE_LABEL,4,4,232,12
+    LTEXT           "Options for this file type; unset values inherit from Defaults.",
+                    IDC_STATIC,4,18,232,20
+    CONTROL         "Virtual space",IDC_SETTINGS_VSPACE_TYPE,"Button",
+                    BS_AUTOCHECKBOX | WS_DISABLED | WS_TABSTOP,4,40,232,12
+    LTEXT           "Not implemented yet.",IDC_STATIC,20,54,216,10
 END

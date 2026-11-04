@@ -2,6 +2,10 @@
 /* Dialog template control ids (res/bred4.rc). 1119 = stc32: the common
  * dialog docks its standard content inside that rectangle. */
 
+#ifndef IDC_STATIC
+#define IDC_STATIC (-1)
+#endif
+
 #define IDD_OPEN_PREVIEW   2100
 #define IDC_ENC_STATIC     2101
 #define IDC_ENC_COMBO      2102
@@ -16,3 +20,19 @@
 #define IDC_S_EOL_STATIC   2113
 #define IDC_S_EOL_COMBO    2114
 #define IDC_S_BOM          2115
+
+#define IDD_SETTINGS           2120
+#define IDC_SETTINGS_SECTIONS  2121
+#define IDC_SETTINGS_PAGE_AREA 2122
+
+#define IDD_SETTINGS_APP       2130
+#define IDC_SETTINGS_RELOAD_AUTO  2131
+#define IDC_SETTINGS_RELOAD_ASK   2132
+#define IDC_SETTINGS_RELOAD_TOAST 2133
+
+#define IDD_SETTINGS_DEFAULTS  2140
+#define IDC_SETTINGS_VSPACE_DEF 2141
+
+#define IDD_SETTINGS_TYPE      2150
+#define IDC_SETTINGS_TYPE_LABEL 2151
+#define IDC_SETTINGS_VSPACE_TYPE 2152

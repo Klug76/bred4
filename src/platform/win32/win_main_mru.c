@@ -235,37 +235,63 @@ void mru_open_entry(size_t idx)
     free(want);
 }
 
-/* A clean buffer asks before replacing its contents; a dirty one only
- * gets the toast (a reload would lose edits). notified_changed is set
- * before the dialog: TaskDialog pumps messages and can deliver another
- * WM_ACTIVATE, and a prompt must not re-enter itself. */
+/* notified_changed is set before any UI: TaskDialog pumps messages and can
+ * deliver another WM_ACTIVATE, and a prompt must not re-enter itself. */
 void activate_disk_check(void)
 {
-    if (!g_session.meta.path[0] || g_session.meta.notified_changed || g_dlg_depth > 0)
+    if (!g_session.meta.path[0] || g_session.meta.notified_changed
+        || g_dlg_depth > 0)
         return;
 
     WinFileStat cur = win_file_stat(g_session.meta.path);
-    if (win_session_disk_matches(&g_session, &cur)) return;
+    WinActivateAction act = win_session_activate_action(
+        &g_session, &cur, g_opt.reload_on_activate, false);
+    if (act == WIN_ACT_NONE) return;
 
     g_session.meta.notified_changed = true;
     win_log(WIN_LOG_INFO, "mtime: changed on disk: %ls", g_session.meta.path);
 
-    if (g_opt.prompt_reload_on_activate && !win_session_dirty(&g_session)) {
-        static const TASKDIALOG_BUTTON btns[] = {
+    if (act == WIN_ACT_AUTO_RELOAD) {
+        if (doc_reload_preserve_view((int)g_session.meta.encoding)) {
+            win_log(WIN_LOG_INFO, "mtime: reloaded: %ls",
+                    g_session.meta.path);
+            win_toast_show_path(L"Reloaded: ", g_session.meta.path);
+        } else {
+            win_log(WIN_LOG_WARN, "mtime: auto-reload failed: %ls",
+                    g_session.meta.path);
+        }
+        return;
+    }
+
+    if (act == WIN_ACT_ASK_CLEAN || act == WIN_ACT_ASK_DIRTY) {
+        static const TASKDIALOG_BUTTON clean_btns[] = {
             { DLG_BTN_RELOAD_NOW, L"Reload" },
             { IDCANCEL, L"Not Now" },
         };
-        int rc = dlg_buttons(TD_INFORMATION_ICON,
-                             L"The file has changed on disk.",
-                             L"Reload it now? The editor has no unsaved changes.",
-                             btns, (UINT)ARRAYSIZE(btns),
-                             DLG_BTN_RELOAD_NOW, IDCANCEL);
+        static const TASKDIALOG_BUTTON dirty_btns[] = {
+            { DLG_BTN_RELOAD_NOW, L"Reload and Discard" },
+            { IDCANCEL, L"Keep Changes" },
+        };
+        bool dirty = act == WIN_ACT_ASK_DIRTY;
+        int rc = dirty
+            ? dlg_buttons(TD_WARNING_ICON,
+                          L"The file has changed on disk.",
+                          L"Reload and discard your unsaved changes?",
+                          dirty_btns, (UINT)ARRAYSIZE(dirty_btns),
+                          IDCANCEL, IDCANCEL)
+            : dlg_buttons(TD_INFORMATION_ICON,
+                          L"The file has changed on disk.",
+                          L"Reload it now? The editor has no unsaved changes.",
+                          clean_btns, (UINT)ARRAYSIZE(clean_btns),
+                          DLG_BTN_RELOAD_NOW, IDCANCEL);
         if (rc == DLG_BTN_RELOAD_NOW) {
             if (doc_reload_preserve_view((int)g_session.meta.encoding))
-                win_log(WIN_LOG_INFO, "mtime: reloaded: %ls", g_session.meta.path);
+                win_log(WIN_LOG_INFO, "mtime: reloaded: %ls",
+                        g_session.meta.path);
             return;
         }
     }
+
     win_toast_show(L"The file has changed on disk.");
 }
 

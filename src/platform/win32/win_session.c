@@ -165,6 +165,29 @@ bool win_session_disk_matches(const WinSession *s, const WinFileStat *cur)
     return win_file_stat_equal(cur, &s->meta.disk);
 }
 
+WinActivateAction win_session_activate_action(const WinSession *s,
+                                              const WinFileStat *cur,
+                                              BrdReloadOnActivate mode,
+                                              bool modal_open)
+{
+    if (!s || !cur || !s->meta.path[0] || s->meta.notified_changed
+        || modal_open)
+        return WIN_ACT_NONE;
+    if (win_session_disk_matches(s, cur))
+        return WIN_ACT_NONE;
+
+    bool clean = !win_session_dirty(s);
+    switch (mode) {
+    case BRD_RELOAD_TOAST:
+        return WIN_ACT_TOAST;
+    case BRD_RELOAD_AUTO:
+        return clean ? WIN_ACT_AUTO_RELOAD : WIN_ACT_ASK_DIRTY;
+    case BRD_RELOAD_ASK:
+    default:
+        return clean ? WIN_ACT_ASK_CLEAN : WIN_ACT_ASK_DIRTY;
+    }
+}
+
 void win_session_fill_recovery_info(const WinSession *s, RecoveryInfo *info)
 {
     if (s->meta.canon[0]) {

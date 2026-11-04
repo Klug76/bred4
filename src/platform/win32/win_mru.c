@@ -202,6 +202,7 @@ static bool save_internal(BrdMru *m, bool merge)
     bool ok = win_file_write_bytes_direct(tmp, (const uint8_t *)out, out_len);
     free(out);
     if (ok) ok = replace_retry(tmp, file);
+    if (ok) m->settings_dirty = false;
     if (!ok) DeleteFileW(tmp);
 
     mutex_release(locked);
