@@ -667,7 +667,7 @@ static const Case k_delete_line[] = {
       .cmd=BRED4CMD_DELETE_LINE, .expect_doc="def\r\nghi", EXP(0,0),
       UNDO_OK },
     { .name="cy-rows", .doc=D3, SEL(0,0,1,0), .kind=IN_CMD,
-      .cmd=BRED4CMD_DELETE_LINE, .expect_doc="ghi", EXP(0,0), UNDO_OK },
+      .cmd=BRED4CMD_DELETE_LINE, .expect_doc="def\r\nghi", EXP(0,0), UNDO_OK },
     { .name="cy-full-2lines", .doc=D3, SEL(0,0,1,3), .kind=IN_CMD,
       .cmd=BRED4CMD_DELETE_LINE, .expect_doc="ghi", EXP(0,0), UNDO_OK },
     { .name="cy-empty", .doc="", NO_SEL(0,0), .kind=IN_CMD,

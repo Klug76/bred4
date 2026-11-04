@@ -63,7 +63,7 @@ void win_edit_set_doc(HWND edit, BrdDoc *doc)
     st->anchor_col    = 0;
     st->banchor_row   = 0;
     st->banchor_cell  = 0;
-    st->reload_src_valid = false;
+    st->reload_src.valid = false;
     st->find_hit_valid = false;
     clamp_scroll(st);
     update_scrollbar(st);
@@ -203,38 +203,16 @@ void win_edit_copy_view(HWND dst, HWND src)
     if (!s || !d || !d->view.doc || d->view.doc != s->view.doc) return;
 
     BrdView *v = &d->view;
-    BrdDoc *doc      = v->doc;
-    bool show_inv    = v->show_invisibles;
-    bool blink       = v->caret_visible;
-    bool overwrite   = v->overwrite;
-    bool crosshair   = v->show_crosshair;
-    bool wrap        = v->wrap;
-    BrdWrap *wstate  = v->wrap_state;
-    *v = s->view;
-    v->doc             = doc;
-    v->show_invisibles = show_inv;
-    v->caret_visible   = blink;
-    v->overwrite       = overwrite;
-    v->show_crosshair  = crosshair;
-    v->wrap            = wrap;
-    v->wrap_state      = wstate;
+    brd_view_assign(v, &s->view, true);
     d->anchor_row   = s->anchor_row;
     d->anchor_col   = s->anchor_col;
     d->banchor_row  = s->banchor_row;
     d->banchor_cell = s->banchor_cell;
-    d->reload_src_valid = s->reload_src_valid;
-    d->reload_src_off = s->reload_src_off;
-    d->reload_src_line_off = s->reload_src_line_off;
-    d->reload_src_at_eol = s->reload_src_at_eol;
-    d->reload_src_affinity = s->reload_src_affinity;
-    d->reload_src_doc_id = s->reload_src_doc_id;
-    d->reload_src_version = s->reload_src_version;
-    d->reload_src_row = s->reload_src_row;
-    d->reload_src_col = s->reload_src_col;
+    d->reload_src = s->reload_src;
     wrap_anchor_clear(d);
     goal_of_caret(d);
     clamp_scroll(d);
-    if (wrap && wstate) ensure_caret_visible(d);
+    if (v->wrap && v->wrap_state) ensure_caret_visible(d);
     update_scrollbar(d);
     InvalidateRect(dst, NULL, FALSE);
 }
@@ -265,12 +243,6 @@ void win_edit_restore_view(HWND edit, const BrdView *snapshot)
 
     BrdView *v = &st->view;
     BrdDoc *doc      = v->doc;
-    bool show_inv    = v->show_invisibles;
-    bool blink       = v->caret_visible;
-    bool overwrite   = v->overwrite;
-    bool crosshair   = v->show_crosshair;
-    bool wrap        = v->wrap;
-    BrdWrap *wstate  = v->wrap_state;
 
     int row = snapshot->caret_row;
     if (row < 0) row = 0;
@@ -279,17 +251,10 @@ void win_edit_restore_view(HWND edit, const BrdView *snapshot)
         ? 0
         : snap_col_here(st, row, (uint32_t)snapshot->caret_col);
 
-    *v = *snapshot;
-    v->doc             = doc;
-    v->show_invisibles = show_inv;
-    v->caret_visible   = blink;
-    v->overwrite       = overwrite;
-    v->show_crosshair  = crosshair;
-    v->wrap            = wrap;
-    v->wrap_state      = wstate;
+    brd_view_assign(v, snapshot, true);
     v->caret_affinity  = snapshot->caret_affinity == BRD_WRAP_AFFINITY_END
         ? BRD_WRAP_AFFINITY_END : BRD_WRAP_AFFINITY_START;
-    if (wrap) {
+    if (v->wrap) {
         /* the snapshot's v_scroll is logical (it comes from get_view):
          * in a wrapped pane the caret drives the view instead */
         v->h_scroll = 0;
@@ -388,22 +353,22 @@ bool win_edit_capture_reload_anchor(HWND edit, const BrdSaveOpts *disk_opts,
     out->at_eol = (col == len);
 
     if (disk_opts && v->doc->file) {
-        if (st->reload_src_valid
-            && v->doc->doc_id == st->reload_src_doc_id
-            && v->doc->content_version == st->reload_src_version
-            && v->caret_row == st->reload_src_row
-            && v->caret_col == st->reload_src_col) {
+        if (st->reload_src.valid
+            && v->doc->doc_id == st->reload_src.doc_id
+            && v->doc->content_version == st->reload_src.version
+            && v->caret_row == st->reload_src.row
+            && v->caret_col == st->reload_src.col) {
             out->source = true;
             out->sticky = true;
-            out->src_off = st->reload_src_off;
-            out->line_off = st->reload_src_line_off;
-            out->at_eol = st->reload_src_at_eol;
-            out->affinity = affinity_of(st->reload_src_affinity);
+            out->src_off = st->reload_src.off;
+            out->line_off = st->reload_src.line_off;
+            out->at_eol = st->reload_src.at_eol;
+            out->affinity = affinity_of(st->reload_src.affinity);
             return true;
         }
         BrdSourceOffsets so;
         if (brd_doc_source_offsets(v->doc, disk_opts, row, col, &so)) {
-            st->reload_src_valid = false;
+            st->reload_src.valid = false;
             out->source = true;
             out->src_off = so.caret;
             out->line_off = so.line;
@@ -411,7 +376,7 @@ bool win_edit_capture_reload_anchor(HWND edit, const BrdSaveOpts *disk_opts,
         }
     }
 
-    st->reload_src_valid = false;
+    st->reload_src.valid = false;
     out->source = false;
     out->cell = out->at_eol ? 0 : (int32_t)edit_cell_of_col(st, row, col);
     return true;
@@ -472,19 +437,21 @@ void win_edit_restore_reload_anchor(HWND edit, const BrdView *snapshot,
         && restore_source_impl(st, edit, snapshot, anchor->src_off,
                                anchor->line_off, anchor->at_eol,
                                anchor->affinity)) {
-        st->reload_src_valid = true;
-        st->reload_src_off = anchor->src_off;
-        st->reload_src_line_off = anchor->line_off;
-        st->reload_src_at_eol = anchor->at_eol;
-        st->reload_src_affinity = affinity_of(anchor->affinity);
-        st->reload_src_doc_id = doc->doc_id;
-        st->reload_src_version = doc->content_version;
-        st->reload_src_row = st->view.caret_row;
-        st->reload_src_col = st->view.caret_col;
+        st->reload_src = (ReloadAnchorState){
+            .valid    = true,
+            .off      = anchor->src_off,
+            .line_off = anchor->line_off,
+            .at_eol   = anchor->at_eol,
+            .affinity = affinity_of(anchor->affinity),
+            .doc_id   = doc->doc_id,
+            .version  = doc->content_version,
+            .row      = st->view.caret_row,
+            .col      = st->view.caret_col,
+        };
         return;
     }
 
-    st->reload_src_valid = false;
+    st->reload_src.valid = false;
     BrdView snap = *snapshot;
     snap.caret_affinity = affinity_of(anchor->affinity);
     if (anchor->at_eol) {
@@ -504,7 +471,7 @@ void win_edit_restore_reload_anchor(HWND edit, const BrdView *snapshot,
 void win_edit_reload_anchor_clear(HWND edit)
 {
     EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
-    if (st) st->reload_src_valid = false;
+    if (st) st->reload_src.valid = false;
 }
 
 void win_edit_get_caret(HWND edit, int *out_line, int *out_col)

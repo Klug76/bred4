@@ -392,8 +392,7 @@ uint32_t brd_grid_line_cells(BrdDoc *doc, int row)
         off += c.byte_len;
         cell += c.cells;
     }
-    line->cells = cell;
-    line->flags &= (uint8_t)~BRD_LF_CELLS_STALE;
+    brd_cells_publish(doc, row, cell);
     if (line->deriv && !line->deriv->ck_valid) {
         line->deriv->ck_byte  = lb.len;
         line->deriv->ck_cell  = cell;
@@ -585,15 +584,7 @@ bool brd_grid_cell_of_col_bounded(BrdDoc *doc, int row, uint32_t col,
 
 void brd_grid_recompute_max_cells(BrdDoc *doc)
 {
-    uint32_t c, m = 0;
-    int arg = -1;
-    for (int row = 0; row < doc->line_count; row++) {
-        c = brd_grid_line_cells(doc, row);
-        if (c > m) { m = c; arg = row; }
-    }
-    doc->max_cells       = m;
-    doc->max_cells_row   = arg;
-    doc->max_scan_active = false;   /* fresh document state */
+    brd_cells_recompute_max(doc);
 }
 
 /* ── pixel / column math over spans ──────────────────────────────────── */

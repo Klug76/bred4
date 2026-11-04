@@ -1563,11 +1563,12 @@ static UINT32 d2d_record_row_glyphs(EditRenderer *r, const BrdView *view,
 /* ── cursor primitives ─────────────────────────────────────────────── */
 
 static int d2d_pixel_to_col(EditRenderer *r, const BrdView *view,
-                            int row, float client_x)
+                            int row, float client_x, bool *ok)
 {
+    if (ok) *ok = false;
     RowCache *c = ensure_row_cache(r, view, row);
     if (!c) {
-        win_log(WIN_LOG_DEBUG, "p2c row %d: no cache", row);
+        win_log(WIN_LOG_WARN, "p2c row %d: no cache", row);
         return 0;
     }
     float x = client_x - origin_x(r, view);
@@ -1581,6 +1582,7 @@ static int d2d_pixel_to_col(EditRenderer *r, const BrdView *view,
                 c->spans[c->span_count - 1].left
                     + c->spans[c->span_count - 1].width,
                 c->line_len);
+    if (ok) *ok = true;
     return (int)col;
 }
 
@@ -1590,14 +1592,21 @@ static int d2d_pixel_to_col(EditRenderer *r, const BrdView *view,
 static int d2d_pixel_to_col_slice(EditRenderer *r, const BrdView *view,
                                   int row, uint32_t vrow, uint32_t first,
                                   uint32_t span, uint32_t start_byte,
-                                  uint32_t end_byte, float client_x)
+                                  uint32_t end_byte, float client_x,
+                                  bool *ok)
 {
     (void)vrow;
+    if (ok) *ok = false;
     RowCache *c = ensure_row_cache_at(r, view, row, first, span, 0,
                                       true, first, start_byte);
-    if (!c) return 0;
+    if (!c) {
+        win_log(WIN_LOG_WARN, "p2c slice row %d: no cache", row);
+        return 0;
+    }
     float x = client_x - origin_x(r, view);
-    return (int)brd_grid_pixel_to_col(c->spans, c->span_count, x, end_byte);
+    uint32_t col = brd_grid_pixel_to_col(c->spans, c->span_count, x, end_byte);
+    if (ok) *ok = true;
+    return (int)col;
 }
 
 static int d2d_col_step(EditRenderer *r, const BrdView *view,
@@ -1655,10 +1664,13 @@ static int d2d_col_step(EditRenderer *r, const BrdView *view,
 }
 
 static float d2d_col_to_x(EditRenderer *r, const BrdView *view,
-                          int row, int col)
+                          int row, int col, bool *ok)
 {
-    if (row >= view->doc->line_count)
+    if (ok) *ok = false;
+    if (row >= view->doc->line_count) {
+        win_log(WIN_LOG_WARN, "c2x row %d out of range", row);
         return origin_x(r, view);   /* defensive: rows are clamped upstream */
+    }
     if (view_wrap(view)) {
         uint32_t cell = view_cell_of_col(view, row, (uint32_t)col);
         uint32_t rrow = brd_wrap_row_of_cell(view->wrap_state, view->doc,
@@ -1667,15 +1679,25 @@ static float d2d_col_to_x(EditRenderer *r, const BrdView *view,
         uint64_t vrow = brd_wrap_line_first_row(view->wrap_state, row) + rrow;
         BrdWrapRow wr;
         if (!brd_wrap_visual_to_row(view->wrap_state, view->doc,
-                                    (int64_t)vrow, &wr))
-            return 0.0f;
+                                    (int64_t)vrow, &wr)) {
+            win_log(WIN_LOG_WARN, "c2x row %d: no visual row", row);
+            return origin_x(r, view);
+        }
         RowCache *c = wrap_row_cache(r, view, &wr);
-        if (!c) return 0.0f;
+        if (!c) {
+            win_log(WIN_LOG_WARN, "c2x row %d: no cache", row);
+            return origin_x(r, view);
+        }
+        if (ok) *ok = true;
         return origin_x(r, view)
              + row_col_x(r, view, row, c, (uint32_t)col);
     }
     RowCache *c = ensure_row_cache(r, view, row);
-    if (!c) return 0.0f;
+    if (!c) {
+        win_log(WIN_LOG_WARN, "c2x row %d: no cache", row);
+        return origin_x(r, view);
+    }
+    if (ok) *ok = true;
     return origin_x(r, view) + row_col_x(r, view, row, c, (uint32_t)col);
 }
 

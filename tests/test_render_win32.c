@@ -26,6 +26,24 @@ static HWND g_wnd;
 static const EditRendererVtbl *g_vt;
 static EditRenderer *g_ren;
 
+static int hit_col(EditRenderer *r, const BrdView *view, int row, float x)
+{
+    return g_vt->pixel_to_col(r, view, row, x, NULL);
+}
+
+static float col_x(EditRenderer *r, const BrdView *view, int row, int col)
+{
+    return g_vt->col_to_x(r, view, row, col, NULL);
+}
+
+static int hit_col_slice(EditRenderer *r, const BrdView *view, int row,
+                         uint32_t vrow, uint32_t first, uint32_t span,
+                         uint32_t start_byte, uint32_t end_byte, float x)
+{
+    return g_vt->pixel_to_col_slice(r, view, row, vrow, first, span,
+                                    start_byte, end_byte, x, NULL);
+}
+
 static BrdDoc *wrapped_doc(FloPool **out_pool, uint32_t cells);
 
 #ifdef _DEBUG
@@ -103,8 +121,8 @@ static BrdDoc *uniform_doc(const char *line, int rows, FloPool **out_pool)
 
 static float step_width(BrdView *view, int row, uint32_t col, uint32_t next)
 {
-    float a = g_vt->col_to_x(g_ren, view, row, (int)col);
-    float b = g_vt->col_to_x(g_ren, view, row, (int)next);
+    float a = col_x(g_ren, view, row, (int)col);
+    float b = col_x(g_ren, view, row, (int)next);
     return b - a;
 }
 
@@ -220,11 +238,44 @@ UTEST(render, malayalam_letter_two_cells)
     ASSERT_EQ(4u, doc->max_cells);
     ASSERT_EQ(3u, brd_grid_cell_of_col(doc, 0, 4));
 
-    ASSERT_EQ(1, g_vt->pixel_to_col(g_ren, &view, 0, origin + 1.5f * cw));
-    ASSERT_EQ(4, g_vt->pixel_to_col(g_ren, &view, 0, origin + 2.5f * cw));
-    ASSERT_EQ(5, g_vt->pixel_to_col(g_ren, &view, 0, origin + 3.5f * cw));
-    ASSERT_LT(fabsf(g_vt->col_to_x(g_ren, &view, 0, 4)
+    ASSERT_EQ(1, hit_col(g_ren, &view, 0, origin + 1.5f * cw));
+    ASSERT_EQ(4, hit_col(g_ren, &view, 0, origin + 2.5f * cw));
+    ASSERT_EQ(5, hit_col(g_ren, &view, 0, origin + 3.5f * cw));
+    ASSERT_LT(fabsf(col_x(g_ren, &view, 0, 4)
                     - (origin + 3.0f * cw)), 0.3f);
+
+    brd_doc_close(doc);
+    flo_pool_destroy(pool);
+}
+
+/* A failed row cache must be distinguishable from a valid line start. */
+UTEST(render, hit_test_status_reports_cache_failure)
+{
+    ASSERT_TRUE(ensure_renderer());
+
+    FloPool *pool = flo_pool_create(4, test_vmem_ops());
+    ASSERT_TRUE(pool != NULL);
+    BrdDoc *doc = brd_doc_new(pool);
+    ASSERT_TRUE(doc != NULL);
+    add_line(doc, (const uint8_t *)"abc", 3);
+
+    BrdView view = { .doc = doc, .h_scroll = 0, .show_invisibles = false };
+    float origin = origin_x(&view);
+
+    bool ok = true;
+    int col = g_vt->pixel_to_col(g_ren, &view, 2, origin + 1.0f, &ok);
+    ASSERT_FALSE(ok);
+    ASSERT_EQ(0, col);
+
+    ok = true;
+    float x = g_vt->col_to_x(g_ren, &view, 2, 0, &ok);
+    ASSERT_FALSE(ok);
+    ASSERT_LT(fabsf(x - origin), 0.01f);
+
+    ok = false;
+    col = g_vt->pixel_to_col(g_ren, &view, 0, origin + 1.0f, &ok);
+    ASSERT_TRUE(ok);
+    ASSERT_EQ(0, col);
 
     brd_doc_close(doc);
     flo_pool_destroy(pool);
@@ -471,8 +522,8 @@ UTEST(render, invisible_clusters_hold_cells)
     for (size_t i = 0; i < 5; i++) {
         uint32_t next = (uint32_t)g_vt->col_step(g_ren, &view, 0, (int)col, +1);
         ASSERT_EQ((int)(col + want_step[i]), (int)next);
-        float left = g_vt->col_to_x(g_ren, &view, 0, (int)col);
-        ASSERT_LT(fabsf(g_vt->col_to_x(g_ren, &view, 0, (int)next) - left
+        float left = col_x(g_ren, &view, 0, (int)col);
+        ASSERT_LT(fabsf(col_x(g_ren, &view, 0, (int)next) - left
                         - (float)want_cells[i] * cell_w()), 0.2f);
         ASSERT_TRUE(left > prev_x);
         prev_x = left;
@@ -482,8 +533,8 @@ UTEST(render, invisible_clusters_hold_cells)
     /* every boundary round-trips through x -> col -> x */
     col = 0;
     while (col < sizeof(line) - 1) {
-        float x = g_vt->col_to_x(g_ren, &view, 0, (int)col);
-        ASSERT_EQ((int)col, (int)g_vt->pixel_to_col(g_ren, &view, 0, x));
+        float x = col_x(g_ren, &view, 0, (int)col);
+        ASSERT_EQ((int)col, (int)hit_col(g_ren, &view, 0, x));
         col = (uint32_t)g_vt->col_step(g_ren, &view, 0, (int)col, +1);
     }
 
@@ -553,7 +604,7 @@ UTEST(render, foo3_asset_rows)
     boundary[n_bound++] = line_len;
 
     for (float x = origin; x < origin + 60.0f * cw; x += 2.0f) {
-        uint32_t hit = (uint32_t)g_vt->pixel_to_col(g_ren, &view, 7, x);
+        uint32_t hit = (uint32_t)hit_col(g_ren, &view, 7, x);
         bool is_boundary = false;
         for (uint32_t i = 0; i < n_bound; i++)
             if (boundary[i] == hit) { is_boundary = true; break; }
@@ -612,7 +663,7 @@ UTEST(render, eol_marker_follows_content)
             if (pos[i].valid_right > right) right = pos[i].valid_right;
 
         BrdLineBytes lb = brd_doc_line_bytes(doc, rows[t]);
-        float end_x = g_vt->col_to_x(g_ren, &view, rows[t], (int)lb.len)
+        float end_x = col_x(g_ren, &view, rows[t], (int)lb.len)
                     - origin_x(&view);
         ASSERT_LE(right, end_x + 0.65f);
         ASSERT_GE(end_x, right - 0.65f);
@@ -628,7 +679,7 @@ UTEST(render, eol_marker_follows_content)
     for (uint32_t i = 1; i < n; i++)
         if (pos[i].valid_right > right) right = pos[i].valid_right;
     BrdLineBytes lb = brd_doc_line_bytes(doc, 4);
-    float end_x = g_vt->col_to_x(g_ren, &view, 4, (int)lb.len)
+    float end_x = col_x(g_ren, &view, 4, (int)lb.len)
                 - origin_x(&view);
     ASSERT_GE(end_x, right - 0.65f);
     view.h_scroll = 0;
@@ -778,7 +829,7 @@ UTEST(render, cache_keeps_many_visual_rows)
 
     for (int pass = 0; pass < 2; pass++)
         for (int row = 0; row < 320; row++)
-            g_vt->col_to_x(g_ren, &view, row, 0);
+            col_x(g_ren, &view, row, 0);
 
     uint32_t hits, misses, evictions, cap, used;
     g_vt->debug_cache_stats(g_ren, &hits, &misses, &evictions, &cap, &used);
@@ -1000,10 +1051,10 @@ UTEST(render, lang_jp_line_click_mapping)
     uint32_t prev_col = 0;
     float prev_x = 0.0f;
     for (float x = origin; x < origin + 90.0f * cw; x += 3.0f) {
-        uint32_t col = (uint32_t)g_vt->pixel_to_col(g_ren, &view, 0, x);
+        uint32_t col = (uint32_t)hit_col(g_ren, &view, 0, x);
         ASSERT_TRUE(col <= line_len);
         ASSERT_TRUE(col >= prev_col);
-        float caret_x = g_vt->col_to_x(g_ren, &view, 0, (int)col) - origin;
+        float caret_x = col_x(g_ren, &view, 0, (int)col) - origin;
         ASSERT_TRUE(caret_x >= prev_x - 0.6f);
         ASSERT_TRUE(caret_x <= (x - origin) + 2.0f * cw + 0.6f);
         prev_col = col;
@@ -1015,8 +1066,8 @@ UTEST(render, lang_jp_line_click_mapping)
     win_log_set_level(WIN_LOG_TRACE);
     uint32_t col = 0;
     while (col < line_len) {
-        float x = g_vt->col_to_x(g_ren, &view, 0, (int)col);
-        uint32_t back = (uint32_t)g_vt->pixel_to_col(g_ren, &view, 0, x);
+        float x = col_x(g_ren, &view, 0, (int)col);
+        uint32_t back = (uint32_t)hit_col(g_ren, &view, 0, x);
         if ((int)col != (int)back)
             win_log(WIN_LOG_ERROR,
                     "symmetry break: col %u -> x %.2f -> col %u",
@@ -1028,7 +1079,7 @@ UTEST(render, lang_jp_line_click_mapping)
     }
 
     /* tab cells: with the two leading tabs, 'd' must start at cell 8 */
-    float d_x = g_vt->col_to_x(g_ren, &view, 0, 2) - origin;
+    float d_x = col_x(g_ren, &view, 0, 2) - origin;
     ASSERT_LT(fabsf(d_x - 8.0f * cw), 0.3f);
 
     brd_doc_close(doc);
@@ -1071,9 +1122,9 @@ UTEST(render, h_scroll_cjk_click_mapping)
      * and never moves backwards */
     float prev_x = 0.0f;
     for (float x = origin; x < origin + 60.0f * cw; x += 2.0f) {
-        uint32_t col = (uint32_t)g_vt->pixel_to_col(g_ren, &view, 0, x);
+        uint32_t col = (uint32_t)hit_col(g_ren, &view, 0, x);
         ASSERT_TRUE(col <= len);
-        float back_x = g_vt->col_to_x(g_ren, &view, 0, (int)col) - origin;
+        float back_x = col_x(g_ren, &view, 0, (int)col) - origin;
         ASSERT_TRUE(back_x >= (x - origin) - 2.0f * cw - 0.6f);
         ASSERT_TRUE(back_x <= (x - origin) + 2.0f * cw + 0.6f);
         ASSERT_TRUE(back_x >= prev_x - 0.6f);
@@ -1082,12 +1133,12 @@ UTEST(render, h_scroll_cjk_click_mapping)
 
     /* boundary symmetry: every cluster boundary maps to itself through
      * x -> col -> x at the scrolled position */
-    uint32_t col = (uint32_t)g_vt->pixel_to_col(g_ren, &view, 0,
+    uint32_t col = (uint32_t)hit_col(g_ren, &view, 0,
                                                origin + 0.5f * cw);
     uint32_t prev_col = 0;
     while (col < len) {
-        float x = g_vt->col_to_x(g_ren, &view, 0, (int)col);
-        uint32_t back = (uint32_t)g_vt->pixel_to_col(g_ren, &view, 0, x);
+        float x = col_x(g_ren, &view, 0, (int)col);
+        uint32_t back = (uint32_t)hit_col(g_ren, &view, 0, x);
         if ((int)col != (int)back)
             win_log(WIN_LOG_ERROR,
                     "h_scroll symmetry: col %u -> x %.2f -> col %u",
@@ -1202,10 +1253,10 @@ UTEST(render, sample_minified_h_scroll_frames)
         /* the all-simple row keeps line-absolute columns at any
          * scroll position */
         float ox = origin_x(&view);
-        uint32_t c0 = (uint32_t)g_vt->pixel_to_col(g_ren, &view, 0,
+        uint32_t c0 = (uint32_t)hit_col(g_ren, &view, 0,
                                                   ox + 10.0f * cw);
-        float cx = g_vt->col_to_x(g_ren, &view, 0, (int)c0);
-        ASSERT_EQ((int)c0, (int)g_vt->pixel_to_col(g_ren, &view, 0, cx));
+        float cx = col_x(g_ren, &view, 0, (int)c0);
+        ASSERT_EQ((int)c0, (int)hit_col(g_ren, &view, 0, cx));
     }
     size_t nframes = sizeof(sweep) / sizeof(sweep[0]);
     printf("sample_minified h_scroll sweep: %u frames, worst %.2f ms, median %.2f ms\n",
@@ -1856,13 +1907,13 @@ UTEST(render, wrap_row_slice_and_origin)
         ASSERT_LT(fabsf(pos[i].x - ((float)i * cw)), 0.65f);
 
     /* pixel_to_col_slice works inside the row window */
-    int c = g_vt->pixel_to_col_slice(g_ren, &view, wr.line, 1,
+    int c = hit_col_slice(g_ren, &view, wr.line, 1,
                                      wr.start_cell,
                                      wr.end_cell - wr.start_cell,
                                      wr.start_byte, wr.end_byte,
                                      pl + 4.5f * cw);
     ASSERT_EQ(15, c);
-    c = g_vt->pixel_to_col_slice(g_ren, &view, wr.line, 1,
+    c = hit_col_slice(g_ren, &view, wr.line, 1,
                                  wr.start_cell,
                                  wr.end_cell - wr.start_cell,
                                  wr.start_byte, wr.end_byte,
@@ -1910,7 +1961,7 @@ UTEST(render, wrap_row_h_scrolled_geometry)
 
     /* every cell of the row sits h_scroll cells left of the pane origin */
     for (uint32_t j = 0; j <= 8; j++) {
-        float x = g_vt->col_to_x(g_ren, &view, wr.line,
+        float x = col_x(g_ren, &view, wr.line,
                                  (int)(wr.start_byte + j));
         ASSERT_LT(fabsf(x - (pl - (float)k * cw + (float)j * cw)), 0.05f);
     }
@@ -1918,7 +1969,7 @@ UTEST(render, wrap_row_h_scrolled_geometry)
     /* a click at the row's screen column j lands on that cell */
     for (uint32_t j = 0; j <= 8; j++) {
         float x = pl - (float)k * cw + ((float)j + 0.1f) * cw;
-        int c = g_vt->pixel_to_col_slice(g_ren, &view, wr.line, 1,
+        int c = hit_col_slice(g_ren, &view, wr.line, 1,
                                          wr.start_cell,
                                          wr.end_cell - wr.start_cell,
                                          wr.start_byte, wr.end_byte, x);
@@ -1970,7 +2021,7 @@ UTEST(render, wrap_row_positions_exact_far_into_line)
 
     /* caret/selection geometry: cell k of the row sits at pl + k*cell_w */
     for (uint32_t k = 0; k <= 8; k++) {
-        float x = g_vt->col_to_x(g_ren, &view, wr.line,
+        float x = col_x(g_ren, &view, wr.line,
                                  (int)(wr.start_byte + k));
         ASSERT_LT(fabsf(x - (pl + (float)k * cw)), 0.05f);
     }

@@ -53,3 +53,23 @@
 **Долги гейта.** `tests/test_assets.h`: `asset_open_or_skip` + `asset_exit_code` (exit 77 при rc==0 и отсутствии ассета); render/edit-тесты переведены на него, CMake — `SKIP_RETURN_CODE 77`. Проверено переименованием `sample_mega.json` → CTest SKIP. `tests/test_timing.h`: `BRED4_STRICT_TIMING` + `TIMING_ASSERT`; wall-clock assert'ы render/edit обёрнуты. CMake: perf-записи `test_render_win32_perf`, `test_render_win32_perf_big`, `test_edit_win32_perf` (фильтры, метка `perf`, strict env); `gate.bat` — блокирующий `ctest -LE perf`, затем non-blocking `ctest -L perf --repeat until-pass:3`. A3 закрыт.
 
 **Гейты.** Debug 33/33 blocking + 3/3 perf, Release 33/33 + 3/3 perf, DebugAsan 33/33 blocking; `/WX` чисто. `audit_2026-11-04_merged.md` обновлён (B3/B5/A3 закрыты). `bred4.exe` не запускался, SVN не трогался.
+
+## 2026-11-04 — P3 (col 0, renderer status) и Stage C C1–C3/C5
+
+**P3-4 (правило col 0).** Выбрано «выделение до col 0 исключает последнюю строку». `stream_selected_rows()` в `win_edit_edit.c` теперь общий для `indent_lines` и `delete_line`; обновлены `CtrlYWithSelectionDeletesCoveredRows`, `CtrlYSelectionToLastLineKeepsIt` (бывш. `...LeavesLastLineEmpty`), `UndoRestoresRowSelectionAfterDeleteLine` и matrix-кейс `cy-rows`.
+
+**P3-5 (renderer status).** `pixel_to_col`/`pixel_to_col_slice`/`col_to_x` получили out-параметр `bool *ok` (NULL допустим); D2D выставляет `false` на отказе кэша, fallback'и — col 0 / `origin_x`, в `pixel_to_point` — WARN. Тест `render.hit_test_status_reports_cache_failure`. Тестовые вызовы идут через обёртки `hit_col`/`col_x`/`hit_col_slice`.
+
+**Stage C1.** CMake: object libraries `bred4_edit_objs`, `bred4_render_objs`, `bred4_render_diag_objs`, `bred4_toast_objs`/`bred4_toast_test_objs`, `bred4_log_objs`/`bred4_log_test_objs`; списки источников больше не дублируются в app/test-целях.
+
+**Stage C2.** `EditTxn` в `win_edit_edit.c`: `edit_txn_begin/delete/end/note_delete/finish`; переведены `type_cp`, `type_enter`, `cmd_paste`, `indent_lines`. `undo_redo`, `replace_*` и частичные отказы не трогались.
+
+**Stage C3.** `brd_cells_publish(doc,row,cells)` (запись `line->cells`, сброс stale, max grow/scan) и `brd_cells_recompute_max()` в `brd_doc.c`; на них переведены `brd_wrap.c`, `brd_grid_line_cells`, `brd_grid_recompute_max_cells`, `cells_apply_edit`. Побочный эффект: точная ширина мега-строки публикуется при измерении, поэтому тест переименован в `SplitPasteMegaClipRevealsWhenMeasured` (каретка видна сразу, без ожидания scan publish).
+
+**Stage C4 (частично).** Создан `src/core/brd_series.h`: `SERIES_QUAD_U32`/`SERIES_QUAD_BYTES`/`SERIES_HEADER_BYTES`/`SERIES_F_*`/`SERIES_I_*`; `brd_doc.c` и `brd_view.h/c` используют общие константы. Полное слияние `undo_apply`/`redo_apply` в `apply_op` и property-тест по всем `BrdOpType` не делались.
+
+**Stage C5.** `brd_view_assign(dst,src,keep_display)` заменил ручные списки полей в `win_edit_copy_view`/`win_edit_restore_view`; reload-якорь сведён в `ReloadAnchorState reload_src` (копирование одним присваиванием).
+
+**Гейты.** Debug 33/33 blocking + 3/3 perf, Release 33/33 + 3/3, DebugAsan 33/33 blocking; `/WX` чисто (кроме vendored `ubench.h`). `bred4.exe` не запускался, SVN не трогался.
+
+**Осталось.** Stage C4: общий `apply_op` + property-тест; C6: TU-разрезы (`win_edit_clipboard.c`, `win_main_layout.c`, `brd_doc_series.c`, `win_edit_move.c`, `brd_doc_undo.c`); C7: renderer-seam, `win_find` через services, docs drift.

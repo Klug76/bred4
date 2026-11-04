@@ -413,16 +413,17 @@ UTEST(Edit, CtrlYWithSelectionDeletesCoveredRows)
     ASSERT_EQ(1, v.sel_row0);
     ASSERT_EQ(2, v.sel_row1);
     exec(BRED4CMD_DELETE_LINE, false);
-    ASSERT_EQ(2, g_doc->line_count);
+    ASSERT_EQ(3, g_doc->line_count);
     ASSERT_TRUE(line_is(0, "one"));
-    ASSERT_TRUE(line_is(1, "four"));
+    ASSERT_TRUE(line_is(1, "three"));
+    ASSERT_TRUE(line_is(2, "four"));
     exec(BRED4CMD_UNDO, false);
     ASSERT_EQ(4, g_doc->line_count);
     ASSERT_TRUE(line_is(1, "two"));
     ASSERT_TRUE(line_is(2, "three"));
 }
 
-UTEST(Edit, CtrlYSelectionToLastLineLeavesLastLineEmpty)
+UTEST(Edit, CtrlYSelectionToLastLineKeepsIt)
 {
     ASSERT_TRUE(env_ensure());
     open_text("one\r\ntwo\r\nthree\r\nfour");
@@ -438,7 +439,7 @@ UTEST(Edit, CtrlYSelectionToLastLineLeavesLastLineEmpty)
     exec(BRED4CMD_DELETE_LINE, false);
     ASSERT_EQ(2, g_doc->line_count);
     ASSERT_TRUE(line_is(0, "one"));
-    ASSERT_TRUE(line_is(1, ""));
+    ASSERT_TRUE(line_is(1, "four"));
     v = cur_view();
     ASSERT_EQ(1, v.caret_row);
     ASSERT_EQ(0, v.caret_col);
@@ -639,6 +640,7 @@ UTEST(Edit, UndoRestoresRowSelectionAfterDeleteLine)
     exec(BRED4CMD_LINE_START, false);
     exec(BRED4CMD_LINE_DOWN, true);
     exec(BRED4CMD_LINE_DOWN, true);              /* rows 0..2, caret (2,0) */
+    exec(BRED4CMD_CHAR_RIGHT, true);             /* (2,1): row 2 is covered */
     ASSERT_TRUE(cur_view().has_selection);
 
     exec(BRED4CMD_DELETE_LINE, false);           /* Ctrl+Y */
@@ -655,9 +657,9 @@ UTEST(Edit, UndoRestoresRowSelectionAfterDeleteLine)
     ASSERT_EQ(0, v.sel_row0);
     ASSERT_EQ(0, v.sel_col0);
     ASSERT_EQ(2, v.sel_row1);
-    ASSERT_EQ(0, v.sel_col1);
+    ASSERT_EQ(1, v.sel_col1);
     ASSERT_EQ(2, v.caret_row);
-    ASSERT_EQ(0, v.caret_col);
+    ASSERT_EQ(1, v.caret_col);
 }
 
 UTEST(Edit, TypingWithoutSelectionUndoKeepsNoSelection)
@@ -2088,7 +2090,7 @@ UTEST(Edit, UndoRestoredMegaLineRevealsAfterCopy)
  * park the caret off-clip at first, and the scan publish must scroll it
  * back (BRED4WM_SCAN_PUBLISHED reveal); Left at the line end must step
  * exactly one cluster, not to the drawn window's edge. */
-UTEST(Edit, SplitPasteMegaClipRevealsAfterScanPublish)
+UTEST(Edit, SplitPasteMegaClipRevealsWhenMeasured)
 {
     ASSERT_TRUE(env_ensure2());
     static char clip[70001];
@@ -2121,12 +2123,12 @@ UTEST(Edit, SplitPasteMegaClipRevealsAfterScanPublish)
     int cells = (int)(((float)rc.right - pl - pr) / cw) + 1;
     ASSERT_TRUE(cells > 4);
 
-    /* the reveal parked: max_cells was still the insert-only bound */
+    /* the measuring walk publishes the exact line immediately */
     v = cur_view();
-    ASSERT_TRUE(v.h_scroll > 0);
-    ASSERT_TRUE((float)v.caret_col >= (float)v.h_scroll + (float)cells);
+    ASSERT_EQ(44 + 70000, g_doc->max_cells);
+    ASSERT_TRUE((float)v.caret_col < (float)v.h_scroll + (float)cells);
 
-    /* finish the pass; the publish re-reveals the focused pane */
+    /* finish the pass; the publish keeps the focused pane visible */
     for (int i = 0; i < 20 && g_doc->max_scan_active; i++)
         SendMessageW(g_edit, WM_TIMER, TIMER_SCAN, 0);
     ASSERT_TRUE(!g_doc->max_scan_active);

@@ -1,0 +1,31 @@
+#pragma once
+
+/*
+ * BRD_OP_REPLACE_SERIES payload (LE):
+ *   u32 count, u32 rep_len,
+ *   count quads {row, col_before, old_len, new_len, col_after},
+ *   replacement bytes (rep_len), then old bytes in span order.
+ * Undo uses col_after, redo uses col_before.
+ */
+
+#define SERIES_QUAD_U32        5
+#define SERIES_QUAD_BYTES      (SERIES_QUAD_U32 * 4)
+#define SERIES_HEADER_BYTES    8
+#define SERIES_FIELD_BYTES     4
+
+#define SERIES_F_COUNT         0
+#define SERIES_F_REP_LEN       4
+
+#define SERIES_F_ROW           0
+#define SERIES_F_COL           4
+#define SERIES_F_OLD_LEN       8
+#define SERIES_F_NEW_LEN       12
+#define SERIES_F_COL_AFTER     16
+
+enum {
+    SERIES_I_ROW = 0,
+    SERIES_I_COL,
+    SERIES_I_OLD_LEN,
+    SERIES_I_NEW_LEN,
+    SERIES_I_COL_AFTER,
+};

@@ -353,6 +353,15 @@ void brd_doc_max_cells_scan_begin(BrdDoc *doc);
  * keep a uniform step signature. */
 bool brd_doc_max_cells_scan_step(BrdDoc *doc, uint32_t rows_cap, bool *done);
 
+/* Write one measured cell count: clears the stale flag and folds the value
+ * into max_cells (grow-sync, shrink-scan). The row checkpoint stays with
+ * the caller because incremental edits translate it separately. */
+void brd_cells_publish(BrdDoc *doc, int row, uint32_t cells);
+
+/* Full O(file) walk: recompute max_cells/max_cells_row and cancel any
+ * running pass (fresh document state). */
+void brd_cells_recompute_max(BrdDoc *doc);
+
 /* ── Text extraction ───────────────────────────────────────────────── */
 
 /* malloc'd internal bytes of [r0,c0)..(r1,c1]; each line keeps its own

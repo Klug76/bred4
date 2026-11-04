@@ -96,6 +96,53 @@ add_library(bred4_glyphs_test STATIC src/platform/win32/render/win_edit_glyphs.c
 target_link_libraries(bred4_glyphs_test PUBLIC bred4_core_test)
 bred4_warnings_as_errors(bred4_glyphs_test)
 
+# ── platform object libraries (shared by the app and every test) ──────
+
+set(BRED4_EDIT_SOURCES
+  src/platform/win32/win_edit_view.c
+  src/platform/win32/win_edit_edit.c
+  src/platform/win32/win_edit_input.c
+  src/platform/win32/win_edit_ctl.c
+)
+set(BRED4_RENDER_SOURCES
+  src/platform/win32/render/win_edit_renderer_d2d.c
+  src/platform/win32/d2d_com/win_d2d_wrap.cpp
+)
+set(BRED4_TOAST_SOURCES src/platform/win32/win_toast.c)
+set(BRED4_LOG_SOURCES src/platform/win32/win_log.c)
+
+add_library(bred4_edit_objs OBJECT ${BRED4_EDIT_SOURCES})
+target_include_directories(bred4_edit_objs PUBLIC src)
+bred4_warnings_as_errors(bred4_edit_objs)
+
+add_library(bred4_render_objs OBJECT ${BRED4_RENDER_SOURCES})
+target_include_directories(bred4_render_objs PUBLIC src)
+bred4_warnings_as_errors(bred4_render_objs)
+
+add_library(bred4_render_diag_objs OBJECT ${BRED4_RENDER_SOURCES})
+target_include_directories(bred4_render_diag_objs PUBLIC src)
+target_compile_definitions(bred4_render_diag_objs PRIVATE
+  BRED4_RENDER_DIAGNOSTICS)
+bred4_warnings_as_errors(bred4_render_diag_objs)
+
+add_library(bred4_toast_objs OBJECT ${BRED4_TOAST_SOURCES})
+target_include_directories(bred4_toast_objs PUBLIC src)
+bred4_warnings_as_errors(bred4_toast_objs)
+
+add_library(bred4_toast_test_objs OBJECT ${BRED4_TOAST_SOURCES})
+target_include_directories(bred4_toast_test_objs PUBLIC src)
+target_compile_definitions(bred4_toast_test_objs PRIVATE WIN_TOAST_TEST)
+bred4_warnings_as_errors(bred4_toast_test_objs)
+
+add_library(bred4_log_objs OBJECT ${BRED4_LOG_SOURCES})
+target_include_directories(bred4_log_objs PUBLIC src)
+bred4_warnings_as_errors(bred4_log_objs)
+
+add_library(bred4_log_test_objs OBJECT ${BRED4_LOG_SOURCES})
+target_include_directories(bred4_log_test_objs PUBLIC src)
+target_compile_definitions(bred4_log_test_objs PRIVATE WIN_LOG_TEST)
+bred4_warnings_as_errors(bred4_log_test_objs)
+
 # ── app ────────────────────────────────────────────────────────────────
 
 add_executable(bred4 WIN32
@@ -105,21 +152,17 @@ add_executable(bred4 WIN32
   src/platform/win32/win_main_mru.c
   src/platform/win32/win_main_recovery.c
   src/platform/win32/win_session.c
-  src/platform/win32/win_edit_view.c
-  src/platform/win32/win_edit_edit.c
-  src/platform/win32/win_edit_input.c
-  src/platform/win32/win_edit_ctl.c
   src/platform/win32/win_file_io.c
   src/platform/win32/win_recovery.c
   src/platform/win32/win_mru.c
-  src/platform/win32/win_toast.c
   src/platform/win32/win_find.c
   src/platform/win32/win_dlg_open.c
   src/platform/win32/win_dlg_save.c
-  src/platform/win32/win_log.c
   src/platform/win32/win_vmem.c
-  src/platform/win32/render/win_edit_renderer_d2d.c
-  src/platform/win32/d2d_com/win_d2d_wrap.cpp
+  $<TARGET_OBJECTS:bred4_edit_objs>
+  $<TARGET_OBJECTS:bred4_render_objs>
+  $<TARGET_OBJECTS:bred4_toast_objs>
+  $<TARGET_OBJECTS:bred4_log_objs>
   res/app.manifest
   res/bred4.rc
 )
@@ -187,7 +230,7 @@ bred4_add_test(test_brd_mru)
 add_executable(test_session_win32 tests/test_session_win32.c
   src/platform/win32/win_session.c
   src/platform/win32/win_file_io.c
-  src/platform/win32/win_log.c
+  $<TARGET_OBJECTS:bred4_log_test_objs>
   ${VMEM_SRC}
 )
 target_link_libraries(test_session_win32 PRIVATE bred4_core_test shell32)
@@ -206,9 +249,8 @@ set_tests_properties(test_render_glyphs PROPERTIES TIMEOUT 60)
 
 # Coerced-width integration test: real DWrite fonts through the wrap.
 add_executable(test_render_win32 tests/test_render_win32.c
-  src/platform/win32/render/win_edit_renderer_d2d.c
-  src/platform/win32/d2d_com/win_d2d_wrap.cpp
-  src/platform/win32/win_log.c
+  $<TARGET_OBJECTS:bred4_render_diag_objs>
+  $<TARGET_OBJECTS:bred4_log_test_objs>
   ${VMEM_SRC}
 )
 target_link_libraries(test_render_win32 PRIVATE bred4_core_test bred4_glyphs_test d2d1 dwrite
@@ -227,14 +269,10 @@ target_compile_definitions(test_render_win32 PRIVATE WIN_LOG_TEST
 
 # Edit-control integration: real Bred4EditCtrl driven by SendMessage.
 add_executable(test_edit_win32 tests/test_edit_win32.c
-  src/platform/win32/win_edit_view.c
-  src/platform/win32/win_edit_edit.c
-  src/platform/win32/win_edit_input.c
-  src/platform/win32/win_edit_ctl.c
-  src/platform/win32/win_toast.c
-  src/platform/win32/render/win_edit_renderer_d2d.c
-  src/platform/win32/d2d_com/win_d2d_wrap.cpp
-  src/platform/win32/win_log.c
+  $<TARGET_OBJECTS:bred4_edit_objs>
+  $<TARGET_OBJECTS:bred4_toast_test_objs>
+  $<TARGET_OBJECTS:bred4_render_objs>
+  $<TARGET_OBJECTS:bred4_log_test_objs>
   ${VMEM_SRC}
 )
 target_link_libraries(test_edit_win32 PRIVATE bred4_core_test bred4_glyphs_test d2d1 dwrite)
@@ -251,14 +289,10 @@ target_compile_definitions(test_edit_win32 PRIVATE WIN_LOG_TEST WIN_TOAST_TEST
 # Deterministic keyboard matrix: every input over document x selection
 # shapes, undo/redo, hotkey-table equivalence and an invariant sweep.
 add_executable(test_edit_matrix_win32 tests/test_edit_matrix_win32.c
-  src/platform/win32/win_edit_view.c
-  src/platform/win32/win_edit_edit.c
-  src/platform/win32/win_edit_input.c
-  src/platform/win32/win_edit_ctl.c
-  src/platform/win32/win_toast.c
-  src/platform/win32/render/win_edit_renderer_d2d.c
-  src/platform/win32/d2d_com/win_d2d_wrap.cpp
-  src/platform/win32/win_log.c
+  $<TARGET_OBJECTS:bred4_edit_objs>
+  $<TARGET_OBJECTS:bred4_toast_test_objs>
+  $<TARGET_OBJECTS:bred4_render_objs>
+  $<TARGET_OBJECTS:bred4_log_test_objs>
   ${VMEM_SRC}
 )
 target_link_libraries(test_edit_matrix_win32 PRIVATE bred4_core_test bred4_glyphs_test d2d1 dwrite)
@@ -270,14 +304,10 @@ target_compile_definitions(test_edit_matrix_win32 PRIVATE WIN_LOG_TEST WIN_TOAST
 # Monkey test: random op storm over assets/sample_lang_jp.hx, full-undo 1:1 check.
 add_executable(test_monkey_win32 tests/test_monkey_win32.c
   tests/monkey_common.c
-  src/platform/win32/win_edit_view.c
-  src/platform/win32/win_edit_edit.c
-  src/platform/win32/win_edit_input.c
-  src/platform/win32/win_edit_ctl.c
-  src/platform/win32/win_toast.c
-  src/platform/win32/render/win_edit_renderer_d2d.c
-  src/platform/win32/d2d_com/win_d2d_wrap.cpp
-  src/platform/win32/win_log.c
+  $<TARGET_OBJECTS:bred4_edit_objs>
+  $<TARGET_OBJECTS:bred4_toast_test_objs>
+  $<TARGET_OBJECTS:bred4_render_objs>
+  $<TARGET_OBJECTS:bred4_log_test_objs>
   ${VMEM_SRC}
 )
 target_link_libraries(test_monkey_win32 PRIVATE bred4_core_test bred4_glyphs_test d2d1 dwrite)
@@ -292,14 +322,10 @@ target_compile_definitions(test_monkey_win32 PRIVATE WIN_LOG_TEST WIN_TOAST_TEST
 # hide/show; same op stream invariants plus cross-pane consistency.
 add_executable(test_monkey_split_win32 tests/test_monkey_split_win32.c
   tests/monkey_common.c
-  src/platform/win32/win_edit_view.c
-  src/platform/win32/win_edit_edit.c
-  src/platform/win32/win_edit_input.c
-  src/platform/win32/win_edit_ctl.c
-  src/platform/win32/win_toast.c
-  src/platform/win32/render/win_edit_renderer_d2d.c
-  src/platform/win32/d2d_com/win_d2d_wrap.cpp
-  src/platform/win32/win_log.c
+  $<TARGET_OBJECTS:bred4_edit_objs>
+  $<TARGET_OBJECTS:bred4_toast_test_objs>
+  $<TARGET_OBJECTS:bred4_render_objs>
+  $<TARGET_OBJECTS:bred4_log_test_objs>
   ${VMEM_SRC}
 )
 target_link_libraries(test_monkey_split_win32 PRIVATE bred4_core_test bred4_glyphs_test d2d1 dwrite)
@@ -315,7 +341,7 @@ target_compile_definitions(test_monkey_split_win32 PRIVATE WIN_LOG_TEST WIN_TOAS
 add_executable(test_recovery_win32 tests/test_recovery_win32.c
   src/platform/win32/win_recovery.c
   src/platform/win32/win_file_io.c
-  src/platform/win32/win_log.c
+  $<TARGET_OBJECTS:bred4_log_test_objs>
   ${VMEM_SRC}
 )
 target_link_libraries(test_recovery_win32 PRIVATE bred4_core_test shell32)
@@ -329,7 +355,7 @@ set_tests_properties(test_recovery_win32 PROPERTIES TIMEOUT 30)
 add_executable(test_mru_win32 tests/test_mru_win32.c
   src/platform/win32/win_mru.c
   src/platform/win32/win_file_io.c
-  src/platform/win32/win_log.c
+  $<TARGET_OBJECTS:bred4_log_test_objs>
   ${VMEM_SRC}
 )
 target_link_libraries(test_mru_win32 PRIVATE bred4_core_test shell32)
@@ -344,14 +370,10 @@ add_executable(test_find_win32 tests/test_find_win32.c
   src/platform/win32/win_find.c
   src/platform/win32/win_mru.c
   src/platform/win32/win_file_io.c
-  src/platform/win32/win_toast.c
-  src/platform/win32/win_edit_view.c
-  src/platform/win32/win_edit_edit.c
-  src/platform/win32/win_edit_input.c
-  src/platform/win32/win_edit_ctl.c
-  src/platform/win32/render/win_edit_renderer_d2d.c
-  src/platform/win32/d2d_com/win_d2d_wrap.cpp
-  src/platform/win32/win_log.c
+  $<TARGET_OBJECTS:bred4_edit_objs>
+  $<TARGET_OBJECTS:bred4_toast_test_objs>
+  $<TARGET_OBJECTS:bred4_render_objs>
+  $<TARGET_OBJECTS:bred4_log_test_objs>
   ${VMEM_SRC}
 )
 target_link_libraries(test_find_win32 PRIVATE bred4_core_test bred4_glyphs_test d2d1
@@ -367,7 +389,7 @@ set_tests_properties(test_find_win32 PROPERTIES TIMEOUT 120)
 # failed save leaves the original bytes intact.
 add_executable(test_file_io_win32 tests/test_file_io_win32.c
   src/platform/win32/win_file_io.c
-  src/platform/win32/win_log.c
+  $<TARGET_OBJECTS:bred4_log_test_objs>
   ${VMEM_SRC}
 )
 target_link_libraries(test_file_io_win32 PRIVATE bred4_core_test shell32)

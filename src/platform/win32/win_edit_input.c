@@ -15,6 +15,7 @@ static void pixel_to_point(EditState *st, int x, int y, int *row, int *col)
     BrdView *v = &st->view;
     float cw, lh, pl, pt, pr;
     get_geo(st, &cw, &lh, &pl, &pt, &pr);
+    bool ok = true;
 
     if (wrap_on(st)) {
         int64_t total = (int64_t)brd_wrap_total_rows(v->wrap_state);
@@ -36,7 +37,9 @@ static void pixel_to_point(EditState *st, int x, int y, int *row, int *col)
                                            wr.start_cell,
                                            wr.end_cell - wr.start_cell,
                                            wr.start_byte, wr.end_byte,
-                                           text_area_x(st, (float)x));
+                                           text_area_x(st, (float)x), &ok);
+        if (!ok)
+            win_log(WIN_LOG_WARN, "hit-test failed: wrap row %d", wr.line);
         uint32_t cc = c > 0 ? (uint32_t)c : 0u;
         if (cc < wr.start_byte) cc = wr.start_byte;
         if (cc > wr.end_byte)   cc = wr.end_byte;
@@ -58,7 +61,10 @@ static void pixel_to_point(EditState *st, int x, int y, int *row, int *col)
     if (r >= v->doc->line_count)
         r = v->doc->line_count - 1;   /* below the document: the trailing line */
     *row = r;
-    *col = st->vt->pixel_to_col(st->renderer, v, r, text_area_x(st, (float)x));
+    *col = st->vt->pixel_to_col(st->renderer, v, r, text_area_x(st, (float)x),
+                                &ok);
+    if (!ok)
+        win_log(WIN_LOG_WARN, "hit-test failed: row %d", r);
 }
 
 static void drag_update(EditState *st, int x, int y)

@@ -63,6 +63,20 @@ typedef struct {
     BrdWrapWalkStats wrap0;
 } EditProf;
 
+/* Reload As raw anchor: file offsets that survive a chain of re-decodes
+ * while the caret stays where the last restore put it. */
+typedef struct {
+    bool     valid;
+    size_t   off;
+    size_t   line_off;
+    bool     at_eol;
+    uint8_t  affinity;
+    uint32_t doc_id;
+    uint32_t version;
+    int32_t  row;
+    int32_t  col;
+} ReloadAnchorState;
+
 typedef struct {
     const EditRendererVtbl *vt;
     EditRenderer           *renderer;
@@ -108,15 +122,7 @@ typedef struct {
     int32_t  wrap_anchor_vrow;          /* v_scroll currently showing it   */
     /* Reload As raw anchor: the requested file offsets survive a chain of
      * re-decodes while the caret stays where the last restore put it. */
-    bool     reload_src_valid;
-    size_t   reload_src_off;
-    size_t   reload_src_line_off;
-    bool     reload_src_at_eol;
-    uint8_t  reload_src_affinity;
-    uint32_t reload_src_doc_id;
-    uint32_t reload_src_version;
-    int32_t  reload_src_row;
-    int32_t  reload_src_col;
+    ReloadAnchorState reload_src;
     DWORD   last_dblclk;
     /* find (M7): per-pane current match and its cached counter. The
      * pattern, options and history are frame-owned and shared by the

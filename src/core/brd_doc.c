@@ -6,6 +6,7 @@
 #include "brd_doc.h"
 #include "brd_grid.h"
 #include "brd_cluster.h"
+#include "brd_series.h"
 #include "brd_view.h"
 
 /* ── escape counter ────────────────────────────────────────────────── */
@@ -305,18 +306,33 @@ static int64_t cells_after_edit(BrdDoc *doc, int row, uint32_t cells_before,
 }
 
 /* max_cells upkeep after an exact cells update. */
-static void cells_publish(BrdDoc *doc, int row)
+void brd_cells_publish(BrdDoc *doc, int row, uint32_t cells)
 {
-    uint32_t c = brd_doc_line(doc, row)->cells;
+    BrdLine *line = brd_doc_line(doc, row);
+    line->cells = cells;
+    line->flags &= (uint8_t)~BRD_LF_CELLS_STALE;
     bool is_argmax = doc->max_cells_row == row && doc->max_cells > 0;
-    if (c > doc->max_cells) {
-        doc->max_cells     = c;
+    if (cells > doc->max_cells) {
+        doc->max_cells     = cells;
         doc->max_cells_row = row;
-    } else if (is_argmax && c < doc->max_cells) {
+    } else if (is_argmax && cells < doc->max_cells) {
         brd_doc_max_cells_scan_begin(doc);
     } else if (doc->max_cells_row < 0 && doc->max_cells > 0) {
         brd_doc_max_cells_scan_begin(doc);
     }
+}
+
+void brd_cells_recompute_max(BrdDoc *doc)
+{
+    uint32_t c, m = 0;
+    int arg = -1;
+    for (int row = 0; row < doc->line_count; row++) {
+        c = brd_grid_line_cells(doc, row);
+        if (c > m) { m = c; arg = row; }
+    }
+    doc->max_cells       = m;
+    doc->max_cells_row   = arg;
+    doc->max_scan_active = false;   /* fresh document state */
 }
 
 /* Rebase row indices that point into the line array after a structural
@@ -369,10 +385,9 @@ static void cells_apply_edit(BrdDoc *doc, int row, uint32_t cells_before,
         cells_bump(doc, row, 0);
         return;
     }
-    line->cells = (uint32_t)((int64_t)cells_before + delta);
-    line->flags &= (uint8_t)~BRD_LF_CELLS_STALE;
+    uint32_t new_cells = (uint32_t)((int64_t)cells_before + delta);
     brd_grid_note_edit(doc, row, edit_byte, old_len, new_len, delta, stable);
-    cells_publish(doc, row);
+    brd_cells_publish(doc, row, new_cells);
 }
 
 void brd_doc_max_cells_scan_begin(BrdDoc *doc)
@@ -1804,10 +1819,7 @@ bool brd_doc_enter(BrdDoc *doc, int row, int col,
  * (v1 replacement is single-line), so only per-line content is rebuilt.
  */
 
-#define SERIES_QUAD_U32 5
-
-static void series_put_u32(uint8_t **p, uint32_t v)
-{
+static void series_put_u32(uint8_t **p, uint32_t v){
     (*p)[0] = (uint8_t)v;
     (*p)[1] = (uint8_t)(v >> 8);
     (*p)[2] = (uint8_t)(v >> 16);
@@ -1825,12 +1837,12 @@ static bool series_parse(const uint8_t *b, uint32_t len, uint32_t *out_count,
                          uint32_t *out_rep_len, const uint8_t **out_rep,
                          const uint8_t **out_old)
 {
-    if (!b || len < 8) return false;
+    if (!b || len < SERIES_HEADER_BYTES) return false;
     uint32_t n  = series_get_u32(b);
-    uint32_t rl = series_get_u32(b + 4);
+    uint32_t rl = series_get_u32(b + SERIES_F_REP_LEN);
     if (n == 0) return false;
-    if ((size_t)n > ((size_t)len - 8) / (SERIES_QUAD_U32 * 4)) return false;
-    size_t rep_off = 8 + (size_t)n * SERIES_QUAD_U32 * 4;
+    if ((size_t)n > ((size_t)len - SERIES_HEADER_BYTES) / SERIES_QUAD_BYTES) return false;
+    size_t rep_off = SERIES_HEADER_BYTES + (size_t)n * SERIES_QUAD_BYTES;
     if (rep_off > len || (size_t)rl > (size_t)len - rep_off) return false;
     *out_count   = n;
     *out_rep_len = rl;
@@ -1856,12 +1868,12 @@ static bool series_validate(BrdDoc *doc, const uint8_t *b, uint32_t len,
     int32_t  prev_row = -1;
     uint32_t prev_end = 0;
     for (uint32_t i = 0; i < n; i++) {
-        const uint8_t *q = b + 8 + (size_t)i * SERIES_QUAD_U32 * 4;
+        const uint8_t *q = b + SERIES_HEADER_BYTES + (size_t)i * SERIES_QUAD_BYTES;
         int32_t  row       = (int32_t)series_get_u32(q);
-        uint32_t col       = series_get_u32(q + 4);
-        uint32_t old_len   = series_get_u32(q + 8);
-        uint32_t new_len   = series_get_u32(q + 12);
-        uint32_t col_after = series_get_u32(q + 16);
+        uint32_t col       = series_get_u32(q + SERIES_F_COL);
+        uint32_t old_len   = series_get_u32(q + SERIES_F_OLD_LEN);
+        uint32_t new_len   = series_get_u32(q + SERIES_F_NEW_LEN);
+        uint32_t col_after = series_get_u32(q + SERIES_F_COL_AFTER);
 
         if (new_len != rep_len) return false;
         if (row < prev_row) return false;
@@ -1900,8 +1912,8 @@ static bool apply_replace_series(BrdDoc *doc, const uint8_t *b, uint32_t len,
     uint32_t row_cap = 0;
     for (uint32_t i = 0; i < n; i++) {
         if (i == 0
-            || series_get_u32(b + 8 + (size_t)i * SERIES_QUAD_U32 * 4)
-             != series_get_u32(b + 8 + (size_t)(i - 1) * SERIES_QUAD_U32 * 4))
+            || series_get_u32(b + SERIES_HEADER_BYTES + (size_t)i * SERIES_QUAD_BYTES)
+             != series_get_u32(b + SERIES_HEADER_BYTES + (size_t)(i - 1) * SERIES_QUAD_BYTES))
             row_cap++;
     }
     int32_t *rows = (int32_t *)brd_malloc((size_t)row_cap * sizeof(int32_t));
@@ -1921,11 +1933,11 @@ static bool apply_replace_series(BrdDoc *doc, const uint8_t *b, uint32_t len,
 
     for (uint32_t i = 0; i < n && ok; ) {
         int32_t row = (int32_t)series_get_u32(
-            b + 8 + (size_t)i * SERIES_QUAD_U32 * 4);
+            b + SERIES_HEADER_BYTES + (size_t)i * SERIES_QUAD_BYTES);
         uint32_t j = i + 1;
         while (j < n
                && (int32_t)series_get_u32(
-                      b + 8 + (size_t)j * SERIES_QUAD_U32 * 4) == row)
+                      b + SERIES_HEADER_BYTES + (size_t)j * SERIES_QUAD_BYTES) == row)
             j++;
 
         BrdLineBytes lb = brd_doc_line_bytes(doc, row);
@@ -1934,9 +1946,9 @@ static bool apply_replace_series(BrdDoc *doc, const uint8_t *b, uint32_t len,
 
         uint32_t removed = 0, added = 0;
         for (uint32_t k = i; k < j; k++) {
-            const uint8_t *q = b + 8 + (size_t)k * SERIES_QUAD_U32 * 4;
-            uint32_t old_len = series_get_u32(q + 8);
-            uint32_t new_len = series_get_u32(q + 12);
+            const uint8_t *q = b + SERIES_HEADER_BYTES + (size_t)k * SERIES_QUAD_BYTES;
+            uint32_t old_len = series_get_u32(q + SERIES_F_OLD_LEN);
+            uint32_t new_len = series_get_u32(q + SERIES_F_NEW_LEN);
             removed += forward ? old_len : new_len;
             added   += forward ? new_len : old_len;
         }
@@ -1952,11 +1964,11 @@ static bool apply_replace_series(BrdDoc *doc, const uint8_t *b, uint32_t len,
 
         uint32_t w = 0, from = 0;
         for (uint32_t k = i; k < j; k++) {
-            const uint8_t *q = b + 8 + (size_t)k * SERIES_QUAD_U32 * 4;
-            uint32_t old_len = series_get_u32(q + 8);
-            uint32_t new_len = series_get_u32(q + 12);
-            uint32_t at      = forward ? series_get_u32(q + 4)
-                                       : series_get_u32(q + 16);
+            const uint8_t *q = b + SERIES_HEADER_BYTES + (size_t)k * SERIES_QUAD_BYTES;
+            uint32_t old_len = series_get_u32(q + SERIES_F_OLD_LEN);
+            uint32_t new_len = series_get_u32(q + SERIES_F_NEW_LEN);
+            uint32_t at      = forward ? series_get_u32(q + SERIES_F_COL)
+                                       : series_get_u32(q + SERIES_F_COL_AFTER);
             uint32_t rem     = forward ? old_len : new_len;
             const uint8_t *src     = forward ? rep : old_b + old_off;
             uint32_t       src_len = forward ? new_len : old_len;
@@ -2030,7 +2042,7 @@ bool brd_doc_replace_matches(BrdDoc *doc,
     if (rep_len) text_verify(rep, rep_len, "replace series");
 #endif
 
-    size_t payload_len = 8 + (size_t)count * SERIES_QUAD_U32 * 4
+    size_t payload_len = SERIES_HEADER_BYTES + (size_t)count * SERIES_QUAD_BYTES
                        + (size_t)rep_len;
     int32_t  prev_row = -1;
     uint32_t prev_end = 0;

@@ -741,9 +741,7 @@ bool brd_wrap_ensure_line(BrdWrap *w, BrdDoc *doc, int line)
     w->blocks[b].rows[off] = rows - 1;
     block_apply(w, b, (int64_t)rows - 1, 0);
 
-    BrdLine *ln = brd_doc_line(doc, line);
-    ln->cells = total;
-    ln->flags &= (uint8_t)~BRD_LF_CELLS_STALE;
+    brd_cells_publish(doc, line, total);
     return true;
 }
 
@@ -814,9 +812,7 @@ void brd_wrap_line_edited(BrdWrap *w, BrdDoc *doc, int line,
     w->blocks[b].rows[off] = new_rows - 1;
     block_apply(w, b, (int64_t)new_rows - (int64_t)old_rows, 0);
 
-    BrdLine *ln = brd_doc_line(doc, line);
-    ln->cells = total;
-    ln->flags &= (uint8_t)~BRD_LF_CELLS_STALE;
+    brd_cells_publish(doc, line, total);
 }
 
 /* ── structural edits ──────────────────────────────────────────────── */
@@ -1076,19 +1072,14 @@ bool brd_wrap_line_split(BrdWrap *w, BrdDoc *doc, int line,
     uint32_t b1 = block_of_line(w, line + 1, &off);
     if (!block_set_breaks(w, b1, off, nb1)) {
         /* the tail stays the estimate the insert made it */
-        brd_doc_line(doc, line)->cells = cells0;
-        brd_doc_line(doc, line)->flags &= (uint8_t)~BRD_LF_CELLS_STALE;
+        brd_cells_publish(doc, line, cells0);
         return true;
     }
     w->blocks[b1].rows[off] = rows1 - 1;
     block_apply(w, b1, (int64_t)rows1 - 1, 0);
 
-    BrdLine *ln0 = brd_doc_line(doc, line);
-    ln0->cells = cells0;
-    ln0->flags &= (uint8_t)~BRD_LF_CELLS_STALE;
-    BrdLine *ln1 = brd_doc_line(doc, line + 1);
-    ln1->cells = cells1;
-    ln1->flags &= (uint8_t)~BRD_LF_CELLS_STALE;
+    brd_cells_publish(doc, line, cells0);
+    brd_cells_publish(doc, line + 1, cells1);
     return true;
 }
 
@@ -1172,9 +1163,7 @@ bool brd_wrap_line_merge(BrdWrap *w, BrdDoc *doc, int line,
     w->blocks[b].rows[off] = rows - 1;
     block_apply(w, b, (int64_t)rows - (int64_t)old_rows0, 0);
 
-    BrdLine *ln = brd_doc_line(doc, line);
-    ln->cells = total;
-    ln->flags &= (uint8_t)~BRD_LF_CELLS_STALE;
+    brd_cells_publish(doc, line, total);
     return true;
 }
 
@@ -1462,9 +1451,7 @@ static bool scan_finish(BrdWrap *w, BrdDoc *doc)
     w->blocks[b].rows[off] = rows - 1;
     block_apply(w, b, (int64_t)rows - 1, 0);
 
-    BrdLine *ln = brd_doc_line(doc, w->scan_line);
-    ln->cells = w->scan_cell;
-    ln->flags &= (uint8_t)~BRD_LF_CELLS_STALE;
+    brd_cells_publish(doc, w->scan_line, w->scan_cell);
     g_walk.ensure_line_measures++;
     return true;
 }

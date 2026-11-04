@@ -11,6 +11,27 @@ void brd_view_clear_selection(BrdView *v)
     v->has_selection = false;
 }
 
+void brd_view_assign(BrdView *dst, const BrdView *src, bool keep_display)
+{
+    BrdDoc  *doc       = dst->doc;
+    bool     show_inv  = dst->show_invisibles;
+    bool     blink     = dst->caret_visible;
+    bool     overwrite = dst->overwrite;
+    bool     crosshair = dst->show_crosshair;
+    bool     wrap      = dst->wrap;
+    BrdWrap *wstate    = dst->wrap_state;
+
+    *dst = *src;
+    if (!keep_display) return;
+    dst->doc             = doc;
+    dst->show_invisibles = show_inv;
+    dst->caret_visible   = blink;
+    dst->overwrite       = overwrite;
+    dst->show_crosshair  = crosshair;
+    dst->wrap            = wrap;
+    dst->wrap_state      = wstate;
+}
+
 void brd_view_set_stream(BrdView *v, int arow, int acol, int brow, int bcol)
 {
     if (arow == brow && acol == bcol) {
@@ -61,15 +82,14 @@ void brd_view_shift_rows(BrdView *v, int r0, int r1, const int8_t *deltas)
 }
 
 /* Series quads are {row, col_before, old_len, new_len, col_after} u32 LE
- * values packed into a byte payload (see brd_edit_series_u32). */
-#define SERIES_QUAD_U32 5
+ * values packed into a byte payload (see brd_series.h). */
 
 static int series_row_lo(const BrdEditInfo *ei, int32_t r)
 {
     int lo = 0, hi = ei->series_count;
     while (lo < hi) {
         int mid = lo + (hi - lo) / 2;
-        if ((int32_t)brd_edit_series_u32(ei, mid, 0) < r)
+        if ((int32_t)brd_edit_series_u32(ei, mid, SERIES_I_ROW) < r)
             lo = mid + 1;
         else
             hi = mid;
@@ -82,7 +102,7 @@ static int series_row_hi(const BrdEditInfo *ei, int32_t r)
     int lo = 0, hi = ei->series_count;
     while (lo < hi) {
         int mid = lo + (hi - lo) / 2;
-        if ((int32_t)brd_edit_series_u32(ei, mid, 0) <= r)
+        if ((int32_t)brd_edit_series_u32(ei, mid, SERIES_I_ROW) <= r)
             lo = mid + 1;
         else
             hi = mid;
@@ -110,11 +130,11 @@ static void apply_edit_point(int32_t sr, int32_t sc,
         int32_t delta = 0;
         for (int i = lo; i < hi; i++) {
             uint32_t old_len = brd_edit_series_u32(
-                ei, i, ei->series_undo ? 3 : 2);
+                ei, i, ei->series_undo ? SERIES_I_NEW_LEN : SERIES_I_OLD_LEN);
             uint32_t new_len = brd_edit_series_u32(
-                ei, i, ei->series_undo ? 2 : 3);
+                ei, i, ei->series_undo ? SERIES_I_OLD_LEN : SERIES_I_NEW_LEN);
             uint32_t at      = brd_edit_series_u32(
-                ei, i, ei->series_undo ? 4 : 1);
+                ei, i, ei->series_undo ? SERIES_I_COL_AFTER : SERIES_I_COL);
             if (sc >= (int32_t)(at + old_len)) {
                 delta += (int32_t)new_len - (int32_t)old_len;
                 continue;

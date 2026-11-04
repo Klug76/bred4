@@ -53,7 +53,7 @@ typedef struct {
                                   float *out_pad_right);
 
     int           (*pixel_to_col)(EditRenderer *r, const BrdView *view,
-                                 int row, float client_x);
+                                 int row, float client_x, bool *ok);
     /* Wrap mode: client x -> byte column inside the visual row that starts
      * at first_cell/start_byte and spans span_cells cells; a click past
      * the row's content resolves to end_byte. vrow is the row's screen
@@ -63,11 +63,12 @@ typedef struct {
                                         uint32_t first_cell,
                                         uint32_t span_cells,
                                         uint32_t start_byte,
-                                        uint32_t end_byte, float client_x);
+                                        uint32_t end_byte, float client_x,
+                                        bool *ok);
     int           (*col_step)(EditRenderer *r, const BrdView *view,
                               int row, int col, int dir);
     float         (*col_to_x)(EditRenderer *r, const BrdView *view,
-                              int row, int col);
+                              int row, int col, bool *ok);
 
     /* ── diagnostics (may be NULL, test builds only) ─────────────────── */
 

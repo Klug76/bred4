@@ -3,6 +3,7 @@
 #include <stdbool.h>
 #include "brd_doc.h"
 #include "brd_wrap.h"
+#include "brd_series.h"
 
 /*
  * brd_view.h — snapshot of one pane's state. The pane (Bred4EditCtrl)
@@ -56,6 +57,10 @@ bool brd_view_point_le(int r0, int c0, int r1, int c1);
 
 void brd_view_clear_selection(BrdView *v);
 
+/* Copy src into dst. keep_display preserves dst's doc, display flags and
+ * wrap state: the copy then only moves caret, selection and scroll. */
+void brd_view_assign(BrdView *dst, const BrdView *src, bool keep_display);
+
 /* anchor (a*) → caret (b*), byte coords; an empty span clears. */
 void brd_view_set_stream(BrdView *v, int arow, int acol, int brow, int bcol);
 
@@ -88,8 +93,8 @@ void brd_view_apply_edit_point(BrdView *v, const BrdEditInfo *ei,
 static inline uint32_t brd_edit_series_u32(const BrdEditInfo *ei, int span,
                                            int field)
 {
-    const uint8_t *p = ei->series + (size_t)span * 20u
-                     + (size_t)field * 4u;
+    const uint8_t *p = ei->series + (size_t)span * SERIES_QUAD_BYTES
+                     + (size_t)field * SERIES_FIELD_BYTES;
     return (uint32_t)p[0] | ((uint32_t)p[1] << 8)
          | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
 }
