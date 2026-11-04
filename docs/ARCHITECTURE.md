@@ -26,17 +26,21 @@ bred4/
   res/ico1.ico            # значок приложения (наследие bred3, копия без изменений)
   docs/                   # план, требования, эта архитектура, research, legacy
   src/
-    core/                 # C17, без windows.h: flo_pool, brd_file, brd_doc, brd_gap,
-                          # brd_history, brd_mru (список последних файлов, история
-                          # поиска/замены), brd_search (Two-Way memmem, Unicode fold,
+    core/                 # C17, без windows.h: flo_pool, brd_file, brd_doc
+                          # (+ brd_doc_series/brd_doc_undo, brd_doc_internal.h,
+                          # brd_series.h), brd_gap, brd_history, brd_mru
+                          # (список последних файлов, история поиска/замены),
+                          # brd_search (Two-Way memmem, Unicode fold,
                           # перечисление совпадений), brd_fold_table (генерируемая
                           # CaseFolding C+S), text grid/layout
     platform/win32/       # win_main (контроллер) + win_main_save/menu/mru/recovery
-                          #   + win_main_internal.h; win_session (владелец документа),
-                          # win_edit_ctl/input/edit/view + win_edit_internal.h (панель),
-                          # win_find (виджет поиска/замены), win_file_io, win_mru
-                          # (settings.ini), win_vmem (VirtualAlloc),
-                          # render/ (vtable + d2d-реализация + glyph-policy),
+                          #   + win_main_layout + win_main_internal.h; win_session
+                          # (владелец документа), win_edit_ctl/input/edit/view
+                          # + win_edit_clipboard/win_edit_move + win_edit_internal.h
+                          # (панель), win_find (виджет поиска/замены), win_file_io,
+                          # win_mru (settings.ini), win_vmem (VirtualAlloc),
+                          # render/ (vtable + win_edit_renderer_types.h +
+                          # d2d-реализация + glyph-policy),
                           # d2d_com/ (win_d2d_wrap.cpp — единственный C++ файл),
                           # меню/тулбар/статусбар/диалоги
   tests/                  # utest.h (sheredom) + ubench.h; posix_vmem.c для запуска ядра нативно

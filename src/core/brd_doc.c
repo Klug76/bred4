@@ -7,8 +7,6 @@
 #include "brd_doc_internal.h"
 #include "brd_grid.h"
 #include "brd_cluster.h"
-#include "brd_series.h"
-#include "brd_view.h"
 
 /* ── escape counter ────────────────────────────────────────────────── */
 

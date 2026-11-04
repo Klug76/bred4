@@ -93,3 +93,7 @@
 **C7 (швы).** `BrdGlyphPos` вынесен в `win_edit_renderer_types.h`; `win_edit_renderer.h` больше не включает `d2d_com/win_d2d_wrap.h` (нейтральный seam-заголовок). `win_find.c` больше не включает `win_main_internal.h`: `WinFindServices` (pane/dpi/instance/mru/mru_ensure_loaded/dialog_buttons) регистрируется в `win_main.c` и в `test_find_win32.c`.
 
 **Гейты.** Debug 33/33 blocking + 3/3 perf, Release 33/33 + 3/3, DebugAsan 33/33 blocking; `/WX` чисто. `bred4.exe` не запускался, SVN не трогался. Stage C закрыт.
+
+## 2026-11-04 — финальный аудит раунда
+
+Закрыты B3/B5, долги гейта, P3 (col 0, renderer status), Stage C C1–C7. Финальный гейт: Debug 33/33 blocking + 3/3 perf, Release 33/33 + 3/3, DebugAsan 33/33 blocking; `/WX` чисто (кроме vendored `ubench.h`). Отчёт: `docs/notes/final_audit_2026-11-04.md`. Живой `bred4.exe` не запускался, SVN не трогался.

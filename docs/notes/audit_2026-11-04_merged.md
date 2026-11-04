@@ -55,3 +55,5 @@ ZCode точен в описании UI-рефакторинга и подтве
 - Stage C (2026-11-04): object libraries `bred4_edit_objs`/`bred4_render_objs`/`bred4_render_diag_objs`/`bred4_toast_*_objs`/`bred4_log_*_objs`; `EditTxn` (`edit_txn_begin/delete/end/note_delete/finish`) в type/enter/paste/indent; `brd_cells_publish` + `brd_cells_recompute_max` (grid/wrap/apply_edit); `brd_series.h` с layout/полями series; `brd_view_assign` + `ReloadAnchorState`; единый `apply_op(doc, op, dir)` для всех 9 `BrdOpType` + property-тест `EveryOpTypeUndoRedoRoundTrips`; TU-разрезы `win_edit_clipboard.c`, `win_main_layout.c`, `brd_doc_series.c`, `win_edit_move.c`, `brd_doc_undo.c` (общие примитивы — `brd_doc_internal.h`/`win_edit_internal.h`); нейтральный `win_edit_renderer_types.h` (vtable больше не тянет `d2d_com`); `win_find` через `WinFindServices` вместо `win_main_internal.h`; docs drift (`.vcxproj`, T10, 5→9 ops, 33+3 tests, tab width).
 
 Stage C закрыт. Остались продуктовые/опциональные пункты вне рефакторинга (renderer failure status закрыт; новых долгов нет).
+
+Итоговый аудит раунда: `docs/notes/final_audit_2026-11-04.md`.
