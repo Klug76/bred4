@@ -97,7 +97,9 @@
 
 Главное меню: File (New/Open/Open Recent, Reload As, Save/Save As, Exit), Edit
 (Undo/Redo, Cut/Copy/Paste/Delete, Select All), View (Word Wrap, Show Invisibles,
-Split View), Search. Недоступные пункты серятся; горячие клавиши Edit/View
+Split View), Search, Tools (Settings — заглушка), Help (About). Недоступные
+пункты серятся; на пустом документе (одна пустая строка) серые Select All,
+все пункты Search и кнопки Find/Replace тулбара. Горячие клавиши Edit/View
 обрабатывает таблица клавиш панели, поэтому они работают при фокусе в тексте и
 не отбираются у поля ввода виджета поиска.
 

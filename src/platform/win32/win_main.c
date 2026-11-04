@@ -480,6 +480,15 @@ static void active_pane_command(WinEditCmd cmd)
     if (g_active_pane) win_edit_exec_command(g_active_pane, cmd, false);
 }
 
+static void about_flow(void)
+{
+    g_dlg_depth++;
+    TaskDialog(g_main, g_inst, L"About Bred4", L"Bred4",
+               L"Version " APP_VERSION, TDCBF_OK_BUTTON,
+               TD_INFORMATION_ICON, NULL);
+    g_dlg_depth--;
+}
+
 static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
 {
     switch (msg) {
@@ -497,12 +506,7 @@ static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         if ((HMENU)wp == g_recent_menu) mru_fill_menu(g_recent_menu);
         if ((HMENU)wp == g_edit_menu) edit_menu_update_state();
         if ((HMENU)wp == g_view_menu) view_menu_update_state();
-        if ((HMENU)wp == g_search_menu) {
-            bool has = g_session.doc && g_session.doc->escape_count > 0;
-            UINT state = MF_BYCOMMAND | (has ? MF_ENABLED : MF_GRAYED);
-            EnableMenuItem(g_search_menu, IDM_SEARCH_NEXT_UNDECODABLE, state);
-            EnableMenuItem(g_search_menu, IDM_SEARCH_PREV_UNDECODABLE, state);
-        }
+        if ((HMENU)wp == g_search_menu) search_menu_update_state();
         return 0;
 
     case WM_COMMAND: {
@@ -556,16 +560,20 @@ static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
             active_pane_command(BRED4CMD_PREV_UNDECODABLE);
             break;
         case IDM_SEARCH_FIND:
-            if (g_active_pane) win_find_open(g_active_pane, false);
+            if (win_session_has_text(&g_session) && g_active_pane)
+                win_find_open(g_active_pane, false);
             break;
         case IDM_SEARCH_REPLACE:
-            if (g_active_pane) win_find_open(g_active_pane, true);
+            if (win_session_has_text(&g_session) && g_active_pane)
+                win_find_open(g_active_pane, true);
             break;
         case IDM_SEARCH_FIND_NEXT:
-            if (g_active_pane) win_find_repeat(g_active_pane, false);
+            if (win_session_has_text(&g_session) && g_active_pane)
+                win_find_repeat(g_active_pane, false);
             break;
         case IDM_SEARCH_FIND_PREV:
-            if (g_active_pane) win_find_repeat(g_active_pane, true);
+            if (win_session_has_text(&g_session) && g_active_pane)
+                win_find_repeat(g_active_pane, true);
             break;
         case IDM_VIEW_WRAP: {
             bool on = g_active_pane && win_edit_get_wrap(g_active_pane);
@@ -581,6 +589,12 @@ static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         }
         case IDM_VIEW_SPLIT:
             SendMessageW(wnd, BRED4WM_TOGGLE_SPLIT, 0, 0);
+            break;
+        case IDM_TOOLS_SETTINGS:
+            win_toast_show(L"Settings are not implemented yet.");
+            break;
+        case IDM_HELP_ABOUT:
+            about_flow();
             break;
         default:
             break;

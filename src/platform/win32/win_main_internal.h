@@ -66,6 +66,8 @@ typedef enum {
     IDM_EDIT_PASTE,
     IDM_EDIT_DELETE,
     IDM_EDIT_SELECT_ALL,
+    IDM_TOOLS_SETTINGS = 700,
+    IDM_HELP_ABOUT = 800,
 } WinMainCmd;
 
 /* Options are compiled in until a settings UI exists (see PLAN backlog). */
@@ -149,6 +151,7 @@ void reload_as_flow(int enc);
 void build_menus(HINSTANCE inst);
 void file_menu_update_state(void);
 void edit_menu_update_state(void);
+void search_menu_update_state(void);
 void view_menu_update_state(void);
 void win_edit_context_menu_show(HWND pane, POINT pt);
 void update_status_doc(void);

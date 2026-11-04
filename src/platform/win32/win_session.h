@@ -68,6 +68,11 @@ bool win_session_note_doc_changed(WinSession *s);
 
 bool win_session_dirty(const WinSession *s);
 
+/* True when the document contains anything selectable or searchable:
+ * more than one line, or a non-empty first line. A fresh NoName document
+ * (one empty line) is empty. */
+bool win_session_has_text(const WinSession *s);
+
 /* Compares a fresh stat of the document path with the loaded one. */
 bool win_session_disk_matches(const WinSession *s, const WinFileStat *cur);
 

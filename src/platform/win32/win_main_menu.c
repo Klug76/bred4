@@ -29,8 +29,7 @@ static void edit_menu_apply_state(HMENU menu)
     bool redo  = doc && brd_doc_can_redo(g_session.doc);
     bool sel   = doc && g_active_pane && win_edit_can_copy(g_active_pane);
     bool paste = doc && win_edit_can_paste(g_active_pane);
-    bool text  = doc && (g_session.doc->line_count > 1
-                         || brd_doc_line_len(g_session.doc, 0) > 0);
+    bool text  = win_session_has_text(&g_session);
 
     EnableMenuItem(menu, IDM_EDIT_UNDO, MF_BYCOMMAND
                    | (undo ? MF_ENABLED : MF_GRAYED));
@@ -51,6 +50,22 @@ static void edit_menu_apply_state(HMENU menu)
 void edit_menu_update_state(void)
 {
     edit_menu_apply_state(g_edit_menu);
+}
+
+void search_menu_update_state(void)
+{
+    if (!g_search_menu) return;
+    bool text = win_session_has_text(&g_session);
+    UINT on = MF_BYCOMMAND | (text ? MF_ENABLED : MF_GRAYED);
+    EnableMenuItem(g_search_menu, IDM_SEARCH_FIND, on);
+    EnableMenuItem(g_search_menu, IDM_SEARCH_REPLACE, on);
+    EnableMenuItem(g_search_menu, IDM_SEARCH_FIND_NEXT, on);
+    EnableMenuItem(g_search_menu, IDM_SEARCH_FIND_PREV, on);
+
+    bool esc = g_session.doc && g_session.doc->escape_count > 0;
+    UINT esc_state = MF_BYCOMMAND | (esc ? MF_ENABLED : MF_GRAYED);
+    EnableMenuItem(g_search_menu, IDM_SEARCH_NEXT_UNDECODABLE, esc_state);
+    EnableMenuItem(g_search_menu, IDM_SEARCH_PREV_UNDECODABLE, esc_state);
 }
 
 /* The pane reports the right click; the frame owns the menu. Commands go
@@ -159,6 +174,19 @@ void build_menus(HINSTANCE inst)
     AppendMenuW(search, MF_STRING, IDM_SEARCH_PREV_UNDECODABLE,
                 L"&Previous Undecodable Byte");
     AppendMenuW(bar, MF_POPUP, (UINT_PTR)search, L"&Search");
+
+    /* Tools: the settings UI is a stub for now */
+    HMENU tools = CreatePopupMenu();
+    if (!tools)
+        win_log(WIN_LOG_ERROR, "menu: tools popup failed");
+    AppendMenuW(tools, MF_STRING, IDM_TOOLS_SETTINGS, L"&Settings...");
+    AppendMenuW(bar, MF_POPUP, (UINT_PTR)tools, L"&Tools");
+
+    HMENU help = CreatePopupMenu();
+    if (!help)
+        win_log(WIN_LOG_ERROR, "menu: help popup failed");
+    AppendMenuW(help, MF_STRING, IDM_HELP_ABOUT, L"&About Bred4");
+    AppendMenuW(bar, MF_POPUP, (UINT_PTR)help, L"&Help");
 
     if (!SetMenu(g_main, bar))
         win_log(WIN_LOG_ERROR, "menu: SetMenu failed (err %lu)",

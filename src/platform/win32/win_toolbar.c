@@ -26,6 +26,8 @@ enum {
     TB_BIT_CUT   = 1u << 3,
     TB_BIT_COPY  = 1u << 4,
     TB_BIT_PASTE = 1u << 5,
+    TB_BIT_FIND  = 1u << 6,
+    TB_BIT_REPLACE = 1u << 7,
 };
 
 /* iBitmap indices into tools24.bmp (bred3 order). Buttons carry no text:
@@ -166,6 +168,8 @@ void win_toolbar_update_state(void)
     if (doc && g_active_pane && win_edit_can_copy(g_active_pane))
         bits |= TB_BIT_CUT | TB_BIT_COPY;
     if (doc && s_can_paste) bits |= TB_BIT_PASTE;
+    if (win_session_has_text(&g_session))
+        bits |= TB_BIT_FIND | TB_BIT_REPLACE;
     bool wrap = g_active_pane && win_edit_get_wrap(g_active_pane);
 
     static const struct { uint32_t bit; int cmd; } buttons[] = {
@@ -175,6 +179,8 @@ void win_toolbar_update_state(void)
         { TB_BIT_CUT,   IDM_EDIT_CUT },
         { TB_BIT_COPY,  IDM_EDIT_COPY },
         { TB_BIT_PASTE, IDM_EDIT_PASTE },
+        { TB_BIT_FIND,  IDM_SEARCH_FIND },
+        { TB_BIT_REPLACE, IDM_SEARCH_REPLACE },
     };
     for (size_t i = 0; i < sizeof(buttons) / sizeof(buttons[0]); i++) {
         bool was = s_state_valid && (s_bits & buttons[i].bit) != 0;

@@ -154,6 +154,12 @@ bool win_session_dirty(const WinSession *s)
     return s->meta.dirty;
 }
 
+bool win_session_has_text(const WinSession *s)
+{
+    if (!s || !s->doc) return false;
+    return s->doc->line_count > 1 || brd_doc_line_len(s->doc, 0) > 0;
+}
+
 bool win_session_disk_matches(const WinSession *s, const WinFileStat *cur)
 {
     return win_file_stat_equal(cur, &s->meta.disk);
