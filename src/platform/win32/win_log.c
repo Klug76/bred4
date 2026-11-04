@@ -260,8 +260,9 @@ void win_log_shutdown(void)
     static int done;
     if (done) return;
     done = 1;
+    win_log_set_level(WIN_LOG_INFO);
+    win_log(WIN_LOG_INFO, "=== bred4 exit ===");
     win_log_set_level(WIN_LOG_ERROR);
-    win_log(WIN_LOG_ERROR, "=== bred4 exit ===");
     if (g_file) {
         fclose(g_file);
         g_file = NULL;

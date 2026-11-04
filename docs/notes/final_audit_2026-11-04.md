@@ -47,6 +47,29 @@
   `max_cells` сразу, поэтому тест `SplitPasteMegaClipRevealsWhenMeasured`
   проверяет немедленный reveal (scan-publish больше не обязателен для видимости).
 
+## Живой прогон (лог `build/bred4_dbg.log`)
+
+- Последняя сессия 19:19: recovery write → claim → restore (NoName, 4 строки),
+  Save As → cancel, Esc, clean close; `flo exit: 0`, OOM/exception/verify-ошибок нет.
+- Повторявшийся `ERR undo: step failed` — это пустой undo-стек после restore/серии
+  undo, не отказ применения. Исправлено: `brd_doc_can_undo/can_redo` + DEBUG
+  «nothing to do»; штатный `=== bred4 exit ===` переведён в INFO.
+- Проверочный прогон 19:36 на `sample_minified.js`: Ctrl+End → Tab×2 → Enter×4 →
+  Ctrl+Y → серия Ctrl+Z. Ошибки `delete line: edit failed` нет; пустой undo
+  логируется как `DBG undo: nothing to do`. Восстановление 2,35-МБ recovery
+  (write/claim/restore/view) и три последующих запуска — чисто, `flo exit: 0`.
+- Старый `ERR delete line: edit failed` из прогона 13:23 на текущей сборке
+  не воспроизводится (относится к более раннему состоянию/сборке).
+
+## Следующие шаги
+
+1. Ручная приёмка: split + paste + undo/redo, большая строка, recovery
+   (WM_QUERYENDSESSION/ENDSESSION), wrap off→on; в конце `flo exit: 0`,
+   в логе нет `ERR`/`WRN` (кроме намеренных ошибок).
+2. Если появятся новые `ERR` — смотреть контекст в логе (`r0/r1/len/tail`
+   у delete line, `nothing to do` vs `step failed` у undo).
+3. После приёмки — коммит (SVN делает автор).
+
 ## Остаточные риски
 
 1. Живая приёмка `bred4.exe` не выполнялась: split + paste + undo/redo,

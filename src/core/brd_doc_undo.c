@@ -10,6 +10,16 @@
 
 /* ── undo / redo ───────────────────────────────────────────────────── */
 
+bool brd_doc_can_undo(const BrdDoc *doc)
+{
+    return doc && doc->hist.pos > 0;
+}
+
+bool brd_doc_can_redo(const BrdDoc *doc)
+{
+    return doc && doc->hist.pos < doc->hist.count;
+}
+
 void brd_doc_undo_seal(BrdDoc *doc)  { brd_history_seal(&doc->hist); }
 void brd_doc_begin_group(BrdDoc *doc){ brd_history_begin_group(&doc->hist); }
 void brd_doc_begin_group_pre(BrdDoc *doc, const BrdOpSelSnap *pre)

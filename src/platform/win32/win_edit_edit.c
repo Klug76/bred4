@@ -621,7 +621,9 @@ static void delete_line(EditState *st)
         ok = brd_doc_delete_fwd(doc, r0, 0, 1, &ei);
     brd_doc_end_group(doc);
     if (!ok)
-        win_log(WIN_LOG_ERROR, "delete line: edit failed, group stopped");
+        win_log(WIN_LOG_ERROR,
+                "delete line: edit failed (r0=%d r1=%d len=%d tail=%d)",
+                r0, r1, last_len, (int)has_tail);
 
     int after = doc->line_count;
     int removed = before - after;
@@ -674,7 +676,10 @@ static void undo_redo(EditState *st, bool redo)
     uint32_t acc_old = 0, acc_new = 0;
     bool acc_ok = true;
     if (!step(doc, &ei, &nr, &nc, &more, &range, &snap)) {
-        win_log(WIN_LOG_ERROR, "%s: step failed", redo ? "redo" : "undo");
+        bool nothing = redo ? !brd_doc_can_redo(doc) : !brd_doc_can_undo(doc);
+        win_log(nothing ? WIN_LOG_DEBUG : WIN_LOG_ERROR, "%s: %s",
+                redo ? "redo" : "undo",
+                nothing ? "nothing to do" : "step failed");
         return;
     }
     acc_ok = acc_step_delta(&ei, &acc_old, &acc_new) && acc_ok;

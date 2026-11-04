@@ -337,6 +337,10 @@ bool brd_doc_undo(BrdDoc *doc, BrdEditInfo *ei, int *new_row, int *new_col,
 bool brd_doc_redo(BrdDoc *doc, BrdEditInfo *ei, int *new_row, int *new_col,
                   bool *out_more, BrdGroupRange *out_range, BrdOpSelSnap *out_post);
 
+/* Cheap availability checks (no apply, no logging). */
+bool brd_doc_can_undo(const BrdDoc *doc);
+bool brd_doc_can_redo(const BrdDoc *doc);
+
 /* ── max_cells upkeep ──────────────────────────────────────────────── */
 /* Growth is synchronous (every edit op re-derives its row); shrink runs
  * as a background pass. The pass itself is pure — no clock — and must

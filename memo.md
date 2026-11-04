@@ -97,3 +97,17 @@
 ## 2026-11-04 — финальный аудит раунда
 
 Закрыты B3/B5, долги гейта, P3 (col 0, renderer status), Stage C C1–C7. Финальный гейт: Debug 33/33 blocking + 3/3 perf, Release 33/33 + 3/3, DebugAsan 33/33 blocking; `/WX` чисто (кроме vendored `ubench.h`). Отчёт: `docs/notes/final_audit_2026-11-04.md`. Живой `bred4.exe` не запускался, SVN не трогался.
+
+## 2026-11-04 — разбор живого лога
+
+**Лог.** Последняя сессия `build/bred4_dbg.log` (19:19): recovery write/claim/restore, Save As cancel, clean close, `flo exit: 0`; OOM/exception/verify-ошибок нет. Повторявшийся `ERR undo: step failed` — пустой undo-стек после restore/серии undo, не отказ применения.
+
+**Исправлено.** `brd_doc_can_undo/can_redo` + `undo_redo` различает «nothing to do» (DEBUG) и реальный `step failed` (ERROR); штатный `=== bred4 exit ===` переведён в INFO; `delete line: edit failed` теперь пишет `r0/r1/len/tail`.
+
+**Открытый след.** Старый прогон 13:23 (`sample_minified.js`, Tab/Enter/Enter/Ctrl+Y) дал `delete line: edit failed`; текущая сборка сценарий ещё не повторяла. Нужен повтор на текущей Debug-сборке; при повторе в логе будет контекст диапазона.
+
+**Гейты.** Debug 33/33 + 3/3 perf, Release 33/33 + 3/3, DebugAsan 33/33 blocking; `/WX` чисто. `bred4.exe` в этом раунде не запускался, SVN не трогался.
+
+## 2026-11-04 — подтверждение лога: huge-line сценарий чист
+
+Проверочный прогон 19:36 на `sample_minified.js`: Ctrl+End → Tab×2 → Enter×4 → Ctrl+Y → серия Ctrl+Z. `delete line: edit failed` отсутствует; пустой undo — `DBG undo: nothing to do`; recovery 2,35 МБ write/claim/restore/view и последующие запуски чистые, `flo exit: 0`, `=== bred4 exit ===` теперь INF. Старый `ERR delete line` из 13:23 на текущей сборке не воспроизводится. Блокирующих проблем нет; остаётся ручная приёмка и коммит автора.

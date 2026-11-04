@@ -974,6 +974,28 @@ UTEST_F(DocFixture, MixedEolDocKeepsPerLineEol)
     brd_file_close(f);
 }
 
+UTEST_F(DocFixture, CanUndoRedoTracksHistory)
+{
+    BrdDoc *doc = utest_fixture->doc;
+    ASSERT_FALSE(brd_doc_can_undo(doc));
+    ASSERT_FALSE(brd_doc_can_redo(doc));
+
+    int col = 0;
+    type_text(doc, 0, &col, "a");
+    ASSERT_TRUE(brd_doc_can_undo(doc));
+    ASSERT_FALSE(brd_doc_can_redo(doc));
+
+    BrdEditInfo ei;
+    int nr = 0, nc = 0;
+    ASSERT_TRUE(brd_doc_undo(doc, &ei, &nr, &nc, NULL, NULL, NULL));
+    ASSERT_FALSE(brd_doc_can_undo(doc));
+    ASSERT_TRUE(brd_doc_can_redo(doc));
+
+    ASSERT_TRUE(brd_doc_redo(doc, &ei, &nr, &nc, NULL, NULL, NULL));
+    ASSERT_TRUE(brd_doc_can_undo(doc));
+    ASSERT_FALSE(brd_doc_can_redo(doc));
+}
+
 UTEST_F(DocFixture, EmptyDocUndoRedoFail)
 {
     BrdEditInfo ei; int nr, nc;
