@@ -66,6 +66,7 @@ typedef struct {
 
 typedef struct {
     bool     used;          /* slot holds a ready entry for its key */
+    bool     tomb;          /* deleted entry: keep probing past it */
     bool     invis;
     int      row;
     int32_t  slice_first;   /* first cell of the built window (h_scroll
@@ -374,6 +375,17 @@ static void row_cache_release_layouts(RowCache *c)
     c->seg_count = 0;
 }
 
+static void row_cache_release_buffers(RowCache *c)
+{
+    row_cache_release_layouts(c);
+    free(c->spans);     c->spans = NULL;     c->span_count = c->span_cap = 0;
+    free(c->slice_cl);  c->slice_cl = NULL;  c->cl_count = c->cl_cap = 0;
+    free(c->u16);       c->u16 = NULL;       c->u16_len = c->u16_cap = 0;
+    free(c->segs);      c->segs = NULL;      c->seg_count = c->seg_cap = 0;
+    c->used = false;
+    c->tomb = false;
+}
+
 /* ── row-cache table: open addressing + intrusive LRU ──────────────── */
 /*
  * Entries are identified by a full key (doc_id, row, window, versions),
@@ -482,12 +494,17 @@ static bool cache_reserve(EditRenderer *r, uint32_t need)
             uint32_t slot = row_key_hash(&k) & mask;
             while (nt[slot].used) slot = (slot + 1) & mask;
             nt[slot] = r->cache[i];
+            nt[slot].tomb = false;
             nt[slot].lru_prev = tail;
             nt[slot].lru_next = CACHE_NONE;
             if (tail != CACHE_NONE) nt[tail].lru_next = slot;
             else                    head = slot;
             tail = slot;
         }
+        /* Slots outside the LRU list (cleared or tombstones) still own
+         * heap buffers; the old table is about to be freed. */
+        for (uint32_t i = 0; i < r->row_cap; i++)
+            if (!r->cache[i].used) row_cache_release_buffers(&r->cache[i]);
     }
     free(r->cache);
     r->cache    = nt;
@@ -504,6 +521,7 @@ static void cache_clear(EditRenderer *r)
         RowCache *c = &r->cache[i];
         row_cache_release_layouts(c);
         c->used = false;
+        c->tomb = false;
         c->lru_prev = c->lru_next = CACHE_NONE;
     }
     r->row_used = 0;
@@ -518,7 +536,10 @@ static RowCache *cache_lookup(EditRenderer *r, const RowKey *k,
     uint32_t i = row_key_hash(k) & mask;
     for (uint32_t n = 0; n < r->row_cap; n++, i = (i + 1) & mask) {
         RowCache *c = &r->cache[i];
-        if (!c->used) return NULL;
+        if (!c->used) {
+            if (c->tomb) continue;
+            return NULL;
+        }
         if (row_key_eq(c, k)) {
             *out_index = i;
             return c;
@@ -547,6 +568,7 @@ static RowCache *cache_take_slot(EditRenderer *r, const RowKey *k,
     if (v == CACHE_NONE) return NULL;   /* full => every entry is linked */
     row_cache_release_layouts(&r->cache[v]);
     r->cache[v].used = false;
+    r->cache[v].tomb = true;
     lru_unlink(r, v);
     r->row_used--;
 #ifdef BRED4_RENDER_DIAGNOSTICS
@@ -736,6 +758,7 @@ static RowCache *ensure_row_cache_at(EditRenderer *r, const BrdView *view,
         }
     }
 
+    c->tomb = false;
     c->used = true;
     lru_push_front(r, idx);
     r->row_used++;
@@ -889,14 +912,11 @@ static void draw_eol_markers(EditRenderer *r, const BrdView *view,
                                          (float)r->width, r->line_h,
                                          &layout)))
         return;
-    BrdGlyphCluster cl[2];
+    BrdGlyphCluster cl[2] = {0};
     for (uint32_t i = 0; i < n; i++) {
         cl[i].text_pos = i;
         cl[i].left    = (float)i * r->cell_w;
         cl[i].cols    = 1;
-        cl[i].comp_cells = NULL;
-        cl[i].comp_u16   = NULL;
-        cl[i].comp_count = 0;
     }
     brd_dw_draw_grid_text(r->rt, layout, x,
                           top_y + r->font_ascent[FONT_BASE],
@@ -921,16 +941,13 @@ static void draw_gutter_number(EditRenderer *r, const BrdView *view,
     float gw = gutter_w_on(r, view->doc);
     if (gw <= 0.0f) return;
     WCHAR num[16];
-    BrdGlyphCluster cl[16];
+    BrdGlyphCluster cl[16] = {0};
     int len = swprintf(num, 16, L"%d", line + 1);
     if (len <= 0) return;
     for (int i = 0; i < len; i++) {
         cl[i].text_pos = (uint32_t)i;
         cl[i].left     = (float)i * r->cell_w;
         cl[i].cols     = 1;
-        cl[i].comp_cells = NULL;
-        cl[i].comp_u16   = NULL;
-        cl[i].comp_count = 0;
     }
     BrdTextLayout *layout = NULL;
     if (FAILED(brd_dw_create_text_layout(r->dw, num, (uint32_t)len,
@@ -1070,7 +1087,8 @@ static void caret_geom(EditRenderer *r, const BrdView *view,
     *out_w = 0.0f;
     if (view->sel_mode == BRD_SEL_BLOCK) {
         *out_x = origin_x(r, view)
-               + ((float)view->caret_cell - (float)view->h_scroll) * r->cell_w;
+               + (float)(((double)view->caret_cell - (double)view->h_scroll)
+                         * (double)r->cell_w);
         *out_w = r->cell_w;
         return;
     }

@@ -219,6 +219,11 @@ static bool rebuild_map(BrdDoc *doc, int row, BrdDeriv *d,
     if (!have_seed && d->mark_count)
         mark_seed(d, win_first, &off, &cell);
     bool from_zero = off == 0 && cell == 0;
+    /* Only a walk that starts at the line origin can build a whole-line
+     * map. A short line seeded from a checkpoint/landmark/old window is
+     * still a windowed map: marking it whole would let map_covers() skip
+     * the missing prefix and make cell_to_byte() read before clusters[0]. */
+    bool build_whole = from_zero && lb.len <= BRD_GRID_LINE_LIMIT;
     /* A rebuild from cell 0 keeps the landmarks recorded by earlier
      * walks: they are valid for this content version (a mismatch cleared
      * them above) and a far window in a sibling pane still needs them —
@@ -226,8 +231,7 @@ static bool rebuild_map(BrdDoc *doc, int row, BrdDeriv *d,
      * mark_record then skips the cells the kept marks already cover. */
 
     d->count     = 0;
-    /* a walk seeded past the line start never covers the whole line */
-    d->whole     = lb.len <= BRD_GRID_LINE_LIMIT && (!have_seed || seed_cell == 0);
+    d->whole     = false;
     d->all_simple = true;
     d->version   = doc->content_version;
     d->tab_size  = BRD_TAB_SIZE;
@@ -239,7 +243,7 @@ static bool rebuild_map(BrdDoc *doc, int row, BrdDeriv *d,
         if (from_zero) g_walk.rebuild_clusters_from_zero++;
         mark_record(d, cell, off);
         uint32_t end_cell = cell + c.cells;
-        if (!d->whole && end_cell <= win_first) {
+        if (!build_whole && end_cell <= win_first) {
             off  += c.byte_len;
             cell  = end_cell;
             continue;
@@ -248,10 +252,12 @@ static bool rebuild_map(BrdDoc *doc, int row, BrdDeriv *d,
         if (!push_entry(d, off, cell, &c, cp)) return false;
         off  += c.byte_len;
         cell  = end_cell;
-        if (!d->whole && cell >= win_last) break;
+        if (!build_whole && cell >= win_last) break;
     }
-    /* only a map built from cell 0 covers the whole line */
-    if (off >= lb.len && d->count > 0 && d->clusters[0].first_cell == 0)
+    if (build_whole
+        && (lb.len == 0
+            || (off >= lb.len && d->count > 0
+                && d->clusters[0].first_cell == 0)))
         d->whole = true;
     return true;
 }
@@ -264,6 +270,18 @@ static bool map_covers(const BrdDeriv *d, uint32_t first, uint32_t span)
     const BrdCmapEntry *hi = &d->clusters[d->count - 1];
     return lo->first_cell <= first
         && (hi->first_cell + hi->cells) >= (first + span);
+}
+
+/* A window may extend past the line end; the map only has to reach the
+ * window start there. The slice clamps the rest. */
+static bool map_reaches(const BrdDeriv *d, uint32_t first)
+{
+    if (d->whole) return true;
+    if (d->count == 0) return false;
+    const BrdCmapEntry *lo = &d->clusters[0];
+    const BrdCmapEntry *hi = &d->clusters[d->count - 1];
+    return lo->first_cell <= first
+        && (hi->first_cell + hi->cells) >= first;
 }
 
 static BrdDeriv *ensure_map_common(BrdDoc *doc, int row, uint32_t first,
@@ -291,6 +309,7 @@ static BrdDeriv *ensure_map_common(BrdDoc *doc, int row, uint32_t first,
     if (!rebuild_map(doc, row, d, first, span, have_seed, seed_byte, seed_cell))
         return NULL;
     line->flags &= (uint8_t)~BRD_LF_DERIV_STALE;
+    if (!map_reaches(d, first)) return NULL;
     return d;
 }
 
@@ -667,10 +686,11 @@ uint32_t brd_grid_cell_to_byte(const BrdDeriv *d, uint32_t cell)
     if (!d || d->count == 0) return cell == 0 ? 0 : UINT32_MAX;
     uint32_t lo = 0, hi = d->count;
     while (lo < hi) {
-        uint32_t mid = lo + (hi - lo) / 2;
+        uint32_t mid = (lo + hi) / 2;
         if (d->clusters[mid].first_cell <= cell) lo = mid + 1;
         else                                     hi = mid;
     }
+    if (lo == 0) return UINT32_MAX;
     const BrdCmapEntry *e = &d->clusters[lo - 1];
     return cell < e->first_cell + e->cells ? e->byte_off : UINT32_MAX;
 }
@@ -690,10 +710,11 @@ uint32_t brd_grid_col_of_cell(BrdDoc *doc, int row, int32_t cell)
 
     uint32_t lo = 0, hi = d->count;
     while (lo < hi) {
-        uint32_t mid = lo + (hi - lo) / 2;
+        uint32_t mid = (lo + hi) / 2;
         if (d->clusters[mid].first_cell <= (uint32_t)cell) lo = mid + 1;
         else                                               hi = mid;
     }
+    if (lo == 0) return UINT32_MAX;
     const BrdCmapEntry *e = &d->clusters[lo - 1];
     uint32_t into = (uint32_t)cell - e->first_cell;
     if (2 * into < e->cells) return e->byte_off;

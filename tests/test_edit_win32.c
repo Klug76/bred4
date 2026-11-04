@@ -2763,6 +2763,85 @@ UTEST(Edit, WrapToggleKeepsCaretAndMapsRows)
     ASSERT_EQ(-1, off);
 }
 
+UTEST(Edit, WrapToggleRebuildsAfterEditsWhileOff)
+{
+    ASSERT_TRUE(env_ensure());
+    wrap_off_all();
+
+    char *line = runs_of_a(300);
+    ASSERT_TRUE(line != NULL);
+    open_text(line);
+    free(line);
+
+    win_edit_set_wrap(g_edit, true);
+    uint32_t w = 0;
+    win_edit_debug_wrap(g_edit, &w, NULL, NULL);
+    ASSERT_TRUE(w > 8);
+
+    /* Same line count, different bytes: the line-count/width key used to
+     * keep the old breaks after wrap was turned off. */
+    win_edit_set_wrap(g_edit, false);
+    win_edit_debug_set_selection(g_edit, 0, 0, 0, 0);
+    for (int i = 0; i < 200; i++) send_char(L'b');
+    ASSERT_EQ(500, brd_doc_line_len(g_doc, 0));
+
+    win_edit_set_wrap(g_edit, true);
+    uint64_t total = 0;
+    win_edit_debug_wrap(g_edit, NULL, &total, NULL);
+    ASSERT_EQ((uint64_t)((500 + w - 1) / w), total);
+
+    BrdView v = cur_view();
+    ASSERT_TRUE(v.wrap_state != NULL);
+    BrdWrapRow wr;
+    ASSERT_TRUE(brd_wrap_visual_to_row(v.wrap_state, g_doc,
+                                       (int64_t)total - 1, &wr));
+    ASSERT_EQ(500u, wr.end_byte);
+}
+
+UTEST(Edit, ReplaceOneKeepsWrapBreaksExact)
+{
+    ASSERT_TRUE(env_ensure());
+    wrap_off_all();
+
+    char *line = runs_of_a(300);
+    ASSERT_TRUE(line != NULL);
+    open_text(line);
+    free(line);
+
+    win_edit_set_wrap(g_edit, true);
+    uint32_t w = 0;
+    win_edit_debug_wrap(g_edit, &w, NULL, NULL);
+    ASSERT_TRUE(w > 8);
+
+    BrdView v = cur_view();
+    BrdWrap *live = v.wrap_state;
+    ASSERT_TRUE(live != NULL);
+
+    BrdFindOutcome out;
+    ASSERT_TRUE(win_edit_replace_one(g_edit, (const uint8_t *)"aaa", 3, 0,
+                                     (const uint8_t *)"b", 1, true, &out));
+    ASSERT_EQ(298u, (uint32_t)brd_doc_line_len(g_doc, 0));
+    ASSERT_TRUE(brd_wrap_line_exact(live, 0));
+
+    /* A fresh layout over the same text is the oracle for the break
+     * points; the notification must have passed both byte lengths. */
+    BrdWrap *fresh = brd_wrap_create();
+    ASSERT_TRUE(fresh != NULL);
+    ASSERT_TRUE(brd_wrap_reset(fresh, g_doc->line_count));
+    ASSERT_TRUE(brd_wrap_set_width(fresh, g_doc->line_count, w));
+    ASSERT_TRUE(brd_wrap_ensure_line(fresh, g_doc, 0));
+    ASSERT_EQ(brd_wrap_line_rows(live, 0), brd_wrap_line_rows(fresh, 0));
+    uint32_t rows = brd_wrap_line_rows(live, 0);
+    for (uint32_t r = 0; r < rows; r++) {
+        BrdWrapRow a, b;
+        ASSERT_TRUE(brd_wrap_visual_to_row(live, g_doc, (int64_t)r, &a));
+        ASSERT_TRUE(brd_wrap_visual_to_row(fresh, g_doc, (int64_t)r, &b));
+        ASSERT_EQ(a.start_byte, b.start_byte);
+        ASSERT_EQ(a.end_byte, b.end_byte);
+    }
+    brd_wrap_destroy(fresh);
+}
+
 UTEST(Edit, WrapArrowDownKeepsScreenColumn)
 {
     ASSERT_TRUE(env_ensure());

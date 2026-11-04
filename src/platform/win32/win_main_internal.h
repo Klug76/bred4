@@ -78,6 +78,11 @@ extern bool g_split_on;
 extern UINT g_dpi;
 extern HINSTANCE g_inst;
 extern FloPool *g_pool;
+/* Loading builds the new document in a fresh pool; the old pool is
+ * destroyed only after the session has closed its document and adopted
+ * the new one. */
+FloPool *win_pool_create(void);
+void     win_pool_replace(FloPool *new_pool);
 extern WinSession g_session;
 extern WCHAR **g_asset_paths;
 extern int g_asset_count;

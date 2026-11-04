@@ -142,22 +142,43 @@ bool win_file_write_atomic(const WCHAR *path, const uint8_t *bytes,
     }
 
     WCHAR tmp[MAX_PATH];
-    int k = swprintf(tmp, MAX_PATH, L"%ls.tmp", path);
-    if (k <= 0 || k >= MAX_PATH) {
-        win_log(WIN_LOG_WARN, "save: no room for a temp name, in place: %ls",
-                path);
-        return win_file_write_bytes_direct(path, bytes, len);
+    DWORD tmp_err = 0;
+    HANDLE f = INVALID_HANDLE_VALUE;
+    DWORD pid = GetCurrentProcessId();
+    ULONGLONG tick = GetTickCount64();
+    /* A predictable "<path>.tmp" can be a real user file: CREATE_ALWAYS
+     * would truncate it and the replace/move would consume it. The name
+     * is unique per process/attempt and CREATE_NEW never touches an
+     * existing file. */
+    for (unsigned attempt = 0; attempt < 16; attempt++) {
+        int k = swprintf(tmp, MAX_PATH, L"%ls.%lu.%I64u.%u.tmp", path,
+                         (unsigned long)pid, tick, attempt);
+        if (k <= 0 || k >= MAX_PATH) {
+            win_log(WIN_LOG_WARN, "save: no room for a temp name, in place: %ls",
+                    path);
+            return win_file_write_bytes_direct(path, bytes, len);
+        }
+        f = CreateFileW(tmp, GENERIC_WRITE, 0, NULL, CREATE_NEW,
+                        FILE_ATTRIBUTE_NORMAL, NULL);
+        if (f != INVALID_HANDLE_VALUE) break;
+        tmp_err = GetLastError();
+        if (tmp_err != ERROR_FILE_EXISTS && tmp_err != ERROR_ALREADY_EXISTS)
+            break;
     }
-
-    HANDLE f = CreateFileW(tmp, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS,
-                           FILE_ATTRIBUTE_NORMAL, NULL);
     if (f == INVALID_HANDLE_VALUE) {
         /* directory ACLs may forbid a sibling while the file itself is
-         * writable: keep saving, just without the atomic swap */
-        win_log(WIN_LOG_WARN,
-                "save: temp open failed: %ls (err %lu), writing in place",
-                tmp, GetLastError());
-        return win_file_write_bytes_direct(path, bytes, len);
+         * writable: keep saving, just without the atomic swap. Any other
+         * failure (sharing violation, disk full) must not fall back to a
+         * non-atomic truncate of the target. */
+        if (tmp_err == ERROR_ACCESS_DENIED) {
+            win_log(WIN_LOG_WARN,
+                    "save: temp open failed: %ls (err %lu), writing in place",
+                    tmp, tmp_err);
+            return win_file_write_bytes_direct(path, bytes, len);
+        }
+        win_log(WIN_LOG_ERROR, "save: temp open failed: %ls (err %lu)",
+                tmp, tmp_err);
+        return false;
     }
     WinFilePart part = { bytes, len };
     bool ok = write_parts_handle(f, tmp, &part, 1);

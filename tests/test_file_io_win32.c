@@ -194,6 +194,27 @@ UTEST_F(IoFixture, AtomicSaveReplacesContent)
     ASSERT_EQ(0, CompareFileTime(&before, &after));
 }
 
+UTEST_F(IoFixture, AtomicSaveLeavesUserTmpAlone)
+{
+    WCHAR p[MAX_PATH], user_tmp[MAX_PATH];
+    ASSERT_TRUE(path_in(utest_fixture->dir, L"doc.txt", p));
+    ASSERT_TRUE(path_in(utest_fixture->dir, L"doc.txt.tmp", user_tmp));
+    ASSERT_TRUE(write_all(p, "old"));
+    ASSERT_TRUE(write_all(user_tmp, "user data"));
+
+    ASSERT_TRUE(win_file_write_atomic(p, (const uint8_t *)"new", 3));
+
+    char buf[64];
+    size_t len = 0;
+    ASSERT_TRUE(read_all(p, buf, sizeof buf, &len));
+    ASSERT_EQ(3u, len);
+    ASSERT_TRUE(memcmp(buf, "new", 3) == 0);
+    ASSERT_TRUE(read_all(user_tmp, buf, sizeof buf, &len));
+    ASSERT_EQ(9u, len);
+    ASSERT_TRUE(memcmp(buf, "user data", 9) == 0);
+    ASSERT_EQ(1u, count_spec(utest_fixture->dir, L"*.tmp"));
+}
+
 UTEST_F(IoFixture, AtomicSaveCreatesNewFile)
 {
     WCHAR p[MAX_PATH];

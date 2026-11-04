@@ -54,6 +54,11 @@ bool brd_wrap_set_width(BrdWrap *w, int line_count, uint32_t width_cells);
 uint32_t brd_wrap_width(const BrdWrap *w);
 uint64_t brd_wrap_total_rows(const BrdWrap *w);
 int      brd_wrap_line_count(const BrdWrap *w);
+/* Document version the breaks were last synced at. A layout kept while
+ * wrap is off is stale once the document changes; the platform compares
+ * this with doc->content_version before reusing it. */
+uint32_t brd_wrap_content_version(const BrdWrap *w);
+void     brd_wrap_note_version(BrdWrap *w, uint32_t version);
 
 /* Rows of a line as currently known (an estimate reads as 1). */
 uint32_t brd_wrap_line_rows(const BrdWrap *w, int line);

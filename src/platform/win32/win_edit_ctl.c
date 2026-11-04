@@ -47,6 +47,14 @@ void win_edit_set_doc(HWND edit, BrdDoc *doc)
     brd_view_clear_selection(v);
     /* per-document input state: nothing may leak into the next file */
     st->pending_high  = 0;
+    st->dragging      = false;
+    st->drag_block    = false;
+    st->word_drag     = false;
+    st->autoscroll_dir   = 0;
+    st->autoscroll_dir_x = 0;
+    st->autoscroll_frac  = 0.0;
+    st->autoscroll_frac_x = 0.0;
+    KillTimer(edit, TIMER_AUTOSCROLL);
     st->last_dblclk   = 0;
     st->wheel_zoom_acc  = 0;
     st->wheel_lines_acc = 0;
@@ -86,6 +94,8 @@ void win_edit_set_wrap(HWND edit, bool on)
 
     if (on) {
         if (!wrap_ensure_layout(st)) return;
+        /* a block drag cannot survive into wrap mode */
+        st->drag_block = false;
         /* a STREAM selection is logical (byte columns), so it survives the
          * toggle; BLOCK is unavailable under wrap and has to go */
         if (v->sel_mode == BRD_SEL_BLOCK) drop_block(st);
@@ -576,7 +586,10 @@ void win_edit_set_dpi(HWND edit, UINT dpi)
 void win_edit_exec_command(HWND edit, WinEditCmd cmd, bool extend)
 {
     EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
-    if (st) edit_exec(st, cmd, extend);
+    if (st) {
+        st->pending_high = 0;
+        edit_exec(st, cmd, extend);
+    }
 }
 
 void win_edit_get_view(HWND edit, BrdView *out)

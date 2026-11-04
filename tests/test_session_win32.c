@@ -403,6 +403,43 @@ UTEST_F(SessionFixture, InstallReplacesAndDestroyFrees)
     ASSERT_EQ(BRD_MRU_ENC_AUTO, win_session_mru_encoding(&utest_fixture->s));
 }
 
+/* A replacement document lives in its own pool; the install closes the
+ * outgoing pair, so the old pool can be destroyed afterwards. This is the
+ * ordering app_load relies on instead of loading both docs into one pool. */
+UTEST_F(SessionFixture, InstallFromSeparatePoolFreesOld)
+{
+    WCHAR path[MAX_PATH];
+    ASSERT_TRUE(path_in(utest_fixture->dir, L"swap.txt", path));
+    ASSERT_TRUE(write_all(path, "old"));
+
+    BrdFile *f1 = NULL;
+    BrdDoc *d1 = make_doc(utest_fixture->pool, "old", &f1);
+    ASSERT_TRUE(d1 != NULL && f1 != NULL);
+    win_session_install_file(&utest_fixture->s, f1, d1, path,
+                             BRD_ENC_UTF8, false, BRD_MRU_ENC_AUTO);
+
+    FloPool *p2 = flo_pool_create(4, test_vmem_ops());
+    ASSERT_TRUE(p2 != NULL);
+    BrdFile *f2 = NULL;
+    BrdDoc *d2 = make_doc(p2, "new", &f2);
+    ASSERT_TRUE(d2 != NULL && f2 != NULL);
+    win_session_install_file(&utest_fixture->s, f2, d2, path,
+                             BRD_ENC_UTF8, false, BRD_MRU_ENC_AUTO);
+
+    size_t live = 1, bytes = 1;
+    flo_live_state(utest_fixture->pool, &live, &bytes);
+    ASSERT_EQ(0u, live);
+    ASSERT_EQ(0u, bytes);
+    flo_live_state(p2, &live, &bytes);
+    ASSERT_TRUE(live > 0);
+
+    win_session_destroy(&utest_fixture->s);
+    flo_live_state(p2, &live, &bytes);
+    ASSERT_EQ(0u, live);
+    ASSERT_EQ(0u, bytes);
+    flo_pool_destroy(p2);
+}
+
 UTEST_STATE();
 int main(int argc, const char *const argv[])
 {

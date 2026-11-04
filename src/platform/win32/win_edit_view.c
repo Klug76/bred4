@@ -152,8 +152,10 @@ bool wrap_ensure_layout(EditState *st)
         if (!st->wrap_layout) return false;
     }
     if (st->wrap_doc_id != v->doc->doc_id
-        || brd_wrap_line_count(st->wrap_layout) != v->doc->line_count) {
+        || brd_wrap_line_count(st->wrap_layout) != v->doc->line_count
+        || brd_wrap_content_version(st->wrap_layout) != v->doc->content_version) {
         if (!brd_wrap_reset(st->wrap_layout, v->doc->line_count)) return false;
+        brd_wrap_note_version(st->wrap_layout, v->doc->content_version);
         st->wrap_doc_id    = v->doc->doc_id;
         st->wrap_scan_idle = false;
     }
@@ -161,6 +163,7 @@ bool wrap_ensure_layout(EditState *st)
     if (brd_wrap_width(st->wrap_layout) != w) {
         if (!brd_wrap_set_width(st->wrap_layout, v->doc->line_count, w))
             return false;
+        brd_wrap_note_version(st->wrap_layout, v->doc->content_version);
         st->wrap_scan_idle = false;
     }
     v->wrap       = true;
@@ -209,14 +212,12 @@ uint32_t wrap_sync_layout(EditState *st)
     if (!wrap_on(st) || !v->doc) return 0;
 
     bool shape_changed = false;
-    if (st->wrap_doc_id != v->doc->doc_id) {
+    if (st->wrap_doc_id != v->doc->doc_id
+        || brd_wrap_line_count(v->wrap_state) != v->doc->line_count
+        || brd_wrap_content_version(v->wrap_state) != v->doc->content_version) {
         if (brd_wrap_reset(v->wrap_state, v->doc->line_count)) {
+            brd_wrap_note_version(v->wrap_state, v->doc->content_version);
             st->wrap_doc_id    = v->doc->doc_id;
-            st->wrap_scan_idle = false;
-            shape_changed = true;
-        }
-    } else if (brd_wrap_line_count(v->wrap_state) != v->doc->line_count) {
-        if (brd_wrap_reset(v->wrap_state, v->doc->line_count)) {
             st->wrap_scan_idle = false;
             shape_changed = true;
         }
@@ -244,6 +245,7 @@ uint32_t wrap_sync_layout(EditState *st)
 
     if (!brd_wrap_set_width(v->wrap_state, v->doc->line_count, w))
         return 0;
+    brd_wrap_note_version(v->wrap_state, v->doc->content_version);
     st->wrap_scan_idle = false;
     flags |= WRAP_SYNC_WIDTH_CHANGED;
 
@@ -583,6 +585,12 @@ void set_caret(EditState *st, int row, int col, bool update_goal)
         uint32_t cp = brd_sesc_cp_at(lb.ptr + col, lb.len - (uint32_t)col);
         if (brd_cluster_cp_joins_left(cp)) {
             uint32_t off = 0, cell = 0;
+            uint32_t ck_byte, ck_cell;
+            if (brd_grid_known_cell(v->doc, row, &ck_byte, &ck_cell)
+                && ck_byte <= (uint32_t)col) {
+                off  = ck_byte;
+                cell = ck_cell;
+            }
             while (off < lb.len) {
                 BrdCluster c;
                 if (!brd_cluster_next(lb.ptr, lb.len, off, BRD_TAB_SIZE,
@@ -1040,9 +1048,14 @@ static void wrap_note_edit_apply(EditState *st, const BrdEditInfo *ei)
 
     /* same-line edit: keep the exact breaks and realign from the edit */
     uint32_t old_len = 0, new_len = 0;
-    if (ei->delta_cols > 0)      new_len = (uint32_t)ei->delta_cols;
-    else if (ei->delta_cols < 0) old_len = (uint32_t)(-ei->delta_cols);
-    else {
+    if (ei->range_len_known) {
+        old_len = ei->range_old_len;
+        new_len = ei->range_new_len;
+    } else if (ei->delta_cols > 0) {
+        new_len = (uint32_t)ei->delta_cols;
+    } else if (ei->delta_cols < 0) {
+        old_len = (uint32_t)(-ei->delta_cols);
+    } else {
         /* equal-length replacement (overwrite): lengths unknown */
         brd_wrap_line_invalidate(w, ei->row);
         return;
@@ -1077,6 +1090,8 @@ void wrap_note_edit(EditState *st, const BrdEditInfo *ei)
         else if (diff < 0)
             brd_wrap_lines_removed(w, at, -diff);
     }
+    if (wrap_on(st) && st->view.wrap_state)
+        brd_wrap_note_version(st->view.wrap_state, st->view.doc->content_version);
     if (wrap_on(st) && st->wrap_anchor) wrap_anchor_reseat(st);
     if (prof)
         win_log(WIN_LOG_INFO, "prof: wrap_note %.1f ms",

@@ -292,6 +292,39 @@ UTEST_F(GridFixture, whole_map_only_within_line_limit)
     ASSERT_EQ((uint32_t)BRD_GRID_LINE_LIMIT, d->count);
 }
 
+UTEST_F(GridFixture, seeded_short_window_is_not_whole)
+{
+    /* A short line (< BRD_GRID_LINE_LIMIT) seeded from an earlier window
+     * is still a windowed map. It used to be marked whole before the
+     * walk, which let map_covers() skip the missing prefix and
+     * cell_to_byte(0) read clusters[-1]. The seed here comes from a map
+     * built for a wrap row (the realistic producer on short lines). */
+    BrdDoc *doc = utest_fixture->doc;
+    char buf[4001];
+    memset(buf, 'a', sizeof(buf) - 1);
+    buf[sizeof(buf) - 1] = 0;
+    insert_line(doc, buf);
+
+    BrdDeriv *seed = brd_grid_ensure_map_seeded(doc, 0, 1600, 100, 1600, 1600);
+    ASSERT_TRUE(seed != NULL);
+    ASSERT_FALSE(seed->whole);
+
+    BrdDeriv *win = brd_grid_ensure_map(doc, 0, 3000, 100);
+    ASSERT_TRUE(win != NULL);
+    ASSERT_FALSE(win->whole);
+    ASSERT_GT(win->clusters[0].first_cell, 0u);
+    ASSERT_TRUE(win->clusters[0].first_cell <= 3000u);
+    ASSERT_EQ(UINT32_MAX, brd_grid_cell_to_byte(win, 0));
+    ASSERT_EQ(UINT32_MAX, brd_grid_char_col(win, 500));
+
+    BrdDeriv *whole = brd_grid_ensure_map_whole(doc, 0);
+    ASSERT_TRUE(whole != NULL);
+    ASSERT_TRUE(whole->whole);
+    ASSERT_EQ(0u, whole->clusters[0].first_cell);
+    ASSERT_EQ(0u, brd_grid_cell_to_byte(whole, 0));
+    ASSERT_EQ(500u, brd_grid_char_col(whole, 500));
+}
+
 UTEST_F(GridFixture, long_line_whole_map_is_refused)
 {
     static char long_line[20001];

@@ -1129,7 +1129,16 @@ static void cmd_paste(EditState *st)
     BrdEditInfo del_ei = {0};
     int nr, nc;
     brd_doc_begin_group_range(doc, sr0, sc0, sr1, sc1, true, &pre);
-    if (had_sel) delete_selection_ops(st, &del_ei);
+    bool del_ok = true;
+    if (had_sel) del_ok = delete_selection_ops(st, &del_ei);
+    if (!del_ok) {
+        brd_doc_end_group(doc);
+        free(seg);
+        free(bytes);
+        win_log(WIN_LOG_ERROR, "paste: selection delete failed");
+        win_toast_show(L"Cannot paste: out of memory.");
+        return;
+    }
     row = v->caret_row;
     col = v->caret_col;
     nr = row;
@@ -2054,6 +2063,11 @@ bool win_edit_replace_one(HWND hwnd, const uint8_t *pattern, uint32_t len,
                           uint32_t flags, const uint8_t *rep,
                           uint32_t rep_len, bool wrap, BrdFindOutcome *out)
 {
+    if (out) {
+        out->found = false;
+        out->total = 0;
+        out->rank  = 0;
+    }
     EditState *st = (EditState *)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
     if (!st || !st->view.doc) return false;
     BrdDoc *doc = st->view.doc;
@@ -2100,6 +2114,9 @@ bool win_edit_replace_one(HWND hwnd, const uint8_t *pattern, uint32_t len,
         .row = hit.row, .col = (int)hit.col,
         .delta_rows = 0,
         .delta_cols = (int)inserted - (int)hit.len,
+        .range_len_known = true,
+        .range_old_len = hit.len,
+        .range_new_len = (uint32_t)inserted,
     };
     wrap_note_edit(st, &nei);
     after_edit(st, nr, nc);

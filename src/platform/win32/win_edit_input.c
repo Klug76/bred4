@@ -69,6 +69,8 @@ static void drag_update(EditState *st, int x, int y)
     int row, col;
     pixel_to_point(st, x, y, &row, &col);
 
+    if (st->drag_block && wrap_on(st))
+        st->drag_block = false;
     if (st->drag_block) {
         block_set_active(st, row, (int32_t)cell_of_client_x(st, (float)x));
         brd_view_set_block(v, st->banchor_row, st->banchor_cell,
@@ -517,6 +519,7 @@ LRESULT CALLBACK edit_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         if (!st->view.doc || !st->renderer) break;
         prof_begin(st);
         SetFocus(wnd);
+        st->pending_high = 0;
         int x = (int)(short)LOWORD(lp);
         int y = (int)(short)HIWORD(lp);
         bool shift = (wp & MK_SHIFT) != 0;
@@ -751,6 +754,7 @@ LRESULT CALLBACK edit_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_KILLFOCUS:
         log_focus("edit kill", (HWND)wp);
         st->has_focus = false;
+        st->pending_high = 0;
         KillTimer(wnd, TIMER_BLINK);
         st->view.caret_visible = false;
         InvalidateRect(wnd, NULL, FALSE);

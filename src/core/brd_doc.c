@@ -835,6 +835,10 @@ bool brd_doc_insert_bytes(BrdDoc *doc, int row, int col,
     *new_col = col;
 
     if (row < 0 || row >= doc->line_count) return false;
+    if (col < 0) col = 0;
+    uint32_t line_len = brd_doc_line_len(doc, row);
+    if ((uint32_t)col > line_len) col = (int)line_len;
+    *new_col = col;
     if (len == 0) return true;
 #if FLO_DEBUG_MODE > 0
     text_verify(src, len, "insert");
@@ -971,7 +975,10 @@ bool brd_doc_overwrite_cp(BrdDoc *doc, int row, int col, uint32_t cp,
 
     *new_col = nc;
     *ei = (BrdEditInfo){ .row = row, .col = col, .delta_rows = 0,
-                         .delta_cols = new_len - (int)old_len };
+                         .delta_cols = new_len - (int)old_len,
+                         .range_len_known = true,
+                         .range_old_len = old_len,
+                         .range_new_len = (uint32_t)new_len };
     return true;
 }
 
@@ -2088,15 +2095,13 @@ void brd_doc_group_post_sel(BrdDoc *doc, const BrdOpSelSnap *post)
 
 static void fill_range_out(const BrdUndoOp *op, BrdGroupRange *out_range)
 {
-    if (!out_range) return;
-    out_range->has_range = op->has_range;
-    if (op->has_range) {
-        out_range->row0 = op->range_row0;
-        out_range->col0 = op->range_col0;
-        out_range->row1 = op->range_row1;
-        out_range->col1 = op->range_col1;
-        out_range->is_insert = op->range_is_insert;
-    }
+    if (!out_range || !op->has_range) return;
+    out_range->has_range = true;
+    out_range->row0 = op->range_row0;
+    out_range->col0 = op->range_col0;
+    out_range->row1 = op->range_row1;
+    out_range->col1 = op->range_col1;
+    out_range->is_insert = op->range_is_insert;
 }
 
 /* Payload texts live in the pool; an insert into a line gap can move
@@ -2616,19 +2621,22 @@ uint8_t *brd_doc_get_text_range(BrdDoc *doc,
                                 int r0, int c0, int r1, int c1,
                                 uint32_t *out_len)
 {
+    if (!out_len) return NULL;
     *out_len = 0;
-    if (r0 > r1 || (r0 == r1 && c0 >= c1)) return NULL;
+    if (!doc || r0 < 0 || r0 > r1 || r1 >= doc->line_count) return NULL;
+    if (r0 == r1 && c0 >= c1) return NULL;
 
-    uint32_t total = 0;
+    size_t total = 0;
     for (int r = r0; r <= r1; r++) {
         uint32_t len = brd_doc_line_len(doc, r);
         int from = (r == r0) ? c0 : 0;
         int to   = (r == r1) ? c1 : (int)len;
         if (from < 0) from = 0;
         if (to > (int)len) to = (int)len;
-        if (to > from) total += (uint32_t)(to - from);
+        if (to > from) total += (size_t)(to - from);
         if (r < r1) total += eol_units((BrdEol)brd_doc_line(doc, r)->eol);
     }
+    if (total > UINT32_MAX) return NULL;
 
     uint8_t *buf = (uint8_t *)brd_malloc(total ? total : 1);
     if (!buf) {
@@ -2636,7 +2644,7 @@ uint8_t *brd_doc_get_text_range(BrdDoc *doc,
         return NULL;
     }
 
-    uint32_t pos = 0;
+    size_t pos = 0;
     for (int r = r0; r <= r1; r++) {
         BrdLineBytes lb = brd_doc_line_bytes(doc, r);
         int from = (r == r0) ? c0 : 0;
@@ -2644,8 +2652,8 @@ uint8_t *brd_doc_get_text_range(BrdDoc *doc,
         if (from < 0) from = 0;
         if (to > (int)lb.len) to = (int)lb.len;
         if (lb.ptr && to > from) {
-            memcpy(buf + pos, lb.ptr + from, (uint32_t)(to - from));
-            pos += (uint32_t)(to - from);
+            memcpy(buf + pos, lb.ptr + from, (size_t)(to - from));
+            pos += (size_t)(to - from);
         }
         if (r < r1) {
             BrdEol e = (BrdEol)brd_doc_line(doc, r)->eol;
@@ -2653,6 +2661,6 @@ uint8_t *brd_doc_get_text_range(BrdDoc *doc,
             if (e == BRD_EOL_LF || e == BRD_EOL_CRLF) buf[pos++] = '\n';
         }
     }
-    *out_len = pos;
+    *out_len = (uint32_t)pos;
     return buf;
 }

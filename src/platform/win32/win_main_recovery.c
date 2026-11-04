@@ -95,17 +95,25 @@ bool recovery_install(const WCHAR *claim, bool use_placement,
 {
     RecoveryInfo info;
     BrdFile *file = NULL;
-    BrdDoc *doc = win_recovery_load_ex(claim, g_pool, &info, &file,
+    FloPool *load_pool = win_pool_create();
+    if (!load_pool) {
+        win_log(WIN_LOG_ERROR, "recovery: pool create failed: %ls", claim);
+        win_toast_show(L"A recovered document could not be restored.");
+        return false;
+    }
+    BrdDoc *doc = win_recovery_load_ex(claim, load_pool, &info, &file,
                                        out_status);
     if (!doc) {
         win_log(WIN_LOG_ERROR, "recovery: load failed: %ls", claim);
         win_toast_show(L"A recovered document could not be restored.");
+        flo_pool_destroy(load_pool);
         return false;
     }
 
     brd_grid_recompute_max_cells(doc);
     recovery_forget();
     win_session_install_recovery(&g_session, file, doc, &info);
+    win_pool_replace(load_pool);
     flo_squeeze(g_pool);
     panes_set_doc(g_session.doc);
 
@@ -144,12 +152,21 @@ void recovery_quarantine_claim(const WCHAR *claim,
                                       WinRecoveryLoadStatus status)
 {
     WCHAR file[MAX_PATH];
+    if (status == WIN_RECOVERY_LOAD_NO_POOL) {
+        /* The pool was too small for this attempt, not the snapshot
+         * invalid: return it to the scan namespace instead of hiding it
+         * as .oversize. A later launch (or a closed document) retries. */
+        if (win_recovery_unclaim(claim, file))
+            win_log(WIN_LOG_WARN, "recovery: kept for retry: %ls", file);
+        else
+            win_log(WIN_LOG_WARN, "recovery: unclaim failed: %ls", claim);
+        return;
+    }
     if (!win_recovery_unclaim(claim, file)) {
         win_recovery_quarantine(claim, L"bad", NULL);
         return;
     }
-    win_recovery_quarantine(file,
-        status == WIN_RECOVERY_LOAD_NO_POOL ? L"oversize" : L"bad", NULL);
+    win_recovery_quarantine(file, L"bad", NULL);
 }
 
 void recovery_write_if_dirty(void)

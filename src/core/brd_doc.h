@@ -88,9 +88,9 @@ typedef struct {
                           * is_range == true. */
     int  split_col;     /* delta_rows != 0: the split/join column. */
     bool is_range;
-    /* is_range: exact byte counts of the changed same-row span, filled
-     * only where the platform knows them. The view keeps using the
-     * delta_cols sign; these are for wrap/cells updates. */
+    /* Same-row replacement byte counts: is_range, or a same-line
+     * overwrite (both sides non-zero). The view keeps using the delta_cols
+     * sign; these are for wrap/cells updates. */
     bool range_len_known;
     uint32_t range_old_len, range_new_len;
     bool is_line_prefix;        /* rows [row, row+delta_rows] shifted at
@@ -325,10 +325,13 @@ typedef struct {
 
 /* Undo/redo ONE underlying op per call; *out_more == true means the
  * group is not finished — keep calling (same direction) and treat the
- * whole run as one user action. out_range (may be NULL) reports a
- * range-annotated group exactly once, on the completing call. out_pre /
- * out_post (may be NULL) carry the selection snapshot of the completing
- * op: undo returns the pre-edit pane state, redo the post-edit one. */
+ * whole run as one user action. out_range (may be NULL) is sticky within
+ * one group: initialize it to zero before the first call; an op without
+ * a range leaves the group's annotation intact, so the completing call
+ * (and the redo path, which pops the annotated group-start first) still
+ * carries it. out_pre / out_post (may be NULL) carry the selection
+ * snapshot of the completing op: undo returns the pre-edit pane state,
+ * redo the post-edit one. */
 bool brd_doc_undo(BrdDoc *doc, BrdEditInfo *ei, int *new_row, int *new_col,
                   bool *out_more, BrdGroupRange *out_range, BrdOpSelSnap *out_pre);
 bool brd_doc_redo(BrdDoc *doc, BrdEditInfo *ei, int *new_row, int *new_col,

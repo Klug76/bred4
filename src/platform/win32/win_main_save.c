@@ -39,15 +39,23 @@ void doc_new(void)
 
     /* create first: on failure the current document, panes and recovery
      * tracker stay untouched (they used to be freed before this call) */
-    BrdDoc *nd = brd_doc_new(g_pool);
+    FloPool *load_pool = win_pool_create();
+    if (!load_pool) {
+        win_log(WIN_LOG_ERROR, "new doc: pool create failed");
+        win_toast_show(L"Cannot create a new document: out of memory.");
+        return;
+    }
+    BrdDoc *nd = brd_doc_new(load_pool);
     if (!nd) {
         win_log(WIN_LOG_ERROR, "new doc: create failed");
         win_toast_show(L"Cannot create a new document: out of memory.");
+        flo_pool_destroy(load_pool);
         return;
     }
 
     recovery_forget();
     win_session_install_new(&g_session, nd);
+    win_pool_replace(load_pool);
     flo_squeeze(g_pool);
     panes_set_doc(g_session.doc);
     doc_ui_refresh();

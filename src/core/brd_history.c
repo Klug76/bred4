@@ -140,7 +140,8 @@ void brd_history_push(FloPool     *pool,
     /* ── attempt coalescing ── */
     if (h->pos > 0 && text_len > 0 && h->last_col_end >= 0) {
         BrdUndoOp *prev = &h->ops[h->pos - 1];
-        if (!prev->sealed && prev->row == row && prev->type == type) {
+        if (!prev->sealed && prev->row == row && prev->type == type
+            && prev->text_len > 0 && prev->text_handle) {
 
             bool merge = false;
             if (type == BRD_OP_INSERT && col == h->last_col_end)

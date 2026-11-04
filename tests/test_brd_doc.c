@@ -1025,7 +1025,7 @@ UTEST_F(DocFixture, MultiLineSelectionDeleteReportsRangeOnUndoAndRedo)
     ASSERT_TRUE(line_eq(utest_fixture->doc, 0, "helrld"));
 
     bool more;
-    BrdGroupRange range;
+    BrdGroupRange range = {0};
     bool saw_range = false;
     BrdGroupRange seen = {0};
     do {
@@ -1034,6 +1034,7 @@ UTEST_F(DocFixture, MultiLineSelectionDeleteReportsRangeOnUndoAndRedo)
     } while (more);
 
     ASSERT_TRUE(saw_range);
+    ASSERT_TRUE(range.has_range);
     ASSERT_EQ(0, seen.row0); ASSERT_EQ(3, seen.col0);
     ASSERT_EQ(2, seen.row1); ASSERT_EQ(2, seen.col1);
     ASSERT_FALSE(seen.is_insert);
@@ -1041,12 +1042,14 @@ UTEST_F(DocFixture, MultiLineSelectionDeleteReportsRangeOnUndoAndRedo)
 
     saw_range = false;
     memset(&seen, 0, sizeof seen);
+    memset(&range, 0, sizeof range);
     do {
         ASSERT_TRUE(brd_doc_redo(utest_fixture->doc, &ei, &nr, &nc, &more, &range, NULL));
         if (range.has_range) { saw_range = true; seen = range; }
     } while (more);
 
     ASSERT_TRUE(saw_range);
+    ASSERT_TRUE(range.has_range);
     ASSERT_EQ(0, seen.row0); ASSERT_EQ(3, seen.col0);
     ASSERT_EQ(2, seen.row1); ASSERT_EQ(2, seen.col1);
     ASSERT_TRUE(line_eq(utest_fixture->doc, 0, "helrld"));

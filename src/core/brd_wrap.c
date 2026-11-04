@@ -54,6 +54,7 @@ struct BrdWrap {
     uint32_t  *fw_cnt;    /* 1-based Fenwick over block line counts */
     uint64_t   total;
     uint32_t   width;
+    uint32_t   content_version;  /* doc version the breaks were synced at */
     int        line_count;
     int        scan_row;
     WrapPoint *scratch;
@@ -581,6 +582,7 @@ BrdWrap *brd_wrap_create(void)
         return NULL;
     }
     w->width = 1;
+    w->content_version = UINT32_MAX;
     return w;
 }
 
@@ -609,16 +611,27 @@ bool brd_wrap_reset(BrdWrap *w, int line_count)
     }
     w->nblocks = 0;
     w->scan_row = 0;
-    w->line_count = line_count > 0 ? line_count : 0;
-    w->total = (uint64_t)w->line_count;
-    if (w->line_count == 0) {
+    int lc = line_count > 0 ? line_count : 0;
+    if (lc == 0) {
+        w->line_count = 0;
+        w->total      = 0;
         fw_rebuild(w);
         return true;
     }
 
-    uint32_t need = ((uint32_t)w->line_count + WRAP_BLOCK_LINES - 1)
+    uint32_t need = ((uint32_t)lc + WRAP_BLOCK_LINES - 1)
                     / WRAP_BLOCK_LINES;
-    if (!blocks_reserve(w, need)) return false;
+    if (!blocks_reserve(w, need)) {
+        /* Leave an empty but self-consistent layout: line_count > 0
+         * with nblocks == 0 made block_of_line/visual_to_row read
+         * blocks[-1]. */
+        w->line_count = 0;
+        w->total      = 0;
+        fw_rebuild(w);
+        return false;
+    }
+    w->line_count = lc;
+    w->total      = (uint64_t)lc;
     for (uint32_t b = 0; b < need; b++) {
         if (!block_init(w, b)) {
             for (uint32_t i = 0; i < b; i++) {
@@ -627,10 +640,11 @@ bool brd_wrap_reset(BrdWrap *w, int line_count)
             }
             w->nblocks    = 0;
             w->line_count = 0;
+            w->total      = 0;
             fw_rebuild(w);
             return false;
         }
-        uint32_t lines = (uint32_t)w->line_count - b * WRAP_BLOCK_LINES;
+        uint32_t lines = (uint32_t)lc - b * WRAP_BLOCK_LINES;
         if (lines > WRAP_BLOCK_LINES) lines = WRAP_BLOCK_LINES;
         w->blocks[b].count = lines;
         w->blocks[b].sum   = lines;
@@ -669,6 +683,16 @@ bool brd_wrap_set_width(BrdWrap *w, int line_count, uint32_t width_cells)
 uint32_t brd_wrap_width(const BrdWrap *w)      { return w ? w->width : 0; }
 uint64_t brd_wrap_total_rows(const BrdWrap *w) { return w ? w->total : 0; }
 int      brd_wrap_line_count(const BrdWrap *w) { return w ? w->line_count : 0; }
+
+uint32_t brd_wrap_content_version(const BrdWrap *w)
+{
+    return w ? w->content_version : UINT32_MAX;
+}
+
+void brd_wrap_note_version(BrdWrap *w, uint32_t version)
+{
+    if (w) w->content_version = version;
+}
 
 uint32_t brd_wrap_line_rows(const BrdWrap *w, int line)
 {
@@ -1469,6 +1493,13 @@ bool brd_wrap_scan_step(BrdWrap *w, BrdDoc *doc, uint32_t lines_cap,
             int r = w->scan_row;
             while (r < w->line_count && !line_is_estimate(w, r)) r++;
             if (r >= w->line_count) {
+                /* Estimates created before scan_row (an invalidated line
+                 * above the cursor) are still there: make one pass from
+                 * the start before declaring the layout idle. */
+                if (w->scan_row != 0) {
+                    w->scan_row = 0;
+                    continue;
+                }
                 w->scan_row = 0;
                 if (done) *done = true;
                 return true;

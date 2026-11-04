@@ -33,6 +33,24 @@ bool       g_has_pending_view;
 WINDOWPLACEMENT g_pending_placement;
 bool       g_has_pending_placement;
 
+/* A document load builds its BrdDoc in a private pool, so the outgoing
+ * document keeps its storage until the new one is known to be valid. */
+FloPool *win_pool_create(void)
+{
+    FloPool *p = flo_pool_create(512, win_vmem_ops());
+    if (!p) win_log(WIN_LOG_ERROR, "pool: create failed");
+    return p;
+}
+
+/* Call only after win_session_install_* closed the old document: a live
+ * block in the old pool would make flo_pool_destroy report a leak. */
+void win_pool_replace(FloPool *new_pool)
+{
+    FloPool *old = g_pool;
+    g_pool = new_pool;
+    if (old && old != new_pool) flo_pool_destroy(old);
+}
+
 void panes_set_doc(BrdDoc *doc)
 {
     for (int i = 0; i < 2; i++)
@@ -98,7 +116,8 @@ const WCHAR *file_name_only(const WCHAR *path)
 {
     const WCHAR *slash = wcsrchr(path, L'\\');
     const WCHAR *slash2 = wcsrchr(path, L'/');
-    if (slash2 > slash) slash = slash2;
+    if (!slash) slash = slash2;
+    else if (slash2 && slash2 > slash) slash = slash2;
     return slash ? slash + 1 : path;
 }
 
@@ -110,7 +129,8 @@ static void dir_name_only(const WCHAR *path, WCHAR out[MAX_PATH])
     out[MAX_PATH - 1] = 0;
     WCHAR *slash = wcsrchr(out, L'\\');
     WCHAR *slash2 = wcsrchr(out, L'/');
-    if (slash2 > slash) slash = slash2;
+    if (!slash) slash = slash2;
+    else if (slash2 && slash2 > slash) slash = slash2;
     if (slash) *slash = 0;
     size_t n = wcslen(out);
     if (n == 2 && out[1] == L':') {
@@ -239,21 +259,37 @@ static bool doc_load_enc_err(const WCHAR *path, int enc, DWORD *out_err)
     BrdFile *file = auto_enc
         ? brd_file_from_mem_enc(buf, len, (BrdEncoding)enc)
         : brd_file_from_mem_force(buf, len, (BrdEncoding)enc);
-    if (!file) return false;
-    BrdDoc *doc = brd_doc_from_file(file, g_pool);
+    if (!file) {
+        win_log(WIN_LOG_ERROR, "open: decode failed: %ls", path);
+        win_toast_show_path(L"Cannot open file: ", path);
+        return false;
+    }
+
+    /* The new document gets its own pool: the old document must stay
+     * intact if the file turns out to be unloadable. The old pool is
+     * destroyed only after win_session_install_file closed it. */
+    FloPool *load_pool = win_pool_create();
+    if (!load_pool) {
+        win_log(WIN_LOG_ERROR, "open: load pool create failed: %ls", path);
+        win_toast_show(L"Cannot open file: out of memory.");
+        brd_file_close(file);
+        return false;
+    }
+    BrdDoc *doc = brd_doc_from_file(file, load_pool);
     if (!doc) {
         size_t need = brd_doc_line_array_bytes(file->line_count);
-        if (need > flo_avail(g_pool)) {
+        if (need > flo_avail(load_pool)) {
             win_log(WIN_LOG_ERROR,
                     "open: line index does not fit the pool: %d lines, "
                     "need %Iu B, avail %Iu B: %ls",
-                    file->line_count, need, flo_avail(g_pool), path);
+                    file->line_count, need, flo_avail(load_pool), path);
             win_toast_show(L"File is too large to open: not enough memory "
                            L"for its line index.");
         } else {
             win_log(WIN_LOG_ERROR, "open: document create failed: %ls", path);
             win_toast_show_path(L"Cannot open file: ", path);
         }
+        flo_pool_destroy(load_pool);
         brd_file_close(file);
         return false;
     }
@@ -274,7 +310,8 @@ static bool doc_load_enc_err(const WCHAR *path, int enc, DWORD *out_err)
     win_session_install_file(&g_session, file, doc, path, file->encoding,
                              file->bom_len != 0,
                              enc_auto ? BRD_MRU_ENC_AUTO : enc);
-    flo_squeeze(g_pool);   /* old doc's RAM back; the new doc already lives in the pool */
+    win_pool_replace(load_pool);
+    flo_squeeze(g_pool);   /* compact the adopted document's own pool */
     panes_set_doc(g_session.doc);
     doc_ui_refresh();
     if (file->odd_tail)
@@ -328,7 +365,10 @@ bool doc_open_with_recovery(const WCHAR *path, int enc,
         }
         if (rc != DLG_BTN_RESTORE) {
             if (doc_load_enc_err(path, enc, out_err)) {
-                win_recovery_delete(claim);
+                if (!win_recovery_delete(claim))
+                    win_log(WIN_LOG_WARN,
+                            "recovery: delete failed after disk open: %ls",
+                            claim);
                 return true;
             }
             WCHAR back[MAX_PATH];

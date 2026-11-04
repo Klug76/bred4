@@ -304,6 +304,10 @@ static bool matcher_init(BrdMatcher *m, const BrdFindQuery *q, uint8_t **store)
         if (!cps) {
             brd_oom_report("malloc", "brd_search.pattern_cp",
                            (size_t)count * sizeof(uint32_t), NULL);
+            free(pat);
+            *store = NULL;
+            m->pat = NULL;
+            m->pat_len = 0;
             return false;
         }
         uint32_t i = 0;
