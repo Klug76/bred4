@@ -1,7 +1,55 @@
-#include "win_main_internal.h"
 #include "win_find.h"
+#include "win_edit.h"
+#include "win_log.h"
+#include "win_toast.h"
+#include "win_mru.h"
+#include "core/brd_search.h"
 #include <uxtheme.h>
 #include <vssym32.h>
+#include <wchar.h>
+
+static WinFindServices g_find_services;
+
+void win_find_set_services(const WinFindServices *services)
+{
+    g_find_services = services ? *services : (WinFindServices){ 0 };
+}
+
+static HWND find_pane(int index)
+{
+    return g_find_services.pane ? g_find_services.pane(index) : NULL;
+}
+
+static UINT svc_dpi(void)
+{
+    return g_find_services.dpi ? g_find_services.dpi() : 96;
+}
+
+static HINSTANCE svc_instance(void)
+{
+    return g_find_services.instance ? g_find_services.instance() : NULL;
+}
+
+static BrdMru *svc_mru(void)
+{
+    return g_find_services.mru ? g_find_services.mru() : NULL;
+}
+
+static void svc_mru_ensure(void)
+{
+    if (g_find_services.mru_ensure_loaded)
+        g_find_services.mru_ensure_loaded();
+}
+
+static int svc_dialog(PCWSTR icon, const WCHAR *instruction,
+                      const WCHAR *content, const TASKDIALOG_BUTTON *btns,
+                      UINT n, int default_id, int cancel_id)
+{
+    return g_find_services.dialog_buttons
+        ? g_find_services.dialog_buttons(icon, instruction, content, btns, n,
+                                         default_id, cancel_id)
+        : 0;
+}
 
 /*
  * win_find.c — find/replace widget: an OWNED POPUP laid over the
@@ -244,9 +292,11 @@ static void prefs_load(void)
 {
     if (F.prefs_loaded) return;
     F.prefs_loaded = true;
-    mru_ensure_loaded();
+    svc_mru_ensure();
+    BrdMru *mru = svc_mru();
+    if (!mru) return;
 
-    const BrdFindPrefs *p = &g_mru.find;
+    const BrdFindPrefs *p = &mru->find;
     F.flags = p->flags & (BRD_FIND_MATCH_CASE | BRD_FIND_WHOLE_WORD);
     F.wrap = (p->flags & BRD_FIND_PREF_WRAP) != 0;
     hist_from_prefs(p->find, p->find_count, F.find_hist,
@@ -270,16 +320,18 @@ static void prefs_load(void)
 static void prefs_save(void)
 {
     if (!F.prefs_loaded) return;
-    mru_ensure_loaded();
+    svc_mru_ensure();
+    BrdMru *mru = svc_mru();
+    if (!mru) return;
 
     uint32_t flags = F.flags & (BRD_FIND_MATCH_CASE | BRD_FIND_WHOLE_WORD);
     if (F.wrap) flags |= BRD_FIND_PREF_WRAP;
-    g_mru.find.flags = flags;
+    mru->find.flags = flags;
     hist_to_prefs(F.find_hist, F.find_hist_count,
-                  g_mru.find.find, &g_mru.find.find_count);
+                  mru->find.find, &mru->find.find_count);
     hist_to_prefs(F.rep_hist, F.rep_hist_count,
-                  g_mru.find.replace, &g_mru.find.replace_count);
-    win_mru_save(&g_mru);
+                  mru->find.replace, &mru->find.replace_count);
+    win_mru_save(mru);
 }
 
 /* ── search actions ──────────────────────────────────────────────────── */
@@ -367,7 +419,7 @@ static void do_replace_all(void)
         { 1, L"Replace" },
         { 2, L"Cancel" },
     };
-    if (dlg_buttons(NULL, L"Replace All", content, btns, 2, 1, 2) != 1)
+    if (svc_dialog(NULL, L"Replace All", content, btns, 2, 1, 2) != 1)
         return;
 
     int32_t replaced = 0;
@@ -493,14 +545,14 @@ static void widget_rect_client(const RECT *client, int w, int h,
 static void widget_relayout(void)
 {
     if (!F.self || !F.parent) return;
-    F.dpi = g_dpi ? g_dpi : 96;
+    F.dpi = svc_dpi();
 
     int w, h;
     widget_size(&w, &h);
 
     /* the widget must not cover the scroll bars (they are non-client), so
      * the corner is computed in CLIENT coordinates and moved to the screen */
-    HWND anchor = F.pane ? F.pane : g_panes[0];
+    HWND anchor = F.pane ? F.pane : find_pane(0);
     RECT client;
     GetClientRect(anchor, &client);
     int cx, cy;
@@ -759,7 +811,7 @@ static HWND make_control(const WCHAR *cls, const WCHAR *text, DWORD style,
 {
     HWND h = CreateWindowExW(0, cls, text,
                              WS_CHILD | style, 0, 0, 10, 10,
-                             F.self, (HMENU)(INT_PTR)id, g_inst, NULL);
+                             F.self, (HMENU)(INT_PTR)id, svc_instance(), NULL);
     if (h && F.font) SendMessageW(h, WM_SETFONT, (WPARAM)F.font, TRUE);
     return h;
 }
@@ -871,7 +923,7 @@ bool win_find_init(HWND parent, HINSTANCE inst)
     add_tool(F.btn_expand, L"Show Replace");
     add_tool(F.btn_close, L"Close (Esc)");
 
-    F.dpi = g_dpi ? g_dpi : 96;
+    F.dpi = svc_dpi();
     F.inited = true;
     return true;
 }
@@ -947,7 +999,7 @@ void win_find_open(HWND pane, bool with_replace)
     F.with_replace = with_replace;
     if (F.with_replace != was_replace)
         InvalidateRect(F.btn_expand, NULL, FALSE);
-    F.dpi = g_dpi ? g_dpi : 96;
+    F.dpi = svc_dpi();
     find_apply_alpha(255);
     widget_relayout();
     find_avoid_occlusion();
@@ -955,7 +1007,7 @@ void win_find_open(HWND pane, bool with_replace)
     SendMessageW(F.combo_find, CB_SETEDITSEL, 0, MAKELPARAM(0, -1));
     win_log(WIN_LOG_INFO, "find: widget open (replace %d, pane %d)",
             F.with_replace ? 1 : 0,
-            (int)(F.pane == g_panes[1]));
+            (int)(F.pane == find_pane(1)));
 }
 
 void win_find_close(void)
@@ -963,8 +1015,8 @@ void win_find_close(void)
     if (!F.inited || !F.open) return;
     F.open = false;
     ShowWindow(F.self, SW_HIDE);
-    win_edit_set_find_open(g_panes[0], false);
-    win_edit_set_find_open(g_panes[1], false);
+    win_edit_set_find_open(find_pane(0), false);
+    win_edit_set_find_open(find_pane(1), false);
     if (F.pane) SetFocus(F.pane);
     prefs_save();
     win_log(WIN_LOG_INFO, "find: widget closed");

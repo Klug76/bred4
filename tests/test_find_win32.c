@@ -36,6 +36,15 @@ static void crt_reports_to_stderr(void)
 /* ── the frame-owned globals the widget module links against ─────────── */
 
 HWND g_panes[2];
+
+static HWND test_pane_source(int index)
+{
+    return (index >= 0 && index < 2) ? g_panes[index] : NULL;
+}
+
+static UINT test_dpi_source(void) { return g_dpi; }
+static HINSTANCE test_instance_source(void) { return g_inst; }
+static BrdMru *test_mru_source(void) { return &g_mru; }
 HWND g_main;
 HWND g_active_pane;
 HINSTANCE g_inst;
@@ -130,6 +139,14 @@ static bool env_ensure(void)
     g_panes[0] = g_edit;
     g_panes[1] = g_edit2;
     g_active_pane = g_edit;
+    win_find_set_services(&(WinFindServices){
+        .pane              = test_pane_source,
+        .dpi               = test_dpi_source,
+        .instance          = test_instance_source,
+        .mru               = test_mru_source,
+        .mru_ensure_loaded = mru_ensure_loaded,
+        .dialog_buttons    = dlg_buttons,
+    });
 
     win_edit_set_headless(g_edit, true);
     win_edit_set_headless(g_edit2, true);

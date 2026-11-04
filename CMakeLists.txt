@@ -51,6 +51,8 @@ set(BRED4_CORE_SOURCES
   src/core/brd_gap.c
   src/core/brd_history.c
   src/core/brd_doc.c
+  src/core/brd_doc_series.c
+  src/core/brd_doc_undo.c
   src/core/brd_save.c
   src/core/brd_snapshot.c
   src/core/brd_view.c
@@ -102,6 +104,7 @@ set(BRED4_EDIT_SOURCES
   src/platform/win32/win_edit_view.c
   src/platform/win32/win_edit_edit.c
   src/platform/win32/win_edit_clipboard.c
+  src/platform/win32/win_edit_move.c
   src/platform/win32/win_edit_input.c
   src/platform/win32/win_edit_ctl.c
 )
@@ -152,6 +155,7 @@ add_executable(bred4 WIN32
   src/platform/win32/win_main_menu.c
   src/platform/win32/win_main_mru.c
   src/platform/win32/win_main_recovery.c
+  src/platform/win32/win_main_layout.c
   src/platform/win32/win_session.c
   src/platform/win32/win_file_io.c
   src/platform/win32/win_recovery.c

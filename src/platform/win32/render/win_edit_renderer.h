@@ -1,7 +1,7 @@
 #pragma once
 #include <windows.h>
 #include "core/brd_view.h"
-#include "platform/win32/d2d_com/win_d2d_wrap.h"
+#include "platform/win32/render/win_edit_renderer_types.h"
 
 /*
  * win_edit_renderer.h — backend-agnostic renderer seam.

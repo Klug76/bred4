@@ -85,6 +85,9 @@ FloPool *win_pool_create(void);
 void     win_pool_replace(FloPool *new_pool);
 extern WinSession g_session;
 extern WCHAR **g_asset_paths;
+
+void win_main_layout(void);
+void win_main_toast_relayout(void);
 extern int g_asset_count;
 extern HACCEL g_accel;
 extern WinOptions g_opt;

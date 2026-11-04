@@ -177,20 +177,8 @@ void    brd_dw_draw_grid_text(BrdRenderTarget *rt, BrdTextLayout *layout,
 
 /* ── headless diagnostics ───────────────────────────────────────────── */
 
-/* One drawn glyph as the rewrite places it. x is window-relative px (the
- * origin_x passed to draw subtracted); valid_* is the slot the glyph
- * belongs to: its component's cell run, or the whole cluster span when
- * the cluster has no component table. y is the sub-run's own DWrite
- * baseline (draw: the layout origin it was passed; record: the layout's
- * line baseline, origin 0) — unequal y across segments means a fallback
- * font inflated that segment's line ascent and the paint anchored it to
- * the row baseline. */
-typedef struct {
-    float   x, adv;
-    float   valid_left, valid_right;
-    float   y;
-    UINT32  text_pos;
-} BrdGlyphPos;
+/* One drawn glyph as the rewrite places it. */
+#include "platform/win32/render/win_edit_renderer_types.h"
 
 #ifdef BRED4_RENDER_DIAGNOSTICS
 /* Same rewrite as brd_dw_draw_grid_text, but nothing is painted: every

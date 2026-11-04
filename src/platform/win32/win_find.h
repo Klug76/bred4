@@ -1,6 +1,8 @@
 #pragma once
 #include <windows.h>
+#include <commctrl.h>
 #include <stdbool.h>
+#include "core/brd_mru.h"
 
 /*
  * win_find.h — the VSCode-style find/replace widget (M7).
@@ -14,8 +16,22 @@
  * current match (win_edit).
  */
 
-bool win_find_init(HWND parent, HINSTANCE inst);
-void win_find_destroy(void);
+/* Frame-provided services; NULL until the host registers them. */
+typedef struct {
+    HWND (*pane)(int index);
+    UINT (*dpi)(void);
+    HINSTANCE (*instance)(void);
+    BrdMru *(*mru)(void);
+    void (*mru_ensure_loaded)(void);
+    int (*dialog_buttons)(PCWSTR icon, const WCHAR *instruction,
+                          const WCHAR *content,
+                          const TASKDIALOG_BUTTON *btns, UINT n,
+                          int default_id, int cancel_id);
+} WinFindServices;
+
+void win_find_set_services(const WinFindServices *services);
+
+bool win_find_init(HWND parent, HINSTANCE inst);void win_find_destroy(void);
 
 /* Show (and focus) the widget over `pane`; with_replace reveals the
  * replace row. Reopening keeps the last search pattern, options and

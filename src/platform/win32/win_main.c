@@ -389,78 +389,6 @@ bool doc_open_with_recovery(const WCHAR *path, int enc,
     return doc_load_enc_err(path, enc, out_err);
 }
 
-/* ── layout ─────────────────────────────────────────────────────────── */
-
-static void toast_relayout(void);
-
-static void layout_children(void)
-{
-    RECT rc;
-    GetClientRect(g_main, &rc);
-    int w = rc.right;
-    int h = rc.bottom;
-
-    SendMessageW(g_toolbar, WM_SIZE, 0, 0);
-    SendMessageW(g_status, WM_SIZE, 0, 0);
-
-    /* status parts: [Ln/Col][char at caret][encoding][EOL][diagnostics].
-     * Edges are 96-dpi base sizes scaled up; on a narrow window the
-     * weighted fallback keeps the two-codepoint cell readable. */
-    static const int base[5] = { 170, 350, 500, 570, 640 };
-    static const int pct[5]  = { 20, 28, 22, 15, 15 };   /* cumulative */
-    int edges[5];
-    for (int i = 0; i < 5; i++)
-        edges[i] = MulDiv(base[i], (int)g_dpi, 96);
-    if (w < edges[4]) {
-        int acc = 0;
-        for (int i = 0; i < 5; i++) {
-            acc += pct[i];
-            edges[i] = w * acc / 100;
-        }
-    }
-    SendMessageW(g_status, SB_SETPARTS, 5, (LPARAM)edges);
-
-    RECT rt = { 0 }, rs = { 0 };
-    GetWindowRect(g_toolbar, &rt);
-    GetWindowRect(g_status, &rs);
-    int th = rt.bottom - rt.top;
-    int sh = rs.bottom - rs.top;
-    toast_relayout();
-    if (!g_panes[0]) return;
-    if (!g_split_on) {
-        MoveWindow(g_panes[0], 0, th, w, h - th - sh, TRUE);
-        win_find_layout(g_main);
-        return;
-    }
-    /* stacked 50/50 with a thin dpi-scaled divider gap between the panes */
-    int div = MulDiv(4, (int)g_dpi, 96);
-    int half = (h - th - sh - div) / 2;
-    MoveWindow(g_panes[0], 0, th, w, half, TRUE);
-    MoveWindow(g_panes[1], 0, th + half + div, w,
-               h - th - sh - half - div, TRUE);
-    win_find_layout(g_main);
-}
-
-/* The toast is an owned popup, so it does not follow the main window
- * automatically; WM_MOVE re-anchors it. Scroll bars are non-client: the
- * strip stops short of the vertical bar and sits above the horizontal one
- * so it never hides them. */
-static void toast_relayout(void)
-{
-    if (!g_main || !g_toolbar || !g_status) return;
-    RECT rc = { 0 }, rt = { 0 }, rs = { 0 };
-    GetClientRect(g_main, &rc);
-    GetWindowRect(g_toolbar, &rt);
-    GetWindowRect(g_status, &rs);
-    int th = rt.bottom - rt.top;
-    int sh = rs.bottom - rs.top;
-    int vsb = MulDiv(GetSystemMetrics(SM_CXVSCROLL), (int)g_dpi, 96);
-    int hsb = MulDiv(GetSystemMetrics(SM_CYHSCROLL), (int)g_dpi, 96);
-    int w = rc.right - vsb;
-    if (w < MulDiv(80, (int)g_dpi, 96)) w = rc.right;
-    win_toast_layout(g_main, w, th + (rc.bottom - th - sh) - hsb);
-}
-
 /* ── main window ────────────────────────────────────────────────────── */
 
 static void statusbar_from_pane(HWND pane)
@@ -508,7 +436,7 @@ static void split_reveal_pane(void)
     /* size the sibling before the hand-over: the copy's clamp must see
      * the final stack geometry, and a later WM_SIZE cannot undo a
      * shrink done against stale (pre-layout) metrics */
-    layout_children();
+    win_main_layout();
     /* wrap before the hand-over when it is on: the copy then resolves the
      * caret's goal through the wrap layout instead of walking the grid
      * landmarks to the caret byte */
@@ -550,11 +478,11 @@ static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
 {
     switch (msg) {
     case WM_SIZE:
-        layout_children();
+        win_main_layout();
         return 0;
 
     case WM_MOVE:
-        toast_relayout();
+        win_main_toast_relayout();
         win_find_layout(g_main);
         return 0;
 
@@ -791,7 +719,7 @@ static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
             if (lower) win_edit_copy_view(g_panes[0], g_panes[1]);
             if (g_panes[1]) ShowWindow(g_panes[1], SW_HIDE);
             if (lower) SetFocus(g_panes[0]);
-            layout_children();
+            win_main_layout();
         }
         win_log(WIN_LOG_INFO, "split: %d (pane %d)",
                 (int)g_split_on, pane_index(g_active_pane));
@@ -930,6 +858,16 @@ static void app_shutdown(void)
     win_log_shutdown();
 }
 
+static HWND main_pane_source(int index)
+{
+    return (index >= 0 && index < 2) ? g_panes[index] : NULL;
+}
+
+static UINT main_dpi_source(void) { return g_dpi; }
+static HINSTANCE main_instance_source(void) { return g_inst; }
+static BrdMru *main_mru_source(void) { return &g_mru; }
+static void main_mru_ensure_source(void) { mru_ensure_loaded(); }
+
 int APIENTRY wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
 {
     (void)prev;
@@ -937,6 +875,14 @@ int APIENTRY wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
 
     win_log_init();
     win_session_init(&g_session);
+    win_find_set_services(&(WinFindServices){
+        .pane               = main_pane_source,
+        .dpi                = main_dpi_source,
+        .instance           = main_instance_source,
+        .mru                = main_mru_source,
+        .mru_ensure_loaded  = main_mru_ensure_source,
+        .dialog_buttons     = dlg_buttons,
+    });
     brd_oom_set_hook(app_oom_report);
     LARGE_INTEGER pt0;
     QueryPerformanceCounter(&pt0);

@@ -10,7 +10,7 @@ Stage A тоже сделан: `bred4_core_test`/`bred4_glyphs_test` с `FLO_DEB
 
 Ниже — следующая задача: закрыть остаточные B3/B5 и долги гейта, затем перейти к Stage C. Пункты идут в рекомендуемом порядке; B3 и B5 не блокируют друг друга.
 
-Статус 2026-11-04: пункты 1–5 закрыты; Stage C: C1/C2/C3/C4/C5 полностью, C6 — срез clipboard, docs drift из C7. Остались TU-разрезы `win_main_layout.c`/`brd_doc_series.c`/`win_edit_move.c`/`brd_doc_undo.c` и швы renderer/`win_find`. См. `docs/notes/audit_2026-11-04_merged.md`.
+Статус 2026-11-04: пункты 1–5 и Stage C закрыты полностью (C1–C7, включая TU-разрезы и швы). См. `docs/notes/audit_2026-11-04_merged.md`.
 
 ## 1. B3 — фактическая дельта частично применённых групп (P1)
 

@@ -85,3 +85,11 @@
 **Гейты.** Debug 33/33 blocking + 3/3 perf, Release 33/33 + 3/3, DebugAsan 33/33 blocking; `/WX` чисто. `bred4.exe` не запускался, SVN не трогался.
 
 **Осталось.** C6: TU-разрезы `win_main_layout.c`, `brd_doc_series.c`, `win_edit_move.c`, `brd_doc_undo.c`; C7: нейтральные renderer-seam типы и `win_find` через services.
+
+## 2026-11-04 — Stage C6/C7: TU-разрезы и швы
+
+**C6 (TU-разрезы).** `brd_doc.c` разделён на `brd_doc_series.c` (replace-all series) и `brd_doc_undo.c` (`apply_op`, undo/redo); общие примитивы (`count_escapes_in`/`escapes_*`/`cells_bump`/`touch_active_line`/`cells_after_edit`/`cells_apply_edit`/`split_line_at`/`merge_lines_at`/`delete_range_content`/`insert_range_content`/`blob_last_piece`/`fill_range_out`/`activate_line`/`cells_walk`) вынесены в `brd_doc_internal.h`. `win_edit_edit.c` разделён на `win_edit_clipboard.c` и `win_edit_move.c`; `EditTxn`, `edit_txn_*`, `range_*`, `win_edit_delete_selection/after_edit/notify_doc_changed`, `pos_suffix`, `win_edit_cmd_copy/paste`, `word_move`, `exec_move`, `exec_block_move` — в `win_edit_internal.h`. `win_main.c` разделён на `win_main_layout.c` (`win_main_layout`, `win_main_toast_relayout`).
+
+**C7 (швы).** `BrdGlyphPos` вынесен в `win_edit_renderer_types.h`; `win_edit_renderer.h` больше не включает `d2d_com/win_d2d_wrap.h` (нейтральный seam-заголовок). `win_find.c` больше не включает `win_main_internal.h`: `WinFindServices` (pane/dpi/instance/mru/mru_ensure_loaded/dialog_buttons) регистрируется в `win_main.c` и в `test_find_win32.c`.
+
+**Гейты.** Debug 33/33 blocking + 3/3 perf, Release 33/33 + 3/3, DebugAsan 33/33 blocking; `/WX` чисто. `bred4.exe` не запускался, SVN не трогался. Stage C закрыт.
