@@ -143,8 +143,37 @@ bool prof_probe_begin(LARGE_INTEGER *t0);
 void prof_probe_add(bool on, LARGE_INTEGER t0, double *ms, unsigned *n);
 
 /* Functions defined in one win_edit TU and used by another. */
-void get_geo(EditState *st, float *cw, float *lh, float *pl, float *pt, float *pr);
-float text_area_x(EditState *st, float x);
+typedef struct {
+    EditState   *st;
+    BrdDoc      *doc;
+    BrdOpSelSnap pre;
+    BrdEditInfo  del_ei;
+    BrdEditInfo  del_note;
+    int          r0, c0, r1, c1;
+    bool         had_sel;
+    bool         group_open;
+    bool         del_note_valid;
+} EditTxn;
+
+void edit_txn_begin(EditTxn *tx, EditState *st, BrdOpSelSnap pre,
+                    bool range_group, bool open_group);
+bool edit_txn_delete(EditTxn *tx);
+void edit_txn_end(EditTxn *tx);
+void edit_txn_note_delete(EditTxn *tx);
+void edit_txn_finish(EditTxn *tx, const BrdEditInfo *ins_note,
+                     int nr, int nc, bool post_sel);
+BrdEditInfo range_ei(int r0, int c0, int r1, int c1, bool is_insert);
+BrdEditInfo range_ei_len(int r0, int c0, int r1, int c1, bool is_insert,
+                         uint32_t old_len, uint32_t new_len);
+bool range_insert_bytes(const BrdEditInfo *ins_ei, uint32_t *out_len);
+bool win_edit_delete_selection(EditState *st);
+void win_edit_after_edit(EditState *st, int new_row, int new_col);
+void win_edit_notify_doc_changed(EditState *st, const BrdEditInfo *ei);
+const char *pos_suffix(EditState *st, char *buf, size_t cap);
+void win_edit_cmd_copy(EditState *st, bool cut);
+void win_edit_cmd_paste(EditState *st);
+
+void get_geo(EditState *st, float *cw, float *lh, float *pl, float *pt, float *pr);float text_area_x(EditState *st, float x);
 int32_t visible_rows(EditState *st);
 int32_t visible_cells(EditState *st);
 bool wrap_on(EditState *st);

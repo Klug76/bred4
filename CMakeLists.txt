@@ -101,6 +101,7 @@ bred4_warnings_as_errors(bred4_glyphs_test)
 set(BRED4_EDIT_SOURCES
   src/platform/win32/win_edit_view.c
   src/platform/win32/win_edit_edit.c
+  src/platform/win32/win_edit_clipboard.c
   src/platform/win32/win_edit_input.c
   src/platform/win32/win_edit_ctl.c
 )

@@ -73,3 +73,15 @@
 **Гейты.** Debug 33/33 blocking + 3/3 perf, Release 33/33 + 3/3, DebugAsan 33/33 blocking; `/WX` чисто (кроме vendored `ubench.h`). `bred4.exe` не запускался, SVN не трогался.
 
 **Осталось.** Stage C4: общий `apply_op` + property-тест; C6: TU-разрезы (`win_edit_clipboard.c`, `win_main_layout.c`, `brd_doc_series.c`, `win_edit_move.c`, `brd_doc_undo.c`); C7: renderer-seam, `win_find` через services, docs drift.
+
+## 2026-11-04 — Stage C4/C6: apply_op, clipboard TU, docs drift
+
+**C4 (apply_op).** `undo_apply`/`redo_apply` слиты в единый `apply_op(doc, op, dir)` (-1 undo, +1 redo) с `switch` по всем 9 `BrdOpType` и `default: return false`. Сохранены порядок fallible-шагов, caret_before/after, series-указатели и `line_deltas`; `brd_doc_undo`/`redo` вызывают `apply_op`. Добавлен property-тест `DocFixture.EveryOpTypeUndoRedoRoundTrips`: для каждого типа op — правка, undo к исходным байтам, redo к байтам после правки, повторный undo.
+
+**C6 (clipboard).** Блок copy/cut/paste (clip_units_of, fake clipboard, copy_selection, paste source/segments/blob, cmd_paste) вынесен из `win_edit_edit.c` в новый `win_edit_clipboard.c` (509 строк). В `win_edit_internal.h` вынесены `EditTxn` и прототипы `edit_txn_*`, `range_ei/_len`, `range_insert_bytes`, `win_edit_delete_selection/after_edit/notify_doc_changed`, `pos_suffix`, `win_edit_cmd_copy/paste`; `edit_exec` вызывает `win_edit_cmd_*`. Файл добавлен в `bred4_edit_objs`.
+
+**C7 (docs drift).** `ARCHITECTURE.md`: убран несуществующий `.vcxproj`, `BrdDeriv` больше не приписывает себе T10/lex_end, 5→9 операций, 29→33 blocking + 3 perf записи; `REQUIREMENTS.md` Т5: tab width фиксирована 4 (настройка — backlog).
+
+**Гейты.** Debug 33/33 blocking + 3/3 perf, Release 33/33 + 3/3, DebugAsan 33/33 blocking; `/WX` чисто. `bred4.exe` не запускался, SVN не трогался.
+
+**Осталось.** C6: TU-разрезы `win_main_layout.c`, `brd_doc_series.c`, `win_edit_move.c`, `brd_doc_undo.c`; C7: нейтральные renderer-seam типы и `win_find` через services.

@@ -3490,6 +3490,124 @@ UTEST_F(DocFixture, SnapColUsesCheckpoint)
     ASSERT_EQ(0u, (uint32_t)(g1.snap_clusters - g0.snap_clusters));
 }
 
+/* Every history op type must round-trip undo -> redo byte-exactly. */
+typedef bool (*OpApplyFn)(BrdDoc *doc);
+
+static bool op_insert_one(BrdDoc *doc)
+{
+    BrdEditInfo ei; int nr = 0, nc = 0;
+    return brd_doc_insert_cp(doc, 0, 1, 'X', &ei, &nr, &nc);
+}
+
+static bool op_delete_fwd_one(BrdDoc *doc)
+{
+    BrdEditInfo ei;
+    return brd_doc_delete_fwd(doc, 0, 1, 1, &ei);
+}
+
+static bool op_delete_back_one(BrdDoc *doc)
+{
+    BrdEditInfo ei; int nr = 0, nc = 0;
+    return brd_doc_backspace(doc, 0, 2, 1, &ei, &nr, &nc);
+}
+
+static bool op_enter_one(BrdDoc *doc)
+{
+    BrdEditInfo ei; int nr = 0, nc = 0;
+    return brd_doc_enter(doc, 0, 1, &ei, &nr, &nc);
+}
+
+static bool op_merge_one(BrdDoc *doc)
+{
+    BrdEditInfo ei; int nr = 0, nc = 0;
+    return brd_doc_backspace(doc, 1, 0, 1, &ei, &nr, &nc);
+}
+
+static bool op_delete_range_one(BrdDoc *doc)
+{
+    BrdEditInfo ei;
+    return brd_doc_delete_range(doc, 0, 1, 2, 2, &ei);
+}
+
+static bool op_insert_range_one(BrdDoc *doc)
+{
+    static const char *pieces[] = { "X", "YZ" };
+    uint32_t blen = 0;
+    uint8_t *blob = make_blob(pieces, 2, BRD_EOL_LF, &blen);
+    if (!blob) return false;
+    BrdEditInfo ei; int nr = 0, nc = 0;
+    bool ok = brd_doc_insert_block(doc, 0, 1, blob, blen, &ei, &nr, &nc);
+    free(blob);
+    return ok;
+}
+
+static bool op_prefix_range_one(BrdDoc *doc)
+{
+    int8_t deltas[2] = { 0, 0 };
+    BrdEditInfo ei;
+    return brd_doc_indent_range(doc, 0, 1, false, 0, 0, deltas, &ei);
+}
+
+static bool op_series_one(BrdDoc *doc)
+{
+    BrdFindMatch m = { .row = 0, .col = 1, .len = 1 };
+    BrdEditInfo ei;
+    return brd_doc_replace_matches(doc, &m, 1, (const uint8_t *)"Z", 1,
+                                   0, 0, &ei);
+}
+
+UTEST_F(DocFixture, EveryOpTypeUndoRedoRoundTrips)
+{
+    static const struct { const char *name; OpApplyFn fn; } ops[] = {
+        { "insert",       op_insert_one },
+        { "delete-fwd",   op_delete_fwd_one },
+        { "delete-back",  op_delete_back_one },
+        { "enter",        op_enter_one },
+        { "merge",        op_merge_one },
+        { "delete-range", op_delete_range_one },
+        { "insert-range", op_insert_range_one },
+        { "prefix-range", op_prefix_range_one },
+        { "series",       op_series_one },
+    };
+    static const char *base = "abc\r\ndef\r\nghi\r\n";
+
+    for (size_t i = 0; i < sizeof(ops) / sizeof(ops[0]); i++) {
+        BrdFile *file = NULL;
+        BrdDoc *doc = open_doc(utest_fixture->pool, base, &file);
+        ASSERT_TRUE(doc != NULL);
+        ASSERT_TRUE(ops[i].fn(doc));
+
+        size_t after_len = 0;
+        uint8_t *after = brd_doc_serialize(doc, &(BrdSaveOpts){
+            .encoding = BRD_ENC_UTF8,
+            .eol_override = BRD_EOL_NONE, .bom = false,
+        }, &after_len, NULL);
+        ASSERT_TRUE(after != NULL);
+
+        BrdEditInfo ei;
+        int nr = 0, nc = 0;
+        ASSERT_TRUE(brd_doc_undo(doc, &ei, &nr, &nc, NULL, NULL, NULL));
+        ASSERT_TRUE(doc_bytes_eq(doc, base));
+
+        ASSERT_TRUE(brd_doc_redo(doc, &ei, &nr, &nc, NULL, NULL, NULL));
+        BrdSaveOpts opts = { .encoding = BRD_ENC_UTF8,
+                             .eol_override = BRD_EOL_NONE, .bom = false };
+        size_t redone_len = 0;
+        uint8_t *redone = brd_doc_serialize(doc, &opts, &redone_len, NULL);
+        ASSERT_TRUE(redone != NULL);
+        ASSERT_EQ(after_len, redone_len);
+        ASSERT_TRUE(memcmp(after, redone, after_len) == 0);
+
+        ASSERT_TRUE(brd_doc_undo(doc, &ei, &nr, &nc, NULL, NULL, NULL));
+        ASSERT_TRUE(doc_bytes_eq(doc, base));
+
+        free(redone);
+        free(after);
+        brd_doc_close(doc);
+        brd_file_close(file);
+    }
+}
+
 UTEST_STATE();
 int main(int argc, const char *const argv[])
 {

@@ -20,7 +20,7 @@
 
 ```
 bred4/
-  CMakeLists.txt          # + vcxproj рядом (генерируется/поддерживается вручную)
+  CMakeLists.txt          # единственный источник сборки; .vcxproj нет
   res/app.manifest        # PerMonitorV2 + common-controls v6 (на Win7 деградирует в system DPI)
   res/tools24.bmp         # тулбар 24px, 22 иконки (наследие bred3, копия без изменений)
   res/ico1.ico            # значок приложения (наследие bred3, копия без изменений)
@@ -143,14 +143,12 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
   пер-строчный байтовый гэп (`BrdGap`, текст в пуле), дальше гэп — истина. Ленивые поля:
   `cells` (всего ячеек, шрифтонезависимо, для wrap/скролла/сохранения ширины) и `deriv`.
 - **`BrdDeriv`** — единственное место пер-строчных производных кэшей (malloc, лениво):
-  кластерная карта M2 (`{byte_off, cells}`, оконная для длинных строк), байтовые спаны
-  подсветки Т10 + `lex_end` (состояние лексера на конце строки — каскадная инвалидация:
-  правка строки i пересчитывает её спаны из состояния i−1, стоп при неизменном end-state).
-  Там же с 2026-11-02 — чекпойнт `(ck_byte, ck_cell)`: row-local граница кластера с
-  абсолютной клеткой, не привязанная к `version` карты. Его транслирует
-  `brd_grid_note_edit` (insert/delete/undo/redo), сидят `cell_of_col`/`snap_col` и
-  wrap-aware `note_cell_at`; структурные операции чекпойнт сбрасывают. Ничего
-  подобного не хранится в BrdLine.
+  кластерная карта M2 (`{byte_off, cells}`, оконная для длинных строк), landmarks и
+  чекпойнт `(ck_byte, ck_cell)`: row-local граница кластера с абсолютной клеткой, не
+  привязанная к `version` карты. Байтовые спаны подсветки Т10 и `lex_end` — запланированы,
+  в `BrdDeriv` их пока нет. Чекпойнт транслирует `brd_grid_note_edit`
+  (insert/delete/undo/redo), сидят `cell_of_col`/`snap_col` и wrap-aware `note_cell_at`;
+  структурные операции чекпойнт сбрасывают. Ничего подобного не хранится в BrdLine.
 - Массив строк: ОДИН непрерывный `BrdLine[]` в одном блоке пула (один хендл), доступ только
   через inline-аксессор `brd_doc_line(doc,i)`. Рост — с headroom
   (`reserved = size + max(64, rows/8)·sizeof(BrdLine)`): gap-аллокации ложатся за массив,
@@ -208,7 +206,7 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
 
 Перенос из прототипа (`brd_history.c/h`, 28 тестов):
 - Линейный стек без лимита (удвоение), redo-хвост отбрасывается новой правкой.
-- 5 операций: INSERT, DELETE_FWD, DELETE_BACK, ENTER(split), MERGE. ENTER/MERGE **не хранят текст** (text_len==0) — undo/redo повторяет обратный структурный примитив, безопасно в силу LIFO; MERGE хранит `merge_head_eol` — единственное невосстановимое значение.
+- 9 операций: INSERT, DELETE_FWD, DELETE_BACK, ENTER(split), MERGE, DELETE_RANGE, INSERT_RANGE, PREFIX_RANGE, REPLACE_SERIES. ENTER/MERGE **не хранят текст** (text_len==0) — undo/redo повторяет обратный структурный примитив, безопасно в силу LIFO; MERGE хранит `merge_head_eol` — единственное невосстановимое значение. `apply_op(doc, op, dir)` — единая точка применения для undo/redo.
 - Коалесцирование: INSERT вперёд (`col == last_col_end`), DELETE_FWD в той же точке, DELETE_BACK **назад** (`col + len == prev->col`, текст приписывается memmove'ом, `prev->col` сдвигается, хранится первый `caret_before`). Печать (группа из DELETE+INSERT) и многострочное удаление — явными вложенными группами (`group_start` у первой операции).
 - Range-аннотированные группы: первая операция группы несёт исходный диапазон — undo/redo порождает **одно** комбинированное уведомление вместо N (профилированная O(n²)-ловушка прототипа: Ctrl+A→Del = 92% CPU на пересчёте курсора).
 - Восстановление каретки: per-op `caret_before/after`; после range-группы — на пивоте диапазона.
@@ -326,13 +324,14 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
 ## 11. Тесты
 
 - Ядро (core) — utest.h, нативный запуск (VMemOps/posix-подобный бэкенд прототипа); бенчи отдельным бинарником (ubench.h).
-- ctest — 29 целей (2026-10-28): 19 core-бинарников (с `test_brd_wrap`), `test_render_glyphs`,
-  `test_render_win32`, `test_edit_win32`, `test_edit_matrix_win32`, `test_monkey_win32`,
-  `test_monkey_split_win32`, `test_recovery_win32`, `test_mru_win32` и статические
-  `core_pure`/`fs_policy`. `build.bat` собирает всё, но запускает только тривиальный
-  `test_core`; полный `ctest` — ручной гейт после крупных изменений (бенчи и стрессы в
-  него не входят). `gate.bat` прогоняет этот гейт в обоих конфигурациях — Debug и
-  Release; Release — поставляемая сборка, её агрегатная компиляция входит в гейт.
+- ctest — 36 записей (2026-11-04): 33 блокирующих (19 core-бинарников с `test_brd_wrap`,
+  `test_render_glyphs`, `test_render_win32`, `test_edit_win32`, `test_edit_matrix_win32`,
+  `test_monkey_win32`, `test_monkey_split_win32`, `test_recovery_win32`, `test_mru_win32`,
+  `test_find_win32`, `test_file_io_win32`, `test_session_win32` и статические
+  `core_pure`/`fs_policy`) и 3 perf-записи (`test_render_win32_perf`,
+  `test_render_win32_perf_big`, `test_edit_win32_perf`, метка `perf`). `build.bat`
+  собирает всё, но запускает только тривиальный `test_core`; `gate.bat` прогоняет
+  блокирующий набор (`ctest -LE perf`) в Debug и Release, затем non-blocking perf-прогон.
 - Рендер: numeric-кейсы (сетка, слоты, реальный шейпинг, edit-control, monkey) в ctest;
   PNG-дампы — env-gated/manual (`BRED4_PNG`, `BRED4_PNG_ASSET`, `BRED4_PNG_PT`,
   `BRED4_PNG_ROW`), в ctest не входят. В дебаг-сборке рендер пишет лог-ассерты
