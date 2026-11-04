@@ -979,4 +979,41 @@ UTEST_F(WrapFixture, wrap_snap_matches_grid)
     }
 }
 
+/* cell->byte on a stale mega line must not recount the whole line: the
+ * end clamp comes from the break list, and the row walk is bounded. */
+UTEST_F(WrapFixture, cell_col_stale_line_stays_bounded)
+{
+    BrdDoc *doc = utest_fixture->doc;
+    static char text[70001];
+    memset(text, 'a', 70000);
+    text[70000] = 0;
+    put_text(doc, 0, 0, text);
+
+    BrdWrap *w = wrap_for(doc, 125);
+    ASSERT_TRUE(w != NULL);
+    ASSERT_TRUE(brd_wrap_ensure_line(w, doc, 0));
+
+    BrdLine *line = brd_doc_line(doc, 0);
+    line->flags |= BRD_LF_CELLS_STALE;
+    line->cells = BRD_CELLS_UNKNOWN;
+
+    BrdGridWalkStats g0, g1;
+    brd_grid_debug_walk_stats(&g0);
+    uint32_t byte = 0;
+    ASSERT_TRUE(brd_wrap_cell_col(w, doc, 0, 100000u, &byte));
+    ASSERT_EQ(70000u, byte);
+    brd_grid_debug_walk_stats(&g1);
+    ASSERT_EQ(0u, (uint32_t)(g1.line_cells_clusters - g0.line_cells_clusters));
+
+    ASSERT_TRUE(brd_wrap_cell_col(w, doc, 0, 60000u, &byte));
+    ASSERT_EQ(60000u, byte);
+    uint32_t cell = 0;
+    ASSERT_TRUE(brd_wrap_byte_cell(w, doc, 0, 60000u, &cell));
+    ASSERT_EQ(60000u, cell);
+    brd_grid_debug_walk_stats(&g1);
+    ASSERT_EQ(0u, (uint32_t)(g1.line_cells_clusters - g0.line_cells_clusters));
+
+    brd_wrap_destroy(w);
+}
+
 UTEST_MAIN();

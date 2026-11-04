@@ -1243,8 +1243,10 @@ bool brd_wrap_cell_col(BrdWrap *w, BrdDoc *doc, int line, uint32_t cell,
 
     BrdLineBytes lb = brd_doc_line_bytes(doc, line);
     if (!lb.ptr) return false;
-    uint32_t cells = brd_grid_line_cells(doc, line);
-    if (cell >= cells) {
+    /* the last break point is the line end: clamping on it keeps the
+     * resolve off the whole-line cell scalar (stale on >64K lines) */
+    uint32_t last = br->count - 1;
+    if (cell >= br->pts[last].cell) {
         *out_byte = lb.len;
         return true;
     }

@@ -414,6 +414,34 @@ UTEST(Edit, CtrlYWithSelectionDeletesCoveredRows)
     ASSERT_TRUE(line_is(2, "three"));
 }
 
+UTEST(Edit, CtrlYSelectionToLastLineLeavesLastLineEmpty)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("one\r\ntwo\r\nthree\r\nfour");
+    exec(BRED4CMD_LINE_DOWN, false);
+    exec(BRED4CMD_LINE_START, false);            /* (1,0) */
+    exec(BRED4CMD_LINE_DOWN, true);              /* extend to row 2 */
+    exec(BRED4CMD_LINE_DOWN, true);              /* extend to row 3 (last) */
+    BrdView v = cur_view();
+    ASSERT_TRUE(v.has_selection);
+    ASSERT_EQ(1, v.sel_row0);
+    ASSERT_EQ(3, v.sel_row1);
+
+    exec(BRED4CMD_DELETE_LINE, false);
+    ASSERT_EQ(2, g_doc->line_count);
+    ASSERT_TRUE(line_is(0, "one"));
+    ASSERT_TRUE(line_is(1, ""));
+    v = cur_view();
+    ASSERT_EQ(1, v.caret_row);
+    ASSERT_EQ(0, v.caret_col);
+
+    exec(BRED4CMD_UNDO, false);
+    ASSERT_EQ(4, g_doc->line_count);
+    ASSERT_TRUE(line_is(1, "two"));
+    ASSERT_TRUE(line_is(2, "three"));
+    ASSERT_TRUE(line_is(3, "four"));
+}
+
 UTEST(Edit, StickyGoalCellSurvivesUpDown)
 {
     ASSERT_TRUE(env_ensure());

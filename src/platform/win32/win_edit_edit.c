@@ -553,7 +553,10 @@ static void delete_line(EditState *st)
         int len = (int)brd_doc_line_len(doc, r);
         if (len > 0) ok = brd_doc_delete_fwd(doc, r, 0, len, &ei);
     }
-    for (int i = 0; i < clears && ok; i++)
+    /* A selection ending at the last document line has one EOL less to
+     * remove: its last row is only cleared. */
+    int merges = has_tail ? clears : clears - 1;
+    for (int i = 0; i < merges && ok; i++)
         ok = brd_doc_delete_fwd(doc, r0, 0, 1, &ei);
     brd_doc_end_group(doc);
     if (!ok)
