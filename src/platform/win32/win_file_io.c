@@ -4,10 +4,11 @@
 #include <wchar.h>
 
 bool win_file_read_bytes(const WCHAR *path, uint8_t **out, size_t *out_len,
-                         DWORD *out_err)
+                         WinFileStat *out_stat, DWORD *out_err)
 {
     *out = NULL;
     *out_len = 0;
+    if (out_stat) *out_stat = (WinFileStat){ false, 0, { 0, 0 } };
     if (out_err) *out_err = 0;
 
     HANDLE f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL,
@@ -43,6 +44,14 @@ bool win_file_read_bytes(const WCHAR *path, uint8_t **out, size_t *out_len,
         SetLastError(ERROR_READ_FAULT);
     }
     if (!ok && out_err) *out_err = GetLastError();
+    if (out_stat) {
+        BY_HANDLE_FILE_INFORMATION fi;
+        if (GetFileInformationByHandle(f, &fi)) {
+            out_stat->exists = true;
+            out_stat->size   = (size_t)sz.QuadPart;
+            out_stat->mtime  = fi.ftLastWriteTime;
+        }
+    }
     CloseHandle(f);
     if (!ok) {
         free(buf);
@@ -254,6 +263,25 @@ bool win_file_stat_equal(const WinFileStat *a, const WinFileStat *b)
     return a->exists == b->exists && a->size == b->size
         && a->mtime.dwLowDateTime == b->mtime.dwLowDateTime
         && a->mtime.dwHighDateTime == b->mtime.dwHighDateTime;
+}
+
+bool win_path_is_absolute_lexical(const WCHAR *path)
+{
+    if (!path || !path[0]) return false;
+
+    if (path[0] == L'\\' && path[1] == L'\\') {
+        if (path[2] == L'.' || path[2] == L'?') return false;
+        const WCHAR *srv = path + 2;
+        if (!*srv) return false;
+        const WCHAR *share = wcschr(srv, L'\\');
+        if (!share || share == srv) return false;
+        return share[1] != 0 && share[1] != L'\\';
+    }
+
+    WCHAR c = path[0];
+    bool letter = (c >= L'A' && c <= L'Z') || (c >= L'a' && c <= L'z');
+    return letter && path[1] == L':'
+        && (path[2] == L'\\' || path[2] == L'/');
 }
 
 bool win_path_lexical(const WCHAR *path, WCHAR out[MAX_PATH])

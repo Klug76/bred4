@@ -124,6 +124,9 @@ static float origin_x(const BrdView *view)
 static uint8_t *read_file(const char *name, size_t *out_len)
 {
     static const char *tries[] = {
+#ifdef BRED4_TEST_ASSETS_DIR
+        BRED4_TEST_ASSETS_DIR "/",
+#endif
         "assets/", "../assets/", "../../assets/", "../../../assets/"
     };
     for (size_t i = 0; i < sizeof(tries) / sizeof(tries[0]); i++) {

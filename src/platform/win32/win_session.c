@@ -70,7 +70,7 @@ void win_session_install_new(WinSession *s, BrdDoc *doc)
 
 void win_session_install_file(WinSession *s, BrdFile *file, BrdDoc *doc,
                               const WCHAR *path, BrdEncoding enc, bool bom,
-                              int32_t mru_encoding)
+                              int32_t mru_encoding, const WinFileStat *disk)
 {
     /* doc_reload passes s->meta.path itself: copy before the meta reset */
     WCHAR path_copy[MAX_PATH] = L"";
@@ -87,7 +87,7 @@ void win_session_install_file(WinSession *s, BrdFile *file, BrdDoc *doc,
     s->meta.bom = bom;
     s->meta.eol_policy = BRD_EOL_NONE;
     s->meta.mru_encoding = mru_encoding;
-    s->meta.disk = win_file_stat(s->meta.path);
+    s->meta.disk = disk ? *disk : win_file_stat(s->meta.path);
 }
 
 void win_session_install_recovery(WinSession *s, BrdFile *file, BrdDoc *doc,
@@ -97,10 +97,16 @@ void win_session_install_recovery(WinSession *s, BrdFile *file, BrdDoc *doc,
     s->file = file;
     s->doc = doc;
     memset(&s->meta, 0, sizeof(s->meta));
-    wcsncpy(s->meta.path, info->path, MAX_PATH - 1);
-    s->meta.path[MAX_PATH - 1] = 0;
-    wcsncpy(s->meta.canon, info->path, MAX_PATH - 1);
-    s->meta.canon[MAX_PATH - 1] = 0;
+    if (info->path[0]) {
+        WCHAR norm[MAX_PATH];
+        if (win_path_is_absolute_lexical(info->path)
+            && win_path_lexical(info->path, norm)) {
+            wcsncpy(s->meta.path, norm, MAX_PATH - 1);
+            s->meta.path[MAX_PATH - 1] = 0;
+            wcsncpy(s->meta.canon, norm, MAX_PATH - 1);
+            s->meta.canon[MAX_PATH - 1] = 0;
+        }
+    }
     s->meta.encoding = info->save_encoding;
     s->meta.mru_encoding = info->save_encoding;
     s->meta.bom = info->save_bom;

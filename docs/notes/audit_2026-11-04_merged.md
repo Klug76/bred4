@@ -21,7 +21,7 @@ ZCode точен в описании UI-рефакторинга и подтве
 | Replace-one передаёт net-дельту вместо old/new длин | полный | P1 | **исправлено 2026-11-04** | `range_len_known` для overwrite/replace; тест `ReplaceOneKeepsWrapBreaksExact` |
 | Row cache: probe-цепочки + потеря буферов при reserve | оба | P1 | **исправлено 2026-11-04** | tombstones для probe; освобождение буферов `!used` при reserve |
 | Неинициализированные `dim/pad`, `BrdFindOutcome` | полный | P1 | **исправлено 2026-11-04** | zero-init кластеров и outcome |
-| Baseline диска после чтения; recovery-путь/delete | полный | P1 | **частично** | проверка `win_recovery_delete` и `NO_POOL` сделана; stat с handle чтения и валидация recovery-пути — открыто |
+| Baseline диска после чтения; recovery-путь/delete | полный | P1 | **исправлено 2026-11-04** | `win_file_read_bytes` отдаёт stat с того же handle; absolute-path validation в recovery/session; delete/NO_POOL проверены |
 | Частичные уведомления групп (delete_line/undo_redo) | ZCode P2-1 | P2 | открыто | фактическая дельта из `line_count` |
 | drag_update без гейта wrap; `set_caret` от байта 0 | ZCode P2-2/P2-3 | P2 | **исправлено 2026-11-04** | гейт `drag_block` при wrap; seed от checkpoint; сброс drag/pending_high |
 | `edit_transaction()` в `win_edit_edit.c` | ZCode A2 | рефактор | открыто | ~12 мест/18 хвостов; helper после P1 |
@@ -41,13 +41,13 @@ ZCode точен в описании UI-рефакторинга и подтве
 - P2-5: утверждение «тесты закрывают flo_pool режимом 2» неверно для Release: `flo_pool.c` входит в `bred4_core`, где Release компилируется с `FLO_DEBUG_MODE=0`.
 - Вывод «критических дефектов нет» неверен: три P0 подтверждены и уже исправлены.
 
-## Статус Stage 1–2 (2026-11-04)
+## Статус Stage 1–2 и A/B (2026-11-04)
 
 - Grid: `src/core/brd_grid.c` — корректный `whole`, `map_reaches` для окна за концом строки, guard'ы `cell_to_byte`/`col_of_cell`. Тест `tests/test_brd_grid.c`.
 - Save: `src/platform/win32/win_file_io.c` — уникальный temp, `CREATE_NEW`, fallback только `ERROR_ACCESS_DENIED`. Тест `tests/test_file_io_win32.c`.
 - Load/recovery: `win_main.c`, `win_main_recovery.c`, `win_main_save.c` — новый документ в отдельном пуле `win_pool_create`, старый уничтожается после `win_session_install_*`; `NO_POOL` возвращает `.brd` в пространство имён вместо `.oversize`. Тест `tests/test_session_win32.c`.
-- P1: sticky range redo, wrap `content_version`, wrap-reset OOM rollback, точные длины replace/overwrite, `cmd_paste del_ok`, `set_caret` от checkpoint, drag/pending-состояние, row-cache tombstones/владение буферами, zero-init.
-- API/robustness: границы `get_text_range`, кламп `insert_bytes`, утечка паттерна в `brd_search`, `scan_step` done, `file_name_only` NULL, BLOCK-каретка в double, проверка `win_recovery_delete`.
+- Stage A: `bred4_core_test`/`bred4_glyphs_test` с `FLO_DEBUG_MODE=2` для всех тестов (Release ctest теперь реально проверяет verify/self-test); `BRED4_TEST_ASSETS_DIR` у render/edit-тестов; `fs_policy` смотрит `.cpp` и `ReplaceFileW`; `core_pure` ищет `winbase.h`/`intrin.h`.
+- Stage B: baseline диска с handle чтения (`InstallKeepsReadStatBaseline`); absolute-path validation recovery (`RecoveryRejectsRelativePath`, `PathAbsoluteLexical`); TIMER_SCAN arm/disarm по `scan_pending`; WM_PAINT без документа заливает фон; END-affinity учитывает `h_scroll`; cluster-счётчики сатурируются (`pathological_cell_and_u16_counts_saturate`).
 - Гейт: Debug ctest 33/33, Release ctest 33/33, DebugAsan 33/33, `/WX` чисто (кроме vendored `ubench.h`).
 
-Осталось: stat baseline с handle чтения, валидация recovery-пути, частичные уведомления групп, `max_cells_row`, переполнение cluster-счётчиков, статус отказа renderer-vtable, тестовые/CMake-улучшения и Stage 3.
+Осталось: частичные уведомления групп (`delete_line`/`undo_redo`), `max_cells_row` при структурных правках, согласование `indent_lines`/`delete_line` (сейчас намеренно разные правила и тесты это фиксируют), renderer failure status, A3 timing-метки, Stage C (рефакторинг).

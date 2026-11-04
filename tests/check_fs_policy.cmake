@@ -16,16 +16,20 @@ endif()
 set(platform_dir "${BRED4_SOURCE_DIR}/src/platform/win32")
 # The platform layer has subdirectories (render/, d2d_com/): recurse so a
 # new module cannot dodge the policy by moving down a level.
-file(GLOB_RECURSE platform_sources "${platform_dir}/*.c")
+file(GLOB_RECURSE platform_sources
+     "${platform_dir}/*.c"
+     "${platform_dir}/*.cpp")
 
 set(fs_owner_files
     win_file_io.c win_recovery.c win_mru.c win_log.c
-    win_dlg_open.c win_dlg_save.c)
+    win_dlg_open.c win_dlg_save.c
+    # PNG diagnostics render into a caller-supplied path (test-only define).
+    win_d2d_wrap.cpp)
 
 set(fs_api_calls
     "CreateFileW(" "ReadFile(" "WriteFile(" "FlushFileBuffers("
     "GetFileSizeEx(" "GetFileTime(" "SetFileTime(" "DeleteFileW("
-    "MoveFileExW(" "FindFirstFileW(" "FindNextFileW(" "FindClose("
+    "MoveFileExW(" "ReplaceFileW(" "FindFirstFileW(" "FindNextFileW(" "FindClose("
     "GetFileAttributesW(" "CreateDirectoryW(" "GetFullPathNameW("
     "GetFinalPathNameByHandleW(" "GetDriveTypeW("
     "SHGetFolderPathW(" "CreateProcessW(" "SetFilePointerEx("

@@ -65,7 +65,8 @@ uint32_t win_edit_glyphs_build(const uint8_t *text, uint32_t len,
 
         out[n].byte_off = off;
         out[n].u16_off  = cpos;
-        out[n].u16_len  = (uint16_t)(u16 - cpos);
+        uint32_t n16 = u16 - cpos;
+        out[n].u16_len  = n16 > UINT16_MAX ? UINT16_MAX : (uint16_t)n16;
         out[n].kind     = c.kind;
         out[n].dim      = dim ? 1 : 0;
         out[n].comp_count = c.comp_count;

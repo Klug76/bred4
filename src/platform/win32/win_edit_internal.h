@@ -97,6 +97,7 @@ typedef struct {
     int     wheel_lines_acc;
     int     wheel_cells_acc;
     bool    wrap_scan_idle;             /* no estimates left to refine     */
+    bool    scan_timer_on;              /* TIMER_SCAN armed                */
     uint32_t wrap_doc_id;               /* document the layout belongs to  */
     /* Top visual row pinned across a width reflow: v_scroll indexes rows
      * the new width invalidated, so it is recomputed from this anchor
@@ -141,6 +142,7 @@ float text_area_x(EditState *st, float x);
 int32_t visible_rows(EditState *st);
 int32_t visible_cells(EditState *st);
 bool wrap_on(EditState *st);
+void scan_timer_sync(EditState *st);
 bool wrap_ensure_layout(EditState *st);
 void wrap_measure_viewport(EditState *st);
 uint32_t wrap_sync_layout(EditState *st);

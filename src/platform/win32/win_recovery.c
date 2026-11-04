@@ -290,6 +290,16 @@ static bool read_header_handle(HANDLE h, RecoveryInfo *info,
     memset(info, 0, sizeof(*info));
     memcpy(info->path, hdr + REC_PRE, (size_t)path_chars * sizeof(WCHAR));
     info->path[path_chars] = 0;
+    if (info->path[0]) {
+        WCHAR norm[MAX_PATH];
+        if (!win_path_is_absolute_lexical(info->path)
+            || !win_path_lexical(info->path, norm)) {
+            info->path[0] = 0;
+        } else {
+            wcsncpy(info->path, norm, MAX_PATH - 1);
+            info->path[MAX_PATH - 1] = 0;
+        }
+    }
     info->save_encoding    = (BrdEncoding)enc;
     info->save_bom         = bom != 0;
     info->eol_policy       = (BrdEol)eol;

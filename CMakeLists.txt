@@ -40,7 +40,7 @@ set(CMAKE_EXE_LINKER_FLAGS_DEBUGSTATIC "${CMAKE_EXE_LINKER_FLAGS_DEBUG}")
 
 # ── core: portable C17, no windows.h (enforced by the core_pure test) ──
 
-add_library(bred4_core STATIC
+set(BRED4_CORE_SOURCES
   src/core/flo_pool.c
   src/core/brd_oom.c
   src/core/brd_alloc.c
@@ -67,18 +67,34 @@ add_library(bred4_core STATIC
   src/core/brd_search.c
   src/core/brd_mru.c
 )
-target_include_directories(bred4_core PUBLIC src)
-bred4_warnings_as_errors(bred4_core)
-# The app's Debug build plus every Debug test run the full verify chain;
-# Release stays silent (mode 0) for clean production paths.
-target_compile_definitions(bred4_core PRIVATE
+
+add_library(bred4_core_objs OBJECT ${BRED4_CORE_SOURCES})
+target_include_directories(bred4_core_objs PUBLIC src)
+bred4_warnings_as_errors(bred4_core_objs)
+target_compile_definitions(bred4_core_objs PRIVATE
   $<$<CONFIG:Debug,DebugStatic>:FLO_DEBUG_MODE=2>)
+
+# Tests always run the full verify chain, including Release: the production
+# core stays silent there, but ctest must not lose brd_doc_verify/self-tests.
+add_library(bred4_core_test_objs OBJECT ${BRED4_CORE_SOURCES})
+target_include_directories(bred4_core_test_objs PUBLIC src)
+bred4_warnings_as_errors(bred4_core_test_objs)
+target_compile_definitions(bred4_core_test_objs PRIVATE FLO_DEBUG_MODE=2)
+
+add_library(bred4_core STATIC $<TARGET_OBJECTS:bred4_core_objs>)
+target_include_directories(bred4_core PUBLIC src)
+add_library(bred4_core_test STATIC $<TARGET_OBJECTS:bred4_core_test_objs>)
+target_include_directories(bred4_core_test PUBLIC src)
 
 # Render-side presentation policy: display glyphs, dim flags, UTF-16
 # conversion. Plain C with core headers; no Win32 or DirectWrite.
 add_library(bred4_glyphs STATIC src/platform/win32/render/win_edit_glyphs.c)
 target_link_libraries(bred4_glyphs PUBLIC bred4_core)
 bred4_warnings_as_errors(bred4_glyphs)
+
+add_library(bred4_glyphs_test STATIC src/platform/win32/render/win_edit_glyphs.c)
+target_link_libraries(bred4_glyphs_test PUBLIC bred4_core_test)
+bred4_warnings_as_errors(bred4_glyphs_test)
 
 # ── app ────────────────────────────────────────────────────────────────
 
@@ -131,7 +147,7 @@ endif()
 
 function(bred4_add_test name)
   add_executable(${name} tests/${name}.c ${VMEM_SRC})
-  target_link_libraries(${name} PRIVATE bred4_core)
+  target_link_libraries(${name} PRIVATE bred4_core_test)
   target_compile_definitions(${name} PRIVATE FLO_DEBUG_MODE=2)
   bred4_warnings_as_errors(${name})
   add_test(NAME ${name} COMMAND ${name})
@@ -174,7 +190,7 @@ add_executable(test_session_win32 tests/test_session_win32.c
   src/platform/win32/win_log.c
   ${VMEM_SRC}
 )
-target_link_libraries(test_session_win32 PRIVATE bred4_core shell32)
+target_link_libraries(test_session_win32 PRIVATE bred4_core_test shell32)
 bred4_warnings_as_errors(test_session_win32)
 target_compile_definitions(test_session_win32 PRIVATE WIN_LOG_TEST)
 add_test(NAME test_session_win32 COMMAND test_session_win32)
@@ -182,7 +198,7 @@ set_tests_properties(test_session_win32 PROPERTIES TIMEOUT 30)
 
 # Render presentation policy: glyph selection, UTF-16 output, dim flags.
 add_executable(test_render_glyphs tests/test_render_glyphs.c ${VMEM_SRC})
-target_link_libraries(test_render_glyphs PRIVATE bred4_glyphs)
+target_link_libraries(test_render_glyphs PRIVATE bred4_glyphs_test)
 target_compile_definitions(test_render_glyphs PRIVATE FLO_DEBUG_MODE=2)
 bred4_warnings_as_errors(test_render_glyphs)
 add_test(NAME test_render_glyphs COMMAND test_render_glyphs)
@@ -195,13 +211,14 @@ add_executable(test_render_win32 tests/test_render_win32.c
   src/platform/win32/win_log.c
   ${VMEM_SRC}
 )
-target_link_libraries(test_render_win32 PRIVATE bred4_core bred4_glyphs d2d1 dwrite
+target_link_libraries(test_render_win32 PRIVATE bred4_core_test bred4_glyphs_test d2d1 dwrite
                                                 windowscodecs ole32)
 bred4_warnings_as_errors(test_render_win32)
 add_test(NAME test_render_win32 COMMAND test_render_win32)
 set_tests_properties(test_render_win32 PROPERTIES TIMEOUT 120)
 target_compile_definitions(test_render_win32 PRIVATE WIN_LOG_TEST
-                                                      BRED4_RENDER_DIAGNOSTICS)
+                                                      BRED4_RENDER_DIAGNOSTICS
+                                                      BRED4_TEST_ASSETS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets")
 
 # Edit-control integration: real Bred4EditCtrl driven by SendMessage.
 add_executable(test_edit_win32 tests/test_edit_win32.c
@@ -215,11 +232,12 @@ add_executable(test_edit_win32 tests/test_edit_win32.c
   src/platform/win32/win_log.c
   ${VMEM_SRC}
 )
-target_link_libraries(test_edit_win32 PRIVATE bred4_core bred4_glyphs d2d1 dwrite)
+target_link_libraries(test_edit_win32 PRIVATE bred4_core_test bred4_glyphs_test d2d1 dwrite)
 bred4_warnings_as_errors(test_edit_win32)
 add_test(NAME test_edit_win32 COMMAND test_edit_win32)
 set_tests_properties(test_edit_win32 PROPERTIES TIMEOUT 120)
-target_compile_definitions(test_edit_win32 PRIVATE WIN_LOG_TEST WIN_TOAST_TEST)
+target_compile_definitions(test_edit_win32 PRIVATE WIN_LOG_TEST WIN_TOAST_TEST
+                                                   BRED4_TEST_ASSETS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets")
 
 # Deterministic keyboard matrix: every input over document x selection
 # shapes, undo/redo, hotkey-table equivalence and an invariant sweep.
@@ -234,7 +252,7 @@ add_executable(test_edit_matrix_win32 tests/test_edit_matrix_win32.c
   src/platform/win32/win_log.c
   ${VMEM_SRC}
 )
-target_link_libraries(test_edit_matrix_win32 PRIVATE bred4_core bred4_glyphs d2d1 dwrite)
+target_link_libraries(test_edit_matrix_win32 PRIVATE bred4_core_test bred4_glyphs_test d2d1 dwrite)
 bred4_warnings_as_errors(test_edit_matrix_win32)
 add_test(NAME test_edit_matrix_win32 COMMAND test_edit_matrix_win32)
 set_tests_properties(test_edit_matrix_win32 PROPERTIES TIMEOUT 120)
@@ -253,7 +271,7 @@ add_executable(test_monkey_win32 tests/test_monkey_win32.c
   src/platform/win32/win_log.c
   ${VMEM_SRC}
 )
-target_link_libraries(test_monkey_win32 PRIVATE bred4_core bred4_glyphs d2d1 dwrite)
+target_link_libraries(test_monkey_win32 PRIVATE bred4_core_test bred4_glyphs_test d2d1 dwrite)
 bred4_warnings_as_errors(test_monkey_win32)
 target_compile_definitions(test_monkey_win32 PRIVATE
   BRED4_TEST_ASSETS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets")
@@ -275,7 +293,7 @@ add_executable(test_monkey_split_win32 tests/test_monkey_split_win32.c
   src/platform/win32/win_log.c
   ${VMEM_SRC}
 )
-target_link_libraries(test_monkey_split_win32 PRIVATE bred4_core bred4_glyphs d2d1 dwrite)
+target_link_libraries(test_monkey_split_win32 PRIVATE bred4_core_test bred4_glyphs_test d2d1 dwrite)
 bred4_warnings_as_errors(test_monkey_split_win32)
 target_compile_definitions(test_monkey_split_win32 PRIVATE
   BRED4_TEST_ASSETS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets")
@@ -291,7 +309,7 @@ add_executable(test_recovery_win32 tests/test_recovery_win32.c
   src/platform/win32/win_log.c
   ${VMEM_SRC}
 )
-target_link_libraries(test_recovery_win32 PRIVATE bred4_core shell32)
+target_link_libraries(test_recovery_win32 PRIVATE bred4_core_test shell32)
 bred4_warnings_as_errors(test_recovery_win32)
 target_compile_definitions(test_recovery_win32 PRIVATE WIN_LOG_TEST)
 add_test(NAME test_recovery_win32 COMMAND test_recovery_win32)
@@ -305,7 +323,7 @@ add_executable(test_mru_win32 tests/test_mru_win32.c
   src/platform/win32/win_log.c
   ${VMEM_SRC}
 )
-target_link_libraries(test_mru_win32 PRIVATE bred4_core shell32)
+target_link_libraries(test_mru_win32 PRIVATE bred4_core_test shell32)
 bred4_warnings_as_errors(test_mru_win32)
 target_compile_definitions(test_mru_win32 PRIVATE WIN_LOG_TEST)
 add_test(NAME test_mru_win32 COMMAND test_mru_win32)
@@ -327,7 +345,7 @@ add_executable(test_find_win32 tests/test_find_win32.c
   src/platform/win32/win_log.c
   ${VMEM_SRC}
 )
-target_link_libraries(test_find_win32 PRIVATE bred4_core bred4_glyphs d2d1
+target_link_libraries(test_find_win32 PRIVATE bred4_core_test bred4_glyphs_test d2d1
                                                dwrite shell32 comctl32
                                                uxtheme)
 bred4_warnings_as_errors(test_find_win32)
@@ -343,7 +361,7 @@ add_executable(test_file_io_win32 tests/test_file_io_win32.c
   src/platform/win32/win_log.c
   ${VMEM_SRC}
 )
-target_link_libraries(test_file_io_win32 PRIVATE bred4_core shell32)
+target_link_libraries(test_file_io_win32 PRIVATE bred4_core_test shell32)
 bred4_warnings_as_errors(test_file_io_win32)
 target_compile_definitions(test_file_io_win32 PRIVATE WIN_LOG_TEST)
 add_test(NAME test_file_io_win32 COMMAND test_file_io_win32)

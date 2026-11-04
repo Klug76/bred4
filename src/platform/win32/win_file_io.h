@@ -17,11 +17,20 @@
  * the other names.
  */
 
+/* Stat snapshot for "file changed on disk". */
+typedef struct {
+    bool        exists;
+    size_t      size;
+    FILETIME    mtime;
+} WinFileStat;
+
 /* Reads the whole file; *out is malloc'd with 2 null-pad bytes. Returns
- * false on any error, including BRD_MAX_FILE_SIZE overflow. out_err (may
- * be NULL) receives the Win32 error that caused a failure. */
+ * false on any error, including BRD_MAX_FILE_SIZE overflow. out_stat (may
+ * be NULL) receives the stat captured from the same handle, so the
+ * baseline describes the bytes actually read. out_err (may be NULL)
+ * receives the Win32 error that caused a failure. */
 bool win_file_read_bytes(const WCHAR *path, uint8_t **out, size_t *out_len,
-                         DWORD *out_err);
+                         WinFileStat *out_stat, DWORD *out_err);
 
 /* Atomic replace of `path`. On any failure the original file is untouched
  * and the temp file is removed. Targets that cannot be replaced (hard
@@ -46,13 +55,6 @@ typedef struct {
 bool win_file_write_parts_direct(const WCHAR *path, const WinFilePart *parts,
                                  size_t count);
 
-/* Stat snapshot for "file changed on disk". */
-typedef struct {
-    bool        exists;
-    size_t      size;
-    FILETIME    mtime;
-} WinFileStat;
-
 WinFileStat win_file_stat(const WCHAR *path);
 
 /* Stat that tells a missing file apart from a failed stat: returns false
@@ -72,6 +74,11 @@ bool win_path_canonical(const WCHAR *path, WCHAR out[MAX_PATH]);
  * Purely lexical: does not open the file, so it is safe on sleeping or
  * disconnected media. Empty input yields an empty string. */
 bool win_path_lexical(const WCHAR *path, WCHAR out[MAX_PATH]);
+
+/* True for a drive-absolute (C:\dir) or UNC (\\server\share\...) path.
+ * Rejects drive-relative (C:dir), root-relative (\dir) and device paths
+ * (\\.\, \\?\). Purely lexical. */
+bool win_path_is_absolute_lexical(const WCHAR *path);
 
 /* Canonical, case-insensitive comparison. Opens BOTH paths; never call
  * it on paths that may live on sleeping or disconnected media. Hot-path

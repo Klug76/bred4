@@ -243,7 +243,8 @@ static bool doc_load_enc_err(const WCHAR *path, int enc, DWORD *out_err)
 
     uint8_t *buf = NULL;
     size_t len = 0;
-    if (!win_file_read_bytes(path, &buf, &len, out_err)) {
+    WinFileStat load_stat = { false, 0, { 0, 0 } };
+    if (!win_file_read_bytes(path, &buf, &len, &load_stat, out_err)) {
         win_log(WIN_LOG_ERROR, "open failed: %ls", path);
         win_toast_show_path(L"Cannot open file: ", path);
         return false;
@@ -309,7 +310,7 @@ static bool doc_load_enc_err(const WCHAR *path, int enc, DWORD *out_err)
     recovery_forget();
     win_session_install_file(&g_session, file, doc, path, file->encoding,
                              file->bom_len != 0,
-                             enc_auto ? BRD_MRU_ENC_AUTO : enc);
+                             enc_auto ? BRD_MRU_ENC_AUTO : enc, &load_stat);
     win_pool_replace(load_pool);
     flo_squeeze(g_pool);   /* compact the adopted document's own pool */
     panes_set_doc(g_session.doc);

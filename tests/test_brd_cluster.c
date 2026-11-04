@@ -463,4 +463,19 @@ UTEST(cluster, joins_left_predicate)
     EXPECT_FALSE(brd_cluster_cp_joins_left('a'));
 }
 
+UTEST(cluster, pathological_cell_and_u16_counts_saturate)
+{
+    uint8_t tab = '\t';
+    BrdCluster c = at(&tab, 1, 0, 70000, 0);
+    EXPECT_EQ(BRD_CLUSTER_TAB, c.kind);
+    EXPECT_EQ(UINT16_MAX, c.cells);
+
+    static uint8_t buf[1 + 300 * 2];
+    uint32_t n = put_cp(buf, 'e');
+    for (int i = 0; i < 300; i++) n += put_cp(buf + n, 0x0301);
+    c = at(buf, n, 0, 4, 0);
+    EXPECT_EQ(1u, c.cells);            /* extends do not add cells */
+    EXPECT_EQ(0u, c.comp_count);       /* u16 counter overflowed  */
+}
+
 UTEST_MAIN();

@@ -53,7 +53,7 @@ void win_session_destroy(WinSession *s);
 void win_session_install_new(WinSession *s, BrdDoc *doc);
 void win_session_install_file(WinSession *s, BrdFile *file, BrdDoc *doc,
                               const WCHAR *path, BrdEncoding enc, bool bom,
-                              int32_t mru_encoding);
+                              int32_t mru_encoding, const WinFileStat *disk);
 void win_session_install_recovery(WinSession *s, BrdFile *file, BrdDoc *doc,
                                   const RecoveryInfo *info);
 

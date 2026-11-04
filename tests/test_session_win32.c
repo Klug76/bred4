@@ -260,7 +260,7 @@ UTEST_F(SessionFixture, InstallFileFillsMeta)
         if (*p == L'\\') *p = L'/';
 
     win_session_install_file(&utest_fixture->s, file, doc, slash_path,
-                             BRD_ENC_UTF8, false, BRD_MRU_ENC_AUTO);
+                             BRD_ENC_UTF8, false, BRD_MRU_ENC_AUTO, NULL);
     ASSERT_TRUE(utest_fixture->s.doc == doc);
     ASSERT_TRUE(utest_fixture->s.file == file);
     ASSERT_TRUE(doc->file == file);
@@ -296,14 +296,14 @@ UTEST_F(SessionFixture, InstallFileAcceptsSelfPath)
     BrdDoc *doc = make_doc(utest_fixture->pool, "abc", &file);
     ASSERT_TRUE(doc != NULL && file != NULL);
     win_session_install_file(&utest_fixture->s, file, doc, path,
-                             BRD_ENC_UTF8, false, BRD_MRU_ENC_AUTO);
+                             BRD_ENC_UTF8, false, BRD_MRU_ENC_AUTO, NULL);
 
     BrdFile *file2 = NULL;
     BrdDoc *doc2 = make_doc(utest_fixture->pool, "abc", &file2);
     ASSERT_TRUE(doc2 != NULL && file2 != NULL);
     win_session_install_file(&utest_fixture->s, file2, doc2,
                              utest_fixture->s.meta.path,
-                             BRD_ENC_UTF8, false, BRD_MRU_ENC_AUTO);
+                             BRD_ENC_UTF8, false, BRD_MRU_ENC_AUTO, NULL);
     ASSERT_EQ(0, wcscmp(utest_fixture->s.meta.path, path));
     ASSERT_TRUE(utest_fixture->s.meta.canon[0] != 0);
 }
@@ -348,6 +348,22 @@ UTEST_F(SessionFixture, InstallRecoveryRoundTrip)
     ASSERT_TRUE(win_file_stat_equal(&out.disk, &info.disk));
 }
 
+UTEST_F(SessionFixture, RecoveryRejectsRelativePath)
+{
+    BrdFile *file = NULL;
+    BrdDoc *doc = make_doc(utest_fixture->pool, "x", &file);
+    ASSERT_TRUE(doc != NULL && file != NULL);
+
+    RecoveryInfo info;
+    memset(&info, 0, sizeof(info));
+    wcscpy(info.path, L"rel.txt");
+    info.save_encoding = BRD_ENC_UTF8;
+    win_session_install_recovery(&utest_fixture->s, file, doc, &info);
+
+    ASSERT_EQ(0, wcscmp(utest_fixture->s.meta.path, L""));
+    ASSERT_EQ(0, wcscmp(utest_fixture->s.meta.canon, L""));
+}
+
 UTEST_F(SessionFixture, NoNameRecoveryRoundTrip)
 {
     BrdDoc *doc = brd_doc_new(utest_fixture->pool);
@@ -381,7 +397,7 @@ UTEST_F(SessionFixture, InstallReplacesAndDestroyFrees)
     BrdDoc *doc = make_doc(utest_fixture->pool, "old", &file);
     ASSERT_TRUE(doc != NULL && file != NULL);
     win_session_install_file(&utest_fixture->s, file, doc, path,
-                             BRD_ENC_UTF8, false, BRD_MRU_ENC_AUTO);
+                             BRD_ENC_UTF8, false, BRD_MRU_ENC_AUTO, NULL);
 
     BrdDoc *nd = brd_doc_new(utest_fixture->pool);
     ASSERT_TRUE(nd != NULL);
@@ -416,7 +432,7 @@ UTEST_F(SessionFixture, InstallFromSeparatePoolFreesOld)
     BrdDoc *d1 = make_doc(utest_fixture->pool, "old", &f1);
     ASSERT_TRUE(d1 != NULL && f1 != NULL);
     win_session_install_file(&utest_fixture->s, f1, d1, path,
-                             BRD_ENC_UTF8, false, BRD_MRU_ENC_AUTO);
+                             BRD_ENC_UTF8, false, BRD_MRU_ENC_AUTO, NULL);
 
     FloPool *p2 = flo_pool_create(4, test_vmem_ops());
     ASSERT_TRUE(p2 != NULL);
@@ -424,7 +440,7 @@ UTEST_F(SessionFixture, InstallFromSeparatePoolFreesOld)
     BrdDoc *d2 = make_doc(p2, "new", &f2);
     ASSERT_TRUE(d2 != NULL && f2 != NULL);
     win_session_install_file(&utest_fixture->s, f2, d2, path,
-                             BRD_ENC_UTF8, false, BRD_MRU_ENC_AUTO);
+                             BRD_ENC_UTF8, false, BRD_MRU_ENC_AUTO, NULL);
 
     size_t live = 1, bytes = 1;
     flo_live_state(utest_fixture->pool, &live, &bytes);
@@ -438,6 +454,35 @@ UTEST_F(SessionFixture, InstallFromSeparatePoolFreesOld)
     ASSERT_EQ(0u, live);
     ASSERT_EQ(0u, bytes);
     flo_pool_destroy(p2);
+}
+
+/* The disk baseline must describe the bytes that were actually read, not
+ * a fresh stat taken after a concurrent writer replaced the file. */
+UTEST_F(SessionFixture, InstallKeepsReadStatBaseline)
+{
+    WCHAR path[MAX_PATH];
+    ASSERT_TRUE(path_in(utest_fixture->dir, L"baseline.txt", path));
+    ASSERT_TRUE(write_all(path, "old"));
+
+    uint8_t *buf = NULL;
+    size_t len = 0;
+    WinFileStat load = { false, 0, { 0, 0 } };
+    ASSERT_TRUE(win_file_read_bytes(path, &buf, &len, &load, NULL));
+    ASSERT_TRUE(load.exists);
+    ASSERT_EQ(3u, load.size);
+
+    ASSERT_TRUE(write_all(path, "newer"));
+    BrdFile *file = brd_file_from_mem_enc(buf, len, BRD_ENC_UTF8);
+    ASSERT_TRUE(file != NULL);
+    BrdDoc *doc = brd_doc_from_file(file, utest_fixture->pool);
+    ASSERT_TRUE(doc != NULL);
+    win_session_install_file(&utest_fixture->s, file, doc, path,
+                             BRD_ENC_UTF8, false, BRD_MRU_ENC_AUTO, &load);
+
+    WinFileStat now = win_file_stat(path);
+    ASSERT_TRUE(win_session_disk_matches(&utest_fixture->s, &load));
+    ASSERT_FALSE(win_session_disk_matches(&utest_fixture->s, &now));
+    ASSERT_EQ(3u, utest_fixture->s.meta.disk.size);
 }
 
 UTEST_STATE();

@@ -1093,6 +1093,7 @@ void wrap_note_edit(EditState *st, const BrdEditInfo *ei)
     if (wrap_on(st) && st->view.wrap_state)
         brd_wrap_note_version(st->view.wrap_state, st->view.doc->content_version);
     if (wrap_on(st) && st->wrap_anchor) wrap_anchor_reseat(st);
+    scan_timer_sync(st);
     if (prof)
         win_log(WIN_LOG_INFO, "prof: wrap_note %.1f ms",
                 win_log_prof_ms(t0));

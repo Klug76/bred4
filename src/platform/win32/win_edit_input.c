@@ -41,7 +41,8 @@ static void pixel_to_point(EditState *st, int x, int y, int *row, int *col)
         if (cc < wr.start_byte) cc = wr.start_byte;
         if (cc > wr.end_byte)   cc = wr.end_byte;
         /* a click past the row's content means "the end of this row" */
-        float local = text_area_x(st, (float)x) - pl;
+        float local = text_area_x(st, (float)x) - pl
+                    + (float)v->h_scroll * cw;
         float row_w = (float)(wr.end_cell - wr.start_cell) * cw;
         v->caret_affinity = local >= row_w - 0.5f
             ? BRD_WRAP_AFFINITY_END : BRD_WRAP_AFFINITY_START;
@@ -222,10 +223,35 @@ static void scan_prof_log(LARGE_INTEGER t0, LARGE_INTEGER f0)
             ms, (double)SCAN_BUDGET_MS);
 }
 
+static bool scan_pending(const EditState *st)
+{
+    BrdDoc *doc = st->view.doc;
+    if (!doc) return false;
+    if (doc->max_scan_active) return true;
+    return st->view.wrap && st->view.wrap_state && !st->wrap_scan_idle;
+}
+
+void scan_timer_sync(EditState *st)
+{
+    if (!st || !st->self) return;
+    if (scan_pending(st)) {
+        if (!st->scan_timer_on) {
+            if (SetTimer(st->self, TIMER_SCAN, SCAN_INTERVAL_MS, NULL))
+                st->scan_timer_on = true;
+        }
+    } else if (st->scan_timer_on) {
+        KillTimer(st->self, TIMER_SCAN);
+        st->scan_timer_on = false;
+    }
+}
+
 static void scan_step_timer(EditState *st)
 {
     BrdDoc *doc = st->view.doc;
-    if (!doc) return;
+    if (!doc) {
+        scan_timer_sync(st);
+        return;
+    }
 
     LARGE_INTEGER f0, t0;
     QueryPerformanceCounter(&t0);
@@ -251,6 +277,7 @@ static void scan_step_timer(EditState *st)
     }
 
     if (!wrap_on(st) || st->wrap_scan_idle) {
+        scan_timer_sync(st);
         scan_prof_log(t0, f0);
         return;
     }
@@ -294,6 +321,7 @@ static void scan_step_timer(EditState *st)
             InvalidateRect(st->self, NULL, FALSE);
         if (st->wrap_scan_idle) wrap_anchor_clear(st);
     }
+    scan_timer_sync(st);
     scan_prof_log(t0, f0);
 }
 
@@ -360,9 +388,7 @@ LRESULT CALLBACK edit_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_CREATE:
         st->renderer = st->vt->create(wnd, window_dpi(wnd));
         if (!st->renderer) return -1;
-        if (!SetTimer(wnd, TIMER_SCAN, SCAN_INTERVAL_MS, NULL))
-            win_log(WIN_LOG_ERROR, "scan timer: SetTimer failed (err %lu)",
-                    GetLastError());
+        /* TIMER_SCAN is armed by scan_timer_sync() when work appears. */
         return 0;
 
     case WM_DESTROY:
@@ -370,6 +396,7 @@ LRESULT CALLBACK edit_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         KillTimer(wnd, TIMER_UNDO_SEAL);
         KillTimer(wnd, TIMER_SCAN);
         KillTimer(wnd, TIMER_AUTOSCROLL);
+        st->scan_timer_on = false;
         return 0;
 
     case WM_DROPFILES:
@@ -381,6 +408,9 @@ LRESULT CALLBACK edit_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         BeginPaint(wnd, &ps);
         if (st->renderer && st->view.doc)
             st->vt->draw(st->renderer, wnd, &st->view);
+        else
+            FillRect(ps.hdc, &ps.rcPaint,
+                     (HBRUSH)GetStockObject(WHITE_BRUSH));
         EndPaint(wnd, &ps);
         return 0;
     }
@@ -404,6 +434,7 @@ LRESULT CALLBACK edit_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         if (st->has_focus && may_reveal)
             ensure_caret_visible(st);
         update_scrollbar(st);
+        scan_timer_sync(st);
         InvalidateRect(wnd, NULL, FALSE);
         return 0;
     }
@@ -726,6 +757,7 @@ LRESULT CALLBACK edit_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
             goal_of_caret(st);
             clamp_scroll(st);
             update_scrollbar(st);
+            scan_timer_sync(st);
             InvalidateRect(wnd, NULL, FALSE);
         }
         return 0;

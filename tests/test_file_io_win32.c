@@ -304,6 +304,20 @@ UTEST_F(IoFixture, AtomicSaveFailureKeepsOriginal)
     ASSERT_TRUE(memcmp(buf, "new text", 8) == 0);
 }
 
+UTEST_F(IoFixture, PathAbsoluteLexical)
+{
+    (void)utest_fixture;
+    ASSERT_TRUE(win_path_is_absolute_lexical(L"C:\\dir\\file.txt"));
+    ASSERT_TRUE(win_path_is_absolute_lexical(L"c:/dir/file.txt"));
+    ASSERT_TRUE(win_path_is_absolute_lexical(L"\\\\server\\share\\file.txt"));
+    ASSERT_FALSE(win_path_is_absolute_lexical(L""));
+    ASSERT_FALSE(win_path_is_absolute_lexical(L"rel.txt"));
+    ASSERT_FALSE(win_path_is_absolute_lexical(L"C:rel.txt"));
+    ASSERT_FALSE(win_path_is_absolute_lexical(L"\\rel.txt"));
+    ASSERT_FALSE(win_path_is_absolute_lexical(L"\\\\.\\pipe\\x"));
+    ASSERT_FALSE(win_path_is_absolute_lexical(L"\\\\?\\C:\\dir"));
+}
+
 UTEST_STATE();
 int main(int argc, const char *const argv[])
 {

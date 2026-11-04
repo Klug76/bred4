@@ -67,6 +67,7 @@ void win_edit_set_doc(HWND edit, BrdDoc *doc)
     st->find_hit_valid = false;
     clamp_scroll(st);
     update_scrollbar(st);
+    scan_timer_sync(st);
     InvalidateRect(edit, NULL, FALSE);
     SendMessageW(GetParent(edit), BRED4WM_CARET, (WPARAM)edit, 0);
 }
@@ -143,6 +144,7 @@ void win_edit_set_wrap(HWND edit, bool on)
     clamp_scroll(st);
     ensure_caret_visible(st);
     update_scrollbar(st);
+    scan_timer_sync(st);
     InvalidateRect(edit, NULL, FALSE);
     win_log(WIN_LOG_INFO, "wrap: %d", (int)on);
 }

@@ -39,6 +39,11 @@ static uint8_t cp_u16_units(uint32_t cp)
     return cp >= 0x10000u ? 2 : 1;
 }
 
+static uint16_t sat16(uint32_t v)
+{
+    return v > UINT16_MAX ? UINT16_MAX : (uint16_t)v;
+}
+
 bool brd_cluster_next(const uint8_t *text, uint32_t len, uint32_t off,
                       int tab_size, uint32_t cell_col, BrdCluster *out)
 {
@@ -60,7 +65,8 @@ bool brd_cluster_next(const uint8_t *text, uint32_t len, uint32_t off,
     }
     if (cp == BRD_CP_TAB) {
         out->kind  = BRD_CLUSTER_TAB;
-        out->cells = (uint16_t)(tab_size - (cell_col % (uint32_t)tab_size));
+        out->cells = sat16((uint32_t)tab_size
+                           - (cell_col % (uint32_t)tab_size));
         return true;
     }
 
@@ -94,11 +100,15 @@ bool brd_cluster_next(const uint8_t *text, uint32_t len, uint32_t off,
             /* no color ligature on the legacy render path: the fallback
              * draws each component separately, so the grid must reserve
              * a cell run per emoji, not one wide glyph for the chain */
-            out->cells = (uint16_t)(out->cells + brd_width_cells(acp));
+            uint32_t sum = (uint32_t)out->cells + brd_width_cells(acp);
+            if (sum > UINT16_MAX) overflow = true;
+            out->cells = sat16(sum);
             if (!overflow) {
                 out->comp_cells[ncomp] = brd_width_cells(acp);
-                out->comp_u16[ncomp]   = (uint8_t)(cp_u16_units(ncp)
-                                                 + cp_u16_units(acp));
+                uint32_t u = (uint32_t)cp_u16_units(ncp)
+                           + cp_u16_units(acp);
+                if (u > UINT8_MAX) overflow = true;
+                else out->comp_u16[ncomp] = (uint8_t)u;
                 ncomp++;
             }
             continue;
@@ -110,15 +120,21 @@ bool brd_cluster_next(const uint8_t *text, uint32_t len, uint32_t off,
             out->cells = 2;   /* a flag pair renders as one wide glyph */
             if (!overflow) {
                 out->comp_cells[ncomp - 1] = 2;
-                out->comp_u16[ncomp - 1]  +=
-                    (uint8_t)cp_u16_units(ncp);
+                uint32_t u = (uint32_t)out->comp_u16[ncomp - 1]
+                           + cp_u16_units(ncp);
+                if (u > UINT8_MAX) overflow = true;
+                else out->comp_u16[ncomp - 1] = (uint8_t)u;
             }
             continue;
         }
         if (brd_cluster_cp_is_extend(ncp)) {
             end += nlen;
-            if (!overflow)
-                out->comp_u16[ncomp - 1] += (uint8_t)cp_u16_units(ncp);
+            if (!overflow) {
+                uint32_t u = (uint32_t)out->comp_u16[ncomp - 1]
+                           + cp_u16_units(ncp);
+                if (u > UINT8_MAX) overflow = true;
+                else out->comp_u16[ncomp - 1] = (uint8_t)u;
+            }
             /* the mono font draws a halfwidth voicing mark as its own
              * halfwidth cell: reserve two for the pair */
             if (cp >= 0xFF61u && cp <= 0xFF9Fu && out->cells < 2u) {

@@ -31,3 +31,15 @@
 **Стеки в bred4_dbg.log**: атрибуция по ближайшим ПУБЛИЧНЫМ символам, статические функции doc-ядра (blob_*, split_line_at…) показываются именами соседей — не доверять именам в стеке без сверки по PDB/дизасму; DebugStatic — /Od без инлайна/RTC, но лог-функция стека (win_log.c) всё равно может промахнуться по функциональному границу.
 
 <!-- LOG -->
+## 2026-11-04 — Stage A/B: честный Release-гейт, baseline диска, recovery-путь
+
+**Stage A (гейт).** CMake: `BRED4_CORE_SOURCES` вынесен; `bred4_core_objs` (production, mode 2 только Debug) и `bred4_core_test_objs` (`FLO_DEBUG_MODE=2` всегда) + обёртки `bred4_core`/`bred4_core_test`; все test-цели переведены на `_test`, добавлен `bred4_glyphs_test`. В Release тестовые TU и test-core собраны с mode 2 (бенчи остались с 0), т.е. `brd_doc_verify`/self-test пула действительно работают. `test_render_win32`/`test_edit_win32` получили `BRED4_TEST_ASSETS_DIR`, helper сначала читает оттуда. `fs_policy` рекурсивно смотрит `.cpp` (owner `win_d2d_wrap.cpp` для PNG-диагностики) и знает `ReplaceFileW`; `core_pure` ищет `winbase.h`/`intrin.h` без учёта регистра. A3 (perf-метки таймингов) отложен: `test_render_win32` остаётся в блокирующем гейте.
+
+**Stage B.** `win_file_read_bytes` отдаёт `WinFileStat`, снятый с того же handle (`GetFileInformationByHandle`); `win_session_install_file` принимает optional `disk`, fallback — прежний stat. Тест `InstallKeepsReadStatBaseline`. Recovery: `win_path_is_absolute_lexical` (drive-absolute/UNC, reject `C:rel`, `\rel`, `\\.\`, `\\?\`), нормализация через `win_path_lexical` на входе `win_recovery_peek` и в `win_session_install_recovery`; тесты `PathAbsoluteLexical`, `RecoveryRejectsRelativePath`. TIMER_SCAN больше не тикает в простое: `scan_pending` + `scan_timer_sync`, вызовы из set_doc/set_wrap/wrap_note_edit/WM_SIZE/DOC_APPLY/scan_step; `scan_timer_on` в EditState. Мелкие: WM_PAINT без документа заливает `WHITE_BRUSH`; END-affinity учитывает `h_scroll*cw`; `BrdCluster.cells`/`comp_u16` сатурируются (`sat16`, overflow → `comp_count=0`), `u16_len` клампится к `UINT16_MAX`; тест `pathological_cell_and_u16_counts_saturate`.
+
+**Осознанно не тронуто.** `indent_lines` (исключает конечную строку при col 0) и `delete_line` (включает) оставлены как есть: существующие тесты фиксируют оба поведения, смена — продуктовое решение. B3 (фактическая дельта частичных групп) и B5 (`max_cells_row` shift) остаются. A3 (perf-метки) остаётся.
+
+**Гейты.** Debug ctest 33/33 (60,7 с), Release ctest 33/33 (57,6 с; Release-тесты теперь с mode 2), DebugAsan 33/33 (82,7 с). `/WX` чисто, кроме vendored `ubench.h`. `bred4.exe` не запускался, SVN не трогался.
+## 2026-11-04 — task-файл следующего раунда
+
+**Документ.** Создан `docs/notes/task_next_round.md`: B3 (фактическая дельта частичных групп), B5 (`max_cells_row` при структурных правках), долги гейта (asset skip, perf-метки), продуктовое решение по `indent_lines`/`delete_line`, renderer failure status и порядок Stage C. Код не менялся; SVN и `bred4.exe` не трогались.
