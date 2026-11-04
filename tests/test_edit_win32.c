@@ -20,6 +20,8 @@
 #include "core/brd_wrap.h"
 #include "core/brd_sesc.h"
 #include "test_vmem.h"
+#include "test_assets.h"
+#include "test_timing.h"
 #include "platform/win32/win_log.h"
 #include "platform/win32/win_toast.h"
 #include <string.h>
@@ -48,6 +50,8 @@ static HWND g_edit;
 static HWND g_edit2;   /* second pane in the split tests, NULL otherwise */
 static unsigned g_doc_changed_count;   /* BRED4WM_DOC_CHANGED seen by the parent */
 static unsigned g_escape_requests;     /* BRED4WM_ESCAPE seen by the parent */
+static BrdEditInfo g_last_ei;          /* payload of the last doc-change note */
+static bool g_last_ei_valid;
 
 static FloPool  *g_pool;
 static BrdFile  *g_file;
@@ -151,6 +155,10 @@ static LRESULT CALLBACK parent_proc(HWND w, UINT m, WPARAM wp, LPARAM lp)
      * pane except the sender; lp is the sender's stack pointer */
     if (m == BRED4WM_DOC_CHANGED) {
         g_doc_changed_count++;
+        if (lp) {
+            g_last_ei = *(const BrdEditInfo *)lp;
+            g_last_ei_valid = true;
+        }
         HWND src = (HWND)wp;
         if (g_edit  && g_edit  != src)
             SendMessageW(g_edit, BRED4WM_DOC_APPLY, 0, lp);
@@ -1634,6 +1642,127 @@ static bool env_ensure2(void)
     SendMessageW(g_edit2, WM_SIZE, 0, MAKELPARAM(1184, 100));
     if (g_doc) win_edit_set_doc(g_edit2, g_doc);
     return true;
+}
+
+static void note_reset(void)
+{
+    g_doc_changed_count = 0;
+    g_last_ei_valid = false;
+}
+
+/* B3: the note must describe only the rows that really moved. */
+static bool note_matches_actual(int before_lines, int sibling_before)
+{
+    int actual = g_doc->line_count - before_lines;
+    if (g_doc_changed_count > 1) {
+        printf("partial group: %u notifications\n", g_doc_changed_count);
+        return false;
+    }
+    if (!g_doc_changed_count)
+        return actual == 0;
+    if (!g_last_ei_valid || g_last_ei.delta_rows != actual) {
+        printf("note delta %d != actual %d\n", g_last_ei.delta_rows, actual);
+        return false;
+    }
+    BrdView v = cur_view_p(g_edit2);
+    if (v.caret_row < 0 || v.caret_row >= g_doc->line_count) {
+        printf("sibling row %d out of [0,%d)\n", v.caret_row, g_doc->line_count);
+        return false;
+    }
+    if (actual < 0 && v.caret_row > sibling_before) {
+        printf("sibling row %d grew on delete from %d\n",
+               v.caret_row, sibling_before);
+        return false;
+    }
+    if (actual > 0 && v.caret_row < sibling_before) {
+        printf("sibling row %d shrank on insert from %d\n",
+               v.caret_row, sibling_before);
+        return false;
+    }
+    return true;
+}
+
+UTEST(Edit, SplitSiblingPartialDeleteLineDelta)
+{
+    ASSERT_TRUE(env_ensure2());
+    static const char *base = "l0\nl1\nl2\nl3\nl4\nl5\n";
+
+    for (unsigned k = 1; k <= 16; k++) {
+        open_text(base);
+        click_at_cell_p(g_edit2, 3, 0.0f);
+        exec_p(g_edit2, BRED4CMD_LINE_DOWN, false);
+        click_at_cell(1, 0.0f);
+        int before_lines = g_doc->line_count;
+        int sibling_before = cur_view_p(g_edit2).caret_row;
+        note_reset();
+
+        brd_alloc_fail_at(k);
+        exec(BRED4CMD_DELETE_LINE, false);
+        brd_alloc_fail_at(0);
+
+        ASSERT_TRUE(note_matches_actual(before_lines, sibling_before));
+        ASSERT_TRUE(brd_doc_validate(g_doc, NULL));
+    }
+
+    for (unsigned k = 1; k <= 16; k++) {
+        open_text(base);
+        click_at_cell_p(g_edit2, 3, 0.0f);
+        exec_p(g_edit2, BRED4CMD_LINE_DOWN, false);
+        win_edit_debug_set_selection(g_edit, 1, 0, 3, 0);
+        int before_lines = g_doc->line_count;
+        int sibling_before = cur_view_p(g_edit2).caret_row;
+        note_reset();
+
+        brd_alloc_fail_at(k);
+        exec(BRED4CMD_DELETE_LINE, false);
+        brd_alloc_fail_at(0);
+
+        ASSERT_TRUE(note_matches_actual(before_lines, sibling_before));
+        ASSERT_TRUE(brd_doc_validate(g_doc, NULL));
+    }
+}
+
+UTEST(Edit, SplitSiblingPartialUndoRedoDelta)
+{
+    ASSERT_TRUE(env_ensure2());
+    static const char *base = "l0\nl1\nl2\nl3\nl4\nl5\n";
+
+    for (unsigned k = 1; k <= 16; k++) {
+        open_text(base);
+        click_at_cell(1, 0.0f);
+        win_edit_debug_set_selection(g_edit, 1, 0, 3, 0);
+        exec(BRED4CMD_DELETE_LINE, false);
+        click_at_cell_p(g_edit2, 1, 0.0f);
+        int before_lines = g_doc->line_count;
+        int sibling_before = cur_view_p(g_edit2).caret_row;
+        note_reset();
+
+        brd_alloc_fail_at(k);
+        exec(BRED4CMD_UNDO, false);
+        brd_alloc_fail_at(0);
+
+        ASSERT_TRUE(note_matches_actual(before_lines, sibling_before));
+        ASSERT_TRUE(brd_doc_validate(g_doc, NULL));
+    }
+
+    for (unsigned k = 1; k <= 16; k++) {
+        open_text(base);
+        click_at_cell(1, 0.0f);
+        win_edit_debug_set_selection(g_edit, 1, 0, 3, 0);
+        exec(BRED4CMD_DELETE_LINE, false);
+        exec(BRED4CMD_UNDO, false);
+        click_at_cell_p(g_edit2, 4, 0.0f);
+        int before_lines = g_doc->line_count;
+        int sibling_before = cur_view_p(g_edit2).caret_row;
+        note_reset();
+
+        brd_alloc_fail_at(k);
+        exec(BRED4CMD_REDO, false);
+        brd_alloc_fail_at(0);
+
+        ASSERT_TRUE(note_matches_actual(before_lines, sibling_before));
+        ASSERT_TRUE(brd_doc_validate(g_doc, NULL));
+    }
 }
 
 UTEST(Edit, SplitSiblingCaretShiftsWithTyping)
@@ -3508,13 +3637,12 @@ UTEST(Edit, WrapRangeEditKeepsLayout)
  * a grid checkpoint a naive resolve walks the line from byte 0. A >64K
  * line must degrade to stale cells instead (cells_after_edit is
  * bounded), so no cold walk is allowed here. */
-static uint8_t *read_asset_bytes(const char *name, size_t *out_len);
 
 UTEST(Edit, MegaWrapTabUndoCost)
 {
     ASSERT_TRUE(env_ensure());
     size_t len = 0;
-    uint8_t *raw = read_asset_bytes("sample_minified.js", &len);
+    uint8_t *raw = asset_open_or_skip("sample_minified.js", &len);
     if (!raw) {
         printf("sample_minified.js not found, skipping\n");
         return;
@@ -4387,35 +4515,6 @@ UTEST(Edit, WrapHomeAtRowEndStaysInThatRow)
  * caret cell and re-maps a visual row; a per-key walk of the whole line
  * or the layout here would show up as tens of milliseconds (regression
  * guard, budget in Debug). */
-static uint8_t *read_asset_bytes(const char *name, size_t *out_len)
-{
-    static const char *tries[] = {
-#ifdef BRED4_TEST_ASSETS_DIR
-        BRED4_TEST_ASSETS_DIR "/",
-#endif
-        "assets/", "../assets/", "../../assets/"
-    };
-    for (size_t i = 0; i < sizeof(tries) / sizeof(tries[0]); i++) {
-        char full[512];
-        snprintf(full, sizeof full, "%s%s", tries[i], name);
-        FILE *f = fopen(full, "rb");
-        if (!f) continue;
-        fseek(f, 0, SEEK_END);
-        long sz = ftell(f);
-        fseek(f, 0, SEEK_SET);
-        if (sz <= 0) { fclose(f); return NULL; }
-        uint8_t *buf = (uint8_t *)malloc((size_t)sz + 2);
-        if (fread(buf, 1, (size_t)sz, f) != (size_t)sz) {
-            free(buf); fclose(f); return NULL;
-        }
-        fclose(f);
-        buf[sz] = buf[sz + 1] = 0;
-        *out_len = (size_t)sz;
-        return buf;
-    }
-    return NULL;
-}
-
 static double arrow_bench_ms(int n, WinEditCmd cmd)
 {
     LARGE_INTEGER f, t0, t1;
@@ -4431,7 +4530,7 @@ UTEST(Edit, MegaLineArrowExecCost)
 {
     ASSERT_TRUE(env_ensure());
     size_t len = 0;
-    uint8_t *raw = read_asset_bytes("sample_mega.json", &len);
+    uint8_t *raw = asset_open_or_skip("sample_mega.json", &len);
     if (!raw) {
         printf("sample_mega.json not found, skipping (run from repo/build dir)\n");
         return;
@@ -4451,8 +4550,8 @@ UTEST(Edit, MegaLineArrowExecCost)
     double nw_left  = arrow_bench_ms(20, BRED4CMD_CHAR_LEFT);
     printf("mega arrows no-wrap: right %.3f, left %.3f ms/key\n",
            nw_right, nw_left);
-    ASSERT_TRUE(nw_right < 10.0);
-    ASSERT_TRUE(nw_left < 10.0);
+    TIMING_ASSERT(nw_right < 10.0);
+    TIMING_ASSERT(nw_left < 10.0);
 
     win_edit_set_wrap(g_edit, true);
     win_edit_debug_set_selection(g_edit, 0, 500000, 0, 500000);
@@ -4460,8 +4559,8 @@ UTEST(Edit, MegaLineArrowExecCost)
     double w_left  = arrow_bench_ms(20, BRED4CMD_CHAR_LEFT);
     printf("mega arrows wrap: right %.3f, left %.3f ms/key\n",
            w_right, w_left);
-    ASSERT_TRUE(w_right < 50.0);
-    ASSERT_TRUE(w_left < 50.0);
+    TIMING_ASSERT(w_right < 50.0);
+    TIMING_ASSERT(w_left < 50.0);
     win_edit_set_wrap(g_edit, false);
 }
 
@@ -4521,7 +4620,7 @@ UTEST(Edit, MegaWrapCaretCost)
 {
     ASSERT_TRUE(env_ensure());
     size_t len = 0;
-    uint8_t *raw = read_asset_bytes("sample_minified.js", &len);
+    uint8_t *raw = asset_open_or_skip("sample_minified.js", &len);
     if (!raw) {
         printf("sample_minified.js not found, skipping (run from repo/build dir)\n");
         return;
@@ -4640,7 +4739,7 @@ UTEST(Edit, MegaWrapCaretCost)
     print_walk_delta("sel-delete", &g0, &w0);
     brd_grid_debug_walk_stats(&g1);
     ASSERT_EQ(g0.line_cells_clusters, g1.line_cells_clusters);
-    ASSERT_TRUE(sel_del_ms < 100.0);
+    TIMING_ASSERT(sel_del_ms < 100.0);
 
     /* paste over a selection: both the delete and the insert notes
      * realign precisely */
@@ -4660,7 +4759,7 @@ UTEST(Edit, MegaWrapCaretCost)
     print_walk_delta("paste", &g0, &w0);
     brd_grid_debug_walk_stats(&g1);
     ASSERT_EQ(g0.line_cells_clusters, g1.line_cells_clusters);
-    ASSERT_TRUE(paste_ms < 100.0);
+    TIMING_ASSERT(paste_ms < 100.0);
 
     /* undo of the paste: the lengths accumulated over the group's blob
      * steps drive the same precise realignment */
@@ -4673,7 +4772,7 @@ UTEST(Edit, MegaWrapCaretCost)
     print_walk_delta("undo", &g0, &w0);
     brd_grid_debug_walk_stats(&g1);
     ASSERT_EQ(g0.line_cells_clusters, g1.line_cells_clusters);
-    ASSERT_TRUE(undo_ms < 100.0);
+    TIMING_ASSERT(undo_ms < 100.0);
 
     /* Tab insert and its undo at the line end: cells_after_edit needs
      * the absolute edit cell when the edited span is a tab byte, so the
@@ -4699,7 +4798,7 @@ UTEST(Edit, MegaWrapCaretCost)
     print_walk_delta("tab-undo", &g0, &w0);
     brd_grid_debug_walk_stats(&g1);
     ASSERT_EQ(g0.cell_of_col_clusters, g1.cell_of_col_clusters);
-    ASSERT_TRUE(tab_undo_ms < 100.0);
+    TIMING_ASSERT(tab_undo_ms < 100.0);
 
     win_edit_set_wrap(g_edit, false);
 }
@@ -5367,5 +5466,5 @@ int main(int argc, const char *const argv[])
     doc_free();
     win_edit_use_fake_clipboard(NULL, 0);        /* release the fake clip */
     if (g_edit) DestroyWindow(GetParent(g_edit));
-    return rc;
+    return asset_exit_code(rc);
 }

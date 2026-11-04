@@ -43,3 +43,13 @@
 ## 2026-11-04 — task-файл следующего раунда
 
 **Документ.** Создан `docs/notes/task_next_round.md`: B3 (фактическая дельта частичных групп), B5 (`max_cells_row` при структурных правках), долги гейта (asset skip, perf-метки), продуктовое решение по `indent_lines`/`delete_line`, renderer failure status и порядок Stage C. Код не менялся; SVN и `bred4.exe` не трогались.
+
+## 2026-11-04 — B3/B5 и долги гейта
+
+**B3 (фактическая дельта групп).** В `win_edit_edit.c` добавлен `applied_group_ei(r0,c0,before,after,planned_insert,tail_col)`: удаление — `(r0,0)-(r0+|actual|,0)`, вставка — `(r0,0)-(r0+actual,tail_col)`, нулевая дельта — нейтральная same-row заметка. `delete_line` сравнивает `removed` с `merges` и на полном успехе сохраняет точные байтовые длины для wrap; частичный отказ уведомляет только фактически применённое. `undo_redo` запоминает `before_lines`; при расхождении `range`/`ei` с фактической дельтой note пересобирается, `is_line_prefix`/`is_series` не трогаются (у них своя семантика `delta_rows`). Тесты `SplitSiblingPartialDeleteLineDelta`/`SplitSiblingPartialUndoRedoDelta` (sweep `brd_alloc_fail_at`, проверка `delta_rows` и границ каретки соседа); `parent_proc` копирует последний `BrdEditInfo`.
+
+**B5 (max_cells_row при структурных правках).** В `brd_doc.c` добавлен `max_cells_rows_shift(doc, at, delta)`: вставка сдвигает `max_cells_row/arg >= at` и `max_scan_row > at` (фронтир на `at` остаётся для новых строк); удаление сдвигает индексы после span, argmax внутри → -1, `max_scan_row` внутри/на конце → `at`. Вызовы в `split_line_at`, `merge_lines_at`, `delete_range_content` (многострочная ветка), `insert_range_content` (n>1); `cells_bump`/`cells_publish` армируют скан при `max_cells_row < 0 && max_cells > 0`. Тесты `MaxCellsRowShiftsOnStructuralEdits`, `MaxCellsScanFrontierShifts` (сдвиг/клампинг фронтира и публикация).
+
+**Долги гейта.** `tests/test_assets.h`: `asset_open_or_skip` + `asset_exit_code` (exit 77 при rc==0 и отсутствии ассета); render/edit-тесты переведены на него, CMake — `SKIP_RETURN_CODE 77`. Проверено переименованием `sample_mega.json` → CTest SKIP. `tests/test_timing.h`: `BRED4_STRICT_TIMING` + `TIMING_ASSERT`; wall-clock assert'ы render/edit обёрнуты. CMake: perf-записи `test_render_win32_perf`, `test_render_win32_perf_big`, `test_edit_win32_perf` (фильтры, метка `perf`, strict env); `gate.bat` — блокирующий `ctest -LE perf`, затем non-blocking `ctest -L perf --repeat until-pass:3`. A3 закрыт.
+
+**Гейты.** Debug 33/33 blocking + 3/3 perf, Release 33/33 + 3/3 perf, DebugAsan 33/33 blocking; `/WX` чисто. `audit_2026-11-04_merged.md` обновлён (B3/B5/A3 закрыты). `bred4.exe` не запускался, SVN не трогался.

@@ -147,6 +147,8 @@ static void cells_bump(BrdDoc *doc, int row, uint32_t added_cells)
         doc->max_cells_row = row;
     } else if (is_argmax && c < doc->max_cells) {
         brd_doc_max_cells_scan_begin(doc);
+    } else if (doc->max_cells_row < 0 && doc->max_cells > 0) {
+        brd_doc_max_cells_scan_begin(doc);
     }
 }
 
@@ -312,7 +314,43 @@ static void cells_publish(BrdDoc *doc, int row)
         doc->max_cells_row = row;
     } else if (is_argmax && c < doc->max_cells) {
         brd_doc_max_cells_scan_begin(doc);
+    } else if (doc->max_cells_row < 0 && doc->max_cells > 0) {
+        brd_doc_max_cells_scan_begin(doc);
     }
+}
+
+/* Rebase row indices that point into the line array after a structural
+ * edit. delta > 0: delta rows inserted at `at`; delta < 0: -delta rows
+ * removed from `at`. A scan frontier at `at` is kept there so the new
+ * rows are covered by the running pass. */
+static void max_cells_rows_shift(BrdDoc *doc, int at, int delta)
+{
+    int end = at - delta;
+
+    if (doc->max_cells_row >= at) {
+        if (delta < 0 && doc->max_cells_row < end)
+            doc->max_cells_row = -1;
+        else
+            doc->max_cells_row += delta;
+    }
+    if (doc->max_scan_arg >= at) {
+        if (delta < 0 && doc->max_scan_arg < end)
+            doc->max_scan_arg = -1;
+        else
+            doc->max_scan_arg += delta;
+    }
+    if (delta < 0) {
+        if (doc->max_scan_row >= at) {
+            if (doc->max_scan_row <= end)
+                doc->max_scan_row = at;
+            else
+                doc->max_scan_row += delta;
+        }
+    } else if (doc->max_scan_row > at) {
+        doc->max_scan_row += delta;
+    }
+    if (doc->max_scan_row > doc->line_count)
+        doc->max_scan_row = doc->line_count;
 }
 
 /* Apply a cells_after_edit result to the row. An unresolved mega-line
@@ -435,6 +473,7 @@ static bool split_line_at(BrdDoc *doc, int row, int col, BrdEol new_head_eol)
             (size_t)(old_count - row - 1) * sizeof(BrdLine));
     lines[row + 1] = new_line;
     doc->line_count = old_count + 1;
+    max_cells_rows_shift(doc, row + 1, 1);
     return true;
 }
 
@@ -489,6 +528,7 @@ static bool merge_lines_at(BrdDoc *doc, int row)
     doc->line_count--;
 
     lines_resize(doc, doc->line_count);
+    max_cells_rows_shift(doc, row + 1, -1);
     return true;
 }
 
@@ -1311,12 +1351,11 @@ static bool delete_range_content(BrdDoc *doc, int r0, uint32_t c0,
             (size_t)(doc->line_count - r1 - 1) * sizeof(BrdLine));
     doc->line_count -= (r1 - r0);
     lines_resize(doc, doc->line_count);
+    max_cells_rows_shift(doc, r0 + 1, -(r1 - r0));
 
     doc->content_version++;
     escapes_sub(doc, removed);
     cells_bump(doc, r0, tail_cells);
-    if (doc->max_cells_row >= r0 && doc->max_cells_row <= r1)
-        brd_doc_max_cells_scan_begin(doc);
     return true;
 }
 
@@ -1442,6 +1481,7 @@ static bool insert_range_content(BrdDoc *doc, int row, uint32_t col,
             };
         }
         doc->line_count = old_count + n - 1;
+        max_cells_rows_shift(doc, row + 1, (int)n - 1);
     }
 
     if (pieces[0].len)

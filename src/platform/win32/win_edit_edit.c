@@ -151,6 +151,20 @@ static BrdEditInfo range_delete_ei(int r0, int c0, int r1, int c1,
     return range_ei(r0, c0, r1, c1, false);
 }
 
+/* Net effect of a group that stopped midway: only the rows that actually
+ * moved. A delete leaves its tail at col 0; an insert tail sits on the
+ * last successful caret column. */
+static BrdEditInfo applied_group_ei(int r0, int c0, int before, int after,
+                                    bool planned_insert, int tail_col)
+{
+    int actual = after - before;
+    if (actual < 0)
+        return range_ei(r0, c0, r0 - actual, 0, false);
+    if (actual > 0)
+        return range_ei(r0, c0, r0 + actual, tail_col, true);
+    return range_ei(r0, c0, r0, c0, planned_insert);
+}
+
 /* ── typing ────────────────────────────────────────────────────────── */
 
 void type_cp(EditState *st, uint32_t cp)
@@ -562,15 +576,18 @@ static void delete_line(EditState *st)
     if (!ok)
         win_log(WIN_LOG_ERROR, "delete line: edit failed, group stopped");
 
-    int removed = before - doc->line_count;
+    int after = doc->line_count;
+    int removed = before - after;
     BrdEditInfo rei;
-    if (removed > 0)
-        rei = range_ei(r0, 0, far_row, far_col, false);
-    else if (r0 == r1)
-        rei = range_ei_len(r0, 0, r1, last_len, false,
-                           (uint32_t)last_len, 0);
-    else
-        rei = range_ei(r0, 0, r1, last_len, false);
+    if (ok && removed == merges) {
+        if (removed > 0)
+            rei = range_ei(r0, 0, r0 + removed, 0, false);
+        else
+            rei = range_ei_len(r0, 0, r0, last_len, false,
+                               (uint32_t)last_len, 0);
+    } else {
+        rei = applied_group_ei(r0, 0, before, after, false, 0);
+    }
     wrap_note_edit(st, &rei);
     after_edit(st, r0, 0);
     notify_doc_changed(st, &rei);
@@ -600,6 +617,7 @@ static void undo_redo(EditState *st, bool redo)
                            bool *, BrdGroupRange *, BrdOpSelSnap *);
     StepFn step = redo ? brd_doc_redo : brd_doc_undo;
 
+    int before_lines = doc->line_count;
     BrdEditInfo ei = { 0 };
     int nr = 0, nc = 0;
     bool more = false;
@@ -627,16 +645,32 @@ static void undo_redo(EditState *st, bool redo)
      * may point into the history payload, and restore/finish can touch
      * the pool. One notification for the whole group; undo runs the
      * group's store direction backwards, redo runs it forwards. */
+    int after_lines = doc->line_count;
+    int actual = after_lines - before_lines;
     BrdEditInfo note;
     if (range.has_range) {
-        note = (acc_ok && range.row0 == range.row1)
-            ? range_ei_len(range.row0, range.col0, range.row1, range.col1,
-                           redo ? range.is_insert : !range.is_insert,
-                           acc_old, acc_new)
-            : range_ei(range.row0, range.col0, range.row1, range.col1,
-                       redo ? range.is_insert : !range.is_insert);
+        bool is_insert = redo ? range.is_insert : !range.is_insert;
+        int planned = is_insert ? (range.row1 - range.row0)
+                                : -(range.row1 - range.row0);
+        if (actual != planned) {
+            note = applied_group_ei(range.row0, range.col0, before_lines,
+                                    after_lines, is_insert, nc);
+        } else {
+            note = (acc_ok && range.row0 == range.row1)
+                ? range_ei_len(range.row0, range.col0, range.row1, range.col1,
+                               is_insert, acc_old, acc_new)
+                : range_ei(range.row0, range.col0, range.row1, range.col1,
+                           is_insert);
+        }
     } else {
         note = ei;
+        /* A group stopped before its start op (which carries the range)
+         * still reports only the rows that really moved. Prefix/series
+         * notes use delta_rows for their own column bookkeeping. */
+        if (!note.is_line_prefix && !note.is_series
+            && note.delta_rows != actual)
+            note = applied_group_ei(note.row, note.col, before_lines,
+                                    after_lines, actual > 0, note.col);
     }
     wrap_note_edit(st, &note);
     notify_doc_changed(st, &note);

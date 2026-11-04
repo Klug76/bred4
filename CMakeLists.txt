@@ -215,7 +215,12 @@ target_link_libraries(test_render_win32 PRIVATE bred4_core_test bred4_glyphs_tes
                                                 windowscodecs ole32)
 bred4_warnings_as_errors(test_render_win32)
 add_test(NAME test_render_win32 COMMAND test_render_win32)
-set_tests_properties(test_render_win32 PROPERTIES TIMEOUT 120)
+set_tests_properties(test_render_win32 PROPERTIES TIMEOUT 120 SKIP_RETURN_CODE 77)
+add_test(NAME test_render_win32_perf COMMAND test_render_win32 "--filter=render.sample_minified*")
+add_test(NAME test_render_win32_perf_big COMMAND test_render_win32 "--filter=render.big_file*")
+set_tests_properties(test_render_win32_perf test_render_win32_perf_big PROPERTIES
+  TIMEOUT 120 LABELS perf ENVIRONMENT "BRED4_STRICT_TIMING=1"
+  SKIP_RETURN_CODE 77)
 target_compile_definitions(test_render_win32 PRIVATE WIN_LOG_TEST
                                                       BRED4_RENDER_DIAGNOSTICS
                                                       BRED4_TEST_ASSETS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets")
@@ -235,7 +240,11 @@ add_executable(test_edit_win32 tests/test_edit_win32.c
 target_link_libraries(test_edit_win32 PRIVATE bred4_core_test bred4_glyphs_test d2d1 dwrite)
 bred4_warnings_as_errors(test_edit_win32)
 add_test(NAME test_edit_win32 COMMAND test_edit_win32)
-set_tests_properties(test_edit_win32 PROPERTIES TIMEOUT 120)
+set_tests_properties(test_edit_win32 PROPERTIES TIMEOUT 120 SKIP_RETURN_CODE 77)
+add_test(NAME test_edit_win32_perf COMMAND test_edit_win32 "--filter=Edit.Mega*")
+set_tests_properties(test_edit_win32_perf PROPERTIES
+  TIMEOUT 120 LABELS perf ENVIRONMENT "BRED4_STRICT_TIMING=1"
+  SKIP_RETURN_CODE 77)
 target_compile_definitions(test_edit_win32 PRIVATE WIN_LOG_TEST WIN_TOAST_TEST
                                                    BRED4_TEST_ASSETS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets")
 

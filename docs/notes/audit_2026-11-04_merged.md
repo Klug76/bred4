@@ -22,7 +22,8 @@ ZCode точен в описании UI-рефакторинга и подтве
 | Row cache: probe-цепочки + потеря буферов при reserve | оба | P1 | **исправлено 2026-11-04** | tombstones для probe; освобождение буферов `!used` при reserve |
 | Неинициализированные `dim/pad`, `BrdFindOutcome` | полный | P1 | **исправлено 2026-11-04** | zero-init кластеров и outcome |
 | Baseline диска после чтения; recovery-путь/delete | полный | P1 | **исправлено 2026-11-04** | `win_file_read_bytes` отдаёт stat с того же handle; absolute-path validation в recovery/session; delete/NO_POOL проверены |
-| Частичные уведомления групп (delete_line/undo_redo) | ZCode P2-1 | P2 | открыто | фактическая дельта из `line_count` |
+| Частичные уведомления групп (delete_line/undo_redo) | ZCode P2-1 | P1 | **исправлено 2026-11-04** | `applied_group_ei`: дельта из фактического `line_count`; тесты `SplitSiblingPartialDeleteLineDelta`, `SplitSiblingPartialUndoRedoDelta` |
+| `max_cells_row` при структурных правках | полный | P2 | **исправлено 2026-11-04** | `max_cells_rows_shift` в split/merge/delete_range/insert_range; `max_scan_row/arg`; тесты `MaxCellsRowShiftsOnStructuralEdits`, `MaxCellsScanFrontierShifts` |
 | drag_update без гейта wrap; `set_caret` от байта 0 | ZCode P2-2/P2-3 | P2 | **исправлено 2026-11-04** | гейт `drag_block` при wrap; seed от checkpoint; сброс drag/pending_high |
 | `edit_transaction()` в `win_edit_edit.c` | ZCode A2 | рефактор | открыто | ~12 мест/18 хвостов; helper после P1 |
 | `brd_cells_publish()` — единая запись cells/max/checkpoint | ZCode A1 | рефактор | открыто | перевести doc/grid/wrap |
@@ -48,6 +49,7 @@ ZCode точен в описании UI-рефакторинга и подтве
 - Load/recovery: `win_main.c`, `win_main_recovery.c`, `win_main_save.c` — новый документ в отдельном пуле `win_pool_create`, старый уничтожается после `win_session_install_*`; `NO_POOL` возвращает `.brd` в пространство имён вместо `.oversize`. Тест `tests/test_session_win32.c`.
 - Stage A: `bred4_core_test`/`bred4_glyphs_test` с `FLO_DEBUG_MODE=2` для всех тестов (Release ctest теперь реально проверяет verify/self-test); `BRED4_TEST_ASSETS_DIR` у render/edit-тестов; `fs_policy` смотрит `.cpp` и `ReplaceFileW`; `core_pure` ищет `winbase.h`/`intrin.h`.
 - Stage B: baseline диска с handle чтения (`InstallKeepsReadStatBaseline`); absolute-path validation recovery (`RecoveryRejectsRelativePath`, `PathAbsoluteLexical`); TIMER_SCAN arm/disarm по `scan_pending`; WM_PAINT без документа заливает фон; END-affinity учитывает `h_scroll`; cluster-счётчики сатурируются (`pathological_cell_and_u16_counts_saturate`).
-- Гейт: Debug ctest 33/33, Release ctest 33/33, DebugAsan 33/33, `/WX` чисто (кроме vendored `ubench.h`).
+- Гейт: Debug 33/33 blocking + 3 perf, Release 33/33 blocking + 3 perf, DebugAsan 33/33 blocking, `/WX` чисто (кроме vendored `ubench.h`).
+- Долги гейта: `asset_open_or_skip()` + `SKIP_RETURN_CODE 77` (отсутствующий asset → SKIP); `BRED4_STRICT_TIMING` + метка `perf` для wall-clock assert'ов, блокирующий `ctest -LE perf`, perf-прогон non-blocking с `--repeat until-pass:3`. A3 закрыт.
 
-Осталось: частичные уведомления групп (`delete_line`/`undo_redo`), `max_cells_row` при структурных правках, согласование `indent_lines`/`delete_line` (сейчас намеренно разные правила и тесты это фиксируют), renderer failure status, A3 timing-метки, Stage C (рефакторинг).
+Осталось: согласование `indent_lines`/`delete_line` (сейчас намеренно разные правила и тесты это фиксируют), renderer failure status, Stage C (рефакторинг).

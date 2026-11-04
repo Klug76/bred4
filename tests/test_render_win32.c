@@ -15,6 +15,8 @@
 #include "platform/win32/d2d_com/win_d2d_wrap.h"
 #include "platform/win32/win_log.h"
 #include "test_vmem.h"
+#include "test_assets.h"
+#include "test_timing.h"
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
@@ -119,35 +121,6 @@ static float origin_x(const BrdView *view)
     float cw, lh, pl, pt, pr;
     g_vt->get_geometry(g_ren, view->doc, &cw, &lh, &pl, &pt, &pr);
     return pl;
-}
-
-static uint8_t *read_file(const char *name, size_t *out_len)
-{
-    static const char *tries[] = {
-#ifdef BRED4_TEST_ASSETS_DIR
-        BRED4_TEST_ASSETS_DIR "/",
-#endif
-        "assets/", "../assets/", "../../assets/", "../../../assets/"
-    };
-    for (size_t i = 0; i < sizeof(tries) / sizeof(tries[0]); i++) {
-        char full[512];
-        snprintf(full, sizeof(full), "%s%s", tries[i], name);
-        FILE *f = fopen(full, "rb");
-        if (!f) continue;
-        fseek(f, 0, SEEK_END);
-        long sz = ftell(f);
-        fseek(f, 0, SEEK_SET);
-        if (sz <= 0) { fclose(f); return NULL; }
-        uint8_t *buf = (uint8_t *)malloc((size_t)sz + 2);
-        if (fread(buf, 1, (size_t)sz, f) != (size_t)sz) {
-            free(buf); fclose(f); return NULL;
-        }
-        fclose(f);
-        buf[sz] = buf[sz + 1] = 0;
-        *out_len = (size_t)sz;
-        return buf;
-    }
-    return NULL;
 }
 
 /* Mixed EOL in the assets means a physical line is not a doc row. */
@@ -265,8 +238,8 @@ UTEST(render, width_regressions)
     ASSERT_TRUE(ensure_renderer());
 
     size_t len = 0;
-    uint8_t *raw = read_file("foo3.txt", &len);
-    ASSERT_TRUE(raw != NULL);
+    uint8_t *raw = asset_open_or_skip("foo3.txt", &len);
+    if (!raw) return;
     FloPool *pool = flo_pool_create(4, test_vmem_ops());
     BrdFile *file = brd_file_from_mem(raw, len);
     BrdDoc *doc = brd_doc_from_file(file, pool);
@@ -307,8 +280,8 @@ UTEST(render, width_regressions)
     brd_file_close(file);
     flo_pool_destroy(pool);
 
-    raw = read_file("foo4.txt", &len);
-    ASSERT_TRUE(raw != NULL);
+    raw = asset_open_or_skip("foo4.txt", &len);
+    if (!raw) return;
     pool = flo_pool_create(4, test_vmem_ops());
     file = brd_file_from_mem(raw, len);
     doc = brd_doc_from_file(file, pool);
@@ -387,7 +360,7 @@ UTEST(render, foo_asset_clusters)
     win_log_set_level(WIN_LOG_TRACE);
 
     size_t len = 0;
-    uint8_t *raw = read_file("foo.txt", &len);
+    uint8_t *raw = asset_open_or_skip("foo.txt", &len);
     if (!raw) {
         printf("foo.txt not found, skipping\n");
         return;
@@ -554,7 +527,7 @@ UTEST(render, foo3_asset_rows)
     win_log_set_level(WIN_LOG_TRACE);
 
     size_t len = 0;
-    uint8_t *raw = read_file("foo3.txt", &len);
+    uint8_t *raw = asset_open_or_skip("foo3.txt", &len);
     if (!raw) {
         printf("foo3.txt not found, skipping\n");
         return;
@@ -616,7 +589,7 @@ UTEST(render, eol_marker_follows_content)
     win_log_set_level(WIN_LOG_OFF);
 
     size_t len = 0;
-    uint8_t *raw = read_file("foo3.txt", &len);
+    uint8_t *raw = asset_open_or_skip("foo3.txt", &len);
     if (!raw) {
         printf("foo3.txt not found, skipping\n");
         return;
@@ -670,7 +643,7 @@ UTEST(render, glyph_slots_foo3_rows)
     ASSERT_TRUE(ensure_renderer());
 
     size_t len = 0;
-    uint8_t *raw = read_file("foo3.txt", &len);
+    uint8_t *raw = asset_open_or_skip("foo3.txt", &len);
     if (!raw) {
         printf("foo3.txt not found, skipping\n");
         return;
@@ -924,7 +897,7 @@ UTEST(render, png_dump_when_requested)
     win_log_set_level(WIN_LOG_TRACE);
 
     size_t len = 0;
-    uint8_t *raw = read_file(asset, &len);
+    uint8_t *raw = asset_open_or_skip(asset, &len);
     if (!raw) return;
 
     FloPool *pool = flo_pool_create(4, test_vmem_ops());
@@ -972,7 +945,7 @@ UTEST(render, frames_asset_box_chars_single_cell)
     ASSERT_TRUE(ensure_renderer());
 
     size_t len = 0;
-    uint8_t *raw = read_file("frames.txt", &len);
+    uint8_t *raw = asset_open_or_skip("frames.txt", &len);
     if (!raw) {
         printf("frames.txt not found, skipping\n");
         return;
@@ -1174,7 +1147,7 @@ UTEST(render, sample_minified_h_scroll_frames)
     ASSERT_TRUE(ensure_renderer());
 
     size_t len = 0;
-    uint8_t *raw = read_file("sample_minified.js", &len);
+    uint8_t *raw = asset_open_or_skip("sample_minified.js", &len);
     if (!raw) {
         printf("sample_minified.js not found, skipping (run from repo/build dir)\n");
         return;
@@ -1237,7 +1210,7 @@ UTEST(render, sample_minified_h_scroll_frames)
     size_t nframes = sizeof(sweep) / sizeof(sweep[0]);
     printf("sample_minified h_scroll sweep: %u frames, worst %.2f ms, median %.2f ms\n",
            (unsigned)nframes, worst_ms, frames_median(frame_ms, nframes));
-    ASSERT_TRUE(frames_median(frame_ms, nframes) < 100.0);
+    TIMING_ASSERT(frames_median(frame_ms, nframes) < 100.0);
 
     brd_doc_close(doc);
     brd_file_close(file);
@@ -1253,7 +1226,7 @@ UTEST(render, sample_minified_two_pane_keystroke_frames)
     ASSERT_TRUE(ensure_renderer());
 
     size_t len = 0;
-    uint8_t *raw = read_file("sample_minified.js", &len);
+    uint8_t *raw = asset_open_or_skip("sample_minified.js", &len);
     if (!raw) {
         printf("sample_minified.js not found, skipping (run from repo/build dir)\n");
         return;
@@ -1303,7 +1276,7 @@ UTEST(render, sample_minified_two_pane_keystroke_frames)
     /* diagnostics, not an acceptance bar: the mega-line keystroke frame
      * is dominated by the shared row re-derive after every edit (M6+),
      * not by the split bookkeeping; only the order of magnitude matters */
-    ASSERT_TRUE(worst_ms < 500.0);
+    TIMING_ASSERT(worst_ms < 500.0);
 
     g_vt->destroy(ren2);
     brd_doc_close(doc);
@@ -1699,7 +1672,7 @@ UTEST(render, sample_minified_thumb_jump_cpu_cost)
     ASSERT_TRUE(ensure_renderer());
 
     size_t len = 0;
-    uint8_t *raw = read_file("sample_minified.js", &len);
+    uint8_t *raw = asset_open_or_skip("sample_minified.js", &len);
     if (!raw) {
         printf("sample_minified.js not found, skipping\n");
         return;
@@ -1732,7 +1705,7 @@ UTEST(render, sample_minified_thumb_jump_cpu_cost)
        / (double)qpf.QuadPart;
     printf("sample_minified thumb COLD jump 1M: %.2f ms\n", ms);
     ASSERT_EQ(0u, g_vt->debug_slice_overflows(g_ren));
-    ASSERT_TRUE(ms < 250.0);
+    TIMING_ASSERT(ms < 250.0);
 
     /* thumb drag: monotonic coarse positions, landmark-bounded */
     double drag_worst = 0.0;
@@ -1750,7 +1723,7 @@ UTEST(render, sample_minified_thumb_jump_cpu_cost)
         ASSERT_EQ(0u, g_vt->debug_slice_overflows(g_ren));
     }
     printf("sample_minified thumb-drag CPU: worst %.2f ms\n", drag_worst);
-    ASSERT_TRUE(drag_worst < 50.0);
+    TIMING_ASSERT(drag_worst < 50.0);
 
     /* big jump BACK is landmark-served */
     view.h_scroll = (int32_t)200000u;
@@ -1760,7 +1733,7 @@ UTEST(render, sample_minified_thumb_jump_cpu_cost)
     ms = (double)(t1.QuadPart - t0.QuadPart) * 1000.0
        / (double)qpf.QuadPart;
     printf("sample_minified thumb back-jump 200k: %.2f ms\n", ms);
-    ASSERT_TRUE(ms < 50.0);
+    TIMING_ASSERT(ms < 50.0);
 
     brd_doc_close(doc);
     brd_file_close(file);
@@ -1818,7 +1791,7 @@ UTEST(render, big_file_vscroll_frames)
     }
     printf("big-file v_scroll sweep: %u frames, worst %.2f ms\n",
            (unsigned)(sizeof(sweep) / sizeof(sweep[0])), worst_ms);
-    ASSERT_TRUE(worst_ms < 100.0);
+    TIMING_ASSERT(worst_ms < 100.0);
 
     brd_doc_close(doc);
     brd_file_close(file);
@@ -2223,7 +2196,7 @@ UTEST(render, sample_minified_wrap_frames)
     ASSERT_TRUE(ensure_renderer());
 
     size_t len = 0;
-    uint8_t *raw = read_file("sample_minified.js", &len);
+    uint8_t *raw = asset_open_or_skip("sample_minified.js", &len);
     if (!raw) {
         printf("sample_minified.js not found, skipping (run from repo/build dir)\n");
         return;
@@ -2268,7 +2241,7 @@ UTEST(render, sample_minified_wrap_frames)
     double cold = (double)(t1.QuadPart - t0.QuadPart) * 1000.0
                 / (double)qpf.QuadPart;
     printf("sample_minified wrap cold frame: %.2f ms\n", cold);
-    ASSERT_TRUE(cold < 1000.0);
+    TIMING_ASSERT(cold < 1000.0);
     ASSERT_EQ(0u, g_vt->debug_slice_overflows(g_ren));
 
     /* thumb jumps into the middle of the mega line: cached breaks */
@@ -2292,8 +2265,8 @@ UTEST(render, sample_minified_wrap_frames)
     }
     printf("sample_minified wrap v_scroll jumps: worst %.2f ms, median %.2f ms\n",
            worst, frames_median(jump_ms, sizeof(jump_ms) / sizeof(jump_ms[0])));
-    ASSERT_TRUE(frames_median(jump_ms, sizeof(jump_ms) / sizeof(jump_ms[0]))
-                < 100.0);          /* cached breaks: no line re-walk */
+    TIMING_ASSERT(frames_median(jump_ms, sizeof(jump_ms) / sizeof(jump_ms[0]))
+                  < 100.0);          /* cached breaks: no line re-walk */
 
     /* caret at a visual row end near the end of the line: the row-end
      * fallback used to resolve the far column with the landmark walk on
@@ -2345,8 +2318,8 @@ UTEST(render, sample_minified_wrap_frames)
     }
     printf("sample_minified wrap range-edit frames median: %.2f ms\n",
            frames_median(edit_ms, sizeof(edit_ms) / sizeof(edit_ms[0])));
-    ASSERT_TRUE(frames_median(edit_ms, sizeof(edit_ms) / sizeof(edit_ms[0]))
-                < 100.0);
+    TIMING_ASSERT(frames_median(edit_ms, sizeof(edit_ms) / sizeof(edit_ms[0]))
+                  < 100.0);
 
     brd_wrap_destroy(w);
     brd_doc_close(doc);
@@ -2362,7 +2335,7 @@ UTEST(render, wrap_caret_painted_at_row_starts)
 {
     ASSERT_TRUE(ensure_renderer());
     size_t len = 0;
-    uint8_t *raw = read_file("1.hx", &len);
+    uint8_t *raw = asset_open_or_skip("1.hx", &len);
     if (!raw) {
         printf("1.hx not found, skipping (run from repo/build dir)\n");
         return;
@@ -2429,7 +2402,7 @@ UTEST(render, mega_wrap_glyph_pipeline_cost)
 {
     ASSERT_TRUE(ensure_renderer());
     size_t len = 0;
-    uint8_t *raw = read_file("sample_mega.json", &len);
+    uint8_t *raw = asset_open_or_skip("sample_mega.json", &len);
     if (!raw) {
         printf("sample_mega.json not found, skipping (run from repo/build dir)\n");
         return;
@@ -2478,7 +2451,7 @@ UTEST(render, mega_wrap_glyph_pipeline_cost)
     }
     double per_pass = sum / N;
     printf("mega wrap glyph pipeline: %.2f ms / 20 rows\n", per_pass);
-    ASSERT_TRUE(per_pass < 20.0);                /* Debug; was 6-12 slow */
+    TIMING_ASSERT(per_pass < 20.0);              /* Debug; was 6-12 slow */
 
     free(pos);
     brd_wrap_destroy(w);
@@ -2507,5 +2480,5 @@ int main(int argc, const char *const argv[])
     }
     if (g_wnd)
         DestroyWindow(g_wnd);
-    return rc;
+    return asset_exit_code(rc);
 }

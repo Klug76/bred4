@@ -2039,6 +2039,132 @@ UTEST_F(DocFixture, InsertBlockEmptyPieceUndoIsNoOp)
     brd_file_close(f);
 }
 
+UTEST_F(DocFixture, MaxCellsRowShiftsOnStructuralEdits)
+{
+    BrdDoc *doc = utest_fixture->doc;
+    BrdEditInfo ei;
+    int nr = 0, nc = 0, col = 0;
+
+    type_text(doc, 0, &col, "a");
+    brd_doc_enter(doc, 0, 1, &ei, &nr, &nc);
+    col = 0;
+    type_text(doc, 1, &col, "ab");
+    brd_doc_enter(doc, 1, 2, &ei, &nr, &nc);
+    col = 0;
+    type_text(doc, 2, &col, "abcd");
+    ASSERT_EQ(3, doc->line_count);
+    ASSERT_EQ(4u, doc->max_cells);
+    ASSERT_EQ(2, doc->max_cells_row);
+
+    /* split row 0: the argmax row moves down by one */
+    ASSERT_TRUE(brd_doc_enter(doc, 0, 0, &ei, &nr, &nc));
+    ASSERT_EQ(4, doc->line_count);
+    ASSERT_EQ(3, doc->max_cells_row);
+    ASSERT_EQ(4u, doc->max_cells);
+
+    ASSERT_TRUE(brd_doc_undo(doc, &ei, &nr, &nc, NULL, NULL, NULL));
+    ASSERT_EQ(3, doc->line_count);
+    ASSERT_EQ(2, doc->max_cells_row);
+
+    ASSERT_TRUE(brd_doc_redo(doc, &ei, &nr, &nc, NULL, NULL, NULL));
+    ASSERT_EQ(4, doc->line_count);
+    ASSERT_EQ(3, doc->max_cells_row);
+
+    /* delete a row before the argmax */
+    ASSERT_TRUE(brd_doc_delete_range(doc, 0, 0, 1, 1, &ei));
+    ASSERT_EQ(3, doc->line_count);
+    ASSERT_EQ(2, doc->max_cells_row);
+    ASSERT_EQ(4u, doc->max_cells);
+
+    /* delete the argmax row: the index goes unknown, shrink pass armed */
+    ASSERT_TRUE(brd_doc_delete_range(doc, 1, 2, 2, 4, &ei));
+    ASSERT_EQ(2, doc->line_count);
+    ASSERT_EQ(-1, doc->max_cells_row);
+    ASSERT_TRUE(doc->max_scan_active);
+    ASSERT_EQ(4u, doc->max_cells);
+
+    bool done = false;
+    ASSERT_TRUE(brd_doc_max_cells_scan_step(doc, 100u, &done));
+    ASSERT_TRUE(done);
+    ASSERT_FALSE(doc->max_scan_active);
+    ASSERT_EQ(2u, doc->max_cells);
+    ASSERT_EQ(1, doc->max_cells_row);
+
+    /* a bulk insert moves the argmax row down; undo/redo mirror it */
+    const char *pieces[] = { "X", "YZ" };
+    uint32_t blen = 0;
+    uint8_t *blob = make_blob(pieces, 2, BRD_EOL_LF, &blen);
+    ASSERT_TRUE(blob != NULL);
+    ASSERT_TRUE(brd_doc_insert_block(doc, 0, 0, blob, blen, &ei, &nr, &nc));
+    ASSERT_EQ(3, doc->line_count);
+    ASSERT_EQ(2, doc->max_cells_row);
+    ASSERT_EQ(2u, doc->max_cells);
+
+    ASSERT_TRUE(brd_doc_undo(doc, &ei, &nr, &nc, NULL, NULL, NULL));
+    ASSERT_EQ(2, doc->line_count);
+    ASSERT_EQ(1, doc->max_cells_row);
+    ASSERT_TRUE(brd_doc_redo(doc, &ei, &nr, &nc, NULL, NULL, NULL));
+    ASSERT_EQ(3, doc->line_count);
+    ASSERT_EQ(2, doc->max_cells_row);
+
+    free(blob);
+}
+
+UTEST_F(DocFixture, MaxCellsScanFrontierShifts)
+{
+    BrdDoc *doc = utest_fixture->doc;
+    BrdEditInfo ei;
+    int nr = 0, nc = 0, col = 0;
+
+    type_text(doc, 0, &col, "a");
+    brd_doc_enter(doc, 0, 1, &ei, &nr, &nc);
+    col = 0;
+    type_text(doc, 1, &col, "bb");
+    brd_doc_enter(doc, 1, 2, &ei, &nr, &nc);
+    col = 0;
+    type_text(doc, 2, &col, "ccc");
+    brd_doc_enter(doc, 2, 3, &ei, &nr, &nc);
+    col = 0;
+    type_text(doc, 3, &col, "dddd");
+    brd_doc_enter(doc, 3, 4, &ei, &nr, &nc);
+    col = 0;
+    type_text(doc, 4, &col, "eeeee");
+    ASSERT_EQ(5, doc->line_count);
+    ASSERT_EQ(5u, doc->max_cells);
+    ASSERT_EQ(4, doc->max_cells_row);
+
+    brd_doc_max_cells_scan_begin(doc);
+    bool done = false;
+    ASSERT_TRUE(brd_doc_max_cells_scan_step(doc, 1u, &done));
+    ASSERT_FALSE(done);
+    ASSERT_EQ(1, doc->max_scan_row);
+    ASSERT_EQ(0, doc->max_scan_arg);
+
+    ASSERT_TRUE(brd_doc_max_cells_scan_step(doc, 1u, &done));
+    ASSERT_EQ(2, doc->max_scan_row);
+    ASSERT_EQ(1, doc->max_scan_arg);
+
+    /* an insert before the frontier shifts the scanned prefix */
+    ASSERT_TRUE(brd_doc_enter(doc, 0, 0, &ei, &nr, &nc));
+    ASSERT_EQ(6, doc->line_count);
+    ASSERT_EQ(3, doc->max_scan_row);
+    ASSERT_EQ(2, doc->max_scan_arg);
+    ASSERT_EQ(5, doc->max_cells_row);
+
+    /* deleting the inserted row shifts the frontier and arg back */
+    ASSERT_TRUE(brd_doc_delete_range(doc, 0, 0, 1, 0, &ei));
+    ASSERT_EQ(5, doc->line_count);
+    ASSERT_EQ(2, doc->max_scan_row);
+    ASSERT_EQ(1, doc->max_scan_arg);
+    ASSERT_EQ(4, doc->max_cells_row);
+
+    ASSERT_TRUE(brd_doc_max_cells_scan_step(doc, 100u, &done));
+    ASSERT_TRUE(done);
+    ASSERT_FALSE(doc->max_scan_active);
+    ASSERT_EQ(5u, doc->max_cells);
+    ASSERT_EQ(4, doc->max_cells_row);
+}
+
 UTEST_F(DocFixture, InsertBlockMegaLineOneUndoStep)
 {
     (void)utest_fixture;
