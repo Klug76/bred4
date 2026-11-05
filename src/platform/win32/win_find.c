@@ -113,6 +113,7 @@ static struct {
     FindHistRow rep_hist[FIND_HIST_MAX];
     int rep_hist_count;
     bool inited;
+    bool headless;
     bool prefs_loaded;
     WinFindCorner corner;
     BYTE alpha;
@@ -570,10 +571,11 @@ static void widget_relayout(void)
     bool moved = cur.left != x || cur.top != y;
     bool resized = cur.right - cur.left != w || cur.bottom - cur.top != h;
     bool shown = IsWindowVisible(F.self) != 0;
-    if (moved || resized || shown != F.open) {
+    bool want_show = F.open && !F.headless;
+    if (moved || resized || shown != want_show) {
         UINT flags = SWP_NOACTIVATE;
-        if (F.open && !shown) flags |= SWP_SHOWWINDOW;
-        if (!F.open && shown) flags |= SWP_HIDEWINDOW;
+        if (want_show && !shown) flags |= SWP_SHOWWINDOW;
+        if (!want_show && shown) flags |= SWP_HIDEWINDOW;
         SetWindowPos(F.self, HWND_TOP, x, y, w, h, flags);
     }
 
@@ -1198,4 +1200,14 @@ bool win_find_debug_rect(RECT *out)
     widget_size(&w, &h);
     widget_rect_client(&client, w, h, F.corner, out);
     return true;
+}
+
+void win_find_set_headless(bool on)
+{
+    F.headless = on;
+}
+
+bool win_find_debug_visible(void)
+{
+    return F.self && IsWindowVisible(F.self) != 0;
 }

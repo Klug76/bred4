@@ -5495,6 +5495,93 @@ UTEST(edit, LineNumbersToggleChangesGeometry)
     ASSERT_TRUE(win_edit_get_line_numbers(g_edit));
 }
 
+static uint8_t *doc_text(uint32_t *out_len)
+{
+    int last = g_doc->line_count - 1;
+    return brd_doc_get_text_range(g_doc, 0, 0, last,
+                                  (int)brd_doc_line_len(g_doc, last),
+                                  out_len);
+}
+
+static void parity_script(bool seams)
+{
+    if (seams) {
+        win_edit_debug_resize(g_edit, 1184, 361);
+        win_edit_debug_char(g_edit, L'a', false);
+        win_edit_debug_char(g_edit, L'b', false);
+        win_edit_debug_char(g_edit, L'\r', false);
+        win_edit_debug_char(g_edit, L'c', false);
+        win_edit_debug_char(g_edit, L'\t', false);
+        win_edit_debug_char(g_edit, L'd', false);
+        win_edit_debug_hotkey(g_edit, VK_LEFT, false, false, false);
+        win_edit_debug_hotkey(g_edit, VK_BACK, false, false, false);
+        win_edit_debug_char(g_edit, L'e', false);
+        win_edit_debug_wheel(g_edit, 0, -120);
+    } else {
+        resize_edit(1184, 361);
+        send_char(L'a');
+        send_char(L'b');
+        send_char(L'\r');
+        send_char(L'c');
+        send_char(L'\t');
+        send_char(L'd');
+        SendMessageW(g_edit, WM_KEYDOWN, VK_LEFT, 0);
+        SendMessageW(g_edit, WM_KEYDOWN, VK_BACK, 0);
+        send_char(L'e');
+        send_wheel(0, -120);
+    }
+
+    float cw, lh, pl, pt, pr;
+    win_edit_debug_geometry(g_edit, g_doc, &cw, &lh, &pl, &pt, &pr);
+    int x = (int)(pl + 2.5f * cw);
+    int y = (int)(pt + 1.5f * lh);
+    if (seams) {
+        win_edit_debug_click(g_edit, x, y, false, false);
+        win_edit_debug_char(g_edit, L'z', false);
+        win_edit_debug_resize(g_edit, 900, 400);
+    } else {
+        SendMessageW(g_edit, WM_LBUTTONDOWN, 0, MAKELPARAM((short)x, (short)y));
+        SendMessageW(g_edit, WM_LBUTTONUP, 0, MAKELPARAM((short)x, (short)y));
+        send_char(L'z');
+        resize_edit(900, 400);
+    }
+}
+
+UTEST(edit, DebugSeamsMatchMessageInput)
+{
+    ASSERT_TRUE(env_ensure());
+    BYTE keys[256];
+    memset(keys, 0, sizeof keys);
+    SetKeyboardState(keys);
+
+    open_text("one\r\ntwo three\r\nfour");
+    parity_script(false);
+    uint32_t msg_len = 0;
+    uint8_t *msg = doc_text(&msg_len);
+    BrdView mv = cur_view();
+
+    open_text("one\r\ntwo three\r\nfour");
+    parity_script(true);
+    uint32_t seam_len = 0;
+    uint8_t *seam = doc_text(&seam_len);
+    BrdView sv = cur_view();
+
+    ASSERT_EQ(msg_len, seam_len);
+    ASSERT_TRUE(msg_len == 0 || memcmp(msg, seam, msg_len) == 0);
+    ASSERT_EQ(mv.caret_row, sv.caret_row);
+    ASSERT_EQ(mv.caret_col, sv.caret_col);
+    ASSERT_EQ(mv.has_selection, sv.has_selection);
+    ASSERT_EQ((int)mv.sel_mode, (int)sv.sel_mode);
+    ASSERT_EQ(mv.sel_row0, sv.sel_row0);
+    ASSERT_EQ(mv.sel_col0, sv.sel_col0);
+    ASSERT_EQ(mv.sel_row1, sv.sel_row1);
+    ASSERT_EQ(mv.sel_col1, sv.sel_col1);
+    ASSERT_EQ(mv.v_scroll, sv.v_scroll);
+    ASSERT_EQ(mv.h_scroll, sv.h_scroll);
+    free(msg);
+    free(seam);
+}
+
 UTEST_STATE();
 int main(int argc, const char *const argv[])
 {

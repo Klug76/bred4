@@ -80,6 +80,11 @@ enum {
     WIN_FIND_CMD_CLOSE,
 };
 
+/* Headless tests: the widget lays out and reports its state but never
+ * shows its top-level popup. */
+void win_find_set_headless(bool on);
+bool win_find_debug_visible(void);
+
 void win_find_debug_set_text(const WCHAR *find_text, const WCHAR *replace_text);
 void win_find_debug_exec(int cmd);
 int  win_find_debug_counter(WCHAR *out, int cap);

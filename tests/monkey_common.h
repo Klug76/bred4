@@ -19,6 +19,7 @@ typedef struct MonkeyEnv {
     BrdDoc   *doc;
     uint32_t  rng;
     int       cur;       /* pane that receives the ops */
+    int       height[2]; /* pane client heights kept across resizes */
     bool      clip_ok;
     int       zoom_dir;
     unsigned  op_no;     /* 1-based op counter for diagnostics */

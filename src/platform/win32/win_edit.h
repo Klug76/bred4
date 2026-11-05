@@ -262,6 +262,14 @@ void win_edit_debug_selection(HWND edit, BrdView *out_view,
 void win_edit_debug_hotkey(HWND edit, UINT vk, bool ctrl, bool alt, bool shift);
 void win_edit_debug_tab(HWND edit, bool shift);
 
+/* Input seams with explicit modifiers: the same handlers as WM_CHAR,
+ * WM_LBUTTONDOWN/UP (client pixels), WM_MOUSEWHEEL, WM_SIZE and WM_TIMER. */
+void win_edit_debug_char(HWND edit, WCHAR ch, bool shift);
+void win_edit_debug_click(HWND edit, int x, int y, bool shift, bool alt);
+void win_edit_debug_wheel(HWND edit, UINT mods, int delta);
+void win_edit_debug_resize(HWND edit, int w, int h);
+void win_edit_debug_timer(HWND edit, UINT id);
+
 /* Current sticky vertical goal cell. */
 int32_t win_edit_debug_goal(HWND edit);
 

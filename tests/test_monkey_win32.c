@@ -68,9 +68,9 @@ static bool env_ensure(MonkeyEnv *m)
     m->edit[0] = win_edit_create(g_parent, inst);
     if (!m->edit[0]) return false;
     m->cur = 0;
+    m->height[0] = 361;
     win_edit_set_headless(m->edit[0], true);
-    MoveWindow(m->edit[0], 0, 0, 1184, 361, TRUE);
-    SendMessageW(m->edit[0], WM_SIZE, 0, MAKELPARAM(1184, 361));
+    win_edit_debug_resize(m->edit[0], 1184, 361);
     return true;
 }
 
@@ -127,8 +127,8 @@ UTEST(Monkey, sample_lang_jpRandomOps)
             }
             if (op % 40 == 39) {
                 for (int k = 0; k < 200 && m->doc->max_scan_active; k++)
-                    SendMessageW(m->edit[0], WM_TIMER, TIMER_SCAN, 0);
-                SendMessageW(m->edit[0], WM_TIMER, TIMER_BLINK, 0);
+                    win_edit_debug_timer(m->edit[0], TIMER_SCAN);
+                win_edit_debug_timer(m->edit[0], TIMER_BLINK);
             }
             if (op % 250 == 249) {
                 int bad_pane = -2;
@@ -179,8 +179,7 @@ UTEST(Monkey, sample_lang_jpRandomOps)
     int bad_pane = -2;
     ASSERT_TRUE(monkey_invariants(m, &bad_pane));
 
-    char junk = '#';
-    SendMessageW(m->edit[0], WM_CHAR, (WPARAM)(WCHAR)junk, 0);
+    win_edit_debug_char(m->edit[0], L'#', false);
     ASSERT_FALSE(monkey_doc_matches_raw(m, &bad_row));
 
     monkey_free_doc(m);

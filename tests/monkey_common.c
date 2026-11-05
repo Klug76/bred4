@@ -9,8 +9,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define TIMER_SCAN 3
-
 void monkey_seed(MonkeyEnv *m, uint32_t seed)
 {
     memset(m, 0, sizeof(*m));
@@ -102,18 +100,17 @@ static void exec(MonkeyEnv *m, WinEditCmd cmd, bool extend)
 
 static void send_char(MonkeyEnv *m, WCHAR ch)
 {
-    SendMessageW(edit_of(m), WM_CHAR, (WPARAM)ch, 0);
+    win_edit_debug_char(edit_of(m), ch, false);
 }
 
 static void send_key(MonkeyEnv *m, UINT vk)
 {
-    SendMessageW(edit_of(m), WM_KEYDOWN, (WPARAM)vk, 0);
+    win_edit_debug_hotkey(edit_of(m), vk, false, false, false);
 }
 
 static void send_wheel(MonkeyEnv *m, WORD mods, int delta)
 {
-    SendMessageW(edit_of(m), WM_MOUSEWHEEL,
-                 MAKEWPARAM(mods, (short)delta), 0);
+    win_edit_debug_wheel(edit_of(m), mods, delta);
 }
 
 static void click_at_cell(MonkeyEnv *m, int row, float cell)
@@ -123,8 +120,7 @@ static void click_at_cell(MonkeyEnv *m, int row, float cell)
     (void)pr;
     int x = (int)(pl + cell * cw);
     int y = (int)(pt + ((float)row + 0.5f) * lh);
-    SendMessageW(edit_of(m), WM_LBUTTONDOWN, 0, MAKELPARAM((short)x, (short)y));
-    SendMessageW(edit_of(m), WM_LBUTTONUP, 0, MAKELPARAM((short)x, (short)y));
+    win_edit_debug_click(edit_of(m), x, y, false, false);
 }
 
 static void type_random_char(MonkeyEnv *m)
@@ -147,13 +143,10 @@ static void type_random_char(MonkeyEnv *m)
 static void resize_random(MonkeyEnv *m)
 {
     HWND edit = edit_of(m);
-    RECT rc;
-    GetWindowRect(edit, &rc);
-    int h = (int)(rc.bottom - rc.top);
+    int h = m->height[m->cur];
     if (h < 80) h = 80;
     int w = 200 + rnd_below(m, 1100);
-    MoveWindow(edit, 0, 0, w, h, TRUE);
-    SendMessageW(edit, WM_SIZE, 0, MAKELPARAM(w, h));
+    win_edit_debug_resize(edit, w, h);
 }
 
 /* ── the op table (weights match the single-pane baseline) ──────────── */

@@ -89,12 +89,12 @@ static bool env_ensure(MonkeyEnv *m)
     m->edit[1] = win_edit_create(g_parent, inst);
     if (!m->edit[0] || !m->edit[1]) return false;
     m->cur = 0;
+    m->height[0] = 300;
+    m->height[1] = 100;
     win_edit_set_headless(m->edit[0], true);
     win_edit_set_headless(m->edit[1], true);
-    MoveWindow(m->edit[0], 0,   0, 1184, 300, TRUE);
-    MoveWindow(m->edit[1], 0, 310, 1184, 100, TRUE);
-    SendMessageW(m->edit[0], WM_SIZE, 0, MAKELPARAM(1184, 300));
-    SendMessageW(m->edit[1], WM_SIZE, 0, MAKELPARAM(1184, 100));
+    win_edit_debug_resize(m->edit[0], 1184, 300);
+    win_edit_debug_resize(m->edit[1], 1184, 100);
     return true;
 }
 
@@ -165,8 +165,8 @@ UTEST(MonkeySplit, sample_lang_jpTwoPanes)
 
             if (op % 40 == 39) {
                 for (int k = 0; k < 200 && m->doc->max_scan_active; k++)
-                    SendMessageW(m->edit[0], WM_TIMER, TIMER_SCAN, 0);
-                SendMessageW(m->edit[0], WM_TIMER, TIMER_BLINK, 0);
+                    win_edit_debug_timer(m->edit[0], TIMER_SCAN);
+                win_edit_debug_timer(m->edit[0], TIMER_BLINK);
             }
             if (op % 25 == 24) {
                 int bad_pane = -2;
@@ -222,7 +222,7 @@ UTEST(MonkeySplit, sample_lang_jpTwoPanes)
 
     /* a byte-level corruption breaks the match again; both panes stay
      * consistent: the cross-pane chain is live, not dead state */
-    SendMessageW(m->edit[0], WM_CHAR, (WPARAM)'#', 0);
+    win_edit_debug_char(m->edit[0], L'#', false);
     ASSERT_FALSE(monkey_doc_matches_raw(m, &bad_row));
     bad_pane = -2;
     ASSERT_TRUE(monkey_invariants(m, &bad_pane));

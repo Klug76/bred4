@@ -38,7 +38,25 @@ MSYS_NO_PATHCONV=1 cmd /c build.bat Debug
 MSYS_NO_PATHCONV=1 cmd /c gate.bat
 ```
 
-Release — поставляемая конфигурация: агрегатная сборка обязана компилироваться (`/WX` ловит Release-only предупреждения, тесты с `_DEBUG`-кодом не должны регистрироваться в Release). DebugAsan остаётся отдельным прогоном (`build.bat DebugAsan`, затем ctest в `build\DebugAsan`): он медленнее и известен флейком `sample_minified_h_scroll_frames`.
+Release — поставляемая конфигурация: агрегатная сборка обязана компилироваться (`/WX` ловит Release-only предупреждения, тесты с `_DEBUG`-кодом не должны регистрироваться в Release). DebugAsan остаётся отдельным прогоном (`build.bat DebugAsan`, затем `test.bat full Asan`): он медленнее и известен флейком `sample_minified_h_scroll_frames`.
+
+## Тесты
+
+Итерационный цикл: `build.bat Debug`, затем быстрый набор.
+
+```
+MSYS_NO_PATHCONV=1 cmd /c test.bat fast
+```
+
+`test.bat` из корня; второй аргумент — конфигурация (Debug по умолчанию → `build`, Release → `build\Release`, Asan → `build\DebugAsan`):
+
+- `test.bat fast` — всё быстрое (метка `fast`), ~15 с в Debug;
+- `test.bat core` / `test.bat win32` — быстрые кейсы ядра / Win32-слоя (slow сюда не входит);
+- `test.bat slow` — тяжёлые стресс-кейсы (`test_brd_doc_stress`: мега-строки, paste storm);
+- `test.bat full` — весь блокирующий набор;
+- примеры: `test.bat full Release`, `test.bat full Asan`.
+
+Полный набор и `gate.bat` — конец этапа или крупная переделка, не каждый цикл. Тесты не показывают окон и не активируются: родительские окна скрыты, popup поиска в headless-режиме не выводится. Новые тесты обязаны сохранять это свойство.
 
 ## Отладка
 

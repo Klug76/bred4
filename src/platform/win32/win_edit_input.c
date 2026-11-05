@@ -404,6 +404,203 @@ static void send_context_menu(HWND wnd, EditState *st)
                  (WPARAM)wnd, (LPARAM)&pt);
 }
 
+static bool edit_char_input(EditState *st, WCHAR ch, bool shift)
+{
+    if (!st->view.doc) return false;
+    if (ch == 0x0D) {
+        type_enter(st);
+        if (!st->headless) {
+            char sbuf[160];
+            win_log(WIN_LOG_INFO, "key: Enter%s",
+                    pos_suffix(st, sbuf, sizeof sbuf));
+        }
+        return true;
+    }
+    if (ch == 0x09) {
+        handle_tab(st, shift);
+        if (!st->headless) {
+            char sbuf[160];
+            win_log(WIN_LOG_INFO, "key: %sTab%s",
+                    shift ? "Shift+" : "",
+                    pos_suffix(st, sbuf, sizeof sbuf));
+        }
+        return true;
+    }
+    if (ch == 0x08 || ch == 0x1B || ch == 0x7F || ch < 0x20) return true;
+    if (ch >= 0xD800u && ch <= 0xDBFFu) {
+        st->pending_high = ch;
+        return true;
+    }
+    if (ch >= 0xDC00u && ch <= 0xDFFFu) {
+        if (st->pending_high) {
+            uint32_t cp = 0x10000u
+                + ((uint32_t)(st->pending_high - 0xD800u) << 10)
+                + (uint32_t)(ch - 0xDC00u);
+            st->pending_high = 0;
+            type_cp(st, cp);
+        }
+        return true;
+    }
+    st->pending_high = 0;
+    type_cp(st, (uint32_t)ch);
+    return true;
+}
+
+static bool edit_mouse_down(EditState *st, int x, int y, bool shift, bool alt)
+{
+    if (!st->view.doc || !st->renderer) return false;
+    prof_begin(st);
+    SetFocus(st->self);
+    st->pending_high = 0;
+
+    int row, col;
+    pixel_to_point(st, x, y, &row, &col);
+    BrdView *v = &st->view;
+
+    if (shift) {
+        if (!v->has_selection && v->sel_mode != BRD_SEL_BLOCK) {
+            st->anchor_row = v->caret_row;
+            st->anchor_col = v->caret_col;
+        }
+        st->dragging    = true;
+        st->drag_block  = false;
+        st->word_drag   = false;
+        st->last_cursor.x = x;
+        st->last_cursor.y = y;
+        if (v->sel_mode == BRD_SEL_BLOCK) {
+            block_set_active(st, row,
+                             (int32_t)cell_of_client_x(st, (float)x));
+            brd_view_set_block(v, st->banchor_row, st->banchor_cell,
+                               row, v->caret_cell);
+        } else {
+            drag_update(st, x, y);
+        }
+    } else if (alt && !wrap_on(st)) {
+        /* block selection under wrap is unavailable (Т12): Alt+click
+         * falls through to a plain click */
+        st->dragging      = true;
+        st->drag_block    = true;
+        st->word_drag     = false;
+        st->last_cursor.x = x;
+        st->last_cursor.y = y;
+        brd_view_clear_selection(v);
+        st->banchor_row  = row;
+        st->banchor_cell = (int32_t)cell_of_client_x(st, (float)x);
+        block_set_active(st, row, st->banchor_cell);
+        brd_view_set_block(v, st->banchor_row, st->banchor_cell,
+                           row, v->caret_cell);
+    } else {
+        brd_view_clear_selection(v);
+        set_caret(st, row, col, true);
+        st->anchor_row  = row;
+        st->anchor_col  = col;
+        st->banchor_row  = row;
+        st->banchor_cell = (int32_t)cell_of_client_x(st, (float)x);
+        st->dragging      = true;
+        st->drag_block    = false;
+        st->word_drag     = false;
+        st->last_cursor.x = x;
+        st->last_cursor.y = y;
+    }
+    if (st->dragging && !st->headless) SetCapture(st->self);
+    autoscroll_arm(st, x, y);
+    caret_changed(st);
+    prof_end(st, "click", 0.0);
+    return true;
+}
+
+static void edit_mouse_up(EditState *st)
+{
+    if (st->dragging) {
+        st->dragging = false;      /* before ReleaseCapture: the
+                                    * resulting WM_CAPTURECHANGED
+                                    * must see no active drag */
+        drag_end(st);
+        if (!st->headless) ReleaseCapture();
+    }
+}
+
+static bool edit_wheel(EditState *st, UINT mods, int delta)
+{
+    if (!st->view.doc) return false;
+    if (mods & MK_CONTROL) {
+        st->wheel_zoom_acc += delta;
+        int steps = st->wheel_zoom_acc / WHEEL_DELTA;
+        st->wheel_zoom_acc -= steps * WHEEL_DELTA;
+        if (steps && st->renderer) {
+            st->vt->set_zoom(st->renderer, steps);
+            wrap_sync_layout(st);
+            clamp_scroll(st);
+            update_scrollbar(st);
+            ensure_caret_visible(st);
+            InvalidateRect(st->self, NULL, FALSE);
+        }
+        return true;
+    }
+    if ((mods & MK_SHIFT) && !(mods & MK_CONTROL)) {
+        st->wheel_cells_acc += delta;
+        int steps = st->wheel_cells_acc / WHEEL_DELTA;
+        st->wheel_cells_acc -= steps * WHEEL_DELTA;
+        if (steps) scroll_to_cells(st, st->view.h_scroll
+                                     - steps * WHEEL_CELLS);
+        return true;
+    }
+    st->wheel_lines_acc += delta;
+    int steps = st->wheel_lines_acc / WHEEL_DELTA;
+    st->wheel_lines_acc -= steps * WHEEL_DELTA;
+    if (!steps) return true;
+    UINT lines = WHEEL_LINES;
+    SystemParametersInfoW(SPI_GETWHEELSCROLLLINES, 0, &lines, 0);
+    if (lines == WHEEL_PAGESCROLL)
+        scroll_to_rows(st, st->view.v_scroll - steps * visible_rows(st));
+    else if (lines)
+        scroll_to_rows(st, st->view.v_scroll
+                         - steps * (int32_t)lines);
+    return true;
+}
+
+static void edit_resize(EditState *st, int w, int h)
+{
+    if (st->renderer)
+        st->vt->resize(st->renderer, w, h);
+    uint32_t sync = wrap_sync_layout(st);
+    clamp_scroll(st);
+    /* a reflow keeps the viewport content; do not yank it back to a
+     * caret the user had scrolled out of view. The same-width WM_SIZE
+     * that follows the reflow must not reveal either: the layout is
+     * still converging and the reveal would be estimate-based. */
+    bool width_changed = (sync & WRAP_SYNC_WIDTH_CHANGED) != 0;
+    bool may_reveal = width_changed
+        ? (sync & WRAP_SYNC_CARET_VISIBLE) != 0
+        : !st->wrap_anchor;
+    if (st->has_focus && may_reveal)
+        ensure_caret_visible(st);
+    update_scrollbar(st);
+    scan_timer_sync(st);
+    InvalidateRect(st->self, NULL, FALSE);
+}
+
+static bool edit_timer(EditState *st, UINT id)
+{
+    switch (id) {
+    case TIMER_BLINK:
+        st->view.caret_visible = !st->view.caret_visible;
+        InvalidateRect(st->self, NULL, FALSE);
+        return true;
+    case TIMER_UNDO_SEAL:
+        if (st->view.doc) brd_doc_undo_seal(st->view.doc);
+        KillTimer(st->self, TIMER_UNDO_SEAL);
+        return true;
+    case TIMER_SCAN:
+        scan_step_timer(st);
+        return true;
+    case TIMER_AUTOSCROLL:
+        autoscroll_drive(st);
+        return true;
+    }
+    return false;
+}
+
 LRESULT CALLBACK edit_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
 {
     EditState *st = (EditState *)GetWindowLongPtrW(wnd, GWLP_USERDATA);
@@ -492,26 +689,9 @@ LRESULT CALLBACK edit_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_ERASEBKGND:
         return 1;
 
-    case WM_SIZE: {
-        if (st->renderer)
-            st->vt->resize(st->renderer, LOWORD(lp), HIWORD(lp));
-        uint32_t sync = wrap_sync_layout(st);
-        clamp_scroll(st);
-        /* a reflow keeps the viewport content; do not yank it back to a
-         * caret the user had scrolled out of view. The same-width WM_SIZE
-         * that follows the reflow must not reveal either: the layout is
-         * still converging and the reveal would be estimate-based. */
-        bool width_changed = (sync & WRAP_SYNC_WIDTH_CHANGED) != 0;
-        bool may_reveal = width_changed
-            ? (sync & WRAP_SYNC_CARET_VISIBLE) != 0
-            : !st->wrap_anchor;
-        if (st->has_focus && may_reveal)
-            ensure_caret_visible(st);
-        update_scrollbar(st);
-        scan_timer_sync(st);
-        InvalidateRect(wnd, NULL, FALSE);
+    case WM_SIZE:
+        edit_resize(st, LOWORD(lp), HIWORD(lp));
         return 0;
-    }
 
     case WM_VSCROLL: {
         if (!st->view.doc) break;
@@ -571,45 +751,10 @@ LRESULT CALLBACK edit_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
     }
 
-    case WM_MOUSEWHEEL: {
-        if (!st->view.doc) break;
-        int delta = (int)(short)HIWORD(wp);
-        /* wheel messages carry their modifier flags in wParam */
-        if (wp & MK_CONTROL) {
-            st->wheel_zoom_acc += delta;
-            int steps = st->wheel_zoom_acc / WHEEL_DELTA;
-            st->wheel_zoom_acc -= steps * WHEEL_DELTA;
-            if (steps && st->renderer) {
-                st->vt->set_zoom(st->renderer, steps);
-                wrap_sync_layout(st);
-                clamp_scroll(st);
-                update_scrollbar(st);
-                ensure_caret_visible(st);
-                InvalidateRect(wnd, NULL, FALSE);
-            }
+    case WM_MOUSEWHEEL:
+        if (edit_wheel(st, LOWORD(wp), (int)(short)HIWORD(wp)))
             return 0;
-        }
-        if ((wp & MK_SHIFT) && !(wp & MK_CONTROL)) {
-            st->wheel_cells_acc += delta;
-            int steps = st->wheel_cells_acc / WHEEL_DELTA;
-            st->wheel_cells_acc -= steps * WHEEL_DELTA;
-            if (steps) scroll_to_cells(st, st->view.h_scroll
-                                         - steps * WHEEL_CELLS);
-            return 0;
-        }
-        st->wheel_lines_acc += delta;
-        int steps = st->wheel_lines_acc / WHEEL_DELTA;
-        st->wheel_lines_acc -= steps * WHEEL_DELTA;
-        if (!steps) return 0;
-        UINT lines = WHEEL_LINES;
-        SystemParametersInfoW(SPI_GETWHEELSCROLLLINES, 0, &lines, 0);
-        if (lines == WHEEL_PAGESCROLL)
-            scroll_to_rows(st, st->view.v_scroll - steps * visible_rows(st));
-        else if (lines)
-            scroll_to_rows(st, st->view.v_scroll
-                             - steps * (int32_t)lines);
-        return 0;
-    }
+        break;
 
     case WM_MOUSEACTIVATE:
         if (!st->app_active && st->view.has_selection) {
@@ -656,69 +801,12 @@ LRESULT CALLBACK edit_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
     }
 
     case WM_LBUTTONDOWN: {
-        if (!st->view.doc || !st->renderer) break;
-        prof_begin(st);
-        SetFocus(wnd);
-        st->pending_high = 0;
         int x = (int)(short)LOWORD(lp);
         int y = (int)(short)HIWORD(lp);
-        bool shift = (wp & MK_SHIFT) != 0;
-        bool alt   = GetKeyState(VK_MENU) < 0;   /* wParam carries no Alt */
-
-        int row, col;
-        pixel_to_point(st, x, y, &row, &col);
-        BrdView *v = &st->view;
-
-        if (shift) {
-            if (!v->has_selection && v->sel_mode != BRD_SEL_BLOCK) {
-                st->anchor_row = v->caret_row;
-                st->anchor_col = v->caret_col;
-            }
-            st->dragging    = true;
-            st->drag_block  = false;
-            st->word_drag   = false;
-            st->last_cursor.x = x;
-            st->last_cursor.y = y;
-            if (v->sel_mode == BRD_SEL_BLOCK) {
-                block_set_active(st, row,
-                                 (int32_t)cell_of_client_x(st, (float)x));
-                brd_view_set_block(v, st->banchor_row, st->banchor_cell,
-                                   row, v->caret_cell);
-            } else {
-                drag_update(st, x, y);
-            }
-        } else if (alt && !wrap_on(st)) {
-            /* block selection under wrap is unavailable (Т12): Alt+click
-             * falls through to a plain click */
-            st->dragging      = true;
-            st->drag_block    = true;
-            st->word_drag     = false;
-            st->last_cursor.x = x;
-            st->last_cursor.y = y;
-            brd_view_clear_selection(v);
-            st->banchor_row  = row;
-            st->banchor_cell = (int32_t)cell_of_client_x(st, (float)x);
-            block_set_active(st, row, st->banchor_cell);
-            brd_view_set_block(v, st->banchor_row, st->banchor_cell,
-                               row, v->caret_cell);
-        } else {
-            brd_view_clear_selection(v);
-            set_caret(st, row, col, true);
-            st->anchor_row  = row;
-            st->anchor_col  = col;
-            st->banchor_row  = row;
-            st->banchor_cell = (int32_t)cell_of_client_x(st, (float)x);
-            st->dragging      = true;
-            st->drag_block    = false;
-            st->word_drag     = false;
-            st->last_cursor.x = x;
-            st->last_cursor.y = y;
-        }
-        if (st->dragging && !st->headless) SetCapture(wnd);
-        autoscroll_arm(st, x, y);
-        caret_changed(st);
-        prof_end(st, "click", 0.0);
-        return 0;
+        if (edit_mouse_down(st, x, y, (wp & MK_SHIFT) != 0,
+                            GetKeyState(VK_MENU) < 0))
+            return 0;
+        break;
     }
 
     case WM_MOUSEMOVE: {
@@ -734,13 +822,7 @@ LRESULT CALLBACK edit_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
     }
 
     case WM_LBUTTONUP:
-        if (st->dragging) {
-            st->dragging = false;      /* before ReleaseCapture: the
-                                        * resulting WM_CAPTURECHANGED
-                                        * must see no active drag */
-            drag_end(st);
-            if (!st->headless) ReleaseCapture();
-        }
+        edit_mouse_up(st);
         return 0;
 
     case WM_CAPTURECHANGED:
@@ -813,48 +895,10 @@ LRESULT CALLBACK edit_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         if ((WCHAR)wp != L' ') return 0;
         break;
 
-    case WM_CHAR: {
-        if (!st->view.doc) break;
-        WCHAR ch = (WCHAR)wp;
-        if (ch == 0x0D) {
-            type_enter(st);
-            if (!st->headless) {
-                char sbuf[160];
-                win_log(WIN_LOG_INFO, "key: Enter%s",
-                        pos_suffix(st, sbuf, sizeof sbuf));
-            }
+    case WM_CHAR:
+        if (edit_char_input(st, (WCHAR)wp, GetKeyState(VK_SHIFT) < 0))
             return 0;
-        }
-        if (ch == 0x09) {
-            bool outdent = GetKeyState(VK_SHIFT) < 0;
-            handle_tab(st, outdent);
-            if (!st->headless) {
-                char sbuf[160];
-                win_log(WIN_LOG_INFO, "key: %sTab%s",
-                        outdent ? "Shift+" : "",
-                        pos_suffix(st, sbuf, sizeof sbuf));
-            }
-            return 0;
-        }
-        if (ch == 0x08 || ch == 0x1B || ch == 0x7F || ch < 0x20) return 0;
-        if (ch >= 0xD800u && ch <= 0xDBFFu) {
-            st->pending_high = ch;
-            return 0;
-        }
-        if (ch >= 0xDC00u && ch <= 0xDFFFu) {
-            if (st->pending_high) {
-                uint32_t cp = 0x10000u
-                    + ((uint32_t)(st->pending_high - 0xD800u) << 10)
-                    + (uint32_t)(ch - 0xDC00u);
-                st->pending_high = 0;
-                type_cp(st, cp);
-            }
-            return 0;
-        }
-        st->pending_high = 0;
-        type_cp(st, (uint32_t)ch);
-        return 0;
-    }
+        break;
 
     case BRED4WM_DOC_APPLY:
         if (st->view.doc) {
@@ -907,26 +951,46 @@ LRESULT CALLBACK edit_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
 
     case WM_TIMER:
-        switch (wp) {
-        case TIMER_BLINK:
-            st->view.caret_visible = !st->view.caret_visible;
-            InvalidateRect(wnd, NULL, FALSE);
+        if (edit_timer(st, (UINT)wp))
             return 0;
-        case TIMER_UNDO_SEAL:
-            if (st->view.doc) brd_doc_undo_seal(st->view.doc);
-            KillTimer(wnd, TIMER_UNDO_SEAL);
-            return 0;
-        case TIMER_SCAN:
-            scan_step_timer(st);
-            return 0;
-        case TIMER_AUTOSCROLL:
-            autoscroll_drive(st);
-            return 0;
-        }
         break;
 
     case WM_DPICHANGED:
         break;   /* handled through win_edit_set_dpi from the top level */
     }
     return DefWindowProcW(wnd, msg, wp, lp);
+}
+
+void win_edit_debug_char(HWND edit, WCHAR ch, bool shift)
+{
+    EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
+    if (st) edit_char_input(st, ch, shift);
+}
+
+void win_edit_debug_click(HWND edit, int x, int y, bool shift, bool alt)
+{
+    EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
+    if (!st) return;
+    if (edit_mouse_down(st, x, y, shift, alt))
+        edit_mouse_up(st);
+}
+
+void win_edit_debug_wheel(HWND edit, UINT mods, int delta)
+{
+    EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
+    if (st) edit_wheel(st, mods, delta);
+}
+
+void win_edit_debug_resize(HWND edit, int w, int h)
+{
+    SetWindowPos(edit, NULL, 0, 0, w, h,
+                 SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
+    if (st) edit_resize(st, w, h);
+}
+
+void win_edit_debug_timer(HWND edit, UINT id)
+{
+    EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
+    if (st) edit_timer(st, id);
 }

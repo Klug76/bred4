@@ -334,14 +334,25 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
 ## 11. Тесты
 
 - Ядро (core) — utest.h, нативный запуск (VMemOps/posix-подобный бэкенд прототипа); бенчи отдельным бинарником (ubench.h).
-- ctest — 36 записей (2026-11-04): 33 блокирующих (19 core-бинарников с `test_brd_wrap`,
-  `test_render_glyphs`, `test_render_win32`, `test_edit_win32`, `test_edit_matrix_win32`,
-  `test_monkey_win32`, `test_monkey_split_win32`, `test_recovery_win32`, `test_mru_win32`,
-  `test_find_win32`, `test_file_io_win32`, `test_session_win32` и статические
+- ctest — 37 записей (2026-11-05): 34 блокирующих (21 core-бинарник, включая
+  `test_brd_doc`/`test_brd_doc_stress`; 11 Win32-целей — glyphs/render/edit/matrix/
+  monkey/monkey_split/recovery/MRU/find/file_io/session — и статические
   `core_pure`/`fs_policy`) и 3 perf-записи (`test_render_win32_perf`,
-  `test_render_win32_perf_big`, `test_edit_win32_perf`, метка `perf`). `build.bat`
-  собирает всё, но запускает только тривиальный `test_core`; `gate.bat` прогоняет
-  блокирующий набор (`ctest -LE perf`) в Debug и Release, затем non-blocking perf-прогон.
+  `test_render_win32_perf_big`, `test_edit_win32_perf`).
+- Метки: `fast` (33 записи), `slow` (только `test_brd_doc_stress`: мега-строки и
+  paste storm, ~35 с Debug / ~60 с ASan), `core`, `win32`, `policy`, `perf`.
+  Быстрый цикл — `test.bat fast` (~15 с Debug); `test.bat core|win32` — быстрые
+  кейсы модуля, `test.bat slow|full` и конфигурация вторым аргументом
+  (`Release`, `Asan`). `build.bat` собирает всё,
+  но запускает только тривиальный `test_core`; `gate.bat` прогоняет блокирующий
+  набор (`ctest -LE perf`) в Debug и Release, затем non-blocking perf-прогон.
+- Monkey: op-поток идёт через командные швы (`win_edit_debug_char/click/wheel/
+  resize/timer`, `win_edit_debug_hotkey`), а не через WM_CHAR/WM_KEYDOWN/MoveWindow;
+  модификаторы явные (без `GetKeyState`), HWND панели остаётся скрытым. Parity-кейс
+  `edit.DebugSeamsMatchMessageInput` сверяет швы с сообщениями.
+- Тесты не показывают окон и не активируются: родительские окна скрыты, popup поиска
+  в headless-режиме (`win_find_set_headless`) не выводится, `win_find_debug_visible` —
+  сторож.
 - Рендер: numeric-кейсы (сетка, слоты, реальный шейпинг, edit-control, monkey) в ctest;
   PNG-дампы — env-gated/manual (`BRED4_PNG`, `BRED4_PNG_ASSET`, `BRED4_PNG_PT`,
   `BRED4_PNG_ROW`), в ctest не входят. В дебаг-сборке рендер пишет лог-ассерты

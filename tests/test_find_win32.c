@@ -243,6 +243,7 @@ UTEST_F_SETUP(FindFixture)
     brd_mru_init(&g_mru);
     g_mru_loaded = false;
     ASSERT_TRUE(win_find_init(g_main, g_inst));
+    win_find_set_headless(true);
 }
 
 UTEST_F_TEARDOWN(FindFixture)
@@ -257,6 +258,18 @@ UTEST_F_TEARDOWN(FindFixture)
 }
 
 /* ── tests ───────────────────────────────────────────────────────────── */
+
+UTEST_F(FindFixture, HeadlessOpenNeverShowsThePopup)
+{
+    (void)utest_fixture;
+    open_text("alpha");
+    ASSERT_FALSE(win_find_debug_visible());
+    win_find_open(g_edit, false);
+    ASSERT_TRUE(win_find_is_open());
+    ASSERT_FALSE(win_find_debug_visible());
+    win_find_close();
+    ASSERT_FALSE(win_find_debug_visible());
+}
 
 UTEST_F(FindFixture, OpenPrefillsFromSelectionOrWord)
 {
@@ -470,6 +483,7 @@ UTEST_F(FindFixture, HistoryAndOptionsSurviveRestart)
     brd_mru_init(&g_mru);
     g_mru_loaded = false;
     ASSERT_TRUE(win_find_init(g_main, g_inst));
+    win_find_set_headless(true);
 
     /* history loads with the first open */
     win_find_open(g_edit, false);

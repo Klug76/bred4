@@ -194,7 +194,7 @@ function(bred4_add_test name)
   target_compile_definitions(${name} PRIVATE FLO_DEBUG_MODE=2)
   bred4_warnings_as_errors(${name})
   add_test(NAME ${name} COMMAND ${name})
-  set_tests_properties(${name} PROPERTIES TIMEOUT 120)
+  set_tests_properties(${name} PROPERTIES TIMEOUT 120 LABELS "fast;core")
 endfunction()
 
 bred4_add_test(test_core)
@@ -212,9 +212,17 @@ target_compile_definitions(test_brd_snapshot PRIVATE
 bred4_add_test(test_brd_gap)
 bred4_add_test(test_brd_history)
 bred4_add_test(test_brd_doc)
-set_tests_properties(test_brd_doc PROPERTIES TIMEOUT 300)
 target_compile_definitions(test_brd_doc PRIVATE
   BRED4_TEST_ASSETS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets")
+add_executable(test_brd_doc_stress tests/test_brd_doc_stress.c ${VMEM_SRC})
+target_link_libraries(test_brd_doc_stress PRIVATE bred4_core_test)
+target_compile_definitions(test_brd_doc_stress PRIVATE
+  FLO_DEBUG_MODE=2
+  BRED4_TEST_ASSETS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets")
+bred4_warnings_as_errors(test_brd_doc_stress)
+add_test(NAME test_brd_doc_stress COMMAND test_brd_doc_stress)
+set_tests_properties(test_brd_doc_stress PROPERTIES
+  TIMEOUT 300 LABELS "slow;core")
 bred4_add_test(test_brd_eaw)
 bred4_add_test(test_brd_width)
 bred4_add_test(test_brd_cluster)
@@ -237,7 +245,7 @@ target_link_libraries(test_session_win32 PRIVATE bred4_core_test shell32)
 bred4_warnings_as_errors(test_session_win32)
 target_compile_definitions(test_session_win32 PRIVATE WIN_LOG_TEST)
 add_test(NAME test_session_win32 COMMAND test_session_win32)
-set_tests_properties(test_session_win32 PROPERTIES TIMEOUT 30)
+set_tests_properties(test_session_win32 PROPERTIES TIMEOUT 30 LABELS "fast;win32")
 
 # Render presentation policy: glyph selection, UTF-16 output, dim flags.
 add_executable(test_render_glyphs tests/test_render_glyphs.c ${VMEM_SRC})
@@ -245,7 +253,7 @@ target_link_libraries(test_render_glyphs PRIVATE bred4_glyphs_test)
 target_compile_definitions(test_render_glyphs PRIVATE FLO_DEBUG_MODE=2)
 bred4_warnings_as_errors(test_render_glyphs)
 add_test(NAME test_render_glyphs COMMAND test_render_glyphs)
-set_tests_properties(test_render_glyphs PROPERTIES TIMEOUT 60)
+set_tests_properties(test_render_glyphs PROPERTIES TIMEOUT 60 LABELS "fast;win32")
 
 # Coerced-width integration test: real DWrite fonts through the wrap.
 add_executable(test_render_win32 tests/test_render_win32.c
@@ -257,7 +265,8 @@ target_link_libraries(test_render_win32 PRIVATE bred4_core_test bred4_glyphs_tes
                                                 windowscodecs ole32)
 bred4_warnings_as_errors(test_render_win32)
 add_test(NAME test_render_win32 COMMAND test_render_win32)
-set_tests_properties(test_render_win32 PROPERTIES TIMEOUT 120 SKIP_RETURN_CODE 77)
+set_tests_properties(test_render_win32 PROPERTIES
+  TIMEOUT 120 SKIP_RETURN_CODE 77 LABELS "fast;win32")
 add_test(NAME test_render_win32_perf COMMAND test_render_win32 "--filter=render.sample_minified*")
 add_test(NAME test_render_win32_perf_big COMMAND test_render_win32 "--filter=render.big_file*")
 set_tests_properties(test_render_win32_perf test_render_win32_perf_big PROPERTIES
@@ -278,7 +287,8 @@ add_executable(test_edit_win32 tests/test_edit_win32.c
 target_link_libraries(test_edit_win32 PRIVATE bred4_core_test bred4_glyphs_test d2d1 dwrite)
 bred4_warnings_as_errors(test_edit_win32)
 add_test(NAME test_edit_win32 COMMAND test_edit_win32)
-set_tests_properties(test_edit_win32 PROPERTIES TIMEOUT 120 SKIP_RETURN_CODE 77)
+set_tests_properties(test_edit_win32 PROPERTIES
+  TIMEOUT 120 SKIP_RETURN_CODE 77 LABELS "fast;win32")
 add_test(NAME test_edit_win32_perf COMMAND test_edit_win32 "--filter=Edit.Mega*")
 set_tests_properties(test_edit_win32_perf PROPERTIES
   TIMEOUT 120 LABELS perf ENVIRONMENT "BRED4_STRICT_TIMING=1"
@@ -298,7 +308,8 @@ add_executable(test_edit_matrix_win32 tests/test_edit_matrix_win32.c
 target_link_libraries(test_edit_matrix_win32 PRIVATE bred4_core_test bred4_glyphs_test d2d1 dwrite)
 bred4_warnings_as_errors(test_edit_matrix_win32)
 add_test(NAME test_edit_matrix_win32 COMMAND test_edit_matrix_win32)
-set_tests_properties(test_edit_matrix_win32 PROPERTIES TIMEOUT 120)
+set_tests_properties(test_edit_matrix_win32 PROPERTIES
+  TIMEOUT 120 LABELS "fast;win32")
 target_compile_definitions(test_edit_matrix_win32 PRIVATE WIN_LOG_TEST WIN_TOAST_TEST)
 
 # Monkey test: random op storm over assets/sample_lang_jp.hx, full-undo 1:1 check.
@@ -315,7 +326,7 @@ bred4_warnings_as_errors(test_monkey_win32)
 target_compile_definitions(test_monkey_win32 PRIVATE
   BRED4_TEST_ASSETS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets")
 add_test(NAME test_monkey_win32 COMMAND test_monkey_win32)
-set_tests_properties(test_monkey_win32 PROPERTIES TIMEOUT 120)
+set_tests_properties(test_monkey_win32 PROPERTIES TIMEOUT 120 LABELS "fast;win32")
 target_compile_definitions(test_monkey_win32 PRIVATE WIN_LOG_TEST WIN_TOAST_TEST)
 
 # Split monkey: two panes on one document, pane flips and sibling
@@ -333,7 +344,8 @@ bred4_warnings_as_errors(test_monkey_split_win32)
 target_compile_definitions(test_monkey_split_win32 PRIVATE
   BRED4_TEST_ASSETS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets")
 add_test(NAME test_monkey_split_win32 COMMAND test_monkey_split_win32)
-set_tests_properties(test_monkey_split_win32 PROPERTIES TIMEOUT 120)
+set_tests_properties(test_monkey_split_win32 PROPERTIES
+  TIMEOUT 120 LABELS "fast;win32")
 target_compile_definitions(test_monkey_split_win32 PRIVATE WIN_LOG_TEST WIN_TOAST_TEST)
 
 # Recovery container: write/claim/peek/load/unclaim, path canonicalization,
@@ -348,7 +360,7 @@ target_link_libraries(test_recovery_win32 PRIVATE bred4_core_test shell32)
 bred4_warnings_as_errors(test_recovery_win32)
 target_compile_definitions(test_recovery_win32 PRIVATE WIN_LOG_TEST)
 add_test(NAME test_recovery_win32 COMMAND test_recovery_win32)
-set_tests_properties(test_recovery_win32 PROPERTIES TIMEOUT 30)
+set_tests_properties(test_recovery_win32 PROPERTIES TIMEOUT 30 LABELS "fast;win32")
 
 # MRU store: settings-file round-trip, merge between instances, media
 # filtering without touching the network (own temp directory via env).
@@ -362,7 +374,7 @@ target_link_libraries(test_mru_win32 PRIVATE bred4_core_test shell32)
 bred4_warnings_as_errors(test_mru_win32)
 target_compile_definitions(test_mru_win32 PRIVATE WIN_LOG_TEST)
 add_test(NAME test_mru_win32 COMMAND test_mru_win32)
-set_tests_properties(test_mru_win32 PROPERTIES TIMEOUT 60)
+set_tests_properties(test_mru_win32 PROPERTIES TIMEOUT 60 LABELS "fast;win32")
 
 # Find widget: the real widget over real panes, driven through its test
 # seams; the frame-owned globals are defined by the test itself.
@@ -382,7 +394,7 @@ target_link_libraries(test_find_win32 PRIVATE bred4_core_test bred4_glyphs_test 
 bred4_warnings_as_errors(test_find_win32)
 target_compile_definitions(test_find_win32 PRIVATE WIN_LOG_TEST WIN_TOAST_TEST)
 add_test(NAME test_find_win32 COMMAND test_find_win32)
-set_tests_properties(test_find_win32 PROPERTIES TIMEOUT 120)
+set_tests_properties(test_find_win32 PROPERTIES TIMEOUT 120 LABELS "fast;win32")
 
 # Atomic save: ReplaceFileW keeps the old file object's streams (MOTW) and
 # creation time, hard-linked targets fall back to an in-place write, and a
@@ -396,13 +408,13 @@ target_link_libraries(test_file_io_win32 PRIVATE bred4_core_test shell32)
 bred4_warnings_as_errors(test_file_io_win32)
 target_compile_definitions(test_file_io_win32 PRIVATE WIN_LOG_TEST)
 add_test(NAME test_file_io_win32 COMMAND test_file_io_win32)
-set_tests_properties(test_file_io_win32 PROPERTIES TIMEOUT 60)
+set_tests_properties(test_file_io_win32 PROPERTIES TIMEOUT 60 LABELS "fast;win32")
 
 add_test(NAME core_pure
          COMMAND ${CMAKE_COMMAND}
                  -DBRED4_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}
                  -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_core_pure.cmake)
-set_tests_properties(core_pure PROPERTIES TIMEOUT 60)
+set_tests_properties(core_pure PROPERTIES TIMEOUT 60 LABELS "fast;policy")
 
 # Filesystem-access policy: no direct FS calls outside the modules that
 # own file I/O and the documented hot-path exceptions.
@@ -410,7 +422,7 @@ add_test(NAME fs_policy
          COMMAND ${CMAKE_COMMAND}
                  -DBRED4_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}
                  -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fs_policy.cmake)
-set_tests_properties(fs_policy PROPERTIES TIMEOUT 60)
+set_tests_properties(fs_policy PROPERTIES TIMEOUT 60 LABELS "fast;policy")
 
 # ── bench (separate binary, not in ctest) ─────────────────────────────
 

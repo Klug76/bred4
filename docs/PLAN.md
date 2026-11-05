@@ -501,9 +501,12 @@ Current type (`.txt (default)` или ext файла) с выключенным 
 
 - **`build.bat`**: собирает все цели и запускает только тривиальный `test_core`; это не
   smoke-набор, а проверка, что бинарники собрались.
-- **Полный `ctest`** (29 целей, 2026-10-28): core + render numeric + edit/matrix/monkey +
-  recovery/MRU + `core_pure`/`fs_policy` — ручной гейт после крупных изменений; бенчи и
-  стрессы в него не входят.
+- **Быстрый цикл** (2026-11-05): `test.bat fast` — метка `fast`, все лёгкие кейсы
+  (~15 с Debug). Модульный быстрый срез — `test.bat core` / `test.bat win32`.
+- **Полный `ctest`** (37 записей): core + render numeric + edit/matrix/monkey +
+  recovery/MRU + `core_pure`/`fs_policy` — гейт после крупных изменений. Тяжёлый
+  `test_brd_doc_stress` (мега-строки, paste storm) помечен `slow` и в fast не входит.
+  Бенчи и perf-прогон — отдельно (`gate.bat`, non-blocking).
 - **PNG/визуальные критерии**: пиксельные эталоны — env-gated/manual (`BRED4_PNG`,
   `BRED4_PNG_ASSET`, `BRED4_PNG_PT`, `BRED4_PNG_ROW`); ASCII-таблицы и slot-тесты
   автоматизированы в ctest.
