@@ -1,5 +1,6 @@
 #include "win_ui.h"
 #include "win_edit.h"
+#include "win_split.h"
 
 void win_ui_init(WinUiState *ui, const WinSettings *prefs)
 {
@@ -10,6 +11,9 @@ void win_ui_init(WinUiState *ui, const WinSettings *prefs)
     ui->invisibles = true;
 #endif
     ui->line_numbers = prefs ? prefs->show_line_numbers : true;
+    ui->split_permille = prefs
+        ? win_split_permille_or_default(prefs->split_permille)
+        : WIN_SPLIT_PERMILLE_DEFAULT;
 }
 
 void win_ui_apply_all(const WinUiState *ui, HWND panes[2], bool split_on)

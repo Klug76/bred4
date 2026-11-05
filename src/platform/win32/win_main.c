@@ -1,4 +1,5 @@
 #include "win_main_internal.h"
+#include "win_main_split.h"
 #include "win_dlg_settings.h"
 #include "win_prefs.h"
 #include "win_find_store.h"
@@ -495,7 +496,8 @@ static void settings_flow(void)
 
     const WinSettings *old = win_prefs_get();
     if (s.reload_on_activate == old->reload_on_activate
-        && s.show_line_numbers == old->show_line_numbers)
+        && s.show_line_numbers == old->show_line_numbers
+        && s.split_permille == old->split_permille)
         return;
 
     bool nums_changed = s.show_line_numbers != old->show_line_numbers;
@@ -506,6 +508,30 @@ static void settings_flow(void)
         win_ui_apply_all(&g_ui, g_panes, g_split_on);
         view_menu_update_state();
     }
+}
+
+static HCURSOR split_cursor(void)
+{
+    static HCURSOR cur;
+    if (!cur) cur = LoadCursorW(NULL, IDC_SIZENS);
+    return cur;
+}
+
+static void split_ratio_save(void)
+{
+    WinSettings s = *win_prefs_get();
+    if (s.split_permille == g_ui.split_permille) return;
+    s.split_permille = g_ui.split_permille;
+    if (!win_prefs_set(&s))
+        win_log(WIN_LOG_WARN, "settings: split ratio save failed");
+}
+
+static void split_drag_finish(bool relayout)
+{
+    if (!win_main_split_dragging()) return;
+    bool moved = win_main_split_drag_end(relayout);
+    ReleaseCapture();
+    if (moved) split_ratio_save();
 }
 
 static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
@@ -519,6 +545,52 @@ static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         win_main_toast_relayout();
         win_find_layout(g_main);
         return 0;
+
+    case WM_LBUTTONDOWN: {
+        int y = (int)(short)HIWORD(lp);
+        if (win_main_split_drag_begin(y)) {
+            SetCapture(wnd);
+            return 0;
+        }
+        break;
+    }
+
+    case WM_MOUSEMOVE:
+        if (win_main_split_dragging()) {
+            win_main_split_drag_move((int)(short)HIWORD(lp));
+            return 0;
+        }
+        break;
+
+    case WM_LBUTTONUP:
+        if (win_main_split_dragging()) {
+            split_drag_finish(true);
+            return 0;
+        }
+        break;
+
+    case WM_CAPTURECHANGED:
+        if (win_main_split_dragging()) {
+            split_drag_finish(true);
+            return 0;
+        }
+        break;
+
+    case WM_SETCURSOR:
+        if (win_main_split_dragging()) {
+            SetCursor(split_cursor());
+            return TRUE;
+        }
+        if (LOWORD(lp) == HTCLIENT) {
+            POINT pt;
+            GetCursorPos(&pt);
+            ScreenToClient(wnd, &pt);
+            if (win_main_split_hit(pt.y)) {
+                SetCursor(split_cursor());
+                return TRUE;
+            }
+        }
+        break;
 
     case WM_INITMENUPOPUP:
         if ((HMENU)wp == g_file_menu) file_menu_update_state();
@@ -790,6 +862,7 @@ static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
     }
 
     case BRED4WM_TOGGLE_SPLIT:
+        split_drag_finish(false);
         g_split_on = !g_split_on;
         if (g_split_on) {
             split_reveal_pane();
@@ -861,6 +934,7 @@ static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
 
     case WM_DESTROY:
+        split_drag_finish(false);
         RemoveClipboardFormatListener(wnd);
         g_main = NULL;
         PostQuitMessage(0);
@@ -887,7 +961,7 @@ static ATOM register_main_class(HINSTANCE inst)
     if (!wc.hIconSm)
         wc.hIconSm = wc.hIcon;
     wc.hCursor        = LoadCursorW(NULL, IDC_ARROW);
-    wc.hbrBackground  = (HBRUSH)(COLOR_WINDOW + 1);
+    wc.hbrBackground  = (HBRUSH)(COLOR_BTNFACE + 1);
     wc.lpszClassName  = MAIN_WND_CLASS;
     if (!RegisterClassExW(&wc)) return 0;
 

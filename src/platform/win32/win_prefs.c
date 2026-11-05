@@ -1,12 +1,14 @@
 #include "win_prefs.h"
 #include "win_state_file.h"
 #include "win_log.h"
+#include "win_split.h"
 #include "core/brd_ini.h"
 #include <stdlib.h>
 #include <string.h>
 
 #define PREF_RELOAD  0x1u
 #define PREF_LINES   0x2u
+#define PREF_SPLIT   0x4u
 
 static WinState g_state = { L"settings.ini", L"Local\\Bred4Prefs", NULL };
 static bool g_cleanup_done;
@@ -19,6 +21,7 @@ static WinSettings prefs_defaults(void)
     WinSettings s = {
         .reload_on_activate = WIN_RELOAD_AUTO,
         .show_line_numbers = true,
+        .split_permille = WIN_SPLIT_PERMILLE_DEFAULT,
     };
     return s;
 }
@@ -46,6 +49,12 @@ static bool parse_settings(WinSettings *out, const char *text, size_t len)
             if (line.value_len != 1) continue;
             if (line.value[0] == '0') out->show_line_numbers = false;
             else if (line.value[0] == '1') out->show_line_numbers = true;
+        } else if (line.key_len == 14
+                   && memcmp(line.key, "split_permille", 14) == 0) {
+            int32_t v;
+            if (!brd_ini_parse_i32(line.value, line.value_len, &v)) continue;
+            if (win_split_permille_or_default((int)v) != (int)v) continue;
+            out->split_permille = (int)v;
         }
     }
     return true;
@@ -61,6 +70,7 @@ static char *serialize_settings(const WinSettings *s, size_t *out_len)
                       (int)s->reload_on_activate);
     brd_ini_w_key_i32(&w, "show_line_numbers",
                       s->show_line_numbers ? 1 : 0);
+    brd_ini_w_key_i32(&w, "split_permille", s->split_permille);
     return brd_ini_w_finish(&w, out_len);
 }
 
@@ -119,6 +129,8 @@ static bool save_mask(uint32_t mask)
         disk.reload_on_activate = g_current.reload_on_activate;
     if (mask & PREF_LINES)
         disk.show_line_numbers = g_current.show_line_numbers;
+    if (mask & PREF_SPLIT)
+        disk.split_permille = g_current.split_permille;
 
     size_t out_len = 0;
     char *out = serialize_settings(&disk, &out_len);
@@ -137,13 +149,18 @@ bool win_prefs_set(const WinSettings *values)
     if (!values) return false;
     if (!g_loaded) win_prefs_load();
 
-    uint32_t mask = 0;
-    if (values->reload_on_activate != g_loaded_values.reload_on_activate)
-        mask |= PREF_RELOAD;
-    if (values->show_line_numbers != g_loaded_values.show_line_numbers)
-        mask |= PREF_LINES;
+    WinSettings v = *values;
+    v.split_permille = win_split_permille_or_default(v.split_permille);
 
-    g_current = *values;
+    uint32_t mask = 0;
+    if (v.reload_on_activate != g_loaded_values.reload_on_activate)
+        mask |= PREF_RELOAD;
+    if (v.show_line_numbers != g_loaded_values.show_line_numbers)
+        mask |= PREF_LINES;
+    if (v.split_permille != g_loaded_values.split_permille)
+        mask |= PREF_SPLIT;
+
+    g_current = v;
     if (!mask) return true;
     return save_mask(mask);
 }
@@ -156,5 +173,7 @@ bool win_prefs_flush(void)
         mask |= PREF_RELOAD;
     if (g_current.show_line_numbers != g_loaded_values.show_line_numbers)
         mask |= PREF_LINES;
+    if (g_current.split_permille != g_loaded_values.split_permille)
+        mask |= PREF_SPLIT;
     return mask ? save_mask(mask) : true;
 }

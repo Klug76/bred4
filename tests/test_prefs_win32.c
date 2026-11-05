@@ -6,6 +6,7 @@
 #include <windows.h>
 #include "utest.h"
 #include "platform/win32/win_prefs.h"
+#include "platform/win32/win_split.h"
 #include "platform/win32/win_state_file.h"
 #include "platform/win32/win_log.h"
 #include <stdio.h>
@@ -99,6 +100,7 @@ UTEST_F(PrefsFixture, MissingFileIsDefaults)
     const WinSettings *s = win_prefs_get();
     ASSERT_EQ(WIN_RELOAD_AUTO, (int)s->reload_on_activate);
     ASSERT_TRUE(s->show_line_numbers);
+    ASSERT_EQ(WIN_SPLIT_PERMILLE_DEFAULT, s->split_permille);
 
     WCHAR file[MAX_PATH];
     prefs_file(utest_fixture->dir, file);
@@ -111,14 +113,17 @@ UTEST_F(PrefsFixture, RoundTrip)
     WinSettings v = {
         .reload_on_activate = WIN_RELOAD_TOAST,
         .show_line_numbers = false,
+        .split_permille = 375,
     };
     ASSERT_TRUE(win_prefs_set(&v));
     ASSERT_EQ(WIN_RELOAD_TOAST, (int)win_prefs_get()->reload_on_activate);
     ASSERT_FALSE(win_prefs_get()->show_line_numbers);
+    ASSERT_EQ(375, win_prefs_get()->split_permille);
 
     ASSERT_TRUE(win_prefs_load());
     ASSERT_EQ(WIN_RELOAD_TOAST, (int)win_prefs_get()->reload_on_activate);
     ASSERT_FALSE(win_prefs_get()->show_line_numbers);
+    ASSERT_EQ(375, win_prefs_get()->split_permille);
 
     WCHAR glob[MAX_PATH];
     ASSERT_TRUE(swprintf(glob, MAX_PATH, L"%ls\\settings.ini.*.tmp",
@@ -139,15 +144,19 @@ UTEST_F(PrefsFixture, V5FileIsRejected)
     ASSERT_FALSE(win_prefs_load());
     ASSERT_EQ(WIN_RELOAD_AUTO, (int)win_prefs_get()->reload_on_activate);
     ASSERT_TRUE(win_prefs_get()->show_line_numbers);
+    ASSERT_EQ(WIN_SPLIT_PERMILLE_DEFAULT,
+              win_prefs_get()->split_permille);
 
     WinSettings v = {
         .reload_on_activate = WIN_RELOAD_ASK,
         .show_line_numbers = false,
+        .split_permille = 375,
     };
     ASSERT_TRUE(win_prefs_set(&v));
     ASSERT_TRUE(win_prefs_load());
     ASSERT_EQ(WIN_RELOAD_ASK, (int)win_prefs_get()->reload_on_activate);
     ASSERT_FALSE(win_prefs_get()->show_line_numbers);
+    ASSERT_EQ(375, win_prefs_get()->split_permille);
 }
 
 UTEST_F(PrefsFixture, StaleMemoryPreservesAnotherInstanceField)
@@ -156,6 +165,7 @@ UTEST_F(PrefsFixture, StaleMemoryPreservesAnotherInstanceField)
     WinSettings a = {
         .reload_on_activate = WIN_RELOAD_TOAST,
         .show_line_numbers = false,
+        .split_permille = WIN_SPLIT_PERMILLE_DEFAULT,
     };
     ASSERT_TRUE(win_prefs_set(&a));
 
@@ -163,19 +173,22 @@ UTEST_F(PrefsFixture, StaleMemoryPreservesAnotherInstanceField)
     prefs_file(utest_fixture->dir, file);
     ASSERT_TRUE(write_text_file(file,
         "version=1\n[settings]\nreload_on_activate=1\n"
-        "show_line_numbers=0\n"));
+        "show_line_numbers=0\nsplit_permille=250\n"));
 
     WinSettings b = {
         .reload_on_activate = WIN_RELOAD_TOAST,
         .show_line_numbers = true,
+        .split_permille = WIN_SPLIT_PERMILLE_DEFAULT,
     };
     ASSERT_TRUE(win_prefs_set(&b));
     ASSERT_EQ(WIN_RELOAD_ASK, (int)win_prefs_get()->reload_on_activate);
     ASSERT_TRUE(win_prefs_get()->show_line_numbers);
+    ASSERT_EQ(250, win_prefs_get()->split_permille);
 
     ASSERT_TRUE(win_prefs_load());
     ASSERT_EQ(WIN_RELOAD_ASK, (int)win_prefs_get()->reload_on_activate);
     ASSERT_TRUE(win_prefs_get()->show_line_numbers);
+    ASSERT_EQ(250, win_prefs_get()->split_permille);
 }
 
 UTEST_F(PrefsFixture, CorruptFileSelfHeals)
@@ -186,14 +199,36 @@ UTEST_F(PrefsFixture, CorruptFileSelfHeals)
     ASSERT_FALSE(win_prefs_load());
     ASSERT_EQ(WIN_RELOAD_AUTO, (int)win_prefs_get()->reload_on_activate);
     ASSERT_TRUE(win_prefs_get()->show_line_numbers);
+    ASSERT_EQ(WIN_SPLIT_PERMILLE_DEFAULT,
+              win_prefs_get()->split_permille);
 
     WinSettings v = {
         .reload_on_activate = WIN_RELOAD_ASK,
         .show_line_numbers = false,
+        .split_permille = 375,
     };
     ASSERT_TRUE(win_prefs_set(&v));
     ASSERT_TRUE(win_prefs_load());
     ASSERT_EQ(WIN_RELOAD_ASK, (int)win_prefs_get()->reload_on_activate);
+    ASSERT_EQ(375, win_prefs_get()->split_permille);
+}
+
+UTEST_F(PrefsFixture, InvalidSplitFallsBackToDefault)
+{
+    WCHAR file[MAX_PATH];
+    prefs_file(utest_fixture->dir, file);
+    ASSERT_TRUE(write_text_file(file,
+        "version=1\n[settings]\nreload_on_activate=2\n"
+        "show_line_numbers=1\nsplit_permille=1001\n"));
+    ASSERT_TRUE(win_prefs_load());
+    ASSERT_EQ(WIN_SPLIT_PERMILLE_DEFAULT,
+              win_prefs_get()->split_permille);
+
+    WinSettings v = *win_prefs_get();
+    v.split_permille = WIN_SPLIT_PERMILLE_MAX;
+    ASSERT_TRUE(win_prefs_set(&v));
+    ASSERT_TRUE(win_prefs_load());
+    ASSERT_EQ(WIN_SPLIT_PERMILLE_MAX, win_prefs_get()->split_permille);
 }
 
 UTEST_STATE();

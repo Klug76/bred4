@@ -19,6 +19,7 @@ typedef enum {
 typedef struct {
     WinReloadOnActivate reload_on_activate;
     bool show_line_numbers;
+    int split_permille;   /* 50..950; invalid becomes the default */
 } WinSettings;
 
 /* Reads settings.ini once per call; missing/corrupt file yields defaults.

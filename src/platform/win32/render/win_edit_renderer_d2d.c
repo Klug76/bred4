@@ -27,7 +27,7 @@
 
 #define FONT_PT            12.0f
 #define PAD_LEFT_PX        4.0f
-#define PAD_TOP_PX         2.0f
+#define PAD_TOP_PX         1.0f
 #define PAD_RIGHT_CELLS    2.0f    /* room for the EOL markers      */
 #define GUTTER_MIN_DIGITS  5       /* 4-digit line numbers + 1 reserve */
 #define GUTTER_HIDDEN_INSET_PX 1.0f /* keeps text off the client edge */

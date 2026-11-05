@@ -14,6 +14,7 @@ typedef struct {
     bool wrap;
     bool invisibles;
     bool line_numbers;
+    int split_permille;
 } WinUiState;
 
 /* Defaults: wrap off, invisibles on in Debug builds only, line numbers

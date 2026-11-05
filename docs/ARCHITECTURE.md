@@ -320,8 +320,8 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
 - Процесс: одно top-level окно = один файл; второй файл — отдельный экземпляр процесса
   (мультиоконность от одного процесса исключена — решение автора 2026-10-23); класс
   `Bred4MainWnd`; edit-панель — дочерний HWND-класс `Bred4EditCtrl` (состояние в `GWLP_USERDATA`, аллокация в `WM_NCCREATE`, освобождение в `WM_NCDESTROY`).
-- Split: панели разделяют один `BrdDoc`, у каждой свой `EditorView` (в v1 — фиксированный split как в прототипе, перетаскиваемый разделитель — в полировке). Синхронизация: `WM_APP_DOC_CHANGED` **только через SendMessage** (lParam — указатель на стек; PostMessage = use-after-free). lParam — `BrdEditNote`: `steps` — цепочка `BrdEditInfo` по фактическим шагам (undo/redo группы, транзакция «удалить выделение + вставить»), сосед проводит через неё каретку/выделение и климпит один раз в конце; `wrap` — цепочка для пересчёта wrap-раскладки (для undo/redo — суммарный net-`BrdEditInfo`, т.к. промежуточных строк в конечном документе уже нет).
-- Оконные display-опции (`wrap`, `invisibles`, `line_numbers`) живут в frame-owned `WinUiState` (`win_ui.c`): меню и тулбар читают его, панели получают applied mirror через `win_ui_apply_all`; `WinSettings` хранит только persisted `show_line_numbers`. `overwrite`/`crosshair` остаются per-pane. Debug-дефолты invisibles задаёт инициализация кадра, не `WM_NCCREATE`.
+- Split: панели разделяют один `BrdDoc`, у каждой свой `EditorView` (разделитель перетаскивается мышью; во время drag — линия-превью, панели догоняют после паузы ~150 мс и окончательно перекладываются на отпускании; frame-логика — `win_main_split.c`, чистая арифметика — `win_split.c`). Доля хранится в permille (`split_permille`, 50..950, default 500), переживает resize/DPI. Синхронизация: `WM_APP_DOC_CHANGED` **только через SendMessage** (lParam — указатель на стек; PostMessage = use-after-free). lParam — `BrdEditNote`: `steps` — цепочка `BrdEditInfo` по фактическим шагам (undo/redo группы, транзакция «удалить выделение + вставить»), сосед проводит через неё каретку/выделение и климпит один раз в конце; `wrap` — цепочка для пересчёта wrap-раскладки (для undo/redo — суммарный net-`BrdEditInfo`, т.к. промежуточных строк в конечном документе уже нет).
+- Оконные display-опции (`wrap`, `invisibles`, `line_numbers`, `split_permille`) живут в frame-owned `WinUiState` (`win_ui.c`): меню и тулбар читают его, панели получают applied mirror через `win_ui_apply_all`; `WinSettings` хранит persisted `show_line_numbers` и `split_permille`. `overwrite`/`crosshair` остаются per-pane. Debug-дефолты invisibles задаёт инициализация кадра, не `WM_NCCREATE`.
 - Статусбар — единый владелец `win_statusbar.c/h`: создание, 5 частей (Ln/Col, char at caret, encoding/BOM, EOL, diagnostics), DPI-fallback и все тексты. `win_main_layout` только спрашивает высоту; прямых `SB_SETTEXTW`/`SB_SETPARTS` вне модуля нет.
 - DPI: PerMonitorV2-манифест; `WM_DPICHANGED` приходит только top-level — пересылается панелям приватным сообщением. На Win7 — системный DPI, зум ручной. Все DIP-величины предмасштабируются (см. §6).
 - Тулбар: comctl32 `TOOLBARCLASSNAME`; иконки `res/tools24.bmp` (24px, bred3), кнопка 32×32 при 96 dpi. При смене DPI тулбар пересобирается, иконки масштабируются `StretchBlt` (nearest-neighbour, чтобы фон-цвет-ключ `COLOR_BTNFACE` оставался точным). Кнопки без текста (`iString = -1`), тултипы приходят через `TBN_GETINFOTIP`. Кнопка Open — `TBSTYLE_DROPDOWN`: иконка открывает диалог, стрелка — MRU-меню. Состояние кнопок событийное (`BRED4WM_CARET`/`DOC_CHANGED`/`PANE_FOCUSED`/`SET_WRAP`), Paste обновляется по `WM_CLIPBOARDUPDATE`; повторные обновления гасит кэш битовой маски.
@@ -421,14 +421,15 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
   без сайд-таблиц, прецеденты vim/PEP-383/Emacs/Rust. UTF-16-слайсы для DirectWrite — только
   видимое окно, конверсия в рендере (M2; simdutf — вопрос D3, вендорить исходники).
 - **D3. simdutf: исходники или dll** (вопрос меморандума). По умолчанию — вендорить исходники; dll не нужен.
-- **D4. Перетаскиваемый разделитель split** — в v1 фиксированный 50/50 (как в прототипе) или сразу draggable. Решить в M4 (прототип оставил TODO).
+- **D4. Перетаскиваемый разделитель split.** РЕШЕНО (2026-11-05): draggable. Доля хранится в permille (`split_permille`, 50..950, default 500), минимум 40 DIP на панель; frame-логика — `win_main_split.c`, чистая арифметика — `win_split.c`. Живой ресайз панелей на каждый mousemove заменён линией-превью; панели догоняют после паузы ~150 мс (debounce, отложенный D2D resize) и окончательно перекладываются на отпускании — D2D `HwndRenderTarget` мигал при `Resize`.
 - **D5. Хранилище состояния приложения.** РЕШЕНО (2026-11-05): три независимых файла
   в `%LOCALAPPDATA%\Bred4` (UTF-8, у каждого свой `version=1`).
   `settings.ini` — `[settings]` (`reload_on_activate=0|1|2`; `show_line_numbers=0|1`;
-  отсутствие ключей — defaults `2` и `1`), владелец `win_prefs`, слияние по полям
-  относительно последнего загруженного снимка. Runtime-копия оконных display-флагов —
-  frame-owned `WinUiState` (`win_ui.c`); `WinSettings.show_line_numbers` — только
-  persisted слой, меню/тулбар читают `g_ui`. `find.ini` — `[find]` (`flags=`,
+  `split_permille=50..950`; отсутствие ключей — defaults `2`, `1` и `500`), владелец
+  `win_prefs`, слияние по полям относительно последнего загруженного снимка.
+  Runtime-копия оконных display-флагов и доли split — frame-owned `WinUiState`
+  (`win_ui.c`); `WinSettings.show_line_numbers`/`split_permille` — только persisted
+  слой, меню/тулбар читают `g_ui`. `find.ini` — `[find]` (`flags=`,
   `pattern=`) и `[replace]` (`text=`), владелец `win_find_store`, слияние —
   local-first union историй, флаги локальные, запись пропускается без изменений.
   `mru.ini` — `[recent]`, владелец `win_mru`, запись

@@ -1999,10 +1999,12 @@ UTEST(EditUi, InitUsesPrefsAndDebugDefaults)
 {
     WinSettings prefs = { 0 };
     prefs.show_line_numbers = false;
+    prefs.split_permille = 375;
     WinUiState ui;
     win_ui_init(&ui, &prefs);
     ASSERT_FALSE(ui.wrap);
     ASSERT_FALSE(ui.line_numbers);
+    ASSERT_EQ(375, ui.split_permille);
 #ifdef _DEBUG
     ASSERT_TRUE(ui.invisibles);
 #else

@@ -112,6 +112,7 @@ set(BRED4_EDIT_SOURCES
   src/platform/win32/win_edit_input.c
   src/platform/win32/win_edit_ctl.c
   src/platform/win32/win_ui.c
+  src/platform/win32/win_split.c
 )
 set(BRED4_RENDER_SOURCES
   src/platform/win32/render/win_edit_renderer_d2d.c
@@ -161,6 +162,7 @@ add_executable(bred4 WIN32
   src/platform/win32/win_main_mru.c
   src/platform/win32/win_main_recovery.c
   src/platform/win32/win_main_layout.c
+  src/platform/win32/win_main_split.c
   src/platform/win32/win_toolbar.c
   src/platform/win32/win_statusbar.c
   src/platform/win32/win_session.c
@@ -411,6 +413,7 @@ set_tests_properties(test_mru_win32 PROPERTIES TIMEOUT 60 LABELS "fast;win32")
 # Application preferences: settings.ini round-trip and field-level merge.
 add_executable(test_prefs_win32 tests/test_prefs_win32.c
   src/platform/win32/win_prefs.c
+  src/platform/win32/win_split.c
   src/platform/win32/win_state_file.c
   src/platform/win32/win_file_io.c
   $<TARGET_OBJECTS:bred4_log_test_objs>
@@ -421,6 +424,16 @@ bred4_warnings_as_errors(test_prefs_win32)
 target_compile_definitions(test_prefs_win32 PRIVATE WIN_LOG_TEST)
 add_test(NAME test_prefs_win32 COMMAND test_prefs_win32)
 set_tests_properties(test_prefs_win32 PROPERTIES TIMEOUT 60 LABELS "fast;win32")
+
+# Split ratio policy: limits, pixel minimum and half/permille conversion.
+add_executable(test_split_win32 tests/test_split_win32.c
+  src/platform/win32/win_split.c
+  ${VMEM_SRC}
+)
+target_link_libraries(test_split_win32 PRIVATE bred4_core_test)
+bred4_warnings_as_errors(test_split_win32)
+add_test(NAME test_split_win32 COMMAND test_split_win32)
+set_tests_properties(test_split_win32 PROPERTIES TIMEOUT 30 LABELS "fast;win32")
 
 # Find history: find.ini round-trip and cross-instance merge.
 add_executable(test_find_store_win32 tests/test_find_store_win32.c

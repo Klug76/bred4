@@ -1,4 +1,5 @@
 #include "win_main_internal.h"
+#include "win_main_split.h"
 
 /* Main-window layout: panes, toolbar/status metrics and toast strip. */
 
@@ -21,17 +22,24 @@ void win_main_layout(void)
     int th = rt.bottom - rt.top;
     win_main_toast_relayout();
     if (!g_panes[0]) return;
+
+    int body = h - th - sh;
+    if (body < 0) body = 0;
     if (!g_split_on) {
-        MoveWindow(g_panes[0], 0, th, w, h - th - sh, TRUE);
+        MoveWindow(g_panes[0], 0, th, w, body, TRUE);
         win_find_layout(g_main);
         return;
     }
-    /* stacked 50/50 with a thin dpi-scaled divider gap between the panes */
-    int div = MulDiv(4, (int)g_dpi, 96);
-    int half = (h - th - sh - div) / 2;
-    MoveWindow(g_panes[0], 0, th, w, half, TRUE);
-    MoveWindow(g_panes[1], 0, th + half + div, w,
-               h - th - sh - half - div, TRUE);
+
+    WinSplitLayout sl;
+    if (win_main_split_rects(w, h, th, sh, &sl)) {
+        for (int i = 0; i < 2; i++) {
+            if (!g_panes[i]) continue;
+            MoveWindow(g_panes[i], sl.panes[i].left, sl.panes[i].top,
+                       sl.panes[i].right - sl.panes[i].left,
+                       sl.panes[i].bottom - sl.panes[i].top, TRUE);
+        }
+    }
     win_find_layout(g_main);
 }
 
