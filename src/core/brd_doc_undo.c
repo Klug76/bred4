@@ -145,6 +145,7 @@ static bool apply_op(BrdDoc *doc, const BrdUndoOp *op, int dir,
             *ei = (BrdEditInfo){
                 .row = op->row, .col = op->col, .delta_rows = rows,
                 .delta_cols = (rows == 0) ? end_col - op->col : 0,
+                .split_col = end_col, .is_range = true,
             };
         } else {
             uint32_t plen = 0, n = 0, last_len = 0;
@@ -163,6 +164,7 @@ static bool apply_op(BrdDoc *doc, const BrdUndoOp *op, int dir,
             *ei = (BrdEditInfo){
                 .row = op->row, .col = op->col, .delta_rows = -(int)n + 1,
                 .delta_cols = (n == 1) ? -(int)last_len : 0,
+                .split_col = (int)c1, .is_range = true,
             };
         }
         return true;
@@ -185,6 +187,7 @@ static bool apply_op(BrdDoc *doc, const BrdUndoOp *op, int dir,
             *ei = (BrdEditInfo){
                 .row = op->row, .col = op->col, .delta_rows = -(int)n + 1,
                 .delta_cols = (n == 1) ? -(int)last_len : 0,
+                .split_col = (int)c1, .is_range = true,
             };
         } else {
             uint32_t plen = 0;
@@ -200,6 +203,7 @@ static bool apply_op(BrdDoc *doc, const BrdUndoOp *op, int dir,
             *ei = (BrdEditInfo){
                 .row = op->row, .col = op->col, .delta_rows = rows,
                 .delta_cols = (rows == 0) ? end_col - op->col : 0,
+                .split_col = end_col, .is_range = true,
             };
         }
         return true;

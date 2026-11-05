@@ -158,6 +158,7 @@ UTEST_F(MruFixture, SaveLoadRoundTrip)
     ASSERT_TRUE(touch_path_enc(&m, path, 12, 34, BRD_ENC_CP1251));
     ASSERT_EQ(1u, m.count);
     m.settings.reload_on_activate = BRD_RELOAD_TOAST;
+    m.settings.show_line_numbers = false;
     m.settings_dirty = true;
     ASSERT_TRUE(win_mru_save(&m));
     ASSERT_FALSE(m.settings_dirty);
@@ -193,6 +194,7 @@ UTEST_F(MruFixture, SaveLoadRoundTrip)
     ASSERT_EQ(36, back.items[0].v_scroll);
     ASSERT_EQ(BRD_ENC_CP1251, back.items[0].encoding);
     ASSERT_EQ(BRD_RELOAD_TOAST, back.settings.reload_on_activate);
+    ASSERT_FALSE(back.settings.show_line_numbers);
     ASSERT_FALSE(back.settings_dirty);
     brd_mru_free(&back);
 }

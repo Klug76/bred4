@@ -156,8 +156,9 @@ static LRESULT CALLBACK parent_proc(HWND w, UINT m, WPARAM wp, LPARAM lp)
     if (m == BRED4WM_DOC_CHANGED) {
         g_doc_changed_count++;
         if (lp) {
-            g_last_ei = *(const BrdEditInfo *)lp;
-            g_last_ei_valid = true;
+            const BrdEditNote *note = (const BrdEditNote *)lp;
+            g_last_ei = note->wrap ? *note->wrap : (BrdEditInfo){0};
+            g_last_ei_valid = note->wrap != NULL;
         }
         HWND src = (HWND)wp;
         if (g_edit  && g_edit  != src)
@@ -5452,6 +5453,46 @@ UTEST(Edit, ReloadSourceAnchorFallsBackToCell)
     win_edit_restore_reload_anchor(g_edit, &snap, &a);
     ASSERT_EQ(0, cur_view().caret_row);
     ASSERT_EQ(15, cur_view().caret_col);
+}
+
+UTEST(edit, LineNumbersToggleChangesGeometry)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("alpha\r\nbravo\r\ncharlie");
+
+    float cw0, lh0, pl0, pt0, pr0;
+    int cells0 = 0, rows0 = 0;
+    win_edit_debug_geometry(g_edit, g_doc, &cw0, &lh0, &pl0, &pt0, &pr0);
+    win_edit_debug_metrics(g_edit, &cells0, &rows0);
+    ASSERT_TRUE(win_edit_get_line_numbers(g_edit));
+
+    win_edit_set_line_numbers(g_edit, false);
+    ASSERT_FALSE(win_edit_get_line_numbers(g_edit));
+    float cw1, lh1, pl1, pt1, pr1;
+    int cells1 = 0, rows1 = 0;
+    win_edit_debug_geometry(g_edit, g_doc, &cw1, &lh1, &pl1, &pt1, &pr1);
+    win_edit_debug_metrics(g_edit, &cells1, &rows1);
+    ASSERT_EQ(cw0, cw1);
+    ASSERT_EQ(lh0, lh1);
+    ASSERT_TRUE(pl1 < pl0);
+    ASSERT_EQ(1.0f, pl1);
+    ASSERT_TRUE(cells1 >= cells0);
+
+    /* preview keeps the gutter off and restores the pane's flag on exit */
+    win_edit_set_preview(g_edit, true);
+    float cwp, lhp, plp, ptp, prp;
+    win_edit_debug_geometry(g_edit, g_doc, &cwp, &lhp, &plp, &ptp, &prp);
+    ASSERT_TRUE(plp < pl0);
+    win_edit_set_preview(g_edit, false);
+    float cwq, lhq, plq, ptq, prq;
+    win_edit_debug_geometry(g_edit, g_doc, &cwq, &lhq, &plq, &ptq, &prq);
+    ASSERT_EQ(pl1, plq);
+
+    win_edit_set_line_numbers(g_edit, true);
+    float cw2, lh2, pl2, pt2, pr2;
+    win_edit_debug_geometry(g_edit, g_doc, &cw2, &lh2, &pl2, &pt2, &pr2);
+    ASSERT_EQ(pl0, pl2);
+    ASSERT_TRUE(win_edit_get_line_numbers(g_edit));
 }
 
 UTEST_STATE();

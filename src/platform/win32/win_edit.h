@@ -22,10 +22,11 @@ HWND win_edit_create(HWND parent, HINSTANCE inst);
 #define BRED4WM_CARET  (WM_APP + 1)
 
 /* Split-view sync. After every edit a pane sends DOC_CHANGED to its
- * parent SYNCHRONOUSLY (lParam is a pointer to a stack BrdEditInfo —
+ * parent SYNCHRONOUSLY (lParam is a pointer to a stack BrdEditNote —
  * PostMessage would be use-after-free); the parent forwards the message
- * as DOC_APPLY to every other pane of the document, whose handler runs
- * brd_view_apply_edit on its own view. */
+ * as DOC_APPLY to every other pane of the document, whose handler maps
+ * its caret/selection through the note's step chain and updates its wrap
+ * layout from the note's wrap chain. */
 #define BRED4WM_DOC_CHANGED   (WM_APP + 2)
 #define BRED4WM_DOC_APPLY     (WM_APP + 3)
 #define BRED4WM_TOGGLE_SPLIT  (WM_APP + 4)
@@ -62,6 +63,11 @@ HWND win_edit_create(HWND parent, HINSTANCE inst);
  * HWND, lParam = POINT* in screen coordinates. Synchronous SendMessage:
  * the point lives on the caller's stack, like BRED4WM_DOC_CHANGED. */
 #define BRED4WM_CONTEXT_MENU (WM_APP + 12)
+
+/* Line numbers are a window-wide display option: the frame applies
+ * wParam = TRUE/FALSE to every pane. The renderer keeps a 1px inset when
+ * the gutter is off. */
+#define BRED4WM_SET_LINE_NUMBERS (WM_APP + 13)
 
 typedef enum {
     BRED4CMD_NONE = 0,
@@ -140,6 +146,11 @@ bool win_edit_get_wrap(HWND edit);
 /* Window-wide display flag, applied to every pane. No-op in preview. */
 void win_edit_set_invisibles(HWND edit, bool on);
 bool win_edit_get_invisibles(HWND edit);
+
+/* Line-number gutter, window-wide. Hidden gutter leaves a 1px inset and
+ * no band; preview panes keep it off regardless of the flag. */
+void win_edit_set_line_numbers(HWND edit, bool on);
+bool win_edit_get_line_numbers(HWND edit);
 
 /* Hand a sibling pane's full view state (both-axis scroll, caret,
  * selection, drag anchors) over to dst; dst keeps its display settings

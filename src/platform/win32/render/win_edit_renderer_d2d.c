@@ -30,6 +30,7 @@
 #define PAD_TOP_PX         2.0f
 #define PAD_RIGHT_CELLS    2.0f    /* room for the EOL markers      */
 #define GUTTER_MIN_DIGITS  5       /* 4-digit line numbers + 1 reserve */
+#define GUTTER_HIDDEN_INSET_PX 1.0f /* keeps text off the client edge */
 #define SLICE_MARGIN_CELLS 4
 #define CACHE_MIN_SLOTS    256
 #define CACHE_MAX_SLOTS    4096
@@ -170,10 +171,25 @@ static float gutter_w(const EditRenderer *r, const BrdDoc *doc)
     return (float)(digits + 2) * r->cell_w;
 }
 
-/* Gutter width as used by layout: 0 when the gutter is off (preview). */
+/* Gutter width at the band's left edge: the hidden gutter keeps only the
+ * 1px inset, so the crosshair row starts there. */
 static float gutter_w_on(const EditRenderer *r, const BrdDoc *doc)
 {
+    return r->show_gutter ? gutter_w(r, doc) : GUTTER_HIDDEN_INSET_PX;
+}
+
+/* Width of the painted band and numbers: zero when the gutter is off. */
+static float gutter_draw_w(const EditRenderer *r, const BrdDoc *doc)
+{
     return r->show_gutter ? gutter_w(r, doc) : 0.0f;
+}
+
+/* Left edge of the text area: gutter + text pad, or just the 1px inset
+ * when the gutter is hidden. */
+static float left_inset(const EditRenderer *r, const BrdDoc *doc)
+{
+    return r->show_gutter ? gutter_w(r, doc) + PAD_LEFT_PX
+                          : GUTTER_HIDDEN_INSET_PX;
 }
 
 static bool view_wrap(const BrdView *view)
@@ -188,7 +204,7 @@ static bool view_wrap(const BrdView *view)
  * scrolling then costs no row rebuilds). */
 static float origin_x(const EditRenderer *r, const BrdView *view)
 {
-    float x = gutter_w_on(r, view->doc) + PAD_LEFT_PX;
+    float x = left_inset(r, view->doc);
     if (view_wrap(view) && view->h_scroll > 0)
         x -= (float)view->h_scroll * r->cell_w;
     return x;
@@ -196,7 +212,7 @@ static float origin_x(const EditRenderer *r, const BrdView *view)
 
 static uint32_t viewport_cells(const EditRenderer *r, const BrdDoc *doc)
 {
-    float w = (float)r->width - gutter_w_on(r, doc) - PAD_LEFT_PX
+    float w = (float)r->width - left_inset(r, doc)
             - PAD_RIGHT_CELLS * r->cell_w;
     if (w <= 0.0f || r->cell_w <= 0.0f) return 1;
     return (uint32_t)(w / r->cell_w) + 1u;
@@ -929,7 +945,7 @@ static void draw_eol_markers(EditRenderer *r, const BrdView *view,
  * keep the number on the line's first visual row only. */
 static void draw_gutter_band(EditRenderer *r, const BrdView *view)
 {
-    float gw = gutter_w_on(r, view->doc);
+    float gw = gutter_draw_w(r, view->doc);
     if (gw <= 0.0f) return;
     brd_d2d_target_fill_rect(r->rt, 0.0f, 0.0f, gw, (float)r->height,
                              r->brush_gutter);
@@ -938,7 +954,7 @@ static void draw_gutter_band(EditRenderer *r, const BrdView *view)
 static void draw_gutter_number(EditRenderer *r, const BrdView *view,
                                int line, float top_y)
 {
-    float gw = gutter_w_on(r, view->doc);
+    float gw = gutter_draw_w(r, view->doc);
     if (gw <= 0.0f) return;
     WCHAR num[16];
     BrdGlyphCluster cl[16] = {0};
@@ -1166,7 +1182,7 @@ static uint32_t compute_fills(EditRenderer *r, const BrdView *view,
     if (caret_on) {
         caret_geom(r, view, &cx, &cwd);
         /* a caret scrolled out to the left of the window stays hidden */
-        caret_x_on = cx >= gw + PAD_LEFT_PX;
+        caret_x_on = cx >= left_inset(r, view->doc);
         if (caret_x_on && cx + cwd > (float)r->width) {
             caret_x_on = false;
             if (r->caretclip_row != view->caret_row
@@ -1861,7 +1877,7 @@ static void d2d_get_geometry(EditRenderer *r, const BrdDoc *doc,
 {
     *out_cw       = r ? r->cell_w  : 8.0f;
     *out_ch       = r ? r->line_h : 16.0f;
-    *out_pad_left = r ? gutter_w_on(r, doc) + PAD_LEFT_PX : PAD_LEFT_PX;
+    *out_pad_left = r ? left_inset(r, doc) : PAD_LEFT_PX;
     *out_pad_top  = PAD_TOP_PX;
     *out_pad_right = r ? PAD_RIGHT_CELLS * r->cell_w : 16.0f;
 }

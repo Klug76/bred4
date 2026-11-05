@@ -150,6 +150,11 @@ void exec_move(EditState *st, WinEditCmd cmd, bool extend)
         return;
     }
 
+    /* A block corner is a CELL position that may sit past EOL; the stale
+     * STREAM anchor kept from before the block is not valid either. A
+     * shift-extend starts a fresh stream span at the current caret. */
+    if (extend && v->sel_mode == BRD_SEL_BLOCK) drop_block(st);
+
     if (extend && !v->has_selection) {
         st->anchor_row = v->caret_row;
         st->anchor_col = v->caret_col;

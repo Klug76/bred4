@@ -170,6 +170,8 @@ void build_menus(HINSTANCE inst)
     AppendMenuW(view, MF_STRING, IDM_VIEW_WRAP, L"&Word Wrap\tAlt+Z");
     AppendMenuW(view, MF_STRING, IDM_VIEW_INVIS,
                 L"Show &Invisibles\tCtrl+8");
+    AppendMenuW(view, MF_STRING, IDM_VIEW_LINE_NUMBERS,
+                L"Show &Line Numbers");
     AppendMenuW(view, MF_SEPARATOR, 0, NULL);
     AppendMenuW(view, MF_STRING, IDM_VIEW_SPLIT,
                 L"&Split View\tCtrl+/");
@@ -227,6 +229,9 @@ void view_menu_update_state(void)
     bool invis = g_active_pane && win_edit_get_invisibles(g_active_pane);
     CheckMenuItem(g_view_menu, IDM_VIEW_INVIS,
                   MF_BYCOMMAND | (invis ? MF_CHECKED : MF_UNCHECKED));
+    bool nums = g_active_pane && win_edit_get_line_numbers(g_active_pane);
+    CheckMenuItem(g_view_menu, IDM_VIEW_LINE_NUMBERS,
+                  MF_BYCOMMAND | (nums ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(g_view_menu, IDM_VIEW_SPLIT,
                   MF_BYCOMMAND | (g_split_on ? MF_CHECKED : MF_UNCHECKED));
 }

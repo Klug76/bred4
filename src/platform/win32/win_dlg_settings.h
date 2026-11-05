@@ -7,6 +7,7 @@
  * win_dlg_settings() writes into it only when the user presses OK. */
 typedef struct {
     BrdReloadOnActivate reload_on_activate;
+    bool show_line_numbers;
 } WinSettings;
 
 /* Modal dialog. type_label is the Current type section caption, e.g.

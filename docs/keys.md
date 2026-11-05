@@ -97,7 +97,8 @@
 
 Главное меню: File (New/Open/Open Recent, Reload As, Save/Save As, Exit), Edit
 (Undo/Redo, Cut/Copy/Paste/Delete, Select All), Search, View (Word Wrap, Show
-Invisibles, Split View), Tools (Settings — модальный диалог), Help (About).
+Invisibles, Show Line Numbers, Split View), Tools (Settings — модальный диалог),
+Help (About).
 Недоступные пункты серятся; на пустом документе (одна пустая строка) серые
 Select All, все пункты Search и кнопки Find/Replace тулбара. Горячие клавиши
 Edit/View обрабатывает таблица клавиш панели, поэтому они работают при фокусе
@@ -105,7 +106,8 @@ Edit/View обрабатывает таблица клавиш панели, п�
 
 Settings: слева список разделов (Application, Defaults, Current type: ext),
 справа опции. Application — режим при изменении файла на диске и активации окна:
-`Reload automatically` (по умолчанию), `Ask before reloading`, `Notify with a toast`.
+`Reload automatically` (по умолчанию), `Ask before reloading`, `Notify with a toast`,
+и чекбокс `Show line numbers` (снятый скрывает gutter; остаётся 1px inset).
 В Ask/Auto при несохранённых правках показывается `Reload and Discard` /
 `Keep Changes` (default Keep); Toast всегда только уведомляет. Auto после
 успешного перечитывания показывает тост `Reloaded: <путь>`. Сохраняется в

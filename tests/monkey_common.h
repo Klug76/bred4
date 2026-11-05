@@ -50,6 +50,10 @@ bool monkey_invariants(MonkeyEnv *m, int *out_pane);
 /* whole history back to the raw file's bytes (lines + EOLs, 1:1) */
 bool monkey_doc_matches_raw(const MonkeyEnv *m, int *out_bad_row);
 
+/* Whole-document text (lines + EOLs). An empty single-line document
+ * yields an allocated zero-length buffer, not NULL. */
+uint8_t *monkey_doc_snapshot(MonkeyEnv *m, uint32_t *out_len);
+
 /* Internal-text audit of every line plus cluster-boundary alignment of
  * both panes' carets/selection edges; false names the first bad spot. */
 bool monkey_text_valid(const MonkeyEnv *m, int *out_pane, int *out_row,

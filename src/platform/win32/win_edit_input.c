@@ -440,6 +440,7 @@ LRESULT CALLBACK edit_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         if (!st) return FALSE;
         st->vt   = win_edit_renderer_d2d();
         st->self = wnd;
+        st->show_line_numbers = true;
 #ifdef _DEBUG
         st->view.show_invisibles = true;
         st->view.show_crosshair  = true;
@@ -459,6 +460,8 @@ LRESULT CALLBACK edit_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_CREATE:
         st->renderer = st->vt->create(wnd, window_dpi(wnd));
         if (!st->renderer) return -1;
+        st->vt->set_gutter(st->renderer,
+                           st->show_line_numbers && !st->preview);
         /* TIMER_SCAN is armed by scan_timer_sync() when work appears. */
         return 0;
 
@@ -857,11 +860,12 @@ LRESULT CALLBACK edit_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         if (st->view.doc) {
             /* another pane edited the shared document: correct this
              * pane's caret/selection; scroll only clamps in place */
-            const BrdEditInfo *ei = (const BrdEditInfo *)lp;
-            wrap_note_edit(st, ei);
+            const BrdEditNote *note = (const BrdEditNote *)lp;
+            for (const BrdEditInfo *e = note->wrap; e; e = e->next)
+                wrap_note_edit(st, e);
             int32_t ar = st->anchor_row, ac = st->anchor_col;
-            brd_view_apply_edit(&st->view, ei);
-            brd_view_apply_edit_point(&st->view, ei, &ar, &ac);
+            brd_view_apply_edit(&st->view, note->steps);
+            brd_view_apply_edit_point(&st->view, note->steps, &ar, &ac);
             st->anchor_row = ar;
             st->anchor_col = ac;
             goal_of_caret(st);

@@ -116,6 +116,9 @@ static struct {
     bool prefs_loaded;
     WinFindCorner corner;
     BYTE alpha;
+    bool laid_out;
+    int laid_w, laid_h;
+    bool laid_replace;
 } F;
 
 static void find_avoid_occlusion(void);
@@ -562,12 +565,37 @@ static void widget_relayout(void)
     int x = origin.x + cx;
     int y = origin.y + cy;
 
-    UINT flags = SWP_NOACTIVATE | (F.open ? SWP_SHOWWINDOW : SWP_HIDEWINDOW);
-    SetWindowPos(F.self, HWND_TOP, x, y, w, h, flags);
+    RECT cur;
+    GetWindowRect(F.self, &cur);
+    bool moved = cur.left != x || cur.top != y;
+    bool resized = cur.right - cur.left != w || cur.bottom - cur.top != h;
+    bool shown = IsWindowVisible(F.self) != 0;
+    if (moved || resized || shown != F.open) {
+        UINT flags = SWP_NOACTIVATE;
+        if (F.open && !shown) flags |= SWP_SHOWWINDOW;
+        if (!F.open && shown) flags |= SWP_HIDEWINDOW;
+        SetWindowPos(F.self, HWND_TOP, x, y, w, h, flags);
+    }
+
+    /* A pure move (window drag) must not re-lay out or repaint: the popup
+     * is repositioned on every WM_MOVE, and a full relayout per step makes
+     * the layered window flicker. Child controls follow their parent
+     * automatically and keep their pixels. */
+    if (F.laid_out && !resized && F.laid_w == w && F.laid_h == h
+        && F.laid_replace == F.with_replace) {
+        if (F.open && !shown)
+            InvalidateRect(F.self, NULL, TRUE);
+        return;
+    }
     /* a popup shown with SWP_SHOWWINDOW may only get its changed area in
-     * the update region; the frame must be drawn on every layout */
+     * the update region; the frame must be drawn when it appears or its
+     * size changes */
     if (F.open) InvalidateRect(F.self, NULL, TRUE);
     layout_controls(w, h);
+    F.laid_out = true;
+    F.laid_w = w;
+    F.laid_h = h;
+    F.laid_replace = F.with_replace;
 }
 
 static int64_t rect_overlap_area(const RECT *a, const RECT *b)

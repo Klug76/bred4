@@ -59,6 +59,7 @@ typedef enum {
     IDM_VIEW_WRAP = 500,
     IDM_VIEW_INVIS,
     IDM_VIEW_SPLIT,
+    IDM_VIEW_LINE_NUMBERS,
     IDM_EDIT_UNDO = 600,
     IDM_EDIT_REDO,
     IDM_EDIT_CUT,
@@ -70,9 +71,10 @@ typedef enum {
     IDM_HELP_ABOUT = 800,
 } WinMainCmd;
 
-/* Runtime options; reload_on_activate is persisted in [settings]. */
+/* Runtime options; both are persisted in [settings]. */
 typedef struct {
     BrdReloadOnActivate reload_on_activate;
+    bool show_line_numbers;
 } WinOptions;
 
 extern HWND g_toolbar, g_status, g_main;

@@ -80,7 +80,7 @@ typedef struct {
  * describe the NET effect of a multi-step operation as ONE combined
  * notification.
  */
-typedef struct {
+typedef struct BrdEditInfo {
     int  row, col;      /* is_range == false: edit position. true: (r0,c0). */
     int  delta_rows;    /* 0 = same line, +N inserted lines, -N removed. */
     int  delta_cols;    /* bytes added(+) / removed(-) on row; only
@@ -107,7 +107,22 @@ typedef struct {
     bool series_undo;           /* spans describe the reverse direction */
     const uint8_t *series;
     int  series_count;
+    /* Optional continuation. The platform chains the steps of one
+     * transaction (delete selection + insert) so a sibling pane maps a
+     * point through every step and clamps against the document only
+     * once, when the whole chain has been applied. */
+    const struct BrdEditInfo *next;
 } BrdEditInfo;
+
+/* One document-change notification. `steps` is the ordered chain a reader
+ * maps points through; `wrap` describes the same change for the wrap
+ * layout — the steps themselves for a platform transaction, a NET record
+ * for undo/redo groups (their intermediate rows may be gone from the
+ * final document). Valid only during the synchronous notify call. */
+typedef struct {
+    const BrdEditInfo *steps;
+    const BrdEditInfo *wrap;
+} BrdEditNote;
 
 /* ── BrdDoc ────────────────────────────────────────────────────────── */
 
@@ -208,6 +223,15 @@ bool         brd_doc_find_escape(BrdDoc *doc, int from_row, uint32_t from_col,
 /* Clamp col to the row's byte length and snap it back to the start of
  * the grapheme cluster that contains it. Returns 0 for an invalid row. */
 uint32_t     brd_doc_snap_col(BrdDoc *doc, int row, uint32_t col);
+
+/* Nearest cluster boundary in `dir` (+1/-1) from a byte column; line end
+ * when the step would run past it. Works on the document, not on a
+ * renderer window. */
+uint32_t     brd_doc_col_step(BrdDoc *doc, int row, uint32_t col, int dir);
+
+/* Move a point past a cluster it was merged into: when the codepoint at
+ * `col` joins left (Extend/ZWJ/RI), return that cluster's end. */
+uint32_t     brd_doc_join_col(BrdDoc *doc, int row, uint32_t col);
 
 /* ── Single-line editing ───────────────────────────────────────────── */
 /* All functions fill *ei on success and report the new caret position.

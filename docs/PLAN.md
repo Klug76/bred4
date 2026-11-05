@@ -316,7 +316,8 @@ find_search 10 МБ (455 903 совпадения, fold + счётчик) 92 м�
 
 **Меню, контекстное меню и тулбар — СДЕЛАНО (2026-11-04).** Меню File/Edit/Search/View;
 пункт Debug с устаревшим сканом `assets` удалён. Edit: Undo/Redo, Cut/Copy/Paste/Delete,
-Select All с серыми недоступными пунктами; View: Split View с галочкой. Контекстное меню
+Select All с серыми недоступными пунктами; View: Show Line Numbers (скрывает gutter,
+оставляя 1px inset) и Split View с галочкой. Контекстное меню
 панели повторяет Edit (правый клик ставит каретку в точку клика, Shift+F10/VK_APPS — у
 каретки); в preview-панели диалога открытия меню нет. Тулбар (`win_toolbar.c`): 11 кнопок
 по иконкам `res/tools24.bmp` (24px, кнопки 32px при 96 dpi), Open — кнопка с MRU-дропдауном,
@@ -327,8 +328,8 @@ Paste обновляется по `WM_CLIPBOARDUPDATE`, Undo/Redo/Save/Cut/Copy 
 версией; на пустом документе серые Select All, пункты Search и кнопки Find/Replace тулбара.
 **Settings — СДЕЛАНО (2026-11-05):** модальный диалог `win_dlg_settings` (слева список
 разделов, справа дочерние страницы): Application (`reload_on_activate`: Auto (default) /
-Ask / Toast, сохраняется в `[settings]` settings.ini), Defaults и Current type
-(`.txt (default)` или ext файла) с выключенным Virtual space — задел под T13.
+Ask / Toast и `Show line numbers`; сохраняются в `[settings]` settings.ini), Defaults и
+Current type (`.txt (default)` или ext файла) с выключенным Virtual space — задел под T13.
 
 **Приёмка:** парные скобки подсвечиваются мгновенно на больших файлах; ascii-таблица
 вставляется и выровнена; поиск/замена корректны на кириллице в 1251/866 и UTF-8,
@@ -382,6 +383,10 @@ Ask / Toast, сохраняется в `[settings]` settings.ini), Defaults и C
 - Опция `insertSpaces` (Tab пробелами до таб-стопа; сейчас всегда литеральный
   `\t`, Shift+Tab удаляет таб или до 4 пробелов) — после v1, вместе с
   настройками отступов.
+- Переименование модели настроек: `BrdMru` фактически хранит `[recent]`/`[find]`/
+  `[replace]`/`[settings]`. Отдельным раундом переименовать агрегат в `BrdPrefs`
+  (`brd_mru.*` → `brd_prefs.*`, `win_mru.*` → `win_prefs.*`); формат settings.ini
+  не меняется.
 - Внешнее изменение файла при dirty-документе: Ask/Auto предлагают только
   «перечитать, потеряв правки» или «оставить». Подумать над reload с применением
   текущего буфера как diff поверх новой версии файла (3-way merge от базы

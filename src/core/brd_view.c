@@ -233,23 +233,35 @@ void brd_view_apply_edit_point(BrdView *v, const BrdEditInfo *ei,
                                int32_t *row, int32_t *col)
 {
     if (!v || !ei || !row || !col) return;
-    int32_t nr, nc;
-    apply_edit_point(*row, *col, ei, &nr, &nc);
-    if (v->doc) clamp_point(v->doc, &nr, &nc);
+    int32_t nr = *row, nc = *col;
+    for (const BrdEditInfo *e = ei; e; e = e->next)
+        apply_edit_point(nr, nc, e, &nr, &nc);
+    if (v->doc) {
+        clamp_point(v->doc, &nr, &nc);
+        nc = (int32_t)brd_doc_join_col(v->doc, nr, (uint32_t)nc);
+    }
     *row = nr;
     *col = nc;
 }
 
 /* set_caret keeps every created caret inside the document; the sibling's
  * caret is never set_caret-ed though — the collapsed range start can sit
- * past a line_count that just shrank, so apply clamps the same way. */
+ * past a line_count that just shrank, so apply clamps the same way. A
+ * transaction may arrive as a chain of steps (delete selection + insert);
+ * points are mapped through every step and clamped only at the end, so an
+ * intermediate step never trims a column against a row that the next
+ * step is about to move. */
 void brd_view_apply_edit(BrdView *v, const BrdEditInfo *ei)
 {
     if (!v || !ei) return;   /* doc may be NULL: clamps are skipped then */
 
-    int32_t nr, nc;
-    apply_edit_point(v->caret_row, v->caret_col, ei, &nr, &nc);
-    if (v->doc) clamp_point(v->doc, &nr, &nc);
+    int32_t nr = v->caret_row, nc = v->caret_col;
+    for (const BrdEditInfo *e = ei; e; e = e->next)
+        apply_edit_point(nr, nc, e, &nr, &nc);
+    if (v->doc) {
+        clamp_point(v->doc, &nr, &nc);
+        nc = (int32_t)brd_doc_join_col(v->doc, nr, (uint32_t)nc);
+    }
     v->caret_row = nr;
     v->caret_col = nc;
 
@@ -260,12 +272,17 @@ void brd_view_apply_edit(BrdView *v, const BrdEditInfo *ei)
     }
     if (!v->has_selection) return;
 
-    int32_t r0, c0, r1, c1;
-    apply_edit_point(v->sel_row0, v->sel_col0, ei, &r0, &c0);
-    apply_edit_point(v->sel_row1, v->sel_col1, ei, &r1, &c1);
+    int32_t r0 = v->sel_row0, c0 = v->sel_col0;
+    int32_t r1 = v->sel_row1, c1 = v->sel_col1;
+    for (const BrdEditInfo *e = ei; e; e = e->next) {
+        apply_edit_point(r0, c0, e, &r0, &c0);
+        apply_edit_point(r1, c1, e, &r1, &c1);
+    }
     if (v->doc) {
         clamp_point(v->doc, &r0, &c0);
         clamp_point(v->doc, &r1, &c1);
+        c0 = (int32_t)brd_doc_join_col(v->doc, r0, (uint32_t)c0);
+        c1 = (int32_t)brd_doc_join_col(v->doc, r1, (uint32_t)c1);
     }
     if (r0 == r1 && c0 == c1) {
         /* the span was eaten whole; a partially-eaten live flag is

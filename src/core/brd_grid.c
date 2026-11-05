@@ -73,9 +73,20 @@ bool brd_grid_known_cell(BrdDoc *doc, int row, uint32_t *out_byte,
     BrdLine *line = brd_doc_line(doc, row);
     BrdDeriv *d = line ? line->deriv : NULL;
     if (!d || !d->ck_valid) return false;
-    if (d->ck_byte > brd_doc_line_len(doc, row)) {
+    uint32_t len = brd_doc_line_len(doc, row);
+    if (d->ck_byte > len) {
         d->ck_valid = false;
         return false;
+    }
+    /* An edit around the checkpoint can leave it inside a multibyte
+     * sequence; a walk seeded there would count cells from a bogus
+     * cluster start. */
+    if (d->ck_byte > 0 && d->ck_byte < len) {
+        BrdLineBytes lb = brd_doc_line_bytes(doc, row);
+        if (lb.ptr && (lb.ptr[d->ck_byte] & 0xC0) == 0x80) {
+            d->ck_valid = false;
+            return false;
+        }
     }
     if (out_byte) *out_byte = d->ck_byte;
     if (out_cell) *out_cell = d->ck_cell;

@@ -580,31 +580,8 @@ void set_caret(EditState *st, int row, int col, bool update_goal)
     /* An edit that leaves a joining codepoint (Extend/ZWJ/RI) right after
      * the caret merges it into the preceding cluster: the byte position is
      * no longer a cluster boundary. Move past the merged cluster. */
-    if (col > 0 && col < len) {
-        BrdLineBytes lb = brd_doc_line_bytes(v->doc, row);
-        uint32_t cp = brd_sesc_cp_at(lb.ptr + col, lb.len - (uint32_t)col);
-        if (brd_cluster_cp_joins_left(cp)) {
-            uint32_t off = 0, cell = 0;
-            uint32_t ck_byte, ck_cell;
-            if (brd_grid_known_cell(v->doc, row, &ck_byte, &ck_cell)
-                && ck_byte <= (uint32_t)col) {
-                off  = ck_byte;
-                cell = ck_cell;
-            }
-            while (off < lb.len) {
-                BrdCluster c;
-                if (!brd_cluster_next(lb.ptr, lb.len, off, BRD_TAB_SIZE,
-                                      cell, &c))
-                    break;
-                if (off + c.byte_len > (uint32_t)col) {
-                    col = (int)(off + c.byte_len);
-                    break;
-                }
-                off += c.byte_len;
-                cell += c.cells;
-            }
-        }
-    }
+    if (col > 0 && col < len)
+        col = (int)brd_doc_join_col(v->doc, row, (uint32_t)col);
     v->caret_row  = row;
     v->caret_col  = col;
     v->caret_cell = -1;

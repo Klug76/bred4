@@ -171,12 +171,37 @@ bool win_edit_get_invisibles(HWND edit)
     return st && st->view.show_invisibles;
 }
 
+void win_edit_set_line_numbers(HWND edit, bool on)
+{
+    EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
+    if (!st || st->show_line_numbers == on) return;
+    st->show_line_numbers = on;
+    if (st->preview) return;
+    if (st->renderer) st->vt->set_gutter(st->renderer, on);
+    if (!st->view.doc) return;
+
+    wrap_sync_layout(st);
+    clamp_scroll(st);
+    if (st->has_focus) ensure_caret_visible(st);
+    update_scrollbar(st);
+    scan_timer_sync(st);
+    InvalidateRect(edit, NULL, FALSE);
+    win_log(WIN_LOG_INFO, "line numbers: %d", (int)on);
+}
+
+bool win_edit_get_line_numbers(HWND edit)
+{
+    EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
+    return st && st->show_line_numbers;
+}
+
 void win_edit_set_preview(HWND edit, bool on)
 {
     EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
     if (!st || st->preview == on) return;
     st->preview = on;
-    if (st->renderer) st->vt->set_gutter(st->renderer, !on);
+    if (st->renderer)
+        st->vt->set_gutter(st->renderer, st->show_line_numbers && !on);
     if (on) {
         st->preview_saved_crosshair = st->view.show_crosshair;
         st->preview_saved_invisibles = st->view.show_invisibles;
@@ -190,7 +215,11 @@ void win_edit_set_preview(HWND edit, bool on)
     } else {
         st->view.show_crosshair = st->preview_saved_crosshair;
         st->view.show_invisibles = st->preview_saved_invisibles;
+        wrap_sync_layout(st);
+        clamp_scroll(st);
+        if (st->has_focus) ensure_caret_visible(st);
         update_scrollbar(st);
+        scan_timer_sync(st);
     }
     InvalidateRect(edit, NULL, TRUE);
 }

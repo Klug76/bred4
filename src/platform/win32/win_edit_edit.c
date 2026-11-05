@@ -83,10 +83,17 @@ static void after_edit(EditState *st, int new_row, int new_col)
 
 /* SYNCHRONOUS: the parent forwards the stack pointer to the sibling
  * panes; PostMessage would be use-after-free. */
+static void notify_doc_note(EditState *st, const BrdEditInfo *steps,
+                            const BrdEditInfo *wrap)
+{
+    BrdEditNote note = { steps, wrap ? wrap : steps };
+    SendMessageW(GetParent(st->self), BRED4WM_DOC_CHANGED,
+                 (WPARAM)st->self, (LPARAM)&note);
+}
+
 static void notify_doc_changed(EditState *st, const BrdEditInfo *ei)
 {
-    SendMessageW(GetParent(st->self), BRED4WM_DOC_CHANGED,
-                 (WPARAM)st->self, (LPARAM)ei);
+    notify_doc_note(st, ei, ei);
 }
 
 bool win_edit_delete_selection(EditState *st)
@@ -234,8 +241,18 @@ void edit_txn_finish(EditTxn *tx, const BrdEditInfo *ins_note,
         BrdOpSelSnap post = sel_snap_of(tx->st);
         brd_doc_group_post_sel(tx->doc, &post);
     }
-    if (tx->del_note_valid) notify_doc_changed(tx->st, &tx->del_note);
-    if (ins_note) notify_doc_changed(tx->st, ins_note);
+    if (ins_note) {
+        const BrdEditInfo *note = ins_note;
+        if (tx->del_note_valid) {
+            /* one message for the whole transaction: the selection delete
+             * and the insert must map sibling points as one composition */
+            tx->del_note.next = ins_note;
+            note = &tx->del_note;
+        }
+        notify_doc_changed(tx->st, note);
+    } else if (tx->del_note_valid) {
+        notify_doc_changed(tx->st, &tx->del_note);
+    }
 }
 
 /* ── typing ────────────────────────────────────────────────────────── */
@@ -447,8 +464,13 @@ static void backspace(EditState *st)
     if (col == 0) {
         count = 1;                     /* brd_doc_backspace merges at col 0 */
     } else {
-        count = col - st->vt->col_step(st->renderer, v, row, col, -1);
-        if (count < 1) count = 1;
+        /* the renderer map is a viewport window: use it while it sees the
+         * cluster, fall back to the document walk when it does not */
+        int prev = st->vt->col_step(st->renderer, v, row, col, -1);
+        if (prev >= col)
+            prev = (int)brd_doc_col_step(doc, row, (uint32_t)col, -1);
+        if (prev >= col) return;
+        count = col - prev;
     }
 
     BrdEditInfo ei;
@@ -485,18 +507,11 @@ static void delete_fwd(EditState *st)
     if (col >= (int)brd_doc_line_len(doc, row)) {
         count = 1;                     /* delete_fwd at EOL merges */
     } else {
-        count = st->vt->col_step(st->renderer, v, row, col, +1) - col;
-        if (count < 1 && wrap_on(st)) {
-            /* the caret sits at a visual row end: the next cluster starts
-             * at the same byte, invisible to a within-row step */
-            uint32_t cell = brd_grid_cell_of_col(doc, row, (uint32_t)col);
-            BrdLineBytes lb = brd_doc_line_bytes(doc, row);
-            BrdCluster cl;
-            if (lb.ptr && brd_cluster_next(lb.ptr, lb.len, (uint32_t)col,
-                                           BRD_TAB_SIZE, cell, &cl))
-                count = (int)cl.byte_len;
-        }
-        if (count < 1) count = 1;
+        int next = st->vt->col_step(st->renderer, v, row, col, +1);
+        if (next <= col)
+            next = (int)brd_doc_col_step(doc, row, (uint32_t)col, +1);
+        if (next <= col) return;
+        count = next - col;
     }
 
     BrdEditInfo ei;
@@ -644,17 +659,69 @@ static void delete_line(EditState *st)
 
 /* ── undo / redo ───────────────────────────────────────────────────── */
 
-/* Add one undo/redo step's byte delta to the group total; false when the
- * step is not a same-row in-place edit with a known length. */
-static bool acc_step_delta(const BrdEditInfo *ei, uint32_t *old_len,
-                           uint32_t *new_len)
+/* Add one undo/redo step to the group total; false when the step is not a
+ * same-row in-place edit with a known length. The accumulated row/col is
+ * the group's net replacement span: the minimum column on one row. */
+static bool acc_step_note(const BrdEditInfo *ei, int *row, int *col,
+                          uint32_t *old_len, uint32_t *new_len)
 {
-    if (ei->is_range || ei->is_series || ei->is_line_prefix
+    if (ei->is_series || ei->is_line_prefix
         || ei->delta_rows != 0 || ei->delta_cols == 0)
         return false;
+    if (*row < 0) {
+        *row = ei->row;
+        *col = ei->col;
+    } else if (ei->row != *row) {
+        return false;
+    } else if (ei->col < *col) {
+        *col = ei->col;
+    }
     if (ei->delta_cols < 0) *old_len += (uint32_t)(-ei->delta_cols);
     else                    *new_len += (uint32_t)ei->delta_cols;
     return true;
+}
+
+/* Collected per-step eis of one undo/redo group. The notification is the
+ * exact sequence the document went through, so sibling panes map points
+ * through the real edits instead of a guessed net range. */
+typedef struct {
+    BrdEditInfo  inline_buf[8];
+    BrdEditInfo *v;
+    int          n, cap;
+    bool         oom;
+} NoteChain;
+
+static void note_chain_init(NoteChain *c)
+{
+    c->v   = c->inline_buf;
+    c->n   = 0;
+    c->cap = (int)(sizeof c->inline_buf / sizeof c->inline_buf[0]);
+    c->oom = false;
+}
+
+static void note_chain_push(NoteChain *c, const BrdEditInfo *ei)
+{
+    if (c->oom) return;
+    if (c->n == c->cap) {
+        int nc = c->cap * 2;
+        BrdEditInfo *nv = (BrdEditInfo *)malloc((size_t)nc * sizeof *nv);
+        if (!nv) {
+            c->oom = true;
+            return;
+        }
+        memcpy(nv, c->v, (size_t)c->n * sizeof *nv);
+        if (c->v != c->inline_buf) free(c->v);
+        c->v   = nv;
+        c->cap = nc;
+    }
+    c->v[c->n] = *ei;
+    c->v[c->n].next = NULL;
+    c->n++;
+}
+
+static void note_chain_free(NoteChain *c)
+{
+    if (c->v != c->inline_buf) free(c->v);
 }
 
 static void undo_redo(EditState *st, bool redo)
@@ -666,15 +733,18 @@ static void undo_redo(EditState *st, bool redo)
                            bool *, BrdGroupRange *, BrdOpSelSnap *);
     StepFn step = redo ? brd_doc_redo : brd_doc_undo;
 
-    int before_lines = doc->line_count;
     BrdEditInfo ei = { 0 };
     int nr = 0, nc = 0;
     bool more = false;
     BrdGroupRange range;
     memset(&range, 0, sizeof(range));
     BrdOpSelSnap snap = {0};   /* surviving value = the completing op's */
+    int before_lines = doc->line_count;
     uint32_t acc_old = 0, acc_new = 0;
     bool acc_ok = true;
+    int acc_row = -1, acc_col = 0;
+    NoteChain chain;
+    note_chain_init(&chain);
     if (!step(doc, &ei, &nr, &nc, &more, &range, &snap)) {
         bool nothing = redo ? !brd_doc_can_redo(doc) : !brd_doc_can_undo(doc);
         win_log(nothing ? WIN_LOG_DEBUG : WIN_LOG_ERROR, "%s: %s",
@@ -682,50 +752,70 @@ static void undo_redo(EditState *st, bool redo)
                 nothing ? "nothing to do" : "step failed");
         return;
     }
-    acc_ok = acc_step_delta(&ei, &acc_old, &acc_new) && acc_ok;
+    note_chain_push(&chain, &ei);
+    acc_ok = acc_step_note(&ei, &acc_row, &acc_col, &acc_old, &acc_new)
+             && acc_ok;
     while (more) {
         if (!step(doc, &ei, &nr, &nc, &more, &range, &snap)) {
             win_log(WIN_LOG_ERROR, "%s: group stopped on a failed step",
                     redo ? "redo" : "undo");
             break;
         }
-        acc_ok = acc_step_delta(&ei, &acc_old, &acc_new) && acc_ok;
+        note_chain_push(&chain, &ei);
+        acc_ok = acc_step_note(&ei, &acc_row, &acc_col, &acc_old, &acc_new)
+                 && acc_ok;
     }
     brd_doc_undo_seal(doc);
 
-    /* Notify before the local restore: a line-prefix op's line_deltas
-     * may point into the history payload, and restore/finish can touch
-     * the pool. One notification for the whole group; undo runs the
-     * group's store direction backwards, redo runs it forwards. */
+    /* The wrap layout needs the NET effect: a step chain cannot be applied
+     * step by step against the final document (an intermediate row may no
+     * longer exist). Point mapping, on the other hand, is exact only with
+     * the step chain. */
     int after_lines = doc->line_count;
     int actual = after_lines - before_lines;
-    BrdEditInfo note;
+    BrdEditInfo wrap_ei;
     if (range.has_range) {
         bool is_insert = redo ? range.is_insert : !range.is_insert;
         int planned = is_insert ? (range.row1 - range.row0)
                                 : -(range.row1 - range.row0);
         if (actual != planned) {
-            note = applied_group_ei(range.row0, range.col0, before_lines,
-                                    after_lines, is_insert, nc);
+            wrap_ei = applied_group_ei(range.row0, range.col0, before_lines,
+                                       after_lines, is_insert, nc);
         } else {
-            note = (acc_ok && range.row0 == range.row1)
+            wrap_ei = (acc_ok && range.row0 == range.row1)
                 ? range_ei_len(range.row0, range.col0, range.row1, range.col1,
                                is_insert, acc_old, acc_new)
                 : range_ei(range.row0, range.col0, range.row1, range.col1,
                            is_insert);
         }
+    } else if (acc_ok && acc_row >= 0 && actual == 0) {
+        wrap_ei = (BrdEditInfo){
+            .row = acc_row, .col = acc_col,
+            .delta_cols = (int)acc_new - (int)acc_old,
+            .range_len_known = true,
+            .range_old_len = acc_old, .range_new_len = acc_new,
+        };
     } else {
-        note = ei;
-        /* A group stopped before its start op (which carries the range)
-         * still reports only the rows that really moved. Prefix/series
-         * notes use delta_rows for their own column bookkeeping. */
-        if (!note.is_line_prefix && !note.is_series
-            && note.delta_rows != actual)
-            note = applied_group_ei(note.row, note.col, before_lines,
-                                    after_lines, actual > 0, note.col);
+        wrap_ei = ei;
+        if (!wrap_ei.is_line_prefix && !wrap_ei.is_series
+            && wrap_ei.delta_rows != actual)
+            wrap_ei = applied_group_ei(wrap_ei.row, wrap_ei.col, before_lines,
+                                       after_lines, actual > 0, wrap_ei.col);
     }
-    wrap_note_edit(st, &note);
-    notify_doc_changed(st, &note);
+
+    /* Notify before the local restore: a line-prefix op's line_deltas
+     * may point into the history payload, and restore/finish can touch
+     * the pool. Undo runs the group's store direction backwards, redo
+     * runs it forwards, so the chain is in the order the doc saw. */
+    wrap_note_edit(st, &wrap_ei);
+    if (chain.n > 0 && !chain.oom) {
+        for (int i = 0; i + 1 < chain.n; i++)
+            chain.v[i].next = &chain.v[i + 1];
+        notify_doc_note(st, chain.v, &wrap_ei);
+    } else {
+        notify_doc_note(st, &ei, &wrap_ei);   /* OOM: last step only */
+    }
+    note_chain_free(&chain);
 
     /* The recorded pane state wins; without one (snapshot-less push
      * paths, commands that dropped the selection) fall back to the

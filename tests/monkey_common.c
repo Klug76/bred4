@@ -405,6 +405,19 @@ bool monkey_text_valid(const MonkeyEnv *m, int *out_pane, int *out_row,
     return true;
 }
 
+uint8_t *monkey_doc_snapshot(MonkeyEnv *m, uint32_t *out_len)
+{
+    int last = m->doc->line_count - 1;
+    if (last == 0 && brd_doc_line_len(m->doc, 0) == 0) {
+        uint8_t *p = (uint8_t *)malloc(1);
+        if (p) *out_len = 0;
+        return p;
+    }
+    return brd_doc_get_text_range(m->doc, 0, 0, last,
+                                  (int)brd_doc_line_len(m->doc, last),
+                                  out_len);
+}
+
 bool monkey_doc_matches_raw(const MonkeyEnv *m, int *out_bad_row)
 {
     const uint8_t *exp = m->file->raw_buf + m->file->bom_len;

@@ -104,6 +104,7 @@ void brd_hist_push(BrdHistEntry *list, int *count,
 static void settings_defaults(BrdSettings *s)
 {
     s->reload_on_activate = BRD_RELOAD_AUTO;
+    s->show_line_numbers = true;
 }
 
 void brd_mru_init(BrdMru *m)
@@ -396,9 +397,11 @@ char *brd_mru_serialize(const BrdMru *m, size_t *out_len)
         out_put(&o, "[settings]\n", 11);
         out_put(&o, "reload_on_activate=", 19);
         char v = (char)('0' + (int)m->settings.reload_on_activate);
-        if (v < '0' || v > '2') v = '1';
+        if (v < '0' || v > '2') v = '2';
         out_put(&o, &v, 1);
         out_put(&o, "\n", 1);
+        out_put(&o, "show_line_numbers=", 18);
+        out_put(&o, m->settings.show_line_numbers ? "1\n" : "0\n", 2);
     }
 
     if (!o.ok) {
@@ -589,14 +592,24 @@ static void parse_replace_line(BrdMru *m, const char *line, size_t len)
 
 static void parse_settings_line(BrdMru *m, const char *line, size_t len)
 {
-    static const char key[] = "reload_on_activate=";
-    if (len <= sizeof key - 1 || memcmp(line, key, sizeof key - 1) != 0)
+    static const char reload[] = "reload_on_activate=";
+    static const char nums[] = "show_line_numbers=";
+    if (len > sizeof reload - 1
+        && memcmp(line, reload, sizeof reload - 1) == 0) {
+        const char *val = line + sizeof reload - 1;
+        size_t vlen = len - (sizeof reload - 1);
+        if (vlen != 1 || val[0] < '0' || val[0] > '2') return;
+        m->settings.reload_on_activate = (BrdReloadOnActivate)(val[0] - '0');
         return;
-    const char *val = line + sizeof key - 1;
-    size_t vlen = len - (sizeof key - 1);
-    if (vlen != 1) return;
-    if (val[0] < '0' || val[0] > '2') return;
-    m->settings.reload_on_activate = (BrdReloadOnActivate)(val[0] - '0');
+    }
+    if (len > sizeof nums - 1
+        && memcmp(line, nums, sizeof nums - 1) == 0) {
+        const char *val = line + sizeof nums - 1;
+        size_t vlen = len - (sizeof nums - 1);
+        if (vlen != 1) return;
+        if (val[0] == '0') m->settings.show_line_numbers = false;
+        else if (val[0] == '1') m->settings.show_line_numbers = true;
+    }
 }
 
 bool brd_mru_parse(BrdMru *m, const char *text, size_t len)

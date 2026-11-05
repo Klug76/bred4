@@ -114,6 +114,9 @@ static INT_PTR CALLBACK settings_proc(HWND hdlg, UINT msg, WPARAM wp,
                              IDC_SETTINGS_RELOAD_TOAST,
                              reload_radio_id(
                                  init->values->reload_on_activate));
+            CheckDlgButton(s_dlg.pages[0], IDC_SETTINGS_LINE_NUMBERS,
+                           init->values->show_line_numbers
+                               ? BST_CHECKED : BST_UNCHECKED);
         }
         if (s_dlg.pages[2]) {
             SetDlgItemTextW(s_dlg.pages[2], IDC_SETTINGS_TYPE_LABEL,
@@ -139,6 +142,10 @@ static INT_PTR CALLBACK settings_proc(HWND hdlg, UINT msg, WPARAM wp,
             if (s_dlg.values && s_dlg.pages[0]) {
                 s_dlg.values->reload_on_activate =
                     reload_from_page(s_dlg.pages[0]);
+                s_dlg.values->show_line_numbers =
+                    IsDlgButtonChecked(s_dlg.pages[0],
+                                       IDC_SETTINGS_LINE_NUMBERS)
+                        == BST_CHECKED;
             }
             EndDialog(hdlg, IDOK);
             return TRUE;

@@ -109,11 +109,14 @@ static HBITMAP load_toolbar_bitmap(HINSTANCE inst, UINT dpi, int *out_icon,
     int icon  = bm.bmHeight;
     int count = bm.bmWidth / bm.bmHeight;
     if (count < 1) count = 1;
-    *out_icon = icon;
-    *out_count = count;
 
     int scaled = MulDiv(icon, (int)dpi, 96);
     if (scaled < icon) scaled = icon;
+
+    /* TB_ADDBITMAP splits the returned strip using this size, so it must
+     * describe the stretched bitmap, not the source. */
+    *out_icon = scaled;
+    *out_count = count;
     if (scaled == icon) return src;
 
     HDC screen = GetDC(NULL);

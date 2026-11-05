@@ -67,6 +67,8 @@ BEGIN
                     BS_AUTORADIOBUTTON,4,56,232,12
     LTEXT           "Automatic reload is skipped when there are unsaved changes; you will be asked before discarding them.",
                     IDC_STATIC,20,72,216,20
+    CONTROL         "Show line numbers",IDC_SETTINGS_LINE_NUMBERS,"Button",
+                    BS_AUTOCHECKBOX | WS_TABSTOP,4,96,232,12
 END
 
 IDD_SETTINGS_DEFAULTS DIALOGEX 0, 0, 240, 204

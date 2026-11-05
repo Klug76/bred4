@@ -844,6 +844,41 @@ bool brd_doc_find_escape(BrdDoc *doc, int from_row, uint32_t from_col,
     return false;
 }
 
+/* Nearest cluster boundary in `dir` (+1/-1) from a byte column; line end
+ * when the step would run past it. Works on the document, not on a
+ * renderer window. */
+uint32_t brd_doc_col_step(BrdDoc *doc, int row, uint32_t col, int dir)
+{    if (!doc || row < 0 || row >= doc->line_count) return col;
+    BrdLineBytes lb = brd_doc_line_bytes(doc, row);
+    if (!lb.ptr || lb.len == 0) return 0;
+    if (col > lb.len) col = lb.len;
+
+    if (dir > 0) {
+        if (col >= lb.len) return lb.len;
+        uint32_t off = brd_doc_snap_col(doc, row, col);
+        BrdCluster c;
+        if (!brd_cluster_next(lb.ptr, lb.len, off, BRD_TAB_SIZE, 0, &c))
+            return lb.len;
+        return off + c.byte_len;
+    }
+    if (col == 0) return 0;
+    uint32_t off = brd_doc_snap_col(doc, row, col);
+    return off < col ? off : brd_doc_snap_col(doc, row, col - 1);
+}
+
+/* An edit can leave a point just before a codepoint that joins left
+ * (Extend/ZWJ/RI): the position stops being a cluster boundary. Move
+ * past the cluster that absorbed it. */
+uint32_t brd_doc_join_col(BrdDoc *doc, int row, uint32_t col)
+{
+    if (!doc || row < 0 || row >= doc->line_count) return col;
+    BrdLineBytes lb = brd_doc_line_bytes(doc, row);
+    if (!lb.ptr || col == 0 || col >= lb.len) return col;
+    uint32_t cp = brd_sesc_cp_at(lb.ptr + col, lb.len - col);
+    if (!brd_cluster_cp_joins_left(cp)) return col;
+    return brd_doc_col_step(doc, row, col, +1);
+}
+
 uint32_t brd_doc_snap_col(BrdDoc *doc, int row, uint32_t col)
 {
     if (!doc || row < 0 || row >= doc->line_count) return 0;

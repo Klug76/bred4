@@ -112,14 +112,6 @@ static void redo_all(MonkeyEnv *m)
         win_edit_exec_command(m->edit[m->cur], BRED4CMD_REDO, false);
 }
 
-static uint8_t *doc_snapshot(MonkeyEnv *m, uint32_t *out_len)
-{
-    int last = m->doc->line_count - 1;
-    return brd_doc_get_text_range(m->doc, 0, 0, last,
-                                  (int)brd_doc_line_len(m->doc, last),
-                                  out_len);
-}
-
 UTEST(MonkeySplit, sample_lang_jpTwoPanes)
 {
     MonkeyEnv *m = &g_m;
@@ -161,7 +153,9 @@ UTEST(MonkeySplit, sample_lang_jpTwoPanes)
                     if (bad_row >= 0) {
                         BrdLineBytes lb = brd_doc_line_bytes(m->doc, bad_row);
                         printf("line %d len %u:", bad_row, lb.len);
-                        for (uint32_t k = 0; k < lb.len && k < 24; k++)
+                        size_t from = bad_off > 8 ? bad_off - 8 : 0;
+                        for (uint32_t k = (uint32_t)from;
+                             k < lb.len && k < from + 32; k++)
                             printf(" %02X", lb.ptr[k]);
                         printf("\n");
                     }
@@ -186,8 +180,9 @@ UTEST(MonkeySplit, sample_lang_jpTwoPanes)
 
         if (phase == 0) {
             uint32_t snap_len = 0;
-            uint8_t *snap = doc_snapshot(m, &snap_len);
+            uint8_t *snap = monkey_doc_snapshot(m, &snap_len);
             ASSERT_TRUE(snap != NULL);
+            int snap_pos = m->doc->hist.pos;   /* phase end may sit after undo */
 
             undo_all(m);
             ASSERT_EQ(0, m->doc->hist.pos);
@@ -200,10 +195,12 @@ UTEST(MonkeySplit, sample_lang_jpTwoPanes)
                        bad_row);
             ASSERT_TRUE(same);
 
-            redo_all(m);
-            ASSERT_EQ(m->doc->hist.count, m->doc->hist.pos);
+            long guard = (long)m->doc->hist.count + 64;
+            while (m->doc->hist.pos < snap_pos && guard-- > 0)
+                win_edit_exec_command(m->edit[m->cur], BRED4CMD_REDO, false);
+            ASSERT_EQ(snap_pos, m->doc->hist.pos);
             uint32_t back_len = 0;
-            uint8_t *back = doc_snapshot(m, &back_len);
+            uint8_t *back = monkey_doc_snapshot(m, &back_len);
             ASSERT_TRUE(back != NULL);
             ASSERT_EQ(snap_len, back_len);
             ASSERT_TRUE(memcmp(back, snap, snap_len) == 0);

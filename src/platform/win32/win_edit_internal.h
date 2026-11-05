@@ -89,6 +89,7 @@ typedef struct {
     bool    preview;                   /* preview pane: no bars/gutter   */
     bool    preview_saved_crosshair;
     bool    preview_saved_invisibles;
+    bool    show_line_numbers;          /* window-wide display option     */
     int     pane;                       /* index set by win_main (log)   */
     int32_t goal_cell;                  /* no-wrap cells; wrap screen col */
     uint32_t goal_width;                /* wrap width the goal belongs to */

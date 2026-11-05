@@ -13,9 +13,10 @@
  * record (used_ft, caret row/col, raw-file anchor offsets, h/v scroll,
  * encoding; encoding precedes the path, -1 means auto-detect). A [find]
  * line is "flags=<decimal>" or "pattern=<percent-escaped UTF-8>"; a
- * [replace] line is "text=<percent-escaped UTF-8>"; a [settings] line is
+ * [replace] line is "text=<percent-escaped UTF-8>"; [settings] lines are
  * "reload_on_activate=0|1|2" (0 = toast, 1 = ask, 2 = automatic; absent
- * means automatic). Numeric BrdEncoding values are part of the format:
+ * means automatic) and "show_line_numbers=0|1" (absent means shown).
+ * Numeric BrdEncoding values are part of the format:
  * append new encodings, never reorder the existing ones. Malformed records
  * are dropped individually; a bad header rejects the whole file.
  * version<=4 files are not read: the list and the find history reset once
@@ -75,6 +76,7 @@ typedef enum {
 /* Application options persisted in [settings]. */
 typedef struct {
     BrdReloadOnActivate reload_on_activate;
+    bool show_line_numbers;
 } BrdSettings;
 
 typedef struct {

@@ -13,7 +13,10 @@ HINSTANCE  g_inst;
 FloPool   *g_pool;
 WinSession g_session;
 HACCEL     g_accel;
-WinOptions g_opt = { .reload_on_activate = BRD_RELOAD_AUTO };
+WinOptions g_opt = {
+    .reload_on_activate = BRD_RELOAD_AUTO,
+    .show_line_numbers = true,
+};
 int        g_dlg_depth;
 
 BrdMru     g_mru;
@@ -509,10 +512,21 @@ static void current_type_label(WCHAR *out, size_t cap)
     CharLowerBuffW(out, (DWORD)wcslen(out));
 }
 
+static void settings_store(void)
+{
+    mru_ensure_loaded();
+    g_mru.settings.reload_on_activate = g_opt.reload_on_activate;
+    g_mru.settings.show_line_numbers = g_opt.show_line_numbers;
+    g_mru.settings_dirty = true;
+    if (!win_mru_save(&g_mru))
+        win_log(WIN_LOG_WARN, "settings: save failed");
+}
+
 static void settings_flow(void)
 {
     WinSettings s = {
         .reload_on_activate = g_opt.reload_on_activate,
+        .show_line_numbers = g_opt.show_line_numbers,
     };
     WCHAR type[40];
     current_type_label(type, ARRAYSIZE(type));
@@ -521,16 +535,21 @@ static void settings_flow(void)
     INT_PTR rc = win_dlg_settings(g_main, g_inst, &s, type);
     g_dlg_depth--;
     if (rc != IDOK) return;
-    if (s.reload_on_activate == g_opt.reload_on_activate)
-        return;
+
+    bool reload_changed = s.reload_on_activate != g_opt.reload_on_activate;
+    bool nums_changed = s.show_line_numbers != g_opt.show_line_numbers;
+    if (!reload_changed && !nums_changed) return;
 
     g_opt.reload_on_activate = s.reload_on_activate;
-    mru_ensure_loaded();
-    g_mru.settings.reload_on_activate =
-        g_opt.reload_on_activate;
-    g_mru.settings_dirty = true;
-    if (!win_mru_save(&g_mru))
-        win_log(WIN_LOG_WARN, "settings: save failed");
+    g_opt.show_line_numbers = s.show_line_numbers;
+    if (nums_changed) {
+        for (int i = 0; i < 2; i++)
+            if (g_panes[i])
+                win_edit_set_line_numbers(g_panes[i],
+                                          g_opt.show_line_numbers);
+        view_menu_update_state();
+    }
+    settings_store();
 }
 
 static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
@@ -628,6 +647,13 @@ static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         case IDM_VIEW_INVIS: {
             bool on = g_active_pane && win_edit_get_invisibles(g_active_pane);
             SendMessageW(wnd, BRED4WM_SET_INVIS,
+                         (WPARAM)(on ? FALSE : TRUE), 0);
+            break;
+        }
+        case IDM_VIEW_LINE_NUMBERS: {
+            bool on = g_active_pane
+                   && win_edit_get_line_numbers(g_active_pane);
+            SendMessageW(wnd, BRED4WM_SET_LINE_NUMBERS,
                          (WPARAM)(on ? FALSE : TRUE), 0);
             break;
         }
@@ -741,7 +767,7 @@ static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
 
     case BRED4WM_DOC_CHANGED: {
-        /* synchronous fan-out: lp points to a stack BrdEditInfo of the
+        /* synchronous fan-out: lp points to a stack BrdEditNote of the
          * sending pane and must reach every sibling before the sender's
          * call frame unwinds */
         HWND src = (HWND)wp;
@@ -782,6 +808,16 @@ static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         for (int i = 0; i < 2; i++)
             if (g_panes[i]) win_edit_set_invisibles(g_panes[i], on);
         view_menu_update_state();
+        return 0;
+    }
+
+    case BRED4WM_SET_LINE_NUMBERS: {
+        bool on = wp != 0;
+        for (int i = 0; i < 2; i++)
+            if (g_panes[i]) win_edit_set_line_numbers(g_panes[i], on);
+        g_opt.show_line_numbers = on;
+        view_menu_update_state();
+        settings_store();
         return 0;
     }
 
@@ -976,6 +1012,8 @@ int APIENTRY wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
     mru_ensure_loaded();
     g_opt.reload_on_activate =
         g_mru.settings.reload_on_activate;
+    g_opt.show_line_numbers =
+        g_mru.settings.show_line_numbers;
     win_find_set_services(&(WinFindServices){
         .pane               = main_pane_source,
         .dpi                = main_dpi_source,
@@ -1049,6 +1087,10 @@ int APIENTRY wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
     if (g_panes[0]) win_edit_set_pane_index(g_panes[0], 0);
     if (g_panes[1]) win_edit_set_pane_index(g_panes[1], 1);
     g_active_pane = g_panes[0];
+    for (int i = 0; i < 2; i++)
+        if (g_panes[i])
+            win_edit_set_line_numbers(g_panes[i],
+                                      g_opt.show_line_numbers);
     if (g_panes[1])
         ShowWindow(g_panes[1], g_split_on ? SW_SHOWNOACTIVATE : SW_HIDE);
     if (!win_find_init(g_main, inst))
