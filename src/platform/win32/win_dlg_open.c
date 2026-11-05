@@ -1,5 +1,6 @@
 #define _CRT_SECURE_NO_WARNINGS
 #include "win_dlg_open.h"
+#include "win_enc_ui.h"
 #include "dlg_ids.h"
 #include "win_edit.h"
 #include "win_log.h"
@@ -23,27 +24,7 @@
  * preview re-decodes on every change. No windows are moved.
  */
 
-/* The combo mirrors the core's encoding list (stable order); the only
- * places a combo INDEX exists are the two helpers below (shared with
- * the Save As dialog). */
 
-int win_enc_combo_index(BrdEncoding e)
-{
-    const BrdEncoding *list;
-    size_t n = 0;
-    brd_enc_list(&list, &n);
-    for (size_t i = 0; i < n; i++)
-        if (list[i] == e) return (int)i;
-    return 0;   /* unknown enc -> UTF-8 (first) */
-}
-
-BrdEncoding win_enc_at_combo_index(int i)
-{
-    const BrdEncoding *list;
-    size_t n = 0;
-    brd_enc_list(&list, &n);
-    return (i >= 0 && (size_t)i < n) ? list[i] : BRD_ENC_UTF8;
-}
 
 BrdEncHint win_dlg_ext_hint(const WCHAR *path)
 {
@@ -60,14 +41,6 @@ BrdEncHint win_dlg_ext_hint(const WCHAR *path)
     return BRD_HINT_NONE;
 }
 
-void win_dlg_enc_name_w(BrdEncoding e, WCHAR *out, size_t cap)
-{
-    /* the core brd_enc_name is the single source; widen it on the fly */
-    if (!out || cap == 0) return;
-    out[0] = 0;
-    MultiByteToWideChar(CP_UTF8, 0, brd_enc_name(e), -1, out, (int)cap);
-    out[cap - 1] = 0;
-}
 
 /* ── per-hook state (module static: one dialog at a time) ───────────── */
 
@@ -107,11 +80,11 @@ static void set_detected(HWND hdlg, const BrdFile *file, bool manual)
     WCHAR det[192];
     WCHAR nm[24];
     if (manual) {
-        win_dlg_enc_name_w(g_manual_enc, nm, ARRAYSIZE(nm));
+        win_enc_name_w(g_manual_enc, nm, ARRAYSIZE(nm));
         swprintf(det, 192, L"Selected: %ls%s", nm,
                  file->bom_len ? L" (BOM bytes skipped)" : L"");
     } else {
-        win_dlg_enc_name_w(file->encoding, nm, ARRAYSIZE(nm));
+        win_enc_name_w(file->encoding, nm, ARRAYSIZE(nm));
         swprintf(det, 192, L"Detected: %ls%s", nm,
                  file->bom_len ? L", BOM" : L"");
         /* soft deviation hint when the ext table disagrees */
@@ -254,7 +227,7 @@ static UINT_PTR CALLBACK open_hook(HWND hdlg, UINT msg, WPARAM wp, LPARAM lp)
             brd_enc_list(&list, &n);
             for (size_t i = 0; i < n; i++) {
                 WCHAR nm[24];
-                win_dlg_enc_name_w(list[i], nm, ARRAYSIZE(nm));
+                win_enc_name_w(list[i], nm, ARRAYSIZE(nm));
                 SendMessageW(combo, CB_ADDSTRING, 0, (LPARAM)nm);
             }
             g_manual_enc = BRD_ENC_UTF8;
@@ -342,7 +315,7 @@ bool win_dlg_open_file(HWND owner, FloPool *pool, WCHAR *out_path,
     if (chosen) {
         wcsncpy(out_path, path, MAX_PATH - 1);
         out_path[MAX_PATH - 1] = 0;
-        *out_encoding = g_detect ? BRD_DET_AUTO : (int)g_manual_enc;
+        *out_encoding = g_detect ? BRD_ENC_AUTO : (int)g_manual_enc;
         win_log(WIN_LOG_INFO, "open-dlg -> %ls (enc %d)",
                 out_path, *out_encoding);
     } else {

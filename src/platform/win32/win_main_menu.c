@@ -1,4 +1,5 @@
 #include "win_main_internal.h"
+#include "win_enc_ui.h"
 
 /* ── menus and accelerators ─────────────────────────────────────────── */
 
@@ -109,20 +110,16 @@ void build_menus(HINSTANCE inst)
     HMENU sub = CreatePopupMenu();
     if (!sub)
         win_log(WIN_LOG_ERROR, "menu: reload popup failed");
-    AppendMenuW(sub, MF_STRING, IDM_RELOAD_AUTO,
-                L"Auto-detect");
-    AppendMenuW(sub, MF_STRING, IDM_RELOAD_UTF8,
-                L"UTF-8");
-    AppendMenuW(sub, MF_STRING, IDM_RELOAD_UTF16_LE,
-                L"UTF-16 LE");
-    AppendMenuW(sub, MF_STRING, IDM_RELOAD_UTF16_BE,
-                L"UTF-16 BE");
-    AppendMenuW(sub, MF_STRING, IDM_RELOAD_CP1251,
-                L"windows-1251");
-    AppendMenuW(sub, MF_STRING, IDM_RELOAD_CP866,
-                L"OEM-866");
-    AppendMenuW(sub, MF_STRING, IDM_RELOAD_KOI8R,
-                L"KOI8-R");
+    AppendMenuW(sub, MF_STRING, IDM_RELOAD_AUTO, L"Auto-detect");
+    AppendMenuW(sub, MF_SEPARATOR, 0, NULL);
+    const BrdEncoding *encs = NULL;
+    size_t enc_n = 0;
+    brd_enc_list(&encs, &enc_n);
+    for (size_t i = 0; i < enc_n && i <= 31; i++) {
+        WCHAR nm[64];
+        win_enc_name_w(encs[i], nm, ARRAYSIZE(nm));
+        AppendMenuW(sub, MF_STRING, IDM_RELOAD_ENC_FIRST + (UINT)i, nm);
+    }
     AppendMenuW(file, MF_POPUP, (UINT_PTR)sub, L"Reload As");
     MENUITEMINFO mii;
     memset(&mii, 0, sizeof mii);
@@ -261,7 +258,7 @@ void update_status_doc(void)
     /* part 2: encoding [+BOM], part 3: EOL, part 4: load diagnostics */
     WCHAR enc[40];
     WCHAR nm[24];
-    win_dlg_enc_name_w(g_session.meta.encoding, nm, ARRAYSIZE(nm));
+    win_enc_name_w(g_session.meta.encoding, nm, ARRAYSIZE(nm));
     swprintf(enc, 40, L"%ls%ls", nm, g_session.meta.bom ? L", BOM" : L"");
     SendMessageW(g_status, SB_SETTEXTW, 2, (LPARAM)enc);
     SendMessageW(g_status, SB_SETTEXTW, 3, (LPARAM)doc_eol_summary());

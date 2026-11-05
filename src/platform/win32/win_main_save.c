@@ -1,4 +1,5 @@
 #include "win_main_internal.h"
+#include "win_enc_ui.h"
 
 /* ── save / new / reload ────────────────────────────────────────────── */
 
@@ -95,9 +96,12 @@ bool doc_reload_preserve_view(int enc)
                 "reload: pane %d old %d:%d anchor src=%Iu line=%Iu "
                 "eol=%d aff=%d source=%d sticky=%d cell=%d -> new %d:%d",
                 i, snap[i].caret_row, snap[i].caret_col,
-                anc[i].src_off, anc[i].line_off, (int)anc[i].at_eol,
-                (int)anc[i].affinity, (int)anc[i].source, (int)anc[i].sticky,
-                (int)anc[i].cell, after.caret_row, after.caret_col);
+                anc[i].view.src_off, anc[i].view.src_line_off,
+                (int)anc[i].view.src_at_eol,
+                (int)anc[i].view.caret_affinity,
+                (anc[i].view.flags & BRD_VIEW_HAS_SOURCE) != 0,
+                anc[i].sticky, (int)anc[i].view.caret_cell,
+                after.caret_row, after.caret_col);
     }
     if (g_active_pane)
         SendMessageW(g_main, BRED4WM_CARET, (WPARAM)g_active_pane, 0);
@@ -183,7 +187,7 @@ static bool write_and_commit_meta(const WCHAR *path, BrdEncoding enc,
             qpc_ms(t0, t1));
     if (st.unrepr_count > 0 || st.escape_count > 0) {
         WCHAR nm[24];
-        win_dlg_enc_name_w(enc, nm, ARRAYSIZE(nm));
+        win_enc_name_w(enc, nm, ARRAYSIZE(nm));
         if (st.unrepr_count > 0) {
             WCHAR t[160];
             swprintf(t, 160, L"%d character(s) do not exist in %ls and were "

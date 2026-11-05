@@ -1,0 +1,210 @@
+#define _CRT_SECURE_NO_WARNINGS
+/*
+ * tests/test_prefs_win32.c — settings.ini ownership and merge.
+ */
+
+#include <windows.h>
+#include "utest.h"
+#include "platform/win32/win_prefs.h"
+#include "platform/win32/win_state_file.h"
+#include "platform/win32/win_log.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <wchar.h>
+
+#ifdef _DEBUG
+#include <crtdbg.h>
+static void quiet_crt(void)
+{
+    SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX
+                 | SEM_NOOPENFILEERRORBOX);
+    for (int kind = _CRT_WARN; kind <= _CRT_ASSERT; kind++) {
+        _CrtSetReportMode(kind, _CRTDBG_MODE_FILE | _CRTDBG_MODE_DEBUG);
+        _CrtSetReportFile(kind, _CRTDBG_FILE_STDERR);
+    }
+}
+#endif
+
+struct PrefsFixture {
+    WCHAR dir[MAX_PATH];
+};
+
+static bool write_text_file(const WCHAR *path, const char *text)
+{
+    DWORD len = (DWORD)strlen(text);
+    HANDLE h = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS,
+                           FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    DWORD written = 0;
+    bool ok = WriteFile(h, text, len, &written, NULL) != FALSE
+           && written == len;
+    CloseHandle(h);
+    return ok;
+}
+
+static void remove_tree(const WCHAR *dir)
+{
+    WCHAR pattern[MAX_PATH];
+    if (swprintf(pattern, MAX_PATH, L"%ls\\*", dir) > 0) {
+        WIN32_FIND_DATAW fd;
+        HANDLE h = FindFirstFileW(pattern, &fd);
+        if (h != INVALID_HANDLE_VALUE) {
+            do {
+                if (wcscmp(fd.cFileName, L".") == 0
+                    || wcscmp(fd.cFileName, L"..") == 0)
+                    continue;
+                WCHAR path[MAX_PATH];
+                if (swprintf(path, MAX_PATH, L"%ls\\%ls", dir,
+                             fd.cFileName) > 0)
+                    DeleteFileW(path);
+            } while (FindNextFileW(h, &fd));
+            FindClose(h);
+        }
+    }
+    RemoveDirectoryW(dir);
+}
+
+UTEST_F_SETUP(PrefsFixture)
+{
+    WCHAR tmp[MAX_PATH];
+    DWORD n = GetTempPathW(MAX_PATH, tmp);
+    ASSERT_TRUE(n > 0 && n < MAX_PATH);
+
+    static unsigned seq;
+    int k = swprintf(utest_fixture->dir, MAX_PATH, L"%lsbred4_prefs_%lu_%u",
+                     tmp, (unsigned long)GetCurrentProcessId(), ++seq);
+    ASSERT_TRUE(k > 0 && k < MAX_PATH);
+    if (!CreateDirectoryW(utest_fixture->dir, NULL))
+        ASSERT_EQ((DWORD)ERROR_ALREADY_EXISTS, GetLastError());
+    ASSERT_TRUE(SetEnvironmentVariableW(BRED4_SETTINGS_DIR_ENV,
+                                        utest_fixture->dir));
+}
+
+UTEST_F_TEARDOWN(PrefsFixture)
+{
+    (void)utest_result;
+    SetEnvironmentVariableW(BRED4_SETTINGS_DIR_ENV, NULL);
+    remove_tree(utest_fixture->dir);
+}
+
+static void prefs_file(const WCHAR *dir, WCHAR out[MAX_PATH])
+{
+    swprintf(out, MAX_PATH, L"%ls\\settings.ini", dir);
+}
+
+UTEST_F(PrefsFixture, MissingFileIsDefaults)
+{
+    ASSERT_FALSE(win_prefs_load());
+    const WinSettings *s = win_prefs_get();
+    ASSERT_EQ(WIN_RELOAD_AUTO, (int)s->reload_on_activate);
+    ASSERT_TRUE(s->show_line_numbers);
+
+    WCHAR file[MAX_PATH];
+    prefs_file(utest_fixture->dir, file);
+    ASSERT_TRUE(GetFileAttributesW(file) == INVALID_FILE_ATTRIBUTES);
+}
+
+UTEST_F(PrefsFixture, RoundTrip)
+{
+    ASSERT_FALSE(win_prefs_load());
+    WinSettings v = {
+        .reload_on_activate = WIN_RELOAD_TOAST,
+        .show_line_numbers = false,
+    };
+    ASSERT_TRUE(win_prefs_set(&v));
+    ASSERT_EQ(WIN_RELOAD_TOAST, (int)win_prefs_get()->reload_on_activate);
+    ASSERT_FALSE(win_prefs_get()->show_line_numbers);
+
+    ASSERT_TRUE(win_prefs_load());
+    ASSERT_EQ(WIN_RELOAD_TOAST, (int)win_prefs_get()->reload_on_activate);
+    ASSERT_FALSE(win_prefs_get()->show_line_numbers);
+
+    WCHAR glob[MAX_PATH];
+    ASSERT_TRUE(swprintf(glob, MAX_PATH, L"%ls\\settings.ini.*.tmp",
+                         utest_fixture->dir) > 0);
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW(glob, &fd);
+    ASSERT_TRUE(h == INVALID_HANDLE_VALUE);
+    if (h != INVALID_HANDLE_VALUE) FindClose(h);
+}
+
+UTEST_F(PrefsFixture, V5FileIsRejected)
+{
+    WCHAR file[MAX_PATH];
+    prefs_file(utest_fixture->dir, file);
+    ASSERT_TRUE(write_text_file(file,
+        "version=5\n[settings]\nreload_on_activate=0\n"
+        "show_line_numbers=0\n"));
+    ASSERT_FALSE(win_prefs_load());
+    ASSERT_EQ(WIN_RELOAD_AUTO, (int)win_prefs_get()->reload_on_activate);
+    ASSERT_TRUE(win_prefs_get()->show_line_numbers);
+
+    WinSettings v = {
+        .reload_on_activate = WIN_RELOAD_ASK,
+        .show_line_numbers = false,
+    };
+    ASSERT_TRUE(win_prefs_set(&v));
+    ASSERT_TRUE(win_prefs_load());
+    ASSERT_EQ(WIN_RELOAD_ASK, (int)win_prefs_get()->reload_on_activate);
+    ASSERT_FALSE(win_prefs_get()->show_line_numbers);
+}
+
+UTEST_F(PrefsFixture, StaleMemoryPreservesAnotherInstanceField)
+{
+    ASSERT_FALSE(win_prefs_load());
+    WinSettings a = {
+        .reload_on_activate = WIN_RELOAD_TOAST,
+        .show_line_numbers = false,
+    };
+    ASSERT_TRUE(win_prefs_set(&a));
+
+    WCHAR file[MAX_PATH];
+    prefs_file(utest_fixture->dir, file);
+    ASSERT_TRUE(write_text_file(file,
+        "version=1\n[settings]\nreload_on_activate=1\n"
+        "show_line_numbers=0\n"));
+
+    WinSettings b = {
+        .reload_on_activate = WIN_RELOAD_TOAST,
+        .show_line_numbers = true,
+    };
+    ASSERT_TRUE(win_prefs_set(&b));
+    ASSERT_EQ(WIN_RELOAD_ASK, (int)win_prefs_get()->reload_on_activate);
+    ASSERT_TRUE(win_prefs_get()->show_line_numbers);
+
+    ASSERT_TRUE(win_prefs_load());
+    ASSERT_EQ(WIN_RELOAD_ASK, (int)win_prefs_get()->reload_on_activate);
+    ASSERT_TRUE(win_prefs_get()->show_line_numbers);
+}
+
+UTEST_F(PrefsFixture, CorruptFileSelfHeals)
+{
+    WCHAR file[MAX_PATH];
+    prefs_file(utest_fixture->dir, file);
+    ASSERT_TRUE(write_text_file(file, "not a settings file\n"));
+    ASSERT_FALSE(win_prefs_load());
+    ASSERT_EQ(WIN_RELOAD_AUTO, (int)win_prefs_get()->reload_on_activate);
+    ASSERT_TRUE(win_prefs_get()->show_line_numbers);
+
+    WinSettings v = {
+        .reload_on_activate = WIN_RELOAD_ASK,
+        .show_line_numbers = false,
+    };
+    ASSERT_TRUE(win_prefs_set(&v));
+    ASSERT_TRUE(win_prefs_load());
+    ASSERT_EQ(WIN_RELOAD_ASK, (int)win_prefs_get()->reload_on_activate);
+}
+
+UTEST_STATE();
+int main(int argc, const char *const argv[])
+{
+#ifdef _DEBUG
+    quiet_crt();
+#endif
+    win_log_init();
+    setvbuf(stdout, NULL, _IONBF, 0);
+    int rc = utest_main(argc, argv);
+    win_log_shutdown();
+    return rc;
+}

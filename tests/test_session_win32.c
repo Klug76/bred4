@@ -178,7 +178,7 @@ UTEST_F(SessionFixture, NewIsClean)
     ASSERT_FALSE(utest_fixture->s.meta.saved_once);
     ASSERT_EQ(0, wcscmp(utest_fixture->s.meta.path, L""));
     ASSERT_EQ(0, wcscmp(utest_fixture->s.meta.canon, L""));
-    ASSERT_EQ(BRD_MRU_ENC_AUTO, utest_fixture->s.meta.mru_encoding);
+    ASSERT_EQ(BRD_ENC_AUTO, utest_fixture->s.meta.mru_encoding);
     ASSERT_EQ(BRD_ENC_UTF8, utest_fixture->s.meta.encoding);
     ASSERT_EQ(BRD_EOL_NONE, utest_fixture->s.meta.eol_policy);
     ASSERT_FALSE(utest_fixture->s.meta.bom);
@@ -260,7 +260,7 @@ UTEST_F(SessionFixture, InstallFileFillsMeta)
         if (*p == L'\\') *p = L'/';
 
     win_session_install_file(&utest_fixture->s, file, doc, slash_path,
-                             BRD_ENC_UTF8, false, BRD_MRU_ENC_AUTO, NULL);
+                             BRD_ENC_UTF8, false, BRD_ENC_AUTO, NULL);
     ASSERT_TRUE(utest_fixture->s.doc == doc);
     ASSERT_TRUE(utest_fixture->s.file == file);
     ASSERT_TRUE(doc->file == file);
@@ -271,7 +271,7 @@ UTEST_F(SessionFixture, InstallFileFillsMeta)
     ASSERT_EQ(BRD_ENC_UTF8, utest_fixture->s.meta.encoding);
     ASSERT_FALSE(utest_fixture->s.meta.bom);
     ASSERT_EQ(BRD_EOL_NONE, utest_fixture->s.meta.eol_policy);
-    ASSERT_EQ(BRD_MRU_ENC_AUTO, utest_fixture->s.meta.mru_encoding);
+    ASSERT_EQ(BRD_ENC_AUTO, utest_fixture->s.meta.mru_encoding);
     ASSERT_TRUE(utest_fixture->s.meta.disk.exists);
     ASSERT_EQ((size_t)3, utest_fixture->s.meta.disk.size);
 
@@ -296,14 +296,14 @@ UTEST_F(SessionFixture, InstallFileAcceptsSelfPath)
     BrdDoc *doc = make_doc(utest_fixture->pool, "abc", &file);
     ASSERT_TRUE(doc != NULL && file != NULL);
     win_session_install_file(&utest_fixture->s, file, doc, path,
-                             BRD_ENC_UTF8, false, BRD_MRU_ENC_AUTO, NULL);
+                             BRD_ENC_UTF8, false, BRD_ENC_AUTO, NULL);
 
     BrdFile *file2 = NULL;
     BrdDoc *doc2 = make_doc(utest_fixture->pool, "abc", &file2);
     ASSERT_TRUE(doc2 != NULL && file2 != NULL);
     win_session_install_file(&utest_fixture->s, file2, doc2,
                              utest_fixture->s.meta.path,
-                             BRD_ENC_UTF8, false, BRD_MRU_ENC_AUTO, NULL);
+                             BRD_ENC_UTF8, false, BRD_ENC_AUTO, NULL);
     ASSERT_EQ(0, wcscmp(utest_fixture->s.meta.path, path));
     ASSERT_TRUE(utest_fixture->s.meta.canon[0] != 0);
 }
@@ -397,7 +397,7 @@ UTEST_F(SessionFixture, InstallReplacesAndDestroyFrees)
     BrdDoc *doc = make_doc(utest_fixture->pool, "old", &file);
     ASSERT_TRUE(doc != NULL && file != NULL);
     win_session_install_file(&utest_fixture->s, file, doc, path,
-                             BRD_ENC_UTF8, false, BRD_MRU_ENC_AUTO, NULL);
+                             BRD_ENC_UTF8, false, BRD_ENC_AUTO, NULL);
 
     BrdDoc *nd = brd_doc_new(utest_fixture->pool);
     ASSERT_TRUE(nd != NULL);
@@ -416,7 +416,7 @@ UTEST_F(SessionFixture, InstallReplacesAndDestroyFrees)
     ASSERT_EQ(0, bytes);
 
     win_session_init(&utest_fixture->s);
-    ASSERT_EQ(BRD_MRU_ENC_AUTO, win_session_mru_encoding(&utest_fixture->s));
+    ASSERT_EQ(BRD_ENC_AUTO, win_session_mru_encoding(&utest_fixture->s));
 }
 
 /* A replacement document lives in its own pool; the install closes the
@@ -432,7 +432,7 @@ UTEST_F(SessionFixture, InstallFromSeparatePoolFreesOld)
     BrdDoc *d1 = make_doc(utest_fixture->pool, "old", &f1);
     ASSERT_TRUE(d1 != NULL && f1 != NULL);
     win_session_install_file(&utest_fixture->s, f1, d1, path,
-                             BRD_ENC_UTF8, false, BRD_MRU_ENC_AUTO, NULL);
+                             BRD_ENC_UTF8, false, BRD_ENC_AUTO, NULL);
 
     FloPool *p2 = flo_pool_create(4, test_vmem_ops());
     ASSERT_TRUE(p2 != NULL);
@@ -440,7 +440,7 @@ UTEST_F(SessionFixture, InstallFromSeparatePoolFreesOld)
     BrdDoc *d2 = make_doc(p2, "new", &f2);
     ASSERT_TRUE(d2 != NULL && f2 != NULL);
     win_session_install_file(&utest_fixture->s, f2, d2, path,
-                             BRD_ENC_UTF8, false, BRD_MRU_ENC_AUTO, NULL);
+                             BRD_ENC_UTF8, false, BRD_ENC_AUTO, NULL);
 
     size_t live = 1, bytes = 1;
     flo_live_state(utest_fixture->pool, &live, &bytes);
@@ -477,7 +477,7 @@ UTEST_F(SessionFixture, InstallKeepsReadStatBaseline)
     BrdDoc *doc = brd_doc_from_file(file, utest_fixture->pool);
     ASSERT_TRUE(doc != NULL);
     win_session_install_file(&utest_fixture->s, file, doc, path,
-                             BRD_ENC_UTF8, false, BRD_MRU_ENC_AUTO, &load);
+                             BRD_ENC_UTF8, false, BRD_ENC_AUTO, &load);
 
     WinFileStat now = win_file_stat(path);
     ASSERT_TRUE(win_session_disk_matches(&utest_fixture->s, &load));
@@ -495,43 +495,43 @@ UTEST_F(SessionFixture, ActivateActionMatrix)
     BrdDoc *doc = make_doc(utest_fixture->pool, "abc", &file);
     ASSERT_TRUE(doc != NULL && file != NULL);
     win_session_install_file(&utest_fixture->s, file, doc, path,
-                             BRD_ENC_UTF8, false, BRD_MRU_ENC_AUTO, NULL);
+                             BRD_ENC_UTF8, false, BRD_ENC_AUTO, NULL);
 
     WinFileStat cur = win_file_stat(path);
     ASSERT_EQ(WIN_ACT_NONE, win_session_activate_action(
-        &utest_fixture->s, &cur, BRD_RELOAD_ASK, false));
+        &utest_fixture->s, &cur, WIN_RELOAD_ASK, false));
 
     ASSERT_TRUE(append_all(path, "d"));
     cur = win_file_stat(path);
     ASSERT_EQ(WIN_ACT_ASK_CLEAN, win_session_activate_action(
-        &utest_fixture->s, &cur, BRD_RELOAD_ASK, false));
+        &utest_fixture->s, &cur, WIN_RELOAD_ASK, false));
     ASSERT_EQ(WIN_ACT_TOAST, win_session_activate_action(
-        &utest_fixture->s, &cur, BRD_RELOAD_TOAST, false));
+        &utest_fixture->s, &cur, WIN_RELOAD_TOAST, false));
     ASSERT_EQ(WIN_ACT_AUTO_RELOAD, win_session_activate_action(
-        &utest_fixture->s, &cur, BRD_RELOAD_AUTO, false));
+        &utest_fixture->s, &cur, WIN_RELOAD_AUTO, false));
 
     edit_one(doc);
     ASSERT_TRUE(win_session_note_doc_changed(&utest_fixture->s));
     ASSERT_TRUE(win_session_dirty(&utest_fixture->s));
     ASSERT_EQ(WIN_ACT_ASK_DIRTY, win_session_activate_action(
-        &utest_fixture->s, &cur, BRD_RELOAD_ASK, false));
+        &utest_fixture->s, &cur, WIN_RELOAD_ASK, false));
     ASSERT_EQ(WIN_ACT_ASK_DIRTY, win_session_activate_action(
-        &utest_fixture->s, &cur, BRD_RELOAD_AUTO, false));
+        &utest_fixture->s, &cur, WIN_RELOAD_AUTO, false));
     ASSERT_EQ(WIN_ACT_TOAST, win_session_activate_action(
-        &utest_fixture->s, &cur, BRD_RELOAD_TOAST, false));
+        &utest_fixture->s, &cur, WIN_RELOAD_TOAST, false));
 
     utest_fixture->s.meta.notified_changed = true;
     ASSERT_EQ(WIN_ACT_NONE, win_session_activate_action(
-        &utest_fixture->s, &cur, BRD_RELOAD_ASK, false));
+        &utest_fixture->s, &cur, WIN_RELOAD_ASK, false));
     utest_fixture->s.meta.notified_changed = false;
 
     ASSERT_EQ(WIN_ACT_NONE, win_session_activate_action(
-        &utest_fixture->s, &cur, BRD_RELOAD_ASK, true));
+        &utest_fixture->s, &cur, WIN_RELOAD_ASK, true));
 
     WinSession empty;
     win_session_init(&empty);
     ASSERT_EQ(WIN_ACT_NONE, win_session_activate_action(
-        &empty, &cur, BRD_RELOAD_ASK, false));
+        &empty, &cur, WIN_RELOAD_ASK, false));
     win_session_destroy(&empty);
 }
 

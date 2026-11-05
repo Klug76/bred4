@@ -147,7 +147,7 @@ BrdDoc *brd_doc_from_snapshot(const uint8_t *buf, size_t len, FloPool *pool)
     uint8_t odd    = buf[21];
 
     if (line_count < 1 || line_count > (uint32_t)INT_MAX) return NULL;
-    if (enc > (uint8_t)BRD_ENC_KOI8_R) return NULL;
+    if (!brd_enc_is_valid((int)enc)) return NULL;
     if (bom != 0 && bom != 2 && bom != 3) return NULL;
     if (binary > 1 || mixed > 1 || odd > 1) return NULL;
     if (paste > (uint8_t)BRD_EOL_CRLF) return NULL;

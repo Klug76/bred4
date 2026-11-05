@@ -67,6 +67,9 @@ set(BRED4_CORE_SOURCES
   src/core/brd_word.c
   src/core/brd_fold_table.c
   src/core/brd_search.c
+  src/core/brd_ini.c
+  src/core/brd_view_persist.c
+  src/core/brd_find_prefs.c
   src/core/brd_mru.c
 )
 
@@ -161,9 +164,13 @@ add_executable(bred4 WIN32
   src/platform/win32/win_file_io.c
   src/platform/win32/win_recovery.c
   src/platform/win32/win_mru.c
+  src/platform/win32/win_state_file.c
+  src/platform/win32/win_prefs.c
+  src/platform/win32/win_find_store.c
   src/platform/win32/win_find.c
   src/platform/win32/win_dlg_open.c
   src/platform/win32/win_dlg_save.c
+  src/platform/win32/win_enc_ui.c
   src/platform/win32/win_dlg_settings.c
   src/platform/win32/win_vmem.c
   $<TARGET_OBJECTS:bred4_edit_objs>
@@ -205,6 +212,9 @@ bred4_add_test(test_brd_codepages)
 bred4_add_test(test_brd_detect)
 target_compile_definitions(test_brd_detect PRIVATE
   BRED4_TEST_ASSETS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets")
+bred4_add_test(test_brd_ini)
+bred4_add_test(test_brd_view_persist)
+bred4_add_test(test_brd_find_prefs)
 bred4_add_test(test_brd_save)
 bred4_add_test(test_brd_snapshot)
 target_compile_definitions(test_brd_snapshot PRIVATE
@@ -366,6 +376,7 @@ set_tests_properties(test_recovery_win32 PROPERTIES TIMEOUT 30 LABELS "fast;win3
 # filtering without touching the network (own temp directory via env).
 add_executable(test_mru_win32 tests/test_mru_win32.c
   src/platform/win32/win_mru.c
+  src/platform/win32/win_state_file.c
   src/platform/win32/win_file_io.c
   $<TARGET_OBJECTS:bred4_log_test_objs>
   ${VMEM_SRC}
@@ -376,12 +387,38 @@ target_compile_definitions(test_mru_win32 PRIVATE WIN_LOG_TEST)
 add_test(NAME test_mru_win32 COMMAND test_mru_win32)
 set_tests_properties(test_mru_win32 PROPERTIES TIMEOUT 60 LABELS "fast;win32")
 
+# Application preferences: settings.ini round-trip and field-level merge.
+add_executable(test_prefs_win32 tests/test_prefs_win32.c
+  src/platform/win32/win_prefs.c
+  src/platform/win32/win_state_file.c
+  src/platform/win32/win_file_io.c
+  $<TARGET_OBJECTS:bred4_log_test_objs>
+  ${VMEM_SRC}
+)
+target_link_libraries(test_prefs_win32 PRIVATE bred4_core_test shell32)
+bred4_warnings_as_errors(test_prefs_win32)
+target_compile_definitions(test_prefs_win32 PRIVATE WIN_LOG_TEST)
+add_test(NAME test_prefs_win32 COMMAND test_prefs_win32)
+set_tests_properties(test_prefs_win32 PROPERTIES TIMEOUT 60 LABELS "fast;win32")
+
+# Find history: find.ini round-trip and cross-instance merge.
+add_executable(test_find_store_win32 tests/test_find_store_win32.c
+  src/platform/win32/win_find_store.c
+  src/platform/win32/win_state_file.c
+  src/platform/win32/win_file_io.c
+  $<TARGET_OBJECTS:bred4_log_test_objs>
+  ${VMEM_SRC}
+)
+target_link_libraries(test_find_store_win32 PRIVATE bred4_core_test shell32)
+bred4_warnings_as_errors(test_find_store_win32)
+target_compile_definitions(test_find_store_win32 PRIVATE WIN_LOG_TEST)
+add_test(NAME test_find_store_win32 COMMAND test_find_store_win32)
+set_tests_properties(test_find_store_win32 PROPERTIES TIMEOUT 60 LABELS "fast;win32")
+
 # Find widget: the real widget over real panes, driven through its test
 # seams; the frame-owned globals are defined by the test itself.
 add_executable(test_find_win32 tests/test_find_win32.c
   src/platform/win32/win_find.c
-  src/platform/win32/win_mru.c
-  src/platform/win32/win_file_io.c
   $<TARGET_OBJECTS:bred4_edit_objs>
   $<TARGET_OBJECTS:bred4_toast_test_objs>
   $<TARGET_OBJECTS:bred4_render_objs>
@@ -423,6 +460,14 @@ add_test(NAME fs_policy
                  -DBRED4_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}
                  -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fs_policy.cmake)
 set_tests_properties(fs_policy PROPERTIES TIMEOUT 60 LABELS "fast;policy")
+
+# Desktop hermeticity: tests must use the win_edit/win_find seams instead of
+# real focus, keyboard-state or user-setting APIs.
+add_test(NAME test_hermetic
+         COMMAND ${CMAKE_COMMAND}
+                 -DBRED4_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}
+                 -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_test_hermetic.cmake)
+set_tests_properties(test_hermetic PROPERTIES TIMEOUT 60 LABELS "fast;policy")
 
 # ── bench (separate binary, not in ctest) ─────────────────────────────
 

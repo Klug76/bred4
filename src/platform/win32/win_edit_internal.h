@@ -85,7 +85,11 @@ typedef struct {
     HWND                    self;
     bool    has_focus;
     bool    app_active;
-    bool    headless;                   /* no real mouse capture (tests) */
+    bool    headless;                   /* no real capture/focus/keys (tests) */
+    bool    headless_ctrl;              /* emulated modifier state */
+    bool    headless_alt;
+    bool    headless_shift;
+    DWORD   headless_time;              /* emulated double-click clock */
     bool    preview;                   /* preview pane: no bars/gutter   */
     bool    preview_saved_crosshair;
     bool    preview_saved_invisibles;
@@ -107,6 +111,7 @@ typedef struct {
     double  autoscroll_frac_x;
     LARGE_INTEGER autoscroll_last_x;
     LARGE_INTEGER autoscroll_since_x;
+    uint64_t headless_us;           /* virtual clock for headless drives */
     WCHAR   pending_high;               /* WM_CHAR high surrogate        */
     int     wheel_zoom_acc;
     int     wheel_lines_acc;

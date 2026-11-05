@@ -34,6 +34,8 @@ typedef enum {
     BRD_ENC_KOI8_R   = 5,  /* KOI8-R */
 } BrdEncoding;
 
+#define BRD_ENC_AUTO (-1)
+
 typedef enum {
     BRD_EOL_NONE = 0,   /* the last line of the index always has this */
     BRD_EOL_LF   = 1,   /* \n      */
@@ -112,3 +114,6 @@ bool brd_file_source_line_start(const BrdFile *f, size_t src_off,
 
 /* Supported encodings in a stable UI order (UTF-8 first). */
 void brd_enc_list(const BrdEncoding **list, size_t *count);
+size_t brd_enc_count(void);
+/* True only for an explicit encoding; BRD_ENC_AUTO is not valid here. */
+bool brd_enc_is_valid(int enc);

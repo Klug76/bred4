@@ -1,4 +1,5 @@
 #include "win_main_internal.h"
+#include "win_prefs.h"
 
 /* ── MRU ────────────────────────────────────────────────────────────── */
 
@@ -6,70 +7,42 @@ void mru_ensure_loaded(void)
 {
     if (g_mru_loaded) return;
     g_mru_loaded = true;
-    /* a fresh or rejected settings file starts with loop on */
-    if (!win_mru_load(&g_mru))
-        g_mru.find.flags |= BRD_FIND_PREF_WRAP;
+    win_mru_load(&g_mru);
 }
 
-static bool mru_current_view(BrdView *out)
+static bool mru_capture_persist(BrdViewPersist *out)
 {
     HWND pane = g_active_pane ? g_active_pane : g_panes[0];
     if (!pane || !g_session.doc) return false;
-    win_edit_get_view(pane, out);
-    return out->doc == g_session.doc;
-}
 
-static void mru_source_anchor(const BrdView *v, uint64_t *src_off,
-                              uint64_t *line_off, bool *at_eol,
-                              uint8_t *affinity)
-{
-    *src_off = UINT64_MAX;
-    *line_off = 0;
-    *at_eol = false;
-    *affinity = 0;
-    if (!v || !v->doc || !v->doc->file || v->caret_col < 0) return;
-
-    int row = v->caret_row;
-    if (row < 0) row = 0;
-    if (row >= v->doc->line_count) row = v->doc->line_count - 1;
-    uint32_t col = (uint32_t)v->caret_col;
-    uint32_t len = brd_doc_line_len(v->doc, row);
-    if (col > len) col = len;
+    BrdView v;
+    win_edit_get_view(pane, &v);
+    if (v.doc != g_session.doc) return false;
 
     BrdSaveOpts o = {
         .encoding     = g_session.meta.encoding,
         .eol_override = g_session.meta.eol_policy,
         .bom          = g_session.meta.bom,
     };
-    BrdSourceOffsets so;
-    if (!brd_doc_source_offsets(v->doc, &o, row, col, &so)) return;
-    *src_off = (uint64_t)so.caret;
-    *line_off = (uint64_t)so.line;
-    *at_eol = (col == len);
-    *affinity = v->caret_affinity == BRD_WRAP_AFFINITY_END
-        ? BRD_WRAP_AFFINITY_END : BRD_WRAP_AFFINITY_START;
+    return win_edit_capture_persist(pane, &o, out);
 }
 
 void mru_capture_view(void)
 {
     if (!g_session.meta.path[0] || !g_session.doc) return;
-    BrdView v;
-    if (!mru_current_view(&v)) return;
-    uint64_t src_off, line_off;
-    bool at_eol;
-    uint8_t affinity;
-    mru_source_anchor(&v, &src_off, &line_off, &at_eol, &affinity);
+    BrdViewPersist p;
+    if (!mru_capture_persist(&p)) return;
     mru_ensure_loaded();
-    bool ok = win_mru_capture_entry(&g_mru, g_session.meta.path, &v,
-                                    win_session_mru_encoding(&g_session),
-                                    src_off, line_off, at_eol, affinity);
+    bool ok = win_mru_capture_entry(&g_mru, g_session.meta.path,
+                                    win_session_mru_encoding(&g_session), &p);
     win_log(WIN_LOG_INFO,
             "mru: capture %ls enc %d source=%d src=%llu line=%llu eol=%d "
             "aff=%d caret=%d:%d ok=%d",
             g_session.meta.path, win_session_mru_encoding(&g_session),
-            src_off != UINT64_MAX, (unsigned long long)src_off,
-            (unsigned long long)line_off, (int)at_eol, (int)affinity,
-            v.caret_row, v.caret_col, ok);
+            (p.flags & BRD_VIEW_HAS_SOURCE) != 0,
+            (unsigned long long)p.src_off, (unsigned long long)p.src_line_off,
+            (int)p.src_at_eol, (int)p.caret_affinity,
+            p.caret_row, p.caret_col, ok);
     if (ok)
         win_mru_save(&g_mru);
 }
@@ -78,24 +51,20 @@ void mru_touch_current(void)
 {
     if (!g_session.meta.path[0]) return;
     mru_ensure_loaded();
-    BrdView v;
-    bool has_view = mru_current_view(&v);
-    uint64_t src_off = UINT64_MAX, line_off = 0;
-    bool at_eol = false;
-    uint8_t affinity = 0;
-    if (has_view)
-        mru_source_anchor(&v, &src_off, &line_off, &at_eol, &affinity);
+    BrdViewPersist p;
+    brd_view_persist_init(&p);
+    bool has_view = mru_capture_persist(&p);
     bool ok = win_mru_touch(&g_mru, g_session.meta.path,
-                            has_view ? &v : NULL,
                             win_session_mru_encoding(&g_session),
-                            src_off, line_off, at_eol, affinity);
+                            has_view ? &p : NULL);
     win_log(WIN_LOG_INFO,
             "mru: touch %ls enc %d view=%d source=%d src=%llu line=%llu "
             "eol=%d aff=%d caret=%d:%d ok=%d",
             g_session.meta.path, win_session_mru_encoding(&g_session),
-            has_view, src_off != UINT64_MAX, (unsigned long long)src_off,
-            (unsigned long long)line_off, (int)at_eol, (int)affinity,
-            has_view ? v.caret_row : -1, has_view ? v.caret_col : -1, ok);
+            has_view, has_view && (p.flags & BRD_VIEW_HAS_SOURCE) != 0,
+            (unsigned long long)p.src_off, (unsigned long long)p.src_line_off,
+            (int)p.src_at_eol, (int)p.caret_affinity,
+            has_view ? p.caret_row : -1, has_view ? p.caret_col : -1, ok);
     if (!ok)
         return;
     win_mru_save(&g_mru);
@@ -167,11 +136,10 @@ void mru_open_entry(size_t idx)
     if (idx >= g_mru.count || !g_mru.items[idx].path) return;
 
     BrdMruEntry e = g_mru.items[idx];
-    int open_enc = e.encoding == BRD_MRU_ENC_AUTO
-                 ? BRD_DET_AUTO : (int)e.encoding;
-    if (open_enc != BRD_DET_AUTO
-        && (open_enc < 0 || open_enc > (int)BRD_ENC_KOI8_R))
-        open_enc = BRD_DET_AUTO;
+    int open_enc = e.encoding == BRD_ENC_AUTO
+                 ? BRD_ENC_AUTO : (int)e.encoding;
+    if (open_enc != BRD_ENC_AUTO && !brd_enc_is_valid(open_enc))
+        open_enc = BRD_ENC_AUTO;
     size_t n = strlen(e.path) + 1;
     char *want = (char *)malloc(n);
     if (!want) return;
@@ -189,43 +157,27 @@ void mru_open_entry(size_t idx)
     bool from_recovery = false;
     DWORD err = 0;
     if (!doc_open_with_recovery(path, open_enc, &from_recovery, &err)) {
-        if (win_mru_error_is_gone(err)) {
-            brd_mru_remove(&g_mru, want);
-            win_mru_save_exact(&g_mru);
-        }
+        if (win_mru_error_is_gone(err))
+            win_mru_forget(&g_mru, want);
         free(want);
         return;
     }
 
     if (!from_recovery) {
-        BrdView v;
-        memset(&v, 0, sizeof v);
-        v.doc        = g_session.doc;
-        v.caret_row  = e.caret_row;
-        v.caret_col  = e.caret_col;
-        v.caret_affinity = e.src_affinity == BRD_WRAP_AFFINITY_END
-            ? BRD_WRAP_AFFINITY_END : BRD_WRAP_AFFINITY_START;
-        v.h_scroll   = e.h_scroll;
-        v.v_scroll   = e.v_scroll;
         HWND pane = g_active_pane ? g_active_pane : g_panes[0];
         if (pane && g_session.doc) {
-            if (e.src_off != UINT64_MAX)
-                win_edit_restore_view_at_source(pane, &v, (size_t)e.src_off,
-                                                (size_t)e.src_line_off,
-                                                e.src_at_eol,
-                                                e.src_affinity);
-            else
-                win_edit_restore_view(pane, &v);
+            win_edit_restore_view_persist(pane, &e.view);
             BrdView after;
             win_edit_get_view(pane, &after);
             win_log(WIN_LOG_INFO,
                     "mru: open %ls enc %d source=%d src=%llu line=%llu "
                     "eol=%d aff=%d entry=%d:%d -> %d:%d",
-                    path, open_enc, e.src_off != UINT64_MAX,
-                    (unsigned long long)e.src_off,
-                    (unsigned long long)e.src_line_off,
-                    (int)e.src_at_eol, (int)e.src_affinity,
-                    e.caret_row, e.caret_col,
+                    path, open_enc,
+                    (e.view.flags & BRD_VIEW_HAS_SOURCE) != 0,
+                    (unsigned long long)e.view.src_off,
+                    (unsigned long long)e.view.src_line_off,
+                    (int)e.view.src_at_eol, (int)e.view.caret_affinity,
+                    e.view.caret_row, e.view.caret_col,
                     after.caret_row, after.caret_col);
             SendMessageW(g_main, BRED4WM_CARET, (WPARAM)pane, 0);
         }
@@ -245,7 +197,7 @@ void activate_disk_check(void)
 
     WinFileStat cur = win_file_stat(g_session.meta.path);
     WinActivateAction act = win_session_activate_action(
-        &g_session, &cur, g_opt.reload_on_activate, false);
+        &g_session, &cur, win_prefs_get()->reload_on_activate, false);
     if (act == WIN_ACT_NONE) return;
 
     g_session.meta.notified_changed = true;

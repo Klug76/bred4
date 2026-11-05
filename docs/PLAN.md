@@ -186,32 +186,32 @@ open→правка одной строки→save: байты нетронут�
 позицию; тосты не крадут фокус; Win7-VM прогон отложен до M8 (решение 26.10: проверять
 на новых API-вызовах).
 
-## M5.5 — MRU последних файлов (О10, раньше M6)
+## M5.5 — MRU последних файлов (О10, раньше M6) — актуально на 2026-11-05
 
-Список до 16 путей в `%LOCALAPPDATA%\Bred4\settings.ini` (`version=2`, секция `[recent]`,
-в записи — кодировка, каретка и скролл). Путь нормализуется лексически; при показе Open Recent
+Список до 16 путей в `%LOCALAPPDATA%\Bred4\mru.ini` (`version=1`, секция `[recent]`).
+Запись: `used_ft`, `encoding`, `view_flags`, `caret_row/col/cell`, raw-file offsets,
+`src_at_eol`/`caret_affinity`, `h_scroll`/`v_scroll`, percent-escaped путь. Позиция —
+единый `BrdViewPersist` (source anchor → cell → byte col), тот же блок используют
+recovery v3 и reload-anchor. Путь нормализуется лексически; при показе Open Recent
 никаких ФС-вызовов по путям списка, при старте список читается лениво. Файлы на сетевых
 и отключаемых носителях не добавляются (класс тома проверяется при открытии); битая
 запись удаляется при первом клике с окончательной ошибкой (файл/путь/диск не найден).
-Запись атомарная (`.tmp` + `MoveFileExW`), read-merge-write под `Local\Bred4Mru`.
+Запись атомарная (`.tmp` + `MoveFileExW` с retry) под `Local\Bred4Mru`, read-merge-write;
+`win_mru_clear` — намеренная глобальная очистка, `win_mru_forget` — read-modify-write с
+сохранением записей другого экземпляра.
 
 **Приёмка:** список переживает рестарт; клик открывает файл и восстанавливает каретку;
 записи с USB/сети не появляются; меню открывается мгновенно при отключённом носителе;
-`ctest` 25/25.
+`test_mru_win32` зелёный.
 
-## M5.5.1 — кодировка в Recent
+## M5.5.1 — кодировка в Recent — актуально на 2026-11-05
 
-Формат `settings.ini` — `version=2`: в записи перед путём добавлен `encoding` (`-1` = auto,
-`0..5` = `BrdEncoding`). v1 не читается, старый список один раз сбрасывается (проект не
-бета). Хранится **запрошенная** кодировка: Auto остаётся Auto, явный выбор Open/Save As/
-Reload As сохраняется; детектированное значение при Auto не фиксируется. Recovery имеет
-приоритет: при восстановлении снимка кодировка MRU не применяется, в запись попадает
-`save_encoding` снимка. Открытие из Recent передаёт сохранённое значение в
-`doc_open_with_recovery` вместо `BRD_DET_AUTO`.
-
-**Приёмка:** Open с windows-1251 → Recent открывает с ней же (статус-бар); Open с Auto →
-Recent снова Auto; Reload As → после перезапуска Recent использует новую кодировку;
-Save As с выбранной кодировкой → Recent использует её; `ctest` 26/26.
+В записи `mru.ini` поле `encoding`: `-1` = auto, `0..5` = `BrdEncoding`; допустимость
+проверяется реестром `brd_enc_is_valid`. Хранится **запрошенная** кодировка: Auto
+остаётся Auto, явный выбор Open/Save As/Reload As сохраняется; детектированное значение
+при Auto не фиксируется. Recovery имеет приоритет: при восстановлении снимка кодировка
+MRU не применяется, в запись попадает `save_encoding` снимка. Открытие из Recent
+передаёт сохранённое значение в `doc_open_with_recovery` вместо `BRD_ENC_AUTO`.
 
 ## M5.6 — инвариант «не будить диск» в остальном коде
 
@@ -383,10 +383,10 @@ Current type (`.txt (default)` или ext файла) с выключенным 
 - Опция `insertSpaces` (Tab пробелами до таб-стопа; сейчас всегда литеральный
   `\t`, Shift+Tab удаляет таб или до 4 пробелов) — после v1, вместе с
   настройками отступов.
-- Переименование модели настроек: `BrdMru` фактически хранит `[recent]`/`[find]`/
-  `[replace]`/`[settings]`. Отдельным раундом переименовать агрегат в `BrdPrefs`
-  (`brd_mru.*` → `brd_prefs.*`, `win_mru.*` → `win_prefs.*`); формат settings.ini
-  не меняется.
+- ~~Переименование модели настроек `BrdMru`→`BrdPrefs`~~ — СДЕЛАНО 2026-11-05 иначе:
+  агрегат разрезан. `BrdMru` теперь означает ровно recent-list (`mru.ini`),
+  настройки — `win_prefs` (`settings.ini`), история поиска — `win_find_store`
+  (`find.ini`); переименование больше не нужно.
 - Внешнее изменение файла при dirty-документе: Ask/Auto предлагают только
   «перечитать, потеряв правки» или «оставить». Подумать над reload с применением
   текущего буфера как diff поверх новой версии файла (3-way merge от базы
@@ -503,10 +503,12 @@ Current type (`.txt (default)` или ext файла) с выключенным 
   smoke-набор, а проверка, что бинарники собрались.
 - **Быстрый цикл** (2026-11-05): `test.bat fast` — метка `fast`, все лёгкие кейсы
   (~15 с Debug). Модульный быстрый срез — `test.bat core` / `test.bat win32`.
-- **Полный `ctest`** (37 записей): core + render numeric + edit/matrix/monkey +
-  recovery/MRU + `core_pure`/`fs_policy` — гейт после крупных изменений. Тяжёлый
-  `test_brd_doc_stress` (мега-строки, paste storm) помечен `slow` и в fast не входит.
-  Бенчи и perf-прогон — отдельно (`gate.bat`, non-blocking).
+- **Полный `ctest`** (43 записи): core + render numeric + edit/matrix/monkey +
+  recovery/MRU/prefs/find_store + `core_pure`/`fs_policy`/`test_hermetic` — гейт после
+  крупных изменений. Тяжёлый `test_brd_doc_stress` (мега-строки, paste storm) помечен
+  `slow` и в fast не входит. Бенчи и perf-прогон — отдельно (`gate.bat`, non-blocking).
+- **Release** — поставляемая конфигурация, но собирается и тестируется только по
+  явному указанию пользователя (`gate.bat release` / `test.bat full Release`).
 - **PNG/визуальные критерии**: пиксельные эталоны — env-gated/manual (`BRED4_PNG`,
   `BRED4_PNG_ASSET`, `BRED4_PNG_PT`, `BRED4_PNG_ROW`); ASCII-таблицы и slot-тесты
   автоматизированы в ctest.

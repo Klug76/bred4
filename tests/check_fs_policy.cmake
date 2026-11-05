@@ -21,7 +21,7 @@ file(GLOB_RECURSE platform_sources
      "${platform_dir}/*.cpp")
 
 set(fs_owner_files
-    win_file_io.c win_recovery.c win_mru.c win_log.c
+    win_file_io.c win_recovery.c win_state_file.c win_log.c
     win_dlg_open.c win_dlg_save.c
     # PNG diagnostics render into a caller-supplied path (test-only define).
     win_d2d_wrap.cpp)

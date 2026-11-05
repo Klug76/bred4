@@ -20,7 +20,9 @@
  *   u32 snapshot_len; u64 time; u32 path_chars; WCHAR path[path_chars];
  *   u32 save_encoding; u32 save_bom; u32 eol_policy;
  *   u32 disk_exists; u64 disk_size; u64 disk_mtime;
- *   i32 caret_row, caret_col, caret_cell, h_scroll, v_scroll; u32 caret_affinity;
+ *   u32 view_flags; i32 caret_row, caret_col, caret_cell;
+ *   u64 src_off, src_line_off; u32 src_at_eol, caret_affinity;
+ *   i32 h_scroll, v_scroll;
  *   u32 wp_length, wp_flags, wp_show;
  *   i32 ptmin_x, ptmin_y, ptmax_x, ptmax_y;
  *   i32 normal_left, normal_top, normal_right, normal_bottom;
@@ -30,9 +32,9 @@
  */
 
 #define REC_MAGIC    0x34524452u
-#define REC_VERSION  2u
+#define REC_VERSION  3u
 #define REC_PRE      28u    /* through path_chars */
-#define REC_POST     100u   /* after the variable path */
+#define REC_POST     124u   /* after the variable path */
 #define REC_FIXED   (REC_PRE + REC_POST)
 
 #define REC_STALE_SECS  86400ull
@@ -261,12 +263,16 @@ static bool read_header_handle(HANDLE h, RecoveryInfo *info,
     uint32_t exists     = rd_u32(&p);
     uint64_t disk_size  = rd_u64(&p);
     uint64_t disk_mtime = rd_u64(&p);
+    uint32_t view_flags = rd_u32(&p);
     int32_t caret_row   = rd_i32(&p);
     int32_t caret_col   = rd_i32(&p);
     int32_t caret_cell  = rd_i32(&p);
+    uint64_t src_off    = rd_u64(&p);
+    uint64_t src_line_off = rd_u64(&p);
+    uint32_t src_at_eol = rd_u32(&p);
+    uint32_t caret_affinity = rd_u32(&p);
     int32_t h_scroll    = rd_i32(&p);
     int32_t v_scroll    = rd_i32(&p);
-    uint32_t caret_affinity = rd_u32(&p);
     (void)rd_u32(&p);                    /* placement length */
     uint32_t wp_flags   = rd_u32(&p);
     uint32_t wp_show    = rd_u32(&p);
@@ -279,8 +285,22 @@ static bool read_header_handle(HANDLE h, RecoveryInfo *info,
     int32_t norm_right  = rd_i32(&p);
     int32_t norm_bottom = rd_i32(&p);
 
-    if (!p.ok || enc > (uint32_t)BRD_ENC_KOI8_R || bom > 1
-        || eol > (uint32_t)BRD_EOL_CRLF || exists > 1 || caret_affinity > 1)
+    BrdViewPersist view;
+    brd_view_persist_init(&view);
+    view.flags = view_flags;
+    view.caret_row = caret_row;
+    view.caret_col = caret_col;
+    view.caret_cell = caret_cell;
+    view.src_off = src_off;
+    view.src_line_off = src_line_off;
+    view.src_at_eol = (uint8_t)(src_at_eol != 0);
+    view.caret_affinity = (uint8_t)caret_affinity;
+    view.h_scroll = h_scroll;
+    view.v_scroll = v_scroll;
+    if (!p.ok || !brd_enc_is_valid((int)enc) || bom > 1
+        || eol > (uint32_t)BRD_EOL_CRLF || exists > 1
+        || src_at_eol > 1 || caret_affinity > 1
+        || !brd_view_persist_valid(&view))
         return false;
 #if SIZE_MAX < UINT64_MAX
     if (disk_size > (uint64_t)SIZE_MAX) return false;
@@ -306,12 +326,7 @@ static bool read_header_handle(HANDLE h, RecoveryInfo *info,
     info->disk.exists      = exists != 0;
     info->disk.size        = (size_t)disk_size;
     u64_to_ft(disk_mtime, &info->disk.mtime);
-    info->caret_row  = caret_row;
-    info->caret_col  = caret_col;
-    info->caret_cell = caret_cell;
-    info->caret_affinity = (uint8_t)caret_affinity;
-    info->h_scroll   = h_scroll;
-    info->v_scroll   = v_scroll;
+    info->view = view;
     info->placement.length = sizeof(WINDOWPLACEMENT);
     info->placement.flags  = wp_flags;
     info->placement.showCmd = wp_show;
@@ -380,6 +395,13 @@ bool win_recovery_write(BrdDoc *doc, const RecoveryInfo *info,
                         WCHAR inout_file[MAX_PATH])
 {
     if (!doc || !info || !inout_file) return false;
+
+    RecoveryInfo safe = *info;
+    if (!brd_view_persist_valid(&safe.view)) {
+        brd_view_persist_init(&safe.view);
+        safe.view.flags = BRD_VIEW_HAS_CARET;
+    }
+    info = &safe;
 
     WCHAR dir[MAX_PATH] = L"";
 
@@ -463,12 +485,16 @@ bool win_recovery_write(BrdDoc *doc, const RecoveryInfo *info,
     wr_u32(&w, info->disk.exists ? 1u : 0u);
     wr_u64(&w, (uint64_t)info->disk.size);
     wr_u64(&w, ft_to_u64(&info->disk.mtime));
-    wr_i32(&w, info->caret_row);
-    wr_i32(&w, info->caret_col);
-    wr_i32(&w, info->caret_cell);
-    wr_i32(&w, info->h_scroll);
-    wr_i32(&w, info->v_scroll);
-    wr_u32(&w, info->caret_affinity ? 1u : 0u);
+    wr_u32(&w, info->view.flags);
+    wr_i32(&w, info->view.caret_row);
+    wr_i32(&w, info->view.caret_col);
+    wr_i32(&w, info->view.caret_cell);
+    wr_u64(&w, info->view.src_off);
+    wr_u64(&w, info->view.src_line_off);
+    wr_u32(&w, info->view.src_at_eol ? 1u : 0u);
+    wr_u32(&w, info->view.caret_affinity ? 1u : 0u);
+    wr_i32(&w, info->view.h_scroll);
+    wr_i32(&w, info->view.v_scroll);
     wr_u32(&w, (uint32_t)sizeof(WINDOWPLACEMENT));
     wr_u32(&w, info->placement.flags);
     wr_u32(&w, info->placement.showCmd);

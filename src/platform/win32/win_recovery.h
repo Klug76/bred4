@@ -4,6 +4,7 @@
 #include <stdint.h>
 #include "win_file_io.h"
 #include "core/brd_doc.h"
+#include "core/brd_view_persist.h"
 
 /*
  * win_recovery.h — session-end recovery container.
@@ -28,12 +29,7 @@ typedef struct {
     bool           save_bom;
     BrdEol         eol_policy;
     WinFileStat    disk;             /* base stat captured with the buffer */
-    int32_t        caret_row;
-    int32_t        caret_col;
-    int32_t        caret_cell;
-    uint8_t        caret_affinity;
-    int32_t        h_scroll;
-    int32_t        v_scroll;
+    BrdViewPersist view;             /* caret, anchor and scroll */
     WINDOWPLACEMENT placement;
 } RecoveryInfo;
 

@@ -96,9 +96,9 @@ UTEST_F_TEARDOWN(MruFixture)
     remove_tree(utest_fixture->dir);
 }
 
-static void settings_file(const WCHAR *dir, WCHAR out[MAX_PATH])
+static void mru_file(const WCHAR *dir, WCHAR out[MAX_PATH])
 {
-    swprintf(out, MAX_PATH, L"%ls\\settings.ini", dir);
+    swprintf(out, MAX_PATH, L"%ls\\mru.ini", dir);
 }
 
 static void make_path(const WCHAR *dir, const WCHAR *name,
@@ -107,30 +107,42 @@ static void make_path(const WCHAR *dir, const WCHAR *name,
     swprintf(out, MAX_PATH, L"%ls\\%ls", dir, name);
 }
 
-static BrdView make_view(int32_t row, int32_t col)
+static bool wide_to_utf8_test(const WCHAR *in, char *out, size_t cap)
 {
-    BrdView v;
-    memset(&v, 0, sizeof v);
+    if (!in || !out || cap == 0) return false;
+    return WideCharToMultiByte(CP_UTF8, 0, in, -1, out, (int)cap,
+                               NULL, NULL) > 0;
+}
+
+static BrdViewPersist make_view(int32_t row, int32_t col)
+{
+    BrdViewPersist v;
+    brd_view_persist_init(&v);
+    v.flags = BRD_VIEW_HAS_CARET | BRD_VIEW_HAS_CELL
+            | BRD_VIEW_HAS_SOURCE | BRD_VIEW_HAS_SCROLL;
     v.caret_row  = row;
     v.caret_col  = col;
+    v.caret_cell = col;
     v.h_scroll   = row + 1;
     v.v_scroll   = col + 2;
+    v.src_off    = (uint64_t)col * 2;
+    v.src_line_off = (uint64_t)col;
+    v.src_at_eol = (col % 2) != 0;
+    v.caret_affinity = (uint8_t)(col % 2);
     return v;
 }
 
 static bool touch_path_enc(BrdMru *m, const WCHAR *path, int32_t row,
                            int32_t col, int encoding)
 {
-    BrdView v = make_view(row, col);
-    return win_mru_touch(m, path, &v, encoding, (uint64_t)col * 2,
-                         (uint64_t)col, (col % 2) != 0,
-                         (uint8_t)(col % 2));
+    BrdViewPersist v = make_view(row, col);
+    return win_mru_touch(m, path, encoding, &v);
 }
 
 static bool touch_path(BrdMru *m, const WCHAR *path, int32_t row,
                        int32_t col)
 {
-    return touch_path_enc(m, path, row, col, BRD_MRU_ENC_AUTO);
+    return touch_path_enc(m, path, row, col, BRD_ENC_AUTO);
 }
 
 UTEST_F(MruFixture, MissingFileIsEmpty)
@@ -157,18 +169,14 @@ UTEST_F(MruFixture, SaveLoadRoundTrip)
     win_mru_load(&m);
     ASSERT_TRUE(touch_path_enc(&m, path, 12, 34, BRD_ENC_CP1251));
     ASSERT_EQ(1u, m.count);
-    m.settings.reload_on_activate = BRD_RELOAD_TOAST;
-    m.settings.show_line_numbers = false;
-    m.settings_dirty = true;
     ASSERT_TRUE(win_mru_save(&m));
-    ASSERT_FALSE(m.settings_dirty);
     brd_mru_free(&m);
 
     WCHAR file[MAX_PATH], check[MAX_PATH];
-    settings_file(utest_fixture->dir, file);
+    mru_file(utest_fixture->dir, file);
     ASSERT_TRUE(GetFileAttributesW(file) != INVALID_FILE_ATTRIBUTES);
 
-    int k = swprintf(check, MAX_PATH, L"%ls\\settings.ini.*.tmp",
+    int k = swprintf(check, MAX_PATH, L"%ls\\mru.ini.*.tmp",
                      utest_fixture->dir);
     ASSERT_TRUE(k > 0 && k < MAX_PATH);
     WIN32_FIND_DATAW fd;
@@ -184,18 +192,15 @@ UTEST_F(MruFixture, SaveLoadRoundTrip)
     WCHAR stored[MAX_PATH];
     ASSERT_TRUE(win_mru_path_to_wide(back.items[0].path, stored));
     ASSERT_EQ(0, _wcsicmp(stored, path));
-    ASSERT_EQ(12, back.items[0].caret_row);
-    ASSERT_EQ(34, back.items[0].caret_col);
-    ASSERT_EQ(68u, back.items[0].src_off);
-    ASSERT_EQ(34u, back.items[0].src_line_off);
-    ASSERT_FALSE(back.items[0].src_at_eol);
-    ASSERT_EQ(0, back.items[0].src_affinity);
-    ASSERT_EQ(13, back.items[0].h_scroll);
-    ASSERT_EQ(36, back.items[0].v_scroll);
+    ASSERT_EQ(12, back.items[0].view.caret_row);
+    ASSERT_EQ(34, back.items[0].view.caret_col);
+    ASSERT_EQ(68u, back.items[0].view.src_off);
+    ASSERT_EQ(34u, back.items[0].view.src_line_off);
+    ASSERT_FALSE(back.items[0].view.src_at_eol);
+    ASSERT_EQ(0, back.items[0].view.caret_affinity);
+    ASSERT_EQ(13, back.items[0].view.h_scroll);
+    ASSERT_EQ(36, back.items[0].view.v_scroll);
     ASSERT_EQ(BRD_ENC_CP1251, back.items[0].encoding);
-    ASSERT_EQ(BRD_RELOAD_TOAST, back.settings.reload_on_activate);
-    ASSERT_FALSE(back.settings.show_line_numbers);
-    ASSERT_FALSE(back.settings_dirty);
     brd_mru_free(&back);
 }
 
@@ -212,8 +217,7 @@ UTEST_F(MruFixture, NetworkPathRefusedQuickly)
     BrdMru m;
     brd_mru_init(&m);
     win_mru_load(&m);
-    ASSERT_FALSE(win_mru_touch(&m, unc, NULL, BRD_MRU_ENC_AUTO,
-                               UINT64_MAX, 0, false, 0));
+    ASSERT_FALSE(win_mru_touch(&m, unc, BRD_ENC_AUTO, NULL));
     ASSERT_EQ(0u, m.count);
     brd_mru_free(&m);
 
@@ -283,6 +287,42 @@ UTEST_F(MruFixture, MergeAcrossInstances)
     brd_mru_free(&check);
 }
 
+UTEST_F(MruFixture, ForgetKeepsOtherInstanceEntries)
+{
+    ASSERT_TRUE(win_path_media_store_allowed(utest_fixture->dir));
+
+    WCHAR a[MAX_PATH], b[MAX_PATH];
+    make_path(utest_fixture->dir, L"a.txt", a);
+    make_path(utest_fixture->dir, L"b.txt", b);
+
+    BrdMru stale;
+    brd_mru_init(&stale);
+    win_mru_load(&stale);
+    ASSERT_TRUE(touch_path(&stale, a, 1, 2));
+    ASSERT_TRUE(win_mru_save(&stale));
+
+    BrdMru second;
+    brd_mru_init(&second);
+    ASSERT_TRUE(win_mru_load(&second));
+    ASSERT_TRUE(touch_path(&second, b, 3, 4));
+    ASSERT_TRUE(win_mru_save(&second));
+    brd_mru_free(&second);
+
+    char ua[WIN_MRU_PATH_UTF8_MAX];
+    ASSERT_TRUE(wide_to_utf8_test(a, ua, sizeof ua));
+    ASSERT_TRUE(win_mru_forget(&stale, ua));
+    brd_mru_free(&stale);
+
+    BrdMru check;
+    brd_mru_init(&check);
+    ASSERT_TRUE(win_mru_load(&check));
+    ASSERT_EQ(1u, check.count);
+    WCHAR top[MAX_PATH];
+    ASSERT_TRUE(win_mru_path_to_wide(check.items[0].path, top));
+    ASSERT_EQ(0, _wcsicmp(top, b));
+    brd_mru_free(&check);
+}
+
 UTEST_F(MruFixture, ExactClearPersists)
 {
     ASSERT_TRUE(win_path_media_store_allowed(utest_fixture->dir));
@@ -296,8 +336,7 @@ UTEST_F(MruFixture, ExactClearPersists)
     ASSERT_TRUE(touch_path(&m, a, 0, 0));
     ASSERT_TRUE(win_mru_save(&m));
 
-    brd_mru_clear(&m);
-    ASSERT_TRUE(win_mru_save_exact(&m));
+    ASSERT_TRUE(win_mru_clear(&m));
 
     BrdMru check;
     brd_mru_init(&check);
@@ -312,7 +351,7 @@ UTEST_F(MruFixture, CorruptFileSelfHeals)
     ASSERT_TRUE(win_path_media_store_allowed(utest_fixture->dir));
 
     WCHAR file[MAX_PATH], a[MAX_PATH];
-    settings_file(utest_fixture->dir, file);
+    mru_file(utest_fixture->dir, file);
     make_path(utest_fixture->dir, L"a.txt", a);
     ASSERT_TRUE(write_text_file(file, "not a settings file\n"));
 
@@ -332,16 +371,16 @@ UTEST_F(MruFixture, CorruptFileSelfHeals)
     brd_mru_free(&check);
 }
 
-UTEST_F(MruFixture, V1FileIsRejected)
+UTEST_F(MruFixture, V5FileIsRejected)
 {
     ASSERT_TRUE(win_path_media_store_allowed(utest_fixture->dir));
 
     WCHAR file[MAX_PATH], a[MAX_PATH];
-    settings_file(utest_fixture->dir, file);
+    mru_file(utest_fixture->dir, file);
     make_path(utest_fixture->dir, L"a.txt", a);
     ASSERT_TRUE(write_text_file(
         file,
-        "version=1\n[recent]\n"
+        "version=5\n[recent]\n"
         "0000000000000005\t1\t2\t3\t4\t5\tC:\\old.txt\n"));
 
     BrdMru m;
@@ -357,7 +396,7 @@ UTEST_F(MruFixture, V1FileIsRejected)
     brd_mru_init(&check);
     ASSERT_TRUE(win_mru_load(&check));
     ASSERT_EQ(1u, check.count);
-    ASSERT_EQ(BRD_MRU_ENC_AUTO, check.items[0].encoding);
+    ASSERT_EQ(BRD_ENC_AUTO, check.items[0].encoding);
     brd_mru_free(&check);
 }
 
@@ -372,18 +411,16 @@ UTEST_F(MruFixture, CaptureOnlyUpdatesExisting)
     brd_mru_init(&m);
     win_mru_load(&m);
 
-    BrdView v = make_view(9, 9);
-    ASSERT_FALSE(win_mru_capture_entry(&m, a, &v, BRD_MRU_ENC_AUTO,
-                                       18, 9, true, 1));
+    BrdViewPersist v = make_view(9, 9);
+    ASSERT_FALSE(win_mru_capture_entry(&m, a, BRD_ENC_AUTO, &v));
     ASSERT_EQ(0u, m.count);
 
     ASSERT_TRUE(touch_path(&m, a, 1, 1));
     v = make_view(42, 43);
-    ASSERT_TRUE(win_mru_capture_entry(&m, a, &v, BRD_ENC_CP866,
-                                      86, 43, true, 1));
+    ASSERT_TRUE(win_mru_capture_entry(&m, a, BRD_ENC_CP866, &v));
     ASSERT_EQ(1u, m.count);
-    ASSERT_EQ(42, m.items[0].caret_row);
-    ASSERT_EQ(43, m.items[0].caret_col);
+    ASSERT_EQ(42, m.items[0].view.caret_row);
+    ASSERT_EQ(43, m.items[0].view.caret_col);
     ASSERT_EQ(BRD_ENC_CP866, m.items[0].encoding);
 
     brd_mru_free(&m);

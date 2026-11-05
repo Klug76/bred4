@@ -111,6 +111,18 @@ static void drag_update(EditState *st, int x, int y)
     prof_end(st, "drag", 2.0);
 }
 
+static void autoscroll_clock(const EditState *st, LARGE_INTEGER *now,
+                             LARGE_INTEGER *freq)
+{
+    if (st->headless) {
+        freq->QuadPart = 1000000;
+        now->QuadPart = (LONGLONG)st->headless_us;
+    } else {
+        QueryPerformanceCounter(now);
+        QueryPerformanceFrequency(freq);
+    }
+}
+
 static void autoscroll_arm(EditState *st, int x, int y)
 {
     float cw, lh, pl, pt, pr;
@@ -125,8 +137,10 @@ static void autoscroll_arm(EditState *st, int x, int y)
     if (st->autoscroll_dir != dir) {
         st->autoscroll_dir = dir;
         st->autoscroll_frac = 0.0;
-        QueryPerformanceCounter(&st->autoscroll_last);
-        st->autoscroll_since = st->autoscroll_last;
+        LARGE_INTEGER now, freq;
+        autoscroll_clock(st, &now, &freq);
+        st->autoscroll_last = now;
+        st->autoscroll_since = now;
     }
 
     int dir_x = 0;
@@ -137,8 +151,10 @@ static void autoscroll_arm(EditState *st, int x, int y)
     if (st->autoscroll_dir_x != dir_x) {
         st->autoscroll_dir_x = dir_x;
         st->autoscroll_frac_x = 0.0;
-        QueryPerformanceCounter(&st->autoscroll_last_x);
-        st->autoscroll_since_x = st->autoscroll_last_x;
+        LARGE_INTEGER now, freq;
+        autoscroll_clock(st, &now, &freq);
+        st->autoscroll_last_x = now;
+        st->autoscroll_since_x = now;
     }
 
     if (!was_active && (dir || dir_x))
@@ -147,15 +163,8 @@ static void autoscroll_arm(EditState *st, int x, int y)
         KillTimer(st->self, TIMER_AUTOSCROLL);
 }
 
-static double autoscroll_frac_step(double frac, const LARGE_INTEGER *last,
-                                   const LARGE_INTEGER *since,
-                                   const LARGE_INTEGER *now,
-                                   const LARGE_INTEGER *freq)
+static double autoscroll_frac_step(double frac, double dt, double hold)
 {
-    double dt   = (double)(now->QuadPart - last->QuadPart)
-                / (double)freq->QuadPart;
-    double hold = (double)(now->QuadPart - since->QuadPart)
-                / (double)freq->QuadPart;
     double ramp = hold < AUTOSCROLL_RAMP_MS / 1000.0
                 ? hold / (AUTOSCROLL_RAMP_MS / 1000.0) : 1.0;
     return frac + (AUTOSCROLL_RATE_BASE
@@ -172,13 +181,25 @@ static void autoscroll_drive(EditState *st)
         return;
     }
     LARGE_INTEGER now, freq;
-    QueryPerformanceCounter(&now);
-    QueryPerformanceFrequency(&freq);
+    autoscroll_clock(st, &now, &freq);
+    double dt = 0.0, hold = 0.0, dt_x = 0.0, hold_x = 0.0;
+    if (st->autoscroll_dir) {
+        dt = (double)(now.QuadPart - st->autoscroll_last.QuadPart)
+           / (double)freq.QuadPart;
+        hold = (double)(now.QuadPart - st->autoscroll_since.QuadPart)
+             / (double)freq.QuadPart;
+    }
+    if (st->autoscroll_dir_x) {
+        dt_x = (double)(now.QuadPart - st->autoscroll_last_x.QuadPart)
+             / (double)freq.QuadPart;
+        hold_x = (double)(now.QuadPart - st->autoscroll_since_x.QuadPart)
+               / (double)freq.QuadPart;
+    }
     bool moved = false;
 
     if (st->autoscroll_dir) {
         st->autoscroll_frac = autoscroll_frac_step(st->autoscroll_frac,
-            &st->autoscroll_last, &st->autoscroll_since, &now, &freq);
+                                                   dt, hold);
         if (st->autoscroll_frac >= 1.0) {
             int32_t rows = (int32_t)st->autoscroll_frac;
             st->autoscroll_frac -= (double)rows;
@@ -190,7 +211,7 @@ static void autoscroll_drive(EditState *st)
 
     if (st->autoscroll_dir_x) {
         st->autoscroll_frac_x = autoscroll_frac_step(st->autoscroll_frac_x,
-            &st->autoscroll_last_x, &st->autoscroll_since_x, &now, &freq);
+                                                     dt_x, hold_x);
         if (st->autoscroll_frac_x >= 1.0) {
             int32_t cells = (int32_t)st->autoscroll_frac_x;
             st->autoscroll_frac_x -= (double)cells;
@@ -404,6 +425,55 @@ static void send_context_menu(HWND wnd, EditState *st)
                  (WPARAM)wnd, (LPARAM)&pt);
 }
 
+static bool edit_key_ctrl(const EditState *st)
+{
+    return st->headless ? st->headless_ctrl
+                        : (GetKeyState(VK_CONTROL) & 0x8000) != 0;
+}
+
+static bool edit_key_shift(const EditState *st)
+{
+    return st->headless ? st->headless_shift
+                        : (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+}
+
+static bool edit_key_alt(const EditState *st, LPARAM lp)
+{
+    if (st->headless)
+        return st->headless_alt || (lp & KF_ALTDOWN) != 0;
+    return (GetKeyState(VK_MENU) & 0x8000) != 0 || (lp & KF_ALTDOWN) != 0;
+}
+
+static void edit_gain_focus(EditState *st, HWND other)
+{
+    if (st->has_focus) return;
+    st->has_focus = true;
+    log_focus("edit set", other);
+    restart_blink(st);
+    /* keyboard activation (F6) must reveal a caret that a sibling's
+     * edits may have moved out of this pane's viewport */
+    ensure_caret_visible(st);
+    SendMessageW(GetParent(st->self), BRED4WM_PANE_FOCUSED,
+                 (WPARAM)st->self, 0);
+    InvalidateRect(st->self, NULL, FALSE);
+}
+
+static void edit_lose_focus(EditState *st, HWND other)
+{
+    if (!st->has_focus) return;
+    log_focus("edit kill", other);
+    st->has_focus = false;
+    st->pending_high = 0;
+    KillTimer(st->self, TIMER_BLINK);
+    st->view.caret_visible = false;
+    InvalidateRect(st->self, NULL, FALSE);
+}
+
+static void edit_focus_window(EditState *st)
+{
+    if (!st->headless) SetFocus(st->self);
+}
+
 static bool edit_char_input(EditState *st, WCHAR ch, bool shift)
 {
     if (!st->view.doc) return false;
@@ -450,7 +520,7 @@ static bool edit_mouse_down(EditState *st, int x, int y, bool shift, bool alt)
 {
     if (!st->view.doc || !st->renderer) return false;
     prof_begin(st);
-    SetFocus(st->self);
+    edit_focus_window(st);
     st->pending_high = 0;
 
     int row, col;
@@ -550,7 +620,8 @@ static bool edit_wheel(EditState *st, UINT mods, int delta)
     st->wheel_lines_acc -= steps * WHEEL_DELTA;
     if (!steps) return true;
     UINT lines = WHEEL_LINES;
-    SystemParametersInfoW(SPI_GETWHEELSCROLLLINES, 0, &lines, 0);
+    if (!st->headless)
+        SystemParametersInfoW(SPI_GETWHEELSCROLLLINES, 0, &lines, 0);
     if (lines == WHEEL_PAGESCROLL)
         scroll_to_rows(st, st->view.v_scroll - steps * visible_rows(st));
     else if (lines)
@@ -760,7 +831,7 @@ LRESULT CALLBACK edit_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         if (!st->app_active && st->view.has_selection) {
             /* VS Code rule: with a selection the activating click only
              * gives focus; without one the caret may follow the click */
-            SetFocus(wnd);
+            edit_focus_window(st);
             return MA_ACTIVATEANDEAT;
         }
         break;
@@ -768,7 +839,7 @@ LRESULT CALLBACK edit_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_CONTEXTMENU: {
         if (!st->view.doc || !st->renderer) return 0;
         if (lp == (LPARAM)-1) {
-            if (!st->has_focus) SetFocus(wnd);
+            if (!st->has_focus) edit_focus_window(st);
             send_context_menu(wnd, st);
             return 0;
         }
@@ -794,7 +865,7 @@ LRESULT CALLBACK edit_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
                 finish_caret(st);
             }
         }
-        if (!st->has_focus) SetFocus(wnd);
+        if (!st->has_focus) edit_focus_window(st);
         SendMessageW(GetParent(wnd), BRED4WM_CONTEXT_MENU,
                      (WPARAM)wnd, (LPARAM)&pt);
         return 0;
@@ -804,7 +875,7 @@ LRESULT CALLBACK edit_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         int x = (int)(short)LOWORD(lp);
         int y = (int)(short)HIWORD(lp);
         if (edit_mouse_down(st, x, y, (wp & MK_SHIFT) != 0,
-                            GetKeyState(VK_MENU) < 0))
+                            edit_key_alt(st, 0)))
             return 0;
         break;
     }
@@ -833,8 +904,10 @@ LRESULT CALLBACK edit_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
 
     case WM_LBUTTONDBLCLK: {
         if (!st->view.doc || !st->renderer) break;
-        SetFocus(wnd);
-        DWORD now = GetMessageTime();
+        edit_focus_window(st);
+        DWORD now = st->headless ? (st->headless_time += 1000)
+                                 : GetMessageTime();
+        DWORD dbl_ms = st->headless ? 500 : GetDoubleClickTime();
         int x = (int)(short)LOWORD(lp);
         int y = (int)(short)HIWORD(lp);
         int row, col;
@@ -842,7 +915,7 @@ LRESULT CALLBACK edit_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         BrdView *v = &st->view;
 
         if (st->last_dblclk
-            && now - st->last_dblclk <= GetDoubleClickTime()
+            && now - st->last_dblclk <= dbl_ms
             && row == v->caret_row) {
             /* triple click: the whole logical row */
             brd_view_set_stream(v, row, 0, row, line_len_of(st, row));
@@ -877,10 +950,9 @@ LRESULT CALLBACK edit_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_SYSKEYDOWN: {
         if (!st->view.doc) break;
         UINT vk = (UINT)wp;
-        bool ctrl  = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
-        bool alt   = (GetKeyState(VK_MENU) & 0x8000) != 0
-                   || (lp & KF_ALTDOWN) != 0;
-        bool shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+        bool ctrl  = edit_key_ctrl(st);
+        bool alt   = edit_key_alt(st, lp);
+        bool shift = edit_key_shift(st);
         if (vk == VK_APPS || (vk == VK_F10 && shift)) {
             send_context_menu(wnd, st);
             return 0;
@@ -896,7 +968,7 @@ LRESULT CALLBACK edit_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         break;
 
     case WM_CHAR:
-        if (edit_char_input(st, (WCHAR)wp, GetKeyState(VK_SHIFT) < 0))
+        if (edit_char_input(st, (WCHAR)wp, edit_key_shift(st)))
             return 0;
         break;
 
@@ -930,24 +1002,11 @@ LRESULT CALLBACK edit_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
 
     case WM_SETFOCUS:
-        st->has_focus = true;
-        log_focus("edit set", (HWND)wp);
-        restart_blink(st);
-        /* keyboard activation (F6) must reveal a caret that a sibling's
-         * edits may have moved out of this pane's viewport */
-        ensure_caret_visible(st);
-        SendMessageW(GetParent(st->self), BRED4WM_PANE_FOCUSED,
-                     (WPARAM)st->self, 0);
-        InvalidateRect(wnd, NULL, FALSE);
+        edit_gain_focus(st, (HWND)wp);
         return 0;
 
     case WM_KILLFOCUS:
-        log_focus("edit kill", (HWND)wp);
-        st->has_focus = false;
-        st->pending_high = 0;
-        KillTimer(wnd, TIMER_BLINK);
-        st->view.caret_visible = false;
-        InvalidateRect(wnd, NULL, FALSE);
+        edit_lose_focus(st, (HWND)wp);
         return 0;
 
     case WM_TIMER:
@@ -993,4 +1052,31 @@ void win_edit_debug_timer(HWND edit, UINT id)
 {
     EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
     if (st) edit_timer(st, id);
+}
+
+void win_edit_debug_focus(HWND edit, bool focused)
+{
+    EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
+    if (!st) return;
+    if (focused) {
+        if (st->headless) edit_gain_focus(st, NULL);
+        else SetFocus(st->self);
+    } else if (st->headless) {
+        edit_lose_focus(st, NULL);
+    }
+}
+
+void win_edit_debug_modifiers(HWND edit, bool ctrl, bool alt, bool shift)
+{
+    EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
+    if (!st) return;
+    st->headless_ctrl  = ctrl;
+    st->headless_alt   = alt;
+    st->headless_shift = shift;
+}
+
+void win_edit_debug_advance_ms(HWND edit, int ms)
+{
+    EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
+    if (st && ms > 0) st->headless_us += (uint64_t)ms * 1000;
 }

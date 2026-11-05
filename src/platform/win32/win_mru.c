@@ -1,176 +1,28 @@
 #define _CRT_SECURE_NO_WARNINGS
 #include <windows.h>
-#include <shlobj.h>
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
 #include <stdint.h>
 #include <wchar.h>
 #include "win_mru.h"
+#include "win_state_file.h"
 #include "win_file_io.h"
 #include "win_log.h"
 #include "core/brd_file.h"
 
-#define SETTINGS_FILE_MAX  (64u * 1024u)
-#define TMP_MAX_AGE_100NS  (24ull * 3600ull * 10000000ull)
-
-static const WCHAR k_mutex_name[] = L"Local\\Bred4Mru";
-static HANDLE g_mutex;
+static WinState g_state = { L"mru.ini", L"Local\\Bred4Mru", NULL };
 static bool   g_cleanup_done;
 
-static bool dir_ensure(const WCHAR *dir)
-{
-    if (CreateDirectoryW(dir, NULL)) return true;
-    return GetLastError() == ERROR_ALREADY_EXISTS;
-}
-
-static bool settings_dir(WCHAR out[MAX_PATH])
-{
-    DWORD n = GetEnvironmentVariableW(BRED4_SETTINGS_DIR_ENV, out, MAX_PATH);
-    if (n > 0) {
-        if (n >= MAX_PATH) return false;
-        return dir_ensure(out);
-    }
-
-    WCHAR base[MAX_PATH];
-    if (FAILED(SHGetFolderPathW(NULL,
-                                CSIDL_LOCAL_APPDATA | CSIDL_FLAG_CREATE,
-                                NULL, SHGFP_TYPE_CURRENT, base)))
-        return false;
-
-    int k = swprintf(out, MAX_PATH, L"%ls\\Bred4", base);
-    if (k <= 0 || k >= MAX_PATH) return false;
-    return dir_ensure(out);
-}
-
-static bool settings_paths(WCHAR dir[MAX_PATH], WCHAR file[MAX_PATH],
-                           WCHAR tmp[MAX_PATH])
-{
-    if (!settings_dir(dir)) return false;
-
-    int k = swprintf(file, MAX_PATH, L"%ls\\settings.ini", dir);
-    if (k <= 0 || k >= MAX_PATH) return false;
-
-    k = swprintf(tmp, MAX_PATH, L"%ls\\settings.ini.%lu.tmp", dir,
-                 (unsigned long)GetCurrentProcessId());
-    return k > 0 && k < MAX_PATH;
-}
-
-static void cleanup_stale_tmp(const WCHAR *dir)
-{
-    WCHAR pattern[MAX_PATH];
-    if (swprintf(pattern, MAX_PATH, L"%ls\\settings.ini.*.tmp", dir) <= 0)
-        return;
-
-    WIN32_FIND_DATAW fd;
-    HANDLE h = FindFirstFileW(pattern, &fd);
-    if (h == INVALID_HANDLE_VALUE) return;
-
-    FILETIME now;
-    GetSystemTimeAsFileTime(&now);
-    ULARGE_INTEGER n;
-    n.LowPart  = now.dwLowDateTime;
-    n.HighPart = now.dwHighDateTime;
-
-    do {
-        ULARGE_INTEGER m;
-        m.LowPart  = fd.ftLastWriteTime.dwLowDateTime;
-        m.HighPart = fd.ftLastWriteTime.dwHighDateTime;
-        if (n.QuadPart <= m.QuadPart + TMP_MAX_AGE_100NS) continue;
-
-        WCHAR path[MAX_PATH];
-        if (swprintf(path, MAX_PATH, L"%ls\\%ls", dir, fd.cFileName) > 0)
-            DeleteFileW(path);
-    } while (FindNextFileW(h, &fd));
-    FindClose(h);
-}
-
-static bool read_text(const WCHAR *file, char **out, size_t *out_len)
-{
-    *out = NULL;
-    *out_len = 0;
-
-    HANDLE h = CreateFileW(file, GENERIC_READ,
-                           FILE_SHARE_READ | FILE_SHARE_WRITE
-                           | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
-                           FILE_ATTRIBUTE_NORMAL, NULL);
-    if (h == INVALID_HANDLE_VALUE) return false;
-
-    LARGE_INTEGER sz = { 0 };
-    if (!GetFileSizeEx(h, &sz) || sz.QuadPart <= 0
-        || (unsigned long long)sz.QuadPart > SETTINGS_FILE_MAX) {
-        CloseHandle(h);
-        return false;
-    }
-
-    size_t len = (size_t)sz.QuadPart;
-    char *buf = (char *)malloc(len + 1);
-    if (!buf) {
-        CloseHandle(h);
-        return false;
-    }
-
-    size_t off = 0;
-    bool ok = true;
-    while (off < len) {
-        size_t left = len - off;
-        DWORD chunk = left > 0x10000u ? 0x10000u : (DWORD)left;
-        DWORD got = 0;
-        if (!ReadFile(h, buf + off, chunk, &got, NULL) || got == 0) {
-            ok = false;
-            break;
-        }
-        off += got;
-    }
-    CloseHandle(h);
-    if (!ok) {
-        free(buf);
-        return false;
-    }
-    buf[len] = 0;
-    *out = buf;
-    *out_len = len;
-    return true;
-}
-
-static bool mutex_acquire(void)
-{
-    if (!g_mutex) g_mutex = CreateMutexW(NULL, FALSE, k_mutex_name);
-    if (!g_mutex) return false;
-    DWORD r = WaitForSingleObject(g_mutex, 250);
-    return r == WAIT_OBJECT_0 || r == WAIT_ABANDONED;
-}
-
-static void mutex_release(bool held)
-{
-    if (held) ReleaseMutex(g_mutex);
-}
-
-static bool replace_retry(const WCHAR *tmp, const WCHAR *file)
-{
-    DWORD err = 0;
-    for (int i = 0; i < 3; i++) {
-        if (MoveFileExW(tmp, file, MOVEFILE_REPLACE_EXISTING
-                                  | MOVEFILE_WRITE_THROUGH))
-            return true;
-        err = GetLastError();
-        if (err != ERROR_SHARING_VIOLATION && err != ERROR_ACCESS_DENIED)
-            break;
-        Sleep(30);
-    }
-    win_log(WIN_LOG_WARN, "mru: replace failed: %ls (err %lu)", file, err);
-    return false;
-}
-
-static bool save_internal(BrdMru *m, bool merge)
+static bool save_internal(BrdMru *m)
 {
     if (!m) return false;
 
-    WCHAR dir[MAX_PATH], file[MAX_PATH], tmp[MAX_PATH];
-    if (!settings_paths(dir, file, tmp)) return false;
+    WCHAR file[MAX_PATH], tmp[MAX_PATH];
+    if (!win_state_paths(&g_state, file, tmp)) return false;
 
-    bool locked = mutex_acquire();
-    if (!locked) {
+    bool locked = false;
+    if (!win_state_lock(&g_state, &locked)) {
         /* another instance holds the lock: an unlocked read-modify-write
          * would drop its entries, so leave the file alone and retry on
          * the next save */
@@ -179,33 +31,28 @@ static bool save_internal(BrdMru *m, bool merge)
         return false;
     }
 
-    if (merge) {
-        BrdMru disk;
-        brd_mru_init(&disk);
-        char *text = NULL;
-        size_t len = 0;
-        if (read_text(file, &text, &len)) {
-            if (!brd_mru_parse(&disk, text, len)) brd_mru_clear(&disk);
-        }
-        free(text);
-        if (disk.count) brd_mru_merge(m, &disk);
-        brd_mru_free(&disk);
+    BrdMru disk;
+    brd_mru_init(&disk);
+    char *text = NULL;
+    size_t len = 0;
+    if (win_state_read(file, &text, &len)) {
+        if (!brd_mru_parse(&disk, text, len)) brd_mru_clear(&disk);
     }
+    free(text);
+    if (disk.count) brd_mru_merge(m, &disk);
+    brd_mru_free(&disk);
 
     size_t out_len = 0;
     char *out = brd_mru_serialize(m, &out_len);
     if (!out) {
-        mutex_release(locked);
+        win_state_unlock(&g_state, locked);
         return false;
     }
 
-    bool ok = win_file_write_bytes_direct(tmp, (const uint8_t *)out, out_len);
+    bool ok = win_state_commit(&g_state, tmp, file, out, out_len);
     free(out);
-    if (ok) ok = replace_retry(tmp, file);
-    if (ok) m->settings_dirty = false;
-    if (!ok) DeleteFileW(tmp);
 
-    mutex_release(locked);
+    win_state_unlock(&g_state, locked);
     return ok;
 }
 
@@ -215,32 +62,82 @@ bool win_mru_load(BrdMru *m)
     brd_mru_free(m);
     brd_mru_init(m);
 
-    WCHAR dir[MAX_PATH], file[MAX_PATH], tmp[MAX_PATH];
-    if (!settings_paths(dir, file, tmp)) return false;
+    WCHAR file[MAX_PATH], tmp[MAX_PATH];
+    if (!win_state_paths(&g_state, file, tmp)) return false;
 
-    if (!g_cleanup_done) {
-        g_cleanup_done = true;
-        cleanup_stale_tmp(dir);
-    }
+    win_state_cleanup_tmp(&g_state, &g_cleanup_done);
 
     char *text = NULL;
     size_t len = 0;
-    if (!read_text(file, &text, &len)) return false;
+    if (!win_state_read(file, &text, &len)) return false;
 
     bool ok = brd_mru_parse(m, text, len);
     free(text);
-    if (!ok) win_log(WIN_LOG_WARN, "mru: settings file rejected");
+    if (!ok) win_log(WIN_LOG_WARN, "mru: file rejected");
     return ok;
 }
 
 bool win_mru_save(BrdMru *m)
 {
-    return save_internal(m, true);
+    return save_internal(m);
 }
 
-bool win_mru_save_exact(BrdMru *m)
+bool win_mru_clear(BrdMru *m)
 {
-    return save_internal(m, false);
+    if (!m) return false;
+
+    WCHAR file[MAX_PATH], tmp[MAX_PATH];
+    if (!win_state_paths(&g_state, file, tmp)) return false;
+
+    bool held = false;
+    if (!win_state_lock(&g_state, &held)) {
+        win_log(WIN_LOG_WARN, "mru: lock not acquired, clear skipped");
+        return false;
+    }
+
+    brd_mru_clear(m);
+    size_t out_len = 0;
+    char *out = brd_mru_serialize(m, &out_len);
+    bool ok = out && win_state_commit(&g_state, tmp, file, out, out_len);
+    free(out);
+    win_state_unlock(&g_state, held);
+    return ok;
+}
+
+bool win_mru_forget(BrdMru *m, const char *path)
+{
+    if (!m || !path) return false;
+
+    WCHAR file[MAX_PATH], tmp[MAX_PATH];
+    if (!win_state_paths(&g_state, file, tmp)) return false;
+
+    bool held = false;
+    if (!win_state_lock(&g_state, &held)) {
+        win_log(WIN_LOG_WARN, "mru: lock not acquired, forget skipped");
+        return false;
+    }
+
+    BrdMru disk;
+    brd_mru_init(&disk);
+    char *text = NULL;
+    size_t len = 0;
+    if (win_state_read(file, &text, &len)) {
+        if (!brd_mru_parse(&disk, text, len)) brd_mru_clear(&disk);
+    }
+    free(text);
+    if (disk.count) brd_mru_merge(m, &disk);
+    brd_mru_free(&disk);
+
+    bool removed = brd_mru_remove(m, path);
+    bool ok = false;
+    if (removed) {
+        size_t out_len = 0;
+        char *out = brd_mru_serialize(m, &out_len);
+        ok = out && win_state_commit(&g_state, tmp, file, out, out_len);
+        free(out);
+    }
+    win_state_unlock(&g_state, held);
+    return ok;
 }
 
 static uint64_t now_ft(void)
@@ -325,14 +222,13 @@ void win_mru_brief_path(const WCHAR *path, WCHAR out[MAX_PATH])
 
 static int32_t enc_normalize(int encoding)
 {
-    if (encoding <= BRD_MRU_ENC_AUTO) return BRD_MRU_ENC_AUTO;
-    if (encoding > BRD_ENC_KOI8_R) return BRD_MRU_ENC_AUTO;
+    if (encoding == BRD_ENC_AUTO) return BRD_ENC_AUTO;
+    if (!brd_enc_is_valid(encoding)) return BRD_ENC_AUTO;
     return encoding;
 }
 
-bool win_mru_touch(BrdMru *m, const WCHAR *path, const BrdView *view,
-                   int encoding, uint64_t src_off, uint64_t src_line_off,
-                   bool src_at_eol, uint8_t src_affinity)
+bool win_mru_touch(BrdMru *m, const WCHAR *path, int encoding,
+                   const BrdViewPersist *view)
 {
     if (!m || !path || !path[0]) return false;
 
@@ -343,34 +239,24 @@ bool win_mru_touch(BrdMru *m, const WCHAR *path, const BrdView *view,
     bool convertible = wide_to_utf8(lex, utf8);
 
     if (!win_path_media_store_allowed(lex)) {
-        if (convertible && brd_mru_remove(m, utf8))
-            win_mru_save_exact(m);
+        if (convertible) win_mru_forget(m, utf8);
         return false;
     }
     if (!convertible) return false;
 
     BrdMruEntry e;
     memset(&e, 0, sizeof e);
+    brd_view_persist_init(&e.view);
+    e.view.flags = BRD_VIEW_HAS_CARET;
     e.path     = utf8;
     e.encoding = enc_normalize(encoding);
     e.used_ft  = now_ft();
-    e.src_off  = UINT64_MAX;
-    if (view) {
-        e.caret_row     = view->caret_row;
-        e.caret_col     = view->caret_col;
-        e.src_off       = src_off;
-        e.src_line_off  = src_line_off;
-        e.src_at_eol    = src_at_eol;
-        e.src_affinity  = src_affinity;
-        e.h_scroll      = view->h_scroll;
-        e.v_scroll      = view->v_scroll;
-    }
+    if (view) e.view = *view;
     return brd_mru_touch(m, utf8, &e);
 }
 
-bool win_mru_capture_entry(BrdMru *m, const WCHAR *path, const BrdView *view,
-                           int encoding, uint64_t src_off, uint64_t src_line_off,
-                           bool src_at_eol, uint8_t src_affinity)
+bool win_mru_capture_entry(BrdMru *m, const WCHAR *path, int encoding,
+                           const BrdViewPersist *view)
 {
     if (!m || !path || !path[0]) return false;
 
@@ -382,20 +268,12 @@ bool win_mru_capture_entry(BrdMru *m, const WCHAR *path, const BrdView *view,
 
     BrdMruEntry e;
     memset(&e, 0, sizeof e);
+    brd_view_persist_init(&e.view);
+    e.view.flags = BRD_VIEW_HAS_CARET;
     e.path     = utf8;
     e.encoding = enc_normalize(encoding);
     e.used_ft  = now_ft();
-    e.src_off  = UINT64_MAX;
-    if (view) {
-        e.caret_row     = view->caret_row;
-        e.caret_col     = view->caret_col;
-        e.src_off       = src_off;
-        e.src_line_off  = src_line_off;
-        e.src_at_eol    = src_at_eol;
-        e.src_affinity  = src_affinity;
-        e.h_scroll      = view->h_scroll;
-        e.v_scroll      = view->v_scroll;
-    }
+    if (view) e.view = *view;
     return brd_mru_update_view(m, utf8, &e);
 }
 

@@ -913,6 +913,7 @@ BrdOpSelSnap sel_snap_of(const EditState *st)
     s.caret_row  = v->caret_row;
     s.caret_col  = v->caret_col;
     s.caret_cell = v->caret_cell;
+    s.caret_affinity = v->caret_affinity;
     return s;
 }
 
@@ -943,6 +944,8 @@ void restore_sel_state(EditState *st, const BrdOpSelSnap *s)
         v->caret_row  = s->caret_row;
         v->caret_col  = s->caret_col;
         v->caret_cell = s->caret_cell;
+        v->caret_affinity = s->caret_affinity == BRD_WRAP_AFFINITY_END
+            ? BRD_WRAP_AFFINITY_END : BRD_WRAP_AFFINITY_START;
         return;
     }
 
@@ -954,6 +957,8 @@ void restore_sel_state(EditState *st, const BrdOpSelSnap *s)
     v->sel_row1 = s->sel_r1;  v->sel_col1 = s->sel_c1;
     v->sel_mode      = BRD_SEL_STREAM;
     set_caret(st, s->caret_row, s->caret_col, true);
+    v->caret_affinity = s->caret_affinity == BRD_WRAP_AFFINITY_END
+        ? BRD_WRAP_AFFINITY_END : BRD_WRAP_AFFINITY_START;
 }
 
 /* ── wrap invalidation after an edit ────────────────────────────────── */

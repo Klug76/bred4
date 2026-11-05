@@ -28,23 +28,23 @@ static INT_PTR CALLBACK page_proc(HWND hdlg, UINT msg, WPARAM wp, LPARAM lp)
     return msg == WM_INITDIALOG ? TRUE : FALSE;
 }
 
-static int reload_radio_id(BrdReloadOnActivate mode)
+static int reload_radio_id(WinReloadOnActivate mode)
 {
     switch (mode) {
-    case BRD_RELOAD_TOAST: return IDC_SETTINGS_RELOAD_TOAST;
-    case BRD_RELOAD_ASK:   return IDC_SETTINGS_RELOAD_ASK;
-    case BRD_RELOAD_AUTO:
+    case WIN_RELOAD_TOAST: return IDC_SETTINGS_RELOAD_TOAST;
+    case WIN_RELOAD_ASK:   return IDC_SETTINGS_RELOAD_ASK;
+    case WIN_RELOAD_AUTO:
     default:               return IDC_SETTINGS_RELOAD_AUTO;
     }
 }
 
-static BrdReloadOnActivate reload_from_page(HWND page)
+static WinReloadOnActivate reload_from_page(HWND page)
 {
     if (IsDlgButtonChecked(page, IDC_SETTINGS_RELOAD_ASK) == BST_CHECKED)
-        return BRD_RELOAD_ASK;
+        return WIN_RELOAD_ASK;
     if (IsDlgButtonChecked(page, IDC_SETTINGS_RELOAD_TOAST) == BST_CHECKED)
-        return BRD_RELOAD_TOAST;
-    return BRD_RELOAD_AUTO;
+        return WIN_RELOAD_TOAST;
+    return WIN_RELOAD_AUTO;
 }
 
 static void place_pages(HWND hdlg)

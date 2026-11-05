@@ -279,6 +279,24 @@ void brd_enc_list(const BrdEncoding **list, size_t *count)
     *count = sizeof k_list / sizeof *k_list;
 }
 
+size_t brd_enc_count(void)
+{
+    const BrdEncoding *list;
+    size_t n = 0;
+    brd_enc_list(&list, &n);
+    return n;
+}
+
+bool brd_enc_is_valid(int enc)
+{
+    const BrdEncoding *list;
+    size_t n = 0;
+    brd_enc_list(&list, &n);
+    for (size_t i = 0; i < n; i++)
+        if ((int)list[i] == enc) return true;
+    return false;
+}
+
 size_t brd_file_slice_complete_len(BrdEncoding enc, const uint8_t *raw,
                                    size_t len)
 {

@@ -23,15 +23,19 @@ static BrdMruEntry mk_view(uint64_t used_ft, int32_t row, int32_t col)
     BrdMruEntry v;
     memset(&v, 0, sizeof v);
     v.used_ft   = used_ft;
-    v.encoding  = BRD_MRU_ENC_AUTO;
-    v.caret_row = row;
-    v.caret_col = col;
-    v.src_off = (uint64_t)col * 2;
-    v.src_line_off = (uint64_t)col;
-    v.src_at_eol = (col % 2) != 0;
-    v.src_affinity = (uint8_t)(col % 2);
-    v.h_scroll  = row;
-    v.v_scroll  = col;
+    v.encoding  = BRD_ENC_AUTO;
+    brd_view_persist_init(&v.view);
+    v.view.flags = BRD_VIEW_HAS_CARET | BRD_VIEW_HAS_CELL
+                 | BRD_VIEW_HAS_SOURCE | BRD_VIEW_HAS_SCROLL;
+    v.view.caret_row  = row;
+    v.view.caret_col  = col;
+    v.view.caret_cell = col;
+    v.view.src_off = (uint64_t)col * 2;
+    v.view.src_line_off = (uint64_t)col;
+    v.view.src_at_eol = (col % 2) != 0;
+    v.view.caret_affinity = (uint8_t)(col % 2);
+    v.view.h_scroll  = row;
+    v.view.v_scroll  = col;
     return v;
 }
 
@@ -94,8 +98,8 @@ UTEST(Mru, UpdateViewDoesNotInsert)
     BrdMruEntry nv = mk_view(200, 9, 13);
     ASSERT_TRUE(brd_mru_update_view(&m, "c:\\A.txt", &nv));
     ASSERT_EQ(1u, m.count);
-    ASSERT_EQ(9, m.items[0].caret_row);
-    ASSERT_EQ(13, m.items[0].caret_col);
+    ASSERT_EQ(9, m.items[0].view.caret_row);
+    ASSERT_EQ(13, m.items[0].view.caret_col);
 
     brd_mru_free(&m);
 }
@@ -127,8 +131,8 @@ UTEST(Mru, SerializeParseRoundTrip)
                       "\xD1\x82 100%\tline\nnext\x01.bin";
     BrdMruEntry v = mk_view(0x123456789abcdefull, 3, 5);
     v.encoding = BRD_ENC_CP1251;
-    v.h_scroll = -1;
-    v.v_scroll = 7;
+    v.view.h_scroll = -1;
+    v.view.v_scroll = 7;
     ASSERT_TRUE(brd_mru_touch(&m, odd, &v));
     ASSERT_TRUE(touch(&m, "C:\\plain.txt", 10));
 
@@ -136,7 +140,7 @@ UTEST(Mru, SerializeParseRoundTrip)
     char *text = brd_mru_serialize(&m, &len);
     ASSERT_TRUE(text != NULL);
     ASSERT_EQ(len, strlen(text));
-    ASSERT_STRNEQ("version=5\n[recent]\n", text, 19);
+    ASSERT_STRNEQ("version=1\n[recent]\n", text, 19);
     ASSERT_TRUE(strstr(text, "%25") != NULL);
 
     BrdMru back;
@@ -144,18 +148,19 @@ UTEST(Mru, SerializeParseRoundTrip)
     ASSERT_TRUE(brd_mru_parse(&back, text, len));
     ASSERT_EQ(2u, back.count);
     ASSERT_STREQ("C:\\plain.txt", back.items[0].path);
-    ASSERT_EQ(BRD_MRU_ENC_AUTO, back.items[0].encoding);
+    ASSERT_EQ(BRD_ENC_AUTO, back.items[0].encoding);
     ASSERT_STREQ(odd, back.items[1].path);
     ASSERT_EQ(BRD_ENC_CP1251, back.items[1].encoding);
     ASSERT_EQ(0x123456789abcdefull, back.items[1].used_ft);
-    ASSERT_EQ(3, back.items[1].caret_row);
-    ASSERT_EQ(5, back.items[1].caret_col);
-    ASSERT_EQ(10u, back.items[1].src_off);
-    ASSERT_EQ(5u, back.items[1].src_line_off);
-    ASSERT_TRUE(back.items[1].src_at_eol);
-    ASSERT_EQ(1, back.items[1].src_affinity);
-    ASSERT_EQ(-1, back.items[1].h_scroll);
-    ASSERT_EQ(7, back.items[1].v_scroll);
+    ASSERT_EQ(3, back.items[1].view.caret_row);
+    ASSERT_EQ(5, back.items[1].view.caret_col);
+    ASSERT_EQ(5, back.items[1].view.caret_cell);
+    ASSERT_EQ(10u, back.items[1].view.src_off);
+    ASSERT_EQ(5u, back.items[1].view.src_line_off);
+    ASSERT_TRUE(back.items[1].view.src_at_eol);
+    ASSERT_EQ(1, back.items[1].view.caret_affinity);
+    ASSERT_EQ(-1, back.items[1].view.h_scroll);
+    ASSERT_EQ(7, back.items[1].view.v_scroll);
 
     free(text);
     brd_mru_free(&back);
@@ -170,12 +175,12 @@ UTEST(Mru, ParseTolerance)
     ASSERT_FALSE(brd_mru_parse(&m, "", 0));
     ASSERT_EQ(0u, m.count);
 
-    const char bad_version[] = "version=1\n[recent]\n";
+    const char bad_version[] = "version=0\n[recent]\n";
     ASSERT_FALSE(brd_mru_parse(&m, bad_version,
                                sizeof bad_version - 1));
     ASSERT_EQ(0u, m.count);
 
-    /* v3/v4 are rejected as a whole: the format bump resets the settings */
+    /* old versions are rejected as a whole: the format bump resets the list */
     const char old_v3[] = "version=3\n[recent]\n";
     ASSERT_FALSE(brd_mru_parse(&m, old_v3, sizeof old_v3 - 1));
     ASSERT_EQ(0u, m.count);
@@ -184,34 +189,33 @@ UTEST(Mru, ParseTolerance)
     ASSERT_FALSE(brd_mru_parse(&m, old_v4, sizeof old_v4 - 1));
     ASSERT_EQ(0u, m.count);
 
-    const char empty_v5[] = "version=5\n[recent]\n";
-    ASSERT_TRUE(brd_mru_parse(&m, empty_v5, sizeof empty_v5 - 1));
+    const char empty_v1[] = "version=1\n[recent]\n";
+    ASSERT_TRUE(brd_mru_parse(&m, empty_v1, sizeof empty_v1 - 1));
     ASSERT_EQ(0u, m.count);
-    ASSERT_EQ(0, m.find.find_count);
 
     const char no_header[] = "[recent]\n";
     ASSERT_FALSE(brd_mru_parse(&m, no_header, sizeof no_header - 1));
 
     const char mixed[] =
         "; hand-edited\r\n"
-        "version=5\r\n"
+        "version=1\r\n"
         "[future]\r\n"
-        "0000000000000005\t1\t2\t0000000000000000\t0000000000000000\t0\t0\t4\t5\t-1\tC:\\skipped.txt\r\n"
+        "0000000000000005\t1\t9\t1\t2\t-1\tffffffffffffffff\t0000000000000000\t0\t0\t4\t5\tC:\\skipped.txt\r\n"
         "[recent]\r\n"
-        "000000000000000a\t1\t2\t0000000000000000\t0000000000000000\t0\t0\t4\t5\t-1\tC:\\old.txt\r\n"
+        "000000000000000a\t-1\t9\t1\t2\t-1\tffffffffffffffff\t0000000000000000\t0\t0\t4\t5\tC:\\old.txt\r\n"
         "garbage line\r\n"
-        "0000000000000014\t1\tx\t0000000000000000\t0000000000000000\t0\t0\t4\t5\t3\tC:\\bad.txt\r\n"
-        "000000000000001e\t1\t2\t0000000000000000\t0000000000000000\t0\t0\t4\t5\t3\tC:\\new.txt\r\n"
-        "0000000000000028\t1\t2\t0000000000000000\t0000000000000000\t0\t0\t4\t5\t99\tC:\\badenc.txt\r\n"
-        "0000000000000005\t1\t2\t0000000000000000\t0000000000000000\t0\t0\t4\t5\t-1\tc:\\OLD.TXT\r\n";
+        "0000000000000014\t1\t9\t1\tx\t-1\tffffffffffffffff\t0000000000000000\t0\t0\t4\t5\tC:\\bad.txt\r\n"
+        "000000000000001e\t3\t9\t1\t2\t-1\tffffffffffffffff\t0000000000000000\t0\t0\t4\t5\tC:\\new.txt\r\n"
+        "0000000000000028\t99\t9\t1\t2\t-1\tffffffffffffffff\t0000000000000000\t0\t0\t4\t5\tC:\\badenc.txt\r\n"
+        "0000000000000005\t-1\t9\t1\t2\t-1\tffffffffffffffff\t0000000000000000\t0\t0\t4\t5\tc:\\OLD.TXT\r\n";
     ASSERT_TRUE(brd_mru_parse(&m, mixed, sizeof mixed - 1));
     ASSERT_EQ(3u, m.count);
     ASSERT_STREQ("C:\\badenc.txt", m.items[0].path);
-    ASSERT_EQ(BRD_MRU_ENC_AUTO, m.items[0].encoding);
+    ASSERT_EQ(BRD_ENC_AUTO, m.items[0].encoding);
     ASSERT_STREQ("C:\\new.txt", m.items[1].path);
     ASSERT_EQ(BRD_ENC_CP1251, m.items[1].encoding);
     ASSERT_STREQ("C:\\old.txt", m.items[2].path);
-    ASSERT_EQ(BRD_MRU_ENC_AUTO, m.items[2].encoding);
+    ASSERT_EQ(BRD_ENC_AUTO, m.items[2].encoding);
     ASSERT_EQ(0x28u, m.items[0].used_ft);
 
     brd_mru_free(&m);
@@ -235,7 +239,7 @@ UTEST(Mru, MergeKeepsNewer)
     ASSERT_EQ(3u, a.count);
     ASSERT_STREQ("C:\\c.txt", a.items[0].path);
     ASSERT_STREQ("C:\\b.txt", a.items[1].path);
-    ASSERT_EQ(42, a.items[1].caret_row);
+    ASSERT_EQ(42, a.items[1].view.caret_row);
     ASSERT_EQ(BRD_ENC_CP866, a.items[1].encoding);
     ASSERT_STREQ("C:\\a.txt", a.items[2].path);
 
@@ -278,96 +282,37 @@ UTEST(Mru, NullViewStillOrders)
     ASSERT_EQ(2u, m.count);
     ASSERT_TRUE(m.items[0].used_ft > m.items[1].used_ft);
     ASSERT_STREQ("C:\\b.txt", m.items[0].path);
-    ASSERT_EQ(0, m.items[0].caret_row);
-    ASSERT_EQ(BRD_MRU_ENC_AUTO, m.items[0].encoding);
+    ASSERT_EQ(0, m.items[0].view.caret_row);
+    ASSERT_EQ(BRD_ENC_AUTO, m.items[0].encoding);
 
     brd_mru_free(&m);
 }
 
-/* ── find/replace history (settings format v4) ───────────────────────── */
-
-UTEST(Mru, HistPushDedupesAndCaps)
+UTEST(Mru, AllEncodingsRoundTrip)
 {
-    BrdHistEntry list[BRD_HIST_CAP];
-    int count = 0;
-    memset(list, 0, sizeof list);
+    const BrdEncoding *list = NULL;
+    size_t n = 0;
+    brd_enc_list(&list, &n);
+    ASSERT_TRUE(n > 0);
 
-    brd_hist_push(list, &count, (const uint8_t *)"alpha", 5);
-    brd_hist_push(list, &count, (const uint8_t *)"beta", 4);
-    ASSERT_EQ(2, count);
-    ASSERT_EQ(4, (int)list[0].len);
-    ASSERT_TRUE(memcmp(list[0].text, "beta", 4) == 0);
-
-    /* an existing entry moves to the front without duplication */
-    brd_hist_push(list, &count, (const uint8_t *)"alpha", 5);
-    ASSERT_EQ(2, count);
-    ASSERT_TRUE(memcmp(list[0].text, "alpha", 5) == 0);
-
-    char buf[32];
-    for (int i = 0; i < 30; i++) {
-        int n = snprintf(buf, sizeof buf, "p%02d", i);
-        brd_hist_push(list, &count, (const uint8_t *)buf, (uint32_t)n);
+    for (size_t i = 0; i < n; i++) {
+        BrdMru m;
+        brd_mru_init(&m);
+        BrdMruEntry v = mk_view(1, 2, 3);
+        v.encoding = (int32_t)list[i];
+        ASSERT_TRUE(brd_mru_touch(&m, "C:\\enc.txt", &v));
+        size_t len = 0;
+        char *text = brd_mru_serialize(&m, &len);
+        ASSERT_TRUE(text != NULL);
+        BrdMru back;
+        brd_mru_init(&back);
+        ASSERT_TRUE(brd_mru_parse(&back, text, len));
+        ASSERT_EQ(1u, back.count);
+        ASSERT_EQ((int)list[i], (int)back.items[0].encoding);
+        free(text);
+        brd_mru_free(&back);
+        brd_mru_free(&m);
     }
-    ASSERT_EQ(BRD_HIST_CAP, count);
-    ASSERT_TRUE(memcmp(list[0].text, "p29", 3) == 0);
-
-    /* texts beyond the storage cap are not remembered */
-    const uint8_t *first = list[0].text;
-    uint16_t first_len = list[0].len;
-    static uint8_t big[BRD_HIST_TEXT_MAX + 1];
-    memset(big, 'x', sizeof big);
-    brd_hist_push(list, &count, big, (uint32_t)sizeof big);
-    ASSERT_EQ(BRD_HIST_CAP, count);
-    ASSERT_EQ(first_len, list[0].len);
-    ASSERT_TRUE(memcmp(list[0].text, first, first_len) == 0);
-}
-
-UTEST(Mru, FindPrefsRoundTrip)
-{
-    BrdMru m;
-    brd_mru_init(&m);
-    BrdMruEntry v = mk_view(1, 0, 0);
-    ASSERT_TRUE(brd_mru_touch(&m, "C:\\a.txt", &v));
-
-    m.find.flags = 0x07u;   /* case + whole word + wrap */
-    static const uint8_t p1[] = {
-        0xC3, 0x9C, 'n', 0xC3, 0xAF, ' ', '%', '2', '5', ' ',
-        0xD0, 0xBF, 0xD1, 0x80, 0xD0, 0xB8,
-    };
-    brd_hist_push(m.find.find, &m.find.find_count, p1,
-                  (uint32_t)sizeof p1);
-    brd_hist_push(m.find.find, &m.find.find_count,
-                  (const uint8_t *)"plain", 5);
-    ASSERT_EQ(2, m.find.find_count);
-    brd_hist_push(m.find.replace, &m.find.replace_count,
-                  (const uint8_t *)"rep\tace", 7);
-
-    size_t len = 0;
-    char *text = brd_mru_serialize(&m, &len);
-    ASSERT_TRUE(text != NULL);
-    ASSERT_TRUE(strstr(text, "version=5") != NULL);
-    ASSERT_TRUE(strstr(text, "[find]") != NULL);
-    ASSERT_TRUE(strstr(text, "[replace]") != NULL);
-
-    BrdMru r;
-    brd_mru_init(&r);
-    ASSERT_TRUE(brd_mru_parse(&r, text, len));
-    free(text);
-
-    ASSERT_EQ(1u, r.count);
-    ASSERT_EQ(0x07u, r.find.flags);
-    ASSERT_EQ(2, r.find.find_count);
-    /* most recent first: "plain" was pushed after p1 */
-    ASSERT_EQ(5, (int)r.find.find[0].len);
-    ASSERT_TRUE(memcmp(r.find.find[0].text, "plain", 5) == 0);
-    ASSERT_EQ((int)sizeof p1, (int)r.find.find[1].len);
-    ASSERT_TRUE(memcmp(r.find.find[1].text, p1, sizeof p1) == 0);
-    ASSERT_EQ(1, r.find.replace_count);
-    ASSERT_EQ(7, (int)r.find.replace[0].len);
-    ASSERT_TRUE(memcmp(r.find.replace[0].text, "rep\tace", 7) == 0);
-
-    brd_mru_free(&r);
-    brd_mru_free(&m);
 }
 
 UTEST(Mru, Version2Rejected)
@@ -379,149 +324,7 @@ UTEST(Mru, Version2Rejected)
         "0000000000000001\t0\t0\t0\t0\t0\t-1\tC:\\a.txt\n";
     ASSERT_FALSE(brd_mru_parse(&m, doc, sizeof doc - 1));
     ASSERT_EQ(0u, m.count);
-    ASSERT_EQ(0, m.find.find_count);
     brd_mru_free(&m);
-}
-
-UTEST(Mru, MergeFillsFindPrefsOnlyWhenMemoryNeverTouched)
-{
-    BrdMru mem, disk, other;
-    brd_mru_init(&mem);
-    brd_mru_init(&disk);
-    brd_mru_init(&other);
-
-    disk.find.flags = 2;
-    brd_hist_push(disk.find.find, &disk.find.find_count,
-                  (const uint8_t *)"disk", 4);
-    brd_mru_merge(&mem, &disk);
-    ASSERT_EQ(2u, mem.find.flags);
-    ASSERT_EQ(1, mem.find.find_count);
-
-    /* a writer that owns find prefs keeps them */
-    other.find.flags = 5;
-    brd_mru_merge(&mem, &other);
-    ASSERT_EQ(2u, mem.find.flags);
-    ASSERT_EQ(1, mem.find.find_count);
-
-    brd_mru_free(&other);
-    brd_mru_free(&disk);
-    brd_mru_free(&mem);
-}
-
-UTEST(Mru, SettingsRoundTrip)
-{
-    BrdMru m;
-    brd_mru_init(&m);
-    ASSERT_EQ(BRD_RELOAD_AUTO, m.settings.reload_on_activate);
-    ASSERT_TRUE(m.settings.show_line_numbers);
-    m.settings.reload_on_activate = BRD_RELOAD_TOAST;
-    m.settings.show_line_numbers = false;
-    m.settings_dirty = true;
-
-    size_t len = 0;
-    char *text = brd_mru_serialize(&m, &len);
-    ASSERT_TRUE(text != NULL);
-    ASSERT_TRUE(strstr(text, "[settings]") != NULL);
-    ASSERT_TRUE(strstr(text, "reload_on_activate=0") != NULL);
-    ASSERT_TRUE(strstr(text, "show_line_numbers=0") != NULL);
-
-    BrdMru r;
-    brd_mru_init(&r);
-    ASSERT_TRUE(brd_mru_parse(&r, text, len));
-    free(text);
-    ASSERT_EQ(BRD_RELOAD_TOAST, r.settings.reload_on_activate);
-    ASSERT_FALSE(r.settings.show_line_numbers);
-    ASSERT_FALSE(r.settings_dirty);
-    brd_mru_free(&r);
-
-    m.settings.reload_on_activate = BRD_RELOAD_ASK;
-    text = brd_mru_serialize(&m, &len);
-    ASSERT_TRUE(text != NULL);
-    ASSERT_TRUE(strstr(text, "reload_on_activate=1") != NULL);
-    ASSERT_TRUE(strstr(text, "show_line_numbers=0") != NULL);
-    brd_mru_init(&r);
-    ASSERT_TRUE(brd_mru_parse(&r, text, len));
-    free(text);
-    ASSERT_EQ(BRD_RELOAD_ASK, r.settings.reload_on_activate);
-    ASSERT_FALSE(r.settings.show_line_numbers);
-    brd_mru_free(&r);
-
-    brd_mru_free(&m);
-}
-
-UTEST(Mru, SettingsDefaultsAndTolerance)
-{
-    BrdMru m;
-    brd_mru_init(&m);
-    ASSERT_EQ(BRD_RELOAD_AUTO, m.settings.reload_on_activate);
-    ASSERT_TRUE(m.settings.show_line_numbers);
-
-    static const char no_section[] = "version=5\n[recent]\n";
-    ASSERT_TRUE(brd_mru_parse(&m, no_section, sizeof no_section - 1));
-    ASSERT_EQ(BRD_RELOAD_AUTO, m.settings.reload_on_activate);
-    ASSERT_TRUE(m.settings.show_line_numbers);
-
-    /* the old key is not read any more */
-    static const char legacy[] =
-        "version=5\n[settings]\nprompt_reload=0\n";
-    ASSERT_TRUE(brd_mru_parse(&m, legacy, sizeof legacy - 1));
-    ASSERT_EQ(BRD_RELOAD_AUTO, m.settings.reload_on_activate);
-    ASSERT_TRUE(m.settings.show_line_numbers);
-
-    static const char bad[] =
-        "version=5\n[settings]\nreload_on_activate=3\n";
-    ASSERT_TRUE(brd_mru_parse(&m, bad, sizeof bad - 1));
-    ASSERT_EQ(BRD_RELOAD_AUTO, m.settings.reload_on_activate);
-    ASSERT_TRUE(m.settings.show_line_numbers);
-
-    static const char toast[] =
-        "version=5\n[settings]\nreload_on_activate=0\n";
-    ASSERT_TRUE(brd_mru_parse(&m, toast, sizeof toast - 1));
-    ASSERT_EQ(BRD_RELOAD_TOAST, m.settings.reload_on_activate);
-
-    static const char ask[] =
-        "version=5\n[settings]\nreload_on_activate=1\n";
-    ASSERT_TRUE(brd_mru_parse(&m, ask, sizeof ask - 1));
-    ASSERT_EQ(BRD_RELOAD_ASK, m.settings.reload_on_activate);
-    ASSERT_TRUE(m.settings.show_line_numbers);
-
-    static const char no_numbers[] =
-        "version=5\n[settings]\nshow_line_numbers=0\n";
-    ASSERT_TRUE(brd_mru_parse(&m, no_numbers, sizeof no_numbers - 1));
-    ASSERT_FALSE(m.settings.show_line_numbers);
-
-    static const char bad_numbers[] =
-        "version=5\n[settings]\nshow_line_numbers=2\n";
-    ASSERT_TRUE(brd_mru_parse(&m, bad_numbers, sizeof bad_numbers - 1));
-    ASSERT_TRUE(m.settings.show_line_numbers);
-
-    brd_mru_free(&m);
-}
-
-UTEST(Mru, MergeSettingsOnlyWhenNotDirty)
-{
-    BrdMru mem, disk;
-    brd_mru_init(&mem);
-    brd_mru_init(&disk);
-    disk.settings.reload_on_activate = BRD_RELOAD_TOAST;
-    disk.settings.show_line_numbers = false;
-
-    brd_mru_merge(&mem, &disk);
-    ASSERT_EQ(BRD_RELOAD_TOAST, mem.settings.reload_on_activate);
-    ASSERT_FALSE(mem.settings.show_line_numbers);
-
-    BrdMru own;
-    brd_mru_init(&own);
-    own.settings.reload_on_activate = BRD_RELOAD_ASK;
-    own.settings.show_line_numbers = true;
-    own.settings_dirty = true;
-    brd_mru_merge(&own, &disk);
-    ASSERT_EQ(BRD_RELOAD_ASK, own.settings.reload_on_activate);
-    ASSERT_TRUE(own.settings.show_line_numbers);
-
-    brd_mru_free(&own);
-    brd_mru_free(&disk);
-    brd_mru_free(&mem);
 }
 
 UTEST_STATE();

@@ -1,4 +1,5 @@
 #include "win_dlg_save.h"
+#include "win_enc_ui.h"
 #include "dlg_ids.h"
 #include "win_dlg_open.h"
 #include "win_log.h"
@@ -78,7 +79,7 @@ static UINT_PTR CALLBACK save_hook(HWND hdlg, UINT msg, WPARAM wp, LPARAM lp)
             brd_enc_list(&list, &n);
             for (size_t i = 0; i < n; i++) {
                 WCHAR nm[24];
-                win_dlg_enc_name_w(list[i], nm, ARRAYSIZE(nm));
+                win_enc_name_w(list[i], nm, ARRAYSIZE(nm));
                 SendMessageW(combo, CB_ADDSTRING, 0, (LPARAM)nm);
             }
             HWND eol = GetDlgItem(hdlg, IDC_S_EOL_COMBO);

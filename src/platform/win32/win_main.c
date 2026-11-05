@@ -1,5 +1,7 @@
 #include "win_main_internal.h"
 #include "win_dlg_settings.h"
+#include "win_prefs.h"
+#include "win_find_store.h"
 #include "res_ids.h"
 
 /* Application-wide state; declared in win_main_internal.h. */
@@ -13,10 +15,6 @@ HINSTANCE  g_inst;
 FloPool   *g_pool;
 WinSession g_session;
 HACCEL     g_accel;
-WinOptions g_opt = {
-    .reload_on_activate = BRD_RELOAD_AUTO,
-    .show_line_numbers = true,
-};
 int        g_dlg_depth;
 
 BrdMru     g_mru;
@@ -32,7 +30,7 @@ size_t     g_mru_cmd_count;
  * session end; the pending view/placement belong to a just-restored
  * document and are applied once the final geometry exists. */
 WCHAR      g_recovery_file[MAX_PATH];
-BrdView    g_pending_view;
+BrdViewPersist g_pending_view;
 bool       g_has_pending_view;
 WINDOWPLACEMENT g_pending_placement;
 bool       g_has_pending_placement;
@@ -244,7 +242,7 @@ static bool doc_load_enc_err(const WCHAR *path, int enc, DWORD *out_err)
     LARGE_INTEGER t0, t1;
     QueryPerformanceCounter(&t0);
 
-    bool enc_auto = enc == BRD_DET_AUTO;
+    bool enc_auto = enc == BRD_ENC_AUTO;
 
     uint8_t *buf = NULL;
     size_t len = 0;
@@ -255,7 +253,7 @@ static bool doc_load_enc_err(const WCHAR *path, int enc, DWORD *out_err)
         return false;
     }
 
-    if (enc == BRD_DET_AUTO) {
+    if (enc == BRD_ENC_AUTO) {
         size_t slice = len < BRD_DETECT_SLICE ? len : BRD_DETECT_SLICE;
         enc = (int)brd_detect_no_bom(buf, slice, win_dlg_ext_hint(path));
     }
@@ -315,7 +313,7 @@ static bool doc_load_enc_err(const WCHAR *path, int enc, DWORD *out_err)
     recovery_forget();
     win_session_install_file(&g_session, file, doc, path, file->encoding,
                              file->bom_len != 0,
-                             enc_auto ? BRD_MRU_ENC_AUTO : enc, &load_stat);
+                             enc_auto ? BRD_ENC_AUTO : enc, &load_stat);
     win_pool_replace(load_pool);
     flo_squeeze(g_pool);   /* compact the adopted document's own pool */
     panes_set_doc(g_session.doc);
@@ -468,7 +466,7 @@ static void doc_dirty_recheck(void)
 static void open_flow(void)
 {
     WCHAR path[MAX_PATH] = L"";
-    int enc = BRD_DET_AUTO;
+    int enc = BRD_ENC_AUTO;
     WCHAR dir[MAX_PATH];
     dir_name_only(g_session.meta.path, dir);
     if (!win_dlg_open_file(g_main, g_pool, path, &enc,
@@ -512,22 +510,9 @@ static void current_type_label(WCHAR *out, size_t cap)
     CharLowerBuffW(out, (DWORD)wcslen(out));
 }
 
-static void settings_store(void)
-{
-    mru_ensure_loaded();
-    g_mru.settings.reload_on_activate = g_opt.reload_on_activate;
-    g_mru.settings.show_line_numbers = g_opt.show_line_numbers;
-    g_mru.settings_dirty = true;
-    if (!win_mru_save(&g_mru))
-        win_log(WIN_LOG_WARN, "settings: save failed");
-}
-
 static void settings_flow(void)
 {
-    WinSettings s = {
-        .reload_on_activate = g_opt.reload_on_activate,
-        .show_line_numbers = g_opt.show_line_numbers,
-    };
+    WinSettings s = *win_prefs_get();
     WCHAR type[40];
     current_type_label(type, ARRAYSIZE(type));
 
@@ -536,20 +521,21 @@ static void settings_flow(void)
     g_dlg_depth--;
     if (rc != IDOK) return;
 
-    bool reload_changed = s.reload_on_activate != g_opt.reload_on_activate;
-    bool nums_changed = s.show_line_numbers != g_opt.show_line_numbers;
-    if (!reload_changed && !nums_changed) return;
+    const WinSettings *old = win_prefs_get();
+    if (s.reload_on_activate == old->reload_on_activate
+        && s.show_line_numbers == old->show_line_numbers)
+        return;
 
-    g_opt.reload_on_activate = s.reload_on_activate;
-    g_opt.show_line_numbers = s.show_line_numbers;
+    bool nums_changed = s.show_line_numbers != old->show_line_numbers;
+    if (!win_prefs_set(&s))
+        win_log(WIN_LOG_WARN, "settings: save failed");
     if (nums_changed) {
         for (int i = 0; i < 2; i++)
             if (g_panes[i])
                 win_edit_set_line_numbers(g_panes[i],
-                                          g_opt.show_line_numbers);
+                                          win_prefs_get()->show_line_numbers);
         view_menu_update_state();
     }
-    settings_store();
 }
 
 static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
@@ -593,8 +579,7 @@ static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
             break;
         case IDM_FILE_MRU_CLEAR:
             mru_ensure_loaded();
-            brd_mru_clear(&g_mru);
-            win_mru_save_exact(&g_mru);
+            win_mru_clear(&g_mru);
             break;
         case IDM_FILE_MRU_EMPTY:
             break;
@@ -602,13 +587,9 @@ static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
             win_log(WIN_LOG_INFO, "exit: by menu");
             app_close_request();
             break;
-        case IDM_RELOAD_AUTO:    reload_as_flow(BRD_DET_AUTO);       break;
-        case IDM_RELOAD_UTF8:    reload_as_flow((int)BRD_ENC_UTF8);    break;
-        case IDM_RELOAD_UTF16_LE: reload_as_flow((int)BRD_ENC_UTF16_LE); break;
-        case IDM_RELOAD_UTF16_BE: reload_as_flow((int)BRD_ENC_UTF16_BE); break;
-        case IDM_RELOAD_CP1251: reload_as_flow((int)BRD_ENC_CP1251);  break;
-        case IDM_RELOAD_CP866:  reload_as_flow((int)BRD_ENC_CP866);   break;
-        case IDM_RELOAD_KOI8R:  reload_as_flow((int)BRD_ENC_KOI8_R);  break;
+        case IDM_RELOAD_AUTO:
+            reload_as_flow(BRD_ENC_AUTO);
+            break;
         case IDM_EDIT_UNDO:       active_pane_command(BRED4CMD_UNDO);       break;
         case IDM_EDIT_REDO:       active_pane_command(BRED4CMD_REDO);       break;
         case IDM_EDIT_CUT:        active_pane_command(BRED4CMD_CUT);        break;
@@ -667,6 +648,13 @@ static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
             about_flow();
             break;
         default:
+            if (id >= IDM_RELOAD_ENC_FIRST && id <= IDM_RELOAD_ENC_LAST) {
+                const BrdEncoding *list = NULL;
+                size_t n = 0;
+                brd_enc_list(&list, &n);
+                size_t k = (size_t)(id - IDM_RELOAD_ENC_FIRST);
+                if (k < n) reload_as_flow((int)list[k]);
+            }
             break;
         }
         if (g_toolbar && IsWindow(g_toolbar))
@@ -702,7 +690,7 @@ static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         if (DragQueryFileW((HDROP)wp, 0, path, MAX_PATH)
             && prompt_save_changes()) {
             mru_capture_view();
-            if (doc_open_with_recovery(path, BRD_DET_AUTO, NULL, NULL))
+            if (doc_open_with_recovery(path, BRD_ENC_AUTO, NULL, NULL))
                 mru_touch_current();
         }
         DragFinish((HDROP)wp);
@@ -815,9 +803,11 @@ static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         bool on = wp != 0;
         for (int i = 0; i < 2; i++)
             if (g_panes[i]) win_edit_set_line_numbers(g_panes[i], on);
-        g_opt.show_line_numbers = on;
+        WinSettings s = *win_prefs_get();
+        s.show_line_numbers = on;
+        if (!win_prefs_set(&s))
+            win_log(WIN_LOG_WARN, "settings: save failed");
         view_menu_update_state();
-        settings_store();
         return 0;
     }
 
@@ -984,6 +974,7 @@ static void app_shutdown(void)
     }
 
     win_toolbar_destroy();
+    win_prefs_flush();
     brd_mru_free(&g_mru);
     if (g_pool) {
         flo_pool_destroy(g_pool);
@@ -999,8 +990,14 @@ static HWND main_pane_source(int index)
 
 static UINT main_dpi_source(void) { return g_dpi; }
 static HINSTANCE main_instance_source(void) { return g_inst; }
-static BrdMru *main_mru_source(void) { return &g_mru; }
-static void main_mru_ensure_source(void) { mru_ensure_loaded(); }
+static bool find_prefs_load(BrdFindPrefs *out)
+{
+    return win_find_store_load(out);
+}
+static bool find_prefs_save(const BrdFindPrefs *in)
+{
+    return win_find_store_save(in);
+}
 
 int APIENTRY wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
 {
@@ -1009,17 +1006,13 @@ int APIENTRY wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
 
     win_log_init();
     win_session_init(&g_session);
-    mru_ensure_loaded();
-    g_opt.reload_on_activate =
-        g_mru.settings.reload_on_activate;
-    g_opt.show_line_numbers =
-        g_mru.settings.show_line_numbers;
+    win_prefs_load();
     win_find_set_services(&(WinFindServices){
         .pane               = main_pane_source,
         .dpi                = main_dpi_source,
         .instance           = main_instance_source,
-        .mru                = main_mru_source,
-        .mru_ensure_loaded  = main_mru_ensure_source,
+        .prefs_load         = find_prefs_load,
+        .prefs_save         = find_prefs_save,
         .dialog_buttons     = dlg_buttons,
     });
     brd_oom_set_hook(app_oom_report);
@@ -1090,7 +1083,7 @@ int APIENTRY wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
     for (int i = 0; i < 2; i++)
         if (g_panes[i])
             win_edit_set_line_numbers(g_panes[i],
-                                      g_opt.show_line_numbers);
+                                      win_prefs_get()->show_line_numbers);
     if (g_panes[1])
         ShowWindow(g_panes[1], g_split_on ? SW_SHOWNOACTIVATE : SW_HIDE);
     if (!win_find_init(g_main, inst))
@@ -1155,10 +1148,10 @@ int APIENTRY wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
                     primary_restored = true;
                 } else {
                     recovery_quarantine_claim(claim, status);
-                    doc_load_enc(cli_path, BRD_DET_AUTO);
+                    doc_load_enc(cli_path, BRD_ENC_AUTO);
                 }
             } else {
-                doc_load_enc(cli_path, BRD_DET_AUTO);
+                doc_load_enc(cli_path, BRD_ENC_AUTO);
             }
         } else {
             /* the newest recovery becomes the primary window; a broken

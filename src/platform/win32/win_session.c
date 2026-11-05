@@ -46,7 +46,7 @@ static void meta_set_load_path(WinDocMeta *m, const WCHAR *path)
 void win_session_init(WinSession *s)
 {
     memset(s, 0, sizeof(*s));
-    s->meta.mru_encoding = BRD_MRU_ENC_AUTO;
+    s->meta.mru_encoding = BRD_ENC_AUTO;
 }
 
 void win_session_destroy(WinSession *s)
@@ -62,7 +62,7 @@ void win_session_install_new(WinSession *s, BrdDoc *doc)
     s->file = NULL;
     s->doc = doc;
     memset(&s->meta, 0, sizeof(s->meta));
-    s->meta.mru_encoding = BRD_MRU_ENC_AUTO;
+    s->meta.mru_encoding = BRD_ENC_AUTO;
     s->meta.encoding = BRD_ENC_UTF8;
     s->meta.eol_policy = BRD_EOL_NONE;
     if (doc) doc->paste_eol = BRD_EOL_CRLF;
@@ -167,7 +167,7 @@ bool win_session_disk_matches(const WinSession *s, const WinFileStat *cur)
 
 WinActivateAction win_session_activate_action(const WinSession *s,
                                               const WinFileStat *cur,
-                                              BrdReloadOnActivate mode,
+                                              WinReloadOnActivate mode,
                                               bool modal_open)
 {
     if (!s || !cur || !s->meta.path[0] || s->meta.notified_changed
@@ -178,11 +178,11 @@ WinActivateAction win_session_activate_action(const WinSession *s,
 
     bool clean = !win_session_dirty(s);
     switch (mode) {
-    case BRD_RELOAD_TOAST:
+    case WIN_RELOAD_TOAST:
         return WIN_ACT_TOAST;
-    case BRD_RELOAD_AUTO:
+    case WIN_RELOAD_AUTO:
         return clean ? WIN_ACT_AUTO_RELOAD : WIN_ACT_ASK_DIRTY;
-    case BRD_RELOAD_ASK:
+    case WIN_RELOAD_ASK:
     default:
         return clean ? WIN_ACT_ASK_CLEAN : WIN_ACT_ASK_DIRTY;
     }

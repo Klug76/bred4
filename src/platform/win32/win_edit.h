@@ -2,6 +2,7 @@
 #include <windows.h>
 #include <stdbool.h>
 #include "core/brd_view.h"
+#include "core/brd_view_persist.h"
 #include "core/brd_search.h"
 #include "core/brd_save.h"
 
@@ -166,17 +167,11 @@ void win_edit_restore_view(HWND edit, const BrdView *snapshot);
 void win_edit_restore_view_at_cell(HWND edit, const BrdView *snapshot,
                                    int32_t caret_cell);
 
-/* Raw-file anchor for Reload As/MRU: absolute offsets in the file bytes
- * plus the EOL/affinity bits a cell cannot carry. source is false when
- * the offsets are unavailable; cell is then the fallback. */
+/* Raw-file anchor for Reload As/MRU: the shared persisted view plus the
+ * sticky bit. Restore prefers source, then cell, then byte column. */
 typedef struct {
-    size_t   src_off;
-    size_t   line_off;
-    bool     at_eol;
-    uint8_t  affinity;
-    bool     source;
-    bool     sticky;   /* the previous reload's desired anchor was reused */
-    int32_t  cell;
+    BrdViewPersist view;
+    bool           sticky;   /* the previous reload's desired anchor was reused */
 } WinEditReloadAnchor;
 
 /* Snapshot the pane's caret as a raw-file anchor. With disk_opts the
@@ -194,6 +189,12 @@ void win_edit_restore_reload_anchor(HWND edit, const BrdView *snapshot,
 void win_edit_restore_view_at_source(HWND edit, const BrdView *snapshot,
                                      size_t src_off, size_t line_off,
                                      bool at_eol, uint8_t affinity);
+
+/* Persisted view projection: capture adds the raw-file anchor when the
+ * save target is known; restore prefers source, then cell, then byte col. */
+bool win_edit_capture_persist(HWND edit, const BrdSaveOpts *disk_opts,
+                              BrdViewPersist *out);
+void win_edit_restore_view_persist(HWND edit, const BrdViewPersist *view);
 
 /* Drop the sticky anchor (document switch or a changed save target). */
 void win_edit_reload_anchor_clear(HWND edit);
@@ -269,6 +270,13 @@ void win_edit_debug_click(HWND edit, int x, int y, bool shift, bool alt);
 void win_edit_debug_wheel(HWND edit, UINT mods, int delta);
 void win_edit_debug_resize(HWND edit, int w, int h);
 void win_edit_debug_timer(HWND edit, UINT id);
+
+/* Headless focus and keyboard state: no OS focus, no GetKeyState. */
+void win_edit_debug_focus(HWND edit, bool focused);
+void win_edit_debug_modifiers(HWND edit, bool ctrl, bool alt, bool shift);
+
+/* Advance the virtual clock used by headless autoscroll timers. */
+void win_edit_debug_advance_ms(HWND edit, int ms);
 
 /* Current sticky vertical goal cell. */
 int32_t win_edit_debug_goal(HWND edit);

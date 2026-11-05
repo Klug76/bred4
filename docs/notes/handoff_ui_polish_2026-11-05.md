@@ -97,6 +97,10 @@
 
 ## Формат settings.ini
 
+> Обновлено 2026-11-05: один `settings.ini` v5 разрезан на три файла
+> (`settings.ini`, `find.ini`, `mru.ini`, у каждого `version=1`). Актуальная
+> раскладка — ARCHITECTURE D5; раздел ниже оставлен как история раунда.
+
 Файл: `%LOCALAPPDATA%\Bred4\settings.ini`, UTF-8, `version=5`; секции
 `[recent]`, `[find]`, `[replace]`, `[settings]`.
 
@@ -115,6 +119,9 @@ show_line_numbers=1    ; 0/1; отсутствие = 1
 
 ## Проверка
 
+> Цифры ниже — на момент раунда. Актуальный гейт 2026-11-05 после split:
+> Debug 39/39 + 3/3 perf, Release 39/39 + 3/3, `/WX` чисто.
+
 - `MSYS_NO_PATHCONV=1 cmd /c build.bat Debug` — чисто (`/WX`).
 - Debug ctest (VS CMake):
   `".../CMake/bin/ctest.exe" --test-dir build --output-on-failure` — **36/36**.
@@ -130,10 +137,8 @@ show_line_numbers=1    ; 0/1; отсутствие = 1
 
 ## Backlog / известные ограничения
 
-- **Rename модели настроек**: `BrdMru` фактически хранит `[recent]`/`[find]`/
-  `[replace]`/`[settings]`. Отдельным раундом переименовать агрегат в `BrdPrefs`
-  (`brd_mru.*` → `brd_prefs.*`, `win_mru.*` → `win_prefs.*`); формат не меняется.
-  Это осознанно отложено после gutter.
+- ~~Rename модели настроек~~ — сделано 2026-11-05 иначе: агрегат разрезан на
+  `mru.ini`/`find.ini`/`settings.ini`; `BrdMru` снова означает только recent-list.
 - Virtual space (T13) не реализован; в Settings только disabled-заглушка.
 - Настройки per-type (Defaults/Current type) пока структурные: живых per-type
   опций нет.

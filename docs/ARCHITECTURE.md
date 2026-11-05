@@ -29,7 +29,9 @@ bred4/
     core/                 # C17, без windows.h: flo_pool, brd_file, brd_doc
                           # (+ brd_doc_series/brd_doc_undo, brd_doc_internal.h,
                           # brd_series.h), brd_gap, brd_history, brd_mru
-                          # (список последних файлов, история поиска/замены),
+                          # (список последних файлов), brd_find_prefs
+                          # (история поиска/замены), brd_view_persist (общий
+                          # persisted-view), brd_ini (строчный формат stores),
                           # brd_search (Two-Way memmem, Unicode fold,
                           # перечисление совпадений), brd_fold_table (генерируемая
                           # CaseFolding C+S), text grid/layout
@@ -40,8 +42,11 @@ bred4/
                           # + win_edit_clipboard/win_edit_move + win_edit_internal.h
                           # (панель), win_find (виджет поиска/замены),
                           # win_dlg_settings (Settings: список разделов +
-                          # страницы), win_file_io,
-                          # win_mru (settings.ini), win_vmem (VirtualAlloc),
+                          # страницы), win_file_io, win_state_file (app-state:
+                          # пути, lock, atomic write), win_prefs (settings.ini),
+                          # win_find_store (find.ini), win_mru (mru.ini),
+                          # win_enc_ui (имена/индексы кодировок), win_vmem
+                          # (VirtualAlloc),
                           # render/ (vtable + win_edit_renderer_types.h +
                           # d2d-реализация + glyph-policy),
                           # d2d_com/ (win_d2d_wrap.cpp — единственный C++ файл),
@@ -63,9 +68,15 @@ bred4/
 2. **Файл явного действия пользователя** (Open, MRU, DnD, CLI, Save As) — только этот
    путь и только в рамках действия.
 3. **Служебные файлы приложения** — `%LOCALAPPDATA%\Bred4\settings.ini`,
-   `Recovery\*`, лог рядом с exe. Это не пользовательские документы; I/O по ним
-   минимизируется (MRU читается лениво, cleanup — только в primary-процессе), но не
-   запрещается.
+   `find.ini`, `mru.ini`, `Recovery\*`, лог рядом с exe. Это не пользовательские
+   документы; I/O по ним минимизируется (MRU читается лениво, cleanup — только в
+   primary-процессе), но не запрещается. У каждого файла один владелец и свой
+   именованный mutex: `settings.ini` — `win_prefs` (`Local\Bred4Prefs`), `find.ini`
+   — `win_find_store` (`Local\Bred4Find`), `mru.ini` — `win_mru` (`Local\Bred4Mru`).
+   Общий низкий уровень (пути, чтение с лимитом, atomic replace, чистка tmp) —
+   `win_state_file`; он единственный новый модуль в allow-list `fs_policy`. Файлы
+   независимы: межфайловых инвариантов нет, поэтому набор не обязан быть атомарным,
+   атомарен каждый файл по отдельности.
 4. **Shell-диалоги Open/Save** — обход каталога выполняет comdlg32; превью выделенного
    файла считается осознанным кликом пользователя.
 
@@ -334,18 +345,29 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
 ## 11. Тесты
 
 - Ядро (core) — utest.h, нативный запуск (VMemOps/posix-подобный бэкенд прототипа); бенчи отдельным бинарником (ubench.h).
-- ctest — 37 записей (2026-11-05): 34 блокирующих (21 core-бинарник, включая
-  `test_brd_doc`/`test_brd_doc_stress`; 11 Win32-целей — glyphs/render/edit/matrix/
-  monkey/monkey_split/recovery/MRU/find/file_io/session — и статические
-  `core_pure`/`fs_policy`) и 3 perf-записи (`test_render_win32_perf`,
-  `test_render_win32_perf_big`, `test_edit_win32_perf`).
-- Метки: `fast` (33 записи), `slow` (только `test_brd_doc_stress`: мега-строки и
+- ctest — 43 записи (2026-11-05): 40 блокирующих (24 core-бинарника, включая
+  `test_brd_doc`/`test_brd_doc_stress`; 13 Win32-целей — glyphs/render/edit/matrix/
+  monkey/monkey_split/recovery/MRU/prefs/find_store/find/file_io/session — и
+  статические `core_pure`/`fs_policy`/`test_hermetic`) и 3 perf-записи
+  (`test_render_win32_perf`, `test_render_win32_perf_big`,
+  `test_edit_win32_perf`).
+- Метки: `fast` (39 записей), `slow` (только `test_brd_doc_stress`: мега-строки и
   paste storm, ~35 с Debug / ~60 с ASan), `core`, `win32`, `policy`, `perf`.
   Быстрый цикл — `test.bat fast` (~15 с Debug); `test.bat core|win32` — быстрые
   кейсы модуля, `test.bat slow|full` и конфигурация вторым аргументом
   (`Release`, `Asan`). `build.bat` собирает всё,
   но запускает только тривиальный `test_core`; `gate.bat` прогоняет блокирующий
-  набор (`ctest -LE perf`) в Debug и Release, затем non-blocking perf-прогон.
+  набор (`ctest -LE perf`) в Debug, затем non-blocking perf-прогон. Release в
+  обычный гейт не входит: только по явному указанию пользователя (`gate.bat
+  release`).
+- Герметичность: `test_hermetic` запрещает в `tests/*.c` прямые `SetFocus`/
+  `GetFocus`/`GetKeyState`/`GetMessageTime`/`GetDoubleClickTime`/
+  `SystemParametersInfo`/`SetKeyboardState`/`GetSystemMetrics`/`MessageBox`/
+  `TaskDialog`. Фокус и модификаторы задаются швами `win_edit_debug_focus/
+  modifiers`, виджет поиска — `win_find_set_headless`; в headless-режиме клики
+  не меняют фокус, колесо берёт фиксированные 3 строки, двойной клик — фиксированное
+  время, автоскролл идёт по виртуальным часам (`win_edit_debug_advance_ms`),
+  без `Sleep`.
 - Monkey: op-поток идёт через командные швы (`win_edit_debug_char/click/wheel/
   resize/timer`, `win_edit_debug_hotkey`), а не через WM_CHAR/WM_KEYDOWN/MoveWindow;
   модификаторы явные (без `GetKeyState`), HWND панели остаётся скрытым. Parity-кейс
@@ -384,24 +406,33 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
   видимое окно, конверсия в рендере (M2; simdutf — вопрос D3, вендорить исходники).
 - **D3. simdutf: исходники или dll** (вопрос меморандума). По умолчанию — вендорить исходники; dll не нужен.
 - **D4. Перетаскиваемый разделитель split** — в v1 фиксированный 50/50 (как в прототипе) или сразу draggable. Решить в M4 (прототип оставил TODO).
-- **D5. Хранилище настроек и MRU.** РЕШЕНО (M5.5; текущий формат — v5): файл
-  `%LOCALAPPDATA%\Bred4\settings.ini` (UTF-8, `version=5`). Секции: `[recent]`
-  (запись `used_ft\tcaret_row\tcaret_col\tsrc_off\tsrc_line_off\tsrc_at_eol\tsrc_affinity\th_scroll\tv_scroll\tencoding\t<путь>`
-  с percent-escaping; `encoding` = `-1` (auto) или `BrdEncoding` 0..5), `[find]`
-  (`flags=` + `pattern=`), `[replace]` (`text=`), `[settings]`
-  (`reload_on_activate=0|1|2`; `show_line_numbers=0|1`; отсутствие ключей — defaults
-  `2` и `1`). v≤4 не читаются: список/история сбрасываются
-  (проект не бета). `[settings]` аддитивна в рамках v5: старые сборки игнорируют её
-  при чтении и теряют при своей записи — допустимо до беты. Запись атомарная:
-  `settings.ini.<pid>.tmp` + `MoveFileExW`, чтение и слияние под `Local\Bred4Mru`;
-  каталог для тестов переопределяется `BRED4_SETTINGS_DIR`.
-  Реестр отклонён: MRU машинно-локален (не должен роумиться вместе с `HKCU\Software`),
-  тесты изолируются env-переменной, нет portable-режима и простой инспекции. JSON
-  отклонён: all-or-nothing при порче (построчный формат теряет максимум одну запись) и
-  лишняя зависимость при нуле сторонних runtime-библиотек. Путь хранится в лексической
-  форме (`GetFullPathNameW`, без открытия файла); сетевые и отключаемые носители не
-  добавляются (класс тома проверяется при открытии, UNC — лексически), при показе меню
-  ФС по путям списка не трогается вообще.
+- **D5. Хранилище состояния приложения.** РЕШЕНО (2026-11-05): три независимых файла
+  в `%LOCALAPPDATA%\Bred4` (UTF-8, у каждого свой `version=1`).
+  `settings.ini` — `[settings]` (`reload_on_activate=0|1|2`; `show_line_numbers=0|1`;
+  отсутствие ключей — defaults `2` и `1`), владелец `win_prefs`, слияние по полям
+  относительно последнего загруженного снимка. `find.ini` — `[find]` (`flags=`,
+  `pattern=`) и `[replace]` (`text=`), владелец `win_find_store`, слияние —
+  local-first union историй, флаги локальные, запись пропускается без изменений.
+  `mru.ini` — `[recent]`, владелец `win_mru`, запись
+  `used_ft\tencoding\tview_flags\tcaret_row\tcaret_col\tcaret_cell\tsrc_off\tsrc_line_off\tsrc_at_eol\tcaret_affinity\th_scroll\tv_scroll\t<путь>`
+  (hex — used_ft/src_off/src_line_off; percent-escaping пути; `encoding` — `-1`
+  (auto) или `BrdEncoding`; `view_flags` — `BRD_VIEW_HAS_*`), слияние union по
+  `used_ft`, cap 16. Позиция в файле — единый `BrdViewPersist` (source anchor →
+  cell → byte col); его же используют recovery v3 и reload-anchor. `clear` —
+  намеренная глобальная очистка, `forget` — read-modify-write с сохранением чужих
+  записей. Запись каждого файла атомарная: `<file>.<pid>.tmp` +
+  `MoveFileExW` с retry, чтение/слияние под своим mutex
+  (`Local\Bred4Prefs`/`Find`/`Mru`); общий низкий уровень — `win_state_file`.
+  Каталог для тестов переопределяется `BRED4_SETTINGS_DIR`. Совместимость не
+  поддерживается: старый `settings.ini` v5 и recovery v2 отвергаются, список и
+  история начинаются с пустых значений. Реестр отклонён: состояние машинно-локально
+  (не должно роумиться вместе с `HKCU\Software`), тесты изолируются env-переменной,
+  нет portable-режима и простой инспекции. JSON отклонён: all-or-nothing при порче
+  (построчный формат теряет максимум одну запись) и лишняя зависимость при нуле
+  сторонних runtime-библиотек. Путь хранится в лексической форме
+  (`GetFullPathNameW`, без открытия файла); сетевые и отключаемые носители не
+  добавляются (класс тома проверяется при открытии, UNC — лексически), при показе
+  меню ФС по путям списка не трогается вообще.
 - **D6 (M2).** РЕШЕНО: escape — отдельный кластер ровно в 1 клетку; core отдаёт `kind`,
   а render-policy (`src/platform/win32/render/win_edit_glyphs.c`) выбирает тусклый `×` U+00D7 и `dim`.
   Ширина валидных кластеров — `brd_width_cells`: 1 клетка для кодпоинтов,

@@ -1181,14 +1181,14 @@ UTEST(Edit, AutoscrollRampsWithLimitAndSurvivesMouseFlood)
 
     int early = 0;
     for (int i = 0; i < 5; i++) {
-        Sleep(50);
+        win_edit_debug_advance_ms(g_edit, 50);
         SendMessageW(g_edit, WM_TIMER, TIMER_AUTOSCROLL, 0);
     }
     early = cur_view().v_scroll - a0;
     ASSERT_TRUE(early >= 2);
 
     for (int i = 0; i < 16; i++) {
-        Sleep(50);
+        win_edit_debug_advance_ms(g_edit, 50);
         SendMessageW(g_edit, WM_TIMER, TIMER_AUTOSCROLL, 0);
     }
     int late = cur_view().v_scroll - a0 - early;
@@ -1196,7 +1196,7 @@ UTEST(Edit, AutoscrollRampsWithLimitAndSurvivesMouseFlood)
 
     int c0 = cur_view().v_scroll;
     for (int i = 0; i < 8; i++) {
-        Sleep(50);
+        win_edit_debug_advance_ms(g_edit, 50);
         SendMessageW(g_edit, WM_MOUSEMOVE, 0, MAKELPARAM(x, y_edge));
     }
     ASSERT_TRUE(cur_view().v_scroll - c0 > 10);
@@ -1223,14 +1223,14 @@ UTEST(Edit, AutoscrollHorizontalRampsAndStopsInside)
 
     int early = 0;
     for (int i = 0; i < 5; i++) {
-        Sleep(50);
+        win_edit_debug_advance_ms(g_edit, 50);
         SendMessageW(g_edit, WM_TIMER, TIMER_AUTOSCROLL, 0);
     }
     early = cur_view().h_scroll - h0;
     ASSERT_TRUE(early >= 2);
 
     for (int i = 0; i < 16; i++) {
-        Sleep(50);
+        win_edit_debug_advance_ms(g_edit, 50);
         SendMessageW(g_edit, WM_TIMER, TIMER_AUTOSCROLL, 0);
     }
     int late = cur_view().h_scroll - h0 - early;
@@ -1240,7 +1240,7 @@ UTEST(Edit, AutoscrollHorizontalRampsAndStopsInside)
     SendMessageW(g_edit, WM_MOUSEMOVE, 0, MAKELPARAM(100, y));
     int c0 = cur_view().h_scroll;
     for (int i = 0; i < 8; i++) {
-        Sleep(50);
+        win_edit_debug_advance_ms(g_edit, 50);
         SendMessageW(g_edit, WM_TIMER, TIMER_AUTOSCROLL, 0);
     }
     ASSERT_EQ(c0, cur_view().h_scroll);
@@ -1304,7 +1304,7 @@ UTEST(Edit, AutoscrollLeftCaretStaysInsideTextArea)
     ASSERT_EQ(h0, v.caret_col);
 
     for (int i = 0; i < 5; i++) {
-        Sleep(50);
+        win_edit_debug_advance_ms(g_edit, 50);
         SendMessageW(g_edit, WM_TIMER, TIMER_AUTOSCROLL, 0);
         v = cur_view();
         ASSERT_TRUE(v.caret_col >= (int)v.h_scroll);
@@ -1323,8 +1323,9 @@ UTEST(Edit, BlockAutoscrollLeftCaretStaysInside)
     line[2000] = 0;
     open_text(line);
 
-    /* the click below calls SetFocus; acquire it before scrolling so the
-     * focus reveal cannot reset h_scroll in the middle of the test */
+    /* acquire the focus before scrolling so a reveal cannot reset h_scroll
+     * in the middle of the test (headless clicks do not change focus) */
+    win_edit_debug_focus(g_edit, true);
     SendMessageW(g_edit, WM_LBUTTONDOWN, 0, MAKELPARAM(10, 10));
     SendMessageW(g_edit, WM_LBUTTONUP, 0, 0);
 
@@ -1336,20 +1337,16 @@ UTEST(Edit, BlockAutoscrollLeftCaretStaysInside)
     int h0 = (int)cur_view().h_scroll;
     ASSERT_TRUE(h0 > 0);
 
-    BYTE keys[256];
-    memset(keys, 0, sizeof(keys));
-    keys[VK_MENU] = 0x80;
-    SetKeyboardState(keys);   /* the Alt-drag branch reads GetKeyState */
+    win_edit_debug_modifiers(g_edit, false, true, false);
     SendMessageW(g_edit, WM_LBUTTONDOWN, 0, MAKELPARAM((int)pl + 40, y));
-    memset(keys, 0, sizeof(keys));
-    SetKeyboardState(keys);
+    win_edit_debug_modifiers(g_edit, false, false, false);
     SendMessageW(g_edit, WM_MOUSEMOVE, 0, MAKELPARAM((int)pl - 20, y));
     BrdView v = cur_view();
     ASSERT_EQ(BRD_SEL_BLOCK, (int)v.sel_mode);
     ASSERT_EQ(h0, (int)v.caret_cell);
 
     for (int i = 0; i < 5; i++) {
-        Sleep(50);
+        win_edit_debug_advance_ms(g_edit, 50);
         SendMessageW(g_edit, WM_TIMER, TIMER_AUTOSCROLL, 0);
         v = cur_view();
         ASSERT_TRUE(v.caret_cell >= (int)v.h_scroll);
@@ -1384,7 +1381,7 @@ UTEST(Edit, AutoscrollVerticalCaretStaysInside)
     ASSERT_TRUE(v.caret_row < v.v_scroll + vrows);
 
     for (int i = 0; i < 5; i++) {
-        Sleep(50);
+        win_edit_debug_advance_ms(g_edit, 50);
         SendMessageW(g_edit, WM_TIMER, TIMER_AUTOSCROLL, 0);
         v = cur_view();
         ASSERT_TRUE(v.caret_row >= v.v_scroll);
@@ -1573,13 +1570,8 @@ UTEST(Edit, AltArrowsScrollAllAxesAltShiftUpSteersBlock)
     ASSERT_EQ(0, v.caret_col);
     ASSERT_FALSE(v.has_selection);
 
-    BYTE keys[256] = {0};
-    keys[VK_SHIFT] = 0x80;
-    keys[VK_MENU]  = 0x80;
-    SetKeyboardState(keys);
+    win_edit_debug_modifiers(g_edit, false, true, true);
     SendMessageW(g_edit, WM_SYSKEYDOWN, VK_UP, (LPARAM)KF_ALTDOWN);
-    memset(keys, 0, sizeof(keys));
-    SetKeyboardState(keys);
     v = cur_view();
     ASSERT_EQ((int)BRD_SEL_BLOCK, (int)v.sel_mode);
     ASSERT_TRUE(v.has_selection);
@@ -1588,9 +1580,6 @@ UTEST(Edit, AltArrowsScrollAllAxesAltShiftUpSteersBlock)
     ASSERT_EQ(0, v.caret_col);
 
     int h0 = (int)v.h_scroll;
-    keys[VK_SHIFT] = 0x80;
-    keys[VK_MENU]  = 0x80;
-    SetKeyboardState(keys);
     SendMessageW(g_edit, WM_SYSKEYDOWN, VK_RIGHT, (LPARAM)KF_ALTDOWN);
     v = cur_view();
     ASSERT_EQ(1, v.blk_c1);                     /* corner widened right */
@@ -1600,8 +1589,7 @@ UTEST(Edit, AltArrowsScrollAllAxesAltShiftUpSteersBlock)
 
     SendMessageW(g_edit, WM_SYSKEYDOWN, VK_LEFT, (LPARAM)KF_ALTDOWN);
     SendMessageW(g_edit, WM_SYSKEYDOWN, VK_LEFT, (LPARAM)KF_ALTDOWN);
-    memset(keys, 0, sizeof(keys));
-    SetKeyboardState(keys);
+    win_edit_debug_modifiers(g_edit, false, false, false);
     v = cur_view();
     ASSERT_EQ(0, v.blk_c0);                     /* clamped, never negative */
     ASSERT_EQ(0, v.blk_c1);
@@ -5288,10 +5276,10 @@ UTEST(Edit, ReloadSourceAnchorRoundTrip)
     BrdSaveOpts u8 = { BRD_ENC_UTF8, BRD_EOL_NONE, false };
     WinEditReloadAnchor a;
     ASSERT_TRUE(win_edit_capture_reload_anchor(g_edit, &u8, &a));
-    ASSERT_TRUE(a.source);
-    ASSERT_EQ(7u, a.src_off);
-    ASSERT_EQ(0u, a.line_off);
-    ASSERT_FALSE(a.at_eol);
+    ASSERT_TRUE((a.view.flags & BRD_VIEW_HAS_SOURCE) != 0);
+    ASSERT_EQ(7u, a.view.src_off);
+    ASSERT_EQ(0u, a.view.src_line_off);
+    ASSERT_FALSE(a.view.src_at_eol != 0);
 
     open_text_forced(text, BRD_ENC_UTF16_LE);
     win_edit_restore_reload_anchor(g_edit, &snap, &a);
@@ -5301,8 +5289,8 @@ UTEST(Edit, ReloadSourceAnchorRoundTrip)
     BrdSaveOpts u16 = { BRD_ENC_UTF16_LE, BRD_EOL_NONE, false };
     WinEditReloadAnchor b;
     ASSERT_TRUE(win_edit_capture_reload_anchor(g_edit, &u16, &b));
-    ASSERT_TRUE(b.source);
-    ASSERT_EQ(7u, b.src_off);                   /* sticky keeps the raw byte */
+    ASSERT_TRUE((b.view.flags & BRD_VIEW_HAS_SOURCE) != 0);
+    ASSERT_EQ(7u, b.view.src_off);                   /* sticky keeps the raw byte */
 
     snap = cur_view();
     open_text_forced(text, BRD_ENC_UTF8);
@@ -5323,10 +5311,10 @@ UTEST(Edit, ReloadSourceAnchorEol)
     BrdSaveOpts u8 = { BRD_ENC_UTF8, BRD_EOL_NONE, false };
     WinEditReloadAnchor a;
     ASSERT_TRUE(win_edit_capture_reload_anchor(g_edit, &u8, &a));
-    ASSERT_TRUE(a.source);
-    ASSERT_TRUE(a.at_eol);
-    ASSERT_EQ(32u, a.src_off);
-    ASSERT_EQ(0u, a.line_off);
+    ASSERT_TRUE((a.view.flags & BRD_VIEW_HAS_SOURCE) != 0);
+    ASSERT_TRUE(a.view.src_at_eol != 0);
+    ASSERT_EQ(32u, a.view.src_off);
+    ASSERT_EQ(0u, a.view.src_line_off);
 
     open_text_forced(text, BRD_ENC_UTF16_LE);
     win_edit_restore_reload_anchor(g_edit, &snap, &a);
@@ -5336,7 +5324,7 @@ UTEST(Edit, ReloadSourceAnchorEol)
     BrdSaveOpts u16 = { BRD_ENC_UTF16_LE, BRD_EOL_NONE, false };
     WinEditReloadAnchor b;
     ASSERT_TRUE(win_edit_capture_reload_anchor(g_edit, &u16, &b));
-    ASSERT_TRUE(b.at_eol);
+    ASSERT_TRUE(b.view.src_at_eol != 0);
 
     snap = cur_view();
     open_text_forced(text, BRD_ENC_UTF8);
@@ -5354,10 +5342,10 @@ UTEST(Edit, ReloadSourceAnchorEolEmptyLine)
     BrdSaveOpts u8 = { BRD_ENC_UTF8, BRD_EOL_NONE, false };
     WinEditReloadAnchor a;
     ASSERT_TRUE(win_edit_capture_reload_anchor(g_edit, &u8, &a));
-    ASSERT_TRUE(a.source);
-    ASSERT_TRUE(a.at_eol);
-    ASSERT_EQ(2u, a.src_off);                   /* body end */
-    ASSERT_EQ(2u, a.line_off);
+    ASSERT_TRUE((a.view.flags & BRD_VIEW_HAS_SOURCE) != 0);
+    ASSERT_TRUE(a.view.src_at_eol != 0);
+    ASSERT_EQ(2u, a.view.src_off);                   /* body end */
+    ASSERT_EQ(2u, a.view.src_line_off);
 
     BrdView snap = cur_view();
     open_text("a\n");
@@ -5398,9 +5386,9 @@ UTEST(Edit, ReloadSourceAnchorWrapBreakAffinity)
     BrdSaveOpts u8 = { BRD_ENC_UTF8, BRD_EOL_NONE, false };
     WinEditReloadAnchor a;
     ASSERT_TRUE(win_edit_capture_reload_anchor(g_edit, &u8, &a));
-    ASSERT_TRUE(a.source);
-    ASSERT_EQ((size_t)at, a.src_off);
-    ASSERT_EQ(1, a.affinity);
+    ASSERT_TRUE((a.view.flags & BRD_VIEW_HAS_SOURCE) != 0);
+    ASSERT_EQ((size_t)at, a.view.src_off);
+    ASSERT_EQ(1, a.view.caret_affinity);
 
     line = runs_of_a(3000);
     ASSERT_TRUE(line != NULL);
@@ -5426,8 +5414,8 @@ UTEST(Edit, ReloadSourceAnchorClampsPastEnd)
     BrdSaveOpts u8 = { BRD_ENC_UTF8, BRD_EOL_NONE, false };
     WinEditReloadAnchor a;
     ASSERT_TRUE(win_edit_capture_reload_anchor(g_edit, &u8, &a));
-    ASSERT_TRUE(a.source);
-    ASSERT_EQ(30u, a.src_off);
+    ASSERT_TRUE((a.view.flags & BRD_VIEW_HAS_SOURCE) != 0);
+    ASSERT_EQ(30u, a.view.src_off);
 
     BrdView snap = cur_view();
     open_text("0123456789");
@@ -5445,8 +5433,8 @@ UTEST(Edit, ReloadSourceAnchorFallsBackToCell)
 
     WinEditReloadAnchor a;
     ASSERT_TRUE(win_edit_capture_reload_anchor(g_edit, NULL, &a));
-    ASSERT_FALSE(a.source);
-    ASSERT_EQ(15, a.cell);
+    ASSERT_FALSE((a.view.flags & BRD_VIEW_HAS_SOURCE) != 0);
+    ASSERT_EQ(15, a.view.caret_cell);
 
     BrdView snap = cur_view();
     open_text("01234567890123456789");
@@ -5550,10 +5538,6 @@ static void parity_script(bool seams)
 UTEST(edit, DebugSeamsMatchMessageInput)
 {
     ASSERT_TRUE(env_ensure());
-    BYTE keys[256];
-    memset(keys, 0, sizeof keys);
-    SetKeyboardState(keys);
-
     open_text("one\r\ntwo three\r\nfour");
     parity_script(false);
     uint32_t msg_len = 0;

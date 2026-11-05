@@ -2,7 +2,7 @@
 #include <windows.h>
 #include <commctrl.h>
 #include <stdbool.h>
-#include "core/brd_mru.h"
+#include "core/brd_find_prefs.h"
 
 /*
  * win_find.h — the VSCode-style find/replace widget (M7).
@@ -21,8 +21,8 @@ typedef struct {
     HWND (*pane)(int index);
     UINT (*dpi)(void);
     HINSTANCE (*instance)(void);
-    BrdMru *(*mru)(void);
-    void (*mru_ensure_loaded)(void);
+    bool (*prefs_load)(BrdFindPrefs *out);
+    bool (*prefs_save)(const BrdFindPrefs *in);
     int (*dialog_buttons)(PCWSTR icon, const WCHAR *instruction,
                           const WCHAR *content,
                           const TASKDIALOG_BUTTON *btns, UINT n,

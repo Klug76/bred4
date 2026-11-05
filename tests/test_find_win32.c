@@ -30,7 +30,8 @@ static void crt_reports_to_stderr(void)
  * own policy (Ctrl+F/F3/Esc routing) is covered by manual acceptance.
  * Covers prefill, next/prev + counter, wrap, case/word toggles, replace
  * one/all with the confirmation stub, per-pane match independence and
- * settings-file persistence (own temp directory via env override).
+ * history/options surviving a widget restart (in-memory prefs service;
+ * the file-backed store is covered by test_find_store_win32).
  */
 
 /* ── the frame-owned globals the widget module links against ─────────── */
@@ -44,23 +45,28 @@ static HWND test_pane_source(int index)
 
 static UINT test_dpi_source(void) { return g_dpi; }
 static HINSTANCE test_instance_source(void) { return g_inst; }
-static BrdMru *test_mru_source(void) { return &g_mru; }
 HWND g_main;
 HWND g_active_pane;
 HINSTANCE g_inst;
 UINT g_dpi;
-BrdMru g_mru;
 static int g_dlg_answer = 1;
 static unsigned g_dlg_calls;
 
-bool g_mru_loaded;
+static BrdFindPrefs g_find_saved;
+static bool g_find_saved_valid;
 
-void mru_ensure_loaded(void)
+static bool test_prefs_load(BrdFindPrefs *out)
 {
-    if (g_mru_loaded) return;
-    g_mru_loaded = true;
-    if (!win_mru_load(&g_mru))
-        g_mru.find.flags |= BRD_FIND_PREF_WRAP;
+    if (g_find_saved_valid) *out = g_find_saved;
+    else brd_find_prefs_init(out);
+    return g_find_saved_valid;
+}
+
+static bool test_prefs_save(const BrdFindPrefs *in)
+{
+    g_find_saved = *in;
+    g_find_saved_valid = true;
+    return true;
 }
 
 int dlg_buttons(PCWSTR icon, const WCHAR *instruction, const WCHAR *content,
@@ -140,12 +146,12 @@ static bool env_ensure(void)
     g_panes[1] = g_edit2;
     g_active_pane = g_edit;
     win_find_set_services(&(WinFindServices){
-        .pane              = test_pane_source,
-        .dpi               = test_dpi_source,
-        .instance          = test_instance_source,
-        .mru               = test_mru_source,
-        .mru_ensure_loaded = mru_ensure_loaded,
-        .dialog_buttons    = dlg_buttons,
+        .pane           = test_pane_source,
+        .dpi            = test_dpi_source,
+        .instance       = test_instance_source,
+        .prefs_load     = test_prefs_load,
+        .prefs_save     = test_prefs_save,
+        .dialog_buttons = dlg_buttons,
     });
 
     win_edit_set_headless(g_edit, true);
@@ -240,8 +246,8 @@ UTEST_F_SETUP(FindFixture)
                                         utest_fixture->dir));
 
     ASSERT_TRUE(env_ensure());
-    brd_mru_init(&g_mru);
-    g_mru_loaded = false;
+    brd_find_prefs_init(&g_find_saved);
+    g_find_saved_valid = false;
     ASSERT_TRUE(win_find_init(g_main, g_inst));
     win_find_set_headless(true);
 }
@@ -250,8 +256,8 @@ UTEST_F_TEARDOWN(FindFixture)
 {
     (void)utest_result;
     win_find_destroy();
-    brd_mru_free(&g_mru);
-    g_mru_loaded = false;
+    brd_find_prefs_init(&g_find_saved);
+    g_find_saved_valid = false;
     SetEnvironmentVariableW(BRED4_SETTINGS_DIR_ENV, NULL);
     remove_tree(utest_fixture->dir);
     doc_free();
@@ -477,11 +483,8 @@ UTEST_F(FindFixture, HistoryAndOptionsSurviveRestart)
     win_find_debug_exec(WIN_FIND_CMD_REPLACE_ONE);   /* replace text kept */
     win_find_close();                                 /* writes settings */
 
-    /* a "new process": drop the widget and the in-memory settings */
+    /* a "new process": drop the widget; the in-memory store survives */
     win_find_destroy();
-    brd_mru_free(&g_mru);
-    brd_mru_init(&g_mru);
-    g_mru_loaded = false;
     ASSERT_TRUE(win_find_init(g_main, g_inst));
     win_find_set_headless(true);
 
@@ -803,7 +806,7 @@ UTEST_F(FindFixture, WidgetDimsWhenFocusLeaves)
     ASSERT_EQ(255, win_find_debug_alpha());
 
     /* the pane took the focus (frame -> win_find_set_pane path) */
-    SetFocus(g_edit);
+    win_edit_debug_focus(g_edit, true);
     win_find_set_pane(g_edit);
     ASSERT_EQ(191, win_find_debug_alpha());
 

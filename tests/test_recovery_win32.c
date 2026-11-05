@@ -176,12 +176,15 @@ static bool fill_info(RecoveryInfo *info, const WCHAR *path)
     info->save_bom      = false;
     info->eol_policy    = BRD_EOL_CRLF;
     if (path) info->disk = win_file_stat(path);
-    info->caret_row  = 1;
-    info->caret_col  = 3;
-    info->caret_cell = 3;
-    info->caret_affinity = 1;
-    info->h_scroll   = 5;
-    info->v_scroll   = 2;
+    brd_view_persist_init(&info->view);
+    info->view.flags = BRD_VIEW_HAS_CARET | BRD_VIEW_HAS_CELL
+                     | BRD_VIEW_HAS_SCROLL;
+    info->view.caret_row  = 1;
+    info->view.caret_col  = 3;
+    info->view.caret_cell = 3;
+    info->view.caret_affinity = 1;
+    info->view.h_scroll   = 5;
+    info->view.v_scroll   = 2;
     info->placement.length = (UINT)sizeof(WINDOWPLACEMENT);
     info->placement.showCmd = SW_SHOWNORMAL;
     info->placement.rcNormalPosition.left   = 100;
@@ -274,12 +277,12 @@ UTEST_F(RecFixture, WriteClaimPeekLoadUnclaim)
     ASSERT_EQ((int)BRD_EOL_CRLF, (int)peek.eol_policy);
     ASSERT_TRUE(peek.disk.exists);
     ASSERT_EQ(info.disk.size, peek.disk.size);
-    ASSERT_EQ(info.caret_row, peek.caret_row);
-    ASSERT_EQ(info.caret_col, peek.caret_col);
-    ASSERT_EQ(info.caret_cell, peek.caret_cell);
-    ASSERT_EQ(info.caret_affinity, peek.caret_affinity);
-    ASSERT_EQ(info.h_scroll, peek.h_scroll);
-    ASSERT_EQ(info.v_scroll, peek.v_scroll);
+    ASSERT_EQ(info.view.caret_row, peek.view.caret_row);
+    ASSERT_EQ(info.view.caret_col, peek.view.caret_col);
+    ASSERT_EQ(info.view.caret_cell, peek.view.caret_cell);
+    ASSERT_EQ(info.view.caret_affinity, peek.view.caret_affinity);
+    ASSERT_EQ(info.view.h_scroll, peek.view.h_scroll);
+    ASSERT_EQ(info.view.v_scroll, peek.view.v_scroll);
     ASSERT_EQ(info.placement.rcNormalPosition.left,
               peek.placement.rcNormalPosition.left);
     ASSERT_EQ(info.placement.rcNormalPosition.bottom,
@@ -305,8 +308,8 @@ UTEST_F(RecFixture, WriteClaimPeekLoadUnclaim)
     ASSERT_TRUE(doc_text_eq(loaded, "recovered\r\ntext"));
     ASSERT_EQ(2, loaded->line_count);
     ASSERT_EQ(0, wcscmp(loaded_info.path, info.path));
-    ASSERT_EQ(info.caret_col, loaded_info.caret_col);
-    ASSERT_EQ(info.v_scroll, loaded_info.v_scroll);
+    ASSERT_EQ(info.view.caret_col, loaded_info.view.caret_col);
+    ASSERT_EQ(info.view.v_scroll, loaded_info.view.v_scroll);
 
     WCHAR unclaimed[MAX_PATH];
     ASSERT_TRUE(win_recovery_unclaim(claim, unclaimed));

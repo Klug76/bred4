@@ -4,9 +4,9 @@
 #include <stdint.h>
 #include "win_file_io.h"
 #include "win_recovery.h"
+#include "win_prefs.h"
 #include "core/brd_file.h"
 #include "core/brd_doc.h"
-#include "core/brd_mru.h"
 
 /*
  * win_session.h — the single owner of the current document and its
@@ -28,7 +28,7 @@
 typedef struct {
     WCHAR        path[MAX_PATH];        /* empty = NoName */
     WCHAR        canon[MAX_PATH];       /* path captured while the file is hot */
-    int32_t      mru_encoding;          /* requested encoding or BRD_MRU_ENC_AUTO */
+    int32_t      mru_encoding;          /* requested encoding or BRD_ENC_AUTO */
     BrdEncoding  encoding;
     bool         bom;
     BrdEol       eol_policy;            /* BRD_EOL_NONE = as-is */
@@ -88,7 +88,7 @@ typedef enum {
 
 WinActivateAction win_session_activate_action(const WinSession *s,
                                               const WinFileStat *cur,
-                                              BrdReloadOnActivate mode,
+                                              WinReloadOnActivate mode,
                                               bool modal_open);
 
 /* Fills the session-owned half of a recovery record (path, save target,

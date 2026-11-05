@@ -77,6 +77,7 @@ typedef struct {
     int32_t sel_r0, sel_c0, sel_r1, sel_c1;  /* stream span, bytes  */
     int32_t blk_r0, blk_c0, blk_r1, blk_c1;  /* block rect, cells   */
     int32_t caret_row, caret_col, caret_cell;
+    uint8_t caret_affinity;
 } BrdOpSelSnap;
 
 typedef enum {

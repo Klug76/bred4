@@ -21,8 +21,13 @@ UTEST(file, EncListStableOrderAndNames)
     ASSERT_EQ(BRD_ENC_CP1251, list[3]);
     ASSERT_EQ(BRD_ENC_CP866, list[4]);
     ASSERT_EQ(BRD_ENC_KOI8_R, list[5]);
-    for (size_t i = 0; i < n; i++)
+    ASSERT_EQ(6u, brd_enc_count());
+    for (size_t i = 0; i < n; i++) {
         ASSERT_STRNE("Unknown", brd_enc_name(list[i]));
+        ASSERT_TRUE(brd_enc_is_valid((int)list[i]));
+    }
+    ASSERT_FALSE(brd_enc_is_valid(BRD_ENC_AUTO));
+    ASSERT_FALSE(brd_enc_is_valid(99));
 }
 
 static BrdFile *make_file_n(const uint8_t *bytes, size_t n)

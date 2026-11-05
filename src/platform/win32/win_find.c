@@ -2,7 +2,6 @@
 #include "win_edit.h"
 #include "win_log.h"
 #include "win_toast.h"
-#include "win_mru.h"
 #include "core/brd_search.h"
 #include <uxtheme.h>
 #include <vssym32.h>
@@ -28,17 +27,6 @@ static UINT svc_dpi(void)
 static HINSTANCE svc_instance(void)
 {
     return g_find_services.instance ? g_find_services.instance() : NULL;
-}
-
-static BrdMru *svc_mru(void)
-{
-    return g_find_services.mru ? g_find_services.mru() : NULL;
-}
-
-static void svc_mru_ensure(void)
-{
-    if (g_find_services.mru_ensure_loaded)
-        g_find_services.mru_ensure_loaded();
 }
 
 static int svc_dialog(PCWSTR icon, const WCHAR *instruction,
@@ -114,6 +102,7 @@ static struct {
     int rep_hist_count;
     bool inited;
     bool headless;
+    HWND headless_focus;
     bool prefs_loaded;
     WinFindCorner corner;
     BYTE alpha;
@@ -121,6 +110,8 @@ static struct {
     int laid_w, laid_h;
     bool laid_replace;
 } F;
+
+static BrdFindPrefs g_saved;
 
 static void find_avoid_occlusion(void);
 
@@ -136,13 +127,28 @@ static void find_apply_alpha(BYTE alpha)
     SetLayeredWindowAttributes(F.self, 0, alpha, LWA_ALPHA);
 }
 
+static HWND find_focus(void)
+{
+    return F.headless ? F.headless_focus : GetFocus();
+}
+
 static void find_update_alpha(void)
 {
     if (!F.open) return;
-    HWND f = GetFocus();
+    HWND f = find_focus();
     bool focused = f == F.self || (f && IsChild(F.self, f));
     find_apply_alpha(focused ? 255
                              : (BYTE)MulDiv(255, FIND_ALPHA_PCT, 100));
+}
+
+static void find_set_focus(HWND wnd)
+{
+    if (F.headless) {
+        F.headless_focus = wnd;
+        find_update_alpha();
+        return;
+    }
+    SetFocus(wnd);
 }
 
 /* ── small helpers ───────────────────────────────────────────────────── */
@@ -258,7 +264,7 @@ static void remember_replace(void)
     }
 }
 
-/* ── persistence (settings.ini v5 through the shared MRU owner) ──────── */
+/* ── persistence (find.ini through win_find_store) ───────────────────── */
 
 static void hist_from_prefs(const BrdHistEntry *src, int count,
                             FindHistRow dst[FIND_HIST_MAX], int *out)
@@ -296,16 +302,18 @@ static void prefs_load(void)
 {
     if (F.prefs_loaded) return;
     F.prefs_loaded = true;
-    svc_mru_ensure();
-    BrdMru *mru = svc_mru();
-    if (!mru) return;
 
-    const BrdFindPrefs *p = &mru->find;
-    F.flags = p->flags & (BRD_FIND_MATCH_CASE | BRD_FIND_WHOLE_WORD);
-    F.wrap = (p->flags & BRD_FIND_PREF_WRAP) != 0;
-    hist_from_prefs(p->find, p->find_count, F.find_hist,
+    BrdFindPrefs p;
+    brd_find_prefs_init(&p);
+    if (g_find_services.prefs_load)
+        g_find_services.prefs_load(&p);
+    g_saved = p;
+
+    F.flags = p.flags & (BRD_FIND_MATCH_CASE | BRD_FIND_WHOLE_WORD);
+    F.wrap = (p.flags & BRD_FIND_PREF_WRAP) != 0;
+    hist_from_prefs(p.find, p.find_count, F.find_hist,
                     &F.find_hist_count);
-    hist_from_prefs(p->replace, p->replace_count, F.rep_hist,
+    hist_from_prefs(p.replace, p.replace_count, F.rep_hist,
                     &F.rep_hist_count);
     if (F.find_hist_count > 0)
         lstrcpynW(F.pattern, F.find_hist[0], FIND_TEXT_MAX);
@@ -324,18 +332,20 @@ static void prefs_load(void)
 static void prefs_save(void)
 {
     if (!F.prefs_loaded) return;
-    svc_mru_ensure();
-    BrdMru *mru = svc_mru();
-    if (!mru) return;
 
-    uint32_t flags = F.flags & (BRD_FIND_MATCH_CASE | BRD_FIND_WHOLE_WORD);
-    if (F.wrap) flags |= BRD_FIND_PREF_WRAP;
-    mru->find.flags = flags;
+    BrdFindPrefs next;
+    brd_find_prefs_init(&next);
+    next.flags = F.flags & (BRD_FIND_MATCH_CASE | BRD_FIND_WHOLE_WORD);
+    if (F.wrap) next.flags |= BRD_FIND_PREF_WRAP;
     hist_to_prefs(F.find_hist, F.find_hist_count,
-                  mru->find.find, &mru->find.find_count);
+                  next.find, &next.find_count);
     hist_to_prefs(F.rep_hist, F.rep_hist_count,
-                  mru->find.replace, &mru->find.replace_count);
-    win_mru_save(mru);
+                  next.replace, &next.replace_count);
+
+    if (brd_find_prefs_equal(&next, &g_saved)) return;
+    if (!g_find_services.prefs_save
+        || g_find_services.prefs_save(&next))
+        g_saved = next;
 }
 
 /* ── search actions ──────────────────────────────────────────────────── */
@@ -749,11 +759,11 @@ static LRESULT CALLBACK find_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         int id = LOWORD(wp);
         int code = HIWORD(wp);
         if (id == IDOK) {
-            HWND f = GetFocus();
+            HWND f = find_focus();
             bool on_replace = f && (f == F.combo_rep
                                     || IsChild(F.combo_rep, f));
-            bool shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
-            bool ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
+            bool shift = !F.headless && (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+            bool ctrl = !F.headless && (GetKeyState(VK_CONTROL) & 0x8000) != 0;
             if (on_replace && !shift && !ctrl)
                 do_replace_one();
             else if (ctrl)
@@ -989,6 +999,10 @@ void win_find_set_pane(HWND pane)
         win_edit_set_find_open(pane, true);
     }
     F.pane = pane;
+    if (F.headless && F.headless_focus
+        && (F.headless_focus == F.self
+            || IsChild(F.self, F.headless_focus)))
+        F.headless_focus = pane;
     if (F.open) {
         widget_relayout();
         counter_from_pane();
@@ -1033,7 +1047,7 @@ void win_find_open(HWND pane, bool with_replace)
     find_apply_alpha(255);
     widget_relayout();
     find_avoid_occlusion();
-    SetFocus(F.combo_find);
+    find_set_focus(F.combo_find);
     SendMessageW(F.combo_find, CB_SETEDITSEL, 0, MAKELPARAM(0, -1));
     win_log(WIN_LOG_INFO, "find: widget open (replace %d, pane %d)",
             F.with_replace ? 1 : 0,
@@ -1047,7 +1061,7 @@ void win_find_close(void)
     ShowWindow(F.self, SW_HIDE);
     win_edit_set_find_open(find_pane(0), false);
     win_edit_set_find_open(find_pane(1), false);
-    if (F.pane) SetFocus(F.pane);
+    if (F.pane) find_set_focus(F.pane);
     prefs_save();
     win_log(WIN_LOG_INFO, "find: widget closed");
 }
@@ -1069,7 +1083,7 @@ static void toggle_button(HWND btn);
 bool win_find_dialog_message(MSG *msg)
 {
     if (!F.inited || !F.open || !msg) return false;
-    HWND f = GetFocus();
+    HWND f = find_focus();
     if (!f || (f != F.self && !IsChild(F.self, f))) return false;
 
     /* option mnemonics: the toggle labels are the VSCode glyphs, so they
@@ -1205,6 +1219,7 @@ bool win_find_debug_rect(RECT *out)
 void win_find_set_headless(bool on)
 {
     F.headless = on;
+    F.headless_focus = NULL;
 }
 
 bool win_find_debug_visible(void)

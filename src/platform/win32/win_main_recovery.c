@@ -61,8 +61,7 @@ void apply_pending_view(void)
     g_has_pending_view = false;
     if (!g_active_pane) g_active_pane = g_panes[0];
     if (!g_active_pane) return;
-    win_edit_restore_view_at_cell(g_active_pane, &g_pending_view,
-                                  g_pending_view.caret_cell);
+    win_edit_restore_view_persist(g_active_pane, &g_pending_view);
     BrdView after;
     win_edit_get_view(g_active_pane, &after);
     win_log(WIN_LOG_INFO,
@@ -117,14 +116,7 @@ bool recovery_install(const WCHAR *claim, bool use_placement,
     flo_squeeze(g_pool);
     panes_set_doc(g_session.doc);
 
-    memset(&g_pending_view, 0, sizeof(g_pending_view));
-    g_pending_view.doc        = g_session.doc;
-    g_pending_view.caret_row  = info.caret_row;
-    g_pending_view.caret_col  = info.caret_col;
-    g_pending_view.caret_cell = info.caret_cell;
-    g_pending_view.caret_affinity = info.caret_affinity;
-    g_pending_view.h_scroll   = info.h_scroll;
-    g_pending_view.v_scroll   = info.v_scroll;
+    g_pending_view = info.view;
     g_has_pending_view = true;
 
     g_has_pending_placement = false;
@@ -182,15 +174,13 @@ void recovery_write_if_dirty(void)
 
     HWND pane = g_active_pane ? g_active_pane : g_panes[0];
     if (pane) {
-        BrdView v;
-        memset(&v, 0, sizeof(v));
-        win_edit_get_view(pane, &v);
-        info.caret_row  = v.caret_row;
-        info.caret_col  = v.caret_col;
-        info.caret_cell = v.caret_cell;
-        info.caret_affinity = v.caret_affinity;
-        info.h_scroll   = v.h_scroll;
-        info.v_scroll   = v.v_scroll;
+        BrdSaveOpts o = {
+            .encoding     = g_session.meta.encoding,
+            .eol_override = g_session.meta.eol_policy,
+            .bom          = g_session.meta.bom,
+        };
+        if (!win_edit_capture_persist(pane, &o, &info.view))
+            brd_view_persist_init(&info.view);
     }
     if (g_main) {
         WINDOWPLACEMENT wp;

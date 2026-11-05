@@ -39,13 +39,9 @@ typedef enum {
     IDM_FILE_EXIT,
     IDM_RELOAD_FIRST,           /* submenu: AUTO first, then the encodings */
     IDM_RELOAD_AUTO = IDM_RELOAD_FIRST,
-    IDM_RELOAD_UTF8,
-    IDM_RELOAD_UTF16_LE,
-    IDM_RELOAD_UTF16_BE,
-    IDM_RELOAD_CP1251,
-    IDM_RELOAD_CP866,
-    IDM_RELOAD_KOI8R,
-    IDM_RELOAD_MENU,
+    IDM_RELOAD_ENC_FIRST,
+    IDM_RELOAD_ENC_LAST = IDM_RELOAD_ENC_FIRST + 31,
+    IDM_RELOAD_MENU = IDM_RELOAD_ENC_LAST + 1,
     IDM_FILE_MRU_CLEAR = 300,
     IDM_FILE_MRU_EMPTY,
     IDM_FILE_MRU_FIRST = 310,
@@ -72,11 +68,6 @@ typedef enum {
 } WinMainCmd;
 
 /* Runtime options; both are persisted in [settings]. */
-typedef struct {
-    BrdReloadOnActivate reload_on_activate;
-    bool show_line_numbers;
-} WinOptions;
-
 extern HWND g_toolbar, g_status, g_main;
 extern HWND g_marker;
 extern HWND g_panes[2];
@@ -101,7 +92,6 @@ void win_toolbar_refresh_clipboard(void);
 void win_toolbar_tip(int cmd, WCHAR *out, int cap);
 void win_toolbar_destroy(void);
 extern HACCEL g_accel;
-extern WinOptions g_opt;
 extern int g_dlg_depth;
 extern BrdMru g_mru;
 extern bool g_mru_loaded;
@@ -113,7 +103,7 @@ extern HMENU g_edit_menu;
 extern size_t g_mru_cmd_entry[BRD_MRU_CAP];
 extern size_t g_mru_cmd_count;
 extern WCHAR g_recovery_file[MAX_PATH];
-extern BrdView g_pending_view;
+extern BrdViewPersist g_pending_view;
 extern bool g_has_pending_view;
 extern WINDOWPLACEMENT g_pending_placement;
 extern bool g_has_pending_placement;
