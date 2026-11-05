@@ -16,6 +16,17 @@ FloPool   *g_pool;
 WinSession g_session;
 HACCEL     g_accel;
 int        g_dlg_depth;
+WinUiState g_ui;
+
+void win_modal_enter(void)
+{
+    g_dlg_depth++;
+}
+
+void win_modal_leave(void)
+{
+    if (g_dlg_depth > 0) g_dlg_depth--;
+}
 
 BrdMru     g_mru;
 bool       g_mru_loaded;
@@ -57,6 +68,7 @@ void panes_set_doc(BrdDoc *doc)
 {
     for (int i = 0; i < 2; i++)
         if (g_panes[i]) win_edit_set_doc(g_panes[i], doc);
+    win_ui_apply_all(&g_ui, g_panes, g_split_on);
 }
 
 static void panes_set_dpi(UINT dpi)
@@ -104,9 +116,9 @@ int dlg_buttons(PCWSTR icon, const WCHAR *instruction,
     cfg.nDefaultButton = default_id;
 
     int rc = cancel_id;
-    g_dlg_depth++;
+    win_modal_enter();
     HRESULT hr = TaskDialogIndirect(&cfg, &rc, NULL, NULL);
-    g_dlg_depth--;
+    win_modal_leave();
     if (FAILED(hr)) {
         win_log(WIN_LOG_ERROR, "task dialog failed: 0x%08X", (unsigned)hr);
         return cancel_id;
@@ -253,22 +265,6 @@ static bool doc_load_enc_err(const WCHAR *path, int enc, DWORD *out_err)
         return false;
     }
 
-    if (enc == BRD_ENC_AUTO) {
-        size_t slice = len < BRD_DETECT_SLICE ? len : BRD_DETECT_SLICE;
-        enc = (int)brd_detect_no_bom(buf, slice, win_dlg_ext_hint(path));
-    }
-
-    /* auto keeps BOM priority; an explicit pick overrides it (force) */
-    bool auto_enc = enc_auto;
-    BrdFile *file = auto_enc
-        ? brd_file_from_mem_enc(buf, len, (BrdEncoding)enc)
-        : brd_file_from_mem_force(buf, len, (BrdEncoding)enc);
-    if (!file) {
-        win_log(WIN_LOG_ERROR, "open: decode failed: %ls", path);
-        win_toast_show_path(L"Cannot open file: ", path);
-        return false;
-    }
-
     /* The new document gets its own pool: the old document must stay
      * intact if the file turns out to be unloadable. The old pool is
      * destroyed only after win_session_install_file closed it. */
@@ -276,38 +272,48 @@ static bool doc_load_enc_err(const WCHAR *path, int enc, DWORD *out_err)
     if (!load_pool) {
         win_log(WIN_LOG_ERROR, "open: load pool create failed: %ls", path);
         win_toast_show(L"Cannot open file: out of memory.");
-        brd_file_close(file);
-        return false;
-    }
-    BrdDoc *doc = brd_doc_from_file(file, load_pool);
-    if (!doc) {
-        size_t need = brd_doc_line_array_bytes(file->line_count);
-        if (need > flo_avail(load_pool)) {
-            win_log(WIN_LOG_ERROR,
-                    "open: line index does not fit the pool: %d lines, "
-                    "need %Iu B, avail %Iu B: %ls",
-                    file->line_count, need, flo_avail(load_pool), path);
-            win_toast_show(L"File is too large to open: not enough memory "
-                           L"for its line index.");
-        } else {
-            win_log(WIN_LOG_ERROR, "open: document create failed: %ls", path);
-            win_toast_show_path(L"Cannot open file: ", path);
-        }
-        flo_pool_destroy(load_pool);
-        brd_file_close(file);
+        free(buf);
         return false;
     }
 
     LARGE_INTEGER tscan;
     QueryPerformanceCounter(&tscan);
-    brd_grid_recompute_max_cells(doc);
+    WinLoadedDoc ld;
+    WinDocLoadStatus status = win_doc_build_from_mem(
+        buf, len, enc, win_dlg_ext_hint(path), load_pool, &ld);
+    if (status != WIN_DOC_LOAD_OK) {
+        if (status == WIN_DOC_LOAD_DECODE) {
+            win_log(WIN_LOG_ERROR, "open: decode failed: %ls", path);
+            win_toast_show_path(L"Cannot open file: ", path);
+        } else {
+            size_t need = brd_doc_line_array_bytes(ld.file->line_count);
+            if (need > flo_avail(load_pool)) {
+                win_log(WIN_LOG_ERROR,
+                        "open: line index does not fit the pool: %d lines, "
+                        "need %Iu B, avail %Iu B: %ls",
+                        ld.file->line_count, need, flo_avail(load_pool), path);
+                win_toast_show(L"File is too large to open: not enough memory "
+                               L"for its line index.");
+            } else {
+                win_log(WIN_LOG_ERROR, "open: document create failed: %ls",
+                        path);
+                win_toast_show_path(L"Cannot open file: ", path);
+            }
+            win_doc_loaded_close(&ld);
+        }
+        flo_pool_destroy(load_pool);
+        return false;
+    }
+
+    BrdFile *file = ld.file;
+    BrdDoc *doc = ld.doc;
 
     QueryPerformanceCounter(&t1);
     win_log(WIN_LOG_INFO,
             "loaded %ls: %Iu bytes, %d lines, max_cells=%u, %.1f ms",
             path, len, doc->line_count, doc->max_cells, qpc_ms(t0, t1));
     if (win_log_prof())
-        win_log(WIN_LOG_INFO, "prof: load doc %.1f ms / maxscan %.1f ms",
+        win_log(WIN_LOG_INFO, "prof: read %.1f ms / doc+maxscan %.1f ms",
                 qpc_ms(t0, tscan), qpc_ms(tscan, t1));
 
     recovery_forget();
@@ -443,7 +449,7 @@ static void split_reveal_pane(void)
     /* wrap before the hand-over when it is on: the copy then resolves the
      * caret's goal through the wrap layout instead of walking the grid
      * landmarks to the caret byte */
-    bool wrap = win_edit_get_wrap(g_active_pane);
+    bool wrap = g_ui.wrap;
     if (wrap)
         win_edit_set_wrap(g_panes[1], true);
     win_edit_copy_view(g_panes[1],
@@ -469,8 +475,11 @@ static void open_flow(void)
     int enc = BRD_ENC_AUTO;
     WCHAR dir[MAX_PATH];
     dir_name_only(g_session.meta.path, dir);
-    if (!win_dlg_open_file(g_main, g_pool, path, &enc,
-                           dir[0] ? dir : NULL))
+    win_modal_enter();
+    bool chosen = win_dlg_open_file(g_main, g_pool, path, &enc,
+                                    dir[0] ? dir : NULL);
+    win_modal_leave();
+    if (!chosen)
         return;
     mru_capture_view();
     if (doc_open_with_recovery(path, enc, NULL, NULL))
@@ -485,11 +494,11 @@ static void active_pane_command(WinEditCmd cmd)
 
 static void about_flow(void)
 {
-    g_dlg_depth++;
+    win_modal_enter();
     TaskDialog(g_main, g_inst, L"About Bred4", L"Bred4",
                L"Version " APP_VERSION, TDCBF_OK_BUTTON,
                MAKEINTRESOURCEW(IDI_APP), NULL);
-    g_dlg_depth--;
+    win_modal_leave();
 }
 
 /* Current type key: the file's extension, or ".txt (default)" for a
@@ -516,9 +525,9 @@ static void settings_flow(void)
     WCHAR type[40];
     current_type_label(type, ARRAYSIZE(type));
 
-    g_dlg_depth++;
+    win_modal_enter();
     INT_PTR rc = win_dlg_settings(g_main, g_inst, &s, type);
-    g_dlg_depth--;
+    win_modal_leave();
     if (rc != IDOK) return;
 
     const WinSettings *old = win_prefs_get();
@@ -530,10 +539,8 @@ static void settings_flow(void)
     if (!win_prefs_set(&s))
         win_log(WIN_LOG_WARN, "settings: save failed");
     if (nums_changed) {
-        for (int i = 0; i < 2; i++)
-            if (g_panes[i])
-                win_edit_set_line_numbers(g_panes[i],
-                                          win_prefs_get()->show_line_numbers);
+        g_ui.line_numbers = s.show_line_numbers;
+        win_ui_apply_all(&g_ui, g_panes, g_split_on);
         view_menu_update_state();
     }
 }
@@ -620,22 +627,18 @@ static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
                 win_find_repeat(g_active_pane, true);
             break;
         case IDM_VIEW_WRAP: {
-            bool on = g_active_pane && win_edit_get_wrap(g_active_pane);
             SendMessageW(wnd, BRED4WM_SET_WRAP,
-                         (WPARAM)(on ? FALSE : TRUE), 0);
+                         (WPARAM)(g_ui.wrap ? FALSE : TRUE), 0);
             break;
         }
         case IDM_VIEW_INVIS: {
-            bool on = g_active_pane && win_edit_get_invisibles(g_active_pane);
             SendMessageW(wnd, BRED4WM_SET_INVIS,
-                         (WPARAM)(on ? FALSE : TRUE), 0);
+                         (WPARAM)(g_ui.invisibles ? FALSE : TRUE), 0);
             break;
         }
         case IDM_VIEW_LINE_NUMBERS: {
-            bool on = g_active_pane
-                   && win_edit_get_line_numbers(g_active_pane);
             SendMessageW(wnd, BRED4WM_SET_LINE_NUMBERS,
-                         (WPARAM)(on ? FALSE : TRUE), 0);
+                         (WPARAM)(g_ui.line_numbers ? FALSE : TRUE), 0);
             break;
         }
         case IDM_VIEW_SPLIT:
@@ -778,33 +781,25 @@ static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
 
     case BRED4WM_SET_WRAP: {
-        /* the pane's Alt+Z / the View menu ask for one window-wide state;
-         * each pane keeps its own width-dependent layout */
-        bool on = wp != 0;
-        /* a hidden pane keeps its wrap state without the synchronous
-         * viewport measure: the split reveal applies wrap when shown */
-        for (int i = 0; i < 2; i++)
-            if (g_panes[i] && (g_split_on || i == 0))
-                win_edit_set_wrap(g_panes[i], on);
+        g_ui.wrap = wp != 0;
+        win_ui_apply_all(&g_ui, g_panes, g_split_on);
         view_menu_update_state();
         win_toolbar_update_state();
         return 0;
     }
 
     case BRED4WM_SET_INVIS: {
-        bool on = wp != 0;
-        for (int i = 0; i < 2; i++)
-            if (g_panes[i]) win_edit_set_invisibles(g_panes[i], on);
+        g_ui.invisibles = wp != 0;
+        win_ui_apply_all(&g_ui, g_panes, g_split_on);
         view_menu_update_state();
         return 0;
     }
 
     case BRED4WM_SET_LINE_NUMBERS: {
-        bool on = wp != 0;
-        for (int i = 0; i < 2; i++)
-            if (g_panes[i]) win_edit_set_line_numbers(g_panes[i], on);
+        g_ui.line_numbers = wp != 0;
+        win_ui_apply_all(&g_ui, g_panes, g_split_on);
         WinSettings s = *win_prefs_get();
-        s.show_line_numbers = on;
+        s.show_line_numbers = g_ui.line_numbers;
         if (!win_prefs_set(&s))
             win_log(WIN_LOG_WARN, "settings: save failed");
         view_menu_update_state();
@@ -1007,6 +1002,7 @@ int APIENTRY wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
     win_log_init();
     win_session_init(&g_session);
     win_prefs_load();
+    win_ui_init(&g_ui, win_prefs_get());
     win_find_set_services(&(WinFindServices){
         .pane               = main_pane_source,
         .dpi                = main_dpi_source,
@@ -1080,10 +1076,11 @@ int APIENTRY wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
     if (g_panes[0]) win_edit_set_pane_index(g_panes[0], 0);
     if (g_panes[1]) win_edit_set_pane_index(g_panes[1], 1);
     g_active_pane = g_panes[0];
+#ifdef _DEBUG
     for (int i = 0; i < 2; i++)
-        if (g_panes[i])
-            win_edit_set_line_numbers(g_panes[i],
-                                      win_prefs_get()->show_line_numbers);
+        if (g_panes[i]) win_edit_set_crosshair(g_panes[i], true);
+#endif
+    win_ui_apply_all(&g_ui, g_panes, g_split_on);
     if (g_panes[1])
         ShowWindow(g_panes[1], g_split_on ? SW_SHOWNOACTIVATE : SW_HIDE);
     if (!win_find_init(g_main, inst))

@@ -18,6 +18,25 @@
   восстанавливается в `restore_sel_state`; undo на soft-break больше не теряет
   сторону переноса.
 
+## Закрыто 2026-11-05 (этот этап)
+
+- **F3**: `WinUiState` (`win_ui.c`) — frame-owned истина для `wrap`/`invisibles`/
+  `line_numbers`; меню/тулбар читают её, панели — applied mirror; debug-дефолты
+  перенесены из `WM_NCCREATE` в инициализацию кадра (crosshair — `win_edit_set_crosshair`).
+- **F5**: `BrdDeriv` вынесен в `brd_deriv.h/.c` (doc-owned); один `brd_cluster_walk`
+  и `brd_deriv_seed` обслуживают `brd_doc_snap_col`/`brd_grid_cell_of_col`/
+  `brd_wrap_byte_cell`; midpoint cell→byte — `brd_cmap_byte_at`; алиас
+  `brd_grid_recompute_max_cells` удалён; добавлены проверки row/continuation.
+- **F7**: `win_doc_load.c` — общий загрузчик preview/main; preview владеет явным
+  `PreviewDoc` и документирован как исключение из `WinSession`.
+- **F8**: spawn/env вынесены в `win_recovery_spawn.c/h`; `win_recovery` — только
+  storage/claim/load.
+- **`g_dlg_depth`**: `win_modal_enter/leave` вокруг `dlg_buttons`, About, Settings,
+  Open и Save As.
+
+Остались: F4 payload (последним), статусбар, единый `emit_line`/
+`brd_doc_source_offsets`, `brd_hist_push`, `raw_buf`, frame-тесты `win_main.c`.
+
 ## Кандидаты по приоритету
 
 ### 1. F3 — оконные display-опции живут в панелях

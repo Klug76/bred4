@@ -234,7 +234,7 @@ UTEST(render, malayalam_letter_two_cells)
     ASSERT_TRUE(found);
 
     ASSERT_EQ(4u, brd_grid_line_cells(doc, 0));
-    brd_grid_recompute_max_cells(doc);
+    brd_cells_recompute_max(doc);
     ASSERT_EQ(4u, doc->max_cells);
     ASSERT_EQ(3u, brd_grid_cell_of_col(doc, 0, 4));
 
@@ -1813,7 +1813,7 @@ UTEST(render, big_file_vscroll_frames)
     BrdDoc *doc = brd_doc_from_file(file, pool);
     ASSERT_TRUE(doc != NULL);
     ASSERT_EQ((int)lines + 1, doc->line_count);   /* trailing empty line */
-    brd_grid_recompute_max_cells(doc);
+    brd_cells_recompute_max(doc);
 
     BrdView view = { .doc = doc, .show_invisibles = false };
 

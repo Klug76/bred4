@@ -1213,7 +1213,8 @@ bool brd_wrap_byte_cell(BrdWrap *w, BrdDoc *doc, int line, uint32_t byte,
                         uint32_t *out_cell)
 {
     if (!w || !doc || !out_cell) return false;
-    if (line < 0 || line >= w->line_count) return false;
+    if (line < 0 || line >= w->line_count || line >= doc->line_count)
+        return false;
     if (!brd_wrap_ensure_line(w, doc, line)) return false;
     WrapBreaks *br = line_breaks(w, line);
     if (!br || br->count < 2) return false;
@@ -1228,20 +1229,12 @@ bool brd_wrap_byte_cell(BrdWrap *w, BrdDoc *doc, int line, uint32_t byte,
     uint32_t k    = point_of_byte(br, byte);
     uint32_t off  = br->pts[k].byte;
     uint32_t cell = br->pts[k].cell;
-    for (;;) {
-        if (off >= byte) break;
-        BrdCluster c;
-        if (!brd_cluster_next(lb.ptr, lb.len, off, BRD_TAB_SIZE, cell, &c))
-            break;
-        uint32_t step_start = cell;
-        off  += c.byte_len;
-        cell += c.cells;
-        if (off > byte) {
-            *out_cell = step_start;
-            return true;
-        }
-    }
-    *out_cell = cell;
+
+    BrdClusterHit hit;
+    if (!brd_cluster_walk(&lb, off, cell, byte, UINT32_MAX, NULL,
+                          &hit, NULL))
+        return false;
+    *out_cell = hit.cell;
     return true;
 }
 
@@ -1249,7 +1242,8 @@ bool brd_wrap_cell_col(BrdWrap *w, BrdDoc *doc, int line, uint32_t cell,
                        uint32_t *out_byte)
 {
     if (!w || !doc || !out_byte) return false;
-    if (line < 0 || line >= w->line_count) return false;
+    if (line < 0 || line >= w->line_count || line >= doc->line_count)
+        return false;
     if (!brd_wrap_ensure_line(w, doc, line)) return false;
     WrapBreaks *br = line_breaks(w, line);
     if (!br || br->count < 2) return false;
@@ -1277,8 +1271,13 @@ bool brd_wrap_cell_col(BrdWrap *w, BrdDoc *doc, int line, uint32_t cell,
             break;
         uint32_t end_cell = at + (uint32_t)c.cells;
         if (cell < end_cell) {
-            *out_byte = (2u * (cell - at) < c.cells)
-                ? off : off + c.byte_len;
+            BrdCmapEntry e = {
+                .byte_off   = off,
+                .byte_len   = c.byte_len,
+                .first_cell = at,
+                .cells      = c.cells,
+            };
+            *out_byte = brd_cmap_byte_at(&e, cell);
             return true;
         }
         off = off + c.byte_len;

@@ -4,8 +4,11 @@
 #include <commctrl.h>
 #include <shellapi.h>
 #include "win_edit.h"
+#include "win_ui.h"
 #include "win_file_io.h"
+#include "win_doc_load.h"
 #include "win_recovery.h"
+#include "win_recovery_spawn.h"
 #include "win_session.h"
 #include "win_mru.h"
 #include "win_toast.h"
@@ -73,6 +76,7 @@ extern HWND g_marker;
 extern HWND g_panes[2];
 extern HWND g_active_pane;
 extern bool g_split_on;
+extern WinUiState g_ui;
 extern UINT g_dpi;
 extern HINSTANCE g_inst;
 extern FloPool *g_pool;
@@ -93,6 +97,10 @@ void win_toolbar_tip(int cmd, WCHAR *out, int cap);
 void win_toolbar_destroy(void);
 extern HACCEL g_accel;
 extern int g_dlg_depth;
+
+/* Modal-dialog depth: activation disk checks are suppressed while > 0. */
+void win_modal_enter(void);
+void win_modal_leave(void);
 extern BrdMru g_mru;
 extern bool g_mru_loaded;
 extern HMENU g_recent_menu;

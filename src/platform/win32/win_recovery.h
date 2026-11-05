@@ -16,12 +16,12 @@
  * written atomically (.tmp + MoveFileExW). A file is claimed by renaming
  * it to "<name>.<pid>.claim" before loading; unclaim renames it back.
  *
- * Policy lives in win_main: this module only stores, finds and restores.
+ * Policy lives in win_main; process spawning and the child environment
+ * protocol live in win_recovery_spawn.h. This module only stores, finds,
+ * loads and releases recovery containers.
  */
 
-#define BRED4_RECOVERY_ENV         L"BRED4_RECOVER_FILE"
 #define BRED4_RECOVERY_DIR_ENV     L"BRED4_RECOVERY_DIR"
-#define BRED4_RECOVERY_PARENT_ENV  L"BRED4_RECOVER_PARENT"
 
 typedef struct {
     WCHAR          path[MAX_PATH];   /* canonical; empty = NoName */
@@ -51,12 +51,6 @@ bool win_recovery_peek(const WCHAR *file, RecoveryInfo *info);
 /* Renames a claim back to its .brd name and returns that path. */
 bool win_recovery_unclaim(const WCHAR *claim, WCHAR out_file[MAX_PATH]);
 
-/* Reads and clears BRED4_RECOVER_FILE. */
-bool win_recovery_child_file(WCHAR out[MAX_PATH]);
-
-/* Reads and clears BRED4_RECOVER_PARENT; 0 when absent. */
-DWORD win_recovery_child_parent(void);
-
 /* Loads a claimed recovery into a document + its backing BrdFile. */
 BrdDoc *win_recovery_load(const WCHAR *file, FloPool *pool,
                           RecoveryInfo *info, BrdFile **out_file);
@@ -72,19 +66,6 @@ typedef enum {
 BrdDoc *win_recovery_load_ex(const WCHAR *file, FloPool *pool,
                              RecoveryInfo *info, BrdFile **out_file,
                              WinRecoveryLoadStatus *out_status);
-
-/* Starts a child process restoring one claim; on failure unclaims it. */
-bool win_recovery_spawn(const WCHAR *claim);
-
-/* Claim consumer for the fan-out (production: win_recovery_spawn). It owns
- * the claim — releases it on success by handing it to the child, or puts it
- * back on failure. */
-typedef bool (*WinRecoverySpawnFn)(const WCHAR *claim);
-
-/* Starts one child per remaining claim. A failed spawn ends the fan-out:
- * its claim went back to the .brd name, so retrying in this process would
- * re-claim the same file forever. Returns the number of children started. */
-int win_recovery_spawn_all(WinRecoverySpawnFn spawn);
 
 /* Delete a snapshot; true when the file is gone (an already missing file
  * counts as success). A failure to delete is logged. */

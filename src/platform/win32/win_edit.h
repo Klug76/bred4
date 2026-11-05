@@ -148,6 +148,9 @@ bool win_edit_get_wrap(HWND edit);
 void win_edit_set_invisibles(HWND edit, bool on);
 bool win_edit_get_invisibles(HWND edit);
 
+/* Per-pane crosshair overlay. */
+void win_edit_set_crosshair(HWND edit, bool on);
+
 /* Line-number gutter, window-wide. Hidden gutter leaves a 1px inset and
  * no band; preview panes keep it off regardless of the flag. */
 void win_edit_set_line_numbers(HWND edit, bool on);

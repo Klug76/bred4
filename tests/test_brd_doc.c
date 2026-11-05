@@ -1209,7 +1209,7 @@ UTEST_F(DocFixture, MaxCellsLongLineEditStaysExact)
     BrdDoc *doc = brd_doc_from_file(f, utest_fixture->pool);
     ASSERT_TRUE(doc != NULL);
 
-    brd_grid_recompute_max_cells(doc);
+    brd_cells_recompute_max(doc);
     ASSERT_EQ(n, doc->max_cells);
     ASSERT_EQ(0, doc->max_cells_row);
 
@@ -1243,7 +1243,7 @@ UTEST_F(DocFixture, MaxCellsNonArgmaxLineGrowsStaysExact)
     BrdDoc *doc = brd_doc_from_file(f, utest_fixture->pool);
     ASSERT_TRUE(doc != NULL);
 
-    brd_grid_recompute_max_cells(doc);
+    brd_cells_recompute_max(doc);
     ASSERT_EQ(na, doc->max_cells);
     ASSERT_EQ(0, doc->max_cells_row);
 
@@ -1544,7 +1544,7 @@ UTEST_F(DocFixture, TabEditOnMegaLineWithAnchorStaysExact)
     ASSERT_TRUE(brd_doc_insert_bytes(doc, 0, 0, (const uint8_t *)text,
                                      70000, &ei, &nr, &nc));
     ASSERT_EQ(70000u, brd_grid_line_cells(doc, 0));
-    brd_grid_note_cell(doc, 0, 68000, 68000);
+    brd_deriv_note_cell(doc, 0, 68000, 68000);
 
     BrdGridWalkStats g0, g1;
     brd_grid_debug_walk_stats(&g0);
@@ -2045,7 +2045,7 @@ UTEST(IndentRange, TenThousandRowsOneUndo)
     }
     BrdFile *f = brd_file_from_mem(buf, (uint32_t)n * 2);
     BrdDoc *doc = brd_doc_from_file(f, pool);
-    brd_grid_recompute_max_cells(doc);
+    brd_cells_recompute_max(doc);
     ASSERT_EQ(n + 1, doc->line_count);
 
     int8_t *deltas = (int8_t *)malloc((size_t)n);
@@ -3044,7 +3044,7 @@ UTEST_F(DocFixture, TabEditUsesCheckpoint)
                                      &ei, &nr, &nc));
     ASSERT_EQ(40004u, brd_grid_line_cells(doc, 0));
 
-    brd_grid_note_cell(doc, 0, 39990, 39990);
+    brd_deriv_note_cell(doc, 0, 39990, 39990);
     BrdGridWalkStats g0, g1;
     brd_grid_debug_walk_stats(&g0);
     ASSERT_TRUE(brd_doc_insert_bytes(doc, 0, 39990, (const uint8_t *)"xy", 2,
@@ -3075,7 +3075,7 @@ UTEST_F(DocFixture, SnapColUsesCheckpoint)
     int nr, nc;
     ASSERT_TRUE(brd_doc_insert_bytes(doc, 0, 0, (const uint8_t *)text, 40000,
                                      &ei, &nr, &nc));
-    brd_grid_note_cell(doc, 0, 30000, 30000);
+    brd_deriv_note_cell(doc, 0, 30000, 30000);
 
     BrdGridWalkStats g0, g1;
     brd_grid_debug_walk_stats(&g0);
@@ -3089,7 +3089,7 @@ UTEST_F(DocFixture, SnapColUsesCheckpoint)
     brd_grid_debug_walk_stats(&g1);
     ASSERT_EQ(0u, (uint32_t)(g1.snap_clusters - g0.snap_clusters));
 
-    brd_grid_note_cell(doc, 0, 40000, 40000);
+    brd_deriv_note_cell(doc, 0, 40000, 40000);
     brd_grid_debug_walk_stats(&g0);
     ASSERT_EQ(40000u, brd_doc_snap_col(doc, 0, 40000));
     brd_grid_debug_walk_stats(&g1);

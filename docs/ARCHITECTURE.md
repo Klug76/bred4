@@ -31,13 +31,16 @@ bred4/
                           # brd_series.h), brd_gap, brd_history, brd_mru
                           # (список последних файлов), brd_find_prefs
                           # (история поиска/замены), brd_view_persist (общий
-                          # persisted-view), brd_ini (строчный формат stores),
-                          # brd_search (Two-Way memmem, Unicode fold,
+                          # persisted-view), brd_deriv (per-line caches:
+                          # карта/landmarks/чекпойнт), brd_ini (строчный формат
+                          # stores), brd_search (Two-Way memmem, Unicode fold,
                           # перечисление совпадений), brd_fold_table (генерируемая
                           # CaseFolding C+S), text grid/layout
     platform/win32/       # win_main (контроллер) + win_main_save/menu/mru/recovery
                           #   + win_main_layout + win_toolbar + win_main_internal.h;
-                          # win_session
+                          # win_ui (оконные display-флаги), win_doc_load (общий
+                          # загрузчик preview/main), win_recovery_spawn
+                          # (CreateProcess + env handoff), win_session
                           # (владелец документа), win_edit_ctl/input/edit/view
                           # + win_edit_clipboard/win_edit_move + win_edit_internal.h
                           # (панель), win_find (виджет поиска/замены),
@@ -74,7 +77,8 @@ bred4/
    именованный mutex: `settings.ini` — `win_prefs` (`Local\Bred4Prefs`), `find.ini`
    — `win_find_store` (`Local\Bred4Find`), `mru.ini` — `win_mru` (`Local\Bred4Mru`).
    Общий низкий уровень (пути, чтение с лимитом, atomic replace, чистка tmp) —
-   `win_state_file`; он единственный новый модуль в allow-list `fs_policy`. Файлы
+   `win_state_file`; процессный handoff recovery (`CreateProcessW` + env) — отдельный
+   `win_recovery_spawn`; оба в allow-list `fs_policy`. Файлы
    независимы: межфайловых инвариантов нет, поэтому набор не обязан быть атомарным,
    атомарен каждый файл по отдельности.
 4. **Shell-диалоги Open/Save** — обход каталога выполняет comdlg32; превью выделенного
@@ -161,13 +165,16 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
   raw_buf, ноль копий; первая правка **активирует** строку: `brd_sesc_decode` raw-спана в
   пер-строчный байтовый гэп (`BrdGap`, текст в пуле), дальше гэп — истина. Ленивые поля:
   `cells` (всего ячеек, шрифтонезависимо, для wrap/скролла/сохранения ширины) и `deriv`.
-- **`BrdDeriv`** — единственное место пер-строчных производных кэшей (malloc, лениво):
-  кластерная карта M2 (`{byte_off, cells}`, оконная для длинных строк), landmarks и
+- **`BrdDeriv`** — единственное место пер-строчных производных кэшей (malloc, лениво;
+  `brd_deriv.h/.c`, владелец — doc layer, grid только заполняет): кластерная карта M2
+  (`{byte_off, cells}`, оконная для длинных строк), landmarks и
   чекпойнт `(ck_byte, ck_cell)`: row-local граница кластера с абсолютной клеткой, не
   привязанная к `version` карты. Байтовые спаны подсветки Т10 и `lex_end` — запланированы,
-  в `BrdDeriv` их пока нет. Чекпойнт транслирует `brd_grid_note_edit`
-  (insert/delete/undo/redo), сидят `cell_of_col`/`snap_col` и wrap-aware `note_cell_at`;
-  структурные операции чекпойнт сбрасывают. Ничего подобного не хранится в BrdLine.
+  в `BrdDeriv` их пока нет. Чекпойнт транслирует `brd_deriv_note_edit`
+  (insert/delete/undo/redo), сидят `brd_deriv_seed`/`brd_cluster_walk`; структурные
+  операции чекпойнт сбрасывают. Тот же `brd_cluster_walk` обслуживает `brd_doc_snap_col`,
+  `brd_grid_cell_of_col` и wrap-конвертер `brd_wrap_byte_cell`; правило середины кластера
+  cell→byte — один `brd_cmap_byte_at`. Ничего подобного не хранится в BrdLine.
 - Массив строк: ОДИН непрерывный `BrdLine[]` в одном блоке пула (один хендл), доступ только
   через inline-аксессор `brd_doc_line(doc,i)`. Рост — с headroom
   (`reserved = size + max(64, rows/8)·sizeof(BrdLine)`): gap-аллокации ложатся за массив,
@@ -254,7 +261,7 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
   ресинкаются в сдвинутые старые брейки — иначе мега-строка считалась бы одним рядом, и
   reveal каретки после Enter парковал вид на сотни рядов мимо (пока фоновый скан не
   измерит строку заново). `BrdDeriv`-landmarks сдвигаются правкой
-  (`brd_grid_note_edit`) и не стираются при пересборке от нуля; окно карты у визуального
+  (`brd_deriv_note_edit`) и не стираются при пересборке от нуля; окно карты у визуального
   ряда строится от его начала (`brd_grid_ensure_map_seeded`) — кадр не пересобирает одну
   карту на каждый ряд. `v_scroll` — визуальные ряды. Ширина ряда не ниже
   `WRAP_MIN_WIDTH_CELLS = 16` (иначе мега-строка распадалась бы на ряд на клетку —
@@ -283,7 +290,8 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
   и конец ряда от End/клика — та же позиция, куда приходят стрелки (иначе ← с начала
   продолжения перескакивала кластер и `End→→←` терял позицию). End/Up-кламп → END;
   Down/клик → сторона по точке клика. Тоггл window-wide
-  (Alt+Z, меню View), раскладка per-pane; BLOCK-селекция при wrap сбрасывается и
+  (Alt+Z, меню View), раскладка per-pane; runtime-владелец флага — `WinUiState` кадра
+  (`win_ui.c`), панели получают applied mirror. BLOCK-селекция при wrap сбрасывается и
   недоступна (Т12), STREAM-выделение тоггл переживает (координаты логические). MRU/recovery-формат остаётся логическим: `win_edit_get_view` конвертирует
   v_scroll visual→logical при записи, `restore_view` в wrap-панели игнорирует v_scroll (вид
   выводится от каретки). Состояние wrap не персистится (M7).
@@ -307,6 +315,7 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
   (мультиоконность от одного процесса исключена — решение автора 2026-10-23); класс
   `Bred4MainWnd`; edit-панель — дочерний HWND-класс `Bred4EditCtrl` (состояние в `GWLP_USERDATA`, аллокация в `WM_NCCREATE`, освобождение в `WM_NCDESTROY`).
 - Split: панели разделяют один `BrdDoc`, у каждой свой `EditorView` (в v1 — фиксированный split как в прототипе, перетаскиваемый разделитель — в полировке). Синхронизация: `WM_APP_DOC_CHANGED` **только через SendMessage** (lParam — указатель на стек; PostMessage = use-after-free). lParam — `BrdEditNote`: `steps` — цепочка `BrdEditInfo` по фактическим шагам (undo/redo группы, транзакция «удалить выделение + вставить»), сосед проводит через неё каретку/выделение и климпит один раз в конце; `wrap` — цепочка для пересчёта wrap-раскладки (для undo/redo — суммарный net-`BrdEditInfo`, т.к. промежуточных строк в конечном документе уже нет).
+- Оконные display-опции (`wrap`, `invisibles`, `line_numbers`) живут в frame-owned `WinUiState` (`win_ui.c`): меню и тулбар читают его, панели получают applied mirror через `win_ui_apply_all`; `WinSettings` хранит только persisted `show_line_numbers`. `overwrite`/`crosshair` остаются per-pane. Debug-дефолты invisibles задаёт инициализация кадра, не `WM_NCCREATE`.
 - DPI: PerMonitorV2-манифест; `WM_DPICHANGED` приходит только top-level — пересылается панелям приватным сообщением. На Win7 — системный DPI, зум ручной. Все DIP-величины предмасштабируются (см. §6).
 - Тулбар: comctl32 `TOOLBARCLASSNAME`; иконки `res/tools24.bmp` (24px, bred3), кнопка 32×32 при 96 dpi. При смене DPI тулбар пересобирается, иконки масштабируются `StretchBlt` (nearest-neighbour, чтобы фон-цвет-ключ `COLOR_BTNFACE` оставался точным). Кнопки без текста (`iString = -1`), тултипы приходят через `TBN_GETINFOTIP`. Кнопка Open — `TBSTYLE_DROPDOWN`: иконка открывает диалог, стрелка — MRU-меню. Состояние кнопок событийное (`BRED4WM_CARET`/`DOC_CHANGED`/`PANE_FOCUSED`/`SET_WRAP`), Paste обновляется по `WM_CLIPBOARDUPDATE`; повторные обновления гасит кэш битовой маски.
 
@@ -345,13 +354,13 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
 ## 11. Тесты
 
 - Ядро (core) — utest.h, нативный запуск (VMemOps/posix-подобный бэкенд прототипа); бенчи отдельным бинарником (ubench.h).
-- ctest — 43 записи (2026-11-05): 40 блокирующих (24 core-бинарника, включая
-  `test_brd_doc`/`test_brd_doc_stress`; 13 Win32-целей — glyphs/render/edit/matrix/
-  monkey/monkey_split/recovery/MRU/prefs/find_store/find/file_io/session — и
+- ctest — 44 записи (2026-11-05): 41 блокирующая (24 core-бинарника, включая
+  `test_brd_doc`/`test_brd_doc_stress`; 14 Win32-целей — glyphs/render/edit/matrix/
+  monkey/monkey_split/recovery/MRU/prefs/find_store/find/file_io/session/doc_load — и
   статические `core_pure`/`fs_policy`/`test_hermetic`) и 3 perf-записи
   (`test_render_win32_perf`, `test_render_win32_perf_big`,
   `test_edit_win32_perf`).
-- Метки: `fast` (39 записей), `slow` (только `test_brd_doc_stress`: мега-строки и
+- Метки: `fast` (40 записей), `slow` (только `test_brd_doc_stress`: мега-строки и
   paste storm, ~35 с Debug / ~60 с ASan), `core`, `win32`, `policy`, `perf`.
   Быстрый цикл — `test.bat fast` (~15 с Debug); `test.bat core|win32` — быстрые
   кейсы модуля, `test.bat slow|full` и конфигурация вторым аргументом
@@ -410,7 +419,9 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
   в `%LOCALAPPDATA%\Bred4` (UTF-8, у каждого свой `version=1`).
   `settings.ini` — `[settings]` (`reload_on_activate=0|1|2`; `show_line_numbers=0|1`;
   отсутствие ключей — defaults `2` и `1`), владелец `win_prefs`, слияние по полям
-  относительно последнего загруженного снимка. `find.ini` — `[find]` (`flags=`,
+  относительно последнего загруженного снимка. Runtime-копия оконных display-флагов —
+  frame-owned `WinUiState` (`win_ui.c`); `WinSettings.show_line_numbers` — только
+  persisted слой, меню/тулбар читают `g_ui`. `find.ini` — `[find]` (`flags=`,
   `pattern=`) и `[replace]` (`text=`), владелец `win_find_store`, слияние —
   local-first union историй, флаги локальные, запись пропускается без изменений.
   `mru.ini` — `[recent]`, владелец `win_mru`, запись

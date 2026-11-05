@@ -171,6 +171,14 @@ bool win_edit_get_invisibles(HWND edit)
     return st && st->view.show_invisibles;
 }
 
+void win_edit_set_crosshair(HWND edit, bool on)
+{
+    EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
+    if (!st || st->view.show_crosshair == on) return;
+    st->view.show_crosshair = on;
+    InvalidateRect(edit, NULL, FALSE);
+}
+
 void win_edit_set_line_numbers(HWND edit, bool on)
 {
     EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
@@ -257,7 +265,7 @@ static int snap_col_here(EditState *st, int row, uint32_t col)
         && brd_wrap_ensure_line(v->wrap_state, v->doc, row)) {
         uint32_t sb, sc;
         if (brd_wrap_snap_byte(v->wrap_state, v->doc, row, col, &sb, &sc)) {
-            brd_grid_note_cell(v->doc, row, sb, sc);
+            brd_deriv_note_cell(v->doc, row, sb, sc);
             return (int)sb;
         }
     }
@@ -345,7 +353,7 @@ void win_edit_restore_view_at_cell(HWND edit, const BrdView *snapshot,
             uint32_t note_cell;
             if (brd_wrap_byte_cell(v->wrap_state, v->doc, row, col,
                                    &note_cell))
-                brd_grid_note_cell(v->doc, row, col, note_cell);
+                brd_deriv_note_cell(v->doc, row, col, note_cell);
         } else {
             col = brd_grid_col_of_cell(st->view.doc, row, caret_cell);
         }

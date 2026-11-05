@@ -13,6 +13,7 @@
 #include <windows.h>
 #include "utest.h"
 #include "platform/win32/win_edit.h"
+#include "platform/win32/win_ui.h"
 #include "core/flo_pool.h"
 #include "core/brd_doc.h"
 #include "core/brd_alloc.h"
@@ -78,7 +79,7 @@ static void open_text(const char *utf8)
     g_pool = flo_pool_create(8, test_vmem_ops());
     g_file = brd_file_from_mem(buf, (uint32_t)n);
     g_doc  = brd_doc_from_file(g_file, g_pool);
-    brd_grid_recompute_max_cells(g_doc);   /* load_path does the same */
+    brd_cells_recompute_max(g_doc);   /* load_path does the same */
     win_edit_set_doc(g_edit, g_doc);
     if (g_edit2) win_edit_set_doc(g_edit2, g_doc);
 }
@@ -95,7 +96,7 @@ static void open_text_forced(const char *bytes, BrdEncoding enc)
     g_pool = flo_pool_create(8, test_vmem_ops());
     g_file = brd_file_from_mem_force(buf, (uint32_t)n, enc);
     g_doc  = brd_doc_from_file(g_file, g_pool);
-    brd_grid_recompute_max_cells(g_doc);
+    brd_cells_recompute_max(g_doc);
     win_edit_set_doc(g_edit, g_doc);
     if (g_edit2) win_edit_set_doc(g_edit2, g_doc);
 }
@@ -764,7 +765,7 @@ UTEST(Edit, ScrollbarThumbTrackUsesFullRange)
     g_pool = flo_pool_create(64, test_vmem_ops());
     g_file = brd_file_from_mem(buf, n * 2);
     g_doc  = brd_doc_from_file(g_file, g_pool);
-    brd_grid_recompute_max_cells(g_doc);
+    brd_cells_recompute_max(g_doc);
     win_edit_set_doc(g_edit, g_doc);
 
     SCROLLINFO si;
@@ -801,7 +802,7 @@ UTEST(Edit, WheelAccumulatesHalfNotchesIntoOneStep)
     g_pool = flo_pool_create(8, test_vmem_ops());
     g_file = brd_file_from_mem(buf, (uint32_t)(n * (width + 1)));
     g_doc  = brd_doc_from_file(g_file, g_pool);
-    brd_grid_recompute_max_cells(g_doc);
+    brd_cells_recompute_max(g_doc);
     win_edit_set_doc(g_edit, g_doc);
 
     send_wheel(0, -60);
@@ -852,7 +853,7 @@ UTEST(Edit, ScanTimerShrinksMaxCells)
 {
     ASSERT_TRUE(env_ensure());
     open_text("aaaaaaaa\r\nb");
-    brd_grid_recompute_max_cells(g_doc);
+    brd_cells_recompute_max(g_doc);
     ASSERT_EQ(8u, g_doc->max_cells);
     exec(BRED4CMD_LINE_DOWN, false);             /* row 1 */
     exec(BRED4CMD_LINE_END, false);
@@ -1114,7 +1115,7 @@ static void open_narrow_long_line(void)
     memset(long_line, 'a', 300);
     long_line[300] = 0;
     open_text(long_line);
-    brd_grid_recompute_max_cells(g_doc);   /* live app does this at open */
+    brd_cells_recompute_max(g_doc);   /* live app does this at open */
     float cw, lh, pl, pt, pr;
     win_edit_debug_geometry(g_edit, g_doc, &cw, &lh, &pl, &pt, &pr);
     resize_edit((int)((float)pl + 10.4f * cw + (float)pr), 120);
@@ -1990,6 +1991,50 @@ UTEST(Edit, SplitCopyViewFollowsSelectionOff)
     ASSERT_FALSE(s.has_selection);
     ASSERT_EQ((int64_t)v.caret_row, (int64_t)s.caret_row);
     ASSERT_EQ((int64_t)v.caret_col, (int64_t)s.caret_col);
+}
+
+UTEST(EditUi, InitUsesPrefsAndDebugDefaults)
+{
+    WinSettings prefs = { 0 };
+    prefs.show_line_numbers = false;
+    WinUiState ui;
+    win_ui_init(&ui, &prefs);
+    ASSERT_FALSE(ui.wrap);
+    ASSERT_FALSE(ui.line_numbers);
+#ifdef _DEBUG
+    ASSERT_TRUE(ui.invisibles);
+#else
+    ASSERT_FALSE(ui.invisibles);
+#endif
+}
+
+UTEST(EditUi, ApplyAllFollowsSplitVisibility)
+{
+    ASSERT_TRUE(env_ensure2());
+    open_text("alpha\r\nbravo");
+
+    HWND panes[2] = { g_edit, g_edit2 };
+    WinUiState ui = { .wrap = true, .invisibles = true, .line_numbers = false };
+    win_ui_apply_all(&ui, panes, true);
+    ASSERT_TRUE(win_edit_get_wrap(g_edit));
+    ASSERT_TRUE(win_edit_get_wrap(g_edit2));
+    ASSERT_TRUE(win_edit_get_invisibles(g_edit));
+    ASSERT_TRUE(win_edit_get_invisibles(g_edit2));
+    ASSERT_FALSE(win_edit_get_line_numbers(g_edit));
+    ASSERT_FALSE(win_edit_get_line_numbers(g_edit2));
+
+    /* a hidden sibling keeps its wrap state until the split reveal */
+    ui.wrap = false;
+    win_ui_apply_all(&ui, panes, false);
+    ASSERT_FALSE(win_edit_get_wrap(g_edit));
+    ASSERT_TRUE(win_edit_get_wrap(g_edit2));
+
+    win_ui_apply_all(&ui, panes, true);
+    ASSERT_FALSE(win_edit_get_wrap(g_edit2));
+
+    ui.invisibles = false;
+    ui.line_numbers = true;
+    win_ui_apply_all(&ui, panes, true);
 }
 
 /* undo restore of a deleted >64K row (sample_minified.js shape: rows "" +
@@ -3172,7 +3217,7 @@ UTEST(Edit, WrapShiftSelectionAcrossBreak)
     ASSERT_TRUE(line != NULL);
     open_text(line);
     free(line);
-    brd_grid_recompute_max_cells(g_doc);
+    brd_cells_recompute_max(g_doc);
     win_edit_set_wrap(g_edit, true);
     resize_to_fit(20, 361);
 
@@ -3826,7 +3871,7 @@ UTEST(Edit, WrapNarrowPaneKeepsMinimumWidthAndScrollsH)
     ASSERT_TRUE(line != NULL);
     open_text(line);
     free(line);
-    brd_grid_recompute_max_cells(g_doc);
+    brd_cells_recompute_max(g_doc);
 
     /* ~10 visible cells: below the 16-cell floor */
     float cw, lh, pl, pt, pr;
@@ -3923,7 +3968,7 @@ UTEST(Edit, WrapResizeAcrossFloorClampsHScroll)
     ASSERT_TRUE(line != NULL);
     open_text(line);
     free(line);
-    brd_grid_recompute_max_cells(g_doc);
+    brd_cells_recompute_max(g_doc);
 
     float cw, lh, pl, pt, pr;
     win_edit_debug_geometry(g_edit, g_doc, &cw, &lh, &pl, &pt, &pr);
@@ -3966,7 +4011,7 @@ UTEST(Edit, WrapFloorFitFifteen)
     ASSERT_TRUE(line != NULL);
     open_text(line);
     free(line);
-    brd_grid_recompute_max_cells(g_doc);
+    brd_cells_recompute_max(g_doc);
     win_edit_set_wrap(g_edit, true);
 
     float cw, lh, pl, pt, pr;
@@ -4094,7 +4139,7 @@ UTEST(Edit, WrapToggleNearDocEndKeepsCaretVisible)
     ASSERT_TRUE(text != NULL);
     open_text(text);
     free(text);
-    brd_grid_recompute_max_cells(g_doc);
+    brd_cells_recompute_max(g_doc);
 
     exec(BRED4CMD_DOC_END, false);
     BrdView before = cur_view();
@@ -4142,7 +4187,7 @@ UTEST(Edit, WrapResizeKeepsTopRow)
     ASSERT_TRUE(text != NULL);
     open_text(text);
     free(text);
-    brd_grid_recompute_max_cells(g_doc);
+    brd_cells_recompute_max(g_doc);
     win_edit_set_wrap(g_edit, true);
 
     float cw, lh, pl, pt, pr;
@@ -4201,7 +4246,7 @@ UTEST(Edit, WrapResizeFocusedScanKeepsCaret)
     ASSERT_TRUE(text != NULL);
     open_text(text);
     free(text);
-    brd_grid_recompute_max_cells(g_doc);
+    brd_cells_recompute_max(g_doc);
     win_edit_set_wrap(g_edit, true);
 
     float cw, lh, pl, pt, pr;
@@ -4252,7 +4297,7 @@ UTEST(Edit, WrapResizeReanchorsGoal)
     ASSERT_TRUE(line != NULL);
     open_text(line);
     free(line);
-    brd_grid_recompute_max_cells(g_doc);
+    brd_cells_recompute_max(g_doc);
     win_edit_set_wrap(g_edit, true);
 
     float cw, lh, pl, pt, pr;
@@ -4309,7 +4354,7 @@ UTEST(Edit, WrapResizeOffscreenCaretKeepsView)
     ASSERT_TRUE(text != NULL);
     open_text(text);
     free(text);
-    brd_grid_recompute_max_cells(g_doc);
+    brd_cells_recompute_max(g_doc);
     win_edit_set_wrap(g_edit, true);
 
     float cw, lh, pl, pt, pr;
@@ -4357,7 +4402,7 @@ UTEST(Edit, WrapDocSwitchSameLineCount)
     ASSERT_TRUE(a != NULL);
     open_text(a);
     free(a);
-    brd_grid_recompute_max_cells(g_doc);
+    brd_cells_recompute_max(g_doc);
     win_edit_set_wrap(g_edit, true);
     resize_to_fit(40, 361);
     pump_wrap_scan();
@@ -4381,7 +4426,7 @@ UTEST(Edit, WrapDocSwitchSameLineCount)
     ASSERT_TRUE(b != NULL);
     open_text(b);
     free(b);
-    brd_grid_recompute_max_cells(g_doc);
+    brd_cells_recompute_max(g_doc);
     ASSERT_EQ(3, g_doc->line_count);
     ASSERT_TRUE(win_edit_get_wrap(g_edit));
     BrdView vb = cur_view();

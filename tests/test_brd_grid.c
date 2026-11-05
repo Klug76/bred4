@@ -74,6 +74,34 @@ UTEST_F(GridFixture, range_delete_frees_clean_line_deriv)
 }
 #endif
 
+UTEST_F(GridFixture, deriv_ensure_short_line_stays_null)
+{
+    insert_line(utest_fixture->doc, "short");
+    BrdLine *line = brd_doc_line(utest_fixture->doc, 0);
+    ASSERT_TRUE(line != NULL);
+    ASSERT_TRUE(line->deriv == NULL);
+    ASSERT_TRUE(brd_deriv_ensure(utest_fixture->doc, 0, 5) == NULL);
+    ASSERT_TRUE(line->deriv == NULL);
+}
+
+UTEST_F(GridFixture, cell_of_col_rejects_continuation_checkpoint)
+{
+    insert_line(utest_fixture->doc, "a\xC3\xA9" "b");
+    ASSERT_TRUE(brd_grid_ensure_map_whole(utest_fixture->doc, 0) != NULL);
+    /* byte 2 is the continuation byte of U+00E9 */
+    brd_deriv_note_cell(utest_fixture->doc, 0, 2, 1);
+    uint32_t kb, kc;
+    ASSERT_FALSE(brd_deriv_known_cell(utest_fixture->doc, 0, &kb, &kc));
+    ASSERT_EQ(2u, brd_grid_cell_of_col(utest_fixture->doc, 0, 3));
+}
+
+UTEST_F(GridFixture, cell_of_col_invalid_row_reads_nothing)
+{
+    insert_line(utest_fixture->doc, "abc");
+    ASSERT_EQ(0u, brd_grid_cell_of_col(utest_fixture->doc, -1, 2));
+    ASSERT_EQ(0u, brd_grid_cell_of_col(utest_fixture->doc, 1, 2));
+}
+
 /* "ab" + CJK + TAB + "c": cells 1,1,2,4,1 at byte offsets 0,1,2,5,6 */
 static const char WIDE_LINE[] = "ab\xE4\xBD\xA0\tc";
 
@@ -135,7 +163,7 @@ UTEST_F(GridFixture, malayalam_letter_and_escape)
     ASSERT_EQ(BRD_CLUSTER_ESCAPE, d->clusters[1].kind);
 
     ASSERT_EQ(3u, brd_grid_line_cells(utest_fixture->doc, 0));
-    brd_grid_recompute_max_cells(utest_fixture->doc);
+    brd_cells_recompute_max(utest_fixture->doc);
     ASSERT_EQ(3u, utest_fixture->doc->max_cells);
 
     ASSERT_EQ(2u, brd_grid_cell_of_col(utest_fixture->doc, 0, 3));
@@ -166,7 +194,7 @@ UTEST_F(GridFixture, line_cells_and_max)
     insert_line(utest_fixture->doc, WIDE_LINE);
     ASSERT_EQ(9u, brd_grid_line_cells(utest_fixture->doc, 0));
     ASSERT_EQ(9u, brd_doc_line(utest_fixture->doc, 0)->cells);
-    brd_grid_recompute_max_cells(utest_fixture->doc);
+    brd_cells_recompute_max(utest_fixture->doc);
     ASSERT_EQ(9u, utest_fixture->doc->max_cells);
 }
 
@@ -754,14 +782,14 @@ UTEST_F(GridFixture, CheckpointSurvivesUnrelatedEdit)
     ASSERT_TRUE(brd_doc_enter(doc, 0, 40000, &ei, &nr, &nc));
     ASSERT_TRUE(brd_doc_insert_bytes(doc, 1, 0, (const uint8_t *)"z", 1,
                                      &ei, &nr, &nc));
-    brd_grid_note_cell(doc, 0, 30000, 30000);
+    brd_deriv_note_cell(doc, 0, 30000, 30000);
 
     BrdGridWalkStats g0, g1;
     brd_grid_debug_walk_stats(&g0);
     ASSERT_TRUE(brd_doc_insert_bytes(doc, 1, 0, (const uint8_t *)"q", 1,
                                      &ei, &nr, &nc));
     uint32_t kb, kc;
-    ASSERT_TRUE(brd_grid_known_cell(doc, 0, &kb, &kc));
+    ASSERT_TRUE(brd_deriv_known_cell(doc, 0, &kb, &kc));
     ASSERT_EQ(30000u, kb);
     ASSERT_EQ(30000u, kc);
     ASSERT_EQ(30005u, brd_grid_cell_of_col(doc, 0, 30005));
@@ -776,7 +804,7 @@ UTEST_F(GridFixture, CheckpointTranslatesTabEdit)
 {
     BrdDoc *doc = utest_fixture->doc;
     fill_long_line(utest_result, doc, 40000);
-    brd_grid_note_cell(doc, 0, 40000, 40000);
+    brd_deriv_note_cell(doc, 0, 40000, 40000);
     BrdEditInfo ei;
     int nr, nc;
 
@@ -794,7 +822,7 @@ UTEST_F(GridFixture, CheckpointTranslatesTabEdit)
     ASSERT_TRUE(brd_doc_insert_bytes(doc, 0, 40001, (const uint8_t *)"bbb", 3,
                                      &ei, &nr, &nc));
     ASSERT_EQ(40007u, brd_grid_line_cells(doc, 0));
-    brd_grid_note_cell(doc, 0, 40004, 40007);
+    brd_deriv_note_cell(doc, 0, 40004, 40007);
     ASSERT_TRUE(brd_doc_insert_bytes(doc, 0, 40002, (const uint8_t *)"x", 1,
                                      &ei, &nr, &nc));
     ASSERT_EQ(40008u, brd_grid_line_cells(doc, 0));
@@ -833,19 +861,19 @@ UTEST_F(GridFixture, CheckpointStructuralInvalidation)
     int nr, nc;
     uint32_t kb, kc;
 
-    brd_grid_note_cell(doc, 0, 30000, 30000);
+    brd_deriv_note_cell(doc, 0, 30000, 30000);
     ASSERT_TRUE(brd_doc_enter(doc, 0, 35000, &ei, &nr, &nc));  /* split */
-    ASSERT_TRUE(brd_grid_known_cell(doc, 0, &kb, &kc));
+    ASSERT_TRUE(brd_deriv_known_cell(doc, 0, &kb, &kc));
     ASSERT_EQ(30000u, kb);
     ASSERT_TRUE(brd_doc_enter(doc, 0, 10000, &ei, &nr, &nc));  /* past ck */
-    ASSERT_TRUE(!brd_grid_known_cell(doc, 0, &kb, &kc) || kb <= 10000);
+    ASSERT_TRUE(!brd_deriv_known_cell(doc, 0, &kb, &kc) || kb <= 10000);
 
     /* line 1 is a^25000; deleting 500 bytes before its checkpoint must
        not leave the old (unshifted) boundary in place */
-    brd_grid_note_cell(doc, 1, 20000, 20000);
+    brd_deriv_note_cell(doc, 1, 20000, 20000);
     ASSERT_TRUE(brd_doc_delete_range(doc, 1, 10000, 1, 10500, &ei));
     uint32_t kb2, kc2;
-    ASSERT_TRUE(!brd_grid_known_cell(doc, 1, &kb2, &kc2) || kb2 != 20000);
+    ASSERT_TRUE(!brd_deriv_known_cell(doc, 1, &kb2, &kc2) || kb2 != 20000);
 }
 
 /* Regression for the landmark translation: stable_byte is in NEW byte
@@ -862,14 +890,14 @@ UTEST_F(GridFixture, NoteEditDropsStaleMarkBeforeStable)
     d->marks[0].cell = 32780;
     d->mark_count = 1;
     d->version = doc->content_version - 1;
-    brd_grid_note_edit(doc, 0, 10, 10, 0, -10, 32780);
+    brd_deriv_note_edit(doc, 0, 10, 10, 0, -10, 32780);
     ASSERT_EQ(0u, d->mark_count);            /* 32770 < stable */
 
     d->marks[0].byte = 32800;
     d->marks[0].cell = 32800;
     d->mark_count = 1;
     d->version = doc->content_version - 1;
-    brd_grid_note_edit(doc, 0, 10, 10, 0, -10, 32780);
+    brd_deriv_note_edit(doc, 0, 10, 10, 0, -10, 32780);
     ASSERT_EQ(1u, d->mark_count);            /* 32790 >= stable */
     ASSERT_EQ(32790u, d->marks[0].byte);
     ASSERT_EQ(32790u, d->marks[0].cell);

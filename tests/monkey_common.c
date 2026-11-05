@@ -52,7 +52,7 @@ bool monkey_open_file(MonkeyEnv *m, const char *path)
     if (!m->file) { monkey_free_doc(m); return false; }
     m->doc = brd_doc_from_file(m->file, m->pool);
     if (!m->doc) { monkey_free_doc(m); return false; }
-    brd_grid_recompute_max_cells(m->doc);
+    brd_cells_recompute_max(m->doc);
     for (int i = 0; i < 2; i++)
         if (m->edit[i])
             win_edit_set_doc(m->edit[i], m->doc);

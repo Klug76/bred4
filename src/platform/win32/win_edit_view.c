@@ -293,7 +293,7 @@ void note_cell_at(EditState *st, int row, uint32_t col)
     if (!brd_wrap_line_exact(v->wrap_state, row)) return;
     uint32_t sb, sc;
     if (brd_wrap_snap_byte(v->wrap_state, v->doc, row, col, &sb, &sc))
-        brd_grid_note_cell(v->doc, row, sb, sc);
+        brd_deriv_note_cell(v->doc, row, sb, sc);
 }
 
 void note_caret_cell(EditState *st)

@@ -709,10 +709,6 @@ LRESULT CALLBACK edit_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         st->vt   = win_edit_renderer_d2d();
         st->self = wnd;
         st->show_line_numbers = true;
-#ifdef _DEBUG
-        st->view.show_invisibles = true;
-        st->view.show_crosshair  = true;
-#endif
         SetWindowLongPtrW(wnd, GWLP_USERDATA, (LONG_PTR)st);
         return TRUE;
 

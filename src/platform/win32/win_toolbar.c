@@ -173,7 +173,7 @@ void win_toolbar_update_state(void)
     if (doc && s_can_paste) bits |= TB_BIT_PASTE;
     if (win_session_has_text(&g_session))
         bits |= TB_BIT_FIND | TB_BIT_REPLACE;
-    bool wrap = g_active_pane && win_edit_get_wrap(g_active_pane);
+    bool wrap = g_ui.wrap;
 
     static const struct { uint32_t bit; int cmd; } buttons[] = {
         { TB_BIT_SAVE,  IDM_FILE_SAVE },

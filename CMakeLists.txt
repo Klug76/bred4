@@ -62,6 +62,7 @@ set(BRED4_CORE_SOURCES
   src/core/brd_width.c
   src/core/brd_width_table.c
   src/core/brd_cluster.c
+  src/core/brd_deriv.c
   src/core/brd_grid.c
   src/core/brd_wrap.c
   src/core/brd_word.c
@@ -110,6 +111,7 @@ set(BRED4_EDIT_SOURCES
   src/platform/win32/win_edit_move.c
   src/platform/win32/win_edit_input.c
   src/platform/win32/win_edit_ctl.c
+  src/platform/win32/win_ui.c
 )
 set(BRED4_RENDER_SOURCES
   src/platform/win32/render/win_edit_renderer_d2d.c
@@ -162,7 +164,9 @@ add_executable(bred4 WIN32
   src/platform/win32/win_toolbar.c
   src/platform/win32/win_session.c
   src/platform/win32/win_file_io.c
+  src/platform/win32/win_doc_load.c
   src/platform/win32/win_recovery.c
+  src/platform/win32/win_recovery_spawn.c
   src/platform/win32/win_mru.c
   src/platform/win32/win_state_file.c
   src/platform/win32/win_prefs.c
@@ -256,6 +260,18 @@ bred4_warnings_as_errors(test_session_win32)
 target_compile_definitions(test_session_win32 PRIVATE WIN_LOG_TEST)
 add_test(NAME test_session_win32 COMMAND test_session_win32)
 set_tests_properties(test_session_win32 PROPERTIES TIMEOUT 30 LABELS "fast;win32")
+
+# Shared document builder: AUTO detection vs forced encoding, BOM priority,
+# max_cells and ownership.
+add_executable(test_doc_load_win32 tests/test_doc_load_win32.c
+  src/platform/win32/win_doc_load.c
+  ${VMEM_SRC}
+)
+target_link_libraries(test_doc_load_win32 PRIVATE bred4_core_test)
+target_compile_definitions(test_doc_load_win32 PRIVATE FLO_DEBUG_MODE=2)
+bred4_warnings_as_errors(test_doc_load_win32)
+add_test(NAME test_doc_load_win32 COMMAND test_doc_load_win32)
+set_tests_properties(test_doc_load_win32 PROPERTIES TIMEOUT 30 LABELS "fast;win32")
 
 # Render presentation policy: glyph selection, UTF-16 output, dim flags.
 add_executable(test_render_glyphs tests/test_render_glyphs.c ${VMEM_SRC})
@@ -362,6 +378,7 @@ target_compile_definitions(test_monkey_split_win32 PRIVATE WIN_LOG_TEST WIN_TOAS
 # cleanup of stale/invalid files (own temp directory via env override).
 add_executable(test_recovery_win32 tests/test_recovery_win32.c
   src/platform/win32/win_recovery.c
+  src/platform/win32/win_recovery_spawn.c
   src/platform/win32/win_file_io.c
   $<TARGET_OBJECTS:bred4_log_test_objs>
   ${VMEM_SRC}

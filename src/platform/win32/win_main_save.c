@@ -253,7 +253,10 @@ bool save_as_flow(void)
     BrdEncoding enc = old_enc;
     BrdEol eol = BRD_EOL_NONE;
     bool bom = g_session.meta.bom;
-    if (!win_dlg_save_as(g_main, path, &enc, &eol, &bom)) return false;
+    win_modal_enter();
+    bool chosen = win_dlg_save_as(g_main, path, &enc, &eol, &bom);
+    win_modal_leave();
+    if (!chosen) return false;
 
     return write_and_commit_meta(path, enc, eol, bom, "save-as");
 }

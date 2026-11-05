@@ -379,13 +379,13 @@ void cells_apply_edit(BrdDoc *doc, int row, uint32_t cells_before,
 {
     BrdLine *line = brd_doc_line(doc, row);
     if (unresolved) {
-        brd_grid_forget_cell(doc, row);
+        brd_deriv_forget_cell(doc, row);
         touch_active_line(line);
         cells_bump(doc, row, 0);
         return;
     }
     uint32_t new_cells = (uint32_t)((int64_t)cells_before + delta);
-    brd_grid_note_edit(doc, row, edit_byte, old_len, new_len, delta, stable);
+    brd_deriv_note_edit(doc, row, edit_byte, old_len, new_len, delta, stable);
     brd_cells_publish(doc, row, new_cells);
 }
 
@@ -450,8 +450,8 @@ bool split_line_at(BrdDoc *doc, int row, int col, BrdEol new_head_eol)
     if (at > len) at = len;
 
     uint32_t ck_byte, ck_cell;
-    if (brd_grid_known_cell(doc, row, &ck_byte, &ck_cell) && ck_byte >= at)
-        brd_grid_forget_cell(doc, row);
+    if (brd_deriv_known_cell(doc, row, &ck_byte, &ck_cell) && ck_byte >= at)
+        brd_deriv_forget_cell(doc, row);
 
     uint32_t tail_len = 0;
     uint8_t *tail = brd_gap_extract(line->gap, at, len, &tail_len);
@@ -502,9 +502,9 @@ bool merge_lines_at(BrdDoc *doc, int row)
 
     uint32_t join_col = brd_doc_line_len(doc, row);
     uint32_t ck_byte, ck_cell;
-    if (brd_grid_known_cell(doc, row, &ck_byte, &ck_cell)
+    if (brd_deriv_known_cell(doc, row, &ck_byte, &ck_cell)
         && ck_byte >= join_col)
-        brd_grid_forget_cell(doc, row);
+        brd_deriv_forget_cell(doc, row);
 
     /* Copy the next line's bytes OUT of the pool before inserting into
      * this line's gap: the insert can grow the gap (flo_realloc →
@@ -887,30 +887,19 @@ uint32_t brd_doc_snap_col(BrdDoc *doc, int row, uint32_t col)
     if (col > lb.len) col = lb.len;
 
     brd_grid_debug_note_snap(1, 0);
-    uint32_t off = 0, cell = 0;
-    uint32_t ck_byte, ck_cell;
-    if (brd_grid_known_cell(doc, row, &ck_byte, &ck_cell) && ck_byte <= col) {
-        off  = ck_byte;
-        cell = ck_cell;
-    }
+    uint32_t off, cell;
+    brd_deriv_seed(doc, row, col, &off, &cell);
 
+    BrdClusterHit hit;
     uint32_t walked = 0;
-    while (off < col) {
-        BrdCluster c;
-        if (!brd_cluster_next(lb.ptr, lb.len, off, BRD_TAB_SIZE, cell, &c))
-            break;
-        walked++;
-        if (off + c.byte_len > col) {
-            brd_grid_debug_note_snap(0, walked);
-            brd_grid_note_cell(doc, row, off, cell);
-            return off;
-        }
-        off += c.byte_len;
-        cell += c.cells;
+    if (!brd_cluster_walk(&lb, off, cell, col, UINT32_MAX, NULL,
+                          &hit, &walked)) {
+        brd_grid_debug_note_snap(0, walked);
+        return 0;
     }
     brd_grid_debug_note_snap(0, walked);
-    brd_grid_note_cell(doc, row, off, cell);
-    return off;
+    brd_deriv_note_cell(doc, row, hit.byte, hit.cell);
+    return hit.byte;
 }
 
 /* ── single-line editing ───────────────────────────────────────────── */
@@ -1309,8 +1298,8 @@ bool delete_range_content(BrdDoc *doc, int r0, uint32_t c0,
         BrdLineBytes b = brd_doc_line_bytes(doc, r0);
         if (c0 > b.len || c1 > b.len) return false;
         uint32_t ck_byte, ck_cell;
-        if (brd_grid_known_cell(doc, r0, &ck_byte, &ck_cell) && ck_byte >= c0)
-            brd_grid_forget_cell(doc, r0);
+        if (brd_deriv_known_cell(doc, r0, &ck_byte, &ck_cell) && ck_byte >= c0)
+            brd_deriv_forget_cell(doc, r0);
 
         /* Exact cells are kept incrementally from the removed span: a
          * full recount here is O(line) and the mega line under wrap pays
@@ -1376,8 +1365,8 @@ bool delete_range_content(BrdDoc *doc, int r0, uint32_t c0,
     BrdLine *head = brd_doc_line(doc, r0);
     uint32_t hlen = brd_gap_len(head->gap);
     uint32_t ck_byte, ck_cell;
-    if (brd_grid_known_cell(doc, r0, &ck_byte, &ck_cell) && ck_byte >= c0)
-        brd_grid_forget_cell(doc, r0);
+    if (brd_deriv_known_cell(doc, r0, &ck_byte, &ck_cell) && ck_byte >= c0)
+        brd_deriv_forget_cell(doc, r0);
     brd_gap_delete(head->gap, c0, hlen - c0);
     head = brd_doc_line(doc, r0);   /* pool may have moved it */
     if (tail) {
@@ -1505,8 +1494,8 @@ bool insert_range_content(BrdDoc *doc, int row, uint32_t col,
 
     /* Structural phase — nothing below can fail. */
     uint32_t ck_byte, ck_cell;
-    if (brd_grid_known_cell(doc, row, &ck_byte, &ck_cell) && ck_byte >= col)
-        brd_grid_forget_cell(doc, row);
+    if (brd_deriv_known_cell(doc, row, &ck_byte, &ck_cell) && ck_byte >= col)
+        brd_deriv_forget_cell(doc, row);
     uint32_t added = 0;
     for (uint32_t i = 0; i < n; i++)
         added += count_escapes_in(pieces[i].text, pieces[i].len);
@@ -1774,7 +1763,7 @@ bool brd_doc_indent_range(BrdDoc *doc, int r0, int r1, bool outdent,
         line->gap = gaps[i];
         line->flags |= BRD_LF_ACTIVE | BRD_LF_CELLS_STALE | BRD_LF_DERIV_STALE;
         line->cells = BRD_CELLS_UNKNOWN;
-        brd_grid_forget_cell(doc, r);
+        brd_deriv_forget_cell(doc, r);
     }
 
     doc->content_version++;

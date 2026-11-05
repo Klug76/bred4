@@ -216,19 +216,16 @@ void file_menu_update_state(void)
                    | (g_session.meta.path[0] ? MF_ENABLED : MF_GRAYED));
 }
 
-/* Both display flags are window-wide: any pane reports the same state. */
+/* Both display flags are window-wide: the frame state is the only truth. */
 void view_menu_update_state(void)
 {
     if (!g_view_menu) return;
-    bool wrap = g_active_pane && win_edit_get_wrap(g_active_pane);
     CheckMenuItem(g_view_menu, IDM_VIEW_WRAP,
-                  MF_BYCOMMAND | (wrap ? MF_CHECKED : MF_UNCHECKED));
-    bool invis = g_active_pane && win_edit_get_invisibles(g_active_pane);
+                  MF_BYCOMMAND | (g_ui.wrap ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(g_view_menu, IDM_VIEW_INVIS,
-                  MF_BYCOMMAND | (invis ? MF_CHECKED : MF_UNCHECKED));
-    bool nums = g_active_pane && win_edit_get_line_numbers(g_active_pane);
+                  MF_BYCOMMAND | (g_ui.invisibles ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(g_view_menu, IDM_VIEW_LINE_NUMBERS,
-                  MF_BYCOMMAND | (nums ? MF_CHECKED : MF_UNCHECKED));
+                  MF_BYCOMMAND | (g_ui.line_numbers ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(g_view_menu, IDM_VIEW_SPLIT,
                   MF_BYCOMMAND | (g_split_on ? MF_CHECKED : MF_UNCHECKED));
 }

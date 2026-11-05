@@ -47,8 +47,8 @@ enum {
 
 /* All future per-line derived caches (cluster map, highlighting spans,
  * lexer end-state) hang off this malloc'd struct, never off BrdLine
- * itself — the line struct must not grow. Fields arrive with the render
- * milestone; the pointer + invalidation plumbing is wired now. */
+ * itself — the line struct must not grow. The doc layer owns its
+ * lifetime; brd_deriv.h defines the fields and allocation API. */
 typedef struct BrdDeriv BrdDeriv;
 
 typedef struct {

@@ -63,7 +63,7 @@ static BrdDoc *open_doc(FloPool *pool, const char *text, BrdFile **file_out)
 {
     BrdFile *f = make_file((const uint8_t *)text, strlen(text));
     BrdDoc *d = brd_doc_from_file(f, pool);
-    brd_grid_recompute_max_cells(d);
+    brd_cells_recompute_max(d);
     *file_out = f;
     return d;
 }
@@ -83,7 +83,7 @@ static BrdDoc *open_doc_bytes(FloPool *pool, const uint8_t *bytes, size_t len,
         brd_file_close(f);
         return NULL;
     }
-    brd_grid_recompute_max_cells(d);
+    brd_cells_recompute_max(d);
     *file_out = f;
     return d;
 }

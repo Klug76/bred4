@@ -1,0 +1,26 @@
+#include "win_ui.h"
+#include "win_edit.h"
+
+void win_ui_init(WinUiState *ui, const WinSettings *prefs)
+{
+    if (!ui) return;
+    ui->wrap = false;
+    ui->invisibles = false;
+#ifdef _DEBUG
+    ui->invisibles = true;
+#endif
+    ui->line_numbers = prefs ? prefs->show_line_numbers : true;
+}
+
+void win_ui_apply_all(const WinUiState *ui, HWND panes[2], bool split_on)
+{
+    if (!ui || !panes) return;
+    for (int i = 0; i < 2; i++) {
+        HWND pane = panes[i];
+        if (!pane) continue;
+        win_edit_set_line_numbers(pane, ui->line_numbers);
+        win_edit_set_invisibles(pane, ui->invisibles);
+        if (split_on || i == 0)
+            win_edit_set_wrap(pane, ui->wrap);
+    }
+}

@@ -62,7 +62,7 @@ static void open_text(const char *utf8)
     g_pool = flo_pool_create(8, test_vmem_ops());
     g_file = brd_file_from_mem(buf, (uint32_t)n);
     g_doc  = brd_doc_from_file(g_file, g_pool);
-    brd_grid_recompute_max_cells(g_doc);
+    brd_cells_recompute_max(g_doc);
     win_edit_set_doc(g_edit, g_doc);
 }
 

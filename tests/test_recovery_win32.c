@@ -14,6 +14,7 @@
 #include "core/brd_doc.h"
 #include "core/brd_save.h"
 #include "platform/win32/win_recovery.h"
+#include "platform/win32/win_recovery_spawn.h"
 #include "platform/win32/win_log.h"
 #include "test_vmem.h"
 #include <stdio.h>

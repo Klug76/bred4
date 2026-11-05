@@ -217,7 +217,7 @@ bool apply_replace_series(BrdDoc *doc, const uint8_t *b, uint32_t len,
         line->flags |= BRD_LF_ACTIVE | BRD_LF_CELLS_STALE
                      | BRD_LF_DERIV_STALE;
         line->cells   = BRD_CELLS_UNKNOWN;
-        brd_grid_forget_cell(doc, rows[r]);
+        brd_deriv_forget_cell(doc, rows[r]);
     }
 
     if (forward) escapes_sub(doc, esc_removed);

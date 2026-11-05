@@ -23,6 +23,10 @@
  * history depth (undo back to zero cleans it); after the first save any
  * change dirties it and only save/load/new clean up. The field is written
  * only by this module; callers ask win_session_dirty().
+ *
+ * One documented exception: the open dialog's preview owns a transient
+ * BrdDoc/BrdFile pair outside the session (PreviewDoc in win_dlg_open.c).
+ * It is never dirty, saved, listed in MRU or captured into recovery.
  */
 
 typedef struct {

@@ -5,10 +5,10 @@
 #include "win_edit.h"
 #include "win_log.h"
 #include "win_file_io.h"
+#include "win_doc_load.h"
 #include "core/brd_detect.h"
 #include "core/brd_doc.h"
 #include "core/brd_file.h"
-#include "core/brd_grid.h"
 #include <commdlg.h>
 #include <uxtheme.h>
 #include <wchar.h>
@@ -44,19 +44,34 @@ BrdEncHint win_dlg_ext_hint(const WCHAR *path)
 
 /* ── per-hook state (module static: one dialog at a time) ───────────── */
 
+typedef struct {
+    BrdFile *file;
+    BrdDoc  *doc;
+} PreviewDoc;
+
 static FloPool  *g_pool;
-static BrdFile  *g_prev_file;
-static BrdDoc   *g_prev_doc;
+static PreviewDoc g_prev;
 static bool      g_detect;       /* checkbox state */
 static bool      g_preview_ok;   /* layout sanity for the log */
 static BrdEncoding g_manual_enc; /* the combo's encoding (UTF-8 init) */
 
 static void empty_preview(HWND hdlg);
 
-static void close_preview(void)
+static void preview_close(PreviewDoc *p)
 {
-    if (g_prev_doc)  { brd_doc_close(g_prev_doc);  g_prev_doc  = NULL; }
-    if (g_prev_file) { brd_file_close(g_prev_file); g_prev_file = NULL; }
+    if (p->doc)  { brd_doc_close(p->doc);   p->doc  = NULL; }
+    if (p->file) { brd_file_close(p->file); p->file = NULL; }
+}
+
+/* Dock the new pair before releasing the old one: the pane never stands
+ * without a document. Ownership moves into g_prev. */
+static void preview_dock(HWND pv, PreviewDoc *next)
+{
+    win_edit_set_doc(pv, next->doc);
+    preview_close(&g_prev);
+    g_prev = *next;
+    next->file = NULL;
+    next->doc  = NULL;
 }
 
 /* stretch_preview — bred3's on_WM_SIZE: in screen coordinates
@@ -169,50 +184,41 @@ static void load_preview(HWND hdlg)
         rd = (DWORD)brd_file_slice_complete_len(trim_enc, buf, rd);
     }
 
-    /* auto keeps BOM priority; a manual pick overrides it (force) */
-    BrdFile *file = g_detect
-        ? brd_file_from_mem_enc(buf, rd, enc)
-        : brd_file_from_mem_force(buf, rd, enc);
-    if (!file) return;   /* from_mem_* consumed the buffer */
-    BrdDoc *doc = brd_doc_from_file(file, g_pool);
-    if (!doc) {
-        brd_file_close(file);
+    WinLoadedDoc ld;
+    WinDocLoadStatus status = win_doc_build_from_mem(
+        buf, rd, g_detect ? BRD_ENC_AUTO : (int)g_manual_enc,
+        win_dlg_ext_hint(path), g_pool, &ld);
+    if (status != WIN_DOC_LOAD_OK) {
+        win_doc_loaded_close(&ld);
         return;
     }
-    brd_grid_recompute_max_cells(doc);
-    win_edit_set_doc(pv, doc);
-    set_detected(hdlg, file, !g_detect);
 
-    /* swap-after-dock: the pane never stands without a document */
-    close_preview();
-    g_prev_file = file;
-    g_prev_doc  = doc;
+    PreviewDoc next = { ld.file, ld.doc };
+    preview_dock(pv, &next);
+    set_detected(hdlg, g_prev.file, !g_detect);
     win_log(WIN_LOG_INFO,
             "open-dlg: preview %ls (%Iu bytes, %d lines, enc %d)",
-            path, rd, doc->line_count, (int)file->encoding);
+            path, rd, g_prev.doc->line_count, (int)g_prev.file->encoding);
 }
 
 static void empty_preview(HWND hdlg)
 {
     HWND pv = GetDlgItem(hdlg, IDC_PREVIEW);
-    uint8_t *empty = (uint8_t *)malloc(2);   /* brd_file takes ownership */
+    uint8_t *empty = (uint8_t *)malloc(2);
     if (!empty || !pv) { free(empty); return; }
     SetWindowTextW(GetDlgItem(hdlg, IDC_ENC_DETECTED), L"");
     empty[0] = 0;
     empty[1] = 0;
-    BrdFile *f0 = brd_file_from_mem(empty, 0);
-    if (!f0) return;   /* from_mem consumed the buffer */
-    BrdDoc *d0 = brd_doc_from_file(f0, g_pool);
-    if (d0) {
-        brd_grid_recompute_max_cells(d0);
-        win_edit_set_doc(pv, d0);
-        win_edit_set_preview(pv, true);
-        close_preview();
-        g_prev_file = f0;
-        g_prev_doc  = d0;
-    } else {
-        brd_file_close(f0);
+
+    WinLoadedDoc ld;
+    if (win_doc_build_from_mem(empty, 0, BRD_ENC_AUTO, BRD_HINT_NONE,
+                               g_pool, &ld) != WIN_DOC_LOAD_OK) {
+        win_doc_loaded_close(&ld);
+        return;
     }
+    PreviewDoc next = { ld.file, ld.doc };
+    preview_dock(pv, &next);
+    win_edit_set_preview(pv, true);
 }
 
 static UINT_PTR CALLBACK open_hook(HWND hdlg, UINT msg, WPARAM wp, LPARAM lp)
@@ -321,7 +327,7 @@ bool win_dlg_open_file(HWND owner, FloPool *pool, WCHAR *out_path,
     } else {
         win_log(WIN_LOG_INFO, "open-dlg -> <cancel>");
     }
-    close_preview();
+    preview_close(&g_prev);
     g_pool = NULL;
     return chosen;
 }
