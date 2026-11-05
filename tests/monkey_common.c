@@ -413,8 +413,8 @@ uint8_t *monkey_doc_snapshot(MonkeyEnv *m, uint32_t *out_len)
 
 bool monkey_doc_matches_raw(const MonkeyEnv *m, int *out_bad_row)
 {
-    const uint8_t *exp = m->file->raw_buf + m->file->bom_len;
-    size_t exp_len = m->file->raw_size - (size_t)m->file->bom_len;
+    const uint8_t *exp = m->file->text_buf + m->file->bom_len;
+    size_t exp_len = m->file->text_len - (size_t)m->file->bom_len;
 
     size_t got_len = 0;
     for (int r = 0; r < m->doc->line_count; r++) {

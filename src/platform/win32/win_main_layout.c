@@ -14,30 +14,11 @@ void win_main_layout(void)
     int h = rc.bottom;
 
     SendMessageW(g_toolbar, WM_SIZE, 0, 0);
-    SendMessageW(g_status, WM_SIZE, 0, 0);
+    int sh = win_statusbar_layout(g_status, w, g_dpi);
 
-    /* status parts: [Ln/Col][char at caret][encoding][EOL][diagnostics].
-     * Edges are 96-dpi base sizes scaled up; on a narrow window the
-     * weighted fallback keeps the two-codepoint cell readable. */
-    static const int base[5] = { 170, 350, 500, 570, 640 };
-    static const int pct[5]  = { 20, 28, 22, 15, 15 };   /* cumulative */
-    int edges[5];
-    for (int i = 0; i < 5; i++)
-        edges[i] = MulDiv(base[i], (int)g_dpi, 96);
-    if (w < edges[4]) {
-        int acc = 0;
-        for (int i = 0; i < 5; i++) {
-            acc += pct[i];
-            edges[i] = w * acc / 100;
-        }
-    }
-    SendMessageW(g_status, SB_SETPARTS, 5, (LPARAM)edges);
-
-    RECT rt = { 0 }, rs = { 0 };
+    RECT rt = { 0 };
     GetWindowRect(g_toolbar, &rt);
-    GetWindowRect(g_status, &rs);
     int th = rt.bottom - rt.top;
-    int sh = rs.bottom - rs.top;
     win_main_toast_relayout();
     if (!g_panes[0]) return;
     if (!g_split_on) {
@@ -61,12 +42,11 @@ void win_main_layout(void)
 void win_main_toast_relayout(void)
 {
     if (!g_main || !g_toolbar || !g_status) return;
-    RECT rc = { 0 }, rt = { 0 }, rs = { 0 };
+    RECT rc = { 0 }, rt = { 0 };
     GetClientRect(g_main, &rc);
     GetWindowRect(g_toolbar, &rt);
-    GetWindowRect(g_status, &rs);
     int th = rt.bottom - rt.top;
-    int sh = rs.bottom - rs.top;
+    int sh = win_statusbar_height(g_status);
     int vsb = MulDiv(GetSystemMetrics(SM_CXVSCROLL), (int)g_dpi, 96);
     int hsb = MulDiv(GetSystemMetrics(SM_CYHSCROLL), (int)g_dpi, 96);
     int w = rc.right - vsb;

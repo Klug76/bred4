@@ -898,12 +898,45 @@ void block_set_active(EditState *st, int row, int32_t cell)
     goal_of_caret(st);
 }
 
+typedef struct {
+    bool    has_sel;
+    bool    is_block;
+    int32_t sel_r0, sel_c0, sel_r1, sel_c1;  /* stream span, bytes  */
+    int32_t blk_r0, blk_c0, blk_r1, blk_c1;  /* block rect, cells   */
+    int32_t caret_row, caret_col, caret_cell;
+    uint8_t caret_affinity;
+} WinSelSnap;
+
+_Static_assert(sizeof(WinSelSnap) <= BRD_SEL_SNAP_BYTES,
+               "WinSelSnap must fit the opaque core payload");
+
+static BrdOpSelSnap snap_encode(const WinSelSnap *w)
+{
+    BrdOpSelSnap s;
+    memset(&s, 0, sizeof s);
+    memcpy(s.data, w, sizeof *w);
+    return s;
+}
+
+static WinSelSnap snap_decode(const BrdOpSelSnap *s)
+{
+    WinSelSnap w;
+    memset(&w, 0, sizeof w);
+    if (s) memcpy(&w, s->data, sizeof w);
+    return w;
+}
+
+bool win_sel_snap_has_sel(const BrdOpSelSnap *s)
+{
+    return s && snap_decode(s).has_sel;
+}
+
 /* Snapshot of the pane's selection+caret for the undo record; taken
  * BEFORE any clear/delete along the edit path. */
 BrdOpSelSnap sel_snap_of(const EditState *st)
 {
     const BrdView *v = &st->view;
-    BrdOpSelSnap s = {0};
+    WinSelSnap s = {0};
     s.has_sel  = v->has_selection;
     s.is_block = (v->sel_mode == BRD_SEL_BLOCK);
     s.sel_r0 = v->sel_row0;  s.sel_c0 = v->sel_col0;
@@ -914,50 +947,51 @@ BrdOpSelSnap sel_snap_of(const EditState *st)
     s.caret_col  = v->caret_col;
     s.caret_cell = v->caret_cell;
     s.caret_affinity = v->caret_affinity;
-    return s;
+    return snap_encode(&s);
 }
 
 /* Put a recorded selection snapshot back on the pane. The platform
  * anchor becomes the corner opposite the caret so a following
  * shift-move extends from the right end. */
-void restore_sel_state(EditState *st, const BrdOpSelSnap *s)
+void restore_sel_state(EditState *st, const BrdOpSelSnap *src)
 {
     BrdView *v = &st->view;
+    WinSelSnap s = snap_decode(src);
     v->has_selection = true;
-    if (s->is_block) {
-        bool caret_at_tl = s->caret_row == s->blk_r0 &&
-                           s->caret_cell == s->blk_c0;
-        bool caret_at_tr = s->caret_row == s->blk_r0 &&
-                           s->caret_cell == s->blk_c1;
-        bool caret_at_bl = s->caret_row == s->blk_r1 &&
-                           s->caret_cell == s->blk_c0;
+    if (s.is_block) {
+        bool caret_at_tl = s.caret_row == s.blk_r0 &&
+                           s.caret_cell == s.blk_c0;
+        bool caret_at_tr = s.caret_row == s.blk_r0 &&
+                           s.caret_cell == s.blk_c1;
+        bool caret_at_bl = s.caret_row == s.blk_r1 &&
+                           s.caret_cell == s.blk_c0;
         /* anchor = the diagonal corner opposite the caret corner */
-        int ar = s->blk_r0, ac = s->blk_c0;
-        if (caret_at_tl)      { ar = s->blk_r1; ac = s->blk_c1; }
-        else if (caret_at_tr) { ar = s->blk_r1; ac = s->blk_c0; }
-        else if (caret_at_bl) { ar = s->blk_r0; ac = s->blk_c1; }
+        int ar = s.blk_r0, ac = s.blk_c0;
+        if (caret_at_tl)      { ar = s.blk_r1; ac = s.blk_c1; }
+        else if (caret_at_tr) { ar = s.blk_r1; ac = s.blk_c0; }
+        else if (caret_at_bl) { ar = s.blk_r0; ac = s.blk_c1; }
         st->banchor_row  = ar;
         st->banchor_cell = ac;
-        v->blk_r0 = s->blk_r0;  v->blk_c0 = s->blk_c0;
-        v->blk_r1 = s->blk_r1;  v->blk_c1 = s->blk_c1;
+        v->blk_r0 = s.blk_r0;  v->blk_c0 = s.blk_c0;
+        v->blk_r1 = s.blk_r1;  v->blk_c1 = s.blk_c1;
         v->sel_mode      = BRD_SEL_BLOCK;
-        v->caret_row  = s->caret_row;
-        v->caret_col  = s->caret_col;
-        v->caret_cell = s->caret_cell;
-        v->caret_affinity = s->caret_affinity == BRD_WRAP_AFFINITY_END
+        v->caret_row  = s.caret_row;
+        v->caret_col  = s.caret_col;
+        v->caret_cell = s.caret_cell;
+        v->caret_affinity = s.caret_affinity == BRD_WRAP_AFFINITY_END
             ? BRD_WRAP_AFFINITY_END : BRD_WRAP_AFFINITY_START;
         return;
     }
 
-    bool caret_at_end = s->caret_row == s->sel_r1 &&
-                        s->caret_col == s->sel_c1;
-    st->anchor_row = caret_at_end ? s->sel_r0 : s->sel_r1;
-    st->anchor_col = caret_at_end ? s->sel_c0 : s->sel_c1;
-    v->sel_row0 = s->sel_r0;  v->sel_col0 = s->sel_c0;
-    v->sel_row1 = s->sel_r1;  v->sel_col1 = s->sel_c1;
+    bool caret_at_end = s.caret_row == s.sel_r1 &&
+                        s.caret_col == s.sel_c1;
+    st->anchor_row = caret_at_end ? s.sel_r0 : s.sel_r1;
+    st->anchor_col = caret_at_end ? s.sel_c0 : s.sel_c1;
+    v->sel_row0 = s.sel_r0;  v->sel_col0 = s.sel_c0;
+    v->sel_row1 = s.sel_r1;  v->sel_col1 = s.sel_c1;
     v->sel_mode      = BRD_SEL_STREAM;
-    set_caret(st, s->caret_row, s->caret_col, true);
-    v->caret_affinity = s->caret_affinity == BRD_WRAP_AFFINITY_END
+    set_caret(st, s.caret_row, s.caret_col, true);
+    v->caret_affinity = s.caret_affinity == BRD_WRAP_AFFINITY_END
         ? BRD_WRAP_AFFINITY_END : BRD_WRAP_AFFINITY_START;
 }
 

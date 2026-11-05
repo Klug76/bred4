@@ -95,10 +95,35 @@ static void find_file(const WCHAR *dir, WCHAR out[MAX_PATH])
     swprintf(out, MAX_PATH, L"%ls\\find.ini", dir);
 }
 
+static void push_to(BrdHistEntry *list, int *count, const char *text)
+{
+    uint32_t len = (uint32_t)strlen(text);
+    if (len == 0 || len > BRD_HIST_TEXT_MAX) return;
+
+    int at = -1;
+    for (int i = 0; i < *count; i++)
+        if (list[i].len == len
+            && memcmp(list[i].text, text, len) == 0) {
+            at = i;
+            break;
+        }
+    int last;
+    if (at >= 0)                    last = at;
+    else if (*count < BRD_HIST_CAP) last = (*count)++;
+    else                            last = BRD_HIST_CAP - 1;
+    for (int i = last; i > 0; i--) list[i] = list[i - 1];
+    list[0].len = (uint16_t)len;
+    memcpy(list[0].text, text, len);
+}
+
 static void push_find(BrdFindPrefs *p, const char *text)
 {
-    brd_hist_push(p->find, &p->find_count,
-                  (const uint8_t *)text, (uint32_t)strlen(text));
+    push_to(p->find, &p->find_count, text);
+}
+
+static void push_replace(BrdFindPrefs *p, const char *text)
+{
+    push_to(p->replace, &p->replace_count, text);
 }
 
 UTEST_F(FindStoreFixture, MissingFileIsDefaults)
@@ -120,8 +145,7 @@ UTEST_F(FindStoreFixture, RoundTrip)
     brd_find_prefs_init(&p);
     p.flags |= 1u | 2u;
     push_find(&p, "hello\tworld");
-    brd_hist_push(p.replace, &p.replace_count,
-                  (const uint8_t *)"x%y", 3);
+    push_replace(&p, "x%y");
     ASSERT_TRUE(win_find_store_save(&p));
 
     BrdFindPrefs back;

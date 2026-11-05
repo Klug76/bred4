@@ -34,8 +34,19 @@
 - **`g_dlg_depth`**: `win_modal_enter/leave` вокруг `dlg_buttons`, About, Settings,
   Open и Save As.
 
-Остались: F4 payload (последним), статусбар, единый `emit_line`/
-`brd_doc_source_offsets`, `brd_hist_push`, `raw_buf`, frame-тесты `win_main.c`.
+## Закрыто 2026-11-05 (второй этап)
+
+- **F4**: `BrdOpSelSnap` — opaque 52-байтный payload; core только копирует/обнуляет,
+  платформа кодирует `WinSelSnap` в `win_edit_view.c` (`win_sel_snap_has_sel`).
+- **emit/source_offsets**: `brd_doc_source_offsets` и `brd_doc_serialize` делят один
+  `emit_line` (`stop_off`/`with_term`); BOM считается через `bom_source_len`.
+- **Статусбар**: единый `win_statusbar.c/h` (создание, 5 частей, DPI, все тексты);
+  `win_main_layout` спрашивает высоту; тест реального контрола в `test_edit_win32`.
+- **`brd_hist_push`** удалён; тесты переведены на локальные фикстуры и parse/merge.
+- **`raw_buf` → `text_buf`**, `raw_lines` → `line_index`, `BrdRawLine` → `BrdFileLine`,
+  `BrdLine.raw_off/raw_len` → `text_off/text_len`.
+
+Осталось: frame-тесты `win_main.c` (осознанно отложены).
 
 ## Кандидаты по приоритету
 

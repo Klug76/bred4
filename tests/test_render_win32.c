@@ -596,7 +596,7 @@ UTEST(render, foo3_asset_rows)
      * a cluster boundary — never into the middle of a ZWJ family run */
     uint32_t boundary[64], n_bound = 0;
     uint32_t col = 0;
-    uint32_t line_len = brd_doc_line(doc, 7)->raw_len;
+    uint32_t line_len = brd_doc_line(doc, 7)->text_len;
     while (col < line_len && n_bound < 64) {
         boundary[n_bound++] = col;
         col = (uint32_t)g_vt->col_step(g_ren, &view, 7, (int)col, +1);

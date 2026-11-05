@@ -47,7 +47,7 @@ static uint32_t doc_line_len_fast(BrdDoc *doc, int row)
     BrdLine *line = brd_doc_line(doc, row);
     if (line->flags & BRD_LF_ACTIVE)
         return line->gap ? brd_gap_len(line->gap) : 0;
-    return line->raw_len;
+    return line->text_len;
 }
 
 uint8_t *brd_doc_snapshot(BrdDoc *doc, size_t *out_len)
@@ -173,7 +173,7 @@ BrdDoc *brd_doc_from_snapshot(const uint8_t *buf, size_t len, FloPool *pool)
     if ((uint64_t)body_len > (uint64_t)SIZE_MAX - 2) return NULL;
 
     BrdFile *file = (BrdFile *)calloc(1, sizeof(*file));
-    BrdRawLine *lines = (BrdRawLine *)malloc(
+    BrdFileLine *lines = (BrdFileLine *)malloc(
         (size_t)line_count * sizeof(*lines));
     uint8_t *raw = (uint8_t *)malloc((size_t)body_len + 2);
     if (!file || !lines || !raw) {
@@ -208,14 +208,14 @@ BrdDoc *brd_doc_from_snapshot(const uint8_t *buf, size_t len, FloPool *pool)
         off += n;
     }
 
-    file->raw_buf    = raw;
-    file->raw_size   = (size_t)body_len;
+    file->text_buf    = raw;
+    file->text_len   = (size_t)body_len;
     file->encoding   = (BrdEncoding)enc;
     file->bom_len    = bom;
     file->is_binary  = binary != 0;
     file->odd_tail   = odd != 0;
     file->escape_count = audit.escapes;
-    file->raw_lines  = lines;
+    file->line_index  = lines;
     file->line_count = (int)line_count;
 
     BrdDoc *doc = brd_doc_from_file(file, pool);

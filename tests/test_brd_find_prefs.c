@@ -4,36 +4,71 @@
 #include <stdlib.h>
 #include <string.h>
 
-static void push(BrdFindPrefs *p, const char *text)
+static void push_to(BrdHistEntry *list, int *count, const char *text)
 {
-    brd_hist_push(p->find, &p->find_count,
-                  (const uint8_t *)text, (uint32_t)strlen(text));
+    uint32_t len = (uint32_t)strlen(text);
+    if (len == 0 || len > BRD_HIST_TEXT_MAX) return;
+
+    int at = -1;
+    for (int i = 0; i < *count; i++)
+        if (list[i].len == len
+            && memcmp(list[i].text, text, len) == 0) {
+            at = i;
+            break;
+        }
+    int last;
+    if (at >= 0)                    last = at;
+    else if (*count < BRD_HIST_CAP) last = (*count)++;
+    else                            last = BRD_HIST_CAP - 1;
+    for (int i = last; i > 0; i--) list[i] = list[i - 1];
+    list[0].len = (uint16_t)len;
+    memcpy(list[0].text, text, len);
 }
 
-UTEST(BrdFindPrefs, HistPushDedupesCapsAndDropsOverlength)
+static void push(BrdFindPrefs *p, const char *text)
 {
-    BrdFindPrefs p;
-    brd_find_prefs_init(&p);
-    push(&p, "a");
-    push(&p, "b");
-    push(&p, "a");
-    ASSERT_EQ(2, p.find_count);
-    ASSERT_EQ('a', p.find[0].text[0]);
+    push_to(p->find, &p->find_count, text);
+}
 
+static void push_replace(BrdFindPrefs *p, const char *text)
+{
+    push_to(p->replace, &p->replace_count, text);
+}
+
+UTEST(BrdFindPrefs, ParseCapsHistoryAndDropsOverlength)
+{
+    char text[2048];
+    size_t used = (size_t)snprintf(text, sizeof text, "version=1\n[find]\n");
+    used += (size_t)snprintf(text + used, sizeof text - used, "pattern=");
+    for (int i = 0; i < BRD_HIST_TEXT_MAX + 2; i++) text[used++] = 'x';
+    text[used++] = '\n';
     for (int i = 0; i < BRD_HIST_CAP + 4; i++) {
-        char text[16];
-        snprintf(text, sizeof text, "s%d", i);
-        push(&p, text);
+        used += (size_t)snprintf(text + used, sizeof text - used,
+                                 "pattern=p%d\n", i);
     }
-    ASSERT_EQ(BRD_HIST_CAP, p.find_count);
-    ASSERT_EQ('s', (char)p.find[0].text[0]);
+    text[used] = 0;
 
-    char big[BRD_HIST_TEXT_MAX + 2];
-    memset(big, 'x', sizeof big - 1);
-    big[sizeof big - 1] = 0;
-    int before = p.find_count;
-    push(&p, big);
-    ASSERT_EQ(before, p.find_count);
+    BrdFindPrefs p;
+    ASSERT_TRUE(brd_find_prefs_parse(&p, text, used));
+    ASSERT_EQ(BRD_HIST_CAP, p.find_count);
+    ASSERT_MEMEQ("p0", p.find[0].text, 2);
+    ASSERT_MEMEQ("p15", p.find[15].text, 3);
+
+    BrdFindPrefs a, b;
+    brd_find_prefs_init(&a);
+    brd_find_prefs_init(&b);
+    for (int i = 0; i < BRD_HIST_CAP; i++) {
+        char item[16];
+        snprintf(item, sizeof item, "a%d", i);
+        push(&a, item);
+    }
+    for (int i = 0; i < 4; i++) {
+        char item[16];
+        snprintf(item, sizeof item, "b%d", i);
+        push(&b, item);
+    }
+    brd_find_prefs_merge(&a, &b);
+    ASSERT_EQ(BRD_HIST_CAP, a.find_count);
 }
 
 UTEST(BrdFindPrefs, RoundTrip)
@@ -43,8 +78,7 @@ UTEST(BrdFindPrefs, RoundTrip)
     p.flags |= 1u | 2u;
     push(&p, "hello\tworld");
     push(&p, "100%");
-    brd_hist_push(p.replace, &p.replace_count,
-                  (const uint8_t *)"line\nbreak", 10);
+    push_replace(&p, "line\nbreak");
 
     size_t len = 0;
     char *text = brd_find_prefs_serialize(&p, &len);

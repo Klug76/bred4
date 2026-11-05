@@ -69,15 +69,13 @@
  * stays write-only at edit time (unlike per-traversal relinking).
  */
 
-/* Pane selection+caret at one moment. No pointers: records move on
- * realloc. has_sel == false is the fallback flag (restore: clear). */
+/* Opaque pane state snapshot. Core only copies and zeroes it; the
+ * platform encodes/decodes its own view geometry. 52 bytes keeps the
+ * current BrdUndoOp footprint (two snapshots plus fields). */
+#define BRD_SEL_SNAP_BYTES 52
+
 typedef struct {
-    bool    has_sel;
-    bool    is_block;
-    int32_t sel_r0, sel_c0, sel_r1, sel_c1;  /* stream span, bytes  */
-    int32_t blk_r0, blk_c0, blk_r1, blk_c1;  /* block rect, cells   */
-    int32_t caret_row, caret_col, caret_cell;
-    uint8_t caret_affinity;
+    uint8_t data[BRD_SEL_SNAP_BYTES];
 } BrdOpSelSnap;
 
 typedef enum {

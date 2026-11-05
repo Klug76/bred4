@@ -162,6 +162,7 @@ add_executable(bred4 WIN32
   src/platform/win32/win_main_recovery.c
   src/platform/win32/win_main_layout.c
   src/platform/win32/win_toolbar.c
+  src/platform/win32/win_statusbar.c
   src/platform/win32/win_session.c
   src/platform/win32/win_file_io.c
   src/platform/win32/win_doc_load.c
@@ -304,13 +305,16 @@ target_compile_definitions(test_render_win32 PRIVATE WIN_LOG_TEST
 
 # Edit-control integration: real Bred4EditCtrl driven by SendMessage.
 add_executable(test_edit_win32 tests/test_edit_win32.c
+  src/platform/win32/win_statusbar.c
+  src/platform/win32/win_enc_ui.c
   $<TARGET_OBJECTS:bred4_edit_objs>
   $<TARGET_OBJECTS:bred4_toast_test_objs>
   $<TARGET_OBJECTS:bred4_render_objs>
   $<TARGET_OBJECTS:bred4_log_test_objs>
   ${VMEM_SRC}
 )
-target_link_libraries(test_edit_win32 PRIVATE bred4_core_test bred4_glyphs_test d2d1 dwrite)
+target_link_libraries(test_edit_win32 PRIVATE bred4_core_test bred4_glyphs_test
+                                             d2d1 dwrite comctl32)
 bred4_warnings_as_errors(test_edit_win32)
 add_test(NAME test_edit_win32 COMMAND test_edit_win32)
 set_tests_properties(test_edit_win32 PROPERTIES

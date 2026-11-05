@@ -11,9 +11,11 @@
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <commctrl.h>
 #include "utest.h"
 #include "platform/win32/win_edit.h"
 #include "platform/win32/win_ui.h"
+#include "platform/win32/win_statusbar.h"
 #include "core/flo_pool.h"
 #include "core/brd_doc.h"
 #include "core/brd_alloc.h"
@@ -2762,7 +2764,7 @@ UTEST(Edit, GetCaretCharColAfterLongLineShrinks)
     int ln = 0, col = 0;
     win_edit_get_caret(g_edit, &ln, &col);
     ASSERT_EQ(1, ln);
-    ASSERT_EQ(4, col);              /* stale raw_len must not force bytes */
+    ASSERT_EQ(4, col);              /* stale text_len must not force bytes */
 }
 
 UTEST(Edit, ClipboardUnitsMapEscapesToFffd)
@@ -5609,6 +5611,52 @@ UTEST(edit, DebugSeamsMatchMessageInput)
     ASSERT_EQ(mv.h_scroll, sv.h_scroll);
     free(msg);
     free(seam);
+}
+
+UTEST(Statusbar, OwnsAllFiveParts)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("a\r\nb");
+
+    INITCOMMONCONTROLSEX icc = { sizeof(icc), ICC_BAR_CLASSES };
+    InitCommonControlsEx(&icc);
+
+    HWND bar = win_statusbar_create(GetParent(g_edit),
+                                    GetModuleHandleW(NULL));
+    ASSERT_TRUE(bar != NULL);
+    ASSERT_TRUE(win_statusbar_layout(bar, 1000, 96) > 0);
+    ASSERT_EQ(WIN_STATUS_PARTS, (int)SendMessageW(bar, SB_GETPARTS, 0, 0));
+
+    WinSession s = {0};
+    s.doc = g_doc;
+    s.file = g_file;
+    s.meta.encoding = BRD_ENC_UTF8;
+    s.meta.bom = true;
+    win_statusbar_set_doc(bar, &s);
+
+    WCHAR buf[64];
+    SendMessageW(bar, SB_GETTEXTW, 2, (LPARAM)buf);
+    ASSERT_EQ(0, wcscmp(L"UTF-8, BOM", buf));
+    SendMessageW(bar, SB_GETTEXTW, 3, (LPARAM)buf);
+    ASSERT_EQ(0, wcscmp(L"CRLF", buf));
+    SendMessageW(bar, SB_GETTEXTW, 4, (LPARAM)buf);
+    ASSERT_EQ(0, wcscmp(L"", buf));
+
+    win_statusbar_set_caret(bar, g_edit);
+    SendMessageW(bar, SB_GETTEXTW, 0, (LPARAM)buf);
+    ASSERT_EQ(0, wcscmp(L"Ln 1, Col 1", buf));
+    SendMessageW(bar, SB_GETTEXTW, 1, (LPARAM)buf);
+    ASSERT_EQ(0, wcscmp(L"U+0061", buf));
+
+    g_doc->escape_count = 2;
+    g_file->is_binary = true;
+    win_statusbar_set_doc(bar, &s);
+    SendMessageW(bar, SB_GETTEXTW, 4, (LPARAM)buf);
+    ASSERT_EQ(0, wcscmp(L"\u00D72 bin", buf));
+    g_doc->escape_count = 0;
+    g_file->is_binary = false;
+
+    DestroyWindow(bar);
 }
 
 UTEST_STATE();

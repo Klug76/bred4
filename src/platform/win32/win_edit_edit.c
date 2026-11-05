@@ -820,7 +820,7 @@ static void undo_redo(EditState *st, bool redo)
     /* The recorded pane state wins; without one (snapshot-less push
      * paths, commands that dropped the selection) fall back to the
      * group pivot and no selection — the old behavior. */
-    if (snap.has_sel) {
+    if (win_sel_snap_has_sel(&snap)) {
         restore_sel_state(st, &snap);
         finish_caret(st);
     } else {

@@ -474,8 +474,8 @@ UTEST_F(SaveFixture, OddTailAppendIsFlagged)
     ASSERT_TRUE(re != NULL);
     ASSERT_EQ(1u, re->escape_count);
     ASSERT_TRUE(re->odd_tail);
-    const uint8_t *p = re->raw_buf + re->raw_lines[0].off;
-    size_t n = re->raw_lines[0].len;
+    const uint8_t *p = re->text_buf + re->line_index[0].off;
+    size_t n = re->line_index[0].len;
     ASSERT_EQ('A', brd_sesc_cp_at(p, n));
     uint32_t s = brd_sesc_seq_len(p, n);
     ASSERT_EQ(0x4241u, brd_sesc_cp_at(p + s, n - s));
@@ -554,6 +554,82 @@ UTEST_F(SaveFixture, SourceOffsetsMatchSerializedImage)
     BrdSaveOpts x16 = { BRD_ENC_UTF16_LE, BRD_EOL_NONE, false };
     ASSERT_TRUE(brd_doc_source_offsets(doc, &x16, 0, 3, &so));
     ASSERT_EQ(2u, so.caret);                    /* escape -> '?' unit */
+    close_doc(doc);
+}
+
+UTEST_F(SaveFixture, SourceOffsetsIndexSerializedImage)
+{
+    const uint8_t raw[] = "ab\r\ncd\nef";
+    BrdDoc *doc = doc_from_bytes(utest_fixture, raw, sizeof raw - 1,
+                                 BRD_ENC_UTF8);
+    ASSERT_TRUE(doc != NULL);
+
+    BrdSaveOpts u8 = { BRD_ENC_UTF8, BRD_EOL_LF, true };
+    size_t len = 0;
+    uint8_t *ser = brd_doc_serialize(doc, &u8, &len, NULL);
+    ASSERT_TRUE(ser != NULL);
+    ASSERT_EQ(11u, len);   /* BOM + "ab\n" + "cd\n" + "ef" */
+
+    static const struct {
+        int row; uint32_t col; size_t line, caret; char at_line, at_caret;
+    } p8[] = {
+        {0, 0, 3, 3, 'a', 'a'},
+        {0, 1, 3, 4, 'a', 'b'},
+        {1, 0, 6, 6, 'c', 'c'},
+        {1, 1, 6, 7, 'c', 'd'},
+        {2, 0, 9, 9, 'e', 'e'},
+        {2, 1, 9, 10, 'e', 'f'},
+    };
+    for (size_t i = 0; i < sizeof p8 / sizeof p8[0]; i++) {
+        BrdSourceOffsets so;
+        ASSERT_TRUE(brd_doc_source_offsets(doc, &u8, p8[i].row,
+                                           p8[i].col, &so));
+        ASSERT_EQ(p8[i].line, so.line);
+        ASSERT_EQ(p8[i].caret, so.caret);
+        ASSERT_EQ(p8[i].at_line, (char)ser[so.line]);
+        ASSERT_EQ(p8[i].at_caret, (char)ser[so.caret]);
+    }
+    free(ser);
+
+    BrdSaveOpts u16 = { BRD_ENC_UTF16_LE, BRD_EOL_LF, true };
+    ser = brd_doc_serialize(doc, &u16, &len, NULL);
+    ASSERT_TRUE(ser != NULL);
+    ASSERT_EQ(18u, len);   /* BOM + 3 lines of 2 units each + 2 LF units */
+
+    BrdSourceOffsets so;
+    ASSERT_TRUE(brd_doc_source_offsets(doc, &u16, 0, 1, &so));
+    ASSERT_EQ(2u, so.line);
+    ASSERT_EQ(4u, so.caret);
+    ASSERT_EQ('b', (char)ser[so.caret]);
+    ASSERT_EQ(0, (int)ser[so.caret + 1]);
+    ASSERT_TRUE(brd_doc_source_offsets(doc, &u16, 2, 0, &so));
+    ASSERT_EQ(14u, so.line);
+    ASSERT_EQ('e', (char)ser[so.line]);
+    free(ser);
+    close_doc(doc);
+
+    doc = doc_from_bytes(utest_fixture, raw, sizeof raw - 1, BRD_ENC_UTF8);
+    ASSERT_TRUE(doc != NULL);
+    BrdEditInfo ei;
+    int nr = 0, nc = 0;
+    ASSERT_TRUE(brd_doc_insert_bytes(doc, 0, 0, (const uint8_t *)"X", 1,
+                                     &ei, &nr, &nc));
+    BrdSaveOpts plain = { BRD_ENC_UTF8, BRD_EOL_NONE, false };
+    ser = brd_doc_serialize(doc, &plain, &len, NULL);
+    ASSERT_TRUE(ser != NULL);
+    ASSERT_TRUE(brd_doc_source_offsets(doc, &plain, 0, 1, &so));
+    ASSERT_EQ(0u, so.line);
+    ASSERT_EQ(1u, so.caret);
+    ASSERT_EQ('X', (char)ser[so.caret - 1]);
+    ASSERT_EQ('a', (char)ser[so.caret]);
+
+    ASSERT_TRUE(brd_doc_source_offsets(doc, &plain, 0, 999, &so));
+    ASSERT_EQ(3u, so.caret);   /* clamped to the edited line end */
+    ASSERT_FALSE(brd_doc_source_offsets(doc, &plain, -1, 0, &so));
+    ASSERT_FALSE(brd_doc_source_offsets(doc, &plain, doc->line_count, 0, &so));
+    ASSERT_FALSE(brd_doc_source_offsets(NULL, &plain, 0, 0, &so));
+    ASSERT_FALSE(brd_doc_source_offsets(doc, NULL, 0, 0, &so));
+    free(ser);
     close_doc(doc);
 }
 

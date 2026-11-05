@@ -67,7 +67,7 @@ static bool detect_binary_utf16(const uint8_t *text, size_t len,
 /* ── line index ────────────────────────────────────────────────────── */
 
 typedef struct {
-    BrdRawLine *lines;
+    BrdFileLine *lines;
     int         count;
     int         cap;
 } LineIdx;
@@ -76,16 +76,16 @@ static bool idx_push(LineIdx *idx, uint32_t off, uint32_t len, BrdEol eol)
 {
     if (idx->count == idx->cap) {
         idx->cap *= 2;
-        BrdRawLine *r = (BrdRawLine *)realloc(
-            idx->lines, (size_t)idx->cap * sizeof(BrdRawLine));
+        BrdFileLine *r = (BrdFileLine *)realloc(
+            idx->lines, (size_t)idx->cap * sizeof(BrdFileLine));
         if (!r) {
             brd_oom_report("malloc", "brd_file.idx_push",
-                           (size_t)idx->cap * sizeof(BrdRawLine), NULL);
+                           (size_t)idx->cap * sizeof(BrdFileLine), NULL);
             return false;
         }
         idx->lines = r;
     }
-    idx->lines[idx->count++] = (BrdRawLine){ .off = off, .len = len, .eol = eol };
+    idx->lines[idx->count++] = (BrdFileLine){ .off = off, .len = len, .eol = eol };
     return true;
 }
 
@@ -128,14 +128,14 @@ static bool scan_lines_8bit(const uint8_t *buf, uint32_t sz,
 static bool build_line_index(BrdFile *f)
 {
     LineIdx idx = { NULL, 0, 256 };
-    idx.lines = (BrdRawLine *)malloc((size_t)idx.cap * sizeof(BrdRawLine));
+    idx.lines = (BrdFileLine *)malloc((size_t)idx.cap * sizeof(BrdFileLine));
     if (!idx.lines) {
         brd_oom_report("malloc", "brd_file.line_index",
-                       (size_t)idx.cap * sizeof(BrdRawLine), NULL);
+                       (size_t)idx.cap * sizeof(BrdFileLine), NULL);
         return false;
     }
 
-    bool ok = scan_lines_8bit(f->raw_buf, (uint32_t)f->raw_size, 0, &idx);
+    bool ok = scan_lines_8bit(f->text_buf, (uint32_t)f->text_len, 0, &idx);
 
     if (!ok || idx.count == 0) {
         /* Empty input still yields one empty line. */
@@ -145,7 +145,7 @@ static bool build_line_index(BrdFile *f)
         }
     }
 
-    f->raw_lines   = idx.lines;
+    f->line_index   = idx.lines;
     f->line_count  = idx.count;
     return true;
 }
@@ -164,8 +164,8 @@ static BrdFile *file_from_decoded(uint8_t *raw_buf, size_t raw_size,
         return NULL;
     }
 
-    f->raw_buf  = raw_buf;   /* takes ownership */
-    f->raw_size = raw_size;
+    f->text_buf  = raw_buf;   /* takes ownership */
+    f->text_len = raw_size;
     f->encoding = enc;
     f->bom_len  = bom_len;
     size_t body_size = raw_size - bom_len;
@@ -207,16 +207,16 @@ static BrdFile *file_from_decoded(uint8_t *raw_buf, size_t raw_size,
         free(f);
         return NULL;
     }
-    f->raw_buf  = dec;
-    f->raw_size = dec_len;
+    f->text_buf  = dec;
+    f->text_len = dec_len;
     f->escape_count = escapes;
     if (utf16) f->is_binary = detect_binary_utf16(dec, dec_len, escapes);
 
     /* a binary file still gets its line index: it opens as text (NULs
      * become <xx> escapes, byte-exact round-trip) with a warning toast */
     if (!build_line_index(f)) {
-        free(f->raw_lines);
-        free(f->raw_buf);
+        free(f->line_index);
+        free(f->text_buf);
         free(f);
         return NULL;
     }
@@ -251,8 +251,8 @@ BrdFile *brd_file_from_mem(uint8_t *raw_buf, size_t raw_size)
 void brd_file_close(BrdFile *file)
 {
     if (!file) return;
-    free(file->raw_lines);
-    free(file->raw_buf);
+    free(file->line_index);
+    free(file->text_buf);
     free(file);
 }
 
@@ -363,7 +363,7 @@ static int line_of_internal(const BrdFile *f, size_t off)
     int lo = 0, hi = f->line_count - 1;
     while (lo < hi) {
         int mid = lo + (hi - lo + 1) / 2;
-        if ((size_t)f->raw_lines[mid].off <= off) lo = mid;
+        if ((size_t)f->line_index[mid].off <= off) lo = mid;
         else hi = mid - 1;
     }
     return lo;
@@ -372,13 +372,13 @@ static int line_of_internal(const BrdFile *f, size_t off)
 static bool source_internal_off(const BrdFile *f, size_t src_off,
                                 size_t *out_internal)
 {
-    if (!f || !f->raw_lines || f->line_count <= 0 || !out_internal)
+    if (!f || !f->line_index || f->line_count <= 0 || !out_internal)
         return false;
     if (src_off < f->bom_len) {
         *out_internal = 0;
         return true;
     }
-    return brd_sesc_source_to_text(f->encoding, f->raw_buf, f->raw_size,
+    return brd_sesc_source_to_text(f->encoding, f->text_buf, f->text_len,
                                    src_off - f->bom_len, out_internal);
 }
 
@@ -391,7 +391,7 @@ bool brd_file_source_point(const BrdFile *f, size_t src_off,
         return false;
 
     int r = line_of_internal(f, internal);
-    const BrdRawLine *ln = &f->raw_lines[r];
+    const BrdFileLine *ln = &f->line_index[r];
     size_t end = (size_t)ln->off + (size_t)ln->len;
     *out_line = r;
     if (internal <= end) {
@@ -412,7 +412,7 @@ bool brd_file_source_line_start(const BrdFile *f, size_t src_off,
         return false;
 
     int r = line_of_internal(f, internal);
-    size_t end = (size_t)f->raw_lines[r].off + (size_t)f->raw_lines[r].len;
+    size_t end = (size_t)f->line_index[r].off + (size_t)f->line_index[r].len;
     if (internal > end && r + 1 < f->line_count) r++;
     *out_line = r;
     return true;

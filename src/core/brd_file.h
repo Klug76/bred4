@@ -6,12 +6,13 @@
 /*
  * brd_file.h — the loaded file as internal text plus the line index.
  *
- * raw_buf holds the file body already DECODED into the internal form
+ * text_buf holds the file body already DECODED into the internal form
  * (UTF-8 + byte escapes for undecodable bytes), BOM excluded; every
  * consumer — renderer, edits, save — reads internal bytes only. The
  * line index records per-line byte spans in that buffer and the exact
  * EOL type, so mixed-ending files round-trip identically (save encodes
- * internal bytes back through brd_save).
+ * internal bytes back through brd_save). The constructor parameters
+ * raw_buf/raw_size really are the pre-decode source bytes.
  *
  * The index always closes with an unterminated line: a file whose bytes
  * end with an EOL gets one empty line after it (off = end, len = 0,
@@ -44,21 +45,21 @@ typedef enum {
 } BrdEol;
 
 typedef struct {
-    uint32_t off;   /* byte offset in raw_buf                       */
+    uint32_t off;   /* byte offset in text_buf                     */
     uint32_t len;   /* internal byte count, NOT including the EOL   */
     BrdEol   eol;
-} BrdRawLine;
+} BrdFileLine;
 
 typedef struct {
-    uint8_t    *raw_buf;        /* malloc'd internal text (UTF-8 + escapes) */
-    size_t      raw_size;       /* byte count of raw_buf                    */
+    uint8_t    *text_buf;       /* malloc'd internal text (UTF-8 + escapes) */
+    size_t      text_len;       /* byte count of text_buf                   */
     BrdEncoding encoding;       /* the FILE's encoding (save target default) */
     uint8_t     bom_len;        /* BOM of the original file, 0/2/3 (flag;
-                                 * raw_buf starts after it)                  */
+                                 * text_buf starts after it)                 */
     bool        is_binary;
     bool        odd_tail;       /* UTF-16 body had an odd byte count at load */
-    uint32_t    escape_count;   /* byte escapes in raw_buf (load time)       */
-    BrdRawLine *raw_lines;      /* malloc'd index array                  */
+    uint32_t    escape_count;   /* byte escapes in text_buf (load time)      */
+    BrdFileLine *line_index;    /* malloc'd index array                      */
     int         line_count;
 } BrdFile;
 

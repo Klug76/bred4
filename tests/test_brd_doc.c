@@ -910,11 +910,11 @@ UTEST_F(DocFixture, CleanLineIsRawBufferView)
 
     for (int i = 0; i < doc->line_count; i++) {
         BrdLineBytes lb = brd_doc_line_bytes(doc, i);
-        uint32_t rl = brd_doc_line(doc, i)->raw_len;
+        uint32_t rl = brd_doc_line(doc, i)->text_len;
         ASSERT_EQ((size_t)lb.len, (size_t)rl);
         /* the trailing empty line reports ptr NULL (len 0) */
         ASSERT_TRUE(lb.len == 0
-                    || lb.ptr == f->raw_buf + brd_doc_line(doc, i)->raw_off);
+                    || lb.ptr == f->text_buf + brd_doc_line(doc, i)->text_off);
     }
 
     brd_doc_close(doc);
@@ -954,9 +954,9 @@ UTEST_F(DocFixture, ActivatedBrokenLinesRoundTripByteExact)
         ASSERT_TRUE(enc != NULL);
 
         /* the gap text equals the file's internal span... */
-        const BrdRawLine *rl = &f->raw_lines[i];
+        const BrdFileLine *rl = &f->line_index[i];
         ASSERT_EQ((size_t)rl->len, lb.len);
-        ASSERT_EQ(0, memcmp(lb.ptr, f->raw_buf + rl->off, lb.len));
+        ASSERT_EQ(0, memcmp(lb.ptr, f->text_buf + rl->off, lb.len));
         /* ...and re-encodes to the original raw bytes */
         static const uint8_t want[4][5] = {
             { 'a', 0x80, 0x80, 'b' },

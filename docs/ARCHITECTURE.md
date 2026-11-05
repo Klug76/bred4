@@ -54,7 +54,8 @@ bred4/
                           # d2d-реализация + glyph-policy),
                           # d2d_com/ (win_d2d_wrap.cpp — единственный C++ файл),
                           # меню/тулбар/статусбар/диалоги (меню и контекстное
-                          # меню собираются кодом, тулбар — win_toolbar.c)
+                          # меню собираются кодом, тулбар — win_toolbar.c,
+                          # статусбар — win_statusbar.c)
   tests/                  # utest.h (sheredom) + ubench.h; posix_vmem.c для запуска ядра нативно
   assets/                 # sample_minified.js (2.3 МБ, одна строка), emoji/CJK/RI-файлы, ascii-таблицы
 ```
@@ -115,8 +116,8 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
   страниц = 2 млн живых блоков (64 МБ VA, commit постранично; стресс-тест в test_flo_pool).
   Прототип имел 65 536 — массовые правки больших файлов могли исчерпать.
 - `flo_squeeze()` (полная компакция + decommit) на естественных границах (open/new).
-- В пуле живут: массив `BrdLine[]`, тексты гэпов, тексты undo. НЕ живут: `raw_buf`,
-  `raw_lines[]`, ctrl-структуры (`BrdGap`, `BrdDoc`, `BrdHistory.ops[]`), все производные
+- В пуле живут: массив `BrdLine[]`, тексты гэпов, тексты undo. НЕ живут: `text_buf`,
+  `line_index[]`, ctrl-структуры (`BrdGap`, `BrdDoc`, `BrdHistory.ops[]`), все производные
   кэши (`BrdDeriv`, view-данные) — plain malloc, не двигаются.
 - Правила клиента: доступ только через `*handle`; после любого вызова пула перечитывать
   `*handle`; не отдавать `*handle` в ОС-API; источник для вставки не должен указывать в пул
@@ -134,9 +135,9 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
 
 ## 4. Модель документа
 
-- `BrdFile`: файл целиком **декодируется** в `raw_buf` (внутренние байты UTF-8 + escape'ы
+- `BrdFile`: файл целиком **декодируется** в `text_buf` (внутренние байты UTF-8 + escape'ы
   для недекодируемого, BOM срезан), лимит 256 МБ; O(n) скан уже по внутренним байтам
-  строит `raw_lines[] = {off, len, eol}`. Индекс поэтому всегда байтовый: UTF-16-файл
+  строит `line_index[] = {off, len, eol}`. Индекс поэтому всегда байтовый: UTF-16-файл
   сначала раскодируется (непарные юниты → escape'ы), и только потом режется по `\n`/`\r`.
   Пер-строчный EOL
   (NONE/LF/CR/CRLF) → смешанные переводы строк сохраняются по построению. Файл, кончающийся
@@ -161,8 +162,8 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
   Память: пул 512 МБ; комфортная зона ≈25–30 МБ текста при строках ~30 байт
   (≈1 млн активных строк) или ~100–110 МБ при строках ~1 КБ; активная строка стоит
   `2·len+~170` байт пула. Норматив и замеры — `memo.md`, «Пул памяти (норматив)».
-- `BrdLine` (32 байта, больше не растёт): чистая строка = `{raw_off, raw_len}` — вид в
-  raw_buf, ноль копий; первая правка **активирует** строку: `brd_sesc_decode` raw-спана в
+- `BrdLine` (32 байта, больше не растёт): чистая строка = `{text_off, text_len}` — вид в
+  text_buf, ноль копий; первая правка **активирует** строку: `brd_sesc_decode` raw-спана в
   пер-строчный байтовый гэп (`BrdGap`, текст в пуле), дальше гэп — истина. Ленивые поля:
   `cells` (всего ячеек, шрифтонезависимо, для wrap/скролла/сохранения ширины) и `deriv`.
 - **`BrdDeriv`** — единственное место пер-строчных производных кэшей (malloc, лениво;
@@ -181,7 +182,7 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
   запас амортизирует переносы (≈0 за тысячи Enter). Enter/merge = O(rows) memmove структур —
   осознанный лимит v1 (3.9 мс на 1M строк в начале файла; измерено, memo). Чанкованный
   массив — бэклог; стратегия хранения спрятана за аксессором.
-- Чтение строки — `brd_doc_line_bytes() → {ptr, len}`: чистая — прямой указатель в raw_buf;
+- Чтение строки — `brd_doc_line_bytes() → {ptr, len}`: чистая — прямой указатель в text_buf;
   активная — прямой указатель на блок гэпа, если гэп «припаркован» в конце (частый случай
   печати), иначе flatten в doc-owned scratch. Контракт: вид умирает от любого вызова
   doc/пула; однопоточно. Колонки каретки — **байтовые смещения** внутреннего представления;
@@ -237,6 +238,10 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
 - Коалесцирование: INSERT вперёд (`col == last_col_end`), DELETE_FWD в той же точке, DELETE_BACK **назад** (`col + len == prev->col`, текст приписывается memmove'ом, `prev->col` сдвигается, хранится первый `caret_before`). Печать (группа из DELETE+INSERT) и многострочное удаление — явными вложенными группами (`group_start` у первой операции).
 - Range-аннотированные группы: первая операция группы несёт исходный диапазон — undo/redo порождает **одно** комбинированное уведомление вместо N (профилированная O(n²)-ловушка прототипа: Ctrl+A→Del = 92% CPU на пересчёте курсора).
 - Восстановление каретки: per-op `caret_before/after`; после range-группы — на пивоте диапазона.
+- Selection snapshots: `brd_history_begin_group_pre/range` и `set_group_post` несут
+  фиксированный opaque-payload `BrdOpSelSnap` (52 байта); core только копирует/обнуляет его,
+  платформа кодирует `WinSelSnap` (stream/block-геометрия, каретка, affinity) в
+  `win_edit_view.c` и проверяет `win_sel_snap_has_sel`.
 - Тексты операций — в flo_pool (компактятся `flo_squeeze`).
 
 ## 8. Скролл
@@ -297,7 +302,8 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
   выводится от каретки). Состояние wrap не персистится (M7).
 - Persisted view anchor (Reload As/MRU, 03.11): каретка восстанавливается по
   абсолютным source-offsets в файле — `(src_off, line_off, at_eol, affinity)`.
-  `brd_doc_source_offsets` (зеркалит `emit_line`) ↔ `brd_file_source_point`/
+  `brd_doc_source_offsets` (общий проход с `emit_line`; serialize и offsets делят одну
+  арифметику encoding/EOL/BOM) ↔ `brd_file_source_point`/
   `brd_file_source_line_start` + `brd_sesc_source_to_text`; это переживает смену
   кодировки, cell/byte-col — фолбэк. Anchor применяется безусловно: при изменении
   файла offset дрейфует и клампится, контекстных привязок нет. Sticky per pane живёт,
@@ -316,6 +322,7 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
   `Bred4MainWnd`; edit-панель — дочерний HWND-класс `Bred4EditCtrl` (состояние в `GWLP_USERDATA`, аллокация в `WM_NCCREATE`, освобождение в `WM_NCDESTROY`).
 - Split: панели разделяют один `BrdDoc`, у каждой свой `EditorView` (в v1 — фиксированный split как в прототипе, перетаскиваемый разделитель — в полировке). Синхронизация: `WM_APP_DOC_CHANGED` **только через SendMessage** (lParam — указатель на стек; PostMessage = use-after-free). lParam — `BrdEditNote`: `steps` — цепочка `BrdEditInfo` по фактическим шагам (undo/redo группы, транзакция «удалить выделение + вставить»), сосед проводит через неё каретку/выделение и климпит один раз в конце; `wrap` — цепочка для пересчёта wrap-раскладки (для undo/redo — суммарный net-`BrdEditInfo`, т.к. промежуточных строк в конечном документе уже нет).
 - Оконные display-опции (`wrap`, `invisibles`, `line_numbers`) живут в frame-owned `WinUiState` (`win_ui.c`): меню и тулбар читают его, панели получают applied mirror через `win_ui_apply_all`; `WinSettings` хранит только persisted `show_line_numbers`. `overwrite`/`crosshair` остаются per-pane. Debug-дефолты invisibles задаёт инициализация кадра, не `WM_NCCREATE`.
+- Статусбар — единый владелец `win_statusbar.c/h`: создание, 5 частей (Ln/Col, char at caret, encoding/BOM, EOL, diagnostics), DPI-fallback и все тексты. `win_main_layout` только спрашивает высоту; прямых `SB_SETTEXTW`/`SB_SETPARTS` вне модуля нет.
 - DPI: PerMonitorV2-манифест; `WM_DPICHANGED` приходит только top-level — пересылается панелям приватным сообщением. На Win7 — системный DPI, зум ручной. Все DIP-величины предмасштабируются (см. §6).
 - Тулбар: comctl32 `TOOLBARCLASSNAME`; иконки `res/tools24.bmp` (24px, bred3), кнопка 32×32 при 96 dpi. При смене DPI тулбар пересобирается, иконки масштабируются `StretchBlt` (nearest-neighbour, чтобы фон-цвет-ключ `COLOR_BTNFACE` оставался точным). Кнопки без текста (`iString = -1`), тултипы приходят через `TBN_GETINFOTIP`. Кнопка Open — `TBSTYLE_DROPDOWN`: иконка открывает диалог, стрелка — MRU-меню. Состояние кнопок событийное (`BRED4WM_CARET`/`DOC_CHANGED`/`PANE_FOCUSED`/`SET_WRAP`), Paste обновляется по `WM_CLIPBOARDUPDATE`; повторные обновления гасит кэш битовой маски.
 

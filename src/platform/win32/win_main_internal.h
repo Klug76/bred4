@@ -5,6 +5,7 @@
 #include <shellapi.h>
 #include "win_edit.h"
 #include "win_ui.h"
+#include "win_statusbar.h"
 #include "win_file_io.h"
 #include "win_doc_load.h"
 #include "win_recovery.h"
@@ -154,7 +155,6 @@ void edit_menu_update_state(void);
 void search_menu_update_state(void);
 void view_menu_update_state(void);
 void win_edit_context_menu_show(HWND pane, POINT pt);
-void update_status_doc(void);
 void mru_ensure_loaded(void);
 void mru_capture_view(void);
 void mru_touch_current(void);

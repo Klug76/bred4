@@ -74,10 +74,10 @@ bool activate_line(BrdDoc *doc, int row)
     /* raw spans are internal bytes already (the load decoded the file);
      * activation is a plain copy into a gap */
     BrdGap *gap = brd_gap_create(doc->pool,
-                                 line->raw_len
-                                     ? doc->file->raw_buf + line->raw_off
+                                 line->text_len
+                                     ? doc->file->text_buf + line->text_off
                                      : NULL,
-                                 line->raw_len);
+                                 line->text_len);
     if (!gap) return false;
     line = brd_doc_line(doc, row);   /* create allocates: array may move */
     line->gap = gap;
@@ -128,7 +128,7 @@ void cells_bump(BrdDoc *doc, int row, uint32_t added_cells)
     BrdLine *line = brd_doc_line(doc, row);
     bool is_argmax = doc->max_cells_row == row && doc->max_cells > 0;
     uint32_t len = (line->flags & BRD_LF_ACTIVE)
-        ? brd_gap_len(line->gap) : line->raw_len;
+        ? brd_gap_len(line->gap) : line->text_len;
 
     if (len > MAX_CELLS_EXACT_LIMIT) {
         /* cells are stale for >64K rows: added_cells may undercount
@@ -597,7 +597,7 @@ BrdDoc *brd_doc_from_file(BrdFile *file, FloPool *pool)
     BrdEol first_eol = BRD_EOL_NONE;
     bool saw_any_eol = false;
     for (int i = 0; i < file->line_count; i++) {
-        BrdEol e = file->raw_lines[i].eol;
+        BrdEol e = file->line_index[i].eol;
         if (e != BRD_EOL_NONE) {
             if (!saw_any_eol) { first_eol = e; saw_any_eol = true; doc->paste_eol = e; }
             else if (e != first_eol) doc->is_mixed_eol = true;
@@ -620,9 +620,9 @@ BrdDoc *brd_doc_from_file(BrdFile *file, FloPool *pool)
     BrdLine *lines = (BrdLine *)*doc->lines_handle;
     for (int i = 0; i < doc->line_count; i++) {
         lines[i] = (BrdLine){
-            .raw_off = file->raw_lines[i].off,
-            .raw_len = file->raw_lines[i].len,
-            .eol     = (uint8_t)file->raw_lines[i].eol,
+            .text_off = file->line_index[i].off,
+            .text_len = file->line_index[i].len,
+            .eol     = (uint8_t)file->line_index[i].eol,
             .cells   = BRD_CELLS_UNKNOWN,
         };
     }
@@ -698,8 +698,8 @@ BrdLineBytes brd_doc_line_bytes(BrdDoc *doc, int row)
         doc->scratch_gap_start = line->gap->gap_start;
         doc->scratch_gap_end   = line->gap->gap_end;
     } else {
-        b.len = line->raw_len;
-        b.ptr = b.len ? doc->file->raw_buf + line->raw_off : NULL;
+        b.len = line->text_len;
+        b.ptr = b.len ? doc->file->text_buf + line->text_off : NULL;
     }
     return b;
 }
@@ -1330,7 +1330,7 @@ bool delete_range_content(BrdDoc *doc, int r0, uint32_t c0,
             cells_apply_edit(doc, r0, cells_before, delta, recount,
                              c0, del_len, 0, stable);
         } else if ((line->flags & BRD_LF_ACTIVE ? brd_gap_len(line->gap)
-                                                : line->raw_len)
+                                                : line->text_len)
                    <= MAX_CELLS_EXACT_LIMIT) {
             cells_bump(doc, r0, 0);
         }

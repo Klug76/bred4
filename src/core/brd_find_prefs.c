@@ -3,30 +3,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-void brd_hist_push(BrdHistEntry *list, int *count,
-                         const uint8_t *text, uint32_t len)
-{
-    if (!list || !count || !text || len == 0) return;
-    if (len > BRD_HIST_TEXT_MAX) return;
-
-    int at = -1;
-    for (int i = 0; i < *count; i++)
-        if (list[i].len == len && memcmp(list[i].text, text, len) == 0) {
-            at = i;
-            break;
-        }
-    int last;
-    if (at >= 0)
-        last = at;
-    else if (*count < BRD_HIST_CAP)
-        last = (*count)++;
-    else
-        last = BRD_HIST_CAP - 1;
-    for (int i = last; i > 0; i--) list[i] = list[i - 1];
-    list[0].len = (uint16_t)len;
-    memcpy(list[0].text, text, len);
-}
-
 void brd_find_prefs_init(BrdFindPrefs *p)
 {
     if (!p) return;

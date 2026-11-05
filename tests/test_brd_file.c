@@ -1,5 +1,5 @@
 /*
- * tests/test_brd_file.c — line index tests (raw_buf is the file already
+ * tests/test_brd_file.c — line index tests (text_buf is the file already
  * decoded into internal bytes; offsets/lengths below are internal).
  */
 
@@ -60,21 +60,21 @@ UTEST(file, MixedEolUtf8)
     ASSERT_EQ(0, f->bom_len);
     ASSERT_EQ(4, f->line_count);
 
-    ASSERT_EQ(0u, f->raw_lines[0].off);
-    ASSERT_EQ(1u, f->raw_lines[0].len);
-    ASSERT_EQ(BRD_EOL_CRLF, f->raw_lines[0].eol);
+    ASSERT_EQ(0u, f->line_index[0].off);
+    ASSERT_EQ(1u, f->line_index[0].len);
+    ASSERT_EQ(BRD_EOL_CRLF, f->line_index[0].eol);
 
-    ASSERT_EQ(3u, f->raw_lines[1].off);
-    ASSERT_EQ(1u, f->raw_lines[1].len);
-    ASSERT_EQ(BRD_EOL_CR, f->raw_lines[1].eol);
+    ASSERT_EQ(3u, f->line_index[1].off);
+    ASSERT_EQ(1u, f->line_index[1].len);
+    ASSERT_EQ(BRD_EOL_CR, f->line_index[1].eol);
 
-    ASSERT_EQ(5u, f->raw_lines[2].off);
-    ASSERT_EQ(1u, f->raw_lines[2].len);
-    ASSERT_EQ(BRD_EOL_LF, f->raw_lines[2].eol);
+    ASSERT_EQ(5u, f->line_index[2].off);
+    ASSERT_EQ(1u, f->line_index[2].len);
+    ASSERT_EQ(BRD_EOL_LF, f->line_index[2].eol);
 
-    ASSERT_EQ(7u, f->raw_lines[3].off);
-    ASSERT_EQ(1u, f->raw_lines[3].len);
-    ASSERT_EQ(BRD_EOL_NONE, f->raw_lines[3].eol);
+    ASSERT_EQ(7u, f->line_index[3].off);
+    ASSERT_EQ(1u, f->line_index[3].len);
+    ASSERT_EQ(BRD_EOL_NONE, f->line_index[3].eol);
 
     brd_file_close(f);
 }
@@ -84,14 +84,14 @@ UTEST(file, FileEndingWithEolGetsTrailingEmptyLine)
     const uint8_t raw[] = "a\r\n";
     BrdFile *f = make_file_n(raw, 3);
     ASSERT_EQ(2, f->line_count);
-    ASSERT_EQ(0u, f->raw_lines[0].off);
-    ASSERT_EQ(1u, f->raw_lines[0].len);
-    ASSERT_EQ(BRD_EOL_CRLF, f->raw_lines[0].eol);
+    ASSERT_EQ(0u, f->line_index[0].off);
+    ASSERT_EQ(1u, f->line_index[0].len);
+    ASSERT_EQ(BRD_EOL_CRLF, f->line_index[0].eol);
     /* the index closes with the empty unterminated line (len 0, 0 bytes
      * on save) */
-    ASSERT_EQ(3u, f->raw_lines[1].off);
-    ASSERT_EQ(0u, f->raw_lines[1].len);
-    ASSERT_EQ(BRD_EOL_NONE, f->raw_lines[1].eol);
+    ASSERT_EQ(3u, f->line_index[1].off);
+    ASSERT_EQ(0u, f->line_index[1].len);
+    ASSERT_EQ(BRD_EOL_NONE, f->line_index[1].eol);
     brd_file_close(f);
 }
 
@@ -104,21 +104,21 @@ UTEST(file, AdjacentCrlfEolsKeepEmptyLines)
     ASSERT_TRUE(f != NULL);
     ASSERT_EQ(4, f->line_count);
 
-    ASSERT_EQ(0u, f->raw_lines[0].off);
-    ASSERT_EQ(0u, f->raw_lines[0].len);
-    ASSERT_EQ(BRD_EOL_CRLF, f->raw_lines[0].eol);
+    ASSERT_EQ(0u, f->line_index[0].off);
+    ASSERT_EQ(0u, f->line_index[0].len);
+    ASSERT_EQ(BRD_EOL_CRLF, f->line_index[0].eol);
 
-    ASSERT_EQ(2u, f->raw_lines[1].off);
-    ASSERT_EQ(1u, f->raw_lines[1].len);
-    ASSERT_EQ(BRD_EOL_CRLF, f->raw_lines[1].eol);
+    ASSERT_EQ(2u, f->line_index[1].off);
+    ASSERT_EQ(1u, f->line_index[1].len);
+    ASSERT_EQ(BRD_EOL_CRLF, f->line_index[1].eol);
 
-    ASSERT_EQ(5u, f->raw_lines[2].off);
-    ASSERT_EQ(0u, f->raw_lines[2].len);
-    ASSERT_EQ(BRD_EOL_CRLF, f->raw_lines[2].eol);
+    ASSERT_EQ(5u, f->line_index[2].off);
+    ASSERT_EQ(0u, f->line_index[2].len);
+    ASSERT_EQ(BRD_EOL_CRLF, f->line_index[2].eol);
 
-    ASSERT_EQ(7u, f->raw_lines[3].off);
-    ASSERT_EQ(1u, f->raw_lines[3].len);
-    ASSERT_EQ(BRD_EOL_NONE, f->raw_lines[3].eol);
+    ASSERT_EQ(7u, f->line_index[3].off);
+    ASSERT_EQ(1u, f->line_index[3].len);
+    ASSERT_EQ(BRD_EOL_NONE, f->line_index[3].eol);
 
     brd_file_close(f);
 }
@@ -130,17 +130,17 @@ UTEST(file, AdjacentLfEolsKeepEmptyLines)
     ASSERT_TRUE(f != NULL);
     ASSERT_EQ(3, f->line_count);
 
-    ASSERT_EQ(0u, f->raw_lines[0].off);
-    ASSERT_EQ(1u, f->raw_lines[0].len);
-    ASSERT_EQ(BRD_EOL_LF, f->raw_lines[0].eol);
+    ASSERT_EQ(0u, f->line_index[0].off);
+    ASSERT_EQ(1u, f->line_index[0].len);
+    ASSERT_EQ(BRD_EOL_LF, f->line_index[0].eol);
 
-    ASSERT_EQ(2u, f->raw_lines[1].off);
-    ASSERT_EQ(0u, f->raw_lines[1].len);
-    ASSERT_EQ(BRD_EOL_LF, f->raw_lines[1].eol);
+    ASSERT_EQ(2u, f->line_index[1].off);
+    ASSERT_EQ(0u, f->line_index[1].len);
+    ASSERT_EQ(BRD_EOL_LF, f->line_index[1].eol);
 
-    ASSERT_EQ(3u, f->raw_lines[2].off);
-    ASSERT_EQ(1u, f->raw_lines[2].len);
-    ASSERT_EQ(BRD_EOL_NONE, f->raw_lines[2].eol);
+    ASSERT_EQ(3u, f->line_index[2].off);
+    ASSERT_EQ(1u, f->line_index[2].len);
+    ASSERT_EQ(BRD_EOL_NONE, f->line_index[2].eol);
 
     brd_file_close(f);
 }
@@ -150,7 +150,7 @@ UTEST(file, EmptyFileYieldsOneEmptyLine)
     BrdFile *f = make_file_n((const uint8_t *)"", 0);
     ASSERT_TRUE(f != NULL);
     ASSERT_EQ(1, f->line_count);
-    ASSERT_EQ(0u, f->raw_lines[0].len);
+    ASSERT_EQ(0u, f->line_index[0].len);
     brd_file_close(f);
 }
 
@@ -161,13 +161,13 @@ UTEST(file, Utf8BomSkipped)
     ASSERT_EQ(BRD_ENC_UTF8, f->encoding);
     ASSERT_EQ(3, f->bom_len);
     ASSERT_EQ(3, f->line_count);          /* trailing empty line */
-    ASSERT_EQ(0u, f->raw_lines[0].off);   /* the BOM is decoded away */
-    ASSERT_EQ(1u, f->raw_lines[0].len);
-    ASSERT_EQ(2u, f->raw_lines[1].off);
-    ASSERT_EQ(1u, f->raw_lines[1].len);
-    ASSERT_EQ(4u, f->raw_lines[2].off);
-    ASSERT_EQ(0u, f->raw_lines[2].len);
-    ASSERT_EQ(BRD_EOL_NONE, f->raw_lines[2].eol);
+    ASSERT_EQ(0u, f->line_index[0].off);   /* the BOM is decoded away */
+    ASSERT_EQ(1u, f->line_index[0].len);
+    ASSERT_EQ(2u, f->line_index[1].off);
+    ASSERT_EQ(1u, f->line_index[1].len);
+    ASSERT_EQ(4u, f->line_index[2].off);
+    ASSERT_EQ(0u, f->line_index[2].len);
+    ASSERT_EQ(BRD_EOL_NONE, f->line_index[2].eol);
     brd_file_close(f);
 }
 
@@ -178,10 +178,10 @@ UTEST(file, HighBytesAreNotEol)
     const uint8_t raw[] = { 0xF1, '\r', '\n', 0xE2 };
     BrdFile *f = make_file_n(raw, 4);
     ASSERT_EQ(2, f->line_count);
-    ASSERT_EQ(3u, f->raw_lines[0].len);
-    ASSERT_EQ(BRD_EOL_CRLF, f->raw_lines[0].eol);
-    ASSERT_EQ(3u, f->raw_lines[1].len);
-    ASSERT_EQ(BRD_EOL_NONE, f->raw_lines[1].eol);
+    ASSERT_EQ(3u, f->line_index[0].len);
+    ASSERT_EQ(BRD_EOL_CRLF, f->line_index[0].eol);
+    ASSERT_EQ(3u, f->line_index[1].len);
+    ASSERT_EQ(BRD_EOL_NONE, f->line_index[1].eol);
     brd_file_close(f);
 }
 
@@ -195,8 +195,8 @@ UTEST(file, NulInPrefixMeansBinaryButStillIndexed)
     /* opened as text: NUL is a valid codepoint and stays a single 0x00
      * byte internally — same length as the raw span, round-trip intact */
     ASSERT_EQ(1, f->line_count);
-    ASSERT_TRUE(f->raw_lines != NULL);
-    ASSERT_EQ(16u, f->raw_lines[0].len);
+    ASSERT_TRUE(f->line_index != NULL);
+    ASSERT_EQ(16u, f->line_index[0].len);
     brd_file_close(f);
 }
 
@@ -226,17 +226,17 @@ UTEST(file, Utf16LeBomAndScan)
     ASSERT_EQ(3, f->line_count);  /* trailing empty line */
 
     /* decoded to "A\r\nB\n": offsets are internal-UTF-8 */
-    ASSERT_EQ(0u, f->raw_lines[0].off);
-    ASSERT_EQ(1u, f->raw_lines[0].len);
-    ASSERT_EQ(BRD_EOL_CRLF, f->raw_lines[0].eol);
+    ASSERT_EQ(0u, f->line_index[0].off);
+    ASSERT_EQ(1u, f->line_index[0].len);
+    ASSERT_EQ(BRD_EOL_CRLF, f->line_index[0].eol);
 
-    ASSERT_EQ(3u, f->raw_lines[1].off);
-    ASSERT_EQ(1u, f->raw_lines[1].len);
-    ASSERT_EQ(BRD_EOL_LF, f->raw_lines[1].eol);
+    ASSERT_EQ(3u, f->line_index[1].off);
+    ASSERT_EQ(1u, f->line_index[1].len);
+    ASSERT_EQ(BRD_EOL_LF, f->line_index[1].eol);
 
-    ASSERT_EQ(5u, f->raw_lines[2].off);
-    ASSERT_EQ(0u, f->raw_lines[2].len);
-    ASSERT_EQ(BRD_EOL_NONE, f->raw_lines[2].eol);
+    ASSERT_EQ(5u, f->line_index[2].off);
+    ASSERT_EQ(0u, f->line_index[2].len);
+    ASSERT_EQ(BRD_EOL_NONE, f->line_index[2].eol);
     brd_file_close(f);
 }
 
@@ -255,13 +255,13 @@ UTEST(file, Utf16BeBomScan)
     ASSERT_EQ(2, f->bom_len);
     ASSERT_EQ(2, f->line_count);
 
-    ASSERT_EQ(0u, f->raw_lines[0].off);
-    ASSERT_EQ(1u, f->raw_lines[0].len);
-    ASSERT_EQ(BRD_EOL_CRLF, f->raw_lines[0].eol);
+    ASSERT_EQ(0u, f->line_index[0].off);
+    ASSERT_EQ(1u, f->line_index[0].len);
+    ASSERT_EQ(BRD_EOL_CRLF, f->line_index[0].eol);
 
-    ASSERT_EQ(3u, f->raw_lines[1].off);
-    ASSERT_EQ(1u, f->raw_lines[1].len);
-    ASSERT_EQ(BRD_EOL_NONE, f->raw_lines[1].eol);
+    ASSERT_EQ(3u, f->line_index[1].off);
+    ASSERT_EQ(1u, f->line_index[1].len);
+    ASSERT_EQ(BRD_EOL_NONE, f->line_index[1].eol);
     brd_file_close(f);
 }
 
@@ -278,8 +278,8 @@ UTEST(file, Utf16OddTailByteIsNotAnEol)
     BrdFile *f = make_file_n(raw, n);
     ASSERT_EQ(BRD_ENC_UTF16_LE, f->encoding);
     ASSERT_EQ(1, f->line_count);
-    ASSERT_EQ(4u, f->raw_lines[0].len);   /* 'A' (1) + escape (3) */
-    ASSERT_EQ(BRD_EOL_NONE, f->raw_lines[0].eol);
+    ASSERT_EQ(4u, f->line_index[0].len);   /* 'A' (1) + escape (3) */
+    ASSERT_EQ(BRD_EOL_NONE, f->line_index[0].eol);
     brd_file_close(f);
 }
 
@@ -293,7 +293,7 @@ UTEST(file, Utf16Lone0AByteAtOddOffsetIsNotLf)
 
     BrdFile *f = make_file_n(raw, n);
     ASSERT_EQ(1, f->line_count);
-    ASSERT_EQ(BRD_EOL_NONE, f->raw_lines[0].eol);
+    ASSERT_EQ(BRD_EOL_NONE, f->line_index[0].eol);
     brd_file_close(f);
 }
 
@@ -304,8 +304,8 @@ UTEST(file, Utf16BeBomDetected)
     ASSERT_EQ(BRD_ENC_UTF16_BE, f->encoding);
     ASSERT_EQ(2, f->bom_len);
     ASSERT_EQ(1, f->line_count);   /* BOM only -> one empty line */
-    ASSERT_EQ(0u, f->raw_lines[0].off);
-    ASSERT_EQ(0u, f->raw_lines[0].len);
+    ASSERT_EQ(0u, f->line_index[0].off);
+    ASSERT_EQ(0u, f->line_index[0].len);
     brd_file_close(f);
 }
 
@@ -324,7 +324,7 @@ UTEST(file, ForcedEncodingBomRules)
     ASSERT_TRUE(f != NULL);
     ASSERT_EQ(BRD_ENC_UTF16_LE, f->encoding);
     ASSERT_EQ(2, f->bom_len);                   /* matching BOM consumed */
-    ASSERT_EQ(1u, f->raw_lines[0].len);         /* unit 'A', no U+FFFE */
+    ASSERT_EQ(1u, f->line_index[0].len);         /* unit 'A', no U+FFFE */
     brd_file_close(f);
 
     f = force_file(le_bom, sizeof le_bom, BRD_ENC_CP1251);
@@ -332,7 +332,7 @@ UTEST(file, ForcedEncodingBomRules)
     ASSERT_EQ(BRD_ENC_CP1251, f->encoding);
     ASSERT_EQ(0, f->bom_len);                   /* foreign BOM is data */
     /* FF/FE become two 1251 letters (2 internal bytes each) + 'A' + NUL */
-    ASSERT_EQ(6u, f->raw_lines[0].len);
+    ASSERT_EQ(6u, f->line_index[0].len);
     brd_file_close(f);
 
     const uint8_t u8_bom[] = { 0xEF, 0xBB, 0xBF, 'a' };
@@ -340,7 +340,7 @@ UTEST(file, ForcedEncodingBomRules)
     ASSERT_TRUE(f != NULL);
     ASSERT_EQ(BRD_ENC_UTF8, f->encoding);
     ASSERT_EQ(3, f->bom_len);                   /* matching BOM consumed */
-    ASSERT_EQ(1u, f->raw_lines[0].len);
+    ASSERT_EQ(1u, f->line_index[0].len);
     brd_file_close(f);
 }
 
@@ -352,7 +352,7 @@ UTEST(file, LoadDiagnosticsUtf16)
     ASSERT_TRUE(f->odd_tail);
     ASSERT_EQ(1u, f->escape_count);
     ASSERT_FALSE(f->is_binary);
-    ASSERT_EQ(4u, f->raw_lines[0].len);   /* 'A' + one 3-byte escape */
+    ASSERT_EQ(4u, f->line_index[0].len);   /* 'A' + one 3-byte escape */
     brd_file_close(f);
 
     const uint8_t lone[] = { 0x41, 0x00, 0x00, 0xD8 };

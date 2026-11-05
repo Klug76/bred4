@@ -34,11 +34,13 @@ static BrdEol line_term(BrdDoc *doc, int row, const BrdSaveOpts *o)
     return row == doc->line_count - 1 ? BRD_EOL_NONE : o->eol_override;
 }
 
-/* Emit (dst != NULL) or just size (dst == NULL) the line's bytes plus
- * its terminator. One walk serves both; stats fill only in count mode
- * (the fill pass must not double-count, so it runs stats-free). */
+/* Emit (dst != NULL) or just size (dst == NULL) the line's bytes and,
+ * with_term, its terminator. stop_off limits the content walk to the
+ * caret column; stats fill only in count mode (the fill pass must not
+ * double-count, so it runs stats-free). */
 static size_t emit_line(BrdDoc *doc, int row, const BrdSaveOpts *o,
-                        bool raw_escapes, uint8_t *dst, BrdSaveStats *st)
+                        bool raw_escapes, uint32_t stop_off, bool with_term,
+                        uint8_t *dst, BrdSaveStats *st)
 {
     BrdLineBytes lb = brd_doc_line_bytes(doc, row);
     size_t n = 0;
@@ -50,8 +52,9 @@ static size_t emit_line(BrdDoc *doc, int row, const BrdSaveOpts *o,
                     || o->encoding == BRD_ENC_UTF16_BE);
     bool escape_pending = false;
 
+    uint32_t limit = stop_off < lb.len ? stop_off : lb.len;
     uint32_t off = 0;
-    while (off < lb.len) {
+    while (off < limit) {
         uint32_t seq = brd_sesc_seq_len(lb.ptr + off, lb.len - off);
         uint32_t cp = brd_sesc_cp_at(lb.ptr + off, seq);
         if (brd_sesc_is_escape_cp(cp)) {
@@ -111,7 +114,7 @@ static size_t emit_line(BrdDoc *doc, int row, const BrdSaveOpts *o,
         off += seq;
     }
 
-    if (term == BRD_EOL_NONE) return n;
+    if (!with_term || term == BRD_EOL_NONE) return n;
     if (u16_raw && escape_pending && st) st->odd_tail_shifted = true;
 
     bool u16 = o->encoding == BRD_ENC_UTF16_LE
@@ -136,31 +139,6 @@ static bool is_utf16(BrdEncoding enc)
     return enc == BRD_ENC_UTF16_LE || enc == BRD_ENC_UTF16_BE;
 }
 
-static size_t emitted_cp_len(BrdEncoding enc, bool raw_escapes,
-                             uint32_t cp, uint32_t seq)
-{
-    if (brd_sesc_is_escape_cp(cp)) {
-        if (raw_escapes) return 1;
-        return is_utf16(enc) ? 2u : 1u;
-    }
-    switch (enc) {
-    case BRD_ENC_UTF8:
-        return seq;
-    case BRD_ENC_UTF16_LE:
-    case BRD_ENC_UTF16_BE:
-        return cp < 0x10000 ? 2u : 4u;
-    default:
-        return 1;
-    }
-}
-
-static size_t eol_source_len(BrdEncoding enc, BrdEol eol)
-{
-    if (eol == BRD_EOL_NONE) return 0;
-    size_t units = eol == BRD_EOL_CRLF ? 2u : 1u;
-    return units * (is_utf16(enc) ? 2u : 1u);
-}
-
 static size_t bom_source_len(const BrdSaveOpts *o)
 {
     if (!o->bom) return 0;
@@ -181,26 +159,15 @@ bool brd_doc_source_offsets(const BrdDoc *doc, const BrdSaveOpts *opts,
     size_t pos = bom_source_len(opts);
 
     for (int r = 0; r < row; r++) {
-        BrdLineBytes lb = brd_doc_line_bytes(d, r);
-        for (uint32_t off = 0; off < lb.len; ) {
-            uint32_t seq = brd_sesc_seq_len(lb.ptr + off, lb.len - off);
-            uint32_t cp = brd_sesc_cp_at(lb.ptr + off, seq);
-            pos += emitted_cp_len(opts->encoding, raw_escapes, cp, seq);
-            off += seq;
-        }
-        pos += eol_source_len(opts->encoding, line_term(d, r, opts));
+        pos += emit_line(d, r, opts, raw_escapes, UINT32_MAX, true,
+                         NULL, NULL);
     }
 
     out->line = pos;
-    BrdLineBytes lb = brd_doc_line_bytes(d, row);
-    if (col > lb.len) col = lb.len;
-    for (uint32_t off = 0; off < col; ) {
-        uint32_t seq = brd_sesc_seq_len(lb.ptr + off, lb.len - off);
-        uint32_t cp = brd_sesc_cp_at(lb.ptr + off, seq);
-        pos += emitted_cp_len(opts->encoding, raw_escapes, cp, seq);
-        off += seq;
-    }
-    out->caret = pos;
+    uint32_t line_len = brd_doc_line_len(d, row);
+    if (col > line_len) col = line_len;
+    out->caret = pos + emit_line(d, row, opts, raw_escapes, col, false,
+                                 NULL, NULL);
     return true;
 }
 
@@ -215,10 +182,10 @@ uint8_t *brd_doc_serialize(const BrdDoc *doc, const BrdSaveOpts *opts,
     BrdEncoding src = d->file ? d->file->encoding : BRD_ENC_UTF8;
     bool raw_escapes = (opts->encoding == src);
 
-    size_t total = 0;
-    if (opts->bom) total += opts->encoding == BRD_ENC_UTF8 ? 3 : 2;
+    size_t total = bom_source_len(opts);
     for (int r = 0; r < d->line_count; r++) {
-        size_t part = emit_line(d, r, opts, raw_escapes, NULL, &st);
+        size_t part = emit_line(d, r, opts, raw_escapes, UINT32_MAX, true,
+                                NULL, &st);
         if (part == (size_t)-1) {
             *out_len = 0;
             return NULL;
@@ -250,7 +217,8 @@ uint8_t *brd_doc_serialize(const BrdDoc *doc, const BrdSaveOpts *opts,
             }
         }
         for (int r = 0; r < d->line_count; r++) {
-            size_t part = emit_line(d, r, opts, raw_escapes, buf + pos, NULL);
+            size_t part = emit_line(d, r, opts, raw_escapes, UINT32_MAX, true,
+                                    buf + pos, NULL);
             if (part == (size_t)-1) {
                 free(buf);
                 *out_len = 0;

@@ -151,7 +151,7 @@ UTEST_F(SnapFixture, Cp1251EscapeWithEdit)
     /* restored lines are clean raw-buffer views, ready for editing */
     BrdLine *line0 = brd_doc_line(back, 0);
     ASSERT_TRUE((line0->flags & BRD_LF_ACTIVE) == 0);
-    ASSERT_EQ(0u, line0->raw_off);
+    ASSERT_EQ(0u, line0->text_off);
     brd_doc_insert_bytes(back, back->line_count - 1, 0, ins, 1,
                          &ei, &nr, &nc);
 

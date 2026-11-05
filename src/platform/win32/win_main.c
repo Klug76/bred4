@@ -177,7 +177,7 @@ static void update_doc_marker(void)
 void doc_ui_refresh(void)
 {
     update_title();
-    update_status_doc();
+    win_statusbar_set_doc(g_status, &g_session);
     update_doc_marker();
     win_toolbar_update_state();
 }
@@ -399,43 +399,6 @@ bool doc_open_with_recovery(const WCHAR *path, int enc,
 }
 
 /* ── main window ────────────────────────────────────────────────────── */
-
-static void statusbar_from_pane(HWND pane)
-{
-    if (!pane || !g_status) return;
-    int ln, col;
-    win_edit_get_caret(pane, &ln, &col);
-    WCHAR buf[64];
-    swprintf(buf, 64, L"Ln %d, Col %d", ln, col);
-    SendMessageW(g_status, SB_SETTEXTW, 0, (LPARAM)buf);
-
-    WCHAR ch[32];
-    win_edit_get_char_at_caret(pane, ch, 32);
-    WCHAR hex[32] = L"";
-    if (ch[0]) {
-        if (ch[0] >= 0xDC00u && ch[0] <= 0xDCFFu) {
-            swprintf(hex, 32, L"byte 0x%02X", ch[0] - 0xDC00u);
-        } else {
-            /* base plus the first combining mark/ZWJ component, e.g.
-             * U+0065+U+0301; longer chains do not fit the part */
-            size_t used = 0;
-            for (int pos = 0, cp_n = 0; ch[pos] && cp_n < 2; cp_n++) {
-                uint32_t cp = ch[pos];
-                int units = 1;
-                if (cp >= 0xD800u && cp <= 0xDBFFu
-                    && ch[pos + 1] >= 0xDC00u && ch[pos + 1] <= 0xDFFFu) {
-                    cp = 0x10000u + ((cp - 0xD800u) << 10)
-                       + (ch[pos + 1] - 0xDC00u);
-                    units = 2;
-                }
-                used += (size_t)swprintf(hex + used, 32 - used,
-                                         cp_n ? L"+U+%04X" : L"U+%04X", cp);
-                pos += units;
-            }
-        }
-    }
-    SendMessageW(g_status, SB_SETTEXTW, 1, (LPARAM)hex);
-}
 
 /* Reveal the hidden pane with the active pane's view state handed over;
  * the caller owns focus — it may move only after layout_children(). */
@@ -745,14 +708,14 @@ static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
 
     case BRED4WM_CARET:
-        statusbar_from_pane((HWND)wp);
+        win_statusbar_set_caret(g_status, (HWND)wp);
         win_toolbar_update_state();
         return 0;
 
     case BRED4WM_PANE_FOCUSED:
         g_active_pane = (HWND)wp;
         win_find_set_pane(g_active_pane);
-        statusbar_from_pane(g_active_pane);
+        win_statusbar_set_caret(g_status, g_active_pane);
         view_menu_update_state();
         win_toolbar_update_state();
         return 0;
@@ -767,7 +730,7 @@ static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
             if (g_panes[i] && g_panes[i] != src)
                 SendMessageW(g_panes[i], BRED4WM_DOC_APPLY, 0, lp);
         doc_dirty_recheck();
-        update_status_doc();
+        win_statusbar_set_doc(g_status, &g_session);
         win_toolbar_update_state();
         return 0;
     }
@@ -937,13 +900,6 @@ static ATOM register_main_class(HINSTANCE inst)
     return 1;
 }
 
-static HWND create_statusbar(HWND parent)
-{
-    return CreateWindowExW(0, STATUSCLASSNAMEW, NULL,
-        WS_CHILD | WS_VISIBLE | SBARS_SIZEGRIP,
-        0, 0, 0, 0, parent, NULL, GetModuleHandleW(NULL), NULL);
-}
-
 static void app_oom_report(const char *source, const char *site,
                            size_t bytes, const char *detail)
 {
@@ -1058,7 +1014,9 @@ int APIENTRY wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
         ReleaseDC(g_main, hdc);
     }
     g_toolbar = win_toolbar_create(g_main, inst, g_dpi);
-    g_status  = create_statusbar(g_main);
+    g_status  = win_statusbar_create(g_main, inst);
+    if (!g_status)
+        win_log(WIN_LOG_WARN, "startup: status bar create failed");
     if (!AddClipboardFormatListener(g_main))
         win_log(WIN_LOG_WARN, "clipboard: listener failed (err %lu)",
                 GetLastError());

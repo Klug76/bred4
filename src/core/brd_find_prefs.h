@@ -29,10 +29,6 @@ typedef struct {
     uint32_t     flags;
 } BrdFindPrefs;
 
-/* Push text to the front: exact dedupe, capped, overlength dropped. */
-void brd_hist_push(BrdHistEntry *list, int *count,
-                   const uint8_t *text, uint32_t len);
-
 /* Empty histories, wrap on. */
 void brd_find_prefs_init(BrdFindPrefs *p);
 bool brd_find_prefs_equal(const BrdFindPrefs *a, const BrdFindPrefs *b);

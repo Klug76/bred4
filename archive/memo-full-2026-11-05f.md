@@ -1,0 +1,15 @@
+## 2026-11-05 — F3/F5/F7/F8 и modal depth: владельцы, walker, общий загрузчик
+
+**F3 — окно владеет display-флагами.** `WinUiState` (`win_ui.h/.c`) — единственная runtime-истина для `wrap`/`invisibles`/`line_numbers`; меню и тулбар читают `g_ui`, панели получают состояние через `win_ui_apply_all` (wrap — только видимой панели, скрытая обновляется на split reveal). `WinSettings.show_line_numbers` остался persisted-слоем; `EditState.show_line_numbers` — applied mirror. Debug-дефолты invisibles перенесены из `WM_NCCREATE` в `win_ui_init`, crosshair — новый `win_edit_set_crosshair` по панелям в `wWinMain`. `panes_set_doc` применяет состояние после каждой смены документа. Тесты: `EditUi.InitUsesPrefsAndDebugDefaults`, `EditUi.ApplyAllFollowsSplitVisibility`.
+
+**F5 — BrdDeriv doc-owned, один walker.** `brd_deriv.h/.c` владеет concrete-структурой, allocation/free и checkpoint-примитивами (`brd_deriv_new/ensure/note_cell/known_cell/forget_cell/note_edit`); `brd_grid.c` только заполняет карту/landmarks. `brd_grid_recompute_max_cells` удалён (все вызовы — `brd_cells_recompute_max`). `brd_cluster_walk` и `brd_deriv_seed` объединили byte→cell пути `brd_doc_snap_col`/`brd_grid_cell_of_col`/`brd_wrap_byte_cell`; midpoint cell→byte — `brd_cmap_byte_at`. Попутно: проверка row в `cell_of_col`, валидированный checkpoint (continuation-byte), проверка `line < doc->line_count` в wrap-конвертерах. Тесты: `deriv_ensure_short_line_stays_null`, `cell_of_col_rejects_continuation_checkpoint`, `cell_of_col_invalid_row_reads_nothing`; существующие wrap/grid equivalence и walk-счётчики зелёные.
+
+**F7 — PreviewDoc и общий загрузчик.** `win_doc_load.c/h` (`win_doc_build_from_mem`) делает detect/force → from_mem → doc_from_file → recompute; им пользуются основной loader и preview. Preview владеет явным `PreviewDoc { BrdFile*, BrdDoc* }` с `preview_close`/`preview_dock` (swap-after-dock); исключение из `WinSession` записано в `win_session.h`. Новый `test_doc_load_win32` (AUTO/force/BOM/max_cells/empty).
+
+**F8 — spawn вне storage.** `win_recovery_spawn.h/.c` содержит `win_recovery_spawn/spawn_all`, `CreateProcessW`, env-протокол и чтение child-env; `win_recovery.h/.c` — только write/claim/peek/load/unclaim/cleanup. `win_recovery_spawn.c` добавлен в `fs_policy` allow-list; `test_recovery_win32` линкует оба TU, fan-out/child-env тесты сохранены.
+
+**modal depth.** `win_modal_enter/leave` во всех модальных путях; `open_flow` и `save_as_flow` обёрнуты вокруг common dialog, early-return идёт после `leave`.
+
+**Проверка.** Debug-сборка; `test.bat core` 23/23, `test.bat win32` 14/14, `test.bat fast` 40/40, финальный `gate.bat` — 41/41 блокирующих + 3/3 perf. По пути один раз снят испорченный `brd_grid.c.obj`/`bred4_core_test.lib` после LNK1236 (повторная сборка чистая). Release/ASan не запускались. Документация: ARCHITECTURE §4/§8/§9/D5/§11, handoff audit — статус закрытия.
+
+**Не вошло (следующий этап).** F4 payload (`BrdOpSelSnap` — opaque bytes), статусбар с единым владельцем, единый `emit_line`/`brd_doc_source_offsets`, удаление `brd_hist_push`, переименование `raw_buf`, frame-тестовый каркас `win_main.c`.

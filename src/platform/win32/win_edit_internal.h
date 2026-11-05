@@ -215,6 +215,7 @@ void finish_caret(EditState *st);
 void drop_block(EditState *st);
 void block_set_active(EditState *st, int row, int32_t cell);
 BrdOpSelSnap sel_snap_of(const EditState *st);
+bool win_sel_snap_has_sel(const BrdOpSelSnap *s);
 void restore_sel_state(EditState *st, const BrdOpSelSnap *s);
 void wrap_note_edit(EditState *st, const BrdEditInfo *ei);
 bool exec_hotkey(EditState *st, UINT vk, bool ctrl, bool alt, bool shift);

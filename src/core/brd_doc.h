@@ -18,7 +18,7 @@
  * the flat block later without touching callers).
  *
  * Line states:
- *   clean  — {raw_off, raw_len} reference into BrdFile.raw_buf, which is
+ *   clean  — {text_off, text_len} reference into BrdFile.text_buf, which is
  *            the file already decoded into internal bytes; zero copies;
  *   active — first edit copied the raw span into a per-line gap buffer;
  *            the gap is the truth from then on.
@@ -52,8 +52,8 @@ enum {
 typedef struct BrdDeriv BrdDeriv;
 
 typedef struct {
-    uint32_t   raw_off;      /* clean: byte offset in BrdFile.raw_buf */
-    uint32_t   raw_len;      /* clean: byte length without EOL        */
+    uint32_t   text_off;     /* clean: byte offset in BrdFile.text_buf */
+    uint32_t   text_len;     /* clean: byte length without EOL        */
     uint32_t   cells;        /* lazy: total cell count; BRD_CELLS_UNKNOWN */
     uint8_t    eol;          /* BrdEol */
     uint8_t    flags;        /* BRD_LF_* */
@@ -179,7 +179,7 @@ void    brd_doc_close(BrdDoc *doc);
 /* ── Content access ────────────────────────────────────────────────── */
 
 /* A borrowed view of the line's internal bytes. A clean line points
- * straight into raw_buf (zero copies). An active line is contiguous
+ * straight into text_buf (zero copies). An active line is contiguous
  * only while its gap sits at the end (right after append-typing);
  * otherwise the view is a flatten into a doc-owned scratch buffer.
  * CONTRACT: the view dies on any brd_doc_ or flo_pool call (the pool
