@@ -74,12 +74,13 @@ C# 78.94 (93.60), MD 56.86 (60.86), PS 90.38 (85.73); FP=0, но больше FN
 яруса B**, не полного TextMate-движка; таблицы per-language. Полный порт на
 lsh отклонён (потеря TextMate-совместимости/oracle, 7 грамматик отсутствуют).
 
-**Прототип B (06.11):** `lex_probe1/b_runtime` — табличный C-лексер
-(JSON/JS/TS/CSS/MD; MD-фенсы через BASH/PY/ODIN). Release 316–724 МБ/с,
-Debug 95–305 МБ/с, frame Debug ≤21 мкс, approx 8 КБ 0.018–0.079 мс.
-Качество vs oracle (coverage agreement): JSON 95.5%, JS 79.3%, MD 88.1%.
-Бюджеты B подтверждены; остальные языки — в H2–H4. Отчёт:
-`lex_probe1/b_runtime/report.md`.
+**Прототип B (06.11):** `lex_probe1/b_runtime` — табличный C-лексер на все
+13 языков волны (MD-фенсы через BASH/PY/ODIN). Release 240–1161 МБ/с, Debug
+82–479 МБ/с, frame Debug ≤24 мкс, approx 8 КБ 0.024–0.090 мс (JS 32 КБ
+0.440 мс Debug). Качество vs oracle (coverage agreement): JSON 95.5, JS 80.4,
+MD 88.3, C# 82.8, PS 89.3, XML 98.75, HTML 87.2, INI 98.8, BAT 89.7%.
+Бюджеты B подтверждены на всей волне; CSS/CSV/PHP quality не измерялся.
+Отчёт: `lex_probe1/b_runtime/report.md`.
 
 ## 1. Принятые решения
 

@@ -32,3 +32,12 @@
 
 <!-- LOG -->
 
+## 2026-11-06 — B: все 13 языков
+
+**Добавлено.** В `lex_probe1/b_runtime` добавлены C#, PowerShell, HTML, XML, INI, BAT, CSV, PHP. C#: preprocessor (`#`), типы, имена методов/переменных после типов, `namespace`/`using`/`new`, свойства после `.`; PS: `$var`, cmdlet'ы `Verb-Noun`, типы; HTML/XML: теги/атрибуты/строки/комментарии/CDATA/entities; INI: ключи/комментарии/строки; BAT: `REM`/`::`, первая команда, `%VAR%`; CSV: поля в кавычках/числа; PHP: комментарии/строки/ключевые слова/`$var` (без HTML-встраивания). JS/TS: regex-литералы и свойства после `.`.
+
+**Результаты (Release/Debug).** Release 240–1161 МБ/с (min PHP 240, JSON 252, JS 308, TS 234, CSS 377, MD 644, CS 313, PS 435, HTML 784, XML 767, INI 1150, BAT 1161, CSV 820); Debug 82–479 МБ/с. Frame Debug ≤24.1 мкс; approx JSON 0.060 мс, JS 8/32 КБ 0.090/0.440 мс (Debug); Release approx JSON 0.024, JS 0.031/0.172. Все бюджеты B (50 МБ/с, Debug ≥10, кадр ≤2 мс, approx ≤1 мс) пройдены с запасом.
+
+**Качество vs oracle (coverage agreement).** JSON 95.52, JS 80.40, MD 88.25, C# 82.84, PS 89.31, XML 98.75, HTML 87.20, INI 98.80, BAT 89.65%; FP 0–40. Для CSS/CSV/PHP oracle-дампов нет. B лучше r6 на MD/INI/HTML/PS, ниже на JS/C#/XML/BAT; lsh — B лучше на CS/XML/MD, примерно равен на JSON, ниже на JS/PS. Классы грубее (class 62–98%). Отчёт: `b_runtime/report.md`; таблица `oracle_b.md`.
+
+**Не трогал.** Код bred4, SVN, `bred4.exe`; правки только в `lex_probe1` и доках.

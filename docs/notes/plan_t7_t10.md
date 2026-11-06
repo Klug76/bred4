@@ -71,12 +71,13 @@ backrefs, `while` и captures; цель 50 МБ/с, approx ≤1 мс, качес
 таблицы — per-language. Полный порт на lsh не выбран: он теряет TextMate-
 совместимость, oracle-качество и требует 7 отсутствующих грамматик.
 
-**Прототип B (06.11):** `lex_probe1/b_runtime` — табличный C-лексер
-(JSON/JS/TS/CSS/MD; MD-фенсы через BASH/PY/ODIN). Release 316–724 МБ/с,
-Debug 95–305 МБ/с, frame Debug ≤21 мкс, approx 8 КБ 0.018–0.079 мс.
-Качество vs oracle (coverage agreement): JSON 95.5%, JS 79.3%, MD 88.1%.
-Бюджеты яруса B подтверждены с запасом; остальные языки волны добавляются
-в H2–H4. Отчёт: `lex_probe1/b_runtime/report.md`.
+**Прототип B (06.11):** `lex_probe1/b_runtime` — табличный C-лексер на все
+13 языков волны (MD-фенсы через BASH/PY/ODIN). Release 240–1161 МБ/с, Debug
+82–479 МБ/с, frame Debug ≤24 мкс, approx 8 КБ 0.024–0.090 мс (JS 32 КБ
+0.440 мс Debug). Качество vs oracle (coverage agreement): JSON 95.5, JS 80.4,
+MD 88.3, C# 82.8, PS 89.3, XML 98.75, HTML 87.2, INI 98.8, BAT 89.7%.
+Бюджеты яруса B подтверждены на всей волне с запасом; CSS/CSV/PHP quality
+не измерялся (нет oracle-дампов). Отчёт: `lex_probe1/b_runtime/report.md`.
 
 ## 1. Цель
 
