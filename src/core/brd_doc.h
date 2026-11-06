@@ -191,8 +191,10 @@ void    brd_doc_close(BrdDoc *doc);
 /* The single content-invalidation point: bumps content_version and drops
  * the tier-A watermark to min_row (nothing below the first changed row can
  * be trusted) and cancels a running scan snapshot. Every mutation calls
- * it exactly once, including undo/redo. */
+ * it exactly once, including undo/redo. Multi-row edits pass their last
+ * changed row so the scan can converge past the untouched tail. */
 void    brd_doc_touch_content(BrdDoc *doc, int min_row);
+void    brd_doc_touch_content_range(BrdDoc *doc, int min_row, int max_row);
 
 /* ── Content access ────────────────────────────────────────────────── */
 

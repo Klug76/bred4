@@ -267,7 +267,7 @@ static bool apply_op(BrdDoc *doc, const BrdUndoOp *op, int dir,
             }
         }
 
-        brd_doc_touch_content(doc, op->row);
+        brd_doc_touch_content_range(doc, op->row, op->row1);
         for (int i = 0; i < n; i++) {
             uint8_t cnt = op->prefix_insert ? 1 : txt[i];
             if (cnt) cells_bump(doc, op->row + i, 0);

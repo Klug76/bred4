@@ -15,6 +15,12 @@
  */
 
 typedef struct BrdLexAVm BrdLexAVm;
+typedef struct BrdLexAStacks BrdLexAStacks;
+
+typedef struct {
+    uint32_t state;
+    uint32_t caps[BRD_LEX_A_MAX_SLOTS];
+} BrdLexAFrame;
 
 typedef struct {
     uint32_t start;
@@ -55,3 +61,29 @@ int brd_lex_a_line_flat(BrdLexAVm *vm, const uint8_t *line, uint32_t len,
  * without pad/watermark; A3 adds those. */
 int brd_lex_a_text_flat(BrdLexAVm *vm, const uint8_t *text, uint32_t len,
                         BrdLexASpan *out, uint32_t cap, bool *overflow);
+
+/* ── persistent context stacks (A3) ──────────────────────────────────── */
+
+/* Stack id 0 is the document root; 0xFFFF means unknown/overflow. */
+BrdLexAStacks *brd_lex_a_stacks_new(const BrdLexAGrammar *g);
+void            brd_lex_a_stacks_free(BrdLexAStacks *st);
+void            brd_lex_a_stacks_reset(BrdLexAStacks *st);
+
+/* Expand an id into frames[0]=root, frames[1..] = pushes. Returns the
+ * frame count or -1 when the id is unknown / deeper than cap. */
+int      brd_lex_a_stack_expand(BrdLexAStacks *st, uint32_t id,
+                                BrdLexAFrame *frames, int cap);
+/* Fold frames[1..depth-1] into an id (frames[0] must be the root).
+ * Returns 0xFFFF when the id space is exhausted. */
+uint32_t brd_lex_a_stack_intern(BrdLexAStacks *st, const BrdLexAFrame *frames,
+                                int depth);
+
+/* Scan one document line: `text` holds the line plus its EOL bytes,
+ * `len` includes them, `line_end` is the line length without EOL.
+ * Span offsets are line-relative and clamped to line_end. Returns the span
+ * count or -1 (unknown stack / interning overflow). */
+int brd_lex_a_scan_row(BrdLexAVm *vm, BrdLexAStacks *st,
+                       uint32_t start_stack, const uint8_t *text,
+                       uint32_t len, uint32_t line_end,
+                       BrdLexASpan *out, uint32_t cap, bool *overflow,
+                       uint32_t *end_stack);

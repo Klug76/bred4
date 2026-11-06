@@ -1,5 +1,7 @@
 #include "brd_lex.h"
+#include "brd_lex_a.h"
 #include "brd_lex_tables.h"
+#include <limits.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -43,6 +45,19 @@ struct BrdLex {
     BrdLexSpan         *spans;
     uint32_t            span_count;
     uint32_t            span_cap;
+    uint8_t             cache_tier;
+    const BrdLexAGrammar *a_g;
+    BrdLexAVm          *a_vm;
+    BrdLexAStacks      *a_st;
+    uint32_t            a_scan_stack;
+    uint32_t            a_old_valid_to;
+    int                 a_next_row;
+    int                 a_converge_max;
+    bool                a_converge;
+    uint32_t            a_pad_rows;
+    uint8_t            *a_buf;
+    uint32_t            a_buf_cap;
+    bool                a_oom;
 };
 
 typedef struct {
@@ -1087,6 +1102,7 @@ static void reset_states(BrdLex *l, uint32_t version)
     l->cache_row = UINT32_MAX;
     l->cache_version = 0;
     l->cache_gen = 0;
+    l->cache_tier = 0;
     l->span_count = 0;
 }
 
@@ -1123,6 +1139,55 @@ static bool ensure_states(BrdDoc *doc, int row)
     return true;
 }
 
+static void a_release(BrdLex *l)
+{
+    brd_lex_a_vm_free(l->a_vm);
+    brd_lex_a_stacks_free(l->a_st);
+    free(l->a_buf);
+    l->a_g = NULL;
+    l->a_vm = NULL;
+    l->a_st = NULL;
+    l->a_buf = NULL;
+    l->a_buf_cap = 0;
+    l->a_scan_stack = 0;
+    l->a_old_valid_to = 0;
+    l->a_next_row = 0;
+    l->a_converge_max = 0;
+    l->a_converge = false;
+    l->a_pad_rows = 0;
+    l->a_oom = false;
+}
+
+static bool a_buf_ensure(BrdLex *l, uint32_t need)
+{
+    if (need <= l->a_buf_cap) return true;
+    uint32_t cap = l->a_buf_cap ? l->a_buf_cap : 256;
+    while (cap < need) cap *= 2;
+    uint8_t *p = (uint8_t *)realloc(l->a_buf, cap);
+    if (!p) return false;
+    l->a_buf = p;
+    l->a_buf_cap = cap;
+    return true;
+}
+
+static int a_eol_bytes(BrdEol e, uint8_t out[2])
+{
+    switch (e) {
+    case BRD_EOL_LF:
+        out[0] = '\n';
+        return 1;
+    case BRD_EOL_CR:
+        out[0] = '\r';
+        return 1;
+    case BRD_EOL_CRLF:
+        out[0] = '\r';
+        out[1] = '\n';
+        return 2;
+    default:
+        return 0;
+    }
+}
+
 static void reset_doc_watermark(BrdDoc *doc)
 {
     doc->lex_valid_to = 0;
@@ -1152,11 +1217,32 @@ bool brd_lex_attach(BrdDoc *doc, BrdLang lang)
         if (!l) return false;
         doc->lex = l;
     }
+    a_release(l);
     l->lang = lang;
     l->table = table;
     reset_states(l, doc->content_version);
     reset_doc_watermark(doc);
-    doc->lex_valid_to = 1;
+
+    l->a_g = brd_lex_a_grammar(lang);
+    if (l->a_g) {
+        l->a_vm = brd_lex_a_vm_new(l->a_g);
+        l->a_st = brd_lex_a_stacks_new(l->a_g);
+        if (!l->a_vm || !l->a_st) {
+            a_release(l);
+            l->a_oom = true;
+        }
+    }
+    bool a_on = l->a_g && !l->a_oom;
+    for (int r = 0; r < doc->line_count; r++)
+        brd_doc_line(doc, r)->pad = a_on ? 0xFFFF : 0;
+    if (a_on) {
+        if (doc->line_count > 0) brd_doc_line(doc, 0)->pad = 0;
+        doc->lex_valid_to = 1;
+        l->a_scan_stack = 0;
+        l->a_next_row = 0;
+        l->a_old_valid_to = 1;
+        l->a_pad_rows = (uint32_t)doc->line_count;
+    }
     return true;
 }
 
@@ -1172,6 +1258,7 @@ void brd_lex_detach(BrdDoc *doc)
 void brd_lex_free(BrdLex *lex)
 {
     if (!lex) return;
+    a_release(lex);
     free(lex->state);
     free(lex->spans);
     free(lex);
@@ -1185,6 +1272,244 @@ uint32_t brd_lex_gen(const BrdDoc *doc)
 BrdLang brd_lex_lang(const BrdDoc *doc)
 {
     return doc && doc->lex ? doc->lex->lang : BRD_LANG_NONE;
+}
+
+/* ── tier-A watermark and scan ────────────────────────────────────────── */
+
+#define BRD_LEX_A_RESCAN_ROWS 1024
+
+void brd_lex_note_content_change_range(BrdDoc *doc, int min_row, int max_row)
+{
+    if (!doc) return;
+    if (min_row < 0) min_row = 0;
+    if (max_row < min_row) max_row = min_row;
+
+    BrdLex *l = doc->lex;
+    uint32_t old = doc->lex_valid_to;
+    if (l && l->a_vm && (uint32_t)min_row < old) {
+        uint32_t ss = 0;
+        if (min_row > 0) ss = brd_doc_line(doc, min_row)->pad;
+        if (ss == 0xFFFF) {
+            ss = 0;
+            old = 0;
+        }
+        l->a_scan_stack = ss;
+        l->a_next_row = min_row;
+        l->a_old_valid_to = old;
+        l->a_converge_max = max_row;
+        l->a_converge = !l->a_oom && old > 0
+                     && doc->line_count == (int)l->a_pad_rows;
+        doc->lex_valid_to = (uint32_t)min_row;
+    }
+    if ((uint32_t)min_row < doc->lex_valid_to)
+        doc->lex_valid_to = (uint32_t)min_row;
+    doc->lex_scan_active = false;
+    doc->lex_scan_row = (int)doc->lex_valid_to;
+    doc->lex_scan_version = doc->content_version;
+}
+
+void brd_lex_note_content_change(BrdDoc *doc, int min_row)
+{
+    brd_lex_note_content_change_range(doc, min_row, min_row);
+}
+
+static bool a_scan_rows(BrdDoc *doc, int target_row, uint32_t byte_budget,
+                        int row_cap, bool *out_progress)
+{
+    BrdLex *l = doc->lex;
+    if (out_progress) *out_progress = false;
+    if (!l || !l->a_vm || !l->a_st || l->a_oom) return true;
+
+    bool progress = false;
+    uint32_t budget = byte_budget;
+    int rows = 0;
+    int line_count = doc->line_count;
+    while (l->a_next_row < line_count
+           && (target_row < 0 || l->a_next_row <= target_row)
+           && rows < row_cap
+           && (rows == 0 || budget > 0)) {
+        int row = l->a_next_row;
+        BrdLineBytes lb = brd_doc_line_bytes(doc, row);
+        uint32_t len = lb.len;
+        uint8_t eol[2];
+        int elen = a_eol_bytes((BrdEol)brd_doc_line(doc, row)->eol, eol);
+        uint32_t total = len + (uint32_t)elen;
+        if (!a_buf_ensure(l, total)) {
+            l->a_oom = true;
+            break;
+        }
+        if (len && lb.ptr) memcpy(l->a_buf, lb.ptr, len);
+        if (elen) memcpy(l->a_buf + len, eol, (size_t)elen);
+
+        uint32_t start = l->a_scan_stack;
+        if (start == 0xFFFF) {
+            l->a_oom = true;
+            break;
+        }
+        uint16_t old_next = 0xFFFF;
+        if (l->a_converge && row + 1 > l->a_converge_max
+            && (uint32_t)(row + 1) < l->a_old_valid_to
+            && (uint32_t)(row + 1) < (uint32_t)line_count)
+            old_next = brd_doc_line(doc, row + 1)->pad;
+
+        uint32_t end = 0;
+        bool overflow = false;
+        int n = brd_lex_a_scan_row(l->a_vm, l->a_st, start, l->a_buf, total,
+                                   len, NULL, 0, &overflow, &end);
+        if (n < 0) {
+            l->a_oom = true;
+            doc->lex_valid_to = 0;
+            l->a_scan_stack = 0;
+            l->a_next_row = 0;
+            break;
+        }
+        brd_doc_line(doc, row)->pad = (uint16_t)start;
+        if (row + 1 < line_count)
+            brd_doc_line(doc, row + 1)->pad = (uint16_t)end;
+        l->a_scan_stack = end;
+        l->a_next_row = row + 1;
+        uint32_t nv = (uint32_t)(row + 2 <= line_count ? row + 2
+                                                        : line_count);
+        if (doc->lex_valid_to < nv) doc->lex_valid_to = nv;
+        progress = true;
+        rows++;
+        if (budget > total) budget -= total;
+        else budget = 0;
+
+        if (l->a_converge
+            && row + 1 > l->a_converge_max
+            && old_next != 0xFFFF && old_next == (uint16_t)end) {
+            uint32_t old = l->a_old_valid_to;
+            l->a_converge = false;
+            if (old <= (uint32_t)line_count) {
+                if (old == (uint32_t)line_count) {
+                    doc->lex_valid_to = old;
+                    l->a_next_row = line_count;
+                    break;
+                }
+                uint32_t at_old = brd_doc_line(doc, (int)old)->pad;
+                if (at_old != 0xFFFF) {
+                    doc->lex_valid_to = old;
+                    l->a_next_row = (int)old;
+                    l->a_scan_stack = at_old;
+                    break;
+                }
+            }
+        }
+    }
+    if (out_progress) *out_progress = progress;
+    return l->a_next_row >= line_count;
+}
+
+bool brd_lex_scan_step(BrdDoc *doc, uint32_t byte_budget)
+{
+    if (!doc) return true;
+    BrdLex *l = doc->lex;
+    if (!l || !l->a_vm || l->a_oom) return true;
+
+    bool progress = false;
+    bool done = a_scan_rows(doc, -1, byte_budget, INT_MAX, &progress);
+    if (progress) {
+        doc->lex_gen++;
+        l->a_pad_rows = (uint32_t)doc->line_count;
+    }
+    doc->lex_scan_active = !done;
+    doc->lex_scan_row = l->a_next_row;
+    doc->lex_scan_version = doc->content_version;
+    return done;
+}
+
+uint32_t brd_lex_valid_to(const BrdDoc *doc)
+{
+    return doc ? doc->lex_valid_to : 0;
+}
+
+static bool a_cache_hit(BrdLex *l, BrdDoc *doc, int row, uint32_t len)
+{
+    return l->cache_version == doc->content_version
+        && l->cache_gen == doc->lex_gen
+        && l->cache_row == (uint32_t)row
+        && l->cache_start == 0
+        && l->cache_end == len
+        && l->cache_tier == BRD_LEX_TIER_A;
+}
+
+static bool a_line_spans(BrdDoc *doc, int row, uint32_t len,
+                         const BrdLexSpan **out, BrdLexTier *tier)
+{
+    BrdLex *l = doc->lex;
+    if (!l || !l->a_vm || !l->a_st || l->a_oom) return false;
+    if (len > BRD_LEX_LINE_MAX) return false;
+
+    if ((uint32_t)row >= doc->lex_valid_to) {
+        bool progress = false;
+        a_scan_rows(doc, row, UINT32_MAX, BRD_LEX_A_RESCAN_ROWS, &progress);
+        if (progress) {
+            doc->lex_gen++;
+            l->a_pad_rows = (uint32_t)doc->line_count;
+        }
+        if ((uint32_t)row >= doc->lex_valid_to) return false;
+    }
+    if (a_cache_hit(l, doc, row, len)) {
+        if (out) *out = l->spans;
+        if (tier) *tier = BRD_LEX_TIER_A;
+        return true;
+    }
+    uint32_t start = brd_doc_line(doc, row)->pad;
+    if (start == 0xFFFF) return false;
+    BrdLineBytes lb = brd_doc_line_bytes(doc, row);
+    if (lb.len != len || (len && !lb.ptr)) return false;
+    uint8_t eol[2];
+    int elen = a_eol_bytes((BrdEol)brd_doc_line(doc, row)->eol, eol);
+    if (!a_buf_ensure(l, len + (uint32_t)elen)) {
+        l->a_oom = true;
+        return false;
+    }
+    if (len) memcpy(l->a_buf, lb.ptr, len);
+    if (elen) memcpy(l->a_buf + len, eol, (size_t)elen);
+
+    uint32_t need = len * 3u + 32u;
+    if (!ensure_span_cap(l, need)) return false;
+    bool overflow = false;
+    uint32_t end = 0;
+    int n = brd_lex_a_scan_row(l->a_vm, l->a_st, start, l->a_buf,
+                               len + (uint32_t)elen, len,
+                               (BrdLexASpan *)l->spans,
+                               l->span_cap, &overflow, &end);
+    if (n < 0) return false;
+    if (overflow) {
+        need = len * 6u + 64u;
+        if (!ensure_span_cap(l, need)) return false;
+        overflow = false;
+        n = brd_lex_a_scan_row(l->a_vm, l->a_st, start, l->a_buf,
+                               len + (uint32_t)elen, len,
+                               (BrdLexASpan *)l->spans,
+                               l->span_cap, &overflow, &end);
+        if (n < 0 || overflow) return false;
+    }
+    if (row == l->a_next_row) {
+        int line_count = doc->line_count;
+        if (row + 1 < line_count)
+            brd_doc_line(doc, row + 1)->pad = (uint16_t)end;
+        l->a_next_row = row + 1;
+        l->a_scan_stack = end;
+        uint32_t nv = (uint32_t)(row + 2 <= line_count ? row + 2
+                                                        : line_count);
+        if (doc->lex_valid_to < nv) {
+            doc->lex_valid_to = nv;
+            doc->lex_gen++;
+        }
+    }
+    l->span_count = (uint32_t)n;
+    l->cache_row = (uint32_t)row;
+    l->cache_start = 0;
+    l->cache_end = len;
+    l->cache_version = doc->content_version;
+    l->cache_gen = doc->lex_gen;
+    l->cache_tier = BRD_LEX_TIER_A;
+    if (out) *out = l->spans;
+    if (tier) *tier = BRD_LEX_TIER_A;
+    return true;
 }
 
 int brd_lex_line(BrdDoc *doc, int row, uint32_t start, uint32_t end,
@@ -1201,11 +1526,14 @@ int brd_lex_line(BrdDoc *doc, int row, uint32_t start, uint32_t end,
     if (end > len) end = len;
     if (start > end) start = end;
 
-    int whole = start == 0 && end == len && len > 0;
+    int whole = start == 0 && end == len;
+    if (whole && a_line_spans(doc, row, len, out, tier))
+        return (int)doc->lex->span_count;
     if (whole && !ensure_states(doc, row)) return 0;
 
     if (l->cache_version == doc->content_version
         && l->cache_gen == doc->lex_gen
+        && l->cache_tier == BRD_LEX_TIER_B
         && l->cache_row == (uint32_t)row
         && l->cache_start == start && l->cache_end == end) {
         if (out) *out = l->spans;
@@ -1244,6 +1572,7 @@ int brd_lex_line(BrdDoc *doc, int row, uint32_t start, uint32_t end,
     l->cache_end = end;
     l->cache_version = doc->content_version;
     l->cache_gen = doc->lex_gen;
+    l->cache_tier = BRD_LEX_TIER_B;
 
     if (out) *out = l->spans;
     if (tier) *tier = BRD_LEX_TIER_B;

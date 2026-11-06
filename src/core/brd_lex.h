@@ -115,3 +115,18 @@ BrdLang  brd_lex_lang(const BrdDoc *doc);
  * callers must not pass pointers obtained before this call. */
 int      brd_lex_line(BrdDoc *doc, int row, uint32_t start, uint32_t end,
                       const BrdLexSpan **out, BrdLexTier *tier);
+
+/* ── tier-A watermark (A3) ────────────────────────────────────────────── */
+/* brd_doc_touch_content() routes every content change here: it lowers
+ * lex_valid_to to the first changed row and keeps the context stack at
+ * that row. range is for multi-row edits (indent/replace-series). */
+void     brd_lex_note_content_change(BrdDoc *doc, int min_row);
+void     brd_lex_note_content_change_range(BrdDoc *doc, int min_row,
+                                           int max_row);
+
+/* Advance the authoritative scan by at most byte_budget bytes (at least
+ * one row per call). Returns true when lex_valid_to reached line_count. */
+bool     brd_lex_scan_step(BrdDoc *doc, uint32_t byte_budget);
+
+/* Rows [0, valid_to) carry tier-A spans. */
+uint32_t brd_lex_valid_to(const BrdDoc *doc);
