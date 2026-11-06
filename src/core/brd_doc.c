@@ -647,15 +647,17 @@ void brd_doc_close(BrdDoc *doc)
     free(doc);
 }
 
-void brd_doc_touch_content(BrdDoc *doc, int min_row)
+void brd_doc_touch_content_range(BrdDoc *doc, int min_row, int max_row)
 {
     doc->content_version++;
     if (min_row < 0) min_row = 0;
-    if (doc->lex_valid_to > (uint32_t)min_row)
-        doc->lex_valid_to = (uint32_t)min_row;
-    doc->lex_scan_active = false;
-    doc->lex_scan_row = (int)doc->lex_valid_to;
-    doc->lex_scan_version = doc->content_version;
+    if (max_row < min_row) max_row = min_row;
+    brd_lex_note_content_change_range(doc, min_row, max_row);
+}
+
+void brd_doc_touch_content(BrdDoc *doc, int min_row)
+{
+    brd_doc_touch_content_range(doc, min_row, min_row);
 }
 
 /* ── content access ────────────────────────────────────────────────── */
@@ -1779,7 +1781,7 @@ bool brd_doc_indent_range(BrdDoc *doc, int r0, int r1, bool outdent,
         brd_deriv_forget_cell(doc, r);
     }
 
-    brd_doc_touch_content(doc, r0);
+    brd_doc_touch_content_range(doc, r0, r1);
     for (int i = 0; i < n; i++) {
         if (deltas[i] == 0) continue;
         cells_bump(doc, r0 + i,

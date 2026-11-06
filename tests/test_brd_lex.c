@@ -154,14 +154,14 @@ UTEST(lex, lang_from_path)
 UTEST_F(LexFixture, json_kinds)
 {
     ASSERT_TRUE(open_cstr(utest_fixture,
-                          "{\"key\": 42, \"s\": \"v\", // c\ntrue\n}\n",
+                          "{\"key\": 42, \"s\": \"v\"} // c\ntrue\n",
                           BRD_LANG_JSON));
     const BrdLexSpan *spans = NULL;
     int n = lex_whole(utest_fixture->doc, 0, &spans);
     ASSERT_TRUE(n > 0);
-    EXPECT_EQ(BRD_LEX_K_TYPE, kind_at(spans, n, 1));   /* "key" */
+    EXPECT_EQ(BRD_LEX_K_STRING, kind_at(spans, n, 1)); /* "key" */
     EXPECT_EQ(BRD_LEX_K_NUMBER, kind_at(spans, n, 8)); /* 42    */
-    EXPECT_EQ(BRD_LEX_K_TYPE, kind_at(spans, n, 12));  /* "s"   */
+    EXPECT_EQ(BRD_LEX_K_STRING, kind_at(spans, n, 12));/* "s"   */
     EXPECT_EQ(BRD_LEX_K_STRING, kind_at(spans, n, 17));/* "v"   */
     EXPECT_EQ(BRD_LEX_K_COMMENT, kind_at(spans, n, 22));/* // c */
 
@@ -225,8 +225,9 @@ UTEST_F(LexFixture, md_fence)
 
 UTEST_F(LexFixture, pad_invariant)
 {
+    /* Tier B must never touch pad; CSS has no tier-A tables yet. */
     ASSERT_TRUE(open_cstr(utest_fixture, "{\n// c\n\"a\": 1\n}\n",
-                          BRD_LANG_JSON));
+                          BRD_LANG_CSS));
     BrdDoc *doc = utest_fixture->doc;
     for (int r = 0; r < doc->line_count; r++) {
         const BrdLexSpan *spans = NULL;
@@ -243,7 +244,7 @@ UTEST_F(LexFixture, cache_and_gen)
     BrdLexTier tier = BRD_LEX_TIER_NONE;
 
     int na = lex_row(doc, 0, 0, 1, &a, &tier);
-    EXPECT_EQ(BRD_LEX_TIER_B, tier);
+    EXPECT_EQ(BRD_LEX_TIER_A, tier);
     int nb = lex_row(doc, 0, 0, 1, &b, &tier);
     EXPECT_EQ(na, nb);
     EXPECT_TRUE(a == b);
@@ -337,7 +338,7 @@ UTEST_F(LexFixture, empty_line)
     BrdLexTier tier = BRD_LEX_TIER_NONE;
     int n = lex_row(utest_fixture->doc, 0, 0, 0, &spans, &tier);
     EXPECT_EQ(0, n);
-    EXPECT_EQ(BRD_LEX_TIER_B, tier);
+    EXPECT_EQ(BRD_LEX_TIER_A, tier);
     EXPECT_TRUE(spans != NULL);
 }
 
@@ -371,7 +372,7 @@ UTEST_F(LexFixture, attach_none)
     const BrdLexSpan *spans = NULL;
     BrdLexTier tier = BRD_LEX_TIER_B;
     EXPECT_EQ(1, lex_row(doc, 0, 0, 1, &spans, &tier));
-    EXPECT_EQ(BRD_LEX_TIER_B, tier);
+    EXPECT_EQ(BRD_LEX_TIER_A, tier);
 
     ASSERT_TRUE(brd_lex_attach(doc, BRD_LANG_NONE));
     EXPECT_TRUE(doc->lex == NULL);

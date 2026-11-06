@@ -1526,7 +1526,7 @@ UTEST(render, style_recording)
     BrdGlyphPos pos[64];
     uint32_t n = g_vt->record_row_glyphs(g_ren, &view, 0, pos, 64);
     ASSERT_EQ(14u, n);
-    ASSERT_EQ(7u, pos[0].style);    /* "key" -> BRD_LEX_K_TYPE */
+    ASSERT_EQ(3u, pos[0].style);    /* "key" -> STRING (tier A) */
     ASSERT_EQ(0u, pos[5].style);    /* ':' stays plain */
     ASSERT_EQ(5u, pos[7].style);    /* 42 -> BRD_LEX_K_NUMBER */
     ASSERT_EQ(2u, pos[10].style);   /* // c -> BRD_LEX_K_COMMENT */

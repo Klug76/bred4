@@ -37,10 +37,7 @@ typedef struct {
     int       cap;
 } Scratch;
 
-typedef struct {
-    uint32_t state;
-    uint32_t caps[BRD_LEX_A_MAX_SLOTS];
-} Frame;
+typedef BrdLexAFrame Frame;
 
 typedef struct {
     uint32_t set, epoch;
@@ -56,6 +53,7 @@ struct BrdLexAVm {
     LbCacheEnt    *lb_cache;
     uint32_t       lb_epoch;
     Frame         *stack;
+    BrdLexAFrame  *frames;
 };
 
 typedef struct {
@@ -1100,6 +1098,198 @@ int brd_lex_a_text_flat(BrdLexAVm *vm, const uint8_t *text, uint32_t len,
     return (int)(count < cap ? count : cap);
 }
 
+/* ── persistent context stacks ────────────────────────────────────────── */
+
+typedef struct {
+    uint32_t state;
+    uint16_t parent;
+    uint16_t pad;
+    uint32_t caps[BRD_LEX_A_MAX_SLOTS];
+} AStackNode;
+
+struct BrdLexAStacks {
+    const BrdLexAGrammar *g;
+    AStackNode *nodes;
+    uint32_t    count;
+    uint32_t    cap;
+    uint32_t   *hash;
+    uint32_t    hash_cap;
+    bool        overflow;
+};
+
+static uint32_t stack_hash(uint16_t parent, uint32_t state,
+                           const uint32_t *caps)
+{
+    uint32_t h = 2166136261u;
+    h = (h ^ parent) * 16777619u;
+    h = (h ^ state) * 16777619u;
+    for (int i = 0; i < BRD_LEX_A_MAX_SLOTS; i++)
+        h = (h ^ caps[i]) * 16777619u;
+    return h ? h : 1u;
+}
+
+static bool stack_rehash(BrdLexAStacks *st, uint32_t new_cap)
+{
+    uint32_t *nh = (uint32_t *)calloc(new_cap, sizeof(uint32_t));
+    if (!nh) return false;
+    for (uint32_t id = 1; id <= st->count; id++) {
+        AStackNode *n = &st->nodes[id - 1];
+        uint32_t slot = stack_hash(n->parent, n->state, n->caps)
+                      & (new_cap - 1);
+        while (nh[slot]) slot = (slot + 1) & (new_cap - 1);
+        nh[slot] = id;
+    }
+    free(st->hash);
+    st->hash = nh;
+    st->hash_cap = new_cap;
+    return true;
+}
+
+BrdLexAStacks *brd_lex_a_stacks_new(const BrdLexAGrammar *g)
+{
+    if (!g) return NULL;
+    BrdLexAStacks *st = (BrdLexAStacks *)calloc(1, sizeof(*st));
+    if (!st) return NULL;
+    st->g = g;
+    st->cap = 64;
+    st->hash_cap = 128;
+    st->nodes = (AStackNode *)calloc(st->cap, sizeof(AStackNode));
+    st->hash = (uint32_t *)calloc(st->hash_cap, sizeof(uint32_t));
+    if (!st->nodes || !st->hash) {
+        brd_lex_a_stacks_free(st);
+        return NULL;
+    }
+    return st;
+}
+
+void brd_lex_a_stacks_free(BrdLexAStacks *st)
+{
+    if (!st) return;
+    free(st->nodes);
+    free(st->hash);
+    free(st);
+}
+
+void brd_lex_a_stacks_reset(BrdLexAStacks *st)
+{
+    if (!st) return;
+    st->count = 0;
+    st->overflow = false;
+    if (st->hash)
+        memset(st->hash, 0, sizeof(uint32_t) * st->hash_cap);
+}
+
+static uint32_t stack_find_or_add(BrdLexAStacks *st, uint16_t parent,
+                                  uint32_t state, const uint32_t *caps)
+{
+    uint32_t h = stack_hash(parent, state, caps);
+    uint32_t slot = h & (st->hash_cap - 1);
+    for (;;) {
+        uint32_t id = st->hash[slot];
+        if (!id) break;
+        AStackNode *n = &st->nodes[id - 1];
+        if (n->parent == parent && n->state == state
+            && memcmp(n->caps, caps, sizeof(n->caps)) == 0)
+            return id;
+        slot = (slot + 1) & (st->hash_cap - 1);
+    }
+    if (st->count >= 65534) {
+        st->overflow = true;
+        return 0xFFFF;
+    }
+    if (st->count == st->cap) {
+        uint32_t nc = st->cap * 2;
+        AStackNode *nn = (AStackNode *)realloc(st->nodes,
+                                               sizeof(AStackNode) * nc);
+        if (!nn) {
+            st->overflow = true;
+            return 0xFFFF;
+        }
+        st->nodes = nn;
+        st->cap = nc;
+    }
+    if ((st->count + 1) * 4 >= st->hash_cap * 3) {
+        if (!stack_rehash(st, st->hash_cap * 2)) {
+            st->overflow = true;
+            return 0xFFFF;
+        }
+        slot = h & (st->hash_cap - 1);
+        while (st->hash[slot]) slot = (slot + 1) & (st->hash_cap - 1);
+    }
+    AStackNode *n = &st->nodes[st->count];
+    n->state = state;
+    n->parent = parent;
+    n->pad = 0;
+    memcpy(n->caps, caps, sizeof(n->caps));
+    st->count++;
+    st->hash[slot] = st->count;
+    return st->count;
+}
+
+uint32_t brd_lex_a_stack_intern(BrdLexAStacks *st, const BrdLexAFrame *frames,
+                                int depth)
+{
+    if (!st || !frames || depth < 1) return 0xFFFF;
+    uint32_t id = 0;
+    for (int i = 1; i < depth; i++) {
+        id = stack_find_or_add(st, (uint16_t)id, frames[i].state,
+                               frames[i].caps);
+        if (id == 0xFFFF) return 0xFFFF;
+    }
+    return id;
+}
+
+int brd_lex_a_stack_expand(BrdLexAStacks *st, uint32_t id,
+                           BrdLexAFrame *frames, int cap)
+{
+    if (!st || !frames || cap < 1) return -1;
+    frames[0].state = st->g->root_state;
+    memset(frames[0].caps, 0xFF, sizeof(frames[0].caps));
+    if (id == 0) return 1;
+    if (id == 0xFFFF || id > st->count) return -1;
+    uint16_t ids[MAX_STACK];
+    int depth = 0;
+    uint32_t cur = id;
+    while (cur) {
+        if (depth >= MAX_STACK || cur > st->count) return -1;
+        ids[depth++] = (uint16_t)cur;
+        cur = st->nodes[cur - 1].parent;
+    }
+    if (depth + 1 > cap) return -1;
+    for (int i = depth - 1; i >= 0; i--) {
+        const AStackNode *n = &st->nodes[ids[i] - 1];
+        int dst = 1 + (depth - 1 - i);
+        frames[dst].state = n->state;
+        memcpy(frames[dst].caps, n->caps, sizeof(frames[dst].caps));
+    }
+    return depth + 1;
+}
+
+int brd_lex_a_scan_row(BrdLexAVm *vm, BrdLexAStacks *st, uint32_t start_stack,
+                       const uint8_t *text, uint32_t len, uint32_t line_end,
+                       BrdLexASpan *out, uint32_t cap, bool *overflow,
+                       uint32_t *end_stack)
+{
+    if (!vm || !st || !text || len < line_end) return -1;
+    if (st->overflow) return -1;
+    int depth = brd_lex_a_stack_expand(st, start_stack, vm->frames, MAX_STACK);
+    if (depth < 0) return -1;
+    if (overflow) *overflow = false;
+    if (vm->lb_epoch++ == 0) vm->lb_epoch = 1;
+    vm->cap_n = 1;
+    Mctx c = {
+        .vm = vm, .g = vm->g, .s = text,
+        .line_start = 0, .line_end = (int)line_end,
+        .line_limit = (int)len, .depth = 0,
+    };
+    uint32_t count = 0;
+    scan_one_line(&c, vm->frames, &depth, out, cap, &count, overflow);
+    uint32_t end = brd_lex_a_stack_intern(st, vm->frames, depth);
+    if (end == 0xFFFF) return -1;
+    if (end_stack) *end_stack = end;
+    return (int)(count < cap ? count : cap);
+}
+
 /* ── VM lifecycle ─────────────────────────────────────────────────────── */
 
 BrdLexAVm *brd_lex_a_vm_new(const BrdLexAGrammar *g)
@@ -1127,8 +1317,9 @@ BrdLexAVm *brd_lex_a_vm_new(const BrdLexAGrammar *g)
     vm->cap_pool = (CapNode *)calloc(CAP_NODES, sizeof(CapNode));
     vm->lb_cache = (LbCacheEnt *)calloc(LB_CACHE_SIZE, sizeof(LbCacheEnt));
     vm->stack = (Frame *)calloc(MAX_STACK, sizeof(Frame));
+    vm->frames = (BrdLexAFrame *)calloc(MAX_STACK, sizeof(BrdLexAFrame));
     vm->lb_epoch = 1;
-    if (!vm->cap_pool || !vm->lb_cache || !vm->stack) {
+    if (!vm->cap_pool || !vm->lb_cache || !vm->stack || !vm->frames) {
         brd_lex_a_vm_free(vm);
         return NULL;
     }
@@ -1149,5 +1340,6 @@ void brd_lex_a_vm_free(BrdLexAVm *vm)
     free(vm->cap_pool);
     free(vm->lb_cache);
     free(vm->stack);
+    free(vm->frames);
     free(vm);
 }

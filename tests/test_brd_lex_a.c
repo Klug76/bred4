@@ -457,6 +457,46 @@ UTEST(lex_a_flat, single_line)
     brd_lex_a_vm_free(vm);
 }
 
+UTEST(lex_a_stacks, row_keeps_context)
+{
+    const BrdLexAGrammar *g = brd_lex_a_grammar(BRD_LANG_JSON);
+    ASSERT_TRUE(g != NULL);
+    BrdLexAVm *vm = brd_lex_a_vm_new(g);
+    BrdLexAStacks *st = brd_lex_a_stacks_new(g);
+    ASSERT_TRUE(vm != NULL);
+    ASSERT_TRUE(st != NULL);
+
+    BrdLexAFrame frames[BRD_LEX_A_MAX_STACK];
+    const char *row0 = "{\n";
+    uint32_t end0 = 0;
+    bool overflow = false;
+    int n = brd_lex_a_scan_row(vm, st, 0, (const uint8_t *)row0, 2, 1,
+                               NULL, 0, &overflow, &end0);
+    ASSERT_GE(n, 0);
+    ASSERT_TRUE(end0 != 0 && end0 != 0xFFFF);
+    int depth = brd_lex_a_stack_expand(st, end0, frames, BRD_LEX_A_MAX_STACK);
+    ASSERT_EQ(2, depth);
+
+    const char *row1 = "  \"a\": 1\n";
+    uint32_t end1 = 0;
+    n = brd_lex_a_scan_row(vm, st, end0, (const uint8_t *)row1,
+                           (uint32_t)strlen(row1), 9, NULL, 0, &overflow,
+                           &end1);
+    ASSERT_GE(n, 0);
+    depth = brd_lex_a_stack_expand(st, end1, frames, BRD_LEX_A_MAX_STACK);
+    ASSERT_TRUE(depth >= 2);
+
+    const char *row2 = "}\n";
+    uint32_t end2 = 0;
+    n = brd_lex_a_scan_row(vm, st, end1, (const uint8_t *)row2, 2, 1,
+                           NULL, 0, &overflow, &end2);
+    ASSERT_GE(n, 0);
+    ASSERT_EQ(0u, end2);
+
+    brd_lex_a_stacks_free(st);
+    brd_lex_a_vm_free(vm);
+}
+
 /* ── golden fixtures ──────────────────────────────────────────────────── */
 
 typedef struct {
