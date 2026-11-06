@@ -647,6 +647,17 @@ void brd_doc_close(BrdDoc *doc)
     free(doc);
 }
 
+void brd_doc_touch_content(BrdDoc *doc, int min_row)
+{
+    doc->content_version++;
+    if (min_row < 0) min_row = 0;
+    if (doc->lex_valid_to > (uint32_t)min_row)
+        doc->lex_valid_to = (uint32_t)min_row;
+    doc->lex_scan_active = false;
+    doc->lex_scan_row = (int)doc->lex_valid_to;
+    doc->lex_scan_version = doc->content_version;
+}
+
 /* ── content access ────────────────────────────────────────────────── */
 
 BrdLineBytes brd_doc_line_bytes(BrdDoc *doc, int row)
@@ -937,7 +948,7 @@ bool brd_doc_insert_bytes(BrdDoc *doc, int row, int col,
     escapes_add(doc, count_escapes_in(src, len));
 
     int nc = col + (int)len;
-    doc->content_version++;
+    brd_doc_touch_content(doc, row);
     uint32_t stable = 0;
     bool recount = false;
     int64_t delta = cells_after_edit(doc, row, cells_before, (uint32_t)col,
@@ -1031,7 +1042,7 @@ bool brd_doc_overwrite_cp(BrdDoc *doc, int row, int col, uint32_t cp,
     int nc = col + new_len;
     escapes_sub(doc, count_escapes_in(old_seq, old_len));
     escapes_add(doc, count_escapes_in(new_seq, (size_t)new_len));
-    doc->content_version++;
+    brd_doc_touch_content(doc, row);
     uint32_t stable = 0;
     bool recount = false;
     int64_t delta = cells_after_edit(doc, row, cells_before, (uint32_t)col,
@@ -1085,7 +1096,7 @@ bool brd_doc_backspace(BrdDoc *doc, int row, int col, int count,
 
         if (!brd_history_reserve(&doc->hist, 1)) return false;
         if (!merge_lines_at(doc, prev)) return false;
-        doc->content_version++;
+        brd_doc_touch_content(doc, prev);
         cells_bump(doc, prev, added);
 
         brd_history_push_merge(doc->pool, &doc->hist,
@@ -1121,7 +1132,7 @@ bool brd_doc_backspace(BrdDoc *doc, int row, int col, int count,
     brd_gap_shrink(doc->pool, line->gap);
     line = brd_doc_line(doc, row);
     escapes_sub(doc, count_escapes_in(del_text, del_len));
-    doc->content_version++;
+    brd_doc_touch_content(doc, row);
     uint32_t stable = 0;
     bool recount = false;
     int64_t delta = cells_after_edit(doc, row, cells_before, del_pos,
@@ -1160,7 +1171,7 @@ bool brd_doc_delete_fwd(BrdDoc *doc, int row, int col, int count,
 
         if (!brd_history_reserve(&doc->hist, 1)) return false;
         if (!merge_lines_at(doc, row)) return false;
-        doc->content_version++;
+        brd_doc_touch_content(doc, row);
         cells_bump(doc, row, added);
 
         brd_history_push_merge(doc->pool, &doc->hist,
@@ -1192,7 +1203,7 @@ bool brd_doc_delete_fwd(BrdDoc *doc, int row, int col, int count,
     brd_gap_shrink(doc->pool, line->gap);
     line = brd_doc_line(doc, row);
     escapes_sub(doc, count_escapes_in(del_text, del_len));
-    doc->content_version++;
+    brd_doc_touch_content(doc, row);
     uint32_t stable = 0;
     bool recount = false;
     int64_t delta = cells_after_edit(doc, row, cells_before, (uint32_t)col,
@@ -1322,7 +1333,7 @@ bool delete_range_content(BrdDoc *doc, int r0, uint32_t c0,
         line = brd_doc_line(doc, r0);
         touch_active_line(line);
         escapes_sub(doc, removed);
-        doc->content_version++;
+        brd_doc_touch_content(doc, r0);
         if (cells_known) {
             uint32_t stable = 0;
             bool recount = false;
@@ -1393,7 +1404,7 @@ bool delete_range_content(BrdDoc *doc, int r0, uint32_t c0,
     lines_resize(doc, doc->line_count);
     max_cells_rows_shift(doc, r0 + 1, -(r1 - r0));
 
-    doc->content_version++;
+    brd_doc_touch_content(doc, r0);
     escapes_sub(doc, removed);
     cells_bump(doc, r0, tail_cells);
     return true;
@@ -1531,7 +1542,7 @@ bool insert_range_content(BrdDoc *doc, int row, uint32_t col,
     touch_active_line(line);
     if (n > 1) line->eol = pieces[0].eol;
     escapes_add(doc, added);
-    doc->content_version++;
+    brd_doc_touch_content(doc, row);
     cells_bump(doc, row, cells_walk(pieces[0].text, pieces[0].len));
     for (uint32_t i = 1; i < n; i++)
         cells_bump(doc, row + (int)i, cells_walk(pieces[i].text, pieces[i].len)
@@ -1768,7 +1779,7 @@ bool brd_doc_indent_range(BrdDoc *doc, int r0, int r1, bool outdent,
         brd_deriv_forget_cell(doc, r);
     }
 
-    doc->content_version++;
+    brd_doc_touch_content(doc, r0);
     for (int i = 0; i < n; i++) {
         if (deltas[i] == 0) continue;
         cells_bump(doc, r0 + i,
@@ -1812,7 +1823,7 @@ bool brd_doc_enter(BrdDoc *doc, int row, int col,
     if (row < 0 || row >= doc->line_count) return false;
     if (!brd_history_reserve(&doc->hist, 1)) return false;
     if (!split_line_at(doc, row, col, doc->paste_eol)) return false;
-    doc->content_version++;
+    brd_doc_touch_content(doc, row);
     cells_bump(doc, row, 0);
     cells_bump(doc, row + 1, 0);
 

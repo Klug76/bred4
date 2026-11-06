@@ -1123,6 +1123,14 @@ static bool ensure_states(BrdDoc *doc, int row)
     return true;
 }
 
+static void reset_doc_watermark(BrdDoc *doc)
+{
+    doc->lex_valid_to = 0;
+    doc->lex_scan_active = false;
+    doc->lex_scan_row = 0;
+    doc->lex_scan_version = doc->content_version;
+}
+
 bool brd_lex_attach(BrdDoc *doc, BrdLang lang)
 {
     if (!doc) return false;
@@ -1131,6 +1139,7 @@ bool brd_lex_attach(BrdDoc *doc, BrdLang lang)
     if (lang == BRD_LANG_NONE) {
         brd_lex_free(doc->lex);
         doc->lex = NULL;
+        reset_doc_watermark(doc);
         return true;
     }
     if (lang >= BRD_LANG_COUNT) return false;
@@ -1146,6 +1155,8 @@ bool brd_lex_attach(BrdDoc *doc, BrdLang lang)
     l->lang = lang;
     l->table = table;
     reset_states(l, doc->content_version);
+    reset_doc_watermark(doc);
+    doc->lex_valid_to = 1;
     return true;
 }
 
@@ -1155,6 +1166,7 @@ void brd_lex_detach(BrdDoc *doc)
     doc->lex_gen++;
     brd_lex_free(doc->lex);
     doc->lex = NULL;
+    reset_doc_watermark(doc);
 }
 
 void brd_lex_free(BrdLex *lex)

@@ -78,7 +78,7 @@ static bool apply_op(BrdDoc *doc, const BrdUndoOp *op, int dir,
             BrdLineBytes nb = brd_doc_line_bytes(doc, op->row + 1);
             uint32_t added  = nb.ptr ? cells_walk(nb.ptr, nb.len) : 0;
             if (!merge_lines_at(doc, op->row)) return false;
-            doc->content_version++;
+            brd_doc_touch_content(doc, op->row);
             cells_bump(doc, op->row, added);
             *new_row = op->caret_row_before;
             *new_col = op->caret_col_before;
@@ -90,7 +90,7 @@ static bool apply_op(BrdDoc *doc, const BrdUndoOp *op, int dir,
             BrdEol head_eol = op->head_eol != BRD_EOL_NONE
                             ? op->head_eol : doc->paste_eol;
             if (!split_line_at(doc, op->row, op->col, head_eol)) return false;
-            doc->content_version++;
+            brd_doc_touch_content(doc, op->row);
             cells_bump(doc, op->row, 0);
             cells_bump(doc, op->row + 1, 0);
             *new_row = op->caret_row_after;
@@ -106,7 +106,7 @@ static bool apply_op(BrdDoc *doc, const BrdUndoOp *op, int dir,
         if (!forward) {
             if (!split_line_at(doc, op->row, op->col, op->head_eol))
                 return false;
-            doc->content_version++;
+            brd_doc_touch_content(doc, op->row);
             cells_bump(doc, op->row, 0);
             cells_bump(doc, op->row + 1, 0);
             *new_row = op->caret_row_before;
@@ -119,7 +119,7 @@ static bool apply_op(BrdDoc *doc, const BrdUndoOp *op, int dir,
             BrdLineBytes nb = brd_doc_line_bytes(doc, op->row + 1);
             uint32_t added  = nb.ptr ? cells_walk(nb.ptr, nb.len) : 0;
             if (!merge_lines_at(doc, op->row)) return false;
-            doc->content_version++;
+            brd_doc_touch_content(doc, op->row);
             cells_bump(doc, op->row, added);
             *new_row = op->caret_row_after;
             *new_col = op->caret_col_after;
@@ -267,7 +267,7 @@ static bool apply_op(BrdDoc *doc, const BrdUndoOp *op, int dir,
             }
         }
 
-        doc->content_version++;
+        brd_doc_touch_content(doc, op->row);
         for (int i = 0; i < n; i++) {
             uint8_t cnt = op->prefix_insert ? 1 : txt[i];
             if (cnt) cells_bump(doc, op->row + i, 0);
@@ -346,7 +346,7 @@ static bool apply_op(BrdDoc *doc, const BrdUndoOp *op, int dir,
                 escapes_add(doc, count_escapes_in(txt, plen));
             }
         }
-        doc->content_version++;
+        brd_doc_touch_content(doc, op->row);
         uint32_t old_len = inserts ? 0 : op->text_len;
         uint32_t new_len = inserts ? plen : 0;
         bool exact = txt != NULL && (op->text_len == 0 || plen == op->text_len);
