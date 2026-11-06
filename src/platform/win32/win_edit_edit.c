@@ -1166,41 +1166,17 @@ static uint8_t *find_pattern(const uint8_t *pattern, uint32_t len,
     return pat;
 }
 
-bool win_edit_find(HWND hwnd, const uint8_t *pattern, uint32_t len,
-                   uint32_t flags, bool backward, bool wrap, bool restart,
-                   BrdFindOutcome *out)
+/* Shared tail of the find entry points: search from an explicit point,
+ * retry from the document edge when wrapping, and apply the hit. */
+static bool find_run(EditState *st, const uint8_t *pat, uint32_t plen,
+                     uint32_t flags, bool backward, bool wrap,
+                     int32_t from_row, uint32_t from_col,
+                     BrdFindOutcome *out)
 {
-    EditState *st = (EditState *)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
-    if (out) {
-        out->found = false;
-        out->total = 0;
-        out->rank  = 0;
-    }
-    if (!st || !st->view.doc) return false;
-
-    uint32_t plen = 0;
-    uint8_t *pat = find_pattern(pattern, len, &plen);
-    if (!pat) return false;
-
     BrdDoc *doc = st->view.doc;
     BrdFindQuery q = { flags, pat, plen };
     BrdFindStats stats = { 0, 0 };
     BrdFindMatch hit = { 0, 0, 0 };
-
-    int32_t  from_row = st->view.caret_row;
-    uint32_t from_col = (uint32_t)st->view.caret_col;
-    bool fresh_hit = st->find_hit_valid
-                  && st->find_hit_version == doc->content_version;
-    if (fresh_hit && restart) {
-        from_row = st->find_hit.row;
-        from_col = st->find_hit.col;
-    } else if (fresh_hit
-               && st->find_hit.row == from_row
-               && from_col >= st->find_hit.col
-               && from_col <= st->find_hit.col + st->find_hit.len) {
-        from_col = backward ? st->find_hit.col
-                            : st->find_hit.col + st->find_hit.len;
-    }
 
     bool found = brd_find_search(doc, &q, from_row, from_col, backward,
                                  &hit, &stats);
@@ -1217,7 +1193,6 @@ bool win_edit_find(HWND hwnd, const uint8_t *pattern, uint32_t len,
             out->total = stats.total;
             out->rank  = stats.rank;
         }
-        free(pat);
         return false;
     }
 
@@ -1250,8 +1225,78 @@ bool win_edit_find(HWND hwnd, const uint8_t *pattern, uint32_t len,
         out->total = stats.total;
         out->rank  = stats.rank;
     }
-    free(pat);
     return true;
+}
+
+bool win_edit_find(HWND hwnd, const uint8_t *pattern, uint32_t len,
+                   uint32_t flags, bool backward, bool wrap, bool restart,
+                   BrdFindOutcome *out)
+{
+    EditState *st = (EditState *)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
+    if (out) {
+        out->found = false;
+        out->total = 0;
+        out->rank  = 0;
+    }
+    if (!st || !st->view.doc) return false;
+
+    uint32_t plen = 0;
+    uint8_t *pat = find_pattern(pattern, len, &plen);
+    if (!pat) return false;
+
+    BrdDoc *doc = st->view.doc;
+    int32_t  from_row = st->view.caret_row;
+    uint32_t from_col = (uint32_t)st->view.caret_col;
+    bool fresh_hit = st->find_hit_valid
+                  && st->find_hit_version == doc->content_version;
+    if (fresh_hit && restart) {
+        from_row = st->find_hit.row;
+        from_col = st->find_hit.col;
+    } else if (fresh_hit
+               && st->find_hit.row == from_row
+               && from_col >= st->find_hit.col
+               && from_col <= st->find_hit.col + st->find_hit.len) {
+        from_col = backward ? st->find_hit.col
+                            : st->find_hit.col + st->find_hit.len;
+    }
+
+    bool found = find_run(st, pat, plen, flags, backward, wrap,
+                          from_row, from_col, out);
+    free(pat);
+    return found;
+}
+
+bool win_edit_find_live(HWND hwnd, const uint8_t *pattern, uint32_t len,
+                        uint32_t flags, bool wrap, int32_t anchor_row,
+                        uint32_t anchor_col, BrdFindOutcome *out)
+{
+    EditState *st = (EditState *)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
+    if (out) {
+        out->found = false;
+        out->total = 0;
+        out->rank  = 0;
+    }
+    if (!st || !st->view.doc) return false;
+
+    uint32_t plen = 0;
+    uint8_t *pat = find_pattern(pattern, len, &plen);
+    if (!pat) return false;
+
+    if (anchor_row < 0) {
+        if (st->view.has_selection
+            && st->view.sel_mode == BRD_SEL_STREAM) {
+            anchor_row = st->view.sel_row0;
+            anchor_col = (uint32_t)st->view.sel_col0;
+        } else {
+            anchor_row = st->view.caret_row;
+            anchor_col = (uint32_t)st->view.caret_col;
+        }
+    }
+
+    bool found = find_run(st, pat, plen, flags, false, wrap,
+                          anchor_row, anchor_col, out);
+    free(pat);
+    return found;
 }
 
 bool win_edit_find_state(HWND edit, BrdFindOutcome *out)
@@ -1288,9 +1333,12 @@ bool win_edit_find_count(HWND edit, const uint8_t *pattern, uint32_t len,
     return ok;
 }
 
-size_t win_edit_find_prefill(HWND hwnd, WCHAR *out, size_t cap)
+size_t win_edit_find_prefill(HWND hwnd, WCHAR *out, size_t cap,
+                             int32_t *out_row, uint32_t *out_col)
 {
     EditState *st = (EditState *)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
+    if (out_row) *out_row = -1;
+    if (out_col) *out_col = 0;
     if (!out || cap == 0) return 0;
     out[0] = 0;
     if (!st || !st->view.doc) return 0;
@@ -1298,6 +1346,8 @@ size_t win_edit_find_prefill(HWND hwnd, WCHAR *out, size_t cap)
 
     const uint8_t *bytes = NULL;
     uint32_t len = 0;
+    int32_t  src_row = -1;
+    uint32_t src_col = 0;
     if (v->has_selection && v->sel_mode == BRD_SEL_STREAM
         && v->sel_row0 == v->sel_row1) {
         BrdLineBytes lb = brd_doc_line_bytes(v->doc, v->sel_row0);
@@ -1306,6 +1356,8 @@ size_t win_edit_find_prefill(HWND hwnd, WCHAR *out, size_t cap)
         if (n > 0 && n <= 256 && from <= lb.len && n <= lb.len - from) {
             bytes = lb.ptr + from;
             len = n;
+            src_row = v->sel_row0;
+            src_col = from;
         }
     } else if (!v->has_selection) {
         BrdLineBytes lb = brd_doc_line_bytes(v->doc, v->caret_row);
@@ -1318,10 +1370,14 @@ size_t win_edit_find_prefill(HWND hwnd, WCHAR *out, size_t cap)
                 && brd_word_cluster_is_word(lb.ptr, lb.len, s)) {
                 bytes = lb.ptr + s;
                 len = e - s;
+                src_row = v->caret_row;
+                src_col = s;
             }
         }
     }
     if (!bytes || !len) return 0;
+    if (out_row) *out_row = src_row;
+    if (out_col) *out_col = src_col;
 
     size_t u = 0;
     for (uint32_t off = 0; off < len && u + 2 < cap; ) {
@@ -1356,8 +1412,10 @@ bool win_edit_replace_one(HWND hwnd, const uint8_t *pattern, uint32_t len,
 
     bool fresh = st->find_hit_valid
               && st->find_hit_version == doc->content_version;
-    if (!fresh
-        && !win_edit_find(hwnd, pattern, len, flags, false, wrap, false, out))
+    /* Always re-evaluate with the current pattern: a live query with no
+     * matches leaves the older match selected, and Replace must not edit
+     * text that no longer matches. */
+    if (!win_edit_find(hwnd, pattern, len, flags, false, wrap, fresh, out))
         return false;
 
     BrdFindMatch hit = st->find_hit;

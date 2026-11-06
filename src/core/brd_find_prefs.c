@@ -7,7 +7,7 @@ void brd_find_prefs_init(BrdFindPrefs *p)
 {
     if (!p) return;
     memset(p, 0, sizeof *p);
-    p->flags = BRD_FIND_PREF_WRAP;
+    p->flags = BRD_FIND_PREF_WRAP | BRD_FIND_PREF_LIVE;
 }
 
 static bool hist_equal(const BrdHistEntry *a, const BrdHistEntry *b)

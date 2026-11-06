@@ -130,7 +130,7 @@ UTEST_F(FindStoreFixture, MissingFileIsDefaults)
 {
     BrdFindPrefs p;
     ASSERT_FALSE(win_find_store_load(&p));
-    ASSERT_EQ(BRD_FIND_PREF_WRAP, p.flags);
+    ASSERT_EQ(BRD_FIND_PREF_WRAP | BRD_FIND_PREF_LIVE, p.flags);
     ASSERT_EQ(0, p.find_count);
     ASSERT_EQ(0, p.replace_count);
 
@@ -192,7 +192,7 @@ UTEST_F(FindStoreFixture, V5FileIsRejected)
         "version=5\n[find]\nflags=7\npattern=old\n"));
     BrdFindPrefs p;
     ASSERT_FALSE(win_find_store_load(&p));
-    ASSERT_EQ(BRD_FIND_PREF_WRAP, p.flags);
+    ASSERT_EQ(BRD_FIND_PREF_WRAP | BRD_FIND_PREF_LIVE, p.flags);
     ASSERT_EQ(0, p.find_count);
 }
 
@@ -203,7 +203,7 @@ UTEST_F(FindStoreFixture, CorruptFileSelfHeals)
     ASSERT_TRUE(write_text_file(file, "garbage\n"));
     BrdFindPrefs p;
     ASSERT_FALSE(win_find_store_load(&p));
-    ASSERT_EQ(BRD_FIND_PREF_WRAP, p.flags);
+    ASSERT_EQ(BRD_FIND_PREF_WRAP | BRD_FIND_PREF_LIVE, p.flags);
 
     brd_find_prefs_init(&p);
     push_find(&p, "again");

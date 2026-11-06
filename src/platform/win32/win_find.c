@@ -61,9 +61,11 @@ static int svc_dialog(PCWSTR icon, const WCHAR *instruction,
 #define FIND_WND_CLASS   L"Bred4FindWnd"
 #define FIND_HIST_MAX    16
 #define FIND_TEXT_MAX    1024
-/* The widget is an overlay: without the keyboard focus it fades so the
- * text under it stays readable. */
+/* The widget is an overlay: it fades so the text under it stays readable,
+ * both without the keyboard focus and while it covers the current match. */
 #define FIND_ALPHA_PCT    75
+#define FIND_LIVE_TIMER   1
+#define FIND_LIVE_MS      150
 
 enum {
     FC_FIND = 100,
@@ -72,6 +74,7 @@ enum {
     FC_CASE,
     FC_WORD,
     FC_WRAP,
+    FC_LIVE,
     FC_PREV,
     FC_NEXT,
     FC_REPLACE_ONE,
@@ -86,7 +89,7 @@ static struct {
     HWND self, parent, pane;
     HWND tooltip;
     HWND combo_find, combo_rep, counter;
-    HWND btn_case, btn_word, btn_wrap;
+    HWND btn_case, btn_word, btn_wrap, btn_live;
     HWND btn_prev, btn_next, btn_replace, btn_all, btn_expand, btn_close;
     HFONT font;
     UINT dpi;
@@ -94,6 +97,8 @@ static struct {
     bool with_replace;
     uint32_t flags;
     bool wrap;
+    bool live;
+    bool typed;                 /* the find text changed while live was on */
     WCHAR pattern[FIND_TEXT_MAX];
     WCHAR replace[FIND_TEXT_MAX];
     FindHistRow find_hist[FIND_HIST_MAX];
@@ -113,7 +118,11 @@ static struct {
 
 static BrdFindPrefs g_saved;
 
+/* Application preference; survives win_find_init/destroy. */
+static bool g_avoid_occlusion;
+
 static void find_avoid_occlusion(void);
+static bool find_covers_match(void);
 
 static int find_scale(int dip)
 {
@@ -137,8 +146,10 @@ static void find_update_alpha(void)
     if (!F.open) return;
     HWND f = find_focus();
     bool focused = f == F.self || (f && IsChild(F.self, f));
-    find_apply_alpha(focused ? 255
-                             : (BYTE)MulDiv(255, FIND_ALPHA_PCT, 100));
+    bool covered = focused && find_covers_match();
+    find_apply_alpha(focused && !covered
+                         ? 255
+                         : (BYTE)MulDiv(255, FIND_ALPHA_PCT, 100));
 }
 
 static void find_set_focus(HWND wnd)
@@ -172,6 +183,17 @@ static void set_counter_match(int rank, int total)
     WCHAR b[64];
     swprintf(b, 64, L"%d of %d", rank, total);
     set_counter_text(b);
+}
+
+/* An empty query has nothing to act on: navigation and replace stay
+ * unavailable until the user types. Options and close stay enabled. */
+static void update_action_buttons(void)
+{
+    bool on = F.combo_find && GetWindowTextLengthW(F.combo_find) > 0;
+    EnableWindow(F.btn_prev, on);
+    EnableWindow(F.btn_next, on);
+    EnableWindow(F.btn_replace, on);
+    EnableWindow(F.btn_all, on);
 }
 
 static void counter_from_pane(void)
@@ -230,6 +252,7 @@ static void read_options(void)
     if (SendMessageW(F.btn_word, BM_GETCHECK, 0, 0) == BST_CHECKED)
         F.flags |= BRD_FIND_WHOLE_WORD;
     F.wrap = SendMessageW(F.btn_wrap, BM_GETCHECK, 0, 0) == BST_CHECKED;
+    F.live = SendMessageW(F.btn_live, BM_GETCHECK, 0, 0) == BST_CHECKED;
 }
 
 /* A single ordinary character (letter, digit, space or TAB) is almost
@@ -311,6 +334,7 @@ static void prefs_load(void)
 
     F.flags = p.flags & (BRD_FIND_MATCH_CASE | BRD_FIND_WHOLE_WORD);
     F.wrap = (p.flags & BRD_FIND_PREF_WRAP) != 0;
+    F.live = (p.flags & BRD_FIND_PREF_LIVE) != 0;
     hist_from_prefs(p.find, p.find_count, F.find_hist,
                     &F.find_hist_count);
     hist_from_prefs(p.replace, p.replace_count, F.rep_hist,
@@ -326,6 +350,8 @@ static void prefs_load(void)
                                                 : BST_UNCHECKED, 0);
     SendMessageW(F.btn_wrap, BM_SETCHECK,
                  F.wrap ? BST_CHECKED : BST_UNCHECKED, 0);
+    SendMessageW(F.btn_live, BM_SETCHECK,
+                 F.live ? BST_CHECKED : BST_UNCHECKED, 0);
     InvalidateRect(F.btn_expand, NULL, FALSE);
 }
 
@@ -337,6 +363,7 @@ static void prefs_save(void)
     brd_find_prefs_init(&next);
     next.flags = F.flags & (BRD_FIND_MATCH_CASE | BRD_FIND_WHOLE_WORD);
     if (F.wrap) next.flags |= BRD_FIND_PREF_WRAP;
+    if (F.live) next.flags |= BRD_FIND_PREF_LIVE;
     hist_to_prefs(F.find_hist, F.find_hist_count,
                   next.find, &next.find_count);
     hist_to_prefs(F.rep_hist, F.rep_hist_count,
@@ -350,8 +377,46 @@ static void prefs_save(void)
 
 /* ── search actions ──────────────────────────────────────────────────── */
 
+static void cancel_live_timer(void)
+{
+    if (F.self) KillTimer(F.self, FIND_LIVE_TIMER);
+}
+
+/* The live path never toasts or writes history: every keystroke would
+ * otherwise spam both. The counter is the only feedback. */
+static void live_search_now(int32_t anchor_row, uint32_t anchor_col)
+{
+    if (!F.pane) return;
+    char pat[FIND_TEXT_MAX * 4];
+    uint32_t plen = read_text_utf8(F.combo_find, pat, (int)sizeof pat);
+    if (!plen) {
+        set_counter_text(L"\u2014");
+        return;
+    }
+    BrdFindOutcome o;
+    win_edit_find_live(F.pane, (const uint8_t *)pat, plen, F.flags, F.wrap,
+                       anchor_row, anchor_col, &o);
+    if (o.found) {
+        set_counter_match(o.rank, o.total);
+        find_avoid_occlusion();
+    } else if (o.total == 0) {
+        set_counter_text(L"No results");
+    } else {
+        set_counter_text(L"No more matches");
+    }
+}
+
+static void schedule_live_search(void)
+{
+    if (!F.live || !F.open || !F.self) return;
+    if (!F.headless && SetTimer(F.self, FIND_LIVE_TIMER, FIND_LIVE_MS, NULL))
+        return;
+    live_search_now(-1, 0);
+}
+
 static void do_search(bool backward, bool restart)
 {
+    cancel_live_timer();
     if (!F.pane) return;
     char pat[FIND_TEXT_MAX * 4];
     uint32_t plen = read_text_utf8(F.combo_find, pat, (int)sizeof pat);
@@ -377,6 +442,7 @@ static void do_search(bool backward, bool restart)
 
 static void do_replace_one(void)
 {
+    cancel_live_timer();
     if (!F.pane) return;
     char pat[FIND_TEXT_MAX * 4];
     char rep[FIND_TEXT_MAX * 4];
@@ -409,6 +475,7 @@ static void do_replace_one(void)
 
 static void do_replace_all(void)
 {
+    cancel_live_timer();
     if (!F.pane) return;
     char pat[FIND_TEXT_MAX * 4];
     char rep[FIND_TEXT_MAX * 4];
@@ -461,6 +528,7 @@ static void layout_controls(int w, int h)
     const int tog1 = find_scale(30);
     const int tog2 = find_scale(30);
     const int tog3 = find_scale(30);
+    const int tog4 = find_scale(30);
     const int nav  = find_scale(28);
 
     int y = pad;
@@ -469,9 +537,9 @@ static void layout_controls(int w, int h)
     x += chev + gap;
 
     /* every item after the combo is preceded by one gap, then the right
-     * pad: counter, three toggles, prev, next, close */
+     * pad: counter, four toggles, prev, next, close */
     int fixed = gap + cnt + gap + tog1 + gap + tog2 + gap + tog3 + gap
-              + nav + gap + nav + gap + nav;
+              + tog4 + gap + nav + gap + nav + gap + nav;
     int combo_w = w - x - fixed - pad;
     if (combo_w < find_scale(80)) combo_w = find_scale(80);
     MoveWindow(F.combo_find, x, y, combo_w, row, TRUE);
@@ -485,6 +553,8 @@ static void layout_controls(int w, int h)
     x += tog2 + gap;
     MoveWindow(F.btn_wrap, x, y, tog3, row, TRUE);
     x += tog3 + gap;
+    MoveWindow(F.btn_live, x, y, tog4, row, TRUE);
+    x += tog4 + gap;
     MoveWindow(F.btn_prev, x, y, nav, row, TRUE);
     x += nav + gap;
     MoveWindow(F.btn_next, x, y, nav, row, TRUE);
@@ -523,7 +593,7 @@ static void widget_size(int *out_w, int *out_h)
     /* the combo sits optically low in its slot, so the bottom edge needs
      * a little more air than the top one */
     const int pad_bottom = find_scale(8);
-    *out_w = find_scale(540);
+    *out_w = find_scale(580);
     *out_h = pad + row + (F.with_replace ? row_gap + row : 0) + pad_bottom;
 }
 
@@ -620,15 +690,11 @@ static int64_t rect_overlap_area(const RECT *a, const RECT *b)
     return (int64_t)(r - l) * (int64_t)(btm - t);
 }
 
-/* The current match must stay visible: when the widget covers it, move
- * the widget to the nearest free corner. Text, scroll and layout stay
- * untouched — a short document cannot be scrolled out of trouble. */
-static void find_avoid_occlusion(void)
+static bool find_covers_match(void)
 {
-    if (!F.inited || !F.open || !F.pane) return;
-
+    if (!F.pane) return false;
     RECT match;
-    if (!win_edit_match_rect(F.pane, &match)) return;
+    if (!win_edit_match_rect(F.pane, &match)) return false;
 
     RECT client;
     GetClientRect(F.pane, &client);
@@ -638,6 +704,24 @@ static void find_avoid_occlusion(void)
     int gap = find_scale(4);
     RECT inflated = { match.left - gap, match.top - gap,
                       match.right + gap, match.bottom + gap };
+    RECT wr;
+    widget_rect_client(&client, w, h, F.corner, &wr);
+    return rect_overlap_area(&wr, &inflated) > 0;
+}
+
+/* The current match must stay visible: when the widget covers it, move
+ * the widget to the nearest free corner. Text, scroll and layout stay
+ * untouched — a short document cannot be scrolled out of trouble. */
+static void find_move_off_match(const RECT *match)
+{
+    RECT client;
+    GetClientRect(F.pane, &client);
+    int w, h;
+    widget_size(&w, &h);
+
+    int gap = find_scale(4);
+    RECT inflated = { match->left - gap, match->top - gap,
+                      match->right + gap, match->bottom + gap };
 
     RECT cur;
     widget_rect_client(&client, w, h, F.corner, &cur);
@@ -688,6 +772,17 @@ static void find_avoid_occlusion(void)
         F.corner = best;
         widget_relayout();
     }
+}
+
+static void find_avoid_occlusion(void)
+{
+    if (!F.inited || !F.open || !F.pane) return;
+
+    RECT match;
+    if (g_avoid_occlusion && win_edit_match_rect(F.pane, &match))
+        find_move_off_match(&match);
+    /* refresh even without a match: a stale dim must clear */
+    find_update_alpha();
 }
 
 /* ── window proc ─────────────────────────────────────────────────────── */
@@ -779,13 +874,22 @@ static LRESULT CALLBACK find_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         find_update_alpha();
         switch (id) {
         case FC_FIND:
-            if (code == CBN_EDITCHANGE) set_counter_text(L"\u2014");
+            if (code == CBN_EDITCHANGE || code == CBN_SELCHANGE) {
+                update_action_buttons();
+                if (F.live) {
+                    F.typed = true;
+                    schedule_live_search();
+                } else if (code == CBN_EDITCHANGE) {
+                    set_counter_text(L"\u2014");
+                }
+            }
             return 0;
         case FC_REPLACE:
             return 0;
         case FC_CASE:
         case FC_WORD:
         case FC_WRAP:
+        case FC_LIVE:
             if (code == BN_CLICKED) on_toggle();
             return 0;
         case FC_PREV:
@@ -810,6 +914,14 @@ static LRESULT CALLBACK find_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
             return 0;
         }
     }
+
+    case WM_TIMER:
+        if (wp == FIND_LIVE_TIMER) {
+            KillTimer(wnd, FIND_LIVE_TIMER);
+            live_search_now(-1, 0);
+            return 0;
+        }
+        break;
 
     case WM_DRAWITEM: {
         const DRAWITEMSTRUCT *dis = (const DRAWITEMSTRUCT *)lp;
@@ -924,6 +1036,10 @@ bool win_find_init(HWND parent, HINSTANCE inst)
                                 WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX
                                     | BS_PUSHLIKE | BS_NOTIFY,
                                 FC_WRAP);
+    F.btn_live   = make_control(L"BUTTON", L"\u21AF",
+                                WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX
+                                    | BS_PUSHLIKE | BS_NOTIFY,
+                                FC_LIVE);
     F.btn_prev   = make_control(L"BUTTON", L"\u25B2",
                                 WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON
                                     | BS_NOTIFY,
@@ -932,7 +1048,7 @@ bool win_find_init(HWND parent, HINSTANCE inst)
                                 WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON
                                     | BS_NOTIFY,
                                 FC_NEXT);
-    F.btn_close  = make_control(L"BUTTON", L"\u00D7",
+    F.btn_close  = make_control(L"BUTTON", L"\u2716",
                                 WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON
                                     | BS_NOTIFY,
                                 FC_CLOSE);
@@ -948,18 +1064,21 @@ bool win_find_init(HWND parent, HINSTANCE inst)
                                  FC_REPLACE_ALL);
 
     if (!F.combo_find || !F.combo_rep || !F.counter || !F.btn_case
-        || !F.btn_word || !F.btn_wrap || !F.btn_prev || !F.btn_next
-        || !F.btn_replace || !F.btn_all || !F.btn_expand || !F.btn_close)
+        || !F.btn_word || !F.btn_wrap || !F.btn_live || !F.btn_prev
+        || !F.btn_next || !F.btn_replace || !F.btn_all || !F.btn_expand
+        || !F.btn_close)
         return false;
 
     SendMessageW(F.combo_find, CB_LIMITTEXT, FIND_TEXT_MAX - 1, 0);
     SendMessageW(F.combo_rep, CB_LIMITTEXT, FIND_TEXT_MAX - 1, 0);
     SendMessageW(F.combo_find, CB_SETMINVISIBLE, 12, 0);
     SendMessageW(F.combo_rep, CB_SETMINVISIBLE, 12, 0);
+    update_action_buttons();
 
     add_tool(F.btn_case, L"Match Case (Alt+C)");
     add_tool(F.btn_word, L"Match Whole Word (Alt+W)");
     add_tool(F.btn_wrap, L"Wrap Around (Alt+O)");
+    add_tool(F.btn_live, L"Search As You Type (Alt+T)");
     add_tool(F.btn_expand, L"Show Replace");
     add_tool(F.btn_close, L"Close (Esc)");
 
@@ -970,6 +1089,8 @@ bool win_find_init(HWND parent, HINSTANCE inst)
 
 void win_find_destroy(void)
 {
+    cancel_live_timer();
+    if (F.typed) remember_find();
     prefs_save();
     if (F.self) DestroyWindow(F.self);
     if (F.font) DeleteObject(F.font);
@@ -991,6 +1112,18 @@ void win_find_layout(HWND parent)
     find_avoid_occlusion();
 }
 
+void win_find_set_avoid_occlusion(bool on)
+{
+    if (g_avoid_occlusion == on) return;
+    g_avoid_occlusion = on;
+    if (!F.inited || !F.open) return;
+    if (!on) {
+        F.corner = WIN_FIND_CORNER_TOP_RIGHT;
+        widget_relayout();
+    }
+    find_avoid_occlusion();
+}
+
 void win_find_set_pane(HWND pane)
 {
     if (!F.inited || !pane) return;
@@ -1007,7 +1140,6 @@ void win_find_set_pane(HWND pane)
         widget_relayout();
         counter_from_pane();
         find_avoid_occlusion();
-        find_update_alpha();
     }
 }
 
@@ -1017,14 +1149,17 @@ void win_find_open(HWND pane, bool with_replace)
     F.pane = pane;
     prefs_load();
 
-    if (!F.open) {
+    bool just_opened = !F.open;
+    int32_t pre_row = -1;
+    uint32_t pre_col = 0;
+    if (just_opened) {
         /* fill the dropdowns first: CB_RESETCONTENT also clears the edit
          * text of an editable combo */
         hist_fill_combo(F.combo_find, F.find_hist, F.find_hist_count);
         hist_fill_combo(F.combo_rep, F.rep_hist, F.rep_hist_count);
 
         WCHAR pre[257];
-        size_t n = win_edit_find_prefill(pane, pre, 257);
+        size_t n = win_edit_find_prefill(pane, pre, 257, &pre_row, &pre_col);
         if (n > 0)
             SetWindowTextW(F.combo_find, pre);
         else if (F.pattern[0])
@@ -1035,9 +1170,11 @@ void win_find_open(HWND pane, bool with_replace)
         SetWindowTextW(F.combo_rep, L"");
 
         F.open = true;
+        F.typed = false;
         F.corner = WIN_FIND_CORNER_TOP_RIGHT;
         win_edit_set_find_open(pane, true);
         counter_from_pane();
+        update_action_buttons();
     }
     bool was_replace = F.with_replace;
     F.with_replace = with_replace;
@@ -1047,6 +1184,10 @@ void win_find_open(HWND pane, bool with_replace)
     find_apply_alpha(255);
     widget_relayout();
     find_avoid_occlusion();
+    /* VSCode parity: an open widget with search-as-you-type already shows
+     * the count; the prefill anchor keeps the seeded word as the match. */
+    if (just_opened && F.live)
+        live_search_now(pre_row, pre_col);
     find_set_focus(F.combo_find);
     SendMessageW(F.combo_find, CB_SETEDITSEL, 0, MAKELPARAM(0, -1));
     win_log(WIN_LOG_INFO, "find: widget open (replace %d, pane %d)",
@@ -1057,6 +1198,12 @@ void win_find_open(HWND pane, bool with_replace)
 void win_find_close(void)
 {
     if (!F.inited || !F.open) return;
+    cancel_live_timer();
+    /* the live query was actually searched: keep it for F3 and history */
+    if (F.typed) {
+        remember_find();
+        F.typed = false;
+    }
     F.open = false;
     ShowWindow(F.self, SW_HIDE);
     win_edit_set_find_open(find_pane(0), false);
@@ -1070,6 +1217,12 @@ void win_find_repeat(HWND pane, bool backward)
 {
     if (!F.inited) return;
     F.pane = pane;
+    /* an open widget searches whatever is typed, not the last committed
+     * pattern: F3 must not overwrite the live query */
+    if (F.open) {
+        do_search(backward, false);
+        return;
+    }
     if (!F.pattern[0]) {
         win_find_open(pane, false);
         return;
@@ -1094,6 +1247,7 @@ bool win_find_dialog_message(MSG *msg)
         case 'C': toggle_button(F.btn_case); return true;
         case 'W': toggle_button(F.btn_word); return true;
         case 'O': toggle_button(F.btn_wrap); return true;
+        case 'T': toggle_button(F.btn_live); return true;
         default: break;
         }
     }
@@ -1107,6 +1261,34 @@ void win_find_debug_set_text(const WCHAR *find_text, const WCHAR *replace_text)
     if (!F.inited) return;
     if (find_text) SetWindowTextW(F.combo_find, find_text);
     if (replace_text) SetWindowTextW(F.combo_rep, replace_text);
+    update_action_buttons();
+}
+
+void win_find_debug_type(const WCHAR *find_text)
+{
+    if (!F.inited || !find_text) return;
+    SetWindowTextW(F.combo_find, find_text);
+    SendMessageW(F.self, WM_COMMAND,
+                 MAKEWPARAM(FC_FIND, CBN_EDITCHANGE), (LPARAM)F.combo_find);
+}
+
+bool win_find_debug_live(void)
+{
+    return F.inited && F.live;
+}
+
+bool win_find_debug_enabled(int button)
+{
+    if (!F.inited) return false;
+    HWND hwnd = NULL;
+    switch (button) {
+    case WIN_FIND_BTN_PREV:        hwnd = F.btn_prev;    break;
+    case WIN_FIND_BTN_NEXT:        hwnd = F.btn_next;    break;
+    case WIN_FIND_BTN_REPLACE_ONE: hwnd = F.btn_replace; break;
+    case WIN_FIND_BTN_REPLACE_ALL: hwnd = F.btn_all;     break;
+    default: return false;
+    }
+    return hwnd && IsWindowEnabled(hwnd);
 }
 
 static void toggle_button(HWND btn)
@@ -1133,6 +1315,7 @@ void win_find_debug_exec(int cmd)
     case WIN_FIND_CMD_TOGGLE_CASE:  debug_toggle(F.btn_case); break;
     case WIN_FIND_CMD_TOGGLE_WORD:  debug_toggle(F.btn_word); break;
     case WIN_FIND_CMD_TOGGLE_WRAP:  debug_toggle(F.btn_wrap); break;
+    case WIN_FIND_CMD_TOGGLE_LIVE:  debug_toggle(F.btn_live); break;
     case WIN_FIND_CMD_TOGGLE_EXPAND:
         toggle_expand();
         break;

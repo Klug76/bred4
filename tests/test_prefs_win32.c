@@ -101,6 +101,7 @@ UTEST_F(PrefsFixture, MissingFileIsDefaults)
     ASSERT_EQ(WIN_RELOAD_AUTO, (int)s->reload_on_activate);
     ASSERT_TRUE(s->show_line_numbers);
     ASSERT_EQ(WIN_SPLIT_PERMILLE_DEFAULT, s->split_permille);
+    ASSERT_FALSE(s->find_avoid_occlusion);
 
     WCHAR file[MAX_PATH];
     prefs_file(utest_fixture->dir, file);
@@ -114,16 +115,19 @@ UTEST_F(PrefsFixture, RoundTrip)
         .reload_on_activate = WIN_RELOAD_TOAST,
         .show_line_numbers = false,
         .split_permille = 375,
+        .find_avoid_occlusion = true,
     };
     ASSERT_TRUE(win_prefs_set(&v));
     ASSERT_EQ(WIN_RELOAD_TOAST, (int)win_prefs_get()->reload_on_activate);
     ASSERT_FALSE(win_prefs_get()->show_line_numbers);
     ASSERT_EQ(375, win_prefs_get()->split_permille);
+    ASSERT_TRUE(win_prefs_get()->find_avoid_occlusion);
 
     ASSERT_TRUE(win_prefs_load());
     ASSERT_EQ(WIN_RELOAD_TOAST, (int)win_prefs_get()->reload_on_activate);
     ASSERT_FALSE(win_prefs_get()->show_line_numbers);
     ASSERT_EQ(375, win_prefs_get()->split_permille);
+    ASSERT_TRUE(win_prefs_get()->find_avoid_occlusion);
 
     WCHAR glob[MAX_PATH];
     ASSERT_TRUE(swprintf(glob, MAX_PATH, L"%ls\\settings.ini.*.tmp",
@@ -173,7 +177,8 @@ UTEST_F(PrefsFixture, StaleMemoryPreservesAnotherInstanceField)
     prefs_file(utest_fixture->dir, file);
     ASSERT_TRUE(write_text_file(file,
         "version=1\n[settings]\nreload_on_activate=1\n"
-        "show_line_numbers=0\nsplit_permille=250\n"));
+        "show_line_numbers=0\nsplit_permille=250\n"
+        "find_avoid_occlusion=1\n"));
 
     WinSettings b = {
         .reload_on_activate = WIN_RELOAD_TOAST,
@@ -184,11 +189,13 @@ UTEST_F(PrefsFixture, StaleMemoryPreservesAnotherInstanceField)
     ASSERT_EQ(WIN_RELOAD_ASK, (int)win_prefs_get()->reload_on_activate);
     ASSERT_TRUE(win_prefs_get()->show_line_numbers);
     ASSERT_EQ(250, win_prefs_get()->split_permille);
+    ASSERT_TRUE(win_prefs_get()->find_avoid_occlusion);
 
     ASSERT_TRUE(win_prefs_load());
     ASSERT_EQ(WIN_RELOAD_ASK, (int)win_prefs_get()->reload_on_activate);
     ASSERT_TRUE(win_prefs_get()->show_line_numbers);
     ASSERT_EQ(250, win_prefs_get()->split_permille);
+    ASSERT_TRUE(win_prefs_get()->find_avoid_occlusion);
 }
 
 UTEST_F(PrefsFixture, CorruptFileSelfHeals)

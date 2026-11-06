@@ -41,6 +41,11 @@ void win_find_open(HWND pane, bool with_replace);
 void win_find_close(void);
 bool win_find_is_open(void);
 
+/* Application setting (settings.ini). Off — the widget keeps its corner
+ * and only fades while it covers the match; on — it moves off the match
+ * to a free corner. */
+void win_find_set_avoid_occlusion(bool on);
+
 /* The active pane changed (split toggle / F6 / click). While the widget
  * is open it moves over the new pane and the counter follows that pane's
  * own current match. */
@@ -78,6 +83,14 @@ enum {
     WIN_FIND_CMD_TOGGLE_EXPAND,
     WIN_FIND_CMD_ESCAPE,
     WIN_FIND_CMD_CLOSE,
+    WIN_FIND_CMD_TOGGLE_LIVE,
+};
+
+enum {
+    WIN_FIND_BTN_PREV = 1,
+    WIN_FIND_BTN_NEXT,
+    WIN_FIND_BTN_REPLACE_ONE,
+    WIN_FIND_BTN_REPLACE_ALL,
 };
 
 /* Headless tests: the widget lays out and reports its state but never
@@ -86,6 +99,10 @@ void win_find_set_headless(bool on);
 bool win_find_debug_visible(void);
 
 void win_find_debug_set_text(const WCHAR *find_text, const WCHAR *replace_text);
+/* Simulates a user edit of the find field (fires CBN_EDITCHANGE). */
+void win_find_debug_type(const WCHAR *find_text);
+bool win_find_debug_live(void);
+bool win_find_debug_enabled(int button);
 void win_find_debug_exec(int cmd);
 int  win_find_debug_counter(WCHAR *out, int cap);
 int  win_find_debug_text(WCHAR *find_out, int cap, WCHAR *rep_out, int rep_cap);

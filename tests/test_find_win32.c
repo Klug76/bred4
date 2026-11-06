@@ -246,10 +246,14 @@ UTEST_F_SETUP(FindFixture)
                                         utest_fixture->dir));
 
     ASSERT_TRUE(env_ensure());
+    /* The legacy cases drive the Enter flow; the fresh-prefs default
+     * (live on) is covered by the Live* cases below. */
     brd_find_prefs_init(&g_find_saved);
-    g_find_saved_valid = false;
+    g_find_saved.flags &= ~BRD_FIND_PREF_LIVE;
+    g_find_saved_valid = true;
     ASSERT_TRUE(win_find_init(g_main, g_inst));
     win_find_set_headless(true);
+    win_find_set_avoid_occlusion(false);
 }
 
 UTEST_F_TEARDOWN(FindFixture)
@@ -261,6 +265,14 @@ UTEST_F_TEARDOWN(FindFixture)
     SetEnvironmentVariableW(BRED4_SETTINGS_DIR_ENV, NULL);
     remove_tree(utest_fixture->dir);
     doc_free();
+}
+
+/* Defaults from the core model: wrap and search-as-you-type on. Must be
+ * called before the first win_find_open of a test (prefs load is lazy). */
+static void prefs_live_on(void)
+{
+    brd_find_prefs_init(&g_find_saved);
+    g_find_saved_valid = true;
 }
 
 /* ── tests ───────────────────────────────────────────────────────────── */
@@ -611,6 +623,7 @@ static bool rects_intersect(const RECT *a, const RECT *b)
 UTEST_F(FindFixture, WidgetMovesOffMatchAtTopRight)
 {
     (void)utest_fixture;
+    win_find_set_avoid_occlusion(true);
     char line[160], text[224];
     line_with_word(line, (int)sizeof line, 100, "needle");
     snprintf(text, sizeof text, "%s\nsecond\nthird\n", line);
@@ -632,6 +645,7 @@ UTEST_F(FindFixture, WidgetMovesOffMatchAtTopRight)
 UTEST_F(FindFixture, WidgetMovesOffBackwardLongMatch)
 {
     (void)utest_fixture;
+    win_find_set_avoid_occlusion(true);
     static char line[260];
     memset(line, 'x', 100);
     memset(line + 100, 'y', 80);
@@ -658,6 +672,7 @@ UTEST_F(FindFixture, WidgetMovesOffBackwardLongMatch)
 UTEST_F(FindFixture, WidgetStaysWhenMatchLeftOfIt)
 {
     (void)utest_fixture;
+    win_find_set_avoid_occlusion(true);
     open_text("needle beta gamma");
 
     win_edit_debug_set_selection(g_edit, 0, 0, 0, 0);
@@ -675,6 +690,7 @@ UTEST_F(FindFixture, WidgetStaysWhenMatchLeftOfIt)
 UTEST_F(FindFixture, WidgetStaysWhenMatchBelowIt)
 {
     (void)utest_fixture;
+    win_find_set_avoid_occlusion(true);
     char line[160], text[320];
     line_with_word(line, (int)sizeof line, 100, "needle");
     snprintf(text, sizeof text, "l0\nl1\nl2\nl3\nl4\n%s\n", line);
@@ -695,6 +711,7 @@ UTEST_F(FindFixture, WidgetStaysWhenMatchBelowIt)
 UTEST_F(FindFixture, WidgetMovesOffWrappedMatchAtTopRight)
 {
     (void)utest_fixture;
+    win_find_set_avoid_occlusion(true);
     char line[200];
     line_with_word(line, (int)sizeof line, 120, "needle");
     open_text(line);
@@ -717,6 +734,7 @@ UTEST_F(FindFixture, WidgetMovesOffWrappedMatchAtTopRight)
 UTEST_F(FindFixture, WidgetMovesOffMatchAfterPaneSwitch)
 {
     (void)utest_fixture;
+    win_find_set_avoid_occlusion(true);
     char line[160], text[224];
     line_with_word(line, (int)sizeof line, 100, "target");
     snprintf(text, sizeof text, "needle\n%s\n", line);
@@ -742,6 +760,7 @@ UTEST_F(FindFixture, WidgetMovesOffMatchAfterPaneSwitch)
 UTEST_F(FindFixture, ExpandedWidgetHeightIsAccountedFor)
 {
     (void)utest_fixture;
+    win_find_set_avoid_occlusion(true);
     char line[160], text[320];
     line_with_word(line, (int)sizeof line, 100, "needle");
     snprintf(text, sizeof text, "l0\nl1\nl2\n%s\nl4\n", line);
@@ -813,6 +832,297 @@ UTEST_F(FindFixture, WidgetDimsWhenFocusLeaves)
     /* reopening moves the focus back into the widget */
     win_find_open(g_edit, false);
     ASSERT_EQ(255, win_find_debug_alpha());
+}
+
+/* ── search-as-you-type ───────────────────────────────────────────────── */
+
+UTEST_F(FindFixture, LiveIsOnForFreshPrefs)
+{
+    (void)utest_fixture;
+    g_find_saved_valid = false;
+    open_text("alpha beta alpha");
+    win_edit_debug_set_selection(g_edit, 0, 0, 0, 0);
+    win_find_open(g_edit, false);           /* prefills "alpha" */
+
+    ASSERT_TRUE(win_find_debug_live());
+    WCHAR c[64];
+    win_find_debug_counter(c, 64);
+    ASSERT_TRUE(wcscmp(c, L"1 of 2") == 0);
+}
+
+UTEST_F(FindFixture, LiveSearchTypesWithoutEnter)
+{
+    (void)utest_fixture;
+    prefs_live_on();
+    open_text("alpha beta alpha");
+    win_edit_debug_set_selection(g_edit, 0, 0, 0, 0);
+    win_find_open(g_edit, false);           /* on open: 1 of 2 at 0 */
+
+    win_find_debug_type(L"beta");
+    WCHAR c[64];
+    win_find_debug_counter(c, 64);
+    ASSERT_TRUE(wcscmp(c, L"1 of 1") == 0);
+    BrdView v;
+    cur_view_p(g_edit, &v);
+    ASSERT_EQ(6, v.sel_col0);
+    ASSERT_EQ(10, v.sel_col1);
+    ASSERT_EQ(10, v.caret_col);
+}
+
+UTEST_F(FindFixture, LiveSearchAnchorsAtSelectionStart)
+{
+    (void)utest_fixture;
+    prefs_live_on();
+    open_text("alpha alpha");
+    win_edit_debug_set_selection(g_edit, 0, 0, 0, 5);
+    win_find_open(g_edit, false);
+
+    win_find_debug_type(L"alp");
+    BrdView v;
+    cur_view_p(g_edit, &v);
+    ASSERT_EQ(0, v.sel_col0);               /* not the second word */
+    ASSERT_EQ(3, v.sel_col1);
+    WCHAR c[64];
+    win_find_debug_counter(c, 64);
+    ASSERT_TRUE(wcscmp(c, L"1 of 2") == 0);
+}
+
+UTEST_F(FindFixture, LiveOpenUsesWordUnderCaretAsAnchor)
+{
+    (void)utest_fixture;
+    prefs_live_on();
+    open_text("alpha x alpha");
+    win_edit_debug_set_selection(g_edit, 0, 2, 0, 2);  /* inside the first word */
+    win_find_open(g_edit, false);           /* prefills the whole word */
+
+    BrdView v;
+    cur_view_p(g_edit, &v);
+    ASSERT_EQ(0, v.sel_col0);
+    ASSERT_EQ(5, v.sel_col1);
+    WCHAR c[64];
+    win_find_debug_counter(c, 64);
+    ASSERT_TRUE(wcscmp(c, L"1 of 2") == 0);
+}
+
+UTEST_F(FindFixture, LiveOffKeepsEnterFlow)
+{
+    (void)utest_fixture;
+    open_text("alpha beta alpha");
+    win_edit_debug_set_selection(g_edit, 0, 0, 0, 0);
+    win_find_open(g_edit, false);
+    ASSERT_FALSE(win_find_debug_live());
+
+    WCHAR c[64];
+    win_find_debug_counter(c, 64);
+    ASSERT_TRUE(wcscmp(c, L"\u2014") == 0);
+
+    win_find_debug_type(L"alpha");
+    win_find_debug_counter(c, 64);
+    ASSERT_TRUE(wcscmp(c, L"\u2014") == 0);
+    BrdView v;
+    cur_view_p(g_edit, &v);
+    ASSERT_FALSE(v.has_selection);
+
+    win_find_debug_exec(WIN_FIND_CMD_NEXT);
+    win_find_debug_counter(c, 64);
+    ASSERT_TRUE(wcscmp(c, L"1 of 2") == 0);
+}
+
+UTEST_F(FindFixture, LiveNoMatchKeepsSelectionAndStaysQuiet)
+{
+    (void)utest_fixture;
+    prefs_live_on();
+    open_text("alpha beta");
+    win_edit_debug_set_selection(g_edit, 0, 0, 0, 0);
+    win_find_open(g_edit, false);
+
+    win_toast_test_reset();
+    win_find_debug_type(L"zzz");
+    WCHAR c[64];
+    win_find_debug_counter(c, 64);
+    ASSERT_TRUE(wcscmp(c, L"No results") == 0);
+    ASSERT_EQ(0u, win_toast_test_count());
+
+    BrdView v;
+    cur_view_p(g_edit, &v);
+    ASSERT_EQ(0, v.sel_col0);
+    ASSERT_EQ(5, v.sel_col1);
+}
+
+UTEST_F(FindFixture, LiveEmptyTextKeepsSelection)
+{
+    (void)utest_fixture;
+    prefs_live_on();
+    open_text("alpha beta");
+    win_edit_debug_set_selection(g_edit, 0, 0, 0, 0);
+    win_find_open(g_edit, false);
+
+    win_find_debug_type(L"");
+    WCHAR c[64];
+    win_find_debug_counter(c, 64);
+    ASSERT_TRUE(wcscmp(c, L"\u2014") == 0);
+    BrdView v;
+    cur_view_p(g_edit, &v);
+    ASSERT_EQ(0, v.sel_col0);
+    ASSERT_EQ(5, v.sel_col1);
+}
+
+UTEST_F(FindFixture, LiveHistoryKeepsOnlyTheFinalQuery)
+{
+    (void)utest_fixture;
+    prefs_live_on();
+    open_text("alpha beta alpha");
+    win_edit_debug_set_selection(g_edit, 0, 0, 0, 0);
+    win_find_open(g_edit, false);
+
+    win_find_debug_type(L"al");
+    win_find_debug_type(L"alp");
+    win_find_debug_type(L"alpha");
+    win_find_close();
+
+    ASSERT_EQ(1, win_find_debug_combo_count(0));
+    WCHAR h[256];
+    ASSERT_TRUE(win_find_debug_hist(0, 0, h, 256) > 0);
+    ASSERT_TRUE(wcscmp(h, L"alpha") == 0);
+    ASSERT_EQ(0, win_find_debug_hist(0, 1, h, 256));
+}
+
+UTEST_F(FindFixture, LiveReplaceDoesNotEditAStaleMatch)
+{
+    (void)utest_fixture;
+    prefs_live_on();
+    open_text("alpha beta");
+    win_edit_debug_set_selection(g_edit, 0, 0, 0, 0);
+    win_find_open(g_edit, false);           /* "alpha" is the current match */
+
+    win_find_debug_type(L"zzz");             /* no results, old match stays */
+    win_find_debug_set_text(NULL, L"X");
+    win_toast_test_reset();
+    win_find_debug_exec(WIN_FIND_CMD_REPLACE_ONE);
+
+    ASSERT_TRUE(line_is(0, "alpha beta"));
+    ASSERT_EQ(1u, win_toast_test_count());
+    ASSERT_TRUE(wcscmp(win_toast_test_last_text(),
+                       L"No matches found.") == 0);
+}
+
+UTEST_F(FindFixture, LiveToggleSurvivesRestart)
+{
+    (void)utest_fixture;
+    prefs_live_on();
+    open_text("alpha");
+    win_find_open(g_edit, false);
+    ASSERT_TRUE(win_find_debug_live());
+    win_find_close();
+
+    win_find_destroy();
+    ASSERT_TRUE(win_find_init(g_main, g_inst));
+    win_find_set_headless(true);
+    win_find_open(g_edit, false);
+    ASSERT_TRUE(win_find_debug_live());
+}
+
+UTEST_F(FindFixture, F3UsesTypedTextWhileWidgetIsOpen)
+{
+    (void)utest_fixture;
+    prefs_live_on();
+    open_text("alpha beta alpha");
+    win_edit_debug_set_selection(g_edit, 0, 0, 0, 0);
+    win_find_open(g_edit, false);
+
+    win_find_debug_type(L"alpha");
+    win_find_debug_exec(WIN_FIND_CMD_NEXT);  /* commits "alpha" to history */
+    win_find_debug_type(L"beta");            /* live query differs */
+
+    win_find_repeat(g_edit, false);
+    WCHAR f[64] = L"";
+    win_find_debug_text(f, 64, NULL, 0);
+    ASSERT_TRUE(wcscmp(f, L"beta") == 0);
+    WCHAR c[64];
+    win_find_debug_counter(c, 64);
+    ASSERT_TRUE(wcscmp(c, L"1 of 1") == 0);
+}
+
+/* ── occlusion preference ─────────────────────────────────────────────── */
+
+UTEST_F(FindFixture, DefaultKeepsWidgetOverMatchAndDims)
+{
+    (void)utest_fixture;
+    char line[160], text[224];
+    line_with_word(line, (int)sizeof line, 100, "needle");
+    snprintf(text, sizeof text, "%s\nsecond\nthird\n", line);
+    open_text(text);
+
+    win_edit_debug_set_selection(g_edit, 0, 0, 0, 0);
+    win_find_open(g_edit, false);
+    win_find_debug_set_text(L"needle", L"");
+    win_find_debug_exec(WIN_FIND_CMD_NEXT);
+
+    /* the default is VSCode-like: no jump, the match stays covered */
+    ASSERT_EQ(WIN_FIND_CORNER_TOP_RIGHT, win_find_debug_corner());
+    RECT wr, mr;
+    ASSERT_TRUE(win_find_debug_rect(&wr));
+    ASSERT_TRUE(win_edit_match_rect(g_edit, &mr));
+    ASSERT_TRUE(rects_intersect(&wr, &mr));
+    ASSERT_EQ(191, win_find_debug_alpha());
+
+    /* a match away from the corner makes the focused widget opaque */
+    win_find_debug_set_text(L"second", L"");
+    win_find_debug_exec(WIN_FIND_CMD_NEXT);
+    ASSERT_EQ(255, win_find_debug_alpha());
+}
+
+UTEST_F(FindFixture, AvoidToggleMovesAndReturns)
+{
+    (void)utest_fixture;
+    char line[160], text[224];
+    line_with_word(line, (int)sizeof line, 100, "needle");
+    snprintf(text, sizeof text, "%s\nsecond\nthird\n", line);
+    open_text(text);
+
+    win_edit_debug_set_selection(g_edit, 0, 0, 0, 0);
+    win_find_open(g_edit, false);
+    win_find_debug_set_text(L"needle", L"");
+    win_find_debug_exec(WIN_FIND_CMD_NEXT);
+    ASSERT_EQ(WIN_FIND_CORNER_TOP_RIGHT, win_find_debug_corner());
+    ASSERT_EQ(191, win_find_debug_alpha());
+
+    win_find_set_avoid_occlusion(true);
+    ASSERT_EQ(WIN_FIND_CORNER_BOTTOM_RIGHT, win_find_debug_corner());
+    ASSERT_EQ(255, win_find_debug_alpha());
+
+    win_find_set_avoid_occlusion(false);
+    ASSERT_EQ(WIN_FIND_CORNER_TOP_RIGHT, win_find_debug_corner());
+    ASSERT_EQ(191, win_find_debug_alpha());
+}
+
+UTEST_F(FindFixture, EmptyFindDisablesActionButtons)
+{
+    (void)utest_fixture;
+    open_text("alpha beta");
+    win_edit_debug_set_selection(g_edit, 0, 0, 0, 0);
+
+    /* a fresh widget starts with an empty field: actions are off */
+    ASSERT_FALSE(win_find_debug_enabled(WIN_FIND_BTN_PREV));
+    ASSERT_FALSE(win_find_debug_enabled(WIN_FIND_BTN_NEXT));
+    ASSERT_FALSE(win_find_debug_enabled(WIN_FIND_BTN_REPLACE_ONE));
+    ASSERT_FALSE(win_find_debug_enabled(WIN_FIND_BTN_REPLACE_ALL));
+
+    win_find_open(g_edit, false);           /* prefills "alpha" */
+    ASSERT_TRUE(win_find_debug_enabled(WIN_FIND_BTN_PREV));
+    ASSERT_TRUE(win_find_debug_enabled(WIN_FIND_BTN_NEXT));
+    ASSERT_TRUE(win_find_debug_enabled(WIN_FIND_BTN_REPLACE_ONE));
+    ASSERT_TRUE(win_find_debug_enabled(WIN_FIND_BTN_REPLACE_ALL));
+
+    win_find_debug_type(L"");
+    ASSERT_FALSE(win_find_debug_enabled(WIN_FIND_BTN_PREV));
+    ASSERT_FALSE(win_find_debug_enabled(WIN_FIND_BTN_NEXT));
+    ASSERT_FALSE(win_find_debug_enabled(WIN_FIND_BTN_REPLACE_ONE));
+    ASSERT_FALSE(win_find_debug_enabled(WIN_FIND_BTN_REPLACE_ALL));
+
+    win_find_debug_type(L"beta");
+    ASSERT_TRUE(win_find_debug_enabled(WIN_FIND_BTN_NEXT));
+    ASSERT_TRUE(win_find_debug_enabled(WIN_FIND_BTN_REPLACE_ALL));
 }
 
 UTEST_STATE();

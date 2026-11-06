@@ -497,12 +497,14 @@ static void settings_flow(void)
     const WinSettings *old = win_prefs_get();
     if (s.reload_on_activate == old->reload_on_activate
         && s.show_line_numbers == old->show_line_numbers
-        && s.split_permille == old->split_permille)
+        && s.split_permille == old->split_permille
+        && s.find_avoid_occlusion == old->find_avoid_occlusion)
         return;
 
     bool nums_changed = s.show_line_numbers != old->show_line_numbers;
     if (!win_prefs_set(&s))
         win_log(WIN_LOG_WARN, "settings: save failed");
+    win_find_set_avoid_occlusion(s.find_avoid_occlusion);
     if (nums_changed) {
         g_ui.line_numbers = s.show_line_numbers;
         win_ui_apply_all(&g_ui, g_panes, g_split_on);
@@ -1033,6 +1035,7 @@ int APIENTRY wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
     win_session_init(&g_session);
     win_prefs_load();
     win_ui_init(&g_ui, win_prefs_get());
+    win_find_set_avoid_occlusion(win_prefs_get()->find_avoid_occlusion);
     win_find_set_services(&(WinFindServices){
         .pane               = main_pane_source,
         .dpi                = main_dpi_source,

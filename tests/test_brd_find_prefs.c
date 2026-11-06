@@ -88,7 +88,7 @@ UTEST(BrdFindPrefs, RoundTrip)
     BrdFindPrefs back;
     ASSERT_TRUE(brd_find_prefs_parse(&back, text, len));
     ASSERT_TRUE(brd_find_prefs_equal(&p, &back));
-    ASSERT_EQ(BRD_FIND_PREF_WRAP | 1u | 2u, back.flags);
+    ASSERT_EQ(BRD_FIND_PREF_WRAP | BRD_FIND_PREF_LIVE | 1u | 2u, back.flags);
     free(text);
 }
 
@@ -97,12 +97,12 @@ UTEST(BrdFindPrefs, DefaultsAndTolerance)
     BrdFindPrefs p;
     memset(&p, 0xaa, sizeof p);
     ASSERT_FALSE(brd_find_prefs_parse(&p, "", 0));
-    ASSERT_EQ(BRD_FIND_PREF_WRAP, p.flags);
+    ASSERT_EQ(BRD_FIND_PREF_WRAP | BRD_FIND_PREF_LIVE, p.flags);
     ASSERT_EQ(0, p.find_count);
 
     const char bad[] = "version=5\n[find]\nflags=1\n";
     ASSERT_FALSE(brd_find_prefs_parse(&p, bad, sizeof bad - 1));
-    ASSERT_EQ(BRD_FIND_PREF_WRAP, p.flags);
+    ASSERT_EQ(BRD_FIND_PREF_WRAP | BRD_FIND_PREF_LIVE, p.flags);
 
     const char tol[] =
         "version=1\n"

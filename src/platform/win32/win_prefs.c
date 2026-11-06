@@ -9,6 +9,7 @@
 #define PREF_RELOAD  0x1u
 #define PREF_LINES   0x2u
 #define PREF_SPLIT   0x4u
+#define PREF_FIND_AVOID 0x8u
 
 static WinState g_state = { L"settings.ini", L"Local\\Bred4Prefs", NULL };
 static bool g_cleanup_done;
@@ -22,6 +23,7 @@ static WinSettings prefs_defaults(void)
         .reload_on_activate = WIN_RELOAD_AUTO,
         .show_line_numbers = true,
         .split_permille = WIN_SPLIT_PERMILLE_DEFAULT,
+        .find_avoid_occlusion = false,
     };
     return s;
 }
@@ -55,6 +57,11 @@ static bool parse_settings(WinSettings *out, const char *text, size_t len)
             if (!brd_ini_parse_i32(line.value, line.value_len, &v)) continue;
             if (win_split_permille_or_default((int)v) != (int)v) continue;
             out->split_permille = (int)v;
+        } else if (line.key_len == 20
+                   && memcmp(line.key, "find_avoid_occlusion", 20) == 0) {
+            if (line.value_len != 1) continue;
+            if (line.value[0] == '0') out->find_avoid_occlusion = false;
+            else if (line.value[0] == '1') out->find_avoid_occlusion = true;
         }
     }
     return true;
@@ -71,6 +78,8 @@ static char *serialize_settings(const WinSettings *s, size_t *out_len)
     brd_ini_w_key_i32(&w, "show_line_numbers",
                       s->show_line_numbers ? 1 : 0);
     brd_ini_w_key_i32(&w, "split_permille", s->split_permille);
+    brd_ini_w_key_i32(&w, "find_avoid_occlusion",
+                      s->find_avoid_occlusion ? 1 : 0);
     return brd_ini_w_finish(&w, out_len);
 }
 
@@ -131,6 +140,8 @@ static bool save_mask(uint32_t mask)
         disk.show_line_numbers = g_current.show_line_numbers;
     if (mask & PREF_SPLIT)
         disk.split_permille = g_current.split_permille;
+    if (mask & PREF_FIND_AVOID)
+        disk.find_avoid_occlusion = g_current.find_avoid_occlusion;
 
     size_t out_len = 0;
     char *out = serialize_settings(&disk, &out_len);
@@ -159,6 +170,8 @@ bool win_prefs_set(const WinSettings *values)
         mask |= PREF_LINES;
     if (v.split_permille != g_loaded_values.split_permille)
         mask |= PREF_SPLIT;
+    if (v.find_avoid_occlusion != g_loaded_values.find_avoid_occlusion)
+        mask |= PREF_FIND_AVOID;
 
     g_current = v;
     if (!mask) return true;
@@ -175,5 +188,8 @@ bool win_prefs_flush(void)
         mask |= PREF_LINES;
     if (g_current.split_permille != g_loaded_values.split_permille)
         mask |= PREF_SPLIT;
+    if (g_current.find_avoid_occlusion
+        != g_loaded_values.find_avoid_occlusion)
+        mask |= PREF_FIND_AVOID;
     return mask ? save_mask(mask) : true;
 }

@@ -333,6 +333,15 @@ bool win_edit_find(HWND edit, const uint8_t *pattern, uint32_t len,
                    uint32_t flags, bool backward, bool wrap, bool restart,
                    BrdFindOutcome *out);
 
+/* Search-as-you-type: forward search anchored at the start of the current
+ * STREAM selection (else the caret), or at an explicit document position
+ * when `anchor_row >= 0` (the seeded prefill). The current-match cache is
+ * ignored so that extending the pattern keeps the same anchor. The hit is
+ * applied like win_edit_find; `wrap` restarts from the document start. */
+bool win_edit_find_live(HWND edit, const uint8_t *pattern, uint32_t len,
+                        uint32_t flags, bool wrap, int32_t anchor_row,
+                        uint32_t anchor_col, BrdFindOutcome *out);
+
 /* Cached counter of the pane's current match: false (and zeros) when the
  * document changed since the last search. No rescan. */
 bool win_edit_find_state(HWND edit, BrdFindOutcome *out);
@@ -343,8 +352,11 @@ bool win_edit_find_count(HWND edit, const uint8_t *pattern, uint32_t len,
 
 /* Initial pattern suggestion for the widget: a single-line STREAM
  * selection (up to 256 bytes), else the word run under the caret.
- * UTF-16, NUL-terminated; returns the unit count (0 = nothing). */
-size_t win_edit_find_prefill(HWND edit, WCHAR *out, size_t cap);
+ * UTF-16, NUL-terminated; returns the unit count (0 = nothing). The
+ * optional out parameters receive the byte position where the suggested
+ * text starts in the document. */
+size_t win_edit_find_prefill(HWND edit, WCHAR *out, size_t cap,
+                             int32_t *out_row, uint32_t *out_col);
 
 /* Replace the pane's current match with `rep` (external UTF-8) as ONE
  * undo step, then search for the next match. Without a fresh current
