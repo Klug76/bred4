@@ -1,0 +1,117 @@
+#pragma once
+#include <stdint.h>
+#include <stdbool.h>
+#include "brd_lang.h"
+#include "brd_doc.h"
+
+/*
+ * brd_lex.h — syntax highlighting, tier B.
+ *
+ * Tier B is the approximate highlighter: a line-oriented lexer over
+ * per-language tables (comments, strings, numbers, literal keywords and a
+ * few language-specific tokens). There is no regex engine, no lookaround,
+ * no backreferences, no while-contexts and no captures. It never writes
+ * BrdLine.pad: authoritative states belong to tier A, which is not part
+ * of this layer yet.
+ *
+ * Cross-line state (block comments, Markdown fences/tables, XML CDATA) is
+ * kept in a separate one-byte-per-row array. A request that is farther
+ * than BRD_LEX_STATE_SCAN_MAX rows from the last known state starts with a
+ * neutral state: the line may be coloured as ordinary text while the
+ * scanner has not reached it. This is the accepted approximate fallback.
+ *
+ * Spans are ephemeral and valid until the next brd_lex_* call on the doc.
+ */
+
+#define BRD_LEX_LINE_MAX          32768u
+#define BRD_LEX_STATE_SCAN_MAX     2048u
+#define BRD_LEX_KIND_MAX             14u
+#define BRD_LEX_SYNTAX_COUNT        14u
+#define BRD_LEX_STYLE_MAX           32u
+
+typedef enum {
+    BRD_LEX_MODE_PLAIN = 0,
+    BRD_LEX_MODE_JSON,
+    BRD_LEX_MODE_CSS,
+    BRD_LEX_MODE_MD,
+    BRD_LEX_MODE_CS,
+    BRD_LEX_MODE_PS,
+    BRD_LEX_MODE_HTML,
+    BRD_LEX_MODE_XML,
+    BRD_LEX_MODE_INI,
+    BRD_LEX_MODE_BAT,
+    BRD_LEX_MODE_CSV,
+    BRD_LEX_MODE_PHP,
+} BrdLexMode;
+
+typedef enum {
+    BRD_LEX_K_PLAIN = 0,
+    BRD_LEX_K_COMMENT = 1,
+    BRD_LEX_K_STRING = 2,
+    BRD_LEX_K_KEYWORD = 3,
+    BRD_LEX_K_NUMBER = 4,
+    BRD_LEX_K_CONST = 5,
+    BRD_LEX_K_TYPE = 6,
+    BRD_LEX_K_FUNCTION = 7,
+    BRD_LEX_K_VARIABLE = 8,
+    BRD_LEX_K_PUNCT = 9,
+    BRD_LEX_K_OPERATOR = 10,
+    BRD_LEX_K_PREPROC = 11,
+    BRD_LEX_K_TAG = 12,
+    BRD_LEX_K_ATTR = 13,
+    BRD_LEX_K_MARKUP = 14,
+} BrdLexKind;
+
+typedef enum {
+    BRD_LEX_TIER_NONE = 0,
+    BRD_LEX_TIER_B,
+    BRD_LEX_TIER_A,
+} BrdLexTier;
+
+typedef struct {
+    const char *s;
+    uint8_t     len;
+} BrdLexPrefix;
+
+typedef struct {
+    const char *s;
+    uint8_t     len;
+    uint8_t     kind;
+} BrdLexKw;
+
+typedef struct {
+    const char         *name;
+    uint8_t             mode;
+    uint8_t             flags;
+    const BrdLexPrefix *line_comments;
+    uint8_t             line_comment_count;
+    const BrdLexPrefix *block_open;
+    const BrdLexPrefix *block_close;
+    const char         *quotes;
+    uint8_t             quote_count;
+    const BrdLexKw     *keywords;
+    uint16_t            keyword_mask;
+} BrdLexTable;
+
+enum { BRD_LEX_F_ICASE = 1u };
+
+typedef struct {
+    uint32_t start;
+    uint32_t end;
+    uint8_t  kind;
+} BrdLexSpan;
+
+/* Increments doc->lex_gen on every language/attachment change. */
+bool     brd_lex_attach(BrdDoc *doc, BrdLang lang);
+void     brd_lex_detach(BrdDoc *doc);
+void     brd_lex_free(BrdLex *lex);
+uint32_t brd_lex_gen(const BrdDoc *doc);
+BrdLang  brd_lex_lang(const BrdDoc *doc);
+
+/* Lex [start,end) of line `row`; whole line is [0,line_len). Returns the
+ * span count and points *out at the internal cache. A slice (start>0 or
+ * end<line_len) starts neutral and does not update cross-line state. The
+ * function borrows the line bytes internally, after any state fill, so
+ * callers must not pass pointers obtained before this call. */
+int      brd_lex_line(BrdDoc *doc, int row, uint32_t start, uint32_t end,
+                      const BrdLexSpan **out, BrdLexTier *tier);

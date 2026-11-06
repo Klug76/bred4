@@ -7,6 +7,7 @@
 #include "brd_doc_internal.h"
 #include "brd_grid.h"
 #include "brd_cluster.h"
+#include "brd_lex.h"
 
 /* ── escape counter ────────────────────────────────────────────────── */
 
@@ -641,6 +642,7 @@ void brd_doc_close(BrdDoc *doc)
     if (doc->lines_handle && *doc->lines_handle)
         flo_free(doc->pool, *doc->lines_handle);
     brd_history_free(doc->pool, &doc->hist);
+    brd_lex_free(doc->lex);
     free(doc->scratch);
     free(doc);
 }

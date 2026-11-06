@@ -497,18 +497,21 @@ static void settings_flow(void)
     const WinSettings *old = win_prefs_get();
     if (s.reload_on_activate == old->reload_on_activate
         && s.show_line_numbers == old->show_line_numbers
+        && s.highlight_brackets == old->highlight_brackets
         && s.split_permille == old->split_permille
         && s.find_avoid_occlusion == old->find_avoid_occlusion)
         return;
 
     bool nums_changed = s.show_line_numbers != old->show_line_numbers;
+    bool brackets_changed = s.highlight_brackets != old->highlight_brackets;
     if (!win_prefs_set(&s))
         win_log(WIN_LOG_WARN, "settings: save failed");
     win_find_set_avoid_occlusion(s.find_avoid_occlusion);
-    if (nums_changed) {
+    if (nums_changed || brackets_changed) {
         g_ui.line_numbers = s.show_line_numbers;
+        g_ui.brackets = s.highlight_brackets;
         win_ui_apply_all(&g_ui, g_panes, g_split_on);
-        view_menu_update_state();
+        if (nums_changed) view_menu_update_state();
     }
 }
 

@@ -72,6 +72,23 @@ set(BRED4_CORE_SOURCES
   src/core/brd_view_persist.c
   src/core/brd_find_prefs.c
   src/core/brd_mru.c
+  src/core/brd_lang.c
+  src/core/brd_lex.c
+  src/core/brd_lex_tables_registry.c
+  src/core/brd_lex_tables_json.c
+  src/core/brd_lex_tables_js.c
+  src/core/brd_lex_tables_ts.c
+  src/core/brd_lex_tables_css.c
+  src/core/brd_lex_tables_md.c
+  src/core/brd_lex_tables_cs.c
+  src/core/brd_lex_tables_ps.c
+  src/core/brd_lex_tables_html.c
+  src/core/brd_lex_tables_xml.c
+  src/core/brd_lex_tables_ini.c
+  src/core/brd_lex_tables_bat.c
+  src/core/brd_lex_tables_csv.c
+  src/core/brd_lex_tables_php.c
+  src/core/brd_bracket.c
 )
 
 add_library(bred4_core_objs OBJECT ${BRED4_CORE_SOURCES})
@@ -249,6 +266,8 @@ bred4_add_test(test_brd_view)
 bred4_add_test(test_brd_word)
 bred4_add_test(test_brd_search)
 bred4_add_test(test_brd_mru)
+bred4_add_test(test_brd_lex)
+bred4_add_test(test_brd_bracket)
 
 # Document session: ownership of the file/document pair, the dirty rule,
 # and the recovery record round-trip; no window, no HWND.

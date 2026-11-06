@@ -1,8 +1,24 @@
 #define _CRT_SECURE_NO_WARNINGS
 #include "win_session.h"
 #include "win_log.h"
+#include "core/brd_lang.h"
+#include "core/brd_lex.h"
 #include <string.h>
 #include <wchar.h>
+
+/* Extension-based language pick; manual selection arrives with H4. */
+static void attach_language(BrdDoc *doc, const WCHAR *path)
+{
+    if (!doc) return;
+    BrdLang lang = BRD_LANG_NONE;
+    if (path && path[0]) {
+        char utf8[MAX_PATH * 3];
+        int n = WideCharToMultiByte(CP_UTF8, 0, path, -1, utf8,
+                                    (int)sizeof(utf8), NULL, NULL);
+        if (n > 1) lang = brd_lang_from_path(utf8);
+    }
+    brd_lex_attach(doc, lang);
+}
 
 static void session_release(WinSession *s)
 {
@@ -66,6 +82,7 @@ void win_session_install_new(WinSession *s, BrdDoc *doc)
     s->meta.encoding = BRD_ENC_UTF8;
     s->meta.eol_policy = BRD_EOL_NONE;
     if (doc) doc->paste_eol = BRD_EOL_CRLF;
+    attach_language(doc, NULL);
 }
 
 void win_session_install_file(WinSession *s, BrdFile *file, BrdDoc *doc,
@@ -88,6 +105,7 @@ void win_session_install_file(WinSession *s, BrdFile *file, BrdDoc *doc,
     s->meta.eol_policy = BRD_EOL_NONE;
     s->meta.mru_encoding = mru_encoding;
     s->meta.disk = disk ? *disk : win_file_stat(s->meta.path);
+    attach_language(doc, s->meta.path);
 }
 
 void win_session_install_recovery(WinSession *s, BrdFile *file, BrdDoc *doc,
@@ -116,6 +134,7 @@ void win_session_install_recovery(WinSession *s, BrdFile *file, BrdDoc *doc,
     s->meta.saved_once = true;
     if (doc && info->eol_policy != BRD_EOL_NONE)
         doc->paste_eol = info->eol_policy;
+    attach_language(doc, s->meta.path);
 }
 
 void win_session_save_committed(WinSession *s, const WCHAR *path,

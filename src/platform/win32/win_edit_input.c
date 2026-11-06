@@ -981,6 +981,7 @@ LRESULT CALLBACK edit_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
             st->anchor_row = ar;
             st->anchor_col = ac;
             goal_of_caret(st);
+            bracket_refresh(st);
             clamp_scroll(st);
             update_scrollbar(st);
             scan_timer_sync(st);

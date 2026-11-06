@@ -11,6 +11,7 @@
 #include "core/brd_file.h"
 #include "core/brd_doc.h"
 #include "core/brd_grid.h"
+#include "core/brd_lex.h"
 #include "platform/win32/render/win_edit_renderer.h"
 #include "platform/win32/d2d_com/win_d2d_wrap.h"
 #include "platform/win32/win_log.h"
@@ -1509,6 +1510,88 @@ UTEST(render, bug_www_one_baseline)
     ASSERT_NEAR(pos[9].x, 10.0f * cw, 0.3f);
     ASSERT_NEAR(pos[9].valid_right - pos[9].valid_left, 2.0f * cw, 0.3f);
 
+    close_mem_doc(file, doc, pool);
+}
+
+UTEST(render, style_recording)
+{
+    ASSERT_TRUE(ensure_renderer());
+    FloPool *pool = flo_pool_create(4, test_vmem_ops());
+    BrdFile *file;
+    BrdDoc *doc = mem_doc("\"key\": 42 // c\n", pool, &file);
+    ASSERT_TRUE(doc != NULL);
+    ASSERT_TRUE(brd_lex_attach(doc, BRD_LANG_JSON));
+
+    BrdView view = { .doc = doc, .show_invisibles = false };
+    BrdGlyphPos pos[64];
+    uint32_t n = g_vt->record_row_glyphs(g_ren, &view, 0, pos, 64);
+    ASSERT_EQ(14u, n);
+    ASSERT_EQ(7u, pos[0].style);    /* "key" -> BRD_LEX_K_TYPE */
+    ASSERT_EQ(0u, pos[5].style);    /* ':' stays plain */
+    ASSERT_EQ(5u, pos[7].style);    /* 42 -> BRD_LEX_K_NUMBER */
+    ASSERT_EQ(2u, pos[10].style);   /* // c -> BRD_LEX_K_COMMENT */
+
+    ASSERT_TRUE(brd_lex_attach(doc, BRD_LANG_JS));
+    n = g_vt->record_row_glyphs(g_ren, &view, 0, pos, 64);
+    ASSERT_EQ(14u, n);
+    ASSERT_EQ(3u, pos[0].style);    /* JS treats "key" as a string */
+
+    close_mem_doc(file, doc, pool);
+}
+
+UTEST(render, bracket_fills)
+{
+    ASSERT_TRUE(ensure_renderer());
+    FloPool *pool = flo_pool_create(4, test_vmem_ops());
+    BrdFile *file;
+    BrdDoc *doc = mem_doc("(a)\n", pool, &file);
+    ASSERT_TRUE(doc != NULL);
+
+    BrdView view = { .doc = doc, .caret_row = 0, .caret_col = 0,
+                     .brk_kind = 1, .brk_row0 = 0, .brk_col0 = 0,
+                     .brk_row1 = 0, .brk_col1 = 2 };
+    BrdFillRect f[64];
+    uint32_t n = g_vt->record_frame_fills(g_ren, &view, f, 64);
+    float xs[2];
+    uint32_t got = 0;
+    for (uint32_t i = 0; i < n && got < 2; i++)
+        if (f[i].kind == BRD_FILL_BRACKET && f[i].row == 0)
+            xs[got++] = f[i].x;
+    ASSERT_EQ(2u, got);
+    float cw = cell_w();
+    ASSERT_NEAR(xs[0], origin_x(&view), 0.1f);
+    ASSERT_NEAR(xs[1], origin_x(&view) + 2.0f * cw, 0.1f);
+    close_mem_doc(file, doc, pool);
+
+    /* wrap: the closing bracket is ten cells into the second visual row */
+    pool = flo_pool_create(4, test_vmem_ops());
+    doc = mem_doc("(abcdefghij)\n", pool, &file);
+    ASSERT_TRUE(doc != NULL);
+    BrdWrap *w = brd_wrap_create();
+    ASSERT_TRUE(w != NULL);
+    ASSERT_TRUE(brd_wrap_reset(w, 1));
+    ASSERT_TRUE(brd_wrap_set_width(w, 1, 8));
+
+    view = (BrdView){ .doc = doc, .wrap = true, .wrap_state = w,
+                      .caret_row = 0, .caret_col = 0,
+                      .brk_kind = 1, .brk_row0 = 0, .brk_col0 = 0,
+                      .brk_row1 = 0, .brk_col1 = 11 };
+    n = g_vt->record_frame_fills(g_ren, &view, f, 64);
+    got = 0;
+    float ys[2] = { 0.0f, 0.0f };
+    for (uint32_t i = 0; i < n && got < 2; i++)
+        if (f[i].kind == BRD_FILL_BRACKET) {
+            xs[got] = f[i].x;
+            ys[got] = f[i].y;
+            got++;
+        }
+    ASSERT_EQ(2u, got);
+    float lh = 0.0f, pl = 0.0f, pt = 0.0f, pr = 0.0f;
+    g_vt->get_geometry(g_ren, doc, &cw, &lh, &pl, &pt, &pr);
+    ASSERT_NEAR(ys[1] - ys[0], lh, 0.5f);
+    ASSERT_NEAR(xs[1], origin_x(&view) + 3.0f * cw, 0.6f);
+
+    brd_wrap_destroy(w);
     close_mem_doc(file, doc, pool);
 }
 

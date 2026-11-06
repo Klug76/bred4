@@ -50,6 +50,7 @@ enum {
  * itself — the line struct must not grow. The doc layer owns its
  * lifetime; brd_deriv.h defines the fields and allocation API. */
 typedef struct BrdDeriv BrdDeriv;
+typedef struct BrdLex BrdLex;
 
 typedef struct {
     uint32_t   text_off;     /* clean: byte offset in BrdFile.text_buf */
@@ -152,6 +153,8 @@ typedef struct {
     uint32_t   scratch_version;/* content_version the flatten was made at */
     uint32_t   scratch_gap_start; /* gap position the flatten was made at */
     uint32_t   scratch_gap_end;
+    BrdLex    *lex;            /* tier-B highlighter; NULL = plain     */
+    uint32_t   lex_gen;        /* invalidates row caches on language  */
 } BrdDoc;
 
 /* The ONLY way to reach a line struct. Re-read after any pool operation

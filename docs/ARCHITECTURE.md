@@ -414,9 +414,10 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
 
 ### 12.1 Слои и модули
 
-- core: `brd_lang` (глобы/filenames → язык, минимальный sniff), `brd_lex` (Pike-VM:
-  контекст-стек, состояния, спаны, captures), `brd_lex_tables_<lang>.c/h`
-  (генерируемые таблицы, checked in), `brd_bracket` (T7).
+- core: `brd_lang` (расширения → язык; глобы/sniff — H4), `brd_lex` (два яруса:
+  A — Pike-VM с контекст-стеком и captures, B — упрощённый табличный сканер),
+  `brd_lex_tables_<lang>.c/h` (генерируемые per-language таблицы, checked in),
+  `brd_bracket` (T7).
 - platform: тонкая обвязка `win_edit_lex` (запрос спанов; собственного кэша нет —
   `RowCache` уже ключуется), style-байт в `BrdGlyphCluster`, палитра темы,
   `BRD_FILL_BRACKET`, настройки `win_prefs`, UI выбора языка.
@@ -438,9 +439,13 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
   `lex_gen++`.
 - Спаны эфемерны: `brd_lex_line(doc,row)` + признак яруса; `RowCache` ключуется
   `content_version`+`lex_gen`. Глобальная память — 2 Б/строку.
-- Ярусы: **A** — достоверный (состояния + скан); **B** — approx (`state 0`, pad не
-  пишется) для строк ≥32 КБ и для неизвестного состояния сверху; переход B→A меняет
-  только цвета (принято).
+- Ярусы: **A** — достоверный TextMate/Pike-VM (состояния + скан, watermark, фон);
+  **B** — отдельный упрощённый построчный сканер по per-language таблицам
+  (`brd_lex.c`): комментарии, строки, числа, ключевые слова, немного спецтокенов;
+  без lookaround/backrefs/`while`/captures. B не пишет `BrdLine.pad`: состояние
+  (block comment / MD fence / MD table / CDATA) — отдельный байт на строку,
+  дозаполняется вперёд не более чем на 2048 строк, дальше нейтральный fallback.
+  `lex_valid_to` остаётся 0, пока A не появится. B→A меняет только цвета (принято).
 - Капы: строка 32 КБ (approx), документ 16 МБ (подсветка off).
 - Фон: doc-level `lex_scan_*` по шаблону `max_scan_*`, pane-таймеры идемпотентны;
   gap-first к низу вьюпорта при approx-строках; sync-кусок при открытии ~50 мс.
@@ -473,6 +478,9 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
 - Спаны подсветки → кластеры: merge по байтам; границу внутри кластера определяет
   стартовый байт. `all_simple` не ломается (цвет не влияет на геометрию).
 - `RowCache` ключ += `lex_gen`; тема меняет только палитру (кэш не инвалидируется).
+- Спаны запрашиваются в `ensure_row_cache_at` **до** выдачи байтов строки (state-fill
+  внутри `brd_lex_line` может переиспользовать `doc->scratch`); строка ≤32 КБ — целиком,
+  длиннее — видимый срез `[off,off+len)`. Стиль кластера — по стартовому байту.
 
 ### 12.5 Язык, типы, настройки
 
@@ -487,13 +495,18 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
 
 ### 12.6 T7 — парные скобки
 
-- `brd_bracket_match`: скобка под кареткой (байт в `col`, затем `col-1`), пара из
-  `language-configuration`, вложенность, лимит 256 КБ / 4096 строк; превышение =
-  «пары нет» (unmatched-пометка не ставится — неотличимо).
-- Кэш в `EditState` по `(content_version,row,col)`; результат — поля `BrdView.brk_*`;
-  расчёт на перемещении каретки, не в кадре.
-- Рендер: два `BRD_FILL_BRACKET` (wrap-aware); при активной селекции подсветка
-  сохраняется. T7.1 (учёт строк/комментариев по lex-спанам) — после M7.6.
+- `brd_bracket_match`: скобка под кареткой (байт в `col`, затем `col-1`), вложенность
+  по однотипным скобкам, лимит 256 КБ / 4096 строк; превышение = «пары нет»
+  (unmatched-пометка не ставится — неотличимо). Наборы пар сейчас зашиты в
+  `brd_bracket.c`: JSON — `{}[]`, CSV/Plain — нет, остальные — `()[]{}`;
+  вендоринг `language-configuration` (H4) заменит таблицу.
+- Кэш в `EditState` по `(doc_id,content_version,row,col)`; результат — поля
+  `BrdView.brk_*`; расчёт в `set_caret`/`set_doc`/`DOC_APPLY`, не в кадре.
+- Рендер: два `BRD_FILL_BRACKET` (wrap-aware: байт → `brd_wrap_row_of_cell`),
+  кисть `COL_BRACKET`, заливка ниже селекции; при активной селекции подсветка
+  сохраняется. Настройка `highlight_brackets` (default on) в `[settings]`,
+  чекбокс на странице Application. T7.1 (учёт строк/комментариев по lex-спанам) —
+  после M7.6.
 
 ### 12.7 Тесты и эталон
 
@@ -501,7 +514,12 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
   captures/heredoc, вложенные контексты, escape/CRLF/BOM, approx-детерминизм.
 - Oracle: `vscode-textmate` 9.3.2 (пробник `lex_probe1/r3_oracle`); маленькие
   golden-дампы в `tests/assets`; Node в ctest не входит.
-- Perf: `bench_lex`; ориентиры r5 — Release JSON 51.8, XML 153.6; Debug 20.5;
+- Ярус B: `test_brd_lex` (расширения, kinds, block comment/fence, нейтральный
+  fallback при прыжке >2048 строк, cache/`lex_gen`, `pad == 0`); `test_render_win32`
+  проверяет style-коды в `BrdGlyphPos`. Прототип B (`lex_probe1/b_runtime`):
+  Release 240–1161 МБ/с, Debug 82–479, кадр ≤24 мкс, approx 0.024–0.090 мс;
+  согласие с oracle 80–99%.
+- Perf яруса A: `bench_lex`; ориентиры r5 — Release JSON 51.8, XML 153.6; Debug 20.5;
   кадр 41.6/99 µs; approx 0.13/0.31 мс.
 - r3: JSON 100%, INI 87.4%, XML 19→45.1% (прототип; цель после полной модели — ≥95%).
 

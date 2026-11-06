@@ -10,6 +10,7 @@
 #define PREF_LINES   0x2u
 #define PREF_SPLIT   0x4u
 #define PREF_FIND_AVOID 0x8u
+#define PREF_BRACKETS   0x10u
 
 static WinState g_state = { L"settings.ini", L"Local\\Bred4Prefs", NULL };
 static bool g_cleanup_done;
@@ -22,6 +23,7 @@ static WinSettings prefs_defaults(void)
     WinSettings s = {
         .reload_on_activate = WIN_RELOAD_AUTO,
         .show_line_numbers = true,
+        .highlight_brackets = true,
         .split_permille = WIN_SPLIT_PERMILLE_DEFAULT,
         .find_avoid_occlusion = false,
     };
@@ -51,6 +53,11 @@ static bool parse_settings(WinSettings *out, const char *text, size_t len)
             if (line.value_len != 1) continue;
             if (line.value[0] == '0') out->show_line_numbers = false;
             else if (line.value[0] == '1') out->show_line_numbers = true;
+        } else if (line.key_len == 18
+                   && memcmp(line.key, "highlight_brackets", 18) == 0) {
+            if (line.value_len != 1) continue;
+            if (line.value[0] == '0') out->highlight_brackets = false;
+            else if (line.value[0] == '1') out->highlight_brackets = true;
         } else if (line.key_len == 14
                    && memcmp(line.key, "split_permille", 14) == 0) {
             int32_t v;
@@ -77,6 +84,8 @@ static char *serialize_settings(const WinSettings *s, size_t *out_len)
                       (int)s->reload_on_activate);
     brd_ini_w_key_i32(&w, "show_line_numbers",
                       s->show_line_numbers ? 1 : 0);
+    brd_ini_w_key_i32(&w, "highlight_brackets",
+                      s->highlight_brackets ? 1 : 0);
     brd_ini_w_key_i32(&w, "split_permille", s->split_permille);
     brd_ini_w_key_i32(&w, "find_avoid_occlusion",
                       s->find_avoid_occlusion ? 1 : 0);
@@ -138,6 +147,8 @@ static bool save_mask(uint32_t mask)
         disk.reload_on_activate = g_current.reload_on_activate;
     if (mask & PREF_LINES)
         disk.show_line_numbers = g_current.show_line_numbers;
+    if (mask & PREF_BRACKETS)
+        disk.highlight_brackets = g_current.highlight_brackets;
     if (mask & PREF_SPLIT)
         disk.split_permille = g_current.split_permille;
     if (mask & PREF_FIND_AVOID)
@@ -168,6 +179,8 @@ bool win_prefs_set(const WinSettings *values)
         mask |= PREF_RELOAD;
     if (v.show_line_numbers != g_loaded_values.show_line_numbers)
         mask |= PREF_LINES;
+    if (v.highlight_brackets != g_loaded_values.highlight_brackets)
+        mask |= PREF_BRACKETS;
     if (v.split_permille != g_loaded_values.split_permille)
         mask |= PREF_SPLIT;
     if (v.find_avoid_occlusion != g_loaded_values.find_avoid_occlusion)
@@ -186,6 +199,8 @@ bool win_prefs_flush(void)
         mask |= PREF_RELOAD;
     if (g_current.show_line_numbers != g_loaded_values.show_line_numbers)
         mask |= PREF_LINES;
+    if (g_current.highlight_brackets != g_loaded_values.highlight_brackets)
+        mask |= PREF_BRACKETS;
     if (g_current.split_permille != g_loaded_values.split_permille)
         mask |= PREF_SPLIT;
     if (g_current.find_avoid_occlusion

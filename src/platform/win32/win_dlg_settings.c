@@ -120,6 +120,9 @@ static INT_PTR CALLBACK settings_proc(HWND hdlg, UINT msg, WPARAM wp,
             CheckDlgButton(s_dlg.pages[0], IDC_SETTINGS_FIND_AVOID,
                            init->values->find_avoid_occlusion
                                ? BST_CHECKED : BST_UNCHECKED);
+            CheckDlgButton(s_dlg.pages[0], IDC_SETTINGS_BRACKETS,
+                           init->values->highlight_brackets
+                               ? BST_CHECKED : BST_UNCHECKED);
         }
         if (s_dlg.pages[2]) {
             SetDlgItemTextW(s_dlg.pages[2], IDC_SETTINGS_TYPE_LABEL,
@@ -152,6 +155,10 @@ static INT_PTR CALLBACK settings_proc(HWND hdlg, UINT msg, WPARAM wp,
                 s_dlg.values->find_avoid_occlusion =
                     IsDlgButtonChecked(s_dlg.pages[0],
                                        IDC_SETTINGS_FIND_AVOID)
+                        == BST_CHECKED;
+                s_dlg.values->highlight_brackets =
+                    IsDlgButtonChecked(s_dlg.pages[0],
+                                       IDC_SETTINGS_BRACKETS)
                         == BST_CHECKED;
             }
             EndDialog(hdlg, IDOK);

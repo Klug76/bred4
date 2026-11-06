@@ -1,0 +1,401 @@
+/*
+ * tests/test_brd_lex.c — tier-B lexer.
+ *
+ * Covers extension mapping, token kinds on representative lines, cross
+ * line state (block comments, MD fences), the neutral fallback for far
+ * jumps, the span cache and its content/language invalidation, and the
+ * pad invariant (tier B must never touch BrdLine.pad).
+ */
+
+#include "utest.h"
+#include "core/flo_pool.h"
+#include "core/brd_file.h"
+#include "core/brd_doc.h"
+#include "core/brd_lang.h"
+#include "core/brd_lex.h"
+#include "test_vmem.h"
+#include <stdlib.h>
+#include <string.h>
+
+struct LexFixture { FloPool *pool; BrdDoc *doc; BrdFile *file; };
+
+UTEST_F_SETUP(LexFixture)
+{
+    utest_fixture->pool = flo_pool_create(4, test_vmem_ops());
+    ASSERT_TRUE(utest_fixture->pool != NULL);
+    utest_fixture->doc = NULL;
+    utest_fixture->file = NULL;
+}
+
+UTEST_F_TEARDOWN(LexFixture)
+{
+    (void)utest_result;
+    if (utest_fixture->doc) brd_doc_close(utest_fixture->doc);
+    if (utest_fixture->file) brd_file_close(utest_fixture->file);
+    size_t live = 0, bytes = 0;
+    flo_live_state(utest_fixture->pool, &live, &bytes);
+    ASSERT_EQ(0u, live);
+    ASSERT_EQ(0u, bytes);
+    flo_self_test(utest_fixture->pool, false);
+    flo_pool_destroy(utest_fixture->pool);
+}
+
+/* ── helpers ──────────────────────────────────────────────────────────── */
+
+static bool open_text(struct LexFixture *fx, const char *text, size_t len,
+                      BrdLang lang)
+{
+    uint8_t *buf = (uint8_t *)malloc(len + 2);
+    if (!buf) return false;
+    memcpy(buf, text, len);
+    buf[len] = 0;
+    buf[len + 1] = 0;
+
+    BrdFile *f = brd_file_from_mem(buf, len);
+    if (!f) return false;
+    BrdDoc *d = brd_doc_from_file(f, fx->pool);
+    if (!d) {
+        brd_file_close(f);
+        return false;
+    }
+    brd_cells_recompute_max(d);
+    fx->file = f;
+    fx->doc = d;
+    return brd_lex_attach(d, lang);
+}
+
+static bool open_cstr(struct LexFixture *fx, const char *text, BrdLang lang)
+{
+    return open_text(fx, text, strlen(text), lang);
+}
+
+static int lex_row(BrdDoc *doc, int row, uint32_t start, uint32_t end,
+                   const BrdLexSpan **out, BrdLexTier *tier)
+{
+    return brd_lex_line(doc, row, start, end, out, tier);
+}
+
+static int lex_whole(BrdDoc *doc, int row, const BrdLexSpan **out)
+{
+    uint32_t len = brd_doc_line_len(doc, row);
+    return brd_lex_line(doc, row, 0, len, out, NULL);
+}
+
+static int kind_at(const BrdLexSpan *spans, int count, uint32_t off)
+{
+    for (int i = 0; i < count; i++)
+        if (off >= spans[i].start && off < spans[i].end)
+            return (int)spans[i].kind;
+    return 0;
+}
+
+/* Fresh doc in the same pool; returns the span count of line 0 or -1. */
+static int lex_sample(FloPool *pool, const char *text, BrdLang lang)
+{
+    size_t len = strlen(text);
+    uint8_t *buf = (uint8_t *)malloc(len + 2);
+    if (!buf) return -1;
+    memcpy(buf, text, len);
+    buf[len] = 0;
+    buf[len + 1] = 0;
+
+    BrdFile *f = brd_file_from_mem(buf, len);
+    if (!f) return -1;
+    BrdDoc *d = brd_doc_from_file(f, pool);
+    if (!d) {
+        brd_file_close(f);
+        return -1;
+    }
+    brd_cells_recompute_max(d);
+    if (!brd_lex_attach(d, lang)) {
+        brd_doc_close(d);
+        brd_file_close(f);
+        return -1;
+    }
+    const BrdLexSpan *spans = NULL;
+    int n = lex_whole(d, 0, &spans);
+    brd_doc_close(d);
+    brd_file_close(f);
+    return n;
+}
+
+/* ══════════════════════════════════════════════════════════════════════
+ * Tests
+ * ══════════════════════════════════════════════════════════════════════ */
+
+UTEST(lex, lang_from_path)
+{
+    EXPECT_EQ(BRD_LANG_JSON, brd_lang_from_path("a.json"));
+    EXPECT_EQ(BRD_LANG_JSON, brd_lang_from_path("A.JSON"));
+    EXPECT_EQ(BRD_LANG_JS,   brd_lang_from_path("C:\\tmp\\app.JS"));
+    EXPECT_EQ(BRD_LANG_JS,   brd_lang_from_path("dir/x.mjs"));
+    EXPECT_EQ(BRD_LANG_TS,   brd_lang_from_path("x.ts"));
+    EXPECT_EQ(BRD_LANG_TS,   brd_lang_from_path("x.tsx"));
+    EXPECT_EQ(BRD_LANG_CSS,  brd_lang_from_path("x.css"));
+    EXPECT_EQ(BRD_LANG_MD,   brd_lang_from_path("README.md"));
+    EXPECT_EQ(BRD_LANG_CS,   brd_lang_from_path("x.cs"));
+    EXPECT_EQ(BRD_LANG_PS,   brd_lang_from_path("x.ps1"));
+    EXPECT_EQ(BRD_LANG_HTML, brd_lang_from_path("x.html"));
+    EXPECT_EQ(BRD_LANG_XML,  brd_lang_from_path("x.xml"));
+    EXPECT_EQ(BRD_LANG_INI,  brd_lang_from_path("x.ini"));
+    EXPECT_EQ(BRD_LANG_INI,  brd_lang_from_path("x.conf"));
+    EXPECT_EQ(BRD_LANG_BAT,  brd_lang_from_path("x.bat"));
+    EXPECT_EQ(BRD_LANG_BAT,  brd_lang_from_path("x.cmd"));
+    EXPECT_EQ(BRD_LANG_CSV,  brd_lang_from_path("x.csv"));
+    EXPECT_EQ(BRD_LANG_PHP,  brd_lang_from_path("x.php"));
+    EXPECT_EQ(BRD_LANG_NONE, brd_lang_from_path("Makefile"));
+    EXPECT_EQ(BRD_LANG_NONE, brd_lang_from_path("x."));
+    EXPECT_EQ(BRD_LANG_NONE, brd_lang_from_path(NULL));
+
+    EXPECT_STREQ("json", brd_lang_name(BRD_LANG_JSON));
+    EXPECT_STREQ("none", brd_lang_name(BRD_LANG_NONE));
+}
+
+UTEST_F(LexFixture, json_kinds)
+{
+    ASSERT_TRUE(open_cstr(utest_fixture,
+                          "{\"key\": 42, \"s\": \"v\", // c\ntrue\n}\n",
+                          BRD_LANG_JSON));
+    const BrdLexSpan *spans = NULL;
+    int n = lex_whole(utest_fixture->doc, 0, &spans);
+    ASSERT_TRUE(n > 0);
+    EXPECT_EQ(BRD_LEX_K_TYPE, kind_at(spans, n, 1));   /* "key" */
+    EXPECT_EQ(BRD_LEX_K_NUMBER, kind_at(spans, n, 8)); /* 42    */
+    EXPECT_EQ(BRD_LEX_K_TYPE, kind_at(spans, n, 12));  /* "s"   */
+    EXPECT_EQ(BRD_LEX_K_STRING, kind_at(spans, n, 17));/* "v"   */
+    EXPECT_EQ(BRD_LEX_K_COMMENT, kind_at(spans, n, 22));/* // c */
+
+    n = lex_whole(utest_fixture->doc, 1, &spans);
+    EXPECT_EQ(BRD_LEX_K_CONST, kind_at(spans, n, 0));  /* true  */
+    EXPECT_EQ(0, lex_whole(utest_fixture->doc, 2, &spans));
+}
+
+UTEST_F(LexFixture, js_kinds)
+{
+    ASSERT_TRUE(open_cstr(utest_fixture,
+                          "const re = /ab+c/gi;\nfunction foo() {}\n",
+                          BRD_LANG_JS));
+    const BrdLexSpan *spans = NULL;
+    int n = lex_whole(utest_fixture->doc, 0, &spans);
+    EXPECT_EQ(BRD_LEX_K_KEYWORD, kind_at(spans, n, 0));   /* const */
+    EXPECT_EQ(BRD_LEX_K_VARIABLE, kind_at(spans, n, 6));  /* re    */
+    EXPECT_EQ(BRD_LEX_K_STRING, kind_at(spans, n, 12));   /* regex */
+
+    n = lex_whole(utest_fixture->doc, 1, &spans);
+    EXPECT_EQ(BRD_LEX_K_KEYWORD, kind_at(spans, n, 0));   /* function */
+    EXPECT_EQ(BRD_LEX_K_FUNCTION, kind_at(spans, n, 9));  /* foo      */
+}
+
+UTEST_F(LexFixture, multiline_comment)
+{
+    ASSERT_TRUE(open_cstr(utest_fixture, "/* open\nstill\n*/ x\n",
+                          BRD_LANG_JSON));
+    const BrdLexSpan *spans = NULL;
+    int n = lex_whole(utest_fixture->doc, 0, &spans);
+    EXPECT_EQ(BRD_LEX_K_COMMENT, kind_at(spans, n, 0));
+    EXPECT_EQ(BRD_LEX_K_COMMENT, kind_at(spans, n, 6));
+
+    n = lex_whole(utest_fixture->doc, 1, &spans);
+    ASSERT_EQ(1, n);
+    EXPECT_EQ(0u, spans[0].start);
+    EXPECT_EQ(5u, spans[0].end);
+    EXPECT_EQ(BRD_LEX_K_COMMENT, spans[0].kind);
+
+    n = lex_whole(utest_fixture->doc, 2, &spans);
+    EXPECT_EQ(BRD_LEX_K_COMMENT, kind_at(spans, n, 0));
+    EXPECT_EQ(0, kind_at(spans, n, 3));   /* x after the close */
+}
+
+UTEST_F(LexFixture, md_fence)
+{
+    ASSERT_TRUE(open_cstr(utest_fixture, "```js\nconst x = 1;\n```\n",
+                          BRD_LANG_MD));
+    const BrdLexSpan *spans = NULL;
+    int n = lex_whole(utest_fixture->doc, 0, &spans);
+    EXPECT_EQ(BRD_LEX_K_MARKUP, kind_at(spans, n, 0));
+
+    n = lex_whole(utest_fixture->doc, 1, &spans);
+    EXPECT_EQ(BRD_LEX_K_KEYWORD, kind_at(spans, n, 0));  /* const */
+    EXPECT_EQ(BRD_LEX_K_VARIABLE, kind_at(spans, n, 6)); /* x     */
+    EXPECT_EQ(BRD_LEX_K_NUMBER, kind_at(spans, n, 10));  /* 1     */
+
+    n = lex_whole(utest_fixture->doc, 2, &spans);
+    EXPECT_EQ(BRD_LEX_K_MARKUP, kind_at(spans, n, 0));
+}
+
+UTEST_F(LexFixture, pad_invariant)
+{
+    ASSERT_TRUE(open_cstr(utest_fixture, "{\n// c\n\"a\": 1\n}\n",
+                          BRD_LANG_JSON));
+    BrdDoc *doc = utest_fixture->doc;
+    for (int r = 0; r < doc->line_count; r++) {
+        const BrdLexSpan *spans = NULL;
+        (void)lex_whole(doc, r, &spans);
+        EXPECT_EQ(0u, brd_doc_line(doc, r)->pad);
+    }
+}
+
+UTEST_F(LexFixture, cache_and_gen)
+{
+    ASSERT_TRUE(open_cstr(utest_fixture, "1\n", BRD_LANG_JSON));
+    BrdDoc *doc = utest_fixture->doc;
+    const BrdLexSpan *a = NULL, *b = NULL;
+    BrdLexTier tier = BRD_LEX_TIER_NONE;
+
+    int na = lex_row(doc, 0, 0, 1, &a, &tier);
+    EXPECT_EQ(BRD_LEX_TIER_B, tier);
+    int nb = lex_row(doc, 0, 0, 1, &b, &tier);
+    EXPECT_EQ(na, nb);
+    EXPECT_TRUE(a == b);
+    ASSERT_EQ(1, na);
+    EXPECT_EQ(BRD_LEX_K_NUMBER, a[0].kind);
+
+    uint32_t version = doc->content_version;
+    BrdEditInfo ei;
+    int nr = 0, nc = 0;
+    ASSERT_TRUE(brd_doc_insert_cp(doc, 0, 1, '2', &ei, &nr, &nc));
+    EXPECT_NE(version, doc->content_version);
+
+    int n = lex_row(doc, 0, 0, 2, &a, &tier);
+    ASSERT_EQ(1, n);
+    EXPECT_EQ(0u, a[0].start);
+    EXPECT_EQ(2u, a[0].end);
+
+    uint32_t gen = brd_lex_gen(doc);
+    EXPECT_TRUE(brd_lex_attach(doc, BRD_LANG_JSON));
+    EXPECT_EQ(gen + 1u, brd_lex_gen(doc));
+
+    brd_lex_detach(doc);
+    EXPECT_EQ(gen + 2u, brd_lex_gen(doc));
+    EXPECT_EQ(BRD_LANG_NONE, brd_lex_lang(doc));
+    a = (const BrdLexSpan *)1;
+    tier = BRD_LEX_TIER_B;
+    EXPECT_EQ(0, lex_row(doc, 0, 0, 2, &a, &tier));
+    EXPECT_TRUE(a == NULL);
+    EXPECT_EQ(BRD_LEX_TIER_NONE, tier);
+}
+
+UTEST_F(LexFixture, language_switch)
+{
+    ASSERT_TRUE(open_cstr(utest_fixture, "interface X {}\n", BRD_LANG_JS));
+    BrdDoc *doc = utest_fixture->doc;
+    const BrdLexSpan *spans = NULL;
+    int n = lex_whole(doc, 0, &spans);
+    EXPECT_NE(BRD_LEX_K_KEYWORD, kind_at(spans, n, 0));
+    EXPECT_EQ(BRD_LANG_JS, brd_lex_lang(doc));
+
+    ASSERT_TRUE(brd_lex_attach(doc, BRD_LANG_TS));
+    EXPECT_EQ(BRD_LANG_TS, brd_lex_lang(doc));
+    n = lex_whole(doc, 0, &spans);
+    EXPECT_EQ(BRD_LEX_K_KEYWORD, kind_at(spans, n, 0));
+    EXPECT_EQ(BRD_LEX_K_TYPE, kind_at(spans, n, 10));   /* X */
+}
+
+UTEST_F(LexFixture, far_jump_neutral)
+{
+    enum { ROWS = 2500 };
+    static const char first[] = "/* open\n";
+    static const char last[] = "still comment */ x\n";
+    size_t len = sizeof(first) - 1 + (size_t)(ROWS - 2) + sizeof(last) - 1;
+    char *text = (char *)malloc(len + 1);
+    ASSERT_TRUE(text != NULL);
+    size_t n = 0;
+    memcpy(text + n, first, sizeof(first) - 1);
+    n += sizeof(first) - 1;
+    for (int i = 1; i < ROWS - 1; i++) text[n++] = '\n';
+    memcpy(text + n, last, sizeof(last) - 1);
+    n += sizeof(last) - 1;
+    text[n] = 0;
+
+    ASSERT_TRUE(open_text(utest_fixture, text, n, BRD_LANG_JSON));
+    free(text);
+
+    BrdDoc *doc = utest_fixture->doc;
+    ASSERT_EQ(ROWS + 1, doc->line_count);
+    const BrdLexSpan *spans = NULL;
+    int count = lex_whole(doc, ROWS - 1, &spans);
+    EXPECT_EQ(0, kind_at(spans, count, 0));   /* neutral state, no comment */
+}
+
+UTEST_F(LexFixture, slice)
+{
+    ASSERT_TRUE(open_cstr(utest_fixture, "abc 12345 xyz\n", BRD_LANG_JSON));
+    const BrdLexSpan *spans = NULL;
+    BrdLexTier tier = BRD_LEX_TIER_NONE;
+    int n = lex_row(utest_fixture->doc, 0, 4, 9, &spans, &tier);
+    EXPECT_EQ(BRD_LEX_TIER_B, tier);
+    ASSERT_EQ(1, n);
+    EXPECT_EQ(4u, spans[0].start);
+    EXPECT_EQ(9u, spans[0].end);
+    EXPECT_EQ(BRD_LEX_K_NUMBER, spans[0].kind);
+}
+
+UTEST_F(LexFixture, empty_line)
+{
+    ASSERT_TRUE(open_cstr(utest_fixture, "\n", BRD_LANG_JSON));
+    const BrdLexSpan *spans = NULL;
+    BrdLexTier tier = BRD_LEX_TIER_NONE;
+    int n = lex_row(utest_fixture->doc, 0, 0, 0, &spans, &tier);
+    EXPECT_EQ(0, n);
+    EXPECT_EQ(BRD_LEX_TIER_B, tier);
+    EXPECT_TRUE(spans != NULL);
+}
+
+UTEST_F(LexFixture, all_languages_smoke)
+{
+    struct Sample { BrdLang lang; const char *text; };
+    static const struct Sample samples[] = {
+        { BRD_LANG_JSON, "{\"a\": 1}\n" },
+        { BRD_LANG_JS,   "let a = 1;\n" },
+        { BRD_LANG_TS,   "let a: number = 1;\n" },
+        { BRD_LANG_CSS,  ".a { color: red; }\n" },
+        { BRD_LANG_MD,   "# Title\n" },
+        { BRD_LANG_CS,   "class A { int x; }\n" },
+        { BRD_LANG_PS,   "function Get-X { }\n" },
+        { BRD_LANG_HTML, "<p class=\"a\">x</p>\n" },
+        { BRD_LANG_XML,  "<a b=\"c\"/>\n" },
+        { BRD_LANG_INI,  "key=value\n" },
+        { BRD_LANG_BAT,  "if exist x echo ok\n" },
+        { BRD_LANG_CSV,  "a,\"b\",1\n" },
+        { BRD_LANG_PHP,  "$x = 1;\n" },
+    };
+    for (size_t i = 0; i < sizeof(samples) / sizeof(samples[0]); i++)
+        EXPECT_TRUE(lex_sample(utest_fixture->pool, samples[i].text,
+                               samples[i].lang) > 0);
+}
+
+UTEST_F(LexFixture, attach_none)
+{
+    ASSERT_TRUE(open_cstr(utest_fixture, "1\n", BRD_LANG_JSON));
+    BrdDoc *doc = utest_fixture->doc;
+    const BrdLexSpan *spans = NULL;
+    BrdLexTier tier = BRD_LEX_TIER_B;
+    EXPECT_EQ(1, lex_row(doc, 0, 0, 1, &spans, &tier));
+    EXPECT_EQ(BRD_LEX_TIER_B, tier);
+
+    ASSERT_TRUE(brd_lex_attach(doc, BRD_LANG_NONE));
+    EXPECT_TRUE(doc->lex == NULL);
+    EXPECT_EQ(BRD_LANG_NONE, brd_lex_lang(doc));
+    EXPECT_EQ(0, lex_row(doc, 0, 0, 1, &spans, &tier));
+    EXPECT_EQ(BRD_LEX_TIER_NONE, tier);
+    EXPECT_TRUE(spans == NULL);
+}
+
+UTEST_F(LexFixture, bounds)
+{
+    ASSERT_TRUE(open_cstr(utest_fixture, "1\n", BRD_LANG_JSON));
+    BrdDoc *doc = utest_fixture->doc;
+    const BrdLexSpan *spans = (const BrdLexSpan *)1;
+    BrdLexTier tier = BRD_LEX_TIER_B;
+    EXPECT_EQ(0, lex_row(doc, -1, 0, 0, &spans, &tier));
+    EXPECT_EQ(BRD_LEX_TIER_NONE, tier);
+    EXPECT_TRUE(spans == NULL);
+    EXPECT_EQ(0, lex_row(doc, doc->line_count, 0, 0, &spans, &tier));
+
+    uint32_t len = brd_doc_line_len(doc, 0);
+    int n = lex_row(doc, 0, len + 5, len + 9, &spans, &tier);
+    EXPECT_EQ(0, n);
+    EXPECT_EQ(BRD_LEX_TIER_B, tier);
+}
+
+UTEST_MAIN();

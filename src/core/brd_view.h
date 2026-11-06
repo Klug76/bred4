@@ -38,6 +38,12 @@ typedef struct {
      * derives the cell from caret_col through the cluster map. */
     int32_t caret_cell;
 
+    /* Bracket pair under the caret (T7); stale fields are ignored while
+     * brk_kind is 0. Computed on caret moves, not in the frame. */
+    uint8_t brk_kind;        /* BrdBracketKind                         */
+    int32_t brk_row0, brk_col0;
+    int32_t brk_row1, brk_col1;
+
     bool    show_invisibles;
     bool    caret_visible;   /* blink phase; renderer draws when set */
     bool    overwrite;

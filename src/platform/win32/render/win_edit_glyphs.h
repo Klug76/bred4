@@ -4,13 +4,16 @@
 #include "core/brd_cluster.h"
 
 /* Display-side cluster: core owns cells/kind/byte offsets; this struct
- * carries the UTF-16 text and the presentation-only dim flag. */
+ * carries the UTF-16 text plus the presentation-only dim and syntax
+ * style fields. */
 typedef struct {
     uint32_t byte_off;
     uint32_t u16_off;
     uint16_t u16_len;
     uint8_t  kind;
     uint8_t  dim;
+    uint8_t  style;      /* 0 plain, 2..N syntax class (kind + 1) */
+    uint8_t  pad;
     uint16_t comp_cells[BRD_CLUSTER_MAX_COMP];
     uint8_t  comp_u16[BRD_CLUSTER_MAX_COMP];
     uint8_t  comp_count;

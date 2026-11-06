@@ -22,6 +22,8 @@
 #include "core/brd_grid.h"
 #include "core/brd_wrap.h"
 #include "core/brd_sesc.h"
+#include "core/brd_lex.h"
+#include "core/brd_bracket.h"
 #include "test_vmem.h"
 #include "test_assets.h"
 #include "test_timing.h"
@@ -374,6 +376,34 @@ UTEST(Edit, InvisiblesSetterGetter)
     exec(BRED4CMD_TOGGLE_INVISIBLES, false);
     ASSERT_TRUE(win_edit_get_invisibles(g_edit));
 }
+
+UTEST(Edit, BracketHighlightFollowsCaret)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("(a) x\n");
+    ASSERT_TRUE(brd_lex_attach(g_doc, BRD_LANG_JS));
+
+    win_edit_set_highlight_brackets(g_edit, true);
+    ASSERT_TRUE(win_edit_get_highlight_brackets(g_edit));
+    BrdView v = cur_view();
+    ASSERT_EQ(BRD_BRACKET_MATCH, (int)v.brk_kind);
+    ASSERT_EQ(0, v.brk_row0);
+    ASSERT_EQ(0, v.brk_col0);
+    ASSERT_EQ(0, v.brk_row1);
+    ASSERT_EQ(2, v.brk_col1);
+
+    for (int i = 0; i < 4; i++) exec(BRED4CMD_CHAR_RIGHT, false);
+    v = cur_view();
+    ASSERT_EQ(4, v.caret_col);
+    ASSERT_EQ(BRD_BRACKET_NONE, (int)v.brk_kind);
+
+    exec(BRED4CMD_DOC_START, false);
+    ASSERT_EQ(BRD_BRACKET_MATCH, (int)cur_view().brk_kind);
+    win_edit_set_highlight_brackets(g_edit, false);
+    ASSERT_FALSE(win_edit_get_highlight_brackets(g_edit));
+    ASSERT_EQ(BRD_BRACKET_NONE, (int)cur_view().brk_kind);
+}
+
 
 UTEST(Edit, CharAtCaretReturnsWholeCluster)
 {

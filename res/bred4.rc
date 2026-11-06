@@ -72,6 +72,8 @@ BEGIN
     CONTROL         "Move the find widget off the current match",
                     IDC_SETTINGS_FIND_AVOID,"Button",
                     BS_AUTOCHECKBOX | WS_GROUP | WS_TABSTOP,4,112,232,12
+    CONTROL         "Highlight matching brackets",IDC_SETTINGS_BRACKETS,
+                    "Button",BS_AUTOCHECKBOX | WS_TABSTOP,4,128,232,12
 END
 
 IDD_SETTINGS_DEFAULTS DIALOGEX 0, 0, 240, 204

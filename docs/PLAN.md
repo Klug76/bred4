@@ -353,14 +353,19 @@ Current type (`.txt (default)` или ext файла) с выключенным 
 
 ## M7.5 — Парные скобки (T7)
 
-Core `brd_bracket` (кластеро-осознанный поиск): скобка под кареткой (байт в `col`, затем
-`col-1`), пара из `language-configuration`, вложенность, лимит 256 КБ / 4096 строк
-(превышение = «пары нет»); кэш в `EditState` по `(content_version,row,col)`, результат —
-поля `BrdView.brk_*`; рендер — две заливки `BRD_FILL_BRACKET` (wrap-aware); настройка
-`highlight_brackets`. T7.1 (учёт строк/комментариев по lex-спанам) — после M7.6.
+**СДЕЛАНО (2026-11-06).** Core `brd_bracket`: скобка под кареткой (байт в `col`, затем
+`col-1`), вложенность по однотипным скобкам, лимит 256 КБ / 4096 строк (превышение =
+«пары нет»). Наборы пар зашиты в `brd_bracket.c` (JSON `{}[]`, CSV/Plain — нет, прочие
+`()[]{}`) — вендоринг `language-configuration` в H4 заменит таблицу. Кэш в `EditState`
+по `(doc_id,content_version,row,col)`, пересчёт в `set_caret`/`set_doc`/`DOC_APPLY`;
+результат — `BrdView.brk_*`. Рендер — две заливки `BRD_FILL_BRACKET` (wrap-aware через
+`brd_wrap_row_of_cell`), кисть `COL_BRACKET`, ниже селекции. Настройка
+`highlight_brackets` (default on) в `[settings]` + чекбокс Application.
+T7.1 (учёт строк/комментариев по lex-спанам) — после M7.6.
 
 **Приёмка:** пара подсвечивается мгновенно; лимит не фризит мега-строку; wrap/split;
-toggle; core/win32-тесты.
+toggle; core/win32-тесты (`test_brd_bracket`, `render.bracket_fills`,
+`Edit.BracketHighlightFollowsCaret`).
 
 ## M7.6 — Синтаксическая подсветка (T10)
 
@@ -375,11 +380,20 @@ gap-first, sync-кусок ~50 мс. Первая волна: JS/TS, JSON, HTML/
 CSV, C#, PowerShell, PHP (вложенные HTML↔JS/CSS, PHP↔HTML, Markdown fences). UI: per-type
 3-state + синтаксис, кнопка-иконка Syntax ▼ и View → Syntax; MRU/recovery `lang`.
 
-**Приёмка:** видимые строки ≤2 мс Debug; инкремент ≡ полный релекс (property-тест);
-ввод p95 не хуже текущего; +2 Б/строку; Release ≥50 МБ/с (JSON/XML; INI ≥25), Debug
-≥10; approx 8 КБ ≤1 мс; покрытие vs `vscode-textmate` ≥99% на JSON-подобных, ≥95% на
-XML/INI после полной модели контекстов; off-switch; ручная приёмка. Бенчи/эталон —
-`lex_probe1` (r1/r4/r5/r3).
+**Два яруса (решение 06.11).** Ярус B — отдельный упрощённый построчный C-лексер по
+per-language таблицам (комментарии, строки, числа, ключевые слова; без
+lookaround/backrefs/`while`/captures), `BrdLine.pad` не пишет, состояние — байт на
+строку. Он даёт цвета видимого кадра, approx длинных строк и качество 80–99% уже в
+первой поставке; **50 МБ/с — гейт яруса B**, таблицы per-language. Ярус A —
+TextMate/Pike-VM (точность, watermark, фон-скан) — следующим этапом; переход B→A
+меняет только цвета. Порядок: B-only вертикальный срез (core `brd_lang`/`brd_lex` +
+style-plumbing рендера + расширение → язык), затем A.
+
+**Приёмка:** видимые строки ≤2 мс Debug; инкремент ≡ полный релекс (property-тест, A);
+ввод p95 не хуже текущего; +2 Б/строку (A); **B**: Release ≥50 МБ/с, Debug ≥10, approx
+8 КБ ≤1 мс, качество ≥80% и кадр ≤2 мс на всей волне; **A**: покрытие vs
+`vscode-textmate` ≥99% на JSON-подобных, ≥95% на XML/INI; off-switch; ручная приёмка.
+Бенчи/эталон — `lex_probe1` (r1/r4/r5/r3/b_runtime).
 
 ## M8 — D3D-бэкенд (опциональный)
 

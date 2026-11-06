@@ -138,6 +138,13 @@ typedef struct {
     BrdFindMatch find_hit;
     uint32_t     find_hit_version;      /* content_version of the hit       */
     int32_t      find_total, find_rank; /* cached counter                   */
+    /* Bracket pair (T7): cached for one caret position. */
+    bool         highlight_brackets;
+    uint32_t     brk_doc_id;
+    uint32_t     brk_version;
+    int32_t      brk_row, brk_col;
+    uint8_t      brk_kind;
+    int32_t      brk_row0, brk_col0, brk_row1, brk_col1;
     EditProf     prof;
 } EditState;
 
@@ -206,6 +213,7 @@ void goal_of_caret(EditState *st);
 void goal_sync_layout(EditState *st);
 uint32_t caret_line_len(EditState *st);
 void set_caret(EditState *st, int row, int col, bool update_goal);
+void bracket_refresh(EditState *st);
 void ensure_caret_visible(EditState *st);
 void ensure_match_visible(EditState *st);
 void restart_blink(EditState *st);
