@@ -1,31 +1,31 @@
 # Сторонние компоненты и лицензии
 
-Статус: заготовка (2026-11-06). Заполняется по мере вендоринга грамматик; каждая
-запись помечается `verified` после сверки LICENSE/уведомления upstream.
+Статус: грамматики вендорены 2026-11-07 (A1); проверка upstream-уведомлений
+продолжается по мере подключения языков.
 
 ## Грамматики подсветки (`tools/grammars/<lang>/`)
 
 Источник: **microsoft/vscode** (`extensions/*/syntaxes/*.tmLanguage.json`), commit
-`90ca413d` (см. `lex_probe1/r1_census/grammars/manifest.json`). Репозиторий VS Code —
-MIT (`LICENSE.txt`, скопирован в пробник). Отдельные грамматики — порты TextMate-бандлов
-и могут иметь собственных авторов; поле `information_for_contributors` в JSON указывает
-источник для каждой.
+`90ca413d` (см. `tools/grammars/manifest.json`). Репозиторий VS Code —
+MIT (`LICENSE.vscode.txt` скопирован в `tools/grammars/`). Отдельные грамматики —
+порты TextMate-бандлов и могут иметь собственных авторов; поле
+`information_for_contributors` в JSON указывает источник для каждой.
 
 | Язык | Файл | Лицензия | Статус |
 |---|---|---|---|
-| JSON/JSONC/JSONL | `extensions/json/syntaxes/*` | VS Code MIT | verify upstream |
-| JavaScript | `extensions/javascript/syntaxes/JavaScript.tmLanguage.json` | VS Code MIT | verify upstream |
-| TypeScript | `extensions/typescript-basics/syntaxes/TypeScript.tmLanguage.json` | VS Code MIT | verify upstream |
-| HTML | `extensions/html/syntaxes/html.tmLanguage.json` | VS Code MIT | verify upstream |
-| CSS | `extensions/css/syntaxes/css.tmLanguage.json` | VS Code MIT | verify upstream |
-| XML | `extensions/xml/syntaxes/xml.tmLanguage.json` | VS Code MIT | verify upstream |
-| INI | `extensions/ini/syntaxes/ini.tmLanguage.json` | VS Code MIT (textmate/ini.tmbundle) | verify upstream |
-| Batch | `extensions/bat/syntaxes/batchfile.tmLanguage.json` | VS Code MIT | verify upstream |
-| Markdown | `extensions/markdown-basics/syntaxes/markdown.tmLanguage.json` | VS Code MIT | verify upstream |
-| C# | `extensions/csharp/syntaxes/csharp.tmLanguage.json` | VS Code MIT (Microsoft) | verify upstream |
-| PowerShell | `extensions/powershell/syntaxes/powershell.tmLanguage.json` | VS Code MIT (PowerShell/EditorSyntax) | verify upstream |
-| PHP | `extensions/php/syntaxes/php.tmLanguage.json` (+ `html.tmLanguage.json`) | VS Code MIT (textmate/php.tmbundle) | verify upstream |
-| CSV | `mechatroner/vscode_rainbow_csv` (`syntaxes/csv.tmLanguage.json`) | MIT (LICENSE присутствует) | verify |
+| JSON/JSONC/JSONL | `json/*.tmLanguage.json` | VS Code MIT | vendored 07.11 |
+| JavaScript | `javascript/JavaScript.tmLanguage.json` | VS Code MIT | vendored 07.11 |
+| TypeScript | `typescript-basics/TypeScript.tmLanguage.json` | VS Code MIT | vendored 07.11 |
+| HTML | `html/html.tmLanguage.json` | VS Code MIT | vendored 07.11 |
+| CSS | `css/css.tmLanguage.json` | VS Code MIT | vendored 07.11 |
+| XML | `xml/xml.tmLanguage.json` (+ `xsl`) | VS Code MIT | vendored 07.11 |
+| INI | `ini/ini.tmLanguage.json` | VS Code MIT (textmate/ini.tmbundle) | vendored 07.11 |
+| Batch | `bat/batchfile.tmLanguage.json` | VS Code MIT | vendored 07.11 |
+| Markdown | `markdown-basics/markdown.tmLanguage.json` | VS Code MIT | vendored 07.11 |
+| C# | `csharp/csharp.tmLanguage.json` | VS Code MIT (Microsoft) | vendored 07.11 |
+| PowerShell | `powershell/powershell.tmLanguage.json` | VS Code MIT (PowerShell/EditorSyntax) | vendored 07.11 |
+| PHP | `php/php.tmLanguage.json` (+ `html.tmLanguage.json`) | VS Code MIT (textmate/php.tmbundle) | vendored 07.11 |
+| CSV | `csv/csv.tmLanguage.json` | MIT (mechatroner/vscode_rainbow_csv) | vendored 07.11 |
 
 ## Не поставляется (только пробники/референсы)
 

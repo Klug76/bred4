@@ -1,6 +1,6 @@
 # Ярус A (TextMate/Pike-VM): план реализации
 
-Дата: 2026-11-07. Статус: **A0 сделан 2026-11-07; A1 — следующий**. Основание —
+Дата: 2026-11-07. Статус: **A0–A1 сделаны 2026-11-07; A2 — следующий**. Основание —
 `docs/notes/plan_t7_t10.md` §5–§7, `docs/ARCHITECTURE.md` §12,
 `docs/PLAN.md` M7.6, `docs/notes/handoff_t7_t10.md`. Прототип движка —
 `lex_probe1/r6_runtime` (`rt.c` 2149 строк, `gen_programs.py` 2224 строки,

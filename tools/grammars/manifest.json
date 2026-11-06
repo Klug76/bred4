@@ -1,0 +1,261 @@
+{
+  "repo": "microsoft/vscode",
+  "requested_branch": "main",
+  "commit": "90ca413deb758b0b07058d6401c2608423635eb3",
+  "extensions": {
+    "json": {
+      "api_error": null,
+      "files": [
+        {
+          "name": "JSON.tmLanguage.json",
+          "path": "json/JSON.tmLanguage.json",
+          "url": "https://raw.githubusercontent.com/microsoft/vscode/90ca413deb758b0b07058d6401c2608423635eb3/extensions/json/syntaxes/JSON.tmLanguage.json",
+          "bytes": 5084,
+          "sha256": "d7238f1cc9033993b9816b0945cab4bb8ea108de0399663c551f28f913e94c70",
+          "status": "ok",
+          "git_blob_sha": "b53febdc8ad188b23b2ff42d9f5ff4eca6997531"
+        },
+        {
+          "name": "JSONC.tmLanguage.json",
+          "path": "json/JSONC.tmLanguage.json",
+          "url": "https://raw.githubusercontent.com/microsoft/vscode/90ca413deb758b0b07058d6401c2608423635eb3/extensions/json/syntaxes/JSONC.tmLanguage.json",
+          "bytes": 5350,
+          "sha256": "9f927bb3aa53e66efc3cace9d2fa1185822b2adfa3f4a9299e7c078f136e1ee2",
+          "status": "ok",
+          "git_blob_sha": "ae5430630f65176c4d97999859d3c85a4f8d1b5b"
+        },
+        {
+          "name": "JSONL.tmLanguage.json",
+          "path": "json/JSONL.tmLanguage.json",
+          "url": "https://raw.githubusercontent.com/microsoft/vscode/90ca413deb758b0b07058d6401c2608423635eb3/extensions/json/syntaxes/JSONL.tmLanguage.json",
+          "bytes": 5252,
+          "sha256": "43993c393f6141af3cbc8c1e8b2fdcf2f7f88fc7e63415ac5f36ab6bb05ba103",
+          "status": "ok",
+          "git_blob_sha": "26de8d856f8b6e85f7b5c16ef3d15cc0f3ee2746"
+        },
+        {
+          "name": "snippets.tmLanguage.json",
+          "path": "json/snippets.tmLanguage.json",
+          "url": "https://raw.githubusercontent.com/microsoft/vscode/90ca413deb758b0b07058d6401c2608423635eb3/extensions/json/syntaxes/snippets.tmLanguage.json",
+          "bytes": 320733,
+          "sha256": "0fc1af278857af70f8f97ac959a8245b0834c2b0ad898d2c0324103f7f519685",
+          "status": "ok",
+          "git_blob_sha": "289bc18f8c6eb435556a181f50456841ef50e627"
+        }
+      ]
+    },
+    "javascript": {
+      "api_error": null,
+      "files": [
+        {
+          "name": "JavaScript.tmLanguage.json",
+          "path": "javascript/JavaScript.tmLanguage.json",
+          "url": "https://raw.githubusercontent.com/microsoft/vscode/90ca413deb758b0b07058d6401c2608423635eb3/extensions/javascript/syntaxes/JavaScript.tmLanguage.json",
+          "bytes": 227247,
+          "sha256": "db6f17f15bc4f5e860a3b8fa6055a69720a53df845c8d5121cdc4f128c16291f",
+          "status": "ok",
+          "git_blob_sha": "fea5d1904a72d6b2571c2ab0d98e1b5d23d0bdcc"
+        },
+        {
+          "name": "Regular Expressions (JavaScript).tmLanguage",
+          "path": "javascript/Regular Expressions (JavaScript).tmLanguage",
+          "url": "https://raw.githubusercontent.com/microsoft/vscode/90ca413deb758b0b07058d6401c2608423635eb3/extensions/javascript/syntaxes/Regular%20Expressions%20(JavaScript).tmLanguage",
+          "bytes": 5864,
+          "sha256": "00108c41e49aa8312f0e94e1da961580d79c92b64eab0d608f9071d1081718ef",
+          "status": "ok",
+          "git_blob_sha": "1dda780649dae5f28ec917920f16dcd58d5dcea0"
+        }
+      ]
+    },
+    "typescript-basics": {
+      "api_error": null,
+      "files": [
+        {
+          "name": "TypeScript.tmLanguage.json",
+          "path": "typescript-basics/TypeScript.tmLanguage.json",
+          "url": "https://raw.githubusercontent.com/microsoft/vscode/90ca413deb758b0b07058d6401c2608423635eb3/extensions/typescript-basics/syntaxes/TypeScript.tmLanguage.json",
+          "bytes": 231555,
+          "sha256": "4e92e0d7de560217d6c8d3236d85e6e17a5d77825b15729a230c761743122661",
+          "status": "ok",
+          "git_blob_sha": "80afe037dc6f0773c75a61553ddb4b1a7eb72cb5"
+        },
+        {
+          "name": "jsdoc.js.injection.tmLanguage.json",
+          "path": "typescript-basics/jsdoc.js.injection.tmLanguage.json",
+          "url": "https://raw.githubusercontent.com/microsoft/vscode/90ca413deb758b0b07058d6401c2608423635eb3/extensions/typescript-basics/syntaxes/jsdoc.js.injection.tmLanguage.json",
+          "bytes": 375,
+          "sha256": "c11fde5c9bb2d9b6bd6faaad51f398b127438a93b3047641a270552a760e76b6",
+          "status": "ok",
+          "git_blob_sha": "cdc3b47f8286cef0a9ac6e243d81c28f3fcdff85"
+        },
+        {
+          "name": "jsdoc.ts.injection.tmLanguage.json",
+          "path": "typescript-basics/jsdoc.ts.injection.tmLanguage.json",
+          "url": "https://raw.githubusercontent.com/microsoft/vscode/90ca413deb758b0b07058d6401c2608423635eb3/extensions/typescript-basics/syntaxes/jsdoc.ts.injection.tmLanguage.json",
+          "bytes": 371,
+          "sha256": "526076af53f330358ae3f5293a7779ac0dbd19d5ef27b71effd94faeef4f1249",
+          "status": "ok",
+          "git_blob_sha": "4426e406fde384bebfa2233c26b24af8f426c450"
+        }
+      ]
+    },
+    "html": {
+      "api_error": null,
+      "files": [
+        {
+          "name": "html.tmLanguage.json",
+          "path": "html/html.tmLanguage.json",
+          "url": "https://raw.githubusercontent.com/microsoft/vscode/90ca413deb758b0b07058d6401c2608423635eb3/extensions/html/syntaxes/html.tmLanguage.json",
+          "bytes": 84416,
+          "sha256": "80dedf4fb27e88889ac8fb72763954a6d2660502c686f4415208d8c8d00352cd",
+          "status": "ok",
+          "git_blob_sha": "982690de52df72da8a23739624f7e72d201fb0cb"
+        }
+      ]
+    },
+    "css": {
+      "api_error": null,
+      "files": [
+        {
+          "name": "css.tmLanguage.json",
+          "path": "css/css.tmLanguage.json",
+          "url": "https://raw.githubusercontent.com/microsoft/vscode/90ca413deb758b0b07058d6401c2608423635eb3/extensions/css/syntaxes/css.tmLanguage.json",
+          "bytes": 81148,
+          "sha256": "55a3e184f702da6a5a64dc4d7ce82ab298a1bae8d35e2924483941eb223d54b1",
+          "status": "ok",
+          "git_blob_sha": "ed79c08b7df0994869aedcb43a03b75a8f177ba6"
+        }
+      ]
+    },
+    "xml": {
+      "api_error": null,
+      "files": [
+        {
+          "name": "xml.tmLanguage.json",
+          "path": "xml/xml.tmLanguage.json",
+          "url": "https://raw.githubusercontent.com/microsoft/vscode/90ca413deb758b0b07058d6401c2608423635eb3/extensions/xml/syntaxes/xml.tmLanguage.json",
+          "bytes": 7699,
+          "sha256": "bb51c7b202f20254772c88f86889e0dbcdc734e045b950fe25c0a23b591203d7",
+          "status": "ok",
+          "git_blob_sha": "e66112141b07e0ec94b83ef2a01da36d33264bbe"
+        },
+        {
+          "name": "xsl.tmLanguage.json",
+          "path": "xml/xsl.tmLanguage.json",
+          "url": "https://raw.githubusercontent.com/microsoft/vscode/90ca413deb758b0b07058d6401c2608423635eb3/extensions/xml/syntaxes/xsl.tmLanguage.json",
+          "bytes": 2102,
+          "sha256": "3b766c5273bd8ef7acb85c2cfd227692c0f75b35d262584d7559c9a543219b12",
+          "status": "ok",
+          "git_blob_sha": "c89f50050fea1407db336714dd7c101d760c28c1"
+        }
+      ]
+    },
+    "ini": {
+      "api_error": null,
+      "files": [
+        {
+          "name": "ini.tmLanguage.json",
+          "path": "ini/ini.tmLanguage.json",
+          "url": "https://raw.githubusercontent.com/microsoft/vscode/90ca413deb758b0b07058d6401c2608423635eb3/extensions/ini/syntaxes/ini.tmLanguage.json",
+          "bytes": 2376,
+          "sha256": "a46613bd993739695cb62be04d23c5d779754bce9fda8a6ead61ecd4616f95fd",
+          "status": "ok",
+          "git_blob_sha": "bd1496149f7b7e7d1e0a24e8d4ad3cb878f8d8bc"
+        }
+      ]
+    },
+    "bat": {
+      "api_error": null,
+      "files": [
+        {
+          "name": "batchfile.tmLanguage.json",
+          "path": "bat/batchfile.tmLanguage.json",
+          "url": "https://raw.githubusercontent.com/microsoft/vscode/90ca413deb758b0b07058d6401c2608423635eb3/extensions/bat/syntaxes/batchfile.tmLanguage.json",
+          "bytes": 18501,
+          "sha256": "33660a9b5e6a9188d64dcfdf122fd6422dfb40ec3141f628aee9adce17e65961",
+          "status": "ok",
+          "git_blob_sha": "85e03dbc85b0585bf36a4a83fae7e55f7dae1a7c"
+        }
+      ]
+    },
+    "markdown-basics": {
+      "api_error": null,
+      "files": [
+        {
+          "name": "markdown.tmLanguage.json",
+          "path": "markdown-basics/markdown.tmLanguage.json",
+          "url": "https://raw.githubusercontent.com/microsoft/vscode/90ca413deb758b0b07058d6401c2608423635eb3/extensions/markdown-basics/syntaxes/markdown.tmLanguage.json",
+          "bytes": 79877,
+          "sha256": "ff4c245072aa0628b298481de17a1c8026b1587410bbb8ab74f3c29cc0f19b9e",
+          "status": "ok",
+          "git_blob_sha": "ac6f7b5ee6a318ba2bc9d498ef9c3de4aad8f86a"
+        }
+      ]
+    },
+    "csharp": {
+      "api_error": null,
+      "files": [
+        {
+          "name": "csharp.tmLanguage.json",
+          "path": "csharp/csharp.tmLanguage.json",
+          "url": "https://raw.githubusercontent.com/microsoft/vscode/90ca413deb758b0b07058d6401c2608423635eb3/extensions/csharp/syntaxes/csharp.tmLanguage.json",
+          "bytes": 139031,
+          "sha256": "152d4586a2ddf5184216928a99d1e17620aebcce13f5fd96735f43218fbd1c1c",
+          "status": "ok",
+          "git_blob_sha": "3a0ff04c375e85432191ea77800225d05b8cffd4"
+        }
+      ]
+    },
+    "powershell": {
+      "api_error": null,
+      "files": [
+        {
+          "name": "powershell.tmLanguage.json",
+          "path": "powershell/powershell.tmLanguage.json",
+          "url": "https://raw.githubusercontent.com/microsoft/vscode/90ca413deb758b0b07058d6401c2608423635eb3/extensions/powershell/syntaxes/powershell.tmLanguage.json",
+          "bytes": 28123,
+          "sha256": "86a0d7bdc6b8c66528a34d27d977f8c6d4a9ff7f48a351430cee8356c9601244",
+          "status": "ok",
+          "git_blob_sha": "03e87f59f919e6bb21dc06578ba9ca3fca77333b"
+        }
+      ]
+    },
+    "php": {
+      "api_error": null,
+      "files": [
+        {
+          "name": "html.tmLanguage.json",
+          "path": "php/html.tmLanguage.json",
+          "url": "https://raw.githubusercontent.com/microsoft/vscode/90ca413deb758b0b07058d6401c2608423635eb3/extensions/php/syntaxes/html.tmLanguage.json",
+          "bytes": 2291,
+          "sha256": "4eec00e50017cd82b3e2473ed9f774a9be6b1bb2de11371a0bf2785c3ae8b4f1",
+          "status": "ok",
+          "git_blob_sha": "86defb99262d0a439901ef2ac91bc71ce3826705"
+        },
+        {
+          "name": "php.tmLanguage.json",
+          "path": "php/php.tmLanguage.json",
+          "url": "https://raw.githubusercontent.com/microsoft/vscode/90ca413deb758b0b07058d6401c2608423635eb3/extensions/php/syntaxes/php.tmLanguage.json",
+          "bytes": 143089,
+          "sha256": "dea92689034f878009c556d59abef08a16e0995ad423ac8ffe93fad78d065c1c",
+          "status": "ok",
+          "git_blob_sha": "2101987285de6b76755c3f44e3f4f7e3049afaf1"
+        }
+      ]
+    },
+    "csv-probe": {
+      "api_error": null,
+      "files": [
+        {
+          "name": "csv.tmLanguage.json",
+          "path": "csv/csv.tmLanguage.json",
+          "url": "https://raw.githubusercontent.com/mechatroner/vscode_rainbow_csv/master/syntaxes/csv.tmLanguage.json",
+          "bytes": 1391,
+          "sha256": "3bb9db9294fdb00e1161c39966e85d0bbad782dd1a16f0dd722ccb0ce1982694",
+          "status": "ok"
+        }
+      ]
+    }
+  },
+  "commit_date": "2026-11-06T11:06:03Z"
+}
