@@ -88,6 +88,11 @@ set(BRED4_CORE_SOURCES
   src/core/brd_lex_tables_bat.c
   src/core/brd_lex_tables_csv.c
   src/core/brd_lex_tables_php.c
+  src/core/brd_lex_a_tables.c
+  src/core/brd_lex_a_tables_json.c
+  src/core/brd_lex_a_tables_ini.c
+  src/core/brd_lex_a_tables_bat.c
+  src/core/brd_lex_a_tables_csv.c
   src/core/brd_bracket.c
 )
 
@@ -108,6 +113,16 @@ add_library(bred4_core STATIC $<TARGET_OBJECTS:bred4_core_objs>)
 target_include_directories(bred4_core PUBLIC src)
 add_library(bred4_core_test STATIC $<TARGET_OBJECTS:bred4_core_test_objs>)
 target_include_directories(bred4_core_test PUBLIC src)
+
+# Tier-A tables are generated once and checked in; this target refreshes them.
+find_package(Python3 COMPONENTS Interpreter QUIET)
+if(Python3_Interpreter_FOUND)
+  add_custom_target(gen_lex_a
+    COMMAND ${Python3_EXECUTABLE} -I
+            ${CMAKE_CURRENT_SOURCE_DIR}/tools/gen_lex_a.py --all
+    WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+    COMMENT "Regenerating tier-A tables")
+endif()
 
 # Render-side presentation policy: display glyphs, dim flags, UTF-16
 # conversion. Plain C with core headers; no Win32 or DirectWrite.
@@ -267,6 +282,7 @@ bred4_add_test(test_brd_word)
 bred4_add_test(test_brd_search)
 bred4_add_test(test_brd_mru)
 bred4_add_test(test_brd_lex)
+bred4_add_test(test_brd_lex_a_tables)
 bred4_add_test(test_brd_bracket)
 
 # Document session: ownership of the file/document pair, the dirty rule,
