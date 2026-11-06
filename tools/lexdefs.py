@@ -1,0 +1,262 @@
+#!/usr/bin/env python3
+"""Language definitions for the tier-B highlighter (brd_lex).
+
+The definitions are intentionally simpler than TextMate: comments, strings,
+numbers and literal keywords only.  tools/gen_lex_tables.py turns them into
+the generated C tables under src/core.
+"""
+
+K_COMMENT = 1
+K_STRING = 2
+K_KEYWORD = 3
+K_NUMBER = 4
+K_CONST = 5
+K_TYPE = 6
+K_TAG = 12
+K_ATTR = 13
+K_MARKUP = 14
+
+LANG_PLAIN = 0
+LANG_JSON = 1
+LANG_CSS = 2
+LANG_MD = 3
+LANG_CS = 4
+LANG_PS = 5
+LANG_HTML = 6
+LANG_XML = 7
+LANG_INI = 8
+LANG_BAT = 9
+LANG_CSV = 10
+LANG_PHP = 11
+
+F_ICASE = 1
+
+JS_KEYWORDS = {
+    "break": K_KEYWORD, "case": K_KEYWORD, "catch": K_KEYWORD,
+    "class": K_KEYWORD, "const": K_KEYWORD, "continue": K_KEYWORD,
+    "debugger": K_KEYWORD, "default": K_KEYWORD, "delete": K_KEYWORD,
+    "do": K_KEYWORD, "else": K_KEYWORD, "export": K_KEYWORD,
+    "extends": K_KEYWORD, "finally": K_KEYWORD, "for": K_KEYWORD,
+    "function": K_KEYWORD, "if": K_KEYWORD, "import": K_KEYWORD,
+    "in": K_KEYWORD, "instanceof": K_KEYWORD, "let": K_KEYWORD,
+    "new": K_KEYWORD, "return": K_KEYWORD, "super": K_KEYWORD,
+    "switch": K_KEYWORD, "this": K_KEYWORD, "throw": K_KEYWORD,
+    "try": K_KEYWORD, "typeof": K_KEYWORD, "var": K_KEYWORD,
+    "void": K_KEYWORD, "while": K_KEYWORD, "with": K_KEYWORD,
+    "yield": K_KEYWORD, "async": K_KEYWORD, "await": K_KEYWORD,
+    "of": K_KEYWORD, "static": K_KEYWORD, "get": K_KEYWORD,
+    "set": K_KEYWORD,
+    "true": K_CONST, "false": K_CONST, "null": K_CONST,
+    "undefined": K_CONST, "NaN": K_CONST, "Infinity": K_CONST,
+}
+
+TS_EXTRA = {
+    "interface": K_KEYWORD, "type": K_KEYWORD, "enum": K_KEYWORD,
+    "namespace": K_KEYWORD, "module": K_KEYWORD, "declare": K_KEYWORD,
+    "abstract": K_KEYWORD, "implements": K_KEYWORD, "private": K_KEYWORD,
+    "protected": K_KEYWORD, "public": K_KEYWORD, "readonly": K_KEYWORD,
+    "satisfies": K_KEYWORD, "as": K_KEYWORD, "keyof": K_KEYWORD,
+    "infer": K_KEYWORD, "is": K_KEYWORD, "asserts": K_KEYWORD,
+    "override": K_KEYWORD, "unique": K_KEYWORD, "accessor": K_KEYWORD,
+    "using": K_KEYWORD, "out": K_KEYWORD,
+    "void": K_TYPE, "any": K_TYPE, "unknown": K_TYPE, "never": K_TYPE,
+    "string": K_TYPE, "number": K_TYPE, "boolean": K_TYPE,
+    "bigint": K_TYPE, "symbol": K_TYPE, "object": K_TYPE,
+}
+
+CSS_AT_RULES = {
+    "@charset": K_KEYWORD, "@import": K_KEYWORD, "@namespace": K_KEYWORD,
+    "@media": K_KEYWORD, "@supports": K_KEYWORD, "@keyframes": K_KEYWORD,
+    "@font-face": K_KEYWORD, "@page": K_KEYWORD, "@layer": K_KEYWORD,
+    "@container": K_KEYWORD, "@property": K_KEYWORD,
+    "@counter-style": K_KEYWORD, "@document": K_KEYWORD,
+    "@viewport": K_KEYWORD, "@scope": K_KEYWORD,
+    "@starting-style": K_KEYWORD, "@custom-media": K_KEYWORD,
+    "@custom-selector": K_KEYWORD,
+}
+
+CS_KEYWORDS = {
+    "abstract": K_KEYWORD, "as": K_KEYWORD, "base": K_KEYWORD,
+    "break": K_KEYWORD, "case": K_KEYWORD, "catch": K_KEYWORD,
+    "checked": K_KEYWORD, "class": K_KEYWORD, "const": K_KEYWORD,
+    "continue": K_KEYWORD, "default": K_KEYWORD, "delegate": K_KEYWORD,
+    "do": K_KEYWORD, "else": K_KEYWORD, "enum": K_KEYWORD,
+    "event": K_KEYWORD, "explicit": K_KEYWORD, "extern": K_KEYWORD,
+    "finally": K_KEYWORD, "fixed": K_KEYWORD, "for": K_KEYWORD,
+    "foreach": K_KEYWORD, "goto": K_KEYWORD, "if": K_KEYWORD,
+    "implicit": K_KEYWORD, "in": K_KEYWORD, "interface": K_KEYWORD,
+    "internal": K_KEYWORD, "is": K_KEYWORD, "lock": K_KEYWORD,
+    "namespace": K_KEYWORD, "new": K_KEYWORD, "operator": K_KEYWORD,
+    "out": K_KEYWORD, "override": K_KEYWORD, "params": K_KEYWORD,
+    "private": K_KEYWORD, "protected": K_KEYWORD, "public": K_KEYWORD,
+    "readonly": K_KEYWORD, "ref": K_KEYWORD, "return": K_KEYWORD,
+    "sealed": K_KEYWORD, "sizeof": K_KEYWORD, "stackalloc": K_KEYWORD,
+    "static": K_KEYWORD, "struct": K_KEYWORD, "switch": K_KEYWORD,
+    "this": K_KEYWORD, "throw": K_KEYWORD, "try": K_KEYWORD,
+    "typeof": K_KEYWORD, "unchecked": K_KEYWORD, "unsafe": K_KEYWORD,
+    "using": K_KEYWORD, "virtual": K_KEYWORD, "volatile": K_KEYWORD,
+    "while": K_KEYWORD, "async": K_KEYWORD, "await": K_KEYWORD,
+    "yield": K_KEYWORD, "get": K_KEYWORD, "set": K_KEYWORD,
+    "add": K_KEYWORD, "remove": K_KEYWORD, "value": K_KEYWORD,
+    "where": K_KEYWORD, "partial": K_KEYWORD, "record": K_KEYWORD,
+    "init": K_KEYWORD,
+    "true": K_CONST, "false": K_CONST, "null": K_CONST,
+    "bool": K_TYPE, "byte": K_TYPE, "char": K_TYPE, "decimal": K_TYPE,
+    "double": K_TYPE, "float": K_TYPE, "int": K_TYPE, "long": K_TYPE,
+    "object": K_TYPE, "sbyte": K_TYPE, "short": K_TYPE, "string": K_TYPE,
+    "uint": K_TYPE, "ulong": K_TYPE, "ushort": K_TYPE, "void": K_TYPE,
+    "dynamic": K_TYPE, "var": K_TYPE,
+}
+
+PS_KEYWORDS = {
+    "begin": K_KEYWORD, "break": K_KEYWORD, "catch": K_KEYWORD,
+    "class": K_KEYWORD, "continue": K_KEYWORD, "define": K_KEYWORD,
+    "do": K_KEYWORD, "dynamicparam": K_KEYWORD, "else": K_KEYWORD,
+    "elseif": K_KEYWORD, "end": K_KEYWORD, "enum": K_KEYWORD,
+    "exit": K_KEYWORD, "filter": K_KEYWORD, "finally": K_KEYWORD,
+    "for": K_KEYWORD, "foreach": K_KEYWORD, "from": K_KEYWORD,
+    "function": K_KEYWORD, "hidden": K_KEYWORD, "if": K_KEYWORD,
+    "in": K_KEYWORD, "param": K_KEYWORD, "process": K_KEYWORD,
+    "return": K_KEYWORD, "static": K_KEYWORD, "switch": K_KEYWORD,
+    "throw": K_KEYWORD, "trap": K_KEYWORD, "try": K_KEYWORD,
+    "until": K_KEYWORD, "using": K_KEYWORD, "var": K_KEYWORD,
+    "while": K_KEYWORD, "workflow": K_KEYWORD,
+    "true": K_CONST, "false": K_CONST, "null": K_CONST,
+    "int": K_TYPE, "string": K_TYPE, "bool": K_TYPE, "array": K_TYPE,
+    "hashtable": K_TYPE, "void": K_TYPE,
+}
+
+PHP_KEYWORDS = {
+    "abstract": K_KEYWORD, "and": K_KEYWORD, "array": K_TYPE,
+    "as": K_KEYWORD, "break": K_KEYWORD, "callable": K_TYPE,
+    "case": K_KEYWORD, "catch": K_KEYWORD, "class": K_KEYWORD,
+    "clone": K_KEYWORD, "const": K_KEYWORD, "continue": K_KEYWORD,
+    "declare": K_KEYWORD, "default": K_KEYWORD, "die": K_KEYWORD,
+    "do": K_KEYWORD, "echo": K_KEYWORD, "else": K_KEYWORD,
+    "elseif": K_KEYWORD, "empty": K_KEYWORD, "enddeclare": K_KEYWORD,
+    "endfor": K_KEYWORD, "endforeach": K_KEYWORD, "endif": K_KEYWORD,
+    "endswitch": K_KEYWORD, "endwhile": K_KEYWORD, "eval": K_KEYWORD,
+    "exit": K_KEYWORD, "extends": K_KEYWORD, "final": K_KEYWORD,
+    "finally": K_KEYWORD, "fn": K_KEYWORD, "for": K_KEYWORD,
+    "foreach": K_KEYWORD, "function": K_KEYWORD, "global": K_KEYWORD,
+    "goto": K_KEYWORD, "if": K_KEYWORD, "implements": K_KEYWORD,
+    "include": K_KEYWORD, "include_once": K_KEYWORD,
+    "instanceof": K_KEYWORD, "insteadof": K_KEYWORD,
+    "interface": K_KEYWORD, "isset": K_KEYWORD, "list": K_KEYWORD,
+    "match": K_KEYWORD, "namespace": K_KEYWORD, "new": K_KEYWORD,
+    "or": K_KEYWORD, "print": K_KEYWORD, "private": K_KEYWORD,
+    "protected": K_KEYWORD, "public": K_KEYWORD, "readonly": K_KEYWORD,
+    "require": K_KEYWORD, "require_once": K_KEYWORD,
+    "return": K_KEYWORD, "static": K_KEYWORD, "switch": K_KEYWORD,
+    "throw": K_KEYWORD, "trait": K_KEYWORD, "try": K_KEYWORD,
+    "unset": K_KEYWORD, "use": K_KEYWORD, "var": K_KEYWORD,
+    "while": K_KEYWORD, "xor": K_KEYWORD, "yield": K_KEYWORD,
+    "true": K_CONST, "false": K_CONST, "null": K_CONST,
+    "int": K_TYPE, "float": K_TYPE, "string": K_TYPE, "bool": K_TYPE,
+    "object": K_TYPE, "iterable": K_TYPE, "mixed": K_TYPE,
+    "void": K_TYPE, "never": K_TYPE,
+}
+
+BAT_KEYWORDS = {
+    "if": K_KEYWORD, "else": K_KEYWORD, "for": K_KEYWORD,
+    "in": K_KEYWORD, "do": K_KEYWORD, "goto": K_KEYWORD,
+    "call": K_KEYWORD, "exit": K_KEYWORD, "set": K_KEYWORD,
+    "setlocal": K_KEYWORD, "endlocal": K_KEYWORD, "shift": K_KEYWORD,
+    "defined": K_KEYWORD, "exist": K_KEYWORD, "errorlevel": K_KEYWORD,
+    "not": K_KEYWORD,
+}
+
+LANGS = [
+    {
+        "name": "JSON", "kind": LANG_JSON, "flags": 0,
+        "line_comments": ["//"], "block": ("/*", "*/"),
+        "quotes": '"', "keywords": {"true": K_CONST, "false": K_CONST,
+                                     "null": K_CONST},
+    },
+    {
+        "name": "JS", "kind": LANG_PLAIN, "flags": 0,
+        "line_comments": ["//"], "block": ("/*", "*/"),
+        "quotes": '"\'`', "keywords": JS_KEYWORDS,
+    },
+    {
+        "name": "TS", "kind": LANG_PLAIN, "flags": 0,
+        "line_comments": ["//"], "block": ("/*", "*/"),
+        "quotes": '"\'`', "keywords": {**JS_KEYWORDS, **TS_EXTRA},
+    },
+    {
+        "name": "CSS", "kind": LANG_CSS, "flags": F_ICASE,
+        "line_comments": [], "block": ("/*", "*/"),
+        "quotes": '"\'', "keywords": CSS_AT_RULES,
+    },
+    {
+        "name": "MD", "kind": LANG_MD, "flags": 0,
+        "line_comments": [], "block": None, "quotes": "",
+        "keywords": {},
+    },
+    {
+        "name": "CS", "kind": LANG_CS, "flags": 0,
+        "line_comments": ["//"], "block": ("/*", "*/"),
+        "quotes": '"\'', "keywords": CS_KEYWORDS,
+    },
+    {
+        "name": "PS", "kind": LANG_PS, "flags": 0,
+        "line_comments": ["#"], "block": ("<#", "#>"),
+        "quotes": '"\'', "keywords": PS_KEYWORDS,
+    },
+    {
+        "name": "HTML", "kind": LANG_HTML, "flags": 0,
+        "line_comments": [], "block": ("<!--", "-->"),
+        "quotes": '"\'', "keywords": {},
+    },
+    {
+        "name": "XML", "kind": LANG_XML, "flags": 0,
+        "line_comments": [], "block": ("<!--", "-->"),
+        "quotes": '"\'', "keywords": {},
+    },
+    {
+        "name": "INI", "kind": LANG_INI, "flags": 0,
+        "line_comments": [";", "#"], "block": None,
+        "quotes": '"\'', "keywords": {},
+    },
+    {
+        "name": "BAT", "kind": LANG_BAT, "flags": 0,
+        "line_comments": ["::"], "block": None,
+        "quotes": '"', "keywords": BAT_KEYWORDS,
+    },
+    {
+        "name": "CSV", "kind": LANG_CSV, "flags": 0,
+        "line_comments": [], "block": None,
+        "quotes": '"', "keywords": {},
+    },
+    {
+        "name": "PHP", "kind": LANG_PHP, "flags": 0,
+        "line_comments": ["//", "#"], "block": ("/*", "*/"),
+        "quotes": '"\'', "keywords": PHP_KEYWORDS,
+    },
+]
+
+
+def cstr(s):
+    return '"' + s.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def fnv(s):
+    h = 2166136261
+    for b in s.encode("utf-8"):
+        h = ((h ^ b) * 16777619) & 0xFFFFFFFF
+    return h
+
+
+def build_table(keywords, icase):
+    size = 8
+    while size < 2 * len(keywords):
+        size *= 2
+    slots = [None] * size
+    mask = size - 1
+    for word, kind in keywords.items():
+        key = word.lower() if icase else word
+        h = fnv(key) & mask
+        while slots[h] is not None:
+            h = (h + 1) & mask
+        slots[h] = (key, kind)
+    return slots, mask

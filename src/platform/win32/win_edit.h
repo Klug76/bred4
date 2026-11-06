@@ -156,6 +156,10 @@ void win_edit_set_crosshair(HWND edit, bool on);
 void win_edit_set_line_numbers(HWND edit, bool on);
 bool win_edit_get_line_numbers(HWND edit);
 
+/* Bracket pair highlight under the caret (T7), per-pane. */
+void win_edit_set_highlight_brackets(HWND edit, bool on);
+bool win_edit_get_highlight_brackets(HWND edit);
+
 /* Hand a sibling pane's full view state (both-axis scroll, caret,
  * selection, drag anchors) over to dst; dst keeps its display settings
  * (invisibles, overwrite, crosshair) and blink phase. */

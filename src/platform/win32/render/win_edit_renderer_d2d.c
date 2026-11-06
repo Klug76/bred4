@@ -7,6 +7,8 @@
 #include "core/brd_eaw.h"
 #include "core/brd_sesc.h"
 #include "core/brd_wrap.h"
+#include "core/brd_lex.h"
+#include "core/brd_bracket.h"
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
@@ -52,8 +54,27 @@ static const BrdColor COL_CARET    = { 0.0f, 0.0f, 0.0f, 1.0f };
 static const BrdColor COL_DIM      = { 0.55f, 0.55f, 0.55f, 1.0f };
 static const BrdColor COL_GUTTER   = { 0.94f, 0.94f, 0.94f, 1.0f };
 static const BrdColor COL_SEL      = { 0.678f, 0.839f, 1.0f, 1.0f };
+static const BrdColor COL_BRACKET  = { 0.80f, 0.88f, 0.98f, 1.0f };
 static const BrdColor COL_XHAIR    = { 0.937f, 0.937f, 0.937f, 0.5f };
 static const BrdColor COL_CARET_BLK = { 0.0f, 0.0f, 0.0f, 0.45f };
+
+/* Tier-B syntax palette, indexed by BrdLexKind - 1 (style - 2). */
+static const BrdColor COL_SYNTAX[BRD_LEX_SYNTAX_COUNT] = {
+    { 0.00f, 0.50f, 0.00f, 1.0f },   /* comment  */
+    { 0.64f, 0.08f, 0.08f, 1.0f },   /* string   */
+    { 0.00f, 0.00f, 0.80f, 1.0f },   /* keyword  */
+    { 0.00f, 0.50f, 0.50f, 1.0f },   /* number   */
+    { 0.35f, 0.10f, 0.60f, 1.0f },   /* const    */
+    { 0.00f, 0.45f, 0.60f, 1.0f },   /* type     */
+    { 0.55f, 0.35f, 0.00f, 1.0f },   /* function */
+    { 0.25f, 0.25f, 0.55f, 1.0f },   /* variable */
+    { 0.38f, 0.38f, 0.38f, 1.0f },   /* punct    */
+    { 0.38f, 0.38f, 0.38f, 1.0f },   /* operator */
+    { 0.50f, 0.25f, 0.50f, 1.0f },   /* preproc  */
+    { 0.45f, 0.10f, 0.10f, 1.0f },   /* tag      */
+    { 0.55f, 0.25f, 0.05f, 1.0f },   /* attr     */
+    { 0.30f, 0.30f, 0.30f, 1.0f },   /* markup   */
+};
 
 typedef struct {
     uint32_t u16_off;    /* segment text inside the row's UTF-16 buffer */
@@ -76,6 +97,7 @@ typedef struct {
     uint32_t margin;        /* slice margin cells the layout was built with */
     uint32_t version;
     uint32_t font_version;
+    uint32_t lex_gen;
     uint32_t line_len;
     uint32_t line_cells;
     bool     covers_end;   /* the slice includes the line's last cluster */
@@ -108,6 +130,7 @@ typedef struct {
     bool     invis;
     uint32_t version;
     uint32_t font_version;
+    uint32_t lex_gen;
 } RowKey;
 
 struct EditRenderer {
@@ -119,6 +142,9 @@ struct EditRenderer {
     BrdBrush        *brush_text, *brush_bg, *brush_caret, *brush_dim;
     BrdBrush        *brush_gutter;
     BrdBrush        *brush_sel, *brush_xhair, *brush_caret_blk;
+    BrdBrush        *brush_bracket;
+    BrdBrush        *brush_syntax[BRD_LEX_SYNTAX_COUNT];
+    uint8_t          syntax_count;
 
     UINT     dpi;
     float    font_pt;
@@ -254,8 +280,28 @@ static uint32_t cmap_index_of_byte(const BrdDeriv *d, uint32_t byte_off)
 
 /* ── device resources ──────────────────────────────────────────────── */
 
+static bool create_syntax_palette(BrdRenderTarget *rt, BrdBrush **dst)
+{
+    for (int i = 0; i < BRD_LEX_SYNTAX_COUNT; i++) {
+        dst[i] = NULL;
+        if (FAILED(brd_d2d_target_create_brush(rt, COL_SYNTAX[i], &dst[i])))
+            return false;
+    }
+    return true;
+}
+
+static void release_syntax_palette(BrdBrush **pal)
+{
+    for (int i = 0; i < BRD_LEX_SYNTAX_COUNT; i++) {
+        brd_d2d_brush_release(pal[i]);
+        pal[i] = NULL;
+    }
+}
+
 static void release_device_resources(EditRenderer *r)
 {
+    release_syntax_palette(r->brush_syntax);
+    r->syntax_count = 0;
     brd_d2d_brush_release(r->brush_text);   r->brush_text  = NULL;
     brd_d2d_brush_release(r->brush_bg);    r->brush_bg    = NULL;
     brd_d2d_brush_release(r->brush_caret); r->brush_caret = NULL;
@@ -264,6 +310,7 @@ static void release_device_resources(EditRenderer *r)
     brd_d2d_brush_release(r->brush_sel);        r->brush_sel        = NULL;
     brd_d2d_brush_release(r->brush_xhair);      r->brush_xhair      = NULL;
     brd_d2d_brush_release(r->brush_caret_blk);  r->brush_caret_blk  = NULL;
+    brd_d2d_brush_release(r->brush_bracket);    r->brush_bracket    = NULL;
     brd_d2d_target_release(r->rt);
     r->rt = NULL;
 }
@@ -286,8 +333,13 @@ static bool create_standard_brushes(EditRenderer *r)
         && SUCCEEDED(brd_d2d_target_create_brush(r->rt, COL_XHAIR,
                                                  &r->brush_xhair))
         && SUCCEEDED(brd_d2d_target_create_brush(r->rt, COL_CARET_BLK,
-                                                 &r->brush_caret_blk));
-    if (!ok)
+                                                 &r->brush_caret_blk))
+        && SUCCEEDED(brd_d2d_target_create_brush(r->rt, COL_BRACKET,
+                                                 &r->brush_bracket))
+        && create_syntax_palette(r->rt, r->brush_syntax);
+    if (ok)
+        r->syntax_count = (uint8_t)BRD_LEX_SYNTAX_COUNT;
+    else
         win_log(WIN_LOG_ERROR, "device resources: brush creation failed");
     return ok;
 }
@@ -423,6 +475,7 @@ static uint32_t row_key_hash(const RowKey *k)
     MIX32(k->invis ? 1u : 0u);
     MIX32(k->version);
     MIX32(k->font_version);
+    MIX32(k->lex_gen);
 #undef MIX32
     return h;
 }
@@ -436,7 +489,8 @@ static bool row_key_eq(const RowCache *c, const RowKey *k)
         && c->margin       == k->margin
         && c->invis        == k->invis
         && c->version      == k->version
-        && c->font_version == k->font_version;
+        && c->font_version == k->font_version
+        && c->lex_gen      == k->lex_gen;
 }
 
 static void row_key_of(const RowCache *c, RowKey *k)
@@ -449,6 +503,7 @@ static void row_key_of(const RowCache *c, RowKey *k)
     k->invis       = c->invis;
     k->version     = c->version;
     k->font_version = c->font_version;
+    k->lex_gen     = c->lex_gen;
 }
 
 static void lru_unlink(EditRenderer *r, uint32_t i)
@@ -597,6 +652,20 @@ static RowCache *cache_take_slot(EditRenderer *r, const RowKey *k,
     return &r->cache[i];
 }
 
+/* Absolute lex spans onto slice clusters; gaps between spans stay plain. */
+static void apply_lex_styles(RowCache *c, const BrdLexSpan *spans, int count)
+{
+    int si = 0;
+    for (uint32_t i = 0; i < c->cl_count; i++) {
+        uint32_t off = c->spans[i].byte_off;
+        while (si < count && spans[si].end <= off) si++;
+        uint8_t style = 0;
+        if (si < count && spans[si].start <= off)
+            style = (uint8_t)(spans[si].kind + 1u);
+        c->slice_cl[i].style = style;
+    }
+}
+
 static RowCache *ensure_row_cache_at(EditRenderer *r, const BrdView *view,
                                      int row, uint32_t first, uint32_t span,
                                      uint32_t margin, bool have_seed,
@@ -613,6 +682,7 @@ static RowCache *ensure_row_cache_at(EditRenderer *r, const BrdView *view,
         .invis        = view->show_invisibles,
         .version      = view->doc->content_version,
         .font_version = r->font_version,
+        .lex_gen      = view->doc->lex_gen,
     };
 
     uint32_t idx = 0;
@@ -648,9 +718,18 @@ static RowCache *ensure_row_cache_at(EditRenderer *r, const BrdView *view,
         : brd_grid_ensure_map(view->doc, row, first, span);
     if (!d) return NULL;
 
-    BrdLineBytes lb = brd_doc_line_bytes(view->doc, row);
     uint32_t off = 0, len = 0;
     brd_grid_slice(d, first, span, margin, &off, &len);
+
+    /* Lex before borrowing the line bytes: brd_lex_line fills the
+     * cross-line state over earlier rows and may reuse the doc scratch. */
+    const BrdLexSpan *lex_spans = NULL;
+    uint32_t line_len = brd_doc_line_len(view->doc, row);
+    int lex_n = line_len <= BRD_LEX_LINE_MAX
+        ? brd_lex_line(view->doc, row, 0, line_len, &lex_spans, NULL)
+        : brd_lex_line(view->doc, row, off, off + len, &lex_spans, NULL);
+
+    BrdLineBytes lb = brd_doc_line_bytes(view->doc, row);
 
     c->doc_id       = key.doc_id;
     c->row          = row;
@@ -660,6 +739,7 @@ static RowCache *ensure_row_cache_at(EditRenderer *r, const BrdView *view,
     c->margin       = margin;
     c->version      = key.version;
     c->font_version = key.font_version;
+    c->lex_gen      = key.lex_gen;
     c->line_len     = lb.len;
     c->line_cells   = brd_grid_line_cells(view->doc, row);
     c->covers_end   = off + len == lb.len;
@@ -712,6 +792,8 @@ static RowCache *ensure_row_cache_at(EditRenderer *r, const BrdView *view,
             c->spans[i].cells    = ents[i].cells;
             c->spans[i].pad      = 0;
         }
+
+        apply_lex_styles(c, lex_spans, lex_n);
 
         if (d->all_simple) {
             c->seg_count = 1;
@@ -807,6 +889,7 @@ static bool fill_draw_cl(EditRenderer *r, RowCache *c, RowSegment *s)
         r->draw_cl[k].left     = c->spans[i].left;
         r->draw_cl[k].cols     = c->spans[i].cells;
         r->draw_cl[k].dim      = c->slice_cl[i].dim != 0;
+        r->draw_cl[k].style    = c->slice_cl[i].style;
         r->draw_cl[k].comp_cells = c->slice_cl[i].comp_count
                                ? c->slice_cl[i].comp_cells : NULL;
         r->draw_cl[k].comp_u16   = c->slice_cl[i].comp_count
@@ -851,6 +934,7 @@ static void draw_row(EditRenderer *r, const BrdView *view, RowCache *c,
         if (!layout) continue;
         brd_dw_draw_grid_text(r->rt, layout, x0, row_baseline,
                               r->brush_text, r->brush_dim,
+                              r->brush_syntax, r->syntax_count,
                               r->draw_cl, seg->cl_count, r->cell_w,
                               c->all_simple);
     }
@@ -936,7 +1020,8 @@ static void draw_eol_markers(EditRenderer *r, const BrdView *view,
     }
     brd_dw_draw_grid_text(r->rt, layout, x,
                           top_y + r->font_ascent[FONT_BASE],
-                          r->brush_dim, NULL, cl, n, r->cell_w, false);
+                          r->brush_dim, NULL, NULL, 0, cl, n,
+                          r->cell_w, false);
     brd_dw_text_layout_release(layout);
 }
 
@@ -973,7 +1058,7 @@ static void draw_gutter_number(EditRenderer *r, const BrdView *view,
     brd_dw_draw_grid_text(r->rt, layout,
                           gw - ((float)len + 1.0f) * r->cell_w,
                           top_y + r->font_ascent[FONT_BASE],
-                          r->brush_dim, NULL, cl, (uint32_t)len,
+                          r->brush_dim, NULL, NULL, 0, cl, (uint32_t)len,
                           r->cell_w, false);
     brd_dw_text_layout_release(layout);
 }
@@ -1029,8 +1114,8 @@ static void draw_eof_square(EditRenderer *r, float x, float top_y)
     cl.comp_cells = NULL;
     cl.comp_u16   = NULL;
     cl.comp_count = 0;
-    brd_dw_draw_grid_text(r->rt, layout, x, top_y, r->brush_dim, NULL, &cl,
-                          1, r->cell_w, false);
+    brd_dw_draw_grid_text(r->rt, layout, x, top_y, r->brush_dim, NULL, NULL,
+                          0, &cl, 1, r->cell_w, false);
     brd_dw_text_layout_release(layout);
 }
 
@@ -1153,6 +1238,36 @@ static void push_fill(BrdFillRect *out, uint32_t cap, uint32_t *n,
     (*n)++;
 }
 
+/* One bracket cell; wrap mode resolves the visual row holding the byte. */
+static void push_bracket_cell(EditRenderer *r, const BrdView *view,
+                              int row, uint32_t col, int64_t first_v,
+                              int64_t last_v, BrdFillRect *out, uint32_t cap,
+                              uint32_t *n)
+{
+    if (row < 0 || row < first_v || row >= last_v) return;
+    RowCache *c;
+    float y;
+    if (view_wrap(view)) {
+        uint32_t cell = view_cell_of_col(view, row, col);
+        uint32_t vrow = brd_wrap_row_of_cell(view->wrap_state, view->doc,
+                                             row, cell,
+                                             BRD_WRAP_AFFINITY_START);
+        if ((int64_t)vrow < first_v || (int64_t)vrow >= last_v) return;
+        BrdWrapRow wr;
+        if (!brd_wrap_visual_to_row(view->wrap_state, view->doc, vrow, &wr))
+            return;
+        c = wrap_row_cache(r, view, &wr);
+        if (!c) return;
+        y = PAD_TOP_PX + (float)((int64_t)vrow - first_v) * r->line_h;
+    } else {
+        c = ensure_row_cache(r, view, row);
+        if (!c) return;
+        y = row_top_y(r, view, row);
+    }
+    float x = origin_x(r, view) + row_col_x(r, view, row, c, col);
+    push_fill(out, cap, n, BRD_FILL_BRACKET, row, x, y, r->cell_w, r->line_h);
+}
+
 static uint32_t compute_fills(EditRenderer *r, const BrdView *view,
                               BrdFillRect *out, uint32_t cap)
 {
@@ -1171,6 +1286,15 @@ static uint32_t compute_fills(EditRenderer *r, const BrdView *view,
     if (last_v > total) last_v = total;
 
     float gw = gutter_w_on(r, view->doc);
+
+    if (view->brk_kind == BRD_BRACKET_MATCH) {
+        push_bracket_cell(r, view, (int)view->brk_row0,
+                          (uint32_t)view->brk_col0, first_v, last_v,
+                          out, cap, &n);
+        push_bracket_cell(r, view, (int)view->brk_row1,
+                          (uint32_t)view->brk_col1, first_v, last_v,
+                          out, cap, &n);
+    }
 
     int64_t caret_v = wrap ? wrap_caret_vrow(view)
                            : (int64_t)view->caret_row;
@@ -1341,6 +1465,13 @@ static bool d2d_paint_rows(EditRenderer *r, const BrdView *view,
     BrdFillRect fills[MAX_FRAME_FILLS];
     uint32_t nf = compute_fills(r, view, fills, MAX_FRAME_FILLS);
 
+    /* bracket cells below the selection and the glyphs */
+    for (uint32_t i = 0; i < nf; i++) {
+        const BrdFillRect *f = &fills[i];
+        if (f->kind != BRD_FILL_BRACKET) continue;
+        brd_d2d_target_fill_rect(r->rt, f->x, f->y, f->w, f->h,
+                                 r->brush_bracket);
+    }
     /* selection highlight below, crosshair bands above it — the bands
      * stay readable over the selection; caret is painted topmost */
     for (uint32_t i = 0; i < nf; i++) {
@@ -1466,7 +1597,8 @@ static bool d2d_render_png(EditRenderer *r, const BrdView *view,
     }
     BrdRenderTarget *target = brd_png_canvas_target(png);
     BrdBrush *bt = NULL, *bb = NULL, *bc = NULL, *bd = NULL, *bg = NULL;
-    BrdBrush *bs = NULL, *bx = NULL, *bcb = NULL;
+    BrdBrush *bs = NULL, *bx = NULL, *bcb = NULL, *bbr = NULL;
+    BrdBrush *syn[BRD_LEX_SYNTAX_COUNT] = { 0 };
     bool brushes_ok =
         SUCCEEDED(brd_d2d_target_create_brush(target, COL_TEXT, &bt))
         && SUCCEEDED(brd_d2d_target_create_brush(target, COL_BG, &bb))
@@ -1475,7 +1607,9 @@ static bool d2d_render_png(EditRenderer *r, const BrdView *view,
         && SUCCEEDED(brd_d2d_target_create_brush(target, COL_GUTTER, &bg))
         && SUCCEEDED(brd_d2d_target_create_brush(target, COL_SEL, &bs))
         && SUCCEEDED(brd_d2d_target_create_brush(target, COL_XHAIR, &bx))
-        && SUCCEEDED(brd_d2d_target_create_brush(target, COL_CARET_BLK, &bcb));
+        && SUCCEEDED(brd_d2d_target_create_brush(target, COL_CARET_BLK, &bcb))
+        && SUCCEEDED(brd_d2d_target_create_brush(target, COL_BRACKET, &bbr))
+        && create_syntax_palette(target, syn);
 
     bool saved = false;
     if (!brushes_ok) {
@@ -1487,6 +1621,10 @@ static bool d2d_render_png(EditRenderer *r, const BrdView *view,
         BrdBrush *bgs = r->brush_gutter;
         BrdBrush *bss = r->brush_sel, *bxs = r->brush_xhair;
         BrdBrush *bcbs = r->brush_caret_blk;
+        BrdBrush *bbrs = r->brush_bracket;
+        BrdBrush *syn_save[BRD_LEX_SYNTAX_COUNT];
+        memcpy(syn_save, r->brush_syntax, sizeof syn_save);
+        uint8_t syntax_save = r->syntax_count;
         UINT height_save = r->height;
         r->rt            = target;
         r->brush_text    = bt;
@@ -1497,6 +1635,9 @@ static bool d2d_render_png(EditRenderer *r, const BrdView *view,
         r->brush_sel     = bs;
         r->brush_xhair   = bx;
         r->brush_caret_blk = bcb;
+        r->brush_bracket = bbr;
+        memcpy(r->brush_syntax, syn, sizeof syn);
+        r->syntax_count  = (uint8_t)BRD_LEX_SYNTAX_COUNT;
         r->height        = height;
         cache_reserve(r, viewport_rows(r) * 2 + 8);
         BrdView v = *view;
@@ -1508,6 +1649,9 @@ static bool d2d_render_png(EditRenderer *r, const BrdView *view,
         r->brush_dim  = bds; r->brush_gutter = bgs;
         r->brush_sel  = bss; r->brush_xhair  = bxs;
         r->brush_caret_blk = bcbs;
+        r->brush_bracket = bbrs;
+        memcpy(r->brush_syntax, syn_save, sizeof syn_save);
+        r->syntax_count = syntax_save;
 
         if (!painted) {
             win_log(WIN_LOG_ERROR, "png: frame failed, file not written");
@@ -1524,6 +1668,8 @@ static bool d2d_render_png(EditRenderer *r, const BrdView *view,
     brd_d2d_brush_release(bs);
     brd_d2d_brush_release(bx);
     brd_d2d_brush_release(bcb);
+    brd_d2d_brush_release(bbr);
+    release_syntax_palette(syn);
     brd_png_canvas_release(png);
     return saved;
 }

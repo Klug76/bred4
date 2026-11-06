@@ -120,6 +120,8 @@ struct GridContext {
     bool  all_simple;      /* every cluster: one cell, one glyph, one char */
     ID2D1SolidColorBrush *brush;
     ID2D1SolidColorBrush *dim_brush;
+    ID2D1SolidColorBrush *const *syntax;   /* style 2..N palette */
+    int syntax_count;
     BrdGlyphPos *record;    /* NULL: draw; else: collect, paint nothing */
     UINT32 record_cap;
     UINT32 record_len;
@@ -130,6 +132,17 @@ struct GridContext {
 };
 
 static const DWRITE_GLYPH_OFFSET k_zero_offset = { 0.0f, 0.0f };
+
+static ID2D1SolidColorBrush *cluster_brush(const GridContext *g,
+                                           const BrdGlyphCluster *ci)
+{
+    if (ci && ci->dim && g->dim_brush) return g->dim_brush;
+    if (ci && ci->style >= 2 && g->syntax) {
+        int slot = (int)ci->style - 2;
+        if (slot < g->syntax_count && g->syntax[slot]) return g->syntax[slot];
+    }
+    return g->brush;
+}
 
 static const BrdGlyphCluster *find_cluster(const GridContext *g, UINT32 pos)
 {
@@ -284,9 +297,9 @@ HRESULT STDMETHODCALLTYPE GridGlyphRenderer::DrawGlyphRun(
         if (!g->record) adv.assign(n, g->cell_w);
         UINT32 s = 0;
         while (s < n) {
-            bool dim = g->clusters[s].dim != 0;
+            ID2D1SolidColorBrush *ink = cluster_brush(g, &g->clusters[s]);
             UINT32 j = s + 1;
-            while (j < n && (g->clusters[j].dim != 0) == dim) j++;
+            while (j < n && cluster_brush(g, &g->clusters[j]) == ink) j++;
             if (g->record) {
                 for (UINT32 k = s; k < j && g->record_len < g->record_cap; k++) {
                     BrdGlyphPos *rp = &g->record[g->record_len++];
@@ -294,6 +307,7 @@ HRESULT STDMETHODCALLTYPE GridGlyphRenderer::DrawGlyphRun(
                     rp->y      = baseline_y;
                     rp->adv    = g->cell_w;
                     rp->text_pos = g->clusters[k].text_pos;
+                    rp->style  = g->clusters[k].style;
                     rp->valid_left  = g->clusters[k].left;
                     rp->valid_right = g->clusters[k].left + g->cell_w;
                 }
@@ -307,8 +321,7 @@ HRESULT STDMETHODCALLTYPE GridGlyphRenderer::DrawGlyphRun(
             sub.glyphCount    = j - s;
             float origin = snap_to_third(g->origin_x + g->clusters[s].left);
             GridGlyphRenderer::g_target->DrawGlyphRun(
-                D2D1::Point2F(origin, g->base_baseline), &sub,
-                dim && g->dim_brush ? g->dim_brush : g->brush, mode);
+                D2D1::Point2F(origin, g->base_baseline), &sub, ink, mode);
             g->drawn += j - s;
             s = j;
         }
@@ -581,17 +594,16 @@ HRESULT STDMETHODCALLTYPE GridGlyphRenderer::DrawGlyphRun(
     run.glyphAdvances = new_advances.data();
     run.glyphOffsets  = new_offsets.data();
 
-    /* one DrawGlyphRun per maximal sub-run of equal dim-ness; ink brush
-     * follows the sub-run's flag, grid positions stay untouched */
+    /* one DrawGlyphRun per maximal sub-run of one cluster; ink brush
+     * follows the cluster's dim/style, grid positions stay untouched */
     UINT32 s = 0;
     while (s < run.glyphCount) {
         const BrdGlyphCluster *ci = find_cluster(g, run_text_base + glyph_pos[s]);
-        bool dim = ci ? ci->dim != 0 : false;
+        ID2D1SolidColorBrush *ink = cluster_brush(g, ci);
 
         UINT32 j = s + 1;
         while (j < run.glyphCount) {
             const BrdGlyphCluster *cj = find_cluster(g, run_text_base + glyph_pos[j]);
-            if ((cj ? cj->dim != 0 : false) != dim) break;
             if (cj != ci) break;   /* each cluster starts at its own slot */
             j++;
         }
@@ -621,12 +633,12 @@ HRESULT STDMETHODCALLTYPE GridGlyphRenderer::DrawGlyphRun(
                 rp->y        = baseline_y;
                 rp->adv      = new_advances[k2];
                 rp->text_pos = run_text_base + glyph_pos[k2];
+                rp->style    = ci ? ci->style : 0;
                 x += rp->adv;
             }
         } else {
             GridGlyphRenderer::g_target->DrawGlyphRun(
-                D2D1::Point2F(origin_x, g->base_baseline), &sub,
-                dim && g->dim_brush ? g->dim_brush : g->brush, mode);
+                D2D1::Point2F(origin_x, g->base_baseline), &sub, ink, mode);
             g->drawn += sub.glyphCount;
         }
         s = j;
@@ -963,7 +975,8 @@ void brd_d2d_target_fill_rect(BrdRenderTarget *rt, float x, float y,
 
 void brd_dw_draw_grid_text(BrdRenderTarget *rt, BrdTextLayout *layout,
                            float origin_x, float row_baseline, BrdBrush *brush,
-                           BrdBrush *dim_brush,
+                           BrdBrush *dim_brush, BrdBrush *const *syntax,
+                           int syntax_count,
                            const BrdGlyphCluster *clusters, UINT32 count,
                            float cell_w, bool all_simple)
 {
@@ -985,6 +998,8 @@ void brd_dw_draw_grid_text(BrdRenderTarget *rt, BrdTextLayout *layout,
         ctx.all_simple = all_simple;
         ctx.brush      = brush;
         ctx.dim_brush  = dim_brush;
+        ctx.syntax     = syntax;
+        ctx.syntax_count = syntax_count;
         ctx.record     = NULL;
         ctx.record_cap = 0;
         ctx.record_len = 0;
@@ -1029,6 +1044,8 @@ UINT32 brd_dw_draw_grid_text_recorded(BrdRenderTarget *rt,
         ctx.all_simple = all_simple;
         ctx.brush      = NULL;
         ctx.dim_brush  = NULL;
+        ctx.syntax     = NULL;
+        ctx.syntax_count = 0;
         ctx.record     = out;
         ctx.record_cap = max;
         ctx.base_baseline = 0.0f;

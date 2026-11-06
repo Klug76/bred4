@@ -11,6 +11,7 @@ void win_ui_init(WinUiState *ui, const WinSettings *prefs)
     ui->invisibles = true;
 #endif
     ui->line_numbers = prefs ? prefs->show_line_numbers : true;
+    ui->brackets = prefs ? prefs->highlight_brackets : true;
     ui->split_permille = prefs
         ? win_split_permille_or_default(prefs->split_permille)
         : WIN_SPLIT_PERMILLE_DEFAULT;
@@ -24,6 +25,7 @@ void win_ui_apply_all(const WinUiState *ui, HWND panes[2], bool split_on)
         if (!pane) continue;
         win_edit_set_line_numbers(pane, ui->line_numbers);
         win_edit_set_invisibles(pane, ui->invisibles);
+        win_edit_set_highlight_brackets(pane, ui->brackets);
         if (split_on || i == 0)
             win_edit_set_wrap(pane, ui->wrap);
     }

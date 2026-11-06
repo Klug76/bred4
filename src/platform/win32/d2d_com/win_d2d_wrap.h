@@ -145,7 +145,8 @@ typedef struct {
     float  left;       /* px from the window's first cell       */
     UINT16 cols;       /* grid cells the cluster must occupy    */
     UINT8  dim;        /* drawn with dim_brush (invisible chars) */
-    UINT8  pad[3];
+    UINT8  style;      /* 0/1 text brush, 2..N syntax palette   */
+    UINT8  pad[2];
     /* Component split (see brd_cluster.h): the advance rewrite divides
      * the cluster's cells across the DW cluster groups that map into
      * it. NULL/0: the whole cols width goes to the cluster's first
@@ -166,12 +167,14 @@ typedef struct {
  * origin_y is the absolute baseline the glyphs are painted on (the
  * row's base-font baseline; DWrite's per-run baseline values are
  * deliberately ignored: a fallback font inflating the layout's line
- * ascent must not shift the runs). Clusters flagged dim are inked
- * with dim_brush (NULL dim_brush: everything with brush). The renderer
- * splits runs by dim-ness, one DrawGlyphRun per maximal sub-run. */
+ * ascent must not shift the runs). Ink brush per cluster:
+ * dim ? dim_brush : (style >= 2 ? syntax[style-2] : brush); NULL
+ * entries fall back to brush. The renderer splits runs by brush, one
+ * DrawGlyphRun per maximal sub-run. */
 void    brd_dw_draw_grid_text(BrdRenderTarget *rt, BrdTextLayout *layout,
                               float origin_x, float origin_y,
                               BrdBrush *brush, BrdBrush *dim_brush,
+                              BrdBrush *const *syntax, int syntax_count,
                               const BrdGlyphCluster *clusters, UINT32 count,
                               float cell_w, bool all_simple);
 

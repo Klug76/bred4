@@ -1,7 +1,8 @@
-# Handoff: T7/T10 — подсветка (состояние 2026-11-06)
+# Handoff: T7/T10 — подсветка (состояние 2026-11-07)
 
-Дата: 2026-11-06. Статус: **H0 переоткрыт: r6 с полным набором фич не проходит
-H0-гейты; код в bred4 не начат**. Читать первым этот файл; подробный план —
+Дата: 2026-11-07. Статус: **B-интеграция (шаги 1–3) и T7 (M7.5) сделаны;
+`gate.bat` 44/44 + perf 3/3; следующий этап — ярус A (Pike-VM, M7.6 H2–H3)**.
+Читать первым этот файл; подробный план —
 `docs/notes/plan_t7_t10.md`; канонические документы обновлены: `REQUIREMENTS.md`
 (T10 → v1), `PLAN.md` (M7.5/M7.6), `ARCHITECTURE.md` (§12, D8/D9). Аудит плана —
 `docs/notes/audit_plan_t7_t10_2026-11-06.md` (раунд 1),
@@ -81,6 +82,25 @@ lsh отклонён (потеря TextMate-совместимости/oracle, 7
 MD 88.3, C# 82.8, PS 89.3, XML 98.75, HTML 87.2, INI 98.8, BAT 89.7%.
 Бюджеты B подтверждены на всей волне; CSS/CSV/PHP quality не измерялся.
 Отчёт: `lex_probe1/b_runtime/report.md`.
+
+**T7 (M7.5) сделан (06.11).** `brd_bracket` (лимиты 256 КБ/4096 строк, наборы пар
+зашиты до вендоринга `language-configuration` в H4), `BrdView.brk_*` + кэш в
+`EditState` (`set_caret`/`set_doc`/`DOC_APPLY`), две заливки `BRD_FILL_BRACKET`
+(wrap-aware, кисть `COL_BRACKET`), настройка `highlight_brackets` (default on,
+чекбокс Application, `[settings]`). Тесты: `test_brd_bracket` 11/11,
+`render.bracket_fills`, `Edit.BracketHighlightFollowsCaret`. T7.1 — после M7.6.
+
+**B integration (06.11): шаги 1–2 сделаны.** Ядро `brd_lang`/`brd_lex`
+(13 языков, per-language таблицы, B не пишет `pad`), `test_brd_lex` (14 кейсов),
+style-plumbing рендера (`BrdGlyphCluster`/`BrdGlyphPos.style`, палитра 14 классов,
+fast path + PNG), `RowCache` ключ += `lex_gen`, `apply_lex_styles` в
+`ensure_row_cache_at`, язык по расширению в `win_session_install_*`;
+`render.style_recording` в `test_render_win32`. Debug-сборка зелёная,
+`test.bat fast` 42/42, `gate.bat` 43/43 + perf 3/3. Шаг 3 (только
+`lex_probe1`): oracle-качество CSS **69.95%**, CSV **85.76%** (oracle
+`rainbow_csv` красит колонки, class неприменим), PHP **51.41%** (корпус с
+HTML/heredoc, B без HTML-обёртки). Статус, отклонения и следующие шаги —
+`docs/notes/handoff_lex_b.md`.
 
 ## 1. Принятые решения
 

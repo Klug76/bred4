@@ -14,6 +14,7 @@ typedef struct {
     bool wrap;
     bool invisibles;
     bool line_numbers;
+    bool brackets;
     int split_permille;
 } WinUiState;
 

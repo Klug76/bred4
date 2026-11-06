@@ -1,4 +1,38 @@
 #include "win_edit_internal.h"
+#include "core/brd_bracket.h"
+#include "core/brd_lex.h"
+
+/* ── bracket pairs (T7) ────────────────────────────────────────────── */
+
+void bracket_refresh(EditState *st)
+{
+    BrdView *v = &st->view;
+    if (!st->highlight_brackets || !v->doc) {
+        v->brk_kind = 0;
+        return;
+    }
+    if (st->brk_doc_id == v->doc->doc_id
+        && st->brk_version == v->doc->content_version
+        && st->brk_row == v->caret_row
+        && st->brk_col == v->caret_col)
+        return;
+    v->brk_kind = 0;
+    st->brk_doc_id  = v->doc->doc_id;
+    st->brk_version = v->doc->content_version;
+    st->brk_row     = v->caret_row;
+    st->brk_col     = v->caret_col;
+
+    BrdBracketOpts opts = { .lang = brd_lex_lang(v->doc) };
+    BrdBracketMatch m;
+    if (!brd_bracket_match(v->doc, v->caret_row, (uint32_t)v->caret_col,
+                           &opts, &m))
+        return;
+    v->brk_kind = m.kind;
+    v->brk_row0 = m.row0;
+    v->brk_col0 = (int32_t)m.col0;
+    v->brk_row1 = m.row1;
+    v->brk_col1 = (int32_t)m.col1;
+}
 
 /* ── profiling probes (BRED4_PROFILE) ──────────────────────────────── */
 
@@ -586,6 +620,7 @@ void set_caret(EditState *st, int row, int col, bool update_goal)
     v->caret_col  = col;
     v->caret_cell = -1;
     if (update_goal) goal_of_caret(st);
+    bracket_refresh(st);
 }
 
 static void ensure_caret_visible_impl(EditState *st)

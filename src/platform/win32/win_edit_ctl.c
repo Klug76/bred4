@@ -43,6 +43,9 @@ void win_edit_set_doc(HWND edit, BrdDoc *doc)
     v->caret_col = 0;
     v->caret_cell = -1;
     goal_of_caret(st);
+    st->brk_doc_id  = 0;
+    st->brk_version = 0;
+    bracket_refresh(st);
     v->overwrite = false;
     brd_view_clear_selection(v);
     /* per-document input state: nothing may leak into the next file */
@@ -201,6 +204,24 @@ bool win_edit_get_line_numbers(HWND edit)
 {
     EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
     return st && st->show_line_numbers;
+}
+
+void win_edit_set_highlight_brackets(HWND edit, bool on)
+{
+    EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
+    if (!st || st->highlight_brackets == on) return;
+    st->highlight_brackets = on;
+    st->brk_doc_id  = 0;
+    st->brk_version = 0;
+    bracket_refresh(st);
+    InvalidateRect(edit, NULL, FALSE);
+    win_log(WIN_LOG_INFO, "bracket highlight: %d", (int)on);
+}
+
+bool win_edit_get_highlight_brackets(HWND edit)
+{
+    EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
+    return st && st->highlight_brackets;
 }
 
 void win_edit_set_preview(HWND edit, bool on)

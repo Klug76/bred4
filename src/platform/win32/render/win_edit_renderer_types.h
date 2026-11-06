@@ -14,4 +14,5 @@ typedef struct {
     float   valid_left, valid_right;
     float   y;
     UINT32  text_pos;
+    UINT8   style;      /* syntax class as BrdGlyphCluster.style */
 } BrdGlyphPos;

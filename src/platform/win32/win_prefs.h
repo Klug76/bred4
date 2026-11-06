@@ -19,6 +19,7 @@ typedef enum {
 typedef struct {
     WinReloadOnActivate reload_on_activate;
     bool show_line_numbers;
+    bool highlight_brackets;
     int split_permille;   /* 50..950; invalid becomes the default */
     bool find_avoid_occlusion;   /* move the find widget off the match */
 } WinSettings;
