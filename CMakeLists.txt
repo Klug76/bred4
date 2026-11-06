@@ -93,6 +93,7 @@ set(BRED4_CORE_SOURCES
   src/core/brd_lex_a_tables_ini.c
   src/core/brd_lex_a_tables_bat.c
   src/core/brd_lex_a_tables_csv.c
+  src/core/brd_lex_a.c
   src/core/brd_bracket.c
 )
 
@@ -283,6 +284,9 @@ bred4_add_test(test_brd_search)
 bred4_add_test(test_brd_mru)
 bred4_add_test(test_brd_lex)
 bred4_add_test(test_brd_lex_a_tables)
+bred4_add_test(test_brd_lex_a)
+target_compile_definitions(test_brd_lex_a PRIVATE
+  BRED4_TEST_ASSETS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/assets")
 bred4_add_test(test_brd_bracket)
 
 # Document session: ownership of the file/document pair, the dirty rule,
