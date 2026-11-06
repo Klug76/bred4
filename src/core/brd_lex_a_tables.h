@@ -43,13 +43,18 @@ typedef struct {
     uint16_t end_map_count;
     uint32_t while_map_off;
     uint16_t while_map_count;
+    uint64_t ext_mask;
     uint32_t fmask[8], stopmask[8];
     uint32_t disp_off, disp_rules_off;
 } BrdLexAState;
 
+/* CapMap flags: the entry spans the whole rule/end/while match instead of
+ * reading a saved capture (capture group 0). */
+#define BRD_LEX_A_CAPMAP_WHOLE 1u
+
 typedef struct {
     uint16_t slot;
-    uint8_t  kind, pad;
+    uint8_t  kind, flags;
 } BrdLexACapMap;
 
 typedef struct {

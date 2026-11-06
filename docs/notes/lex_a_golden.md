@@ -1,6 +1,7 @@
 # Ярус A2: VM и golden-сверка с oracle
 
-Дата: 2026-11-07. Статус: A2 закрыт. Движок — `src/core/brd_lex_a.{h,c}`;
+Дата: 2026-11-07. Статус: A2 закрыт; цифры обновлены после A4
+(`lex_a_captures.md`). Движок — `src/core/brd_lex_a.{h,c}`;
 фикстуры — `tests/assets/lex_a/*.gold`; тест — `tests/test_brd_lex_a.c`.
 
 ## Что реализовано
@@ -15,15 +16,18 @@
   порядке таблицы с `bol`/first-mask отсечением; `brd_lex_a_line_flat` —
   строка с локальным стеком; `brd_lex_a_text_flat` — весь буфер с постоянным
   стеком контекстов (форма r6 `tokenize`, без `pad`/watermark — это A3).
-- Backrefs не портированы: правило с `has_backref` даёт «нет совпадения»
-  (осознанная деградация плана §2.4).
+- Backrefs (A4): внутренние (`match`) и внешние (begin → end/while) идут
+  через детерминированный `OP_BACKREF` caps-пути; begin-захваты хранятся
+  текстом в ext-атомах. Group 0 эмитится как whole-match span; фон берётся
+  из `contentName`/`name` (последний ненулевой scope списка).
 
-## Синтетические тесты (13)
+## Синтетические тесты (23)
 
 literal, char-class, split/alternative, BOL, text-end, word-boundary, `\G`,
 lookahead, negative lookahead, `LOOK_SIMPLE` lookbehind, `LOOK_SET` lookbehind,
-zero-length/`require_end`, captures (SAVE-слоты). Все на вручную собранных
-таблицах, без грамматик.
+zero-length/`require_end`, captures (SAVE-слоты), flat/stacks, плюс A4:
+internal backref, group-0 capmap, heredoc external backref, label identity,
+unset slot, label too long, cap-limit OOM, JSON background spaces.
 
 ## Golden-сверка
 
@@ -33,26 +37,28 @@ zero-length/`require_end`, captures (SAVE-слоты). Все на вручну�
 побеждает» (как `compare.py`); метрики — agreement по маске подсветки и
 class agreement на обоих подсвеченных байтах.
 
-| Фикстура | Язык | Байт | Agreement | FP | FN | Class | r6 baseline (agree/class) |
+| Фикстура | Язык | Байт | Agreement | FP | FN | Class | A2 baseline (agree/class) |
 |---|---|---:|---:|---:|---:|---:|---|
-| `json_small` | JSON | 825 | **99.39%** | 0 | 5 | 77.4% | 99.39% / 77.4% |
-| `ini_small` | INI | 333 | **87.69%** | 9 | 32 | 88.5% | 87.39% / 88.6% |
-| `batch` | BAT | 715 | **97.20%** | 12 | 8 | 96.9% | 97.20% / 96.9% |
-| `csv` | CSV | 920 | **94.46%** | 51 | 0 | 100.0% | — (не было в r6) |
+| `json_small` | JSON | 825 | **100.00%** | 0 | 0 | 99.4% | 99.39% / 77.4% |
+| `ini_small` | INI | 333 | **87.69%** | 9 | 32 | 90.2% | 87.69% / 88.5% |
+| `batch` | BAT | 715 | **98.04%** | 12 | 2 | 99.3% | 97.20% / 96.9% |
+| `csv` | CSV | 920 | **94.46%** | 51 | 0 | 100.0% | 94.46% / 100.0% |
 
 Пороги в `test_brd_lex_a` (ctest):
-JSON ≥99.0 agree / ≥75 class; INI ≥86 / ≥87; BAT ≥96 / ≥96; CSV ≥93 / ≥99.
+JSON ≥99.5 agree / ≥99.0 class; INI ≥87.0 / ≥89.5; BAT ≥97.5 / ≥98.5;
+CSV ≥93 / ≥99. Цифры после A4 (captures, group 0, contentName) —
+подробности в `lex_a_captures.md`.
 
-## Известные расхождения (не регрессии A2)
+## Известные расхождения
 
-- **JSON 99.39%** — совпадает с r6 байт-в-байт: 5 FN на известных
-  аппроксимациях генератора (классовые скобки/капчеры), class 77.4% — грубая
-  16-классовая карта scope'ов. Многострочный block-comment теперь проходит
-  благодаря `text_flat`.
-- **INI 87.69%** — чуть лучше r6: комментарии с CRLF и внешний wrapper
+- **JSON 100.00% / 99.4%** — agreement байт-в-байт с oracle; class-остаток —
+  единичные байты, где внутренний scope oracle не попадает в 16-классовую
+  карту. Многострочный block-comment проходит благодаря `text_flat`.
+- **INI 87.69% / 90.2%** — комментарии с CRLF и внешний wrapper
   `(^[ \t]+)?(?=#)`; остаток — `entity.name.section` (class 0) и пунктуация
-  скобок. A3 с `pad` зафиксирует состояние, A4 — `contentName`-фон.
-- **BAT 97.20% / 96.9%** — идентично r6 (контексты `for/if`, `%%F` и т.п.).
+  скобок. A3 зафиксировал состояние через `pad`, A4 дал `contentName`-фон.
+- **BAT 98.04% / 99.3%** — остаток: контексты `for/if`, `%%F` и подобные
+  аппроксимации генератора.
 - **CSV 94.46%** — oracle `rainbow_csv` красит колонки по индексу (класс n/a),
   движок — по синтаксису полей; class 100%, FN 0.
 

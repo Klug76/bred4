@@ -271,7 +271,7 @@ static const BrdLexARule s_rules[] = {
 };
 
 static const BrdLexAState s_states[] = {
-    {0u, 1u, -1, -1, (uint8_t)0, (uint8_t)0, (uint8_t)0, (uint8_t)0, 0u, 0u, (uint16_t)0, 0u, (uint16_t)0, { 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu }, { 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu }, 0u, 0u},
+    {0u, 1u, -1, -1, (uint8_t)0, (uint8_t)0, (uint8_t)0, (uint8_t)0, 0u, 0u, (uint16_t)0, 0u, (uint16_t)0, 0ull, { 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu }, { 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu }, 0u, 0u},
 };
 
 static const BrdLexACapMap s_capmaps[] = {
