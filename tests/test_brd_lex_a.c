@@ -6,6 +6,7 @@
 
 #include "utest.h"
 #include "core/brd_lang.h"
+#include "core/brd_lex.h"
 #include "core/brd_lex_a.h"
 #include "core/brd_lex_a_tables.h"
 #include <stdio.h>
@@ -857,6 +858,105 @@ UTEST(lex_a_vm, cap_limit_oom)
     brd_lex_a_vm_free(vm);
 }
 
+
+UTEST(lex_a_flat, nested_html)
+{
+    const BrdLexAGrammar *g = brd_lex_a_grammar(BRD_LANG_HTML);
+    ASSERT_TRUE(g != NULL);
+    BrdLexAVm *vm = brd_lex_a_vm_new(g);
+    ASSERT_TRUE(vm != NULL);
+
+    const char *script = "<script>var x = 1;</script>";
+    BrdLexASpan spans[128];
+    bool overflow = false;
+    int n = brd_lex_a_line_flat(vm, (const uint8_t *)script,
+                                (uint32_t)strlen(script), spans, 128,
+                                &overflow);
+    ASSERT_FALSE(overflow);
+    ASSERT_EQ(BRD_LEX_K_TAG, kind_at(spans, n, 1));       /* script */
+    ASSERT_TRUE(kind_at(spans, n, 9) != 0);               /* var    */
+    ASSERT_EQ(BRD_LEX_K_NUMBER, kind_at(spans, n, 16));   /* 1      */
+    ASSERT_EQ(BRD_LEX_K_TAG, kind_at(spans, n, 20));      /* </script */
+
+    const char *style = "<style>a { color: red; }</style>";
+    n = brd_lex_a_line_flat(vm, (const uint8_t *)style,
+                            (uint32_t)strlen(style), spans, 128, &overflow);
+    ASSERT_FALSE(overflow);
+    ASSERT_EQ(BRD_LEX_K_TAG, kind_at(spans, n, 1));       /* style  */
+    ASSERT_TRUE(kind_at(spans, n, 12) != 0);              /* color  */
+    ASSERT_EQ(BRD_LEX_K_PUNCT, kind_at(spans, n, 21));   /* ;      */
+    brd_lex_a_vm_free(vm);
+}
+
+UTEST(lex_a_flat, nested_php_xml)
+{
+    static const struct {
+        BrdLang lang;
+        const char *text;
+        uint32_t off;
+        int kind;
+    } cases[] = {
+        { BRD_LANG_PHP, "<div><?php $x = 1; ?></div>", 12, BRD_LEX_K_VARIABLE },
+        { BRD_LANG_PHP, "<div><?php $x = 1; ?></div>", 16, BRD_LEX_K_NUMBER },
+        { BRD_LANG_XML, "<root><![CDATA[<x>]]></root>", 1, BRD_LEX_K_TAG },
+        { BRD_LANG_XML, "<root><![CDATA[<x>]]></root>", 15, BRD_LEX_K_STRING },
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        const BrdLexAGrammar *g = brd_lex_a_grammar(cases[i].lang);
+        ASSERT_TRUE(g != NULL);
+        BrdLexAVm *vm = brd_lex_a_vm_new(g);
+        ASSERT_TRUE(vm != NULL);
+        BrdLexASpan spans[128];
+        bool overflow = false;
+        int n = brd_lex_a_line_flat(vm, (const uint8_t *)cases[i].text,
+                                    (uint32_t)strlen(cases[i].text), spans,
+                                    128, &overflow);
+        ASSERT_FALSE(overflow);
+        ASSERT_EQ(cases[i].kind, kind_at(spans, n, cases[i].off));
+        brd_lex_a_vm_free(vm);
+    }
+}
+
+UTEST(lex_a_flat, nested_markdown_fences)
+{
+    const BrdLexAGrammar *g = brd_lex_a_grammar(BRD_LANG_MD);
+    ASSERT_TRUE(g != NULL);
+    BrdLexAVm *vm = brd_lex_a_vm_new(g);
+    ASSERT_TRUE(vm != NULL);
+    BrdLexASpan spans[512];
+    bool overflow = false;
+
+    const char *json = "```json\n{\"a\": 1}\n```\n";
+    int n = brd_lex_a_text_flat(vm, (const uint8_t *)json,
+                                (uint32_t)strlen(json), spans, 512,
+                                &overflow);
+    ASSERT_FALSE(overflow);
+    ASSERT_EQ(BRD_LEX_K_PUNCT, kind_at(spans, n, 0));     /* ```    */
+    ASSERT_EQ(BRD_LEX_K_PUNCT, kind_at(spans, n, 9));     /* "      */
+    ASSERT_EQ(BRD_LEX_K_TYPE, kind_at(spans, n, 10));     /* a      */
+    ASSERT_EQ(BRD_LEX_K_NUMBER, kind_at(spans, n, 14));   /* 1      */
+    ASSERT_EQ(BRD_LEX_K_PUNCT, kind_at(spans, n, 17));    /* ```    */
+
+    const char *plain = "```nosuch\nplain text\n```\n";
+    n = brd_lex_a_text_flat(vm, (const uint8_t *)plain,
+                            (uint32_t)strlen(plain), spans, 512, &overflow);
+    ASSERT_FALSE(overflow);
+    ASSERT_EQ(BRD_LEX_K_MARKUP, kind_at(spans, n, 10));    /* plain  */
+    ASSERT_EQ(BRD_LEX_K_MARKUP, kind_at(spans, n, 16));    /* text   */
+
+    const char *script = "<script>\nvar x = 1;\n</script>\n";
+    const BrdLexAGrammar *hg = brd_lex_a_grammar(BRD_LANG_HTML);
+    ASSERT_TRUE(hg != NULL);
+    BrdLexAVm *hvm = brd_lex_a_vm_new(hg);
+    ASSERT_TRUE(hvm != NULL);
+    n = brd_lex_a_text_flat(hvm, (const uint8_t *)script,
+                            (uint32_t)strlen(script), spans, 512, &overflow);
+    ASSERT_FALSE(overflow);
+    ASSERT_TRUE(kind_at(spans, n, 10) != 0);               /* var    */
+    brd_lex_a_vm_free(hvm);
+    brd_lex_a_vm_free(vm);
+}
+
 UTEST(lex_a_flat, json_background_spaces)
 {
     const BrdLexAGrammar *g = brd_lex_a_grammar(BRD_LANG_JSON);
@@ -995,7 +1095,7 @@ static void gold_run(int *utest_result, BrdLang lang, const char *name,
         doc[off++] = '\n';
     }
 
-    enum { SPAN_CAP = 16384 };
+    enum { SPAN_CAP = 65536 };
     BrdLexASpan *spans = (BrdLexASpan *)malloc(sizeof(BrdLexASpan) * SPAN_CAP);
     ASSERT_TRUE(spans != NULL);
     bool overflow = false;
@@ -1099,8 +1199,8 @@ UTEST(lex_a_golden, ini)
     GoldStats st;
     gold_run(utest_result, BRD_LANG_INI, "ini_small", &st);
     gold_report("ini", &st);
-    ASSERT_TRUE(gold_agree_pct(&st) >= 87.0);
-    ASSERT_TRUE(gold_class_pct(&st) >= 89.5);
+    ASSERT_TRUE(gold_agree_pct(&st) >= 95.5);
+    ASSERT_TRUE(gold_class_pct(&st) >= 99.0);
 }
 
 UTEST(lex_a_golden, batch)
@@ -1119,6 +1219,69 @@ UTEST(lex_a_golden, csv)
     gold_report("csv", &st);
     ASSERT_TRUE(gold_agree_pct(&st) >= 93.0);
     ASSERT_TRUE(gold_class_pct(&st) >= 99.0);
+}
+
+UTEST(lex_a_golden, html_small)
+{
+    GoldStats st;
+    gold_run(utest_result, BRD_LANG_HTML, "html_small", &st);
+    gold_report("html_small", &st);
+    ASSERT_TRUE(gold_agree_pct(&st) >= 99.0);
+    ASSERT_TRUE(gold_class_pct(&st) >= 94.0);
+}
+
+UTEST(lex_a_golden, html)
+{
+    GoldStats st;
+    gold_run(utest_result, BRD_LANG_HTML, "html", &st);
+    gold_report("html", &st);
+    ASSERT_TRUE(gold_agree_pct(&st) >= 99.0);
+    ASSERT_TRUE(gold_class_pct(&st) >= 94.0);
+}
+
+UTEST(lex_a_golden, javascript)
+{
+    GoldStats st;
+    gold_run(utest_result, BRD_LANG_JS, "javascript", &st);
+    gold_report("javascript", &st);
+    ASSERT_TRUE(gold_agree_pct(&st) >= 97.5);
+    ASSERT_TRUE(gold_class_pct(&st) >= 99.0);
+}
+
+UTEST(lex_a_golden, css)
+{
+    GoldStats st;
+    gold_run(utest_result, BRD_LANG_CSS, "css", &st);
+    gold_report("css", &st);
+    ASSERT_TRUE(gold_agree_pct(&st) >= 97.5);
+    ASSERT_TRUE(gold_class_pct(&st) >= 99.0);
+}
+
+UTEST(lex_a_golden, xml_small)
+{
+    GoldStats st;
+    gold_run(utest_result, BRD_LANG_XML, "xml_small", &st);
+    gold_report("xml_small", &st);
+    ASSERT_TRUE(gold_agree_pct(&st) >= 99.5);
+    ASSERT_TRUE(gold_class_pct(&st) >= 80.0);
+}
+
+UTEST(lex_a_golden, markdown)
+{
+    GoldStats st;
+    gold_run(utest_result, BRD_LANG_MD, "markdown", &st);
+    gold_report("markdown", &st);
+    ASSERT_TRUE(gold_agree_pct(&st) >= 98.0);
+    ASSERT_TRUE(gold_class_pct(&st) >= 84.0);
+}
+
+UTEST(lex_a_golden, php)
+{
+    GoldStats st;
+    gold_run(utest_result, BRD_LANG_PHP, "php", &st);
+    gold_report("php", &st);
+    ASSERT_TRUE(gold_agree_pct(&st) >= 97.5);
+    ASSERT_TRUE(gold_class_pct(&st) >= 94.0);
 }
 
 UTEST_MAIN();

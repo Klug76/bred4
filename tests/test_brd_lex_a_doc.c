@@ -285,6 +285,30 @@ UTEST_F(DocFixture, incremental_csv)
     run_incremental(utest_result, utest_fixture->doc, BRD_LANG_CSV, "a");
 }
 
+UTEST_F(DocFixture, incremental_html)
+{
+    ASSERT_TRUE(open_text(utest_fixture,
+                          "<div>\n  <p>x</p>\n</div>\n",
+                          BRD_LANG_HTML));
+    run_incremental(utest_result, utest_fixture->doc, BRD_LANG_HTML, "p");
+}
+
+UTEST_F(DocFixture, incremental_markdown)
+{
+    ASSERT_TRUE(open_text(utest_fixture,
+                          "```json\n{\"a\": 1}\n```\n",
+                          BRD_LANG_MD));
+    run_incremental(utest_result, utest_fixture->doc, BRD_LANG_MD, "a");
+}
+
+UTEST_F(DocFixture, incremental_php)
+{
+    ASSERT_TRUE(open_text(utest_fixture,
+                          "<?php\n$x = 1;\n?>\n",
+                          BRD_LANG_PHP));
+    run_incremental(utest_result, utest_fixture->doc, BRD_LANG_PHP, "x");
+}
+
 /* ── convergence / watermark ──────────────────────────────────────────── */
 
 UTEST_F(DocFixture, convergence_small_edit)

@@ -5,7 +5,9 @@ Input : tools/grammars/<lang>/*.tmLanguage.json
 Output: src/core/brd_lex_a_tables_<lang>.c (checked in)
 
 The pipeline is the r6 probe's (tmparse + GrammarBuild); the binary
-container is replaced by C arrays. Wave 1 emits JSON, INI, BAT and CSV.
+container is replaced by C arrays. Wave 1 emits JSON, INI, BAT and CSV;
+wave 2 adds HTML, JS, CSS, XML, Markdown and PHP (nested grammars are
+inlined into the root language's table).
 
 Usage:
   python -I tools/gen_lex_a.py --all
@@ -40,14 +42,21 @@ MAX_NFA = 400000           # per-rule state cap
 MAX_STATE_DEPTH = 128
 MAX_INCLUDE_DEPTH = 512
 
-# Wave-1 languages: id, grammar dir, grammar file, scope name. Each
-# language is built in its own GrammarBuild, so its tables are
-# self-contained and need no cross-target index remapping.
+# Selectable root languages. Each language is built in its own GrammarBuild,
+# so its tables are self-contained; external includes are inlined and need no
+# cross-target index remapping.
 LANGS = [
     ("json", "json", "JSON.tmLanguage.json", "source.json"),
     ("ini", "ini", "ini.tmLanguage.json", "source.ini"),
     ("bat", "bat", "batchfile.tmLanguage.json", "source.batchfile"),
     ("csv", "csv", "csv.tmLanguage.json", "text.csv"),
+    ("html", "html", "html.tmLanguage.json", "text.html.basic"),
+    ("js", "javascript", "JavaScript.tmLanguage.json", "source.js"),
+    ("css", "css", "css.tmLanguage.json", "source.css"),
+    ("xml", "xml", "xml.tmLanguage.json", "text.xml"),
+    ("md", "markdown-basics", "markdown.tmLanguage.json",
+     "text.html.markdown"),
+    ("php", "php", "php.tmLanguage.json", "source.php"),
 ]
 
 # Not emitted into C yet (A5): compiled on demand to report skip/backref
@@ -56,6 +65,13 @@ PROBE_LANGS = {
     "md": ("markdown-basics", "markdown.tmLanguage.json",
            "text.html.markdown"),
     "php": ("php", "php.tmLanguage.json", "source.php"),
+    "html": ("html", "html.tmLanguage.json", "text.html.basic"),
+    "js": ("javascript", "JavaScript.tmLanguage.json", "source.js"),
+    "css": ("css", "css.tmLanguage.json", "source.css"),
+    "xml": ("xml", "xml.tmLanguage.json", "text.xml"),
+    "ts": ("typescript-basics", "TypeScript.tmLanguage.json", "source.ts"),
+    "cs": ("csharp", "csharp.tmLanguage.json", "source.cs"),
+    "ps": ("powershell", "powershell.tmLanguage.json", "source.powershell"),
 }
 
 SCOPE_ALIASES = {
@@ -1064,6 +1080,10 @@ class GrammarBuild:
         for i in range(1 + len(b.subs)):
             p = ProgramInfo()
             p.kind = "lb" if i else "main"
+            if i:
+                # Lookaround sub-programs see the outer capture chain and may
+                # refer to it (named groups used inside lookaheads).
+                p.has_caps = 1
             if note:
                 p.note = note[:72] + (" [lb]" if i else "")
             self.progs.append(p)

@@ -26,6 +26,13 @@ FIXTURES = [
     ("ini_small", "ini_small.ini"),
     ("batch", "batch.bat"),
     ("csv", "csv.csv"),
+    ("html_small", "html_small.html"),
+    ("html", "html.html"),
+    ("markdown", "markdown.md"),
+    ("php", "php.php"),
+    ("javascript", "javascript.js"),
+    ("css", "css.css"),
+    ("xml_small", "xml_small.xml"),
 ]
 
 

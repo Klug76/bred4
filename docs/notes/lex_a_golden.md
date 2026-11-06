@@ -21,13 +21,15 @@
   текстом в ext-атомах. Group 0 эмитится как whole-match span; фон берётся
   из `contentName`/`name` (последний ненулевой scope списка).
 
-## Синтетические тесты (23)
+## Синтетические тесты (26)
 
 literal, char-class, split/alternative, BOL, text-end, word-boundary, `\G`,
 lookahead, negative lookahead, `LOOK_SIMPLE` lookbehind, `LOOK_SET` lookbehind,
 zero-length/`require_end`, captures (SAVE-слоты), flat/stacks, плюс A4:
 internal backref, group-0 capmap, heredoc external backref, label identity,
-unset slot, label too long, cap-limit OOM, JSON background spaces.
+unset slot, label too long, cap-limit OOM, JSON background spaces; плюс A5:
+HTML `<script>`/`<style>`, PHP↔HTML, XML CDATA, Markdown fences
+(JSON/JS/unknown), перенос контекста через строку.
 
 ## Golden-сверка
 
@@ -40,23 +42,23 @@ class agreement на обоих подсвеченных байтах.
 | Фикстура | Язык | Байт | Agreement | FP | FN | Class | A2 baseline (agree/class) |
 |---|---|---:|---:|---:|---:|---:|---|
 | `json_small` | JSON | 825 | **100.00%** | 0 | 0 | 99.4% | 99.39% / 77.4% |
-| `ini_small` | INI | 333 | **87.69%** | 9 | 32 | 90.2% | 87.69% / 88.5% |
+| `ini_small` | INI | 333 | **96.10%** | 9 | 4 | 100.0% | 87.69% / 88.5% |
 | `batch` | BAT | 715 | **98.04%** | 12 | 2 | 99.3% | 97.20% / 96.9% |
 | `csv` | CSV | 920 | **94.46%** | 51 | 0 | 100.0% | 94.46% / 100.0% |
 
 Пороги в `test_brd_lex_a` (ctest):
-JSON ≥99.5 agree / ≥99.0 class; INI ≥87.0 / ≥89.5; BAT ≥97.5 / ≥98.5;
-CSV ≥93 / ≥99. Цифры после A4 (captures, group 0, contentName) —
-подробности в `lex_a_captures.md`.
+JSON ≥99.5 agree / ≥99.0 class; INI ≥95.5 / ≥99.0; BAT ≥97.5 / ≥98.5;
+CSV ≥93 / ≥99. INI вырос после A5 (`\G`-якорь). Волна 2
+(HTML/JS/CSS/XML/MD/PHP) и её цифры — в `lex_a_nested.md`.
 
 ## Известные расхождения
 
 - **JSON 100.00% / 99.4%** — agreement байт-в-байт с oracle; class-остаток —
   единичные байты, где внутренний scope oracle не попадает в 16-классовую
   карту. Многострочный block-comment проходит благодаря `text_flat`.
-- **INI 87.69% / 90.2%** — комментарии с CRLF и внешний wrapper
-  `(^[ \t]+)?(?=#)`; остаток — `entity.name.section` (class 0) и пунктуация
-  скобок. A3 зафиксировал состояние через `pad`, A4 дал `contentName`-фон.
+- **INI 96.10% / 100.0%** — комментарии с CRLF и внешний wrapper
+  `(^[ \t]+)?(?=#)`; остаток 4 FN — пунктуация скобок/секций. A5 исправил
+  `\G`-якорь, из-за которого терялись хвосты строк.
 - **BAT 98.04% / 99.3%** — остаток: контексты `for/if`, `%%F` и подобные
   аппроксимации генератора.
 - **CSV 94.46%** — oracle `rainbow_csv` красит колонки по индексу (класс n/a),

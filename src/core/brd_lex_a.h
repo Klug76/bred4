@@ -21,6 +21,7 @@ typedef struct BrdLexAStacks BrdLexAStacks;
 typedef struct {
     uint32_t state;
     uint32_t ext_idx;      /* begin-capture text entry, 0 = none */
+    uint32_t anchor;       /* \G anchor to restore when this frame pops */
     uint32_t caps[BRD_LEX_A_MAX_SLOTS];
 } BrdLexAFrame;
 

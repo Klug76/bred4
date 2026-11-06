@@ -514,6 +514,75 @@ class Parser:
             return self._lit(ord(e))
         return self._lit(ord(e))
 
+    def _cls_atom(self, b):
+        """Parse one character-class member.
+
+        Returns a codepoint for a single-character member, or None after
+        adding a set (\\d, \\p{..}, POSIX class).  Escapes must work as range
+        endpoints: `[^\\x00-\\x7F]` is a common TextMate idiom in CSS/HTML."""
+        c = self.s[self.i]
+        if c == "\\":
+            self.i += 1
+            if self.i >= self.n:
+                return None
+            e = self.s[self.i]
+            self.i += 1
+            if e in "dDwWsShHvV":
+                rng = SIMPLE_ESC[e.lower()]
+                if e.isupper():
+                    self.unsupported = "negated-class-in-class"
+                b.add_ranges(rng)
+                return None
+            if e in "pP":
+                name = ""
+                if self._peek() == "{":
+                    end = self.s.find("}", self.i)
+                    name = self.s[self.i + 1:end] if end >= 0 else ""
+                    self.i = self.n if end < 0 else end + 1
+                elif self.i < self.n:
+                    name = self.s[self.i]
+                    self.i += 1
+                b.add_ranges(PROP_RANGES.get(name, PROP_RANGES["L"]))
+                return None
+            if e in "xXuU":
+                if self._peek() == "{":
+                    end = self.s.find("}", self.i)
+                    hexs = self.s[self.i + 1:end] if end >= 0 else "0"
+                    self.i = self.n if end < 0 else end + 1
+                else:
+                    k = 2 if e == "x" else 4
+                    hexs = self.s[self.i:self.i + k]
+                    self.i += k
+                try:
+                    return int(hexs, 16)
+                except ValueError:
+                    return None
+            if e in "nrtf":
+                return {"n": 10, "r": 13, "t": 9, "f": 12}[e]
+            if e == "e":
+                return 27
+            if e == "a":
+                return 7
+            if e == "0":
+                return 0
+            return ord(e)
+        if c == "[" and self.i + 1 < self.n and self.s[self.i + 1] == ":":
+            end = self.s.find(":]", self.i + 2)
+            name = self.s[self.i + 2:end] if end >= 0 else ""
+            rng = POSIX.get(name)
+            if rng is None:
+                self.unsupported = "posix-unknown-" + name
+            else:
+                b.add_ranges(rng)
+            self.i = self.n if end < 0 else end + 2
+            return None
+        if c == "&" and self.s[self.i:self.i + 2] == "&&":
+            self.unsupported = "class-intersection"
+            self.i += 2
+            return None
+        self.i += 1
+        return ord(c)
+
     def _cls(self):
         self.i += 1
         neg = False
@@ -529,69 +598,18 @@ class Parser:
                 ranges = fold_ranges(b.ranges) if self.fold else b.ranges
                 return Cls(ranges, neg)
             first = False
-            if c == "\\":
-                self.i += 1
-                if self.i >= self.n:
-                    break
-                e = self.s[self.i]
-                self.i += 1
-                if e in "dDwWsShHvV":
-                    rng = SIMPLE_ESC[e.lower()]
-                    if e.isupper():
-                        self.unsupported = "negated-class-in-class"
-                    b.add_ranges(rng)
-                elif e in "pP":
-                    name = ""
-                    if self._peek() == "{":
-                        end = self.s.find("}", self.i)
-                        name = self.s[self.i + 1:end] if end >= 0 else ""
-                        self.i = self.n if end < 0 else end + 1
-                    elif self.i < self.n:
-                        name = self.s[self.i]
-                        self.i += 1
-                    b.add_ranges(PROP_RANGES.get(name, PROP_RANGES["L"]))
-                elif e in "xXuU":
-                    if self._peek() == "{":
-                        end = self.s.find("}", self.i)
-                        hexs = self.s[self.i + 1:end] if end >= 0 else "0"
-                        self.i = self.n if end < 0 else end + 1
-                    else:
-                        k = 2 if e == "x" else 4
-                        hexs = self.s[self.i:self.i + k]
-                        self.i += k
-                    try:
-                        cp = int(hexs, 16)
-                        b.add(cp, cp)
-                    except ValueError:
-                        pass
-                elif e in "nrtf":
-                    cp = {"n": 10, "r": 13, "t": 9, "f": 12}[e]
-                    b.add(cp, cp)
-                else:
-                    b.add(ord(e), ord(e))
+            lo = self._cls_atom(b)
+            if lo is None:
                 continue
-            if c == "[" and self.i + 1 < self.n and self.s[self.i + 1] == ":":
-                end = self.s.find(":]", self.i + 2)
-                name = self.s[self.i + 2:end] if end >= 0 else ""
-                rng = POSIX.get(name)
-                if rng is None:
-                    self.unsupported = "posix-unknown-" + name
-                else:
-                    b.add_ranges(rng)
-                self.i = self.n if end < 0 else end + 2
-                continue
-            if c == "&" and self.s[self.i:self.i + 2] == "&&":
-                self.unsupported = "class-intersection"
-                self.i += 2
-                continue
-            # range?
-            lo = ord(c)
-            self.i += 1
             if self.i + 1 < self.n and self.s[self.i] == "-" and \
                self.s[self.i + 1] != "]":
-                hi = ord(self.s[self.i + 1])
-                self.i += 2
-                b.add(lo, hi)
+                self.i += 1
+                hi = self._cls_atom(b)
+                if hi is None:
+                    b.add(lo, lo)
+                    b.add(ord("-"), ord("-"))
+                else:
+                    b.add(lo, hi)
             else:
                 b.add(lo, lo)
         self.unsupported = self.unsupported or "unterminated-class"
