@@ -35,7 +35,10 @@ bred4/
                           # карта/landmarks/чекпойнт), brd_ini (строчный формат
                           # stores), brd_search (Two-Way memmem, Unicode fold,
                           # перечисление совпадений), brd_fold_table (генерируемая
-                          # CaseFolding C+S), text grid/layout
+                          # CaseFolding C+S), text grid/layout,
+                          # brd_lang (глобы/filenames → язык), brd_lex (Pike-VM:
+                          # состояния, спаны, captures), brd_lex_tables_*
+                          # (генерируемые таблицы), brd_bracket (T7)
     platform/win32/       # win_main (контроллер) + win_main_save/menu/mru/recovery
                           #   + win_main_layout + win_toolbar + win_main_internal.h;
                           # win_ui (оконные display-флаги), win_doc_load (общий
@@ -56,6 +59,8 @@ bred4/
                           # меню/тулбар/статусбар/диалоги (меню и контекстное
                           # меню собираются кодом, тулбар — win_toolbar.c,
                           # статусбар — win_statusbar.c)
+  tools/                  # gen_lex_tables.py + grammars/<lang>/ (TextMate-исходники,
+                          # LICENSE) + gen_width_table.py / gen_fold_table.py
   tests/                  # utest.h (sheredom) + ubench.h; posix_vmem.c для запуска ядра нативно
   assets/                 # sample_minified.js (2.3 МБ, одна строка), emoji/CJK/RI-файлы, ascii-таблицы
 ```
@@ -170,8 +175,9 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
   `brd_deriv.h/.c`, владелец — doc layer, grid только заполняет): кластерная карта M2
   (`{byte_off, cells}`, оконная для длинных строк), landmarks и
   чекпойнт `(ck_byte, ck_cell)`: row-local граница кластера с абсолютной клеткой, не
-  привязанная к `version` карты. Байтовые спаны подсветки Т10 и `lex_end` — запланированы,
-  в `BrdDeriv` их пока нет. Чекпойнт транслирует `brd_deriv_note_edit`
+  привязанная к `version` карты. Состояние лексера на строку живёт в `BrdLine.pad`
+  (u16, интернированный id контекст-стека), спаны подсветки эфемерны; в `BrdDeriv` —
+  только чекпойнты длинных строк (backlog; при капе 32 КБ не нужны). Чекпойнт транслирует `brd_deriv_note_edit`
   (insert/delete/undo/redo), сидят `brd_deriv_seed`/`brd_cluster_walk`; структурные
   операции чекпойнт сбрасывают. Тот же `brd_cluster_walk` обслуживает `brd_doc_snap_col`,
   `brd_grid_cell_of_col` и wrap-конвертер `brd_wrap_byte_cell`; правило середины кластера
@@ -219,7 +225,7 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
 - Слайсинг: на строку — видимый диапазон колонок + запас (≈4 кластера); порог «длинной строки» ~8000 символов; края слайса выравниваются по границам кластеров (проект из DESIGN_prototype.md:328-350, не реализованный там).
 - Отрисовка слайса: `IDWriteTextLayout` короткого слайса + `Draw` в кастомный `IDWriteTextRenderer`, который переписывает `glyphAdvances` на сетку: `newAdvances[first] = cols*cell_w − Σ(advance хвостовых глифов кластера)` (хвостовые оставляются естественными — сохраняется шейпинг комбинирующих). `glyphOffsets` НЕ обнуляются: DWrite кладёт в них размещение zero-advance-меток над базой — зануление сдвигает диакритику на клетку вправо. origin раны = `originX_текст-области + gridX_окна` со снапом 1/3 px; все x считаются относительно **начала окна** (h_scroll в no-wrap, начало визуального ряда в wrap) и в double — абсолютная клетка глубоко в мега-строке это миллионы px, где шаг float равен пикселю, и глифы одного ряда разъезжались на пиксель при смене точек переноса. Проверено логом d2d_two_lines1: CJK 18→20, emoji 24.71→20.
 - Внимание: `clusterMap[i]` ран-относительный — обязательно прибавлять `glyphRunDescription->textPosition` (ошибка, найденная в эксперименте).
-- Подсветка/цвета: эффекты вешаются на цветовые **спаны**, не на кластеры (в d2d_two_lines1 SetDrawingEffect на кластер резал всё на 1-глифовые руны — 16k рун в логе; не повторять).
+- Подсветка/цвета: style-байт кластера (`BrdGlyphCluster.style`), кисти из палитры темы; суб-спаны captures раскладываются по кластерам при сборке слайса (границу внутри кластера определяет стартовый байт). `SetDrawingEffect` не используется (в d2d_two_lines1 он резал всё на 1-глифовые руны — 16k рун в логе; не повторять).
 - DPI: рендер-таргет в identity 96 DPI, все величины заранее масштабируются вручную в физические пиксели (1 DIP = 1 px) — иначе D2D масштабирует после раскладки и размывает ClearType. Зум — пересборкой формата, не SetTransform.
 - Win7-совместимость: автоматический fallback шрифтов в `IDWriteTextLayout` появился только в Win8.1; на Win7 — свой выбор шрифта по диапазонам codepoint (Consolas → CJK-шрифт → Segoe UI Symbol и т.п.) на уровне сегментации слайса. Мы и так сегментируем — ложится в архитектуру. Цветные emoji в v1 недоступны принципиально (bitmap-глифы требуют `ID2D1DeviceContext4`); на Win7+ — монохром через fallback. См. M8.
 - ClearType: Natural, системные gamma/contrast/level; `IsPixelSnappingDisabled = FALSE` в кастомном рендерере критично.
@@ -321,7 +327,7 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
   (мультиоконность от одного процесса исключена — решение автора 2026-10-23); класс
   `Bred4MainWnd`; edit-панель — дочерний HWND-класс `Bred4EditCtrl` (состояние в `GWLP_USERDATA`, аллокация в `WM_NCCREATE`, освобождение в `WM_NCDESTROY`).
 - Split: панели разделяют один `BrdDoc`, у каждой свой `EditorView` (разделитель перетаскивается мышью; во время drag — линия-превью, панели догоняют после паузы ~150 мс и окончательно перекладываются на отпускании; frame-логика — `win_main_split.c`, чистая арифметика — `win_split.c`). Доля хранится в permille (`split_permille`, 50..950, default 500), переживает resize/DPI. Синхронизация: `WM_APP_DOC_CHANGED` **только через SendMessage** (lParam — указатель на стек; PostMessage = use-after-free). lParam — `BrdEditNote`: `steps` — цепочка `BrdEditInfo` по фактическим шагам (undo/redo группы, транзакция «удалить выделение + вставить»), сосед проводит через неё каретку/выделение и климпит один раз в конце; `wrap` — цепочка для пересчёта wrap-раскладки (для undo/redo — суммарный net-`BrdEditInfo`, т.к. промежуточных строк в конечном документе уже нет).
-- Оконные display-опции (`wrap`, `invisibles`, `line_numbers`, `split_permille`) живут в frame-owned `WinUiState` (`win_ui.c`): меню и тулбар читают его, панели получают applied mirror через `win_ui_apply_all`; `WinSettings` хранит persisted `show_line_numbers` и `split_permille`. `overwrite`/`crosshair` остаются per-pane. Debug-дефолты invisibles задаёт инициализация кадра, не `WM_NCCREATE`.
+- Оконные display-опции (`wrap`, `invisibles`, `line_numbers`, `split_permille`) живут в frame-owned `WinUiState` (`win_ui.c`): меню и тулбар читают его, панели получают applied mirror через `win_ui_apply_all`; `WinSettings` хранит persisted `show_line_numbers`, `split_permille` и `find_avoid_occlusion` (переезд виджета поиска с совпадения, default off). `overwrite`/`crosshair` остаются per-pane. Debug-дефолты invisibles задаёт инициализация кадра, не `WM_NCCREATE`.
 - Статусбар — единый владелец `win_statusbar.c/h`: создание, 5 частей (Ln/Col, char at caret, encoding/BOM, EOL, diagnostics), DPI-fallback и все тексты. `win_main_layout` только спрашивает высоту; прямых `SB_SETTEXTW`/`SB_SETPARTS` вне модуля нет.
 - DPI: PerMonitorV2-манифест; `WM_DPICHANGED` приходит только top-level — пересылается панелям приватным сообщением. На Win7 — системный DPI, зум ручной. Все DIP-величины предмасштабируются (см. §6).
 - Тулбар: comctl32 `TOOLBARCLASSNAME`; иконки `res/tools24.bmp` (24px, bred3), кнопка 32×32 при 96 dpi. При смене DPI тулбар пересобирается, иконки масштабируются `StretchBlt` (nearest-neighbour, чтобы фон-цвет-ключ `COLOR_BTNFACE` оставался точным). Кнопки без текста (`iString = -1`), тултипы приходят через `TBN_GETINFOTIP`. Кнопка Open — `TBSTYLE_DROPDOWN`: иконка открывает диалог, стрелка — MRU-меню. Состояние кнопок событийное (`BRED4WM_CARET`/`DOC_CHANGED`/`PANE_FOCUSED`/`SET_WRAP`), Paste обновляется по `WM_CLIPBOARDUPDATE`; повторные обновления гасит кэш битовой маски.
@@ -398,7 +404,113 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
 - Стрессы: `sample_minified.js` (2.3 МБ одна строка) — слайсинг/скролл; emoji/CJK/RI-ассеты — кластеризация/сетка.
 - Визуальные: ASCII-таблицы и ASCII-art — выравнивание колонок = критерий моноширинности.
 - Круговой тест сохранения: open→save без правок = побайтовое совпадение; open→edit→save: нетронутые строки побайтово, изменённые — в исходной кодировке/EOL.
+- Подсветка: `test_brd_lex` (golden-токены по языкам, инкремент ≡ полный релекс,
+  конвергенция watermark), `test_brd_bracket`; oracle-golden `vscode-textmate` —
+  маленькие дампы в `tests/assets` (Node остаётся только в пробнике `lex_probe1`);
+  `bench_lex` (MB/s, кадр, approx). Числа-ориентиры — r1/r4/r5/r3.
 - Fuzz/soak decode→edit→save→reload — отсутствует (backlog P3.6c).
+
+## 12. Подсветка: T7 и T10
+
+### 12.1 Слои и модули
+
+- core: `brd_lang` (глобы/filenames → язык, минимальный sniff), `brd_lex` (Pike-VM:
+  контекст-стек, состояния, спаны, captures), `brd_lex_tables_<lang>.c/h`
+  (генерируемые таблицы, checked in), `brd_bracket` (T7).
+- platform: тонкая обвязка `win_edit_lex` (запрос спанов; собственного кэша нет —
+  `RowCache` уже ключуется), style-байт в `BrdGlyphCluster`, палитра темы,
+  `BRD_FILL_BRACKET`, настройки `win_prefs`, UI выбора языка.
+- tools: `gen_lex_tables.py` + `tools/grammars/<lang>/` (исходные TextMate JSON/plist
+  и LICENSE); сгенерированные таблицы checked in, как `brd_width_table`/`brd_fold_table`.
+
+### 12.2 Документ и инкремент
+
+- Состояние на строку — u16 в `BrdLine.pad`: интернированный id контекст-стека
+  (элемент: правило + базовый класс `contentName`/`name` + захваты begin для heredoc).
+  `0xFFFF` = unknown; 0 — начальное состояние.
+- `lex_valid_to` (watermark): состояния строк `< valid_to` достоверны. Правка опускает
+  watermark до минимальной затронутой строки через единую точку
+  `brd_doc_touch_content(doc,min_row)` (бамп `content_version` + сброс сканов).
+  Split/merge двигают `BrdLine[]` — состояния сдвигаются вместе со строками и ниже
+  правки остаются верными (поток байт не меняется).
+- Релекс: от watermark вниз до совпадения нового начального состояния со старым pad;
+  обычный ввод останавливается на первой строке. Смена языка — `watermark=1`,
+  `lex_gen++`.
+- Спаны эфемерны: `brd_lex_line(doc,row)` + признак яруса; `RowCache` ключуется
+  `content_version`+`lex_gen`. Глобальная память — 2 Б/строку.
+- Ярусы: **A** — достоверный (состояния + скан); **B** — approx (`state 0`, pad не
+  пишется) для строк ≥32 КБ и для неизвестного состояния сверху; переход B→A меняет
+  только цвета (принято).
+- Капы: строка 32 КБ (approx), документ 16 МБ (подсветка off).
+- Фон: doc-level `lex_scan_*` по шаблону `max_scan_*`, pane-таймеры идемпотентны;
+  gap-first к низу вьюпорта при approx-строках; sync-кусок при открытии ~50 мс.
+- Чекпойнты внутри длинной строки (`BrdDeriv`) — backlog (при капе не нужны).
+
+### 12.3 Движок
+
+- Семантика TextMate — поиск ближайшего совпадения. Реализация: ordered-choice в
+  позиции + fallback «съесть 1 символ как other»; для границ токенов эквивалентно
+  earliest-match (r3: JSON 100%).
+- Pike-VM: приоритетные потоки (leftmost-first), байтовые классы, patch-list Thompson;
+  fast paths: литерал (`memcmp`), один класс, жадный run класса; stopmask run-skip;
+  BOL-якорь позиционно; per-state fmask; first-byte dispatch.
+- Regex-подмножество: литералы/классы/группы/квантификаторы/`^$`/`\b`; lookahead
+  (под-программа без потребления); lookbehind с max-width (≤16 Б в волне; 4
+  несвязываемых правила — деградация); `\G` = начало текущего скана, не позиция
+  попытки; `(?x)` снимается генератором; POSIX/`\p` разворачиваются; `\A/\z` = BOL/EOL.
+- Контексты: `begin/end/while`, `contentName`/`name` → базовый класс; captures →
+  суб-спаны; begin-захваты доступны end-программе (PHP heredoc). Backrefs/subroutines
+  внутри паттерна не поддерживаются: Markdown (23%) и C# tuple (6%) деградируют.
+- Trie/AC для крупных литеральных альтернатив обязателен (r5: 4.7 µs/попытка без него).
+- Escape-байты `U+DCxx` — word-класс (UTF-8 lead/continuation), токены не рвутся.
+- Вложенные грамматики: `include`/`contentName` разрешаются генератором; кадр стека
+  несёт grammar id; HTML↔JS/CSS, PHP↔HTML, Markdown fences.
+
+### 12.4 Рендер
+
+- `BrdGlyphCluster.style` (0 plain, 1 dim, 2..N классы); палитра кистей в обеих точках
+  создания (кадр/PNG); суб-run по style.
+- Спаны подсветки → кластеры: merge по байтам; границу внутри кластера определяет
+  стартовый байт. `all_simple` не ломается (цвет не влияет на геометрию).
+- `RowCache` ключ += `lex_gen`; тема меняет только палитру (кэш не инвалидируется).
+
+### 12.5 Язык, типы, настройки
+
+- Реестр: глобы/filenames/`firstLineMatch` из манифестов VS Code (`package.json`,
+  `language-configuration.json`), генерируемая таблица; sniff — только когда путь не
+  дал язык (`.txt`/`.log` = Plain Text).
+- Приоритет: per-file (recovery/MRU `lang=`) > per-type (`[highlight] mode/syntax`) >
+  авто. Смена языка при Save As/Reload As пересчитывается.
+- UI: per-type 3-state + синтаксис (страницы Defaults/Current type), кнопка-иконка
+  Syntax ▼ (`TBSTYLE_DROPDOWN`) + View → Syntax; MRU/recovery поле `lang`.
+- Настройки: `syntax_highlight`, `highlight_brackets`; секция `[highlight]` в settings.ini.
+
+### 12.6 T7 — парные скобки
+
+- `brd_bracket_match`: скобка под кареткой (байт в `col`, затем `col-1`), пара из
+  `language-configuration`, вложенность, лимит 256 КБ / 4096 строк; превышение =
+  «пары нет» (unmatched-пометка не ставится — неотличимо).
+- Кэш в `EditState` по `(content_version,row,col)`; результат — поля `BrdView.brk_*`;
+  расчёт на перемещении каретки, не в кадре.
+- Рендер: два `BRD_FILL_BRACKET` (wrap-aware); при активной селекции подсветка
+  сохраняется. T7.1 (учёт строк/комментариев по lex-спанам) — после M7.6.
+
+### 12.7 Тесты и эталон
+
+- Core: golden-токены, инкремент ≡ полный релекс, конвергенция watermark,
+  captures/heredoc, вложенные контексты, escape/CRLF/BOM, approx-детерминизм.
+- Oracle: `vscode-textmate` 9.3.2 (пробник `lex_probe1/r3_oracle`); маленькие
+  golden-дампы в `tests/assets`; Node в ctest не входит.
+- Perf: `bench_lex`; ориентиры r5 — Release JSON 51.8, XML 153.6; Debug 20.5;
+  кадр 41.6/99 µs; approx 0.13/0.31 мс.
+- r3: JSON 100%, INI 87.4%, XML 19→45.1% (прототип; цель после полной модели — ≥95%).
+
+### 12.8 Упаковка и лицензии
+
+- `tools/grammars/<lang>/` — исходные грамматики + LICENSE; `gen_lex_tables.py`;
+  сгенерированные `src/core/brd_lex_tables_<lang>.c/h`.
+- `docs/third_party.md` — MIT VS Code + upstream-авторы; CSV `rainbow_csv`; тема — H4.
+- Рост числа языков → per-language объектники/CMake-опции при необходимости.
 
 ## Открытые вопросы дизайна
 
@@ -425,13 +537,16 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
 - **D5. Хранилище состояния приложения.** РЕШЕНО (2026-11-05): три независимых файла
   в `%LOCALAPPDATA%\Bred4` (UTF-8, у каждого свой `version=1`).
   `settings.ini` — `[settings]` (`reload_on_activate=0|1|2`; `show_line_numbers=0|1`;
-  `split_permille=50..950`; отсутствие ключей — defaults `2`, `1` и `500`), владелец
+  `split_permille=50..950`; `find_avoid_occlusion=0|1`; отсутствие ключей —
+  defaults `2`, `1`, `500` и `0`), владелец
   `win_prefs`, слияние по полям относительно последнего загруженного снимка.
   Runtime-копия оконных display-флагов и доли split — frame-owned `WinUiState`
   (`win_ui.c`); `WinSettings.show_line_numbers`/`split_permille` — только persisted
   слой, меню/тулбар читают `g_ui`. `find.ini` — `[find]` (`flags=`,
   `pattern=`) и `[replace]` (`text=`), владелец `win_find_store`, слияние —
   local-first union историй, флаги локальные, запись пропускается без изменений.
+  `flags`: биты 0-1 — case/whole word, бит 2 — wrap, бит 3 — поиск при наборе
+  (search-as-you-type), default on для свежего файла.
   `mru.ini` — `[recent]`, владелец `win_mru`, запись
   `used_ft\tencoding\tview_flags\tcaret_row\tcaret_col\tcaret_cell\tsrc_off\tsrc_line_off\tsrc_at_eol\tcaret_affinity\th_scroll\tv_scroll\t<путь>`
   (hex — used_ft/src_off/src_line_off; percent-escaping пути; `encoding` — `-1`
@@ -468,3 +583,9 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
   скорректирован, REQUIREMENTS); фича отложена в backlog до реализации Т12/мультикурсора,
   тогда диапазон будет потоковым (STREAM) с явным запретом при BLOCK — как и
   задумывалось. Причина: без блочных операций семантика прямоугольника не проверяема.
+- **D8 (T10) — ЗАКРЫТ 2026-11-06.** Формат определений — TextMate/VS Code грамматики
+  (r1: без lookaround проходят 4/16, с lookahead+lookbehind — 15/16; r3: покрытие JSON
+  100%). Движок — собственный Pike-VM; внешний рантайм не вендорится.
+- **D9 (T10) — ЗАКРЫТ 2026-11-06.** Backrefs/subroutines внутри паттерна не
+  поддерживаются; captures (суб-спаны) + begin→end heredoc (PHP); Markdown/C# —
+  локальная деградация; trie/AC для крупных литеральных альтернатив обязателен.
