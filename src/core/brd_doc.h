@@ -30,8 +30,9 @@
  *
  * content_version is the single coarse invalidation key for everything
  * derived from content (render caches in sibling panes, wrap tables,
- * highlighting cascade); it is bumped by every edit and every undo/redo
- * step.
+ * highlighting cascade); it is bumped only by brd_doc_touch_content(),
+ * the single invalidation point every edit and undo/redo step goes
+ * through.
  *
  * PORTING RULE: everything under src/core must compile without any
  * platform headers.
@@ -155,6 +156,14 @@ typedef struct {
     uint32_t   scratch_gap_end;
     BrdLex    *lex;            /* tier-B highlighter; NULL = plain     */
     uint32_t   lex_gen;        /* invalidates row caches on language  */
+    /* Tier-A (authoritative) lexer watermark. lex_valid_to is the number
+     * of leading rows whose start state in BrdLine.pad may be trusted;
+     * lex_scan_* describe the background pass. brd_doc_touch_content()
+     * is the only writer of the invalidation part. */
+    uint32_t   lex_valid_to;
+    uint32_t   lex_scan_version; /* content_version the pass started at */
+    int        lex_scan_row;     /* next row the pass resumes at        */
+    bool       lex_scan_active;  /* a background pass is in progress    */
 } BrdDoc;
 
 /* The ONLY way to reach a line struct. Re-read after any pool operation
@@ -178,6 +187,12 @@ BrdDoc *brd_doc_from_file(BrdFile *file, FloPool *pool);
 size_t brd_doc_line_array_bytes(int line_count);
 
 void    brd_doc_close(BrdDoc *doc);
+
+/* The single content-invalidation point: bumps content_version and drops
+ * the tier-A watermark to min_row (nothing below the first changed row can
+ * be trusted) and cancels a running scan snapshot. Every mutation calls
+ * it exactly once, including undo/redo. */
+void    brd_doc_touch_content(BrdDoc *doc, int min_row);
 
 /* ── Content access ────────────────────────────────────────────────── */
 

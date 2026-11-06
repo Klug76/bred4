@@ -222,7 +222,7 @@ bool apply_replace_series(BrdDoc *doc, const uint8_t *b, uint32_t len,
 
     if (forward) escapes_sub(doc, esc_removed);
     else         escapes_add(doc, esc_added);
-    doc->content_version++;
+    brd_doc_touch_content(doc, ri ? rows[0] : 0);
     for (uint32_t r = 0; r < ri; r++) cells_bump(doc, rows[r], 0);
 
     free(rows);

@@ -19,6 +19,7 @@
 #include "core/brd_save.h"
 #include "core/brd_sesc.h"
 #include "core/brd_cluster.h"
+#include "core/brd_lex.h"
 #include "core/brd_alloc.h"
 #include "test_vmem.h"
 #include <string.h>
@@ -1027,6 +1028,81 @@ UTEST_F(DocFixture, ContentVersionMonotonic)
 
     ASSERT_TRUE(brd_doc_redo(doc, &ei, &nr, &nc, NULL, NULL, NULL));
     ASSERT_GT(doc->content_version, v);
+}
+
+/* The tier-A watermark drops through brd_doc_touch_content only: every
+ * mutation lowers it to the first changed row and cancels the scan. */
+UTEST_F(DocFixture, TouchContentLowersLexWatermark)
+{
+    BrdDoc *doc = utest_fixture->doc;
+    BrdEditInfo ei;
+    int nr = 0, nc = 0;
+
+    for (int r = 0; r < 6; r++) {
+        if (r) ASSERT_TRUE(brd_doc_enter(doc, r - 1, 1, &ei, &nr, &nc));
+        ASSERT_TRUE(brd_doc_insert_bytes(doc, r, 0, (const uint8_t *)"x", 1,
+                                         &ei, &nr, &nc));
+    }
+
+    ASSERT_TRUE(brd_lex_attach(doc, BRD_LANG_JSON));
+    ASSERT_EQ(1u, doc->lex_valid_to);
+    ASSERT_FALSE(doc->lex_scan_active);
+    ASSERT_EQ(0, doc->lex_scan_row);
+    ASSERT_EQ(doc->content_version, doc->lex_scan_version);
+
+    doc->lex_valid_to = 6;
+    doc->lex_scan_active = true;
+    ASSERT_TRUE(brd_doc_insert_cp(doc, 2, 0, 'y', &ei, &nr, &nc));
+    ASSERT_EQ(2u, doc->lex_valid_to);
+    ASSERT_FALSE(doc->lex_scan_active);
+    ASSERT_EQ(2, doc->lex_scan_row);
+    ASSERT_EQ(doc->content_version, doc->lex_scan_version);
+
+    doc->lex_valid_to = 6;
+    ASSERT_TRUE(brd_doc_undo(doc, &ei, &nr, &nc, NULL, NULL, NULL));
+    ASSERT_EQ(2u, doc->lex_valid_to);
+
+    doc->lex_valid_to = 6;
+    ASSERT_TRUE(brd_doc_redo(doc, &ei, &nr, &nc, NULL, NULL, NULL));
+    ASSERT_EQ(2u, doc->lex_valid_to);
+
+    doc->lex_valid_to = 6;
+    ASSERT_TRUE(brd_doc_insert_cp(doc, 0, 0, 'z', &ei, &nr, &nc));
+    ASSERT_EQ(0u, doc->lex_valid_to);
+
+    brd_lex_detach(doc);
+    ASSERT_EQ(0u, doc->lex_valid_to);
+}
+
+/* A series notification carries no delta_rows; the watermark must use the
+ * first changed row of the quads, not the caret row. A refused series
+ * changes neither the version nor the watermark. */
+UTEST_F(DocFixture, ReplaceSeriesWatermarkUsesFirstQuadRow)
+{
+    BrdDoc *doc = utest_fixture->doc;
+    BrdEditInfo ei;
+    int nr = 0, nc = 0;
+
+    for (int r = 0; r < 6; r++) {
+        if (r) ASSERT_TRUE(brd_doc_enter(doc, r - 1, 1, &ei, &nr, &nc));
+        ASSERT_TRUE(brd_doc_insert_bytes(doc, r, 0, (const uint8_t *)"x", 1,
+                                         &ei, &nr, &nc));
+    }
+    ASSERT_TRUE(brd_lex_attach(doc, BRD_LANG_JSON));
+
+    doc->lex_valid_to = 6;
+    BrdFindMatch m[2] = { { 1, 0, 1 }, { 4, 0, 1 } };
+    ASSERT_TRUE(brd_doc_replace_matches(doc, m, 2, (const uint8_t *)"y", 1,
+                                        0, 0, &ei));
+    ASSERT_EQ(1u, doc->lex_valid_to);
+
+    BrdFindMatch bad = { 99, 0, 1 };
+    uint32_t version = doc->content_version;
+    doc->lex_valid_to = 6;
+    ASSERT_FALSE(brd_doc_replace_matches(doc, &bad, 1, (const uint8_t *)"y", 1,
+                                         0, 0, &ei));
+    ASSERT_EQ(6u, doc->lex_valid_to);
+    ASSERT_EQ(version, doc->content_version);
 }
 
 /* cells scalar: since M3 growth is synchronous — short lines re-derive
