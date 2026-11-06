@@ -1,0 +1,1153 @@
+#include "brd_lex_a.h"
+#include <stdlib.h>
+#include <string.h>
+
+/*
+ * brd_lex_a.c — Pike VM over the generated tier-A tables (ported from
+ * lex_probe1/r6_runtime/rt.c, minus backrefs/profiling/dump).
+ */
+
+#define MAX_STACK      256
+#define MAX_SCRATCH      8
+#define CAP_NODES  (1u << 17)
+#define LB_CACHE_BITS   14
+#define LB_CACHE_SIZE (1u << LB_CACHE_BITS)
+
+#define TP_ICASE    1
+#define TP_OPT_BS   2
+#define TP_LEAD_WB  4
+#define TP_TAIL_WB  8
+#define TP_TAIL_EOL 16
+#define TP_TAIL_NEG 32
+#define TP_LB_NEG   64
+
+typedef struct {
+    uint32_t slot, value, parent;
+} CapNode;
+
+typedef struct {
+    uint32_t pc, cap;
+} Thread;
+
+typedef struct {
+    uint32_t *visited;
+    uint32_t *clist, *nlist;
+    Thread   *tlist, *tnlist, *tstack;
+    uint32_t  gen;
+    int       cap;
+} Scratch;
+
+typedef struct {
+    uint32_t state;
+    uint32_t caps[BRD_LEX_A_MAX_SLOTS];
+} Frame;
+
+typedef struct {
+    uint32_t set, epoch;
+    int      pos;
+    uint8_t  neg, val, used;
+} LbCacheEnt;
+
+struct BrdLexAVm {
+    const BrdLexAGrammar *g;
+    Scratch        scr[MAX_SCRATCH];
+    CapNode       *cap_pool;
+    uint32_t       cap_n;
+    LbCacheEnt    *lb_cache;
+    uint32_t       lb_epoch;
+    Frame         *stack;
+};
+
+typedef struct {
+    BrdLexAVm            *vm;
+    const BrdLexAGrammar *g;
+    const uint8_t        *s;
+    int line_start, line_end, line_limit;
+    int depth;
+} Mctx;
+
+static int32_t match_prog(Mctx *c, uint32_t prog_id, int pos, int scan_start,
+                          const uint32_t *init, uint32_t *out,
+                          int require_end);
+static int lookbehind_ok(Mctx *c, const BrdLexAIns *in, int pos,
+                         int scan_start);
+static int xml_empty_ok(const Mctx *c, uint32_t s0, uint32_t s1, int pos);
+
+static inline const BrdLexAIns *ins_at(const BrdLexAGrammar *g, uint32_t i)
+{
+    return &g->ins[i];
+}
+
+static inline const BrdLexAProg *prog_at(const BrdLexAGrammar *g, uint32_t i)
+{
+    return &g->progs[i];
+}
+
+static inline const BrdLexAState *state_at(const BrdLexAGrammar *g, uint32_t i)
+{
+    return &g->states[i];
+}
+
+static inline const uint32_t *mask_at(const BrdLexAGrammar *g, uint32_t i)
+{
+    return g->masks[i].w;
+}
+
+static inline const BrdLexATrie *trie_at(const BrdLexAGrammar *g, uint32_t i)
+{
+    return &g->tries[i];
+}
+
+static inline const BrdLexATrieNode *trie_node_at(const BrdLexAGrammar *g,
+                                                  uint32_t i)
+{
+    return &g->trie_nodes[i];
+}
+
+static inline const BrdLexATrieEdge *trie_edge_at(const BrdLexAGrammar *g,
+                                                  uint32_t i)
+{
+    return &g->trie_edges[i];
+}
+
+static inline const BrdLexATrieWord *trie_word_at(const BrdLexAGrammar *g,
+                                                  uint32_t i)
+{
+    return &g->trie_words[i];
+}
+
+static inline const BrdLexATrieProg *trie_prog_at(const BrdLexAGrammar *g,
+                                                  uint32_t i)
+{
+    return &g->trie_progs[i];
+}
+
+static const uint8_t *str_ptr(const BrdLexAGrammar *g, uint32_t i)
+{
+    return g->str_data + g->str_offs[i];
+}
+
+static int mask_has(const uint32_t *m, uint8_t b)
+{
+    return (int)((m[b >> 5] >> (b & 31)) & 1u);
+}
+
+static int first_ok(const BrdLexAProg *p, uint8_t b)
+{
+    if (p->simple_kind & 0x80) return 1;
+    return mask_has(p->first, b);
+}
+
+static int is_word(uint8_t ch)
+{
+    return (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z')
+        || (ch >= '0' && ch <= '9') || ch == '_' || ch >= 0x80;
+}
+
+/* ── capture chains ───────────────────────────────────────────────────── */
+
+static uint32_t cap_alloc(BrdLexAVm *vm, uint32_t slot, uint32_t value,
+                          uint32_t parent)
+{
+    if (vm->cap_n >= CAP_NODES) return 0;
+    CapNode *n = &vm->cap_pool[vm->cap_n];
+    n->slot = slot;
+    n->value = value;
+    n->parent = parent;
+    return vm->cap_n++;
+}
+
+static uint32_t cap_get(BrdLexAVm *vm, uint32_t cap, uint32_t slot,
+                        uint32_t dflt)
+{
+    for (uint32_t c = cap; c; c = vm->cap_pool[c].parent)
+        if (vm->cap_pool[c].slot == slot) return vm->cap_pool[c].value;
+    return dflt;
+}
+
+static void caps_resolve(BrdLexAVm *vm, uint32_t cap, const uint32_t *init,
+                         uint32_t *out)
+{
+    uint8_t seen[BRD_LEX_A_MAX_SLOTS];
+    memset(seen, 0, sizeof(seen));
+    if (init) memcpy(out, init, sizeof(uint32_t) * BRD_LEX_A_MAX_SLOTS);
+    else memset(out, 0xFF, sizeof(uint32_t) * BRD_LEX_A_MAX_SLOTS);
+    for (uint32_t c = cap; c; c = vm->cap_pool[c].parent) {
+        uint32_t slot = vm->cap_pool[c].slot;
+        if (slot < BRD_LEX_A_MAX_SLOTS && !seen[slot]) {
+            out[slot] = vm->cap_pool[c].value;
+            seen[slot] = 1;
+        }
+    }
+}
+
+/* ── lookbehind ───────────────────────────────────────────────────────── */
+
+static int lb_simple_ok(const Mctx *c, const BrdLexAIns *in, int pos)
+{
+    const BrdLexAGrammar *g = c->g;
+    int width = in->mask;
+    int start = pos - width;
+    int ok = 0;
+    if (in->arg & 2) {
+        if (pos == c->line_start) ok = 1;
+    }
+    if (!ok && width > 0 && start >= c->line_start) {
+        uint32_t ids[3] = {
+            (in->a >> 20) & 0x3FFu,
+            (in->a >> 10) & 0x3FFu,
+            in->a & 0x3FFu,
+        };
+        ok = 1;
+        for (int i = 0; i < width; i++) {
+            if (!mask_has(mask_at(g, ids[i]), c->s[start + i])) {
+                ok = 0;
+                break;
+            }
+        }
+    }
+    if (in->arg & 4) {
+        if (start != c->line_start) ok = 0;
+    }
+    if (in->arg & 1) ok = !ok;
+    return ok;
+}
+
+static int lb_set_check(const Mctx *c, uint32_t set_id, int neg, int pos,
+                        int cacheable)
+{
+    BrdLexAVm *vm = c->vm;
+    const BrdLexAGrammar *g = c->g;
+    uint32_t h = ((set_id * 2654435761u) ^ ((uint32_t)pos * 2246822519u)
+                  ^ (neg ? 0x9E3779B9u : 0)) & (LB_CACHE_SIZE - 1);
+    if (cacheable) {
+        LbCacheEnt *ce = &vm->lb_cache[h];
+        if (ce->used && ce->epoch == vm->lb_epoch && ce->set == set_id
+            && ce->pos == pos && ce->neg == (uint8_t)neg)
+            return ce->val;
+    }
+    const BrdLexALbSet *set = &g->lbsets[set_id];
+    const BrdLexALbAlt *alts = &g->lbalts[set->alt_first];
+    uint16_t ac = set->alt_count;
+    uint32_t count = ac & 0x7FFFu;
+    int found = 0;
+    if (!(ac & 0x8000u) && pos > c->line_start && pos <= c->line_limit) {
+        if (!mask_has(mask_at(g, set->tail_mask), c->s[pos - 1])) {
+            if (cacheable) {
+                vm->lb_cache[h] = (LbCacheEnt){
+                    .set = set_id, .epoch = vm->lb_epoch, .pos = pos,
+                    .neg = (uint8_t)neg, .val = (uint8_t)neg, .used = 1,
+                };
+            }
+            return neg;
+        }
+    }
+    for (uint32_t ai = 0; ai < count && !found; ai++) {
+        const BrdLexALbAlt *a = &alts[ai];
+        int start = pos - a->width;
+        if (start < c->line_start) continue;
+        if (a->anchor != 0xFF && start + a->anchor != c->line_start)
+            continue;
+        const uint16_t *mids = &g->lbmask_ids[a->mask_first];
+        int ok = 1;
+        for (int i = 0; i < a->width; i++) {
+            if (!mask_has(mask_at(g, mids[i]), c->s[start + i])) {
+                ok = 0;
+                break;
+            }
+        }
+        if (ok) found = 1;
+    }
+    if (neg) found = !found;
+    if (cacheable) {
+        vm->lb_cache[h] = (LbCacheEnt){
+            .set = set_id, .epoch = vm->lb_epoch, .pos = pos,
+            .neg = (uint8_t)neg, .val = (uint8_t)found, .used = 1,
+        };
+    }
+    return found;
+}
+
+static int lb_set_ok(const Mctx *c, const BrdLexAIns *in, int pos)
+{
+    return lb_set_check(c, in->mask, in->arg & 1, pos, 1);
+}
+
+/* ── trie ─────────────────────────────────────────────────────────────── */
+
+static int trie_tail_ok(const Mctx *c, const BrdLexATrieProg *tp, int j)
+{
+    int ok = 0;
+    if ((tp->flags & TP_TAIL_EOL) && j == c->line_end) ok = 1;
+    if (!ok && tp->tail_mask != UINT32_MAX && j < c->line_limit
+        && mask_has(mask_at(c->g, tp->tail_mask), c->s[j]))
+        ok = 1;
+    if (tp->flags & TP_TAIL_NEG) ok = !ok;
+    return ok;
+}
+
+static int trie_tail_wordb(const Mctx *c, int j)
+{
+    int prev = j > c->line_start ? is_word(c->s[j - 1]) : 0;
+    int cur = j < c->line_limit ? is_word(c->s[j]) : 0;
+    return prev != cur;
+}
+
+static int trie_lookup(const Mctx *c, const BrdLexATrie *t,
+                       const BrdLexATrieProg *tp, int start, int *out_len)
+{
+    const BrdLexAGrammar *g = c->g;
+    uint32_t node = t->node_first + t->root;
+    uint32_t best_id = UINT32_MAX;
+    int best_len = -1;
+    int j = start;
+    int icase = (tp->flags & TP_ICASE) != 0;
+    while (j < c->line_limit) {
+        uint8_t ch = c->s[j];
+        if (icase && ch >= 'A' && ch <= 'Z') ch = (uint8_t)(ch + 32);
+        const BrdLexATrieNode *nd = trie_node_at(g, node);
+        uint32_t child = UINT32_MAX;
+        for (uint32_t e = 0; e < nd->edge_count; e++) {
+            const BrdLexATrieEdge *ed = trie_edge_at(g, nd->edge_first + e);
+            if (ed->byte == ch) {
+                child = ed->child;
+                break;
+            }
+        }
+        if (child == UINT32_MAX) break;
+        node = child;
+        j++;
+        uint16_t wid = trie_node_at(g, node)->word_id;
+        if (!wid) continue;
+        if (tp->flags & TP_TAIL_WB) {
+            if (!trie_tail_wordb(c, j)) continue;
+        } else if (!trie_tail_ok(c, tp, j)) {
+            continue;
+        }
+        if ((uint32_t)(wid - 1) < best_id) {
+            best_id = wid - 1;
+            best_len = trie_word_at(g, t->word_first + wid - 1)->len;
+        }
+    }
+    *out_len = best_len;
+    return best_len >= 0;
+}
+
+static int match_trie_rule(Mctx *c, uint32_t tp_id, int pos)
+{
+    const BrdLexAGrammar *g = c->g;
+    if (tp_id >= g->trie_prog_count) return -1;
+    const BrdLexATrieProg *tp = trie_prog_at(g, tp_id);
+    if (tp->lbset != UINT32_MAX
+        && !lb_set_check(c, tp->lbset, (tp->flags & TP_LB_NEG) != 0, pos, 1))
+        return -1;
+    const BrdLexATrie *t = trie_at(g, tp->trie);
+    int len = 0;
+    if ((tp->flags & TP_OPT_BS) && pos < c->line_limit && c->s[pos] == '\\') {
+        if (trie_lookup(c, t, tp, pos + 1, &len))
+            return pos + 1 + len;
+    }
+    if ((tp->flags & TP_LEAD_WB) && pos > c->line_start
+        && is_word(c->s[pos - 1]))
+        return -1;
+    if (trie_lookup(c, t, tp, pos, &len)) return pos + len;
+    return -1;
+}
+
+/* ── asserts ──────────────────────────────────────────────────────────── */
+
+static int assert_ok(const Mctx *c, int kind, int pos, int match_start)
+{
+    switch (kind) {
+    case BRD_LEX_A_AS_BOL:
+    case BRD_LEX_A_AS_TEXT_START:
+        return pos == c->line_start;
+    case BRD_LEX_A_AS_EOL:
+        return pos == c->line_end;
+    case BRD_LEX_A_AS_TEXT_END:
+        return pos == c->line_limit;
+    case BRD_LEX_A_AS_GSTART:
+        return pos == match_start;
+    default:
+        break;
+    }
+    if (kind == BRD_LEX_A_AS_WORDB || kind == BRD_LEX_A_AS_NWORDB) {
+        int prev = pos > c->line_start ? is_word(c->s[pos - 1]) : 0;
+        int cur = pos < c->line_limit ? is_word(c->s[pos]) : 0;
+        int b = prev != cur;
+        return kind == BRD_LEX_A_AS_WORDB ? b : !b;
+    }
+    return 1;
+}
+
+/* ── fast path (no captures) ──────────────────────────────────────────── */
+
+static void add_thread_fast(Mctx *c, Scratch *sc, uint32_t st, uint32_t *out,
+                            int *on, int pos, int *matched, int *match_end,
+                            int scan_start, int require_end)
+{
+    int sp = 0;
+    if (sp < sc->cap) sc->tstack[sp++].pc = st;
+    while (sp) {
+        uint32_t pc = sc->tstack[--sp].pc;
+        if (pc >= c->g->ins_count) continue;
+        if (sc->visited[pc] == sc->gen) continue;
+        sc->visited[pc] = sc->gen;
+        const BrdLexAIns *in = ins_at(c->g, pc);
+        switch (in->op) {
+        case BRD_LEX_A_OP_CHAR:
+            if (*on < sc->cap) out[(*on)++] = pc;
+            break;
+        case BRD_LEX_A_OP_SPLIT:
+            if (sp + 2 <= sc->cap) {
+                sc->tstack[sp++].pc = in->b;
+                sc->tstack[sp++].pc = in->a;
+            }
+            break;
+        case BRD_LEX_A_OP_JMP:
+            if (sp < sc->cap) sc->tstack[sp++].pc = in->a;
+            break;
+        case BRD_LEX_A_OP_SAVE:
+            if (sp < sc->cap) sc->tstack[sp++].pc = in->a;
+            break;
+        case BRD_LEX_A_OP_ASSERT:
+            if (assert_ok(c, in->arg, pos, scan_start) && sp < sc->cap)
+                sc->tstack[sp++].pc = in->a;
+            break;
+        case BRD_LEX_A_OP_LOOK: {
+            int ok;
+            if (in->arg == 3 || in->arg == 4) {
+                ok = lookbehind_ok(c, in, pos, scan_start);
+                if (in->arg == 4) ok = !ok;
+            } else {
+                int r = match_prog(c, in->a, pos, scan_start, NULL, NULL, -1);
+                ok = (in->arg == 1) ? (r >= 0) : (r < 0);
+            }
+            if (ok && sp < sc->cap) sc->tstack[sp++].pc = in->b;
+            break;
+        }
+        case BRD_LEX_A_OP_LOOK_SIMPLE:
+            if (lb_simple_ok(c, in, pos) && sp < sc->cap)
+                sc->tstack[sp++].pc = in->b;
+            break;
+        case BRD_LEX_A_OP_LOOK_SET:
+            if (lb_set_ok(c, in, pos) && sp < sc->cap)
+                sc->tstack[sp++].pc = in->b;
+            break;
+        case BRD_LEX_A_OP_XML_EMPTY_TAG:
+            break;
+        case BRD_LEX_A_OP_BACKREF:
+            break;
+        case BRD_LEX_A_OP_MATCH:
+            if (require_end >= 0 && pos != require_end) break;
+            *matched = pos;
+            *match_end = pos;
+            return;
+        default:
+            break;
+        }
+    }
+}
+
+static int32_t match_fast(Mctx *c, const BrdLexAProg *p, int pos,
+                          int scan_start, int require_end)
+{
+    if (c->depth >= MAX_SCRATCH) return -1;
+    Scratch *sc = &c->vm->scr[c->depth++];
+    int matched = -1;
+    int nc = 0;
+    uint32_t *a = sc->clist, *b = sc->nlist;
+    int match_end = -1;
+
+    sc->gen++;
+    if (sc->gen == 0) {
+        memset(sc->visited, 0, sizeof(uint32_t) * (size_t)sc->cap);
+        sc->gen = 1;
+    }
+    add_thread_fast(c, sc, p->start, a, &nc, pos, &matched, &match_end,
+                    scan_start, require_end);
+    for (;;) {
+        if (nc == 0) break;
+        if (pos >= c->line_limit) break;
+        uint8_t byte = c->s[pos];
+        sc->gen++;
+        if (sc->gen == 0) {
+            memset(sc->visited, 0, sizeof(uint32_t) * (size_t)sc->cap);
+            sc->gen = 1;
+        }
+        int nn = 0;
+        for (int i = 0; i < nc; i++) {
+            const BrdLexAIns *in = ins_at(c->g, a[i]);
+            if (mask_has(mask_at(c->g, in->mask), byte))
+                add_thread_fast(c, sc, in->a, b, &nn, pos + 1, &matched,
+                                &match_end, scan_start, require_end);
+        }
+        uint32_t *tmp = a; a = b; b = tmp;
+        nc = nn;
+        pos++;
+    }
+    c->depth--;
+    return matched;
+}
+
+/* ── capture path ─────────────────────────────────────────────────────── */
+
+static void add_thread_caps(Mctx *c, Scratch *sc, uint32_t st, uint32_t cap,
+                            Thread *out, int *on, int pos, int *matched,
+                            uint32_t *match_cap, int scan_start,
+                            int require_end)
+{
+    int sp = 0;
+    if (sp < sc->cap) {
+        sc->tstack[sp].pc = st;
+        sc->tstack[sp++].cap = cap;
+    }
+    while (sp) {
+        Thread th = sc->tstack[--sp];
+        uint32_t pc = th.pc;
+        if (pc >= c->g->ins_count) continue;
+        if (sc->visited[pc] == sc->gen) continue;
+        sc->visited[pc] = sc->gen;
+        const BrdLexAIns *in = ins_at(c->g, pc);
+        switch (in->op) {
+        case BRD_LEX_A_OP_CHAR:
+            if (*on < sc->cap) out[(*on)++] = th;
+            break;
+        case BRD_LEX_A_OP_SPLIT:
+            if (sp + 2 <= sc->cap) {
+                sc->tstack[sp].pc = in->b;
+                sc->tstack[sp++].cap = th.cap;
+                sc->tstack[sp].pc = in->a;
+                sc->tstack[sp++].cap = th.cap;
+            }
+            break;
+        case BRD_LEX_A_OP_JMP:
+            if (sp < sc->cap) {
+                sc->tstack[sp].pc = in->a;
+                sc->tstack[sp++].cap = th.cap;
+            }
+            break;
+        case BRD_LEX_A_OP_SAVE: {
+            uint32_t nc = cap_alloc(c->vm, in->arg, (uint32_t)pos, th.cap);
+            if (nc && sp < sc->cap) {
+                sc->tstack[sp].pc = in->a;
+                sc->tstack[sp++].cap = nc;
+            }
+            break;
+        }
+        case BRD_LEX_A_OP_ASSERT:
+            if (assert_ok(c, in->arg, pos, scan_start) && sp < sc->cap) {
+                sc->tstack[sp].pc = in->a;
+                sc->tstack[sp++].cap = th.cap;
+            }
+            break;
+        case BRD_LEX_A_OP_LOOK: {
+            int ok;
+            if (in->arg == 3 || in->arg == 4) {
+                ok = lookbehind_ok(c, in, pos, scan_start);
+                if (in->arg == 4) ok = !ok;
+            } else {
+                int r = match_prog(c, in->a, pos, scan_start, NULL, NULL, -1);
+                ok = (in->arg == 1) ? (r >= 0) : (r < 0);
+            }
+            if (ok && sp < sc->cap) {
+                sc->tstack[sp].pc = in->b;
+                sc->tstack[sp++].cap = th.cap;
+            }
+            break;
+        }
+        case BRD_LEX_A_OP_LOOK_SIMPLE:
+            if (lb_simple_ok(c, in, pos) && sp < sc->cap) {
+                sc->tstack[sp].pc = in->b;
+                sc->tstack[sp++].cap = th.cap;
+            }
+            break;
+        case BRD_LEX_A_OP_LOOK_SET:
+            if (lb_set_ok(c, in, pos) && sp < sc->cap) {
+                sc->tstack[sp].pc = in->b;
+                sc->tstack[sp++].cap = th.cap;
+            }
+            break;
+        case BRD_LEX_A_OP_XML_EMPTY_TAG: {
+            uint32_t s0 = cap_get(c->vm, th.cap, in->arg * 2u, UINT32_MAX);
+            uint32_t s1 = cap_get(c->vm, th.cap, in->arg * 2u + 1u,
+                                  UINT32_MAX);
+            if (xml_empty_ok(c, s0, s1, pos) && sp < sc->cap) {
+                sc->tstack[sp].pc = in->b;
+                sc->tstack[sp++].cap = th.cap;
+            }
+            break;
+        }
+        case BRD_LEX_A_OP_BACKREF:
+            break;
+        case BRD_LEX_A_OP_MATCH:
+            if (require_end >= 0 && pos != require_end) break;
+            *matched = pos;
+            *match_cap = th.cap;
+            return;
+        default:
+            break;
+        }
+    }
+}
+
+static int32_t match_caps(Mctx *c, const BrdLexAProg *p, int pos,
+                          int scan_start, const uint32_t *init,
+                          uint32_t *out, int require_end)
+{
+    if (c->depth >= MAX_SCRATCH) return -1;
+    Scratch *sc = &c->vm->scr[c->depth++];
+    int matched = -1;
+    uint32_t match_cap = 0;
+    int nc = 0;
+    Thread *a = sc->tlist, *b = sc->tnlist;
+
+    sc->gen++;
+    if (sc->gen == 0) {
+        memset(sc->visited, 0, sizeof(uint32_t) * (size_t)sc->cap);
+        sc->gen = 1;
+    }
+    add_thread_caps(c, sc, p->start, 0, a, &nc, pos, &matched, &match_cap,
+                    scan_start, require_end);
+    for (;;) {
+        if (nc == 0) break;
+        if (pos >= c->line_limit) break;
+        uint8_t byte = c->s[pos];
+        sc->gen++;
+        if (sc->gen == 0) {
+            memset(sc->visited, 0, sizeof(uint32_t) * (size_t)sc->cap);
+            sc->gen = 1;
+        }
+        int nn = 0;
+        for (int i = 0; i < nc; i++) {
+            const BrdLexAIns *in = ins_at(c->g, a[i].pc);
+            if (mask_has(mask_at(c->g, in->mask), byte))
+                add_thread_caps(c, sc, in->a, a[i].cap, b, &nn, pos + 1,
+                                &matched, &match_cap, scan_start, require_end);
+        }
+        Thread *tmp = a; a = b; b = tmp;
+        nc = nn;
+        pos++;
+    }
+    c->depth--;
+    if (matched < 0) return -1;
+    if (out) caps_resolve(c->vm, match_cap, init, out);
+    return matched;
+}
+
+/* ── lookbehind program / XML specializations ─────────────────────────── */
+
+static int lookbehind_ok(Mctx *c, const BrdLexAIns *in, int pos,
+                         int scan_start)
+{
+    int max_width = in->mask;
+    if (max_width <= 0) max_width = 0;
+    for (int w = 0; w <= max_width; w++) {
+        int start = pos - w;
+        if (start < c->line_start) continue;
+        int r = match_prog(c, in->a, start, scan_start, NULL, NULL, pos);
+        if (r >= 0) return 1;
+    }
+    return 0;
+}
+
+static int match_xml_end(Mctx *c, const BrdLexAProg *p, int pos,
+                         const uint32_t *init)
+{
+    if (!init) return -1;
+    if (pos + 2 > c->line_limit) return -1;
+    if (c->s[pos] != '<' || c->s[pos + 1] != '/') return -1;
+    uint32_t slot = p->simple_arg;
+    uint32_t s0 = init[2 * slot], s1 = init[2 * slot + 1];
+    if (s0 == UINT32_MAX || s1 == UINT32_MAX || s1 < s0) return -1;
+    uint32_t len = s1 - s0;
+    if ((uint32_t)(c->line_limit - pos - 2) < len) return -1;
+    int icase = p->simple_max & 1;
+    for (uint32_t i = 0; i < len; i++) {
+        uint8_t a = c->s[pos + 2 + (int)i];
+        uint8_t b = c->s[s0 + i];
+        if (icase) {
+            if (a >= 'A' && a <= 'Z') a = (uint8_t)(a + 32);
+            if (b >= 'A' && b <= 'Z') b = (uint8_t)(b + 32);
+        }
+        if (a != b) return -1;
+    }
+    int j = pos + 2 + (int)len;
+    while (j < c->line_limit) {
+        uint8_t ch = c->s[j];
+        if (ch != ' ' && ch != '\t' && ch != '\r' && ch != '\n'
+            && ch != '\f' && ch != '\v')
+            break;
+        j++;
+    }
+    if (j < c->line_limit && c->s[j] == '>') return j + 1;
+    return -1;
+}
+
+static int xml_empty_ok(const Mctx *c, uint32_t s0, uint32_t s1, int pos)
+{
+    if (s0 == UINT32_MAX || s1 == UINT32_MAX || s1 < s0) return 0;
+    int j = pos;
+    if (j >= c->line_limit) return 0;
+    if (c->s[j] != '>') {
+        uint8_t ch = c->s[j];
+        if (ch != ' ' && ch != '\t' && ch != '\r' && ch != '\n'
+            && ch != '\f' && ch != '\v')
+            return 0;
+        while (j < c->line_limit && c->s[j] != '>') j++;
+        if (j >= c->line_limit) return 0;
+    }
+    j++;
+    uint32_t len = s1 - s0;
+    if ((uint32_t)(c->line_limit - j) < len + 3) return 0;
+    if (c->s[j] != '<' || c->s[j + 1] != '/') return 0;
+    if (memcmp(c->s + j + 2, c->s + s0, len) != 0) return 0;
+    return c->s[j + 2 + len] == '>';
+}
+
+static int is_xml_name_char(uint8_t ch)
+{
+    return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z')
+        || (ch >= '0' && ch <= '9') || ch == '-' || ch == '_' || ch == ':';
+}
+
+static int match_xml_no_content_begin(const Mctx *c, int pos)
+{
+    if (pos >= c->line_limit || c->s[pos] != '<') return -1;
+    int j = pos + 1;
+    while (j < c->line_limit && is_xml_name_char(c->s[j])) j++;
+    if (j == pos + 1) return -1;
+    if (!xml_empty_ok(c, (uint32_t)(pos + 1), (uint32_t)j, j)) return -1;
+    return j;
+}
+
+static void set_cap(uint32_t *caps, uint8_t slot, uint32_t a, uint32_t b)
+{
+    if (slot == 0xFF) return;
+    caps[2 * slot] = a;
+    caps[2 * slot + 1] = b;
+}
+
+static int match_xml_no_content_begin_caps(const Mctx *c, int pos,
+                                           uint32_t info_id, uint32_t *caps)
+{
+    if (pos >= c->line_limit || c->s[pos] != '<') return -1;
+    int j = pos + 1;
+    while (j < c->line_limit && is_xml_name_char(c->s[j])) j++;
+    if (j == pos + 1) return -1;
+    if (!xml_empty_ok(c, (uint32_t)(pos + 1), (uint32_t)j, j)) return -1;
+    const BrdLexAXmlBegin *ib = &c->g->xml_begin[info_id];
+    set_cap(caps, ib->g1, (uint32_t)pos, (uint32_t)(pos + 1));
+    int sep = -1;
+    for (int k = pos + 1; k < j; k++)
+        if (c->s[k] == ':') sep = k;
+    if (sep >= 0) {
+        set_cap(caps, ib->g2, (uint32_t)(pos + 1), (uint32_t)sep);
+        set_cap(caps, ib->g3, (uint32_t)(sep + 1), (uint32_t)j);
+    } else {
+        set_cap(caps, ib->g3, (uint32_t)(pos + 1), (uint32_t)j);
+    }
+    set_cap(caps, ib->g4, (uint32_t)j, (uint32_t)j);
+    set_cap(caps, ib->g5, (uint32_t)j, (uint32_t)j);
+    return j;
+}
+
+/* ── program entry ────────────────────────────────────────────────────── */
+
+static int32_t match_prog(Mctx *c, uint32_t prog_id, int pos, int scan_start,
+                          const uint32_t *init, uint32_t *out,
+                          int require_end)
+{
+    if (prog_id >= c->g->prog_count) return -1;
+    if (c->depth == 0) c->vm->cap_n = 1;
+    const BrdLexAProg *p = prog_at(c->g, prog_id);
+    if (p->simple_kind == 5) return match_xml_end(c, p, pos, init);
+    if (p->has_backref) return -1;
+    if (p->has_caps || (init && p->cap_count > 0))
+        return match_caps(c, p, pos, scan_start, init, out, require_end);
+    return match_fast(c, p, pos, scan_start, require_end);
+}
+
+/* ── rule / state dispatch ────────────────────────────────────────────── */
+
+static int32_t state_try_impl(Mctx *c, uint32_t state, uint32_t pos,
+                              uint32_t scan_start, uint32_t *out_end,
+                              uint32_t *caps)
+{
+    const BrdLexAGrammar *g = c->g;
+    if (state >= g->state_count) return -1;
+    if (pos >= (uint32_t)c->line_limit) return -1;
+    const BrdLexAState *st = state_at(g, state);
+    uint8_t byte = c->s[pos];
+    for (uint32_t i = 0; i < st->count; i++) {
+        uint32_t ri = st->first + i;
+        const BrdLexARule *r = &g->rules[ri];
+        const BrdLexAProg *p = prog_at(g, r->prog);
+        if (p->bol && pos != 0) continue;
+        if (!first_ok(p, byte)) continue;
+
+        uint32_t mcaps[BRD_LEX_A_MAX_SLOTS];
+        memset(mcaps, 0xFF, sizeof(mcaps));
+        uint32_t sk = p->simple_kind & 0x7Fu;
+        int32_t m;
+        if (sk == 1) {
+            uint32_t n = p->simple_len;
+            m = -1;
+            if ((uint64_t)pos + n <= (uint64_t)c->line_limit
+                && memcmp(c->s + pos, str_ptr(g, p->simple_arg), n) == 0)
+                m = (int32_t)(pos + n);
+        } else if (sk == 2) {
+            m = mask_has(mask_at(g, p->simple_arg), byte)
+              ? (int32_t)(pos + 1) : -1;
+        } else if (sk == 3) {
+            uint32_t j = pos, cnt = 0;
+            while (j < (uint32_t)c->line_limit) {
+                uint8_t b2 = c->s[j];
+                if (!mask_has(mask_at(g, p->simple_arg), b2)) break;
+                j++;
+                cnt++;
+                if (p->simple_max && cnt >= p->simple_max) break;
+            }
+            m = (cnt >= p->simple_len) ? (int32_t)j : -1;
+        } else if (sk == 4) {
+            m = match_trie_rule(c, p->simple_arg, (int)pos);
+        } else if (sk == 6) {
+            m = match_xml_no_content_begin(c, (int)pos);
+        } else if (sk == 7) {
+            m = match_xml_no_content_begin_caps(c, (int)pos, p->simple_arg,
+                                                mcaps);
+        } else {
+            m = match_prog(c, r->prog, (int)pos, (int)scan_start, NULL,
+                           mcaps, -1);
+        }
+        if (m < (int32_t)pos) continue;
+        if (out_end) *out_end = (uint32_t)m;
+        if (caps) memcpy(caps, mcaps, sizeof(mcaps));
+        return (int32_t)ri;
+    }
+    return -1;
+}
+
+int32_t brd_lex_a_state_try(BrdLexAVm *vm, uint32_t state, const uint8_t *line,
+                            uint32_t len, uint32_t pos, uint32_t scan_start,
+                            uint32_t *out_end, uint32_t *caps)
+{
+    if (!vm || !line || pos > len) return -1;
+    if (vm->lb_epoch++ == 0) vm->lb_epoch = 1;
+    vm->cap_n = 1;
+    Mctx c = {
+        .vm = vm, .g = vm->g, .s = line,
+        .line_start = 0, .line_end = (int)len, .line_limit = (int)len,
+        .depth = 0,
+    };
+    return state_try_impl(&c, state, pos, scan_start, out_end, caps);
+}
+
+int32_t brd_lex_a_match(BrdLexAVm *vm, uint32_t prog, const uint8_t *line,
+                        uint32_t len, uint32_t pos, uint32_t scan_start,
+                        int32_t require_end, uint32_t *caps)
+{
+    if (!vm || !line || prog >= vm->g->prog_count) return -1;
+    if (pos > len || scan_start > len) return -1;
+    if (vm->lb_epoch++ == 0) vm->lb_epoch = 1;
+    vm->cap_n = 1;
+    Mctx c = {
+        .vm = vm, .g = vm->g, .s = line,
+        .line_start = 0, .line_end = (int)len, .line_limit = (int)len,
+        .depth = 0,
+    };
+    return match_prog(&c, prog, (int)pos, (int)scan_start, NULL, caps,
+                      require_end);
+}
+
+/* ── flat line driver ─────────────────────────────────────────────────── */
+
+static void emit_span(const Mctx *c, BrdLexASpan *out, uint32_t cap,
+                      uint32_t *count, bool *overflow, int start, int end,
+                      int kind)
+{
+    if (kind == 0 || end <= start) return;
+    if (start < c->line_start) start = c->line_start;
+    if (end > c->line_end) end = c->line_end;
+    if (end <= start) return;
+    if (out && *count < cap) {
+        out[*count].start = (uint32_t)start;
+        out[*count].end = (uint32_t)end;
+        out[*count].kind = (uint8_t)kind;
+        out[*count].pad = 0;
+    } else {
+        if (overflow) *overflow = true;
+    }
+    (*count)++;
+}
+
+static void emit_map(const Mctx *c, BrdLexASpan *out, uint32_t cap,
+                     uint32_t *count, bool *overflow, uint32_t off,
+                     uint32_t n, const uint32_t *caps)
+{
+    for (uint32_t i = 0; i < n; i++) {
+        const BrdLexACapMap *m = &c->g->capmaps[off + i];
+        uint32_t s = caps[2 * m->slot];
+        uint32_t e = caps[2 * m->slot + 1];
+        if (s == UINT32_MAX || e == UINT32_MAX || e <= s) continue;
+        emit_span(c, out, cap, count, overflow, (int)s, (int)e, m->kind);
+    }
+}
+
+static int try_end(Mctx *c, const BrdLexAState *s, Frame *stack, int *depth,
+                   uint32_t root_state, BrdLexASpan *out, uint32_t cap,
+                   uint32_t *count, bool *overflow, int *pos,
+                   int *scan_start, int *zero_pos)
+{
+    if (s->end_prog < 0) return 0;
+    const BrdLexAProg *ep = prog_at(c->g, (uint32_t)s->end_prog);
+    uint8_t byte = c->s[*pos];
+    if (ep->bol && *pos != c->line_start) return 0;
+    if (!first_ok(ep, byte)) return 0;
+    uint32_t ecaps[BRD_LEX_A_MAX_SLOTS];
+    memset(ecaps, 0xFF, sizeof(ecaps));
+    int32_t m = match_prog(c, (uint32_t)s->end_prog, *pos, *scan_start,
+                           stack[*depth - 1].caps, ecaps, -1);
+    if (m < *pos) return 0;
+    emit_span(c, out, cap, count, overflow, *pos, (int)m, s->end_kind);
+    emit_map(c, out, cap, count, overflow, s->end_map_off,
+             s->end_map_count, ecaps);
+    (*depth)--;
+    if (*depth < 1) {
+        *depth = 1;
+        stack[0].state = root_state;
+        memset(stack[0].caps, 0xFF, sizeof(stack[0].caps));
+    }
+    if (m == *pos) {
+        if (*zero_pos == *pos) (*pos)++;
+        *zero_pos = *pos;
+    } else {
+        *pos = (int)m;
+        *scan_start = (int)m;
+        *zero_pos = -1;
+    }
+    return 1;
+}
+
+
+/* ── line / text drivers ──────────────────────────────────────────────── */
+
+static void scan_one_line(Mctx *c, Frame *stack, int *depth,
+                          BrdLexASpan *out, uint32_t cap, uint32_t *count,
+                          bool *overflow)
+{
+    const BrdLexAGrammar *g = c->g;
+    int line_pos = c->line_start;
+    for (;;) {
+        const BrdLexAState *s = state_at(g, stack[*depth - 1].state);
+        if (s->while_prog < 0) break;
+        uint32_t wcaps[BRD_LEX_A_MAX_SLOTS];
+        memset(wcaps, 0xFF, sizeof(wcaps));
+        int32_t wm = match_prog(c, (uint32_t)s->while_prog, line_pos,
+                                c->line_start, stack[*depth - 1].caps, wcaps,
+                                -1);
+        if (wm < 0) {
+            (*depth)--;
+            if (*depth < 1) {
+                *depth = 1;
+                stack[0].state = g->root_state;
+                memset(stack[0].caps, 0xFF, sizeof(stack[0].caps));
+            }
+            continue;
+        }
+        emit_span(c, out, cap, count, overflow, c->line_start, (int)wm,
+                  s->base_kind);
+        emit_map(c, out, cap, count, overflow, s->while_map_off,
+                 s->while_map_count, wcaps);
+        if (wm > line_pos) line_pos = (int)wm;
+        break;
+    }
+
+    int pos = line_pos;
+    int scan_start = line_pos;
+    int zero_pos = -1;
+    while (pos < c->line_limit) {
+        const BrdLexAState *s = state_at(g, stack[*depth - 1].state);
+        uint8_t byte = c->s[pos];
+        int handled = 0;
+
+        if (!s->end_last) {
+            handled = try_end(c, s, stack, depth, g->root_state, out, cap,
+                              count, overflow, &pos, &scan_start, &zero_pos);
+            if (handled) continue;
+        }
+
+        uint32_t me = 0;
+        uint32_t mcaps[BRD_LEX_A_MAX_SLOTS];
+        int32_t ri = state_try_impl(c, stack[*depth - 1].state, (uint32_t)pos,
+                                    (uint32_t)scan_start, &me, mcaps);
+        if (ri >= 0) {
+            const BrdLexARule *r = &g->rules[ri];
+            int m = (int)me;
+            if (m > pos) {
+                emit_span(c, out, cap, count, overflow, pos, m, r->kind);
+                emit_map(c, out, cap, count, overflow, r->cap_map_off,
+                         r->cap_map_count, mcaps);
+            }
+            if (r->push != BRD_LEX_A_NO_PUSH) {
+                int nd = *depth + 1;
+                if (nd > MAX_STACK) {
+                    nd = MAX_STACK;
+                    *depth = MAX_STACK - 1;
+                }
+                stack[nd - 1].state = r->push;
+                memcpy(stack[nd - 1].caps, mcaps,
+                       sizeof(uint32_t) * BRD_LEX_A_MAX_SLOTS);
+                stack[nd - 1].caps[0] = (uint32_t)pos;
+                stack[nd - 1].caps[1] = (uint32_t)m;
+                *depth = nd;
+            }
+            if (m == pos) {
+                if (zero_pos == pos) pos++;
+                zero_pos = pos;
+            } else {
+                pos = m;
+                scan_start = m;
+                zero_pos = -1;
+            }
+            handled = 1;
+        }
+        if (handled) continue;
+
+        if (s->end_last) {
+            handled = try_end(c, s, stack, depth, g->root_state, out, cap,
+                              count, overflow, &pos, &scan_start, &zero_pos);
+            if (handled) continue;
+        }
+
+        if (!mask_has(s->stopmask, byte)) {
+            int j = pos;
+            while (j < c->line_limit) {
+                uint8_t b2 = c->s[j];
+                if (mask_has(s->stopmask, b2)) break;
+                j++;
+            }
+            if (j > pos) {
+                emit_span(c, out, cap, count, overflow, pos, j, s->base_kind);
+                pos = j;
+                zero_pos = -1;
+                continue;
+            }
+        }
+        emit_span(c, out, cap, count, overflow, pos, pos + 1, s->base_kind);
+        pos++;
+        zero_pos = -1;
+    }
+}
+
+static bool vm_begin(BrdLexAVm *vm, Mctx *c, Frame **stack, int *depth)
+{
+    const BrdLexAGrammar *g = vm->g;
+    if (g->root_state >= g->state_count) return false;
+    if (vm->lb_epoch++ == 0) vm->lb_epoch = 1;
+    vm->cap_n = 1;
+    *c = (Mctx){
+        .vm = vm, .g = g, .s = NULL,
+        .line_start = 0, .line_end = 0, .line_limit = 0, .depth = 0,
+    };
+    *stack = vm->stack;
+    *depth = 1;
+    (*stack)[0].state = g->root_state;
+    memset((*stack)[0].caps, 0xFF, sizeof((*stack)[0].caps));
+    return true;
+}
+
+int brd_lex_a_line_flat(BrdLexAVm *vm, const uint8_t *line, uint32_t len,
+                        BrdLexASpan *out, uint32_t cap, bool *overflow)
+{
+    if (!vm || !line || !out || cap == 0) return 0;
+    if (overflow) *overflow = false;
+    Mctx c;
+    Frame *stack;
+    int depth;
+    if (!vm_begin(vm, &c, &stack, &depth)) return 0;
+    c.s = line;
+    c.line_start = 0;
+    c.line_end = (int)len;
+    c.line_limit = (int)len;
+    uint32_t count = 0;
+    scan_one_line(&c, stack, &depth, out, cap, &count, overflow);
+    return (int)(count < cap ? count : cap);
+}
+
+int brd_lex_a_text_flat(BrdLexAVm *vm, const uint8_t *text, uint32_t len,
+                        BrdLexASpan *out, uint32_t cap, bool *overflow)
+{
+    if (!vm || !text || !out || cap == 0 || len == 0) return 0;
+    if (overflow) *overflow = false;
+    Mctx c;
+    Frame *stack;
+    int depth;
+    if (!vm_begin(vm, &c, &stack, &depth)) return 0;
+    c.s = text;
+    uint32_t count = 0;
+    uint32_t line_start = 0;
+    while (line_start < len) {
+        uint32_t line_end = line_start;
+        while (line_end < len && text[line_end] != '\n') line_end++;
+        bool has_nl = line_end < len;
+        c.line_start = (int)line_start;
+        c.line_end = (int)line_end;
+        c.line_limit = (int)(has_nl ? line_end + 1 : line_end);
+        scan_one_line(&c, stack, &depth, out, cap, &count, overflow);
+        line_start = has_nl ? line_end + 1 : len;
+    }
+    return (int)(count < cap ? count : cap);
+}
+
+/* ── VM lifecycle ─────────────────────────────────────────────────────── */
+
+BrdLexAVm *brd_lex_a_vm_new(const BrdLexAGrammar *g)
+{
+    if (!g || !g->ins) return NULL;
+    BrdLexAVm *vm = (BrdLexAVm *)calloc(1, sizeof(*vm));
+    if (!vm) return NULL;
+    vm->g = g;
+    int cap = (int)g->ins_count + 8;
+    for (int i = 0; i < MAX_SCRATCH; i++) {
+        Scratch *s = &vm->scr[i];
+        s->visited = (uint32_t *)calloc((size_t)cap, sizeof(uint32_t));
+        s->clist = (uint32_t *)malloc(sizeof(uint32_t) * (size_t)cap);
+        s->nlist = (uint32_t *)malloc(sizeof(uint32_t) * (size_t)cap);
+        s->tlist = (Thread *)malloc(sizeof(Thread) * (size_t)cap);
+        s->tnlist = (Thread *)malloc(sizeof(Thread) * (size_t)cap);
+        s->tstack = (Thread *)malloc(sizeof(Thread) * (size_t)cap);
+        s->cap = cap;
+        if (!s->visited || !s->clist || !s->nlist || !s->tlist
+            || !s->tnlist || !s->tstack) {
+            brd_lex_a_vm_free(vm);
+            return NULL;
+        }
+    }
+    vm->cap_pool = (CapNode *)calloc(CAP_NODES, sizeof(CapNode));
+    vm->lb_cache = (LbCacheEnt *)calloc(LB_CACHE_SIZE, sizeof(LbCacheEnt));
+    vm->stack = (Frame *)calloc(MAX_STACK, sizeof(Frame));
+    vm->lb_epoch = 1;
+    if (!vm->cap_pool || !vm->lb_cache || !vm->stack) {
+        brd_lex_a_vm_free(vm);
+        return NULL;
+    }
+    return vm;
+}
+
+void brd_lex_a_vm_free(BrdLexAVm *vm)
+{
+    if (!vm) return;
+    for (int i = 0; i < MAX_SCRATCH; i++) {
+        free(vm->scr[i].visited);
+        free(vm->scr[i].clist);
+        free(vm->scr[i].nlist);
+        free(vm->scr[i].tlist);
+        free(vm->scr[i].tnlist);
+        free(vm->scr[i].tstack);
+    }
+    free(vm->cap_pool);
+    free(vm->lb_cache);
+    free(vm->stack);
+    free(vm);
+}
