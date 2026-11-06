@@ -20,6 +20,57 @@ INI 87.4%, XML 19.0% (прототип); обязательны context-base и 
 `docs/PLAN.md` (M7.5/M7.6, риски, тесты, backlog), `docs/ARCHITECTURE.md`
 (§2/§4/§6/§11/§12, D8/D9), `docs/third_party.md`.
 
+**H0 переоткрыт (06.11, r6).** Повторный прогон `lex_probe1/r6_runtime` с
+captures/`while`/lookbehind/backrefs/вложенностью показал: Release JSON 24.1,
+XML 23.6, INI 9.9 МБ/с; JS 0.6, CSS 1.4, C# 1.2, MD 1.3; approx 8 КБ JS
+9.89/24.59 мс (Release/Debug); таблица 6.46 МБ; покрытие JSON 99.39%,
+XML 99.52%, BAT 97.20%, C# 93.60%, JS 92.98%, INI 87.39%, HTML 73.55%,
+MD 60.86%. Гейты H0 (50 МБ/с, 10 МБ/с Debug, ≤1 мс approx, ≤4 МБ) не проходят;
+подробности — `lex_probe1/r6_runtime/report.md`. До M7.6 нужно решение:
+оптимизации (lookbehind/trie/captures/backrefs/approx), пересмотр гейтов/объёма
+v1 или смена дизайна. M7.5 (T7) можно начинать независимо.
+
+**Round 2 (06.11):** simple lookbehind (≤3 байта) и fast path без суб-спанов
+подняли Release JSON до 29.9, XML 29.8, INI 17.1, C# 2.1, CSV 3.8 МБ/с; кадр
+Debug почти в гейте (JS 1.11, CSS 1.99, TS 2.63 мс). Release ≥50, Debug ≥10,
+approx JS ≤1 мс и таблицы ≤4 МБ по-прежнему не проходят; подробности и
+остаточные узкие места — `lex_probe1/r6_runtime/report.md` §13.
+
+**Round 3 (06.11):** профилирование + прямой многовариантный lookbehind
+(`OP_LOOK_SET` с tail-фильтром и кэшем; VM-lookbehind JS/CSS/TS/MD → 0),
+специализация XML begin-backref (`sk=6/7`, bt 676k → 0), trie в VM с ordered
+alternation (CSS/BAT/PHP; BAT 9.4 → 21.0), статические таблицы PE RCDATA
+(загрузка 2.43 → 0.09 мс, MB/s без изменений), отложенная инициализация
+captures. Release no-caps: XML **43.3**, JSON 30.2, INI 17.7, BAT 21.0, CSS 2.3,
+JS 1.7; full: XML 33.4, BAT 14.8, JS 1.2. Debug: JSON **15.1**, XML **19.2**,
+INI 9.7, HTML 16.3. **Кадр 50 строк Debug ≤2 мс на всех 13 языках** (max TS
+1.81 full / 1.52 no-caps) — кадровый гейт закрыт. Approx JSON 0.40 Debug — PASS,
+JS 10.2 — fail. Таблицы 6.03/6.12 МБ глобально; per-language оценка ≤1.6 МБ.
+Release ≥50, Debug INI ≥12, approx JS и глобальные таблицы ≤4 МБ — fail.
+Остаток: per-rule Pike-VM/captures в JS/TS/CSS/MD, MD-backrefs и
+`captures.*.patterns`, PHP root-only injections, approx JS. Отчёт §14.
+
+**r7_lsh спайк (06.11):** собран `lshc` из `microsoft/edit` (commit `b7f8322`)
+с in-process `bench`. `lsh` — рукописные `.lsh` + register-VM построчно, не
+TextMate. Скорость: JSON 67.6, XML 89.6, JS 56.0, MD 79.9, PS 65.7, C# 25.8
+МБ/с; frame 0.004–0.034 мс; approx JS 8 КБ 0.200 мс. Качество vs oracle:
+JSON 95.64%, XML 85.10, JS 82.80, C# 78.94, MD 56.86, PS 90.38 (r6: 99.39/
+99.52/92.98/93.60/60.86/85.73). Вывод: 50 МБ/с достижимы только упрощёнными
+грамматиками; lsh — кандидат в быстрый ярус B, не замена TextMate-ядра v1
+(нет 7 языков волны, нет lookaround/backrefs, качество ниже на JSON/XML/JS/C#).
+Отчёт: `lex_probe1/r7_lsh/report.md`.
+
+**Решение по M7.6 (06.11, после r7_lsh): двухъярусный дизайн.** Ярус A —
+TextMate + Pike VM: точность, фоновый скан, `pad`/watermark, покрытие 93–99%.
+Ярус B — упрощённые быстрые грамматики на собственном C-рантайме построчно:
+комментарии/строки/числа/ключевые слова/идентификаторы, без lookaround,
+backrefs, `while` и captures; цель 50 МБ/с, approx ≤1 мс, качество 80–95%
+(по данным lsh). B **не пишет `pad`**; переход B→A меняет только цвета; B
+используется для видимого кадра, approx и длинных строк, пока A не догнал.
+**Гейт 50 МБ/с относится к ярусу B**, а не к полному TextMate-движку;
+таблицы — per-language. Полный порт на lsh не выбран: он теряет TextMate-
+совместимость, oracle-качество и требует 7 отсутствующих грамматик.
+
 ## 1. Цель
 
 Закрыть T7 (v1 по REQUIREMENTS) и перевести T10 из backlog в v1: подсветка нужна для
