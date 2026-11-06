@@ -99,7 +99,7 @@ static void check_grammar(int *utest_result, BrdLang lang, const char *name)
                 ASSERT_TRUE(in->a >= p->start && in->a < end);
                 break;
             case BRD_LEX_A_OP_LOOK:
-                ASSERT_TRUE(in->arg <= 3);
+                ASSERT_TRUE(in->arg <= 4);
                 ASSERT_TRUE(in->a < g->prog_count);
                 ASSERT_TRUE(in->b >= p->start && in->b < end);
                 break;
@@ -129,7 +129,7 @@ static void check_grammar(int *utest_result, BrdLang lang, const char *name)
             case BRD_LEX_A_OP_XML_EMPTY_TAG:
                 ASSERT_TRUE((uint32_t)in->arg * 2u + 1u
                             < (uint32_t)BRD_LEX_A_MAX_SLOTS);
-                ASSERT_TRUE(in->b >= p->start && in->b < end);
+                ASSERT_TRUE(in->a >= p->start && in->a < end);
                 break;
             default:
                 ASSERT_TRUE(in->op == 0);
@@ -226,11 +226,40 @@ UTEST(lex_a_tables, csv)
     check_grammar(utest_result, BRD_LANG_CSV, "csv");
 }
 
+UTEST(lex_a_tables, html)
+{
+    check_grammar(utest_result, BRD_LANG_HTML, "html");
+}
+
+UTEST(lex_a_tables, js)
+{
+    check_grammar(utest_result, BRD_LANG_JS, "js");
+}
+
+UTEST(lex_a_tables, css)
+{
+    check_grammar(utest_result, BRD_LANG_CSS, "css");
+}
+
+UTEST(lex_a_tables, xml)
+{
+    check_grammar(utest_result, BRD_LANG_XML, "xml");
+}
+
+UTEST(lex_a_tables, markdown)
+{
+    check_grammar(utest_result, BRD_LANG_MD, "md");
+}
+
+UTEST(lex_a_tables, php)
+{
+    check_grammar(utest_result, BRD_LANG_PHP, "php");
+}
+
 UTEST(lex_a_tables, unsupported_languages)
 {
     static const BrdLang unsupported[] = {
-        BRD_LANG_NONE, BRD_LANG_JS, BRD_LANG_TS, BRD_LANG_CSS, BRD_LANG_MD,
-        BRD_LANG_CS, BRD_LANG_PS, BRD_LANG_HTML, BRD_LANG_XML, BRD_LANG_PHP,
+        BRD_LANG_NONE, BRD_LANG_TS, BRD_LANG_CS, BRD_LANG_PS,
     };
     for (size_t i = 0; i < sizeof(unsupported) / sizeof(unsupported[0]); i++)
         ASSERT_TRUE(brd_lex_a_grammar(unsupported[i]) == NULL);

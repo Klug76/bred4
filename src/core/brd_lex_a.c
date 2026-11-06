@@ -73,14 +73,17 @@ typedef struct {
     const BrdLexAGrammar *g;
     BrdLexAStacks        *st;
     const BrdLexAExt     *ext;
+    const uint32_t       *init;   /* outer captures visible to lookarounds */
     const uint8_t        *s;
     int line_start, line_end, line_limit;
     int depth;
+    int anchor;            /* \G position, -1 = unset */
 } Mctx;
 
 typedef struct {
     uint32_t state;
     uint32_t ext_idx;
+    uint32_t anchor;
     uint16_t parent;
     uint16_t pad;
     uint32_t caps[BRD_LEX_A_MAX_SLOTS];
@@ -128,6 +131,19 @@ static inline const BrdLexAProg *prog_at(const BrdLexAGrammar *g, uint32_t i)
 static inline const BrdLexAState *state_at(const BrdLexAGrammar *g, uint32_t i)
 {
     return &g->states[i];
+}
+
+/* Innermost non-zero background along the context stack: nested states with
+ * no scope of their own keep the enclosing colour (TextMate scope stack). */
+static int frame_base_kind(const BrdLexAGrammar *g, const Frame *stack,
+                           int depth)
+{
+    int kind = 0;
+    for (int i = 0; i < depth; i++) {
+        int b = g->states[stack[i].state].base_kind;
+        if (b) kind = b;
+    }
+    return kind;
 }
 
 static inline const uint32_t *mask_at(const BrdLexAGrammar *g, uint32_t i)
@@ -250,6 +266,8 @@ static int backref_bytes(Mctx *c, const BrdLexAIns *in, uint32_t cap,
     if (in->mask & 1u) return ext_find(c->st, c->ext, in->arg, ptr, len);
     uint32_t s0 = cap_get(c->vm, cap, in->arg * 2u, UINT32_MAX);
     uint32_t s1 = cap_get(c->vm, cap, in->arg * 2u + 1u, UINT32_MAX);
+    if (s0 == UINT32_MAX && c->init) s0 = c->init[in->arg * 2u];
+    if (s1 == UINT32_MAX && c->init) s1 = c->init[in->arg * 2u + 1u];
     if (s0 == UINT32_MAX || s1 == UINT32_MAX || s1 < s0) return 0;
     if (s0 < (uint32_t)c->line_start || s1 > (uint32_t)c->line_limit)
         return 0;
@@ -628,7 +646,9 @@ static void add_thread_caps(Mctx *c, Scratch *sc, uint32_t st, uint32_t cap,
                 ok = lookbehind_ok(c, in, pos, scan_start);
                 if (in->arg == 4) ok = !ok;
             } else {
-                int r = match_prog(c, in->a, pos, scan_start, NULL, NULL, -1);
+                uint32_t linit[BRD_LEX_A_MAX_SLOTS];
+                caps_resolve(c->vm, th.cap, c->init, linit);
+                int r = match_prog(c, in->a, pos, c->anchor, linit, NULL, -1);
                 ok = (in->arg == 1) ? (r >= 0) : (r < 0);
             }
             if (ok && sp < sc->cap) {
@@ -654,7 +674,7 @@ static void add_thread_caps(Mctx *c, Scratch *sc, uint32_t st, uint32_t cap,
             uint32_t s1 = cap_get(c->vm, th.cap, in->arg * 2u + 1u,
                                   UINT32_MAX);
             if (xml_empty_ok(c, s0, s1, pos) && sp < sc->cap) {
-                sc->tstack[sp].pc = in->b;
+                sc->tstack[sp].pc = in->a;
                 sc->tstack[sp++].cap = th.cap;
             }
             break;
@@ -692,6 +712,8 @@ static int32_t match_caps(Mctx *c, const BrdLexAProg *p, int pos,
 {
     if (c->depth >= MAX_SCRATCH) return -1;
     Scratch *sc = &c->vm->scr[c->depth++];
+    const uint32_t *outer_init = c->init;
+    c->init = init;
     int matched = -1;
     uint32_t match_cap = 0;
     int nc = 0;
@@ -741,6 +763,7 @@ static int32_t match_caps(Mctx *c, const BrdLexAProg *p, int pos,
         pos++;
     }
     c->depth--;
+    c->init = outer_init;
     if (matched < 0) return -1;
     if (out) caps_resolve(c->vm, match_cap, init, out);
     return matched;
@@ -881,8 +904,7 @@ static int32_t match_prog(Mctx *c, uint32_t prog_id, int pos, int scan_start,
 /* ── rule / state dispatch ────────────────────────────────────────────── */
 
 static int32_t state_try_impl(Mctx *c, uint32_t state, uint32_t pos,
-                              uint32_t scan_start, uint32_t *out_end,
-                              uint32_t *caps)
+                              uint32_t *out_end, uint32_t *caps)
 {
     const BrdLexAGrammar *g = c->g;
     if (state >= g->state_count) return -1;
@@ -928,7 +950,7 @@ static int32_t state_try_impl(Mctx *c, uint32_t state, uint32_t pos,
             m = match_xml_no_content_begin_caps(c, (int)pos, p->simple_arg,
                                                 mcaps);
         } else {
-            m = match_prog(c, r->prog, (int)pos, (int)scan_start, NULL,
+            m = match_prog(c, r->prog, (int)pos, c->anchor, NULL,
                            mcaps, -1);
         }
         if (m < (int32_t)pos) continue;
@@ -953,9 +975,9 @@ int32_t brd_lex_a_state_try(BrdLexAVm *vm, uint32_t state, const uint8_t *line,
     Mctx c = {
         .vm = vm, .g = vm->g, .st = NULL, .ext = NULL, .s = line,
         .line_start = 0, .line_end = (int)len, .line_limit = (int)len,
-        .depth = 0,
+        .depth = 0, .anchor = (int)scan_start,
     };
-    return state_try_impl(&c, state, pos, scan_start, out_end, caps);
+    return state_try_impl(&c, state, pos, out_end, caps);
 }
 
 int32_t brd_lex_a_match(BrdLexAVm *vm, uint32_t prog, const uint8_t *line,
@@ -970,7 +992,7 @@ int32_t brd_lex_a_match(BrdLexAVm *vm, uint32_t prog, const uint8_t *line,
     Mctx c = {
         .vm = vm, .g = vm->g, .st = NULL, .ext = NULL, .s = line,
         .line_start = 0, .line_end = (int)len, .line_limit = (int)len,
-        .depth = 0,
+        .depth = 0, .anchor = (int)scan_start,
     };
     return match_prog(&c, prog, (int)pos, (int)scan_start, NULL, caps,
                       require_end);
@@ -1019,7 +1041,7 @@ static void emit_map(const Mctx *c, BrdLexASpan *out, uint32_t cap,
 static int try_end(Mctx *c, const BrdLexAState *s, Frame *stack, int *depth,
                    uint32_t root_state, BrdLexASpan *out, uint32_t cap,
                    uint32_t *count, bool *overflow, int *pos,
-                   int *scan_start, int *zero_pos)
+                   int *zero_pos)
 {
     if (s->end_prog < 0) return 0;
     const BrdLexAProg *ep = prog_at(c->g, (uint32_t)s->end_prog);
@@ -1033,26 +1055,27 @@ static int try_end(Mctx *c, const BrdLexAState *s, Frame *stack, int *depth,
     if (ext_idx && c->st && ext_idx <= c->st->ext_count)
         ext = &c->st->exts[ext_idx - 1];
     c->ext = ext;
-    int32_t m = match_prog(c, (uint32_t)s->end_prog, *pos, *scan_start,
+    int32_t m = match_prog(c, (uint32_t)s->end_prog, *pos, c->anchor,
                            stack[*depth - 1].caps, ecaps, -1);
     c->ext = NULL;
     if (m < *pos) return 0;
-    emit_span(c, out, cap, count, overflow, *pos, (int)m, s->end_kind);
+    int end_kind = s->end_kind
+                  ? s->end_kind : frame_base_kind(c->g, stack, *depth);
+    emit_span(c, out, cap, count, overflow, *pos, (int)m, end_kind);
     emit_map(c, out, cap, count, overflow, s->end_map_off,
              s->end_map_count, ecaps, *pos, (int)m);
+    c->anchor = (int)stack[*depth - 1].anchor;
     (*depth)--;
     if (*depth < 1) {
         *depth = 1;
         stack[0].state = root_state;
         stack[0].ext_idx = 0;
+        stack[0].anchor = UINT32_MAX;
         memset(stack[0].caps, 0xFF, sizeof(stack[0].caps));
+        c->anchor = -1;
     }
-    if (m == *pos) {
-        if (*zero_pos == *pos) (*pos)++;
-        *zero_pos = *pos;
-    } else {
+    if (m != *pos) {
         *pos = (int)m;
-        *scan_start = (int)m;
         *zero_pos = -1;
     }
     return 1;
@@ -1066,6 +1089,7 @@ static void scan_one_line(Mctx *c, Frame *stack, int *depth,
                           bool *overflow)
 {
     const BrdLexAGrammar *g = c->g;
+    c->anchor = -1;
     int line_pos = c->line_start;
     for (;;) {
         const BrdLexAState *s = state_at(g, stack[*depth - 1].state);
@@ -1078,21 +1102,25 @@ static void scan_one_line(Mctx *c, Frame *stack, int *depth,
             ext = &c->st->exts[ext_idx - 1];
         c->ext = ext;
         int32_t wm = match_prog(c, (uint32_t)s->while_prog, line_pos,
-                                c->line_start, stack[*depth - 1].caps, wcaps,
+                                c->anchor, stack[*depth - 1].caps, wcaps,
                                 -1);
         c->ext = NULL;
         if (wm < 0) {
+            c->anchor = (int)stack[*depth - 1].anchor;
             (*depth)--;
             if (*depth < 1) {
                 *depth = 1;
                 stack[0].state = g->root_state;
                 stack[0].ext_idx = 0;
+                stack[0].anchor = UINT32_MAX;
                 memset(stack[0].caps, 0xFF, sizeof(stack[0].caps));
+                c->anchor = -1;
             }
             continue;
         }
         emit_span(c, out, cap, count, overflow, c->line_start, (int)wm,
-                  s->base_kind);
+                  s->base_kind ? s->base_kind
+                               : frame_base_kind(g, stack, *depth));
         emit_map(c, out, cap, count, overflow, s->while_map_off,
                  s->while_map_count, wcaps, c->line_start, (int)wm);
         if (wm > line_pos) line_pos = (int)wm;
@@ -1100,16 +1128,16 @@ static void scan_one_line(Mctx *c, Frame *stack, int *depth,
     }
 
     int pos = line_pos;
-    int scan_start = line_pos;
     int zero_pos = -1;
     while (pos < c->line_limit) {
         const BrdLexAState *s = state_at(g, stack[*depth - 1].state);
+        int base_kind = frame_base_kind(g, stack, *depth);
         uint8_t byte = c->s[pos];
         int handled = 0;
 
         if (!s->end_last) {
             handled = try_end(c, s, stack, depth, g->root_state, out, cap,
-                              count, overflow, &pos, &scan_start, &zero_pos);
+                              count, overflow, &pos, &zero_pos);
             if (handled) continue;
         }
 
@@ -1117,12 +1145,13 @@ static void scan_one_line(Mctx *c, Frame *stack, int *depth,
         uint32_t mcaps[BRD_LEX_A_MAX_SLOTS];
         c->ext = NULL;
         int32_t ri = state_try_impl(c, stack[*depth - 1].state, (uint32_t)pos,
-                                    (uint32_t)scan_start, &me, mcaps);
+                                    &me, mcaps);
         if (ri >= 0) {
             const BrdLexARule *r = &g->rules[ri];
             int m = (int)me;
             if (m > pos) {
-                emit_span(c, out, cap, count, overflow, pos, m, r->kind);
+                emit_span(c, out, cap, count, overflow, pos, m,
+                          r->kind ? r->kind : base_kind);
                 emit_map(c, out, cap, count, overflow, r->cap_map_off,
                          r->cap_map_count, mcaps, pos, m);
             }
@@ -1140,18 +1169,19 @@ static void scan_one_line(Mctx *c, Frame *stack, int *depth,
                         (uint32_t)c->line_limit);
                 stack[nd - 1].state = r->push;
                 stack[nd - 1].ext_idx = ext_idx;
+                stack[nd - 1].anchor = (uint32_t)c->anchor;
                 memcpy(stack[nd - 1].caps, mcaps,
                        sizeof(uint32_t) * BRD_LEX_A_MAX_SLOTS);
                 stack[nd - 1].caps[0] = (uint32_t)pos;
                 stack[nd - 1].caps[1] = (uint32_t)m;
                 *depth = nd;
+                c->anchor = m;
             }
             if (m == pos) {
                 if (zero_pos == pos) pos++;
                 zero_pos = pos;
             } else {
                 pos = m;
-                scan_start = m;
                 zero_pos = -1;
             }
             handled = 1;
@@ -1160,7 +1190,7 @@ static void scan_one_line(Mctx *c, Frame *stack, int *depth,
 
         if (s->end_last) {
             handled = try_end(c, s, stack, depth, g->root_state, out, cap,
-                              count, overflow, &pos, &scan_start, &zero_pos);
+                              count, overflow, &pos, &zero_pos);
             if (handled) continue;
         }
 
@@ -1172,13 +1202,13 @@ static void scan_one_line(Mctx *c, Frame *stack, int *depth,
                 j++;
             }
             if (j > pos) {
-                emit_span(c, out, cap, count, overflow, pos, j, s->base_kind);
+                emit_span(c, out, cap, count, overflow, pos, j, base_kind);
                 pos = j;
                 zero_pos = -1;
                 continue;
             }
         }
-        emit_span(c, out, cap, count, overflow, pos, pos + 1, s->base_kind);
+        emit_span(c, out, cap, count, overflow, pos, pos + 1, base_kind);
         pos++;
         zero_pos = -1;
     }
@@ -1194,11 +1224,13 @@ static bool vm_begin(BrdLexAVm *vm, Mctx *c, Frame **stack, int *depth)
     *c = (Mctx){
         .vm = vm, .g = g, .st = NULL, .ext = NULL, .s = NULL,
         .line_start = 0, .line_end = 0, .line_limit = 0, .depth = 0,
+        .anchor = -1,
     };
     *stack = vm->stack;
     *depth = 1;
     (*stack)[0].state = g->root_state;
     (*stack)[0].ext_idx = 0;
+    (*stack)[0].anchor = UINT32_MAX;
     memset((*stack)[0].caps, 0xFF, sizeof((*stack)[0].caps));
     return true;
 }
@@ -1394,12 +1426,13 @@ static uint32_t ext_capture(BrdLexAStacks *st, uint64_t mask,
 }
 
 static uint32_t stack_hash(uint16_t parent, uint32_t state, uint32_t ext_idx,
-                           const uint32_t *caps)
+                           uint32_t anchor, const uint32_t *caps)
 {
     uint32_t h = 2166136261u;
     h = (h ^ parent) * 16777619u;
     h = (h ^ state) * 16777619u;
     h = (h ^ ext_idx) * 16777619u;
+    h = (h ^ anchor) * 16777619u;
     for (int i = 0; i < BRD_LEX_A_MAX_SLOTS; i++)
         h = (h ^ caps[i]) * 16777619u;
     return h ? h : 1u;
@@ -1411,7 +1444,8 @@ static bool stack_rehash(BrdLexAStacks *st, uint32_t new_cap)
     if (!nh) return false;
     for (uint32_t id = 1; id <= st->count; id++) {
         AStackNode *n = &st->nodes[id - 1];
-        uint32_t slot = stack_hash(n->parent, n->state, n->ext_idx, n->caps)
+        uint32_t slot = stack_hash(n->parent, n->state, n->ext_idx, n->anchor,
+                                   n->caps)
                       & (new_cap - 1);
         while (nh[slot]) slot = (slot + 1) & (new_cap - 1);
         nh[slot] = id;
@@ -1469,16 +1503,16 @@ void brd_lex_a_stacks_reset(BrdLexAStacks *st)
 
 static uint32_t stack_find_or_add(BrdLexAStacks *st, uint16_t parent,
                                   uint32_t state, uint32_t ext_idx,
-                                  const uint32_t *caps)
+                                  uint32_t anchor, const uint32_t *caps)
 {
-    uint32_t h = stack_hash(parent, state, ext_idx, caps);
+    uint32_t h = stack_hash(parent, state, ext_idx, anchor, caps);
     uint32_t slot = h & (st->hash_cap - 1);
     for (;;) {
         uint32_t id = st->hash[slot];
         if (!id) break;
         AStackNode *n = &st->nodes[id - 1];
         if (n->parent == parent && n->state == state
-            && n->ext_idx == ext_idx
+            && n->ext_idx == ext_idx && n->anchor == anchor
             && memcmp(n->caps, caps, sizeof(n->caps)) == 0)
             return id;
         slot = (slot + 1) & (st->hash_cap - 1);
@@ -1509,6 +1543,7 @@ static uint32_t stack_find_or_add(BrdLexAStacks *st, uint16_t parent,
     AStackNode *n = &st->nodes[st->count];
     n->state = state;
     n->ext_idx = ext_idx;
+    n->anchor = anchor;
     n->parent = parent;
     n->pad = 0;
     memcpy(n->caps, caps, sizeof(n->caps));
@@ -1524,7 +1559,8 @@ uint32_t brd_lex_a_stack_intern(BrdLexAStacks *st, const BrdLexAFrame *frames,
     uint32_t id = 0;
     for (int i = 1; i < depth; i++) {
         id = stack_find_or_add(st, (uint16_t)id, frames[i].state,
-                               frames[i].ext_idx, frames[i].caps);
+                               frames[i].ext_idx, frames[i].anchor,
+                               frames[i].caps);
         if (id == 0xFFFF) return 0xFFFF;
     }
     return id;
@@ -1536,6 +1572,7 @@ int brd_lex_a_stack_expand(BrdLexAStacks *st, uint32_t id,
     if (!st || !frames || cap < 1) return -1;
     frames[0].state = st->g->root_state;
     frames[0].ext_idx = 0;
+    frames[0].anchor = UINT32_MAX;
     memset(frames[0].caps, 0xFF, sizeof(frames[0].caps));
     if (id == 0) return 1;
     if (id == 0xFFFF || id > st->count) return -1;
@@ -1553,6 +1590,7 @@ int brd_lex_a_stack_expand(BrdLexAStacks *st, uint32_t id,
         int dst = 1 + (depth - 1 - i);
         frames[dst].state = n->state;
         frames[dst].ext_idx = n->ext_idx;
+        frames[dst].anchor = n->anchor;
         memcpy(frames[dst].caps, n->caps, sizeof(frames[dst].caps));
     }
     return depth + 1;
@@ -1574,7 +1612,7 @@ int brd_lex_a_scan_row(BrdLexAVm *vm, BrdLexAStacks *st, uint32_t start_stack,
     Mctx c = {
         .vm = vm, .g = vm->g, .st = st, .ext = NULL, .s = text,
         .line_start = 0, .line_end = (int)line_end,
-        .line_limit = (int)len, .depth = 0,
+        .line_limit = (int)len, .depth = 0, .anchor = -1,
     };
     uint32_t count = 0;
     scan_one_line(&c, vm->frames, &depth, out, cap, &count, overflow);

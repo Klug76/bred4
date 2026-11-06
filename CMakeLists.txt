@@ -93,6 +93,12 @@ set(BRED4_CORE_SOURCES
   src/core/brd_lex_a_tables_ini.c
   src/core/brd_lex_a_tables_bat.c
   src/core/brd_lex_a_tables_csv.c
+  src/core/brd_lex_a_tables_html.c
+  src/core/brd_lex_a_tables_js.c
+  src/core/brd_lex_a_tables_css.c
+  src/core/brd_lex_a_tables_xml.c
+  src/core/brd_lex_a_tables_md.c
+  src/core/brd_lex_a_tables_php.c
   src/core/brd_lex_a.c
   src/core/brd_bracket.c
 )

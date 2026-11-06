@@ -182,12 +182,12 @@ UTEST_F(LexFixture, js_kinds)
                           BRD_LANG_JS));
     const BrdLexSpan *spans = NULL;
     int n = lex_whole(utest_fixture->doc, 0, &spans);
-    EXPECT_EQ(BRD_LEX_K_KEYWORD, kind_at(spans, n, 0));   /* const */
+    EXPECT_EQ(BRD_LEX_K_TYPE, kind_at(spans, n, 0));      /* const */
     EXPECT_EQ(BRD_LEX_K_VARIABLE, kind_at(spans, n, 6));  /* re    */
     EXPECT_EQ(BRD_LEX_K_STRING, kind_at(spans, n, 12));   /* regex */
 
     n = lex_whole(utest_fixture->doc, 1, &spans);
-    EXPECT_EQ(BRD_LEX_K_KEYWORD, kind_at(spans, n, 0));   /* function */
+    EXPECT_EQ(BRD_LEX_K_TYPE, kind_at(spans, n, 0));      /* function */
     EXPECT_EQ(BRD_LEX_K_FUNCTION, kind_at(spans, n, 9));  /* foo      */
 }
 
@@ -217,22 +217,23 @@ UTEST_F(LexFixture, md_fence)
                           BRD_LANG_MD));
     const BrdLexSpan *spans = NULL;
     int n = lex_whole(utest_fixture->doc, 0, &spans);
-    EXPECT_EQ(BRD_LEX_K_MARKUP, kind_at(spans, n, 0));
+    EXPECT_EQ(BRD_LEX_K_PUNCT, kind_at(spans, n, 0));    /* ``` */
+    EXPECT_EQ(BRD_LEX_K_MARKUP, kind_at(spans, n, 3));   /* js  */
 
     n = lex_whole(utest_fixture->doc, 1, &spans);
-    EXPECT_EQ(BRD_LEX_K_KEYWORD, kind_at(spans, n, 0));  /* const */
+    EXPECT_EQ(BRD_LEX_K_TYPE, kind_at(spans, n, 0));     /* const */
     EXPECT_EQ(BRD_LEX_K_VARIABLE, kind_at(spans, n, 6)); /* x     */
     EXPECT_EQ(BRD_LEX_K_NUMBER, kind_at(spans, n, 10));  /* 1     */
 
     n = lex_whole(utest_fixture->doc, 2, &spans);
-    EXPECT_EQ(BRD_LEX_K_MARKUP, kind_at(spans, n, 0));
+    EXPECT_EQ(BRD_LEX_K_PUNCT, kind_at(spans, n, 0));    /* ``` */
 }
 
 UTEST_F(LexFixture, pad_invariant)
 {
-    /* Tier B must never touch pad; CSS has no tier-A tables yet. */
+    /* Tier B must never touch pad; TS has no tier-A tables yet. */
     ASSERT_TRUE(open_cstr(utest_fixture, "{\n// c\n\"a\": 1\n}\n",
-                          BRD_LANG_CSS));
+                          BRD_LANG_TS));
     BrdDoc *doc = utest_fixture->doc;
     for (int r = 0; r < doc->line_count; r++) {
         const BrdLexSpan *spans = NULL;
