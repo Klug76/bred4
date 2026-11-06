@@ -11,7 +11,8 @@
  * Spans are ephemeral and line-relative; later spans win per byte.
  *
  * A2 provides the engine and a flat single-line driver. A3 adds the
- * persistent context stack, pad and background scan.
+ * persistent context stack, pad and background scan. A4 adds capture
+ * sub-spans, deterministic backreferences and begin-capture text atoms.
  */
 
 typedef struct BrdLexAVm BrdLexAVm;
@@ -19,6 +20,7 @@ typedef struct BrdLexAStacks BrdLexAStacks;
 
 typedef struct {
     uint32_t state;
+    uint32_t ext_idx;      /* begin-capture text entry, 0 = none */
     uint32_t caps[BRD_LEX_A_MAX_SLOTS];
 } BrdLexAFrame;
 
@@ -87,3 +89,12 @@ int brd_lex_a_scan_row(BrdLexAVm *vm, BrdLexAStacks *st,
                        uint32_t len, uint32_t line_end,
                        BrdLexASpan *out, uint32_t cap, bool *overflow,
                        uint32_t *end_stack);
+
+/* ── debug seams (FLO_DEBUG_MODE) ─────────────────────────────────────── */
+
+#if defined(FLO_DEBUG_MODE) && FLO_DEBUG_MODE > 0
+/* Caps pool limit in nodes (default 1<<17); clamped to the allocated pool.
+ * Exhaustion sets the VM flag and makes the next scan degrade to tier B. */
+void brd_lex_a_vm_debug_set_cap_limit(BrdLexAVm *vm, uint32_t limit);
+bool brd_lex_a_vm_debug_cap_oom(const BrdLexAVm *vm);
+#endif

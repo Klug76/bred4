@@ -497,7 +497,388 @@ UTEST(lex_a_stacks, row_keeps_context)
     brd_lex_a_vm_free(vm);
 }
 
-/* ── golden fixtures ──────────────────────────────────────────────────── */
+/* ── captures, backreferences, ext atoms (A4) ─────────────────────────── */
+
+static void mini_full(BrdLexAGrammar *g, BrdLexAIns *ins, uint32_t nins,
+                      BrdLexAProg *progs, uint32_t nprogs,
+                      BrdLexAMask *masks, uint32_t nmasks,
+                      BrdLexARule *rules, uint32_t nrules,
+                      BrdLexAState *states, uint32_t nstates,
+                      BrdLexACapMap *capmaps, uint32_t ncapmaps,
+                      uint32_t root)
+{
+    mini(g, ins, nins, progs, nprogs, masks, nmasks);
+    g->rules = rules;
+    g->rule_count = nrules;
+    g->states = states;
+    g->state_count = nstates;
+    g->capmaps = capmaps;
+    g->capmap_count = ncapmaps;
+    g->root_state = root;
+}
+
+static int kind_at(const BrdLexASpan *spans, int n, uint32_t pos)
+{
+    int kind = 0;
+    for (int i = 0; i < n; i++)
+        if (spans[i].start <= pos && pos < spans[i].end)
+            kind = spans[i].kind;
+    return kind;
+}
+
+UTEST(lex_a_vm, backref_internal)
+{
+    BrdLexAMask masks[2];
+    memset(masks, 0, sizeof(masks));
+    mask_set(&masks[0], 'a', 'a');
+    mask_set(&masks[1], 'b', 'b');
+    BrdLexAIns ins[6] = {
+        { BRD_LEX_A_OP_SAVE, 2, 0, 1, 0 },
+        { BRD_LEX_A_OP_CHAR, 0, 0, 2, 0 },
+        { BRD_LEX_A_OP_CHAR, 0, 1, 3, 0 },
+        { BRD_LEX_A_OP_SAVE, 3, 0, 4, 0 },
+        { BRD_LEX_A_OP_BACKREF, 1, 0, 5, 0 },
+        { BRD_LEX_A_OP_MATCH, 0, 0, 0, 0 },
+    };
+    BrdLexAProg progs[1];
+    memset(progs, 0, sizeof(progs));
+    progs[0].start = 0;
+    progs[0].len = 6;
+    progs[0].accept = 5;
+    progs[0].has_caps = 1;
+    progs[0].has_backref = 1;
+    progs[0].cap_count = 2;
+    prog_first(&progs[0], &masks[0]);
+    BrdLexAGrammar g;
+    mini(&g, ins, 6, progs, 1, masks, 2);
+    BrdLexAVm *vm = brd_lex_a_vm_new(&g);
+    ASSERT_TRUE(vm != NULL);
+    uint32_t caps[BRD_LEX_A_MAX_SLOTS];
+    ASSERT_EQ(4, match_all(vm, 0, "abab", -1, caps));
+    ASSERT_EQ(0u, caps[2]);
+    ASSERT_EQ(2u, caps[3]);
+    ASSERT_EQ(-1, match_all(vm, 0, "abac", -1, NULL));
+    ASSERT_EQ(-1, match_all(vm, 0, "ab", -1, NULL));
+    ASSERT_EQ(4, match_all(vm, 0, "ababab", -1, NULL));
+    brd_lex_a_vm_free(vm);
+}
+
+UTEST(lex_a_flat, capmap_whole_match)
+{
+    BrdLexAMask masks[1];
+    memset(masks, 0, sizeof(masks));
+    mask_set(&masks[0], 'a', 'a');
+    BrdLexAIns ins[2] = {
+        { BRD_LEX_A_OP_CHAR, 0, 0, 1, 0 },
+        { BRD_LEX_A_OP_MATCH, 0, 0, 0, 0 },
+    };
+    BrdLexAProg progs[1];
+    memset(progs, 0, sizeof(progs));
+    progs[0].start = 0;
+    progs[0].len = 2;
+    progs[0].accept = 1;
+    prog_first(&progs[0], &masks[0]);
+    BrdLexACapMap capmaps[2] = {
+        { 0, 9, BRD_LEX_A_CAPMAP_WHOLE },
+        { 2, 3, 0 },
+    };
+    BrdLexARule rules[1];
+    memset(rules, 0, sizeof(rules));
+    rules[0].prog = 0;
+    rules[0].push = BRD_LEX_A_NO_PUSH;
+    rules[0].kind = 6;
+    rules[0].flags = 2;
+    rules[0].cap_map_count = 2;
+    rules[0].cap_map_off = 0;
+    BrdLexAState states[1];
+    memset(states, 0, sizeof(states));
+    states[0].first = 0;
+    states[0].count = 1;
+    states[0].end_prog = -1;
+    states[0].while_prog = -1;
+    memcpy(states[0].fmask, masks[0].w, sizeof(states[0].fmask));
+    memcpy(states[0].stopmask, masks[0].w, sizeof(states[0].stopmask));
+    BrdLexAGrammar g;
+    mini_full(&g, ins, 2, progs, 1, masks, 1, rules, 1, states, 1,
+              capmaps, 2, 0);
+    BrdLexAVm *vm = brd_lex_a_vm_new(&g);
+    ASSERT_TRUE(vm != NULL);
+    BrdLexASpan spans[8];
+    bool overflow = false;
+    int n = brd_lex_a_line_flat(vm, (const uint8_t *)"a", 1, spans, 8,
+                                &overflow);
+    ASSERT_FALSE(overflow);
+    ASSERT_EQ(2, n);
+    ASSERT_EQ(6, (int)spans[0].kind);
+    ASSERT_EQ(9, (int)spans[1].kind);
+    ASSERT_EQ(0u, spans[1].start);
+    ASSERT_EQ(1u, spans[1].end);
+    brd_lex_a_vm_free(vm);
+}
+
+/* Root: <<<(\w+) pushes state 1; the state end program matches BOL,
+ * the begin capture (external \N) and EOL. */
+static void heredoc_grammar(BrdLexAGrammar *g, BrdLexAIns *ins,
+                            BrdLexAProg *progs, BrdLexAMask *masks,
+                            BrdLexARule *rules, BrdLexAState *states,
+                            uint32_t ref_slot, uint32_t ext_bit)
+{
+    memset(masks, 0, sizeof(BrdLexAMask) * 2);
+    mask_set(&masks[0], '<', '<');
+    mask_set(&masks[1], 'A', 'Z');
+    mask_set(&masks[1], 'a', 'z');
+    BrdLexAIns tmpl[12] = {
+        { BRD_LEX_A_OP_CHAR, 0, 0, 1, 0 },
+        { BRD_LEX_A_OP_CHAR, 0, 0, 2, 0 },
+        { BRD_LEX_A_OP_CHAR, 0, 0, 3, 0 },
+        { BRD_LEX_A_OP_SAVE, 2, 0, 4, 0 },
+        { BRD_LEX_A_OP_CHAR, 0, 1, 5, 0 },
+        { BRD_LEX_A_OP_SPLIT, 0, 0, 4, 6 },
+        { BRD_LEX_A_OP_SAVE, 3, 0, 7, 0 },
+        { BRD_LEX_A_OP_MATCH, 0, 0, 0, 0 },
+        { BRD_LEX_A_OP_ASSERT, BRD_LEX_A_AS_BOL, 0, 9, 0 },
+        { BRD_LEX_A_OP_BACKREF, (uint8_t)ref_slot, 1, 10, 0 },
+        { BRD_LEX_A_OP_ASSERT, BRD_LEX_A_AS_EOL, 0, 11, 0 },
+        { BRD_LEX_A_OP_MATCH, 0, 0, 0, 0 },
+    };
+    memcpy(ins, tmpl, sizeof(tmpl));
+
+    memset(progs, 0, sizeof(BrdLexAProg) * 2);
+    progs[0].start = 0;
+    progs[0].len = 8;
+    progs[0].accept = 7;
+    progs[0].has_caps = 1;
+    progs[0].cap_count = 1;
+    prog_first(&progs[0], &masks[0]);
+    progs[1].start = 8;
+    progs[1].len = 4;
+    progs[1].accept = 11;
+    progs[1].has_caps = 1;
+    progs[1].has_backref = 1;
+    progs[1].cap_count = 1;
+    progs[1].bol = 1;
+    memset(progs[1].first, 0xFF, sizeof(progs[1].first));
+
+    memset(rules, 0, sizeof(BrdLexARule) * 1);
+    rules[0].prog = 0;
+    rules[0].push = 1;
+    rules[0].kind = 14;
+    rules[0].flags = 1;
+    memset(states, 0, sizeof(BrdLexAState) * 2);
+    states[0].first = 0;
+    states[0].count = 1;
+    states[0].end_prog = -1;
+    states[0].while_prog = -1;
+    memcpy(states[0].fmask, masks[0].w, sizeof(states[0].fmask));
+    memcpy(states[0].stopmask, masks[0].w, sizeof(states[0].stopmask));
+    states[1].first = 0;
+    states[1].count = 0;
+    states[1].end_prog = 1;
+    states[1].while_prog = -1;
+    states[1].base_kind = 2;
+    states[1].ext_mask = 1ull << ext_bit;
+    mini_full(g, ins, 12, progs, 2, masks, 2, rules, 1, states, 2, NULL, 0,
+              0);
+}
+
+UTEST(lex_a_stacks, heredoc_external_backref)
+{
+    BrdLexAMask masks[2];
+    BrdLexAIns ins[12];
+    BrdLexAProg progs[2];
+    BrdLexARule rules[1];
+    BrdLexAState states[2];
+    BrdLexAGrammar g;
+    heredoc_grammar(&g, ins, progs, masks, rules, states, 1, 1);
+    BrdLexAVm *vm = brd_lex_a_vm_new(&g);
+    BrdLexAStacks *st = brd_lex_a_stacks_new(&g);
+    ASSERT_TRUE(vm != NULL);
+    ASSERT_TRUE(st != NULL);
+
+    const char *row0 = "<<<LABEL\n";
+    const char *row1 = "hello\n";
+    const char *row2 = "LABEL\n";
+    uint32_t end0 = 0, end1 = 0, end2 = 0;
+    ASSERT_GE(brd_lex_a_scan_row(vm, st, 0, (const uint8_t *)row0, 9, 8,
+                                 NULL, 0, NULL, &end0), 0);
+    ASSERT_TRUE(end0 != 0 && end0 != 0xFFFF);
+    BrdLexAFrame frames[4];
+    ASSERT_EQ(2, brd_lex_a_stack_expand(st, end0, frames, 4));
+    ASSERT_TRUE(frames[1].ext_idx != 0);
+
+    ASSERT_GE(brd_lex_a_scan_row(vm, st, end0, (const uint8_t *)row1, 6, 5,
+                                 NULL, 0, NULL, &end1), 0);
+    ASSERT_EQ(end0, end1);
+
+    ASSERT_GE(brd_lex_a_scan_row(vm, st, end1, (const uint8_t *)row2, 6, 5,
+                                 NULL, 0, NULL, &end2), 0);
+    ASSERT_EQ(0u, end2);
+    brd_lex_a_stacks_free(st);
+    brd_lex_a_vm_free(vm);
+}
+
+UTEST(lex_a_stacks, heredoc_label_identity)
+{
+    BrdLexAMask masks[2];
+    BrdLexAIns ins[12];
+    BrdLexAProg progs[2];
+    BrdLexARule rules[1];
+    BrdLexAState states[2];
+    BrdLexAGrammar g;
+    heredoc_grammar(&g, ins, progs, masks, rules, states, 1, 1);
+    BrdLexAVm *vm = brd_lex_a_vm_new(&g);
+    BrdLexAStacks *st = brd_lex_a_stacks_new(&g);
+    ASSERT_TRUE(vm != NULL);
+    ASSERT_TRUE(st != NULL);
+
+    uint32_t a = 0, b = 0;
+    ASSERT_GE(brd_lex_a_scan_row(vm, st, 0, (const uint8_t *)"<<<A\n", 5, 4,
+                                 NULL, 0, NULL, &a), 0);
+    ASSERT_GE(brd_lex_a_scan_row(vm, st, 0, (const uint8_t *)"<<<B\n", 5, 4,
+                                 NULL, 0, NULL, &b), 0);
+    ASSERT_TRUE(a != 0 && b != 0);
+    ASSERT_TRUE(a != b);
+    brd_lex_a_stacks_free(st);
+    brd_lex_a_vm_free(vm);
+}
+
+UTEST(lex_a_stacks, heredoc_unset_slot)
+{
+    BrdLexAMask masks[2];
+    BrdLexAIns ins[12];
+    BrdLexAProg progs[2];
+    BrdLexARule rules[1];
+    BrdLexAState states[2];
+    BrdLexAGrammar g;
+    heredoc_grammar(&g, ins, progs, masks, rules, states, 2, 2);
+    BrdLexAVm *vm = brd_lex_a_vm_new(&g);
+    BrdLexAStacks *st = brd_lex_a_stacks_new(&g);
+    ASSERT_TRUE(vm != NULL);
+    ASSERT_TRUE(st != NULL);
+
+    uint32_t end0 = 0, end1 = 0;
+    ASSERT_GE(brd_lex_a_scan_row(vm, st, 0, (const uint8_t *)"<<<LABEL\n", 9,
+                                 8, NULL, 0, NULL, &end0), 0);
+    ASSERT_GE(brd_lex_a_scan_row(vm, st, end0, (const uint8_t *)"LABEL\n", 6,
+                                 5, NULL, 0, NULL, &end1), 0);
+    ASSERT_TRUE(end0 != 0);
+    ASSERT_EQ(end0, end1);
+    brd_lex_a_stacks_free(st);
+    brd_lex_a_vm_free(vm);
+}
+
+UTEST(lex_a_stacks, heredoc_label_too_long)
+{
+    BrdLexAMask masks[2];
+    BrdLexAIns ins[12];
+    BrdLexAProg progs[2];
+    BrdLexARule rules[1];
+    BrdLexAState states[2];
+    BrdLexAGrammar g;
+    heredoc_grammar(&g, ins, progs, masks, rules, states, 1, 1);
+    BrdLexAVm *vm = brd_lex_a_vm_new(&g);
+    BrdLexAStacks *st = brd_lex_a_stacks_new(&g);
+    ASSERT_TRUE(vm != NULL);
+    ASSERT_TRUE(st != NULL);
+
+    char open[320], close[320];
+    memset(open, 'a', sizeof(open));
+    memset(close, 'a', sizeof(close));
+    memcpy(open, "<<<", 3);
+    open[307] = '\n';
+    close[307] = '\n';
+    uint32_t end0 = 0, end1 = 0;
+    ASSERT_GE(brd_lex_a_scan_row(vm, st, 0, (const uint8_t *)open, 308, 307,
+                                 NULL, 0, NULL, &end0), 0);
+    ASSERT_GE(brd_lex_a_scan_row(vm, st, end0, (const uint8_t *)close, 308,
+                                 307, NULL, 0, NULL, &end1), 0);
+    ASSERT_TRUE(end0 != 0);
+    ASSERT_EQ(end0, end1);
+    brd_lex_a_stacks_free(st);
+    brd_lex_a_vm_free(vm);
+}
+
+UTEST(lex_a_vm, cap_limit_oom)
+{
+    BrdLexAMask masks[1];
+    memset(masks, 0, sizeof(masks));
+    mask_set(&masks[0], 'a', 'a');
+    BrdLexAIns ins[7] = {
+        { BRD_LEX_A_OP_SAVE, 2, 0, 1, 0 },
+        { BRD_LEX_A_OP_CHAR, 0, 0, 2, 0 },
+        { BRD_LEX_A_OP_SAVE, 3, 0, 3, 0 },
+        { BRD_LEX_A_OP_SAVE, 4, 0, 4, 0 },
+        { BRD_LEX_A_OP_CHAR, 0, 0, 5, 0 },
+        { BRD_LEX_A_OP_SAVE, 5, 0, 6, 0 },
+        { BRD_LEX_A_OP_MATCH, 0, 0, 0, 0 },
+    };
+    BrdLexAProg progs[1];
+    memset(progs, 0, sizeof(progs));
+    progs[0].start = 0;
+    progs[0].len = 7;
+    progs[0].accept = 6;
+    progs[0].has_caps = 1;
+    progs[0].cap_count = 4;
+    prog_first(&progs[0], &masks[0]);
+    BrdLexARule rules[1];
+    memset(rules, 0, sizeof(rules));
+    rules[0].prog = 0;
+    rules[0].push = BRD_LEX_A_NO_PUSH;
+    rules[0].kind = 3;
+    rules[0].flags = 2;
+    BrdLexAState states[1];
+    memset(states, 0, sizeof(states));
+    states[0].first = 0;
+    states[0].count = 1;
+    states[0].end_prog = -1;
+    states[0].while_prog = -1;
+    memcpy(states[0].fmask, masks[0].w, sizeof(states[0].fmask));
+    memcpy(states[0].stopmask, masks[0].w, sizeof(states[0].stopmask));
+    BrdLexAGrammar g;
+    mini_full(&g, ins, 7, progs, 1, masks, 1, rules, 1, states, 1, NULL, 0,
+              0);
+    BrdLexAVm *vm = brd_lex_a_vm_new(&g);
+    BrdLexAStacks *st = brd_lex_a_stacks_new(&g);
+    ASSERT_TRUE(vm != NULL);
+    ASSERT_TRUE(st != NULL);
+
+    brd_lex_a_vm_debug_set_cap_limit(vm, 2);
+    ASSERT_EQ(-1, match_all(vm, 0, "aa", -1, NULL));
+    ASSERT_TRUE(brd_lex_a_vm_debug_cap_oom(vm));
+    uint32_t end = 1;
+    ASSERT_EQ(-1, brd_lex_a_scan_row(vm, st, 0, (const uint8_t *)"aa\n", 3, 2,
+                                     NULL, 0, NULL, &end));
+    ASSERT_TRUE(brd_lex_a_vm_debug_cap_oom(vm));
+
+    brd_lex_a_vm_debug_set_cap_limit(vm, 1u << 17);
+    ASSERT_EQ(2, match_all(vm, 0, "aa", -1, NULL));
+    ASSERT_FALSE(brd_lex_a_vm_debug_cap_oom(vm));
+    brd_lex_a_stacks_free(st);
+    brd_lex_a_vm_free(vm);
+}
+
+UTEST(lex_a_flat, json_background_spaces)
+{
+    const BrdLexAGrammar *g = brd_lex_a_grammar(BRD_LANG_JSON);
+    ASSERT_TRUE(g != NULL);
+    BrdLexAVm *vm = brd_lex_a_vm_new(g);
+    ASSERT_TRUE(vm != NULL);
+    const char *line = "{\"a\": \"x y\"}";
+    BrdLexASpan spans[128];
+    bool overflow = false;
+    int n = brd_lex_a_line_flat(vm, (const uint8_t *)line,
+                                (uint32_t)strlen(line), spans, 128,
+                                &overflow);
+    ASSERT_FALSE(overflow);
+    ASSERT_TRUE(n > 0);
+    ASSERT_EQ(0, kind_at(spans, n, 5));
+    ASSERT_EQ(2, kind_at(spans, n, 8));
+    ASSERT_EQ(6, kind_at(spans, n, 2));
+    ASSERT_EQ(9, kind_at(spans, n, 1));
+    brd_lex_a_vm_free(vm);
+}
+
+
 
 typedef struct {
     long total, agree, fp, fn, both, cls_same, ohl, ehl;
@@ -709,8 +1090,8 @@ UTEST(lex_a_golden, json)
     GoldStats st;
     gold_run(utest_result, BRD_LANG_JSON, "json_small", &st);
     gold_report("json", &st);
-    ASSERT_TRUE(gold_agree_pct(&st) >= 99.0);
-    ASSERT_TRUE(gold_class_pct(&st) >= 75.0);
+    ASSERT_TRUE(gold_agree_pct(&st) >= 99.5);
+    ASSERT_TRUE(gold_class_pct(&st) >= 99.0);
 }
 
 UTEST(lex_a_golden, ini)
@@ -718,8 +1099,8 @@ UTEST(lex_a_golden, ini)
     GoldStats st;
     gold_run(utest_result, BRD_LANG_INI, "ini_small", &st);
     gold_report("ini", &st);
-    ASSERT_TRUE(gold_agree_pct(&st) >= 86.0);
-    ASSERT_TRUE(gold_class_pct(&st) >= 87.0);
+    ASSERT_TRUE(gold_agree_pct(&st) >= 87.0);
+    ASSERT_TRUE(gold_class_pct(&st) >= 89.5);
 }
 
 UTEST(lex_a_golden, batch)
@@ -727,8 +1108,8 @@ UTEST(lex_a_golden, batch)
     GoldStats st;
     gold_run(utest_result, BRD_LANG_BAT, "batch", &st);
     gold_report("batch", &st);
-    ASSERT_TRUE(gold_agree_pct(&st) >= 96.0);
-    ASSERT_TRUE(gold_class_pct(&st) >= 96.0);
+    ASSERT_TRUE(gold_agree_pct(&st) >= 97.5);
+    ASSERT_TRUE(gold_class_pct(&st) >= 98.5);
 }
 
 UTEST(lex_a_golden, csv)

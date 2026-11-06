@@ -83,10 +83,11 @@ static int lex_whole(BrdDoc *doc, int row, const BrdLexSpan **out)
 
 static int kind_at(const BrdLexSpan *spans, int count, uint32_t off)
 {
+    int kind = 0;
     for (int i = 0; i < count; i++)
         if (off >= spans[i].start && off < spans[i].end)
-            return (int)spans[i].kind;
-    return 0;
+            kind = (int)spans[i].kind;
+    return kind;
 }
 
 /* Fresh doc in the same pool; returns the span count of line 0 or -1. */
@@ -159,11 +160,15 @@ UTEST_F(LexFixture, json_kinds)
     const BrdLexSpan *spans = NULL;
     int n = lex_whole(utest_fixture->doc, 0, &spans);
     ASSERT_TRUE(n > 0);
-    EXPECT_EQ(BRD_LEX_K_STRING, kind_at(spans, n, 1)); /* "key" */
+    EXPECT_EQ(BRD_LEX_K_PUNCT, kind_at(spans, n, 1));  /* " of "key" */
+    EXPECT_EQ(BRD_LEX_K_TYPE, kind_at(spans, n, 2));   /* key        */
     EXPECT_EQ(BRD_LEX_K_NUMBER, kind_at(spans, n, 8)); /* 42    */
-    EXPECT_EQ(BRD_LEX_K_STRING, kind_at(spans, n, 12));/* "s"   */
-    EXPECT_EQ(BRD_LEX_K_STRING, kind_at(spans, n, 17));/* "v"   */
-    EXPECT_EQ(BRD_LEX_K_COMMENT, kind_at(spans, n, 22));/* // c */
+    EXPECT_EQ(BRD_LEX_K_PUNCT, kind_at(spans, n, 12)); /* " of "s"   */
+    EXPECT_EQ(BRD_LEX_K_TYPE, kind_at(spans, n, 13));  /* s          */
+    EXPECT_EQ(BRD_LEX_K_PUNCT, kind_at(spans, n, 17)); /* " of "v"   */
+    EXPECT_EQ(BRD_LEX_K_STRING, kind_at(spans, n, 18));/* v          */
+    EXPECT_EQ(BRD_LEX_K_PUNCT, kind_at(spans, n, 22)); /* // of "// c" */
+    EXPECT_EQ(BRD_LEX_K_COMMENT, kind_at(spans, n, 24));/* // c */
 
     n = lex_whole(utest_fixture->doc, 1, &spans);
     EXPECT_EQ(BRD_LEX_K_CONST, kind_at(spans, n, 0));  /* true  */

@@ -50,6 +50,14 @@ LANGS = [
     ("csv", "csv", "csv.tmLanguage.json", "text.csv"),
 ]
 
+# Not emitted into C yet (A5): compiled on demand to report skip/backref
+# statistics without touching the checked-in wave-1 tables.
+PROBE_LANGS = {
+    "md": ("markdown-basics", "markdown.tmLanguage.json",
+           "text.html.markdown"),
+    "php": ("php", "php.tmLanguage.json", "source.php"),
+}
+
 SCOPE_ALIASES = {
     "text.html.derivative": "text.html.basic",
 }
@@ -93,13 +101,28 @@ def scope_class(name):
     return 0
 
 
+def scope_list_class(name):
+    """Class of the last non-zero scope in a space-separated compound.
+
+    TextMate scopes are stacks of dot-names; a grammar rule may pack several
+    into one `name` string ("string.json support.type.property-name.json").
+    The oracle colours by the innermost mapped scope, so the last non-zero
+    part wins."""
+    best = 0
+    for part in (name or "").split():
+        c = scope_class(part)
+        if c:
+            best = c
+    return best
+
+
 def best_scope_class(node, depth=0):
     if depth > 8 or not isinstance(node, dict):
         return 0
     for key in ("name", "contentName"):
         v = node.get(key)
         if isinstance(v, str) and v:
-            c = scope_class(v)
+            c = scope_list_class(v)
             if c:
                 return c
     for key in ("captures", "beginCaptures", "endCaptures", "whileCaptures"):
@@ -122,12 +145,12 @@ def best_scope_class(node, depth=0):
 def content_class(node):
     cn = node.get("contentName")
     if isinstance(cn, str) and cn:
-        c = scope_class(cn)
+        c = scope_list_class(cn)
         if c:
             return c
     n = node.get("name")
     if isinstance(n, str):
-        return scope_class(n)
+        return scope_list_class(n)
     return 0
 
 
@@ -141,11 +164,27 @@ def capture_classes(node, key):
             idx = int(k)
         except (TypeError, ValueError):
             continue
-        if idx <= 0 or not isinstance(v, dict):
+        if idx < 0 or not isinstance(v, dict):
             continue
         c = best_scope_class(v)
         if c:
             out[idx] = c
+    return out
+
+
+WHOLE_MATCH = 1
+
+
+def cap_entries(classes, remap):
+    """Map `captures` classes onto capmap entries.  Group 0 is the whole
+    match: it keeps slot 0 and is flagged so emit_map uses the match span
+    instead of a saved position."""
+    out = []
+    for orig, kind in classes.items():
+        if orig == 0:
+            out.append((0, kind, WHOLE_MATCH))
+        elif orig in remap:
+            out.append((remap[orig], kind, 0))
     return out
 
 
@@ -1033,7 +1072,7 @@ class GrammarBuild:
             binarize(snfa)
             self._emit(snfa, ss, se, base_prog + 1 + i, base_prog + 1)
         p = self.progs[base_prog]
-        p.has_caps = 1 if cap_count > 0 else 0
+        p.has_caps = 1 if (cap_count > 0 or has_backref) else 0
         p.has_backref = 1 if has_backref else 0
         p.cap_count = cap_count
         sm = None
@@ -1173,10 +1212,7 @@ class GrammarBuild:
             self.skip_reasons[str(e)] += 1
             self.skip_patterns[str(e) + " | " + pattern[:80]] += 1
             return False
-        entries = []
-        for orig, kind in cmap.items():
-            if orig in slots:
-                entries.append((slots[orig], kind))
+        entries = cap_entries(cmap, slots)
         self.add_rule(prog, NOPUSH, best_scope_class(node), entries, 2, rules)
         for k, v in stats.items():
             self.approx[k] += v
@@ -1300,6 +1336,16 @@ class GrammarBuild:
                 while_prog = self.emit_program(
                     while_t, n + len(wslots),
                     "w:" + str(node.get("while", "")))
+            ext_refs = set()
+            if end_ast is not None:
+                collect_backrefs(end_t, ext_refs)
+            if while_ast is not None:
+                collect_backrefs(while_t, ext_refs)
+            ext_mask = 0
+            for slot in ext_refs:
+                if slot > 63:
+                    raise UnsupportedRule("ext-slot-%d" % slot)
+                ext_mask |= 1 << slot
         except UnsupportedRule as e:
             self.skip_reasons[str(e)] += 1
             self.skip_patterns[str(e) + " | " +
@@ -1307,8 +1353,8 @@ class GrammarBuild:
                                " ... " + str(node.get("end", ""))[:60]] += 1
             return False
 
-        eentries = [(n + eslots[o], k) for o, k in emap.items() if o in eslots]
-        wentries = [(n + wslots[o], k) for o, k in wmap.items() if o in wslots]
+        eentries = cap_entries(emap, {o: n + s for o, s in eslots.items()})
+        wentries = cap_entries(wmap, {o: n + s for o, s in wslots.items()})
         end_map_off, end_map_n = self._add_capmap(eentries)
         while_map_off, while_map_n = self._add_capmap(wentries)
         base_kind = content_class(node)
@@ -1317,7 +1363,7 @@ class GrammarBuild:
         if ecaps:
             end_kind = best_scope_class({"endCaptures": node["endCaptures"]}) or end_kind
         end_last = 1 if node.get("applyEndPatternLast") else 0
-        bentries = [(bslots[o], k) for o, k in bmap.items() if o in bslots]
+        bentries = cap_entries(bmap, bslots)
         kind = best_scope_class(node)
         self.begin_cache[bkey] = (begin_prog, None, kind, bentries)
         state = self.make_state(
@@ -1326,7 +1372,8 @@ class GrammarBuild:
             end_prog=end_prog, while_prog=while_prog,
             end_kind=end_kind, base_kind=base_kind,
             cap_base=n, end_map=(end_map_off, end_map_n),
-            while_map=(while_map_off, while_map_n), end_last=end_last)
+            while_map=(while_map_off, while_map_n), end_last=end_last,
+            ext_mask=ext_mask)
         if state < 0:
             return False
         self.begin_cache[bkey] = (begin_prog, state, kind, bentries)
@@ -1419,7 +1466,7 @@ class GrammarBuild:
     def make_state(self, key, patterns, ctx, root, depth, end_prog=-1,
                    while_prog=-1, end_kind=0, base_kind=0, cap_base=0,
                    end_map=(0, 0), while_map=(0, 0), end_last=0,
-                   extra_before=None, extra_after=None):
+                   ext_mask=0, extra_before=None, extra_after=None):
         cached = self.state_cache.get(key)
         if cached is not None:
             return cached
@@ -1455,7 +1502,7 @@ class GrammarBuild:
             "end_kind": end_kind, "base_kind": base_kind,
             "cap_base": cap_base,
             "end_map": end_map, "while_map": while_map,
-            "end_last": end_last,
+            "end_last": end_last, "ext_mask": ext_mask,
         }
         self.stats["states"] += 1
         return idx
@@ -1991,6 +2038,7 @@ def _emit_states(out, states):
             f"{u8(s['end_last'])}, {u8(0)}, {u32(s['cap_base'])}, "
             f"{u32(s['end_map'][0])}, {u16(s['end_map'][1])}, "
             f"{u32(s['while_map'][0])}, {u16(s['while_map'][1])}, "
+            f"{s['ext_mask']}ull, "
             f"{{ {fm} }}, {{ {sm} }}, 0u, 0u}},")
     out.append("};")
     out.append("")
@@ -2000,8 +2048,8 @@ def _emit_capmaps(out, capmaps):
     if not capmaps:
         return
     out.append("static const BrdLexACapMap s_capmaps[] = {")
-    for (slot, kind) in capmaps:
-        out.append(f"    {{{u16(slot)}, {u8(kind)}, {u8(0)}}},")
+    for (slot, kind, flags) in capmaps:
+        out.append(f"    {{{u16(slot)}, {u8(kind)}, {u8(flags)}}},")
     out.append("};")
     out.append("")
 
@@ -2167,18 +2215,56 @@ def build_one(registry, lang_id, grammar):
     return gb, root
 
 
+def report_build(lang_id, gb):
+    backrefs = sum(1 for op in gb.code if op[0] == 8)
+    external = sum(1 for op in gb.code if op[0] == 8 and (op[2] & 1))
+    ext_states = sum(1 for s in gb.states if s.get("ext_mask"))
+    whole_caps = sum(1 for (_s, _k, f) in gb.capmaps if f & WHOLE_MATCH)
+    print(f"  states={len(gb.states)} rules={len(gb.rules)} "
+          f"progs={len(gb.progs)} ins={len(gb.code)} "
+          f"masks={len(gb.masks)} lb={len(gb.lbsets)} "
+          f"tries={len(gb.tries)}")
+    print(f"  backrefs={backrefs} external={external} "
+          f"ext_states={ext_states} whole_caps={whole_caps}")
+    if gb.skip_reasons:
+        print(f"  skip={dict(gb.skip_reasons)}")
+    if gb.external_missing:
+        print(f"  external_missing={dict(gb.external_missing)}")
+    if gb.approx:
+        print(f"  approx={dict(gb.approx)}")
+
+
 def main():
     args = sys.argv[1:]
     check = "--check" in args
     sel = None
+    probe = None
     if "--lang" in args:
         i = args.index("--lang")
         if i + 1 >= len(args):
             raise SystemExit("--lang needs an id")
         sel = args[i + 1]
+    if "--probe" in args:
+        i = args.index("--probe")
+        if i + 1 >= len(args):
+            raise SystemExit("--probe needs an id")
+        probe = args[i + 1]
 
     registry = Registry()
     registry.load_dir(GRAMMARS)
+
+    if probe is not None:
+        spec = PROBE_LANGS.get(probe)
+        if spec is None:
+            raise SystemExit(f"unknown probe language: {probe}")
+        gdir, gfile, scope = spec
+        grammar = registry.get(scope)
+        if grammar is None:
+            raise SystemExit(f"{probe}: grammar {scope} not found")
+        gb, root = build_one(registry, probe, grammar)
+        print(f"{probe}: probe only (not emitted)")
+        report_build(probe, gb)
+        return
 
     specs = []
     for lang_id, gdir, gfile, scope in LANGS:
@@ -2211,16 +2297,7 @@ def main():
             with open(path, "w", encoding="utf-8", newline="\n") as f:
                 f.write(text)
             print(f"{lang_id}: wrote {path}")
-        print(f"  states={len(gb.states)} rules={len(gb.rules)} "
-              f"progs={len(gb.progs)} ins={len(gb.code)} "
-              f"masks={len(gb.masks)} lb={len(gb.lbsets)} "
-              f"tries={len(gb.tries)}")
-        if gb.skip_reasons:
-            print(f"  skip={dict(gb.skip_reasons)}")
-        if gb.external_missing:
-            print(f"  external_missing={dict(gb.external_missing)}")
-        if gb.approx:
-            print(f"  approx={dict(gb.approx)}")
+        report_build(lang_id, gb)
 
     if failed:
         sys.exit(1)
