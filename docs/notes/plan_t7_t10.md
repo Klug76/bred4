@@ -71,6 +71,13 @@ backrefs, `while` и captures; цель 50 МБ/с, approx ≤1 мс, качес
 таблицы — per-language. Полный порт на lsh не выбран: он теряет TextMate-
 совместимость, oracle-качество и требует 7 отсутствующих грамматик.
 
+**Прототип B (06.11):** `lex_probe1/b_runtime` — табличный C-лексер
+(JSON/JS/TS/CSS/MD; MD-фенсы через BASH/PY/ODIN). Release 316–724 МБ/с,
+Debug 95–305 МБ/с, frame Debug ≤21 мкс, approx 8 КБ 0.018–0.079 мс.
+Качество vs oracle (coverage agreement): JSON 95.5%, JS 79.3%, MD 88.1%.
+Бюджеты яруса B подтверждены с запасом; остальные языки волны добавляются
+в H2–H4. Отчёт: `lex_probe1/b_runtime/report.md`.
+
 ## 1. Цель
 
 Закрыть T7 (v1 по REQUIREMENTS) и перевести T10 из backlog в v1: подсветка нужна для
