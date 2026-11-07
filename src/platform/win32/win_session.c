@@ -6,7 +6,7 @@
 #include <string.h>
 #include <wchar.h>
 
-/* Extension-based language pick; manual selection arrives with H4. */
+/* Extension/filename pick, then a first-line sniff for nameless files. */
 static void attach_language(BrdDoc *doc, const WCHAR *path)
 {
     if (!doc) return;
@@ -16,6 +16,10 @@ static void attach_language(BrdDoc *doc, const WCHAR *path)
         int n = WideCharToMultiByte(CP_UTF8, 0, path, -1, utf8,
                                     (int)sizeof(utf8), NULL, NULL);
         if (n > 1) lang = brd_lang_from_path(utf8);
+    }
+    if (lang == BRD_LANG_NONE) {
+        BrdLineBytes lb = brd_doc_line_bytes(doc, 0);
+        lang = brd_lang_sniff((const char *)lb.ptr, lb.len);
     }
     brd_lex_attach(doc, lang);
 }

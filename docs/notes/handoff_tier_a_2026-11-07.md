@@ -1,11 +1,13 @@
-# Handoff: ярус A (A1–A5 + A5-tail, A6.1–A6.4) — состояние 2026-11-07
+# Handoff: ярус A (A1–A5 + A5-tail, A6.1–A6.4, A7.1) — состояние 2026-11-07
 
-Дата: 2026-11-07. Статус: **A1–A5, A5-tail и A6.1–A6.4 сделаны; находки
+Дата: 2026-11-07. Статус: **A1–A5, A5-tail, A6.1–A6.4 и A7.1 сделаны; находки
 аудита O1/O2/O3/O4/O5/O9/O10 закрыты; `gate.bat` 47/47 + perf 3/3.**
-Следующий — A6.5/A6.6 (10 МБ-прыжок/скролл, Release-цифры) либо A7.
+Следующий — A7.2 (per-file/per-type язык, MRU/recovery `lang`), затем
+A7.3 (Syntax UI), A7.4 (тема), A7.5 (T7.1).
 
 Читать первым этот файл. Планы:
-- `docs/notes/plan_a6_audit_2026-11-07.md` — план закрытия аудита и A6;
+- `docs/notes/plan_a7_2026-11-07.md` — A7 (реестр/персистенция/UI/тема/T7.1);
+- `docs/notes/plan_a6_audit_2026-11-07.md` — закрытие аудита и A6;
 - `docs/notes/lex_a_scheduler.md` — контракт планировщика/капов (A6.2–A6.4);
 - `docs/notes/lex_perf.md` — замеры 10 МБ Debug;
 - `docs/notes/plan_tier_a_2026-11-07.md` — весь ярус A;
@@ -50,6 +52,11 @@ SVN и `bred4.exe` не трогались; запуск exe — только с
   (бюджет 5 мс, квант 64 КБ, target gap-first из вьюпорта).
 - **A6.4:** репейнт панели только при пересечении видимых approx-строк,
   ≤1 инвалидации на тик; `win_edit_debug_lex_stats`.
+- **A7.1:** реестр языка — `tools/langdefs.py` → `tools/gen_lang_table.py`
+  → `src/core/lex/brd_lang_table.{h,c}` (расширения, точные имена,
+  first-line префиксы); `brd_lang_sniff`/`brd_lang_detect` и
+  `brd_lang_from_name`; `win_session` снифает первую строку, когда имя
+  файла ничего не дало.
 - **Аудит:** O4 — `a_version_guard` в `scan_to`/`a_line_spans`; O5 — `\0`
   в external end/while маппится в ext-слот 0; O9 — `html_small` заменён
   самостоятельным семплом; O10 — `make_lex_a_golden.py --check` ловит
@@ -198,13 +205,14 @@ VM на MD резервирует ~8 МБ scratch на документ.
 
 ## 7. Что дальше
 
-1. **A6.5 (остаток):** тесты прыжка в середину 10 МБ (скан не дальше
-   target), скролла во время фона, `approx` не пишет `pad`.
-2. **A6.6:** Release-открытие/скан 10 МБ и MD-память — по указанию автора;
-   дополнить `lex_perf.md`.
-3. **A7:** TS/C#/PowerShell-таблицы + golden, реестр/sniff/UI/тема.
-4. **A8:** trie/AC, perf, размер таблиц.
-5. **A9:** приёмка, ARCHITECTURE/PLAN/REQUIREMENTS, handoff.
+1. **A7.2:** per-file/per-type язык, `lang` в MRU/recovery, `[highlight]`
+   в settings, приоритет per-file > per-type > auto.
+2. **A7.3:** Syntax UI (toolbar dropdown + View → Syntax), мгновенный
+   репейнт через `brd_lex_attach`.
+3. **A7.4:** тема (`WinTheme`, 32 класса) без инвалидации `RowCache`.
+4. **A7.5:** T7.1 — скобки по lex-спанам и `language-configuration`.
+5. **A6.6:** Release-открытие/скан 10 МБ и MD-память — по указанию автора.
+6. **A8:** trie/AC, perf, размер таблиц; **A9:** приёмка и доки.
 
 ## 8. Команды
 
