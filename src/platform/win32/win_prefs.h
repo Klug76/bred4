@@ -40,6 +40,7 @@ typedef struct {
     bool show_line_numbers;
     bool highlight_brackets;
     bool syntax_highlight;        /* master switch for the A/B highlighter */
+    bool dark_theme;              /* editor palette: 0 light, 1 dark */
     int split_permille;   /* 50..950; invalid becomes the default */
     bool find_avoid_occlusion;   /* move the find widget off the match */
     uint8_t type_count;

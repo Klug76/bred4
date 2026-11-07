@@ -851,6 +851,46 @@ UTEST(render, cache_keeps_many_visual_rows)
     flo_pool_destroy(pool);
 }
 
+/* Color lives in brushes only: a theme swap must not invalidate the row
+ * cache (the key has no palette field). */
+UTEST(render, theme_change_keeps_row_cache)
+{
+    ASSERT_TRUE(ensure_renderer());
+
+    FloPool *pool = NULL;
+    BrdDoc *doc = uniform_doc("ab", 40, &pool);
+    ASSERT_TRUE(doc != NULL);
+    BrdFile *file = doc->file;
+    BrdView view = { .doc = doc };
+
+    g_vt->debug_cache_stats_reset(g_ren);
+    for (int row = 0; row < 40; row++)
+        col_x(g_ren, &view, row, 0);
+
+    uint32_t hits, misses, evictions, cap, used;
+    g_vt->debug_cache_stats(g_ren, &hits, &misses, &evictions, &cap, &used);
+    ASSERT_EQ(40u, misses);
+    ASSERT_EQ(40u, used);
+
+    BrdTheme theme;
+    win_theme_init(&theme, WIN_THEME_DARK);
+    g_vt->set_theme(g_ren, &theme);
+
+    g_vt->debug_cache_stats_reset(g_ren);
+    for (int row = 0; row < 40; row++)
+        col_x(g_ren, &view, row, 0);
+    g_vt->debug_cache_stats(g_ren, &hits, &misses, &evictions, &cap, &used);
+    ASSERT_EQ(40u, hits);
+    ASSERT_EQ(0u, misses);
+    ASSERT_EQ(40u, used);
+
+    win_theme_init(&theme, WIN_THEME_LIGHT);
+    g_vt->set_theme(g_ren, &theme);
+    brd_doc_close(doc);
+    brd_file_close(file);
+    flo_pool_destroy(pool);
+}
+
 /* The caret fill is pushed first: a small cap truncates selection/
  * crosshair fills, never the caret. */
 UTEST(render, caret_fill_wins_over_selection_truncation)

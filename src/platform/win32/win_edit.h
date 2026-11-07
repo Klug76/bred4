@@ -5,6 +5,7 @@
 #include "core/brd_view_persist.h"
 #include "core/brd_search.h"
 #include "core/brd_save.h"
+#include "platform/win32/render/win_theme.h"
 
 /*
  * win_edit.h — the edit pane: child HWND class Bred4EditCtrl.
@@ -151,6 +152,9 @@ bool win_edit_get_wrap(HWND edit);
 /* Window-wide display flag, applied to every pane. No-op in preview. */
 void win_edit_set_invisibles(HWND edit, bool on);
 bool win_edit_get_invisibles(HWND edit);
+
+/* Recolors the pane; the row cache survives (colors are not part of it). */
+void win_edit_set_theme(HWND edit, const BrdTheme *theme);
 
 /* Re-prime tier-A for this pane after the document's language changed:
  * viewport band first, then the background scan; repaints the pane. */

@@ -12,6 +12,7 @@ void win_ui_init(WinUiState *ui, const WinSettings *prefs)
 #endif
     ui->line_numbers = prefs ? prefs->show_line_numbers : true;
     ui->brackets = prefs ? prefs->highlight_brackets : true;
+    ui->theme = prefs && prefs->dark_theme ? WIN_THEME_DARK : WIN_THEME_LIGHT;
     ui->split_permille = prefs
         ? win_split_permille_or_default(prefs->split_permille)
         : WIN_SPLIT_PERMILLE_DEFAULT;
@@ -20,12 +21,15 @@ void win_ui_init(WinUiState *ui, const WinSettings *prefs)
 void win_ui_apply_all(const WinUiState *ui, HWND panes[2], bool split_on)
 {
     if (!ui || !panes) return;
+    BrdTheme theme;
+    win_theme_init(&theme, ui->theme);
     for (int i = 0; i < 2; i++) {
         HWND pane = panes[i];
         if (!pane) continue;
         win_edit_set_line_numbers(pane, ui->line_numbers);
         win_edit_set_invisibles(pane, ui->invisibles);
         win_edit_set_highlight_brackets(pane, ui->brackets);
+        win_edit_set_theme(pane, &theme);
         if (split_on || i == 0)
             win_edit_set_wrap(pane, ui->wrap);
     }

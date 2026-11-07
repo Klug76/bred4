@@ -15,6 +15,7 @@ typedef struct {
     bool invisibles;
     bool line_numbers;
     bool brackets;
+    int  theme;              /* WIN_THEME_LIGHT / WIN_THEME_DARK */
     int split_permille;
 } WinUiState;
 

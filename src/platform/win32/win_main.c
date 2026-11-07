@@ -571,6 +571,7 @@ static void settings_flow(void)
 
     bool nums_changed = s.show_line_numbers != old->show_line_numbers;
     bool brackets_changed = s.highlight_brackets != old->highlight_brackets;
+    bool theme_changed = s.dark_theme != old->dark_theme;
     bool hl_changed = s.syntax_highlight != old->syntax_highlight
                    || s.type_count != old->type_count
                    || memcmp(s.types, old->types, sizeof s.types) != 0;
@@ -582,6 +583,10 @@ static void settings_flow(void)
         g_ui.brackets = s.highlight_brackets;
         win_ui_apply_all(&g_ui, g_panes, g_split_on);
         if (nums_changed) view_menu_update_state();
+    }
+    if (theme_changed) {
+        g_ui.theme = s.dark_theme ? WIN_THEME_DARK : WIN_THEME_LIGHT;
+        win_ui_apply_all(&g_ui, g_panes, g_split_on);
     }
     if (hl_changed) {
         win_session_refresh_language(&g_session);

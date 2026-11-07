@@ -76,6 +76,8 @@ BEGIN
                     "Button",BS_AUTOCHECKBOX | WS_TABSTOP,4,128,232,12
     CONTROL         "Syntax highlighting",IDC_SETTINGS_SYNTAX,"Button",
                     BS_AUTOCHECKBOX | WS_TABSTOP,4,144,232,12
+    CONTROL         "Dark theme",IDC_SETTINGS_DARK,"Button",
+                    BS_AUTOCHECKBOX | WS_TABSTOP,4,160,232,12
 END
 
 IDD_SETTINGS_DEFAULTS DIALOGEX 0, 0, 240, 204

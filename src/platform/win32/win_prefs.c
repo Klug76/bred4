@@ -13,6 +13,7 @@
 #define PREF_FIND_AVOID 0x8u
 #define PREF_BRACKETS   0x10u
 #define PREF_HIGHLIGHT  0x20u
+#define PREF_THEME      0x40u
 
 static WinState g_state = { L"settings.ini", L"Local\\Bred4Prefs", NULL };
 static bool g_cleanup_done;
@@ -27,6 +28,7 @@ static WinSettings prefs_defaults(void)
         .show_line_numbers = true,
         .highlight_brackets = true,
         .syntax_highlight = true,
+        .dark_theme = false,
         .split_permille = WIN_SPLIT_PERMILLE_DEFAULT,
         .find_avoid_occlusion = false,
     };
@@ -202,6 +204,11 @@ static bool parse_settings(WinSettings *out, const char *text, size_t len)
             if (line.value_len != 1) continue;
             if (line.value[0] == '0') out->syntax_highlight = false;
             else if (line.value[0] == '1') out->syntax_highlight = true;
+        } else if (line.key_len == 10
+                   && memcmp(line.key, "dark_theme", 10) == 0) {
+            if (line.value_len != 1) continue;
+            if (line.value[0] == '0') out->dark_theme = false;
+            else if (line.value[0] == '1') out->dark_theme = true;
         } else if (line.key_len == 14
                    && memcmp(line.key, "split_permille", 14) == 0) {
             int32_t v;
@@ -231,6 +238,7 @@ static char *serialize_settings(const WinSettings *s, size_t *out_len)
     brd_ini_w_key_i32(&w, "highlight_brackets",
                       s->highlight_brackets ? 1 : 0);
     brd_ini_w_key_i32(&w, "syntax_highlight", s->syntax_highlight ? 1 : 0);
+    brd_ini_w_key_i32(&w, "dark_theme", s->dark_theme ? 1 : 0);
     brd_ini_w_key_i32(&w, "split_permille", s->split_permille);
     brd_ini_w_key_i32(&w, "find_avoid_occlusion",
                       s->find_avoid_occlusion ? 1 : 0);
@@ -309,6 +317,7 @@ bool win_prefs_equal(const WinSettings *a, const WinSettings *b)
         && a->highlight_brackets == b->highlight_brackets
         && a->split_permille == b->split_permille
         && a->find_avoid_occlusion == b->find_avoid_occlusion
+        && a->dark_theme == b->dark_theme
         && highlight_equal(a, b);
 }
 
@@ -347,6 +356,8 @@ static bool save_mask(uint32_t mask)
         memcpy(disk.types, g_current.types,
                (size_t)g_current.type_count * sizeof g_current.types[0]);
     }
+    if (mask & PREF_THEME)
+        disk.dark_theme = g_current.dark_theme;
 
     size_t out_len = 0;
     char *out = serialize_settings(&disk, &out_len);
@@ -381,6 +392,8 @@ bool win_prefs_set(const WinSettings *values)
         mask |= PREF_FIND_AVOID;
     if (!highlight_equal(&v, &g_loaded_values))
         mask |= PREF_HIGHLIGHT;
+    if (v.dark_theme != g_loaded_values.dark_theme)
+        mask |= PREF_THEME;
 
     g_current = v;
     if (!mask) return true;
@@ -404,5 +417,7 @@ bool win_prefs_flush(void)
         mask |= PREF_FIND_AVOID;
     if (!highlight_equal(&g_current, &g_loaded_values))
         mask |= PREF_HIGHLIGHT;
+    if (g_current.dark_theme != g_loaded_values.dark_theme)
+        mask |= PREF_THEME;
     return mask ? save_mask(mask) : true;
 }

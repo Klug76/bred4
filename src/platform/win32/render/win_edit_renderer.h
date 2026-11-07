@@ -2,6 +2,7 @@
 #include <windows.h>
 #include "core/brd_view.h"
 #include "platform/win32/render/win_edit_renderer_types.h"
+#include "platform/win32/render/win_theme.h"
 
 /*
  * win_edit_renderer.h — backend-agnostic renderer seam.
@@ -46,6 +47,8 @@ typedef struct {
     /* Preview panes run without the line-number gutter; geometry
      * (pad_left, hit tests) follows the flag. */
     void          (*set_gutter)(EditRenderer *r, bool on);
+    /* Recolors the editor: brushes are rebuilt, row caches are kept. */
+    void          (*set_theme)(EditRenderer *r, const BrdTheme *theme);
     void          (*draw)(EditRenderer *r, HWND hwnd, const BrdView *view);
 
     void          (*get_geometry)(EditRenderer *r, const BrdDoc *doc,
