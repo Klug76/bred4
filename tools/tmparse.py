@@ -632,61 +632,48 @@ class Parser:
         self.caps[idx] = cap
         return cap
 
+    def _sub_expr(self):
+        """Parse a group body and restore the option state it inherited:
+        Oniguruma scopes (?i)/(?x) to the enclosing group."""
+        saved = (self.extended, self.fold)
+        node = self._alt(")")
+        self._expect()
+        self.extended, self.fold = saved
+        return node
+
     def _group(self):
         self.i += 1
         if self._peek() != "?":
             idx = self._new_cap()
-            saved = self.extended
-            node = self._alt(")")
-            self._expect()
-            self.extended = saved
-            return self._finish_cap(node, idx)
+            return self._finish_cap(self._sub_expr(), idx)
         self.i += 1
         c = self._peek()
         if c == "~":
             self.i += 1
-            saved = self.extended
-            node = self._alt(")")
-            self._expect()
-            self.extended = saved
-            return Absent(node)
+            return Absent(self._sub_expr())
         if c == ":":
             self.i += 1
-            saved = self.extended
-            node = self._alt(")")
-            self._expect()
-            self.extended = saved
-            return Grp(node)
+            return Grp(self._sub_expr())
         if c in ("=", "!"):
             self.i += 1
-            node = self._alt(")")
-            self._expect()
-            return Look("la", c == "!", node)
+            return Look("la", c == "!", self._sub_expr())
         if c == "<":
             self.i += 1
             c2 = self._peek()
             if c2 in ("=", "!"):
                 self.i += 1
-                node = self._alt(")")
-                self._expect()
-                return Look("lb", c2 == "!", node)
+                return Look("lb", c2 == "!", self._sub_expr())
             end = self.s.find(">", self.i)
             name = self.s[self.i:end] if end >= 0 else None
             self.i = self.n if end < 0 else end + 1
             idx = self._new_cap(name)
-            saved = self.extended
-            node = self._alt(")")
-            self._expect()
-            self.extended = saved
-            return self._finish_cap(node, idx, name)
+            return self._finish_cap(self._sub_expr(), idx, name)
         if c == "'":
             end = self.s.find("'", self.i + 1)
             name = self.s[self.i + 1:end] if end >= 0 else None
             self.i = self.n if end < 0 else end + 1
             idx = self._new_cap(name)
-            node = self._alt(")")
-            self._expect()
-            return self._finish_cap(node, idx, name)
+            return self._finish_cap(self._sub_expr(), idx, name)
         if c == "P":
             self.i += 1
             if self._peek() == "<":
@@ -694,9 +681,7 @@ class Parser:
                 name = self.s[self.i + 1:end] if end >= 0 else None
                 self.i = self.n if end < 0 else end + 1
                 idx = self._new_cap(name)
-                node = self._alt(")")
-                self._expect()
-                return self._finish_cap(node, idx, name)
+                return self._finish_cap(self._sub_expr(), idx, name)
             if self._peek() == "=":
                 self.i += 1
                 end = self.s.find(")", self.i)
@@ -708,9 +693,7 @@ class Parser:
             return Cat([])
         if c == ">":
             self.i += 1
-            node = self._alt(")")
-            self._expect()
-            return Grp(node)
+            return Grp(self._sub_expr())
         if c == "#":
             end = self.s.find(")", self.i)
             self.i = self.n if end < 0 else end + 1
@@ -730,11 +713,11 @@ class Parser:
             j += 1
         if j < self.n and self.s[j] == ":":
             self.i = j + 1
-            saved = self.extended
+            saved = (self.extended, self.fold)
             self._apply_flags(flags)
             node = self._alt(")")
             self._expect()
-            self.extended = saved
+            self.extended, self.fold = saved
             return Grp(node)
         if j < self.n and self.s[j] == ")":
             self.i = j + 1
