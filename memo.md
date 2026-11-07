@@ -60,3 +60,26 @@ A7.7/A8/A9. В `handoff_tier_a_2026-11-07.md` добавлена ссылка н
 **Тесты.** `test_brd_lex_a.c`: `nested_php_xml` + assert `<div>` и `</div>` = TAG; новый `lex_a_flat.php_embedded_js_regexp` (кавычка в regexp под `<script>` в php; `foo` после regexp — VARIABLE, не STRING). `test_brd_lex.c`: smoke-сэмпл php теперь `<?php $x = 1;` — голый `$x` вне php-тегов теперь честно html-текст, как в VS Code.
 
 **Проверки.** `gen_lex_vm.py --all --check`, `make_lex_a_golden.py --check`, `gen_lang_table.py --check` — сходятся; `test.bat fast` 46/46; `gate.bat` 47/47 + perf 3/3. Документы обновлены: план A8, оба handoff, README ассетов.
+
+## 2026-11-07 — рендер вложенных спанов: внешний глушит захваты
+
+**Симптом.** В `3_in_1.php:256` (`async function fetchWithTimeout`) все три слова одного цвета, хотя VM классифицирует `async`/`function` как kind 6 (`storage.modifier.async.js` / `storage.type.function.js`), имя — kind 7 (`entity.name.function.js`), а в теме цвета 6 и 7 разные (`win_theme.c`).
+
+**Причина.** JS-грамматика оборачивает объявление в span `meta.function.js` (kind 7); VM эмитит его первым, захваты — позже. `apply_lex_styles` (`win_edit_renderer_d2d.c:658`) берёт первый накрывающий спан (`si` ходит только вперёд) и игнорирует более поздние вложенные захваты. Это расходится с контрактом `brd_lex_vm.h` «later spans win per byte» и с `kind_at`/golden (последний побеждает); тем же путём не видны пунктуационные суб-спаны внутри строк/тегов.
+
+**В план A8** добавлен п.10 с правильным вариантом: применять спаны в порядке эмиссии с перезаписью стиля (последний побеждает), регресс — render-тест с вложенным meta/capture (расширить `style_recording`). Костыль «убрать `meta.function` из класса 7» отклонён — меняет golden-метрику и не лечит другие перекрытия.
+## 2026-11-07 — wheel-zoom больше не выдёргивает вид к каретке
+
+**Симптом.** Ctrl+wheel зум после `set_zoom` безусловно звал `ensure_caret_visible` (`edit_wheel`): если каретку прокрутили из вида, одно колесо возвращало скролл к ней.
+
+**Фикс.** В `win_edit_view.c` из `ensure_caret_visible_impl` выделен общий `caret_scroll_cell` (wrap: `brd_wrap_visual_to_row` + `wrap_caret_cell - start_cell`; no-wrap: grid/block cell) и добавлен `caret_in_viewport` с теми же порогами, что у reveal (`vrow ∈ [v_scroll, v_scroll+visible_rows)`, `cell ∈ [h_scroll, h_scroll+visible_cells-1)`). `edit_wheel` снимает видимость до `set_zoom` и зовёт reveal только если каретка была в кадре; при zoom-in с видимой кареткой минимальный reveal сохранён. Остальные вызовы `ensure_caret_visible` не тронуты.
+
+**Тесты.** `test_edit_win32.c`: `ZoomKeepsOffscreenCaretParked` (60 строк, скролл на 20 от каретки, Ctrl+wheel +360 — `v_scroll` остаётся), `ZoomKeepsOffscreenCaretParkedWrap` (то же под wrap), `ZoomRevealsCaretAtFold` (каретка на последней видимой строке, зум до ухода за фолд — видна; зум возвращается). `--filter=Edit.Zoom*` 4/4, `test.bat fast` 46/46. Ручная GUI-приёмка — за автором.
+
+## 2026-11-07 — рендер вложенных спанов: последний побеждает (A8 п.10)
+
+**Фикс.** `apply_lex_styles` (`src/platform/win32/render/win_edit_renderer_d2d.c`): вместо «первый накрывающий спан» стили кластеров зануляются, затем спаны применяются в порядке эмиссии с перезаписью (на каждый спан — бинарный поиск первого кластера с `byte_off >= start`). Это контракт `brd_lex_vm.h` («later spans win per byte») и семантика golden/`kind_at`.
+
+**Эффект.** В `3_in_1.php:256` `async`/`function` — kind 6 (style 7), имя функции — kind 7 (style 8), промежутки под внешним meta — kind 7; пунктуация внутри строк, комментариев и тегов снова видна (кавычки/`//` → kind 9, style 10).
+
+**Тесты.** Новый `render.nested_span_styles` (`async function fetchWithTimeout() {}`; проверены стили `async`/пробел/`function`/имя/`(`). `render.style_recording` обновлён: кавычки и `//` теперь дают пунктуационный суб-спан (style 10), тело строки — style 3. `test_render_win32` 48/48, `test.bat fast` 46/46, `gate.bat` 47/47 + perf 3/3. Документы: A8 п.10 помечен сделанным, строка статуса сводного handoff обновлена.

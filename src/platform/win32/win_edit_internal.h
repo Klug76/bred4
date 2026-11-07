@@ -226,6 +226,7 @@ uint32_t caret_line_len(EditState *st);
 void set_caret(EditState *st, int row, int col, bool update_goal);
 void bracket_refresh(EditState *st);
 void ensure_caret_visible(EditState *st);
+bool caret_in_viewport(EditState *st);
 void ensure_match_visible(EditState *st);
 void restart_blink(EditState *st);
 void log_focus(const char *what, HWND other);

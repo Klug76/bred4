@@ -642,49 +642,66 @@ void set_caret(EditState *st, int row, int col, bool update_goal)
     bracket_refresh(st);
 }
 
+/* Caret column in scroll coordinates: a screen cell inside the wrapped
+ * row (only meaningful below the wrap width floor), a grid cell otherwise.
+ * False when the wrapped row is not resolvable yet. */
+static bool caret_scroll_cell(EditState *st, int64_t vrow, int32_t *cell)
+{
+    BrdView *v = &st->view;
+    if (wrap_on(st)) {
+        BrdWrapRow wr;
+        if (!brd_wrap_visual_to_row(v->wrap_state, v->doc, vrow, &wr))
+            return false;
+        *cell = (int32_t)wrap_caret_cell(st) - (int32_t)wr.start_cell;
+        return true;
+    }
+    *cell = v->sel_mode == BRD_SEL_BLOCK
+        ? v->caret_cell
+        : (int32_t)brd_grid_cell_of_col(v->doc, v->caret_row,
+                                        (uint32_t)v->caret_col);
+    return true;
+}
+
 static void ensure_caret_visible_impl(EditState *st)
 {
     BrdView *v = &st->view;
     if (!v->doc || !st->renderer) return;
     int32_t rows = visible_rows(st);
     int32_t cells = visible_cells(st);
+    int64_t vr = wrap_on(st) ? (int64_t)wrap_caret_visual(st)
+                             : (int64_t)v->caret_row;
 
-    if (wrap_on(st)) {
-        int64_t vr = (int64_t)wrap_caret_visual(st);
-        if (vr < v->v_scroll)
-            scroll_to_rows(st, (int32_t)vr);
-        else if (vr >= (int64_t)v->v_scroll + rows)
-            scroll_to_rows(st, (int32_t)(vr - rows + 1));
-
-        /* the horizontal offset is a screen column inside the visual row;
-         * it only exists while the pane is below the wrap width floor */
-        BrdWrapRow wr;
-        if (!brd_wrap_visual_to_row(v->wrap_state, v->doc, vr, &wr)) return;
-        int32_t screen = (int32_t)wrap_caret_cell(st) - (int32_t)wr.start_cell;
-        if (screen < v->h_scroll)
-            scroll_to_cells(st, screen);
-        else if (screen >= v->h_scroll + cells - 1)
-            scroll_to_cells(st, screen - cells + 2);
-        return;
-    }
-
-    if (v->caret_row < v->v_scroll)
-        scroll_to_rows(st, v->caret_row);
-    else if (v->caret_row >= v->v_scroll + rows)
-        scroll_to_rows(st, v->caret_row - rows + 1);
+    if (vr < v->v_scroll)
+        scroll_to_rows(st, (int32_t)vr);
+    else if (vr >= (int64_t)v->v_scroll + rows)
+        scroll_to_rows(st, (int32_t)(vr - rows + 1));
 
     int32_t cell;
-    if (v->sel_mode == BRD_SEL_BLOCK)
-        cell = v->caret_cell;
-    else
-        cell = (int32_t)brd_grid_cell_of_col(v->doc, v->caret_row,
-                                             (uint32_t)v->caret_col);
+    if (!caret_scroll_cell(st, vr, &cell)) return;
     if (cell < v->h_scroll)
         scroll_to_cells(st, cell);
     else if (cell >= v->h_scroll + cells - 1)
         /* settle one column short of the last one: the rightmost column
          * borders the EOL-marker pad, where the caret bar clips off */
         scroll_to_cells(st, cell - cells + 2);
+}
+
+/* Whether the caret lies inside the viewport with the current metrics.
+ * Zoom samples this before changing them: an off-screen caret must not
+ * pull the viewport back. */
+bool caret_in_viewport(EditState *st)
+{
+    BrdView *v = &st->view;
+    if (!v->doc || !st->renderer) return false;
+    int64_t vr = wrap_on(st) ? (int64_t)wrap_caret_visual(st)
+                             : (int64_t)v->caret_row;
+    if (vr < v->v_scroll || vr >= (int64_t)v->v_scroll + visible_rows(st))
+        return false;
+    int32_t cell;
+    if (!caret_scroll_cell(st, vr, &cell))
+        return true;
+    return cell >= v->h_scroll
+        && cell < v->h_scroll + visible_cells(st) - 1;
 }
 
 void ensure_caret_visible(EditState *st)
