@@ -164,6 +164,12 @@ typedef struct {
     uint32_t   lex_scan_version; /* content_version the pass started at */
     int        lex_scan_row;     /* next row the pass resumes at        */
     bool       lex_scan_active;  /* a background pass is in progress    */
+    /* Cached total size (line bytes + EOLs) keyed on content_version.
+     * brd_doc_text_bytes() recomputes it lazily; the lex cap guard uses
+     * the cached value to avoid an O(lines) pass on every edit. */
+    uint64_t   text_bytes;
+    uint32_t   text_bytes_version;
+    uint8_t    lex_off;          /* BrdLexAttachResult when A/B is off  */
 } BrdDoc;
 
 /* The ONLY way to reach a line struct. Re-read after any pool operation
@@ -209,6 +215,10 @@ typedef struct { const uint8_t *ptr; uint32_t len; } BrdLineBytes;
 
 BrdLineBytes brd_doc_line_bytes(BrdDoc *doc, int row);
 uint32_t     brd_doc_line_len(BrdDoc *doc, int row);   /* bytes */
+
+/* Total UTF-8 bytes including line breaks; recomputed lazily after a
+ * content change and cached per content_version. */
+uint64_t     brd_doc_text_bytes(BrdDoc *doc);
 
 /* O(n) escape count over the current document, for tests/debug. The
  * live counter is doc->escape_count, maintained by every edit. */

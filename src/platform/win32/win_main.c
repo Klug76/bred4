@@ -175,12 +175,29 @@ static void update_doc_marker(void)
                 GetLastError());
 }
 
+static uint32_t g_lex_off_doc;
+
+/* One toast per document when tier A/B is disabled by the size cap. The
+ * reason lives in the document, so a re-attach after shrinking clears it. */
+static void lex_off_notify(void)
+{
+    BrdDoc *doc = g_session.doc;
+    if (!doc || g_lex_off_doc == doc->doc_id) return;
+    if (brd_lex_off_reason(doc) != BRD_LEX_ATTACH_TOO_LARGE) return;
+    g_lex_off_doc = doc->doc_id;
+    win_log(WIN_LOG_INFO, "lex: off, document above %u bytes",
+            BRD_LEX_DOC_MAX);
+    win_toast_show(L"Syntax highlighting is off: the document is larger "
+                   L"than 16 MB.");
+}
+
 void doc_ui_refresh(void)
 {
     update_title();
     win_statusbar_set_doc(g_status, &g_session);
     update_doc_marker();
     win_toolbar_update_state();
+    lex_off_notify();
 }
 
 static bool main_bring_to_front(HWND h)
@@ -431,6 +448,7 @@ static void doc_dirty_recheck(void)
 {
     if (win_session_note_doc_changed(&g_session))
         update_title();
+    lex_off_notify();
 }
 
 static void open_flow(void)

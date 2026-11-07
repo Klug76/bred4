@@ -70,9 +70,19 @@ void win_edit_set_doc(HWND edit, BrdDoc *doc)
     st->find_hit_valid = false;
     clamp_scroll(st);
     update_scrollbar(st);
+    lex_prime(st);
     scan_timer_sync(st);
     InvalidateRect(edit, NULL, FALSE);
     SendMessageW(GetParent(edit), BRED4WM_CARET, (WPARAM)edit, 0);
+}
+
+void win_edit_debug_lex_stats(HWND edit, unsigned *out_ticks,
+                              unsigned *out_invalidations)
+{
+    EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
+    if (out_ticks) *out_ticks = st ? st->lex_ticks : 0;
+    if (out_invalidations)
+        *out_invalidations = st ? st->lex_invalidations : 0;
 }
 
 void win_edit_debug_metrics(HWND edit, int *out_cells, int *out_rows)
