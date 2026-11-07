@@ -31,3 +31,12 @@
 **Стеки в bred4_dbg.log**: атрибуция по ближайшим ПУБЛИЧНЫМ символам, статические функции doc-ядра (blob_*, split_line_at…) показываются именами соседей — не доверять именам в стеке без сверки по PDB/дизасму; DebugStatic — /Od без инлайна/RTC, но лог-функция стека (win_log.c) всё равно может промахнуться по функциональному границу.
 
 <!-- LOG -->
+## 2026-11-07 — Аудит A1–A5: найденные и исправленные дефекты
+
+**P1, исправлено.** (1) `tmparse` нумеровал вложенные захваты в closing-order (внутренняя группа получала меньший номер): `captures` JSON применялись не к тем AST-узлам, numbered-backrefs указывали на чужую группу; MD inline-link красился одним символом (`g2=15..16`). Индекс теперь выделяется при открывающей скобке (`_new_cap`/`_finish_cap`); регрессия — `nested_markdown_fences` (Example=STRING), MD 98.63→98.99/class 91.5. (2) BOL-префильтр `state_try_impl` проверял `pos != 0` вместо `line_start`: в `text_flat` все BOL-правила после первой строки отбрасывались; INI/CSV/HTML/CSS после исправления дошли до 100% agreement, добавлен `bol_after_first_line`. (3) XML `match_xml_end`/`xml_empty_ok` читали begin-capture позиции без границ текущей строки — OOB-риск на многострочных тегах; добавлен guard `[line_start,line_limit]` (многострочный XML остаётся approximation).
+
+**P2, исправлено.** Span правила больше не красится классом первого capture: `best_scope_class` — только name/contentName, для captures отдельный `capture_scope_class`, `end_kind` без подмены endCaptures. INI 96.10→100, HTML 99.72→100, CSS 98.21→100, BAT 98.04→99.72, CSV 94.46→100; пороги подняты. `OP_XML_EMPTY_TAG` (`b`→`a`) подтверждён.
+
+**Открыто.** O1 длинные строки в фоновом A-скане и O2 кап документа 16 МБ — A6.2; O3 `lex_gen` без вьюпорта — A6.4; O4 `lex_scan_version` не проверяется; O5 `\0` в external end пропускает begin-правило; O9 дублирующая html/html_small фикстура; O10 coverage-таблица/UTEST могут разойтись. Полный отчёт — `docs/notes/audit_a1_a5_2026-11-07.md`.
+
+**Приёмка.** `test_brd_lex_a` 39/39, doc 13/13, tables 12/12, fast 46/46, `gate.bat` 47/47 + perf 3/3; `gen_lex_a --check` сходится. Метрики обновлены в `lex_a_golden.md`/`lex_a_nested.md`.

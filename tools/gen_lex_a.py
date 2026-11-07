@@ -133,7 +133,11 @@ def scope_list_class(name):
 
 
 def best_scope_class(node, depth=0):
-    if depth > 8 or not isinstance(node, dict):
+    """Class of the rule's own span: `name`/`contentName` only.
+
+    Captures are sub-spans and must not paint the whole match: a rule without
+    a name contributes no scope of its own (TextMate semantics)."""
+    if not isinstance(node, dict):
         return 0
     for key in ("name", "contentName"):
         v = node.get(key)
@@ -141,20 +145,6 @@ def best_scope_class(node, depth=0):
             c = scope_list_class(v)
             if c:
                 return c
-    for key in ("captures", "beginCaptures", "endCaptures", "whileCaptures"):
-        caps = node.get(key)
-        if isinstance(caps, dict):
-            for v in caps.values():
-                c = best_scope_class(v, depth + 1)
-                if c:
-                    return c
-    for key in ("patterns",):
-        pats = node.get(key)
-        if isinstance(pats, list):
-            for v in pats:
-                c = best_scope_class(v, depth + 1)
-                if c:
-                    return c
     return 0
 
 
@@ -170,6 +160,35 @@ def content_class(node):
     return 0
 
 
+def capture_scope_class(node, depth=0):
+    """Class for a capture entry: `name` first, then nested patterns.
+
+    A capture may carry no name but `patterns` that push scopes over its
+    span; the oracle then paints the capture through those inner scopes."""
+    if depth > 8 or not isinstance(node, dict):
+        return 0
+    for key in ("name", "contentName"):
+        v = node.get(key)
+        if isinstance(v, str) and v:
+            c = scope_list_class(v)
+            if c:
+                return c
+    for key in ("captures", "beginCaptures", "endCaptures", "whileCaptures"):
+        caps = node.get(key)
+        if isinstance(caps, dict):
+            for v in caps.values():
+                c = capture_scope_class(v, depth + 1)
+                if c:
+                    return c
+    pats = node.get("patterns")
+    if isinstance(pats, list):
+        for v in pats:
+            c = capture_scope_class(v, depth + 1)
+            if c:
+                return c
+    return 0
+
+
 def capture_classes(node, key):
     caps = node.get(key)
     out = {}
@@ -182,7 +201,7 @@ def capture_classes(node, key):
             continue
         if idx < 0 or not isinstance(v, dict):
             continue
-        c = best_scope_class(v)
+        c = capture_scope_class(v)
         if c:
             out[idx] = c
     return out
@@ -1379,9 +1398,6 @@ class GrammarBuild:
         while_map_off, while_map_n = self._add_capmap(wentries)
         base_kind = content_class(node)
         end_kind = content_class(node)
-        ecaps = {} if self.no_captures else capture_classes(node, "endCaptures")
-        if ecaps:
-            end_kind = best_scope_class({"endCaptures": node["endCaptures"]}) or end_kind
         end_last = 1 if node.get("applyEndPatternLast") else 0
         bentries = cap_entries(bmap, bslots)
         kind = best_scope_class(node)

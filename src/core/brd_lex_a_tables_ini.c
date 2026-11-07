@@ -129,10 +129,10 @@ static const BrdLexARule s_rules[] = {
     {4u, 2u, (uint8_t)1, (uint8_t)1, (uint16_t)1, 0u},
     {10u, 4u, (uint8_t)1, (uint8_t)1, (uint16_t)1, 0u},
     {16u, UINT32_MAX, (uint8_t)5, (uint8_t)2, (uint16_t)0, 0u},
-    {0u, 1u, (uint8_t)9, (uint8_t)1, (uint16_t)1, 1u},
-    {6u, 3u, (uint8_t)9, (uint8_t)1, (uint16_t)1, 1u},
-    {12u, UINT32_MAX, (uint8_t)3, (uint8_t)2, (uint16_t)2, 2u},
-    {13u, UINT32_MAX, (uint8_t)9, (uint8_t)2, (uint16_t)2, 4u},
+    {0u, 1u, (uint8_t)0, (uint8_t)1, (uint16_t)1, 1u},
+    {6u, 3u, (uint8_t)0, (uint8_t)1, (uint16_t)1, 1u},
+    {12u, UINT32_MAX, (uint8_t)0, (uint8_t)2, (uint16_t)2, 2u},
+    {13u, UINT32_MAX, (uint8_t)0, (uint8_t)2, (uint16_t)2, 4u},
     {14u, 5u, (uint8_t)2, (uint8_t)1, (uint16_t)1, 0u},
     {17u, 6u, (uint8_t)2, (uint8_t)1, (uint16_t)1, 0u},
 };
@@ -143,8 +143,8 @@ static const BrdLexAState s_states[] = {
     {0u, 0u, 5, -1, (uint8_t)1, (uint8_t)1, (uint8_t)0, (uint8_t)0, 0u, 0u, (uint16_t)0, 0u, (uint16_t)0, 0ull, { 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u }, { 0x00000400u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u }, 0u, 0u},
     {1u, 1u, 8, -1, (uint8_t)0, (uint8_t)0, (uint8_t)0, (uint8_t)0, 1u, 0u, (uint16_t)0, 0u, (uint16_t)0, 0ull, { 0x00000000u, 0x08000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u }, { 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu }, 0u, 0u},
     {1u, 0u, 11, -1, (uint8_t)1, (uint8_t)1, (uint8_t)0, (uint8_t)0, 0u, 0u, (uint16_t)0, 0u, (uint16_t)0, 0ull, { 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u }, { 0x00000400u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u }, 0u, 0u},
-    {2u, 1u, 15, -1, (uint8_t)9, (uint8_t)2, (uint8_t)0, (uint8_t)0, 0u, 0u, (uint16_t)1, 0u, (uint16_t)0, 0ull, { 0x00000000u, 0x00000000u, 0x10000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u }, { 0x00000000u, 0x00000080u, 0x10000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u }, 0u, 0u},
-    {3u, 0u, 18, -1, (uint8_t)9, (uint8_t)2, (uint8_t)0, (uint8_t)0, 0u, 0u, (uint16_t)1, 0u, (uint16_t)0, 0ull, { 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u }, { 0x00000000u, 0x00000004u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u }, 0u, 0u},
+    {2u, 1u, 15, -1, (uint8_t)2, (uint8_t)2, (uint8_t)0, (uint8_t)0, 0u, 0u, (uint16_t)1, 0u, (uint16_t)0, 0ull, { 0x00000000u, 0x00000000u, 0x10000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u }, { 0x00000000u, 0x00000080u, 0x10000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u }, 0u, 0u},
+    {3u, 0u, 18, -1, (uint8_t)2, (uint8_t)2, (uint8_t)0, (uint8_t)0, 0u, 0u, (uint16_t)1, 0u, (uint16_t)0, 0ull, { 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u }, { 0x00000000u, 0x00000004u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u }, 0u, 0u},
 };
 
 static const BrdLexACapMap s_capmaps[] = {

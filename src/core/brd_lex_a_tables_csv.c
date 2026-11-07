@@ -267,7 +267,7 @@ static const BrdLexAProg s_progs[] = {
 };
 
 static const BrdLexARule s_rules[] = {
-    {0u, UINT32_MAX, (uint8_t)3, (uint8_t)2, (uint16_t)9, 0u},
+    {0u, UINT32_MAX, (uint8_t)0, (uint8_t)2, (uint16_t)9, 0u},
 };
 
 static const BrdLexAState s_states[] = {
