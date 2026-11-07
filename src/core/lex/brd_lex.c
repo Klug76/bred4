@@ -1468,6 +1468,8 @@ static bool a_scan_rows(BrdDoc *doc, int target_row, uint32_t byte_budget,
             doc->lex_valid_to = 0;
             l->a_scan_stack = 0;
             l->a_next_row = 0;
+            /* The row caches may still hold A spans from before the failure. */
+            doc->lex_gen++;
             break;
         }
         brd_doc_line(doc, row)->pad = (uint16_t)start;

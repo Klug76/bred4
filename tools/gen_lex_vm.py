@@ -300,8 +300,9 @@ class Frag:
 class Builder:
     """Patch-list Thompson construction with save/backref/look edges."""
 
-    def __init__(self):
+    def __init__(self, stats=None):
         self.subs = []          # (nfa, start, accept)
+        self.stats = stats if stats is not None else collections.Counter()
 
     def _empty(self, nfa):
         s = nfa.state()
@@ -409,6 +410,7 @@ class Builder:
             mn, mx = node.min, node.max
             if mx is not None and mx - mn > 32:
                 mx = mn + 32
+                self.stats["repeat_clamped"] += 1
             lazy = node.lazy
 
             # The VM explores SPLIT targets in edge order and stops at the
@@ -975,7 +977,6 @@ class GrammarBuild:
         self.rules = []         # (prog, push, kind, flags, map_off, map_len)
         self.states = []        # dict
         self.capmaps = []       # (slot, kind)
-        self.dispatch = []      # per state: (257 u16 offsets, [rule ids])
         self.lbsets = []        # (alt_first, alt_count)
         self.lbalts = []        # (width, anchor, mask_first)
         self.lbmask_ids = []    # u16 mask ids per alternative byte
@@ -1000,6 +1001,8 @@ class GrammarBuild:
     def mask_id(self, m):
         idx = self.mask_idx.get(m)
         if idx is None:
+            if len(self.masks) > 0xFFFF:
+                raise UnsupportedRule("mask-id")
             idx = len(self.masks)
             self.mask_idx[m] = idx
             self.masks.append(m)
@@ -1113,11 +1116,11 @@ class GrammarBuild:
         self.progs.append(p)
         return len(self.progs) - 1
 
-    def emit_program(self, ast, cap_count, note=""):
+    def emit_program(self, ast, cap_count, note="", stats=None):
         has_backref = has_node(ast, tm.BackRef)
         has_look = has_node(ast, tm.Look)
         has_absent = has_node(ast, tm.Absent)
-        b = Builder()
+        b = Builder(stats)
         nfa = tm.Nfa()
         try:
             frag = b.build(nfa, ast)
@@ -1247,7 +1250,7 @@ class GrammarBuild:
             self.skip_reasons["match-parse"] += 1
             return False
         ast, parser = parsed
-        stats = {}
+        stats = collections.Counter()
         ast = tm.expand_subroutines(ast, parser.caps, SUB_DEPTH, stats)
         ast = newline_dot(tm.to_bytes(ast))
         refs = set()
@@ -1275,7 +1278,8 @@ class GrammarBuild:
             prog = self.prog_cache.get(key)
             if prog is None:
                 ast = transform(ast, slots, None, 0, False)
-                prog = self.emit_program(ast, len(slots), "m:" + pattern)
+                prog = self.emit_program(ast, len(slots), "m:" + pattern,
+                                         stats)
                 self.prog_cache[key] = prog
         except UnsupportedRule as e:
             self.skip_reasons[str(e)] += 1
@@ -1327,7 +1331,7 @@ class GrammarBuild:
                 return False
             while_ast = w_parsed[0]
 
-        stats = {}
+        stats = collections.Counter()
         begin_ast = tm.expand_subroutines(begin_ast, b_parser.caps,
                                           SUB_DEPTH, stats)
         begin_ast = newline_dot(tm.to_bytes(begin_ast))
@@ -1364,7 +1368,8 @@ class GrammarBuild:
         try:
             begin_t = transform(begin_ast, bslots, None, 0, False)
             begin_prog = self.emit_program(begin_t, n,
-                                           "b:" + str(node.get("begin", "")))
+                                           "b:" + str(node.get("begin", "")),
+                                           stats)
             if self.no_captures and not end_refs and not while_refs \
                     and begin_refs <= {2} \
                     and analyze_xml_no_content_begin(begin_t):
@@ -1391,7 +1396,8 @@ class GrammarBuild:
             if end_ast is not None:
                 end_t = transform(end_ast, eslots, bslots, n, True)
                 end_prog = self.emit_program(
-                    end_t, n + len(eslots), "e:" + str(node.get("end", "")))
+                    end_t, n + len(eslots), "e:" + str(node.get("end", "")),
+                    stats)
                 xml_slot = analyze_xml_end(end_t)
                 if xml_slot is not None:
                     p = self.progs[end_prog]
@@ -1404,7 +1410,7 @@ class GrammarBuild:
                 while_t = transform(while_ast, wslots, bslots, n, True)
                 while_prog = self.emit_program(
                     while_t, n + len(wslots),
-                    "w:" + str(node.get("while", "")))
+                    "w:" + str(node.get("while", "")), stats)
             ext_refs = set()
             if end_ast is not None:
                 collect_backrefs(end_t, ext_refs)
@@ -1415,6 +1421,8 @@ class GrammarBuild:
                 if slot > 63:
                     raise UnsupportedRule("ext-slot-%d" % slot)
                 ext_mask |= 1 << slot
+            if bin(ext_mask).count("1") > 8:
+                raise UnsupportedRule("ext-slots")
         except UnsupportedRule as e:
             self.skip_reasons[str(e)] += 1
             self.skip_patterns[str(e) + " | " +
@@ -1607,23 +1615,6 @@ class GrammarBuild:
                 or_first(stop, self.progs[s["while_prog"]].first)
             s["fmask"] = sf
             s["stopmask"] = stop
-
-    def build_dispatch(self):
-        for s in self.states:
-            offsets = []
-            indices = []
-            for b in range(256):
-                offsets.append(len(indices))
-                for ri in range(s["first"], s["first"] + s["count"]):
-                    p = self.progs[self.rules[ri][0]]
-                    if p.simple_kind & 0x80:
-                        indices.append(ri)
-                    elif (p.first[b >> 5] >> (b & 31)) & 1:
-                        indices.append(ri)
-            offsets.append(len(indices))
-            self.dispatch.append((offsets, indices))
-        if len(self.rules) > 0xFFFF:
-            raise SystemExit("rule count exceeds u16 dispatch")
 
     def reachable(self, start):
         seen = set()
@@ -2105,7 +2096,7 @@ def _emit_states(out, states):
             f"{u32(s['end_map'][0])}, {u16(s['end_map'][1])}, "
             f"{u32(s['while_map'][0])}, {u16(s['while_map'][1])}, "
             f"{s['ext_mask']}ull, "
-            f"{{ {fm} }}, {{ {sm} }}, 0u, 0u}},")
+            f"{{ {fm} }}, {{ {sm} }}}},")
     out.append("};")
     out.append("")
 

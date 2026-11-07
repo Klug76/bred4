@@ -97,3 +97,13 @@ A7.7/A8/A9. В `handoff_tier_a_2026-11-07.md` добавлена ссылка н
 **Тесты.** `test_brd_lex_a_tables` +3 (15/15), `unsupported` — только `BRD_LANG_NONE`; `test_brd_lex_a_doc`: `span_kind_a_for_ts` (TS теперь авторитетен); `test_brd_lex`: `language_switch` ждёт TYPE для `interface` (TS-таблица), `pad_invariant` переписан — A пишет pad, B-срез его не трогает; `test.bat fast` 46/46; `gate.bat` 47/47 + perf 3/3. Генераторные `--check` сходятся.
 
 **Документы.** `plan_a7_7` (статус, §3.0 дефект, §8 результаты), `plan_tier_a` (A7.7), оба handoff (13/13 A, golden, размеры, T7.1, следующий A8), `ARCHITECTURE.md` §12, `tests/assets/lex_a/README.md` (матрица 13, 17 oracle-файлов).
+
+## 2026-11-07 — A8 (часть 1): ленивые scratch VM и находки аудита
+
+**Ленивые scratch-массивы VM.** `BrdLexVm` больше не выделяет `MAX_SCRATCH × (ins_count + 8)` при создании: уровень аллоцируется в `scratch_get` при первом входе. 10 МБ MD (Debug): lex **61.4 → 23.2 МБ**, процесс **126.1 → 89.4 МБ**, attach **20.5 → 5.5 мс**; JSON без изменений (1.9 МБ). Время полного скана MD не изменилось (27.3 с Debug) — оно в per-line работе состояний, не в памяти.
+
+**Находки аудита 1–6, 9.** (1) `(?i)`/`(?x)` скоупятся группой: `tmparse._sub_expr` сохраняет и восстанавливает `extended`+`fold` (заодно закрыта утечка `extended` в группах `<name>`/`'name'`); (2) `build_dispatch` и disp-поля ABI удалены (`BrdLexVmState`, `BrdLexVmGrammar`, эмиссия); (3) кламп повтора `mx = mn + 32` учитывается в `approx` (`repeat_clamped`: MD 1, PS 1); (4) `ext_mask` >8 битов → `UnsupportedRule("ext-slots")`; (5) mask id > 0xFFFF → `UnsupportedRule("mask-id")`; (6) отказ VM в `a_scan_rows` поднимает `doc->lex_gen`.
+
+**Проверки.** Golden без изменений (все 14 строк совпали с A7.7); `test_brd_lex_a` 43/43, doc 22/22, tables 15/15; `test.bat fast` 46/46; `gate.bat` 47/47 + perf 3/3; `gen_lex_vm --all --check` и `make_lex_a_golden --check` сходятся.
+
+**Остаток A8.** Сжатие `AStackNode` (caps[128] в пул), `line_flat` churn, тост при `a_oom`, Release-перемер памяти/времени (по указанию автора), скорость full-scan MD (first-byte dispatch решено не возвращать — r6). `lex_perf.md`, оба handoff и §A8 плана обновлены.

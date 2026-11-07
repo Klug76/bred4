@@ -45,7 +45,6 @@ typedef struct {
     uint16_t while_map_count;
     uint64_t ext_mask;
     uint32_t fmask[8], stopmask[8];
-    uint32_t disp_off, disp_rules_off;
 } BrdLexVmState;
 
 /* CapMap flags: the entry spans the whole rule/end/while match instead of
@@ -119,10 +118,6 @@ typedef struct {
     const uint32_t        *str_offs;
     const uint16_t        *str_lens;
     uint32_t               str_count;
-    const uint16_t        *disp;
-    uint32_t               disp_count;
-    const uint16_t        *disp_rules;
-    uint32_t               disp_rule_count;
     const BrdLexVmLbSet    *lbsets;
     uint32_t               lbset_count;
     const BrdLexVmLbAlt    *lbalts;

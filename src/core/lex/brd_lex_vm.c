@@ -544,11 +544,42 @@ static void add_thread_fast(Mctx *c, Scratch *sc, uint32_t st, uint32_t *out,
     }
 }
 
+/* Scratch arrays are sized by the grammar and allocated on first use: a
+ * document whose matches never nest lookarounds pays nothing for deeper
+ * levels, which is what keeps the 10 MB Markdown case small. */
+static Scratch *scratch_get(BrdLexVm *vm, int depth)
+{
+    if (depth >= MAX_SCRATCH) return NULL;
+    Scratch *s = &vm->scr[depth];
+    if (s->cap) return s;
+    int cap = (int)vm->g->ins_count + 8;
+    s->visited = (uint32_t *)calloc((size_t)cap, sizeof(uint32_t));
+    s->clist = (uint32_t *)malloc(sizeof(uint32_t) * (size_t)cap);
+    s->nlist = (uint32_t *)malloc(sizeof(uint32_t) * (size_t)cap);
+    s->tlist = (Thread *)malloc(sizeof(Thread) * (size_t)cap);
+    s->tnlist = (Thread *)malloc(sizeof(Thread) * (size_t)cap);
+    s->tstack = (Thread *)malloc(sizeof(Thread) * (size_t)cap);
+    if (!s->visited || !s->clist || !s->nlist || !s->tlist || !s->tnlist
+        || !s->tstack) {
+        free(s->visited);
+        free(s->clist);
+        free(s->nlist);
+        free(s->tlist);
+        free(s->tnlist);
+        free(s->tstack);
+        memset(s, 0, sizeof(*s));
+        return NULL;
+    }
+    s->cap = cap;
+    return s;
+}
+
 static int32_t match_fast(Mctx *c, const BrdLexVmProg *p, int pos,
                           int scan_start, int require_end)
 {
-    if (c->depth >= MAX_SCRATCH) return -1;
-    Scratch *sc = &c->vm->scr[c->depth++];
+    Scratch *sc = scratch_get(c->vm, c->depth);
+    if (!sc) return -1;
+    c->depth++;
     int matched = -1;
     int nc = 0;
     uint32_t *a = sc->clist, *b = sc->nlist;
@@ -713,8 +744,9 @@ static int32_t match_caps(Mctx *c, const BrdLexVmProg *p, int pos,
                           int scan_start, const uint32_t *init,
                           uint32_t *out, int require_end)
 {
-    if (c->depth >= MAX_SCRATCH) return -1;
-    Scratch *sc = &c->vm->scr[c->depth++];
+    Scratch *sc = scratch_get(c->vm, c->depth);
+    if (!sc) return -1;
+    c->depth++;
     const uint32_t *outer_init = c->init;
     c->init = init;
     int matched = -1;
@@ -1640,22 +1672,6 @@ BrdLexVm *brd_lex_vm_new(const BrdLexVmGrammar *g)
     BrdLexVm *vm = (BrdLexVm *)calloc(1, sizeof(*vm));
     if (!vm) return NULL;
     vm->g = g;
-    int cap = (int)g->ins_count + 8;
-    for (int i = 0; i < MAX_SCRATCH; i++) {
-        Scratch *s = &vm->scr[i];
-        s->visited = (uint32_t *)calloc((size_t)cap, sizeof(uint32_t));
-        s->clist = (uint32_t *)malloc(sizeof(uint32_t) * (size_t)cap);
-        s->nlist = (uint32_t *)malloc(sizeof(uint32_t) * (size_t)cap);
-        s->tlist = (Thread *)malloc(sizeof(Thread) * (size_t)cap);
-        s->tnlist = (Thread *)malloc(sizeof(Thread) * (size_t)cap);
-        s->tstack = (Thread *)malloc(sizeof(Thread) * (size_t)cap);
-        s->cap = cap;
-        if (!s->visited || !s->clist || !s->nlist || !s->tlist
-            || !s->tnlist || !s->tstack) {
-            brd_lex_vm_free(vm);
-            return NULL;
-        }
-    }
     vm->cap_pool = (CapNode *)calloc(CAP_NODES, sizeof(CapNode));
     vm->cap_limit = CAP_NODES;
     vm->lb_cache = (LbCacheEnt *)calloc(LB_CACHE_SIZE, sizeof(LbCacheEnt));
