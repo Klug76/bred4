@@ -128,5 +128,12 @@ void     brd_lex_note_content_change_range(BrdDoc *doc, int min_row,
  * one row per call). Returns true when lex_valid_to reached line_count. */
 bool     brd_lex_scan_step(BrdDoc *doc, uint32_t byte_budget);
 
+/* Advance the scan towards `target_row` (inclusive; -1 = whole document).
+ * Returns true when the target or the document end was reached. The budget
+ * and determinism are the same as brd_lex_scan_step. */
+bool     brd_lex_scan_to(BrdDoc *doc, int target_row, uint32_t byte_budget);
+int      brd_lex_scan_next_row(const BrdDoc *doc);
+bool     brd_lex_scan_active(const BrdDoc *doc);
+
 /* Rows [0, valid_to) carry tier-A spans. */
 uint32_t brd_lex_valid_to(const BrdDoc *doc);

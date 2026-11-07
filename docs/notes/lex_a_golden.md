@@ -64,10 +64,18 @@ CSV ≥93 / ≥99. INI вырос после A5 (`\G`-якорь). Волна 2
 - **CSV 94.46%** — oracle `rainbow_csv` красит колонки по индексу (класс n/a),
   движок — по синтаксису полей; class 100%, FN 0.
 
+## Ассеты и покрытие
+
+Входные данные и oracle вендорены в `tests/assets/lex_a/`
+(`src/highlighting-tests`, `src/corpus`, `oracle`), см.
+`tests/assets/lex_a/README.md`; пересборка не зависит от `lex_probe1` и
+`%TEMP%`. `lex_a_golden.coverage` требует фикстуру для каждого A-языка.
+
 ## Команды
 
 ```bat
 python -I tools/make_lex_a_golden.py
+python -I tools/make_lex_a_golden.py --check
 build\test_brd_lex_a.exe
 set LEX_A_GOLD_DEBUG=1 && build\test_brd_lex_a.exe   :: построчные диффы
 ```

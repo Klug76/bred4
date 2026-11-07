@@ -1,0 +1,19 @@
+/* CSS sample: selectors, custom properties, nesting-free rules. */
+:root {
+    --accent: #3366ff;
+    --space: calc(1rem + 2px);
+}
+@media (min-width: 600px) {
+    .card:hover > .title, #main[data-state="open"] {
+        color: var(--accent);
+        background: url("bg.png") no-repeat center / cover;
+        transform: translateX(calc(100% - 2rem));
+        transition: opacity 0.2s ease-in-out;
+    }
+    .card::before { content: "\201C"; }
+}
+@keyframes fade {
+    from { opacity: 0; }
+    to   { opacity: 1; }
+}
+input[type="checkbox"]:checked + label { font-weight: 700; }

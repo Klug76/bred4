@@ -1401,22 +1401,42 @@ static bool a_scan_rows(BrdDoc *doc, int target_row, uint32_t byte_budget,
     return l->a_next_row >= line_count;
 }
 
-bool brd_lex_scan_step(BrdDoc *doc, uint32_t byte_budget)
+bool brd_lex_scan_to(BrdDoc *doc, int target_row, uint32_t byte_budget)
 {
     if (!doc) return true;
     BrdLex *l = doc->lex;
     if (!l || !l->a_vm || l->a_oom) return true;
 
     bool progress = false;
-    bool done = a_scan_rows(doc, -1, byte_budget, INT_MAX, &progress);
+    a_scan_rows(doc, target_row, byte_budget, INT_MAX, &progress);
     if (progress) {
         doc->lex_gen++;
         l->a_pad_rows = (uint32_t)doc->line_count;
     }
-    doc->lex_scan_active = !done;
+    int line_count = doc->line_count;
+    bool reached = target_row < 0 ? l->a_next_row >= line_count
+                                  : (l->a_next_row > target_row
+                                     || l->a_next_row >= line_count);
+    doc->lex_scan_active = l->a_next_row < line_count;
     doc->lex_scan_row = l->a_next_row;
     doc->lex_scan_version = doc->content_version;
-    return done;
+    return reached;
+}
+
+bool brd_lex_scan_step(BrdDoc *doc, uint32_t byte_budget)
+{
+    return brd_lex_scan_to(doc, -1, byte_budget);
+}
+
+int brd_lex_scan_next_row(const BrdDoc *doc)
+{
+    if (!doc || !doc->lex) return doc ? doc->line_count : 0;
+    return doc->lex->a_next_row;
+}
+
+bool brd_lex_scan_active(const BrdDoc *doc)
+{
+    return doc != NULL && doc->lex_scan_active;
 }
 
 uint32_t brd_lex_valid_to(const BrdDoc *doc)

@@ -17,8 +17,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
-DEFAULT_ORACLE = os.path.join(os.path.dirname(ROOT), "lex_probe1",
-                              "r3_oracle", "oracle")
+DEFAULT_ORACLE = os.path.join(ROOT, "tests", "assets", "lex_a", "oracle")
 DEFAULT_OUT = os.path.join(ROOT, "tests", "assets", "lex_a")
 
 FIXTURES = [
@@ -109,8 +108,11 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--oracle", default=DEFAULT_ORACLE)
     ap.add_argument("--out", default=DEFAULT_OUT)
+    ap.add_argument("--check", action="store_true",
+                    help="compare checked-in fixtures instead of writing")
     args = ap.parse_args()
     os.makedirs(args.out, exist_ok=True)
+    failed = False
     for name, src in FIXTURES:
         path = os.path.join(args.oracle, src + ".oracle.json")
         with open(path, encoding="utf-8") as f:
@@ -122,12 +124,24 @@ def main():
             raw = text.encode("utf-8")
             assert len(cls) == len(raw), (name, len(cls), len(raw))
             lines.append(raw.hex() + "\t" + "".join(f"{c:x}" for c in cls))
+        text = "\n".join(lines) + "\n"
         dest = os.path.join(args.out, name + ".gold")
-        with open(dest, "w", encoding="ascii", newline="\n") as f:
-            f.write("\n".join(lines))
-            f.write("\n")
-        print(f"{name}: {len(lines)} lines, {dest}")
-    return 0
+        if args.check:
+            try:
+                with open(dest, encoding="ascii", newline="\n") as f:
+                    current = f.read()
+            except OSError:
+                current = None
+            if current != text:
+                print(f"{name}: OUT OF DATE {dest}")
+                failed = True
+            else:
+                print(f"{name}: up to date")
+        else:
+            with open(dest, "w", encoding="ascii", newline="\n") as f:
+                f.write(text)
+            print(f"{name}: {len(lines)} lines, {dest}")
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":

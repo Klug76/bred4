@@ -1,0 +1,46 @@
+# lex_a test assets
+
+## Что лежит
+
+- `*.gold` — компактные фикстуры для ctest: одна строка файла = hex UTF-8
+  текста строки, TAB, класс на каждый байт (0 = не подсвечено). Читаются
+  `tests/test_brd_lex_a.c`; Node/oracle во время тестов не нужны.
+- `src/highlighting-tests/` — корпус VS Code `highlighting-tests`
+  (27 файлов, MIT, см. `src/LICENSE.vscode.txt`), с которого сняты
+  oracle-дампы для `html.html`, `javascript.js`, `markdown.md`,
+  `batch.bat`, `csharp.cs`, `powershell.ps1`.
+- `src/corpus/` — малые семплы из `lex_probe1/r5_runtime/corpus`:
+  `json_small.json`, `ini_small.ini`, `html_small.html`, `css.css`,
+  `php.php`, `xml_small.xml`, `csv.csv`. Большие стресс-файлы
+  (`json_10m.json`, `xml_10m.xml`, `ini_1m.ini`, `sample_slice.bin`) не
+  вендорятся — тесты генерируют нагрузку сами.
+- `oracle/` — oracle-дампы `vscode-textmate` 9.3.2 (16 файлов): текст строк
+  + scope-стеки. Используются только генератором golden, не тестами.
+
+## Пересборка golden
+
+```bat
+python -I tools/make_lex_a_golden.py
+python -I tools/make_lex_a_golden.py --check
+```
+
+`--check` сверяет checked-in `.gold` с пересборкой из `oracle/` и падает при
+расхождении. `--oracle DIR` позволяет взять внешний набор дампов.
+
+## Происхождение и лицензии
+
+Грамматики — `tools/grammars/` (VS Code, MIT, `LICENSE.vscode.txt` там же).
+Oracle снят `vscode-textmate` 9.3.2 + `vscode-oniguruma` (MIT), исходный
+пробник — `lex_probe1/r3_oracle`; в поставку Node/Oniguruma не входят.
+Корпус `highlighting-tests` — MIT (VS Code); копия лицензии лежит рядом.
+Семплы `src/corpus/` — из того же пробника, используются только для
+воспроизводимости фикстур.
+
+## Матрица покрытия
+
+Каждый язык, для которого `brd_lex_a_grammar()` возвращает таблицы, обязан
+иметь хотя бы одну фикстуру; это проверяет `lex_a_golden.coverage`.
+Текущие A-языки (10): JSON, INI, BAT, CSV, HTML, JS, CSS, XML, MD, PHP.
+TS/C#/PowerShell пока идут через tier B; их фикстуры появятся вместе с
+A-таблицами (C#/PowerShell oracle уже есть, для TS нужен семпл и прогон
+oracle).
