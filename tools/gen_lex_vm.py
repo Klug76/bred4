@@ -1,0 +1,2348 @@
+#!/usr/bin/env python3
+"""Compile the vendored TextMate grammars into C tables for tier A.
+
+Input : tools/grammars/<lang>/*.tmLanguage.json
+Output: src/core/lex/types/brd_lex_vm_tables_<lang>.c (checked in)
+
+The pipeline is the r6 probe's (tmparse + GrammarBuild); the binary
+container is replaced by C arrays. Wave 1 emits JSON, INI, BAT and CSV;
+wave 2 adds HTML, JS, CSS, XML, Markdown and PHP (nested grammars are
+inlined into the root language's table).
+
+Usage:
+  python -I tools/gen_lex_vm.py --all
+  python -I tools/gen_lex_vm.py --lang json
+  python -I tools/gen_lex_vm.py --all --check
+"""
+
+import collections
+import json
+import os
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import tmparse as tm
+
+ROOT = os.path.dirname(HERE)
+GRAMMARS = os.path.join(HERE, "grammars")
+OUT_DIR = os.path.join(ROOT, "src", "core", "lex", "types")
+
+sys.setrecursionlimit(100000)
+
+NOPUSH = 0xFFFFFFFF
+ASSERT_IDS = {
+    "bol": 1, "eol": 2, "wordb": 3, "nwordb": 4,
+    "text_start": 5, "text_end": 6, "gstart": 7,
+}
+MAX_CAPS = 63              # capture slots per program (groups)
+SUB_DEPTH = 4              # subroutine expansion depth
+MAX_LB = 32                # bounded lookbehind bytes
+MAX_NFA = 400000           # per-rule state cap
+MAX_STATE_DEPTH = 128
+MAX_INCLUDE_DEPTH = 512
+
+# Selectable root languages. Each language is built in its own GrammarBuild,
+# so its tables are self-contained; external includes are inlined and need no
+# cross-target index remapping.
+LANGS = [
+    ("json", "json", "JSON.tmLanguage.json", "source.json"),
+    ("ini", "ini", "ini.tmLanguage.json", "source.ini"),
+    ("bat", "bat", "batchfile.tmLanguage.json", "source.batchfile"),
+    ("csv", "csv", "csv.tmLanguage.json", "text.csv"),
+    ("html", "html", "html.tmLanguage.json", "text.html.basic"),
+    ("js", "javascript", "JavaScript.tmLanguage.json", "source.js"),
+    ("css", "css", "css.tmLanguage.json", "source.css"),
+    ("xml", "xml", "xml.tmLanguage.json", "text.xml"),
+    ("md", "markdown-basics", "markdown.tmLanguage.json",
+     "text.html.markdown"),
+    ("php", "php", "php.tmLanguage.json", "source.php"),
+]
+
+# Not emitted into C yet (A5): compiled on demand to report skip/backref
+# statistics without touching the checked-in wave-1 tables.
+PROBE_LANGS = {
+    "md": ("markdown-basics", "markdown.tmLanguage.json",
+           "text.html.markdown"),
+    "php": ("php", "php.tmLanguage.json", "source.php"),
+    "html": ("html", "html.tmLanguage.json", "text.html.basic"),
+    "js": ("javascript", "JavaScript.tmLanguage.json", "source.js"),
+    "css": ("css", "css.tmLanguage.json", "source.css"),
+    "xml": ("xml", "xml.tmLanguage.json", "text.xml"),
+    "ts": ("typescript-basics", "TypeScript.tmLanguage.json", "source.ts"),
+    "cs": ("csharp", "csharp.tmLanguage.json", "source.cs"),
+    "ps": ("powershell", "powershell.tmLanguage.json", "source.powershell"),
+}
+
+SCOPE_ALIASES = {
+    "text.html.derivative": "text.html.basic",
+}
+
+
+def scope_class(name):
+    """Same mapping as r3/r5, so oracle comparisons are comparable."""
+    n = (name or "").lower()
+    if n.startswith("invalid"):
+        return 15
+    if n.startswith("comment"):
+        return 1
+    if n.startswith("string"):
+        return 2
+    if n.startswith("keyword.operator"):
+        return 10
+    if n.startswith("keyword"):
+        return 3
+    if n.startswith("constant.numeric"):
+        return 4
+    if n.startswith("constant"):
+        return 5
+    if n.startswith(("storage.type", "entity.name.type", "support.type",
+                     "entity.name.class", "storage")):
+        return 6
+    if n.startswith(("entity.name.function", "support.function",
+                     "meta.function")):
+        return 7
+    if n.startswith(("variable", "entity.name.variable", "support.variable")):
+        return 8
+    if n.startswith("punctuation"):
+        return 9
+    if n.startswith("entity.name.tag") or n.startswith("meta.tag"):
+        return 12
+    if n.startswith("entity.other.attribute-name"):
+        return 13
+    if n.startswith(("markup", "meta.heading")):
+        return 14
+    if n.startswith(("meta.preprocessor", "keyword.control.preprocessor")):
+        return 11
+    return 0
+
+
+def scope_list_class(name):
+    """Class of the last non-zero scope in a space-separated compound.
+
+    TextMate scopes are stacks of dot-names; a grammar rule may pack several
+    into one `name` string ("string.json support.type.property-name.json").
+    The oracle colours by the innermost mapped scope, so the last non-zero
+    part wins."""
+    best = 0
+    for part in (name or "").split():
+        c = scope_class(part)
+        if c:
+            best = c
+    return best
+
+
+def best_scope_class(node, depth=0):
+    """Class of the rule's own span: `name`/`contentName` only.
+
+    Captures are sub-spans and must not paint the whole match: a rule without
+    a name contributes no scope of its own (TextMate semantics)."""
+    if not isinstance(node, dict):
+        return 0
+    for key in ("name", "contentName"):
+        v = node.get(key)
+        if isinstance(v, str) and v:
+            c = scope_list_class(v)
+            if c:
+                return c
+    return 0
+
+
+def content_class(node):
+    cn = node.get("contentName")
+    if isinstance(cn, str) and cn:
+        c = scope_list_class(cn)
+        if c:
+            return c
+    n = node.get("name")
+    if isinstance(n, str):
+        return scope_list_class(n)
+    return 0
+
+
+def capture_scope_class(node, depth=0):
+    """Class for a capture entry: `name` first, then nested patterns.
+
+    A capture may carry no name but `patterns` that push scopes over its
+    span; the oracle then paints the capture through those inner scopes."""
+    if depth > 8 or not isinstance(node, dict):
+        return 0
+    for key in ("name", "contentName"):
+        v = node.get(key)
+        if isinstance(v, str) and v:
+            c = scope_list_class(v)
+            if c:
+                return c
+    for key in ("captures", "beginCaptures", "endCaptures", "whileCaptures"):
+        caps = node.get(key)
+        if isinstance(caps, dict):
+            for v in caps.values():
+                c = capture_scope_class(v, depth + 1)
+                if c:
+                    return c
+    pats = node.get("patterns")
+    if isinstance(pats, list):
+        for v in pats:
+            c = capture_scope_class(v, depth + 1)
+            if c:
+                return c
+    return 0
+
+
+def capture_classes(node, key):
+    caps = node.get(key)
+    out = {}
+    if not isinstance(caps, dict):
+        return out
+    for k, v in caps.items():
+        try:
+            idx = int(k)
+        except (TypeError, ValueError):
+            continue
+        if idx < 0 or not isinstance(v, dict):
+            continue
+        c = capture_scope_class(v)
+        if c:
+            out[idx] = c
+    return out
+
+
+WHOLE_MATCH = 1
+
+
+def cap_entries(classes, remap):
+    """Map `captures` classes onto capmap entries.  Group 0 is the whole
+    match: it keeps slot 0 and is flagged so emit_map uses the match span
+    instead of a saved position."""
+    out = []
+    for orig, kind in classes.items():
+        if orig == 0:
+            out.append((0, kind, WHOLE_MATCH))
+        elif orig in remap:
+            out.append((remap[orig], kind, 0))
+    return out
+
+
+def collect_backrefs(node, out):
+    if isinstance(node, tm.BackRef):
+        out.add(node.slot)
+    elif isinstance(node, tm.Cat) or isinstance(node, tm.Alt):
+        for x in node.items:
+            collect_backrefs(x, out)
+    elif isinstance(node, tm.Rep):
+        collect_backrefs(node.item, out)
+    elif isinstance(node, (tm.Grp, tm.Cap, tm.Look, tm.Absent)):
+        collect_backrefs(node.item, out)
+
+
+def has_node(node, cls):
+    if isinstance(node, cls):
+        return True
+    if isinstance(node, (tm.Cat, tm.Alt)):
+        return any(has_node(x, cls) for x in node.items)
+    if isinstance(node, tm.Rep):
+        return has_node(node.item, cls)
+    if isinstance(node, (tm.Grp, tm.Cap, tm.Look, tm.Absent)):
+        return has_node(node.item, cls)
+    return False
+
+
+class UnsupportedRule(Exception):
+    pass
+
+
+class Grammar:
+    def __init__(self, scope, data, path):
+        self.scope = scope
+        self.data = data
+        self.path = path
+        self.repo = data.get("repository") or {}
+        self.patterns = data.get("patterns") or []
+        self.injections = data.get("injections") or {}
+
+
+class Registry:
+    def __init__(self):
+        self.by_scope = {}
+
+    def load_dir(self, root):
+        for dirpath, _dirs, files in os.walk(root):
+            for name in files:
+                if not name.endswith(".json"):
+                    continue
+                path = os.path.join(dirpath, name)
+                try:
+                    with open(path, encoding="utf-8") as f:
+                        data = json.load(f)
+                except (OSError, ValueError):
+                    continue
+                scope = data.get("scopeName")
+                if not scope:
+                    continue
+                self.by_scope.setdefault(scope, Grammar(scope, data, path))
+
+    def get(self, scope):
+        scope = SCOPE_ALIASES.get(scope, scope)
+        return self.by_scope.get(scope)
+
+
+class Frag:
+    __slots__ = ("start", "outs")
+
+    def __init__(self, start, outs):
+        self.start = start
+        self.outs = outs
+
+
+class Builder:
+    """Patch-list Thompson construction with save/backref/look edges."""
+
+    def __init__(self):
+        self.subs = []          # (nfa, start, accept)
+
+    def _empty(self, nfa):
+        s = nfa.state()
+        return Frag(s, [(s, -1)])
+
+    def _consume(self, nfa, edge):
+        s = nfa.state()
+        nfa.edges[s].append(edge)
+        return Frag(s, [(s, 0)])
+
+    def _patch(self, nfa, outs, target):
+        for st, slot in outs:
+            if slot < 0:
+                nfa.eps(st, target)
+            else:
+                kind, arg, _old = nfa.edges[st][slot]
+                nfa.edges[st][slot] = (kind, arg, target)
+
+    def _cat(self, nfa, frags):
+        if not frags:
+            return self._empty(nfa)
+        cur = frags[0]
+        for nxt in frags[1:]:
+            self._patch(nfa, cur.outs, nxt.start)
+            cur = Frag(cur.start, nxt.outs)
+        return cur
+
+    def finish(self, nfa, frag):
+        end = nfa.state()
+        self._patch(nfa, frag.outs, end)
+        return frag.start, end
+
+    def build(self, nfa, node):
+        if nfa.count > MAX_NFA:
+            raise UnsupportedRule("state-cap")
+        if isinstance(node, tm.Cat):
+            return self._cat(nfa, [self.build(nfa, x) for x in node.items])
+        if isinstance(node, tm.Lit):
+            return self._consume(nfa,
+                                 ("byte", tm.mask(node.cp, node.cp), None))
+        if isinstance(node, tm.Cls):
+            return self._consume(nfa,
+                                 ("byte", tm.cls_mask(node.ranges, node.neg),
+                                  None))
+        if isinstance(node, tm.Any):
+            return self._consume(nfa, ("byte",
+                                       tm.ALL_BYTES & ~tm.mask(10, 10), None))
+        if isinstance(node, tm.Alt):
+            if not node.items:
+                return self._empty(nfa)
+            s = nfa.state()
+            outs = []
+            for item in node.items:
+                f = self.build(nfa, item)
+                nfa.eps(s, f.start)
+                outs.extend(f.outs)
+            return Frag(s, outs)
+        if isinstance(node, tm.Grp):
+            return self.build(nfa, node.item)
+        if isinstance(node, tm.Cap):
+            start = self._consume(nfa, ("save", node.idx * 2, None))
+            mid = self.build(nfa, node.item)
+            self._patch(nfa, start.outs, mid.start)
+            end = self._consume(nfa, ("save", node.idx * 2 + 1, None))
+            self._patch(nfa, mid.outs, end.start)
+            return Frag(start.start, end.outs)
+        if isinstance(node, tm.Assert):
+            return self._consume(nfa, ("assert", node.kind, None))
+        if isinstance(node, tm.BackRef):
+            return self._consume(nfa, ("backref", (node.slot,
+                                                   node.external), None))
+        if isinstance(node, tm.SubCall):
+            raise UnsupportedRule("subroutine-residual")
+        if isinstance(node, tm.Look):
+            mn, mx = tm.width(node.item)
+            if node.kind == "lb":
+                if mx is None:
+                    raise UnsupportedRule("lb-unbounded")
+                if mx > MAX_LB:
+                    raise UnsupportedRule("lb-width-%d" % mx)
+                simple = lb_item(node.item)
+                if simple is not None:
+                    w, m1, m2, m3, start_alt, need_start = simple
+                    return self._consume(nfa,
+                                         ("lbsimple", (node.neg, w, m1, m2,
+                                                       m3, start_alt,
+                                                       need_start), None))
+                seqs = lb_seq(node.item)
+                if seqs is not None:
+                    return self._consume(
+                        nfa, ("lbset", (node.neg, tuple(seqs)), None))
+            sub = tm.Nfa()
+            f = self.build(sub, node.item)
+            a, b = self.finish(sub, f)
+            sid = len(self.subs)
+            self.subs.append((sub, a, b))
+            return self._consume(nfa, ("look", (node.kind, node.neg, sid,
+                                                mx if node.kind == "lb" else 0),
+                                       None))
+        if isinstance(node, tm.Absent):
+            expanded = tm.Rep(tm.Cat([tm.Look("la", True, node.item),
+                                      tm.Any()]), 0, None)
+            return self.build(nfa, expanded)
+        if isinstance(node, tm.Rep):
+            mn, mx = node.min, node.max
+            if mx is not None and mx - mn > 32:
+                mx = mn + 32
+
+            def opt(item):
+                s = nfa.state()
+                f = self.build(nfa, item)
+                nfa.eps(s, f.start)
+                return Frag(s, f.outs + [(s, -1)])
+
+            if mx is None:
+                if mn == 0:
+                    s = nfa.state()
+                    f = self.build(nfa, node.item)
+                    nfa.eps(s, f.start)
+                    self._patch(nfa, f.outs, s)
+                    return Frag(s, [(s, -1)])
+                head = self._cat(nfa, [self.build(nfa, node.item)
+                                       for _ in range(mn)])
+                loop = self.build(nfa, node.item)
+                s = nfa.state()
+                nfa.eps(s, loop.start)
+                self._patch(nfa, head.outs, s)
+                self._patch(nfa, loop.outs, s)
+                return Frag(head.start, [(s, -1)])
+            parts = [self.build(nfa, node.item) for _ in range(mn)]
+            parts.extend(opt(node.item) for _ in range(mx - mn))
+            return self._cat(nfa, parts)
+        if isinstance(node, XmlEmptyTag):
+            return self._consume(nfa, ("xmlempty", node.slot, None))
+        if isinstance(node, tm.Unsupported):
+            raise UnsupportedRule(node.reason)
+        raise UnsupportedRule("ast-" + type(node).__name__)
+
+
+def binarize(nfa):
+    st = 0
+    while st < nfa.count:
+        edges = nfa.edges[st]
+        if len(edges) > 2:
+            if any(k != "eps" for k, _a, _t in edges):
+                raise UnsupportedRule("mixed-edges")
+            targets = [t for _k, _a, t in edges]
+            nfa.edges[st] = []
+            while len(targets) > 2:
+                a = targets.pop(0)
+                b = targets.pop(0)
+                ns = nfa.state()
+                nfa.eps(ns, a)
+                nfa.eps(ns, b)
+                targets.append(ns)
+            for t in targets:
+                nfa.eps(st, t)
+        st += 1
+
+
+def first_mask(nfa, start):
+    words = [0] * 8
+    stack = [start]
+    seen = set()
+    while stack:
+        st = stack.pop()
+        if st in seen:
+            continue
+        seen.add(st)
+        for kind, arg, tgt in nfa.edges[st]:
+            if kind == "byte":
+                for w in range(8):
+                    words[w] |= (arg >> (32 * w)) & 0xFFFFFFFF
+            elif kind == "eps" or kind == "save":
+                stack.append(tgt)
+            elif kind == "assert" and arg in ("bol", "text_start"):
+                stack.append(tgt)
+            elif kind == "look" and arg[0] == "lb":
+                stack.append(tgt)
+            elif kind == "lbsimple":
+                stack.append(tgt)
+            elif kind == "lbset":
+                stack.append(tgt)
+            elif kind == "xmlempty":
+                stack.append(tgt)
+            else:
+                return [0xFFFFFFFF] * 8
+    return words
+
+
+def bol_only(node):
+    if isinstance(node, tm.Assert):
+        return node.kind in ("bol", "text_start")
+    if isinstance(node, tm.Cat):
+        return bool(node.items) and bol_only(node.items[0])
+    if isinstance(node, tm.Alt):
+        return bool(node.items) and all(bol_only(x) for x in node.items)
+    if isinstance(node, (tm.Grp, tm.Cap)):
+        return bol_only(node.item)
+    if isinstance(node, tm.Rep):
+        return node.min > 0 and bol_only(node.item)
+    return False
+
+
+def lit_bytes(node):
+    if isinstance(node, tm.Lit) and node.cp < 0x100:
+        return bytes([node.cp])
+    if isinstance(node, tm.Cat):
+        out = b""
+        for item in node.items:
+            b = lit_bytes(item)
+            if b is None:
+                return None
+            out += b
+        return out
+    if isinstance(node, (tm.Grp, tm.Cap)):
+        return lit_bytes(node.item)
+    return None
+
+
+def simple_of(node):
+    if isinstance(node, (tm.Grp, tm.Cap)):
+        return simple_of(node.item)
+    if isinstance(node, tm.Rep) and not node.lazy:
+        item = node.item
+        while isinstance(item, (tm.Grp, tm.Cap)):
+            item = item.item
+        if isinstance(item, tm.Cls):
+            mask = tm.cls_mask(item.ranges, item.neg)
+        elif isinstance(item, tm.Any):
+            mask = tm.ALL_BYTES & ~tm.mask(10, 10)
+        else:
+            mask = None
+        if mask is not None:
+            mx = 0 if node.max is None else min(node.max, 0xFFFF)
+            return ("run", mask, node.min, mx)
+    b = lit_bytes(node)
+    if b is not None:
+        return ("lit", b)
+    if isinstance(node, tm.Cls):
+        return ("cls", tm.cls_mask(node.ranges, node.neg))
+    if isinstance(node, tm.Any):
+        return ("cls", tm.ALL_BYTES & ~tm.mask(10, 10))
+    return None
+
+
+def lb_item(node):
+    """(width, mask1, mask2, mask3, start_alt, need_start) for a lookbehind
+    fragment that can be checked by direct byte compares, or None.
+
+    start_alt: one alternative is the zero-width line-start anchor;
+    need_start: the whole sequence must begin at the line start (^prefix)."""
+    if isinstance(node, (tm.Grp, tm.Cap)):
+        return lb_item(node.item)
+    if isinstance(node, tm.Lit) and node.cp < 0x100:
+        return (1, tm.mask(node.cp, node.cp), 0, 0, False, False)
+    if isinstance(node, tm.Cls):
+        return (1, tm.cls_mask(node.ranges, node.neg), 0, 0, False, False)
+    if isinstance(node, tm.Any):
+        return (1, tm.ALL_BYTES & ~tm.mask(10, 10), 0, 0, False, False)
+    if isinstance(node, tm.Assert) and node.kind in ("bol", "text_start"):
+        return (0, 0, 0, 0, False, True)
+    if isinstance(node, tm.Cat):
+        width = 0
+        masks = [0, 0, 0]
+        need_start = False
+        for i, x in enumerate(node.items):
+            r = lb_item(x)
+            if r is None:
+                return None
+            w, m1, m2, m3, sa, ns = r
+            if sa or ns:
+                if i != 0:
+                    return None
+                if sa:
+                    return None          # only a top-level Alt may carry this
+                need_start = True
+                continue
+            if width + w > 3:
+                return None
+            for k, m in enumerate((m1, m2, m3)):
+                if k < w:
+                    masks[width + k] = m
+            width += w
+        return (width, masks[0], masks[1], masks[2], False, need_start)
+    if isinstance(node, tm.Alt):
+        results = []
+        for x in node.items:
+            r = lb_item(x)
+            if r is None:
+                return None
+            results.append(r)
+        if len(results) == 1:
+            return results[0]
+        starts = [r for r in results if r[0] == 0 and r[5]]
+        others = [r for r in results if not (r[0] == 0 and r[5])]
+        if starts:
+            if len(starts) != 1 or any(r[0] != 1 or r[4] or r[5]
+                                       for r in others):
+                return None
+            m = 0
+            for r in others:
+                m |= r[1]
+            return (1, m, 0, 0, True, False)
+        if any(r[0] != 1 or r[4] or r[5] for r in results):
+            return None
+        m = 0
+        for r in results:
+            m |= r[1]
+        return (1, m, 0, 0, False, False)
+    if isinstance(node, tm.Rep):
+        if node.max is None or node.min != node.max:
+            return None
+        n = node.min
+        if n < 1 or n > 3:
+            return None
+        r = lb_item(node.item)
+        if r is None or r[0] != 1 or r[4] or r[5]:
+            return None
+        return (n, r[1], r[1] if n >= 2 else 0, r[1] if n >= 3 else 0,
+                False, False)
+    return None
+
+
+MAX_LBSEQ_WIDTH = 16
+MAX_LBSEQ_ALTS = 48
+
+
+def lb_seq(node, depth=0):
+    """Expand a lookbehind item into fixed-width byte alternatives.
+
+    Each alternative is (width, anchor_offset, masks): `anchor_offset` is the
+    byte position inside the alternative that must equal the line start, or
+    None.  Covers alternations of literals/classes and bounded repeats; the
+    runtime checks these backwards from the current position without a
+    sub-program or a width loop."""
+    if depth > 10:
+        return None
+    if isinstance(node, (tm.Grp, tm.Cap)):
+        return lb_seq(node.item, depth + 1)
+    if isinstance(node, tm.Lit) and node.cp < 0x100:
+        return [(1, None, (tm.mask(node.cp, node.cp),))]
+    if isinstance(node, tm.Cls):
+        return [(1, None, (tm.cls_mask(node.ranges, node.neg),))]
+    if isinstance(node, tm.Any):
+        return [(1, None, (tm.ALL_BYTES & ~tm.mask(10, 10),))]
+    if isinstance(node, tm.Assert) and node.kind in ("bol", "text_start"):
+        return [(0, 0, ())]
+    if isinstance(node, tm.Cat):
+        out = [(0, None, ())]
+        for item in node.items:
+            r = lb_seq(item, depth + 1)
+            if r is None:
+                return None
+            new = []
+            for w1, a1, m1 in out:
+                for w2, a2, m2 in r:
+                    if a1 is not None and a2 is not None:
+                        return None
+                    w = w1 + w2
+                    if w > MAX_LBSEQ_WIDTH:
+                        continue
+                    a = a1 if a1 is not None else (
+                        a2 + w1 if a2 is not None else None)
+                    new.append((w, a, m1 + m2))
+                    if len(new) > MAX_LBSEQ_ALTS:
+                        return None
+            out = new
+            if not out:
+                return None
+        return out
+    if isinstance(node, tm.Alt):
+        out = []
+        for item in node.items:
+            r = lb_seq(item, depth + 1)
+            if r is None:
+                return None
+            out.extend(r)
+            if len(out) > MAX_LBSEQ_ALTS:
+                return None
+        return out
+    if isinstance(node, tm.Rep):
+        if node.max is None:
+            return None
+        item = lb_seq(node.item, depth + 1)
+        if item is None:
+            return None
+        out = []
+        cur = [(0, None, ())]
+        for cnt in range(1, node.max + 1):
+            new = []
+            for w1, a1, m1 in cur:
+                for w2, a2, m2 in item:
+                    if a1 is not None and a2 is not None:
+                        return None
+                    w = w1 + w2
+                    if w > MAX_LBSEQ_WIDTH:
+                        continue
+                    a = a1 if a1 is not None else (
+                        a2 + w1 if a2 is not None else None)
+                    new.append((w, a, m1 + m2))
+                    if len(new) > MAX_LBSEQ_ALTS:
+                        return None
+            cur = new
+            if cnt >= node.min:
+                out.extend(cur)
+                if len(out) > MAX_LBSEQ_ALTS:
+                    return None
+        return out
+    return None
+
+
+def flatten_caps(node):
+    if isinstance(node, (tm.Grp, tm.Cap)):
+        return flatten_caps(node.item)
+    if isinstance(node, tm.Cat):
+        out = []
+        for x in node.items:
+            out.extend(flatten_caps(x))
+        return out
+    return [node]
+
+
+def analyze_xml_end(ast):
+    """Recognize </tag ... > (tag from the begin capture) as a direct
+    matcher; returns the begin capture slot or None."""
+    flat = flatten_caps(ast)
+    if len(flat) != 5:
+        return None
+    a, b, br, rep, c = flat
+    if not (isinstance(a, tm.Lit) and a.cp == ord("<")):
+        return None
+    if not (isinstance(b, tm.Lit) and b.cp == ord("/")):
+        return None
+    if not (isinstance(br, tm.BackRef) and br.external):
+        return None
+    if not (isinstance(rep, tm.Rep) and rep.min == 0 and rep.max is None):
+        return None
+    item = rep.item
+    while isinstance(item, (tm.Grp, tm.Cap)):
+        item = item.item
+    if not isinstance(item, tm.Cls):
+        return None
+    if not (isinstance(c, tm.Lit) and c.cp == ord(">")):
+        return None
+    return br.slot
+
+
+class XmlEmptyTag:
+    __slots__ = ("slot",)
+
+    def __init__(self, slot):
+        self.slot = slot
+
+
+def analyze_xml_empty_tag(node):
+    """Recognize the XML `(?=(\\s[^>]*)?></\\2>)` lookahead; returns the
+    backreference slot or None."""
+    if not isinstance(node, tm.Look) or node.kind != "la" or node.neg:
+        return None
+    item = node.item
+    while isinstance(item, (tm.Grp, tm.Cap)):
+        item = item.item
+    if not isinstance(item, tm.Cat):
+        return None
+    parts = item.items
+    idx = 0
+    if parts and isinstance(parts[0], tm.Rep) and parts[0].min == 0 \
+            and parts[0].max == 1:
+        inner = parts[0].item
+        while isinstance(inner, (tm.Grp, tm.Cap)):
+            inner = inner.item
+        if not isinstance(inner, tm.Cat) or len(inner.items) != 2:
+            return None
+        if not isinstance(inner.items[0], tm.Cls):
+            return None
+        if not (isinstance(inner.items[1], tm.Rep)
+                and inner.items[1].min == 0 and inner.items[1].max is None):
+            return None
+        idx = 1
+    rest = parts[idx:]
+    if len(rest) != 5:
+        return None
+    gt, lt, slash, ref, gt2 = rest
+    if not (isinstance(gt, tm.Lit) and gt.cp == ord(">")
+            and isinstance(lt, tm.Lit) and lt.cp == ord("<")
+            and isinstance(slash, tm.Lit) and slash.cp == ord("/")
+            and isinstance(ref, tm.BackRef) and not ref.external
+            and isinstance(gt2, tm.Lit) and gt2.cp == ord(">")):
+        return None
+    return ref.slot
+
+
+def _unwrap(node):
+    while isinstance(node, (tm.Grp, tm.Cap)):
+        node = node.item
+    return node
+
+
+NAME_CHARS = frozenset(
+    b"-_abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789:")
+NAME_MASK = 0
+for _b in NAME_CHARS:
+    NAME_MASK |= tm.mask(_b, _b)
+
+
+def name_chars_only(node):
+    if isinstance(node, tm.Lit):
+        return node.cp in NAME_CHARS
+    if isinstance(node, tm.Cls):
+        return tm.cls_mask(node.ranges, node.neg) & ~NAME_MASK == 0
+    if isinstance(node, tm.Cat):
+        return all(name_chars_only(x) for x in node.items)
+    if isinstance(node, tm.Alt):
+        return all(name_chars_only(x) for x in node.items)
+    if isinstance(node, (tm.Grp, tm.Cap)):
+        return name_chars_only(node.item)
+    if isinstance(node, tm.Rep):
+        return name_chars_only(node.item)
+    return False
+
+
+def analyze_xml_no_content_begin(ast):
+    """`(<)((?:name(:))?local)(?=...></\\2>)` after transform: a literal
+    '<', a name part, and the specialized empty-tag lookahead."""
+    items = ast.items if isinstance(ast, tm.Cat) else [ast]
+    if len(items) != 3:
+        return None
+    head, name, tail = items
+    h = _unwrap(head)
+    if not (isinstance(h, tm.Lit) and h.cp == ord("<")):
+        return None
+    if not isinstance(tail, XmlEmptyTag):
+        return None
+    if not name_chars_only(name):
+        return None
+    mn, _mx = tm.width(name)
+    return mn >= 1
+
+
+def newline_dot(node):
+    if isinstance(node, tm.Any):
+        return tm.Cls([(0, 9), (11, 0xFF)])
+    if isinstance(node, tm.Cat):
+        return tm.Cat([newline_dot(x) for x in node.items])
+    if isinstance(node, tm.Alt):
+        return tm.Alt([newline_dot(x) for x in node.items])
+    if isinstance(node, tm.Rep):
+        return tm.Rep(newline_dot(node.item), node.min, node.max,
+                      node.lazy, node.poss)
+    if isinstance(node, (tm.Grp, tm.Cap)):
+        return type(node)(newline_dot(node.item),
+                          *(([node.idx, node.name]) if isinstance(node, tm.Cap)
+                            else []))
+    if isinstance(node, tm.Look):
+        return tm.Look(node.kind, node.neg, newline_dot(node.item))
+    if isinstance(node, tm.Absent):
+        return tm.Absent(newline_dot(node.item))
+    return node
+
+
+def transform(node, slots, ext_slots, offset, external_mode):
+    if isinstance(node, tm.Cap):
+        item = transform(node.item, slots, ext_slots, offset, external_mode)
+        if node.idx in slots:
+            return tm.Cap(item, offset + slots[node.idx], node.name)
+        return tm.Grp(item)
+    if isinstance(node, tm.BackRef):
+        if external_mode:
+            # Group 0 is the begin match itself; the VM stores it in the
+            # frame's ext atom under slot 0 as well (ext_capture scans
+            # every bit of ext_mask, including bit 0).
+            if node.slot == 0:
+                return tm.BackRef(slot=0, external=True)
+            if node.slot not in ext_slots:
+                raise UnsupportedRule("ext-ref-missing")
+            return tm.BackRef(slot=ext_slots[node.slot], external=True)
+        if node.slot not in slots:
+            raise UnsupportedRule("int-ref-missing")
+        return tm.BackRef(slot=slots[node.slot], external=False)
+    if isinstance(node, tm.Cat):
+        return tm.Cat([transform(x, slots, ext_slots, offset, external_mode)
+                       for x in node.items])
+    if isinstance(node, tm.Alt):
+        return tm.Alt([transform(x, slots, ext_slots, offset, external_mode)
+                       for x in node.items])
+    if isinstance(node, tm.Rep):
+        return tm.Rep(transform(node.item, slots, ext_slots, offset,
+                                external_mode),
+                      node.min, node.max, node.lazy, node.poss)
+    if isinstance(node, tm.Grp):
+        return tm.Grp(transform(node.item, slots, ext_slots, offset,
+                                external_mode))
+    if isinstance(node, tm.Look):
+        if node.kind == "la" and not node.neg and not external_mode:
+            tag_slot = analyze_xml_empty_tag(node)
+            if tag_slot is not None and tag_slot in slots:
+                return XmlEmptyTag(slots[tag_slot])
+        return tm.Look(node.kind, node.neg,
+                       transform(node.item, slots, ext_slots, offset,
+                                 external_mode))
+    if isinstance(node, tm.Absent):
+        return tm.Absent(transform(node.item, slots, ext_slots, offset,
+                                   external_mode))
+    if isinstance(node, tm.SubCall):
+        raise UnsupportedRule("subroutine-residual")
+    return node
+
+
+def plan_slots(needed):
+    needed = {x for x in needed if x and x > 0}
+    if len(needed) > MAX_CAPS - 1:
+        raise UnsupportedRule("caps-over-%d" % len(needed))
+    return {orig: i + 1 for i, orig in enumerate(sorted(needed))}
+
+
+class ProgramInfo:
+    __slots__ = ("start", "len", "accept", "first", "simple_kind",
+                 "simple_len", "simple_max", "simple_arg", "bol",
+                 "has_caps", "has_backref", "cap_count", "kind", "note")
+
+    def __init__(self):
+        self.start = 0
+        self.len = 0
+        self.accept = 0
+        self.first = [0] * 8
+        self.simple_kind = 0
+        self.simple_len = 0
+        self.simple_max = 0
+        self.simple_arg = 0
+        self.bol = 0
+        self.has_caps = 0
+        self.has_backref = 0
+        self.cap_count = 0
+        self.kind = "main"
+        self.note = ""
+
+
+class GrammarBuild:
+    def __init__(self, registry, no_captures=False):
+        self.registry = registry
+        self.no_captures = no_captures
+        self.code = []          # (op, arg, mask, a, b)
+        self.masks = []
+        self.mask_idx = {}
+        self.strs = []
+        self.str_idx = {}
+        self.progs = []         # ProgramInfo
+        self.rules = []         # (prog, push, kind, flags, map_off, map_len)
+        self.states = []        # dict
+        self.capmaps = []       # (slot, kind)
+        self.dispatch = []      # per state: (257 u16 offsets, [rule ids])
+        self.lbsets = []        # (alt_first, alt_count)
+        self.lbalts = []        # (width, anchor, mask_first)
+        self.lbmask_ids = []    # u16 mask ids per alternative byte
+        self.lbset_cache = {}
+        self.tries = []         # Trie objects (VM + bench)
+        self.trie_cache = {}
+        self.trie_progs = []    # (trie, lbset, tail_mask, flags)
+        self.xml_begin_infos = []   # (g1..g5 slots or 0xFF)
+        self.xml_begin_cache = {}
+        self.state_cache = {}
+        self.parse_cache = {}
+        self.prog_cache = {}
+        self.begin_cache = {}
+        self.capmap_cache = {}
+        self.stats = collections.Counter()
+        self.skip_reasons = collections.Counter()
+        self.skip_patterns = collections.Counter()
+        self.external_missing = collections.Counter()
+        self.approx = collections.Counter()
+        self.global_skip = collections.Counter()
+
+    def mask_id(self, m):
+        idx = self.mask_idx.get(m)
+        if idx is None:
+            idx = len(self.masks)
+            self.mask_idx[m] = idx
+            self.masks.append(m)
+        return idx
+
+    def str_id(self, data):
+        idx = self.str_idx.get(data)
+        if idx is None:
+            idx = len(self.strs)
+            self.str_idx[data] = idx
+            self.strs.append(data)
+        return idx
+
+    def parse(self, pattern, external_ok=False):
+        key = (pattern, external_ok)
+        if key in self.parse_cache:
+            return self.parse_cache[key]
+        p = tm.Parser(pattern, external_ok=external_ok)
+        ast = p.parse()
+        if isinstance(ast, tm.Unsupported):
+            self.parse_cache[key] = None
+            return None
+        self.parse_cache[key] = (ast, p)
+        return ast, p
+
+    def _add_capmap(self, entries):
+        key = tuple(sorted(entries))
+        cached = self.capmap_cache.get(key)
+        if cached is not None:
+            return cached
+        off = len(self.capmaps)
+        self.capmaps.extend(key)
+        res = (off, len(key))
+        self.capmap_cache[key] = res
+        return res
+
+    def add_lbset(self, alts):
+        cached = self.lbset_cache.get(alts)
+        if cached is not None:
+            return cached
+        first = len(self.lbalts)
+        tail_mask = 0
+        has_zero = False
+        for width, anchor, masks in alts:
+            mfirst = len(self.lbmask_ids)
+            for m in masks:
+                mid = self.mask_id(m)
+                if mid > 0xFFFF:
+                    raise UnsupportedRule("lb-mask-id")
+                self.lbmask_ids.append(mid)
+            self.lbalts.append(
+                (width, 0xFF if anchor is None else anchor, mfirst))
+            if width == 0:
+                has_zero = True
+            else:
+                tail_mask |= masks[-1]
+        idx = len(self.lbsets)
+        self.lbsets.append((first, len(alts)
+                            | (0x8000 if has_zero else 0),
+                            self.mask_id(tail_mask) if not has_zero else 0))
+        self.lbset_cache[alts] = idx
+        return idx
+
+    def add_trie(self, words, icase):
+        key = (tuple(words), bool(icase))
+        cached = self.trie_cache.get(key)
+        if cached is not None:
+            return cached
+        idx = len(self.tries)
+        self.tries.append(Trie(words))
+        self.trie_cache[key] = idx
+        return idx
+
+    def emit_trie_program(self, desc, note):
+        words = list(desc["words"])
+        if desc["icase"]:
+            words = [w.lower() for w in words]
+        trie_id = self.add_trie(words, desc["icase"])
+        lbset = 0xFFFFFFFF
+        flags = 0
+        if desc["icase"]:
+            flags |= 1
+        if desc["opt_backslash"]:
+            flags |= 2
+        if desc["lead_wb"]:
+            flags |= 4
+        if desc["tail_wb"]:
+            flags |= 8
+        if desc["tail_eol"]:
+            flags |= 16
+        if desc["tail_neg"]:
+            flags |= 32
+        if desc["lb"] is not None:
+            seqs = lb_seq(desc["lb"].item)
+            if seqs is None:
+                return None
+            lbset = self.add_lbset(tuple(seqs))
+            if desc["lb"].neg:
+                flags |= 64
+        tail_mask = 0xFFFFFFFF
+        if desc["tail_mask"] is not None:
+            tail_mask = self.mask_id(desc["tail_mask"])
+        idx = len(self.trie_progs)
+        self.trie_progs.append((trie_id, lbset, tail_mask, flags))
+        p = ProgramInfo()
+        p.kind = "trie"
+        p.note = "t:" + note[:72]
+        p.simple_kind = 4
+        p.simple_arg = idx
+        p.first = trie_first_mask(words, desc["icase"], desc["opt_backslash"])
+        self.progs.append(p)
+        return len(self.progs) - 1
+
+    def emit_program(self, ast, cap_count, note=""):
+        has_backref = has_node(ast, tm.BackRef)
+        has_look = has_node(ast, tm.Look)
+        has_absent = has_node(ast, tm.Absent)
+        b = Builder()
+        nfa = tm.Nfa()
+        try:
+            frag = b.build(nfa, ast)
+            start, end = b.finish(nfa, frag)
+            binarize(nfa)
+        except UnsupportedRule as e:
+            raise
+        base_prog = len(self.progs)
+        for i in range(1 + len(b.subs)):
+            p = ProgramInfo()
+            p.kind = "lb" if i else "main"
+            if i:
+                # Lookaround sub-programs see the outer capture chain and may
+                # refer to it (named groups used inside lookaheads).
+                p.has_caps = 1
+            if note:
+                p.note = note[:72] + (" [lb]" if i else "")
+            self.progs.append(p)
+        self._emit(nfa, start, end, base_prog, base_prog + 1)
+        for i, (snfa, ss, se) in enumerate(b.subs):
+            binarize(snfa)
+            self._emit(snfa, ss, se, base_prog + 1 + i, base_prog + 1)
+        p = self.progs[base_prog]
+        p.has_caps = 1 if (cap_count > 0 or has_backref) else 0
+        p.has_backref = 1 if has_backref else 0
+        p.cap_count = cap_count
+        sm = None
+        if cap_count == 0 and not has_backref and not has_look and not has_absent:
+            sm = simple_of(ast)
+        if sm:
+            if sm[0] == "lit":
+                p.simple_kind = 1
+                p.simple_len = len(sm[1])
+                p.simple_arg = self.str_id(sm[1])
+            elif sm[0] == "cls":
+                p.simple_kind = 2
+                p.simple_len = 1
+                p.simple_arg = self.mask_id(sm[1])
+            else:
+                p.simple_kind = 3
+                p.simple_len = sm[2]
+                p.simple_max = sm[3]
+                p.simple_arg = self.mask_id(sm[1])
+        p.bol = 1 if bol_only(ast) else 0
+        if not any(p.first):
+            p.simple_kind |= 0x80      # nullable / zero-width program
+        return base_prog
+
+    def _emit(self, nfa, start, accept, prog_id, sub_base):
+        base = len(self.code)
+        entry = [0] * nfa.count
+        for st in range(nfa.count):
+            entry[st] = len(self.code)
+            self.code.append(None)
+            edges = nfa.edges[st]
+            if not edges:
+                self.code[entry[st]] = (6, 0, 0, 0, 0)          # MATCH
+            elif len(edges) == 1:
+                kind, arg, tgt = edges[0]
+                if kind == "byte":
+                    self.code[entry[st]] = (1, 0, self.mask_id(arg), tgt, 0)
+                elif kind == "eps":
+                    self.code[entry[st]] = (3, 0, 0, tgt, 0)    # JMP
+                elif kind == "assert":
+                    self.code[entry[st]] = (4, ASSERT_IDS.get(arg, 0),
+                                            0, tgt, 0)
+                elif kind == "look":
+                    kd, neg, sid, mx = arg
+                    op_kind = (1 if kd == "la" else 3) + (1 if neg else 0)
+                    self.code[entry[st]] = (5, op_kind, mx,
+                                            sub_base + sid, tgt)
+                elif kind == "lbsimple":
+                    neg, w, m1, m2, m3, start_alt, need_start = arg
+                    ids = [self.mask_id(m1), self.mask_id(m2), self.mask_id(m3)]
+                    if any(x > 1023 for x in ids):
+                        raise UnsupportedRule("lb-mask-id")
+                    packed = (ids[0] << 20) | (ids[1] << 10) | ids[2]
+                    flags = (1 if neg else 0) | (2 if start_alt else 0) \
+                          | (4 if need_start else 0)
+                    self.code[entry[st]] = (9, flags, w, packed, tgt)
+                elif kind == "lbset":
+                    neg, alts = arg
+                    idx = self.add_lbset(alts)
+                    self.code[entry[st]] = (10, 1 if neg else 0, idx, 0, tgt)
+                elif kind == "xmlempty":
+                    self.code[entry[st]] = (11, arg, 0, tgt, 0)
+                elif kind == "save":
+                    self.code[entry[st]] = (7, arg, 0, tgt, 0)
+                elif kind == "backref":
+                    slot, external = arg
+                    self.code[entry[st]] = (8, slot,
+                                            1 if external else 0, tgt, 0)
+                else:
+                    raise UnsupportedRule("edge-" + kind)
+            elif len(edges) == 2 and all(k == "eps" for k, _a, _t in edges):
+                t0 = edges[0][2]
+                t1 = edges[1][2]
+                self.code[entry[st]] = (2, 0, 0, t0, t1)        # SPLIT
+            else:
+                raise UnsupportedRule("state-edges")
+        for pc in range(base, len(self.code)):
+            op, arg, m, a, b = self.code[pc]
+            if op in (1, 3, 4, 7, 8, 11):
+                a = entry[a]
+            elif op in (5, 9, 10):
+                b = entry[b]
+            elif op == 2:
+                a = entry[a]
+                b = entry[b]
+            self.code[pc] = (op, arg, m, a, b)
+        p = self.progs[prog_id]
+        p.start = base
+        p.len = len(self.code) - base
+        p.accept = entry[accept]
+        p.first = first_mask(nfa, start)
+
+    def add_rule(self, prog, push, kind, map_entries, flags, rules):
+        off, n = self._add_capmap(map_entries)
+        idx = len(rules)
+        rules.append((prog, push, kind, flags, off, n))
+        return idx
+
+    def add_match(self, node, ctx, root, depth, rules):
+        pattern = node["match"]
+        parsed = self.parse(pattern)
+        if parsed is None:
+            self.skip_reasons["match-parse"] += 1
+            return False
+        ast, parser = parsed
+        stats = {}
+        ast = tm.expand_subroutines(ast, parser.caps, SUB_DEPTH, stats)
+        ast = newline_dot(tm.to_bytes(ast))
+        refs = set()
+        collect_backrefs(ast, refs)
+        cmap = {} if self.no_captures else capture_classes(node, "captures")
+        if not cmap and not refs:
+            desc = trie_of(ast)
+            if desc is not None:
+                tkey = ("t", pattern)
+                prog = self.prog_cache.get(tkey)
+                if prog is None:
+                    try:
+                        prog = self.emit_trie_program(desc, pattern)
+                    except UnsupportedRule:
+                        prog = None
+                    if prog is not None:
+                        self.prog_cache[tkey] = prog
+                if prog is not None:
+                    self.add_rule(prog, NOPUSH, best_scope_class(node), [],
+                                  2, rules)
+                    return True
+        try:
+            slots = plan_slots(set(cmap) | refs)
+            key = ("m", pattern, tuple(sorted(slots.items())))
+            prog = self.prog_cache.get(key)
+            if prog is None:
+                ast = transform(ast, slots, None, 0, False)
+                prog = self.emit_program(ast, len(slots), "m:" + pattern)
+                self.prog_cache[key] = prog
+        except UnsupportedRule as e:
+            self.skip_reasons[str(e)] += 1
+            self.skip_patterns[str(e) + " | " + pattern[:80]] += 1
+            return False
+        entries = cap_entries(cmap, slots)
+        self.add_rule(prog, NOPUSH, best_scope_class(node), entries, 2, rules)
+        for k, v in stats.items():
+            self.approx[k] += v
+        return True
+
+    def add_begin(self, node, ctx, root, depth, rules):
+        if "end" not in node and "while" not in node:
+            self.skip_reasons["begin-no-end"] += 1
+            return False
+        if depth > MAX_STATE_DEPTH:
+            self.skip_reasons["state-depth"] += 1
+            return False
+        bkey = (id(node), root.scope)
+        if bkey in self.begin_cache:
+            cached = self.begin_cache[bkey]
+            if cached is None:
+                return True          # begin/end still compiling
+            prog, state, kind, entries = cached
+            if state is None:
+                state = self.state_cache.get(
+                    ("begin", id(node), root.scope))
+            if state is not None:
+                self.add_rule(prog, state, kind, entries, 1, rules)
+            return True
+        self.begin_cache[bkey] = None
+        b_parsed = self.parse(node["begin"])
+        if b_parsed is None:
+            self.skip_reasons["begin-parse"] += 1
+            return False
+        begin_ast, b_parser = b_parsed
+        end_ast = None
+        while_ast = None
+        if "end" in node:
+            e_parsed = self.parse(node["end"], external_ok=True)
+            if e_parsed is None:
+                self.skip_reasons["end-parse"] += 1
+                return False
+            end_ast = e_parsed[0]
+        if "while" in node:
+            w_parsed = self.parse(node["while"], external_ok=True)
+            if w_parsed is None:
+                self.skip_reasons["while-parse"] += 1
+                return False
+            while_ast = w_parsed[0]
+
+        stats = {}
+        begin_ast = tm.expand_subroutines(begin_ast, b_parser.caps,
+                                          SUB_DEPTH, stats)
+        begin_ast = newline_dot(tm.to_bytes(begin_ast))
+        begin_refs = set()
+        collect_backrefs(begin_ast, begin_refs)
+        end_refs = set()
+        while_refs = set()
+        if end_ast is not None:
+            end_ast = newline_dot(tm.to_bytes(end_ast))
+            collect_backrefs(end_ast, end_refs)
+        if while_ast is not None:
+            while_ast = newline_dot(tm.to_bytes(while_ast))
+            collect_backrefs(while_ast, while_refs)
+
+        if self.no_captures:
+            bmap, emap, wmap = {}, {}, {}
+        else:
+            bmap = capture_classes(node, "beginCaptures")
+            emap = capture_classes(node, "endCaptures")
+            wmap = capture_classes(node, "whileCaptures")
+        try:
+            bslots = plan_slots(set(bmap) | begin_refs | end_refs | while_refs)
+            n = len(bslots)
+            eslots = plan_slots(set(emap))
+            wslots = plan_slots(set(wmap))
+            if n + max(len(eslots), len(wslots)) > MAX_CAPS - 1:
+                raise UnsupportedRule("caps-over-context")
+        except UnsupportedRule as e:
+            self.skip_reasons[str(e)] += 1
+            self.skip_patterns[str(e) + " | " +
+                               str(node.get("begin", ""))[:80]] += 1
+            return False
+
+        try:
+            begin_t = transform(begin_ast, bslots, None, 0, False)
+            begin_prog = self.emit_program(begin_t, n,
+                                           "b:" + str(node.get("begin", "")))
+            if self.no_captures and not end_refs and not while_refs \
+                    and begin_refs <= {2} \
+                    and analyze_xml_no_content_begin(begin_t):
+                bp = self.progs[begin_prog]
+                bp.simple_kind = 6
+                bp.simple_len = 0
+                bp.simple_max = 0
+                bp.simple_arg = 0
+            elif not self.no_captures and not end_refs and not while_refs \
+                    and begin_refs <= {2} \
+                    and analyze_xml_no_content_begin(begin_t):
+                info = tuple(bslots.get(g, 0xFF) for g in range(1, 6))
+                info_id = self.xml_begin_cache.get(info)
+                if info_id is None:
+                    info_id = len(self.xml_begin_infos)
+                    self.xml_begin_infos.append(info)
+                    self.xml_begin_cache[info] = info_id
+                bp = self.progs[begin_prog]
+                bp.simple_kind = 7
+                bp.simple_len = 0
+                bp.simple_max = 0
+                bp.simple_arg = info_id
+            end_prog = -1
+            if end_ast is not None:
+                end_t = transform(end_ast, eslots, bslots, n, True)
+                end_prog = self.emit_program(
+                    end_t, n + len(eslots), "e:" + str(node.get("end", "")))
+                xml_slot = analyze_xml_end(end_t)
+                if xml_slot is not None:
+                    p = self.progs[end_prog]
+                    p.simple_kind = 5
+                    p.simple_arg = xml_slot
+                    p.simple_len = 0
+                    p.simple_max = 1 if "(?i)" in str(node.get("end", "")) else 0
+            while_prog = -1
+            if while_ast is not None:
+                while_t = transform(while_ast, wslots, bslots, n, True)
+                while_prog = self.emit_program(
+                    while_t, n + len(wslots),
+                    "w:" + str(node.get("while", "")))
+            ext_refs = set()
+            if end_ast is not None:
+                collect_backrefs(end_t, ext_refs)
+            if while_ast is not None:
+                collect_backrefs(while_t, ext_refs)
+            ext_mask = 0
+            for slot in ext_refs:
+                if slot > 63:
+                    raise UnsupportedRule("ext-slot-%d" % slot)
+                ext_mask |= 1 << slot
+        except UnsupportedRule as e:
+            self.skip_reasons[str(e)] += 1
+            self.skip_patterns[str(e) + " | " +
+                               str(node.get("begin", ""))[:80] +
+                               " ... " + str(node.get("end", ""))[:60]] += 1
+            return False
+
+        eentries = cap_entries(emap, {o: n + s for o, s in eslots.items()})
+        wentries = cap_entries(wmap, {o: n + s for o, s in wslots.items()})
+        end_map_off, end_map_n = self._add_capmap(eentries)
+        while_map_off, while_map_n = self._add_capmap(wentries)
+        base_kind = content_class(node)
+        end_kind = content_class(node)
+        end_last = 1 if node.get("applyEndPatternLast") else 0
+        bentries = cap_entries(bmap, bslots)
+        kind = best_scope_class(node)
+        self.begin_cache[bkey] = (begin_prog, None, kind, bentries)
+        state = self.make_state(
+            ("begin", id(node), root.scope),
+            node.get("patterns") or [], ctx, root, depth + 1,
+            end_prog=end_prog, while_prog=while_prog,
+            end_kind=end_kind, base_kind=base_kind,
+            cap_base=n, end_map=(end_map_off, end_map_n),
+            while_map=(while_map_off, while_map_n), end_last=end_last,
+            ext_mask=ext_mask)
+        if state < 0:
+            return False
+        self.begin_cache[bkey] = (begin_prog, state, kind, bentries)
+        if os.environ.get("R6_ADD") == str(state):
+            print("ADD", state, "begin", repr(node.get("begin"))[:60],
+                  "end", repr(node.get("end"))[:60],
+                  "ctx", ctx.scope, "rules_len", len(rules))
+        self.add_rule(begin_prog, state, kind, bentries, 1, rules)
+        for k, v in stats.items():
+            self.approx[k] += v
+        return True
+
+    def resolve_include(self, inc, ctx, root):
+        if inc == "$self":
+            return ctx, None, ctx.patterns
+        if inc == "$base":
+            return root, None, root.patterns
+        if inc.startswith("#"):
+            name = inc[1:]
+            return ctx, name, ctx.repo.get(name)
+        if "#" in inc:
+            scope, frag = inc.split("#", 1)
+            target = self.registry.get(scope)
+            if target is None:
+                self.external_missing[scope] += 1
+                return None, None, None
+            return target, frag, target.repo.get(frag)
+        target = self.registry.get(inc)
+        if target is None:
+            self.external_missing[inc] += 1
+            return None, None, None
+        return target, None, target.patterns
+
+    def add_patterns(self, patterns, ctx, root, rules, seen, stack, depth):
+        if depth > MAX_INCLUDE_DEPTH:
+            self.skip_reasons["include-depth"] += 1
+            return
+        for item in patterns:
+            if not isinstance(item, dict):
+                continue
+            if "include" in item:
+                inc = item["include"]
+                target, frag, payload = self.resolve_include(inc, ctx, root)
+                if target is None:
+                    continue
+                self_key = (target.scope, frag)
+                if self_key in seen:
+                    continue
+                seen.add(self_key)
+                if payload is None:
+                    self.skip_reasons["include-missing-" + str(inc)] += 1
+                    continue
+                self_inc = inc in ("$self", "$base")
+                if frag is None and not self_inc and target.scope in stack:
+                    self.stats["include-cycle"] += 1
+                    continue
+                new_stack = stack
+                if frag is None and not self_inc:
+                    new_stack = stack + (target.scope,)
+                if isinstance(payload, dict) and "patterns" in payload and \
+                        not any(k in payload for k in ("match", "begin")):
+                    self.add_patterns(payload["patterns"], target, root,
+                                      rules, seen, new_stack, depth + 1)
+                elif isinstance(payload, list):
+                    self.add_patterns(payload, target, root, rules, seen,
+                                      new_stack, depth + 1)
+                elif isinstance(payload, dict):
+                    if "match" in payload:
+                        self.add_match(payload, target, root, depth, rules)
+                    elif "begin" in payload:
+                        self.add_begin(payload, target, root, depth, rules)
+                    elif "patterns" in payload:
+                        self.add_patterns(payload["patterns"], target, root,
+                                          rules, seen, new_stack, depth + 1)
+                continue
+            if "match" in item:
+                self.add_match(item, ctx, root, depth, rules)
+                continue
+            if "begin" in item:
+                self.add_begin(item, ctx, root, depth, rules)
+                continue
+            if "patterns" in item:
+                self.add_patterns(item["patterns"], ctx, root, rules, seen,
+                                  stack, depth + 1)
+                continue
+            # while-only entries are not contexts on their own
+            if "while" in item:
+                self.skip_reasons["while-alone"] += 1
+
+    def make_state(self, key, patterns, ctx, root, depth, end_prog=-1,
+                   while_prog=-1, end_kind=0, base_kind=0, cap_base=0,
+                   end_map=(0, 0), while_map=(0, 0), end_last=0,
+                   ext_mask=0, extra_before=None, extra_after=None):
+        cached = self.state_cache.get(key)
+        if cached is not None:
+            return cached
+        if depth > MAX_STATE_DEPTH:
+            self.skip_reasons["state-depth"] += 1
+            return -1
+        idx = len(self.states)
+        self.state_cache[key] = idx
+        self.states.append(None)
+        rules = []
+        base_ctx = ctx if key[0] == "root" else root
+        stack = (ctx.scope,) if key[0] == "root" else ()
+        if extra_before:
+            for pats in extra_before:
+                self.add_patterns(pats, ctx, base_ctx, rules, set(), stack,
+                                  depth)
+                self.stats["injections"] += 1
+        self.add_patterns(patterns, ctx, base_ctx, rules, set(), stack, depth)
+        if extra_after:
+            for pats in extra_after:
+                self.add_patterns(pats, ctx, base_ctx, rules, set(), stack,
+                                  depth)
+                self.stats["injections"] += 1
+        if os.environ.get("R6_STATE") == str(idx):
+            print("STATE", idx, key, "ctx", ctx.scope, "root", root.scope,
+                  "patterns", len(patterns), "count", len(rules),
+                  "rules", [(x[2], x[3], x[1]) for x in rules[:12]])
+        first = len(self.rules)
+        self.rules.extend(rules)
+        self.states[idx] = {
+            "first": first, "count": len(rules),
+            "end_prog": end_prog, "while_prog": while_prog,
+            "end_kind": end_kind, "base_kind": base_kind,
+            "cap_base": cap_base,
+            "end_map": end_map, "while_map": while_map,
+            "end_last": end_last, "ext_mask": ext_mask,
+        }
+        self.stats["states"] += 1
+        return idx
+
+    def build_root(self, grammar, root=None):
+        root = root or grammar
+        key = ("root", grammar.scope)
+        if key in self.state_cache:
+            return self.state_cache[key]
+        before = []
+        after = []
+        for sel, spec in grammar.injections.items():
+            pats = spec.get("patterns") if isinstance(spec, dict) else None
+            if isinstance(pats, list):
+                (before if "L:" in sel else after).append(pats)
+        return self.make_state(key, grammar.patterns, grammar, root, 0,
+                               extra_before=before, extra_after=after)
+
+    def compute_state_masks(self):
+        def or_first(dst, src):
+            if not any(src):
+                dst[:] = [0xFFFFFFFF] * 8
+                return
+            for w in range(8):
+                dst[w] |= src[w]
+
+        for s in self.states:
+            sf = [0] * 8
+            for ri in range(s["first"], s["first"] + s["count"]):
+                prog = self.rules[ri][0]
+                or_first(sf, self.progs[prog].first)
+            stop = list(sf)
+            if s["end_prog"] >= 0:
+                or_first(stop, self.progs[s["end_prog"]].first)
+            if s["while_prog"] >= 0:
+                or_first(stop, self.progs[s["while_prog"]].first)
+            s["fmask"] = sf
+            s["stopmask"] = stop
+
+    def build_dispatch(self):
+        for s in self.states:
+            offsets = []
+            indices = []
+            for b in range(256):
+                offsets.append(len(indices))
+                for ri in range(s["first"], s["first"] + s["count"]):
+                    p = self.progs[self.rules[ri][0]]
+                    if p.simple_kind & 0x80:
+                        indices.append(ri)
+                    elif (p.first[b >> 5] >> (b & 31)) & 1:
+                        indices.append(ri)
+            offsets.append(len(indices))
+            self.dispatch.append((offsets, indices))
+        if len(self.rules) > 0xFFFF:
+            raise SystemExit("rule count exceeds u16 dispatch")
+
+    def reachable(self, start):
+        seen = set()
+        q = [start]
+        while q:
+            si = q.pop()
+            if si in seen:
+                continue
+            seen.add(si)
+            s = self.states[si]
+            for ri in range(s["first"], s["first"] + s["count"]):
+                push = self.rules[ri][1]
+                if push != NOPUSH and push not in seen:
+                    q.append(push)
+        return seen
+
+
+# ── trie for the three huge literal alternations ──────────────────────────
+
+
+def lit_seq(node):
+    if isinstance(node, tm.Lit):
+        return bytes([node.cp]) if node.cp < 0x100 else None
+    if isinstance(node, tm.Cat):
+        out = b""
+        for x in node.items:
+            b = lit_seq(x)
+            if b is None:
+                return None
+            out += b
+        return out
+    if isinstance(node, (tm.Grp, tm.Cap)):
+        return lit_seq(node.item)
+    if isinstance(node, tm.Cls):
+        if len(node.ranges) == 1 and node.ranges[0][0] == node.ranges[0][1]:
+            return bytes([node.ranges[0][0]])
+    return None
+
+
+MAX_WORDS = 20000
+MAX_WORD_LEN = 32
+
+
+def enum_literals(node, depth=0):
+    """Enumerate the finite byte language of a regex fragment.  Returns []
+    when the fragment is not literal (asserts, backrefs, unbounded loops).
+    Bounded by MAX_WORDS/MAX_WORD_LEN; truncated enumerations are reported
+    by the caller through the word count."""
+    if depth > 12:
+        return []
+    if isinstance(node, tm.Lit):
+        return [bytes([node.cp])] if node.cp < 0x100 else []
+    if isinstance(node, tm.Cls):
+        out = []
+        for lo, hi in node.ranges:
+            if hi - lo > 32:
+                return []
+            for b in range(lo, hi + 1):
+                out.append(bytes([b]))
+                if len(out) > MAX_WORDS:
+                    return out
+        return out
+    if isinstance(node, tm.Any):
+        return []
+    if isinstance(node, tm.Cat):
+        out = [b""]
+        for item in node.items:
+            opts = enum_literals(item, depth + 1)
+            if not opts:
+                return []
+            new = []
+            for a in out:
+                for b in opts:
+                    if len(a) + len(b) <= MAX_WORD_LEN:
+                        new.append(a + b)
+                        if len(new) > MAX_WORDS:
+                            return new
+            out = new
+        return out
+    if isinstance(node, tm.Alt):
+        out = []
+        for item in node.items:
+            out.extend(enum_literals(item, depth + 1))
+            if len(out) > MAX_WORDS:
+                return out
+        return out
+    if isinstance(node, (tm.Grp, tm.Cap)):
+        return enum_literals(node.item, depth + 1)
+    if isinstance(node, tm.Rep):
+        if node.max is None:
+            return []
+        n = min(node.max, 8)
+        opts = enum_literals(node.item, depth + 1)
+        if not opts:
+            return []
+        out = []
+        cur = [b""]
+        for cnt in range(1, n + 1):
+            new = []
+            for a in cur:
+                for b in opts:
+                    if len(a) + len(b) <= MAX_WORD_LEN:
+                        new.append(a + b)
+                        if len(new) > MAX_WORDS:
+                            return out + new
+            cur = new
+            if cnt >= node.min:
+                out.extend(cur)
+        return out
+    return []
+
+
+MAX_TRIE_WORDS = 20000
+MAX_TRIE_WORD_LEN = 40
+
+
+def _fold_cls_bytes(ranges, neg):
+    """Enumerate a class for trie words.  A case-closed class (letters with
+    both cases present) is collapsed to lower case and flagged as folded."""
+    if neg:
+        return None
+    bs = set()
+    for lo, hi in ranges:
+        if hi - lo > 64 or hi > 0xFF:
+            return None
+        bs.update(range(lo, hi + 1))
+    upper = {b for b in bs if 0x41 <= b <= 0x5A}
+    lower = {b for b in bs if 0x61 <= b <= 0x7A}
+    if upper or lower:
+        if any(b + 32 not in bs for b in upper) or \
+                any(b - 32 not in bs for b in lower):
+            return [(bytes([b]), 2) for b in sorted(bs)]
+        bs = {b + 32 if 0x41 <= b <= 0x5A else b for b in bs}
+        return [(bytes([b]), 1) for b in sorted(bs)]
+    return [(bytes([b]), 0) for b in sorted(bs)]
+
+
+def enum_words_folded(node, depth=0):
+    """Enumerate a literal alternation as trie words, preserving order.
+
+    Returns a list of (bytes, kind) where kind is 0 (no letters), 1 (letters
+    came from case-folded classes) or 2 (plain literals).  None if the node
+    is not a finite literal language or the language is too large."""
+    if depth > 12:
+        return None
+    if isinstance(node, (tm.Grp, tm.Cap)):
+        return enum_words_folded(node.item, depth + 1)
+    if isinstance(node, tm.Lit):
+        if node.cp > 0xFF:
+            return None
+        kind = 2 if (0x41 <= node.cp <= 0x5A or 0x61 <= node.cp <= 0x7A) else 0
+        return [(bytes([node.cp]), kind)]
+    if isinstance(node, tm.Cls):
+        return _fold_cls_bytes(node.ranges, node.neg)
+    if isinstance(node, tm.Alt):
+        out = []
+        for item in node.items:
+            r = enum_words_folded(item, depth + 1)
+            if r is None:
+                return None
+            out.extend(r)
+            if len(out) > MAX_TRIE_WORDS:
+                return None
+        return out
+    if isinstance(node, tm.Cat):
+        out = [(b"", 0)]
+        for item in node.items:
+            r = enum_words_folded(item, depth + 1)
+            if r is None:
+                return None
+            new = []
+            for a, ka in out:
+                for b, kb in r:
+                    if len(a) + len(b) > MAX_TRIE_WORD_LEN:
+                        return None
+                    kind = ka if ka else kb
+                    if ka and kb and ka != kb:
+                        return None
+                    new.append((a + b, kind))
+                    if len(new) > MAX_TRIE_WORDS:
+                        return None
+            out = new
+        return out
+    if isinstance(node, tm.Rep):
+        if node.max is None or node.min != node.max or node.min < 1:
+            return None
+        cur = [(b"", 0)]
+        for _ in range(node.min):
+            r = enum_words_folded(node.item, depth + 1)
+            if r is None:
+                return None
+            new = []
+            for a, ka in cur:
+                for b, kb in r:
+                    if len(a) + len(b) > MAX_TRIE_WORD_LEN:
+                        return None
+                    kind = ka if ka else kb
+                    if ka and kb and ka != kb:
+                        return None
+                    new.append((a + b, kind))
+                    if len(new) > MAX_TRIE_WORDS:
+                        return None
+            cur = new
+        return cur
+    return None
+
+
+def analyze_trie_tail(node):
+    """Match `(?=eol|cls)` / `(?!cls)` lookaheads after a literal word."""
+    if not isinstance(node, tm.Look) or node.kind != "la":
+        return None
+    item = _unwrap(node.item)
+    eol = False
+    mask = None
+
+    def add(x):
+        nonlocal eol, mask
+        x = _unwrap(x)
+        if isinstance(x, tm.Assert) and x.kind == "eol":
+            eol = True
+            return True
+        if isinstance(x, tm.Cls) and not x.neg:
+            m = tm.cls_mask(x.ranges, False)
+            mask = m if mask is None else (mask | m)
+            return True
+        return False
+
+    if isinstance(item, tm.Alt):
+        if not all(add(x) for x in item.items):
+            return None
+    elif not add(item):
+        return None
+    if not eol and mask is None:
+        return None
+    return mask, eol
+
+
+def trie_of(ast):
+    """Recognize a rule whose consuming part is one large literal
+    alternation.  Supported shapes:
+      CSS: (?<!x)(words...)(?!class)
+      BAT: (?<=^|class)(words...)(?=eol|class)
+      PHP: (\\\\)?\\b(words...)\\b
+    Returns a descriptor or None."""
+    node = _unwrap(ast)
+    if not isinstance(node, tm.Cat):
+        return None
+    items = [x for x in node.items
+             if not (isinstance(x, tm.Cat) and not x.items)]
+    i = 0
+    lb = None
+    if i < len(items):
+        x = _unwrap(items[i])
+        if isinstance(x, tm.Look) and x.kind == "lb":
+            lb = x
+            i += 1
+    opt_bs = False
+    if i < len(items):
+        x = _unwrap(items[i])
+        if isinstance(x, tm.Rep) and x.min == 0 and x.max == 1:
+            inner = _unwrap(x.item)
+            if isinstance(inner, tm.Lit) and inner.cp == 0x5C:
+                opt_bs = True
+                i += 1
+    lead_wb = False
+    if i < len(items):
+        x = _unwrap(items[i])
+        if isinstance(x, tm.Assert) and x.kind == "wordb":
+            lead_wb = True
+            i += 1
+    if i >= len(items):
+        return None
+    alt = _unwrap(items[i])
+    if not isinstance(alt, tm.Alt):
+        return None
+    i += 1
+    tail_mask = None
+    tail_eol = False
+    tail_neg = False
+    tail_wb = False
+    if i < len(items):
+        x = _unwrap(items[i])
+        if isinstance(x, tm.Assert) and x.kind == "wordb":
+            tail_wb = True
+            i += 1
+        elif isinstance(x, tm.Look) and x.kind == "la":
+            t = analyze_trie_tail(x)
+            if t is None:
+                return None
+            tail_mask, tail_eol = t
+            tail_neg = x.neg
+            i += 1
+    if i != len(items):
+        return None
+    if tail_neg and (tail_eol or tail_mask is None):
+        return None
+    ew = enum_words_folded(alt)
+    if ew is None or len(ew) < 16:
+        return None
+    kinds = {k for _w, k in ew}
+    if 1 in kinds and 2 in kinds:
+        return None
+    icase = 1 in kinds
+    words = []
+    seen = set()
+    for w, _k in ew:
+        if w in seen:
+            continue
+        seen.add(w)
+        words.append(w)
+    if not words:
+        return None
+    return {
+        "lb": lb,
+        "words": words,
+        "icase": icase,
+        "opt_backslash": opt_bs,
+        "lead_wb": lead_wb,
+        "tail_wb": tail_wb,
+        "tail_mask": tail_mask,
+        "tail_eol": tail_eol,
+        "tail_neg": tail_neg,
+    }
+
+
+def trie_first_mask(words, icase, opt_backslash):
+    m = 0
+    if opt_backslash:
+        m |= tm.mask(0x5C, 0x5C)
+    for w in words:
+        if not w:
+            continue
+        b = w[0]
+        m |= tm.mask(b, b)
+        if icase and 0x61 <= b <= 0x7A:
+            m |= tm.mask(b - 32, b - 32)
+    if not m:
+        return [0xFFFFFFFF] * 8
+    return [(m >> (32 * i)) & 0xFFFFFFFF for i in range(8)]
+
+
+class Trie:
+    def __init__(self, words):
+        self.nodes = [dict()]
+        self.term = [0]
+        for wi, w in enumerate(words):
+            n = 0
+            for b in w:
+                ch = self.nodes[n].get(b)
+                if ch is None:
+                    ch = len(self.nodes)
+                    self.nodes[n][b] = ch
+                    self.nodes.append(dict())
+                    self.term.append(0)
+                n = ch
+            self.term[n] = wi + 1
+        self.words = [len(w) for w in words]
+        self.node_index = {}
+        self.edges = []
+        self.node_info = []
+        for i in range(len(self.nodes)):
+            self.node_index[i] = i
+            edge_first = len(self.edges)
+            for b in sorted(self.nodes[i]):
+                self.edges.append((b, self.nodes[i][b]))
+            self.node_info.append((edge_first, len(self.nodes[i]),
+                                   self.term[i]))
+        self.root = 0
+
+
+# ── C emission ───────────────────────────────────────────────────────────
+
+BANNER = "/* GENERATED by tools/gen_lex_vm.py — DO NOT EDIT. */"
+
+
+def u8(v):
+    return f"(uint8_t){v}"
+
+
+def u16(v):
+    return f"(uint16_t){v}"
+
+
+def u32(v):
+    return f"{v}u"
+
+
+def _mask_words(m):
+    return [(m >> (32 * i)) & 0xFFFFFFFF for i in range(8)]
+
+
+def _emit_masks(out, masks):
+    if not masks:
+        return
+    out.append("static const BrdLexVmMask s_masks[] = {")
+    for m in masks:
+        words = ", ".join(f"0x{w:08X}u" for w in _mask_words(m))
+        out.append(f"    {{ {{ {words} }} }},")
+    out.append("};")
+    out.append("")
+
+
+def _emit_strings(out, strs):
+    """Emit str_data/str_offs/str_lens; returns data length."""
+    if not strs:
+        return 0
+    data = b"".join(strs)
+    if data:
+        out.append("static const uint8_t s_str_data[] = {")
+        for i in range(0, len(data), 16):
+            chunk = data[i:i + 16]
+            out.append("    " + " ".join(
+                f"(uint8_t)0x{b:02X}," for b in chunk))
+        out.append("};")
+    offs = []
+    off = 0
+    for s in strs:
+        offs.append(off)
+        off += len(s)
+    out.append("static const uint32_t s_str_offs[] = {")
+    out.append("    " + ", ".join(u32(v) for v in offs))
+    out.append("};")
+    out.append("static const uint16_t s_str_lens[] = {")
+    out.append("    " + ", ".join(u16(len(s)) for s in strs))
+    out.append("};")
+    out.append("")
+    return len(data)
+
+
+def _emit_ins(out, code):
+    if not code:
+        return
+    out.append("static const BrdLexVmIns s_ins[] = {")
+    for (op, arg, m, a, b) in code:
+        out.append(f"    {{{u8(op)}, {u8(arg)}, {u16(m)}, {u32(a)}, "
+                   f"{u32(b)}}},")
+    out.append("};")
+    out.append("")
+
+
+def _emit_progs(out, progs):
+    if not progs:
+        return
+    out.append("static const BrdLexVmProg s_progs[] = {")
+    for p in progs:
+        first = ", ".join(f"0x{w:08X}u" for w in p.first)
+        out.append(
+            f"    {{{u32(p.start)}, {u32(p.len)}, {u32(p.accept)}, "
+            f"{{ {first} }}, {u16(p.simple_len)}, {u16(p.simple_max)}, "
+            f"{u32(p.simple_arg)}, {u8(p.simple_kind)}, {u8(p.bol)}, "
+            f"{u8(p.has_caps)}, {u8(p.has_backref)}, {u16(p.cap_count)}}},")
+    out.append("};")
+    out.append("")
+
+
+def _emit_rules(out, rules):
+    if not rules:
+        return
+    out.append("static const BrdLexVmRule s_rules[] = {")
+    for (prog, push, kind, flags, moff, mlen) in rules:
+        pushv = "UINT32_MAX" if push == NOPUSH else u32(push)
+        out.append(f"    {{{u32(prog)}, {pushv}, {u8(kind)}, {u8(flags)}, "
+                   f"{u16(mlen)}, {u32(moff)}}},")
+    out.append("};")
+    out.append("")
+
+
+def _emit_states(out, states):
+    if not states:
+        return
+    out.append("static const BrdLexVmState s_states[] = {")
+    for s in states:
+        fm = ", ".join(f"0x{w:08X}u" for w in s["fmask"])
+        sm = ", ".join(f"0x{w:08X}u" for w in s["stopmask"])
+        out.append(
+            f"    {{{u32(s['first'])}, {u32(s['count'])}, {s['end_prog']}, "
+            f"{s['while_prog']}, {u8(s['end_kind'])}, {u8(s['base_kind'])}, "
+            f"{u8(s['end_last'])}, {u8(0)}, {u32(s['cap_base'])}, "
+            f"{u32(s['end_map'][0])}, {u16(s['end_map'][1])}, "
+            f"{u32(s['while_map'][0])}, {u16(s['while_map'][1])}, "
+            f"{s['ext_mask']}ull, "
+            f"{{ {fm} }}, {{ {sm} }}, 0u, 0u}},")
+    out.append("};")
+    out.append("")
+
+
+def _emit_capmaps(out, capmaps):
+    if not capmaps:
+        return
+    out.append("static const BrdLexVmCapMap s_capmaps[] = {")
+    for (slot, kind, flags) in capmaps:
+        out.append(f"    {{{u16(slot)}, {u8(kind)}, {u8(flags)}}},")
+    out.append("};")
+    out.append("")
+
+
+def _emit_lb(out, lbsets, lbalts, lbmask_ids):
+    if lbsets:
+        out.append("static const BrdLexVmLbSet s_lbsets[] = {")
+        for (first, count, tail) in lbsets:
+            out.append(f"    {{{u32(first)}, {u16(count)}, {u16(tail)}}},")
+        out.append("};")
+        out.append("")
+    if lbalts:
+        out.append("static const BrdLexVmLbAlt s_lbalts[] = {")
+        for (width, anchor, mask_first) in lbalts:
+            out.append(f"    {{{u8(width)}, {u8(anchor)}, {u16(0)}, "
+                       f"{u32(mask_first)}}},")
+        out.append("};")
+        out.append("")
+    if lbmask_ids:
+        out.append("static const uint16_t s_lbmask_ids[] = {")
+        out.append("    " + ", ".join(u16(v) for v in lbmask_ids))
+        out.append("};")
+        out.append("")
+
+
+def _flatten_tries(tries):
+    nodes = []
+    edges = []
+    words = []
+    recs = []
+    for t in tries:
+        nf, ef, wf = len(nodes), len(edges), len(words)
+        for (efirst, ecount, term) in t.node_info:
+            nodes.append((efirst + ef, ecount, term))
+        for (b, child) in t.edges:
+            edges.append((b, child + nf))
+        words.extend(t.words)
+        recs.append((t.root, nf, len(t.node_info), ef, len(t.edges),
+                     wf, len(t.words)))
+    return recs, nodes, edges, words
+
+
+def _emit_tries(out, tries):
+    recs, nodes, edges, words = _flatten_tries(tries)
+    if recs:
+        out.append("static const BrdLexVmTrie s_tries[] = {")
+        for r in recs:
+            out.append("    {" + ", ".join(u32(v) for v in r) + "},")
+        out.append("};")
+        out.append("")
+    if nodes:
+        out.append("static const BrdLexVmTrieNode s_trie_nodes[] = {")
+        for (efirst, ecount, term) in nodes:
+            out.append(f"    {{{u32(efirst)}, {u16(ecount)}, "
+                       f"{u16(term)}}},")
+        out.append("};")
+        out.append("")
+    if edges:
+        out.append("static const BrdLexVmTrieEdge s_trie_edges[] = {")
+        for (b, child) in edges:
+            out.append(f"    {{{u8(b)}, {{ {u8(0)}, {u8(0)}, {u8(0)} }}, "
+                       f"{u32(child)}}},")
+        out.append("};")
+        out.append("")
+    if words:
+        out.append("static const BrdLexVmTrieWord s_trie_words[] = {")
+        for ln in words:
+            out.append(f"    {{{u16(ln)}, {u16(0)}}},")
+        out.append("};")
+        out.append("")
+
+
+def _emit_trie_progs(out, trie_progs):
+    if not trie_progs:
+        return
+    out.append("static const BrdLexVmTrieProg s_trie_progs[] = {")
+    for (trie, lbset, tail, flags) in trie_progs:
+        lbv = "UINT32_MAX" if lbset == 0xFFFFFFFF else u32(lbset)
+        tmv = "UINT32_MAX" if tail == 0xFFFFFFFF else u32(tail)
+        out.append(f"    {{{u32(trie)}, {lbv}, {tmv}, {u8(flags)}, "
+                   f"{u8(0)}, {u8(0)}, {u8(0)}}},")
+    out.append("};")
+    out.append("")
+
+
+def _emit_xml_begin(out, infos):
+    if not infos:
+        return
+    out.append("static const BrdLexVmXmlBegin s_xml_begin[] = {")
+    for info in infos:
+        g = ", ".join(u8(v) for v in info)
+        out.append(f"    {{{g}, {u8(0)}, {u8(0)}, {u8(0)}}},")
+    out.append("};")
+    out.append("")
+
+
+def _opt(out, field, count_name, arr, count):
+    if count:
+        out.append(f"    .{field} = {arr},")
+        out.append(f"    .{count_name} = {count},")
+
+
+def render_c(lang_id, gb, root):
+    out = []
+    out.append(BANNER)
+    out.append('#include <stddef.h>')
+    out.append('#include "core/lex/brd_lex_vm_tables.h"')
+    out.append("")
+
+    _emit_masks(out, gb.masks)
+    str_data_len = _emit_strings(out, gb.strs)
+    _emit_ins(out, gb.code)
+    _emit_progs(out, gb.progs)
+    _emit_rules(out, gb.rules)
+    _emit_states(out, gb.states)
+    _emit_capmaps(out, gb.capmaps)
+    _emit_lb(out, gb.lbsets, gb.lbalts, gb.lbmask_ids)
+    _emit_tries(out, gb.tries)
+    _emit_trie_progs(out, gb.trie_progs)
+    _emit_xml_begin(out, gb.xml_begin_infos)
+
+    out.append(f"const BrdLexVmGrammar brd_lex_vm_{lang_id} = {{")
+    _opt(out, "ins", "ins_count", "s_ins", len(gb.code))
+    _opt(out, "progs", "prog_count", "s_progs", len(gb.progs))
+    _opt(out, "rules", "rule_count", "s_rules", len(gb.rules))
+    _opt(out, "states", "state_count", "s_states", len(gb.states))
+    _opt(out, "capmaps", "capmap_count", "s_capmaps", len(gb.capmaps))
+    _opt(out, "masks", "mask_count", "s_masks", len(gb.masks))
+    if gb.strs:
+        if str_data_len:
+            out.append("    .str_data = s_str_data,")
+            out.append(f"    .str_data_len = {str_data_len}u,")
+        out.append("    .str_offs = s_str_offs,")
+        out.append("    .str_lens = s_str_lens,")
+        out.append(f"    .str_count = {len(gb.strs)}u,")
+    _opt(out, "lbsets", "lbset_count", "s_lbsets", len(gb.lbsets))
+    _opt(out, "lbalts", "lbalt_count", "s_lbalts", len(gb.lbalts))
+    _opt(out, "lbmask_ids", "lbmask_count", "s_lbmask_ids",
+         len(gb.lbmask_ids))
+    _opt(out, "tries", "trie_count", "s_tries", len(gb.tries))
+    _opt(out, "trie_nodes", "trie_node_count", "s_trie_nodes",
+         len(_flatten_tries(gb.tries)[1]))
+    _opt(out, "trie_edges", "trie_edge_count", "s_trie_edges",
+         len(_flatten_tries(gb.tries)[2]))
+    _opt(out, "trie_words", "trie_word_count", "s_trie_words",
+         len(_flatten_tries(gb.tries)[3]))
+    _opt(out, "trie_progs", "trie_prog_count", "s_trie_progs",
+         len(gb.trie_progs))
+    _opt(out, "xml_begin", "xml_begin_count", "s_xml_begin",
+         len(gb.xml_begin_infos))
+    out.append(f"    .root_state = {root}u,")
+    out.append("};")
+    out.append("")
+    return "\n".join(out)
+
+
+def build_one(registry, lang_id, grammar):
+    gb = GrammarBuild(registry)
+    root = gb.build_root(grammar)
+    if root < 0:
+        raise SystemExit(f"{lang_id}: root state failed")
+    gb.compute_state_masks()
+    return gb, root
+
+
+def report_build(lang_id, gb):
+    backrefs = sum(1 for op in gb.code if op[0] == 8)
+    external = sum(1 for op in gb.code if op[0] == 8 and (op[2] & 1))
+    ext_states = sum(1 for s in gb.states if s.get("ext_mask"))
+    whole_caps = sum(1 for (_s, _k, f) in gb.capmaps if f & WHOLE_MATCH)
+    print(f"  states={len(gb.states)} rules={len(gb.rules)} "
+          f"progs={len(gb.progs)} ins={len(gb.code)} "
+          f"masks={len(gb.masks)} lb={len(gb.lbsets)} "
+          f"tries={len(gb.tries)}")
+    print(f"  backrefs={backrefs} external={external} "
+          f"ext_states={ext_states} whole_caps={whole_caps}")
+    if gb.skip_reasons:
+        print(f"  skip={dict(gb.skip_reasons)}")
+    if gb.external_missing:
+        print(f"  external_missing={dict(gb.external_missing)}")
+    if gb.approx:
+        print(f"  approx={dict(gb.approx)}")
+
+
+def main():
+    args = sys.argv[1:]
+    check = "--check" in args
+    sel = None
+    probe = None
+    if "--lang" in args:
+        i = args.index("--lang")
+        if i + 1 >= len(args):
+            raise SystemExit("--lang needs an id")
+        sel = args[i + 1]
+    if "--probe" in args:
+        i = args.index("--probe")
+        if i + 1 >= len(args):
+            raise SystemExit("--probe needs an id")
+        probe = args[i + 1]
+
+    registry = Registry()
+    registry.load_dir(GRAMMARS)
+
+    if probe is not None:
+        spec = PROBE_LANGS.get(probe)
+        if spec is None:
+            raise SystemExit(f"unknown probe language: {probe}")
+        gdir, gfile, scope = spec
+        grammar = registry.get(scope)
+        if grammar is None:
+            raise SystemExit(f"{probe}: grammar {scope} not found")
+        gb, root = build_one(registry, probe, grammar)
+        print(f"{probe}: probe only (not emitted)")
+        report_build(probe, gb)
+        return
+
+    specs = []
+    for lang_id, gdir, gfile, scope in LANGS:
+        if sel is not None and sel != lang_id:
+            continue
+        grammar = registry.get(scope)
+        if grammar is None:
+            raise SystemExit(f"{lang_id}: grammar {scope} not found")
+        specs.append((lang_id, grammar))
+    if not specs:
+        raise SystemExit(f"unknown language: {sel}")
+
+    failed = False
+    for lang_id, grammar in specs:
+        gb, root = build_one(registry, lang_id, grammar)
+        text = render_c(lang_id, gb, root)
+        path = os.path.join(OUT_DIR, f"brd_lex_vm_tables_{lang_id}.c")
+        if check:
+            try:
+                with open(path, encoding="utf-8", newline="\n") as f:
+                    current = f.read()
+            except OSError:
+                current = None
+            if current != text:
+                print(f"{lang_id}: OUT OF DATE {path}")
+                failed = True
+            else:
+                print(f"{lang_id}: up to date")
+        else:
+            with open(path, "w", encoding="utf-8", newline="\n") as f:
+                f.write(text)
+            print(f"{lang_id}: wrote {path}")
+        report_build(lang_id, gb)
+
+    if failed:
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()

@@ -416,7 +416,7 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
 
 - core/lex: `brd_lang` (расширения → язык; глобы/sniff — H4), `brd_lex` (два
   яруса: A — Pike-VM с контекст-стеком и captures, B — упрощённый табличный
-  сканер), `types/brd_lex_tables_<lang>.c` и `types/brd_lex_a_tables_<lang>.c`
+  сканер), `types/brd_lex_tables_<lang>.c` и `types/brd_lex_vm_tables_<lang>.c`
   (генерируемые per-language таблицы, checked in); `brd_bracket` (T7) остаётся
   в `core/`.
 - platform: тонкая обвязка `win_edit_lex` (запрос спанов; собственного кэша нет —

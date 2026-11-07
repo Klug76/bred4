@@ -3,7 +3,7 @@
 Дата: 2026-11-07. Статус: A4 закрыт; цифры ниже — A4-срез. После A5 и
 аудита A1–A5 актуальные метрики — `lex_a_golden.md` / `lex_a_nested.md`.
 Основание — `plan_a4_2026-11-07.md`.
-Движок — `src/core/lex/brd_lex_a.{h,c}`, генератор — `tools/gen_lex_a.py`,
+Движок — `src/core/lex/brd_lex_vm.{h,c}`, генератор — `tools/gen_lex_vm.py`,
 тесты — `tests/test_brd_lex_a.c`, `tests/test_brd_lex.c`.
 
 ## Что реализовано
@@ -17,7 +17,7 @@
   kind 0 (нет FP), пробел внутри строки — STRING.
 - **Group 0.** `captures["0"]`/`beginCaptures["0"]`/`endCaptures["0"]`/
   `whileCaptures["0"]` эмитятся как `CapMap` с флагом
-  `BRD_LEX_A_CAPMAP_WHOLE`; `emit_map()` подставляет span самого матча
+  `BRD_LEX_VM_CAPMAP_WHOLE`; `emit_map()` подставляет span самого матча
   (правило/end/while), не читая caps. Порядок: сначала span правила, затем
   captures — кавычки JSON стали punctuation (9), ключ — TYPE.
 - **Внутренние backrefs.** `OP_BACKREF` в caps-пути Pike-VM: строка берётся
@@ -27,12 +27,12 @@
 - **Внешние backrefs (begin → end/while).** Генератор собирает `ext_mask`
   состояния из `\N` в end/while-программах (слоты begin-программы). При push
   `ext_capture()` копирует текст захватов (≤8 слотов, ≤256 Б каждый) в
-  интернированные ext-атомы `BrdLexAStacks`; `ext_idx` входит в кадр и в
+  интернированные ext-атомы `BrdLexVmStacks`; `ext_idx` входит в кадр и в
   хэш/идентичность стека. `try_end`/`while` передают ext верхнего кадра в
   VM; `backref_bytes()` читает атом. Метка — часть личности стека: два разных
   label дают два разных id.
-- **Лимиты захватов.** `BrdLexAVm.cap_limit` (по умолчанию `1<<17`), при
-  исчерпании — `cap_oom`; `brd_lex_a_scan_row` возвращает -1, и `brd_lex.c`
+- **Лимиты захватов.** `BrdLexVm.cap_limit` (по умолчанию `1<<17`), при
+  исчерпании — `cap_oom`; `brd_lex_vm_scan_row` возвращает -1, и `brd_lex.c`
   детерминированно уходит в tier B для документа. `state_try_impl` больше не
   мемсетит `mcaps` на каждое правило: инициализация — только если правило
   имеет capmap, push или XML-специализацию; на успешном матче без caps
@@ -83,7 +83,7 @@ scope, отсутствующий в 16-классовой карте (не ре
 
 ## Генераторные проверки MD/PHP
 
-`python -I tools/gen_lex_a.py --probe md|php` (таблицы не пишутся):
+`python -I tools/gen_lex_vm.py --probe md|php` (таблицы не пишутся):
 
 | Язык | States | Rules | Ins | Backref ins | External | Состояний с ext |
 |---|---:|---:|---:|---:|---:|---:|
@@ -110,9 +110,9 @@ A5, вместе с вложенными грамматиками.
 ## Команды
 
 ```bat
-python -I tools/gen_lex_a.py --all
-python -I tools/gen_lex_a.py --all --check
-python -I tools/gen_lex_a.py --probe md
-python -I tools/gen_lex_a.py --probe php
+python -I tools/gen_lex_vm.py --all
+python -I tools/gen_lex_vm.py --all --check
+python -I tools/gen_lex_vm.py --probe md
+python -I tools/gen_lex_vm.py --probe php
 build\test_brd_lex_a.exe
 ```

@@ -60,3 +60,12 @@
 **Приёмка.** `build.bat Debug` чисто (`/W4 /WX`), `gate.bat` 47/47 + perf 3/3; golden и fast-набор без изменений. Документация (ARCHITECTURE §12.1/§12.8, handoff, lex_a_tables, планы) переведена на новые пути; исторические LOG-записи и archive/ не переписаны.
 
 **SVN.** Перемещения сделаны файловой системой (без `svn mv`); пользователю при коммите нужно подтвердить delete/add старого и нового путей.
+## 2026-11-07 — `brd_lex_a` переименован в `brd_lex_vm`
+
+**Причина.** «A» в имени — метка яруса A из плана (достоверный TextMate/Pike-движок против приблизительного B), а не часть слова; как имя файла это непрозрачно и читается как обрубок. Модуль по содержанию — Pike-VM, поэтому имя приведено к роли.
+
+**Что переименовано.** `src/core/lex/brd_lex_a.{h,c}` → `brd_lex_vm.{h,c}`; `brd_lex_a_tables.{h,c}` → `brd_lex_vm_tables.{h,c}`; `types/brd_lex_a_tables_<lang>.c` → `types/brd_lex_vm_tables_<lang>.c` (10 шт.); генератор `tools/gen_lex_a.py` → `tools/gen_lex_vm.py`, CMake-цель `gen_lex_a` → `gen_lex_vm`. Идентификаторы: `BrdLexA*` → `BrdLexVm*` (`BrdLexVm`, `BrdLexVmStacks`, `BrdLexVmGrammar`, …), `BRD_LEX_A_*` → `BRD_LEX_VM_*`, `brd_lex_a_*` → `brd_lex_vm_*` (`brd_lex_vm_new/free`, `_scan_row`, `_grammar`, …); двойные `_vm_vm_`/`VmVm` после механической замены схлопнуты. `brd_lex_attach`/`BrdLexAttachResult` не переименовывались (фасадное API) — механическая замена их задела и была откатана.
+
+**Что осталось с «A».** Понятие «ярус A» в документации/плане, тестовые файлы и бинарники `test_brd_lex_a*`, фикстуры `tests/assets/lex_a/`, `make_lex_a_golden.py`, `LEX_A_GOLD_DEBUG` — это названия уровня, а не модуля.
+
+**Проверка.** `build.bat Debug` чисто, `test.bat fast` 46/46, `gate.bat` 47/47 + perf 3/3; `gen_lex_vm.py --all --check` — 10/10 up to date. Документация переведена на новые имена; исторические LOG-записи и archive/ не переписывались. Перемещения — файловой системой, без `svn mv`.

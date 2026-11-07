@@ -1,12 +1,12 @@
 /*
- * tests/test_brd_lex_a_tables.c — structural validation of the generated
+ * tests/test_brd_lex_vm_tables.c — structural validation of the generated
  * tier-A tables. The generator is the only producer; this test guards the
  * ABI indexes the VM will trust blindly.
  */
 
 #include "utest.h"
 #include "core/lex/brd_lang.h"
-#include "core/lex/brd_lex_a_tables.h"
+#include "core/lex/brd_lex_vm_tables.h"
 #include <stddef.h>
 #include <stdint.h>
 
@@ -17,7 +17,7 @@ static uint32_t low_kind(uint8_t k)
 
 static void check_grammar(int *utest_result, BrdLang lang, const char *name)
 {
-    const BrdLexAGrammar *g = brd_lex_a_grammar(lang);
+    const BrdLexVmGrammar *g = brd_lex_vm_grammar(lang);
     ASSERT_TRUE_MSG(g != NULL, name);
     ASSERT_TRUE(g->state_count > 0);
     ASSERT_TRUE(g->rule_count > 0);
@@ -27,7 +27,7 @@ static void check_grammar(int *utest_result, BrdLang lang, const char *name)
     ASSERT_TRUE(g->root_state < g->state_count);
 
     for (uint32_t i = 0; i < g->state_count; i++) {
-        const BrdLexAState *s = &g->states[i];
+        const BrdLexVmState *s = &g->states[i];
         ASSERT_TRUE((uint64_t)s->first + s->count <= g->rule_count);
         ASSERT_TRUE(s->end_prog == -1
                     || (uint32_t)s->end_prog < g->prog_count);
@@ -44,9 +44,9 @@ static void check_grammar(int *utest_result, BrdLang lang, const char *name)
     }
 
     for (uint32_t i = 0; i < g->rule_count; i++) {
-        const BrdLexARule *r = &g->rules[i];
+        const BrdLexVmRule *r = &g->rules[i];
         ASSERT_TRUE(r->prog < g->prog_count);
-        ASSERT_TRUE(r->push == BRD_LEX_A_NO_PUSH || r->push < g->state_count);
+        ASSERT_TRUE(r->push == BRD_LEX_VM_NO_PUSH || r->push < g->state_count);
         ASSERT_TRUE((uint64_t)r->cap_map_off + r->cap_map_count
                     <= g->capmap_count);
         ASSERT_TRUE(r->kind <= 15);
@@ -54,13 +54,13 @@ static void check_grammar(int *utest_result, BrdLang lang, const char *name)
     }
 
     for (uint32_t i = 0; i < g->capmap_count; i++) {
-        ASSERT_TRUE(g->capmaps[i].slot < BRD_LEX_A_MAX_SLOTS);
+        ASSERT_TRUE(g->capmaps[i].slot < BRD_LEX_VM_MAX_SLOTS);
         ASSERT_TRUE(g->capmaps[i].kind <= 15);
-        ASSERT_TRUE(g->capmaps[i].flags <= BRD_LEX_A_CAPMAP_WHOLE);
+        ASSERT_TRUE(g->capmaps[i].flags <= BRD_LEX_VM_CAPMAP_WHOLE);
     }
 
     for (uint32_t i = 0; i < g->prog_count; i++) {
-        const BrdLexAProg *p = &g->progs[i];
+        const BrdLexVmProg *p = &g->progs[i];
         uint32_t kind = low_kind(p->simple_kind);
         ASSERT_TRUE(kind <= 7);
         if (p->has_backref) ASSERT_TRUE(p->has_caps == 1);
@@ -78,43 +78,43 @@ static void check_grammar(int *utest_result, BrdLang lang, const char *name)
 
         uint32_t end = p->start + p->len;
         for (uint32_t pc = p->start; pc < end; pc++) {
-            const BrdLexAIns *in = &g->ins[pc];
-            ASSERT_TRUE(in->op >= BRD_LEX_A_OP_CHAR);
-            ASSERT_TRUE(in->op <= BRD_LEX_A_OP_XML_EMPTY_TAG);
+            const BrdLexVmIns *in = &g->ins[pc];
+            ASSERT_TRUE(in->op >= BRD_LEX_VM_OP_CHAR);
+            ASSERT_TRUE(in->op <= BRD_LEX_VM_OP_XML_EMPTY_TAG);
             switch (in->op) {
-            case BRD_LEX_A_OP_CHAR:
+            case BRD_LEX_VM_OP_CHAR:
                 ASSERT_TRUE((uint32_t)in->mask < g->mask_count);
                 ASSERT_TRUE(in->a >= p->start && in->a < end);
                 break;
-            case BRD_LEX_A_OP_SPLIT:
+            case BRD_LEX_VM_OP_SPLIT:
                 ASSERT_TRUE(in->a >= p->start && in->a < end);
                 ASSERT_TRUE(in->b >= p->start && in->b < end);
                 break;
-            case BRD_LEX_A_OP_JMP:
+            case BRD_LEX_VM_OP_JMP:
                 ASSERT_TRUE(in->a >= p->start && in->a < end);
                 break;
-            case BRD_LEX_A_OP_ASSERT:
-                ASSERT_TRUE(in->arg >= BRD_LEX_A_AS_BOL);
-                ASSERT_TRUE(in->arg <= BRD_LEX_A_AS_GSTART);
+            case BRD_LEX_VM_OP_ASSERT:
+                ASSERT_TRUE(in->arg >= BRD_LEX_VM_AS_BOL);
+                ASSERT_TRUE(in->arg <= BRD_LEX_VM_AS_GSTART);
                 ASSERT_TRUE(in->a >= p->start && in->a < end);
                 break;
-            case BRD_LEX_A_OP_LOOK:
+            case BRD_LEX_VM_OP_LOOK:
                 ASSERT_TRUE(in->arg <= 4);
                 ASSERT_TRUE(in->a < g->prog_count);
                 ASSERT_TRUE(in->b >= p->start && in->b < end);
                 break;
-            case BRD_LEX_A_OP_MATCH:
+            case BRD_LEX_VM_OP_MATCH:
                 break;
-            case BRD_LEX_A_OP_SAVE:
-                ASSERT_TRUE(in->arg < BRD_LEX_A_MAX_SLOTS);
+            case BRD_LEX_VM_OP_SAVE:
+                ASSERT_TRUE(in->arg < BRD_LEX_VM_MAX_SLOTS);
                 ASSERT_TRUE(in->a >= p->start && in->a < end);
                 break;
-            case BRD_LEX_A_OP_BACKREF:
-                ASSERT_TRUE(in->arg < BRD_LEX_A_MAX_SLOTS);
+            case BRD_LEX_VM_OP_BACKREF:
+                ASSERT_TRUE(in->arg < BRD_LEX_VM_MAX_SLOTS);
                 ASSERT_TRUE(in->mask <= 1);
                 ASSERT_TRUE(in->a >= p->start && in->a < end);
                 break;
-            case BRD_LEX_A_OP_LOOK_SIMPLE: {
+            case BRD_LEX_VM_OP_LOOK_SIMPLE: {
                 ASSERT_TRUE(in->mask <= 3);
                 ASSERT_TRUE(((in->a >> 20) & 0x3FFu) < g->mask_count);
                 ASSERT_TRUE(((in->a >> 10) & 0x3FFu) < g->mask_count);
@@ -122,13 +122,13 @@ static void check_grammar(int *utest_result, BrdLang lang, const char *name)
                 ASSERT_TRUE(in->b >= p->start && in->b < end);
                 break;
             }
-            case BRD_LEX_A_OP_LOOK_SET:
+            case BRD_LEX_VM_OP_LOOK_SET:
                 ASSERT_TRUE((uint32_t)in->mask < g->lbset_count);
                 ASSERT_TRUE(in->b >= p->start && in->b < end);
                 break;
-            case BRD_LEX_A_OP_XML_EMPTY_TAG:
+            case BRD_LEX_VM_OP_XML_EMPTY_TAG:
                 ASSERT_TRUE((uint32_t)in->arg * 2u + 1u
-                            < (uint32_t)BRD_LEX_A_MAX_SLOTS);
+                            < (uint32_t)BRD_LEX_VM_MAX_SLOTS);
                 ASSERT_TRUE(in->a >= p->start && in->a < end);
                 break;
             default:
@@ -155,14 +155,14 @@ static void check_grammar(int *utest_result, BrdLang lang, const char *name)
     }
 
     for (uint32_t i = 0; i < g->lbset_count; i++) {
-        const BrdLexALbSet *s = &g->lbsets[i];
+        const BrdLexVmLbSet *s = &g->lbsets[i];
         uint32_t count = s->alt_count & 0x7FFFu;
         ASSERT_TRUE((uint64_t)s->alt_first + count <= g->lbalt_count);
         if (!(s->alt_count & 0x8000u))
             ASSERT_TRUE((uint32_t)s->tail_mask < g->mask_count);
     }
     for (uint32_t i = 0; i < g->lbalt_count; i++) {
-        const BrdLexALbAlt *a = &g->lbalts[i];
+        const BrdLexVmLbAlt *a = &g->lbalts[i];
         ASSERT_TRUE(a->width <= 16);
         ASSERT_TRUE((uint64_t)a->mask_first + a->width <= g->lbmask_count);
         ASSERT_TRUE(a->anchor == 0xFF || a->anchor <= a->width);
@@ -171,7 +171,7 @@ static void check_grammar(int *utest_result, BrdLang lang, const char *name)
         ASSERT_TRUE((uint32_t)g->lbmask_ids[i] < g->mask_count);
 
     for (uint32_t i = 0; i < g->trie_count; i++) {
-        const BrdLexATrie *t = &g->tries[i];
+        const BrdLexVmTrie *t = &g->tries[i];
         ASSERT_TRUE((uint64_t)t->node_first + t->node_count
                     <= g->trie_node_count);
         ASSERT_TRUE((uint64_t)t->edge_first + t->edge_count
@@ -181,7 +181,7 @@ static void check_grammar(int *utest_result, BrdLang lang, const char *name)
         ASSERT_TRUE(t->root < t->node_count);
     }
     for (uint32_t i = 0; i < g->trie_node_count; i++) {
-        const BrdLexATrieNode *n = &g->trie_nodes[i];
+        const BrdLexVmTrieNode *n = &g->trie_nodes[i];
         ASSERT_TRUE((uint64_t)n->edge_first + n->edge_count
                     <= g->trie_edge_count);
         ASSERT_TRUE((uint32_t)n->word_id <= g->trie_word_count);
@@ -189,7 +189,7 @@ static void check_grammar(int *utest_result, BrdLang lang, const char *name)
     for (uint32_t i = 0; i < g->trie_edge_count; i++)
         ASSERT_TRUE(g->trie_edges[i].child < g->trie_node_count);
     for (uint32_t i = 0; i < g->trie_prog_count; i++) {
-        const BrdLexATrieProg *tp = &g->trie_progs[i];
+        const BrdLexVmTrieProg *tp = &g->trie_progs[i];
         ASSERT_TRUE(tp->trie < g->trie_count);
         ASSERT_TRUE(tp->lbset == UINT32_MAX || tp->lbset < g->lbset_count);
         ASSERT_TRUE(tp->tail_mask == UINT32_MAX
@@ -197,12 +197,12 @@ static void check_grammar(int *utest_result, BrdLang lang, const char *name)
         ASSERT_TRUE(tp->flags <= 127);
     }
     for (uint32_t i = 0; i < g->xml_begin_count; i++) {
-        const BrdLexAXmlBegin *x = &g->xml_begin[i];
-        ASSERT_TRUE(x->g1 == 0xFF || x->g1 < BRD_LEX_A_MAX_SLOTS);
-        ASSERT_TRUE(x->g2 == 0xFF || x->g2 < BRD_LEX_A_MAX_SLOTS);
-        ASSERT_TRUE(x->g3 == 0xFF || x->g3 < BRD_LEX_A_MAX_SLOTS);
-        ASSERT_TRUE(x->g4 == 0xFF || x->g4 < BRD_LEX_A_MAX_SLOTS);
-        ASSERT_TRUE(x->g5 == 0xFF || x->g5 < BRD_LEX_A_MAX_SLOTS);
+        const BrdLexVmXmlBegin *x = &g->xml_begin[i];
+        ASSERT_TRUE(x->g1 == 0xFF || x->g1 < BRD_LEX_VM_MAX_SLOTS);
+        ASSERT_TRUE(x->g2 == 0xFF || x->g2 < BRD_LEX_VM_MAX_SLOTS);
+        ASSERT_TRUE(x->g3 == 0xFF || x->g3 < BRD_LEX_VM_MAX_SLOTS);
+        ASSERT_TRUE(x->g4 == 0xFF || x->g4 < BRD_LEX_VM_MAX_SLOTS);
+        ASSERT_TRUE(x->g5 == 0xFF || x->g5 < BRD_LEX_VM_MAX_SLOTS);
     }
 }
 
@@ -262,15 +262,15 @@ UTEST(lex_a_tables, unsupported_languages)
         BRD_LANG_NONE, BRD_LANG_TS, BRD_LANG_CS, BRD_LANG_PS,
     };
     for (size_t i = 0; i < sizeof(unsupported) / sizeof(unsupported[0]); i++)
-        ASSERT_TRUE(brd_lex_a_grammar(unsupported[i]) == NULL);
+        ASSERT_TRUE(brd_lex_vm_grammar(unsupported[i]) == NULL);
 }
 
 UTEST(lex_a_tables, stable_registry)
 {
-    ASSERT_TRUE(brd_lex_a_grammar(BRD_LANG_JSON)
-                == brd_lex_a_grammar(BRD_LANG_JSON));
-    ASSERT_TRUE(brd_lex_a_grammar(BRD_LANG_BAT)
-                != brd_lex_a_grammar(BRD_LANG_CSV));
+    ASSERT_TRUE(brd_lex_vm_grammar(BRD_LANG_JSON)
+                == brd_lex_vm_grammar(BRD_LANG_JSON));
+    ASSERT_TRUE(brd_lex_vm_grammar(BRD_LANG_BAT)
+                != brd_lex_vm_grammar(BRD_LANG_CSV));
 }
 
 UTEST_MAIN();

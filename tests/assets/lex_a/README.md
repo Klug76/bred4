@@ -41,7 +41,7 @@ Oracle снят `vscode-textmate` 9.3.2 + `vscode-oniguruma` (MIT), исходн
 
 ## Матрица покрытия
 
-Каждый язык, для которого `brd_lex_a_grammar()` возвращает таблицы, обязан
+Каждый язык, для которого `brd_lex_vm_grammar()` возвращает таблицы, обязан
 иметь хотя бы одну фикстуру; это проверяет `lex_a_golden.coverage`.
 Текущие A-языки (10): JSON, INI, BAT, CSV, HTML, JS, CSS, XML, MD, PHP.
 TS/C#/PowerShell пока идут через tier B; их фикстуры появятся вместе с
