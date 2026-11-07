@@ -11,8 +11,8 @@
 #include "core/flo_pool.h"
 #include "core/brd_file.h"
 #include "core/brd_doc.h"
-#include "core/brd_lang.h"
-#include "core/brd_lex.h"
+#include "core/lex/brd_lang.h"
+#include "core/lex/brd_lex.h"
 #include "test_vmem.h"
 #include <stdlib.h>
 #include <string.h>

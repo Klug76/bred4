@@ -11,7 +11,7 @@
 #include "core/brd_file.h"
 #include "core/brd_doc.h"
 #include "core/brd_grid.h"
-#include "core/brd_lex.h"
+#include "core/lex/brd_lex.h"
 #include "platform/win32/render/win_edit_renderer.h"
 #include "platform/win32/d2d_com/win_d2d_wrap.h"
 #include "platform/win32/win_log.h"

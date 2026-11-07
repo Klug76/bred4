@@ -23,7 +23,7 @@
 #include "core/brd_save.h"
 #include "core/brd_detect.h"
 #include "core/brd_grid.h"
-#include "core/brd_lex.h"
+#include "core/lex/brd_lex.h"
 #include "core/brd_oom.h"
 #include "core/flo_pool.h"
 #include <stdlib.h>

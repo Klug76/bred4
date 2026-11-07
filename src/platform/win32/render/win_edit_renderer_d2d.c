@@ -7,7 +7,7 @@
 #include "core/brd_eaw.h"
 #include "core/brd_sesc.h"
 #include "core/brd_wrap.h"
-#include "core/brd_lex.h"
+#include "core/lex/brd_lex.h"
 #include "core/brd_bracket.h"
 #include <stdlib.h>
 #include <string.h>

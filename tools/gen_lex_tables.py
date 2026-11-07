@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate src/core/brd_lex_tables_*.c and the registry for brd_lex.
+"""Generate src/core/lex/types/brd_lex_tables_*.c and the registry.
 
 Output is checked in; the build does not run Python.  Edit tools/lexdefs.py
 and re-run this script to regenerate.
@@ -14,7 +14,8 @@ sys.path.insert(0, HERE)
 import lexdefs as d
 
 ROOT = os.path.dirname(HERE)
-OUT_DIR = os.path.join(ROOT, "src", "core")
+LEX_DIR = os.path.join(ROOT, "src", "core", "lex")
+OUT_DIR = os.path.join(LEX_DIR, "types")
 
 MODE_NAMES = {
     d.LANG_PLAIN: "BRD_LEX_MODE_PLAIN",
@@ -71,7 +72,7 @@ def emit_prefix(value):
 
 def emit_lang(lang):
     name = lang["name"].lower()
-    lines = [BANNER, "#include \"brd_lex.h\"", ""]
+    lines = [BANNER, "#include \"core/lex/brd_lex.h\"", ""]
 
     lcs = lang["line_comments"]
     if lcs:
@@ -118,6 +119,7 @@ def emit_lang(lang):
 
 def main():
     os.makedirs(OUT_DIR, exist_ok=True)
+    os.makedirs(LEX_DIR, exist_ok=True)
     externs = []
     registry = []
     for lang in d.LANGS:
@@ -133,7 +135,7 @@ def main():
     header = [BANNER, "#pragma once", "#include \"brd_lex.h\"", ""]
     header.extend(externs)
     header.append("")
-    with open(os.path.join(OUT_DIR, "brd_lex_tables.h"), "w",
+    with open(os.path.join(LEX_DIR, "brd_lex_tables.h"), "w",
               encoding="utf-8", newline="\n") as f:
         f.write("\n".join(header))
 
@@ -142,7 +144,7 @@ def main():
     reg.extend(registry)
     reg.append("};")
     reg.append("")
-    with open(os.path.join(OUT_DIR, "brd_lex_tables_registry.c"), "w",
+    with open(os.path.join(LEX_DIR, "brd_lex_tables_registry.c"), "w",
               encoding="utf-8", newline="\n") as f:
         f.write("\n".join(reg))
 

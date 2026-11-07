@@ -1,6 +1,6 @@
 #include "win_edit_internal.h"
 #include "core/brd_bracket.h"
-#include "core/brd_lex.h"
+#include "core/lex/brd_lex.h"
 
 /* ── bracket pairs (T7) ────────────────────────────────────────────── */
 

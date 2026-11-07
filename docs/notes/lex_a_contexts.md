@@ -1,7 +1,7 @@
 # Ярус A3: контексты, pad, watermark
 
-Дата: 2026-11-07. Статус: A3 закрыт. Движок — `src/core/brd_lex_a.c`
-(стеки) и `src/core/brd_lex.c` (doc-интеграция). Тест —
+Дата: 2026-11-07. Статус: A3 закрыт. Движок — `src/core/lex/brd_lex_a.c`
+(стеки) и `src/core/lex/brd_lex.c` (doc-интеграция). Тест —
 `tests/test_brd_lex_a_doc.c`.
 
 ## Модель

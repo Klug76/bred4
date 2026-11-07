@@ -5,10 +5,10 @@
  */
 
 #include "utest.h"
-#include "core/brd_lang.h"
-#include "core/brd_lex.h"
-#include "core/brd_lex_a.h"
-#include "core/brd_lex_a_tables.h"
+#include "core/lex/brd_lang.h"
+#include "core/lex/brd_lex.h"
+#include "core/lex/brd_lex_a.h"
+#include "core/lex/brd_lex_a_tables.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>

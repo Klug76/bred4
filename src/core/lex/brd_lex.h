@@ -2,7 +2,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include "brd_lang.h"
-#include "brd_doc.h"
+#include "core/brd_doc.h"
 
 /*
  * brd_lex.h — syntax highlighting, tier B.

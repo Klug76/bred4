@@ -3,7 +3,7 @@
 Дата: 2026-11-07. Статус: A4 закрыт; цифры ниже — A4-срез. После A5 и
 аудита A1–A5 актуальные метрики — `lex_a_golden.md` / `lex_a_nested.md`.
 Основание — `plan_a4_2026-11-07.md`.
-Движок — `src/core/brd_lex_a.{h,c}`, генератор — `tools/gen_lex_a.py`,
+Движок — `src/core/lex/brd_lex_a.{h,c}`, генератор — `tools/gen_lex_a.py`,
 тесты — `tests/test_brd_lex_a.c`, `tests/test_brd_lex.c`.
 
 ## Что реализовано

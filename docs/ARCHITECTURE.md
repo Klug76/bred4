@@ -414,10 +414,11 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
 
 ### 12.1 Слои и модули
 
-- core: `brd_lang` (расширения → язык; глобы/sniff — H4), `brd_lex` (два яруса:
-  A — Pike-VM с контекст-стеком и captures, B — упрощённый табличный сканер),
-  `brd_lex_tables_<lang>.c/h` (генерируемые per-language таблицы, checked in),
-  `brd_bracket` (T7).
+- core/lex: `brd_lang` (расширения → язык; глобы/sniff — H4), `brd_lex` (два
+  яруса: A — Pike-VM с контекст-стеком и captures, B — упрощённый табличный
+  сканер), `types/brd_lex_tables_<lang>.c` и `types/brd_lex_a_tables_<lang>.c`
+  (генерируемые per-language таблицы, checked in); `brd_bracket` (T7) остаётся
+  в `core/`.
 - platform: тонкая обвязка `win_edit_lex` (запрос спанов; собственного кэша нет —
   `RowCache` уже ключуется), style-байт в `BrdGlyphCluster`, палитра темы,
   `BRD_FILL_BRACKET`, настройки `win_prefs`, UI выбора языка.
@@ -529,7 +530,7 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
 ### 12.8 Упаковка и лицензии
 
 - `tools/grammars/<lang>/` — исходные грамматики + LICENSE; `gen_lex_tables.py`;
-  сгенерированные `src/core/brd_lex_tables_<lang>.c/h`.
+  сгенерированные `src/core/lex/types/brd_lex_tables_<lang>.c`.
 - `docs/third_party.md` — MIT VS Code + upstream-авторы; CSV `rainbow_csv`; тема — H4.
 - Рост числа языков → per-language объектники/CMake-опции при необходимости.
 

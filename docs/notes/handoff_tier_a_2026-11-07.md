@@ -133,13 +133,19 @@ XML-позиций (P1), span-правила vs captures (P2). Метрики п
   `src/corpus`, `README.md`, `src/LICENSE.vscode.txt`.
 
 **Движок/интеграция**
-- `src/core/brd_lex_a.c/h` — VM, стеки, ext-атомы, `scan_row`.
-- `src/core/brd_lex_a_tables.h` + `brd_lex_a_tables_*.c` (10 шт.).
-- `src/core/brd_lex_a_tables.c` — реестр `brd_lex_a_grammar`.
-- `src/core/brd_lex.c/h` — фасад A/B, watermark, `scan_step`/`scan_to`,
+- `src/core/lex/` — весь слой подсветки; `types/` — сгенерированные таблицы
+  по языкам (A и B).
+- `src/core/lex/brd_lex_a.c/h` — VM, стеки, ext-атомы, `scan_row`.
+- `src/core/lex/brd_lex_a_tables.h` +
+  `src/core/lex/types/brd_lex_a_tables_*.c` (10 шт.).
+- `src/core/lex/brd_lex_a_tables.c` — реестр `brd_lex_a_grammar`.
+- `src/core/lex/brd_lex.c/h` — фасад A/B, watermark, `scan_step`/`scan_to`,
   on-demand доскан.
+- `src/core/lex/brd_lex_tables.h` +
+  `src/core/lex/types/brd_lex_tables_*.c` (13 B-таблиц) и
+  `brd_lex_tables_registry.c`.
 - `src/core/brd_doc.*` — `touch_content`, `lex_valid_to`, `lex_scan_*`.
-- `src/core/brd_lang.*` — язык по расширению.
+- `src/core/lex/brd_lang.*` — язык по расширению.
 
 **Тесты**
 - `tests/test_brd_lex_a.c` — VM/синтетика/golden/coverage (39).

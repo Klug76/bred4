@@ -34,8 +34,8 @@
 ## 1. Исходное состояние
 
 **Есть**
-- `src/core/brd_lang.*` — расширение → `BrdLang` (13 языков), `brd_lex_*` B,
-  per-language таблицы `tools/gen_lex_tables.py` + `src/core/brd_lex_tables_*.c`.
+- `src/core/lex/brd_lang.*` — расширение → `BrdLang` (13 языков), `brd_lex_*` B,
+  per-language таблицы `tools/gen_lex_tables.py` + `src/core/lex/types/brd_lex_tables_*.c`.
 - `BrdDoc.lex`, `BrdDoc.lex_gen`; `brd_lex_attach/detach/line`; спаны эфемерны.
 - Рендер: `BrdGlyphCluster.style`, палитра 14 классов, split по кисти, `RowCache`
   ключ += `lex_gen`; `apply_lex_styles`.
@@ -57,7 +57,7 @@
 ## 2. Решения, которые надо зафиксировать до кода
 
 1. **Размещение.** `brd_lex` остаётся фасадом (`attach/detach/line/scan_step`);
-   VM и A-таблицы — отдельный внутренний модуль `src/core/brd_lex_a.c/h`.
+   VM и A-таблицы — отдельный внутренний модуль `src/core/lex/brd_lex_a.c/h`.
    B-сканер не переписывается.
 2. **`pad`** — `u16` interned id контекст-стека; `0xFFFF` = unknown; 0 — стартовое
    состояние. Таблица стеков в `BrdLex`: кадр = (правило/состояние, базовый класс,
@@ -130,7 +130,7 @@
   name → regex-подмножество (литералы, классы, группы, квантификаторы, `^$`, `\b`,
   lookahead, bounded lookbehind ≤16 Б, `\G`, `(?x)` снятие, POSIX/`\p` разворот) →
   bytecode; trie/AC для крупных литеральных альтернатив; детерминированный вывод.
-- Вывод: `src/core/brd_lex_a_tables_<lang>.c/h` + `brd_lex_a_tables.h` + registry;
+- Вывод: `src/core/lex/types/brd_lex_a_tables_<lang>.c` + `brd_lex_a_tables.h` + registry;
   баннер `GENERATED ... DO NOT EDIT`; CMake-цель. Генерируется checked in.
 - Начать с JSON/INI/BAT/CSV (H2-языки), остальные — заглушки registry.
 - Тест генератора: фиксированный вход → фиксированный выход (hash/размер),
@@ -271,8 +271,8 @@
 ## 4. Карта файлов
 
 **Новые**
-- `src/core/brd_lex_a.c/h` — VM, контекст-стек, captures, скан-шаг.
-- `src/core/brd_lex_a_tables.h`, `brd_lex_a_tables_<lang>.c`, registry.
+- `src/core/lex/brd_lex_a.c/h` — VM, контекст-стек, captures, скан-шаг.
+- `src/core/lex/brd_lex_a_tables.h`, `brd_lex_a_tables_<lang>.c`, registry.
 - `tools/gen_lex_a.py`, `tools/grammars/<lang>/` (+ LICENSE).
 - `tests/test_brd_lex_a.c`, `tests/assets/lex_a/*` (golden), `bench_lex.c`.
 - `docs/notes/lex_perf.md`, `handoff_tier_a.md`.
@@ -280,8 +280,8 @@
 **Правки**
 - `src/core/brd_doc.{h,c}` — `brd_doc_touch_content`, cap/scan-поля.
 - `src/core/brd_doc_undo.c`, `brd_doc_series.c` — вызовы touch.
-- `src/core/brd_lex.{h,c}` — фасад: A/B, watermark, scan_step, set_language.
-- `src/core/brd_lang.{h,c}` — реестр/сниф (A7).
+- `src/core/lex/brd_lex.{h,c}` — фасад: A/B, watermark, scan_step, set_language.
+- `src/core/lex/brd_lang.{h,c}` — реестр/сниф (A7).
 - `src/platform/win32/render/win_edit_renderer_d2d.c` — палитра темы, прогресс.
 - `src/platform/win32/win_edit_*.c`, `win_session.c`, `win_mru.c`, `win_recovery.c`,
   `win_prefs.*`, `win_dlg_settings.c`, `win_toolbar.c`, `win_main_menu.c`.
