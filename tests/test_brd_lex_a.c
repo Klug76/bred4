@@ -914,8 +914,10 @@ UTEST(lex_a_flat, nested_php_xml)
         uint32_t off;
         int kind;
     } cases[] = {
+        { BRD_LANG_PHP, "<div><?php $x = 1; ?></div>", 1, BRD_LEX_K_TAG },
         { BRD_LANG_PHP, "<div><?php $x = 1; ?></div>", 12, BRD_LEX_K_VARIABLE },
         { BRD_LANG_PHP, "<div><?php $x = 1; ?></div>", 16, BRD_LEX_K_NUMBER },
+        { BRD_LANG_PHP, "<div><?php $x = 1; ?></div>", 23, BRD_LEX_K_TAG },
         { BRD_LANG_XML, "<root><![CDATA[<x>]]></root>", 1, BRD_LEX_K_TAG },
         { BRD_LANG_XML, "<root><![CDATA[<x>]]></root>", 15, BRD_LEX_K_STRING },
     };
@@ -933,6 +935,34 @@ UTEST(lex_a_flat, nested_php_xml)
         ASSERT_EQ(cases[i].kind, kind_at(spans, n, cases[i].off));
         brd_lex_vm_free(vm);
     }
+}
+
+/* assets/3_in_1.php regression: inside a .php file the html root embeds JS,
+ * so a quoted regexp under <script> must stay a regexp instead of opening a
+ * string that swallows the rest of the line. */
+UTEST(lex_a_flat, php_embedded_js_regexp)
+{
+    static const char k_text[] = "<script>var r = /\"/g; x = foo;</script>";
+    static const struct {
+        uint32_t off;
+        int kind;
+    } cases[] = {
+        { 17, BRD_LEX_K_STRING },    /* the quote inside the regexp */
+        { 27, BRD_LEX_K_VARIABLE },  /* foo after the regexp, not a string */
+    };
+    const BrdLexVmGrammar *g = brd_lex_vm_grammar(BRD_LANG_PHP);
+    ASSERT_TRUE(g != NULL);
+    BrdLexVm *vm = brd_lex_vm_new(g);
+    ASSERT_TRUE(vm != NULL);
+    BrdLexVmSpan spans[128];
+    bool overflow = false;
+    int n = brd_lex_vm_line_flat(vm, (const uint8_t *)k_text,
+                                (uint32_t)strlen(k_text), spans, 128,
+                                &overflow);
+    ASSERT_FALSE(overflow);
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++)
+        ASSERT_EQ(cases[i].kind, kind_at(spans, n, cases[i].off));
+    brd_lex_vm_free(vm);
 }
 
 UTEST(lex_a_flat, nested_markdown_fences)

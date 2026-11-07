@@ -369,6 +369,15 @@ toggle; core/win32-тесты (`test_brd_bracket`, `render.bracket_fills`,
 
 ## M7.6 — Синтаксическая подсветка (T10)
 
+**СДЕЛАНО (2026-11-07).** B — 13 языков; A (TextMate/Pike-VM) — 10 языков
+(JSON, INI, BAT, CSV, HTML, JS, CSS, XML, MD, PHP) с watermark/`pad`/фоном/капами;
+H4 (реестр/sniff, `lang` в MRU/recovery, UI, тема) и T7.1 — A7.1–A7.5; ручная
+GUI-приёмка A7.1–A7.5 пройдена; Release-гейт 47/47 + perf 3/3, Release-цифры
+10 МБ — в `lex_perf.md` (A6.6). Остаток: A7.7 — A-таблицы TS/C#/PS (сейчас
+B/approx); A8 — trie/AC, lookbehind-наборы, размеры таблиц и стоимость MD
+(Release 5.8 с / ~61 МБ лекса на 10 МБ); A9 — финальные доки и ручная приёмка
+Release (по указанию автора).
+
 Определения — TextMate/VS Code грамматики (исходники в `tools/grammars/` + сгенерированные
 таблицы). Движок — bytecode Pike-VM: lookahead + bounded lookbehind (≤16 Б), `\G` =
 scan-start, фон контекста из `contentName`/`name`, captures (суб-спаны), begin→end heredoc

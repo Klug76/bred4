@@ -56,7 +56,7 @@ LANGS = [
     ("xml", "xml", "xml.tmLanguage.json", "text.xml"),
     ("md", "markdown-basics", "markdown.tmLanguage.json",
      "text.html.markdown"),
-    ("php", "php", "php.tmLanguage.json", "source.php"),
+    ("php", "php", "html.tmLanguage.json", "text.html.php"),
 ]
 
 # Not emitted into C yet (A5): compiled on demand to report skip/backref
@@ -64,7 +64,7 @@ LANGS = [
 PROBE_LANGS = {
     "md": ("markdown-basics", "markdown.tmLanguage.json",
            "text.html.markdown"),
-    "php": ("php", "php.tmLanguage.json", "source.php"),
+    "php": ("php", "html.tmLanguage.json", "text.html.php"),
     "html": ("html", "html.tmLanguage.json", "text.html.basic"),
     "js": ("javascript", "JavaScript.tmLanguage.json", "source.js"),
     "css": ("css", "css.tmLanguage.json", "source.css"),

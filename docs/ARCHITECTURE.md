@@ -414,11 +414,14 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
 
 ### 12.1 Слои и модули
 
-- core/lex: `brd_lang` (расширения → язык; глобы/sniff — H4), `brd_lex` (два
+- core/lex: `brd_lang` (расширения, имена, first-line префиксы, пары скобок и
+  autoClosingPairs → генерируемый реестр), `brd_lex` (два
   яруса: A — Pike-VM с контекст-стеком и captures, B — упрощённый табличный
   сканер), `types/brd_lex_tables_<lang>.c` и `types/brd_lex_vm_tables_<lang>.c`
-  (генерируемые per-language таблицы, checked in); `brd_bracket` (T7) остаётся
-  в `core/`.
+  (генерируемые per-language таблицы, checked in); `brd_bracket` (T7/T7.1)
+  остаётся в `core/`.
+- Языки: B-таблицы — 13; A-таблицы — 10 (JSON, INI, BAT, CSV, HTML, JS, CSS,
+  XML, MD, PHP); TS/C#/PowerShell пока B/approx (кандидат A7.7).
 - platform: тонкая обвязка `win_edit_lex` (запрос спанов; собственного кэша нет —
   `RowCache` уже ключуется), style-байт в `BrdGlyphCluster`, палитра темы,
   `BRD_FILL_BRACKET`, настройки `win_prefs`, UI выбора языка.
@@ -521,8 +524,8 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
   красит экран), без лекса — побайтовый поиск. Скобка под кареткой внутри
   строки/комментария пары не даёт; литералы внутри них не меняют глубину.
 - Кэш в `EditState` по `(doc_id,content_version,lex_gen,row,col)`; результат — поля
-  `BrdView.brk_*` (+ длины литералов); расчёт в `set_caret`/`set_doc`/`DOC_APPLY`,
-  не в кадре.
+  `BrdView.brk_*` (+ длины литералов); расчёт в `set_caret`/`set_doc`/`DOC_APPLY`
+  и `win_edit_lex_refresh` (смена языка/подсветки), не в кадре.
 - Рендер: заливки `BRD_FILL_BRACKET` на все байты литералов (wrap-aware: байт →
   `brd_wrap_row_of_cell`), кисть `COL_BRACKET`, заливка ниже селекции; при активной
   селекции подсветка сохраняется. Настройка `highlight_brackets` (default on) в

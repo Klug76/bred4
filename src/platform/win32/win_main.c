@@ -829,7 +829,12 @@ static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         if (nm->hwndFrom == g_toolbar
             && nm->code == (UINT)TBN_GETINFOTIP) {
             NMTBGETINFOTIPW *tip = (NMTBGETINFOTIPW *)lp;
-            win_toolbar_tip(tip->iItem, tip->pszText, tip->cchTextMax);
+            int cmd = tip->iItem;
+            TBBUTTON btn;
+            if (SendMessageW(g_toolbar, TB_GETBUTTON,
+                             (WPARAM)tip->iItem, (LPARAM)&btn))
+                cmd = btn.idCommand;
+            win_toolbar_tip(cmd, tip->pszText, tip->cchTextMax);
             return 0;
         }
         if (nm->hwndFrom == g_toolbar

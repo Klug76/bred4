@@ -257,6 +257,47 @@
   или вынос редких языков в отдельные единицы трансляции.
 - Выход: цифры зафиксированы; кадр ≤2 мс Debug на всей волне; размеры приемлемы.
 
+**Php-корень и баг `3_in_1.php` (сделано 2026-11-07)**
+
+- Причина: php-таблица строилась от `source.php`; html/js/css достижимы только
+  из heredoc, html вне `<?php … ?>` красился php-фолбэком (`<style>` → constant,
+  `#0f172a` → comment, `/"` в JS открывал php-строку и съедал хвост). Oracle и
+  golden для php тоже сняты от `source.php` (`"scope":"source.php"`), поэтому
+  согласие 98.51% ничего не говорило о html-части.
+- Фикс: `LANGS` php → `text.html.php` (`tools/grammars/php/html.tmLanguage.json`);
+  php-острова — injection `#php-tag`, html — `text.html.derivative`→`basic`.
+- Результат: skip state-depth 440 → 0, ins 74 728 → 79 073 (+5.8%, 6.5 МБ C),
+  states 385 → 455, rules 6941 → 9973; новых approx нет.
+- Oracle: `lex_probe1/r3_oracle/dump_oracle.js` — php → `text.html.php` плюс
+  алиас `text.html.derivative` → `text.html.basic` с копией scopeName (vsctm
+  регистрирует грамматику по её собственному scopeName); `php.gold` переснят.
+- Golden php против корректного oracle: 98.34% agreement / 96.3% class
+  (FP=9, FN=1); пороги 97.5/95.0 оставлены.
+- Тесты: `nested_php_xml` + assert `<div>`/`</div>` = TAG; новая регрессия
+  `lex_a_flat.php_embedded_js_regexp` (кавычка в regexp под `<script>` в php);
+  smoke-сэмпл php в `test_brd_lex` — с `<?php`. Гейт: 47/47 + perf 3/3.
+- Остаток (осознанно): injection применяется только к корню — `<?php` внутри
+  JS-строки/атрибута не подсветится; `text.html.php.blade` не вендорена.
+
+**Находки аудита подсветки (2026-11-07)** — не блокирующие, в работу по A8:
+
+1. `tmparse.py` `_group`: `(?i)` утекает за пределы группы (сохраняется только
+   `extended`, не `fold`) — лишняя регистронезависимость после `(?i:…)`.
+2. `gen_lex_vm.py`: `build_dispatch` — мёртвый код, disp-поля ABI эмитятся как
+   `0u`; удалить или задействовать.
+3. `gen_lex_vm.py` Builder: кламп повтора `mx = mn + 32` молча, без `approx`.
+4. `brd_lex_vm.c` `ext_capture`: `EXT_SLOTS=8` — при >8 битах `ext_mask` атомы
+   begin-захватов теряются молча (сейчас 0 таких состояний).
+5. `gen_lex_vm.py` `_emit_ins`: mask id кастуется в u16 без проверки
+   (сейчас максимум 443).
+6. `brd_lex.c` `a_scan_rows`: отказ VM на первой строке не поднимает `lex_gen` —
+   теоретически устаревший рендер.
+7. `brd_lex.c`: `a_oom` → тихий откат на B без тоста (в отличие от TOO_LARGE).
+8. `brd_lex_vm.c` `line_flat`: аллокация `BrdLexVmStacks` на каждый вызов —
+   churn для bracket-провайдера.
+9. `brd_lex_vm_tables.h`: комментарий ссылается на несуществующий
+   `tools/gen_lex_a.py`.
+
 ### A9. Приёмка и документы, закрытие M7.6 (1–2 д)
 
 - Прогнать `gate.bat`, затем (по указанию автора) Release-сборку и ручную приёмку.

@@ -32,33 +32,31 @@
 
 <!-- LOG -->
 
-## 2026-11-07 — A7.5: T7.1 и пары из language-configuration
+## 2026-11-07 — сводный handoff яруса A
 
-**Данные.** Пары скобок и autoClosingPairs перенесены из VS Code
-`language-configuration` (commit 90ca413d: json/javascript/typescript-basics/
-css/html/xml/markdown-basics/php/csharp/powershell) в `tools/langdefs.py`;
-`gen_lang_table.py` генерирует `BrdLangBracketPair`/`BrdLangAutoPair` в
-`brd_lang_table.{h,c}`, API `brd_lang_brackets`/`brd_lang_auto_pairs`;
-`not_in` — маска string/comment. INI/BAT сохранили прежний `()[]{}`, CSV/Plain
-без пар.
+**Документ.** Создан `docs/notes/handoff_tier_a.md` — актуальная точка входа:
+состояние A1–A7.5/A6.6, последние правки (T7.1, тултипы, refresh пары),
+известный баг JS regex в PHP-ветке, цифры Debug/Release, тесты, команды,
+A7.7/A8/A9. В `handoff_tier_a_2026-11-07.md` добавлена ссылка на сводный и
+обновлены устаревшие пункты (GUI-приёмка, `brd_bracket`, счётчики тестов,
+`lex_perf`).
 
-**Скобки.** `brd_bracket` больше не содержит зашитой таблицы: пары из реестра,
-многосимвольные литералы (`<!--`/`-->`, `${`/`}`, `<`/`>`), при пересечении
-побеждает длинный; `BrdBracketMatch.len0/len1`, рендер красит все байты
-литерала. T7.1: опциональный `BrdBracketLex` (PLAIN/STRING/COMMENT) — скобка
-под кареткой в строке/комментарии пары не даёт, литералы внутри них не меняют
-глубину; A-спаны на авторитетных строках, иначе B-спаны (включая TS/C#/PS),
-без лекса — побайтовый поиск. Кэш `bracket_refresh` учитывает `lex_gen`.
+## 2026-11-07 — аудит подсветки (ярус A/B) и разбор бага 3_in_1.php
 
-**Лекс.** `brd_lex_span_kind_at` (только A, вне watermark false, скан не
-запускает), `brd_lex_span_kind_best` (A, иначе B; B-путь вынесен из
-`brd_lex_line` и не заходит в A-доскан). B-state после дальнего прыжка
-засевается нейтралью — осознанно: скобки согласованы с цветами экрана.
+**Баг 3_in_1.php — корень найден.** Php-таблица строится от корня `source.php` (`tools/gen_lex_vm.py` LANGS), а `source.php` инклюдит html/js/css только из heredoc/nowdoc; html-часть файла после `?>` красится php-фолбэком (`<style>` → constant, `#0f172a` → comment, `/"` в JS regex открывает php-строку и съедает хвост). Oracle-дамп php.php тоже гонялся с root `source.php` (`"scope":"source.php"`, `<html>` → keyword.operator), поэтому golden 98.51% «слеп» к проблеме — обе стороны ошибаются одинаково. Правильный корень для .php — `text.html.php` (`tools/grammars/php/html.tmLanguage.json`, php-острова через injection `#php-tag`). Проба сборки от `text.html.php`: skip state-depth 440→0, ins 74728→79073 (+5.8%), states 385→455, rules 6941→9973. Предыдущий эксперимент с MAX_STATE_DEPTH=256 объясняется: правило string.regexp попадало в таблицу только через heredoc-js, топ-уровень никогда не был в html→js контексте. Диагностика: `build\bench_lex.exe --dump <file> <row> [count]`.
 
-**Тесты/гейт.** `test_brd_bracket` +7 (строка/комментарий, fallback,
-`<!-- -->`, `${ }`, `< >`), `test_brd_lex` (данные реестра),
-`test_brd_lex_a_doc` +3 (span kind A/B, TS без A). `gen_lang_table --check`,
-`gen_lex_vm --all --check`, `make_lex_a_golden --check` сходятся; `gate.bat`
-47/47 + perf 3/3. Документы: `plan_a7_5_2026-11-07.md`, ARCHITECTURE
-§12.5–12.6, PLAN M7.5, handoff, third_party. Следующий — A7.6/A9; кандидат
-A7.7 (A-таблицы TS/C#/PS).
+**План фикса (обсуждается, без правок):** LANGS php → text.html.php; перегенерить таблицу; oracle-раннер `lex_probe1/r3_oracle/dump_oracle.js` (php: 'source.php' → 'text.html.php') и перегнать php-оракл+golden; пороги test_brd_lex_a.c по факту; расширить nested_php_xml (assert `<div>`=TAG) и добавить регрессию regexp-in-script внутри PHP.
+
+**Аудит (brd_lex_vm.c, brd_lex.c, gen_lex_vm.py, tmparse.py, заголовки):** границы/инварианты в порядке (pad, \G restore, zero-end guard, BOL-префильтр, lb_cache epoch, XML-специализации, stacks interning). Находки: (1) tmparse.py — `(?i)` утекает за пределы группы: `_group` восстанавливает только `extended`, не `fold` — избыточная нечувствительность к регистру после `(?i:...)`; (2) `build_dispatch` в генераторе — мёртвый код, disp-поля ABI не эмитятся (0u); (3) кламп repeat `mx=mn+32` в Builder — молча, без счётчика approx; (4) `ext_capture` EXT_SLOTS=8: >8 битов ext_mask молча дропает атомы (сейчас 0 состояний с >8); (5) u16 mask id без проверки >65535 (сейчас max 443); (6) a_scan_rows: n<0 на самой первой строке не поднимает lex_gen — возможен устаревший рендер; (7) a_oom → тихий откат на B без тоста; (8) `brd_lex_vm_line_flat` создаёт/освобождает BrdLexVmStacks на каждый вызов (churn для bracket-провайдера); (9) заголовок brd_lex_vm_tables.h упоминает несуществующий tools/gen_lex_a.py. Всё — кандидат A8, ничего блокирующего.
+
+## 2026-11-07 — php-корень `text.html.php` и фикс бага `3_in_1.php`
+
+**Находки аудита** внесены в план A8 (`docs/notes/plan_tier_a_2026-11-07.md`, подраздел «Находки аудита подсветки») — 9 пунктов: утечка `(?i)` в `tmparse.py`, мёртвый `build_dispatch`, молчаливый кламп повтора, `EXT_SLOTS=8`, u16 mask id, `lex_gen` при отказе VM на первой строке, тихий `a_oom`, churn `line_flat`, устаревшая ссылка на `gen_lex_a.py`.
+
+**Фикс php-корня.** `tools/gen_lex_vm.py`: LANGS и PROBE_LANGS php → `("html.tmLanguage.json", "text.html.php")`; таблица перегенерирована: ins 74 728 → 79 073 (+5.8%, 6.5 МБ C), states 385 → 455, rules 6941 → 9973, `state-depth` skips 440 → 0, новых approx нет. Диагностика `bench_lex --dump assets/3_in_1.php 305 12`: `/"/g` — regexp-спан (kind=2), `async`/`function` больше не строка; html-теги в `<?php ?>`-островах и вне их — TAG.
+
+**Oracle и golden.** `lex_probe1/r3_oracle/dump_oracle.js`: php → `text.html.php`; для отсутствующей `text.html.derivative` — алиас на `text.html.basic` с копией объекта и подменой `scopeName` (vsctm регистрирует raw-грамматику по её собственному scopeName, простой return алиаса молча не работал). Oracle переснят, `php.gold` пересобран (`make_lex_a_golden.py`), другие `.gold` не изменились. Golden php: 98.34% agreement / 96.3% class (FP=9, FN=1) — пороги 97.5/95.0 оставлены.
+
+**Тесты.** `test_brd_lex_a.c`: `nested_php_xml` + assert `<div>` и `</div>` = TAG; новый `lex_a_flat.php_embedded_js_regexp` (кавычка в regexp под `<script>` в php; `foo` после regexp — VARIABLE, не STRING). `test_brd_lex.c`: smoke-сэмпл php теперь `<?php $x = 1;` — голый `$x` вне php-тегов теперь честно html-текст, как в VS Code.
+
+**Проверки.** `gen_lex_vm.py --all --check`, `make_lex_a_golden.py --check`, `gen_lang_table.py --check` — сходятся; `test.bat fast` 46/46; `gate.bat` 47/47 + perf 3/3. Документы обновлены: план A8, оба handoff, README ассетов.
