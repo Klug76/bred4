@@ -1,9 +1,8 @@
-# Handoff: ярус A (A1–A5 + A5-tail, A6.1–A6.4, A7.1–A7.2) — состояние 2026-11-07
+# Handoff: ярус A (A1–A5 + A5-tail, A6.1–A6.4, A7.1–A7.3) — состояние 2026-11-07
 
-Дата: 2026-11-07. Статус: **A1–A5, A5-tail, A6.1–A6.4 и A7.1–A7.2 сделаны;
+Дата: 2026-11-07. Статус: **A1–A5, A5-tail, A6.1–A6.4 и A7.1–A7.3 сделаны;
 находки аудита O1/O2/O3/O4/O5/O9/O10 закрыты; `gate.bat` 47/47 + perf 3/3.**
-Следующий — A7.3 (Syntax UI: toolbar dropdown + View → Syntax, редактор
-per-type полей), затем A7.4 (тема), A7.5 (T7.1).
+Следующий — A7.4 (тема), затем A7.5 (T7.1).
 
 Читать первым этот файл. Планы:
 - `docs/notes/plan_a7_2026-11-07.md` — A7 (реестр/персистенция/UI/тема/T7.1);
@@ -62,6 +61,10 @@ SVN и `bred4.exe` не трогались; запуск exe — только с
   `syntax_highlight` + карта `win_prefs_type` в `[highlight]`
   (`type.<ext>=auto|off|on:<lang>`), политика per-file > per-type > auto
   применяется в `panes_set_doc`.
+- **A7.3:** View → Syntax (Auto/Off/13 языков), toolbar-кнопка `IDM_VIEW_SYNTAX`
+  (иконка 12, dropdown), `syntax_apply` + `win_edit_lex_refresh`;
+  Tools → Settings: мастер `syntax_highlight`, страница Current type
+  (Auto/On/Off + combo языка для расширения файла).
 - **Аудит:** O4 — `a_version_guard` в `scan_to`/`a_line_spans`; O5 — `\0`
   в external end/while маппится в ext-слот 0; O9 — `html_small` заменён
   самостоятельным семплом; O10 — `make_lex_a_golden.py --check` ловит
@@ -210,13 +213,10 @@ VM на MD резервирует ~8 МБ scratch на документ.
 
 ## 7. Что дальше
 
-1. **A7.3:** Syntax UI — toolbar dropdown и View → Syntax (Auto + 13
-   языков + Off), редактор per-type полей в Tools → Settings; смена языка
-   через `win_session_set_language`/`_auto`, `InvalidateRect` панелей.
-2. **A7.4:** тема (`WinTheme`, 32 класса) без инвалидации `RowCache`.
-3. **A7.5:** T7.1 — скобки по lex-спанам и `language-configuration`.
-4. **A6.6:** Release-открытие/скан 10 МБ и MD-память — по указанию автора.
-5. **A8:** trie/AC, perf, размер таблиц; **A9:** приёмка и доки.
+1. **A7.4:** тема (`WinTheme`, 32 класса) без инвалидации `RowCache`.
+2. **A7.5:** T7.1 — скобки по lex-спанам и `language-configuration`.
+3. **A6.6:** Release-открытие/скан 10 МБ и MD-память — по указанию автора.
+4. **A8:** trie/AC, perf, размер таблиц; **A9:** приёмка и доки.
 
 ## 8. Команды
 

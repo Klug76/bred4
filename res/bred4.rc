@@ -74,6 +74,8 @@ BEGIN
                     BS_AUTOCHECKBOX | WS_GROUP | WS_TABSTOP,4,112,232,12
     CONTROL         "Highlight matching brackets",IDC_SETTINGS_BRACKETS,
                     "Button",BS_AUTOCHECKBOX | WS_TABSTOP,4,128,232,12
+    CONTROL         "Syntax highlighting",IDC_SETTINGS_SYNTAX,"Button",
+                    BS_AUTOCHECKBOX | WS_TABSTOP,4,144,232,12
 END
 
 IDD_SETTINGS_DEFAULTS DIALOGEX 0, 0, 240, 204
@@ -96,5 +98,17 @@ BEGIN
                     IDC_STATIC,4,18,232,20
     CONTROL         "Virtual space",IDC_SETTINGS_VSPACE_TYPE,"Button",
                     BS_AUTOCHECKBOX | WS_DISABLED | WS_TABSTOP,4,40,232,12
-    LTEXT           "Not implemented yet.",IDC_STATIC,20,54,216,10
+    CONTROL         "Syntax highlighting",IDC_STATIC,"Button",BS_GROUPBOX,
+                    4,56,232,96
+    CONTROL         "Auto (file name or first line)",IDC_SETTINGS_HL_AUTO,
+                    "Button",BS_AUTORADIOBUTTON | WS_GROUP | WS_TABSTOP,
+                    12,70,216,10
+    CONTROL         "On:",IDC_SETTINGS_HL_ON,"Button",BS_AUTORADIOBUTTON,
+                    12,84,22,10
+    COMBOBOX        IDC_SETTINGS_HL_LANG,38,82,190,80,
+                    CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    CONTROL         "Off (plain text)",IDC_SETTINGS_HL_OFF,"Button",
+                    BS_AUTORADIOBUTTON,12,98,216,10
+    LTEXT           "Per-type choice overrides the global switch; Auto keeps the file name/first-line detection.",
+                    IDC_STATIC,12,114,218,24
 END

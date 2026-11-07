@@ -76,6 +76,15 @@ void win_edit_set_doc(HWND edit, BrdDoc *doc)
     SendMessageW(GetParent(edit), BRED4WM_CARET, (WPARAM)edit, 0);
 }
 
+void win_edit_lex_refresh(HWND edit)
+{
+    EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
+    if (!st) return;
+    lex_prime(st);
+    scan_timer_sync(st);
+    InvalidateRect(edit, NULL, FALSE);
+}
+
 void win_edit_debug_lex_stats(HWND edit, unsigned *out_ticks,
                               unsigned *out_invalidations)
 {

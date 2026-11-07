@@ -223,7 +223,12 @@ UTEST_F(PrefsFixture, HighlightPolicy)
     ASSERT_EQ(0, win_prefs_highlight_for_path(&s, "a.md", NULL));
 
     s.syntax_highlight = false;
-    ASSERT_EQ(2, win_prefs_highlight_for_path(&s, "a.ini", NULL));
+    /* An explicit per-type On wins over the global switch; Auto falls
+     * back to it and turns highlighting off. */
+    ASSERT_EQ(1, win_prefs_highlight_for_path(&s, "a.ini", &lang));
+    ASSERT_EQ(BRD_LANG_JSON, lang);
+    ASSERT_EQ(2, win_prefs_highlight_for_path(&s, "a.md", NULL));
+    ASSERT_EQ(2, win_prefs_highlight_for_path(&s, "other.zzz", NULL));
 }
 
 UTEST_F(PrefsFixture, HighlightRoundTrip)

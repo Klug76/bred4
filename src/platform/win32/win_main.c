@@ -77,7 +77,10 @@ static void highlight_policy_apply(void)
         WideCharToMultiByte(CP_UTF8, 0, g_session.meta.path, -1, utf8,
                             (int)sizeof(utf8), NULL, NULL);
     int lang = 0;
-    int policy = win_prefs_highlight_for_path(win_prefs_get(), utf8, &lang);
+    int policy = win_prefs_highlight_for_path(win_prefs_get(),
+                                               utf8[0] ? utf8
+                                                       : "untitled.txt",
+                                               &lang);
     if (policy == 1)
         brd_lex_attach(doc, (BrdLang)lang);
     else if (policy == 2)
@@ -218,6 +221,7 @@ void doc_ui_refresh(void)
     update_doc_marker();
     win_toolbar_update_state();
     lex_off_notify();
+    syntax_menu_update_state();
 }
 
 static bool main_bring_to_front(HWND h)
@@ -565,10 +569,31 @@ static void settings_flow(void)
     if (hl_changed) {
         win_session_refresh_language(&g_session);
         highlight_policy_apply();
+        syntax_menu_update_state();
         for (int i = 0; i < 2; i++)
             if (g_panes[i])
-                InvalidateRect(g_panes[i], NULL, FALSE);
+                win_edit_lex_refresh(g_panes[i]);
     }
+}
+
+/* Menu/toolbar language pick: 0 = auto, -1 = off, >0 = BrdLang. */
+static void syntax_apply(int lang)
+{
+    if (!g_session.doc) return;
+    if (lang == 0) {
+        win_session_set_language_auto(&g_session);
+        highlight_policy_apply();
+    } else if (lang < 0) {
+        win_session_set_language(&g_session, BRD_LANG_NONE);
+    } else {
+        win_session_set_language(&g_session, (BrdLang)lang);
+    }
+    syntax_menu_update_state();
+    lex_off_notify();
+    for (int i = 0; i < 2; i++)
+        if (g_panes[i])
+            win_edit_lex_refresh(g_panes[i]);
+    mru_touch_current();
 }
 
 static HCURSOR split_cursor(void)
@@ -740,6 +765,15 @@ static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         case IDM_VIEW_SPLIT:
             SendMessageW(wnd, BRED4WM_TOGGLE_SPLIT, 0, 0);
             break;
+        case IDM_VIEW_SYNTAX:
+            syntax_show_dropdown(NULL);
+            break;
+        case IDM_VIEW_SYNTAX_AUTO:
+            syntax_apply(0);
+            break;
+        case IDM_VIEW_SYNTAX_OFF:
+            syntax_apply(-1);
+            break;
         case IDM_TOOLS_SETTINGS:
             settings_flow();
             break;
@@ -753,6 +787,10 @@ static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
                 brd_enc_list(&list, &n);
                 size_t k = (size_t)(id - IDM_RELOAD_ENC_FIRST);
                 if (k < n) reload_as_flow((int)list[k]);
+            } else if (id >= IDM_VIEW_SYNTAX_FIRST
+                       && id <= IDM_VIEW_SYNTAX_LAST) {
+                int lang = id - IDM_VIEW_SYNTAX_FIRST + 1;
+                if (lang < BRD_LANG_COUNT) syntax_apply(lang);
             }
             break;
         }
@@ -774,6 +812,10 @@ static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
             const NMTOOLBARW *tb = (const NMTOOLBARW *)lp;
             if (tb->iItem == IDM_FILE_OPEN) {
                 mru_show_dropdown(tb);
+                return TBDDRET_DEFAULT;
+            }
+            if (tb->iItem == IDM_VIEW_SYNTAX) {
+                syntax_show_dropdown(tb);
                 return TBDDRET_DEFAULT;
             }
         }

@@ -16,9 +16,62 @@ typedef struct {
 typedef struct {
     HWND pages[3];
     WinSettings *values;
+    char type_ext[WIN_PREFS_EXT_MAX];
 } SettingsDlg;
 
 static SettingsDlg s_dlg;
+
+static void type_ext_from_label(const WCHAR *label,
+                                char out[WIN_PREFS_EXT_MAX])
+{
+    out[0] = 0;
+    if (!label) return;
+    const WCHAR *p = label;
+    if (*p == L'.') p++;
+    int i = 0;
+    while (p[i] && p[i] != L' ' && i < WIN_PREFS_EXT_MAX - 1) {
+        WCHAR c = p[i];
+        if (c >= L'A' && c <= L'Z') c = (WCHAR)(c + 32);
+        out[i] = (char)c;
+        i++;
+    }
+    out[i] = 0;
+}
+
+static int hl_radio_mode(HWND page)
+{
+    if (IsDlgButtonChecked(page, IDC_SETTINGS_HL_OFF) == BST_CHECKED)
+        return WIN_HL_OFF;
+    if (IsDlgButtonChecked(page, IDC_SETTINGS_HL_ON) == BST_CHECKED)
+        return WIN_HL_ON;
+    return WIN_HL_AUTO;
+}
+
+static void hl_lang_sync(HWND page)
+{
+    HWND combo = GetDlgItem(page, IDC_SETTINGS_HL_LANG);
+    if (combo)
+        EnableWindow(combo, hl_radio_mode(page) == WIN_HL_ON);
+}
+
+static void hl_lang_fill(HWND page, BrdLang selected)
+{
+    HWND combo = GetDlgItem(page, IDC_SETTINGS_HL_LANG);
+    if (!combo) return;
+    SendMessageW(combo, CB_RESETCONTENT, 0, 0);
+    for (int lang = 1; lang < BRD_LANG_COUNT; lang++) {
+        const char *name = brd_lang_display_name((BrdLang)lang);
+        WCHAR label[64];
+        if (!MultiByteToWideChar(CP_UTF8, 0, name, -1, label,
+                                 (int)(ARRAYSIZE(label))))
+            continue;
+        LRESULT idx = SendMessageW(combo, CB_ADDSTRING, 0, (LPARAM)label);
+        if (idx < 0) continue;
+        SendMessageW(combo, CB_SETITEMDATA, (WPARAM)idx, (LPARAM)lang);
+        if ((BrdLang)lang == selected)
+            SendMessageW(combo, CB_SETCURSEL, (WPARAM)idx, 0);
+    }
+}
 
 static INT_PTR CALLBACK page_proc(HWND hdlg, UINT msg, WPARAM wp, LPARAM lp)
 {
@@ -123,10 +176,26 @@ static INT_PTR CALLBACK settings_proc(HWND hdlg, UINT msg, WPARAM wp,
             CheckDlgButton(s_dlg.pages[0], IDC_SETTINGS_BRACKETS,
                            init->values->highlight_brackets
                                ? BST_CHECKED : BST_UNCHECKED);
+            CheckDlgButton(s_dlg.pages[0], IDC_SETTINGS_SYNTAX,
+                           init->values->syntax_highlight
+                               ? BST_CHECKED : BST_UNCHECKED);
         }
         if (s_dlg.pages[2]) {
             SetDlgItemTextW(s_dlg.pages[2], IDC_SETTINGS_TYPE_LABEL,
                             type_label);
+            type_ext_from_label(type_label, s_dlg.type_ext);
+            const WinTypeSyntax *t = win_prefs_type(init->values,
+                                                    s_dlg.type_ext);
+            int mode = t ? (int)t->mode : WIN_HL_AUTO;
+            CheckRadioButton(s_dlg.pages[2], IDC_SETTINGS_HL_AUTO,
+                             IDC_SETTINGS_HL_OFF,
+                             mode == WIN_HL_OFF ? IDC_SETTINGS_HL_OFF
+                             : mode == WIN_HL_ON ? IDC_SETTINGS_HL_ON
+                                                 : IDC_SETTINGS_HL_AUTO);
+            hl_lang_fill(s_dlg.pages[2],
+                         t && t->lang > 0 ? (BrdLang)t->lang
+                                          : BRD_LANG_NONE);
+            hl_lang_sync(s_dlg.pages[2]);
         }
         fill_sections(hdlg, type_label);
         place_pages(hdlg);
@@ -142,6 +211,11 @@ static INT_PTR CALLBACK settings_proc(HWND hdlg, UINT msg, WPARAM wp,
             int sel = (int)SendDlgItemMessageW(hdlg, IDC_SETTINGS_SECTIONS,
                                                LB_GETCURSEL, 0, 0);
             if (sel >= 0 && sel < 3) show_page(sel);
+            return TRUE;
+        }
+        if (code == BN_CLICKED && id >= IDC_SETTINGS_HL_AUTO
+            && id <= IDC_SETTINGS_HL_OFF) {
+            hl_lang_sync(s_dlg.pages[2]);
             return TRUE;
         }
         if (id == IDOK) {
@@ -160,6 +234,29 @@ static INT_PTR CALLBACK settings_proc(HWND hdlg, UINT msg, WPARAM wp,
                     IsDlgButtonChecked(s_dlg.pages[0],
                                        IDC_SETTINGS_BRACKETS)
                         == BST_CHECKED;
+                s_dlg.values->syntax_highlight =
+                    IsDlgButtonChecked(s_dlg.pages[0],
+                                       IDC_SETTINGS_SYNTAX)
+                        == BST_CHECKED;
+            }
+            if (s_dlg.values && s_dlg.pages[2] && s_dlg.type_ext[0]) {
+                int mode = hl_radio_mode(s_dlg.pages[2]);
+                int lang = -1;
+                if (mode == WIN_HL_ON) {
+                    HWND combo = GetDlgItem(s_dlg.pages[2],
+                                            IDC_SETTINGS_HL_LANG);
+                    LRESULT sel = combo
+                        ? SendMessageW(combo, CB_GETCURSEL, 0, 0) : CB_ERR;
+                    if (sel != CB_ERR)
+                        lang = (int)SendMessageW(combo, CB_GETITEMDATA,
+                                                 (WPARAM)sel, 0);
+                    if (lang <= 0 || lang >= BRD_LANG_COUNT)
+                        mode = WIN_HL_AUTO;
+                }
+                if (win_prefs_type(s_dlg.values, s_dlg.type_ext)
+                    || mode != WIN_HL_AUTO)
+                    win_prefs_set_type(s_dlg.values, s_dlg.type_ext,
+                                       mode, lang);
             }
             EndDialog(hdlg, IDOK);
             return TRUE;

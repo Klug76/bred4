@@ -59,6 +59,8 @@ static const TBBUTTON k_buttons[] = {
     { .fsStyle = TBSTYLE_SEP, .iString = -1 },
     { .iBitmap = 11, .idCommand = IDM_VIEW_WRAP, .fsState = TBSTATE_ENABLED,
       .fsStyle = TB_BTN_CHECK, .iString = -1 },
+    { .iBitmap = 12, .idCommand = IDM_VIEW_SYNTAX, .fsState = TBSTATE_ENABLED,
+      .fsStyle = TB_BTN | TBSTYLE_DROPDOWN, .iString = -1 },
 };
 
 static const struct { int cmd; const WCHAR *tip; } k_tips[] = {
@@ -73,12 +75,36 @@ static const struct { int cmd; const WCHAR *tip; } k_tips[] = {
     { IDM_SEARCH_FIND,   L"Find" },
     { IDM_SEARCH_REPLACE, L"Replace" },
     { IDM_VIEW_WRAP,     L"Word Wrap" },
+    { IDM_VIEW_SYNTAX,   L"Syntax" },
 };
+
+static void syntax_tip(WCHAR *out, int cap)
+{
+    const char *name = g_session.meta.lang;
+    const char *display = "Auto";
+    if (name[0]) {
+        if (strcmp(name, "none") == 0) display = "Off";
+        else {
+            BrdLang lang = brd_lang_from_name(name);
+            display = lang == BRD_LANG_NONE ? "Auto"
+                                            : brd_lang_display_name(lang);
+        }
+    }
+    WCHAR wide[64];
+    if (!MultiByteToWideChar(CP_UTF8, 0, display, -1, wide,
+                             (int)(sizeof wide / sizeof wide[0])))
+        return;
+    swprintf(out, (size_t)cap, L"Syntax: %ls", wide);
+}
 
 void win_toolbar_tip(int cmd, WCHAR *out, int cap)
 {
     if (!out || cap <= 0) return;
     out[0] = 0;
+    if (cmd == IDM_VIEW_SYNTAX) {
+        syntax_tip(out, cap);
+        return;
+    }
     for (size_t i = 0; i < sizeof(k_tips) / sizeof(k_tips[0]); i++) {
         if (k_tips[i].cmd != cmd) continue;
         wcsncpy(out, k_tips[i].tip, (size_t)cap - 1);
