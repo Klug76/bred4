@@ -324,7 +324,7 @@ brd_bracket.c/h         T7: поиск пары
 5. Маппинг scope → до 32 семантических классов; отчёт покрытия.
 6. Побочные таблицы: filetypes (глобы), `brackets` (для T7, из
    `language-configuration.json`), лицензии.
-7. Выход: `src/core/brd_lex_tables_<lang>.c/h` + `docs/notes/lex_coverage.md`;
+7. Выход: `src/core/lex/types/brd_lex_tables_<lang>.c/h` + `docs/notes/lex_coverage.md`;
    сгенерированное checked in (как `brd_width_table.c`).
 
 **Ограничение**: контекст TextMate — стек; в `pad` кладётся **interned stack id**

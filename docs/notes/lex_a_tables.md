@@ -2,7 +2,8 @@
 
 Дата: 2026-11-07. Статус: A1 — таблицы сгенерированы, checked in, линкуются.
 Генератор: `tools/gen_lex_a.py` + `tools/tmparse.py` (порт r6). ABI:
-`src/core/brd_lex_a_tables.h`. Реестр: `src/core/brd_lex_a_tables.c`.
+`src/core/lex/brd_lex_a_tables.h`. Реестр: `src/core/lex/brd_lex_a_tables.c`.
+Файлы таблиц: `src/core/lex/types/brd_lex_a_tables_<lang>.c`.
 VM/сканер — этап A2; в A1 данные только валидируются C-тестом.
 
 ## Размеры

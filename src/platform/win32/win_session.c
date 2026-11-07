@@ -1,8 +1,8 @@
 #define _CRT_SECURE_NO_WARNINGS
 #include "win_session.h"
 #include "win_log.h"
-#include "core/brd_lang.h"
-#include "core/brd_lex.h"
+#include "core/lex/brd_lang.h"
+#include "core/lex/brd_lex.h"
 #include <string.h>
 #include <wchar.h>
 

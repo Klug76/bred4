@@ -1,7 +1,7 @@
 # Ярус A2: VM и golden-сверка с oracle
 
 Дата: 2026-11-07. Статус: A2 закрыт; цифры обновлены после A4
-(`lex_a_captures.md`). Движок — `src/core/brd_lex_a.{h,c}`;
+(`lex_a_captures.md`). Движок — `src/core/lex/brd_lex_a.{h,c}`;
 фикстуры — `tests/assets/lex_a/*.gold`; тест — `tests/test_brd_lex_a.c`.
 
 ## Что реализовано

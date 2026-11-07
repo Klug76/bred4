@@ -2,7 +2,7 @@
 """Compile the vendored TextMate grammars into C tables for tier A.
 
 Input : tools/grammars/<lang>/*.tmLanguage.json
-Output: src/core/brd_lex_a_tables_<lang>.c (checked in)
+Output: src/core/lex/types/brd_lex_a_tables_<lang>.c (checked in)
 
 The pipeline is the r6 probe's (tmparse + GrammarBuild); the binary
 container is replaced by C arrays. Wave 1 emits JSON, INI, BAT and CSV;
@@ -26,7 +26,7 @@ import tmparse as tm
 
 ROOT = os.path.dirname(HERE)
 GRAMMARS = os.path.join(HERE, "grammars")
-OUT_DIR = os.path.join(ROOT, "src", "core")
+OUT_DIR = os.path.join(ROOT, "src", "core", "lex", "types")
 
 sys.setrecursionlimit(100000)
 
@@ -2197,7 +2197,7 @@ def render_c(lang_id, gb, root):
     out = []
     out.append(BANNER)
     out.append('#include <stddef.h>')
-    out.append('#include "brd_lex_a_tables.h"')
+    out.append('#include "core/lex/brd_lex_a_tables.h"')
     out.append("")
 
     _emit_masks(out, gb.masks)

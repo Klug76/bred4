@@ -1,6 +1,6 @@
 # Планировщик яруса A: контракт и реализация
 
-Дата: 2026-11-07. Относится к A6.2–A6.4. Код: `src/core/brd_lex.{h,c}`,
+Дата: 2026-11-07. Относится к A6.2–A6.4. Код: `src/core/lex/brd_lex.{h,c}`,
 `src/platform/win32/win_edit_{input,ctl}.c`, `src/platform/win32/win_main.c`.
 
 ## 1. Core API

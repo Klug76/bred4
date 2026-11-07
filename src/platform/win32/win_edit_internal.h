@@ -6,7 +6,7 @@
 #include "platform/win32/render/win_edit_renderer.h"
 #include "core/brd_grid.h"
 #include "core/brd_wrap.h"
-#include "core/brd_lex.h"
+#include "core/lex/brd_lex.h"
 #include "core/brd_cluster.h"
 #include "core/brd_sesc.h"
 #include "core/brd_word.h"

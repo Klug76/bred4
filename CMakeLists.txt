@@ -72,34 +72,34 @@ set(BRED4_CORE_SOURCES
   src/core/brd_view_persist.c
   src/core/brd_find_prefs.c
   src/core/brd_mru.c
-  src/core/brd_lang.c
-  src/core/brd_lex.c
-  src/core/brd_lex_tables_registry.c
-  src/core/brd_lex_tables_json.c
-  src/core/brd_lex_tables_js.c
-  src/core/brd_lex_tables_ts.c
-  src/core/brd_lex_tables_css.c
-  src/core/brd_lex_tables_md.c
-  src/core/brd_lex_tables_cs.c
-  src/core/brd_lex_tables_ps.c
-  src/core/brd_lex_tables_html.c
-  src/core/brd_lex_tables_xml.c
-  src/core/brd_lex_tables_ini.c
-  src/core/brd_lex_tables_bat.c
-  src/core/brd_lex_tables_csv.c
-  src/core/brd_lex_tables_php.c
-  src/core/brd_lex_a_tables.c
-  src/core/brd_lex_a_tables_json.c
-  src/core/brd_lex_a_tables_ini.c
-  src/core/brd_lex_a_tables_bat.c
-  src/core/brd_lex_a_tables_csv.c
-  src/core/brd_lex_a_tables_html.c
-  src/core/brd_lex_a_tables_js.c
-  src/core/brd_lex_a_tables_css.c
-  src/core/brd_lex_a_tables_xml.c
-  src/core/brd_lex_a_tables_md.c
-  src/core/brd_lex_a_tables_php.c
-  src/core/brd_lex_a.c
+  src/core/lex/brd_lang.c
+  src/core/lex/brd_lex.c
+  src/core/lex/brd_lex_tables_registry.c
+  src/core/lex/types/brd_lex_tables_json.c
+  src/core/lex/types/brd_lex_tables_js.c
+  src/core/lex/types/brd_lex_tables_ts.c
+  src/core/lex/types/brd_lex_tables_css.c
+  src/core/lex/types/brd_lex_tables_md.c
+  src/core/lex/types/brd_lex_tables_cs.c
+  src/core/lex/types/brd_lex_tables_ps.c
+  src/core/lex/types/brd_lex_tables_html.c
+  src/core/lex/types/brd_lex_tables_xml.c
+  src/core/lex/types/brd_lex_tables_ini.c
+  src/core/lex/types/brd_lex_tables_bat.c
+  src/core/lex/types/brd_lex_tables_csv.c
+  src/core/lex/types/brd_lex_tables_php.c
+  src/core/lex/brd_lex_a_tables.c
+  src/core/lex/types/brd_lex_a_tables_json.c
+  src/core/lex/types/brd_lex_a_tables_ini.c
+  src/core/lex/types/brd_lex_a_tables_bat.c
+  src/core/lex/types/brd_lex_a_tables_csv.c
+  src/core/lex/types/brd_lex_a_tables_html.c
+  src/core/lex/types/brd_lex_a_tables_js.c
+  src/core/lex/types/brd_lex_a_tables_css.c
+  src/core/lex/types/brd_lex_a_tables_xml.c
+  src/core/lex/types/brd_lex_a_tables_md.c
+  src/core/lex/types/brd_lex_a_tables_php.c
+  src/core/lex/brd_lex_a.c
   src/core/brd_bracket.c
 )
 

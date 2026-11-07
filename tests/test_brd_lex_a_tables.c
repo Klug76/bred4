@@ -5,8 +5,8 @@
  */
 
 #include "utest.h"
-#include "core/brd_lang.h"
-#include "core/brd_lex_a_tables.h"
+#include "core/lex/brd_lang.h"
+#include "core/lex/brd_lex_a_tables.h"
 #include <stddef.h>
 #include <stdint.h>
 

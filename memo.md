@@ -49,3 +49,14 @@
 **Тест-инфра.** `html_small` больше не копия `html.html`: самостоятельный 508-байтовый семпл (doctype, атрибуты, comment/script/style), oracle переснят `vscode-textmate`, golden 100% agreement / 98.1% class. `make_lex_a_golden.py --check` теперь падает на лишний `.gold` и отсутствующий oracle. Perf 10 МБ JSON (Debug): открытие 112.8 мс, полный A-скан 25.3 мс (~386 МБ/с), повторная строка 2.97 мкс; оценка фона — ~2 МБ за 5-мс тик. Release-цифры не снимались (политика Release — по указанию автора).
 
 **Приёмка.** `test_brd_lex_a_doc` 19/19 (long_row_keeps_context, doc_cap_disables_and_recovers, doc_cap_after_large_insert, scan_version_guard_resumes, scan_to_middle_stops_at_target, approx_b_keeps_pad_and_geometry), `test_edit_win32` + `LexPrimeAndBackgroundScan` (60 тыс. строк, инвалидаций ≤1/тик), `test_brd_lex_a` 39/39, tables 12/12, `test.bat fast` 46/46, `gate.bat` 47/47 + perf 3/3; `gen_lex_a.py --all --check` и `make_lex_a_golden.py --check` сходятся. Отчёты — `lex_a_scheduler.md`, `lex_perf.md`, план `plan_a6_audit_2026-11-07.md`; handoff обновлён (следующий — A6.6/A7).
+## 2026-11-07 — Выделен каталог core/lex с таблицами по языкам в types/
+
+**Структура.** Весь слой подсветки собран в `src/core/lex/`: `brd_lex.{h,c}` (фасад A/B), `brd_lex_a.{h,c}` (Pike-VM), `brd_lex_a_tables.{h,c}` (ABI и реестр A), `brd_lex_tables.h` и `brd_lex_tables_registry.c` (ABI и реестр B), `brd_lang.{h,c}` (расширение → язык). Сгенерированные per-language таблицы лежат отдельно в `src/core/lex/types/`: 10 `brd_lex_a_tables_<lang>.c` и 13 `brd_lex_tables_<lang>.c` (php/md/html/… вперемешку по алфавиту). `brd_bracket` (T7) остался в `core/` — это не подсветка.
+
+**Include-пути.** Внутри `lex/` остались короткие include по месту; всё, что вне каталога (core, platform, tests), включает `core/lex/<файл>`; сгенерированные файлы из `types/` — `core/lex/brd_lex.h` / `core/lex/brd_lex_a_tables.h`. CMake `BRED4_CORE_SOURCES` обновлён на новые пути (28 записей).
+
+**Генераторы.** `gen_lex_tables.py`: `LEX_DIR = src/core/lex`, `OUT_DIR = …/types`; заголовок и реестр пишутся в `lex/`, таблицы — в `types/`, include в таблицах с префиксом `core/lex/`. `gen_lex_a.py`: `OUT_DIR = src/core/lex/types`, тот же стиль include. Оба перезапущены; повторная генерация B побайтово совпала (sha256), `gen_lex_a.py --all --check` — «up to date» на всех 10 языках.
+
+**Приёмка.** `build.bat Debug` чисто (`/W4 /WX`), `gate.bat` 47/47 + perf 3/3; golden и fast-набор без изменений. Документация (ARCHITECTURE §12.1/§12.8, handoff, lex_a_tables, планы) переведена на новые пути; исторические LOG-записи и archive/ не переписаны.
+
+**SVN.** Перемещения сделаны файловой системой (без `svn mv`); пользователю при коммите нужно подтвердить delete/add старого и нового путей.

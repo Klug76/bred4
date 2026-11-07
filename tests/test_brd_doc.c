@@ -19,7 +19,7 @@
 #include "core/brd_save.h"
 #include "core/brd_sesc.h"
 #include "core/brd_cluster.h"
-#include "core/brd_lex.h"
+#include "core/lex/brd_lex.h"
 #include "core/brd_alloc.h"
 #include "test_vmem.h"
 #include <string.h>

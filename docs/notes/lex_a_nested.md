@@ -1,7 +1,7 @@
 # Ярус A5: вложенные грамматики, волна 2
 
 Дата: 2026-11-07. Статус: A5 закрыт. Основание — `plan_a5_2026-11-07.md`.
-Движок — `src/core/brd_lex_a.{h,c}`, генератор — `tools/gen_lex_a.py`,
+Движок — `src/core/lex/brd_lex_a.{h,c}`, генератор — `tools/gen_lex_a.py`,
 тесты — `tests/test_brd_lex_a.c`, `tests/test_brd_lex_a_doc.c`,
 `tests/test_brd_lex_a_tables.c`.
 

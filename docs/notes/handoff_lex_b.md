@@ -40,7 +40,7 @@
 
 ### Новые файлы (bred4)
 
-- `src/core/brd_lang.h/.c` — `BrdLang` enum (NONE, JSON, JS, TS, CSS, MD,
+- `src/core/lex/brd_lang.h/.c` — `BrdLang` enum (NONE, JSON, JS, TS, CSS, MD,
   CS, PS, HTML, XML, INI, BAT, CSV, PHP), `brd_lang_from_path` (UTF-8,
   case-insensitive расширения), `brd_lang_name`.
 - `tools/lexdefs.py` — определения 13 языков (портировано из
@@ -48,20 +48,20 @@
   поддерживают только JSON/JS/TS, остальные фенсы красятся целой строкой
   markup).
 - `tools/gen_lex_tables.py` — генератор; пишет:
-  - `src/core/brd_lex_tables_<lang>.c` (13 шт.),
-  - `src/core/brd_lex_tables.h` (extern-таблицы),
-  - `src/core/brd_lex_tables_registry.c`
+  - `src/core/lex/types/brd_lex_tables_<lang>.c` (13 шт.),
+  - `src/core/lex/brd_lex_tables.h` (extern-таблицы),
+  - `src/core/lex/brd_lex_tables_registry.c`
     (`const BrdLexTable *const brd_lex_tables[BRD_LANG_COUNT]`).
   - Баннер `GENERATED ... DO NOT EDIT`; output checked in, Python в сборке
     не участвует. Запуск: `python -I tools/gen_lex_tables.py`
     (скрипт сам добавляет `tools/` в `sys.path`, `-I` не мешает).
-- `src/core/brd_lex.h` — типы `BrdLexTable`, `BrdLexPrefix`, `BrdLexKw`,
+- `src/core/lex/brd_lex.h` — типы `BrdLexTable`, `BrdLexPrefix`, `BrdLexKw`,
   `BrdLexMode`, `BrdLexKind`, `BrdLexSpan`, `BrdLexTier`; API
   `brd_lex_attach/detach/free/gen/lang/line`. Комментарий про neutral
   fallback. Текущая сигнатура:
   `int brd_lex_line(BrdDoc*, int row, uint32_t start, uint32_t end,
   const BrdLexSpan **out, BrdLexTier *tier)`.
-- `src/core/brd_lex.c` — B-сканер (порт `b_rt.c`): base/JSON/CSS/CS/PS/PHP,
+- `src/core/lex/brd_lex.c` — B-сканер (порт `b_rt.c`): base/JSON/CSS/CS/PS/PHP,
   MD (заголовки/списки/цитаты/таблицы/ссылки/emphasis/inline code/фенсы),
   HTML/XML (теги/атрибуты/строки/комментарии/CDATA/entities), INI, BAT, CSV.
   State-байт, one-entry span cache, `ensure_states` с лимитом.
@@ -329,11 +329,11 @@ build\test_brd_lex.exe --filter=BrdLex.*
 ## 8. Файлы/SVN
 
 Новые (пользователь добавляет сам, SVN не трогаю):
-- `src/core/brd_lang.h`, `brd_lang.c`
-- `src/core/brd_lex.h`, `brd_lex.c`
-- `src/core/brd_lex_tables.h`
-- `src/core/brd_lex_tables_registry.c`
-- 13 × `src/core/brd_lex_tables_<lang>.c`
+- `src/core/lex/brd_lang.h`, `brd_lang.c`
+- `src/core/lex/brd_lex.h`, `brd_lex.c`
+- `src/core/lex/brd_lex_tables.h`
+- `src/core/lex/brd_lex_tables_registry.c`
+- 13 × `src/core/lex/types/brd_lex_tables_<lang>.c`
 - `tools/lexdefs.py`, `tools/gen_lex_tables.py`
 - `tests/test_brd_lex.c` (создан, 14 кейсов)
 

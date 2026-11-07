@@ -2,7 +2,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include "brd_doc.h"
-#include "brd_lang.h"
+#include "core/lex/brd_lang.h"
 
 /*
  * brd_bracket.h — matching bracket pair under a caret (T7).

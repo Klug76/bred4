@@ -7,7 +7,7 @@
 #include "brd_doc_internal.h"
 #include "brd_grid.h"
 #include "brd_cluster.h"
-#include "brd_lex.h"
+#include "core/lex/brd_lex.h"
 
 /* ── escape counter ────────────────────────────────────────────────── */
 

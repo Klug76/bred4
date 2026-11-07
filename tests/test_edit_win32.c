@@ -22,7 +22,7 @@
 #include "core/brd_grid.h"
 #include "core/brd_wrap.h"
 #include "core/brd_sesc.h"
-#include "core/brd_lex.h"
+#include "core/lex/brd_lex.h"
 #include "core/brd_bracket.h"
 #include "test_vmem.h"
 #include "test_assets.h"
