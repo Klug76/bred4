@@ -83,11 +83,9 @@ void mru_fill_menu(HMENU menu)
     for (size_t i = 0; i < g_mru.count; i++) {
         WCHAR path[MAX_PATH], brief[MAX_PATH], text[MAX_PATH + 16];
         if (!win_mru_path_to_wide(g_mru.items[i].path, path)) continue;
-        win_mru_brief_path(path, brief);
-        WCHAR label[2];
-        label[0] = i < 10 ? (WCHAR)(L'0' + i) : (WCHAR)(L'a' + (i - 10));
-        label[1] = 0;
-        int k = swprintf(text, MAX_PATH + 16, L"%ls  %ls", label, brief);
+        win_path_brief(path, MRU_MENU_PATH_CHARS, brief);
+        WCHAR label = win_mru_slot_label(g_mru_cmd_count);
+        int k = swprintf(text, MAX_PATH + 16, L"%lc  %ls", label, brief);
         if (k <= 0 || k >= MAX_PATH + 16) continue;
         UINT id = IDM_FILE_MRU_FIRST + (UINT)g_mru_cmd_count;
         AppendMenuW(menu, MF_STRING, id, text);

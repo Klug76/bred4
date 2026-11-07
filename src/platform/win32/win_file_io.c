@@ -312,6 +312,117 @@ bool win_path_lexical(const WCHAR *path, WCHAR out[MAX_PATH])
     return true;
 }
 
+static bool w_is_high_surrogate(WCHAR c)
+{
+    return c >= 0xD800 && c <= 0xDBFF;
+}
+
+static bool w_is_low_surrogate(WCHAR c)
+{
+    return c >= 0xDC00 && c <= 0xDFFF;
+}
+
+/* Root prefix: "X:\" or "\\server\share\". */
+static size_t path_root_len(const WCHAR *path)
+{
+    size_t n = wcslen(path);
+    if (n >= 3 && path[1] == L':' && path[2] == L'\\') return 3;
+    if (n >= 2 && path[0] == L'\\' && path[1] == L'\\') {
+        unsigned seps = 0;
+        for (size_t i = 2; i < n; i++) {
+            if (path[i] != L'\\') continue;
+            if (++seps == 2) return i + 1;
+        }
+    }
+    return 0;
+}
+
+void win_path_brief(const WCHAR *path, size_t max_chars, WCHAR out[MAX_PATH])
+{
+    out[0] = 0;
+    if (!path || !path[0] || max_chars == 0) return;
+
+    size_t n = wcslen(path);
+    if (max_chars >= MAX_PATH) max_chars = MAX_PATH - 1;
+    if (n <= max_chars) {
+        wcscpy(out, path);
+        return;
+    }
+    if (max_chars <= 3) {
+        wmemcpy(out, path + (n - max_chars), max_chars);
+        out[max_chars] = 0;
+        return;
+    }
+
+    size_t root = path_root_len(path);
+
+    const WCHAR *leaf = NULL;
+    for (size_t i = n; i > root; i--) {
+        if (path[i - 1] == L'\\') {
+            leaf = path + i;
+            break;
+        }
+    }
+    if (!leaf && root < n) leaf = path + root;
+    size_t leaf_len = leaf ? wcslen(leaf) : 0;
+
+    size_t avail = max_chars - 4;
+    size_t tail_start = leaf ? (size_t)(leaf - path) : n;
+    size_t tail_len = n - tail_start;
+
+    if (leaf_len > 0 && tail_len <= avail) {
+        /* The tail may grow up to 60% of the budget, never below the
+         * leaf; the rest goes to the head, which ends inside a dropped
+         * directory when the budget does not reach its start. */
+        size_t tail_target = avail * 3 / 5;
+        if (tail_target > tail_len) {
+            for (size_t i = tail_start; i > root; i--) {
+                if (path[i - 1] != L'\\') continue;
+                size_t start = i;
+                if (n - start > tail_target) break;
+                tail_start = start;
+                tail_len = n - start;
+            }
+        }
+        size_t head = avail - tail_len;
+        if (head > 0 && head < n && w_is_low_surrogate(path[head])
+            && w_is_high_surrogate(path[head - 1]))
+            head--;
+        wmemcpy(out, path, head);
+        out[head] = L'.';
+        out[head + 1] = L'.';
+        out[head + 2] = L'.';
+        out[head + 3] = L'\\';
+        wmemcpy(out + head + 4, path + tail_start, tail_len + 1);
+        return;
+    }
+
+    /* The leaf alone does not fit: keep the root and the end of the
+     * leaf, so the extension survives. */
+    if (root > 0 && root + 4 < max_chars && leaf && leaf_len > 0) {
+        size_t keep = max_chars - root - 4;
+        size_t cut = leaf_len - keep;
+        if (cut > 0 && cut < leaf_len && w_is_low_surrogate(leaf[cut])
+            && w_is_high_surrogate(leaf[cut - 1]))
+            cut++;
+        wmemcpy(out, path, root);
+        out[root] = L'.';
+        out[root + 1] = L'.';
+        out[root + 2] = L'.';
+        out[root + 3] = L'\\';
+        wmemcpy(out + root + 4, leaf + cut, leaf_len - cut + 1);
+        return;
+    }
+
+    size_t keep = max_chars - 3;
+    size_t cut = n - keep;
+    if (cut > 0 && cut < n && w_is_low_surrogate(path[cut])
+        && w_is_high_surrogate(path[cut - 1]))
+        cut++;
+    wmemcpy(out, L"...", 3);
+    wmemcpy(out + 3, path + cut, n - cut + 1);
+}
+
 bool win_path_canonical(const WCHAR *path, WCHAR out[MAX_PATH])
 {
     out[0] = 0;

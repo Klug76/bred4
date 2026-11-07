@@ -40,10 +40,9 @@ bool win_mru_capture_entry(BrdMru *m, const WCHAR *path, int encoding,
 
 bool win_mru_path_to_wide(const char *utf8, WCHAR out[MAX_PATH]);
 
-/* Menu label form: the root and the leaf are kept and the middle is
- * replaced with "...", so the result is at most WIN_MRU_BRIEF_CHARS. */
-#define WIN_MRU_BRIEF_CHARS 64
-void win_mru_brief_path(const WCHAR *path, WCHAR out[MAX_PATH]);
+/* Menu label for a visible slot: '1'..'9', then 'a'.. (BRD_MRU_CAP keeps
+ * the letters within 'a'..'g'). */
+WCHAR win_mru_slot_label(size_t slot);
 
 /* True for errors that mean the path is gone for good rather than
  * temporarily unavailable. */

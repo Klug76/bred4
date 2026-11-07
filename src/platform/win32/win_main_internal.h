@@ -35,12 +35,15 @@
 #define DOC_MARKER_CLASS L"Bred4DocPath"
 #define IDM_FILE_FIRST   200
 #define APP_VERSION      L"0.1"
+#define MRU_MENU_PATH_CHARS  65
+#define TITLE_PATH_CHARS     128
 
 typedef enum {
     IDM_FILE_NEW = IDM_FILE_FIRST,
     IDM_FILE_OPEN,
     IDM_FILE_SAVE,
     IDM_FILE_SAVE_AS,
+    IDM_FILE_COPY_PATH,
     IDM_FILE_EXIT,
     IDM_RELOAD_FIRST,           /* submenu: AUTO first, then the encodings */
     IDM_RELOAD_AUTO = IDM_RELOAD_FIRST,

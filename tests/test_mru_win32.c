@@ -426,36 +426,12 @@ UTEST_F(MruFixture, CaptureOnlyUpdatesExisting)
     brd_mru_free(&m);
 }
 
-UTEST(MruBrief, KeepsRootAndLeaf)
+UTEST(MruSlotLabel, OneBasedThenLetters)
 {
-    WCHAR out[MAX_PATH];
-
-    win_mru_brief_path(L"C:\\a\\b\\short.txt", out);
-    ASSERT_EQ(0, wcscmp(out, L"C:\\a\\b\\short.txt"));
-
-    WCHAR path[MAX_PATH] = L"C:\\";
-    for (int i = 0; i < 8; i++) wcscat(path, L"directory\\");
-    wcscat(path, L"file.txt");
-    win_mru_brief_path(path, out);
-    ASSERT_TRUE(wcslen(out) <= WIN_MRU_BRIEF_CHARS);
-    ASSERT_EQ(0, wcsncmp(out, L"C:\\...\\", 7));
-    ASSERT_TRUE(wcsstr(out, L"file.txt") != NULL);
-
-    WCHAR unc[MAX_PATH] = L"\\\\server\\share\\";
-    for (int i = 0; i < 8; i++) wcscat(unc, L"directory\\");
-    wcscat(unc, L"file.txt");
-    win_mru_brief_path(unc, out);
-    ASSERT_TRUE(wcslen(out) <= WIN_MRU_BRIEF_CHARS);
-    ASSERT_EQ(0, wcsncmp(out, L"\\\\server\\share\\...\\", 19));
-    ASSERT_TRUE(wcsstr(out, L"file.txt") != NULL);
-
-    WCHAR leaf[MAX_PATH] = L"C:\\";
-    for (int i = 0; i < 80; i++) wcscat(leaf, L"x");
-    wcscat(leaf, L".txt");
-    win_mru_brief_path(leaf, out);
-    ASSERT_TRUE(wcslen(out) <= WIN_MRU_BRIEF_CHARS);
-    ASSERT_EQ(0, wcsncmp(out, L"C:\\...\\", 7));
-    ASSERT_TRUE(wcsstr(out, L".txt") != NULL);
+    ASSERT_EQ(L'1', win_mru_slot_label(0));
+    ASSERT_EQ(L'9', win_mru_slot_label(8));
+    ASSERT_EQ(L'a', win_mru_slot_label(9));
+    ASSERT_EQ(L'g', win_mru_slot_label(15));
 }
 
 UTEST_STATE();

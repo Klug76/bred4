@@ -180,11 +180,28 @@ static void dir_name_only(const WCHAR *path, WCHAR out[MAX_PATH])
 static void update_title(void)
 {
     WCHAR buf[MAX_PATH + 64];
-    const WCHAR *name = g_session.meta.path[0] ? file_name_only(g_session.meta.path)
-                                       : L"NoName";
+    WCHAR path[MAX_PATH] = L"NoName";
+    if (g_session.meta.path[0]) {
+        WCHAR full[MAX_PATH];
+        const WCHAR *src = win_path_lexical(g_session.meta.path, full)
+                           && full[0] ? full : g_session.meta.path;
+        win_path_brief(src, TITLE_PATH_CHARS, path);
+    }
     swprintf(buf, MAX_PATH + 64, L"%ls%ls - Bred4.%ls",
-             win_session_dirty(&g_session) ? L"*" : L"", name, APP_VERSION);
+             win_session_dirty(&g_session) ? L"*" : L"", path, APP_VERSION);
     SetWindowTextW(g_main, buf);
+}
+
+static void copy_full_path(void)
+{
+    if (!g_session.meta.path[0]) return;
+    WCHAR full[MAX_PATH];
+    const WCHAR *path = win_path_lexical(g_session.meta.path, full)
+                        && full[0] ? full : g_session.meta.path;
+    if (win_edit_clipboard_set_text(g_main, path))
+        win_log(WIN_LOG_INFO, "clipboard: full path copied: %ls", path);
+    else
+        win_toast_show(L"Could not copy the path.");
 }
 
 /* Hidden child carrying the canonical document path: another instance
@@ -704,6 +721,9 @@ static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
             break;
         case IDM_FILE_SAVE_AS:
             save_as_flow();
+            break;
+        case IDM_FILE_COPY_PATH:
+            copy_full_path();
             break;
         case IDM_FILE_MRU_CLEAR:
             mru_ensure_loaded();

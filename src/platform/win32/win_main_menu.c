@@ -204,6 +204,8 @@ void build_menus(HINSTANCE inst)
     AppendMenuW(file, MF_STRING, IDM_FILE_SAVE_AS,
                 L"Save &As...\tCtrl+Shift+S");
     AppendMenuW(file, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(file, MF_STRING, IDM_FILE_COPY_PATH, L"Copy Full &Path");
+    AppendMenuW(file, MF_SEPARATOR, 0, NULL);
     AppendMenuW(file, MF_STRING, IDM_FILE_EXIT, L"E&xit");
     AppendMenuW(bar, MF_POPUP, (UINT_PTR)(HMENU)file, L"&File");
 
@@ -291,6 +293,8 @@ void file_menu_update_state(void)
     EnableMenuItem(g_file_menu, IDM_FILE_SAVE, MF_BYCOMMAND
                    | (win_session_dirty(&g_session) ? MF_ENABLED : MF_GRAYED));
     EnableMenuItem(g_file_menu, IDM_RELOAD_MENU, MF_BYCOMMAND
+                   | (g_session.meta.path[0] ? MF_ENABLED : MF_GRAYED));
+    EnableMenuItem(g_file_menu, IDM_FILE_COPY_PATH, MF_BYCOMMAND
                    | (g_session.meta.path[0] ? MF_ENABLED : MF_GRAYED));
 }
 

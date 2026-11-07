@@ -164,60 +164,9 @@ bool win_mru_path_to_wide(const char *utf8, WCHAR out[MAX_PATH])
                                out, MAX_PATH) > 0;
 }
 
-void win_mru_brief_path(const WCHAR *path, WCHAR out[MAX_PATH])
+WCHAR win_mru_slot_label(size_t slot)
 {
-    out[0] = 0;
-    if (!path || !path[0]) return;
-
-    size_t n = wcslen(path);
-    if (n <= WIN_MRU_BRIEF_CHARS) {
-        wcscpy(out, path);
-        return;
-    }
-
-    size_t root = 0;
-    if (n >= 3 && path[1] == L':' && path[2] == L'\\') {
-        root = 3;
-    } else if (n >= 2 && path[0] == L'\\' && path[1] == L'\\') {
-        unsigned seps = 0;
-        for (size_t i = 2; i < n; i++) {
-            if (path[i] != L'\\') continue;
-            if (++seps == 2) {
-                root = i + 1;
-                break;
-            }
-        }
-    }
-
-    const WCHAR *leaf = NULL;
-    for (size_t i = n; i > root; i--) {
-        if (path[i - 1] == L'\\') {
-            leaf = path + i;
-            break;
-        }
-    }
-    if (!leaf && root < n) leaf = path + root;
-
-    if (root > 0 && root + 4 < WIN_MRU_BRIEF_CHARS && leaf && leaf[0]) {
-        size_t leaf_len = wcslen(leaf);
-        size_t tail = WIN_MRU_BRIEF_CHARS - root - 4;
-        wmemcpy(out, path, root);
-        out[root]     = L'.';
-        out[root + 1] = L'.';
-        out[root + 2] = L'.';
-        out[root + 3] = L'\\';
-        if (leaf_len <= tail) {
-            wmemcpy(out + root + 4, leaf, leaf_len + 1);
-        } else {
-            wmemcpy(out + root + 4, leaf + leaf_len - tail, tail);
-            out[root + 4 + tail] = 0;
-        }
-        return;
-    }
-
-    size_t keep = WIN_MRU_BRIEF_CHARS - 3;
-    if (keep >= n) keep = n - 1;
-    swprintf(out, MAX_PATH, L"...%ls", path + (n - keep));
+    return slot < 9 ? (WCHAR)(L'1' + slot) : (WCHAR)(L'a' + (slot - 9));
 }
 
 static int32_t enc_normalize(int encoding)
