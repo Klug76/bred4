@@ -28,6 +28,7 @@ typedef struct {
     BrdEncoding    save_encoding;
     bool           save_bom;
     BrdEol         eol_policy;
+    char           lang[16];         /* per-file syntax or "" = auto */
     WinFileStat    disk;             /* base stat captured with the buffer */
     BrdViewPersist view;             /* caret, anchor and scroll */
     WINDOWPLACEMENT placement;

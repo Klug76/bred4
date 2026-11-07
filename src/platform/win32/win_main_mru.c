@@ -34,7 +34,8 @@ void mru_capture_view(void)
     if (!mru_capture_persist(&p)) return;
     mru_ensure_loaded();
     bool ok = win_mru_capture_entry(&g_mru, g_session.meta.path,
-                                    win_session_mru_encoding(&g_session), &p);
+                                    win_session_mru_encoding(&g_session),
+                                    g_session.meta.lang, &p);
     win_log(WIN_LOG_INFO,
             "mru: capture %ls enc %d source=%d src=%llu line=%llu eol=%d "
             "aff=%d caret=%d:%d ok=%d",
@@ -56,7 +57,7 @@ void mru_touch_current(void)
     bool has_view = mru_capture_persist(&p);
     bool ok = win_mru_touch(&g_mru, g_session.meta.path,
                             win_session_mru_encoding(&g_session),
-                            has_view ? &p : NULL);
+                            g_session.meta.lang, has_view ? &p : NULL);
     win_log(WIN_LOG_INFO,
             "mru: touch %ls enc %d view=%d source=%d src=%llu line=%llu "
             "eol=%d aff=%d caret=%d:%d ok=%d",
@@ -156,7 +157,8 @@ void mru_open_entry(size_t idx)
 
     bool from_recovery = false;
     DWORD err = 0;
-    if (!doc_open_with_recovery(path, open_enc, &from_recovery, &err)) {
+    if (!doc_open_with_recovery(path, open_enc, e.lang, &from_recovery,
+                                &err)) {
         if (win_mru_error_is_gone(err))
             win_mru_forget(&g_mru, want);
         free(want);

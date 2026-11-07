@@ -65,10 +65,30 @@ void win_pool_replace(FloPool *new_pool)
     if (old && old != new_pool) flo_pool_destroy(old);
 }
 
+/* Per-type/global settings apply only when the file has no manual choice;
+ * the install pass already attached the automatic language. */
+static void highlight_policy_apply(void)
+{
+    BrdDoc *doc = g_session.doc;
+    if (!doc || g_session.meta.lang[0]) return;
+
+    char utf8[MAX_PATH * 3] = "";
+    if (g_session.meta.path[0])
+        WideCharToMultiByte(CP_UTF8, 0, g_session.meta.path, -1, utf8,
+                            (int)sizeof(utf8), NULL, NULL);
+    int lang = 0;
+    int policy = win_prefs_highlight_for_path(win_prefs_get(), utf8, &lang);
+    if (policy == 1)
+        brd_lex_attach(doc, (BrdLang)lang);
+    else if (policy == 2)
+        brd_lex_attach(doc, BRD_LANG_NONE);
+}
+
 void panes_set_doc(BrdDoc *doc)
 {
     for (int i = 0; i < 2; i++)
         if (g_panes[i]) win_edit_set_doc(g_panes[i], doc);
+    highlight_policy_apply();
     win_ui_apply_all(&g_ui, g_panes, g_split_on);
 }
 
@@ -265,9 +285,16 @@ static HWND find_main_window_for_pid(DWORD pid)
     return NULL;
 }
 
-static bool doc_load_enc_err(const WCHAR *path, int enc, DWORD *out_err)
+static bool doc_load_enc_err(const WCHAR *path, int enc, const char *lang,
+                             DWORD *out_err)
 {
     if (out_err) *out_err = 0;
+
+    char lang_copy[16] = "";
+    if (lang) {
+        strncpy(lang_copy, lang, sizeof(lang_copy) - 1);
+        lang_copy[sizeof(lang_copy) - 1] = 0;
+    }
 
     LARGE_INTEGER t0, t1;
     QueryPerformanceCounter(&t0);
@@ -337,7 +364,8 @@ static bool doc_load_enc_err(const WCHAR *path, int enc, DWORD *out_err)
     recovery_forget();
     win_session_install_file(&g_session, file, doc, path, file->encoding,
                              file->bom_len != 0,
-                             enc_auto ? BRD_ENC_AUTO : enc, &load_stat);
+                             enc_auto ? BRD_ENC_AUTO : enc,
+                             lang_copy[0] ? lang_copy : NULL, &load_stat);
     win_pool_replace(load_pool);
     flo_squeeze(g_pool);   /* compact the adopted document's own pool */
     panes_set_doc(g_session.doc);
@@ -352,13 +380,18 @@ static bool doc_load_enc_err(const WCHAR *path, int enc, DWORD *out_err)
 
 bool doc_load_enc(const WCHAR *path, int enc)
 {
-    return doc_load_enc_err(path, enc, NULL);
+    return doc_load_enc_err(path, enc, NULL, NULL);
+}
+
+bool doc_load_enc_lang(const WCHAR *path, int enc, const char *lang)
+{
+    return doc_load_enc_err(path, enc, lang, NULL);
 }
 
 /* Open/DnD: a recovery for the chosen path wins over the disk copy when
  * its base stat still matches; a changed file asks first. Debug assets,
  * Reload As and mtime reloads never come here. */
-bool doc_open_with_recovery(const WCHAR *path, int enc,
+bool doc_open_with_recovery(const WCHAR *path, int enc, const char *lang,
                                    bool *out_from_recovery, DWORD *out_err)
 {
     if (out_from_recovery) *out_from_recovery = false;
@@ -366,12 +399,12 @@ bool doc_open_with_recovery(const WCHAR *path, int enc,
 
     WCHAR claim[MAX_PATH];
     if (!win_recovery_claim_next(path, claim))
-        return doc_load_enc_err(path, enc, out_err);
+        return doc_load_enc_err(path, enc, lang, out_err);
 
     RecoveryInfo info;
     if (!win_recovery_peek(claim, &info)) {
         recovery_quarantine_claim(claim, WIN_RECOVERY_LOAD_INVALID);
-        return doc_load_enc_err(path, enc, out_err);
+        return doc_load_enc_err(path, enc, lang, out_err);
     }
 
     WinFileStat cur = win_file_stat(path);
@@ -392,7 +425,7 @@ bool doc_open_with_recovery(const WCHAR *path, int enc,
             return false;
         }
         if (rc != DLG_BTN_RESTORE) {
-            if (doc_load_enc_err(path, enc, out_err)) {
+            if (doc_load_enc_err(path, enc, lang, out_err)) {
                 if (!win_recovery_delete(claim))
                     win_log(WIN_LOG_WARN,
                             "recovery: delete failed after disk open: %ls",
@@ -413,7 +446,7 @@ bool doc_open_with_recovery(const WCHAR *path, int enc,
         return true;
     }
     recovery_quarantine_claim(claim, status);
-    return doc_load_enc_err(path, enc, out_err);
+    return doc_load_enc_err(path, enc, lang, out_err);
 }
 
 /* ── main window ────────────────────────────────────────────────────── */
@@ -464,7 +497,7 @@ static void open_flow(void)
     if (!chosen)
         return;
     mru_capture_view();
-    if (doc_open_with_recovery(path, enc, NULL, NULL))
+    if (doc_open_with_recovery(path, enc, NULL, NULL, NULL))
         mru_touch_current();
 }
 
@@ -513,15 +546,13 @@ static void settings_flow(void)
     if (rc != IDOK) return;
 
     const WinSettings *old = win_prefs_get();
-    if (s.reload_on_activate == old->reload_on_activate
-        && s.show_line_numbers == old->show_line_numbers
-        && s.highlight_brackets == old->highlight_brackets
-        && s.split_permille == old->split_permille
-        && s.find_avoid_occlusion == old->find_avoid_occlusion)
-        return;
+    if (win_prefs_equal(&s, old)) return;
 
     bool nums_changed = s.show_line_numbers != old->show_line_numbers;
     bool brackets_changed = s.highlight_brackets != old->highlight_brackets;
+    bool hl_changed = s.syntax_highlight != old->syntax_highlight
+                   || s.type_count != old->type_count
+                   || memcmp(s.types, old->types, sizeof s.types) != 0;
     if (!win_prefs_set(&s))
         win_log(WIN_LOG_WARN, "settings: save failed");
     win_find_set_avoid_occlusion(s.find_avoid_occlusion);
@@ -530,6 +561,13 @@ static void settings_flow(void)
         g_ui.brackets = s.highlight_brackets;
         win_ui_apply_all(&g_ui, g_panes, g_split_on);
         if (nums_changed) view_menu_update_state();
+    }
+    if (hl_changed) {
+        win_session_refresh_language(&g_session);
+        highlight_policy_apply();
+        for (int i = 0; i < 2; i++)
+            if (g_panes[i])
+                InvalidateRect(g_panes[i], NULL, FALSE);
     }
 }
 
@@ -751,7 +789,7 @@ static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         if (DragQueryFileW((HDROP)wp, 0, path, MAX_PATH)
             && prompt_save_changes()) {
             mru_capture_view();
-            if (doc_open_with_recovery(path, BRD_ENC_AUTO, NULL, NULL))
+            if (doc_open_with_recovery(path, BRD_ENC_AUTO, NULL, NULL, NULL))
                 mru_touch_current();
         }
         DragFinish((HDROP)wp);

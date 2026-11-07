@@ -133,6 +133,7 @@ UTEST(Mru, SerializeParseRoundTrip)
     v.encoding = BRD_ENC_CP1251;
     v.view.h_scroll = -1;
     v.view.v_scroll = 7;
+    snprintf(v.lang, sizeof v.lang, "%s", "json");
     ASSERT_TRUE(brd_mru_touch(&m, odd, &v));
     ASSERT_TRUE(touch(&m, "C:\\plain.txt", 10));
 
@@ -140,7 +141,7 @@ UTEST(Mru, SerializeParseRoundTrip)
     char *text = brd_mru_serialize(&m, &len);
     ASSERT_TRUE(text != NULL);
     ASSERT_EQ(len, strlen(text));
-    ASSERT_STRNEQ("version=1\n[recent]\n", text, 19);
+    ASSERT_STRNEQ("version=2\n[recent]\n", text, 19);
     ASSERT_TRUE(strstr(text, "%25") != NULL);
 
     BrdMru back;
@@ -149,8 +150,10 @@ UTEST(Mru, SerializeParseRoundTrip)
     ASSERT_EQ(2u, back.count);
     ASSERT_STREQ("C:\\plain.txt", back.items[0].path);
     ASSERT_EQ(BRD_ENC_AUTO, back.items[0].encoding);
+    ASSERT_STREQ("", back.items[0].lang);
     ASSERT_STREQ(odd, back.items[1].path);
     ASSERT_EQ(BRD_ENC_CP1251, back.items[1].encoding);
+    ASSERT_STREQ("json", back.items[1].lang);
     ASSERT_EQ(0x123456789abcdefull, back.items[1].used_ft);
     ASSERT_EQ(3, back.items[1].view.caret_row);
     ASSERT_EQ(5, back.items[1].view.caret_col);
@@ -189,8 +192,8 @@ UTEST(Mru, ParseTolerance)
     ASSERT_FALSE(brd_mru_parse(&m, old_v4, sizeof old_v4 - 1));
     ASSERT_EQ(0u, m.count);
 
-    const char empty_v1[] = "version=1\n[recent]\n";
-    ASSERT_TRUE(brd_mru_parse(&m, empty_v1, sizeof empty_v1 - 1));
+    const char empty_v2[] = "version=2\n[recent]\n";
+    ASSERT_TRUE(brd_mru_parse(&m, empty_v2, sizeof empty_v2 - 1));
     ASSERT_EQ(0u, m.count);
 
     const char no_header[] = "[recent]\n";
@@ -198,16 +201,16 @@ UTEST(Mru, ParseTolerance)
 
     const char mixed[] =
         "; hand-edited\r\n"
-        "version=1\r\n"
+        "version=2\r\n"
         "[future]\r\n"
-        "0000000000000005\t1\t9\t1\t2\t-1\tffffffffffffffff\t0000000000000000\t0\t0\t4\t5\tC:\\skipped.txt\r\n"
+        "0000000000000005\t1\t9\t1\t2\t-1\tffffffffffffffff\t0000000000000000\t0\t0\t4\t5\t\tC:\\skipped.txt\r\n"
         "[recent]\r\n"
-        "000000000000000a\t-1\t9\t1\t2\t-1\tffffffffffffffff\t0000000000000000\t0\t0\t4\t5\tC:\\old.txt\r\n"
+        "000000000000000a\t-1\t9\t1\t2\t-1\tffffffffffffffff\t0000000000000000\t0\t0\t4\t5\tjson\tC:\\old.txt\r\n"
         "garbage line\r\n"
-        "0000000000000014\t1\t9\t1\tx\t-1\tffffffffffffffff\t0000000000000000\t0\t0\t4\t5\tC:\\bad.txt\r\n"
-        "000000000000001e\t3\t9\t1\t2\t-1\tffffffffffffffff\t0000000000000000\t0\t0\t4\t5\tC:\\new.txt\r\n"
-        "0000000000000028\t99\t9\t1\t2\t-1\tffffffffffffffff\t0000000000000000\t0\t0\t4\t5\tC:\\badenc.txt\r\n"
-        "0000000000000005\t-1\t9\t1\t2\t-1\tffffffffffffffff\t0000000000000000\t0\t0\t4\t5\tc:\\OLD.TXT\r\n";
+        "0000000000000014\t1\t9\t1\tx\t-1\tffffffffffffffff\t0000000000000000\t0\t0\t4\t5\t\tC:\\bad.txt\r\n"
+        "000000000000001e\t3\t9\t1\t2\t-1\tffffffffffffffff\t0000000000000000\t0\t0\t4\t5\tnone\tC:\\new.txt\r\n"
+        "0000000000000028\t99\t9\t1\t2\t-1\tffffffffffffffff\t0000000000000000\t0\t0\t4\t5\t\tC:\\badenc.txt\r\n"
+        "0000000000000005\t-1\t9\t1\t2\t-1\tffffffffffffffff\t0000000000000000\t0\t0\t4\t5\t\tc:\\OLD.TXT\r\n";
     ASSERT_TRUE(brd_mru_parse(&m, mixed, sizeof mixed - 1));
     ASSERT_EQ(3u, m.count);
     ASSERT_STREQ("C:\\badenc.txt", m.items[0].path);
@@ -315,12 +318,12 @@ UTEST(Mru, AllEncodingsRoundTrip)
     }
 }
 
-UTEST(Mru, Version2Rejected)
+UTEST(Mru, Version1Rejected)
 {
     BrdMru m;
     brd_mru_init(&m);
     static const char doc[] =
-        "version=2\n[recent]\n"
+        "version=1\n[recent]\n"
         "0000000000000001\t0\t0\t0\t0\t0\t-1\tC:\\a.txt\n";
     ASSERT_FALSE(brd_mru_parse(&m, doc, sizeof doc - 1));
     ASSERT_EQ(0u, m.count);

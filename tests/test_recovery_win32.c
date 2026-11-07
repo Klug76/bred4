@@ -176,6 +176,7 @@ static bool fill_info(RecoveryInfo *info, const WCHAR *path)
     info->save_encoding = BRD_ENC_UTF8;
     info->save_bom      = false;
     info->eol_policy    = BRD_EOL_CRLF;
+    snprintf(info->lang, sizeof(info->lang), "%s", "md");
     if (path) info->disk = win_file_stat(path);
     brd_view_persist_init(&info->view);
     info->view.flags = BRD_VIEW_HAS_CARET | BRD_VIEW_HAS_CELL
@@ -276,6 +277,7 @@ UTEST_F(RecFixture, WriteClaimPeekLoadUnclaim)
     ASSERT_EQ((int)BRD_ENC_UTF8, (int)peek.save_encoding);
     ASSERT_FALSE(peek.save_bom);
     ASSERT_EQ((int)BRD_EOL_CRLF, (int)peek.eol_policy);
+    ASSERT_STREQ("md", peek.lang);
     ASSERT_TRUE(peek.disk.exists);
     ASSERT_EQ(info.disk.size, peek.disk.size);
     ASSERT_EQ(info.view.caret_row, peek.view.caret_row);
@@ -309,6 +311,7 @@ UTEST_F(RecFixture, WriteClaimPeekLoadUnclaim)
     ASSERT_TRUE(doc_text_eq(loaded, "recovered\r\ntext"));
     ASSERT_EQ(2, loaded->line_count);
     ASSERT_EQ(0, wcscmp(loaded_info.path, info.path));
+    ASSERT_STREQ("md", loaded_info.lang);
     ASSERT_EQ(info.view.caret_col, loaded_info.view.caret_col);
     ASSERT_EQ(info.view.v_scroll, loaded_info.view.v_scroll);
 

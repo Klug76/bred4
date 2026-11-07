@@ -142,7 +142,9 @@ bool recovery_install(const WCHAR *claim, bool use_placement, WinRecoveryLoadSta
 void recovery_quarantine_claim(const WCHAR *claim, WinRecoveryLoadStatus status);
 void recovery_write_if_dirty(void);
 bool doc_load_enc(const WCHAR *path, int enc);
-bool doc_open_with_recovery(const WCHAR *path, int enc, bool *out_from_recovery, DWORD *out_err);
+bool doc_load_enc_lang(const WCHAR *path, int enc, const char *lang);
+bool doc_open_with_recovery(const WCHAR *path, int enc, const char *lang,
+                            bool *out_from_recovery, DWORD *out_err);
 bool prompt_save_changes(void);
 void app_close_request(void);
 void doc_new(void);

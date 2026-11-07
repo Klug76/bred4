@@ -32,11 +32,11 @@ bool win_mru_forget(BrdMru *m, const char *path);
 /* Add/refresh path. Network, removable and unknown media are refused,
  * and a stale entry for the same path is dropped and persisted. */
 bool win_mru_touch(BrdMru *m, const WCHAR *path, int encoding,
-                   const BrdViewPersist *view);
+                   const char *lang, const BrdViewPersist *view);
 
 /* Refresh an entry that is already present; never inserts. */
 bool win_mru_capture_entry(BrdMru *m, const WCHAR *path, int encoding,
-                           const BrdViewPersist *view);
+                           const char *lang, const BrdViewPersist *view);
 
 bool win_mru_path_to_wide(const char *utf8, WCHAR out[MAX_PATH]);
 
