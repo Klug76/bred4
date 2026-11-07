@@ -361,7 +361,7 @@ Current type (`.txt (default)` или ext файла) с выключенным 
 результат — `BrdView.brk_*`. Рендер — две заливки `BRD_FILL_BRACKET` (wrap-aware через
 `brd_wrap_row_of_cell`), кисть `COL_BRACKET`, ниже селекции. Настройка
 `highlight_brackets` (default on) в `[settings]` + чекбокс Application.
-T7.1 (учёт строк/комментариев по lex-спанам) — после M7.6.
+T7.1 и пары из `language-configuration` — A7.5 (сделано 2026-11-07).
 
 **Приёмка:** пара подсвечивается мгновенно; лимит не фризит мега-строку; wrap/split;
 toggle; core/win32-тесты (`test_brd_bracket`, `render.bracket_fills`,

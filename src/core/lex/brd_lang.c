@@ -110,3 +110,27 @@ const char *brd_lang_display_name(BrdLang lang)
             return brd_lang_entries[i].display;
     return "Plain Text";
 }
+
+const BrdLangBracketPair *brd_lang_brackets(BrdLang lang, int *count)
+{
+    if (count) *count = 0;
+    for (size_t i = 0; i < brd_lang_entry_count; i++) {
+        const BrdLangEntry *e = &brd_lang_entries[i];
+        if (e->lang != (uint8_t)lang) continue;
+        if (count) *count = e->bracket_count;
+        return e->brackets;
+    }
+    return NULL;
+}
+
+const BrdLangAutoPair *brd_lang_auto_pairs(BrdLang lang, int *count)
+{
+    if (count) *count = 0;
+    for (size_t i = 0; i < brd_lang_entry_count; i++) {
+        const BrdLangEntry *e = &brd_lang_entries[i];
+        if (e->lang != (uint8_t)lang) continue;
+        if (count) *count = e->auto_pair_count;
+        return e->auto_pairs;
+    }
+    return NULL;
+}

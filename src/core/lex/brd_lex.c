@@ -1652,14 +1652,9 @@ static bool a_line_spans(BrdDoc *doc, int row, uint32_t len,
     return true;
 }
 
-int brd_lex_line(BrdDoc *doc, int row, uint32_t start, uint32_t end,
-                 const BrdLexSpan **out, BrdLexTier *tier)
+static int line_spans_b(BrdDoc *doc, int row, uint32_t start, uint32_t end,
+                        const BrdLexSpan **out, BrdLexTier *tier)
 {
-    if (out) *out = NULL;
-    if (tier) *tier = BRD_LEX_TIER_NONE;
-    if (!doc || !doc->lex || !doc->lex->table) return 0;
-    if (row < 0 || row >= doc->line_count) return 0;
-
     BrdLex *l = doc->lex;
     uint32_t len = brd_doc_line_len(doc, row);
     if (start > len) start = len;
@@ -1667,8 +1662,6 @@ int brd_lex_line(BrdDoc *doc, int row, uint32_t start, uint32_t end,
     if (start > end) start = end;
 
     int whole = start == 0 && end == len;
-    if (whole && a_line_spans(doc, row, len, out, tier))
-        return (int)doc->lex->span_count;
     if (whole && !ensure_states(doc, row)) return 0;
 
     if (l->cache_version == doc->content_version
@@ -1717,4 +1710,69 @@ int brd_lex_line(BrdDoc *doc, int row, uint32_t start, uint32_t end,
     if (out) *out = l->spans;
     if (tier) *tier = BRD_LEX_TIER_B;
     return (int)e.count;
+}
+
+int brd_lex_line(BrdDoc *doc, int row, uint32_t start, uint32_t end,
+                 const BrdLexSpan **out, BrdLexTier *tier)
+{
+    if (out) *out = NULL;
+    if (tier) *tier = BRD_LEX_TIER_NONE;
+    if (!doc || !doc->lex || !doc->lex->table) return 0;
+    if (row < 0 || row >= doc->line_count) return 0;
+
+    uint32_t len = brd_doc_line_len(doc, row);
+    if (start > len) start = len;
+    if (end > len) end = len;
+    if (start > end) start = end;
+
+    int whole = start == 0 && end == len;
+    if (whole && a_line_spans(doc, row, len, out, tier))
+        return (int)doc->lex->span_count;
+    return line_spans_b(doc, row, start, end, out, tier);
+}
+
+static bool span_kind_in(const BrdLexSpan *spans, int count, uint32_t col,
+                         uint8_t *kind)
+{
+    for (int i = 0; i < count; i++) {
+        if (col >= spans[i].start && col < spans[i].end) {
+            if (kind) *kind = spans[i].kind;
+            return true;
+        }
+    }
+    if (kind) *kind = BRD_LEX_K_PLAIN;
+    return true;
+}
+
+bool brd_lex_span_kind_at(BrdDoc *doc, int row, uint32_t col, uint8_t *kind)
+{
+    if (kind) *kind = BRD_LEX_K_PLAIN;
+    if (!doc || !doc->lex || !doc->lex->table) return false;
+    if (row < 0 || row >= doc->line_count) return false;
+    if ((uint32_t)row >= doc->lex_valid_to) return false;
+    uint32_t len = brd_doc_line_len(doc, row);
+    if (col > len) return false;
+
+    const BrdLexSpan *spans = NULL;
+    BrdLexTier tier = BRD_LEX_TIER_NONE;
+    if (!a_line_spans(doc, row, len, &spans, &tier)
+        || tier != BRD_LEX_TIER_A)
+        return false;
+    return span_kind_in(spans, (int)doc->lex->span_count, col, kind);
+}
+
+bool brd_lex_span_kind_best(BrdDoc *doc, int row, uint32_t col, uint8_t *kind)
+{
+    if (brd_lex_span_kind_at(doc, row, col, kind)) return true;
+    if (kind) *kind = BRD_LEX_K_PLAIN;
+    if (!doc || !doc->lex || !doc->lex->table) return false;
+    if (row < 0 || row >= doc->line_count) return false;
+    uint32_t len = brd_doc_line_len(doc, row);
+    if (col > len) return false;
+
+    const BrdLexSpan *spans = NULL;
+    BrdLexTier tier = BRD_LEX_TIER_NONE;
+    if (line_spans_b(doc, row, 0, len, &spans, &tier) == 0 && !spans)
+        return false;
+    return span_kind_in(spans, (int)doc->lex->span_count, col, kind);
 }

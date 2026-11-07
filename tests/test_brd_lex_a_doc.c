@@ -662,4 +662,44 @@ UTEST_F(DocFixture, approx_b_keeps_pad_and_geometry)
     ASSERT_EQ(cells_before, brd_grid_line_cells(doc, ROW));
 }
 
+UTEST_F(DocFixture, span_kind_at_authoritative)
+{
+    ASSERT_TRUE(open_text(utest_fixture, "{\"a\": \"b\"}\n", BRD_LANG_JSON));
+    BrdDoc *doc = utest_fixture->doc;
+    uint8_t kind = 0xFF;
+
+    ASSERT_TRUE(brd_lex_span_kind_at(doc, 0, 7, &kind));
+    EXPECT_EQ(BRD_LEX_K_STRING, kind);
+    ASSERT_TRUE(brd_lex_span_kind_at(doc, 0, 2, &kind));
+    EXPECT_NE(BRD_LEX_K_COMMENT, kind);
+    ASSERT_TRUE(brd_lex_span_kind_at(doc, 0, 0, &kind));
+    EXPECT_NE(BRD_LEX_K_STRING, kind);
+    EXPECT_NE(BRD_LEX_K_COMMENT, kind);
+}
+
+UTEST_F(DocFixture, span_kind_a_then_b_fallback)
+{
+    ASSERT_TRUE(open_text(utest_fixture, "// (x)\n(a)\n(b)\n", BRD_LANG_JS));
+    BrdDoc *doc = utest_fixture->doc;
+    uint8_t kind = 0xFF;
+
+    ASSERT_TRUE(brd_lex_span_kind_at(doc, 0, 3, &kind));
+    EXPECT_EQ(BRD_LEX_K_COMMENT, kind);
+
+    EXPECT_FALSE(brd_lex_span_kind_at(doc, 2, 0, &kind));
+    ASSERT_TRUE(brd_lex_span_kind_best(doc, 2, 0, &kind));
+    EXPECT_NE(BRD_LEX_K_COMMENT, kind);
+}
+
+UTEST_F(DocFixture, span_kind_best_uses_b_for_ts)
+{
+    ASSERT_TRUE(open_text(utest_fixture, "// (x)\n", BRD_LANG_TS));
+    BrdDoc *doc = utest_fixture->doc;
+    uint8_t kind = 0xFF;
+
+    EXPECT_FALSE(brd_lex_span_kind_at(doc, 0, 3, &kind));
+    ASSERT_TRUE(brd_lex_span_kind_best(doc, 0, 3, &kind));
+    EXPECT_EQ(BRD_LEX_K_COMMENT, kind);
+}
+
 UTEST_MAIN();

@@ -2,6 +2,7 @@
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
+#include "brd_lang.h"
 
 typedef struct {
     uint8_t     lang;     /* BrdLang */
@@ -10,6 +11,10 @@ typedef struct {
     const char *const *exts;     /* lowercase, NULL-terminated */
     const char *const *files;    /* exact basenames, case-insensitive */
     const char *const *first;    /* first-line prefixes, case-insensitive */
+    const BrdLangBracketPair *brackets;
+    uint8_t     bracket_count;
+    const BrdLangAutoPair *auto_pairs;
+    uint8_t     auto_pair_count;
 } BrdLangEntry;
 
 extern const BrdLangEntry brd_lang_entries[];

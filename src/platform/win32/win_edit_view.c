@@ -2,7 +2,20 @@
 #include "core/brd_bracket.h"
 #include "core/lex/brd_lex.h"
 
-/* ── bracket pairs (T7) ────────────────────────────────────────────── */
+/* ── bracket pairs (T7/T7.1) ───────────────────────────────────────── */
+
+static bool bracket_lex_kind(void *ctx, int32_t row, uint32_t col,
+                             BrdBracketLexKind *kind)
+{
+    uint8_t k = BRD_LEX_K_PLAIN;
+    if (!brd_lex_span_kind_best((BrdDoc *)ctx, row, col, &k)) return false;
+    switch (k) {
+    case BRD_LEX_K_STRING:  *kind = BRD_BRACKET_LEX_STRING; break;
+    case BRD_LEX_K_COMMENT: *kind = BRD_BRACKET_LEX_COMMENT; break;
+    default:                *kind = BRD_BRACKET_LEX_PLAIN; break;
+    }
+    return true;
+}
 
 void bracket_refresh(EditState *st)
 {
@@ -11,8 +24,10 @@ void bracket_refresh(EditState *st)
         v->brk_kind = 0;
         return;
     }
+    uint32_t lex_gen = brd_lex_gen(v->doc);
     if (st->brk_doc_id == v->doc->doc_id
         && st->brk_version == v->doc->content_version
+        && st->brk_lex_gen == lex_gen
         && st->brk_row == v->caret_row
         && st->brk_col == v->caret_col)
         return;
@@ -22,16 +37,20 @@ void bracket_refresh(EditState *st)
     st->brk_row     = v->caret_row;
     st->brk_col     = v->caret_col;
 
-    BrdBracketOpts opts = { .lang = brd_lex_lang(v->doc) };
+    BrdBracketLex lex = { bracket_lex_kind, v->doc };
+    BrdBracketOpts opts = { .lang = brd_lex_lang(v->doc), .lex = &lex };
     BrdBracketMatch m;
-    if (!brd_bracket_match(v->doc, v->caret_row, (uint32_t)v->caret_col,
-                           &opts, &m))
-        return;
-    v->brk_kind = m.kind;
-    v->brk_row0 = m.row0;
-    v->brk_col0 = (int32_t)m.col0;
-    v->brk_row1 = m.row1;
-    v->brk_col1 = (int32_t)m.col1;
+    if (brd_bracket_match(v->doc, v->caret_row, (uint32_t)v->caret_col,
+                          &opts, &m)) {
+        v->brk_kind = m.kind;
+        v->brk_row0 = m.row0;
+        v->brk_col0 = (int32_t)m.col0;
+        v->brk_len0 = m.len0;
+        v->brk_row1 = m.row1;
+        v->brk_col1 = (int32_t)m.col1;
+        v->brk_len1 = m.len1;
+    }
+    st->brk_lex_gen = brd_lex_gen(v->doc);
 }
 
 /* ── profiling probes (BRED4_PROFILE) ──────────────────────────────── */

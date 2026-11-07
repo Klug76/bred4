@@ -27,6 +27,16 @@ MIT (`LICENSE.vscode.txt` скопирован в `tools/grammars/`). Отдел
 | PHP | `php/php.tmLanguage.json` (+ `html.tmLanguage.json`) | VS Code MIT (textmate/php.tmbundle) | vendored 07.11 |
 | CSV | `csv/csv.tmLanguage.json` | MIT (mechatroner/vscode_rainbow_csv) | vendored 07.11 |
 
+## Конфигурации языка (`tools/langdefs.py`)
+
+Пары скобок и autoClosingPairs перенесены из встроенных
+`extensions/*/language-configuration.json` VS Code, commit `90ca413d`
+(`json`, `javascript`, `typescript-basics`, `css`, `html`, `xml`,
+`markdown-basics`, `php`, `csharp`, `powershell`). Лицензия — VS Code MIT
+(`tools/grammars/LICENSE.vscode.txt`). Данные входят в генерируемую таблицу
+`src/core/lex/brd_lang_table.c`. Для INI и Batch встроенного конфига в VS Code
+нет — сохранён прежний набор `()[]{}`; у CSV пар нет.
+
 ## Тестовые ассеты подсветки (`tests/assets/lex_a/`)
 
 - `src/highlighting-tests/` — корпус VS Code `highlighting-tests` (MIT,

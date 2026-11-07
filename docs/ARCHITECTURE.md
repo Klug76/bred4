@@ -493,10 +493,11 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
 ### 12.5 Язык, типы, настройки
 
 - Реестр: `tools/langdefs.py` (расширения, точные имена, литеральные first-line
-  префиксы) → `src/core/lex/brd_lang_table.{h,c}` генератором
-  `tools/gen_lang_table.py`; `brd_lang_sniff`/`brd_lang_detect` — только когда путь
-  не дал язык. Полные глобы/`firstLineMatch`-регексы и
-  `language-configuration.json` (brackets/autoClosingPairs) — A7.5.
+  префиксы, пары скобок и autoClosingPairs) → `src/core/lex/brd_lang_table.{h,c}`
+  генератором `tools/gen_lang_table.py`; `brd_lang_sniff`/`brd_lang_detect` — только
+  когда путь не дал язык. Пары скобок и autoClosingPairs перенесены из VS Code
+  `language-configuration.json` (A7.5); полные глобы/`firstLineMatch`-регексы не
+  используются.
 - Приоритет: per-file (recovery/MRU `lang=`) > per-type (`[highlight]`) > авто
   (путь, затем sniff) > мастер `syntax_highlight`. Смена языка при Save As/Reload As
   пересчитывается; `lang` переживает перезапуск (MRU v2, recovery v4; старые
@@ -512,16 +513,20 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
 
 - `brd_bracket_match`: скобка под кареткой (байт в `col`, затем `col-1`), вложенность
   по однотипным скобкам, лимит 256 КБ / 4096 строк; превышение = «пары нет»
-  (unmatched-пометка не ставится — неотличимо). Наборы пар сейчас зашиты в
-  `brd_bracket.c`: JSON — `{}[]`, CSV/Plain — нет, остальные — `()[]{}`;
-  вендоринг `language-configuration` (H4) заменит таблицу.
-- Кэш в `EditState` по `(doc_id,content_version,row,col)`; результат — поля
-  `BrdView.brk_*`; расчёт в `set_caret`/`set_doc`/`DOC_APPLY`, не в кадре.
-- Рендер: два `BRD_FILL_BRACKET` (wrap-aware: байт → `brd_wrap_row_of_cell`),
-  кисть `COL_BRACKET`, заливка ниже селекции; при активной селекции подсветка
-  сохраняется. Настройка `highlight_brackets` (default on) в `[settings]`,
-  чекбокс на странице Application. T7.1 (учёт строк/комментариев по lex-спанам) —
-  после M7.6.
+  (unmatched-пометка не ставится — неотличимо). Пары берутся из реестра языка
+  (`brd_lang_brackets`, VS Code `language-configuration`), многосимвольные
+  литералы (`<!--`/`-->`, `${`/`}`, `<`/`>`) поддерживаются; при пересечении
+  побеждает длинный. Учёт строк/комментариев (T7.1): опциональный провайдер
+  `BrdBracketLex`; авторитетная строка — A-спаны, иначе B-спаны (тот же лекс, что
+  красит экран), без лекса — побайтовый поиск. Скобка под кареткой внутри
+  строки/комментария пары не даёт; литералы внутри них не меняют глубину.
+- Кэш в `EditState` по `(doc_id,content_version,lex_gen,row,col)`; результат — поля
+  `BrdView.brk_*` (+ длины литералов); расчёт в `set_caret`/`set_doc`/`DOC_APPLY`,
+  не в кадре.
+- Рендер: заливки `BRD_FILL_BRACKET` на все байты литералов (wrap-aware: байт →
+  `brd_wrap_row_of_cell`), кисть `COL_BRACKET`, заливка ниже селекции; при активной
+  селекции подсветка сохраняется. Настройка `highlight_brackets` (default on) в
+  `[settings]`, чекбокс на странице Application.
 
 ### 12.7 Тесты и эталон
 
