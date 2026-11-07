@@ -18,7 +18,7 @@
  *
  *   u32 magic; u16 version; u16 reserved; u32 header_size;
  *   u32 snapshot_len; u64 time; u32 path_chars; WCHAR path[path_chars];
- *   u32 save_encoding; u32 save_bom; u32 eol_policy;
+ *   u32 save_encoding; u32 save_bom; u32 eol_policy; char lang[16];
  *   u32 disk_exists; u64 disk_size; u64 disk_mtime;
  *   u32 view_flags; i32 caret_row, caret_col, caret_cell;
  *   u64 src_off, src_line_off; u32 src_at_eol, caret_affinity;
@@ -32,9 +32,9 @@
  */
 
 #define REC_MAGIC    0x34524452u
-#define REC_VERSION  3u
+#define REC_VERSION  4u
 #define REC_PRE      28u    /* through path_chars */
-#define REC_POST     124u   /* after the variable path */
+#define REC_POST     140u   /* after the variable path */
 #define REC_FIXED   (REC_PRE + REC_POST)
 
 #define REC_STALE_SECS  86400ull
@@ -260,6 +260,9 @@ static bool read_header_handle(HANDLE h, RecoveryInfo *info,
     uint32_t enc        = rd_u32(&p);
     uint32_t bom        = rd_u32(&p);
     uint32_t eol        = rd_u32(&p);
+    char lang[16];
+    for (int i = 0; i < 16; i++) lang[i] = (char)rd_u8(&p);
+    lang[15] = 0;
     uint32_t exists     = rd_u32(&p);
     uint64_t disk_size  = rd_u64(&p);
     uint64_t disk_mtime = rd_u64(&p);
@@ -323,6 +326,8 @@ static bool read_header_handle(HANDLE h, RecoveryInfo *info,
     info->save_encoding    = (BrdEncoding)enc;
     info->save_bom         = bom != 0;
     info->eol_policy       = (BrdEol)eol;
+    memcpy(info->lang, lang, sizeof(info->lang));
+    info->lang[sizeof(info->lang) - 1] = 0;
     info->disk.exists      = exists != 0;
     info->disk.size        = (size_t)disk_size;
     u64_to_ft(disk_mtime, &info->disk.mtime);
@@ -482,6 +487,8 @@ bool win_recovery_write(BrdDoc *doc, const RecoveryInfo *info,
     wr_u32(&w, (uint32_t)info->save_encoding);
     wr_u32(&w, info->save_bom ? 1u : 0u);
     wr_u32(&w, (uint32_t)info->eol_policy);
+    for (size_t i = 0; i < 16; i++)
+        wr_u8(&w, i < sizeof(info->lang) ? (uint8_t)info->lang[i] : 0);
     wr_u32(&w, info->disk.exists ? 1u : 0u);
     wr_u64(&w, (uint64_t)info->disk.size);
     wr_u64(&w, ft_to_u64(&info->disk.mtime));

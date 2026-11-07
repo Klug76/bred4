@@ -228,7 +228,7 @@ static int32_t enc_normalize(int encoding)
 }
 
 bool win_mru_touch(BrdMru *m, const WCHAR *path, int encoding,
-                   const BrdViewPersist *view)
+                   const char *lang, const BrdViewPersist *view)
 {
     if (!m || !path || !path[0]) return false;
 
@@ -251,12 +251,13 @@ bool win_mru_touch(BrdMru *m, const WCHAR *path, int encoding,
     e.path     = utf8;
     e.encoding = enc_normalize(encoding);
     e.used_ft  = now_ft();
+    if (lang) snprintf(e.lang, sizeof e.lang, "%s", lang);
     if (view) e.view = *view;
     return brd_mru_touch(m, utf8, &e);
 }
 
 bool win_mru_capture_entry(BrdMru *m, const WCHAR *path, int encoding,
-                           const BrdViewPersist *view)
+                           const char *lang, const BrdViewPersist *view)
 {
     if (!m || !path || !path[0]) return false;
 
@@ -273,6 +274,7 @@ bool win_mru_capture_entry(BrdMru *m, const WCHAR *path, int encoding,
     e.path     = utf8;
     e.encoding = enc_normalize(encoding);
     e.used_ft  = now_ft();
+    if (lang) snprintf(e.lang, sizeof e.lang, "%s", lang);
     if (view) e.view = *view;
     return brd_mru_update_view(m, utf8, &e);
 }

@@ -9,20 +9,23 @@
  *
  * Paths are opaque UTF-8 strings supplied by the platform; this module
  * performs no filesystem access. Entries are ordered most recent first.
- * The format is line-oriented: "version=1", then a [recent] section whose
+ * The format is line-oriented: "version=2", then a [recent] section whose
  * lines are tab-separated records: used_ft, encoding, view flags, caret
- * row/col/cell, raw-file anchor offsets, at-eol/affinity, h/v scroll and
- * the percent-escaped path. Malformed records are dropped individually; a
- * bad header rejects the whole file. Numeric BrdEncoding values are part
- * of the format: append new encodings, never reorder the existing ones.
+ * row/col/cell, raw-file anchor offsets, at-eol/affinity, h/v scroll,
+ * language id ("none"/"" accepted) and the percent-escaped path. Malformed
+ * records are dropped individually; a bad header rejects the whole file.
+ * Numeric BrdEncoding values are part of the format: append new encodings,
+ * never reorder the existing ones.
  */
 
 #define BRD_MRU_CAP 16
+#define BRD_MRU_LANG_MAX 16
 
 typedef struct {
     char           *path;      /* UTF-8, owned */
     uint64_t        used_ft;   /* FILETIME; orders entries across processes */
     int32_t         encoding;  /* BRD_ENC_AUTO or a BrdEncoding value */
+    char            lang[BRD_MRU_LANG_MAX]; /* per-file language or "" = auto */
     BrdViewPersist  view;
 } BrdMruEntry;
 

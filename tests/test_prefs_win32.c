@@ -113,6 +113,7 @@ UTEST_F(PrefsFixture, RoundTrip)
     ASSERT_FALSE(win_prefs_load());
     WinSettings v = {
         .reload_on_activate = WIN_RELOAD_TOAST,
+        .syntax_highlight = true,
         .show_line_numbers = false,
         .split_permille = 375,
         .find_avoid_occlusion = true,
@@ -153,6 +154,7 @@ UTEST_F(PrefsFixture, V5FileIsRejected)
 
     WinSettings v = {
         .reload_on_activate = WIN_RELOAD_ASK,
+        .syntax_highlight = true,
         .show_line_numbers = false,
         .split_permille = 375,
     };
@@ -168,6 +170,7 @@ UTEST_F(PrefsFixture, StaleMemoryPreservesAnotherInstanceField)
     ASSERT_FALSE(win_prefs_load());
     WinSettings a = {
         .reload_on_activate = WIN_RELOAD_TOAST,
+        .syntax_highlight = true,
         .show_line_numbers = false,
         .split_permille = WIN_SPLIT_PERMILLE_DEFAULT,
     };
@@ -182,6 +185,7 @@ UTEST_F(PrefsFixture, StaleMemoryPreservesAnotherInstanceField)
 
     WinSettings b = {
         .reload_on_activate = WIN_RELOAD_TOAST,
+        .syntax_highlight = true,
         .show_line_numbers = true,
         .split_permille = WIN_SPLIT_PERMILLE_DEFAULT,
     };
@@ -198,6 +202,71 @@ UTEST_F(PrefsFixture, StaleMemoryPreservesAnotherInstanceField)
     ASSERT_TRUE(win_prefs_get()->find_avoid_occlusion);
 }
 
+UTEST_F(PrefsFixture, HighlightPolicy)
+{
+    (void)utest_fixture;
+    ASSERT_FALSE(win_prefs_load());
+    WinSettings s = *win_prefs_get();
+    ASSERT_TRUE(s.syntax_highlight);
+    ASSERT_EQ(0, win_prefs_highlight_for_path(&s, "a.ini", NULL));
+    ASSERT_EQ(0, win_prefs_highlight_for_path(&s, "noext", NULL));
+
+    ASSERT_TRUE(win_prefs_set_type(&s, "INI", WIN_HL_ON, BRD_LANG_JSON));
+    int lang = 0;
+    ASSERT_EQ(1, win_prefs_highlight_for_path(&s, "a.ini", &lang));
+    ASSERT_EQ(BRD_LANG_JSON, lang);
+
+    ASSERT_TRUE(win_prefs_set_type(&s, "txt", WIN_HL_OFF, -1));
+    ASSERT_EQ(2, win_prefs_highlight_for_path(&s, "a.txt", NULL));
+
+    ASSERT_TRUE(win_prefs_set_type(&s, "md", WIN_HL_AUTO, -1));
+    ASSERT_EQ(0, win_prefs_highlight_for_path(&s, "a.md", NULL));
+
+    s.syntax_highlight = false;
+    ASSERT_EQ(2, win_prefs_highlight_for_path(&s, "a.ini", NULL));
+}
+
+UTEST_F(PrefsFixture, HighlightRoundTrip)
+{
+    ASSERT_FALSE(win_prefs_load());
+    WinSettings v = {
+        .reload_on_activate = WIN_RELOAD_AUTO,
+        .show_line_numbers = true,
+        .highlight_brackets = true,
+        .syntax_highlight = false,
+        .split_permille = WIN_SPLIT_PERMILLE_DEFAULT,
+    };
+    ASSERT_TRUE(win_prefs_set_type(&v, "json", WIN_HL_ON, BRD_LANG_JSON));
+    ASSERT_TRUE(win_prefs_set_type(&v, "txt", WIN_HL_OFF, -1));
+    ASSERT_TRUE(win_prefs_set(&v));
+
+    ASSERT_TRUE(win_prefs_load());
+    const WinSettings *r = win_prefs_get();
+    ASSERT_FALSE(r->syntax_highlight);
+    ASSERT_EQ(2, (int)r->type_count);
+    const WinTypeSyntax *t = win_prefs_type(r, "JSON");
+    ASSERT_TRUE(t != NULL);
+    ASSERT_EQ(WIN_HL_ON, (int)t->mode);
+    ASSERT_EQ(BRD_LANG_JSON, (int)t->lang);
+    t = win_prefs_type(r, "txt");
+    ASSERT_TRUE(t != NULL);
+    ASSERT_EQ(WIN_HL_OFF, (int)t->mode);
+
+    WCHAR file[MAX_PATH];
+    prefs_file(utest_fixture->dir, file);
+    HANDLE h = CreateFileW(file, GENERIC_READ, FILE_SHARE_READ, NULL,
+                           OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    ASSERT_TRUE(h != INVALID_HANDLE_VALUE);
+    char buf[4096];
+    DWORD got = 0;
+    ASSERT_TRUE(ReadFile(h, buf, (DWORD)sizeof buf - 1, &got, NULL) != FALSE);
+    buf[got] = 0;
+    CloseHandle(h);
+    ASSERT_TRUE(strstr(buf, "[highlight]\n") != NULL);
+    ASSERT_TRUE(strstr(buf, "type.json=on:json") != NULL);
+    ASSERT_TRUE(strstr(buf, "type.txt=off") != NULL);
+}
+
 UTEST_F(PrefsFixture, CorruptFileSelfHeals)
 {
     WCHAR file[MAX_PATH];
@@ -211,6 +280,7 @@ UTEST_F(PrefsFixture, CorruptFileSelfHeals)
 
     WinSettings v = {
         .reload_on_activate = WIN_RELOAD_ASK,
+        .syntax_highlight = true,
         .show_line_numbers = false,
         .split_permille = 375,
     };

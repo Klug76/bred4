@@ -493,11 +493,14 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
   `tools/gen_lang_table.py`; `brd_lang_sniff`/`brd_lang_detect` — только когда путь
   не дал язык. Полные глобы/`firstLineMatch`-регексы и
   `language-configuration.json` (brackets/autoClosingPairs) — A7.5.
-- Приоритет: per-file (recovery/MRU `lang=`) > per-type (`[highlight] mode/syntax`) >
-  авто (путь, затем sniff). Смена языка при Save As/Reload As пересчитывается.
+- Приоритет: per-file (recovery/MRU `lang=`) > per-type (`[highlight]`) > авто
+  (путь, затем sniff) > мастер `syntax_highlight`. Смена языка при Save As/Reload As
+  пересчитывается; `lang` переживает перезапуск (MRU v2, recovery v4; старые
+  версии отвергаются).
 - UI: per-type 3-state + синтаксис (страницы Defaults/Current type), кнопка-иконка
   Syntax ▼ (`TBSTYLE_DROPDOWN`) + View → Syntax; MRU/recovery поле `lang`.
-- Настройки: `syntax_highlight`, `highlight_brackets`; секция `[highlight]` в settings.ini.
+- Настройки: `syntax_highlight`, `highlight_brackets`; per-type карта в
+  `[highlight]`: `type.<ext>=auto|off|on:<lang>` (до 16 типов).
 
 ### 12.6 T7 — парные скобки
 

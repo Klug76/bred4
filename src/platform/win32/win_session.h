@@ -7,6 +7,7 @@
 #include "win_prefs.h"
 #include "core/brd_file.h"
 #include "core/brd_doc.h"
+#include "core/lex/brd_lang.h"
 
 /*
  * win_session.h — the single owner of the current document and its
@@ -36,6 +37,7 @@ typedef struct {
     BrdEncoding  encoding;
     bool         bom;
     BrdEol       eol_policy;            /* BRD_EOL_NONE = as-is */
+    char         lang[16];              /* per-file syntax or "" = auto */
     bool         dirty;
     bool         saved_once;            /* dirty becomes sticky after it */
     bool         notified_changed;      /* activation prompt/toast once per state */
@@ -57,7 +59,8 @@ void win_session_destroy(WinSession *s);
 void win_session_install_new(WinSession *s, BrdDoc *doc);
 void win_session_install_file(WinSession *s, BrdFile *file, BrdDoc *doc,
                               const WCHAR *path, BrdEncoding enc, bool bom,
-                              int32_t mru_encoding, const WinFileStat *disk);
+                              int32_t mru_encoding, const char *lang,
+                              const WinFileStat *disk);
 void win_session_install_recovery(WinSession *s, BrdFile *file, BrdDoc *doc,
                                   const RecoveryInfo *info);
 
@@ -71,6 +74,16 @@ void win_session_save_committed(WinSession *s, const WCHAR *path,
 bool win_session_note_doc_changed(WinSession *s);
 
 bool win_session_dirty(const WinSession *s);
+
+/* Manual per-file language; BRD_LANG_NONE stores an explicit "off" and
+ * re-attaches immediately. The choice is persisted with MRU/recovery. */
+bool win_session_set_language(WinSession *s, BrdLang lang);
+/* Re-attaches from the stored per-file choice, or re-runs detection when
+ * it is empty; used after a settings change. */
+void win_session_refresh_language(WinSession *s);
+/* Auto = forget the per-file choice and re-detect; the caller then applies
+ * the per-type/global settings policy. */
+void win_session_set_language_auto(WinSession *s);
 
 /* True when the document contains anything selectable or searchable:
  * more than one line, or a non-empty first line. A fresh NoName document

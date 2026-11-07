@@ -84,7 +84,8 @@ bool doc_reload_preserve_view(int enc)
                                                     &anc[i]);
     }
 
-    if (!doc_load_enc(g_session.meta.path, enc)) return false;
+    if (!doc_load_enc_lang(g_session.meta.path, enc, g_session.meta.lang))
+        return false;
     for (int i = 0; i < 2; i++)
         if (snap_ok[i])
             win_edit_restore_reload_anchor(g_panes[i], &snap[i], &anc[i]);

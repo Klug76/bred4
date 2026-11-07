@@ -1,6 +1,7 @@
 #include "brd_mru.h"
 #include "brd_file.h"
 #include "brd_ini.h"
+#include "core/lex/brd_lang.h"
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
@@ -40,6 +41,8 @@ static void view_copy(BrdMruEntry *dst, const BrdMruEntry *view)
 {
     if (!view) return;
     dst->encoding = view->encoding;
+    memcpy(dst->lang, view->lang, BRD_MRU_LANG_MAX);
+    dst->lang[BRD_MRU_LANG_MAX - 1] = 0;
     dst->view = view->view;
 }
 
@@ -253,7 +256,7 @@ char *brd_mru_serialize(const BrdMru *m, size_t *out_len)
 {
     BrdIniWriter w;
     brd_ini_w_init(&w);
-    brd_ini_w_header(&w, 1);
+    brd_ini_w_header(&w, 2);
     brd_ini_w_section(&w, "recent");
 
     for (size_t i = 0; m && i < m->count && w.ok; i++) {
@@ -275,6 +278,8 @@ char *brd_mru_serialize(const BrdMru *m, size_t *out_len)
                          (int)e->view.h_scroll, (int)e->view.v_scroll);
         if (k <= 0 || (size_t)k >= sizeof num) { w.ok = false; break; }
         brd_ini_w_raw(&w, num, (size_t)k);
+        brd_ini_w_escaped(&w, (const uint8_t *)e->lang, strlen(e->lang));
+        brd_ini_w_raw(&w, "\t", 1);
         brd_ini_w_escaped(&w, (const uint8_t *)e->path, strlen(e->path));
         brd_ini_w_raw(&w, "\n", 1);
     }
@@ -294,16 +299,16 @@ static bool append_entry(BrdMru *m, BrdMruEntry *e)
 
 static bool parse_record(BrdMru *m, const char *line, size_t len)
 {
-    size_t tab[12];
+    size_t tab[13];
     int nt = 0;
-    for (size_t i = 0; i < len && nt < 12; i++)
+    for (size_t i = 0; i < len && nt < 13; i++)
         if (line[i] == '\t') tab[nt++] = i;
-    if (nt < 12) return true;
+    if (nt < 13) return true;
 
-    const char *f[12];
-    size_t fl[12];
+    const char *f[13];
+    size_t fl[13];
     size_t start = 0;
-    for (int i = 0; i < 12; i++) {
+    for (int i = 0; i < 13; i++) {
         f[i]  = line + start;
         fl[i] = tab[i] - start;
         start = tab[i] + 1;
@@ -355,6 +360,18 @@ static bool parse_record(BrdMru *m, const char *line, size_t len)
         enc = BRD_ENC_AUTO;
     e.encoding = enc;
 
+    char *lname = brd_ini_unescape(f[12], fl[12]);
+    if (!lname) return true;
+    if (lname[0]) {
+        BrdLang lang = brd_lang_from_name(lname);
+        if (lang != BRD_LANG_NONE) {
+            snprintf(e.lang, sizeof e.lang, "%s", brd_lang_name(lang));
+        } else if (strcmp(lname, "none") == 0) {
+            snprintf(e.lang, sizeof e.lang, "%s", "none");
+        }
+    }
+    free(lname);
+
     e.path = brd_ini_unescape(path, path_len);
     if (!e.path) return true;
     if (!append_entry(m, &e)) {
@@ -371,7 +388,7 @@ bool brd_mru_parse(BrdMru *m, const char *text, size_t len)
     if (!text || len == 0) return false;
 
     BrdIniReader r;
-    if (!brd_ini_r_init(&r, text, len, 1)) {
+    if (!brd_ini_r_init(&r, text, len, 2)) {
         reset_parsed(m);
         return false;
     }

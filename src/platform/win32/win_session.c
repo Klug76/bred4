@@ -3,14 +3,28 @@
 #include "win_log.h"
 #include "core/lex/brd_lang.h"
 #include "core/lex/brd_lex.h"
+#include <stdio.h>
 #include <string.h>
 #include <wchar.h>
 
-/* Extension/filename pick, then a first-line sniff for nameless files. */
-static void attach_language(BrdDoc *doc, const WCHAR *path)
+/* Per-file language wins; "" means auto (name, then first-line sniff). */
+static void attach_language(BrdDoc *doc, const WCHAR *path,
+                            const char *lang_name)
 {
     if (!doc) return;
     BrdLang lang = BRD_LANG_NONE;
+    if (lang_name && lang_name[0]) {
+        if (strcmp(lang_name, "none") != 0) {
+            lang = brd_lang_from_name(lang_name);
+            if (lang != BRD_LANG_NONE) {
+                brd_lex_attach(doc, lang);
+                return;
+            }
+        } else {
+            brd_lex_attach(doc, BRD_LANG_NONE);
+            return;
+        }
+    }
     if (path && path[0]) {
         char utf8[MAX_PATH * 3];
         int n = WideCharToMultiByte(CP_UTF8, 0, path, -1, utf8,
@@ -86,12 +100,13 @@ void win_session_install_new(WinSession *s, BrdDoc *doc)
     s->meta.encoding = BRD_ENC_UTF8;
     s->meta.eol_policy = BRD_EOL_NONE;
     if (doc) doc->paste_eol = BRD_EOL_CRLF;
-    attach_language(doc, NULL);
+    attach_language(doc, NULL, NULL);
 }
 
 void win_session_install_file(WinSession *s, BrdFile *file, BrdDoc *doc,
                               const WCHAR *path, BrdEncoding enc, bool bom,
-                              int32_t mru_encoding, const WinFileStat *disk)
+                              int32_t mru_encoding, const char *lang,
+                              const WinFileStat *disk)
 {
     /* doc_reload passes s->meta.path itself: copy before the meta reset */
     WCHAR path_copy[MAX_PATH] = L"";
@@ -108,8 +123,12 @@ void win_session_install_file(WinSession *s, BrdFile *file, BrdDoc *doc,
     s->meta.bom = bom;
     s->meta.eol_policy = BRD_EOL_NONE;
     s->meta.mru_encoding = mru_encoding;
+    if (lang) {
+        strncpy(s->meta.lang, lang, sizeof(s->meta.lang) - 1);
+        s->meta.lang[sizeof(s->meta.lang) - 1] = 0;
+    }
     s->meta.disk = disk ? *disk : win_file_stat(s->meta.path);
-    attach_language(doc, s->meta.path);
+    attach_language(doc, s->meta.path, s->meta.lang);
 }
 
 void win_session_install_recovery(WinSession *s, BrdFile *file, BrdDoc *doc,
@@ -133,12 +152,14 @@ void win_session_install_recovery(WinSession *s, BrdFile *file, BrdDoc *doc,
     s->meta.mru_encoding = info->save_encoding;
     s->meta.bom = info->save_bom;
     s->meta.eol_policy = info->eol_policy;
+    strncpy(s->meta.lang, info->lang, sizeof(s->meta.lang) - 1);
+    s->meta.lang[sizeof(s->meta.lang) - 1] = 0;
     s->meta.disk = info->disk;
     s->meta.dirty = true;
     s->meta.saved_once = true;
     if (doc && info->eol_policy != BRD_EOL_NONE)
         doc->paste_eol = info->eol_policy;
-    attach_language(doc, s->meta.path);
+    attach_language(doc, s->meta.path, s->meta.lang);
 }
 
 void win_session_save_committed(WinSession *s, const WCHAR *path,
@@ -227,7 +248,30 @@ void win_session_fill_recovery_info(const WinSession *s, RecoveryInfo *info)
     info->save_encoding = s->meta.encoding;
     info->save_bom = s->meta.bom;
     info->eol_policy = s->meta.eol_policy;
+    strncpy(info->lang, s->meta.lang, sizeof(info->lang) - 1);
+    info->lang[sizeof(info->lang) - 1] = 0;
     info->disk = s->meta.disk;
+}
+
+bool win_session_set_language(WinSession *s, BrdLang lang)
+{
+    if (!s || !s->doc) return false;
+    snprintf(s->meta.lang, sizeof(s->meta.lang), "%s", brd_lang_name(lang));
+    brd_lex_attach(s->doc, lang);
+    return true;
+}
+
+void win_session_refresh_language(WinSession *s)
+{
+    if (!s || !s->doc) return;
+    attach_language(s->doc, s->meta.path, s->meta.lang);
+}
+
+void win_session_set_language_auto(WinSession *s)
+{
+    if (!s || !s->doc) return;
+    s->meta.lang[0] = 0;
+    attach_language(s->doc, s->meta.path, NULL);
 }
 
 int32_t win_session_mru_encoding(const WinSession *s)

@@ -3,6 +3,7 @@
 #include "win_log.h"
 #include "win_split.h"
 #include "core/brd_ini.h"
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -11,6 +12,7 @@
 #define PREF_SPLIT   0x4u
 #define PREF_FIND_AVOID 0x8u
 #define PREF_BRACKETS   0x10u
+#define PREF_HIGHLIGHT  0x20u
 
 static WinState g_state = { L"settings.ini", L"Local\\Bred4Prefs", NULL };
 static bool g_cleanup_done;
@@ -24,10 +26,127 @@ static WinSettings prefs_defaults(void)
         .reload_on_activate = WIN_RELOAD_AUTO,
         .show_line_numbers = true,
         .highlight_brackets = true,
+        .syntax_highlight = true,
         .split_permille = WIN_SPLIT_PERMILLE_DEFAULT,
         .find_avoid_occlusion = false,
     };
     return s;
+}
+
+static bool ext_char_ok(char c)
+{
+    return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')
+        || c == '-' || c == '_' || c == '+' || c == '.';
+}
+
+static bool ext_normalize(const char *src, size_t len,
+                          char out[WIN_PREFS_EXT_MAX])
+{
+    if (!src || len == 0 || len >= WIN_PREFS_EXT_MAX) return false;
+    for (size_t i = 0; i < len; i++) {
+        char c = src[i];
+        if (c >= 'A' && c <= 'Z') c = (char)(c + 32);
+        if (!ext_char_ok(c)) return false;
+        out[i] = c;
+    }
+    out[len] = 0;
+    return true;
+}
+
+static bool ext_from_path(const char *path, char out[WIN_PREFS_EXT_MAX])
+{
+    if (!path || !path[0]) return false;
+    const char *base = path;
+    for (const char *p = path; *p; p++)
+        if (*p == '/' || *p == '\\') base = p + 1;
+    const char *dot = NULL;
+    for (const char *p = base; *p; p++)
+        if (*p == '.') dot = p;
+    if (!dot || !dot[1]) return false;
+    return ext_normalize(dot + 1, (size_t)(strlen(dot + 1)), out);
+}
+
+static bool parse_type_value(const char *v, size_t n, WinTypeSyntax *out)
+{
+    if (n == 4 && memcmp(v, "auto", 4) == 0) {
+        out->mode = WIN_HL_AUTO;
+        out->lang = -1;
+        return true;
+    }
+    if (n == 3 && memcmp(v, "off", 3) == 0) {
+        out->mode = WIN_HL_OFF;
+        out->lang = -1;
+        return true;
+    }
+    if (n > 3 && memcmp(v, "on:", 3) == 0) {
+        char name[WIN_PREFS_EXT_MAX];
+        size_t len = n - 3;
+        if (len >= sizeof name) return false;
+        memcpy(name, v + 3, len);
+        name[len] = 0;
+        BrdLang lang = brd_lang_from_name(name);
+        if (lang == BRD_LANG_NONE) return false;
+        out->mode = WIN_HL_ON;
+        out->lang = (int32_t)lang;
+        return true;
+    }
+    return false;
+}
+
+static WinTypeSyntax *type_find_mut(WinSettings *s, const char *ext)
+{
+    char norm[WIN_PREFS_EXT_MAX];
+    if (!ext_normalize(ext, strlen(ext), norm)) return NULL;
+    for (uint8_t i = 0; i < s->type_count; i++)
+        if (strcmp(s->types[i].ext, norm) == 0) return &s->types[i];
+    return NULL;
+}
+
+const WinTypeSyntax *win_prefs_type(const WinSettings *s, const char *ext)
+{
+    if (!s || !ext) return NULL;
+    char norm[WIN_PREFS_EXT_MAX];
+    if (!ext_normalize(ext, strlen(ext), norm)) return NULL;
+    for (uint8_t i = 0; i < s->type_count; i++)
+        if (strcmp(s->types[i].ext, norm) == 0) return &s->types[i];
+    return NULL;
+}
+
+bool win_prefs_set_type(WinSettings *s, const char *ext, int mode, int lang)
+{
+    if (!s || !ext || mode < WIN_HL_AUTO || mode > WIN_HL_OFF) return false;
+    if (mode == WIN_HL_ON
+        && (lang <= BRD_LANG_NONE || lang >= BRD_LANG_COUNT))
+        return false;
+
+    WinTypeSyntax *t = type_find_mut(s, ext);
+    if (!t) {
+        char norm[WIN_PREFS_EXT_MAX];
+        if (!ext_normalize(ext, strlen(ext), norm)) return false;
+        if (s->type_count >= WIN_PREFS_TYPE_MAX) return false;
+        t = &s->types[s->type_count++];
+        memset(t, 0, sizeof *t);
+        memcpy(t->ext, norm, strlen(norm) + 1);
+    }
+    t->mode = (uint8_t)mode;
+    t->lang = mode == WIN_HL_ON ? lang : -1;
+    return true;
+}
+
+int win_prefs_highlight_for_path(const WinSettings *s, const char *utf8_path,
+                                 int *out_lang)
+{
+    if (!s || !s->syntax_highlight) return 2;
+    char ext[WIN_PREFS_EXT_MAX];
+    if (!ext_from_path(utf8_path, ext)) return 0;
+    const WinTypeSyntax *t = win_prefs_type(s, ext);
+    if (!t) return 0;
+    if (t->mode == WIN_HL_OFF) return 2;
+    if (t->mode == WIN_HL_ON) {
+        if (out_lang) *out_lang = (int)t->lang;
+        return 1;
+    }
+    return 0;
 }
 
 static bool parse_settings(WinSettings *out, const char *text, size_t len)
@@ -40,7 +159,20 @@ static bool parse_settings(WinSettings *out, const char *text, size_t len)
 
     BrdIniLine line;
     while (brd_ini_r_next(&r, &line)) {
-        if (!line.key || strcmp(r.section, "settings") != 0) continue;
+        if (!line.key) continue;
+        if (strcmp(r.section, "highlight") == 0) {
+            if (line.key_len > 5 && memcmp(line.key, "type.", 5) == 0) {
+                char ext[WIN_PREFS_EXT_MAX];
+                if (ext_normalize(line.key + 5, line.key_len - 5, ext)) {
+                    WinTypeSyntax t;
+                    memset(&t, 0, sizeof t);
+                    if (parse_type_value(line.value, line.value_len, &t))
+                        win_prefs_set_type(out, ext, t.mode, t.lang);
+                }
+            }
+            continue;
+        }
+        if (strcmp(r.section, "settings") != 0) continue;
         if (line.key_len == 18
             && memcmp(line.key, "reload_on_activate", 18) == 0) {
             if (line.value_len != 1
@@ -58,6 +190,11 @@ static bool parse_settings(WinSettings *out, const char *text, size_t len)
             if (line.value_len != 1) continue;
             if (line.value[0] == '0') out->highlight_brackets = false;
             else if (line.value[0] == '1') out->highlight_brackets = true;
+        } else if (line.key_len == 16
+                   && memcmp(line.key, "syntax_highlight", 16) == 0) {
+            if (line.value_len != 1) continue;
+            if (line.value[0] == '0') out->syntax_highlight = false;
+            else if (line.value[0] == '1') out->syntax_highlight = true;
         } else if (line.key_len == 14
                    && memcmp(line.key, "split_permille", 14) == 0) {
             int32_t v;
@@ -86,9 +223,28 @@ static char *serialize_settings(const WinSettings *s, size_t *out_len)
                       s->show_line_numbers ? 1 : 0);
     brd_ini_w_key_i32(&w, "highlight_brackets",
                       s->highlight_brackets ? 1 : 0);
+    brd_ini_w_key_i32(&w, "syntax_highlight", s->syntax_highlight ? 1 : 0);
     brd_ini_w_key_i32(&w, "split_permille", s->split_permille);
     brd_ini_w_key_i32(&w, "find_avoid_occlusion",
                       s->find_avoid_occlusion ? 1 : 0);
+    if (s->type_count) {
+        brd_ini_w_section(&w, "highlight");
+        for (uint8_t i = 0; i < s->type_count; i++) {
+            const WinTypeSyntax *t = &s->types[i];
+            char key[WIN_PREFS_EXT_MAX + 8];
+            char val[WIN_PREFS_EXT_MAX + 8];
+            snprintf(key, sizeof key, "type.%s", t->ext);
+            if (t->mode == WIN_HL_AUTO)
+                snprintf(val, sizeof val, "auto");
+            else if (t->mode == WIN_HL_OFF)
+                snprintf(val, sizeof val, "off");
+            else
+                snprintf(val, sizeof val, "on:%s",
+                         brd_lang_name((BrdLang)t->lang));
+            brd_ini_w_key_escaped(&w, key, (const uint8_t *)val,
+                                  strlen(val));
+        }
+    }
     return brd_ini_w_finish(&w, out_len);
 }
 
@@ -124,6 +280,31 @@ const WinSettings *win_prefs_get(void)
     return &g_current;
 }
 
+static bool highlight_equal(const WinSettings *a, const WinSettings *b)
+{
+    if (a->syntax_highlight != b->syntax_highlight) return false;
+    if (a->type_count != b->type_count) return false;
+    for (uint8_t i = 0; i < a->type_count; i++) {
+        const WinTypeSyntax *x = &a->types[i];
+        const WinTypeSyntax *y = &b->types[i];
+        if (x->mode != y->mode || x->lang != y->lang
+            || strcmp(x->ext, y->ext) != 0)
+            return false;
+    }
+    return true;
+}
+
+bool win_prefs_equal(const WinSettings *a, const WinSettings *b)
+{
+    if (!a || !b) return false;
+    return a->reload_on_activate == b->reload_on_activate
+        && a->show_line_numbers == b->show_line_numbers
+        && a->highlight_brackets == b->highlight_brackets
+        && a->split_permille == b->split_permille
+        && a->find_avoid_occlusion == b->find_avoid_occlusion
+        && highlight_equal(a, b);
+}
+
 static bool save_mask(uint32_t mask)
 {
     WCHAR file[MAX_PATH], tmp[MAX_PATH];
@@ -153,6 +334,12 @@ static bool save_mask(uint32_t mask)
         disk.split_permille = g_current.split_permille;
     if (mask & PREF_FIND_AVOID)
         disk.find_avoid_occlusion = g_current.find_avoid_occlusion;
+    if (mask & PREF_HIGHLIGHT) {
+        disk.syntax_highlight = g_current.syntax_highlight;
+        disk.type_count = g_current.type_count;
+        memcpy(disk.types, g_current.types,
+               (size_t)g_current.type_count * sizeof g_current.types[0]);
+    }
 
     size_t out_len = 0;
     char *out = serialize_settings(&disk, &out_len);
@@ -185,6 +372,8 @@ bool win_prefs_set(const WinSettings *values)
         mask |= PREF_SPLIT;
     if (v.find_avoid_occlusion != g_loaded_values.find_avoid_occlusion)
         mask |= PREF_FIND_AVOID;
+    if (!highlight_equal(&v, &g_loaded_values))
+        mask |= PREF_HIGHLIGHT;
 
     g_current = v;
     if (!mask) return true;
@@ -206,5 +395,7 @@ bool win_prefs_flush(void)
     if (g_current.find_avoid_occlusion
         != g_loaded_values.find_avoid_occlusion)
         mask |= PREF_FIND_AVOID;
+    if (!highlight_equal(&g_current, &g_loaded_values))
+        mask |= PREF_HIGHLIGHT;
     return mask ? save_mask(mask) : true;
 }

@@ -136,7 +136,7 @@ static bool touch_path_enc(BrdMru *m, const WCHAR *path, int32_t row,
                            int32_t col, int encoding)
 {
     BrdViewPersist v = make_view(row, col);
-    return win_mru_touch(m, path, encoding, &v);
+    return win_mru_touch(m, path, encoding, NULL, &v);
 }
 
 static bool touch_path(BrdMru *m, const WCHAR *path, int32_t row,
@@ -217,7 +217,7 @@ UTEST_F(MruFixture, NetworkPathRefusedQuickly)
     BrdMru m;
     brd_mru_init(&m);
     win_mru_load(&m);
-    ASSERT_FALSE(win_mru_touch(&m, unc, BRD_ENC_AUTO, NULL));
+    ASSERT_FALSE(win_mru_touch(&m, unc, BRD_ENC_AUTO, NULL, NULL));
     ASSERT_EQ(0u, m.count);
     brd_mru_free(&m);
 
@@ -412,12 +412,12 @@ UTEST_F(MruFixture, CaptureOnlyUpdatesExisting)
     win_mru_load(&m);
 
     BrdViewPersist v = make_view(9, 9);
-    ASSERT_FALSE(win_mru_capture_entry(&m, a, BRD_ENC_AUTO, &v));
+    ASSERT_FALSE(win_mru_capture_entry(&m, a, BRD_ENC_AUTO, NULL, &v));
     ASSERT_EQ(0u, m.count);
 
     ASSERT_TRUE(touch_path(&m, a, 1, 1));
     v = make_view(42, 43);
-    ASSERT_TRUE(win_mru_capture_entry(&m, a, BRD_ENC_CP866, &v));
+    ASSERT_TRUE(win_mru_capture_entry(&m, a, BRD_ENC_CP866, NULL, &v));
     ASSERT_EQ(1u, m.count);
     ASSERT_EQ(42, m.items[0].view.caret_row);
     ASSERT_EQ(43, m.items[0].view.caret_col);
