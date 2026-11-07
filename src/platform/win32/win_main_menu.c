@@ -3,6 +3,78 @@
 
 /* ── menus and accelerators ─────────────────────────────────────────── */
 
+static HMENU g_syntax_menu;
+
+static int syntax_current_id(void)
+{
+    const char *lang = g_session.meta.lang;
+    if (!lang[0]) return IDM_VIEW_SYNTAX_AUTO;
+    if (strcmp(lang, "none") == 0) return IDM_VIEW_SYNTAX_OFF;
+    BrdLang id = brd_lang_from_name(lang);
+    if (id == BRD_LANG_NONE) return IDM_VIEW_SYNTAX_AUTO;
+    return IDM_VIEW_SYNTAX_FIRST + (int)id - 1;
+}
+
+static void syntax_menu_fill(HMENU menu)
+{
+    AppendMenuW(menu, MF_STRING, IDM_VIEW_SYNTAX_AUTO, L"&Auto");
+    AppendMenuW(menu, MF_STRING, IDM_VIEW_SYNTAX_OFF, L"&Off");
+    AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
+    for (int lang = 1; lang < BRD_LANG_COUNT; lang++) {
+        const char *name = brd_lang_display_name((BrdLang)lang);
+        WCHAR label[64];
+        if (!MultiByteToWideChar(CP_UTF8, 0, name, -1, label,
+                                 (int)(sizeof label / sizeof label[0])))
+            continue;
+        AppendMenuW(menu, MF_STRING, IDM_VIEW_SYNTAX_FIRST + lang - 1,
+                    label);
+    }
+}
+
+static void syntax_menu_checks(HMENU menu)
+{
+    int cur = syntax_current_id();
+    CheckMenuItem(menu, IDM_VIEW_SYNTAX_AUTO, MF_BYCOMMAND
+                  | (cur == IDM_VIEW_SYNTAX_AUTO ? MF_CHECKED : MF_UNCHECKED));
+    CheckMenuItem(menu, IDM_VIEW_SYNTAX_OFF, MF_BYCOMMAND
+                  | (cur == IDM_VIEW_SYNTAX_OFF ? MF_CHECKED : MF_UNCHECKED));
+    for (int lang = 1; lang < BRD_LANG_COUNT; lang++) {
+        int id = IDM_VIEW_SYNTAX_FIRST + lang - 1;
+        CheckMenuItem(menu, id, MF_BYCOMMAND
+                      | (cur == id ? MF_CHECKED : MF_UNCHECKED));
+    }
+}
+
+void syntax_menu_update_state(void)
+{
+    if (g_syntax_menu) syntax_menu_checks(g_syntax_menu);
+}
+
+void syntax_show_dropdown(const NMTOOLBARW *nmtb)
+{
+    HMENU menu = CreatePopupMenu();
+    if (!menu) return;
+    syntax_menu_fill(menu);
+    syntax_menu_checks(menu);
+
+    POINT pt;
+    RECT rc;
+    if (nmtb && g_toolbar && IsWindow(g_toolbar)
+        && SendMessageW(g_toolbar, TB_GETRECT, (WPARAM)nmtb->iItem,
+                        (LPARAM)&rc)) {
+        pt.x = rc.left;
+        pt.y = rc.bottom;
+        MapWindowPoints(g_toolbar, HWND_DESKTOP, &pt, 1);
+    } else {
+        GetCursorPos(&pt);
+    }
+    UINT cmd = (UINT)TrackPopupMenuEx(menu,
+        TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_LEFTALIGN | TPM_TOPALIGN,
+        pt.x, pt.y, g_main, NULL);
+    DestroyMenu(menu);
+    if (cmd) SendMessageW(g_main, WM_COMMAND, cmd, 0);
+}
+
 static HMENU build_edit_popup(void)
 {
     HMENU m = CreatePopupMenu();
@@ -170,6 +242,12 @@ void build_menus(HINSTANCE inst)
     AppendMenuW(view, MF_STRING, IDM_VIEW_LINE_NUMBERS,
                 L"Show &Line Numbers");
     AppendMenuW(view, MF_SEPARATOR, 0, NULL);
+    HMENU syntax = CreatePopupMenu();
+    if (syntax) {
+        syntax_menu_fill(syntax);
+        g_syntax_menu = syntax;
+        AppendMenuW(view, MF_POPUP, (UINT_PTR)syntax, L"S&yntax");
+    }
     AppendMenuW(view, MF_STRING, IDM_VIEW_SPLIT,
                 L"&Split View\tCtrl+/");
     AppendMenuW(bar, MF_POPUP, (UINT_PTR)view, L"&View");
@@ -228,5 +306,6 @@ void view_menu_update_state(void)
                   MF_BYCOMMAND | (g_ui.line_numbers ? MF_CHECKED : MF_UNCHECKED));
     CheckMenuItem(g_view_menu, IDM_VIEW_SPLIT,
                   MF_BYCOMMAND | (g_split_on ? MF_CHECKED : MF_UNCHECKED));
+    syntax_menu_update_state();
 }
 

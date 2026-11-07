@@ -6,6 +6,7 @@
 typedef struct {
     uint8_t     lang;     /* BrdLang */
     const char *name;     /* persistent id, e.g. "json" */
+    const char *display;  /* UI label, e.g. "JavaScript" */
     const char *const *exts;     /* lowercase, NULL-terminated */
     const char *const *files;    /* exact basenames, case-insensitive */
     const char *const *first;    /* first-line prefixes, case-insensitive */

@@ -42,3 +42,5 @@ BrdLang brd_lang_detect(const char *utf8_path, const char *first_line,
 /* Persistent id <-> BrdLang ("json", "js", ..., "none"). */
 const char *brd_lang_name(BrdLang lang);
 BrdLang brd_lang_from_name(const char *name);
+/* Menu label ("JSON", "JavaScript", ...); "Plain Text" for NONE. */
+const char *brd_lang_display_name(BrdLang lang);

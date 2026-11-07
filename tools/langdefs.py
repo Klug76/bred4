@@ -8,8 +8,7 @@ only for unambiguous starts).  Order matters: the most specific language
 first.
 """
 
-LANGS = [
-    {
+LANGS = [    {
         "id": "json",
         "exts": ["json", "jsonc", "jsonl"],
         "files": ["package.json", "tsconfig.json", "jsconfig.json",
@@ -90,3 +89,19 @@ LANGS = [
         "first": ["<?php", "<?="],
     },
 ]
+
+DISPLAY = {
+    "json": "JSON",
+    "js": "JavaScript",
+    "ts": "TypeScript",
+    "css": "CSS",
+    "md": "Markdown",
+    "cs": "C#",
+    "ps": "PowerShell",
+    "html": "HTML",
+    "xml": "XML",
+    "ini": "INI",
+    "bat": "Batch",
+    "csv": "CSV",
+    "php": "PHP",
+}

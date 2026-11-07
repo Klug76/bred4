@@ -148,6 +148,10 @@ bool win_edit_get_wrap(HWND edit);
 void win_edit_set_invisibles(HWND edit, bool on);
 bool win_edit_get_invisibles(HWND edit);
 
+/* Re-prime tier-A for this pane after the document's language changed:
+ * viewport band first, then the background scan; repaints the pane. */
+void win_edit_lex_refresh(HWND edit);
+
 /* Per-pane crosshair overlay. */
 void win_edit_set_crosshair(HWND edit, bool on);
 

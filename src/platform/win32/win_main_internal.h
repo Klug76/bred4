@@ -61,6 +61,11 @@ typedef enum {
     IDM_VIEW_INVIS,
     IDM_VIEW_SPLIT,
     IDM_VIEW_LINE_NUMBERS,
+    IDM_VIEW_SYNTAX,
+    IDM_VIEW_SYNTAX_AUTO,
+    IDM_VIEW_SYNTAX_OFF,
+    IDM_VIEW_SYNTAX_FIRST = 530,
+    IDM_VIEW_SYNTAX_LAST  = IDM_VIEW_SYNTAX_FIRST + 31,
     IDM_EDIT_UNDO = 600,
     IDM_EDIT_REDO,
     IDM_EDIT_CUT,
@@ -157,6 +162,8 @@ void file_menu_update_state(void);
 void edit_menu_update_state(void);
 void search_menu_update_state(void);
 void view_menu_update_state(void);
+void syntax_menu_update_state(void);
+void syntax_show_dropdown(const NMTOOLBARW *nmtb);
 void win_edit_context_menu_show(HWND pane, POINT pt);
 void mru_ensure_loaded(void);
 void mru_capture_view(void);

@@ -174,6 +174,9 @@ UTEST(lex, lang_from_name_and_files)
     EXPECT_EQ(BRD_LANG_NONE, brd_lang_from_name(""));
     EXPECT_EQ(BRD_LANG_NONE, brd_lang_from_name(NULL));
     EXPECT_EQ(BRD_LANG_NONE, brd_lang_from_name("klingon"));
+    EXPECT_STREQ("JavaScript", brd_lang_display_name(BRD_LANG_JS));
+    EXPECT_STREQ("C#", brd_lang_display_name(BRD_LANG_CS));
+    EXPECT_STREQ("Plain Text", brd_lang_display_name(BRD_LANG_NONE));
 }
 
 UTEST(lex, lang_sniff)

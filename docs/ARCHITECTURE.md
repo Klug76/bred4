@@ -497,8 +497,10 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
   (путь, затем sniff) > мастер `syntax_highlight`. Смена языка при Save As/Reload As
   пересчитывается; `lang` переживает перезапуск (MRU v2, recovery v4; старые
   версии отвергаются).
-- UI: per-type 3-state + синтаксис (страницы Defaults/Current type), кнопка-иконка
-  Syntax ▼ (`TBSTYLE_DROPDOWN`) + View → Syntax; MRU/recovery поле `lang`.
+- UI: View → Syntax (Auto/Off/13 языков), кнопка-иконка Syntax ▼
+  (`TBSTYLE_DROPDOWN`, иконка 12 из `tools24.bmp`, тултип с текущим языком);
+  Tools → Settings: мастер `syntax_highlight` и страница Current type
+  (Auto/On/Off + выбор языка); MRU/recovery поле `lang`.
 - Настройки: `syntax_highlight`, `highlight_brackets`; per-type карта в
   `[highlight]`: `type.<ext>=auto|off|on:<lang>` (до 16 типов).
 

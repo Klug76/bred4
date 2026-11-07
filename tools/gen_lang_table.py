@@ -46,6 +46,7 @@ def render():
         "typedef struct {",
         "    uint8_t     lang;     /* BrdLang */",
         "    const char *name;     /* persistent id, e.g. \"json\" */",
+        "    const char *display;  /* UI label, e.g. \"JavaScript\" */",
         "    const char *const *exts;     /* lowercase, NULL-terminated */",
         "    const char *const *files;    /* exact basenames, case-insensitive */",
         "    const char *const *first;    /* first-line prefixes, case-insensitive */",
@@ -68,6 +69,7 @@ def render():
         lines.append("")
         entries.append(
             f"    {{ BRD_LANG_{name.upper()}, {cstr(name)}, "
+            f"{cstr(d.DISPLAY.get(name, name))}, "
             f"{ext_sym}, {file_sym}, {first_sym} }},")
     lines.append("const BrdLangEntry brd_lang_entries[] = {")
     lines.extend(entries)

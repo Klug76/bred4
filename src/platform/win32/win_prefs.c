@@ -136,17 +136,24 @@ bool win_prefs_set_type(WinSettings *s, const char *ext, int mode, int lang)
 int win_prefs_highlight_for_path(const WinSettings *s, const char *utf8_path,
                                  int *out_lang)
 {
-    if (!s || !s->syntax_highlight) return 2;
+    if (!s) return 2;
     char ext[WIN_PREFS_EXT_MAX];
-    if (!ext_from_path(utf8_path, ext)) return 0;
-    const WinTypeSyntax *t = win_prefs_type(s, ext);
-    if (!t) return 0;
-    if (t->mode == WIN_HL_OFF) return 2;
-    if (t->mode == WIN_HL_ON) {
-        if (out_lang) *out_lang = (int)t->lang;
-        return 1;
+    if (!ext_from_path(utf8_path, ext)) {
+        /* Extensionless files use the ".txt" type the settings page shows. */
+        memcpy(ext, "txt", 4);
     }
-    return 0;
+    {
+        const WinTypeSyntax *t = win_prefs_type(s, ext);
+        if (t) {
+            if (t->mode == WIN_HL_OFF) return 2;
+            if (t->mode == WIN_HL_ON) {
+                if (out_lang) *out_lang = (int)t->lang;
+                return 1;
+            }
+            /* Auto entry falls through to the master switch. */
+        }
+    }
+    return s->syntax_highlight ? 0 : 2;
 }
 
 static bool parse_settings(WinSettings *out, const char *text, size_t len)

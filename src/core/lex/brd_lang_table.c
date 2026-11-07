@@ -66,19 +66,19 @@ static const char *const s_php_first[] = { "<?php", "<?=", NULL };
 
 
 const BrdLangEntry brd_lang_entries[] = {
-    { BRD_LANG_JSON, "json", s_json_ext, s_json_files, s_json_first },
-    { BRD_LANG_JS, "js", s_js_ext, NULL, s_js_first },
-    { BRD_LANG_TS, "ts", s_ts_ext, NULL, NULL },
-    { BRD_LANG_CSS, "css", s_css_ext, NULL, NULL },
-    { BRD_LANG_MD, "md", s_md_ext, NULL, s_md_first },
-    { BRD_LANG_CS, "cs", s_cs_ext, NULL, s_cs_first },
-    { BRD_LANG_PS, "ps", s_ps_ext, NULL, s_ps_first },
-    { BRD_LANG_HTML, "html", s_html_ext, NULL, s_html_first },
-    { BRD_LANG_XML, "xml", s_xml_ext, s_xml_files, s_xml_first },
-    { BRD_LANG_INI, "ini", s_ini_ext, s_ini_files, NULL },
-    { BRD_LANG_BAT, "bat", s_bat_ext, NULL, s_bat_first },
-    { BRD_LANG_CSV, "csv", s_csv_ext, NULL, NULL },
-    { BRD_LANG_PHP, "php", s_php_ext, NULL, s_php_first },
+    { BRD_LANG_JSON, "json", "JSON", s_json_ext, s_json_files, s_json_first },
+    { BRD_LANG_JS, "js", "JavaScript", s_js_ext, NULL, s_js_first },
+    { BRD_LANG_TS, "ts", "TypeScript", s_ts_ext, NULL, NULL },
+    { BRD_LANG_CSS, "css", "CSS", s_css_ext, NULL, NULL },
+    { BRD_LANG_MD, "md", "Markdown", s_md_ext, NULL, s_md_first },
+    { BRD_LANG_CS, "cs", "C#", s_cs_ext, NULL, s_cs_first },
+    { BRD_LANG_PS, "ps", "PowerShell", s_ps_ext, NULL, s_ps_first },
+    { BRD_LANG_HTML, "html", "HTML", s_html_ext, NULL, s_html_first },
+    { BRD_LANG_XML, "xml", "XML", s_xml_ext, s_xml_files, s_xml_first },
+    { BRD_LANG_INI, "ini", "INI", s_ini_ext, s_ini_files, NULL },
+    { BRD_LANG_BAT, "bat", "Batch", s_bat_ext, NULL, s_bat_first },
+    { BRD_LANG_CSV, "csv", "CSV", s_csv_ext, NULL, NULL },
+    { BRD_LANG_PHP, "php", "PHP", s_php_ext, NULL, s_php_first },
 };
 
 const size_t brd_lang_entry_count =

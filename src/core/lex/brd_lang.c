@@ -102,3 +102,11 @@ BrdLang brd_lang_from_name(const char *name)
             return (BrdLang)brd_lang_entries[i].lang;
     return BRD_LANG_NONE;
 }
+
+const char *brd_lang_display_name(BrdLang lang)
+{
+    for (size_t i = 0; i < brd_lang_entry_count; i++)
+        if (brd_lang_entries[i].lang == (uint8_t)lang)
+            return brd_lang_entries[i].display;
+    return "Plain Text";
+}
