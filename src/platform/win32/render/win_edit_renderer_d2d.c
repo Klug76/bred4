@@ -1290,12 +1290,16 @@ static uint32_t compute_fills(EditRenderer *r, const BrdView *view,
     float gw = gutter_w_on(r, view->doc);
 
     if (view->brk_kind == BRD_BRACKET_MATCH) {
-        push_bracket_cell(r, view, (int)view->brk_row0,
-                          (uint32_t)view->brk_col0, first_v, last_v,
-                          out, cap, &n);
-        push_bracket_cell(r, view, (int)view->brk_row1,
-                          (uint32_t)view->brk_col1, first_v, last_v,
-                          out, cap, &n);
+        uint8_t len0 = view->brk_len0 ? view->brk_len0 : (uint8_t)1;
+        uint8_t len1 = view->brk_len1 ? view->brk_len1 : (uint8_t)1;
+        for (uint8_t i = 0; i < len0; i++)
+            push_bracket_cell(r, view, (int)view->brk_row0,
+                              (uint32_t)view->brk_col0 + i,
+                              first_v, last_v, out, cap, &n);
+        for (uint8_t i = 0; i < len1; i++)
+            push_bracket_cell(r, view, (int)view->brk_row1,
+                              (uint32_t)view->brk_col1 + i,
+                              first_v, last_v, out, cap, &n);
     }
 
     int64_t caret_v = wrap ? wrap_caret_vrow(view)

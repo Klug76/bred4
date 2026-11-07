@@ -1,5 +1,6 @@
 #pragma once
 #include <stddef.h>
+#include <stdint.h>
 
 /*
  * brd_lang.h — file name / first line to syntax language mapping.
@@ -28,6 +29,21 @@ typedef enum {
     BRD_LANG_COUNT
 } BrdLang;
 
+typedef struct {
+    const char *open;
+    const char *close;
+    uint8_t     open_len;
+    uint8_t     close_len;
+} BrdLangBracketPair;
+
+typedef struct {
+    const char *open;
+    const char *close;
+    uint8_t     open_len;
+    uint8_t     close_len;
+    uint8_t     not_in;
+} BrdLangAutoPair;
+
 /* UTF-8 path or basename; returns BRD_LANG_NONE for unknown names. */
 BrdLang brd_lang_from_path(const char *utf8_path);
 
@@ -44,3 +60,11 @@ const char *brd_lang_name(BrdLang lang);
 BrdLang brd_lang_from_name(const char *name);
 /* Menu label ("JSON", "JavaScript", ...); "Plain Text" for NONE. */
 const char *brd_lang_display_name(BrdLang lang);
+
+/* Bracket pairs from the VS Code language configuration; NULL when the
+ * language has none. */
+const BrdLangBracketPair *brd_lang_brackets(BrdLang lang, int *count);
+
+/* Auto-closing pairs from the same source. not_in is a bit mask:
+ * 1 = string, 2 = comment. */
+const BrdLangAutoPair *brd_lang_auto_pairs(BrdLang lang, int *count);

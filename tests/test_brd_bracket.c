@@ -243,4 +243,140 @@ UTEST_F(BracketFixture, bounds)
     EXPECT_FALSE(brd_bracket_match(utest_fixture->doc, 0, 0, NULL, &m));
 }
 
+typedef struct {
+    int32_t row;
+    uint32_t start, end;
+    BrdBracketLexKind kind;
+    bool has;
+} FakeLex;
+
+static bool fake_kind_at(void *ctx, int32_t row, uint32_t col,
+                         BrdBracketLexKind *kind)
+{
+    FakeLex *f = (FakeLex *)ctx;
+    if (!f->has || row != f->row) return false;
+    if (col < f->start || col >= f->end) {
+        *kind = BRD_BRACKET_LEX_PLAIN;
+        return true;
+    }
+    *kind = f->kind;
+    return true;
+}
+
+static BrdBracketMatch match_lex(BrdDoc *doc, int row, uint32_t col,
+                                 BrdLang lang, FakeLex *f)
+{
+    BrdBracketLex lex = { fake_kind_at, f };
+    BrdBracketOpts opts = { .lang = lang, .lex = &lex };
+    BrdBracketMatch m;
+    (void)brd_bracket_match(doc, row, col, &opts, &m);
+    return m;
+}
+
+UTEST_F(BracketFixture, string_filters_nesting)
+{
+    ASSERT_TRUE(open_cstr(utest_fixture, "f(\")\")\n"));
+    FakeLex f = { 0, 2, 5, BRD_BRACKET_LEX_STRING, true };
+    BrdBracketMatch m = match_lex(utest_fixture->doc, 0, 1,
+                                  BRD_LANG_JS, &f);
+    EXPECT_EQ(BRD_BRACKET_MATCH, m.kind);
+    EXPECT_EQ(1u, m.col0);
+    EXPECT_EQ(5u, m.col1);
+}
+
+UTEST_F(BracketFixture, caret_inside_string)
+{
+    ASSERT_TRUE(open_cstr(utest_fixture, "f(\")\")\n"));
+    FakeLex f = { 0, 2, 5, BRD_BRACKET_LEX_STRING, true };
+    EXPECT_EQ(BRD_BRACKET_NONE,
+              match_lex(utest_fixture->doc, 0, 3, BRD_LANG_JS, &f).kind);
+}
+
+UTEST_F(BracketFixture, comment_filters_nesting)
+{
+    ASSERT_TRUE(open_cstr(utest_fixture, "f(/* ) */ x)\n"));
+    FakeLex f = { 0, 2, 9, BRD_BRACKET_LEX_COMMENT, true };
+    BrdBracketMatch m = match_lex(utest_fixture->doc, 0, 1,
+                                  BRD_LANG_JS, &f);
+    EXPECT_EQ(BRD_BRACKET_MATCH, m.kind);
+    EXPECT_EQ(1u, m.col0);
+    EXPECT_EQ(11u, m.col1);
+}
+
+UTEST_F(BracketFixture, no_lex_falls_back)
+{
+    ASSERT_TRUE(open_cstr(utest_fixture, "f(\")\")\n"));
+    BrdBracketMatch m = match(utest_fixture->doc, 0, 1, BRD_LANG_JS);
+    EXPECT_EQ(BRD_BRACKET_MATCH, m.kind);
+    EXPECT_EQ(3u, m.col1);
+}
+
+UTEST_F(BracketFixture, multibyte_comment)
+{
+    ASSERT_TRUE(open_cstr(utest_fixture, "<!-- x -->\n"));
+    BrdDoc *doc = utest_fixture->doc;
+
+    BrdBracketMatch m = match(doc, 0, 0, BRD_LANG_HTML);
+    EXPECT_EQ(BRD_BRACKET_MATCH, m.kind);
+    EXPECT_EQ(0u, m.col0);
+    EXPECT_EQ(4u, (unsigned)m.len0);
+    EXPECT_EQ(7u, m.col1);
+    EXPECT_EQ(3u, (unsigned)m.len1);
+
+    m = match(doc, 0, 2, BRD_LANG_HTML);   /* inside the open literal */
+    EXPECT_EQ(0u, m.col0);
+    EXPECT_EQ(4u, (unsigned)m.len0);
+
+    m = match(doc, 0, 4, BRD_LANG_HTML);   /* caret right after it */
+    EXPECT_EQ(BRD_BRACKET_MATCH, m.kind);
+    EXPECT_EQ(0u, m.col0);
+
+    m = match(doc, 0, 9, BRD_LANG_HTML);   /* on the closing '>' */
+    EXPECT_EQ(0u, m.col0);
+    EXPECT_EQ(7u, m.col1);
+    EXPECT_EQ(3u, (unsigned)m.len1);
+}
+
+UTEST_F(BracketFixture, multibyte_prefers_longest)
+{
+    ASSERT_TRUE(open_cstr(utest_fixture, "<!-- x -->\n"));
+    BrdBracketMatch m = match(utest_fixture->doc, 0, 0, BRD_LANG_XML);
+    EXPECT_EQ(BRD_BRACKET_MATCH, m.kind);
+    EXPECT_EQ(0u, m.col0);
+    EXPECT_EQ(4u, (unsigned)m.len0);
+    EXPECT_EQ(7u, m.col1);
+    EXPECT_EQ(3u, (unsigned)m.len1);
+}
+
+UTEST_F(BracketFixture, xml_angle_pair)
+{
+    ASSERT_TRUE(open_cstr(utest_fixture, "<a>\n"));
+    BrdDoc *doc = utest_fixture->doc;
+    BrdBracketMatch m = match(doc, 0, 0, BRD_LANG_XML);
+    EXPECT_EQ(BRD_BRACKET_MATCH, m.kind);
+    EXPECT_EQ(0u, m.col0);
+    EXPECT_EQ(2u, m.col1);
+
+    m = match(doc, 0, 2, BRD_LANG_XML);
+    EXPECT_EQ(BRD_BRACKET_MATCH, m.kind);
+    EXPECT_EQ(0u, m.col0);
+    EXPECT_EQ(2u, m.col1);
+}
+
+UTEST_F(BracketFixture, js_template_expression)
+{
+    ASSERT_TRUE(open_cstr(utest_fixture, "${x}\n"));
+    BrdDoc *doc = utest_fixture->doc;
+    BrdBracketMatch m = match(doc, 0, 0, BRD_LANG_JS);
+    EXPECT_EQ(BRD_BRACKET_MATCH, m.kind);
+    EXPECT_EQ(0u, m.col0);
+    EXPECT_EQ(2u, (unsigned)m.len0);
+    EXPECT_EQ(3u, m.col1);
+    EXPECT_EQ(1u, (unsigned)m.len1);
+
+    m = match(doc, 0, 3, BRD_LANG_JS);
+    EXPECT_EQ(0u, m.col0);
+    EXPECT_EQ(3u, m.col1);
+}
+
 UTEST_MAIN();

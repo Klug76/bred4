@@ -459,4 +459,70 @@ UTEST_F(LexFixture, bounds)
     EXPECT_EQ(BRD_LEX_TIER_B, tier);
 }
 
+UTEST(lex, lang_brackets_and_auto_pairs)
+{
+    int count = -1;
+    const BrdLangBracketPair *br = brd_lang_brackets(BRD_LANG_JSON, &count);
+    ASSERT_TRUE(br != NULL);
+    EXPECT_EQ(2, count);
+    EXPECT_STREQ("{", br[0].open);
+    EXPECT_STREQ("}", br[0].close);
+    EXPECT_EQ(1u, (unsigned)br[0].open_len);
+    EXPECT_EQ(1u, (unsigned)br[0].close_len);
+    EXPECT_STREQ("[", br[1].open);
+
+    br = brd_lang_brackets(BRD_LANG_HTML, &count);
+    ASSERT_TRUE(br != NULL);
+    EXPECT_EQ(3, count);
+    EXPECT_STREQ("<!--", br[0].open);
+    EXPECT_STREQ("-->", br[0].close);
+    EXPECT_EQ(4u, (unsigned)br[0].open_len);
+    EXPECT_EQ(3u, (unsigned)br[0].close_len);
+
+    br = brd_lang_brackets(BRD_LANG_XML, &count);
+    ASSERT_TRUE(br != NULL);
+    int angle = -1;
+    for (int i = 0; i < count; i++)
+        if (br[i].open_len == 1 && br[i].open[0] == '<') angle = i;
+    ASSERT_TRUE(angle >= 0);
+    EXPECT_STREQ(">", br[angle].close);
+
+    br = brd_lang_brackets(BRD_LANG_JS, &count);
+    ASSERT_TRUE(br != NULL);
+    EXPECT_STREQ("${", br[0].open);
+    EXPECT_EQ(2u, (unsigned)br[0].open_len);
+
+    EXPECT_TRUE(brd_lang_brackets(BRD_LANG_CSV, &count) == NULL);
+    EXPECT_EQ(0, count);
+    EXPECT_TRUE(brd_lang_brackets(BRD_LANG_NONE, &count) == NULL);
+    EXPECT_EQ(0, count);
+    br = brd_lang_brackets(BRD_LANG_INI, &count);
+    ASSERT_TRUE(br != NULL);
+    EXPECT_EQ(3, count);
+    br = brd_lang_brackets(BRD_LANG_BAT, &count);
+    ASSERT_TRUE(br != NULL);
+    EXPECT_EQ(3, count);
+
+    const BrdLangAutoPair *au = brd_lang_auto_pairs(BRD_LANG_CSS, &count);
+    ASSERT_TRUE(au != NULL);
+    EXPECT_EQ(5, count);
+    int quote = -1;
+    for (int i = 0; i < count; i++)
+        if (au[i].open[0] == '"') quote = i;
+    ASSERT_TRUE(quote >= 0);
+    EXPECT_EQ(3u, (unsigned)au[quote].not_in);
+
+    au = brd_lang_auto_pairs(BRD_LANG_PS, &count);
+    ASSERT_TRUE(au != NULL);
+    int heredoc = -1;
+    for (int i = 0; i < count; i++)
+        if (au[i].open[0] == '@' && au[i].open[1] == '\'') heredoc = i;
+    ASSERT_TRUE(heredoc >= 0);
+    EXPECT_STREQ("\n'@", au[heredoc].close);
+    EXPECT_EQ(3u, (unsigned)au[heredoc].not_in);
+
+    EXPECT_TRUE(brd_lang_auto_pairs(BRD_LANG_INI, &count) == NULL);
+    EXPECT_EQ(0, count);
+}
+
 UTEST_MAIN();

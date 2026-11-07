@@ -150,9 +150,11 @@ typedef struct {
     bool         highlight_brackets;
     uint32_t     brk_doc_id;
     uint32_t     brk_version;
+    uint32_t     brk_lex_gen;
     int32_t      brk_row, brk_col;
     uint8_t      brk_kind;
     int32_t      brk_row0, brk_col0, brk_row1, brk_col1;
+    uint8_t      brk_len0, brk_len1;
     EditProf     prof;
 } EditState;
 

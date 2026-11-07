@@ -154,3 +154,13 @@ bool     brd_lex_scan_pending(const BrdDoc *doc);
 
 /* Rows [0, valid_to) carry tier-A spans. */
 uint32_t brd_lex_valid_to(const BrdDoc *doc);
+
+/* Kind of the authoritative tier-A span at byte (row,col). False when the
+ * row is outside the watermark or tier A is unavailable; never starts a
+ * scan. */
+bool     brd_lex_span_kind_at(BrdDoc *doc, int row, uint32_t col,
+                              uint8_t *kind);
+/* Same, falling back to tier-B spans (approximate; a far jump may seed the
+ * B state from neutral). Never starts a tier-A scan. */
+bool     brd_lex_span_kind_best(BrdDoc *doc, int row, uint32_t col,
+                                uint8_t *kind);

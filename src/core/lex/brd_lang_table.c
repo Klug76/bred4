@@ -3,82 +3,79 @@
 #include "brd_lang_table.h"
 
 static const char *const s_json_ext[] = { "json", "jsonc", "jsonl", NULL };
-
 static const char *const s_json_files[] = { "package.json", "tsconfig.json", "jsconfig.json", "composer.json", NULL };
-
 static const char *const s_json_first[] = { "{", "[", NULL };
-
+static const BrdLangBracketPair s_json_brackets[] = { { "{", "}", 1, 1 }, { "[", "]", 1, 1 } };
+static const BrdLangAutoPair s_json_auto[] = { { "{", "}", 1, 1, 1 }, { "[", "]", 1, 1, 1 }, { "(", ")", 1, 1, 1 }, { "'", "'", 1, 1, 1 }, { "\"", "\"", 1, 1, 3 }, { "`", "`", 1, 1, 3 } };
 
 static const char *const s_js_ext[] = { "js", "mjs", "cjs", "jsx", "es6", NULL };
-
 static const char *const s_js_first[] = { "#!/usr/bin/env node", "\"use strict\"", "'use strict'", NULL };
-
+static const BrdLangBracketPair s_js_brackets[] = { { "${", "}", 2, 1 }, { "{", "}", 1, 1 }, { "[", "]", 1, 1 }, { "(", ")", 1, 1 } };
+static const BrdLangAutoPair s_js_auto[] = { { "${", "}", 2, 1, 0 }, { "{", "}", 1, 1, 0 }, { "[", "]", 1, 1, 0 }, { "(", ")", 1, 1, 0 }, { "'", "'", 1, 1, 3 }, { "\"", "\"", 1, 1, 1 }, { "`", "`", 1, 1, 3 }, { "/**", " */", 3, 3, 1 } };
 
 static const char *const s_ts_ext[] = { "ts", "mts", "cts", "tsx", NULL };
-
+static const BrdLangBracketPair s_ts_brackets[] = { { "${", "}", 2, 1 }, { "{", "}", 1, 1 }, { "[", "]", 1, 1 }, { "(", ")", 1, 1 } };
+static const BrdLangAutoPair s_ts_auto[] = { { "${", "}", 2, 1, 0 }, { "{", "}", 1, 1, 0 }, { "[", "]", 1, 1, 0 }, { "(", ")", 1, 1, 0 }, { "'", "'", 1, 1, 3 }, { "\"", "\"", 1, 1, 1 }, { "`", "`", 1, 1, 3 }, { "/**", " */", 3, 3, 1 } };
 
 static const char *const s_css_ext[] = { "css", NULL };
-
+static const BrdLangBracketPair s_css_brackets[] = { { "{", "}", 1, 1 }, { "[", "]", 1, 1 }, { "(", ")", 1, 1 } };
+static const BrdLangAutoPair s_css_auto[] = { { "{", "}", 1, 1, 3 }, { "[", "]", 1, 1, 3 }, { "(", ")", 1, 1, 3 }, { "\"", "\"", 1, 1, 3 }, { "'", "'", 1, 1, 3 } };
 
 static const char *const s_md_ext[] = { "md", "markdown", "mdown", "mkd", NULL };
-
 static const char *const s_md_first[] = { "# ", "## ", "```", NULL };
-
+static const BrdLangBracketPair s_md_brackets[] = { { "{", "}", 1, 1 }, { "[", "]", 1, 1 }, { "(", ")", 1, 1 } };
+static const BrdLangAutoPair s_md_auto[] = { { "{", "}", 1, 1, 0 }, { "[", "]", 1, 1, 0 }, { "(", ")", 1, 1, 0 }, { "<", ">", 1, 1, 1 } };
 
 static const char *const s_cs_ext[] = { "cs", NULL };
-
 static const char *const s_cs_first[] = { "using system", "namespace ", NULL };
-
+static const BrdLangBracketPair s_cs_brackets[] = { { "{", "}", 1, 1 }, { "[", "]", 1, 1 }, { "(", ")", 1, 1 } };
+static const BrdLangAutoPair s_cs_auto[] = { { "{", "}", 1, 1, 0 }, { "[", "]", 1, 1, 0 }, { "(", ")", 1, 1, 0 }, { "'", "'", 1, 1, 3 }, { "\"", "\"", 1, 1, 3 } };
 
 static const char *const s_ps_ext[] = { "ps1", "psm1", "psd1", NULL };
-
 static const char *const s_ps_first[] = { "#requires", "param(", "$erroractionpreference", NULL };
-
+static const BrdLangBracketPair s_ps_brackets[] = { { "{", "}", 1, 1 }, { "[", "]", 1, 1 }, { "(", ")", 1, 1 } };
+static const BrdLangAutoPair s_ps_auto[] = { { "{", "}", 1, 1, 0 }, { "[", "]", 1, 1, 0 }, { "(", ")", 1, 1, 0 }, { "@'", "\n'@", 2, 3, 3 }, { "@\"", "\n\"@", 2, 3, 3 }, { "\"", "\"", 1, 1, 1 }, { "'", "'", 1, 1, 3 }, { "<#", "#>", 2, 2, 0 } };
 
 static const char *const s_html_ext[] = { "html", "htm", "xhtml", "shtml", NULL };
-
 static const char *const s_html_first[] = { "<!doctype html", "<html", "<head", "<body", NULL };
-
+static const BrdLangBracketPair s_html_brackets[] = { { "<!--", "-->", 4, 3 }, { "{", "}", 1, 1 }, { "(", ")", 1, 1 } };
+static const BrdLangAutoPair s_html_auto[] = { { "{", "}", 1, 1, 0 }, { "[", "]", 1, 1, 0 }, { "(", ")", 1, 1, 0 }, { "'", "'", 1, 1, 0 }, { "\"", "\"", 1, 1, 0 }, { "<!--", "-->", 4, 3, 3 } };
 
 static const char *const s_xml_ext[] = { "xml", "xsl", "xsd", "svg", "csproj", "props", "targets", "resx", "xaml", NULL };
-
 static const char *const s_xml_files[] = { "pom.xml", "web.config", NULL };
-
 static const char *const s_xml_first[] = { "<?xml", NULL };
-
+static const BrdLangBracketPair s_xml_brackets[] = { { "<!--", "-->", 4, 3 }, { "<", ">", 1, 1 }, { "{", "}", 1, 1 }, { "(", ")", 1, 1 } };
+static const BrdLangAutoPair s_xml_auto[] = { { "{", "}", 1, 1, 0 }, { "[", "]", 1, 1, 0 }, { "(", ")", 1, 1, 0 }, { "\"", "\"", 1, 1, 1 }, { "'", "'", 1, 1, 1 }, { "<!--", "-->", 4, 3, 3 } };
 
 static const char *const s_ini_ext[] = { "ini", "conf", "properties", "cfg", "editorconfig", NULL };
-
 static const char *const s_ini_files[] = { ".editorconfig", NULL };
-
+static const BrdLangBracketPair s_ini_brackets[] = { { "{", "}", 1, 1 }, { "[", "]", 1, 1 }, { "(", ")", 1, 1 } };
 
 static const char *const s_bat_ext[] = { "bat", "cmd", NULL };
-
 static const char *const s_bat_first[] = { "@echo", "rem ", "::", NULL };
-
+static const BrdLangBracketPair s_bat_brackets[] = { { "{", "}", 1, 1 }, { "[", "]", 1, 1 }, { "(", ")", 1, 1 } };
 
 static const char *const s_csv_ext[] = { "csv", NULL };
 
-
 static const char *const s_php_ext[] = { "php", "php3", "php4", "php5", "phtml", "phps", NULL };
-
 static const char *const s_php_first[] = { "<?php", "<?=", NULL };
-
+static const BrdLangBracketPair s_php_brackets[] = { { "{", "}", 1, 1 }, { "[", "]", 1, 1 }, { "(", ")", 1, 1 } };
+static const BrdLangAutoPair s_php_auto[] = { { "{", "}", 1, 1, 1 }, { "[", "]", 1, 1, 1 }, { "(", ")", 1, 1, 1 }, { "'", "'", 1, 1, 3 }, { "\"", "\"", 1, 1, 3 }, { "/**", " */", 3, 3, 1 } };
 
 const BrdLangEntry brd_lang_entries[] = {
-    { BRD_LANG_JSON, "json", "JSON", s_json_ext, s_json_files, s_json_first },
-    { BRD_LANG_JS, "js", "JavaScript", s_js_ext, NULL, s_js_first },
-    { BRD_LANG_TS, "ts", "TypeScript", s_ts_ext, NULL, NULL },
-    { BRD_LANG_CSS, "css", "CSS", s_css_ext, NULL, NULL },
-    { BRD_LANG_MD, "md", "Markdown", s_md_ext, NULL, s_md_first },
-    { BRD_LANG_CS, "cs", "C#", s_cs_ext, NULL, s_cs_first },
-    { BRD_LANG_PS, "ps", "PowerShell", s_ps_ext, NULL, s_ps_first },
-    { BRD_LANG_HTML, "html", "HTML", s_html_ext, NULL, s_html_first },
-    { BRD_LANG_XML, "xml", "XML", s_xml_ext, s_xml_files, s_xml_first },
-    { BRD_LANG_INI, "ini", "INI", s_ini_ext, s_ini_files, NULL },
-    { BRD_LANG_BAT, "bat", "Batch", s_bat_ext, NULL, s_bat_first },
-    { BRD_LANG_CSV, "csv", "CSV", s_csv_ext, NULL, NULL },
-    { BRD_LANG_PHP, "php", "PHP", s_php_ext, NULL, s_php_first },
+    { BRD_LANG_JSON, "json", "JSON", s_json_ext, s_json_files, s_json_first, s_json_brackets, 2, s_json_auto, 6 },
+    { BRD_LANG_JS, "js", "JavaScript", s_js_ext, NULL, s_js_first, s_js_brackets, 4, s_js_auto, 8 },
+    { BRD_LANG_TS, "ts", "TypeScript", s_ts_ext, NULL, NULL, s_ts_brackets, 4, s_ts_auto, 8 },
+    { BRD_LANG_CSS, "css", "CSS", s_css_ext, NULL, NULL, s_css_brackets, 3, s_css_auto, 5 },
+    { BRD_LANG_MD, "md", "Markdown", s_md_ext, NULL, s_md_first, s_md_brackets, 3, s_md_auto, 4 },
+    { BRD_LANG_CS, "cs", "C#", s_cs_ext, NULL, s_cs_first, s_cs_brackets, 3, s_cs_auto, 5 },
+    { BRD_LANG_PS, "ps", "PowerShell", s_ps_ext, NULL, s_ps_first, s_ps_brackets, 3, s_ps_auto, 8 },
+    { BRD_LANG_HTML, "html", "HTML", s_html_ext, NULL, s_html_first, s_html_brackets, 3, s_html_auto, 6 },
+    { BRD_LANG_XML, "xml", "XML", s_xml_ext, s_xml_files, s_xml_first, s_xml_brackets, 4, s_xml_auto, 6 },
+    { BRD_LANG_INI, "ini", "INI", s_ini_ext, s_ini_files, NULL, s_ini_brackets, 3, NULL, 0 },
+    { BRD_LANG_BAT, "bat", "Batch", s_bat_ext, NULL, s_bat_first, s_bat_brackets, 3, NULL, 0 },
+    { BRD_LANG_CSV, "csv", "CSV", s_csv_ext, NULL, NULL, NULL, 0, NULL, 0 },
+    { BRD_LANG_PHP, "php", "PHP", s_php_ext, NULL, s_php_first, s_php_brackets, 3, s_php_auto, 6 },
 };
 
 const size_t brd_lang_entry_count =

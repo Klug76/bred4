@@ -43,6 +43,7 @@ typedef struct {
     uint8_t brk_kind;        /* BrdBracketKind                         */
     int32_t brk_row0, brk_col0;
     int32_t brk_row1, brk_col1;
+    uint8_t brk_len0, brk_len1;  /* literal byte lengths               */
 
     bool    show_invisibles;
     bool    caret_visible;   /* blink phase; renderer draws when set */
