@@ -35,6 +35,8 @@ python -I tools/make_lex_a_golden.py --check
 Грамматики — `tools/grammars/` (VS Code, MIT, `LICENSE.vscode.txt` там же).
 Oracle снят `vscode-textmate` 9.3.2 + `vscode-oniguruma` (MIT), исходный
 пробник — `lex_probe1/r3_oracle`; в поставку Node/Oniguruma не входят.
+Корневая грамматика php — `text.html.php` (как в VS Code), `text.html.derivative`
+резолвится в `text.html.basic` тем же алиасом, что и в генераторе.
 Корпус `highlighting-tests` — MIT (VS Code); копия лицензии лежит рядом.
 Семплы `src/corpus/` — из того же пробника, используются только для
 воспроизводимости фикстур.

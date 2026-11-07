@@ -1,18 +1,24 @@
 # Handoff: ярус A (подсветка) — состояние 2026-11-07
 
-Дата: 2026-11-07. Статус: **A1–A5, A5-tail, A6.1–A6.5 (Debug), A7.1–A7.5
-сделаны; аудит A1–A5 закрыт (O1/O2/O3/O4/O5/O9/O10), `gate.bat` 47/47 +
-perf 3/3.**
-Следующий — **A7.6/A9 (приёмка, docs, Release — только по указанию автора)**;
-кандидат после — A7.7 (A-таблицы TS/C#/PS), затем A6.6/A8.
+> **Актуальный сводный handoff — `handoff_tier_a.md`.** Этот файл —
+> подробная хронология и приложение.
+
+Дата: 2026-11-07. Статус: **A1–A5, A5-tail, A6.1–A6.6 (Debug/Release), A7.1–A7.5
+сделаны; аудит A1–A5 закрыт (O1/O2/O3/O4/O5/O9/O10); ручная GUI-приёмка
+A7.1–A7.5 пройдена; Debug- и Release-гейты 47/47 + perf 3/3.**
+Позже 07.11: аудит подсветки и фикс php-корня (`text.html.php`, баг
+`3_in_1.php`) — §6; находки аудита внесены в A8 плана.
+Следующий — **A7.7 (A-таблицы TS/C#/PS)** или A8 (perf/память MD), затем A9
+(финальные docs, ручная приёмка Release — по указанию автора).
 
 Читать первым этот файл. Документы:
+- `docs/notes/handoff_tier_a.md` — сводный актуальный handoff;
 - `docs/notes/plan_a7_2026-11-07.md` — A7: реестр, персистенция, UI, тема, T7.1;
 - `docs/notes/plan_a7_5_2026-11-07.md` — A7.5: скобки по спанам и
   language-configuration;
 - `docs/notes/plan_a6_audit_2026-11-07.md` — закрытие аудита и A6;
 - `docs/notes/lex_a_scheduler.md` — контракт планировщика/капов (A6.2–A6.4);
-- `docs/notes/lex_perf.md` — замеры 10 МБ Debug;
+- `docs/notes/lex_perf.md` — замеры 10 МБ Debug/Release (`bench_lex`);
 - `docs/notes/plan_tier_a_2026-11-07.md` — весь ярус A (A1–A9);
 - `docs/notes/audit_a1_a5_2026-11-07.md` — аудит и статусы находок;
 - `docs/notes/lex_a_nested.md`, `lex_a_golden.md`, `lex_a_captures.md` —
@@ -45,8 +51,8 @@ SVN и `bred4.exe` не трогались. Запуск exe — только с
   (Application + Current type). **Тема:** Light/Dark (`BrdTheme`), PNG-дамп
   использует ту же палитру.
 - **Golden:** 10 A-языков на вендоренных ассетах. Agreement 99–100% кроме
-  MD 98.99 (17 FN) и PHP 98.51 (9 FP); class: JSON 99.4, INI/CSV/CSS 100,
-  HTML 94.8, JS 99.7, XML 82.7, MD 91.5, PHP 96.5, BAT 99.3.
+  MD 98.99 (17 FN) и PHP 98.34 (9 FP, 1 FN); class: JSON 99.4, INI/CSV/CSS 100,
+  HTML 94.8, JS 99.7, XML 82.7, MD 91.5, PHP 96.3, BAT 99.3.
 - **Ассеты герметичны:** `tests/assets/lex_a/{src,oracle}` вендорены
   (highlighting-tests MIT + малые семплы + oracle-дампы); ctest читает только
   checked-in `.gold`; Node/oracle в тестах не участвуют.
@@ -190,17 +196,21 @@ Golden (порог agreement/class):
 | CSS | 100.00% | 100.0% | ≥99.0 / ≥99.0 |
 | XML | 100.00% | 82.7% | ≥99.5 / ≥80.0 |
 | MD | 98.99% | 91.5% | ≥98.0 / ≥90.0 |
-| PHP | 98.51% | 96.5% | ≥97.5 / ≥95.0 |
+| PHP | 98.34% | 96.3% | ≥97.5 / ≥95.0 |
 | `html_small` | 100.00% | 98.1% | ≥99.5 / ≥94.0 |
 
 Остатки: BAT 2 FN, JS 9 FN, MD 17 FN (italic/bold/strikethrough,
-named-backref), PHP 9 FP.
+named-backref), PHP 9 FP 1 FN.
 
-Perf (Debug, 10 МБ JSON): открытие 112.8 мс, полный A-скан 25.3 мс
-(~386 МБ/с), повторная строка 2.97 мкс; оценка фона — ~2 МБ за 5-мс тик.
-Release-цифры и MD 10 МБ не сняты (Release — по указанию автора).
+Perf (`bench_lex`, 10 МБ, 2026-11-07): JSON — Debug открытие 1083 мс
+(doc 105 + cells 977 + attach 0.5), скан 34.7 мс (288 МБ/с); Release открытие
+404 мс (15.5 + 387.9 + 0.2), скан 12.5 мс (800 МБ/с); память +2.7 МБ.
+MD (1.35 млн строк) — Debug скан 27.8 с, Release 5.8 с (~2 МБ/с), память
++126 МБ (doc ~65 + lex ~61); это верхняя оценка для частых fence'ов, A8.
+Повторная строка JSON — 2.97 мкс (ранее, Debug). Release-гейт: 47/47 +
+perf 3/3.
 
-Размеры таблиц: MD 13.3 МБ C / 161 611 ins; PHP 6.3 МБ / 74 728;
+Размеры таблиц: MD 13.3 МБ C / 161 611 ins; PHP 6.5 МБ / 79 073;
 HTML 5.2 МБ / 58 742; JS 2.8 МБ / 37 925; CSS 1.5 МБ / 6 877;
 XML 37 КБ / 278. VM на MD резервирует ~8 МБ scratch на документ.
 
@@ -212,6 +222,16 @@ XML 37 КБ / 278. VM на MD резервирует ~8 МБ scratch на док
   TS/C#/PS остаются на B (A-таблиц нет) — кандидат A7.7. Отдельный нюанс: у JSON
   ключ по color-классу — TYPE, не STRING, поэтому `{`/`[` внутри ключа-строки
   не фильтруется; редкий случай, решение — scope-флаг в A-спанах (A7.7/A8).
+  GUI-приёмка 07.11 пройдена; попутно исправлены пустые тултипы
+  (`iItem` → `TB_GETBUTTON`) и обновление пары после смены подсветки
+  (`win_edit_lex_refresh` → `bracket_refresh`).
+- **JS regex внутри PHP-ветки (исправлено 07.11, A8):** причина — php-таблица
+  строилась от `source.php`, html/js/css были достижимы только из heredoc,
+  html вне `<?php ?>` красился php-фолбэком; oracle/golden тоже снимались от
+  `source.php`. Фикс: корень php → `text.html.php` (injection `#php-tag`);
+  `state-depth` skips 440 → 0, ins 74 728 → 79 073 (+5.8%), golden 98.34% /
+  class 96.3% (FP=9, FN=1) против переснятого oracle. Диагностика:
+  `bench_lex --dump <file> <row> [count]`.
 - **Две панели:** lex-бюджет делится (до ~10 мс на 15 мс при активном фоне),
   строки не дублируются, но doc-level метки «в этом тике уже сканировали» нет.
 - **XML multi-line:** guard не даёт OOB, корректной раскраски нет; вариант —
@@ -229,19 +249,20 @@ XML 37 КБ / 278. VM на MD резервирует ~8 МБ scratch на док
 - **Per-type карта** ограничена 16 записями; «Auto»-запись явная, удаления
   оверрайда в UI пока нет.
 - **Sniff** — литеральные префиксы, не полные `firstLineMatch`-регексы.
-- **Ручная GUI-приёмка** A7.1–A7.4 (меню/тулбар/Settings/тёмная тема) ещё
-  не выполнялась: exe не запускался.
+- **Ручная GUI-приёмка** A7.1–A7.5 выполнена 2026-11-07 с разрешения автора
+  (меню/тулбар/Settings/темы/T7.1); найдены и исправлены пустые тултипы и
+  refresh пары скобок. Остаток — ручная приёмка Release (A9).
 
 ## 7. Что дальше
 
-1. **A7.6 / A9:** приёмка, Release-сборка и Release-perf, ARCHITECTURE/PLAN/
-   REQUIREMENTS, `docs/third_party.md`, финальный handoff.
-2. **A7.7 (кандидат):** A-таблицы TS/C#/PS. PS/TS — чисто; у C# 677 capped
+1. **A7.7 (кандидат):** A-таблицы TS/C#/PS. PS/TS — чисто; у C# 677 capped
    subroutine calls и 54 пропущенных unbounded-lookbehind, пороги мерить по
    oracle/golden. После A7.7 T7.1 у всех языков на A.
-3. **A6.6:** Release-открытие/скан 10 МБ и MD-память.
-4. **A8:** trie/AC, статические lookbehind-наборы, размер таблиц,
-   `lex_perf.md`.
+2. **A8:** trie/AC, статические lookbehind-наборы, размер таблиц, стоимость
+   MD (Release 5.8 с на 10 МБ, ~61 МБ лекса), находки аудита 07.11
+   (`plan_tier_a_2026-11-07.md`, A8), `lex_perf.md`.
+3. **A9:** финальные ARCHITECTURE/PLAN/REQUIREMENTS/handoff/third_party,
+   ручная приёмка Release (по указанию автора).
 
 ## 8. Файлы
 
@@ -259,7 +280,8 @@ XML 37 КБ / 278. VM на MD резервирует ~8 МБ scratch на док
 - `src/core/brd_doc.{h,c}` — `touch_content`, `lex_valid_to`, `lex_scan_*`,
   `text_bytes`.
 - `src/core/brd_mru.{h,c}` — `lang`, формат v2.
-- `src/core/brd_bracket.{h,c}` — T7 (пока зашитая таблица).
+- `src/core/brd_bracket.{h,c}` — T7/T7.1: пары из реестра языка,
+  провайдер `BrdBracketLex`, многосимвольные литералы.
 
 **Платформа**
 - `win_session.{h,c}` — per-file `lang`, установка документа.
@@ -270,11 +292,13 @@ XML 37 КБ / 278. VM на MD резервирует ~8 МБ scratch на док
 - `render/win_edit_renderer_d2d.c`, `render/win_theme.{h,c}`.
 
 **Тесты**
-- `test_brd_lex_a` (39), `test_brd_lex_a_doc` (19),
-  `test_brd_lex_a_tables` (12), `test_brd_lex` (мэппинг/sniff/B),
+- `test_brd_lex_a` (40), `test_brd_lex_a_doc` (22),
+  `test_brd_lex_a_tables` (12), `test_brd_bracket` (19),
+  `test_brd_lex` (мэппинг/sniff/B/реестр скобок),
   `test_brd_mru` (11), `test_session_win32` (15),
   `test_recovery_win32` (15), `test_prefs_win32` (9),
-  `test_edit_win32` (+`LexPrimeAndBackgroundScan`), `test_render_win32`
+  `test_edit_win32` (+`LexPrimeAndBackgroundScan`,
+  `BracketRefreshAfterLexChange`), `test_render_win32`
   (+`theme_change_keeps_row_cache`), `test_monkey_*`, `test_hermetic`.
 
 ## 9. Команды
@@ -302,8 +326,15 @@ Debug-лог приложения — `bred4_dbg.log` рядом с exe, не в
 
 ## 10. Чек-лист принимающего
 
-- [ ] `gate.bat` зелёный; `gen_lex_vm.py --all --check`,
-      `gen_lang_table.py --check`, `make_lex_a_golden.py --check` сходятся.
+- [x] `gate.bat` зелёный; `gen_lex_vm.py --all --check`,
+      `gen_lang_table.py --check`, `make_lex_a_golden.py --check` сходятся
+      (проверено 2026-11-07: 47/47 + perf 3/3).
+- [x] Ручная GUI-приёмка A7.1–A7.5 (2026-11-07): меню/тулбар/Settings/
+      темы/T7.1; найдены и исправлены пустые тултипы и refresh пары скобок
+      (`plan_a7_5_2026-11-07.md` §8). Остаток — Release (A9).
+- [x] Release (2026-11-07, по указанию автора): `gate.bat release` —
+      Release-сборка, 47/47 + perf 3/3; `bench_lex` 10 МБ — в `lex_perf.md`.
+      Ручная приёмка Release — ещё впереди (A9).
 - [ ] Не редактировать `src/core/lex/types/*`, `brd_lang_table.*` вручную.
 - [ ] При правке парсера/классов — перегенерировать таблицы, прогнать golden,
       пороги в `test_brd_lex_a.c` обновлять по факту.

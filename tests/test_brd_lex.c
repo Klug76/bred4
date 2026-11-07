@@ -418,7 +418,7 @@ UTEST_F(LexFixture, all_languages_smoke)
         { BRD_LANG_INI,  "key=value\n" },
         { BRD_LANG_BAT,  "if exist x echo ok\n" },
         { BRD_LANG_CSV,  "a,\"b\",1\n" },
-        { BRD_LANG_PHP,  "$x = 1;\n" },
+        { BRD_LANG_PHP,  "<?php $x = 1;\n" },
     };
     for (size_t i = 0; i < sizeof(samples) / sizeof(samples[0]); i++)
         EXPECT_TRUE(lex_sample(utest_fixture->pool, samples[i].text,

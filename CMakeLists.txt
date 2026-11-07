@@ -574,6 +574,11 @@ if (WIN32)
   add_executable(bench_decode_mem_win32 tests/bench_decode_mem_win32.c ${VMEM_SRC})
   target_link_libraries(bench_decode_mem_win32 PRIVATE bred4_core psapi)
   target_compile_definitions(bench_decode_mem_win32 PRIVATE FLO_DEBUG_MODE=0)
+
+  # Tier-A open/scan timings for 10-MB JSON/Markdown documents.
+  add_executable(bench_lex tests/bench_lex.c ${VMEM_SRC})
+  target_link_libraries(bench_lex PRIVATE bred4_core psapi)
+  target_compile_definitions(bench_lex PRIVATE FLO_DEBUG_MODE=0)
 endif()
 
 # The ASan runtime DLL sits next to cl.exe; copy it next to the binaries so

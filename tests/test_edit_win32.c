@@ -5744,6 +5744,28 @@ UTEST(Edit, LexPrimeAndBackgroundScan)
     ASSERT_TRUE(ticks > 0);
 }
 
+UTEST(Edit, BracketRefreshAfterLexChange)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("(a) x\n");
+    ASSERT_TRUE(brd_lex_attach(g_doc, BRD_LANG_JS));
+
+    win_edit_set_highlight_brackets(g_edit, true);
+    ASSERT_EQ(BRD_BRACKET_MATCH, (int)cur_view().brk_kind);
+
+    ASSERT_TRUE(brd_lex_attach(g_doc, BRD_LANG_NONE));
+    win_edit_lex_refresh(g_edit);
+    ASSERT_EQ(BRD_BRACKET_NONE, (int)cur_view().brk_kind);
+
+    ASSERT_TRUE(brd_lex_attach(g_doc, BRD_LANG_JS));
+    win_edit_lex_refresh(g_edit);
+    BrdView v = cur_view();
+    ASSERT_EQ(BRD_BRACKET_MATCH, (int)v.brk_kind);
+    ASSERT_EQ(0, v.brk_col0);
+    ASSERT_EQ(2, v.brk_col1);
+    win_edit_set_highlight_brackets(g_edit, false);
+}
+
 UTEST_STATE();
 int main(int argc, const char *const argv[])
 {
