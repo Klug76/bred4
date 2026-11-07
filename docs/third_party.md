@@ -27,6 +27,17 @@ MIT (`LICENSE.vscode.txt` скопирован в `tools/grammars/`). Отдел
 | PHP | `php/php.tmLanguage.json` (+ `html.tmLanguage.json`) | VS Code MIT (textmate/php.tmbundle) | vendored 07.11 |
 | CSV | `csv/csv.tmLanguage.json` | MIT (mechatroner/vscode_rainbow_csv) | vendored 07.11 |
 
+## Тестовые ассеты подсветки (`tests/assets/lex_a/`)
+
+- `src/highlighting-tests/` — корпус VS Code `highlighting-tests` (MIT,
+  `src/LICENSE.vscode.txt`), 27 файлов; исходные сниппеты для oracle/golden.
+- `src/corpus/` — малые семплы из пробника `lex_probe1/r5_runtime/corpus`
+  (JSON/INI/HTML/CSS/PHP/XML/CSV); большие стресс-файлы не входят.
+- `oracle/` — дампы `vscode-textmate` 9.3.2 (`lex_probe1/r3_oracle`), MIT;
+  используются только `tools/make_lex_a_golden.py`, не тестами.
+- `*.gold` — сгенерированные фикстуры (hex текста + класс на байт); читаются
+  ctest без Node.
+
 ## Не поставляется (только пробники/референсы)
 
 - **vscode-textmate 9.3.2** и **vscode-oniguruma** — oracle в `lex_probe1/r3_oracle`

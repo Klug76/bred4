@@ -16,6 +16,10 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifndef BRED4_TEST_ASSETS_DIR
+#define BRED4_TEST_ASSETS_DIR "assets"
+#endif
+
 struct DocFixture { FloPool *pool; BrdDoc *doc; BrdFile *file; };
 
 UTEST_F_SETUP(DocFixture)
@@ -131,6 +135,49 @@ static char *doc_to_text(BrdDoc *doc)
     }
     buf[off] = 0;
     return buf;
+}
+
+/* Rebuild UTF-8 text from the hex column of a checked-in `.gold` fixture. */
+static char *gold_to_text(const char *fixture)
+{
+    char path[512];
+    snprintf(path, sizeof(path), "%s/lex_a/%s.gold",
+             BRED4_TEST_ASSETS_DIR, fixture);
+    FILE *f = fopen(path, "r");
+    if (!f) return NULL;
+    size_t cap = 4096, len = 0;
+    char *out = (char *)malloc(cap);
+    static char line[1 << 20];
+    while (out && fgets(line, sizeof(line), f)) {
+        size_t ln = strlen(line);
+        while (ln && (line[ln - 1] == '\n' || line[ln - 1] == '\r'))
+            line[--ln] = 0;
+        char *tab = strchr(line, '\t');
+        if (!tab) continue;
+        *tab = 0;
+        size_t n = strlen(line) / 2;
+        if (len + n + 2 > cap) {
+            while (len + n + 2 > cap) cap *= 2;
+            char *nb = (char *)realloc(out, cap);
+            if (!nb) {
+                free(out);
+                out = NULL;
+                break;
+            }
+            out = nb;
+        }
+        for (size_t i = 0; i < n; i++) {
+            int hi = line[2 * i];
+            int lo = line[2 * i + 1];
+            hi = hi <= '9' ? hi - '0' : (hi | 32) - 'a' + 10;
+            lo = lo <= '9' ? lo - '0' : (lo | 32) - 'a' + 10;
+            out[len++] = (char)((hi << 4) | lo);
+        }
+        out[len++] = '\n';
+    }
+    fclose(f);
+    if (out) out[len] = 0;
+    return out;
 }
 
 static bool scan_all(BrdDoc *doc)
@@ -309,6 +356,17 @@ UTEST_F(DocFixture, incremental_php)
     run_incremental(utest_result, utest_fixture->doc, BRD_LANG_PHP, "x");
 }
 
+UTEST_F(DocFixture, asset_incremental_html)
+{
+    char *text = gold_to_text("html");
+    ASSERT_TRUE(text != NULL);
+    utest_fixture->doc = build_doc(utest_fixture->pool, text, BRD_LANG_HTML,
+                                   &utest_fixture->file);
+    free(text);
+    ASSERT_TRUE(utest_fixture->doc != NULL);
+    run_incremental(utest_result, utest_fixture->doc, BRD_LANG_HTML, "div");
+}
+
 /* ── convergence / watermark ──────────────────────────────────────────── */
 
 UTEST_F(DocFixture, convergence_small_edit)
@@ -400,6 +458,32 @@ UTEST_F(DocFixture, scan_step_budget_deterministic)
     for (int i = 0; i < n1; i++)
         ASSERT_EQ(seq1[i], seq2[i]);
     fresh_close(&fd);
+}
+
+UTEST_F(DocFixture, scan_to_target)
+{
+    char text[800];
+    size_t off = 0;
+    for (int i = 0; i < 100; i++)
+        off += (size_t)snprintf(text + off, sizeof(text) - off, "k%d=1\n", i);
+    ASSERT_TRUE(open_text(utest_fixture, text, BRD_LANG_INI));
+    BrdDoc *doc = utest_fixture->doc;
+    int line_count = doc->line_count;
+
+    ASSERT_EQ(0, brd_lex_scan_next_row(doc));
+    ASSERT_TRUE(brd_lex_scan_to(doc, 10, 1u << 20));
+    ASSERT_EQ(11, brd_lex_scan_next_row(doc));
+    ASSERT_TRUE(brd_lex_valid_to(doc) >= 11u);
+    ASSERT_TRUE(brd_lex_scan_active(doc));
+
+    ASSERT_FALSE(brd_lex_scan_to(doc, 50, 1));
+    ASSERT_EQ(12, brd_lex_scan_next_row(doc));
+    ASSERT_TRUE(brd_lex_valid_to(doc) >= 12u);
+
+    ASSERT_TRUE(brd_lex_scan_to(doc, -1, 1u << 20));
+    ASSERT_EQ(line_count, brd_lex_scan_next_row(doc));
+    ASSERT_EQ((uint32_t)line_count, brd_lex_valid_to(doc));
+    ASSERT_FALSE(brd_lex_scan_active(doc));
 }
 
 UTEST_MAIN();

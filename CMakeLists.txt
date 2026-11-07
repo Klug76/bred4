@@ -294,6 +294,8 @@ bred4_add_test(test_brd_lex_a)
 target_compile_definitions(test_brd_lex_a PRIVATE
   BRED4_TEST_ASSETS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/assets")
 bred4_add_test(test_brd_lex_a_doc)
+target_compile_definitions(test_brd_lex_a_doc PRIVATE
+  BRED4_TEST_ASSETS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/assets")
 bred4_add_test(test_brd_bracket)
 
 # Document session: ownership of the file/document pair, the dirty rule,

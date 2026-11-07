@@ -1185,6 +1185,46 @@ static double gold_class_pct(const GoldStats *st)
     return st->both ? 100.0 * (double)st->cls_same / (double)st->both : 0.0;
 }
 
+typedef struct {
+    BrdLang lang;
+    const char *fixture;
+} GoldFixture;
+
+static const GoldFixture k_gold_fixtures[] = {
+    { BRD_LANG_JSON, "json_small" },
+    { BRD_LANG_INI, "ini_small" },
+    { BRD_LANG_BAT, "batch" },
+    { BRD_LANG_CSV, "csv" },
+    { BRD_LANG_HTML, "html_small" },
+    { BRD_LANG_HTML, "html" },
+    { BRD_LANG_JS, "javascript" },
+    { BRD_LANG_CSS, "css" },
+    { BRD_LANG_XML, "xml_small" },
+    { BRD_LANG_MD, "markdown" },
+    { BRD_LANG_PHP, "php" },
+};
+
+UTEST(lex_a_golden, coverage)
+{
+    enum { NFIX = (int)(sizeof(k_gold_fixtures) / sizeof(k_gold_fixtures[0])) };
+    for (int lang = 0; lang < BRD_LANG_COUNT; lang++) {
+        if (!brd_lex_a_grammar((BrdLang)lang)) continue;
+        int found = 0;
+        for (int i = 0; i < NFIX; i++)
+            if (k_gold_fixtures[i].lang == (BrdLang)lang) found = 1;
+        ASSERT_TRUE_MSG(found, brd_lang_name((BrdLang)lang));
+    }
+    for (int i = 0; i < NFIX; i++) {
+        ASSERT_TRUE(brd_lex_a_grammar(k_gold_fixtures[i].lang) != NULL);
+        char path[512];
+        snprintf(path, sizeof(path), "%s/lex_a/%s.gold",
+                 BRED4_TEST_ASSETS_DIR, k_gold_fixtures[i].fixture);
+        FILE *f = fopen(path, "r");
+        ASSERT_TRUE_MSG(f != NULL, path);
+        fclose(f);
+    }
+}
+
 UTEST(lex_a_golden, json)
 {
     GoldStats st;
