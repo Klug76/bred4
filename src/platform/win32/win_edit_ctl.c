@@ -76,6 +76,18 @@ void win_edit_set_doc(HWND edit, BrdDoc *doc)
     SendMessageW(GetParent(edit), BRED4WM_CARET, (WPARAM)edit, 0);
 }
 
+void win_edit_set_theme(HWND edit, const BrdTheme *theme)
+{
+    EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
+    if (!st || !st->vt || !theme) return;
+    if (st->theme_valid && memcmp(&st->theme, theme, sizeof *theme) == 0)
+        return;
+    st->theme = *theme;
+    st->theme_valid = true;
+    st->vt->set_theme(st->renderer, theme);
+    InvalidateRect(edit, NULL, FALSE);
+}
+
 void win_edit_lex_refresh(HWND edit)
 {
     EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);

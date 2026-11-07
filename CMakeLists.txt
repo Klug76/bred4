@@ -161,6 +161,7 @@ set(BRED4_EDIT_SOURCES
 )
 set(BRED4_RENDER_SOURCES
   src/platform/win32/render/win_edit_renderer_d2d.c
+  src/platform/win32/render/win_theme.c
   src/platform/win32/d2d_com/win_d2d_wrap.cpp
 )
 set(BRED4_TOAST_SOURCES src/platform/win32/win_toast.c)

@@ -1,6 +1,7 @@
 #define _CRT_SECURE_NO_WARNINGS
 #include "win_edit_renderer.h"
 #include "win_edit_glyphs.h"
+#include "win_theme.h"
 #include "platform/win32/d2d_com/win_d2d_wrap.h"
 #include "platform/win32/win_log.h"
 #include "core/brd_grid.h"
@@ -48,33 +49,11 @@ static const WCHAR *k_font_candidates[FONT_COUNT][5] = {
 
 static WCHAR g_font_families[FONT_COUNT][64];
 
-static const BrdColor COL_BG       = { 1.0f, 1.0f, 1.0f, 1.0f };
-static const BrdColor COL_TEXT     = { 0.0f, 0.0f, 0.0f, 1.0f };
-static const BrdColor COL_CARET    = { 0.0f, 0.0f, 0.0f, 1.0f };
-static const BrdColor COL_DIM      = { 0.55f, 0.55f, 0.55f, 1.0f };
-static const BrdColor COL_GUTTER   = { 0.94f, 0.94f, 0.94f, 1.0f };
-static const BrdColor COL_SEL      = { 0.678f, 0.839f, 1.0f, 1.0f };
-static const BrdColor COL_BRACKET  = { 0.80f, 0.88f, 0.98f, 1.0f };
-static const BrdColor COL_XHAIR    = { 0.937f, 0.937f, 0.937f, 0.5f };
-static const BrdColor COL_CARET_BLK = { 0.0f, 0.0f, 0.0f, 0.45f };
-
-/* Tier-B syntax palette, indexed by BrdLexKind - 1 (style - 2). */
-static const BrdColor COL_SYNTAX[BRD_LEX_SYNTAX_COUNT] = {
-    { 0.00f, 0.50f, 0.00f, 1.0f },   /* comment  */
-    { 0.64f, 0.08f, 0.08f, 1.0f },   /* string   */
-    { 0.00f, 0.00f, 0.80f, 1.0f },   /* keyword  */
-    { 0.00f, 0.50f, 0.50f, 1.0f },   /* number   */
-    { 0.35f, 0.10f, 0.60f, 1.0f },   /* const    */
-    { 0.00f, 0.45f, 0.60f, 1.0f },   /* type     */
-    { 0.55f, 0.35f, 0.00f, 1.0f },   /* function */
-    { 0.25f, 0.25f, 0.55f, 1.0f },   /* variable */
-    { 0.38f, 0.38f, 0.38f, 1.0f },   /* punct    */
-    { 0.38f, 0.38f, 0.38f, 1.0f },   /* operator */
-    { 0.50f, 0.25f, 0.50f, 1.0f },   /* preproc  */
-    { 0.45f, 0.10f, 0.10f, 1.0f },   /* tag      */
-    { 0.55f, 0.25f, 0.05f, 1.0f },   /* attr     */
-    { 0.30f, 0.30f, 0.30f, 1.0f },   /* markup   */
-};
+static BrdColor rgb(BrdThemeColor c)
+{
+    BrdColor o = { c.r, c.g, c.b, c.a };
+    return o;
+}
 
 typedef struct {
     uint32_t u16_off;    /* segment text inside the row's UTF-16 buffer */
@@ -145,6 +124,7 @@ struct EditRenderer {
     BrdBrush        *brush_bracket;
     BrdBrush        *brush_syntax[BRD_LEX_SYNTAX_COUNT];
     uint8_t          syntax_count;
+    BrdTheme         theme;
 
     UINT     dpi;
     float    font_pt;
@@ -280,11 +260,13 @@ static uint32_t cmap_index_of_byte(const BrdDeriv *d, uint32_t byte_off)
 
 /* ── device resources ──────────────────────────────────────────────── */
 
-static bool create_syntax_palette(BrdRenderTarget *rt, BrdBrush **dst)
+static bool create_syntax_palette(BrdRenderTarget *rt, const BrdTheme *theme,
+                                   BrdBrush **dst)
 {
     for (int i = 0; i < BRD_LEX_SYNTAX_COUNT; i++) {
         dst[i] = NULL;
-        if (FAILED(brd_d2d_target_create_brush(rt, COL_SYNTAX[i], &dst[i])))
+        if (FAILED(brd_d2d_target_create_brush(rt, rgb(theme->syntax[i]),
+                                               &dst[i])))
             return false;
     }
     return true;
@@ -298,7 +280,7 @@ static void release_syntax_palette(BrdBrush **pal)
     }
 }
 
-static void release_device_resources(EditRenderer *r)
+static void release_brushes(EditRenderer *r)
 {
     release_syntax_palette(r->brush_syntax);
     r->syntax_count = 0;
@@ -311,32 +293,38 @@ static void release_device_resources(EditRenderer *r)
     brd_d2d_brush_release(r->brush_xhair);      r->brush_xhair      = NULL;
     brd_d2d_brush_release(r->brush_caret_blk);  r->brush_caret_blk  = NULL;
     brd_d2d_brush_release(r->brush_bracket);    r->brush_bracket    = NULL;
+}
+
+static void release_device_resources(EditRenderer *r)
+{
+    release_brushes(r);
     brd_d2d_target_release(r->rt);
     r->rt = NULL;
 }
 
 static bool create_standard_brushes(EditRenderer *r)
 {
+    const BrdTheme *t = &r->theme;
     bool ok =
-        SUCCEEDED(brd_d2d_target_create_brush(r->rt, COL_TEXT,
+        SUCCEEDED(brd_d2d_target_create_brush(r->rt, rgb(t->text),
                                               &r->brush_text))
-        && SUCCEEDED(brd_d2d_target_create_brush(r->rt, COL_BG,
+        && SUCCEEDED(brd_d2d_target_create_brush(r->rt, rgb(t->bg),
                                                  &r->brush_bg))
-        && SUCCEEDED(brd_d2d_target_create_brush(r->rt, COL_CARET,
+        && SUCCEEDED(brd_d2d_target_create_brush(r->rt, rgb(t->caret),
                                                  &r->brush_caret))
-        && SUCCEEDED(brd_d2d_target_create_brush(r->rt, COL_DIM,
+        && SUCCEEDED(brd_d2d_target_create_brush(r->rt, rgb(t->dim),
                                                  &r->brush_dim))
-        && SUCCEEDED(brd_d2d_target_create_brush(r->rt, COL_GUTTER,
+        && SUCCEEDED(brd_d2d_target_create_brush(r->rt, rgb(t->gutter),
                                                  &r->brush_gutter))
-        && SUCCEEDED(brd_d2d_target_create_brush(r->rt, COL_SEL,
+        && SUCCEEDED(brd_d2d_target_create_brush(r->rt, rgb(t->sel),
                                                  &r->brush_sel))
-        && SUCCEEDED(brd_d2d_target_create_brush(r->rt, COL_XHAIR,
+        && SUCCEEDED(brd_d2d_target_create_brush(r->rt, rgb(t->xhair),
                                                  &r->brush_xhair))
-        && SUCCEEDED(brd_d2d_target_create_brush(r->rt, COL_CARET_BLK,
+        && SUCCEEDED(brd_d2d_target_create_brush(r->rt, rgb(t->caret_block),
                                                  &r->brush_caret_blk))
-        && SUCCEEDED(brd_d2d_target_create_brush(r->rt, COL_BRACKET,
+        && SUCCEEDED(brd_d2d_target_create_brush(r->rt, rgb(t->bracket),
                                                  &r->brush_bracket))
-        && create_syntax_palette(r->rt, r->brush_syntax);
+        && create_syntax_palette(r->rt, t, r->brush_syntax);
     if (ok)
         r->syntax_count = (uint8_t)BRD_LEX_SYNTAX_COUNT;
     else
@@ -356,6 +344,20 @@ static bool create_device_resources(EditRenderer *r)
         return false;
     }
     return true;
+}
+
+/* Colors live in brushes only; the row cache holds style indices, so a
+ * theme change rebuilds brushes and leaves the cache intact. */
+static void d2d_set_theme(EditRenderer *r, const BrdTheme *theme)
+{
+    if (!r || !theme) return;
+    r->theme = *theme;
+    if (!r->rt) return;
+    release_brushes(r);
+    if (!create_standard_brushes(r)) {
+        win_log(WIN_LOG_ERROR, "theme: brush creation failed");
+        release_device_resources(r);
+    }
 }
 
 static void pick_font_families(EditRenderer *r)
@@ -1460,7 +1462,7 @@ static bool d2d_paint_rows(EditRenderer *r, const BrdView *view,
     if (last_v > total) last_v = total;
 
     brd_d2d_target_begin_draw(r->rt);
-    brd_d2d_target_clear(r->rt, COL_BG);
+    brd_d2d_target_clear(r->rt, rgb(r->theme.bg));
 
     BrdFillRect fills[MAX_FRAME_FILLS];
     uint32_t nf = compute_fills(r, view, fills, MAX_FRAME_FILLS);
@@ -1600,16 +1602,16 @@ static bool d2d_render_png(EditRenderer *r, const BrdView *view,
     BrdBrush *bs = NULL, *bx = NULL, *bcb = NULL, *bbr = NULL;
     BrdBrush *syn[BRD_LEX_SYNTAX_COUNT] = { 0 };
     bool brushes_ok =
-        SUCCEEDED(brd_d2d_target_create_brush(target, COL_TEXT, &bt))
-        && SUCCEEDED(brd_d2d_target_create_brush(target, COL_BG, &bb))
-        && SUCCEEDED(brd_d2d_target_create_brush(target, COL_CARET, &bc))
-        && SUCCEEDED(brd_d2d_target_create_brush(target, COL_DIM, &bd))
-        && SUCCEEDED(brd_d2d_target_create_brush(target, COL_GUTTER, &bg))
-        && SUCCEEDED(brd_d2d_target_create_brush(target, COL_SEL, &bs))
-        && SUCCEEDED(brd_d2d_target_create_brush(target, COL_XHAIR, &bx))
-        && SUCCEEDED(brd_d2d_target_create_brush(target, COL_CARET_BLK, &bcb))
-        && SUCCEEDED(brd_d2d_target_create_brush(target, COL_BRACKET, &bbr))
-        && create_syntax_palette(target, syn);
+        SUCCEEDED(brd_d2d_target_create_brush(target, rgb(r->theme.text), &bt))
+        && SUCCEEDED(brd_d2d_target_create_brush(target, rgb(r->theme.bg), &bb))
+        && SUCCEEDED(brd_d2d_target_create_brush(target, rgb(r->theme.caret), &bc))
+        && SUCCEEDED(brd_d2d_target_create_brush(target, rgb(r->theme.dim), &bd))
+        && SUCCEEDED(brd_d2d_target_create_brush(target, rgb(r->theme.gutter), &bg))
+        && SUCCEEDED(brd_d2d_target_create_brush(target, rgb(r->theme.sel), &bs))
+        && SUCCEEDED(brd_d2d_target_create_brush(target, rgb(r->theme.xhair), &bx))
+        && SUCCEEDED(brd_d2d_target_create_brush(target, rgb(r->theme.caret_block), &bcb))
+        && SUCCEEDED(brd_d2d_target_create_brush(target, rgb(r->theme.bracket), &bbr))
+        && create_syntax_palette(target, &r->theme, syn);
 
     bool saved = false;
     if (!brushes_ok) {
@@ -1936,6 +1938,7 @@ static EditRenderer *d2d_create(HWND hwnd, UINT dpi)
     r->caretclip_row = INT32_MIN;
     r->show_gutter = true;
     r->lru_head = r->lru_tail = CACHE_NONE;
+    win_theme_init(&r->theme, WIN_THEME_LIGHT);
 
     if (FAILED(brd_d2d_factory_create(&r->d2d))
         || FAILED(brd_dw_factory_create(&r->dw)))
@@ -2035,6 +2038,7 @@ static const EditRendererVtbl k_vtbl = {
     .set_dpi                     = d2d_set_dpi,
     .set_zoom                    = d2d_set_zoom,
     .set_gutter                  = d2d_set_gutter,
+    .set_theme                   = d2d_set_theme,
     .draw                        = d2d_draw,
     .get_geometry                = d2d_get_geometry,
     .pixel_to_col                = d2d_pixel_to_col,

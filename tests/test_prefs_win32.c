@@ -272,6 +272,27 @@ UTEST_F(PrefsFixture, HighlightRoundTrip)
     ASSERT_TRUE(strstr(buf, "type.txt=off") != NULL);
 }
 
+UTEST_F(PrefsFixture, ThemeRoundTrip)
+{
+    (void)utest_fixture;
+    ASSERT_FALSE(win_prefs_load());
+    ASSERT_FALSE(win_prefs_get()->dark_theme);
+
+    WinSettings v = {
+        .reload_on_activate = WIN_RELOAD_AUTO,
+        .show_line_numbers = true,
+        .highlight_brackets = true,
+        .syntax_highlight = true,
+        .dark_theme = true,
+        .split_permille = WIN_SPLIT_PERMILLE_DEFAULT,
+    };
+    ASSERT_TRUE(win_prefs_set(&v));
+    ASSERT_TRUE(win_prefs_get()->dark_theme);
+
+    ASSERT_TRUE(win_prefs_load());
+    ASSERT_TRUE(win_prefs_get()->dark_theme);
+}
+
 UTEST_F(PrefsFixture, CorruptFileSelfHeals)
 {
     WCHAR file[MAX_PATH];

@@ -1,8 +1,8 @@
-# Handoff: ярус A (A1–A5 + A5-tail, A6.1–A6.4, A7.1–A7.3) — состояние 2026-11-07
+# Handoff: ярус A (A1–A5 + A5-tail, A6.1–A6.4, A7.1–A7.4) — состояние 2026-11-07
 
-Дата: 2026-11-07. Статус: **A1–A5, A5-tail, A6.1–A6.4 и A7.1–A7.3 сделаны;
+Дата: 2026-11-07. Статус: **A1–A5, A5-tail, A6.1–A6.4 и A7.1–A7.4 сделаны;
 находки аудита O1/O2/O3/O4/O5/O9/O10 закрыты; `gate.bat` 47/47 + perf 3/3.**
-Следующий — A7.4 (тема), затем A7.5 (T7.1).
+Следующий — A7.5 (T7.1: скобки по lex-спанам), затем A7.6/A9.
 
 Читать первым этот файл. Планы:
 - `docs/notes/plan_a7_2026-11-07.md` — A7 (реестр/персистенция/UI/тема/T7.1);
@@ -65,6 +65,10 @@ SVN и `bred4.exe` не трогались; запуск exe — только с
   (иконка 12, dropdown), `syntax_apply` + `win_edit_lex_refresh`;
   Tools → Settings: мастер `syntax_highlight`, страница Current type
   (Auto/On/Off + combo языка для расширения файла).
+- **A7.4:** `render/win_theme.{h,c}` (`BrdTheme`, Light/Dark, 32 слота классов);
+  палитра в `EditRenderer.theme`, обе точки создания кистей и PNG читают её;
+  `set_theme` пересоздаёт кисти без инвалидации `RowCache`; `dark_theme` в
+  `[settings]`, чекбокс в Settings, `WinUiState.theme`.
 - **Аудит:** O4 — `a_version_guard` в `scan_to`/`a_line_spans`; O5 — `\0`
   в external end/while маппится в ext-слот 0; O9 — `html_small` заменён
   самостоятельным семплом; O10 — `make_lex_a_golden.py --check` ловит
@@ -213,10 +217,9 @@ VM на MD резервирует ~8 МБ scratch на документ.
 
 ## 7. Что дальше
 
-1. **A7.4:** тема (`WinTheme`, 32 класса) без инвалидации `RowCache`.
-2. **A7.5:** T7.1 — скобки по lex-спанам и `language-configuration`.
-3. **A6.6:** Release-открытие/скан 10 МБ и MD-память — по указанию автора.
-4. **A8:** trie/AC, perf, размер таблиц; **A9:** приёмка и доки.
+1. **A7.5:** T7.1 — скобки по lex-спанам и `language-configuration`.
+2. **A6.6:** Release-открытие/скан 10 МБ и MD-память — по указанию автора.
+3. **A8:** trie/AC, perf, размер таблиц; **A9:** приёмка и доки.
 
 ## 8. Команды
 

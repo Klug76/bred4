@@ -179,6 +179,9 @@ static INT_PTR CALLBACK settings_proc(HWND hdlg, UINT msg, WPARAM wp,
             CheckDlgButton(s_dlg.pages[0], IDC_SETTINGS_SYNTAX,
                            init->values->syntax_highlight
                                ? BST_CHECKED : BST_UNCHECKED);
+            CheckDlgButton(s_dlg.pages[0], IDC_SETTINGS_DARK,
+                           init->values->dark_theme
+                               ? BST_CHECKED : BST_UNCHECKED);
         }
         if (s_dlg.pages[2]) {
             SetDlgItemTextW(s_dlg.pages[2], IDC_SETTINGS_TYPE_LABEL,
@@ -237,6 +240,10 @@ static INT_PTR CALLBACK settings_proc(HWND hdlg, UINT msg, WPARAM wp,
                 s_dlg.values->syntax_highlight =
                     IsDlgButtonChecked(s_dlg.pages[0],
                                        IDC_SETTINGS_SYNTAX)
+                        == BST_CHECKED;
+                s_dlg.values->dark_theme =
+                    IsDlgButtonChecked(s_dlg.pages[0],
+                                       IDC_SETTINGS_DARK)
                         == BST_CHECKED;
             }
             if (s_dlg.values && s_dlg.pages[2] && s_dlg.type_ext[0]) {

@@ -122,6 +122,8 @@ typedef struct {
     int     wheel_cells_acc;
     bool    wrap_scan_idle;             /* no estimates left to refine     */
     bool    scan_timer_on;              /* TIMER_SCAN armed                */
+    BrdTheme theme;                     /* last applied pane palette       */
+    bool    theme_valid;
     unsigned lex_ticks;                 /* lex steps run (test counter)     */
     unsigned lex_invalidations;         /* lex-driven repaints (test)       */
     uint32_t wrap_doc_id;               /* document the layout belongs to  */
