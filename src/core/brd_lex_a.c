@@ -794,6 +794,8 @@ static int match_xml_end(Mctx *c, const BrdLexAProg *p, int pos,
     uint32_t slot = p->simple_arg;
     uint32_t s0 = init[2 * slot], s1 = init[2 * slot + 1];
     if (s0 == UINT32_MAX || s1 == UINT32_MAX || s1 < s0) return -1;
+    if (s0 < (uint32_t)c->line_start || s1 > (uint32_t)c->line_limit)
+        return -1;
     uint32_t len = s1 - s0;
     if ((uint32_t)(c->line_limit - pos - 2) < len) return -1;
     int icase = p->simple_max & 1;
@@ -821,6 +823,8 @@ static int match_xml_end(Mctx *c, const BrdLexAProg *p, int pos,
 static int xml_empty_ok(const Mctx *c, uint32_t s0, uint32_t s1, int pos)
 {
     if (s0 == UINT32_MAX || s1 == UINT32_MAX || s1 < s0) return 0;
+    if (s0 < (uint32_t)c->line_start || s1 > (uint32_t)c->line_limit)
+        return 0;
     int j = pos;
     if (j >= c->line_limit) return 0;
     if (c->s[j] != '>') {
@@ -916,7 +920,7 @@ static int32_t state_try_impl(Mctx *c, uint32_t state, uint32_t pos,
         uint32_t ri = st->first + i;
         const BrdLexARule *r = &g->rules[ri];
         const BrdLexAProg *p = prog_at(g, r->prog);
-        if (p->bol && pos != 0) continue;
+        if (p->bol && pos != (uint32_t)c->line_start) continue;
         if (!first_ok(p, byte)) continue;
 
         uint32_t sk = p->simple_kind & 0x7Fu;

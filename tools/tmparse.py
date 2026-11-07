@@ -615,23 +615,32 @@ class Parser:
         self.unsupported = self.unsupported or "unterminated-class"
         return Cls(b.ranges, neg)
 
-    def _make_cap(self, node, name=None):
+    def _new_cap(self, name=None):
+        """Allocate a capture index at the opening parenthesis.
+
+        Oniguruma numbers groups by opening order; parsing the body first
+        would number nested groups inside-out and shift capture maps and
+        numbered backreferences."""
         self.group_count += 1
         idx = self.group_count
-        cap = Cap(node, idx, name)
-        self.caps[idx] = cap
         if name is not None:
             self.names[name] = idx
+        return idx
+
+    def _finish_cap(self, node, idx, name=None):
+        cap = Cap(node, idx, name)
+        self.caps[idx] = cap
         return cap
 
     def _group(self):
         self.i += 1
         if self._peek() != "?":
+            idx = self._new_cap()
             saved = self.extended
             node = self._alt(")")
             self._expect()
             self.extended = saved
-            return self._make_cap(node)
+            return self._finish_cap(node, idx)
         self.i += 1
         c = self._peek()
         if c == "~":
@@ -664,27 +673,30 @@ class Parser:
             end = self.s.find(">", self.i)
             name = self.s[self.i:end] if end >= 0 else None
             self.i = self.n if end < 0 else end + 1
+            idx = self._new_cap(name)
             saved = self.extended
             node = self._alt(")")
             self._expect()
             self.extended = saved
-            return self._make_cap(node, name)
+            return self._finish_cap(node, idx, name)
         if c == "'":
             end = self.s.find("'", self.i + 1)
             name = self.s[self.i + 1:end] if end >= 0 else None
             self.i = self.n if end < 0 else end + 1
+            idx = self._new_cap(name)
             node = self._alt(")")
             self._expect()
-            return self._make_cap(node, name)
+            return self._finish_cap(node, idx, name)
         if c == "P":
             self.i += 1
             if self._peek() == "<":
                 end = self.s.find(">", self.i)
                 name = self.s[self.i + 1:end] if end >= 0 else None
                 self.i = self.n if end < 0 else end + 1
+                idx = self._new_cap(name)
                 node = self._alt(")")
                 self._expect()
-                return self._make_cap(node, name)
+                return self._finish_cap(node, idx, name)
             if self._peek() == "=":
                 self.i += 1
                 end = self.s.find(")", self.i)

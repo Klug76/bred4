@@ -859,6 +859,24 @@ UTEST(lex_a_vm, cap_limit_oom)
 }
 
 
+UTEST(lex_a_flat, bol_after_first_line)
+{
+    const BrdLexAGrammar *g = brd_lex_a_grammar(BRD_LANG_INI);
+    ASSERT_TRUE(g != NULL);
+    BrdLexAVm *vm = brd_lex_a_vm_new(g);
+    ASSERT_TRUE(vm != NULL);
+    const char *text = "[one]\n[two]\n";
+    BrdLexASpan spans[64];
+    bool overflow = false;
+    int n = brd_lex_a_text_flat(vm, (const uint8_t *)text,
+                                (uint32_t)strlen(text), spans, 64,
+                                &overflow);
+    ASSERT_FALSE(overflow);
+    ASSERT_EQ(BRD_LEX_K_PUNCT, kind_at(spans, n, 0));  /* [ of [one] */
+    ASSERT_EQ(BRD_LEX_K_PUNCT, kind_at(spans, n, 6));  /* [ of [two] */
+    brd_lex_a_vm_free(vm);
+}
+
 UTEST(lex_a_flat, nested_html)
 {
     const BrdLexAGrammar *g = brd_lex_a_grammar(BRD_LANG_HTML);
@@ -954,6 +972,12 @@ UTEST(lex_a_flat, nested_markdown_fences)
     ASSERT_FALSE(overflow);
     ASSERT_TRUE(kind_at(spans, n, 10) != 0);               /* var    */
     brd_lex_a_vm_free(hvm);
+
+    const char *link = "Inline: [Example](https://example.com)\n";
+    n = brd_lex_a_text_flat(vm, (const uint8_t *)link,
+                            (uint32_t)strlen(link), spans, 512, &overflow);
+    ASSERT_FALSE(overflow);
+    ASSERT_EQ(BRD_LEX_K_STRING, kind_at(spans, n, 9));     /* Example */
     brd_lex_a_vm_free(vm);
 }
 
@@ -1239,7 +1263,7 @@ UTEST(lex_a_golden, ini)
     GoldStats st;
     gold_run(utest_result, BRD_LANG_INI, "ini_small", &st);
     gold_report("ini", &st);
-    ASSERT_TRUE(gold_agree_pct(&st) >= 95.5);
+    ASSERT_TRUE(gold_agree_pct(&st) >= 99.0);
     ASSERT_TRUE(gold_class_pct(&st) >= 99.0);
 }
 
@@ -1248,7 +1272,7 @@ UTEST(lex_a_golden, batch)
     GoldStats st;
     gold_run(utest_result, BRD_LANG_BAT, "batch", &st);
     gold_report("batch", &st);
-    ASSERT_TRUE(gold_agree_pct(&st) >= 97.5);
+    ASSERT_TRUE(gold_agree_pct(&st) >= 99.0);
     ASSERT_TRUE(gold_class_pct(&st) >= 98.5);
 }
 
@@ -1257,7 +1281,7 @@ UTEST(lex_a_golden, csv)
     GoldStats st;
     gold_run(utest_result, BRD_LANG_CSV, "csv", &st);
     gold_report("csv", &st);
-    ASSERT_TRUE(gold_agree_pct(&st) >= 93.0);
+    ASSERT_TRUE(gold_agree_pct(&st) >= 99.0);
     ASSERT_TRUE(gold_class_pct(&st) >= 99.0);
 }
 
@@ -1266,7 +1290,7 @@ UTEST(lex_a_golden, html_small)
     GoldStats st;
     gold_run(utest_result, BRD_LANG_HTML, "html_small", &st);
     gold_report("html_small", &st);
-    ASSERT_TRUE(gold_agree_pct(&st) >= 99.0);
+    ASSERT_TRUE(gold_agree_pct(&st) >= 99.5);
     ASSERT_TRUE(gold_class_pct(&st) >= 94.0);
 }
 
@@ -1275,7 +1299,7 @@ UTEST(lex_a_golden, html)
     GoldStats st;
     gold_run(utest_result, BRD_LANG_HTML, "html", &st);
     gold_report("html", &st);
-    ASSERT_TRUE(gold_agree_pct(&st) >= 99.0);
+    ASSERT_TRUE(gold_agree_pct(&st) >= 99.5);
     ASSERT_TRUE(gold_class_pct(&st) >= 94.0);
 }
 
@@ -1284,7 +1308,7 @@ UTEST(lex_a_golden, javascript)
     GoldStats st;
     gold_run(utest_result, BRD_LANG_JS, "javascript", &st);
     gold_report("javascript", &st);
-    ASSERT_TRUE(gold_agree_pct(&st) >= 97.5);
+    ASSERT_TRUE(gold_agree_pct(&st) >= 99.0);
     ASSERT_TRUE(gold_class_pct(&st) >= 99.0);
 }
 
@@ -1293,7 +1317,7 @@ UTEST(lex_a_golden, css)
     GoldStats st;
     gold_run(utest_result, BRD_LANG_CSS, "css", &st);
     gold_report("css", &st);
-    ASSERT_TRUE(gold_agree_pct(&st) >= 97.5);
+    ASSERT_TRUE(gold_agree_pct(&st) >= 99.0);
     ASSERT_TRUE(gold_class_pct(&st) >= 99.0);
 }
 
@@ -1312,7 +1336,7 @@ UTEST(lex_a_golden, markdown)
     gold_run(utest_result, BRD_LANG_MD, "markdown", &st);
     gold_report("markdown", &st);
     ASSERT_TRUE(gold_agree_pct(&st) >= 98.0);
-    ASSERT_TRUE(gold_class_pct(&st) >= 84.0);
+    ASSERT_TRUE(gold_class_pct(&st) >= 90.0);
 }
 
 UTEST(lex_a_golden, php)
@@ -1321,7 +1345,7 @@ UTEST(lex_a_golden, php)
     gold_run(utest_result, BRD_LANG_PHP, "php", &st);
     gold_report("php", &st);
     ASSERT_TRUE(gold_agree_pct(&st) >= 97.5);
-    ASSERT_TRUE(gold_class_pct(&st) >= 94.0);
+    ASSERT_TRUE(gold_class_pct(&st) >= 95.0);
 }
 
 UTEST_MAIN();
