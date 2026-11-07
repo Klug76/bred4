@@ -152,6 +152,57 @@ UTEST(lex, lang_from_path)
     EXPECT_STREQ("none", brd_lang_name(BRD_LANG_NONE));
 }
 
+UTEST(lex, lang_from_name_and_files)
+{
+    EXPECT_EQ(BRD_LANG_JSON, brd_lang_from_path("package.json"));
+    EXPECT_EQ(BRD_LANG_JSON, brd_lang_from_path("dir/tsconfig.json"));
+    EXPECT_EQ(BRD_LANG_INI,  brd_lang_from_path(".editorconfig"));
+    EXPECT_EQ(BRD_LANG_XML,  brd_lang_from_path("pom.xml"));
+    EXPECT_EQ(BRD_LANG_XML,  brd_lang_from_path("web.config"));
+    EXPECT_EQ(BRD_LANG_XML,  brd_lang_from_path("logo.SVG"));
+    EXPECT_EQ(BRD_LANG_XML,  brd_lang_from_path("app.csproj"));
+    EXPECT_EQ(BRD_LANG_INI,  brd_lang_from_path("app.cfg"));
+    EXPECT_EQ(BRD_LANG_MD,   brd_lang_from_path("notes.mkd"));
+    EXPECT_EQ(BRD_LANG_JS,   brd_lang_from_path("legacy.es6"));
+
+    for (int lang = 1; lang < BRD_LANG_COUNT; lang++) {
+        const char *name = brd_lang_name((BrdLang)lang);
+        EXPECT_EQ(lang, (int)brd_lang_from_name(name));
+    }
+    EXPECT_EQ(BRD_LANG_JSON, brd_lang_from_name("JSON"));
+    EXPECT_EQ(BRD_LANG_NONE, brd_lang_from_name("none"));
+    EXPECT_EQ(BRD_LANG_NONE, brd_lang_from_name(""));
+    EXPECT_EQ(BRD_LANG_NONE, brd_lang_from_name(NULL));
+    EXPECT_EQ(BRD_LANG_NONE, brd_lang_from_name("klingon"));
+}
+
+UTEST(lex, lang_sniff)
+{
+    EXPECT_EQ(BRD_LANG_PHP,  brd_lang_sniff("  <?php echo 1;", 15));
+    EXPECT_EQ(BRD_LANG_PHP,  brd_lang_sniff("<?= $x ?>", 9));
+    EXPECT_EQ(BRD_LANG_XML,  brd_lang_sniff("<?xml version=\"1.0\"?>", 21));
+    EXPECT_EQ(BRD_LANG_HTML, brd_lang_sniff("<!DOCTYPE html>", 15));
+    EXPECT_EQ(BRD_LANG_HTML, brd_lang_sniff("<html lang=\"en\">", 16));
+    EXPECT_EQ(BRD_LANG_JSON, brd_lang_sniff("{\"a\": 1}", 8));
+    EXPECT_EQ(BRD_LANG_JSON, brd_lang_sniff("[1, 2, 3]", 9));
+    EXPECT_EQ(BRD_LANG_MD,   brd_lang_sniff("# Title", 7));
+    EXPECT_EQ(BRD_LANG_MD,   brd_lang_sniff("```json", 7));
+    EXPECT_EQ(BRD_LANG_BAT,  brd_lang_sniff("@echo off", 9));
+    EXPECT_EQ(BRD_LANG_BAT,  brd_lang_sniff(":: comment", 10));
+    EXPECT_EQ(BRD_LANG_JS,   brd_lang_sniff("\"use strict\";", 13));
+    EXPECT_EQ(BRD_LANG_CS,   brd_lang_sniff("using System;", 13));
+    EXPECT_EQ(BRD_LANG_PS,   brd_lang_sniff("param($x)", 9));
+    EXPECT_EQ(BRD_LANG_NONE, brd_lang_sniff("plain prose", 11));
+    EXPECT_EQ(BRD_LANG_NONE, brd_lang_sniff("", 0));
+    EXPECT_EQ(BRD_LANG_NONE, brd_lang_sniff(NULL, 0));
+
+    /* The name wins; the first line is only a fallback. */
+    EXPECT_EQ(BRD_LANG_INI,  brd_lang_detect("x.ini", "<?php", 5));
+    EXPECT_EQ(BRD_LANG_PHP,  brd_lang_detect("notes.txt", "<?php", 5));
+    EXPECT_EQ(BRD_LANG_MD,   brd_lang_detect(NULL, "# Title", 7));
+    EXPECT_EQ(BRD_LANG_NONE, brd_lang_detect("Makefile", "all:", 4));
+}
+
 UTEST_F(LexFixture, json_kinds)
 {
     ASSERT_TRUE(open_cstr(utest_fixture,

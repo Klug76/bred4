@@ -1,11 +1,13 @@
 #pragma once
+#include <stddef.h>
 
 /*
- * brd_lang.h — file name to syntax language mapping.
+ * brd_lang.h — file name / first line to syntax language mapping.
  *
- * The mapping is extension based and intentionally small: the wave's
- * languages only. The platform owns manual selection and per-type
- * overrides; this layer answers "what does the name look like".
+ * The registry (extensions, exact file names, first-line prefixes) is
+ * generated from tools/langdefs.py into brd_lang_table.h.  The platform
+ * owns manual selection and per-type overrides; this layer answers what
+ * the name and the first line look like.
  */
 
 typedef enum {
@@ -29,4 +31,14 @@ typedef enum {
 /* UTF-8 path or basename; returns BRD_LANG_NONE for unknown names. */
 BrdLang brd_lang_from_path(const char *utf8_path);
 
+/* First-line heuristic for nameless files; `line` need not be NUL-terminated.
+ * Leading spaces/tabs are ignored, prefixes are matched case-insensitively. */
+BrdLang brd_lang_sniff(const char *line, size_t len);
+
+/* Path wins; the first line is consulted only when the name says nothing. */
+BrdLang brd_lang_detect(const char *utf8_path, const char *first_line,
+                        size_t line_len);
+
+/* Persistent id <-> BrdLang ("json", "js", ..., "none"). */
 const char *brd_lang_name(BrdLang lang);
+BrdLang brd_lang_from_name(const char *name);

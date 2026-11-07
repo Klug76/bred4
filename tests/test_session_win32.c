@@ -10,6 +10,7 @@
 #include "utest.h"
 #include "core/flo_pool.h"
 #include "core/brd_doc.h"
+#include "core/lex/brd_lex.h"
 #include "platform/win32/win_session.h"
 #include "platform/win32/win_log.h"
 #include "test_vmem.h"
@@ -281,6 +282,20 @@ UTEST_F(SessionFixture, InstallFileFillsMeta)
     ASSERT_TRUE(append_all(path, "d"));
     cur = win_file_stat(path);
     ASSERT_FALSE(win_session_disk_matches(&utest_fixture->s, &cur));
+}
+
+UTEST_F(SessionFixture, InstallFileSniffsLanguage)
+{
+    WCHAR path[MAX_PATH];
+    ASSERT_TRUE(path_in(utest_fixture->dir, L"notes.txt", path));
+    ASSERT_TRUE(write_all(path, "<?php echo 1;"));
+
+    BrdFile *file = NULL;
+    BrdDoc *doc = make_doc(utest_fixture->pool, "<?php echo 1;", &file);
+    ASSERT_TRUE(doc != NULL && file != NULL);
+    win_session_install_file(&utest_fixture->s, file, doc, path,
+                             BRD_ENC_UTF8, false, BRD_ENC_AUTO, NULL);
+    ASSERT_EQ(BRD_LANG_PHP, (int)brd_lex_lang(doc));
 }
 
 /* Reload passes s->meta.path itself into install_file: the meta reset

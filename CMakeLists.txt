@@ -73,6 +73,7 @@ set(BRED4_CORE_SOURCES
   src/core/brd_find_prefs.c
   src/core/brd_mru.c
   src/core/lex/brd_lang.c
+  src/core/lex/brd_lang_table.c
   src/core/lex/brd_lex.c
   src/core/lex/brd_lex_tables_registry.c
   src/core/lex/types/brd_lex_tables_json.c
@@ -129,6 +130,11 @@ if(Python3_Interpreter_FOUND)
             ${CMAKE_CURRENT_SOURCE_DIR}/tools/gen_lex_vm.py --all
     WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
     COMMENT "Regenerating tier-A (VM) tables")
+  add_custom_target(gen_lang_table
+    COMMAND ${Python3_EXECUTABLE} -I
+            ${CMAKE_CURRENT_SOURCE_DIR}/tools/gen_lang_table.py
+    WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+    COMMENT "Regenerating the language registry")
 endif()
 
 # Render-side presentation policy: display glyphs, dim flags, UTF-16
