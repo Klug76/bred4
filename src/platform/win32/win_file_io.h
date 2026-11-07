@@ -80,6 +80,13 @@ bool win_path_lexical(const WCHAR *path, WCHAR out[MAX_PATH]);
  * (\\.\, \\?\). Purely lexical. */
 bool win_path_is_absolute_lexical(const WCHAR *path);
 
+/* Display form for menus and the window title. Paths up to max_chars are
+ * returned unchanged; longer ones keep the head and the tail with the
+ * middle replaced by "...", e.g. "e:\work\WebGLTem...\site\index.html":
+ * the tail starts at a component boundary and always contains the leaf,
+ * the head ends inside a dropped directory when the budget allows. */
+void win_path_brief(const WCHAR *path, size_t max_chars, WCHAR out[MAX_PATH]);
+
 /* Canonical, case-insensitive comparison. Opens BOTH paths; never call
  * it on paths that may live on sleeping or disconnected media. Hot-path
  * callers compare stored/canonical strings with CompareStringOrdinal. */

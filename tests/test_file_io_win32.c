@@ -318,6 +318,60 @@ UTEST_F(IoFixture, PathAbsoluteLexical)
     ASSERT_FALSE(win_path_is_absolute_lexical(L"\\\\?\\C:\\dir"));
 }
 
+UTEST(PathBrief, KeepsHeadAndTail)
+{
+    WCHAR out[MAX_PATH];
+
+    win_path_brief(L"C:\\a\\b\\short.txt", 64, out);
+    ASSERT_EQ(0, wcscmp(out, L"C:\\a\\b\\short.txt"));
+
+    /* The middle is dropped as "..." but the head keeps whole leading
+     * directories plus a piece of the next one, and the tail keeps the
+     * file name with its nearest directories. */
+    WCHAR path[MAX_PATH] = L"e:\\project\\sampleproj1\\Assets\\"
+                           L"WebGLTemplates\\SampleApp01\\index.html";
+    win_path_brief(path, 64, out);
+    ASSERT_TRUE(wcslen(out) <= 64);
+    ASSERT_TRUE(wcsstr(out, L"WebGLTem...") != NULL);
+    ASSERT_TRUE(wcsstr(out, L"SampleApp01\\index.html") != NULL);
+    ASSERT_EQ(0, wcsncmp(out, L"e:\\project\\sampleproj1\\Assets\\", 30));
+
+    WCHAR deep[MAX_PATH] = L"C:\\";
+    for (int i = 0; i < 14; i++) {
+        WCHAR comp[16];
+        swprintf(comp, ARRAYSIZE(comp), L"dir%02d\\", i);
+        wcscat(deep, comp);
+    }
+    wcscat(deep, L"file.txt");
+    win_path_brief(deep, 64, out);
+    ASSERT_TRUE(wcslen(out) <= 64);
+    ASSERT_TRUE(wcsstr(out, L"...") != NULL);
+    ASSERT_TRUE(wcsstr(out, L"dir10\\dir11\\dir12\\dir13\\file.txt") != NULL);
+    ASSERT_TRUE(wcsstr(out, L"dir03\\d...") != NULL);
+
+    WCHAR unc[MAX_PATH] = L"\\\\server\\share\\";
+    for (int i = 0; i < 8; i++) wcscat(unc, L"directory\\");
+    wcscat(unc, L"file.txt");
+    win_path_brief(unc, 64, out);
+    ASSERT_TRUE(wcslen(out) <= 64);
+    ASSERT_EQ(0, wcsncmp(out, L"\\\\server\\share\\", 15));
+    ASSERT_TRUE(wcsstr(out, L"file.txt") != NULL);
+
+    /* A leaf longer than the whole budget is cut from the left, so the
+     * extension survives. */
+    WCHAR leaf[MAX_PATH] = L"C:\\";
+    for (int i = 0; i < 200; i++) wcscat(leaf, L"x");
+    wcscat(leaf, L".txt");
+    win_path_brief(leaf, 64, out);
+    ASSERT_TRUE(wcslen(out) <= 64);
+    ASSERT_EQ(0, wcsncmp(out, L"C:\\...\\", 7));
+    ASSERT_TRUE(wcsstr(out, L".txt") != NULL);
+
+    win_path_brief(L"C:\\dir\\file.txt", 10, out);
+    ASSERT_TRUE(wcslen(out) <= 10);
+    ASSERT_TRUE(wcsstr(out, L"txt") != NULL);
+}
+
 UTEST_STATE();
 int main(int argc, const char *const argv[])
 {

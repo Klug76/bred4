@@ -135,6 +135,10 @@ bool win_edit_can_copy(HWND edit);
  * only format win_edit_cmd_paste can read. */
 bool win_edit_can_paste(HWND edit);
 
+/* Put UTF-16 text on the clipboard as CF_UNICODETEXT (the frame's Copy
+ * Full Path); owner opens the clipboard. */
+bool win_edit_clipboard_set_text(HWND owner, const WCHAR *text);
+
 void win_edit_set_doc(HWND edit, BrdDoc *doc);
 
 /* Word wrap for one pane. The command path applies the window-wide state

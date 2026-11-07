@@ -166,6 +166,61 @@ bool win_edit_can_paste(HWND edit)
     return IsClipboardFormatAvailable(CF_UNICODETEXT) != FALSE;
 }
 
+bool win_edit_clipboard_set_text(HWND owner, const WCHAR *text)
+{
+    if (!text) return false;
+    size_t n = wcslen(text);
+
+    if (g_clip_fake) {
+        int bytes = WideCharToMultiByte(CP_UTF8, 0, text, -1, NULL, 0,
+                                        NULL, NULL);
+        if (bytes <= 0) return false;
+        uint8_t *copy = (uint8_t *)malloc((size_t)bytes);
+        if (!copy) {
+            brd_oom_report("malloc", "win_edit.clipboard_set_text.fake",
+                           (size_t)bytes, NULL);
+            return false;
+        }
+        WideCharToMultiByte(CP_UTF8, 0, text, -1, (char *)copy, bytes,
+                            NULL, NULL);
+        free(g_clip_fake_text);
+        g_clip_fake_text = copy;
+        g_clip_fake_len  = (uint32_t)(bytes - 1);
+        return true;
+    }
+
+    HGLOBAL g = GlobalAlloc(GMEM_MOVEABLE, (n + 1) * sizeof(WCHAR));
+    if (!g) {
+        brd_oom_report("malloc", "win_edit.clipboard_set_text.GlobalAlloc",
+                       (n + 1) * sizeof(WCHAR), NULL);
+        return false;
+    }
+    WCHAR *w = (WCHAR *)GlobalLock(g);
+    if (!w) {
+        win_log(WIN_LOG_ERROR, "clipboard: GlobalLock failed (err %lu)",
+                GetLastError());
+        GlobalFree(g);
+        return false;
+    }
+    memcpy(w, text, (n + 1) * sizeof(WCHAR));
+    GlobalUnlock(g);
+    if (!OpenClipboard(owner)) {
+        win_log(WIN_LOG_ERROR, "clipboard: open failed (err %lu)",
+                GetLastError());
+        GlobalFree(g);
+        return false;
+    }
+    EmptyClipboard();
+    bool placed = SetClipboardData(CF_UNICODETEXT, g) != NULL;
+    if (!placed) {
+        win_log(WIN_LOG_ERROR, "clipboard: SetClipboardData failed (err %lu)",
+                GetLastError());
+        GlobalFree(g);
+    }
+    CloseClipboard();
+    return placed;
+}
+
 /* Copies the stream selection to the clipboard. True when the text really
  * reached the buffer (or there was nothing to copy), so a cut can delete
  * the selection only after the copy succeeded. */

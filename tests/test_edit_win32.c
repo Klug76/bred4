@@ -923,6 +923,20 @@ UTEST(Edit, CtrlASelectsAllAndCopies)
     free(c);
 }
 
+UTEST(Edit, ClipboardSetTextUsesFakeClip)
+{
+    ASSERT_TRUE(env_ensure());
+    fake_clip_utf8("");
+    ASSERT_TRUE(win_edit_clipboard_set_text(NULL, L"C:\\dir\\file.txt"));
+    uint32_t n = 0;
+    uint8_t *c = win_edit_fake_clipboard_copy(&n);
+    ASSERT_TRUE(c != NULL);
+    ASSERT_EQ((int64_t)n, 15);
+    ASSERT_TRUE(memcmp(c, "C:\\dir\\file.txt", 15) == 0);
+    free(c);
+    win_edit_use_fake_clipboard(NULL, 0);
+}
+
 UTEST(Edit, PasteMultiLineIsOneUndoStep)
 {
     ASSERT_TRUE(env_ensure());
