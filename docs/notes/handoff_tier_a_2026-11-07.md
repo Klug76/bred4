@@ -59,7 +59,7 @@ SVN и `bred4.exe` не трогались; запуск exe — только с
 
 1. **`pad` — u16 id контекст-стека**, 0 = root, `0xFFFF` = unknown.
    Идентичность стека: `(parent, state, ext_idx, anchor, caps[128])`.
-   `BrdLexAFrame` = `{state, ext_idx, anchor, caps}`.
+   `BrdLexVmFrame` = `{state, ext_idx, anchor, caps}`.
 2. **`\G`-якорь живёт в кадре.** При push `anchor = конец begin`, при pop
    восстанавливается сохранённый anchor. `\G` сравнивает `pos == anchor`,
    а не позицию последнего матча.
@@ -82,7 +82,7 @@ SVN и `bred4.exe` не трогались; запуск exe — только с
    Многострочные XML-теги — approximation.
 9. **`OP_XML_EMPTY_TAG`**: продолжение в `in->a` (генератор патчит `a`).
 10. **Таблицы не редактировать вручную.** Только
-    `python -I tools/gen_lex_a.py --all`, затем `--check`.
+    `python -I tools/gen_lex_vm.py --all`, затем `--check`.
 11. **Генераторный парсер:** вложенные группы нумеруются по **открывающей**
     скобке (`_new_cap` до разбора тела). Named refs регистрируются сразу.
     Это влияет на `captures` JSON, numbered backrefs и capmap.
@@ -91,18 +91,18 @@ SVN и `bred4.exe` не трогались; запуск exe — только с
 ## 3. Что сделано по этапам
 
 ### A1 — генератор
-`tools/tmparse.py` (TextMate parser + NFA), `tools/gen_lex_a.py`
+`tools/tmparse.py` (TextMate parser + NFA), `tools/gen_lex_vm.py`
 (GrammarBuild, states/rules/progs/ins, trie, lookbehind, captures, ext_mask,
 C-эмиттер). `--probe <lang>` собирает грамматику без записи таблиц;
 `--all --check` сверяет checked-in `.c`.
 
 ### A2 — VM
-`brd_lex_a.{h,c}`: Pike-VM, fast/caps пути, `CHAR/SPLIT/JMP/ASSERT/LOOK/
+`brd_lex_vm.{h,c}`: Pike-VM, fast/caps пути, `CHAR/SPLIT/JMP/ASSERT/LOOK/
 MATCH/SAVE/BACKREF/LOOK_SIMPLE/LOOK_SET/XML_EMPTY_TAG`, trie, XML
 специализации. `line_flat`/`text_flat` — тестовые драйверы.
 
 ### A3 — контексты
-`BrdLexAStacks` (интернирование, u16 id), `scan_row`, `pad`, watermark,
+`BrdLexVmStacks` (интернирование, u16 id), `scan_row`, `pad`, watermark,
 сходимость, `brd_lex_scan_step`.
 
 ### A4 — captures/backrefs
@@ -125,7 +125,7 @@ XML-позиций (P1), span-правила vs captures (P2). Метрики п
 **Генератор/ассеты**
 - `tools/tmparse.py` — parser; `_new_cap`/`_finish_cap` (нумерация групп),
   `_cls_atom` (escape-концы диапазонов).
-- `tools/gen_lex_a.py` — `LANGS` (10 языков), `PROBE_LANGS`, `best_scope_class`
+- `tools/gen_lex_vm.py` — `LANGS` (10 языков), `PROBE_LANGS`, `best_scope_class`
   (span правила), `capture_scope_class`/`capture_classes`, `ext_mask`,
   C-эмиттер.
 - `tools/make_lex_a_golden.py` — oracle → `.gold`; `--check`.
@@ -135,10 +135,10 @@ XML-позиций (P1), span-правила vs captures (P2). Метрики п
 **Движок/интеграция**
 - `src/core/lex/` — весь слой подсветки; `types/` — сгенерированные таблицы
   по языкам (A и B).
-- `src/core/lex/brd_lex_a.c/h` — VM, стеки, ext-атомы, `scan_row`.
-- `src/core/lex/brd_lex_a_tables.h` +
-  `src/core/lex/types/brd_lex_a_tables_*.c` (10 шт.).
-- `src/core/lex/brd_lex_a_tables.c` — реестр `brd_lex_a_grammar`.
+- `src/core/lex/brd_lex_vm.c/h` — VM, стеки, ext-атомы, `scan_row`.
+- `src/core/lex/brd_lex_vm_tables.h` +
+  `src/core/lex/types/brd_lex_vm_tables_*.c` (10 шт.).
+- `src/core/lex/brd_lex_vm_tables.c` — реестр `brd_lex_vm_grammar`.
 - `src/core/lex/brd_lex.c/h` — фасад A/B, watermark, `scan_step`/`scan_to`,
   on-demand доскан.
 - `src/core/lex/brd_lex_tables.h` +
@@ -217,9 +217,9 @@ MSYS_NO_PATHCONV=1 cmd /c gate.bat
 ```
 
 ```bat
-python -I tools/gen_lex_a.py --all
-python -I tools/gen_lex_a.py --all --check
-python -I tools/gen_lex_a.py --probe md
+python -I tools/gen_lex_vm.py --all
+python -I tools/gen_lex_vm.py --all --check
+python -I tools/gen_lex_vm.py --probe md
 python -I tools/make_lex_a_golden.py --check
 build\test_brd_lex_a.exe --filter=lex_a_golden.markdown
 set LEX_A_GOLD_DEBUG=1 && build\test_brd_lex_a.exe --filter=lex_a_golden.*
@@ -231,8 +231,8 @@ set LEX_A_GOLD_DEBUG=1 && build\test_brd_lex_a.exe --filter=lex_a_golden.*
 ## 9. Чек-лист принимающего
 
 - [ ] Прочитать `plan_a5_tail_a6` §II и `audit_a1_a5` §3 (открытые O1/O2/O3).
-- [ ] `gate.bat` зелёный; `gen_lex_a --all --check` сходится.
-- [ ] Не редактировать `brd_lex_a_tables_*.c` вручную.
+- [ ] `gate.bat` зелёный; `gen_lex_vm --all --check` сходится.
+- [ ] Не редактировать `brd_lex_vm_tables_*.c` вручную.
 - [ ] При правке парсера/классов — перегенерировать все таблицы и прогнать
       golden; пороги в `test_brd_lex_a.c` обновлять по факту.
 - [ ] При правке VM — проверить `\G`-anchor/нулевые end/базовый фон и

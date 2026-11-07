@@ -57,7 +57,7 @@
 ## 2. Решения, которые надо зафиксировать до кода
 
 1. **Размещение.** `brd_lex` остаётся фасадом (`attach/detach/line/scan_step`);
-   VM и A-таблицы — отдельный внутренний модуль `src/core/lex/brd_lex_a.c/h`.
+   VM и A-таблицы — отдельный внутренний модуль `src/core/lex/brd_lex_vm.c/h`.
    B-сканер не переписывается.
 2. **`pad`** — `u16` interned id контекст-стека; `0xFFFF` = unknown; 0 — стартовое
    состояние. Таблица стеков в `BrdLex`: кадр = (правило/состояние, базовый класс,
@@ -125,12 +125,12 @@
   `json`, `javascript`, `typescript-basics`, `css`, `markdown-basics`, `csharp`,
   `powershell`, `html`, `xml`, `ini`, `bat`, `csv`, `php` (+ вложенные грамматики,
   на которые ссылаются `include`). Лицензии — в `docs/third_party.md`.
-- `tools/gen_lex_a.py` (Python 3, только stdlib, запуск `python -I`):
+- `tools/gen_lex_vm.py` (Python 3, только stdlib, запуск `python -I`):
   парсинг tmLanguage JSON/plist → repository/include/begin/end/while/contentName/
   name → regex-подмножество (литералы, классы, группы, квантификаторы, `^$`, `\b`,
   lookahead, bounded lookbehind ≤16 Б, `\G`, `(?x)` снятие, POSIX/`\p` разворот) →
   bytecode; trie/AC для крупных литеральных альтернатив; детерминированный вывод.
-- Вывод: `src/core/lex/types/brd_lex_a_tables_<lang>.c` + `brd_lex_a_tables.h` + registry;
+- Вывод: `src/core/lex/types/brd_lex_vm_tables_<lang>.c` + `brd_lex_vm_tables.h` + registry;
   баннер `GENERATED ... DO NOT EDIT`; CMake-цель. Генерируется checked in.
 - Начать с JSON/INI/BAT/CSV (H2-языки), остальные — заглушки registry.
 - Тест генератора: фиксированный вход → фиксированный выход (hash/размер),
@@ -147,8 +147,8 @@
   без captures (`p->has_caps == 0`), caps-путь с пулом; per-rule fmask/first-byte,
   stopmask run-skip; `\G` = scan-start, а не позиция попытки; нулевые матчи с
   защитой от зацикливания.
-- `brd_lex_a.c` API (внутренний): `brd_lex_a_attach(lang)`, `brd_lex_a_line(...)`,
-  `brd_lex_a_scan_step(...)`. Публичный `brd_lex_*` — фасад.
+- `brd_lex_vm.c` API (внутренний): `brd_lex_vm_new/free`, `brd_lex_vm_scan_row`,
+  `brd_lex_vm_stacks_*`. Публичный `brd_lex_*` — фасад.
 - Golden-тесты без Node: копия маленьких oracle-дампов из `lex_probe1/r3_oracle`
   в `tests/assets/lex_a/` (текст строк + ожидаемые kind по байтам), плюс
   синтетические программы (литерал/класс/альтернатива/lookahead/lookbehind/`\G`).
@@ -271,9 +271,9 @@
 ## 4. Карта файлов
 
 **Новые**
-- `src/core/lex/brd_lex_a.c/h` — VM, контекст-стек, captures, скан-шаг.
-- `src/core/lex/brd_lex_a_tables.h`, `brd_lex_a_tables_<lang>.c`, registry.
-- `tools/gen_lex_a.py`, `tools/grammars/<lang>/` (+ LICENSE).
+- `src/core/lex/brd_lex_vm.c/h` — VM, контекст-стек, captures, скан-шаг.
+- `src/core/lex/brd_lex_vm_tables.h`, `brd_lex_vm_tables_<lang>.c`, registry.
+- `tools/gen_lex_vm.py`, `tools/grammars/<lang>/` (+ LICENSE).
 - `tests/test_brd_lex_a.c`, `tests/assets/lex_a/*` (golden), `bench_lex.c`.
 - `docs/notes/lex_perf.md`, `handoff_tier_a.md`.
 
@@ -355,7 +355,7 @@
 
 ```bat
 :: генерация таблиц A (после правок грамматик)
-python -I E:/cpp/work/bred4/tools/gen_lex_a.py
+python -I E:/cpp/work/bred4/tools/gen_lex_vm.py
 
 :: сборка/тесты (из корня bred4)
 cd /d E:\cpp\work\bred4
@@ -370,7 +370,7 @@ MSYS_NO_PATHCONV=1 cmd /c gate.bat
 
 ```bat
 build\test_brd_lex_a.exe --list-tests
-build\test_brd_lex_a.exe --filter=BrdLexA.*
+build\test_brd_lex_a.exe --filter=BrdLexVm.*
 ```
 
 ## 10. Definition of done (M7.6)

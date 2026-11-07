@@ -1,7 +1,7 @@
 # Ярус A5: вложенные грамматики, волна 2
 
 Дата: 2026-11-07. Статус: A5 закрыт. Основание — `plan_a5_2026-11-07.md`.
-Движок — `src/core/lex/brd_lex_a.{h,c}`, генератор — `tools/gen_lex_a.py`,
+Движок — `src/core/lex/brd_lex_vm.{h,c}`, генератор — `tools/gen_lex_vm.py`,
 тесты — `tests/test_brd_lex_a.c`, `tests/test_brd_lex_a_doc.c`,
 `tests/test_brd_lex_a_tables.c`.
 
@@ -12,7 +12,7 @@
   грамматика определения правила, `$base` — корень верхнего уровня (как
   `getExternalGrammar`/`repository.$base` в vscode-textmate). Grammar id в
   кадре не понадобился.
-- Реестр `brd_lex_a_grammar` отдаёт A-таблицы 10 языкам; TS/C#/PowerShell
+- Реестр `brd_lex_vm_grammar` отдаёт A-таблицы 10 языкам; TS/C#/PowerShell
   остаются B.
 - Golden-фикстуры из существующих oracle-дампов (хеши грамматик совпадают):
   `html_small`, `html`, `markdown`, `php`, `javascript`, `css`, `xml_small`.
@@ -30,7 +30,7 @@
 2. **`\G`-якорь.** В vscode-textmate якорь хранится в кадре состояния и
    восстанавливается при pop; у нас `scan_start` двигался после каждого
    матча. Из-за этого после закрытия тега `<style>` его begin `\G` повторно
-   открывал тег, и весь CSS-блок разбирался как атрибуты. В `BrdLexAFrame`
+   открывал тег, и весь CSS-блок разбирался как атрибуты. В `BrdLexVmFrame`
    добавлен `anchor` (входит в хэш/идентичность стека), при push —
    `anchor = конец begin`, при pop — восстановление.
 3. **Нулевые end-совпадения.** Два вложенных контекста могут закрываться на
@@ -44,7 +44,7 @@
    `base_kind` по стеку кадров, а не только верхний: индентация внутри
    fence/списка сохраняет цвет внешнего контекста. Правила с kind 0 тоже
    наследуют фон.
-6. **`BRD_LEX_A_OP_XML_EMPTY_TAG`.** VM читала продолжение из `in->b`, а
+6. **`BRD_LEX_VM_OP_XML_EMPTY_TAG`.** VM читала продолжение из `in->b`, а
    генератор патчит `in->a` (как и для остальных однопереходных опкодов);
    исправлено, структурный тест проверяет `a`.
 
@@ -115,8 +115,8 @@ Oniguruma перебирает варианты, а детерминирован
 
 ```bat
 python -I tools/make_lex_a_golden.py
-python -I tools/gen_lex_a.py --all
-python -I tools/gen_lex_a.py --all --check
+python -I tools/gen_lex_vm.py --all
+python -I tools/gen_lex_vm.py --all --check
 build\test_brd_lex_a.exe
 build\test_brd_lex_a_doc.exe
 build\test_brd_lex_a_tables.exe

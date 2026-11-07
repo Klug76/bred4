@@ -1,5 +1,5 @@
 #include "brd_lex.h"
-#include "brd_lex_a.h"
+#include "brd_lex_vm.h"
 #include "brd_lex_tables.h"
 #include <limits.h>
 #include <stdlib.h>
@@ -48,9 +48,9 @@ struct BrdLex {
     uint32_t            span_count;
     uint32_t            span_cap;
     uint8_t             cache_tier;
-    const BrdLexAGrammar *a_g;
-    BrdLexAVm          *a_vm;
-    BrdLexAStacks      *a_st;
+    const BrdLexVmGrammar *a_g;
+    BrdLexVm          *a_vm;
+    BrdLexVmStacks      *a_st;
     uint32_t            a_scan_stack;
     uint32_t            a_old_valid_to;
     int                 a_next_row;
@@ -1143,8 +1143,8 @@ static bool ensure_states(BrdDoc *doc, int row)
 
 static void a_release(BrdLex *l)
 {
-    brd_lex_a_vm_free(l->a_vm);
-    brd_lex_a_stacks_free(l->a_st);
+    brd_lex_vm_free(l->a_vm);
+    brd_lex_vm_stacks_free(l->a_st);
     free(l->a_buf);
     l->a_g = NULL;
     l->a_vm = NULL;
@@ -1270,10 +1270,10 @@ BrdLexAttachResult brd_lex_attach_ex(BrdDoc *doc, BrdLang lang)
     reset_doc_watermark(doc);
     doc->lex_off = BRD_LEX_ATTACH_OK;
 
-    l->a_g = brd_lex_a_grammar(lang);
+    l->a_g = brd_lex_vm_grammar(lang);
     if (l->a_g) {
-        l->a_vm = brd_lex_a_vm_new(l->a_g);
-        l->a_st = brd_lex_a_stacks_new(l->a_g);
+        l->a_vm = brd_lex_vm_new(l->a_g);
+        l->a_st = brd_lex_vm_stacks_new(l->a_g);
         if (!l->a_vm || !l->a_st) {
             a_release(l);
             l->a_oom = true;
@@ -1329,7 +1329,7 @@ BrdLang brd_lex_lang(const BrdDoc *doc)
 
 /* ── tier-A watermark and scan ────────────────────────────────────────── */
 
-#define BRD_LEX_A_RESCAN_ROWS 1024
+#define BRD_LEX_VM_RESCAN_ROWS 1024
 
 /* A mutation that bypassed brd_doc_touch_content() leaves the scan
  * snapshot describing an older content_version. Resume from the trusted
@@ -1461,7 +1461,7 @@ static bool a_scan_rows(BrdDoc *doc, int target_row, uint32_t byte_budget,
 
         uint32_t end = 0;
         bool overflow = false;
-        int n = brd_lex_a_scan_row(l->a_vm, l->a_st, start, l->a_buf, total,
+        int n = brd_lex_vm_scan_row(l->a_vm, l->a_st, start, l->a_buf, total,
                                    len, NULL, 0, &overflow, &end);
         if (n < 0) {
             l->a_oom = true;
@@ -1583,7 +1583,7 @@ static bool a_line_spans(BrdDoc *doc, int row, uint32_t len,
 
     if ((uint32_t)row >= doc->lex_valid_to) {
         bool progress = false;
-        a_scan_rows(doc, row, UINT32_MAX, BRD_LEX_A_RESCAN_ROWS, &progress);
+        a_scan_rows(doc, row, UINT32_MAX, BRD_LEX_VM_RESCAN_ROWS, &progress);
         if (progress) {
             doc->lex_gen++;
             l->a_pad_rows = (uint32_t)doc->line_count;
@@ -1612,18 +1612,18 @@ static bool a_line_spans(BrdDoc *doc, int row, uint32_t len,
     if (!ensure_span_cap(l, need)) return false;
     bool overflow = false;
     uint32_t end = 0;
-    int n = brd_lex_a_scan_row(l->a_vm, l->a_st, start, l->a_buf,
+    int n = brd_lex_vm_scan_row(l->a_vm, l->a_st, start, l->a_buf,
                                len + (uint32_t)elen, len,
-                               (BrdLexASpan *)l->spans,
+                               (BrdLexVmSpan *)l->spans,
                                l->span_cap, &overflow, &end);
     if (n < 0) return false;
     if (overflow) {
         need = len * 6u + 64u;
         if (!ensure_span_cap(l, need)) return false;
         overflow = false;
-        n = brd_lex_a_scan_row(l->a_vm, l->a_st, start, l->a_buf,
+        n = brd_lex_vm_scan_row(l->a_vm, l->a_st, start, l->a_buf,
                                len + (uint32_t)elen, len,
-                               (BrdLexASpan *)l->spans,
+                               (BrdLexVmSpan *)l->spans,
                                l->span_cap, &overflow, &end);
         if (n < 0 || overflow) return false;
     }

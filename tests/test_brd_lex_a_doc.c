@@ -1,6 +1,6 @@
 #define _CRT_SECURE_NO_WARNINGS
 /*
- * tests/test_brd_lex_a_doc.c — tier-A document integration: persistent
+ * tests/test_brd_lex_vm_doc.c — tier-A document integration: persistent
  * context stacks, pad watermark, incremental scan == full rescan.
  */
 

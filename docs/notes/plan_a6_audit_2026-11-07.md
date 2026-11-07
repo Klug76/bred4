@@ -55,7 +55,7 @@ O6/O7/O12 и многострочные XML-теги остаются задок
 - [x] `transform(..., external_mode=True)`: `\0` маппится в ext-слот 0
       (whole-match begin), без `ext-ref-missing`; `ext_mask` получает
       бит 0; runtime `ext_capture` уже умеет слот 0.
-- [x] `python -I tools/gen_lex_a.py --all`, затем `--check`; golden не
+- [x] `python -I tools/gen_lex_vm.py --all`, затем `--check`; golden не
       меняется (в текущих грамматиках `\0` нет — регрессии быть не
       должно).
 
@@ -117,6 +117,6 @@ O6/O7/O12 и многострочные XML-теги остаются задок
 - [x] A6.5: тесты прыжка в середину (`scan_to_middle_stops_at_target`) и
       approx→A без изменения `pad`/геометрии (`approx_b_keeps_pad_and_geometry`).
 - [x] `lex_gen`-шторм ≤1 инвалидации на панель/тик.
-- [x] `gate.bat` зелёный; `gen_lex_a --all --check` и
+- [x] `gate.bat` зелёный; `gen_lex_vm --all --check` и
       `make_lex_a_golden.py --check` сходятся.
 - [x] `lex_a_scheduler.md`, `lex_perf.md`, memo, handoff обновлены.

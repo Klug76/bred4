@@ -88,18 +88,18 @@ set(BRED4_CORE_SOURCES
   src/core/lex/types/brd_lex_tables_bat.c
   src/core/lex/types/brd_lex_tables_csv.c
   src/core/lex/types/brd_lex_tables_php.c
-  src/core/lex/brd_lex_a_tables.c
-  src/core/lex/types/brd_lex_a_tables_json.c
-  src/core/lex/types/brd_lex_a_tables_ini.c
-  src/core/lex/types/brd_lex_a_tables_bat.c
-  src/core/lex/types/brd_lex_a_tables_csv.c
-  src/core/lex/types/brd_lex_a_tables_html.c
-  src/core/lex/types/brd_lex_a_tables_js.c
-  src/core/lex/types/brd_lex_a_tables_css.c
-  src/core/lex/types/brd_lex_a_tables_xml.c
-  src/core/lex/types/brd_lex_a_tables_md.c
-  src/core/lex/types/brd_lex_a_tables_php.c
-  src/core/lex/brd_lex_a.c
+  src/core/lex/brd_lex_vm_tables.c
+  src/core/lex/types/brd_lex_vm_tables_json.c
+  src/core/lex/types/brd_lex_vm_tables_ini.c
+  src/core/lex/types/brd_lex_vm_tables_bat.c
+  src/core/lex/types/brd_lex_vm_tables_csv.c
+  src/core/lex/types/brd_lex_vm_tables_html.c
+  src/core/lex/types/brd_lex_vm_tables_js.c
+  src/core/lex/types/brd_lex_vm_tables_css.c
+  src/core/lex/types/brd_lex_vm_tables_xml.c
+  src/core/lex/types/brd_lex_vm_tables_md.c
+  src/core/lex/types/brd_lex_vm_tables_php.c
+  src/core/lex/brd_lex_vm.c
   src/core/brd_bracket.c
 )
 
@@ -124,11 +124,11 @@ target_include_directories(bred4_core_test PUBLIC src)
 # Tier-A tables are generated once and checked in; this target refreshes them.
 find_package(Python3 COMPONENTS Interpreter QUIET)
 if(Python3_Interpreter_FOUND)
-  add_custom_target(gen_lex_a
+  add_custom_target(gen_lex_vm
     COMMAND ${Python3_EXECUTABLE} -I
-            ${CMAKE_CURRENT_SOURCE_DIR}/tools/gen_lex_a.py --all
+            ${CMAKE_CURRENT_SOURCE_DIR}/tools/gen_lex_vm.py --all
     WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
-    COMMENT "Regenerating tier-A tables")
+    COMMENT "Regenerating tier-A (VM) tables")
 endif()
 
 # Render-side presentation policy: display glyphs, dim flags, UTF-16

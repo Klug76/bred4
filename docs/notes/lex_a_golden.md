@@ -1,7 +1,7 @@
 # Ярус A2: VM и golden-сверка с oracle
 
 Дата: 2026-11-07. Статус: A2 закрыт; цифры обновлены после A4
-(`lex_a_captures.md`). Движок — `src/core/lex/brd_lex_a.{h,c}`;
+(`lex_a_captures.md`). Движок — `src/core/lex/brd_lex_vm.{h,c}`;
 фикстуры — `tests/assets/lex_a/*.gold`; тест — `tests/test_brd_lex_a.c`.
 
 ## Что реализовано
@@ -12,9 +12,9 @@
   trie-быстрый путь, XML-специализации `simple_kind` 5/6/7.
 - `\G` = `scan_start` (начало строки, затем конец предыдущего матча), не позиция
   попытки. BOL/EOL/word/nonword/text-start/text-end — как в r6.
-- `brd_lex_a_match` — один program; `brd_lex_a_state_try` — правила состояния в
-  порядке таблицы с `bol`/first-mask отсечением; `brd_lex_a_line_flat` —
-  строка с локальным стеком; `brd_lex_a_text_flat` — весь буфер с постоянным
+- `brd_lex_vm_match` — один program; `brd_lex_vm_state_try` — правила состояния в
+  порядке таблицы с `bol`/first-mask отсечением; `brd_lex_vm_line_flat` —
+  строка с локальным стеком; `brd_lex_vm_text_flat` — весь буфер с постоянным
   стеком контекстов (форма r6 `tokenize`, без `pad`/watermark — это A3).
 - Backrefs (A4): внутренние (`match`) и внешние (begin → end/while) идут
   через детерминированный `OP_BACKREF` caps-пути; begin-захваты хранятся
@@ -36,7 +36,7 @@ BOL-на-второй-строке и inline-link (нумерация вложе
 
 Фикстуры построены `tools/make_lex_a_golden.py` из `lex_probe1/r3_oracle`:
 текст строк + класс на байт (16-классовая карта генератора, 0 = не подсвечено).
-Прогон — `brd_lex_a_text_flat` по всему файлу; спаны применяются «последний
+Прогон — `brd_lex_vm_text_flat` по всему файлу; спаны применяются «последний
 побеждает» (как `compare.py`); метрики — agreement по маске подсветки и
 class agreement на обоих подсвеченных байтах.
 
