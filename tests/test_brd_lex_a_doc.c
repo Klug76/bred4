@@ -691,14 +691,13 @@ UTEST_F(DocFixture, span_kind_a_then_b_fallback)
     EXPECT_NE(BRD_LEX_K_COMMENT, kind);
 }
 
-UTEST_F(DocFixture, span_kind_best_uses_b_for_ts)
+UTEST_F(DocFixture, span_kind_a_for_ts)
 {
     ASSERT_TRUE(open_text(utest_fixture, "// (x)\n", BRD_LANG_TS));
     BrdDoc *doc = utest_fixture->doc;
     uint8_t kind = 0xFF;
 
-    EXPECT_FALSE(brd_lex_span_kind_at(doc, 0, 3, &kind));
-    ASSERT_TRUE(brd_lex_span_kind_best(doc, 0, 3, &kind));
+    ASSERT_TRUE(brd_lex_span_kind_at(doc, 0, 3, &kind));
     EXPECT_EQ(BRD_LEX_K_COMMENT, kind);
 }
 

@@ -285,14 +285,24 @@ UTEST_F(LexFixture, md_fence)
 
 UTEST_F(LexFixture, pad_invariant)
 {
-    /* Tier B must never touch pad; TS has no tier-A tables yet. */
+    /* A owns pad; a tier-B slice must never write it. */
     ASSERT_TRUE(open_cstr(utest_fixture, "{\n// c\n\"a\": 1\n}\n",
                           BRD_LANG_TS));
     BrdDoc *doc = utest_fixture->doc;
+    uint16_t pads[8];
     for (int r = 0; r < doc->line_count; r++) {
         const BrdLexSpan *spans = NULL;
         (void)lex_whole(doc, r, &spans);
-        EXPECT_EQ(0u, brd_doc_line(doc, r)->pad);
+        pads[r] = brd_doc_line(doc, r)->pad;
+    }
+    for (int r = 0; r < doc->line_count; r++) {
+        const BrdLexSpan *spans = NULL;
+        BrdLexTier tier = BRD_LEX_TIER_NONE;
+        uint32_t len = brd_doc_line_len(doc, r);
+        if (len == 0) continue;
+        (void)lex_row(doc, r, 1, len, &spans, &tier);
+        EXPECT_EQ(BRD_LEX_TIER_B, tier);
+        EXPECT_EQ(pads[r], brd_doc_line(doc, r)->pad);
     }
 }
 
@@ -348,7 +358,7 @@ UTEST_F(LexFixture, language_switch)
     ASSERT_TRUE(brd_lex_attach(doc, BRD_LANG_TS));
     EXPECT_EQ(BRD_LANG_TS, brd_lex_lang(doc));
     n = lex_whole(doc, 0, &spans);
-    EXPECT_EQ(BRD_LEX_K_KEYWORD, kind_at(spans, n, 0));
+    EXPECT_EQ(BRD_LEX_K_TYPE, kind_at(spans, n, 0));    /* interface */
     EXPECT_EQ(BRD_LEX_K_TYPE, kind_at(spans, n, 10));   /* X */
 }
 

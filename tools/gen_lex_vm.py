@@ -57,6 +57,9 @@ LANGS = [
     ("md", "markdown-basics", "markdown.tmLanguage.json",
      "text.html.markdown"),
     ("php", "php", "html.tmLanguage.json", "text.html.php"),
+    ("ts", "typescript-basics", "TypeScript.tmLanguage.json", "source.ts"),
+    ("cs", "csharp", "csharp.tmLanguage.json", "source.cs"),
+    ("ps", "powershell", "powershell.tmLanguage.json", "source.powershell"),
 ]
 
 # Not emitted into C yet (A5): compiled on demand to report skip/backref
@@ -406,10 +409,19 @@ class Builder:
             mn, mx = node.min, node.max
             if mx is not None and mx - mn > 32:
                 mx = mn + 32
+            lazy = node.lazy
 
+            # The VM explores SPLIT targets in edge order and stops at the
+            # first match in priority order, so a lazy repeat adds the exit
+            # edge before the loop edge.
             def opt(item):
                 s = nfa.state()
                 f = self.build(nfa, item)
+                if lazy:
+                    e = nfa.state()
+                    nfa.eps(s, e)
+                    nfa.eps(s, f.start)
+                    return Frag(s, f.outs + [(e, -1)])
                 nfa.eps(s, f.start)
                 return Frag(s, f.outs + [(s, -1)])
 
@@ -417,6 +429,12 @@ class Builder:
                 if mn == 0:
                     s = nfa.state()
                     f = self.build(nfa, node.item)
+                    if lazy:
+                        e = nfa.state()
+                        nfa.eps(s, e)
+                        nfa.eps(s, f.start)
+                        self._patch(nfa, f.outs, s)
+                        return Frag(s, [(e, -1)])
                     nfa.eps(s, f.start)
                     self._patch(nfa, f.outs, s)
                     return Frag(s, [(s, -1)])
@@ -424,6 +442,13 @@ class Builder:
                                        for _ in range(mn)])
                 loop = self.build(nfa, node.item)
                 s = nfa.state()
+                if lazy:
+                    e = nfa.state()
+                    nfa.eps(s, e)
+                    nfa.eps(s, loop.start)
+                    self._patch(nfa, head.outs, s)
+                    self._patch(nfa, loop.outs, s)
+                    return Frag(head.start, [(e, -1)])
                 nfa.eps(s, loop.start)
                 self._patch(nfa, head.outs, s)
                 self._patch(nfa, loop.outs, s)

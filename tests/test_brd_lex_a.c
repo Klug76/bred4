@@ -1256,6 +1256,9 @@ static const GoldFixture k_gold_fixtures[] = {
     { BRD_LANG_XML, "xml_small" },
     { BRD_LANG_MD, "markdown" },
     { BRD_LANG_PHP, "php" },
+    { BRD_LANG_TS, "ts" },
+    { BRD_LANG_CS, "cs" },
+    { BRD_LANG_PS, "ps" },
 };
 
 UTEST(lex_a_golden, coverage)
@@ -1376,6 +1379,36 @@ UTEST(lex_a_golden, php)
     gold_report("php", &st);
     ASSERT_TRUE(gold_agree_pct(&st) >= 97.5);
     ASSERT_TRUE(gold_class_pct(&st) >= 95.0);
+}
+
+UTEST(lex_a_golden, ts)
+{
+    GoldStats st;
+    gold_run(utest_result, BRD_LANG_TS, "ts", &st);
+    gold_report("ts", &st);
+    ASSERT_TRUE(gold_agree_pct(&st) >= 99.0);
+    ASSERT_TRUE(gold_class_pct(&st) >= 99.0);
+}
+
+/* The C# grammar has 54 rules with an unbounded lookbehind that the table
+ * compiler cannot express; the resulting FN are accepted and pinned by the
+ * measured threshold. */
+UTEST(lex_a_golden, cs)
+{
+    GoldStats st;
+    gold_run(utest_result, BRD_LANG_CS, "cs", &st);
+    gold_report("cs", &st);
+    ASSERT_TRUE(gold_agree_pct(&st) >= 94.5);
+    ASSERT_TRUE(gold_class_pct(&st) >= 96.0);
+}
+
+UTEST(lex_a_golden, ps)
+{
+    GoldStats st;
+    gold_run(utest_result, BRD_LANG_PS, "ps", &st);
+    gold_report("ps", &st);
+    ASSERT_TRUE(gold_agree_pct(&st) >= 99.0);
+    ASSERT_TRUE(gold_class_pct(&st) >= 98.0);
 }
 
 UTEST_MAIN();

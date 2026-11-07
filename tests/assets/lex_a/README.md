@@ -16,7 +16,7 @@
   `highlighting-tests/html.html`. Большие стресс-файлы
   (`json_10m.json`, `xml_10m.xml`, `ini_1m.ini`, `sample_slice.bin`) не
   вендорятся — тесты генерируют нагрузку сами.
-- `oracle/` — oracle-дампы `vscode-textmate` 9.3.2 (16 файлов): текст строк
+- `oracle/` — oracle-дампы `vscode-textmate` 9.3.2 (17 файлов): текст строк
   + scope-стеки. Используются только генератором golden, не тестами.
 
 ## Пересборка golden
@@ -45,7 +45,6 @@ Oracle снят `vscode-textmate` 9.3.2 + `vscode-oniguruma` (MIT), исходн
 
 Каждый язык, для которого `brd_lex_vm_grammar()` возвращает таблицы, обязан
 иметь хотя бы одну фикстуру; это проверяет `lex_a_golden.coverage`.
-Текущие A-языки (10): JSON, INI, BAT, CSV, HTML, JS, CSS, XML, MD, PHP.
-TS/C#/PowerShell пока идут через tier B; их фикстуры появятся вместе с
-A-таблицами (C#/PowerShell oracle уже есть, для TS нужен семпл и прогон
-oracle).
+Текущие A-языки (13): JSON, INI, BAT, CSV, HTML, JS, TS, C#, PS, CSS, XML,
+MD, PHP. TS-семпл `src/corpus/typescript.ts` синтетический (generics,
+decorators, unions, enum); C#/PS — фикстуры из `highlighting-tests`.

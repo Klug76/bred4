@@ -420,8 +420,8 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
   сканер), `types/brd_lex_tables_<lang>.c` и `types/brd_lex_vm_tables_<lang>.c`
   (генерируемые per-language таблицы, checked in); `brd_bracket` (T7/T7.1)
   остаётся в `core/`.
-- Языки: B-таблицы — 13; A-таблицы — 10 (JSON, INI, BAT, CSV, HTML, JS, CSS,
-  XML, MD, PHP); TS/C#/PowerShell пока B/approx (кандидат A7.7).
+- Языки: B-таблицы — 13; A-таблицы — 13 (JSON, INI, BAT, CSV, HTML, JS, TS,
+  C#, PS, CSS, XML, MD, PHP); B — фолбэк для длинных строк/отказа A.
 - platform: тонкая обвязка `win_edit_lex` (запрос спанов; собственного кэша нет —
   `RowCache` уже ключуется), style-байт в `BrdGlyphCluster`, палитра темы,
   `BRD_FILL_BRACKET`, настройки `win_prefs`, UI выбора языка.

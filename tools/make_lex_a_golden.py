@@ -33,6 +33,9 @@ FIXTURES = [
     ("javascript", "javascript.js"),
     ("css", "css.css"),
     ("xml_small", "xml_small.xml"),
+    ("ts", "typescript.ts"),
+    ("cs", "csharp.cs"),
+    ("ps", "powershell.ps1"),
 ]
 
 
