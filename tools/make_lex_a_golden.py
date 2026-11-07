@@ -11,6 +11,7 @@ Usage:
 """
 
 import argparse
+import glob
 import json
 import os
 import sys
@@ -113,10 +114,16 @@ def main():
     args = ap.parse_args()
     os.makedirs(args.out, exist_ok=True)
     failed = False
+    expected = {name + ".gold" for name, _src in FIXTURES}
     for name, src in FIXTURES:
         path = os.path.join(args.oracle, src + ".oracle.json")
-        with open(path, encoding="utf-8") as f:
-            doc = json.load(f)
+        try:
+            with open(path, encoding="utf-8") as f:
+                doc = json.load(f)
+        except OSError:
+            print(f"{name}: MISSING ORACLE {path}")
+            failed = True
+            continue
         lines = []
         for line in doc["lines"]:
             text = line["text"]
@@ -141,6 +148,11 @@ def main():
             with open(dest, "w", encoding="ascii", newline="\n") as f:
                 f.write(text)
             print(f"{name}: {len(lines)} lines, {dest}")
+    if args.check:
+        for path in sorted(glob.glob(os.path.join(args.out, "*.gold"))):
+            if os.path.basename(path) not in expected:
+                print(f"extra: {path}")
+                failed = True
     return 1 if failed else 0
 
 

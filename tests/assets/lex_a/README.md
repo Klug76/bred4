@@ -11,7 +11,9 @@
   `batch.bat`, `csharp.cs`, `powershell.ps1`.
 - `src/corpus/` — малые семплы из `lex_probe1/r5_runtime/corpus`:
   `json_small.json`, `ini_small.ini`, `html_small.html`, `css.css`,
-  `php.php`, `xml_small.xml`, `csv.csv`. Большие стресс-файлы
+  `php.php`, `xml_small.xml`, `csv.csv`. `html_small.html` — отдельный
+  самостоятельный семпл (doctype, атрибуты, comment/script/style), не копия
+  `highlighting-tests/html.html`. Большие стресс-файлы
   (`json_10m.json`, `xml_10m.xml`, `ini_1m.ini`, `sample_slice.bin`) не
   вендорятся — тесты генерируют нагрузку сами.
 - `oracle/` — oracle-дампы `vscode-textmate` 9.3.2 (16 файлов): текст строк
@@ -25,7 +27,8 @@ python -I tools/make_lex_a_golden.py --check
 ```
 
 `--check` сверяет checked-in `.gold` с пересборкой из `oracle/` и падает при
-расхождении. `--oracle DIR` позволяет взять внешний набор дампов.
+расхождении, отсутствующем oracle или лишнем `.gold`. `--oracle DIR`
+позволяет взять внешний набор дампов.
 
 ## Происхождение и лицензии
 

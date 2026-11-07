@@ -24,6 +24,8 @@
  */
 
 #define BRD_LEX_LINE_MAX          32768u
+#define BRD_LEX_DOC_MAX    (16u * 1024u * 1024u)
+#define BRD_LEX_DOC_SLACK  (1024u * 1024u)
 #define BRD_LEX_STATE_SCAN_MAX     2048u
 #define BRD_LEX_KIND_MAX             14u
 #define BRD_LEX_SYNTAX_COUNT        14u
@@ -68,6 +70,13 @@ typedef enum {
     BRD_LEX_TIER_A,
 } BrdLexTier;
 
+typedef enum {
+    BRD_LEX_ATTACH_OK = 0,
+    BRD_LEX_ATTACH_NO_TABLE,    /* no B table for the language        */
+    BRD_LEX_ATTACH_TOO_LARGE,   /* document is above BRD_LEX_DOC_MAX  */
+    BRD_LEX_ATTACH_OOM,
+} BrdLexAttachResult;
+
 typedef struct {
     const char *s;
     uint8_t     len;
@@ -103,6 +112,12 @@ typedef struct {
 
 /* Increments doc->lex_gen on every language/attachment change. */
 bool     brd_lex_attach(BrdDoc *doc, BrdLang lang);
+/* Same, but reports why attachment did not enable highlighting. A
+ * document above BRD_LEX_DOC_MAX disables both tiers and clears pad. */
+BrdLexAttachResult brd_lex_attach_ex(BrdDoc *doc, BrdLang lang);
+BrdLexAttachResult brd_lex_off_reason(const BrdDoc *doc);
+bool     brd_lex_doc_cap_check(BrdDoc *doc);
+void     brd_lex_debug_set_doc_max(uint32_t bytes);
 void     brd_lex_detach(BrdDoc *doc);
 void     brd_lex_free(BrdLex *lex);
 uint32_t brd_lex_gen(const BrdDoc *doc);
@@ -134,6 +149,8 @@ bool     brd_lex_scan_step(BrdDoc *doc, uint32_t byte_budget);
 bool     brd_lex_scan_to(BrdDoc *doc, int target_row, uint32_t byte_budget);
 int      brd_lex_scan_next_row(const BrdDoc *doc);
 bool     brd_lex_scan_active(const BrdDoc *doc);
+/* True while any rows are still outside the authoritative scan. */
+bool     brd_lex_scan_pending(const BrdDoc *doc);
 
 /* Rows [0, valid_to) carry tier-A spans. */
 uint32_t brd_lex_valid_to(const BrdDoc *doc);

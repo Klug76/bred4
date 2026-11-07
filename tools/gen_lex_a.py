@@ -868,6 +868,11 @@ def transform(node, slots, ext_slots, offset, external_mode):
         return tm.Grp(item)
     if isinstance(node, tm.BackRef):
         if external_mode:
+            # Group 0 is the begin match itself; the VM stores it in the
+            # frame's ext atom under slot 0 as well (ext_capture scans
+            # every bit of ext_mask, including bit 0).
+            if node.slot == 0:
+                return tm.BackRef(slot=0, external=True)
             if node.slot not in ext_slots:
                 raise UnsupportedRule("ext-ref-missing")
             return tm.BackRef(slot=ext_slots[node.slot], external=True)

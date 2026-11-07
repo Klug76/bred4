@@ -6,6 +6,7 @@
 #include "platform/win32/render/win_edit_renderer.h"
 #include "core/brd_grid.h"
 #include "core/brd_wrap.h"
+#include "core/brd_lex.h"
 #include "core/brd_cluster.h"
 #include "core/brd_sesc.h"
 #include "core/brd_word.h"
@@ -31,6 +32,9 @@
 #define SCAN_INTERVAL_MS     15
 #define SCAN_BUDGET_MS       2.0
 #define SCAN_STEP_ROWS       64
+#define LEX_SCAN_CHUNK_BYTES (64u * 1024u)
+#define LEX_SCAN_BUDGET_MS   5.0
+#define LEX_PRIME_BUDGET_MS  40.0
 #define WRAP_SCAN_CLUSTER_CAP 8192   /* background measure quantum */
 #define AUTOSCROLL_MS        50
 #define AUTOSCROLL_RATE_BASE 20.0   /* rows or cells per second at the edge */
@@ -118,6 +122,8 @@ typedef struct {
     int     wheel_cells_acc;
     bool    wrap_scan_idle;             /* no estimates left to refine     */
     bool    scan_timer_on;              /* TIMER_SCAN armed                */
+    unsigned lex_ticks;                 /* lex steps run (test counter)     */
+    unsigned lex_invalidations;         /* lex-driven repaints (test)       */
     uint32_t wrap_doc_id;               /* document the layout belongs to  */
     /* Top visual row pinned across a width reflow: v_scroll indexes rows
      * the new width invalidated, so it is recomputed from this anchor
@@ -191,6 +197,7 @@ int32_t visible_rows(EditState *st);
 int32_t visible_cells(EditState *st);
 bool wrap_on(EditState *st);
 void scan_timer_sync(EditState *st);
+void lex_prime(EditState *st);
 bool wrap_ensure_layout(EditState *st);
 void wrap_measure_viewport(EditState *st);
 uint32_t wrap_sync_layout(EditState *st);

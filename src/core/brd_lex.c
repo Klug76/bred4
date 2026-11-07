@@ -25,6 +25,8 @@ extern const BrdLexTable *const brd_lex_tables[BRD_LANG_COUNT];
 
 enum { FENCE_NONE = 0, FENCE_JSON = 1, FENCE_JS = 2, FENCE_TS = 3 };
 
+static uint32_t g_lex_doc_max = BRD_LEX_DOC_MAX;
+
 static inline void clear_bits(uint8_t *state, unsigned bits)
 {
     *state = (uint8_t)(*state & ~bits);
@@ -1196,25 +1198,69 @@ static void reset_doc_watermark(BrdDoc *doc)
     doc->lex_scan_version = doc->content_version;
 }
 
-bool brd_lex_attach(BrdDoc *doc, BrdLang lang)
+static void a_disable(BrdDoc *doc, BrdLexAttachResult reason)
 {
-    if (!doc) return false;
+    if (!doc) return;
+    brd_lex_free(doc->lex);
+    doc->lex = NULL;
+    for (int r = 0; r < doc->line_count; r++)
+        brd_doc_line(doc, r)->pad = 0;
+    reset_doc_watermark(doc);
+    doc->lex_off = (uint8_t)reason;
+    doc->lex_gen++;
+}
+
+static bool doc_over_cap(BrdDoc *doc)
+{
+    if (!doc || !doc->lex) return false;
+    if ((uint64_t)doc->text_bytes + BRD_LEX_DOC_SLACK > (uint64_t)g_lex_doc_max)
+        return brd_doc_text_bytes(doc) > (uint64_t)g_lex_doc_max;
+    return false;
+}
+
+bool brd_lex_doc_cap_check(BrdDoc *doc)
+{
+    if (!doc || !doc->lex) return true;
+    if (brd_doc_text_bytes(doc) <= (uint64_t)g_lex_doc_max) return true;
+    a_disable(doc, BRD_LEX_ATTACH_TOO_LARGE);
+    return false;
+}
+
+BrdLexAttachResult brd_lex_off_reason(const BrdDoc *doc)
+{
+    return doc ? (BrdLexAttachResult)doc->lex_off : BRD_LEX_ATTACH_OK;
+}
+
+void brd_lex_debug_set_doc_max(uint32_t bytes)
+{
+    g_lex_doc_max = bytes ? bytes : BRD_LEX_DOC_MAX;
+}
+
+BrdLexAttachResult brd_lex_attach_ex(BrdDoc *doc, BrdLang lang)
+{
+    if (!doc) return BRD_LEX_ATTACH_NO_TABLE;
     doc->lex_gen++;
 
     if (lang == BRD_LANG_NONE) {
         brd_lex_free(doc->lex);
         doc->lex = NULL;
         reset_doc_watermark(doc);
-        return true;
+        doc->lex_off = BRD_LEX_ATTACH_OK;
+        return BRD_LEX_ATTACH_OK;
     }
-    if (lang >= BRD_LANG_COUNT) return false;
+    if (lang >= BRD_LANG_COUNT) return BRD_LEX_ATTACH_NO_TABLE;
     const BrdLexTable *table = brd_lex_tables[lang];
-    if (!table) return false;
+    if (!table) return BRD_LEX_ATTACH_NO_TABLE;
+
+    if (brd_doc_text_bytes(doc) > (uint64_t)g_lex_doc_max) {
+        a_disable(doc, BRD_LEX_ATTACH_TOO_LARGE);
+        return BRD_LEX_ATTACH_TOO_LARGE;
+    }
 
     BrdLex *l = doc->lex;
     if (!l) {
         l = (BrdLex *)calloc(1, sizeof(*l));
-        if (!l) return false;
+        if (!l) return BRD_LEX_ATTACH_OOM;
         doc->lex = l;
     }
     a_release(l);
@@ -1222,6 +1268,7 @@ bool brd_lex_attach(BrdDoc *doc, BrdLang lang)
     l->table = table;
     reset_states(l, doc->content_version);
     reset_doc_watermark(doc);
+    doc->lex_off = BRD_LEX_ATTACH_OK;
 
     l->a_g = brd_lex_a_grammar(lang);
     if (l->a_g) {
@@ -1243,7 +1290,12 @@ bool brd_lex_attach(BrdDoc *doc, BrdLang lang)
         l->a_old_valid_to = 1;
         l->a_pad_rows = (uint32_t)doc->line_count;
     }
-    return true;
+    return BRD_LEX_ATTACH_OK;
+}
+
+bool brd_lex_attach(BrdDoc *doc, BrdLang lang)
+{
+    return brd_lex_attach_ex(doc, lang) == BRD_LEX_ATTACH_OK;
 }
 
 void brd_lex_detach(BrdDoc *doc)
@@ -1252,6 +1304,7 @@ void brd_lex_detach(BrdDoc *doc)
     doc->lex_gen++;
     brd_lex_free(doc->lex);
     doc->lex = NULL;
+    doc->lex_off = BRD_LEX_ATTACH_OK;
     reset_doc_watermark(doc);
 }
 
@@ -1278,9 +1331,41 @@ BrdLang brd_lex_lang(const BrdDoc *doc)
 
 #define BRD_LEX_A_RESCAN_ROWS 1024
 
+/* A mutation that bypassed brd_doc_touch_content() leaves the scan
+ * snapshot describing an older content_version. Resume from the trusted
+ * watermark instead of trusting a_next_row/a_scan_stack (O4 guard). */
+static void a_version_guard(BrdDoc *doc)
+{
+    if (doc->lex_scan_version == doc->content_version) return;
+    BrdLex *l = doc->lex;
+    if (!l || !l->a_vm) {
+        doc->lex_scan_version = doc->content_version;
+        return;
+    }
+    uint32_t v = doc->lex_valid_to;
+    if (v > (uint32_t)doc->line_count) v = (uint32_t)doc->line_count;
+    uint16_t stack = 0;
+    if (v < (uint32_t)doc->line_count) {
+        stack = brd_doc_line(doc, (int)v)->pad;
+        if (stack == 0xFFFF) stack = 0;
+    }
+    l->a_next_row = (int)v;
+    l->a_scan_stack = stack;
+    l->a_old_valid_to = v;
+    l->a_converge = false;
+    l->a_converge_max = 0;
+    doc->lex_scan_active = false;
+    doc->lex_scan_row = (int)v;
+    doc->lex_scan_version = doc->content_version;
+}
+
 void brd_lex_note_content_change_range(BrdDoc *doc, int min_row, int max_row)
 {
     if (!doc) return;
+    if (doc_over_cap(doc)) {
+        a_disable(doc, BRD_LEX_ATTACH_TOO_LARGE);
+        return;
+    }
     if (min_row < 0) min_row = 0;
     if (max_row < min_row) max_row = min_row;
 
@@ -1331,6 +1416,28 @@ static bool a_scan_rows(BrdDoc *doc, int target_row, uint32_t byte_budget,
         int row = l->a_next_row;
         BrdLineBytes lb = brd_doc_line_bytes(doc, row);
         uint32_t len = lb.len;
+        if (len > BRD_LEX_LINE_MAX) {
+            /* Too long for tier A: the row is rendered by tier B and the
+             * context stack carries through unchanged (an approximation
+             * documented in lex_a_scheduler.md). */
+            uint16_t st = (uint16_t)l->a_scan_stack;
+            if (st == 0xFFFF) {
+                l->a_oom = true;
+                break;
+            }
+            brd_doc_line(doc, row)->pad = st;
+            if (row + 1 < line_count)
+                brd_doc_line(doc, row + 1)->pad = st;
+            l->a_scan_stack = st;
+            l->a_next_row = row + 1;
+            uint32_t nv = (uint32_t)(row + 2 <= line_count ? row + 2
+                                                            : line_count);
+            if (doc->lex_valid_to < nv) doc->lex_valid_to = nv;
+            l->a_converge = false;
+            progress = true;
+            rows++;
+            continue;
+        }
         uint8_t eol[2];
         int elen = a_eol_bytes((BrdEol)brd_doc_line(doc, row)->eol, eol);
         uint32_t total = len + (uint32_t)elen;
@@ -1405,7 +1512,11 @@ bool brd_lex_scan_to(BrdDoc *doc, int target_row, uint32_t byte_budget)
 {
     if (!doc) return true;
     BrdLex *l = doc->lex;
-    if (!l || !l->a_vm || l->a_oom) return true;
+    if (!l || !l->a_vm || l->a_oom) {
+        doc->lex_scan_active = false;
+        return true;
+    }
+    a_version_guard(doc);
 
     bool progress = false;
     a_scan_rows(doc, target_row, byte_budget, INT_MAX, &progress);
@@ -1439,6 +1550,14 @@ bool brd_lex_scan_active(const BrdDoc *doc)
     return doc != NULL && doc->lex_scan_active;
 }
 
+bool brd_lex_scan_pending(const BrdDoc *doc)
+{
+    if (!doc || !doc->lex) return false;
+    const BrdLex *l = doc->lex;
+    if (!l->a_vm || l->a_oom) return false;
+    return l->a_next_row < doc->line_count;
+}
+
 uint32_t brd_lex_valid_to(const BrdDoc *doc)
 {
     return doc ? doc->lex_valid_to : 0;
@@ -1460,6 +1579,7 @@ static bool a_line_spans(BrdDoc *doc, int row, uint32_t len,
     BrdLex *l = doc->lex;
     if (!l || !l->a_vm || !l->a_st || l->a_oom) return false;
     if (len > BRD_LEX_LINE_MAX) return false;
+    a_version_guard(doc);
 
     if ((uint32_t)row >= doc->lex_valid_to) {
         bool progress = false;

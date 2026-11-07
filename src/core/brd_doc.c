@@ -593,6 +593,7 @@ BrdDoc *brd_doc_from_file(BrdFile *file, FloPool *pool)
     doc->max_cells_row = -1;
     doc->scratch_row = UINT32_MAX;
     brd_history_init(&doc->hist);
+    doc->text_bytes = file->text_len;
 
     doc->paste_eol = BRD_EOL_CRLF;
     BrdEol first_eol = BRD_EOL_NONE;
@@ -951,6 +952,8 @@ bool brd_doc_insert_bytes(BrdDoc *doc, int row, int col,
 
     int nc = col + (int)len;
     brd_doc_touch_content(doc, row);
+    if (len >= 4096u)
+        brd_lex_doc_cap_check(doc);
     uint32_t stable = 0;
     bool recount = false;
     int64_t delta = cells_after_edit(doc, row, cells_before, (uint32_t)col,
@@ -1632,6 +1635,9 @@ bool brd_doc_insert_block(BrdDoc *doc, int row, uint32_t col,
                      row, (int)col, row + rows, end_col);
     brd_history_seal(&doc->hist);
 
+    if (blob_len >= 4096u)
+        brd_lex_doc_cap_check(doc);
+
     *ei = (BrdEditInfo){ .row = row, .col = (int)col,
                          .delta_rows = rows,
                          .delta_cols = end_col - (int)col };
@@ -1857,6 +1863,21 @@ static uint32_t eol_units(BrdEol eol)
     case BRD_EOL_LF:   return 1;
     default:           return 0;
     }
+}
+
+uint64_t brd_doc_text_bytes(BrdDoc *doc)
+{
+    if (!doc) return 0;
+    if (doc->text_bytes_version != doc->content_version) {
+        uint64_t sum = 0;
+        for (int r = 0; r < doc->line_count; r++) {
+            sum += brd_doc_line_len(doc, r);
+            sum += eol_units((BrdEol)brd_doc_line(doc, r)->eol);
+        }
+        doc->text_bytes = sum;
+        doc->text_bytes_version = doc->content_version;
+    }
+    return doc->text_bytes;
 }
 
 uint8_t *brd_doc_get_text_range(BrdDoc *doc,

@@ -8,6 +8,7 @@
 #include "core/flo_pool.h"
 #include "core/brd_file.h"
 #include "core/brd_doc.h"
+#include "core/brd_grid.h"
 #include "core/brd_lex.h"
 #include "core/brd_lang.h"
 #include "core/brd_search.h"
@@ -33,6 +34,7 @@ UTEST_F_SETUP(DocFixture)
 UTEST_F_TEARDOWN(DocFixture)
 {
     (void)utest_result;
+    brd_lex_debug_set_doc_max(BRD_LEX_DOC_MAX);
     if (utest_fixture->doc) brd_doc_close(utest_fixture->doc);
     if (utest_fixture->file) brd_file_close(utest_fixture->file);
     size_t live = 0, bytes = 0;
@@ -484,6 +486,180 @@ UTEST_F(DocFixture, scan_to_target)
     ASSERT_EQ(line_count, brd_lex_scan_next_row(doc));
     ASSERT_EQ((uint32_t)line_count, brd_lex_valid_to(doc));
     ASSERT_FALSE(brd_lex_scan_active(doc));
+}
+
+/* ── A6.2: long rows and the document cap ─────────────────────────────── */
+
+UTEST_F(DocFixture, long_row_keeps_context)
+{
+    enum { LONG_LEN = BRD_LEX_LINE_MAX + 4096 };
+    char *text = (char *)malloc(LONG_LEN + 64);
+    ASSERT_TRUE(text != NULL);
+    size_t off = 0;
+    memcpy(text, "/* start\n", 9);
+    off += 9;
+    memset(text + off, 'x', LONG_LEN);
+    off += LONG_LEN;
+    memcpy(text + off, "\nend */\nvar x = 1;\n", 20);
+    off += 20;
+    text[off] = 0;
+
+    ASSERT_TRUE(open_text(utest_fixture, text, BRD_LANG_JS));
+    free(text);
+    BrdDoc *doc = utest_fixture->doc;
+    ASSERT_TRUE(scan_all(doc));
+    ASSERT_EQ((uint32_t)doc->line_count, brd_lex_valid_to(doc));
+
+    enum { CAP = 64 };
+    BrdLexSpan sp[CAP];
+    BrdLexTier tier = BRD_LEX_TIER_NONE;
+
+    /* The oversized row itself is tier B, but the comment opened above it
+     * survives: the closing row is still scanned in the comment context. */
+    row_spans(doc, 1, sp, CAP, &tier);
+    ASSERT_EQ(BRD_LEX_TIER_B, tier);
+    ASSERT_TRUE(brd_doc_line(doc, 1)->pad != 0xFFFF);
+
+    int n = row_spans(doc, 2, sp, CAP, &tier);
+    ASSERT_EQ(BRD_LEX_TIER_A, tier);
+    ASSERT_TRUE(n > 0);
+    ASSERT_EQ(BRD_LEX_K_COMMENT, (int)sp[0].kind);
+
+    n = row_spans(doc, 3, sp, CAP, &tier);
+    ASSERT_EQ(BRD_LEX_TIER_A, tier);
+    ASSERT_TRUE(n > 0);
+    ASSERT_TRUE(sp[0].kind == BRD_LEX_K_KEYWORD
+                || sp[0].kind == BRD_LEX_K_TYPE);
+}
+
+UTEST_F(DocFixture, doc_cap_disables_and_recovers)
+{
+    const char *text = "{\"a\": 1}\n{\"b\": 2}\n";
+    size_t len = strlen(text);
+    uint8_t *buf = (uint8_t *)malloc(len + 2);
+    ASSERT_TRUE(buf != NULL);
+    memcpy(buf, text, len);
+    buf[len] = 0;
+    buf[len + 1] = 0;
+    utest_fixture->file = brd_file_from_mem(buf, len);
+    ASSERT_TRUE(utest_fixture->file != NULL);
+    utest_fixture->doc = brd_doc_from_file(utest_fixture->file,
+                                           utest_fixture->pool);
+    ASSERT_TRUE(utest_fixture->doc != NULL);
+    BrdDoc *doc = utest_fixture->doc;
+
+    brd_lex_debug_set_doc_max(8);
+    ASSERT_EQ(BRD_LEX_ATTACH_TOO_LARGE, brd_lex_attach_ex(doc, BRD_LANG_JSON));
+    ASSERT_TRUE(doc->lex == NULL);
+    ASSERT_EQ(BRD_LEX_ATTACH_TOO_LARGE, brd_lex_off_reason(doc));
+    ASSERT_EQ(0u, brd_doc_line(doc, 0)->pad);
+    ASSERT_EQ(0u, brd_doc_line(doc, 1)->pad);
+
+    const BrdLexSpan *spans = NULL;
+    BrdLexTier tier = BRD_LEX_TIER_A;
+    ASSERT_EQ(0, brd_lex_line(doc, 0, 0, brd_doc_line_len(doc, 0),
+                              &spans, &tier));
+    ASSERT_EQ(BRD_LEX_TIER_NONE, tier);
+
+    brd_lex_debug_set_doc_max(BRD_LEX_DOC_MAX);
+    ASSERT_TRUE(brd_lex_attach(doc, BRD_LANG_JSON));
+    ASSERT_EQ(BRD_LEX_ATTACH_OK, brd_lex_off_reason(doc));
+    ASSERT_TRUE(scan_all(doc));
+    ASSERT_EQ((uint32_t)doc->line_count, brd_lex_valid_to(doc));
+}
+
+UTEST_F(DocFixture, doc_cap_after_large_insert)
+{
+    brd_lex_debug_set_doc_max(2048);
+    ASSERT_TRUE(open_text(utest_fixture, "{\"a\": 1}\n", BRD_LANG_JSON));
+    BrdDoc *doc = utest_fixture->doc;
+    ASSERT_EQ(BRD_LEX_ATTACH_OK, brd_lex_off_reason(doc));
+    ASSERT_TRUE(doc->lex != NULL);
+
+    static uint8_t big[4096];
+    memset(big, 'x', sizeof(big));
+    BrdEditInfo ei;
+    int nr = 0, nc = 0;
+    ASSERT_TRUE(brd_doc_insert_bytes(doc, 0, brd_doc_line_len(doc, 0),
+                                     big, sizeof(big), &ei, &nr, &nc));
+    ASSERT_TRUE(doc->lex == NULL);
+    ASSERT_EQ(BRD_LEX_ATTACH_TOO_LARGE, brd_lex_off_reason(doc));
+    ASSERT_EQ(0u, brd_doc_line(doc, 0)->pad);
+}
+
+UTEST_F(DocFixture, scan_version_guard_resumes)
+{
+    char text[800];
+    size_t off = 0;
+    for (int i = 0; i < 100; i++)
+        off += (size_t)snprintf(text + off, sizeof(text) - off, "k%d=1\n", i);
+    ASSERT_TRUE(open_text(utest_fixture, text, BRD_LANG_INI));
+    BrdDoc *doc = utest_fixture->doc;
+
+    ASSERT_TRUE(brd_lex_scan_to(doc, 10, 1u << 20));
+    uint32_t mark = brd_lex_valid_to(doc);
+    ASSERT_TRUE(mark > 1u && mark < (uint32_t)doc->line_count);
+
+    /* Simulate a mutation that bypassed brd_doc_touch_content(): the scan
+     * snapshot now describes a stale content_version. */
+    doc->content_version++;
+    ASSERT_TRUE(brd_lex_scan_to(doc, -1, 1u << 20));
+    ASSERT_EQ((uint32_t)doc->line_count, brd_lex_valid_to(doc));
+    ASSERT_EQ(doc->line_count, brd_lex_scan_next_row(doc));
+}
+
+UTEST_F(DocFixture, scan_to_middle_stops_at_target)
+{
+    enum { LINES = 20000, TARGET = 15000 };
+    size_t cap = (size_t)LINES * 12 + 1;
+    char *text = (char *)malloc(cap);
+    ASSERT_TRUE(text != NULL);
+    size_t off = 0;
+    for (int i = 0; i < LINES; i++)
+        off += (size_t)snprintf(text + off, cap - off, "k%d=1\n", i);
+    ASSERT_TRUE(open_text(utest_fixture, text, BRD_LANG_INI));
+    free(text);
+    BrdDoc *doc = utest_fixture->doc;
+
+    int steps = 0;
+    while (!brd_lex_scan_to(doc, TARGET, 4096) && steps < 100000)
+        steps++;
+    ASSERT_TRUE(steps < 100000);
+    ASSERT_EQ(TARGET + 1, brd_lex_scan_next_row(doc));
+    ASSERT_TRUE(brd_lex_valid_to(doc) >= (uint32_t)(TARGET + 1));
+    ASSERT_TRUE(brd_lex_scan_pending(doc));   /* the tail is untouched */
+}
+
+UTEST_F(DocFixture, approx_b_keeps_pad_and_geometry)
+{
+    enum { LINES = 3000, FIRST = 100, ROW = 2500 };
+    size_t cap = (size_t)LINES * 12 + 1;
+    char *text = (char *)malloc(cap);
+    ASSERT_TRUE(text != NULL);
+    size_t off = 0;
+    for (int i = 0; i < LINES; i++)
+        off += (size_t)snprintf(text + off, cap - off, "k%d=1\n", i);
+    ASSERT_TRUE(open_text(utest_fixture, text, BRD_LANG_INI));
+    free(text);
+    BrdDoc *doc = utest_fixture->doc;
+
+    ASSERT_TRUE(brd_lex_scan_to(doc, FIRST, 1u << 20));
+    ASSERT_EQ(0xFFFF, (int)brd_doc_line(doc, ROW)->pad);
+
+    uint32_t len_before = brd_doc_line_len(doc, ROW);
+    uint32_t cells_before = brd_grid_line_cells(doc, ROW);
+    BrdLexSpan sp[64];
+    BrdLexTier tier = BRD_LEX_TIER_NONE;
+    row_spans(doc, ROW, sp, 64, &tier);
+    ASSERT_EQ(BRD_LEX_TIER_B, tier);
+    ASSERT_EQ(0xFFFF, (int)brd_doc_line(doc, ROW)->pad);
+
+    ASSERT_TRUE(scan_all(doc));
+    row_spans(doc, ROW, sp, 64, &tier);
+    ASSERT_EQ(BRD_LEX_TIER_A, tier);
+    ASSERT_TRUE(brd_doc_line(doc, ROW)->pad != 0xFFFF);
+    ASSERT_EQ(len_before, brd_doc_line_len(doc, ROW));
+    ASSERT_EQ(cells_before, brd_grid_line_cells(doc, ROW));
 }
 
 UTEST_MAIN();

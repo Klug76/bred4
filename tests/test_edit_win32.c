@@ -5691,6 +5691,45 @@ UTEST(Statusbar, OwnsAllFiveParts)
     DestroyWindow(bar);
 }
 
+/* A6.3/A6.4: the pane primes the visible band synchronously on set_doc,
+ * then TIMER_SCAN walks the rest; a lex step repaints at most once. */
+UTEST(Edit, LexPrimeAndBackgroundScan)
+{
+    ASSERT_TRUE(env_ensure());
+    enum { ROWS = 60000 };
+    size_t cap = (size_t)ROWS * 16 + 1;
+    char *text = (char *)malloc(cap);
+    ASSERT_TRUE(text != NULL);
+    size_t off = 0;
+    for (int i = 0; i < ROWS && off + 16 < cap; i++)
+        off += (size_t)snprintf(text + off, cap - off, "k%d=1\n", i);
+    text[off] = 0;
+    open_text(text);
+    free(text);
+    ASSERT_TRUE(g_doc->line_count > ROWS);
+
+    ASSERT_TRUE(brd_lex_attach(g_doc, BRD_LANG_INI));
+    win_edit_set_doc(g_edit, g_doc);   /* primes the viewport band */
+
+    uint32_t primed = brd_lex_valid_to(g_doc);
+    ASSERT_TRUE(primed > 1u);
+    ASSERT_TRUE(primed < (uint32_t)g_doc->line_count);
+
+    for (int i = 0; i < 400 && brd_lex_scan_pending(g_doc); i++) {
+        unsigned before = 0, after = 0;
+        win_edit_debug_lex_stats(g_edit, NULL, &before);
+        SendMessageW(g_edit, WM_TIMER, TIMER_SCAN, 0);
+        win_edit_debug_lex_stats(g_edit, NULL, &after);
+        ASSERT_TRUE(after - before <= 1u);
+    }
+    ASSERT_FALSE(brd_lex_scan_pending(g_doc));
+    ASSERT_EQ((uint32_t)g_doc->line_count, brd_lex_valid_to(g_doc));
+
+    unsigned ticks = 0;
+    win_edit_debug_lex_stats(g_edit, &ticks, NULL);
+    ASSERT_TRUE(ticks > 0);
+}
+
 UTEST_STATE();
 int main(int argc, const char *const argv[])
 {

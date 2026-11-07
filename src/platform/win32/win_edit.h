@@ -300,6 +300,10 @@ void    win_edit_debug_wrap(HWND edit, uint32_t *out_width,
 /* Visible text area in whole cells and rows (find reveal tests). */
 void    win_edit_debug_metrics(HWND edit, int *out_cells, int *out_rows);
 
+/* Tier-A scan counters: timer steps taken and repaints they caused. */
+void    win_edit_debug_lex_stats(HWND edit, unsigned *out_ticks,
+                                unsigned *out_invalidations);
+
 /* Layout line count (-1 when wrap is off). */
 int     win_edit_debug_wrap_lines(HWND edit);
 

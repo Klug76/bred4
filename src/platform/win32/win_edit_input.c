@@ -255,7 +255,78 @@ static bool scan_pending(const EditState *st)
     BrdDoc *doc = st->view.doc;
     if (!doc) return false;
     if (doc->max_scan_active) return true;
+    if (brd_lex_scan_pending(doc)) return true;
     return st->view.wrap && st->view.wrap_state && !st->wrap_scan_idle;
+}
+
+static double elapsed_ms(LARGE_INTEGER t0, LARGE_INTEGER f0)
+{
+    LARGE_INTEGER t1;
+    QueryPerformanceCounter(&t1);
+    return (double)(t1.QuadPart - t0.QuadPart) * 1000.0
+         / (double)f0.QuadPart;
+}
+
+/* Viewport band used to pick the tier-A scan target. Rows below the band
+ * are approximate; scanning towards the bottom first keeps the visible
+ * text authoritative while the rest catches up sequentially. */
+static int lex_target(EditState *st, int *out_vtop, int *out_vbot)
+{
+    int rows = visible_rows(st);
+    if (rows < 1) rows = 40;
+    int vtop = st->view.v_scroll > 0 ? st->view.v_scroll : 0;
+    int vbot = vtop + rows;
+    if (out_vtop) *out_vtop = vtop;
+    if (out_vbot) *out_vbot = vbot;
+    return brd_lex_valid_to(st->view.doc) < (uint32_t)vbot ? vbot + rows : -1;
+}
+
+void lex_prime(EditState *st)
+{
+    BrdDoc *doc = st ? st->view.doc : NULL;
+    if (!doc || !doc->lex || !brd_lex_scan_pending(doc)) return;
+
+    int vtop = 0, vbot = 0;
+    (void)lex_target(st, &vtop, &vbot);
+    int rows = visible_rows(st);
+    if (rows < 1) rows = 40;
+    int target = vbot + rows;
+
+    LARGE_INTEGER t0, f0;
+    QueryPerformanceCounter(&t0);
+    QueryPerformanceFrequency(&f0);
+    for (;;) {
+        bool done = brd_lex_scan_to(doc, target, LEX_SCAN_CHUNK_BYTES);
+        if (done) break;
+        if (elapsed_ms(t0, f0) >= LEX_PRIME_BUDGET_MS) break;
+    }
+}
+
+static void lex_step(EditState *st, LARGE_INTEGER f0)
+{
+    BrdDoc *doc = st->view.doc;
+    if (!doc || !brd_lex_scan_pending(doc)) return;
+
+    int vtop = 0, vbot = 0;
+    int target = lex_target(st, &vtop, &vbot);
+    uint32_t before = brd_lex_valid_to(doc);
+
+    LARGE_INTEGER t0;
+    QueryPerformanceCounter(&t0);
+    for (;;) {
+        bool done = brd_lex_scan_to(doc, target, LEX_SCAN_CHUNK_BYTES);
+        if (done) break;
+        if (elapsed_ms(t0, f0) >= LEX_SCAN_BUDGET_MS) break;
+    }
+    st->lex_ticks++;
+
+    /* One repaint per tick at most: only when the watermark crossed rows
+     * this pane was painting as approximate. */
+    uint32_t after = brd_lex_valid_to(doc);
+    if (after > before && before < (uint32_t)vbot && after > (uint32_t)vtop) {
+        st->lex_invalidations++;
+        InvalidateRect(st->self, NULL, FALSE);
+    }
 }
 
 void scan_timer_sync(EditState *st)
@@ -302,6 +373,8 @@ static void scan_step_timer(EditState *st)
             InvalidateRect(st->self, NULL, FALSE);
         }
     }
+
+    lex_step(st, f0);
 
     if (!wrap_on(st) || st->wrap_scan_idle) {
         scan_timer_sync(st);
