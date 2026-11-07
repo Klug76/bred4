@@ -1566,15 +1566,44 @@ UTEST(render, style_recording)
     BrdGlyphPos pos[64];
     uint32_t n = g_vt->record_row_glyphs(g_ren, &view, 0, pos, 64);
     ASSERT_EQ(14u, n);
-    ASSERT_EQ(3u, pos[0].style);    /* "key" -> STRING (tier A) */
+    ASSERT_EQ(10u, pos[0].style);   /* quote: punct capture wins (kind 9) */
+    ASSERT_EQ(3u, pos[1].style);    /* "key" body -> STRING (tier A) */
     ASSERT_EQ(0u, pos[5].style);    /* ':' stays plain */
     ASSERT_EQ(5u, pos[7].style);    /* 42 -> BRD_LEX_K_NUMBER */
-    ASSERT_EQ(2u, pos[10].style);   /* // c -> BRD_LEX_K_COMMENT */
+    ASSERT_EQ(10u, pos[10].style);  /* //: punct capture wins (kind 9) */
 
     ASSERT_TRUE(brd_lex_attach(doc, BRD_LANG_JS));
     n = g_vt->record_row_glyphs(g_ren, &view, 0, pos, 64);
     ASSERT_EQ(14u, n);
-    ASSERT_EQ(3u, pos[0].style);    /* JS treats "key" as a string */
+    ASSERT_EQ(10u, pos[0].style);   /* JS: quote punct wins */
+    ASSERT_EQ(3u, pos[1].style);    /* JS treats "key" body as a string */
+
+    close_mem_doc(file, doc, pool);
+}
+
+/* A8: nested spans. The JS grammar wraps the declaration in
+ * meta.function.js (kind 7) and emits its capture sub-spans after it; the
+ * later, innermost span must win. The renderer used to keep the first
+ * covering span, so async/function shared the function-name colour. */
+UTEST(render, nested_span_styles)
+{
+    ASSERT_TRUE(ensure_renderer());
+    FloPool *pool = flo_pool_create(4, test_vmem_ops());
+    BrdFile *file;
+    BrdDoc *doc = mem_doc("async function fetchWithTimeout() {}\n", pool,
+                          &file);
+    ASSERT_TRUE(doc != NULL);
+    ASSERT_TRUE(brd_lex_attach(doc, BRD_LANG_JS));
+
+    BrdView view = { .doc = doc, .show_invisibles = false };
+    BrdGlyphPos pos[64];
+    uint32_t n = g_vt->record_row_glyphs(g_ren, &view, 0, pos, 64);
+    ASSERT_EQ(36u, n);
+    ASSERT_EQ(7u, pos[0].style);    /* async -> storage.modifier (kind 6) */
+    ASSERT_EQ(8u, pos[5].style);    /* space under meta.function (kind 7) */
+    ASSERT_EQ(7u, pos[6].style);    /* function -> storage.type (kind 6) */
+    ASSERT_EQ(8u, pos[15].style);   /* name -> entity.name.function (7) */
+    ASSERT_EQ(10u, pos[31].style);  /* '(' -> punctuation (kind 9) */
 
     close_mem_doc(file, doc, pool);
 }

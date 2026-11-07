@@ -671,11 +671,15 @@ static bool edit_wheel(EditState *st, UINT mods, int delta)
         int steps = st->wheel_zoom_acc / WHEEL_DELTA;
         st->wheel_zoom_acc -= steps * WHEEL_DELTA;
         if (steps && st->renderer) {
+            /* sample before the metrics change: only a caret that was on
+             * screen may be pulled back if the zoom pushes it out */
+            bool reveal = caret_in_viewport(st);
             st->vt->set_zoom(st->renderer, steps);
             wrap_sync_layout(st);
             clamp_scroll(st);
             update_scrollbar(st);
-            ensure_caret_visible(st);
+            if (reveal)
+                ensure_caret_visible(st);
             InvalidateRect(st->self, NULL, FALSE);
         }
         return true;

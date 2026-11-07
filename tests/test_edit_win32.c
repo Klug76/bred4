@@ -2374,6 +2374,83 @@ UTEST(Edit, SetDpiRevealsFocusedCaretAtBottomEdge)
     win_edit_set_dpi(g_edit, 96);
 }
 
+/* Zoom is a metric change, not a caret move: a viewport parked away from
+ * the caret must survive it. */
+UTEST(Edit, ZoomKeepsOffscreenCaretParked)
+{
+    ASSERT_TRUE(env_ensure());
+    open_lines(60);
+    click_at_cell(0, 2.0f);
+    for (int i = 0; i < 20; i++)
+        exec(BRED4CMD_SCROLL_LINE_DOWN, false);
+    BrdView before = cur_view();
+    ASSERT_EQ(0, before.caret_row);
+    ASSERT_TRUE(before.v_scroll > 0);
+    ASSERT_TRUE(before.v_scroll > before.caret_row);
+
+    send_wheel(MK_CONTROL, +360);
+    BrdView after = cur_view();
+    ASSERT_EQ(before.v_scroll, after.v_scroll);
+    ASSERT_EQ(before.caret_row, after.caret_row);
+    ASSERT_EQ(before.caret_col, after.caret_col);
+    send_wheel(MK_CONTROL, -360);
+}
+
+UTEST(Edit, ZoomKeepsOffscreenCaretParkedWrap)
+{
+    ASSERT_TRUE(env_ensure());
+    open_lines(60);
+    win_edit_set_wrap(g_edit, true);
+    click_at_cell(0, 2.0f);
+    for (int i = 0; i < 20; i++)
+        exec(BRED4CMD_SCROLL_LINE_DOWN, false);
+    BrdView before = cur_view();
+    ASSERT_EQ(0, before.caret_row);
+    ASSERT_TRUE(before.v_scroll > 0);
+
+    send_wheel(MK_CONTROL, +360);
+    BrdView after = cur_view();
+    ASSERT_EQ(before.v_scroll, after.v_scroll);
+    ASSERT_EQ(before.caret_row, after.caret_row);
+    send_wheel(MK_CONTROL, -360);
+
+    win_edit_set_wrap(g_edit, false);
+}
+
+/* A caret on the last visible row falls below the fold when the font
+ * grows: the zoom keeps it on screen. */
+UTEST(Edit, ZoomRevealsCaretAtFold)
+{
+    ASSERT_TRUE(env_ensure());
+    open_lines(30);
+    int cells, rows;
+    win_edit_debug_metrics(g_edit, &cells, &rows);
+    (void)cells;
+    ASSERT_TRUE(rows > 1 && rows < 30);
+    int caret_row = rows - 1;
+    click_at_cell(caret_row, 2.0f);
+    BrdView before = cur_view();
+    ASSERT_EQ(caret_row, before.caret_row);
+    ASSERT_EQ(0, (int)before.v_scroll);
+
+    int steps = 0;
+    int cells_after, rows_after;
+    do {
+        send_wheel(MK_CONTROL, +120);
+        steps++;
+        win_edit_debug_metrics(g_edit, &cells_after, &rows_after);
+    } while (rows_after > caret_row && steps < 20);
+    ASSERT_TRUE(rows_after <= caret_row);
+
+    BrdView after = cur_view();
+    ASSERT_EQ(caret_row, after.caret_row);
+    ASSERT_TRUE(after.caret_row >= after.v_scroll);
+    ASSERT_TRUE(after.caret_row < after.v_scroll + rows_after);
+
+    while (steps-- > 0)
+        send_wheel(MK_CONTROL, -120);
+}
+
 /* ── preview pane: static view, no input of any kind ───────────────── */
 /* placed at the file end: it flips a global pane-level mode on g_edit */
 
