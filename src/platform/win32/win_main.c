@@ -216,19 +216,29 @@ static void update_doc_marker(void)
 }
 
 static uint32_t g_lex_off_doc;
+static uint32_t g_lex_fail_doc;
 
-/* One toast per document when tier A/B is disabled by the size cap. The
- * reason lives in the document, so a re-attach after shrinking clears it. */
+/* One toast per document when tier A/B is disabled by the size cap or the
+ * scanner hits an internal limit. The reason lives in the document, so a
+ * re-attach after shrinking clears it. */
 static void lex_off_notify(void)
 {
     BrdDoc *doc = g_session.doc;
-    if (!doc || g_lex_off_doc == doc->doc_id) return;
-    if (brd_lex_off_reason(doc) != BRD_LEX_ATTACH_TOO_LARGE) return;
-    g_lex_off_doc = doc->doc_id;
-    win_log(WIN_LOG_INFO, "lex: off, document above %u bytes",
-            BRD_LEX_DOC_MAX);
-    win_toast_show(L"Syntax highlighting is off: the document is larger "
-                   L"than 16 MB.");
+    if (!doc) return;
+    if (g_lex_off_doc != doc->doc_id
+        && brd_lex_off_reason(doc) == BRD_LEX_ATTACH_TOO_LARGE) {
+        g_lex_off_doc = doc->doc_id;
+        win_log(WIN_LOG_INFO, "lex: off, document above %u bytes",
+                BRD_LEX_DOC_MAX);
+        win_toast_show(L"Syntax highlighting is off: the document is larger "
+                       L"than 16 MB.");
+    }
+    if (g_lex_fail_doc != doc->doc_id && brd_lex_scan_failed(doc)) {
+        g_lex_fail_doc = doc->doc_id;
+        win_log(WIN_LOG_WARN, "lex: scan hit its limit, tier B fallback");
+        win_toast_show(L"Syntax highlighting hit its limit; using the "
+                       L"approximate highlighter.");
+    }
 }
 
 void doc_ui_refresh(void)
