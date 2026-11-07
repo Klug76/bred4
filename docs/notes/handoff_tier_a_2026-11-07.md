@@ -3,13 +3,14 @@
 > **Актуальный сводный handoff — `handoff_tier_a.md`.** Этот файл —
 > подробная хронология и приложение.
 
-Дата: 2026-11-07. Статус: **A1–A5, A5-tail, A6.1–A6.6 (Debug/Release), A7.1–A7.5
-сделаны; аудит A1–A5 закрыт (O1/O2/O3/O4/O5/O9/O10); ручная GUI-приёмка
+Дата: 2026-11-07. Статус: **A1–A5, A5-tail, A6.1–A6.6 (Debug/Release), A7.1–A7.5,
+A7.7 сделаны; аудит A1–A5 закрыт (O1/O2/O3/O4/O5/O9/O10); ручная GUI-приёмка
 A7.1–A7.5 пройдена; Debug- и Release-гейты 47/47 + perf 3/3.**
 Позже 07.11: аудит подсветки и фикс php-корня (`text.html.php`, баг
-`3_in_1.php`) — §6; находки аудита внесены в A8 плана.
-Следующий — **A7.7 (A-таблицы TS/C#/PS)** или A8 (perf/память MD), затем A9
-(финальные docs, ручная приёмка Release — по указанию автора).
+`3_in_1.php`) — §6; A7.7 (A-таблицы TS/C#/PS, ленивые квантификаторы) —
+`plan_a7_7_2026-11-07.md`; находки аудита внесены в A8 плана.
+Следующий — **A8** (perf/память MD), затем A9 (финальные docs, ручная приёмка
+Release — по указанию автора).
 
 Читать первым этот файл. Документы:
 - `docs/notes/handoff_tier_a.md` — сводный актуальный handoff;
@@ -29,8 +30,8 @@ SVN и `bred4.exe` не трогались. Запуск exe — только с
 
 ## 1. Где мы сейчас
 
-- **A-таблицы есть для 10 языков:** JSON, INI, BAT, CSV, HTML, JS, CSS, XML,
-  MD, PHP. TS/C#/PowerShell остаются B; C#/PS oracle-дампы есть, TS — нет.
+- **A-таблицы есть для 13 языков:** JSON, INI, BAT, CSV, HTML, JS, TS, C#, PS,
+  CSS, XML, MD, PHP.
 - **Вложенные грамматики инлайнятся** в таблицу корневого языка:
   HTML↔JS/CSS, PHP↔HTML, MD fences; `$self`/`$base` разрешаются генератором,
   grammar id в кадре нет.
@@ -42,7 +43,7 @@ SVN и `bred4.exe` не трогались. Запуск exe — только с
   approx-строк (≤1/тик).
 - **Скобки:** пары и autoClosingPairs в реестре языка (VS Code
   `language-configuration`, многосимвольные литералы); T7.1 — A-спаны, иначе
-  B-спаны (включая TS/C#/PS), без лекса — побайтовый поиск.
+  B-спаны (длинная строка/отказ A), без лекса — побайтовый поиск.
 - **Реестр языка:** расширения/точные имена/first-line префиксы генерируются
   из `tools/langdefs.py`; sniff включается, когда имя файла не дало язык.
 - **Персистенция:** per-file `lang` в MRU (v2) и recovery (v4); per-type
@@ -50,9 +51,11 @@ SVN и `bred4.exe` не трогались. Запуск exe — только с
 - **UI:** View → Syntax, тулбар-кнопка Syntax ▼, Tools → Settings
   (Application + Current type). **Тема:** Light/Dark (`BrdTheme`), PNG-дамп
   использует ту же палитру.
-- **Golden:** 10 A-языков на вендоренных ассетах. Agreement 99–100% кроме
-  MD 98.99 (17 FN) и PHP 98.34 (9 FP, 1 FN); class: JSON 99.4, INI/CSV/CSS 100,
-  HTML 94.8, JS 99.7, XML 82.7, MD 91.5, PHP 96.3, BAT 99.3.
+- **Golden:** 13 A-языков на вендоренных ассетах. Agreement 99–100% кроме
+  MD 98.99 (17 FN), PHP 98.34 (9 FP, 1 FN), C# 95.49 (112 FN, 54 правила с
+  неограниченным lookbehind) и TS 99.69 (2 FN); class: JSON 99.4,
+  INI/CSV/CSS 100, HTML 94.8, JS 99.7, XML 82.7, MD 91.5, PHP 96.3, BAT 99.3,
+  TS 100.0, C# 96.9, PS 99.1.
 - **Ассеты герметичны:** `tests/assets/lex_a/{src,oracle}` вендорены
   (highlighting-tests MIT + малые семплы + oracle-дампы); ctest читает только
   checked-in `.gold`; Node/oracle в тестах не участвуют.
@@ -197,10 +200,14 @@ Golden (порог agreement/class):
 | XML | 100.00% | 82.7% | ≥99.5 / ≥80.0 |
 | MD | 98.99% | 91.5% | ≥98.0 / ≥90.0 |
 | PHP | 98.34% | 96.3% | ≥97.5 / ≥95.0 |
+| TS | 99.69% | 100.0% | ≥99.0 / ≥99.0 |
+| C# | 95.49% | 96.9% | ≥94.5 / ≥96.0 |
+| PS | 100.00% | 99.1% | ≥99.0 / ≥98.0 |
 | `html_small` | 100.00% | 98.1% | ≥99.5 / ≥94.0 |
 
 Остатки: BAT 2 FN, JS 9 FN, MD 17 FN (italic/bold/strikethrough,
-named-backref), PHP 9 FP 1 FN.
+named-backref), PHP 9 FP 1 FN, TS 2 FN; C# 112 FN — 54 правила с
+неограниченным lookbehind не компилируются (порог по факту).
 
 Perf (`bench_lex`, 10 МБ, 2026-11-07): JSON — Debug открытие 1083 мс
 (doc 105 + cells 977 + attach 0.5), скан 34.7 мс (288 МБ/с); Release открытие
@@ -212,19 +219,19 @@ perf 3/3.
 
 Размеры таблиц: MD 13.3 МБ C / 161 611 ins; PHP 6.5 МБ / 79 073;
 HTML 5.2 МБ / 58 742; JS 2.8 МБ / 37 925; CSS 1.5 МБ / 6 877;
+TS 2.8 / 40 261; C# 2.3 / 33 321; PS 0.4 / 5 198;
 XML 37 КБ / 278. VM на MD резервирует ~8 МБ scratch на документ.
 
 ## 6. Открытые вопросы / грабли
 
-- **T7.1 (A7.5, сделано):** пары из реестра языка (VS Code
-  language-configuration), многосимвольные литералы; фильтр по A-спанам, fallback
-  на B-спаны (включая TS/C#/PS), без лекса — побайтовый поиск. Остаток:
-  TS/C#/PS остаются на B (A-таблиц нет) — кандидат A7.7. Отдельный нюанс: у JSON
-  ключ по color-классу — TYPE, не STRING, поэтому `{`/`[` внутри ключа-строки
-  не фильтруется; редкий случай, решение — scope-флаг в A-спанах (A7.7/A8).
-  GUI-приёмка 07.11 пройдена; попутно исправлены пустые тултипы
-  (`iItem` → `TB_GETBUTTON`) и обновление пары после смены подсветки
-  (`win_edit_lex_refresh` → `bracket_refresh`).
+- **T7.1 (A7.5, A7.7, сделано):** пары из реестра языка (VS Code
+  language-configuration), многосимвольные литералы; фильтр по A-спанам у всех
+  13 языков, fallback на B-спаны (длинная строка/отказ A), без лекса —
+  побайтовый поиск. Отдельный нюанс: у JSON ключ по color-классу — TYPE, не
+  STRING, поэтому `{`/`[` внутри ключа-строки не фильтруется; редкий случай,
+  решение — scope-флаг в A-спанах (A8). GUI-приёмка 07.11 пройдена; попутно
+  исправлены пустые тултипы (`iItem` → `TB_GETBUTTON`) и обновление пары
+  после смены подсветки (`win_edit_lex_refresh` → `bracket_refresh`).
 - **JS regex внутри PHP-ветки (исправлено 07.11, A8):** причина — php-таблица
   строилась от `source.php`, html/js/css были достижимы только из heredoc,
   html вне `<?php ?>` красился php-фолбэком; oracle/golden тоже снимались от
@@ -255,13 +262,12 @@ XML 37 КБ / 278. VM на MD резервирует ~8 МБ scratch на док
 
 ## 7. Что дальше
 
-1. **A7.7 (кандидат):** A-таблицы TS/C#/PS. PS/TS — чисто; у C# 677 capped
-   subroutine calls и 54 пропущенных unbounded-lookbehind, пороги мерить по
-   oracle/golden. После A7.7 T7.1 у всех языков на A.
-2. **A8:** trie/AC, статические lookbehind-наборы, размер таблиц, стоимость
+1. **A8:** trie/AC, статические lookbehind-наборы, размер таблиц, стоимость
    MD (Release 5.8 с на 10 МБ, ~61 МБ лекса), находки аудита 07.11
-   (`plan_tier_a_2026-11-07.md`, A8), `lex_perf.md`.
-3. **A9:** финальные ARCHITECTURE/PLAN/REQUIREMENTS/handoff/third_party,
+   (`plan_tier_a_2026-11-07.md`, A8), `lex_perf.md`. Открытый дефект A7.7:
+   C# — 54 правила с неограниченным lookbehind; вариант — ограниченная
+   переменная ширина (решение в A8).
+2. **A9:** финальные ARCHITECTURE/PLAN/REQUIREMENTS/handoff/third_party,
    ручная приёмка Release (по указанию автора).
 
 ## 8. Файлы
@@ -292,8 +298,8 @@ XML 37 КБ / 278. VM на MD резервирует ~8 МБ scratch на док
 - `render/win_edit_renderer_d2d.c`, `render/win_theme.{h,c}`.
 
 **Тесты**
-- `test_brd_lex_a` (40), `test_brd_lex_a_doc` (22),
-  `test_brd_lex_a_tables` (12), `test_brd_bracket` (19),
+- `test_brd_lex_a` (43), `test_brd_lex_a_doc` (22),
+  `test_brd_lex_a_tables` (15), `test_brd_bracket` (19),
   `test_brd_lex` (мэппинг/sniff/B/реестр скобок),
   `test_brd_mru` (11), `test_session_win32` (15),
   `test_recovery_win32` (15), `test_prefs_win32` (9),

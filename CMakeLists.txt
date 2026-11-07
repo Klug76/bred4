@@ -100,6 +100,9 @@ set(BRED4_CORE_SOURCES
   src/core/lex/types/brd_lex_vm_tables_xml.c
   src/core/lex/types/brd_lex_vm_tables_md.c
   src/core/lex/types/brd_lex_vm_tables_php.c
+  src/core/lex/types/brd_lex_vm_tables_ts.c
+  src/core/lex/types/brd_lex_vm_tables_cs.c
+  src/core/lex/types/brd_lex_vm_tables_ps.c
   src/core/lex/brd_lex_vm.c
   src/core/brd_bracket.c
 )

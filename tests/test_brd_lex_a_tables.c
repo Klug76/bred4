@@ -256,10 +256,25 @@ UTEST(lex_a_tables, php)
     check_grammar(utest_result, BRD_LANG_PHP, "php");
 }
 
+UTEST(lex_a_tables, ts)
+{
+    check_grammar(utest_result, BRD_LANG_TS, "ts");
+}
+
+UTEST(lex_a_tables, cs)
+{
+    check_grammar(utest_result, BRD_LANG_CS, "cs");
+}
+
+UTEST(lex_a_tables, ps)
+{
+    check_grammar(utest_result, BRD_LANG_PS, "ps");
+}
+
 UTEST(lex_a_tables, unsupported_languages)
 {
     static const BrdLang unsupported[] = {
-        BRD_LANG_NONE, BRD_LANG_TS, BRD_LANG_CS, BRD_LANG_PS,
+        BRD_LANG_NONE,
     };
     for (size_t i = 0; i < sizeof(unsupported) / sizeof(unsupported[0]); i++)
         ASSERT_TRUE(brd_lex_vm_grammar(unsupported[i]) == NULL);

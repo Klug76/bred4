@@ -572,6 +572,9 @@ static int32_t match_fast(Mctx *c, const BrdLexVmProg *p, int pos,
         }
         int nn = 0;
         for (int i = 0; i < nc; i++) {
+            /* A match found by this thread cuts every lower-priority thread;
+             * threads already queued in b[] are higher priority and go on. */
+            if (matched == pos + 1) break;
             const BrdLexVmIns *in = ins_at(c->g, a[i]);
             if (mask_has(mask_at(c->g, in->mask), byte))
                 add_thread_fast(c, sc, in->a, b, &nn, pos + 1, &matched,
@@ -737,6 +740,8 @@ static int32_t match_caps(Mctx *c, const BrdLexVmProg *p, int pos,
         }
         int nn = 0;
         for (int i = 0; i < nc; i++) {
+            /* Same priority cut as the fast path. */
+            if (matched == pos + 1) break;
             const BrdLexVmIns *in = ins_at(c->g, a[i].pc);
             if (in->op == BRD_LEX_VM_OP_BACKREF) {
                 const uint8_t *ref = NULL;
