@@ -118,6 +118,8 @@ BrdLexAttachResult brd_lex_attach_ex(BrdDoc *doc, BrdLang lang);
 BrdLexAttachResult brd_lex_off_reason(const BrdDoc *doc);
 bool     brd_lex_doc_cap_check(BrdDoc *doc);
 void     brd_lex_debug_set_doc_max(uint32_t bytes);
+/* Caps-pool limit of the attached tier-A VM; no-op without a debug build. */
+void     brd_lex_debug_set_cap_limit(BrdDoc *doc, uint32_t limit);
 void     brd_lex_detach(BrdDoc *doc);
 void     brd_lex_free(BrdLex *lex);
 uint32_t brd_lex_gen(const BrdDoc *doc);
@@ -151,6 +153,9 @@ int      brd_lex_scan_next_row(const BrdDoc *doc);
 bool     brd_lex_scan_active(const BrdDoc *doc);
 /* True while any rows are still outside the authoritative scan. */
 bool     brd_lex_scan_pending(const BrdDoc *doc);
+/* True when the scanner hit an internal limit (caps/stack id space) and
+ * this document stays on tier B until the next attach. */
+bool     brd_lex_scan_failed(const BrdDoc *doc);
 
 /* Rows [0, valid_to) carry tier-A spans. */
 uint32_t brd_lex_valid_to(const BrdDoc *doc);

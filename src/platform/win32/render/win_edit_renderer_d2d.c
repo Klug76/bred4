@@ -657,7 +657,9 @@ static RowCache *cache_take_slot(EditRenderer *r, const RowKey *k,
 /* Absolute lex spans onto slice clusters. Spans arrive in emission order:
  * the outer span first and capture sub-spans after it, so the later one is
  * the innermost and wins per byte (the same rule as brd_lex_vm.h and the
- * golden fixtures); gaps between spans stay plain. */
+ * golden fixtures); gaps between spans stay plain. Offsets come from
+ * c->spans: they are line-absolute, unlike slice_cl[].byte_off which is
+ * relative to the slice. */
 static void apply_lex_styles(RowCache *c, const BrdLexSpan *spans, int count)
 {
     for (uint32_t i = 0; i < c->cl_count; i++)
@@ -666,12 +668,12 @@ static void apply_lex_styles(RowCache *c, const BrdLexSpan *spans, int count)
         uint32_t lo = 0, hi = c->cl_count;
         while (lo < hi) {
             uint32_t mid = lo + (hi - lo) / 2;
-            if (c->slice_cl[mid].byte_off < spans[s].start) lo = mid + 1;
+            if (c->spans[mid].byte_off < spans[s].start) lo = mid + 1;
             else hi = mid;
         }
         uint8_t style = (uint8_t)(spans[s].kind + 1u);
         for (uint32_t i = lo;
-             i < c->cl_count && c->slice_cl[i].byte_off < spans[s].end; i++)
+             i < c->cl_count && c->spans[i].byte_off < spans[s].end; i++)
             c->slice_cl[i].style = style;
     }
 }

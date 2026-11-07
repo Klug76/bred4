@@ -21,6 +21,7 @@
 #include "core/brd_file.h"
 #include "core/brd_doc.h"
 #include "core/brd_grid.h"
+#include "core/brd_bracket.h"
 #include "core/lex/brd_lang.h"
 #include "core/lex/brd_lex.h"
 #include "test_vmem.h"
@@ -176,9 +177,172 @@ static int run_one(const char *label, char *text, size_t len, BrdLang lang)
     return 0;
 }
 
-static int dump_row(const char *path, int row, int count)
+static unsigned g_probe_calls;
+
+static bool bench_bracket_kind(void *ctx, int32_t row, uint32_t col,
+                               BrdBracketLexKind *kind)
+{
+    uint8_t k = BRD_LEX_K_PLAIN;
+    g_probe_calls++;
+    if (!brd_lex_span_kind_best((BrdDoc *)ctx, row, col, &k)) return false;
+    switch (k) {
+    case BRD_LEX_K_STRING:  *kind = BRD_BRACKET_LEX_STRING; break;
+    case BRD_LEX_K_COMMENT: *kind = BRD_BRACKET_LEX_COMMENT; break;
+    default:                *kind = BRD_BRACKET_LEX_PLAIN; break;
+    }
+    return true;
+}
+
+/* Diagnostic: the platform bracket provider on one file/position. */
+static int bracket_probe(const char *path, int row, uint32_t col)
 {
     FILE *f = fopen(path, "rb");
+    if (!f) {
+        perror(path);
+        return 1;
+    }
+    if (fseek(f, 0, SEEK_END) != 0) { fclose(f); return 1; }
+    long sz = ftell(f);
+    rewind(f);
+    if (sz <= 0) { fclose(f); return 1; }
+    uint8_t *buf = (uint8_t *)malloc((size_t)sz + 2);
+    if (!buf) { fclose(f); return 1; }
+    size_t got = fread(buf, 1, (size_t)sz, f);
+    fclose(f);
+    if (got != (size_t)sz) { free(buf); return 1; }
+    buf[sz] = 0;
+    buf[sz + 1] = 0;
+
+    FloPool *pool = flo_pool_create(512, test_vmem_ops());
+    if (!pool) { free(buf); return 1; }
+    BrdFile *file = brd_file_from_mem(buf, (size_t)sz);
+    BrdDoc *doc = file ? brd_doc_from_file(file, pool) : NULL;
+    if (!doc) {
+        if (file) brd_file_close(file);
+        flo_pool_destroy(pool);
+        return 1;
+    }
+    BrdLang lang = brd_lang_from_path(path);
+    if (lang == BRD_LANG_NONE) {
+        BrdLineBytes lb = brd_doc_line_bytes(doc, 0);
+        lang = brd_lang_sniff((const char *)lb.ptr, lb.len);
+    }
+    if (brd_lex_attach_ex(doc, lang) != BRD_LEX_ATTACH_OK) {
+        fprintf(stderr, "attach failed\n");
+        brd_doc_close(doc);
+        brd_file_close(file);
+        flo_pool_destroy(pool);
+        return 1;
+    }
+
+    BrdBracketLex lex = { bench_bracket_kind, doc };
+    BrdBracketOpts opts = { .lang = lang, .lex = &lex };
+    BrdBracketMatch m;
+    LARGE_INTEGER freq, t0, t1;
+    QueryPerformanceFrequency(&freq);
+
+    const BrdLexSpan *spans = NULL;
+    BrdLexTier tier = BRD_LEX_TIER_NONE;
+    uint32_t line_len = brd_doc_line_len(doc, 0);
+    QueryPerformanceCounter(&t0);
+    int ns = brd_lex_line(doc, 0, 0, line_len, &spans, &tier);
+    QueryPerformanceCounter(&t1);
+    printf("line spans: %d tier=%d in %.2f ms (line %u B)\n", ns, (int)tier,
+           qpc_ms(t0, t1, freq), line_len);
+
+    QueryPerformanceCounter(&t0);
+    for (int i = 0; i < 1000; i++)
+        (void)brd_lex_span_kind_best(doc, 0, (uint32_t)(i % 1000), NULL);
+    QueryPerformanceCounter(&t1);
+    printf("1000 span_kind_best: %.2f ms\n", qpc_ms(t0, t1, freq));
+
+    g_probe_calls = 0;
+    QueryPerformanceCounter(&t0);
+    bool found = brd_bracket_match(doc, row, col, &opts, &m);
+    QueryPerformanceCounter(&t1);
+    printf("lang=%s lines=%d bracket %s in %.1f ms (lex calls %u)", 
+           brd_lang_name(lang), doc->line_count, found ? "match" : "none",
+           qpc_ms(t0, t1, freq), g_probe_calls);
+    if (found)
+        printf(" (row %d col %u -> row %d col %u)", m.row0, m.col0, m.row1,
+               m.col1);
+    putchar('\n');
+
+    brd_doc_close(doc);
+    brd_file_close(file);
+    flo_pool_destroy(pool);
+    return 0;
+}
+
+/* Diagnostic: tier spans of a byte window (the renderer path for mega lines). */
+static int dump_slice(const char *path, int row, uint32_t start, uint32_t len)
+{
+    FILE *f = fopen(path, "rb");
+    if (!f) {
+        perror(path);
+        return 1;
+    }
+    if (fseek(f, 0, SEEK_END) != 0) { fclose(f); return 1; }
+    long sz = ftell(f);
+    rewind(f);
+    if (sz <= 0) { fclose(f); return 1; }
+    uint8_t *buf = (uint8_t *)malloc((size_t)sz + 2);
+    if (!buf) { fclose(f); return 1; }
+    size_t got = fread(buf, 1, (size_t)sz, f);
+    fclose(f);
+    if (got != (size_t)sz) { free(buf); return 1; }
+    buf[sz] = 0;
+    buf[sz + 1] = 0;
+
+    FloPool *pool = flo_pool_create(512, test_vmem_ops());
+    if (!pool) { free(buf); return 1; }
+    BrdFile *file = brd_file_from_mem(buf, (size_t)sz);
+    BrdDoc *doc = file ? brd_doc_from_file(file, pool) : NULL;
+    if (!doc) {
+        if (file) brd_file_close(file);
+        flo_pool_destroy(pool);
+        return 1;
+    }
+    BrdLang lang = brd_lang_from_path(path);
+    if (lang == BRD_LANG_NONE) {
+        BrdLineBytes lb = brd_doc_line_bytes(doc, 0);
+        lang = brd_lang_sniff((const char *)lb.ptr, lb.len);
+    }
+    if (brd_lex_attach_ex(doc, lang) != BRD_LEX_ATTACH_OK) {
+        fprintf(stderr, "attach failed\n");
+        brd_doc_close(doc);
+        brd_file_close(file);
+        flo_pool_destroy(pool);
+        return 1;
+    }
+    (void)brd_lex_scan_to(doc, row, UINT32_MAX);
+
+    uint32_t line_len = brd_doc_line_len(doc, row);
+    if (start > line_len) start = line_len;
+    if (len > line_len - start) len = line_len - start;
+    const BrdLexSpan *spans = NULL;
+    BrdLexTier tier = BRD_LEX_TIER_NONE;
+    LARGE_INTEGER freq, t0, t1;
+    QueryPerformanceFrequency(&freq);
+    QueryPerformanceCounter(&t0);
+    int n = brd_lex_line(doc, row, start, start + len, &spans, &tier);
+    QueryPerformanceCounter(&t1);
+    printf("slice [%u,%u) of line %u: tier=%d spans=%d in %.2f ms\n", start,
+           start + len, line_len, (int)tier, n, qpc_ms(t0, t1, freq));
+    BrdLineBytes lb = brd_doc_line_bytes(doc, row);
+    for (int i = 0; i < n && i < 40; i++)
+        printf("  [%u,%u) kind=%u '%.*s'\n", spans[i].start, spans[i].end,
+               spans[i].kind, (int)(spans[i].end - spans[i].start),
+               lb.ptr + spans[i].start);
+
+    brd_doc_close(doc);
+    brd_file_close(file);
+    flo_pool_destroy(pool);
+    return 0;
+}
+
+static int dump_row(const char *path, int row, int count)
+{    FILE *f = fopen(path, "rb");
     if (!f) {
         perror(path);
         return 1;
@@ -255,6 +419,13 @@ static int dump_row(const char *path, int row, int count)
 
 int main(int argc, char **argv)
 {
+    if (argc >= 3 && strcmp(argv[1], "--bracket") == 0)
+        return bracket_probe(argv[2], argc >= 4 ? atoi(argv[3]) : 0,
+                             argc >= 5 ? (uint32_t)atoi(argv[4]) : 0u);
+    if (argc >= 6 && strcmp(argv[1], "--slice") == 0)
+        return dump_slice(argv[2], atoi(argv[3]),
+                          (uint32_t)strtoul(argv[4], NULL, 10),
+                          (uint32_t)strtoul(argv[5], NULL, 10));
     if (argc >= 4 && strcmp(argv[1], "--dump") == 0)
         return dump_row(argv[2], atoi(argv[3]),
                         argc >= 5 ? atoi(argv[4]) : 1);

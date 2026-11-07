@@ -1608,6 +1608,46 @@ UTEST(render, nested_span_styles)
     close_mem_doc(file, doc, pool);
 }
 
+/* Mega line (> 32 KB): the renderer has to lex the visible byte window,
+ * so the tail of the line is styled even though tier A skips the row. */
+UTEST(render, mega_line_tail_styles)
+{
+    ASSERT_TRUE(ensure_renderer());
+    FloPool *pool = flo_pool_create(4, test_vmem_ops());
+    enum { N = 4000 };
+    size_t cap = (size_t)N * 24 + 64;
+    char *text = (char *)malloc(cap);
+    ASSERT_TRUE(text != NULL);
+    size_t n = 0;
+    text[n++] = '{';
+    for (int i = 0; i < N; i++)
+        n += (size_t)snprintf(text + n, cap - n, "\"key%d\":%d,", i, i * 7);
+    text[n++] = '}';
+    text[n++] = '\n';
+    text[n] = 0;
+
+    BrdFile *file;
+    BrdDoc *doc = mem_doc(text, pool, &file);
+    free(text);
+    ASSERT_TRUE(doc != NULL);
+    ASSERT_TRUE(brd_lex_attach(doc, BRD_LANG_JSON));
+
+    BrdView view = { .doc = doc, .show_invisibles = false,
+                     .h_scroll = (int)n - 120 };
+    BrdGlyphPos pos[64];
+    uint32_t got = g_vt->record_row_glyphs(g_ren, &view, 0, pos, 64);
+    ASSERT_TRUE(got > 0);
+    int has_key = 0, has_num = 0;
+    for (uint32_t i = 0; i < got; i++) {
+        if (pos[i].style == BRD_LEX_K_TYPE + 1u) has_key = 1;
+        if (pos[i].style == BRD_LEX_K_NUMBER + 1u) has_num = 1;
+    }
+    ASSERT_TRUE(has_key);
+    ASSERT_TRUE(has_num);
+
+    close_mem_doc(file, doc, pool);
+}
+
 UTEST(render, bracket_fills)
 {
     ASSERT_TRUE(ensure_renderer());

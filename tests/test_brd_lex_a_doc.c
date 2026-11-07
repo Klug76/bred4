@@ -701,4 +701,118 @@ UTEST_F(DocFixture, span_kind_a_for_ts)
     EXPECT_EQ(BRD_LEX_K_COMMENT, kind);
 }
 
+/* A scanner failure (caps pool exhaustion) is reported once and the
+ * document drops to tier B instead of keeping stale A spans. */
+UTEST_F(DocFixture, scan_failed_falls_back_to_b)
+{
+    ASSERT_TRUE(open_text(utest_fixture, "let a = \"x\";\n", BRD_LANG_JS));
+    BrdDoc *doc = utest_fixture->doc;
+    brd_lex_debug_set_cap_limit(doc, 1);
+    (void)brd_lex_scan_to(doc, -1, UINT32_MAX);
+    EXPECT_TRUE(brd_lex_scan_failed(doc));
+    EXPECT_EQ(0u, brd_lex_valid_to(doc));
+
+    const BrdLexSpan *spans = NULL;
+    BrdLexTier tier = BRD_LEX_TIER_NONE;
+    uint32_t len = brd_doc_line_len(doc, 0);
+    ASSERT_TRUE(brd_lex_line(doc, 0, 0, len, &spans, &tier) > 0);
+    EXPECT_EQ(BRD_LEX_TIER_B, tier);
+}
+
+/* An empty last row has no EOL bytes and no scan buffer: it must advance
+ * the watermark, not be reported as a scanner failure. */
+UTEST_F(DocFixture, trailing_empty_line_without_eol)
+{
+    ASSERT_TRUE(open_text(utest_fixture, "a\n", BRD_LANG_JS));
+    BrdDoc *doc = utest_fixture->doc;
+    (void)brd_lex_scan_to(doc, -1, UINT32_MAX);
+    EXPECT_FALSE(brd_lex_scan_failed(doc));
+    EXPECT_EQ((uint32_t)doc->line_count, brd_lex_valid_to(doc));
+}
+
+/* JS slices: the same replay handles quotes and line comments, so a window
+ * that starts inside them continues the right construct. */
+UTEST_F(DocFixture, js_slice_inside_string_and_comment)
+{
+    static const struct {
+        const char *text;
+        uint32_t start;
+        uint32_t end;
+        uint32_t at;
+        uint8_t kind;
+    } cases[] = {
+        /* 0         1         2
+         * 0123456789012345678 */
+        { "var s=\"abcd\",n=42;\n", 9, 18, 9, BRD_LEX_K_STRING },
+        { "var s=\"abcd\",n=42;\n", 9, 18, 15, BRD_LEX_K_NUMBER },
+        { "var a=1;// tail comment\n", 11, 23, 11, BRD_LEX_K_COMMENT },
+        { "var a=1;// tail comment\n", 11, 23, 20, BRD_LEX_K_COMMENT },
+    };
+    for (size_t c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
+        ASSERT_TRUE(open_text(utest_fixture, cases[c].text, BRD_LANG_JS));
+        BrdDoc *doc = utest_fixture->doc;
+        const BrdLexSpan *spans = NULL;
+        BrdLexTier tier = BRD_LEX_TIER_NONE;
+        int n = brd_lex_line(doc, 0, cases[c].start, cases[c].end, &spans,
+                             &tier);
+        ASSERT_TRUE(n > 0);
+        EXPECT_EQ(BRD_LEX_TIER_B, tier);
+        uint8_t kind = 0xFF;
+        for (int i = 0; i < n; i++)
+            if (spans[i].start <= cases[c].at && cases[c].at < spans[i].end)
+                kind = spans[i].kind;
+        EXPECT_EQ(cases[c].kind, kind);
+        brd_doc_close(doc);
+        brd_file_close(utest_fixture->file);
+        utest_fixture->doc = NULL;
+        utest_fixture->file = NULL;
+    }
+}
+
+/* A JSON slice that starts inside a string: the quote parity from the line
+ * start supplies the "in string" state, so keys after it stay TYPE. */
+UTEST_F(DocFixture, json_slice_inside_string)
+{
+    ASSERT_TRUE(open_text(utest_fixture, "{\"a\":\"bcd\",\"key\":42}\n",
+                          BRD_LANG_JSON));
+    BrdDoc *doc = utest_fixture->doc;
+    const BrdLexSpan *spans = NULL;
+    BrdLexTier tier = BRD_LEX_TIER_NONE;
+    int n = brd_lex_line(doc, 0, 7, 19, &spans, &tier);
+    ASSERT_TRUE(n > 0);
+    EXPECT_EQ(BRD_LEX_TIER_B, tier);
+
+    uint8_t k7 = 0, k12 = 0;
+    for (int i = 0; i < n; i++) {
+        if (spans[i].start <= 7 && 7 < spans[i].end) k7 = spans[i].kind;
+        if (spans[i].start <= 12 && 12 < spans[i].end) k12 = spans[i].kind;
+    }
+    EXPECT_EQ(BRD_LEX_K_STRING, k7);   /* the rest of the value string */
+    EXPECT_EQ(BRD_LEX_K_TYPE, k12);    /* "key" */
+}
+
+/* A window beyond 32 KB is served by the same tier-B cache entry; the
+ * per-position kind lookup must stay inside that window. */
+UTEST_F(DocFixture, span_kind_long_line_window)
+{
+    enum { N = 40000 };
+    char *text = (char *)malloc((size_t)N + 16);
+    ASSERT_TRUE(text != NULL);
+    size_t n = 0;
+    text[n++] = '"';
+    for (int i = 0; i < N; i++) text[n++] = 'a';
+    text[n++] = '"';
+    text[n++] = '\n';
+    text[n] = 0;
+    ASSERT_TRUE(open_text(utest_fixture, text, BRD_LANG_JSON));
+    free(text);
+    BrdDoc *doc = utest_fixture->doc;
+
+    uint8_t kind = 0xFF;
+    ASSERT_TRUE(brd_lex_span_kind_best(doc, 0, 100, &kind));
+    EXPECT_EQ(BRD_LEX_K_STRING, kind);
+    ASSERT_TRUE(brd_lex_span_kind_best(doc, 0, N + 2, &kind));
+    EXPECT_EQ(BRD_LEX_K_PLAIN, kind);
+}
+
 UTEST_MAIN();

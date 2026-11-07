@@ -213,9 +213,10 @@ Perf (`bench_lex`, 10 МБ, 2026-11-07): JSON — Debug открытие 1083 м
 (doc 105 + cells 977 + attach 0.5), скан 34.7 мс (288 МБ/с); Release открытие
 404 мс (15.5 + 387.9 + 0.2), скан 12.5 мс (800 МБ/с); память +2.7 МБ.
 MD (1.35 млн строк) — Debug скан 27.3 с, Release 5.8 с (~2 МБ/с), память
-+89 МБ (doc ~66 + lex ~23; до A8 — 126 МБ / 61); это верхняя оценка для
-частых fence'ов. A8-часть: ленивые scratch-массивы VM дали −38 МБ lex
-и attach 20.5 → 5.5 мс (Debug). Release-перемер памяти — по указанию автора.
++71 МБ (doc ~66 + lex ~5; до A8 — 126 МБ / 61); это верхняя оценка для
+частых fence'ов. A8: scratch по длине программы + нормализация кадров по
+`ext_mask` (MD lex 61 → 5 МБ), `line_flat` reuse, тост при `a_oom`.
+Release-перемер памяти — по указанию автора.
 Повторная строка JSON — 2.97 мкс (ранее, Debug). Release-гейт: 47/47 +
 perf 3/3.
 
@@ -300,7 +301,7 @@ XML 37 КБ / 278. VM на MD резервирует ~8 МБ scratch на док
 - `render/win_edit_renderer_d2d.c`, `render/win_theme.{h,c}`.
 
 **Тесты**
-- `test_brd_lex_a` (43), `test_brd_lex_a_doc` (22),
+- `test_brd_lex_a` (43), `test_brd_lex_a_doc` (27),
   `test_brd_lex_a_tables` (15), `test_brd_bracket` (19),
   `test_brd_lex` (мэппинг/sniff/B/реестр скобок),
   `test_brd_mru` (11), `test_session_win32` (15),

@@ -44,7 +44,8 @@ typedef struct {
     uint32_t *clist, *nlist;
     Thread   *tlist, *tnlist, *tstack;
     uint32_t  gen;
-    int       cap;
+    int       cap;      /* thread entries: two per program pc at most */
+    uint32_t  vcap;     /* visited entries: every grammar pc */
 } Scratch;
 
 typedef BrdLexVmFrame Frame;
@@ -66,6 +67,8 @@ struct BrdLexVm {
     uint32_t       lb_epoch;
     Frame         *stack;
     BrdLexVmFrame  *frames;
+    BrdLexVmStacks *flat_st;   /* reused by the flat drivers */
+    int            max_prog;   /* longest rule program in instructions */
 };
 
 typedef struct {
@@ -544,16 +547,18 @@ static void add_thread_fast(Mctx *c, Scratch *sc, uint32_t st, uint32_t *out,
     }
 }
 
-/* Scratch arrays are sized by the grammar and allocated on first use: a
- * document whose matches never nest lookarounds pays nothing for deeper
- * levels, which is what keeps the 10 MB Markdown case small. */
+/* Scratch arrays are sized by the longest program, not by the whole
+ * grammar: a closure visits each pc once, so thread lists never exceed a
+ * program length while visited[] still indexes grammar-wide pcs. Levels are
+ * allocated on first use. */
 static Scratch *scratch_get(BrdLexVm *vm, int depth)
 {
     if (depth >= MAX_SCRATCH) return NULL;
     Scratch *s = &vm->scr[depth];
     if (s->cap) return s;
-    int cap = (int)vm->g->ins_count + 8;
-    s->visited = (uint32_t *)calloc((size_t)cap, sizeof(uint32_t));
+    int cap = 2 * vm->max_prog + 8;
+    uint32_t vcap = vm->g->ins_count + 8;
+    s->visited = (uint32_t *)calloc(vcap, sizeof(uint32_t));
     s->clist = (uint32_t *)malloc(sizeof(uint32_t) * (size_t)cap);
     s->nlist = (uint32_t *)malloc(sizeof(uint32_t) * (size_t)cap);
     s->tlist = (Thread *)malloc(sizeof(Thread) * (size_t)cap);
@@ -571,6 +576,7 @@ static Scratch *scratch_get(BrdLexVm *vm, int depth)
         return NULL;
     }
     s->cap = cap;
+    s->vcap = vcap;
     return s;
 }
 
@@ -587,7 +593,7 @@ static int32_t match_fast(Mctx *c, const BrdLexVmProg *p, int pos,
 
     sc->gen++;
     if (sc->gen == 0) {
-        memset(sc->visited, 0, sizeof(uint32_t) * (size_t)sc->cap);
+        memset(sc->visited, 0, sizeof(uint32_t) * (size_t)sc->vcap);
         sc->gen = 1;
     }
     add_thread_fast(c, sc, p->start, a, &nc, pos, &matched, &match_end,
@@ -598,7 +604,7 @@ static int32_t match_fast(Mctx *c, const BrdLexVmProg *p, int pos,
         uint8_t byte = c->s[pos];
         sc->gen++;
         if (sc->gen == 0) {
-            memset(sc->visited, 0, sizeof(uint32_t) * (size_t)sc->cap);
+            memset(sc->visited, 0, sizeof(uint32_t) * (size_t)sc->vcap);
             sc->gen = 1;
         }
         int nn = 0;
@@ -756,7 +762,7 @@ static int32_t match_caps(Mctx *c, const BrdLexVmProg *p, int pos,
 
     sc->gen++;
     if (sc->gen == 0) {
-        memset(sc->visited, 0, sizeof(uint32_t) * (size_t)sc->cap);
+        memset(sc->visited, 0, sizeof(uint32_t) * (size_t)sc->vcap);
         sc->gen = 1;
     }
     add_thread_caps(c, sc, p->start, 0, a, &nc, pos, &matched, &match_cap,
@@ -767,7 +773,7 @@ static int32_t match_caps(Mctx *c, const BrdLexVmProg *p, int pos,
         uint8_t byte = c->s[pos];
         sc->gen++;
         if (sc->gen == 0) {
-            memset(sc->visited, 0, sizeof(uint32_t) * (size_t)sc->cap);
+            memset(sc->visited, 0, sizeof(uint32_t) * (size_t)sc->vcap);
             sc->gen = 1;
         }
         int nn = 0;
@@ -1211,10 +1217,21 @@ static void scan_one_line(Mctx *c, Frame *stack, int *depth,
                 stack[nd - 1].state = r->push;
                 stack[nd - 1].ext_idx = ext_idx;
                 stack[nd - 1].anchor = (uint32_t)c->anchor;
+                /* Only the slots the pushed state's end/while programs can
+                 * reference survive: identical contexts then intern to one
+                 * node instead of one per begin match. */
+                uint64_t keep = state_at(g, r->push)->ext_mask;
                 memcpy(stack[nd - 1].caps, mcaps,
                        sizeof(uint32_t) * BRD_LEX_VM_MAX_SLOTS);
-                stack[nd - 1].caps[0] = (uint32_t)pos;
-                stack[nd - 1].caps[1] = (uint32_t)m;
+                for (uint32_t slot = 0; slot <= BRD_LEX_VM_MAX_CAPS; slot++) {
+                    if (slot < 64 && ((keep >> slot) & 1u)) continue;
+                    stack[nd - 1].caps[2u * slot] = UINT32_MAX;
+                    stack[nd - 1].caps[2u * slot + 1u] = UINT32_MAX;
+                }
+                if (keep & 1u) {
+                    stack[nd - 1].caps[0] = (uint32_t)pos;
+                    stack[nd - 1].caps[1] = (uint32_t)m;
+                }
                 *depth = nd;
                 c->anchor = m;
             }
@@ -1285,14 +1302,15 @@ int brd_lex_vm_line_flat(BrdLexVm *vm, const uint8_t *line, uint32_t len,
     Frame *stack;
     int depth;
     if (!vm_begin(vm, &c, &stack, &depth)) return 0;
-    c.st = brd_lex_vm_stacks_new(vm->g);
+    if (!vm->flat_st) vm->flat_st = brd_lex_vm_stacks_new(vm->g);
+    c.st = vm->flat_st;
+    if (c.st) brd_lex_vm_stacks_reset(c.st);
     c.s = line;
     c.line_start = 0;
     c.line_end = (int)len;
     c.line_limit = (int)len;
     uint32_t count = 0;
     scan_one_line(&c, stack, &depth, out, cap, &count, overflow);
-    brd_lex_vm_stacks_free(c.st);
     return (int)(count < cap ? count : cap);
 }
 
@@ -1305,7 +1323,9 @@ int brd_lex_vm_text_flat(BrdLexVm *vm, const uint8_t *text, uint32_t len,
     Frame *stack;
     int depth;
     if (!vm_begin(vm, &c, &stack, &depth)) return 0;
-    c.st = brd_lex_vm_stacks_new(vm->g);
+    if (!vm->flat_st) vm->flat_st = brd_lex_vm_stacks_new(vm->g);
+    c.st = vm->flat_st;
+    if (c.st) brd_lex_vm_stacks_reset(c.st);
     c.s = text;
     uint32_t count = 0;
     uint32_t line_start = 0;
@@ -1319,7 +1339,6 @@ int brd_lex_vm_text_flat(BrdLexVm *vm, const uint8_t *text, uint32_t len,
         scan_one_line(&c, stack, &depth, out, cap, &count, overflow);
         line_start = has_nl ? line_end + 1 : len;
     }
-    brd_lex_vm_stacks_free(c.st);
     return (int)(count < cap ? count : cap);
 }
 
@@ -1672,6 +1691,9 @@ BrdLexVm *brd_lex_vm_new(const BrdLexVmGrammar *g)
     BrdLexVm *vm = (BrdLexVm *)calloc(1, sizeof(*vm));
     if (!vm) return NULL;
     vm->g = g;
+    for (uint32_t i = 0; i < g->prog_count; i++)
+        if ((int)g->progs[i].len > vm->max_prog)
+            vm->max_prog = (int)g->progs[i].len;
     vm->cap_pool = (CapNode *)calloc(CAP_NODES, sizeof(CapNode));
     vm->cap_limit = CAP_NODES;
     vm->lb_cache = (LbCacheEnt *)calloc(LB_CACHE_SIZE, sizeof(LbCacheEnt));
@@ -1700,6 +1722,7 @@ void brd_lex_vm_free(BrdLexVm *vm)
     free(vm->lb_cache);
     free(vm->stack);
     free(vm->frames);
+    brd_lex_vm_stacks_free(vm->flat_st);
     free(vm);
 }
 
