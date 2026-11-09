@@ -1,0 +1,264 @@
+#include "brd_lex_b.h"
+#include "brd_lex_scan_b.h"
+#include <stdlib.h>
+#include <string.h>
+
+/* Spacing of the grid checkpoints inside a line: a backward jump replays
+ * at most this many bytes before the window. */
+#define SLICE_CKPT_STEP 65536u
+
+static bool ensure_state_cap(BrdLexB *b, uint32_t need)
+{
+    if (need <= b->state_cap) return true;
+    uint32_t cap = b->state_cap ? b->state_cap : 64;
+    while (cap < need) {
+        if (cap > UINT32_MAX / 2u) {
+            cap = need;
+            break;
+        }
+        cap *= 2u;
+    }
+    uint16_t *p = (uint16_t *)realloc(b->state,
+                                      (size_t)cap * sizeof(*p));
+    if (!p) return false;
+    memset(p + b->state_cap, 0,
+           (size_t)(cap - b->state_cap) * sizeof(*p));
+    b->state = p;
+    b->state_cap = cap;
+    return true;
+}
+
+void lexb_free(BrdLexB *b)
+{
+    free(b->state);
+    free(b->ckpts);
+    memset(b, 0, sizeof(*b));
+}
+
+void lexb_reset(BrdLexB *b, uint32_t version)
+{
+    b->state_version = version;
+    b->state_valid_to = 0;
+    b->seed_valid = 0;
+    b->ckpt_count = 0;
+}
+
+LexbEnsure lexb_ensure_state(BrdLexB *b, BrdDoc *doc, const BrdLexTable *t,
+                             int row)
+{
+    bool reset = false;
+    if (b->state_version != doc->content_version) {
+        lexb_reset(b, doc->content_version);
+        reset = true;
+    }
+
+    uint32_t need = (uint32_t)doc->line_count + 1u;
+    if (!ensure_state_cap(b, need)) return LEXB_OOM;
+    if (b->state_valid_to == 0) {
+        b->state[0] = 0;
+        b->state_valid_to = 1;
+    }
+
+    uint32_t r = (uint32_t)row;
+    if (r > b->state_valid_to
+        && r - b->state_valid_to > BRD_LEX_STATE_SCAN_MAX) {
+        b->state[r] = 0;
+        b->state_valid_to = r + 1u;
+        return reset ? LEXB_RESET : LEXB_OK;
+    }
+
+    while (b->state_valid_to <= r) {
+        uint32_t at = b->state_valid_to - 1u;
+        BrdLineBytes lb = brd_doc_line_bytes(doc, (int)at);
+        uint16_t st = b->state[at];
+        EmitCtx e = { NULL, 0, 0, 0, 0 };
+        scan_line(t, &st, lb.ptr, (int)lb.len, &e);
+        b->state[at + 1u] = st;
+        b->state_valid_to = at + 2u;
+    }
+    return reset ? LEXB_RESET : LEXB_OK;
+}
+
+uint16_t lexb_state_at(const BrdLexB *b, int row)
+{
+    if (!b->state || row < 0 || (uint32_t)row >= b->state_valid_to) return 0;
+    return b->state[row];
+}
+
+void lexb_store_state(BrdLexB *b, int row, uint16_t st)
+{
+    if ((uint32_t)row + 1u < b->state_cap)
+        b->state[row + 1u] = st;
+    if (b->state_valid_to < (uint32_t)row + 2u)
+        b->state_valid_to = (uint32_t)row + 2u;
+}
+
+static bool ckpt_reserve(BrdLexB *b)
+{
+    if (b->ckpt_count < b->ckpt_cap) return true;
+    uint32_t cap = b->ckpt_cap ? b->ckpt_cap * 2u : 16u;
+    SliceSeed *p = (SliceSeed *)realloc(b->ckpts,
+                                        (size_t)cap * sizeof(*p));
+    if (!p) return false;
+    b->ckpts = p;
+    b->ckpt_cap = cap;
+    return true;
+}
+
+/* Grid checkpoints only arrive in increasing order: a replay from an
+ * earlier one re-visits positions that are already present. */
+static void ckpt_push(BrdLexB *b, uint32_t pos, const SliceSeed *s)
+{
+    if (b->ckpt_count > 0 && pos <= b->ckpts[b->ckpt_count - 1u].pos)
+        return;
+    if (!ckpt_reserve(b)) return;
+    b->ckpts[b->ckpt_count] = *s;
+    b->ckpts[b->ckpt_count].pos = pos;
+    b->ckpt_count++;
+}
+
+static int ckpt_find(const BrdLexB *b, uint32_t start)
+{
+    int best = -1;
+    for (uint32_t i = 0; i < b->ckpt_count; i++) {
+        if (b->ckpts[i].pos > start) break;
+        best = (int)i;
+    }
+    return best;
+}
+
+/* State of the line at byte `start` for a slice scan. The byte scanner has
+ * no "inside a string/comment" state, so the prefix is replayed with the
+ * same scanner from a checkpoint: strings (with escapes), regexes, line
+ * and block comments all resolve exactly, without per-language heuristics.
+ * The replay runs in SLICE_CKPT_STEP chunks that leave a grid checkpoint
+ * behind, so a jump in either direction is bounded by the step. */
+void lexb_slice_seed(BrdLexB *b, BrdDoc *doc, const BrdLexTable *t,
+                     int row, const uint8_t *s, uint32_t start,
+                     uint32_t len, SliceSeed *seed)
+{
+    uint32_t pos = 0;
+    SliceSeed out = { 0, 0, 0, 0, 0, 0 };
+
+    if (row >= 0 && (uint32_t)row < b->state_valid_to && b->state
+        && b->state_version == doc->content_version)
+        out.st = b->state[row];
+
+    if (b->slice_version != doc->content_version
+        || b->slice_row != (uint32_t)row) {
+        b->seed_valid = 0;
+        b->ckpt_count = 0;
+    }
+    b->slice_row = (uint32_t)row;
+    b->slice_version = doc->content_version;
+
+    int best = -1;
+    if (b->seed_valid && b->seed.pos <= start) {
+        out = b->seed;
+        best = (int)b->seed.pos;
+    }
+    int gi = ckpt_find(b, start);
+    if (gi >= 0 && (int)b->ckpts[gi].pos > best) {
+        out = b->ckpts[gi];
+        best = (int)b->ckpts[gi].pos;
+    }
+    if (best < 0) {
+        out = (SliceSeed){ 0, 0, 0, 0, 0, 0 };
+        if (row >= 0 && (uint32_t)row < b->state_valid_to && b->state
+            && b->state_version == doc->content_version)
+            out.st = b->state[row];
+    }
+    pos = best < 0 ? 0u : (uint32_t)best;
+    b->dbg_replay = start - pos;
+
+    while (pos < start && !out.comment) {
+        if (pos % SLICE_CKPT_STEP == 0)
+            ckpt_push(b, pos, &out);
+        uint32_t bound = (pos / SLICE_CKPT_STEP + 1u) * SLICE_CKPT_STEP;
+        if (bound > start) bound = start;
+
+        if (out.st & LS_MLSTR) {
+            if (t->mode == BRD_LEX_MODE_PS) {
+                uint8_t q = (out.st & LS_MLDQ) ? '"' : '\'';
+                if (pos == 0 && bound >= 2 && s[0] == q && s[1] == '@') {
+                    clear_bits(&out.st, LS_MLSTR | LS_MLDQ);
+                    pos = 2;
+                    continue;
+                }
+                /* A here-string closes only at column 0. */
+                pos = start;
+                break;
+            }
+            uint32_t from = pos;
+            if (pos > 0 && s[pos - 1] == '"' && s[pos] == '"') from++;
+            uint32_t q = bound;
+            if (!next_doubled_char(s, from, bound, '"', &q)) {
+                pos = bound;
+                continue;
+            }
+            /* A pair may straddle the chunk boundary. */
+            if (q + 1u == bound && bound < len && s[bound] == '"') {
+                pos = bound;
+                continue;
+            }
+            clear_bits(&out.st, LS_MLSTR | LS_MLDQ);
+            pos = q + 1u;
+            continue;
+        }
+        if (out.quote) {
+            uint32_t from = pos + (out.skip ? 1u : 0u);
+            uint32_t q = bound;
+            bool closed = next_quoted_char(s, from, bound, out.quote,
+                                           out.esc, &q);
+            /* A doubled pair may straddle the chunk boundary: then the
+             * closing byte is content and the string stays open. A
+             * trailing backtick escapes the first byte past the chunk. */
+            bool pair = out.esc != QUOTE_ESC_BACKSLASH && closed
+                && q + 1u == bound && bound < len && s[bound] == out.quote;
+            bool tail = !closed
+                && ps_escaped_tail(s, from, bound, out.quote, out.esc);
+            out.skip = 0;
+            if (!closed || pair) {
+                if (pair || tail) out.skip = 1;
+                pos = bound;
+                continue;
+            }
+            out.quote = 0;
+            out.esc = 0;
+            pos = q + 1u;
+            continue;
+        }
+        EmitCtx ctx = { NULL, 0, 0, pos, 0 };
+        scan_line(t, &out.st, s + pos, (int)(bound - pos), &ctx);
+        if (ctx.open_quote) {
+            out.quote = ctx.open_quote;
+            out.esc = ctx.open_esc;
+            out.skip = ps_escaped_tail(s, pos, bound, out.quote,
+                                       out.esc) ? 1 : 0;
+        } else if (ctx.edge_quote && bound < len
+                   && s[bound] == ctx.edge_quote) {
+            out.quote = ctx.edge_quote;
+            out.esc = ctx.edge_esc;
+            out.skip = 1;
+        } else if (ctx.line_comment) {
+            out.comment = 1;
+        }
+        pos = bound;
+    }
+    if (out.comment) {
+        out.quote = 0;
+        out.esc = 0;
+        out.skip = 0;
+    }
+
+    out.pos = start;
+    *seed = out;
+    b->seed = out;
+    b->seed_valid = 1;
+}
+
+
+uint32_t lexb_debug_replay(const BrdLexB *b)
+{
+    return b->dbg_replay;
+}
