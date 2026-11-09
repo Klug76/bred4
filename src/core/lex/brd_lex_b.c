@@ -1,5 +1,6 @@
 #include "brd_lex_b.h"
 #include "brd_lex_scan_b.h"
+#include "brd_lex_spans.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -262,3 +263,128 @@ uint32_t lexb_debug_replay(const BrdLexB *b)
 {
     return b->dbg_replay;
 }
+
+int lexb_line_spans(BrdDoc *doc, BrdLexB *b, const BrdLexTable *t,
+                    BrdLexSpans *s, int row, uint32_t start,
+                    uint32_t end, const BrdLexSpan **out,
+                    BrdLexTier *tier)
+{
+    uint32_t len = brd_doc_line_len(doc, row);
+    if (start > len) start = len;
+    if (end > len) end = len;
+    if (start > end) start = end;
+
+    /* Clamp before the cache key: a mega line maps to the same 32 KB
+     * window on every call, so the cached spans must be found by it. */
+    uint32_t slen = end - start;
+    if (slen > BRD_LEX_LINE_MAX) {
+        slen = BRD_LEX_LINE_MAX;
+        end = start + slen;
+    }
+
+    int whole = start == 0 && end == len;
+    /* A slice seeds its row-start state from the previous rows as well;
+     * refresh it for this version before the line bytes are borrowed. */
+    LexbEnsure r = lexb_ensure_state(b, doc, t, row);
+    if (r == LEXB_OOM) return 0;
+    if (r == LEXB_RESET) lexs_reset(s);
+
+    if (lexs_cache_hit(s, (uint32_t)row, start, end,
+                       doc->content_version, doc->lex_gen,
+                       BRD_LEX_TIER_B)) {
+        if (out) *out = s->spans;
+        if (tier) *tier = BRD_LEX_TIER_B;
+        return (int)s->span_count;
+    }
+    if (!lexs_ensure_cap(s, slen + 1u)) return 0;
+
+    BrdLineBytes lb = brd_doc_line_bytes(doc, row);
+    if (lb.len != len) return 0;
+
+    EmitCtx e = { s->spans, s->span_cap, 0, start, 0 };
+    uint16_t st = lexb_state_at(b, row);
+    uint32_t scan_from = start;
+    if (slen > 0) {
+        if (!lb.ptr) return 0;
+        if (!whole) {
+            SliceSeed seed;
+            lexb_slice_seed(b, doc, t, row, lb.ptr, start,
+                            len, &seed);
+            st = seed.st;
+            if (seed.st & LS_MLSTR) {
+                uint8_t q = (seed.st & LS_MLDQ) ? '"' : '\'';
+                if (t->mode == BRD_LEX_MODE_PS) {
+                    if (start == 0 && end >= 2 && lb.ptr[0] == q
+                        && lb.ptr[1] == '@') {
+                        emit(&e, 0, 2, BRD_LEX_K_STRING);
+                        clear_bits(&st, LS_MLSTR | LS_MLDQ);
+                        scan_from = 2;
+                    } else {
+                        emit(&e, 0, (int)(end - start), BRD_LEX_K_STRING);
+                        scan_from = end;
+                    }
+                } else {
+                    uint32_t from = start;
+                    if (start > 0 && lb.ptr[start - 1] == '"'
+                        && lb.ptr[start] == '"')
+                        from++;
+                    uint32_t qpos = end;
+                    bool closed = next_doubled_char(lb.ptr, from, end, '"',
+                                                    &qpos);
+                    if (closed && qpos + 1u == end && end < len
+                        && lb.ptr[end] == '"')
+                        closed = false;
+                    if (closed) {
+                        emit(&e, 0, (int)(qpos + 1u - start),
+                             BRD_LEX_K_STRING);
+                        clear_bits(&st, LS_MLSTR | LS_MLDQ);
+                        scan_from = qpos + 1u;
+                    } else {
+                        emit(&e, 0, (int)(end - start), BRD_LEX_K_STRING);
+                        scan_from = end;
+                    }
+                }
+            } else if (seed.comment) {
+                emit(&e, 0, (int)(end - start), BRD_LEX_K_COMMENT);
+                scan_from = end;
+            } else if (seed.quote) {
+                uint32_t from = start + (seed.skip ? 1u : 0u);
+                uint32_t q = end;
+                bool closed = next_quoted_char(lb.ptr, from, end,
+                                               seed.quote, seed.esc, &q);
+                /* A pair may straddle the window end as well. */
+                if (closed && seed.esc != QUOTE_ESC_BACKSLASH
+                    && q + 1u == end && end < len
+                    && lb.ptr[end] == seed.quote)
+                    closed = false;
+                if (!closed) q = end;
+                emit(&e, 0, (int)(q - start), BRD_LEX_K_STRING);
+                scan_from = closed ? q + 1u : end;
+            }
+        }
+        if (scan_from < end) {
+            EmitCtx tail = { s->spans + e.count, e.cap - e.count, 0,
+                             scan_from, 0 };
+            scan_line(t, &st, lb.ptr + scan_from,
+                      (int)(end - scan_from), &tail);
+            e.count += tail.count;
+            if (tail.overflow) e.overflow = 1;
+        }
+    }
+
+    if (whole) lexb_store_state(b, row, st);
+
+    s->span_count = e.count;
+    lexs_build_kind_map(s, s->spans, e.count, start, end);
+    s->cache_row = (uint32_t)row;
+    s->cache_start = start;
+    s->cache_end = end;
+    s->cache_version = doc->content_version;
+    s->cache_gen = doc->lex_gen;
+    s->cache_tier = BRD_LEX_TIER_B;
+
+    if (out) *out = s->spans;
+    if (tier) *tier = BRD_LEX_TIER_B;
+    return (int)e.count;
+}
+

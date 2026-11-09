@@ -2,6 +2,7 @@
 
 #include <stdint.h>
 #include "brd_lex.h"
+#include "brd_lex_spans.h"
 
 /* State of the line at `pos`: a scanner checkpoint. It depends on the
  * line content and the table only, so lex_gen (tier-A progress) does not
@@ -48,4 +49,8 @@ void       lexb_store_state(BrdLexB *b, int row, uint16_t st);
 void       lexb_slice_seed(BrdLexB *b, BrdDoc *doc, const BrdLexTable *t,
                            int row, const uint8_t *s, uint32_t start,
                            uint32_t len, SliceSeed *seed);
+int        lexb_line_spans(BrdDoc *doc, BrdLexB *b, const BrdLexTable *t,
+                           BrdLexSpans *s, int row, uint32_t start,
+                           uint32_t end, const BrdLexSpan **out,
+                           BrdLexTier *tier);
 uint32_t   lexb_debug_replay(const BrdLexB *b);
