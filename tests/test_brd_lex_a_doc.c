@@ -815,4 +815,275 @@ UTEST_F(DocFixture, span_kind_long_line_window)
     EXPECT_EQ(BRD_LEX_K_PLAIN, kind);
 }
 
+/* Kind at `at` for a tier-B slice [start,end) of `row` in a text document;
+ * PLAIN when no span covers the byte. */
+static uint8_t slice_kind_at_row(const char *text, BrdLang lang, int row,
+                                 uint32_t start, uint32_t end, uint32_t at)
+{
+    FreshDoc fd;
+    uint8_t kind = BRD_LEX_K_PLAIN;
+    if (!fresh_open(&fd, text, lang)) return 0xFF;
+    const BrdLexSpan *spans = NULL;
+    BrdLexTier tier = BRD_LEX_TIER_NONE;
+    int n = brd_lex_line(fd.doc, row, start, end, &spans, &tier);
+    for (int i = 0; i < n; i++)
+        if (spans[i].start <= at && at < spans[i].end) kind = spans[i].kind;
+    fresh_close(&fd);
+    return kind;
+}
+
+static uint8_t slice_kind_at(const char *text, BrdLang lang, uint32_t start,
+                             uint32_t end, uint32_t at)
+{
+    return slice_kind_at_row(text, lang, 0, start, end, at);
+}
+
+static uint8_t spans_kind(const BrdLexSpan *spans, int count, uint32_t at)
+{
+    uint8_t kind = BRD_LEX_K_PLAIN;
+    for (int i = 0; i < count; i++)
+        if (spans[i].start <= at && at < spans[i].end) kind = spans[i].kind;
+    return kind;
+}
+
+/* The seed replays the prefix, so a window that starts right after an
+ * escaped quote, after a lone opening quote or inside a block comment
+ * continues the construct instead of starting neutral. */
+UTEST_F(DocFixture, slice_seed_boundary_states)
+{
+    (void)utest_fixture;
+    EXPECT_EQ(BRD_LEX_K_STRING,
+              slice_kind_at("var s=\"a\\\"bc\",n=1;\n", BRD_LANG_JS,
+                            10, 14, 10));
+    EXPECT_EQ(BRD_LEX_K_STRING,
+              slice_kind_at("var s=\"abcd\",n=1;\n", BRD_LANG_JS, 7, 9, 7));
+    EXPECT_EQ(BRD_LEX_K_COMMENT,
+              slice_kind_at("var a=1; /* x\n", BRD_LANG_JS, 12, 13, 12));
+    EXPECT_EQ(BRD_LEX_K_COMMENT,
+              slice_kind_at("var a=1;// tail\n", BRD_LANG_JS, 11, 15, 11));
+}
+
+/* Doubled delimiters are content, not a close: CSV fields and C# verbatim
+ * strings keep the window in STRING, including a pair that straddles the
+ * slice boundary. */
+UTEST_F(DocFixture, slice_seed_doubled_quotes)
+{
+    (void)utest_fixture;
+    const char *csv = "x,\"aa\"\"bb cc\",y\n";
+    EXPECT_EQ(BRD_LEX_K_STRING, slice_kind_at(csv, BRD_LANG_CSV, 7, 15, 7));
+    EXPECT_EQ(BRD_LEX_K_STRING, slice_kind_at(csv, BRD_LANG_CSV, 7, 15, 10));
+    EXPECT_EQ(BRD_LEX_K_STRING, slice_kind_at(csv, BRD_LANG_CSV, 6, 15, 6));
+    EXPECT_EQ(BRD_LEX_K_STRING,
+              slice_kind_at("var s=@\"ab\"\"cd\";\n", BRD_LANG_CS, 12, 16, 12));
+}
+
+/* BAT comments are table data now: REM takes part in the seed, so a slice
+ * inside its tail stays COMMENT. */
+UTEST_F(DocFixture, slice_seed_bat_rem)
+{
+    (void)utest_fixture;
+    EXPECT_EQ(BRD_LEX_K_COMMENT,
+              slice_kind_at("  REM hello there\n", BRD_LANG_BAT, 6, 11, 6));
+    EXPECT_EQ(BRD_LEX_K_COMMENT,
+              slice_kind_at("@rem tail\n", BRD_LANG_BAT, 5, 9, 5));
+}
+
+/* An edit bumps content_version: the seed must not be reused across it.
+ * The first slice ends with an open string at seed_pos; after deleting
+ * the opening quote the second slice starts past that position. */
+UTEST_F(DocFixture, slice_seed_invalidated_by_edit)
+{
+    ASSERT_TRUE(open_text(utest_fixture, "var s=\"abcd\",n=1;\n", BRD_LANG_JS));
+    BrdDoc *doc = utest_fixture->doc;
+    const BrdLexSpan *spans = NULL;
+    BrdLexTier tier = BRD_LEX_TIER_NONE;
+
+    int n = brd_lex_line(doc, 0, 8, 11, &spans, &tier);
+    uint8_t kind = BRD_LEX_K_PLAIN;
+    for (int i = 0; i < n; i++)
+        if (spans[i].start <= 8 && 8 < spans[i].end) kind = spans[i].kind;
+    EXPECT_EQ(BRD_LEX_K_STRING, kind);
+
+    BrdEditInfo ei;
+    ASSERT_TRUE(brd_doc_delete_fwd(doc, 0, 6, 1, &ei));
+
+    n = brd_lex_line(doc, 0, 9, 10, &spans, &tier);
+    kind = BRD_LEX_K_PLAIN;
+    for (int i = 0; i < n; i++)
+        if (spans[i].start <= 9 && 9 < spans[i].end) kind = spans[i].kind;
+    EXPECT_EQ(BRD_LEX_K_PLAIN, kind);
+}
+
+/* A slice must not trust a row-start state from an older content version.
+ * The edit closes a block comment opened on the previous line, and no
+ * whole-line request refreshes the state before the slice. */
+UTEST_F(DocFixture, slice_seed_refreshes_row_state)
+{
+    ASSERT_TRUE(open_text(utest_fixture, "/*\nabcd\n", BRD_LANG_JS));
+    BrdDoc *doc = utest_fixture->doc;
+    const BrdLexSpan *spans = NULL;
+    BrdLexTier tier = BRD_LEX_TIER_NONE;
+
+    int n = brd_lex_line(doc, 1, 0, 4, &spans, &tier);
+    uint8_t kind = BRD_LEX_K_PLAIN;
+    for (int i = 0; i < n; i++)
+        if (spans[i].start <= 1 && 1 < spans[i].end) kind = spans[i].kind;
+    EXPECT_EQ(BRD_LEX_K_COMMENT, kind);
+
+    BrdEditInfo ei;
+    ASSERT_TRUE(brd_doc_delete_fwd(doc, 0, 0, 1, &ei));
+
+    n = brd_lex_line(doc, 1, 1, 3, &spans, &tier);
+    kind = BRD_LEX_K_PLAIN;
+    for (int i = 0; i < n; i++)
+        if (spans[i].start <= 1 && 1 < spans[i].end) kind = spans[i].kind;
+    EXPECT_EQ(BRD_LEX_K_PLAIN, kind);
+}
+
+/* A line comment inside a Markdown fence is emitted by the nested
+ * language scanner; the seed must carry that across the slice. */
+UTEST_F(DocFixture, slice_seed_md_fence_comment)
+{
+    (void)utest_fixture;
+    const char *md = "```js\n// tail comment\n```\n";
+    EXPECT_EQ(BRD_LEX_K_COMMENT,
+              slice_kind_at_row(md, BRD_LANG_MD, 1, 3, 9, 3));
+    EXPECT_EQ(BRD_LEX_K_COMMENT,
+              slice_kind_at_row(md, BRD_LANG_MD, 1, 3, 9, 8));
+}
+
+/* PowerShell strings: a backslash is literal, single quotes double, and a
+ * backtick escapes inside double quotes; the seed keeps the window inside
+ * the string across all three. */
+UTEST_F(DocFixture, slice_seed_ps_strings)
+{
+    (void)utest_fixture;
+    EXPECT_EQ(BRD_LEX_K_STRING,
+              slice_kind_at("$s = 'a\\''b'\n", BRD_LANG_PS, 10, 11, 10));
+    EXPECT_EQ(BRD_LEX_K_STRING,
+              slice_kind_at("$s = \"a`\"bc\"\n", BRD_LANG_PS, 8, 11, 8));
+    EXPECT_EQ(BRD_LEX_K_STRING,
+              slice_kind_at("$s = \"a`\"bc\"\n", BRD_LANG_PS, 9, 12, 9));
+}
+
+/* Multi-line strings live in the cross-row state: C# verbatim (@"...")
+ * and PowerShell here-strings (@"..."@/@'...'@). A body slice is STRING
+ * until the closing mark at column 0 clears the state. */
+UTEST_F(DocFixture, slice_seed_multiline_strings)
+{
+    (void)utest_fixture;
+    const char *cs = "var s = @\"ab\ncd\"\"ef\";\nvar x = 1;\n";
+    EXPECT_EQ(BRD_LEX_K_STRING,
+              slice_kind_at_row(cs, BRD_LANG_CS, 0, 10, 12, 10));
+    EXPECT_EQ(BRD_LEX_K_STRING,
+              slice_kind_at_row(cs, BRD_LANG_CS, 1, 1, 7, 1));
+    EXPECT_EQ(BRD_LEX_K_STRING,
+              slice_kind_at_row(cs, BRD_LANG_CS, 1, 1, 7, 5));
+    EXPECT_EQ(BRD_LEX_K_STRING,
+              slice_kind_at_row(cs, BRD_LANG_CS, 1, 1, 8, 5));
+    EXPECT_EQ(BRD_LEX_K_PLAIN,
+              slice_kind_at_row(cs, BRD_LANG_CS, 1, 1, 8, 7));
+    EXPECT_EQ(BRD_LEX_K_PLAIN,
+              slice_kind_at_row(cs, BRD_LANG_CS, 1, 7, 8, 7));
+    EXPECT_EQ(BRD_LEX_K_PLAIN,
+              slice_kind_at_row(cs, BRD_LANG_CS, 2, 1, 4, 1));
+
+    const char *ps = "$s = @\"\nbody # x\n\"@\n$y = 1\n";
+    EXPECT_EQ(BRD_LEX_K_STRING,
+              slice_kind_at_row(ps, BRD_LANG_PS, 1, 1, 6, 1));
+    EXPECT_EQ(BRD_LEX_K_STRING,
+              slice_kind_at_row(ps, BRD_LANG_PS, 1, 1, 6, 5));
+    EXPECT_EQ(BRD_LEX_K_STRING,
+              slice_kind_at_row(ps, BRD_LANG_PS, 2, 1, 2, 1));
+    EXPECT_EQ(BRD_LEX_K_PLAIN,
+              slice_kind_at_row(ps, BRD_LANG_PS, 3, 1, 4, 1));
+
+    const char *psq = "$s = @'\nbody\n'@\n";
+    EXPECT_EQ(BRD_LEX_K_STRING,
+              slice_kind_at_row(psq, BRD_LANG_PS, 1, 1, 3, 1));
+
+    /* Only the mark at column 0 closes the here-string. */
+    const char *mid = "$s = @\"\nbody \"@ x\nx\n";
+    EXPECT_EQ(BRD_LEX_K_STRING,
+              slice_kind_at_row(mid, BRD_LANG_PS, 1, 6, 8, 6));
+}
+
+/* A backward jump inside a mega-line resumes from the 64 KB checkpoint
+ * grid (not from byte 0), and the grid survives jumps both ways. */
+UTEST_F(DocFixture, slice_seed_backward_jump_uses_checkpoints)
+{
+    enum { A = 100000, SP = 50000, CM = 50000 };
+    size_t n = 1u + A + 1u + SP + 2u + CM;
+    char *text = (char *)malloc(n + 2);
+    ASSERT_TRUE(text != NULL);
+    size_t at = 0;
+    text[at++] = '"';
+    memset(text + at, 'a', A); at += A;
+    text[at++] = '"';
+    memset(text + at, ' ', SP); at += SP;
+    text[at++] = '/';
+    text[at++] = '/';
+    memset(text + at, 'b', CM); at += CM;
+    text[at] = 0;
+    ASSERT_TRUE(open_text(utest_fixture, text, BRD_LANG_JS));
+    free(text);
+    BrdDoc *doc = utest_fixture->doc;
+    const BrdLexSpan *spans = NULL;
+    BrdLexTier tier = BRD_LEX_TIER_NONE;
+    int count;
+
+    count = brd_lex_line(doc, 0, 199000, 199010, &spans, &tier);
+    EXPECT_EQ(BRD_LEX_K_COMMENT, spans_kind(spans, count, 199000));
+
+    count = brd_lex_line(doc, 0, 70000, 70010, &spans, &tier);
+    EXPECT_EQ(BRD_LEX_K_STRING, spans_kind(spans, count, 70000));
+    EXPECT_LT(brd_lex_debug_slice_replay(doc), 10000u);
+
+    count = brd_lex_line(doc, 0, 40000, 40010, &spans, &tier);
+    EXPECT_EQ(BRD_LEX_K_STRING, spans_kind(spans, count, 40000));
+    EXPECT_LT(brd_lex_debug_slice_replay(doc), 50000u);
+
+    count = brd_lex_line(doc, 0, 100000, 100010, &spans, &tier);
+    EXPECT_EQ(BRD_LEX_K_STRING, spans_kind(spans, count, 100000));
+    EXPECT_LT(brd_lex_debug_slice_replay(doc), 40000u);
+}
+
+/* The bracket filter asks for a byte in a mega-line tail: the 32 KB block
+ * around the query is seeded from the checkpoint grid and classified by
+ * the same scanner, so string/comment brackets stop looking plain. */
+UTEST_F(DocFixture, span_kind_mega_line_tail)
+{
+    enum { A = 100000, C = 100000, D = 1000 };
+    size_t cap = (size_t)A + C + D + 32u;
+    char *text = (char *)malloc(cap);
+    ASSERT_TRUE(text != NULL);
+    size_t at = 0;
+    text[at++] = '"';
+    memset(text + at, 'a', A); at += A;
+    text[at++] = '"';
+    text[at++] = ' ';
+    text[at++] = '(';          /* 100003: code in the tail */
+    text[at++] = '"';
+    memset(text + at, 'c', C); at += C;
+    text[at++] = '(';          /* 200005: inside the second string */
+    text[at++] = '"';
+    text[at++] = ' ';
+    text[at++] = '/';
+    text[at++] = '/';
+    text[at++] = '(';          /* 200010: inside the line comment */
+    memset(text + at, 'd', D); at += D;
+    text[at] = 0;
+    ASSERT_TRUE(open_text(utest_fixture, text, BRD_LANG_JS));
+    free(text);
+    BrdDoc *doc = utest_fixture->doc;
+
+    uint8_t kind = 0xFF;
+    ASSERT_TRUE(brd_lex_span_kind_best(doc, 0, 100003, &kind));
+    EXPECT_EQ(BRD_LEX_K_PLAIN, kind);
+    ASSERT_TRUE(brd_lex_span_kind_best(doc, 0, 200005, &kind));
+    EXPECT_EQ(BRD_LEX_K_STRING, kind);
+    ASSERT_TRUE(brd_lex_span_kind_best(doc, 0, 200010, &kind));
+    EXPECT_EQ(BRD_LEX_K_COMMENT, kind);
+}
+
 UTEST_MAIN();

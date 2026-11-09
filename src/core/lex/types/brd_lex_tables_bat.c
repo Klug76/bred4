@@ -3,6 +3,7 @@
 
 static const BrdLexPrefix lc_bat[] = {
     {"::", 2},
+    {"rem", 3},
 };
 static const BrdLexKw kw_bat[32] = {
     {NULL, 0, 0},
@@ -40,8 +41,8 @@ static const BrdLexKw kw_bat[32] = {
 };
 const BrdLexTable brd_lex_table_bat = {
     "BAT",
-    BRD_LEX_MODE_BAT, 0,
-    lc_bat, 1,
+    BRD_LEX_MODE_BAT, BRD_LEX_F_ICASE,
+    lc_bat, 2,
     NULL, NULL,
     "\"", 1,
     kw_bat, 31,

@@ -219,8 +219,8 @@ LANGS = [
         "quotes": '"\'', "keywords": {},
     },
     {
-        "name": "BAT", "kind": LANG_BAT, "flags": 0,
-        "line_comments": ["::"], "block": None,
+        "name": "BAT", "kind": LANG_BAT, "flags": F_ICASE,
+        "line_comments": ["::", "rem"], "block": None,
         "quotes": '"', "keywords": BAT_KEYWORDS,
     },
     {
