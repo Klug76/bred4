@@ -160,3 +160,13 @@ A7.7/A8/A9. В `handoff_tier_a_2026-11-07.md` добавлена ссылка н
 **Пойманная тонкость:** span длины 1 (открывающая кавычка оказалась последним байтом префикса) сначала принимался за закрытую строку — исправлено проверкой `start - last.start >= 2u`.
 
 **Тесты.** `js_slice_inside_string_and_comment` (срез внутри `"abcd"` → STRING, затем `42` NUMBER; срез внутри `// tail comment` → COMMENT), `json_slice_inside_string`; doc 27/27, render 49/49, lex_a 43/43, lex 17/17, bracket 19/19, `test.bat fast` 46/46, `gate.bat` 47/47 + perf 3/3.
+
+## 2026-11-09 — Release-перемер A8: гейт и bench
+
+**Release-гейт.** `gate.bat release` — Release-сборка, `47/47` + perf `3/3` (2026-11-09, после A7.7/A8/мега-строк).
+
+**bench_lex Release (10 МБ).** JSON: открытие 420 мс (doc 16.5 + cells 409 + attach 0.2), скан 13.9 мс (722 МБ/с), память 1.9 МБ. MD: открытие 410 мс, скан 6150 мс (~2 МБ/с), память +71 МБ (doc 66.2 + lex 4.9). Относительно A6.6: скан JSON 12.5 → 13.9 мс, MD 5.76 → 6.15 с (+7%) — цена ленивых квантификаторов/приоритетной отсечки VM; память MD 126 → 71 МБ (lex 61.4 → 4.9).
+
+**Мега-строки Release.** `--bracket sample_mega.json` — 0.3 мс (Debug 1.1 мс; до фикса 1.1 с). `--slice` у EOF: `sample_mega.json` (1 МБ) 4.1 мс, `sample_minified.js` (2.35 МБ) 16.5 мс (Debug 8 / 36 мс).
+
+**Документы.** `lex_perf.md` (Release-колонки, раздел мега-строк, тесты/гейт), оба handoff, §A8 плана, этот `memo.md`.
