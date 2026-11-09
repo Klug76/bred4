@@ -75,6 +75,7 @@ set(BRED4_CORE_SOURCES
   src/core/lex/brd_lang.c
   src/core/lex/brd_lang_table.c
   src/core/lex/brd_lex.c
+  src/core/lex/brd_lex_scan_b.c
   src/core/lex/brd_lex_tables_registry.c
   src/core/lex/types/brd_lex_tables_json.c
   src/core/lex/types/brd_lex_tables_js.c
