@@ -10,32 +10,54 @@ extern const BrdLexTable *const brd_lex_tables[BRD_LANG_COUNT];
 /*
  * brd_lex.c — tier-B scanner.
  *
- * The state byte is per line and never touches BrdLine.pad:
+ * The per-line state word never touches BrdLine.pad:
  *   bit0 block comment, bit1 MD fence, bit2 MD table, bit3 XML CDATA,
- *   bit4 block comment inside an MD fence, bits5..7 fence language id.
+ *   bit4 block comment inside an MD fence, bits5..7 fence language id,
+ *   bit8 multi-line string, bit9 its delimiter is a double quote.
  */
 
-#define LS_BLOCK        0x01u
-#define LS_FENCE        0x02u
-#define LS_TABLE        0x04u
-#define LS_CDATA        0x08u
-#define LS_FENCE_BLOCK  0x10u
+#define LS_BLOCK        0x001u
+#define LS_FENCE        0x002u
+#define LS_TABLE        0x004u
+#define LS_CDATA        0x008u
+#define LS_FENCE_BLOCK  0x010u
 #define LS_FENCE_SHIFT  5u
-#define LS_FENCE_MASK   0xE0u
+#define LS_FENCE_MASK   0x0E0u
+/* Multi-line string that continues on the next row: C# verbatim
+ * (@"...") and PowerShell here-string (@" ... "@). LS_MLDQ says the
+ * delimiter is a double quote, else a single quote. */
+#define LS_MLSTR        0x100u
+#define LS_MLDQ         0x200u
 
 enum { FENCE_NONE = 0, FENCE_JSON = 1, FENCE_JS = 2, FENCE_TS = 3 };
 
 static uint32_t g_lex_doc_max = BRD_LEX_DOC_MAX;
 
-static inline void clear_bits(uint8_t *state, unsigned bits)
+/* Spacing of the grid checkpoints inside a line: a backward jump replays
+ * at most this many bytes before the window. */
+#define SLICE_CKPT_STEP 65536u
+
+static inline void clear_bits(uint16_t *state, unsigned bits)
 {
-    *state = (uint8_t)(*state & ~bits);
+    *state = (uint16_t)(*state & ~bits);
 }
+
+/* State of the line at `pos`: a scanner checkpoint. It depends on the
+ * line content and the table only, so lex_gen (tier-A progress) does not
+ * invalidate it; attach/version resets do. */
+typedef struct {
+    uint32_t pos;
+    uint16_t st;
+    uint8_t  quote;
+    uint8_t  esc;
+    uint8_t  skip;      /* s[pos] pairs with s[pos - 1] */
+    uint8_t  comment;
+} SliceSeed;
 
 struct BrdLex {
     BrdLang             lang;
     const BrdLexTable  *table;
-    uint8_t            *state;
+    uint16_t           *state;
     uint32_t            state_cap;
     uint32_t            state_valid_to;
     uint32_t            state_version;
@@ -53,15 +75,17 @@ struct BrdLex {
     uint32_t            kind_map_cap;
     uint32_t            kind_map_start;
     uint32_t            kind_map_len;
-    /* Checkpoint for slice scans: state of the line at seed_pos. */
+    /* Slice scan: the last explored position plus a grid checkpoint every
+     * SLICE_CKPT_STEP bytes of the same line, so both directions are
+     * bounded. All entries are for slice_row/slice_version. */
     int                 seed_valid;
-    uint8_t             seed_quote;
-    uint8_t             seed_comment;
-    uint8_t             seed_st;
-    uint32_t            seed_row;
-    uint32_t            seed_pos;
-    uint32_t            seed_version;
-    uint32_t            seed_gen;
+    SliceSeed           seed;
+    SliceSeed          *ckpts;
+    uint32_t            ckpt_count;
+    uint32_t            ckpt_cap;
+    uint32_t            slice_row;
+    uint32_t            slice_version;
+    uint32_t            dbg_replay;
     uint8_t             cache_tier;
     const BrdLexVmGrammar *a_g;
     BrdLexVm          *a_vm;
@@ -83,8 +107,15 @@ typedef struct {
     uint32_t    count;
     uint32_t    base;
     int         overflow;
-    int         track;      /* remember the last span even without out */
-    BrdLexSpan  last;
+    /* Construct at the range end, for slice seeds: an unterminated string
+     * (and its escape style), a doubled-quote string closed by the very
+     * last byte (the next byte may still pair with it), or a line comment
+     * that runs to the end. */
+    uint8_t     open_quote;
+    uint8_t     open_esc;
+    uint8_t     edge_quote;
+    uint8_t     edge_esc;
+    uint8_t     line_comment;
 } EmitCtx;
 
 static void build_kind_map(BrdLex *l, const BrdLexSpan *spans, uint32_t count,
@@ -111,15 +142,7 @@ static inline uint8_t to_lower(uint8_t c)
 
 static inline void emit(EmitCtx *e, int start, int end, int kind)
 {
-    if (end <= start) return;
-    if (!e->out) {
-        if (e->track) {
-            e->last.start = e->base + (uint32_t)start;
-            e->last.end = e->base + (uint32_t)end;
-            e->last.kind = (uint8_t)kind;
-        }
-        return;
-    }
+    if (end <= start || !e->out) return;
     if (e->count >= e->cap) {
         e->overflow = 1;
         return;
@@ -171,18 +194,116 @@ static int quote_ok(const BrdLexTable *t, uint8_t c)
     return 0;
 }
 
-static int scan_string(const uint8_t *s, int i, int len, uint8_t quote)
+/* How a string marks a delimiter as content: a backslash, a doubled
+ * delimiter, or PowerShell's backtick (double quotes) plus doubling. */
+enum { QUOTE_ESC_BACKSLASH = 0, QUOTE_ESC_DOUBLED, QUOTE_ESC_PS };
+
+static bool quote_escaped(const uint8_t *s, uint32_t i)
 {
-    int j = i + 1;
-    while (j < len) {
-        uint8_t c = s[j];
-        if (c == '\\' && j + 1 < len) {
-            j += 2;
+    uint32_t n = 0;
+    while (i > 0 && s[i - 1] == '\\') {
+        n++;
+        i--;
+    }
+    return (n & 1u) != 0;
+}
+
+static bool next_unescaped_char(const uint8_t *s, uint32_t from, uint32_t to,
+                                uint8_t ch, uint32_t *out)
+{
+    uint32_t i = from;
+    while (i < to) {
+        const uint8_t *p = (const uint8_t *)memchr(s + i, ch, to - i);
+        if (!p) return false;
+        uint32_t pos = (uint32_t)(p - s);
+        if (!quote_escaped(s, pos)) {
+            *out = pos;
+            return true;
+        }
+        i = pos + 1;
+    }
+    return false;
+}
+
+static bool next_doubled_char(const uint8_t *s, uint32_t from, uint32_t to,
+                              uint8_t ch, uint32_t *out)
+{
+    uint32_t i = from;
+    while (i < to) {
+        if (s[i] != ch) {
+            i++;
             continue;
         }
-        if (c == quote) return j + 1;
-        j++;
+        if (i + 1 < to && s[i + 1] == ch) {
+            i += 2;
+            continue;
+        }
+        *out = i;
+        return true;
     }
+    return false;
+}
+
+static bool next_ps_char(const uint8_t *s, uint32_t from, uint32_t to,
+                         uint8_t quote, uint32_t *out)
+{
+    uint32_t i = from;
+    while (i < to) {
+        uint8_t c = s[i];
+        if (c == '`' && quote == '"' && i + 1 < to) {
+            i += 2;
+            continue;
+        }
+        if (c == quote) {
+            if (i + 1 < to && s[i + 1] == quote) {
+                i += 2;
+                continue;
+            }
+            *out = i;
+            return true;
+        }
+        i++;
+    }
+    return false;
+}
+
+static bool next_quoted_char(const uint8_t *s, uint32_t from, uint32_t to,
+                             uint8_t quote, uint8_t esc, uint32_t *out)
+{
+    if (esc == QUOTE_ESC_DOUBLED)
+        return next_doubled_char(s, from, to, quote, out);
+    if (esc == QUOTE_ESC_PS)
+        return next_ps_char(s, from, to, quote, out);
+    return next_unescaped_char(s, from, to, quote, out);
+}
+
+/* True when the range ends with a backtick run that escapes the following
+ * byte of a PowerShell double-quoted string. */
+static bool ps_escaped_tail(const uint8_t *s, uint32_t from, uint32_t to,
+                            uint8_t quote, uint8_t esc)
+{
+    if (esc != QUOTE_ESC_PS || quote != '"') return false;
+    uint32_t n = 0;
+    while (to > from && s[to - 1] == '`') {
+        n++;
+        to--;
+    }
+    return (n & 1u) != 0;
+}
+
+static int scan_string(const uint8_t *s, int i, int len, uint8_t quote)
+{
+    uint32_t end = 0;
+    if (next_unescaped_char(s, (uint32_t)i + 1u, (uint32_t)len, quote, &end))
+        return (int)end + 1;
+    return -1;
+}
+
+static int scan_string_ps(const uint8_t *s, int i, int len, uint8_t quote)
+{
+    uint32_t end = 0;
+    if (next_ps_char(s, (uint32_t)i + 1u, (uint32_t)len, quote, &end))
+        return (int)end + 1;
     return -1;
 }
 
@@ -388,10 +509,10 @@ static int md_link_end(const uint8_t *s, int i, int len)
     return -1;
 }
 
-static void scan_line(const BrdLexTable *t, uint8_t *state,
+static void scan_line(const BrdLexTable *t, uint16_t *state,
                       const uint8_t *s, int len, EmitCtx *e);
 
-static void scan_md(const BrdLexTable *t, uint8_t *state,
+static void scan_md(const BrdLexTable *t, uint16_t *state,
                     const uint8_t *s, int len, EmitCtx *e)
 {
     (void)t;
@@ -411,7 +532,7 @@ static void scan_md(const BrdLexTable *t, uint8_t *state,
         }
         const BrdLexTable *ft = fence_table(fkind);
         if (ft) {
-            uint8_t inner = fence_block ? LS_BLOCK : 0;
+            uint16_t inner = fence_block ? LS_BLOCK : 0;
             scan_line(ft, &inner, s, len, e);
             if (inner & LS_BLOCK) *state |= LS_FENCE_BLOCK;
             else clear_bits(state, LS_FENCE_BLOCK);
@@ -539,7 +660,7 @@ static void scan_md(const BrdLexTable *t, uint8_t *state,
     }
 }
 
-static void scan_markup(const BrdLexTable *t, uint8_t *state,
+static void scan_markup(const BrdLexTable *t, uint16_t *state,
                         const uint8_t *s, int len, EmitCtx *e)
 {
     int in_block = (*state & LS_BLOCK) != 0;
@@ -651,6 +772,7 @@ static void scan_markup(const BrdLexTable *t, uint8_t *state,
                     int end = scan_string(s, j, len, s[j]);
                     if (end < 0) {
                         emit(e, j, len, BRD_LEX_K_STRING);
+                        e->open_quote = s[j];
                         return;
                     }
                     emit(e, j, end, BRD_LEX_K_STRING);
@@ -694,6 +816,7 @@ static void scan_ini(const BrdLexTable *t, const uint8_t *s, int len,
     while (i < len && is_space(s[i])) i++;
     if (i < len && (s[i] == ';' || s[i] == '#')) {
         emit(e, i, len, BRD_LEX_K_COMMENT);
+        e->line_comment = 1;
         return;
     }
     if (i < len && s[i] == '[') {
@@ -720,12 +843,14 @@ static void scan_ini(const BrdLexTable *t, const uint8_t *s, int len,
     for (int k = i; k < len;) {
         if (s[k] == ';' || s[k] == '#') {
             emit(e, k, len, BRD_LEX_K_COMMENT);
+            e->line_comment = 1;
             return;
         }
         if (quote_ok(t, s[k])) {
             int end = scan_string(s, k, len, s[k]);
             if (end < 0) {
                 emit(e, k, len, BRD_LEX_K_STRING);
+                e->open_quote = s[k];
                 return;
             }
             emit(e, k, end, BRD_LEX_K_STRING);
@@ -751,13 +876,16 @@ static void scan_bat(const BrdLexTable *t, const uint8_t *s, int len,
     int i = 0;
     while (i < len && is_space(s[i])) i++;
     if (i < len && s[i] == '@') i++;
-    if (i < len && s[i] == ':' && i + 1 < len && s[i + 1] == ':') {
+    for (int k = 0; k < t->line_comment_count; k++) {
+        const BrdLexPrefix *p = &t->line_comments[k];
+        if (p->len == 0 || !starts_with_icase(s, len, i, p->s, p->len))
+            continue;
+        /* Word prefixes (REM) need a boundary; punctuation does not. */
+        if (is_alpha((uint8_t)p->s[p->len - 1u]) && i + p->len < len
+            && !is_space(s[i + p->len]))
+            continue;
         emit(e, i, len, BRD_LEX_K_COMMENT);
-        return;
-    }
-    if (starts_with_icase(s, len, i, "rem", 3)
-        && (i + 3 == len || is_space(s[i + 3]))) {
-        emit(e, i, len, BRD_LEX_K_COMMENT);
+        e->line_comment = 1;
         return;
     }
     if (i < len && is_ident_start(s[i], t)) {
@@ -772,6 +900,7 @@ static void scan_bat(const BrdLexTable *t, const uint8_t *s, int len,
             int end = scan_string(s, i, len, c);
             if (end < 0) {
                 emit(e, i, len, BRD_LEX_K_STRING);
+                e->open_quote = c;
                 return;
             }
             emit(e, i, end, BRD_LEX_K_STRING);
@@ -811,9 +940,15 @@ static void scan_csv(const uint8_t *s, int len, EmitCtx *e)
             }
             if (end < 0) {
                 emit(e, i, len, BRD_LEX_K_STRING);
+                e->open_quote = '"';
+                e->open_esc = QUOTE_ESC_DOUBLED;
                 return;
             }
             emit(e, i, end, BRD_LEX_K_STRING);
+            if (end == len) {
+                e->edge_quote = '"';
+                e->edge_esc = QUOTE_ESC_DOUBLED;
+            }
             i = end;
             continue;
         }
@@ -828,7 +963,7 @@ static void scan_csv(const uint8_t *s, int len, EmitCtx *e)
     }
 }
 
-static void scan_base(const BrdLexTable *t, uint8_t *state,
+static void scan_base(const BrdLexTable *t, uint16_t *state,
                       const uint8_t *s, int len, EmitCtx *e)
 {
     int in_block = (*state & LS_BLOCK) != 0;
@@ -848,6 +983,33 @@ static void scan_base(const BrdLexTable *t, uint8_t *state,
         i = j + t->block_close->len;
         clear_bits(state, LS_BLOCK);
         in_block = 0;
+    }
+
+    /* A multi-line string continues on this row. Cross-line scans and the
+     * slice seed only reach this path at column 0, so the closing mark is
+     * at the start of the segment. */
+    if (*state & LS_MLSTR) {
+        if (t->mode == BRD_LEX_MODE_CS) {
+            uint32_t close = 0;
+            if (next_doubled_char(s, 0, (uint32_t)len, '"', &close)) {
+                emit(e, 0, (int)close + 1, BRD_LEX_K_STRING);
+                clear_bits(state, LS_MLSTR | LS_MLDQ);
+                i = (int)close + 1;
+            } else {
+                emit(e, 0, len, BRD_LEX_K_STRING);
+                return;
+            }
+        } else if (t->mode == BRD_LEX_MODE_PS) {
+            uint8_t q = (*state & LS_MLDQ) ? '"' : '\'';
+            if (len >= 2 && s[0] == q && s[1] == '@') {
+                emit(e, 0, 2, BRD_LEX_K_STRING);
+                clear_bits(state, LS_MLSTR | LS_MLDQ);
+                i = 2;
+            } else {
+                emit(e, 0, len, BRD_LEX_K_STRING);
+                return;
+            }
+        }
     }
 
     while (i < len) {
@@ -870,6 +1032,7 @@ static void scan_base(const BrdLexTable *t, uint8_t *state,
         }
         if (line_comment) {
             emit(e, i, len, BRD_LEX_K_COMMENT);
+            e->line_comment = 1;
             return;
         }
 
@@ -906,18 +1069,47 @@ static void scan_base(const BrdLexTable *t, uint8_t *state,
                 }
                 if (end < 0) {
                     emit(e, i, len, BRD_LEX_K_STRING);
+                    e->open_quote = '"';
+                    e->open_esc = QUOTE_ESC_DOUBLED;
+                    /* Only a verbatim chain (@ in the prefix) continues
+                     * on the next row; a regular $"..." string does not. */
+                    if (memchr(s + i, '@', (size_t)(p - i)))
+                        *state |= LS_MLSTR | LS_MLDQ;
                     return;
                 }
                 emit(e, i, end, BRD_LEX_K_STRING);
+                if (end == len) {
+                    e->edge_quote = '"';
+                    e->edge_esc = QUOTE_ESC_DOUBLED;
+                }
                 i = end;
                 continue;
             }
         }
 
+        /* PowerShell here-string opener: @" or @' with nothing but
+         * whitespace after it on the row. */
+        if (t->mode == BRD_LEX_MODE_PS && c == '@'
+            && i + 1 < len && (s[i + 1] == '"' || s[i + 1] == '\'')) {
+            int j = i + 2;
+            while (j < len && is_space(s[j])) j++;
+            if (j == len) {
+                emit(e, i, len, BRD_LEX_K_STRING);
+                *state |= LS_MLSTR;
+                if (s[i + 1] == '"') *state |= LS_MLDQ;
+                else clear_bits(state, LS_MLDQ);
+                return;
+            }
+        }
+
         if (quote_ok(t, c)) {
-            int j = scan_string(s, i, len, c);
+            int j = t->mode == BRD_LEX_MODE_PS
+                ? scan_string_ps(s, i, len, c) : scan_string(s, i, len, c);
             if (j < 0) {
                 emit(e, i, len, BRD_LEX_K_STRING);
+                e->open_quote = c;
+                if (t->mode == BRD_LEX_MODE_PS)
+                    e->open_esc = QUOTE_ESC_PS;
                 return;
             }
             int kind = BRD_LEX_K_STRING;
@@ -925,6 +1117,9 @@ static void scan_base(const BrdLexTable *t, uint8_t *state,
                 int k = j;
                 while (k < len && is_space(s[k])) k++;
                 if (k < len && s[k] == ':') kind = BRD_LEX_K_TYPE;
+            } else if (t->mode == BRD_LEX_MODE_PS && j == len) {
+                e->edge_quote = c;
+                e->edge_esc = QUOTE_ESC_PS;
             }
             emit(e, i, j, kind);
             i = j;
@@ -1061,7 +1256,7 @@ static void scan_base(const BrdLexTable *t, uint8_t *state,
     (void)in_block;
 }
 
-static void scan_line(const BrdLexTable *t, uint8_t *state,
+static void scan_line(const BrdLexTable *t, uint16_t *state,
                       const uint8_t *s, int len, EmitCtx *e)
 {
     switch (t->mode) {
@@ -1098,9 +1293,11 @@ static bool ensure_state_cap(BrdLex *l, uint32_t need)
         }
         cap *= 2u;
     }
-    uint8_t *p = (uint8_t *)realloc(l->state, cap);
+    uint16_t *p = (uint16_t *)realloc(l->state,
+                                      (size_t)cap * sizeof(*p));
     if (!p) return false;
-    memset(p + l->state_cap, 0, cap - l->state_cap);
+    memset(p + l->state_cap, 0,
+           (size_t)(cap - l->state_cap) * sizeof(*p));
     l->state = p;
     l->state_cap = cap;
     return true;
@@ -1134,6 +1331,8 @@ static void reset_states(BrdLex *l, uint32_t version)
     l->cache_gen = 0;
     l->cache_tier = 0;
     l->span_count = 0;
+    l->seed_valid = 0;
+    l->ckpt_count = 0;
 }
 
 static bool ensure_states(BrdDoc *doc, int row)
@@ -1157,14 +1356,14 @@ static bool ensure_states(BrdDoc *doc, int row)
         return true;
     }
 
-    while (l->state_valid_to < r) {
-        uint32_t at = l->state_valid_to;
+    while (l->state_valid_to <= r) {
+        uint32_t at = l->state_valid_to - 1u;
         BrdLineBytes lb = brd_doc_line_bytes(doc, (int)at);
-        uint8_t st = l->state[at];
+        uint16_t st = l->state[at];
         EmitCtx e = { NULL, 0, 0, 0, 0 };
         scan_line(l->table, &st, lb.ptr, (int)lb.len, &e);
         l->state[at + 1u] = st;
-        l->state_valid_to = at + 1u;
+        l->state_valid_to = at + 2u;
     }
     return true;
 }
@@ -1354,12 +1553,18 @@ void brd_lex_free(BrdLex *lex)
     free(lex->state);
     free(lex->spans);
     free(lex->kind_map);
+    free(lex->ckpts);
     free(lex);
 }
 
 uint32_t brd_lex_gen(const BrdDoc *doc)
 {
     return doc ? doc->lex_gen : 0;
+}
+
+uint32_t brd_lex_debug_slice_replay(const BrdDoc *doc)
+{
+    return doc && doc->lex ? doc->lex->dbg_replay : 0;
 }
 
 BrdLang brd_lex_lang(const BrdDoc *doc)
@@ -1719,117 +1924,167 @@ static bool a_line_spans(BrdDoc *doc, int row, uint32_t len,
     return true;
 }
 
-static bool quote_escaped(const uint8_t *s, uint32_t i)
+static bool ckpt_reserve(BrdLex *l)
 {
-    uint32_t n = 0;
-    while (i > 0 && s[i - 1] == '\\') {
-        n++;
-        i--;
+    if (l->ckpt_count < l->ckpt_cap) return true;
+    uint32_t cap = l->ckpt_cap ? l->ckpt_cap * 2u : 16u;
+    SliceSeed *p = (SliceSeed *)realloc(l->ckpts,
+                                        (size_t)cap * sizeof(*p));
+    if (!p) return false;
+    l->ckpts = p;
+    l->ckpt_cap = cap;
+    return true;
+}
+
+/* Grid checkpoints only arrive in increasing order: a replay from an
+ * earlier one re-visits positions that are already present. */
+static void ckpt_push(BrdLex *l, uint32_t pos, const SliceSeed *s)
+{
+    if (l->ckpt_count > 0 && pos <= l->ckpts[l->ckpt_count - 1u].pos)
+        return;
+    if (!ckpt_reserve(l)) return;
+    l->ckpts[l->ckpt_count] = *s;
+    l->ckpts[l->ckpt_count].pos = pos;
+    l->ckpt_count++;
+}
+
+static int ckpt_find(const BrdLex *l, uint32_t start)
+{
+    int best = -1;
+    for (uint32_t i = 0; i < l->ckpt_count; i++) {
+        if (l->ckpts[i].pos > start) break;
+        best = (int)i;
     }
-    return (n & 1u) != 0;
-}
-
-static bool next_unescaped_char(const uint8_t *s, uint32_t from, uint32_t to,
-                                uint8_t ch, uint32_t *out)
-{
-    uint32_t i = from;
-    while (i < to) {
-        const uint8_t *p = (const uint8_t *)memchr(s + i, ch, to - i);
-        if (!p) return false;
-        uint32_t pos = (uint32_t)(p - s);
-        if (!quote_escaped(s, pos)) {
-            *out = pos;
-            return true;
-        }
-        i = pos + 1;
-    }
-    return false;
-}
-
-static bool string_delimiter(const BrdLexTable *t, uint8_t c)
-{
-    return quote_ok(t, c) || c == '/';
-}
-
-static bool line_comment_at(const BrdLexTable *t, const uint8_t *s, int len,
-                            uint32_t pos)
-{
-    for (int k = 0; k < t->line_comment_count; k++)
-        if (starts_with(s, len, (int)pos, &t->line_comments[k])) return true;
-    return false;
+    return best;
 }
 
 /* State of the line at byte `start` for a slice scan. The byte scanner has
  * no "inside a string/comment" state, so the prefix is replayed with the
  * same scanner from a checkpoint: strings (with escapes), regexes, line
  * and block comments all resolve exactly, without per-language heuristics.
- * Monotonic scrolling advances the checkpoint by the delta only. */
+ * The replay runs in SLICE_CKPT_STEP chunks that leave a grid checkpoint
+ * behind, so a jump in either direction is bounded by the step. */
 static void slice_seed(BrdLex *l, BrdDoc *doc, int row, const uint8_t *s,
-                       uint32_t start, uint8_t *st_out, uint8_t *quote_out,
-                       uint8_t *comment_out)
+                       uint32_t start, uint32_t len, SliceSeed *seed)
 {
     uint32_t pos = 0;
-    uint8_t st = 0;
-    uint8_t quote = 0;
-    uint8_t comment = 0;
-    if (row >= 0 && (uint32_t)row < l->state_valid_to && l->state)
-        st = l->state[row];
+    SliceSeed out = { 0, 0, 0, 0, 0, 0 };
 
-    if (l->seed_valid && l->seed_row == (uint32_t)row
-        && l->seed_version == doc->content_version
-        && l->seed_gen == doc->lex_gen && l->seed_pos <= start) {
-        pos = l->seed_pos;
-        st = l->seed_st;
-        quote = l->seed_quote;
-        comment = l->seed_comment;
+    if (row >= 0 && (uint32_t)row < l->state_valid_to && l->state
+        && l->state_version == doc->content_version)
+        out.st = l->state[row];
+
+    if (l->slice_version != doc->content_version
+        || l->slice_row != (uint32_t)row) {
+        l->seed_valid = 0;
+        l->ckpt_count = 0;
     }
+    l->slice_row = (uint32_t)row;
+    l->slice_version = doc->content_version;
 
-    while (pos < start && !comment) {
-        if (quote) {
-            uint32_t q = start;
-            if (!next_unescaped_char(s, pos, start, quote, &q)) {
+    int best = -1;
+    if (l->seed_valid && l->seed.pos <= start) {
+        out = l->seed;
+        best = (int)l->seed.pos;
+    }
+    int gi = ckpt_find(l, start);
+    if (gi >= 0 && (int)l->ckpts[gi].pos > best) {
+        out = l->ckpts[gi];
+        best = (int)l->ckpts[gi].pos;
+    }
+    if (best < 0) {
+        out = (SliceSeed){ 0, 0, 0, 0, 0, 0 };
+        if (row >= 0 && (uint32_t)row < l->state_valid_to && l->state
+            && l->state_version == doc->content_version)
+            out.st = l->state[row];
+    }
+    pos = best < 0 ? 0u : (uint32_t)best;
+    l->dbg_replay = start - pos;
+
+    while (pos < start && !out.comment) {
+        if (pos % SLICE_CKPT_STEP == 0)
+            ckpt_push(l, pos, &out);
+        uint32_t bound = (pos / SLICE_CKPT_STEP + 1u) * SLICE_CKPT_STEP;
+        if (bound > start) bound = start;
+
+        if (out.st & LS_MLSTR) {
+            if (l->table->mode == BRD_LEX_MODE_PS) {
+                uint8_t q = (out.st & LS_MLDQ) ? '"' : '\'';
+                if (pos == 0 && bound >= 2 && s[0] == q && s[1] == '@') {
+                    clear_bits(&out.st, LS_MLSTR | LS_MLDQ);
+                    pos = 2;
+                    continue;
+                }
+                /* A here-string closes only at column 0. */
                 pos = start;
                 break;
             }
-            quote = 0;
+            uint32_t from = pos;
+            if (pos > 0 && s[pos - 1] == '"' && s[pos] == '"') from++;
+            uint32_t q = bound;
+            if (!next_doubled_char(s, from, bound, '"', &q)) {
+                pos = bound;
+                continue;
+            }
+            /* A pair may straddle the chunk boundary. */
+            if (q + 1u == bound && bound < len && s[bound] == '"') {
+                pos = bound;
+                continue;
+            }
+            clear_bits(&out.st, LS_MLSTR | LS_MLDQ);
             pos = q + 1u;
             continue;
         }
-        EmitCtx ctx = { NULL, 0, 0, pos, 0, 1, { 0, 0, 0 } };
-        scan_line(l->table, &st, s + pos, (int)(start - pos), &ctx);
-        const BrdLexSpan *last = &ctx.last;
-        if (last->end == start && last->start < start) {
-            uint8_t open = s[last->start];
-            /* A one-byte span is the opening delimiter alone: the string
-             * continues past the prefix even though its last byte is a
-             * quote. A longer span is closed when it ends with the
-             * unescaped delimiter. */
-            if (last->kind == BRD_LEX_K_STRING
-                && string_delimiter(l->table, open)
-                && !(start - last->start >= 2u && s[start - 1] == open
-                     && !quote_escaped(s, start - 1)))
-                quote = open;
-            else if (last->kind == BRD_LEX_K_COMMENT && !(st & LS_BLOCK)
-                     && line_comment_at(l->table, s, (int)start,
-                                        last->start))
-                comment = 1;
+        if (out.quote) {
+            uint32_t from = pos + (out.skip ? 1u : 0u);
+            uint32_t q = bound;
+            bool closed = next_quoted_char(s, from, bound, out.quote,
+                                           out.esc, &q);
+            /* A doubled pair may straddle the chunk boundary: then the
+             * closing byte is content and the string stays open. A
+             * trailing backtick escapes the first byte past the chunk. */
+            bool pair = out.esc != QUOTE_ESC_BACKSLASH && closed
+                && q + 1u == bound && bound < len && s[bound] == out.quote;
+            bool tail = !closed
+                && ps_escaped_tail(s, from, bound, out.quote, out.esc);
+            out.skip = 0;
+            if (!closed || pair) {
+                if (pair || tail) out.skip = 1;
+                pos = bound;
+                continue;
+            }
+            out.quote = 0;
+            out.esc = 0;
+            pos = q + 1u;
+            continue;
         }
-        pos = start;
+        EmitCtx ctx = { NULL, 0, 0, pos, 0 };
+        scan_line(l->table, &out.st, s + pos, (int)(bound - pos), &ctx);
+        if (ctx.open_quote) {
+            out.quote = ctx.open_quote;
+            out.esc = ctx.open_esc;
+            out.skip = ps_escaped_tail(s, pos, bound, out.quote,
+                                       out.esc) ? 1 : 0;
+        } else if (ctx.edge_quote && bound < len
+                   && s[bound] == ctx.edge_quote) {
+            out.quote = ctx.edge_quote;
+            out.esc = ctx.edge_esc;
+            out.skip = 1;
+        } else if (ctx.line_comment) {
+            out.comment = 1;
+        }
+        pos = bound;
     }
-    if (comment) quote = 0;
+    if (out.comment) {
+        out.quote = 0;
+        out.esc = 0;
+        out.skip = 0;
+    }
 
-    *st_out = st;
-    *quote_out = quote;
-    *comment_out = comment;
-
+    out.pos = start;
+    *seed = out;
+    l->seed = out;
     l->seed_valid = 1;
-    l->seed_row = (uint32_t)row;
-    l->seed_version = doc->content_version;
-    l->seed_gen = doc->lex_gen;
-    l->seed_pos = start;
-    l->seed_st = st;
-    l->seed_quote = quote;
-    l->seed_comment = comment;
 }
 
 static int line_spans_b(BrdDoc *doc, int row, uint32_t start, uint32_t end,
@@ -1850,7 +2105,9 @@ static int line_spans_b(BrdDoc *doc, int row, uint32_t start, uint32_t end,
     }
 
     int whole = start == 0 && end == len;
-    if (whole && !ensure_states(doc, row)) return 0;
+    /* A slice seeds its row-start state from the previous rows as well;
+     * refresh it for this version before the line bytes are borrowed. */
+    if (!ensure_states(doc, row)) return 0;
 
     if (l->cache_version == doc->content_version
         && l->cache_gen == doc->lex_gen
@@ -1867,23 +2124,63 @@ static int line_spans_b(BrdDoc *doc, int row, uint32_t start, uint32_t end,
     if (lb.len != len) return 0;
 
     EmitCtx e = { l->spans, l->span_cap, 0, start, 0 };
-    uint8_t st = whole ? l->state[row] : 0;
+    uint16_t st = l->state[row];
     uint32_t scan_from = start;
     if (slen > 0) {
         if (!lb.ptr) return 0;
         if (!whole) {
-            uint8_t seed_st = 0, quote = 0, comment = 0;
-            slice_seed(l, doc, row, lb.ptr, start, &seed_st, &quote,
-                       &comment);
-            st = seed_st;
-            if (comment) {
+            SliceSeed seed;
+            slice_seed(l, doc, row, lb.ptr, start, len, &seed);
+            st = seed.st;
+            if (seed.st & LS_MLSTR) {
+                uint8_t q = (seed.st & LS_MLDQ) ? '"' : '\'';
+                if (l->table->mode == BRD_LEX_MODE_PS) {
+                    if (start == 0 && end >= 2 && lb.ptr[0] == q
+                        && lb.ptr[1] == '@') {
+                        emit(&e, 0, 2, BRD_LEX_K_STRING);
+                        clear_bits(&st, LS_MLSTR | LS_MLDQ);
+                        scan_from = 2;
+                    } else {
+                        emit(&e, 0, (int)(end - start), BRD_LEX_K_STRING);
+                        scan_from = end;
+                    }
+                } else {
+                    uint32_t from = start;
+                    if (start > 0 && lb.ptr[start - 1] == '"'
+                        && lb.ptr[start] == '"')
+                        from++;
+                    uint32_t qpos = end;
+                    bool closed = next_doubled_char(lb.ptr, from, end, '"',
+                                                    &qpos);
+                    if (closed && qpos + 1u == end && end < len
+                        && lb.ptr[end] == '"')
+                        closed = false;
+                    if (closed) {
+                        emit(&e, 0, (int)(qpos + 1u - start),
+                             BRD_LEX_K_STRING);
+                        clear_bits(&st, LS_MLSTR | LS_MLDQ);
+                        scan_from = qpos + 1u;
+                    } else {
+                        emit(&e, 0, (int)(end - start), BRD_LEX_K_STRING);
+                        scan_from = end;
+                    }
+                }
+            } else if (seed.comment) {
                 emit(&e, 0, (int)(end - start), BRD_LEX_K_COMMENT);
                 scan_from = end;
-            } else if (quote) {
+            } else if (seed.quote) {
+                uint32_t from = start + (seed.skip ? 1u : 0u);
                 uint32_t q = end;
-                (void)next_unescaped_char(lb.ptr, start, end, quote, &q);
+                bool closed = next_quoted_char(lb.ptr, from, end,
+                                               seed.quote, seed.esc, &q);
+                /* A pair may straddle the window end as well. */
+                if (closed && seed.esc != QUOTE_ESC_BACKSLASH
+                    && q + 1u == end && end < len
+                    && lb.ptr[end] == seed.quote)
+                    closed = false;
+                if (!closed) q = end;
                 emit(&e, 0, (int)(q - start), BRD_LEX_K_STRING);
-                scan_from = q < end ? q + 1u : end;
+                scan_from = closed ? q + 1u : end;
             }
         }
         if (scan_from < end) {
@@ -2017,7 +2314,16 @@ bool brd_lex_span_kind_best(BrdDoc *doc, int row, uint32_t col, uint8_t *kind)
 
     const BrdLexSpan *spans = NULL;
     BrdLexTier tier = BRD_LEX_TIER_NONE;
-    if (line_spans_b(doc, row, 0, len, &spans, &tier) == 0 && !spans)
+    /* A mega-line is classified in 32 KB blocks around the query: the
+     * bracket filter walks it byte by byte, so each block is seeded from
+     * the checkpoint grid once and then served from the span cache. */
+    uint32_t start = 0, end = len;
+    if (len > BRD_LEX_LINE_MAX) {
+        start = (col / BRD_LEX_LINE_MAX) * BRD_LEX_LINE_MAX;
+        end = start + BRD_LEX_LINE_MAX;
+        if (end > len) end = len;
+    }
+    if (line_spans_b(doc, row, start, end, &spans, &tier) == 0 && !spans)
         return false;
     if (span_kind_map_at(doc->lex, col, kind)) return true;
     return span_kind_in(spans, (int)doc->lex->span_count, col, kind);

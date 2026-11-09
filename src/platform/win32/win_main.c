@@ -3,6 +3,7 @@
 #include "win_dlg_settings.h"
 #include "win_prefs.h"
 #include "win_find_store.h"
+#include "win_lex_notice.h"
 #include "res_ids.h"
 
 /* Application-wide state; declared in win_main_internal.h. */
@@ -215,30 +216,22 @@ static void update_doc_marker(void)
                 GetLastError());
 }
 
-static uint32_t g_lex_off_doc;
-static uint32_t g_lex_fail_doc;
+static WinLexNotice g_lex_notice;
 
 /* One toast per document when tier A/B is disabled by the size cap or the
  * scanner hits an internal limit. The reason lives in the document, so a
  * re-attach after shrinking clears it. */
 static void lex_off_notify(void)
 {
-    BrdDoc *doc = g_session.doc;
-    if (!doc) return;
-    if (g_lex_off_doc != doc->doc_id
-        && brd_lex_off_reason(doc) == BRD_LEX_ATTACH_TOO_LARGE) {
-        g_lex_off_doc = doc->doc_id;
+    WinLexNoticeKind kind = win_lex_notice_check(&g_lex_notice,
+                                                 g_session.doc);
+    if (kind == WIN_LEX_NOTICE_NONE) return;
+    if (kind == WIN_LEX_NOTICE_TOO_LARGE)
         win_log(WIN_LOG_INFO, "lex: off, document above %u bytes",
                 BRD_LEX_DOC_MAX);
-        win_toast_show(L"Syntax highlighting is off: the document is larger "
-                       L"than 16 MB.");
-    }
-    if (g_lex_fail_doc != doc->doc_id && brd_lex_scan_failed(doc)) {
-        g_lex_fail_doc = doc->doc_id;
+    else
         win_log(WIN_LOG_WARN, "lex: scan hit its limit, tier B fallback");
-        win_toast_show(L"Syntax highlighting hit its limit; using the "
-                       L"approximate highlighter.");
-    }
+    win_toast_show(win_lex_notice_text(kind));
 }
 
 void doc_ui_refresh(void)

@@ -14,9 +14,10 @@
  * BrdLine.pad: authoritative states belong to tier A, which is not part
  * of this layer yet.
  *
- * Cross-line state (block comments, Markdown fences/tables, XML CDATA) is
- * kept in a separate one-byte-per-row array. A request that is farther
- * than BRD_LEX_STATE_SCAN_MAX rows from the last known state starts with a
+ * Cross-line state (block comments, Markdown fences/tables, XML CDATA,
+ * C# verbatim and PowerShell here-strings) is kept in a separate
+ * two-byte-per-row array. A request that is farther than
+ * BRD_LEX_STATE_SCAN_MAX rows from the last known state starts with a
  * neutral state: the line may be coloured as ordinary text while the
  * scanner has not reached it. This is the accepted approximate fallback.
  *
@@ -124,12 +125,15 @@ void     brd_lex_detach(BrdDoc *doc);
 void     brd_lex_free(BrdLex *lex);
 uint32_t brd_lex_gen(const BrdDoc *doc);
 BrdLang  brd_lex_lang(const BrdDoc *doc);
+/* Bytes replayed by the last tier-B slice seed; bounded by the internal
+ * checkpoint step. 0 when the slice was served from the span cache. */
+uint32_t brd_lex_debug_slice_replay(const BrdDoc *doc);
 
 /* Lex [start,end) of line `row`; whole line is [0,line_len). Returns the
- * span count and points *out at the internal cache. A slice (start>0 or
- * end<line_len) starts neutral and does not update cross-line state. The
- * function borrows the line bytes internally, after any state fill, so
- * callers must not pass pointers obtained before this call. */
+ * span count and points *out at the internal cache. A slice seeds its
+ * state from a replay of the line prefix and does not update cross-line
+ * state. The function borrows the line bytes internally, after any state
+ * fill, so callers must not pass pointers obtained before this call. */
 int      brd_lex_line(BrdDoc *doc, int row, uint32_t start, uint32_t end,
                       const BrdLexSpan **out, BrdLexTier *tier);
 

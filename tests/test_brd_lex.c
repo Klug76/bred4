@@ -283,6 +283,18 @@ UTEST_F(LexFixture, md_fence)
     EXPECT_EQ(BRD_LEX_K_PUNCT, kind_at(spans, n, 0));    /* ``` */
 }
 
+/* The first B request for a row must replay the rows above it, not start
+ * from an unknown state. */
+UTEST_F(LexFixture, md_fence_scrolled_first)
+{
+    ASSERT_TRUE(open_cstr(utest_fixture, "```js\nconst x = 1;\n```\n",
+                          BRD_LANG_MD));
+    const BrdLexSpan *spans = NULL;
+    int n = lex_whole(utest_fixture->doc, 1, &spans);
+    EXPECT_EQ(BRD_LEX_K_TYPE, kind_at(spans, n, 0));     /* const */
+    EXPECT_EQ(BRD_LEX_K_VARIABLE, kind_at(spans, n, 6)); /* x     */
+}
+
 UTEST_F(LexFixture, pad_invariant)
 {
     /* A owns pad; a tier-B slice must never write it. */
