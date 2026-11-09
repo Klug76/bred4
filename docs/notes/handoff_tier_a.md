@@ -20,6 +20,7 @@ A7.1–A7.5 пройдена; Debug- и Release-гейты 47/47 + perf 3/3.** �
 - `plan_tier_a_2026-11-07.md` — весь ярус A (A1–A9);
 - `plan_a7_2026-11-07.md`, `plan_a7_5_2026-11-07.md` — A7 и A7.5;
 - `plan_a6_audit_2026-11-07.md`, `audit_a1_a5_2026-11-07.md` — аудит;
+- `audit_highlight_2026-11-09.md` — ревью `slice_seed` + аудит правок A7–A8;
 - `lex_a_scheduler.md`, `lex_perf.md` — планировщик/капы и замеры;
 - `lex_a_nested.md`, `lex_a_golden.md`, `lex_a_captures.md` — отчёты;
 - `ARCHITECTURE.md` §12, `PLAN.md` M7.5–M7.6, `third_party.md`.
