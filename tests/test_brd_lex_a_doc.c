@@ -486,6 +486,22 @@ UTEST_F(DocFixture, incremental_as3)
                     "class");
 }
 
+UTEST_F(DocFixture, incremental_cpp)
+{
+    ASSERT_TRUE(open_text(utest_fixture,
+                          "#include <string>\n"
+                          "#define N 3\n"
+                          "template <typename T>\n"
+                          "class Box {\n"
+                          "public:\n"
+                          "    T value;\n"
+                          "    const char *s = R\"(abc)\";\n"
+                          "    int n = N;\n"
+                          "};\n", BRD_LANG_CPP));
+    run_incremental(utest_result, utest_fixture->doc, BRD_LANG_CPP,
+                    "class");
+}
+
 UTEST_F(DocFixture, haxe_key_constructs)
 {
     ASSERT_TRUE(open_text(utest_fixture,
@@ -527,6 +543,39 @@ UTEST_F(DocFixture, as3_key_constructs)
     EXPECT_EQ(BRD_LEX_K_COMMENT, kind);
     ASSERT_TRUE(brd_lex_span_kind_at(doc, 3, 8, &kind));
     EXPECT_EQ(BRD_LEX_K_TYPE, kind);         /* private */
+}
+
+UTEST_F(DocFixture, cpp_key_constructs)
+{
+    ASSERT_TRUE(open_text(utest_fixture,
+                          "#include <string>\n"
+                          "#define N 3\n"
+                          "namespace demo {\n"
+                          "// note\n"
+                          "template <typename T>\n"
+                          "class Box {\n"
+                          "public:\n"
+                          "    T value;\n"
+                          "    int n = 42;\n"
+                          "};\n"
+                          "}\n"
+                          "const char *raw = R\"(a\"b)\";\n", BRD_LANG_CPP));
+    BrdDoc *doc = utest_fixture->doc;
+    uint8_t kind = 0xFF;
+    ASSERT_TRUE(scan_all(doc));
+
+    ASSERT_TRUE(brd_lex_span_kind_at(doc, 0, 0, &kind));
+    EXPECT_EQ(BRD_LEX_K_PREPROC, kind);      /* #include */
+    ASSERT_TRUE(brd_lex_span_kind_at(doc, 3, 0, &kind));
+    EXPECT_EQ(BRD_LEX_K_COMMENT, kind);
+    ASSERT_TRUE(brd_lex_span_kind_at(doc, 5, 0, &kind));
+    EXPECT_EQ(BRD_LEX_K_TYPE, kind);         /* class */
+    ASSERT_TRUE(brd_lex_span_kind_at(doc, 6, 0, &kind));
+    EXPECT_EQ(BRD_LEX_K_TYPE, kind);         /* public */
+    ASSERT_TRUE(brd_lex_span_kind_at(doc, 8, 12, &kind));
+    EXPECT_EQ(BRD_LEX_K_NUMBER, kind);       /* 42 */
+    ASSERT_TRUE(brd_lex_span_kind_at(doc, 11, 21, &kind));
+    EXPECT_EQ(BRD_LEX_K_STRING, kind);       /* R"(a"b)" */
 }
 
 /* Scoped injection: `%%F` is a repeat parameter inside the for block. */

@@ -305,6 +305,11 @@ UTEST(lex_a_tables, as3)
     check_grammar(utest_result, BRD_LANG_AS3, "as3");
 }
 
+UTEST(lex_a_tables, cpp)
+{
+    check_grammar(utest_result, BRD_LANG_CPP, "cpp");
+}
+
 UTEST(lex_a_tables, unsupported_languages)
 {
     static const BrdLang unsupported[] = {

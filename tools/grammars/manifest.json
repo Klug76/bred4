@@ -281,6 +281,43 @@
           "status": "ok"
         }
       ]
+    },
+    "cpp": {
+      "api_error": null,
+      "files": [
+        {
+          "name": "cpp.tmLanguage.json",
+          "path": "cpp/cpp.tmLanguage.json",
+          "url": "https://raw.githubusercontent.com/microsoft/vscode/90ca413deb758b0b07058d6401c2608423635eb3/extensions/cpp/syntaxes/cpp.tmLanguage.json",
+          "bytes": 677832,
+          "sha256": "595766a3721e2ab8bb6d7e6d38700c8d912f5eeb992b48d1f96dfb013659be9a",
+          "status": "ok"
+        },
+        {
+          "name": "c.tmLanguage.json",
+          "path": "cpp/c.tmLanguage.json",
+          "url": "https://raw.githubusercontent.com/microsoft/vscode/90ca413deb758b0b07058d6401c2608423635eb3/extensions/cpp/syntaxes/c.tmLanguage.json",
+          "bytes": 100069,
+          "sha256": "9d0a305bc6595526ffc0680eccbf23a12512ded99a632d9f1deab3ce81b62957",
+          "status": "ok"
+        },
+        {
+          "name": "cpp.embedded.macro.tmLanguage.json",
+          "path": "cpp/cpp.embedded.macro.tmLanguage.json",
+          "url": "https://raw.githubusercontent.com/microsoft/vscode/90ca413deb758b0b07058d6401c2608423635eb3/extensions/cpp/syntaxes/cpp.embedded.macro.tmLanguage.json",
+          "bytes": 385210,
+          "sha256": "a99612957109efebbea2fbf9e5bec2ceb955b91d3e8543b5d4cdf74739d49181",
+          "status": "ok"
+        },
+        {
+          "name": "language-configuration.json",
+          "path": "cpp/language-configuration.json",
+          "url": "https://raw.githubusercontent.com/microsoft/vscode/90ca413deb758b0b07058d6401c2608423635eb3/extensions/cpp/language-configuration.json",
+          "bytes": 1847,
+          "sha256": "932f33e3f6cd95f28bc4d8ecf633977529a1b19060e11763caf51eec40fe82ae",
+          "status": "ok"
+        }
+      ]
     }
   },
   "external": [

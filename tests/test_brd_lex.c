@@ -177,6 +177,31 @@ UTEST(lex, lang_from_path)
     EXPECT_EQ(BRD_LANG_HAXE, brd_lang_from_path("x.hx"));
     EXPECT_EQ(BRD_LANG_HAXE, brd_lang_from_path("Source/Main.HX"));
     EXPECT_EQ(BRD_LANG_AS3, brd_lang_from_path("x.as"));
+    EXPECT_EQ(BRD_LANG_CPP, brd_lang_from_path("x.c"));
+    EXPECT_EQ(BRD_LANG_CPP, brd_lang_from_path("Source/Main.C"));
+    EXPECT_EQ(BRD_LANG_CPP, brd_lang_from_path("x.i"));
+    EXPECT_EQ(BRD_LANG_CPP, brd_lang_from_path("x.cpp"));
+    EXPECT_EQ(BRD_LANG_CPP, brd_lang_from_path("x.cppm"));
+    EXPECT_EQ(BRD_LANG_CPP, brd_lang_from_path("x.cc"));
+    EXPECT_EQ(BRD_LANG_CPP, brd_lang_from_path("x.ccm"));
+    EXPECT_EQ(BRD_LANG_CPP, brd_lang_from_path("x.cxx"));
+    EXPECT_EQ(BRD_LANG_CPP, brd_lang_from_path("x.cxxm"));
+    EXPECT_EQ(BRD_LANG_CPP, brd_lang_from_path("x.c++"));
+    EXPECT_EQ(BRD_LANG_CPP, brd_lang_from_path("x.c++m"));
+    EXPECT_EQ(BRD_LANG_CPP, brd_lang_from_path("x.hpp"));
+    EXPECT_EQ(BRD_LANG_CPP, brd_lang_from_path("x.hh"));
+    EXPECT_EQ(BRD_LANG_CPP, brd_lang_from_path("x.hxx"));
+    EXPECT_EQ(BRD_LANG_CPP, brd_lang_from_path("x.h++"));
+    EXPECT_EQ(BRD_LANG_CPP, brd_lang_from_path("x.h"));
+    EXPECT_EQ(BRD_LANG_CPP, brd_lang_from_path("x.ii"));
+    EXPECT_EQ(BRD_LANG_CPP, brd_lang_from_path("x.ino"));
+    EXPECT_EQ(BRD_LANG_CPP, brd_lang_from_path("x.inl"));
+    EXPECT_EQ(BRD_LANG_CPP, brd_lang_from_path("x.ipp"));
+    EXPECT_EQ(BRD_LANG_CPP, brd_lang_from_path("x.ixx"));
+    EXPECT_EQ(BRD_LANG_CPP, brd_lang_from_path("x.mpp"));
+    EXPECT_EQ(BRD_LANG_CPP, brd_lang_from_path("x.mxx"));
+    EXPECT_EQ(BRD_LANG_CPP, brd_lang_from_path("x.tpp"));
+    EXPECT_EQ(BRD_LANG_CPP, brd_lang_from_path("x.txx"));
     EXPECT_EQ(BRD_LANG_NONE, brd_lang_from_path("Makefile"));
     EXPECT_EQ(BRD_LANG_NONE, brd_lang_from_path("x."));
     EXPECT_EQ(BRD_LANG_NONE, brd_lang_from_path(NULL));
@@ -214,6 +239,7 @@ UTEST(lex, lang_from_name_and_files)
     EXPECT_STREQ("HLSL", brd_lang_display_name(BRD_LANG_HLSL));
     EXPECT_STREQ("Haxe", brd_lang_display_name(BRD_LANG_HAXE));
     EXPECT_STREQ("ActionScript 3", brd_lang_display_name(BRD_LANG_AS3));
+    EXPECT_STREQ("C/C++", brd_lang_display_name(BRD_LANG_CPP));
     EXPECT_STREQ("Plain Text", brd_lang_display_name(BRD_LANG_NONE));
 }
 
@@ -251,6 +277,7 @@ UTEST(lex, lang_sniff)
     EXPECT_EQ(BRD_LANG_INI,  brd_lang_detect("x.ini", "<?php", 5));
     EXPECT_EQ(BRD_LANG_PHP,  brd_lang_detect("notes.txt", "<?php", 5));
     EXPECT_EQ(BRD_LANG_MD,   brd_lang_detect(NULL, "# Title", 7));
+    EXPECT_EQ(BRD_LANG_CPP,  brd_lang_detect("x.c", "package p;", 10));
     EXPECT_EQ(BRD_LANG_NONE, brd_lang_detect("Makefile", "all:", 4));
 }
 
@@ -494,6 +521,7 @@ UTEST_F(LexFixture, all_languages_smoke)
         { BRD_LANG_HLSL, "float4 tint;\n" },
         { BRD_LANG_HAXE, "class A { static function f() {} }\n" },
         { BRD_LANG_AS3, "package p { public class A {} }\n" },
+        { BRD_LANG_CPP, "#include <string>\nint main() { return 0; }\n" },
     };
     for (size_t i = 0; i < sizeof(samples) / sizeof(samples[0]); i++)
         EXPECT_TRUE(lex_sample(utest_fixture->pool, samples[i].text,
@@ -528,6 +556,26 @@ UTEST_F(LexFixture, haxe_preproc_b_tier)
     memset(line + hlen, 'x', sizeof(line) - hlen - 1);
     line[sizeof(line) - 1] = 0;
     ASSERT_TRUE(open_cstr(utest_fixture, line, BRD_LANG_HAXE));
+    BrdDoc *doc = utest_fixture->doc;
+    const BrdLexSpan *spans = NULL;
+    BrdLexTier tier = BRD_LEX_TIER_NONE;
+
+    int n = lex_row(doc, 0, 0, 1, &spans, &tier);
+    ASSERT_TRUE(n > 0);
+    EXPECT_EQ(BRD_LEX_TIER_B, tier);
+    EXPECT_EQ(BRD_LEX_K_PREPROC, kind_at(spans, n, 0));
+}
+
+/* The same fallback for C/C++; `#include` keeps the directive colour. */
+UTEST_F(LexFixture, cpp_preproc_b_tier)
+{
+    static char line[33010];
+    const char head[] = "#include <string>";
+    size_t hlen = sizeof(head) - 1;
+    memcpy(line, head, hlen);
+    memset(line + hlen, ' ', sizeof(line) - hlen - 1);
+    line[sizeof(line) - 1] = 0;
+    ASSERT_TRUE(open_cstr(utest_fixture, line, BRD_LANG_CPP));
     BrdDoc *doc = utest_fixture->doc;
     const BrdLexSpan *spans = NULL;
     BrdLexTier tier = BRD_LEX_TIER_NONE;
@@ -640,6 +688,28 @@ UTEST(lex, lang_brackets_and_auto_pairs)
     br = brd_lang_brackets(BRD_LANG_AS3, &count);
     ASSERT_TRUE(br != NULL);
     EXPECT_EQ(3, count);
+
+    br = brd_lang_brackets(BRD_LANG_CPP, &count);
+    ASSERT_TRUE(br != NULL);
+    EXPECT_EQ(3, count);
+    EXPECT_STREQ("{", br[0].open);
+    au = brd_lang_auto_pairs(BRD_LANG_CPP, &count);
+    ASSERT_TRUE(au != NULL);
+    EXPECT_EQ(7, count);
+    int block_comment = -1, doc_comment = -1;
+    for (int i = 0; i < count; i++) {
+        if (au[i].open_len == 2 && au[i].open[0] == '/'
+            && au[i].open[1] == '*')
+            block_comment = i;
+        if (au[i].open_len == 3 && au[i].open[2] == '*')
+            doc_comment = i;
+    }
+    ASSERT_TRUE(block_comment >= 0);
+    EXPECT_STREQ("*/", au[block_comment].close);
+    EXPECT_EQ(3u, (unsigned)au[block_comment].not_in);
+    ASSERT_TRUE(doc_comment >= 0);
+    EXPECT_STREQ(" */", au[doc_comment].close);
+    EXPECT_EQ(1u, (unsigned)au[doc_comment].not_in);
 }
 
 UTEST_MAIN();

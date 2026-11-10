@@ -232,6 +232,12 @@ upstream `vshaxe/haxe-TmLanguage` commit `c1d8b9ba` (MIT). Probe: 81
 - Если C-специфика заметно страдает — отдельный `c` (source.c) позже,
   не в этом этапе.
 
+Выполнено 2026-11-11 (handoff `handoff_cpp_2026-11-10.md`): реализован
+`cpp` с union-списком расширений C+C++; блоб 581 КБ comp (22.1%);
+golden `cpp` 99.44/98.4, `c_sample` 76.22/96.2 — дельта C-vs-C++
+воспроизведена TextMate-эталоном, поэтому отдельный `c` не нужен.
+Бюджет exe и Release-замер — по разрешению; gate см. memo.
+
 ### 3.2 Python
 
 - `BRD_LANG_PY`, root `source.python`, `.py/.pyw/.pyi`, first-line
