@@ -30,6 +30,7 @@ LANG_CSV = 10
 LANG_PHP = 11
 
 F_ICASE = 1
+F_PREPROC = 2
 
 JS_KEYWORDS = {
     "break": K_KEYWORD, "case": K_KEYWORD, "catch": K_KEYWORD,
@@ -181,6 +182,49 @@ SHADERLAB_KEYWORDS = {
     "HLSLPROGRAM": K_KEYWORD, "ENDHLSL": K_KEYWORD,
 }
 
+HAXE_KEYWORDS = {
+    "abstract": K_KEYWORD, "break": K_KEYWORD, "case": K_KEYWORD,
+    "cast": K_KEYWORD, "catch": K_KEYWORD, "class": K_KEYWORD,
+    "continue": K_KEYWORD, "default": K_KEYWORD, "do": K_KEYWORD,
+    "dynamic": K_KEYWORD, "else": K_KEYWORD, "enum": K_KEYWORD,
+    "extends": K_KEYWORD, "extern": K_KEYWORD, "final": K_KEYWORD,
+    "for": K_KEYWORD, "function": K_KEYWORD, "if": K_KEYWORD,
+    "implements": K_KEYWORD, "import": K_KEYWORD, "inline": K_KEYWORD,
+    "interface": K_KEYWORD, "macro": K_KEYWORD, "new": K_KEYWORD,
+    "operator": K_KEYWORD, "overload": K_KEYWORD, "override": K_KEYWORD,
+    "package": K_KEYWORD, "private": K_KEYWORD, "public": K_KEYWORD,
+    "return": K_KEYWORD, "static": K_KEYWORD, "super": K_KEYWORD,
+    "switch": K_KEYWORD, "this": K_KEYWORD, "throw": K_KEYWORD,
+    "trace": K_KEYWORD, "try": K_KEYWORD, "typedef": K_KEYWORD,
+    "untyped": K_KEYWORD, "using": K_KEYWORD, "var": K_KEYWORD,
+    "while": K_KEYWORD,
+    "true": K_CONST, "false": K_CONST, "null": K_CONST,
+    "Int": K_TYPE, "Float": K_TYPE, "Bool": K_TYPE, "String": K_TYPE,
+    "Void": K_TYPE, "Dynamic": K_TYPE, "Array": K_TYPE, "Map": K_TYPE,
+    "Null": K_TYPE, "Any": K_TYPE,
+}
+
+AS3_KEYWORDS = {
+    "package": K_KEYWORD, "import": K_KEYWORD, "class": K_KEYWORD,
+    "interface": K_KEYWORD, "extends": K_KEYWORD, "implements": K_KEYWORD,
+    "public": K_KEYWORD, "private": K_KEYWORD, "protected": K_KEYWORD,
+    "internal": K_KEYWORD, "static": K_KEYWORD, "final": K_KEYWORD,
+    "override": K_KEYWORD, "native": K_KEYWORD, "dynamic": K_KEYWORD,
+    "function": K_KEYWORD, "var": K_KEYWORD, "const": K_KEYWORD,
+    "new": K_KEYWORD, "delete": K_KEYWORD, "typeof": K_KEYWORD,
+    "instanceof": K_KEYWORD, "is": K_KEYWORD, "as": K_KEYWORD,
+    "in": K_KEYWORD, "if": K_KEYWORD, "else": K_KEYWORD, "for": K_KEYWORD,
+    "each": K_KEYWORD, "while": K_KEYWORD, "do": K_KEYWORD,
+    "switch": K_KEYWORD, "case": K_KEYWORD, "default": K_KEYWORD,
+    "break": K_KEYWORD, "continue": K_KEYWORD, "return": K_KEYWORD,
+    "throw": K_KEYWORD, "try": K_KEYWORD, "catch": K_KEYWORD,
+    "finally": K_KEYWORD, "this": K_KEYWORD, "super": K_KEYWORD,
+    "null": K_CONST, "true": K_CONST, "false": K_CONST,
+    "void": K_TYPE, "int": K_TYPE, "uint": K_TYPE, "Number": K_TYPE,
+    "Boolean": K_TYPE, "String": K_TYPE, "Object": K_TYPE,
+    "Array": K_TYPE, "Vector": K_TYPE,
+}
+
 HLSL_KEYWORDS = {
     "cbuffer": K_KEYWORD, "tbuffer": K_KEYWORD, "struct": K_KEYWORD,
     "return": K_KEYWORD, "if": K_KEYWORD, "else": K_KEYWORD,
@@ -279,6 +323,16 @@ LANGS = [
         "name": "HLSL", "kind": LANG_PLAIN, "flags": 0,
         "line_comments": ["//"], "block": ("/*", "*/"),
         "quotes": '"', "keywords": HLSL_KEYWORDS,
+    },
+    {
+        "name": "HAXE", "kind": LANG_PLAIN, "flags": F_PREPROC,
+        "line_comments": ["//"], "block": ("/*", "*/"),
+        "quotes": '"\'', "keywords": HAXE_KEYWORDS,
+    },
+    {
+        "name": "AS3", "kind": LANG_PLAIN, "flags": 0,
+        "line_comments": ["//"], "block": ("/*", "*/"),
+        "quotes": '"\'', "keywords": AS3_KEYWORDS,
     },
 ]
 

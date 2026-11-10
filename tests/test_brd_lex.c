@@ -174,6 +174,9 @@ UTEST(lex, lang_from_path)
     EXPECT_EQ(BRD_LANG_HLSL, brd_lang_from_path("x.psh"));
     EXPECT_EQ(BRD_LANG_HLSL, brd_lang_from_path("x.cginc"));
     EXPECT_EQ(BRD_LANG_HLSL, brd_lang_from_path("x.compute"));
+    EXPECT_EQ(BRD_LANG_HAXE, brd_lang_from_path("x.hx"));
+    EXPECT_EQ(BRD_LANG_HAXE, brd_lang_from_path("Source/Main.HX"));
+    EXPECT_EQ(BRD_LANG_AS3, brd_lang_from_path("x.as"));
     EXPECT_EQ(BRD_LANG_NONE, brd_lang_from_path("Makefile"));
     EXPECT_EQ(BRD_LANG_NONE, brd_lang_from_path("x."));
     EXPECT_EQ(BRD_LANG_NONE, brd_lang_from_path(NULL));
@@ -209,6 +212,8 @@ UTEST(lex, lang_from_name_and_files)
     EXPECT_STREQ("YAML", brd_lang_display_name(BRD_LANG_YAML));
     EXPECT_STREQ("ShaderLab", brd_lang_display_name(BRD_LANG_SHADERLAB));
     EXPECT_STREQ("HLSL", brd_lang_display_name(BRD_LANG_HLSL));
+    EXPECT_STREQ("Haxe", brd_lang_display_name(BRD_LANG_HAXE));
+    EXPECT_STREQ("ActionScript 3", brd_lang_display_name(BRD_LANG_AS3));
     EXPECT_STREQ("Plain Text", brd_lang_display_name(BRD_LANG_NONE));
 }
 
@@ -232,6 +237,12 @@ UTEST(lex, lang_sniff)
     EXPECT_EQ(BRD_LANG_YAML, brd_lang_sniff("%TAG !e! tag:example.com,2000:", 30));
     EXPECT_EQ(BRD_LANG_YAML, brd_lang_sniff("fileFormatVersion: 2", 18));
     EXPECT_EQ(BRD_LANG_YAML, brd_lang_sniff("--- !u!1 &123", 12));
+    EXPECT_EQ(BRD_LANG_HAXE, brd_lang_sniff("package sample;", 15));
+    EXPECT_EQ(BRD_LANG_HAXE, brd_lang_sniff("class Main {", 11));
+    EXPECT_EQ(BRD_LANG_HAXE, brd_lang_sniff("typedef Point = {", 17));
+    EXPECT_EQ(BRD_LANG_HAXE, brd_lang_sniff("import haxe.ds.Map;", 18));
+    EXPECT_EQ(BRD_LANG_HAXE, brd_lang_sniff("using StringTools;", 19));
+    EXPECT_EQ(BRD_LANG_AS3, brd_lang_sniff("interface IFoo {", 16));
     EXPECT_EQ(BRD_LANG_NONE, brd_lang_sniff("plain prose", 11));
     EXPECT_EQ(BRD_LANG_NONE, brd_lang_sniff("", 0));
     EXPECT_EQ(BRD_LANG_NONE, brd_lang_sniff(NULL, 0));
@@ -481,6 +492,8 @@ UTEST_F(LexFixture, all_languages_smoke)
         { BRD_LANG_YAML, "key: true\n# comment\n" },
         { BRD_LANG_SHADERLAB, "Shader \"S\" {\n    SubShader {}\n}\n" },
         { BRD_LANG_HLSL, "float4 tint;\n" },
+        { BRD_LANG_HAXE, "class A { static function f() {} }\n" },
+        { BRD_LANG_AS3, "package p { public class A {} }\n" },
     };
     for (size_t i = 0; i < sizeof(samples) / sizeof(samples[0]); i++)
         EXPECT_TRUE(lex_sample(utest_fixture->pool, samples[i].text,
@@ -502,6 +515,27 @@ UTEST_F(LexFixture, attach_none)
     EXPECT_EQ(0, lex_row(doc, 0, 0, 1, &spans, &tier));
     EXPECT_EQ(BRD_LEX_TIER_NONE, tier);
     EXPECT_TRUE(spans == NULL);
+}
+
+/* A line above BRD_LEX_LINE_MAX goes to tier B; Haxe's preprocessor flag
+ * colours `#if` as a directive there. */
+UTEST_F(LexFixture, haxe_preproc_b_tier)
+{
+    static char line[33010];
+    const char head[] = "#if js ";
+    size_t hlen = sizeof(head) - 1;
+    memcpy(line, head, hlen);
+    memset(line + hlen, 'x', sizeof(line) - hlen - 1);
+    line[sizeof(line) - 1] = 0;
+    ASSERT_TRUE(open_cstr(utest_fixture, line, BRD_LANG_HAXE));
+    BrdDoc *doc = utest_fixture->doc;
+    const BrdLexSpan *spans = NULL;
+    BrdLexTier tier = BRD_LEX_TIER_NONE;
+
+    int n = lex_row(doc, 0, 0, 1, &spans, &tier);
+    ASSERT_TRUE(n > 0);
+    EXPECT_EQ(BRD_LEX_TIER_B, tier);
+    EXPECT_EQ(BRD_LEX_K_PREPROC, kind_at(spans, n, 0));
 }
 
 UTEST_F(LexFixture, bounds)
@@ -600,6 +634,12 @@ UTEST(lex, lang_brackets_and_auto_pairs)
     au = brd_lang_auto_pairs(BRD_LANG_HLSL, &count);
     ASSERT_TRUE(au != NULL);
     EXPECT_EQ(4, count);
+    au = brd_lang_auto_pairs(BRD_LANG_HAXE, &count);
+    ASSERT_TRUE(au != NULL);
+    EXPECT_EQ(5, count);
+    br = brd_lang_brackets(BRD_LANG_AS3, &count);
+    ASSERT_TRUE(br != NULL);
+    EXPECT_EQ(3, count);
 }
 
 UTEST_MAIN();

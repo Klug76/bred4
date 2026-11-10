@@ -886,7 +886,8 @@ static void scan_base(const BrdLexTable *t, uint16_t *state,
         }
 
         int line_comment = 0;
-        if (t->mode == BRD_LEX_MODE_CS && c == '#') {
+        if (c == '#' && (t->mode == BRD_LEX_MODE_CS
+                         || (t->flags & BRD_LEX_F_PREPROC))) {
             emit(e, i, len, BRD_LEX_K_PREPROC);
             return;
         }

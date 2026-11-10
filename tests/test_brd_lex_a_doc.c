@@ -455,6 +455,80 @@ UTEST_F(DocFixture, hlsl_cbuffer)
     EXPECT_EQ(BRD_LEX_K_KEYWORD, kind);
 }
 
+UTEST_F(DocFixture, incremental_haxe)
+{
+    ASSERT_TRUE(open_text(utest_fixture,
+                          "package p;\n"
+                          "class A {\n"
+                          "  static function main() {\n"
+                          "#if js\n"
+                          "    trace(\"js\");\n"
+                          "#end\n"
+                          "  }\n"
+                          "}\n", BRD_LANG_HAXE));
+    run_incremental(utest_result, utest_fixture->doc, BRD_LANG_HAXE,
+                    "class");
+}
+
+UTEST_F(DocFixture, incremental_as3)
+{
+    ASSERT_TRUE(open_text(utest_fixture,
+                          "package p {\n"
+                          "  public class A {\n"
+                          "    private var x:int = 1;\n"
+                          "    public function f():void {\n"
+                          "      // note\n"
+                          "      trace(x);\n"
+                          "    }\n"
+                          "  }\n"
+                          "}\n", BRD_LANG_AS3));
+    run_incremental(utest_result, utest_fixture->doc, BRD_LANG_AS3,
+                    "class");
+}
+
+UTEST_F(DocFixture, haxe_key_constructs)
+{
+    ASSERT_TRUE(open_text(utest_fixture,
+                          "package p;\n"
+                          "class A {\n"
+                          "  static function f() {\n"
+                          "    var re = ~/^[a-z]+$/;\n"
+                          "    return re.match(\"x\");\n"
+                          "  }\n"
+                          "}\n", BRD_LANG_HAXE));
+    BrdDoc *doc = utest_fixture->doc;
+    uint8_t kind = 0xFF;
+    ASSERT_TRUE(scan_all(doc));
+
+    ASSERT_TRUE(brd_lex_span_kind_at(doc, 0, 0, &kind));
+    EXPECT_EQ(BRD_LEX_K_KEYWORD, kind);      /* package */
+    ASSERT_TRUE(brd_lex_span_kind_at(doc, 1, 1, &kind));
+    EXPECT_EQ(BRD_LEX_K_TYPE, kind);         /* class */
+    ASSERT_TRUE(brd_lex_span_kind_at(doc, 3, 13, &kind));
+    EXPECT_EQ(BRD_LEX_K_STRING, kind);       /* ~/.../ */
+}
+
+UTEST_F(DocFixture, as3_key_constructs)
+{
+    ASSERT_TRUE(open_text(utest_fixture,
+                          "package p {\n"
+                          "    public class A {\n"
+                          "        // note\n"
+                          "        private var x:int = 1;\n"
+                          "    }\n"
+                          "}\n", BRD_LANG_AS3));
+    BrdDoc *doc = utest_fixture->doc;
+    uint8_t kind = 0xFF;
+    ASSERT_TRUE(scan_all(doc));
+
+    ASSERT_TRUE(brd_lex_span_kind_at(doc, 0, 0, &kind));
+    EXPECT_EQ(BRD_LEX_K_KEYWORD, kind);      /* package */
+    ASSERT_TRUE(brd_lex_span_kind_at(doc, 2, 8, &kind));
+    EXPECT_EQ(BRD_LEX_K_COMMENT, kind);
+    ASSERT_TRUE(brd_lex_span_kind_at(doc, 3, 8, &kind));
+    EXPECT_EQ(BRD_LEX_K_TYPE, kind);         /* private */
+}
+
 /* Scoped injection: `%%F` is a repeat parameter inside the for block. */
 UTEST_F(DocFixture, batch_repeat_parameter)
 {

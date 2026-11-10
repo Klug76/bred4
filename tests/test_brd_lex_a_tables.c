@@ -295,6 +295,16 @@ UTEST(lex_a_tables, hlsl)
     check_grammar(utest_result, BRD_LANG_HLSL, "hlsl");
 }
 
+UTEST(lex_a_tables, haxe)
+{
+    check_grammar(utest_result, BRD_LANG_HAXE, "haxe");
+}
+
+UTEST(lex_a_tables, as3)
+{
+    check_grammar(utest_result, BRD_LANG_AS3, "as3");
+}
+
 UTEST(lex_a_tables, unsupported_languages)
 {
     static const BrdLang unsupported[] = {

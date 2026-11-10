@@ -39,6 +39,8 @@ FIXTURES = [
     ("yaml", "yaml.yml"),
     ("shaderlab", "shaderlab.shader"),
     ("hlsl", "hlsl.hlsl"),
+    ("haxe", "haxe.hx"),
+    ("as3", "as3.as"),
 ]
 
 

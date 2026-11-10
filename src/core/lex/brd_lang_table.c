@@ -75,6 +75,16 @@ static const char *const s_hlsl_ext[] = { "hlsl", "hlsli", "fx", "fxh", "vsh", "
 static const BrdLangBracketPair s_hlsl_brackets[] = { { "{", "}", 1, 1 }, { "[", "]", 1, 1 }, { "(", ")", 1, 1 } };
 static const BrdLangAutoPair s_hlsl_auto[] = { { "{", "}", 1, 1, 0 }, { "[", "]", 1, 1, 0 }, { "(", ")", 1, 1, 0 }, { "\"", "\"", 1, 1, 0 } };
 
+static const char *const s_haxe_ext[] = { "hx", NULL };
+static const char *const s_haxe_first[] = { "package ", "class ", "typedef ", "enum ", "import ", "using ", NULL };
+static const BrdLangBracketPair s_haxe_brackets[] = { { "{", "}", 1, 1 }, { "[", "]", 1, 1 }, { "(", ")", 1, 1 } };
+static const BrdLangAutoPair s_haxe_auto[] = { { "{", "}", 1, 1, 1 }, { "[", "]", 1, 1, 1 }, { "(", ")", 1, 1, 1 }, { "'", "'", 1, 1, 3 }, { "\"", "\"", 1, 1, 3 } };
+
+static const char *const s_as3_ext[] = { "as", NULL };
+static const char *const s_as3_first[] = { "package ", "class ", "interface ", "import ", NULL };
+static const BrdLangBracketPair s_as3_brackets[] = { { "{", "}", 1, 1 }, { "[", "]", 1, 1 }, { "(", ")", 1, 1 } };
+static const BrdLangAutoPair s_as3_auto[] = { { "{", "}", 1, 1, 1 }, { "[", "]", 1, 1, 1 }, { "(", ")", 1, 1, 1 }, { "'", "'", 1, 1, 3 }, { "\"", "\"", 1, 1, 3 } };
+
 const BrdLangEntry brd_lang_entries[] = {
     { BRD_LANG_JSON, "json", "JSON", s_json_ext, s_json_files, s_json_first, s_json_brackets, 2, s_json_auto, 6 },
     { BRD_LANG_JS, "js", "JavaScript", s_js_ext, NULL, s_js_first, s_js_brackets, 4, s_js_auto, 8 },
@@ -92,6 +102,8 @@ const BrdLangEntry brd_lang_entries[] = {
     { BRD_LANG_YAML, "yaml", "YAML", s_yaml_ext, NULL, s_yaml_first, s_yaml_brackets, 3, s_yaml_auto, 6 },
     { BRD_LANG_SHADERLAB, "shaderlab", "ShaderLab", s_shaderlab_ext, NULL, NULL, s_shaderlab_brackets, 3, s_shaderlab_auto, 4 },
     { BRD_LANG_HLSL, "hlsl", "HLSL", s_hlsl_ext, NULL, NULL, s_hlsl_brackets, 3, s_hlsl_auto, 4 },
+    { BRD_LANG_HAXE, "haxe", "Haxe", s_haxe_ext, NULL, s_haxe_first, s_haxe_brackets, 3, s_haxe_auto, 5 },
+    { BRD_LANG_AS3, "as3", "ActionScript 3", s_as3_ext, NULL, s_as3_first, s_as3_brackets, 3, s_as3_auto, 5 },
 };
 
 const size_t brd_lang_entry_count =
