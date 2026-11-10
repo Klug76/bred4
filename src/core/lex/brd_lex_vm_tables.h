@@ -25,6 +25,7 @@ typedef struct {
     uint32_t simple_arg;
     uint8_t  simple_kind, bol, has_caps, has_backref;
     uint16_t cap_count;
+    uint32_t last_mask_plus1;
 } BrdLexVmProg;
 
 typedef struct {
@@ -48,12 +49,15 @@ typedef struct {
 } BrdLexVmState;
 
 /* CapMap flags: the entry spans the whole rule/end/while match instead of
- * reading a saved capture (capture group 0). */
+ * reading a saved capture (capture group 0); or it re-tokenizes the
+ * captured span with a nested state (capture patterns). */
 #define BRD_LEX_VM_CAPMAP_WHOLE 1u
+#define BRD_LEX_VM_CAPMAP_SUBSTATE 2u
 
 typedef struct {
     uint16_t slot;
     uint8_t  kind, flags;
+    uint16_t sub_state;
 } BrdLexVmCapMap;
 
 typedef struct {
@@ -150,6 +154,9 @@ typedef struct {
 #define BRD_LEX_VM_OP_LOOK_SIMPLE    9
 #define BRD_LEX_VM_OP_LOOK_SET      10
 #define BRD_LEX_VM_OP_XML_EMPTY_TAG 11
+
+/* OP_LOOK lookbehind max-width sentinel: bounded by the current line start. */
+#define BRD_LEX_VM_LB_UNBOUNDED 0xFFFFu
 
 #define BRD_LEX_VM_AS_BOL        1
 #define BRD_LEX_VM_AS_EOL        2

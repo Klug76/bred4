@@ -105,25 +105,25 @@ static const BrdLexVmIns s_ins[] = {
 };
 
 static const BrdLexVmProg s_progs[] = {
-    {0u, 9u, 8u, { 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu }, (uint16_t)0, (uint16_t)0, 0u, (uint8_t)0, (uint8_t)0, (uint8_t)1, (uint8_t)0, (uint16_t)1},
-    {9u, 2u, 10u, { 0x00000000u, 0x00000008u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u }, (uint16_t)0, (uint16_t)0, 0u, (uint8_t)0, (uint8_t)0, (uint8_t)1, (uint8_t)0, (uint16_t)0},
-    {11u, 2u, 12u, { 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu }, (uint16_t)0, (uint16_t)0, 0u, (uint8_t)0, (uint8_t)0, (uint8_t)1, (uint8_t)0, (uint16_t)1},
-    {13u, 2u, 14u, { 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu }, (uint16_t)0, (uint16_t)0, 0u, (uint8_t)0, (uint8_t)0, (uint8_t)1, (uint8_t)0, (uint16_t)0},
-    {15u, 2u, 16u, { 0x00000000u, 0x00000008u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u }, (uint16_t)1, (uint16_t)0, 0u, (uint8_t)1, (uint8_t)0, (uint8_t)0, (uint8_t)0, (uint16_t)0},
-    {17u, 2u, 18u, { 0x00000400u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u }, (uint16_t)1, (uint16_t)0, 1u, (uint8_t)1, (uint8_t)0, (uint8_t)0, (uint8_t)0, (uint16_t)0},
-    {19u, 9u, 27u, { 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu }, (uint16_t)0, (uint16_t)0, 0u, (uint8_t)0, (uint8_t)0, (uint8_t)1, (uint8_t)0, (uint16_t)1},
-    {28u, 2u, 29u, { 0x00000000u, 0x08000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u }, (uint16_t)0, (uint16_t)0, 0u, (uint8_t)0, (uint8_t)0, (uint8_t)1, (uint8_t)0, (uint16_t)0},
-    {30u, 2u, 31u, { 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu }, (uint16_t)0, (uint16_t)0, 0u, (uint8_t)0, (uint8_t)0, (uint8_t)1, (uint8_t)0, (uint16_t)1},
-    {32u, 2u, 33u, { 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu }, (uint16_t)0, (uint16_t)0, 0u, (uint8_t)0, (uint8_t)0, (uint8_t)1, (uint8_t)0, (uint16_t)0},
-    {34u, 2u, 35u, { 0x00000000u, 0x08000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u }, (uint16_t)1, (uint16_t)0, 2u, (uint8_t)1, (uint8_t)0, (uint8_t)0, (uint8_t)0, (uint16_t)0},
-    {36u, 2u, 37u, { 0x00000400u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u }, (uint16_t)1, (uint16_t)0, 1u, (uint8_t)1, (uint8_t)0, (uint8_t)0, (uint8_t)0, (uint16_t)0},
-    {38u, 13u, 50u, { 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu }, (uint16_t)0, (uint16_t)0, 0u, (uint8_t)0, (uint8_t)0, (uint8_t)1, (uint8_t)0, (uint16_t)2},
-    {51u, 11u, 61u, { 0x00000000u, 0x00000000u, 0x08000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u }, (uint16_t)0, (uint16_t)0, 0u, (uint8_t)0, (uint8_t)1, (uint8_t)1, (uint8_t)0, (uint16_t)2},
-    {62u, 2u, 63u, { 0x00000000u, 0x00000080u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u }, (uint16_t)1, (uint16_t)0, 3u, (uint8_t)1, (uint8_t)0, (uint8_t)0, (uint8_t)0, (uint16_t)0},
-    {64u, 2u, 65u, { 0x00000000u, 0x00000080u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u }, (uint16_t)1, (uint16_t)0, 3u, (uint8_t)1, (uint8_t)0, (uint8_t)0, (uint8_t)0, (uint16_t)0},
-    {66u, 3u, 68u, { 0x00000000u, 0x00000000u, 0x10000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u }, (uint16_t)0, (uint16_t)0, 0u, (uint8_t)0, (uint8_t)0, (uint8_t)0, (uint8_t)0, (uint16_t)0},
-    {69u, 2u, 70u, { 0x00000000u, 0x00000004u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u }, (uint16_t)1, (uint16_t)0, 4u, (uint8_t)1, (uint8_t)0, (uint8_t)0, (uint8_t)0, (uint16_t)0},
-    {71u, 2u, 72u, { 0x00000000u, 0x00000004u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u }, (uint16_t)1, (uint16_t)0, 4u, (uint8_t)1, (uint8_t)0, (uint8_t)0, (uint8_t)0, (uint16_t)0},
+    {0u, 9u, 8u, { 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu }, (uint16_t)0, (uint16_t)0, 0u, (uint8_t)0, (uint8_t)0, (uint8_t)1, (uint8_t)0, (uint16_t)1, 0u},
+    {9u, 2u, 10u, { 0x00000000u, 0x00000008u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u }, (uint16_t)0, (uint16_t)0, 0u, (uint8_t)0, (uint8_t)0, (uint8_t)1, (uint8_t)0, (uint16_t)0, 2u},
+    {11u, 2u, 12u, { 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu }, (uint16_t)0, (uint16_t)0, 0u, (uint8_t)0, (uint8_t)0, (uint8_t)1, (uint8_t)0, (uint16_t)1, 0u},
+    {13u, 2u, 14u, { 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu }, (uint16_t)0, (uint16_t)0, 0u, (uint8_t)128, (uint8_t)0, (uint8_t)1, (uint8_t)0, (uint16_t)0, 0u},
+    {15u, 2u, 16u, { 0x00000000u, 0x00000008u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u }, (uint16_t)1, (uint16_t)0, 0u, (uint8_t)1, (uint8_t)0, (uint8_t)0, (uint8_t)0, (uint16_t)0, 0u},
+    {17u, 2u, 18u, { 0x00000400u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u }, (uint16_t)1, (uint16_t)0, 1u, (uint8_t)1, (uint8_t)0, (uint8_t)0, (uint8_t)0, (uint16_t)0, 0u},
+    {19u, 9u, 27u, { 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu }, (uint16_t)0, (uint16_t)0, 0u, (uint8_t)0, (uint8_t)0, (uint8_t)1, (uint8_t)0, (uint16_t)1, 0u},
+    {28u, 2u, 29u, { 0x00000000u, 0x08000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u }, (uint16_t)0, (uint16_t)0, 0u, (uint8_t)0, (uint8_t)0, (uint8_t)1, (uint8_t)0, (uint16_t)0, 4u},
+    {30u, 2u, 31u, { 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu }, (uint16_t)0, (uint16_t)0, 0u, (uint8_t)0, (uint8_t)0, (uint8_t)1, (uint8_t)0, (uint16_t)1, 0u},
+    {32u, 2u, 33u, { 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu }, (uint16_t)0, (uint16_t)0, 0u, (uint8_t)128, (uint8_t)0, (uint8_t)1, (uint8_t)0, (uint16_t)0, 0u},
+    {34u, 2u, 35u, { 0x00000000u, 0x08000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u }, (uint16_t)1, (uint16_t)0, 2u, (uint8_t)1, (uint8_t)0, (uint8_t)0, (uint8_t)0, (uint16_t)0, 0u},
+    {36u, 2u, 37u, { 0x00000400u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u }, (uint16_t)1, (uint16_t)0, 1u, (uint8_t)1, (uint8_t)0, (uint8_t)0, (uint8_t)0, (uint16_t)0, 0u},
+    {38u, 13u, 50u, { 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu }, (uint16_t)0, (uint16_t)0, 0u, (uint8_t)0, (uint8_t)0, (uint8_t)1, (uint8_t)0, (uint16_t)2, 0u},
+    {51u, 11u, 61u, { 0x00000000u, 0x00000000u, 0x08000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u }, (uint16_t)0, (uint16_t)0, 0u, (uint8_t)0, (uint8_t)1, (uint8_t)1, (uint8_t)0, (uint16_t)2, 0u},
+    {62u, 2u, 63u, { 0x00000000u, 0x00000080u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u }, (uint16_t)1, (uint16_t)0, 3u, (uint8_t)1, (uint8_t)0, (uint8_t)0, (uint8_t)0, (uint16_t)0, 0u},
+    {64u, 2u, 65u, { 0x00000000u, 0x00000080u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u }, (uint16_t)1, (uint16_t)0, 3u, (uint8_t)1, (uint8_t)0, (uint8_t)0, (uint8_t)0, (uint16_t)0, 0u},
+    {66u, 3u, 68u, { 0x00000000u, 0x00000000u, 0x10000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u }, (uint16_t)0, (uint16_t)0, 0u, (uint8_t)0, (uint8_t)0, (uint8_t)0, (uint8_t)0, (uint16_t)0, 0u},
+    {69u, 2u, 70u, { 0x00000000u, 0x00000004u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u }, (uint16_t)1, (uint16_t)0, 4u, (uint8_t)1, (uint8_t)0, (uint8_t)0, (uint8_t)0, (uint16_t)0, 0u},
+    {71u, 2u, 72u, { 0x00000000u, 0x00000004u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u }, (uint16_t)1, (uint16_t)0, 4u, (uint8_t)1, (uint8_t)0, (uint8_t)0, (uint8_t)0, (uint16_t)0, 0u},
 };
 
 static const BrdLexVmRule s_rules[] = {
@@ -149,12 +149,12 @@ static const BrdLexVmState s_states[] = {
 };
 
 static const BrdLexVmCapMap s_capmaps[] = {
-    {(uint16_t)0, (uint8_t)9, (uint8_t)1},
-    {(uint16_t)1, (uint8_t)9, (uint8_t)0},
-    {(uint16_t)1, (uint8_t)3, (uint8_t)0},
-    {(uint16_t)2, (uint8_t)9, (uint8_t)0},
-    {(uint16_t)1, (uint8_t)9, (uint8_t)0},
-    {(uint16_t)2, (uint8_t)9, (uint8_t)0},
+    {(uint16_t)0, (uint8_t)9, (uint8_t)1, (uint16_t)65535},
+    {(uint16_t)1, (uint8_t)9, (uint8_t)0, (uint16_t)65535},
+    {(uint16_t)1, (uint8_t)3, (uint8_t)0, (uint16_t)65535},
+    {(uint16_t)2, (uint8_t)9, (uint8_t)0, (uint16_t)65535},
+    {(uint16_t)1, (uint8_t)9, (uint8_t)0, (uint16_t)65535},
+    {(uint16_t)2, (uint8_t)9, (uint8_t)0, (uint16_t)65535},
 };
 
 const BrdLexVmGrammar brd_lex_vm_ini = {

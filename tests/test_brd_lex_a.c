@@ -384,6 +384,59 @@ UTEST(lex_a_vm, lookbehind_set)
     brd_lex_vm_free(vm);
 }
 
+/* Unbounded (?<!\.\s*) is line-bounded: the scan never looks before the
+ * line start, but any candidate start inside the line is tried. */
+UTEST(lex_a_vm, lookbehind_line_bounded)
+{
+    BrdLexVmMask masks[7];
+    memset(masks, 0, sizeof(masks));
+    mask_set(&masks[0], 'a', 'a');
+    mask_set(&masks[1], 'w', 'w');
+    mask_set(&masks[2], 'i', 'i');
+    mask_set(&masks[3], 't', 't');
+    mask_set(&masks[4], '.', '.');
+    mask_set(&masks[5], 0x09, 0x0D);
+    mask_set(&masks[5], ' ', ' ');
+    memcpy(&masks[6], &masks[5], sizeof(masks[6]));
+    mask_set(&masks[6], '.', '.');
+    BrdLexVmIns ins[11] = {
+        { BRD_LEX_VM_OP_LOOK, 4, BRD_LEX_VM_LB_UNBOUNDED, 1, 1 },
+        { BRD_LEX_VM_OP_CHAR, 0, 0, 2, 0 },
+        { BRD_LEX_VM_OP_CHAR, 0, 1, 3, 0 },
+        { BRD_LEX_VM_OP_CHAR, 0, 0, 4, 0 },
+        { BRD_LEX_VM_OP_CHAR, 0, 2, 5, 0 },
+        { BRD_LEX_VM_OP_CHAR, 0, 3, 6, 0 },
+        { BRD_LEX_VM_OP_MATCH, 0, 0, 0, 0 },
+        { BRD_LEX_VM_OP_CHAR, 0, 4, 8, 0 },
+        { BRD_LEX_VM_OP_SPLIT, 0, 0, 9, 10 },
+        { BRD_LEX_VM_OP_CHAR, 0, 5, 8, 0 },
+        { BRD_LEX_VM_OP_MATCH, 0, 0, 0, 0 },
+    };
+    BrdLexVmProg progs[2];
+    memset(progs, 0, sizeof(progs));
+    progs[0].start = 0;
+    progs[0].len = 7;
+    progs[0].accept = 6;
+    prog_first(&progs[0], &masks[0]);
+    progs[1].start = 7;
+    progs[1].len = 4;
+    progs[1].accept = 10;
+    prog_first(&progs[1], &masks[4]);
+    progs[1].last_mask_plus1 = 7;
+    BrdLexVmGrammar g;
+    mini(&g, ins, 11, progs, 2, masks, 7);
+    BrdLexVm *vm = brd_lex_vm_new(&g);
+    ASSERT_TRUE(vm != NULL);
+    ASSERT_EQ(5, match_all(vm, 0, "await", -1, NULL));
+    ASSERT_EQ(-1, brd_lex_vm_match(vm, 0, (const uint8_t *)".await", 6, 1, 1,
+                                   -1, NULL));
+    ASSERT_EQ(-1, brd_lex_vm_match(vm, 0, (const uint8_t *)".   await", 9, 4, 4,
+                                   -1, NULL));
+    ASSERT_EQ(7, brd_lex_vm_match(vm, 0, (const uint8_t *)", await", 7, 2, 2,
+                                  -1, NULL));
+    brd_lex_vm_free(vm);
+}
+
 UTEST(lex_a_vm, zero_length_and_require_end)
 {
     BrdLexVmMask masks[1];
@@ -1390,16 +1443,16 @@ UTEST(lex_a_golden, ts)
     ASSERT_TRUE(gold_class_pct(&st) >= 99.0);
 }
 
-/* The C# grammar has 54 rules with an unbounded lookbehind that the table
- * compiler cannot express; the resulting FN are accepted and pinned by the
- * measured threshold. */
+/* The C# grammar now compiles fully: unbounded lookbehind is line-bounded,
+ * capture patterns are re-tokenized, and zero-width \G begins retry at the
+ * same position.  The fixture matches the oracle byte for byte. */
 UTEST(lex_a_golden, cs)
 {
     GoldStats st;
     gold_run(utest_result, BRD_LANG_CS, "cs", &st);
     gold_report("cs", &st);
-    ASSERT_TRUE(gold_agree_pct(&st) >= 94.5);
-    ASSERT_TRUE(gold_class_pct(&st) >= 96.0);
+    ASSERT_TRUE(gold_agree_pct(&st) >= 99.5);
+    ASSERT_TRUE(gold_class_pct(&st) >= 99.0);
 }
 
 UTEST(lex_a_golden, ps)

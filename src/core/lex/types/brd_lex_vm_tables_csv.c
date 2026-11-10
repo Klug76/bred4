@@ -263,7 +263,7 @@ static const BrdLexVmIns s_ins[] = {
 };
 
 static const BrdLexVmProg s_progs[] = {
-    {0u, 249u, 248u, { 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu }, (uint16_t)0, (uint16_t)0, 0u, (uint8_t)0, (uint8_t)0, (uint8_t)1, (uint8_t)0, (uint16_t)9},
+    {0u, 249u, 248u, { 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu }, (uint16_t)0, (uint16_t)0, 0u, (uint8_t)0, (uint8_t)0, (uint8_t)1, (uint8_t)0, (uint16_t)9, 0u},
 };
 
 static const BrdLexVmRule s_rules[] = {
@@ -275,15 +275,15 @@ static const BrdLexVmState s_states[] = {
 };
 
 static const BrdLexVmCapMap s_capmaps[] = {
-    {(uint16_t)1, (uint8_t)3, (uint8_t)0},
-    {(uint16_t)2, (uint8_t)7, (uint8_t)0},
-    {(uint16_t)3, (uint8_t)1, (uint8_t)0},
-    {(uint16_t)4, (uint8_t)2, (uint8_t)0},
-    {(uint16_t)5, (uint8_t)8, (uint8_t)0},
-    {(uint16_t)6, (uint8_t)4, (uint8_t)0},
-    {(uint16_t)7, (uint8_t)6, (uint8_t)0},
-    {(uint16_t)8, (uint8_t)14, (uint8_t)0},
-    {(uint16_t)9, (uint8_t)15, (uint8_t)0},
+    {(uint16_t)1, (uint8_t)3, (uint8_t)0, (uint16_t)65535},
+    {(uint16_t)2, (uint8_t)7, (uint8_t)0, (uint16_t)65535},
+    {(uint16_t)3, (uint8_t)1, (uint8_t)0, (uint16_t)65535},
+    {(uint16_t)4, (uint8_t)2, (uint8_t)0, (uint16_t)65535},
+    {(uint16_t)5, (uint8_t)8, (uint8_t)0, (uint16_t)65535},
+    {(uint16_t)6, (uint8_t)4, (uint8_t)0, (uint16_t)65535},
+    {(uint16_t)7, (uint8_t)6, (uint8_t)0, (uint16_t)65535},
+    {(uint16_t)8, (uint8_t)14, (uint8_t)0, (uint16_t)65535},
+    {(uint16_t)9, (uint8_t)15, (uint8_t)0, (uint16_t)65535},
 };
 
 const BrdLexVmGrammar brd_lex_vm_csv = {

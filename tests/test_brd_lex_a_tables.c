@@ -54,9 +54,13 @@ static void check_grammar(int *utest_result, BrdLang lang, const char *name)
     }
 
     for (uint32_t i = 0; i < g->capmap_count; i++) {
-        ASSERT_TRUE(g->capmaps[i].slot < BRD_LEX_VM_MAX_SLOTS);
-        ASSERT_TRUE(g->capmaps[i].kind <= 15);
-        ASSERT_TRUE(g->capmaps[i].flags <= BRD_LEX_VM_CAPMAP_WHOLE);
+        const BrdLexVmCapMap *m = &g->capmaps[i];
+        ASSERT_TRUE(m->slot < BRD_LEX_VM_MAX_SLOTS);
+        ASSERT_TRUE(m->kind <= 15);
+        ASSERT_TRUE(m->flags <= (BRD_LEX_VM_CAPMAP_WHOLE
+                                 | BRD_LEX_VM_CAPMAP_SUBSTATE));
+        if (m->flags & BRD_LEX_VM_CAPMAP_SUBSTATE)
+            ASSERT_TRUE(m->sub_state < g->state_count);
     }
 
     for (uint32_t i = 0; i < g->prog_count; i++) {
@@ -64,6 +68,8 @@ static void check_grammar(int *utest_result, BrdLang lang, const char *name)
         uint32_t kind = low_kind(p->simple_kind);
         ASSERT_TRUE(kind <= 7);
         if (p->has_backref) ASSERT_TRUE(p->has_caps == 1);
+        ASSERT_TRUE(p->last_mask_plus1 == 0
+                    || p->last_mask_plus1 <= g->mask_count);
 
         /* Trie programs carry no bytecode: the VM matches them directly. */
         if (kind == 4) {
