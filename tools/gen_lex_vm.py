@@ -18,6 +18,7 @@ Usage:
 import collections
 import json
 import os
+import re
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -134,6 +135,33 @@ def scope_list_class(name):
         if c:
             best = c
     return best
+
+
+_SELECTOR_TOKEN = re.compile(
+    r"[LR]:|[A-Za-z0-9_.:][A-Za-z0-9_.:-]*|[,\|\-()]")
+
+
+def _scope_prefix_match(scope, selector):
+    if not scope:
+        return False
+    if scope == selector:
+        return True
+    n = len(selector)
+    return len(scope) > n and scope.startswith(selector) and scope[n] == "."
+
+
+def simple_selector_trigger(tokens):
+    """Single-scope selector (`L:scope`) or None for a complex expression."""
+    if any(tok in ("-", "(", ")", "|", ",") for tok in tokens):
+        return None
+    scopes = [tok for tok in tokens if tok not in ("L:", "R:")]
+    return scopes[0] if len(scopes) == 1 else None
+
+
+def scope_names(value):
+    if not isinstance(value, str):
+        return ()
+    return tuple(value.split())
 
 
 def best_scope_class(node, depth=0):
@@ -1049,6 +1077,9 @@ class GrammarBuild:
         self.external_missing = collections.Counter()
         self.approx = collections.Counter()
         self.global_skip = collections.Counter()
+        self.injections = []
+        self.root_before = []
+        self.root_after = []
 
     def mask_id(self, m):
         idx = self.mask_idx.get(m)
@@ -1307,10 +1338,11 @@ class GrammarBuild:
         rules.append((prog, push, kind, flags, off, n))
         return idx
 
-    def capture_state(self, pats, ctx, root, depth):
-        key = ("cap", id(pats), ctx.scope, root.scope)
+    def capture_state(self, pats, ctx, root, depth, flags):
+        key = ("cap", id(pats), ctx.scope, root.scope, ("inj", flags))
         try:
-            sid = self.make_state(key, pats, ctx, root, depth + 1)
+            sid = self.make_state(key, pats, ctx, root, depth + 1,
+                                  flags=flags)
         except UnsupportedRule:
             self.skip_reasons["capture-state"] += 1
             return NO_SUB
@@ -1323,11 +1355,11 @@ class GrammarBuild:
             return NO_SUB
         return sid
 
-    def capture_entries(self, node, key, ctx, root, depth):
+    def capture_entries(self, node, key, ctx, root, depth, flags):
         caps = node.get(key)
-        return self.capture_map(caps, ctx, root, depth)
+        return self.capture_map(caps, ctx, root, depth, flags)
 
-    def capture_map(self, caps, ctx, root, depth):
+    def capture_map(self, caps, ctx, root, depth, flags):
         out = {}
         if not isinstance(caps, dict):
             return out
@@ -1342,14 +1374,17 @@ class GrammarBuild:
             sub = NO_SUB
             pats = v.get("patterns")
             if isinstance(pats, list) and pats:
-                sub = self.capture_state(pats, ctx, root, depth)
+                cap_flags = self.advance_flags(
+                    flags, scope_names(v.get("name"))
+                    + scope_names(v.get("contentName")))
+                sub = self.capture_state(pats, ctx, root, depth, cap_flags)
             if sub == NO_SUB:
                 kind = capture_scope_class(v)
             if kind or sub != NO_SUB:
                 out[idx] = (kind, sub)
         return out
 
-    def add_match(self, node, ctx, root, depth, rules):
+    def add_match(self, node, ctx, root, depth, rules, flags):
         pattern = node["match"]
         parsed = self.parse(pattern)
         if parsed is None:
@@ -1361,8 +1396,11 @@ class GrammarBuild:
         ast = newline_dot(tm.to_bytes(ast))
         refs = set()
         collect_backrefs(ast, refs)
+        cap_flags = self.advance_flags(
+            flags, scope_names(node.get("name")))
         cmap = {} if self.no_captures else \
-            self.capture_entries(node, "captures", ctx, root, depth)
+            self.capture_entries(node, "captures", ctx, root, depth,
+                                 cap_flags)
         if not cmap and not refs:
             desc = trie_of(ast)
             if desc is not None:
@@ -1398,22 +1436,26 @@ class GrammarBuild:
             self.approx[k] += v
         return True
 
-    def add_begin(self, node, ctx, root, depth, rules):
+    def add_begin(self, node, ctx, root, depth, rules, flags):
         if "end" not in node and "while" not in node:
             self.skip_reasons["begin-no-end"] += 1
             return False
         if depth > MAX_STATE_DEPTH:
             self.skip_reasons["state-depth"] += 1
             return False
-        bkey = (id(node), root.scope)
+        begin_flags = self.advance_flags(
+            flags, scope_names(node.get("name")))
+        body_flags = self.advance_flags(
+            begin_flags, scope_names(node.get("contentName")))
+        state_key = ("begin", id(node), root.scope, ("inj", body_flags))
+        bkey = state_key
         if bkey in self.begin_cache:
             cached = self.begin_cache[bkey]
             if cached is None:
                 return True          # begin/end still compiling
             prog, state, kind, entries = cached
             if state is None:
-                state = self.state_cache.get(
-                    ("begin", id(node), root.scope))
+                state = self.state_cache.get(state_key)
             if state is not None:
                 self.add_rule(prog, state, kind, entries, 1, rules)
             return True
@@ -1458,11 +1500,11 @@ class GrammarBuild:
         else:
             caps = node.get("captures")
             bmap = self.capture_map(node.get("beginCaptures", caps), ctx,
-                                    root, depth)
+                                    root, depth, begin_flags)
             emap = self.capture_map(node.get("endCaptures", caps), ctx, root,
-                                    depth)
+                                    depth, body_flags)
             wmap = self.capture_map(node.get("whileCaptures", caps), ctx,
-                                    root, depth)
+                                    root, depth, body_flags)
         try:
             bslots = plan_slots(set(bmap) | begin_refs | end_refs | while_refs)
             n = len(bslots)
@@ -1552,13 +1594,13 @@ class GrammarBuild:
         kind = best_scope_class(node)
         self.begin_cache[bkey] = (begin_prog, None, kind, bentries)
         state = self.make_state(
-            ("begin", id(node), root.scope),
+            state_key,
             node.get("patterns") or [], ctx, root, depth + 1,
             end_prog=end_prog, while_prog=while_prog,
             end_kind=end_kind, base_kind=base_kind,
             cap_base=n, end_map=(end_map_off, end_map_n),
             while_map=(while_map_off, while_map_n), end_last=end_last,
-            ext_mask=ext_mask)
+            ext_mask=ext_mask, flags=body_flags)
         if state < 0:
             return False
         self.begin_cache[bkey] = (begin_prog, state, kind, bentries)
@@ -1592,8 +1634,9 @@ class GrammarBuild:
             return None, None, None
         return target, None, target.patterns
 
-    def add_patterns(self, patterns, ctx, root, rules, seen, stack, depth):
-        if depth > MAX_INCLUDE_DEPTH:
+    def add_patterns(self, patterns, ctx, root, rules, seen, stack, depth,
+                     flags, include_depth=0):
+        if include_depth > MAX_INCLUDE_DEPTH:
             self.skip_reasons["include-depth"] += 1
             return
         for item in patterns:
@@ -1621,37 +1664,87 @@ class GrammarBuild:
                 if isinstance(payload, dict) and "patterns" in payload and \
                         not any(k in payload for k in ("match", "begin")):
                     self.add_patterns(payload["patterns"], target, root,
-                                      rules, seen, new_stack, depth + 1)
+                                      rules, seen, new_stack, depth, flags,
+                                      include_depth + 1)
                 elif isinstance(payload, list):
                     self.add_patterns(payload, target, root, rules, seen,
-                                      new_stack, depth + 1)
+                                      new_stack, depth, flags,
+                                      include_depth + 1)
                 elif isinstance(payload, dict):
                     if "match" in payload:
-                        self.add_match(payload, target, root, depth, rules)
+                        self.add_match(payload, target, root, depth, rules,
+                                       flags)
                     elif "begin" in payload:
-                        self.add_begin(payload, target, root, depth, rules)
+                        self.add_begin(payload, target, root, depth, rules,
+                                       flags)
                     elif "patterns" in payload:
                         self.add_patterns(payload["patterns"], target, root,
-                                          rules, seen, new_stack, depth + 1)
+                                          rules, seen, new_stack, depth, flags,
+                                          include_depth + 1)
                 continue
             if "match" in item:
-                self.add_match(item, ctx, root, depth, rules)
+                self.add_match(item, ctx, root, depth, rules, flags)
                 continue
             if "begin" in item:
-                self.add_begin(item, ctx, root, depth, rules)
+                self.add_begin(item, ctx, root, depth, rules, flags)
                 continue
             if "patterns" in item:
                 self.add_patterns(item["patterns"], ctx, root, rules, seen,
-                                  stack, depth + 1)
+                                  stack, depth, flags, include_depth + 1)
                 continue
             # while-only entries are not contexts on their own
             if "while" in item:
                 self.skip_reasons["while-alone"] += 1
 
+    def compile_injections(self, injections):
+        self.injections = []
+        self.root_before = []
+        self.root_after = []
+        for selector, spec in injections.items():
+            pats = spec.get("patterns") if isinstance(spec, dict) else None
+            if not isinstance(pats, list):
+                continue
+            tokens = _SELECTOR_TOKEN.findall(selector)
+            trigger = simple_selector_trigger(tokens)
+            if trigger is not None:
+                self.injections.append({
+                    "selector": selector,
+                    "patterns": pats,
+                    "priority": -1 if "L:" in selector else 1,
+                    "trigger": trigger,
+                })
+            else:
+                target = (self.root_before if "L:" in selector
+                          else self.root_after)
+                target.append(pats)
+
+    def init_flags(self, root_scope):
+        return tuple(_scope_prefix_match(root_scope, inj["trigger"])
+                     for inj in self.injections)
+
+    def advance_flags(self, flags, scopes):
+        if not self.injections:
+            return ()
+        out = []
+        for inj, active in zip(self.injections, flags):
+            local = any(_scope_prefix_match(scope, inj["trigger"])
+                        for scope in scopes)
+            out.append(active or local)
+        return tuple(out)
+
+    def matched_injections(self, flags):
+        before = []
+        after = []
+        for inj, active in zip(self.injections, flags):
+            if active:
+                (before if inj["priority"] < 0 else after).append(
+                    inj["patterns"])
+        return before, after
+
     def make_state(self, key, patterns, ctx, root, depth, end_prog=-1,
                    while_prog=-1, end_kind=0, base_kind=0, cap_base=0,
                    end_map=(0, 0), while_map=(0, 0), end_last=0,
-                   ext_mask=0, extra_before=None, extra_after=None):
+                   ext_mask=0, flags=()):
         cached = self.state_cache.get(key)
         if cached is not None:
             return cached
@@ -1664,17 +1757,20 @@ class GrammarBuild:
         rules = []
         base_ctx = ctx if key[0] == "root" else root
         stack = (ctx.scope,) if key[0] in ("root", "cap") else ()
-        if extra_before:
-            for pats in extra_before:
-                self.add_patterns(pats, ctx, base_ctx, rules, set(), stack,
-                                  depth)
-                self.stats["injections"] += 1
-        self.add_patterns(patterns, ctx, base_ctx, rules, set(), stack, depth)
-        if extra_after:
-            for pats in extra_after:
-                self.add_patterns(pats, ctx, base_ctx, rules, set(), stack,
-                                  depth)
-                self.stats["injections"] += 1
+        before, after = self.matched_injections(flags)
+        if key[0] == "root":
+            before = self.root_before + before
+            after = after + self.root_after
+        for pats in before:
+            self.add_patterns(pats, root, root, rules, set(), stack, depth,
+                              flags)
+            self.stats["injections"] += 1
+        self.add_patterns(patterns, ctx, base_ctx, rules, set(), stack, depth,
+                          flags)
+        for pats in after:
+            self.add_patterns(pats, root, root, rules, set(), stack, depth,
+                              flags)
+            self.stats["injections"] += 1
         if os.environ.get("R6_STATE") == str(idx):
             print("STATE", idx, key, "ctx", ctx.scope, "root", root.scope,
                   "patterns", len(patterns), "count", len(rules),
@@ -1694,17 +1790,11 @@ class GrammarBuild:
 
     def build_root(self, grammar, root=None):
         root = root or grammar
-        key = ("root", grammar.scope)
-        if key in self.state_cache:
-            return self.state_cache[key]
-        before = []
-        after = []
-        for sel, spec in grammar.injections.items():
-            pats = spec.get("patterns") if isinstance(spec, dict) else None
-            if isinstance(pats, list):
-                (before if "L:" in sel else after).append(pats)
+        self.compile_injections(grammar.injections)
+        flags = self.init_flags(grammar.scope)
+        key = ("root", grammar.scope, ("inj", flags))
         return self.make_state(key, grammar.patterns, grammar, root, 0,
-                               extra_before=before, extra_after=after)
+                               flags=flags)
 
     def compute_state_masks(self):
         def or_first(dst, src):
