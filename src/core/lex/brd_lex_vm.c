@@ -1136,7 +1136,7 @@ static int try_end(Mctx *c, const BrdLexVmState *s, Frame *stack, int *depth,
     c->ext = NULL;
     if (m < *pos) return 0;
     int end_kind = s->end_kind
-                  ? s->end_kind : frame_base_kind(c->g, stack, *depth);
+                  ? s->end_kind : frame_base_kind(c->g, stack, *depth - 1);
     emit_span(c, out, cap, count, overflow, *pos, (int)m, end_kind);
     emit_map(c, out, cap, count, overflow, s->end_map_off,
              s->end_map_count, ecaps, *pos, (int)m);
@@ -1195,8 +1195,8 @@ static void scan_one_line(Mctx *c, Frame *stack, int *depth, int max_depth,
             continue;
         }
         emit_span(c, out, cap, count, overflow, c->line_start, (int)wm,
-                  s->base_kind ? s->base_kind
-                               : frame_base_kind(g, stack, *depth));
+                  s->end_kind ? s->end_kind
+                              : frame_base_kind(g, stack, *depth - 1));
         emit_map(c, out, cap, count, overflow, s->while_map_off,
                  s->while_map_count, wcaps, c->line_start, (int)wm);
         if (wm > line_pos) line_pos = (int)wm;

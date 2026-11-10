@@ -156,3 +156,28 @@ public static class Program
         return 0;
     }
 }
+
+static class AwaitCases
+{
+    static async Task<int> Run()
+    {
+        var a = await Task.FromResult(1);
+        var d = 1 + await Task.FromResult(2);
+        return a + d;
+    }
+
+    static int MemberAccess()
+    {
+        var target = new AwaitTarget();
+        var b = target.await;
+        var c = target.   await;
+        var e = target.
+await;
+        return b + c + e;
+    }
+}
+
+class AwaitTarget
+{
+    public int await;
+}

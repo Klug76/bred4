@@ -137,10 +137,21 @@ def scope_list_class(name):
 
 
 def best_scope_class(node, depth=0):
-    """Class of the rule's own span: `name`/`contentName` only.
+    """Class of the rule's own span: `name` only.
 
-    Captures are sub-spans and must not paint the whole match: a rule without
-    a name contributes no scope of its own (TextMate semantics)."""
+    `contentName` belongs to the content between begin/end delimiters and
+    must not paint the delimiters; captures are sub-spans and must not paint
+    the whole match (TextMate semantics)."""
+    if not isinstance(node, dict):
+        return 0
+    v = node.get("name")
+    if isinstance(v, str) and v:
+        return scope_list_class(v)
+    return 0
+
+
+def capture_own_class(node):
+    """Class of a capture entry's own scope, ignoring nested patterns."""
     if not isinstance(node, dict):
         return 0
     for key in ("name", "contentName"):
@@ -1327,11 +1338,13 @@ class GrammarBuild:
                 continue
             if idx < 0 or not isinstance(v, dict):
                 continue
-            kind = capture_scope_class(v)
+            kind = capture_own_class(v)
             sub = NO_SUB
             pats = v.get("patterns")
             if isinstance(pats, list) and pats:
                 sub = self.capture_state(pats, ctx, root, depth)
+            if sub == NO_SUB:
+                kind = capture_scope_class(v)
             if kind or sub != NO_SUB:
                 out[idx] = (kind, sub)
         return out
@@ -1533,7 +1546,7 @@ class GrammarBuild:
         end_map_off, end_map_n = self._add_capmap(eentries)
         while_map_off, while_map_n = self._add_capmap(wentries)
         base_kind = content_class(node)
-        end_kind = content_class(node)
+        end_kind = best_scope_class(node)
         end_last = 1 if node.get("applyEndPatternLast") else 0
         bentries = cap_entries(bmap, bslots)
         kind = best_scope_class(node)

@@ -702,18 +702,21 @@ UTEST_F(DocFixture, span_kind_a_for_ts)
 }
 
 /* (?<!\.\s*)\b(await)\b is line-bounded: a dot on the previous line does
- * not suppress the keyword, a dot plus spaces on the same line does. */
+ * not suppress the keyword, a dot plus spaces on the same line does.
+ * `obj.await` is a valid member access outside an async method. */
 UTEST_F(DocFixture, cs_await_context)
 {
     ASSERT_TRUE(open_text(utest_fixture,
                           "class P {\n"
-                          "  void M() {\n"
+                          "  async Task M() {\n"
                           "    var a = await F();\n"
+                          "    var d = 1 + await G();\n"
+                          "  }\n"
+                          "  void N() {\n"
                           "    var b = obj.await;\n"
                           "    var c = obj.   await;\n"
-                          "    var d = 1 + await G();\n"
-                          "    foo.\n"
-                          "await H();\n"
+                          "    var e = foo.\n"
+                          "await;\n"
                           "  }\n"
                           "}\n", BRD_LANG_CS));
     BrdDoc *doc = utest_fixture->doc;
@@ -722,13 +725,13 @@ UTEST_F(DocFixture, cs_await_context)
 
     ASSERT_TRUE(brd_lex_span_kind_at(doc, 2, 12, &kind));
     EXPECT_EQ(BRD_LEX_K_OPERATOR, kind);
+    ASSERT_TRUE(brd_lex_span_kind_at(doc, 6, 16, &kind));
+    EXPECT_NE(BRD_LEX_K_KEYWORD, kind);
+    ASSERT_TRUE(brd_lex_span_kind_at(doc, 7, 19, &kind));
+    EXPECT_NE(BRD_LEX_K_KEYWORD, kind);
     ASSERT_TRUE(brd_lex_span_kind_at(doc, 3, 16, &kind));
-    EXPECT_NE(BRD_LEX_K_KEYWORD, kind);
-    ASSERT_TRUE(brd_lex_span_kind_at(doc, 4, 19, &kind));
-    EXPECT_NE(BRD_LEX_K_KEYWORD, kind);
-    ASSERT_TRUE(brd_lex_span_kind_at(doc, 5, 16, &kind));
     EXPECT_EQ(BRD_LEX_K_OPERATOR, kind);
-    ASSERT_TRUE(brd_lex_span_kind_at(doc, 7, 0, &kind));
+    ASSERT_TRUE(brd_lex_span_kind_at(doc, 9, 0, &kind));
     EXPECT_EQ(BRD_LEX_K_OPERATOR, kind);
 }
 
@@ -758,6 +761,28 @@ UTEST_F(DocFixture, cs_capture_patterns)
     EXPECT_EQ(BRD_LEX_K_TYPE, kind);             /* Exception */
     ASSERT_TRUE(brd_lex_span_kind_at(doc, 3, 19, &kind));
     EXPECT_EQ(BRD_LEX_K_OPERATOR, kind);         /* = */
+}
+
+/* `contentName` paints the content only: the begin/end delimiters of a
+ * `new` expression get no function scope.  A capture with `patterns` is
+ * painted by its nested state, not by the first nested rule's class. */
+UTEST_F(DocFixture, php_new_content_delimiters)
+{
+    ASSERT_TRUE(open_text(utest_fixture,
+                          "<?php\n$obj = new \\DateTime('now');\n?>\n",
+                          BRD_LANG_PHP));
+    BrdDoc *doc = utest_fixture->doc;
+    uint8_t kind = 0xFF;
+    ASSERT_TRUE(scan_all(doc));
+
+    ASSERT_TRUE(brd_lex_span_kind_at(doc, 1, 10, &kind));
+    EXPECT_EQ(BRD_LEX_K_PLAIN, kind);              /* space after new */
+    ASSERT_TRUE(brd_lex_span_kind_at(doc, 1, 11, &kind));
+    EXPECT_EQ(BRD_LEX_K_PUNCT, kind);              /* \ */
+    ASSERT_TRUE(brd_lex_span_kind_at(doc, 1, 12, &kind));
+    EXPECT_EQ(BRD_LEX_K_PLAIN, kind);              /* support.class */
+    ASSERT_TRUE(brd_lex_span_kind_at(doc, 1, 26, &kind));
+    EXPECT_EQ(BRD_LEX_K_PUNCT, kind);              /* ) */
 }
 
 /* A scanner failure (caps pool exhaustion) is reported once and the

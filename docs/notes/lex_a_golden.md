@@ -88,3 +88,15 @@ Line-bounded lookbehind + `captures.*.patterns` + zero-width retry:
 `php` 98.51/99.6 (FP 9), `batch` 99.72/99.3 (FN 2) — прежние приближения.
 Таблицы выросли: C# ins +4.7%, MD +18.5%, PHP +33.7% (вложенные
 capture-паттерны). Отчёт — `lex_cs_lookbehind.md`.
+
+## 2026-11-10: contentName и capture patterns
+
+`contentName` больше не красит begin/end-делимитеры; capture с `patterns`
+при успешном substate красится только собственным `name`/`contentName`.
+PHP 98.51/99.6 (FP 9) → **100.00/99.6 (FP 0)**; markdown class 95.8 → 97.0.
+C#-фикстура дополнена await-блоком (в т.ч. await с начала строки после
+`target.`), oracle переснят, `cs` — **100.00/100.0**. Фикстура валидна:
+`target.await` — член класса вне async; кросс-строчный member access
+остаётся line-bounded, как в vscode-textmate. `batch` 99.72/99.3
+(2 FN) — scoped injections, следующий этап. План —
+`plan_php_semantics_2026-11-10.md`.
