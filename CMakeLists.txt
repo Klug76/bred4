@@ -93,20 +93,22 @@ set(BRED4_CORE_SOURCES
   src/core/lex/types/brd_lex_tables_bat.c
   src/core/lex/types/brd_lex_tables_csv.c
   src/core/lex/types/brd_lex_tables_php.c
-  src/core/lex/brd_lex_vm_tables.c
-  src/core/lex/types/brd_lex_vm_tables_json.c
-  src/core/lex/types/brd_lex_vm_tables_ini.c
-  src/core/lex/types/brd_lex_vm_tables_bat.c
-  src/core/lex/types/brd_lex_vm_tables_csv.c
-  src/core/lex/types/brd_lex_vm_tables_html.c
-  src/core/lex/types/brd_lex_vm_tables_js.c
-  src/core/lex/types/brd_lex_vm_tables_css.c
-  src/core/lex/types/brd_lex_vm_tables_xml.c
-  src/core/lex/types/brd_lex_vm_tables_md.c
-  src/core/lex/types/brd_lex_vm_tables_php.c
-  src/core/lex/types/brd_lex_vm_tables_ts.c
-  src/core/lex/types/brd_lex_vm_tables_cs.c
-  src/core/lex/types/brd_lex_vm_tables_ps.c
+  src/core/lex/brd_lex_vm_blob.c
+  src/core/lex/brd_lex_inflate.c
+  src/core/lex/miniz/miniz_tinfl.c
+  src/core/lex/types/brd_lex_vm_blob_json.c
+  src/core/lex/types/brd_lex_vm_blob_ini.c
+  src/core/lex/types/brd_lex_vm_blob_bat.c
+  src/core/lex/types/brd_lex_vm_blob_csv.c
+  src/core/lex/types/brd_lex_vm_blob_html.c
+  src/core/lex/types/brd_lex_vm_blob_js.c
+  src/core/lex/types/brd_lex_vm_blob_css.c
+  src/core/lex/types/brd_lex_vm_blob_xml.c
+  src/core/lex/types/brd_lex_vm_blob_md.c
+  src/core/lex/types/brd_lex_vm_blob_php.c
+  src/core/lex/types/brd_lex_vm_blob_ts.c
+  src/core/lex/types/brd_lex_vm_blob_cs.c
+  src/core/lex/types/brd_lex_vm_blob_ps.c
   src/core/lex/brd_lex_vm.c
   src/core/brd_bracket.c
 )
@@ -305,6 +307,7 @@ bred4_add_test(test_brd_search)
 bred4_add_test(test_brd_mru)
 bred4_add_test(test_brd_lex)
 bred4_add_test(test_brd_lex_a_tables)
+bred4_add_test(test_brd_lex_inflate)
 bred4_add_test(test_brd_lex_a)
 target_compile_definitions(test_brd_lex_a PRIVATE
   BRED4_TEST_ASSETS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/assets")

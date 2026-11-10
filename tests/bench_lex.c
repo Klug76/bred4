@@ -429,6 +429,20 @@ int main(int argc, char **argv)
     if (argc >= 4 && strcmp(argv[1], "--dump") == 0)
         return dump_row(argv[2], atoi(argv[3]),
                         argc >= 5 ? atoi(argv[4]) : 1);
+    if (argc >= 3 && strcmp(argv[1], "--attach") == 0) {
+        BrdLang lang = brd_lang_from_name(argv[2]);
+        char *text;
+        size_t n = 0;
+
+        if (lang == BRD_LANG_NONE) {
+            fprintf(stderr, "unknown language: %s\n", argv[2]);
+            return 1;
+        }
+        text = make_md((size_t)BENCH_MB * 1024u * 1024u, &n);
+        if (!text)
+            return 1;
+        return run_one(argv[2], text, n, lang);
+    }
 
     size_t len = 0;
     char *json = make_json((size_t)BENCH_MB * 1024u * 1024u, &len);

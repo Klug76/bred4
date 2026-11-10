@@ -1,14 +1,17 @@
 /*
- * tests/test_brd_lex_vm_tables.c — structural validation of the generated
- * tier-A tables. The generator is the only producer; this test guards the
- * ABI indexes the VM will trust blindly.
+ * tests/test_brd_lex_a_tables.c — structural validation of the tier-A
+ * tables as reconstructed from the compressed blobs. The generator is the
+ * only producer; this test guards the ABI indexes the VM will trust
+ * blindly.
  */
 
 #include "utest.h"
 #include "core/lex/brd_lang.h"
+#include "core/lex/brd_lex_vm_blob.h"
 #include "core/lex/brd_lex_vm_tables.h"
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 
 static uint32_t low_kind(uint8_t k)
 {
@@ -293,5 +296,110 @@ UTEST(lex_a_tables, stable_registry)
     ASSERT_TRUE(brd_lex_vm_grammar(BRD_LANG_BAT)
                 != brd_lex_vm_grammar(BRD_LANG_CSV));
 }
+
+#if defined(FLO_DEBUG_MODE) && FLO_DEBUG_MODE > 0
+extern const BrdLexVmBlob brd_lex_vm_blob_json;
+
+static BrdLexVmBlob g_fake_blob;
+
+static const BrdLexVmBlob *fake_provider(BrdLang lang)
+{
+    (void)lang;
+    return &g_fake_blob;
+}
+
+static void put_u16le(unsigned char *p, unsigned v)
+{
+    p[0] = (unsigned char)(v & 0xFFu);
+    p[1] = (unsigned char)((v >> 8) & 0xFFu);
+}
+
+static void put_u32le(unsigned char *p, unsigned v)
+{
+    p[0] = (unsigned char)(v & 0xFFu);
+    p[1] = (unsigned char)((v >> 8) & 0xFFu);
+    p[2] = (unsigned char)((v >> 16) & 0xFFu);
+    p[3] = (unsigned char)((v >> 24) & 0xFFu);
+}
+
+static size_t stored_block(unsigned char *dst, const unsigned char *src,
+                           size_t n)
+{
+    dst[0] = 0x01;
+    dst[1] = (unsigned char)(n & 0xFFu);
+    dst[2] = (unsigned char)((n >> 8) & 0xFFu);
+    dst[3] = (unsigned char)(~dst[1] & 0xFFu);
+    dst[4] = (unsigned char)(~dst[2] & 0xFFu);
+    memcpy(dst + 5, src, n);
+    return n + 5;
+}
+
+UTEST(lex_a_tables, corrupt_blob_rejected)
+{
+    unsigned char img[156];
+    unsigned char comp[161];
+    size_t clen;
+
+    ASSERT_TRUE(brd_lex_vm_grammar(BRD_LANG_JSON) != NULL);
+    memset(img, 0, sizeof(img));
+    put_u16le(img + 4, 1u);
+    put_u16le(img + 6, 1u);
+    put_u32le(img + 8, (unsigned)sizeof(img));
+    clen = stored_block(comp, img, sizeof(img));
+    g_fake_blob.data = comp;
+    g_fake_blob.comp_size = (uint32_t)clen;
+    g_fake_blob.raw_size = (uint32_t)sizeof(img);
+    brd_lex_vm_debug_set_blob_provider(fake_provider);
+    brd_lex_vm_debug_reset_cache();
+    ASSERT_TRUE(brd_lex_vm_grammar(BRD_LANG_JSON) == NULL);
+    brd_lex_vm_debug_set_blob_provider(NULL);
+    brd_lex_vm_debug_reset_cache();
+    ASSERT_TRUE(brd_lex_vm_grammar(BRD_LANG_JSON) != NULL);
+}
+
+UTEST(lex_a_tables, truncated_blob_rejected)
+{
+    ASSERT_TRUE(brd_lex_vm_grammar(BRD_LANG_JSON) != NULL);
+    g_fake_blob = brd_lex_vm_blob_json;
+    g_fake_blob.comp_size /= 2;
+    brd_lex_vm_debug_set_blob_provider(fake_provider);
+    brd_lex_vm_debug_reset_cache();
+    ASSERT_TRUE(brd_lex_vm_grammar(BRD_LANG_JSON) == NULL);
+    brd_lex_vm_debug_set_blob_provider(NULL);
+    brd_lex_vm_debug_reset_cache();
+    ASSERT_TRUE(brd_lex_vm_grammar(BRD_LANG_JSON) != NULL);
+}
+
+UTEST(lex_a_tables, size_mismatch_rejected)
+{
+    ASSERT_TRUE(brd_lex_vm_grammar(BRD_LANG_JSON) != NULL);
+    g_fake_blob = brd_lex_vm_blob_json;
+    g_fake_blob.raw_size += 1;
+    brd_lex_vm_debug_set_blob_provider(fake_provider);
+    brd_lex_vm_debug_reset_cache();
+    ASSERT_TRUE(brd_lex_vm_grammar(BRD_LANG_JSON) == NULL);
+    brd_lex_vm_debug_set_blob_provider(NULL);
+    brd_lex_vm_debug_reset_cache();
+    ASSERT_TRUE(brd_lex_vm_grammar(BRD_LANG_JSON) != NULL);
+}
+
+UTEST(lex_a_tables, reload_after_reset)
+{
+    const BrdLexVmGrammar *g1 = brd_lex_vm_grammar(BRD_LANG_MD);
+    uint32_t ins;
+    uint32_t states;
+    const BrdLexVmGrammar *g2;
+
+    ASSERT_TRUE(g1 != NULL);
+    ins = g1->ins_count;
+    states = g1->state_count;
+    brd_lex_vm_debug_reset_cache();
+    g2 = brd_lex_vm_grammar(BRD_LANG_MD);
+    ASSERT_TRUE(g2 != NULL);
+    ASSERT_TRUE(g2->ins_count == ins);
+    ASSERT_TRUE(g2->state_count == states);
+    ASSERT_TRUE(brd_lex_vm_grammar(BRD_LANG_MD) == g2);
+}
+#endif
 
 UTEST_MAIN();
