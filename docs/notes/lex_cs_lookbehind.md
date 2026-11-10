@@ -78,11 +78,16 @@
   `lex_a_vm.lookbehind_line_bounded`, `DocFixture.cs_await_context`,
   `DocFixture.cs_capture_patterns`); `test_brd_lex` — 18/18 (обновлён
   `multiline_comment`: `/*` и `*/` теперь PUNCT, как в oracle).
-- `gate.bat` — 48/48 + perf 3/3. Release-гейт не запускался.
+- `gate.bat` — 48/48 + perf 3/3; `gate.bat release` — Release-сборка
+  `/WX` без предупреждений, 48/48 + perf 3/3. C# golden в Release —
+  100.00/100.0 (5.1 мс на фикстуру).
 - Perf: adversarial-строка 32 КБ «16 КБ пробелов + 16 КБ токена» —
-  **предсуществующая** квадратика (старый Release от 00:15 — 18.8–19.1 с;
-  текущий Debug — ~102 с; строка без `a`/`await` ведёт себя так же).
-  Вклад нового lookbehind <1%. `--slice sample_minified.js` 2 МБ — 0.75 мс
+  **предсуществующая** квадратика: старый Release до правок — 18.8–19.1 с,
+  новый Release — 21.7–22.7 с (+15–19% на этом синтетическом кейсе;
+  строка без `a`/`await` ведёт себя так же, поэтому это не lookbehind —
+  вероятно, zero-width retry и рост таблиц). Обычный скан не пострадал:
+  строка `a`×32 КБ — 22 мс (было 51 мс), golden C# в Release — 5.1 мс.
+  `--slice sample_minified.js` 2 МБ — 0.75 мс Debug / 0.28 мс Release
   (B-тир). Времена `test_brd_lex_a` не выросли.
 
 ## 5. Известные ограничения (не регресс)

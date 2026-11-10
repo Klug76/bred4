@@ -528,5 +528,6 @@ batch 99.72/99.3 (FN 2 — прежние).
 Таблицы: C# ins +4.7%, MD +18.5%, PHP +33.7% (capture-паттерны тянут
 вложенные грамматики). `--all --check`, `make_lex_a_golden --check`,
 `gen_lang_table --check` сходятся. `test.bat fast` 47/47,
-`gate.bat` 48/48 + perf 3/3. Release-гейт — по разрешению. Подробности —
+`gate.bat` 48/48 + perf 3/3; `gate.bat release` — 48/48 + perf 3/3
+(Release `/WX` чисто, C# golden 100.00/100.0). Подробности —
 `lex_cs_lookbehind.md`.

@@ -44,3 +44,6 @@
 **Проверки.** `test.bat fast` 47/47; `gate.bat` 48/48 + perf 3/3; `test_brd_lex_a` 44/44. Perf: adversarial-строка 32 КБ «пробелы + токен» — предсуществующая квадратика (старый Release ~19 с, Debug ~100 с; вклад lookbehind <1%); `--slice sample_minified` 2 МБ — 0.75 мс (B-тир). Release-гейт не запускался (нужно явное разрешение).
 
 **Остаток.** PHP 9 FP и batch 2 FN — старые приближения, не регресс. Отчёт: `docs/notes/lex_cs_lookbehind.md`; план — `docs/notes/plan_cs_lookbehind_2026-11-10.md`.
+## 2026-11-10 — Release-гейт
+
+**Результат.** `gate.bat release`: Release `/WX` собрался без предупреждений, 48/48 + perf 3/3. C# golden в Release — **100.00/100.0** (5.1 мс). `--slice sample_minified` 2 МБ — 0.28 мс (Debug 0.75). Adversarial 32-КБ «пробелы + токен»: старый Release 18.8–19.1 с → новый 21.7–22.7 с (+15–19%): квадратика предсуществующая, строка без `await` ведёт себя так же, поэтому это не lookbehind (вероятно, zero-width retry/рост таблиц). Строка `a`×32 КБ: 51→22 мс. Отчёт `lex_cs_lookbehind.md` обновлён.
