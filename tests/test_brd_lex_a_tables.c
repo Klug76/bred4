@@ -285,6 +285,16 @@ UTEST(lex_a_tables, yaml)
     check_grammar(utest_result, BRD_LANG_YAML, "yaml");
 }
 
+UTEST(lex_a_tables, shaderlab)
+{
+    check_grammar(utest_result, BRD_LANG_SHADERLAB, "shaderlab");
+}
+
+UTEST(lex_a_tables, hlsl)
+{
+    check_grammar(utest_result, BRD_LANG_HLSL, "hlsl");
+}
+
 UTEST(lex_a_tables, unsupported_languages)
 {
     static const BrdLang unsupported[] = {

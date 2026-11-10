@@ -71,6 +71,9 @@ LANGS = [
     ("cs", "csharp", "csharp.tmLanguage.json", "source.cs"),
     ("ps", "powershell", "powershell.tmLanguage.json", "source.powershell"),
     ("yaml", "yaml", "yaml.tmLanguage.json", "source.yaml"),
+    ("shaderlab", "shaderlab", "shaderlab.tmLanguage.json",
+     "source.shaderlab"),
+    ("hlsl", "hlsl", "hlsl.tmLanguage.json", "source.hlsl"),
 ]
 
 # Not emitted into C yet (A5): compiled on demand to report skip/backref
@@ -87,6 +90,9 @@ PROBE_LANGS = {
     "cs": ("csharp", "csharp.tmLanguage.json", "source.cs"),
     "ps": ("powershell", "powershell.tmLanguage.json", "source.powershell"),
     "yaml": ("yaml", "yaml.tmLanguage.json", "source.yaml"),
+    "shaderlab": ("shaderlab", "shaderlab.tmLanguage.json",
+                  "source.shaderlab"),
+    "hlsl": ("hlsl", "hlsl.tmLanguage.json", "source.hlsl"),
 }
 
 SCOPE_ALIASES = {

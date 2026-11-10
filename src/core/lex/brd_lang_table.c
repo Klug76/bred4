@@ -67,6 +67,14 @@ static const char *const s_yaml_first[] = { "%YAML", "%TAG", "fileFormatVersion:
 static const BrdLangBracketPair s_yaml_brackets[] = { { "{", "}", 1, 1 }, { "[", "]", 1, 1 }, { "(", ")", 1, 1 } };
 static const BrdLangAutoPair s_yaml_auto[] = { { "{", "}", 1, 1, 1 }, { "[", "]", 1, 1, 1 }, { "(", ")", 1, 1, 1 }, { "'", "'", 1, 1, 3 }, { "\"", "\"", 1, 1, 3 }, { "`", "`", 1, 1, 3 } };
 
+static const char *const s_shaderlab_ext[] = { "shader", NULL };
+static const BrdLangBracketPair s_shaderlab_brackets[] = { { "{", "}", 1, 1 }, { "[", "]", 1, 1 }, { "(", ")", 1, 1 } };
+static const BrdLangAutoPair s_shaderlab_auto[] = { { "{", "}", 1, 1, 0 }, { "[", "]", 1, 1, 0 }, { "(", ")", 1, 1, 0 }, { "\"", "\"", 1, 1, 1 } };
+
+static const char *const s_hlsl_ext[] = { "hlsl", "hlsli", "fx", "fxh", "vsh", "psh", "cginc", "compute", NULL };
+static const BrdLangBracketPair s_hlsl_brackets[] = { { "{", "}", 1, 1 }, { "[", "]", 1, 1 }, { "(", ")", 1, 1 } };
+static const BrdLangAutoPair s_hlsl_auto[] = { { "{", "}", 1, 1, 0 }, { "[", "]", 1, 1, 0 }, { "(", ")", 1, 1, 0 }, { "\"", "\"", 1, 1, 0 } };
+
 const BrdLangEntry brd_lang_entries[] = {
     { BRD_LANG_JSON, "json", "JSON", s_json_ext, s_json_files, s_json_first, s_json_brackets, 2, s_json_auto, 6 },
     { BRD_LANG_JS, "js", "JavaScript", s_js_ext, NULL, s_js_first, s_js_brackets, 4, s_js_auto, 8 },
@@ -82,6 +90,8 @@ const BrdLangEntry brd_lang_entries[] = {
     { BRD_LANG_CSV, "csv", "CSV", s_csv_ext, NULL, NULL, NULL, 0, NULL, 0 },
     { BRD_LANG_PHP, "php", "PHP", s_php_ext, NULL, s_php_first, s_php_brackets, 3, s_php_auto, 6 },
     { BRD_LANG_YAML, "yaml", "YAML", s_yaml_ext, NULL, s_yaml_first, s_yaml_brackets, 3, s_yaml_auto, 6 },
+    { BRD_LANG_SHADERLAB, "shaderlab", "ShaderLab", s_shaderlab_ext, NULL, NULL, s_shaderlab_brackets, 3, s_shaderlab_auto, 4 },
+    { BRD_LANG_HLSL, "hlsl", "HLSL", s_hlsl_ext, NULL, NULL, s_hlsl_brackets, 3, s_hlsl_auto, 4 },
 };
 
 const size_t brd_lang_entry_count =

@@ -126,3 +126,14 @@ PHP-таблица выросла: 504→1002 состояний, 106.6k→142.0
 `src/highlighting-tests/yaml.yml`, oracle переснят (существующие дампы
 не изменились). Итог: `yaml` **100.00/100.0** (0 FP/FN); `cs`/`md`/`php`
 и остальные — без регресса.
+
+## 2026-11-10: ShaderLab и HLSL (волна 2, этапы B2–B3)
+
+Два новых A/B-языка из microsoft/vscode (commit `90ca413d`, MIT):
+`shaderlab` (`source.shaderlab`, `.shader`) и `hlsl` (`source.hlsl`,
+`.hlsl/.hlsli/.fx/.fxh/.vsh/.psh/.cginc/.compute`). Probe: 9 состояний /
+5426 инстр. и 4 / 3477, без skip и external_missing (ShaderLab встраивает
+HLSL через include). Блобы: 23.5 КБ и 13.1 КБ comp. Фикстуры —
+синтетические `src/corpus/shaderlab.shader` и `hlsl.hlsl`, oracle переснят
+(прежние дампы не изменились). Итог: `shaderlab` **100.00/100.0**,
+`hlsl` **100.00/100.0**; остальные языки без регресса.

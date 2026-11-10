@@ -34,7 +34,7 @@
 
 **A-таблицы (tier A)**: сжатые raw-deflate блобы `src/core/lex/types/brd_lex_vm_blob_<lang>.c` (~2.1 МиБ на 13 языков), ленивое разжатие tinfl (`src/core/lex/brd_lex_vm_blob.c`, вендор — `src/core/lex/miniz/`); регенерация и проверка — `python -I tools/gen_lex_vm.py --all` / `--check` (сверяет разжатый образ, не сжатые байты).
 
-**Языки подсветки**: A/B — 14 (+YAML/Unity, `source.yaml`); Unity-расширения (`.asset/.meta/.prefab/.unity/.mat/.anim/.controller/...`) → YAML, `.asmdef/.asmref/.shadergraph/.shadersubgraph` → JSON; бинарные файлы автоподсветку не получают (`BrdFile.is_binary`-гейт в `win_session.c`). Генераторы с `--check`: `gen_lex_vm.py`, `gen_lang_table.py`, `gen_lex_tables.py`, `make_lex_a_golden.py`.
+**Языки подсветки**: A/B — 16 (+YAML/Unity `source.yaml`, ShaderLab `source.shaderlab` `.shader`, HLSL `source.hlsl` `.hlsl/.hlsli/.fx/.fxh/.vsh/.psh/.cginc/.compute`); Unity-расширения (`.asset/.meta/.prefab/.unity/.mat/.anim/.controller/...`) → YAML, `.asmdef/.asmref/.shadergraph/.shadersubgraph` → JSON; бинарные файлы автоподсветку не получают (`BrdFile.is_binary`-гейт в `win_session.c`). Генераторы с `--check`: `gen_lex_vm.py`, `gen_lang_table.py`, `gen_lex_tables.py`, `make_lex_a_golden.py`.
 
 ## 2026-11-10 — scoped injections (batch/blade)
 
@@ -71,3 +71,9 @@
 **Генератор и VM.** `\p{Print}` в `PROP_RANGES` (единственное использование — YAML); вложенные классы `[a[b]]` в `_cls_atom` — union, семантика сверена с vscode-oniguruma (`[a[b]]` матчит a/b, не `]`); в VM добавлен `begin_eol` во фрейм стека (AStackNode.pad, хэш/сравнение/интерн) — `\G` доступен в начале строки, если begin поглотил EOL (аналог `beginRuleCapturedEOL` vscode-textmate). Без этого block-scalars закрывались на первой строке контента (YAML golden 99.10/98.1, «#» внутри scalar красился комментарием); после — **100.00/100.0**, все существующие goldens без изменений.
 
 **Числа/гейт.** Oracle переснят (`yaml.yml.oracle.json`, 87 строк; sha256 остальных 17 дампов не изменились). test fast 48/48, gate 49/49 + perf 3/3, `--check` квартет зелёный. Release не собирался (только по указанию).
+
+## 2026-11-10 — ShaderLab и HLSL (этапы B2–B3 волны 2)
+
+**Что сделано.** Два A/B-языка из microsoft/vscode (commit `90ca413d`, MIT): `shaderlab` (`source.shaderlab`, `.shader`) и `hlsl` (`source.hlsl`, `.hlsl/.hlsli/.fx/.fxh/.vsh/.psh/.cginc/.compute` по конфигу VS Code). Probe: 9 состояний / 5426 инстр. и 4 / 3477, без skip и external_missing (ShaderLab встраивает HLSL через include). Блобы: 23.5 КБ и 13.1 КБ comp. B-тир: `LANG_PLAIN` с `//`/`/* */`, кавычки, наборы ключевых слов. Реестр: enum/langdefs/gen_lang_table, manifest (extensions-секция, тот же коммит), CMake. Oracle: `shaderlab.shader.oracle.json`, `hlsl.hlsl.oracle.json` (синтетические семплы `src/corpus/`, EXT_SCOPE в dump_oracle.js дополнен); sha256 прежних 18 дампов не изменились. Golden: `shaderlab` и `hlsl` — **100.00/100.0**. Тесты: структурные +2, doc +4 (incremental, CGPROGRAM, cbuffer/комментарий), detect/smoke/brackets.
+
+**Гейт.** test fast 48/48, gate 49/49 + perf 3/3, `--check` квартет зелёный (16 блобов, 18 B-таблиц, 20 gold-фикстур). Release не собирался.

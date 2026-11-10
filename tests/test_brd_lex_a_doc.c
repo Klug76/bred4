@@ -391,6 +391,70 @@ UTEST_F(DocFixture, yaml_unity_header)
     EXPECT_EQ(BRD_LEX_K_STRING, kind);
 }
 
+UTEST_F(DocFixture, incremental_shaderlab)
+{
+    ASSERT_TRUE(open_text(utest_fixture,
+                          "Shader \"S\" {\n"
+                          "  Properties { _C (\"C\", Color) = (1,1,1,1) }\n"
+                          "  SubShader { Pass { CGPROGRAM\n"
+                          "  float4 frag() : SV_Target { return 0; }\n"
+                          "  ENDCG } }\n"
+                          "}\n", BRD_LANG_SHADERLAB));
+    run_incremental(utest_result, utest_fixture->doc, BRD_LANG_SHADERLAB,
+                    "Shader");
+}
+
+UTEST_F(DocFixture, incremental_hlsl)
+{
+    ASSERT_TRUE(open_text(utest_fixture,
+                          "cbuffer C : register(b0) {\n"
+                          "  float4 tint;\n"
+                          "};\n"
+                          "float4 PS() : SV_Target { return tint; }\n",
+                          BRD_LANG_HLSL));
+    run_incremental(utest_result, utest_fixture->doc, BRD_LANG_HLSL,
+                    "float4");
+}
+
+UTEST_F(DocFixture, shaderlab_cgprogram)
+{
+    ASSERT_TRUE(open_text(utest_fixture,
+                          "Shader \"S\" {\n"
+                          "    Pass {\n"
+                          "        CGPROGRAM\n"
+                          "        float4 frag() : SV_Target { return 0; }\n"
+                          "        ENDCG\n"
+                          "    }\n"
+                          "}\n", BRD_LANG_SHADERLAB));
+    BrdDoc *doc = utest_fixture->doc;
+    uint8_t kind = 0xFF;
+    ASSERT_TRUE(scan_all(doc));
+
+    ASSERT_TRUE(brd_lex_span_kind_at(doc, 2, 8, &kind));
+    EXPECT_EQ(BRD_LEX_K_KEYWORD, kind);
+}
+
+UTEST_F(DocFixture, hlsl_cbuffer)
+{
+    ASSERT_TRUE(open_text(utest_fixture,
+                          "cbuffer C : register(b0) {\n"
+                          "    float4 tint;\n"
+                          "};\n"
+                          "// note\n"
+                          "float4 PS() : SV_Target { return tint; }\n",
+                          BRD_LANG_HLSL));
+    BrdDoc *doc = utest_fixture->doc;
+    uint8_t kind = 0xFF;
+    ASSERT_TRUE(scan_all(doc));
+
+    ASSERT_TRUE(brd_lex_span_kind_at(doc, 0, 1, &kind));
+    EXPECT_EQ(BRD_LEX_K_TYPE, kind);
+    ASSERT_TRUE(brd_lex_span_kind_at(doc, 3, 3, &kind));
+    EXPECT_EQ(BRD_LEX_K_COMMENT, kind);
+    ASSERT_TRUE(brd_lex_span_kind_at(doc, 4, 26, &kind));
+    EXPECT_EQ(BRD_LEX_K_KEYWORD, kind);
+}
+
 /* Scoped injection: `%%F` is a repeat parameter inside the for block. */
 UTEST_F(DocFixture, batch_repeat_parameter)
 {

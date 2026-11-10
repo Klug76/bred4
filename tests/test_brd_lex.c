@@ -164,6 +164,16 @@ UTEST(lex, lang_from_path)
     EXPECT_EQ(BRD_LANG_JSON, brd_lang_from_path("x.asmref"));
     EXPECT_EQ(BRD_LANG_JSON, brd_lang_from_path("x.shadergraph"));
     EXPECT_EQ(BRD_LANG_JSON, brd_lang_from_path("x.shadersubgraph"));
+    EXPECT_EQ(BRD_LANG_SHADERLAB, brd_lang_from_path("x.shader"));
+    EXPECT_EQ(BRD_LANG_SHADERLAB, brd_lang_from_path("Assets/S.shader"));
+    EXPECT_EQ(BRD_LANG_HLSL, brd_lang_from_path("x.hlsl"));
+    EXPECT_EQ(BRD_LANG_HLSL, brd_lang_from_path("x.hlsli"));
+    EXPECT_EQ(BRD_LANG_HLSL, brd_lang_from_path("x.fx"));
+    EXPECT_EQ(BRD_LANG_HLSL, brd_lang_from_path("x.fxh"));
+    EXPECT_EQ(BRD_LANG_HLSL, brd_lang_from_path("x.vsh"));
+    EXPECT_EQ(BRD_LANG_HLSL, brd_lang_from_path("x.psh"));
+    EXPECT_EQ(BRD_LANG_HLSL, brd_lang_from_path("x.cginc"));
+    EXPECT_EQ(BRD_LANG_HLSL, brd_lang_from_path("x.compute"));
     EXPECT_EQ(BRD_LANG_NONE, brd_lang_from_path("Makefile"));
     EXPECT_EQ(BRD_LANG_NONE, brd_lang_from_path("x."));
     EXPECT_EQ(BRD_LANG_NONE, brd_lang_from_path(NULL));
@@ -197,6 +207,8 @@ UTEST(lex, lang_from_name_and_files)
     EXPECT_STREQ("JavaScript", brd_lang_display_name(BRD_LANG_JS));
     EXPECT_STREQ("C#", brd_lang_display_name(BRD_LANG_CS));
     EXPECT_STREQ("YAML", brd_lang_display_name(BRD_LANG_YAML));
+    EXPECT_STREQ("ShaderLab", brd_lang_display_name(BRD_LANG_SHADERLAB));
+    EXPECT_STREQ("HLSL", brd_lang_display_name(BRD_LANG_HLSL));
     EXPECT_STREQ("Plain Text", brd_lang_display_name(BRD_LANG_NONE));
 }
 
@@ -467,6 +479,8 @@ UTEST_F(LexFixture, all_languages_smoke)
         { BRD_LANG_CSV,  "a,\"b\",1\n" },
         { BRD_LANG_PHP,  "<?php $x = 1;\n" },
         { BRD_LANG_YAML, "key: true\n# comment\n" },
+        { BRD_LANG_SHADERLAB, "Shader \"S\" {\n    SubShader {}\n}\n" },
+        { BRD_LANG_HLSL, "float4 tint;\n" },
     };
     for (size_t i = 0; i < sizeof(samples) / sizeof(samples[0]); i++)
         EXPECT_TRUE(lex_sample(utest_fixture->pool, samples[i].text,
@@ -579,6 +593,13 @@ UTEST(lex, lang_brackets_and_auto_pairs)
     au = brd_lang_auto_pairs(BRD_LANG_YAML, &count);
     ASSERT_TRUE(au != NULL);
     EXPECT_EQ(6, count);
+
+    br = brd_lang_brackets(BRD_LANG_SHADERLAB, &count);
+    ASSERT_TRUE(br != NULL);
+    EXPECT_EQ(3, count);
+    au = brd_lang_auto_pairs(BRD_LANG_HLSL, &count);
+    ASSERT_TRUE(au != NULL);
+    EXPECT_EQ(4, count);
 }
 
 UTEST_MAIN();

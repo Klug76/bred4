@@ -1313,6 +1313,8 @@ static const GoldFixture k_gold_fixtures[] = {
     { BRD_LANG_CS, "cs" },
     { BRD_LANG_PS, "ps" },
     { BRD_LANG_YAML, "yaml" },
+    { BRD_LANG_SHADERLAB, "shaderlab" },
+    { BRD_LANG_HLSL, "hlsl" },
 };
 
 UTEST(lex_a_golden, coverage)
@@ -1470,6 +1472,24 @@ UTEST(lex_a_golden, yaml)
     GoldStats st;
     gold_run(utest_result, BRD_LANG_YAML, "yaml", &st);
     gold_report("yaml", &st);
+    ASSERT_TRUE(gold_agree_pct(&st) >= 99.5);
+    ASSERT_TRUE(gold_class_pct(&st) >= 99.0);
+}
+
+UTEST(lex_a_golden, shaderlab)
+{
+    GoldStats st;
+    gold_run(utest_result, BRD_LANG_SHADERLAB, "shaderlab", &st);
+    gold_report("shaderlab", &st);
+    ASSERT_TRUE(gold_agree_pct(&st) >= 99.5);
+    ASSERT_TRUE(gold_class_pct(&st) >= 99.0);
+}
+
+UTEST(lex_a_golden, hlsl)
+{
+    GoldStats st;
+    gold_run(utest_result, BRD_LANG_HLSL, "hlsl", &st);
+    gold_report("hlsl", &st);
     ASSERT_TRUE(gold_agree_pct(&st) >= 99.5);
     ASSERT_TRUE(gold_class_pct(&st) >= 99.0);
 }
