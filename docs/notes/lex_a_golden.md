@@ -100,3 +100,14 @@ C#-фикстура дополнена await-блоком (в т.ч. await с н
 остаётся line-bounded, как в vscode-textmate. `batch` 99.72/99.3
 (2 FN) — scoped injections, следующий этап. План —
 `plan_php_semantics_2026-11-10.md`.
+
+## 2026-11-10: scoped injections (batch/blade)
+
+Простые одно-scope `L:`-селекторы применяются в состояниях с их scope:
+batch `%%F` → **100.00/100.0** (было 99.72/2 FN), blade добавляет
+`text.html.basic` в `meta.embedded.php.blade` (doc-тест
+`php_blade_injection`). Сложные селекторы (`#php-tag`, HTML `R:`)
+остаются root-only. `php` — 100.00/99.6, остальные без регресса.
+PHP-таблица выросла: 504→1002 состояний, 106.6k→142.0k инструкций,
+файл +51% — цена полной HTML-грамматики внутри blade. План —
+`plan_scoped_injections_2026-11-10.md`.

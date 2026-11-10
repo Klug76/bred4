@@ -326,6 +326,23 @@ UTEST_F(DocFixture, incremental_bat)
     run_incremental(utest_result, utest_fixture->doc, BRD_LANG_BAT, "e");
 }
 
+/* Scoped injection: `%%F` is a repeat parameter inside the for block. */
+UTEST_F(DocFixture, batch_repeat_parameter)
+{
+    ASSERT_TRUE(open_text(utest_fixture,
+                          "for %%F in (*.bat) do (\n"
+                          "    echo Found file: %%F\n"
+                          ")\n", BRD_LANG_BAT));
+    BrdDoc *doc = utest_fixture->doc;
+    uint8_t kind = 0xFF;
+    ASSERT_TRUE(scan_all(doc));
+
+    ASSERT_TRUE(brd_lex_span_kind_at(doc, 0, 6, &kind));
+    EXPECT_EQ(BRD_LEX_K_VARIABLE, kind);
+    ASSERT_TRUE(brd_lex_span_kind_at(doc, 1, 23, &kind));
+    EXPECT_EQ(BRD_LEX_K_VARIABLE, kind);
+}
+
 UTEST_F(DocFixture, incremental_csv)
 {
     ASSERT_TRUE(open_text(utest_fixture,
@@ -783,6 +800,21 @@ UTEST_F(DocFixture, php_new_content_delimiters)
     EXPECT_EQ(BRD_LEX_K_PLAIN, kind);              /* support.class */
     ASSERT_TRUE(brd_lex_span_kind_at(doc, 1, 26, &kind));
     EXPECT_EQ(BRD_LEX_K_PUNCT, kind);              /* ) */
+}
+
+/* The blade injection adds HTML rules inside a meta.embedded.php.blade
+ * state (heredoc content). */
+UTEST_F(DocFixture, php_blade_injection)
+{
+    ASSERT_TRUE(open_text(utest_fixture,
+                          "<?php\n$x = <<<BLADE\n<b>Hello</b>\nBLADE;\n",
+                          BRD_LANG_PHP));
+    BrdDoc *doc = utest_fixture->doc;
+    uint8_t kind = 0xFF;
+    ASSERT_TRUE(scan_all(doc));
+
+    ASSERT_TRUE(brd_lex_span_kind_at(doc, 2, 1, &kind));
+    EXPECT_EQ(BRD_LEX_K_TAG, kind);
 }
 
 /* A scanner failure (caps pool exhaustion) is reported once and the
