@@ -192,7 +192,8 @@ build\bench_lex.exe --dump assets\3_in_1.php 305 12
 ### 5.2 Прочее
 
 - **T7.1 у всех 13 языков на A** (A7.7); B-спаны остаются фолбэком для длинных
-  строк/отказа A. C#: 112 FN из-за 54 правил с неограниченным lookbehind.
+  строк/отказа A. C# 112 FN/54 правила — исправлено 2026-11-10
+  (`lex_cs_lookbehind.md`), сейчас 100.00/100.0.
 - **JSON-ключи:** color-класс ключа — TYPE, не STRING, поэтому `{`/`[`
   внутри ключа-строки не фильтруется (редкий случай; решение — scope-флаг
   в A-спанах, A7.7/A8).
@@ -237,9 +238,9 @@ build\bench_lex.exe --dump assets\3_in_1.php 305 12
 | PS | 100.00% | 99.1% | ≥99.0 / ≥98.0 |
 | `html_small` | 100.00% | 98.1% | ≥99.5 / ≥94.0 |
 
-Остатки: BAT 2 FN, JS 9 FN, MD 17 FN (italic/bold/strikethrough,
-named-backref), PHP 9 FP 1 FN, TS 2 FN; C# 112 FN — 54 правила с
-неограниченным lookbehind не компилируются (порог по факту).
+Остатки (актуально на 2026-11-10): BAT 2 FN; PHP 9 FP. C#/JS/TS/MD
+доведены до 100.00 agree (C# class 100.0, MD 95.8) — см.
+`lex_cs_lookbehind.md`.
 
 ### Perf (`bench_lex`, 10 МБ, Release-перемер 2026-11-09)
 
