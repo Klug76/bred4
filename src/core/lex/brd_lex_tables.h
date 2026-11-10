@@ -15,3 +15,4 @@ extern const BrdLexTable brd_lex_table_ini;
 extern const BrdLexTable brd_lex_table_bat;
 extern const BrdLexTable brd_lex_table_csv;
 extern const BrdLexTable brd_lex_table_php;
+extern const BrdLexTable brd_lex_table_yaml;

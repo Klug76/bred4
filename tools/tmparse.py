@@ -213,6 +213,7 @@ PROP_RANGES = {
     "S": [(0x24, 0x24), (0x2B, 0x2B), (0x3C, 0x3E), (0x5E, 0x5E),
           (0x60, 0x60), (0x7C, 0x7C), (0x7E, 0x7E)],
     "Z": [(0x20, 0x20)],
+    "Print": [(0x20, 0x7E), (0x80, 0xFF)],
     "Space": [(0x09, 0x0D), (0x20, 0x20)],
     "Word": [(0x30, 0x39), (0x41, 0x5A), (0x5F, 0x5F), (0x61, 0x7A),
              (0x80, 0xFF)],
@@ -576,6 +577,10 @@ class Parser:
                 b.add_ranges(rng)
             self.i = self.n if end < 0 else end + 2
             return None
+        if c == "[":
+            sub = self._cls()
+            b.add_ranges(mask_to_ranges(cls_mask(sub.ranges, sub.neg)))
+            return None
         if c == "&" and self.s[self.i:self.i + 2] == "&&":
             self.unsupported = "class-intersection"
             self.i += 2
@@ -773,6 +778,21 @@ def cls_mask(ranges, neg):
     if neg:
         m = ALL_BYTES & ~m
     return m
+
+
+def mask_to_ranges(m):
+    ranges = []
+    lo = None
+    for b in range(256):
+        if (m >> b) & 1:
+            if lo is None:
+                lo = b
+        elif lo is not None:
+            ranges.append((lo, b - 1))
+            lo = None
+    if lo is not None:
+        ranges.append((lo, 255))
+    return ranges
 
 
 def to_bytes(node):

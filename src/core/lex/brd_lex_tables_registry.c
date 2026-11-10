@@ -16,4 +16,5 @@ const BrdLexTable *const brd_lex_tables[BRD_LANG_COUNT] = {
     [BRD_LANG_BAT] = &brd_lex_table_bat,
     [BRD_LANG_CSV] = &brd_lex_table_csv,
     [BRD_LANG_PHP] = &brd_lex_table_php,
+    [BRD_LANG_YAML] = &brd_lex_table_yaml,
 };

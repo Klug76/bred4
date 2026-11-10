@@ -257,5 +257,40 @@
       ]
     }
   },
+  "external": [
+    {
+      "dir": "yaml",
+      "repo": "redhat-developer/vscode-yaml",
+      "requested_branch": "main",
+      "commit": "ee915c0ff5164d1cf84d6369bf2f4934d52eafd4",
+      "commit_date": "2026-10-19T17:24:04Z",
+      "files": [
+        {
+          "name": "yaml.tmLanguage.json",
+          "path": "syntaxes/yaml.tmLanguage.json",
+          "url": "https://raw.githubusercontent.com/redhat-developer/vscode-yaml/ee915c0ff5164d1cf84d6369bf2f4934d52eafd4/syntaxes/yaml.tmLanguage.json",
+          "bytes": 17045,
+          "sha256": "f350b4e6b7f2a3f5153ebad52918a9851d9fa2bb5245cbb4a03fb85cda1b2b2e",
+          "status": "ok"
+        },
+        {
+          "name": "language-configuration.json",
+          "path": "language-configuration.json",
+          "url": "https://raw.githubusercontent.com/redhat-developer/vscode-yaml/ee915c0ff5164d1cf84d6369bf2f4934d52eafd4/language-configuration.json",
+          "bytes": 741,
+          "sha256": "2c3ac07ac83c6d43bb8c141d774d6b51e8014e9e95debdb7aee7216cbc9304f7",
+          "status": "ok"
+        },
+        {
+          "name": "LICENSE",
+          "path": "LICENSE",
+          "url": "https://raw.githubusercontent.com/redhat-developer/vscode-yaml/ee915c0ff5164d1cf84d6369bf2f4934d52eafd4/LICENSE",
+          "bytes": 1081,
+          "sha256": "2a6ebc3c5b441f0aef19c5190d17f5bfc1ab4f729db49fabb2db7d10bd9a6146",
+          "status": "ok"
+        }
+      ]
+    }
+  ],
   "commit_date": "2026-11-06T11:06:03Z"
 }

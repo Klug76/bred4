@@ -26,6 +26,7 @@ typedef enum {
     BRD_LANG_BAT,
     BRD_LANG_CSV,
     BRD_LANG_PHP,
+    BRD_LANG_YAML,
     BRD_LANG_COUNT
 } BrdLang;
 

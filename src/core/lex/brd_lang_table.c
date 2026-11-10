@@ -2,7 +2,7 @@
 #include "brd_lang.h"
 #include "brd_lang_table.h"
 
-static const char *const s_json_ext[] = { "json", "jsonc", "jsonl", NULL };
+static const char *const s_json_ext[] = { "json", "jsonc", "jsonl", "asmdef", "asmref", "shadergraph", "shadersubgraph", NULL };
 static const char *const s_json_files[] = { "package.json", "tsconfig.json", "jsconfig.json", "composer.json", NULL };
 static const char *const s_json_first[] = { "{", "[", NULL };
 static const BrdLangBracketPair s_json_brackets[] = { { "{", "}", 1, 1 }, { "[", "]", 1, 1 } };
@@ -62,6 +62,11 @@ static const char *const s_php_first[] = { "<?php", "<?=", NULL };
 static const BrdLangBracketPair s_php_brackets[] = { { "{", "}", 1, 1 }, { "[", "]", 1, 1 }, { "(", ")", 1, 1 } };
 static const BrdLangAutoPair s_php_auto[] = { { "{", "}", 1, 1, 1 }, { "[", "]", 1, 1, 1 }, { "(", ")", 1, 1, 1 }, { "'", "'", 1, 1, 3 }, { "\"", "\"", 1, 1, 3 }, { "/**", " */", 3, 3, 1 } };
 
+static const char *const s_yaml_ext[] = { "yaml", "yml", "asset", "meta", "prefab", "unity", "mat", "anim", "controller", "overridecontroller", "physicmaterial", "physicsmaterial2d", "guiskin", "fontsettings", "spriteatlas", NULL };
+static const char *const s_yaml_first[] = { "%YAML", "%TAG", "fileFormatVersion:", "--- !u!", NULL };
+static const BrdLangBracketPair s_yaml_brackets[] = { { "{", "}", 1, 1 }, { "[", "]", 1, 1 }, { "(", ")", 1, 1 } };
+static const BrdLangAutoPair s_yaml_auto[] = { { "{", "}", 1, 1, 1 }, { "[", "]", 1, 1, 1 }, { "(", ")", 1, 1, 1 }, { "'", "'", 1, 1, 3 }, { "\"", "\"", 1, 1, 3 }, { "`", "`", 1, 1, 3 } };
+
 const BrdLangEntry brd_lang_entries[] = {
     { BRD_LANG_JSON, "json", "JSON", s_json_ext, s_json_files, s_json_first, s_json_brackets, 2, s_json_auto, 6 },
     { BRD_LANG_JS, "js", "JavaScript", s_js_ext, NULL, s_js_first, s_js_brackets, 4, s_js_auto, 8 },
@@ -76,6 +81,7 @@ const BrdLangEntry brd_lang_entries[] = {
     { BRD_LANG_BAT, "bat", "Batch", s_bat_ext, NULL, s_bat_first, s_bat_brackets, 3, NULL, 0 },
     { BRD_LANG_CSV, "csv", "CSV", s_csv_ext, NULL, NULL, NULL, 0, NULL, 0 },
     { BRD_LANG_PHP, "php", "PHP", s_php_ext, NULL, s_php_first, s_php_brackets, 3, s_php_auto, 6 },
+    { BRD_LANG_YAML, "yaml", "YAML", s_yaml_ext, NULL, s_yaml_first, s_yaml_brackets, 3, s_yaml_auto, 6 },
 };
 
 const size_t brd_lang_entry_count =

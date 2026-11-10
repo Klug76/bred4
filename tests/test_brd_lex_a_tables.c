@@ -280,6 +280,11 @@ UTEST(lex_a_tables, ps)
     check_grammar(utest_result, BRD_LANG_PS, "ps");
 }
 
+UTEST(lex_a_tables, yaml)
+{
+    check_grammar(utest_result, BRD_LANG_YAML, "yaml");
+}
+
 UTEST(lex_a_tables, unsupported_languages)
 {
     static const BrdLang unsupported[] = {

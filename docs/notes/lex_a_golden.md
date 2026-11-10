@@ -111,3 +111,18 @@ batch `%%F` → **100.00/100.0** (было 99.72/2 FN), blade добавляет
 PHP-таблица выросла: 504→1002 состояний, 106.6k→142.0k инструкций,
 файл +51% — цена полной HTML-грамматики внутри blade. План —
 `plan_scoped_injections_2026-11-10.md`.
+
+## 2026-11-10: YAML/Unity (волна 2, этап B1)
+
+Новый A/B-язык `yaml` (root `source.yaml`, грамматика
+`redhat-developer/vscode-yaml`, MIT). `--probe` двух кандидатов: Red Hat —
+23 состояния / 1114 инструкций, без skip; VS Code bundle — 175 / 4934,
+9 skip; выбран Red Hat. Генератору понадобились `\p{Print}` в
+`PROP_RANGES` и **вложенные классы** `[^\s[-?:,...]]` (Oniguruma-семантика
+`[a[b]]` проверена через vscode-oniguruma: union, `]` не матчится). В VM
+`\G` теперь доступен в начале строки, если begin поглотил EOL (аналог
+`beginRuleCapturedEOL` vscode-textmate) — без этого block-scalars
+закрывались на первой строке контента. Фикстура `yaml.gold` — из
+`src/highlighting-tests/yaml.yml`, oracle переснят (существующие дампы
+не изменились). Итог: `yaml` **100.00/100.0** (0 FP/FN); `cs`/`md`/`php`
+и остальные — без регресса.

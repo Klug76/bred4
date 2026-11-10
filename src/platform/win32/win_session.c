@@ -7,9 +7,10 @@
 #include <string.h>
 #include <wchar.h>
 
-/* Per-file language wins; "" means auto (name, then first-line sniff). */
+/* Per-file language wins; "" means auto (name, then first-line sniff).
+ * Binary files never get an automatic language (Unity .asset/.meta). */
 static void attach_language(BrdDoc *doc, const WCHAR *path,
-                            const char *lang_name)
+                            const char *lang_name, bool is_binary)
 {
     if (!doc) return;
     BrdLang lang = BRD_LANG_NONE;
@@ -24,6 +25,10 @@ static void attach_language(BrdDoc *doc, const WCHAR *path,
             brd_lex_attach(doc, BRD_LANG_NONE);
             return;
         }
+    }
+    if (is_binary) {
+        brd_lex_attach(doc, BRD_LANG_NONE);
+        return;
     }
     if (path && path[0]) {
         char utf8[MAX_PATH * 3];
@@ -100,7 +105,7 @@ void win_session_install_new(WinSession *s, BrdDoc *doc)
     s->meta.encoding = BRD_ENC_UTF8;
     s->meta.eol_policy = BRD_EOL_NONE;
     if (doc) doc->paste_eol = BRD_EOL_CRLF;
-    attach_language(doc, NULL, NULL);
+    attach_language(doc, NULL, NULL, false);
 }
 
 void win_session_install_file(WinSession *s, BrdFile *file, BrdDoc *doc,
@@ -128,7 +133,8 @@ void win_session_install_file(WinSession *s, BrdFile *file, BrdDoc *doc,
         s->meta.lang[sizeof(s->meta.lang) - 1] = 0;
     }
     s->meta.disk = disk ? *disk : win_file_stat(s->meta.path);
-    attach_language(doc, s->meta.path, s->meta.lang);
+    attach_language(doc, s->meta.path, s->meta.lang,
+                    file && file->is_binary);
 }
 
 void win_session_install_recovery(WinSession *s, BrdFile *file, BrdDoc *doc,
@@ -159,7 +165,8 @@ void win_session_install_recovery(WinSession *s, BrdFile *file, BrdDoc *doc,
     s->meta.saved_once = true;
     if (doc && info->eol_policy != BRD_EOL_NONE)
         doc->paste_eol = info->eol_policy;
-    attach_language(doc, s->meta.path, s->meta.lang);
+    attach_language(doc, s->meta.path, s->meta.lang,
+                    file && file->is_binary);
 }
 
 void win_session_save_committed(WinSession *s, const WCHAR *path,
@@ -264,14 +271,16 @@ bool win_session_set_language(WinSession *s, BrdLang lang)
 void win_session_refresh_language(WinSession *s)
 {
     if (!s || !s->doc) return;
-    attach_language(s->doc, s->meta.path, s->meta.lang);
+    attach_language(s->doc, s->meta.path, s->meta.lang,
+                    s->file && s->file->is_binary);
 }
 
 void win_session_set_language_auto(WinSession *s)
 {
     if (!s || !s->doc) return;
     s->meta.lang[0] = 0;
-    attach_language(s->doc, s->meta.path, NULL);
+    attach_language(s->doc, s->meta.path, NULL,
+                    s->file && s->file->is_binary);
 }
 
 int32_t win_session_mru_encoding(const WinSession *s)

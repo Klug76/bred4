@@ -326,6 +326,71 @@ UTEST_F(DocFixture, incremental_bat)
     run_incremental(utest_result, utest_fixture->doc, BRD_LANG_BAT, "e");
 }
 
+UTEST_F(DocFixture, incremental_yaml)
+{
+    ASSERT_TRUE(open_text(utest_fixture,
+                          "key: value\n"
+                          "list:\n"
+                          "  - one\n"
+                          "  - two\n"
+                          "block: |\n"
+                          "  text\n"
+                          "flag: true\n", BRD_LANG_YAML));
+    run_incremental(utest_result, utest_fixture->doc, BRD_LANG_YAML, "key");
+}
+
+UTEST_F(DocFixture, yaml_comment_vs_string)
+{
+    ASSERT_TRUE(open_text(utest_fixture,
+                          "# note\n"
+                          "a: \"x # y\"\n"
+                          "b: 'z'\n", BRD_LANG_YAML));
+    BrdDoc *doc = utest_fixture->doc;
+    uint8_t kind = 0xFF;
+    ASSERT_TRUE(scan_all(doc));
+
+    ASSERT_TRUE(brd_lex_span_kind_at(doc, 0, 2, &kind));
+    EXPECT_EQ(BRD_LEX_K_COMMENT, kind);
+    ASSERT_TRUE(brd_lex_span_kind_at(doc, 1, 7, &kind));
+    EXPECT_EQ(BRD_LEX_K_STRING, kind);
+}
+
+UTEST_F(DocFixture, yaml_block_scalar)
+{
+    ASSERT_TRUE(open_text(utest_fixture,
+                          "literal: |\n"
+                          "  line one\n"
+                          "  # not a comment\n"
+                          "folded: >\n"
+                          "  two\n"
+                          "next: true\n", BRD_LANG_YAML));
+    BrdDoc *doc = utest_fixture->doc;
+    uint8_t kind = 0xFF;
+    ASSERT_TRUE(scan_all(doc));
+
+    ASSERT_TRUE(brd_lex_span_kind_at(doc, 1, 4, &kind));
+    EXPECT_EQ(BRD_LEX_K_STRING, kind);
+    ASSERT_TRUE(brd_lex_span_kind_at(doc, 2, 4, &kind));
+    EXPECT_EQ(BRD_LEX_K_STRING, kind);
+}
+
+UTEST_F(DocFixture, yaml_unity_header)
+{
+    ASSERT_TRUE(open_text(utest_fixture,
+                          "%YAML 1.1\n"
+                          "--- !u!1 &1\n"
+                          "GameObject:\n"
+                          "  m_Name: Cube\n", BRD_LANG_YAML));
+    BrdDoc *doc = utest_fixture->doc;
+    uint8_t kind = 0xFF;
+    ASSERT_TRUE(scan_all(doc));
+
+    ASSERT_TRUE(brd_lex_span_kind_at(doc, 2, 1, &kind));
+    EXPECT_EQ(BRD_LEX_K_TAG, kind);
+    ASSERT_TRUE(brd_lex_span_kind_at(doc, 3, 11, &kind));
+    EXPECT_EQ(BRD_LEX_K_STRING, kind);
+}
+
 /* Scoped injection: `%%F` is a repeat parameter inside the for block. */
 UTEST_F(DocFixture, batch_repeat_parameter)
 {
