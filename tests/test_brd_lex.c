@@ -251,7 +251,7 @@ UTEST_F(LexFixture, multiline_comment)
                           BRD_LANG_JSON));
     const BrdLexSpan *spans = NULL;
     int n = lex_whole(utest_fixture->doc, 0, &spans);
-    EXPECT_EQ(BRD_LEX_K_COMMENT, kind_at(spans, n, 0));
+    EXPECT_EQ(BRD_LEX_K_PUNCT, kind_at(spans, n, 0));     /* slash */
     EXPECT_EQ(BRD_LEX_K_COMMENT, kind_at(spans, n, 6));
 
     n = lex_whole(utest_fixture->doc, 1, &spans);
@@ -261,7 +261,7 @@ UTEST_F(LexFixture, multiline_comment)
     EXPECT_EQ(BRD_LEX_K_COMMENT, spans[0].kind);
 
     n = lex_whole(utest_fixture->doc, 2, &spans);
-    EXPECT_EQ(BRD_LEX_K_COMMENT, kind_at(spans, n, 0));
+    EXPECT_EQ(BRD_LEX_K_PUNCT, kind_at(spans, n, 0));     /* star */
     EXPECT_EQ(0, kind_at(spans, n, 3));   /* x after the close */
 }
 

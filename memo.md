@@ -31,11 +31,16 @@
 **Стеки в bred4_dbg.log**: атрибуция по ближайшим ПУБЛИЧНЫМ символам, статические функции doc-ядра (blob_*, split_line_at…) показываются именами соседей — не доверять именам в стеке без сверки по PDB/дизасму; DebugStatic — /Od без инлайна/RTC, но лог-функция стека (win_log.c) всё равно может промахнуться по функциональному границу.
 
 <!-- LOG -->
+## 2026-11-10 — C# lookbehind и captures.*.patterns
 
-## 2026-11-10 — рефакторинг: A-тир и общий span-кэш (этап 3)
+**Что сделано.** Генератор: unbounded lookbehind больше не skip — компилируется как line-bounded (`BrdLexVmIns.mask = 0xFFFF`); в `BrdLexVmProg` добавлен `last_mask_plus1` (last-byte prefilter по NFA: `\.\s*` → `{'.', пробелы}`, `using` → `{'g'}`, backref-тело — без фильтра). VM `lookbehind_ok` ограничивает ширину началом строки, отсекает кандидатов по last-/first-mask и прокидывает `init` в sub-program (это закрыло MD `(?<=_\1)`). `skip_patterns` больше не режется до 80 символов и печатается при `LEX_VM_DUMP_SKIP=1`.
 
-**Разрез.** A-тир вынесен в `brd_lex_a.c` (+`brd_lex_a.h`): `lexa_release`, `lexa_reset_watermark`, `lexa_line_spans`, публичные `brd_lex_scan_*`/`brd_lex_valid_to`/`brd_lex_note_content_change*`; статики `a_buf_ensure`, `a_eol_bytes`, `a_version_guard`, `a_scan_rows`, `a_cache_hit`. Общий span-кэш и kind-map — в `brd_lex_spans.c` (`BrdLexSpans`, `lexs_*`). `line_spans_b` переехал в `brd_lex_b.c` как `lexb_line_spans` (state + seed + окно в одном модуле). `brd_lex_internal.h` определяет `struct BrdLex`; его видят только фасад и A, B/сканер/spans работают через свои структуры.
+**captures.*.patterns.** `capture_entries` собирает для capture с `patterns` вложенное состояние (resolve includes, кэш по `id(pats)`, защита от рекурсии); `BrdLexVmCapMap.sub_state` + флаг `SUBSTATE`; `scan_capture` перетокенизирует подстроку через `scan_one_line` (локальный стек 8 кадров, параметры `root_state`/`max_depth`, `cap_depth < 8`). Дополнительно `captures` на begin/end-правилах теперь fallback к `beginCaptures`/`endCaptures`/`whileCaptures`. Zero-width push'и (nested `\G`-begin) ретраятся на той же позиции до 8 раз — без этого `type-pattern` терял первый символ.
 
-**Итог.** `brd_lex.c` 891 → 275 строк; a 370, b 390, spans 108, scan_b 1149. `brd_lex.h` не менялся. `brd_lex_note_content_change*` оставлены в фасаде — они вызывают `doc_over_cap`/`a_disable` (attach-политика).
+**Golden (Debug).** C# 95.49/96.9 (FN 112) → **100.00/100.0, FN 0**; JS 99.50 (FN 9) → 100.00; TS 99.69 (FN 2) → 100.00; MD 98.99 (FN 17) → 100.00, class 91.5→95.8; HTML 99.9→100.0 class; PHP 98.34→98.51 (FN 0, FP 9 — прежние); XML class 82.7→100.0; JSON/INI class →100.0. Batch 2 FN и PHP 9 FP — предсуществующие.
 
-**Проверки.** Debug/Release `/WX`; `test_brd_lex` 18/18, `test_brd_lex_a` 43/43, `test_brd_lex_a_doc` 37/37, `test_brd_lex_a_tables` 15/15, `test_brd_bracket` 19/19; `test.bat fast` 47/47; `gate.bat` 48/48 + perf 3/3; `gate.bat release` 48/48 + perf 3/3; `--slice sample_minified` Debug 31.0 мс / Release 13.9 мс — как до.
+**Таблицы.** C# ins 33321→34895 (+4.7%); MD 161653→191612 (+18.5%, вложенные fence-грамматики); PHP 79713→106598 (+33.7%); `gen_lex_vm --all --check`, `make_lex_a_golden --check`, `gen_lang_table --check` сходятся.
+
+**Проверки.** `test.bat fast` 47/47; `gate.bat` 48/48 + perf 3/3; `test_brd_lex_a` 44/44. Perf: adversarial-строка 32 КБ «пробелы + токен» — предсуществующая квадратика (старый Release ~19 с, Debug ~100 с; вклад lookbehind <1%); `--slice sample_minified` 2 МБ — 0.75 мс (B-тир). Release-гейт не запускался (нужно явное разрешение).
+
+**Остаток.** PHP 9 FP и batch 2 FN — старые приближения, не регресс. Отчёт: `docs/notes/lex_cs_lookbehind.md`; план — `docs/notes/plan_cs_lookbehind_2026-11-10.md`.

@@ -72,7 +72,7 @@
 | **`a_oom` → тост** | ок, с оговоркой | Core покрыт тестом (`scan_failed_falls_back_to_b` + шов `brd_lex_debug_set_cap_limit`); UI-латч `g_lex_fail_doc` в `win_main.c` тестами не покрыт (headless-проверка тоста — кандидат). |
 | **Рендер спанов (last-wins + абсолютные смещения)** | ок | Регресс `mega_line_tail_styles` ловит класс «относительные `slice_cl` vs абсолютные спаны» (h_scroll ≠ 0) — рекомендация из side-chat выполнена. |
 | **Генератор: guard'ы, `(?i)`-скоуп, удаление disp** | ок | `(?i)`/`(?x)` скоупятся группой (`_sub_expr`); `mask-id`/`ext-slots` — `UnsupportedRule` со счётчиком; `--check` сходится, golden не сдвинулся. |
-| **A-таблицы TS/C#/PS** | ок | TS 99.69/100, PS 100/99.1; C# 95.49/96.9 — 112 FN из-за 54 правил с неограниченным lookbehind (открытый пункт, кандидат A8+). |
+| **A-таблицы TS/C#/PS** | ок | TS 99.69/100, PS 100/99.1; C# 95.49/96.9 — 112 FN приписаны lookbehind, но на деле это `captures.*.patterns` (типы `#type`, `#assignment-operators`). **Исправлено 2026-11-10:** line-bounded lookbehind + вложенная токенизация captures; C# **100.00/100.0, FN 0**, TS/JS тоже 100.00. Отчёт — `lex_cs_lookbehind.md`. |
 | **`--slice`/`--bracket` в bench_lex** | ок | Диагностика воспроизводима; вывод таймингов пригоден для lex_perf. |
 
 ## 3. Сводка и рекомендации

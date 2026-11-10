@@ -116,11 +116,14 @@ Debug 31 мс, Release 13.9 мс.
 
 ## 5. Что осталось
 
-1. **C# lookbehind** — единственный крупный пункт аудита: golden C#
-   95.49/96.9, 112 FN из-за 54 правил с неограниченным lookbehind.
-   Статус: правила **не компилируются** (`UnsupportedRule("lb-unbounded")`),
-   см. `tools/gen_lex_vm.py` (`MAX_LB = 32`, обработка `tm.Look` около
-   строки 380) и `tools/grammars/csharp/csharp.tmLanguage.json`.
+1. **C# lookbehind — сделан 2026-11-10.** 54 skip'а оказались одним
+   паттерном `(?<!\.\s*)\b(await)\b` (2 узла грамматики), а 112 FN — не
+   lookbehind, а необработанными `captures.*.patterns` (`#type`,
+   `#assignment-operators`). Реализованы line-bounded unbounded lookbehind,
+   вложенная токенизация capture-паттернов, `captures`-fallback на
+   begin/end и zero-width retry для `\G`-begin. Golden C# **100.00/100.0,
+   FN 0**; JS/TS — 100.00; MD — 100.00 (class 95.8). Подробности:
+   `lex_cs_lookbehind.md`, план — `plan_cs_lookbehind_2026-11-10.md`.
 2. **Документированные ограничения** (не баги, см. audit §3 и `brd_lex.h`):
    - нейтральный fallback после 2048 строк;
    - PS-закрытие here-string только в колонке 0 (PS 7 с отступом не
@@ -130,27 +133,32 @@ Debug 31 мс, Release 13.9 мс.
    - PHP-инъекция только на корне;
    - посессивные квантификаторы как жадные;
    - A-тир пропускает строки >32 КБ;
-   - PHP/C# и прочие приближения B-таблиц.
+   - PHP/C# и прочие приближения B-таблиц;
+   - PHP 9 FP и batch 2 FN в golden — прежние приближения.
 3. **Опционально:** этап 4 рефакторинга — вынести поля A-тира в отдельный
    `BrdLexA` (сейчас они лежат прямо в `struct BrdLex`, функции — в
    `brd_lex_a.c`). Не нужно, пока A не начнёт расти.
+4. **Опционально (perf):** предсуществующая квадратика на 32-КБ строках
+   с длинным run'ом одного класса (не связана с lookbehind).
 
-## 6. Как начинать C# lookbehind
+## 6. Как делался C# lookbehind (итог)
 
-1. Снять текущую картину: прогнать `python -I tools/gen_lex_vm.py --all`
-   и собрать список `UnsupportedRule` по C# (счётчики уже есть;
-   при необходимости добавить дамп rule id → причина).
-2. Разделить 54 правила на группы: (a) lookbehind фиксированной ширины
-   ≤ `MAX_LB` — уже поддержан; (b) lookbehind большей, но ограниченной
-   ширины — поднять `MAX_LB` (проверить память/скорость); (c) истинно
-   неограниченный — либо backward-проверка в VM (новый тип assert с
-   обратным матчем), либо переписать правило через контекстные assert'ы.
-3. После каждого шага: `python -I tools/gen_lex_vm.py --all`,
-   `python -I tools/make_lex_a_golden.py --check`, золото C#,
-   `test.bat fast`, `gate.bat`.
-4. Критерий приёмки: C# golden без регресса, число FN заметно ниже 112;
-   Debug/Release гейты зелёные; `lex_perf` Release — без регресса больше
-   ~10%.
+Исходная гипотеза §6 (разделить 54 правила на группы и поднимать
+`MAX_LB`) не подтвердилась: неограниченных тел всего три (`\.\s*`,
+`using`, `_\1`), все ограниченные ≤32 уже компилировались. Сделано:
+
+1. `lb-unbounded` компилируется как line-bounded (`mask = 0xFFFF`):
+   vscode-textmate токенизирует строку целиком, lookbehind не видит
+   предыдущую строку.
+2. Last-byte prefilter в `BrdLexVmProg` (иначе O(n²) на каждой `a`).
+3. `init` в lookbehind sub-program — для backref-тел (MD strikethrough).
+4. `captures.*.patterns` — вложенная перетокенизация capture-подстроки;
+   именно это дало 112→0 FN.
+5. `captures` как fallback для begin/end/while и zero-width retry —
+   добили class/FN.
+
+Критерий §6.4 выполнен: C# FN 112→0, гейты Debug зелёные, perf без
+регресса.
 
 ## 7. Рабочая копия и SVN
 

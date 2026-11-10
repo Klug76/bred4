@@ -701,6 +701,65 @@ UTEST_F(DocFixture, span_kind_a_for_ts)
     EXPECT_EQ(BRD_LEX_K_COMMENT, kind);
 }
 
+/* (?<!\.\s*)\b(await)\b is line-bounded: a dot on the previous line does
+ * not suppress the keyword, a dot plus spaces on the same line does. */
+UTEST_F(DocFixture, cs_await_context)
+{
+    ASSERT_TRUE(open_text(utest_fixture,
+                          "class P {\n"
+                          "  void M() {\n"
+                          "    var a = await F();\n"
+                          "    var b = obj.await;\n"
+                          "    var c = obj.   await;\n"
+                          "    var d = 1 + await G();\n"
+                          "    foo.\n"
+                          "await H();\n"
+                          "  }\n"
+                          "}\n", BRD_LANG_CS));
+    BrdDoc *doc = utest_fixture->doc;
+    uint8_t kind = 0xFF;
+    ASSERT_TRUE(scan_all(doc));
+
+    ASSERT_TRUE(brd_lex_span_kind_at(doc, 2, 12, &kind));
+    EXPECT_EQ(BRD_LEX_K_OPERATOR, kind);
+    ASSERT_TRUE(brd_lex_span_kind_at(doc, 3, 16, &kind));
+    EXPECT_NE(BRD_LEX_K_KEYWORD, kind);
+    ASSERT_TRUE(brd_lex_span_kind_at(doc, 4, 19, &kind));
+    EXPECT_NE(BRD_LEX_K_KEYWORD, kind);
+    ASSERT_TRUE(brd_lex_span_kind_at(doc, 5, 16, &kind));
+    EXPECT_EQ(BRD_LEX_K_OPERATOR, kind);
+    ASSERT_TRUE(brd_lex_span_kind_at(doc, 7, 0, &kind));
+    EXPECT_EQ(BRD_LEX_K_OPERATOR, kind);
+}
+
+/* Capture entries with `patterns` are re-tokenized: builtin/user types,
+ * nested type arguments and the assignment operator get oracle scopes. */
+UTEST_F(DocFixture, cs_capture_patterns)
+{
+    ASSERT_TRUE(open_text(utest_fixture,
+                          "class C {\n"
+                          "  string s;\n"
+                          "  List<List<int>> xs;\n"
+                          "  void M() { var q = new Exception(); x = 1; }\n"
+                          "}\n", BRD_LANG_CS));
+    BrdDoc *doc = utest_fixture->doc;
+    uint8_t kind = 0xFF;
+    ASSERT_TRUE(scan_all(doc));
+
+    ASSERT_TRUE(brd_lex_span_kind_at(doc, 1, 2, &kind));
+    EXPECT_EQ(BRD_LEX_K_KEYWORD, kind);          /* string */
+    ASSERT_TRUE(brd_lex_span_kind_at(doc, 2, 2, &kind));
+    EXPECT_EQ(BRD_LEX_K_TYPE, kind);             /* List */
+    ASSERT_TRUE(brd_lex_span_kind_at(doc, 2, 6, &kind));
+    EXPECT_EQ(BRD_LEX_K_PUNCT, kind);            /* < */
+    ASSERT_TRUE(brd_lex_span_kind_at(doc, 2, 12, &kind));
+    EXPECT_EQ(BRD_LEX_K_KEYWORD, kind);          /* int */
+    ASSERT_TRUE(brd_lex_span_kind_at(doc, 3, 25, &kind));
+    EXPECT_EQ(BRD_LEX_K_TYPE, kind);             /* Exception */
+    ASSERT_TRUE(brd_lex_span_kind_at(doc, 3, 19, &kind));
+    EXPECT_EQ(BRD_LEX_K_OPERATOR, kind);         /* = */
+}
+
 /* A scanner failure (caps pool exhaustion) is reported once and the
  * document drops to tier B instead of keeping stale A spans. */
 UTEST_F(DocFixture, scan_failed_falls_back_to_b)

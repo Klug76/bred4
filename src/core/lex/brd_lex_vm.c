@@ -16,6 +16,9 @@
 #define EXT_SLOTS        8
 #define EXT_ATOM_MAX   256
 
+#define CAPTURE_STACK      8
+#define MAX_CAPTURE_DEPTH  8
+
 #define TP_ICASE    1
 #define TP_OPT_BS   2
 #define TP_LEAD_WB  4
@@ -81,6 +84,7 @@ typedef struct {
     int line_start, line_end, line_limit;
     int depth;
     int anchor;            /* \G position, -1 = unset */
+    uint8_t cap_depth;     /* nested capture-pattern scans */
 } Mctx;
 
 typedef struct {
@@ -118,7 +122,13 @@ static int32_t match_prog(Mctx *c, uint32_t prog_id, int pos, int scan_start,
                           const uint32_t *init, uint32_t *out,
                           int require_end);
 static int lookbehind_ok(Mctx *c, const BrdLexVmIns *in, int pos,
-                         int scan_start);
+                         int scan_start, const uint32_t *init);
+static void scan_one_line(Mctx *c, Frame *stack, int *depth, int max_depth,
+                          uint32_t root_state, BrdLexVmSpan *out,
+                          uint32_t cap, uint32_t *count, bool *overflow);
+static void scan_capture(Mctx *c, uint32_t state, int s, int e,
+                         BrdLexVmSpan *out, uint32_t cap,
+                         uint32_t *count, bool *overflow);
 static int xml_empty_ok(const Mctx *c, uint32_t s0, uint32_t s1, int pos);
 
 static inline const BrdLexVmIns *ins_at(const BrdLexVmGrammar *g, uint32_t i)
@@ -515,7 +525,7 @@ static void add_thread_fast(Mctx *c, Scratch *sc, uint32_t st, uint32_t *out,
         case BRD_LEX_VM_OP_LOOK: {
             int ok;
             if (in->arg == 3 || in->arg == 4) {
-                ok = lookbehind_ok(c, in, pos, scan_start);
+                ok = lookbehind_ok(c, in, pos, scan_start, NULL);
                 if (in->arg == 4) ok = !ok;
             } else {
                 int r = match_prog(c, in->a, pos, scan_start, NULL, NULL, -1);
@@ -683,7 +693,13 @@ static void add_thread_caps(Mctx *c, Scratch *sc, uint32_t st, uint32_t cap,
         case BRD_LEX_VM_OP_LOOK: {
             int ok;
             if (in->arg == 3 || in->arg == 4) {
-                ok = lookbehind_ok(c, in, pos, scan_start);
+                const uint32_t *init = NULL;
+                uint32_t linit[BRD_LEX_VM_MAX_SLOTS];
+                if (prog_at(c->g, in->a)->has_backref) {
+                    caps_resolve(c->vm, th.cap, c->init, linit);
+                    init = linit;
+                }
+                ok = lookbehind_ok(c, in, pos, scan_start, init);
                 if (in->arg == 4) ok = !ok;
             } else {
                 uint32_t linit[BRD_LEX_VM_MAX_SLOTS];
@@ -815,14 +831,22 @@ static int32_t match_caps(Mctx *c, const BrdLexVmProg *p, int pos,
 /* ── lookbehind program / XML specializations ─────────────────────────── */
 
 static int lookbehind_ok(Mctx *c, const BrdLexVmIns *in, int pos,
-                         int scan_start)
+                         int scan_start, const uint32_t *init)
 {
+    const BrdLexVmProg *lp = prog_at(c->g, in->a);
+    uint32_t lm = lp->last_mask_plus1;
+    if (lm && pos > c->line_start
+        && !mask_has(mask_at(c->g, lm - 1u), c->s[pos - 1]))
+        return 0;
     int max_width = in->mask;
-    if (max_width <= 0) max_width = 0;
+    if (max_width == (int)BRD_LEX_VM_LB_UNBOUNDED)
+        max_width = pos - c->line_start;
     for (int w = 0; w <= max_width; w++) {
         int start = pos - w;
-        if (start < c->line_start) continue;
-        int r = match_prog(c, in->a, start, scan_start, NULL, NULL, pos);
+        if (start < c->line_start) break;
+        if (start >= c->line_limit) continue;
+        if (!first_ok(lp, c->s[start])) continue;
+        int r = match_prog(c, in->a, start, scan_start, init, NULL, pos);
         if (r >= 0) return 1;
     }
     return 0;
@@ -1066,22 +1090,27 @@ static void emit_span(const Mctx *c, BrdLexVmSpan *out, uint32_t cap,
     (*count)++;
 }
 
-static void emit_map(const Mctx *c, BrdLexVmSpan *out, uint32_t cap,
+static void emit_map(Mctx *c, BrdLexVmSpan *out, uint32_t cap,
                      uint32_t *count, bool *overflow, uint32_t off,
                      uint32_t n, const uint32_t *caps, int match_start,
                      int match_end)
 {
     for (uint32_t i = 0; i < n; i++) {
         const BrdLexVmCapMap *m = &c->g->capmaps[off + i];
+        int s, e;
         if (m->flags & BRD_LEX_VM_CAPMAP_WHOLE) {
-            emit_span(c, out, cap, count, overflow, match_start, match_end,
-                      m->kind);
-            continue;
+            s = match_start;
+            e = match_end;
+        } else {
+            uint32_t cs = caps[2 * m->slot];
+            uint32_t ce = caps[2 * m->slot + 1];
+            if (cs == UINT32_MAX || ce == UINT32_MAX || ce <= cs) continue;
+            s = (int)cs;
+            e = (int)ce;
         }
-        uint32_t s = caps[2 * m->slot];
-        uint32_t e = caps[2 * m->slot + 1];
-        if (s == UINT32_MAX || e == UINT32_MAX || e <= s) continue;
-        emit_span(c, out, cap, count, overflow, (int)s, (int)e, m->kind);
+        emit_span(c, out, cap, count, overflow, s, e, m->kind);
+        if (m->flags & BRD_LEX_VM_CAPMAP_SUBSTATE)
+            scan_capture(c, m->sub_state, s, e, out, cap, count, overflow);
     }
 }
 
@@ -1131,9 +1160,9 @@ static int try_end(Mctx *c, const BrdLexVmState *s, Frame *stack, int *depth,
 
 /* ── line / text drivers ──────────────────────────────────────────────── */
 
-static void scan_one_line(Mctx *c, Frame *stack, int *depth,
-                          BrdLexVmSpan *out, uint32_t cap, uint32_t *count,
-                          bool *overflow)
+static void scan_one_line(Mctx *c, Frame *stack, int *depth, int max_depth,
+                          uint32_t root_state, BrdLexVmSpan *out,
+                          uint32_t cap, uint32_t *count, bool *overflow)
 {
     const BrdLexVmGrammar *g = c->g;
     c->anchor = -1;
@@ -1157,7 +1186,7 @@ static void scan_one_line(Mctx *c, Frame *stack, int *depth,
             (*depth)--;
             if (*depth < 1) {
                 *depth = 1;
-                stack[0].state = g->root_state;
+                stack[0].state = root_state;
                 stack[0].ext_idx = 0;
                 stack[0].anchor = UINT32_MAX;
                 memset(stack[0].caps, 0xFF, sizeof(stack[0].caps));
@@ -1176,6 +1205,7 @@ static void scan_one_line(Mctx *c, Frame *stack, int *depth,
 
     int pos = line_pos;
     int zero_pos = -1;
+    int zero_count = 0;
     while (pos < c->line_limit) {
         const BrdLexVmState *s = state_at(g, stack[*depth - 1].state);
         int base_kind = frame_base_kind(g, stack, *depth);
@@ -1183,7 +1213,7 @@ static void scan_one_line(Mctx *c, Frame *stack, int *depth,
         int handled = 0;
 
         if (!s->end_last) {
-            handled = try_end(c, s, stack, depth, g->root_state, out, cap,
+            handled = try_end(c, s, stack, depth, root_state, out, cap,
                               count, overflow, &pos, &zero_pos);
             if (handled) continue;
         }
@@ -1204,9 +1234,9 @@ static void scan_one_line(Mctx *c, Frame *stack, int *depth,
             }
             if (r->push != BRD_LEX_VM_NO_PUSH) {
                 int nd = *depth + 1;
-                if (nd > MAX_STACK) {
-                    nd = MAX_STACK;
-                    *depth = MAX_STACK - 1;
+                if (nd > max_depth) {
+                    nd = max_depth;
+                    *depth = max_depth - 1;
                 }
                 uint32_t ext_idx = 0;
                 if (c->st && (uint32_t)r->push < g->state_count
@@ -1236,18 +1266,29 @@ static void scan_one_line(Mctx *c, Frame *stack, int *depth,
                 c->anchor = m;
             }
             if (m == pos) {
-                if (zero_pos == pos) pos++;
-                zero_pos = pos;
+                /* Zero-width pushes (e.g. nested \G-anchored begins) are
+                 * retried at the same position; only a long chain of them
+                 * forces progress. */
+                if (zero_pos != pos) {
+                    zero_pos = pos;
+                    zero_count = 0;
+                }
+                if (++zero_count > 8) {
+                    pos++;
+                    zero_pos = -1;
+                    zero_count = 0;
+                }
             } else {
                 pos = m;
                 zero_pos = -1;
+                zero_count = 0;
             }
             handled = 1;
         }
         if (handled) continue;
 
         if (s->end_last) {
-            handled = try_end(c, s, stack, depth, g->root_state, out, cap,
+            handled = try_end(c, s, stack, depth, root_state, out, cap,
                               count, overflow, &pos, &zero_pos);
             if (handled) continue;
         }
@@ -1293,6 +1334,42 @@ static bool vm_begin(BrdLexVm *vm, Mctx *c, Frame **stack, int *depth)
     return true;
 }
 
+/* Re-tokenize a captured span as a nested substring: the capture range
+ * becomes an independent line for ^/$/\b/lookbehind, matching how
+ * vscode-textmate tokenizes capture patterns. */
+static void scan_capture(Mctx *c, uint32_t state, int s, int e,
+                         BrdLexVmSpan *out, uint32_t cap, uint32_t *count,
+                         bool *overflow)
+{
+    if (state >= c->g->state_count || e <= s) return;
+    if (c->cap_depth >= MAX_CAPTURE_DEPTH) return;
+    Frame stack[CAPTURE_STACK];
+    int depth = 1;
+    int saved_start = c->line_start, saved_end = c->line_end;
+    int saved_limit = c->line_limit, saved_anchor = c->anchor;
+    const BrdLexVmExt *saved_ext = c->ext;
+
+    stack[0].state = state;
+    stack[0].ext_idx = 0;
+    stack[0].anchor = UINT32_MAX;
+    memset(stack[0].caps, 0xFF, sizeof(stack[0].caps));
+    c->line_start = s;
+    c->line_end = e;
+    c->line_limit = e;
+    c->anchor = -1;
+    c->ext = NULL;
+    c->cap_depth++;
+    if (c->vm->lb_epoch++ == 0) c->vm->lb_epoch = 1;
+    scan_one_line(c, stack, &depth, CAPTURE_STACK, state, out, cap, count,
+                  overflow);
+    c->cap_depth--;
+    c->line_start = saved_start;
+    c->line_end = saved_end;
+    c->line_limit = saved_limit;
+    c->anchor = saved_anchor;
+    c->ext = saved_ext;
+}
+
 int brd_lex_vm_line_flat(BrdLexVm *vm, const uint8_t *line, uint32_t len,
                         BrdLexVmSpan *out, uint32_t cap, bool *overflow)
 {
@@ -1310,7 +1387,8 @@ int brd_lex_vm_line_flat(BrdLexVm *vm, const uint8_t *line, uint32_t len,
     c.line_end = (int)len;
     c.line_limit = (int)len;
     uint32_t count = 0;
-    scan_one_line(&c, stack, &depth, out, cap, &count, overflow);
+    scan_one_line(&c, stack, &depth, BRD_LEX_VM_MAX_STACK, vm->g->root_state,
+                  out, cap, &count, overflow);
     return (int)(count < cap ? count : cap);
 }
 
@@ -1336,7 +1414,8 @@ int brd_lex_vm_text_flat(BrdLexVm *vm, const uint8_t *text, uint32_t len,
         c.line_start = (int)line_start;
         c.line_end = (int)line_end;
         c.line_limit = (int)(has_nl ? line_end + 1 : line_end);
-        scan_one_line(&c, stack, &depth, out, cap, &count, overflow);
+        scan_one_line(&c, stack, &depth, BRD_LEX_VM_MAX_STACK,
+                      vm->g->root_state, out, cap, &count, overflow);
         line_start = has_nl ? line_end + 1 : len;
     }
     return (int)(count < cap ? count : cap);
@@ -1675,7 +1754,8 @@ int brd_lex_vm_scan_row(BrdLexVm *vm, BrdLexVmStacks *st, uint32_t start_stack,
         .line_limit = (int)len, .depth = 0, .anchor = -1,
     };
     uint32_t count = 0;
-    scan_one_line(&c, vm->frames, &depth, out, cap, &count, overflow);
+    scan_one_line(&c, vm->frames, &depth, BRD_LEX_VM_MAX_STACK,
+                  vm->g->root_state, out, cap, &count, overflow);
     if (vm->cap_oom) return -1;
     uint32_t end = brd_lex_vm_stack_intern(st, vm->frames, depth);
     if (end == 0xFFFF) return -1;

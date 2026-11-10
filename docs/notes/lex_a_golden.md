@@ -79,3 +79,12 @@ python -I tools/make_lex_a_golden.py --check
 build\test_brd_lex_a.exe
 set LEX_A_GOLD_DEBUG=1 && build\test_brd_lex_a.exe   :: построчные диффы
 ```
+
+## 2026-11-10: полный golden
+
+Line-bounded lookbehind + `captures.*.patterns` + zero-width retry:
+`cs` 100.00/100.0 (FN 0), `javascript`/`ts` 100.00/100.0, `markdown`
+100.00/95.8, `html`/`xml_small`/`json`/`ini`/`css`/`ps`/`csv` — 100/100;
+`php` 98.51/99.6 (FP 9), `batch` 99.72/99.3 (FN 2) — прежние приближения.
+Таблицы выросли: C# ins +4.7%, MD +18.5%, PHP +33.7% (вложенные
+capture-паттерны). Отчёт — `lex_cs_lookbehind.md`.

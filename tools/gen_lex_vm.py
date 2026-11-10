@@ -38,6 +38,7 @@ ASSERT_IDS = {
 MAX_CAPS = 63              # capture slots per program (groups)
 SUB_DEPTH = 4              # subroutine expansion depth
 MAX_LB = 32                # bounded lookbehind bytes
+LB_UNBOUNDED = 0xFFFF      # line-bounded lookbehind sentinel (ins.mask)
 MAX_NFA = 400000           # per-rule state cap
 MAX_STATE_DEPTH = 128
 MAX_INCLUDE_DEPTH = 512
@@ -210,19 +211,22 @@ def capture_classes(node, key):
     return out
 
 
+NO_SUB = 0xFFFF
 WHOLE_MATCH = 1
+SUBSTATE_FLAG = 2
 
 
 def cap_entries(classes, remap):
-    """Map `captures` classes onto capmap entries.  Group 0 is the whole
-    match: it keeps slot 0 and is flagged so emit_map uses the match span
-    instead of a saved position."""
+    """Map `captures` (kind, sub_state) onto capmap entries.  Group 0 is the
+    whole match: it keeps slot 0 and is flagged so emit_map uses the match
+    span instead of a saved position."""
     out = []
-    for orig, kind in classes.items():
+    for orig, (kind, sub) in classes.items():
+        subf = SUBSTATE_FLAG if sub != NO_SUB else 0
         if orig == 0:
-            out.append((0, kind, WHOLE_MATCH))
+            out.append((0, kind, WHOLE_MATCH | subf, sub))
         elif orig in remap:
-            out.append((remap[orig], kind, 0))
+            out.append((remap[orig], kind, subf, sub))
     return out
 
 
@@ -380,8 +384,8 @@ class Builder:
             mn, mx = tm.width(node.item)
             if node.kind == "lb":
                 if mx is None:
-                    raise UnsupportedRule("lb-unbounded")
-                if mx > MAX_LB:
+                    mx = LB_UNBOUNDED
+                elif mx > MAX_LB:
                     raise UnsupportedRule("lb-width-%d" % mx)
                 simple = lb_item(node.item)
                 if simple is not None:
@@ -514,6 +518,41 @@ def first_mask(nfa, start):
             else:
                 return [0xFFFFFFFF] * 8
     return words
+
+
+def last_mask(nfa, start, accept):
+    """(words, nullable) for the possible last consumed byte.
+
+    words is None when the program can match empty or contains a backref
+    (the byte set is then unknown); both cases mean 'no prefilter'."""
+    preds = [[] for _ in range(nfa.count)]
+    for st in range(nfa.count):
+        for kind, _arg, tgt in nfa.edges[st]:
+            if kind not in ("byte", "backref"):
+                preds[tgt].append(st)
+    back = {accept}
+    stack = [accept]
+    while stack:
+        st = stack.pop()
+        for p in preds[st]:
+            if p not in back:
+                back.add(p)
+                stack.append(p)
+    if start in back:
+        return None, True
+    words = [0] * 8
+    for st in range(nfa.count):
+        for kind, arg, tgt in nfa.edges[st]:
+            if tgt not in back:
+                continue
+            if kind == "backref":
+                return None, False
+            if kind == "byte":
+                for w in range(8):
+                    words[w] |= (arg >> (32 * w)) & 0xFFFFFFFF
+    if not any(words):
+        return None, False
+    return words, False
 
 
 def bol_only(node):
@@ -945,7 +984,8 @@ def plan_slots(needed):
 class ProgramInfo:
     __slots__ = ("start", "len", "accept", "first", "simple_kind",
                  "simple_len", "simple_max", "simple_arg", "bol",
-                 "has_caps", "has_backref", "cap_count", "kind", "note")
+                 "has_caps", "has_backref", "cap_count", "kind", "note",
+                 "last_mask_plus1")
 
     def __init__(self):
         self.start = 0
@@ -962,6 +1002,7 @@ class ProgramInfo:
         self.cap_count = 0
         self.kind = "main"
         self.note = ""
+        self.last_mask_plus1 = 0
 
 
 class GrammarBuild:
@@ -1236,12 +1277,64 @@ class GrammarBuild:
         p.len = len(self.code) - base
         p.accept = entry[accept]
         p.first = first_mask(nfa, start)
+        if prog_id >= sub_base:
+            lm, nullable = last_mask(nfa, start, accept)
+            if nullable:
+                p.simple_kind |= 0x80
+            if lm is not None:
+                mval = 0
+                for w in range(8):
+                    mval |= lm[w] << (32 * w)
+                p.last_mask_plus1 = self.mask_id(mval) + 1
+            p.has_backref = 1 if any(
+                k == "backref" for st in range(nfa.count)
+                for k, _a, _t in nfa.edges[st]) else 0
 
     def add_rule(self, prog, push, kind, map_entries, flags, rules):
         off, n = self._add_capmap(map_entries)
         idx = len(rules)
         rules.append((prog, push, kind, flags, off, n))
         return idx
+
+    def capture_state(self, pats, ctx, root, depth):
+        key = ("cap", id(pats), ctx.scope, root.scope)
+        try:
+            sid = self.make_state(key, pats, ctx, root, depth + 1)
+        except UnsupportedRule:
+            self.skip_reasons["capture-state"] += 1
+            return NO_SUB
+        if sid < 0:
+            return NO_SUB
+        st = self.states[sid]
+        if st is None:
+            return sid           # recursive capture state still compiling
+        if st["count"] == 0:
+            return NO_SUB
+        return sid
+
+    def capture_entries(self, node, key, ctx, root, depth):
+        caps = node.get(key)
+        return self.capture_map(caps, ctx, root, depth)
+
+    def capture_map(self, caps, ctx, root, depth):
+        out = {}
+        if not isinstance(caps, dict):
+            return out
+        for k, v in caps.items():
+            try:
+                idx = int(k)
+            except (TypeError, ValueError):
+                continue
+            if idx < 0 or not isinstance(v, dict):
+                continue
+            kind = capture_scope_class(v)
+            sub = NO_SUB
+            pats = v.get("patterns")
+            if isinstance(pats, list) and pats:
+                sub = self.capture_state(pats, ctx, root, depth)
+            if kind or sub != NO_SUB:
+                out[idx] = (kind, sub)
+        return out
 
     def add_match(self, node, ctx, root, depth, rules):
         pattern = node["match"]
@@ -1255,7 +1348,8 @@ class GrammarBuild:
         ast = newline_dot(tm.to_bytes(ast))
         refs = set()
         collect_backrefs(ast, refs)
-        cmap = {} if self.no_captures else capture_classes(node, "captures")
+        cmap = {} if self.no_captures else \
+            self.capture_entries(node, "captures", ctx, root, depth)
         if not cmap and not refs:
             desc = trie_of(ast)
             if desc is not None:
@@ -1283,7 +1377,7 @@ class GrammarBuild:
                 self.prog_cache[key] = prog
         except UnsupportedRule as e:
             self.skip_reasons[str(e)] += 1
-            self.skip_patterns[str(e) + " | " + pattern[:80]] += 1
+            self.skip_patterns[str(e) + " | " + pattern[:200]] += 1
             return False
         entries = cap_entries(cmap, slots)
         self.add_rule(prog, NOPUSH, best_scope_class(node), entries, 2, rules)
@@ -1349,9 +1443,13 @@ class GrammarBuild:
         if self.no_captures:
             bmap, emap, wmap = {}, {}, {}
         else:
-            bmap = capture_classes(node, "beginCaptures")
-            emap = capture_classes(node, "endCaptures")
-            wmap = capture_classes(node, "whileCaptures")
+            caps = node.get("captures")
+            bmap = self.capture_map(node.get("beginCaptures", caps), ctx,
+                                    root, depth)
+            emap = self.capture_map(node.get("endCaptures", caps), ctx, root,
+                                    depth)
+            wmap = self.capture_map(node.get("whileCaptures", caps), ctx,
+                                    root, depth)
         try:
             bslots = plan_slots(set(bmap) | begin_refs | end_refs | while_refs)
             n = len(bslots)
@@ -1362,7 +1460,7 @@ class GrammarBuild:
         except UnsupportedRule as e:
             self.skip_reasons[str(e)] += 1
             self.skip_patterns[str(e) + " | " +
-                               str(node.get("begin", ""))[:80]] += 1
+                               str(node.get("begin", ""))[:200]] += 1
             return False
 
         try:
@@ -1426,8 +1524,8 @@ class GrammarBuild:
         except UnsupportedRule as e:
             self.skip_reasons[str(e)] += 1
             self.skip_patterns[str(e) + " | " +
-                               str(node.get("begin", ""))[:80] +
-                               " ... " + str(node.get("end", ""))[:60]] += 1
+                               str(node.get("begin", ""))[:200] +
+                               " ... " + str(node.get("end", ""))[:120]] += 1
             return False
 
         eentries = cap_entries(emap, {o: n + s for o, s in eslots.items()})
@@ -1552,7 +1650,7 @@ class GrammarBuild:
         self.states.append(None)
         rules = []
         base_ctx = ctx if key[0] == "root" else root
-        stack = (ctx.scope,) if key[0] == "root" else ()
+        stack = (ctx.scope,) if key[0] in ("root", "cap") else ()
         if extra_before:
             for pats in extra_before:
                 self.add_patterns(pats, ctx, base_ctx, rules, set(), stack,
@@ -2065,7 +2163,8 @@ def _emit_progs(out, progs):
             f"    {{{u32(p.start)}, {u32(p.len)}, {u32(p.accept)}, "
             f"{{ {first} }}, {u16(p.simple_len)}, {u16(p.simple_max)}, "
             f"{u32(p.simple_arg)}, {u8(p.simple_kind)}, {u8(p.bol)}, "
-            f"{u8(p.has_caps)}, {u8(p.has_backref)}, {u16(p.cap_count)}}},")
+            f"{u8(p.has_caps)}, {u8(p.has_backref)}, {u16(p.cap_count)}, "
+            f"{u32(p.last_mask_plus1)}}},")
     out.append("};")
     out.append("")
 
@@ -2105,8 +2204,9 @@ def _emit_capmaps(out, capmaps):
     if not capmaps:
         return
     out.append("static const BrdLexVmCapMap s_capmaps[] = {")
-    for (slot, kind, flags) in capmaps:
-        out.append(f"    {{{u16(slot)}, {u8(kind)}, {u8(flags)}}},")
+    for (slot, kind, flags, sub) in capmaps:
+        out.append(f"    {{{u16(slot)}, {u8(kind)}, {u8(flags)}, "
+                   f"{u16(sub)}}},")
     out.append("};")
     out.append("")
 
@@ -2276,7 +2376,8 @@ def report_build(lang_id, gb):
     backrefs = sum(1 for op in gb.code if op[0] == 8)
     external = sum(1 for op in gb.code if op[0] == 8 and (op[2] & 1))
     ext_states = sum(1 for s in gb.states if s.get("ext_mask"))
-    whole_caps = sum(1 for (_s, _k, f) in gb.capmaps if f & WHOLE_MATCH)
+    whole_caps = sum(1 for (_s, _k, f, _sub) in gb.capmaps
+                     if f & WHOLE_MATCH)
     print(f"  states={len(gb.states)} rules={len(gb.rules)} "
           f"progs={len(gb.progs)} ins={len(gb.code)} "
           f"masks={len(gb.masks)} lb={len(gb.lbsets)} "
@@ -2285,6 +2386,9 @@ def report_build(lang_id, gb):
           f"ext_states={ext_states} whole_caps={whole_caps}")
     if gb.skip_reasons:
         print(f"  skip={dict(gb.skip_reasons)}")
+    if gb.skip_patterns and os.environ.get("LEX_VM_DUMP_SKIP"):
+        for key, cnt in gb.skip_patterns.most_common(40):
+            print(f"  skip-pattern {cnt:4d} | {key}")
     if gb.external_missing:
         print(f"  external_missing={dict(gb.external_missing)}")
     if gb.approx:

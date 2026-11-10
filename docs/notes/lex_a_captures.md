@@ -94,6 +94,22 @@ scope, отсутствующий в 16-классовой карте (не ре
 компилируются (MD `#raw`, PHP heredoc/nowdoc). Полные таблицы MD/PHP —
 A5, вместе с вложенными грамматиками.
 
+## 2026-11-10: `captures.*.patterns` и `captures`-fallback
+
+- Capture-запись с `patterns` компилируется в отдельное состояние
+  (`("cap", id(pats), ctx.scope, root.scope)`, include-stack как у root);
+  `BrdLexVmCapMap.sub_state` + `BRD_LEX_VM_CAPMAP_SUBSTATE`.
+- VM `scan_capture` перетокенизирует capture-подстроку как независимую
+  строку через `scan_one_line` (локальный стек 8 кадров, `cap_depth < 8`,
+  `lb_epoch++`); `scan_one_line` получил параметры `root_state`/`max_depth`.
+- `captures` на begin/end-правилах применяется как fallback к
+  `beginCaptures`/`endCaptures`/`whileCaptures` (TextMate-семантика).
+- Zero-width begin/push'и ретраятся на той же позиции (до 8 подряд) —
+  иначе nested `\G` в C# `type-pattern` терял первый символ.
+- Итог по golden: C# 95.49/96.9 → **100.00/100.0**, JS/TS → 100.00,
+  HTML/XML class → 100.0, PHP FN 0 (FP 9 прежние), MD 100.00/95.8.
+  Подробности — `lex_cs_lookbehind.md`.
+
 ## Известные расхождения
 
 - Детерминированный backref ≠ Oniguruma на неоднозначных паттернах
