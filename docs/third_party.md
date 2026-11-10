@@ -57,6 +57,15 @@ MIT (`LICENSE.vscode.txt` скопирован в `tools/grammars/`). Отдел
 - `utest.h` (sheredom), `ubench.h` — тесты/бенчи, уже в репозитории; лицензии — в
   шапках файлов.
 
+## Декомпрессор (miniz tinfl)
+
+`src/core/lex/miniz/` — подмножество **miniz** (tinfl, только декомпрессия),
+MIT (Copyright 2010-2014 Rich Geldreich and Tenacious Software LLC; 2013-2014
+RAD Game Tools and Valve Software). Файлы: `miniz_common.h`, `miniz_tinfl.h`,
+`miniz_tinfl.c` (near-verbatim) + локальный `miniz_config.h`. Источник —
+`richgel999/miniz`, commit `2c50092b3a4010760df02e7842960abdc3f25ee3`.
+Используется `brd_lex_vm_blob.c` для разжатия блобов A-таблиц.
+
 ## Темы
 
 Одна встроенная тема (H4) из open-source набора; автор и лицензия указываются при

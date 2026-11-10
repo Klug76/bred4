@@ -36,19 +36,17 @@ static bool a_buf_ensure(BrdLex *l, uint32_t need)
     return true;
 }
 
-static int a_eol_bytes(BrdEol e, uint8_t out[2])
+/* TextMate tokenizes a line as its content plus a single '\n'. Feeding the
+ * document's real EOL bytes breaks $-anchored rules on CRLF: `$` sits before
+ * '\r', while patterns such as `(?=$\n)` expect '\n' next. */
+static int a_vm_eol(BrdEol e, uint8_t out[2])
 {
     switch (e) {
     case BRD_EOL_LF:
+    case BRD_EOL_CR:
+    case BRD_EOL_CRLF:
         out[0] = '\n';
         return 1;
-    case BRD_EOL_CR:
-        out[0] = '\r';
-        return 1;
-    case BRD_EOL_CRLF:
-        out[0] = '\r';
-        out[1] = '\n';
-        return 2;
     default:
         return 0;
     }
@@ -128,7 +126,7 @@ static bool a_scan_rows(BrdDoc *doc, int target_row, uint32_t byte_budget,
             continue;
         }
         uint8_t eol[2];
-        int elen = a_eol_bytes((BrdEol)brd_doc_line(doc, row)->eol, eol);
+        int elen = a_vm_eol((BrdEol)brd_doc_line(doc, row)->eol, eol);
         uint32_t total = len + (uint32_t)elen;
         if (total == 0) {
             /* An empty last row has nothing to scan and no buffer to borrow;
@@ -315,7 +313,7 @@ bool lexa_line_spans(BrdDoc *doc, int row, uint32_t len,
     BrdLineBytes lb = brd_doc_line_bytes(doc, row);
     if (lb.len != len || (len && !lb.ptr)) return false;
     uint8_t eol[2];
-    int elen = a_eol_bytes((BrdEol)brd_doc_line(doc, row)->eol, eol);
+    int elen = a_vm_eol((BrdEol)brd_doc_line(doc, row)->eol, eol);
     if (!a_buf_ensure(l, len + (uint32_t)elen)) {
         l->a_oom = true;
         return false;

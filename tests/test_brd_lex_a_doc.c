@@ -343,6 +343,30 @@ UTEST_F(DocFixture, batch_repeat_parameter)
     EXPECT_EQ(BRD_LEX_K_VARIABLE, kind);
 }
 
+/* CRLF: a `$`-anchored end must close at the line end like TextMate, which
+ * tokenizes content plus a single '\n'. */
+UTEST_F(DocFixture, batch_crlf_line_end)
+{
+    ASSERT_TRUE(open_text(utest_fixture,
+                          "@echo off\r\n"
+                          "@title %~n0\r\n"
+                          "set X=1\r\n"
+                          "@rem note\r\n"
+                          "echo done\r\n", BRD_LANG_BAT));
+    BrdDoc *doc = utest_fixture->doc;
+    uint8_t kind = 0xFF;
+    ASSERT_TRUE(scan_all(doc));
+
+    ASSERT_TRUE(brd_lex_span_kind_at(doc, 1, 1, &kind));
+    EXPECT_EQ(BRD_LEX_K_KEYWORD, kind);
+    ASSERT_TRUE(brd_lex_span_kind_at(doc, 2, 0, &kind));
+    EXPECT_EQ(BRD_LEX_K_KEYWORD, kind);
+    ASSERT_TRUE(brd_lex_span_kind_at(doc, 3, 1, &kind));
+    EXPECT_EQ(BRD_LEX_K_COMMENT, kind);
+    ASSERT_TRUE(brd_lex_span_kind_at(doc, 4, 0, &kind));
+    EXPECT_EQ(BRD_LEX_K_KEYWORD, kind);
+}
+
 UTEST_F(DocFixture, incremental_csv)
 {
     ASSERT_TRUE(open_text(utest_fixture,

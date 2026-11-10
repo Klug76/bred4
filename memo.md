@@ -32,6 +32,8 @@
 
 <!-- LOG -->
 
+**A-таблицы (tier A)**: сжатые raw-deflate блобы `src/core/lex/types/brd_lex_vm_blob_<lang>.c` (~2.1 МиБ на 13 языков), ленивое разжатие tinfl (`src/core/lex/brd_lex_vm_blob.c`, вендор — `src/core/lex/miniz/`); регенерация и проверка — `python -I tools/gen_lex_vm.py --all` / `--check` (сверяет разжатый образ, не сжатые байты).
+
 ## 2026-11-10 — scoped injections (batch/blade)
 
 **Реализация.** `GrammarBuild` компилирует простые одно-scope `L:`-селекторы в булев флаг инъекции: флаг наследуется состояниями и включается собственным `name`/`contentName`-scope правила. Сложные селекторы (`#php-tag`, HTML `R:`) остаются root-only. `include_depth` в `add_patterns` отделён от `state_depth` — латентный баг, из-за которого инъекции в глубоких состояниях съедали лимит состояний.
@@ -41,3 +43,21 @@
 **Проверки.** `test.bat fast` 47/47; `test_brd_lex_a` 44/44, doc 42/42, tables 15/15, lex 18/18, bracket 19/19; `gate.bat` 48/48 + perf 3/3; `gen_lex_vm --all --check`, `make_lex_a_golden --check`, `gen_lang_table --check` сходятся. SVN не трогали; план — `docs/notes/plan_scoped_injections_2026-11-10.md`.
 
 **Дальше.** Полная рантайм-семантика инъекций в VM (сложные селекторы, устранение роста таблиц) — backlog; квадратика 32-КБ строк и `BrdLexA` — backlog.
+
+## 2026-11-10 — CRLF: bat-контекст `echo` не закрывался в tier A
+
+**Симптом.** В `temp/bug1.cmd` (CRLF) подсветка пропадает после второй строки: `set`, `@rem`, `echo`, `pause` перестают окрашиваться.
+
+**Причина.** `brd_lex_a.c` отдавал VM реальные байты EOL (`\r\n`), а TextMate-семантика строки — «содержимое + один `\n`» (vscode-textmate сам дописывает `\n`, oracle срезает `\r`). На CRLF `$` оказывается перед `\r`, поэтому end-паттерны вида `(?=$\n)` (у `echo` в batch-грамматике) не срабатывают: контекст `echo` с первой строки не закрывается и тянется до EOF. Внутри него ещё ловятся переменные и числа, а команды и `rem` — нет.
+
+**Фикс.** `a_eol_bytes` заменена на `a_vm_eol`: для любого реального EOL (LF/CR/CRLF) в VM-буфер (`a_scan_rows` и `lexa_line_spans`) кладётся ровно один `\n`. `brd_lex_vm_text_flat` не тронут — он тестовый, golden-ассеты LF.
+
+**Проверки.** Новый `DocFixture.batch_crlf_line_end`: `test_brd_lex_a_doc` 43/43, `test_brd_lex_a` golden 44/44 (agree/class без изменений), `test.bat fast` 47/47. Офлайн-пробником на `temp/bug1.cmd` сверено: до фикса карта A совпадала с «внутри echo», после — идентична LF-версии файла.
+
+## 2026-11-10 — сжатие A-таблиц (этап A волны 2)
+
+**Что сделано.** 13 табличных `.c` (44.5 МБ) заменены сжатыми блобами: `tools/gen_lex_vm.py` пишет `types/brd_lex_vm_blob_<lang>.c` — zlib raw deflate −9 над LE-образом (заголовок: magic/version/raw_size/root/counts/offsets; элементы — поля фиксированной ширины без C-паддингов). `--check` разжимает checked-in блоб и сравнивает сырой образ, поэтому не зависит от версии zlib. Рантайм — `brd_lex_vm_blob.c`: default-provider, кэш на язык, tinfl-разжатие при первом `brd_lex_vm_grammar`, валидация (magic/версия/LE/размеры/offsets/root_state), освобождение кэша через atexit (без него CRT leak-check тестов печатал дампы), debug-швы provider/reset. Вендорен tinfl (miniz subset, MIT) + `brd_lex_inflate.c`; тест `test_brd_lex_inflate` 7/7. `brd_lex_vm_tables.c` удалён, CMake переведён на блобы. В `test_brd_lex_a_tables` +4 кейса (битый/усечённый/неверный raw_size → NULL, reload после reset) — 19/19.
+
+**Числа.** Release exe 10 238 464 → **2 742 784 Б** (цель ≤3.5 МБ), tier-A .obj 9.74 → 2.22 МБ, gzip exe 2.47 → 2.43 МБ, C-исходники 44.5 → ~14 МиБ. attach Release md 5.4 → 12.0 мс, php 10.8 мс (цель ≤30); Debug md 19.2, php 15.1. Полный скан не изменился (данные те же); память lex md +3.3 МБ (разжатые таблицы языка). gate Debug 49/49 + perf 3/3, test fast 48/48, `--check` трио зелёное.
+
+**Заметки.** `bench_lex --attach <lang>` — новый быстрый режим attach-замера. Кэш грамматик намеренно живёт до exit. Удаление старых файлов из SVN (`svn rm` для `types/brd_lex_vm_tables_*.c` и `brd_lex_vm_tables.c`) — за пользователем: из рабочей копии они уже удалены.
