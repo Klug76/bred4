@@ -182,6 +182,46 @@ SHADERLAB_KEYWORDS = {
     "HLSLPROGRAM": K_KEYWORD, "ENDHLSL": K_KEYWORD,
 }
 
+CPP_KEYWORDS = {
+    "break": K_KEYWORD, "case": K_KEYWORD, "catch": K_KEYWORD,
+    "continue": K_KEYWORD, "default": K_KEYWORD, "do": K_KEYWORD,
+    "else": K_KEYWORD, "for": K_KEYWORD, "goto": K_KEYWORD,
+    "if": K_KEYWORD, "return": K_KEYWORD, "switch": K_KEYWORD,
+    "throw": K_KEYWORD, "try": K_KEYWORD, "while": K_KEYWORD,
+    "alignas": K_KEYWORD, "alignof": K_KEYWORD, "asm": K_KEYWORD,
+    "auto": K_KEYWORD, "class": K_KEYWORD, "concept": K_KEYWORD,
+    "const": K_KEYWORD, "consteval": K_KEYWORD, "constexpr": K_KEYWORD,
+    "constinit": K_KEYWORD, "const_cast": K_KEYWORD,
+    "decltype": K_KEYWORD, "delete": K_KEYWORD,
+    "dynamic_cast": K_KEYWORD, "enum": K_KEYWORD, "explicit": K_KEYWORD,
+    "export": K_KEYWORD, "extern": K_KEYWORD, "final": K_KEYWORD,
+    "friend": K_KEYWORD, "inline": K_KEYWORD, "mutable": K_KEYWORD,
+    "namespace": K_KEYWORD, "new": K_KEYWORD, "noexcept": K_KEYWORD,
+    "operator": K_KEYWORD, "override": K_KEYWORD,
+    "private": K_KEYWORD, "protected": K_KEYWORD, "public": K_KEYWORD,
+    "register": K_KEYWORD, "reinterpret_cast": K_KEYWORD,
+    "requires": K_KEYWORD, "sizeof": K_KEYWORD, "static": K_KEYWORD,
+    "static_assert": K_KEYWORD, "static_cast": K_KEYWORD,
+    "struct": K_KEYWORD, "template": K_KEYWORD, "this": K_KEYWORD,
+    "thread_local": K_KEYWORD, "typedef": K_KEYWORD, "typeid": K_KEYWORD,
+    "typename": K_KEYWORD, "union": K_KEYWORD, "using": K_KEYWORD,
+    "virtual": K_KEYWORD, "volatile": K_KEYWORD,
+    "co_await": K_KEYWORD, "co_return": K_KEYWORD, "co_yield": K_KEYWORD,
+    "import": K_KEYWORD, "module": K_KEYWORD,
+    "and": K_KEYWORD, "and_eq": K_KEYWORD, "bitand": K_KEYWORD,
+    "bitor": K_KEYWORD, "compl": K_KEYWORD, "not": K_KEYWORD,
+    "not_eq": K_KEYWORD, "or": K_KEYWORD, "or_eq": K_KEYWORD,
+    "xor": K_KEYWORD, "xor_eq": K_KEYWORD,
+    "true": K_CONST, "false": K_CONST, "nullptr": K_CONST,
+    "NULL": K_CONST,
+    "bool": K_TYPE, "char": K_TYPE, "char8_t": K_TYPE,
+    "char16_t": K_TYPE, "char32_t": K_TYPE, "double": K_TYPE,
+    "float": K_TYPE, "int": K_TYPE, "long": K_TYPE, "short": K_TYPE,
+    "signed": K_TYPE, "unsigned": K_TYPE, "void": K_TYPE,
+    "wchar_t": K_TYPE, "size_t": K_TYPE, "ssize_t": K_TYPE,
+    "ptrdiff_t": K_TYPE, "intptr_t": K_TYPE, "uintptr_t": K_TYPE,
+}
+
 HAXE_KEYWORDS = {
     "abstract": K_KEYWORD, "break": K_KEYWORD, "case": K_KEYWORD,
     "cast": K_KEYWORD, "catch": K_KEYWORD, "class": K_KEYWORD,
@@ -333,6 +373,11 @@ LANGS = [
         "name": "AS3", "kind": LANG_PLAIN, "flags": 0,
         "line_comments": ["//"], "block": ("/*", "*/"),
         "quotes": '"\'', "keywords": AS3_KEYWORDS,
+    },
+    {
+        "name": "CPP", "kind": LANG_PLAIN, "flags": F_PREPROC,
+        "line_comments": ["//"], "block": ("/*", "*/"),
+        "quotes": '"\'', "keywords": CPP_KEYWORDS,
     },
 ]
 

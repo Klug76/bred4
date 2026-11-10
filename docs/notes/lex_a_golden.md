@@ -150,3 +150,29 @@ plist-хэши сохранены в manifest (`source_sha256`). Probe: Haxe —
 `src/corpus/haxe.hx` (metadata `@:structInit`, `#if`, regex `~/.../`) и
 `as3.as`; oracle переснят, прежние дампы не изменились. Итог: `haxe`
 **100.00/100.0**, `as3` **100.00/100.0**; остальные без регресса.
+
+## 2026-11-11: C/C++ (волна 2, этап C1)
+
+Один A/B-язык `cpp` (root `source.cpp`, VS Code cpp grammar + `cpp.embedded.macro`,
+MIT, commit `90ca413d`); `c.tmLanguage.json` вендорен только для oracle-раннера.
+Расширения — union `c`+`cpp` из `package.json` (24 шт.; `.h` → C++, `.hpp.in`/
+`.h.in` не маппятся — последняя точка даёт `in`). Probe: 1412 состояний /
+18 871 правило / 157 134 инстр.; блоб 581 048 comp (22.1%) / 2 624 056 raw;
+skip `caps-over-63` 2 + `caps-over-77` 2; external_missing — 6 нишевых
+скоупов (asm/x86/x86_64/arm/glsl/regexp.python) по 2 include; `approx` —
+subroutine_calls 8712 / cap 2178 (`SUB_DEPTH=4` → `.*`-подстановки);
+possessive-кванторы и atomic-группы трактуются как greedy.
+
+Golden: `cpp` (`highlighting-tests/cpp.cpp`) — **99.44/98.4** (FP 0, FN 9),
+порог 99.0/98.0. `c_sample` (`c.c`, oracle `source.c`, подсветка `source.cpp`) —
+**76.22/96.2** (FP 360, FN 4), порог 75.0/95.0. Ворота G1: дельта C-vs-C++ —
+свойство самих грамматик, а не приближения: TextMate-эталон `source.cpp`
+на том же тексте даёт те же 76.22/96.2 против `source.c`. Эксперимент с
+`SUB_DEPTH` 6/8 не нужен, отдельный язык `c` не требуется. Oracle переснят:
+добавлены `c.c`/`cpp.cpp`, sha256 прежних дампов не изменились.
+
+Известное ограничение: raw string с вложенной кавычкой (`R"(a"b)"`) даёт
+расхождение incremental-vs-full на своей строке; полный скан корректен,
+doc-тест инкремента держит простой `R"(abc)"`, скобочный вариант проверяется
+в `cpp_key_constructs` без инкремента. Кандидат в backlog — исследовать
+round-trip состояния строки для begin-правил с backref-end.

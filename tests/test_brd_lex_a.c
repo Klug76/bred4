@@ -1317,6 +1317,8 @@ static const GoldFixture k_gold_fixtures[] = {
     { BRD_LANG_HLSL, "hlsl" },
     { BRD_LANG_HAXE, "haxe" },
     { BRD_LANG_AS3, "as3" },
+    { BRD_LANG_CPP, "cpp" },
+    { BRD_LANG_CPP, "c_sample" },
 };
 
 UTEST(lex_a_golden, coverage)
@@ -1512,6 +1514,26 @@ UTEST(lex_a_golden, as3)
     gold_report("as3", &st);
     ASSERT_TRUE(gold_agree_pct(&st) >= 99.5);
     ASSERT_TRUE(gold_class_pct(&st) >= 99.0);
+}
+
+UTEST(lex_a_golden, cpp)
+{
+    GoldStats st;
+    gold_run(utest_result, BRD_LANG_CPP, "cpp", &st);
+    gold_report("cpp", &st);
+    ASSERT_TRUE(gold_agree_pct(&st) >= 99.0);
+    ASSERT_TRUE(gold_class_pct(&st) >= 98.0);
+}
+
+/* Oracle is source.c while highlighting runs source.cpp; the gap is the
+ * documented C-vs-C++ grammar delta, reproduced by the TextMate reference. */
+UTEST(lex_a_golden, c_sample)
+{
+    GoldStats st;
+    gold_run(utest_result, BRD_LANG_CPP, "c_sample", &st);
+    gold_report("c_sample", &st);
+    ASSERT_TRUE(gold_agree_pct(&st) >= 75.0);
+    ASSERT_TRUE(gold_class_pct(&st) >= 95.0);
 }
 
 UTEST_MAIN();

@@ -41,6 +41,8 @@ FIXTURES = [
     ("hlsl", "hlsl.hlsl"),
     ("haxe", "haxe.hx"),
     ("as3", "as3.as"),
+    ("cpp", "cpp.cpp"),
+    ("c_sample", "c.c"),
 ]
 
 

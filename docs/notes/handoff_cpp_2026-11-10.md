@@ -1,6 +1,6 @@
 # Handoff: этап C1 — C/C++ (язык `cpp`)
 
-Дата: 2026-11-10. Статус: **план, не начат**. Основание —
+Дата: 2026-11-10. Статус: **выполнен 2026-11-11** (включая Release-замер). Основание —
 `plan_lex_compression_wave2_2026-11-10.md` §3.1; этапы A и B этой волны
 закрыты (18 A/B-языков, gate зелёный). Следующий после этого плана —
 этап C2 (Python), отдельным циклом.
@@ -42,7 +42,8 @@
 
 ## 2. Probe (снято 2026-11-10, генератор текущего состояния)
 
-`source.cpp` (включает `source.c`, `source.cpp.embedded.macro`):
+`source.cpp` (включает `source.cpp.embedded.macro`; `source.c` — только для
+oracle-раннера):
 
 | Метрика | Значение |
 |---|---:|
@@ -205,13 +206,13 @@ MSYS_NO_PATHCONV=1 cmd /c gate.bat
 
 ## 7. Чек-лист
 
-- [ ] Вендоринг `cpp/c/cpp.embedded.macro` + manifest + third_party
-- [ ] `BRD_LANG_CPP`, langdefs (exts, brackets/auto, DISPLAY), реестр
-- [ ] B-тир: `CPP_KEYWORDS`, `F_PREPROC`, генерация, CMake
-- [ ] A-тир: `LANGS`/`PROBE_LANGS`, `--all`, blob extern/switch, CMake
-- [ ] Probe-числа и решение G1 зафиксированы в memo
-- [ ] Oracle re-shoot с контролем sha256, дампы вендорены
-- [ ] `cpp`/`c_sample` golden + пороги + k_gold_fixtures
-- [ ] Тесты detect/structural/doc/B-preproc
-- [ ] Документация, `--check` квартет, gate
-- [ ] Release-замер по разрешению (exe/attach/RSS)
+- [x] Вендоринг `cpp/c/cpp.embedded.macro` + manifest + third_party
+- [x] `BRD_LANG_CPP`, langdefs (exts, brackets/auto, DISPLAY), реестр
+- [x] B-тир: `CPP_KEYWORDS`, `F_PREPROC`, генерация, CMake
+- [x] A-тир: `LANGS`/`PROBE_LANGS`, `--all`, blob extern/switch, CMake
+- [x] Probe-числа и решение G1 зафиксированы в memo
+- [x] Oracle re-shoot с контролем sha256, дампы вендорены
+- [x] `cpp`/`c_sample` golden + пороги + k_gold_fixtures
+- [x] Тесты detect/structural/doc/B-preproc
+- [x] Документация, `--check` квартет, gate
+- [x] Release-замер по разрешению (exe/attach/RSS): 4 048 896 Б, attach 10.3 мс, lex +5.7 МБ

@@ -32,13 +32,14 @@ MIT (`LICENSE.vscode.txt` скопирован в `tools/grammars/`). Отдел
 | HLSL | `hlsl/hlsl.tmLanguage.json` (+ `language-configuration.json`) | VS Code MIT | vendored 10.11 |
 | Haxe | `haxe/haxe.tmLanguage.json` (plist→JSON) | MIT (vshaxe/haxe-TmLanguage, commit `c1d8b9ba`) | vendored 10.11 |
 | ActionScript 3 | `as3/AS3.tmLanguage.json` (plist→JSON) | Apache-2.0 (BowlerHatLLC/vscode-as3mxml, commit `fd5f91a7`) | vendored 10.11 |
+| C/C++ | `cpp/cpp.tmLanguage.json` (+ `c.tmLanguage.json`, `cpp.embedded.macro.tmLanguage.json`, `language-configuration.json`) | VS Code MIT (Microsoft) | vendored 10.11 |
 
 ## Конфигурации языка (`tools/langdefs.py`)
 
 Пары скобок и autoClosingPairs перенесены из встроенных
 `extensions/*/language-configuration.json` VS Code, commit `90ca413d`
 (`json`, `javascript`, `typescript-basics`, `css`, `html`, `xml`,
-`markdown-basics`, `php`, `csharp`, `powershell`). Лицензия — VS Code MIT
+`markdown-basics`, `php`, `csharp`, `powershell`, `cpp`). Лицензия — VS Code MIT
 (`tools/grammars/LICENSE.vscode.txt`). Данные входят в генерируемую таблицу
 `src/core/lex/brd_lang_table.c`. Для INI и Batch встроенного конфига в VS Code
 нет — сохранён прежний набор `()[]{}`; у CSV пар нет. YAML-конфигурация взята из

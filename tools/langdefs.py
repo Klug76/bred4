@@ -267,6 +267,24 @@ LANGS = [
             ("\"", "\"", ("string", "comment")),
         ],
     },
+    {
+        "id": "cpp",
+        "exts": ["c", "i", "cpp", "cppm", "cc", "ccm", "cxx", "cxxm",
+                 "c++", "c++m", "hpp", "hh", "hxx", "h++", "h", "ii",
+                 "ino", "inl", "ipp", "ixx", "mpp", "mxx", "tpp", "txx"],
+        "files": [],
+        "first": [],
+        "brackets": [("{", "}"), ("[", "]"), ("(", ")")],
+        "auto": [
+            ("[", "]"),
+            ("{", "}"),
+            ("(", ")"),
+            ("'", "'", ("string", "comment")),
+            ("\"", "\"", ("string",)),
+            ("/*", "*/", ("string", "comment")),
+            ("/**", " */", ("string",)),
+        ],
+    },
 ]
 
 DISPLAY = {
@@ -288,4 +306,5 @@ DISPLAY = {
     "hlsl": "HLSL",
     "haxe": "Haxe",
     "as3": "ActionScript 3",
+    "cpp": "C/C++",
 }

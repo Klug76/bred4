@@ -31,6 +31,7 @@ typedef enum {
     BRD_LANG_HLSL,
     BRD_LANG_HAXE,
     BRD_LANG_AS3,
+    BRD_LANG_CPP,
     BRD_LANG_COUNT
 } BrdLang;
 
