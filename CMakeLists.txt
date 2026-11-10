@@ -96,6 +96,8 @@ set(BRED4_CORE_SOURCES
   src/core/lex/types/brd_lex_tables_yaml.c
   src/core/lex/types/brd_lex_tables_shaderlab.c
   src/core/lex/types/brd_lex_tables_hlsl.c
+  src/core/lex/types/brd_lex_tables_haxe.c
+  src/core/lex/types/brd_lex_tables_as3.c
   src/core/lex/brd_lex_vm_blob.c
   src/core/lex/brd_lex_inflate.c
   src/core/lex/miniz/miniz_tinfl.c
@@ -112,6 +114,8 @@ set(BRED4_CORE_SOURCES
   src/core/lex/types/brd_lex_vm_blob_yaml.c
   src/core/lex/types/brd_lex_vm_blob_shaderlab.c
   src/core/lex/types/brd_lex_vm_blob_hlsl.c
+  src/core/lex/types/brd_lex_vm_blob_haxe.c
+  src/core/lex/types/brd_lex_vm_blob_as3.c
   src/core/lex/types/brd_lex_vm_blob_ts.c
   src/core/lex/types/brd_lex_vm_blob_cs.c
   src/core/lex/types/brd_lex_vm_blob_ps.c

@@ -74,6 +74,8 @@ LANGS = [
     ("shaderlab", "shaderlab", "shaderlab.tmLanguage.json",
      "source.shaderlab"),
     ("hlsl", "hlsl", "hlsl.tmLanguage.json", "source.hlsl"),
+    ("haxe", "haxe", "haxe.tmLanguage.json", "source.hx"),
+    ("as3", "as3", "AS3.tmLanguage.json", "source.actionscript.3"),
 ]
 
 # Not emitted into C yet (A5): compiled on demand to report skip/backref
@@ -93,6 +95,8 @@ PROBE_LANGS = {
     "shaderlab": ("shaderlab", "shaderlab.tmLanguage.json",
                   "source.shaderlab"),
     "hlsl": ("hlsl", "hlsl.tmLanguage.json", "source.hlsl"),
+    "haxe": ("haxe", "haxe.tmLanguage.json", "source.hx"),
+    "as3": ("as3", "AS3.tmLanguage.json", "source.actionscript.3"),
 }
 
 SCOPE_ALIASES = {

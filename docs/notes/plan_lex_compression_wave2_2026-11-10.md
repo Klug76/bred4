@@ -1,7 +1,8 @@
 # План: сжатие lex-таблиц и языки второй волны
 
-Дата: 2026-11-10. Статус: **в работе**; этапы A (сжатие), B1 (YAML/Unity),
-B2 (ShaderLab) и B3 (HLSL) выполнены 2026-11-10, следующий — Haxe/AS3.
+Дата: 2026-11-10. Статус: **в работе**; этапы A (сжатие) и B (YAML/Unity,
+ShaderLab, HLSL, Haxe, AS3) выполнены 2026-11-10, следующий — этап C
+(C/C++, Python).
 Основание — обсуждение 2026-11-10 и `handoff_cs_lookbehind_2026-11-10.md`,
 `plan_scoped_injections_2026-11-10.md`.
 
@@ -175,12 +176,24 @@ RCDATA-ресурсы, общие подграмматики (HTML/JS/CSS в MD/
   `@:meta` компилируются генератором.
 - B: C-like + `#if`-preprocessor; golden.
 
+**Выполнено (2026-11-10).** plist сконвертирован в JSON (plistlib),
+upstream `vshaxe/haxe-TmLanguage` commit `c1d8b9ba` (MIT). Probe: 81
+состояние / 2179 правил / 5905 инстр.; 2 skip — висячие upstream-include
+`#punctuation-brackets/-separator` (в TextMate они тоже no-op). Блоб
+25.2 КБ comp; B-тир получил флаг `BRD_LEX_F_PREPROC` (`#`-директивы);
+`haxe` golden **100.00/100.0**.
+
 ### 2.5 ActionScript 3
 
 - `BRD_LANG_AS3`, root `source.actionscript.3`, `.as`, first-line
   `package `, `class `, `interface `, `import `.
 - Грамматика vscode-as3mxml — plist, Apache-2.0; конвертировать в JSON.
 - B: C-like; E4X/XML и regex — A-тир; golden.
+
+**Выполнено (2026-11-10).** plist сконвертирован в JSON, upstream
+`BowlerHatLLC/vscode-as3mxml` commit `fd5f91a7` (Apache-2.0, LICENSE
+вендорен). Probe: 23 состояния / 239 правил / 1569 инстр., без skip.
+Блоб 8.1 КБ comp; `as3` golden **100.00/100.0**.
 
 ### 2.6 Общий чек-лист языка
 

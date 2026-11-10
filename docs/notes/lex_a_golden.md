@@ -137,3 +137,16 @@ HLSL через include). Блобы: 23.5 КБ и 13.1 КБ comp. Фиксту�
 синтетические `src/corpus/shaderlab.shader` и `hlsl.hlsl`, oracle переснят
 (прежние дампы не изменились). Итог: `shaderlab` **100.00/100.0**,
 `hlsl` **100.00/100.0**; остальные языки без регресса.
+
+## 2026-11-10: Haxe и ActionScript 3 (волна 2, этапы B4–B5)
+
+Плист-грамматики сконвертированы в JSON (plistlib, indent 2): Haxe
+(`vshaxe/haxe-TmLanguage`, MIT, commit `c1d8b9ba`) и AS3
+(`BowlerHatLLC/vscode-as3mxml`, Apache-2.0, commit `fd5f91a7`); исходные
+plist-хэши сохранены в manifest (`source_sha256`). Probe: Haxe — 81
+состояние / 5905 инстр., 2 skip (висячие upstream-include
+`#punctuation-brackets/-separator`, в TextMate тоже no-op); AS3 — 23 / 1569,
+без skip. Блобы: 25.2 КБ и 8.1 КБ comp. Фикстуры — синтетические
+`src/corpus/haxe.hx` (metadata `@:structInit`, `#if`, regex `~/.../`) и
+`as3.as`; oracle переснят, прежние дампы не изменились. Итог: `haxe`
+**100.00/100.0**, `as3` **100.00/100.0**; остальные без регресса.

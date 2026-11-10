@@ -238,6 +238,35 @@ LANGS = [
             ("\"", "\""),
         ],
     },
+    {
+        "id": "haxe",
+        "exts": ["hx"],
+        "files": [],
+        "first": ["package ", "class ", "typedef ", "enum ", "import ",
+                  "using "],
+        "brackets": [("{", "}"), ("[", "]"), ("(", ")")],
+        "auto": [
+            ("{", "}", ("string",)),
+            ("[", "]", ("string",)),
+            ("(", ")", ("string",)),
+            ("'", "'", ("string", "comment")),
+            ("\"", "\"", ("string", "comment")),
+        ],
+    },
+    {
+        "id": "as3",
+        "exts": ["as"],
+        "files": [],
+        "first": ["package ", "class ", "interface ", "import "],
+        "brackets": [("{", "}"), ("[", "]"), ("(", ")")],
+        "auto": [
+            ("{", "}", ("string",)),
+            ("[", "]", ("string",)),
+            ("(", ")", ("string",)),
+            ("'", "'", ("string", "comment")),
+            ("\"", "\"", ("string", "comment")),
+        ],
+    },
 ]
 
 DISPLAY = {
@@ -257,4 +286,6 @@ DISPLAY = {
     "yaml": "YAML",
     "shaderlab": "ShaderLab",
     "hlsl": "HLSL",
+    "haxe": "Haxe",
+    "as3": "ActionScript 3",
 }

@@ -316,6 +316,60 @@
           "status": "ok"
         }
       ]
+    },
+    {
+      "dir": "haxe",
+      "repo": "vshaxe/haxe-TmLanguage",
+      "requested_branch": "master",
+      "commit": "c1d8b9ba24c3454c0bf779c58edc7b580f7acc4a",
+      "commit_date": "2026-07-02T03:12:25Z",
+      "files": [
+        {
+          "name": "haxe.tmLanguage.json",
+          "path": "haxe.tmLanguage",
+          "url": "https://raw.githubusercontent.com/vshaxe/haxe-TmLanguage/c1d8b9ba24c3454c0bf779c58edc7b580f7acc4a/haxe.tmLanguage",
+          "bytes": 61644,
+          "sha256": "3af097b2cd51bb9c7df5d4ecd027812963b7214398e394bf9d9249ff420a59f5",
+          "source_sha256": "e45df62bf52689d79ae261acc195cd85dda7788b1e4560a7f80895d82023787d",
+          "conversion": "plist -> JSON (plistlib, indent 2)",
+          "status": "ok"
+        },
+        {
+          "name": "LICENSE",
+          "path": "LICENSE.md",
+          "url": "https://raw.githubusercontent.com/vshaxe/haxe-TmLanguage/c1d8b9ba24c3454c0bf779c58edc7b580f7acc4a/LICENSE.md",
+          "bytes": 1085,
+          "sha256": "cf7bed1ba7c98c817e6251cafaaae1fdac3aa043593b9ef9026617521f8ecb97",
+          "status": "ok"
+        }
+      ]
+    },
+    {
+      "dir": "as3",
+      "repo": "BowlerHatLLC/vscode-as3mxml",
+      "requested_branch": "master",
+      "commit": "fd5f91a7fc301f497cfae92dceecbf4e166bf909",
+      "commit_date": "2026-11-08T21:25:37Z",
+      "files": [
+        {
+          "name": "AS3.tmLanguage.json",
+          "path": "distribution/src/assembly/syntaxes/AS3.tmLanguage",
+          "url": "https://raw.githubusercontent.com/BowlerHatLLC/vscode-as3mxml/fd5f91a7fc301f497cfae92dceecbf4e166bf909/distribution/src/assembly/syntaxes/AS3.tmLanguage",
+          "bytes": 25443,
+          "sha256": "3b191371ae4b3f400e407939643ea0c5d2f18a4fce136591ffdf426aff0e39da",
+          "source_sha256": "516713bea7a56bd7b82478a80f5f40d94a0af640c17eca1abdf67bc33546aedd",
+          "conversion": "plist -> JSON (plistlib, indent 2)",
+          "status": "ok"
+        },
+        {
+          "name": "LICENSE",
+          "path": "LICENSE",
+          "url": "https://raw.githubusercontent.com/BowlerHatLLC/vscode-as3mxml/fd5f91a7fc301f497cfae92dceecbf4e166bf909/LICENSE",
+          "bytes": 12387,
+          "sha256": "565879fc25f3945c52b98357870b3df825a965a73393f37d7da5696d9501cd31",
+          "status": "ok"
+        }
+      ]
     }
   ],
   "commit_date": "2026-11-06T11:06:03Z"

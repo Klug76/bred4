@@ -30,6 +30,8 @@ MIT (`LICENSE.vscode.txt` скопирован в `tools/grammars/`). Отдел
 | YAML/Unity | `yaml/yaml.tmLanguage.json` (+ `language-configuration.json`) | MIT (redhat-developer/vscode-yaml, commit `ee915c0f`) | vendored 10.11 |
 | ShaderLab | `shaderlab/shaderlab.tmLanguage.json` (+ `language-configuration.json`) | VS Code MIT | vendored 10.11 |
 | HLSL | `hlsl/hlsl.tmLanguage.json` (+ `language-configuration.json`) | VS Code MIT | vendored 10.11 |
+| Haxe | `haxe/haxe.tmLanguage.json` (plist→JSON) | MIT (vshaxe/haxe-TmLanguage, commit `c1d8b9ba`) | vendored 10.11 |
+| ActionScript 3 | `as3/AS3.tmLanguage.json` (plist→JSON) | Apache-2.0 (BowlerHatLLC/vscode-as3mxml, commit `fd5f91a7`) | vendored 10.11 |
 
 ## Конфигурации языка (`tools/langdefs.py`)
 

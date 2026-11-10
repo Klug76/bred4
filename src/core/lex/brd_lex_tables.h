@@ -18,3 +18,5 @@ extern const BrdLexTable brd_lex_table_php;
 extern const BrdLexTable brd_lex_table_yaml;
 extern const BrdLexTable brd_lex_table_shaderlab;
 extern const BrdLexTable brd_lex_table_hlsl;
+extern const BrdLexTable brd_lex_table_haxe;
+extern const BrdLexTable brd_lex_table_as3;

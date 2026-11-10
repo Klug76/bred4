@@ -20,6 +20,8 @@ extern const BrdLexVmBlob brd_lex_vm_blob_php;
 extern const BrdLexVmBlob brd_lex_vm_blob_yaml;
 extern const BrdLexVmBlob brd_lex_vm_blob_shaderlab;
 extern const BrdLexVmBlob brd_lex_vm_blob_hlsl;
+extern const BrdLexVmBlob brd_lex_vm_blob_haxe;
+extern const BrdLexVmBlob brd_lex_vm_blob_as3;
 
 #define BLOB_MAGIC 0x31584C42u
 #define BLOB_VERSION 1u
@@ -298,6 +300,8 @@ static const BrdLexVmBlob *default_blob(BrdLang lang)
     case BRD_LANG_YAML: return &brd_lex_vm_blob_yaml;
     case BRD_LANG_SHADERLAB: return &brd_lex_vm_blob_shaderlab;
     case BRD_LANG_HLSL: return &brd_lex_vm_blob_hlsl;
+    case BRD_LANG_HAXE: return &brd_lex_vm_blob_haxe;
+    case BRD_LANG_AS3:  return &brd_lex_vm_blob_as3;
     default:            return NULL;
     }
 }
