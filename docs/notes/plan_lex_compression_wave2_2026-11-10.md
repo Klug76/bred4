@@ -1,7 +1,7 @@
 # План: сжатие lex-таблиц и языки второй волны
 
-Дата: 2026-11-10. Статус: **в работе**; этап A (сжатие) и этап B1
-(YAML/Unity) выполнены 2026-11-10, следующий — ShaderLab/HLSL.
+Дата: 2026-11-10. Статус: **в работе**; этапы A (сжатие), B1 (YAML/Unity),
+B2 (ShaderLab) и B3 (HLSL) выполнены 2026-11-10, следующий — Haxe/AS3.
 Основание — обсуждение 2026-11-10 и `handoff_cs_lookbehind_2026-11-10.md`,
 `plan_scoped_injections_2026-11-10.md`.
 
@@ -151,6 +151,9 @@ RCDATA-ресурсы, общие подграмматики (HTML/JS/CSS в MD/
   SubShader/Pass/CGPROGRAM/HLSLPROGRAM/...`.
 - Golden: `.shader` с Properties/SubShader/Pass/CGPROGRAM.
 
+**Выполнено (2026-11-10).** 9 состояний / 5426 инстр., без skip; блоб
+23.5 КБ comp; `shaderlab` golden **100.00/100.0**.
+
 ### 2.3 HLSL
 
 - `BRD_LANG_HLSL`, root `source.hlsl`, `.hlsl/.hlsli/.cginc/.compute`
@@ -158,6 +161,10 @@ RCDATA-ресурсы, общие подграмматики (HTML/JS/CSS в MD/
 - B: C-like; ключевые слова `cbuffer/Texture2D/SamplerState/float4/
   SV_Position/...`.
 - Golden: `.hlsl` с cbuffer/структурой/функцией.
+
+**Выполнено (2026-11-10).** Расширения по конфигу VS Code: `.hlsl/.hlsli/
+.fx/.fxh/.vsh/.psh/.cginc/.compute`; 4 состояния / 3477 инстр., без skip;
+блоб 13.1 КБ comp; `hlsl` golden **100.00/100.0**.
 
 ### 2.4 Haxe
 

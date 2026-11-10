@@ -215,6 +215,29 @@ LANGS = [
             ("`", "`", ("string", "comment")),
         ],
     },
+    {
+        "id": "shaderlab",
+        "exts": ["shader"],
+        "files": [],
+        "first": [],
+        "brackets": [("{", "}"), ("[", "]"), ("(", ")")],
+        "auto": [
+            ("{", "}"), ("[", "]"), ("(", ")"),
+            ("\"", "\"", ("string",)),
+        ],
+    },
+    {
+        "id": "hlsl",
+        "exts": ["hlsl", "hlsli", "fx", "fxh", "vsh", "psh", "cginc",
+                 "compute"],
+        "files": [],
+        "first": [],
+        "brackets": [("{", "}"), ("[", "]"), ("(", ")")],
+        "auto": [
+            ("{", "}"), ("[", "]"), ("(", ")"),
+            ("\"", "\""),
+        ],
+    },
 ]
 
 DISPLAY = {
@@ -232,4 +255,6 @@ DISPLAY = {
     "csv": "CSV",
     "php": "PHP",
     "yaml": "YAML",
+    "shaderlab": "ShaderLab",
+    "hlsl": "HLSL",
 }

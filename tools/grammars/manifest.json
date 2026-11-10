@@ -243,6 +243,32 @@
         }
       ]
     },
+    "shaderlab": {
+      "api_error": null,
+      "files": [
+        {
+          "name": "shaderlab.tmLanguage.json",
+          "path": "shaderlab/shaderlab.tmLanguage.json",
+          "url": "https://raw.githubusercontent.com/microsoft/vscode/90ca413deb758b0b07058d6401c2608423635eb3/extensions/shaderlab/syntaxes/shaderlab.tmLanguage.json",
+          "bytes": 7354,
+          "sha256": "56faa4d5de6eda070036118e52bcbee38a3777a175406501fab1d8ea7339ec8e",
+          "status": "ok"
+        }
+      ]
+    },
+    "hlsl": {
+      "api_error": null,
+      "files": [
+        {
+          "name": "hlsl.tmLanguage.json",
+          "path": "hlsl/hlsl.tmLanguage.json",
+          "url": "https://raw.githubusercontent.com/microsoft/vscode/90ca413deb758b0b07058d6401c2608423635eb3/extensions/hlsl/syntaxes/hlsl.tmLanguage.json",
+          "bytes": 8592,
+          "sha256": "8b122d67bdae6bbd1c581dbe123e9e83f3413062c8fc744712d0429ce6c30a2c",
+          "status": "ok"
+        }
+      ]
+    },
     "csv-probe": {
       "api_error": null,
       "files": [

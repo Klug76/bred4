@@ -37,6 +37,8 @@ FIXTURES = [
     ("cs", "csharp.cs"),
     ("ps", "powershell.ps1"),
     ("yaml", "yaml.yml"),
+    ("shaderlab", "shaderlab.shader"),
+    ("hlsl", "hlsl.hlsl"),
 ]
 
 

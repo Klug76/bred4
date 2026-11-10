@@ -170,6 +170,34 @@ YAML_KEYWORDS = {
     "true": K_CONST, "false": K_CONST, "null": K_CONST,
 }
 
+SHADERLAB_KEYWORDS = {
+    "Shader": K_KEYWORD, "Properties": K_KEYWORD, "SubShader": K_KEYWORD,
+    "Pass": K_KEYWORD, "Tags": K_KEYWORD, "LOD": K_KEYWORD,
+    "Cull": K_KEYWORD, "ZWrite": K_KEYWORD, "ZTest": K_KEYWORD,
+    "Blend": K_KEYWORD, "ColorMask": K_KEYWORD, "Name": K_KEYWORD,
+    "Fallback": K_KEYWORD, "CustomEditor": K_KEYWORD, "Category": K_KEYWORD,
+    "GrabPass": K_KEYWORD, "UsePass": K_KEYWORD, "Stencil": K_KEYWORD,
+    "CGPROGRAM": K_KEYWORD, "ENDCG": K_KEYWORD,
+    "HLSLPROGRAM": K_KEYWORD, "ENDHLSL": K_KEYWORD,
+}
+
+HLSL_KEYWORDS = {
+    "cbuffer": K_KEYWORD, "tbuffer": K_KEYWORD, "struct": K_KEYWORD,
+    "return": K_KEYWORD, "if": K_KEYWORD, "else": K_KEYWORD,
+    "for": K_KEYWORD, "while": K_KEYWORD, "do": K_KEYWORD,
+    "switch": K_KEYWORD, "case": K_KEYWORD, "break": K_KEYWORD,
+    "continue": K_KEYWORD, "discard": K_KEYWORD,
+    "true": K_CONST, "false": K_CONST,
+    "void": K_TYPE, "float": K_TYPE, "float2": K_TYPE, "float3": K_TYPE,
+    "float4": K_TYPE, "float4x4": K_TYPE, "half": K_TYPE, "double": K_TYPE,
+    "int": K_TYPE, "uint": K_TYPE, "bool": K_TYPE, "matrix": K_TYPE,
+    "vector": K_TYPE, "Texture2D": K_TYPE, "Texture3D": K_TYPE,
+    "TextureCube": K_TYPE, "SamplerState": K_TYPE,
+    "SamplerComparisonState": K_TYPE,
+    "in": K_KEYWORD, "out": K_KEYWORD, "inout": K_KEYWORD,
+    "uniform": K_KEYWORD, "static": K_KEYWORD, "const": K_KEYWORD,
+}
+
 LANGS = [
     {
         "name": "JSON", "kind": LANG_JSON, "flags": 0,
@@ -241,6 +269,16 @@ LANGS = [
         "name": "YAML", "kind": LANG_PLAIN, "flags": 0,
         "line_comments": ["#"], "block": None,
         "quotes": '"\'', "keywords": YAML_KEYWORDS,
+    },
+    {
+        "name": "SHADERLAB", "kind": LANG_PLAIN, "flags": 0,
+        "line_comments": ["//"], "block": ("/*", "*/"),
+        "quotes": '"', "keywords": SHADERLAB_KEYWORDS,
+    },
+    {
+        "name": "HLSL", "kind": LANG_PLAIN, "flags": 0,
+        "line_comments": ["//"], "block": ("/*", "*/"),
+        "quotes": '"', "keywords": HLSL_KEYWORDS,
     },
 ]
 
