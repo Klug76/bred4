@@ -1,7 +1,7 @@
 # План: сжатие lex-таблиц и языки второй волны
 
-Дата: 2026-11-10. Статус: **в работе**; этап A (сжатие) выполнен 2026-11-10,
-следующий — этап B.
+Дата: 2026-11-10. Статус: **в работе**; этап A (сжатие) и этап B1
+(YAML/Unity) выполнены 2026-11-10, следующий — ShaderLab/HLSL.
 Основание — обсуждение 2026-11-10 и `handoff_cs_lookbehind_2026-11-10.md`,
 `plan_scoped_injections_2026-11-10.md`.
 
@@ -91,7 +91,7 @@
 - `test_brd_lex_a_tables` и остальные тесты продолжают работать через
   `brd_lex_vm_grammar`; добавить тест «повторная загрузка идемпотентна»
   и «битый blob → NULL» (debug-only подмена);
-- `brd_lex_vm_tables.c` (switch) и CMake-список обновляются на новые
+- `brd_lex_vm_blob.c` (switch) и CMake-список обновляются на новые
   blob-файлы.
 
 ### 1.4 Замеры и критерии
@@ -134,6 +134,14 @@ RCDATA-ресурсы, общие подграмматики (HTML/JS/CSS в MD/
 - B-таблица: `#`-комментарии, кавычки; без особого режима.
 - Oracle/corpus: обычный YAML + Unity asset/prefab/meta.
 
+**Выполнено (2026-11-10).** Грамматика — Red Hat (probe: 23 состояния /
+1114 инстр. против 175 / 4934 у VS Code bundle, у bundle 9 skip). Добавлены
+`\p{Print}` и вложенные классы в `tmparse`, `begin_eol`-anchor `\G` в VM.
+`yaml` golden **100.00/100.0**; `.asmdef/.asmref/.shadergraph/
+.shadersubgraph` — JSON; бинарные `.asset/.meta` остаются Plain Text
+(auto-attach по `BrdFile.is_binary`). Детали — `lex_a_golden.md`,
+`memo.md`.
+
 ### 2.2 ShaderLab
 
 - `BRD_LANG_SHADERLAB`, root `source.shaderlab`, `.shader`.
@@ -175,7 +183,7 @@ RCDATA-ресурсы, общие подграмматики (HTML/JS/CSS в MD/
 3. B: `tools/lexdefs.py` (`LANG_*`, keywords, comments/quotes),
    `BRD_LEX_MODE_*` при необходимости, `brd_lex_scan_b.c`.
 4. Реестр: `tools/langdefs.py` (exts/files/first/brackets/auto),
-   `gen_lang_table.py`, `brd_lang.h`, `brd_lex_vm_tables.c`.
+   `gen_lang_table.py`, `brd_lang.h`, `brd_lex_vm_blob.c`.
 5. A: `gen_lex_vm.py` `LANGS`, таблицы/блоб, `--check`.
 6. Oracle: `r1_census/grammars`, `EXT_SCOPE`, corpus, re-shoot,
    `make_lex_a_golden.py`, `.gold`, порог, `k_gold_fixtures`,

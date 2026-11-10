@@ -36,6 +36,7 @@ FIXTURES = [
     ("ts", "typescript.ts"),
     ("cs", "csharp.cs"),
     ("ps", "powershell.ps1"),
+    ("yaml", "yaml.yml"),
 ]
 
 

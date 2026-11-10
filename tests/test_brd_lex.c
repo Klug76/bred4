@@ -144,6 +144,26 @@ UTEST(lex, lang_from_path)
     EXPECT_EQ(BRD_LANG_BAT,  brd_lang_from_path("x.cmd"));
     EXPECT_EQ(BRD_LANG_CSV,  brd_lang_from_path("x.csv"));
     EXPECT_EQ(BRD_LANG_PHP,  brd_lang_from_path("x.php"));
+    EXPECT_EQ(BRD_LANG_YAML, brd_lang_from_path("x.yaml"));
+    EXPECT_EQ(BRD_LANG_YAML, brd_lang_from_path("a.YML"));
+    EXPECT_EQ(BRD_LANG_YAML, brd_lang_from_path("Assets/scene.unity"));
+    EXPECT_EQ(BRD_LANG_YAML, brd_lang_from_path("Assets/x.prefab"));
+    EXPECT_EQ(BRD_LANG_YAML, brd_lang_from_path("Assets/x.asset"));
+    EXPECT_EQ(BRD_LANG_YAML, brd_lang_from_path("Assets/x.meta"));
+    EXPECT_EQ(BRD_LANG_YAML, brd_lang_from_path("script.cs.meta"));
+    EXPECT_EQ(BRD_LANG_YAML, brd_lang_from_path("x.mat"));
+    EXPECT_EQ(BRD_LANG_YAML, brd_lang_from_path("x.anim"));
+    EXPECT_EQ(BRD_LANG_YAML, brd_lang_from_path("x.controller"));
+    EXPECT_EQ(BRD_LANG_YAML, brd_lang_from_path("x.overrideController"));
+    EXPECT_EQ(BRD_LANG_YAML, brd_lang_from_path("x.physicMaterial"));
+    EXPECT_EQ(BRD_LANG_YAML, brd_lang_from_path("x.physicsMaterial2D"));
+    EXPECT_EQ(BRD_LANG_YAML, brd_lang_from_path("x.guiskin"));
+    EXPECT_EQ(BRD_LANG_YAML, brd_lang_from_path("x.fontsettings"));
+    EXPECT_EQ(BRD_LANG_YAML, brd_lang_from_path("x.spriteatlas"));
+    EXPECT_EQ(BRD_LANG_JSON, brd_lang_from_path("x.asmdef"));
+    EXPECT_EQ(BRD_LANG_JSON, brd_lang_from_path("x.asmref"));
+    EXPECT_EQ(BRD_LANG_JSON, brd_lang_from_path("x.shadergraph"));
+    EXPECT_EQ(BRD_LANG_JSON, brd_lang_from_path("x.shadersubgraph"));
     EXPECT_EQ(BRD_LANG_NONE, brd_lang_from_path("Makefile"));
     EXPECT_EQ(BRD_LANG_NONE, brd_lang_from_path("x."));
     EXPECT_EQ(BRD_LANG_NONE, brd_lang_from_path(NULL));
@@ -176,6 +196,7 @@ UTEST(lex, lang_from_name_and_files)
     EXPECT_EQ(BRD_LANG_NONE, brd_lang_from_name("klingon"));
     EXPECT_STREQ("JavaScript", brd_lang_display_name(BRD_LANG_JS));
     EXPECT_STREQ("C#", brd_lang_display_name(BRD_LANG_CS));
+    EXPECT_STREQ("YAML", brd_lang_display_name(BRD_LANG_YAML));
     EXPECT_STREQ("Plain Text", brd_lang_display_name(BRD_LANG_NONE));
 }
 
@@ -195,6 +216,10 @@ UTEST(lex, lang_sniff)
     EXPECT_EQ(BRD_LANG_JS,   brd_lang_sniff("\"use strict\";", 13));
     EXPECT_EQ(BRD_LANG_CS,   brd_lang_sniff("using System;", 13));
     EXPECT_EQ(BRD_LANG_PS,   brd_lang_sniff("param($x)", 9));
+    EXPECT_EQ(BRD_LANG_YAML, brd_lang_sniff("%YAML 1.1", 8));
+    EXPECT_EQ(BRD_LANG_YAML, brd_lang_sniff("%TAG !e! tag:example.com,2000:", 30));
+    EXPECT_EQ(BRD_LANG_YAML, brd_lang_sniff("fileFormatVersion: 2", 18));
+    EXPECT_EQ(BRD_LANG_YAML, brd_lang_sniff("--- !u!1 &123", 12));
     EXPECT_EQ(BRD_LANG_NONE, brd_lang_sniff("plain prose", 11));
     EXPECT_EQ(BRD_LANG_NONE, brd_lang_sniff("", 0));
     EXPECT_EQ(BRD_LANG_NONE, brd_lang_sniff(NULL, 0));
@@ -441,6 +466,7 @@ UTEST_F(LexFixture, all_languages_smoke)
         { BRD_LANG_BAT,  "if exist x echo ok\n" },
         { BRD_LANG_CSV,  "a,\"b\",1\n" },
         { BRD_LANG_PHP,  "<?php $x = 1;\n" },
+        { BRD_LANG_YAML, "key: true\n# comment\n" },
     };
     for (size_t i = 0; i < sizeof(samples) / sizeof(samples[0]); i++)
         EXPECT_TRUE(lex_sample(utest_fixture->pool, samples[i].text,
@@ -545,6 +571,14 @@ UTEST(lex, lang_brackets_and_auto_pairs)
 
     EXPECT_TRUE(brd_lang_auto_pairs(BRD_LANG_INI, &count) == NULL);
     EXPECT_EQ(0, count);
+
+    br = brd_lang_brackets(BRD_LANG_YAML, &count);
+    ASSERT_TRUE(br != NULL);
+    EXPECT_EQ(3, count);
+    EXPECT_STREQ("{", br[0].open);
+    au = brd_lang_auto_pairs(BRD_LANG_YAML, &count);
+    ASSERT_TRUE(au != NULL);
+    EXPECT_EQ(6, count);
 }
 
 UTEST_MAIN();

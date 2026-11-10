@@ -70,6 +70,7 @@ LANGS = [
     ("ts", "typescript-basics", "TypeScript.tmLanguage.json", "source.ts"),
     ("cs", "csharp", "csharp.tmLanguage.json", "source.cs"),
     ("ps", "powershell", "powershell.tmLanguage.json", "source.powershell"),
+    ("yaml", "yaml", "yaml.tmLanguage.json", "source.yaml"),
 ]
 
 # Not emitted into C yet (A5): compiled on demand to report skip/backref
@@ -85,6 +86,7 @@ PROBE_LANGS = {
     "ts": ("typescript-basics", "TypeScript.tmLanguage.json", "source.ts"),
     "cs": ("csharp", "csharp.tmLanguage.json", "source.cs"),
     "ps": ("powershell", "powershell.tmLanguage.json", "source.powershell"),
+    "yaml": ("yaml", "yaml.tmLanguage.json", "source.yaml"),
 }
 
 SCOPE_ALIASES = {

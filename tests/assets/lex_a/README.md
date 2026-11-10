@@ -8,7 +8,7 @@
 - `src/highlighting-tests/` — корпус VS Code `highlighting-tests`
   (27 файлов, MIT, см. `src/LICENSE.vscode.txt`), с которого сняты
   oracle-дампы для `html.html`, `javascript.js`, `markdown.md`,
-  `batch.bat`, `csharp.cs`, `powershell.ps1`.
+  `batch.bat`, `csharp.cs`, `powershell.ps1`, `yaml.yml`.
 - `src/corpus/` — малые семплы из `lex_probe1/r5_runtime/corpus`:
   `json_small.json`, `ini_small.ini`, `html_small.html`, `css.css`,
   `php.php`, `xml_small.xml`, `csv.csv`. `html_small.html` — отдельный
@@ -16,7 +16,7 @@
   `highlighting-tests/html.html`. Большие стресс-файлы
   (`json_10m.json`, `xml_10m.xml`, `ini_1m.ini`, `sample_slice.bin`) не
   вендорятся — тесты генерируют нагрузку сами.
-- `oracle/` — oracle-дампы `vscode-textmate` 9.3.2 (17 файлов): текст строк
+- `oracle/` — oracle-дампы `vscode-textmate` 9.3.2 (18 файлов): текст строк
   + scope-стеки. Используются только генератором golden, не тестами.
 
 ## Пересборка golden
@@ -45,6 +45,6 @@ Oracle снят `vscode-textmate` 9.3.2 + `vscode-oniguruma` (MIT), исходн
 
 Каждый язык, для которого `brd_lex_vm_grammar()` возвращает таблицы, обязан
 иметь хотя бы одну фикстуру; это проверяет `lex_a_golden.coverage`.
-Текущие A-языки (13): JSON, INI, BAT, CSV, HTML, JS, TS, C#, PS, CSS, XML,
-MD, PHP. TS-семпл `src/corpus/typescript.ts` синтетический (generics,
-decorators, unions, enum); C#/PS — фикстуры из `highlighting-tests`.
+Текущие A-языки (14): JSON, INI, BAT, CSV, HTML, JS, TS, C#, PS, CSS, XML,
+MD, PHP, YAML. TS-семпл `src/corpus/typescript.ts` синтетический (generics,
+decorators, unions, enum); C#/PS/YAML — фикстуры из `highlighting-tests`.

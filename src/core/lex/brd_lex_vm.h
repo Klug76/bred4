@@ -22,6 +22,7 @@ typedef struct {
     uint32_t state;
     uint32_t ext_idx;      /* begin-capture text entry, 0 = none */
     uint32_t anchor;       /* \G anchor to restore when this frame pops */
+    uint8_t  begin_eol;    /* begin match reached the line end */
     uint32_t caps[BRD_LEX_VM_MAX_SLOTS];
 } BrdLexVmFrame;
 

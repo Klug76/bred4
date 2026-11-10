@@ -166,6 +166,10 @@ BAT_KEYWORDS = {
     "not": K_KEYWORD,
 }
 
+YAML_KEYWORDS = {
+    "true": K_CONST, "false": K_CONST, "null": K_CONST,
+}
+
 LANGS = [
     {
         "name": "JSON", "kind": LANG_JSON, "flags": 0,
@@ -232,6 +236,11 @@ LANGS = [
         "name": "PHP", "kind": LANG_PHP, "flags": 0,
         "line_comments": ["//", "#"], "block": ("/*", "*/"),
         "quotes": '"\'', "keywords": PHP_KEYWORDS,
+    },
+    {
+        "name": "YAML", "kind": LANG_PLAIN, "flags": 0,
+        "line_comments": ["#"], "block": None,
+        "quotes": '"\'', "keywords": YAML_KEYWORDS,
     },
 ]
 

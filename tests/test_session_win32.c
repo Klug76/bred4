@@ -144,6 +144,25 @@ static BrdDoc *make_doc(FloPool *pool, const char *text, BrdFile **out_file)
     return doc;
 }
 
+static BrdDoc *make_doc_bytes(FloPool *pool, const char *bytes, size_t len,
+                              BrdFile **out_file)
+{
+    uint8_t *buf = (uint8_t *)malloc(len + 2);
+    if (!buf) return NULL;
+    memcpy(buf, bytes, len);
+    buf[len] = 0;
+    buf[len + 1] = 0;
+    BrdFile *file = brd_file_from_mem_enc(buf, len, BRD_ENC_UTF8);
+    if (!file) return NULL;
+    BrdDoc *doc = brd_doc_from_file(file, pool);
+    if (!doc) {
+        brd_file_close(file);
+        return NULL;
+    }
+    if (out_file) *out_file = file;
+    return doc;
+}
+
 static void edit_one(BrdDoc *doc)
 {
     BrdEditInfo ei;
@@ -296,6 +315,61 @@ UTEST_F(SessionFixture, InstallFileSniffsLanguage)
     win_session_install_file(&utest_fixture->s, file, doc, path,
                              BRD_ENC_UTF8, false, BRD_ENC_AUTO, NULL, NULL);
     ASSERT_EQ(BRD_LANG_PHP, (int)brd_lex_lang(doc));
+}
+
+UTEST_F(SessionFixture, BinaryUnityAssetStaysPlain)
+{
+    static const char k_bin[] = {
+        '%', 'Y', 'A', 'M', 'L', ' ', '1', '.', '1', '\n',
+        'k', ':', ' ', 'v', '\n', 0, 0, 1, 2, 3,
+    };
+    WCHAR path[MAX_PATH];
+    ASSERT_TRUE(path_in(utest_fixture->dir, L"scene.asset", path));
+
+    BrdFile *file = NULL;
+    BrdDoc *doc = make_doc_bytes(utest_fixture->pool, k_bin,
+                                 sizeof(k_bin), &file);
+    ASSERT_TRUE(doc != NULL && file != NULL);
+    ASSERT_TRUE(file->is_binary);
+    win_session_install_file(&utest_fixture->s, file, doc, path,
+                             BRD_ENC_UTF8, false, BRD_ENC_AUTO, NULL, NULL);
+    ASSERT_EQ(BRD_LANG_NONE, (int)brd_lex_lang(doc));
+    win_session_set_language_auto(&utest_fixture->s);
+    ASSERT_EQ(BRD_LANG_NONE, (int)brd_lex_lang(doc));
+}
+
+UTEST_F(SessionFixture, BinaryAssetManualLangWins)
+{
+    static const char k_bin[] = {
+        '%', 'Y', 'A', 'M', 'L', ' ', '1', '.', '1', '\n', 0, 0, 1,
+    };
+    WCHAR path[MAX_PATH];
+    ASSERT_TRUE(path_in(utest_fixture->dir, L"scene.asset", path));
+
+    BrdFile *file = NULL;
+    BrdDoc *doc = make_doc_bytes(utest_fixture->pool, k_bin,
+                                 sizeof(k_bin), &file);
+    ASSERT_TRUE(doc != NULL && file != NULL);
+    win_session_install_file(&utest_fixture->s, file, doc, path,
+                             BRD_ENC_UTF8, false, BRD_ENC_AUTO, "yaml",
+                             NULL);
+    ASSERT_EQ(BRD_LANG_YAML, (int)brd_lex_lang(doc));
+}
+
+UTEST_F(SessionFixture, TextUnityAssetIsYaml)
+{
+    static const char k_text[] =
+        "%YAML 1.1\n--- !u!1 &1\nGameObject:\n  m_Name: Cube\n";
+    WCHAR path[MAX_PATH];
+    ASSERT_TRUE(path_in(utest_fixture->dir, L"scene.unity", path));
+    ASSERT_TRUE(write_all(path, k_text));
+
+    BrdFile *file = NULL;
+    BrdDoc *doc = make_doc(utest_fixture->pool, k_text, &file);
+    ASSERT_TRUE(doc != NULL && file != NULL);
+    win_session_install_file(&utest_fixture->s, file, doc, path,
+                             BRD_ENC_UTF8, false, BRD_ENC_AUTO, NULL, NULL);
+    ASSERT_EQ(BRD_LANG_YAML, (int)brd_lex_lang(doc));
 }
 
 UTEST_F(SessionFixture, PerFileLangBeatsSniff)

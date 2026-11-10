@@ -19,7 +19,8 @@ scopes; only "string" and "comment" are represented.
 LANGS = [
     {
         "id": "json",
-        "exts": ["json", "jsonc", "jsonl"],
+        "exts": ["json", "jsonc", "jsonl", "asmdef", "asmref",
+                 "shadergraph", "shadersubgraph"],
         "files": ["package.json", "tsconfig.json", "jsconfig.json",
                   "composer.json"],
         "first": ["{", "["],
@@ -195,6 +196,25 @@ LANGS = [
             ("/**", " */", ("string",)),
         ],
     },
+    {
+        "id": "yaml",
+        "exts": ["yaml", "yml",
+                 "asset", "meta", "prefab", "unity", "mat", "anim",
+                 "controller", "overridecontroller", "physicmaterial",
+                 "physicsmaterial2d", "guiskin", "fontsettings",
+                 "spriteatlas"],
+        "files": [],
+        "first": ["%YAML", "%TAG", "fileFormatVersion:", "--- !u!"],
+        "brackets": [("{", "}"), ("[", "]"), ("(", ")")],
+        "auto": [
+            ("{", "}", ("string",)),
+            ("[", "]", ("string",)),
+            ("(", ")", ("string",)),
+            ("'", "'", ("string", "comment")),
+            ("\"", "\"", ("string", "comment")),
+            ("`", "`", ("string", "comment")),
+        ],
+    },
 ]
 
 DISPLAY = {
@@ -211,4 +231,5 @@ DISPLAY = {
     "bat": "Batch",
     "csv": "CSV",
     "php": "PHP",
+    "yaml": "YAML",
 }

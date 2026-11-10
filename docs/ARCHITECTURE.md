@@ -421,8 +421,10 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
   `types/brd_lex_vm_blob_<lang>.c` (A-таблицы: raw-deflate блоб; лениво
   разжимается в `brd_lex_vm_blob.c` при первом attach языка и кэшируется на
   процесс); `brd_bracket` (T7/T7.1) остаётся в `core/`.
-- Языки: B-таблицы — 13; A-таблицы — 13 (JSON, INI, BAT, CSV, HTML, JS, TS,
-  C#, PS, CSS, XML, MD, PHP); B — фолбэк для длинных строк/отказа A.
+- Языки: B-таблицы — 14; A-таблицы — 14 (JSON, INI, BAT, CSV, HTML, JS, TS,
+  C#, PS, CSS, XML, MD, PHP, YAML/Unity); B — фолбэк для длинных строк/отказа A.
+  Для YAML бинарные `.asset/.meta` (Unity) автоподсветку не получают: auto-attach
+  пропускается по `BrdFile.is_binary`.
 - platform: тонкая обвязка `win_edit_lex` (запрос спанов; собственного кэша нет —
   `RowCache` уже ключуется), style-байт в `BrdGlyphCluster`, палитра темы,
   `BRD_FILL_BRACKET`, настройки `win_prefs`, UI выбора языка.
@@ -508,7 +510,7 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
   (путь, затем sniff) > мастер `syntax_highlight`. Смена языка при Save As/Reload As
   пересчитывается; `lang` переживает перезапуск (MRU v2, recovery v4; старые
   версии отвергаются).
-- UI: View → Syntax (Auto/Off/13 языков), кнопка-иконка Syntax ▼
+- UI: View → Syntax (Auto/Off/14 языков), кнопка-иконка Syntax ▼
   (`TBSTYLE_DROPDOWN`, иконка 12 из `tools24.bmp`, тултип с текущим языком);
   Tools → Settings: мастер `syntax_highlight` и страница Current type
   (Auto/On/Off + выбор языка); MRU/recovery поле `lang`.

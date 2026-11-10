@@ -34,6 +34,8 @@
 
 **A-таблицы (tier A)**: сжатые raw-deflate блобы `src/core/lex/types/brd_lex_vm_blob_<lang>.c` (~2.1 МиБ на 13 языков), ленивое разжатие tinfl (`src/core/lex/brd_lex_vm_blob.c`, вендор — `src/core/lex/miniz/`); регенерация и проверка — `python -I tools/gen_lex_vm.py --all` / `--check` (сверяет разжатый образ, не сжатые байты).
 
+**Языки подсветки**: A/B — 14 (+YAML/Unity, `source.yaml`); Unity-расширения (`.asset/.meta/.prefab/.unity/.mat/.anim/.controller/...`) → YAML, `.asmdef/.asmref/.shadergraph/.shadersubgraph` → JSON; бинарные файлы автоподсветку не получают (`BrdFile.is_binary`-гейт в `win_session.c`). Генераторы с `--check`: `gen_lex_vm.py`, `gen_lang_table.py`, `gen_lex_tables.py`, `make_lex_a_golden.py`.
+
 ## 2026-11-10 — scoped injections (batch/blade)
 
 **Реализация.** `GrammarBuild` компилирует простые одно-scope `L:`-селекторы в булев флаг инъекции: флаг наследуется состояниями и включается собственным `name`/`contentName`-scope правила. Сложные селекторы (`#php-tag`, HTML `R:`) остаются root-only. `include_depth` в `add_patterns` отделён от `state_depth` — латентный баг, из-за которого инъекции в глубоких состояниях съедали лимит состояний.
@@ -61,3 +63,11 @@
 **Числа.** Release exe 10 238 464 → **2 742 784 Б** (цель ≤3.5 МБ), tier-A .obj 9.74 → 2.22 МБ, gzip exe 2.47 → 2.43 МБ, C-исходники 44.5 → ~14 МиБ. attach Release md 5.4 → 12.0 мс, php 10.8 мс (цель ≤30); Debug md 19.2, php 15.1. Полный скан не изменился (данные те же); память lex md +3.3 МБ (разжатые таблицы языка). gate Debug 49/49 + perf 3/3, test fast 48/48, `--check` трио зелёное.
 
 **Заметки.** `bench_lex --attach <lang>` — новый быстрый режим attach-замера. Кэш грамматик намеренно живёт до exit. Удаление старых файлов из SVN (`svn rm` для `types/brd_lex_vm_tables_*.c` и `brd_lex_vm_tables.c`) — за пользователем: из рабочей копии они уже удалены.
+
+## 2026-11-10 — YAML/Unity (этап B1 волны 2)
+
+**Что сделано.** `BRD_LANG_YAML` (root `source.yaml`, Red Hat, MIT): probe двух кандидатов — Red Hat 23 состояния / 1114 инстр. без skip, VS Code bundle 175 / 4934 + 9 skip; выбран Red Hat. B-тир: `LANG_PLAIN`, `line_comments ["#"]`, `true/false/null` → K_CONST; A-тир: блоб 26.4 КБ raw / 5.8 КБ comp; MD регенерирован (встроенный YAML: +23.9 КБ raw, +5.4 КБ comp). Реестр: enum, langdefs (Unity exts + sniff `%YAML`/`%TAG`/`fileFormatVersion:`/`--- !u!`, JSON + `asmdef/asmref/shadergraph/shadersubgraph`), `gen_lex_tables.py` получил `--check` (теперь квартет проверок); manifest — секция `external`, third_party. Бинарный гейт: `attach_language(..., is_binary)` — автопуть/снифф не применяются к бинарным файлам, явный выбор языка сохраняет приоритет; 3 теста в `test_session_win32`.
+
+**Генератор и VM.** `\p{Print}` в `PROP_RANGES` (единственное использование — YAML); вложенные классы `[a[b]]` в `_cls_atom` — union, семантика сверена с vscode-oniguruma (`[a[b]]` матчит a/b, не `]`); в VM добавлен `begin_eol` во фрейм стека (AStackNode.pad, хэш/сравнение/интерн) — `\G` доступен в начале строки, если begin поглотил EOL (аналог `beginRuleCapturedEOL` vscode-textmate). Без этого block-scalars закрывались на первой строке контента (YAML golden 99.10/98.1, «#» внутри scalar красился комментарием); после — **100.00/100.0**, все существующие goldens без изменений.
+
+**Числа/гейт.** Oracle переснят (`yaml.yml.oracle.json`, 87 строк; sha256 остальных 17 дампов не изменились). test fast 48/48, gate 49/49 + perf 3/3, `--check` квартет зелёный. Release не собирался (только по указанию).
