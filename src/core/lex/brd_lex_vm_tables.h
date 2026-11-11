@@ -35,6 +35,8 @@ typedef struct {
     uint32_t cap_map_off;
 } BrdLexVmRule;
 
+#define BRD_LEX_VM_RULE_WS_RUN 0x80u
+
 typedef struct {
     uint32_t first, count;
     int32_t  end_prog, while_prog;

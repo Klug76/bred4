@@ -53,7 +53,7 @@ static void check_grammar(int *utest_result, BrdLang lang, const char *name)
         ASSERT_TRUE((uint64_t)r->cap_map_off + r->cap_map_count
                     <= g->capmap_count);
         ASSERT_TRUE(r->kind <= 15);
-        ASSERT_TRUE(r->flags <= 3);
+        ASSERT_TRUE((r->flags & ~BRD_LEX_VM_RULE_WS_RUN) <= 3);
     }
 
     for (uint32_t i = 0; i < g->capmap_count; i++) {

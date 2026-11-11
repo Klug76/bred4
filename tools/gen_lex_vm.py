@@ -40,6 +40,7 @@ OUT_DIR = os.path.join(ROOT, "src", "core", "lex", "types")
 sys.setrecursionlimit(100000)
 
 NOPUSH = 0xFFFFFFFF
+RULE_WS_RUN = 0x80         # rule may be skipped after a failure inside a run
 ASSERT_IDS = {
     "bol": 1, "eol": 2, "wordb": 3, "nwordb": 4,
     "text_start": 5, "text_end": 6, "gstart": 7,
@@ -352,6 +353,86 @@ def poss_guard(node):
     if isinstance(node, tm.Absent):
         return tm.Absent(poss_guard(node.item))
     return node
+
+
+WS_RUN_BITS = (1 << 0x09) | (1 << 0x20)
+
+
+def _unwrap(node):
+    while isinstance(node, (tm.Grp, tm.Cap)):
+        node = node.item
+    return node
+
+
+def _first_ast(node):
+    if isinstance(node, tm.Lit):
+        return (1 << node.cp) if node.cp < 256 else tm.ALL_BYTES
+    if isinstance(node, tm.Cls):
+        return tm.cls_mask(node.ranges, node.neg)
+    if isinstance(node, tm.Any):
+        return tm.ALL_BYTES & ~(1 << 10)
+    if isinstance(node, tm.Cat):
+        m = 0
+        for x in node.items:
+            m |= _first_ast(x)
+            if tm.width(x)[0] != 0:
+                break
+        return m
+    if isinstance(node, tm.Alt):
+        m = 0
+        for x in node.items:
+            m |= _first_ast(x)
+        return m
+    if isinstance(node, tm.Rep):
+        return _first_ast(node.item)
+    if isinstance(node, (tm.Assert, tm.Look)):
+        return 0
+    return tm.ALL_BYTES
+
+
+def _possessive_ws_run(node):
+    if not (isinstance(node, tm.Rep) and node.poss and node.max is None
+            and not node.lazy):
+        return False
+    item = _unwrap(node.item)
+    return (isinstance(item, tm.Cls)
+            and (tm.cls_mask(item.ranges, item.neg) & WS_RUN_BITS)
+            == WS_RUN_BITS)
+
+
+def ws_run_safe_seq(items, depth=0):
+    if not items or depth > 600:
+        return False
+    node = _unwrap(items[0])
+    rest = items[1:]
+    if _possessive_ws_run(node):
+        return True
+    if isinstance(node, tm.Cat):
+        return ws_run_safe_seq(list(node.items) + rest, depth + 1)
+    if isinstance(node, tm.Alt):
+        return all(ws_run_safe_seq([x] + rest, depth + 1)
+                   for x in node.items)
+    if isinstance(node, tm.Rep):
+        if node.max == 0:
+            return ws_run_safe_seq(rest, depth + 1)
+        if node.min:
+            return ws_run_safe_seq([node.item] + rest, depth + 1)
+        return (ws_run_safe_seq(rest, depth + 1)
+                and ws_run_safe_seq([node.item] + rest, depth + 1))
+    if isinstance(node, (tm.Assert, tm.Look)):
+        return ws_run_safe_seq(rest, depth + 1)
+    if isinstance(node, (tm.Lit, tm.Cls, tm.Any)):
+        return not (_first_ast(node) & WS_RUN_BITS)
+    return False
+
+
+def ws_run_safe(node):
+    """True when a failed attempt at the first byte of a space/tab run implies
+    failure at every later byte of that run: every alternative either consumes
+    the whole run possessively (its continuation then sees the run end, which
+    is the same for all starts) or stops before a run byte.  The VM skips such
+    rules once they failed inside a run."""
+    return ws_run_safe_seq([node])
 
 
 class UnsupportedRule(Exception):
@@ -1085,7 +1166,7 @@ class ProgramInfo:
     __slots__ = ("start", "len", "accept", "first", "simple_kind",
                  "simple_len", "simple_max", "simple_arg", "bol",
                  "has_caps", "has_backref", "cap_count", "kind", "note",
-                 "last_mask_plus1")
+                 "last_mask_plus1", "ws_run")
 
     def __init__(self):
         self.start = 0
@@ -1103,6 +1184,7 @@ class ProgramInfo:
         self.kind = "main"
         self.note = ""
         self.last_mask_plus1 = 0
+        self.ws_run = 0
 
 
 class GrammarBuild:
@@ -1261,6 +1343,7 @@ class GrammarBuild:
         return len(self.progs) - 1
 
     def emit_program(self, ast, cap_count, note="", stats=None):
+        ws_run = ws_run_safe(ast)
         has_backref = has_node(ast, tm.BackRef)
         has_look = has_node(ast, tm.Look)
         has_absent = has_node(ast, tm.Absent)
@@ -1296,6 +1379,7 @@ class GrammarBuild:
         p.has_caps = 1 if (cap_count > 0 or has_backref) else 0
         p.has_backref = 1 if has_backref else 0
         p.cap_count = cap_count
+        p.ws_run = ws_run
         sm = None
         if cap_count == 0 and not has_backref and not has_look and not has_absent:
             sm = simple_of(ast)
@@ -1400,6 +1484,8 @@ class GrammarBuild:
 
     def add_rule(self, prog, push, kind, map_entries, flags, rules):
         off, n = self._add_capmap(map_entries)
+        if self.progs[prog].ws_run:
+            flags |= RULE_WS_RUN
         idx = len(rules)
         rules.append((prog, push, kind, flags, off, n))
         return idx

@@ -13,6 +13,7 @@
 #include "core/brd_doc.h"
 #include "core/lex/brd_lang.h"
 #include "core/lex/brd_lex.h"
+#include "core/lex/brd_lex_vm.h"
 #include "test_vmem.h"
 #include <stdlib.h>
 #include <string.h>
@@ -759,5 +760,42 @@ UTEST(lex, lang_brackets_and_auto_pairs)
     EXPECT_STREQ(" */", au[doc_comment].close);
     EXPECT_EQ(1u, (unsigned)au[doc_comment].not_in);
 }
+
+#if defined(FLO_DEBUG_MODE) && FLO_DEBUG_MODE > 0
+UTEST_F(LexFixture, ws_run_memo_preserves_spans)
+{
+    static const char text[] =
+        "void f()\n"
+        "{\n"
+        "                                        x = 1;\n"
+        "}\n";
+    brd_lex_vm_debug_set_ws_run(true);
+    ASSERT_TRUE(open_cstr(utest_fixture, text, BRD_LANG_CPP));
+    BrdDoc *doc = utest_fixture->doc;
+    const BrdLexSpan *spans = NULL;
+    int n = lex_whole(doc, 2, &spans);
+    ASSERT_TRUE(n > 0);
+    ASSERT_TRUE(spans != NULL);
+    BrdLexSpan *want = (BrdLexSpan *)malloc(sizeof(*want) * (size_t)n);
+    ASSERT_TRUE(want != NULL);
+    memcpy(want, spans, sizeof(*want) * (size_t)n);
+    ASSERT_TRUE(brd_lex_vm_debug_ws_run_skips() > 0);
+
+    brd_lex_vm_debug_set_ws_run(false);
+    brd_lex_detach(doc);
+    ASSERT_TRUE(brd_lex_attach(doc, BRD_LANG_CPP));
+    const BrdLexSpan *plain = NULL;
+    int np = lex_whole(doc, 2, &plain);
+    brd_lex_vm_debug_set_ws_run(true);
+
+    ASSERT_EQ(n, np);
+    for (int i = 0; i < n; i++) {
+        ASSERT_EQ(want[i].start, plain[i].start);
+        ASSERT_EQ(want[i].end, plain[i].end);
+        ASSERT_EQ(want[i].kind, plain[i].kind);
+    }
+    free(want);
+}
+#endif
 
 UTEST_MAIN();
