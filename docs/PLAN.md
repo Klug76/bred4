@@ -17,8 +17,8 @@
   (синтаксическая подсветка), затем приёмка v1.
 - Определения — TextMate/VS Code грамматики, движок собственный (Pike-VM); captures +
   begin→end heredoc; backrefs/subroutines не поддерживаются (Markdown/C# деградируют).
-- C/C++ — первым после v1; первая волна: JS/TS, JSON, HTML/CSS/XML, INI/Markdown/bat,
-  CSV, C#, PowerShell, PHP.
+- C/C++ — первым после v1 (сделано 2026-11-11, волна 2); первая волна: JS/TS, JSON,
+  HTML/CSS/XML, INI/Markdown/bat, CSV, C#, PowerShell, PHP.
 
 Порядок этапов — по убыванию риска: ядро текста и рендер-сетка (главные источники провала
 прототипа) идут сразу после каркаса, удобства — после.
@@ -371,14 +371,17 @@ toggle; core/win32-тесты (`test_brd_bracket`, `render.bracket_fills`,
 
 ## M7.6 — Синтаксическая подсветка (T10)
 
-**СДЕЛАНО (2026-11-07).** B — 13 языков; A (TextMate/Pike-VM) — 10 языков
-(JSON, INI, BAT, CSV, HTML, JS, CSS, XML, MD, PHP) с watermark/`pad`/фоном/капами;
-H4 (реестр/sniff, `lang` в MRU/recovery, UI, тема) и T7.1 — A7.1–A7.5; ручная
-GUI-приёмка A7.1–A7.5 пройдена; Release-гейт 47/47 + perf 3/3, Release-цифры
-10 МБ — в `lex_perf.md` (A6.6). Остаток: A7.7 — A-таблицы TS/C#/PS (сейчас
-B/approx); A8 — trie/AC, lookbehind-наборы, размеры таблиц и стоимость MD
-(Release 5.8 с / ~61 МБ лекса на 10 МБ); A9 — финальные доки и ручная приёмка
-Release (по указанию автора).
+**СДЕЛАНО (2026-11-07; волна 2 и VM-perf — 2026-11-12).** B и A — 19 языков
+(JSON, INI, BAT, CSV, HTML, JS, TS, C#, PS, CSS, XML, MD, PHP, YAML/Unity,
+ShaderLab, HLSL, Haxe, AS3, C/C++); A — TextMate/Pike-VM с watermark/`pad`/
+фоном/капами, B — фолбэк для длинных строк и отказа A. H4 (реестр/sniff,
+`lang` в MRU/recovery, UI, тема) и T7.1 — A7.1–A7.5; A7.7 (A-таблицы TS/C#/PS)
+и A8 (trie/AC, память MD, мега-строки) закрыты 07.11. VM-perf 11–12.11:
+V4 — обратный матчер bounded lookbehind (Debug ×2.05/×2.31), V5 — канонизация
+possessive; Release `sample.cpp` 130.9 мс, `brd_doc.c` 167.2 мс (×4.96/×4.37
+к baseline V1). Golden 51/51: cpp 99.44/98.4, MD 100/97.0, PHP 100/99.6,
+остальные 100/100. Остаток — **A9**: финальные доки (сделаны 12.11) и ручная
+GUI/Release-приёмка по указанию автора; V2-остаток и V6 — backlog.
 
 Определения — TextMate/VS Code грамматики (исходники в `tools/grammars/` + сгенерированные
 таблицы). Движок — bytecode Pike-VM: lookahead + bounded lookbehind (≤16 Б), `\G` =
@@ -488,7 +491,6 @@ style-plumbing рендера + расширение → язык), затем A
   выделение, `max_cells`); разрыв кластера ломает эмодзи и шейпинг. Отдельная
   архитектурная веха, не фикс.
 - Hex-редактор для bin-файлов (Т9).
-- **C/C++** — первым после v1, тем же генератором (не в первой волне).
 - Атрибуты bold/italic/underline (Markdown) — font-варианты на ран, не только ink overflow.
 - Импорт тем (в v1 одна встроенная), статусбар-секция языка, хоткей переключения языка.
 - Подсветка всех совпадений поиска — span-механизм уже общий.
