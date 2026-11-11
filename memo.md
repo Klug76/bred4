@@ -144,3 +144,11 @@
 **Приёмка.** Создан `docs/notes/acceptance_m7_6.md` — ручной GUI/Release-чек-лист (19 языков, C/C++, скобки, 10 МБ, split/wrap, мега-строка, ввод, Release-числа); запуск `bred4.exe` — только с разрешения автора.
 
 **Гейт.** `MSYS_NO_PATHCONV=1 cmd /c gate.bat`: build «no work to do», ctest 50/50 (49.7 с), perf 3/3 (5.0 с). Release не гонялся (только по указанию автора). Рабочая копия не закоммичена — SVN ведёт автор.
+
+## 2026-11-12 — Release-приёмка M7.6 (по указанию автора)
+
+**Release-гейт.** `MSYS_NO_PATHCONV=1 cmd /c gate.bat release`: Debug 50/50 + perf 3/3 (48.1 с + 4.9 с); Release 50/50 + perf 3/3 (24.7 с + 2.7 с). Обе сборки уже были актуальны (`ninja: no work to do`).
+
+**Замеры Release** (`build/Release/bench_lex.exe`): `--profile temp/sample.cpp` — 133.1 мс, slow rows 0, worst 0.85 мс; `--profile src/core/brd_doc.c` — 163.7–169.4 мс за два прогона, worst 0.86–1.03 мс (в первом одна строка 1.03 мс — холодный кэш, во втором slow rows 0); `--attach md` 10 МБ — открытие 402–406 мс (doc 40 + cells 345–349 + attach 16–18), полный скан 6.63–6.71 с, память +81.6 МБ (doc 67.0 + lex 14.6). В пределах ориентиров 12.11 (130.9/167.2/416 мс/6.65 с).
+
+**Чек-лист.** Release-пункты `docs/notes/acceptance_m7_6.md` заполнены фактическими числами; незакрытой остаётся GUI-часть (19 языков, тема, скобки, 10 МБ, split/wrap, мега-строка) — за автором. Handoff 12.11 обновлён: Release-часть A9 выполнена.
