@@ -577,6 +577,13 @@ style-plumbing рендера + расширение → язык), затем A
   байт»; F3 остаётся под Find.
 - P3.6c — детерминированный soak `test_brd_soak` (50–200 корпусов, env
   `BRED4_SOAK_ITERS`/`BRED4_SOAK_SEED`, decode→edit→save→reload+snapshot) — backlog.
+- Подсветка для `.txt` без языка: **CMakeLists.txt** — грамматики cmake в реестре
+  нет (добавить в `langdefs.py`), детект — правило по точному basename в
+  `brd_lang_from_path`; **скрипты WinSCP** — тоже `.txt`, маркера в имени нет:
+  расширить снифф первой строки (`brd_lang_sniff` вызывается, когда имя ничего
+  не говорит) по характерным командам (`open sftp://`, `option`, …) и/или
+  добавить per-name ключ в настройки (сейчас `[highlight] type.<ext>`
+  различает только расширения).
 
 ## Стратегия тестов (сквозная)
 
