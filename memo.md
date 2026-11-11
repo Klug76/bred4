@@ -126,3 +126,13 @@
 - `support.constant*` → CONSTANT (5); `support.class.{component,error,structures,surface,promise}` → TYPE; `support.other.attribute*` → ATTRIBUTE (13). `support.class.php`/`support.class.builtin.php` не тронуты (решение автора — PLAIN, тест `php_new_content_delimiters`).
 
 **Проверка**: `bench_lex --dump` на `namespace ns { ... std::vector ... }`: `namespace`→3, `ns`/`std`→6, `std` в сигнатуре больше не 7. Goldens перегенерированы, метрики без изменений (cpp 99.44/98.4, c_sample 76.22/96.2, md class 97.0, php 99.6); Debug gate 50/50 + perf, Release 50/50.
+
+## 2026-11-12 — закрытие этапа: handoff и остаточные хвосты
+
+**Golden-хвосты**: cpp 9 FN — это пробелы внутри внешнего `entity.name.function`-span на строке `operator==`, глифы совпадают (визуально эффекта нет); c_sample 76.22 — свойство грамматик C vs C++ (oracle `source.c` на `source.cpp` даёт те же 76.22/96.2); md class 97.0 / php 99.6 — остаточная проекция редких scope, FP/FN 0. Отдельных правок не требуют.
+
+**Сознательно не маппим**: `meta.*`, `fenced_code.block.language/attributes.markdown` (фоновые scopes, внешний markup уже красит), `entity.name.label` (B/VS Code без цвета), `entity.name.section.markdown` (внешний `markup.heading` даёт MARKUP), `support.package.hx`.
+
+**Handoff**: создан `docs/notes/handoff_lex_vm_2026-11-12.md` — итог этапа (V4/V5, качество подсветки, Release-числа, инварианты, файлы, backlog, что не делать); `handoff_lex_vm_2026-11-11b.md` помечен как история, `plan_vm_perf_2026-11-11.md` — этап закрыт.
+
+**Проверка**: `gen_lex_vm.py --all --check` и `make_lex_a_golden.py --check` чисты; Debug gate 50/50 + perf, Release 50/50; рабочая копия не закоммичена (SVN ведёт автор).
