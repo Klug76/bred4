@@ -967,8 +967,9 @@ static int32_t match_prog(Mctx *c, uint32_t prog_id, int pos, int scan_start,
     if (c->depth == 0) c->vm->cap_n = 1;
     const BrdLexVmProg *p = prog_at(c->g, prog_id);
     if (p->simple_kind == 5) return match_xml_end(c, p, pos, init);
-    if (p->has_caps || (init && p->cap_count > 0))
+    if (p->has_caps || (init && p->cap_count > 0)) {
         return match_caps(c, p, pos, scan_start, init, out, require_end);
+    }
     return match_fast(c, p, pos, scan_start, require_end);
 }
 

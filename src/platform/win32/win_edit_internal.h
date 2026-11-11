@@ -33,6 +33,8 @@
 #define SCAN_BUDGET_MS       2.0
 #define SCAN_STEP_ROWS       64
 #define LEX_SCAN_CHUNK_BYTES (64u * 1024u)
+#define LEX_SCAN_CHUNK_MIN       64u
+#define LEX_SCAN_CALL_TARGET_MS 2.0
 #define LEX_SCAN_BUDGET_MS   5.0
 #define LEX_PRIME_BUDGET_MS  40.0
 #define WRAP_SCAN_CLUSTER_CAP 8192   /* background measure quantum */
@@ -126,6 +128,8 @@ typedef struct {
     bool    theme_valid;
     unsigned lex_ticks;                 /* lex steps run (test counter)     */
     unsigned lex_invalidations;         /* lex-driven repaints (test)       */
+    uint32_t lex_chunk;                 /* adaptive bytes per scan_to call  */
+    const void *lex_chunk_doc;          /* document the chunk was tuned for */
     uint32_t wrap_doc_id;               /* document the layout belongs to  */
     /* Top visual row pinned across a width reflow: v_scroll indexes rows
      * the new width invalidated, so it is recomputed from this anchor

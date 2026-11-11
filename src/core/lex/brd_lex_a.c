@@ -3,7 +3,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define BRD_LEX_VM_RESCAN_ROWS 1024
+#define BRD_LEX_ONDEMAND_ROWS  64
+#define BRD_LEX_ONDEMAND_BYTES (8u * 1024u)
 
 void lexa_release(BrdLex *l)
 {
@@ -295,8 +296,15 @@ bool lexa_line_spans(BrdDoc *doc, int row, uint32_t len,
     a_version_guard(doc);
 
     if ((uint32_t)row >= doc->lex_valid_to) {
+        /* On-demand scanning serves an ordinary scroll (a few rows past
+         * the watermark).  A far jump renders tier B instead and the
+         * scheduler closes the gap in budgeted ticks: catching up to an
+         * arbitrary row here froze a paint for seconds on heavy grammars. */
+        if ((uint32_t)row - doc->lex_valid_to >= BRD_LEX_ONDEMAND_ROWS)
+            return false;
         bool progress = false;
-        a_scan_rows(doc, row, UINT32_MAX, BRD_LEX_VM_RESCAN_ROWS, &progress);
+        a_scan_rows(doc, row, BRD_LEX_ONDEMAND_BYTES,
+                    BRD_LEX_ONDEMAND_ROWS, &progress);
         if (progress) {
             doc->lex_gen++;
             l->a_pad_rows = (uint32_t)doc->line_count;
