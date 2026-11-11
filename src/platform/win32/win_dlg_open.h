@@ -1,6 +1,5 @@
 #pragma once
 #include <windows.h>
-#include "core/brd_detect.h"
 #include "core/flo_pool.h"
 
 /*
@@ -10,10 +9,6 @@
  * actual load; BRD_ENC_AUTO (-1) means "detect over the same leading
  * slice" so the preview's "Detected:" line always matches the open.
  */
-
-/* Extension lean, the M5 ext table; the file type also feeds the save
- * conflict warnings on the win_main side. */
-BrdEncHint win_dlg_ext_hint(const WCHAR *path);
 
 /* Shows the dialog. On OK (file chosen): *out_path receives the path,
  * *out_encoding the chosen encoding (BRD_ENC_AUTO = auto-detect).

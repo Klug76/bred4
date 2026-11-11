@@ -52,11 +52,25 @@ def scope_class(name):
         return 15
     if n.startswith("comment"):
         return 1
+    if n.startswith("punctuation.definition.comment"):
+        return 1
     if n.startswith("string"):
         return 2
     if n.startswith("keyword.operator"):
         return 10
     if n.startswith("keyword"):
+        return 3
+    if n.startswith("storage.modifier") and not n.startswith(
+            ("storage.modifier.pointer", "storage.modifier.reference",
+             "storage.modifier.array", "storage.modifier.lambda")):
+        return 3
+    if n.startswith(("storage.type.$0", "storage.type.$1")):
+        return 3
+    if n.startswith(("storage.type.class", "storage.type.struct",
+                     "storage.type.union", "storage.type.enum",
+                     "storage.type.interface", "storage.type.trait",
+                     "storage.type.function", "storage.type.const",
+                     "storage.type.modifier")):
         return 3
     if n.startswith("constant.numeric"):
         return 4
@@ -64,6 +78,8 @@ def scope_class(name):
         return 5
     if n.startswith(("storage.type", "entity.name.type", "support.type",
                      "entity.name.class", "storage")):
+        return 6
+    if n.startswith("entity.other.inherited-class"):
         return 6
     if n.startswith(("entity.name.function", "support.function",
                      "meta.function")):

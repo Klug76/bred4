@@ -137,14 +137,27 @@ uint32_t brd_lex_debug_slice_replay(const BrdDoc *doc);
 int      brd_lex_line(BrdDoc *doc, int row, uint32_t start, uint32_t end,
                       const BrdLexSpan **out, BrdLexTier *tier);
 /* Same, but never runs the VM: painting is served tier-A spans only after
- * the background scan publishes the row (the row-keyed span store);
- * otherwise the caller falls back to tier B (approximate). The call never
- * moves the watermark and never mutates cross-line state. */
+ * the background scan publishes the row (the row-keyed span store), or the
+ * pre-edit spans of a row below an in-line edit; otherwise the caller falls
+ * back to tier B (approximate). The call never moves the watermark and never
+ * mutates cross-line state. */
 int      brd_lex_line_view(BrdDoc *doc, int row, uint32_t start, uint32_t end,
                            const BrdLexSpan **out, BrdLexTier *tier);
-/* True when the row's tier-A spans are published: the paint caches key on
- * this flag so a row is rebuilt once, when its styles become exact. */
+/* True when the row's tier-A spans are confirmed by the background scan:
+ * the paint caches use it to tell a row that still needs scanning. */
 bool     brd_lex_row_spans_ready(const BrdDoc *doc, int row);
+/* Paint generation of the row's tier-A spans (0 = tier B). Row caches key on
+ * it so a republished row is rebuilt and an unchanged one is not; a row below
+ * an in-line edit keeps its pre-edit generation until the scan confirms it. */
+uint32_t brd_lex_row_span_gen(const BrdDoc *doc, int row);
+/* Rows [first, last] are visible: the background scan must not evict their
+ * stored spans. first > last clears the pin. */
+void     brd_lex_pin_rows(BrdDoc *doc, int first, int last);
+/* Republish rows [first, last] that the scan already crossed but the row
+ * store evicted (direct-mapped slots), up to max_rows. Runs the VM per row;
+ * the platform calls it from the background tick, never from paint. */
+int      brd_lex_republish_rows(BrdDoc *doc, int first, int last,
+                                int max_rows);
 
 /* ── tier-A watermark (A3) ────────────────────────────────────────────── */
 /* brd_doc_touch_content() routes every content change here: it lowers

@@ -114,11 +114,25 @@ def scope_class(name):
         return 15
     if n.startswith("comment"):
         return 1
+    if n.startswith("punctuation.definition.comment"):
+        return 1
     if n.startswith("string"):
         return 2
     if n.startswith("keyword.operator"):
         return 10
     if n.startswith("keyword"):
+        return 3
+    if n.startswith("storage.modifier") and not n.startswith(
+            ("storage.modifier.pointer", "storage.modifier.reference",
+             "storage.modifier.array", "storage.modifier.lambda")):
+        return 3
+    if n.startswith(("storage.type.$0", "storage.type.$1")):
+        return 3
+    if n.startswith(("storage.type.class", "storage.type.struct",
+                     "storage.type.union", "storage.type.enum",
+                     "storage.type.interface", "storage.type.trait",
+                     "storage.type.function", "storage.type.const",
+                     "storage.type.modifier")):
         return 3
     if n.startswith("constant.numeric"):
         return 4
@@ -126,6 +140,8 @@ def scope_class(name):
         return 5
     if n.startswith(("storage.type", "entity.name.type", "support.type",
                      "entity.name.class", "storage")):
+        return 6
+    if n.startswith("entity.other.inherited-class"):
         return 6
     if n.startswith(("entity.name.function", "support.function",
                      "meta.function")):
@@ -435,6 +451,45 @@ def ws_run_safe(node):
     return ws_run_safe_seq([node])
 
 
+def literal_seq(node):
+    """Bytes of a plain literal alternative, None when the node is not one."""
+    while isinstance(node, tm.Grp):
+        node = node.item
+    if isinstance(node, tm.Lit):
+        return (node.cp,) if node.cp <= 0xFF else None
+    if isinstance(node, tm.Cat):
+        out = ()
+        for x in node.items:
+            s = literal_seq(x)
+            if s is None:
+                return None
+            out += s
+        return out
+    return None
+
+
+class LitTrie:
+    __slots__ = ("kids", "accept", "min_alt")
+
+    def __init__(self, min_alt):
+        self.kids = {}
+        self.accept = -1
+        self.min_alt = min_alt
+
+    def add(self, seq, alt):
+        node = self
+        for b in seq:
+            nxt = node.kids.get(b)
+            if nxt is None:
+                nxt = LitTrie(alt)
+                node.kids[b] = nxt
+            elif alt < nxt.min_alt:
+                nxt.min_alt = alt
+            node = nxt
+        if node.accept < 0 or alt < node.accept:
+            node.accept = alt
+
+
 class UnsupportedRule(Exception):
     pass
 
@@ -520,6 +575,40 @@ class Builder:
         self._patch(nfa, frag.outs, end)
         return frag.start, end
 
+    def _trie_child(self, nfa, byte, node):
+        if nfa.count > MAX_NFA:
+            raise UnsupportedRule("state-cap")
+        f = self._consume(nfa, ("byte", tm.mask(byte, byte), None))
+        if not node.kids:
+            return f
+        sub = self._trie_node(nfa, node)
+        self._patch(nfa, f.outs, sub.start)
+        return Frag(f.start, sub.outs)
+
+    def _trie_node(self, nfa, node):
+        conts = []
+        if node.accept >= 0:
+            conts.append((node.accept, -1, None))
+        for byte, kid in node.kids.items():
+            conts.append((kid.min_alt, byte, kid))
+        if not node.kids:
+            return self._empty(nfa)
+        conts.sort(key=lambda c: c[0])
+        if len(conts) == 1:
+            return self._trie_child(nfa, conts[0][1], conts[0][2])
+        s = nfa.state()
+        outs = []
+        for _alt, byte, kid in conts:
+            if byte < 0:
+                slot = len(nfa.edges[s])
+                nfa.eps(s, -1)
+                outs.append((s, slot))
+            else:
+                f = self._trie_child(nfa, byte, kid)
+                nfa.eps(s, f.start)
+                outs.extend(f.outs)
+        return Frag(s, outs)
+
     def build(self, nfa, node):
         if nfa.count > MAX_NFA:
             raise UnsupportedRule("state-cap")
@@ -538,6 +627,12 @@ class Builder:
         if isinstance(node, tm.Alt):
             if not node.items:
                 return self._empty(nfa)
+            seqs = [literal_seq(x) for x in node.items]
+            if len(seqs) >= 2 and all(s is not None for s in seqs):
+                root = LitTrie(0)
+                for i, seq in enumerate(seqs):
+                    root.add(seq, i)
+                return self._trie_node(nfa, root)
             s = nfa.state()
             outs = []
             for item in node.items:

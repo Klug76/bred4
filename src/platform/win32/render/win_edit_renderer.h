@@ -74,6 +74,11 @@ typedef struct {
     float         (*col_to_x)(EditRenderer *r, const BrdView *view,
                               int row, int col, bool *ok);
 
+    /* Drops cached rows [first, last] (document rows; last may be INT_MAX).
+     * Content edits invalidate their range here instead of keying every row
+     * on the document-wide content version. */
+    void          (*invalidate_rows)(EditRenderer *r, int first, int last);
+
     /* ── diagnostics (may be NULL, test builds only) ─────────────────── */
 
 #ifdef BRED4_RENDER_DIAGNOSTICS

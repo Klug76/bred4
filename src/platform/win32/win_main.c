@@ -82,17 +82,24 @@ static void highlight_policy_apply(void)
                                                utf8[0] ? utf8
                                                        : "untitled.txt",
                                                &lang);
-    if (policy == 1)
-        brd_lex_attach(doc, (BrdLang)lang);
-    else if (policy == 2)
-        brd_lex_attach(doc, BRD_LANG_NONE);
+    /* brd_lex_attach resets the tier-A store and watermark; re-attaching the
+     * language the install pass already picked would discard the prime. */
+    if (policy == 1) {
+        if (brd_lex_lang(doc) != (BrdLang)lang)
+            brd_lex_attach(doc, (BrdLang)lang);
+    } else if (policy == 2) {
+        if (brd_lex_lang(doc) != BRD_LANG_NONE)
+            brd_lex_attach(doc, BRD_LANG_NONE);
+    }
 }
 
 void panes_set_doc(BrdDoc *doc)
 {
+    /* The policy may override the install-pass language; settle it before
+     * the prime so the first paint sees the final tier-A scan. */
+    highlight_policy_apply();
     for (int i = 0; i < 2; i++)
         if (g_panes[i]) win_edit_set_doc(g_panes[i], doc);
-    highlight_policy_apply();
     win_ui_apply_all(&g_ui, g_panes, g_split_on);
 }
 
@@ -349,7 +356,7 @@ static bool doc_load_enc_err(const WCHAR *path, int enc, const char *lang,
     QueryPerformanceCounter(&tscan);
     WinLoadedDoc ld;
     WinDocLoadStatus status = win_doc_build_from_mem(
-        buf, len, enc, win_dlg_ext_hint(path), load_pool, &ld);
+        buf, len, enc, win_file_type_hint(path), load_pool, &ld);
     if (status != WIN_DOC_LOAD_OK) {
         if (status == WIN_DOC_LOAD_DECODE) {
             win_log(WIN_LOG_ERROR, "open: decode failed: %ls", path);

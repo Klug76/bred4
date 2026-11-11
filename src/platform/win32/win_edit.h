@@ -316,6 +316,9 @@ void    win_edit_debug_metrics(HWND edit, int *out_cells, int *out_rows);
 void    win_edit_debug_lex_stats(HWND edit, unsigned *out_ticks,
                                 unsigned *out_invalidations);
 
+/* True while the scan/repair timer is armed. */
+bool    win_edit_debug_scan_timer(HWND edit);
+
 /* Layout line count (-1 when wrap is off). */
 int     win_edit_debug_wrap_lines(HWND edit);
 

@@ -250,12 +250,66 @@ static void scan_prof_log(LARGE_INTEGER t0, LARGE_INTEGER f0)
             ms, (double)SCAN_BUDGET_MS);
 }
 
-static bool scan_pending(const EditState *st)
+/* The row store is a direct-mapped cache, so a long background scan evicts
+ * the viewport. The paint path never runs the VM; republish the rows it is
+ * missing from the background tick instead. */
+static bool lex_row_repairable(const EditState *st, int row)
+{
+    BrdDoc *doc = st->view.doc;
+    if (!doc || row < 0 || row >= doc->line_count) return false;
+    if ((uint32_t)row >= brd_lex_valid_to(doc)) return false;
+    if (brd_lex_row_spans_ready(doc, row)) return false;
+    if (brd_doc_line_len(doc, row) > BRD_LEX_LINE_MAX) return false;
+    return brd_doc_line(doc, row)->pad != 0xFFFF;
+}
+
+static bool lex_visible_missing(EditState *st)
+{
+    BrdDoc *doc = st->view.doc;
+    if (!doc || !doc->lex || brd_lex_scan_failed(doc)) return false;
+    int vtop = st->view.v_scroll > 0 ? st->view.v_scroll : 0;
+    int rows = visible_rows(st);
+    if (rows < 1) rows = 40;
+    int last = vtop + rows + 1;
+    if (last >= doc->line_count) last = doc->line_count - 1;
+    for (int r = vtop; r <= last; r++)
+        if (lex_row_repairable(st, r)) return true;
+    return false;
+}
+
+static int lex_repair_visible(EditState *st, double budget_ms)
+{
+    BrdDoc *doc = st->view.doc;
+    if (!doc) return 0;
+    int vtop = st->view.v_scroll > 0 ? st->view.v_scroll : 0;
+    int rows = visible_rows(st);
+    if (rows < 1) rows = 40;
+    int last = vtop + rows + 1;
+    if (last >= doc->line_count) last = doc->line_count - 1;
+    LARGE_INTEGER f0, t0;
+    QueryPerformanceCounter(&t0);
+    QueryPerformanceFrequency(&f0);
+    int total = 0;
+    for (;;) {
+        int n = brd_lex_republish_rows(doc, vtop, last, 1);
+        if (n < 1) break;
+        total += n;
+        LARGE_INTEGER t1;
+        QueryPerformanceCounter(&t1);
+        if ((double)(t1.QuadPart - t0.QuadPart) * 1000.0
+            / (double)f0.QuadPart >= budget_ms)
+            break;
+    }
+    return total;
+}
+
+static bool scan_pending(EditState *st)
 {
     BrdDoc *doc = st->view.doc;
     if (!doc) return false;
     if (doc->max_scan_active) return true;
     if (brd_lex_scan_pending(doc)) return true;
+    if (lex_visible_missing(st)) return true;
     return st->view.wrap && st->view.wrap_state && !st->wrap_scan_idle;
 }
 
@@ -345,32 +399,50 @@ static void lex_scan_budget(EditState *st, int target, double budget_ms)
 void lex_prime(EditState *st)
 {
     BrdDoc *doc = st ? st->view.doc : NULL;
-    if (!doc || !doc->lex || !brd_lex_scan_pending(doc)) return;
+    if (!doc || !doc->lex) return;
+    if (!brd_lex_scan_pending(doc)) {
+        int vtop = 0, vbot = 0;
+        (void)lex_target(st, &vtop, &vbot);
+        brd_lex_pin_rows(doc, vtop, vbot + 1);
+        (void)lex_repair_visible(st, LEX_REPAIR_BUDGET_MS);
+        return;
+    }
 
     int vtop = 0, vbot = 0;
     (void)lex_target(st, &vtop, &vbot);
+    brd_lex_pin_rows(doc, vtop, vbot + 1);
     int rows = visible_rows(st);
     if (rows < 1) rows = 40;
     lex_scan_budget(st, vbot + rows, LEX_PRIME_BUDGET_MS);
+    /* A previous full scan may have evicted the viewport from the store. */
+    (void)lex_repair_visible(st, LEX_REPAIR_BUDGET_MS);
 }
 
 static void lex_step(EditState *st, LARGE_INTEGER f0)
 {
     BrdDoc *doc = st->view.doc;
-    if (!doc || !brd_lex_scan_pending(doc)) return;
+    if (!doc) return;
 
     int vtop = 0, vbot = 0;
     int target = lex_target(st, &vtop, &vbot);
+    brd_lex_pin_rows(doc, vtop, vbot + 1);
     uint32_t before = brd_lex_valid_to(doc);
     (void)f0;
 
-    lex_scan_budget(st, target, LEX_SCAN_BUDGET_MS);
+    if (brd_lex_scan_pending(doc))
+        lex_scan_budget(st, target, LEX_SCAN_BUDGET_MS);
+    /* The scan head evicts the viewport from the direct-mapped store; put
+     * the visible rows back in the same tick, before any paint can fall
+     * back to tier B. */
+    int repaired = lex_repair_visible(st, LEX_REPAIR_BUDGET_MS);
     st->lex_ticks++;
 
-    /* One repaint per tick at most: only when the watermark crossed rows
-     * this pane was painting as approximate. */
+    /* One repaint per tick at most: the watermark crossed visible rows or
+     * an evicted row became exact again. */
     uint32_t after = brd_lex_valid_to(doc);
-    if (after > before && before < (uint32_t)vbot && after > (uint32_t)vtop) {
+    if (repaired > 0
+        || (after > before && before < (uint32_t)vbot
+            && after > (uint32_t)vtop)) {
         st->lex_invalidations++;
         InvalidateRect(st->self, NULL, FALSE);
     }
@@ -421,8 +493,18 @@ static void scan_step_timer(EditState *st)
         }
     }
 
-    if (!lex_quiet_active())
+    if (!lex_quiet_active()) {
         lex_step(st, f0);
+    } else if (!brd_lex_scan_pending(doc)) {
+        /* Quiet-window exists to keep the heavy scan out of typing. Repairing
+         * a viewport scrolled into evicted rows is bounded and has no scan
+         * step, so it can run now instead of after the quiet window. */
+        if (lex_repair_visible(st, LEX_REPAIR_BUDGET_MS) > 0) {
+            st->lex_ticks++;
+            st->lex_invalidations++;
+            InvalidateRect(st->self, NULL, FALSE);
+        }
+    }
 
     if (!wrap_on(st) || st->wrap_scan_idle) {
         scan_timer_sync(st);
@@ -876,6 +958,10 @@ LRESULT CALLBACK edit_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
             FillRect(ps.hdc, &ps.rcPaint,
                      (HBRUSH)GetStockObject(WHITE_BRUSH));
         EndPaint(wnd, &ps);
+        /* A frame just showed this viewport: if rows were evicted from the
+         * store, arm the repair timer. Scrolling into an evicted area used
+         * to stay on tier B until some unrelated event re-armed the scan. */
+        scan_timer_sync(st);
         return 0;
     }
 
@@ -1105,6 +1191,9 @@ LRESULT CALLBACK edit_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
             /* another pane edited the shared document: correct this
              * pane's caret/selection; scroll only clamps in place */
             const BrdEditNote *note = (const BrdEditNote *)lp;
+            win_edit_invalidate_edit_rows(st, note->steps);
+            if (note->wrap && note->wrap != note->steps)
+                win_edit_invalidate_edit_rows(st, note->wrap);
             for (const BrdEditInfo *e = note->wrap; e; e = e->next)
                 wrap_note_edit(st, e);
             int32_t ar = st->anchor_row, ac = st->anchor_col;

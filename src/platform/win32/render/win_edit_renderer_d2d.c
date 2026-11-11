@@ -76,7 +76,7 @@ typedef struct {
     uint32_t margin;        /* slice margin cells the layout was built with */
     uint32_t version;
     uint32_t font_version;
-    uint32_t lex_a;         /* 1 = styles came from tier A spans */
+    uint32_t span_gen;      /* tier-A publish generation; 0 = tier B */
     uint32_t line_len;
     uint32_t line_cells;
     bool     covers_end;   /* the slice includes the line's last cluster */
@@ -99,11 +99,11 @@ typedef struct {
 } RowCache;
 
 /* Identity of a row-cache entry. The doc pointer is deliberately absent:
- * doc_id is unique per instance and malloc recycles addresses. lex_a is
- * the row's tier, not the document's lex_gen: the generation moves on
- * every background scan step, and keying on it rebuilt the whole viewport
- * per frame. A row's spans are fixed for a content version; only the
- * B -> A transition changes them. */
+ * doc_id is unique per instance and malloc recycles addresses. span_gen is
+ * the row's tier-A publish generation, not the document's lex_gen: the
+ * generation moves on every background scan step, and keying on it rebuilt
+ * the whole viewport per frame. Content edits drop their row range through
+ * invalidate_rows instead of a document-wide version. */
 typedef struct {
     uint32_t doc_id;
     int      row;
@@ -111,9 +111,8 @@ typedef struct {
     uint32_t span_cells;
     uint32_t margin;
     bool     invis;
-    uint32_t version;
     uint32_t font_version;
-    uint32_t lex_a;
+    uint32_t span_gen;
 } RowKey;
 
 struct EditRenderer {
@@ -479,9 +478,8 @@ static uint32_t row_key_hash(const RowKey *k)
     MIX32(k->span_cells);
     MIX32(k->margin);
     MIX32(k->invis ? 1u : 0u);
-    MIX32(k->version);
     MIX32(k->font_version);
-    MIX32(k->lex_a);
+    MIX32(k->span_gen);
 #undef MIX32
     return h;
 }
@@ -494,9 +492,8 @@ static bool row_key_eq(const RowCache *c, const RowKey *k)
         && c->span_cells   == k->span_cells
         && c->margin       == k->margin
         && c->invis        == k->invis
-        && c->version      == k->version
         && c->font_version == k->font_version
-        && c->lex_a        == k->lex_a;
+        && c->span_gen     == k->span_gen;
 }
 
 static void row_key_of(const RowCache *c, RowKey *k)
@@ -507,9 +504,8 @@ static void row_key_of(const RowCache *c, RowKey *k)
     k->span_cells  = c->span_cells;
     k->margin      = c->margin;
     k->invis       = c->invis;
-    k->version     = c->version;
     k->font_version = c->font_version;
-    k->lex_a       = c->lex_a;
+    k->span_gen    = c->span_gen;
 }
 
 static void lru_unlink(EditRenderer *r, uint32_t i)
@@ -658,6 +654,25 @@ static RowCache *cache_take_slot(EditRenderer *r, const RowKey *k,
     return &r->cache[i];
 }
 
+/* A content edit drops its row range; the next paint rebuilds exactly those
+ * rows and keeps every unaffected cached layout. A line-count change passes
+ * last = INT_MAX because the rows below shift under their old keys. */
+static void d2d_invalidate_rows(EditRenderer *r, int first, int last)
+{
+    if (!r || !r->cache || first > last) return;
+    if (first < 0) first = 0;
+    for (uint32_t i = 0; i < r->row_cap; i++) {
+        RowCache *c = &r->cache[i];
+        if (!c->used) continue;
+        if ((int)c->row < first || (int)c->row > last) continue;
+        row_cache_release_layouts(c);
+        c->used = false;
+        c->tomb = true;
+        lru_unlink(r, i);
+        r->row_used--;
+    }
+}
+
 /* Absolute lex spans onto slice clusters. Spans arrive in emission order:
  * the outer span first and capture sub-spans after it, so the later one is
  * the innermost and wins per byte (the same rule as brd_lex_vm.h and the
@@ -696,9 +711,8 @@ static RowCache *ensure_row_cache_at(EditRenderer *r, const BrdView *view,
         .span_cells   = span,
         .margin       = margin,
         .invis        = view->show_invisibles,
-        .version      = view->doc->content_version,
         .font_version = r->font_version,
-        .lex_a        = brd_lex_row_spans_ready(view->doc, row) ? 1u : 0u,
+        .span_gen     = brd_lex_row_span_gen(view->doc, row),
     };
 
     uint32_t idx = 0;
@@ -754,9 +768,8 @@ static RowCache *ensure_row_cache_at(EditRenderer *r, const BrdView *view,
     c->slice_first  = key.slice_first;
     c->span_cells   = span;
     c->margin       = margin;
-    c->version      = key.version;
     c->font_version = key.font_version;
-    c->lex_a        = key.lex_a;
+    c->span_gen     = key.span_gen;
     c->line_len     = lb.len;
     c->line_cells   = brd_grid_line_cells(view->doc, row);
     c->covers_end   = off + len == lb.len;
@@ -2074,6 +2087,7 @@ static const EditRendererVtbl k_vtbl = {
     .debug_cache_stats           = d2d_cache_stats,
     .debug_cache_stats_reset     = d2d_cache_stats_reset,
 #endif
+    .invalidate_rows             = d2d_invalidate_rows,
 };
 
 const EditRendererVtbl *win_edit_renderer_d2d(void)

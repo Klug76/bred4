@@ -46,6 +46,7 @@ static int hit_col_slice(EditRenderer *r, const BrdView *view, int row,
 }
 
 static BrdDoc *wrapped_doc(FloPool **out_pool, uint32_t cells);
+static BrdDoc *mem_doc(const char *text, FloPool *pool, BrdFile **file_out);
 
 #ifdef _DEBUG
 #include <crtdbg.h>
@@ -891,6 +892,249 @@ UTEST(render, theme_change_keeps_row_cache)
     flo_pool_destroy(pool);
 }
 
+/* Comment delimiters use the comment colour (VS Code behaviour): the
+ * grammar's punctuation.definition.comment capture must not repaint them
+ * as punctuation. */
+UTEST(render, comment_delimiters_use_comment_style)
+{
+    ASSERT_TRUE(ensure_renderer());
+
+    FloPool *pool = flo_pool_create(4, test_vmem_ops());
+    BrdFile *file;
+    BrdDoc *doc = mem_doc("/* x */\n// y\n", pool, &file);
+    ASSERT_TRUE(doc != NULL);
+    ASSERT_TRUE(brd_lex_attach(doc, BRD_LANG_CPP));
+    ASSERT_TRUE(brd_lex_scan_to(doc, 1, UINT32_MAX));
+    BrdView view = { .doc = doc };
+
+    BrdGlyphPos pos[64];
+    uint32_t n = g_vt->record_row_glyphs(g_ren, &view, 0, pos, 64);
+    ASSERT_EQ(7u, n);
+    ASSERT_EQ(BRD_LEX_K_COMMENT + 1u, pos[0].style);   /* / */
+    ASSERT_EQ(BRD_LEX_K_COMMENT + 1u, pos[1].style);   /* * */
+    ASSERT_EQ(BRD_LEX_K_COMMENT + 1u, pos[5].style);   /* closing star */
+    ASSERT_EQ(BRD_LEX_K_COMMENT + 1u, pos[6].style);   /* closing slash */
+
+    n = g_vt->record_row_glyphs(g_ren, &view, 1, pos, 64);
+    ASSERT_EQ(4u, n);
+    ASSERT_EQ(BRD_LEX_K_COMMENT + 1u, pos[0].style);
+    ASSERT_EQ(BRD_LEX_K_COMMENT + 1u, pos[1].style);
+
+    brd_doc_close(doc);
+    brd_file_close(file);
+    flo_pool_destroy(pool);
+}
+
+/* Per-row invalidation drops exactly the edited rows: every other cached
+ * layout survives the edit. */
+UTEST(render, invalidate_rows_drops_only_its_rows)
+{
+    ASSERT_TRUE(ensure_renderer());
+
+    FloPool *pool = NULL;
+    BrdDoc *doc = uniform_doc("ab", 40, &pool);
+    ASSERT_TRUE(doc != NULL);
+    BrdFile *file = doc->file;
+    BrdView view = { .doc = doc };
+
+    uint32_t hits, misses, evictions, cap, used;
+    g_vt->debug_cache_stats_reset(g_ren);
+    for (int row = 0; row < 40; row++)
+        col_x(g_ren, &view, row, 0);
+    g_vt->debug_cache_stats(g_ren, &hits, &misses, &evictions, &cap, &used);
+    ASSERT_EQ(40u, misses);
+
+    g_vt->debug_cache_stats_reset(g_ren);
+    g_vt->invalidate_rows(g_ren, 5, 7);
+    for (int row = 0; row < 40; row++)
+        col_x(g_ren, &view, row, 0);
+    g_vt->debug_cache_stats(g_ren, &hits, &misses, &evictions, &cap, &used);
+    ASSERT_EQ(37u, hits);
+    ASSERT_EQ(3u, misses);
+
+    g_vt->debug_cache_stats_reset(g_ren);
+    g_vt->invalidate_rows(g_ren, 0, 0x7FFFFFFF);
+    for (int row = 0; row < 40; row++)
+        col_x(g_ren, &view, row, 0);
+    g_vt->debug_cache_stats(g_ren, &hits, &misses, &evictions, &cap, &used);
+    ASSERT_EQ(0u, hits);
+    ASSERT_EQ(40u, misses);
+
+    brd_doc_close(doc);
+    brd_file_close(file);
+    flo_pool_destroy(pool);
+}
+
+/* A row republished by the scan gets a new span generation, so the paint
+ * path rebuilds it once even without an explicit invalidation. */
+UTEST(render, span_gen_rebuilds_published_row)
+{
+    ASSERT_TRUE(ensure_renderer());
+
+    FloPool *pool = flo_pool_create(4, test_vmem_ops());
+    BrdFile *file;
+    BrdDoc *doc = mem_doc("\"key\": 42\n", pool, &file);
+    ASSERT_TRUE(doc != NULL);
+    ASSERT_TRUE(brd_lex_attach(doc, BRD_LANG_JSON));
+    BrdView view = { .doc = doc };
+    uint32_t hits, misses, evictions, cap, used;
+
+    g_vt->debug_cache_stats_reset(g_ren);
+    col_x(g_ren, &view, 0, 0);   /* tier B build */
+    col_x(g_ren, &view, 0, 0);
+    g_vt->debug_cache_stats(g_ren, &hits, &misses, &evictions, &cap, &used);
+    ASSERT_EQ(1u, misses);
+    ASSERT_EQ(1u, hits);
+
+    g_vt->debug_cache_stats_reset(g_ren);
+    ASSERT_TRUE(brd_lex_scan_to(doc, 0, UINT32_MAX));
+    col_x(g_ren, &view, 0, 0);   /* B -> A: generation changed */
+    col_x(g_ren, &view, 0, 0);
+    g_vt->debug_cache_stats(g_ren, &hits, &misses, &evictions, &cap, &used);
+    ASSERT_EQ(1u, misses);
+    ASSERT_EQ(1u, hits);
+
+    brd_doc_close(doc);
+    brd_file_close(file);
+    flo_pool_destroy(pool);
+}
+
+/* Deleting `/*` turns the following lines from comment into code. The scan
+ * republishes rows up to the old comment end; the row after it keeps its
+ * cache entry and styling. */
+UTEST(render, comment_edit_rebuilds_affected_rows)
+{
+    ASSERT_TRUE(ensure_renderer());
+
+    FloPool *pool = flo_pool_create(4, test_vmem_ops());
+    BrdFile *file;
+    BrdDoc *doc = mem_doc("/*\nmid\n*/\nint x;\n", pool, &file);
+    ASSERT_TRUE(doc != NULL);
+    ASSERT_TRUE(brd_lex_attach(doc, BRD_LANG_CPP));
+    ASSERT_TRUE(brd_lex_scan_to(doc, 3, UINT32_MAX));
+    BrdView view = { .doc = doc };
+
+    BrdGlyphPos pos[64];
+    uint32_t n1 = g_vt->record_row_glyphs(g_ren, &view, 1, pos, 64);
+    ASSERT_TRUE(n1 > 0);
+    uint32_t mid_style = pos[0].style;
+    ASSERT_EQ(BRD_LEX_K_COMMENT + 1u, mid_style);
+    uint32_t n3 = g_vt->record_row_glyphs(g_ren, &view, 3, pos, 64);
+    ASSERT_TRUE(n3 > 0);
+    uint32_t int_style = pos[0].style;
+    col_x(g_ren, &view, 0, 0);
+    col_x(g_ren, &view, 2, 0);
+
+    BrdEditInfo ei;
+    ASSERT_TRUE(brd_doc_delete_fwd(doc, 0, 0, 2, &ei));
+    g_vt->invalidate_rows(g_ren, 0, 0);
+    ASSERT_TRUE(brd_lex_scan_to(doc, 3, UINT32_MAX));
+
+    uint32_t hits, misses, evictions, cap, used;
+    g_vt->debug_cache_stats_reset(g_ren);
+    for (int row = 0; row < 4; row++)
+        col_x(g_ren, &view, row, 0);
+    g_vt->debug_cache_stats(g_ren, &hits, &misses, &evictions, &cap, &used);
+    ASSERT_EQ(3u, misses);   /* rows 0..2 republished with new spans */
+    ASSERT_EQ(1u, hits);     /* row 3 converged: same span generation */
+
+    uint32_t n2 = g_vt->record_row_glyphs(g_ren, &view, 1, pos, 64);
+    ASSERT_TRUE(n2 > 0);
+    ASSERT_TRUE(pos[0].style != BRD_LEX_K_COMMENT + 1u);
+    n3 = g_vt->record_row_glyphs(g_ren, &view, 3, pos, 64);
+    ASSERT_TRUE(n3 > 0);
+    ASSERT_EQ(int_style, pos[0].style);
+
+    brd_doc_close(doc);
+    brd_file_close(file);
+    flo_pool_destroy(pool);
+}
+
+/* The same contract for a preprocessor conditional block. */
+UTEST(render, ifdef_edit_rebuilds_affected_rows)
+{
+    ASSERT_TRUE(ensure_renderer());
+
+    FloPool *pool = flo_pool_create(4, test_vmem_ops());
+    BrdFile *file;
+    BrdDoc *doc = mem_doc("#if 0\nint hidden;\n#endif\nint x;\n", pool, &file);
+    ASSERT_TRUE(doc != NULL);
+    ASSERT_TRUE(brd_lex_attach(doc, BRD_LANG_CPP));
+    ASSERT_TRUE(brd_lex_scan_to(doc, 3, UINT32_MAX));
+    BrdView view = { .doc = doc };
+
+    BrdGlyphPos pos[64];
+    uint32_t n3 = g_vt->record_row_glyphs(g_ren, &view, 3, pos, 64);
+    ASSERT_TRUE(n3 > 0);
+    uint32_t int_style = pos[0].style;
+    col_x(g_ren, &view, 0, 0);
+    col_x(g_ren, &view, 1, 0);
+    col_x(g_ren, &view, 2, 0);
+
+    BrdEditInfo ei;
+    ASSERT_TRUE(brd_doc_delete_fwd(doc, 0, 0, 5, &ei));
+    g_vt->invalidate_rows(g_ren, 0, 0);
+    ASSERT_TRUE(brd_lex_scan_to(doc, 3, UINT32_MAX));
+
+    uint32_t hits, misses, evictions, cap, used;
+    g_vt->debug_cache_stats_reset(g_ren);
+    for (int row = 0; row < 4; row++)
+        col_x(g_ren, &view, row, 0);
+    g_vt->debug_cache_stats(g_ren, &hits, &misses, &evictions, &cap, &used);
+    ASSERT_LE(misses, 3u);   /* row 3 converges at #endif */
+    ASSERT_GE(hits, 1u);
+
+    n3 = g_vt->record_row_glyphs(g_ren, &view, 3, pos, 64);
+    ASSERT_TRUE(n3 > 0);
+    ASSERT_EQ(int_style, pos[0].style);
+
+    brd_doc_close(doc);
+    brd_file_close(file);
+    flo_pool_destroy(pool);
+}
+
+/* A row below an in-line edit keeps its text, so its cached layout and A
+ * styling must survive the edit: repainting it in tier B before the scan
+ * confirms the row only flickers an approximation over exact colours. */
+UTEST(render, edit_above_keeps_cached_rows)
+{
+    ASSERT_TRUE(ensure_renderer());
+
+    FloPool *pool = flo_pool_create(4, test_vmem_ops());
+    BrdFile *file;
+    BrdDoc *doc = mem_doc("#if 0\nint hidden;\n#endif\nint x;\n", pool, &file);
+    ASSERT_TRUE(doc != NULL);
+    ASSERT_TRUE(brd_lex_attach(doc, BRD_LANG_CPP));
+    ASSERT_TRUE(brd_lex_scan_to(doc, 3, UINT32_MAX));
+    BrdView view = { .doc = doc };
+
+    BrdGlyphPos pos[64];
+    uint32_t n1 = g_vt->record_row_glyphs(g_ren, &view, 1, pos, 64);
+    ASSERT_TRUE(n1 > 0);
+    uint32_t hidden_style = pos[0].style;
+    col_x(g_ren, &view, 0, 0);
+    col_x(g_ren, &view, 2, 0);
+
+    BrdEditInfo ei;
+    int nr = 0, nc = 0;
+    ASSERT_TRUE(brd_doc_insert_bytes(doc, 0, 0, (const uint8_t *)"x", 1,
+                                     &ei, &nr, &nc));
+    g_vt->invalidate_rows(g_ren, 0, 0);
+
+    uint32_t hits, misses, evictions, cap, used;
+    g_vt->debug_cache_stats_reset(g_ren);
+    uint32_t n2 = g_vt->record_row_glyphs(g_ren, &view, 1, pos, 64);
+    g_vt->debug_cache_stats(g_ren, &hits, &misses, &evictions, &cap, &used);
+    ASSERT_EQ(1u, hits);
+    ASSERT_EQ(0u, misses);
+    ASSERT_EQ(n1, n2);
+    ASSERT_EQ(hidden_style, pos[0].style);
+
+    brd_doc_close(doc);
+    brd_file_close(file);
+    flo_pool_destroy(pool);
+}
+
 /* The caret fill is pushed first: a small cap truncates selection/
  * crosshair fills, never the caret. */
 UTEST(render, caret_fill_wins_over_selection_truncation)
@@ -1572,7 +1816,7 @@ UTEST(render, style_recording)
     ASSERT_EQ(3u, pos[1].style);    /* "key" body -> STRING (tier A) */
     ASSERT_EQ(0u, pos[5].style);    /* ':' stays plain */
     ASSERT_EQ(5u, pos[7].style);    /* 42 -> BRD_LEX_K_NUMBER */
-    ASSERT_EQ(10u, pos[10].style);  /* //: punct capture wins (kind 9) */
+    ASSERT_EQ(BRD_LEX_K_COMMENT + 1u, pos[10].style); /* //: comment colour */
 
     ASSERT_TRUE(brd_lex_attach(doc, BRD_LANG_JS));
     ASSERT_TRUE(brd_lex_scan_to(doc, 0, UINT32_MAX));
@@ -1603,9 +1847,9 @@ UTEST(render, nested_span_styles)
     BrdGlyphPos pos[64];
     uint32_t n = g_vt->record_row_glyphs(g_ren, &view, 0, pos, 64);
     ASSERT_EQ(36u, n);
-    ASSERT_EQ(7u, pos[0].style);    /* async -> storage.modifier (kind 6) */
+    ASSERT_EQ(4u, pos[0].style);    /* async -> storage.modifier (kind 3) */
     ASSERT_EQ(8u, pos[5].style);    /* space under meta.function (kind 7) */
-    ASSERT_EQ(7u, pos[6].style);    /* function -> storage.type (kind 6) */
+    ASSERT_EQ(4u, pos[6].style);    /* function -> storage.type (kind 3) */
     ASSERT_EQ(8u, pos[15].style);   /* name -> entity.name.function (7) */
     ASSERT_EQ(10u, pos[31].style);  /* '(' -> punctuation (kind 9) */
 

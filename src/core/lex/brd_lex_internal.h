@@ -19,6 +19,7 @@ typedef struct {
     uint32_t version;
     uint32_t off;
     uint32_t count;
+    uint32_t gen;       /* publish generation; 0 never stored (see put) */
     bool     valid;
 } BrdLexRowSpans;
 
@@ -27,6 +28,10 @@ typedef struct {
 /* Entry version of a row whose spans may predate an edit: rejected until
  * the scan republishes the row or proves the rows above the edit unchanged. */
 #define LEX_ROW_SPAN_STALE UINT32_MAX
+/* Entry version of a row below an in-line edit: the text did not change, so
+ * the last published spans keep painting until the scan republishes the row.
+ * Cleared to STALE when a line-count change may have moved the row. */
+#define LEX_ROW_SPAN_OLD (UINT32_MAX - 1u)
 
 struct BrdLex {
     BrdLang             lang;
@@ -43,6 +48,7 @@ struct BrdLex {
     bool                a_converge;
     int                 a_edit_min;   /* union of rows edited since the last */
     int                 a_edit_max;   /* scan caught up with the edits      */
+    int                 a_note_lines; /* line count at the last edit note   */
     uint32_t            a_pad_rows;
     uint8_t            *a_buf;
     uint32_t            a_buf_cap;
@@ -51,4 +57,7 @@ struct BrdLex {
     BrdLexSpan         *a_span_buf;
     uint32_t            a_span_used;
     uint32_t            a_span_cap;
+    uint32_t            a_span_gen;
+    int                 a_pin_first;   /* visible rows the scan must not evict */
+    int                 a_pin_last;
 };

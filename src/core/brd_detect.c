@@ -101,6 +101,13 @@ static void utf8_pass(const uint8_t *raw, size_t n,
     *h_out = h; *mb_out = mb; *bad_out = bad;
 }
 
+/* ASCII bytes are identical in every 8-bit encoding, so the content
+ * carries no evidence; the file type decides. */
+static BrdEncoding no_evidence_enc(BrdEncHint hint)
+{
+    return hint == BRD_HINT_CP866 ? BRD_ENC_CP866 : BRD_ENC_UTF8;
+}
+
 static BrdEncoding sbcs_winner(int64_t s1251, int64_t s866, int64_t skoi8,
                                BrdEncHint hint)
 {
@@ -154,7 +161,7 @@ static bool utf16_cyr_text(const uint8_t *raw, size_t pairs, bool le)
 
 BrdEncoding brd_detect_no_bom(const uint8_t *raw, size_t len, BrdEncHint hint)
 {
-    if (!raw || len == 0) return BRD_ENC_UTF8;
+    if (!raw || len == 0) return no_evidence_enc(hint);
     if (len > BRD_DETECT_SLICE) len = BRD_DETECT_SLICE;
 
     /* UTF-16 without BOM: one parity row zero-heavy, the other clean. */
@@ -187,11 +194,12 @@ BrdEncoding brd_detect_no_bom(const uint8_t *raw, size_t len, BrdEncHint hint)
         }
     }
 
-    /* UTF-8 by weights; pure ASCII is UTF-8. */
+    /* UTF-8 by weights; pure ASCII is left to the file type. */
     {
         size_t h, mb, bad;
         utf8_pass(raw, len, &h, &mb, &bad);
-        if (h == 0 || bad == 0) return BRD_ENC_UTF8;
+        if (h == 0) return no_evidence_enc(hint);
+        if (bad == 0) return BRD_ENC_UTF8;
         if (mb * BRD_DETECT_UTF8_MB_DEN >= h * BRD_DETECT_UTF8_MB_NUM
             && bad * BRD_DETECT_UTF8_BAD_DEN <= h)
             return BRD_ENC_UTF8;

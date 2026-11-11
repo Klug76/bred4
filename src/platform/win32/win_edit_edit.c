@@ -1,5 +1,6 @@
 #include "win_edit_internal.h"
 #include "core/brd_search.h"
+#include <limits.h>
 
 /* ── deletion of a stream selection (assume an outer undo group) ───── */
 
@@ -81,11 +82,61 @@ static void after_edit(EditState *st, int new_row, int new_col)
 
 /* ── cross-pane doc-change notification (split) ─────────────────────── */
 
+/* Rows one edit step touched. A line-count change moves every row below to
+ * a new row number, so their old cache keys are stale as well. */
+static void edit_step_rows(const BrdEditInfo *e, int *first, int *last)
+{
+    int f = e->row < 0 ? 0 : e->row;
+    int l = f;
+    if (e->is_line_prefix) {
+        if (e->delta_rows > 0) l = f + e->delta_rows;
+    } else if (e->is_series && e->series && e->series_count > 0) {
+        const uint8_t *p = e->series;
+        int mn = INT_MAX, mx = -1;
+        for (int i = 0; i < e->series_count; i++) {
+            uint32_t row;
+            memcpy(&row, p, sizeof(row));
+            if ((int)row < mn) mn = (int)row;
+            if ((int)row > mx) mx = (int)row;
+            p += 5 * sizeof(uint32_t);
+        }
+        if (mx >= 0) {
+            f = mn;
+            l = mx;
+        }
+    } else if (e->delta_rows != 0) {
+        l = INT_MAX;
+    }
+    if (f < *first) *first = f;
+    if (l > *last) *last = l;
+}
+
+void win_edit_edit_rows_range(const BrdEditInfo *ei, int *first, int *last)
+{
+    int f = INT_MAX, l = -1;
+    for (const BrdEditInfo *e = ei; e; e = e->next)
+        edit_step_rows(e, &f, &l);
+    *first = f;
+    *last = l;
+}
+
+void win_edit_invalidate_edit_rows(EditState *st, const BrdEditInfo *ei)
+{
+    if (!st || !ei || !st->renderer || !st->vt || !st->vt->invalidate_rows)
+        return;
+    int first = 0, last = 0;
+    win_edit_edit_rows_range(ei, &first, &last);
+    if (last < first) return;
+    st->vt->invalidate_rows(st->renderer, first, last);
+}
+
 /* SYNCHRONOUS: the parent forwards the stack pointer to the sibling
  * panes; PostMessage would be use-after-free. */
 static void notify_doc_note(EditState *st, const BrdEditInfo *steps,
                             const BrdEditInfo *wrap)
 {
+    win_edit_invalidate_edit_rows(st, steps);
+    if (wrap && wrap != steps) win_edit_invalidate_edit_rows(st, wrap);
     BrdEditNote note = { steps, wrap ? wrap : steps };
     SendMessageW(GetParent(st->self), BRED4WM_DOC_CHANGED,
                  (WPARAM)st->self, (LPARAM)&note);

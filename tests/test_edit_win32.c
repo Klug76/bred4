@@ -14,6 +14,7 @@
 #include <commctrl.h>
 #include "utest.h"
 #include "platform/win32/win_edit.h"
+#include "platform/win32/win_edit_internal.h"
 #include "platform/win32/win_ui.h"
 #include "platform/win32/win_statusbar.h"
 #include "core/flo_pool.h"
@@ -5819,6 +5820,131 @@ UTEST(Edit, LexPrimeAndBackgroundScan)
     unsigned ticks = 0;
     win_edit_debug_lex_stats(g_edit, &ticks, NULL);
     ASSERT_TRUE(ticks > 0);
+}
+
+UTEST(Edit, LexViewportKeptPublishedDuringScan)
+{
+    ASSERT_TRUE(env_ensure());
+    enum { ROWS = 1500 };
+    size_t cap = (size_t)ROWS * 16 + 1;
+    char *text = (char *)malloc(cap);
+    ASSERT_TRUE(text != NULL);
+    size_t off = 0;
+    for (int i = 0; i < ROWS && off + 16 < cap; i++)
+        off += (size_t)snprintf(text + off, cap - off, "k%d=1\n", i);
+    text[off] = 0;
+    open_text(text);
+    free(text);
+    ASSERT_TRUE(g_doc->line_count > 1024);
+
+    ASSERT_TRUE(brd_lex_attach(g_doc, BRD_LANG_INI));
+    win_edit_set_doc(g_edit, g_doc);
+
+    for (int i = 0; i < 400 && brd_lex_scan_pending(g_doc); i++) {
+        SendMessageW(g_edit, WM_TIMER, TIMER_SCAN, 0);
+        /* The scan head evicts rows from the direct-mapped store; the same
+         * tick must put the visible band back, or a paint between ticks
+         * would fall back to tier B and recolour the viewport. */
+        for (int r = 0; r < 20; r++)
+            ASSERT_TRUE(brd_lex_row_spans_ready(g_doc, r));
+    }
+    ASSERT_FALSE(brd_lex_scan_pending(g_doc));
+
+    SendMessageW(g_edit, WM_TIMER, TIMER_SCAN, 0);
+    for (int r = 0; r < 20; r++)
+        ASSERT_TRUE(brd_lex_row_spans_ready(g_doc, r));
+}
+
+UTEST(Edit, LexViewportAfterEditFarBelow)
+{
+    ASSERT_TRUE(env_ensure());
+    enum { ROWS = 1500 };
+    size_t cap = (size_t)ROWS * 16 + 1;
+    char *text = (char *)malloc(cap);
+    ASSERT_TRUE(text != NULL);
+    size_t off = 0;
+    for (int i = 0; i < ROWS && off + 16 < cap; i++)
+        off += (size_t)snprintf(text + off, cap - off, "k%d=1\n", i);
+    text[off] = 0;
+    open_text(text);
+    free(text);
+    ASSERT_TRUE(brd_lex_attach(g_doc, BRD_LANG_INI));
+    win_edit_set_doc(g_edit, g_doc);
+
+    /* Move the viewport away before the scan head reaches the slot-reuse
+     * distance, so the top rows are evicted and not pinned. */
+    exec(BRED4CMD_DOC_END, false);
+    ASSERT_TRUE(cur_view().v_scroll > 1024);
+    for (int i = 0; i < 400 && brd_lex_scan_pending(g_doc); i++)
+        SendMessageW(g_edit, WM_TIMER, TIMER_SCAN, 0);
+    ASSERT_FALSE(brd_lex_scan_pending(g_doc));
+
+    /* Edit far below the (now evicted) top rows, then jump back up. */
+    SendMessageW(g_edit, WM_CHAR, L'x', 0);
+    win_edit_lex_refresh(g_edit);
+    /* Settle the edited row / max-cells pass so the timer disarms. */
+    for (int i = 0; i < 100 && win_edit_debug_scan_timer(g_edit); i++)
+        SendMessageW(g_edit, WM_TIMER, TIMER_SCAN, 0);
+    ASSERT_FALSE(win_edit_debug_scan_timer(g_edit));
+
+    exec(BRED4CMD_DOC_START, false);
+    ASSERT_EQ(0, cur_view().v_scroll);
+    int missing = 0;
+    for (int r = 0; r < 20; r++)
+        if (!brd_lex_row_spans_ready(g_doc, r)) missing++;
+    ASSERT_TRUE(missing > 0);
+
+    /* The frame that shows the evicted top rows must arm the repair timer:
+     * nothing else re-arms it once the background scan has finished. */
+    SendMessageW(g_edit, WM_PAINT, 0, 0);
+    ASSERT_TRUE(win_edit_debug_scan_timer(g_edit));
+
+    for (int i = 0; i < 400 && missing; i++) {
+        SendMessageW(g_edit, WM_TIMER, TIMER_SCAN, 0);
+        missing = 0;
+        for (int r = 0; r < 20; r++)
+            if (!brd_lex_row_spans_ready(g_doc, r)) missing++;
+    }
+    ASSERT_EQ(0, missing);
+}
+
+UTEST(Edit, EditNoteInvalidationRange)
+{
+    int first = 0, last = 0;
+
+    BrdEditInfo same = { .row = 10 };
+    win_edit_edit_rows_range(&same, &first, &last);
+    EXPECT_EQ(10, first);
+    EXPECT_EQ(10, last);
+
+    BrdEditInfo ins = { .row = 10, .delta_rows = 2 };
+    win_edit_edit_rows_range(&ins, &first, &last);
+    EXPECT_EQ(10, first);
+    EXPECT_EQ(0x7FFFFFFF, last);
+
+    BrdEditInfo del = { .row = 10, .delta_rows = -1 };
+    win_edit_edit_rows_range(&del, &first, &last);
+    EXPECT_EQ(10, first);
+    EXPECT_EQ(0x7FFFFFFF, last);
+
+    BrdEditInfo indent = { .row = 4, .delta_rows = 9, .is_line_prefix = true };
+    win_edit_edit_rows_range(&indent, &first, &last);
+    EXPECT_EQ(4, first);
+    EXPECT_EQ(13, last);
+
+    uint32_t series[10] = { 3, 0, 1, 1, 0,  50, 0, 1, 1, 0 };
+    BrdEditInfo ser = { .is_series = true,
+                        .series = (const uint8_t *)series,
+                        .series_count = 2 };
+    win_edit_edit_rows_range(&ser, &first, &last);
+    EXPECT_EQ(3, first);
+    EXPECT_EQ(50, last);
+
+    BrdEditInfo step2 = { .row = 20 };
+    BrdEditInfo chain = { .row = 5, .delta_rows = 1, .next = &step2 };
+    win_edit_edit_rows_range(&chain, &first, &last);
+    EXPECT_EQ(5, first);
+    EXPECT_EQ(0x7FFFFFFF, last);
 }
 
 UTEST(Edit, BracketRefreshAfterLexChange)

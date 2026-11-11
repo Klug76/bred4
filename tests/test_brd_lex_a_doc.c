@@ -448,7 +448,7 @@ UTEST_F(DocFixture, hlsl_cbuffer)
     ASSERT_TRUE(scan_all(doc));
 
     ASSERT_TRUE(brd_lex_span_kind_at(doc, 0, 1, &kind));
-    EXPECT_EQ(BRD_LEX_K_TYPE, kind);
+    EXPECT_EQ(BRD_LEX_K_KEYWORD, kind);
     ASSERT_TRUE(brd_lex_span_kind_at(doc, 3, 3, &kind));
     EXPECT_EQ(BRD_LEX_K_COMMENT, kind);
     ASSERT_TRUE(brd_lex_span_kind_at(doc, 4, 26, &kind));
@@ -519,7 +519,7 @@ UTEST_F(DocFixture, haxe_key_constructs)
     ASSERT_TRUE(brd_lex_span_kind_at(doc, 0, 0, &kind));
     EXPECT_EQ(BRD_LEX_K_KEYWORD, kind);      /* package */
     ASSERT_TRUE(brd_lex_span_kind_at(doc, 1, 1, &kind));
-    EXPECT_EQ(BRD_LEX_K_TYPE, kind);         /* class */
+    EXPECT_EQ(BRD_LEX_K_KEYWORD, kind);      /* class */
     ASSERT_TRUE(brd_lex_span_kind_at(doc, 3, 13, &kind));
     EXPECT_EQ(BRD_LEX_K_STRING, kind);       /* ~/.../ */
 }
@@ -542,7 +542,7 @@ UTEST_F(DocFixture, as3_key_constructs)
     ASSERT_TRUE(brd_lex_span_kind_at(doc, 2, 8, &kind));
     EXPECT_EQ(BRD_LEX_K_COMMENT, kind);
     ASSERT_TRUE(brd_lex_span_kind_at(doc, 3, 8, &kind));
-    EXPECT_EQ(BRD_LEX_K_TYPE, kind);         /* private */
+    EXPECT_EQ(BRD_LEX_K_KEYWORD, kind);      /* private */
 }
 
 UTEST_F(DocFixture, cpp_key_constructs)
@@ -569,9 +569,9 @@ UTEST_F(DocFixture, cpp_key_constructs)
     ASSERT_TRUE(brd_lex_span_kind_at(doc, 3, 0, &kind));
     EXPECT_EQ(BRD_LEX_K_COMMENT, kind);
     ASSERT_TRUE(brd_lex_span_kind_at(doc, 5, 0, &kind));
-    EXPECT_EQ(BRD_LEX_K_TYPE, kind);         /* class */
+    EXPECT_EQ(BRD_LEX_K_KEYWORD, kind);      /* class */
     ASSERT_TRUE(brd_lex_span_kind_at(doc, 6, 0, &kind));
-    EXPECT_EQ(BRD_LEX_K_TYPE, kind);         /* public */
+    EXPECT_EQ(BRD_LEX_K_KEYWORD, kind);      /* public */
     ASSERT_TRUE(brd_lex_span_kind_at(doc, 8, 12, &kind));
     EXPECT_EQ(BRD_LEX_K_NUMBER, kind);       /* 42 */
     ASSERT_TRUE(brd_lex_span_kind_at(doc, 11, 21, &kind));
@@ -1120,6 +1120,21 @@ UTEST_F(DocFixture, php_new_content_delimiters)
     EXPECT_EQ(BRD_LEX_K_PUNCT, kind);              /* ) */
 }
 
+/* The parent class after `extends` carries entity.other.inherited-class and
+ * must use the type colour, not stay plain. */
+UTEST_F(DocFixture, php_inherited_class_kind)
+{
+    ASSERT_TRUE(open_text(utest_fixture,
+                          "<?php\nfinal class Button extends BaseComponent {}\n",
+                          BRD_LANG_PHP));
+    BrdDoc *doc = utest_fixture->doc;
+    uint8_t kind = 0xFF;
+    ASSERT_TRUE(scan_all(doc));
+
+    ASSERT_TRUE(brd_lex_span_kind_at(doc, 1, 27, &kind));
+    EXPECT_EQ(BRD_LEX_K_TYPE, kind);               /* BaseComponent */
+}
+
 /* The blade injection adds HTML rules inside a meta.embedded.php.blade
  * state (heredoc content). */
 UTEST_F(DocFixture, php_blade_injection)
@@ -1518,6 +1533,230 @@ UTEST_F(DocFixture, span_kind_mega_line_tail)
     EXPECT_EQ(BRD_LEX_K_STRING, kind);
     ASSERT_TRUE(brd_lex_span_kind_best(doc, 0, 200010, &kind));
     EXPECT_EQ(BRD_LEX_K_COMMENT, kind);
+}
+
+static bool view_matches_exact(BrdDoc *doc)
+{
+    enum { CAP = 1024 };
+    static BrdLexSpan sv[CAP], se[CAP];
+    for (int r = 0; r < doc->line_count; r++) {
+        uint32_t len = brd_doc_line_len(doc, r);
+        const BrdLexSpan *pv = NULL, *pe = NULL;
+        BrdLexTier tv = BRD_LEX_TIER_NONE;
+        int nv = brd_lex_line_view(doc, r, 0, len, &pv, &tv);
+        int ne = brd_lex_line(doc, r, 0, len, &pe, NULL);
+        if (tv != BRD_LEX_TIER_A || nv != ne) {
+            printf("view row %d tier %d count %d/%d\n", r, (int)tv, nv, ne);
+            return false;
+        }
+        if (nv > CAP) nv = CAP;
+        if (nv > 0 && pv) memcpy(sv, pv, sizeof(*sv) * (size_t)nv);
+        if (nv > 0 && pe) memcpy(se, pe, sizeof(*se) * (size_t)nv);
+        for (int i = 0; i < nv; i++)
+            if (sv[i].start != se[i].start || sv[i].end != se[i].end
+                || sv[i].kind != se[i].kind) {
+                printf("view row %d span %d: %u-%u:%u vs %u-%u:%u\n", r, i,
+                       sv[i].start, sv[i].end, sv[i].kind,
+                       se[i].start, se[i].end, se[i].kind);
+                return false;
+            }
+    }
+    return true;
+}
+
+UTEST_F(DocFixture, cpp_delete_tilde_keeps_spans)
+{
+    static const char text[] =
+        "void con2_set_name(void)\n"
+        "{\n"
+        " TConName *cn;\n"
+        " int v;\n"
+        " char *t;\n"
+        "\n"
+        " t=Str_Form(NULL,\"\");\n"
+        " cn=Con_PrefName_To_Ptr(&Con2_Global,nam,0);\n"
+        " if(cn)\n"
+        "  {\n"
+        "   v=cn->get_int(cn,&t,0);\n"
+        "   Con2_Reset_Name(cn,CN_INT);\n"
+        "   if(cn->status&CN_MALLOC_NAME)\n"
+        "    {\n"
+        "     chk_free(cn->name);\n"
+        "     cn->status&=~CN_MALLOC_NAME;\n"
+        "     cn->name=nam;\n"
+        "    }\n"
+        "   t=NULL;\n"
+        "  }\n"
+        " else\n"
+        "  cn=Con2_Add_Name(nam,CN_INT);\n"
+        "}\n";
+    ASSERT_TRUE(open_text(utest_fixture, text, BRD_LANG_CPP));
+    BrdDoc *doc = utest_fixture->doc;
+    ASSERT_TRUE(scan_all(doc));
+    BrdEditInfo ei;
+    ASSERT_TRUE(brd_doc_delete_fwd(doc, 15, 17, 1, &ei));
+    check_against_fresh(utest_result, doc, BRD_LANG_CPP);
+    ASSERT_TRUE(view_matches_exact(doc));
+}
+
+UTEST_F(DocFixture, republish_evicted_row)
+{
+    enum { ROWS = 1200 };
+    char *text = (char *)malloc((size_t)ROWS * 8 + 1);
+    ASSERT_TRUE(text != NULL);
+    size_t off = 0;
+    for (int i = 0; i < ROWS; i++)
+        off += (size_t)sprintf(text + off, "k%d=1\n", i);
+    text[off] = 0;
+    ASSERT_TRUE(open_text(utest_fixture, text, BRD_LANG_INI));
+    free(text);
+    BrdDoc *doc = utest_fixture->doc;
+    ASSERT_TRUE(scan_all(doc));
+    ASSERT_EQ((uint32_t)doc->line_count, brd_lex_valid_to(doc));
+    ASSERT_FALSE(brd_lex_row_spans_ready(doc, 0));
+
+    EXPECT_EQ(1, brd_lex_republish_rows(doc, 0, 0, 1));
+    ASSERT_TRUE(brd_lex_row_spans_ready(doc, 0));
+
+    uint32_t len = brd_doc_line_len(doc, 0);
+    const BrdLexSpan *view = NULL, *exact = NULL;
+    BrdLexTier tv = BRD_LEX_TIER_NONE;
+    int nv = brd_lex_line_view(doc, 0, 0, len, &view, &tv);
+    int ne = brd_lex_line(doc, 0, 0, len, &exact, NULL);
+    ASSERT_EQ(BRD_LEX_TIER_A, tv);
+    ASSERT_EQ(ne, nv);
+    for (int i = 0; i < nv; i++) {
+        ASSERT_EQ(exact[i].start, view[i].start);
+        ASSERT_EQ(exact[i].end, view[i].end);
+        ASSERT_EQ(exact[i].kind, view[i].kind);
+    }
+}
+
+UTEST_F(DocFixture, span_gen_tracks_publish)
+{
+    ASSERT_TRUE(open_text(utest_fixture, "a=1\nb=2\nc=3\n", BRD_LANG_INI));
+    BrdDoc *doc = utest_fixture->doc;
+    ASSERT_TRUE(scan_all(doc));
+    uint32_t g0 = brd_lex_row_span_gen(doc, 0);
+    uint32_t g1 = brd_lex_row_span_gen(doc, 1);
+    uint32_t g2 = brd_lex_row_span_gen(doc, 2);
+    ASSERT_TRUE(g0 > 0 && g1 > 0 && g2 > 0);
+    ASSERT_TRUE(g0 != g1 && g1 != g2);
+
+    BrdEditInfo ei;
+    ASSERT_TRUE(brd_doc_delete_fwd(doc, 1, 0, 1, &ei));
+    EXPECT_EQ(g0, brd_lex_row_span_gen(doc, 0));
+    EXPECT_EQ(0u, brd_lex_row_span_gen(doc, 1));
+    /* Row 2 text did not change: its published spans keep painting (and the
+     * paint cache keeps its entry) until the scan confirms the row. */
+    EXPECT_EQ(g2, brd_lex_row_span_gen(doc, 2));
+
+    ASSERT_TRUE(scan_all(doc));
+    EXPECT_EQ(g0, brd_lex_row_span_gen(doc, 0));
+    uint32_t n1 = brd_lex_row_span_gen(doc, 1);
+    ASSERT_TRUE(n1 > 0);
+    ASSERT_TRUE(n1 != g1);
+    /* Convergence proved row 2 unchanged: its publish generation survives. */
+    EXPECT_EQ(g2, brd_lex_row_span_gen(doc, 2));
+}
+
+/* An in-line edit above a row leaves that row's text intact: its published
+ * spans keep painting (same generation, tier A) until the scan confirms the
+ * row, and the edited row itself falls back to tier B. */
+UTEST_F(DocFixture, old_spans_paint_until_scan_confirms)
+{
+    ASSERT_TRUE(open_text(utest_fixture, "int a;\nint b;\n", BRD_LANG_CPP));
+    BrdDoc *doc = utest_fixture->doc;
+    ASSERT_TRUE(scan_all(doc));
+    uint32_t g1 = brd_lex_row_span_gen(doc, 1);
+    ASSERT_TRUE(g1 > 0);
+
+    uint32_t len = brd_doc_line_len(doc, 1);
+    const BrdLexSpan *before = NULL;
+    BrdLexTier tb = BRD_LEX_TIER_NONE;
+    int nb = brd_lex_line_view(doc, 1, 0, len, &before, &tb);
+    ASSERT_EQ(BRD_LEX_TIER_A, tb);
+    enum { CAP = 64 };
+    BrdLexSpan old[CAP];
+    ASSERT_TRUE(nb <= CAP);
+    if (nb) memcpy(old, before, sizeof(*old) * (size_t)nb);
+
+    BrdEditInfo ei;
+    int nr = 0, nc = 0;
+    ASSERT_TRUE(brd_doc_insert_bytes(doc, 0, 0, (const uint8_t *)"/*", 2,
+                                     &ei, &nr, &nc));
+    EXPECT_EQ(0u, brd_lex_row_span_gen(doc, 0));
+    EXPECT_EQ(g1, brd_lex_row_span_gen(doc, 1));
+
+    const BrdLexSpan *after = NULL;
+    BrdLexTier ta = BRD_LEX_TIER_NONE;
+    int na = brd_lex_line_view(doc, 1, 0, len, &after, &ta);
+    EXPECT_EQ(BRD_LEX_TIER_A, ta);
+    EXPECT_EQ(nb, na);
+    for (int i = 0; i < na; i++) {
+        EXPECT_EQ(old[i].start, after[i].start);
+        EXPECT_EQ(old[i].end, after[i].end);
+        EXPECT_EQ(old[i].kind, after[i].kind);
+    }
+
+    /* The scan sees the opened comment and republishes the row. */
+    ASSERT_TRUE(scan_all(doc));
+    uint32_t n1 = brd_lex_row_span_gen(doc, 1);
+    ASSERT_TRUE(n1 > 0 && n1 != g1);
+    int nc2 = brd_lex_line_view(doc, 1, 0, len, &after, &ta);
+    ASSERT_EQ(BRD_LEX_TIER_A, ta);
+    ASSERT_TRUE(nc2 > 0);
+    EXPECT_NE(BRD_LEX_K_PLAIN, after[0].kind);
+}
+
+/* A line-count change renumbers the rows below the edit: their old spans
+ * belong to different text and must not be served by the paint path. */
+UTEST_F(DocFixture, line_shift_does_not_serve_old_spans)
+{
+    ASSERT_TRUE(open_text(utest_fixture, "a=1\nb=2\nc=3\n", BRD_LANG_INI));
+    BrdDoc *doc = utest_fixture->doc;
+    ASSERT_TRUE(scan_all(doc));
+    uint32_t len = brd_doc_line_len(doc, 2);
+    const BrdLexSpan *spans = NULL;
+    BrdLexTier tier = BRD_LEX_TIER_NONE;
+    ASSERT_TRUE(brd_lex_line_view(doc, 2, 0, len, &spans, &tier));
+    ASSERT_EQ(BRD_LEX_TIER_A, tier);
+
+    BrdEditInfo ei;
+    int nr = 0, nc = 0;
+    int lines = doc->line_count;
+    ASSERT_TRUE(brd_doc_enter(doc, 0, 0, &ei, &nr, &nc));
+    ASSERT_EQ(lines + 1, doc->line_count);
+    for (int r = 0; r < doc->line_count; r++) {
+        if (brd_doc_line_len(doc, r) > BRD_LEX_LINE_MAX) continue;
+        EXPECT_EQ(0u, brd_lex_row_span_gen(doc, r));
+        if (r == 2) {
+            uint32_t len2 = brd_doc_line_len(doc, 2);
+            int n2 = brd_lex_line_view(doc, 2, 0, len2, &spans, &tier);
+            EXPECT_EQ(BRD_LEX_TIER_B, tier);
+            (void)n2;
+        }
+    }
+}
+
+UTEST_F(DocFixture, pin_keeps_viewport_rows)
+{
+    enum { ROWS = 1200 };
+    char *text = (char *)malloc((size_t)ROWS * 8 + 1);
+    ASSERT_TRUE(text != NULL);
+    size_t off = 0;
+    for (int i = 0; i < ROWS; i++)
+        off += (size_t)sprintf(text + off, "k%d=1\n", i);
+    text[off] = 0;
+    ASSERT_TRUE(open_text(utest_fixture, text, BRD_LANG_INI));
+    free(text);
+    BrdDoc *doc = utest_fixture->doc;
+    brd_lex_pin_rows(doc, 10, 19);
+    ASSERT_TRUE(scan_all(doc));
+
+    for (int r = 10; r < 20; r++)
+        ASSERT_TRUE(brd_lex_row_spans_ready(doc, r));
+    ASSERT_FALSE(brd_lex_row_spans_ready(doc, 0));
 }
 
 UTEST_MAIN();

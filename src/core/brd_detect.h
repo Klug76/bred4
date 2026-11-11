@@ -24,5 +24,6 @@ typedef enum {
  * UTF-16 by zero-byte parity (ASCII-heavy) or a Cyrillic unit stream
  * (no zero half at all), UTF-8 by weights (valid multibytes vs broken
  * bytes), then single-byte scoring {1251, 866, koi8-r}; a tie goes to
- * the ext hint, then windows-1251. */
+ * the ext hint, then windows-1251. Pure ASCII (and an empty file) has
+ * no evidence either way: the hint picks bat/cmd -> CP866, else UTF-8. */
 BrdEncoding brd_detect_no_bom(const uint8_t *raw, size_t len, BrdEncHint hint);

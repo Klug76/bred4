@@ -1,7 +1,6 @@
 #include "win_dlg_save.h"
 #include "win_enc_ui.h"
 #include "dlg_ids.h"
-#include "win_dlg_open.h"
 #include "win_log.h"
 #include "core/brd_file.h"
 #include <commdlg.h>

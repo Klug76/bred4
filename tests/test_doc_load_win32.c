@@ -46,6 +46,22 @@ UTEST(DocLoad, AutoDetectsAndComputesMaxCells)
     pool_done(pool);
 }
 
+UTEST(DocLoad, AsciiBatHintPicksOem866)
+{
+    static const char text[] = "@echo off\r\n";
+    FloPool *pool = pool_new();
+    ASSERT_TRUE(pool != NULL);
+
+    WinLoadedDoc d;
+    ASSERT_EQ(WIN_DOC_LOAD_OK, win_doc_build_from_mem(
+        dup_bytes(text, sizeof text - 1), sizeof text - 1,
+        BRD_ENC_AUTO, BRD_HINT_CP866, pool, &d));
+    ASSERT_EQ(BRD_ENC_CP866, d.file->encoding);
+    win_doc_loaded_close(&d);
+
+    pool_done(pool);
+}
+
 UTEST(DocLoad, ForceOverridesDetection)
 {
     static const uint8_t bytes[] = { 0xC3, 0xA9 };   /* U+00E9 in UTF-8 */

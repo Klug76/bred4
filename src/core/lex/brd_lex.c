@@ -53,8 +53,8 @@ void brd_lex_note_content_change_range(BrdDoc *doc, int min_row, int max_row)
 
     BrdLex *l = doc->lex;
     uint32_t old = doc->lex_valid_to;
-    if (l) lexa_spans_cache_note_edit(l, doc->content_version, min_row,
-                                      max_row);
+    if (l) lexa_spans_cache_note_edit(l, doc->content_version, doc->line_count,
+                                      min_row, max_row);
     if (l && l->a_vm && (uint32_t)min_row < old) {
         uint32_t ss = 0;
         if (min_row > 0) ss = brd_doc_line(doc, min_row)->pad;
@@ -141,6 +141,7 @@ BrdLexAttachResult brd_lex_attach_ex(BrdDoc *doc, BrdLang lang)
     lexa_release(l);
     l->lang = lang;
     l->table = table;
+    l->a_note_lines = doc->line_count;
     reset_states(l, doc->content_version);
     lexa_reset_watermark(doc);
     doc->lex_off = BRD_LEX_ATTACH_OK;
@@ -258,6 +259,22 @@ int brd_lex_line_view(BrdDoc *doc, int row, uint32_t start, uint32_t end,
 bool brd_lex_row_spans_ready(const BrdDoc *doc, int row)
 {
     return doc && doc->lex ? lexa_row_spans_ready(doc, row) : false;
+}
+
+uint32_t brd_lex_row_span_gen(const BrdDoc *doc, int row)
+{
+    return doc && doc->lex ? lexa_row_span_gen(doc, row) : 0;
+}
+
+void brd_lex_pin_rows(BrdDoc *doc, int first, int last)
+{
+    if (doc) lexa_pin_rows(doc, first, last);
+}
+
+int brd_lex_republish_rows(BrdDoc *doc, int first, int last, int max_rows)
+{
+    if (!doc || !doc->lex || !doc->lex->table) return 0;
+    return lexa_republish_rows(doc, first, last, max_rows);
 }
 
 bool brd_lex_span_kind_at(BrdDoc *doc, int row, uint32_t col, uint8_t *kind)

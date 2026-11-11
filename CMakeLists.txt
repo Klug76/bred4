@@ -235,6 +235,7 @@ add_executable(bred4 WIN32
   src/platform/win32/win_session.c
   src/platform/win32/win_file_io.c
   src/platform/win32/win_doc_load.c
+  src/platform/win32/win_file_type.c
   src/platform/win32/win_lex_notice.c
   src/platform/win32/win_recovery.c
   src/platform/win32/win_recovery_spawn.c
@@ -353,6 +354,16 @@ target_compile_definitions(test_doc_load_win32 PRIVATE FLO_DEBUG_MODE=2)
 bred4_warnings_as_errors(test_doc_load_win32)
 add_test(NAME test_doc_load_win32 COMMAND test_doc_load_win32)
 set_tests_properties(test_doc_load_win32 PROPERTIES TIMEOUT 30 LABELS "fast;win32")
+
+# Extension -> expected encoding and BOM policy: the single table behind
+# detection, the open dialog's "Detected" note and the save warnings.
+add_executable(test_file_type_win32 tests/test_file_type_win32.c
+  src/platform/win32/win_file_type.c
+)
+target_link_libraries(test_file_type_win32 PRIVATE bred4_core_test)
+bred4_warnings_as_errors(test_file_type_win32)
+add_test(NAME test_file_type_win32 COMMAND test_file_type_win32)
+set_tests_properties(test_file_type_win32 PROPERTIES TIMEOUT 30 LABELS "fast;win32")
 
 # Lex availability notices: one toast per document for the size cap and the
 # scanner limit.

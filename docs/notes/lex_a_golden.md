@@ -207,3 +207,50 @@ Debug; `sample.cpp` 3.72→2.91 с, `brd_doc.c` 4.53→3.32 с; Release
 шаги — `plan_vm_perf_2026-11-11.md` (V0-профилирование уже в нём,
 `bench_lex --profile`).
 
+
+## 2026-11-11: делимитеры комментариев — цвет комментария
+
+`scope_class`: `punctuation.definition.comment*` → класс 1 (COMMENT) вместо
+9 (PUNCT). Причина: TextMate-грамматики дают внешнему спану
+`comment.block.*` и capture `punctuation.definition.comment.begin/end`;
+рендер применяет спаны в порядке эмиссии (последний побеждает), и
+делимитеры `/*`, `*/`, `//` красились как пунктуация — расходилось с
+VS Code и давало видимый переход green→gray при B→A после правки (B
+красит весь комментарий comment-классом). Изменены обе копии маппинга —
+`gen_lex_vm.scope_class` и `make_lex_a_golden.scope_class`; golden-фикстуры
+перегенерированы. Agreement/FP/FN/class всех 21 дампа без изменений
+(cpp 99.44/98.4, c_sample 76.22/96.2); обновлены ожидания `json_kinds`,
+`multiline_comment`, `style_recording`; новый
+`render.comment_delimiters_use_comment_style`. Gate 49/49 + perf 3/3.
+
+## 2026-11-11: inherited-class — тип, а не «нет класса»
+
+`scope_class`: `entity.other.inherited-class*` → 6 (TYPE). В PHP имена
+после `extends`/`implements` (`class-extends` → `inheritance-single` →
+`entity.other.inherited-class.php`) не попадали ни в один класс и
+оставались без спана; B-тир при вводе красил их как идентификатор, из-за
+чего строка `final class Button extends BaseComponent` выглядела «лучше»
+во время набора, чем после скана A. Маппинг добавлен в обе копии
+(`gen_lex_vm`, `make_lex_a_golden`), goldens перегенерированы.
+Agreement без изменений (php 100.00/99.6, html 100/100). Регресс-тест
+`php_inherited_class_kind`. Gate 49/49 + perf 3/3.
+
+## 2026-11-11: storage-ключи → keyword, имена типов → type
+
+`scope_class`: `storage.modifier*` (кроме `pointer`/`reference`/`array`/
+`lambda`) и декларационные `storage.type.{class,struct,union,enum,
+interface,trait,function,const,modifier}`, а также неразвёрнутые
+динамические `storage.type.$0/$1` (cpp `struct|class|union|enum`) → 3
+(KEYWORD), не 6. Типовые имена (`entity.name.type/class`, `support.type`,
+`entity.other.inherited-class`, `storage.type.primitive/built-in/template/
+integral/cast`) остаются 6 (TYPE). Причина: `final class Button extends
+BaseComponent` целиком уходило в kind 6 (один цвет); B-тир различает
+ключевые слова и имена, отсюда «лучше при вводе». В oracle
+vscode-textmate имя `storage.type.$0.cpp` развёрнуто в
+`storage.type.class.cpp`, поэтому без правила для `$0/$1` падала
+class-метрика golden. Goldens перегенерированы, agreement без изменений
+(cpp 99.44/98.4, c_sample 76.22/96.2, php 100.00/99.6). Обновлены
+ожидания `js_kinds`, `language_switch` (переведён на JSON→JS: вендоренные
+JS/TS одинаковы), `hlsl_cbuffer`, `haxe/as3/cpp_key_constructs`,
+`nested_span_styles`; добавлен `php_inherited_class_kind`. Gate 49/49 +
+perf 3/3.
