@@ -371,6 +371,36 @@ def poss_guard(node):
     return node
 
 
+def canonical_possessive(node):
+    """(?:X+)?+ / (?:X*)?+ over a single-byte atom is X*+.
+
+    Canonicalizing before ws_run_safe lets the rule carry RULE_WS_RUN: the
+    memo predicate only understands a direct possessive run, while the
+    guarded form poss_guard emits later is a greedy loop plus lookahead."""
+    if isinstance(node, tm.Rep):
+        item = canonical_possessive(node.item)
+        if node.poss and node.max == 1 and node.min == 0 and not node.lazy:
+            inner = _unwrap(item)
+            if isinstance(inner, tm.Rep) and not inner.lazy \
+                    and inner.max is None and inner.min in (0, 1) \
+                    and byte_atom(inner.item):
+                return tm.Rep(inner.item, 0, None, False, True)
+        return tm.Rep(item, node.min, node.max, node.lazy, node.poss)
+    if isinstance(node, tm.Cat):
+        return tm.Cat([canonical_possessive(x) for x in node.items])
+    if isinstance(node, tm.Alt):
+        return tm.Alt([canonical_possessive(x) for x in node.items])
+    if isinstance(node, tm.Grp):
+        return tm.Grp(canonical_possessive(node.item))
+    if isinstance(node, tm.Cap):
+        return tm.Cap(canonical_possessive(node.item), node.idx, node.name)
+    if isinstance(node, tm.Look):
+        return tm.Look(node.kind, node.neg, canonical_possessive(node.item))
+    if isinstance(node, tm.Absent):
+        return tm.Absent(canonical_possessive(node.item))
+    return node
+
+
 WS_RUN_BITS = (1 << 0x09) | (1 << 0x20)
 
 
@@ -1438,6 +1468,7 @@ class GrammarBuild:
         return len(self.progs) - 1
 
     def emit_program(self, ast, cap_count, note="", stats=None):
+        ast = canonical_possessive(ast)
         ws_run = ws_run_safe(ast)
         has_backref = has_node(ast, tm.BackRef)
         has_look = has_node(ast, tm.Look)

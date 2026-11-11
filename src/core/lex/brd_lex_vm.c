@@ -32,9 +32,15 @@ static bool ws_run_off;
 static uint64_t ws_run_skips;
 #define WS_RUN_ENABLED()   (!ws_run_off)
 #define WS_RUN_NOTE_SKIP() (ws_run_skips++)
+static bool rev_off;
+static uint64_t rev_matches;
+#define REV_ENABLED()      (!rev_off)
+#define REV_NOTE_MATCH()   (rev_matches++)
 #else
 #define WS_RUN_ENABLED()   1
 #define WS_RUN_NOTE_SKIP() ((void)0)
+#define REV_ENABLED()      1
+#define REV_NOTE_MATCH()   ((void)0)
 #endif
 
 typedef struct {
@@ -69,6 +75,17 @@ typedef struct {
     uint8_t  neg, val, used;
 } LbCacheEnt;
 
+/* Reverse program of a lookbehind body: CSR of reversed instruction edges,
+ * built on first use for bodies made only of CHAR/SPLIT/JMP/ASSERT/SAVE/
+ * MATCH. Matching walks from the accept state back to the start, so the
+ * caller's start-position loop collapses into one bounded pass. */
+typedef struct {
+    uint32_t *off;      /* n + 1 predecessor ranges, local pc */
+    uint32_t *list;
+    uint32_t  n;
+    uint8_t   state;    /* 0 = not built, 1 = ready, 2 = not reversible */
+} RevProg;
+
 struct BrdLexVm {
     const BrdLexVmGrammar *g;
     Scratch        scr[MAX_SCRATCH];
@@ -82,6 +99,7 @@ struct BrdLexVm {
     BrdLexVmFrame  *frames;
     BrdLexVmStacks *flat_st;   /* reused by the flat drivers */
     int            max_prog;   /* longest rule program in instructions */
+    RevProg       *rev;        /* lazy, one entry per grammar program */
 };
 
 typedef struct {
@@ -870,6 +888,215 @@ static int32_t match_caps(Mctx *c, const BrdLexVmProg *p, int pos,
     return matched;
 }
 
+/* ── reverse lookbehind program ───────────────────────────────────────── */
+
+static uint32_t rev_next_gen(Scratch *sc)
+{
+    sc->gen++;
+    if (sc->gen == 0) {
+        memset(sc->visited, 0, sizeof(uint32_t) * (size_t)sc->vcap);
+        sc->gen = 1;
+    }
+    return sc->gen;
+}
+
+/* Build the reversed-edge CSR for one lookbehind body. Programs with
+ * lookarounds, backrefs or the XML special case keep the forward matcher:
+ * their acceptance depends on captures the reverse walk does not track. */
+static bool rev_build(BrdLexVm *vm, uint32_t prog_id)
+{
+    const BrdLexVmGrammar *g = vm->g;
+    const BrdLexVmProg *p = prog_at(g, prog_id);
+    RevProg *rp = &vm->rev[prog_id];
+    uint32_t n = p->len;
+    rp->state = 2;
+    if (n == 0 || p->start + n > g->ins_count
+        || p->accept < p->start || p->accept >= p->start + n)
+        return false;
+    if (p->simple_kind == 5) return false;
+    if (p->accept == p->start) {
+        rp->n = n;
+        rp->state = 1;
+        return true;
+    }
+    uint32_t edges = 0;
+    for (uint32_t i = 0; i < n; i++) {
+        const BrdLexVmIns *in = ins_at(g, p->start + i);
+        switch (in->op) {
+        case BRD_LEX_VM_OP_CHAR:
+        case BRD_LEX_VM_OP_JMP:
+        case BRD_LEX_VM_OP_ASSERT:
+        case BRD_LEX_VM_OP_SAVE:
+            if (in->a < p->start || in->a >= p->start + n) return false;
+            edges++;
+            break;
+        case BRD_LEX_VM_OP_SPLIT:
+            if (in->a < p->start || in->a >= p->start + n
+                || in->b < p->start || in->b >= p->start + n)
+                return false;
+            edges += 2;
+            break;
+        case BRD_LEX_VM_OP_MATCH:
+            break;
+        default:
+            return false;
+        }
+    }
+    uint32_t *off = (uint32_t *)calloc((size_t)n + 1, sizeof(*off));
+    uint32_t *list = (uint32_t *)malloc((size_t)(edges ? edges : 1)
+                                        * sizeof(*list));
+    uint32_t *cur = (uint32_t *)malloc(((size_t)n + 1) * sizeof(*cur));
+    if (!off || !list || !cur) {
+        free(off);
+        free(list);
+        free(cur);
+        return false;
+    }
+    for (uint32_t i = 0; i < n; i++) {
+        const BrdLexVmIns *in = ins_at(g, p->start + i);
+        if (in->op == BRD_LEX_VM_OP_MATCH) continue;
+        off[in->a - p->start + 1]++;
+        if (in->op == BRD_LEX_VM_OP_SPLIT)
+            off[in->b - p->start + 1]++;
+    }
+    for (uint32_t i = 1; i <= n; i++) off[i] += off[i - 1];
+    memcpy(cur, off, ((size_t)n + 1) * sizeof(*cur));
+    for (uint32_t i = 0; i < n; i++) {
+        const BrdLexVmIns *in = ins_at(g, p->start + i);
+        if (in->op == BRD_LEX_VM_OP_MATCH) continue;
+        list[cur[in->a - p->start]++] = i;
+        if (in->op == BRD_LEX_VM_OP_SPLIT)
+            list[cur[in->b - p->start]++] = i;
+    }
+    free(cur);
+    rp->off = off;
+    rp->list = list;
+    rp->n = n;
+    rp->state = 1;
+    return true;
+}
+
+/* Add CHAR predecessors of `v` that accept `byte` to the next state set. */
+static uint32_t rev_step_char(const BrdLexVmGrammar *g, Scratch *sc,
+                              const RevProg *rp, uint32_t base, uint32_t v,
+                              uint8_t byte, uint32_t gen, uint32_t *out,
+                              uint32_t nn, uint32_t *sp)
+{
+    for (uint32_t k = rp->off[v]; k < rp->off[v + 1]; k++) {
+        uint32_t u = rp->list[k];
+        uint32_t gpc = base + u;
+        if (sc->visited[gpc] == gen) continue;
+        const BrdLexVmIns *in = ins_at(g, gpc);
+        if (in->op != BRD_LEX_VM_OP_CHAR) continue;
+        if (!mask_has(mask_at(g, in->mask), byte)) continue;
+        sc->visited[gpc] = gen;
+        if (nn < (uint32_t)sc->cap) out[nn++] = u;
+        if (*sp < (uint32_t)sc->cap) sc->tstack[(*sp)++].pc = u;
+    }
+    return nn;
+}
+
+/* Expand zero-width predecessors of the states queued in tstack. */
+static uint32_t rev_expand(const Mctx *c, Scratch *sc, const RevProg *rp,
+                           uint32_t base, int cur, int scan_start,
+                           uint32_t gen, uint32_t *out, uint32_t nn,
+                           uint32_t *sp)
+{
+    const BrdLexVmGrammar *g = c->g;
+    while (*sp) {
+        uint32_t v = sc->tstack[--(*sp)].pc;
+        for (uint32_t k = rp->off[v]; k < rp->off[v + 1]; k++) {
+            uint32_t u = rp->list[k];
+            uint32_t gpc = base + u;
+            if (sc->visited[gpc] == gen) continue;
+            const BrdLexVmIns *in = ins_at(g, gpc);
+            int ok;
+            switch (in->op) {
+            case BRD_LEX_VM_OP_CHAR:
+                continue;
+            case BRD_LEX_VM_OP_SPLIT:
+            case BRD_LEX_VM_OP_JMP:
+            case BRD_LEX_VM_OP_SAVE:
+                ok = 1;
+                break;
+            case BRD_LEX_VM_OP_ASSERT:
+                ok = assert_ok(c, in->arg, cur, scan_start);
+                break;
+            default:
+                ok = 0;
+                break;
+            }
+            if (!ok) continue;
+            sc->visited[gpc] = gen;
+            if (nn < (uint32_t)sc->cap) out[nn++] = u;
+            if (*sp < (uint32_t)sc->cap) sc->tstack[(*sp)++].pc = u;
+        }
+    }
+    return nn;
+}
+
+/* -1 = not reversible, 0/1 = lookbehind result. Requires the caller to have
+ * already applied the last-byte prefilter. */
+static int rev_match(Mctx *c, uint32_t prog_id, int pos, int max_width,
+                     int scan_start)
+{
+    BrdLexVm *vm = c->vm;
+    const BrdLexVmGrammar *g = c->g;
+    if (prog_id >= g->prog_count) return -1;
+    if (!vm->rev) {
+        vm->rev = (RevProg *)calloc((size_t)g->prog_count, sizeof(RevProg));
+        if (!vm->rev) return -1;
+    }
+    RevProg *rp = &vm->rev[prog_id];
+    if (rp->state == 0 && !rev_build(vm, prog_id)) rp->state = 2;
+    if (rp->state != 1) return -1;
+    const BrdLexVmProg *p = prog_at(g, prog_id);
+    if (p->accept == p->start) return 1;
+    Scratch *sc = scratch_get(vm, c->depth);
+    if (!sc) return -1;
+    c->depth++;
+    uint32_t base = p->start;
+    uint32_t accept = p->accept - base;
+    uint32_t *set = sc->clist, *nset = sc->nlist;
+    int cur = pos;
+    uint32_t gen = rev_next_gen(sc);
+    uint32_t sp = 0;
+    sc->tstack[sp++].pc = accept;
+    uint32_t ns = rev_expand(c, sc, rp, base, cur, scan_start, gen, set, 0,
+                             &sp);
+    int width = 0;
+    bool first = true;
+    for (;;) {
+        if (sc->visited[base] == gen) {
+            c->depth--;
+            return 1;
+        }
+        if (width >= max_width || cur <= c->line_start) break;
+        uint8_t byte = c->s[cur - 1];
+        gen = rev_next_gen(sc);
+        uint32_t nn = 0;
+        sp = 0;
+        for (uint32_t i = 0; i < ns; i++)
+            nn = rev_step_char(g, sc, rp, base, set[i], byte, gen, nset, nn,
+                               &sp);
+        if (first) {
+            nn = rev_step_char(g, sc, rp, base, accept, byte, gen, nset, nn,
+                               &sp);
+            first = false;
+        }
+        cur--;
+        width++;
+        nn = rev_expand(c, sc, rp, base, cur, scan_start, gen, nset, nn, &sp);
+        uint32_t *tmp = set;
+        set = nset;
+        nset = tmp;
+        ns = nn;
+        if (ns == 0) break;
+    }
+    c->depth--;
+    return 0;
+}
+
 /* ── lookbehind program / XML specializations ─────────────────────────── */
 
 static int lookbehind_ok(Mctx *c, const BrdLexVmIns *in, int pos,
@@ -883,6 +1110,13 @@ static int lookbehind_ok(Mctx *c, const BrdLexVmIns *in, int pos,
     int max_width = in->mask;
     if (max_width == (int)BRD_LEX_VM_LB_UNBOUNDED)
         max_width = pos - c->line_start;
+    if (REV_ENABLED()) {
+        int r = rev_match(c, in->a, pos, max_width, scan_start);
+        if (r >= 0) {
+            REV_NOTE_MATCH();
+            return r;
+        }
+    }
     for (int w = 0; w <= max_width; w++) {
         int start = pos - w;
         if (start < c->line_start) break;
@@ -1909,6 +2143,13 @@ void brd_lex_vm_free(BrdLexVm *vm)
     free(vm->lb_cache);
     free(vm->stack);
     free(vm->frames);
+    if (vm->rev) {
+        for (uint32_t i = 0; i < vm->g->prog_count; i++) {
+            free(vm->rev[i].off);
+            free(vm->rev[i].list);
+        }
+        free(vm->rev);
+    }
     brd_lex_vm_stacks_free(vm->flat_st);
     free(vm);
 }
@@ -1936,5 +2177,16 @@ void brd_lex_vm_debug_set_ws_run(bool enabled)
 uint64_t brd_lex_vm_debug_ws_run_skips(void)
 {
     return ws_run_skips;
+}
+
+void brd_lex_vm_debug_set_rev(bool enabled)
+{
+    rev_off = !enabled;
+    rev_matches = 0;
+}
+
+uint64_t brd_lex_vm_debug_rev_matches(void)
+{
+    return rev_matches;
 }
 #endif
