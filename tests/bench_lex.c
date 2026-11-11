@@ -342,7 +342,8 @@ static int dump_slice(const char *path, int row, uint32_t start, uint32_t len)
 }
 
 static int dump_row(const char *path, int row, int count)
-{    FILE *f = fopen(path, "rb");
+{
+    FILE *f = fopen(path, "rb");
     if (!f) {
         perror(path);
         return 1;
@@ -565,11 +566,178 @@ static int view_rows(const char *path, int from, int count)
     return 0;
 }
 
+static void print_row_spans(const char *tag, BrdDoc *doc, int row,
+                            const BrdLexSpan *spans, int n)
+{
+    BrdLineBytes lb = brd_doc_line_bytes(doc, row);
+    printf("%s row %d spans=%d\n", tag, row, n);
+    for (int i = 0; i < n; i++)
+        printf("  [%u,%u) kind=%u '%.*s'\n", spans[i].start, spans[i].end,
+               spans[i].kind, (int)(spans[i].end - spans[i].start),
+               lb.ptr + spans[i].start);
+}
+
+static void show_view(BrdDoc *doc, int r, const char *tag)
+{
+    uint32_t len = brd_doc_line_len(doc, r);
+    const BrdLexSpan *pv = NULL;
+    BrdLexTier tv = BRD_LEX_TIER_NONE;
+    int nv = brd_lex_line_view(doc, r, 0, len, &pv, &tv);
+    printf("view %s row %d: ready=%d tier=%d n=%d\n", tag, r,
+           brd_lex_row_spans_ready(doc, r) ? 1 : 0, (int)tv, nv);
+}
+
+/* Diagnostic: del > 0 deletes that many bytes, del < 0 inserts -del 'x'
+ * bytes, 0 skips the edit; then finish the scan and compare the paint path
+ * (brd_lex_line_view) with the exact API for every row. */
+static int edit_probe(const char *path, int row, uint32_t col, int del,
+                      int target)
+{
+    FILE *f = fopen(path, "rb");
+    if (!f) {
+        perror(path);
+        return 1;
+    }
+    if (fseek(f, 0, SEEK_END) != 0) { fclose(f); return 1; }
+    long sz = ftell(f);
+    rewind(f);
+    if (sz <= 0) { fclose(f); return 1; }
+    uint8_t *buf = (uint8_t *)malloc((size_t)sz + 2);
+    if (!buf) { fclose(f); return 1; }
+    size_t got = fread(buf, 1, (size_t)sz, f);
+    fclose(f);
+    if (got != (size_t)sz) { free(buf); return 1; }
+    buf[sz] = 0;
+    buf[sz + 1] = 0;
+
+    FloPool *pool = flo_pool_create(512, test_vmem_ops());
+    if (!pool) { free(buf); return 1; }
+    BrdFile *file = brd_file_from_mem(buf, (size_t)sz);
+    BrdDoc *doc = file ? brd_doc_from_file(file, pool) : NULL;
+    if (!doc) {
+        if (file) brd_file_close(file);
+        flo_pool_destroy(pool);
+        return 1;
+    }
+    BrdLang lang = brd_lang_from_path(path);
+    if (lang == BRD_LANG_NONE) {
+        BrdLineBytes lb = brd_doc_line_bytes(doc, 0);
+        lang = brd_lang_sniff((const char *)lb.ptr, lb.len);
+    }
+    if (brd_lex_attach_ex(doc, lang) != BRD_LEX_ATTACH_OK) {
+        fprintf(stderr, "attach failed\n");
+        brd_doc_close(doc);
+        brd_file_close(file);
+        flo_pool_destroy(pool);
+        return 1;
+    }
+    while (!brd_lex_scan_to(doc, row + 40, UINT32_MAX)) {}
+    printf("after prime: valid_to=%u\n", brd_lex_valid_to(doc));
+    for (int r = row - 2; r <= row + 5; r++)
+        if (r >= 0 && r < doc->line_count) show_view(doc, r, "prime");
+
+    BrdEditInfo ei = {0};
+    if (del > 0) {
+        if (!brd_doc_delete_fwd(doc, row, col, del, &ei)) {
+            fprintf(stderr, "delete failed\n");
+            brd_doc_close(doc);
+            brd_file_close(file);
+            flo_pool_destroy(pool);
+            return 1;
+        }
+    } else if (del < 0) {
+        int n = -del;
+        uint8_t *bytes = (uint8_t *)malloc((size_t)n);
+        if (!bytes) {
+            brd_doc_close(doc);
+            brd_file_close(file);
+            flo_pool_destroy(pool);
+            return 1;
+        }
+        memset(bytes, 'x', (size_t)n);
+        int nr = 0, nc = 0;
+        bool ok = brd_doc_insert_bytes(doc, row, col, bytes, (uint32_t)n,
+                                       &ei, &nr, &nc);
+        free(bytes);
+        if (!ok) {
+            fprintf(stderr, "insert failed\n");
+            brd_doc_close(doc);
+            brd_file_close(file);
+            flo_pool_destroy(pool);
+            return 1;
+        }
+    }
+    if (target < 0) target = -1;
+    if (target >= 0) {
+        while (!brd_lex_scan_to(doc, target, UINT32_MAX)) {}
+    } else {
+        while (!brd_lex_scan_to(doc, -1, UINT32_MAX)) {}
+    }
+
+    printf("after edit scan: valid_to=%u pending=%d\n",
+           brd_lex_valid_to(doc), brd_lex_scan_pending(doc) ? 1 : 0);
+    for (int r = row - 2; r <= row + 5; r++)
+        if (r >= 0 && r < doc->line_count) show_view(doc, r, "post");
+    int rep = brd_lex_republish_rows(doc, row - 2, row + 8, 20);
+    printf("republished %d rows\n", rep);
+    for (int r = row - 2; r <= row + 5; r++)
+        if (r >= 0 && r < doc->line_count) show_view(doc, r, "repaired");
+
+    int bad = 0, ready = 0, b_rows = 0;
+    for (int r = 0; r < doc->line_count; r++) {
+        uint32_t len = brd_doc_line_len(doc, r);
+        const BrdLexSpan *pv = NULL, *pe = NULL;
+        BrdLexTier tv = BRD_LEX_TIER_NONE;
+        int nv = brd_lex_line_view(doc, r, 0, len, &pv, &tv);
+        int ne = brd_lex_line(doc, r, 0, len, &pe, NULL);
+        if (brd_lex_row_spans_ready(doc, r)) ready++;
+        if (tv != BRD_LEX_TIER_A || nv != ne) {
+            if (bad < 10)
+                printf("bad row %d: view tier=%d n=%d exact n=%d ready=%d\n",
+                       r, (int)tv, nv, ne,
+                       brd_lex_row_spans_ready(doc, r) ? 1 : 0);
+            if (tv != BRD_LEX_TIER_A) b_rows++;
+            bad++;
+            continue;
+        }
+        for (int i = 0; i < nv; i++)
+            if (pv[i].start != pe[i].start || pv[i].end != pe[i].end
+                || pv[i].kind != pe[i].kind) {
+                if (bad < 10)
+                    printf("bad row %d span %d: view %u-%u:%u exact %u-%u:%u\n",
+                           r, i, pv[i].start, pv[i].end, pv[i].kind,
+                           pe[i].start, pe[i].end, pe[i].kind);
+                bad++;
+                break;
+            }
+    }
+    printf("edit row=%d col=%u del=%d: lines=%d ready=%d tierB=%d bad=%d\n",
+           row, col, del, doc->line_count, ready, b_rows, bad);
+
+    for (int r = row - 1; r <= row + 2; r++) {
+        if (r < 0 || r >= doc->line_count) continue;
+        uint32_t len = brd_doc_line_len(doc, r);
+        const BrdLexSpan *sp = NULL;
+        int n = brd_lex_line(doc, r, 0, len, &sp, NULL);
+        print_row_spans("exact", doc, r, sp, n);
+    }
+
+    brd_doc_close(doc);
+    brd_file_close(file);
+    flo_pool_destroy(pool);
+    return bad ? 1 : 0;
+}
+
 int main(int argc, char **argv)
 {
     if (argc >= 3 && strcmp(argv[1], "--bracket") == 0)
         return bracket_probe(argv[2], argc >= 4 ? atoi(argv[3]) : 0,
                              argc >= 5 ? (uint32_t)atoi(argv[4]) : 0u);
+    if (argc >= 6 && strcmp(argv[1], "--edit") == 0)
+        return edit_probe(argv[2], atoi(argv[3]),
+                          (uint32_t)strtoul(argv[4], NULL, 10),
+                          atoi(argv[5]),
+                          argc >= 7 ? atoi(argv[6]) : atoi(argv[3]) + 40);
     if (argc >= 6 && strcmp(argv[1], "--slice") == 0)
         return dump_slice(argv[2], atoi(argv[3]),
                           (uint32_t)strtoul(argv[4], NULL, 10),

@@ -17,6 +17,7 @@
 #include "win_vmem.h"
 #include "win_dlg_open.h"
 #include "win_dlg_save.h"
+#include "win_file_type.h"
 #include "win_find.h"
 #include "core/brd_file.h"
 #include "core/brd_doc.h"

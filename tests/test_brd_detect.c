@@ -43,6 +43,33 @@ UTEST(detect, PureAsciiIsUtf8)
     ASSERT_EQ(BRD_ENC_UTF8, e);
 }
 
+UTEST(detect, PureAsciiBatHintPicks866)
+{
+    static const char text[] = "@echo off\r\nrem hello\r\n";
+    ASSERT_EQ(BRD_ENC_CP866, brd_detect_no_bom(
+        (const uint8_t *)text, sizeof text - 1, BRD_HINT_CP866));
+}
+
+UTEST(detect, PureAsciiMarkdownHintStaysUtf8)
+{
+    static const char text[] = "# Title\n\nbody\n";
+    ASSERT_EQ(BRD_ENC_UTF8, brd_detect_no_bom(
+        (const uint8_t *)text, sizeof text - 1, BRD_HINT_UTF8));
+}
+
+UTEST(detect, EmptyBatFileIs866)
+{
+    ASSERT_EQ(BRD_ENC_CP866, brd_detect_no_bom(NULL, 0, BRD_HINT_CP866));
+}
+
+UTEST(detect, BatHintDoesNotOverrideUtf8Content)
+{
+    struct Raw r = enc_text(BRD_ENC_UTF8, "Привет, мир");
+    ASSERT_TRUE(r.bytes);
+    ASSERT_EQ(BRD_ENC_UTF8, detect(&r, BRD_HINT_CP866));
+    free(r.bytes);
+}
+
 UTEST(detect, ValidUtf8Cyrillic)
 {
     struct Raw r = enc_text(BRD_ENC_UTF8, "Привет, мир — utf-8!");

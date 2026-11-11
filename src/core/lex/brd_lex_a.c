@@ -25,12 +25,16 @@ void lexa_release(BrdLex *l)
     l->a_converge = false;
     l->a_edit_min = INT_MAX;
     l->a_edit_max = -1;
+    l->a_note_lines = 0;
     l->a_pad_rows = 0;
     l->a_oom = false;
     l->a_rows = NULL;
     l->a_span_buf = NULL;
     l->a_span_used = 0;
     l->a_span_cap = 0;
+    l->a_span_gen = 0;
+    l->a_pin_first = -1;
+    l->a_pin_last = -1;
 }
 
 static bool a_buf_ensure(BrdLex *l, uint32_t need)
@@ -92,6 +96,29 @@ static bool a_span_store_get(const BrdLex *l, const BrdDoc *doc, int row,
     return true;
 }
 
+/* Paint lookup: a row below an in-line edit still has its text, so the
+ * spans published before the edit remain valid on screen until the scan
+ * republishes the row. Painting those rows in tier B in the meantime only
+ * flickers them to an approximation that is usually worse than the old
+ * exact result. *out_old reports such an entry; the caller decides whether
+ * the watermark still gates it. */
+static bool a_span_store_get_view(const BrdLex *l, const BrdDoc *doc, int row,
+                                  const BrdLexSpan **out, uint32_t *count,
+                                  uint32_t *gen, bool *out_old)
+{
+    if (!l->a_rows || row < 0) return false;
+    const BrdLexRowSpans *e =
+        &l->a_rows[(uint32_t)row & (LEX_ROW_SPAN_SLOTS - 1u)];
+    if (!e->valid || e->row != (uint32_t)row) return false;
+    bool old = e->version == LEX_ROW_SPAN_OLD;
+    if (!old && e->version != doc->content_version) return false;
+    if (out) *out = e->count ? l->a_span_buf + e->off : NULL;
+    if (count) *count = e->count;
+    if (gen) *gen = e->gen;
+    if (out_old) *out_old = old;
+    return true;
+}
+
 /* A row's spans are immutable for a content version: the scan recomputes
  * them only after an edit, which moves the version or the tier. Rows the
  * scan already crossed therefore cost a memcpy on the paint path instead
@@ -108,6 +135,15 @@ static void a_span_store_put(BrdLex *l, const BrdDoc *doc, int row,
                                              sizeof(*l->a_rows));
         if (!l->a_rows) return;
     }
+    BrdLexRowSpans *e =
+        &l->a_rows[(uint32_t)row & (LEX_ROW_SPAN_SLOTS - 1u)];
+    /* A scan row far ahead must not overwrite the visible band: the paint
+     * path would fall back to B and recolour it until the next repair. */
+    if (e->valid && e->row != (uint32_t)row && l->a_pin_first >= 0
+        && (int)e->row >= l->a_pin_first
+        && (int)e->row <= l->a_pin_last
+        && (row < l->a_pin_first || row > l->a_pin_last))
+        return;
     if (l->a_span_used + count > l->a_span_cap) {
         uint32_t want = l->a_span_used + count;
         if (want > max_spans) {
@@ -129,12 +165,12 @@ static void a_span_store_put(BrdLex *l, const BrdDoc *doc, int row,
         memcpy(l->a_span_buf + l->a_span_used, spans,
                (size_t)count * sizeof(*spans));
     }
-    BrdLexRowSpans *e =
-        &l->a_rows[(uint32_t)row & (LEX_ROW_SPAN_SLOTS - 1u)];
     e->row = (uint32_t)row;
     e->version = doc->content_version;
     e->off = l->a_span_used;
     e->count = count;
+    e->gen = ++l->a_span_gen;
+    if (e->gen == 0) e->gen = ++l->a_span_gen;
     e->valid = true;
     l->a_span_used += count;
 }
@@ -150,18 +186,56 @@ bool lexa_row_spans_ready(const BrdDoc *doc, int row)
     return a_span_store_get(l, doc, row, &spans, &count);
 }
 
-void lexa_spans_cache_note_edit(BrdLex *l, uint32_t version, int min_row,
-                                int max_row)
+uint32_t lexa_row_span_gen(const BrdDoc *doc, int row)
+{
+    if (!doc || !doc->lex) return 0;
+    const BrdLex *l = doc->lex;
+    if (!l->a_vm || row < 0 || row >= doc->line_count) return 0;
+    if (brd_doc_line_len((BrdDoc *)doc, row) > BRD_LEX_LINE_MAX) return 0;
+    uint32_t gen = 0;
+    bool old = false;
+    if (!a_span_store_get_view(l, doc, row, NULL, NULL, &gen, &old)) return 0;
+    if (!old && (uint32_t)row >= doc->lex_valid_to) return 0;
+    return gen;
+}
+
+void lexa_pin_rows(BrdDoc *doc, int first, int last)
+{
+    BrdLex *l = doc ? doc->lex : NULL;
+    if (!l) return;
+    if (first < 0) first = 0;
+    if (last < first) {
+        first = -1;
+        last = -1;
+    }
+    l->a_pin_first = first;
+    l->a_pin_last = last;
+}
+
+void lexa_spans_cache_note_edit(BrdLex *l, uint32_t version, int line_count,
+                                int min_row, int max_row)
 {
     if (min_row < l->a_edit_min) l->a_edit_min = min_row;
     if (max_row > l->a_edit_max) l->a_edit_max = max_row;
+    /* A changed line count renumbers the rows below the edit, so their old
+     * spans no longer describe the text at that row: only in-line edits may
+     * leave the rows below on the published spans. */
+    bool shifted = l->a_note_lines != line_count;
+    l->a_note_lines = line_count;
     if (!l->a_rows) return;
     for (uint32_t i = 0; i < LEX_ROW_SPAN_SLOTS; i++) {
         BrdLexRowSpans *e = &l->a_rows[i];
         if (!e->valid || e->version == version
             || e->version == LEX_ROW_SPAN_STALE)
             continue;
-        e->version = (int)e->row < min_row ? version : LEX_ROW_SPAN_STALE;
+        int row = (int)e->row;
+        if (row < min_row) {
+            e->version = version;
+        } else if (row > max_row && !shifted) {
+            e->version = LEX_ROW_SPAN_OLD;
+        } else {
+            e->version = LEX_ROW_SPAN_STALE;
+        }
     }
 }
 
@@ -174,7 +248,8 @@ static void a_spans_cache_commit_above(BrdLex *l, uint32_t version,
     if (!l->a_rows) return;
     for (uint32_t i = 0; i < LEX_ROW_SPAN_SLOTS; i++) {
         BrdLexRowSpans *e = &l->a_rows[i];
-        if (e->valid && e->version == LEX_ROW_SPAN_STALE
+        if (e->valid && (e->version == LEX_ROW_SPAN_STALE
+                         || e->version == LEX_ROW_SPAN_OLD)
             && (int)e->row >= from_row)
             e->version = version;
     }
@@ -424,6 +499,53 @@ static bool a_cache_hit(BrdLex *l, BrdDoc *doc, int row, uint32_t len)
         && l->s.cache_tier == BRD_LEX_TIER_A;
 }
 
+/* Scan one row from its saved start stack and publish the spans. The caller
+ * owns the scan head: it may advance it with the returned end stack. */
+static bool a_scan_row_publish(BrdDoc *doc, int row, uint32_t len,
+                               uint32_t *out_end)
+{
+    BrdLex *l = doc->lex;
+    uint32_t start = brd_doc_line(doc, row)->pad;
+    if (start == 0xFFFF) return false;
+    BrdLineBytes lb = brd_doc_line_bytes(doc, row);
+    if (lb.len != len || (len && !lb.ptr)) return false;
+    uint8_t eol[2];
+    int elen = a_vm_eol((BrdEol)brd_doc_line(doc, row)->eol, eol);
+    if (!a_buf_ensure(l, len + (uint32_t)elen)) {
+        l->a_oom = true;
+        return false;
+    }
+    if (len) memcpy(l->a_buf, lb.ptr, len);
+    if (elen) memcpy(l->a_buf + len, eol, (size_t)elen);
+
+    uint32_t need = len * 3u + 32u;
+    if (!lexs_ensure_cap(&l->s, need)) return false;
+    bool overflow = false;
+    uint32_t end = 0;
+    int n = brd_lex_vm_scan_row(l->a_vm, l->a_st, start, l->a_buf,
+                               len + (uint32_t)elen, len,
+                               (BrdLexVmSpan *)l->s.spans,
+                               l->s.span_cap, &overflow, &end);
+    if (n < 0) {
+        l->a_oom = true;
+        return false;
+    }
+    if (overflow) {
+        need = len * 6u + 64u;
+        if (!lexs_ensure_cap(&l->s, need)) return false;
+        overflow = false;
+        n = brd_lex_vm_scan_row(l->a_vm, l->a_st, start, l->a_buf,
+                               len + (uint32_t)elen, len,
+                               (BrdLexVmSpan *)l->s.spans,
+                               l->s.span_cap, &overflow, &end);
+        if (n < 0 || overflow) return false;
+    }
+    l->s.span_count = (uint32_t)n;
+    a_span_store_put(l, doc, row, l->s.spans, (uint32_t)n);
+    if (out_end) *out_end = end;
+    return true;
+}
+
 static bool lexa_line_spans_impl(BrdDoc *doc, int row, uint32_t len,
                                  const BrdLexSpan **out, BrdLexTier *tier)
 {
@@ -473,38 +595,9 @@ static bool lexa_line_spans_impl(BrdDoc *doc, int row, uint32_t len,
             return true;
         }
     }
-    uint32_t start = brd_doc_line(doc, row)->pad;
-    if (start == 0xFFFF) return false;
-    BrdLineBytes lb = brd_doc_line_bytes(doc, row);
-    if (lb.len != len || (len && !lb.ptr)) return false;
-    uint8_t eol[2];
-    int elen = a_vm_eol((BrdEol)brd_doc_line(doc, row)->eol, eol);
-    if (!a_buf_ensure(l, len + (uint32_t)elen)) {
-        l->a_oom = true;
-        return false;
-    }
-    if (len) memcpy(l->a_buf, lb.ptr, len);
-    if (elen) memcpy(l->a_buf + len, eol, (size_t)elen);
-
-    uint32_t need = len * 3u + 32u;
-    if (!lexs_ensure_cap(&l->s, need)) return false;
-    bool overflow = false;
     uint32_t end = 0;
-    int n = brd_lex_vm_scan_row(l->a_vm, l->a_st, start, l->a_buf,
-                               len + (uint32_t)elen, len,
-                               (BrdLexVmSpan *)l->s.spans,
-                               l->s.span_cap, &overflow, &end);
-    if (n < 0) return false;
-    if (overflow) {
-        need = len * 6u + 64u;
-        if (!lexs_ensure_cap(&l->s, need)) return false;
-        overflow = false;
-        n = brd_lex_vm_scan_row(l->a_vm, l->a_st, start, l->a_buf,
-                               len + (uint32_t)elen, len,
-                               (BrdLexVmSpan *)l->s.spans,
-                               l->s.span_cap, &overflow, &end);
-        if (n < 0 || overflow) return false;
-    }
+    if (!a_scan_row_publish(doc, row, len, &end)) return false;
+    int n = (int)l->s.span_count;
     if (row == l->a_next_row) {
         int line_count = doc->line_count;
         if (row + 1 < line_count)
@@ -518,8 +611,6 @@ static bool lexa_line_spans_impl(BrdDoc *doc, int row, uint32_t len,
             doc->lex_gen++;
         }
     }
-    l->s.span_count = (uint32_t)n;
-    a_span_store_put(l, doc, row, l->s.spans, (uint32_t)n);
     lexs_build_kind_map(&l->s, l->s.spans, (uint32_t)n, 0, len);
     l->s.cache_row = (uint32_t)row;
     l->s.cache_start = 0;
@@ -545,15 +636,45 @@ bool lexa_line_spans_view(BrdDoc *doc, int row, uint32_t len,
     if (tier) *tier = BRD_LEX_TIER_NONE;
     BrdLex *l = doc ? doc->lex : NULL;
     if (!l || !l->a_vm || !l->a_st || l->a_oom) return false;
+    if (row < 0 || row >= doc->line_count) return false;
     if (len > BRD_LEX_LINE_MAX) return false;
-    if ((uint32_t)row >= doc->lex_valid_to) return false;
 
     const BrdLexSpan *spans = NULL;
     uint32_t count = 0;
-    if (!a_span_store_get(l, doc, row, &spans, &count)) return false;
+    bool old = false;
+    if (!a_span_store_get_view(l, doc, row, &spans, &count, NULL, &old))
+        return false;
+    /* Confirmed rows are served only above the watermark; stale-below-edit
+     * rows are below it by definition and keep their previous spans. */
+    if (!old && (uint32_t)row >= doc->lex_valid_to) return false;
     l->s.span_count = count;
     if (out) *out = spans;
     if (tier) *tier = BRD_LEX_TIER_A;
     return true;
+}
+
+int lexa_republish_rows(BrdDoc *doc, int first, int last, int max_rows)
+{
+    BrdLex *l = doc ? doc->lex : NULL;
+    if (!l || !l->a_vm || !l->a_st || l->a_oom) return 0;
+    a_version_guard(doc);
+    if (max_rows < 1) max_rows = 1;
+    if (first < 0) first = 0;
+    if (last >= doc->line_count) last = doc->line_count - 1;
+    int count = 0;
+    for (int row = first; row <= last && count < max_rows; row++) {
+        if ((uint32_t)row >= doc->lex_valid_to) break;
+        /* Rows at or below the scan head are not ours: the head republishes
+         * them, and below an edit their saved start stack is still stale. */
+        if (row >= l->a_next_row) continue;
+        uint32_t len = brd_doc_line_len(doc, row);
+        if (len > BRD_LEX_LINE_MAX) continue;
+        const BrdLexSpan *spans = NULL;
+        uint32_t n = 0;
+        if (a_span_store_get(l, doc, row, &spans, &n)) continue;
+        if (a_scan_row_publish(doc, row, len, NULL)) count++;
+    }
+    if (count) doc->lex_gen++;
+    return count;
 }
 

@@ -114,21 +114,21 @@ static void disk_changed_reload(void)
     doc_reload_preserve_view((int)g_session.meta.encoding);
 }
 
-/* soft warnings for the ext table; toasts, never blocking */
-static void save_ext_warnings(const WCHAR *path, BrdEncoding enc, bool bom)
+/* Soft warnings for the ext table; toasts, never blocking. A pure-ASCII
+ * body has the same bytes in every 8-bit encoding, so a label mismatch
+ * is not a real deviation from what the type expects. */
+static void save_ext_warnings(const WCHAR *path, BrdEncoding enc, bool bom,
+                              bool ascii_bytes)
 {
-    BrdEncHint hint = win_dlg_ext_hint(path);
-    if (hint == BRD_HINT_UTF8 && enc != BRD_ENC_UTF8) {
-        win_toast_show(L"Saved under a different encoding than the type "
-                       L"expects (UTF-8).");
+    const WinFileType *type = win_file_type(path);
+    if (type->encoding_name && enc != type->encoding && !ascii_bytes) {
+        WCHAR t[160];
+        swprintf(t, 160, L"Saved under a different encoding than the type "
+                 L"expects (%ls).", type->encoding_name);
+        win_toast_show(t);
     }
-    if (hint == BRD_HINT_UTF8 && enc == BRD_ENC_UTF8 && bom) {
+    if (type->bom == WIN_TYPE_BOM_UNUSUAL && enc == type->encoding && bom)
         win_toast_show(L"BOM is unusual for this file type.");
-    }
-    if (hint == BRD_HINT_CP866 && enc != BRD_ENC_CP866) {
-        win_toast_show(L"Saved under a different encoding than the type "
-                       L"expects (OEM-866).");
-    }
 }
 
 /* Serialize, write and commit the document metadata for one save
@@ -158,6 +158,10 @@ static bool write_and_commit_meta(const WCHAR *path, BrdEncoding enc,
         win_toast_show_path(L"Save failed: ", path);
         return false;
     }
+    bool ascii_bytes = !bom
+        && enc != BRD_ENC_UTF16_LE && enc != BRD_ENC_UTF16_BE;
+    for (size_t i = 0; ascii_bytes && i < len; i++)
+        if (bytes[i] >= 0x80) ascii_bytes = false;
     bool ok = win_file_write_atomic(path, bytes, len);
     free(bytes);
     if (!ok) {
@@ -181,7 +185,7 @@ static bool write_and_commit_meta(const WCHAR *path, BrdEncoding enc,
     recovery_forget();
     doc_ui_refresh();
     mru_touch_current();
-    save_ext_warnings(g_session.meta.path, enc, bom);
+    save_ext_warnings(g_session.meta.path, enc, bom, ascii_bytes);
     win_log(WIN_LOG_INFO,
             "%s %ls: %Iu bytes, enc %d, eol %d, bom %d, %.1f ms",
             what, g_session.meta.path, len, (int)enc, (int)eol, (int)bom,

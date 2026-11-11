@@ -1,6 +1,7 @@
 #define _CRT_SECURE_NO_WARNINGS
 #include "win_dlg_open.h"
 #include "win_enc_ui.h"
+#include "win_file_type.h"
 #include "dlg_ids.h"
 #include "win_edit.h"
 #include "win_log.h"
@@ -23,24 +24,6 @@
  * charset row. The combo is live: WM_COMMAND reaches the hook, so the
  * preview re-decodes on every change. No windows are moved.
  */
-
-
-
-BrdEncHint win_dlg_ext_hint(const WCHAR *path)
-{
-    const WCHAR *dot = wcsrchr(path, L'.');
-    if (!dot) return BRD_HINT_NONE;
-    static const WCHAR *const utf8ext[] = {
-        L".md", L".json", L".yml", L".yaml",
-    };
-    static const WCHAR *const batext[] = { L".bat", L".cmd" };
-    for (size_t i = 0; i < 4; i++)
-        if (_wcsicmp(dot, utf8ext[i]) == 0) return BRD_HINT_UTF8;
-    for (size_t i = 0; i < 2; i++)
-        if (_wcsicmp(dot, batext[i]) == 0) return BRD_HINT_CP866;
-    return BRD_HINT_NONE;
-}
-
 
 /* ── per-hook state (module static: one dialog at a time) ───────────── */
 
@@ -106,17 +89,11 @@ static void set_detected(HWND hdlg, const BrdFile *file, bool manual)
         WCHAR ext_path[MAX_PATH];
         if (SendMessageW(GetParent(hdlg), CDM_GETFILEPATH, MAX_PATH,
                          (LPARAM)ext_path) > 0) {
-            BrdEncHint hint = win_dlg_ext_hint(ext_path);
-            const WCHAR *extname = NULL;
-            if (hint == BRD_HINT_UTF8
-                && file->encoding != BRD_ENC_UTF8)
-                extname = L"UTF-8";
-            else if (hint == BRD_HINT_CP866
-                     && file->encoding != BRD_ENC_CP866)
-                extname = L"OEM-866";
-            if (extname) {
+            const WinFileType *type = win_file_type(ext_path);
+            if (type->encoding_name && file->encoding != type->encoding) {
                 WCHAR tail[64];
-                swprintf(tail, 64, L" (type expects %ls)", extname);
+                swprintf(tail, 64, L" (type expects %ls)",
+                         type->encoding_name);
                 wcsncat(det, tail, 60);
                 det[191] = 0;
             }
@@ -168,9 +145,10 @@ static void load_preview(HWND hdlg)
     buf[rd] = 0;
     buf[rd + 1] = 0;
 
+    BrdEncHint hint = win_file_type_hint(path);
     BrdEncoding enc = BRD_ENC_UTF8;
     if (g_detect) {
-        enc = brd_detect_no_bom(buf, rd, win_dlg_ext_hint(path));
+        enc = brd_detect_no_bom(buf, rd, hint);
     } else {
         enc = g_manual_enc;
     }
@@ -187,7 +165,7 @@ static void load_preview(HWND hdlg)
     WinLoadedDoc ld;
     WinDocLoadStatus status = win_doc_build_from_mem(
         buf, rd, g_detect ? BRD_ENC_AUTO : (int)g_manual_enc,
-        win_dlg_ext_hint(path), g_pool, &ld);
+        hint, g_pool, &ld);
     if (status != WIN_DOC_LOAD_OK) {
         win_doc_loaded_close(&ld);
         return;

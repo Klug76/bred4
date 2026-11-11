@@ -37,6 +37,7 @@
 #define LEX_SCAN_CALL_TARGET_MS 2.0
 #define LEX_SCAN_BUDGET_MS   5.0
 #define LEX_PRIME_BUDGET_MS  40.0
+#define LEX_REPAIR_BUDGET_MS 3.0
 /* Background tier-A steps stay off this long after the last input: one
  * scan_to call costs at least one row (tens of ms on heavy grammars in
  * Debug), and a tick between two Page Downs is a visible stall. Scrolling
@@ -248,6 +249,10 @@ BrdOpSelSnap sel_snap_of(const EditState *st);
 bool win_sel_snap_has_sel(const BrdOpSelSnap *s);
 void restore_sel_state(EditState *st, const BrdOpSelSnap *s);
 void wrap_note_edit(EditState *st, const BrdEditInfo *ei);
+/* Drops the rows a document edit touched from the pane's row cache. */
+void win_edit_invalidate_edit_rows(EditState *st, const BrdEditInfo *ei);
+/* Row range of an edit chain (first = INT_MAX, last = -1 when empty). */
+void win_edit_edit_rows_range(const BrdEditInfo *ei, int *first, int *last);
 bool exec_hotkey(EditState *st, UINT vk, bool ctrl, bool alt, bool shift);
 void handle_tab(EditState *st, bool shift);
 int line_len_of(EditState *st, int row);

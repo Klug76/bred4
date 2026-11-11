@@ -110,6 +110,12 @@ void win_edit_debug_lex_stats(HWND edit, unsigned *out_ticks,
         *out_invalidations = st ? st->lex_invalidations : 0;
 }
 
+bool win_edit_debug_scan_timer(HWND edit)
+{
+    EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
+    return st && st->scan_timer_on;
+}
+
 void win_edit_debug_metrics(HWND edit, int *out_cells, int *out_rows)
 {
     EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);

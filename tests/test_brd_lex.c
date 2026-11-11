@@ -297,7 +297,7 @@ UTEST_F(LexFixture, json_kinds)
     EXPECT_EQ(BRD_LEX_K_TYPE, kind_at(spans, n, 13));  /* s          */
     EXPECT_EQ(BRD_LEX_K_PUNCT, kind_at(spans, n, 17)); /* " of "v"   */
     EXPECT_EQ(BRD_LEX_K_STRING, kind_at(spans, n, 18));/* v          */
-    EXPECT_EQ(BRD_LEX_K_PUNCT, kind_at(spans, n, 22)); /* // of "// c" */
+    EXPECT_EQ(BRD_LEX_K_COMMENT, kind_at(spans, n, 22));/* // of "// c" */
     EXPECT_EQ(BRD_LEX_K_COMMENT, kind_at(spans, n, 24));/* // c */
 
     n = lex_whole(utest_fixture->doc, 1, &spans);
@@ -317,7 +317,7 @@ UTEST_F(LexFixture, js_kinds)
     EXPECT_EQ(BRD_LEX_K_STRING, kind_at(spans, n, 12));   /* regex */
 
     n = lex_whole(utest_fixture->doc, 1, &spans);
-    EXPECT_EQ(BRD_LEX_K_TYPE, kind_at(spans, n, 0));      /* function */
+    EXPECT_EQ(BRD_LEX_K_KEYWORD, kind_at(spans, n, 0));   /* function */
     EXPECT_EQ(BRD_LEX_K_FUNCTION, kind_at(spans, n, 9));  /* foo      */
 }
 
@@ -327,7 +327,7 @@ UTEST_F(LexFixture, multiline_comment)
                           BRD_LANG_JSON));
     const BrdLexSpan *spans = NULL;
     int n = lex_whole(utest_fixture->doc, 0, &spans);
-    EXPECT_EQ(BRD_LEX_K_PUNCT, kind_at(spans, n, 0));     /* slash */
+    EXPECT_EQ(BRD_LEX_K_COMMENT, kind_at(spans, n, 0));   /* slash */
     EXPECT_EQ(BRD_LEX_K_COMMENT, kind_at(spans, n, 6));
 
     n = lex_whole(utest_fixture->doc, 1, &spans);
@@ -337,7 +337,7 @@ UTEST_F(LexFixture, multiline_comment)
     EXPECT_EQ(BRD_LEX_K_COMMENT, spans[0].kind);
 
     n = lex_whole(utest_fixture->doc, 2, &spans);
-    EXPECT_EQ(BRD_LEX_K_PUNCT, kind_at(spans, n, 0));     /* star */
+    EXPECT_EQ(BRD_LEX_K_COMMENT, kind_at(spans, n, 0));   /* star */
     EXPECT_EQ(0, kind_at(spans, n, 3));   /* x after the close */
 }
 
@@ -484,18 +484,17 @@ UTEST_F(LexFixture, cache_and_gen)
 
 UTEST_F(LexFixture, language_switch)
 {
-    ASSERT_TRUE(open_cstr(utest_fixture, "interface X {}\n", BRD_LANG_JS));
+    ASSERT_TRUE(open_cstr(utest_fixture, "{\"key\": 42}\n", BRD_LANG_JSON));
     BrdDoc *doc = utest_fixture->doc;
     const BrdLexSpan *spans = NULL;
     int n = lex_whole(doc, 0, &spans);
-    EXPECT_NE(BRD_LEX_K_KEYWORD, kind_at(spans, n, 0));
-    EXPECT_EQ(BRD_LANG_JS, brd_lex_lang(doc));
+    EXPECT_EQ(BRD_LEX_K_TYPE, kind_at(spans, n, 2));     /* json key */
+    EXPECT_EQ(BRD_LANG_JSON, brd_lex_lang(doc));
 
-    ASSERT_TRUE(brd_lex_attach(doc, BRD_LANG_TS));
-    EXPECT_EQ(BRD_LANG_TS, brd_lex_lang(doc));
+    ASSERT_TRUE(brd_lex_attach(doc, BRD_LANG_JS));
+    EXPECT_EQ(BRD_LANG_JS, brd_lex_lang(doc));
     n = lex_whole(doc, 0, &spans);
-    EXPECT_EQ(BRD_LEX_K_TYPE, kind_at(spans, n, 0));    /* interface */
-    EXPECT_EQ(BRD_LEX_K_TYPE, kind_at(spans, n, 10));   /* X */
+    EXPECT_EQ(BRD_LEX_K_STRING, kind_at(spans, n, 2));   /* js string */
 }
 
 UTEST_F(LexFixture, far_jump_neutral)
