@@ -417,6 +417,78 @@ static int dump_row(const char *path, int row, int count)
     return 0;
 }
 
+/* Per-row scan timing: shows which rows make the scheduler lag. */
+static int profile_rows(const char *path, int from)
+{
+    FILE *f = fopen(path, "rb");
+    if (!f) { perror(path); return 1; }
+    if (fseek(f, 0, SEEK_END) != 0) { fclose(f); return 1; }
+    long sz = ftell(f);
+    rewind(f);
+    if (sz <= 0) { fclose(f); return 1; }
+    uint8_t *buf = (uint8_t *)malloc((size_t)sz + 2);
+    if (!buf) { fclose(f); return 1; }
+    size_t got = fread(buf, 1, (size_t)sz, f);
+    fclose(f);
+    if (got != (size_t)sz) { free(buf); return 1; }
+    buf[sz] = 0;
+    buf[sz + 1] = 0;
+
+    FloPool *pool = flo_pool_create(512, test_vmem_ops());
+    if (!pool) { free(buf); return 1; }
+    BrdFile *file = brd_file_from_mem(buf, (size_t)sz);
+    BrdDoc *doc = file ? brd_doc_from_file(file, pool) : NULL;
+    if (!doc) {
+        if (file) brd_file_close(file);
+        flo_pool_destroy(pool);
+        return 1;
+    }
+    BrdLang lang = brd_lang_from_path(path);
+    if (lang == BRD_LANG_NONE) {
+        BrdLineBytes lb = brd_doc_line_bytes(doc, 0);
+        lang = brd_lang_sniff((const char *)lb.ptr, lb.len);
+    }
+    printf("lang=%s (%d) lines=%d\n", brd_lang_name(lang), (int)lang,
+           doc->line_count);
+    if (brd_lex_attach_ex(doc, lang) != BRD_LEX_ATTACH_OK) {
+        fprintf(stderr, "attach failed\n");
+        brd_doc_close(doc);
+        brd_file_close(file);
+        flo_pool_destroy(pool);
+        return 1;
+    }
+    if (from < 0 || from >= doc->line_count) from = 0;
+
+    LARGE_INTEGER fq;
+    QueryPerformanceFrequency(&fq);
+    LARGE_INTEGER total0, total1;
+    qpc_now(&total0);
+    double worst = 0.0;
+    int worst_row = -1;
+    int slow = 0;
+    for (int r = from; r < doc->line_count; r++) {
+        LARGE_INTEGER t0, t1;
+        qpc_now(&t0);
+        (void)brd_lex_scan_to(doc, r, UINT32_MAX);
+        qpc_now(&t1);
+        double ms = qpc_ms(t0, t1, fq);
+        if (ms >= 1.0) {
+            BrdLineBytes lb = brd_doc_line_bytes(doc, r);
+            printf("row %d: %.2f ms (%u B)\n", r, ms, lb.len);
+            slow++;
+        }
+        if (ms > worst) { worst = ms; worst_row = r; }
+    }
+    qpc_now(&total1);
+    printf("total %.2f ms, slow rows=%d, worst row %d: %.2f ms\n",
+           qpc_ms(total0, total1, fq), slow, worst_row, worst);
+
+    brd_doc_close(doc);
+    brd_file_close(file);
+    flo_pool_destroy(pool);
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     if (argc >= 3 && strcmp(argv[1], "--bracket") == 0)
@@ -429,6 +501,8 @@ int main(int argc, char **argv)
     if (argc >= 4 && strcmp(argv[1], "--dump") == 0)
         return dump_row(argv[2], atoi(argv[3]),
                         argc >= 5 ? atoi(argv[4]) : 1);
+    if (argc >= 3 && strcmp(argv[1], "--profile") == 0)
+        return profile_rows(argv[2], argc >= 4 ? atoi(argv[3]) : 0);
     if (argc >= 3 && strcmp(argv[1], "--attach") == 0) {
         BrdLang lang = brd_lang_from_name(argv[2]);
         char *text;

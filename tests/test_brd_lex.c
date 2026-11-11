@@ -370,6 +370,22 @@ UTEST_F(LexFixture, md_fence_scrolled_first)
     EXPECT_EQ(BRD_LEX_K_VARIABLE, kind_at(spans, n, 6)); /* x     */
 }
 
+/* Painting must never scan: the view API serves rows past the watermark as
+ * tier B and leaves the watermark untouched. */
+UTEST_F(LexFixture, paint_path_never_scans)
+{
+    ASSERT_TRUE(open_cstr(utest_fixture, "```js\nconst x = 1;\n```\n",
+                          BRD_LANG_MD));
+    BrdDoc *doc = utest_fixture->doc;
+    const BrdLexSpan *spans = NULL;
+    BrdLexTier tier = BRD_LEX_TIER_NONE;
+    uint32_t before = brd_lex_valid_to(doc);
+    uint32_t len = brd_doc_line_len(doc, 1);
+    (void)brd_lex_line_view(doc, 1, 0, len, &spans, &tier);
+    EXPECT_EQ(BRD_LEX_TIER_B, tier);
+    EXPECT_EQ(before, brd_lex_valid_to(doc));
+}
+
 UTEST_F(LexFixture, pad_invariant)
 {
     /* A owns pad; a tier-B slice must never write it. */

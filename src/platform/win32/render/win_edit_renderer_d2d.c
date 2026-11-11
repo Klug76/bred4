@@ -733,13 +733,14 @@ static RowCache *ensure_row_cache_at(EditRenderer *r, const BrdView *view,
     uint32_t off = 0, len = 0;
     brd_grid_slice(d, first, span, margin, &off, &len);
 
-    /* Lex before borrowing the line bytes: brd_lex_line fills the
-     * cross-line state over earlier rows and may reuse the doc scratch. */
+    /* Lex before borrowing the line bytes. Painting uses the view API: it
+     * never fills the cross-line state synchronously (rows past the
+     * watermark stay approximate until the scheduler catches up). */
     const BrdLexSpan *lex_spans = NULL;
     uint32_t line_len = brd_doc_line_len(view->doc, row);
     int lex_n = line_len <= BRD_LEX_LINE_MAX
-        ? brd_lex_line(view->doc, row, 0, line_len, &lex_spans, NULL)
-        : brd_lex_line(view->doc, row, off, off + len, &lex_spans, NULL);
+        ? brd_lex_line_view(view->doc, row, 0, line_len, &lex_spans, NULL)
+        : brd_lex_line_view(view->doc, row, off, off + len, &lex_spans, NULL);
 
     BrdLineBytes lb = brd_doc_line_bytes(view->doc, row);
 

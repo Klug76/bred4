@@ -136,6 +136,10 @@ uint32_t brd_lex_debug_slice_replay(const BrdDoc *doc);
  * fill, so callers must not pass pointers obtained before this call. */
 int      brd_lex_line(BrdDoc *doc, int row, uint32_t start, uint32_t end,
                       const BrdLexSpan **out, BrdLexTier *tier);
+/* Same, but never scans on demand: painting must not mutate the watermark.
+ * Rows past the watermark are served by tier B (approximate). */
+int      brd_lex_line_view(BrdDoc *doc, int row, uint32_t start, uint32_t end,
+                           const BrdLexSpan **out, BrdLexTier *tier);
 
 /* ── tier-A watermark (A3) ────────────────────────────────────────────── */
 /* brd_doc_touch_content() routes every content change here: it lowers

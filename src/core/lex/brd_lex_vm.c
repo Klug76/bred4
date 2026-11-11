@@ -1122,9 +1122,11 @@ static int try_end(Mctx *c, const BrdLexVmState *s, Frame *stack, int *depth,
 {
     if (s->end_prog < 0) return 0;
     const BrdLexVmProg *ep = prog_at(c->g, (uint32_t)s->end_prog);
-    uint8_t byte = c->s[*pos];
     if (ep->bol && *pos != c->line_start) return 0;
-    if (!first_ok(ep, byte)) return 0;
+    /* The virtual position right after a row's EOL bytes has no byte of
+     * its own: only zero-width ends can match there, and first_ok would
+     * read one past the buffer. */
+    if (*pos < c->line_limit && !first_ok(ep, c->s[*pos])) return 0;
     uint32_t ecaps[BRD_LEX_VM_MAX_SLOTS];
     memset(ecaps, 0xFF, sizeof(ecaps));
     const BrdLexVmExt *ext = NULL;
@@ -1313,6 +1315,22 @@ static void scan_one_line(Mctx *c, Frame *stack, int *depth, int max_depth,
         emit_span(c, out, cap, count, overflow, pos, pos + 1, base_kind);
         pos++;
         zero_pos = -1;
+    }
+
+    /* A begin/end rule may anchor its end on the newline itself
+     * ((?<=\n)(?<!\\\n) in the C/C++ documentation comment): the EOL
+     * bytes are inside the row, but the position where the previous byte
+     * is '\n' lies one past them.  Give nullable ends that virtual
+     * position; rows without EOL (capture sub-scans) have none. */
+    while (c->line_limit > c->line_end && *depth > 0) {
+        const BrdLexVmState *es = state_at(g, stack[*depth - 1].state);
+        if (es->end_prog < 0
+            || !(prog_at(g, (uint32_t)es->end_prog)->simple_kind & 0x80))
+            break;
+        int vpos = c->line_limit;
+        if (!try_end(c, es, stack, depth, root_state, out, cap, count,
+                     overflow, &vpos, &zero_pos))
+            break;
     }
 }
 
