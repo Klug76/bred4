@@ -136,10 +136,15 @@ uint32_t brd_lex_debug_slice_replay(const BrdDoc *doc);
  * fill, so callers must not pass pointers obtained before this call. */
 int      brd_lex_line(BrdDoc *doc, int row, uint32_t start, uint32_t end,
                       const BrdLexSpan **out, BrdLexTier *tier);
-/* Same, but never scans on demand: painting must not mutate the watermark.
- * Rows past the watermark are served by tier B (approximate). */
+/* Same, but never runs the VM: painting is served tier-A spans only after
+ * the background scan publishes the row (the row-keyed span store);
+ * otherwise the caller falls back to tier B (approximate). The call never
+ * moves the watermark and never mutates cross-line state. */
 int      brd_lex_line_view(BrdDoc *doc, int row, uint32_t start, uint32_t end,
                            const BrdLexSpan **out, BrdLexTier *tier);
+/* True when the row's tier-A spans are published: the paint caches key on
+ * this flag so a row is rebuilt once, when its styles become exact. */
+bool     brd_lex_row_spans_ready(const BrdDoc *doc, int row);
 
 /* ── tier-A watermark (A3) ────────────────────────────────────────────── */
 /* brd_doc_touch_content() routes every content change here: it lowers

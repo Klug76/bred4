@@ -1,119 +1,140 @@
-# Handoff: производительность tier-A (C/C++), остаточные фризы PageUp/PageDown
+# Handoff: производительность tier-A (C/C++), фризы PageUp/PageDown
 
-Дата: 2026-11-11. Статус: **в работе**. Продолжение цепочки
-`handoff_cpp_2026-11-10.md` (язык C/C++ уже в продукте) и
-`plan_vm_perf_2026-11-11.md` (план V0–V6).
+Дата: 2026-11-11. Статус: **этап закрыт, ждёт живой приёмки**. Продолжение
+цепочки `handoff_cpp_2026-11-10.md` (язык C/C++ уже в продукте) и
+`plan_vm_perf_2026-11-11.md` (план V0–V7).
 
 Симптом, с которого начали: на `temp/sample.cpp` (67.5 КБ, 2247 строк,
 много отступов по 38 пробелов) и `src/core/brd_doc.c` (72.9 КБ)
 редактор в Debug тормозил, Ctrl+End и PageUp/PageDown подвисали.
 
-## Что уже сделано (не переделывать)
+## Что сделано (не переделывать)
 
 1. **UI-chunk**: `lex_scan_budget` в `win_edit_input.c` — адаптивный
    байтовый квант (64 Б … 64 КБ, цель 2 мс на вызов, сброс при смене
-   документа/языка). Фиксированные 64 КБ блокировали UI на секунды.
-2. **Paint не сканирует**: `brd_lex_line` остался точным API (может
-   досканировать окно ≤64 строк/8 КБ), для отрисовки добавлен
-   `brd_lex_line_view` (`brd_lex.c/h`, `lexa_line_spans_view` в
-   `brd_lex_a.c`) — никогда не сканирует, строки за watermark → B.
-   Рендерер (`render/win_edit_renderer_d2d.c`) переведён на view API.
-   Это убрало каскад: обход видимых строк сверху вниз с on-demand окном
-   досканировал окно за окном (в логе 13:14 — кадры 81/64/184/332/271 мс
-   при 29 строках).
-3. **Possessive-guard генератора** (`tools/gen_lex_vm.py`, `poss_guard`):
-   `X{min,∞}+` для однобайтового X → `X{min} X* (?!X)`. Убрал
-   квадратичность от отступа (50×60 пробелов: 4.28→2.15 с Debug).
-   Блобы: cpp 581→632 КБ comp (+8.7 %), md +51 КБ; все golden без
-   изменений (cpp 99.44/98.4, c_sample 76.22/96.2, остальные 100/100).
-4. **Профилирование** (V0 плана): `bench_lex --profile <file> [row]`
-   (per-row время, порог 1 мс), `--attach <lang>`, `--dump`; пробники
-   `E:\cpp\work\lex_probe1\probe_cpp_lb.py`, `probe_cpp_hot2.py`
-   сопоставляют program id → паттерн через `note` генератора.
+   документа/языка).
+2. **Possessive-guard генератора** (`tools/gen_lex_vm.py`, `poss_guard`):
+   `X{min,∞}+` для однобайтового X → `X{min} X* (?!X)`. Квадратичность
+   отступа снята (50×60 пробелов: 4.28→2.15 с Debug).
+3. **Inline-look в VM** (`match_prog_simple`): lookahead-подпрограмма из
+   одних CHAR+MATCH (весь guard V1) решается по маске без `match_prog`
+   и без `caps_resolve`. Отступ 38→20 мс, 60→32 мс Debug (было 26/43);
+   полный `sample.cpp` 2.83→2.55 с.
+4. **Row-хранилище A-спанов** (`BrdLex.a_rows` + `a_span_buf`, см.
+   `lex_a_scheduler.md` §3.1): сканер публикует спаны каждой строки.
+   `brd_lex_line_view` **не запускает VM**: опубликованная строка → A,
+   иначе false → фасад отдаёт B. Покраска — memcpy: 80 строк 0.08 мс
+   Debug (было до 12–25 мс на строку).
+5. **Инвалидация store по строкам**: правка оставляет валидными спаны
+   выше `min_row`, ниже — `STALE`. Сходимость возвращает их только при
+   `row+1 > a_edit_max`, где `a_edit_max` — объединение всех правок с
+   последнего догона/сходимости (replace-all снизу вверх; без объединения
+   сходимость вставала раньше правленой строки — поймано
+   `test_brd_lex_a_doc.incremental_*`).
+6. **Ключ RowCache** — `brd_lex_row_spans_ready(doc,row)`, не `lex_gen`:
+   строка пересобирается один раз при публикации. `lex_gen` остался
+   ключом точечных кэшей (скобки).
+7. **Quiet-window** (`LEX_INPUT_QUIET_MS` = 120 мс): TIMER_SCAN не делает
+   lex-шаг после ввода/колеса/скролла/мыши. Окно одно на все панели
+   (общий UI-поток/документ), сброс — `win_edit_lex_quiet_reset` из
+   `win_edit_set_doc`/`win_edit_lex_refresh`. Тик фона стоит минимум одну
+   строку (20–25 мс Debug) и больше не приходит между нажатиями.
+8. **Профилирование**: `bench_lex --profile <file> [row]` и
+   `--view <file> [from] [count]` (путь отрисовки после полного скана);
+   пробники `E:\cpp\work\lex_probe1\probe_cpp_*.py`.
 
-Проверки на момент передачи: golden 21/21 без изменений, `test.bat fast`
-48/48, `gate.bat` Debug 49/49 + perf 3/3, `test.bat full Release` 49/49.
-Тест `lex.paint_path_never_scans` фиксирует контракт view API.
+Проверки: golden 21/21 без изменений, `test.bat fast` 48/48, `gate.bat`
+Debug 49/49 + perf 3/3. Тесты контракта: `lex.paint_path_never_scans`
+(строка за watermark → B без скана), `lex.view_serves_published_row`
+(опубликованная строка → A, спаны = точный API, watermark не двигается).
 
-## Текущие числа
+## Текущие числа (Debug)
 
-| файл | Release полный скан | Debug полный скан |
-|---|---:|---:|
-| `temp/sample.cpp` (67.5 КБ) | ~0.65 с | ~2.9 с |
-| `src/core/brd_doc.c` (72.9 КБ) | ~0.73 с | ~3.3 с |
+| файл | полный скан |
+|---|---:|
+| `temp/sample.cpp` (67.5 КБ) | ~2.55 с |
+| `src/core/brd_doc.c` (72.9 КБ) | ~2.96 с |
 
-Лог последнего прогона (`build/bred4_dbg.log`, сессия 13:14, **до**
-view-split): PgDn-обработчик 0.6–1.9 мс, но кадры отрисовки при прокрутке
-у watermark — до 332 мс; фон после загрузки — 258 тиков по 5–14 мс за
-~4.4 с. После view-split кадры прокрутки должны быть ≤ ~20 мс; фон
-остаётся (это нормальная работа планировщика).
+Покраска опубликованных строк: 80 строк `sample.cpp` — 0.08 мс, 60 строк
+`brd_doc.c` — 0.06 мс; отступный хвост (2160..2199) — 0.00 мс.
+Живой лог 13:22 (до этапа) — кадры 83/189/350/281/304/344 мс; причина:
+RowCache по `lex_gen` пересобирал весь вьюпорт каждый тик, каждый A-ряд
+заново прогонялся VM (12–25 мс).
 
 ## Что осталось (по порядку)
 
-1. **Проверить на живом exe**: пересобрать Debug, открыть
-   `temp/sample.cpp`, PgUp/PgDn до ~2100–2247. В `bred4_dbg.log` смотреть
-   `prof: frame` (цель < ~20 мс) и `prof: scan step`. Если фризы ещё
-   есть — зафиксировать новую сессию лога и per-row `--profile`.
-2. **Фон крадёт UI во время прокрутки** (вероятный остаток): TIMER_SCAN
-   15 мс, lex-бюджет 5 мс, но один `scan_to` = минимум одна строка
-   (5–14 мс Debug на отступных строках). Кандидат: пауза/задержка
-   фонового A-скана на 100–150 мс после последнего ввода/скролла
-   (`win_edit_input.c`: `scan_step_timer`, `lex_step`; крючки —
-   WM_KEYDOWN/WM_MOUSEWHEEL/`scan_timer_sync`). Цель: во время серии
-   PgDn тики не выполняются, догон — после остановки.
-3. **V2 плана** (`plan_vm_perf_2026-11-11.md`): байтовый assert вместо
-   lookahead-подпрограммы в possessive-гарде — дешевле на каждом байте
-   прогона (сейчас guard вызывает `(?!X)` как sub-program через
-   `match_prog`).
-4. **V3**: Alt-литералов → префиксное дерево NFA (генератор). Главный
-   оставшийся источник ширины — identifier/declaration/keyword-
-   альтернативы cpp.
-5. **V4**: обратный матчер lookbehind; **V5**: atomic-cut для
+1. **Живая приёмка**: открыть `temp/sample.cpp`, серия PgUp/PgDn до конца.
+   В `bred4_dbg.log` смотреть `prof: frame` (цель ≤ ~20 мс) и
+   `prof: scan step` (тики 20–25 мс допустимы только в простое). Если
+   фризы остались — сверить новую сессию лога и `--profile`.
+2. **V3 плана**: Alt-литералов → префиксное дерево NFA (генератор).
+   Главный оставшийся источник ширины — identifier/declaration/keyword-
+   альтернативы cpp. Ожидание ×1.5–2 на cpp.
+3. **V7 плана** (новое наблюдение): на строке из одних пробелов работа
+   ~45·N²/2 — `state_try` перебирает ~45 правил с пробелом в first-set,
+   и каждое правило с `\s++` съедает run заново с каждой позиции.
+   20→1.9 мс, 40→4.3, 80→13.7, 160→45.2 Debug. Кандидат: post-whitespace
+   first mask на правило или пропуск стартов внутри `\s`-прогона.
+4. **V4**: обратный матчер lookbehind; **V5**: atomic-cut для
    многобайтовых possessive; **V6**: кандидат-листы по первому байту.
-   Структурный вариант на будущее — worker-thread для A-скана
-   (сейчас UI-поток сканирует сам).
+5. **V2-остаток** (необязательно): генераторная ASSERT-инструкция с
+   маской вместо guard-подпрограмм — минус ~8.7 % блоба cpp, ×1.1–1.2.
+6. **Release-цифры** — только по явному указанию автора.
 
 ## Где что лежит
 
 - `src/core/lex/brd_lex_a.c`: `a_scan_rows` (бюджет только между
-  строками, минимум одна строка за вызов), `lexa_line_spans_impl`
-  (`allow_scan`), watermark, `BRD_LEX_ONDEMAND_*`.
+  строками), `a_span_store_{get,put,reset}`, `a_spans_cache_commit_above`,
+  `lexa_spans_cache_note_edit`, `lexa_row_spans_ready`,
+  `lexa_line_spans_view`, `lexa_line_spans_impl` (точный API),
+  watermark, `BRD_LEX_ONDEMAND_*`.
+- `src/core/lex/brd_lex_internal.h`: `BrdLexRowSpans`, `LEX_ROW_SPAN_*`,
+  `LEX_ROW_SPAN_STALE`, поля `a_rows/a_span_*`, `a_edit_min/max`.
 - `src/core/lex/brd_lex.c/h`: `brd_lex_line` (точный),
-  `brd_lex_line_view` (отрисовка, без скана).
+  `brd_lex_line_view` (без VM), `brd_lex_row_spans_ready`.
+- `src/core/lex/brd_lex_vm.c`: `match_prog_simple` (inline-look).
 - `src/platform/win32/win_edit_input.c`: `lex_scan_budget`, `lex_prime`,
-  `lex_step`, `scan_step_timer` (`TIMER_SCAN` 15 мс, `SCAN_BUDGET_MS` 2).
-- `src/platform/win32/win_edit_internal.h`: `LEX_SCAN_*`, `lex_chunk`.
-- `src/platform/win32/render/win_edit_renderer_d2d.c`: paint → view API.
-- `tools/gen_lex_vm.py`: `poss_guard`, `byte_atom`, `SUB_DEPTH=4`,
-  `LANGS`, `--probe`; `gen_lex_vm.py --all` / `--check`.
-- `docs/notes/plan_vm_perf_2026-11-11.md` — план оптимизаций с числами.
-- `docs/notes/lex_a_scheduler.md` — контракт планировщика/watermark.
-- `docs/notes/lex_a_golden.md` — golden и записи о фиксах (включая
-  пользовательский `(?<=\n)` end-boundary фикс).
-- `docs/notes/lex_perf.md` — замеры; §8 — per-row профиль и guard.
+  `lex_step`, `lex_quiet_touch`/`lex_quiet_active`, `scan_step_timer`.
+- `src/platform/win32/win_edit_internal.h`: `LEX_*`, `lex_quiet_until`.
+- `src/platform/win32/render/win_edit_renderer_d2d.c`: paint → view API,
+  RowKey.lex_a.
+- `tests/bench_lex.c`: `--profile`, `--view`, `--attach`, `--dump`,
+  `--slice`, `--bracket`.
+- `tools/gen_lex_vm.py`: `poss_guard`, `byte_atom`, `SUB_DEPTH`, `LANGS`.
+- `docs/notes/lex_a_scheduler.md` §3.1 — контракт row-хранилища;
+  `docs/notes/lex_perf.md` §9 — замеры; `plan_vm_perf_2026-11-11.md` —
+  план V0–V7.
 
 ## Грабли / инварианты
 
 - `brd_lex_line` обязан оставаться точным: на нём держится
-  `LexFixture.md_fence_scrolled_first` (первый запрос строки ниже
-  watermark должен отыграть строки выше, а не начать с unknown state).
+  `LexFixture.md_fence_scrolled_first`.
+- `brd_lex_line_view` не имеет права запускать VM и менять watermark:
+  `LexFixture.paint_path_never_scans`.
+- Store-запись валидна только для своей строки/версии: не отдавать
+  `STALE` (UINT32_MAX), не «реанимировать» её при сходимости, если
+  `row+1 <= a_edit_max`.
+- Пустой результат тоже публикуется (count 0), иначе старая запись
+  строки, ставшей пустой, воскреснет при сходимости.
 - Golden replay гоняет VM на точном malloc: не читать `c->s[pos]` за
-  `line_limit` (уже учтено в фиксе `(?<=\n)`, см. lex_a_golden).
+  `line_limit`.
 - После любого изменения генератора: `python -I tools/gen_lex_vm.py
-  --all`, `--check`, `test_brd_lex_a` (golden), `test.bat fast`,
-  `gate.bat`, `test.bat full Release`.
+  --all`, `--check`, `test_brd_lex_a`, `test.bat fast`, `gate.bat`.
 - Debug в ~4 раза медленнее Release; фризы воспроизводятся в Debug.
-- SVN не трогать; сборка только через `build.bat` из корня
+- SVN не трогать; сборка только `build.bat` из корня
   (`MSYS_NO_PATHCONV=1 cmd /c build.bat Debug`).
-- `bench_lex --profile` вызывает `brd_lex_scan_to` напрямую — это не
-  paint-путь; для проверки каскада нужен живой exe или тест view API.
 
 ## Журнал решений
 
-- Почему не убрали `brd_lex_line`-доскан совсем: точный API нужен
-  тестам/точечным запросам; проблему создавал только paint-каскад.
-- Почему guard, а не atomic groups: для однобайтового X `X*(?!X)`
-  эквивалентно possessive и не требует изменения VM/формата блоба;
-  полноценный atomic-cut оставлен на V5.
-- Ожидания: V2 ~×1.2–1.5 на отступах; V3 ~×1.5–2 на cpp; цель —
-  ≥300 КБ/с Release на cpp (сейчас ~100 КБ/с).
+- Почему paint больше не считает A: VM-проход на каждую видимую строку
+  дублировал работу фонового скана и давал 350 мс кадры; теперь paint —
+  чтение опубликованного (memcpy), а точность появляется по мере скана.
+- Почему ключ RowCache — флаг публикации, а не `lex_gen`: глобальная
+  генерация меняется на каждом фоновом шаге; ключ по ней пересобирал
+  весь вьюпорт на каждый кадр.
+- Почему объединение правок, а не последняя `max_row`: replace-all
+  идёт снизу вверх, и одиночная `max_row` разрешала сходимости встать
+  раньше правленой строки.
+- Почему quiet-window, а не только бюджет: ядро проверяет бюджет между
+  строками, минимум одна строка — 20–25 мс Debug; тик между нажатиями
+  всё равно выглядел фризом.

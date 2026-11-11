@@ -76,7 +76,7 @@ typedef struct {
     uint32_t margin;        /* slice margin cells the layout was built with */
     uint32_t version;
     uint32_t font_version;
-    uint32_t lex_gen;
+    uint32_t lex_a;         /* 1 = styles came from tier A spans */
     uint32_t line_len;
     uint32_t line_cells;
     bool     covers_end;   /* the slice includes the line's last cluster */
@@ -99,7 +99,11 @@ typedef struct {
 } RowCache;
 
 /* Identity of a row-cache entry. The doc pointer is deliberately absent:
- * doc_id is unique per instance and malloc recycles addresses. */
+ * doc_id is unique per instance and malloc recycles addresses. lex_a is
+ * the row's tier, not the document's lex_gen: the generation moves on
+ * every background scan step, and keying on it rebuilt the whole viewport
+ * per frame. A row's spans are fixed for a content version; only the
+ * B -> A transition changes them. */
 typedef struct {
     uint32_t doc_id;
     int      row;
@@ -109,7 +113,7 @@ typedef struct {
     bool     invis;
     uint32_t version;
     uint32_t font_version;
-    uint32_t lex_gen;
+    uint32_t lex_a;
 } RowKey;
 
 struct EditRenderer {
@@ -477,7 +481,7 @@ static uint32_t row_key_hash(const RowKey *k)
     MIX32(k->invis ? 1u : 0u);
     MIX32(k->version);
     MIX32(k->font_version);
-    MIX32(k->lex_gen);
+    MIX32(k->lex_a);
 #undef MIX32
     return h;
 }
@@ -492,7 +496,7 @@ static bool row_key_eq(const RowCache *c, const RowKey *k)
         && c->invis        == k->invis
         && c->version      == k->version
         && c->font_version == k->font_version
-        && c->lex_gen      == k->lex_gen;
+        && c->lex_a        == k->lex_a;
 }
 
 static void row_key_of(const RowCache *c, RowKey *k)
@@ -505,7 +509,7 @@ static void row_key_of(const RowCache *c, RowKey *k)
     k->invis       = c->invis;
     k->version     = c->version;
     k->font_version = c->font_version;
-    k->lex_gen     = c->lex_gen;
+    k->lex_a       = c->lex_a;
 }
 
 static void lru_unlink(EditRenderer *r, uint32_t i)
@@ -694,7 +698,7 @@ static RowCache *ensure_row_cache_at(EditRenderer *r, const BrdView *view,
         .invis        = view->show_invisibles,
         .version      = view->doc->content_version,
         .font_version = r->font_version,
-        .lex_gen      = view->doc->lex_gen,
+        .lex_a        = brd_lex_row_spans_ready(view->doc, row) ? 1u : 0u,
     };
 
     uint32_t idx = 0;
@@ -752,7 +756,7 @@ static RowCache *ensure_row_cache_at(EditRenderer *r, const BrdView *view,
     c->margin       = margin;
     c->version      = key.version;
     c->font_version = key.font_version;
-    c->lex_gen      = key.lex_gen;
+    c->lex_a        = key.lex_a;
     c->line_len     = lb.len;
     c->line_cells   = brd_grid_line_cells(view->doc, row);
     c->covers_end   = off + len == lb.len;

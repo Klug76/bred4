@@ -37,6 +37,11 @@
 #define LEX_SCAN_CALL_TARGET_MS 2.0
 #define LEX_SCAN_BUDGET_MS   5.0
 #define LEX_PRIME_BUDGET_MS  40.0
+/* Background tier-A steps stay off this long after the last input: one
+ * scan_to call costs at least one row (tens of ms on heavy grammars in
+ * Debug), and a tick between two Page Downs is a visible stall. Scrolling
+ * uses tier B meanwhile; the watermark catches up once the user stops. */
+#define LEX_INPUT_QUIET_MS   120.0
 #define WRAP_SCAN_CLUSTER_CAP 8192   /* background measure quantum */
 #define AUTOSCROLL_MS        50
 #define AUTOSCROLL_RATE_BASE 20.0   /* rows or cells per second at the edge */
@@ -170,6 +175,7 @@ bool prof_probe_begin(LARGE_INTEGER *t0);
 void prof_probe_add(bool on, LARGE_INTEGER t0, double *ms, unsigned *n);
 
 /* Functions defined in one win_edit TU and used by another. */
+void win_edit_lex_quiet_reset(void);
 typedef struct {
     EditState   *st;
     BrdDoc      *doc;

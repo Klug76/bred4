@@ -1561,6 +1561,8 @@ UTEST(render, style_recording)
     BrdDoc *doc = mem_doc("\"key\": 42 // c\n", pool, &file);
     ASSERT_TRUE(doc != NULL);
     ASSERT_TRUE(brd_lex_attach(doc, BRD_LANG_JSON));
+    /* painting serves tier A only once the scan publishes the row */
+    ASSERT_TRUE(brd_lex_scan_to(doc, 0, UINT32_MAX));
 
     BrdView view = { .doc = doc, .show_invisibles = false };
     BrdGlyphPos pos[64];
@@ -1573,6 +1575,7 @@ UTEST(render, style_recording)
     ASSERT_EQ(10u, pos[10].style);  /* //: punct capture wins (kind 9) */
 
     ASSERT_TRUE(brd_lex_attach(doc, BRD_LANG_JS));
+    ASSERT_TRUE(brd_lex_scan_to(doc, 0, UINT32_MAX));
     n = g_vt->record_row_glyphs(g_ren, &view, 0, pos, 64);
     ASSERT_EQ(14u, n);
     ASSERT_EQ(10u, pos[0].style);   /* JS: quote punct wins */
@@ -1594,6 +1597,7 @@ UTEST(render, nested_span_styles)
                           &file);
     ASSERT_TRUE(doc != NULL);
     ASSERT_TRUE(brd_lex_attach(doc, BRD_LANG_JS));
+    ASSERT_TRUE(brd_lex_scan_to(doc, 0, UINT32_MAX));
 
     BrdView view = { .doc = doc, .show_invisibles = false };
     BrdGlyphPos pos[64];

@@ -488,6 +488,31 @@ static int assert_ok(const Mctx *c, int kind, int pos, int match_start)
     return 1;
 }
 
+/* A lookahead sub-program built only from CHAR instructions is a plain
+ * literal/class match and can be decided without entering the matcher.
+ * The possessive guard of the generator is exactly that shape and runs on
+ * every byte of an indented run; a full match_prog per byte dominated the
+ * scan of indent-heavy lines. Returns 1/0 for a match, -1 for any other
+ * program shape. */
+static int match_prog_simple(const Mctx *c, uint32_t prog_id, int pos)
+{
+    if (prog_id >= c->g->prog_count) return -1;
+    const BrdLexVmProg *p = prog_at(c->g, prog_id);
+    if (p->cap_count || p->has_backref) return -1;
+    uint32_t pc = p->start;
+    int n = 0;
+    for (;;) {
+        if (n >= 16) return -1;
+        const BrdLexVmIns *in = ins_at(c->g, pc);
+        if (in->op == BRD_LEX_VM_OP_MATCH) return n ? 1 : -1;
+        if (in->op != BRD_LEX_VM_OP_CHAR) return -1;
+        if (pos + n >= c->line_limit) return 0;
+        if (!mask_has(mask_at(c->g, in->mask), c->s[pos + n])) return 0;
+        pc = in->a;
+        n++;
+    }
+}
+
 /* ── fast path (no captures) ──────────────────────────────────────────── */
 
 static void add_thread_fast(Mctx *c, Scratch *sc, uint32_t st, uint32_t *out,
@@ -528,8 +553,11 @@ static void add_thread_fast(Mctx *c, Scratch *sc, uint32_t st, uint32_t *out,
                 ok = lookbehind_ok(c, in, pos, scan_start, NULL);
                 if (in->arg == 4) ok = !ok;
             } else {
-                int r = match_prog(c, in->a, pos, scan_start, NULL, NULL, -1);
-                ok = (in->arg == 1) ? (r >= 0) : (r < 0);
+                int r = match_prog_simple(c, in->a, pos);
+                if (r < 0)
+                    r = match_prog(c, in->a, pos, scan_start, NULL, NULL,
+                                   -1) >= 0;
+                ok = (in->arg == 1) ? r : !r;
             }
             if (ok && sp < sc->cap) sc->tstack[sp++].pc = in->b;
             break;
@@ -702,10 +730,14 @@ static void add_thread_caps(Mctx *c, Scratch *sc, uint32_t st, uint32_t cap,
                 ok = lookbehind_ok(c, in, pos, scan_start, init);
                 if (in->arg == 4) ok = !ok;
             } else {
-                uint32_t linit[BRD_LEX_VM_MAX_SLOTS];
-                caps_resolve(c->vm, th.cap, c->init, linit);
-                int r = match_prog(c, in->a, pos, c->anchor, linit, NULL, -1);
-                ok = (in->arg == 1) ? (r >= 0) : (r < 0);
+                int r = match_prog_simple(c, in->a, pos);
+                if (r < 0) {
+                    uint32_t linit[BRD_LEX_VM_MAX_SLOTS];
+                    caps_resolve(c->vm, th.cap, c->init, linit);
+                    r = match_prog(c, in->a, pos, c->anchor, linit, NULL,
+                                   -1) >= 0;
+                }
+                ok = (in->arg == 1) ? r : !r;
             }
             if (ok && sp < sc->cap) {
                 sc->tstack[sp].pc = in->b;
