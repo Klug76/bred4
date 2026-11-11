@@ -103,4 +103,8 @@ bool brd_lex_vm_debug_cap_oom(const BrdLexVm *vm);
  * resets the skipped-attempt counter. */
 void brd_lex_vm_debug_set_ws_run(bool enabled);
 uint64_t brd_lex_vm_debug_ws_run_skips(void);
+/* Turns the reverse lookbehind matcher off for differential tests and
+ * resets the reverse-hit counter. */
+void brd_lex_vm_debug_set_rev(bool enabled);
+uint64_t brd_lex_vm_debug_rev_matches(void);
 #endif

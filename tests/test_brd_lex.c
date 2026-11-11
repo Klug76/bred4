@@ -761,6 +761,69 @@ UTEST(lex, lang_brackets_and_auto_pairs)
 }
 
 #if defined(FLO_DEBUG_MODE) && FLO_DEBUG_MODE > 0
+UTEST_F(LexFixture, reverse_lookbehind_matches_forward)
+{
+    static const char text[] =
+        "#include <vector>\n"
+        "namespace ns {\n"
+        "template <typename T>\n"
+        "class Box : public Base<T> {\n"
+        "public:\n"
+        "    std::vector<T> values;\n"
+        "    int f(const T &v) { return v->x; }\n"
+        "};\n"
+        "static const char *s = \"text\";\n"
+        "}\n";
+    brd_lex_vm_debug_set_rev(true);
+    ASSERT_TRUE(open_cstr(utest_fixture, text, BRD_LANG_CPP));
+    BrdDoc *doc = utest_fixture->doc;
+    ASSERT_TRUE(brd_lex_scan_to(doc, doc->line_count - 1, UINT32_MAX));
+    ASSERT_TRUE(brd_lex_vm_debug_rev_matches() > 0);
+
+    int rows = doc->line_count;
+    int *counts = (int *)calloc((size_t)rows, sizeof(*counts));
+    BrdLexSpan **spans = (BrdLexSpan **)calloc((size_t)rows, sizeof(*spans));
+    ASSERT_TRUE(counts != NULL && spans != NULL);
+    for (int r = 0; r < rows; r++) {
+        const BrdLexSpan *sp = NULL;
+        int n = lex_whole(doc, r, &sp);
+        ASSERT_TRUE(n >= 0);
+        counts[r] = n;
+        if (n > 0) {
+            spans[r] = (BrdLexSpan *)malloc(sizeof(*sp) * (size_t)n);
+            ASSERT_TRUE(spans[r] != NULL);
+            memcpy(spans[r], sp, sizeof(*sp) * (size_t)n);
+        }
+    }
+
+    brd_lex_vm_debug_set_rev(false);
+    brd_lex_detach(doc);
+    ASSERT_TRUE(brd_lex_attach(doc, BRD_LANG_CPP));
+    ASSERT_TRUE(brd_lex_scan_to(doc, doc->line_count - 1, UINT32_MAX));
+    int bad = 0;
+    for (int r = 0; r < rows; r++) {
+        const BrdLexSpan *sp = NULL;
+        int n = lex_whole(doc, r, &sp);
+        if (n != counts[r]) {
+            bad++;
+            continue;
+        }
+        for (int i = 0; i < n; i++) {
+            if (sp[i].start != spans[r][i].start
+                || sp[i].end != spans[r][i].end
+                || sp[i].kind != spans[r][i].kind) {
+                bad++;
+                break;
+            }
+        }
+    }
+    brd_lex_vm_debug_set_rev(true);
+    for (int r = 0; r < rows; r++) free(spans[r]);
+    free(spans);
+    free(counts);
+    EXPECT_EQ(0, bad);
+}
+
 UTEST_F(LexFixture, ws_run_memo_preserves_spans)
 {
     static const char text[] =
