@@ -79,3 +79,6 @@
 **Тесты**: `span_gen_tracks_publish` — ниже правки gen сохраняется; новые `old_spans_paint_until_scan_confirms` (старые спаны до скана, новые A после), `line_shift_does_not_serve_old_spans` (Enter → все gen 0, view B), render `edit_above_keeps_cached_rows` (0 miss, стиль строки под правкой не меняется). `build.bat Debug`, `test.bat fast` 49/49, `test.bat full` 50/50. Gate/Release не гонялись (не конец этапа).
 
 **Доки**: `lex_a_scheduler.md` §3.1/§5/§6, `lex_perf.md` §9, `handoff_lex_vm_2026-11-11b.md` (п. 7, инварианты 3–4).
+## 2026-11-11 — backlog: подсветка CMakeLists.txt и WinSCP-скриптов
+
+- **docs/PLAN.md Backlog**: добавлен пункт о поддержке раскраски для файлов без языка: CMakeLists.txt (нужна грамматика cmake в `langdefs.py` + правило по basename в `brd_lang_from_path`) и WinSCP-скрипты (.txt; снифф первой строки в `brd_lang_sniff` и/или per-name ключ в `[highlight]`, который сейчас различает только расширения).
