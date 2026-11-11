@@ -281,6 +281,39 @@ static int lex_target(EditState *st, int *out_vtop, int *out_vbot)
     return brd_lex_valid_to(st->view.doc) < (uint32_t)vbot ? vbot + rows : -1;
 }
 
+/* A single brd_lex_scan_to() call is bounded by its byte budget, and the
+ * core checks that budget only between rows.  A fixed 64 KB quantum is
+ * fine for light grammars but can block this thread for seconds on a
+ * heavy one (C/C++ in a Debug build).  Measure each call and keep it near
+ * LEX_SCAN_CALL_TARGET_MS so the time budget around the loop stays honest. */
+static void lex_scan_budget(EditState *st, int target, double budget_ms)
+{
+    LARGE_INTEGER t0, c0, f0;
+    if (st->lex_chunk == 0 || st->lex_chunk_doc != (const void *)st->view.doc) {
+        st->lex_chunk = LEX_SCAN_CHUNK_MIN;
+        st->lex_chunk_doc = st->view.doc;
+    }
+    QueryPerformanceCounter(&t0);
+    QueryPerformanceFrequency(&f0);
+    for (;;) {
+        QueryPerformanceCounter(&c0);
+        bool done = brd_lex_scan_to(st->view.doc, target, st->lex_chunk);
+        double dt = elapsed_ms(c0, f0);
+        if (dt > LEX_SCAN_CALL_TARGET_MS * 2.0) {
+            uint32_t half = st->lex_chunk / 2;
+            st->lex_chunk = half < LEX_SCAN_CHUNK_MIN
+                          ? LEX_SCAN_CHUNK_MIN : half;
+        } else if (dt < LEX_SCAN_CALL_TARGET_MS * 0.5
+                   && st->lex_chunk < LEX_SCAN_CHUNK_BYTES) {
+            uint32_t twice = st->lex_chunk * 2;
+            st->lex_chunk = twice > LEX_SCAN_CHUNK_BYTES
+                          ? LEX_SCAN_CHUNK_BYTES : twice;
+        }
+        if (done) return;
+        if (elapsed_ms(t0, f0) >= budget_ms) return;
+    }
+}
+
 void lex_prime(EditState *st)
 {
     BrdDoc *doc = st ? st->view.doc : NULL;
@@ -290,16 +323,7 @@ void lex_prime(EditState *st)
     (void)lex_target(st, &vtop, &vbot);
     int rows = visible_rows(st);
     if (rows < 1) rows = 40;
-    int target = vbot + rows;
-
-    LARGE_INTEGER t0, f0;
-    QueryPerformanceCounter(&t0);
-    QueryPerformanceFrequency(&f0);
-    for (;;) {
-        bool done = brd_lex_scan_to(doc, target, LEX_SCAN_CHUNK_BYTES);
-        if (done) break;
-        if (elapsed_ms(t0, f0) >= LEX_PRIME_BUDGET_MS) break;
-    }
+    lex_scan_budget(st, vbot + rows, LEX_PRIME_BUDGET_MS);
 }
 
 static void lex_step(EditState *st, LARGE_INTEGER f0)
@@ -310,14 +334,9 @@ static void lex_step(EditState *st, LARGE_INTEGER f0)
     int vtop = 0, vbot = 0;
     int target = lex_target(st, &vtop, &vbot);
     uint32_t before = brd_lex_valid_to(doc);
+    (void)f0;
 
-    LARGE_INTEGER t0;
-    QueryPerformanceCounter(&t0);
-    for (;;) {
-        bool done = brd_lex_scan_to(doc, target, LEX_SCAN_CHUNK_BYTES);
-        if (done) break;
-        if (elapsed_ms(t0, f0) >= LEX_SCAN_BUDGET_MS) break;
-    }
+    lex_scan_budget(st, target, LEX_SCAN_BUDGET_MS);
     st->lex_ticks++;
 
     /* One repaint per tick at most: only when the watermark crossed rows

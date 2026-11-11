@@ -92,6 +92,7 @@ void win_edit_lex_refresh(HWND edit)
 {
     EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
     if (!st) return;
+    st->lex_chunk = 0;
     lex_prime(st);
     bracket_refresh(st);
     scan_timer_sync(st);
