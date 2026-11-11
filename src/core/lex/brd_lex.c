@@ -230,6 +230,29 @@ int brd_lex_line(BrdDoc *doc, int row, uint32_t start, uint32_t end,
     return lexb_line_spans(doc, &doc->lex->b, doc->lex->table, &doc->lex->s, row, start, end, out, tier);
 }
 
+/* Painting path: authoritative rows stay tier A, rows past the watermark
+ * come back as tier B without scanning.  brd_lex_line() may replay the rows
+ * above a requested one; doing that from a row walk cascades into a
+ * synchronous catch-up (Page Down froze for hundreds of ms). */
+int brd_lex_line_view(BrdDoc *doc, int row, uint32_t start, uint32_t end,
+                      const BrdLexSpan **out, BrdLexTier *tier)
+{
+    if (out) *out = NULL;
+    if (tier) *tier = BRD_LEX_TIER_NONE;
+    if (!doc || !doc->lex || !doc->lex->table) return 0;
+    if (row < 0 || row >= doc->line_count) return 0;
+
+    uint32_t len = brd_doc_line_len(doc, row);
+    if (start > len) start = len;
+    if (end > len) end = len;
+    if (start > end) start = end;
+
+    int whole = start == 0 && end == len;
+    if (whole && lexa_line_spans_view(doc, row, len, out, tier))
+        return (int)doc->lex->s.span_count;
+    return lexb_line_spans(doc, &doc->lex->b, doc->lex->table, &doc->lex->s, row, start, end, out, tier);
+}
+
 bool brd_lex_span_kind_at(BrdDoc *doc, int row, uint32_t col, uint8_t *kind)
 {
     if (kind) *kind = BRD_LEX_K_PLAIN;

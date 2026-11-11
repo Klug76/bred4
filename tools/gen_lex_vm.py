@@ -315,6 +315,45 @@ def has_node(node, cls):
     return False
 
 
+def byte_atom(node):
+    """True when the atom consumes exactly one byte (mask-like)."""
+    if isinstance(node, (tm.Any, tm.Cls)):
+        return True
+    return isinstance(node, tm.Lit) and node.cp <= 0xFF
+
+
+def poss_guard(node):
+    """Rewrite X{min,inf}+ (single-byte X) as X{min} X* (?!X).
+
+    The VM has no atomic groups, so a possessive repeat is compiled as a
+    greedy one and keeps a continuation thread alive on every byte of the
+    run.  On indented lines that continuation is a huge declaration or
+    comment alternation, which made the cost grow with indent^2.  For a
+    one-byte atom the guarded loop is equivalent: it may only leave the run
+    where X cannot continue."""
+    if isinstance(node, tm.Rep):
+        item = poss_guard(node.item)
+        if node.poss and node.max is None and not node.lazy \
+                and byte_atom(item):
+            head = [item] * node.min
+            return tm.Cat(head + [tm.Rep(item, 0, None),
+                                  tm.Look("la", True, item)])
+        return tm.Rep(item, node.min, node.max, node.lazy, node.poss)
+    if isinstance(node, tm.Cat):
+        return tm.Cat([poss_guard(x) for x in node.items])
+    if isinstance(node, tm.Alt):
+        return tm.Alt([poss_guard(x) for x in node.items])
+    if isinstance(node, tm.Grp):
+        return tm.Grp(poss_guard(node.item))
+    if isinstance(node, tm.Cap):
+        return tm.Cap(poss_guard(node.item), node.idx, node.name)
+    if isinstance(node, tm.Look):
+        return tm.Look(node.kind, node.neg, poss_guard(node.item))
+    if isinstance(node, tm.Absent):
+        return tm.Absent(poss_guard(node.item))
+    return node
+
+
 class UnsupportedRule(Exception):
     pass
 
@@ -1225,6 +1264,11 @@ class GrammarBuild:
         has_backref = has_node(ast, tm.BackRef)
         has_look = has_node(ast, tm.Look)
         has_absent = has_node(ast, tm.Absent)
+        can_simple = (cap_count == 0 and not has_backref and not has_look
+                      and not has_absent)
+        if (simple_of(ast) if can_simple else None) is None:
+            ast = poss_guard(ast)
+            has_look = has_node(ast, tm.Look)
         b = Builder(stats)
         nfa = tm.Nfa()
         try:

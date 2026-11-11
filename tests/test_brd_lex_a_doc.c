@@ -578,6 +578,48 @@ UTEST_F(DocFixture, cpp_key_constructs)
     EXPECT_EQ(BRD_LEX_K_STRING, kind);       /* R"(a"b)" */
 }
 
+/* The documentation-comment rule ends on `(?<=\n)(?<!\\\n)`: the newline
+ * is the end, so the next line must start in the root context. */
+UTEST_F(DocFixture, cpp_documentation_comment_end)
+{
+    ASSERT_TRUE(open_text(utest_fixture,
+                          "/////// VARIABLES\n"
+                          "int x;\n"
+                          "//! doxygen\n"
+                          "int y;\n", BRD_LANG_CPP));
+    BrdDoc *doc = utest_fixture->doc;
+    uint8_t kind = 0xFF;
+    ASSERT_TRUE(scan_all(doc));
+
+    ASSERT_TRUE(brd_lex_span_kind_at(doc, 0, 0, &kind));
+    EXPECT_EQ(BRD_LEX_K_COMMENT, kind);
+    ASSERT_TRUE(brd_lex_span_kind_at(doc, 1, 0, &kind));
+    EXPECT_EQ(BRD_LEX_K_TYPE, kind);         /* int: not part of comment */
+    ASSERT_TRUE(brd_lex_span_kind_at(doc, 2, 0, &kind));
+    EXPECT_EQ(BRD_LEX_K_COMMENT, kind);
+    ASSERT_TRUE(brd_lex_span_kind_at(doc, 3, 0, &kind));
+    EXPECT_EQ(BRD_LEX_K_TYPE, kind);
+}
+
+/* A trailing backslash is a line continuation: the comment keeps going. */
+UTEST_F(DocFixture, cpp_documentation_comment_continuation)
+{
+    ASSERT_TRUE(open_text(utest_fixture,
+                          "//! first \\\n"
+                          "second line\n"
+                          "int z;\n", BRD_LANG_CPP));
+    BrdDoc *doc = utest_fixture->doc;
+    uint8_t kind = 0xFF;
+    ASSERT_TRUE(scan_all(doc));
+
+    ASSERT_TRUE(brd_lex_span_kind_at(doc, 0, 0, &kind));
+    EXPECT_EQ(BRD_LEX_K_COMMENT, kind);
+    ASSERT_TRUE(brd_lex_span_kind_at(doc, 1, 0, &kind));
+    EXPECT_EQ(BRD_LEX_K_COMMENT, kind);
+    ASSERT_TRUE(brd_lex_span_kind_at(doc, 2, 0, &kind));
+    EXPECT_EQ(BRD_LEX_K_TYPE, kind);
+}
+
 /* Scoped injection: `%%F` is a repeat parameter inside the for block. */
 UTEST_F(DocFixture, batch_repeat_parameter)
 {

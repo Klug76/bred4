@@ -287,8 +287,9 @@ static bool a_cache_hit(BrdLex *l, BrdDoc *doc, int row, uint32_t len)
         && l->s.cache_tier == BRD_LEX_TIER_A;
 }
 
-bool lexa_line_spans(BrdDoc *doc, int row, uint32_t len,
-                     const BrdLexSpan **out, BrdLexTier *tier)
+static bool lexa_line_spans_impl(BrdDoc *doc, int row, uint32_t len,
+                                 const BrdLexSpan **out, BrdLexTier *tier,
+                                 bool allow_scan)
 {
     BrdLex *l = doc->lex;
     if (!l || !l->a_vm || !l->a_st || l->a_oom) return false;
@@ -296,11 +297,13 @@ bool lexa_line_spans(BrdDoc *doc, int row, uint32_t len,
     a_version_guard(doc);
 
     if ((uint32_t)row >= doc->lex_valid_to) {
-        /* On-demand scanning serves an ordinary scroll (a few rows past
-         * the watermark).  A far jump renders tier B instead and the
-         * scheduler closes the gap in budgeted ticks: catching up to an
-         * arbitrary row here froze a paint for seconds on heavy grammars. */
-        if ((uint32_t)row - doc->lex_valid_to >= BRD_LEX_ONDEMAND_ROWS)
+        /* The exact API replays the rows above a requested one, within a
+         * small window. The view API (painting) never scans: a row walk
+         * asks for the visible rows top to bottom, so any per-call allowance
+         * cascades into a synchronous catch-up and froze Page Down for
+         * hundreds of milliseconds on heavy grammars. */
+        if (!allow_scan
+            || (uint32_t)row - doc->lex_valid_to >= BRD_LEX_ONDEMAND_ROWS)
             return false;
         bool progress = false;
         a_scan_rows(doc, row, BRD_LEX_ONDEMAND_BYTES,
@@ -372,5 +375,17 @@ bool lexa_line_spans(BrdDoc *doc, int row, uint32_t len,
     if (out) *out = l->s.spans;
     if (tier) *tier = BRD_LEX_TIER_A;
     return true;
+}
+
+bool lexa_line_spans(BrdDoc *doc, int row, uint32_t len,
+                     const BrdLexSpan **out, BrdLexTier *tier)
+{
+    return lexa_line_spans_impl(doc, row, len, out, tier, true);
+}
+
+bool lexa_line_spans_view(BrdDoc *doc, int row, uint32_t len,
+                          const BrdLexSpan **out, BrdLexTier *tier)
+{
+    return lexa_line_spans_impl(doc, row, len, out, tier, false);
 }
 
