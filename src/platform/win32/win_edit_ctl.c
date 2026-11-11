@@ -49,6 +49,7 @@ void win_edit_set_doc(HWND edit, BrdDoc *doc)
     v->overwrite = false;
     brd_view_clear_selection(v);
     /* per-document input state: nothing may leak into the next file */
+    win_edit_lex_quiet_reset();
     st->pending_high  = 0;
     st->dragging      = false;
     st->drag_block    = false;
@@ -92,6 +93,7 @@ void win_edit_lex_refresh(HWND edit)
 {
     EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
     if (!st) return;
+    win_edit_lex_quiet_reset();
     st->lex_chunk = 0;
     lex_prime(st);
     bracket_refresh(st);

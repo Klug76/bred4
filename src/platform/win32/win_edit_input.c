@@ -259,6 +259,34 @@ static bool scan_pending(const EditState *st)
     return st->view.wrap && st->view.wrap_state && !st->wrap_scan_idle;
 }
 
+/* Input activity postpones tier-A steps in every pane: the scan is
+ * CPU-heavy and its minimum quantum is a whole row, so a tick between two
+ * Page Downs stalls the key. The panes share one document and one UI
+ * thread, hence one deadline; a new document starts with a clean slate. */
+static LARGE_INTEGER lex_quiet_until;
+
+void win_edit_lex_quiet_reset(void)
+{
+    lex_quiet_until.QuadPart = 0;
+}
+
+static void lex_quiet_touch(void)
+{
+    LARGE_INTEGER now, freq;
+    QueryPerformanceCounter(&now);
+    QueryPerformanceFrequency(&freq);
+    lex_quiet_until.QuadPart = now.QuadPart
+        + (LONGLONG)(LEX_INPUT_QUIET_MS * (double)freq.QuadPart / 1000.0);
+}
+
+static bool lex_quiet_active(void)
+{
+    if (lex_quiet_until.QuadPart == 0) return false;
+    LARGE_INTEGER now;
+    QueryPerformanceCounter(&now);
+    return now.QuadPart < lex_quiet_until.QuadPart;
+}
+
 static double elapsed_ms(LARGE_INTEGER t0, LARGE_INTEGER f0)
 {
     LARGE_INTEGER t1;
@@ -393,7 +421,8 @@ static void scan_step_timer(EditState *st)
         }
     }
 
-    lex_step(st, f0);
+    if (!lex_quiet_active())
+        lex_step(st, f0);
 
     if (!wrap_on(st) || st->wrap_scan_idle) {
         scan_timer_sync(st);
@@ -685,6 +714,7 @@ static void edit_mouse_up(EditState *st)
 static bool edit_wheel(EditState *st, UINT mods, int delta)
 {
     if (!st->view.doc) return false;
+    lex_quiet_touch();
     if (mods & MK_CONTROL) {
         st->wheel_zoom_acc += delta;
         int steps = st->wheel_zoom_acc / WHEEL_DELTA;
@@ -858,6 +888,7 @@ LRESULT CALLBACK edit_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
 
     case WM_VSCROLL: {
         if (!st->view.doc) break;
+        lex_quiet_touch();
         int32_t vp = visible_rows(st);
         int32_t target = st->view.v_scroll;
         switch (LOWORD(wp)) {
@@ -888,6 +919,7 @@ LRESULT CALLBACK edit_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
 
     case WM_HSCROLL: {
         if (!st->view.doc) break;
+        lex_quiet_touch();
         int32_t vp = visible_cells(st);
         int32_t target = st->view.h_scroll;
         switch (LOWORD(wp)) {
@@ -966,6 +998,7 @@ LRESULT CALLBACK edit_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_LBUTTONDOWN: {
         int x = (int)(short)LOWORD(lp);
         int y = (int)(short)HIWORD(lp);
+        lex_quiet_touch();
         if (edit_mouse_down(st, x, y, (wp & MK_SHIFT) != 0,
                             edit_key_alt(st, 0)))
             return 0;
@@ -974,6 +1007,7 @@ LRESULT CALLBACK edit_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
 
     case WM_MOUSEMOVE: {
         if (!st->dragging || !st->view.doc) break;
+        lex_quiet_touch();
         int x = (int)(short)LOWORD(lp);
         int y = (int)(short)HIWORD(lp);
         st->last_cursor.x = x;
@@ -1041,6 +1075,7 @@ LRESULT CALLBACK edit_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_KEYDOWN:
     case WM_SYSKEYDOWN: {
         if (!st->view.doc) break;
+        lex_quiet_touch();
         UINT vk = (UINT)wp;
         bool ctrl  = edit_key_ctrl(st);
         bool alt   = edit_key_alt(st, lp);
@@ -1060,6 +1095,7 @@ LRESULT CALLBACK edit_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         break;
 
     case WM_CHAR:
+        lex_quiet_touch();
         if (edit_char_input(st, (WCHAR)wp, edit_key_shift(st)))
             return 0;
         break;

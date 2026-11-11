@@ -8,6 +8,26 @@
 /* Facade-owned document lexer: the shared span output plus both tiers.
  * Only brd_lex.c and brd_lex_a.c include this definition; the tier
  * modules take their sub-structs explicitly. */
+
+/* Row-keyed store of tier-A spans. The background scan produces them for
+ * every row it crosses; discarding the spans made painting rescan every
+ * visible row with the VM, which is where Page Up/Down stalls came from.
+ * Direct-mapped by row: a viewport and the scan frontier are consecutive
+ * rows, so they do not collide; the arena is reset when it fills. */
+typedef struct {
+    uint32_t row;
+    uint32_t version;
+    uint32_t off;
+    uint32_t count;
+    bool     valid;
+} BrdLexRowSpans;
+
+#define LEX_ROW_SPAN_SLOTS 1024u
+#define LEX_ROW_SPAN_BYTES (1024u * 1024u)
+/* Entry version of a row whose spans may predate an edit: rejected until
+ * the scan republishes the row or proves the rows above the edit unchanged. */
+#define LEX_ROW_SPAN_STALE UINT32_MAX
+
 struct BrdLex {
     BrdLang             lang;
     const BrdLexTable  *table;
@@ -21,8 +41,14 @@ struct BrdLex {
     int                 a_next_row;
     int                 a_converge_max;
     bool                a_converge;
+    int                 a_edit_min;   /* union of rows edited since the last */
+    int                 a_edit_max;   /* scan caught up with the edits      */
     uint32_t            a_pad_rows;
     uint8_t            *a_buf;
     uint32_t            a_buf_cap;
     bool                a_oom;
+    BrdLexRowSpans     *a_rows;
+    BrdLexSpan         *a_span_buf;
+    uint32_t            a_span_used;
+    uint32_t            a_span_cap;
 };

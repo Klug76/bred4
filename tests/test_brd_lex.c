@@ -386,6 +386,38 @@ UTEST_F(LexFixture, paint_path_never_scans)
     EXPECT_EQ(before, brd_lex_valid_to(doc));
 }
 
+/* Once the background scan has published a row, the paint path serves it
+ * as tier A with the same spans the exact API returns. */
+UTEST_F(LexFixture, view_serves_published_row)
+{
+    ASSERT_TRUE(open_cstr(utest_fixture, "```js\nconst x = 1;\n```\n",
+                          BRD_LANG_MD));
+    BrdDoc *doc = utest_fixture->doc;
+    ASSERT_TRUE(brd_lex_scan_to(doc, 1, UINT32_MAX));
+    uint32_t before = brd_lex_valid_to(doc);
+    uint32_t len = brd_doc_line_len(doc, 1);
+
+    const BrdLexSpan *view_spans = NULL;
+    BrdLexTier tier = BRD_LEX_TIER_NONE;
+    int nv = brd_lex_line_view(doc, 1, 0, len, &view_spans, &tier);
+    EXPECT_EQ(BRD_LEX_TIER_A, tier);
+    EXPECT_TRUE(nv > 0);
+    EXPECT_EQ(before, brd_lex_valid_to(doc));
+
+    BrdLexSpan saved[64];
+    ASSERT_TRUE(nv <= (int)(sizeof(saved) / sizeof(saved[0])));
+    memcpy(saved, view_spans, sizeof(saved[0]) * (size_t)nv);
+
+    const BrdLexSpan *exact = NULL;
+    int ne = brd_lex_line(doc, 1, 0, len, &exact, NULL);
+    ASSERT_EQ(ne, nv);
+    for (int i = 0; i < nv; i++) {
+        EXPECT_EQ(saved[i].start, exact[i].start);
+        EXPECT_EQ(saved[i].end, exact[i].end);
+        EXPECT_EQ(saved[i].kind, exact[i].kind);
+    }
+}
+
 UTEST_F(LexFixture, pad_invariant)
 {
     /* A owns pad; a tier-B slice must never write it. */

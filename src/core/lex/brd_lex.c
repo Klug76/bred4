@@ -53,6 +53,8 @@ void brd_lex_note_content_change_range(BrdDoc *doc, int min_row, int max_row)
 
     BrdLex *l = doc->lex;
     uint32_t old = doc->lex_valid_to;
+    if (l) lexa_spans_cache_note_edit(l, doc->content_version, min_row,
+                                      max_row);
     if (l && l->a_vm && (uint32_t)min_row < old) {
         uint32_t ss = 0;
         if (min_row > 0) ss = brd_doc_line(doc, min_row)->pad;
@@ -251,6 +253,11 @@ int brd_lex_line_view(BrdDoc *doc, int row, uint32_t start, uint32_t end,
     if (whole && lexa_line_spans_view(doc, row, len, out, tier))
         return (int)doc->lex->s.span_count;
     return lexb_line_spans(doc, &doc->lex->b, doc->lex->table, &doc->lex->s, row, start, end, out, tier);
+}
+
+bool brd_lex_row_spans_ready(const BrdDoc *doc, int row)
+{
+    return doc && doc->lex ? lexa_row_spans_ready(doc, row) : false;
 }
 
 bool brd_lex_span_kind_at(BrdDoc *doc, int row, uint32_t col, uint8_t *kind)
