@@ -1,7 +1,8 @@
 # Handoff: пропускная способность tier-A VM (после закрытия фризов UI)
 
-Дата: 2026-11-11. Статус: **этап фризов закрыт и принят; следующий этап —
-V3/V7 плана `plan_vm_perf_2026-11-11.md`**. Предыдущий handoff
+Дата: 2026-11-11. Статус: **этап фризов закрыт и принят; V7 (memo
+провалов в пробельном прогоне) сделан; следующий этап — V3 плана
+`plan_vm_perf_2026-11-11.md`**. Предыдущий handoff
 (`handoff_lex_perf_2026-11-11.md`) описывает закрытый этап: отрисовку без
 VM, row-хранилище A-спанов, quiet-window. Этот файл — вход в продолжение:
 что уже нельзя ломать, чем мерить, где горячо.
@@ -32,43 +33,46 @@ VM, row-хранилище A-спанов, quiet-window. Этот файл — �
    lex-шаг сразу после ввода/колеса/скролла/мыши.
 6. **Inline-look** `match_prog_simple`: lookahead-подпрограмма из
    CHAR+MATCH решается по маске без `match_prog`/`caps_resolve`.
+7. **WS-run memo** (V7): правило с битом `RULE_WS_RUN` пропускается до
+   конца прогона {09,20} после провала на одной из его позиций;
+   сброс на pop/push и при выходе из прогона. Предикат генератора —
+   `ws_run_safe`.
 
 ## Текущие числа (Debug, `bench_lex`)
 
 | Метрика | Значение |
 |---|---:|
-| полный скан `sample.cpp` (67.5 КБ) | ~2.55 с |
-| полный скан `brd_doc.c` (72.9 КБ) | ~2.96 с |
+| полный скан `sample.cpp` (67.5 КБ) | **1.38 с** (A/B без memo 2.53 с) |
+| полный скан `brd_doc.c` (72.9 КБ) | **1.94 с** (A/B без memo 2.91 с) |
 | покраска после публикации (80 строк) | 0.08 мс всего |
-| строка 38 пробелов + код | ~20 мс |
-| строка 60 пробелов + код | ~32 мс |
-| строка из 20 / 40 / 80 / 160 пробелов | 1.9 / 4.3 / 13.7 / 45.2 мс |
+| строка 40 пробелов в теле функции (46 B) | **1.57 мс** (A/B 6.02) |
+| worst row `sample.cpp` | **3.9 мс** (до V7 24.8) |
 
-Тяжёлые строки — отступные: 705 строк ≥1 мс на `sample.cpp`, worst ~20 мс.
 Debug примерно в 4 раза медленнее Release; Release-цифры снимаются
-только по явному указанию автора.
+только по явному указанию автора. `--attach cpp` (10 МБ md-образной
+синтетики) в Debug — ~729 с (~14 КБ/с): это другой корпус, с
+`--profile`-числами не сравнивать.
 
-## Где горячо (почему следующий этап — VM)
+## Где горячо (после V7)
 
-**V3 — ширина NFA.** На отступной строке каждый байт прогона пробегает
-через `state_try_impl`: в root-состоянии 104 правила, у 45 в first-set
-есть пробел (большие declaration/keyword/identifier-правила, до 3256
-инструкций). Каждое правило с `\s++` съедает весь прогон заново, поэтому
-на строке из одних пробелов работа ~45·N²/2 (см. таблицу выше). Guard
-уже инлайн — осталась именно ширина альтернатив. Кандидат плана V3:
-`Alt` из `Lit` → NFA-дерево с общими префиксами (ожидание ×1.5–2 на cpp,
-критерий — шагов/байт ≤ ⅓, golden без изменений).
+**V7 снят.** Отступная N²-патология закрыта memo провалов: `sample.cpp`
+×1.84, `brd_doc.c` ×1.50, worst row 24.8 → 3.9 мс (A/B в `lex_perf.md`
+§10). Остаток прогона — ~7 % (правила с `(?:\s+)?+` и lookbehind-старты,
+см. V5).
 
-**V7 — повторные попытки внутри `\s`-прогона.** Даже после V3 каждая
-позиция внутри максимального пробельного прогона снова пробует ~45
-правил, и каждое правило идёт до конца прогона. Кандидат: per-rule
-«post-whitespace first mask» (генератор) или пропуск стартов внутри
-`\s`-прогона, когда правило начинается с разделителя и не может дать
-спан, начинающийся в середине прогона. Требует golden-прогона.
+**V3 — ширина NFA.** Теперь основной остаток: на каждой не-пробельной
+позиции `state_try` всё ещё пробегает все правила состояния (в теле
+функции — 105, 37 с пробелом в first-set; большие
+declaration/keyword/identifier-правила до 3256 инструкций). Census:
+326 Alt из литералов, 58 473 плоских байтовых инструкции против 38 819
+в trie (экономия ~19.6k из 167.7k ins, ~12 %), и она сосредоточена в
+116-словном негативном lookahead type/identifier-правил. Ожидание —
+скромнее записанного ×1.5–2; критерий прежний: golden без изменений,
+шагов/байт мерить `--profile`.
 
-**Порядок:** V3 → замер `--profile`/`--attach` → V7, если отступы
-остаются горячими. V4 (обратный lookbehind), V5 (atomic-cut
-многобайтовых possessive), V6 (кандидат-листы по первому байту) — после.
+**Порядок:** V3 → замер; если отступы/ширина ещё горячи — V5
+(atomic-cut многобайтовых possessive, закроет остаток V7), затем V4
+(обратный lookbehind) и V6 (кандидат-листы по первому байту).
 V2-остаток (генераторная ASSERT-инструкция с маской вместо
 guard-подпрограмм) — необязателен: минус ~8.7 % блоба cpp, ×1.1–1.2.
 
@@ -79,12 +83,15 @@ build\bench_lex.exe --profile <file> [start_row]
 build\bench_lex.exe --view <file> [from] [count]     # путь отрисовки
 build\bench_lex.exe --dump <file> <row> [count]      # спаны/тир строки
 build\bench_lex.exe --slice <file> <row> <start> <len>
-build\bench_lex.exe --attach <lang>                  # 10 МБ синтетики
+build\bench_lex.exe --attach <lang> [mb]              # синтетика, 10 МБ
 ```
 
 - `--profile` печатает строки ≥1 мс и worst row; полный скан — сумма.
 - `--view` сначала сканирует документ, затем меряет `brd_lex_line_view`
   по строкам — это и есть цена кадра после публикации.
+- A/B memo: bench собрать с `FLO_DEBUG_MODE=2` (строка `bench_lex` в
+  CMakeLists) и вызвать `brd_lex_vm_debug_set_ws_run(false)`; в обычной
+  сборке шов отсутствует.
 - Пробники: `E:\cpp\work\lex_probe1\probe_cpp_lb.py`,
   `probe_cpp_hot2.py` — program id → паттерн через `note` генератора.
 - Временная инструментация VM (счётчики шагов по prog id) — включать
@@ -92,9 +99,11 @@ build\bench_lex.exe --attach <lang>                  # 10 МБ синтетик�
 
 ## Файлы
 
-- `src/core/lex/brd_lex_vm.c` — `scan_one_line`, `state_try_impl`,
-  `add_thread_fast/caps`, `match_prog`, `match_prog_simple`, asserts,
-  `lookbehind_ok`, trie-специализации.
+- `src/core/lex/brd_lex_vm.c` — `scan_one_line` (ws-run memo),
+  `state_try_impl` (`skip_ws_run`), `add_thread_fast/caps`, `match_prog`,
+  `match_prog_simple`, asserts, `lookbehind_ok`, trie-специализации.
+- `src/core/lex/brd_lex_vm_tables.h` — `BRD_LEX_VM_RULE_WS_RUN` (0x80) в
+  `BrdLexVmRule.flags`.
 - `src/core/lex/brd_lex_a.c` — `a_scan_rows`, row-хранилище
   (`a_span_store_*`, `lexa_spans_cache_note_edit`,
   `a_spans_cache_commit_above`, `lexa_row_spans_ready`),
@@ -111,10 +120,13 @@ build\bench_lex.exe --attach <lang>                  # 10 МБ синтетик�
 - `src/platform/win32/render/win_edit_renderer_d2d.c` — RowKey.lex_a,
   paint → view API.
 - `tools/gen_lex_vm.py` — `Builder.build`, `_emit`, `poss_guard`,
-  `byte_atom`, `simple_of`, `LANGS`; `tools/tmparse.py` — AST.
-- `tests/bench_lex.c` — режимы замера; `tests/test_brd_lex.c`,
-  `tests/test_brd_lex_a_doc.c`, `tests/test_render_win32.c` — контракты.
-- Доки: `lex_a_scheduler.md` §3.1 (store), `lex_perf.md` §9,
+  `ws_run_safe` (предикат memo), `byte_atom`, `simple_of`, `LANGS`;
+  `tools/tmparse.py` — AST.
+- `tests/bench_lex.c` — режимы замера; `tests/test_brd_lex.c`
+  (`ws_run_memo_preserves_spans`), `tests/test_brd_lex_a_tables.c`
+  (допуск бита флагов), `tests/test_brd_lex_a_doc.c`,
+  `tests/test_render_win32.c` — контракты.
+- Доки: `lex_a_scheduler.md` §3.1 (store), `lex_perf.md` §9–10,
   `plan_vm_perf_2026-11-11.md` (V0–V7), `lex_a_golden.md`.
 
 ## Инварианты (нарушение = регресс)
@@ -135,18 +147,20 @@ build\bench_lex.exe --attach <lang>                  # 10 МБ синтетик�
 7. SVN не трогать (коммитит автор); сборка — `build.bat` из корня,
    `MSYS_NO_PATHCONV=1 cmd /c build.bat Debug`.
 8. `bred4.exe` для ручной приёмки — только с явного разрешения автора.
+9. WS-run memo: пропускать только правила с `RULE_WS_RUN` и только после
+   `state_try_impl == -1` внутри прогона {09,20}; сбрасывать на pop/push
+   и при выходе из прогона; `brd_lex_vm_state_try` — без memo.
+   Контракт — `ws_run_memo_preserves_spans` + golden; флаг живёт в
+   `BrdLexVmRule.flags` (раскладка блоба не меняется).
 
 ## Изменённые файлы текущего этапа (не закоммичены; SVN ведёт автор)
 
-`src/core/lex/brd_lex_vm.c`, `brd_lex_a.c/h`, `brd_lex.c/h`,
-`brd_lex_internal.h`; `src/platform/win32/win_edit_input.c`,
-`win_edit_internal.h`, `win_edit_ctl.c`,
-`render/win_edit_renderer_d2d.c`; `tests/bench_lex.c`,
-`tests/test_brd_lex.c`, `tests/test_render_win32.c`;
-`docs/notes/lex_a_scheduler.md`, `lex_perf.md`,
-`plan_vm_perf_2026-11-11.md`, `handoff_lex_perf_2026-11-11.md`,
-`handoff_lex_vm_2026-11-11.md`; `memo.md` (+ архив
-`archive/memo-full-2026-11-11.md`, `…-11-11b.md`).
+`src/core/lex/brd_lex_vm.c/h`, `brd_lex_vm_tables.h`, все
+`src/core/lex/types/brd_lex_vm_blob_*.c` (перегенерированы `--all`);
+`tools/gen_lex_vm.py`; `tests/bench_lex.c`, `tests/test_brd_lex.c`,
+`tests/test_brd_lex_a_tables.c`; `docs/notes/plan_vm_perf_2026-11-11.md`,
+`lex_perf.md`, `handoff_lex_vm_2026-11-11.md`; `memo.md` (+ архив
+`archive/memo-full-2026-11-11c.md`).
 
 ## Открытые вопросы
 

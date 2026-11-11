@@ -591,7 +591,9 @@ int main(int argc, char **argv)
             fprintf(stderr, "unknown language: %s\n", argv[2]);
             return 1;
         }
-        text = make_md((size_t)BENCH_MB * 1024u * 1024u, &n);
+        size_t mb = argc >= 4 ? (size_t)atoi(argv[3]) : (size_t)BENCH_MB;
+        if (mb < 1) mb = 1;
+        text = make_md(mb * 1024u * 1024u, &n);
         if (!text)
             return 1;
         return run_one(argv[2], text, n, lang);

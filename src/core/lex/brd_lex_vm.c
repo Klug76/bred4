@@ -27,6 +27,16 @@
 #define TP_TAIL_NEG 32
 #define TP_LB_NEG   64
 
+#if defined(FLO_DEBUG_MODE) && FLO_DEBUG_MODE > 0
+static bool ws_run_off;
+static uint64_t ws_run_skips;
+#define WS_RUN_ENABLED()   (!ws_run_off)
+#define WS_RUN_NOTE_SKIP() (ws_run_skips++)
+#else
+#define WS_RUN_ENABLED()   1
+#define WS_RUN_NOTE_SKIP() ((void)0)
+#endif
+
 typedef struct {
     uint32_t slot, value, parent;
 } CapNode;
@@ -1008,7 +1018,8 @@ static int32_t match_prog(Mctx *c, uint32_t prog_id, int pos, int scan_start,
 /* ── rule / state dispatch ────────────────────────────────────────────── */
 
 static int32_t state_try_impl(Mctx *c, uint32_t state, uint32_t pos,
-                              uint32_t *out_end, uint32_t *caps)
+                              uint32_t *out_end, uint32_t *caps,
+                              int skip_ws_run)
 {
     const BrdLexVmGrammar *g = c->g;
     if (state >= g->state_count) return -1;
@@ -1019,6 +1030,11 @@ static int32_t state_try_impl(Mctx *c, uint32_t state, uint32_t pos,
     for (uint32_t i = 0; i < st->count; i++) {
         uint32_t ri = st->first + i;
         const BrdLexVmRule *r = &g->rules[ri];
+        if (skip_ws_run && (r->flags & BRD_LEX_VM_RULE_WS_RUN)
+            && WS_RUN_ENABLED()) {
+            WS_RUN_NOTE_SKIP();
+            continue;
+        }
         const BrdLexVmProg *p = prog_at(g, r->prog);
         if (p->bol && pos != (uint32_t)c->line_start) continue;
         if (!first_ok(p, byte)) continue;
@@ -1081,7 +1097,7 @@ int32_t brd_lex_vm_state_try(BrdLexVm *vm, uint32_t state, const uint8_t *line,
         .line_start = 0, .line_end = (int)len, .line_limit = (int)len,
         .depth = 0, .anchor = (int)scan_start,
     };
-    return state_try_impl(&c, state, pos, out_end, caps);
+    return state_try_impl(&c, state, pos, out_end, caps, 0);
 }
 
 int32_t brd_lex_vm_match(BrdLexVm *vm, uint32_t prog, const uint8_t *line,
@@ -1195,6 +1211,14 @@ static int try_end(Mctx *c, const BrdLexVmState *s, Frame *stack, int *depth,
 
 /* ── line / text drivers ──────────────────────────────────────────────── */
 
+/* A run of space/tab is the class the generator's ws-run predicate assumes:
+ * once a ws-run rule failed at one byte of such a run it cannot match at a
+ * later byte of the same run (see ws_run_safe in tools/gen_lex_vm.py). */
+static int is_ws_run_byte(uint8_t b)
+{
+    return b == ' ' || b == '\t';
+}
+
 static void scan_one_line(Mctx *c, Frame *stack, int *depth, int max_depth,
                           uint32_t root_state, BrdLexVmSpan *out,
                           uint32_t cap, uint32_t *count, bool *overflow)
@@ -1242,6 +1266,8 @@ static void scan_one_line(Mctx *c, Frame *stack, int *depth, int max_depth,
     int pos = line_pos;
     int zero_pos = -1;
     int zero_count = 0;
+    int ws_end = 0;
+    int ws_skip = 0;
     while (pos < c->line_limit) {
         const BrdLexVmState *s = state_at(g, stack[*depth - 1].state);
         int base_kind = frame_base_kind(g, stack, *depth);
@@ -1251,14 +1277,27 @@ static void scan_one_line(Mctx *c, Frame *stack, int *depth, int max_depth,
         if (!s->end_last) {
             handled = try_end(c, s, stack, depth, root_state, out, cap,
                               count, overflow, &pos, &zero_pos);
-            if (handled) continue;
+            if (handled) {
+                ws_end = 0;
+                ws_skip = 0;
+                continue;
+            }
+        }
+        if (ws_end && pos >= ws_end) {
+            ws_end = 0;
+            ws_skip = 0;
+        }
+        if (!ws_end && is_ws_run_byte(byte)) {
+            ws_end = pos + 1;
+            while (ws_end < c->line_limit && is_ws_run_byte(c->s[ws_end]))
+                ws_end++;
         }
 
         uint32_t me = 0;
         uint32_t mcaps[BRD_LEX_VM_MAX_SLOTS];
         c->ext = NULL;
         int32_t ri = state_try_impl(c, stack[*depth - 1].state, (uint32_t)pos,
-                                    &me, mcaps);
+                                    &me, mcaps, ws_skip);
         if (ri >= 0) {
             const BrdLexVmRule *r = &g->rules[ri];
             int m = (int)me;
@@ -1269,6 +1308,8 @@ static void scan_one_line(Mctx *c, Frame *stack, int *depth, int max_depth,
                          r->cap_map_count, mcaps, pos, m);
             }
             if (r->push != BRD_LEX_VM_NO_PUSH) {
+                ws_end = 0;
+                ws_skip = 0;
                 int nd = *depth + 1;
                 if (nd > max_depth) {
                     nd = max_depth;
@@ -1324,10 +1365,16 @@ static void scan_one_line(Mctx *c, Frame *stack, int *depth, int max_depth,
         }
         if (handled) continue;
 
+        if (ws_end && pos < ws_end && !ws_skip) ws_skip = 1;
+
         if (s->end_last) {
             handled = try_end(c, s, stack, depth, root_state, out, cap,
                               count, overflow, &pos, &zero_pos);
-            if (handled) continue;
+            if (handled) {
+                ws_end = 0;
+                ws_skip = 0;
+                continue;
+            }
         }
 
         if (!mask_has(s->stopmask, byte)) {
@@ -1878,5 +1925,16 @@ void brd_lex_vm_debug_set_cap_limit(BrdLexVm *vm, uint32_t limit)
 bool brd_lex_vm_debug_cap_oom(const BrdLexVm *vm)
 {
     return vm != NULL && vm->cap_oom;
+}
+
+void brd_lex_vm_debug_set_ws_run(bool enabled)
+{
+    ws_run_off = !enabled;
+    ws_run_skips = 0;
+}
+
+uint64_t brd_lex_vm_debug_ws_run_skips(void)
+{
+    return ws_run_skips;
 }
 #endif

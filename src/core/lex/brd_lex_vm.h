@@ -99,4 +99,8 @@ int brd_lex_vm_scan_row(BrdLexVm *vm, BrdLexVmStacks *st,
  * Exhaustion sets the VM flag and makes the next scan degrade to tier B. */
 void brd_lex_vm_debug_set_cap_limit(BrdLexVm *vm, uint32_t limit);
 bool brd_lex_vm_debug_cap_oom(const BrdLexVm *vm);
+/* Turns the space/tab run failure memo off for differential tests and
+ * resets the skipped-attempt counter. */
+void brd_lex_vm_debug_set_ws_run(bool enabled);
+uint64_t brd_lex_vm_debug_ws_run_skips(void);
 #endif
