@@ -254,3 +254,27 @@ class-метрика golden. Goldens перегенерированы, agreement
 JS/TS одинаковы), `hlsl_cbuffer`, `haxe/as3/cpp_key_constructs`,
 `nested_span_styles`; добавлен `php_inherited_class_kind`. Gate 49/49 +
 perf 3/3.
+
+## 2026-11-12: namespace/scope-resolution, storage-ключи, support-классы
+
+`scope_class` (обе копии):
+- `storage.type.namespace*`, `storage.type.{extern,asm,decltype}`,
+  `storage.type.template` (кроме `.template.argument`),
+  `storage.type.{record,delegate,event,operator,accessor}` (C#),
+  `storage.type.type` (JS/TS) → 3 (KEYWORD): декларационные ключевые
+  слова красились TYPE и расходились с B; `namespace` — показательный
+  случай (`storage.type.namespace.cpp`). `storage.type.internaldeclaration`
+  (JSDoc `@internal`) → 1 (COMMENT), чтобы не перекрашивать комментарий.
+- `entity.name.namespace*` и `entity.name.scope-resolution*` → 6 (TYPE):
+  имя namespace и `std` в `std::` были без спана, а в сигнатуре функции
+  `std` наследовал FUNCTION от внешнего `entity.name.function`.
+- `support.constant*` → 5 (CONSTANT); `support.class.{component,error,
+  structures,surface,promise}` → 6 (TYPE); `support.other.attribute*` → 13.
+  `support.class.php` и `support.class.builtin.php` намеренно не тронуты:
+  решение автора — PLAIN (`php_new_content_delimiters`).
+
+Goldens перегенерированы; agreement/FP/FN/class всех 21 дампа без
+изменений (cpp 99.44/98.4, c_sample 76.22/96.2, md class 97.0,
+php 99.6). `bench_lex --dump`: `namespace` → 3, `ns`/`std` → 6,
+`std` в сигнатуре больше не FUNCTION. Gate Debug 50/50 + perf,
+Release 50/50.
