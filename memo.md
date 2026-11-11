@@ -110,3 +110,19 @@
 **Числа Debug**: строка 40 пробелов 1.56 → 1.18 мс; `sample.cpp` 520.6 → 515.7–525.6 мс (шум); `brd_doc.c` 653.4 → 638.8 мс. Блобы: cpp comp 578 997 → 578 996 (−1 Б, raw +296), md +40 Б; все 19 перегенерированы, `--check` чист, goldens 51/51 без изменений, `test.bat fast` 49/49, `gate.bat` 50/50 + perf 3/3. Release не снимался.
 
 **Доки**: `plan_vm_perf` V5 (канонизация вместо atomic-cut), `lex_perf.md` §13, handoff (п. 9, инвариант 14).
+
+## 2026-11-12 — Release-числа после V4/V5; V2/V6 в backlog
+
+**Backlog**: V2-остаток (ASSERT-инструкция) и V6 (кандидат-листы по первому байту) переведены в backlog в `plan_vm_perf_2026-11-11.md` и handoff (решение автора 2026-11-12): после V4/V5 текущих чисел достаточно, выигрыш V6 мал.
+
+**Release** (`/O2`, по указанию автора): `--profile sample.cpp` **130.9 мс** (slow rows 0, worst 0.81), `brd_doc.c` **167.2 мс** (worst 0.73); против baseline V1 (650/730 мс) — ×4.96/×4.37. `--attach md` 10 МБ: скан 6.65 с (фоновый worst case), открытие 416 мс, lex 14.6 МБ; `--attach json` на md-синтетике — 520 мс. Release-набор 50/50.
+
+## 2026-11-12 — качество подсветки: namespace/scope-resolution и storage-ключи
+
+**Маппинг** (`scope_class` в `gen_lex_vm.py` и `make_lex_a_golden.py`, обе копии идентичны):
+- storage-ключи → KEYWORD (3): `namespace*`, `extern/asm/decltype`, `template` (кроме `.template.argument`), C# `record/delegate/event/operator/accessor`, JS/TS `type`. Причина: A красил их TYPE и расходился с B (`namespace` — показательный случай).
+- `storage.type.internaldeclaration` (JSDoc `@internal`) → COMMENT (1), чтобы не перекрашивать комментарий.
+- `entity.name.namespace*`/`entity.name.scope-resolution*` → TYPE (6): имя namespace и `std` в `std::` были без спана; в сигнатуре `std` наследовал FUNCTION от внешнего `entity.name.function`.
+- `support.constant*` → CONSTANT (5); `support.class.{component,error,structures,surface,promise}` → TYPE; `support.other.attribute*` → ATTRIBUTE (13). `support.class.php`/`support.class.builtin.php` не тронуты (решение автора — PLAIN, тест `php_new_content_delimiters`).
+
+**Проверка**: `bench_lex --dump` на `namespace ns { ... std::vector ... }`: `namespace`→3, `ns`/`std`→6, `std` в сигнатуре больше не 7. Goldens перегенерированы, метрики без изменений (cpp 99.44/98.4, c_sample 76.22/96.2, md class 97.0, php 99.6); Debug gate 50/50 + perf, Release 50/50.

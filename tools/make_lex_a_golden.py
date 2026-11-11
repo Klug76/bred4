@@ -66,6 +66,22 @@ def scope_class(name):
         return 3
     if n.startswith(("storage.type.$0", "storage.type.$1")):
         return 3
+    if n.startswith("storage.type.namespace"):
+        return 3
+    if n.startswith(("storage.type.extern", "storage.type.asm",
+                     "storage.type.decltype")):
+        return 3
+    if n.startswith("storage.type.template") and not n.startswith(
+            "storage.type.template.argument"):
+        return 3
+    if n.startswith(("storage.type.record", "storage.type.delegate",
+                     "storage.type.event", "storage.type.operator",
+                     "storage.type.accessor")):
+        return 3
+    if n.startswith("storage.type.type"):
+        return 3
+    if n.startswith("storage.type.internaldeclaration"):
+        return 1
     if n.startswith(("storage.type.class", "storage.type.struct",
                      "storage.type.union", "storage.type.enum",
                      "storage.type.interface", "storage.type.trait",
@@ -81,6 +97,16 @@ def scope_class(name):
         return 6
     if n.startswith("entity.other.inherited-class"):
         return 6
+    if n.startswith(("entity.name.namespace", "entity.name.scope-resolution")):
+        return 6
+    if n.startswith("support.constant"):
+        return 5
+    if n.startswith(("support.class.component", "support.class.error",
+                     "support.class.structures", "support.class.surface",
+                     "support.class.promise")):
+        return 6
+    if n.startswith("support.other.attribute"):
+        return 13
     if n.startswith(("entity.name.function", "support.function",
                      "meta.function")):
         return 7
