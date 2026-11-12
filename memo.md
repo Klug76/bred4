@@ -168,3 +168,15 @@
 **Перегенерация**: `gen_lex_vm.py --all` (блобы AS3/Haxe изменились; PHP байт-в-байт), `make_lex_a_golden.py`; as3 100.00/100.0, haxe 100.00/100.0, php 100.00/99.6 без изменений. `bench_lex --dump as3.as` → `String` kind=6.
 
 **PHP**: добавлен `assets/php_builtins.php` (`DateTime`, `PDO`, `SplStack`, `ArrayObject`, `Exception` + свои классы) для визуального пересмотра; пункт добавлен в `acceptance_m7_6.md`. `test.bat fast` 49/49, `gate.bat` 50/50 + perf 3/3. Release не гонялся.
+
+## 2026-11-12 — PHP support.class* → TYPE (пересмотр решения)
+
+**Маппинг**: `support.class*` → 6 (TYPE) общим правилом в обеих копиях `scope_class`. Покрыты PHP `support.class.php` (`new User`, type hints, `use`), `support.class.builtin.php` (`DateTime`, `PDO`, `SplStack`, `ArrayObject`, `Exception`), `support.class.exception.php` (catch), а также `support.class.js/.ts` (`Foo.prototype`). Прежнее решение «PHP PLAIN» отменено.
+
+**Генерация**: `gen_lex_vm.py --all` — изменились блобы `php`, `md`, `html`, `js`, `ts` (AS3/Haxe/ShaderLab байт-в-байт); `make_lex_a_golden.py` — только `php.gold` (DateTime → 6). Метрики: php 100.00/99.6, js/ts 100.00/100.0.
+
+**Kind-map**: `lexs_build_kind_map`/`lexs_span_kind_in` переведены на «последний спан побеждает» — как рендер и golden; обновлены ожидания `~/, #, rem` в `test_brd_lex_a_doc.c`, добавлен `php_class_name_kinds` (`User`, `Exception`).
+
+**Образец**: `assets/php_builtins.php` расширен `namespace Demo`, `use App\Service\UserService`, `new \App\Model\User()`, `new \DateTime()`. Fully-qualified префикс `\App\Model\` (`support.other.namespace.php`) остаётся PLAIN — открытый вопрос.
+
+**Проверка**: `gen_lex_vm --all --check`, `make_lex_a_golden --check` чисты; `test.bat fast` 49/49, `gate.bat` 50/50 + perf 3/3. Release не гонялся.

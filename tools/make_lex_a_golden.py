@@ -100,12 +100,8 @@ def scope_class(name):
         return 6
     if n.startswith("support.constant"):
         return 5
-    if n.startswith(("support.class.component", "support.class.error",
-                     "support.class.structures", "support.class.surface",
-                     "support.class.promise")):
+    if n.startswith("support.class"):
         return 6
-    if n.startswith("support.class.builtin"):
-        return 0 if n.startswith("support.class.builtin.php") else 6
     if n.startswith("support.other.attribute"):
         return 13
     if n.startswith(("entity.name.function", "support.function",
