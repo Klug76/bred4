@@ -160,3 +160,11 @@
 **Решение**: CSV-семейство переведено на flat-сканер столбцов в B (`scan_csv`): разделитель `,`/`;`/`\t`, кавычки и `""`, спан поля включает завершающий разделитель, класс циклится по 10 (PUNCT, KEYWORD, FUNCTION, COMMENT, STRING, VARIABLE, NUMBER, TYPE, MARKUP, CONST), число столбцов не ограничено; срез переносит `csv_col` через `SliceSeed`. Добавлены `BRD_LANG_SCSV`/`BRD_LANG_TSV`, B-режимы `CSV_SEMI`/`CSV_TAB`, детект `.csv` по первой строке (`,`/`;`/`\t` вне кавычек, ничья → CSV), `.scsv`/`.tsv`/`.tab` по расширению. `win_session.attach_language` и `bench_lex` переведены на `brd_lang_detect`. CSV выведен из A: blob, `csv.gold`, oracle и A-тесты удалены; `tools/grammars/csv/` оставлен reference-only. A-языков 18, B 21, golden 20 фикстур (50/50 кейсов).
 
 **Проверка**: `bench_lex --dump assets/telemetry.csv` → `lang=scsv`, 25 столбцов, `1,47` внутри поля; `--dump csv.csv` → 5 колоночных спанов; TSV-семпл 3×3. Генераторы `--check` чисты; `test.bat fast` 49/49, `gate.bat` 50/50 + perf 3/3. Release не гонялся.
+
+## 2026-11-12 — builtin-типы AS3/Haxe → TYPE; PHP на пересмотр
+
+**Маппинг**: `support.class.builtin.*` (кроме `.php`) → 6 (TYPE) в обеих копиях `scope_class`; `support.class.php`/`support.class.builtin.php` остаются PLAIN по решению автора. Причина: `String`/`int` в AS3 (`support.class.builtin.actionscript.3`) были PLAIN, а `Event`/`void` (`support.type.*`) — TYPE, визуальная несогласованность.
+
+**Перегенерация**: `gen_lex_vm.py --all` (блобы AS3/Haxe изменились; PHP байт-в-байт), `make_lex_a_golden.py`; as3 100.00/100.0, haxe 100.00/100.0, php 100.00/99.6 без изменений. `bench_lex --dump as3.as` → `String` kind=6.
+
+**PHP**: добавлен `assets/php_builtins.php` (`DateTime`, `PDO`, `SplStack`, `ArrayObject`, `Exception` + свои классы) для визуального пересмотра; пункт добавлен в `acceptance_m7_6.md`. `test.bat fast` 49/49, `gate.bat` 50/50 + perf 3/3. Release не гонялся.

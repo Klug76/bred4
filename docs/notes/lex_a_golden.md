@@ -296,3 +296,18 @@ A-языков — 18, golden-фикстур — 20 (50/50 кейсов). Диа
 по расширению. B-тесты: цикл на 12+ столбцах, кавычки/`""`, десятичная
 запятая, срезы; `bench_lex --dump assets/telemetry.csv` → `lang=scsv`,
 25 столбцов, ложных спанов от `1,47` нет.
+
+## 2026-11-12: support.class.builtin — AS3/Haxe → TYPE
+
+`support.class.builtin.*` (кроме `.php`) теперь → 6 (TYPE): в AS3 это
+`String`/`int`/`Number` и т.п. (`support.class.builtin.actionscript.3`),
+в Haxe — `support.class.builtin.hx`. Раньше они падали в PLAIN, хотя
+`Event`/`void` (`support.type.*`) были TYPE — визуальная несогласованность.
+`support.class.php`/`support.class.builtin.php` остаются **PLAIN** по
+решению автора (`php_new_content_delimiters`).
+
+Обе копии `scope_class` обновлены, блобы AS3/Haxe перегенерированы,
+`as3.gold`/`haxe.gold` пересобраны: as3 100.00/100.0, haxe 100.00/100.0,
+php 100.00/99.6 без изменений. Для визуального пересмотра PHP builtins
+добавлен `assets/php_builtins.php` (`DateTime`, `PDO`, `SplStack`,
+`ArrayObject`, `Exception`, свои классы) — решение по PHP отдельным шагом.

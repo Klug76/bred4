@@ -35,7 +35,8 @@ SVN ведёт автор; ревизия 309 содержит этап до V3/
    - `support.class.{component,error,structures,surface,promise}` → TYPE;
    - `support.other.attribute*` → ATTRIBUTE.
    `support.class.php`/`support.class.builtin.php` — **PLAIN по решению
-   автора** (`php_new_content_delimiters`). Блобы и goldens
+   автора** (`php_new_content_delimiters`); `support.class.builtin.*` других
+   языков (AS3/Haxe) — TYPE с 2026-11-12. Блобы и goldens
    перегенерированы; метрики golden без изменений.
 4. **Release-числа** сняты по указанию автора; V2-остаток и V6
    переведены в backlog.
@@ -91,8 +92,9 @@ case (1.35M строк), не блокирует открытие.
 3. `scope_class` существует в двух копиях и они обязаны совпадать
    (кроме docstring). Любой новый маппинг — обе копии + `make_lex_a_golden.py`
    + `gen_lex_vm.py --all` + `test_brd_lex_a` + `gate.bat`.
-4. `support.class` (и `.builtin.php`) — PLAIN, решение автора; не
-   добавлять в TYPE без его согласия.
+4. `support.class` (generic) и `.builtin.php` — PLAIN, решение автора; не
+   добавлять их в TYPE без его согласия. `support.class.builtin.*` других
+   языков — TYPE (AS3/Haxe, 2026-11-12).
 5. Release-сборка/тесты — только по явному указанию автора
    (`gate.bat release` / `test.bat full Release`); SVN не трогать.
 
@@ -175,5 +177,6 @@ golden-фикстур 50. `assets/telemetry.csv` → `lang=scsv`, 25 столб�
   разрешения автора.
 - Не менять одну копию `scope_class` без второй.
 - Не добавлять `support.class`/`support.class.builtin.php` в TYPE без
-  решения автора (тест `php_new_content_delimiters`).
+  решения автора (тест `php_new_content_delimiters`); `.builtin` других
+  языков уже TYPE.
 - Не расширять V4 на LOOK/BACKREF/XML без дифференциального теста.

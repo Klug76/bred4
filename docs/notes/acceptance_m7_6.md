@@ -17,6 +17,10 @@
 - [ ] C/C++: `temp/sample.cpp`, `src/core/brd_doc.c` — подсветка без фризов,
       `namespace`/`std::`/`template`/`operator` окрашены как KEYWORD/TYPE,
       комментарии и строки не перекрашиваются.
+- [ ] PHP builtins: открыть `assets/php_builtins.php` (`DateTime`, `PDO`,
+      `SplStack`, `ArrayObject`, `Exception`, свои классы) и визуально решить,
+      нужен ли цвет для `support.class.builtin.php`/`support.class.php`;
+      сейчас они PLAIN.
 - [ ] Per-file язык переживает перезапуск (MRU v2, recovery v4); per-type
       `[highlight] type.<ext>=auto|off|on:<lang>`; мастер `syntax_highlight`.
 - [ ] View → Syntax, тултип Syntax ▼, Tools → Settings (Current type) —
