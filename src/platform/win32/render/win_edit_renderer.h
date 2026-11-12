@@ -28,6 +28,7 @@ typedef enum {
     BRD_FILL_XHAIR_COL,     /* Т15 band behind the caret column     */
     BRD_FILL_CARET,         /* caret bar / block                    */
     BRD_FILL_BRACKET,       /* T7 matching bracket cell             */
+    BRD_FILL_SCAN_PROGRESS, /* tier-A scan mark at the right edge  */
 } BrdFillKind;
 
 typedef struct {
@@ -44,9 +45,13 @@ typedef struct {
     /* Ctrl+wheel zoom: add delta font points (can be negative), clamp
      * and rebuild font-dependent state. */
     void          (*set_zoom)(EditRenderer *r, int delta_pt);
+    /* Absolute base font size in points (settings dialog). */
+    void          (*set_font_pt)(EditRenderer *r, int pt);
     /* Preview panes run without the line-number gutter; geometry
      * (pad_left, hit tests) follows the flag. */
     void          (*set_gutter)(EditRenderer *r, bool on);
+    /* Tier-A scan mark: 0..1 progress, negative hides. */
+    void          (*set_scan_mark)(EditRenderer *r, float progress);
     /* Recolors the editor: brushes are rebuilt, row caches are kept. */
     void          (*set_theme)(EditRenderer *r, const BrdTheme *theme);
     void          (*draw)(EditRenderer *r, HWND hwnd, const BrdView *view);

@@ -852,6 +852,27 @@ UTEST(render, cache_keeps_many_visual_rows)
     flo_pool_destroy(pool);
 }
 
+/* The settings font size is absolute; the wheel zoom stays a delta. */
+UTEST(render, font_pt_setting_changes_metrics)
+{
+    ASSERT_TRUE(ensure_renderer());
+    float cw0 = 0.0f, lh0 = 0.0f, pl = 0.0f, pt = 0.0f, pr = 0.0f;
+    g_vt->get_geometry(g_ren, NULL, &cw0, &lh0, &pl, &pt, &pr);
+    ASSERT_TRUE(cw0 > 0.0f && lh0 > 0.0f);
+
+    g_vt->set_font_pt(g_ren, 18);
+    float cw1 = 0.0f, lh1 = 0.0f;
+    g_vt->get_geometry(g_ren, NULL, &cw1, &lh1, &pl, &pt, &pr);
+    ASSERT_TRUE(cw1 > cw0);
+    ASSERT_TRUE(lh1 > lh0);
+
+    g_vt->set_font_pt(g_ren, 12);
+    float cw2 = 0.0f, lh2 = 0.0f;
+    g_vt->get_geometry(g_ren, NULL, &cw2, &lh2, &pl, &pt, &pr);
+    ASSERT_NEAR(cw0, cw2, 0.05f);
+    ASSERT_NEAR(lh0, lh2, 0.05f);
+}
+
 /* Color lives in brushes only: a theme swap must not invalidate the row
  * cache (the key has no palette field). */
 UTEST(render, theme_change_keeps_row_cache)
@@ -1944,6 +1965,18 @@ UTEST(render, bracket_fills)
     float cw = cell_w();
     ASSERT_NEAR(xs[0], origin_x(&view), 0.1f);
     ASSERT_NEAR(xs[1], origin_x(&view) + 2.0f * cw, 0.1f);
+
+    /* an active selection hides the pair, like VS Code */
+    view.has_selection = true;
+    view.sel_mode = BRD_SEL_STREAM;
+    view.sel_row0 = 0; view.sel_col0 = 0;
+    view.sel_row1 = 0; view.sel_col1 = 1;
+    n = g_vt->record_frame_fills(g_ren, &view, f, 64);
+    ASSERT_EQ(UINT32_MAX, find_fill(f, n, BRD_FILL_BRACKET, 0));
+
+    view.has_selection = false;
+    n = g_vt->record_frame_fills(g_ren, &view, f, 64);
+    ASSERT_TRUE(find_fill(f, n, BRD_FILL_BRACKET, 0) != UINT32_MAX);
     close_mem_doc(file, doc, pool);
 
     /* wrap: the closing bracket is ten cells into the second visual row */
@@ -2022,6 +2055,58 @@ UTEST(render, bracket_fills)
 
     brd_wrap_destroy(w);
     close_mem_doc(file, doc, pool);
+}
+
+/* The tier-A scan mark is a narrow segment at the client's right edge,
+ * growing from the top; the platform drives it via set_scan_mark. */
+UTEST(render, scan_progress_fill)
+{
+    ASSERT_TRUE(ensure_renderer());
+    FloPool *pool = NULL;
+    BrdDoc *doc = uniform_doc("a", 320, &pool);
+    ASSERT_TRUE(doc != NULL);
+    BrdFile *file = doc->file;
+
+    RECT rc;
+    ASSERT_TRUE(GetClientRect(g_wnd, &rc));
+    g_vt->resize(g_ren, (UINT)rc.right, (UINT)rc.bottom);
+    float W = (float)rc.right, H = (float)rc.bottom;
+    BrdView view = { .doc = doc };
+
+    BrdFillRect f[64];
+    g_vt->set_scan_mark(g_ren, 0.5f);
+    uint32_t n = g_vt->record_frame_fills(g_ren, &view, f, 32);
+    uint32_t i = find_fill(f, n, BRD_FILL_SCAN_PROGRESS, -1);
+    ASSERT_TRUE(i != UINT32_MAX);
+    /* 4 DIP at the test renderer's 96 DPI. */
+    ASSERT_NEAR(f[i].x, W - 4.0f, 0.05f);
+    ASSERT_NEAR(f[i].y, 0.0f, 0.05f);
+    ASSERT_NEAR(f[i].w, 4.0f, 0.05f);
+    ASSERT_NEAR(f[i].h, H * 0.5f, 0.05f);
+
+    g_vt->set_scan_mark(g_ren, 1.0f);
+    n = g_vt->record_frame_fills(g_ren, &view, f, 32);
+    i = find_fill(f, n, BRD_FILL_SCAN_PROGRESS, -1);
+    ASSERT_TRUE(i != UINT32_MAX);
+    ASSERT_NEAR(f[i].h, H, 0.05f);
+
+    g_vt->set_scan_mark(g_ren, -1.0f);
+    n = g_vt->record_frame_fills(g_ren, &view, f, 32);
+    ASSERT_EQ(UINT32_MAX, find_fill(f, n, BRD_FILL_SCAN_PROGRESS, -1));
+
+    /* the mark does not depend on the line-number gutter */
+    g_vt->set_scan_mark(g_ren, 0.25f);
+    g_vt->set_gutter(g_ren, false);
+    n = g_vt->record_frame_fills(g_ren, &view, f, 32);
+    i = find_fill(f, n, BRD_FILL_SCAN_PROGRESS, -1);
+    ASSERT_TRUE(i != UINT32_MAX);
+    ASSERT_NEAR(f[i].x, W - 4.0f, 0.05f);
+    g_vt->set_gutter(g_ren, true);
+    g_vt->set_scan_mark(g_ren, -1.0f);
+
+    brd_doc_close(doc);
+    brd_file_close(file);
+    flo_pool_destroy(pool);
 }
 
 UTEST(render, crosshair_and_block_caret)

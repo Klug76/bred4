@@ -101,6 +101,7 @@ UTEST_F(PrefsFixture, MissingFileIsDefaults)
     ASSERT_EQ(WIN_RELOAD_AUTO, (int)s->reload_on_activate);
     ASSERT_TRUE(s->show_line_numbers);
     ASSERT_EQ(WIN_SPLIT_PERMILLE_DEFAULT, s->split_permille);
+    ASSERT_EQ(WIN_FONT_PT_DEFAULT, s->font_pt);
     ASSERT_FALSE(s->find_avoid_occlusion);
 
     WCHAR file[MAX_PATH];
@@ -116,18 +117,21 @@ UTEST_F(PrefsFixture, RoundTrip)
         .syntax_highlight = true,
         .show_line_numbers = false,
         .split_permille = 375,
+        .font_pt = 18,
         .find_avoid_occlusion = true,
     };
     ASSERT_TRUE(win_prefs_set(&v));
     ASSERT_EQ(WIN_RELOAD_TOAST, (int)win_prefs_get()->reload_on_activate);
     ASSERT_FALSE(win_prefs_get()->show_line_numbers);
     ASSERT_EQ(375, win_prefs_get()->split_permille);
+    ASSERT_EQ(18, win_prefs_get()->font_pt);
     ASSERT_TRUE(win_prefs_get()->find_avoid_occlusion);
 
     ASSERT_TRUE(win_prefs_load());
     ASSERT_EQ(WIN_RELOAD_TOAST, (int)win_prefs_get()->reload_on_activate);
     ASSERT_FALSE(win_prefs_get()->show_line_numbers);
     ASSERT_EQ(375, win_prefs_get()->split_permille);
+    ASSERT_EQ(18, win_prefs_get()->font_pt);
     ASSERT_TRUE(win_prefs_get()->find_avoid_occlusion);
 
     WCHAR glob[MAX_PATH];
@@ -332,6 +336,22 @@ UTEST_F(PrefsFixture, InvalidSplitFallsBackToDefault)
     ASSERT_TRUE(win_prefs_set(&v));
     ASSERT_TRUE(win_prefs_load());
     ASSERT_EQ(WIN_SPLIT_PERMILLE_MAX, win_prefs_get()->split_permille);
+}
+
+UTEST_F(PrefsFixture, InvalidFontFallsBackToDefault)
+{
+    WCHAR file[MAX_PATH];
+    prefs_file(utest_fixture->dir, file);
+    ASSERT_TRUE(write_text_file(file,
+        "version=1\n[settings]\nfont_pt=999\n"));
+    ASSERT_TRUE(win_prefs_load());
+    ASSERT_EQ(WIN_FONT_PT_DEFAULT, win_prefs_get()->font_pt);
+
+    WinSettings v = *win_prefs_get();
+    v.font_pt = 18;
+    ASSERT_TRUE(win_prefs_set(&v));
+    ASSERT_TRUE(win_prefs_load());
+    ASSERT_EQ(18, win_prefs_get()->font_pt);
 }
 
 UTEST_STATE();

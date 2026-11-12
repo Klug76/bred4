@@ -29,6 +29,14 @@ typedef enum {
 #define WIN_PREFS_TYPE_MAX 16
 #define WIN_PREFS_EXT_MAX  16
 
+#define WIN_FONT_PT_DEFAULT 12
+#define WIN_FONT_PT_MIN      6
+#define WIN_FONT_PT_MAX     72
+
+/* Out-of-range values fall back to the default instead of clamping, so a
+ * corrupt file does not silently pin the editor to an edge. */
+int win_font_pt_or_default(int pt);
+
 typedef struct {
     char     ext[WIN_PREFS_EXT_MAX]; /* lowercase, no dot */
     uint8_t  mode;                   /* WinHighlightMode */
@@ -41,6 +49,7 @@ typedef struct {
     bool highlight_brackets;
     bool syntax_highlight;        /* master switch for the A/B highlighter */
     bool dark_theme;              /* editor palette: 0 light, 1 dark */
+    int font_pt;                  /* base editor font size in points */
     int split_permille;   /* 50..950; invalid becomes the default */
     bool find_avoid_occlusion;   /* move the find widget off the match */
     uint8_t type_count;

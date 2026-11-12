@@ -178,6 +178,14 @@ static LRESULT CALLBACK parent_proc(HWND w, UINT m, WPARAM wp, LPARAM lp)
         if (g_edit2) SendMessageW(g_edit2, BRED4WM_SCAN_PUBLISHED, 0, 0);
         return 0;
     }
+    if (m == BRED4WM_SCAN_DONE) {
+        HWND src = (HWND)wp;
+        if (g_edit  && g_edit  != src)
+            SendMessageW(g_edit, BRED4WM_SCAN_DONE, 0, 0);
+        if (g_edit2 && g_edit2 != src)
+            SendMessageW(g_edit2, BRED4WM_SCAN_DONE, 0, 0);
+        return 0;
+    }
     if (m == BRED4WM_SET_WRAP) {
         /* the win_main contract: one window-wide state, every pane */
         if (g_edit)  win_edit_set_wrap(g_edit, wp != 0);
@@ -386,6 +394,7 @@ UTEST(Edit, BracketHighlightFollowsCaret)
 
     win_edit_set_highlight_brackets(g_edit, true);
     ASSERT_TRUE(win_edit_get_highlight_brackets(g_edit));
+    win_edit_debug_focus(g_edit, true);
     BrdView v = cur_view();
     ASSERT_EQ(BRD_BRACKET_MATCH, (int)v.brk_kind);
     ASSERT_EQ(0, v.brk_row0);
@@ -403,8 +412,27 @@ UTEST(Edit, BracketHighlightFollowsCaret)
     win_edit_set_highlight_brackets(g_edit, false);
     ASSERT_FALSE(win_edit_get_highlight_brackets(g_edit));
     ASSERT_EQ(BRD_BRACKET_NONE, (int)cur_view().brk_kind);
+    win_edit_debug_focus(g_edit, false);
 }
 
+
+UTEST(Edit, BracketHighlightHiddenWithoutFocus)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("(a) x\n");
+    ASSERT_TRUE(brd_lex_attach(g_doc, BRD_LANG_JS));
+    win_edit_set_highlight_brackets(g_edit, true);
+
+    win_edit_debug_focus(g_edit, true);
+    ASSERT_EQ(BRD_BRACKET_MATCH, (int)cur_view().brk_kind);
+
+    win_edit_debug_focus(g_edit, false);
+    ASSERT_EQ(BRD_BRACKET_NONE, (int)cur_view().brk_kind);
+
+    win_edit_debug_focus(g_edit, true);
+    ASSERT_EQ(BRD_BRACKET_MATCH, (int)cur_view().brk_kind);
+    win_edit_debug_focus(g_edit, false);
+}
 
 UTEST(Edit, CharAtCaretReturnsWholeCluster)
 {
@@ -5908,6 +5936,116 @@ UTEST(Edit, LexViewportAfterEditFarBelow)
     ASSERT_EQ(0, missing);
 }
 
+/* The 1-px scan mark needs its own repaints: while the watermark advances
+ * far below the viewport, the visible-band condition never fires. */
+UTEST(Edit, ScanMarkRepaintsWhilePending)
+{
+    ASSERT_TRUE(env_ensure());
+    enum { ROWS = 60000 };
+    size_t cap = (size_t)ROWS * 16 + 1;
+    char *text = (char *)malloc(cap);
+    ASSERT_TRUE(text != NULL);
+    size_t off = 0;
+    for (int i = 0; i < ROWS && off + 16 < cap; i++)
+        off += (size_t)snprintf(text + off, cap - off, "k%d=1\n", i);
+    text[off] = 0;
+    open_text(text);
+    free(text);
+
+    ASSERT_TRUE(brd_lex_attach(g_doc, BRD_LANG_INI));
+    win_edit_set_doc(g_edit, g_doc);
+    ASSERT_TRUE(brd_lex_scan_pending(g_doc));
+
+    unsigned ticks0 = 0, inv0 = 0;
+    win_edit_debug_lex_stats(g_edit, &ticks0, &inv0);
+    for (int i = 0; i < 20; i++)
+        SendMessageW(g_edit, WM_TIMER, TIMER_SCAN, 0);
+    unsigned ticks1 = 0, inv1 = 0;
+    win_edit_debug_lex_stats(g_edit, &ticks1, &inv1);
+    ASSERT_TRUE(ticks1 > ticks0);
+    ASSERT_TRUE(inv1 > inv0);
+
+    unsigned inv_before_finish = inv1;
+    for (int i = 0; i < 400 && brd_lex_scan_pending(g_doc); i++)
+        SendMessageW(g_edit, WM_TIMER, TIMER_SCAN, 0);
+    ASSERT_FALSE(brd_lex_scan_pending(g_doc));
+    /* Completion starts the hold: the full mark stays for a short window. */
+    ASSERT_NEAR(1.0f, win_edit_debug_scan_mark(g_edit), 0.001f);
+    unsigned inv_done = 0;
+    win_edit_debug_lex_stats(g_edit, NULL, &inv_done);
+    ASSERT_TRUE(inv_done > inv_before_finish);
+
+    SendMessageW(g_edit, WM_TIMER, TIMER_MARK, 0);
+    ASSERT_NEAR(-1.0f, win_edit_debug_scan_mark(g_edit), 0.001f);
+
+    for (int i = 0; i < 3; i++)
+        SendMessageW(g_edit, WM_TIMER, TIMER_SCAN, 0);
+    unsigned inv_stable = 0;
+    win_edit_debug_lex_stats(g_edit, NULL, &inv_stable);
+    ASSERT_EQ(inv_done, inv_stable);
+}
+
+/* A scan completed by the synchronous prime still starts the hold, so a
+ * small/fast file gets the same full-mark frame. */
+UTEST(Edit, ScanMarkHoldAfterPrime)
+{
+    ASSERT_TRUE(env_ensure());
+    enum { ROWS = 20 };
+    size_t cap = (size_t)ROWS * 8 + 1;
+    char *text = (char *)malloc(cap);
+    ASSERT_TRUE(text != NULL);
+    size_t off = 0;
+    for (int i = 0; i < ROWS && off + 8 < cap; i++)
+        off += (size_t)snprintf(text + off, cap - off, "k%d=1\n", i);
+    text[off] = 0;
+    open_text(text);
+    free(text);
+
+    ASSERT_TRUE(brd_lex_attach(g_doc, BRD_LANG_INI));
+    win_edit_set_doc(g_edit, g_doc);
+    ASSERT_FALSE(brd_lex_scan_pending(g_doc));
+    ASSERT_NEAR(1.0f, win_edit_debug_scan_mark(g_edit), 0.001f);
+
+    SendMessageW(g_edit, WM_TIMER, TIMER_MARK, 0);
+    ASSERT_NEAR(-1.0f, win_edit_debug_scan_mark(g_edit), 0.001f);
+}
+
+/* Both split panes watch one shared scan: the pane whose timer finishes
+ * it must wake the sibling, or that pane's mark freezes at its last
+ * value until an unrelated repaint. */
+UTEST(Edit, ScanMarkHoldBothPanes)
+{
+    ASSERT_TRUE(env_ensure2());
+    enum { ROWS = 60000 };
+    size_t cap = (size_t)ROWS * 16 + 1;
+    char *text = (char *)malloc(cap);
+    ASSERT_TRUE(text != NULL);
+    size_t off = 0;
+    for (int i = 0; i < ROWS && off + 16 < cap; i++)
+        off += (size_t)snprintf(text + off, cap - off, "k%d=1\n", i);
+    text[off] = 0;
+    open_text(text);
+    free(text);
+
+    ASSERT_TRUE(brd_lex_attach(g_doc, BRD_LANG_INI));
+    win_edit_set_doc(g_edit, g_doc);
+    win_edit_set_doc(g_edit2, g_doc);
+    ASSERT_TRUE(brd_lex_scan_pending(g_doc));
+
+    for (int i = 0; i < 400 && brd_lex_scan_pending(g_doc); i++)
+        SendMessageW(g_edit, WM_TIMER, TIMER_SCAN, 0);
+    ASSERT_FALSE(brd_lex_scan_pending(g_doc));
+
+    /* the sender and the sibling both hold the full mark */
+    ASSERT_NEAR(1.0f, win_edit_debug_scan_mark(g_edit), 0.001f);
+    ASSERT_NEAR(1.0f, win_edit_debug_scan_mark(g_edit2), 0.001f);
+
+    SendMessageW(g_edit, WM_TIMER, TIMER_MARK, 0);
+    SendMessageW(g_edit2, WM_TIMER, TIMER_MARK, 0);
+    ASSERT_NEAR(-1.0f, win_edit_debug_scan_mark(g_edit), 0.001f);
+    ASSERT_NEAR(-1.0f, win_edit_debug_scan_mark(g_edit2), 0.001f);
+}
+
 UTEST(Edit, EditNoteInvalidationRange)
 {
     int first = 0, last = 0;
@@ -5952,6 +6090,7 @@ UTEST(Edit, BracketRefreshAfterLexChange)
     ASSERT_TRUE(env_ensure());
     open_text("(a) x\n");
     ASSERT_TRUE(brd_lex_attach(g_doc, BRD_LANG_JS));
+    win_edit_debug_focus(g_edit, true);
 
     win_edit_set_highlight_brackets(g_edit, true);
     ASSERT_EQ(BRD_BRACKET_MATCH, (int)cur_view().brk_kind);
@@ -5967,6 +6106,7 @@ UTEST(Edit, BracketRefreshAfterLexChange)
     ASSERT_EQ(0, v.brk_col0);
     ASSERT_EQ(2, v.brk_col1);
     win_edit_set_highlight_brackets(g_edit, false);
+    win_edit_debug_focus(g_edit, false);
 }
 
 UTEST_STATE();

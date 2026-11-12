@@ -43,6 +43,11 @@
  * Debug), and a tick between two Page Downs is a visible stall. Scrolling
  * uses tier B meanwhile; the watermark catches up once the user stops. */
 #define LEX_INPUT_QUIET_MS   120.0
+/* The 1-px scan mark repaints at most this often: draw() clears and paints
+ * the whole target, so a faster cadence buys nothing. */
+#define LEX_PROGRESS_REPAINT_MS 50.0
+/* The full scan mark stays visible this long after the scan completes. */
+#define LEX_MARK_HOLD_MS     220.0
 #define WRAP_SCAN_CLUSTER_CAP 8192   /* background measure quantum */
 #define AUTOSCROLL_MS        50
 #define AUTOSCROLL_RATE_BASE 20.0   /* rows or cells per second at the edge */
@@ -54,6 +59,7 @@ enum {
     TIMER_UNDO_SEAL  = 2,
     TIMER_SCAN       = 3,
     TIMER_AUTOSCROLL = 4,
+    TIMER_MARK       = 5,
 };
 
 enum { HKMOD_CTRL = 1, HKMOD_ALT = 2, HKMOD_SHIFT = 4 };
@@ -134,6 +140,8 @@ typedef struct {
     bool    theme_valid;
     unsigned lex_ticks;                 /* lex steps run (test counter)     */
     unsigned lex_invalidations;         /* lex-driven repaints (test)       */
+    LARGE_INTEGER lex_mark_t0;          /* last scan-mark repaint (QPC)     */
+    LARGE_INTEGER lex_mark_done_t0;     /* scan completion hold (QPC)       */
     uint32_t lex_chunk;                 /* adaptive bytes per scan_to call  */
     const void *lex_chunk_doc;          /* document the chunk was tuned for */
     uint32_t wrap_doc_id;               /* document the layout belongs to  */
@@ -213,6 +221,8 @@ int32_t visible_cells(EditState *st);
 bool wrap_on(EditState *st);
 void scan_timer_sync(EditState *st);
 void lex_prime(EditState *st);
+/* Tier-A scan mark value pushed to the renderer: 0..1 progress, < 0 hidden. */
+float scan_mark_progress(EditState *st);
 bool wrap_ensure_layout(EditState *st);
 void wrap_measure_viewport(EditState *st);
 uint32_t wrap_sync_layout(EditState *st);

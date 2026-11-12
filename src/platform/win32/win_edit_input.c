@@ -396,6 +396,48 @@ static void lex_scan_budget(EditState *st, int target, double budget_ms)
     }
 }
 
+static void lex_mark_hold_start(EditState *st)
+{
+    BrdDoc *doc = st ? st->view.doc : NULL;
+    if (!st || !st->self || !doc || !doc->lex) return;
+    QueryPerformanceCounter(&st->lex_mark_done_t0);
+    if (!SetTimer(st->self, TIMER_MARK, (UINT)LEX_MARK_HOLD_MS, NULL))
+        st->lex_mark_done_t0.QuadPart = 0;
+    InvalidateRect(st->self, NULL, FALSE);
+}
+
+static void lex_mark_complete(EditState *st)
+{
+    if (!st || !st->self) return;
+    lex_mark_hold_start(st);
+    SendMessageW(GetParent(st->self), BRED4WM_SCAN_DONE, (WPARAM)st->self, 0);
+}
+
+float scan_mark_progress(EditState *st)
+{
+    BrdDoc *doc = st ? st->view.doc : NULL;
+    if (!doc || !doc->lex || doc->line_count <= 0
+        || brd_lex_scan_failed(doc))
+        return -1.0f;
+    if (brd_lex_scan_pending(doc)) {
+        uint32_t line_count = (uint32_t)doc->line_count;
+        uint32_t rows = brd_lex_valid_to(doc);
+        if (rows > line_count) rows = line_count;
+        if (st->lex_mark_done_t0.QuadPart != 0) {
+            st->lex_mark_done_t0.QuadPart = 0;
+            KillTimer(st->self, TIMER_MARK);
+        }
+        return (float)rows / (float)line_count;
+    }
+    return st->lex_mark_done_t0.QuadPart != 0 ? 1.0f : -1.0f;
+}
+
+static void scan_mark_sync(EditState *st)
+{
+    if (st->vt && st->renderer)
+        st->vt->set_scan_mark(st->renderer, scan_mark_progress(st));
+}
+
 void lex_prime(EditState *st)
 {
     BrdDoc *doc = st ? st->view.doc : NULL;
@@ -414,6 +456,8 @@ void lex_prime(EditState *st)
     int rows = visible_rows(st);
     if (rows < 1) rows = 40;
     lex_scan_budget(st, vbot + rows, LEX_PRIME_BUDGET_MS);
+    if (!brd_lex_scan_pending(doc) && !brd_lex_scan_failed(doc))
+        lex_mark_complete(st);
     /* A previous full scan may have evicted the viewport from the store. */
     (void)lex_repair_visible(st, LEX_REPAIR_BUDGET_MS);
 }
@@ -427,9 +471,9 @@ static void lex_step(EditState *st, LARGE_INTEGER f0)
     int target = lex_target(st, &vtop, &vbot);
     brd_lex_pin_rows(doc, vtop, vbot + 1);
     uint32_t before = brd_lex_valid_to(doc);
-    (void)f0;
+    bool mark_before = brd_lex_scan_pending(doc);
 
-    if (brd_lex_scan_pending(doc))
+    if (mark_before)
         lex_scan_budget(st, target, LEX_SCAN_BUDGET_MS);
     /* The scan head evicts the viewport from the direct-mapped store; put
      * the visible rows back in the same tick, before any paint can fall
@@ -437,12 +481,29 @@ static void lex_step(EditState *st, LARGE_INTEGER f0)
     int repaired = lex_repair_visible(st, LEX_REPAIR_BUDGET_MS);
     st->lex_ticks++;
 
-    /* One repaint per tick at most: the watermark crossed visible rows or
-     * an evicted row became exact again. */
+    /* One repaint per tick at most: the watermark crossed visible rows, an
+     * evicted row became exact again, or the scan mark moved/appeared/
+     * disappeared. The mark is throttled; the whole target is repainted
+     * anyway, so a faster cadence buys nothing. */
     uint32_t after = brd_lex_valid_to(doc);
+    bool mark_after = brd_lex_scan_pending(doc);
+    if (mark_before && !mark_after && !brd_lex_scan_failed(doc))
+        lex_mark_complete(st);
+    bool mark_due = false;
+    if (mark_after && after != before) {
+        LARGE_INTEGER now;
+        QueryPerformanceCounter(&now);
+        if (st->lex_mark_t0.QuadPart == 0
+            || elapsed_ms(st->lex_mark_t0, f0) >= LEX_PROGRESS_REPAINT_MS) {
+            st->lex_mark_t0 = now;
+            mark_due = true;
+        }
+    }
     if (repaired > 0
         || (after > before && before < (uint32_t)vbot
-            && after > (uint32_t)vtop)) {
+            && after > (uint32_t)vtop)
+        || mark_before != mark_after
+        || mark_due) {
         st->lex_invalidations++;
         InvalidateRect(st->self, NULL, FALSE);
     }
@@ -656,6 +717,7 @@ static void edit_gain_focus(EditState *st, HWND other)
     /* keyboard activation (F6) must reveal a caret that a sibling's
      * edits may have moved out of this pane's viewport */
     ensure_caret_visible(st);
+    bracket_refresh(st);
     SendMessageW(GetParent(st->self), BRED4WM_PANE_FOCUSED,
                  (WPARAM)st->self, 0);
     InvalidateRect(st->self, NULL, FALSE);
@@ -669,6 +731,7 @@ static void edit_lose_focus(EditState *st, HWND other)
     st->pending_high = 0;
     KillTimer(st->self, TIMER_BLINK);
     st->view.caret_visible = false;
+    bracket_refresh(st);
     InvalidateRect(st->self, NULL, FALSE);
 }
 
@@ -876,6 +939,11 @@ static bool edit_timer(EditState *st, UINT id)
     case TIMER_AUTOSCROLL:
         autoscroll_drive(st);
         return true;
+    case TIMER_MARK:
+        KillTimer(st->self, TIMER_MARK);
+        st->lex_mark_done_t0.QuadPart = 0;
+        InvalidateRect(st->self, NULL, FALSE);
+        return true;
     }
     return false;
 }
@@ -906,6 +974,7 @@ LRESULT CALLBACK edit_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
             return 0;
         case WM_TIMER:
             if (wp == TIMER_SCAN) scan_step_timer(st);
+            else if (wp == TIMER_MARK) edit_timer(st, TIMER_MARK);
             return 0;   /* blink/autoscroll timers are never armed */
         }
         /* paint, size, dpi, doc-apply run through the main switch */
@@ -942,6 +1011,7 @@ LRESULT CALLBACK edit_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         KillTimer(wnd, TIMER_UNDO_SEAL);
         KillTimer(wnd, TIMER_SCAN);
         KillTimer(wnd, TIMER_AUTOSCROLL);
+        KillTimer(wnd, TIMER_MARK);
         st->scan_timer_on = false;
         return 0;
 
@@ -952,11 +1022,13 @@ LRESULT CALLBACK edit_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_PAINT: {
         PAINTSTRUCT ps;
         BeginPaint(wnd, &ps);
-        if (st->renderer && st->view.doc)
+        if (st->renderer && st->view.doc) {
+            scan_mark_sync(st);
             st->vt->draw(st->renderer, wnd, &st->view);
-        else
+        } else {
             FillRect(ps.hdc, &ps.rcPaint,
                      (HBRUSH)GetStockObject(WHITE_BRUSH));
+        }
         EndPaint(wnd, &ps);
         /* A frame just showed this viewport: if rows were evicted from the
          * store, arm the repair timer. Scrolling into an evicted area used
@@ -1217,6 +1289,12 @@ LRESULT CALLBACK edit_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         if (st->has_focus) ensure_caret_visible(st);
         update_scrollbar(st);
         InvalidateRect(wnd, NULL, FALSE);
+        return 0;
+
+    case BRED4WM_SCAN_DONE:
+        /* another pane's timer finished the shared scan: start this
+         * pane's completion hold instead of freezing at its last value */
+        lex_mark_hold_start(st);
         return 0;
 
     case WM_SETFOCUS:

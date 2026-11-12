@@ -59,6 +59,10 @@ void win_edit_set_doc(HWND edit, BrdDoc *doc)
     st->autoscroll_frac  = 0.0;
     st->autoscroll_frac_x = 0.0;
     KillTimer(edit, TIMER_AUTOSCROLL);
+    KillTimer(edit, TIMER_MARK);
+    st->lex_mark_done_t0.QuadPart = 0;
+    if (st->vt && st->renderer)
+        st->vt->set_scan_mark(st->renderer, -1.0f);
     st->last_dblclk   = 0;
     st->wheel_zoom_acc  = 0;
     st->wheel_lines_acc = 0;
@@ -95,6 +99,10 @@ void win_edit_lex_refresh(HWND edit)
     if (!st) return;
     win_edit_lex_quiet_reset();
     st->lex_chunk = 0;
+    KillTimer(edit, TIMER_MARK);
+    st->lex_mark_done_t0.QuadPart = 0;
+    if (st->vt && st->renderer)
+        st->vt->set_scan_mark(st->renderer, -1.0f);
     lex_prime(st);
     bracket_refresh(st);
     scan_timer_sync(st);
@@ -114,6 +122,12 @@ bool win_edit_debug_scan_timer(HWND edit)
 {
     EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
     return st && st->scan_timer_on;
+}
+
+float win_edit_debug_scan_mark(HWND edit)
+{
+    EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
+    return st ? scan_mark_progress(st) : -1.0f;
 }
 
 void win_edit_debug_metrics(HWND edit, int *out_cells, int *out_rows)
@@ -705,6 +719,19 @@ void win_edit_set_dpi(HWND edit, UINT dpi)
      * (last visible row, deep h) — reveal it like the scan publish */
     if (st->has_focus) ensure_caret_visible(st);
     update_scrollbar(st);
+    InvalidateRect(edit, NULL, FALSE);
+}
+
+void win_edit_set_font_pt(HWND edit, int pt)
+{
+    EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
+    if (!st || !st->vt || !st->renderer) return;
+    bool reveal = caret_in_viewport(st);
+    st->vt->set_font_pt(st->renderer, pt);
+    wrap_sync_layout(st);
+    clamp_scroll(st);
+    update_scrollbar(st);
+    if (reveal) ensure_caret_visible(st);
     InvalidateRect(edit, NULL, FALSE);
 }
 

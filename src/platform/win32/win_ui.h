@@ -16,6 +16,7 @@ typedef struct {
     bool line_numbers;
     bool brackets;
     int  theme;              /* WIN_THEME_LIGHT / WIN_THEME_DARK */
+    int  font_pt;            /* base editor font size */
     int split_permille;
 } WinUiState;
 
