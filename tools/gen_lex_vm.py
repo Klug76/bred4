@@ -828,7 +828,15 @@ def binarize(nfa):
         st += 1
 
 
-def first_mask(nfa, start):
+def first_mask(nfa, start, subs=None, visiting=()):
+    """First-byte set for a match starting at `start`.
+
+    Returns (words, unconstrained). Unconstrained means a MATCH is
+    reachable over zero-width edges without constraining the byte at the
+    start position; the set is then ALL. A positive lookahead contributes
+    its sub-program's first set only when that sub-program is not nullable;
+    a negative lookahead (and a backref) leaves the byte unconstrained.
+    """
     words = [0] * 8
     stack = [start]
     seen = set()
@@ -837,25 +845,35 @@ def first_mask(nfa, start):
         if st in seen:
             continue
         seen.add(st)
+        if not nfa.edges[st]:
+            return [0xFFFFFFFF] * 8, True
         for kind, arg, tgt in nfa.edges[st]:
             if kind == "byte":
                 for w in range(8):
                     words[w] |= (arg >> (32 * w)) & 0xFFFFFFFF
-            elif kind == "eps" or kind == "save":
+            elif kind in ("eps", "save", "assert", "lbsimple", "lbset",
+                          "xmlempty"):
                 stack.append(tgt)
-            elif kind == "assert" and arg in ("bol", "text_start", "gstart"):
-                stack.append(tgt)
-            elif kind == "look" and arg[0] == "lb":
-                stack.append(tgt)
-            elif kind == "lbsimple":
-                stack.append(tgt)
-            elif kind == "lbset":
-                stack.append(tgt)
-            elif kind == "xmlempty":
-                stack.append(tgt)
+            elif kind == "look":
+                if arg[0] == "lb":
+                    stack.append(tgt)
+                    continue
+                sid = arg[2]
+                if arg[1] or subs is None or sid >= len(subs) \
+                        or sid in visiting:
+                    return [0xFFFFFFFF] * 8, False
+                sub = subs[sid]
+                sw, unc = first_mask(sub[0], sub[1], subs, visiting + (sid,))
+                if unc:
+                    stack.append(tgt)
+                else:
+                    for w in range(8):
+                        words[w] |= sw[w]
             else:
-                return [0xFFFFFFFF] * 8
-    return words
+                return [0xFFFFFFFF] * 8, False
+    if not any(words):
+        return [0xFFFFFFFF] * 8, False
+    return words, False
 
 
 def can_match_empty(code, start, length):
@@ -959,6 +977,237 @@ def last_mask(nfa, start, accept):
     if not any(words):
         return None, False
     return words, False
+
+
+def _fold_letter(node):
+    """Lowercase byte of a (?i:) single-letter class, else None."""
+    if not isinstance(node, tm.Cls) or node.neg:
+        return None
+    rs = sorted(node.ranges)
+    if len(rs) != 2:
+        return None
+    (a0, a1), (b0, b1) = rs
+    if a0 != a1 or b0 != b1 or b0 - a0 != 0x20:
+        return None
+    if not (0x41 <= a0 <= 0x5A and 0x61 <= b0 <= 0x7A):
+        return None
+    return b0
+
+
+def _cls_single_byte(node):
+    if isinstance(node, tm.Lit):
+        if node.cp > 0xFF:
+            return None
+        b = node.cp
+        return b + 0x20 if 0x41 <= b <= 0x5A else b
+    if isinstance(node, tm.Cls):
+        if node.neg:
+            return None
+        rs = sorted(node.ranges)
+        if len(rs) == 1 and rs[0][0] == rs[0][1] and rs[0][0] <= 0xFF:
+            b = rs[0][0]
+            return b + 0x20 if 0x41 <= b <= 0x5A else b
+        return _fold_letter(node)
+    return None
+
+
+def _alias_literal(node):
+    if isinstance(node, (tm.Grp, tm.Cap)):
+        return _alias_literal(node.item)
+    b = _cls_single_byte(node)
+    if b is not None:
+        return bytes([b])
+    if isinstance(node, tm.Cat):
+        out = b""
+        for x in node.items:
+            part = _alias_literal(x)
+            if part is None:
+                return None
+            out += part
+        return out or None
+    return None
+
+
+def _alias_gate(node):
+    if isinstance(node, (tm.Grp, tm.Cap)):
+        return _alias_gate(node.item)
+    b = _cls_single_byte(node)
+    if b is not None:
+        return bytes([b])
+    if isinstance(node, tm.Cat):
+        out = b""
+        for x in node.items:
+            part = _alias_literal(x)
+            if part is None:
+                out += _alias_gate(x)
+                break
+            out += part
+        return out
+    return b""
+
+
+def _alias_need(node, limit=255):
+    if isinstance(node, (tm.Grp, tm.Cap)):
+        return _alias_need(node.item, limit)
+    if isinstance(node, (tm.Lit, tm.Cls, tm.Any)):
+        return 1
+    if isinstance(node, tm.Cat):
+        total = 0
+        for x in node.items:
+            total += _alias_need(x, limit)
+            if total >= limit:
+                return limit
+        return total
+    if isinstance(node, tm.Alt):
+        if not node.items:
+            return 0
+        return min(_alias_need(x, limit) for x in node.items)
+    if isinstance(node, tm.Rep):
+        return min(limit, node.min * _alias_need(node.item, limit))
+    return 0
+
+
+def _unwrap_grp(node):
+    while isinstance(node, tm.Grp):
+        node = node.item
+    return node
+
+
+def _ws_class_mask(node):
+    if isinstance(node, tm.Cls) and not node.neg \
+            and node.ranges == tm.SIMPLE_ESC["s"]:
+        return tm.cls_mask(node.ranges, False)
+    return None
+
+
+def _not_bt_mask():
+    return tm.ALL_BYTES & ~tm.mask(0x60, 0x60)
+
+
+def fence_signature(begin_t, bslots, needed, begin_refs):
+    """Exact markdown fence-begin shape, or None.
+
+    The family path re-implements the prefix/tail scan and fills only the
+    indent/fence capture slots, so anything it cannot reproduce exactly
+    stays a normal rule.
+    """
+    if begin_refs or set(needed) != {2, 3}:
+        return None
+    if not isinstance(begin_t, tm.Cat) or len(begin_t.items) != 5:
+        return None
+    items = begin_t.items
+    anchor = _unwrap_grp(items[0])
+    if not isinstance(anchor, tm.Alt) or len(anchor.items) != 2:
+        return None
+    kinds = sorted(x.kind for x in anchor.items if isinstance(x, tm.Assert))
+    if kinds != ["bol", "gstart"]:
+        return None
+    indent = items[1]
+    if not isinstance(indent, tm.Cap) or not isinstance(indent.item, tm.Rep):
+        return None
+    rep = indent.item
+    if rep.min != 0 or rep.max is not None:
+        return None
+    ws = _ws_class_mask(rep.item)
+    if ws is None:
+        return None
+    fence = items[2]
+    if not isinstance(fence, tm.Cap) or not isinstance(fence.item, tm.Alt):
+        return None
+    runs = []
+    for alt in fence.item.items:
+        if not isinstance(alt, tm.Rep) or alt.max is not None \
+                or alt.min < 1 or not isinstance(alt.item, tm.Lit):
+            return None
+        if alt.item.cp not in (0x60, 0x7E):
+            return None
+        runs.append((alt.item.cp, alt.min))
+    if len(runs) != 2 or runs[0][0] == runs[1][0] \
+            or runs[0][1] != runs[1][1]:
+        return None
+    post = items[3]
+    if not isinstance(post, tm.Rep) or post.min != 0 or post.max is not None \
+            or _ws_class_mask(post.item) != ws:
+        return None
+    base = {
+        "ws": ws, "fence": tuple(runs), "min_fence": runs[0][1],
+        "tail_cls": _not_bt_mask(), "indent_slot": indent.idx,
+        "fence_slot": fence.idx, "unknown": False, "tail": 0, "aliases": [],
+    }
+    if not (1 <= indent.idx < 64 and 1 <= fence.idx < 64):
+        return None
+    tail_cls = base["tail_cls"]
+    tail_mask = ws
+    for ch in ":,{?":
+        tail_mask |= 1 << ord(ch)
+    body = _unwrap_grp(items[4])
+    if isinstance(body, tm.Look):
+        if body.kind != "la" or body.neg:
+            return None
+        sub = _unwrap_grp(body.item)
+        if not isinstance(sub, tm.Cat) or len(sub.items) != 2:
+            return None
+        end = sub.items[1]
+        if not isinstance(end, tm.Assert) or end.kind != "eol":
+            return None
+        opt = sub.items[0]
+        if not isinstance(opt, tm.Rep) or opt.min != 0 or opt.max != 1:
+            return None
+        inner = _unwrap_grp(opt.item)
+        if not isinstance(inner, tm.Rep) or inner.min != 0 \
+                or inner.max is not None or not isinstance(inner.item, tm.Cls):
+            return None
+        if tm.cls_mask(inner.item.ranges, inner.item.neg) != tail_cls:
+            return None
+        base["unknown"] = True
+        # No tail group; the shared mask keeps the family contract uniform.
+        base["tail"] = tail_mask
+        return base
+    if not isinstance(body, tm.Cat) or len(body.items) != 3:
+        return None
+    lang = _unwrap_grp(body.items[0])
+    if isinstance(lang, tm.Alt):
+        alts = lang.items
+    else:
+        alts = [lang]
+    if not alts:
+        return None
+    opt = body.items[1]
+    if not isinstance(opt, tm.Rep) or opt.min != 0 or opt.max != 1:
+        return None
+    tail = _unwrap_grp(opt.item)
+    if not isinstance(tail, tm.Cat) or len(tail.items) != 2:
+        return None
+    sep = _unwrap_grp(tail.items[0])
+    rest = tail.items[1]
+    if not isinstance(rest, tm.Rep) or rest.min != 0 or rest.max is not None \
+            or not isinstance(rest.item, tm.Cls):
+        return None
+    if tm.cls_mask(rest.item.ranges, rest.item.neg) != tail_cls:
+        return None
+    if not isinstance(sep, tm.Alt):
+        return None
+    seen = set()
+    for x in sep.items:
+        if isinstance(x, tm.Rep) and x.min >= 1 and x.max is None \
+                and _ws_class_mask(x.item) == ws:
+            seen.add("ws")
+        elif isinstance(x, tm.Lit) and x.cp <= 0xFF \
+                and chr(x.cp) in ":,{?":
+            seen.add(chr(x.cp))
+        else:
+            return None
+    if seen != {"ws", ":", ",", "{", "?"}:
+        return None
+    for alt in alts:
+        lit = _alias_literal(alt)
+        if lit is not None:
+            base["aliases"].append(("lit", lit))
+        else:
+            base["aliases"].append(
+                ("special", _alias_gate(alt), _alias_need(alt)))
+    base["tail"] = tail_mask
+    return base
 
 
 def bol_only(node):
@@ -1433,6 +1682,11 @@ class GrammarBuild:
         self.tries = []         # Trie objects (VM + bench)
         self.trie_cache = {}
         self.trie_progs = []    # (trie, lbset, tail_mask, flags)
+        self.fence_families = []
+        self.fence_specials = []    # (rule_off, gate_str_id, gate_len, need)
+        self.fence_trie_cache = {}
+        self.fence_special_cache = {}
+        self.fence_sig = {}         # id(begin node) -> fence_signature() dict
         self.xml_begin_infos = []   # (g1..g5 slots or 0xFF)
         self.xml_begin_cache = {}
         self.state_cache = {}
@@ -1599,10 +1853,11 @@ class GrammarBuild:
             if note:
                 p.note = note[:72] + (" [lb]" if i else "")
             self.progs.append(p)
-        self._emit(nfa, start, end, base_prog, base_prog + 1)
+        self._emit(nfa, start, end, base_prog, base_prog + 1, b.subs)
         for i, (snfa, ss, se) in enumerate(b.subs):
             binarize(snfa)
-            self._emit(snfa, ss, se, base_prog + 1 + i, base_prog + 1)
+            self._emit(snfa, ss, se, base_prog + 1 + i, base_prog + 1,
+                       b.subs)
         p = self.progs[base_prog]
         p.has_caps = 1 if (cap_count > 0 or has_backref) else 0
         p.has_backref = 1 if has_backref else 0
@@ -1630,7 +1885,7 @@ class GrammarBuild:
             p.simple_kind |= 0x80      # nullable / zero-width program
         return base_prog
 
-    def _emit(self, nfa, start, accept, prog_id, sub_base):
+    def _emit(self, nfa, start, accept, prog_id, sub_base, subs=None):
         base = len(self.code)
         entry = [0] * nfa.count
         for st in range(nfa.count):
@@ -1696,7 +1951,7 @@ class GrammarBuild:
         p.start = base
         p.len = len(self.code) - base
         p.accept = entry[accept]
-        p.first = first_mask(nfa, start)
+        p.first = first_mask(nfa, start, subs)[0]
         p.min_len = min_consumed(self.code, p.start, p.len)
         if can_match_empty(self.code, p.start, p.len):
             p.simple_kind |= 0x80
@@ -1713,12 +1968,13 @@ class GrammarBuild:
                 k == "backref" for st in range(nfa.count)
                 for k, _a, _t in nfa.edges[st]) else 0
 
-    def add_rule(self, prog, push, kind, map_entries, flags, rules):
+    def add_rule(self, prog, push, kind, map_entries, flags, rules,
+                 fence=None):
         off, n = self._add_capmap(map_entries)
         if self.progs[prog].ws_run:
             flags |= RULE_WS_RUN
         idx = len(rules)
-        rules.append((prog, push, kind, flags, off, n))
+        rules.append((prog, push, kind, flags, off, n, fence))
         return idx
 
     def capture_state(self, pats, ctx, root, depth, flags):
@@ -1840,7 +2096,8 @@ class GrammarBuild:
             if state is None:
                 state = self.state_cache.get(state_key)
             if state is not None:
-                self.add_rule(prog, state, kind, entries, 1, rules)
+                self.add_rule(prog, state, kind, entries, 1, rules,
+                              self.fence_sig.get(id(node)))
             return True
         self.begin_cache[bkey] = None
         b_parsed = self.parse(node["begin"])
@@ -1889,7 +2146,8 @@ class GrammarBuild:
             wmap = self.capture_map(node.get("whileCaptures", caps), ctx,
                                     root, depth, body_flags)
         try:
-            bslots = plan_slots(set(bmap) | begin_refs | end_refs | while_refs)
+            needed = set(bmap) | begin_refs | end_refs | while_refs
+            bslots = plan_slots(needed)
             n = len(bslots)
             eslots = plan_slots(set(emap))
             wslots = plan_slots(set(wmap))
@@ -1906,6 +2164,8 @@ class GrammarBuild:
             begin_prog = self.emit_program(begin_t, n,
                                            "b:" + str(node.get("begin", "")),
                                            stats)
+            self.fence_sig[id(node)] = fence_signature(begin_t, bslots,
+                                                       needed, begin_refs)
             if self.no_captures and not end_refs and not while_refs \
                     and begin_refs <= {2} \
                     and analyze_xml_no_content_begin(begin_t):
@@ -1991,7 +2251,8 @@ class GrammarBuild:
             print("ADD", state, "begin", repr(node.get("begin"))[:60],
                   "end", repr(node.get("end"))[:60],
                   "ctx", ctx.scope, "rules_len", len(rules))
-        self.add_rule(begin_prog, state, kind, bentries, 1, rules)
+        self.add_rule(begin_prog, state, kind, bentries, 1, rules,
+                      self.fence_sig.get(id(node)))
         for k, v in stats.items():
             self.approx[k] += v
         return True
@@ -2159,6 +2420,7 @@ class GrammarBuild:
                   "patterns", len(patterns), "count", len(rules),
                   "rules", [(x[2], x[3], x[1]) for x in rules[:12]])
         first = len(self.rules)
+        self.build_fence_families(rules, first)
         self.rules.extend(rules)
         self.states[idx] = {
             "first": first, "count": len(rules),
@@ -2171,6 +2433,106 @@ class GrammarBuild:
         self.stats["states"] += 1
         return idx
 
+    def build_fence_families(self, rules, base):
+        i = 0
+        n = len(rules)
+        while i < n:
+            if rules[i][6] is None:
+                i += 1
+                continue
+            j = i + 1
+            while j < n and rules[j][6] is not None:
+                j += 1
+            self.build_fence_family(rules, i, j, base)
+            i = j
+
+    def build_fence_family(self, rules, lo, hi, base):
+        if hi - lo < 2:
+            return
+        sigs = [rules[k][6] for k in range(lo, hi)]
+        sig = sigs[0]
+        fixed = (sig["ws"], sig["fence"], sig["tail"], sig["tail_cls"],
+                 sig["indent_slot"], sig["fence_slot"])
+        unknown = 0xFFFF
+        for k, s in enumerate(sigs):
+            if (s["ws"], s["fence"], s["tail"], s["tail_cls"],
+                    s["indent_slot"], s["fence_slot"]) != fixed:
+                return
+            if s["unknown"]:
+                if unknown != 0xFFFF or k != hi - lo - 1:
+                    return
+                unknown = k
+        keep = (1 << sig["indent_slot"]) | (1 << sig["fence_slot"])
+        for k in range(lo, hi):
+            push = rules[k][1]
+            if push == NOPUSH:
+                return
+            st = self.states[push]
+            if st is None or (st["ext_mask"] & ~keep):
+                return
+        words = []
+        seen = set()
+        specials = []
+        special_seen = set()
+        for k in range(lo, hi):
+            off = k - lo
+            s = rules[k][6]
+            if s["unknown"]:
+                continue
+            for alt in s["aliases"]:
+                if alt[0] == "lit":
+                    if alt[1] in seen:
+                        continue
+                    seen.add(alt[1])
+                    words.append((alt[1], off))
+                else:
+                    key = (off, alt[1], alt[2])
+                    if key not in special_seen:
+                        special_seen.add(key)
+                        specials.append(key)
+        tkey = (tuple(w for w, _o in words), tuple(o for _w, o in words))
+        trie = self.fence_trie_cache.get(tkey)
+        if trie is None:
+            trie = len(self.tries)
+            self.tries.append(Trie([w for w, _o in words],
+                                   [o for _w, o in words]))
+            self.fence_trie_cache[tkey] = trie
+        skey = tuple(specials)
+        spec = self.fence_special_cache.get(skey)
+        if spec is None:
+            spec = (len(self.fence_specials), len(specials))
+            for (off, gate, need) in specials:
+                self.fence_specials.append(
+                    (off, self.str_id(gate), len(gate), need))
+            self.fence_special_cache[skey] = spec
+        fam = len(self.fence_families)
+        p = ProgramInfo()
+        p.kind = "fence"
+        p.note = "f:%d" % (base + lo)
+        p.simple_kind = 8
+        p.simple_arg = fam
+        p.first = _mask_words(sig["ws"] | (1 << sig["fence"][0][0])
+                              | (1 << sig["fence"][1][0]))
+        p.min_len = sig["min_fence"]
+        p.has_caps = 1
+        self.progs.append(p)
+        prog = len(self.progs) - 1
+        leader = rules[lo]
+        self.fence_families.append({
+            "rule_first": base + lo, "rule_count": hi - lo,
+            "trie": trie, "special_first": spec[0],
+            "special_count": spec[1], "unknown_off": unknown,
+            "indent_slot": sig["indent_slot"],
+            "fence_slot": sig["fence_slot"],
+            "ws": self.mask_id(sig["ws"]), "tail": self.mask_id(sig["tail"]),
+            "forbid": self.mask_id(tm.ALL_BYTES & ~sig["tail_cls"]),
+            "orig_prog": leader[0],
+            "fence_a": sig["fence"][0][0], "fence_b": sig["fence"][1][0],
+            "min_fence": sig["min_fence"],
+        })
+        rules[lo] = (prog, leader[1], leader[2], leader[3], leader[4],
+                     leader[5], None)
+
     def build_root(self, grammar, root=None):
         root = root or grammar
         self.compile_injections(grammar.injections)
@@ -2180,8 +2542,8 @@ class GrammarBuild:
                                flags=flags)
 
     def compute_state_masks(self):
-        def or_first(dst, src, nullable=False):
-            if nullable or not any(src):
+        def or_first(dst, src):
+            if not any(src):
                 dst[:] = [0xFFFFFFFF] * 8
                 return
             for w in range(8):
@@ -2192,14 +2554,12 @@ class GrammarBuild:
             for ri in range(s["first"], s["first"] + s["count"]):
                 prog = self.rules[ri][0]
                 p = self.progs[prog]
-                or_first(sf, p.first, p.simple_kind & 0x80)
+                or_first(sf, p.first)
             stop = list(sf)
             if s["end_prog"] >= 0:
-                p = self.progs[s["end_prog"]]
-                or_first(stop, p.first, p.simple_kind & 0x80)
-            if s["while_prog"] >= 0:
-                p = self.progs[s["while_prog"]]
-                or_first(stop, p.first, p.simple_kind & 0x80)
+                or_first(stop, self.progs[s["end_prog"]].first)
+            # `while` runs only at the line start, so it cannot begin a match
+            # after the first byte; excluding it keeps the run skip effective.
             s["fmask"] = sf
             s["stopmask"] = stop
 
@@ -2544,7 +2904,7 @@ def trie_first_mask(words, icase, opt_backslash):
 
 
 class Trie:
-    def __init__(self, words):
+    def __init__(self, words, payloads=None):
         self.nodes = [dict()]
         self.term = [0]
         for wi, w in enumerate(words):
@@ -2558,7 +2918,11 @@ class Trie:
                     self.term.append(0)
                 n = ch
             self.term[n] = wi + 1
-        self.words = [len(w) for w in words]
+        if payloads is None:
+            self.words = [(len(w), 0) for w in words]
+        else:
+            self.words = [(len(w), payloads[i])
+                          for i, w in enumerate(words)]
         self.node_index = {}
         self.edges = []
         self.node_info = []
@@ -2578,16 +2942,17 @@ BANNER = "/* GENERATED by tools/gen_lex_vm.py — DO NOT EDIT. */"
 
 # Blob image: fixed little-endian header, then field-packed arrays.
 BLOB_MAGIC = 0x31584C42  # "BLX1"
-BLOB_VERSION = 2
+BLOB_VERSION = 3
 BLOB_FLAGS_LE = 1
 BLOB_COUNT_ORDER = ("ins", "prog", "rule", "state", "capmap", "mask",
                     "str_data_len", "str_count", "lbset", "lbalt", "lbmask",
                     "trie", "trie_node", "trie_edge", "trie_word",
-                    "trie_prog", "xml_begin")
+                    "trie_prog", "xml_begin", "fence_family", "fence_special")
 BLOB_ARRAY_ORDER = ("ins", "progs", "rules", "states", "capmaps", "masks",
                     "str_data", "str_offs", "str_lens", "lbsets", "lbalts",
                     "lbmask_ids", "tries", "trie_nodes", "trie_edges",
-                    "trie_words", "trie_progs", "xml_begin")
+                    "trie_words", "trie_progs", "xml_begin",
+                    "fence_families", "fence_specials")
 BLOB_HEADER_SIZE = 4 + 2 + 2 + 4 + 4 + 4 * len(BLOB_COUNT_ORDER) \
     + 4 * len(BLOB_ARRAY_ORDER)
 
@@ -2646,7 +3011,7 @@ def _pack_progs(progs):
 
 def _pack_rules(rules):
     out = bytearray()
-    for (prog, push, kind, flags, moff, mlen) in rules:
+    for (prog, push, kind, flags, moff, mlen, _fence) in rules:
         _u32(out, prog)
         _u32(out, push)
         _u8(out, kind)
@@ -2781,9 +3146,9 @@ def _pack_trie_edges(edges):
 
 def _pack_trie_words(words):
     out = bytearray()
-    for ln in words:
+    for (ln, payload) in words:
         _u16(out, ln)
-        _u16(out, 0)
+        _u16(out, payload)
     return bytes(out)
 
 
@@ -2804,6 +3169,38 @@ def _pack_xml_begin(infos):
         for v in info:
             _u8(out, v)
         out += b"\x00\x00\x00"
+    return bytes(out)
+
+
+def _pack_fence_families(families):
+    out = bytearray()
+    for f in families:
+        _u32(out, f["rule_first"])
+        _u32(out, f["trie"])
+        _u32(out, f["special_first"])
+        _u32(out, f["orig_prog"])
+        _u32(out, f["ws"])
+        _u32(out, f["tail"])
+        _u32(out, f["forbid"])
+        _u16(out, f["rule_count"])
+        _u16(out, f["special_count"])
+        _u16(out, f["unknown_off"])
+        _u8(out, f["indent_slot"])
+        _u8(out, f["fence_slot"])
+        _u8(out, f["fence_a"])
+        _u8(out, f["fence_b"])
+        _u8(out, f["min_fence"])
+        out += b"\x00"
+    return bytes(out)
+
+
+def _pack_fence_specials(specials):
+    out = bytearray()
+    for (rule_off, gate, gate_len, need) in specials:
+        _u32(out, gate)
+        _u16(out, rule_off)
+        _u8(out, gate_len)
+        _u8(out, need)
     return bytes(out)
 
 
@@ -2829,6 +3226,8 @@ def pack_image(gb, root):
         "trie_words": _pack_trie_words(words),
         "trie_progs": _pack_trie_progs(gb.trie_progs),
         "xml_begin": _pack_xml_begin(gb.xml_begin_infos),
+        "fence_families": _pack_fence_families(gb.fence_families),
+        "fence_specials": _pack_fence_specials(gb.fence_specials),
     }
     counts = {
         "ins": len(gb.code),
@@ -2848,6 +3247,8 @@ def pack_image(gb, root):
         "trie_word": len(words),
         "trie_prog": len(gb.trie_progs),
         "xml_begin": len(gb.xml_begin_infos),
+        "fence_family": len(gb.fence_families),
+        "fence_special": len(gb.fence_specials),
     }
 
     offsets = {}
@@ -2948,7 +3349,9 @@ def report_build(lang_id, gb):
     print(f"  states={len(gb.states)} rules={len(gb.rules)} "
           f"progs={len(gb.progs)} ins={len(gb.code)} "
           f"masks={len(gb.masks)} lb={len(gb.lbsets)} "
-          f"tries={len(gb.tries)}")
+          f"tries={len(gb.tries)} "
+          f"fence={len(gb.fence_families)}/"
+          f"{sum(f['rule_count'] for f in gb.fence_families)}")
     print(f"  backrefs={backrefs} external={external} "
           f"ext_states={ext_states} whole_caps={whole_caps}")
     if gb.skip_reasons:

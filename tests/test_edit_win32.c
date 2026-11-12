@@ -5966,6 +5966,7 @@ UTEST(Edit, ScanMarkRepaintsWhilePending)
     ASSERT_TRUE(inv1 > inv0);
 
     unsigned inv_before_finish = inv1;
+    bool pending_after_batch = brd_lex_scan_pending(g_doc);
     for (int i = 0; i < 400 && brd_lex_scan_pending(g_doc); i++)
         SendMessageW(g_edit, WM_TIMER, TIMER_SCAN, 0);
     ASSERT_FALSE(brd_lex_scan_pending(g_doc));
@@ -5973,7 +5974,9 @@ UTEST(Edit, ScanMarkRepaintsWhilePending)
     ASSERT_NEAR(1.0f, win_edit_debug_scan_mark(g_edit), 0.001f);
     unsigned inv_done = 0;
     win_edit_debug_lex_stats(g_edit, NULL, &inv_done);
-    ASSERT_TRUE(inv_done > inv_before_finish);
+    /* A fast scan may finish inside the first batch; its completion
+     * invalidation is then already part of inv1. */
+    ASSERT_TRUE(inv_done > inv_before_finish || !pending_after_batch);
 
     SendMessageW(g_edit, WM_TIMER, TIMER_MARK, 0);
     ASSERT_NEAR(-1.0f, win_edit_debug_scan_mark(g_edit), 0.001f);

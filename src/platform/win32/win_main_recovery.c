@@ -109,7 +109,7 @@ bool recovery_install(const WCHAR *claim, bool use_placement,
         return false;
     }
 
-    brd_cells_recompute_max(doc);
+    brd_cells_max_prime(doc);
     recovery_forget();
     win_session_install_recovery(&g_session, file, doc, &info);
     win_pool_replace(load_pool);

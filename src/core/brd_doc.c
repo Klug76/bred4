@@ -335,6 +335,38 @@ void brd_cells_recompute_max(BrdDoc *doc)
     doc->max_scan_active = false;   /* fresh document state */
 }
 
+/* Load-time shortcut: cells <= bytes + tab slack (a tab is one byte but
+ * advances at most BRD_TAB_SIZE cells; every other byte yields <= 1 cell).
+ * The exact pass then shrinks the seed through the normal timer steps. */
+void brd_cells_max_prime(BrdDoc *doc)
+{
+    uint32_t best = 0;
+    int best_row = -1;
+    for (int row = 0; row < doc->line_count; row++) {
+        BrdLineBytes lb = brd_doc_line_bytes(doc, row);
+        uint32_t tabs = 0;
+        const uint8_t *p = lb.ptr;
+        uint32_t left = lb.len;
+        while (p && left) {
+            const uint8_t *t = (const uint8_t *)memchr(p, '\t', left);
+            if (!t) break;
+            tabs++;
+            left -= (uint32_t)(t + 1 - p);
+            p = t + 1;
+        }
+        uint64_t ub = (uint64_t)lb.len
+                    + (uint64_t)(BRD_TAB_SIZE - 1) * tabs;
+        if (ub > UINT32_MAX) ub = UINT32_MAX;
+        if ((uint32_t)ub > best) {
+            best = (uint32_t)ub;
+            best_row = row;
+        }
+    }
+    doc->max_cells     = best;
+    doc->max_cells_row = best_row;
+    brd_doc_max_cells_scan_begin(doc);
+}
+
 /* Rebase row indices that point into the line array after a structural
  * edit. delta > 0: delta rows inserted at `at`; delta < 0: -delta rows
  * removed from `at`. A scan frontier at `at` is kept there so the new

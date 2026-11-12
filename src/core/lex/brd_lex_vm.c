@@ -36,11 +36,17 @@ static bool rev_off;
 static uint64_t rev_matches;
 #define REV_ENABLED()      (!rev_off)
 #define REV_NOTE_MATCH()   (rev_matches++)
+static bool fence_off;
+static uint64_t fence_hits;
+#define FENCE_ENABLED()    (!fence_off)
+#define FENCE_NOTE_HIT()   (fence_hits++)
 #else
 #define WS_RUN_ENABLED()   1
 #define WS_RUN_NOTE_SKIP() ((void)0)
 #define REV_ENABLED()      1
 #define REV_NOTE_MATCH()   ((void)0)
+#define FENCE_ENABLED()    1
+#define FENCE_NOTE_HIT()   ((void)0)
 #endif
 
 typedef struct {
@@ -234,7 +240,6 @@ static int mask_has(const uint32_t *m, uint8_t b)
 
 static int first_ok(const BrdLexVmProg *p, uint8_t b)
 {
-    if (p->simple_kind & 0x80) return 1;
     return mask_has(p->first, b);
 }
 
@@ -1250,6 +1255,138 @@ static int32_t match_prog(Mctx *c, uint32_t prog_id, int pos, int scan_start,
     return match_fast(c, p, pos, scan_start, require_end);
 }
 
+/* ── fence family ─────────────────────────────────────────────────────── */
+
+static int fence_gate_ok(const uint8_t *s, int len, const uint8_t *gate,
+                         uint32_t gate_len)
+{
+    if (len < (int)gate_len) return 0;
+    for (uint32_t i = 0; i < gate_len; i++) {
+        uint8_t b = s[i];
+        if (b >= 'A' && b <= 'Z') b = (uint8_t)(b + 32);
+        if (b != gate[i]) return 0;
+    }
+    return 1;
+}
+
+static int32_t fence_family_try(Mctx *c, const BrdLexVmFenceFamily *fam,
+                                uint32_t pos, uint32_t *caps,
+                                uint16_t *out_off)
+{
+    const BrdLexVmGrammar *g = c->g;
+    const int line_end = c->line_end;
+    const int p = (int)pos;
+    if (p != c->line_start && p != c->anchor) return -1;
+    if (p > line_end) return -1;
+    if (fam->indent_slot == 0 || fam->fence_slot == 0
+        || fam->indent_slot > BRD_LEX_VM_MAX_CAPS
+        || fam->fence_slot > BRD_LEX_VM_MAX_CAPS
+        || fam->ws_mask >= g->mask_count
+        || fam->tail_mask >= g->mask_count
+        || fam->forbid_mask >= g->mask_count
+        || fam->trie >= g->trie_count)
+        return -1;
+    const uint32_t *ws = mask_at(g, fam->ws_mask);
+    int i = p;
+    while (i < line_end && mask_has(ws, c->s[i])) i++;
+    const int indent_end = i;
+    if (i >= line_end) return -1;
+    const uint8_t fb = c->s[i];
+    if (fb != fam->fence_a && fb != fam->fence_b) return -1;
+    int j = i + 1;
+    while (j < line_end && c->s[j] == fb) j++;
+    if (j - i < (int)fam->min_fence) return -1;
+    const int fence_end = j;
+    int k = j;
+    while (k < line_end && mask_has(ws, c->s[k])) k++;
+    const int alias_start = k;
+    const uint32_t *forbid = mask_at(g, fam->forbid_mask);
+    int last_forbid = alias_start - 1;
+    for (int x = line_end - 1; x >= alias_start; x--) {
+        if (mask_has(forbid, c->s[x])) {
+            last_forbid = x;
+            break;
+        }
+    }
+
+    const BrdLexVmTrie *t = trie_at(g, fam->trie);
+    uint32_t node = t->node_first + t->root;
+    const uint32_t *tail = mask_at(g, fam->tail_mask);
+    int best_off = 0xFFFF;
+    int32_t best_end = -1;
+    int q = alias_start;
+    while (q < line_end) {
+        uint8_t ch = c->s[q];
+        if (ch >= 'A' && ch <= 'Z') ch = (uint8_t)(ch + 32);
+        const BrdLexVmTrieNode *nd = trie_node_at(g, node);
+        uint32_t child = UINT32_MAX;
+        for (uint32_t e = 0; e < nd->edge_count; e++) {
+            const BrdLexVmTrieEdge *ed = trie_edge_at(g, nd->edge_first + e);
+            if (ed->byte == ch) {
+                child = ed->child;
+                break;
+            }
+        }
+        if (child == UINT32_MAX) break;
+        node = child;
+        q++;
+        uint16_t wid = trie_node_at(g, node)->word_id;
+        if (!wid) continue;
+        if (q != line_end && (q <= last_forbid || !mask_has(tail, c->s[q])))
+            continue;
+        int off = (int)trie_word_at(g, t->word_first + wid - 1)->payload;
+        if (off < best_off) {
+            best_off = off;
+            best_end = q;
+        }
+    }
+
+    int special_caps = 0;
+    if (fam->special_count) {
+        for (uint16_t si = 0; si < fam->special_count; si++) {
+            const BrdLexVmFenceSpecial *sp =
+                &g->fence_specials[fam->special_first + si];
+            if (best_off != 0xFFFF && sp->rule_off >= best_off) break;
+            if (sp->need_len > line_end - alias_start) continue;
+            if (!fence_gate_ok(c->s + alias_start, line_end - alias_start,
+                               str_ptr(g, sp->gate_off), sp->gate_len))
+                continue;
+            const BrdLexVmRule *mr =
+                &g->rules[fam->rule_first + sp->rule_off];
+            uint32_t prog = sp->rule_off == 0 ? fam->orig_prog : mr->prog;
+            if (prog >= g->prog_count) continue;
+            uint32_t scaps[BRD_LEX_VM_MAX_SLOTS];
+            memset(scaps, 0xFF, sizeof(scaps));
+            int32_t m = match_prog(c, prog, p, c->anchor, NULL, scaps, -1);
+            if (m < p) continue;
+            best_off = sp->rule_off;
+            best_end = m;
+            memcpy(caps, scaps, sizeof(scaps));
+            special_caps = 1;
+            break;
+        }
+    }
+
+    if (best_off == 0xFFFF && fam->unknown_off != 0xFFFF
+        && last_forbid < alias_start) {
+        best_off = fam->unknown_off;
+        best_end = alias_start;
+    }
+    if (best_off == 0xFFFF || best_end < p) return -1;
+    if (!special_caps) {
+        memset(caps, 0xFF, sizeof(uint32_t) * BRD_LEX_VM_MAX_SLOTS);
+        uint32_t is = fam->indent_slot, fs = fam->fence_slot;
+        caps[2 * is] = (uint32_t)p;
+        caps[2 * is + 1] = (uint32_t)indent_end;
+        caps[2 * fs] = (uint32_t)i;
+        caps[2 * fs + 1] = (uint32_t)fence_end;
+        caps[0] = (uint32_t)p;
+        caps[1] = (uint32_t)best_end;
+    }
+    *out_off = (uint16_t)best_off;
+    return best_end;
+}
+
 /* ── rule / state dispatch ────────────────────────────────────────────── */
 
 static int32_t state_try_impl(Mctx *c, uint32_t state, uint32_t pos,
@@ -1306,6 +1443,25 @@ static int32_t state_try_impl(Mctx *c, uint32_t state, uint32_t pos,
         } else if (sk == 7) {
             m = match_xml_no_content_begin_caps(c, (int)pos, p->simple_arg,
                                                 mcaps);
+        } else if (sk == BRD_LEX_VM_SIMPLE_FENCE) {
+            if (p->simple_arg >= g->fence_family_count) continue;
+            const BrdLexVmFenceFamily *fam = &g->fence_families[p->simple_arg];
+            if (fam->rule_count == 0) continue;
+            if (!FENCE_ENABLED()) {
+                if (fam->orig_prog >= g->prog_count) continue;
+                m = match_prog(c, fam->orig_prog, (int)pos, c->anchor,
+                               NULL, mcaps, -1);
+            } else {
+                uint16_t off = 0;
+                m = fence_family_try(c, fam, pos, mcaps, &off);
+                if (m < 0) {
+                    i += fam->rule_count - 1;
+                    continue;
+                }
+                if (fam->rule_first + off >= g->rule_count) continue;
+                ri = fam->rule_first + off;
+                FENCE_NOTE_HIT();
+            }
         } else {
             m = match_prog(c, r->prog, (int)pos, c->anchor, NULL,
                            mcaps, -1);
@@ -2191,5 +2347,16 @@ void brd_lex_vm_debug_set_rev(bool enabled)
 uint64_t brd_lex_vm_debug_rev_matches(void)
 {
     return rev_matches;
+}
+
+void brd_lex_vm_debug_set_fence(bool enabled)
+{
+    fence_off = !enabled;
+    fence_hits = 0;
+}
+
+uint64_t brd_lex_vm_debug_fence_hits(void)
+{
+    return fence_hits;
 }
 #endif

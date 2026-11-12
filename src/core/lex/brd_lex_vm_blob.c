@@ -25,10 +25,10 @@ extern const BrdLexVmBlob brd_lex_vm_blob_cpp;
 extern const BrdLexVmBlob brd_lex_vm_blob_python;
 
 #define BLOB_MAGIC 0x31584C42u
-#define BLOB_VERSION 2u
+#define BLOB_VERSION 3u
 #define BLOB_FLAGS_LE 1u
-#define BLOB_COUNT_FIELDS 17u
-#define BLOB_ARRAY_FIELDS 18u
+#define BLOB_COUNT_FIELDS 19u
+#define BLOB_ARRAY_FIELDS 20u
 #define BLOB_HEADER_SIZE (16u + 4u * (BLOB_COUNT_FIELDS + BLOB_ARRAY_FIELDS))
 #define BLOB_MAX_RAW (64u << 20)
 
@@ -36,7 +36,8 @@ enum {
     BLB_INS, BLB_PROGS, BLB_RULES, BLB_STATES, BLB_CAPMAPS, BLB_MASKS,
     BLB_STR_DATA, BLB_STR_OFFS, BLB_STR_LENS, BLB_LBSETS, BLB_LBALTS,
     BLB_LBMASK_IDS, BLB_TRIES, BLB_TRIE_NODES, BLB_TRIE_EDGES,
-    BLB_TRIE_WORDS, BLB_TRIE_PROGS, BLB_XML_BEGIN, BLB_ARRAY_COUNT
+    BLB_TRIE_WORDS, BLB_TRIE_PROGS, BLB_XML_BEGIN, BLB_FENCE_FAMILIES,
+    BLB_FENCE_SPECIALS, BLB_ARRAY_COUNT
 };
 
 enum {
@@ -44,7 +45,7 @@ enum {
     BLB_C_MASKS, BLB_C_STR_DATA_LEN, BLB_C_STR_COUNT, BLB_C_LBSETS,
     BLB_C_LBALTS, BLB_C_LBMASKS, BLB_C_TRIES, BLB_C_TRIE_NODES,
     BLB_C_TRIE_EDGES, BLB_C_TRIE_WORDS, BLB_C_TRIE_PROGS, BLB_C_XML_BEGIN,
-    BLB_COUNT_COUNT
+    BLB_C_FENCE_FAMILIES, BLB_C_FENCE_SPECIALS, BLB_COUNT_COUNT
 };
 
 enum {
@@ -62,7 +63,9 @@ enum {
     PACKED_TRIE_EDGE = 8u,
     PACKED_TRIE_WORD = 4u,
     PACKED_TRIE_PROG = 16u,
-    PACKED_XML_BEGIN = 8u
+    PACKED_XML_BEGIN = 8u,
+    PACKED_FENCE_FAMILY = 40u,
+    PACKED_FENCE_SPECIAL = 8u
 };
 
 static const BrdLexVmGrammar *g_grammar[BRD_LANG_COUNT];
@@ -256,8 +259,43 @@ static void unpack_trie_edges(const unsigned char *p, BrdLexVmTrieEdge *d,
 static void unpack_trie_words(const unsigned char *p, BrdLexVmTrieWord *d,
                               uint32_t n)
 {
-    for (uint32_t i = 0; i < n; i++, p += PACKED_TRIE_WORD, d++)
+    for (uint32_t i = 0; i < n; i++, p += PACKED_TRIE_WORD, d++) {
         d->len = rd_u16(p);
+        d->payload = rd_u16(p + 2);
+    }
+}
+
+static void unpack_fence_families(const unsigned char *p,
+                                  BrdLexVmFenceFamily *d, uint32_t n)
+{
+    for (uint32_t i = 0; i < n; i++, p += PACKED_FENCE_FAMILY, d++) {
+        d->rule_first = rd_u32(p);
+        d->trie = rd_u32(p + 4);
+        d->special_first = rd_u32(p + 8);
+        d->orig_prog = rd_u32(p + 12);
+        d->ws_mask = rd_u32(p + 16);
+        d->tail_mask = rd_u32(p + 20);
+        d->forbid_mask = rd_u32(p + 24);
+        d->rule_count = rd_u16(p + 28);
+        d->special_count = rd_u16(p + 30);
+        d->unknown_off = rd_u16(p + 32);
+        d->indent_slot = p[34];
+        d->fence_slot = p[35];
+        d->fence_a = p[36];
+        d->fence_b = p[37];
+        d->min_fence = p[38];
+    }
+}
+
+static void unpack_fence_specials(const unsigned char *p,
+                                  BrdLexVmFenceSpecial *d, uint32_t n)
+{
+    for (uint32_t i = 0; i < n; i++, p += PACKED_FENCE_SPECIAL, d++) {
+        d->gate_off = rd_u32(p);
+        d->rule_off = rd_u16(p + 4);
+        d->gate_len = p[6];
+        d->need_len = p[7];
+    }
 }
 
 static void unpack_trie_progs(const unsigned char *p, BrdLexVmTrieProg *d,
@@ -343,13 +381,15 @@ static const BrdLexVmGrammar *build_grammar(const BrdLexVmBlob *blob)
         sizeof(BrdLexVmLbAlt), sizeof(uint16_t), sizeof(BrdLexVmTrie),
         sizeof(BrdLexVmTrieNode), sizeof(BrdLexVmTrieEdge),
         sizeof(BrdLexVmTrieWord), sizeof(BrdLexVmTrieProg),
-        sizeof(BrdLexVmXmlBegin)
+        sizeof(BrdLexVmXmlBegin), sizeof(BrdLexVmFenceFamily),
+        sizeof(BrdLexVmFenceSpecial)
     };
     static const uint32_t k_packed[BLB_ARRAY_COUNT] = {
         PACKED_INS, PACKED_PROG, PACKED_RULE, PACKED_STATE, PACKED_CAPMAP,
         PACKED_MASK, 1u, 4u, 2u, PACKED_LBSET, PACKED_LBALT,
         PACKED_LBMASK_ID, PACKED_TRIE, PACKED_TRIE_NODE, PACKED_TRIE_EDGE,
-        PACKED_TRIE_WORD, PACKED_TRIE_PROG, PACKED_XML_BEGIN
+        PACKED_TRIE_WORD, PACKED_TRIE_PROG, PACKED_XML_BEGIN,
+        PACKED_FENCE_FAMILY, PACKED_FENCE_SPECIAL
     };
     uint32_t c[BLB_COUNT_COUNT];
     uint32_t o[BLB_ARRAY_COUNT];
@@ -398,6 +438,8 @@ static const BrdLexVmGrammar *build_grammar(const BrdLexVmBlob *blob)
     cnt[BLB_TRIE_WORDS] = c[BLB_C_TRIE_WORDS];
     cnt[BLB_TRIE_PROGS] = c[BLB_C_TRIE_PROGS];
     cnt[BLB_XML_BEGIN] = c[BLB_C_XML_BEGIN];
+    cnt[BLB_FENCE_FAMILIES] = c[BLB_C_FENCE_FAMILIES];
+    cnt[BLB_FENCE_SPECIALS] = c[BLB_C_FENCE_SPECIALS];
 
     if (cnt[BLB_INS] == 0 || cnt[BLB_PROGS] == 0 || cnt[BLB_RULES] == 0
         || cnt[BLB_STATES] == 0 || root >= cnt[BLB_STATES])
@@ -499,6 +541,16 @@ static const BrdLexVmGrammar *build_grammar(const BrdLexVmBlob *blob)
         g->xml_begin = (const BrdLexVmXmlBegin *)(buf + off[BLB_XML_BEGIN]);
         g->xml_begin_count = cnt[BLB_XML_BEGIN];
     }
+    if (cnt[BLB_FENCE_FAMILIES]) {
+        g->fence_families =
+            (const BrdLexVmFenceFamily *)(buf + off[BLB_FENCE_FAMILIES]);
+        g->fence_family_count = cnt[BLB_FENCE_FAMILIES];
+    }
+    if (cnt[BLB_FENCE_SPECIALS]) {
+        g->fence_specials =
+            (const BrdLexVmFenceSpecial *)(buf + off[BLB_FENCE_SPECIALS]);
+        g->fence_special_count = cnt[BLB_FENCE_SPECIALS];
+    }
 
     unpack_ins(raw + o[BLB_INS], (BrdLexVmIns *)(buf + off[BLB_INS]),
                cnt[BLB_INS]);
@@ -564,6 +616,16 @@ static const BrdLexVmGrammar *build_grammar(const BrdLexVmBlob *blob)
         unpack_xml_begin(raw + o[BLB_XML_BEGIN],
                          (BrdLexVmXmlBegin *)(buf + off[BLB_XML_BEGIN]),
                          cnt[BLB_XML_BEGIN]);
+    if (cnt[BLB_FENCE_FAMILIES])
+        unpack_fence_families(raw + o[BLB_FENCE_FAMILIES],
+                              (BrdLexVmFenceFamily *)
+                                  (buf + off[BLB_FENCE_FAMILIES]),
+                              cnt[BLB_FENCE_FAMILIES]);
+    if (cnt[BLB_FENCE_SPECIALS])
+        unpack_fence_specials(raw + o[BLB_FENCE_SPECIALS],
+                              (BrdLexVmFenceSpecial *)
+                                  (buf + off[BLB_FENCE_SPECIALS]),
+                              cnt[BLB_FENCE_SPECIALS]);
 
 done:
     free(raw);

@@ -1064,6 +1064,78 @@ UTEST(lex_a_flat, nested_markdown_fences)
     brd_lex_vm_free(vm);
 }
 
+UTEST(lex_a_flat, md_fence_family_preserves_spans)
+{
+    static const char text[] =
+        "# H\n"
+        "\n"
+        "  ```json\n"
+        "  {\"a\": 1}\n"
+        "  ```\n"
+        "\n"
+        "~~~yaml\n"
+        "k: v\n"
+        "~~~\n"
+        "\n"
+        "```C#\n"
+        "var x = 1;\n"
+        "```\n"
+        "\n"
+        "```css.erb\n"
+        "a {}\n"
+        "```\n"
+        "\n"
+        "```{.python}\n"
+        "x = 1\n"
+        "```\n"
+        "\n"
+        "````\n"
+        "plain\n"
+        "````\n"
+        "\n"
+        "```nosuch foo=1\n"
+        "unknown\n"
+        "```\n"
+        "\n"
+        "```json `bad`\n"
+        "not a fence\n"
+        "```\n"
+        "\n"
+        "text **bold** and `code`\n";
+    const BrdLexVmGrammar *g = brd_lex_vm_grammar(BRD_LANG_MD);
+    ASSERT_TRUE(g != NULL);
+    enum { CAP = 4096 };
+    static BrdLexVmSpan fast[CAP], slow[CAP];
+    bool overflow = false;
+
+    brd_lex_vm_debug_set_fence(true);
+    BrdLexVm *vm = brd_lex_vm_new(g);
+    ASSERT_TRUE(vm != NULL);
+    int nf = brd_lex_vm_text_flat(vm, (const uint8_t *)text,
+                                  (uint32_t)strlen(text), fast, CAP,
+                                  &overflow);
+    ASSERT_FALSE(overflow);
+    ASSERT_TRUE(brd_lex_vm_debug_fence_hits() > 0);
+    brd_lex_vm_free(vm);
+
+    brd_lex_vm_debug_set_fence(false);
+    vm = brd_lex_vm_new(g);
+    ASSERT_TRUE(vm != NULL);
+    int ns = brd_lex_vm_text_flat(vm, (const uint8_t *)text,
+                                  (uint32_t)strlen(text), slow, CAP,
+                                  &overflow);
+    ASSERT_FALSE(overflow);
+    brd_lex_vm_free(vm);
+    brd_lex_vm_debug_set_fence(true);
+
+    ASSERT_EQ(nf, ns);
+    for (int i = 0; i < nf; i++) {
+        ASSERT_EQ(fast[i].start, slow[i].start);
+        ASSERT_EQ(fast[i].end, slow[i].end);
+        ASSERT_EQ(fast[i].kind, slow[i].kind);
+    }
+}
+
 UTEST(lex_a_flat, json_background_spaces)
 {
     const BrdLexVmGrammar *g = brd_lex_vm_grammar(BRD_LANG_JSON);
