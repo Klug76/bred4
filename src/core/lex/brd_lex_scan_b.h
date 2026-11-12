@@ -17,10 +17,12 @@
 #define LS_FENCE_SHIFT  5u
 #define LS_FENCE_MASK   0x0E0u
 /* Multi-line string that continues on the next row: C# verbatim
- * (@"...") and PowerShell here-string (@" ... "@). LS_MLDQ says the
- * delimiter is a double quote, else a single quote. */
+ * (@"..."), PowerShell here-string (@" ... "@) and Python triple-quoted
+ * strings. LS_MLDQ says the delimiter is a double quote, else a single
+ * quote; LS_MLTRIPLE marks the three-quote form. */
 #define LS_MLSTR        0x100u
 #define LS_MLDQ         0x200u
+#define LS_MLTRIPLE     0x400u
 
 /* How a string marks a delimiter as content: a backslash, a doubled
  * delimiter, or PowerShell's backtick (double quotes) plus doubling. */
@@ -66,6 +68,8 @@ static inline void emit(EmitCtx *e, int start, int end, int kind)
 /* Shared with the cross-row state machine and the slice seed. */
 bool next_doubled_char(const uint8_t *s, uint32_t from, uint32_t to,
                        uint8_t ch, uint32_t *out);
+bool next_triple_char(const uint8_t *s, uint32_t from, uint32_t to,
+                      uint8_t quote, uint32_t *out);
 bool next_quoted_char(const uint8_t *s, uint32_t from, uint32_t to,
                       uint8_t quote, uint8_t esc, uint32_t *out);
 bool ps_escaped_tail(const uint8_t *s, uint32_t from, uint32_t to,

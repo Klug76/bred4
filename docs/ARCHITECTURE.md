@@ -425,9 +425,9 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
   `types/brd_lex_vm_blob_<lang>.c` (A-таблицы: raw-deflate блоб; лениво
   разжимается в `brd_lex_vm_blob.c` при первом attach языка и кэшируется на
   процесс); `brd_bracket` (T7/T7.1) остаётся в `core/`.
-- Языки: B-таблицы — 21; A-таблицы — 18 (JSON, INI, BAT, HTML, JS, TS,
-  C#, PS, CSS, XML, MD, PHP, YAML/Unity, ShaderLab, HLSL, Haxe, AS3, C/C++);
-  CSV/SCSV/TSV — flat-сканер столбцов в B (без VM), см. §12.2.
+- Языки: B-таблицы — 22; A-таблицы — 19 (JSON, INI, BAT, HTML, JS, TS,
+  C#, PS, CSS, XML, MD, PHP, YAML/Unity, ShaderLab, HLSL, Haxe, AS3, C/C++,
+  Python); CSV/SCSV/TSV — flat-сканер столбцов в B (без VM), см. §12.2.
   B — фолбэк для длинных строк/отказа A.
   Для YAML бинарные `.asset/.meta` (Unity) автоподсветку не получают: auto-attach
   пропускается по `BrdFile.is_binary`.
@@ -553,7 +553,7 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
   (путь, затем sniff; для `.csv` — ещё диалект по первой строке) > мастер
   `syntax_highlight`. Смена языка при Save As/Reload As пересчитывается; `lang`
   переживает перезапуск (MRU v2, recovery v4; старые версии отвергаются).
-- UI: View → Syntax (Auto/Off/21 язык), кнопка-иконка Syntax ▼
+- UI: View → Syntax (Auto/Off/22 языка), кнопка-иконка Syntax ▼
   (`TBSTYLE_DROPDOWN`, иконка 12 из `tools24.bmp`, тултип с текущим языком);
   Tools → Settings: мастер `syntax_highlight` и страница Current type
   (Auto/On/Off + выбор языка); MRU/recovery поле `lang`.
@@ -598,9 +598,9 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
   проверяет style-коды в `BrdGlyphPos`. Прототип B (`lex_probe1/b_runtime`):
   Release 240–1161 МБ/с, Debug 82–479, кадр ≤24 мкс, approx 0.024–0.090 мс;
   согласие с oracle 80–99%.
-- Golden (18 A-языков, 20 фикстур; 50/50 кейсов): cpp 99.44/98.4, c_sample 76.22/96.2
+- Golden (19 A-языков, 21 фикстура; 51/51 кейсов): cpp 99.44/98.4, c_sample 76.22/96.2
   (свойство грамматик C vs C++, не движка), MD 100/97.0, PHP 100/99.6,
-  остальные 100/100. Пороги и отчёт — `lex_a_golden.md`.
+  Python 99.12/99.7, остальные 100/100. Пороги и отчёт — `lex_a_golden.md`.
 - CSV/SCSV/TSV — B-тесты: цикл классов на 12+ столбцах, кавычки/`""`,
   десятичная запятая, срезы с переносом `csv_col` (`tests/test_brd_lex.c`,
   `test_brd_lex_a_doc.c`).

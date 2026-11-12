@@ -12,6 +12,8 @@ K_KEYWORD = 3
 K_NUMBER = 4
 K_CONST = 5
 K_TYPE = 6
+K_FUNCTION = 7
+K_VARIABLE = 8
 K_TAG = 12
 K_ATTR = 13
 K_MARKUP = 14
@@ -33,6 +35,7 @@ LANG_CSV_TAB = 13
 
 F_ICASE = 1
 F_PREPROC = 2
+F_TRIPLE = 4
 
 JS_KEYWORDS = {
     "break": K_KEYWORD, "case": K_KEYWORD, "catch": K_KEYWORD,
@@ -182,6 +185,58 @@ SHADERLAB_KEYWORDS = {
     "GrabPass": K_KEYWORD, "UsePass": K_KEYWORD, "Stencil": K_KEYWORD,
     "CGPROGRAM": K_KEYWORD, "ENDCG": K_KEYWORD,
     "HLSLPROGRAM": K_KEYWORD, "ENDHLSL": K_KEYWORD,
+}
+
+PYTHON_KEYWORDS = {
+    "and": K_KEYWORD, "as": K_KEYWORD, "assert": K_KEYWORD,
+    "async": K_KEYWORD, "await": K_KEYWORD, "break": K_KEYWORD,
+    "class": K_KEYWORD, "continue": K_KEYWORD, "def": K_KEYWORD,
+    "del": K_KEYWORD, "elif": K_KEYWORD, "else": K_KEYWORD,
+    "except": K_KEYWORD, "finally": K_KEYWORD, "for": K_KEYWORD,
+    "from": K_KEYWORD, "global": K_KEYWORD, "if": K_KEYWORD,
+    "import": K_KEYWORD, "in": K_KEYWORD, "is": K_KEYWORD,
+    "lambda": K_KEYWORD, "nonlocal": K_KEYWORD, "not": K_KEYWORD,
+    "or": K_KEYWORD, "pass": K_KEYWORD, "raise": K_KEYWORD,
+    "return": K_KEYWORD, "try": K_KEYWORD, "while": K_KEYWORD,
+    "with": K_KEYWORD, "yield": K_KEYWORD,
+    "True": K_CONST, "False": K_CONST, "None": K_CONST,
+    "NotImplemented": K_CONST, "Ellipsis": K_CONST, "__debug__": K_CONST,
+    "self": K_VARIABLE, "cls": K_VARIABLE,
+    "bool": K_TYPE, "bytearray": K_TYPE, "bytes": K_TYPE,
+    "complex": K_TYPE, "dict": K_TYPE, "float": K_TYPE,
+    "frozenset": K_TYPE, "int": K_TYPE, "list": K_TYPE,
+    "memoryview": K_TYPE, "object": K_TYPE, "range": K_TYPE,
+    "set": K_TYPE, "slice": K_TYPE, "str": K_TYPE,
+    "tuple": K_TYPE, "type": K_TYPE,
+    "BaseException": K_TYPE, "Exception": K_TYPE,
+    "ArithmeticError": K_TYPE, "AssertionError": K_TYPE,
+    "AttributeError": K_TYPE, "BufferError": K_TYPE,
+    "EOFError": K_TYPE, "ImportError": K_TYPE, "IndexError": K_TYPE,
+    "KeyError": K_TYPE, "LookupError": K_TYPE, "MemoryError": K_TYPE,
+    "NameError": K_TYPE, "NotImplementedError": K_TYPE,
+    "OSError": K_TYPE, "RuntimeError": K_TYPE,
+    "StopIteration": K_TYPE, "SyntaxError": K_TYPE,
+    "SystemError": K_TYPE, "TypeError": K_TYPE, "ValueError": K_TYPE,
+    "Warning": K_TYPE,
+    "abs": K_FUNCTION, "aiter": K_FUNCTION, "all": K_FUNCTION,
+    "anext": K_FUNCTION, "any": K_FUNCTION, "ascii": K_FUNCTION,
+    "bin": K_FUNCTION, "breakpoint": K_FUNCTION, "callable": K_FUNCTION,
+    "chr": K_FUNCTION, "classmethod": K_FUNCTION, "compile": K_FUNCTION,
+    "delattr": K_FUNCTION, "dir": K_FUNCTION, "divmod": K_FUNCTION,
+    "enumerate": K_FUNCTION, "eval": K_FUNCTION, "exec": K_FUNCTION,
+    "filter": K_FUNCTION, "format": K_FUNCTION, "getattr": K_FUNCTION,
+    "globals": K_FUNCTION, "hasattr": K_FUNCTION, "hash": K_FUNCTION,
+    "help": K_FUNCTION, "hex": K_FUNCTION, "id": K_FUNCTION,
+    "input": K_FUNCTION, "isinstance": K_FUNCTION,
+    "issubclass": K_FUNCTION, "iter": K_FUNCTION, "len": K_FUNCTION,
+    "locals": K_FUNCTION, "map": K_FUNCTION, "max": K_FUNCTION,
+    "min": K_FUNCTION, "next": K_FUNCTION, "oct": K_FUNCTION,
+    "open": K_FUNCTION, "ord": K_FUNCTION, "pow": K_FUNCTION,
+    "print": K_FUNCTION, "property": K_FUNCTION, "repr": K_FUNCTION,
+    "reversed": K_FUNCTION, "round": K_FUNCTION, "setattr": K_FUNCTION,
+    "sorted": K_FUNCTION, "staticmethod": K_FUNCTION,
+    "sum": K_FUNCTION, "super": K_FUNCTION, "vars": K_FUNCTION,
+    "zip": K_FUNCTION, "__import__": K_FUNCTION,
 }
 
 CPP_KEYWORDS = {
@@ -390,6 +445,11 @@ LANGS = [
         "name": "CPP", "kind": LANG_PLAIN, "flags": F_PREPROC,
         "line_comments": ["//"], "block": ("/*", "*/"),
         "quotes": '"\'', "keywords": CPP_KEYWORDS,
+    },
+    {
+        "name": "PYTHON", "kind": LANG_PLAIN, "flags": F_TRIPLE,
+        "line_comments": ["#"], "block": None,
+        "quotes": '"\'', "keywords": PYTHON_KEYWORDS,
     },
 ]
 

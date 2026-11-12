@@ -77,6 +77,7 @@ LANGS = [
     ("haxe", "haxe", "haxe.tmLanguage.json", "source.hx"),
     ("as3", "as3", "AS3.tmLanguage.json", "source.actionscript.3"),
     ("cpp", "cpp", "cpp.tmLanguage.json", "source.cpp"),
+    ("python", "python", "MagicPython.tmLanguage.json", "source.python"),
 ]
 
 # Not emitted into C yet (A5): compiled on demand to report skip/backref
@@ -99,6 +100,7 @@ PROBE_LANGS = {
     "haxe": ("haxe", "haxe.tmLanguage.json", "source.hx"),
     "as3": ("as3", "AS3.tmLanguage.json", "source.actionscript.3"),
     "cpp": ("cpp", "cpp.tmLanguage.json", "source.cpp"),
+    "python": ("python", "MagicPython.tmLanguage.json", "source.python"),
 }
 
 SCOPE_ALIASES = {

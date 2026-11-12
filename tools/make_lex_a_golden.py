@@ -42,6 +42,7 @@ FIXTURES = [
     ("as3", "as3.as"),
     ("cpp", "cpp.cpp"),
     ("c_sample", "c.c"),
+    ("python", "python.py"),
 ]
 
 

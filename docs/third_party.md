@@ -1,7 +1,8 @@
 # Сторонние компоненты и лицензии
 
-Статус: грамматики вендорены 2026-11-07…11 (A1 и волна 2); состав сверен с
-`tools/grammars/manifest.json`, лицензии — ниже. Новых языков вне таблицы нет.
+Статус: грамматики вендорены 2026-11-07…12 (A1, волна 2 и Python);
+состав сверен с `tools/grammars/manifest.json`, лицензии — ниже. Языков
+вне таблицы нет.
 
 ## Грамматики подсветки (`tools/grammars/<lang>/`)
 
@@ -33,13 +34,20 @@ MIT (`LICENSE.vscode.txt` скопирован в `tools/grammars/`). Отдел
 | Haxe | `haxe/haxe.tmLanguage.json` (plist→JSON) | MIT (vshaxe/haxe-TmLanguage, commit `c1d8b9ba`) | vendored 10.11 |
 | ActionScript 3 | `as3/AS3.tmLanguage.json` (plist→JSON) | Apache-2.0 (BowlerHatLLC/vscode-as3mxml, commit `fd5f91a7`) | vendored 10.11 |
 | C/C++ | `cpp/cpp.tmLanguage.json` (+ `c.tmLanguage.json`, `cpp.embedded.macro.tmLanguage.json`, `language-configuration.json`) | VS Code MIT (Microsoft) | vendored 10.11 |
+| Python | `python/MagicPython.tmLanguage.json` (+ `language-configuration.json`, `LICENSE.magicpython`) | VS Code MIT; upstream MagicStack/MagicPython MIT | vendored 12.11 |
+
+`extensions/python/syntaxes/MagicRegExp.tmLanguage.json` не вендорен: MagicPython
+на него не ссылается, а его регистрация как `source.regexp.python` подмешивается
+в md/cpp-грамматики (raw regex strings, fenced `regexp_python`) и меняет их
+A-блобы вне задачи Python.
 
 ## Конфигурации языка (`tools/langdefs.py`)
 
 Пары скобок и autoClosingPairs перенесены из встроенных
 `extensions/*/language-configuration.json` VS Code, commit `90ca413d`
 (`json`, `javascript`, `typescript-basics`, `css`, `html`, `xml`,
-`markdown-basics`, `php`, `csharp`, `powershell`, `cpp`). Лицензия — VS Code MIT
+`markdown-basics`, `php`, `csharp`, `powershell`, `cpp`, `python`). Лицензия —
+VS Code MIT
 (`tools/grammars/LICENSE.vscode.txt`). Данные входят в генерируемую таблицу
 `src/core/lex/brd_lang_table.c`. Для INI и Batch встроенного конфига в VS Code
 нет — сохранён прежний набор `()[]{}`; у CSV пар нет. YAML-конфигурация взята из

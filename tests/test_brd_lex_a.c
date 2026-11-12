@@ -1318,6 +1318,7 @@ static const GoldFixture k_gold_fixtures[] = {
     { BRD_LANG_AS3, "as3" },
     { BRD_LANG_CPP, "cpp" },
     { BRD_LANG_CPP, "c_sample" },
+    { BRD_LANG_PYTHON, "python" },
 };
 
 UTEST(lex_a_golden, coverage)
@@ -1511,6 +1512,15 @@ UTEST(lex_a_golden, cpp)
     GoldStats st;
     gold_run(utest_result, BRD_LANG_CPP, "cpp", &st);
     gold_report("cpp", &st);
+    ASSERT_TRUE(gold_agree_pct(&st) >= 99.0);
+    ASSERT_TRUE(gold_class_pct(&st) >= 98.0);
+}
+
+UTEST(lex_a_golden, python)
+{
+    GoldStats st;
+    gold_run(utest_result, BRD_LANG_PYTHON, "python", &st);
+    gold_report("python", &st);
     ASSERT_TRUE(gold_agree_pct(&st) >= 99.0);
     ASSERT_TRUE(gold_class_pct(&st) >= 98.0);
 }

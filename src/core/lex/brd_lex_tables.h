@@ -23,3 +23,4 @@ extern const BrdLexTable brd_lex_table_hlsl;
 extern const BrdLexTable brd_lex_table_haxe;
 extern const BrdLexTable brd_lex_table_as3;
 extern const BrdLexTable brd_lex_table_cpp;
+extern const BrdLexTable brd_lex_table_python;

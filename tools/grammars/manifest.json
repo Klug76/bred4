@@ -318,6 +318,27 @@
           "status": "ok"
         }
       ]
+    },
+    "python": {
+      "api_error": null,
+      "files": [
+        {
+          "name": "MagicPython.tmLanguage.json",
+          "path": "python/MagicPython.tmLanguage.json",
+          "url": "https://raw.githubusercontent.com/microsoft/vscode/90ca413deb758b0b07058d6401c2608423635eb3/extensions/python/syntaxes/MagicPython.tmLanguage.json",
+          "bytes": 101610,
+          "sha256": "ca981430eb3df004f4955bb7cba51ad06c4d8408d168c81eec7059d7d9aec5c8",
+          "status": "ok"
+        },
+        {
+          "name": "language-configuration.json",
+          "path": "python/language-configuration.json",
+          "url": "https://raw.githubusercontent.com/microsoft/vscode/90ca413deb758b0b07058d6401c2608423635eb3/extensions/python/language-configuration.json",
+          "bytes": 1923,
+          "sha256": "141f93a99e92b9d399cbe4e18f36757fc6bcb94df765607b57b149c1749fda28",
+          "status": "ok"
+        }
+      ]
     }
   },
   "external": [
