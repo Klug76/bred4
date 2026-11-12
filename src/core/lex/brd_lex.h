@@ -45,6 +45,8 @@ typedef enum {
     BRD_LEX_MODE_BAT,
     BRD_LEX_MODE_CSV,
     BRD_LEX_MODE_PHP,
+    BRD_LEX_MODE_CSV_SEMI,
+    BRD_LEX_MODE_CSV_TAB,
 } BrdLexMode;
 
 typedef enum {

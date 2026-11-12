@@ -661,14 +661,6 @@ UTEST_F(DocFixture, batch_crlf_line_end)
     EXPECT_EQ(BRD_LEX_K_KEYWORD, kind);
 }
 
-UTEST_F(DocFixture, incremental_csv)
-{
-    ASSERT_TRUE(open_text(utest_fixture,
-                          "a,b,c\n1,2,3\n\"x\",y,z\n",
-                          BRD_LANG_CSV));
-    run_incremental(utest_result, utest_fixture->doc, BRD_LANG_CSV, "a");
-}
-
 UTEST_F(DocFixture, incremental_html)
 {
     ASSERT_TRUE(open_text(utest_fixture,
@@ -1312,16 +1304,18 @@ UTEST_F(DocFixture, slice_seed_boundary_states)
               slice_kind_at("var a=1;// tail\n", BRD_LANG_JS, 11, 15, 11));
 }
 
-/* Doubled delimiters are content, not a close: CSV fields and C# verbatim
- * strings keep the window in STRING, including a pair that straddles the
- * slice boundary. */
+/* Doubled delimiters are content, not a close: a CSV field keeps its column
+ * class across the slice boundary, and C# verbatim strings stay STRING. */
 UTEST_F(DocFixture, slice_seed_doubled_quotes)
 {
     (void)utest_fixture;
     const char *csv = "x,\"aa\"\"bb cc\",y\n";
-    EXPECT_EQ(BRD_LEX_K_STRING, slice_kind_at(csv, BRD_LANG_CSV, 7, 15, 7));
-    EXPECT_EQ(BRD_LEX_K_STRING, slice_kind_at(csv, BRD_LANG_CSV, 7, 15, 10));
-    EXPECT_EQ(BRD_LEX_K_STRING, slice_kind_at(csv, BRD_LANG_CSV, 6, 15, 6));
+    EXPECT_EQ(BRD_LEX_K_PUNCT,  slice_kind_at(csv, BRD_LANG_CSV, 0, 15, 0));
+    EXPECT_EQ(BRD_LEX_K_KEYWORD, slice_kind_at(csv, BRD_LANG_CSV, 7, 15, 7));
+    EXPECT_EQ(BRD_LEX_K_KEYWORD, slice_kind_at(csv, BRD_LANG_CSV, 7, 15, 10));
+    EXPECT_EQ(BRD_LEX_K_KEYWORD, slice_kind_at(csv, BRD_LANG_CSV, 6, 15, 6));
+    EXPECT_EQ(BRD_LEX_K_KEYWORD, slice_kind_at(csv, BRD_LANG_CSV, 0, 15, 13));
+    EXPECT_EQ(BRD_LEX_K_FUNCTION, slice_kind_at(csv, BRD_LANG_CSV, 0, 15, 14));
     EXPECT_EQ(BRD_LEX_K_STRING,
               slice_kind_at("var s=@\"ab\"\"cd\";\n", BRD_LANG_CS, 12, 16, 12));
 }

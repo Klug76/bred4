@@ -82,6 +82,23 @@ BrdLang brd_lang_detect(const char *utf8_path, const char *first_line,
                         size_t line_len)
 {
     BrdLang lang = brd_lang_from_path(utf8_path);
+    if (lang == BRD_LANG_CSV) {
+        size_t comma = 0, semi = 0, tab = 0;
+        int quoted = 0;
+        for (size_t i = 0; first_line && i < line_len; i++) {
+            char c = first_line[i];
+            if (c == '"') {
+                quoted = !quoted;
+            } else if (!quoted) {
+                if (c == ',') comma++;
+                else if (c == ';') semi++;
+                else if (c == '\t') tab++;
+            }
+        }
+        if (semi > comma && semi > tab) return BRD_LANG_SCSV;
+        if (tab > comma && tab > semi) return BRD_LANG_TSV;
+        return BRD_LANG_CSV;
+    }
     if (lang != BRD_LANG_NONE) return lang;
     return brd_lang_sniff(first_line, line_len);
 }

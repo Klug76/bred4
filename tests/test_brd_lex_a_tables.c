@@ -230,11 +230,6 @@ UTEST(lex_a_tables, bat)
     check_grammar(utest_result, BRD_LANG_BAT, "bat");
 }
 
-UTEST(lex_a_tables, csv)
-{
-    check_grammar(utest_result, BRD_LANG_CSV, "csv");
-}
-
 UTEST(lex_a_tables, html)
 {
     check_grammar(utest_result, BRD_LANG_HTML, "html");
@@ -314,6 +309,9 @@ UTEST(lex_a_tables, unsupported_languages)
 {
     static const BrdLang unsupported[] = {
         BRD_LANG_NONE,
+        BRD_LANG_CSV,
+        BRD_LANG_SCSV,
+        BRD_LANG_TSV,
     };
     for (size_t i = 0; i < sizeof(unsupported) / sizeof(unsupported[0]); i++)
         ASSERT_TRUE(brd_lex_vm_grammar(unsupported[i]) == NULL);
@@ -324,7 +322,7 @@ UTEST(lex_a_tables, stable_registry)
     ASSERT_TRUE(brd_lex_vm_grammar(BRD_LANG_JSON)
                 == brd_lex_vm_grammar(BRD_LANG_JSON));
     ASSERT_TRUE(brd_lex_vm_grammar(BRD_LANG_BAT)
-                != brd_lex_vm_grammar(BRD_LANG_CSV));
+                != brd_lex_vm_grammar(BRD_LANG_JSON));
 }
 
 #if defined(FLO_DEBUG_MODE) && FLO_DEBUG_MODE > 0

@@ -371,15 +371,17 @@ toggle; core/win32-тесты (`test_brd_bracket`, `render.bracket_fills`,
 
 ## M7.6 — Синтаксическая подсветка (T10)
 
-**СДЕЛАНО (2026-11-07; волна 2 и VM-perf — 2026-11-12).** B и A — 19 языков
+**СДЕЛАНО (2026-11-07; волна 2, VM-perf и CSV-flat — 2026-11-12).** B — 21 язык
 (JSON, INI, BAT, CSV, HTML, JS, TS, C#, PS, CSS, XML, MD, PHP, YAML/Unity,
-ShaderLab, HLSL, Haxe, AS3, C/C++); A — TextMate/Pike-VM с watermark/`pad`/
+ShaderLab, HLSL, Haxe, AS3, C/C++, SCSV, TSV); A — 18 (те же без CSV/SCSV/TSV:
+их обслуживает flat-сканер столбцов в B, без VM, число столбцов не
+ограничено). A — TextMate/Pike-VM с watermark/`pad`/
 фоном/капами, B — фолбэк для длинных строк и отказа A. H4 (реестр/sniff,
 `lang` в MRU/recovery, UI, тема) и T7.1 — A7.1–A7.5; A7.7 (A-таблицы TS/C#/PS)
 и A8 (trie/AC, память MD, мега-строки) закрыты 07.11. VM-perf 11–12.11:
 V4 — обратный матчер bounded lookbehind (Debug ×2.05/×2.31), V5 — канонизация
 possessive; Release `sample.cpp` 130.9 мс, `brd_doc.c` 167.2 мс (×4.96/×4.37
-к baseline V1). Golden 51/51: cpp 99.44/98.4, MD 100/97.0, PHP 100/99.6,
+к baseline V1). Golden 50/50: cpp 99.44/98.4, MD 100/97.0, PHP 100/99.6,
 остальные 100/100. Остаток — **A9**: финальные доки (сделаны 12.11) и ручная
 GUI/Release-приёмка по указанию автора; V2-остаток и V6 — backlog.
 

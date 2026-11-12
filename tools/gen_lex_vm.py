@@ -60,7 +60,6 @@ LANGS = [
     ("json", "json", "JSON.tmLanguage.json", "source.json"),
     ("ini", "ini", "ini.tmLanguage.json", "source.ini"),
     ("bat", "bat", "batchfile.tmLanguage.json", "source.batchfile"),
-    ("csv", "csv", "csv.tmLanguage.json", "text.csv"),
     ("html", "html", "html.tmLanguage.json", "text.html.basic"),
     ("js", "javascript", "JavaScript.tmLanguage.json", "source.js"),
     ("css", "css", "css.tmLanguage.json", "source.css"),

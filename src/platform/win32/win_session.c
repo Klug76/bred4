@@ -7,8 +7,9 @@
 #include <string.h>
 #include <wchar.h>
 
-/* Per-file language wins; "" means auto (name, then first-line sniff).
- * Binary files never get an automatic language (Unity .asset/.meta). */
+/* Per-file language wins; "" means auto (name, then first-line sniff, with
+ * the .csv delimiter dialect selected from the first line). Binary files
+ * never get an automatic language (Unity .asset/.meta). */
 static void attach_language(BrdDoc *doc, const WCHAR *path,
                             const char *lang_name, bool is_binary)
 {
@@ -30,16 +31,15 @@ static void attach_language(BrdDoc *doc, const WCHAR *path,
         brd_lex_attach(doc, BRD_LANG_NONE);
         return;
     }
+    char utf8[MAX_PATH * 3];
+    const char *path_utf8 = NULL;
     if (path && path[0]) {
-        char utf8[MAX_PATH * 3];
         int n = WideCharToMultiByte(CP_UTF8, 0, path, -1, utf8,
                                     (int)sizeof(utf8), NULL, NULL);
-        if (n > 1) lang = brd_lang_from_path(utf8);
+        if (n > 1) path_utf8 = utf8;
     }
-    if (lang == BRD_LANG_NONE) {
-        BrdLineBytes lb = brd_doc_line_bytes(doc, 0);
-        lang = brd_lang_sniff((const char *)lb.ptr, lb.len);
-    }
+    BrdLineBytes lb = brd_doc_line_bytes(doc, 0);
+    lang = brd_lang_detect(path_utf8, (const char *)lb.ptr, lb.len);
     brd_lex_attach(doc, lang);
 }
 

@@ -423,8 +423,9 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
   `types/brd_lex_vm_blob_<lang>.c` (A-таблицы: raw-deflate блоб; лениво
   разжимается в `brd_lex_vm_blob.c` при первом attach языка и кэшируется на
   процесс); `brd_bracket` (T7/T7.1) остаётся в `core/`.
-- Языки: B-таблицы — 19; A-таблицы — 19 (JSON, INI, BAT, CSV, HTML, JS, TS,
+- Языки: B-таблицы — 21; A-таблицы — 18 (JSON, INI, BAT, HTML, JS, TS,
   C#, PS, CSS, XML, MD, PHP, YAML/Unity, ShaderLab, HLSL, Haxe, AS3, C/C++);
+  CSV/SCSV/TSV — flat-сканер столбцов в B (без VM), см. §12.2.
   B — фолбэк для длинных строк/отказа A.
   Для YAML бинарные `.asset/.meta` (Unity) автоподсветку не получают: auto-attach
   пропускается по `BrdFile.is_binary`.
@@ -468,6 +469,12 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
   (block comment / MD fence / MD table / CDATA) — отдельный байт на строку,
   дозаполняется вперёд не более чем на 2048 строк, дальше нейтральный fallback.
   `lex_valid_to` остаётся 0, пока A не появится. B→A меняет только цвета (принято).
+- **CSV/SCSV/TSV** — flat-сканер столбцов в B: строка режется по `,`/`;`/`\t`
+  вне двойных кавычек (`""` — escaped quote; TSV без кавычек), спан поля
+  включает завершающий разделитель, класс циклится по 10 (PUNCT, KEYWORD,
+  FUNCTION, COMMENT, STRING, VARIABLE, NUMBER, TYPE, MARKUP, CONST), число
+  столбцов не ограничено. `SliceSeed.csv_col` переносит номер столбца через
+  срез. A-грамматики у этих языков нет; `lex_valid_to` не используется.
 - Капы: строка 32 КБ — A её не сканирует, `pad[row] = pad[row+1]` (стек не
   меняется), рендер идёт через B-срез; документ 16 МБ — подсветка off с причиной
   (`lex_off`), `pad` обнуляется, снятие — повторный attach.
@@ -529,14 +536,15 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
 - Реестр: `tools/langdefs.py` (расширения, точные имена, литеральные first-line
   префиксы, пары скобок и autoClosingPairs) → `src/core/lex/brd_lang_table.{h,c}`
   генератором `tools/gen_lang_table.py`; `brd_lang_sniff`/`brd_lang_detect` — только
-  когда путь не дал язык. Пары скобок и autoClosingPairs перенесены из VS Code
-  `language-configuration.json` (A7.5); полные глобы/`firstLineMatch`-регексы не
-  используются.
+  когда путь не дал язык. Для `.csv` `brd_lang_detect` по первой строке считает
+  `,`/`;`/`\t` вне кавычек и выбирает CSV/SCSV/TSV (ничья → CSV). Пары скобок и
+  autoClosingPairs перенесены из VS Code `language-configuration.json` (A7.5);
+  полные глобы/`firstLineMatch`-регексы не используются.
 - Приоритет: per-file (recovery/MRU `lang=`) > per-type (`[highlight]`) > авто
-  (путь, затем sniff) > мастер `syntax_highlight`. Смена языка при Save As/Reload As
-  пересчитывается; `lang` переживает перезапуск (MRU v2, recovery v4; старые
-  версии отвергаются).
-- UI: View → Syntax (Auto/Off/19 языков), кнопка-иконка Syntax ▼
+  (путь, затем sniff; для `.csv` — ещё диалект по первой строке) > мастер
+  `syntax_highlight`. Смена языка при Save As/Reload As пересчитывается; `lang`
+  переживает перезапуск (MRU v2, recovery v4; старые версии отвергаются).
+- UI: View → Syntax (Auto/Off/21 язык), кнопка-иконка Syntax ▼
   (`TBSTYLE_DROPDOWN`, иконка 12 из `tools24.bmp`, тултип с текущим языком);
   Tools → Settings: мастер `syntax_highlight` и страница Current type
   (Auto/On/Off + выбор языка); MRU/recovery поле `lang`.
@@ -573,9 +581,12 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
   проверяет style-коды в `BrdGlyphPos`. Прототип B (`lex_probe1/b_runtime`):
   Release 240–1161 МБ/с, Debug 82–479, кадр ≤24 мкс, approx 0.024–0.090 мс;
   согласие с oracle 80–99%.
-- Golden (19 A-языков, 51 фикстура): cpp 99.44/98.4, c_sample 76.22/96.2
+- Golden (18 A-языков, 20 фикстур; 50/50 кейсов): cpp 99.44/98.4, c_sample 76.22/96.2
   (свойство грамматик C vs C++, не движка), MD 100/97.0, PHP 100/99.6,
   остальные 100/100. Пороги и отчёт — `lex_a_golden.md`.
+- CSV/SCSV/TSV — B-тесты: цикл классов на 12+ столбцах, кавычки/`""`,
+  десятичная запятая, срезы с переносом `csv_col` (`tests/test_brd_lex.c`,
+  `test_brd_lex_a_doc.c`).
 - Perf `bench_lex --profile` (Debug): `sample.cpp` 515.7–525.6 мс, `brd_doc.c`
   638.8 мс; Release `/O2` — 130.9 и 167.2 мс (×4.96/×4.37 к baseline V1).
   MD 10 МиБ — фоновый worst case: скан 6.65 с, открытие 416 мс; подробности —

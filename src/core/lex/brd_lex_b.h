@@ -14,6 +14,7 @@ typedef struct {
     uint8_t  esc;
     uint8_t  skip;      /* s[pos] pairs with s[pos - 1] */
     uint8_t  comment;
+    uint32_t csv_col;
 } SliceSeed;
 
 /* Tier-B state private to the scanner: the per-row cross-row state array

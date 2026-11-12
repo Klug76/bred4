@@ -144,6 +144,9 @@ UTEST(lex, lang_from_path)
     EXPECT_EQ(BRD_LANG_BAT,  brd_lang_from_path("x.bat"));
     EXPECT_EQ(BRD_LANG_BAT,  brd_lang_from_path("x.cmd"));
     EXPECT_EQ(BRD_LANG_CSV,  brd_lang_from_path("x.csv"));
+    EXPECT_EQ(BRD_LANG_SCSV, brd_lang_from_path("x.scsv"));
+    EXPECT_EQ(BRD_LANG_TSV,  brd_lang_from_path("x.tsv"));
+    EXPECT_EQ(BRD_LANG_TSV,  brd_lang_from_path("x.tab"));
     EXPECT_EQ(BRD_LANG_PHP,  brd_lang_from_path("x.php"));
     EXPECT_EQ(BRD_LANG_YAML, brd_lang_from_path("x.yaml"));
     EXPECT_EQ(BRD_LANG_YAML, brd_lang_from_path("a.YML"));
@@ -241,6 +244,8 @@ UTEST(lex, lang_from_name_and_files)
     EXPECT_STREQ("Haxe", brd_lang_display_name(BRD_LANG_HAXE));
     EXPECT_STREQ("ActionScript 3", brd_lang_display_name(BRD_LANG_AS3));
     EXPECT_STREQ("C/C++", brd_lang_display_name(BRD_LANG_CPP));
+    EXPECT_STREQ("Semicolon CSV", brd_lang_display_name(BRD_LANG_SCSV));
+    EXPECT_STREQ("TSV", brd_lang_display_name(BRD_LANG_TSV));
     EXPECT_STREQ("Plain Text", brd_lang_display_name(BRD_LANG_NONE));
 }
 
@@ -280,6 +285,20 @@ UTEST(lex, lang_sniff)
     EXPECT_EQ(BRD_LANG_MD,   brd_lang_detect(NULL, "# Title", 7));
     EXPECT_EQ(BRD_LANG_CPP,  brd_lang_detect("x.c", "package p;", 10));
     EXPECT_EQ(BRD_LANG_NONE, brd_lang_detect("Makefile", "all:", 4));
+}
+
+UTEST(lex, lang_detect_csv)
+{
+    EXPECT_EQ(BRD_LANG_CSV,  brd_lang_detect("x.csv", "a,b,c", 5));
+    EXPECT_EQ(BRD_LANG_SCSV, brd_lang_detect("x.csv", "a;b;c", 5));
+    EXPECT_EQ(BRD_LANG_TSV,  brd_lang_detect("x.csv", "a\tb\tc", 5));
+    EXPECT_EQ(BRD_LANG_CSV,  brd_lang_detect("x.csv", "\"a;b\",c,d", 9));
+    EXPECT_EQ(BRD_LANG_CSV,  brd_lang_detect("x.csv", "a;b,c", 5));
+    EXPECT_EQ(BRD_LANG_SCSV, brd_lang_detect("x.scsv", "a,b", 3));
+    EXPECT_EQ(BRD_LANG_TSV,  brd_lang_detect("x.tsv", "a,b", 3));
+    EXPECT_EQ(BRD_LANG_TSV,  brd_lang_detect("x.tab", "a,b", 3));
+    EXPECT_EQ(BRD_LANG_NONE, brd_lang_detect("notes.txt", "a;b", 3));
+    EXPECT_EQ(BRD_LANG_NONE, brd_lang_detect(NULL, "a;b", 3));
 }
 
 UTEST_F(LexFixture, json_kinds)
@@ -536,6 +555,109 @@ UTEST_F(LexFixture, slice)
     EXPECT_EQ(BRD_LEX_K_NUMBER, spans[0].kind);
 }
 
+UTEST_F(LexFixture, csv_columns_cycle)
+{
+    ASSERT_TRUE(open_cstr(utest_fixture, "a,b,c,d,e,f,g,h,i,j,k,l\n",
+                          BRD_LANG_CSV));
+    const BrdLexSpan *spans = NULL;
+    int n = lex_whole(utest_fixture->doc, 0, &spans);
+    ASSERT_EQ(12, n);
+    static const uint8_t want[12] = {
+        BRD_LEX_K_PUNCT, BRD_LEX_K_KEYWORD, BRD_LEX_K_FUNCTION,
+        BRD_LEX_K_COMMENT, BRD_LEX_K_STRING, BRD_LEX_K_VARIABLE,
+        BRD_LEX_K_NUMBER, BRD_LEX_K_TYPE, BRD_LEX_K_MARKUP,
+        BRD_LEX_K_CONST, BRD_LEX_K_PUNCT, BRD_LEX_K_KEYWORD,
+    };
+    for (int i = 0; i < 12; i++) {
+        EXPECT_EQ(want[i], spans[i].kind);
+        EXPECT_EQ((uint32_t)i * 2u, spans[i].start);
+    }
+    EXPECT_EQ(23u, spans[11].end);
+}
+
+UTEST_F(LexFixture, scsv_columns)
+{
+    ASSERT_TRUE(open_cstr(utest_fixture, "a;b;c\n", BRD_LANG_SCSV));
+    const BrdLexSpan *spans = NULL;
+    int n = lex_whole(utest_fixture->doc, 0, &spans);
+    ASSERT_EQ(3, n);
+    EXPECT_EQ(BRD_LEX_K_PUNCT, spans[0].kind);
+    EXPECT_EQ(BRD_LEX_K_KEYWORD, spans[1].kind);
+    EXPECT_EQ(BRD_LEX_K_FUNCTION, spans[2].kind);
+    EXPECT_EQ(0u, spans[0].start);
+    EXPECT_EQ(2u, spans[0].end);
+    EXPECT_EQ(5u, spans[2].end);
+}
+
+UTEST_F(LexFixture, tsv_columns)
+{
+    ASSERT_TRUE(open_cstr(utest_fixture, "a\tb\tc\n", BRD_LANG_TSV));
+    const BrdLexSpan *spans = NULL;
+    int n = lex_whole(utest_fixture->doc, 0, &spans);
+    ASSERT_EQ(3, n);
+    EXPECT_EQ(BRD_LEX_K_PUNCT, spans[0].kind);
+    EXPECT_EQ(BRD_LEX_K_KEYWORD, spans[1].kind);
+    EXPECT_EQ(BRD_LEX_K_FUNCTION, spans[2].kind);
+    EXPECT_EQ(0u, spans[0].start);
+    EXPECT_EQ(2u, spans[0].end);
+    EXPECT_EQ(5u, spans[2].end);
+}
+
+UTEST_F(LexFixture, csv_quotes)
+{
+    ASSERT_TRUE(open_cstr(utest_fixture, "x,\"aa\"\"bb cc\",y\n",
+                          BRD_LANG_CSV));
+    const BrdLexSpan *spans = NULL;
+    int n = lex_whole(utest_fixture->doc, 0, &spans);
+    ASSERT_EQ(3, n);
+    EXPECT_EQ(2u, spans[1].start);
+    EXPECT_EQ(14u, spans[1].end);
+    EXPECT_EQ(BRD_LEX_K_KEYWORD, kind_at(spans, n, 7));
+    EXPECT_EQ(BRD_LEX_K_KEYWORD, kind_at(spans, n, 13));
+    EXPECT_EQ(BRD_LEX_K_FUNCTION, kind_at(spans, n, 14));
+}
+
+UTEST_F(LexFixture, csv_empty_fields)
+{
+    ASSERT_TRUE(open_cstr(utest_fixture, "a,,c\n", BRD_LANG_CSV));
+    const BrdLexSpan *spans = NULL;
+    int n = lex_whole(utest_fixture->doc, 0, &spans);
+    ASSERT_EQ(3, n);
+    EXPECT_EQ(0u, spans[0].start);
+    EXPECT_EQ(2u, spans[0].end);
+    EXPECT_EQ(2u, spans[1].start);
+    EXPECT_EQ(3u, spans[1].end);
+    EXPECT_EQ(3u, spans[2].start);
+    EXPECT_EQ(4u, spans[2].end);
+    EXPECT_EQ(BRD_LEX_K_PUNCT, spans[0].kind);
+    EXPECT_EQ(BRD_LEX_K_KEYWORD, spans[1].kind);
+    EXPECT_EQ(BRD_LEX_K_FUNCTION, spans[2].kind);
+}
+
+UTEST_F(LexFixture, scsv_decimal_comma){
+    ASSERT_TRUE(open_cstr(utest_fixture, "2;1,47;0\n", BRD_LANG_SCSV));
+    const BrdLexSpan *spans = NULL;
+    int n = lex_whole(utest_fixture->doc, 0, &spans);
+    ASSERT_EQ(3, n);
+    EXPECT_EQ(2u, spans[1].start);
+    EXPECT_EQ(7u, spans[1].end);
+    EXPECT_EQ(BRD_LEX_K_KEYWORD, kind_at(spans, n, 4));
+}
+
+UTEST_F(LexFixture, csv_slice_columns)
+{
+    ASSERT_TRUE(open_cstr(utest_fixture, "a,b,c,d,e,f,g,h,i,j,k,l\n",
+                          BRD_LANG_CSV));
+    const BrdLexSpan *spans = NULL;
+    BrdLexTier tier = BRD_LEX_TIER_NONE;
+    int n = lex_row(utest_fixture->doc, 0, 10, 23, &spans, &tier);
+    EXPECT_EQ(BRD_LEX_TIER_B, tier);
+    ASSERT_TRUE(n > 0);
+    EXPECT_EQ(10u, spans[0].start);
+    EXPECT_EQ(BRD_LEX_K_VARIABLE, kind_at(spans, n, 10));
+    EXPECT_EQ(BRD_LEX_K_KEYWORD, kind_at(spans, n, 22));
+}
+
 UTEST_F(LexFixture, empty_line)
 {
     ASSERT_TRUE(open_cstr(utest_fixture, "\n", BRD_LANG_JSON));
@@ -563,6 +685,8 @@ UTEST_F(LexFixture, all_languages_smoke)
         { BRD_LANG_INI,  "key=value\n" },
         { BRD_LANG_BAT,  "if exist x echo ok\n" },
         { BRD_LANG_CSV,  "a,\"b\",1\n" },
+        { BRD_LANG_SCSV, "a;\"b\";1\n" },
+        { BRD_LANG_TSV,  "a\tb\t1\n" },
         { BRD_LANG_PHP,  "<?php $x = 1;\n" },
         { BRD_LANG_YAML, "key: true\n# comment\n" },
         { BRD_LANG_SHADERLAB, "Shader \"S\" {\n    SubShader {}\n}\n" },

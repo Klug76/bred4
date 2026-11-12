@@ -7,9 +7,13 @@
 
 ## Подсветка, язык, тема
 
-- [ ] Открыть по одному файлу каждого A-языка (json, ini, bat, csv, html, js,
-      ts, cs, ps1, css, xml, md, php, yaml, shaderlab, hlsl, haxe, as3, cpp) —
-      цвета классов совпадают с ожидаемыми, «просто текст» не проскакивает.
+- [ ] Открыть по одному файлу каждого языка (json, ini, bat, csv, html, js,
+      ts, cs, ps1, css, xml, md, php, yaml, shaderlab, hlsl, haxe, as3, cpp,
+      scsv/tsv) — цвета классов совпадают с ожидаемыми, «просто текст» не
+      проскакивает.
+- [ ] CSV-семейство: `assets/telemetry.csv` определяется как Semicolon CSV, все
+      25 столбцов циклятся по 10 классов, десятичные запятые (`1,47`) не
+      режут строку; comma-CSV и `.tsv` — те же колонки, кавычки/`""`.
 - [ ] C/C++: `temp/sample.cpp`, `src/core/brd_doc.c` — подсветка без фризов,
       `namespace`/`std::`/`template`/`operator` окрашены как KEYWORD/TYPE,
       комментарии и строки не перекрашиваются.

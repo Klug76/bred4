@@ -1301,7 +1301,6 @@ static const GoldFixture k_gold_fixtures[] = {
     { BRD_LANG_JSON, "json_small" },
     { BRD_LANG_INI, "ini_small" },
     { BRD_LANG_BAT, "batch" },
-    { BRD_LANG_CSV, "csv" },
     { BRD_LANG_HTML, "html_small" },
     { BRD_LANG_HTML, "html" },
     { BRD_LANG_JS, "javascript" },
@@ -1367,15 +1366,6 @@ UTEST(lex_a_golden, batch)
     gold_report("batch", &st);
     ASSERT_TRUE(gold_agree_pct(&st) >= 99.0);
     ASSERT_TRUE(gold_class_pct(&st) >= 98.5);
-}
-
-UTEST(lex_a_golden, csv)
-{
-    GoldStats st;
-    gold_run(utest_result, BRD_LANG_CSV, "csv", &st);
-    gold_report("csv", &st);
-    ASSERT_TRUE(gold_agree_pct(&st) >= 99.0);
-    ASSERT_TRUE(gold_class_pct(&st) >= 99.0);
 }
 
 UTEST(lex_a_golden, html_small)

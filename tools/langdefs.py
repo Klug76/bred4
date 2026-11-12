@@ -285,6 +285,22 @@ LANGS = [
             ("/**", " */", ("string",)),
         ],
     },
+    {
+        "id": "scsv",
+        "exts": ["scsv"],
+        "files": [],
+        "first": [],
+        "brackets": [],
+        "auto": [],
+    },
+    {
+        "id": "tsv",
+        "exts": ["tsv", "tab"],
+        "files": [],
+        "first": [],
+        "brackets": [],
+        "auto": [],
+    },
 ]
 
 DISPLAY = {
@@ -307,4 +323,6 @@ DISPLAY = {
     "haxe": "Haxe",
     "as3": "ActionScript 3",
     "cpp": "C/C++",
+    "scsv": "Semicolon CSV",
+    "tsv": "TSV",
 }

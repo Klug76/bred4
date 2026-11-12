@@ -72,7 +72,7 @@ LexbEnsure lexb_ensure_state(BrdLexB *b, BrdDoc *doc, const BrdLexTable *t,
         uint32_t at = b->state_valid_to - 1u;
         BrdLineBytes lb = brd_doc_line_bytes(doc, (int)at);
         uint16_t st = b->state[at];
-        EmitCtx e = { NULL, 0, 0, 0, 0 };
+        EmitCtx e = { 0 };
         scan_line(t, &st, lb.ptr, (int)lb.len, &e);
         b->state[at + 1u] = st;
         b->state_valid_to = at + 2u;
@@ -139,7 +139,7 @@ void lexb_slice_seed(BrdLexB *b, BrdDoc *doc, const BrdLexTable *t,
                      uint32_t len, SliceSeed *seed)
 {
     uint32_t pos = 0;
-    SliceSeed out = { 0, 0, 0, 0, 0, 0 };
+    SliceSeed out = { 0 };
 
     if (row >= 0 && (uint32_t)row < b->state_valid_to && b->state
         && b->state_version == doc->content_version)
@@ -164,7 +164,7 @@ void lexb_slice_seed(BrdLexB *b, BrdDoc *doc, const BrdLexTable *t,
         best = (int)b->ckpts[gi].pos;
     }
     if (best < 0) {
-        out = (SliceSeed){ 0, 0, 0, 0, 0, 0 };
+        out = (SliceSeed){ 0 };
         if (row >= 0 && (uint32_t)row < b->state_valid_to && b->state
             && b->state_version == doc->content_version)
             out.st = b->state[row];
@@ -229,8 +229,11 @@ void lexb_slice_seed(BrdLexB *b, BrdDoc *doc, const BrdLexTable *t,
             pos = q + 1u;
             continue;
         }
-        EmitCtx ctx = { NULL, 0, 0, pos, 0 };
+        EmitCtx ctx = { 0 };
+        ctx.base = pos;
+        ctx.csv_col = out.csv_col;
         scan_line(t, &out.st, s + pos, (int)(bound - pos), &ctx);
+        out.csv_col = ctx.csv_col;
         if (ctx.open_quote) {
             out.quote = ctx.open_quote;
             out.esc = ctx.open_esc;
@@ -283,6 +286,9 @@ int lexb_line_spans(BrdDoc *doc, BrdLexB *b, const BrdLexTable *t,
     }
 
     int whole = start == 0 && end == len;
+    int csv_mode = t->mode == BRD_LEX_MODE_CSV
+        || t->mode == BRD_LEX_MODE_CSV_SEMI
+        || t->mode == BRD_LEX_MODE_CSV_TAB;
     /* A slice seeds its row-start state from the previous rows as well;
      * refresh it for this version before the line bytes are borrowed. */
     LexbEnsure r = lexb_ensure_state(b, doc, t, row);
@@ -301,7 +307,10 @@ int lexb_line_spans(BrdDoc *doc, BrdLexB *b, const BrdLexTable *t,
     BrdLineBytes lb = brd_doc_line_bytes(doc, row);
     if (lb.len != len) return 0;
 
-    EmitCtx e = { s->spans, s->span_cap, 0, start, 0 };
+    EmitCtx e = { 0 };
+    e.out = s->spans;
+    e.cap = s->span_cap;
+    e.base = start;
     uint16_t st = lexb_state_at(b, row);
     uint32_t scan_from = start;
     if (slen > 0) {
@@ -311,7 +320,11 @@ int lexb_line_spans(BrdDoc *doc, BrdLexB *b, const BrdLexTable *t,
             lexb_slice_seed(b, doc, t, row, lb.ptr, start,
                             len, &seed);
             st = seed.st;
-            if (seed.st & LS_MLSTR) {
+            if (csv_mode) {
+                e.csv_col = seed.csv_col;
+                e.open_quote = seed.quote;
+                e.quote_skip = seed.skip;
+            } else if (seed.st & LS_MLSTR) {
                 uint8_t q = (seed.st & LS_MLDQ) ? '"' : '\'';
                 if (t->mode == BRD_LEX_MODE_PS) {
                     if (start == 0 && end >= 2 && lb.ptr[0] == q
@@ -362,9 +375,14 @@ int lexb_line_spans(BrdDoc *doc, BrdLexB *b, const BrdLexTable *t,
                 scan_from = closed ? q + 1u : end;
             }
         }
-        if (scan_from < end) {
-            EmitCtx tail = { s->spans + e.count, e.cap - e.count, 0,
-                             scan_from, 0 };
+        if (csv_mode) {
+            scan_line(t, &st, lb.ptr + scan_from,
+                      (int)(end - scan_from), &e);
+        } else if (scan_from < end) {
+            EmitCtx tail = { 0 };
+            tail.out = s->spans + e.count;
+            tail.cap = e.cap - e.count;
+            tail.base = scan_from;
             scan_line(t, &st, lb.ptr + scan_from,
                       (int)(end - scan_from), &tail);
             e.count += tail.count;

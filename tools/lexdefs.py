@@ -28,6 +28,8 @@ LANG_INI = 8
 LANG_BAT = 9
 LANG_CSV = 10
 LANG_PHP = 11
+LANG_CSV_SEMI = 12
+LANG_CSV_TAB = 13
 
 F_ICASE = 1
 F_PREPROC = 2
@@ -343,6 +345,16 @@ LANGS = [
         "name": "CSV", "kind": LANG_CSV, "flags": 0,
         "line_comments": [], "block": None,
         "quotes": '"', "keywords": {},
+    },
+    {
+        "name": "SCSV", "kind": LANG_CSV_SEMI, "flags": 0,
+        "line_comments": [], "block": None,
+        "quotes": '"', "keywords": {},
+    },
+    {
+        "name": "TSV", "kind": LANG_CSV_TAB, "flags": 0,
+        "line_comments": [], "block": None,
+        "quotes": '', "keywords": {},
     },
     {
         "name": "PHP", "kind": LANG_PHP, "flags": 0,

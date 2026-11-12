@@ -14,6 +14,8 @@ extern const BrdLexTable brd_lex_table_xml;
 extern const BrdLexTable brd_lex_table_ini;
 extern const BrdLexTable brd_lex_table_bat;
 extern const BrdLexTable brd_lex_table_csv;
+extern const BrdLexTable brd_lex_table_scsv;
+extern const BrdLexTable brd_lex_table_tsv;
 extern const BrdLexTable brd_lex_table_php;
 extern const BrdLexTable brd_lex_table_yaml;
 extern const BrdLexTable brd_lex_table_shaderlab;

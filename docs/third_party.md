@@ -26,7 +26,7 @@ MIT (`LICENSE.vscode.txt` скопирован в `tools/grammars/`). Отдел
 | C# | `csharp/csharp.tmLanguage.json` | VS Code MIT (Microsoft) | vendored 07.11 |
 | PowerShell | `powershell/powershell.tmLanguage.json` | VS Code MIT (PowerShell/EditorSyntax) | vendored 07.11 |
 | PHP | `php/php.tmLanguage.json` (+ `html.tmLanguage.json`) | VS Code MIT (textmate/php.tmbundle) | vendored 07.11 |
-| CSV | `csv/csv.tmLanguage.json` | MIT (mechatroner/vscode_rainbow_csv) | vendored 07.11 |
+| CSV | `csv/csv.tmLanguage.json` | MIT (mechatroner/vscode_rainbow_csv) | vendored 07.11; reference only (CSV-family uses the flat B scanner since 12.11) |
 | YAML/Unity | `yaml/yaml.tmLanguage.json` (+ `language-configuration.json`) | MIT (redhat-developer/vscode-yaml, commit `ee915c0f`) | vendored 10.11 |
 | ShaderLab | `shaderlab/shaderlab.tmLanguage.json` (+ `language-configuration.json`) | VS Code MIT | vendored 10.11 |
 | HLSL | `hlsl/hlsl.tmLanguage.json` (+ `language-configuration.json`) | VS Code MIT | vendored 10.11 |

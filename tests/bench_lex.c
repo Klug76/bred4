@@ -49,6 +49,12 @@ static void qpc_now(LARGE_INTEGER *t)
 #endif
 }
 
+static BrdLang detect_doc_lang(BrdDoc *doc, const char *path)
+{
+    BrdLineBytes lb = brd_doc_line_bytes(doc, 0);
+    return brd_lang_detect(path, (const char *)lb.ptr, lb.len);
+}
+
 static uint64_t private_bytes(void)
 {
 #ifdef _WIN32
@@ -222,11 +228,7 @@ static int bracket_probe(const char *path, int row, uint32_t col)
         flo_pool_destroy(pool);
         return 1;
     }
-    BrdLang lang = brd_lang_from_path(path);
-    if (lang == BRD_LANG_NONE) {
-        BrdLineBytes lb = brd_doc_line_bytes(doc, 0);
-        lang = brd_lang_sniff((const char *)lb.ptr, lb.len);
-    }
+    BrdLang lang = detect_doc_lang(doc, path);
     if (brd_lex_attach_ex(doc, lang) != BRD_LEX_ATTACH_OK) {
         fprintf(stderr, "attach failed\n");
         brd_doc_close(doc);
@@ -303,11 +305,7 @@ static int dump_slice(const char *path, int row, uint32_t start, uint32_t len)
         flo_pool_destroy(pool);
         return 1;
     }
-    BrdLang lang = brd_lang_from_path(path);
-    if (lang == BRD_LANG_NONE) {
-        BrdLineBytes lb = brd_doc_line_bytes(doc, 0);
-        lang = brd_lang_sniff((const char *)lb.ptr, lb.len);
-    }
+    BrdLang lang = detect_doc_lang(doc, path);
     if (brd_lex_attach_ex(doc, lang) != BRD_LEX_ATTACH_OK) {
         fprintf(stderr, "attach failed\n");
         brd_doc_close(doc);
@@ -371,11 +369,7 @@ static int dump_row(const char *path, int row, int count)
         return 1;
     }
 
-    BrdLang lang = brd_lang_from_path(path);
-    if (lang == BRD_LANG_NONE) {
-        BrdLineBytes lb = brd_doc_line_bytes(doc, 0);
-        lang = brd_lang_sniff((const char *)lb.ptr, lb.len);
-    }
+    BrdLang lang = detect_doc_lang(doc, path);
     printf("lang=%s (%d) lines=%d\n", brd_lang_name(lang), (int)lang,
            doc->line_count);
     if (brd_lex_attach_ex(doc, lang) != BRD_LEX_ATTACH_OK) {
@@ -444,11 +438,7 @@ static int profile_rows(const char *path, int from)
         flo_pool_destroy(pool);
         return 1;
     }
-    BrdLang lang = brd_lang_from_path(path);
-    if (lang == BRD_LANG_NONE) {
-        BrdLineBytes lb = brd_doc_line_bytes(doc, 0);
-        lang = brd_lang_sniff((const char *)lb.ptr, lb.len);
-    }
+    BrdLang lang = detect_doc_lang(doc, path);
     printf("lang=%s (%d) lines=%d\n", brd_lang_name(lang), (int)lang,
            doc->line_count);
     if (brd_lex_attach_ex(doc, lang) != BRD_LEX_ATTACH_OK) {
@@ -518,11 +508,7 @@ static int view_rows(const char *path, int from, int count)
         flo_pool_destroy(pool);
         return 1;
     }
-    BrdLang lang = brd_lang_from_path(path);
-    if (lang == BRD_LANG_NONE) {
-        BrdLineBytes lb = brd_doc_line_bytes(doc, 0);
-        lang = brd_lang_sniff((const char *)lb.ptr, lb.len);
-    }
+    BrdLang lang = detect_doc_lang(doc, path);
     if (brd_lex_attach_ex(doc, lang) != BRD_LEX_ATTACH_OK) {
         fprintf(stderr, "attach failed\n");
         brd_doc_close(doc);
@@ -619,11 +605,7 @@ static int edit_probe(const char *path, int row, uint32_t col, int del,
         flo_pool_destroy(pool);
         return 1;
     }
-    BrdLang lang = brd_lang_from_path(path);
-    if (lang == BRD_LANG_NONE) {
-        BrdLineBytes lb = brd_doc_line_bytes(doc, 0);
-        lang = brd_lang_sniff((const char *)lb.ptr, lb.len);
-    }
+    BrdLang lang = detect_doc_lang(doc, path);
     if (brd_lex_attach_ex(doc, lang) != BRD_LEX_ATTACH_OK) {
         fprintf(stderr, "attach failed\n");
         brd_doc_close(doc);
