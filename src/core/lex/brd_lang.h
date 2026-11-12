@@ -34,6 +34,7 @@ typedef enum {
     BRD_LANG_CPP,
     BRD_LANG_SCSV,
     BRD_LANG_TSV,
+    BRD_LANG_PYTHON,
     BRD_LANG_COUNT
 } BrdLang;
 

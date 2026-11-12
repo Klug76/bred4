@@ -312,6 +312,21 @@ php 100.00/99.6 без изменений. Для визуального пер�
 добавлен `assets/php_builtins.php` (`DateTime`, `PDO`, `SplStack`,
 `ArrayObject`, `Exception`, свои классы) — решение по PHP отдельным шагом.
 
+## 2026-11-12: Python (M7.7) — A 19, 21 фикстура, 51/51
+
+Вендорена встроенная грамматика VS Code `extensions/python` (MagicPython,
+MIT/MagicStack, commit `90ca413d`; `MagicRegExp` не вендорен — MagicPython
+его не включает, а `source.regexp.python` подмешивается в md/cpp). Блоб: 479
+программ, 19 backref (внешние begin-capture), 0 skip/approx, 28 986 Б comp /
+157 488 raw. Markdown-грамматика встраивает `source.python`, поэтому md-блоб
+перегенерирован (1 430 909 comp / 6 425 808 raw), `markdown.gold` пересобран
+из oracle с MagicPython — метрики прежние 100/97.0. Golden `python`
+(`highlighting-tests/python.py`): **99.12/99.7** (FP 0, FN 17,
+порог 99.0/98.0). FN — escaped triple-quote (`\'''`/`\"""` продолжение
+строки) и `meta.member.access` на `.upper()`; визуально незначимы. Debug
+`bench_lex --profile` 157 строк — 4.0 мс. B-ярус: `LS_MLTRIPLE` для
+тройных кавычек, `BRD_LEX_F_TRIPLE`.
+
 ## 2026-11-12 (позже): PHP support.class → TYPE
 
 Решение по PHP пересмотрено: `support.class*` теперь **общее правило → 6

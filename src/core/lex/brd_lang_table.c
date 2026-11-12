@@ -89,6 +89,12 @@ static const char *const s_cpp_ext[] = { "c", "i", "cpp", "cppm", "cc", "ccm", "
 static const BrdLangBracketPair s_cpp_brackets[] = { { "{", "}", 1, 1, 0 }, { "[", "]", 1, 1, 0 }, { "(", ")", 1, 1, 0 } };
 static const BrdLangAutoPair s_cpp_auto[] = { { "[", "]", 1, 1, 0 }, { "{", "}", 1, 1, 0 }, { "(", ")", 1, 1, 0 }, { "'", "'", 1, 1, 3 }, { "\"", "\"", 1, 1, 1 }, { "/*", "*/", 2, 2, 3 }, { "/**", " */", 3, 3, 1 } };
 
+static const char *const s_python_ext[] = { "py", "rpy", "pyw", "cpy", "gyp", "gypi", "pyi", "ipy", "pyt", NULL };
+static const char *const s_python_files[] = { "SConstruct", "SConscript", NULL };
+static const char *const s_python_first[] = { "#!/usr/bin/env python", "#!/usr/bin/python", "#!/usr/local/bin/python", NULL };
+static const BrdLangBracketPair s_python_brackets[] = { { "{", "}", 1, 1, 0 }, { "[", "]", 1, 1, 0 }, { "(", ")", 1, 1, 0 } };
+static const BrdLangAutoPair s_python_auto[] = { { "{", "}", 1, 1, 0 }, { "[", "]", 1, 1, 0 }, { "(", ")", 1, 1, 0 }, { "r\"", "\"", 2, 1, 3 }, { "R\"", "\"", 2, 1, 3 }, { "u\"", "\"", 2, 1, 3 }, { "U\"", "\"", 2, 1, 3 }, { "f\"", "\"", 2, 1, 3 }, { "F\"", "\"", 2, 1, 3 }, { "b\"", "\"", 2, 1, 3 }, { "B\"", "\"", 2, 1, 3 }, { "\"", "\"", 1, 1, 1 }, { "r'", "'", 2, 1, 3 }, { "R'", "'", 2, 1, 3 }, { "u'", "'", 2, 1, 3 }, { "U'", "'", 2, 1, 3 }, { "f'", "'", 2, 1, 3 }, { "F'", "'", 2, 1, 3 }, { "b'", "'", 2, 1, 3 }, { "B'", "'", 2, 1, 3 }, { "'", "'", 1, 1, 3 }, { "`", "`", 1, 1, 1 } };
+
 static const char *const s_scsv_ext[] = { "scsv", NULL };
 
 static const char *const s_tsv_ext[] = { "tsv", "tab", NULL };
@@ -113,6 +119,7 @@ const BrdLangEntry brd_lang_entries[] = {
     { BRD_LANG_HAXE, "haxe", "Haxe", s_haxe_ext, NULL, s_haxe_first, s_haxe_brackets, 3, s_haxe_auto, 5 },
     { BRD_LANG_AS3, "as3", "ActionScript 3", s_as3_ext, NULL, s_as3_first, s_as3_brackets, 3, s_as3_auto, 5 },
     { BRD_LANG_CPP, "cpp", "C/C++", s_cpp_ext, NULL, NULL, s_cpp_brackets, 3, s_cpp_auto, 7 },
+    { BRD_LANG_PYTHON, "python", "Python", s_python_ext, s_python_files, s_python_first, s_python_brackets, 3, s_python_auto, 22 },
     { BRD_LANG_SCSV, "scsv", "Semicolon CSV", s_scsv_ext, NULL, NULL, NULL, 0, NULL, 0 },
     { BRD_LANG_TSV, "tsv", "TSV", s_tsv_ext, NULL, NULL, NULL, 0, NULL, 0 },
 };

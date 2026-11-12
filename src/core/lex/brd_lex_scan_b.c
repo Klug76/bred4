@@ -112,6 +112,20 @@ bool next_doubled_char(const uint8_t *s, uint32_t from, uint32_t to,
     return false;
 }
 
+bool next_triple_char(const uint8_t *s, uint32_t from, uint32_t to,
+                      uint8_t quote, uint32_t *out)
+{
+    for (uint32_t i = from; i + 2u < to; i++) {
+        if (s[i] != quote) continue;
+        if (s[i + 1u] == quote && s[i + 2u] == quote
+            && !quote_escaped(s, i)) {
+            *out = i;
+            return true;
+        }
+    }
+    return false;
+}
+
 static bool next_ps_char(const uint8_t *s, uint32_t from, uint32_t to,
                          uint8_t quote, uint32_t *out)
 {
@@ -876,7 +890,18 @@ static void scan_base(const BrdLexTable *t, uint16_t *state,
      * slice seed only reach this path at column 0, so the closing mark is
      * at the start of the segment. */
     if (*state & LS_MLSTR) {
-        if (t->mode == BRD_LEX_MODE_CS) {
+        if (*state & LS_MLTRIPLE) {
+            uint8_t q = (*state & LS_MLDQ) ? '"' : '\'';
+            uint32_t close = 0;
+            if (next_triple_char(s, 0, (uint32_t)len, q, &close)) {
+                emit(e, 0, (int)close + 3, BRD_LEX_K_STRING);
+                clear_bits(state, LS_MLSTR | LS_MLDQ | LS_MLTRIPLE);
+                i = (int)close + 3;
+            } else {
+                emit(e, 0, len, BRD_LEX_K_STRING);
+                return;
+            }
+        } else if (t->mode == BRD_LEX_MODE_CS) {
             uint32_t close = 0;
             if (next_doubled_char(s, 0, (uint32_t)len, '"', &close)) {
                 emit(e, 0, (int)close + 1, BRD_LEX_K_STRING);
@@ -988,6 +1013,24 @@ static void scan_base(const BrdLexTable *t, uint16_t *state,
                 else clear_bits(state, LS_MLDQ);
                 return;
             }
+        }
+
+        /* Python triple-quoted strings; the prefix (r, b, f, u) is left
+         * unclassified in tier B and tier A repaints it. */
+        if ((t->flags & BRD_LEX_F_TRIPLE) && (c == '\'' || c == '"')
+            && i + 2 < len && s[i + 1] == c && s[i + 2] == c) {
+            uint32_t close = 0;
+            if (next_triple_char(s, (uint32_t)i + 3u, (uint32_t)len, c,
+                                 &close)) {
+                emit(e, i, (int)close + 3, BRD_LEX_K_STRING);
+                i = (int)close + 3;
+                continue;
+            }
+            emit(e, i, len, BRD_LEX_K_STRING);
+            *state |= LS_MLSTR | LS_MLTRIPLE;
+            if (c == '"') *state |= LS_MLDQ;
+            else clear_bits(state, LS_MLDQ);
+            return;
         }
 
         if (quote_ok(t, c)) {

@@ -82,6 +82,13 @@ static int lex_whole(BrdDoc *doc, int row, const BrdLexSpan **out)
     return brd_lex_line(doc, row, 0, len, out, NULL);
 }
 
+/* Paint path: never triggers the tier-A scan, so the spans are tier B. */
+static int lex_whole_view(BrdDoc *doc, int row, const BrdLexSpan **out)
+{
+    uint32_t len = brd_doc_line_len(doc, row);
+    return brd_lex_line_view(doc, row, 0, len, out, NULL);
+}
+
 static int kind_at(const BrdLexSpan *spans, int count, uint32_t off)
 {
     int kind = 0;
@@ -206,6 +213,12 @@ UTEST(lex, lang_from_path)
     EXPECT_EQ(BRD_LANG_CPP, brd_lang_from_path("x.mxx"));
     EXPECT_EQ(BRD_LANG_CPP, brd_lang_from_path("x.tpp"));
     EXPECT_EQ(BRD_LANG_CPP, brd_lang_from_path("x.txx"));
+    EXPECT_EQ(BRD_LANG_PYTHON, brd_lang_from_path("x.py"));
+    EXPECT_EQ(BRD_LANG_PYTHON, brd_lang_from_path("x.PY"));
+    EXPECT_EQ(BRD_LANG_PYTHON, brd_lang_from_path("x.pyw"));
+    EXPECT_EQ(BRD_LANG_PYTHON, brd_lang_from_path("x.pyi"));
+    EXPECT_EQ(BRD_LANG_PYTHON, brd_lang_from_path("dir/SConstruct"));
+    EXPECT_EQ(BRD_LANG_PYTHON, brd_lang_from_path("SConscript"));
     EXPECT_EQ(BRD_LANG_NONE, brd_lang_from_path("Makefile"));
     EXPECT_EQ(BRD_LANG_NONE, brd_lang_from_path("x."));
     EXPECT_EQ(BRD_LANG_NONE, brd_lang_from_path(NULL));
@@ -244,6 +257,7 @@ UTEST(lex, lang_from_name_and_files)
     EXPECT_STREQ("Haxe", brd_lang_display_name(BRD_LANG_HAXE));
     EXPECT_STREQ("ActionScript 3", brd_lang_display_name(BRD_LANG_AS3));
     EXPECT_STREQ("C/C++", brd_lang_display_name(BRD_LANG_CPP));
+    EXPECT_STREQ("Python", brd_lang_display_name(BRD_LANG_PYTHON));
     EXPECT_STREQ("Semicolon CSV", brd_lang_display_name(BRD_LANG_SCSV));
     EXPECT_STREQ("TSV", brd_lang_display_name(BRD_LANG_TSV));
     EXPECT_STREQ("Plain Text", brd_lang_display_name(BRD_LANG_NONE));
@@ -275,6 +289,8 @@ UTEST(lex, lang_sniff)
     EXPECT_EQ(BRD_LANG_HAXE, brd_lang_sniff("import haxe.ds.Map;", 18));
     EXPECT_EQ(BRD_LANG_HAXE, brd_lang_sniff("using StringTools;", 19));
     EXPECT_EQ(BRD_LANG_AS3, brd_lang_sniff("interface IFoo {", 16));
+    EXPECT_EQ(BRD_LANG_PYTHON, brd_lang_sniff("#!/usr/bin/env python3", 23));
+    EXPECT_EQ(BRD_LANG_PYTHON, brd_lang_sniff("#!/usr/bin/python", 18));
     EXPECT_EQ(BRD_LANG_NONE, brd_lang_sniff("plain prose", 11));
     EXPECT_EQ(BRD_LANG_NONE, brd_lang_sniff("", 0));
     EXPECT_EQ(BRD_LANG_NONE, brd_lang_sniff(NULL, 0));
@@ -358,6 +374,35 @@ UTEST_F(LexFixture, multiline_comment)
     n = lex_whole(utest_fixture->doc, 2, &spans);
     EXPECT_EQ(BRD_LEX_K_COMMENT, kind_at(spans, n, 0));   /* star */
     EXPECT_EQ(0, kind_at(spans, n, 3));   /* x after the close */
+}
+
+UTEST_F(LexFixture, python_triple_quote)
+{
+    ASSERT_TRUE(open_cstr(utest_fixture,
+                          "def f():\n    \"\"\"doc\n    body\n    \"\"\"\n"
+                          "    return 1\n",
+                          BRD_LANG_PYTHON));
+    const BrdLexSpan *spans = NULL;
+    int n = lex_whole_view(utest_fixture->doc, 1, &spans);
+    ASSERT_TRUE(n > 0);
+    EXPECT_EQ(BRD_LEX_K_STRING, kind_at(spans, n, 4));
+    EXPECT_EQ(BRD_LEX_K_STRING, kind_at(spans, n, 7));
+
+    n = lex_whole_view(utest_fixture->doc, 2, &spans);
+    ASSERT_EQ(1, n);
+    EXPECT_EQ(0u, spans[0].start);
+    EXPECT_EQ(8u, spans[0].end);
+    EXPECT_EQ(BRD_LEX_K_STRING, spans[0].kind);
+
+    n = lex_whole_view(utest_fixture->doc, 3, &spans);
+    ASSERT_EQ(1, n);
+    EXPECT_EQ(0u, spans[0].start);
+    EXPECT_EQ(7u, spans[0].end);
+    EXPECT_EQ(BRD_LEX_K_STRING, spans[0].kind);
+
+    n = lex_whole_view(utest_fixture->doc, 4, &spans);
+    EXPECT_EQ(BRD_LEX_K_KEYWORD, kind_at(spans, n, 4));
+    EXPECT_EQ(BRD_LEX_K_NUMBER, kind_at(spans, n, 11));
 }
 
 UTEST_F(LexFixture, md_fence)

@@ -24,4 +24,5 @@ const BrdLexTable *const brd_lex_tables[BRD_LANG_COUNT] = {
     [BRD_LANG_HAXE] = &brd_lex_table_haxe,
     [BRD_LANG_AS3] = &brd_lex_table_as3,
     [BRD_LANG_CPP] = &brd_lex_table_cpp,
+    [BRD_LANG_PYTHON] = &brd_lex_table_python,
 };

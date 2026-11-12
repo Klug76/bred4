@@ -179,6 +179,17 @@ void lexb_slice_seed(BrdLexB *b, BrdDoc *doc, const BrdLexTable *t,
         if (bound > start) bound = start;
 
         if (out.st & LS_MLSTR) {
+            if (out.st & LS_MLTRIPLE) {
+                uint8_t q = (out.st & LS_MLDQ) ? '"' : '\'';
+                uint32_t qpos = bound;
+                if (!next_triple_char(s, pos, bound, q, &qpos)) {
+                    pos = bound;
+                    continue;
+                }
+                clear_bits(&out.st, LS_MLSTR | LS_MLDQ | LS_MLTRIPLE);
+                pos = qpos + 3u;
+                continue;
+            }
             if (t->mode == BRD_LEX_MODE_PS) {
                 uint8_t q = (out.st & LS_MLDQ) ? '"' : '\'';
                 if (pos == 0 && bound >= 2 && s[0] == q && s[1] == '@') {
@@ -326,7 +337,20 @@ int lexb_line_spans(BrdDoc *doc, BrdLexB *b, const BrdLexTable *t,
                 e.quote_skip = seed.skip;
             } else if (seed.st & LS_MLSTR) {
                 uint8_t q = (seed.st & LS_MLDQ) ? '"' : '\'';
-                if (t->mode == BRD_LEX_MODE_PS) {
+                if (seed.st & LS_MLTRIPLE) {
+                    uint32_t qpos = end;
+                    bool closed = next_triple_char(lb.ptr, start, end, q,
+                                                   &qpos);
+                    if (closed) {
+                        emit(&e, 0, (int)(qpos + 3u - start),
+                             BRD_LEX_K_STRING);
+                        clear_bits(&st, LS_MLSTR | LS_MLDQ | LS_MLTRIPLE);
+                        scan_from = qpos + 3u;
+                    } else {
+                        emit(&e, 0, (int)(end - start), BRD_LEX_K_STRING);
+                        scan_from = end;
+                    }
+                } else if (t->mode == BRD_LEX_MODE_PS) {
                     if (start == 0 && end >= 2 && lb.ptr[0] == q
                         && lb.ptr[1] == '@') {
                         emit(&e, 0, 2, BRD_LEX_K_STRING);

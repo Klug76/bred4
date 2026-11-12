@@ -305,6 +305,11 @@ UTEST(lex_a_tables, cpp)
     check_grammar(utest_result, BRD_LANG_CPP, "cpp");
 }
 
+UTEST(lex_a_tables, python)
+{
+    check_grammar(utest_result, BRD_LANG_PYTHON, "python");
+}
+
 UTEST(lex_a_tables, unsupported_languages)
 {
     static const BrdLang unsupported[] = {

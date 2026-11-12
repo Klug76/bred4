@@ -8,7 +8,8 @@
 - `src/highlighting-tests/` — корпус VS Code `highlighting-tests`
   (27 файлов, MIT, см. `src/LICENSE.vscode.txt`), с которого сняты
   oracle-дампы для `html.html`, `javascript.js`, `markdown.md`,
-  `batch.bat`, `csharp.cs`, `powershell.ps1`, `yaml.yml`, `cpp.cpp`, `c.c`.
+  `batch.bat`, `csharp.cs`, `powershell.ps1`, `yaml.yml`, `cpp.cpp`, `c.c`,
+  `python.py`.
 - `src/corpus/` — малые семплы из `lex_probe1/r5_runtime/corpus`:
   `json_small.json`, `ini_small.ini`, `html_small.html`, `css.css`,
   `php.php`, `xml_small.xml`, `csv.csv`, `typescript.ts`,
@@ -18,7 +19,7 @@
   `highlighting-tests/html.html`. Большие стресс-файлы
   (`json_10m.json`, `xml_10m.xml`, `ini_1m.ini`, `sample_slice.bin`) не
   вендорятся — тесты генерируют нагрузку сами.
-- `oracle/` — oracle-дампы `vscode-textmate` 9.3.2 (23 файла): текст строк
+- `oracle/` — oracle-дампы `vscode-textmate` 9.3.2 (24 файла): текст строк
   + scope-стеки. Используются только генератором golden, не тестами.
 
 ## Пересборка golden
@@ -47,10 +48,10 @@ Oracle снят `vscode-textmate` 9.3.2 + `vscode-oniguruma` (MIT), исходн
 
 Каждый язык, для которого `brd_lex_vm_grammar()` возвращает таблицы, обязан
 иметь хотя бы одну фикстуру; это проверяет `lex_a_golden.coverage`.
-Текущие A-языки (18): JSON, INI, BAT, HTML, JS, TS, C#, PS, CSS, XML,
-MD, PHP, YAML, ShaderLab, HLSL, Haxe, AS3, C/C++. CSV/SCSV/TSV — flat-сканер
+Текущие A-языки (19): JSON, INI, BAT, HTML, JS, TS, C#, PS, CSS, XML,
+MD, PHP, YAML, ShaderLab, HLSL, Haxe, AS3, C/C++, Python. CSV/SCSV/TSV — flat-сканер
 в B, A-фикстур у них нет. TS-семпл
 `src/corpus/typescript.ts` синтетический (generics, decorators, unions,
-enum); C#/PS/YAML/C/C++ — фикстуры из `highlighting-tests` (у C/C++ две:
+enum); C#/PS/YAML/C/C++/Python — фикстуры из `highlighting-tests` (у C/C++ две:
 `cpp` — oracle `source.cpp`, `c_sample` — oracle `source.c`, измеряет дельту
 C-vs-C++); ShaderLab/HLSL/Haxe/AS3 — синтетические семплы из `src/corpus/`.

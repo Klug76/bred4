@@ -371,11 +371,11 @@ toggle; core/win32-тесты (`test_brd_bracket`, `render.bracket_fills`,
 
 ## M7.6 — Синтаксическая подсветка (T10)
 
-**СДЕЛАНО (2026-11-07; волна 2, VM-perf и CSV-flat — 2026-11-12).** B — 21 язык
-(JSON, INI, BAT, CSV, HTML, JS, TS, C#, PS, CSS, XML, MD, PHP, YAML/Unity,
-ShaderLab, HLSL, Haxe, AS3, C/C++, SCSV, TSV); A — 18 (те же без CSV/SCSV/TSV:
-их обслуживает flat-сканер столбцов в B, без VM, число столбцов не
-ограничено). A — TextMate/Pike-VM с watermark/`pad`/
+**СДЕЛАНО (2026-11-07; волна 2, VM-perf и CSV-flat — 2026-11-12; Python (M7.7) — 2026-11-12).**
+B — 22 языка (JSON, INI, BAT, CSV, HTML, JS, TS, C#, PS, CSS, XML, MD, PHP,
+YAML/Unity, ShaderLab, HLSL, Haxe, AS3, C/C++, SCSV, TSV, Python); A — 19
+(те же без CSV/SCSV/TSV: их обслуживает flat-сканер столбцов в B, без VM,
+число столбцов не ограничено). A — TextMate/Pike-VM с watermark/`pad`/
 фоном/капами, B — фолбэк для длинных строк и отказа A. H4 (реестр/sniff,
 `lang` в MRU/recovery, UI, тема) и T7.1 — A7.1–A7.5; A7.7 (A-таблицы TS/C#/PS)
 и A8 (trie/AC, память MD, мега-строки) закрыты 07.11. VM-perf 11–12.11:
@@ -410,6 +410,24 @@ style-plumbing рендера + расширение → язык), затем A
 8 КБ ≤1 мс, качество ≥80% и кадр ≤2 мс на всей волне; **A**: покрытие vs
 `vscode-textmate` ≥99% на JSON-подобных, ≥95% на XML/INI; off-switch; ручная приёмка.
 Бенчи/эталон — `lex_probe1` (r1/r4/r5/r3/b_runtime).
+
+## M7.7 — Python (B+A)
+
+**СДЕЛАНО (2026-11-12).** В pinned-коммите VS Code `90ca413d` взята встроенная
+грамматика `extensions/python` — MagicPython (MIT, MagicStack; `MagicRegExp`
+не вендорен — MagicPython его не включает);
+B-таблица (комментарии `#`, ключевые слова/builtins, тройные кавычки с
+состоянием `LS_MLTRIPLE`), A-блоб 28 986 Б comp / 157 488 raw (479 программ,
+19 backref, 0 skip/approx), расширения `.py/.rpy/.pyw/.cpy/.gyp/.gypi/.pyi/
+.ipy/.pyt`, файлы `SConstruct`/`SConscript`, shebang. Markdown-грамматика
+встраивает `source.python`, поэтому md-блоб перегенерирован (Python в
+```` ```python ```` fence), `markdown.gold` пересобран — 100/97.0 без изменений.
+Golden vs
+vscode-textmate: 99.12 % agree, 0 FP, 17 FN, class 99.7 % (FN — escaped
+triple-quote и `meta.member.access` на `.upper()`); Debug-профиль 157 строк
+4.0 мс. Тесты: `lex.lang_from_path`, `LexFixture.python_triple_quote`,
+`lex_a_tables.python`, `lex_a_golden.python`, `lex_a_golden.coverage`.
+Ручная GUI/Release-приёмка Python — за автором.
 
 ## M8 — D3D-бэкенд (опциональный)
 

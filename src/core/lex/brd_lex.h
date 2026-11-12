@@ -105,7 +105,8 @@ typedef struct {
     uint16_t            keyword_mask;
 } BrdLexTable;
 
-enum { BRD_LEX_F_ICASE = 1u, BRD_LEX_F_PREPROC = 2u };
+enum { BRD_LEX_F_ICASE = 1u, BRD_LEX_F_PREPROC = 2u,
+       BRD_LEX_F_TRIPLE = 4u };
 
 typedef struct {
     uint32_t start;
