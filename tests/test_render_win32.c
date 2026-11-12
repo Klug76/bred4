@@ -1828,6 +1828,32 @@ UTEST(render, style_recording)
     close_mem_doc(file, doc, pool);
 }
 
+UTEST(render, lex_off_drops_cached_styles)
+{
+    ASSERT_TRUE(ensure_renderer());
+    FloPool *pool = flo_pool_create(4, test_vmem_ops());
+    BrdFile *file;
+    BrdDoc *doc = mem_doc("\"key\": 42 // c\n", pool, &file);
+    ASSERT_TRUE(doc != NULL);
+    ASSERT_TRUE(brd_lex_attach(doc, BRD_LANG_JSON));
+
+    BrdView view = { .doc = doc };
+    BrdGlyphPos pos[64];
+    uint32_t n = g_vt->record_row_glyphs(g_ren, &view, 0, pos, 64);
+    ASSERT_TRUE(n > 0);
+    int styled = 0;
+    for (uint32_t i = 0; i < n; i++)
+        if (pos[i].style != 0) styled++;
+    ASSERT_TRUE(styled > 0);   /* tier-B colours are cached before Off */
+
+    ASSERT_TRUE(brd_lex_attach(doc, BRD_LANG_NONE));
+    n = g_vt->record_row_glyphs(g_ren, &view, 0, pos, 64);
+    ASSERT_TRUE(n > 0);
+    for (uint32_t i = 0; i < n; i++)
+        EXPECT_EQ(0u, pos[i].style);
+    close_mem_doc(file, doc, pool);
+}
+
 /* A8: nested spans. The JS grammar wraps the declaration in
  * meta.function.js (kind 7) and emits its capture sub-spans after it; the
  * later, innermost span must win. The renderer used to keep the first

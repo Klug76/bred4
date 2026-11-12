@@ -180,3 +180,13 @@
 **Образец**: `assets/php_builtins.php` расширен `namespace Demo`, `use App\Service\UserService`, `new \App\Model\User()`, `new \DateTime()`. Fully-qualified префикс `\App\Model\` (`support.other.namespace.php`) остаётся PLAIN — открытый вопрос.
 
 **Проверка**: `gen_lex_vm --all --check`, `make_lex_a_golden --check` чисты; `test.bat fast` 49/49, `gate.bat` 50/50 + perf 3/3. Release не гонялся.
+
+## 2026-11-12 — Off оставлял B-строки цветными (RowCache key)
+
+**Симптом**: после View → Syntax → Off на `acceptance_m7_6.md` часть строк оставалась раскрашенной. **Причина**: RowKey ключевался только `span_gen`; у B-строк и у off он 0, поэтому кэш отдавал стили, собранные до выключения подсветки.
+
+**Фикс**: добавлен `brd_lex_state_id(doc)` (0 = подсветка off, иначе lang+1); `RowKey`/`RowCache` включают `lex_id` (hash/eq/key_of/копирование). Регресс — `render.lex_off_drops_cached_styles`: B-цвета кэшируются, затем `brd_lex_attach(NONE)` и повторный record — все style 0.
+
+**Попутно**: `lexs_build_kind_map`/`lexs_span_kind_in` переведены на «последний спан побеждает» (контракт рендера/golden); обновлены ожидания `~/, #, rem` в `test_brd_lex_a_doc.c` (PHP `\DateTime` теперь даёт PUNCT на `\`, TYPE на `DateTime`).
+
+**Проверка**: `test.bat fast` 49/49, `gate.bat` 50/50 + perf 3/3. Release не гонялся.

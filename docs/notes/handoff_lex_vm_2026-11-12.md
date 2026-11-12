@@ -171,6 +171,15 @@ CSV/SCSV/TSV переведены на собственный flat-сканер 
 осталась reference-only, blob/golden/oracle удалены; A-языков 18,
 golden-фикстур 50. `assets/telemetry.csv` → `lang=scsv`, 25 столбцов.
 
+## 2026-11-12 (позже): Off и RowCache
+
+Симптом: после View → Syntax → Off часть строк оставалась цветной.
+Причина: RowKey содержал только `span_gen`, а у B-строк он 0 и при Off
+тоже 0, поэтому кэш отдавал старые цвета. В ключ добавлен
+`brd_lex_state_id` (0 = подсветка off, иначе lang+1). Попутно
+`brd_lex_spans.c` kind-map приведён к контракту «последний спан
+побеждает» (как рендер/golden). Регресс — `render.lex_off_drops_cached_styles`.
+
 ## Что не делать
 
 - Не коммитить SVN и не запускать `bred4.exe` для приёмки без

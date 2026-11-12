@@ -127,6 +127,9 @@ void     brd_lex_detach(BrdDoc *doc);
 void     brd_lex_free(BrdLex *lex);
 uint32_t brd_lex_gen(const BrdDoc *doc);
 BrdLang  brd_lex_lang(const BrdDoc *doc);
+/* Stable identity of the current attachment for render caches: 0 when
+ * highlighting is off, otherwise language id + 1. */
+uint32_t brd_lex_state_id(const BrdDoc *doc);
 /* Bytes replayed by the last tier-B slice seed; bounded by the internal
  * checkpoint step. 0 when the slice was served from the span cache. */
 uint32_t brd_lex_debug_slice_replay(const BrdDoc *doc);

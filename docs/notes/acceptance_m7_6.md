@@ -23,13 +23,13 @@
 - [x] Fully-qualified префикс: `\App\Model\` в `assets/php_builtins.php`
       (`support.other.namespace.php`) пока PLAIN — посмотреть и решить
       отдельно.
-- [ ] Per-file язык переживает перезапуск (MRU v2, recovery v4); per-type
+- [x] Per-file язык переживает перезапуск (MRU v2, recovery v4); per-type
       `[highlight] type.<ext>=auto|off|on:<lang>`; мастер `syntax_highlight`.
-- [ ] View → Syntax, тултип Syntax ▼, Tools → Settings (Current type) —
+- [x] View → Syntax, тултип Syntax ▼, Tools → Settings (Current type) —
       смена языка сразу перекрашивает панель и обновляет пару скобок.
-- [ ] Off → On и смена языка возвращают подсветку и пару скобок без движения
+- [x] Off → On и смена языка возвращают подсветку и пару скобок без движения
       каретки.
-- [ ] Light/Dark: палитра редактора переключается без перезапуска, `RowCache`
+- [x] Light/Dark: палитра редактора переключается без перезапуска, `RowCache`
       не сбрасывается (нет мигания/пересчёта).
 
 ## Скобки (T7.1)

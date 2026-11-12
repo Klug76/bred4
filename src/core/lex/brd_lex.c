@@ -208,6 +208,12 @@ BrdLang brd_lex_lang(const BrdDoc *doc)
     return doc && doc->lex ? doc->lex->lang : BRD_LANG_NONE;
 }
 
+uint32_t brd_lex_state_id(const BrdDoc *doc)
+{
+    if (!doc || !doc->lex) return 0;
+    return (uint32_t)doc->lex->lang + 1u;
+}
+
 /* ── tier-A watermark and scan ────────────────────────────────────────── */
 
 

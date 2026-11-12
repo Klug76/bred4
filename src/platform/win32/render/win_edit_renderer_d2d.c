@@ -76,6 +76,7 @@ typedef struct {
     uint32_t margin;        /* slice margin cells the layout was built with */
     uint32_t version;
     uint32_t font_version;
+    uint32_t lex_id;        /* attachment id; 0 = highlighting off */
     uint32_t span_gen;      /* tier-A publish generation; 0 = tier B */
     uint32_t line_len;
     uint32_t line_cells;
@@ -99,11 +100,13 @@ typedef struct {
 } RowCache;
 
 /* Identity of a row-cache entry. The doc pointer is deliberately absent:
- * doc_id is unique per instance and malloc recycles addresses. span_gen is
- * the row's tier-A publish generation, not the document's lex_gen: the
- * generation moves on every background scan step, and keying on it rebuilt
- * the whole viewport per frame. Content edits drop their row range through
- * invalidate_rows instead of a document-wide version. */
+ * doc_id is unique per instance and malloc recycles addresses. lex_id is 0
+ * while highlighting is off and lang + 1 otherwise, so turning syntax off
+ * or switching language cannot reuse colours built by another lexer.
+ * span_gen is the row's tier-A publish generation, not the document's
+ * lex_gen: the generation moves on every background scan step, and keying
+ * on it rebuilt the whole viewport per frame. Content edits drop their row
+ * range through invalidate_rows instead of a document-wide version. */
 typedef struct {
     uint32_t doc_id;
     int      row;
@@ -112,6 +115,7 @@ typedef struct {
     uint32_t margin;
     bool     invis;
     uint32_t font_version;
+    uint32_t lex_id;
     uint32_t span_gen;
 } RowKey;
 
@@ -479,6 +483,7 @@ static uint32_t row_key_hash(const RowKey *k)
     MIX32(k->margin);
     MIX32(k->invis ? 1u : 0u);
     MIX32(k->font_version);
+    MIX32(k->lex_id);
     MIX32(k->span_gen);
 #undef MIX32
     return h;
@@ -493,6 +498,7 @@ static bool row_key_eq(const RowCache *c, const RowKey *k)
         && c->margin       == k->margin
         && c->invis        == k->invis
         && c->font_version == k->font_version
+        && c->lex_id       == k->lex_id
         && c->span_gen     == k->span_gen;
 }
 
@@ -505,6 +511,7 @@ static void row_key_of(const RowCache *c, RowKey *k)
     k->margin      = c->margin;
     k->invis       = c->invis;
     k->font_version = c->font_version;
+    k->lex_id      = c->lex_id;
     k->span_gen    = c->span_gen;
 }
 
@@ -712,6 +719,7 @@ static RowCache *ensure_row_cache_at(EditRenderer *r, const BrdView *view,
         .margin       = margin,
         .invis        = view->show_invisibles,
         .font_version = r->font_version,
+        .lex_id       = brd_lex_state_id(view->doc),
         .span_gen     = brd_lex_row_span_gen(view->doc, row),
     };
 
@@ -769,6 +777,7 @@ static RowCache *ensure_row_cache_at(EditRenderer *r, const BrdView *view,
     c->span_cells   = span;
     c->margin       = margin;
     c->font_version = key.font_version;
+    c->lex_id       = key.lex_id;
     c->span_gen     = key.span_gen;
     c->line_len     = lb.len;
     c->line_cells   = brd_grid_line_cells(view->doc, row);
