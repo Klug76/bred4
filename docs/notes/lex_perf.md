@@ -263,7 +263,7 @@ memo сбрасывается на pop/push и при выходе из прог
 
 | Метрика | memo off | memo on |
 |---|---:|---:|
-| `--profile temp/sample.cpp` | 2534.5 мс, worst 24.75 | **1381.0 мс, worst 3.85** |
+| `--profile assets/bench/sample.cpp` | 2534.5 мс, worst 24.75 | **1381.0 мс, worst 3.85** |
 | `--profile src/core/brd_doc.c` | 2911.5 мс, worst 19.45 | **1940.7 мс, worst 6.26** |
 | 40 пробелов в теле функции (46 B) | 6.02 мс | **1.57 мс** |
 
@@ -357,7 +357,7 @@ V4/V5.
 
 | Метрика | было | сейчас |
 |---|---:|---:|
-| `--profile temp/sample.cpp` | 650 мс (V1, 11-11) | **130.9 мс**, slow rows 0, worst 0.81 |
+| `--profile assets/bench/sample.cpp` | 650 мс (V1, 11-11) | **130.9 мс**, slow rows 0, worst 0.81 |
 | `--profile src/core/brd_doc.c` | 730 мс (V1, 11-11) | **167.2 мс**, slow rows 0, worst 0.73 |
 | `--attach md` 10 МБ: скан / открытие | 6.15 с / 410 мс (11-09) | **6.65 с / 416 мс** |
 | `--attach md` 10 МБ: память lex | — | **14.6 МБ** |

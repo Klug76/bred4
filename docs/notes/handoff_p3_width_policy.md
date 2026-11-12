@@ -132,7 +132,7 @@ DirectWrite делает fallback и шейпит изолированный `U+
 
 ## 3. Воспроизведение
 
-- `temp/odd_malayalam.bin` — 3 байта `0A 0D 41`; force **UTF-16 LE**:
+- `assets/acceptance/odd_malayalam.bin` — 3 байта `0A 0D 41`; force **UTF-16 LE**:
   `0A 0D` → `U+0D0A` (MALAYALAM LETTER UU), `41` → нечётный хвост → `×`.
 - Старый эталон с двумя `×` (смешение) — история:
   `archive/odd_malayalam_final_pre_p1_2026-10-28.png`.
@@ -197,7 +197,7 @@ DirectWrite делает fallback и шейпит изолированный `U+
   таблица скриптов, чтобы не менять EAW-семантику.
 - Тесты: `test_brd_cluster.c` (cells/comp_cells), `test_brd_grid.c` (карта/`cell_of_col`/
   `col_of_cell`), `test_render_win32.c` (реальный шейпинг: `?`/наезда нет), при
-  необходимости новый PNG-кейс с `temp/odd_malayalam.bin`.
+  необходимости новый PNG-кейс с `assets/acceptance/odd_malayalam.bin`.
 - Доки: `docs/ARCHITECTURE.md` D6 (текущая политика), `docs/PLAN.md` backlog,
   этот handoff после решения; `memo.md` — запись.
 
@@ -240,7 +240,7 @@ DirectWrite делает fallback и шейпит изолированный `U+
 
 1. Открыть `docs/notes/audit_2026-10-28.md` §7 и P3-таблицу; `src/core/brd_cluster.c`,
    `src/core/brd_eaw.c`, `coerce_segment` в `src/render/win_edit_renderer_d2d.c`.
-2. Воспроизвести `temp/odd_malayalam.bin` как UTF-16 LE через тестовый PNG/render-путь,
+2. Воспроизвести `assets/acceptance/odd_malayalam.bin` как UTF-16 LE через тестовый PNG/render-путь,
    зафиксировать текущее поведение (наезд/2 клетки).
 3. Выбрать политику (рекомендуется A, Malayalam-only на первом шаге) и записать решение
    в этот handoff/PLAN до кода.

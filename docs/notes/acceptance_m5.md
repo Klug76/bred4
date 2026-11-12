@@ -62,9 +62,9 @@ Debug путь к `assets` зашит абсолютным; в DebugStatic ас�
       `E2 A5 E1 E2 3F`, тост про 1 байт. Save As в UTF-16 LE со снятым BOM — 10 байт,
       оканчиваются `3F 00`.
 - [x] Ctrl+S без смены кодировки не подменяет байты: скопировать `build/test_core.exe`
-      в `temp/test_core_orig.exe` и `temp/test_core_edit.exe`, открыть edit-копию, заменить
+      в `assets/acceptance/test_core_orig.exe` и `assets/acceptance/test_core_edit.exe`, открыть edit-копию, заменить
       один символ в строке `This program cannot be run in DOS mode` на другой той же длины,
-      Ctrl+S, закрыть. `cmp -l temp/test_core_orig.exe temp/test_core_edit.exe` показывает
+      Ctrl+S, закрыть. `cmp -l assets/acceptance/test_core_orig.exe assets/acceptance/test_core_edit.exe` показывает
       только изменённые байты, размер тот же; копия по-прежнему запускается (проходит свои
       тесты).
 

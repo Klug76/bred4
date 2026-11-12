@@ -67,9 +67,9 @@ cd E:/cpp/work/bred4/build
 
 - `assets/f2e5.txt` — 5 байт `F2 E5 F1 F2 98` (1251, `0x98` → escape).
 - `assets/win1251.txt` — 9 байт, нечётный (для force-UTF-16 и хвостового байта).
-- `temp/odd_malayalam.bin` — 3 байта `0A 0D 41`: как UTF-16 LE это `U+0D0A` + хвостовой
+- `assets/acceptance/odd_malayalam.bin` — 3 байта `0A 0D 41`: как UTF-16 LE это `U+0D0A` + хвостовой
   байт. Открывать через Ctrl+O, снять Auto-detect, выбрать `UTF-16 LE`.
-- `temp/test_core_orig.exe` и `temp/test_core_edit.exe` — пара из прогона 26.10, уже
+- `assets/acceptance/test_core_orig.exe` и `assets/acceptance/test_core_edit.exe` — пара из прогона 26.10, уже
   отредактирована (отличаются в байте 81; строка `This program cannot be run in DOS mode`
   начинается со смещения 78, `cmp -l` нумерует с 1). Для повторной проверки сделать свежие
   копии из `build/test_core.exe`; правки — только в edit-копии.
@@ -79,7 +79,7 @@ cd E:/cpp/work/bred4/build
   BRED4_PNG=E:/cpp/work/bred4/temp/odd_malayalam.png BRED4_PNG_CASE=odd_malayalam BRED4_PNG_PT=36 ./test_render_win32.exe
   ```
   Ожидание: два тусклых `×` в отдельных клетках и отдельный квадрат EOF
-  (эталон — `temp/odd_malayalam_final.png`).
+  (эталон — `archive/odd_malayalam_final_pre_p1_2026-10-28.png`).
 
 ## Оставшиеся пункты acceptance_m5.md
 
@@ -88,7 +88,7 @@ cd E:/cpp/work/bred4/build
 - Нечётный файл (`win1251.txt` или `f2e5.txt`): Reload As → `UTF-16 LE` грузит force,
   тост `Odd file size: …`, хвостовой байт — `×` в отдельной клетке; Ctrl+S в той же
   кодировке возвращает файл побайтово (5/9 байт). Пункты UTF-16 всегда активны.
-- Битый кластер: открыть `temp/odd_malayalam.bin` как `UTF-16 LE`; ожидать два `×`
+- Битый кластер: открыть `assets/acceptance/odd_malayalam.bin` как `UTF-16 LE`; ожидать два `×`
   (символ и хвостовой байт) и отдельный EOF-квадрат, без наездов; Ctrl+S — те же 3 байта.
 - Force сильнее BOM: у UTF-16-файла с BOM (например, `assets/php5.4_u16b.md`) Reload As →
   `UTF-8` показывает `×` на месте сырых байтов, Reload As → `UTF-16 LE/BE` возвращает текст,

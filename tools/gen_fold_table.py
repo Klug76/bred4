@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Generate the simple case-fold table from official UCD data.
 
-Source (default <repo>/temp/ucd/CaseFolding.txt): statuses C and S only —
+Source (default <repo>/tools/data/ucd/CaseFolding.txt): statuses C and S only —
 the one-to-one mappings used by caseless comparison. Full (F) expansions
 and Turkic (T) special cases are not part of the fold.
 
@@ -18,7 +18,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
-DEFAULT = os.path.join(REPO, "temp", "ucd", "CaseFolding.txt")
+DEFAULT = os.path.join(REPO, "tools", "data", "ucd", "CaseFolding.txt")
 OUT_H = os.path.join(REPO, "src", "core", "brd_fold_table.h")
 OUT_C = os.path.join(REPO, "src", "core", "brd_fold_table.c")
 
