@@ -66,6 +66,9 @@ static int svc_dialog(PCWSTR icon, const WCHAR *instruction,
 #define FIND_ALPHA_PCT    75
 #define FIND_LIVE_TIMER   1
 #define FIND_LIVE_MS      150
+/* Small replace-all runs apply silently; a confirmation is only useful
+ * when a mistake would touch many matches. */
+#define REPLACE_ALL_CONFIRM_MIN 16
 
 enum {
     FC_FIND = 100,
@@ -494,14 +497,20 @@ static void do_replace_all(void)
         return;
     }
 
-    WCHAR content[128];
-    swprintf(content, 128, L"Replace %d occurrence(s)?", count);
-    TASKDIALOG_BUTTON btns[2] = {
-        { 1, L"Replace" },
-        { 2, L"Cancel" },
-    };
-    if (svc_dialog(NULL, L"Replace All", content, btns, 2, 1, 2) != 1)
-        return;
+    if (count >= REPLACE_ALL_CONFIRM_MIN) {
+        WCHAR content[128];
+        swprintf(content, 128, L"Replace %d occurrence(s)?", count);
+        TASKDIALOG_BUTTON btns[2] = {
+            { 1, L"Replace" },
+            { 2, L"Cancel" },
+        };
+        int rc = svc_dialog(NULL, L"Replace All", content, btns, 2, 1, 2);
+        /* The dialog owns focus while it is open: return it to the widget
+         * on both confirm and cancel. */
+        find_set_focus(F.combo_find);
+        if (rc != 1)
+            return;
+    }
 
     int32_t replaced = 0;
     if (!win_edit_replace_all(F.pane, (const uint8_t *)pat, plen, F.flags,
@@ -1408,4 +1417,17 @@ void win_find_set_headless(bool on)
 bool win_find_debug_visible(void)
 {
     return F.self && IsWindowVisible(F.self) != 0;
+}
+
+bool win_find_debug_focus_find_field(void)
+{
+    HWND f = find_focus();
+    return f && (f == F.combo_find || IsChild(F.combo_find, f));
+}
+
+void win_find_debug_clear_focus(void)
+{
+    if (!F.headless) return;
+    F.headless_focus = NULL;
+    find_update_alpha();
 }

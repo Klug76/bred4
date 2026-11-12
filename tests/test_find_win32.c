@@ -81,6 +81,8 @@ int dlg_buttons(PCWSTR icon, const WCHAR *instruction, const WCHAR *content,
     (void)default_id;
     (void)cancel_id;
     g_dlg_calls++;
+    /* The real dialog takes focus; the widget must take it back. */
+    win_find_debug_clear_focus();
     return g_dlg_answer;
 }
 
@@ -427,30 +429,61 @@ UTEST_F(FindFixture, ReplaceOneAndUndo)
 UTEST_F(FindFixture, ReplaceAllHonorsConfirmationAndUndo)
 {
     (void)utest_fixture;
-    open_text("a a a");
+    char src[128] = { 0 };
+    char want[192] = { 0 };
+    size_t so = 0, wo = 0;
+    for (int i = 0; i < 20; i++) {
+        so += (size_t)snprintf(src + so, sizeof src - so, "%s", i ? " a" : "a");
+        wo += (size_t)snprintf(want + wo, sizeof want - wo, "%s",
+                               i ? " bb" : "bb");
+    }
+    open_text(src);
     win_find_open(g_edit, false);
     win_find_debug_set_text(L"a", L"bb");
 
+    g_dlg_calls = 0;
     g_dlg_answer = 2;   /* Cancel */
     win_find_debug_exec(WIN_FIND_CMD_REPLACE_ALL);
     ASSERT_EQ(1u, g_dlg_calls);
-    ASSERT_TRUE(line_is(0, "a a a"));
+    ASSERT_TRUE(line_is(0, src));
+    ASSERT_TRUE(win_find_debug_focus_find_field());
 
     g_dlg_answer = 1;   /* Replace */
     win_find_debug_exec(WIN_FIND_CMD_REPLACE_ALL);
     ASSERT_EQ(2u, g_dlg_calls);
-    ASSERT_TRUE(line_is(0, "bb bb bb"));
+    ASSERT_TRUE(line_is(0, want));
+    ASSERT_TRUE(win_find_debug_focus_find_field());
 
     WCHAR c[64];
     win_find_debug_counter(c, 64);
     ASSERT_TRUE(wcscmp(c, L"No results") == 0);
     ASSERT_TRUE(wcscmp(win_toast_test_last_text(),
+                       L"Replaced 20 occurrence(s).") == 0);
+
+    win_edit_exec_command(g_edit, BRED4CMD_UNDO, false);
+    ASSERT_TRUE(line_is(0, src));
+    win_edit_exec_command(g_edit, BRED4CMD_REDO, false);
+    ASSERT_TRUE(line_is(0, want));
+}
+
+/* Below REPLACE_ALL_CONFIRM_MIN the dialog would only add friction. */
+UTEST_F(FindFixture, ReplaceAllSmallSkipsConfirmation)
+{
+    (void)utest_fixture;
+    open_text("a a a");
+    win_find_open(g_edit, false);
+    win_find_debug_set_text(L"a", L"bb");
+
+    g_dlg_calls = 0;
+    win_find_debug_exec(WIN_FIND_CMD_REPLACE_ALL);
+    ASSERT_EQ(0u, g_dlg_calls);
+    ASSERT_TRUE(line_is(0, "bb bb bb"));
+    ASSERT_TRUE(win_find_debug_focus_find_field());
+    ASSERT_TRUE(wcscmp(win_toast_test_last_text(),
                        L"Replaced 3 occurrence(s).") == 0);
 
     win_edit_exec_command(g_edit, BRED4CMD_UNDO, false);
     ASSERT_TRUE(line_is(0, "a a a"));
-    win_edit_exec_command(g_edit, BRED4CMD_REDO, false);
-    ASSERT_TRUE(line_is(0, "bb bb bb"));
 }
 
 UTEST_F(FindFixture, PerPaneMatchStateIsIndependent)

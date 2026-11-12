@@ -14,12 +14,20 @@
 #define PREF_BRACKETS   0x10u
 #define PREF_HIGHLIGHT  0x20u
 #define PREF_THEME      0x40u
+#define PREF_FONT       0x80u
 
 static WinState g_state = { L"settings.ini", L"Local\\Bred4Prefs", NULL };
 static bool g_cleanup_done;
 static bool g_loaded;
 static WinSettings g_current;
 static WinSettings g_loaded_values;
+
+int win_font_pt_or_default(int pt)
+{
+    if (pt < WIN_FONT_PT_MIN || pt > WIN_FONT_PT_MAX)
+        return WIN_FONT_PT_DEFAULT;
+    return pt;
+}
 
 static WinSettings prefs_defaults(void)
 {
@@ -29,6 +37,7 @@ static WinSettings prefs_defaults(void)
         .highlight_brackets = true,
         .syntax_highlight = true,
         .dark_theme = false,
+        .font_pt = WIN_FONT_PT_DEFAULT,
         .split_permille = WIN_SPLIT_PERMILLE_DEFAULT,
         .find_avoid_occlusion = false,
     };
@@ -209,6 +218,12 @@ static bool parse_settings(WinSettings *out, const char *text, size_t len)
             if (line.value_len != 1) continue;
             if (line.value[0] == '0') out->dark_theme = false;
             else if (line.value[0] == '1') out->dark_theme = true;
+        } else if (line.key_len == 7
+                   && memcmp(line.key, "font_pt", 7) == 0) {
+            int32_t v;
+            if (!brd_ini_parse_i32(line.value, line.value_len, &v)) continue;
+            if (win_font_pt_or_default((int)v) != (int)v) continue;
+            out->font_pt = (int)v;
         } else if (line.key_len == 14
                    && memcmp(line.key, "split_permille", 14) == 0) {
             int32_t v;
@@ -239,6 +254,7 @@ static char *serialize_settings(const WinSettings *s, size_t *out_len)
                       s->highlight_brackets ? 1 : 0);
     brd_ini_w_key_i32(&w, "syntax_highlight", s->syntax_highlight ? 1 : 0);
     brd_ini_w_key_i32(&w, "dark_theme", s->dark_theme ? 1 : 0);
+    brd_ini_w_key_i32(&w, "font_pt", s->font_pt);
     brd_ini_w_key_i32(&w, "split_permille", s->split_permille);
     brd_ini_w_key_i32(&w, "find_avoid_occlusion",
                       s->find_avoid_occlusion ? 1 : 0);
@@ -318,6 +334,7 @@ bool win_prefs_equal(const WinSettings *a, const WinSettings *b)
         && a->split_permille == b->split_permille
         && a->find_avoid_occlusion == b->find_avoid_occlusion
         && a->dark_theme == b->dark_theme
+        && a->font_pt == b->font_pt
         && highlight_equal(a, b);
 }
 
@@ -358,6 +375,8 @@ static bool save_mask(uint32_t mask)
     }
     if (mask & PREF_THEME)
         disk.dark_theme = g_current.dark_theme;
+    if (mask & PREF_FONT)
+        disk.font_pt = win_font_pt_or_default(g_current.font_pt);
 
     size_t out_len = 0;
     char *out = serialize_settings(&disk, &out_len);
@@ -378,6 +397,7 @@ bool win_prefs_set(const WinSettings *values)
 
     WinSettings v = *values;
     v.split_permille = win_split_permille_or_default(v.split_permille);
+    v.font_pt = win_font_pt_or_default(v.font_pt);
 
     uint32_t mask = 0;
     if (v.reload_on_activate != g_loaded_values.reload_on_activate)
@@ -394,6 +414,8 @@ bool win_prefs_set(const WinSettings *values)
         mask |= PREF_HIGHLIGHT;
     if (v.dark_theme != g_loaded_values.dark_theme)
         mask |= PREF_THEME;
+    if (v.font_pt != g_loaded_values.font_pt)
+        mask |= PREF_FONT;
 
     g_current = v;
     if (!mask) return true;
@@ -419,5 +441,7 @@ bool win_prefs_flush(void)
         mask |= PREF_HIGHLIGHT;
     if (g_current.dark_theme != g_loaded_values.dark_theme)
         mask |= PREF_THEME;
+    if (g_current.font_pt != g_loaded_values.font_pt)
+        mask |= PREF_FONT;
     return mask ? save_mask(mask) : true;
 }

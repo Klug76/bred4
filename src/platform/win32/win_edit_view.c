@@ -24,6 +24,13 @@ void bracket_refresh(EditState *st)
         v->brk_kind = 0;
         return;
     }
+    if (!st->has_focus) {
+        /* A pair belongs to the focused pane; the key is rebuilt when
+         * focus returns so a search that moved the caret still counts. */
+        v->brk_kind = 0;
+        st->brk_row = -1;
+        return;
+    }
     uint32_t lex_gen = brd_lex_gen(v->doc);
     if (st->brk_doc_id == v->doc->doc_id
         && st->brk_version == v->doc->content_version

@@ -73,6 +73,23 @@ static void hl_lang_fill(HWND page, BrdLang selected)
     }
 }
 
+static void font_combo_fill(HWND page, int pt)
+{
+    HWND combo = GetDlgItem(page, IDC_SETTINGS_FONT_SIZE);
+    if (!combo) return;
+    pt = win_font_pt_or_default(pt);
+    SendMessageW(combo, CB_RESETCONTENT, 0, 0);
+    for (int v = WIN_FONT_PT_MIN; v <= WIN_FONT_PT_MAX; v++) {
+        WCHAR label[8];
+        swprintf(label, 8, L"%d", v);
+        LRESULT idx = SendMessageW(combo, CB_ADDSTRING, 0, (LPARAM)label);
+        if (idx < 0) continue;
+        SendMessageW(combo, CB_SETITEMDATA, (WPARAM)idx, (LPARAM)v);
+        if (v == pt)
+            SendMessageW(combo, CB_SETCURSEL, (WPARAM)idx, 0);
+    }
+}
+
 static INT_PTR CALLBACK page_proc(HWND hdlg, UINT msg, WPARAM wp, LPARAM lp)
 {
     (void)hdlg;
@@ -182,6 +199,7 @@ static INT_PTR CALLBACK settings_proc(HWND hdlg, UINT msg, WPARAM wp,
             CheckDlgButton(s_dlg.pages[0], IDC_SETTINGS_DARK,
                            init->values->dark_theme
                                ? BST_CHECKED : BST_UNCHECKED);
+            font_combo_fill(s_dlg.pages[0], init->values->font_pt);
         }
         if (s_dlg.pages[2]) {
             SetDlgItemTextW(s_dlg.pages[2], IDC_SETTINGS_TYPE_LABEL,
@@ -245,6 +263,15 @@ static INT_PTR CALLBACK settings_proc(HWND hdlg, UINT msg, WPARAM wp,
                     IsDlgButtonChecked(s_dlg.pages[0],
                                        IDC_SETTINGS_DARK)
                         == BST_CHECKED;
+                HWND font = GetDlgItem(s_dlg.pages[0],
+                                       IDC_SETTINGS_FONT_SIZE);
+                LRESULT fsel = font
+                    ? SendMessageW(font, CB_GETCURSEL, 0, 0) : CB_ERR;
+                s_dlg.values->font_pt = fsel != CB_ERR
+                    ? (int)SendMessageW(font, CB_GETITEMDATA, fsel, 0)
+                    : WIN_FONT_PT_DEFAULT;
+                s_dlg.values->font_pt =
+                    win_font_pt_or_default(s_dlg.values->font_pt);
             }
             if (s_dlg.values && s_dlg.pages[2] && s_dlg.type_ext[0]) {
                 int mode = hl_radio_mode(s_dlg.pages[2]);

@@ -10,10 +10,11 @@ static const BrdTheme k_light = {
     .caret       = C(0.00f, 0.00f, 0.00f, 1.00f),
     .dim         = C(0.55f, 0.55f, 0.55f, 1.00f),
     .gutter      = C(0.94f, 0.94f, 0.94f, 1.00f),
-    .sel         = C(0.678f, 0.839f, 1.000f, 1.00f),
+    .sel         = C(1.000f, 0.900f, 0.520f, 1.00f),
     .bracket     = C(0.80f, 0.88f, 0.98f, 1.00f),
     .xhair       = C(0.937f, 0.937f, 0.937f, 0.50f),
     .caret_block = C(0.00f, 0.00f, 0.00f, 0.45f),
+    .scan_progress = C(0.10f, 0.45f, 0.90f, 0.50f),
     .syntax = {
         C(0.00f, 0.50f, 0.00f, 1.0f),   /* comment  */
         C(0.64f, 0.08f, 0.08f, 1.0f),   /* string   */
@@ -38,10 +39,11 @@ static const BrdTheme k_dark = {
     .caret       = C(1.000f, 1.000f, 1.000f, 1.00f),
     .dim         = C(0.502f, 0.502f, 0.502f, 1.00f),
     .gutter      = C(0.145f, 0.145f, 0.149f, 1.00f),
-    .sel         = C(0.149f, 0.310f, 0.471f, 1.00f),
+    .sel         = C(0.450f, 0.300f, 0.620f, 1.00f),
     .bracket     = C(0.220f, 0.420f, 0.620f, 1.00f),
     .xhair       = C(0.165f, 0.176f, 0.180f, 0.50f),
     .caret_block = C(1.000f, 1.000f, 1.000f, 0.45f),
+    .scan_progress = C(0.35f, 1.00f, 0.40f, 0.50f),
     .syntax = {
         C(0.416f, 0.600f, 0.333f, 1.0f),   /* comment  */
         C(0.808f, 0.569f, 0.471f, 1.0f),   /* string   */

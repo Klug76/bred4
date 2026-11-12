@@ -97,6 +97,10 @@ enum {
  * shows its top-level popup. */
 void win_find_set_headless(bool on);
 bool win_find_debug_visible(void);
+/* The find field owns the widget's keyboard focus. */
+bool win_find_debug_focus_find_field(void);
+/* Headless: simulate the confirmation dialog taking focus away. */
+void win_find_debug_clear_focus(void);
 
 void win_find_debug_set_text(const WCHAR *find_text, const WCHAR *replace_text);
 /* Simulates a user edit of the find field (fires CBN_EDITCHANGE). */

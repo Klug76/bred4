@@ -71,6 +71,11 @@ HWND win_edit_create(HWND parent, HINSTANCE inst);
  * the gutter is off. */
 #define BRED4WM_SET_LINE_NUMBERS (WM_APP + 13)
 
+/* The tier-A scan just finished (wParam = sending pane). The parent
+ * forwards it to the other panes so every visible scan mark starts its
+ * completion hold and repaints instead of freezing at its last value. */
+#define BRED4WM_SCAN_DONE (WM_APP + 14)
+
 typedef enum {
     BRED4CMD_NONE = 0,
     BRED4CMD_CHAR_LEFT,
@@ -155,6 +160,9 @@ bool win_edit_get_invisibles(HWND edit);
 
 /* Recolors the pane; the row cache survives (colors are not part of it). */
 void win_edit_set_theme(HWND edit, const BrdTheme *theme);
+
+/* Base editor font size in points; wheel zoom stays a transient delta. */
+void win_edit_set_font_pt(HWND edit, int pt);
 
 /* Re-prime tier-A for this pane after the document's language changed:
  * viewport band first, then the background scan; repaints the pane. */
@@ -318,6 +326,9 @@ void    win_edit_debug_lex_stats(HWND edit, unsigned *out_ticks,
 
 /* True while the scan/repair timer is armed. */
 bool    win_edit_debug_scan_timer(HWND edit);
+
+/* Tier-A scan mark: 0..1 progress, < 0 hidden (completion hold included). */
+float   win_edit_debug_scan_mark(HWND edit);
 
 /* Layout line count (-1 when wrap is off). */
 int     win_edit_debug_wrap_lines(HWND edit);

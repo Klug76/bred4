@@ -582,15 +582,17 @@ static void settings_flow(void)
     bool nums_changed = s.show_line_numbers != old->show_line_numbers;
     bool brackets_changed = s.highlight_brackets != old->highlight_brackets;
     bool theme_changed = s.dark_theme != old->dark_theme;
+    bool font_changed = s.font_pt != old->font_pt;
     bool hl_changed = s.syntax_highlight != old->syntax_highlight
                    || s.type_count != old->type_count
                    || memcmp(s.types, old->types, sizeof s.types) != 0;
     if (!win_prefs_set(&s))
         win_log(WIN_LOG_WARN, "settings: save failed");
     win_find_set_avoid_occlusion(s.find_avoid_occlusion);
-    if (nums_changed || brackets_changed) {
+    if (nums_changed || brackets_changed || font_changed) {
         g_ui.line_numbers = s.show_line_numbers;
         g_ui.brackets = s.highlight_brackets;
+        g_ui.font_pt = s.font_pt;
         win_ui_apply_all(&g_ui, g_panes, g_split_on);
         if (nums_changed) view_menu_update_state();
     }
@@ -957,6 +959,14 @@ static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         /* the scan may move visual rows under the open find widget */
         if (win_find_is_open()) win_find_layout(g_main);
         return 0;
+
+    case BRED4WM_SCAN_DONE: {
+        HWND src = (HWND)wp;
+        for (int i = 0; i < 2; i++)
+            if (g_panes[i] && g_panes[i] != src)
+                SendMessageW(g_panes[i], BRED4WM_SCAN_DONE, 0, 0);
+        return 0;
+    }
 
     case BRED4WM_SET_WRAP: {
         g_ui.wrap = wp != 0;

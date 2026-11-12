@@ -18,8 +18,8 @@
  * win_edit_renderer_d2d.c — HwndRenderTarget backend (D2D 1.0 / DWrite
  * 1.0, Windows 7 base).
  *
- * Frame: Clear -> [gutter fill: reserved, width 0] -> [row/column/
- * selection fills: reserved] -> glyphs -> EOL markers -> caret.
+ * Frame: Clear -> selection/xhair/bracket fills -> glyphs -> EOL markers
+ * -> gutter -> EOF marker -> caret -> scan mark.
  *
  * Per-row span cache keyed (row, doc_id, h_scroll, viewport, content_version,
  * font_version, invisibles). Span cells come from the core cluster map
@@ -129,6 +129,7 @@ struct EditRenderer {
     BrdBrush        *brush_gutter;
     BrdBrush        *brush_sel, *brush_xhair, *brush_caret_blk;
     BrdBrush        *brush_bracket;
+    BrdBrush        *brush_scan;
     BrdBrush        *brush_syntax[BRD_LEX_SYNTAX_COUNT];
     uint8_t          syntax_count;
     BrdTheme         theme;
@@ -140,6 +141,7 @@ struct EditRenderer {
     float    font_ascent[FONT_COUNT];   /* baseline per font slot      */
     uint32_t font_version;
     bool     show_gutter;
+    float    scan_mark;             /* 0..1 progress, < 0 hidden */
     HWND     hwnd;
     UINT     width, height;
 
@@ -300,6 +302,7 @@ static void release_brushes(EditRenderer *r)
     brd_d2d_brush_release(r->brush_xhair);      r->brush_xhair      = NULL;
     brd_d2d_brush_release(r->brush_caret_blk);  r->brush_caret_blk  = NULL;
     brd_d2d_brush_release(r->brush_bracket);    r->brush_bracket    = NULL;
+    brd_d2d_brush_release(r->brush_scan);       r->brush_scan       = NULL;
 }
 
 static void release_device_resources(EditRenderer *r)
@@ -331,6 +334,8 @@ static bool create_standard_brushes(EditRenderer *r)
                                                  &r->brush_caret_blk))
         && SUCCEEDED(brd_d2d_target_create_brush(r->rt, rgb(t->bracket),
                                                  &r->brush_bracket))
+        && SUCCEEDED(brd_d2d_target_create_brush(r->rt, rgb(t->scan_progress),
+                                                 &r->brush_scan))
         && create_syntax_palette(r->rt, t, r->brush_syntax);
     if (ok)
         r->syntax_count = (uint8_t)BRD_LEX_SYNTAX_COUNT;
@@ -1202,12 +1207,10 @@ static void draw_eof_marker(EditRenderer *r, const BrdView *view,
 }
 
 /* ── frame fills ────────────────────────────────────────────────────── */
-/*
- * Selection highlight, crosshair bands and the caret are computed once
- * per frame here; paint() draws them in layer order (crosshair below
- * everything, selection below glyphs, caret on top) and the diagnostics
- * method hands the same geometry to tests.
- */
+/* Selection highlight, crosshair bands, bracket cells and the caret are
+ * computed once per frame here; paint() draws them in layer order and the
+ * diagnostics method hands the same geometry to tests. The tier-A scan
+ * mark is the topmost layer. */
 
 #define MAX_FRAME_FILLS 256
 
@@ -1309,6 +1312,16 @@ static void push_bracket_cell(EditRenderer *r, const BrdView *view,
     push_fill(out, cap, n, BRD_FILL_BRACKET, row, x, y, r->cell_w, r->line_h);
 }
 
+/* Scan mark width: 4 DIP, rounded to whole client pixels. The render
+ * target is identity-96 DPI, so the factor is dpi/96. */
+static float scan_mark_w(const EditRenderer *r)
+{
+    float w = 4.0f * (float)r->dpi / 96.0f;
+    int px = (int)(w + 0.5f);
+    if (px < 1) px = 1;
+    return (float)px;
+}
+
 static uint32_t compute_fills(EditRenderer *r, const BrdView *view,
                               BrdFillRect *out, uint32_t cap)
 {
@@ -1328,7 +1341,7 @@ static uint32_t compute_fills(EditRenderer *r, const BrdView *view,
 
     float gw = gutter_w_on(r, view->doc);
 
-    if (view->brk_kind == BRD_BRACKET_MATCH) {
+    if (view->brk_kind == BRD_BRACKET_MATCH && !view->has_selection) {
         uint8_t len0 = view->brk_len0 ? view->brk_len0 : (uint8_t)1;
         uint8_t len1 = view->brk_len1 ? view->brk_len1 : (uint8_t)1;
         for (uint8_t i = 0; i < len0; i++)
@@ -1475,6 +1488,14 @@ static uint32_t compute_fills(EditRenderer *r, const BrdView *view,
                       row_top_y(r, view, row), w, r->line_h);
     }
 
+    /* Tier-A scan progress: a narrow segment at the client's right edge,
+     * immediately left of the native scrollbar, growing from the top. */
+    float mw = scan_mark_w(r);
+    if (r->scan_mark > 0.0f && (float)r->width > mw)
+        push_fill(out, cap, &n, BRD_FILL_SCAN_PROGRESS, -1,
+                  (float)r->width - mw, 0.0f, mw,
+                  (float)r->height * r->scan_mark);
+
     return n;
 }
 
@@ -1585,6 +1606,15 @@ static bool d2d_paint_rows(EditRenderer *r, const BrdView *view,
                         "caret draw: row=%d col=%d x=%.1f y=%.1f block=%d",
                         view->caret_row, view->caret_col, f->x, f->y,
                         (int)block);
+        }
+    }
+
+    if (window_target) {
+        for (uint32_t i = 0; i < nf; i++) {
+            const BrdFillRect *f = &fills[i];
+            if (f->kind != BRD_FILL_SCAN_PROGRESS) continue;
+            brd_d2d_target_fill_rect(r->rt, f->x, f->y, f->w, f->h,
+                                     r->brush_scan);
         }
     }
 
@@ -1980,6 +2010,7 @@ static EditRenderer *d2d_create(HWND hwnd, UINT dpi)
     r->dpi  = dpi;
     r->caretclip_row = INT32_MIN;
     r->show_gutter = true;
+    r->scan_mark = -1.0f;
     r->lru_head = r->lru_tail = CACHE_NONE;
     win_theme_init(&r->theme, WIN_THEME_LIGHT);
 
@@ -2043,10 +2074,9 @@ static void d2d_set_dpi(EditRenderer *r, UINT dpi)
             dpi, r->font_px, r->cell_w);
 }
 
-static void d2d_set_zoom(EditRenderer *r, int delta_pt)
+static void d2d_apply_font_pt(EditRenderer *r, float pt)
 {
-    if (!r || delta_pt == 0) return;
-    float pt = r->font_pt + (float)delta_pt;
+    if (!r) return;
     if (pt < 6.0f)  pt = 6.0f;
     if (pt > 72.0f) pt = 72.0f;
     if (pt == r->font_pt) return;
@@ -2057,9 +2087,27 @@ static void d2d_set_zoom(EditRenderer *r, int delta_pt)
             pt, r->cell_w, r->line_h);
 }
 
+static void d2d_set_zoom(EditRenderer *r, int delta_pt)
+{
+    if (!r || delta_pt == 0) return;
+    d2d_apply_font_pt(r, r->font_pt + (float)delta_pt);
+}
+
+static void d2d_set_font_pt(EditRenderer *r, int pt)
+{
+    d2d_apply_font_pt(r, (float)pt);
+}
+
 static void d2d_set_gutter(EditRenderer *r, bool on)
 {
     if (r) r->show_gutter = on;
+}
+
+static void d2d_set_scan_mark(EditRenderer *r, float progress)
+{
+    if (!r) return;
+    r->scan_mark = progress < 0.0f ? -1.0f
+                 : progress > 1.0f ? 1.0f : progress;
 }
 
 static void d2d_get_geometry(EditRenderer *r, const BrdDoc *doc,
@@ -2080,7 +2128,9 @@ static const EditRendererVtbl k_vtbl = {
     .resize                      = d2d_resize,
     .set_dpi                     = d2d_set_dpi,
     .set_zoom                    = d2d_set_zoom,
+    .set_font_pt                 = d2d_set_font_pt,
     .set_gutter                  = d2d_set_gutter,
+    .set_scan_mark               = d2d_set_scan_mark,
     .set_theme                   = d2d_set_theme,
     .draw                        = d2d_draw,
     .get_geometry                = d2d_get_geometry,

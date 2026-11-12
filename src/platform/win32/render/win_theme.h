@@ -24,6 +24,7 @@ typedef struct {
     BrdThemeColor bracket;
     BrdThemeColor xhair;
     BrdThemeColor caret_block;
+    BrdThemeColor scan_progress;
     BrdThemeColor syntax[BRD_THEME_SYNTAX_MAX];
 } BrdTheme;
 
