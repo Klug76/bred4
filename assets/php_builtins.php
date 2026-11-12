@@ -1,5 +1,13 @@
 <?php
 
+namespace Demo;
+
+use App\Service\UserService;
+
+$service = new UserService();
+$qualified = new \App\Model\User('demo');
+$global = new \DateTime('2026-11-12');
+
 class User
 {
     public function __construct(public string $name)

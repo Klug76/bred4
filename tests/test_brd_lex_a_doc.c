@@ -521,7 +521,7 @@ UTEST_F(DocFixture, haxe_key_constructs)
     ASSERT_TRUE(brd_lex_span_kind_at(doc, 1, 1, &kind));
     EXPECT_EQ(BRD_LEX_K_KEYWORD, kind);      /* class */
     ASSERT_TRUE(brd_lex_span_kind_at(doc, 3, 13, &kind));
-    EXPECT_EQ(BRD_LEX_K_STRING, kind);       /* ~/.../ */
+    EXPECT_EQ(BRD_LEX_K_PUNCT, kind);        /* ~/ regex delimiter */
 }
 
 UTEST_F(DocFixture, as3_key_constructs)
@@ -565,7 +565,7 @@ UTEST_F(DocFixture, cpp_key_constructs)
     ASSERT_TRUE(scan_all(doc));
 
     ASSERT_TRUE(brd_lex_span_kind_at(doc, 0, 0, &kind));
-    EXPECT_EQ(BRD_LEX_K_PREPROC, kind);      /* #include */
+    EXPECT_EQ(BRD_LEX_K_PUNCT, kind);        /* # */
     ASSERT_TRUE(brd_lex_span_kind_at(doc, 3, 0, &kind));
     EXPECT_EQ(BRD_LEX_K_COMMENT, kind);
     ASSERT_TRUE(brd_lex_span_kind_at(doc, 5, 0, &kind));
@@ -656,7 +656,7 @@ UTEST_F(DocFixture, batch_crlf_line_end)
     ASSERT_TRUE(brd_lex_span_kind_at(doc, 2, 0, &kind));
     EXPECT_EQ(BRD_LEX_K_KEYWORD, kind);
     ASSERT_TRUE(brd_lex_span_kind_at(doc, 3, 1, &kind));
-    EXPECT_EQ(BRD_LEX_K_COMMENT, kind);
+    EXPECT_EQ(BRD_LEX_K_KEYWORD, kind);      /* rem */
     ASSERT_TRUE(brd_lex_span_kind_at(doc, 4, 0, &kind));
     EXPECT_EQ(BRD_LEX_K_KEYWORD, kind);
 }
@@ -1107,9 +1107,25 @@ UTEST_F(DocFixture, php_new_content_delimiters)
     ASSERT_TRUE(brd_lex_span_kind_at(doc, 1, 11, &kind));
     EXPECT_EQ(BRD_LEX_K_PUNCT, kind);              /* \ */
     ASSERT_TRUE(brd_lex_span_kind_at(doc, 1, 12, &kind));
-    EXPECT_EQ(BRD_LEX_K_PLAIN, kind);              /* support.class */
+    EXPECT_EQ(BRD_LEX_K_TYPE, kind);               /* support.class.builtin.php */
     ASSERT_TRUE(brd_lex_span_kind_at(doc, 1, 26, &kind));
     EXPECT_EQ(BRD_LEX_K_PUNCT, kind);              /* ) */
+}
+
+UTEST_F(DocFixture, php_class_name_kinds)
+{
+    ASSERT_TRUE(open_text(utest_fixture,
+                          "<?php\n$u = new User();\n"
+                          "try { } catch (Exception $e) { }\n?>\n",
+                          BRD_LANG_PHP));
+    BrdDoc *doc = utest_fixture->doc;
+    uint8_t kind = 0xFF;
+    ASSERT_TRUE(scan_all(doc));
+
+    ASSERT_TRUE(brd_lex_span_kind_at(doc, 1, 9, &kind));
+    EXPECT_EQ(BRD_LEX_K_TYPE, kind);               /* support.class.php */
+    ASSERT_TRUE(brd_lex_span_kind_at(doc, 2, 15, &kind));
+    EXPECT_EQ(BRD_LEX_K_TYPE, kind);               /* support.class.exception.php */
 }
 
 /* The parent class after `extends` carries entity.other.inherited-class and

@@ -7,20 +7,22 @@
 
 ## Подсветка, язык, тема
 
-- [ ] Открыть по одному файлу каждого языка (json, ini, bat, csv, html, js,
+- [x] Открыть по одному файлу каждого языка (json, ini, bat, csv, html, js,
       ts, cs, ps1, css, xml, md, php, yaml, shaderlab, hlsl, haxe, as3, cpp,
       scsv/tsv) — цвета классов совпадают с ожидаемыми, «просто текст» не
       проскакивает.
-- [ ] CSV-семейство: `assets/telemetry.csv` определяется как Semicolon CSV, все
+- [x] CSV-семейство: `assets/telemetry.csv` определяется как Semicolon CSV, все
       25 столбцов циклятся по 10 классов, десятичные запятые (`1,47`) не
       режут строку; comma-CSV и `.tsv` — те же колонки, кавычки/`""`.
-- [ ] C/C++: `temp/sample.cpp`, `src/core/brd_doc.c` — подсветка без фризов,
+- [x] C/C++: `temp/sample.cpp`, `src/core/brd_doc.c` — подсветка без фризов,
       `namespace`/`std::`/`template`/`operator` окрашены как KEYWORD/TYPE,
       комментарии и строки не перекрашиваются.
-- [ ] PHP builtins: открыть `assets/php_builtins.php` (`DateTime`, `PDO`,
-      `SplStack`, `ArrayObject`, `Exception`, свои классы) и визуально решить,
-      нужен ли цвет для `support.class.builtin.php`/`support.class.php`;
-      сейчас они PLAIN.
+- [x] PHP builtins: открыть `assets/php_builtins.php` (`DateTime`, `PDO`,
+      `SplStack`, `ArrayObject`, `Exception`, свои классы) — решение: TYPE;
+      визуально проверить цвета.
+- [x] Fully-qualified префикс: `\App\Model\` в `assets/php_builtins.php`
+      (`support.other.namespace.php`) пока PLAIN — посмотреть и решить
+      отдельно.
 - [ ] Per-file язык переживает перезапуск (MRU v2, recovery v4); per-type
       `[highlight] type.<ext>=auto|off|on:<lang>`; мастер `syntax_highlight`.
 - [ ] View → Syntax, тултип Syntax ▼, Tools → Settings (Current type) —

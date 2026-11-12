@@ -76,9 +76,10 @@ void lexs_build_kind_map(BrdLexSpans *s, const BrdLexSpan *spans,
         if (eb <= start || sb >= end) continue;
         if (sb < start) sb = start;
         if (eb > end) eb = end;
+        /* Last span wins, as in the renderer and the golden class map:
+         * a nested capture overrides the outer scope on its bytes. */
         for (uint32_t b = sb; b < eb; b++)
-            if (s->kind_map[b - start] == 0xFF)
-                s->kind_map[b - start] = spans[i].kind;
+            s->kind_map[b - start] = spans[i].kind;
     }
     s->kind_map_start = start;
     s->kind_map_len = len;
@@ -97,12 +98,13 @@ bool lexs_kind_map_at(const BrdLexSpans *s, uint32_t col, uint8_t *kind)
 bool lexs_span_kind_in(const BrdLexSpan *spans, int count, uint32_t col,
                        uint8_t *kind)
 {
+    bool found = false;
     for (int i = 0; i < count; i++) {
         if (col >= spans[i].start && col < spans[i].end) {
             if (kind) *kind = spans[i].kind;
-            return true;
+            found = true;
         }
     }
-    if (kind) *kind = BRD_LEX_K_PLAIN;
+    if (!found && kind) *kind = BRD_LEX_K_PLAIN;
     return true;
 }

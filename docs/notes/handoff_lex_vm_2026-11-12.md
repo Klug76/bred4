@@ -32,12 +32,10 @@ SVN ведёт автор; ревизия 309 содержит этап до V3/
    - `storage.type.internaldeclaration` (JSDoc `@internal`) → COMMENT;
    - `entity.name.namespace*`/`entity.name.scope-resolution*` → TYPE;
    - `support.constant*` → CONSTANT;
-   - `support.class.{component,error,structures,surface,promise}` → TYPE;
+   - `support.class*` → TYPE (общее правило; PHP `support.class.php`,
+     `.exception.php`, `.builtin.php` и JS/TS `.prototype` — с 2026-11-12);
    - `support.other.attribute*` → ATTRIBUTE.
-   `support.class.php`/`support.class.builtin.php` — **PLAIN по решению
-   автора** (`php_new_content_delimiters`); `support.class.builtin.*` других
-   языков (AS3/Haxe) — TYPE с 2026-11-12. Блобы и goldens
-   перегенерированы; метрики golden без изменений.
+   Блобы и goldens перегенерированы; метрики golden без изменений.
 4. **Release-числа** сняты по указанию автора; V2-остаток и V6
    переведены в backlog.
 5. **A9 — доки закрыты (2026-11-12).** `ARCHITECTURE.md` §12 описывает
@@ -92,9 +90,9 @@ case (1.35M строк), не блокирует открытие.
 3. `scope_class` существует в двух копиях и они обязаны совпадать
    (кроме docstring). Любой новый маппинг — обе копии + `make_lex_a_golden.py`
    + `gen_lex_vm.py --all` + `test_brd_lex_a` + `gate.bat`.
-4. `support.class` (generic) и `.builtin.php` — PLAIN, решение автора; не
-   добавлять их в TYPE без его согласия. `support.class.builtin.*` других
-   языков — TYPE (AS3/Haxe, 2026-11-12).
+4. `support.class*` → TYPE (включая PHP `support.class.php`,
+   `.exception.php`, `.builtin.php`; решение 2026-11-12). Fully-qualified
+   namespace prefix (`support.other.namespace.php`) — PLAIN, открытый вопрос.
 5. Release-сборка/тесты — только по явному указанию автора
    (`gate.bat release` / `test.bat full Release`); SVN не трогать.
 
@@ -123,8 +121,10 @@ Release-бинарь — `build\Release\bench_lex.exe`. Проверка таб�
   (`--all`); `tests/assets/lex_a/*.gold` — перегенерированы.
 - `tests/test_brd_lex.c` — `reverse_lookbehind_matches_forward`,
   `ws_run_memo_preserves_spans`; `tests/test_brd_lex_a_doc.c` —
-  `php_new_content_delimiters` (не трогался), row-store тесты 11b;
-  `tests/test_render_win32.c` — row-cache/стили 11b.
+  `php_new_content_delimiters` (обновлён: `support.class.builtin.php` → TYPE),
+  `php_class_name_kinds`, row-store тесты 11b; `tests/test_render_win32.c` —
+  row-cache/стили 11b; `brd_lex_spans.c` — kind-map «последний спан побеждает»
+  (как рендер/golden).
 - row-store-часть (flicker/B→A, `LEX_ROW_SPAN_OLD`) — из 11b:
   `brd_lex_a.c/h`, `brd_lex.c/h`, `brd_lex_internal.h`,
   `win_edit_input.c`, `win_edit_edit.c`, `win_edit_ctl.c`,
@@ -176,7 +176,7 @@ golden-фикстур 50. `assets/telemetry.csv` → `lang=scsv`, 25 столб�
 - Не коммитить SVN и не запускать `bred4.exe` для приёмки без
   разрешения автора.
 - Не менять одну копию `scope_class` без второй.
-- Не добавлять `support.class`/`support.class.builtin.php` в TYPE без
-  решения автора (тест `php_new_content_delimiters`); `.builtin` других
-  языков уже TYPE.
+- Не менять `support.class*` без перегенерации блобов/goldens; PHP и
+  JS/TS `.prototype` уже TYPE с 2026-11-12. `support.other.namespace.php`
+  (fully-qualified префикс) пока PLAIN — решение отдельно.
 - Не расширять V4 на LOOK/BACKREF/XML без дифференциального теста.

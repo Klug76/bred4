@@ -311,3 +311,22 @@ A-языков — 18, golden-фикстур — 20 (50/50 кейсов). Диа
 php 100.00/99.6 без изменений. Для визуального пересмотра PHP builtins
 добавлен `assets/php_builtins.php` (`DateTime`, `PDO`, `SplStack`,
 `ArrayObject`, `Exception`, свои классы) — решение по PHP отдельным шагом.
+
+## 2026-11-12 (позже): PHP support.class → TYPE
+
+Решение по PHP пересмотрено: `support.class*` теперь **общее правило → 6
+(TYPE)** в обеих копиях `scope_class`. Покрыты `support.class.php`
+(user-классы после `new`), `support.class.builtin.php` (`DateTime`, `PDO`,
+`SplStack`, …), `support.class.exception.php` (catch), а также
+`support.class.js`/`.ts` (`Foo.prototype`). AS3/Haxe/ShaderLab уже были TYPE.
+
+Блобы перегенерированы (`php`, `md`, `html`, `js`, `ts`; AS3/Haxe — байт-в-байт),
+`php.gold` обновлён (DateTime → 6), остальные golden без изменений. Метрики:
+php 100.00/99.6, js/ts 100.00/100.0. `brd_lex_spans.c` kind-map приведён к
+контракту «последний спан побеждает» (как рендер/golden); обновлены ожидания
+`~/, #, rem` в `test_brd_lex_a_doc.c`.
+
+`assets/php_builtins.php` расширен: `namespace Demo`, `use App\Service\UserService`,
+`new \App\Model\User()`, `new \DateTime()`. Fully-qualified префикс
+`\App\Model\` имеет scope `support.other.namespace.php` и пока **PLAIN** —
+открытый вопрос для отдельного решения.
