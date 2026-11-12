@@ -25,7 +25,6 @@ FIXTURES = [
     ("json_small", "json_small.json"),
     ("ini_small", "ini_small.ini"),
     ("batch", "batch.bat"),
-    ("csv", "csv.csv"),
     ("html_small", "html_small.html"),
     ("html", "html.html"),
     ("markdown", "markdown.md"),

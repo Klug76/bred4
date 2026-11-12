@@ -32,6 +32,8 @@ typedef enum {
     BRD_LANG_HAXE,
     BRD_LANG_AS3,
     BRD_LANG_CPP,
+    BRD_LANG_SCSV,
+    BRD_LANG_TSV,
     BRD_LANG_COUNT
 } BrdLang;
 
@@ -57,7 +59,8 @@ BrdLang brd_lang_from_path(const char *utf8_path);
  * Leading spaces/tabs are ignored, prefixes are matched case-insensitively. */
 BrdLang brd_lang_sniff(const char *line, size_t len);
 
-/* Path wins; the first line is consulted only when the name says nothing. */
+/* Path wins; the first line is consulted when the name says nothing, and
+ * for .csv it selects the delimiter dialect (comma/semicolon/tab). */
 BrdLang brd_lang_detect(const char *utf8_path, const char *first_line,
                         size_t line_len);
 

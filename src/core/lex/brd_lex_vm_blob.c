@@ -7,7 +7,6 @@
 extern const BrdLexVmBlob brd_lex_vm_blob_json;
 extern const BrdLexVmBlob brd_lex_vm_blob_ini;
 extern const BrdLexVmBlob brd_lex_vm_blob_bat;
-extern const BrdLexVmBlob brd_lex_vm_blob_csv;
 extern const BrdLexVmBlob brd_lex_vm_blob_html;
 extern const BrdLexVmBlob brd_lex_vm_blob_js;
 extern const BrdLexVmBlob brd_lex_vm_blob_ts;
@@ -288,7 +287,6 @@ static const BrdLexVmBlob *default_blob(BrdLang lang)
     case BRD_LANG_JSON: return &brd_lex_vm_blob_json;
     case BRD_LANG_INI:  return &brd_lex_vm_blob_ini;
     case BRD_LANG_BAT:  return &brd_lex_vm_blob_bat;
-    case BRD_LANG_CSV:  return &brd_lex_vm_blob_csv;
     case BRD_LANG_HTML: return &brd_lex_vm_blob_html;
     case BRD_LANG_JS:   return &brd_lex_vm_blob_js;
     case BRD_LANG_TS:   return &brd_lex_vm_blob_ts;

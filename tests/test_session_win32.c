@@ -317,6 +317,40 @@ UTEST_F(SessionFixture, InstallFileSniffsLanguage)
     ASSERT_EQ(BRD_LANG_PHP, (int)brd_lex_lang(doc));
 }
 
+UTEST_F(SessionFixture, InstallFileCsvDialects)
+{
+    WCHAR path[MAX_PATH];
+    ASSERT_TRUE(path_in(utest_fixture->dir, L"data.csv", path));
+    ASSERT_TRUE(write_all(path, "a;b;c"));
+
+    BrdFile *file = NULL;
+    BrdDoc *doc = make_doc(utest_fixture->pool, "a;b;c", &file);
+    ASSERT_TRUE(doc != NULL && file != NULL);
+    win_session_install_file(&utest_fixture->s, file, doc, path,
+                             BRD_ENC_UTF8, false, BRD_ENC_AUTO, NULL, NULL);
+    ASSERT_EQ(BRD_LANG_SCSV, (int)brd_lex_lang(doc));
+
+    WCHAR path2[MAX_PATH];
+    ASSERT_TRUE(path_in(utest_fixture->dir, L"data2.csv", path2));
+    ASSERT_TRUE(write_all(path2, "a\tb\tc"));
+    file = NULL;
+    doc = make_doc(utest_fixture->pool, "a\tb\tc", &file);
+    ASSERT_TRUE(doc != NULL && file != NULL);
+    win_session_install_file(&utest_fixture->s, file, doc, path2,
+                             BRD_ENC_UTF8, false, BRD_ENC_AUTO, NULL, NULL);
+    ASSERT_EQ(BRD_LANG_TSV, (int)brd_lex_lang(doc));
+
+    WCHAR path3[MAX_PATH];
+    ASSERT_TRUE(path_in(utest_fixture->dir, L"data3.csv", path3));
+    ASSERT_TRUE(write_all(path3, "a,b,c"));
+    file = NULL;
+    doc = make_doc(utest_fixture->pool, "a,b,c", &file);
+    ASSERT_TRUE(doc != NULL && file != NULL);
+    win_session_install_file(&utest_fixture->s, file, doc, path3,
+                             BRD_ENC_UTF8, false, BRD_ENC_AUTO, NULL, NULL);
+    ASSERT_EQ(BRD_LANG_CSV, (int)brd_lex_lang(doc));
+}
+
 UTEST_F(SessionFixture, BinaryUnityAssetStaysPlain)
 {
     static const char k_bin[] = {

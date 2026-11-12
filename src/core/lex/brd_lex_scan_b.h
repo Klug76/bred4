@@ -41,6 +41,8 @@ typedef struct {
     uint8_t     edge_quote;
     uint8_t     edge_esc;
     uint8_t     line_comment;
+    uint8_t     quote_skip;
+    uint32_t    csv_col;
 } EmitCtx;
 
 static inline void clear_bits(uint16_t *state, unsigned bits)

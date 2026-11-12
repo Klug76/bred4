@@ -278,3 +278,21 @@ Goldens перегенерированы; agreement/FP/FN/class всех 21 да
 php 99.6). `bench_lex --dump`: `namespace` → 3, `ns`/`std` → 6,
 `std` в сигнатуре больше не FUNCTION. Gate Debug 50/50 + perf,
 Release 50/50.
+
+## 2026-11-12: CSV-семейство → flat B-сканер
+
+CSV выведен из A: vendored `csv.tmLanguage.json` имеет 10 capture-групп,
+а безлимитную раскраску в VS Code даёт semantic-token provider расширения
+rainbow_csv, не TextMate. Решение: CSV/SCSV/TSV обслуживает flat-сканер
+столбцов в B (`scan_csv`): разделитель `,`/`;`/`\t`, кавычки и `""`,
+спан поля включает завершающий разделитель, классы циклится по 10
+(PUNCT, KEYWORD, FUNCTION, COMMENT, STRING, VARIABLE, NUMBER, TYPE,
+MARKUP, CONST), число столбцов не ограничено; срез переносит номер
+столбца через `SliceSeed.csv_col`.
+
+A-грамматика CSV, `csv.gold` и oracle-дамп `csv.csv.oracle.json` удалены;
+A-языков — 18, golden-фикстур — 20 (50/50 кейсов). Диалект `.csv` выбирается по первой
+строке: `,`/`;`/`\t` вне кавычек, ничья → CSV; `.scsv`/`.tsv`/`.tab` —
+по расширению. B-тесты: цикл на 12+ столбцах, кавычки/`""`, десятичная
+запятая, срезы; `bench_lex --dump assets/telemetry.csv` → `lang=scsv`,
+25 столбцов, ложных спанов от `1,47` нет.

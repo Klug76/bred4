@@ -89,6 +89,10 @@ static const char *const s_cpp_ext[] = { "c", "i", "cpp", "cppm", "cc", "ccm", "
 static const BrdLangBracketPair s_cpp_brackets[] = { { "{", "}", 1, 1 }, { "[", "]", 1, 1 }, { "(", ")", 1, 1 } };
 static const BrdLangAutoPair s_cpp_auto[] = { { "[", "]", 1, 1, 0 }, { "{", "}", 1, 1, 0 }, { "(", ")", 1, 1, 0 }, { "'", "'", 1, 1, 3 }, { "\"", "\"", 1, 1, 1 }, { "/*", "*/", 2, 2, 3 }, { "/**", " */", 3, 3, 1 } };
 
+static const char *const s_scsv_ext[] = { "scsv", NULL };
+
+static const char *const s_tsv_ext[] = { "tsv", "tab", NULL };
+
 const BrdLangEntry brd_lang_entries[] = {
     { BRD_LANG_JSON, "json", "JSON", s_json_ext, s_json_files, s_json_first, s_json_brackets, 2, s_json_auto, 6 },
     { BRD_LANG_JS, "js", "JavaScript", s_js_ext, NULL, s_js_first, s_js_brackets, 4, s_js_auto, 8 },
@@ -109,6 +113,8 @@ const BrdLangEntry brd_lang_entries[] = {
     { BRD_LANG_HAXE, "haxe", "Haxe", s_haxe_ext, NULL, s_haxe_first, s_haxe_brackets, 3, s_haxe_auto, 5 },
     { BRD_LANG_AS3, "as3", "ActionScript 3", s_as3_ext, NULL, s_as3_first, s_as3_brackets, 3, s_as3_auto, 5 },
     { BRD_LANG_CPP, "cpp", "C/C++", s_cpp_ext, NULL, NULL, s_cpp_brackets, 3, s_cpp_auto, 7 },
+    { BRD_LANG_SCSV, "scsv", "Semicolon CSV", s_scsv_ext, NULL, NULL, NULL, 0, NULL, 0 },
+    { BRD_LANG_TSV, "tsv", "TSV", s_tsv_ext, NULL, NULL, NULL, 0, NULL, 0 },
 };
 
 const size_t brd_lang_entry_count =

@@ -786,46 +786,67 @@ static void scan_bat(const BrdLexTable *t, const uint8_t *s, int len,
     }
 }
 
-static void scan_csv(const uint8_t *s, int len, EmitCtx *e)
+static void scan_csv(const BrdLexTable *t, const uint8_t *s, int len,
+                     EmitCtx *e)
 {
-    int i = 0;
+    static const uint8_t kinds[10] = {
+        BRD_LEX_K_PUNCT, BRD_LEX_K_KEYWORD, BRD_LEX_K_FUNCTION,
+        BRD_LEX_K_COMMENT, BRD_LEX_K_STRING, BRD_LEX_K_VARIABLE,
+        BRD_LEX_K_NUMBER, BRD_LEX_K_TYPE, BRD_LEX_K_MARKUP,
+        BRD_LEX_K_CONST,
+    };
+    uint8_t delim = t->mode == BRD_LEX_MODE_CSV_SEMI ? ';'
+                  : t->mode == BRD_LEX_MODE_CSV_TAB ? '\t' : ',';
+    int quotes = t->quote_count > 0;
+    int i = e->quote_skip ? 1 : 0;
+    int field_start = 0;
+    int in_quotes = e->open_quote != 0;
+    int closed_at_end = 0;
+    uint32_t col = e->csv_col;
+    e->quote_skip = 0;
+    e->open_quote = 0;
+    e->open_esc = 0;
+    e->edge_quote = 0;
+    e->edge_esc = 0;
+
     while (i < len) {
-        if (s[i] == '"') {
-            int j = i + 1;
-            int end = -1;
-            while (j < len) {
-                if (s[j] == '"') {
-                    if (j + 1 < len && s[j + 1] == '"') {
-                        j += 2;
-                        continue;
-                    }
-                    end = j + 1;
-                    break;
+        uint8_t c = s[i];
+        if (in_quotes) {
+            if (c == '"') {
+                if (i + 1 < len && s[i + 1] == '"') {
+                    i += 2;
+                } else {
+                    in_quotes = 0;
+                    i++;
+                    if (i == len) closed_at_end = 1;
                 }
-                j++;
+            } else {
+                i++;
             }
-            if (end < 0) {
-                emit(e, i, len, BRD_LEX_K_STRING);
-                e->open_quote = '"';
-                e->open_esc = QUOTE_ESC_DOUBLED;
-                return;
-            }
-            emit(e, i, end, BRD_LEX_K_STRING);
-            if (end == len) {
-                e->edge_quote = '"';
-                e->edge_esc = QUOTE_ESC_DOUBLED;
-            }
-            i = end;
             continue;
         }
-        if (is_digit(s[i])
-            || (s[i] == '.' && i + 1 < len && is_digit(s[i + 1]))) {
-            int j = scan_number(s, i, len, 0);
-            emit(e, i, j, BRD_LEX_K_NUMBER);
-            i = j;
+        if (quotes && c == '"') {
+            in_quotes = 1;
+            closed_at_end = 0;
+            i++;
             continue;
+        }
+        if (c == delim) {
+            emit(e, field_start, i + 1, kinds[col % 10u]);
+            col++;
+            field_start = i + 1;
         }
         i++;
+    }
+    if (field_start < len)
+        emit(e, field_start, len, kinds[col % 10u]);
+    e->csv_col = col;
+    if (in_quotes) {
+        e->open_quote = '"';
+        e->open_esc = QUOTE_ESC_DOUBLED;
+    } else if (closed_at_end) {
+        e->edge_quote = '"';
+        e->edge_esc = QUOTE_ESC_DOUBLED;
     }
 }
 
@@ -1141,7 +1162,9 @@ void scan_line(const BrdLexTable *t, uint16_t *state,
         scan_bat(t, s, len, e);
         break;
     case BRD_LEX_MODE_CSV:
-        scan_csv(s, len, e);
+    case BRD_LEX_MODE_CSV_SEMI:
+    case BRD_LEX_MODE_CSV_TAB:
+        scan_csv(t, s, len, e);
         break;
     default:
         scan_base(t, state, s, len, e);
