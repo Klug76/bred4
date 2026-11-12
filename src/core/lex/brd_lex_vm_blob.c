@@ -25,7 +25,7 @@ extern const BrdLexVmBlob brd_lex_vm_blob_cpp;
 extern const BrdLexVmBlob brd_lex_vm_blob_python;
 
 #define BLOB_MAGIC 0x31584C42u
-#define BLOB_VERSION 1u
+#define BLOB_VERSION 2u
 #define BLOB_FLAGS_LE 1u
 #define BLOB_COUNT_FIELDS 17u
 #define BLOB_ARRAY_FIELDS 18u
@@ -49,7 +49,7 @@ enum {
 
 enum {
     PACKED_INS = 12u,
-    PACKED_PROG = 62u,
+    PACKED_PROG = 64u,
     PACKED_RULE = 16u,
     PACKED_STATE = 108u,
     PACKED_CAPMAP = 6u,
@@ -129,7 +129,8 @@ static void unpack_progs(const unsigned char *p, BrdLexVmProg *d, uint32_t n)
         d->has_caps = p[54];
         d->has_backref = p[55];
         d->cap_count = rd_u16(p + 56);
-        d->last_mask_plus1 = rd_u32(p + 58);
+        d->min_len = rd_u16(p + 58);
+        d->last_mask_plus1 = rd_u32(p + 60);
     }
 }
 

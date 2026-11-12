@@ -1272,6 +1272,8 @@ static int32_t state_try_impl(Mctx *c, uint32_t state, uint32_t pos,
         }
         const BrdLexVmProg *p = prog_at(g, r->prog);
         if (p->bol && pos != (uint32_t)c->line_start) continue;
+        if (p->min_len && p->min_len > (uint32_t)c->line_limit - pos)
+            continue;
         if (!first_ok(p, byte)) continue;
 
         uint32_t sk = p->simple_kind & 0x7Fu;

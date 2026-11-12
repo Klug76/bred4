@@ -317,9 +317,9 @@ php 100.00/99.6 без изменений. Для визуального пер�
 Вендорена встроенная грамматика VS Code `extensions/python` (MagicPython,
 MIT/MagicStack, commit `90ca413d`; `MagicRegExp` не вендорен — MagicPython
 его не включает, а `source.regexp.python` подмешивается в md/cpp). Блоб: 479
-программ, 19 backref (внешние begin-capture), 0 skip/approx, 28 986 Б comp /
-157 488 raw. Markdown-грамматика встраивает `source.python`, поэтому md-блоб
-перегенерирован (1 430 909 comp / 6 425 808 raw), `markdown.gold` пересобран
+программ, 19 backref (внешние begin-capture), 0 skip/approx, 29 247 Б comp /
+158 440 raw. Markdown-грамматика встраивает `source.python`, поэтому md-блоб
+перегенерирован (1 433 808 comp / 6 452 072 raw), `markdown.gold` пересобран
 из oracle с MagicPython — метрики прежние 100/97.0. Golden `python`
 (`highlighting-tests/python.py`): **99.12/99.7** (FP 0, FN 17,
 порог 99.0/98.0). FN — escaped triple-quote (`\'''`/`\"""` продолжение
