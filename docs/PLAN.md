@@ -380,8 +380,11 @@ YAML/Unity, ShaderLab, HLSL, Haxe, AS3, C/C++, SCSV, TSV, Python); A — 19
 `lang` в MRU/recovery, UI, тема) и T7.1 — A7.1–A7.5; A7.7 (A-таблицы TS/C#/PS)
 и A8 (trie/AC, память MD, мега-строки) закрыты 07.11. VM-perf 11–12.11:
 V4 — обратный матчер bounded lookbehind (Debug ×2.05/×2.31), V5 — канонизация
-possessive; Release `sample.cpp` 130.9 мс, `brd_doc.c` 167.2 мс (×4.96/×4.37
-к baseline V1). Golden 50/50: cpp 99.44/98.4, MD 100/97.0, PHP 100/99.6,
+possessive; **V8** (12.11) — `first_mask` проходит `\G`, явная nullable и
+`min_len`-префильтр (блоб v2): md 10 МиБ Debug 29.87→**10.78 с**, `sample.cpp`
+516→**433.6 мс** (`docs/notes/lex_vm_prefilter_2026-11-12.md`). Release
+`sample.cpp` 130.9 мс, `brd_doc.c` 167.2 мс (×4.96/×4.37 к baseline V1; до V8).
+Golden 51/51: cpp 99.44/98.4, MD 100/97.0, PHP 100/99.6, Python 99.12/99.7,
 остальные 100/100. Остаток — **A9**: финальные доки (сделаны 12.11) и ручная
 GUI/Release-приёмка по указанию автора; V2-остаток и V6 — backlog.
 
@@ -417,17 +420,19 @@ style-plumbing рендера + расширение → язык), затем A
 грамматика `extensions/python` — MagicPython (MIT, MagicStack; `MagicRegExp`
 не вендорен — MagicPython его не включает);
 B-таблица (комментарии `#`, ключевые слова/builtins, тройные кавычки с
-состоянием `LS_MLTRIPLE`), A-блоб 28 986 Б comp / 157 488 raw (479 программ,
+состоянием `LS_MLTRIPLE`), A-блоб 29 247 Б comp / 158 440 raw (479 программ,
 19 backref, 0 skip/approx), расширения `.py/.rpy/.pyw/.cpy/.gyp/.gypi/.pyi/
 .ipy/.pyt`, файлы `SConstruct`/`SConscript`, shebang. Markdown-грамматика
 встраивает `source.python`, поэтому md-блоб перегенерирован (Python в
-```` ```python ```` fence), `markdown.gold` пересобран — 100/97.0 без изменений.
+```` ```python ```` fence; 1 433 808 comp / 6 452 072 raw), `markdown.gold`
+пересобран — 100/97.0 без изменений.
 Golden vs
 vscode-textmate: 99.12 % agree, 0 FP, 17 FN, class 99.7 % (FN — escaped
 triple-quote и `meta.member.access` на `.upper()`); Debug-профиль 157 строк
 4.0 мс. Тесты: `lex.lang_from_path`, `LexFixture.python_triple_quote`,
 `lex_a_tables.python`, `lex_a_golden.python`, `lex_a_golden.coverage`.
-Ручная GUI/Release-приёмка Python — за автором.
+Ручная GUI/Release-приёмка Python — за автором; handoff —
+`docs/notes/handoff_lex_md_2026-11-12.md`.
 
 ## M8 — D3D-бэкенд (опциональный)
 

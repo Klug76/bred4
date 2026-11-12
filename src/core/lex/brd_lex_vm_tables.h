@@ -25,6 +25,7 @@ typedef struct {
     uint32_t simple_arg;
     uint8_t  simple_kind, bol, has_caps, has_backref;
     uint16_t cap_count;
+    uint16_t min_len;
     uint32_t last_mask_plus1;
 } BrdLexVmProg;
 

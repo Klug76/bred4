@@ -492,7 +492,10 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
   earliest-match (r3: JSON 100%).
 - Pike-VM: приоритетные потоки (leftmost-first), байтовые классы, patch-list Thompson;
   fast paths: литерал (`memcmp`), один класс, жадный run класса; stopmask run-skip;
-  BOL-якорь позиционно; per-state fmask; first-byte dispatch.
+  BOL-якорь позиционно; per-state fmask; first-byte dispatch; `min_len` (нижняя
+  граница consumed-байт, блоб v2) отсекает правила на коротком хвосте; `first_mask`
+  проходит zero-width `\G`; nullable-правила всегда пробуются и дают `stopmask=ALL`
+  (`docs/notes/lex_vm_prefilter_2026-11-12.md`).
 - Regex-подмножество: литералы/классы/группы/квантификаторы/`^$`/`\b`; lookahead
   (под-программа без потребления); lookbehind с max-width, неограниченное тело —
   line-bounded (`\s*`, backref); `\G` = начало текущего скана, не позиция
@@ -604,10 +607,11 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
 - CSV/SCSV/TSV — B-тесты: цикл классов на 12+ столбцах, кавычки/`""`,
   десятичная запятая, срезы с переносом `csv_col` (`tests/test_brd_lex.c`,
   `test_brd_lex_a_doc.c`).
-- Perf `bench_lex --profile` (Debug): `sample.cpp` 515.7–525.6 мс, `brd_doc.c`
-  638.8 мс; Release `/O2` — 130.9 и 167.2 мс (×4.96/×4.37 к baseline V1).
-  MD 10 МиБ — фоновый worst case: скан 6.65 с, открытие 416 мс; подробности —
-  `lex_perf.md` §12–14.
+- Perf `bench_lex --profile` (Debug, после V8): `sample.cpp` 433.6 мс,
+  `brd_doc.c` 564.4 мс. Release `/O2` — 130.9 и 167.2 мс (×4.96/×4.37 к
+  baseline V1; сняты до V8, не пересчитывались). MD 10 МиБ — фоновый worst
+  case: Debug 10.78 с (до V8 29.87 с), Release до V8 6.65 с, открытие 416 мс;
+  подробности — `docs/notes/lex_vm_prefilter_2026-11-12.md`, `lex_perf.md` §12–14.
 
 ### 12.8 Упаковка и лицензии
 
