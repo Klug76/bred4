@@ -1974,6 +1974,52 @@ UTEST(render, bracket_fills)
     ASSERT_NEAR(ys[1] - ys[0], lh, 0.5f);
     ASSERT_NEAR(xs[1], origin_x(&view) + 3.0f * cw, 0.6f);
 
+    /* wrap, bracket line starts at visual row 3: the line's first row is
+     * part of the bracket's visual row (Y and row window both follow) */
+    brd_wrap_destroy(w);
+    close_mem_doc(file, doc, pool);
+    pool = flo_pool_create(4, test_vmem_ops());
+    doc = mem_doc("aaaaaaaaaaaaaaaaaaaaaaaaa\n"
+                  "(bcdefghijklmnopqrstuvwx)\n", pool, &file);
+    ASSERT_TRUE(doc != NULL);
+    w = brd_wrap_create();
+    ASSERT_TRUE(w != NULL);
+    ASSERT_TRUE(brd_wrap_reset(w, 2));
+    ASSERT_TRUE(brd_wrap_set_width(w, 2, 10));
+    ASSERT_TRUE(brd_wrap_ensure_line(w, doc, 0));
+    ASSERT_TRUE(brd_wrap_ensure_line(w, doc, 1));
+
+    view = (BrdView){ .doc = doc, .wrap = true, .wrap_state = w,
+                      .brk_kind = 1, .brk_row0 = 1, .brk_col0 = 0,
+                      .brk_row1 = 1, .brk_col1 = 24 };
+    n = g_vt->record_frame_fills(g_ren, &view, f, 64);
+    got = 0;
+    for (uint32_t i = 0; i < n && got < 2; i++)
+        if (f[i].kind == BRD_FILL_BRACKET && f[i].row == 1) {
+            xs[got] = f[i].x;
+            ys[got] = f[i].y;
+            got++;
+        }
+    ASSERT_EQ(2u, got);
+    ASSERT_NEAR(ys[0], pt + 3.0f * lh, 0.5f);
+    ASSERT_NEAR(ys[1], pt + 5.0f * lh, 0.5f);
+    ASSERT_NEAR(xs[0], origin_x(&view), 0.1f);
+    ASSERT_NEAR(xs[1], origin_x(&view) + 4.0f * cw, 0.6f);
+
+    /* scrolled past the first visual rows: the logical row index must not
+     * be clipped against the visual range */
+    view.v_scroll = 2;
+    n = g_vt->record_frame_fills(g_ren, &view, f, 64);
+    got = 0;
+    for (uint32_t i = 0; i < n && got < 2; i++)
+        if (f[i].kind == BRD_FILL_BRACKET && f[i].row == 1) {
+            ys[got] = f[i].y;
+            got++;
+        }
+    ASSERT_EQ(2u, got);
+    ASSERT_NEAR(ys[0], pt + 1.0f * lh, 0.5f);
+    ASSERT_NEAR(ys[1], pt + 3.0f * lh, 0.5f);
+
     brd_wrap_destroy(w);
     close_mem_doc(file, doc, pool);
 }

@@ -5,6 +5,7 @@ typedef struct {
     const BrdLangBracketPair *pair;
     int      is_open;
     uint32_t start;
+    uint8_t  len;
 } AtPair;
 
 static bool lit_at(const uint8_t *p, uint32_t len, uint32_t pos,
@@ -28,41 +29,43 @@ static bool lit_covering(const uint8_t *p, uint32_t len, uint32_t pos,
     return false;
 }
 
-static bool pair_at(const BrdLineBytes *lb, uint32_t pos,
-                    const BrdLangBracketPair *pairs, int count, AtPair *out)
+/* All pairs whose open or close literal covers `pos`, longest literal
+ * first.  A closing `}` covers both `}` and `${`; the caller must try the
+ * candidates in order because only one belongs to the caret's expression. */
+static int pair_candidates(const BrdLineBytes *lb, uint32_t pos,
+                           const BrdLangBracketPair *pairs, int count,
+                           AtPair *out, int max)
 {
-    uint32_t best = 0;
-    bool found = false;
-    for (int i = 0; i < count; i++) {
+    int n = 0;
+    for (int i = 0; i < count && n < max; i++) {
         uint32_t start;
         if (lit_covering(lb->ptr, lb->len, pos, pairs[i].open,
-                         pairs[i].open_len, &start)
-            && pairs[i].open_len > best) {
-            out->pair = &pairs[i];
-            out->is_open = 1;
-            out->start = start;
-            best = pairs[i].open_len;
-            found = true;
-        }
+                         pairs[i].open_len, &start) && n < max)
+            out[n++] = (AtPair){ &pairs[i], 1, start, pairs[i].open_len };
         if (lit_covering(lb->ptr, lb->len, pos, pairs[i].close,
-                         pairs[i].close_len, &start)
-            && pairs[i].close_len > best) {
-            out->pair = &pairs[i];
-            out->is_open = 0;
-            out->start = start;
-            best = pairs[i].close_len;
-            found = true;
-        }
+                         pairs[i].close_len, &start) && n < max)
+            out[n++] = (AtPair){ &pairs[i], 0, start, pairs[i].close_len };
     }
-    return found;
+    for (int i = 1; i < n; i++) {
+        AtPair v = out[i];
+        int j = i - 1;
+        while (j >= 0 && out[j].len < v.len) {
+            out[j + 1] = out[j];
+            j--;
+        }
+        out[j + 1] = v;
+    }
+    return n;
 }
 
-static bool code_at(const BrdBracketLex *lex, int32_t row, uint32_t col)
+static bool code_at(const BrdBracketLex *lex, int32_t row, uint32_t col,
+                    bool allow_comment)
 {
     if (!lex || !lex->kind_at) return true;
     BrdBracketLexKind kind = BRD_BRACKET_LEX_PLAIN;
     if (!lex->kind_at(lex->ctx, row, col, &kind)) return true;
-    return kind == BRD_BRACKET_LEX_PLAIN;
+    return kind == BRD_BRACKET_LEX_PLAIN
+        || (allow_comment && kind == BRD_BRACKET_LEX_COMMENT);
 }
 
 static bool match_forward(BrdDoc *doc, int32_t row, uint32_t start,
@@ -84,7 +87,7 @@ static bool match_forward(BrdDoc *doc, int32_t row, uint32_t start,
             uint8_t b = lb.ptr[i];
             if (b == (uint8_t)pair->open[0]
                 || b == (uint8_t)pair->close[0]) {
-                if (!code_at(lex, r, i)) {
+                if (!code_at(lex, r, i, pair->comment_delim)) {
                     i++;
                     continue;
                 }
@@ -138,7 +141,7 @@ static bool match_backward(BrdDoc *doc, int32_t row, uint32_t start,
             if (b != (uint8_t)pair->close[0]
                 && b != (uint8_t)pair->open[0])
                 continue;
-            if (!code_at(lex, r, i)) continue;
+            if (!code_at(lex, r, i, pair->comment_delim)) continue;
             if (lit_at(lb.ptr, lb.len, i, pair->close, pair->close_len)) {
                 depth++;
                 continue;
@@ -180,18 +183,22 @@ bool brd_bracket_match(BrdDoc *doc, int32_t row, uint32_t col,
     BrdLineBytes lb = brd_doc_line_bytes(doc, row);
     if (col > lb.len) col = lb.len;
 
-    AtPair at = { NULL, 0, 0 };
-    bool found = false;
+    AtPair cands[16];
+    int nc = 0;
     if (col < lb.len)
-        found = pair_at(&lb, col, pairs, count, &at);
-    if (!found && col > 0)
-        found = pair_at(&lb, col - 1u, pairs, count, &at);
-    if (!found) return false;
-    if (!code_at(lex, row, at.start)) return false;
+        nc = pair_candidates(&lb, col, pairs, count, cands, 16);
+    if (nc == 0 && col > 0)
+        nc = pair_candidates(&lb, col - 1u, pairs, count, cands, 16);
 
-    if (at.is_open)
-        return match_forward(doc, row, at.start, at.pair, lex,
-                             max_bytes, max_rows, out);
-    return match_backward(doc, row, at.start, at.pair, lex,
-                          max_bytes, max_rows, out);
+    for (int i = 0; i < nc; i++) {
+        AtPair at = cands[i];
+        if (!code_at(lex, row, at.start, at.pair->comment_delim)) continue;
+        bool ok = at.is_open
+            ? match_forward(doc, row, at.start, at.pair, lex, max_bytes,
+                            max_rows, out)
+            : match_backward(doc, row, at.start, at.pair, lex, max_bytes,
+                             max_rows, out);
+        if (ok) return true;
+    }
+    return false;
 }

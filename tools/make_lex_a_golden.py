@@ -140,6 +140,10 @@ def line_classes(text, tokens):
     for start, end, scopes in tokens:
         best = 0
         for sc in scopes:
+            if sc.startswith(("meta.embedded.line",
+                              "meta.embedded.expression")):
+                best = 0
+                continue
             c = scope_class(sc)
             if c:
                 best = c

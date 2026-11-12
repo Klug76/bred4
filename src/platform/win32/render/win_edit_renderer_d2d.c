@@ -1283,22 +1283,24 @@ static void push_bracket_cell(EditRenderer *r, const BrdView *view,
                               int64_t last_v, BrdFillRect *out, uint32_t cap,
                               uint32_t *n)
 {
-    if (row < 0 || row < first_v || row >= last_v) return;
+    if (row < 0) return;
     RowCache *c;
     float y;
     if (view_wrap(view)) {
         uint32_t cell = view_cell_of_col(view, row, col);
-        uint32_t vrow = brd_wrap_row_of_cell(view->wrap_state, view->doc,
-                                             row, cell,
-                                             BRD_WRAP_AFFINITY_START);
+        uint64_t vrow = brd_wrap_cell_to_visual(view->wrap_state, view->doc,
+                                                row, cell,
+                                                BRD_WRAP_AFFINITY_START);
         if ((int64_t)vrow < first_v || (int64_t)vrow >= last_v) return;
         BrdWrapRow wr;
-        if (!brd_wrap_visual_to_row(view->wrap_state, view->doc, vrow, &wr))
+        if (!brd_wrap_visual_to_row(view->wrap_state, view->doc,
+                                    (int64_t)vrow, &wr))
             return;
         c = wrap_row_cache(r, view, &wr);
         if (!c) return;
         y = PAD_TOP_PX + (float)((int64_t)vrow - first_v) * r->line_h;
     } else {
+        if (row < first_v || row >= last_v) return;
         c = ensure_row_cache(r, view, row);
         if (!c) return;
         y = row_top_y(r, view, row);
@@ -1508,15 +1510,9 @@ static bool d2d_paint_rows(EditRenderer *r, const BrdView *view,
     BrdFillRect fills[MAX_FRAME_FILLS];
     uint32_t nf = compute_fills(r, view, fills, MAX_FRAME_FILLS);
 
-    /* bracket cells below the selection and the glyphs */
-    for (uint32_t i = 0; i < nf; i++) {
-        const BrdFillRect *f = &fills[i];
-        if (f->kind != BRD_FILL_BRACKET) continue;
-        brd_d2d_target_fill_rect(r->rt, f->x, f->y, f->w, f->h,
-                                 r->brush_bracket);
-    }
-    /* selection highlight below, crosshair bands above it — the bands
-     * stay readable over the selection; caret is painted topmost */
+    /* Selection highlight first, crosshair bands above it, then bracket
+     * cells over both: the pair stays readable with selection and
+     * crosshair; glyphs and caret are painted last. */
     for (uint32_t i = 0; i < nf; i++) {
         const BrdFillRect *f = &fills[i];
         if (f->kind != BRD_FILL_SEL) continue;
@@ -1529,6 +1525,12 @@ static bool d2d_paint_rows(EditRenderer *r, const BrdView *view,
             continue;
         brd_d2d_target_fill_rect(r->rt, f->x, f->y, f->w, f->h,
                                  r->brush_xhair);
+    }
+    for (uint32_t i = 0; i < nf; i++) {
+        const BrdFillRect *f = &fills[i];
+        if (f->kind != BRD_FILL_BRACKET) continue;
+        brd_d2d_target_fill_rect(r->rt, f->x, f->y, f->w, f->h,
+                                 r->brush_bracket);
     }
 
     for (int64_t v = first_v; v < last_v; v++) {

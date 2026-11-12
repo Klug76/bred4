@@ -348,6 +348,32 @@ UTEST_F(BracketFixture, multibyte_prefers_longest)
     EXPECT_EQ(3u, (unsigned)m.len1);
 }
 
+UTEST_F(BracketFixture, comment_delim_pairs_with_lex)
+{
+    ASSERT_TRUE(open_cstr(utest_fixture, "<!-- x -->\n"));
+    BrdDoc *doc = utest_fixture->doc;
+    FakeLex f = { 0, 0, 10, BRD_BRACKET_LEX_COMMENT, true };
+    BrdBracketMatch m = match_lex(doc, 0, 0, BRD_LANG_HTML, &f);
+    EXPECT_EQ(BRD_BRACKET_MATCH, m.kind);
+    EXPECT_EQ(0u, m.col0);
+    EXPECT_EQ(4u, (unsigned)m.len0);
+    EXPECT_EQ(7u, m.col1);
+    EXPECT_EQ(3u, (unsigned)m.len1);
+
+    f.kind = BRD_BRACKET_LEX_STRING;
+    m = match_lex(doc, 0, 0, BRD_LANG_HTML, &f);
+    EXPECT_EQ(BRD_BRACKET_NONE, m.kind);
+}
+
+UTEST_F(BracketFixture, brace_in_comment_no_pair)
+{
+    ASSERT_TRUE(open_cstr(utest_fixture, "{x}\n"));
+    FakeLex f = { 0, 0, 3, BRD_BRACKET_LEX_COMMENT, true };
+    BrdBracketMatch m = match_lex(utest_fixture->doc, 0, 0,
+                                  BRD_LANG_HTML, &f);
+    EXPECT_EQ(BRD_BRACKET_NONE, m.kind);
+}
+
 UTEST_F(BracketFixture, xml_angle_pair)
 {
     ASSERT_TRUE(open_cstr(utest_fixture, "<a>\n"));
@@ -377,6 +403,28 @@ UTEST_F(BracketFixture, js_template_expression)
     m = match(doc, 0, 3, BRD_LANG_JS);
     EXPECT_EQ(0u, m.col0);
     EXPECT_EQ(3u, m.col1);
+}
+
+UTEST_F(BracketFixture, template_close_backward)
+{
+    /* The final `}` closes the object, not the template expression; the
+     * backward scan must try `{` after the ambiguous `${` candidate. */
+    ASSERT_TRUE(open_cstr(utest_fixture, "{a: `${x}`}\n"));
+    BrdDoc *doc = utest_fixture->doc;
+
+    BrdBracketMatch m = match(doc, 0, 10, BRD_LANG_JS);
+    EXPECT_EQ(BRD_BRACKET_MATCH, m.kind);
+    EXPECT_EQ(0u, m.col0);
+    EXPECT_EQ(10u, m.col1);
+
+    m = match(doc, 0, 0, BRD_LANG_JS);
+    EXPECT_EQ(BRD_BRACKET_MATCH, m.kind);
+    EXPECT_EQ(10u, m.col1);
+
+    m = match(doc, 0, 8, BRD_LANG_JS);
+    EXPECT_EQ(BRD_BRACKET_MATCH, m.kind);
+    EXPECT_EQ(5u, m.col0);
+    EXPECT_EQ(8u, m.col1);
 }
 
 UTEST_MAIN();

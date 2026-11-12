@@ -41,7 +41,7 @@ static void check_grammar(int *utest_result, BrdLang lang, const char *name)
         ASSERT_TRUE((uint64_t)s->while_map_off + s->while_map_count
                     <= g->capmap_count);
         ASSERT_TRUE(s->end_kind <= 15);
-        ASSERT_TRUE(s->base_kind <= 15);
+        ASSERT_TRUE(s->base_kind <= 15 || s->base_kind == 0xFF);
         ASSERT_TRUE(s->end_last <= 1);
         ASSERT_TRUE((s->ext_mask >> 63) == 0);
     }

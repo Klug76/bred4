@@ -193,6 +193,10 @@ def scope_list_class(name):
     part wins."""
     best = 0
     for part in (name or "").split():
+        if part.startswith(("meta.embedded.line",
+                            "meta.embedded.expression")):
+            best = 0
+            continue
         c = scope_class(part)
         if c:
             best = c
@@ -259,6 +263,9 @@ def content_class(node):
         c = scope_list_class(cn)
         if c:
             return c
+        if any(p.startswith(("meta.embedded.line", "meta.embedded.expression"))
+               for p in cn.split()):
+            return 0xFF   # explicit plain: embedded code is not the outer string
     n = node.get("name")
     if isinstance(n, str):
         return scope_list_class(n)

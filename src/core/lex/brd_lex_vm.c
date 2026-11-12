@@ -182,7 +182,8 @@ static int frame_base_kind(const BrdLexVmGrammar *g, const Frame *stack,
     int kind = 0;
     for (int i = 0; i < depth; i++) {
         int b = g->states[stack[i].state].base_kind;
-        if (b) kind = b;
+        if (b == 0xFF) kind = 0;   /* explicit plain: embedded code boundary */
+        else if (b) kind = b;
     }
     return kind;
 }

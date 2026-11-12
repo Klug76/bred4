@@ -5,88 +5,88 @@
 static const char *const s_json_ext[] = { "json", "jsonc", "jsonl", "asmdef", "asmref", "shadergraph", "shadersubgraph", NULL };
 static const char *const s_json_files[] = { "package.json", "tsconfig.json", "jsconfig.json", "composer.json", NULL };
 static const char *const s_json_first[] = { "{", "[", NULL };
-static const BrdLangBracketPair s_json_brackets[] = { { "{", "}", 1, 1 }, { "[", "]", 1, 1 } };
+static const BrdLangBracketPair s_json_brackets[] = { { "{", "}", 1, 1, 0 }, { "[", "]", 1, 1, 0 } };
 static const BrdLangAutoPair s_json_auto[] = { { "{", "}", 1, 1, 1 }, { "[", "]", 1, 1, 1 }, { "(", ")", 1, 1, 1 }, { "'", "'", 1, 1, 1 }, { "\"", "\"", 1, 1, 3 }, { "`", "`", 1, 1, 3 } };
 
 static const char *const s_js_ext[] = { "js", "mjs", "cjs", "jsx", "es6", NULL };
 static const char *const s_js_first[] = { "#!/usr/bin/env node", "\"use strict\"", "'use strict'", NULL };
-static const BrdLangBracketPair s_js_brackets[] = { { "${", "}", 2, 1 }, { "{", "}", 1, 1 }, { "[", "]", 1, 1 }, { "(", ")", 1, 1 } };
+static const BrdLangBracketPair s_js_brackets[] = { { "${", "}", 2, 1, 0 }, { "{", "}", 1, 1, 0 }, { "[", "]", 1, 1, 0 }, { "(", ")", 1, 1, 0 } };
 static const BrdLangAutoPair s_js_auto[] = { { "${", "}", 2, 1, 0 }, { "{", "}", 1, 1, 0 }, { "[", "]", 1, 1, 0 }, { "(", ")", 1, 1, 0 }, { "'", "'", 1, 1, 3 }, { "\"", "\"", 1, 1, 1 }, { "`", "`", 1, 1, 3 }, { "/**", " */", 3, 3, 1 } };
 
 static const char *const s_ts_ext[] = { "ts", "mts", "cts", "tsx", NULL };
-static const BrdLangBracketPair s_ts_brackets[] = { { "${", "}", 2, 1 }, { "{", "}", 1, 1 }, { "[", "]", 1, 1 }, { "(", ")", 1, 1 } };
+static const BrdLangBracketPair s_ts_brackets[] = { { "${", "}", 2, 1, 0 }, { "{", "}", 1, 1, 0 }, { "[", "]", 1, 1, 0 }, { "(", ")", 1, 1, 0 } };
 static const BrdLangAutoPair s_ts_auto[] = { { "${", "}", 2, 1, 0 }, { "{", "}", 1, 1, 0 }, { "[", "]", 1, 1, 0 }, { "(", ")", 1, 1, 0 }, { "'", "'", 1, 1, 3 }, { "\"", "\"", 1, 1, 1 }, { "`", "`", 1, 1, 3 }, { "/**", " */", 3, 3, 1 } };
 
 static const char *const s_css_ext[] = { "css", NULL };
-static const BrdLangBracketPair s_css_brackets[] = { { "{", "}", 1, 1 }, { "[", "]", 1, 1 }, { "(", ")", 1, 1 } };
+static const BrdLangBracketPair s_css_brackets[] = { { "{", "}", 1, 1, 0 }, { "[", "]", 1, 1, 0 }, { "(", ")", 1, 1, 0 } };
 static const BrdLangAutoPair s_css_auto[] = { { "{", "}", 1, 1, 3 }, { "[", "]", 1, 1, 3 }, { "(", ")", 1, 1, 3 }, { "\"", "\"", 1, 1, 3 }, { "'", "'", 1, 1, 3 } };
 
 static const char *const s_md_ext[] = { "md", "markdown", "mdown", "mkd", NULL };
 static const char *const s_md_first[] = { "# ", "## ", "```", NULL };
-static const BrdLangBracketPair s_md_brackets[] = { { "{", "}", 1, 1 }, { "[", "]", 1, 1 }, { "(", ")", 1, 1 } };
+static const BrdLangBracketPair s_md_brackets[] = { { "{", "}", 1, 1, 0 }, { "[", "]", 1, 1, 0 }, { "(", ")", 1, 1, 0 } };
 static const BrdLangAutoPair s_md_auto[] = { { "{", "}", 1, 1, 0 }, { "[", "]", 1, 1, 0 }, { "(", ")", 1, 1, 0 }, { "<", ">", 1, 1, 1 } };
 
 static const char *const s_cs_ext[] = { "cs", NULL };
 static const char *const s_cs_first[] = { "using system", "namespace ", NULL };
-static const BrdLangBracketPair s_cs_brackets[] = { { "{", "}", 1, 1 }, { "[", "]", 1, 1 }, { "(", ")", 1, 1 } };
+static const BrdLangBracketPair s_cs_brackets[] = { { "{", "}", 1, 1, 0 }, { "[", "]", 1, 1, 0 }, { "(", ")", 1, 1, 0 } };
 static const BrdLangAutoPair s_cs_auto[] = { { "{", "}", 1, 1, 0 }, { "[", "]", 1, 1, 0 }, { "(", ")", 1, 1, 0 }, { "'", "'", 1, 1, 3 }, { "\"", "\"", 1, 1, 3 } };
 
 static const char *const s_ps_ext[] = { "ps1", "psm1", "psd1", NULL };
 static const char *const s_ps_first[] = { "#requires", "param(", "$erroractionpreference", NULL };
-static const BrdLangBracketPair s_ps_brackets[] = { { "{", "}", 1, 1 }, { "[", "]", 1, 1 }, { "(", ")", 1, 1 } };
+static const BrdLangBracketPair s_ps_brackets[] = { { "{", "}", 1, 1, 0 }, { "[", "]", 1, 1, 0 }, { "(", ")", 1, 1, 0 } };
 static const BrdLangAutoPair s_ps_auto[] = { { "{", "}", 1, 1, 0 }, { "[", "]", 1, 1, 0 }, { "(", ")", 1, 1, 0 }, { "@'", "\n'@", 2, 3, 3 }, { "@\"", "\n\"@", 2, 3, 3 }, { "\"", "\"", 1, 1, 1 }, { "'", "'", 1, 1, 3 }, { "<#", "#>", 2, 2, 0 } };
 
 static const char *const s_html_ext[] = { "html", "htm", "xhtml", "shtml", NULL };
 static const char *const s_html_first[] = { "<!doctype html", "<html", "<head", "<body", NULL };
-static const BrdLangBracketPair s_html_brackets[] = { { "<!--", "-->", 4, 3 }, { "{", "}", 1, 1 }, { "(", ")", 1, 1 } };
+static const BrdLangBracketPair s_html_brackets[] = { { "<!--", "-->", 4, 3, 1 }, { "{", "}", 1, 1, 0 }, { "(", ")", 1, 1, 0 } };
 static const BrdLangAutoPair s_html_auto[] = { { "{", "}", 1, 1, 0 }, { "[", "]", 1, 1, 0 }, { "(", ")", 1, 1, 0 }, { "'", "'", 1, 1, 0 }, { "\"", "\"", 1, 1, 0 }, { "<!--", "-->", 4, 3, 3 } };
 
 static const char *const s_xml_ext[] = { "xml", "xsl", "xsd", "svg", "csproj", "props", "targets", "resx", "xaml", NULL };
 static const char *const s_xml_files[] = { "pom.xml", "web.config", NULL };
 static const char *const s_xml_first[] = { "<?xml", NULL };
-static const BrdLangBracketPair s_xml_brackets[] = { { "<!--", "-->", 4, 3 }, { "<", ">", 1, 1 }, { "{", "}", 1, 1 }, { "(", ")", 1, 1 } };
+static const BrdLangBracketPair s_xml_brackets[] = { { "<!--", "-->", 4, 3, 1 }, { "<", ">", 1, 1, 0 }, { "{", "}", 1, 1, 0 }, { "(", ")", 1, 1, 0 } };
 static const BrdLangAutoPair s_xml_auto[] = { { "{", "}", 1, 1, 0 }, { "[", "]", 1, 1, 0 }, { "(", ")", 1, 1, 0 }, { "\"", "\"", 1, 1, 1 }, { "'", "'", 1, 1, 1 }, { "<!--", "-->", 4, 3, 3 } };
 
 static const char *const s_ini_ext[] = { "ini", "conf", "properties", "cfg", "editorconfig", NULL };
 static const char *const s_ini_files[] = { ".editorconfig", NULL };
-static const BrdLangBracketPair s_ini_brackets[] = { { "{", "}", 1, 1 }, { "[", "]", 1, 1 }, { "(", ")", 1, 1 } };
+static const BrdLangBracketPair s_ini_brackets[] = { { "{", "}", 1, 1, 0 }, { "[", "]", 1, 1, 0 }, { "(", ")", 1, 1, 0 } };
 
 static const char *const s_bat_ext[] = { "bat", "cmd", NULL };
 static const char *const s_bat_first[] = { "@echo", "rem ", "::", NULL };
-static const BrdLangBracketPair s_bat_brackets[] = { { "{", "}", 1, 1 }, { "[", "]", 1, 1 }, { "(", ")", 1, 1 } };
+static const BrdLangBracketPair s_bat_brackets[] = { { "{", "}", 1, 1, 0 }, { "[", "]", 1, 1, 0 }, { "(", ")", 1, 1, 0 } };
 
 static const char *const s_csv_ext[] = { "csv", NULL };
 
 static const char *const s_php_ext[] = { "php", "php3", "php4", "php5", "phtml", "phps", NULL };
 static const char *const s_php_first[] = { "<?php", "<?=", NULL };
-static const BrdLangBracketPair s_php_brackets[] = { { "{", "}", 1, 1 }, { "[", "]", 1, 1 }, { "(", ")", 1, 1 } };
+static const BrdLangBracketPair s_php_brackets[] = { { "{", "}", 1, 1, 0 }, { "[", "]", 1, 1, 0 }, { "(", ")", 1, 1, 0 } };
 static const BrdLangAutoPair s_php_auto[] = { { "{", "}", 1, 1, 1 }, { "[", "]", 1, 1, 1 }, { "(", ")", 1, 1, 1 }, { "'", "'", 1, 1, 3 }, { "\"", "\"", 1, 1, 3 }, { "/**", " */", 3, 3, 1 } };
 
 static const char *const s_yaml_ext[] = { "yaml", "yml", "asset", "meta", "prefab", "unity", "mat", "anim", "controller", "overridecontroller", "physicmaterial", "physicsmaterial2d", "guiskin", "fontsettings", "spriteatlas", NULL };
 static const char *const s_yaml_first[] = { "%YAML", "%TAG", "fileFormatVersion:", "--- !u!", NULL };
-static const BrdLangBracketPair s_yaml_brackets[] = { { "{", "}", 1, 1 }, { "[", "]", 1, 1 }, { "(", ")", 1, 1 } };
+static const BrdLangBracketPair s_yaml_brackets[] = { { "{", "}", 1, 1, 0 }, { "[", "]", 1, 1, 0 }, { "(", ")", 1, 1, 0 } };
 static const BrdLangAutoPair s_yaml_auto[] = { { "{", "}", 1, 1, 1 }, { "[", "]", 1, 1, 1 }, { "(", ")", 1, 1, 1 }, { "'", "'", 1, 1, 3 }, { "\"", "\"", 1, 1, 3 }, { "`", "`", 1, 1, 3 } };
 
 static const char *const s_shaderlab_ext[] = { "shader", NULL };
-static const BrdLangBracketPair s_shaderlab_brackets[] = { { "{", "}", 1, 1 }, { "[", "]", 1, 1 }, { "(", ")", 1, 1 } };
+static const BrdLangBracketPair s_shaderlab_brackets[] = { { "{", "}", 1, 1, 0 }, { "[", "]", 1, 1, 0 }, { "(", ")", 1, 1, 0 } };
 static const BrdLangAutoPair s_shaderlab_auto[] = { { "{", "}", 1, 1, 0 }, { "[", "]", 1, 1, 0 }, { "(", ")", 1, 1, 0 }, { "\"", "\"", 1, 1, 1 } };
 
 static const char *const s_hlsl_ext[] = { "hlsl", "hlsli", "fx", "fxh", "vsh", "psh", "cginc", "compute", NULL };
-static const BrdLangBracketPair s_hlsl_brackets[] = { { "{", "}", 1, 1 }, { "[", "]", 1, 1 }, { "(", ")", 1, 1 } };
+static const BrdLangBracketPair s_hlsl_brackets[] = { { "{", "}", 1, 1, 0 }, { "[", "]", 1, 1, 0 }, { "(", ")", 1, 1, 0 } };
 static const BrdLangAutoPair s_hlsl_auto[] = { { "{", "}", 1, 1, 0 }, { "[", "]", 1, 1, 0 }, { "(", ")", 1, 1, 0 }, { "\"", "\"", 1, 1, 0 } };
 
 static const char *const s_haxe_ext[] = { "hx", NULL };
 static const char *const s_haxe_first[] = { "package ", "class ", "typedef ", "enum ", "import ", "using ", NULL };
-static const BrdLangBracketPair s_haxe_brackets[] = { { "{", "}", 1, 1 }, { "[", "]", 1, 1 }, { "(", ")", 1, 1 } };
+static const BrdLangBracketPair s_haxe_brackets[] = { { "{", "}", 1, 1, 0 }, { "[", "]", 1, 1, 0 }, { "(", ")", 1, 1, 0 } };
 static const BrdLangAutoPair s_haxe_auto[] = { { "{", "}", 1, 1, 1 }, { "[", "]", 1, 1, 1 }, { "(", ")", 1, 1, 1 }, { "'", "'", 1, 1, 3 }, { "\"", "\"", 1, 1, 3 } };
 
 static const char *const s_as3_ext[] = { "as", NULL };
 static const char *const s_as3_first[] = { "package ", "class ", "interface ", "import ", NULL };
-static const BrdLangBracketPair s_as3_brackets[] = { { "{", "}", 1, 1 }, { "[", "]", 1, 1 }, { "(", ")", 1, 1 } };
+static const BrdLangBracketPair s_as3_brackets[] = { { "{", "}", 1, 1, 0 }, { "[", "]", 1, 1, 0 }, { "(", ")", 1, 1, 0 } };
 static const BrdLangAutoPair s_as3_auto[] = { { "{", "}", 1, 1, 1 }, { "[", "]", 1, 1, 1 }, { "(", ")", 1, 1, 1 }, { "'", "'", 1, 1, 3 }, { "\"", "\"", 1, 1, 3 } };
 
 static const char *const s_cpp_ext[] = { "c", "i", "cpp", "cppm", "cc", "ccm", "cxx", "cxxm", "c++", "c++m", "hpp", "hh", "hxx", "h++", "h", "ii", "ino", "inl", "ipp", "ixx", "mpp", "mxx", "tpp", "txx", NULL };
-static const BrdLangBracketPair s_cpp_brackets[] = { { "{", "}", 1, 1 }, { "[", "]", 1, 1 }, { "(", ")", 1, 1 } };
+static const BrdLangBracketPair s_cpp_brackets[] = { { "{", "}", 1, 1, 0 }, { "[", "]", 1, 1, 0 }, { "(", ")", 1, 1, 0 } };
 static const BrdLangAutoPair s_cpp_auto[] = { { "[", "]", 1, 1, 0 }, { "{", "}", 1, 1, 0 }, { "(", ")", 1, 1, 0 }, { "'", "'", 1, 1, 3 }, { "\"", "\"", 1, 1, 1 }, { "/*", "*/", 2, 2, 3 }, { "/**", " */", 3, 3, 1 } };
 
 static const char *const s_scsv_ext[] = { "scsv", NULL };

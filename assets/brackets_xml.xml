@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Bracket check: caret on < of a tag; on this comment opener; braces { } and parens ( ) here must not pair. -->
+<catalog>
+    <item id="string { brace } and ( paren ) in an attribute">
+        <name>Text with { braces } and ( parens ) should pair</name>
+        <note><![CDATA[CDATA { brace } and ( paren ) must not pair]]></note>
+    </item>
+    <item id="second">
+        <name>Nested <em>tags</em> exercise &lt; and &gt; pairs</name>
+    </item>
+</catalog>
