@@ -42,6 +42,7 @@ typedef struct {
     const char *close;
     uint8_t     open_len;
     uint8_t     close_len;
+    uint8_t     comment_delim;
 } BrdLangBracketPair;
 
 typedef struct {

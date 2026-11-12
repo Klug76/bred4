@@ -67,13 +67,22 @@ def auto_mask(pair):
     return mask
 
 
+def bracket_flag(pair):
+    if len(pair) <= 2:
+        return 0
+    if pair[2] == "comment":
+        return 1
+    raise SystemExit(f"unknown bracket flag: {pair[2]}")
+
+
 def bracket_arrays(name, brackets):
     if not brackets:
         return None, "NULL", 0
     sym = "s_" + name + "_brackets"
     body = ", ".join(
-        f"{{ {cstr(o)}, {cstr(c)}, {blen(o)}, {blen(c)} }}"
-        for o, c in brackets)
+        f"{{ {cstr(p[0])}, {cstr(p[1])}, {blen(p[0])}, {blen(p[1])}, "
+        f"{bracket_flag(p)} }}"
+        for p in brackets)
     return (f"static const BrdLangBracketPair {sym}[] = {{ {body} }};\n",
             sym, len(brackets))
 

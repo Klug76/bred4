@@ -131,7 +131,7 @@ LANGS = [
         "exts": ["html", "htm", "xhtml", "shtml"],
         "files": [],
         "first": ["<!doctype html", "<html", "<head", "<body"],
-        "brackets": [("<!--", "-->"), ("{", "}"), ("(", ")")],
+        "brackets": [("<!--", "-->", "comment"), ("{", "}"), ("(", ")")],
         "auto": [
             ("{", "}"),
             ("[", "]"),
@@ -147,7 +147,8 @@ LANGS = [
                  "resx", "xaml"],
         "files": ["pom.xml", "web.config"],
         "first": ["<?xml"],
-        "brackets": [("<!--", "-->"), ("<", ">"), ("{", "}"), ("(", ")")],
+        "brackets": [("<!--", "-->", "comment"), ("<", ">"), ("{", "}"),
+                     ("(", ")")],
         "auto": [
             ("{", "}"),
             ("[", "]"),

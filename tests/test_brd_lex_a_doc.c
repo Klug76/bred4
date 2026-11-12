@@ -11,6 +11,7 @@
 #include "core/brd_grid.h"
 #include "core/lex/brd_lex.h"
 #include "core/lex/brd_lang.h"
+#include "core/brd_bracket.h"
 #include "core/brd_search.h"
 #include "test_vmem.h"
 #include <stdio.h>
@@ -187,6 +188,19 @@ static bool scan_all(BrdDoc *doc)
     for (int i = 0; i < 4096; i++)
         if (brd_lex_scan_step(doc, 1u << 20)) return true;
     return false;
+}
+
+static bool bracket_lex_kind(void *ctx, int32_t row, uint32_t col,
+                             BrdBracketLexKind *kind)
+{
+    uint8_t k = BRD_LEX_K_PLAIN;
+    if (!brd_lex_span_kind_best((BrdDoc *)ctx, row, col, &k)) return false;
+    switch (k) {
+    case BRD_LEX_K_STRING:  *kind = BRD_BRACKET_LEX_STRING; break;
+    case BRD_LEX_K_COMMENT: *kind = BRD_BRACKET_LEX_COMMENT; break;
+    default:                *kind = BRD_BRACKET_LEX_PLAIN; break;
+    }
+    return true;
 }
 
 static int row_spans(BrdDoc *doc, int row, BrdLexSpan *dst, int cap,
@@ -1126,6 +1140,48 @@ UTEST_F(DocFixture, php_class_name_kinds)
     EXPECT_EQ(BRD_LEX_K_TYPE, kind);               /* support.class.php */
     ASSERT_TRUE(brd_lex_span_kind_at(doc, 2, 15, &kind));
     EXPECT_EQ(BRD_LEX_K_TYPE, kind);               /* support.class.exception.php */
+}
+
+UTEST_F(DocFixture, js_template_expr_is_code)
+{
+    ASSERT_TRUE(open_text(utest_fixture, "const t = `${(a + b)}`;\n",
+                          BRD_LANG_JS));
+    BrdDoc *doc = utest_fixture->doc;
+    uint8_t kind = 0xFF;
+    ASSERT_TRUE(scan_all(doc));
+
+    ASSERT_TRUE(brd_lex_span_kind_at(doc, 0, 13, &kind));
+    EXPECT_EQ(BRD_LEX_K_PLAIN, kind);              /* ( inside ${} */
+    ASSERT_TRUE(brd_lex_span_kind_at(doc, 0, 14, &kind));
+    EXPECT_EQ(BRD_LEX_K_VARIABLE, kind);           /* a */
+
+    BrdBracketLex lex = { bracket_lex_kind, doc };
+    BrdBracketOpts opts = { .lang = BRD_LANG_JS, .lex = &lex };
+    BrdBracketMatch m;
+    ASSERT_TRUE(brd_bracket_match(doc, 0, 13, &opts, &m));
+    EXPECT_EQ(13u, m.col0);
+    EXPECT_EQ(19u, m.col1);
+}
+
+UTEST_F(DocFixture, ts_template_expr_is_code)
+{
+    ASSERT_TRUE(open_text(utest_fixture, "const t = `${(a + b)}`;\n",
+                          BRD_LANG_TS));
+    BrdDoc *doc = utest_fixture->doc;
+    uint8_t kind = 0xFF;
+    ASSERT_TRUE(scan_all(doc));
+
+    ASSERT_TRUE(brd_lex_span_kind_at(doc, 0, 13, &kind));
+    EXPECT_EQ(BRD_LEX_K_PLAIN, kind);              /* ( inside ${} */
+    ASSERT_TRUE(brd_lex_span_kind_at(doc, 0, 14, &kind));
+    EXPECT_EQ(BRD_LEX_K_VARIABLE, kind);           /* a */
+
+    BrdBracketLex lex = { bracket_lex_kind, doc };
+    BrdBracketOpts opts = { .lang = BRD_LANG_TS, .lex = &lex };
+    BrdBracketMatch m;
+    ASSERT_TRUE(brd_bracket_match(doc, 0, 13, &opts, &m));
+    EXPECT_EQ(13u, m.col0);
+    EXPECT_EQ(19u, m.col1);
 }
 
 /* The parent class after `extends` carries entity.other.inherited-class and

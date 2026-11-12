@@ -236,6 +236,7 @@ static int bracket_probe(const char *path, int row, uint32_t col)
         flo_pool_destroy(pool);
         return 1;
     }
+    (void)brd_lex_scan_to(doc, row, UINT32_MAX);
 
     BrdBracketLex lex = { bench_bracket_kind, doc };
     BrdBracketOpts opts = { .lang = lang, .lex = &lex };
