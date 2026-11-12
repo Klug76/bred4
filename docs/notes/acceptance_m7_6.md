@@ -14,7 +14,7 @@
 - [x] CSV-семейство: `assets/telemetry.csv` определяется как Semicolon CSV, все
       25 столбцов циклятся по 10 классов, десятичные запятые (`1,47`) не
       режут строку; comma-CSV и `.tsv` — те же колонки, кавычки/`""`.
-- [x] C/C++: `temp/sample.cpp`, `src/core/brd_doc.c` — подсветка без фризов,
+- [x] C/C++: `assets/bench/sample.cpp`, `src/core/brd_doc.c` — подсветка без фризов,
       `namespace`/`std::`/`template`/`operator` окрашены как KEYWORD/TYPE,
       комментарии и строки не перекрашиваются.
 - [x] PHP builtins: открыть `assets/php_builtins.php` (`DateTime`, `PDO`,
@@ -66,7 +66,7 @@
 
 - [x] `gate.bat release` — Debug 50/50 + perf 3/3; Release 50/50 + perf 3/3
       (Release ctest 24.7 с, perf 2.7 с).
-- [x] Release `bench_lex --profile temp/sample.cpp` — **133.1 мс**, slow rows 0,
+- [x] Release `bench_lex --profile assets/bench/sample.cpp` — **133.1 мс**, slow rows 0,
       worst 0.85 мс (ориентир 130.9).
 - [x] Release `bench_lex --profile src/core/brd_doc.c` — **163.7–169.4 мс**
       (два прогона), slow rows 0–1, worst 0.86–1.03 мс (ориентир 167.2;

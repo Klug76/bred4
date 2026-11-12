@@ -92,7 +92,7 @@
 
 | Метрика | Значение |
 |---|---:|
-| `--profile temp/sample.cpp` | **515.7–525.6 мс**, строк ≥1 мс 5–12, worst 1.68 |
+| `--profile assets/bench/sample.cpp` | **515.7–525.6 мс**, строк ≥1 мс 5–12, worst 1.68 |
 | `--profile src/core/brd_doc.c` | **638.8 мс**, worst 1.55 |
 
 Release (`/O2`, 2026-11-12): `sample.cpp` **130.9 мс** (slow rows 0,

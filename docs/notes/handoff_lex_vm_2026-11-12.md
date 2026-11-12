@@ -54,7 +54,7 @@ SVN ведёт автор; ревизия 309 содержит этап до V3/
 
 | Метрика | Значение |
 |---|---:|
-| `temp/sample.cpp` | **515.7–525.6 мс**, slow rows 5–12, worst 1.68 |
+| `assets/bench/sample.cpp` | **515.7–525.6 мс**, slow rows 5–12, worst 1.68 |
 | `src/core/brd_doc.c` | **638.8 мс**, worst 1.55 |
 | строка 40 пробелов (46 Б) | **1.18 мс** (до V5 1.56) |
 | cpp блоб comp / raw | 579 084 / 2 724 104 |
@@ -64,7 +64,7 @@ SVN ведёт автор; ревизия 309 содержит этап до V3/
 
 | Метрика | Значение |
 |---|---:|
-| `temp/sample.cpp` | **130.9 мс**, slow rows 0, worst 0.81 |
+| `assets/bench/sample.cpp` | **130.9 мс**, slow rows 0, worst 0.81 |
 | `src/core/brd_doc.c` | **167.2 мс**, slow rows 0, worst 0.73 |
 | `--attach md` 10 МБ | скан 6.65 с, открытие 416 мс, lex 14.6 МБ |
 

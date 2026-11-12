@@ -54,7 +54,7 @@
 - Golden: 50/50 кейсов, 20 фикстур; cpp 99.44/98.4,
   c_sample 76.22/96.2 (свойство грамматик C vs C++), MD 100/97.0,
   PHP 100/99.6, JS/TS 100/100, остальные 100/100.
-- Debug `bench_lex --profile`: `temp/sample.cpp` ~515–526 мс,
+- Debug `bench_lex --profile`: `assets/bench/sample.cpp` ~515–526 мс,
   `src/core/brd_doc.c` ~639 мс. Release (A9, до flat-B/скобок):
   `sample.cpp` 130.9 мс, `brd_doc.c` 167.2 мс; `--attach md` 10 МБ —
   открытие 402–406 мс, скан 6.63–6.71 с, lex 14.6 МБ.

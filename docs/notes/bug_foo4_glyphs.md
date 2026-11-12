@@ -21,7 +21,7 @@
 ```
 BRED4_PNG_ASSET=foo4.txt BRED4_PNG=E:/cpp/work/bred4/temp/render_foo4.png BRED4_SLOTS_LOG=1 MSYS_NO_PATHCONV=1 ./build/test_render_win32.exe
 ```
-Кроп/зум PNG: скрипты `temp/crop_render.py` (x2 целые строки), `temp/crop_big.py` (x6 rows 4/10/11), запуск `python -c "import sys; exec(open(r'E:/cpp/work/bred4/temp/crop_big.py').read())"`.
+Кроп/зум PNG: скрипты `tools/probes/crop_render.py` (x2 целые строки), `tools/probes/crop_big.py` (x6 rows 4/10/11), запуск `python -c "import sys; exec(open(r'E:/cpp/work/bred4/tools/probes/crop_big.py').read())"`.
 
 ## Уже исправленные баги этой главы (не повторять поиск)
 
@@ -74,7 +74,7 @@ recorded draw: hr=0x00000000 glyphs=4
 Следующий проверяемый шаг (по порядку):
 1. Добавить в TRC `grid text enter: count=%u u16len=%u` печать `seg->u16_len`/`u16_off` (в make_seg_layout или fill_draw_cl) и убедиться, что лайаут строится на ВСЕХ 5 юнитах «й е́», а не до tp2.
 2. Если лайаут полный — вопрос в DWrite-ренах: проверить, не режется ли рун-лист из-за измерения (GetClusterMetrics на 22 кластера — лимит массива?) — сравнить с `brd_dw_text_layout_cluster_metrics` (там max по вектору).
-3. Если раны DWrite правда без Е+301 — проверить шейпинг напрямую минимальным кейсом (как temp/wic_probe.cpp: CreateTextLayout(L"й е́") → Draw с простым рендерером, печать glyphCount/cm). Пробник в temp/wic_probe.cpp работает (Consolas рисует текст на WIC) — можно дописать печать cmap/adv и сравнить с нашим рендерером.
+3. Если раны DWrite правда без Е+301 — проверить шейпинг напрямую минимальным кейсом (как tools/probes/wic_probe.cpp: CreateTextLayout(L"й е́") → Draw с простым рендерером, печать glyphCount/cm). Пробник в tools/probes/wic_probe.cpp работает (Consolas рисует текст на WIC) — можно дописать печать cmap/adv и сравнить с нашим рендерером.
 4. Помнить: запись СЛОТОВ уже верифицирована тестом (PASS) — проверять именно РИСОВАНИЕ (draw-ветку) и лайаут, не спановую часть.
 
 ## Утилиты/правила сборки (из AGENTS.md, действуют постоянно)
@@ -91,7 +91,7 @@ recorded draw: hr=0x00000000 glyphs=4
 - Лайаут сегмента: `src/render/win_edit_renderer_d2d.c` — `make_seg_layout`, `fill_draw_cl`, `draw_row` (~480-570), `d2d_paint_rows` (~608), `d2d_render_png` (~711).
 - Запись глифов: `d2d_record_row_glyphs` (~765) + `brd_dw_draw_grid_text_recorded` (wrap ~674).
 - WIC canvas: wrap `brd_png_canvas_create/save/release` (~700+).
-- Кроп-скрипты: `temp/crop_render.py`, `temp/crop_big.py`; пробник `temp/wic_probe.cpp` + `temp/build_probe.bat`.
+- Кроп-скрипты: `tools/probes/crop_render.py`, `tools/probes/crop_big.py`; пробник `tools/probes/wic_probe.cpp` + `tools/probes/build_probe.bat`.
 - Печать СЛОТОВ: `tests/test_render_win32.c`, тесты `glyph_slots_foo3_rows` (env BRED4_SLOTS_LOG) и `png_dump_when_requested` (env BRED4_PNG/BRED4_PNG_ASSET; печатает СЛОТЫ всех строк всегда).
 - Щупы на TRACE (навязчивые, УДАЛИТЬ после разбора): `pixel snapping cb`, `DGR enter`, `DGR cmap`, `record sub`, `grid text enter`, покомпонентная печать глифов в draw-ветке s-loop.
 

@@ -12,7 +12,7 @@
   `d2d_render_png` на время покраски `r->height` подменяется высотой канвы (v1-ловушка
   «viewport режет по окну» устранена). Метрики 36pt: cell 26.333, line 56.203,
   гуттер 184.33 (7 клеток), origin_x 188.33; DWrite-Draw для row 0 получает y=46.0.
-- `temp/crop_render.py` параметризован env: `SRC OUT`(префикс)` LH X0 X1 SCALE ROWS`.
+- `tools/probes/crop_render.py` параметризован env: `SRC OUT`(префикс)` LH X0 X1 SCALE ROWS`.
 - Сборка: `MSYS_NO_PATHCONV=1 cmd /c build.bat Debug` — слэш-флаг ОДИНОЧНЫЙ (правило
   переписано в AGENTS.md; `//c` вместе с MSYS_NO_PATHCONV молча не запускает bat).
 
@@ -87,7 +87,7 @@ EOF-квадрат origin=320.0 — к багу не относятся). Сра
   тогда ран, возможно, полный, и баг целиком в отображении «кластер рана → наш спан»
   (extent/натуральные ширины/якоря подранков).
 - **H3: DWrite вернул вырожденный ран** — проверить минимальным пробником
-  `temp/wic_probe.cpp` (рабочий: CreateTextLayout(L"й е́") → Draw простым рендерером);
+  `tools/probes/wic_probe.cpp` (рабочий: CreateTextLayout(L"й е́") → Draw простым рендерером);
   дописать дамп mapLength/clusterMap/advances и сравнить с нашим рендерером.
 
 ## Шаг 2+ (после развилки)
@@ -123,7 +123,7 @@ BRED4_PNG_ASSET=foo4.txt BRED4_PNG=E:/cpp/work/bred4/temp/render_foo4.png \
   ./build/test_render_win32.exe                                # 36pt по умолчанию
 BRED4_PNG_PT=12 ...                                            # прежний мелкий кегль
 grep -a "zoom:" build/bred4_dbg.log                            # фактические cell/line_h
-SRC=... OUT=... LH=56.203 X0=180 X1=420 ROWS=0 SCALE=2 python temp/crop_render.py
+SRC=... OUT=... LH=56.203 X0=180 X1=420 ROWS=0 SCALE=2 python tools/probes/crop_render.py
 ```
 
 - Лог: `build/bred4_dbg.log`, grep только с `-a` (UTF-8-кириллица → «бинарный»).
@@ -143,5 +143,5 @@ SRC=... OUT=... LH=56.203 X0=180 X1=420 ROWS=0 SCALE=2 python temp/crop_render.p
   `brd_cluster.c` — компонентный расклад кластера.
 - Тест: `tests/test_render_win32.c` — png_dump_when_requested (~417; env BRED4_PNG /
   BRED4_PNG_ASSET / BRED4_PNG_PT), glyph_slots_foo3_rows.
-- Пробник: `temp/wic_probe.cpp` + `temp/build_probe.bat`.
+- Пробник: `tools/probes/wic_probe.cpp` + `tools/probes/build_probe.bat`.
 - История/уже исправленные баги: `docs/notes/bug_foo4_glyphs.md` (v1, факты валидны).

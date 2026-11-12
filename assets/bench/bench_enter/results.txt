@@ -1,0 +1,71 @@
+flo_pool Enter-cost bench, median of 15 runs (Release /O2 x64)
+
+  rows     op                                              esz   median
+  --------------------------------------------------------------------------
+  1.0M    insert@0    shift BrdLine[]                   32      4.426
+  1.0M    insert@0    shift BrdLine[] (prototype 40B)   40      4.853
+  1.0M    insert@0    shift void*[]                      8      0.296
+  1.0M    insert@N/2  shift BrdLine[]                   32      0.684
+  1.0M    grow+1      flo_realloc in-place (headroom)   32      0.000
+  1.0M    grow+1      flo_realloc MOVE (plug, no headroom)  32      0.000
+  1.0M    Enter@0     realloc+shift BrdLine[]           32      3.905
+  1.0M    Enter@0     realloc+shift void*[] +tiny alloc   8      0.285
+  1.0M    tiny alloc  32B block (gap buffer), alone      0      0.000
+  1.0M    replace-all bulk rebuild BrdLine[]            32     10.751
+  --------------------------------------------------------------------------
+__ FloPool report ________________________________
+  live allocs:     15
+  used:            1200 bytes  (0%)
+  avail:           1073740528 bytes  (99%)
+  avail left:      32000952
+  avail right:     1041739576
+  static pages:    1 / 128
+  total allocs:    131  (440007776 bytes)
+  total reallocs:  54  (4 moves, 56000520 bytes moved)
+  defrag runs:     0  (0 bytes moved)
+__________________________________________________
+  2.5M    insert@0    shift BrdLine[]                   32     10.991
+  2.5M    insert@0    shift BrdLine[] (prototype 40B)   40     14.462
+  2.5M    insert@0    shift void*[]                      8      1.617
+  2.5M    insert@N/2  shift BrdLine[]                   32      5.801
+  2.5M    grow+1      flo_realloc in-place (headroom)   32      0.000
+  2.5M    grow+1      flo_realloc MOVE (plug, no headroom)  32      0.000
+  2.5M    Enter@0     realloc+shift BrdLine[]           32     11.881
+  2.5M    Enter@0     realloc+shift void*[] +tiny alloc   8      2.797
+  2.5M    tiny alloc  32B block (gap buffer), alone      0      0.000
+  2.5M    replace-all bulk rebuild BrdLine[]            32     28.696
+  --------------------------------------------------------------------------
+__ FloPool report ________________________________
+  live allocs:     30
+  used:            2400 bytes  (0%)
+  avail:           1073739328 bytes  (99%)
+  avail left:      160005144
+  avail right:     913734184
+  static pages:    1 / 128
+  total allocs:    262  (1540015552 bytes)
+  total reallocs:  108  (8 moves, 196001040 bytes moved)
+  defrag runs:     1  (1200 bytes moved)
+__________________________________________________
+  5.0M    insert@0    shift BrdLine[]                   32     21.295
+  5.0M    insert@0    shift BrdLine[] (prototype 40B)   40     28.577
+  5.0M    insert@0    shift void*[]                      8      4.844
+  5.0M    insert@N/2  shift BrdLine[]                   32     10.291
+  5.0M    grow+1      flo_realloc in-place (headroom)   32      0.000
+  5.0M    grow+1      flo_realloc MOVE (plug, no headroom)  32      0.000
+  5.0M    Enter@0     realloc+shift BrdLine[]           32     23.614
+  5.0M    Enter@0     realloc+shift void*[] +tiny alloc   8      6.555
+  5.0M    tiny alloc  32B block (gap buffer), alone      0      0.000
+  5.0M    replace-all bulk rebuild BrdLine[]            32     59.184
+  --------------------------------------------------------------------------
+__ FloPool report ________________________________
+  live allocs:     45
+  used:            3600 bytes  (0%)
+  avail:           1073738128 bytes  (99%)
+  avail left:      160000048
+  avail right:     913738080
+  static pages:    1 / 128
+  total allocs:    393  (3740023328 bytes)
+  total reallocs:  162  (12 moves, 476001560 bytes moved)
+  defrag runs:     4  (3520 bytes moved)
+__________________________________________________
+done

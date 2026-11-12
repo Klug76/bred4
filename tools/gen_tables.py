@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
 """Generate bred4 Unicode range tables from official UCD data.
 
-Sources (place in the data dir, default <repo>/temp/ucd/):
+Sources (place in the data dir, default <repo>/tools/data/ucd/):
   EastAsianWidth.txt         — W/F ranges -> 2 cells
   DerivedCoreProperties.txt  — Grapheme_Extend ranges (cluster continues),
                                Alphabetic (word-char bases)
-  DerivedGeneralCategory.txt — Nd ranges (digits for word chars), from
-                               the ucd/extracted/ subdirectory
+  DerivedGeneralCategory.txt — Nd ranges (digits for word chars)
   emoji-data.txt             — Extended_Pictographic (ZWJ chains),
                                Emoji_Modifier (GB9 skin-tone extends)
 
@@ -23,7 +22,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
-DEFAULT_DATA = os.path.join(REPO, "temp", "ucd")
+DEFAULT_DATA = os.path.join(REPO, "tools", "data", "ucd")
 OUT_H = os.path.join(REPO, "src", "core", "brd_unicode_tables.h")
 OUT_C = os.path.join(REPO, "src", "core", "brd_unicode_tables.c")
 
