@@ -129,7 +129,7 @@ static int run_one(const char *label, char *text, size_t len, BrdLang lang)
         return 1;
     }
     uint64_t mem_doc = private_bytes();
-    brd_cells_recompute_max(doc);
+    brd_cells_max_prime(doc);
     qpc_now(&t2);
     uint64_t mem_cells = private_bytes();
     BrdLexAttachResult att = brd_lex_attach_ex(doc, lang);
@@ -167,7 +167,7 @@ static int run_one(const char *label, char *text, size_t len, BrdLang lang)
     double mb_s = scan_ms > 0.0
         ? (double)bytes / (scan_ms * 1048576.0 / 1000.0) : 0.0;
     printf("%s: %llu bytes, %d lines, open %.1f ms "
-           "(doc %.1f + cells %.1f + attach %.1f), "
+           "(doc %.1f + prime %.1f + attach %.1f), "
            "full scan %.1f ms (%.0f MB/s), mem +%.1f MB "
            "(doc %.1f + grid %.1f + lex %.1f)\n",
            label, (unsigned long long)bytes, lines,

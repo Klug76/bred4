@@ -199,7 +199,9 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
 - Инвалидация: `doc->content_version++` на каждую правку/undo/redo — единый грубый ключ
   view-кэшей (ключ строки рендера: `(row, content_version, font_version)`) и триггер каскада
   подсветки; пер-строчно `CELLS_STALE`/`DERIV_STALE`, `max_cells` — рост синхронно, усадка
-  фоновым QPC-сканом (M3).
+  фоновым QPC-сканом (M3); на загрузке `max_cells` сидируется дешёвой верхней
+  оценкой (байты + tab-slack) и уточняется тем же фоновым проходом, без
+  синхронного UTF-8 обхода всех строк.
 
 ## 5. Сетка (layout) — два уровня расчёта
 
@@ -492,10 +494,17 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
   earliest-match (r3: JSON 100%).
 - Pike-VM: приоритетные потоки (leftmost-first), байтовые классы, patch-list Thompson;
   fast paths: литерал (`memcmp`), один класс, жадный run класса; stopmask run-skip;
-  BOL-якорь позиционно; per-state fmask; first-byte dispatch; `min_len` (нижняя
-  граница consumed-байт, блоб v2) отсекает правила на коротком хвосте; `first_mask`
-  проходит zero-width `\G`; nullable-правила всегда пробуются и дают `stopmask=ALL`
-  (`docs/notes/lex_vm_prefilter_2026-11-12.md`).
+  BOL-якорь позиционно; per-state fmask; `min_len` (нижняя граница consumed-байт,
+  блоб v2) отсекает правила на коротком хвосте; path-sensitive `first_mask`
+  проходит zero-width asserts/lookbehind, положительный lookahead учитывает
+  first-set под-программы только при её non-nullable, отрицательный lookahead и
+  backref дают ALL; nullable-правило гейтится своей маской, бит `0x80` нужен
+  только virtual-EOL проходу nullable-end; `while` не входит в `stopmask`
+  (исполняется только в начале строки). Fence-family markdown (`simple_kind=8`,
+  блоб v3): одна запись вместо 62 fence-begin'ов, литеральный trie по алиасам +
+  specials (фрагменты/джокеры) через оригинальную begin-программу
+  (`docs/notes/lex_vm_prefilter_2026-11-12.md`,
+  `docs/notes/md_fence_fastpath_2026-11-13.md`).
 - Regex-подмножество: литералы/классы/группы/квантификаторы/`^$`/`\b`; lookahead
   (под-программа без потребления); lookbehind с max-width, неограниченное тело —
   line-bounded (`\s*`, backref); `\G` = начало текущего скана, не позиция
@@ -607,11 +616,12 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
 - CSV/SCSV/TSV — B-тесты: цикл классов на 12+ столбцах, кавычки/`""`,
   десятичная запятая, срезы с переносом `csv_col` (`tests/test_brd_lex.c`,
   `test_brd_lex_a_doc.c`).
-- Perf `bench_lex --profile` (Debug, после V8): `sample.cpp` 433.6 мс,
-  `brd_doc.c` 564.4 мс. Release `/O2` — 130.9 и 167.2 мс (×4.96/×4.37 к
+- Perf `bench_lex --profile` (Debug, после V9+V2-fin): `sample.cpp` 412–423 мс,
+  `brd_doc.c` 545–570 мс. Release `/O2` — 130.9 и 167.2 мс (×4.96/×4.37 к
   baseline V1; сняты до V8, не пересчитывались). MD 10 МиБ — фоновый worst
-  case: Debug 10.78 с (до V8 29.87 с), Release до V8 6.65 с, открытие 416 мс;
-  подробности — `docs/notes/lex_vm_prefilter_2026-11-12.md`, `lex_perf.md` §12–14.
+  case: Debug ~4.8–5.5 с (после V8 10.78, до V8 29.87), Release до V8 6.65 с,
+  открытие 416 мс; подробности — `docs/notes/md_fence_fastpath_2026-11-13.md`,
+  `lex_vm_prefilter_2026-11-12.md`, `lex_perf.md` §12–14.
 
 ### 12.8 Упаковка и лицензии
 

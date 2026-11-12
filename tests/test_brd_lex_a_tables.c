@@ -69,7 +69,7 @@ static void check_grammar(int *utest_result, BrdLang lang, const char *name)
     for (uint32_t i = 0; i < g->prog_count; i++) {
         const BrdLexVmProg *p = &g->progs[i];
         uint32_t kind = low_kind(p->simple_kind);
-        ASSERT_TRUE(kind <= 7);
+        ASSERT_TRUE(kind <= 8);
         if (p->has_backref) ASSERT_TRUE(p->has_caps == 1);
         ASSERT_TRUE(p->last_mask_plus1 == 0
                     || p->last_mask_plus1 <= g->mask_count);
@@ -77,6 +77,12 @@ static void check_grammar(int *utest_result, BrdLang lang, const char *name)
         /* Trie programs carry no bytecode: the VM matches them directly. */
         if (kind == 4) {
             ASSERT_TRUE(p->simple_arg < g->trie_prog_count);
+            continue;
+        }
+        /* Fence-family programs are a table reference, no bytecode. */
+        if (kind == 8) {
+            ASSERT_TRUE(p->simple_arg < g->fence_family_count);
+            ASSERT_TRUE(p->has_caps == 1);
             continue;
         }
 
@@ -212,6 +218,35 @@ static void check_grammar(int *utest_result, BrdLang lang, const char *name)
         ASSERT_TRUE(x->g3 == 0xFF || x->g3 < BRD_LEX_VM_MAX_SLOTS);
         ASSERT_TRUE(x->g4 == 0xFF || x->g4 < BRD_LEX_VM_MAX_SLOTS);
         ASSERT_TRUE(x->g5 == 0xFF || x->g5 < BRD_LEX_VM_MAX_SLOTS);
+    }
+    for (uint32_t i = 0; i < g->fence_family_count; i++) {
+        const BrdLexVmFenceFamily *f = &g->fence_families[i];
+        ASSERT_TRUE(f->rule_count > 0);
+        ASSERT_TRUE((uint64_t)f->rule_first + f->rule_count <= g->rule_count);
+        ASSERT_TRUE(f->trie < g->trie_count);
+        ASSERT_TRUE((uint64_t)f->special_first + f->special_count
+                    <= g->fence_special_count);
+        ASSERT_TRUE(f->ws_mask < g->mask_count);
+        ASSERT_TRUE(f->tail_mask < g->mask_count);
+        ASSERT_TRUE(f->forbid_mask < g->mask_count);
+        ASSERT_TRUE(f->indent_slot > 0
+                    && f->indent_slot < BRD_LEX_VM_MAX_CAPS);
+        ASSERT_TRUE(f->fence_slot > 0 && f->fence_slot < BRD_LEX_VM_MAX_CAPS);
+        ASSERT_TRUE(f->fence_a != f->fence_b);
+        ASSERT_TRUE(f->min_fence >= 1);
+        ASSERT_TRUE(f->unknown_off == 0xFFFF || f->unknown_off < f->rule_count);
+        ASSERT_TRUE(f->orig_prog < g->prog_count);
+        ASSERT_TRUE(low_kind(g->progs[g->rules[f->rule_first].prog].simple_kind)
+                    == 8);
+        for (uint32_t w = 0; w < g->tries[f->trie].word_count; w++) {
+            uint32_t wi = g->tries[f->trie].word_first + w;
+            ASSERT_TRUE(g->trie_words[wi].payload < f->rule_count);
+        }
+    }
+    for (uint32_t i = 0; i < g->fence_special_count; i++) {
+        const BrdLexVmFenceSpecial *s = &g->fence_specials[i];
+        ASSERT_TRUE((uint64_t)s->gate_off + s->gate_len <= g->str_data_len);
+        ASSERT_TRUE(s->need_len >= 1);
     }
 }
 
@@ -369,8 +404,8 @@ static size_t stored_block(unsigned char *dst, const unsigned char *src,
 
 UTEST(lex_a_tables, corrupt_blob_rejected)
 {
-    unsigned char img[156];
-    unsigned char comp[161];
+    unsigned char img[172];
+    unsigned char comp[177];
     size_t clen;
 
     ASSERT_TRUE(brd_lex_vm_grammar(BRD_LANG_JSON) != NULL);

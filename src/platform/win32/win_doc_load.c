@@ -30,7 +30,9 @@ WinDocLoadStatus win_doc_build_from_mem(uint8_t *buf, size_t len, int enc,
         out->file = file;
         return WIN_DOC_LOAD_DOC;
     }
-    brd_cells_recompute_max(doc);
+    /* Seed the scroll width cheaply; the exact cell pass runs on the
+     * background timer, so opening does not walk every cluster. */
+    brd_cells_max_prime(doc);
     out->file = file;
     out->doc = doc;
     return WIN_DOC_LOAD_OK;

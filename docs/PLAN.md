@@ -371,22 +371,26 @@ toggle; core/win32-тесты (`test_brd_bracket`, `render.bracket_fills`,
 
 ## M7.6 — Синтаксическая подсветка (T10)
 
-**СДЕЛАНО (2026-11-07; волна 2, VM-perf и CSV-flat — 2026-11-12; Python (M7.7) — 2026-11-12).**
+**СДЕЛАНО (2026-11-07; волна 2, VM-perf и CSV-flat — 2026-11-12; Python (M7.7) — 2026-11-12; V9/V2-fin — 2026-11-13).**
 B — 22 языка (JSON, INI, BAT, CSV, HTML, JS, TS, C#, PS, CSS, XML, MD, PHP,
 YAML/Unity, ShaderLab, HLSL, Haxe, AS3, C/C++, SCSV, TSV, Python); A — 19
 (те же без CSV/SCSV/TSV: их обслуживает flat-сканер столбцов в B, без VM,
 число столбцов не ограничено). A — TextMate/Pike-VM с watermark/`pad`/
 фоном/капами, B — фолбэк для длинных строк и отказа A. H4 (реестр/sniff,
 `lang` в MRU/recovery, UI, тема) и T7.1 — A7.1–A7.5; A7.7 (A-таблицы TS/C#/PS)
-и A8 (trie/AC, память MD, мега-строки) закрыты 07.11. VM-perf 11–12.11:
+и A8 (trie/AC, память MD, мега-строки) закрыты 07.11. VM-perf 11–13.11:
 V4 — обратный матчер bounded lookbehind (Debug ×2.05/×2.31), V5 — канонизация
 possessive; **V8** (12.11) — `first_mask` проходит `\G`, явная nullable и
 `min_len`-префильтр (блоб v2): md 10 МиБ Debug 29.87→**10.78 с**, `sample.cpp`
-516→**433.6 мс** (`docs/notes/lex_vm_prefilter_2026-11-12.md`). Release
+516→**433.6 мс** (`docs/notes/lex_vm_prefilter_2026-11-12.md`); **V9 + V2-fin**
+(13.11) — fence-family (одна запись вместо 62 begin'ов, блоб v3) и
+path-sensitive `first_mask` с run-skip в paragraph: md 10 МиБ Debug
+10.78→**4.77–5.53 с**, `sample.cpp` 419.6→412–423 мс, `brd_doc.c`
+571.9→545–570 мс (`docs/notes/md_fence_fastpath_2026-11-13.md`). Release
 `sample.cpp` 130.9 мс, `brd_doc.c` 167.2 мс (×4.96/×4.37 к baseline V1; до V8).
 Golden 51/51: cpp 99.44/98.4, MD 100/97.0, PHP 100/99.6, Python 99.12/99.7,
 остальные 100/100. Остаток — **A9**: финальные доки (сделаны 12.11) и ручная
-GUI/Release-приёмка по указанию автора; V2-остаток и V6 — backlog.
+GUI/Release-приёмка по указанию автора; V6 — backlog.
 
 Определения — TextMate/VS Code грамматики (исходники в `tools/grammars/` + сгенерированные
 таблицы). Движок — bytecode Pike-VM: lookahead + bounded lookbehind (≤16 Б), `\G` =

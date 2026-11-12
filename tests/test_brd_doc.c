@@ -1794,6 +1794,38 @@ UTEST_F(DocFixture, InsertBlockEmptyPieceUndoIsNoOp)
     brd_file_close(f);
 }
 
+UTEST_F(DocFixture, MaxCellsPrimeSeedsUpperBound)
+{
+    BrdDoc *doc = utest_fixture->doc;
+    BrdEditInfo ei;
+    int nr = 0, nc = 0, col = 0;
+
+    type_text(doc, 0, &col, "a\tb");
+    ASSERT_TRUE(brd_doc_enter(doc, 0, 3, &ei, &nr, &nc));
+    col = 0;
+    type_text(doc, 1, &col, "abcd");
+    ASSERT_EQ(2, doc->line_count);
+
+    brd_cells_recompute_max(doc);
+    uint32_t exact = doc->max_cells;
+    int exact_row = doc->max_cells_row;
+    ASSERT_EQ(5u, exact);
+    ASSERT_EQ(0, exact_row);
+
+    brd_cells_max_prime(doc);
+    ASSERT_TRUE(doc->max_scan_active);
+    ASSERT_TRUE(doc->max_cells >= exact);
+    ASSERT_TRUE(doc->max_cells > exact);   /* tab slack over-estimates */
+
+    bool done = false;
+    ASSERT_TRUE(brd_doc_max_cells_scan_step(doc, (uint32_t)doc->line_count,
+                                            &done));
+    ASSERT_TRUE(done);
+    ASSERT_FALSE(doc->max_scan_active);
+    ASSERT_EQ(exact, doc->max_cells);
+    ASSERT_EQ(exact_row, doc->max_cells_row);
+}
+
 UTEST_F(DocFixture, MaxCellsRowShiftsOnStructuralEdits)
 {
     BrdDoc *doc = utest_fixture->doc;

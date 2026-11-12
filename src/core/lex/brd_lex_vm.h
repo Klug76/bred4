@@ -107,4 +107,8 @@ uint64_t brd_lex_vm_debug_ws_run_skips(void);
  * resets the reverse-hit counter. */
 void brd_lex_vm_debug_set_rev(bool enabled);
 uint64_t brd_lex_vm_debug_rev_matches(void);
+/* Turns the markdown fence-family fast path off for differential tests and
+ * resets the family-hit counter. */
+void brd_lex_vm_debug_set_fence(bool enabled);
+uint64_t brd_lex_vm_debug_fence_hits(void);
 #endif

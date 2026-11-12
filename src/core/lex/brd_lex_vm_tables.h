@@ -78,7 +78,7 @@ typedef struct {
 } BrdLexVmTrieNode;
 
 typedef struct {
-    uint16_t len, pad;
+    uint16_t len, payload;
 } BrdLexVmTrieWord;
 
 typedef struct {
@@ -89,6 +89,25 @@ typedef struct {
 typedef struct {
     uint8_t g1, g2, g3, g4, g5, pad[3];
 } BrdLexVmXmlBegin;
+
+/* Markdown fence family: one rule replaces a run of fence begins that
+ * differ only in the language alias. `trie` holds folded literal aliases
+ * (word payload = member offset); `fence_specials` holds the non-literal
+ * aliases, matched by the member's original begin program. */
+typedef struct {
+    uint32_t rule_first, trie, special_first, orig_prog;
+    uint32_t ws_mask, tail_mask, forbid_mask;
+    uint16_t rule_count, special_count, unknown_off;
+    uint8_t  indent_slot, fence_slot, fence_a, fence_b, min_fence, pad;
+} BrdLexVmFenceFamily;
+
+typedef struct {
+    uint32_t gate_off;
+    uint16_t rule_off;
+    uint8_t  gate_len, need_len;
+} BrdLexVmFenceSpecial;
+
+#define BRD_LEX_VM_SIMPLE_FENCE 8u
 
 typedef struct {
     uint8_t  byte, pad[3];
@@ -143,6 +162,10 @@ typedef struct {
     uint32_t               trie_prog_count;
     const BrdLexVmXmlBegin *xml_begin;
     uint32_t               xml_begin_count;
+    const BrdLexVmFenceFamily *fence_families;
+    uint32_t               fence_family_count;
+    const BrdLexVmFenceSpecial *fence_specials;
+    uint32_t               fence_special_count;
     uint32_t               root_state;
 } BrdLexVmGrammar;
 

@@ -420,6 +420,10 @@ void brd_cells_publish(BrdDoc *doc, int row, uint32_t cells);
  * running pass (fresh document state). */
 void brd_cells_recompute_max(BrdDoc *doc);
 
+/* Load-time prime: max_cells from line bytes plus tab slack (cheap, no
+ * UTF-8 walk) and arm the exact background pass. */
+void brd_cells_max_prime(BrdDoc *doc);
+
 /* ── Text extraction ───────────────────────────────────────────────── */
 
 /* malloc'd internal bytes of [r0,c0)..(r1,c1]; each line keeps its own
