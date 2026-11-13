@@ -3,9 +3,60 @@
 #include "win_log.h"
 #include "core/lex/brd_lang.h"
 #include "core/lex/brd_lex.h"
+#include "core/diag/brd_diag.h"
 #include <stdio.h>
 #include <string.h>
 #include <wchar.h>
+
+static bool eq_ci(const char *a, const char *b)
+{
+    while (*a && *b) {
+        char ca = *a >= 'A' && *a <= 'Z' ? (char)(*a + 32) : *a;
+        char cb = *b >= 'A' && *b <= 'Z' ? (char)(*b + 32) : *b;
+        if (ca != cb) return false;
+        a++;
+        b++;
+    }
+    return *a == *b;
+}
+
+/* VSCode treats these as JSON-with-comments even though the extension is
+ * plain .json; everything else JSON-family is strict unless .jsonc. */
+static bool jsonc_basename(const char *base)
+{
+    static const char *const names[] = {
+        "tsconfig.json", "jsconfig.json", "settings.json",
+        "tasks.json", "launch.json", NULL
+    };
+    for (int i = 0; names[i]; i++)
+        if (eq_ci(base, names[i])) return true;
+    return false;
+}
+
+static uint32_t json_mode_for_path(const char *path)
+{
+    if (!path) return BRD_DIAG_JSON_STRICT;
+    const char *base = path;
+    for (const char *p = path; *p; p++)
+        if (*p == '\\' || *p == '/') base = p + 1;
+    const char *dot = strrchr(base, '.');
+    if (dot) {
+        if (eq_ci(dot + 1, "jsonc")) return BRD_DIAG_JSONC;
+        if (eq_ci(dot + 1, "jsonl")) return BRD_DIAG_JSONL;
+        if (eq_ci(dot + 1, "code-workspace")) return BRD_DIAG_JSONC;
+    }
+    if (jsonc_basename(base)) return BRD_DIAG_JSONC;
+    return BRD_DIAG_JSON_STRICT;
+}
+
+static void attach_lang(BrdDoc *doc, BrdLang lang, const char *path_utf8)
+{
+    brd_lex_attach(doc, lang);
+    if (lang == BRD_LANG_JSON)
+        brd_diag_attach(doc, BRD_DIAG_JSON, json_mode_for_path(path_utf8));
+    else
+        brd_diag_detach(doc);
+}
 
 /* Per-file language wins; "" means auto (name, then first-line sniff, with
  * the .csv delimiter dialect selected from the first line). Binary files
@@ -14,23 +65,6 @@ static void attach_language(BrdDoc *doc, const WCHAR *path,
                             const char *lang_name, bool is_binary)
 {
     if (!doc) return;
-    BrdLang lang = BRD_LANG_NONE;
-    if (lang_name && lang_name[0]) {
-        if (strcmp(lang_name, "none") != 0) {
-            lang = brd_lang_from_name(lang_name);
-            if (lang != BRD_LANG_NONE) {
-                brd_lex_attach(doc, lang);
-                return;
-            }
-        } else {
-            brd_lex_attach(doc, BRD_LANG_NONE);
-            return;
-        }
-    }
-    if (is_binary) {
-        brd_lex_attach(doc, BRD_LANG_NONE);
-        return;
-    }
     char utf8[MAX_PATH * 3];
     const char *path_utf8 = NULL;
     if (path && path[0]) {
@@ -38,9 +72,20 @@ static void attach_language(BrdDoc *doc, const WCHAR *path,
                                     (int)sizeof(utf8), NULL, NULL);
         if (n > 1) path_utf8 = utf8;
     }
+    if (lang_name && lang_name[0]) {
+        if (strcmp(lang_name, "none") == 0)
+            attach_lang(doc, BRD_LANG_NONE, path_utf8);
+        else
+            attach_lang(doc, brd_lang_from_name(lang_name), path_utf8);
+        return;
+    }
+    if (is_binary) {
+        attach_lang(doc, BRD_LANG_NONE, path_utf8);
+        return;
+    }
     BrdLineBytes lb = brd_doc_line_bytes(doc, 0);
-    lang = brd_lang_detect(path_utf8, (const char *)lb.ptr, lb.len);
-    brd_lex_attach(doc, lang);
+    BrdLang lang = brd_lang_detect(path_utf8, (const char *)lb.ptr, lb.len);
+    attach_lang(doc, lang, path_utf8);
 }
 
 static void session_release(WinSession *s)
@@ -264,7 +309,8 @@ bool win_session_set_language(WinSession *s, BrdLang lang)
 {
     if (!s || !s->doc) return false;
     snprintf(s->meta.lang, sizeof(s->meta.lang), "%s", brd_lang_name(lang));
-    brd_lex_attach(s->doc, lang);
+    attach_language(s->doc, s->meta.path, s->meta.lang,
+                    s->file && s->file->is_binary);
     return true;
 }
 

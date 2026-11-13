@@ -136,6 +136,9 @@ void    brd_d2d_brush_release(BrdBrush *brush);
 
 void    brd_d2d_target_fill_rect(BrdRenderTarget *rt, float x, float y,
                                  float w, float h, BrdBrush *brush);
+void    brd_d2d_target_draw_line(BrdRenderTarget *rt, float x0, float y0,
+                                 float x1, float y1, BrdBrush *brush,
+                                 float width);
 
 /* ── grid drawing: coerced advances ───────────────────────────────────── */
 

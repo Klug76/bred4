@@ -1,4 +1,5 @@
 #include "win_edit_internal.h"
+#include "core/diag/brd_diag.h"
 
 static UINT window_dpi(HWND wnd)
 {
@@ -309,6 +310,7 @@ static bool scan_pending(EditState *st)
     if (!doc) return false;
     if (doc->max_scan_active) return true;
     if (brd_lex_scan_pending(doc)) return true;
+    if (brd_diag_pending(doc)) return true;
     if (lex_visible_missing(st)) return true;
     return st->view.wrap && st->view.wrap_state && !st->wrap_scan_idle;
 }
@@ -462,6 +464,31 @@ void lex_prime(EditState *st)
     (void)lex_repair_visible(st, LEX_REPAIR_BUDGET_MS);
 }
 
+static void diag_run(EditState *st, double budget_ms)
+{
+    BrdDoc *doc = st->view.doc;
+    if (!doc || !brd_diag_pending(doc)) return;
+    LARGE_INTEGER t0, f0;
+    QueryPerformanceCounter(&t0);
+    QueryPerformanceFrequency(&f0);
+    uint32_t gen0 = brd_diag_gen(doc);
+    for (;;) {
+        brd_diag_scan_step(doc, DIAG_SCAN_CHUNK_BYTES);
+        if (!brd_diag_pending(doc)) break;
+        if (elapsed_ms(t0, f0) >= budget_ms) break;
+    }
+    if (brd_diag_gen(doc) != gen0) {
+        InvalidateRect(st->self, NULL, FALSE);
+        SendMessageW(GetParent(st->self), BRED4WM_DIAG_PUBLISHED,
+                     (WPARAM)st->self, 0);
+    }
+}
+
+void diag_prime(EditState *st)
+{
+    if (st) diag_run(st, DIAG_PRIME_BUDGET_MS);
+}
+
 static void lex_step(EditState *st, LARGE_INTEGER f0)
 {
     BrdDoc *doc = st->view.doc;
@@ -556,6 +583,7 @@ static void scan_step_timer(EditState *st)
 
     if (!lex_quiet_active()) {
         lex_step(st, f0);
+        diag_run(st, DIAG_SCAN_BUDGET_MS);
     } else if (!brd_lex_scan_pending(doc)) {
         /* Quiet-window exists to keep the heavy scan out of typing. Repairing
          * a viewport scrolled into evicted rows is bounded and has no scan
@@ -1288,6 +1316,10 @@ LRESULT CALLBACK edit_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         clamp_scroll(st);
         if (st->has_focus) ensure_caret_visible(st);
         update_scrollbar(st);
+        InvalidateRect(wnd, NULL, FALSE);
+        return 0;
+
+    case BRED4WM_DIAG_PUBLISHED:
         InvalidateRect(wnd, NULL, FALSE);
         return 0;
 

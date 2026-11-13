@@ -1,5 +1,6 @@
 #define _CRT_SECURE_NO_WARNINGS
 #include "win_edit_renderer.h"
+#include "core/diag/brd_diag.h"
 #include "win_edit_glyphs.h"
 #include "win_theme.h"
 #include "platform/win32/d2d_com/win_d2d_wrap.h"
@@ -130,6 +131,7 @@ struct EditRenderer {
     BrdBrush        *brush_sel, *brush_xhair, *brush_caret_blk;
     BrdBrush        *brush_bracket;
     BrdBrush        *brush_scan;
+    BrdBrush        *brush_error;
     BrdBrush        *brush_syntax[BRD_LEX_SYNTAX_COUNT];
     uint8_t          syntax_count;
     BrdTheme         theme;
@@ -303,6 +305,7 @@ static void release_brushes(EditRenderer *r)
     brd_d2d_brush_release(r->brush_caret_blk);  r->brush_caret_blk  = NULL;
     brd_d2d_brush_release(r->brush_bracket);    r->brush_bracket    = NULL;
     brd_d2d_brush_release(r->brush_scan);       r->brush_scan       = NULL;
+    brd_d2d_brush_release(r->brush_error);      r->brush_error      = NULL;
 }
 
 static void release_device_resources(EditRenderer *r)
@@ -336,6 +339,8 @@ static bool create_standard_brushes(EditRenderer *r)
                                                  &r->brush_bracket))
         && SUCCEEDED(brd_d2d_target_create_brush(r->rt, rgb(t->scan_progress),
                                                  &r->brush_scan))
+        && SUCCEEDED(brd_d2d_target_create_brush(r->rt, rgb(t->error),
+                                                 &r->brush_error))
         && create_syntax_palette(r->rt, t, r->brush_syntax);
     if (ok)
         r->syntax_count = (uint8_t)BRD_LEX_SYNTAX_COUNT;
@@ -960,6 +965,9 @@ static BrdTextLayout *seg_layout(EditRenderer *r, RowCache *c,
     return layout;
 }
 
+static void draw_diag_underlines(EditRenderer *r, const BrdView *view,
+                                 RowCache *c, float top_y);
+
 static void draw_row(EditRenderer *r, const BrdView *view, RowCache *c,
                      float top_y)
 {
@@ -982,6 +990,7 @@ static void draw_row(EditRenderer *r, const BrdView *view, RowCache *c,
                               r->draw_cl, seg->cl_count, r->cell_w,
                               c->all_simple);
     }
+    draw_diag_underlines(r, view, c, top_y);
 }
 
 /* Window-relative px of the line end. In-span columns resolve from the
@@ -1032,6 +1041,85 @@ static float row_col_x(EditRenderer *r, const BrdView *view, int row,
     c->far_x   = (float)(((double)cell - (double)c->slice_first)
                          * (double)r->cell_w);
     return c->far_x;
+}
+
+static bool diag_span_x(EditRenderer *r, const BrdView *view, RowCache *c,
+                        uint32_t row, const BrdDiagSpan *s, float *x0,
+                        float *x1)
+{
+    uint32_t lo = 0, hi = c->line_len;
+    if (c->span_count) {
+        const BrdSpan *last = &c->spans[c->span_count - 1];
+        lo = c->spans[0].byte_off;
+        hi = last->byte_off + last->byte_len;
+    }
+    uint32_t a = s->start, b = s->end;
+    if (b <= a) b = a + 1;
+    if (b <= lo || a >= hi) return false;
+    if (a < lo) a = lo;
+    if (b > hi) b = hi;
+    if (b <= a) {
+        if (a >= hi) return false;
+        b = a + 1;
+    }
+    float p0 = row_col_x(r, view, (int)row, c, a);
+    float p1 = row_col_x(r, view, (int)row, c, b);
+    if (p1 <= p0) p1 = p0 + (r->cell_w > 2.0f ? r->cell_w : 2.0f);
+    *x0 = p0;
+    *x1 = p1;
+    return true;
+}
+
+static uint32_t diag_runs_for_row(EditRenderer *r, const BrdView *view,
+                                  RowCache *c, int row, float top_y,
+                                  BrdDiagRun *out, uint32_t max)
+{
+    if (!view->doc || !out || max == 0) return 0;
+    const BrdDiagSpan *spans = NULL;
+    uint32_t n = 0;
+    if (brd_diag_line_view(view->doc, row, &spans, &n) <= 0) return 0;
+    float ox = origin_x(r, view);
+    uint32_t got = 0;
+    for (uint32_t i = 0; i < n && got < max; i++) {
+        float x0, x1;
+        if (!diag_span_x(r, view, c, (uint32_t)row, &spans[i], &x0, &x1))
+            continue;
+        out[got].x0 = x0 + ox;
+        out[got].x1 = x1 + ox;
+        out[got].y = top_y + r->line_h - 1.0f;
+        out[got].row = (UINT32)row;
+        got++;
+    }
+    return got;
+}
+
+static void draw_diag_underlines(EditRenderer *r, const BrdView *view,
+                                 RowCache *c, float top_y)
+{
+    if (!view->doc || !r->brush_error) return;
+    const BrdDiagSpan *spans = NULL;
+    uint32_t n = 0;
+    if (brd_diag_line_view(view->doc, c->row, &spans, &n) <= 0) return;
+    float ox = origin_x(r, view);
+    float y = top_y + r->line_h - 1.0f;
+    uint32_t drawn = 0;
+    for (uint32_t i = 0; i < n; i++) {
+        float x0, x1;
+        if (!diag_span_x(r, view, c, (uint32_t)c->row, &spans[i], &x0, &x1))
+            continue;
+        x0 += ox;
+        x1 += ox;
+        for (float x = x0; x < x1; x += 4.0f) {
+            if (drawn >= 4096) return;
+            float mid = x + 2.0f < x1 ? x + 2.0f : x1;
+            float end = x + 4.0f < x1 ? x + 4.0f : x1;
+            brd_d2d_target_draw_line(r->rt, x, y, mid, y - 1.0f,
+                                     r->brush_error, 1.0f);
+            brd_d2d_target_draw_line(r->rt, mid, y - 1.0f, end, y,
+                                     r->brush_error, 1.0f);
+            drawn++;
+        }
+    }
 }
 
 static void draw_eol_markers(EditRenderer *r, const BrdView *view,
@@ -1673,6 +1761,7 @@ static bool d2d_render_png(EditRenderer *r, const BrdView *view,
     BrdRenderTarget *target = brd_png_canvas_target(png);
     BrdBrush *bt = NULL, *bb = NULL, *bc = NULL, *bd = NULL, *bg = NULL;
     BrdBrush *bs = NULL, *bx = NULL, *bcb = NULL, *bbr = NULL;
+    BrdBrush *be = NULL;
     BrdBrush *syn[BRD_LEX_SYNTAX_COUNT] = { 0 };
     bool brushes_ok =
         SUCCEEDED(brd_d2d_target_create_brush(target, rgb(r->theme.text), &bt))
@@ -1684,6 +1773,7 @@ static bool d2d_render_png(EditRenderer *r, const BrdView *view,
         && SUCCEEDED(brd_d2d_target_create_brush(target, rgb(r->theme.xhair), &bx))
         && SUCCEEDED(brd_d2d_target_create_brush(target, rgb(r->theme.caret_block), &bcb))
         && SUCCEEDED(brd_d2d_target_create_brush(target, rgb(r->theme.bracket), &bbr))
+        && SUCCEEDED(brd_d2d_target_create_brush(target, rgb(r->theme.error), &be))
         && create_syntax_palette(target, &r->theme, syn);
 
     bool saved = false;
@@ -1697,6 +1787,7 @@ static bool d2d_render_png(EditRenderer *r, const BrdView *view,
         BrdBrush *bss = r->brush_sel, *bxs = r->brush_xhair;
         BrdBrush *bcbs = r->brush_caret_blk;
         BrdBrush *bbrs = r->brush_bracket;
+        BrdBrush *bes = r->brush_error;
         BrdBrush *syn_save[BRD_LEX_SYNTAX_COUNT];
         memcpy(syn_save, r->brush_syntax, sizeof syn_save);
         uint8_t syntax_save = r->syntax_count;
@@ -1711,6 +1802,7 @@ static bool d2d_render_png(EditRenderer *r, const BrdView *view,
         r->brush_xhair   = bx;
         r->brush_caret_blk = bcb;
         r->brush_bracket = bbr;
+        r->brush_error = be;
         memcpy(r->brush_syntax, syn, sizeof syn);
         r->syntax_count  = (uint8_t)BRD_LEX_SYNTAX_COUNT;
         r->height        = height;
@@ -1725,6 +1817,7 @@ static bool d2d_render_png(EditRenderer *r, const BrdView *view,
         r->brush_sel  = bss; r->brush_xhair  = bxs;
         r->brush_caret_blk = bcbs;
         r->brush_bracket = bbrs;
+        r->brush_error = bes;
         memcpy(r->brush_syntax, syn_save, sizeof syn_save);
         r->syntax_count = syntax_save;
 
@@ -1744,6 +1837,7 @@ static bool d2d_render_png(EditRenderer *r, const BrdView *view,
     brd_d2d_brush_release(bx);
     brd_d2d_brush_release(bcb);
     brd_d2d_brush_release(bbr);
+    brd_d2d_brush_release(be);
     release_syntax_palette(syn);
     brd_png_canvas_release(png);
     return saved;
@@ -1794,6 +1888,19 @@ static UINT32 d2d_record_row_glyphs(EditRenderer *r, const BrdView *view,
     return d2d_record_row_glyphs_at(r, view, row, first,
                                     viewport_cells(r, view->doc),
                                     SLICE_MARGIN_CELLS, out, max);
+}
+
+static uint32_t d2d_record_diag_runs(EditRenderer *r, const BrdView *view,
+                                     int row, BrdDiagRun *out, uint32_t max)
+{
+    if (!view || !view->doc || !out || max == 0) return 0;
+    uint32_t first = view->h_scroll > 0 ? (uint32_t)view->h_scroll : 0;
+    RowCache *c = ensure_row_cache_at(r, view, row, first,
+                                      viewport_cells(r, view->doc),
+                                      SLICE_MARGIN_CELLS, false, 0, 0);
+    if (!c) return 0;
+    float top_y = PAD_TOP_PX + (float)(row - view->v_scroll) * r->line_h;
+    return diag_runs_for_row(r, view, c, row, top_y, out, max);
 }
 #endif /* BRED4_RENDER_DIAGNOSTICS */
 
@@ -2141,6 +2248,7 @@ static const EditRendererVtbl k_vtbl = {
 #ifdef BRED4_RENDER_DIAGNOSTICS
     .record_row_glyphs           = d2d_record_row_glyphs,
     .record_row_glyphs_at        = d2d_record_row_glyphs_at,
+    .record_diag_runs            = d2d_record_diag_runs,
     .render_png                  = d2d_render_png,
     .debug_slice_overflows       = d2d_debug_slice_overflows,
     .debug_slice_overflows_reset = d2d_debug_slice_overflows_reset,

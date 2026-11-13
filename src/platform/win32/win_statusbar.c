@@ -1,5 +1,6 @@
 #define _CRT_SECURE_NO_WARNINGS
 #include "win_statusbar.h"
+#include "core/diag/brd_diag.h"
 #include "win_edit.h"
 #include "win_enc_ui.h"
 #include <commctrl.h>
@@ -122,6 +123,15 @@ void win_statusbar_set_doc(HWND bar, const WinSession *session)
         size_t used = wcslen(diag);
         wcsncat(diag, used ? L" bin" : L"bin",
                 ARRAYSIZE(diag) - used - 1);
+    }
+    uint32_t errors = session->doc ? brd_diag_count(session->doc) : 0;
+    if (errors) {
+        WCHAR e[24];
+        swprintf(e, ARRAYSIZE(e), L"%u err", errors);
+        size_t used = wcslen(diag);
+        wcsncat(diag, used ? L" " : L"", ARRAYSIZE(diag) - used - 1);
+        used = wcslen(diag);
+        wcsncat(diag, e, ARRAYSIZE(diag) - used - 1);
     }
     SendMessageW(bar, SB_SETTEXTW, 4, (LPARAM)diag);
 }

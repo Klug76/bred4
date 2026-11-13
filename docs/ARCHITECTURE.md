@@ -526,6 +526,13 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
   подстроке capture; begin-захваты доступны end-программе (PHP heredoc), в том
   числе захваты внутри positive lookahead (md-frontMatter: end `\1` из
   begin `\A(?=(-{3,}))`).
+- Диагностика (`core/diag/brd_diag.{h,c}`, `brd_diag_json.c`) — независимый
+  от лексера проход по строкам: свой watermark, чекпоинт состояния каждые 64
+  строки, convergence по совпадению состояния после правки; спаны
+  `(row,start,end,code)`, cap 1000, paint-path `brd_diag_line_view` не
+  сканирует. JSON-валидатор: strict/JSONC/JSONL, режим выбирается по пути в
+  `win_session.attach_language`; ошибки — неверный токен/запятая/скобка,
+  unclosed на открывающей, invalid escape/number/comment, глубина > 512.
   Backrefs внутри паттерна поддерживаются детерминированно; subroutines
   раскрываются генератором.
 - Trie/AC для крупных литеральных альтернатив обязателен (r5: 4.7 µs/попытка без него).
@@ -556,6 +563,10 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
 - Спаны запрашиваются в `ensure_row_cache_at` **до** выдачи байтов строки (state-fill
   внутри `brd_lex_line` может переиспользовать `doc->scratch`); строка ≤32 КБ — целиком,
   длиннее — видимый срез `[off,off+len)`. Стиль кластера — по стартовому байту.
+- Диагностика: `BrdTheme.error`/`brush_error`; `draw_row` после глифов рисует
+  зигзаг по `brd_diag_line_view` (шов `brd_d2d_target_draw_line`), тестовый
+  шов — `record_diag_runs`; часть 4 статус-бара добавляет `N err`; Search →
+  Next/Previous Error (F8/Shift+F8) идёт по спанам и выделяет диапазон.
 
 ### 12.5 Язык, типы, настройки
 

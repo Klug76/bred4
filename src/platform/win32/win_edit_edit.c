@@ -1,4 +1,5 @@
 #include "win_edit_internal.h"
+#include "core/diag/brd_diag.h"
 #include "core/brd_search.h"
 #include <limits.h>
 
@@ -922,6 +923,33 @@ static void exec_find_escape(EditState *st, int dir)
     finish_caret(st);
 }
 
+static void exec_find_error(EditState *st, int dir)
+{
+    BrdDoc *doc = st->view.doc;
+    if (!doc) return;
+    BrdDiagSpan s;
+    if (!brd_diag_next(doc, st->view.caret_row,
+                       (uint32_t)st->view.caret_col, dir, &s)) {
+        win_toast_show(L"No errors found.");
+        return;
+    }
+    drop_block(st);
+    brd_view_clear_selection(&st->view);
+    uint32_t len = brd_doc_line_len(doc, (int)s.row);
+    uint32_t start = s.start < len ? s.start : len;
+    uint32_t end = s.end > start ? s.end : start + 1;
+    if (end > len) end = len;
+    st->anchor_row = (int)s.row;
+    st->anchor_col = (int)start;
+    set_caret(st, (int)s.row, (int)end, true);
+    brd_view_set_stream(&st->view, (int)s.row, (int)start,
+                        st->view.caret_row, st->view.caret_col);
+    st->banchor_row = st->view.caret_row;
+    st->banchor_cell = brd_grid_cell_of_col(doc, st->view.caret_row,
+                                            (uint32_t)st->view.caret_col);
+    finish_caret(st);
+}
+
 void edit_exec(EditState *st, WinEditCmd cmd, bool extend)
 {
     switch (cmd) {
@@ -946,6 +974,12 @@ void edit_exec(EditState *st, WinEditCmd cmd, bool extend)
         return;
     case BRED4CMD_PREV_UNDECODABLE:
         exec_find_escape(st, -1);
+        return;
+    case BRED4CMD_NEXT_ERROR:
+        exec_find_error(st, +1);
+        return;
+    case BRED4CMD_PREV_ERROR:
+        exec_find_error(st, -1);
         return;
     case BRED4CMD_BLOCK_CHAR_LEFT:
     case BRED4CMD_BLOCK_CHAR_RIGHT:
@@ -1118,6 +1152,8 @@ static const struct { UINT vk; WORD mods; WinEditCmd cmd; } k_hotkeys[] = {
     { VK_END,   0,                   BRED4CMD_LINE_END },
     { VK_DIVIDE, HKMOD_CTRL,         BRED4CMD_TOGGLE_SPLIT },
     { VK_F6, 0,                      BRED4CMD_FOCUS_NEXT_PANE },
+    { VK_F8, 0,                      BRED4CMD_NEXT_ERROR },
+    { VK_F8, HKMOD_SHIFT,            BRED4CMD_PREV_ERROR },
 };
 
 static const char *hotkey_name(UINT vk)

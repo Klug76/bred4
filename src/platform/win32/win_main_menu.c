@@ -1,4 +1,5 @@
 #include "win_main_internal.h"
+#include "core/diag/brd_diag.h"
 #include "win_enc_ui.h"
 
 /* ── menus and accelerators ─────────────────────────────────────────── */
@@ -139,6 +140,11 @@ void search_menu_update_state(void)
     UINT esc_state = MF_BYCOMMAND | (esc ? MF_ENABLED : MF_GRAYED);
     EnableMenuItem(g_search_menu, IDM_SEARCH_NEXT_UNDECODABLE, esc_state);
     EnableMenuItem(g_search_menu, IDM_SEARCH_PREV_UNDECODABLE, esc_state);
+
+    bool err = brd_diag_count(g_session.doc) > 0;
+    UINT err_state = MF_BYCOMMAND | (err ? MF_ENABLED : MF_GRAYED);
+    EnableMenuItem(g_search_menu, IDM_SEARCH_NEXT_ERROR, err_state);
+    EnableMenuItem(g_search_menu, IDM_SEARCH_PREV_ERROR, err_state);
 }
 
 /* The pane reports the right click; the frame owns the menu. Commands go
@@ -231,6 +237,11 @@ void build_menus(HINSTANCE inst)
                 L"&Next Undecodable Byte");
     AppendMenuW(search, MF_STRING, IDM_SEARCH_PREV_UNDECODABLE,
                 L"&Previous Undecodable Byte");
+    AppendMenuW(search, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(search, MF_STRING, IDM_SEARCH_NEXT_ERROR,
+                L"Next &Error\tF8");
+    AppendMenuW(search, MF_STRING, IDM_SEARCH_PREV_ERROR,
+                L"Previous E&rror\tShift+F8");
     AppendMenuW(bar, MF_POPUP, (UINT_PTR)search, L"&Search");
 
     /* View: window-wide display options */

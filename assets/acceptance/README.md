@@ -31,6 +31,20 @@ do not modify the repository.
   build\bench_lex.exe --dump assets\acceptance\invalid_tokens.xml 0 7
   ```
 
+- `valid.json` — clean JSON with escapes, numbers and nesting: no diagnostics.
+- `invalid_unclosed.json` — unclosed array at EOF: one `UNCLOSED` squiggle on
+  the opening bracket.
+- `invalid_tokens.jsonc` — comments and trailing commas are clean in JSONC;
+  `"bad" 3` gets a missing-colon squiggle.
+- `invalid_tokens.jsonl` — one value per line, empty line allowed; the last
+  line has a missing comma.
+- `invalid_wrap.json` — one long line with two errors; checks the squiggle on
+  wrapped visual rows and F8 navigation between them.
+
+  Stage 1 (JSON): diagnostics are red wavy underlines, the status bar shows
+  `N err`, and F8 / Shift+F8 jump to the next / previous error. The same
+  probes are asserted headlessly in `tests/test_brd_diag.c`.
+
 - `ab_1500.cpp` — 1500-line C++ file; line 1 has `#include <vector>` for the
   A/B re-highlight jump check.
 - `odd_malayalam.bin` — 3-byte `0A 0D 41` malformed UTF-16 LE repro kept for

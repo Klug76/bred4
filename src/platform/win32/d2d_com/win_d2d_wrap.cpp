@@ -973,6 +973,16 @@ void brd_d2d_target_fill_rect(BrdRenderTarget *rt, float x, float y,
     rt->FillRectangle(&rect, brush);
 }
 
+void brd_d2d_target_draw_line(BrdRenderTarget *rt, float x0, float y0,
+                              float x1, float y1, BrdBrush *brush,
+                              float width)
+{
+    if (!rt || !brush || width <= 0.0f) return;
+    D2D1_POINT_2F a = { x0, y0 };
+    D2D1_POINT_2F b = { x1, y1 };
+    rt->DrawLine(a, b, brush, width, NULL);
+}
+
 void brd_dw_draw_grid_text(BrdRenderTarget *rt, BrdTextLayout *layout,
                            float origin_x, float row_baseline, BrdBrush *brush,
                            BrdBrush *dim_brush, BrdBrush *const *syntax,

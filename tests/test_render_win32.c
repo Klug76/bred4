@@ -12,6 +12,7 @@
 #include "core/brd_doc.h"
 #include "core/brd_grid.h"
 #include "core/lex/brd_lex.h"
+#include "core/diag/brd_diag.h"
 #include "platform/win32/render/win_edit_renderer.h"
 #include "platform/win32/d2d_com/win_d2d_wrap.h"
 #include "platform/win32/win_log.h"
@@ -1867,6 +1868,30 @@ UTEST(render, invalid_token_style)
     for (uint32_t i = 0; i < n; i++)
         if (pos[i].style == BRD_LEX_K_INVALID + 1u) found = 1;
     ASSERT_TRUE(found);
+    close_mem_doc(file, doc, pool);
+}
+
+UTEST(render, diag_underline_runs)
+{
+    ASSERT_TRUE(ensure_renderer());
+    FloPool *pool = flo_pool_create(4, test_vmem_ops());
+    BrdFile *file;
+    BrdDoc *doc = mem_doc("{\"a\": 1,}\n", pool, &file);
+    ASSERT_TRUE(doc != NULL);
+    ASSERT_TRUE(brd_diag_attach(doc, BRD_DIAG_JSON, BRD_DIAG_JSON_STRICT));
+    for (int i = 0; i < 100 && brd_diag_pending(doc); i++)
+        brd_diag_scan_step(doc, 4096);
+    ASSERT_EQ(1u, brd_diag_count(doc));
+
+    BrdView view = { .doc = doc, .show_invisibles = false };
+    BrdDiagRun runs[8];
+    uint32_t n = g_vt->record_diag_runs(g_ren, &view, 0, runs, 8);
+    ASSERT_EQ(1u, n);
+    float cw = cell_w();
+    float ox = origin_x(&view);
+    ASSERT_NEAR(runs[0].x0, ox + 7.0f * cw, 0.5f);
+    ASSERT_NEAR(runs[0].x1, ox + 8.0f * cw, 0.5f);
+    ASSERT_TRUE(runs[0].y > 0.0f);
     close_mem_doc(file, doc, pool);
 }
 

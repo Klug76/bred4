@@ -451,6 +451,16 @@ triple-quote и `meta.member.access` на `.upper()`); Debug-профиль 157 
 
 ## Backlog (после v1)
 
+- **Диагностика: отложено после этапа 1.** Сделано: `core/diag` +
+  JSON-валидатор (strict/JSONC/JSONL), красная волна, `N err` в статус-баре,
+  F8/Shift+F8. Остаётся: переключатель «Highlight JSON errors» в Tools →
+  Settings (`win_prefs` + диалог + применение к панелям); HTML-валидатор (стек
+  тегов, void/optional end tags, raw text, custom elements); XML
+  well-formedness (mismatched/unclosed, CDATA/PI, namespace-префиксы); tooltip
+  с текстом ошибки; gutter-маркеры; schema-валидация JSON; диагностика
+  остальных языков; отдельный цвет диагностик от токена `invalid`; отмена
+  cap 1000 через настройку.
+
 - **Тёмная тема должна перекрашивать и UI, а не только редактор.** Сейчас
   `dark_theme` — чекбокс в Tools → Settings — меняет только палитру панелей
   (`BrdTheme`); меню, тулбар, статус-бар, диалоги и заголовок остаются системными

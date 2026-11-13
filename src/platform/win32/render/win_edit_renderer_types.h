@@ -16,3 +16,10 @@ typedef struct {
     UINT32  text_pos;
     UINT8   style;      /* syntax class as BrdGlyphCluster.style */
 } BrdGlyphPos;
+
+/* One visible diagnostic run of a row: window-relative px. */
+typedef struct {
+    float   x0, x1;
+    float   y;
+    UINT32  row;
+} BrdDiagRun;

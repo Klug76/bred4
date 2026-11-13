@@ -52,6 +52,7 @@ enum {
  * lifetime; brd_deriv.h defines the fields and allocation API. */
 typedef struct BrdDeriv BrdDeriv;
 typedef struct BrdLex BrdLex;
+struct BrdDiag;
 
 typedef struct {
     uint32_t   text_off;     /* clean: byte offset in BrdFile.text_buf */
@@ -155,6 +156,7 @@ typedef struct {
     uint32_t   scratch_gap_start; /* gap position the flatten was made at */
     uint32_t   scratch_gap_end;
     BrdLex    *lex;            /* tier-B highlighter; NULL = plain     */
+    struct BrdDiag *diag;      /* structural diagnostics pass; NULL    */
     uint32_t   lex_gen;        /* invalidates row caches on language  */
     /* Tier-A (authoritative) lexer watermark. lex_valid_to is the number
      * of leading rows whose start state in BrdLine.pad may be trusted;

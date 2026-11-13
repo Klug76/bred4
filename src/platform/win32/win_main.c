@@ -768,6 +768,12 @@ static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         case IDM_SEARCH_PREV_UNDECODABLE:
             active_pane_command(BRED4CMD_PREV_UNDECODABLE);
             break;
+        case IDM_SEARCH_NEXT_ERROR:
+            active_pane_command(BRED4CMD_NEXT_ERROR);
+            break;
+        case IDM_SEARCH_PREV_ERROR:
+            active_pane_command(BRED4CMD_PREV_ERROR);
+            break;
         case IDM_SEARCH_FIND:
             if (win_session_has_text(&g_session) && g_active_pane)
                 win_find_open(g_active_pane, false);
@@ -959,6 +965,15 @@ static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         /* the scan may move visual rows under the open find widget */
         if (win_find_is_open()) win_find_layout(g_main);
         return 0;
+
+    case BRED4WM_DIAG_PUBLISHED: {
+        HWND src = (HWND)wp;
+        win_statusbar_set_doc(g_status, &g_session);
+        for (int i = 0; i < 2; i++)
+            if (g_panes[i] && g_panes[i] != src)
+                SendMessageW(g_panes[i], BRED4WM_DIAG_PUBLISHED, 0, 0);
+        return 0;
+    }
 
     case BRED4WM_SCAN_DONE: {
         HWND src = (HWND)wp;

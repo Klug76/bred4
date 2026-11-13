@@ -1,0 +1,5 @@
+{
+  "string": "quote \" backslash \\ slash \/ controls \b\f\n\r\t unicode \u00e9",
+  "numbers": [0, -1, 1.5, 1e10, -2.5E-3],
+  "nested": {"array": [true, false, null, {"deep": []}]}
+}
