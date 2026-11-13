@@ -1,0 +1,8 @@
+{
+  "lex_bad_colon" 1,
+  "lex_bad_escape": "\q",
+  "lex_array_sep": [1 x],
+  "struct_trailing_comma": [1, 2,],
+  "struct_missing_comma": [3 4],
+  "struct_mismatched_close": [5}]
+}

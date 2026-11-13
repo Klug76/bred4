@@ -82,13 +82,19 @@ int      brd_lex_vm_stack_expand(BrdLexVmStacks *st, uint32_t id,
 uint32_t brd_lex_vm_stack_intern(BrdLexVmStacks *st, const BrdLexVmFrame *frames,
                                 int depth);
 
+/* Document-position flags for the row scanner: TextMate anchors \A and \z
+ * are absolute document bounds, not line bounds. */
+#define BRD_LEX_VM_DOC_START 0x01u
+#define BRD_LEX_VM_DOC_END   0x02u
+
 /* Scan one document line: `text` holds the line plus its EOL bytes,
  * `len` includes them, `line_end` is the line length without EOL.
- * Span offsets are line-relative and clamped to line_end. Returns the span
- * count or -1 (unknown stack / interning overflow). */
+ * doc_flags marks the first/last row of the document so \A and \z match
+ * only there. Span offsets are line-relative and clamped to line_end.
+ * Returns the span count or -1 (unknown stack / interning overflow). */
 int brd_lex_vm_scan_row(BrdLexVm *vm, BrdLexVmStacks *st,
                        uint32_t start_stack, const uint8_t *text,
-                       uint32_t len, uint32_t line_end,
+                       uint32_t len, uint32_t line_end, uint8_t doc_flags,
                        BrdLexVmSpan *out, uint32_t cap, bool *overflow,
                        uint32_t *end_stack);
 

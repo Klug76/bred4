@@ -15,9 +15,22 @@ do not modify the repository.
   build\bench_lex.exe --profile assets\acceptance\md_acceptance.md
   ```
 
-- `md_frontmatter.md` — YAML frontmatter probe. Known limitation (13.11): the
-  VM treats `\A` as line start, so the inner frontmatter begin matches the
-  closing `---` again and the whole file stays YAML; the probe is the repro.
+- `md_frontmatter.md` — YAML frontmatter probe: the block at the top is YAML,
+  the heading and JSON fence after it are Markdown, and the mid-document `---`
+  rule stays a separator instead of opening a second frontmatter block.
+- `invalid_tokens.json|html|xml` — error-class probes. Lines marked `lex:` must
+  be red (scope `invalid`, kind 15) with the A-tier grammar; `struct:` lines
+  (trailing/missing comma, mismatched tags) stay plain until the structural
+  diagnostics layer (stages 1–3). JSON `[5}]` is caught by the grammar itself.
+  XML `--` inside a comment is not marked: that rule has a begin without an end
+  and is skipped by the generator. Scan check:
+
+  ```bat
+  build\bench_lex.exe --dump assets\acceptance\invalid_tokens.json 0 8
+  build\bench_lex.exe --dump assets\acceptance\invalid_tokens.html 0 12
+  build\bench_lex.exe --dump assets\acceptance\invalid_tokens.xml 0 7
+  ```
+
 - `ab_1500.cpp` — 1500-line C++ file; line 1 has `#include <vector>` for the
   A/B re-highlight jump check.
 - `odd_malayalam.bin` — 3-byte `0A 0D 41` malformed UTF-16 LE repro kept for

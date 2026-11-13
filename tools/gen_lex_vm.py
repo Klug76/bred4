@@ -1280,7 +1280,7 @@ def lb_item(node):
         return (1, tm.cls_mask(node.ranges, node.neg), 0, 0, False, False)
     if isinstance(node, tm.Any):
         return (1, tm.ALL_BYTES & ~tm.mask(10, 10), 0, 0, False, False)
-    if isinstance(node, tm.Assert) and node.kind in ("bol", "text_start"):
+    if isinstance(node, tm.Assert) and node.kind == "bol":
         return (0, 0, 0, 0, False, True)
     if isinstance(node, tm.Cat):
         width = 0
@@ -1366,7 +1366,7 @@ def lb_seq(node, depth=0):
         return [(1, None, (tm.cls_mask(node.ranges, node.neg),))]
     if isinstance(node, tm.Any):
         return [(1, None, (tm.ALL_BYTES & ~tm.mask(10, 10),))]
-    if isinstance(node, tm.Assert) and node.kind in ("bol", "text_start"):
+    if isinstance(node, tm.Assert) and node.kind == "bol":
         return [(0, 0, ())]
     if isinstance(node, tm.Cat):
         out = [(0, None, ())]

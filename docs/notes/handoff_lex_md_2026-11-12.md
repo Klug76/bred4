@@ -1,8 +1,9 @@
 # Handoff: Python (M7.7) и md/V8-скан (2026-11-12)
 
-Обновление 2026-11-13: V9 (fence-family) и V2-fin (path-sensitive
-`first_mask`, inline run-skip) сделаны — `md_fence_fastpath_2026-11-13.md`;
-md 10 МиБ Debug 10.78→~4.8–5.5 с.
+Обновление 2026-11-13: V9 (fence-family), V2-fin (path-sensitive `first_mask`,
+inline run-skip) и открытие больших md (max_cells prime) сделаны — актуальный
+вход `handoff_md_2026-11-13.md`; md 10 МиБ Debug 10.78→~4.8–5.5 с, open
+1096→285 мс.
 
 Дата: 2026-11-12. Статус: **этап закрыт, тесты и гейт зелёные; Release не
 перемерялся**. Это текущий вход в продолжение. История: `handoff_lex_vm_2026-11-12.md`

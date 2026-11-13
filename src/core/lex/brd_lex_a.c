@@ -65,6 +65,14 @@ static int a_vm_eol(BrdEol e, uint8_t out[2])
     }
 }
 
+static uint8_t a_doc_flags(const BrdDoc *doc, int row)
+{
+    uint8_t flags = 0;
+    if (row == 0) flags |= BRD_LEX_VM_DOC_START;
+    if (row + 1 >= doc->line_count) flags |= BRD_LEX_VM_DOC_END;
+    return flags;
+}
+
 void lexa_reset_watermark(BrdDoc *doc)
 {
     doc->lex_valid_to = 0;
@@ -370,7 +378,8 @@ static bool a_scan_rows(BrdDoc *doc, int target_row, uint32_t byte_budget,
             sp_cap = l->s.span_cap;
         }
         int n = brd_lex_vm_scan_row(l->a_vm, l->a_st, start, l->a_buf, total,
-                                   len, sp_out, sp_cap, &overflow, &end);
+                                   len, a_doc_flags(doc, row), sp_out, sp_cap,
+                                   &overflow, &end);
         if (n < 0) {
             l->a_oom = true;
             doc->lex_valid_to = 0;
@@ -524,6 +533,7 @@ static bool a_scan_row_publish(BrdDoc *doc, int row, uint32_t len,
     uint32_t end = 0;
     int n = brd_lex_vm_scan_row(l->a_vm, l->a_st, start, l->a_buf,
                                len + (uint32_t)elen, len,
+                               a_doc_flags(doc, row),
                                (BrdLexVmSpan *)l->s.spans,
                                l->s.span_cap, &overflow, &end);
     if (n < 0) {
@@ -536,6 +546,7 @@ static bool a_scan_row_publish(BrdDoc *doc, int row, uint32_t len,
         overflow = false;
         n = brd_lex_vm_scan_row(l->a_vm, l->a_st, start, l->a_buf,
                                len + (uint32_t)elen, len,
+                               a_doc_flags(doc, row),
                                (BrdLexVmSpan *)l->s.spans,
                                l->s.span_cap, &overflow, &end);
         if (n < 0 || overflow) return false;
