@@ -1895,6 +1895,35 @@ UTEST(render, diag_underline_runs)
     close_mem_doc(file, doc, pool);
 }
 
+UTEST(render, diag_gutter_marks)
+{
+    ASSERT_TRUE(ensure_renderer());
+    FloPool *pool = flo_pool_create(4, test_vmem_ops());
+    BrdFile *file;
+    BrdDoc *doc = mem_doc("{\"a\": 1,}\n", pool, &file);
+    ASSERT_TRUE(doc != NULL);
+    ASSERT_TRUE(brd_diag_attach(doc, BRD_DIAG_JSON, BRD_DIAG_JSON_STRICT));
+    for (int i = 0; i < 100 && brd_diag_pending(doc); i++)
+        brd_diag_scan_step(doc, 4096);
+    ASSERT_EQ(1u, brd_diag_count(doc));
+
+    BrdView view = { .doc = doc, .show_invisibles = false };
+    BrdGutterMark marks[8];
+    uint32_t n = g_vt->record_gutter_marks(g_ren, &view, marks, 8);
+    ASSERT_EQ(1u, n);
+    ASSERT_EQ(0u, marks[0].row);
+    float cw = cell_w();
+    ASSERT_TRUE(marks[0].x >= 0.0f && marks[0].x < cw);
+    ASSERT_TRUE(marks[0].w >= 3.0f && marks[0].w <= 8.0f);
+    ASSERT_TRUE(marks[0].y > 0.0f);
+
+    g_vt->set_gutter(g_ren, false);
+    n = g_vt->record_gutter_marks(g_ren, &view, marks, 8);
+    ASSERT_EQ(0u, n);
+    g_vt->set_gutter(g_ren, true);
+    close_mem_doc(file, doc, pool);
+}
+
 UTEST(render, theme_invalid_color)
 {
     BrdTheme light, dark;

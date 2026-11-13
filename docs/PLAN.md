@@ -340,10 +340,14 @@ Paste обновляется по `WM_CLIPBOARDUPDATE`, Undo/Redo/Save/Cut/Copy 
 действия серятся, а не скрываются; новые Edit-команды не добавлены в HACCEL, чтобы не
 отбирать Ctrl+Z/C/X/V/A у поля ввода виджета поиска. Help → About — TaskDialog с именем и
 версией; на пустом документе серые Select All, пункты Search и кнопки Find/Replace тулбара.
-**Settings — СДЕЛАНО (2026-11-05):** модальный диалог `win_dlg_settings` (слева список
+**Settings — СДЕЛАНО (2026-11-05; Apply — 2026-11-14):** модальный диалог `win_dlg_settings` (слева список
 разделов, справа дочерние страницы): Application (`reload_on_activate`: Auto (default) /
-Ask / Toast и `Show line numbers`; сохраняются в `[settings]` settings.ini), Defaults и
-Current type (`.txt (default)` или ext файла) с выключенным Virtual space — задел под T13.
+Ask / Toast, `Show line numbers`, `Highlight matching brackets`, `Syntax highlighting`,
+`Dark theme`, font size; сохраняются в `[settings]` settings.ini), Defaults и
+Current type (`.txt (default)` или ext файла): syntax policy Auto/On/Off + язык и
+группа Diagnostics (`Highlight errors`, `Show error tooltips`; `[diagnostics]`). Кнопки
+Apply/OK/Cancel: Apply применяет и сохраняет не закрывая диалог, OK — финальная дельта,
+Cancel отбрасывает изменения после последнего Apply (применённое остаётся).
 
 **Приёмка:** ASCII-таблица
 вставляется и выровнена; поиск/замена корректны на кириллице в 1251/866 и UTF-8,
@@ -451,15 +455,21 @@ triple-quote и `meta.member.access` на `.upper()`); Debug-профиль 157 
 
 ## Backlog (после v1)
 
-- **Диагностика: отложено после этапа 1.** Сделано: `core/diag` +
-  JSON-валидатор (strict/JSONC/JSONL), красная волна, `N err` в статус-баре,
-  F8/Shift+F8. Остаётся: переключатель «Highlight JSON errors» в Tools →
-  Settings (`win_prefs` + диалог + применение к панелям); HTML-валидатор (стек
-  тегов, void/optional end tags, raw text, custom elements); XML
-  well-formedness (mismatched/unclosed, CDATA/PI, namespace-префиксы); tooltip
-  с текстом ошибки; gutter-маркеры; schema-валидация JSON; диагностика
-  остальных языков; отдельный цвет диагностик от токена `invalid`; отмена
-  cap 1000 через настройку.
+- **Диагностика: этап 1 + UX-этап 2 сделаны (2026-11-13).** Сделано:
+  `core/diag` с язык-агностичным registry (`BrdDiagImpl`,
+  `brd_diag_supports`), JSON-валидатор (strict/JSONC/JSONL), красная волна,
+  gutter-маркеры, нативный tooltip с текстом ошибки, `N err`/`100+ err` в
+  статус-баре, F8/Shift+F8, per-type настройки `[diagnostics]` —
+  `Highlight errors` и `Show error tooltips` на вкладке Current type
+  (полное отключение скана/счётчика/навигации). Cap снижен до 100; runtime-
+  лимит `brd_diag_attach_limit` оставлен для тестов/будущего, Unlimited в UI
+  сознательно не выводим (безлимит — O(n²)-вставка и O(n) F8 на
+  патологических файлах). Отдельный цвет диагностик от токена `invalid` уже
+  структурно есть (`BrdTheme.error`), RGB не меняли. Остаётся: HTML-валидатор
+  (стек тегов, void/optional end tags, raw text, custom elements); XML
+  well-formedness (mismatched/unclosed, CDATA/PI, namespace-префиксы);
+  schema-валидация JSON; диагностика остальных языков; intra-row чекпоинты
+  для мега-строк.
 
 - **Тёмная тема должна перекрашивать и UI, а не только редактор.** Сейчас
   `dark_theme` — чекбокс в Tools → Settings — меняет только палитру панелей

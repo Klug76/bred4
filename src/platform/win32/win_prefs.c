@@ -123,6 +123,20 @@ const WinTypeSyntax *win_prefs_type(const WinSettings *s, const char *ext)
     return NULL;
 }
 
+static WinTypeSyntax *type_ensure_mut(WinSettings *s, const char *ext)
+{
+    WinTypeSyntax *t = type_find_mut(s, ext);
+    if (t) return t;
+    char norm[WIN_PREFS_EXT_MAX];
+    if (!ext_normalize(ext, strlen(ext), norm)) return NULL;
+    if (s->type_count >= WIN_PREFS_TYPE_MAX) return NULL;
+    t = &s->types[s->type_count++];
+    memset(t, 0, sizeof *t);
+    memcpy(t->ext, norm, strlen(norm) + 1);
+    t->lang = -1;
+    return t;
+}
+
 bool win_prefs_set_type(WinSettings *s, const char *ext, int mode, int lang)
 {
     if (!s || !ext || mode < WIN_HL_AUTO || mode > WIN_HL_OFF) return false;
@@ -130,31 +144,67 @@ bool win_prefs_set_type(WinSettings *s, const char *ext, int mode, int lang)
         && (lang <= BRD_LANG_NONE || lang >= BRD_LANG_COUNT))
         return false;
 
-    WinTypeSyntax *t = type_find_mut(s, ext);
-    if (!t) {
-        char norm[WIN_PREFS_EXT_MAX];
-        if (!ext_normalize(ext, strlen(ext), norm)) return false;
-        if (s->type_count >= WIN_PREFS_TYPE_MAX) return false;
-        t = &s->types[s->type_count++];
-        memset(t, 0, sizeof *t);
-        memcpy(t->ext, norm, strlen(norm) + 1);
-    }
+    WinTypeSyntax *t = type_ensure_mut(s, ext);
+    if (!t) return false;
     t->mode = (uint8_t)mode;
     t->lang = mode == WIN_HL_ON ? lang : -1;
     return true;
+}
+
+static bool diag_mode_ok(int mode)
+{
+    return mode >= WIN_DIAG_DEFAULT && mode <= WIN_DIAG_OFF;
+}
+
+bool win_prefs_set_diag(WinSettings *s, const char *ext, int diag)
+{
+    if (!s || !ext || !diag_mode_ok(diag)) return false;
+    WinTypeSyntax *t = type_ensure_mut(s, ext);
+    if (!t) return false;
+    t->diag = (uint8_t)diag;
+    return true;
+}
+
+bool win_prefs_set_diag_tip(WinSettings *s, const char *ext, int diag_tip)
+{
+    if (!s || !ext || !diag_mode_ok(diag_tip)) return false;
+    WinTypeSyntax *t = type_ensure_mut(s, ext);
+    if (!t) return false;
+    t->diag_tip = (uint8_t)diag_tip;
+    return true;
+}
+
+static const WinTypeSyntax *type_for_path(const WinSettings *s,
+                                          const char *utf8_path)
+{
+    char ext[WIN_PREFS_EXT_MAX];
+    if (!ext_from_path(utf8_path, ext)) {
+        /* Extensionless files use the ".txt" type the settings page shows. */
+        memcpy(ext, "txt", 4);
+    }
+    return win_prefs_type(s, ext);
+}
+
+bool win_prefs_diag_for_path(const WinSettings *s, const char *utf8_path)
+{
+    if (!s) return true;
+    const WinTypeSyntax *t = type_for_path(s, utf8_path);
+    return !(t && t->diag == WIN_DIAG_OFF);
+}
+
+bool win_prefs_diag_tip_for_path(const WinSettings *s, const char *utf8_path)
+{
+    if (!s) return true;
+    const WinTypeSyntax *t = type_for_path(s, utf8_path);
+    return !(t && t->diag_tip == WIN_DIAG_OFF);
 }
 
 int win_prefs_highlight_for_path(const WinSettings *s, const char *utf8_path,
                                  int *out_lang)
 {
     if (!s) return 2;
-    char ext[WIN_PREFS_EXT_MAX];
-    if (!ext_from_path(utf8_path, ext)) {
-        /* Extensionless files use the ".txt" type the settings page shows. */
-        memcpy(ext, "txt", 4);
-    }
     {
-        const WinTypeSyntax *t = win_prefs_type(s, ext);
+        const WinTypeSyntax *t = type_for_path(s, utf8_path);
         if (t) {
             if (t->mode == WIN_HL_OFF) return 2;
             if (t->mode == WIN_HL_ON) {
@@ -165,6 +215,13 @@ int win_prefs_highlight_for_path(const WinSettings *s, const char *utf8_path,
         }
     }
     return s->syntax_highlight ? 0 : 2;
+}
+
+static int parse_diag_value(const char *v, size_t n)
+{
+    if (n == 2 && memcmp(v, "on", 2) == 0) return WIN_DIAG_ON;
+    if (n == 3 && memcmp(v, "off", 3) == 0) return WIN_DIAG_OFF;
+    return -1;
 }
 
 static bool parse_settings(WinSettings *out, const char *text, size_t len)
@@ -186,6 +243,23 @@ static bool parse_settings(WinSettings *out, const char *text, size_t len)
                     memset(&t, 0, sizeof t);
                     if (parse_type_value(line.value, line.value_len, &t))
                         win_prefs_set_type(out, ext, t.mode, t.lang);
+                }
+            }
+            continue;
+        }
+        if (strcmp(r.section, "diagnostics") == 0) {
+            if (line.key_len > 5 && memcmp(line.key, "type.", 5) == 0) {
+                char ext[WIN_PREFS_EXT_MAX];
+                if (ext_normalize(line.key + 5, line.key_len - 5, ext)) {
+                    int v = parse_diag_value(line.value, line.value_len);
+                    if (v >= 0) win_prefs_set_diag(out, ext, v);
+                }
+            } else if (line.key_len > 8
+                       && memcmp(line.key, "tooltip.", 8) == 0) {
+                char ext[WIN_PREFS_EXT_MAX];
+                if (ext_normalize(line.key + 8, line.key_len - 8, ext)) {
+                    int v = parse_diag_value(line.value, line.value_len);
+                    if (v >= 0) win_prefs_set_diag_tip(out, ext, v);
                 }
             }
             continue;
@@ -276,6 +350,33 @@ static char *serialize_settings(const WinSettings *s, size_t *out_len)
                                   strlen(val));
         }
     }
+    bool have_diag = false;
+    for (uint8_t i = 0; i < s->type_count; i++) {
+        if (s->types[i].diag != WIN_DIAG_DEFAULT
+            || s->types[i].diag_tip != WIN_DIAG_DEFAULT) {
+            have_diag = true;
+            break;
+        }
+    }
+    if (have_diag) {
+        brd_ini_w_section(&w, "diagnostics");
+        for (uint8_t i = 0; i < s->type_count; i++) {
+            const WinTypeSyntax *t = &s->types[i];
+            char key[WIN_PREFS_EXT_MAX + 10];
+            if (t->diag != WIN_DIAG_DEFAULT) {
+                const char *v = t->diag == WIN_DIAG_OFF ? "off" : "on";
+                snprintf(key, sizeof key, "type.%s", t->ext);
+                brd_ini_w_key_escaped(&w, key, (const uint8_t *)v,
+                                      strlen(v));
+            }
+            if (t->diag_tip != WIN_DIAG_DEFAULT) {
+                const char *v = t->diag_tip == WIN_DIAG_OFF ? "off" : "on";
+                snprintf(key, sizeof key, "tooltip.%s", t->ext);
+                brd_ini_w_key_escaped(&w, key, (const uint8_t *)v,
+                                      strlen(v));
+            }
+        }
+    }
     return brd_ini_w_finish(&w, out_len);
 }
 
@@ -319,6 +420,7 @@ static bool highlight_equal(const WinSettings *a, const WinSettings *b)
         const WinTypeSyntax *x = &a->types[i];
         const WinTypeSyntax *y = &b->types[i];
         if (x->mode != y->mode || x->lang != y->lang
+            || x->diag != y->diag || x->diag_tip != y->diag_tip
             || strcmp(x->ext, y->ext) != 0)
             return false;
     }

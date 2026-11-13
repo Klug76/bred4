@@ -26,6 +26,14 @@ typedef enum {
     WIN_HL_OFF  = 2,
 } WinHighlightMode;
 
+/* Per-type diagnostics policy; DEFAULT means "on" for a language whose
+ * validator exists. */
+typedef enum {
+    WIN_DIAG_DEFAULT = 0,
+    WIN_DIAG_ON      = 1,
+    WIN_DIAG_OFF     = 2,
+} WinDiagMode;
+
 #define WIN_PREFS_TYPE_MAX 16
 #define WIN_PREFS_EXT_MAX  16
 
@@ -41,6 +49,8 @@ typedef struct {
     char     ext[WIN_PREFS_EXT_MAX]; /* lowercase, no dot */
     uint8_t  mode;                   /* WinHighlightMode */
     int32_t  lang;                   /* BrdLang when mode == ON */
+    uint8_t  diag;                   /* WinDiagMode: error underlines */
+    uint8_t  diag_tip;               /* WinDiagMode: error tooltips */
 } WinTypeSyntax;
 
 typedef struct {
@@ -79,5 +89,11 @@ int win_prefs_highlight_for_path(const WinSettings *s, const char *utf8_path,
 /* Per-type map editing (settings UI); ext is case-insensitive, no dot. */
 const WinTypeSyntax *win_prefs_type(const WinSettings *s, const char *ext);
 bool win_prefs_set_type(WinSettings *s, const char *ext, int mode, int lang);
+bool win_prefs_set_diag(WinSettings *s, const char *ext, int diag);
+bool win_prefs_set_diag_tip(WinSettings *s, const char *ext, int diag_tip);
+
+/* Per-path diagnostics policy; true unless the type opted out. */
+bool win_prefs_diag_for_path(const WinSettings *s, const char *utf8_path);
+bool win_prefs_diag_tip_for_path(const WinSettings *s, const char *utf8_path);
 
 bool win_prefs_equal(const WinSettings *a, const WinSettings *b);

@@ -276,6 +276,72 @@ UTEST_F(PrefsFixture, HighlightRoundTrip)
     ASSERT_TRUE(strstr(buf, "type.txt=off") != NULL);
 }
 
+UTEST_F(PrefsFixture, DiagDefaults)
+{
+    (void)utest_fixture;
+    ASSERT_FALSE(win_prefs_load());
+    const WinSettings *s = win_prefs_get();
+    ASSERT_TRUE(win_prefs_diag_for_path(s, "a.json"));
+    ASSERT_TRUE(win_prefs_diag_tip_for_path(s, "a.json"));
+    ASSERT_TRUE(win_prefs_diag_for_path(s, "noext"));
+}
+
+UTEST_F(PrefsFixture, DiagPerTypeRoundTrip)
+{
+    ASSERT_FALSE(win_prefs_load());
+    WinSettings v = *win_prefs_get();
+    ASSERT_TRUE(win_prefs_set_diag(&v, "json", WIN_DIAG_OFF));
+    ASSERT_TRUE(win_prefs_set_diag_tip(&v, "json", WIN_DIAG_OFF));
+    ASSERT_TRUE(win_prefs_set_diag(&v, "txt", WIN_DIAG_ON));
+    ASSERT_FALSE(win_prefs_diag_for_path(&v, "a.json"));
+    ASSERT_FALSE(win_prefs_diag_tip_for_path(&v, "a.json"));
+    ASSERT_TRUE(win_prefs_diag_for_path(&v, "a.txt"));
+    ASSERT_TRUE(win_prefs_diag_for_path(&v, "a.md"));
+
+    ASSERT_FALSE(win_prefs_equal(win_prefs_get(), &v));
+    ASSERT_TRUE(win_prefs_set(&v));
+    ASSERT_TRUE(win_prefs_load());
+    const WinSettings *r = win_prefs_get();
+    ASSERT_FALSE(win_prefs_diag_for_path(r, "a.JSON"));
+    ASSERT_FALSE(win_prefs_diag_tip_for_path(r, "a.json"));
+    ASSERT_TRUE(win_prefs_diag_for_path(r, "a.txt"));
+    ASSERT_TRUE(win_prefs_diag_tip_for_path(r, "a.txt"));
+    ASSERT_TRUE(win_prefs_diag_for_path(r, "a.md"));
+
+    WCHAR file[MAX_PATH];
+    prefs_file(utest_fixture->dir, file);
+    HANDLE h = CreateFileW(file, GENERIC_READ, FILE_SHARE_READ, NULL,
+                           OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    ASSERT_TRUE(h != INVALID_HANDLE_VALUE);
+    char buf[4096];
+    DWORD got = 0;
+    ASSERT_TRUE(ReadFile(h, buf, (DWORD)sizeof buf - 1, &got, NULL) != FALSE);
+    buf[got] = 0;
+    CloseHandle(h);
+    ASSERT_TRUE(strstr(buf, "[diagnostics]\n") != NULL);
+    ASSERT_TRUE(strstr(buf, "type.json=off") != NULL);
+    ASSERT_TRUE(strstr(buf, "tooltip.json=off") != NULL);
+    ASSERT_TRUE(strstr(buf, "type.txt=on") != NULL);
+}
+
+UTEST_F(PrefsFixture, DiagSurvivesTypeChange)
+{
+    (void)utest_fixture;
+    ASSERT_FALSE(win_prefs_load());
+    WinSettings v = *win_prefs_get();
+    ASSERT_TRUE(win_prefs_set_diag(&v, "json", WIN_DIAG_OFF));
+    ASSERT_TRUE(win_prefs_set_type(&v, "json", WIN_HL_ON, BRD_LANG_JSON));
+    const WinTypeSyntax *t = win_prefs_type(&v, "json");
+    ASSERT_TRUE(t != NULL);
+    ASSERT_EQ(WIN_DIAG_OFF, (int)t->diag);
+    ASSERT_EQ(WIN_DIAG_DEFAULT, (int)t->diag_tip);
+
+    WinSettings same = v;
+    ASSERT_TRUE(win_prefs_equal(&v, &same));
+    ASSERT_TRUE(win_prefs_set_diag_tip(&same, "json", WIN_DIAG_OFF));
+    ASSERT_FALSE(win_prefs_equal(&v, &same));
+}
+
 UTEST_F(PrefsFixture, ThemeRoundTrip)
 {
     (void)utest_fixture;

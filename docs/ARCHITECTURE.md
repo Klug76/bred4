@@ -529,10 +529,15 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
 - Диагностика (`core/diag/brd_diag.{h,c}`, `brd_diag_json.c`) — независимый
   от лексера проход по строкам: свой watermark, чекпоинт состояния каждые 64
   строки, convergence по совпадению состояния после правки; спаны
-  `(row,start,end,code)`, cap 1000, paint-path `brd_diag_line_view` не
-  сканирует. JSON-валидатор: strict/JSONC/JSONL, режим выбирается по пути в
+  `(row,start,end,code)`, cap 100 (`100+ err`), paint-path
+  `brd_diag_line_view` не сканирует. Язык-агностичный registry
+  `BrdDiagImpl` (`init/scan/row_end/eof/state_save/state_restore`) +
+  `brd_diag_supports`; JSON state приватен для `brd_diag_json.c`. JSON-
+  валидатор: strict/JSONC/JSONL, режим выбирается по пути в
   `win_session.attach_language`; ошибки — неверный токен/запятая/скобка,
   unclosed на открывающей, invalid escape/number/comment, глубина > 512.
+  Per-type `[diagnostics]` (`Highlight errors`, `Show error tooltips`) решает
+  `win_main.diag_policy_apply`; выключение — detach пасса.
   Backrefs внутри паттерна поддерживаются детерминированно; subroutines
   раскрываются генератором.
 - Trie/AC для крупных литеральных альтернатив обязателен (r5: 4.7 µs/попытка без него).
@@ -565,8 +570,11 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
   длиннее — видимый срез `[off,off+len)`. Стиль кластера — по стартовому байту.
 - Диагностика: `BrdTheme.error`/`brush_error`; `draw_row` после глифов рисует
   зигзаг по `brd_diag_line_view` (шов `brd_d2d_target_draw_line`), тестовый
-  шов — `record_diag_runs`; часть 4 статус-бара добавляет `N err`; Search →
-  Next/Previous Error (F8/Shift+F8) идёт по спанам и выделяет диапазон.
+  шов — `record_diag_runs`; gutter-маркер (квадрат в левом padding-поле,
+  `gutter_width`/`record_gutter_marks`); нативный tooltip над спаном или
+  маркером (`win_edit_debug_hover_text`); часть 4 статус-бара добавляет
+  `N err`/`N+ err`; Search → Next/Previous Error (F8/Shift+F8) идёт по спанам
+  и выделяет диапазон.
 
 ### 12.5 Язык, типы, настройки
 
@@ -584,9 +592,16 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
 - UI: View → Syntax (Auto/Off/22 языка), кнопка-иконка Syntax ▼
   (`TBSTYLE_DROPDOWN`, иконка 12 из `tools24.bmp`, тултип с текущим языком);
   Tools → Settings: мастер `syntax_highlight` и страница Current type
-  (Auto/On/Off + выбор языка); MRU/recovery поле `lang`.
+  (Auto/On/Off + выбор языка + Diagnostics); MRU/recovery поле `lang`.
+  Диалог применяет настройки через callback: Apply — применить и сохранить не
+  закрывая, OK — финальная дельта и закрытие, Cancel — отбросить изменения
+  после последнего Apply (применённое остаётся).
 - Настройки: `syntax_highlight`, `highlight_brackets`; per-type карта в
-  `[highlight]`: `type.<ext>=auto|off|on:<lang>` (до 16 типов).
+  `[highlight]`: `type.<ext>=auto|off|on:<lang>` (до 16 типов). Диагностика —
+  та же карта типов, секция `[diagnostics]`: `type.<ext>=on|off` (Highlight
+  errors), `tooltip.<ext>=on|off` (Show error tooltips); default = on,
+  extensionless → `.txt`. Capability языка — registry в core, mapping
+  `BrdLang → BrdDiagLang` — `win_session`.
 
 ### 12.6 T7 — парные скобки
 
@@ -672,7 +687,9 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
   в `%LOCALAPPDATA%\Bred4` (UTF-8, у каждого свой `version=1`).
   `settings.ini` — `[settings]` (`reload_on_activate=0|1|2`; `show_line_numbers=0|1`;
   `split_permille=50..950`; `find_avoid_occlusion=0|1`; отсутствие ключей —
-  defaults `2`, `1`, `500` и `0`), владелец
+  defaults `2`, `1`, `500` и `0`), `[highlight]` (`type.<ext>=auto|off|on:<lang>`)
+  и `[diagnostics]` (`type.<ext>=on|off`, `tooltip.<ext>=on|off`; default on),
+  владелец
   `win_prefs`, слияние по полям относительно последнего загруженного снимка.
   Runtime-копия оконных display-флагов и доли split — frame-owned `WinUiState`
   (`win_ui.c`); `WinSettings.show_line_numbers`/`split_permille` — только persisted

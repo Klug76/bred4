@@ -1,0 +1,7 @@
+## 2026-11-14 — Settings dialog: Apply
+
+**Решение.** Обсуждали live-apply без OK; для текущего модального диалога отклонено: нет undo, запись settings.ini на каждый клик, дорогие переприменения (40 мс lex prime, diag rescan), а policy-функции читают `win_prefs_get()` — понадобился бы draft/транзакция. Выбран классический **Apply/OK/Cancel**: Apply применяет и сохраняет текущие значения не закрывая диалог, OK применяет финальную дельту и закрывает, Cancel отбрасывает изменения после последнего Apply (применённое остаётся).
+
+**Реализация.** В `IDD_SETTINGS` добавлена кнопка `Apply` (`IDC_SETTINGS_APPLY 2123`). `win_dlg_settings` принимает `WinDlgSettingsApply apply, void *apply_ctx`; чтение контролов вынесено из IDOK в `settings_collect()`, его зовут Apply и OK. В `win_main.c` тело применения вынесено из `settings_flow` в `settings_apply(old, s)` (diff → `win_prefs_set` → ui/lex/diag); `settings_flow` держит baseline `SettingsApplyState`, callback обновляет его только при успешном save, после IDOK применяется дельта `settings_apply(&st.applied, &s)`. Ошибка save логируется; Apply диалог не закрывает.
+
+**Проверка.** `build.bat Debug`, `gate.bat` — 51/51 + perf 3/3. Автотестов на диалог нет: ручная проверка Apply (тема/шрифт/номера/подсветка/диагностика без закрытия), Cancel после Apply, OK-дельта — за автором. Доки: `docs/notes/settings_apply_2026-11-14.md`, `docs/PLAN.md`, `docs/ARCHITECTURE.md` §12.5.

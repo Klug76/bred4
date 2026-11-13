@@ -1,5 +1,6 @@
 #pragma once
 #include <windows.h>
+#include <commctrl.h>
 #include "win_edit.h"
 #include "win_log.h"
 #include "win_toast.h"
@@ -169,6 +170,14 @@ typedef struct {
     int32_t      find_total, find_rank; /* cached counter                   */
     /* Bracket pair (T7): cached for one caret position. */
     bool         highlight_brackets;
+    bool         diag_tooltips;         /* per-type error tooltips */
+    HWND         tip;
+    TOOLINFOW    tip_ti;
+    WCHAR        tip_text[128];
+    bool         tip_active;
+    bool         tip_tracking;
+    int32_t      tip_row;
+    uint32_t     tip_start;
     uint32_t     brk_doc_id;
     uint32_t     brk_version;
     uint32_t     brk_lex_gen;
@@ -225,6 +234,7 @@ bool wrap_on(EditState *st);
 void scan_timer_sync(EditState *st);
 void lex_prime(EditState *st);
 void diag_prime(EditState *st);
+void win_edit_tip_hide(EditState *st);
 /* Tier-A scan mark value pushed to the renderer: 0..1 progress, < 0 hidden. */
 float scan_mark_progress(EditState *st);
 bool wrap_ensure_layout(EditState *st);

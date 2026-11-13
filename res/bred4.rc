@@ -51,6 +51,7 @@ BEGIN
                     113,7,240,204
     DEFPUSHBUTTON   "OK",IDOK,247,218,50,14
     PUSHBUTTON      "Cancel",IDCANCEL,301,218,52,14
+    PUSHBUTTON      "Apply",IDC_SETTINGS_APPLY,193,218,50,14
 END
 
 IDD_SETTINGS_APP DIALOGEX 0, 0, 240, 204
@@ -104,16 +105,24 @@ BEGIN
     CONTROL         "Virtual space",IDC_SETTINGS_VSPACE_TYPE,"Button",
                     BS_AUTOCHECKBOX | WS_DISABLED | WS_TABSTOP,4,40,232,12
     CONTROL         "Syntax highlighting",IDC_STATIC,"Button",BS_GROUPBOX,
-                    4,56,232,96
+                    4,52,232,92
     CONTROL         "Auto (file name or first line)",IDC_SETTINGS_HL_AUTO,
                     "Button",BS_AUTORADIOBUTTON | WS_GROUP | WS_TABSTOP,
-                    12,70,216,10
+                    12,66,216,10
     CONTROL         "On:",IDC_SETTINGS_HL_ON,"Button",BS_AUTORADIOBUTTON,
-                    12,84,22,10
-    COMBOBOX        IDC_SETTINGS_HL_LANG,38,82,190,80,
+                    12,80,22,10
+    COMBOBOX        IDC_SETTINGS_HL_LANG,38,78,190,80,
                     CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
     CONTROL         "Off (plain text)",IDC_SETTINGS_HL_OFF,"Button",
-                    BS_AUTORADIOBUTTON,12,98,216,10
+                    BS_AUTORADIOBUTTON,12,94,216,10
     LTEXT           "Per-type choice overrides the global switch; Auto keeps the file name/first-line detection.",
-                    IDC_STATIC,12,114,218,24
+                    IDC_STATIC,12,110,218,24
+    CONTROL         "Diagnostics",IDC_STATIC,"Button",BS_GROUPBOX,
+                    4,148,232,52
+    CONTROL         "Highlight errors",IDC_SETTINGS_DIAG_ERRORS,"Button",
+                    BS_AUTOCHECKBOX | WS_TABSTOP,12,160,216,10
+    CONTROL         "Show error tooltips",IDC_SETTINGS_DIAG_TOOLTIPS,"Button",
+                    BS_AUTOCHECKBOX | WS_TABSTOP,12,174,216,10
+    LTEXT           "Applies when the type's language has a validator.",
+                    IDC_STATIC,12,188,216,10
 END
