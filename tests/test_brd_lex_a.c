@@ -1566,6 +1566,8 @@ static const GoldFixture k_gold_fixtures[] = {
     { BRD_LANG_CPP, "cpp" },
     { BRD_LANG_CPP, "c_sample" },
     { BRD_LANG_PYTHON, "python" },
+    { BRD_LANG_REG, "reg_small" },
+    { BRD_LANG_CMAKE, "cmake_small" },
 };
 
 UTEST(lex_a_golden, coverage)
@@ -1781,6 +1783,24 @@ UTEST(lex_a_golden, c_sample)
     gold_report("c_sample", &st);
     ASSERT_TRUE(gold_agree_pct(&st) >= 75.0);
     ASSERT_TRUE(gold_class_pct(&st) >= 95.0);
+}
+
+UTEST(lex_a_golden, reg)
+{
+    GoldStats st;
+    gold_run(utest_result, BRD_LANG_REG, "reg_small", &st);
+    gold_report("reg", &st);
+    ASSERT_TRUE(gold_agree_pct(&st) >= 99.0);
+    ASSERT_TRUE(gold_class_pct(&st) >= 99.0);
+}
+
+UTEST(lex_a_golden, cmake)
+{
+    GoldStats st;
+    gold_run(utest_result, BRD_LANG_CMAKE, "cmake_small", &st);
+    gold_report("cmake", &st);
+    ASSERT_TRUE(gold_agree_pct(&st) >= 99.0);
+    ASSERT_TRUE(gold_class_pct(&st) >= 99.0);
 }
 
 UTEST_MAIN();

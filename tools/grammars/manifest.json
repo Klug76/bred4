@@ -428,6 +428,58 @@
           "status": "ok"
         }
       ]
+    },
+    {
+      "dir": "reg",
+      "repo": "mihai-vlc/reg-vscode",
+      "requested_branch": "master",
+      "commit": "e38c41901ff9d4dd3a8f4ff848431aabc54bfcb2",
+      "commit_date": "2026-02-28T17:47:33Z",
+      "files": [
+        {
+          "name": "reg.tmLanguage.json",
+          "path": "syntaxes/reg.tmLanguage",
+          "url": "https://raw.githubusercontent.com/mihai-vlc/reg-vscode/e38c41901ff9d4dd3a8f4ff848431aabc54bfcb2/syntaxes/reg.tmLanguage",
+          "bytes": 3430,
+          "sha256": "36b389133458373fcb322fed6f45f63655b29e15e1de9e1c76b2d6cf50413b93",
+          "source_sha256": "1d82595ef03a8cd5fcd6437666b41fd2ce7d98d1f1163e9cbc3edc3be0e1c8ae",
+          "conversion": "plist -> JSON (plistlib, indent 2)",
+          "status": "ok"
+        },
+        {
+          "name": "LICENSE",
+          "path": "LICENSE",
+          "url": "https://raw.githubusercontent.com/mihai-vlc/reg-vscode/e38c41901ff9d4dd3a8f4ff848431aabc54bfcb2/LICENSE",
+          "bytes": 1074,
+          "sha256": "0a229eb69139e25bcc164b1f491fbd94bb12ed9fa974dd78744f61d79070049a",
+          "status": "ok"
+        }
+      ]
+    },
+    {
+      "dir": "cmake",
+      "repo": "microsoft/vscode-cmake-tools",
+      "requested_branch": "main",
+      "commit": "c757bfc851ca01d18601b64178ea40190e72d5d1",
+      "commit_date": "2026-11-10T21:31:40Z",
+      "files": [
+        {
+          "name": "CMake.tmLanguage.json",
+          "path": "syntaxes/CMake.tmLanguage.json",
+          "url": "https://raw.githubusercontent.com/microsoft/vscode-cmake-tools/c757bfc851ca01d18601b64178ea40190e72d5d1/syntaxes/CMake.tmLanguage.json",
+          "bytes": 39241,
+          "sha256": "7cfbce4edfdd0bb3e245612f1e5abe7237248a9d9b554798b527e2bf972c9bd8",
+          "status": "ok"
+        },
+        {
+          "name": "LICENSE",
+          "path": "LICENSE.txt",
+          "url": "https://raw.githubusercontent.com/microsoft/vscode-cmake-tools/c757bfc851ca01d18601b64178ea40190e72d5d1/LICENSE.txt",
+          "bytes": 1096,
+          "sha256": "c00be37da49e851416772875d417f0ef552474f3f989048138b898679941d430",
+          "status": "ok"
+        }
+      ]
     }
   ],
   "commit_date": "2026-11-06T11:06:03Z"

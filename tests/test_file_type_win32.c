@@ -20,6 +20,7 @@ UTEST(FileType, ModernPowerShellAndReg)
 {
     static const WCHAR *const paths[] = {
         L"build.ps1", L"module.psm1", L"module.psd1", L"tweak.reg",
+        L"build.cmake",
     };
     for (size_t i = 0; i < sizeof paths / sizeof *paths; i++) {
         const WinFileType *t = win_file_type(paths[i]);

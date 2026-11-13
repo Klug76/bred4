@@ -345,3 +345,18 @@ php 100.00/99.6, js/ts 100.00/100.0. `brd_lex_spans.c` kind-map приведён
 `new \App\Model\User()`, `new \DateTime()`. Fully-qualified префикс
 `\App\Model\` имеет scope `support.other.namespace.php` и пока **PLAIN** —
 открытый вопрос для отдельного решения.
+
+## 2026-11-14: Registry и CMake — A 21, 23 фикстуры
+
+Вендорены две MIT-грамматики: `mihai-vlc/reg-vscode` (commit `e38c4190`,
+plist→JSON, `source.reg`) и `microsoft/vscode-cmake-tools` (commit `c757bfc8`,
+`source.cmake`). Блобы: reg — 9 правил/208 инструкций, 0 backref/skip;
+cmake — 221 правило/16 312 инструкций, 2 backref, 0 skip/approx.
+В обе копии `scope_class` добавлены `entity.section` → 12 (TAG) и
+`support.function.regname` → 13 (ATTR) для reg.
+
+Синтетические семплы `reg_small.reg` и `cmake_small.cmake` лежат в
+`src/corpus/` и `lex_probe1/r5_runtime/corpus`; oracle снят
+`dump_oracle.js` (`EXT_SCOPE`: `reg`, `cmake`). Golden:
+reg 100.00/100.0 (226 Б), cmake 100.00/100.0 (540 Б), FP/FN 0.
+A-языков — 21, golden-фикстур — 23; B-языков — 25 (WinSCP без A-грамматики).

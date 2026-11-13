@@ -1,0 +1,11 @@
+Windows Registry Editor Version 5.00
+
+; comment
+[HKEY_CURRENT_USER\Software\Bred4]
+"Enabled"=dword:00000001
+"Path"="C:\\Tools\\Bred4"
+@="default"
+"Blob"=hex:01,02,0a,ff
+"Multi"=hex(2):41,00,42,00,00,00
+
+[-HKEY_CURRENT_USER\Software\Old]

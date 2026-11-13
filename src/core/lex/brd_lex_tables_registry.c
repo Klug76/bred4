@@ -25,4 +25,7 @@ const BrdLexTable *const brd_lex_tables[BRD_LANG_COUNT] = {
     [BRD_LANG_AS3] = &brd_lex_table_as3,
     [BRD_LANG_CPP] = &brd_lex_table_cpp,
     [BRD_LANG_PYTHON] = &brd_lex_table_python,
+    [BRD_LANG_REG] = &brd_lex_table_reg,
+    [BRD_LANG_CMAKE] = &brd_lex_table_cmake,
+    [BRD_LANG_WINSCP] = &brd_lex_table_winscp,
 };

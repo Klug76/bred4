@@ -1,0 +1,32 @@
+Windows Registry Editor Version 5.00
+
+; Bred4 visual sample for the Registry grammar.
+; Covers comments, keys, value names, types and line continuation.
+
+[HKEY_CURRENT_USER\Software\Bred4]
+"Version"="1.0"
+"InstallPath"="C:\\Program Files\\Bred4"
+"Enabled"=dword:00000001
+"Timeout"=dword:0000001e
+"Flags"=hex:01,00,00,00
+"Blob"=hex:de,ad,be,ef,00,11,22,33
+"MultiString"=hex(2):42,00,72,00,65,00,64,00,34,00,00,00
+"BinaryLarge"=hex(3):01,02,03,04,05,06
+"QwordValue"=hex(b):01,00,00,00,00,00,00,00
+"LongHex"=hex:aa,bb,cc,dd,\
+  ee,ff,00,11
+"DeleteMe"=-
+@="default value"
+
+[HKEY_CURRENT_USER\Software\Bred4\Window]
+"Width"=dword:00000400
+"Height"=dword:00000300
+"Maximized"=dword:00000000
+"FontFace"="Consolas"
+"FontSize"=dword:0000000c
+
+[HKEY_CURRENT_USER\Software\Bred4\Recent]
+"One"="C:\\Work\\Project\\CMakeLists.txt"
+"Two"="C:\\Work\\Project\\src\\main.c"
+
+[-HKEY_CURRENT_USER\Software\Bred4\Old]

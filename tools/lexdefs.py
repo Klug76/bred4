@@ -32,6 +32,9 @@ LANG_CSV = 10
 LANG_PHP = 11
 LANG_CSV_SEMI = 12
 LANG_CSV_TAB = 13
+LANG_REG = 14
+LANG_CMAKE = 15
+LANG_WINSCP = 16
 
 F_ICASE = 1
 F_PREPROC = 2
@@ -339,6 +342,59 @@ HLSL_KEYWORDS = {
     "uniform": K_KEYWORD, "static": K_KEYWORD, "const": K_KEYWORD,
 }
 
+CMAKE_KEYWORDS = {
+    "if": K_KEYWORD, "else": K_KEYWORD, "elseif": K_KEYWORD,
+    "endif": K_KEYWORD, "foreach": K_KEYWORD, "endforeach": K_KEYWORD,
+    "while": K_KEYWORD, "endwhile": K_KEYWORD, "function": K_KEYWORD,
+    "endfunction": K_KEYWORD, "macro": K_KEYWORD, "endmacro": K_KEYWORD,
+    "break": K_KEYWORD, "continue": K_KEYWORD, "return": K_KEYWORD,
+    "include": K_KEYWORD, "block": K_KEYWORD, "endblock": K_KEYWORD,
+    "set": K_KEYWORD, "unset": K_KEYWORD, "list": K_KEYWORD,
+    "string": K_KEYWORD, "math": K_KEYWORD, "message": K_KEYWORD,
+    "project": K_KEYWORD, "cmake_minimum_required": K_KEYWORD,
+    "cmake_policy": K_KEYWORD, "cmake_parse_arguments": K_KEYWORD,
+    "add_executable": K_KEYWORD, "add_library": K_KEYWORD,
+    "add_subdirectory": K_KEYWORD, "target_link_libraries": K_KEYWORD,
+    "target_include_directories": K_KEYWORD,
+    "target_compile_definitions": K_KEYWORD,
+    "target_compile_options": K_KEYWORD, "target_sources": K_KEYWORD,
+    "find_package": K_KEYWORD, "install": K_KEYWORD, "option": K_KEYWORD,
+    "configure_file": K_KEYWORD, "file": K_KEYWORD,
+    "execute_process": K_KEYWORD, "add_custom_command": K_KEYWORD,
+    "add_custom_target": K_KEYWORD, "enable_testing": K_KEYWORD,
+    "add_test": K_KEYWORD, "set_target_properties": K_KEYWORD,
+    "get_target_property": K_KEYWORD, "mark_as_advanced": K_KEYWORD,
+    "include_directories": K_KEYWORD, "link_directories": K_KEYWORD,
+    "link_libraries": K_KEYWORD, "source_group": K_KEYWORD,
+    "set_property": K_KEYWORD, "get_property": K_KEYWORD,
+    "on": K_CONST, "off": K_CONST, "true": K_CONST, "false": K_CONST,
+    "yes": K_CONST, "no": K_CONST, "ignore": K_CONST,
+    "notfound": K_CONST, "required": K_CONST, "quiet": K_CONST,
+    "private": K_KEYWORD, "public": K_KEYWORD, "interface": K_KEYWORD,
+    "static": K_KEYWORD, "shared": K_KEYWORD, "module": K_KEYWORD,
+}
+
+WINSCP_KEYWORDS = {
+    "option": K_KEYWORD, "open": K_KEYWORD, "close": K_KEYWORD,
+    "exit": K_KEYWORD, "bye": K_KEYWORD, "cd": K_KEYWORD,
+    "lcd": K_KEYWORD, "pwd": K_KEYWORD, "ls": K_KEYWORD,
+    "get": K_KEYWORD, "put": K_KEYWORD, "mv": K_KEYWORD,
+    "cp": K_KEYWORD, "rm": K_KEYWORD, "mkdir": K_KEYWORD,
+    "rmdir": K_KEYWORD, "chmod": K_KEYWORD, "call": K_KEYWORD,
+    "synchronize": K_KEYWORD, "keepuptodate": K_KEYWORD,
+    "script": K_KEYWORD, "include": K_KEYWORD, "echo": K_KEYWORD,
+    "pause": K_KEYWORD, "session": K_KEYWORD, "hostkey": K_KEYWORD,
+    "batch": K_KEYWORD, "confirm": K_KEYWORD, "transfer": K_KEYWORD,
+    "abort": K_KEYWORD, "timeout": K_KEYWORD,
+    "reconnecttime": K_KEYWORD, "rawsettings": K_KEYWORD,
+    "off": K_CONST, "on": K_CONST, "automatic": K_CONST,
+    "binary": K_CONST, "ascii": K_CONST, "text": K_CONST,
+    "remote": K_CONST, "local": K_CONST, "resume": K_CONST,
+    "mirror": K_CONST, "delete": K_CONST, "nopreservetime": K_CONST,
+    "nopermissions": K_CONST, "permissions": K_CONST,
+    "sftp": K_TYPE, "scp": K_TYPE, "ftp": K_TYPE, "ftps": K_TYPE,
+}
+
 LANGS = [
     {
         "name": "JSON", "kind": LANG_JSON, "flags": 0,
@@ -450,6 +506,21 @@ LANGS = [
         "name": "PYTHON", "kind": LANG_PLAIN, "flags": F_TRIPLE,
         "line_comments": ["#"], "block": None,
         "quotes": '"\'', "keywords": PYTHON_KEYWORDS,
+    },
+    {
+        "name": "REG", "kind": LANG_REG, "flags": 0,
+        "line_comments": [";"], "block": None,
+        "quotes": '"', "keywords": {},
+    },
+    {
+        "name": "CMAKE", "kind": LANG_CMAKE, "flags": F_ICASE,
+        "line_comments": ["#"], "block": None,
+        "quotes": '"', "keywords": CMAKE_KEYWORDS,
+    },
+    {
+        "name": "WINSCP", "kind": LANG_WINSCP, "flags": F_ICASE,
+        "line_comments": ["#"], "block": None,
+        "quotes": '"\'', "keywords": WINSCP_KEYWORDS,
     },
 ]
 

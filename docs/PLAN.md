@@ -375,11 +375,12 @@ toggle; core/win32-тесты (`test_brd_bracket`, `render.bracket_fills`,
 
 ## M7.6 — Синтаксическая подсветка (T10)
 
-**СДЕЛАНО (2026-11-07; волна 2, VM-perf и CSV-flat — 2026-11-12; Python (M7.7) — 2026-11-12; V9/V2-fin — 2026-11-13).**
-B — 22 языка (JSON, INI, BAT, CSV, HTML, JS, TS, C#, PS, CSS, XML, MD, PHP,
-YAML/Unity, ShaderLab, HLSL, Haxe, AS3, C/C++, SCSV, TSV, Python); A — 19
-(те же без CSV/SCSV/TSV: их обслуживает flat-сканер столбцов в B, без VM,
-число столбцов не ограничено). A — TextMate/Pike-VM с watermark/`pad`/
+**СДЕЛАНО (2026-11-07; волна 2, VM-perf и CSV-flat — 2026-11-12; Python (M7.7) — 2026-11-12; V9/V2-fin — 2026-11-13; reg/CMake/WinSCP — 2026-11-14).**
+B — 25 языков (JSON, INI, BAT, CSV, HTML, JS, TS, C#, PS, CSS, XML, MD, PHP,
+YAML/Unity, ShaderLab, HLSL, Haxe, AS3, C/C++, SCSV, TSV, Python, Registry,
+CMake, WinSCP); A — 21
+(те же без CSV/SCSV/TSV/WinSCP: CSV-семейство обслуживает flat-сканер столбцов
+в B, WinSCP — B-тир). A — TextMate/Pike-VM с watermark/`pad`/
 фоном/капами, B — фолбэк для длинных строк и отказа A. H4 (реестр/sniff,
 `lang` в MRU/recovery, UI, тема) и T7.1 — A7.1–A7.5; A7.7 (A-таблицы TS/C#/PS)
 и A8 (trie/AC, память MD, мега-строки) закрыты 07.11. VM-perf 11–13.11:
@@ -392,8 +393,8 @@ path-sensitive `first_mask` с run-skip в paragraph: md 10 МиБ Debug
 10.78→**4.77–5.53 с**, `sample.cpp` 419.6→412–423 мс, `brd_doc.c`
 571.9→545–570 мс (`docs/notes/md_fence_fastpath_2026-11-13.md`). Release
 `sample.cpp` 130.9 мс, `brd_doc.c` 167.2 мс (×4.96/×4.37 к baseline V1; до V8).
-Golden 51/51: cpp 99.44/98.4, MD 100/97.0, PHP 100/99.6, Python 99.12/99.7,
-остальные 100/100. Остаток — **A9**: финальные доки (сделаны 12.11) и ручная
+Golden 58/58 (23 фикстуры): cpp 99.44/98.4, MD 100/97.0, PHP 100/99.6,
+Python 99.12/99.7, Registry/CMake 100/100, остальные 100/100. Остаток — **A9**: финальные доки (сделаны 12.11) и ручная
 GUI/Release-приёмка по указанию автора; V6 — backlog.
 
 Определения — TextMate/VS Code грамматики (исходники в `tools/grammars/` + сгенерированные
@@ -627,13 +628,17 @@ triple-quote и `meta.member.access` на `.upper()`); Debug-профиль 157 
   байт»; F3 остаётся под Find.
 - P3.6c — детерминированный soak `test_brd_soak` (50–200 корпусов, env
   `BRED4_SOAK_ITERS`/`BRED4_SOAK_SEED`, decode→edit→save→reload+snapshot) — backlog.
-- Подсветка для `.txt` без языка: **CMakeLists.txt** — грамматики cmake в реестре
-  нет (добавить в `langdefs.py`), детект — правило по точному basename в
-  `brd_lang_from_path`; **скрипты WinSCP** — тоже `.txt`, маркера в имени нет:
-  расширить снифф первой строки (`brd_lang_sniff` вызывается, когда имя ничего
-  не говорит) по характерным командам (`open sftp://`, `option`, …) и/или
-  добавить per-name ключ в настройки (сейчас `[highlight] type.<ext>`
-  различает только расширения).
+- **СДЕЛАНО 2026-11-14:** `CMakeLists.txt`/`*.cmake` — A+B; `.reg` — A+B;
+  WinSCP-скрипты в `.txt` — B-тир с автоопределением по первым строкам
+  (`BrdLangEntry.head`, до 16 строк/4 КБ).
+- **Backlog: ext+syntax в настройках.** Сейчас `[highlight] type.<ext>` и
+  `[diagnostics] type.<ext>` различают только расширение, поэтому
+  `CMakeLists.txt`, WinSCP-скрипт и обычный `.txt` делят `type.txt`.
+  План: ключи `type.<ext>@<syntax>` / `tooltip.<ext>@<syntax>` (syntax —
+  автоопределённый id или `none`; `@`, потому что `+` допустим в `.c++`),
+  приоритет: ручной выбор → ext+syntax → legacy `type.<ext>` → глобальный
+  `syntax_highlight`; `WinSession.auto_lang`, `WIN_PREFS_TYPE_MAX` 16→32,
+  обновление диалога Current type и тестов.
 - **Подсветка всех совпадений с выделением (как в VSCode).** Сейчас find
   выделяет только текущий матч; при непустом selection остальные вхождения
   того же текста не видны. Нужен отдельный слой `BRD_FILL_FIND_MATCH`

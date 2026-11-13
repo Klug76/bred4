@@ -49,10 +49,27 @@ static void qpc_now(LARGE_INTEGER *t)
 #endif
 }
 
+static size_t doc_head(BrdDoc *doc, char *buf, size_t cap)
+{
+    int rows = doc->line_count;
+    if (rows > (int)BRD_LANG_HEAD_LINES) rows = (int)BRD_LANG_HEAD_LINES;
+    size_t n = 0;
+    for (int r = 0; r < rows && n < cap; r++) {
+        BrdLineBytes lb = brd_doc_line_bytes(doc, r);
+        size_t take = lb.len;
+        if (take > cap - n) take = cap - n;
+        if (take) memcpy(buf + n, lb.ptr, take);
+        n += take;
+        if (r + 1 < rows && n < cap) buf[n++] = '\n';
+    }
+    return n;
+}
+
 static BrdLang detect_doc_lang(BrdDoc *doc, const char *path)
 {
-    BrdLineBytes lb = brd_doc_line_bytes(doc, 0);
-    return brd_lang_detect(path, (const char *)lb.ptr, lb.len);
+    char head[BRD_LANG_HEAD_BYTES];
+    size_t n = doc_head(doc, head, sizeof head);
+    return brd_lang_detect(path, head, n);
 }
 
 static uint64_t private_bytes(void)

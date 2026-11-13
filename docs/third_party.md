@@ -35,6 +35,8 @@ MIT (`LICENSE.vscode.txt` скопирован в `tools/grammars/`). Отдел
 | ActionScript 3 | `as3/AS3.tmLanguage.json` (plist→JSON) | Apache-2.0 (BowlerHatLLC/vscode-as3mxml, commit `fd5f91a7`) | vendored 10.11 |
 | C/C++ | `cpp/cpp.tmLanguage.json` (+ `c.tmLanguage.json`, `cpp.embedded.macro.tmLanguage.json`, `language-configuration.json`) | VS Code MIT (Microsoft) | vendored 10.11 |
 | Python | `python/MagicPython.tmLanguage.json` (+ `language-configuration.json`, `LICENSE.magicpython`) | VS Code MIT; upstream MagicStack/MagicPython MIT | vendored 12.11 |
+| Registry | `reg/reg.tmLanguage.json` (plist→JSON) | MIT (mihai-vlc/reg-vscode, commit `e38c4190`) | vendored 14.11 |
+| CMake | `cmake/CMake.tmLanguage.json` | MIT (microsoft/vscode-cmake-tools, commit `c757bfc8`) | vendored 14.11 |
 
 `extensions/python/syntaxes/MagicRegExp.tmLanguage.json` не вендорен: MagicPython
 на него не ссылается, а его регистрация как `source.regexp.python` подмешивается

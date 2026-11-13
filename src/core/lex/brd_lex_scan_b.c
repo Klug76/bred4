@@ -750,6 +750,131 @@ static int starts_with_icase(const uint8_t *s, int len, int i, const char *p,
     return 1;
 }
 
+static int reg_comment(const uint8_t *s, int i, int len, EmitCtx *e)
+{
+    if (i < len && s[i] == ';') {
+        emit(e, i, len, BRD_LEX_K_COMMENT);
+        e->line_comment = 1;
+        return 1;
+    }
+    return 0;
+}
+
+static int reg_type(const uint8_t *s, int i, int len, EmitCtx *e)
+{
+    int n = 0;
+    if (starts_with_icase(s, len, i, "dword", 5)) {
+        emit(e, i, i + 5, BRD_LEX_K_TYPE);
+        n = 5;
+    } else if (starts_with_icase(s, len, i, "hex", 3)) {
+        emit(e, i, i + 3, BRD_LEX_K_TYPE);
+        n = 3;
+        if (i + n < len && s[i + n] == '(') {
+            int j = i + n + 1;
+            while (j < len && is_hex(s[j])) j++;
+            if (j < len && s[j] == ')') {
+                emit(e, i + n, i + n + 1, BRD_LEX_K_OPERATOR);
+                if (j > i + n + 1)
+                    emit(e, i + n + 1, j, BRD_LEX_K_NUMBER);
+                emit(e, j, j + 1, BRD_LEX_K_OPERATOR);
+                n = j + 1 - i;
+            }
+        }
+    } else {
+        return 0;
+    }
+    if (i + n < len && s[i + n] == ':') {
+        emit(e, i + n, i + n + 1, BRD_LEX_K_OPERATOR);
+        n++;
+    }
+    return n;
+}
+
+static void scan_reg(const BrdLexTable *t, const uint8_t *s, int len,
+                     EmitCtx *e)
+{
+    (void)t;
+    int i = 0;
+    while (i < len && is_space(s[i])) i++;
+    if (i >= len || reg_comment(s, i, len, e)) return;
+
+    if (starts_with_icase(s, len, i, "windows registry editor version", 31)
+        || starts_with_icase(s, len, i, "regedit4", 8)) {
+        emit(e, i, len, BRD_LEX_K_KEYWORD);
+        return;
+    }
+
+    if (s[i] == '[') {
+        emit(e, i, i + 1, BRD_LEX_K_PUNCT);
+        int j = i + 1;
+        while (j < len && s[j] != ']') j++;
+        if (j > i + 1) emit(e, i + 1, j, BRD_LEX_K_TAG);
+        if (j < len) {
+            emit(e, j, j + 1, BRD_LEX_K_PUNCT);
+            i = j + 1;
+        } else {
+            i = len;
+        }
+        while (i < len && is_space(s[i])) i++;
+        reg_comment(s, i, len, e);
+        return;
+    }
+
+    if (s[i] == '@') {
+        emit(e, i, i + 1, BRD_LEX_K_ATTR);
+        i++;
+    } else if (s[i] == '"') {
+        int end = scan_string(s, i, len, '"');
+        if (end < 0) {
+            emit(e, i, len, BRD_LEX_K_ATTR);
+            return;
+        }
+        emit(e, i, end, BRD_LEX_K_ATTR);
+        i = end;
+    }
+    while (i < len && is_space(s[i])) i++;
+    if (i < len && s[i] == '=') {
+        emit(e, i, i + 1, BRD_LEX_K_PUNCT);
+        i++;
+    }
+
+    while (i < len) {
+        if (reg_comment(s, i, len, e)) return;
+        uint8_t c = s[i];
+        if (is_space(c)) {
+            i++;
+        } else if (c == '"') {
+            int end = scan_string(s, i, len, '"');
+            if (end < 0) {
+                emit(e, i, len, BRD_LEX_K_STRING);
+                e->open_quote = '"';
+                return;
+            }
+            emit(e, i, end, BRD_LEX_K_STRING);
+            i = end;
+        } else if (c == '-') {
+            emit(e, i, i + 1, BRD_LEX_K_OPERATOR);
+            i++;
+        } else if (c == '\\' && i + 1 == len) {
+            emit(e, i, i + 1, BRD_LEX_K_OPERATOR);
+            i++;
+        } else if (is_alpha(c)) {
+            int n = reg_type(s, i, len, e);
+            i += n ? n : 1;
+        } else if (is_hex(c)) {
+            int j = i + 1;
+            while (j < len && is_hex(s[j])) j++;
+            emit(e, i, j, BRD_LEX_K_NUMBER);
+            i = j;
+        } else if (c == ',' || c == ':' || c == '(' || c == ')') {
+            emit(e, i, i + 1, BRD_LEX_K_OPERATOR);
+            i++;
+        } else {
+            i++;
+        }
+    }
+}
+
 static void scan_bat(const BrdLexTable *t, const uint8_t *s, int len,
                      EmitCtx *e)
 {
@@ -872,7 +997,8 @@ static void scan_base(const BrdLexTable *t, uint16_t *state,
     int expect_fn = 0, expect_type = 0, expect_var = 0;
     int plain_like = t->mode == BRD_LEX_MODE_PLAIN
         || t->mode == BRD_LEX_MODE_CS || t->mode == BRD_LEX_MODE_PS
-        || t->mode == BRD_LEX_MODE_PHP;
+        || t->mode == BRD_LEX_MODE_PHP || t->mode == BRD_LEX_MODE_CMAKE
+        || t->mode == BRD_LEX_MODE_WINSCP;
 
     if (in_block) {
         int j = find_prefix(s, 0, len, t->block_close);
@@ -1104,6 +1230,31 @@ static void scan_base(const BrdLexTable *t, uint16_t *state,
             }
         }
 
+        if (c == '$' && t->mode == BRD_LEX_MODE_CMAKE) {
+            int j = i + 1;
+            uint8_t close = 0;
+            if (j < len && s[j] == '{') {
+                close = '}';
+            } else if (j < len && s[j] == '<') {
+                close = '>';
+            } else if (starts_with_icase(s, len, j, "env{", 4)) {
+                j += 4;
+                close = '}';
+            } else if (starts_with_icase(s, len, j, "cache{", 6)) {
+                j += 6;
+                close = '}';
+            }
+            if (close) {
+                int k = j;
+                while (k < len && s[k] != close) k++;
+                if (k < len) k++;
+                emit(e, i, k, close == '>' ? BRD_LEX_K_CONST
+                                           : BRD_LEX_K_VARIABLE);
+                i = k;
+                continue;
+            }
+        }
+
         if (c == '$' && (t->mode == BRD_LEX_MODE_PS
                          || t->mode == BRD_LEX_MODE_PHP)) {
             int j = i + 1;
@@ -1117,6 +1268,17 @@ static void scan_base(const BrdLexTable *t, uint16_t *state,
                 i = j;
                 continue;
             }
+        }
+
+        if (c == '-' && t->mode == BRD_LEX_MODE_WINSCP
+            && i + 1 < len && is_alpha(s[i + 1])) {
+            int j = i + 1;
+            while (j < len && (is_alpha(s[j]) || is_digit(s[j])
+                               || s[j] == '_' || s[j] == '-'))
+                j++;
+            emit(e, i, j, BRD_LEX_K_ATTR);
+            i = j;
+            continue;
         }
 
         if (is_ident_start(c, t)) {
@@ -1164,7 +1326,8 @@ static void scan_base(const BrdLexTable *t, uint16_t *state,
             } else if (plain_like && expect_type) {
                 emit(e, i, j, BRD_LEX_K_TYPE);
                 expect_type = 0;
-            } else if (t->mode == BRD_LEX_MODE_CS && is_call) {
+            } else if ((t->mode == BRD_LEX_MODE_CS
+                        || t->mode == BRD_LEX_MODE_CMAKE) && is_call) {
                 emit(e, i, j, BRD_LEX_K_FUNCTION);
             } else if (plain_like && expect_var) {
                 emit(e, i, j, BRD_LEX_K_VARIABLE);
@@ -1200,6 +1363,9 @@ void scan_line(const BrdLexTable *t, uint16_t *state,
         break;
     case BRD_LEX_MODE_INI:
         scan_ini(t, s, len, e);
+        break;
+    case BRD_LEX_MODE_REG:
+        scan_reg(t, s, len, e);
         break;
     case BRD_LEX_MODE_BAT:
         scan_bat(t, s, len, e);

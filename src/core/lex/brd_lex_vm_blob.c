@@ -23,6 +23,8 @@ extern const BrdLexVmBlob brd_lex_vm_blob_haxe;
 extern const BrdLexVmBlob brd_lex_vm_blob_as3;
 extern const BrdLexVmBlob brd_lex_vm_blob_cpp;
 extern const BrdLexVmBlob brd_lex_vm_blob_python;
+extern const BrdLexVmBlob brd_lex_vm_blob_reg;
+extern const BrdLexVmBlob brd_lex_vm_blob_cmake;
 
 #define BLOB_MAGIC 0x31584C42u
 #define BLOB_VERSION 3u
@@ -343,6 +345,8 @@ static const BrdLexVmBlob *default_blob(BrdLang lang)
     case BRD_LANG_AS3:  return &brd_lex_vm_blob_as3;
     case BRD_LANG_CPP:  return &brd_lex_vm_blob_cpp;
     case BRD_LANG_PYTHON: return &brd_lex_vm_blob_python;
+    case BRD_LANG_REG:  return &brd_lex_vm_blob_reg;
+    case BRD_LANG_CMAKE: return &brd_lex_vm_blob_cmake;
     default:            return NULL;
     }
 }

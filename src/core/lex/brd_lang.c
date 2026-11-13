@@ -62,31 +62,59 @@ BrdLang brd_lang_from_path(const char *utf8_path)
     return BRD_LANG_NONE;
 }
 
-BrdLang brd_lang_sniff(const char *line, size_t len)
+static size_t line_length(const char *text, size_t len)
 {
-    if (!line) return BRD_LANG_NONE;
+    size_t n = 0;
+    while (n < len && text[n] != '\n' && text[n] != '\r') n++;
+    return n;
+}
+
+static int head_prefix(const char *line, size_t len, const char *prefix)
+{
     size_t off = 0;
     while (off < len && (line[off] == ' ' || line[off] == '\t')) off++;
+    return ci_prefix(line + off, len - off, prefix);
+}
 
+BrdLang brd_lang_sniff(const char *head, size_t len)
+{
+    if (!head) return BRD_LANG_NONE;
+    if (len > BRD_LANG_HEAD_BYTES) len = BRD_LANG_HEAD_BYTES;
+
+    size_t pos = 0;
+    for (unsigned line = 0; line < BRD_LANG_HEAD_LINES && pos < len; line++) {
+        size_t n = line_length(head + pos, len - pos);
+        for (size_t i = 0; i < brd_lang_entry_count; i++) {
+            const BrdLangEntry *e = &brd_lang_entries[i];
+            for (const char *const *f = e->head; f && *f; f++)
+                if (head_prefix(head + pos, n, *f))
+                    return (BrdLang)e->lang;
+        }
+        pos += n;
+        if (pos < len && head[pos] == '\r') pos++;
+        if (pos < len && head[pos] == '\n') pos++;
+    }
+
+    size_t first = line_length(head, len);
     for (size_t i = 0; i < brd_lang_entry_count; i++) {
         const BrdLangEntry *e = &brd_lang_entries[i];
-        for (const char *const *f = e->first; f && *f; f++) {
-            if (ci_prefix(line + off, len - off, *f))
+        for (const char *const *f = e->first; f && *f; f++)
+            if (head_prefix(head, first, *f))
                 return (BrdLang)e->lang;
-        }
     }
     return BRD_LANG_NONE;
 }
 
-BrdLang brd_lang_detect(const char *utf8_path, const char *first_line,
-                        size_t line_len)
+BrdLang brd_lang_detect(const char *utf8_path, const char *head,
+                        size_t head_len)
 {
     BrdLang lang = brd_lang_from_path(utf8_path);
     if (lang == BRD_LANG_CSV) {
+        size_t first = line_length(head, head_len);
         size_t comma = 0, semi = 0, tab = 0;
         int quoted = 0;
-        for (size_t i = 0; first_line && i < line_len; i++) {
-            char c = first_line[i];
+        for (size_t i = 0; head && i < first; i++) {
+            char c = head[i];
             if (c == '"') {
                 quoted = !quoted;
             } else if (!quoted) {
@@ -100,7 +128,7 @@ BrdLang brd_lang_detect(const char *utf8_path, const char *first_line,
         return BRD_LANG_CSV;
     }
     if (lang != BRD_LANG_NONE) return lang;
-    return brd_lang_sniff(first_line, line_len);
+    return brd_lang_sniff(head, head_len);
 }
 
 const char *brd_lang_name(BrdLang lang)

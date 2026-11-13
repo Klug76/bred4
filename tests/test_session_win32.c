@@ -317,6 +317,53 @@ UTEST_F(SessionFixture, InstallFileSniffsLanguage)
     ASSERT_EQ(BRD_LANG_PHP, (int)brd_lex_lang(doc));
 }
 
+UTEST_F(SessionFixture, InstallFileSniffsWinscp)
+{
+    static const char k_text[] =
+        "# comment\noption batch abort\nopen sftp://host\n";
+    WCHAR path[MAX_PATH];
+    ASSERT_TRUE(path_in(utest_fixture->dir, L"upload.txt", path));
+    ASSERT_TRUE(write_all(path, k_text));
+
+    BrdFile *file = NULL;
+    BrdDoc *doc = make_doc(utest_fixture->pool, k_text, &file);
+    ASSERT_TRUE(doc != NULL && file != NULL);
+    win_session_install_file(&utest_fixture->s, file, doc, path,
+                             BRD_ENC_UTF8, false, BRD_ENC_AUTO, NULL, NULL);
+    ASSERT_EQ(BRD_LANG_WINSCP, (int)brd_lex_lang(doc));
+}
+
+UTEST_F(SessionFixture, InstallFileCmakeExactName)
+{
+    static const char k_text[] = "cmake_minimum_required(VERSION 3.20)\n";
+    WCHAR path[MAX_PATH];
+    ASSERT_TRUE(path_in(utest_fixture->dir, L"CMakeLists.txt", path));
+    ASSERT_TRUE(write_all(path, k_text));
+
+    BrdFile *file = NULL;
+    BrdDoc *doc = make_doc(utest_fixture->pool, k_text, &file);
+    ASSERT_TRUE(doc != NULL && file != NULL);
+    win_session_install_file(&utest_fixture->s, file, doc, path,
+                             BRD_ENC_UTF8, false, BRD_ENC_AUTO, NULL, NULL);
+    ASSERT_EQ(BRD_LANG_CMAKE, (int)brd_lex_lang(doc));
+}
+
+UTEST_F(SessionFixture, InstallFileRegExtension)
+{
+    static const char k_text[] =
+        "Windows Registry Editor Version 5.00\n[HKEY_CURRENT_USER]\n";
+    WCHAR path[MAX_PATH];
+    ASSERT_TRUE(path_in(utest_fixture->dir, L"tweak.reg", path));
+    ASSERT_TRUE(write_all(path, k_text));
+
+    BrdFile *file = NULL;
+    BrdDoc *doc = make_doc(utest_fixture->pool, k_text, &file);
+    ASSERT_TRUE(doc != NULL && file != NULL);
+    win_session_install_file(&utest_fixture->s, file, doc, path,
+                             BRD_ENC_UTF8, false, BRD_ENC_AUTO, NULL, NULL);
+    ASSERT_EQ(BRD_LANG_REG, (int)brd_lex_lang(doc));
+}
+
 UTEST_F(SessionFixture, DiagnosticsToggle)
 {
     WCHAR path[MAX_PATH];
