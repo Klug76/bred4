@@ -315,6 +315,7 @@ UTEST_F(SessionFixture, InstallFileSniffsLanguage)
     win_session_install_file(&utest_fixture->s, file, doc, path,
                              BRD_ENC_UTF8, false, BRD_ENC_AUTO, NULL, NULL);
     ASSERT_EQ(BRD_LANG_PHP, (int)brd_lex_lang(doc));
+    ASSERT_EQ(BRD_LANG_PHP, (int)utest_fixture->s.auto_lang);
 }
 
 UTEST_F(SessionFixture, InstallFileSniffsWinscp)
@@ -331,6 +332,7 @@ UTEST_F(SessionFixture, InstallFileSniffsWinscp)
     win_session_install_file(&utest_fixture->s, file, doc, path,
                              BRD_ENC_UTF8, false, BRD_ENC_AUTO, NULL, NULL);
     ASSERT_EQ(BRD_LANG_WINSCP, (int)brd_lex_lang(doc));
+    ASSERT_EQ(BRD_LANG_WINSCP, (int)utest_fixture->s.auto_lang);
 }
 
 UTEST_F(SessionFixture, InstallFileCmakeExactName)
@@ -346,6 +348,7 @@ UTEST_F(SessionFixture, InstallFileCmakeExactName)
     win_session_install_file(&utest_fixture->s, file, doc, path,
                              BRD_ENC_UTF8, false, BRD_ENC_AUTO, NULL, NULL);
     ASSERT_EQ(BRD_LANG_CMAKE, (int)brd_lex_lang(doc));
+    ASSERT_EQ(BRD_LANG_CMAKE, (int)utest_fixture->s.auto_lang);
 }
 
 UTEST_F(SessionFixture, InstallFileRegExtension)
@@ -362,6 +365,7 @@ UTEST_F(SessionFixture, InstallFileRegExtension)
     win_session_install_file(&utest_fixture->s, file, doc, path,
                              BRD_ENC_UTF8, false, BRD_ENC_AUTO, NULL, NULL);
     ASSERT_EQ(BRD_LANG_REG, (int)brd_lex_lang(doc));
+    ASSERT_EQ(BRD_LANG_REG, (int)utest_fixture->s.auto_lang);
 }
 
 UTEST_F(SessionFixture, DiagnosticsToggle)
@@ -441,8 +445,10 @@ UTEST_F(SessionFixture, BinaryUnityAssetStaysPlain)
     win_session_install_file(&utest_fixture->s, file, doc, path,
                              BRD_ENC_UTF8, false, BRD_ENC_AUTO, NULL, NULL);
     ASSERT_EQ(BRD_LANG_NONE, (int)brd_lex_lang(doc));
+    ASSERT_EQ(BRD_LANG_NONE, (int)utest_fixture->s.auto_lang);
     win_session_set_language_auto(&utest_fixture->s);
     ASSERT_EQ(BRD_LANG_NONE, (int)brd_lex_lang(doc));
+    ASSERT_EQ(BRD_LANG_NONE, (int)utest_fixture->s.auto_lang);
 }
 
 UTEST_F(SessionFixture, BinaryAssetManualLangWins)
@@ -461,6 +467,7 @@ UTEST_F(SessionFixture, BinaryAssetManualLangWins)
                              BRD_ENC_UTF8, false, BRD_ENC_AUTO, "yaml",
                              NULL);
     ASSERT_EQ(BRD_LANG_YAML, (int)brd_lex_lang(doc));
+    ASSERT_EQ(BRD_LANG_NONE, (int)utest_fixture->s.auto_lang);
 }
 
 UTEST_F(SessionFixture, TextUnityAssetIsYaml)
@@ -477,6 +484,7 @@ UTEST_F(SessionFixture, TextUnityAssetIsYaml)
     win_session_install_file(&utest_fixture->s, file, doc, path,
                              BRD_ENC_UTF8, false, BRD_ENC_AUTO, NULL, NULL);
     ASSERT_EQ(BRD_LANG_YAML, (int)brd_lex_lang(doc));
+    ASSERT_EQ(BRD_LANG_YAML, (int)utest_fixture->s.auto_lang);
 }
 
 UTEST_F(SessionFixture, PerFileLangBeatsSniff)
@@ -492,6 +500,7 @@ UTEST_F(SessionFixture, PerFileLangBeatsSniff)
                              BRD_ENC_UTF8, false, BRD_ENC_AUTO, "json", NULL);
     ASSERT_STREQ("json", utest_fixture->s.meta.lang);
     ASSERT_EQ(BRD_LANG_JSON, (int)brd_lex_lang(doc));
+    ASSERT_EQ(BRD_LANG_NONE, (int)utest_fixture->s.auto_lang);
 
     BrdFile *file2 = NULL;
     BrdDoc *doc2 = make_doc(utest_fixture->pool, "<?php echo 1;", &file2);
@@ -516,11 +525,56 @@ UTEST_F(SessionFixture, SetLanguagePersistsInRecovery)
     ASSERT_TRUE(win_session_set_language(&utest_fixture->s, BRD_LANG_CSS));
     ASSERT_STREQ("css", utest_fixture->s.meta.lang);
     ASSERT_EQ(BRD_LANG_CSS, (int)brd_lex_lang(doc));
+    ASSERT_EQ(BRD_LANG_NONE, (int)utest_fixture->s.auto_lang);
 
     RecoveryInfo info;
     memset(&info, 0, sizeof info);
     win_session_fill_recovery_info(&utest_fixture->s, &info);
     ASSERT_STREQ("css", info.lang);
+}
+
+UTEST_F(SessionFixture, SaveAsRedetectsAutoLanguage)
+{
+    WCHAR path[MAX_PATH], next[MAX_PATH];
+    ASSERT_TRUE(path_in(utest_fixture->dir, L"source.txt", path));
+    ASSERT_TRUE(write_all(path, "<?php echo 1;"));
+    ASSERT_TRUE(path_in(utest_fixture->dir, L"target.cmake", next));
+    ASSERT_TRUE(write_all(next, ""));
+
+    BrdFile *file = NULL;
+    BrdDoc *doc = make_doc(utest_fixture->pool, "<?php echo 1;", &file);
+    ASSERT_TRUE(doc != NULL && file != NULL);
+    win_session_install_file(&utest_fixture->s, file, doc, path,
+                             BRD_ENC_UTF8, false, BRD_ENC_AUTO, NULL, NULL);
+    ASSERT_EQ(BRD_LANG_PHP, (int)brd_lex_lang(doc));
+    ASSERT_EQ(BRD_LANG_PHP, (int)utest_fixture->s.auto_lang);
+
+    win_session_save_committed(&utest_fixture->s, next, BRD_ENC_UTF8,
+                               false, BRD_EOL_NONE);
+    ASSERT_EQ(BRD_LANG_CMAKE, (int)utest_fixture->s.auto_lang);
+    ASSERT_EQ(BRD_LANG_CMAKE, (int)brd_lex_lang(doc));
+}
+
+UTEST_F(SessionFixture, SaveAsKeepsManualLanguage)
+{
+    WCHAR path[MAX_PATH], next[MAX_PATH];
+    ASSERT_TRUE(path_in(utest_fixture->dir, L"source2.txt", path));
+    ASSERT_TRUE(write_all(path, "<?php echo 1;"));
+    ASSERT_TRUE(path_in(utest_fixture->dir, L"target2.cmake", next));
+    ASSERT_TRUE(write_all(next, ""));
+
+    BrdFile *file = NULL;
+    BrdDoc *doc = make_doc(utest_fixture->pool, "<?php echo 1;", &file);
+    ASSERT_TRUE(doc != NULL && file != NULL);
+    win_session_install_file(&utest_fixture->s, file, doc, path,
+                             BRD_ENC_UTF8, false, BRD_ENC_AUTO, NULL, NULL);
+    ASSERT_TRUE(win_session_set_language(&utest_fixture->s, BRD_LANG_CSS));
+    ASSERT_EQ(BRD_LANG_NONE, (int)utest_fixture->s.auto_lang);
+
+    win_session_save_committed(&utest_fixture->s, next, BRD_ENC_UTF8,
+                               false, BRD_EOL_NONE);
+    ASSERT_EQ(BRD_LANG_NONE, (int)utest_fixture->s.auto_lang);
+    ASSERT_EQ(BRD_LANG_CSS, (int)brd_lex_lang(doc));
 }
 
 /* Reload passes s->meta.path itself into install_file: the meta reset

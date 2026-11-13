@@ -53,6 +53,7 @@ typedef struct {
     uint32_t   diag_limit;     /* 0 = no cap */
     BrdDiagLang diag_lang;     /* validator of the current doc */
     uint32_t   diag_mode;      /* language-specific mode */
+    BrdLang    auto_lang;      /* detected before the per-type policy */
 } WinSession;
 
 void win_session_init(WinSession *s);

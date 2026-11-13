@@ -105,6 +105,7 @@ static void attach_language(WinSession *s, const WCHAR *path,
                             const char *lang_name, bool is_binary)
 {
     if (!s || !s->doc) return;
+    s->auto_lang = BRD_LANG_NONE;
     char utf8[MAX_PATH * 3];
     const char *path_utf8 = NULL;
     if (path && path[0]) {
@@ -126,6 +127,7 @@ static void attach_language(WinSession *s, const WCHAR *path,
     char head[BRD_LANG_HEAD_BYTES];
     size_t head_len = session_head(s->doc, head, sizeof head);
     BrdLang lang = brd_lang_detect(path_utf8, head, head_len);
+    s->auto_lang = lang;
     attach_lang(s, lang, path_utf8);
 }
 
@@ -261,6 +263,7 @@ void win_session_install_recovery(WinSession *s, BrdFile *file, BrdDoc *doc,
 void win_session_save_committed(WinSession *s, const WCHAR *path,
                                 BrdEncoding enc, bool bom, BrdEol eol)
 {
+    bool path_changed = path && wcscmp(s->meta.path, path) != 0;
     wcsncpy(s->meta.path, path, MAX_PATH - 1);
     s->meta.path[MAX_PATH - 1] = 0;
     meta_canon(&s->meta);
@@ -279,6 +282,9 @@ void win_session_save_committed(WinSession *s, const WCHAR *path,
     s->meta.notified_changed = false;
     s->meta.saved_once = true;
     s->meta.dirty = false;
+    if (path_changed && !s->meta.lang[0])
+        attach_language(s, s->meta.path, NULL,
+                        s->file && s->file->is_binary);
 }
 
 bool win_session_note_doc_changed(WinSession *s)

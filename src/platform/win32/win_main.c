@@ -78,10 +78,9 @@ static void highlight_policy_apply(void)
         WideCharToMultiByte(CP_UTF8, 0, g_session.meta.path, -1, utf8,
                             (int)sizeof(utf8), NULL, NULL);
     int lang = 0;
-    int policy = win_prefs_highlight_for_path(win_prefs_get(),
-                                               utf8[0] ? utf8
-                                                       : "untitled.txt",
-                                               &lang);
+    int policy = win_prefs_highlight_for_path_ex(
+        win_prefs_get(), utf8[0] ? utf8 : "untitled.txt",
+        brd_lang_name(g_session.auto_lang), &lang);
     /* brd_lex_attach resets the tier-A store and watermark; re-attaching the
      * language the install pass already picked would discard the prime. */
     if (policy == 1) {
@@ -103,9 +102,14 @@ static bool diag_policy_apply(void)
         WideCharToMultiByte(CP_UTF8, 0, g_session.meta.path, -1, utf8,
                             (int)sizeof(utf8), NULL, NULL);
     const char *path = utf8[0] ? utf8 : "untitled.txt";
+    BrdLang syntax_lang = g_session.meta.lang[0]
+        ? brd_lang_from_name(g_session.meta.lang)
+        : g_session.auto_lang;
+    const char *syntax = brd_lang_name(syntax_lang);
     const WinSettings *prefs = win_prefs_get();
-    bool enabled = win_prefs_diag_for_path(prefs, path);
-    bool tips = enabled && win_prefs_diag_tip_for_path(prefs, path);
+    bool enabled = win_prefs_diag_for_path_ex(prefs, path, syntax);
+    bool tips = enabled
+        && win_prefs_diag_tip_for_path_ex(prefs, path, syntax);
     for (int i = 0; i < 2; i++)
         if (g_panes[i]) win_edit_set_diag_tooltips(g_panes[i], tips);
     return win_session_configure_diagnostics(&g_session, enabled,
@@ -121,6 +125,19 @@ void panes_set_doc(BrdDoc *doc)
     for (int i = 0; i < 2; i++)
         if (g_panes[i]) win_edit_set_doc(g_panes[i], doc);
     win_ui_apply_all(&g_ui, g_panes, g_split_on);
+}
+
+void win_main_apply_language_policy(void)
+{
+    highlight_policy_apply();
+    bool diag_changed = diag_policy_apply();
+    syntax_menu_update_state();
+    for (int i = 0; i < 2; i++) {
+        if (!g_panes[i]) continue;
+        win_edit_lex_refresh(g_panes[i]);
+        if (diag_changed) win_edit_diag_refresh(g_panes[i]);
+    }
+    if (diag_changed) win_statusbar_set_doc(g_status, &g_session);
 }
 
 static void panes_set_dpi(UINT dpi)
@@ -585,6 +602,20 @@ static void current_type_label(WCHAR *out, size_t cap)
     CharLowerBuffW(out, (DWORD)wcslen(out));
 }
 
+static void current_type_key(char ext[WIN_PREFS_EXT_MAX],
+                             char syntax[WIN_PREFS_EXT_MAX])
+{
+    char utf8[MAX_PATH * 3] = "";
+    if (g_session.meta.path[0])
+        WideCharToMultiByte(CP_UTF8, 0, g_session.meta.path, -1, utf8,
+                            (int)sizeof(utf8), NULL, NULL);
+    win_prefs_ext_for_path(utf8[0] ? utf8 : "untitled.txt", ext);
+    BrdLang lang = g_session.meta.lang[0]
+        ? brd_lang_from_name(g_session.meta.lang)
+        : g_session.auto_lang;
+    snprintf(syntax, WIN_PREFS_EXT_MAX, "%s", brd_lang_name(lang));
+}
+
 static bool type_hl_differs(const WinTypeSyntax *a, const WinTypeSyntax *b)
 {
     uint8_t am = a ? a->mode : WIN_HL_AUTO;
@@ -600,10 +631,12 @@ static bool types_hl_differ(const WinSettings *a, const WinSettings *b)
 {
     for (uint8_t i = 0; i < a->type_count; i++)
         if (type_hl_differs(&a->types[i],
-                            win_prefs_type(b, a->types[i].ext)))
+                            win_prefs_type_for(b, a->types[i].ext,
+                                               a->types[i].syntax)))
             return true;
     for (uint8_t i = 0; i < b->type_count; i++)
-        if (type_hl_differs(win_prefs_type(a, b->types[i].ext),
+        if (type_hl_differs(win_prefs_type_for(a, b->types[i].ext,
+                                               b->types[i].syntax),
                             &b->types[i]))
             return true;
     return false;
@@ -614,14 +647,14 @@ static bool types_diag_differ(const WinSettings *a, const WinSettings *b,
 {
     for (uint8_t i = 0; i < a->type_count; i++) {
         const WinTypeSyntax *x = &a->types[i];
-        const WinTypeSyntax *y = win_prefs_type(b, x->ext);
+        const WinTypeSyntax *y = win_prefs_type_for(b, x->ext, x->syntax);
         uint8_t xv = tips ? x->diag_tip : x->diag;
         uint8_t yv = y ? (tips ? y->diag_tip : y->diag) : WIN_DIAG_DEFAULT;
         if ((xv == WIN_DIAG_OFF) != (yv == WIN_DIAG_OFF)) return true;
     }
     for (uint8_t i = 0; i < b->type_count; i++) {
         const WinTypeSyntax *y = &b->types[i];
-        const WinTypeSyntax *x = win_prefs_type(a, y->ext);
+        const WinTypeSyntax *x = win_prefs_type_for(a, y->ext, y->syntax);
         uint8_t xv = x ? (tips ? x->diag_tip : x->diag) : WIN_DIAG_DEFAULT;
         uint8_t yv = tips ? y->diag_tip : y->diag;
         if ((xv == WIN_DIAG_OFF) != (yv == WIN_DIAG_OFF)) return true;
@@ -697,11 +730,19 @@ static void settings_flow(void)
 {
     WinSettings s = *win_prefs_get();
     SettingsApplyState st = { .applied = s };
-    WCHAR type[40];
-    current_type_label(type, ARRAYSIZE(type));
+    char ext[WIN_PREFS_EXT_MAX], syntax[WIN_PREFS_EXT_MAX];
+    current_type_key(ext, syntax);
+    WCHAR ext_label[40], lang_label[64], label[96];
+    current_type_label(ext_label, ARRAYSIZE(ext_label));
+    const char *lang = brd_lang_display_name(brd_lang_from_name(syntax));
+    if (!MultiByteToWideChar(CP_UTF8, 0, lang, -1, lang_label,
+                             (int)(ARRAYSIZE(lang_label))))
+        lang_label[0] = 0;
+    swprintf(label, ARRAYSIZE(label), L"%ls @ %ls", ext_label, lang_label);
+    WinDlgSettingsType type = { label, ext, syntax };
 
     win_modal_enter();
-    INT_PTR rc = win_dlg_settings(g_main, g_inst, &s, type,
+    INT_PTR rc = win_dlg_settings(g_main, g_inst, &s, &type, &st.applied,
                                   settings_apply_cb, &st);
     win_modal_leave();
     if (rc != IDOK) return;

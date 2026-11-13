@@ -172,7 +172,12 @@ static bool write_and_commit_meta(const WCHAR *path, BrdEncoding enc,
     LARGE_INTEGER t1;
     QueryPerformanceCounter(&t1);
 
+    WCHAR old_path[MAX_PATH];
+    wcsncpy(old_path, g_session.meta.path, MAX_PATH - 1);
+    old_path[MAX_PATH - 1] = 0;
     win_session_save_committed(&g_session, path, enc, bom, eol);
+    if (wcscmp(old_path, path) != 0)
+        win_main_apply_language_policy();
     if (target_changed) {
         win_log(WIN_LOG_INFO,
                 "reload anchor: cleared (save target enc %d->%d eol %d->%d "

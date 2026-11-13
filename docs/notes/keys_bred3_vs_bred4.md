@@ -33,6 +33,8 @@ Tab (символ); Enter. Shift у обоих = «выделение» (extend)
   Ctrl+W (перенос), Ctrl+Alt+V (v-space), F5 (Colorer), Alt+Enter (настройки),
   Ctrl+Numpad± (шрифт), F9 (tools), F4 (min/max).
 
+> Обновление 2026-11-14: Alt+Enter (настройки) теперь есть и в bred4.
+
 ## Только в bred4
 
 - Esc — снять выделение.

@@ -104,8 +104,11 @@ Select All, все пункты Search и кнопки Find/Replace тулбар
 Edit/View обрабатывает таблица клавиш панели, поэтому они работают при фокусе
 в тексте и не отбираются у поля ввода виджета поиска.
 
-Settings: слева список разделов (Application, Defaults, Current type: ext),
-справа опции. Application — режим при изменении файла на диске и активации окна:
+Settings открывается через Tools → Settings или `Alt+Enter` (как в bred3).
+Слева список разделов (Application, Defaults, Current type: ext),
+справа опции. `Apply` активна только когда значения реально отличаются от
+последнего применённого состояния; `OK` всегда закрывает диалог (и применяет
+финальную дельту). Application — режим при изменении файла на диске и активации окна:
 `Reload automatically` (по умолчанию), `Ask before reloading`, `Notify with a toast`,
 и чекбокс `Show line numbers` (снятый скрывает gutter; остаётся 1px inset).
 В Ask/Auto при несохранённых правках показывается `Reload and Discard` /

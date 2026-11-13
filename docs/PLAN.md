@@ -631,14 +631,13 @@ triple-quote и `meta.member.access` на `.upper()`); Debug-профиль 157 
 - **СДЕЛАНО 2026-11-14:** `CMakeLists.txt`/`*.cmake` — A+B; `.reg` — A+B;
   WinSCP-скрипты в `.txt` — B-тир с автоопределением по первым строкам
   (`BrdLangEntry.head`, до 16 строк/4 КБ).
-- **Backlog: ext+syntax в настройках.** Сейчас `[highlight] type.<ext>` и
-  `[diagnostics] type.<ext>` различают только расширение, поэтому
-  `CMakeLists.txt`, WinSCP-скрипт и обычный `.txt` делят `type.txt`.
-  План: ключи `type.<ext>@<syntax>` / `tooltip.<ext>@<syntax>` (syntax —
-  автоопределённый id или `none`; `@`, потому что `+` допустим в `.c++`),
-  приоритет: ручной выбор → ext+syntax → legacy `type.<ext>` → глобальный
-  `syntax_highlight`; `WinSession.auto_lang`, `WIN_PREFS_TYPE_MAX` 16→32,
-  обновление диалога Current type и тестов.
+- **СДЕЛАНО 2026-11-14: ext+syntax в настройках.** Ключи
+  `type.<ext>@<syntax>` / `tooltip.<ext>@<syntax>` (syntax — распознанный id
+  или `none`; `@`, потому что `+` допустим в `.c++`), приоритет: ручной выбор →
+  exact ext+syntax → legacy `type.<ext>` wildcard → глобальный
+  `syntax_highlight`. `WinSession.auto_lang` хранит автоопределение до политики,
+  Save As с новым расширением перезапускает детект; `WIN_PREFS_TYPE_MAX` 16→64
+  (in-memory cap, INI без миграции); Current type показывает `.txt @ CMake`.
 - **Подсветка всех совпадений с выделением (как в VSCode).** Сейчас find
   выделяет только текущий матч; при непустом selection остальные вхождения
   того же текста не видны. Нужен отдельный слой `BRD_FILL_FIND_MATCH`

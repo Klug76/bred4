@@ -10,7 +10,8 @@
 
 typedef struct {
     WinSettings *values;
-    const WCHAR *type_label;
+    const WinDlgSettingsType *type;
+    const WinSettings *applied;
     WinDlgSettingsApply apply;
     void *apply_ctx;
 } SettingsInit;
@@ -18,29 +19,15 @@ typedef struct {
 typedef struct {
     HWND pages[3];
     WinSettings *values;
+    const WinSettings *applied;
     WinDlgSettingsApply apply;
     void *apply_ctx;
     char type_ext[WIN_PREFS_EXT_MAX];
+    char type_syntax[WIN_PREFS_EXT_MAX];
+    bool ready;
 } SettingsDlg;
 
 static SettingsDlg s_dlg;
-
-static void type_ext_from_label(const WCHAR *label,
-                                char out[WIN_PREFS_EXT_MAX])
-{
-    out[0] = 0;
-    if (!label) return;
-    const WCHAR *p = label;
-    if (*p == L'.') p++;
-    int i = 0;
-    while (p[i] && p[i] != L' ' && i < WIN_PREFS_EXT_MAX - 1) {
-        WCHAR c = p[i];
-        if (c >= L'A' && c <= L'Z') c = (WCHAR)(c + 32);
-        out[i] = (char)c;
-        i++;
-    }
-    out[i] = 0;
-}
 
 static int hl_radio_mode(HWND page)
 {
@@ -103,6 +90,8 @@ static void font_combo_fill(HWND page, int pt)
     }
 }
 
+static void settings_update_apply(HWND hdlg);
+
 static INT_PTR CALLBACK page_proc(HWND hdlg, UINT msg, WPARAM wp, LPARAM lp)
 {
     (void)lp;
@@ -112,13 +101,16 @@ static INT_PTR CALLBACK page_proc(HWND hdlg, UINT msg, WPARAM wp, LPARAM lp)
         int code = HIWORD(wp);
         if (code == BN_CLICKED && id == IDC_SETTINGS_DIAG_ERRORS) {
             diag_sync(hdlg);
+            settings_update_apply(GetParent(hdlg));
             return TRUE;
         }
         if (code == BN_CLICKED && id >= IDC_SETTINGS_HL_AUTO
             && id <= IDC_SETTINGS_HL_OFF) {
             hl_lang_sync(hdlg);
+            settings_update_apply(GetParent(hdlg));
             return TRUE;
         }
+        settings_update_apply(GetParent(hdlg));
     }
     return FALSE;
 }
@@ -177,34 +169,33 @@ static void fill_sections(HWND hdlg, const WCHAR *type_label)
     SendMessageW(list, LB_SETCURSEL, 0, 0);
 }
 
-static bool settings_collect(void)
+static bool settings_collect_into(WinSettings *values)
 {
-    if (!s_dlg.values) return false;
+    if (!values) return false;
     if (s_dlg.pages[0]) {
-        s_dlg.values->reload_on_activate = reload_from_page(s_dlg.pages[0]);
-        s_dlg.values->show_line_numbers =
+        values->reload_on_activate = reload_from_page(s_dlg.pages[0]);
+        values->show_line_numbers =
             IsDlgButtonChecked(s_dlg.pages[0], IDC_SETTINGS_LINE_NUMBERS)
                 == BST_CHECKED;
-        s_dlg.values->find_avoid_occlusion =
+        values->find_avoid_occlusion =
             IsDlgButtonChecked(s_dlg.pages[0], IDC_SETTINGS_FIND_AVOID)
                 == BST_CHECKED;
-        s_dlg.values->highlight_brackets =
+        values->highlight_brackets =
             IsDlgButtonChecked(s_dlg.pages[0], IDC_SETTINGS_BRACKETS)
                 == BST_CHECKED;
-        s_dlg.values->syntax_highlight =
+        values->syntax_highlight =
             IsDlgButtonChecked(s_dlg.pages[0], IDC_SETTINGS_SYNTAX)
                 == BST_CHECKED;
-        s_dlg.values->dark_theme =
+        values->dark_theme =
             IsDlgButtonChecked(s_dlg.pages[0], IDC_SETTINGS_DARK)
                 == BST_CHECKED;
         HWND font = GetDlgItem(s_dlg.pages[0], IDC_SETTINGS_FONT_SIZE);
         LRESULT fsel = font
             ? SendMessageW(font, CB_GETCURSEL, 0, 0) : CB_ERR;
-        s_dlg.values->font_pt = fsel != CB_ERR
+        values->font_pt = fsel != CB_ERR
             ? (int)SendMessageW(font, CB_GETITEMDATA, fsel, 0)
             : WIN_FONT_PT_DEFAULT;
-        s_dlg.values->font_pt =
-            win_font_pt_or_default(s_dlg.values->font_pt);
+        values->font_pt = win_font_pt_or_default(values->font_pt);
     }
     if (s_dlg.pages[2] && s_dlg.type_ext[0]) {
         int mode = hl_radio_mode(s_dlg.pages[2]);
@@ -219,13 +210,14 @@ static bool settings_collect(void)
             if (lang <= 0 || lang >= BRD_LANG_COUNT)
                 mode = WIN_HL_AUTO;
         }
-        if (win_prefs_type(s_dlg.values, s_dlg.type_ext)
+        if (win_prefs_type_entry(values, s_dlg.type_ext, s_dlg.type_syntax)
             || mode != WIN_HL_AUTO)
-            win_prefs_set_type(s_dlg.values, s_dlg.type_ext, mode, lang);
+            win_prefs_set_type_syntax(values, s_dlg.type_ext,
+                                      s_dlg.type_syntax, mode, lang);
     }
     if (s_dlg.pages[2] && s_dlg.type_ext[0]) {
-        const WinTypeSyntax *cur =
-            win_prefs_type(s_dlg.values, s_dlg.type_ext);
+        const WinTypeSyntax *cur = win_prefs_type_for(
+            values, s_dlg.type_ext, s_dlg.type_syntax);
         HWND errors = GetDlgItem(s_dlg.pages[2], IDC_SETTINGS_DIAG_ERRORS);
         if (errors) {
             int have = cur ? cur->diag : WIN_DIAG_DEFAULT;
@@ -233,20 +225,43 @@ static bool settings_collect(void)
                                           IDC_SETTINGS_DIAG_ERRORS)
                            == BST_CHECKED ? WIN_DIAG_DEFAULT : WIN_DIAG_OFF;
             if (want != have)
-                win_prefs_set_diag(s_dlg.values, s_dlg.type_ext, want);
+                win_prefs_set_diag_syntax(values, s_dlg.type_ext,
+                                          s_dlg.type_syntax, want);
         }
         HWND tips = GetDlgItem(s_dlg.pages[2], IDC_SETTINGS_DIAG_TOOLTIPS);
         if (tips && IsWindowEnabled(tips)) {
-            cur = win_prefs_type(s_dlg.values, s_dlg.type_ext);
+            cur = win_prefs_type_for(values, s_dlg.type_ext,
+                                     s_dlg.type_syntax);
             int have = cur ? cur->diag_tip : WIN_DIAG_DEFAULT;
             int want = IsDlgButtonChecked(s_dlg.pages[2],
                                           IDC_SETTINGS_DIAG_TOOLTIPS)
                            == BST_CHECKED ? WIN_DIAG_DEFAULT : WIN_DIAG_OFF;
             if (want != have)
-                win_prefs_set_diag_tip(s_dlg.values, s_dlg.type_ext, want);
+                win_prefs_set_diag_tip_syntax(values, s_dlg.type_ext,
+                                              s_dlg.type_syntax, want);
         }
     }
     return true;
+}
+
+static bool settings_collect(void)
+{
+    return settings_collect_into(s_dlg.values);
+}
+
+static bool settings_has_changes(void)
+{
+    if (!s_dlg.values || !s_dlg.applied) return false;
+    WinSettings values = *s_dlg.values;
+    if (!settings_collect_into(&values)) return false;
+    return !win_prefs_effective_equal(&values, s_dlg.applied);
+}
+
+static void settings_update_apply(HWND hdlg)
+{
+    if (!s_dlg.ready || !s_dlg.applied) return;
+    EnableWindow(GetDlgItem(hdlg, IDC_SETTINGS_APPLY),
+                 settings_has_changes() ? TRUE : FALSE);
 }
 
 static INT_PTR CALLBACK settings_proc(HWND hdlg, UINT msg, WPARAM wp,
@@ -257,8 +272,10 @@ static INT_PTR CALLBACK settings_proc(HWND hdlg, UINT msg, WPARAM wp,
         const SettingsInit *init = (const SettingsInit *)lp;
         if (!init || !init->values) return FALSE;
         s_dlg.values = init->values;
+        s_dlg.applied = init->applied;
         s_dlg.apply = init->apply;
         s_dlg.apply_ctx = init->apply_ctx;
+        s_dlg.ready = false;
 
         HINSTANCE inst = (HINSTANCE)GetWindowLongPtrW(hdlg, GWLP_HINSTANCE);
         s_dlg.pages[0] = CreateDialogParamW(inst,
@@ -276,8 +293,8 @@ static INT_PTR CALLBACK settings_proc(HWND hdlg, UINT msg, WPARAM wp,
             ShowWindow(s_dlg.pages[i], SW_HIDE);
         }
 
-        const WCHAR *type_label = init->type_label ? init->type_label
-                                                   : L".txt";
+        const WCHAR *type_label =
+            init->type && init->type->label ? init->type->label : L".txt";
         if (s_dlg.pages[0]) {
             CheckRadioButton(s_dlg.pages[0], IDC_SETTINGS_RELOAD_AUTO,
                              IDC_SETTINGS_RELOAD_TOAST,
@@ -303,9 +320,20 @@ static INT_PTR CALLBACK settings_proc(HWND hdlg, UINT msg, WPARAM wp,
         if (s_dlg.pages[2]) {
             SetDlgItemTextW(s_dlg.pages[2], IDC_SETTINGS_TYPE_LABEL,
                             type_label);
-            type_ext_from_label(type_label, s_dlg.type_ext);
-            const WinTypeSyntax *t = win_prefs_type(init->values,
-                                                    s_dlg.type_ext);
+            s_dlg.type_ext[0] = 0;
+            s_dlg.type_syntax[0] = 0;
+            if (init->type && init->type->ext) {
+                strncpy(s_dlg.type_ext, init->type->ext,
+                        sizeof s_dlg.type_ext - 1);
+                s_dlg.type_ext[sizeof s_dlg.type_ext - 1] = 0;
+            }
+            if (init->type && init->type->syntax) {
+                strncpy(s_dlg.type_syntax, init->type->syntax,
+                        sizeof s_dlg.type_syntax - 1);
+                s_dlg.type_syntax[sizeof s_dlg.type_syntax - 1] = 0;
+            }
+            const WinTypeSyntax *t = win_prefs_type_for(
+                init->values, s_dlg.type_ext, s_dlg.type_syntax);
             int mode = t ? (int)t->mode : WIN_HL_AUTO;
             CheckRadioButton(s_dlg.pages[2], IDC_SETTINGS_HL_AUTO,
                              IDC_SETTINGS_HL_OFF,
@@ -329,6 +357,8 @@ static INT_PTR CALLBACK settings_proc(HWND hdlg, UINT msg, WPARAM wp,
         fill_sections(hdlg, type_label);
         place_pages(hdlg);
         show_page(0);
+        s_dlg.ready = true;
+        settings_update_apply(hdlg);
         SetFocus(GetDlgItem(hdlg, IDC_SETTINGS_SECTIONS));
         return FALSE;
     }
@@ -354,6 +384,7 @@ static INT_PTR CALLBACK settings_proc(HWND hdlg, UINT msg, WPARAM wp,
         if (id == IDC_SETTINGS_APPLY) {
             if (settings_collect() && s_dlg.apply)
                 s_dlg.apply(s_dlg.apply_ctx, s_dlg.values);
+            settings_update_apply(hdlg);
             return TRUE;
         }
         if (id == IDOK) {
@@ -382,10 +413,11 @@ static INT_PTR CALLBACK settings_proc(HWND hdlg, UINT msg, WPARAM wp,
 }
 
 INT_PTR win_dlg_settings(HWND owner, HINSTANCE inst, WinSettings *values,
-                         const WCHAR *type_label,
+                         const WinDlgSettingsType *type,
+                         const WinSettings *applied,
                          WinDlgSettingsApply apply, void *apply_ctx)
 {
-    SettingsInit init = { values, type_label, apply, apply_ctx };
+    SettingsInit init = { values, type, applied, apply, apply_ctx };
     return DialogBoxParamW(inst, MAKEINTRESOURCEW(IDD_SETTINGS), owner,
                            settings_proc, (LPARAM)&init);
 }

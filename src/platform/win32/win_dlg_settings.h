@@ -12,8 +12,17 @@
  * save failed; the dialog stays open. */
 typedef bool (*WinDlgSettingsApply)(void *ctx, const WinSettings *values);
 
-/* Modal dialog. type_label is the Current type section caption, e.g.
- * ".txt (default)" or ".md". Returns IDOK or IDCANCEL. */
+/* Current type editor target. label is display-only, e.g. ".txt @ CMake";
+ * ext/syntax are the actual key components (syntax "" = legacy wildcard). */
+typedef struct {
+    const WCHAR *label;
+    const char  *ext;
+    const char  *syntax;
+} WinDlgSettingsType;
+
+/* Modal dialog. applied is the last applied snapshot; Apply is disabled
+ * while the controls match it. Returns IDOK or IDCANCEL. */
 INT_PTR win_dlg_settings(HWND owner, HINSTANCE inst, WinSettings *values,
-                         const WCHAR *type_label,
+                         const WinDlgSettingsType *type,
+                         const WinSettings *applied,
                          WinDlgSettingsApply apply, void *apply_ctx);

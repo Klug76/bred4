@@ -420,6 +420,233 @@ UTEST_F(PrefsFixture, InvalidFontFallsBackToDefault)
     ASSERT_EQ(18, win_prefs_get()->font_pt);
 }
 
+UTEST_F(PrefsFixture, ExtForPath)
+{
+    (void)utest_fixture;
+    char ext[WIN_PREFS_EXT_MAX];
+    win_prefs_ext_for_path("dir/CMakeLists.TXT", ext);
+    EXPECT_STREQ("txt", ext);
+    win_prefs_ext_for_path("noext", ext);
+    EXPECT_STREQ("txt", ext);
+    win_prefs_ext_for_path("a.C++", ext);
+    EXPECT_STREQ("c++", ext);
+    win_prefs_ext_for_path(NULL, ext);
+    EXPECT_STREQ("txt", ext);
+}
+
+UTEST_F(PrefsFixture, ExtSyntaxPolicy)
+{
+    (void)utest_fixture;
+    ASSERT_FALSE(win_prefs_load());
+    WinSettings s = *win_prefs_get();
+    int lang = 0;
+
+    ASSERT_TRUE(win_prefs_set_type_syntax(&s, "txt", "cmake",
+                                          WIN_HL_ON, BRD_LANG_CMAKE));
+    ASSERT_TRUE(win_prefs_set_type_syntax(&s, "txt", "winscp",
+                                          WIN_HL_OFF, -1));
+    ASSERT_TRUE(win_prefs_set_type_syntax(&s, "txt", "none",
+                                          WIN_HL_AUTO, -1));
+    ASSERT_TRUE(win_prefs_set_type(&s, "txt", WIN_HL_OFF, -1));
+    ASSERT_TRUE(win_prefs_set_type_syntax(&s, "c++", "cpp",
+                                          WIN_HL_ON, BRD_LANG_CPP));
+
+    const WinTypeSyntax *t = win_prefs_type_entry(&s, "TXT", "CMAKE");
+    ASSERT_TRUE(t != NULL);
+    EXPECT_EQ(WIN_HL_ON, (int)t->mode);
+    EXPECT_EQ(BRD_LANG_CMAKE, (int)t->lang);
+    EXPECT_STREQ("txt", t->ext);
+    EXPECT_STREQ("cmake", t->syntax);
+
+    t = win_prefs_type_for(&s, "txt", "winscp");
+    ASSERT_TRUE(t != NULL);
+    EXPECT_EQ(WIN_HL_OFF, (int)t->mode);
+    EXPECT_STREQ("winscp", t->syntax);
+
+    t = win_prefs_type_for(&s, "txt", "reg");
+    ASSERT_TRUE(t != NULL);
+    EXPECT_EQ(WIN_HL_OFF, (int)t->mode);
+    EXPECT_STREQ("", t->syntax);
+
+    t = win_prefs_type_entry(&s, "c++", "cpp");
+    ASSERT_TRUE(t != NULL);
+    EXPECT_STREQ("c++", t->ext);
+
+    EXPECT_EQ(1, win_prefs_highlight_for_path_ex(&s, "CMakeLists.txt",
+                                                 "cmake", &lang));
+    EXPECT_EQ(BRD_LANG_CMAKE, lang);
+    EXPECT_EQ(0, win_prefs_highlight_for_path_ex(&s, "notes.txt",
+                                                 "none", NULL));
+    EXPECT_EQ(2, win_prefs_highlight_for_path_ex(&s, "notes.txt",
+                                                 "reg", NULL));
+    EXPECT_EQ(1, win_prefs_highlight_for_path_ex(&s, "a.c++",
+                                                 "cpp", &lang));
+    EXPECT_EQ(BRD_LANG_CPP, lang);
+
+    ASSERT_TRUE(win_prefs_set_diag_syntax(&s, "txt", "cmake",
+                                          WIN_DIAG_OFF));
+    ASSERT_TRUE(win_prefs_set_diag_tip_syntax(&s, "txt", "winscp",
+                                              WIN_DIAG_OFF));
+    EXPECT_FALSE(win_prefs_diag_for_path_ex(&s, "CMakeLists.txt", "cmake"));
+    EXPECT_TRUE(win_prefs_diag_for_path_ex(&s, "notes.txt", "none"));
+    EXPECT_TRUE(win_prefs_diag_tip_for_path_ex(&s, "notes.txt", "none"));
+    EXPECT_FALSE(win_prefs_diag_tip_for_path_ex(&s, "upload.txt", "winscp"));
+}
+
+UTEST_F(PrefsFixture, ExtSyntaxRoundTrip)
+{
+    ASSERT_FALSE(win_prefs_load());
+    WinSettings v = *win_prefs_get();
+    ASSERT_TRUE(win_prefs_set_type_syntax(&v, "txt", "cmake",
+                                          WIN_HL_ON, BRD_LANG_CMAKE));
+    ASSERT_TRUE(win_prefs_set_type_syntax(&v, "txt", "winscp",
+                                          WIN_HL_OFF, -1));
+    ASSERT_TRUE(win_prefs_set_type_syntax(&v, "txt", "none",
+                                          WIN_HL_AUTO, -1));
+    ASSERT_TRUE(win_prefs_set_type(&v, "txt", WIN_HL_OFF, -1));
+    ASSERT_TRUE(win_prefs_set_diag_syntax(&v, "txt", "cmake",
+                                          WIN_DIAG_OFF));
+    ASSERT_TRUE(win_prefs_set_diag_tip_syntax(&v, "txt", "winscp",
+                                              WIN_DIAG_OFF));
+    ASSERT_TRUE(win_prefs_set(&v));
+
+    ASSERT_TRUE(win_prefs_load());
+    const WinSettings *r = win_prefs_get();
+    EXPECT_EQ(4, (int)r->type_count);
+    const WinTypeSyntax *t = win_prefs_type_entry(r, "txt", "cmake");
+    ASSERT_TRUE(t != NULL);
+    EXPECT_EQ(WIN_HL_ON, (int)t->mode);
+    EXPECT_EQ(BRD_LANG_CMAKE, (int)t->lang);
+    EXPECT_EQ(WIN_DIAG_OFF, (int)t->diag);
+    t = win_prefs_type_entry(r, "txt", "winscp");
+    ASSERT_TRUE(t != NULL);
+    EXPECT_EQ(WIN_HL_OFF, (int)t->mode);
+    EXPECT_EQ(WIN_DIAG_OFF, (int)t->diag_tip);
+    t = win_prefs_type_entry(r, "txt", "");
+    ASSERT_TRUE(t != NULL);
+    EXPECT_EQ(WIN_HL_OFF, (int)t->mode);
+    t = win_prefs_type_entry(r, "txt", "none");
+    ASSERT_TRUE(t != NULL);
+    EXPECT_EQ(WIN_HL_AUTO, (int)t->mode);
+    EXPECT_TRUE(win_prefs_equal(r, &v));
+
+    WCHAR file[MAX_PATH];
+    prefs_file(utest_fixture->dir, file);
+    HANDLE h = CreateFileW(file, GENERIC_READ, FILE_SHARE_READ, NULL,
+                           OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    ASSERT_TRUE(h != INVALID_HANDLE_VALUE);
+    char buf[4096];
+    DWORD got = 0;
+    ASSERT_TRUE(ReadFile(h, buf, (DWORD)sizeof buf - 1, &got, NULL) != FALSE);
+    buf[got] = 0;
+    CloseHandle(h);
+    EXPECT_TRUE(strstr(buf, "type.txt@cmake=on:cmake") != NULL);
+    EXPECT_TRUE(strstr(buf, "type.txt@winscp=off") != NULL);
+    EXPECT_TRUE(strstr(buf, "type.txt@none=auto") != NULL);
+    EXPECT_TRUE(strstr(buf, "type.txt=off") != NULL);
+    EXPECT_TRUE(strstr(buf, "type.txt@cmake=off") != NULL);
+    EXPECT_TRUE(strstr(buf, "tooltip.txt@winscp=off") != NULL);
+}
+
+UTEST_F(PrefsFixture, ExtSyntaxParse)
+{
+    static const char text[] =
+        "version=1\n"
+        "[highlight]\n"
+        "type.txt@cmake=on:cmake\n"
+        "type.c++@cpp=on:cpp\n"
+        "type.txt@winscp=off\n"
+        "type.txt=off\n"
+        "type.txt@=off\n"
+        "type.txt@klingon=on:json\n"
+        "type.@cmake=off\n";
+    WCHAR file[MAX_PATH];
+    prefs_file(utest_fixture->dir, file);
+    ASSERT_TRUE(write_text_file(file, text));
+
+    ASSERT_TRUE(win_prefs_load());
+    const WinSettings *r = win_prefs_get();
+    EXPECT_EQ(4, (int)r->type_count);
+    EXPECT_TRUE(win_prefs_type_entry(r, "txt", "cmake") != NULL);
+    EXPECT_TRUE(win_prefs_type_entry(r, "c++", "cpp") != NULL);
+    EXPECT_TRUE(win_prefs_type_entry(r, "txt", "winscp") != NULL);
+    EXPECT_TRUE(win_prefs_type_entry(r, "txt", "") != NULL);
+    EXPECT_TRUE(win_prefs_type_entry(r, "txt", "klingon") == NULL);
+}
+
+UTEST_F(PrefsFixture, ExtSyntaxCapacity)
+{
+    char text[4096];
+    size_t off = (size_t)snprintf(text, sizeof text,
+                                  "version=1\n[highlight]\n");
+    for (int i = 0; i < 40; i++) {
+        off += (size_t)snprintf(text + off, sizeof text - off,
+                                "type.e%d@cpp=auto\n", i);
+        ASSERT_TRUE(off < sizeof text);
+    }
+    WCHAR file[MAX_PATH];
+    prefs_file(utest_fixture->dir, file);
+    ASSERT_TRUE(write_text_file(file, text));
+
+    ASSERT_TRUE(win_prefs_load());
+    const WinSettings *r = win_prefs_get();
+    EXPECT_EQ(40, (int)r->type_count);
+    EXPECT_TRUE(win_prefs_type_entry(r, "e0", "cpp") != NULL);
+    EXPECT_TRUE(win_prefs_type_entry(r, "e39", "cpp") != NULL);
+}
+
+UTEST_F(PrefsFixture, ExtSyntaxEquality)
+{
+    (void)utest_fixture;
+    ASSERT_FALSE(win_prefs_load());
+    WinSettings a = *win_prefs_get();
+    WinSettings b = a;
+    ASSERT_TRUE(win_prefs_set_type_syntax(&a, "txt", "cmake",
+                                          WIN_HL_AUTO, -1));
+    ASSERT_TRUE(win_prefs_set_type_syntax(&b, "txt", "winscp",
+                                          WIN_HL_AUTO, -1));
+    EXPECT_FALSE(win_prefs_equal(&a, &b));
+    b = a;
+    EXPECT_TRUE(win_prefs_equal(&a, &b));
+}
+
+UTEST_F(PrefsFixture, ExtSyntaxEffectiveEqual)
+{
+    (void)utest_fixture;
+    ASSERT_FALSE(win_prefs_load());
+    WinSettings a = *win_prefs_get();
+    WinSettings b = a;
+
+    ASSERT_TRUE(win_prefs_set_type_syntax(&b, "txt", "cmake",
+                                          WIN_HL_AUTO, -1));
+    EXPECT_TRUE(win_prefs_effective_equal(&a, &b));
+    EXPECT_FALSE(win_prefs_equal(&a, &b));
+
+    WinSettings c = a;
+    ASSERT_TRUE(win_prefs_set_type(&c, "txt", WIN_HL_OFF, -1));
+    WinSettings d = c;
+    ASSERT_TRUE(win_prefs_set_type_syntax(&d, "txt", "cmake",
+                                          WIN_HL_OFF, -1));
+    EXPECT_TRUE(win_prefs_effective_equal(&c, &d));
+
+    WinSettings e = c;
+    ASSERT_TRUE(win_prefs_set_type_syntax(&e, "txt", "cmake",
+                                          WIN_HL_AUTO, -1));
+    EXPECT_FALSE(win_prefs_effective_equal(&c, &e));
+
+    WinSettings f = a, g = a;
+    ASSERT_TRUE(win_prefs_set_diag_syntax(&f, "txt", "cmake", WIN_DIAG_ON));
+    ASSERT_TRUE(win_prefs_set_diag_syntax(&g, "txt", "cmake",
+                                          WIN_DIAG_DEFAULT));
+    EXPECT_TRUE(win_prefs_effective_equal(&f, &g));
+    ASSERT_TRUE(win_prefs_set_diag_syntax(&g, "txt", "cmake", WIN_DIAG_OFF));
+    EXPECT_FALSE(win_prefs_effective_equal(&f, &g));
+
+    WinSettings h = a;
+    h.dark_theme = !a.dark_theme;
+    EXPECT_FALSE(win_prefs_effective_equal(&a, &h));
+}
+
 UTEST_STATE();
 int main(int argc, const char *const argv[])
 {

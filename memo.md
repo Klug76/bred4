@@ -45,6 +45,8 @@
 
 **Диагностика (13.11)**: `core/diag` — JSON strict/JSONC/JSONL, красная волна, `N err` в статусе, F8/Shift+F8; чекпоинты каждые 64 строки, convergence для правок без смены числа строк, cap 100 (`100+ err` при усечении; runtime-лимит `brd_diag_attach_limit`); режим по пути (`tsconfig.json`/`jsconfig.json`/`settings.json`/`tasks.json`/`launch.json`/`*.code-workspace` = JSONC, `.jsonc`/`.jsonl`); язык-агностичный registry `BrdDiagImpl` + `brd_diag_supports`; per-type `[diagnostics]` — `Highlight errors` и `Show error tooltips` на вкладке Current type, gutter-маркеры, нативный tooltip. HTML/XML, schema — backlog (`docs/PLAN.md`).
 
+**Per-type настройки (14.11)**: `[highlight]`/`[diagnostics]` ключи `type.<ext>@<syntax>` и `tooltip.<ext>@<syntax>`, где syntax — `brd_lang_name()` или `none`; точная запись важнее legacy wildcard `type.<ext>`, затем глобальный `syntax_highlight`. `WinSession.auto_lang` хранит автоопределение до type-политики; Save As с новым расширением перезапускает детект. `WIN_PREFS_TYPE_MAX` 64 — in-memory cap, INI-формат от него не зависит. Current type показывает `.txt @ CMake` / `.txt @ WinSCP` / `.txt @ Plain Text`; ручной per-file язык важнее type-политики подсветки.
+
 **Якоря VM (13.11)**: `\A`/`\z` — границы документа (`BRD_LEX_VM_DOC_START/END` в `scan_row`; capture-подскан — `doc_start` только при capture с нулевого смещения), positive lookahead переносит свои захваты в begin-захваты (`caps_merge`), поэтому md-`frontMatter` закрывается по `---` (подробности — `docs/notes/md_frontmatter_doc_anchors_2026-11-13.md`).
 
 
@@ -61,3 +63,15 @@
 **Oracle/golden.** Синтетические `reg_small.reg` и `cmake_small.cmake` положены в `tests/assets/lex_a/src/corpus/` и `lex_probe1/r5_runtime/corpus`; `dump_oracle.js` знает `source.reg`/`source.cmake`. Golden: reg 100.00/100.0 (226 Б), cmake 100.00/100.0 (540 Б), FP/FN 0; добавлены `lex_a_golden.reg/cmake` и incremental-тесты `incremental_reg/cmake`.
 
 **Проверки.** `gen_lang_table`, `gen_lex_tables`, `gen_lex_vm --all`, `make_lex_a_golden` — `--check` чисты. `test_brd_lex` 36/36, `test_brd_lex_a` 58/58, `test_brd_lex_a_tables` 27/27, `test_brd_lex_a_doc` 70/70, `test_session_win32` 23/23. Документация: ARCHITECTURE/REQUIREMENTS/PLAN/third_party/lex_a README/lex_a_golden. Настройки ext+syntax (`type.<ext>@<syntax>`) в этот этап не входили и зафиксированы backlog-пунктом в PLAN.md.
+
+## 2026-11-14 — ext+syntax в per-type настройках
+
+**Модель.** `WinTypeSyntax` получил `syntax[WIN_PREFS_EXT_MAX]` (пусто = legacy wildcard). Ключи: `type.<ext>@<syntax>` и `tooltip.<ext>@<syntax>`; `syntax` — `brd_lang_name()` или `none`, разделитель `@`, потому что `+` допустим в `.c++`. Разрешение: точная запись → legacy `type.<ext>` → глобальный `syntax_highlight`. `WIN_PREFS_TYPE_MAX` 16→64: это in-memory cap, `settings.ini` не хранит размер массива и миграции не требует. `WIN_PREFS_KEY_MAX` 48.
+
+**win_prefs.** `win_prefs_ext_for_path` (extensionless → `txt`), `win_prefs_type_entry` (точный), `win_prefs_type_for` (exact→wildcard), `_syntax`-сеттеры, `win_prefs_highlight_for_path_ex`/`win_prefs_diag*_for_path_ex`. Старые `win_prefs_type`/`set_type`/`set_diag*`/path-функции остались wildcard-обёртками. Парсер/сериализатор понимают `type.<ext>@<syntax>`; `type_key_parse` валидирует syntax через `brd_lang_from_name`/`none`; `win_prefs_equal` сравнивает syntax.
+
+**Session.** `WinSession.auto_lang` — результат `brd_lang_detect` до type-политики; manual/binary → NONE. `win_session_save_committed` при смене пути и пустом `meta.lang` заново запускает `attach_language`, поэтому Save As меняет auto_lang/lex/diag. `win_main_save.c` после commit при смене пути вызывает `win_main_apply_language_policy` (highlight + diag + menu + lex/diag refresh).
+
+**WinMain/Settings.** `highlight_policy_apply` ищет по `auto_lang`, `diag_policy_apply` — по эффективному языку (manual иначе auto). `types_hl_differ`/`types_diag_differ` сравнивают эффективные политики (exact→wildcard). `settings_flow` передаёт в диалог `WinDlgSettingsType { label, ext, syntax }`; подпись `.txt @ CMake`. `win_dlg_settings.c` читает effective-запись (exact→wildcard), пишет exact через `_syntax`-сеттеры; `type_ext_from_label` удалён. Полировка: Settings открывается `Alt+Enter` (как bred3); Apply disabled, пока `win_prefs_effective_equal` не покажет реальное изменение; OK всегда закрывает.
+
+**Тесты.** `test_prefs_win32` 20/20: round-trip, приоритет exact→wildcard→global, `CMakeLists.txt`/`notes.txt`/`upload.txt`, `type.c++@cpp`, невалидные ключи, capacity 40 записей, equality. `test_session_win32` 25/25: `auto_lang` для PHP/WinSCP/CMake/reg, manual очищает, Save As redetect/manual. `test.bat fast` 50/50; `gate.bat` 51/51 + perf 3/3. Документация: ARCHITECTURE (12.1/12.2/D5), REQUIREMENTS, PLAN (backlog закрыт), handoff, memo.
