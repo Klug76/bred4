@@ -126,6 +126,8 @@ set(BRED4_CORE_SOURCES
   src/core/lex/types/brd_lex_vm_blob_ps.c
   src/core/lex/brd_lex_vm.c
   src/core/brd_bracket.c
+  src/core/diag/brd_diag.c
+  src/core/diag/brd_diag_json.c
 )
 
 add_library(bred4_core_objs OBJECT ${BRED4_CORE_SOURCES})
@@ -331,6 +333,9 @@ bred4_add_test(test_brd_lex_a_doc)
 target_compile_definitions(test_brd_lex_a_doc PRIVATE
   BRED4_TEST_ASSETS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/assets")
 bred4_add_test(test_brd_bracket)
+bred4_add_test(test_brd_diag)
+target_compile_definitions(test_brd_diag PRIVATE
+  BRED4_ACCEPTANCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets/acceptance")
 
 # Document session: ownership of the file/document pair, the dirty rule,
 # and the recovery record round-trip; no window, no HWND.

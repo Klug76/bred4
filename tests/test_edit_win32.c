@@ -24,6 +24,7 @@
 #include "core/brd_wrap.h"
 #include "core/brd_sesc.h"
 #include "core/lex/brd_lex.h"
+#include "core/diag/brd_diag.h"
 #include "core/brd_bracket.h"
 #include "test_vmem.h"
 #include "test_assets.h"
@@ -5809,6 +5810,49 @@ UTEST(Statusbar, OwnsAllFiveParts)
     g_file->is_binary = false;
 
     DestroyWindow(bar);
+}
+
+UTEST(Statusbar, ShowsDiagnosticCount)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("{\"a\": 1,}\n");
+    ASSERT_TRUE(brd_diag_attach(g_doc, BRD_DIAG_JSON, BRD_DIAG_JSON_STRICT));
+    for (int i = 0; i < 100 && brd_diag_pending(g_doc); i++)
+        brd_diag_scan_step(g_doc, 4096);
+    ASSERT_EQ(1u, brd_diag_count(g_doc));
+
+    INITCOMMONCONTROLSEX icc = { sizeof(icc), ICC_BAR_CLASSES };
+    InitCommonControlsEx(&icc);
+    HWND bar = win_statusbar_create(GetParent(g_edit),
+                                    GetModuleHandleW(NULL));
+    ASSERT_TRUE(bar != NULL);
+    ASSERT_TRUE(win_statusbar_layout(bar, 1000, 96) > 0);
+    WinSession s = {0};
+    s.doc = g_doc;
+    s.file = g_file;
+    s.meta.encoding = BRD_ENC_UTF8;
+    win_statusbar_set_doc(bar, &s);
+    WCHAR buf[64];
+    SendMessageW(bar, SB_GETTEXTW, 4, (LPARAM)buf);
+    ASSERT_EQ(0, wcscmp(L"1 err", buf));
+    DestroyWindow(bar);
+}
+
+UTEST(EditDiag, NextPreviousErrorMovesCaret)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("}\n1\n}\n");
+    ASSERT_TRUE(brd_diag_attach(g_doc, BRD_DIAG_JSON, BRD_DIAG_JSON_STRICT));
+    for (int i = 0; i < 100 && brd_diag_pending(g_doc); i++)
+        brd_diag_scan_step(g_doc, 4096);
+    ASSERT_EQ(2u, brd_diag_count(g_doc));
+
+    exec(BRED4CMD_NEXT_ERROR, false);
+    BrdView v = cur_view();
+    ASSERT_EQ(2, v.caret_row);
+    exec(BRED4CMD_PREV_ERROR, false);
+    v = cur_view();
+    ASSERT_EQ(0, v.caret_row);
 }
 
 /* A6.3/A6.4: the pane primes the visible band synchronously on set_doc,

@@ -8,6 +8,7 @@
 #include "brd_grid.h"
 #include "brd_cluster.h"
 #include "core/lex/brd_lex.h"
+#include "core/diag/brd_diag.h"
 
 /* ── escape counter ────────────────────────────────────────────────── */
 
@@ -676,6 +677,7 @@ void brd_doc_close(BrdDoc *doc)
         flo_free(doc->pool, *doc->lines_handle);
     brd_history_free(doc->pool, &doc->hist);
     brd_lex_free(doc->lex);
+    brd_diag_free(doc->diag);
     free(doc->scratch);
     free(doc);
 }
@@ -686,6 +688,7 @@ void brd_doc_touch_content_range(BrdDoc *doc, int min_row, int max_row)
     if (min_row < 0) min_row = 0;
     if (max_row < min_row) max_row = min_row;
     brd_lex_note_content_change_range(doc, min_row, max_row);
+    brd_diag_note_content_change_range(doc, min_row, max_row);
 }
 
 void brd_doc_touch_content(BrdDoc *doc, int min_row)

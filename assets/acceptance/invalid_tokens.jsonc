@@ -1,0 +1,7 @@
+{
+  // line comment
+  /* block
+     comment */
+  "trailing": [1, 2,],
+  "bad" 3,
+}

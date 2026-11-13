@@ -15,6 +15,7 @@ static const BrdTheme k_light = {
     .xhair       = C(0.937f, 0.937f, 0.937f, 0.50f),
     .caret_block = C(0.00f, 0.00f, 0.00f, 0.45f),
     .scan_progress = C(0.10f, 0.45f, 0.90f, 0.50f),
+    .error = C(0.804f, 0.192f, 0.192f, 1.0f),
     .syntax = {
         C(0.00f, 0.50f, 0.00f, 1.0f),   /* comment  */
         C(0.64f, 0.08f, 0.08f, 1.0f),   /* string   */
@@ -45,6 +46,7 @@ static const BrdTheme k_dark = {
     .xhair       = C(0.165f, 0.176f, 0.180f, 0.50f),
     .caret_block = C(1.000f, 1.000f, 1.000f, 0.45f),
     .scan_progress = C(0.35f, 1.00f, 0.40f, 0.50f),
+    .error = C(0.957f, 0.278f, 0.278f, 1.0f),
     .syntax = {
         C(0.416f, 0.600f, 0.333f, 1.0f),   /* comment  */
         C(0.808f, 0.569f, 0.471f, 1.0f),   /* string   */

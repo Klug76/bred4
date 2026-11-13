@@ -38,6 +38,9 @@
 #define LEX_SCAN_BUDGET_MS   5.0
 #define LEX_PRIME_BUDGET_MS  40.0
 #define LEX_REPAIR_BUDGET_MS 3.0
+#define DIAG_SCAN_BUDGET_MS   2.0
+#define DIAG_PRIME_BUDGET_MS 40.0
+#define DIAG_SCAN_CHUNK_BYTES (64u * 1024u)
 /* Background tier-A steps stay off this long after the last input: one
  * scan_to call costs at least one row (tens of ms on heavy grammars in
  * Debug), and a tick between two Page Downs is a visible stall. Scrolling
@@ -221,6 +224,7 @@ int32_t visible_cells(EditState *st);
 bool wrap_on(EditState *st);
 void scan_timer_sync(EditState *st);
 void lex_prime(EditState *st);
+void diag_prime(EditState *st);
 /* Tier-A scan mark value pushed to the renderer: 0..1 progress, < 0 hidden. */
 float scan_mark_progress(EditState *st);
 bool wrap_ensure_layout(EditState *st);

@@ -76,6 +76,7 @@ void win_edit_set_doc(HWND edit, BrdDoc *doc)
     clamp_scroll(st);
     update_scrollbar(st);
     lex_prime(st);
+    diag_prime(st);
     scan_timer_sync(st);
     InvalidateRect(edit, NULL, FALSE);
     SendMessageW(GetParent(edit), BRED4WM_CARET, (WPARAM)edit, 0);
@@ -104,6 +105,7 @@ void win_edit_lex_refresh(HWND edit)
     if (st->vt && st->renderer)
         st->vt->set_scan_mark(st->renderer, -1.0f);
     lex_prime(st);
+    diag_prime(st);
     bracket_refresh(st);
     scan_timer_sync(st);
     InvalidateRect(edit, NULL, FALSE);

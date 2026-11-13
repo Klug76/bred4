@@ -114,6 +114,12 @@ typedef struct {
     uint32_t      (*debug_slice_overflows)(EditRenderer *r);
     void          (*debug_slice_overflows_reset)(EditRenderer *r);
 
+    /* Visible diagnostic runs of `row`, the same geometry the squiggle
+     * painter uses. Caps at `max` and returns the count written. */
+    uint32_t      (*record_diag_runs)(EditRenderer *r, const BrdView *view,
+                                      int row, BrdDiagRun *out,
+                                      uint32_t max);
+
     /* Fill rectangles of one frame (selection, crosshair bands, caret) —
      * exactly what draw() paints. Requires no paint target; caps at
      * `max` and returns the count written. */

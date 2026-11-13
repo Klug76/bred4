@@ -76,6 +76,10 @@ HWND win_edit_create(HWND parent, HINSTANCE inst);
  * completion hold and repaints instead of freezing at its last value. */
 #define BRED4WM_SCAN_DONE (WM_APP + 14)
 
+/* Structural diagnostics published new spans (wParam = sending pane).
+ * The frame refreshes the status bar and repaints the sibling panes. */
+#define BRED4WM_DIAG_PUBLISHED (WM_APP + 15)
+
 typedef enum {
     BRED4CMD_NONE = 0,
     BRED4CMD_CHAR_LEFT,
@@ -98,6 +102,8 @@ typedef enum {
     BRED4CMD_SCREEN_BOTTOM,         /* Ctrl+PgDn: last visible row        */
     BRED4CMD_NEXT_UNDECODABLE,      /* Search menu: next byte escape      */
     BRED4CMD_PREV_UNDECODABLE,      /* Search menu: previous byte escape  */
+    BRED4CMD_NEXT_ERROR,            /* Search menu: next diagnostic       */
+    BRED4CMD_PREV_ERROR,            /* Search menu: previous diagnostic   */
     BRED4CMD_DELETE_BACK,
     BRED4CMD_DELETE_FWD,
     BRED4CMD_DELETE_LINE,           /* Ctrl+Y                             */
