@@ -16,6 +16,7 @@ typedef struct BrdDiag BrdDiag;
 typedef enum {
     BRD_DIAG_NONE = 0,
     BRD_DIAG_JSON,
+    BRD_DIAG_LANG_COUNT
 } BrdDiagLang;
 
 typedef enum {
@@ -53,12 +54,18 @@ typedef struct {
     uint8_t  severity;   /* BrdDiagSeverity */
 } BrdDiagSpan;
 
-#define BRD_DIAG_MAX_SPANS 1000u
+#define BRD_DIAG_MAX_SPANS_DEFAULT 100u
 
-/* Attach replaces any previous diagnostics pass. Returns false on OOM. */
+/* Attach replaces any previous diagnostics pass. Returns false on OOM or
+ * when no implementation exists for `lang`. `max_spans == 0` means no cap. */
 bool     brd_diag_attach(BrdDoc *doc, BrdDiagLang lang, uint32_t mode);
+bool     brd_diag_attach_limit(BrdDoc *doc, BrdDiagLang lang, uint32_t mode,
+                               uint32_t max_spans);
 void     brd_diag_detach(BrdDoc *doc);
 void     brd_diag_free(BrdDiag *diag);
+
+/* True when a validator implementation is registered for the language. */
+bool     brd_diag_supports(BrdDiagLang lang);
 
 /* Advances the pass by at most `byte_budget` input bytes (at least one
  * byte). Returns true when the document has been fully processed. */
@@ -68,6 +75,10 @@ bool     brd_diag_pending(const BrdDoc *doc);
 uint32_t brd_diag_count(const BrdDoc *doc);
 uint32_t brd_diag_gen(const BrdDoc *doc);
 uint32_t brd_diag_valid_to(const BrdDoc *doc);
+bool     brd_diag_truncated(const BrdDoc *doc);
+
+/* Human-readable message for a published span code. */
+const char *brd_diag_message(uint16_t code);
 
 /* Paint-path lookup: all spans of `row`, contiguous in the store. */
 int      brd_diag_line_view(const BrdDoc *doc, int row,

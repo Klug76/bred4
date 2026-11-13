@@ -60,6 +60,8 @@ typedef struct {
                                   float *out_cell_w, float *out_line_h,
                                   float *out_pad_left, float *out_pad_top,
                                   float *out_pad_right);
+    /* Width of the painted gutter band; 0 when the gutter is hidden. */
+    float         (*gutter_width)(EditRenderer *r, const BrdDoc *doc);
 
     int           (*pixel_to_col)(EditRenderer *r, const BrdView *view,
                                  int row, float client_x, bool *ok);
@@ -119,6 +121,12 @@ typedef struct {
     uint32_t      (*record_diag_runs)(EditRenderer *r, const BrdView *view,
                                       int row, BrdDiagRun *out,
                                       uint32_t max);
+
+    /* Visible gutter diagnostic markers, the same geometry the painter
+     * uses. Caps at `max` and returns the count written. */
+    uint32_t      (*record_gutter_marks)(EditRenderer *r,
+                                         const BrdView *view,
+                                         BrdGutterMark *out, uint32_t max);
 
     /* Fill rectangles of one frame (selection, crosshair bands, caret) —
      * exactly what draw() paints. Requires no paint target; caps at

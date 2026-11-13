@@ -23,3 +23,9 @@ typedef struct {
     float   y;
     UINT32  row;
 } BrdDiagRun;
+
+/* One gutter diagnostic marker: window-relative px. */
+typedef struct {
+    float   x, y, w, h;
+    UINT32  row;
+} BrdGutterMark;

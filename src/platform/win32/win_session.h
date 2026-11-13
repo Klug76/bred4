@@ -8,6 +8,7 @@
 #include "core/brd_file.h"
 #include "core/brd_doc.h"
 #include "core/lex/brd_lang.h"
+#include "core/diag/brd_diag.h"
 
 /*
  * win_session.h — the single owner of the current document and its
@@ -48,6 +49,10 @@ typedef struct {
     WinDocMeta meta;
     BrdFile   *file;
     BrdDoc    *doc;
+    bool       diag_enabled;   /* per-type policy for the current doc */
+    uint32_t   diag_limit;     /* 0 = no cap */
+    BrdDiagLang diag_lang;     /* validator of the current doc */
+    uint32_t   diag_mode;      /* language-specific mode */
 } WinSession;
 
 void win_session_init(WinSession *s);
@@ -78,6 +83,11 @@ bool win_session_dirty(const WinSession *s);
 /* Manual per-file language; BRD_LANG_NONE stores an explicit "off" and
  * re-attaches immediately. The choice is persisted with MRU/recovery. */
 bool win_session_set_language(WinSession *s, BrdLang lang);
+
+/* Applies the per-type diagnostics policy to the current document.
+ * Returns true when the pass was attached or detached. */
+bool win_session_configure_diagnostics(WinSession *s, bool enabled,
+                                       uint32_t max_spans);
 /* Re-attaches from the stored per-file choice, or re-runs detection when
  * it is empty; used after a settings change. */
 void win_session_refresh_language(WinSession *s);

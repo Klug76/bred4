@@ -5838,6 +5838,35 @@ UTEST(Statusbar, ShowsDiagnosticCount)
     DestroyWindow(bar);
 }
 
+UTEST(Statusbar, ShowsTruncatedDiagnosticCount)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("}\n}\n}\n");
+    brd_diag_detach(g_doc);
+    ASSERT_TRUE(brd_diag_attach_limit(g_doc, BRD_DIAG_JSON,
+                                      BRD_DIAG_JSON_STRICT, 2));
+    for (int i = 0; i < 100 && brd_diag_pending(g_doc); i++)
+        brd_diag_scan_step(g_doc, 4096);
+    ASSERT_EQ(2u, brd_diag_count(g_doc));
+    ASSERT_TRUE(brd_diag_truncated(g_doc));
+
+    INITCOMMONCONTROLSEX icc = { sizeof(icc), ICC_BAR_CLASSES };
+    InitCommonControlsEx(&icc);
+    HWND bar = win_statusbar_create(GetParent(g_edit),
+                                    GetModuleHandleW(NULL));
+    ASSERT_TRUE(bar != NULL);
+    ASSERT_TRUE(win_statusbar_layout(bar, 1000, 96) > 0);
+    WinSession s = {0};
+    s.doc = g_doc;
+    s.file = g_file;
+    s.meta.encoding = BRD_ENC_UTF8;
+    win_statusbar_set_doc(bar, &s);
+    WCHAR buf[64];
+    SendMessageW(bar, SB_GETTEXTW, 4, (LPARAM)buf);
+    ASSERT_EQ(0, wcscmp(L"2+ err", buf));
+    DestroyWindow(bar);
+}
+
 UTEST(EditDiag, NextPreviousErrorMovesCaret)
 {
     ASSERT_TRUE(env_ensure());
@@ -5853,6 +5882,44 @@ UTEST(EditDiag, NextPreviousErrorMovesCaret)
     exec(BRED4CMD_PREV_ERROR, false);
     v = cur_view();
     ASSERT_EQ(0, v.caret_row);
+}
+
+UTEST(EditDiag, HoverTextOverSpanAndGutter)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("{\"a\": 1,}\n");
+    ASSERT_TRUE(brd_diag_attach(g_doc, BRD_DIAG_JSON, BRD_DIAG_JSON_STRICT));
+    for (int i = 0; i < 100 && brd_diag_pending(g_doc); i++)
+        brd_diag_scan_step(g_doc, 4096);
+    ASSERT_EQ(1u, brd_diag_count(g_doc));
+
+    float cw, lh, pl, pt, pr;
+    win_edit_debug_geometry(g_edit, g_doc, &cw, &lh, &pl, &pt, &pr);
+    WCHAR text[128];
+    int x = (int)(pl + 7.0f * cw + 1.0f);
+    int y = (int)(pt + lh * 0.5f);
+
+    ASSERT_TRUE(win_edit_debug_hover_text(g_edit, x, y, text,
+                                          (int)ARRAYSIZE(text)));
+    ASSERT_EQ(0, wcscmp(L"Trailing comma", text));
+
+    ASSERT_TRUE(win_edit_debug_hover_text(g_edit, 1, y, text,
+                                          (int)ARRAYSIZE(text)));
+    ASSERT_EQ(0, wcscmp(L"Trailing comma", text));
+
+    ASSERT_FALSE(win_edit_debug_hover_text(g_edit, (int)pl, y, text,
+                                           (int)ARRAYSIZE(text)));
+
+    win_edit_set_diag_tooltips(g_edit, false);
+    ASSERT_FALSE(win_edit_debug_hover_text(g_edit, x, y, text,
+                                           (int)ARRAYSIZE(text)));
+    win_edit_set_diag_tooltips(g_edit, true);
+    ASSERT_TRUE(win_edit_debug_hover_text(g_edit, x, y, text,
+                                          (int)ARRAYSIZE(text)));
+
+    brd_diag_detach(g_doc);
+    ASSERT_FALSE(win_edit_debug_hover_text(g_edit, x, y, text,
+                                           (int)ARRAYSIZE(text)));
 }
 
 /* A6.3/A6.4: the pane primes the visible band synchronously on set_doc,

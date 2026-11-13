@@ -21,41 +21,6 @@ static bool ckpt_ensure(BrdDiag *d, int line_count)
     return true;
 }
 
-static uint16_t state_serialize(const BrdDiag *d, uint8_t *out)
-{
-    out[0] = (uint8_t)(d->depth & 0xFF);
-    out[1] = (uint8_t)((d->depth >> 8) & 0xFF);
-    out[2] = d->comment;
-    out[3] = d->top_done ? 1 : 0;
-    uint16_t n = BRD_DIAG_CKPT_HDR;
-    for (int i = 0; i < d->depth; i++) {
-        const DiagFrame *f = &d->stack[i];
-        out[n++] = (uint8_t)((f->kind & 1u) | ((f->state & 7u) << 1));
-    }
-    return n;
-}
-
-static void state_restore(BrdDiag *d, const uint8_t *blob, uint16_t len,
-                          int row, uint32_t off)
-{
-    brd_diag_json_init(d);
-    if (!blob || len < BRD_DIAG_CKPT_HDR) return;
-    uint32_t depth = (uint32_t)blob[0] | ((uint32_t)blob[1] << 8);
-    if (depth > BRD_DIAG_DEPTH_MAX) depth = BRD_DIAG_DEPTH_MAX;
-    if (depth > (uint32_t)(len - BRD_DIAG_CKPT_HDR))
-        depth = (uint32_t)(len - BRD_DIAG_CKPT_HDR);
-    d->depth = (int)depth;
-    d->comment = blob[2] <= 2 ? blob[2] : 0;
-    d->top_done = blob[3] ? 1 : 0;
-    for (uint32_t i = 0; i < depth; i++) {
-        uint8_t b = blob[BRD_DIAG_CKPT_HDR + i];
-        d->stack[i].kind = (uint8_t)(b & 1u);
-        d->stack[i].state = (uint8_t)((b >> 1) & 7u);
-        d->stack[i].open_row = (uint32_t)row;
-        d->stack[i].open_off = off;
-    }
-}
-
 static void ckpt_store(BrdDiag *d, int row)
 {
     if (d->ckpt_full || row < 0 || (row % BRD_DIAG_CKPT_ROWS) != 0) return;
@@ -64,7 +29,11 @@ static void ckpt_store(BrdDiag *d, int row)
         return;
     }
     uint8_t blob[BRD_DIAG_CKPT_BLOB_MAX];
-    uint16_t len = state_serialize(d, blob);
+    uint16_t len = d->impl->state_save(d, blob);
+    if (!len || len > BRD_DIAG_CKPT_BLOB_MAX) {
+        d->ckpt_full = true;
+        return;
+    }
     uint32_t bi = (uint32_t)row / BRD_DIAG_CKPT_ROWS;
     DiagCkpt *c = &d->ckpts[bi];
     if (c->valid && c->len >= len) {
@@ -128,7 +97,7 @@ void brd_diag_add(BrdDiag *d, uint32_t row, uint32_t start, uint32_t end,
                   uint16_t code)
 {
     if (!d || d->failed || d->truncated) return;
-    if (d->count >= BRD_DIAG_MAX_SPANS) {
+    if (d->limit && d->count >= d->limit) {
         d->truncated = true;
         return;
     }
@@ -234,7 +203,7 @@ static void resume_pick(BrdDiag *d)
 {
     int resume = d->resume_row;
     if (resume <= 0) {
-        brd_diag_json_init(d);
+        d->impl->init(d);
         d->scan_row = 0;
         d->scan_off = 0;
         d->emit = true;
@@ -247,10 +216,10 @@ static void resume_pick(BrdDiag *d)
     while (block > 0 && !ckpt_get(d, block, &blob, &len))
         block -= BRD_DIAG_CKPT_ROWS;
     if (block <= 0 && !ckpt_get(d, 0, &blob, &len)) {
-        brd_diag_json_init(d);
+        d->impl->init(d);
         d->scan_row = 0;
     } else {
-        state_restore(d, blob, len, block, 0);
+        d->impl->state_restore(d, blob, len, block, 0);
         d->scan_row = block;
     }
     d->scan_off = 0;
@@ -264,7 +233,8 @@ static void converge(BrdDiag *d)
         const BrdDiagSpan *s = &d->tail[i];
         if (s->row < (uint32_t)d->conv_row) continue;
         if (!span_reserve(d, d->count + 1)) break;
-        if (d->count < BRD_DIAG_MAX_SPANS) d->spans[d->count++] = *s;
+        if (!d->limit || d->count < d->limit) d->spans[d->count++] = *s;
+        else d->truncated = true;
     }
     d->tail_count = 0;
     uint32_t v = d->old_valid_to;
@@ -279,15 +249,44 @@ static void converge(BrdDiag *d)
     d->gen++;
 }
 
+static const BrdDiagImpl *impl_for(BrdDiagLang lang)
+{
+    switch (lang) {
+    case BRD_DIAG_JSON: return brd_diag_json_impl();
+    default: return NULL;
+    }
+}
+
+bool brd_diag_supports(BrdDiagLang lang)
+{
+    return impl_for(lang) != NULL;
+}
+
 bool brd_diag_attach(BrdDoc *doc, BrdDiagLang lang, uint32_t mode)
 {
-    if (!doc || lang == BRD_DIAG_NONE) return false;
+    return brd_diag_attach_limit(doc, lang, mode,
+                                 BRD_DIAG_MAX_SPANS_DEFAULT);
+}
+
+bool brd_diag_attach_limit(BrdDoc *doc, BrdDiagLang lang, uint32_t mode,
+                           uint32_t max_spans)
+{
+    if (!doc) return false;
+    const BrdDiagImpl *impl = impl_for(lang);
+    if (!impl) return false;
     brd_diag_detach(doc);
     BrdDiag *d = (BrdDiag *)calloc(1, sizeof(*d));
     if (!d) return false;
     d->doc = doc;
     d->lang = (uint8_t)lang;
-    d->mode = (uint8_t)mode;
+    d->mode = mode;
+    d->impl = impl;
+    d->limit = max_spans;
+    d->state = calloc(1, impl->state_size);
+    if (!d->state) {
+        free(d);
+        return false;
+    }
     d->gen = 1;
     d->conv_row = -1;
     d->scan_version = doc->content_version;
@@ -297,7 +296,7 @@ bool brd_diag_attach(BrdDoc *doc, BrdDiagLang lang, uint32_t mode)
         brd_diag_free(d);
         return false;
     }
-    brd_diag_json_init(d);
+    impl->init(d);
     d->emit = true;
     doc->diag = d;
     ckpt_store(d, 0);
@@ -315,6 +314,7 @@ void brd_diag_free(BrdDiag *d)
 {
     if (!d) return;
     if (d->doc && d->doc->diag == d) d->doc->diag = NULL;
+    free(d->state);
     free(d->spans);
     free(d->tail);
     free(d->ckpts);
@@ -340,6 +340,45 @@ uint32_t brd_diag_gen(const BrdDoc *doc)
 uint32_t brd_diag_valid_to(const BrdDoc *doc)
 {
     return doc && doc->diag ? doc->diag->valid_to : 0;
+}
+
+bool brd_diag_truncated(const BrdDoc *doc)
+{
+    return doc && doc->diag && doc->diag->truncated;
+}
+
+const char *brd_diag_message(uint16_t code)
+{
+    switch ((BrdDiagCode)code) {
+    case BRD_DIAG_JSON_EXPECT_KEY:
+        return "Expected a property name";
+    case BRD_DIAG_JSON_EXPECT_COLON:
+        return "Expected ':'";
+    case BRD_DIAG_JSON_EXPECT_VALUE:
+        return "Expected a value";
+    case BRD_DIAG_JSON_EXPECT_COMMA:
+        return "Expected ',' or a closing bracket";
+    case BRD_DIAG_JSON_TRAILING_COMMA:
+        return "Trailing comma";
+    case BRD_DIAG_JSON_MISMATCHED_BRACKET:
+        return "Mismatched closing bracket";
+    case BRD_DIAG_JSON_UNCLOSED:
+        return "Unclosed bracket";
+    case BRD_DIAG_JSON_UNEXPECTED_CONTENT:
+        return "Unexpected content after the top-level value";
+    case BRD_DIAG_JSON_INVALID_STRING:
+        return "Unterminated string";
+    case BRD_DIAG_JSON_INVALID_ESCAPE:
+        return "Invalid escape sequence";
+    case BRD_DIAG_JSON_INVALID_NUMBER:
+        return "Invalid number";
+    case BRD_DIAG_JSON_INVALID_COMMENT:
+        return "Invalid comment";
+    case BRD_DIAG_JSON_NESTING_TOO_DEEP:
+        return "Nesting is too deep";
+    default:
+        return "Error";
+    }
 }
 
 int brd_diag_line_view(const BrdDoc *doc, int row, const BrdDiagSpan **out,
@@ -461,7 +500,7 @@ void brd_diag_note_content_change_range(BrdDoc *doc, int min_row, int max_row)
     d->eof_done = false;
     d->scan_version = doc->content_version;
     if (d->valid_to > (uint32_t)resume) d->valid_to = (uint32_t)resume;
-    if (d->count < BRD_DIAG_MAX_SPANS) d->truncated = false;
+    if (!d->limit || d->count < d->limit) d->truncated = false;
     d->gen++;
 }
 
@@ -494,8 +533,8 @@ bool brd_diag_scan_step(BrdDoc *doc, uint32_t byte_budget)
         if (d->scan_row >= line_count) {
             uint32_t col = d->scan_row > 0 && line_count > 0
                          ? (uint32_t)brd_doc_line_len(doc, line_count - 1) : 0;
-            brd_diag_json_eof(d, line_count > 0 ? line_count - 1 : 0, col,
-                              d->emit);
+            d->impl->eof(d, line_count > 0 ? line_count - 1 : 0, col,
+                         d->emit);
             d->eof_done = true;
             d->valid_to = (uint32_t)line_count;
             tail_clear(d);
@@ -505,14 +544,18 @@ bool brd_diag_scan_step(BrdDoc *doc, uint32_t byte_budget)
         }
         if (d->conv_row >= 0 && d->scan_row == d->conv_row && d->emit) {
             uint8_t blob[BRD_DIAG_CKPT_BLOB_MAX];
-            uint16_t len = state_serialize(d, blob);
-            if (len == d->conv_len && !memcmp(blob, d->conv_blob, len)) {
+            uint16_t len = d->impl->state_save(d, blob);
+            if (!len) {
+                d->conv_row = -1;
+                tail_clear(d);
+            } else if (len == d->conv_len && !memcmp(blob, d->conv_blob, len)) {
                 converge(d);
                 progress = true;
                 break;
+            } else {
+                d->conv_row = -1;
+                tail_clear(d);
             }
-            d->conv_row = -1;
-            tail_clear(d);
         }
         if (d->emit && d->scan_row >= d->resume_row
             && (d->scan_row % BRD_DIAG_CKPT_ROWS) == 0)
@@ -524,7 +567,7 @@ bool brd_diag_scan_step(BrdDoc *doc, uint32_t byte_budget)
         uint32_t n = b.len - d->scan_off;
         if (n > want) n = want;
         if (n == 0 && d->scan_off == b.len) {
-            brd_diag_json_row_end(d, d->scan_row, b.len, d->emit);
+            d->impl->row_end(d, d->scan_row, b.len, d->emit);
             d->scan_row++;
             d->scan_off = 0;
             if (d->scan_row >= d->resume_row) d->valid_to = (uint32_t)d->scan_row;
@@ -534,8 +577,8 @@ bool brd_diag_scan_step(BrdDoc *doc, uint32_t byte_budget)
             continue;
         }
         if (n == 0) break;
-        brd_diag_json_scan(d, d->scan_row, d->scan_off, b.ptr + d->scan_off, n,
-                           d->emit);
+        d->impl->scan(d, d->scan_row, d->scan_off, b.ptr + d->scan_off, n,
+                      d->emit);
         d->scan_off += n;
         used += n;
         progress = true;

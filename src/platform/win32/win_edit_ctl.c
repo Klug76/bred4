@@ -29,6 +29,7 @@ void win_edit_set_doc(HWND edit, BrdDoc *doc)
 {
     EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
     if (!st) return;
+    win_edit_tip_hide(st);
     BrdView *v = &st->view;
     wrap_anchor_clear(st);
     v->doc       = doc;
@@ -98,6 +99,7 @@ void win_edit_lex_refresh(HWND edit)
 {
     EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
     if (!st) return;
+    win_edit_tip_hide(st);
     win_edit_lex_quiet_reset();
     st->lex_chunk = 0;
     KillTimer(edit, TIMER_MARK);
@@ -109,6 +111,23 @@ void win_edit_lex_refresh(HWND edit)
     bracket_refresh(st);
     scan_timer_sync(st);
     InvalidateRect(edit, NULL, FALSE);
+}
+
+void win_edit_diag_refresh(HWND edit)
+{
+    EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
+    if (!st) return;
+    win_edit_tip_hide(st);
+    diag_prime(st);
+    InvalidateRect(edit, NULL, FALSE);
+}
+
+void win_edit_set_diag_tooltips(HWND edit, bool on)
+{
+    EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
+    if (!st || st->diag_tooltips == on) return;
+    st->diag_tooltips = on;
+    if (!on) win_edit_tip_hide(st);
 }
 
 void win_edit_debug_lex_stats(HWND edit, unsigned *out_ticks,

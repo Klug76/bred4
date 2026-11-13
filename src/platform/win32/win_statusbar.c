@@ -127,7 +127,8 @@ void win_statusbar_set_doc(HWND bar, const WinSession *session)
     uint32_t errors = session->doc ? brd_diag_count(session->doc) : 0;
     if (errors) {
         WCHAR e[24];
-        swprintf(e, ARRAYSIZE(e), L"%u err", errors);
+        bool cut = brd_diag_truncated(session->doc);
+        swprintf(e, ARRAYSIZE(e), cut ? L"%u+ err" : L"%u err", errors);
         size_t used = wcslen(diag);
         wcsncat(diag, used ? L" " : L"", ARRAYSIZE(diag) - used - 1);
         used = wcslen(diag);

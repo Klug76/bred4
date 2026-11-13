@@ -174,6 +174,13 @@ void win_edit_set_font_pt(HWND edit, int pt);
  * viewport band first, then the background scan; repaints the pane. */
 void win_edit_lex_refresh(HWND edit);
 
+/* Re-prime only the diagnostics pass (attach/detach policy changed). */
+void win_edit_diag_refresh(HWND edit);
+
+/* Per-type diagnostics tooltips (current document). Off hides a visible
+ * tooltip and suppresses the next one without touching the scan. */
+void win_edit_set_diag_tooltips(HWND edit, bool on);
+
 /* Per-pane crosshair overlay. */
 void win_edit_set_crosshair(HWND edit, bool on);
 
@@ -344,6 +351,11 @@ void win_edit_debug_geometry(HWND edit, BrdDoc *doc,
                              float *out_cell_w, float *out_line_h,
                              float *out_pad_left, float *out_pad_top,
                              float *out_pad_right);
+
+/* Text the hover tooltip would show at client (x, y), without creating a
+ * tooltip window. False when the point is not over a diagnostic span. */
+bool win_edit_debug_hover_text(HWND edit, int x, int y, WCHAR *out,
+                               int cap);
 
 /* Top-level forwards WM_ACTIVATEAPP / WM_SETTINGCHANGE here. */
 void win_edit_notify_app_active(HWND edit, bool active);

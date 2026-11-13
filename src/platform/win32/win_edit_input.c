@@ -1,6 +1,17 @@
 #include "win_edit_internal.h"
 #include "core/diag/brd_diag.h"
 
+void win_edit_tip_hide(EditState *st)
+{
+    if (!st) return;
+    if (st->tip_active && st->tip)
+        SendMessageW(st->tip, TTM_TRACKACTIVATE, FALSE,
+                     (LPARAM)&st->tip_ti);
+    st->tip_active = false;
+    st->tip_row = -1;
+    st->tip_start = 0;
+}
+
 static UINT window_dpi(HWND wnd)
 {
     HDC dc = GetDC(wnd);
@@ -11,12 +22,14 @@ static UINT window_dpi(HWND wnd)
 
 /* ── mouse ─────────────────────────────────────────────────────────── */
 
-static void pixel_to_point(EditState *st, int x, int y, int *row, int *col)
+static void pixel_to_point(EditState *st, int x, int y, int *row, int *col,
+                           bool *first_visual)
 {
     BrdView *v = &st->view;
     float cw, lh, pl, pt, pr;
     get_geo(st, &cw, &lh, &pl, &pt, &pr);
     bool ok = true;
+    if (first_visual) *first_visual = true;
 
     if (wrap_on(st)) {
         int64_t total = (int64_t)brd_wrap_total_rows(v->wrap_state);
@@ -29,10 +42,12 @@ static void pixel_to_point(EditState *st, int x, int y, int *row, int *col)
 
         BrdWrapRow wr;
         if (!brd_wrap_visual_to_row(v->wrap_state, v->doc, vr, &wr)) {
+            if (first_visual) *first_visual = false;
             *row = v->caret_row;
             *col = v->caret_col;
             return;
         }
+        if (first_visual) *first_visual = (wr.row == 0);
         int c = st->vt->pixel_to_col_slice(st->renderer, v, wr.line,
                                            vr < 0 ? 0u : (uint32_t)vr,
                                            wr.start_cell,
@@ -68,6 +83,136 @@ static void pixel_to_point(EditState *st, int x, int y, int *row, int *col)
         win_log(WIN_LOG_WARN, "hit-test failed: row %d", r);
 }
 
+static float pane_gutter_width(EditState *st)
+{
+    if (!st->vt || !st->renderer || !st->view.doc) return 0.0f;
+    return st->vt->gutter_width(st->renderer, st->view.doc);
+}
+
+static bool diag_span_at(EditState *st, int row, uint32_t col,
+                         const BrdDiagSpan **out)
+{
+    const BrdDiagSpan *spans = NULL;
+    uint32_t n = 0;
+    if (!st->view.doc
+        || brd_diag_line_view(st->view.doc, row, &spans, &n) <= 0)
+        return false;
+    for (uint32_t i = 0; i < n; i++) {
+        const BrdDiagSpan *s = &spans[i];
+        if (s->end <= s->start) {
+            if (col == s->start) {
+                *out = s;
+                return true;
+            }
+        } else if (col >= s->start && col < s->end) {
+            *out = s;
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool diag_span_first(EditState *st, int row, const BrdDiagSpan **out)
+{
+    const BrdDiagSpan *spans = NULL;
+    uint32_t n = 0;
+    if (!st->view.doc
+        || brd_diag_line_view(st->view.doc, row, &spans, &n) <= 0)
+        return false;
+    *out = &spans[0];
+    return true;
+}
+
+static bool diag_hover_target(EditState *st, int x, int y,
+                              const BrdDiagSpan **out)
+{
+    if (!st->view.doc || !st->diag_tooltips) return false;
+    float gw = pane_gutter_width(st);
+    int row = 0, col = 0;
+    uint8_t affinity = st->view.caret_affinity;
+    bool hit;
+    if (gw > 0.0f && x >= 0 && (float)x < gw) {
+        bool first = true;
+        pixel_to_point(st, x, y, &row, &col, &first);
+        hit = first && diag_span_first(st, row, out);
+    } else {
+        pixel_to_point(st, x, y, &row, &col, NULL);
+        hit = diag_span_at(st, row, (uint32_t)col, out);
+    }
+    st->view.caret_affinity = affinity;
+    return hit;
+}
+
+static void tip_ensure(EditState *st)
+{
+    if (st->headless || st->tip) return;
+    st->tip = CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, NULL,
+                              WS_POPUP | TTS_ALWAYSTIP | TTS_NOPREFIX,
+                              0, 0, 0, 0, st->self, NULL,
+                              (HINSTANCE)GetWindowLongPtrW(st->self,
+                                                           GWLP_HINSTANCE),
+                              NULL);
+    if (!st->tip) return;
+    memset(&st->tip_ti, 0, sizeof st->tip_ti);
+    st->tip_ti.cbSize = sizeof st->tip_ti;
+    st->tip_ti.uFlags = TTF_TRACK | TTF_ABSOLUTE;
+    st->tip_ti.hwnd = st->self;
+    st->tip_ti.uId = 1;
+    st->tip_ti.lpszText = st->tip_text;
+    SendMessageW(st->tip, TTM_ADDTOOLW, 0, (LPARAM)&st->tip_ti);
+    SendMessageW(st->tip, TTM_SETMAXTIPWIDTH, 0, 400);
+}
+
+static void tip_show(EditState *st, int x, int y, const BrdDiagSpan *span)
+{
+    const char *msg = brd_diag_message(span->code);
+    if (!msg || !msg[0]) msg = "Error";
+    if (MultiByteToWideChar(CP_UTF8, 0, msg, -1, st->tip_text,
+                            (int)ARRAYSIZE(st->tip_text)) <= 0)
+        return;
+    tip_ensure(st);
+    if (!st->tip) return;
+
+    POINT pt = { x, y };
+    ClientToScreen(st->self, &pt);
+    UINT dpi = window_dpi(st->self);
+    pt.x += MulDiv(16, (int)dpi, 96);
+    pt.y += MulDiv(20, (int)dpi, 96);
+    MONITORINFO mi;
+    memset(&mi, 0, sizeof mi);
+    mi.cbSize = sizeof mi;
+    if (GetMonitorInfoW(MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST),
+                        &mi)) {
+        int w = MulDiv(240, (int)dpi, 96);
+        int h = MulDiv(48, (int)dpi, 96);
+        if (pt.x + w > mi.rcWork.right) pt.x = mi.rcWork.right - w;
+        if (pt.y + h > mi.rcWork.bottom)
+            pt.y -= h + MulDiv(40, (int)dpi, 96);
+        if (pt.x < mi.rcWork.left) pt.x = mi.rcWork.left;
+        if (pt.y < mi.rcWork.top) pt.y = mi.rcWork.top;
+    }
+    SendMessageW(st->tip, TTM_UPDATETIPTEXTW, 0, (LPARAM)&st->tip_ti);
+    SendMessageW(st->tip, TTM_TRACKPOSITION, 0,
+                 MAKELPARAM((short)pt.x, (short)pt.y));
+    SendMessageW(st->tip, TTM_TRACKACTIVATE, TRUE, (LPARAM)&st->tip_ti);
+    st->tip_active = true;
+    st->tip_row = (int32_t)span->row;
+    st->tip_start = span->start;
+}
+
+static void tip_update(EditState *st, int x, int y)
+{
+    const BrdDiagSpan *span = NULL;
+    if (!diag_hover_target(st, x, y, &span)) {
+        win_edit_tip_hide(st);
+        return;
+    }
+    if (st->tip_active && st->tip_row == (int32_t)span->row
+        && st->tip_start == span->start)
+        return;
+    tip_show(st, x, y, span);
+}
+
 static void drag_update(EditState *st, int x, int y)
 {
     BrdView *v = &st->view;
@@ -75,7 +220,7 @@ static void drag_update(EditState *st, int x, int y)
 
     prof_begin(st);
     int row, col;
-    pixel_to_point(st, x, y, &row, &col);
+    pixel_to_point(st, x, y, &row, &col, NULL);
 
     if (st->drag_block && wrap_on(st))
         st->drag_block = false;
@@ -813,12 +958,13 @@ static bool edit_char_input(EditState *st, WCHAR ch, bool shift)
 static bool edit_mouse_down(EditState *st, int x, int y, bool shift, bool alt)
 {
     if (!st->view.doc || !st->renderer) return false;
+    win_edit_tip_hide(st);
     prof_begin(st);
     edit_focus_window(st);
     st->pending_high = 0;
 
     int row, col;
-    pixel_to_point(st, x, y, &row, &col);
+    pixel_to_point(st, x, y, &row, &col, NULL);
     BrdView *v = &st->view;
 
     if (shift) {
@@ -1014,11 +1160,17 @@ LRESULT CALLBACK edit_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         st->vt   = win_edit_renderer_d2d();
         st->self = wnd;
         st->show_line_numbers = true;
+        st->diag_tooltips = true;
         SetWindowLongPtrW(wnd, GWLP_USERDATA, (LONG_PTR)st);
         return TRUE;
 
     case WM_NCDESTROY:
         if (st) {
+            win_edit_tip_hide(st);
+            if (st->tip) {
+                DestroyWindow(st->tip);
+                st->tip = NULL;
+            }
             if (st->renderer) st->vt->destroy(st->renderer);
             brd_wrap_destroy(st->wrap_layout);
             free(st);
@@ -1074,6 +1226,7 @@ LRESULT CALLBACK edit_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
 
     case WM_VSCROLL: {
         if (!st->view.doc) break;
+        win_edit_tip_hide(st);
         lex_quiet_touch();
         int32_t vp = visible_rows(st);
         int32_t target = st->view.v_scroll;
@@ -1105,6 +1258,7 @@ LRESULT CALLBACK edit_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
 
     case WM_HSCROLL: {
         if (!st->view.doc) break;
+        win_edit_tip_hide(st);
         lex_quiet_touch();
         int32_t vp = visible_cells(st);
         int32_t target = st->view.h_scroll;
@@ -1133,6 +1287,7 @@ LRESULT CALLBACK edit_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
     }
 
     case WM_MOUSEWHEEL:
+        win_edit_tip_hide(st);
         if (edit_wheel(st, LOWORD(wp), (int)(short)HIWORD(wp)))
             return 0;
         break;
@@ -1148,6 +1303,7 @@ LRESULT CALLBACK edit_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
 
     case WM_CONTEXTMENU: {
         if (!st->view.doc || !st->renderer) return 0;
+        win_edit_tip_hide(st);
         if (lp == (LPARAM)-1) {
             if (!st->has_focus) edit_focus_window(st);
             send_context_menu(wnd, st);
@@ -1162,7 +1318,7 @@ LRESULT CALLBACK edit_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         GetClientRect(wnd, &cr);
         if (PtInRect(&cr, client)) {
             int row, col;
-            pixel_to_point(st, client.x, client.y, &row, &col);
+            pixel_to_point(st, client.x, client.y, &row, &col, NULL);
             if (!point_in_selection(st, row, col, client.x)) {
                 drop_block(st);
                 brd_view_clear_selection(&st->view);
@@ -1184,6 +1340,7 @@ LRESULT CALLBACK edit_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_LBUTTONDOWN: {
         int x = (int)(short)LOWORD(lp);
         int y = (int)(short)HIWORD(lp);
+        win_edit_tip_hide(st);
         lex_quiet_touch();
         if (edit_mouse_down(st, x, y, (wp & MK_SHIFT) != 0,
                             edit_key_alt(st, 0)))
@@ -1192,17 +1349,41 @@ LRESULT CALLBACK edit_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
     }
 
     case WM_MOUSEMOVE: {
-        if (!st->dragging || !st->view.doc) break;
-        lex_quiet_touch();
         int x = (int)(short)LOWORD(lp);
         int y = (int)(short)HIWORD(lp);
-        st->last_cursor.x = x;
-        st->last_cursor.y = y;
-        autoscroll_arm(st, x, y);
-        drag_update(st, x, y);
-        autoscroll_drive(st);
-        return 0;
+        if (st->dragging) {
+            win_edit_tip_hide(st);
+            if (!st->view.doc) break;
+            lex_quiet_touch();
+            st->last_cursor.x = x;
+            st->last_cursor.y = y;
+            autoscroll_arm(st, x, y);
+            drag_update(st, x, y);
+            autoscroll_drive(st);
+            return 0;
+        }
+        if (!st->view.doc) {
+            win_edit_tip_hide(st);
+            break;
+        }
+        if (!st->headless) {
+            if (!st->tip_tracking) {
+                TRACKMOUSEEVENT tme;
+                memset(&tme, 0, sizeof tme);
+                tme.cbSize = sizeof tme;
+                tme.dwFlags = TME_LEAVE;
+                tme.hwndTrack = st->self;
+                if (TrackMouseEvent(&tme)) st->tip_tracking = true;
+            }
+            tip_update(st, x, y);
+        }
+        break;
     }
+
+    case WM_MOUSELEAVE:
+        st->tip_tracking = false;
+        win_edit_tip_hide(st);
+        return 0;
 
     case WM_LBUTTONUP:
         edit_mouse_up(st);
@@ -1216,6 +1397,7 @@ LRESULT CALLBACK edit_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
 
     case WM_LBUTTONDBLCLK: {
         if (!st->view.doc || !st->renderer) break;
+        win_edit_tip_hide(st);
         edit_focus_window(st);
         DWORD now = st->headless ? (st->headless_time += 1000)
                                  : GetMessageTime();
@@ -1223,7 +1405,7 @@ LRESULT CALLBACK edit_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         int x = (int)(short)LOWORD(lp);
         int y = (int)(short)HIWORD(lp);
         int row, col;
-        pixel_to_point(st, x, y, &row, &col);
+        pixel_to_point(st, x, y, &row, &col, NULL);
         BrdView *v = &st->view;
 
         if (st->last_dblclk
@@ -1261,6 +1443,7 @@ LRESULT CALLBACK edit_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_KEYDOWN:
     case WM_SYSKEYDOWN: {
         if (!st->view.doc) break;
+        win_edit_tip_hide(st);
         lex_quiet_touch();
         UINT vk = (UINT)wp;
         bool ctrl  = edit_key_ctrl(st);
@@ -1281,12 +1464,14 @@ LRESULT CALLBACK edit_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         break;
 
     case WM_CHAR:
+        win_edit_tip_hide(st);
         lex_quiet_touch();
         if (edit_char_input(st, (WCHAR)wp, edit_key_shift(st)))
             return 0;
         break;
 
     case BRED4WM_DOC_APPLY:
+        win_edit_tip_hide(st);
         if (st->view.doc) {
             /* another pane edited the shared document: correct this
              * pane's caret/selection; scroll only clamps in place */
@@ -1320,6 +1505,7 @@ LRESULT CALLBACK edit_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
 
     case BRED4WM_DIAG_PUBLISHED:
+        win_edit_tip_hide(st);
         InvalidateRect(wnd, NULL, FALSE);
         return 0;
 
@@ -1334,6 +1520,7 @@ LRESULT CALLBACK edit_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
 
     case WM_KILLFOCUS:
+        win_edit_tip_hide(st);
         edit_lose_focus(st, (HWND)wp);
         return 0;
 
@@ -1352,6 +1539,18 @@ void win_edit_debug_char(HWND edit, WCHAR ch, bool shift)
 {
     EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
     if (st) edit_char_input(st, ch, shift);
+}
+
+bool win_edit_debug_hover_text(HWND edit, int x, int y, WCHAR *out, int cap)
+{
+    EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
+    if (!st || !out || cap <= 0) return false;
+    out[0] = 0;
+    const BrdDiagSpan *span = NULL;
+    if (!diag_hover_target(st, x, y, &span)) return false;
+    const char *msg = brd_diag_message(span->code);
+    if (!msg || !msg[0]) return false;
+    return MultiByteToWideChar(CP_UTF8, 0, msg, -1, out, cap) > 0;
 }
 
 void win_edit_debug_click(HWND edit, int x, int y, bool shift, bool alt)

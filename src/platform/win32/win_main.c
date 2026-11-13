@@ -93,11 +93,31 @@ static void highlight_policy_apply(void)
     }
 }
 
+/* Per-type diagnostics policy for the current document. The scan follows
+ * the file's detected language; the preferences only switch it off. */
+static bool diag_policy_apply(void)
+{
+    if (!g_session.doc) return false;
+    char utf8[MAX_PATH * 3] = "";
+    if (g_session.meta.path[0])
+        WideCharToMultiByte(CP_UTF8, 0, g_session.meta.path, -1, utf8,
+                            (int)sizeof(utf8), NULL, NULL);
+    const char *path = utf8[0] ? utf8 : "untitled.txt";
+    const WinSettings *prefs = win_prefs_get();
+    bool enabled = win_prefs_diag_for_path(prefs, path);
+    bool tips = enabled && win_prefs_diag_tip_for_path(prefs, path);
+    for (int i = 0; i < 2; i++)
+        if (g_panes[i]) win_edit_set_diag_tooltips(g_panes[i], tips);
+    return win_session_configure_diagnostics(&g_session, enabled,
+                                             BRD_DIAG_MAX_SPANS_DEFAULT);
+}
+
 void panes_set_doc(BrdDoc *doc)
 {
     /* The policy may override the install-pass language; settle it before
      * the prime so the first paint sees the final tier-A scan. */
     highlight_policy_apply();
+    diag_policy_apply();
     for (int i = 0; i < 2; i++)
         if (g_panes[i]) win_edit_set_doc(g_panes[i], doc);
     win_ui_apply_all(&g_ui, g_panes, g_split_on);
@@ -565,49 +585,127 @@ static void current_type_label(WCHAR *out, size_t cap)
     CharLowerBuffW(out, (DWORD)wcslen(out));
 }
 
-static void settings_flow(void)
+static bool type_hl_differs(const WinTypeSyntax *a, const WinTypeSyntax *b)
 {
-    WinSettings s = *win_prefs_get();
-    WCHAR type[40];
-    current_type_label(type, ARRAYSIZE(type));
+    uint8_t am = a ? a->mode : WIN_HL_AUTO;
+    uint8_t bm = b ? b->mode : WIN_HL_AUTO;
+    if (am != bm) return true;
+    if (am != WIN_HL_ON) return false;
+    int32_t al = a ? a->lang : -1;
+    int32_t bl = b ? b->lang : -1;
+    return al != bl;
+}
 
-    win_modal_enter();
-    INT_PTR rc = win_dlg_settings(g_main, g_inst, &s, type);
-    win_modal_leave();
-    if (rc != IDOK) return;
+static bool types_hl_differ(const WinSettings *a, const WinSettings *b)
+{
+    for (uint8_t i = 0; i < a->type_count; i++)
+        if (type_hl_differs(&a->types[i],
+                            win_prefs_type(b, a->types[i].ext)))
+            return true;
+    for (uint8_t i = 0; i < b->type_count; i++)
+        if (type_hl_differs(win_prefs_type(a, b->types[i].ext),
+                            &b->types[i]))
+            return true;
+    return false;
+}
 
-    const WinSettings *old = win_prefs_get();
-    if (win_prefs_equal(&s, old)) return;
+static bool types_diag_differ(const WinSettings *a, const WinSettings *b,
+                              bool tips)
+{
+    for (uint8_t i = 0; i < a->type_count; i++) {
+        const WinTypeSyntax *x = &a->types[i];
+        const WinTypeSyntax *y = win_prefs_type(b, x->ext);
+        uint8_t xv = tips ? x->diag_tip : x->diag;
+        uint8_t yv = y ? (tips ? y->diag_tip : y->diag) : WIN_DIAG_DEFAULT;
+        if ((xv == WIN_DIAG_OFF) != (yv == WIN_DIAG_OFF)) return true;
+    }
+    for (uint8_t i = 0; i < b->type_count; i++) {
+        const WinTypeSyntax *y = &b->types[i];
+        const WinTypeSyntax *x = win_prefs_type(a, y->ext);
+        uint8_t xv = x ? (tips ? x->diag_tip : x->diag) : WIN_DIAG_DEFAULT;
+        uint8_t yv = tips ? y->diag_tip : y->diag;
+        if ((xv == WIN_DIAG_OFF) != (yv == WIN_DIAG_OFF)) return true;
+    }
+    return false;
+}
 
-    bool nums_changed = s.show_line_numbers != old->show_line_numbers;
-    bool brackets_changed = s.highlight_brackets != old->highlight_brackets;
-    bool theme_changed = s.dark_theme != old->dark_theme;
-    bool font_changed = s.font_pt != old->font_pt;
-    bool hl_changed = s.syntax_highlight != old->syntax_highlight
-                   || s.type_count != old->type_count
-                   || memcmp(s.types, old->types, sizeof s.types) != 0;
-    if (!win_prefs_set(&s))
-        win_log(WIN_LOG_WARN, "settings: save failed");
-    win_find_set_avoid_occlusion(s.find_avoid_occlusion);
+static bool settings_apply(const WinSettings *old, const WinSettings *s)
+{
+    if (!old || !s) return false;
+    if (win_prefs_equal(old, s)) return true;
+
+    bool nums_changed = s->show_line_numbers != old->show_line_numbers;
+    bool brackets_changed = s->highlight_brackets != old->highlight_brackets;
+    bool theme_changed = s->dark_theme != old->dark_theme;
+    bool font_changed = s->font_pt != old->font_pt;
+    bool hl_changed = s->syntax_highlight != old->syntax_highlight
+                   || types_hl_differ(s, old);
+    bool diag_changed = types_diag_differ(s, old, false);
+    bool tip_changed = types_diag_differ(s, old, true);
+    bool saved = win_prefs_set(s);
+    if (!saved) win_log(WIN_LOG_WARN, "settings: save failed");
+    win_find_set_avoid_occlusion(s->find_avoid_occlusion);
     if (nums_changed || brackets_changed || font_changed) {
-        g_ui.line_numbers = s.show_line_numbers;
-        g_ui.brackets = s.highlight_brackets;
-        g_ui.font_pt = s.font_pt;
+        g_ui.line_numbers = s->show_line_numbers;
+        g_ui.brackets = s->highlight_brackets;
+        g_ui.font_pt = s->font_pt;
         win_ui_apply_all(&g_ui, g_panes, g_split_on);
         if (nums_changed) view_menu_update_state();
     }
     if (theme_changed) {
-        g_ui.theme = s.dark_theme ? WIN_THEME_DARK : WIN_THEME_LIGHT;
+        g_ui.theme = s->dark_theme ? WIN_THEME_DARK : WIN_THEME_LIGHT;
         win_ui_apply_all(&g_ui, g_panes, g_split_on);
     }
     if (hl_changed) {
         win_session_refresh_language(&g_session);
         highlight_policy_apply();
         syntax_menu_update_state();
+    }
+    if (diag_changed || tip_changed) {
+        bool pass_changed = diag_policy_apply();
+        if (pass_changed) {
+            win_statusbar_set_doc(g_status, &g_session);
+            if (!hl_changed) {
+                for (int i = 0; i < 2; i++)
+                    if (g_panes[i])
+                        win_edit_diag_refresh(g_panes[i]);
+            }
+        }
+    }
+    if (hl_changed) {
         for (int i = 0; i < 2; i++)
             if (g_panes[i])
                 win_edit_lex_refresh(g_panes[i]);
     }
+    return saved;
+}
+
+typedef struct {
+    WinSettings applied;
+} SettingsApplyState;
+
+static bool settings_apply_cb(void *ctx, const WinSettings *values)
+{
+    SettingsApplyState *st = (SettingsApplyState *)ctx;
+    if (!st || !values) return false;
+    bool ok = settings_apply(&st->applied, values);
+    if (ok) st->applied = *values;
+    return ok;
+}
+
+static void settings_flow(void)
+{
+    WinSettings s = *win_prefs_get();
+    SettingsApplyState st = { .applied = s };
+    WCHAR type[40];
+    current_type_label(type, ARRAYSIZE(type));
+
+    win_modal_enter();
+    INT_PTR rc = win_dlg_settings(g_main, g_inst, &s, type,
+                                  settings_apply_cb, &st);
+    win_modal_leave();
+    if (rc != IDOK) return;
+    settings_apply(&st.applied, &s);
 }
 
 /* Menu/toolbar language pick: 0 = auto, -1 = off, >0 = BrdLang. */

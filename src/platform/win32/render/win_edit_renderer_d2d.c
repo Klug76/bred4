@@ -1195,6 +1195,34 @@ static void draw_gutter_number(EditRenderer *r, const BrdView *view,
     brd_dw_text_layout_release(layout);
 }
 
+static bool gutter_mark_rect(const EditRenderer *r, const BrdDoc *doc,
+                             float top_y, float *x, float *y, float *w,
+                             float *h)
+{
+    if (gutter_draw_w(r, doc) <= 0.0f || r->cell_w <= 0.0f) return false;
+    float size = r->cell_w * 0.5f;
+    if (size < 3.0f) size = 3.0f;
+    if (size > 8.0f) size = 8.0f;
+    *x = (r->cell_w - size) * 0.5f;
+    if (*x < 0.0f) *x = 0.0f;
+    *y = top_y + (r->line_h - size) * 0.5f;
+    *w = size;
+    *h = size;
+    return true;
+}
+
+static void draw_gutter_diag_marker(EditRenderer *r, const BrdView *view,
+                                    int row, float top_y)
+{
+    if (!view->doc || !r->brush_error) return;
+    const BrdDiagSpan *spans = NULL;
+    uint32_t n = 0;
+    if (brd_diag_line_view(view->doc, row, &spans, &n) <= 0) return;
+    float x, y, w, h;
+    if (!gutter_mark_rect(r, view->doc, top_y, &x, &y, &w, &h)) return;
+    brd_d2d_target_fill_rect(r->rt, x, y, w, h, r->brush_error);
+}
+
 /* ── wrap view helpers ──────────────────────────────────────────────── */
 
 /* Content cell of the caret on its logical line. */
@@ -1672,10 +1700,13 @@ static bool d2d_paint_rows(EditRenderer *r, const BrdView *view,
             BrdWrapRow wr;
             if (!brd_wrap_visual_to_row(view->wrap_state, view->doc, v, &wr))
                 break;
-            if (wr.row == 0)
+            if (wr.row == 0) {
                 draw_gutter_number(r, view, wr.line, top_y);
+                draw_gutter_diag_marker(r, view, wr.line, top_y);
+            }
         } else {
             draw_gutter_number(r, view, (int)v, top_y);
+            draw_gutter_diag_marker(r, view, (int)v, top_y);
         }
     }
 
@@ -1901,6 +1932,43 @@ static uint32_t d2d_record_diag_runs(EditRenderer *r, const BrdView *view,
     if (!c) return 0;
     float top_y = PAD_TOP_PX + (float)(row - view->v_scroll) * r->line_h;
     return diag_runs_for_row(r, view, c, row, top_y, out, max);
+}
+
+static uint32_t d2d_record_gutter_marks(EditRenderer *r,
+                                        const BrdView *view,
+                                        BrdGutterMark *out, uint32_t max)
+{
+    if (!view || !view->doc || !out || max == 0) return 0;
+    bool wrap = view_wrap(view);
+    int64_t first_v = view->v_scroll;
+    int64_t total = wrap ? (int64_t)brd_wrap_total_rows(view->wrap_state)
+                         : (int64_t)view->doc->line_count;
+    int64_t last_v = first_v + (int64_t)viewport_rows(r);
+    if (last_v > total) last_v = total;
+    uint32_t got = 0;
+    for (int64_t v = first_v; v < last_v && got < max; v++) {
+        int row;
+        if (wrap) {
+            BrdWrapRow wr;
+            if (!brd_wrap_visual_to_row(view->wrap_state, view->doc, v, &wr))
+                break;
+            if (wr.row != 0) continue;
+            row = wr.line;
+        } else {
+            row = (int)v;
+        }
+        const BrdDiagSpan *spans = NULL;
+        uint32_t n = 0;
+        if (brd_diag_line_view(view->doc, row, &spans, &n) <= 0) continue;
+        float top_y = PAD_TOP_PX + (float)(v - first_v) * r->line_h;
+        BrdGutterMark *m = &out[got];
+        if (!gutter_mark_rect(r, view->doc, top_y, &m->x, &m->y,
+                              &m->w, &m->h))
+            continue;
+        m->row = (UINT32)row;
+        got++;
+    }
+    return got;
 }
 #endif /* BRED4_RENDER_DIAGNOSTICS */
 
@@ -2229,6 +2297,11 @@ static void d2d_get_geometry(EditRenderer *r, const BrdDoc *doc,
     *out_pad_right = r ? PAD_RIGHT_CELLS * r->cell_w : 16.0f;
 }
 
+static float d2d_gutter_width(EditRenderer *r, const BrdDoc *doc)
+{
+    return r ? gutter_draw_w(r, doc) : 0.0f;
+}
+
 static const EditRendererVtbl k_vtbl = {
     .create                      = d2d_create,
     .destroy                     = d2d_destroy,
@@ -2241,6 +2314,7 @@ static const EditRendererVtbl k_vtbl = {
     .set_theme                   = d2d_set_theme,
     .draw                        = d2d_draw,
     .get_geometry                = d2d_get_geometry,
+    .gutter_width                = d2d_gutter_width,
     .pixel_to_col                = d2d_pixel_to_col,
     .pixel_to_col_slice          = d2d_pixel_to_col_slice,
     .col_step                    = d2d_col_step,
@@ -2249,6 +2323,7 @@ static const EditRendererVtbl k_vtbl = {
     .record_row_glyphs           = d2d_record_row_glyphs,
     .record_row_glyphs_at        = d2d_record_row_glyphs_at,
     .record_diag_runs            = d2d_record_diag_runs,
+    .record_gutter_marks         = d2d_record_gutter_marks,
     .render_png                  = d2d_render_png,
     .debug_slice_overflows       = d2d_debug_slice_overflows,
     .debug_slice_overflows_reset = d2d_debug_slice_overflows_reset,

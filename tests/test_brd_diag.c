@@ -462,9 +462,9 @@ UTEST_F(DiagFixture, deep_nesting)
                            BRD_DIAG_JSON_NESTING_TOO_DEEP) >= 1);
 }
 
-UTEST_F(DiagFixture, error_cap)
+UTEST_F(DiagFixture, error_cap_default)
 {
-    enum { N = 1100 };
+    enum { N = 150 };
     char *text = (char *)malloc((size_t)N * 2 + 1);
     ASSERT_TRUE(text != NULL);
     size_t n = 0;
@@ -476,7 +476,63 @@ UTEST_F(DiagFixture, error_cap)
     ASSERT_TRUE(open_text(utest_fixture, text, BRD_DIAG_JSON_STRICT));
     free(text);
     ASSERT_TRUE(scan_all(utest_fixture->doc));
-    ASSERT_EQ(BRD_DIAG_MAX_SPANS, brd_diag_count(utest_fixture->doc));
+    ASSERT_EQ(BRD_DIAG_MAX_SPANS_DEFAULT,
+              brd_diag_count(utest_fixture->doc));
+    ASSERT_TRUE(brd_diag_truncated(utest_fixture->doc));
+}
+
+UTEST_F(DiagFixture, error_cap_exact)
+{
+    enum { N = 100 };
+    char *text = (char *)malloc((size_t)N * 2 + 1);
+    ASSERT_TRUE(text != NULL);
+    size_t n = 0;
+    for (int i = 0; i < N; i++) {
+        text[n++] = '}';
+        text[n++] = '\n';
+    }
+    text[n] = 0;
+    ASSERT_TRUE(open_text(utest_fixture, text, BRD_DIAG_JSON_STRICT));
+    free(text);
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ((uint32_t)N, brd_diag_count(utest_fixture->doc));
+    ASSERT_FALSE(brd_diag_truncated(utest_fixture->doc));
+}
+
+UTEST_F(DiagFixture, error_cap_custom)
+{
+    ASSERT_TRUE(open_text(utest_fixture, "}\n}\n}\n",
+                          BRD_DIAG_JSON_STRICT));
+    brd_diag_detach(utest_fixture->doc);
+    ASSERT_TRUE(brd_diag_attach_limit(utest_fixture->doc, BRD_DIAG_JSON,
+                                      BRD_DIAG_JSON_STRICT, 2));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(2u, brd_diag_count(utest_fixture->doc));
+    ASSERT_TRUE(brd_diag_truncated(utest_fixture->doc));
+}
+
+UTEST_F(DiagFixture, supports_languages)
+{
+    ASSERT_TRUE(brd_diag_supports(BRD_DIAG_JSON));
+    ASSERT_FALSE(brd_diag_supports(BRD_DIAG_NONE));
+    ASSERT_FALSE(brd_diag_supports((BrdDiagLang)99));
+
+    ASSERT_TRUE(open_text(utest_fixture, "{}\n", BRD_DIAG_JSON_STRICT));
+    brd_diag_detach(utest_fixture->doc);
+    ASSERT_FALSE(brd_diag_attach(utest_fixture->doc, (BrdDiagLang)99, 0));
+    ASSERT_TRUE(utest_fixture->doc->diag == NULL);
+}
+
+UTEST_F(DiagFixture, messages)
+{
+    (void)utest_fixture;
+    for (uint16_t code = 1; code <= BRD_DIAG_JSON_NESTING_TOO_DEEP; code++) {
+        const char *m = brd_diag_message(code);
+        ASSERT_TRUE(m != NULL && m[0] != 0);
+    }
+    ASSERT_EQ(0, strcmp(brd_diag_message(BRD_DIAG_JSON_TRAILING_COMMA),
+                        "Trailing comma"));
+    ASSERT_TRUE(brd_diag_message(0xFFFFu)[0] != 0);
 }
 
 UTEST_F(DiagFixture, detach_clears)

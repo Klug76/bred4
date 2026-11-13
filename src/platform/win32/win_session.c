@@ -49,22 +49,45 @@ static uint32_t json_mode_for_path(const char *path)
     return BRD_DIAG_JSON_STRICT;
 }
 
-static void attach_lang(BrdDoc *doc, BrdLang lang, const char *path_utf8)
+static BrdDiagLang diag_lang_for(BrdLang lang)
 {
-    brd_lex_attach(doc, lang);
-    if (lang == BRD_LANG_JSON)
-        brd_diag_attach(doc, BRD_DIAG_JSON, json_mode_for_path(path_utf8));
+    switch (lang) {
+    case BRD_LANG_JSON: return BRD_DIAG_JSON;
+    default: return BRD_DIAG_NONE;
+    }
+}
+
+static uint32_t diag_mode_for(BrdDiagLang lang, const char *path_utf8)
+{
+    if (lang == BRD_DIAG_JSON) return json_mode_for_path(path_utf8);
+    return 0;
+}
+
+static void diag_sync(WinSession *s, BrdLang lang, const char *path_utf8)
+{
+    s->diag_lang = diag_lang_for(lang);
+    if (s->diag_lang != BRD_DIAG_NONE)
+        s->diag_mode = diag_mode_for(s->diag_lang, path_utf8);
+    if (s->diag_enabled && brd_diag_supports(s->diag_lang))
+        brd_diag_attach_limit(s->doc, s->diag_lang, s->diag_mode,
+                              s->diag_limit);
     else
-        brd_diag_detach(doc);
+        brd_diag_detach(s->doc);
+}
+
+static void attach_lang(WinSession *s, BrdLang lang, const char *path_utf8)
+{
+    brd_lex_attach(s->doc, lang);
+    diag_sync(s, lang, path_utf8);
 }
 
 /* Per-file language wins; "" means auto (name, then first-line sniff, with
  * the .csv delimiter dialect selected from the first line). Binary files
  * never get an automatic language (Unity .asset/.meta). */
-static void attach_language(BrdDoc *doc, const WCHAR *path,
+static void attach_language(WinSession *s, const WCHAR *path,
                             const char *lang_name, bool is_binary)
 {
-    if (!doc) return;
+    if (!s || !s->doc) return;
     char utf8[MAX_PATH * 3];
     const char *path_utf8 = NULL;
     if (path && path[0]) {
@@ -74,18 +97,18 @@ static void attach_language(BrdDoc *doc, const WCHAR *path,
     }
     if (lang_name && lang_name[0]) {
         if (strcmp(lang_name, "none") == 0)
-            attach_lang(doc, BRD_LANG_NONE, path_utf8);
+            attach_lang(s, BRD_LANG_NONE, path_utf8);
         else
-            attach_lang(doc, brd_lang_from_name(lang_name), path_utf8);
+            attach_lang(s, brd_lang_from_name(lang_name), path_utf8);
         return;
     }
     if (is_binary) {
-        attach_lang(doc, BRD_LANG_NONE, path_utf8);
+        attach_lang(s, BRD_LANG_NONE, path_utf8);
         return;
     }
-    BrdLineBytes lb = brd_doc_line_bytes(doc, 0);
+    BrdLineBytes lb = brd_doc_line_bytes(s->doc, 0);
     BrdLang lang = brd_lang_detect(path_utf8, (const char *)lb.ptr, lb.len);
-    attach_lang(doc, lang, path_utf8);
+    attach_lang(s, lang, path_utf8);
 }
 
 static void session_release(WinSession *s)
@@ -131,6 +154,9 @@ void win_session_init(WinSession *s)
 {
     memset(s, 0, sizeof(*s));
     s->meta.mru_encoding = BRD_ENC_AUTO;
+    s->diag_enabled = true;
+    s->diag_limit = BRD_DIAG_MAX_SPANS_DEFAULT;
+    s->diag_lang = BRD_DIAG_NONE;
 }
 
 void win_session_destroy(WinSession *s)
@@ -150,7 +176,7 @@ void win_session_install_new(WinSession *s, BrdDoc *doc)
     s->meta.encoding = BRD_ENC_UTF8;
     s->meta.eol_policy = BRD_EOL_NONE;
     if (doc) doc->paste_eol = BRD_EOL_CRLF;
-    attach_language(doc, NULL, NULL, false);
+    attach_language(s, NULL, NULL, false);
 }
 
 void win_session_install_file(WinSession *s, BrdFile *file, BrdDoc *doc,
@@ -178,7 +204,7 @@ void win_session_install_file(WinSession *s, BrdFile *file, BrdDoc *doc,
         s->meta.lang[sizeof(s->meta.lang) - 1] = 0;
     }
     s->meta.disk = disk ? *disk : win_file_stat(s->meta.path);
-    attach_language(doc, s->meta.path, s->meta.lang,
+    attach_language(s, s->meta.path, s->meta.lang,
                     file && file->is_binary);
 }
 
@@ -210,7 +236,7 @@ void win_session_install_recovery(WinSession *s, BrdFile *file, BrdDoc *doc,
     s->meta.saved_once = true;
     if (doc && info->eol_policy != BRD_EOL_NONE)
         doc->paste_eol = info->eol_policy;
-    attach_language(doc, s->meta.path, s->meta.lang,
+    attach_language(s, s->meta.path, s->meta.lang,
                     file && file->is_binary);
 }
 
@@ -309,15 +335,30 @@ bool win_session_set_language(WinSession *s, BrdLang lang)
 {
     if (!s || !s->doc) return false;
     snprintf(s->meta.lang, sizeof(s->meta.lang), "%s", brd_lang_name(lang));
-    attach_language(s->doc, s->meta.path, s->meta.lang,
+    attach_language(s, s->meta.path, s->meta.lang,
                     s->file && s->file->is_binary);
+    return true;
+}
+
+bool win_session_configure_diagnostics(WinSession *s, bool enabled,
+                                       uint32_t max_spans)
+{
+    if (!s) return false;
+    bool changed = s->diag_enabled != enabled || s->diag_limit != max_spans;
+    s->diag_enabled = enabled;
+    s->diag_limit = max_spans;
+    if (!changed || !s->doc) return false;
+    if (enabled && brd_diag_supports(s->diag_lang))
+        brd_diag_attach_limit(s->doc, s->diag_lang, s->diag_mode, max_spans);
+    else
+        brd_diag_detach(s->doc);
     return true;
 }
 
 void win_session_refresh_language(WinSession *s)
 {
     if (!s || !s->doc) return;
-    attach_language(s->doc, s->meta.path, s->meta.lang,
+    attach_language(s, s->meta.path, s->meta.lang,
                     s->file && s->file->is_binary);
 }
 
@@ -325,7 +366,7 @@ void win_session_set_language_auto(WinSession *s)
 {
     if (!s || !s->doc) return;
     s->meta.lang[0] = 0;
-    attach_language(s->doc, s->meta.path, NULL,
+    attach_language(s, s->meta.path, NULL,
                     s->file && s->file->is_binary);
 }
 
