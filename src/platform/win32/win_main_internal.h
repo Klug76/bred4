@@ -141,6 +141,7 @@ enum {
 
 /* Functions used across the win_main TUs. */
 void panes_set_doc(BrdDoc *doc);
+void win_main_apply_language_policy(void);
 void recovery_forget(void);
 double qpc_ms(LARGE_INTEGER from, LARGE_INTEGER to);
 int dlg_buttons(PCWSTR icon, const WCHAR *instruction, const WCHAR *content, const TASKDIALOG_BUTTON *btns, UINT n, int default_id, int cancel_id);

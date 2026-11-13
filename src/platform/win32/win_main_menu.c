@@ -291,8 +291,9 @@ void build_menus(HINSTANCE inst)
         { FVIRTKEY | FCONTROL,          'H', IDM_SEARCH_REPLACE },
         { FVIRTKEY,                     VK_F3, IDM_SEARCH_FIND_NEXT },
         { FVIRTKEY | FSHIFT,            VK_F3, IDM_SEARCH_FIND_PREV },
+        { FVIRTKEY | FALT,              VK_RETURN, IDM_TOOLS_SETTINGS },
     };
-    g_accel = CreateAcceleratorTableW(acc, 8);
+    g_accel = CreateAcceleratorTableW(acc, 9);
     if (!g_accel)
         win_log(WIN_LOG_ERROR, "menu: accelerator table failed");
     (void)inst;

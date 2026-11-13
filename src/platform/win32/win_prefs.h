@@ -34,8 +34,11 @@ typedef enum {
     WIN_DIAG_OFF     = 2,
 } WinDiagMode;
 
-#define WIN_PREFS_TYPE_MAX 16
+/* In-memory capacity only; settings.ini is a plain key/value list and does
+ * not encode the array size, so raising this needs no migration. */
+#define WIN_PREFS_TYPE_MAX 64
 #define WIN_PREFS_EXT_MAX  16
+#define WIN_PREFS_KEY_MAX  48
 
 #define WIN_FONT_PT_DEFAULT 12
 #define WIN_FONT_PT_MIN      6
@@ -47,6 +50,7 @@ int win_font_pt_or_default(int pt);
 
 typedef struct {
     char     ext[WIN_PREFS_EXT_MAX]; /* lowercase, no dot */
+    char     syntax[WIN_PREFS_EXT_MAX]; /* language id; "" = any syntax */
     uint8_t  mode;                   /* WinHighlightMode */
     int32_t  lang;                   /* BrdLang when mode == ON */
     uint8_t  diag;                   /* WinDiagMode: error underlines */
@@ -86,14 +90,50 @@ bool win_prefs_flush(void);
 int win_prefs_highlight_for_path(const WinSettings *s, const char *utf8_path,
                                  int *out_lang);
 
-/* Per-type map editing (settings UI); ext is case-insensitive, no dot. */
+/* Last dot suffix, lowercase; extensionless paths use "txt". */
+void win_prefs_ext_for_path(const char *utf8_path,
+                            char out[WIN_PREFS_EXT_MAX]);
+
+/* Exact (ext, syntax) entry; syntax "" is the legacy wildcard entry. */
+const WinTypeSyntax *win_prefs_type_entry(const WinSettings *s,
+                                          const char *ext,
+                                          const char *syntax);
+/* Exact entry, then the wildcard entry for the same extension. */
+const WinTypeSyntax *win_prefs_type_for(const WinSettings *s,
+                                        const char *ext,
+                                        const char *syntax);
+
+/* Per-type map editing (settings UI); ext is case-insensitive, no dot.
+ * syntax "" edits the legacy wildcard entry. */
 const WinTypeSyntax *win_prefs_type(const WinSettings *s, const char *ext);
 bool win_prefs_set_type(WinSettings *s, const char *ext, int mode, int lang);
 bool win_prefs_set_diag(WinSettings *s, const char *ext, int diag);
 bool win_prefs_set_diag_tip(WinSettings *s, const char *ext, int diag_tip);
+bool win_prefs_set_type_syntax(WinSettings *s, const char *ext,
+                               const char *syntax, int mode, int lang);
+bool win_prefs_set_diag_syntax(WinSettings *s, const char *ext,
+                               const char *syntax, int diag);
+bool win_prefs_set_diag_tip_syntax(WinSettings *s, const char *ext,
+                                   const char *syntax, int diag_tip);
+
+/* Per-path policy with an explicit syntax; the exact entry wins over the
+ * wildcard entry. */
+int win_prefs_highlight_for_path_ex(const WinSettings *s,
+                                    const char *utf8_path,
+                                    const char *syntax, int *out_lang);
+bool win_prefs_diag_for_path_ex(const WinSettings *s, const char *utf8_path,
+                                const char *syntax);
+bool win_prefs_diag_tip_for_path_ex(const WinSettings *s,
+                                    const char *utf8_path,
+                                    const char *syntax);
 
 /* Per-path diagnostics policy; true unless the type opted out. */
 bool win_prefs_diag_for_path(const WinSettings *s, const char *utf8_path);
 bool win_prefs_diag_tip_for_path(const WinSettings *s, const char *utf8_path);
 
 bool win_prefs_equal(const WinSettings *a, const WinSettings *b);
+
+/* Same as win_prefs_equal, but per-type entries are compared by their
+ * effective exact->wildcard policy; extra Auto/Default entries and
+ * diagnostics On-vs-Default do not count as changes. */
+bool win_prefs_effective_equal(const WinSettings *a, const WinSettings *b);

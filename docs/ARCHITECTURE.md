@@ -586,21 +586,28 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
   `,`/`;`/`\t` вне кавычек и выбирает CSV/SCSV/TSV (ничья → CSV). Пары скобок и
   autoClosingPairs перенесены из VS Code `language-configuration.json` (A7.5);
   полные глобы/`firstLineMatch`-регексы не используются.
-- Приоритет: per-file (recovery/MRU `lang=`) > per-type (`[highlight]`) > авто
-  (путь, затем sniff; для `.csv` — ещё диалект по первой строке) > мастер
-  `syntax_highlight`. Смена языка при Save As/Reload As пересчитывается; `lang`
-  переживает перезапуск (MRU v2, recovery v4; старые версии отвергаются).
+- Приоритет: per-file (recovery/MRU `lang=`) > per-type exact
+  `type.<ext>@<syntax>` > legacy wildcard `type.<ext>` > авто (путь, затем
+  sniff; для `.csv` — ещё диалект по первой строке) > мастер
+  `syntax_highlight`. `syntax` — распознанный язык (`brd_lang_name`, `none` для
+  обычного текста); `WinSession.auto_lang` хранит результат автоопределения до
+  type-политики. Смена языка при Save As/Reload As пересчитывается (Save As с
+  новым расширением заново запускает автоопределение); `lang` переживает
+  перезапуск (MRU v2, recovery v4; старые версии отвергаются).
 - UI: View → Syntax (Auto/Off/25 языков), кнопка-иконка Syntax ▼
   (`TBSTYLE_DROPDOWN`, иконка 12 из `tools24.bmp`, тултип с текущим языком);
   Tools → Settings: мастер `syntax_highlight` и страница Current type
-  (Auto/On/Off + выбор языка + Diagnostics); MRU/recovery поле `lang`.
+  (Auto/On/Off + выбор языка + Diagnostics); подпись типа — `.txt @ CMake`
+  (эффективный язык: ручной, иначе автоопределённый). MRU/recovery поле `lang`.
   Диалог применяет настройки через callback: Apply — применить и сохранить не
   закрывая, OK — финальная дельта и закрытие, Cancel — отбросить изменения
   после последнего Apply (применённое остаётся).
 - Настройки: `syntax_highlight`, `highlight_brackets`; per-type карта в
-  `[highlight]`: `type.<ext>=auto|off|on:<lang>` (до 16 типов). Диагностика —
-  та же карта типов, секция `[diagnostics]`: `type.<ext>=on|off` (Highlight
-  errors), `tooltip.<ext>=on|off` (Show error tooltips); default = on,
+  `[highlight]`: `type.<ext>@<syntax>=auto|off|on:<lang>`; ключ без `@` —
+  legacy wildcard для всех syntax этого расширения (до 64 записей в памяти,
+  формат INI от cap не зависит). Диагностика — та же карта, секции
+  `[diagnostics]`/`tooltip`: `type.<ext>@<syntax>=on|off` (Highlight errors),
+  `tooltip.<ext>@<syntax>=on|off` (Show error tooltips); default = on,
   extensionless → `.txt`. Capability языка — registry в core, mapping
   `BrdLang → BrdDiagLang` — `win_session`.
 
@@ -689,8 +696,10 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
   в `%LOCALAPPDATA%\Bred4` (UTF-8, у каждого свой `version=1`).
   `settings.ini` — `[settings]` (`reload_on_activate=0|1|2`; `show_line_numbers=0|1`;
   `split_permille=50..950`; `find_avoid_occlusion=0|1`; отсутствие ключей —
-  defaults `2`, `1`, `500` и `0`), `[highlight]` (`type.<ext>=auto|off|on:<lang>`)
-  и `[diagnostics]` (`type.<ext>=on|off`, `tooltip.<ext>=on|off`; default on),
+  defaults `2`, `1`, `500` и `0`), `[highlight]`
+  (`type.<ext>@<syntax>=auto|off|on:<lang>`, legacy `type.<ext>` — wildcard)
+  и `[diagnostics]` (`type.<ext>@<syntax>=on|off`,
+  `tooltip.<ext>@<syntax>=on|off`; default on),
   владелец
   `win_prefs`, слияние по полям относительно последнего загруженного снимка.
   Runtime-копия оконных display-флагов и доли split — frame-owned `WinUiState`
