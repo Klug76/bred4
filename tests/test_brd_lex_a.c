@@ -525,7 +525,8 @@ UTEST(lex_a_stacks, row_keeps_context)
     uint32_t end0 = 0;
     bool overflow = false;
     int n = brd_lex_vm_scan_row(vm, st, 0, (const uint8_t *)row0, 2, 1,
-                               NULL, 0, &overflow, &end0);
+                               BRD_LEX_VM_DOC_START, NULL, 0, &overflow,
+                               &end0);
     ASSERT_GE(n, 0);
     ASSERT_TRUE(end0 != 0 && end0 != 0xFFFF);
     int depth = brd_lex_vm_stack_expand(st, end0, frames, BRD_LEX_VM_MAX_STACK);
@@ -534,7 +535,7 @@ UTEST(lex_a_stacks, row_keeps_context)
     const char *row1 = "  \"a\": 1\n";
     uint32_t end1 = 0;
     n = brd_lex_vm_scan_row(vm, st, end0, (const uint8_t *)row1,
-                           (uint32_t)strlen(row1), 9, NULL, 0, &overflow,
+                           (uint32_t)strlen(row1), 9, 0, NULL, 0, &overflow,
                            &end1);
     ASSERT_GE(n, 0);
     depth = brd_lex_vm_stack_expand(st, end1, frames, BRD_LEX_VM_MAX_STACK);
@@ -543,7 +544,7 @@ UTEST(lex_a_stacks, row_keeps_context)
     const char *row2 = "}\n";
     uint32_t end2 = 0;
     n = brd_lex_vm_scan_row(vm, st, end1, (const uint8_t *)row2, 2, 1,
-                           NULL, 0, &overflow, &end2);
+                           BRD_LEX_VM_DOC_END, NULL, 0, &overflow, &end2);
     ASSERT_GE(n, 0);
     ASSERT_EQ(0u, end2);
 
@@ -578,6 +579,104 @@ static int kind_at(const BrdLexVmSpan *spans, int n, uint32_t pos)
         if (spans[i].start <= pos && pos < spans[i].end)
             kind = spans[i].kind;
     return kind;
+}
+
+UTEST(lex_a_vm, text_start_document_scope)
+{
+    BrdLexVmMask masks[1];
+    memset(masks, 0, sizeof(masks));
+    mask_set(&masks[0], 'a', 'a');
+    BrdLexVmIns ins[3] = {
+        { BRD_LEX_VM_OP_ASSERT, BRD_LEX_VM_AS_TEXT_START, 0, 1, 0 },
+        { BRD_LEX_VM_OP_CHAR, 0, 0, 2, 0 },
+        { BRD_LEX_VM_OP_MATCH, 0, 0, 0, 0 },
+    };
+    BrdLexVmProg progs[1];
+    memset(progs, 0, sizeof(progs));
+    progs[0].start = 0;
+    progs[0].len = 3;
+    progs[0].accept = 2;
+    prog_first(&progs[0], &masks[0]);
+    BrdLexVmRule rules[1];
+    BrdLexVmState states[1];
+    memset(rules, 0, sizeof(rules));
+    memset(states, 0, sizeof(states));
+    rules[0].prog = 0;
+    rules[0].push = BRD_LEX_VM_NO_PUSH;
+    rules[0].kind = 14;
+    states[0].count = 1;
+    states[0].end_prog = -1;
+    states[0].while_prog = -1;
+    memcpy(states[0].fmask, masks[0].w, sizeof(states[0].fmask));
+    memcpy(states[0].stopmask, masks[0].w, sizeof(states[0].stopmask));
+    BrdLexVmGrammar g;
+    mini_full(&g, ins, 3, progs, 1, masks, 1, rules, 1, states, 1, NULL, 0, 0);
+    BrdLexVm *vm = brd_lex_vm_new(&g);
+    BrdLexVmStacks *st = brd_lex_vm_stacks_new(&g);
+    ASSERT_TRUE(vm != NULL);
+    ASSERT_TRUE(st != NULL);
+
+    BrdLexVmSpan spans[8];
+    uint32_t end = 0;
+    int n = brd_lex_vm_scan_row(vm, st, 0, (const uint8_t *)"a\n", 2, 1,
+                               BRD_LEX_VM_DOC_START, spans, 8, NULL, &end);
+    ASSERT_GE(n, 0);
+    ASSERT_EQ(14, kind_at(spans, n, 0));
+    n = brd_lex_vm_scan_row(vm, st, 0, (const uint8_t *)"a\n", 2, 1, 0, spans,
+                            8, NULL, &end);
+    ASSERT_GE(n, 0);
+    ASSERT_EQ(0, kind_at(spans, n, 0));
+    brd_lex_vm_stacks_free(st);
+    brd_lex_vm_free(vm);
+}
+
+UTEST(lex_a_vm, text_end_document_scope)
+{
+    BrdLexVmMask masks[1];
+    memset(masks, 0, sizeof(masks));
+    mask_set(&masks[0], 'a', 'a');
+    BrdLexVmIns ins[3] = {
+        { BRD_LEX_VM_OP_CHAR, 0, 0, 1, 0 },
+        { BRD_LEX_VM_OP_ASSERT, BRD_LEX_VM_AS_TEXT_END, 0, 2, 0 },
+        { BRD_LEX_VM_OP_MATCH, 0, 0, 0, 0 },
+    };
+    BrdLexVmProg progs[1];
+    memset(progs, 0, sizeof(progs));
+    progs[0].start = 0;
+    progs[0].len = 3;
+    progs[0].accept = 2;
+    prog_first(&progs[0], &masks[0]);
+    BrdLexVmRule rules[1];
+    BrdLexVmState states[1];
+    memset(rules, 0, sizeof(rules));
+    memset(states, 0, sizeof(states));
+    rules[0].prog = 0;
+    rules[0].push = BRD_LEX_VM_NO_PUSH;
+    rules[0].kind = 14;
+    states[0].count = 1;
+    states[0].end_prog = -1;
+    states[0].while_prog = -1;
+    memcpy(states[0].fmask, masks[0].w, sizeof(states[0].fmask));
+    memcpy(states[0].stopmask, masks[0].w, sizeof(states[0].stopmask));
+    BrdLexVmGrammar g;
+    mini_full(&g, ins, 3, progs, 1, masks, 1, rules, 1, states, 1, NULL, 0, 0);
+    BrdLexVm *vm = brd_lex_vm_new(&g);
+    BrdLexVmStacks *st = brd_lex_vm_stacks_new(&g);
+    ASSERT_TRUE(vm != NULL);
+    ASSERT_TRUE(st != NULL);
+
+    BrdLexVmSpan spans[8];
+    uint32_t end = 0;
+    int n = brd_lex_vm_scan_row(vm, st, 0, (const uint8_t *)"a", 1, 1,
+                               BRD_LEX_VM_DOC_END, spans, 8, NULL, &end);
+    ASSERT_GE(n, 0);
+    ASSERT_EQ(14, kind_at(spans, n, 0));
+    n = brd_lex_vm_scan_row(vm, st, 0, (const uint8_t *)"a", 1, 1, 0, spans,
+                            8, NULL, &end);
+    ASSERT_GE(n, 0);
+    ASSERT_EQ(0, kind_at(spans, n, 0));
+    brd_lex_vm_stacks_free(st);
+    brd_lex_vm_free(vm);
 }
 
 UTEST(lex_a_vm, backref_internal)
@@ -754,18 +853,20 @@ UTEST(lex_a_stacks, heredoc_external_backref)
     const char *row2 = "LABEL\n";
     uint32_t end0 = 0, end1 = 0, end2 = 0;
     ASSERT_GE(brd_lex_vm_scan_row(vm, st, 0, (const uint8_t *)row0, 9, 8,
-                                 NULL, 0, NULL, &end0), 0);
+                                 BRD_LEX_VM_DOC_START, NULL, 0, NULL, &end0),
+              0);
     ASSERT_TRUE(end0 != 0 && end0 != 0xFFFF);
     BrdLexVmFrame frames[4];
     ASSERT_EQ(2, brd_lex_vm_stack_expand(st, end0, frames, 4));
     ASSERT_TRUE(frames[1].ext_idx != 0);
 
     ASSERT_GE(brd_lex_vm_scan_row(vm, st, end0, (const uint8_t *)row1, 6, 5,
-                                 NULL, 0, NULL, &end1), 0);
+                                 0, NULL, 0, NULL, &end1), 0);
     ASSERT_EQ(end0, end1);
 
     ASSERT_GE(brd_lex_vm_scan_row(vm, st, end1, (const uint8_t *)row2, 6, 5,
-                                 NULL, 0, NULL, &end2), 0);
+                                 BRD_LEX_VM_DOC_END, NULL, 0, NULL, &end2),
+              0);
     ASSERT_EQ(0u, end2);
     brd_lex_vm_stacks_free(st);
     brd_lex_vm_free(vm);
@@ -786,10 +887,11 @@ UTEST(lex_a_stacks, heredoc_label_identity)
     ASSERT_TRUE(st != NULL);
 
     uint32_t a = 0, b = 0;
+    uint8_t whole = BRD_LEX_VM_DOC_START | BRD_LEX_VM_DOC_END;
     ASSERT_GE(brd_lex_vm_scan_row(vm, st, 0, (const uint8_t *)"<<<A\n", 5, 4,
-                                 NULL, 0, NULL, &a), 0);
+                                 whole, NULL, 0, NULL, &a), 0);
     ASSERT_GE(brd_lex_vm_scan_row(vm, st, 0, (const uint8_t *)"<<<B\n", 5, 4,
-                                 NULL, 0, NULL, &b), 0);
+                                 whole, NULL, 0, NULL, &b), 0);
     ASSERT_TRUE(a != 0 && b != 0);
     ASSERT_TRUE(a != b);
     brd_lex_vm_stacks_free(st);
@@ -812,9 +914,11 @@ UTEST(lex_a_stacks, heredoc_unset_slot)
 
     uint32_t end0 = 0, end1 = 0;
     ASSERT_GE(brd_lex_vm_scan_row(vm, st, 0, (const uint8_t *)"<<<LABEL\n", 9,
-                                 8, NULL, 0, NULL, &end0), 0);
+                                 8, BRD_LEX_VM_DOC_START, NULL, 0, NULL,
+                                 &end0), 0);
     ASSERT_GE(brd_lex_vm_scan_row(vm, st, end0, (const uint8_t *)"LABEL\n", 6,
-                                 5, NULL, 0, NULL, &end1), 0);
+                                 5, BRD_LEX_VM_DOC_END, NULL, 0, NULL, &end1),
+              0);
     ASSERT_TRUE(end0 != 0);
     ASSERT_EQ(end0, end1);
     brd_lex_vm_stacks_free(st);
@@ -843,9 +947,11 @@ UTEST(lex_a_stacks, heredoc_label_too_long)
     close[307] = '\n';
     uint32_t end0 = 0, end1 = 0;
     ASSERT_GE(brd_lex_vm_scan_row(vm, st, 0, (const uint8_t *)open, 308, 307,
-                                 NULL, 0, NULL, &end0), 0);
+                                 BRD_LEX_VM_DOC_START, NULL, 0, NULL, &end0),
+              0);
     ASSERT_GE(brd_lex_vm_scan_row(vm, st, end0, (const uint8_t *)close, 308,
-                                 307, NULL, 0, NULL, &end1), 0);
+                                 307, BRD_LEX_VM_DOC_END, NULL, 0, NULL,
+                                 &end1), 0);
     ASSERT_TRUE(end0 != 0);
     ASSERT_EQ(end0, end1);
     brd_lex_vm_stacks_free(st);
@@ -901,6 +1007,7 @@ UTEST(lex_a_vm, cap_limit_oom)
     ASSERT_TRUE(brd_lex_vm_debug_cap_oom(vm));
     uint32_t end = 1;
     ASSERT_EQ(-1, brd_lex_vm_scan_row(vm, st, 0, (const uint8_t *)"aa\n", 3, 2,
+                                     BRD_LEX_VM_DOC_START | BRD_LEX_VM_DOC_END,
                                      NULL, 0, NULL, &end));
     ASSERT_TRUE(brd_lex_vm_debug_cap_oom(vm));
 
@@ -1134,6 +1241,74 @@ UTEST(lex_a_flat, md_fence_family_preserves_spans)
         ASSERT_EQ(fast[i].end, slow[i].end);
         ASSERT_EQ(fast[i].kind, slow[i].kind);
     }
+}
+
+UTEST(lex_a_flat, md_frontmatter_document_anchors)
+{
+    static const char text[] =
+        "---\n"
+        "title: probe\n"
+        "---\n"
+        "# H1\n"
+        "\n"
+        "---\n"
+        "\n"
+        "## H2\n";
+    const BrdLexVmGrammar *g = brd_lex_vm_grammar(BRD_LANG_MD);
+    ASSERT_TRUE(g != NULL);
+    BrdLexVm *vm = brd_lex_vm_new(g);
+    ASSERT_TRUE(vm != NULL);
+    BrdLexVmSpan spans[512];
+    bool overflow = false;
+    int n = brd_lex_vm_text_flat(vm, (const uint8_t *)text,
+                                (uint32_t)strlen(text), spans, 512,
+                                &overflow);
+    ASSERT_FALSE(overflow);
+    ASSERT_TRUE(kind_at(spans, n, 4) != 0);
+    ASSERT_EQ(BRD_LEX_K_MARKUP, kind_at(spans, n, 24));
+    ASSERT_EQ(0, kind_at(spans, n, 28));
+    ASSERT_EQ(BRD_LEX_K_MARKUP, kind_at(spans, n, 36));
+    brd_lex_vm_free(vm);
+}
+
+UTEST(lex_a_flat, grammar_invalid_class)
+{
+    static const struct {
+        BrdLang lang;
+        const char *text;
+        uint32_t at;
+    } cases[] = {
+        { BRD_LANG_JSON, "{\"a\": 1 x}\n", 8 },
+        { BRD_LANG_JSON, "{\"a\": \"\\q\"}\n", 7 },
+        { BRD_LANG_HTML, "<div class==x>\n", 11 },
+        { BRD_LANG_HTML, "a < b\n", 2 },
+        { BRD_LANG_XML, "<root>&</root>\n", 6 },
+        { BRD_LANG_XML, "<r a=\"x & y\"/>\n", 8 },
+    };
+    BrdLexVmSpan spans[512];
+    bool overflow = false;
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        const BrdLexVmGrammar *g = brd_lex_vm_grammar(cases[i].lang);
+        ASSERT_TRUE(g != NULL);
+        BrdLexVm *vm = brd_lex_vm_new(g);
+        ASSERT_TRUE(vm != NULL);
+        int n = brd_lex_vm_text_flat(vm, (const uint8_t *)cases[i].text,
+                                     (uint32_t)strlen(cases[i].text), spans,
+                                     512, &overflow);
+        ASSERT_FALSE(overflow);
+        ASSERT_EQ(BRD_LEX_K_INVALID, kind_at(spans, n, cases[i].at));
+        brd_lex_vm_free(vm);
+    }
+
+    const char *ok = "<r>&amp;</r>\n";
+    const BrdLexVmGrammar *g = brd_lex_vm_grammar(BRD_LANG_XML);
+    BrdLexVm *vm = brd_lex_vm_new(g);
+    ASSERT_TRUE(vm != NULL);
+    int n = brd_lex_vm_text_flat(vm, (const uint8_t *)ok, (uint32_t)strlen(ok),
+                                 spans, 512, &overflow);
+    ASSERT_FALSE(overflow);
+    ASSERT_EQ(BRD_LEX_K_CONST, kind_at(spans, n, 4));
+    brd_lex_vm_free(vm);
 }
 
 UTEST(lex_a_flat, json_background_spaces)

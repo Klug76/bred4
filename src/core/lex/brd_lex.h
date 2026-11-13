@@ -28,8 +28,8 @@
 #define BRD_LEX_DOC_MAX    (16u * 1024u * 1024u)
 #define BRD_LEX_DOC_SLACK  (1024u * 1024u)
 #define BRD_LEX_STATE_SCAN_MAX     2048u
-#define BRD_LEX_KIND_MAX             14u
-#define BRD_LEX_SYNTAX_COUNT        14u
+#define BRD_LEX_KIND_MAX             15u
+#define BRD_LEX_SYNTAX_COUNT        15u
 #define BRD_LEX_STYLE_MAX           32u
 
 typedef enum {
@@ -65,7 +65,12 @@ typedef enum {
     BRD_LEX_K_TAG = 12,
     BRD_LEX_K_ATTR = 13,
     BRD_LEX_K_MARKUP = 14,
+    BRD_LEX_K_INVALID = 15,
 } BrdLexKind;
+
+_Static_assert(BRD_LEX_KIND_MAX == BRD_LEX_K_INVALID
+               && BRD_LEX_SYNTAX_COUNT == BRD_LEX_KIND_MAX,
+               "syntax palette must cover every span kind");
 
 typedef enum {
     BRD_LEX_TIER_NONE = 0,

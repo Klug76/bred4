@@ -6,11 +6,12 @@ tags: [md, frontmatter]
 # after frontmatter
 
 Expected: the block above is YAML frontmatter, this heading is Markdown and the
-fence below is JSON.
+fence below is JSON. The horizontal rule below must stay a separator and must
+not open a second frontmatter block.
 
-Known limitation (2026-11-13): the VM treats `\A` as line start, so the inner
-frontmatter begin matches the closing `---` again and the whole file stays
-YAML. This probe is the repro.
+---
+
+## after horizontal rule
 
 ```json
 {"a": 1}

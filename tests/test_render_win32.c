@@ -1849,6 +1849,44 @@ UTEST(render, style_recording)
     close_mem_doc(file, doc, pool);
 }
 
+UTEST(render, invalid_token_style)
+{
+    ASSERT_TRUE(ensure_renderer());
+    FloPool *pool = flo_pool_create(4, test_vmem_ops());
+    BrdFile *file;
+    BrdDoc *doc = mem_doc("{\"a\": 1 x}\n", pool, &file);
+    ASSERT_TRUE(doc != NULL);
+    ASSERT_TRUE(brd_lex_attach(doc, BRD_LANG_JSON));
+    ASSERT_TRUE(brd_lex_scan_to(doc, 0, UINT32_MAX));
+
+    BrdView view = { .doc = doc, .show_invisibles = false };
+    BrdGlyphPos pos[64];
+    uint32_t n = g_vt->record_row_glyphs(g_ren, &view, 0, pos, 64);
+    ASSERT_TRUE(n > 0);
+    int found = 0;
+    for (uint32_t i = 0; i < n; i++)
+        if (pos[i].style == BRD_LEX_K_INVALID + 1u) found = 1;
+    ASSERT_TRUE(found);
+    close_mem_doc(file, doc, pool);
+}
+
+UTEST(render, theme_invalid_color)
+{
+    BrdTheme light, dark;
+    win_theme_init(&light, WIN_THEME_LIGHT);
+    win_theme_init(&dark, WIN_THEME_DARK);
+    const BrdThemeColor *li = &light.syntax[BRD_LEX_K_INVALID - 1];
+    const BrdThemeColor *di = &dark.syntax[BRD_LEX_K_INVALID - 1];
+    ASSERT_NEAR(li->r, 0.804f, 0.002f);
+    ASSERT_NEAR(li->g, 0.192f, 0.002f);
+    ASSERT_NEAR(li->b, 0.192f, 0.002f);
+    ASSERT_NEAR(li->a, 1.0f, 0.001f);
+    ASSERT_NEAR(di->r, 0.957f, 0.002f);
+    ASSERT_NEAR(di->g, 0.278f, 0.002f);
+    ASSERT_NEAR(di->b, 0.278f, 0.002f);
+    ASSERT_NEAR(di->a, 1.0f, 0.001f);
+}
+
 UTEST(render, lex_off_drops_cached_styles)
 {
     ASSERT_TRUE(ensure_renderer());
