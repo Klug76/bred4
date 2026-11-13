@@ -219,6 +219,12 @@ UTEST(lex, lang_from_path)
     EXPECT_EQ(BRD_LANG_PYTHON, brd_lang_from_path("x.pyi"));
     EXPECT_EQ(BRD_LANG_PYTHON, brd_lang_from_path("dir/SConstruct"));
     EXPECT_EQ(BRD_LANG_PYTHON, brd_lang_from_path("SConscript"));
+    EXPECT_EQ(BRD_LANG_REG,   brd_lang_from_path("tweak.reg"));
+    EXPECT_EQ(BRD_LANG_REG,   brd_lang_from_path("dir/TWEAK.REG"));
+    EXPECT_EQ(BRD_LANG_CMAKE, brd_lang_from_path("x.cmake"));
+    EXPECT_EQ(BRD_LANG_CMAKE, brd_lang_from_path("dir/CMakeLists.txt"));
+    EXPECT_EQ(BRD_LANG_CMAKE, brd_lang_from_path("cmakelists.TXT"));
+    EXPECT_EQ(BRD_LANG_NONE,  brd_lang_from_path("notes.txt"));
     EXPECT_EQ(BRD_LANG_NONE, brd_lang_from_path("Makefile"));
     EXPECT_EQ(BRD_LANG_NONE, brd_lang_from_path("x."));
     EXPECT_EQ(BRD_LANG_NONE, brd_lang_from_path(NULL));
@@ -260,6 +266,9 @@ UTEST(lex, lang_from_name_and_files)
     EXPECT_STREQ("Python", brd_lang_display_name(BRD_LANG_PYTHON));
     EXPECT_STREQ("Semicolon CSV", brd_lang_display_name(BRD_LANG_SCSV));
     EXPECT_STREQ("TSV", brd_lang_display_name(BRD_LANG_TSV));
+    EXPECT_STREQ("Registry", brd_lang_display_name(BRD_LANG_REG));
+    EXPECT_STREQ("CMake", brd_lang_display_name(BRD_LANG_CMAKE));
+    EXPECT_STREQ("WinSCP", brd_lang_display_name(BRD_LANG_WINSCP));
     EXPECT_STREQ("Plain Text", brd_lang_display_name(BRD_LANG_NONE));
 }
 
@@ -291,6 +300,15 @@ UTEST(lex, lang_sniff)
     EXPECT_EQ(BRD_LANG_AS3, brd_lang_sniff("interface IFoo {", 16));
     EXPECT_EQ(BRD_LANG_PYTHON, brd_lang_sniff("#!/usr/bin/env python3", 23));
     EXPECT_EQ(BRD_LANG_PYTHON, brd_lang_sniff("#!/usr/bin/python", 18));
+    EXPECT_EQ(BRD_LANG_REG,   brd_lang_sniff("Windows Registry Editor Version 5.00", 36));
+    EXPECT_EQ(BRD_LANG_REG,   brd_lang_sniff("REGEDIT4", 8));
+    EXPECT_EQ(BRD_LANG_WINSCP, brd_lang_sniff("option batch abort", 18));
+    EXPECT_EQ(BRD_LANG_WINSCP, brd_lang_sniff("  option confirm off", 20));
+    EXPECT_EQ(BRD_LANG_WINSCP, brd_lang_sniff("open sftp://host", 16));
+    EXPECT_EQ(BRD_LANG_WINSCP,
+              brd_lang_sniff("# note\noption batch abort\n", 26));
+    EXPECT_EQ(BRD_LANG_MD,
+              brd_lang_sniff("# Title\nplain prose\n", 20));
     EXPECT_EQ(BRD_LANG_NONE, brd_lang_sniff("plain prose", 11));
     EXPECT_EQ(BRD_LANG_NONE, brd_lang_sniff("", 0));
     EXPECT_EQ(BRD_LANG_NONE, brd_lang_sniff(NULL, 0));
@@ -301,6 +319,15 @@ UTEST(lex, lang_sniff)
     EXPECT_EQ(BRD_LANG_MD,   brd_lang_detect(NULL, "# Title", 7));
     EXPECT_EQ(BRD_LANG_CPP,  brd_lang_detect("x.c", "package p;", 10));
     EXPECT_EQ(BRD_LANG_NONE, brd_lang_detect("Makefile", "all:", 4));
+
+    const char *reg = "Windows Registry Editor Version 5.00\n";
+    EXPECT_EQ(BRD_LANG_REG, brd_lang_detect("notes.txt", reg,
+                                            (size_t)strlen(reg)));
+    const char *winscp = "# comment\noption batch abort\n";
+    EXPECT_EQ(BRD_LANG_WINSCP, brd_lang_detect("upload.txt", winscp,
+                                               (size_t)strlen(winscp)));
+    EXPECT_EQ(BRD_LANG_CMAKE, brd_lang_detect("CMakeLists.txt", "x", 1));
+    EXPECT_EQ(BRD_LANG_REG, brd_lang_detect("x.reg", "plain", 5));
 }
 
 UTEST(lex, lang_detect_csv)
@@ -315,6 +342,9 @@ UTEST(lex, lang_detect_csv)
     EXPECT_EQ(BRD_LANG_TSV,  brd_lang_detect("x.tab", "a,b", 3));
     EXPECT_EQ(BRD_LANG_NONE, brd_lang_detect("notes.txt", "a;b", 3));
     EXPECT_EQ(BRD_LANG_NONE, brd_lang_detect(NULL, "a;b", 3));
+    const char *multi = "a,b\nc;d;e;f";
+    EXPECT_EQ(BRD_LANG_CSV, brd_lang_detect("x.csv", multi,
+                                            (size_t)strlen(multi)));
 }
 
 UTEST_F(LexFixture, json_kinds)
@@ -739,6 +769,11 @@ UTEST_F(LexFixture, all_languages_smoke)
         { BRD_LANG_HAXE, "class A { static function f() {} }\n" },
         { BRD_LANG_AS3, "package p { public class A {} }\n" },
         { BRD_LANG_CPP, "#include <string>\nint main() { return 0; }\n" },
+        { BRD_LANG_REG, "Windows Registry Editor Version 5.00\n"
+                        "[HKEY_CURRENT_USER\\Software]\n\"a\"=dword:1\n" },
+        { BRD_LANG_CMAKE, "cmake_minimum_required(VERSION 3.20)\n"
+                          "add_executable(app ${SRC})\n" },
+        { BRD_LANG_WINSCP, "# comment\noption batch abort\nclose\nexit\n" },
     };
     for (size_t i = 0; i < sizeof(samples) / sizeof(samples[0]); i++)
         EXPECT_TRUE(lex_sample(utest_fixture->pool, samples[i].text,
@@ -801,6 +836,113 @@ UTEST_F(LexFixture, cpp_preproc_b_tier)
     ASSERT_TRUE(n > 0);
     EXPECT_EQ(BRD_LEX_TIER_B, tier);
     EXPECT_EQ(BRD_LEX_K_PREPROC, kind_at(spans, n, 0));
+}
+
+UTEST_F(LexFixture, reg_kinds)
+{
+    ASSERT_TRUE(open_cstr(utest_fixture,
+        "Windows Registry Editor Version 5.00\n"
+        "[HKEY_CURRENT_USER\\Software]\n"
+        "\"name\"=dword:00000001\n"
+        "; comment\n"
+        "@=\"value\"\n"
+        "\"bin\"=hex:01,02\n",
+        BRD_LANG_REG));
+    const BrdLexSpan *spans = NULL;
+    int n = lex_whole_view(utest_fixture->doc, 0, &spans);
+    ASSERT_TRUE(n > 0);
+    EXPECT_EQ(BRD_LEX_K_KEYWORD, kind_at(spans, n, 0));
+
+    n = lex_whole_view(utest_fixture->doc, 1, &spans);
+    EXPECT_EQ(BRD_LEX_K_PUNCT, kind_at(spans, n, 0));
+    EXPECT_EQ(BRD_LEX_K_TAG, kind_at(spans, n, 1));
+    EXPECT_EQ(BRD_LEX_K_PUNCT, kind_at(spans, n, 27));
+
+    n = lex_whole_view(utest_fixture->doc, 2, &spans);
+    EXPECT_EQ(BRD_LEX_K_ATTR, kind_at(spans, n, 0));
+    EXPECT_EQ(BRD_LEX_K_PUNCT, kind_at(spans, n, 6));
+    EXPECT_EQ(BRD_LEX_K_TYPE, kind_at(spans, n, 7));
+    EXPECT_EQ(BRD_LEX_K_OPERATOR, kind_at(spans, n, 12));
+    EXPECT_EQ(BRD_LEX_K_NUMBER, kind_at(spans, n, 13));
+
+    n = lex_whole_view(utest_fixture->doc, 3, &spans);
+    EXPECT_EQ(BRD_LEX_K_COMMENT, kind_at(spans, n, 0));
+
+    n = lex_whole_view(utest_fixture->doc, 4, &spans);
+    EXPECT_EQ(BRD_LEX_K_ATTR, kind_at(spans, n, 0));
+    EXPECT_EQ(BRD_LEX_K_PUNCT, kind_at(spans, n, 1));
+    EXPECT_EQ(BRD_LEX_K_STRING, kind_at(spans, n, 2));
+
+    n = lex_whole_view(utest_fixture->doc, 5, &spans);
+    EXPECT_EQ(BRD_LEX_K_ATTR, kind_at(spans, n, 0));
+    EXPECT_EQ(BRD_LEX_K_TYPE, kind_at(spans, n, 6));
+    EXPECT_EQ(BRD_LEX_K_OPERATOR, kind_at(spans, n, 9));
+    EXPECT_EQ(BRD_LEX_K_NUMBER, kind_at(spans, n, 10));
+    EXPECT_EQ(BRD_LEX_K_OPERATOR, kind_at(spans, n, 12));
+    EXPECT_EQ(BRD_LEX_K_NUMBER, kind_at(spans, n, 13));
+}
+
+UTEST_F(LexFixture, cmake_kinds)
+{
+    ASSERT_TRUE(open_cstr(utest_fixture,
+        "cmake_minimum_required(VERSION 3.20)\n"
+        "set(SRC ${CMAKE_SOURCE_DIR}/src)\n"
+        "if(TRUE)\n"
+        "add_executable(app ${SRC})\n"
+        "# comment\n"
+        "$<CONFIG:Debug>\n",
+        BRD_LANG_CMAKE));
+    const BrdLexSpan *spans = NULL;
+    int n = lex_whole_view(utest_fixture->doc, 0, &spans);
+    ASSERT_TRUE(n > 0);
+    EXPECT_EQ(BRD_LEX_K_KEYWORD, kind_at(spans, n, 0));
+    EXPECT_EQ(BRD_LEX_K_NUMBER, kind_at(spans, n, 31));
+
+    n = lex_whole_view(utest_fixture->doc, 1, &spans);
+    EXPECT_EQ(BRD_LEX_K_KEYWORD, kind_at(spans, n, 0));
+    EXPECT_EQ(BRD_LEX_K_VARIABLE, kind_at(spans, n, 8));
+
+    n = lex_whole_view(utest_fixture->doc, 2, &spans);
+    EXPECT_EQ(BRD_LEX_K_KEYWORD, kind_at(spans, n, 0));
+    EXPECT_EQ(BRD_LEX_K_CONST, kind_at(spans, n, 3));
+
+    n = lex_whole_view(utest_fixture->doc, 3, &spans);
+    EXPECT_EQ(BRD_LEX_K_KEYWORD, kind_at(spans, n, 0));
+    EXPECT_EQ(BRD_LEX_K_VARIABLE, kind_at(spans, n, 19));
+
+    n = lex_whole_view(utest_fixture->doc, 4, &spans);
+    EXPECT_EQ(BRD_LEX_K_COMMENT, kind_at(spans, n, 0));
+
+    n = lex_whole_view(utest_fixture->doc, 5, &spans);
+    EXPECT_EQ(BRD_LEX_K_CONST, kind_at(spans, n, 0));
+}
+
+UTEST_F(LexFixture, winscp_kinds)
+{
+    ASSERT_TRUE(open_cstr(utest_fixture,
+        "# comment\n"
+        "option batch abort\n"
+        "synchronize remote -mirror -nopreservetime\n"
+        "put \"file name\" /tmp/\n",
+        BRD_LANG_WINSCP));
+    const BrdLexSpan *spans = NULL;
+    int n = lex_whole_view(utest_fixture->doc, 0, &spans);
+    EXPECT_EQ(BRD_LEX_K_COMMENT, kind_at(spans, n, 0));
+
+    n = lex_whole_view(utest_fixture->doc, 1, &spans);
+    EXPECT_EQ(BRD_LEX_K_KEYWORD, kind_at(spans, n, 0));
+    EXPECT_EQ(BRD_LEX_K_KEYWORD, kind_at(spans, n, 7));
+    EXPECT_EQ(BRD_LEX_K_KEYWORD, kind_at(spans, n, 13));
+
+    n = lex_whole_view(utest_fixture->doc, 2, &spans);
+    EXPECT_EQ(BRD_LEX_K_KEYWORD, kind_at(spans, n, 0));
+    EXPECT_EQ(BRD_LEX_K_CONST, kind_at(spans, n, 12));
+    EXPECT_EQ(BRD_LEX_K_ATTR, kind_at(spans, n, 19));
+    EXPECT_EQ(BRD_LEX_K_ATTR, kind_at(spans, n, 27));
+
+    n = lex_whole_view(utest_fixture->doc, 3, &spans);
+    EXPECT_EQ(BRD_LEX_K_KEYWORD, kind_at(spans, n, 0));
+    EXPECT_EQ(BRD_LEX_K_STRING, kind_at(spans, n, 4));
 }
 
 UTEST_F(LexFixture, bounds)
@@ -905,6 +1047,30 @@ UTEST(lex, lang_brackets_and_auto_pairs)
     br = brd_lang_brackets(BRD_LANG_AS3, &count);
     ASSERT_TRUE(br != NULL);
     EXPECT_EQ(3, count);
+
+    br = brd_lang_brackets(BRD_LANG_REG, &count);
+    ASSERT_TRUE(br != NULL);
+    EXPECT_EQ(3, count);
+    EXPECT_STREQ("[", br[0].open);
+    au = brd_lang_auto_pairs(BRD_LANG_REG, &count);
+    ASSERT_TRUE(au != NULL);
+    EXPECT_EQ(4, count);
+
+    br = brd_lang_brackets(BRD_LANG_CMAKE, &count);
+    ASSERT_TRUE(br != NULL);
+    EXPECT_EQ(7, count);
+    EXPECT_STREQ("${", br[0].open);
+    EXPECT_EQ(2u, (unsigned)br[0].open_len);
+    au = brd_lang_auto_pairs(BRD_LANG_CMAKE, &count);
+    ASSERT_TRUE(au != NULL);
+    EXPECT_EQ(8, count);
+
+    br = brd_lang_brackets(BRD_LANG_WINSCP, &count);
+    ASSERT_TRUE(br != NULL);
+    EXPECT_EQ(3, count);
+    au = brd_lang_auto_pairs(BRD_LANG_WINSCP, &count);
+    ASSERT_TRUE(au != NULL);
+    EXPECT_EQ(5, count);
 
     br = brd_lang_brackets(BRD_LANG_CPP, &count);
     ASSERT_TRUE(br != NULL);

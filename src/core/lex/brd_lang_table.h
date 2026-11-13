@@ -11,6 +11,7 @@ typedef struct {
     const char *const *exts;     /* lowercase, NULL-terminated */
     const char *const *files;    /* exact basenames, case-insensitive */
     const char *const *first;    /* first-line prefixes, case-insensitive */
+    const char *const *head;     /* any-head-line prefixes, case-insensitive */
     const BrdLangBracketPair *brackets;
     uint8_t     bracket_count;
     const BrdLangAutoPair *auto_pairs;

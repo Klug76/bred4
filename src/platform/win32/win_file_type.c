@@ -12,6 +12,7 @@ static const WinFileType k_types[] = {
     { L".psm1", BRD_ENC_UTF8,  L"UTF-8",   WIN_TYPE_BOM_ANY },
     { L".psd1", BRD_ENC_UTF8,  L"UTF-8",   WIN_TYPE_BOM_ANY },
     { L".reg",  BRD_ENC_UTF8,  L"UTF-8",   WIN_TYPE_BOM_ANY },
+    { L".cmake", BRD_ENC_UTF8, L"UTF-8",   WIN_TYPE_BOM_ANY },
     { L".bat",  BRD_ENC_CP866, L"OEM-866", WIN_TYPE_BOM_ANY },
     { L".cmd",  BRD_ENC_CP866, L"OEM-866", WIN_TYPE_BOM_ANY },
 };

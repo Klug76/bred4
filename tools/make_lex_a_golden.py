@@ -43,6 +43,8 @@ FIXTURES = [
     ("cpp", "cpp.cpp"),
     ("c_sample", "c.c"),
     ("python", "python.py"),
+    ("reg_small", "reg_small.reg"),
+    ("cmake_small", "cmake_small.cmake"),
 ]
 
 
@@ -54,6 +56,10 @@ def scope_class(name):
         return 1
     if n.startswith("punctuation.definition.comment"):
         return 1
+    if n.startswith("entity.section"):
+        return 12
+    if n.startswith("support.function.regname"):
+        return 13
     if n.startswith("string"):
         return 2
     if n.startswith("keyword.operator"):

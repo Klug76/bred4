@@ -420,16 +420,17 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
 
 ### 12.1 Слои и модули
 
-- core/lex: `brd_lang` (расширения, имена, first-line префиксы, пары скобок и
-  autoClosingPairs → генерируемый реестр), `brd_lex` (два
+- core/lex: `brd_lang` (расширения, имена, first-line/head префиксы, пары
+  скобок и autoClosingPairs → генерируемый реестр), `brd_lex` (два
   яруса: A — Pike-VM с контекст-стеком и captures, B — упрощённый табличный
   сканер), `types/brd_lex_tables_<lang>.c` (B-таблицы) и
   `types/brd_lex_vm_blob_<lang>.c` (A-таблицы: raw-deflate блоб; лениво
   разжимается в `brd_lex_vm_blob.c` при первом attach языка и кэшируется на
   процесс); `brd_bracket` (T7/T7.1) остаётся в `core/`.
-- Языки: B-таблицы — 22; A-таблицы — 19 (JSON, INI, BAT, HTML, JS, TS,
+- Языки: B-таблицы — 25; A-таблицы — 21 (JSON, INI, BAT, HTML, JS, TS,
   C#, PS, CSS, XML, MD, PHP, YAML/Unity, ShaderLab, HLSL, Haxe, AS3, C/C++,
-  Python); CSV/SCSV/TSV — flat-сканер столбцов в B (без VM), см. §12.2.
+  Python, Registry, CMake); CSV/SCSV/TSV — flat-сканер столбцов в B (без VM),
+  WinSCP — B-тир с автоопределением по первым строкам, см. §12.2.
   B — фолбэк для длинных строк/отказа A.
   Для YAML бинарные `.asset/.meta` (Unity) автоподсветку не получают: auto-attach
   пропускается по `BrdFile.is_binary`.
@@ -589,7 +590,7 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
   (путь, затем sniff; для `.csv` — ещё диалект по первой строке) > мастер
   `syntax_highlight`. Смена языка при Save As/Reload As пересчитывается; `lang`
   переживает перезапуск (MRU v2, recovery v4; старые версии отвергаются).
-- UI: View → Syntax (Auto/Off/22 языка), кнопка-иконка Syntax ▼
+- UI: View → Syntax (Auto/Off/25 языков), кнопка-иконка Syntax ▼
   (`TBSTYLE_DROPDOWN`, иконка 12 из `tools24.bmp`, тултип с текущим языком);
   Tools → Settings: мастер `syntax_highlight` и страница Current type
   (Auto/On/Off + выбор языка + Diagnostics); MRU/recovery поле `lang`.
@@ -641,9 +642,10 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
   проверяет style-коды в `BrdGlyphPos`. Прототип B (`lex_probe1/b_runtime`):
   Release 240–1161 МБ/с, Debug 82–479, кадр ≤24 мкс, approx 0.024–0.090 мс;
   согласие с oracle 80–99%.
-- Golden (19 A-языков, 21 фикстура; 51/51 кейсов): cpp 99.44/98.4, c_sample 76.22/96.2
+- Golden (21 A-язык, 23 фикстуры; 58/58 кейсов): cpp 99.44/98.4, c_sample 76.22/96.2
   (свойство грамматик C vs C++, не движка), MD 100/97.0, PHP 100/99.6,
-  Python 99.12/99.7, остальные 100/100. Пороги и отчёт — `lex_a_golden.md`.
+  Python 99.12/99.7, Registry/CMake 100/100, остальные 100/100.
+  Пороги и отчёт — `lex_a_golden.md`.
 - CSV/SCSV/TSV — B-тесты: цикл классов на 12+ столбцах, кавычки/`""`,
   десятичная запятая, срезы с переносом `csv_col` (`tests/test_brd_lex.c`,
   `test_brd_lex_a_doc.c`).

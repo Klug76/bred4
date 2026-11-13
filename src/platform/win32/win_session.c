@@ -81,7 +81,24 @@ static void attach_lang(WinSession *s, BrdLang lang, const char *path_utf8)
     diag_sync(s, lang, path_utf8);
 }
 
-/* Per-file language wins; "" means auto (name, then first-line sniff, with
+static size_t session_head(BrdDoc *doc, char *buf, size_t cap)
+{
+    if (!doc || !buf || cap == 0) return 0;
+    int rows = doc->line_count;
+    if (rows > (int)BRD_LANG_HEAD_LINES) rows = (int)BRD_LANG_HEAD_LINES;
+    size_t n = 0;
+    for (int r = 0; r < rows && n < cap; r++) {
+        BrdLineBytes lb = brd_doc_line_bytes(doc, r);
+        size_t take = lb.len;
+        if (take > cap - n) take = cap - n;
+        if (take) memcpy(buf + n, lb.ptr, take);
+        n += take;
+        if (r + 1 < rows && n < cap) buf[n++] = '\n';
+    }
+    return n;
+}
+
+/* Per-file language wins; "" means auto (name, then head sniff, with
  * the .csv delimiter dialect selected from the first line). Binary files
  * never get an automatic language (Unity .asset/.meta). */
 static void attach_language(WinSession *s, const WCHAR *path,
@@ -106,8 +123,9 @@ static void attach_language(WinSession *s, const WCHAR *path,
         attach_lang(s, BRD_LANG_NONE, path_utf8);
         return;
     }
-    BrdLineBytes lb = brd_doc_line_bytes(s->doc, 0);
-    BrdLang lang = brd_lang_detect(path_utf8, (const char *)lb.ptr, lb.len);
+    char head[BRD_LANG_HEAD_BYTES];
+    size_t head_len = session_head(s->doc, head, sizeof head);
+    BrdLang lang = brd_lang_detect(path_utf8, head, head_len);
     attach_lang(s, lang, path_utf8);
 }
 

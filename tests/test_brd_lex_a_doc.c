@@ -340,6 +340,29 @@ UTEST_F(DocFixture, incremental_bat)
     run_incremental(utest_result, utest_fixture->doc, BRD_LANG_BAT, "e");
 }
 
+UTEST_F(DocFixture, incremental_reg)
+{
+    ASSERT_TRUE(open_text(utest_fixture,
+                          "Windows Registry Editor Version 5.00\n"
+                          "[HKEY_CURRENT_USER\\Software]\n"
+                          "\"Enabled\"=dword:00000001\n"
+                          "; comment\n",
+                          BRD_LANG_REG));
+    run_incremental(utest_result, utest_fixture->doc, BRD_LANG_REG, "=");
+}
+
+UTEST_F(DocFixture, incremental_cmake)
+{
+    ASSERT_TRUE(open_text(utest_fixture,
+                          "cmake_minimum_required(VERSION 3.20)\n"
+                          "set(SRC ${CMAKE_SOURCE_DIR}/src)\n"
+                          "if(TRUE)\n"
+                          "  add_executable(app ${SRC})\n"
+                          "endif()\n",
+                          BRD_LANG_CMAKE));
+    run_incremental(utest_result, utest_fixture->doc, BRD_LANG_CMAKE, "set");
+}
+
 UTEST_F(DocFixture, incremental_yaml)
 {
     ASSERT_TRUE(open_text(utest_fixture,

@@ -35,8 +35,14 @@ typedef enum {
     BRD_LANG_SCSV,
     BRD_LANG_TSV,
     BRD_LANG_PYTHON,
+    BRD_LANG_REG,
+    BRD_LANG_CMAKE,
+    BRD_LANG_WINSCP,
     BRD_LANG_COUNT
 } BrdLang;
+
+#define BRD_LANG_HEAD_BYTES 4096u
+#define BRD_LANG_HEAD_LINES 16u
 
 typedef struct {
     const char *open;
@@ -57,14 +63,16 @@ typedef struct {
 /* UTF-8 path or basename; returns BRD_LANG_NONE for unknown names. */
 BrdLang brd_lang_from_path(const char *utf8_path);
 
-/* First-line heuristic for nameless files; `line` need not be NUL-terminated.
- * Leading spaces/tabs are ignored, prefixes are matched case-insensitively. */
-BrdLang brd_lang_sniff(const char *line, size_t len);
+/* Head heuristic for nameless files; `head` need not be NUL-terminated.
+ * `head` prefixes are matched on any of the first BRD_LANG_HEAD_LINES
+ * lines; `first` prefixes only on the first line.  Leading spaces/tabs are
+ * ignored, prefixes are matched case-insensitively. */
+BrdLang brd_lang_sniff(const char *head, size_t len);
 
-/* Path wins; the first line is consulted when the name says nothing, and
- * for .csv it selects the delimiter dialect (comma/semicolon/tab). */
-BrdLang brd_lang_detect(const char *utf8_path, const char *first_line,
-                        size_t line_len);
+/* Path wins; the head is consulted when the name says nothing, and for
+ * .csv the first line selects the delimiter dialect (comma/semicolon/tab). */
+BrdLang brd_lang_detect(const char *utf8_path, const char *head,
+                        size_t head_len);
 
 /* Persistent id <-> BrdLang ("json", "js", ..., "none"). */
 const char *brd_lang_name(BrdLang lang);

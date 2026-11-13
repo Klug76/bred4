@@ -345,6 +345,16 @@ UTEST(lex_a_tables, python)
     check_grammar(utest_result, BRD_LANG_PYTHON, "python");
 }
 
+UTEST(lex_a_tables, reg)
+{
+    check_grammar(utest_result, BRD_LANG_REG, "reg");
+}
+
+UTEST(lex_a_tables, cmake)
+{
+    check_grammar(utest_result, BRD_LANG_CMAKE, "cmake");
+}
+
 UTEST(lex_a_tables, unsupported_languages)
 {
     static const BrdLang unsupported[] = {
@@ -352,6 +362,7 @@ UTEST(lex_a_tables, unsupported_languages)
         BRD_LANG_CSV,
         BRD_LANG_SCSV,
         BRD_LANG_TSV,
+        BRD_LANG_WINSCP,
     };
     for (size_t i = 0; i < sizeof(unsupported) / sizeof(unsupported[0]); i++)
         ASSERT_TRUE(brd_lex_vm_grammar(unsupported[i]) == NULL);

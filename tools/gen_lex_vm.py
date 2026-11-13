@@ -78,6 +78,8 @@ LANGS = [
     ("as3", "as3", "AS3.tmLanguage.json", "source.actionscript.3"),
     ("cpp", "cpp", "cpp.tmLanguage.json", "source.cpp"),
     ("python", "python", "MagicPython.tmLanguage.json", "source.python"),
+    ("reg", "reg", "reg.tmLanguage.json", "source.reg"),
+    ("cmake", "cmake", "CMake.tmLanguage.json", "source.cmake"),
 ]
 
 # Not emitted into C yet (A5): compiled on demand to report skip/backref
@@ -101,6 +103,8 @@ PROBE_LANGS = {
     "as3": ("as3", "AS3.tmLanguage.json", "source.actionscript.3"),
     "cpp": ("cpp", "cpp.tmLanguage.json", "source.cpp"),
     "python": ("python", "MagicPython.tmLanguage.json", "source.python"),
+    "reg": ("reg", "reg.tmLanguage.json", "source.reg"),
+    "cmake": ("cmake", "CMake.tmLanguage.json", "source.cmake"),
 }
 
 SCOPE_ALIASES = {
@@ -117,6 +121,10 @@ def scope_class(name):
         return 1
     if n.startswith("punctuation.definition.comment"):
         return 1
+    if n.startswith("entity.section"):
+        return 12
+    if n.startswith("support.function.regname"):
+        return 13
     if n.startswith("string"):
         return 2
     if n.startswith("keyword.operator"):

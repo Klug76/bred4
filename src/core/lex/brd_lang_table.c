@@ -99,29 +99,46 @@ static const char *const s_scsv_ext[] = { "scsv", NULL };
 
 static const char *const s_tsv_ext[] = { "tsv", "tab", NULL };
 
+static const char *const s_reg_ext[] = { "reg", NULL };
+static const char *const s_reg_first[] = { "Windows Registry Editor Version", "REGEDIT4", NULL };
+static const BrdLangBracketPair s_reg_brackets[] = { { "[", "]", 1, 1, 0 }, { "{", "}", 1, 1, 0 }, { "(", ")", 1, 1, 0 } };
+static const BrdLangAutoPair s_reg_auto[] = { { "\"", "\"", 1, 1, 3 }, { "[", "]", 1, 1, 0 }, { "{", "}", 1, 1, 0 }, { "(", ")", 1, 1, 0 } };
+
+static const char *const s_cmake_ext[] = { "cmake", NULL };
+static const char *const s_cmake_files[] = { "CMakeLists.txt", NULL };
+static const BrdLangBracketPair s_cmake_brackets[] = { { "${", "}", 2, 1, 0 }, { "$ENV{", "}", 5, 1, 0 }, { "$CACHE{", "}", 7, 1, 0 }, { "$<", ">", 2, 1, 0 }, { "{", "}", 1, 1, 0 }, { "[", "]", 1, 1, 0 }, { "(", ")", 1, 1, 0 } };
+static const BrdLangAutoPair s_cmake_auto[] = { { "${", "}", 2, 1, 3 }, { "$ENV{", "}", 5, 1, 3 }, { "$CACHE{", "}", 7, 1, 3 }, { "$<", ">", 2, 1, 3 }, { "{", "}", 1, 1, 3 }, { "[", "]", 1, 1, 3 }, { "(", ")", 1, 1, 3 }, { "\"", "\"", 1, 1, 3 } };
+
+static const char *const s_winscp_head[] = { "option batch ", "option confirm ", "option transfer ", "open sftp://", "open ftp://", "open ftps://", "open scp://", "synchronize remote ", "synchronize local ", "keepuptodate ", "lcd ", "hostkey ", "session ", "reconnecttime ", "timeout ", NULL };
+static const BrdLangBracketPair s_winscp_brackets[] = { { "{", "}", 1, 1, 0 }, { "[", "]", 1, 1, 0 }, { "(", ")", 1, 1, 0 } };
+static const BrdLangAutoPair s_winscp_auto[] = { { "\"", "\"", 1, 1, 3 }, { "'", "'", 1, 1, 3 }, { "(", ")", 1, 1, 0 }, { "[", "]", 1, 1, 0 }, { "{", "}", 1, 1, 0 } };
+
 const BrdLangEntry brd_lang_entries[] = {
-    { BRD_LANG_JSON, "json", "JSON", s_json_ext, s_json_files, s_json_first, s_json_brackets, 2, s_json_auto, 6 },
-    { BRD_LANG_JS, "js", "JavaScript", s_js_ext, NULL, s_js_first, s_js_brackets, 4, s_js_auto, 8 },
-    { BRD_LANG_TS, "ts", "TypeScript", s_ts_ext, NULL, NULL, s_ts_brackets, 4, s_ts_auto, 8 },
-    { BRD_LANG_CSS, "css", "CSS", s_css_ext, NULL, NULL, s_css_brackets, 3, s_css_auto, 5 },
-    { BRD_LANG_MD, "md", "Markdown", s_md_ext, NULL, s_md_first, s_md_brackets, 3, s_md_auto, 4 },
-    { BRD_LANG_CS, "cs", "C#", s_cs_ext, NULL, s_cs_first, s_cs_brackets, 3, s_cs_auto, 5 },
-    { BRD_LANG_PS, "ps", "PowerShell", s_ps_ext, NULL, s_ps_first, s_ps_brackets, 3, s_ps_auto, 8 },
-    { BRD_LANG_HTML, "html", "HTML", s_html_ext, NULL, s_html_first, s_html_brackets, 3, s_html_auto, 6 },
-    { BRD_LANG_XML, "xml", "XML", s_xml_ext, s_xml_files, s_xml_first, s_xml_brackets, 4, s_xml_auto, 6 },
-    { BRD_LANG_INI, "ini", "INI", s_ini_ext, s_ini_files, NULL, s_ini_brackets, 3, NULL, 0 },
-    { BRD_LANG_BAT, "bat", "Batch", s_bat_ext, NULL, s_bat_first, s_bat_brackets, 3, NULL, 0 },
-    { BRD_LANG_CSV, "csv", "CSV", s_csv_ext, NULL, NULL, NULL, 0, NULL, 0 },
-    { BRD_LANG_PHP, "php", "PHP", s_php_ext, NULL, s_php_first, s_php_brackets, 3, s_php_auto, 6 },
-    { BRD_LANG_YAML, "yaml", "YAML", s_yaml_ext, NULL, s_yaml_first, s_yaml_brackets, 3, s_yaml_auto, 6 },
-    { BRD_LANG_SHADERLAB, "shaderlab", "ShaderLab", s_shaderlab_ext, NULL, NULL, s_shaderlab_brackets, 3, s_shaderlab_auto, 4 },
-    { BRD_LANG_HLSL, "hlsl", "HLSL", s_hlsl_ext, NULL, NULL, s_hlsl_brackets, 3, s_hlsl_auto, 4 },
-    { BRD_LANG_HAXE, "haxe", "Haxe", s_haxe_ext, NULL, s_haxe_first, s_haxe_brackets, 3, s_haxe_auto, 5 },
-    { BRD_LANG_AS3, "as3", "ActionScript 3", s_as3_ext, NULL, s_as3_first, s_as3_brackets, 3, s_as3_auto, 5 },
-    { BRD_LANG_CPP, "cpp", "C/C++", s_cpp_ext, NULL, NULL, s_cpp_brackets, 3, s_cpp_auto, 7 },
-    { BRD_LANG_PYTHON, "python", "Python", s_python_ext, s_python_files, s_python_first, s_python_brackets, 3, s_python_auto, 22 },
-    { BRD_LANG_SCSV, "scsv", "Semicolon CSV", s_scsv_ext, NULL, NULL, NULL, 0, NULL, 0 },
-    { BRD_LANG_TSV, "tsv", "TSV", s_tsv_ext, NULL, NULL, NULL, 0, NULL, 0 },
+    { BRD_LANG_JSON, "json", "JSON", s_json_ext, s_json_files, s_json_first, NULL, s_json_brackets, 2, s_json_auto, 6 },
+    { BRD_LANG_JS, "js", "JavaScript", s_js_ext, NULL, s_js_first, NULL, s_js_brackets, 4, s_js_auto, 8 },
+    { BRD_LANG_TS, "ts", "TypeScript", s_ts_ext, NULL, NULL, NULL, s_ts_brackets, 4, s_ts_auto, 8 },
+    { BRD_LANG_CSS, "css", "CSS", s_css_ext, NULL, NULL, NULL, s_css_brackets, 3, s_css_auto, 5 },
+    { BRD_LANG_MD, "md", "Markdown", s_md_ext, NULL, s_md_first, NULL, s_md_brackets, 3, s_md_auto, 4 },
+    { BRD_LANG_CS, "cs", "C#", s_cs_ext, NULL, s_cs_first, NULL, s_cs_brackets, 3, s_cs_auto, 5 },
+    { BRD_LANG_PS, "ps", "PowerShell", s_ps_ext, NULL, s_ps_first, NULL, s_ps_brackets, 3, s_ps_auto, 8 },
+    { BRD_LANG_HTML, "html", "HTML", s_html_ext, NULL, s_html_first, NULL, s_html_brackets, 3, s_html_auto, 6 },
+    { BRD_LANG_XML, "xml", "XML", s_xml_ext, s_xml_files, s_xml_first, NULL, s_xml_brackets, 4, s_xml_auto, 6 },
+    { BRD_LANG_INI, "ini", "INI", s_ini_ext, s_ini_files, NULL, NULL, s_ini_brackets, 3, NULL, 0 },
+    { BRD_LANG_BAT, "bat", "Batch", s_bat_ext, NULL, s_bat_first, NULL, s_bat_brackets, 3, NULL, 0 },
+    { BRD_LANG_CSV, "csv", "CSV", s_csv_ext, NULL, NULL, NULL, NULL, 0, NULL, 0 },
+    { BRD_LANG_PHP, "php", "PHP", s_php_ext, NULL, s_php_first, NULL, s_php_brackets, 3, s_php_auto, 6 },
+    { BRD_LANG_YAML, "yaml", "YAML", s_yaml_ext, NULL, s_yaml_first, NULL, s_yaml_brackets, 3, s_yaml_auto, 6 },
+    { BRD_LANG_SHADERLAB, "shaderlab", "ShaderLab", s_shaderlab_ext, NULL, NULL, NULL, s_shaderlab_brackets, 3, s_shaderlab_auto, 4 },
+    { BRD_LANG_HLSL, "hlsl", "HLSL", s_hlsl_ext, NULL, NULL, NULL, s_hlsl_brackets, 3, s_hlsl_auto, 4 },
+    { BRD_LANG_HAXE, "haxe", "Haxe", s_haxe_ext, NULL, s_haxe_first, NULL, s_haxe_brackets, 3, s_haxe_auto, 5 },
+    { BRD_LANG_AS3, "as3", "ActionScript 3", s_as3_ext, NULL, s_as3_first, NULL, s_as3_brackets, 3, s_as3_auto, 5 },
+    { BRD_LANG_CPP, "cpp", "C/C++", s_cpp_ext, NULL, NULL, NULL, s_cpp_brackets, 3, s_cpp_auto, 7 },
+    { BRD_LANG_PYTHON, "python", "Python", s_python_ext, s_python_files, s_python_first, NULL, s_python_brackets, 3, s_python_auto, 22 },
+    { BRD_LANG_SCSV, "scsv", "Semicolon CSV", s_scsv_ext, NULL, NULL, NULL, NULL, 0, NULL, 0 },
+    { BRD_LANG_TSV, "tsv", "TSV", s_tsv_ext, NULL, NULL, NULL, NULL, 0, NULL, 0 },
+    { BRD_LANG_REG, "reg", "Registry", s_reg_ext, NULL, s_reg_first, NULL, s_reg_brackets, 3, s_reg_auto, 4 },
+    { BRD_LANG_CMAKE, "cmake", "CMake", s_cmake_ext, s_cmake_files, NULL, NULL, s_cmake_brackets, 7, s_cmake_auto, 8 },
+    { BRD_LANG_WINSCP, "winscp", "WinSCP", NULL, NULL, NULL, s_winscp_head, s_winscp_brackets, 3, s_winscp_auto, 5 },
 };
 
 const size_t brd_lang_entry_count =
