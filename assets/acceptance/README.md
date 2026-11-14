@@ -1,7 +1,8 @@
 # assets/acceptance
 
 Small, deterministic probes for manual acceptance. They are safe to reopen and
-do not modify the repository.
+do not modify the repository. Test executables are built into `build/` (Debug),
+`build/Release`, `build/DebugAsan`; this directory contains data probes only.
 
 - `replace.js` — find/replace probe (`foo(` patterns, brackets after matches).
 - `input_probe.php` — comment/string/heredoc editing probe.
@@ -62,8 +63,6 @@ do not modify the repository.
   A/B re-highlight jump check.
 - `odd_malayalam.bin` — 3-byte `0A 0D 41` malformed UTF-16 LE repro kept for
   the width-policy history.
-- `test_core_orig.exe`, `test_core_edit.exe` — old acceptance pair for the
-  raw-byte edit check.
 
 The 10-MB Markdown file for the background-scan acceptance is not stored here.
 Generate it into `build/acceptance/`; the default corpus repeats an 8-line block
