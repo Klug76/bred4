@@ -2,9 +2,9 @@
 
 Статус: **Debug-гейт зелёный** (51/51 + perf 3/3). `test_brd_diag` 54/54,
 `test_session_win32` 28/28, `test_edit_win32` 173/173, `test.bat fast` 50/50.
-Release/ASan не пересобирались, ручная GUI-приёмка не делалась. Код этапа,
-ассеты и `html_xml_diag_2026-11-14.md` закоммичены в **r335**; аудит и фиксы
-14.11 — `audit_2026-11-14.md`.
+Release и DebugAsan прогнаны 14.11: по 51/51; ручная GUI-приёмка не делалась.
+Код этапа, ассеты и `html_xml_diag_2026-11-14.md` закоммичены в **r335**;
+аудит и фиксы 14.11 — `audit_2026-11-14.md`.
 
 Точка входа предыдущего состояния — `handoff_2026-11-14.md`; детали
 архитектуры и семантики — `html_xml_diag_2026-11-14.md`.
@@ -123,8 +123,8 @@ Release/ASan не пересобирались, ручная GUI-приёмка 
   `archive/memo-full-2026-11-14d.md`. В рабочей копии осталось: добавить этот
   handoff, закоммитить правки README/memo и удаление `test_core_orig.exe` /
   `test_core_edit.exe` (уже `D`).
-- Release-числа и `gate.bat release` — только по указанию автора; ASan отдельно
-  не гонялся.
+- Release и DebugAsan прогнаны 14.11: `test.bat full Release` 51/51,
+  `test.bat full Asan` 51/51; Release perf 3/3 (числа не выписывались).
 - **Backlog:** JSON schema, content model HTML, intra-row чекпоинты для
   мега-строк, тёмная тема UI, диагностика остальных языков.
 
@@ -154,11 +154,12 @@ Previous Error.
 
 ## После аудита 2026-11-14
 
+Актуальный handoff — `handoff_audit_2026-11-14.md`.
 `docs/notes/audit_2026-11-14.md`: исправлены resume/watermark при правке во
 время скана, JSONC-чекпоинт внутри блочного комментария, per-type политика
 при ручном выборе языка, scan-таймер после Settings, convergence markup
 (`quote`/`decl_quote`), XML text-run, OOM-замена пасса, bulk EOF merge и
 property/randomized-тест правок между шагами скана. Тесты:
 `test_brd_diag` 54/54, `test_session_win32` 28/28, `test_edit_win32` 173/173;
-`gate.bat` 51/51 + perf 3/3. Release/ASan/ручная GUI-приёмка по-прежнему
-не запускались.
+`gate.bat` 51/51 + perf 3/3; `test.bat full Release` и `full Asan` — по 51/51.
+Ручная GUI-приёмка по-прежнему не запускалась.

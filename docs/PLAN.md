@@ -471,9 +471,82 @@ triple-quote и `meta.member.access` на `.upper()`); Debug-профиль 157 
   text, custom elements; XML well-formedness — mismatched/unclosed, QName,
   entities, CDATA/PI/DOCTYPE, multiple roots/text outside root); там же
   исправлены повторная запись чекпоинта в конце boundary-строки и
-  инвалидация EOF-зависимых спанов (`BRD_DIAG_SPAN_EOF`). Остаётся:
-  schema-валидация JSON, content model HTML, диагностика остальных языков,
-  intra-row чекпоинты для мега-строк.
+  инвалидация EOF-зависимых спанов (`BRD_DIAG_SPAN_EOF`). Content model
+  HTML, intra-row чекпоинты, CSS/CSV-валидаторы и JSON Schema сделаны
+  14.11 (см. ниже). Диагностические остатки backlog закрыты.
+
+- **СДЕЛАНО 2026-11-14: JSON Schema (встроенные схемы).** Привязка без
+  проекта: builtin по basename (`package.json`, `tsconfig.json`,
+  `jsconfig.json` — вендорены из SchemaStore `e2606e03`, MIT; tsconfig/
+  jsconfig — производные MIT-схемы TypeScript; `docs/third_party.md`) и
+  явный локальный `"$schema"` в документе (относительный путь от файла,
+  cap 1 МБ, ключ `local:<путь>`; http(s) игнорируется — сети нет).
+  Приоритет: локальный `$schema` > builtin. Диспетч в `win_session.c`
+  (`schema_key_for`: значение `$schema` из head 16 строк; ключ хранится в
+  `WinSession.diag_schema_key`, `configure_diagnostics` переаттачит по
+  нему). Ядро: `brd_json_dom` (read-only DOM, строки декодированы в пуле)
+  + `brd_schema` (поднабор draft-07: type/enum/const/properties/required/
+  additionalProperties/items+tuple/min-max/$ref+allOf; oneOf/anyOf —
+  pruning по типу значения, несколько type-совместимых веток =
+  без ограничений; pattern/format/if-then-else/dependencies/not
+  деградируют в «без ограничения» — без ложных срабатываний). Стриминг:
+  `DiagFrame.sch/seen/child_count`, захват скаляров (`last[64]`) в
+  lex-циклах, ошибки на opener'е/ключе/значении (`SCHEMA_TYPE/REQUIRED/
+  ENUM/UNKNOWN_PROP/RANGE/COMBINED`); blob v3 — секция схемы целиком или
+  чекпоинты отключаются; tsconfig/jsconfig открываются в JSONC-режиме
+  (`allowTrailingCommas`). Тесты: DOM-парсер, registry, checks (тип/
+  enum/required/unknown/range/items/nested), oneOf-pruning, $ref+allOf,
+  инкремент ≡ свежий, структурные ошибки unaffected, сессионные
+  builtin/local, acceptance `schema_violation.json` (2 TYPE против
+  builtin package.json). Ручная GUI-приёмка — за автором.
+
+- **СДЕЛАНО 2026-11-14: intra-row чекпоинты для мега-строк.** Правка в
+  минифицированной JSON-строке больше не пересканирует строку с нуля.
+  Драйвер: `DiagIntraCkpt` — снимок состояния парсера каждые 64 КБ внутри
+  строки (`BRD_DIAG_CKPT_BYTES`, в тот же arena; только точные попадания
+  в кратный офсет — чанк драйвера 16 КиБ делит интервал). `brd_doc_touch_content_at`
+  передаёт байтовый диапазон правки; опубликованные спаны правленой
+  строки с `end <= col_min` сохраняются, рескан восстанавливается с
+  ближайшего intra-чекпоинта `<= col_min` и молча реплеит до точки правки
+  (флип `emit` по колонке, чанк режется точно по ней). Правка API:
+  `brd_diag_note_content_change_range` получил `col_min/col_max`.
+  Blob JSON — v2: полное состояние (lex-фаза, счётчики токенов, отложенная
+  trailing-comma с позицией, позиции открытых кадров — первые 110 кадров,
+  глубже аппроксимация) — intra-чекпоинт корректен в любой точке строки,
+  заодно закрыта латентная дыра конвергенции с `pending_comma`. Шов
+  `state_clean` в `BrdDiagImpl` (NULL = всегда) — для будущих имплементаций
+  с несериализуемыми фазами. Тесты: `intra_row_checkpoint_resume`
+  (300 КБ строка, правка на 150 КБ, resume с 128 КБ, спаны ≡ свежему),
+  randomized-проб мега-строкой (8 сидов).
+
+- **СДЕЛАНО 2026-11-14: валидаторы CSS и CSV.** `BRD_DIAG_CSS`/`BRD_DIAG_CSV`
+  в `brd_diag_css.c`/`brd_diag_csv.c` (список core-исходников CMakeLists,
+  доступоры в `brd_diag_internal.h`). CSS: баланс `{}` (`STRAY_CLOSE` на
+  лишней, `UNCLOSED` на каждом незакрытом opener'е при EOF), незакрытые
+  комментарии (спан на `/*`), строки без пересечения EOL
+  (`INVALID_STRING` на кавычке, эмитится в `row_end` — EOL не входит в
+  байты строки). CSV: число полей записи против первой непустой записи
+  (`COLUMN_MISMATCH` на её начале), пустые строки пропускаются, `""` —
+  escape, мультистрочные записи в кавычках легальны; закрывающая кавычка
+  последним байтом строки закрывает поле (`row_end` резолвит `CV_QUOTED_DQ`),
+  незакрытая кавычка на EOF — `UNCLOSED_QUOTE` (`BRD_DIAG_SPAN_EOF`).
+  Диалект — mode: `BRD_DIAG_CSV_COMMA/SEMICOLON/TAB` по `BrdLang`
+  (CSV/SCSV/TSV) в `win_session.c::diag_mode_for`. Blob'ы полные
+  (state_clean не нужен). Тесты: css_valid/errors/budget/incremental,
+  csv_valid/errors/dialects/incremental, сессионные DiagnosticsCss/Csv,
+  фикстуры `invalid_css.css` (3), `invalid_csv.csv` (2).
+
+- **СДЕЛАНО 2026-11-14: content model HTML.** Проверка родителя в
+  `start_tag()` (`brd_diag_markup.c`) ДО неявных закрытий: обход стека,
+  optional-кадры и неизвестные (кастомные) контейнеры пропускаются — без
+  ложных срабатываний. Таблица `k_content` (18 пар: li/dt/dd/td/th/tr/
+  thead/tbody/tfoot/caption/colgroup/option/optgroup/source/track/param/
+  summary/legend), код `MARKUP_UNEXPECTED_TAG`, сообщение "Tag is not
+  allowed inside its parent". Дополнены правила неявных закрытий:
+  `caption`/`colgroup` закрываются секционными тегами таблицы; `caption`
+  добавлен в `k_tags` (MK_OPTIONAL). Тесты: content-model набор,
+  инкрементальная эквивалентность, сортировка `k_content`, randomized-
+  проб с td/li, фикстура `assets/acceptance/invalid_content.html`.
 
 - **Тёмная тема должна перекрашивать и UI, а не только редактор.** Сейчас
   `dark_theme` — чекбокс в Tools → Settings — меняет только палитру панелей

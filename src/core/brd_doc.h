@@ -202,6 +202,11 @@ void    brd_doc_close(BrdDoc *doc);
  * it exactly once, including undo/redo. Multi-row edits pass their last
  * changed row so the scan can converge past the untouched tail. */
 void    brd_doc_touch_content(BrdDoc *doc, int min_row);
+/* Same, for a within-row mutation: [col_min, col_max) is the removed
+ * byte range of the line BEFORE the edit (col_min == col_max for a pure
+ * insert). Ignored when the mutation changes the row count. */
+void    brd_doc_touch_content_at(BrdDoc *doc, int row, int32_t col_min,
+                                 int32_t col_max);
 void    brd_doc_touch_content_range(BrdDoc *doc, int min_row, int max_row);
 
 /* ── Content access ────────────────────────────────────────────────── */

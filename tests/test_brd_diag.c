@@ -158,10 +158,37 @@ static char *build_html_probe(size_t *out_len)
     for (int i = 1; i < ROWS - 1; i++) {
         if (i == 150)
             n += (size_t)snprintf(text + n, cap - n, "</span>\n");
+        else if (i == 100)
+            n += (size_t)snprintf(text + n, cap - n, "<td>cell</td>\n");
+        else if (i == 300)
+            n += (size_t)snprintf(text + n, cap - n, "<li>item</li>\n");
         else
             n += (size_t)snprintf(text + n, cap - n, "x\n");
     }
     n += (size_t)snprintf(text + n, cap - n, "x\n");
+    text[n] = 0;
+    if (out_len) *out_len = n;
+    return text;
+}
+
+/* A single minified-JSON row (~300 KB) with two missing-colon errors
+ * planted at deep offsets; long enough for several intra-row
+ * checkpoints (64 KiB interval). */
+static char *build_mega_row_json(size_t *out_len)
+{
+    enum { PAIRS = 30000, ERR1_AT = 8000, ERR2_AT = 22000 };
+    size_t cap = (size_t)PAIRS * 16u + 64u;
+    char *text = (char *)malloc(cap);
+    if (!text) return NULL;
+    size_t n = 0;
+    n += (size_t)snprintf(text + n, cap - n, "{");
+    for (int i = 0; i < PAIRS; i++) {
+        if (i == ERR1_AT || i == ERR2_AT)
+            n += (size_t)snprintf(text + n, cap - n, "\"k%d\" 1,", i);
+        else
+            n += (size_t)snprintf(text + n, cap - n, "\"k%d\":1,", i);
+    }
+    n += (size_t)snprintf(text + n, cap - n, "}");
     text[n] = 0;
     if (out_len) *out_len = n;
     return text;
@@ -585,6 +612,64 @@ UTEST_F(DiagFixture, randomized_edits_match_fresh_scan)
         ok = randomized_diag_case(utest_fixture, BRD_DIAG_HTML, 0, html, seed);
     free(html);
     ASSERT_TRUE(ok);
+
+    char *mega = build_mega_row_json(&len);
+    ASSERT_TRUE(mega != NULL);
+    ok = true;
+    for (uint32_t seed = 1; seed <= 8 && ok; seed++)
+        ok = randomized_diag_case(utest_fixture, BRD_DIAG_JSON,
+                                  BRD_DIAG_JSON_STRICT, mega, seed);
+    free(mega);
+    ASSERT_TRUE(ok);
+}
+
+UTEST_F(DiagFixture, intra_row_checkpoint_resume)
+{
+    size_t len = 0;
+    char *text = build_mega_row_json(&len);
+    ASSERT_TRUE(text != NULL);
+    ASSERT_TRUE(open_text(utest_fixture, text, BRD_DIAG_JSON_STRICT));
+    free(text);
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(1, utest_fixture->doc->line_count);
+    ASSERT_TRUE(brd_diag_count(utest_fixture->doc) >= 2);
+
+    /* Edit deep inside the row; the rescan must resume from an intra-row
+     * checkpoint (byte 131072 here), not from byte 0. */
+    BrdDoc *doc = utest_fixture->doc;
+    BrdEditInfo ei;
+    int nr = 0, nc = 0;
+    int col = 150000;
+    ASSERT_TRUE((uint32_t)col < brd_doc_line_len(doc, 0));
+    ASSERT_TRUE(brd_doc_insert_bytes(doc, 0, col, (const uint8_t *)"x", 1,
+                                     &ei, &nr, &nc));
+    ASSERT_TRUE(brd_diag_pending(doc));
+    brd_diag_scan_step(doc, 1);
+    ASSERT_TRUE(doc->diag->scan_off > 1);
+    ASSERT_TRUE(scan_all(doc));
+
+    BrdSaveOpts opts = { BRD_ENC_UTF8, BRD_EOL_NONE, false };
+    BrdSaveStats stats = { .unrepr_row0 = -1 };
+    size_t bytes_len = 0;
+    uint8_t *bytes = brd_doc_serialize(doc, &opts, &bytes_len, &stats);
+    ASSERT_TRUE(bytes != NULL);
+    FloPool *pool2 = flo_pool_create(4, test_vmem_ops());
+    ASSERT_TRUE(pool2 != NULL);
+    BrdFile *f2 = brd_file_from_mem(bytes, bytes_len);
+    ASSERT_TRUE(f2 != NULL);
+    BrdDoc *fresh = brd_doc_from_file(f2, pool2);
+    ASSERT_TRUE(fresh != NULL);
+    ASSERT_TRUE(brd_diag_attach_limit(fresh, BRD_DIAG_JSON,
+                                      BRD_DIAG_JSON_STRICT, 100000));
+    ASSERT_TRUE(scan_all(fresh));
+    ASSERT_TRUE(spans_equal(doc, fresh));
+    brd_doc_close(fresh);
+    brd_file_close(f2);
+    size_t live = 0, bytes_live = 0;
+    flo_live_state(pool2, &live, &bytes_live);
+    ASSERT_EQ(0u, live);
+    ASSERT_EQ(0u, bytes_live);
+    flo_pool_destroy(pool2);
 }
 
 UTEST_F(DiagFixture, edit_ahead_of_scan_head_keeps_prefix)
@@ -903,6 +988,8 @@ UTEST_F(DiagFixture, supports_languages)
     ASSERT_TRUE(brd_diag_supports(BRD_DIAG_JSON));
     ASSERT_TRUE(brd_diag_supports(BRD_DIAG_HTML));
     ASSERT_TRUE(brd_diag_supports(BRD_DIAG_XML));
+    ASSERT_TRUE(brd_diag_supports(BRD_DIAG_CSS));
+    ASSERT_TRUE(brd_diag_supports(BRD_DIAG_CSV));
     ASSERT_FALSE(brd_diag_supports(BRD_DIAG_NONE));
     ASSERT_FALSE(brd_diag_supports((BrdDiagLang)99));
 
@@ -916,6 +1003,12 @@ UTEST_F(DiagFixture, markup_tag_table_sorted)
 {
     (void)utest_fixture;
     ASSERT_TRUE(brd_diag_markup_tags_sorted());
+}
+
+UTEST_F(DiagFixture, markup_content_table_sorted)
+{
+    (void)utest_fixture;
+    ASSERT_TRUE(brd_diag_markup_content_sorted());
 }
 
 UTEST_F(DiagFixture, messages)
@@ -1130,6 +1223,53 @@ UTEST_F(DiagFixture, html_convergence_reuses_state)
     ASSERT_EQ(2u, brd_diag_count(doc));
 }
 
+UTEST_F(DiagFixture, html_content_model_errors)
+{
+    const char *text =
+        "<table><td>x</td></table>\n"
+        "<p><li>item</li></p>\n"
+        "<div><option>x</option></div>\n"
+        "<table><thead><td>x</td></thead></table>\n"
+        "<ul><li>one</li></ul>\n"
+        "<table><tbody><tr><td>ok</td></tr></tbody></table>\n"
+        "<my-list><li>custom</li></my-list>\n"
+        "<select><option>a</option></select>\n"
+        "<dl><dt>t<dd>d</dl>\n"
+        "<table><caption>c<tbody><tr><td>x</td></tr></tbody></table>\n";
+    ASSERT_TRUE(open_text_lang(utest_fixture, text, BRD_DIAG_HTML, 0));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(4u, brd_diag_count(utest_fixture->doc));
+    ASSERT_EQ(4, count_code(utest_fixture->doc,
+                            BRD_DIAG_MARKUP_UNEXPECTED_TAG));
+    ASSERT_EQ(1, count_row(utest_fixture->doc, 0,
+                           BRD_DIAG_MARKUP_UNEXPECTED_TAG));
+}
+
+UTEST_F(DiagFixture, html_content_model_incremental_matches_fresh)
+{
+    const char *text =
+        "<ul>\n"
+        "<li>a</li>\n"
+        "<td>stray</td>\n"
+        "<li>b</li>\n"
+        "</ul>\n";
+    ASSERT_TRUE(open_text_lang(utest_fixture, text, BRD_DIAG_HTML, 0));
+    ASSERT_TRUE(scan_all_budget(utest_fixture->doc, 1));
+    uint32_t n1 = 0;
+    BrdDiagSpan *s1 = collect_spans(utest_fixture->doc, &n1);
+    ASSERT_TRUE(s1 != NULL && n1 > 0);
+
+    ASSERT_TRUE(open_text_lang(utest_fixture, text, BRD_DIAG_HTML, 0));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    uint32_t n2 = 0;
+    BrdDiagSpan *s2 = collect_spans(utest_fixture->doc, &n2);
+    ASSERT_TRUE(s2 != NULL);
+    ASSERT_EQ(n1, n2);
+    ASSERT_EQ(0, memcmp(s1, s2, (size_t)n1 * sizeof(*s1)));
+    free(s1);
+    free(s2);
+}
+
 UTEST_F(DiagFixture, xml_valid)
 {
     const char *text =
@@ -1266,6 +1406,444 @@ UTEST_F(DiagFixture, xml_budget_deterministic)
     free(s2);
 }
 
+UTEST_F(DiagFixture, css_valid)
+{
+    const char *text =
+        "/* header comment */\n"
+        "body, .cls > #id:hover {\n"
+        "  color: #f00; /* inline */\n"
+        "  font-family: \"Times New Roman\", serif;\n"
+        "}\n"
+        "@media (max-width: 600px) {\n"
+        "  .a { content: 'it\\'s'; }\n"
+        "}\n"
+        "div { /* cross-row\ncomment */ background: url(x.png); }\n";
+    ASSERT_TRUE(open_text_lang(utest_fixture, text, BRD_DIAG_CSS, 0));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(0u, brd_diag_count(utest_fixture->doc));
+    ASSERT_EQ((uint32_t)utest_fixture->doc->line_count,
+              brd_diag_valid_to(utest_fixture->doc));
+}
+
+UTEST_F(DiagFixture, css_errors)
+{
+    const char *text =
+        "x { color: red }\n"
+        "}\n"
+        "a {\n"
+        "/* comment\n"
+        "still */\n"
+        "b { c: \"unterminated\n"
+        "more }\n"
+        "c { /* comment\n";
+    ASSERT_TRUE(open_text_lang(utest_fixture, text, BRD_DIAG_CSS, 0));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(5u, brd_diag_count(utest_fixture->doc));
+    ASSERT_EQ(1, count_code(utest_fixture->doc, BRD_DIAG_CSS_STRAY_CLOSE));
+    ASSERT_EQ(2, count_code(utest_fixture->doc, BRD_DIAG_CSS_UNCLOSED));
+    ASSERT_EQ(1, count_code(utest_fixture->doc, BRD_DIAG_CSS_INVALID_STRING));
+    ASSERT_EQ(1, count_code(utest_fixture->doc,
+                            BRD_DIAG_CSS_UNTERMINATED_COMMENT));
+    ASSERT_EQ(1, count_row(utest_fixture->doc, 1, BRD_DIAG_CSS_STRAY_CLOSE));
+    ASSERT_EQ(1, count_row(utest_fixture->doc, 2, BRD_DIAG_CSS_UNCLOSED));
+    ASSERT_EQ(1, count_row(utest_fixture->doc, 5, BRD_DIAG_CSS_INVALID_STRING));
+    ASSERT_EQ(1, count_row(utest_fixture->doc, 7,
+                           BRD_DIAG_CSS_UNTERMINATED_COMMENT));
+}
+
+UTEST_F(DiagFixture, css_budget_deterministic)
+{
+    const char *text =
+        ".a {\n"
+        "  content: \"multi\n"
+        "line? no */ x\";\n"
+        "/* comment\n"
+        "spans */ }\n"
+        "b { c: d }\n";
+    ASSERT_TRUE(open_text_lang(utest_fixture, text, BRD_DIAG_CSS, 0));
+    ASSERT_TRUE(scan_all_budget(utest_fixture->doc, 1));
+    uint32_t n1 = 0;
+    BrdDiagSpan *s1 = collect_spans(utest_fixture->doc, &n1);
+    ASSERT_TRUE(s1 != NULL);
+
+    ASSERT_TRUE(open_text_lang(utest_fixture, text, BRD_DIAG_CSS, 0));
+    ASSERT_TRUE(scan_all_budget(utest_fixture->doc, 4096));
+    uint32_t n2 = 0;
+    BrdDiagSpan *s2 = collect_spans(utest_fixture->doc, &n2);
+    ASSERT_TRUE(s2 != NULL);
+    ASSERT_EQ(n1, n2);
+    ASSERT_EQ(0, memcmp(s1, s2, (size_t)n1 * sizeof(*s1)));
+    free(s1);
+    free(s2);
+}
+
+UTEST_F(DiagFixture, css_incremental_matches_fresh)
+{
+    const char *text =
+        ".a {\n"
+        "  color: red;\n"
+        "}\n"
+        "/* comment\n"
+        "tail */\n"
+        "b { c: d }\n";
+    ASSERT_TRUE(open_text_lang(utest_fixture, text, BRD_DIAG_CSS, 0));
+    ASSERT_TRUE(scan_all_budget(utest_fixture->doc, 1));
+    uint32_t n1 = 0;
+    BrdDiagSpan *s1 = collect_spans(utest_fixture->doc, &n1);
+    ASSERT_TRUE(s1 != NULL);
+
+    BrdEditInfo ei;
+    int nr = 0, nc = 0;
+    ASSERT_TRUE(brd_doc_insert_bytes(utest_fixture->doc, 1, 10,
+                                     (const uint8_t *)"x", 1, &ei, &nr,
+                                     &nc));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    uint32_t n2 = 0;
+    BrdDiagSpan *s2 = collect_spans(utest_fixture->doc, &n2);
+    ASSERT_TRUE(s2 != NULL);
+    ASSERT_EQ(n1, n2);
+    ASSERT_EQ(0, memcmp(s1, s2, (size_t)n1 * sizeof(*s1)));
+    free(s1);
+    free(s2);
+}
+
+UTEST_F(DiagFixture, csv_valid)
+{
+    const char *text =
+        "name,qty,note\n"
+        "alpha,1,\"x,y\"\n"
+        "beta,2,\"multi\nline\"\n"
+        "\n"
+        ",3,\n";
+    ASSERT_TRUE(open_text_lang(utest_fixture, text, BRD_DIAG_CSV,
+                               BRD_DIAG_CSV_COMMA));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(0u, brd_diag_count(utest_fixture->doc));
+    ASSERT_EQ((uint32_t)utest_fixture->doc->line_count,
+              brd_diag_valid_to(utest_fixture->doc));
+}
+
+UTEST_F(DiagFixture, csv_errors)
+{
+    const char *text =
+        "a,b,c\n"
+        "x,y\n"
+        "1,2,3,4\n"
+        "\"ok\",5,6\n"
+        "q,\"unterminated\n";
+    ASSERT_TRUE(open_text_lang(utest_fixture, text, BRD_DIAG_CSV,
+                               BRD_DIAG_CSV_COMMA));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(3u, brd_diag_count(utest_fixture->doc));
+    ASSERT_EQ(2, count_code(utest_fixture->doc, BRD_DIAG_CSV_COLUMN_MISMATCH));
+    ASSERT_EQ(1, count_code(utest_fixture->doc, BRD_DIAG_CSV_UNCLOSED_QUOTE));
+    ASSERT_EQ(1, count_row(utest_fixture->doc, 1, BRD_DIAG_CSV_COLUMN_MISMATCH));
+    ASSERT_EQ(1, count_row(utest_fixture->doc, 2, BRD_DIAG_CSV_COLUMN_MISMATCH));
+    ASSERT_EQ(1, count_row(utest_fixture->doc, 4, BRD_DIAG_CSV_UNCLOSED_QUOTE));
+}
+
+UTEST_F(DiagFixture, csv_dialects)
+{
+    ASSERT_TRUE(open_text_lang(utest_fixture, "a;b;c\nx;y\n",
+                               BRD_DIAG_CSV, BRD_DIAG_CSV_SEMICOLON));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(1, count_code(utest_fixture->doc, BRD_DIAG_CSV_COLUMN_MISMATCH));
+
+    ASSERT_TRUE(open_text_lang(utest_fixture, "a\tb\nx\tc\td\n",
+                               BRD_DIAG_CSV, BRD_DIAG_CSV_TAB));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(1, count_code(utest_fixture->doc, BRD_DIAG_CSV_COLUMN_MISMATCH));
+
+    ASSERT_TRUE(open_text_lang(utest_fixture, "a;b\nx,y\n",
+                               BRD_DIAG_CSV, BRD_DIAG_CSV_SEMICOLON));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(0u, brd_diag_count(utest_fixture->doc));
+}
+
+UTEST_F(DiagFixture, csv_incremental_matches_fresh)
+{
+    const char *text =
+        "a,b,c\n"
+        "1,2,3\n"
+        "\"m\nulti\",4,5\n"
+        "x,y\n";
+    ASSERT_TRUE(open_text_lang(utest_fixture, text, BRD_DIAG_CSV,
+                               BRD_DIAG_CSV_COMMA));
+    ASSERT_TRUE(scan_all_budget(utest_fixture->doc, 1));
+    uint32_t n1 = 0;
+    BrdDiagSpan *s1 = collect_spans(utest_fixture->doc, &n1);
+    ASSERT_TRUE(s1 != NULL && n1 > 0);
+
+    BrdEditInfo ei;
+    int nr = 0, nc = 0;
+    ASSERT_TRUE(brd_doc_insert_bytes(utest_fixture->doc, 1, 2,
+                                     (const uint8_t *)"9", 1, &ei, &nr,
+                                     &nc));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    uint32_t n2 = 0;
+    BrdDiagSpan *s2 = collect_spans(utest_fixture->doc, &n2);
+    ASSERT_TRUE(s2 != NULL);
+    ASSERT_EQ(n1, n2);
+    ASSERT_EQ(0, memcmp(s1, s2, (size_t)n1 * sizeof(*s1)));
+    free(s1);
+    free(s2);
+}
+
+/* ── JSON schema ───────────────────────────────────────────────────── */
+
+static bool open_text_schema(struct DiagFixture *fx, const char *text,
+                             BrdDiagJsonMode mode, const char *key)
+{
+    close_text(fx);
+    size_t len = strlen(text);
+    uint8_t *buf = (uint8_t *)malloc(len + 2);
+    if (!buf) return false;
+    memcpy(buf, text, len);
+    buf[len] = 0;
+    buf[len + 1] = 0;
+    BrdFile *f = brd_file_from_mem(buf, len);
+    if (!f) return false;
+    BrdDoc *d = brd_doc_from_file(f, fx->pool);
+    if (!d) {
+        brd_file_close(f);
+        return false;
+    }
+    fx->file = f;
+    fx->doc = d;
+    return brd_diag_attach_json_schema(d, mode, key, 0);
+}
+
+static const char k_test_schema[] =
+    "{\"type\":\"object\","
+    "\"properties\":{"
+    "\"name\":{\"type\":\"string\",\"enum\":[\"a\",\"b\"]},"
+    "\"count\":{\"type\":\"number\",\"minimum\":1,\"maximum\":10},"
+    "\"tags\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},"
+    "\"maxItems\":2},"
+    "\"req\":{\"type\":\"string\"},"
+    "\"nested\":{\"type\":\"object\",\"properties\":{\"x\":"
+    "{\"type\":\"number\"}},\"required\":[\"x\"],"
+    "\"additionalProperties\":false}"
+    "},"
+    "\"required\":[\"name\",\"req\"],"
+    "\"additionalProperties\":false}";
+
+UTEST_F(DiagFixture, json_dom_parse)
+{
+    (void)utest_fixture;
+    BrdJsonDom *dom = NULL;
+    const char *text =
+        "{\"a\": [1, -2.5e2], \"b\": \"x\\ny\", \"c\": true, \"d\": null}";
+    ASSERT_TRUE(brd_json_dom_parse(text, strlen(text), &dom));
+    ASSERT_EQ(BRD_JSON_OBJECT, brd_json_type(dom, 0));
+    ASSERT_EQ(4, brd_json_members(dom, 0));
+    BrdJsonNode a = brd_json_member(dom, 0, "a");
+    ASSERT_EQ(BRD_JSON_ARRAY, brd_json_type(dom, a));
+    ASSERT_EQ(2u, brd_json_array_len(dom, a));
+    ASSERT_EQ(1.0, brd_json_num(dom, brd_json_at(dom, a, 0)));
+    ASSERT_EQ(-250.0, brd_json_num(dom, brd_json_at(dom, a, 1)));
+    BrdJsonNode b = brd_json_member(dom, 0, "b");
+    uint32_t l = 0;
+    const char *sv = brd_json_str(dom, b, &l);
+    ASSERT_EQ(3u, l);
+    ASSERT_EQ(0, memcmp(sv, "x\ny", 3));
+    ASSERT_EQ(BRD_JSON_BOOL,
+              brd_json_type(dom, brd_json_member(dom, 0, "c")));
+    ASSERT_TRUE(brd_json_bool(dom, brd_json_member(dom, 0, "c")));
+    ASSERT_EQ(BRD_JSON_NULL,
+              brd_json_type(dom, brd_json_member(dom, 0, "d")));
+    brd_json_dom_free(dom);
+
+    ASSERT_FALSE(brd_json_dom_parse("{\"a\":}", 6, &dom));
+    ASSERT_FALSE(brd_json_dom_parse("{\"a\": 1,}", 9, &dom));
+    ASSERT_FALSE(brd_json_dom_parse("[1, 2", 5, &dom));
+    ASSERT_FALSE(brd_json_dom_parse("{\"a\" 1}", 7, &dom));
+}
+
+UTEST_F(DiagFixture, schema_builtin_registry)
+{
+    (void)utest_fixture;
+    brd_schema_register_builtins();
+    const char *key = brd_schema_builtin_for_basename("package.json");
+    ASSERT_TRUE(key != NULL);
+    ASSERT_TRUE(brd_schema_get(key) != NULL);
+    ASSERT_TRUE(brd_schema_get("builtin:tsconfig.json") != NULL);
+    ASSERT_TRUE(brd_schema_get("builtin:jsconfig.json") != NULL);
+    ASSERT_TRUE(brd_schema_builtin_for_basename("nope.json") == NULL);
+    const BrdSchema *sch = brd_schema_get(key);
+    ASSERT_TRUE(brd_schema_root(sch) >= 0);
+    ASSERT_TRUE(brd_schema_type_ok(sch, brd_schema_root(sch), BRD_SCH_OBJ));
+    ASSERT_FALSE(brd_schema_type_ok(sch, brd_schema_root(sch),
+                                    BRD_SCH_ARR));
+}
+
+UTEST_F(DiagFixture, schema_checks)
+{
+    ASSERT_TRUE(brd_schema_register("test:s", k_test_schema,
+                                    strlen(k_test_schema)));
+
+    ASSERT_TRUE(open_text_schema(utest_fixture,
+        "{\"name\":\"a\",\"req\":\"x\",\"count\":5,\"tags\":[\"t\"]}\n",
+        BRD_DIAG_JSON_STRICT, "test:s"));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(0u, brd_diag_count(utest_fixture->doc));
+
+    struct {
+        const char *json;
+        uint16_t code;
+    } cases[] = {
+        { "{\"name\":5,\"req\":\"x\"}", BRD_DIAG_JSON_SCHEMA_TYPE },
+        { "{\"name\":\"c\",\"req\":\"x\"}", BRD_DIAG_JSON_SCHEMA_ENUM },
+        { "{\"name\":\"a\"}", BRD_DIAG_JSON_SCHEMA_REQUIRED },
+        { "{\"name\":\"a\",\"req\":\"x\",\"extra\":1}",
+          BRD_DIAG_JSON_SCHEMA_UNKNOWN_PROP },
+        { "{\"name\":\"a\",\"req\":\"x\",\"count\":0}",
+          BRD_DIAG_JSON_SCHEMA_RANGE },
+        { "{\"name\":\"a\",\"req\":\"x\",\"count\":11}",
+          BRD_DIAG_JSON_SCHEMA_RANGE },
+        { "{\"name\":\"a\",\"req\":\"x\",\"tags\":[1]}",
+          BRD_DIAG_JSON_SCHEMA_TYPE },
+        { "{\"name\":\"a\",\"req\":\"x\",\"tags\":[\"a\",\"b\",\"c\"]}",
+          BRD_DIAG_JSON_SCHEMA_RANGE },
+        { "{\"name\":\"a\",\"req\":\"x\",\"nested\":{\"y\":1}}",
+          BRD_DIAG_JSON_SCHEMA_UNKNOWN_PROP },
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        char buf[256];
+        snprintf(buf, sizeof(buf), "%s\n", cases[i].json);
+        ASSERT_TRUE(open_text_schema(utest_fixture, buf, BRD_DIAG_JSON_STRICT,
+                                     "test:s"));
+        ASSERT_TRUE(scan_all(utest_fixture->doc));
+        ASSERT_TRUE_MSG(brd_diag_count(utest_fixture->doc) > 0,
+                        cases[i].json);
+        ASSERT_TRUE_MSG(count_code(utest_fixture->doc,
+                                   cases[i].code) > 0, cases[i].json);
+    }
+
+    /* nested: unknown key + missing required, both on row 0 */
+    ASSERT_TRUE(open_text_schema(utest_fixture,
+        "{\"name\":\"a\",\"req\":\"x\",\"nested\":{\"y\":1}}\n",
+        BRD_DIAG_JSON_STRICT, "test:s"));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(1, count_code(utest_fixture->doc,
+                            BRD_DIAG_JSON_SCHEMA_REQUIRED));
+    ASSERT_EQ(1, count_code(utest_fixture->doc,
+                            BRD_DIAG_JSON_SCHEMA_UNKNOWN_PROP));
+}
+
+UTEST_F(DiagFixture, schema_oneof_and_ref)
+{
+    const char *one =
+        "{\"oneOf\":[{\"type\":\"string\"},{\"type\":\"object\","
+        "\"properties\":{\"x\":{\"type\":\"number\"}},"
+        "\"additionalProperties\":false}]}";
+    ASSERT_TRUE(brd_schema_register("test:one", one, strlen(one)));
+    ASSERT_TRUE(open_text_schema(utest_fixture, "\"str\"\n",
+                                 BRD_DIAG_JSON_STRICT, "test:one"));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(0u, brd_diag_count(utest_fixture->doc));
+    ASSERT_TRUE(open_text_schema(utest_fixture, "5\n", BRD_DIAG_JSON_STRICT,
+                                 "test:one"));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(1, count_code(utest_fixture->doc,
+                            BRD_DIAG_JSON_SCHEMA_COMBINED));
+    ASSERT_TRUE(open_text_schema(utest_fixture, "{\"x\":\"y\"}\n",
+                                 BRD_DIAG_JSON_STRICT, "test:one"));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(1, count_code(utest_fixture->doc, BRD_DIAG_JSON_SCHEMA_TYPE));
+    ASSERT_TRUE(open_text_schema(utest_fixture, "{\"x\":1}\n",
+                                 BRD_DIAG_JSON_STRICT, "test:one"));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(0u, brd_diag_count(utest_fixture->doc));
+
+    const char *ref =
+        "{\"allOf\":[{\"$ref\":\"#/definitions/base\"},"
+        "{\"properties\":{\"extra\":{\"type\":\"number\"}}}],"
+        "\"definitions\":{\"base\":{\"type\":\"object\","
+        "\"properties\":{\"name\":{\"type\":\"string\"}},"
+        "\"required\":[\"name\"]}}}";
+    ASSERT_TRUE(brd_schema_register("test:ref", ref, strlen(ref)));
+    ASSERT_TRUE(open_text_schema(utest_fixture, "{\"name\":5}\n",
+                                 BRD_DIAG_JSON_STRICT, "test:ref"));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(1, count_code(utest_fixture->doc, BRD_DIAG_JSON_SCHEMA_TYPE));
+    ASSERT_TRUE(open_text_schema(utest_fixture, "{\"extra\":\"x\"}\n",
+                                 BRD_DIAG_JSON_STRICT, "test:ref"));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(1, count_code(utest_fixture->doc, BRD_DIAG_JSON_SCHEMA_TYPE));
+    ASSERT_TRUE(open_text_schema(utest_fixture, "{\"name\":\"a\"}\n",
+                                 BRD_DIAG_JSON_STRICT, "test:ref"));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(0u, brd_diag_count(utest_fixture->doc));
+}
+
+UTEST_F(DiagFixture, schema_incremental_matches_fresh)
+{
+    ASSERT_TRUE(brd_schema_register("test:s", k_test_schema,
+                                    strlen(k_test_schema)));
+    const char *text =
+        "{\n\"name\":\"a\",\n\"req\":\"x\",\n\"count\":5\n}\n";
+    ASSERT_TRUE(open_text_schema(utest_fixture, text, BRD_DIAG_JSON_STRICT,
+                                 "test:s"));
+    ASSERT_TRUE(scan_all_budget(utest_fixture->doc, 1));
+    uint32_t n1 = 0;
+    BrdDiagSpan *s1 = collect_spans(utest_fixture->doc, &n1);
+    ASSERT_TRUE(s1 != NULL);
+
+    BrdEditInfo ei;
+    int nr = 0, nc = 0;
+    ASSERT_TRUE(brd_doc_insert_bytes(utest_fixture->doc, 3, 9,
+                                     (const uint8_t *)"1", 1, &ei, &nr,
+                                     &nc));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    uint32_t n2 = 0;
+    BrdDiagSpan *s2 = collect_spans(utest_fixture->doc, &n2);
+    ASSERT_TRUE(s2 != NULL);
+
+    /* the edited document violates the range; compare against a fresh
+     * scan of the same bytes */
+    BrdSaveOpts opts = { BRD_ENC_UTF8, BRD_EOL_NONE, false };
+    BrdSaveStats stats = { .unrepr_row0 = -1 };
+    size_t bytes_len = 0;
+    uint8_t *bytes = brd_doc_serialize(utest_fixture->doc, &opts, &bytes_len,
+                                       &stats);
+    ASSERT_TRUE(bytes != NULL);
+    FloPool *pool2 = flo_pool_create(4, test_vmem_ops());
+    ASSERT_TRUE(pool2 != NULL);
+    BrdFile *f2 = brd_file_from_mem(bytes, bytes_len);
+    ASSERT_TRUE(f2 != NULL);
+    BrdDoc *fresh = brd_doc_from_file(f2, pool2);
+    ASSERT_TRUE(fresh != NULL);
+    ASSERT_TRUE(brd_diag_attach_json_schema(fresh, BRD_DIAG_JSON_STRICT,
+                                            "test:s", 0));
+    ASSERT_TRUE(scan_all(fresh));
+    ASSERT_TRUE(spans_equal(utest_fixture->doc, fresh));
+    brd_doc_close(fresh);
+    brd_file_close(f2);
+    size_t live = 0, bytes_live = 0;
+    flo_live_state(pool2, &live, &bytes_live);
+    ASSERT_EQ(0u, live);
+    ASSERT_EQ(0u, bytes_live);
+    flo_pool_destroy(pool2);
+
+    (void)n1;
+    (void)n2;
+    free(s1);
+    free(s2);
+}
+
+UTEST_F(DiagFixture, schema_structural_errors_unaffected)
+{
+    ASSERT_TRUE(brd_schema_register("test:s", k_test_schema,
+                                    strlen(k_test_schema)));
+    ASSERT_TRUE(open_text_schema(utest_fixture, "{\"name\":\"a\",}\n",
+                                 BRD_DIAG_JSON_STRICT, "test:s"));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(1, count_code(utest_fixture->doc, BRD_DIAG_JSON_TRAILING_COMMA));
+    ASSERT_EQ(0, count_code(utest_fixture->doc,
+                            BRD_DIAG_JSON_SCHEMA_UNKNOWN_PROP));
+}
+
 static char *read_asset(const char *name)
 {
     char path[512];
@@ -1349,6 +1927,12 @@ UTEST_F(DiagFixture, acceptance_assets)
           BRD_DIAG_MARKUP_MISMATCHED_CLOSE },
         { "invalid_stray.html", BRD_DIAG_HTML, 1,
           BRD_DIAG_MARKUP_STRAY_CLOSE },
+        { "invalid_content.html", BRD_DIAG_HTML, 3,
+          BRD_DIAG_MARKUP_UNEXPECTED_TAG },
+        { "invalid_css.css", BRD_DIAG_CSS, 3,
+          BRD_DIAG_CSS_STRAY_CLOSE },
+        { "invalid_csv.csv", BRD_DIAG_CSV, 2,
+          BRD_DIAG_CSV_COLUMN_MISMATCH },
         { "invalid_tokens.html", BRD_DIAG_HTML, 1,
           BRD_DIAG_MARKUP_MISMATCHED_CLOSE },
         { "valid.xml", BRD_DIAG_XML, 0, 0 },
@@ -1378,6 +1962,16 @@ UTEST_F(DiagFixture, acceptance_assets)
                                        mcases[i].code) > 0,
                             mcases[i].name);
     }
+
+    /* JSON schema: the builtin package.json schema against violations */
+    char *stext = read_asset("schema_violation.json");
+    ASSERT_TRUE(stext != NULL);
+    ASSERT_TRUE(open_text_schema(utest_fixture, stext, BRD_DIAG_JSON_STRICT,
+                                 "builtin:package.json"));
+    free(stext);
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(2u, brd_diag_count(utest_fixture->doc));
+    ASSERT_EQ(2, count_code(utest_fixture->doc, BRD_DIAG_JSON_SCHEMA_TYPE));
 }
 
 UTEST_MAIN();

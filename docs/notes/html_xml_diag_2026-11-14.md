@@ -1,7 +1,7 @@
 # HTML/XML-диагностика (14.11)
 
 Статус: Debug-гейт зелёный; `test_brd_diag` 54/54, `test_session_win32` 28/28,
-`test.bat fast` 50/50. Аудит 14.11 (`audit_2026-11-14.md`) добавил регрессии
+`test.bat fast` 50/50; Release и DebugAsan — по 51/51. Аудит 14.11 (`audit_2026-11-14.md`) добавил регрессии
 resume/watermark, JSONC-комментария, convergence markup, XML text-run и
 property/randomized-тест правок между шагами скана; ручная GUI-приёмка — за
 автором.

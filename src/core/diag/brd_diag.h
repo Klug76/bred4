@@ -18,6 +18,8 @@ typedef enum {
     BRD_DIAG_JSON,
     BRD_DIAG_HTML,
     BRD_DIAG_XML,
+    BRD_DIAG_CSS,
+    BRD_DIAG_CSV,
     BRD_DIAG_LANG_COUNT
 } BrdDiagLang;
 
@@ -26,6 +28,12 @@ typedef enum {
     BRD_DIAG_JSONC,
     BRD_DIAG_JSONL,
 } BrdDiagJsonMode;
+
+typedef enum {
+    BRD_DIAG_CSV_COMMA = 0,
+    BRD_DIAG_CSV_SEMICOLON,
+    BRD_DIAG_CSV_TAB,
+} BrdDiagCsvMode;
 
 typedef enum {
     BRD_DIAG_SEV_ERROR = 0,
@@ -46,6 +54,12 @@ typedef enum {
     BRD_DIAG_JSON_INVALID_NUMBER,
     BRD_DIAG_JSON_INVALID_COMMENT,
     BRD_DIAG_JSON_NESTING_TOO_DEEP,
+    BRD_DIAG_JSON_SCHEMA_TYPE,
+    BRD_DIAG_JSON_SCHEMA_REQUIRED,
+    BRD_DIAG_JSON_SCHEMA_ENUM,
+    BRD_DIAG_JSON_SCHEMA_UNKNOWN_PROP,
+    BRD_DIAG_JSON_SCHEMA_RANGE,
+    BRD_DIAG_JSON_SCHEMA_COMBINED,
     BRD_DIAG_MARKUP_UNCLOSED_TAG,
     BRD_DIAG_MARKUP_MISMATCHED_CLOSE,
     BRD_DIAG_MARKUP_STRAY_CLOSE,
@@ -57,12 +71,19 @@ typedef enum {
     BRD_DIAG_MARKUP_INVALID_LT,
     BRD_DIAG_MARKUP_INVALID_ATTR,
     BRD_DIAG_MARKUP_NESTING_TOO_DEEP,
+    BRD_DIAG_MARKUP_UNEXPECTED_TAG,
     BRD_DIAG_XML_INVALID_ENTITY,
     BRD_DIAG_XML_INVALID_COMMENT,
     BRD_DIAG_XML_UNQUOTED_ATTR,
     BRD_DIAG_XML_INVALID_NAME,
     BRD_DIAG_XML_MULTIPLE_ROOTS,
     BRD_DIAG_XML_TEXT_OUTSIDE_ROOT,
+    BRD_DIAG_CSS_STRAY_CLOSE,
+    BRD_DIAG_CSS_UNCLOSED,
+    BRD_DIAG_CSS_UNTERMINATED_COMMENT,
+    BRD_DIAG_CSS_INVALID_STRING,
+    BRD_DIAG_CSV_COLUMN_MISMATCH,
+    BRD_DIAG_CSV_UNCLOSED_QUOTE,
 } BrdDiagCode;
 
 typedef struct {
@@ -82,6 +103,11 @@ typedef struct {
 bool     brd_diag_attach(BrdDoc *doc, BrdDiagLang lang, uint32_t mode);
 bool     brd_diag_attach_limit(BrdDoc *doc, BrdDiagLang lang, uint32_t mode,
                                uint32_t max_spans);
+/* JSON attach with a registered schema (brd_schema_register); an unknown
+ * key attaches without schema checks. Non-JSON languages ignore the key. */
+bool     brd_diag_attach_json_schema(BrdDoc *doc, uint32_t json_mode,
+                                     const char *schema_key,
+                                     uint32_t max_spans);
 void     brd_diag_detach(BrdDoc *doc);
 void     brd_diag_free(BrdDiag *diag);
 
@@ -109,6 +135,10 @@ int      brd_diag_line_view(const BrdDoc *doc, int row,
 bool     brd_diag_next(const BrdDoc *doc, int row, uint32_t col, int dir,
                        BrdDiagSpan *out);
 
-/* Called by brd_doc_touch_content_range() after every content change. */
+/* Called by brd_doc_touch_content*() after every content change.
+ * [col_min, col_max) is the removed byte range within `min_row` before
+ * the edit (-1 = unknown or multi-row); published spans of that row that
+ * end at or before col_min stay valid. */
 void     brd_diag_note_content_change_range(BrdDoc *doc, int min_row,
-                                            int max_row);
+                                            int max_row, int32_t col_min,
+                                            int32_t col_max);

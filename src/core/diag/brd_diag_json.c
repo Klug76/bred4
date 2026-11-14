@@ -1,7 +1,15 @@
 #include "brd_diag_internal.h"
 #include <string.h>
 
-#define JSON_CKPT_HDR  4
+/* Checkpoint blob v3: the full parser state, valid at any byte offset
+ * inside a row (intra-row checkpoints land mid-token). Layout: depth
+ * u16, comment, top_done, lex phase and token counters, deferred
+ * trailing-comma and token positions, open-frame position count, schema
+ * flag, then one state byte per frame followed by open row/offset for
+ * the first JSON_CKPT_OPEN_MAX frames; when the schema flag is set a
+ * per-frame constraint section and the pending scalar state follow. */
+#define JSON_CKPT_HDR  34
+#define JSON_CKPT_OPEN_MAX 110
 #define JSON_DEPTH_MAX 512
 
 typedef enum {
@@ -43,6 +51,11 @@ typedef enum {
 typedef struct {
     uint8_t kind;
     uint8_t state;
+    uint8_t has_sch;     /* schema bound (only when a schema is attached) */
+    uint8_t pad;
+    int32_t sch;         /* schema constraint node; BRD_SCHEMA_NONE = free */
+    uint64_t seen;       /* bitset of seen property indices */
+    uint32_t child_count;
     uint32_t open_row;
     uint32_t open_off;
 } DiagFrame;
@@ -63,6 +76,15 @@ typedef struct {
     uint32_t comment_row, comment_off;
     uint8_t pending_comma;
     uint32_t comma_row, comma_off;
+    /* schema state; everything below stays zero when no schema is set */
+    const BrdSchema *sch_reg;
+    int32_t root_sch;
+    int32_t pend_sch;      /* constraint of the scalar being captured */
+    uint8_t pend_active;
+    char last[64];         /* raw scalar / key bytes (no quotes) */
+    uint8_t last_len;
+    uint8_t last_over;
+    uint8_t last_kind;     /* BRD_SCH_* of the captured value */
     DiagFrame stack[JSON_DEPTH_MAX];
 } JsonState;
 
@@ -72,6 +94,9 @@ static JsonState *json_state(BrdDiag *d)
 }
 
 static void json_init(BrdDiag *d);
+static void value_complete(BrdDiag *d, bool emit);
+static void schema_scalar_check(BrdDiag *d, bool emit);
+static void close_string(BrdDiag *d, bool emit);
 
 static bool is_ws(uint8_t c)
 {
@@ -100,14 +125,16 @@ static DiagFrame *top_frame(BrdDiag *d)
     return s->depth > 0 ? &s->stack[s->depth - 1] : NULL;
 }
 
-static void value_complete(BrdDiag *d)
+static void value_complete(BrdDiag *d, bool emit)
 {
     JsonState *s = json_state(d);
+    schema_scalar_check(d, emit);
     if (s->depth == 0) {
         s->top_done = 1;
         return;
     }
     DiagFrame *f = top_frame(d);
+    f->child_count++;
     f->state = f->kind ? DC_ARR_COMMA : DC_OBJ_COMMA;
 }
 
@@ -127,6 +154,57 @@ static void add_eof_span(BrdDiag *d, int row, uint32_t start, uint32_t end,
     brd_diag_add_ex(d, (uint32_t)row, start, end, code, BRD_DIAG_SPAN_EOF);
 }
 
+/* Captures the raw bytes of the scalar / key under the cursor so the
+ * schema checks can compare it against enum/const values. */
+static void capture(BrdDiag *d, uint8_t c, bool cond)
+{
+    JsonState *s = json_state(d);
+    if (!cond) return;
+    if (s->last_len < (uint8_t)sizeof(s->last))
+        s->last[s->last_len++] = (char)c;
+    else
+        s->last_over = 1;
+}
+
+static bool capture_cond(BrdDiag *d)
+{
+    JsonState *s = json_state(d);
+    if (s->string_is_key) {
+        DiagFrame *f = top_frame(d);
+        return f && f->has_sch;
+    }
+    return s->pend_active;
+}
+
+/* One error per completed scalar against its pending constraint. */
+static void schema_scalar_check(BrdDiag *d, bool emit)
+{
+    JsonState *s = json_state(d);
+    if (!s->pend_active) return;
+    int kind = s->last_kind;
+    int row = (int)s->tok_row;
+    uint32_t st = s->tok_start;
+    int32_t r = brd_schema_resolve(s->sch_reg, s->pend_sch, kind);
+    if (r == BRD_SCHEMA_FORBIDDEN) {
+        add_span(d, row, st, st + 1, BRD_DIAG_JSON_SCHEMA_COMBINED, emit);
+    } else if (r >= 0) {
+        if (!brd_schema_type_ok(s->sch_reg, r, kind)) {
+            add_span(d, row, st, st + 1, BRD_DIAG_JSON_SCHEMA_TYPE, emit);
+        } else if (!brd_schema_enum_ok(s->sch_reg, r, kind, s->last,
+                                       s->last_len)) {
+            add_span(d, row, st, st + 1, BRD_DIAG_JSON_SCHEMA_ENUM, emit);
+        } else {
+            double num = kind == BRD_SCH_NUM
+                       ? brd_json_num_text(s->last, s->last_len)
+                       : (double)s->last_len;
+            if (!brd_schema_range_ok(s->sch_reg, r, kind, num))
+                add_span(d, row, st, st + 1, BRD_DIAG_JSON_SCHEMA_RANGE,
+                         emit);
+        }
+    }
+    s->pend_active = 0;
+}
+
 static void enter_string(BrdDiag *d, int row, uint32_t off, bool is_key)
 {
     JsonState *s = json_state(d);
@@ -134,19 +212,37 @@ static void enter_string(BrdDiag *d, int row, uint32_t off, bool is_key)
     s->tok_row = (uint32_t)row;
     s->tok_start = off;
     s->string_is_key = is_key ? 1 : 0;
+    if (is_key && s->sch_reg) {
+        s->last_len = 0;
+        s->last_over = 0;
+    }
 }
 
-static void close_string(BrdDiag *d)
+static void close_string(BrdDiag *d, bool emit)
 {
     JsonState *s = json_state(d);
     s->lex = DL_NORMAL;
     if (s->string_is_key) {
         DiagFrame *f = top_frame(d);
         if (f && f->kind == 0
-            && (f->state == DC_OBJ_KEY_FIRST || f->state == DC_OBJ_KEY))
+            && (f->state == DC_OBJ_KEY_FIRST || f->state == DC_OBJ_KEY)) {
             f->state = DC_OBJ_COLON;
+            if (f->has_sch) {
+                if (!brd_schema_prop_known(s->sch_reg, f->sch, s->last,
+                                           s->last_len))
+                    add_span(d, (int)s->tok_row, s->tok_start,
+                             s->tok_start + 1,
+                             BRD_DIAG_JSON_SCHEMA_UNKNOWN_PROP, emit);
+                uint8_t bit = brd_schema_prop_bit(s->sch_reg, f->sch,
+                                                  s->last, s->last_len);
+                if (bit < 64) f->seen |= (uint64_t)1 << bit;
+                s->pend_sch = brd_schema_child(s->sch_reg, f->sch, s->last,
+                                               s->last_len);
+                s->pend_active = 1;
+            }
+        }
     } else {
-        value_complete(d);
+        value_complete(d, emit);
     }
     s->string_is_key = 0;
 }
@@ -155,12 +251,56 @@ static void start_value(BrdDiag *d, int row, uint32_t off, uint8_t c,
                         bool emit)
 {
     JsonState *s = json_state(d);
+    /* Schema: constraint of the incoming value. Object properties carry
+     * it in pend (set at the key), array elements come from items, the
+     * root value from the schema root. */
+    int32_t child = BRD_SCHEMA_NONE;
+    if (s->sch_reg) {
+        if (s->depth == 0) {
+            child = s->root_sch;
+        } else {
+            DiagFrame *pf = top_frame(d);
+            if (pf->kind == 0)
+                child = s->pend_active ? s->pend_sch : BRD_SCHEMA_NONE;
+            else
+                child = brd_schema_child_at(s->sch_reg, pf->sch,
+                                            pf->child_count);
+        }
+    }
     switch (c) {
     case '{':
     case '[':
         if (s->depth >= JSON_DEPTH_MAX) {
             add_span(d, row, off, off + 1, BRD_DIAG_JSON_NESTING_TOO_DEEP,
                      emit);
+            return;
+        }
+        if (s->sch_reg) {
+            int vkind = c == '{' ? BRD_SCH_OBJ : BRD_SCH_ARR;
+            DiagFrame *pf = s->depth > 0 ? top_frame(d) : NULL;
+            int32_t r = brd_schema_resolve(s->sch_reg, child, vkind);
+            if (r == BRD_SCHEMA_FORBIDDEN) {
+                add_span(d, row, off, off + 1,
+                         BRD_DIAG_JSON_SCHEMA_COMBINED, emit);
+                r = BRD_SCHEMA_NONE;
+            } else if (r >= 0
+                       && !brd_schema_type_ok(s->sch_reg, r, vkind)) {
+                add_span(d, row, off, off + 1, BRD_DIAG_JSON_SCHEMA_TYPE,
+                         emit);
+                r = BRD_SCHEMA_NONE;
+            }
+            DiagFrame *nf = &s->stack[s->depth++];
+            nf->kind = (uint8_t)(c == '[');
+            nf->state = (uint8_t)(c == '[' ? DC_ARR_VALUE_FIRST
+                                           : DC_OBJ_KEY_FIRST);
+            nf->open_row = (uint32_t)row;
+            nf->open_off = off;
+            nf->has_sch = r >= 0;
+            nf->sch = r >= 0 ? r : BRD_SCHEMA_NONE;
+            nf->seen = 0;
+            nf->child_count = 0;
+            if (pf) pf->child_count++;
+            s->pend_active = 0;
             return;
         }
         {
@@ -173,11 +313,26 @@ static void start_value(BrdDiag *d, int row, uint32_t off, uint8_t c,
         }
         return;
     case '"':
+        if (s->sch_reg) {
+            s->pend_sch = child;
+            s->pend_active = 1;
+            s->last_len = 0;
+            s->last_over = 0;
+            s->last_kind = BRD_SCH_STR;
+        }
         enter_string(d, row, off, false);
         return;
     case 't':
     case 'f':
     case 'n':
+        if (s->sch_reg) {
+            s->pend_sch = child;
+            s->pend_active = 1;
+            s->last_len = 0;
+            s->last_over = 0;
+            s->last_kind = c == 'n' ? BRD_SCH_NULL : BRD_SCH_BOOL;
+            capture(d, c, true);   /* the first byte never reaches the loop */
+        }
         s->lex = DL_LITERAL;
         s->lit_kind = (uint8_t)(c == 't' ? 1 : c == 'f' ? 2 : 3);
         s->lit_pos = 1;
@@ -186,6 +341,14 @@ static void start_value(BrdDiag *d, int row, uint32_t off, uint8_t c,
         return;
     default:
         if (c == '-' || is_digit(c)) {
+            if (s->sch_reg) {
+                s->pend_sch = child;
+                s->pend_active = 1;
+                s->last_len = 0;
+                s->last_over = 0;
+                s->last_kind = BRD_SCH_NUM;
+                capture(d, c, true);
+            }
             s->lex = DL_NUMBER;
             s->tok_row = (uint32_t)row;
             s->tok_start = off;
@@ -206,8 +369,18 @@ static void close_container(BrdDiag *d, int row, uint32_t off, uint8_t ch,
     uint8_t want = (uint8_t)(ch == ']');
     DiagFrame *f = top_frame(d);
     if (f && f->kind == want) {
+        if (f->has_sch) {
+            int kind = f->kind ? BRD_SCH_ARR : BRD_SCH_OBJ;
+            if (!brd_schema_required_ok(s->sch_reg, f->sch, f->seen))
+                add_span(d, (int)f->open_row, f->open_off, f->open_off + 1,
+                         BRD_DIAG_JSON_SCHEMA_REQUIRED, emit);
+            else if (!brd_schema_range_ok(s->sch_reg, f->sch, kind,
+                                          (double)f->child_count))
+                add_span(d, (int)f->open_row, f->open_off, f->open_off + 1,
+                         BRD_DIAG_JSON_SCHEMA_RANGE, emit);
+        }
         s->depth--;
-        value_complete(d);
+        value_complete(d, emit);
         return;
     }
 
@@ -215,7 +388,7 @@ static void close_container(BrdDiag *d, int row, uint32_t off, uint8_t ch,
     for (int i = s->depth - 1; i >= 0; i--) {
         if (s->stack[i].kind == want) {
             s->depth = i;
-            value_complete(d);
+            value_complete(d, emit);
             return;
         }
     }
@@ -393,7 +566,7 @@ static void finalize_number(BrdDiag *d, uint32_t end, bool emit, bool eof)
     }
     s->num_bad = 0;
     s->lex = DL_NORMAL;
-    value_complete(d);
+    value_complete(d, emit);
 }
 
 static void enter_comment(BrdDiag *d, int row, uint32_t off, bool block)
@@ -427,7 +600,7 @@ static void json_scan(BrdDiag *d, int row, uint32_t off, const uint8_t *p,
                 uint8_t c = p[i];
                 if (c == '"') {
                     i++;
-                    close_string(d);
+                    close_string(d, emit);
                     break;
                 }
                 if (c == '\\') {
@@ -439,6 +612,7 @@ static void json_scan(BrdDiag *d, int row, uint32_t off, const uint8_t *p,
                 if (c < 0x20)
                     add_span(d, row, off + i, off + i + 1,
                              BRD_DIAG_JSON_INVALID_STRING, emit);
+                capture(d, c, capture_cond(d));
                 i++;
             }
             break;
@@ -448,6 +622,8 @@ static void json_scan(BrdDiag *d, int row, uint32_t off, const uint8_t *p,
                 uint8_t c = p[i];
                 if (c == '"' || c == '\\' || c == '/' || c == 'b' || c == 'f'
                     || c == 'n' || c == 'r' || c == 't') {
+                    capture(d, '\\', capture_cond(d));
+                    capture(d, c, capture_cond(d));
                     i++;
                     s->lex = DL_STRING;
                 } else if (c == 'u') {
@@ -473,6 +649,7 @@ static void json_scan(BrdDiag *d, int row, uint32_t off, const uint8_t *p,
                     s->lex = DL_STRING;
                     break;
                 }
+                capture(d, p[i], capture_cond(d));
                 i++;
                 s->u_left--;
             }
@@ -507,6 +684,7 @@ static void json_scan(BrdDiag *d, int row, uint32_t off, const uint8_t *p,
                 } else {
                     s->num_state = next;
                 }
+                capture(d, c, s->pend_active);
                 i++;
             }
             if (i >= len) break;
@@ -520,14 +698,15 @@ static void json_scan(BrdDiag *d, int row, uint32_t off, const uint8_t *p,
                     add_span(d, s->tok_row, s->tok_start, off + i + 1,
                              BRD_DIAG_JSON_EXPECT_VALUE, emit);
                     s->lex = DL_NORMAL;
-                    value_complete(d);
+                    value_complete(d, emit);
                     break;
                 }
+                capture(d, p[i], s->pend_active);
                 i++;
                 s->lit_pos++;
                 if (w[s->lit_pos] == 0) {
                     s->lex = DL_NORMAL;
-                    value_complete(d);
+                    value_complete(d, emit);
                     break;
                 }
             }
@@ -630,7 +809,7 @@ static void json_row_end(BrdDiag *d, int row, uint32_t len, bool emit)
                 && (f->state == DC_OBJ_KEY_FIRST || f->state == DC_OBJ_KEY))
                 f->state = DC_OBJ_COLON;
         } else {
-            value_complete(d);
+            value_complete(d, emit);
         }
         s->string_is_key = 0;
         } else if (s->lex == DL_NUMBER) {
@@ -640,7 +819,7 @@ static void json_row_end(BrdDiag *d, int row, uint32_t len, bool emit)
                  len > s->tok_start ? len : s->tok_start + 1,
                  BRD_DIAG_JSON_EXPECT_VALUE, emit);
         s->lex = DL_NORMAL;
-        value_complete(d);
+        value_complete(d, emit);
     } else if (s->lex == DL_LINE_COMMENT) {
         s->lex = DL_NORMAL;
     } else if (s->lex == DL_SLASH) {
@@ -706,11 +885,32 @@ static void json_init(BrdDiag *d)
     s->tok_row = 0;
     s->tok_start = 0;
     s->esc_start = 0;
+    s->sch_reg = (const BrdSchema *)d->schema;
+    s->root_sch = s->sch_reg ? brd_schema_root(s->sch_reg) : BRD_SCHEMA_NONE;
+    s->pend_sch = BRD_SCHEMA_NONE;
+    s->pend_active = 0;
+    s->last_len = 0;
+    s->last_over = 0;
+    s->last_kind = 0;
     s->comment_row = 0;
     s->comment_off = 0;
     s->pending_comma = 0;
     s->comma_row = 0;
     s->comma_off = 0;
+}
+
+static void wr32(uint8_t *p, uint32_t v)
+{
+    p[0] = (uint8_t)v;
+    p[1] = (uint8_t)(v >> 8);
+    p[2] = (uint8_t)(v >> 16);
+    p[3] = (uint8_t)(v >> 24);
+}
+
+static uint32_t rd32(const uint8_t *p)
+{
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8)
+         | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
 }
 
 static uint16_t json_state_save(const BrdDiag *d, uint8_t *out)
@@ -720,10 +920,60 @@ static uint16_t json_state_save(const BrdDiag *d, uint8_t *out)
     out[1] = (uint8_t)((s->depth >> 8) & 0xFF);
     out[2] = s->comment;
     out[3] = s->top_done ? 1 : 0;
+    out[4] = s->lex;
+    out[5] = s->num_state;
+    out[6] = s->u_left;
+    out[7] = s->lit_kind;
+    out[8] = s->lit_pos;
+    out[9] = s->string_is_key ? 1 : 0;
+    out[10] = s->num_bad ? 1 : 0;
+    out[11] = s->pending_comma ? 1 : 0;
+    wr32(out + 12, s->comma_row);
+    wr32(out + 16, s->comma_off);
+    wr32(out + 20, s->tok_row);
+    wr32(out + 24, s->tok_start);
+    wr32(out + 28, s->esc_start);
     uint16_t n = JSON_CKPT_HDR;
+    int opens = 0;
     for (int i = 0; i < s->depth; i++) {
         const DiagFrame *f = &s->stack[i];
+        if (n + 1 > BRD_DIAG_CKPT_BLOB_MAX) return 0;
         out[n++] = (uint8_t)((f->kind & 1u) | ((f->state & 7u) << 1));
+        if (opens < JSON_CKPT_OPEN_MAX && n + 8 <= BRD_DIAG_CKPT_BLOB_MAX) {
+            wr32(out + n, f->open_row);
+            wr32(out + n + 4, f->open_off);
+            n += 8;
+            opens++;
+        }
+    }
+    out[32] = (uint8_t)opens;
+    /* v3 schema section: the constraint stack is serialized all-or-nothing
+     * so convergence blob comparison stays exact. */
+    out[33] = s->sch_reg ? 1 : 0;
+    if (s->sch_reg) {
+        for (int i = 0; i < s->depth; i++) {
+            const DiagFrame *f = &s->stack[i];
+            if (n + 1 > BRD_DIAG_CKPT_BLOB_MAX) return 0;
+            out[n++] = f->has_sch ? 1 : 0;
+            if (!f->has_sch) continue;
+            if (n + 16 > BRD_DIAG_CKPT_BLOB_MAX) return 0;
+            wr32(out + n, (uint32_t)f->sch);
+            wr32(out + n + 4, (uint32_t)(f->seen & 0xFFFFFFFFu));
+            wr32(out + n + 8, (uint32_t)(f->seen >> 32));
+            wr32(out + n + 12, f->child_count);
+            n += 16;
+        }
+        if (n + 2 > BRD_DIAG_CKPT_BLOB_MAX) return 0;
+        out[n++] = s->pend_active ? 1 : 0;
+        out[n++] = (uint8_t)s->last_len;
+        if (n + 5 + s->last_len > BRD_DIAG_CKPT_BLOB_MAX) return 0;
+        wr32(out + n, (uint32_t)s->pend_sch);
+        out[n + 4] = s->last_kind;
+        n += 5;
+        if (s->last_len) {
+            memcpy(out + n, s->last, s->last_len);
+            n += s->last_len;
+        }
     }
     return n;
 }
@@ -736,21 +986,71 @@ static void json_state_restore(BrdDiag *d, const uint8_t *blob, uint16_t len,
     if (!blob || len < JSON_CKPT_HDR) return;
     uint32_t depth = (uint32_t)blob[0] | ((uint32_t)blob[1] << 8);
     if (depth > JSON_DEPTH_MAX) depth = JSON_DEPTH_MAX;
-    if (depth > (uint32_t)(len - JSON_CKPT_HDR))
-        depth = (uint32_t)(len - JSON_CKPT_HDR);
     s->depth = (int)depth;
     s->comment = blob[2] <= 2 ? blob[2] : 0;
-    /* A block comment crosses row boundaries, so its lexer state is part
-     * of the checkpoint; line comments are closed by row_end. */
-    s->lex = s->comment == 2 ? DL_BLOCK_STAR
-            : s->comment == 1 ? DL_BLOCK_COMMENT : DL_NORMAL;
+    /* Block comments cross row boundaries, so the lexer phase is part of
+     * the checkpoint; strings, numbers and literals can start mid-row for
+     * intra-row checkpoints and are restored verbatim. */
+    s->lex = blob[4] <= DL_LINE_COMMENT ? (uint8_t)blob[4] : (uint8_t)DL_NORMAL;
+    s->num_state = blob[5] <= DN_BAD ? (uint8_t)blob[5] : (uint8_t)DN_SIGN;
+    s->u_left = blob[6] <= 4 ? blob[6] : 0;
+    s->lit_kind = blob[7] <= 2 ? blob[7] : 0;
+    s->lit_pos = blob[8] <= 5 ? blob[8] : 0;
+    s->string_is_key = blob[9] ? 1 : 0;
+    s->num_bad = blob[10] ? 1 : 0;
+    s->pending_comma = blob[11] ? 1 : 0;
+    s->comma_row = rd32(blob + 12);
+    s->comma_off = rd32(blob + 16);
+    s->tok_row = rd32(blob + 20);
+    s->tok_start = rd32(blob + 24);
+    s->esc_start = rd32(blob + 28);
     s->top_done = blob[3] ? 1 : 0;
-    for (uint32_t i = 0; i < depth; i++) {
-        uint8_t b = blob[JSON_CKPT_HDR + i];
+    int opens = blob[32];
+    uint16_t p = JSON_CKPT_HDR;
+    for (uint32_t i = 0; i < depth && p < len; i++) {
+        uint8_t b = blob[p++];
         s->stack[i].kind = (uint8_t)(b & 1u);
         s->stack[i].state = (uint8_t)((b >> 1) & 7u);
-        s->stack[i].open_row = (uint32_t)row;
-        s->stack[i].open_off = off;
+        if ((int)i < opens && p + 8 <= len) {
+            s->stack[i].open_row = rd32(blob + p);
+            s->stack[i].open_off = rd32(blob + p + 4);
+            p += 8;
+        } else {
+            s->stack[i].open_row = (uint32_t)row;
+            s->stack[i].open_off = off;
+        }
+        s->stack[i].has_sch = 0;
+        s->stack[i].sch = BRD_SCHEMA_NONE;
+        s->stack[i].seen = 0;
+        s->stack[i].child_count = 0;
+    }
+    if (len > 33 && blob[33] && s->sch_reg) {
+        for (uint32_t i = 0; i < depth && p < len; i++) {
+            uint8_t flags = blob[p++];
+            if (!(flags & 1u)) continue;
+            if (p + 16 > len) break;
+            DiagFrame *f = &s->stack[i];
+            f->has_sch = 1;
+            f->sch = (int32_t)rd32(blob + p);
+            f->seen = (uint64_t)rd32(blob + p + 4)
+                    | ((uint64_t)rd32(blob + p + 8) << 32);
+            f->child_count = rd32(blob + p + 12);
+            p += 16;
+        }
+        if (p + 2 <= len) {
+            s->pend_active = blob[p] ? 1 : 0;
+            uint8_t ll = blob[p + 1] <= sizeof(s->last) ? blob[p + 1]
+                                                       : (uint8_t)sizeof(s->last);
+            p += 2;
+            if (p + 5 + ll <= len) {
+                s->pend_sch = (int32_t)rd32(blob + p);
+                s->last_kind = blob[p + 4];
+                memcpy(s->last, blob + p + 5, ll);
+                s->last_len = ll;
+                s->last_over = 0;
+                p += 5 + ll;
+            }
+        }
     }
 }
 

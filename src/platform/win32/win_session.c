@@ -1,10 +1,13 @@
 #define _CRT_SECURE_NO_WARNINGS
 #include "win_session.h"
 #include "win_log.h"
+#include "win_file_io.h"
 #include "core/lex/brd_lang.h"
 #include "core/lex/brd_lex.h"
 #include "core/diag/brd_diag.h"
+#include "core/diag/brd_schema.h"
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
 
@@ -55,26 +58,170 @@ static BrdDiagLang diag_lang_for(BrdLang lang)
     case BRD_LANG_JSON: return BRD_DIAG_JSON;
     case BRD_LANG_HTML: return BRD_DIAG_HTML;
     case BRD_LANG_XML: return BRD_DIAG_XML;
+    case BRD_LANG_CSS: return BRD_DIAG_CSS;
+    case BRD_LANG_CSV: return BRD_DIAG_CSV;
+    case BRD_LANG_SCSV: return BRD_DIAG_CSV;
+    case BRD_LANG_TSV: return BRD_DIAG_CSV;
     default: return BRD_DIAG_NONE;
     }
 }
 
-static uint32_t diag_mode_for(BrdDiagLang lang, const char *path_utf8)
+static uint32_t diag_mode_for(BrdLang lang, BrdDiagLang dlang,
+                              const char *path_utf8)
 {
-    if (lang == BRD_DIAG_JSON) return json_mode_for_path(path_utf8);
+    if (dlang == BRD_DIAG_JSON) return json_mode_for_path(path_utf8);
+    if (dlang == BRD_DIAG_CSV) {
+        switch (lang) {
+        case BRD_LANG_SCSV: return BRD_DIAG_CSV_SEMICOLON;
+        case BRD_LANG_TSV: return BRD_DIAG_CSV_TAB;
+        default: return BRD_DIAG_CSV_COMMA;
+        }
+    }
     return 0;
+}
+
+/* ── JSON schema selection ─────────────────────────────────────────── */
+
+static size_t session_head(BrdDoc *doc, char *buf, size_t cap);
+
+/* Pulls the value of the top-level "$schema" key out of the document
+ * head; loose by design — the value is only a hint for a local lookup. */
+static bool head_schema_value(const char *head, size_t len, char *out,
+                              size_t cap)
+{
+    for (size_t i = 0; i + 9 <= len; i++) {
+        if (!(head[i] == '"' && head[i + 1] == '$' && head[i + 2] == 's'
+              && head[i + 3] == 'c' && head[i + 4] == 'h'
+              && head[i + 5] == 'e' && head[i + 6] == 'm'
+              && head[i + 7] == 'a' && head[i + 8] == '"'))
+            continue;
+        size_t j = i + 9;
+        while (j < len && head[j] != ':') j++;
+        j++;
+        while (j < len && (head[j] == ' ' || head[j] == '\t')) j++;
+        if (j >= len || head[j] != '"') return false;
+        j++;
+        size_t n = 0;
+        while (j < len && head[j] != '"' && head[j] != '\n'
+               && head[j] != '\r') {
+            if (n + 1 < cap) out[n++] = head[j];
+            j++;
+        }
+        out[n] = 0;
+        return n > 0;
+    }
+    return false;
+}
+
+static const char *utf8_basename(const char *path)
+{
+    const char *base = path;
+    for (const char *p = path; p && *p; p++)
+        if (*p == '\\' || *p == '/') base = p + 1;
+    return base;
+}
+
+/* Resolves the $schema value (relative paths against the document
+ * directory); absolute drive/UNC paths pass through. */
+static bool schema_local_path(const WinSession *s, const WCHAR *val,
+                              WCHAR *full, size_t cap)
+{
+    bool is_abs = (val[0] && val[1] == L':')
+               || (val[0] == L'\\' && val[1] == L'\\')
+               || (val[0] == L'/' && val[1] == L'/');
+    if (is_abs) {
+        wcsncpy(full, val, cap - 1);
+        full[cap - 1] = 0;
+        return full[0] != 0;
+    }
+    if (!s->meta.path[0]) return false;
+    const WCHAR *rel = val;
+    if (rel[0] == L'.' && (rel[1] == L'/' || rel[1] == L'\\')) rel += 2;
+    const WCHAR *slash = NULL;
+    for (const WCHAR *p = s->meta.path; *p; p++)
+        if (*p == L'\\' || *p == L'/') slash = p;
+    if (!slash) return false;
+    size_t dir = (size_t)(slash - s->meta.path);
+    size_t rl = wcslen(rel);
+    if (dir + 1 + rl + 1 > cap) return false;
+    memcpy(full, s->meta.path, dir * sizeof(WCHAR));
+    full[dir] = L'\\';
+    memcpy(full + dir + 1, rel, (rl + 1) * sizeof(WCHAR));
+    return true;
+}
+
+#define SCHEMA_LOCAL_MAX (1024u * 1024u)
+
+/* Builtin schemas match the basename; a local "$schema" in the document
+ * head wins. Network URLs are ignored deliberately (no fetching). */
+static void schema_key_for(WinSession *s, const char *path_utf8, char *out,
+                           size_t cap)
+{
+    out[0] = 0;
+    brd_schema_register_builtins();
+    if (!s->doc || !path_utf8) return;
+    char head[BRD_LANG_HEAD_BYTES];
+    size_t head_len = session_head(s->doc, head, sizeof(head));
+    char val[MAX_PATH * 2];
+    if (head_schema_value(head, head_len, val, sizeof(val))
+        && strncmp(val, "http://", 7) != 0
+        && strncmp(val, "https://", 8) != 0) {
+        WCHAR wval[MAX_PATH * 2];
+        if (MultiByteToWideChar(CP_UTF8, 0, val, -1, wval,
+                                (int)(sizeof(wval) / sizeof(wval[0]))) > 0) {
+            WCHAR full[MAX_PATH * 2];
+            if (schema_local_path(s, wval, full,
+                                  sizeof(full) / sizeof(full[0]))) {
+                char key[MAX_PATH * 3];
+                int kn = WideCharToMultiByte(CP_UTF8, 0, full, -1,
+                                             key + 6, (int)sizeof(key) - 6,
+                                             NULL, NULL);
+                if (kn > 1) {
+                    memcpy(key, "local:", 6);
+                    if (!brd_schema_get(key)) {
+                        uint8_t *buf = NULL;
+                        size_t blen = 0;
+                        if (win_file_read_bytes(full, &buf, &blen, NULL,
+                                                NULL) && blen > 0
+                            && blen <= SCHEMA_LOCAL_MAX)
+                            brd_schema_register(key, (const char *)buf,
+                                                blen);
+                        free(buf);
+                    }
+                    if (brd_schema_get(key)) {
+                        snprintf(out, cap, "%s", key);
+                        return;
+                    }
+                }
+            }
+        }
+    }
+    const char *key = brd_schema_builtin_for_basename(
+        utf8_basename(path_utf8));
+    if (key) snprintf(out, cap, "%s", key);
 }
 
 static void diag_sync(WinSession *s, BrdLang lang, const char *path_utf8)
 {
     s->diag_lang = diag_lang_for(lang);
+    s->diag_schema_key[0] = 0;
     if (s->diag_lang != BRD_DIAG_NONE)
-        s->diag_mode = diag_mode_for(s->diag_lang, path_utf8);
-    if (s->diag_enabled && brd_diag_supports(s->diag_lang))
-        brd_diag_attach_limit(s->doc, s->diag_lang, s->diag_mode,
-                              s->diag_limit);
-    else
+        s->diag_mode = diag_mode_for(lang, s->diag_lang, path_utf8);
+    if (s->diag_enabled && brd_diag_supports(s->diag_lang)) {
+        bool attached = false;
+        if (s->diag_lang == BRD_DIAG_JSON) {
+            schema_key_for(s, path_utf8, s->diag_schema_key,
+                           sizeof(s->diag_schema_key));
+            if (s->diag_schema_key[0])
+                attached = brd_diag_attach_json_schema(
+                    s->doc, s->diag_mode, s->diag_schema_key, s->diag_limit);
+        }
+        if (!attached)
+            brd_diag_attach_limit(s->doc, s->diag_lang, s->diag_mode,
+                                  s->diag_limit);
+    } else {
         brd_diag_detach(s->doc);
+    }
 }
 
 static void attach_lang(WinSession *s, BrdLang lang, const char *path_utf8)
@@ -374,10 +521,17 @@ bool win_session_configure_diagnostics(WinSession *s, bool enabled,
     s->diag_enabled = enabled;
     s->diag_limit = max_spans;
     if (!changed || !s->doc) return false;
-    if (enabled && brd_diag_supports(s->diag_lang))
-        brd_diag_attach_limit(s->doc, s->diag_lang, s->diag_mode, max_spans);
-    else
+    if (enabled && brd_diag_supports(s->diag_lang)) {
+        bool attached = false;
+        if (s->diag_lang == BRD_DIAG_JSON && s->diag_schema_key[0])
+            attached = brd_diag_attach_json_schema(
+                s->doc, s->diag_mode, s->diag_schema_key, max_spans);
+        if (!attached)
+            brd_diag_attach_limit(s->doc, s->diag_lang, s->diag_mode,
+                                  max_spans);
+    } else {
         brd_diag_detach(s->doc);
+    }
     return true;
 }
 
