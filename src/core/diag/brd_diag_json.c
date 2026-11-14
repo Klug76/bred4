@@ -120,6 +120,14 @@ static void add_span(BrdDiag *d, int row, uint32_t start, uint32_t end,
     brd_diag_add(d, (uint32_t)row, start, end, code);
 }
 
+static void add_eof_span(BrdDiag *d, int row, uint32_t start, uint32_t end,
+                         uint16_t code, bool emit)
+{
+    if (!emit) return;
+    if (end < start) end = start;
+    brd_diag_add_ex(d, (uint32_t)row, start, end, code, BRD_DIAG_SPAN_EOF);
+}
+
 static void enter_string(BrdDiag *d, int row, uint32_t off, bool is_key)
 {
     JsonState *s = json_state(d);
@@ -371,15 +379,21 @@ static void step(BrdDiag *d, int row, uint32_t off, uint8_t c, bool emit)
     }
 }
 
-static void finalize_number(BrdDiag *d, uint32_t end, bool emit)
+static void finalize_number(BrdDiag *d, uint32_t end, bool emit, bool eof)
 {
     JsonState *s = json_state(d);
     bool ok = s->num_state == DN_ZERO || s->num_state == DN_INT
            || s->num_state == DN_FRAC || s->num_state == DN_EXP;
-    if (!ok || s->num_bad)
-        add_span(d, (int)s->tok_row, s->tok_start,
-                 end > s->tok_start ? end : s->tok_start + 1,
-                 BRD_DIAG_JSON_INVALID_NUMBER, emit);
+    if (!ok || s->num_bad) {
+        if (eof)
+            add_eof_span(d, (int)s->tok_row, s->tok_start,
+                         end > s->tok_start ? end : s->tok_start + 1,
+                         BRD_DIAG_JSON_INVALID_NUMBER, emit);
+        else
+            add_span(d, (int)s->tok_row, s->tok_start,
+                     end > s->tok_start ? end : s->tok_start + 1,
+                     BRD_DIAG_JSON_INVALID_NUMBER, emit);
+    }
     s->num_bad = 0;
     s->lex = DL_NORMAL;
     value_complete(d);
@@ -501,7 +515,7 @@ static void json_scan(BrdDiag *d, int row, uint32_t off, const uint8_t *p,
                 i++;
             }
             if (i >= len) break;
-            finalize_number(d, off + i, emit);
+            finalize_number(d, off + i, emit, false);
             break;
         case DL_LITERAL:
             while (i < len) {
@@ -626,7 +640,7 @@ static void json_row_end(BrdDiag *d, int row, uint32_t len, bool emit)
         s->string_is_key = 0;
         s->string_bad = 0;
     } else if (s->lex == DL_NUMBER) {
-        finalize_number(d, len, emit);
+        finalize_number(d, len, emit, false);
     } else if (s->lex == DL_LITERAL) {
         add_span(d, (int)s->tok_row, s->tok_start,
                  len > s->tok_start ? len : s->tok_start + 1,
@@ -657,27 +671,27 @@ static void json_eof(BrdDiag *d, int row, uint32_t col, bool emit)
     JsonState *s = json_state(d);
     if (s->lex == DL_STRING || s->lex == DL_STRING_ESC
         || s->lex == DL_STRING_U) {
-        add_span(d, row, col > 0 ? col - 1 : 0, col > 0 ? col : col + 1,
-                 BRD_DIAG_JSON_INVALID_STRING, emit);
+        add_eof_span(d, row, col > 0 ? col - 1 : 0, col > 0 ? col : col + 1,
+                     BRD_DIAG_JSON_INVALID_STRING, emit);
     } else if (s->lex == DL_NUMBER) {
-        finalize_number(d, col, emit);
+        finalize_number(d, col, emit, true);
     } else if (s->lex == DL_LITERAL) {
-        add_span(d, (int)s->tok_row, s->tok_start,
-                 col > s->tok_start ? col : s->tok_start + 1,
-                 BRD_DIAG_JSON_EXPECT_VALUE, emit);
+        add_eof_span(d, (int)s->tok_row, s->tok_start,
+                     col > s->tok_start ? col : s->tok_start + 1,
+                     BRD_DIAG_JSON_EXPECT_VALUE, emit);
     } else if (s->lex == DL_SLASH) {
-        add_span(d, (int)s->tok_row, s->tok_start, s->tok_start + 1,
-                 BRD_DIAG_JSON_UNEXPECTED_CONTENT, emit);
+        add_eof_span(d, (int)s->tok_row, s->tok_start, s->tok_start + 1,
+                     BRD_DIAG_JSON_UNEXPECTED_CONTENT, emit);
     }
     if (s->comment && d->mode == BRD_DIAG_JSONC) {
-        add_span(d, (int)s->comment_row, s->comment_off,
-                 s->comment_off + 1, BRD_DIAG_JSON_INVALID_COMMENT, emit);
+        add_eof_span(d, (int)s->comment_row, s->comment_off,
+                     s->comment_off + 1, BRD_DIAG_JSON_INVALID_COMMENT, emit);
         s->comment = 0;
     }
     if (s->depth > 0) {
         DiagFrame *f = &s->stack[s->depth - 1];
-        add_span(d, (int)f->open_row, f->open_off, f->open_off + 1,
-                 BRD_DIAG_JSON_UNCLOSED, emit);
+        add_eof_span(d, (int)f->open_row, f->open_off, f->open_off + 1,
+                     BRD_DIAG_JSON_UNCLOSED, emit);
     }
     s->lex = DL_NORMAL;
 }

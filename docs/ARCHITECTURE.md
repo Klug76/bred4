@@ -527,18 +527,27 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
   подстроке capture; begin-захваты доступны end-программе (PHP heredoc), в том
   числе захваты внутри positive lookahead (md-frontMatter: end `\1` из
   begin `\A(?=(-{3,}))`).
-- Диагностика (`core/diag/brd_diag.{h,c}`, `brd_diag_json.c`) — независимый
-  от лексера проход по строкам: свой watermark, чекпоинт состояния каждые 64
-  строки, convergence по совпадению состояния после правки; спаны
-  `(row,start,end,code)`, cap 100 (`100+ err`), paint-path
-  `brd_diag_line_view` не сканирует. Язык-агностичный registry
-  `BrdDiagImpl` (`init/scan/row_end/eof/state_save/state_restore`) +
-  `brd_diag_supports`; JSON state приватен для `brd_diag_json.c`. JSON-
-  валидатор: strict/JSONC/JSONL, режим выбирается по пути в
+- Диагностика (`core/diag/brd_diag.{h,c}`, `brd_diag_json.c`,
+  `brd_diag_markup.c`) — независимый от лексера проход по строкам: свой
+  watermark, чекпоинт состояния каждые 64 строки **в начале строки**
+  (`scan_off == 0`; иначе resume переигрывает boundary-строку), convergence по
+  совпадению состояния после правки; спаны `(row,start,end,code,flags)`, cap
+  100 (`100+ err`), paint-path `brd_diag_line_view` не сканирует.
+  Язык-агностичный registry `BrdDiagImpl`
+  (`init/scan/row_end/eof/state_save/state_restore`) + `brd_diag_supports`;
+  state приватен для impl'ов. EOF-зависимые спаны (unclosed/unterminated)
+  несут `BRD_DIAG_SPAN_EOF`: правка вынимает их из опубликованного массива;
+  `converge()` возвращает при совпадении состояния, иначе `impl->eof`
+  публикует заново. JSON-валидатор: strict/JSONC/JSONL, режим по пути в
   `win_session.attach_language`; ошибки — неверный токен/запятая/скобка,
   unclosed на открывающей, invalid escape/number/comment, глубина > 512.
-  Per-type `[diagnostics]` (`Highlight errors`, `Show error tooltips`) решает
-  `win_main.diag_policy_apply`; выключение — detach пасса.
+  HTML/XML — общий byte-level автомат `brd_diag_markup.c`
+  (теги/атрибуты/комментарии/CDATA/PI/DOCTYPE/entity, чекпоинты ≤1024 Б,
+  многострочные теги); HTML — стек с void/optional/raw и custom elements,
+  XML — well-formedness (QName, entities, roots). Per-type `[diagnostics]`
+  (`Highlight errors`, `Show error tooltips`) решает
+  `win_main.diag_policy_apply`; выключение — detach пасса. Чанк скана 16 КиБ,
+  prime 16 мс.
   Backrefs внутри паттерна поддерживаются детерминированно; subroutines
   раскрываются генератором.
 - Trie/AC для крупных литеральных альтернатив обязателен (r5: 4.7 µs/попытка без него).
@@ -609,7 +618,8 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
   `[diagnostics]`/`tooltip`: `type.<ext>@<syntax>=on|off` (Highlight errors),
   `tooltip.<ext>@<syntax>=on|off` (Show error tooltips); default = on,
   extensionless → `.txt`. Capability языка — registry в core, mapping
-  `BrdLang → BrdDiagLang` — `win_session`.
+  `BrdLang → BrdDiagLang` — `win_session` (JSON, HTML, XML; JSON-режим по
+  пути).
 
 ### 12.6 T7 — парные скобки
 

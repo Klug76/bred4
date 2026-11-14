@@ -20,10 +20,12 @@ do not modify the repository.
   rule stays a separator instead of opening a second frontmatter block.
 - `invalid_tokens.json|html|xml` — error-class probes. Lines marked `lex:` must
   be red (scope `invalid`, kind 15) with the A-tier grammar; `struct:` lines
-  (trailing/missing comma, mismatched tags) stay plain until the structural
-  diagnostics layer (stages 1–3). JSON `[5}]` is caught by the grammar itself.
-  XML `--` inside a comment is not marked: that rule has a begin without an end
-  and is skipped by the generator. Scan check:
+  are covered by the structural diagnostics: JSON (trailing/missing comma,
+  mismatched brackets), HTML/XML (mismatched tags, entities). JSON `[5}]` is
+  caught by the grammar itself; `invalid_tokens.html` has one mismatched close,
+  `invalid_tokens.xml` two invalid entities and one mismatched close. XML `--`
+  inside a comment is not marked: that rule has a begin without an end and is
+  skipped by the generator. Scan check:
 
   ```bat
   build\bench_lex.exe --dump assets\acceptance\invalid_tokens.json 0 8
@@ -44,6 +46,17 @@ do not modify the repository.
   Stage 1 (JSON): diagnostics are red wavy underlines, the status bar shows
   `N err`, and F8 / Shift+F8 jump to the next / previous error. The same
   probes are asserted headlessly in `tests/test_brd_diag.c`.
+
+- `valid.html` / `valid.xml` — clean markup: no diagnostics.
+- `invalid_unclosed.html` / `invalid_unclosed.xml` — two unclosed tags at EOF.
+- `invalid_tags.html` / `invalid_tags.xml` — mismatched closing tag.
+- `invalid_stray.html` — closing tag with no opener.
+- `invalid_attrs.xml` — unquoted value and an attribute without `=`.
+- `invalid_entity.xml` — bare `&`.
+- `invalid_roots.xml` — second root element.
+
+  HTML/XML diagnostics use the same red wavy underlines, the status bar
+  `N err`, and F8 / Shift+F8; asserted headlessly in `tests/test_brd_diag.c`.
 
 - `ab_1500.cpp` — 1500-line C++ file; line 1 has `#include <vector>` for the
   A/B re-highlight jump check.

@@ -5,6 +5,11 @@
 #define BRD_DIAG_CKPT_BLOB_MAX 1024u
 #define BRD_DIAG_ARENA_MAX (4u * 1024u * 1024u)
 
+/* The span was produced by impl->eof and depends on the final document
+ * state: an edit anywhere may invalidate it, so it is re-emitted instead
+ * of being kept as a valid prefix span. */
+#define BRD_DIAG_SPAN_EOF 0x01u
+
 typedef struct {
     uint32_t off;
     uint16_t len;
@@ -58,6 +63,9 @@ struct BrdDiag {
     BrdDiagSpan *tail;
     uint32_t tail_count, tail_cap;
 
+    BrdDiagSpan *eof;
+    uint32_t eof_count, eof_cap;
+
     DiagCkpt *ckpts;
     uint32_t ckpt_cap;
     uint8_t *arena;
@@ -67,5 +75,9 @@ struct BrdDiag {
 
 void brd_diag_add(BrdDiag *d, uint32_t row, uint32_t start, uint32_t end,
                   uint16_t code);
+void brd_diag_add_ex(BrdDiag *d, uint32_t row, uint32_t start, uint32_t end,
+                     uint16_t code, uint8_t flags);
 
 const BrdDiagImpl *brd_diag_json_impl(void);
+const BrdDiagImpl *brd_diag_html_impl(void);
+const BrdDiagImpl *brd_diag_xml_impl(void);
