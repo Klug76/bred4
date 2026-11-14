@@ -183,6 +183,15 @@ static bool span_reserve(BrdDiag *d, uint32_t need)
     return true;
 }
 
+/* Adjacent same-code spans on one row report one problem per glyph run:
+ * a multi-byte UTF-8 character feeding a per-byte state machine must not
+ * inflate the counter with one error per byte. */
+static bool span_adjacent(const BrdDiagSpan *p, const BrdDiagSpan *c)
+{
+    return p->row == c->row && p->code == c->code
+        && p->flags == c->flags && p->end >= c->start;
+}
+
 static bool span_insert(BrdDiag *d, const BrdDiagSpan *in)
 {
     if (!d || d->failed || d->truncated) return false;
@@ -197,6 +206,11 @@ static bool span_insert(BrdDiag *d, const BrdDiagSpan *in)
         if (p->row < in->row || (p->row == in->row && p->start <= in->start))
             break;
         pos--;
+    }
+    if (pos > 0 && span_adjacent(&d->spans[pos - 1], in)) {
+        BrdDiagSpan *p = &d->spans[pos - 1];
+        if (in->end > p->end) p->end = in->end;
+        return true;
     }
     if (pos < d->count)
         memmove(&d->spans[pos + 1], &d->spans[pos],
@@ -264,6 +278,17 @@ static bool span_merge(BrdDiag *d, const BrdDiagSpan *src, uint32_t n)
             d->spans[--k] = src[--j];
     }
     d->count += allowed;
+    /* coalesce adjacent same-code runs the batch merge produced */
+    uint32_t w = 0;
+    for (uint32_t x = 0; x < d->count; x++) {
+        if (w > 0 && span_adjacent(&d->spans[w - 1], &d->spans[x])) {
+            if (d->spans[x].end > d->spans[w - 1].end)
+                d->spans[w - 1].end = d->spans[x].end;
+            continue;
+        }
+        d->spans[w++] = d->spans[x];
+    }
+    d->count = w;
     return true;
 }
 

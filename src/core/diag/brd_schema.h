@@ -33,6 +33,9 @@ enum {
  * kept). The text is copied; parsing happens lazily on first get.
  * Returns false on OOM. */
 bool brd_schema_register(const char *key, const char *json, size_t len);
+/* Drops every registered schema (tests call this in teardown so the
+ * process-wide cache does not show up in leak dumps). */
+void brd_schema_release_all(void);
 
 /* NULL when the key is unknown or its text failed to parse. */
 const BrdSchema *brd_schema_get(const char *key);
