@@ -119,6 +119,7 @@ void win_edit_diag_refresh(HWND edit)
     if (!st) return;
     win_edit_tip_hide(st);
     diag_prime(st);
+    scan_timer_sync(st);
     InvalidateRect(edit, NULL, FALSE);
 }
 

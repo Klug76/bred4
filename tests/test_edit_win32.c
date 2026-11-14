@@ -5922,6 +5922,37 @@ UTEST(EditDiag, HoverTextOverSpanAndGutter)
                                            (int)ARRAYSIZE(text)));
 }
 
+UTEST(EditDiag, RefreshArmsScanTimer)
+{
+    ASSERT_TRUE(env_ensure());
+    enum { ROWS = 4000, PER_ROW = 512 };
+    char *text = (char *)malloc((size_t)ROWS * (PER_ROW * 2 + 1) + 16);
+    ASSERT_TRUE(text != NULL);
+    size_t off = 0;
+    text[off++] = '[';
+    text[off++] = '\n';
+    for (int r = 0; r < ROWS; r++) {
+        for (int k = 0; k < PER_ROW; k++) {
+            memcpy(text + off, "1,", 2);
+            off += 2;
+        }
+        text[off++] = '\n';
+    }
+    memcpy(text + off, "1\n]\n", 4);
+    off += 4;
+    text[off] = 0;
+    open_text(text);
+    free(text);
+
+    ASSERT_TRUE(brd_diag_attach(g_doc, BRD_DIAG_JSON, BRD_DIAG_JSON_STRICT));
+    win_edit_diag_refresh(g_edit);
+    ASSERT_TRUE(brd_diag_pending(g_doc));
+    ASSERT_TRUE(win_edit_debug_scan_timer(g_edit));
+
+    brd_diag_detach(g_doc);
+    win_edit_lex_refresh(g_edit);
+}
+
 /* A6.3/A6.4: the pane primes the visible band synchronously on set_doc,
  * then TIMER_SCAN walks the rest; a lex step repaints at most once. */
 UTEST(Edit, LexPrimeAndBackgroundScan)

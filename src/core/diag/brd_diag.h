@@ -76,8 +76,9 @@ typedef struct {
 
 #define BRD_DIAG_MAX_SPANS_DEFAULT 100u
 
-/* Attach replaces any previous diagnostics pass. Returns false on OOM or
- * when no implementation exists for `lang`. `max_spans == 0` means no cap. */
+/* Attach replaces any previous diagnostics pass on success. Returns false
+ * on OOM or when no implementation exists for `lang`; the previous pass is
+ * then kept. `max_spans == 0` means no cap. */
 bool     brd_diag_attach(BrdDoc *doc, BrdDiagLang lang, uint32_t mode);
 bool     brd_diag_attach_limit(BrdDoc *doc, BrdDiagLang lang, uint32_t mode,
                                uint32_t max_spans);

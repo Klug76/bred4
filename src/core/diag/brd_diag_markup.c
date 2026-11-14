@@ -533,8 +533,10 @@ static void markup_state_restore(BrdDiag *d, const uint8_t *blob,
     s->text_out = (flags & 32u) != 0;
     s->comment_bad = (flags & 64u) != 0;
     s->raw_after_ws = (flags & 128u) != 0;
-    s->quote = blob[2] == '\'' ? '\'' : '"';
-    s->decl_quote = blob[3] == '\'' ? '\'' : '"';
+    /* 0 means "not inside a quoted value"; canonicalizing it to '"' would
+     * make the restored state differ from the checkpoint blob. */
+    s->quote = (blob[2] == '\'' || blob[2] == '"') ? blob[2] : 0;
+    s->decl_quote = (blob[3] == '\'' || blob[3] == '"') ? blob[3] : 0;
     s->subset_depth = blob[4];
     s->name_len = blob[5];
     if (s->name_len >= MARKUP_NAME_MAX) s->name_len = MARKUP_NAME_MAX - 1;
@@ -626,9 +628,8 @@ static void markup_scan(BrdDiag *d, int row, uint32_t off, const uint8_t *p,
                 break;
             }
             if (!html && s->depth == 0) {
-                if (is_space(c)) {
-                    s->text_out = 0;
-                } else if (!s->text_out) {
+                /* One span per text run; whitespace does not split it. */
+                if (!is_space(c) && !s->text_out) {
                     add_span(d, row, pos, pos + 1,
                              BRD_DIAG_XML_TEXT_OUTSIDE_ROOT, emit);
                     s->text_out = 1;

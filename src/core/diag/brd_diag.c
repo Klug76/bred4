@@ -333,7 +333,6 @@ bool brd_diag_attach_limit(BrdDoc *doc, BrdDiagLang lang, uint32_t mode,
     if (!doc) return false;
     const BrdDiagImpl *impl = impl_for(lang);
     if (!impl) return false;
-    brd_diag_detach(doc);
     BrdDiag *d = (BrdDiag *)calloc(1, sizeof(*d));
     if (!d) return false;
     d->doc = doc;
@@ -357,7 +356,9 @@ bool brd_diag_attach_limit(BrdDoc *doc, BrdDiagLang lang, uint32_t mode,
     }
     impl->init(d);
     d->emit = true;
+    BrdDiag *old = doc->diag;
     doc->diag = d;
+    if (old) brd_diag_free(old);
     ckpt_store(d, 0);
     return true;
 }
@@ -530,7 +531,10 @@ void brd_diag_note_content_change_range(BrdDoc *doc, int min_row, int max_row)
     if (max_row < min_row) max_row = min_row;
     int line_count = doc->line_count;
     bool rows_changed = line_count != d->pad_rows;
+    /* Never jump past rows that were neither published nor covered by
+     * valid_to: the scan head is the floor for this edit. */
     int resume = min_row;
+    if (d->scan_row < resume) resume = d->scan_row;
     if (d->resume_pending && d->resume_row < resume) resume = d->resume_row;
     if (resume > line_count) resume = line_count;
 
@@ -541,8 +545,11 @@ void brd_diag_note_content_change_range(BrdDoc *doc, int min_row, int max_row)
         eof_clear(d);
     }
 
+    /* Keep the pre-edit watermark while any rescan is still in flight:
+     * overwriting it with a lowered valid_to makes convergence stop short
+     * and re-publish the tail. */
     uint32_t old_valid = d->valid_to;
-    if (!d->resume_pending)
+    if (d->eof_done)
         d->old_valid_to = old_valid;
     else if (old_valid > d->old_valid_to)
         d->old_valid_to = old_valid;

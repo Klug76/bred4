@@ -655,7 +655,7 @@ triple-quote и `meta.member.access` на `.upper()`); Debug-профиль 157 
   smoke-набор, а проверка, что бинарники собрались.
 - **Быстрый цикл** (2026-11-05): `test.bat fast` — метка `fast`, все лёгкие кейсы
   (~15 с Debug). Модульный быстрый срез — `test.bat core` / `test.bat win32`.
-- **Полный `ctest`** (43 записи): core + render numeric + edit/matrix/monkey +
+- **Полный `ctest`** (54 записи): core + render numeric + edit/matrix/monkey +
   recovery/MRU/prefs/find_store + `core_pure`/`fs_policy`/`test_hermetic` — гейт после
   крупных изменений. Тяжёлый `test_brd_doc_stress` (мега-строки, paste storm) помечен
   `slow` и в fast не входит. Бенчи и perf-прогон — отдельно (`gate.bat`, non-blocking).

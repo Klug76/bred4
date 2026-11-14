@@ -1,7 +1,9 @@
 # HTML/XML-диагностика (14.11)
 
-Статус: Debug-гейт зелёный; `test_brd_diag` 46/46, `test_session_win32` 27/27,
-`test.bat fast` 50/50. Ручная GUI-приёмка — за автором.
+Статус: Debug-гейт зелёный; `test_brd_diag` 51/51, `test_session_win32` 28/28,
+`test.bat fast` 50/50. Аудит 14.11 (`audit_2026-11-14.md`) добавил регрессии
+resume/watermark, JSONC-комментария, convergence markup и XML text-run; ручная
+GUI-приёмка — за автором.
 
 ## Зачем и что сделано
 
@@ -139,8 +141,14 @@ name_len, depth), текущее имя и имена стека; детерми
   `html_incremental_close`, `html_budget_deterministic`,
   `html_implicit_head_close`, `html_checkpoint_state_is_row_start`; `xml_valid`, `xml_structure_errors`,
   `xml_attrs_entities_comments`, `xml_names_and_roots`, `xml_incremental_close`,
-  `xml_budget_deterministic`; `acceptance_assets` (JSON + markup).
-- `tests/test_session_win32.c`: `DiagnosticsHtml`, `DiagnosticsXml`.
+  `xml_budget_deterministic`; `acceptance_assets` (JSON + markup). Аудит 14.11
+  добавил `edit_ahead_of_scan_head_keeps_prefix`,
+  `second_edit_during_rescan_keeps_spans`,
+  `jsonc_block_comment_checkpoint_resume`, `html_convergence_reuses_state`,
+  `xml_text_outside_root_is_one_run`.
+- `tests/test_session_win32.c`: `DiagnosticsHtml`, `DiagnosticsXml`,
+  `DiagnosticsLanguageSwitchWhileDisabled`; таймер — `EditDiag.RefreshArmsScanTimer`
+  в `test_edit_win32`.
 - `assets/acceptance/`: `valid.html`, `invalid_unclosed.html`,
   `invalid_tags.html`, `invalid_stray.html`, `valid.xml`,
   `invalid_unclosed.xml`, `invalid_tags.xml`, `invalid_attrs.xml`,
