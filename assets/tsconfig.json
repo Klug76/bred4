@@ -1,0 +1,19 @@
+{
+  "compilerOptions": {
+    // "ignoreDeprecations": "6.0",
+    "target": "ES5",
+    "module": "None",
+    "listEmittedFiles": true,
+    "noEmitOnError": true,
+    "downlevelIteration": true,
+    "removeComments": true,
+    "lib": ["es2015", "dom"],
+    "outFile": "../mrgame/bin/mr_mock.js"
+  },
+  "files": [
+    "MRMock.ts"
+  ],
+  "exclude": [
+    "node_modules"
+  ]
+}
