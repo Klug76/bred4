@@ -688,12 +688,22 @@ void brd_doc_touch_content_range(BrdDoc *doc, int min_row, int max_row)
     if (min_row < 0) min_row = 0;
     if (max_row < min_row) max_row = min_row;
     brd_lex_note_content_change_range(doc, min_row, max_row);
-    brd_diag_note_content_change_range(doc, min_row, max_row);
+    brd_diag_note_content_change_range(doc, min_row, max_row, -1, -1);
 }
 
 void brd_doc_touch_content(BrdDoc *doc, int min_row)
 {
     brd_doc_touch_content_range(doc, min_row, min_row);
+}
+
+void brd_doc_touch_content_at(BrdDoc *doc, int row, int32_t col_min,
+                              int32_t col_max)
+{
+    doc->content_version++;
+    if (row < 0) row = 0;
+    if (col_min < 0 || col_max < col_min) col_min = col_max = -1;
+    brd_lex_note_content_change_range(doc, row, row);
+    brd_diag_note_content_change_range(doc, row, row, col_min, col_max);
 }
 
 /* ── content access ────────────────────────────────────────────────── */
@@ -986,7 +996,7 @@ bool brd_doc_insert_bytes(BrdDoc *doc, int row, int col,
     escapes_add(doc, count_escapes_in(src, len));
 
     int nc = col + (int)len;
-    brd_doc_touch_content(doc, row);
+    brd_doc_touch_content_at(doc, row, col, col);
     if (len >= 4096u)
         brd_lex_doc_cap_check(doc);
     uint32_t stable = 0;
@@ -1082,7 +1092,8 @@ bool brd_doc_overwrite_cp(BrdDoc *doc, int row, int col, uint32_t cp,
     int nc = col + new_len;
     escapes_sub(doc, count_escapes_in(old_seq, old_len));
     escapes_add(doc, count_escapes_in(new_seq, (size_t)new_len));
-    brd_doc_touch_content(doc, row);
+    brd_doc_touch_content_at(doc, row, (int32_t)col,
+                             (int32_t)(col + old_len));
     uint32_t stable = 0;
     bool recount = false;
     int64_t delta = cells_after_edit(doc, row, cells_before, (uint32_t)col,
@@ -1172,7 +1183,7 @@ bool brd_doc_backspace(BrdDoc *doc, int row, int col, int count,
     brd_gap_shrink(doc->pool, line->gap);
     line = brd_doc_line(doc, row);
     escapes_sub(doc, count_escapes_in(del_text, del_len));
-    brd_doc_touch_content(doc, row);
+    brd_doc_touch_content_at(doc, row, (int32_t)del_pos, (int32_t)col);
     uint32_t stable = 0;
     bool recount = false;
     int64_t delta = cells_after_edit(doc, row, cells_before, del_pos,
@@ -1243,7 +1254,7 @@ bool brd_doc_delete_fwd(BrdDoc *doc, int row, int col, int count,
     brd_gap_shrink(doc->pool, line->gap);
     line = brd_doc_line(doc, row);
     escapes_sub(doc, count_escapes_in(del_text, del_len));
-    brd_doc_touch_content(doc, row);
+    brd_doc_touch_content_at(doc, row, (int32_t)col, (int32_t)(col + count));
     uint32_t stable = 0;
     bool recount = false;
     int64_t delta = cells_after_edit(doc, row, cells_before, (uint32_t)col,
@@ -1373,7 +1384,7 @@ bool delete_range_content(BrdDoc *doc, int r0, uint32_t c0,
         line = brd_doc_line(doc, r0);
         touch_active_line(line);
         escapes_sub(doc, removed);
-        brd_doc_touch_content(doc, r0);
+        brd_doc_touch_content_at(doc, r0, (int32_t)c0, (int32_t)(c0 + del_len));
         if (cells_known) {
             uint32_t stable = 0;
             bool recount = false;
@@ -1582,7 +1593,7 @@ bool insert_range_content(BrdDoc *doc, int row, uint32_t col,
     touch_active_line(line);
     if (n > 1) line->eol = pieces[0].eol;
     escapes_add(doc, added);
-    brd_doc_touch_content(doc, row);
+    brd_doc_touch_content_at(doc, row, (int32_t)col, (int32_t)col);
     cells_bump(doc, row, cells_walk(pieces[0].text, pieces[0].len));
     for (uint32_t i = 1; i < n; i++)
         cells_bump(doc, row + (int)i, cells_walk(pieces[i].text, pieces[i].len)

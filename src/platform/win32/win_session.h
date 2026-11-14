@@ -53,6 +53,7 @@ typedef struct {
     uint32_t   diag_limit;     /* 0 = no cap */
     BrdDiagLang diag_lang;     /* validator of the current doc */
     uint32_t   diag_mode;      /* language-specific mode */
+    char       diag_schema_key[MAX_PATH * 3];   /* JSON schema; "" = none */
     BrdLang    auto_lang;      /* detected before the per-type policy */
 } WinSession;
 

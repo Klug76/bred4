@@ -11,6 +11,7 @@
 #include "core/flo_pool.h"
 #include "core/brd_doc.h"
 #include "core/lex/brd_lex.h"
+#include "core/diag/brd_diag_internal.h"
 #include "platform/win32/win_session.h"
 #include "platform/win32/win_log.h"
 #include "test_vmem.h"
@@ -428,6 +429,81 @@ UTEST_F(SessionFixture, DiagnosticsXml)
     ASSERT_EQ(BRD_LANG_XML, (int)brd_lex_lang(doc));
     ASSERT_TRUE(doc->diag != NULL);
     ASSERT_EQ(BRD_DIAG_XML, (int)utest_fixture->s.diag_lang);
+}
+
+UTEST_F(SessionFixture, DiagnosticsCss)
+{
+    WCHAR path[MAX_PATH];
+    ASSERT_TRUE(path_in(utest_fixture->dir, L"doc.css", path));
+    ASSERT_TRUE(write_all(path, "a { color: red }\n"));
+
+    BrdFile *file = NULL;
+    BrdDoc *doc = make_doc(utest_fixture->pool, "a { color: red }\n", &file);
+    ASSERT_TRUE(doc != NULL && file != NULL);
+    win_session_install_file(&utest_fixture->s, file, doc, path,
+                             BRD_ENC_UTF8, false, BRD_ENC_AUTO, NULL, NULL);
+    ASSERT_EQ(BRD_LANG_CSS, (int)brd_lex_lang(doc));
+    ASSERT_TRUE(doc->diag != NULL);
+    ASSERT_EQ(BRD_DIAG_CSS, (int)utest_fixture->s.diag_lang);
+}
+
+UTEST_F(SessionFixture, DiagnosticsCsv)
+{
+    WCHAR path[MAX_PATH];
+    ASSERT_TRUE(path_in(utest_fixture->dir, L"doc.csv", path));
+    ASSERT_TRUE(write_all(path, "a,b\n1,2\n"));
+
+    BrdFile *file = NULL;
+    BrdDoc *doc = make_doc(utest_fixture->pool, "a,b\n1,2\n", &file);
+    ASSERT_TRUE(doc != NULL && file != NULL);
+    win_session_install_file(&utest_fixture->s, file, doc, path,
+                             BRD_ENC_UTF8, false, BRD_ENC_AUTO, NULL, NULL);
+    ASSERT_EQ(BRD_LANG_CSV, (int)brd_lex_lang(doc));
+    ASSERT_TRUE(doc->diag != NULL);
+    ASSERT_EQ(BRD_DIAG_CSV, (int)utest_fixture->s.diag_lang);
+    ASSERT_EQ(BRD_DIAG_CSV_COMMA, (int)utest_fixture->s.diag_mode);
+}
+
+UTEST_F(SessionFixture, DiagnosticsSchemaBuiltin)
+{
+    WCHAR path[MAX_PATH];
+    ASSERT_TRUE(path_in(utest_fixture->dir, L"package.json", path));
+    ASSERT_TRUE(write_all(path, "{\n  \"name\": \"x\"\n}\n"));
+
+    BrdFile *file = NULL;
+    BrdDoc *doc = make_doc(utest_fixture->pool,
+                           "{\n  \"name\": \"x\"\n}\n", &file);
+    ASSERT_TRUE(doc != NULL && file != NULL);
+    win_session_install_file(&utest_fixture->s, file, doc, path,
+                             BRD_ENC_UTF8, false, BRD_ENC_AUTO, NULL, NULL);
+    ASSERT_EQ(BRD_DIAG_JSON, (int)utest_fixture->s.diag_lang);
+    ASSERT_STREQ("builtin:package.json", utest_fixture->s.diag_schema_key);
+    ASSERT_TRUE(doc->diag != NULL && doc->diag->schema != NULL);
+}
+
+UTEST_F(SessionFixture, DiagnosticsSchemaLocal)
+{
+    WCHAR sch_path[MAX_PATH];
+    ASSERT_TRUE(path_in(utest_fixture->dir, L"cfg.schema.json", sch_path));
+    ASSERT_TRUE(write_all(sch_path,
+                          "{\"type\":\"object\",\"properties\":"
+                          "{\"v\":{\"type\":\"number\"}}}"));
+    WCHAR path[MAX_PATH];
+    ASSERT_TRUE(path_in(utest_fixture->dir, L"cfg.json", path));
+    ASSERT_TRUE(write_all(path,
+                          "{\n  \"$schema\": \"./cfg.schema.json\",\n"
+                          "  \"v\": \"bad\"\n}\n"));
+
+    BrdFile *file = NULL;
+    BrdDoc *doc = make_doc(utest_fixture->pool,
+                           "{\n  \"$schema\": \"./cfg.schema.json\",\n"
+                           "  \"v\": \"bad\"\n}\n", &file);
+    ASSERT_TRUE(doc != NULL && file != NULL);
+    win_session_install_file(&utest_fixture->s, file, doc, path,
+                             BRD_ENC_UTF8, false, BRD_ENC_AUTO, NULL, NULL);
+    ASSERT_EQ(BRD_DIAG_JSON, (int)utest_fixture->s.diag_lang);
+    ASSERT_TRUE(strncmp(utest_fixture->s.diag_schema_key, "local:", 6) == 0);
+    ASSERT_TRUE(doc->diag != NULL && doc->diag->schema != NULL);
 }
 
 UTEST_F(SessionFixture, DiagnosticsLanguageSwitchWhileDisabled)

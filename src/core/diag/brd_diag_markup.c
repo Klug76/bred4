@@ -106,6 +106,7 @@ static const MarkupTagDef k_tags[] = {
     { "blockquote", 10, MK_P_CLOSER },
     { "body", 4, MK_OPTIONAL },
     { "br", 2, MK_VOID },
+    { "caption", 7, MK_OPTIONAL },
     { "col", 3, MK_VOID },
     { "colgroup", 8, MK_OPTIONAL },
     { "dd", 2, MK_OPTIONAL },
@@ -350,7 +351,98 @@ static bool start_closes(const MarkupFrame *top, const char *name, int len,
                  || name_eq(name, len, "template")
                  || name_eq(name, len, "head"));
     }
+    /* The HTML parser closes an open caption/column group on the table
+     * section and cell tags ("in caption" / "in column group" modes). */
+    if (name_eq(t, tl, "caption")) {
+        return name_eq(name, len, "caption") || name_eq(name, len, "colgroup")
+            || name_eq(name, len, "tbody") || name_eq(name, len, "td")
+            || name_eq(name, len, "tfoot") || name_eq(name, len, "th")
+            || name_eq(name, len, "thead") || name_eq(name, len, "tr");
+    }
+    if (name_eq(t, tl, "colgroup")) {
+        return name_eq(name, len, "caption") || name_eq(name, len, "col")
+            || name_eq(name, len, "colgroup") || name_eq(name, len, "tbody")
+            || name_eq(name, len, "td") || name_eq(name, len, "tfoot")
+            || name_eq(name, len, "th") || name_eq(name, len, "thead")
+            || name_eq(name, len, "tr");
+    }
     return false;
+}
+
+/* Content model: child tag -> allowed enclosing parents. Checked against
+ * the nearest enclosing frame; optional frames the parser would close and
+ * unknown (custom) containers are skipped to avoid false positives. */
+typedef struct {
+    const char *name;
+    const char *parents;   /* comma-separated allowed parent names */
+} MarkupContentDef;
+
+static const MarkupContentDef k_content[] = {
+    { "caption", "table" },
+    { "colgroup", "table" },
+    { "dd", "dl" },
+    { "dt", "dl" },
+    { "legend", "fieldset" },
+    { "li", "menu,ol,ul" },
+    { "optgroup", "select" },
+    { "option", "datalist,optgroup,select" },
+    { "param", "object" },
+    { "source", "audio,picture,video" },
+    { "summary", "details" },
+    { "tbody", "table" },
+    { "td", "tr" },
+    { "tfoot", "table" },
+    { "th", "tr" },
+    { "thead", "table" },
+    { "tr", "table,tbody,tfoot,thead" },
+    { "track", "audio,video" },
+};
+
+static const MarkupContentDef *content_def(const char *name, int len)
+{
+    int lo = 0, hi = (int)(sizeof(k_content) / sizeof(k_content[0])) - 1;
+    while (lo <= hi) {
+        int mid = lo + (hi - lo) / 2;
+        const MarkupContentDef *c = &k_content[mid];
+        size_t clen = strlen(c->name);
+        int n = len < (int)clen ? len : (int)clen;
+        int cmp = memcmp(name, c->name, (size_t)n);
+        if (cmp == 0) {
+            if (len == (int)clen) return c;
+            cmp = len < (int)clen ? -1 : 1;
+        }
+        if (cmp < 0) hi = mid - 1;
+        else lo = mid + 1;
+    }
+    return NULL;
+}
+
+static bool parent_allowed(const char *parents, const char *name, int len)
+{
+    const char *p = parents;
+    while (*p) {
+        const char *e = p;
+        while (*e && *e != ',') e++;
+        size_t plen = (size_t)(e - p);
+        if ((size_t)len == plen && memcmp(name, p, plen) == 0) return true;
+        p = *e ? e + 1 : e;
+    }
+    return false;
+}
+
+static void check_content(BrdDiag *d, MarkupState *s, bool emit, int row,
+                          uint32_t start, uint32_t end)
+{
+    const MarkupContentDef *c = content_def(s->name, s->name_len);
+    if (!c || s->depth == 0) return;
+    for (int k = s->depth - 1; k >= 0; k--) {
+        const MarkupFrame *f = &s->stack[k];
+        if (parent_allowed(c->parents, f->name, (int)f->len)) return;
+        if (f->kind & MK_OPTIONAL) continue;
+        if (tag_kind(f->name, (int)f->len) == 0) return;
+        break;
+    }
+    add_span(d, row, start, end, BRD_DIAG_MARKUP_UNEXPECTED_TAG, emit);
 }
 
 static void start_tag(BrdDiag *d, MarkupState *s, bool html, bool emit)
@@ -372,6 +464,10 @@ static void start_tag(BrdDiag *d, MarkupState *s, bool html, bool emit)
             s->root_seen = 1;
     }
     if (html) {
+        /* Checked before the implicit closes: the pop loop removes the
+         * legitimate parent (tbody/tr before td), the walk below instead
+         * skips optional frames itself. */
+        check_content(d, s, emit, row, start, end);
         while (s->depth > 0 && start_closes(&s->stack[s->depth - 1],
                                             s->name, s->name_len, kind))
             s->depth--;
@@ -1356,6 +1452,13 @@ bool brd_diag_markup_tags_sorted(void)
 {
     for (size_t i = 1; i < sizeof(k_tags) / sizeof(k_tags[0]); i++)
         if (strcmp(k_tags[i - 1].name, k_tags[i].name) >= 0) return false;
+    return true;
+}
+
+bool brd_diag_markup_content_sorted(void)
+{
+    for (size_t i = 1; i < sizeof(k_content) / sizeof(k_content[0]); i++)
+        if (strcmp(k_content[i - 1].name, k_content[i].name) >= 0) return false;
     return true;
 }
 

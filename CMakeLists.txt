@@ -134,6 +134,11 @@ set(BRED4_CORE_SOURCES
   src/core/diag/brd_diag.c
   src/core/diag/brd_diag_json.c
   src/core/diag/brd_diag_markup.c
+  src/core/diag/brd_diag_css.c
+  src/core/diag/brd_diag_csv.c
+  src/core/diag/brd_json_dom.c
+  src/core/diag/brd_schema.c
+  src/core/diag/brd_schema_data.c
 )
 
 add_library(bred4_core_objs OBJECT ${BRED4_CORE_SOURCES})

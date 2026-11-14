@@ -84,6 +84,17 @@ RAD Game Tools and Valve Software). Файлы: `miniz_common.h`, `miniz_tinfl.h
 `richgel999/miniz`, commit `2c50092b3a4010760df02e7842960abdc3f25ee3`.
 Используется `brd_lex_vm_blob.c` для разжатия блобов A-таблиц.
 
+## JSON-схемы (`tools/schemas/*.json`)
+
+Встроенные schema-валидаторы JSON (diagnostics). Источник: **SchemaStore/schemastore**,
+commit `e2606e03284e60792672dc9e7e930f3c496c5c3d` (14.11.2026), `src/schemas/json/*.json`.
+Репозиторий SchemaStore — MIT. Схемы `tsconfig.json`/`jsconfig.json` — производные
+от MIT-схемы TypeScript (microsoft/TypeScript); `package.json` — сводная схема
+SchemaStore (npm-поля из открытых источников). Текст схем компилируется в
+`src/core/diag/brd_schema_data.c` (`tools/gen_schemas.py`); проверка лицензий
+полей конкретных схем — при добавлении новых. Валидатор использует поднабор
+draft-07; сетевых загрузок нет, локальный `$schema` — только файлы пользователя.
+
 ## Темы
 
 Одна встроенная тема (H4) из open-source набора; автор и лицензия указываются при

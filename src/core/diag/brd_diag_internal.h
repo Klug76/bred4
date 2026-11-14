@@ -1,9 +1,17 @@
 #pragma once
 #include "brd_diag.h"
+#include "brd_schema.h"
+#include "brd_json_dom.h"
 
 #define BRD_DIAG_CKPT_ROWS 64
 #define BRD_DIAG_CKPT_BLOB_MAX 1024u
 #define BRD_DIAG_ARENA_MAX (4u * 1024u * 1024u)
+/* Intra-row checkpoint interval: rows longer than this get a parser-state
+ * snapshot every BRD_DIAG_CKPT_BYTES bytes, so an edit inside a mega-row
+ * resumes from the nearest snapshot instead of the row start. Stores only
+ * hit the interval exactly, so byte budgets must be a divisor of it
+ * (production chunks are; the tests use 1 / 4 KiB). */
+#define BRD_DIAG_CKPT_BYTES (64u * 1024u)
 
 /* The span was produced by impl->eof and depends on the final document
  * state: an edit anywhere may invalidate it, so it is re-emitted instead
@@ -17,9 +25,22 @@ typedef struct {
     uint8_t pad;
 } DiagCkpt;
 
+/* Parser state inside one long row; entries live in the shared arena and
+ * are kept for the row currently being scanned (intra_row). */
+typedef struct {
+    uint32_t byte_off;      /* byte offset within the row */
+    uint32_t off;           /* arena offset */
+    uint16_t len;
+    uint8_t  valid;
+    uint8_t  pad;
+} DiagIntraCkpt;
+
 /* One validator backend. Its parser state is opaque to the common pass:
  * the impl allocates it through BrdDiag.state and serializes it into the
- * checkpoints every BRD_DIAG_CKPT_ROWS rows. */
+ * checkpoints every BRD_DIAG_CKPT_ROWS rows. state_clean (NULL = always)
+ * reports that state_save would capture the full state; mid-token states
+ * (open string, number, literal, deferred error) are not serializable and
+ * the driver skips a checkpoint there instead of storing a partial one. */
 typedef struct {
     size_t   state_size;
     void   (*init)(BrdDiag *d);
@@ -27,6 +48,7 @@ typedef struct {
                    uint32_t len, bool emit);
     void   (*row_end)(BrdDiag *d, int row, uint32_t len, bool emit);
     void   (*eof)(BrdDiag *d, int row, uint32_t col, bool emit);
+    bool   (*state_clean)(const BrdDiag *d);
     uint16_t (*state_save)(const BrdDiag *d, uint8_t *out);
     void   (*state_restore)(BrdDiag *d, const uint8_t *blob, uint16_t len,
                             int row, uint32_t off);
@@ -38,6 +60,7 @@ struct BrdDiag {
     uint32_t mode;
     const BrdDiagImpl *impl;
     void *state;
+    const BrdSchema *schema;   /* JSON validator: NULL = off */
 
     BrdDiagSpan *spans;
     uint32_t count, cap;
@@ -53,6 +76,7 @@ struct BrdDiag {
     int pad_rows;
 
     int resume_row;
+    int32_t resume_col;     /* edit offset within resume_row; -1 = none */
     bool resume_pending;
     bool emit;
     uint32_t old_valid_to;
@@ -68,6 +92,9 @@ struct BrdDiag {
 
     DiagCkpt *ckpts;
     uint32_t ckpt_cap;
+    DiagIntraCkpt *intra;
+    uint32_t intra_cap, intra_count;
+    uint32_t intra_row;
     uint8_t *arena;
     uint32_t arena_used, arena_cap;
     bool ckpt_full;
@@ -81,6 +108,10 @@ void brd_diag_add_ex(BrdDiag *d, uint32_t row, uint32_t start, uint32_t end,
 const BrdDiagImpl *brd_diag_json_impl(void);
 const BrdDiagImpl *brd_diag_html_impl(void);
 const BrdDiagImpl *brd_diag_xml_impl(void);
+const BrdDiagImpl *brd_diag_css_impl(void);
+const BrdDiagImpl *brd_diag_csv_impl(void);
 
 /* Test seam: tag_kind() relies on the alphabetical order of k_tags. */
 bool brd_diag_markup_tags_sorted(void);
+/* Test seam: content_def() relies on the alphabetical order of k_content. */
+bool brd_diag_markup_content_sorted(void);

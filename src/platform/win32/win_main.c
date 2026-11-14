@@ -130,14 +130,16 @@ void panes_set_doc(BrdDoc *doc)
 void win_main_apply_language_policy(void)
 {
     highlight_policy_apply();
-    bool diag_changed = diag_policy_apply();
+    diag_policy_apply();
     syntax_menu_update_state();
     for (int i = 0; i < 2; i++) {
         if (!g_panes[i]) continue;
         win_edit_lex_refresh(g_panes[i]);
-        if (diag_changed) win_edit_diag_refresh(g_panes[i]);
+        /* The language switch re-ran diag_sync: the pass may be replaced
+           or detached even when the per-type policy stayed the same. */
+        win_edit_diag_refresh(g_panes[i]);
     }
-    if (diag_changed) win_statusbar_set_doc(g_status, &g_session);
+    win_statusbar_set_doc(g_status, &g_session);
 }
 
 static void panes_set_dpi(UINT dpi)

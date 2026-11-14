@@ -43,6 +43,17 @@ do not modify the repository. Test executables are built into `build/` (Debug),
   line has a missing comma.
 - `invalid_wrap.json` — one long line with two errors; checks the squiggle on
   wrapped visual rows and F8 navigation between them.
+- `invalid_content.html` — three content-model errors (`td` outside `tr`,
+  `li` and `option` outside a list/select), everything else clean; checks the
+  `Unexpected tag` squiggle placed on the opening tag.
+- `invalid_css.css` — stray `}`, unclosed block at EOF and an unterminated
+  comment: three `CSS` squiggles on braces / the `/*` opener.
+- `invalid_csv.csv` — the third record has one extra field (`Field count
+  differs`) and the last record ends inside a quoted field at EOF
+  (`Unclosed quoted field` on the opening quote).
+- `schema_violation.json` — opened against the builtin `package.json`
+  schema: `name` and `version` hold numbers where strings are required —
+  two `Value does not match the schema type` squiggles.
 
   Stage 1 (JSON): diagnostics are red wavy underlines, the status bar shows
   `N err`, and F8 / Shift+F8 jump to the next / previous error. The same

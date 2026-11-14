@@ -24,6 +24,7 @@ static bool ckpt_ensure(BrdDiag *d, int line_count)
 static void ckpt_store(BrdDiag *d, int row)
 {
     if (d->ckpt_full || row < 0 || (row % BRD_DIAG_CKPT_ROWS) != 0) return;
+    if (d->impl->state_clean && !d->impl->state_clean(d)) return;
     if (!ckpt_ensure(d, d->doc->line_count)) {
         d->ckpt_full = true;
         return;
@@ -75,6 +76,95 @@ static bool ckpt_get(const BrdDiag *d, int row, const uint8_t **blob,
     *blob = d->arena + c->off;
     *len = c->len;
     return true;
+}
+
+static bool intra_ensure(BrdDiag *d, uint32_t need)
+{
+    if (need <= d->intra_cap) return true;
+    uint32_t cap = d->intra_cap ? d->intra_cap * 2u : 8u;
+    while (cap < need) cap *= 2u;
+    DiagIntraCkpt *n = (DiagIntraCkpt *)realloc(d->intra,
+                                                (size_t)cap * sizeof(*n));
+    if (!n) return false;
+    memset(n + d->intra_cap, 0, (size_t)(cap - d->intra_cap) * sizeof(*n));
+    d->intra = n;
+    d->intra_cap = cap;
+    return true;
+}
+
+static void intra_clear(BrdDiag *d)
+{
+    for (uint32_t i = 0; i < d->intra_cap; i++) d->intra[i].valid = 0;
+    d->intra_count = 0;
+}
+
+/* Parser state at `byte_off` within the row currently being scanned.
+ * Entries are stored in ascending offset order and their blobs are
+ * reused in the arena in place when the new snapshot fits. A missed
+ * boundary (non-divisor byte budget) leaves a gap of invalid slots. */
+static void intra_store(BrdDiag *d, uint32_t byte_off)
+{
+    if (d->ckpt_full || byte_off == 0) return;
+    if (d->impl->state_clean && !d->impl->state_clean(d)) return;
+    if ((int)d->intra_row != d->scan_row) {
+        d->intra_row = (uint32_t)d->scan_row;
+        intra_clear(d);
+    }
+    uint32_t idx = byte_off / BRD_DIAG_CKPT_BYTES;
+    if (idx < d->intra_count) return;
+    if (!intra_ensure(d, idx + 1)) {
+        d->ckpt_full = true;
+        return;
+    }
+    uint8_t blob[BRD_DIAG_CKPT_BLOB_MAX];
+    uint16_t len = d->impl->state_save(d, blob);
+    if (!len || len > BRD_DIAG_CKPT_BLOB_MAX) {
+        d->ckpt_full = true;
+        return;
+    }
+    DiagIntraCkpt *c = &d->intra[idx];
+    if (c->valid && c->len >= len) {
+        memcpy(d->arena + c->off, blob, len);
+    } else {
+        if (d->arena_used + len > d->arena_cap) {
+            uint32_t cap = d->arena_cap ? d->arena_cap * 2u : 4096u;
+            while (cap < d->arena_used + len && cap < BRD_DIAG_ARENA_MAX)
+                cap *= 2u;
+            if (cap < d->arena_used + len) {
+                d->ckpt_full = true;
+                return;
+            }
+            uint8_t *n = (uint8_t *)realloc(d->arena, cap);
+            if (!n) {
+                d->ckpt_full = true;
+                return;
+            }
+            d->arena = n;
+            d->arena_cap = cap;
+        }
+        c->off = d->arena_used;
+        memcpy(d->arena + d->arena_used, blob, len);
+        d->arena_used += len;
+    }
+    c->byte_off = byte_off;
+    c->len = len;
+    c->valid = 1;
+    d->intra_count = idx + 1;
+}
+
+/* Nearest snapshot at or before `col` for `row`; NULL when the kept
+ * intra checkpoints describe another row or start past col. */
+static const DiagIntraCkpt *intra_best(const BrdDiag *d, int row,
+                                       uint32_t col)
+{
+    if ((int)d->intra_row != row) return NULL;
+    const DiagIntraCkpt *best = NULL;
+    for (uint32_t i = 0; i < d->intra_count; i++) {
+        const DiagIntraCkpt *c = &d->intra[i];
+        if (!c->valid || c->byte_off > col) continue;
+        if (!best || c->byte_off > best->byte_off) best = c;
+    }
+    return best;
 }
 
 static bool span_reserve(BrdDiag *d, uint32_t need)
@@ -288,15 +378,31 @@ static int conv_target(int max_row)
 static void resume_pick(BrdDiag *d)
 {
     int resume = d->resume_row;
-    if (resume <= 0) {
+    bool col_edit = d->resume_col >= 0;
+    if (resume <= 0 && !col_edit) {
         d->impl->init(d);
         d->scan_row = 0;
         d->scan_off = 0;
+        intra_clear(d);
+        d->intra_row = (uint32_t)-1;
         d->emit = true;
         d->resume_pending = false;
         return;
     }
-    int block = ((resume - 1) / BRD_DIAG_CKPT_ROWS) * BRD_DIAG_CKPT_ROWS;
+    int row = resume > 0 ? resume : 0;
+    const DiagIntraCkpt *intra = col_edit
+        ? intra_best(d, row, (uint32_t)d->resume_col) : NULL;
+    if (intra) {
+        d->impl->state_restore(d, d->arena + intra->off, intra->len,
+                               row, intra->byte_off);
+        d->scan_row = row;
+        d->scan_off = intra->byte_off;
+        d->emit = false;
+        d->resume_pending = false;
+        return;
+    }
+    int block = row > 0
+        ? ((row - 1) / BRD_DIAG_CKPT_ROWS) * BRD_DIAG_CKPT_ROWS : 0;
     const uint8_t *blob = NULL;
     uint16_t len = 0;
     while (block > 0 && !ckpt_get(d, block, &blob, &len))
@@ -309,7 +415,7 @@ static void resume_pick(BrdDiag *d)
         d->scan_row = block;
     }
     d->scan_off = 0;
-    d->emit = d->scan_row >= resume;
+    d->emit = col_edit ? false : d->scan_row >= resume;
     d->resume_pending = false;
 }
 
@@ -343,6 +449,8 @@ static const BrdDiagImpl *impl_for(BrdDiagLang lang)
     case BRD_DIAG_JSON: return brd_diag_json_impl();
     case BRD_DIAG_HTML: return brd_diag_html_impl();
     case BRD_DIAG_XML: return brd_diag_xml_impl();
+    case BRD_DIAG_CSS: return brd_diag_css_impl();
+    case BRD_DIAG_CSV: return brd_diag_csv_impl();
     default: return NULL;
     }
 }
@@ -356,6 +464,20 @@ bool brd_diag_attach(BrdDoc *doc, BrdDiagLang lang, uint32_t mode)
 {
     return brd_diag_attach_limit(doc, lang, mode,
                                  BRD_DIAG_MAX_SPANS_DEFAULT);
+}
+
+bool brd_diag_attach_json_schema(BrdDoc *doc, uint32_t json_mode,
+                                 const char *schema_key, uint32_t max_spans)
+{
+    if (!doc) return false;
+    const BrdSchema *sch = schema_key ? brd_schema_get(schema_key) : NULL;
+    if (schema_key && !sch) return false;   /* unknown key: fail loudly */
+    if (!brd_diag_attach_limit(doc, BRD_DIAG_JSON, json_mode, max_spans))
+        return false;
+    doc->diag->schema = sch;
+    if (sch)
+        doc->diag->impl->init(doc->diag);   /* pick the schema up */
+    return true;
 }
 
 bool brd_diag_attach_limit(BrdDoc *doc, BrdDiagLang lang, uint32_t mode,
@@ -378,6 +500,8 @@ bool brd_diag_attach_limit(BrdDoc *doc, BrdDiagLang lang, uint32_t mode,
     }
     d->gen = 1;
     d->conv_row = -1;
+    d->resume_col = -1;
+    d->intra_row = (uint32_t)-1;
     d->scan_version = doc->content_version;
     d->pad_rows = doc->line_count;
     d->old_valid_to = 0;
@@ -410,6 +534,7 @@ void brd_diag_free(BrdDiag *d)
     free(d->tail);
     free(d->eof);
     free(d->ckpts);
+    free(d->intra);
     free(d->arena);
     free(d);
 }
@@ -442,6 +567,18 @@ bool brd_diag_truncated(const BrdDoc *doc)
 const char *brd_diag_message(uint16_t code)
 {
     switch ((BrdDiagCode)code) {
+    case BRD_DIAG_JSON_SCHEMA_TYPE:
+        return "Value does not match the schema type";
+    case BRD_DIAG_JSON_SCHEMA_REQUIRED:
+        return "Required property is missing";
+    case BRD_DIAG_JSON_SCHEMA_ENUM:
+        return "Value does not match the schema enum";
+    case BRD_DIAG_JSON_SCHEMA_UNKNOWN_PROP:
+        return "Unknown property";
+    case BRD_DIAG_JSON_SCHEMA_RANGE:
+        return "Value violates a schema size limit";
+    case BRD_DIAG_JSON_SCHEMA_COMBINED:
+        return "Value does not match any schema variant";
     case BRD_DIAG_JSON_EXPECT_KEY:
         return "Expected a property name";
     case BRD_DIAG_JSON_EXPECT_COLON:
@@ -490,6 +627,8 @@ const char *brd_diag_message(uint16_t code)
         return "Invalid attribute";
     case BRD_DIAG_MARKUP_NESTING_TOO_DEEP:
         return "Nesting is too deep";
+    case BRD_DIAG_MARKUP_UNEXPECTED_TAG:
+        return "Tag is not allowed inside its parent";
     case BRD_DIAG_XML_INVALID_ENTITY:
         return "Invalid entity reference";
     case BRD_DIAG_XML_INVALID_COMMENT:
@@ -502,6 +641,18 @@ const char *brd_diag_message(uint16_t code)
         return "Multiple root elements";
     case BRD_DIAG_XML_TEXT_OUTSIDE_ROOT:
         return "Text outside the root element";
+    case BRD_DIAG_CSS_STRAY_CLOSE:
+        return "Unexpected '}'";
+    case BRD_DIAG_CSS_UNCLOSED:
+        return "Unclosed block";
+    case BRD_DIAG_CSS_UNTERMINATED_COMMENT:
+        return "Unterminated comment";
+    case BRD_DIAG_CSS_INVALID_STRING:
+        return "Unterminated string";
+    case BRD_DIAG_CSV_COLUMN_MISMATCH:
+        return "Field count differs from the previous records";
+    case BRD_DIAG_CSV_UNCLOSED_QUOTE:
+        return "Unclosed quoted field";
     default:
         return "Error";
     }
@@ -553,7 +704,8 @@ bool brd_diag_next(const BrdDoc *doc, int row, uint32_t col, int dir,
     return true;
 }
 
-void brd_diag_note_content_change_range(BrdDoc *doc, int min_row, int max_row)
+void brd_diag_note_content_change_range(BrdDoc *doc, int min_row, int max_row,
+                                        int32_t col_min, int32_t col_max)
 {
     if (!doc || !doc->diag) return;
     BrdDiag *d = doc->diag;
@@ -568,6 +720,21 @@ void brd_diag_note_content_change_range(BrdDoc *doc, int min_row, int max_row)
     if (d->scan_row < resume) resume = d->scan_row;
     if (d->resume_pending && d->resume_row < resume) resume = d->resume_row;
     if (resume > line_count) resume = line_count;
+
+    /* A within-row edit can resume mid-row: published spans of the edited
+     * row that end before the edit stay byte-exact. */
+    bool col_edit = !rows_changed && col_min >= 0 && col_max >= col_min
+                 && resume == min_row;
+    d->resume_col = col_edit ? col_min : -1;
+    if (col_edit) {
+        while (d->intra_count > 0
+               && d->intra[d->intra_count - 1].byte_off > (uint32_t)col_min) {
+            d->intra[d->intra_count - 1].valid = 0;
+            d->intra_count--;
+        }
+    } else {
+        intra_clear(d);
+    }
 
     bool eof_ok = eof_extract(d);
     if (!eof_ok) {
@@ -587,42 +754,62 @@ void brd_diag_note_content_change_range(BrdDoc *doc, int min_row, int max_row)
 
     uint32_t idx = first_row_at(d, resume);
     uint32_t moved = d->count - idx;
-    if (moved) {
-        BrdDiagSpan *tmp = (BrdDiagSpan *)malloc((size_t)moved * sizeof(*tmp));
+    BrdDiagSpan *tmp = NULL;
+    if (col_edit && moved) {
+        tmp = (BrdDiagSpan *)malloc((size_t)moved * sizeof(*tmp));
+        if (tmp) {
+            uint32_t w = idx, m = 0;
+            for (uint32_t i = idx; i < d->count; i++) {
+                BrdDiagSpan s = d->spans[i];
+                if (s.row == (uint32_t)resume && s.end <= (uint32_t)col_min)
+                    d->spans[w++] = s;
+                else
+                    tmp[m++] = s;
+            }
+            d->count = w;
+            moved = m;
+        }
+    } else if (moved) {
+        tmp = (BrdDiagSpan *)malloc((size_t)moved * sizeof(*tmp));
         if (tmp) {
             memcpy(tmp, &d->spans[idx], (size_t)moved * sizeof(*tmp));
             d->count = idx;
-            if (!rows_changed) {
-                int target = d->conv_row;
-                int need = conv_target(max_row);
-                if (target < need) target = need;
-                const uint8_t *blob = NULL;
-                uint16_t len = 0;
-                if (eof_ok && target > max_row && target <= line_count
-                    && ckpt_get(d, target, &blob, &len)) {
-                    d->conv_row = target;
-                    memcpy(d->conv_blob, blob, len);
-                    d->conv_len = len;
-                    tail_filter(d, (uint32_t)target);
-                    tail_add_range(d, tmp, moved, (uint32_t)target);
-                    tail_normalize(d);
-                } else {
-                    d->conv_row = -1;
-                    tail_clear(d);
-                    eof_clear(d);
-                }
+        }
+    }
+    if (tmp) {
+        if (!rows_changed) {
+            int target = d->conv_row;
+            int need = conv_target(max_row);
+            if (target < need) target = need;
+            const uint8_t *blob = NULL;
+            uint16_t len = 0;
+            if (eof_ok && target > max_row && target <= line_count
+                && ckpt_get(d, target, &blob, &len)) {
+                d->conv_row = target;
+                memcpy(d->conv_blob, blob, len);
+                d->conv_len = len;
+                tail_filter(d, (uint32_t)target);
+                tail_add_range(d, tmp, moved, (uint32_t)target);
+                tail_normalize(d);
             } else {
                 d->conv_row = -1;
                 tail_clear(d);
                 eof_clear(d);
             }
-            free(tmp);
         } else {
-            d->count = idx;
             d->conv_row = -1;
             tail_clear(d);
             eof_clear(d);
         }
+        free(tmp);
+    } else if (moved) {
+        col_edit = false;
+        d->resume_col = -1;
+        intra_clear(d);
+        d->count = idx;
+        d->conv_row = -1;
+        tail_clear(d);
+        eof_clear(d);
     } else if (rows_changed || d->conv_row < 0) {
         tail_clear(d);
         eof_clear(d);
@@ -658,6 +845,7 @@ bool brd_diag_scan_step(BrdDoc *doc, uint32_t byte_budget)
     if (d->scan_version != doc->content_version && !d->resume_pending) {
         d->count = 0;
         d->tail_count = 0;
+        intra_clear(d);
         d->eof_count = 0;
         d->conv_row = -1;
         d->resume_row = 0;
@@ -705,6 +893,9 @@ bool brd_diag_scan_step(BrdDoc *doc, uint32_t byte_budget)
                 eof_clear(d);
             }
         }
+        if (!d->emit && d->resume_col >= 0 && d->scan_row == d->resume_row
+            && d->scan_off >= (uint32_t)d->resume_col)
+            d->emit = true;
         if (d->emit && d->scan_row >= d->resume_row && d->scan_off == 0
             && (d->scan_row % BRD_DIAG_CKPT_ROWS) == 0)
             ckpt_store(d, d->scan_row);
@@ -714,12 +905,21 @@ bool brd_diag_scan_step(BrdDoc *doc, uint32_t byte_budget)
         uint32_t want = used < byte_budget ? byte_budget - used : 1u;
         uint32_t n = b.len - d->scan_off;
         if (n > want) n = want;
+        /* Stop the chunk exactly at the resume column: the emit flip runs
+         * at the loop top, spans fed across the edit point would be lost. */
+        if (!d->emit && d->resume_col >= 0 && d->scan_row == d->resume_row
+            && d->scan_off < (uint32_t)d->resume_col) {
+            uint32_t limit = (uint32_t)d->resume_col - d->scan_off;
+            if (n > limit) n = limit;
+        }
         if (n == 0 && d->scan_off == b.len) {
             d->impl->row_end(d, d->scan_row, b.len, d->emit);
             d->scan_row++;
             d->scan_off = 0;
             if (d->scan_row >= d->resume_row) d->valid_to = (uint32_t)d->scan_row;
-            if (!d->emit && d->scan_row >= d->resume_row) d->emit = true;
+            if (!d->emit && d->scan_row >= d->resume_row
+                && d->resume_col < 0)
+                d->emit = true;
             progress = true;
             if (used >= byte_budget) break;
             continue;
@@ -730,6 +930,8 @@ bool brd_diag_scan_step(BrdDoc *doc, uint32_t byte_budget)
         d->scan_off += n;
         used += n;
         progress = true;
+        if (d->scan_off < b.len && (d->scan_off % BRD_DIAG_CKPT_BYTES) == 0)
+            intra_store(d, d->scan_off);
         if (used >= byte_budget) break;
     }
 

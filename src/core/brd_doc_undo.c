@@ -346,7 +346,9 @@ static bool apply_op(BrdDoc *doc, const BrdUndoOp *op, int dir,
                 escapes_add(doc, count_escapes_in(txt, plen));
             }
         }
-        brd_doc_touch_content(doc, op->row);
+        brd_doc_touch_content_at(doc, op->row, (int32_t)op->col,
+                                 inserts ? (int32_t)op->col
+                                         : (int32_t)(op->col + op->text_len));
         uint32_t old_len = inserts ? 0 : op->text_len;
         uint32_t new_len = inserts ? plen : 0;
         bool exact = txt != NULL && (op->text_len == 0 || plen == op->text_len);
