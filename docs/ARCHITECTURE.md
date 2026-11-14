@@ -373,14 +373,14 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
 ## 11. Тесты
 
 - Ядро (core) — utest.h, нативный запуск (VMemOps/posix-подобный бэкенд прототипа); бенчи отдельным бинарником (ubench.h).
-- ctest — 44 записи (2026-11-05): 41 блокирующая (24 core-бинарника, включая
-  `test_brd_doc`/`test_brd_doc_stress`; 14 Win32-целей — glyphs/render/edit/matrix/
-  monkey/monkey_split/recovery/MRU/prefs/find_store/find/file_io/session/doc_load — и
-  статические `core_pure`/`fs_policy`/`test_hermetic`) и 3 perf-записи
-  (`test_render_win32_perf`, `test_render_win32_perf_big`,
-  `test_edit_win32_perf`).
-- Метки: `fast` (40 записей), `slow` (только `test_brd_doc_stress`: мега-строки и
-  paste storm, ~35 с Debug / ~60 с ASan), `core`, `win32`, `policy`, `perf`.
+- ctest — 54 записи (2026-11-14): 51 блокирующая (31 core-бинарник, включая
+  `test_brd_doc`/`test_brd_doc_stress`; 17 Win32-целей — glyphs/render/edit/matrix/
+  monkey/monkey_split/recovery/MRU/prefs/find_store/find/file_io/session/doc_load/
+  file_type/lex_notice/split — и статические `core_pure`/`fs_policy`/
+  `test_hermetic`) и 3 perf-записи (`test_render_win32_perf`,
+  `test_render_win32_perf_big`, `test_edit_win32_perf`).
+- Метки: `fast` (50 записей), `slow` (только `test_brd_doc_stress`: мега-строки и
+  paste storm, ~38 с Debug / ~60 с ASan), `core`, `win32`, `policy`, `perf`.
   Быстрый цикл — `test.bat fast` (~15 с Debug); `test.bat core|win32` — быстрые
   кейсы модуля, `test.bat slow|full` и конфигурация вторым аргументом
   (`Release`, `Asan`). `build.bat` собирает всё,

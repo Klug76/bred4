@@ -753,19 +753,11 @@ static void settings_flow(void)
 static void syntax_apply(int lang)
 {
     if (!g_session.doc) return;
-    if (lang == 0) {
-        win_session_set_language_auto(&g_session);
-        highlight_policy_apply();
-    } else if (lang < 0) {
-        win_session_set_language(&g_session, BRD_LANG_NONE);
-    } else {
-        win_session_set_language(&g_session, (BrdLang)lang);
-    }
-    syntax_menu_update_state();
+    if (lang == 0) win_session_set_language_auto(&g_session);
+    else if (lang < 0) win_session_set_language(&g_session, BRD_LANG_NONE);
+    else win_session_set_language(&g_session, (BrdLang)lang);
+    win_main_apply_language_policy();
     lex_off_notify();
-    for (int i = 0; i < 2; i++)
-        if (g_panes[i])
-            win_edit_lex_refresh(g_panes[i]);
     mru_touch_current();
 }
 

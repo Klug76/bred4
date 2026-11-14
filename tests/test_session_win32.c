@@ -430,6 +430,32 @@ UTEST_F(SessionFixture, DiagnosticsXml)
     ASSERT_EQ(BRD_DIAG_XML, (int)utest_fixture->s.diag_lang);
 }
 
+UTEST_F(SessionFixture, DiagnosticsLanguageSwitchWhileDisabled)
+{
+    WCHAR path[MAX_PATH];
+    ASSERT_TRUE(path_in(utest_fixture->dir, L"switch.json", path));
+    ASSERT_TRUE(write_all(path, "{\"a\": 1}\n"));
+
+    BrdFile *file = NULL;
+    BrdDoc *doc = make_doc(utest_fixture->pool, "{\"a\": 1}\n", &file);
+    ASSERT_TRUE(doc != NULL && file != NULL);
+    win_session_install_file(&utest_fixture->s, file, doc, path,
+                             BRD_ENC_UTF8, false, BRD_ENC_AUTO, NULL, NULL);
+    ASSERT_EQ(BRD_DIAG_JSON, (int)utest_fixture->s.diag_lang);
+
+    ASSERT_TRUE(win_session_configure_diagnostics(&utest_fixture->s, false,
+                                                   BRD_DIAG_MAX_SPANS_DEFAULT));
+    ASSERT_TRUE(doc->diag == NULL);
+    ASSERT_TRUE(win_session_set_language(&utest_fixture->s, BRD_LANG_HTML));
+    ASSERT_TRUE(doc->diag == NULL);
+    ASSERT_EQ(BRD_DIAG_HTML, (int)utest_fixture->s.diag_lang);
+
+    ASSERT_TRUE(win_session_configure_diagnostics(&utest_fixture->s, true,
+                                                   BRD_DIAG_MAX_SPANS_DEFAULT));
+    ASSERT_TRUE(doc->diag != NULL);
+    ASSERT_EQ(BRD_DIAG_HTML, (int)utest_fixture->s.diag_lang);
+}
+
 UTEST_F(SessionFixture, InstallFileCsvDialects)
 {
     WCHAR path[MAX_PATH];

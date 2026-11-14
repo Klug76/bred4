@@ -747,6 +747,10 @@ static void json_state_restore(BrdDiag *d, const uint8_t *blob, uint16_t len,
         depth = (uint32_t)(len - JSON_CKPT_HDR);
     s->depth = (int)depth;
     s->comment = blob[2] <= 2 ? blob[2] : 0;
+    /* A block comment crosses row boundaries, so its lexer state is part
+     * of the checkpoint; line comments are closed by row_end. */
+    s->lex = s->comment == 2 ? DL_BLOCK_STAR
+            : s->comment == 1 ? DL_BLOCK_COMMENT : DL_NORMAL;
     s->top_done = blob[3] ? 1 : 0;
     for (uint32_t i = 0; i < depth; i++) {
         uint8_t b = blob[JSON_CKPT_HDR + i];

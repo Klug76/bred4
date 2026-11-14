@@ -1,10 +1,10 @@
 # Handoff: HTML/XML-диагностика (2026-11-14)
 
-Статус: **Debug-гейт зелёный** (51/51 + perf 3/3). `test_brd_diag` 46/46,
-`test_session_win32` 27/27, `test.bat fast` 50/50. Release не пересобирался,
-ручная GUI-приёмка не делалась. Код этапа, ассеты и
-`html_xml_diag_2026-11-14.md` закоммичены в **r335**; в рабочей копии — правки
-README/memo, удаление `test_core_*.exe` (`D`) и этот handoff (добавить в SVN).
+Статус: **Debug-гейт зелёный** (51/51 + perf 3/3). `test_brd_diag` 51/51,
+`test_session_win32` 28/28, `test_edit_win32` 173/173, `test.bat fast` 50/50.
+Release/ASan не пересобирались, ручная GUI-приёмка не делалась. Код этапа,
+ассеты и `html_xml_diag_2026-11-14.md` закоммичены в **r335**; аудит и фиксы
+14.11 — `audit_2026-11-14.md`.
 
 Точка входа предыдущего состояния — `handoff_2026-11-14.md`; детали
 архитектуры и семантики — `html_xml_diag_2026-11-14.md`.
@@ -45,8 +45,9 @@ README/memo, удаление `test_core_*.exe` (`D`) и этот handoff (до�
 3. **Платформа.** `DIAG_SCAN_CHUNK_BYTES` 64→16 КиБ,
    `DIAG_PRIME_BUDGET_MS` 40→16 мс.
 
-4. **Тесты/ассеты.** 18 новых кейсов в `tests/test_brd_diag.c` (46/46),
-   `DiagnosticsHtml/Xml` в `test_session_win32.c` (27/27). Ассеты
+4. **Тесты/ассеты.** 18 новых кейсов в `tests/test_brd_diag.c` (46/46 на
+   момент этапа, 51/51 после аудита), `DiagnosticsHtml/Xml` в
+   `test_session_win32.c` (27/27 на момент этапа, 28/28 после аудита). Ассеты
    `assets/acceptance/{valid,invalid_unclosed,invalid_tags,invalid_stray}.html`,
    `{valid,invalid_unclosed,invalid_tags,invalid_attrs,invalid_entity,invalid_roots}.xml`;
    `invalid_tokens.html|xml` теперь дают структурные ошибки (HTML 1 mismatch;
@@ -79,8 +80,8 @@ README/memo, удаление `test_core_*.exe` (`D`) и этот handoff (до�
 
 ## Текущие числа
 
-- `test_brd_diag` 46/46; `test_session_win32` 27/27; `test_prefs_win32` 20/20;
-  `test_render_win32` 62/62; `test_edit_win32` 172/172.
+- `test_brd_diag` 51/51; `test_session_win32` 28/28; `test_prefs_win32` 20/20;
+  `test_render_win32` 62/62; `test_edit_win32` 173/173.
 - `test_brd_lex` 36/36; `test_brd_lex_a` 58/58; `test_brd_lex_a_tables` 27/27;
   `test_brd_lex_a_doc` 70/70.
 - `test.bat fast` 50/50; `gate.bat` 51/51 + perf 3/3.
@@ -150,3 +151,13 @@ Previous Error.
 - Доки: `handoff_2026-11-14.md`, `handoff_html_xml_diag_2026-11-14.md`,
   `html_xml_diag_2026-11-14.md`, `docs/PLAN.md`,
   `docs/ARCHITECTURE.md` §12.3/12.5, `memo.md`.
+
+## После аудита 2026-11-14
+
+`docs/notes/audit_2026-11-14.md`: исправлены resume/watermark при правке во
+время скана, JSONC-чекпоинт внутри блочного комментария, per-type политика
+при ручном выборе языка, scan-таймер после Settings, convergence markup
+(`quote`/`decl_quote`), XML text-run и OOM-замена пасса. Тесты:
+`test_brd_diag` 51/51, `test_session_win32` 28/28, `test_edit_win32` 173/173;
+`gate.bat` 51/51 + perf 3/3. Release/ASan/ручная GUI-приёмка по-прежнему
+не запускались.
