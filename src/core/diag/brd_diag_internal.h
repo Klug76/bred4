@@ -76,7 +76,9 @@ struct BrdDiag {
     int pad_rows;
 
     int resume_row;
-    int32_t resume_col;     /* edit offset within resume_row; -1 = none */
+    int32_t resume_col;     /* intra-row restore offset for a within-row
+                             * edit (the keep bound); 0 = row start,
+                             * -1 = not a within-row edit */
     bool resume_pending;
     bool emit;
     uint32_t old_valid_to;

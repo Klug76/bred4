@@ -378,7 +378,7 @@ static int conv_target(int max_row)
 static void resume_pick(BrdDiag *d)
 {
     int resume = d->resume_row;
-    bool col_edit = d->resume_col >= 0;
+    bool col_edit = d->resume_col > 0;
     if (resume <= 0 && !col_edit) {
         d->impl->init(d);
         d->scan_row = 0;
@@ -390,6 +390,9 @@ static void resume_pick(BrdDiag *d)
         return;
     }
     int row = resume > 0 ? resume : 0;
+    /* Resume inside the edited row at the checkpoint the keep bound was
+     * computed from; the scan emits from there, so everything past the
+     * kept prefix is re-derived fresh. */
     const DiagIntraCkpt *intra = col_edit
         ? intra_best(d, row, (uint32_t)d->resume_col) : NULL;
     if (intra) {
@@ -397,7 +400,7 @@ static void resume_pick(BrdDiag *d)
                                row, intra->byte_off);
         d->scan_row = row;
         d->scan_off = intra->byte_off;
-        d->emit = false;
+        d->emit = true;
         d->resume_pending = false;
         return;
     }
@@ -415,7 +418,7 @@ static void resume_pick(BrdDiag *d)
         d->scan_row = block;
     }
     d->scan_off = 0;
-    d->emit = col_edit ? false : d->scan_row >= resume;
+    d->emit = d->scan_row >= resume;
     d->resume_pending = false;
 }
 
@@ -721,12 +724,21 @@ void brd_diag_note_content_change_range(BrdDoc *doc, int min_row, int max_row,
     if (d->resume_pending && d->resume_row < resume) resume = d->resume_row;
     if (resume > line_count) resume = line_count;
 
-    /* A within-row edit can resume mid-row: published spans of the edited
-     * row that end before the edit stay byte-exact. */
+    /* A within-row edit can resume mid-row from an intra-row checkpoint.
+     * The restore offset C doubles as the keep bound: published spans of
+     * the edited row that end at or before C were derived from unchanged
+     * bytes under the checkpointed state and stay valid; everything from
+     * C on is re-emitted by the scan. Spans that depend on how the row
+     * ENDS (unterminated string and friends) are never below C for a
+     * row long enough to have checkpoints, so no special marking is
+     * needed. */
     bool col_edit = !rows_changed && col_min >= 0 && col_max >= col_min
                  && resume == min_row;
-    d->resume_col = col_edit ? col_min : -1;
+    int32_t keep_off = 0;
     if (col_edit) {
+        const DiagIntraCkpt *ic = intra_best(d, resume > 0 ? resume : 0,
+                                             (uint32_t)col_min);
+        if (ic) keep_off = (int32_t)ic->byte_off;
         while (d->intra_count > 0
                && d->intra[d->intra_count - 1].byte_off > (uint32_t)col_min) {
             d->intra[d->intra_count - 1].valid = 0;
@@ -735,6 +747,7 @@ void brd_diag_note_content_change_range(BrdDoc *doc, int min_row, int max_row,
     } else {
         intra_clear(d);
     }
+    d->resume_col = col_edit ? keep_off : -1;
 
     bool eof_ok = eof_extract(d);
     if (!eof_ok) {
@@ -761,7 +774,7 @@ void brd_diag_note_content_change_range(BrdDoc *doc, int min_row, int max_row,
             uint32_t w = idx, m = 0;
             for (uint32_t i = idx; i < d->count; i++) {
                 BrdDiagSpan s = d->spans[i];
-                if (s.row == (uint32_t)resume && s.end <= (uint32_t)col_min)
+                if (s.row == (uint32_t)resume && s.end <= (uint32_t)keep_off)
                     d->spans[w++] = s;
                 else
                     tmp[m++] = s;
@@ -893,9 +906,6 @@ bool brd_diag_scan_step(BrdDoc *doc, uint32_t byte_budget)
                 eof_clear(d);
             }
         }
-        if (!d->emit && d->resume_col >= 0 && d->scan_row == d->resume_row
-            && d->scan_off >= (uint32_t)d->resume_col)
-            d->emit = true;
         if (d->emit && d->scan_row >= d->resume_row && d->scan_off == 0
             && (d->scan_row % BRD_DIAG_CKPT_ROWS) == 0)
             ckpt_store(d, d->scan_row);
@@ -905,21 +915,12 @@ bool brd_diag_scan_step(BrdDoc *doc, uint32_t byte_budget)
         uint32_t want = used < byte_budget ? byte_budget - used : 1u;
         uint32_t n = b.len - d->scan_off;
         if (n > want) n = want;
-        /* Stop the chunk exactly at the resume column: the emit flip runs
-         * at the loop top, spans fed across the edit point would be lost. */
-        if (!d->emit && d->resume_col >= 0 && d->scan_row == d->resume_row
-            && d->scan_off < (uint32_t)d->resume_col) {
-            uint32_t limit = (uint32_t)d->resume_col - d->scan_off;
-            if (n > limit) n = limit;
-        }
         if (n == 0 && d->scan_off == b.len) {
             d->impl->row_end(d, d->scan_row, b.len, d->emit);
             d->scan_row++;
             d->scan_off = 0;
             if (d->scan_row >= d->resume_row) d->valid_to = (uint32_t)d->scan_row;
-            if (!d->emit && d->scan_row >= d->resume_row
-                && d->resume_col < 0)
-                d->emit = true;
+            if (!d->emit && d->scan_row >= d->resume_row) d->emit = true;
             progress = true;
             if (used >= byte_budget) break;
             continue;
