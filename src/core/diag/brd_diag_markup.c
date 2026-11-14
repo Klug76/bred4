@@ -2,6 +2,7 @@
 #include <string.h>
 
 #define MARKUP_DEPTH_MAX 512
+/* Fixed-size stack state: longer names compare by their 63-byte prefix. */
 #define MARKUP_NAME_MAX 64
 #define MARKUP_ENTITY_MAX 32
 #define MARKUP_CKPT_HDR 8
@@ -59,7 +60,6 @@ typedef struct {
     uint8_t  phase;
     uint8_t  quote;
     uint8_t  decl_quote;
-    uint8_t  tag_close;
     uint8_t  self_close;
     uint8_t  attr_eq;
     uint8_t  root_seen;
@@ -72,7 +72,6 @@ typedef struct {
     uint8_t  match_pos;
     uint8_t  raw_match_pos;
     uint8_t  entity_back;
-    uint8_t  entity_kind;
     uint8_t  name_len;
     uint8_t  attr_nlen;
     uint16_t entity_len;
@@ -459,7 +458,6 @@ static void enter_entity(BrdDiag *d, MarkupState *s, int row, uint32_t pos,
     s->entity_row = (uint32_t)row;
     s->entity_off = pos;
     s->entity_len = 0;
-    s->entity_kind = 0;
     s->phase = MP_ENTITY;
 }
 
@@ -486,7 +484,6 @@ static uint16_t markup_state_save(const BrdDiag *d, uint8_t *out)
     const MarkupState *s = (const MarkupState *)d->state;
     uint16_t n = 0;
     uint8_t flags = 0;
-    if (s->tag_close) flags |= 1u;
     if (s->self_close) flags |= 2u;
     if (s->attr_eq) flags |= 4u;
     if (s->root_seen) flags |= 8u;
@@ -525,7 +522,6 @@ static void markup_state_restore(BrdDiag *d, const uint8_t *blob,
     s->phase = blob[0];
     if (s->phase >= MP_COUNT) s->phase = MP_TEXT;
     uint8_t flags = blob[1];
-    s->tag_close = (flags & 1u) != 0;
     s->self_close = (flags & 2u) != 0;
     s->attr_eq = (flags & 4u) != 0;
     s->root_seen = (flags & 8u) != 0;
@@ -619,7 +615,6 @@ static void markup_scan(BrdDiag *d, int row, uint32_t off, const uint8_t *p,
                 s->tag_off = pos;
                 s->name_len = 0;
                 s->name[0] = 0;
-                s->tag_close = 0;
                 s->self_close = 0;
                 s->attr_eq = 0;
                 s->text_out = 0;
@@ -677,7 +672,6 @@ static void markup_scan(BrdDiag *d, int row, uint32_t off, const uint8_t *p,
             if (is_name_start(c, !html)) {
                 name_reset(s, (uint32_t)row, pos);
                 name_push(s, c, html);
-                s->tag_close = 1;
                 s->phase = MP_CLOSE_NAME;
             } else {
                 if (!html)
@@ -1149,12 +1143,10 @@ static void markup_scan(BrdDiag *d, int row, uint32_t off, const uint8_t *p,
 
         case MP_ENTITY:
             if (c == '#') {
-                s->entity_kind = 1;
                 s->entity_len = 0;
                 s->phase = MP_ENTITY_DEC;
                 i++;
             } else if (is_name_start(c, true)) {
-                s->entity_kind = 0;
                 s->entity_len = 1;
                 s->phase = MP_ENTITY_NAME;
                 i++;
@@ -1177,7 +1169,6 @@ static void markup_scan(BrdDiag *d, int row, uint32_t off, const uint8_t *p,
 
         case MP_ENTITY_DEC:
             if (s->entity_len == 0 && (c == 'x' || c == 'X')) {
-                s->entity_kind = 2;
                 s->phase = MP_ENTITY_HEX;
                 i++;
             } else if (c >= '0' && c <= '9'
@@ -1360,6 +1351,13 @@ static const BrdDiagImpl k_markup_impl = {
     .state_save = markup_state_save,
     .state_restore = markup_state_restore,
 };
+
+bool brd_diag_markup_tags_sorted(void)
+{
+    for (size_t i = 1; i < sizeof(k_tags) / sizeof(k_tags[0]); i++)
+        if (strcmp(k_tags[i - 1].name, k_tags[i].name) >= 0) return false;
+    return true;
+}
 
 const BrdDiagImpl *brd_diag_html_impl(void)
 {

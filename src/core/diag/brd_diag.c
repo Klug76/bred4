@@ -145,6 +145,38 @@ static int span_cmp(const void *a, const void *b)
     return x->code < y->code ? -1 : x->code > y->code;
 }
 
+/* Merge a sorted batch into the sorted published list in O(count + n).
+ * In-order single inserts are already O(1); this avoids the quadratic
+ * shift when EOF emits a whole stack of spans in reverse order. */
+static bool span_merge(BrdDiag *d, const BrdDiagSpan *src, uint32_t n)
+{
+    if (!d || d->failed || d->truncated || n == 0) return false;
+    uint32_t allowed = n;
+    if (d->limit) {
+        if (d->count >= d->limit) {
+            d->truncated = true;
+            return false;
+        }
+        uint32_t room = d->limit - d->count;
+        if (allowed > room) {
+            allowed = room;
+            d->truncated = true;
+        }
+    }
+    if (!span_reserve(d, d->count + allowed)) return false;
+    uint32_t i = d->count;
+    uint32_t j = allowed;
+    uint32_t k = d->count + allowed;
+    while (j > 0) {
+        if (i > 0 && span_cmp(&d->spans[i - 1], &src[j - 1]) > 0)
+            d->spans[--k] = d->spans[--i];
+        else
+            d->spans[--k] = src[--j];
+    }
+    d->count += allowed;
+    return true;
+}
+
 static void tail_clear(BrdDiag *d)
 {
     d->tail_count = 0;
@@ -291,8 +323,7 @@ static void converge(BrdDiag *d)
         else d->truncated = true;
     }
     d->tail_count = 0;
-    for (uint32_t i = 0; i < d->eof_count; i++)
-        span_insert(d, &d->eof[i]);
+    (void)span_merge(d, d->eof, d->eof_count);
     d->eof_count = 0;
     uint32_t v = d->old_valid_to;
     int line_count = d->doc->line_count;

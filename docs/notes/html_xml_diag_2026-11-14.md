@@ -1,9 +1,10 @@
 # HTML/XML-диагностика (14.11)
 
-Статус: Debug-гейт зелёный; `test_brd_diag` 51/51, `test_session_win32` 28/28,
+Статус: Debug-гейт зелёный; `test_brd_diag` 54/54, `test_session_win32` 28/28,
 `test.bat fast` 50/50. Аудит 14.11 (`audit_2026-11-14.md`) добавил регрессии
-resume/watermark, JSONC-комментария, convergence markup и XML text-run; ручная
-GUI-приёмка — за автором.
+resume/watermark, JSONC-комментария, convergence markup, XML text-run и
+property/randomized-тест правок между шагами скана; ручная GUI-приёмка — за
+автором.
 
 ## Зачем и что сделано
 
@@ -145,7 +146,8 @@ name_len, depth), текущее имя и имена стека; детерми
   добавил `edit_ahead_of_scan_head_keeps_prefix`,
   `second_edit_during_rescan_keeps_spans`,
   `jsonc_block_comment_checkpoint_resume`, `html_convergence_reuses_state`,
-  `xml_text_outside_root_is_one_run`.
+  `xml_text_outside_root_is_one_run`, `randomized_edits_match_fresh_scan`,
+  `unlimited_cap_keeps_all_errors`, `markup_tag_table_sorted`.
 - `tests/test_session_win32.c`: `DiagnosticsHtml`, `DiagnosticsXml`,
   `DiagnosticsLanguageSwitchWhileDisabled`; таймер — `EditDiag.RefreshArmsScanTimer`
   в `test_edit_win32`.
@@ -170,3 +172,6 @@ name_len, depth), текущее имя и имена стека; детерми
   чекпоинта, а не на истинный opener.
 - Intra-row чекпоинтов для мега-строк нет: правка в однострочном файле
   пересканирует с начала, но остаётся бюджетной.
+- Имена тегов/атрибутов длиннее 63 байт хранятся и сравниваются по префиксу
+  (фиксированный стек `MarkupState`); для практических документов это ниже
+  предела, но два разных имени с общим 63-байтовым префиксом не различаются.
