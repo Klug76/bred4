@@ -54,3 +54,13 @@
 
 
 <!-- LOG -->; далее 2026-11-14 (content model HTML, intra-row чекпоинты, CSS/CSV, JSON Schema): `archive/memo-full-2026-11-14g.md`
+
+## 2026-11-14 — Фикс: resolve JSON Schema и ветки под allOf (по ручной проверке tsconfig)
+
+**Симптом.** На tsconfig.json валидатор молчал полностью: неизвестный ключ и `bool→string` у известной опции — чисто. Утилита `schema_tsconfig_smoke` подтвердила: корневой кадр не привязывался вовсе (`has_sch=0`, все ключи без проверок).
+
+**Причина.** `brd_schema_resolve` собирал ветки `oneOf`/`anyOf` со **всех** eff-узлов, т.е. в том числе из членов `allOf` после раскрытия. У tsconfig в корневом `allOf` 8 членов: 7 `$ref` на definitions + инлайновый `{"anyOf": [...]}` (ts-node, 4 ветки). Несколько веток совместимы с object → «несколько совпадений — без ограничений» → `resolve` возвращал NONE → корень и вся цепочка отвязывались.
+
+**Фикс.** Комбинации учитываются только на самом узле (top-level); захороненные под `allOf`/`$ref` остаются частью конъюнкции и деградируют в «без ограничения» — hoisting терял бы соседей по `allOf`. Семантика задокументирована в handoff; в схеме tsconfig неизвестные ключи (корень и compilerOptions) не флагуются `additionalProperties` — это дизайн схемы, не баг.
+
+**Тесты.** Новый `schema_tsconfig_smoke`: `strict:true` — 0; `strict:"abc"` — 1 SCHEMA_COMBINED (anyOf[boolean,null]); неизвестный корневой ключ + неизвестная опция — 0. `schema_builtin_registry` усилен: root ≥ 0 (DOM распарсен) для всех трёх builtin. `test.bat fast` 50/50; `gate.bat` 51/51 + perf 3/3.
