@@ -39,6 +39,12 @@ do not modify the repository. Test executables are built into `build/` (Debug),
   the opening bracket.
 - `invalid_tokens.jsonc` — comments and trailing commas are clean in JSONC;
   `"bad" 3` gets a missing-colon squiggle.
+- `invalid_tokens2.jsonc` — the same probe plus three box-drawing
+  characters (`┌──`) on the line after: three multi-byte glyphs coalesce
+  into ONE `Expected a property name` run (the validator is byte-level;
+  adjacent same-code spans merge), so the counter shows **2 err** total.
+  Adjacent same-code spans on one row merge everywhere — the counter and
+  F8 step per run, not per byte.
 - `invalid_tokens.jsonl` — one value per line, empty line allowed; the last
   line has a missing comma.
 - `invalid_wrap.json` — one long line with two errors; checks the squiggle on

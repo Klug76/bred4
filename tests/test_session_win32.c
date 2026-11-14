@@ -83,6 +83,7 @@ UTEST_F_TEARDOWN(SessionFixture)
 {
     (void)utest_result;
     win_session_destroy(&utest_fixture->s);
+    brd_schema_release_all();
     if (utest_fixture->pool) {
         size_t live = 0, bytes = 0;
         flo_live_state(utest_fixture->pool, &live, &bytes);

@@ -81,6 +81,20 @@ const BrdSchema *brd_schema_get(const char *key)
     return key ? schema_lookup(key) : NULL;
 }
 
+void brd_schema_release_all(void)
+{
+    BrdSchema *s = g_schemas;
+    g_schemas = NULL;
+    while (s) {
+        BrdSchema *next = s->next;
+        free(s->key);
+        free(s->text);
+        brd_json_dom_free(s->dom);
+        free(s);
+        s = next;
+    }
+}
+
 int32_t brd_schema_root(const BrdSchema *sch)
 {
     return sch_ready(sch) ? sch->root : BRD_JSON_NONE;

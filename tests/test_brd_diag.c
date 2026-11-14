@@ -34,6 +34,7 @@ UTEST_F_TEARDOWN(DiagFixture)
     (void)utest_result;
     if (utest_fixture->doc) brd_doc_close(utest_fixture->doc);
     if (utest_fixture->file) brd_file_close(utest_fixture->file);
+    brd_schema_release_all();
     size_t live = 0, bytes = 0;
     flo_live_state(utest_fixture->pool, &live, &bytes);
     ASSERT_EQ(0u, live);
@@ -1911,6 +1912,8 @@ UTEST_F(DiagFixture, typing_leaves_no_stale_spans)
 
 UTEST_F(DiagFixture, schema_tsconfig_smoke)
 {
+    (void)utest_fixture;
+    brd_schema_register_builtins();
     /* compilerOptions.strict is anyOf [boolean, null]: a string matches
      * no branch -> COMBINED. Unknown options and unknown root keys are
      * not constrained by the schema (no false positives). */
@@ -2054,6 +2057,7 @@ UTEST_F(DiagFixture, acceptance_assets)
     }
 
     /* JSON schema: the builtin package.json schema against violations */
+    brd_schema_register_builtins();
     char *stext = read_asset("schema_violation.json");
     ASSERT_TRUE(stext != NULL);
     ASSERT_TRUE(open_text_schema(utest_fixture, stext, BRD_DIAG_JSON_STRICT,
@@ -2062,6 +2066,17 @@ UTEST_F(DiagFixture, acceptance_assets)
     ASSERT_TRUE(scan_all(utest_fixture->doc));
     ASSERT_EQ(2u, brd_diag_count(utest_fixture->doc));
     ASSERT_EQ(2, count_code(utest_fixture->doc, BRD_DIAG_JSON_SCHEMA_TYPE));
+
+    /* JSONC: garbage box-drawing characters — three multi-byte glyphs
+     * coalesce into ONE expect-key run (byte machine, glyph count) */
+    char *btext = read_asset("invalid_tokens2.jsonc");
+    ASSERT_TRUE(btext != NULL);
+    ASSERT_TRUE(open_text(utest_fixture, btext, BRD_DIAG_JSONC));
+    free(btext);
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(2u, brd_diag_count(utest_fixture->doc));
+    ASSERT_EQ(1, count_code(utest_fixture->doc, BRD_DIAG_JSON_EXPECT_COLON));
+    ASSERT_EQ(1, count_code(utest_fixture->doc, BRD_DIAG_JSON_EXPECT_KEY));
 }
 
 UTEST_MAIN();
