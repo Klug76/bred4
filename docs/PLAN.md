@@ -456,7 +456,7 @@ triple-quote и `meta.member.access` на `.upper()`); Debug-профиль 157 
 
 ## Backlog (после v1)
 
-- **Диагностика: этап 1 + UX-этап 2 сделаны (2026-11-13).** Сделано:
+- **Диагностика: этап 1 + UX-этап 2 + HTML/XML сделаны (2026-11-13/14).** Сделано:
   `core/diag` с язык-агностичным registry (`BrdDiagImpl`,
   `brd_diag_supports`), JSON-валидатор (strict/JSONC/JSONL), красная волна,
   gutter-маркеры, нативный tooltip с текстом ошибки, `N err`/`100+ err` в
@@ -466,11 +466,14 @@ triple-quote и `meta.member.access` на `.upper()`); Debug-профиль 157 
   лимит `brd_diag_attach_limit` оставлен для тестов/будущего, Unlimited в UI
   сознательно не выводим (безлимит — O(n²)-вставка и O(n) F8 на
   патологических файлах). Отдельный цвет диагностик от токена `invalid` уже
-  структурно есть (`BrdTheme.error`), RGB не меняли. Остаётся: HTML-валидатор
-  (стек тегов, void/optional end tags, raw text, custom elements); XML
-  well-formedness (mismatched/unclosed, CDATA/PI, namespace-префиксы);
-  schema-валидация JSON; диагностика остальных языков; intra-row чекпоинты
-  для мега-строк.
+  структурно есть (`BrdTheme.error`), RGB не меняли. HTML-валидатор сделан
+  14.11 в общем `brd_diag_markup.c` (стек тегов, void/optional end tags, raw
+  text, custom elements; XML well-formedness — mismatched/unclosed, QName,
+  entities, CDATA/PI/DOCTYPE, multiple roots/text outside root); там же
+  исправлены повторная запись чекпоинта в конце boundary-строки и
+  инвалидация EOF-зависимых спанов (`BRD_DIAG_SPAN_EOF`). Остаётся:
+  schema-валидация JSON, content model HTML, диагностика остальных языков,
+  intra-row чекпоинты для мега-строк.
 
 - **Тёмная тема должна перекрашивать и UI, а не только редактор.** Сейчас
   `dark_theme` — чекбокс в Tools → Settings — меняет только палитру панелей

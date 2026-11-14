@@ -40,8 +40,8 @@
 #define LEX_PRIME_BUDGET_MS  40.0
 #define LEX_REPAIR_BUDGET_MS 3.0
 #define DIAG_SCAN_BUDGET_MS   2.0
-#define DIAG_PRIME_BUDGET_MS 40.0
-#define DIAG_SCAN_CHUNK_BYTES (64u * 1024u)
+#define DIAG_PRIME_BUDGET_MS 16.0
+#define DIAG_SCAN_CHUNK_BYTES (16u * 1024u)
 /* Background tier-A steps stay off this long after the last input: one
  * scan_to call costs at least one row (tens of ms on heavy grammars in
  * Debug), and a tick between two Page Downs is a visible stall. Scrolling

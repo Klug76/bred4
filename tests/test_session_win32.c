@@ -394,6 +394,42 @@ UTEST_F(SessionFixture, DiagnosticsToggle)
     ASSERT_FALSE(win_session_configure_diagnostics(&utest_fixture->s, true, 2));
 }
 
+UTEST_F(SessionFixture, DiagnosticsHtml)
+{
+    WCHAR path[MAX_PATH];
+    ASSERT_TRUE(path_in(utest_fixture->dir, L"doc.html", path));
+    ASSERT_TRUE(write_all(path, "<div></div>\n"));
+
+    BrdFile *file = NULL;
+    BrdDoc *doc = make_doc(utest_fixture->pool, "<div></div>\n", &file);
+    ASSERT_TRUE(doc != NULL && file != NULL);
+    win_session_install_file(&utest_fixture->s, file, doc, path,
+                             BRD_ENC_UTF8, false, BRD_ENC_AUTO, NULL, NULL);
+    ASSERT_EQ(BRD_LANG_HTML, (int)brd_lex_lang(doc));
+    ASSERT_TRUE(doc->diag != NULL);
+    ASSERT_EQ(BRD_DIAG_HTML, (int)utest_fixture->s.diag_lang);
+
+    ASSERT_TRUE(win_session_configure_diagnostics(&utest_fixture->s, false,
+                                                   BRD_DIAG_MAX_SPANS_DEFAULT));
+    ASSERT_TRUE(doc->diag == NULL);
+}
+
+UTEST_F(SessionFixture, DiagnosticsXml)
+{
+    WCHAR path[MAX_PATH];
+    ASSERT_TRUE(path_in(utest_fixture->dir, L"doc.xml", path));
+    ASSERT_TRUE(write_all(path, "<a/>\n"));
+
+    BrdFile *file = NULL;
+    BrdDoc *doc = make_doc(utest_fixture->pool, "<a/>\n", &file);
+    ASSERT_TRUE(doc != NULL && file != NULL);
+    win_session_install_file(&utest_fixture->s, file, doc, path,
+                             BRD_ENC_UTF8, false, BRD_ENC_AUTO, NULL, NULL);
+    ASSERT_EQ(BRD_LANG_XML, (int)brd_lex_lang(doc));
+    ASSERT_TRUE(doc->diag != NULL);
+    ASSERT_EQ(BRD_DIAG_XML, (int)utest_fixture->s.diag_lang);
+}
+
 UTEST_F(SessionFixture, InstallFileCsvDialects)
 {
     WCHAR path[MAX_PATH];

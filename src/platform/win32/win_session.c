@@ -53,6 +53,8 @@ static BrdDiagLang diag_lang_for(BrdLang lang)
 {
     switch (lang) {
     case BRD_LANG_JSON: return BRD_DIAG_JSON;
+    case BRD_LANG_HTML: return BRD_DIAG_HTML;
+    case BRD_LANG_XML: return BRD_DIAG_XML;
     default: return BRD_DIAG_NONE;
     }
 }
