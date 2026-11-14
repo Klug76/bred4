@@ -311,20 +311,20 @@ int32_t brd_schema_child_at(const BrdSchema *sch, int32_t node,
 int32_t brd_schema_resolve(const BrdSchema *sch, int32_t node, int kind)
 {
     if (!sch_ready(sch) || node < 0) return BRD_SCHEMA_NONE;
-    int32_t eff[SCH_EFF_MAX];
-    int n = eff_collect(sch, node, eff, SCH_EFF_MAX, 0);
+    /* Combos are honored only on the node itself. oneOf/anyOf buried
+     * under allOf/$ref members stay part of the conjunction and degrade
+     * to "no constraint" — hoisting them would drop the sibling allOf
+     * members from the bound schema. */
     int32_t branches[SCH_EFF_MAX];
     int bcount = 0;
-    for (int i = 0; i < n && bcount < SCH_EFF_MAX; i++) {
-        for (int alt = 0; alt < 2; alt++) {
-            BrdJsonNode combo = brd_json_member(sch->dom, eff[i],
-                                                alt == 0 ? "oneOf" : "anyOf");
-            if (combo < 0 || brd_json_type(sch->dom, combo) != BRD_JSON_ARRAY)
-                continue;
-            uint32_t cnt = brd_json_array_len(sch->dom, combo);
-            for (uint32_t k = 0; k < cnt && bcount < SCH_EFF_MAX; k++)
-                branches[bcount++] = brd_json_at(sch->dom, combo, k);
-        }
+    for (int alt = 0; alt < 2 && bcount < SCH_EFF_MAX; alt++) {
+        BrdJsonNode combo = brd_json_member(sch->dom, node,
+                                            alt == 0 ? "oneOf" : "anyOf");
+        if (combo < 0 || brd_json_type(sch->dom, combo) != BRD_JSON_ARRAY)
+            continue;
+        uint32_t cnt = brd_json_array_len(sch->dom, combo);
+        for (uint32_t k = 0; k < cnt && bcount < SCH_EFF_MAX; k++)
+            branches[bcount++] = brd_json_at(sch->dom, combo, k);
     }
     if (bcount == 0) return node;
     int survivors = 0;

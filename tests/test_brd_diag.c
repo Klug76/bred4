@@ -1670,8 +1670,13 @@ UTEST_F(DiagFixture, schema_builtin_registry)
     ASSERT_TRUE(brd_schema_get("builtin:tsconfig.json") != NULL);
     ASSERT_TRUE(brd_schema_get("builtin:jsconfig.json") != NULL);
     ASSERT_TRUE(brd_schema_builtin_for_basename("nope.json") == NULL);
+    /* the DOM must parse for every builtin, not just return the entry */
+    ASSERT_TRUE(brd_schema_root(brd_schema_get(key)) >= 0);
+    ASSERT_TRUE(brd_schema_root(brd_schema_get(
+        "builtin:tsconfig.json")) >= 0);
+    ASSERT_TRUE(brd_schema_root(brd_schema_get(
+        "builtin:jsconfig.json")) >= 0);
     const BrdSchema *sch = brd_schema_get(key);
-    ASSERT_TRUE(brd_schema_root(sch) >= 0);
     ASSERT_TRUE(brd_schema_type_ok(sch, brd_schema_root(sch), BRD_SCH_OBJ));
     ASSERT_FALSE(brd_schema_type_ok(sch, brd_schema_root(sch),
                                     BRD_SCH_ARR));
@@ -1842,6 +1847,31 @@ UTEST_F(DiagFixture, schema_structural_errors_unaffected)
     ASSERT_EQ(1, count_code(utest_fixture->doc, BRD_DIAG_JSON_TRAILING_COMMA));
     ASSERT_EQ(0, count_code(utest_fixture->doc,
                             BRD_DIAG_JSON_SCHEMA_UNKNOWN_PROP));
+}
+
+UTEST_F(DiagFixture, schema_tsconfig_smoke)
+{
+    /* compilerOptions.strict is anyOf [boolean, null]: a string matches
+     * no branch -> COMBINED. Unknown options and unknown root keys are
+     * not constrained by the schema (no false positives). */
+    ASSERT_TRUE(open_text_schema(utest_fixture,
+        "{\"compilerOptions\":{\"strict\":true}}\n",
+        BRD_DIAG_JSONC, "builtin:tsconfig.json"));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(0u, brd_diag_count(utest_fixture->doc));
+
+    ASSERT_TRUE(open_text_schema(utest_fixture,
+        "{\"compilerOptions\":{\"strict\":\"abc\"}}\n",
+        BRD_DIAG_JSONC, "builtin:tsconfig.json"));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_TRUE(count_code(utest_fixture->doc,
+                           BRD_DIAG_JSON_SCHEMA_COMBINED) > 0);
+
+    ASSERT_TRUE(open_text_schema(utest_fixture,
+        "{\"unknownRoot\":true,\"compilerOptions\":{\"unknownOption\":1}}\n",
+        BRD_DIAG_JSONC, "builtin:tsconfig.json"));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(0u, brd_diag_count(utest_fixture->doc));
 }
 
 static char *read_asset(const char *name)
