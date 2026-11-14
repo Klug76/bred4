@@ -57,7 +57,6 @@ typedef struct {
     uint8_t lit_kind;
     uint8_t lit_pos;
     uint8_t string_is_key;
-    uint8_t string_bad;
     uint8_t num_bad;
     uint32_t tok_row, tok_start;
     uint32_t esc_start;
@@ -135,7 +134,6 @@ static void enter_string(BrdDiag *d, int row, uint32_t off, bool is_key)
     s->tok_row = (uint32_t)row;
     s->tok_start = off;
     s->string_is_key = is_key ? 1 : 0;
-    s->string_bad = 0;
 }
 
 static void close_string(BrdDiag *d)
@@ -151,7 +149,6 @@ static void close_string(BrdDiag *d)
         value_complete(d);
     }
     s->string_is_key = 0;
-    s->string_bad = 0;
 }
 
 static void start_value(BrdDiag *d, int row, uint32_t off, uint8_t c,
@@ -458,7 +455,6 @@ static void json_scan(BrdDiag *d, int row, uint32_t off, const uint8_t *p,
                     s->u_left = 4;
                     s->lex = DL_STRING_U;
                 } else {
-                    s->string_bad = 1;
                     add_span(d, row, s->esc_start,
                              off + i + 1 > s->esc_start + 2
                                  ? off + i + 1 : s->esc_start + 2,
@@ -471,7 +467,6 @@ static void json_scan(BrdDiag *d, int row, uint32_t off, const uint8_t *p,
         case DL_STRING_U:
             while (i < len && s->u_left) {
                 if (!is_hex(p[i])) {
-                    s->string_bad = 1;
                     add_span(d, row, s->esc_start, off + i + 1,
                              BRD_DIAG_JSON_INVALID_ESCAPE, emit);
                     s->u_left = 0;
@@ -638,8 +633,7 @@ static void json_row_end(BrdDiag *d, int row, uint32_t len, bool emit)
             value_complete(d);
         }
         s->string_is_key = 0;
-        s->string_bad = 0;
-    } else if (s->lex == DL_NUMBER) {
+        } else if (s->lex == DL_NUMBER) {
         finalize_number(d, len, emit, false);
     } else if (s->lex == DL_LITERAL) {
         add_span(d, (int)s->tok_row, s->tok_start,
@@ -708,7 +702,6 @@ static void json_init(BrdDiag *d)
     s->lit_kind = 0;
     s->lit_pos = 0;
     s->string_is_key = 0;
-    s->string_bad = 0;
     s->num_bad = 0;
     s->tok_row = 0;
     s->tok_start = 0;

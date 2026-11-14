@@ -81,3 +81,6 @@ void brd_diag_add_ex(BrdDiag *d, uint32_t row, uint32_t start, uint32_t end,
 const BrdDiagImpl *brd_diag_json_impl(void);
 const BrdDiagImpl *brd_diag_html_impl(void);
 const BrdDiagImpl *brd_diag_xml_impl(void);
+
+/* Test seam: tag_kind() relies on the alphabetical order of k_tags. */
+bool brd_diag_markup_tags_sorted(void);

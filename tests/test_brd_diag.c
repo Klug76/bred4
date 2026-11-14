@@ -7,7 +7,9 @@
 #include "core/flo_pool.h"
 #include "core/brd_file.h"
 #include "core/brd_doc.h"
+#include "core/brd_save.h"
 #include "core/diag/brd_diag.h"
+#include "core/diag/brd_diag_internal.h"
 #include "test_vmem.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -140,6 +142,26 @@ static char *build_numbered_object(int rows, const int *error_rows,
             n += (size_t)snprintf(text + n, cap - n, "  \"k%d\": %d,\n", i, i);
     }
     n += (size_t)snprintf(text + n, cap - n, "  \"last\": 0\n}\n");
+    text[n] = 0;
+    if (out_len) *out_len = n;
+    return text;
+}
+
+static char *build_html_probe(size_t *out_len)
+{
+    enum { ROWS = 400 };
+    size_t cap = 512u + (size_t)ROWS * 8u;
+    char *text = (char *)malloc(cap);
+    if (!text) return NULL;
+    size_t n = 0;
+    n += (size_t)snprintf(text + n, cap - n, "<div>\n");
+    for (int i = 1; i < ROWS - 1; i++) {
+        if (i == 150)
+            n += (size_t)snprintf(text + n, cap - n, "</span>\n");
+        else
+            n += (size_t)snprintf(text + n, cap - n, "x\n");
+    }
+    n += (size_t)snprintf(text + n, cap - n, "x\n");
     text[n] = 0;
     if (out_len) *out_len = n;
     return text;
@@ -354,6 +376,96 @@ static bool spans_equal(BrdDoc *a, BrdDoc *b)
     return true;
 }
 
+static uint32_t diag_rng_next(uint32_t *state)
+{
+    *state = *state * 1664525u + 1013904223u;
+    return *state;
+}
+
+static bool randomized_diag_case(struct DiagFixture *fx, BrdDiagLang lang,
+                                 uint32_t mode, const char *base,
+                                 uint32_t seed)
+{
+    if (!open_text_lang(fx, base, lang, mode)) return false;
+    BrdDoc *doc = fx->doc;
+    brd_diag_detach(doc);
+    if (!brd_diag_attach_limit(doc, lang, mode, 100000)) return false;
+
+    uint32_t rng = seed ? seed : 1u;
+    static const char alphabet[] = "x<>/!\"'[]{}, \n";
+    for (int step = 0; step < 160; step++) {
+        uint32_t r = diag_rng_next(&rng);
+        if ((r & 1u) == 0) {
+            uint32_t rows = (uint32_t)doc->line_count;
+            int row = (int)(diag_rng_next(&rng) % rows);
+            uint32_t len = brd_doc_line_len(doc, row);
+            int col = (int)(diag_rng_next(&rng) % (len + 1u));
+            BrdEditInfo ei;
+            int nr = 0, nc = 0;
+            switch ((r >> 1) % 5) {
+            case 0: {
+                char c = alphabet[diag_rng_next(&rng)
+                                   % (sizeof(alphabet) - 1u)];
+                (void)brd_doc_insert_bytes(doc, row, col,
+                                           (const uint8_t *)&c, 1, &ei, &nr,
+                                           &nc);
+                break;
+            }
+            case 1:
+                (void)brd_doc_insert_bytes(doc, row, col,
+                                           (const uint8_t *)"\n", 1, &ei,
+                                           &nr, &nc);
+                break;
+            case 2:
+                if (col > 0 || row > 0)
+                    (void)brd_doc_backspace(doc, row, col, 1, &ei, &nr, &nc);
+                break;
+            case 3:
+                if ((uint32_t)col < len)
+                    (void)brd_doc_delete_fwd(doc, row, col, 1, &ei);
+                break;
+            case 4:
+                (void)brd_doc_enter(doc, row, col, &ei, &nr, &nc);
+                break;
+            }
+        } else {
+            brd_diag_scan_step(doc, 1u + (diag_rng_next(&rng) % 32u));
+        }
+    }
+    if (!scan_all(doc)) return false;
+
+    BrdSaveOpts opts = { BRD_ENC_UTF8, BRD_EOL_NONE, false };
+    BrdSaveStats stats = { .unrepr_row0 = -1 };
+    size_t bytes_len = 0;
+    uint8_t *bytes = brd_doc_serialize(doc, &opts, &bytes_len, &stats);
+    if (!bytes) return false;
+
+    FloPool *pool2 = flo_pool_create(4, test_vmem_ops());
+    if (!pool2) {
+        free(bytes);
+        return false;
+    }
+    BrdFile *f2 = brd_file_from_mem(bytes, bytes_len);   /* owns bytes */
+    if (!f2) {
+        flo_pool_destroy(pool2);
+        return false;
+    }
+    BrdDoc *fresh = brd_doc_from_file(f2, pool2);
+    if (!fresh) {
+        brd_file_close(f2);
+        flo_pool_destroy(pool2);
+        return false;
+    }
+    bool ok = brd_diag_attach_limit(fresh, lang, mode, 100000)
+           && scan_all(fresh)
+           && fresh->line_count == doc->line_count
+           && spans_equal(doc, fresh);
+    brd_doc_close(fresh);
+    brd_file_close(f2);
+    flo_pool_destroy(pool2);
+    return ok;
+}
+
 static BrdDiagSpan *collect_spans(BrdDoc *doc, uint32_t *out_count)
 {
     uint32_t total = brd_diag_count(doc);
@@ -451,6 +563,28 @@ UTEST_F(DiagFixture, incremental_matches_fresh)
     flo_live_state(pool2, &live, &bytes);
     ASSERT_EQ(0u, live);
     flo_pool_destroy(pool2);
+}
+
+UTEST_F(DiagFixture, randomized_edits_match_fresh_scan)
+{
+    int error_rows[] = { 50, 150, 250, 350 };
+    size_t len = 0;
+    char *json = build_numbered_object(400, error_rows, 4, &len);
+    ASSERT_TRUE(json != NULL);
+    bool ok = true;
+    for (uint32_t seed = 1; seed <= 16 && ok; seed++)
+        ok = randomized_diag_case(utest_fixture, BRD_DIAG_JSON,
+                                  BRD_DIAG_JSON_STRICT, json, seed);
+    free(json);
+    ASSERT_TRUE(ok);
+
+    char *html = build_html_probe(&len);
+    ASSERT_TRUE(html != NULL);
+    ok = true;
+    for (uint32_t seed = 1; seed <= 10 && ok; seed++)
+        ok = randomized_diag_case(utest_fixture, BRD_DIAG_HTML, 0, html, seed);
+    free(html);
+    ASSERT_TRUE(ok);
 }
 
 UTEST_F(DiagFixture, edit_ahead_of_scan_head_keeps_prefix)
@@ -732,6 +866,26 @@ UTEST_F(DiagFixture, error_cap_exact)
     ASSERT_FALSE(brd_diag_truncated(utest_fixture->doc));
 }
 
+UTEST_F(DiagFixture, unlimited_cap_keeps_all_errors)
+{
+    enum { N = 300 };
+    char *text = (char *)malloc((size_t)N * 2 + 1);
+    ASSERT_TRUE(text != NULL);
+    for (int i = 0; i < N; i++) {
+        text[i * 2] = '}';
+        text[i * 2 + 1] = '\n';
+    }
+    text[N * 2] = 0;
+    ASSERT_TRUE(open_text(utest_fixture, text, BRD_DIAG_JSON_STRICT));
+    free(text);
+    brd_diag_detach(utest_fixture->doc);
+    ASSERT_TRUE(brd_diag_attach_limit(utest_fixture->doc, BRD_DIAG_JSON,
+                                      BRD_DIAG_JSON_STRICT, 0));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ((uint32_t)N, brd_diag_count(utest_fixture->doc));
+    ASSERT_FALSE(brd_diag_truncated(utest_fixture->doc));
+}
+
 UTEST_F(DiagFixture, error_cap_custom)
 {
     ASSERT_TRUE(open_text(utest_fixture, "}\n}\n}\n",
@@ -756,6 +910,12 @@ UTEST_F(DiagFixture, supports_languages)
     brd_diag_detach(utest_fixture->doc);
     ASSERT_FALSE(brd_diag_attach(utest_fixture->doc, (BrdDiagLang)99, 0));
     ASSERT_TRUE(utest_fixture->doc->diag == NULL);
+}
+
+UTEST_F(DiagFixture, markup_tag_table_sorted)
+{
+    (void)utest_fixture;
+    ASSERT_TRUE(brd_diag_markup_tags_sorted());
 }
 
 UTEST_F(DiagFixture, messages)
