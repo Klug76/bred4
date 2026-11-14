@@ -1849,6 +1849,66 @@ UTEST_F(DiagFixture, schema_structural_errors_unaffected)
                             BRD_DIAG_JSON_SCHEMA_UNKNOWN_PROP));
 }
 
+UTEST_F(DiagFixture, typing_leaves_no_stale_spans)
+{
+    /* Reproduces typing `,` <Enter> `"bad": 0` into a tsconfig-like doc:
+     * while the key string is open, every row end legitimately reports
+     * INVALID_STRING; closing the quote must drop those spans — they
+     * depend on how the row ended, not just on the bytes before the
+     * edit. */
+    const char *text = "{\n  \"k\": \"v\"\n}\n";
+    ASSERT_TRUE(open_text(utest_fixture, text, BRD_DIAG_JSON_STRICT));
+    ASSERT_TRUE(scan_all(utest_fixture->doc));
+    ASSERT_EQ(0u, brd_diag_count(utest_fixture->doc));
+    BrdDoc *doc = utest_fixture->doc;
+
+    BrdEditInfo ei;
+    int nr = 0, nc = 0;
+    ASSERT_TRUE(brd_doc_insert_bytes(doc, 1, 10, (const uint8_t *)",", 1,
+                                     &ei, &nr, &nc));
+    ASSERT_TRUE(scan_all(doc));
+    ASSERT_TRUE(brd_doc_enter(doc, 1, 11, &ei, &nr, &nc));
+    ASSERT_TRUE(scan_all(doc));
+
+    const uint8_t *keys[] = { (const uint8_t *)"\"", (const uint8_t *)"b",
+                              (const uint8_t *)"a", (const uint8_t *)"d",
+                              (const uint8_t *)"\"", (const uint8_t *)":",
+                              (const uint8_t *)"0" };
+    uint32_t cols[] = { 0, 1, 2, 3, 4, 5, 6 };
+    for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
+        ASSERT_TRUE(brd_doc_insert_bytes(doc, 2, cols[i], keys[i], 1,
+                                         &ei, &nr, &nc));
+        ASSERT_TRUE(scan_all(doc));
+    }
+
+    /* the key string is closed: nothing may remain unterminated */
+    ASSERT_EQ(0, count_code(doc, BRD_DIAG_JSON_INVALID_STRING));
+    ASSERT_TRUE(scan_all(doc));
+
+    BrdSaveOpts opts = { BRD_ENC_UTF8, BRD_EOL_NONE, false };
+    BrdSaveStats stats = { .unrepr_row0 = -1 };
+    size_t bytes_len = 0;
+    uint8_t *bytes = brd_doc_serialize(doc, &opts, &bytes_len, &stats);
+    ASSERT_TRUE(bytes != NULL);
+    FloPool *pool2 = flo_pool_create(4, test_vmem_ops());
+    ASSERT_TRUE(pool2 != NULL);
+    BrdFile *f2 = brd_file_from_mem(bytes, bytes_len);
+    ASSERT_TRUE(f2 != NULL);
+    BrdDoc *fresh = brd_doc_from_file(f2, pool2);
+    ASSERT_TRUE(fresh != NULL);
+    ASSERT_TRUE(brd_diag_attach_limit(fresh, BRD_DIAG_JSON,
+                                      BRD_DIAG_JSON_STRICT, 0));
+    ASSERT_TRUE(scan_all(fresh));
+    ASSERT_TRUE(spans_equal(doc, fresh));
+    brd_doc_close(fresh);
+    brd_file_close(f2);
+    size_t live = 0, bytes_live = 0;
+    flo_live_state(pool2, &live, &bytes_live);
+    ASSERT_EQ(0u, live);
+    ASSERT_EQ(0u, bytes_live);
+    flo_pool_destroy(pool2);
+}
+
 UTEST_F(DiagFixture, schema_tsconfig_smoke)
 {
     /* compilerOptions.strict is anyOf [boolean, null]: a string matches
