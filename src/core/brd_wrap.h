@@ -51,7 +51,12 @@ bool brd_wrap_reset(BrdWrap *w, int line_count);
  * to >= 1. */
 bool brd_wrap_set_width(BrdWrap *w, int line_count, uint32_t width_cells);
 
+/* The document's tab stop width changed: a mismatch drops every break and
+ * makes every line an estimate. */
+bool brd_wrap_set_tab_size(BrdWrap *w, int line_count, int tab_size);
+
 uint32_t brd_wrap_width(const BrdWrap *w);
+int      brd_wrap_tab_size(const BrdWrap *w);
 uint64_t brd_wrap_total_rows(const BrdWrap *w);
 int      brd_wrap_line_count(const BrdWrap *w);
 /* Document version the breaks were last synced at. A layout kept while
@@ -114,7 +119,7 @@ bool brd_wrap_snap_byte(BrdWrap *w, BrdDoc *doc, int line, uint32_t byte,
  * edit can move the break of rows above the edit row) and stop as soon
  * as the result realigns with the old breaks (same content position,
  * same cell shift; tab stops allow any shift, otherwise a multiple of
- * BRD_TAB_SIZE). The line stays an estimate if it was one. */
+ * the tab width). The line stays an estimate if it was one. */
 void brd_wrap_line_edited(BrdWrap *w, BrdDoc *doc, int line,
                           uint32_t edit_cell, uint32_t edit_byte,
                           uint32_t old_len, uint32_t new_len);

@@ -2,6 +2,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include "core/lex/brd_lang.h"
+#include "core/brd_indent.h"
 
 /*
  * win_prefs.h — application preferences persisted in settings.ini.
@@ -55,6 +56,9 @@ typedef struct {
     int32_t  lang;                   /* BrdLang when mode == ON */
     uint8_t  diag;                   /* WinDiagMode: error underlines */
     uint8_t  diag_tip;               /* WinDiagMode: error tooltips */
+    int16_t  tab_size;               /* 0 = not set (language default) */
+    int8_t   indent_mode;            /* -1 unset, 0 auto, 1 spaces, 2 tabs */
+    int8_t   vspace;                 /* -1 unset, 0 off, 1 on */
 } WinTypeSyntax;
 
 typedef struct {
@@ -116,6 +120,12 @@ bool win_prefs_set_diag_syntax(WinSettings *s, const char *ext,
 bool win_prefs_set_diag_tip_syntax(WinSettings *s, const char *ext,
                                    const char *syntax, int diag_tip);
 
+/* Per-type indentation overrides; tab_size 0, indent_mode -1 and negative
+ * vspace leave the field unset (the language default applies). */
+bool win_prefs_set_indent_syntax(WinSettings *s, const char *ext,
+                                 const char *syntax, int tab_size,
+                                 int indent_mode, int vspace);
+
 /* Per-path policy with an explicit syntax; the exact entry wins over the
  * wildcard entry. */
 int win_prefs_highlight_for_path_ex(const WinSettings *s,
@@ -126,6 +136,13 @@ bool win_prefs_diag_for_path_ex(const WinSettings *s, const char *utf8_path,
 bool win_prefs_diag_tip_for_path_ex(const WinSettings *s,
                                     const char *utf8_path,
                                     const char *syntax);
+
+/* Effective indentation for a path + syntax: the per-type override over
+ * brd_indent_defaults(). */
+void win_prefs_indent_for_path_ex(const WinSettings *s, const char *utf8_path,
+                                  const char *syntax, BrdIndentPrefs *out);
+void win_prefs_indent_for_ext_ex(const WinSettings *s, const char *ext,
+                                 const char *syntax, BrdIndentPrefs *out);
 
 /* Per-path diagnostics policy; true unless the type opted out. */
 bool win_prefs_diag_for_path(const WinSettings *s, const char *utf8_path);

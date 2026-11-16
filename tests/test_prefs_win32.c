@@ -276,6 +276,87 @@ UTEST_F(PrefsFixture, HighlightRoundTrip)
     ASSERT_TRUE(strstr(buf, "type.txt=off") != NULL);
 }
 
+UTEST_F(PrefsFixture, IndentRoundTripAndResolution)
+{
+    ASSERT_FALSE(win_prefs_load());
+    WinSettings v = *win_prefs_get();
+    ASSERT_TRUE(win_prefs_set_indent_syntax(&v, "py", "python", 8,
+                                            BRD_INDENT_SPACES, 0));
+    ASSERT_TRUE(win_prefs_set_indent_syntax(&v, "js", "js", 4,
+                                            BRD_INDENT_TABS, -1));
+    ASSERT_TRUE(win_prefs_set_indent_syntax(&v, "md", "md", 0,
+                                            BRD_INDENT_AUTO, -1));
+    ASSERT_TRUE(win_prefs_set_indent_syntax(&v, "txt", "", 2, -1, -1));
+    ASSERT_TRUE(win_prefs_set(&v));
+
+    ASSERT_TRUE(win_prefs_load());
+    const WinSettings *r = win_prefs_get();
+    const WinTypeSyntax *t = win_prefs_type_for(r, "py", "python");
+    ASSERT_TRUE(t != NULL);
+    ASSERT_EQ(8, (int)t->tab_size);
+    ASSERT_EQ(BRD_INDENT_SPACES, (int)t->indent_mode);
+    ASSERT_EQ(0, (int)t->vspace);
+
+    WCHAR file[MAX_PATH];
+    prefs_file(utest_fixture->dir, file);
+    HANDLE h = CreateFileW(file, GENERIC_READ, FILE_SHARE_READ, NULL,
+                           OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    ASSERT_TRUE(h != INVALID_HANDLE_VALUE);
+    char buf[4096];
+    DWORD got = 0;
+    ASSERT_TRUE(ReadFile(h, buf, (DWORD)sizeof buf - 1, &got, NULL) != FALSE);
+    buf[got] = 0;
+    CloseHandle(h);
+    ASSERT_TRUE(strstr(buf, "[indent]\n") != NULL);
+    ASSERT_TRUE(strstr(buf, "tab.py@python=8") != NULL);
+    ASSERT_TRUE(strstr(buf, "indent.py@python=spaces") != NULL);
+    ASSERT_TRUE(strstr(buf, "indent.js@js=tabs") != NULL);
+    ASSERT_TRUE(strstr(buf, "indent.md@md=auto") != NULL);
+    ASSERT_TRUE(strstr(buf, "vspace.py@python=off") != NULL);
+    ASSERT_TRUE(strstr(buf, "tab.txt=2") != NULL);
+    ASSERT_TRUE(strstr(buf, "indent.txt=") == NULL);
+    ASSERT_TRUE(strstr(buf, "vspace.txt=") == NULL);
+
+    BrdIndentPrefs p;
+    win_prefs_indent_for_path_ex(r, "a.py", "python", &p);
+    ASSERT_EQ(8, p.tab_size);
+    ASSERT_EQ(BRD_INDENT_SPACES, (int)p.mode);
+    ASSERT_FALSE(p.vspace);
+
+    win_prefs_indent_for_path_ex(r, "a.txt", "none", &p);
+    ASSERT_EQ(2, p.tab_size);          /* wildcard override */
+    ASSERT_EQ(BRD_INDENT_AUTO, (int)p.mode);
+    ASSERT_FALSE(p.vspace);
+
+    win_prefs_indent_for_path_ex(r, "a.cpp", "cpp", &p);
+    ASSERT_EQ(4, p.tab_size);          /* language default */
+    ASSERT_EQ(BRD_INDENT_AUTO, (int)p.mode);
+    ASSERT_TRUE(p.vspace);
+
+    win_prefs_indent_for_path_ex(r, "a.js", "js", &p);
+    ASSERT_EQ(BRD_INDENT_TABS, (int)p.mode);
+
+    WinSettings v2 = *r;
+    ASSERT_TRUE(win_prefs_effective_equal(&v2, r));
+    ASSERT_TRUE(win_prefs_set_indent_syntax(&v2, "py", "python", 4, -1, -1));
+    ASSERT_FALSE(win_prefs_effective_equal(&v2, r));
+    ASSERT_FALSE(win_prefs_equal(&v2, r));
+}
+
+UTEST_F(PrefsFixture, IndentValuesAreValidated)
+{
+    (void)utest_fixture;
+    ASSERT_FALSE(win_prefs_load());
+    WinSettings v = *win_prefs_get();
+    ASSERT_FALSE(win_prefs_set_indent_syntax(&v, "py", "", 0, -1, -1));
+    ASSERT_FALSE(win_prefs_set_indent_syntax(&v, "py", "", 17, -1, -1));
+    ASSERT_FALSE(win_prefs_set_indent_syntax(&v, "py", "", 4, 3, -1));
+    ASSERT_FALSE(win_prefs_set_indent_syntax(&v, "py", "", 4, -2, -1));
+    ASSERT_FALSE(win_prefs_set_indent_syntax(&v, "py", "", 4, -1, -2));
+    ASSERT_TRUE(win_prefs_set_indent_syntax(&v, "py", "", 16,
+                                            BRD_INDENT_TABS, 1));
+}
+
 UTEST_F(PrefsFixture, DiagDefaults)
 {
     (void)utest_fixture;

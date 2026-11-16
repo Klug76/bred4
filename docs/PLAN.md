@@ -340,11 +340,12 @@ Paste обновляется по `WM_CLIPBOARDUPDATE`, Undo/Redo/Save/Cut/Copy 
 действия серятся, а не скрываются; новые Edit-команды не добавлены в HACCEL, чтобы не
 отбирать Ctrl+Z/C/X/V/A у поля ввода виджета поиска. Help → About — TaskDialog с именем и
 версией; на пустом документе серые Select All, пункты Search и кнопки Find/Replace тулбара.
-**Settings — СДЕЛАНО (2026-11-05; Apply — 2026-11-14):** модальный диалог `win_dlg_settings` (слева список
+**Settings — СДЕЛАНО (2026-11-05; Apply — 2026-11-14; Indentation — 2026-11-16):** модальный диалог `win_dlg_settings` (слева список
 разделов, справа дочерние страницы): Application (`reload_on_activate`: Auto (default) /
 Ask / Toast, `Show line numbers`, `Highlight matching brackets`, `Syntax highlighting`,
-`Dark theme`, font size; сохраняются в `[settings]` settings.ini), Defaults и
-Current type (`.txt (default)` или ext файла): syntax policy Auto/On/Off + язык и
+`Dark theme`, font size; сохраняются в `[settings]` settings.ini) и
+Current type (`.txt (default)` или ext файла): syntax policy Auto/On/Off + язык,
+группа Indentation (`Tab size` 1…16; `[indent]` `tab.<ext>@<syntax>`) и
 группа Diagnostics (`Highlight errors`, `Show error tooltips`; `[diagnostics]`). Кнопки
 Apply/OK/Cancel: Apply применяет и сохраняет не закрывая диалог, OK — финальная дельта,
 Cancel отбрасывает изменения после последнего Apply (применённое остаётся).
@@ -589,9 +590,15 @@ triple-quote и `meta.member.access` на `.upper()`); Debug-профиль 157 
   Связанное: команды BRED4CMD_BLOCK_CHAR_LEFT/RIGHT (угол блока) привязаны
   23.10 к Alt+Shift+←/→ как временное решение до column-select; в схеме
   column-select будут вытеснены вместе с блоком.
-- Опция `insertSpaces` (Tab пробелами до таб-стопа; сейчас всегда литеральный
-  `\t`, Shift+Tab удаляет таб или до 4 пробелов) — после v1, вместе с
-  настройками отступов.
+- ~~Опция `insertSpaces`~~ — СДЕЛАНО 2026-11-16: режим `Indent`
+  Auto/Spaces/Tabs; Tab при пробелах вставляет до таб-стопа по клеточной
+  колонке (multi-line indent — пробелами, Shift+Tab удаляет таб или до
+  `tab_size` пробелов); Auto — доминирующий отступ текущей и соседних строк
+  (ничьи — табы); per-type `[indent] indent.<ext>@<syntax> = auto|spaces|tabs`.
+- Settings dialog UI (после E1): список разделов слишком широк для двух пунктов
+  (текст `Current type: ext @ Lang` обрезается), под списком много пустого места;
+  пересмотреть раскладку — узкий список, эластичная ширина/высота, возможно
+  слияние страниц. Очередь — после v1.
 - ~~Переименование модели настроек `BrdMru`→`BrdPrefs`~~ — СДЕЛАНО 2026-11-05 иначе:
   агрегат разрезан. `BrdMru` теперь означает ровно recent-list (`mru.ini`),
   настройки — `win_prefs` (`settings.ini`), история поиска — `win_find_store`

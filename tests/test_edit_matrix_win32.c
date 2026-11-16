@@ -152,6 +152,7 @@ typedef struct {
     bool check_undo;
     bool undo_view;
     bool redo_sel;
+    BrdIndentMode mode;
 } Case;
 
 typedef struct {
@@ -289,6 +290,7 @@ static void check_expected(const Case *c, const uint8_t *bytes, uint32_t len)
 static void run_case(const Case *c)
 {
     open_text(c->doc);
+    brd_doc_set_indent_mode(g_doc, c->mode);
     fake_clip("");
     set_state(c);
     if (c->clip) fake_clip(c->clip);
@@ -507,6 +509,46 @@ static const Case k_outdent[] = {
     { .name="outdent-mixed-noop-row", .doc="abc\r\n  def", SEL(0,0,1,2),
       .kind=IN_TAB, .shift=true, .expect_doc="abc\r\ndef",
       EXP_SEL(1,0, 0,0,1,0, 0,0), UNDO_OK, .redo_sel=true },
+};
+
+static const Case k_tab_spaces[] = {
+    { .name="spaces-empty", .doc="", NO_SEL(0,0), .kind=IN_CHAR, .ch=L'\t',
+      .mode=BRD_INDENT_SPACES, .expect_doc="    ", EXP(0,4), UNDO_OK },
+    { .name="spaces-after-char", .doc="ab", NO_SEL(0,2), .kind=IN_CHAR,
+      .ch=L'\t', .mode=BRD_INDENT_SPACES, .expect_doc="ab  ", EXP(0,4), UNDO_OK },
+    { .name="spaces-after-4", .doc="abcd", NO_SEL(0,4), .kind=IN_CHAR,
+      .ch=L'\t', .mode=BRD_INDENT_SPACES, .expect_doc="abcd    ", EXP(0,8), UNDO_OK },
+    { .name="spaces-after-cjk", .doc="\xE4\xBD\xA0", NO_SEL(0,3),
+      .kind=IN_CHAR, .ch=L'\t', .mode=BRD_INDENT_SPACES,
+      .expect_doc="\xE4\xBD\xA0  ", EXP(0,5), UNDO_OK },
+    { .name="spaces-replace-sel", .doc="abcd", SEL(0,1,0,3),
+      .kind=IN_CHAR, .ch=L'\t', .mode=BRD_INDENT_SPACES,
+      .expect_doc="a   d", EXP(0,4), UNDO_OK },
+    { .name="spaces-2line", .doc=D3, SEL(0,1,1,2), .kind=IN_CHAR,
+      .ch=L'\t', .mode=BRD_INDENT_SPACES,
+      .expect_doc="    abc\r\n    def\r\nghi",
+      EXP_SEL(1,6, 0,5,1,6, 0,5), UNDO_OK, .redo_sel=true },
+};
+
+static const Case k_tab_auto[] = {
+    { .name="auto-spaces-context", .doc="  a\r\n  b", NO_SEL(0,3),
+      .kind=IN_CHAR, .ch=L'\t',
+      .expect_doc="  a \r\n  b", EXP(0,4), UNDO_OK },
+    { .name="auto-tabs-context", .doc="\ta\r\n\tb", NO_SEL(0,2),
+      .kind=IN_CHAR, .ch=L'\t',
+      .expect_doc="\ta\t\r\n\tb", EXP(0,3), UNDO_OK },
+    { .name="auto-empty-doc", .doc="", NO_SEL(0,0), .kind=IN_CHAR,
+      .ch=L'\t', .expect_doc="\t", EXP(0,1), UNDO_OK },
+};
+
+static const Case k_outdent_spaces[] = {
+    { .name="spaces-outdent-4", .doc="    abc", NO_SEL(0,6),
+      .kind=IN_TAB, .shift=true, .mode=BRD_INDENT_SPACES,
+      .expect_doc="abc", EXP(0,2), UNDO_OK },
+    { .name="spaces-outdent-mixed", .doc="    a\r\n\tb", SEL(0,4,1,2),
+      .kind=IN_TAB, .shift=true, .mode=BRD_INDENT_SPACES,
+      .expect_doc="a\r\nb",
+      EXP_SEL(1,1, 0,0,1,1, 0,0), UNDO_OK, .redo_sel=true },
 };
 
 /* ── typing / Enter ─────────────────────────────────────────────────── */
@@ -1181,11 +1223,8 @@ static bool check_invariants(const char *ctx)
     return ok;
 }
 
-UTEST(EditMatrix, InvariantSweep)
+static void invariant_sweep_for(int tab_size, bool spaces)
 {
-    ASSERT_TRUE(env_ensure());
-    g_fail = 0;
-
     for (size_t d = 0; d < sizeof(k_docs) / sizeof(k_docs[0]); d++) {
         SelDesc sels[16];
         int ns = build_sels(k_docs[d], sels, 16);
@@ -1199,6 +1238,9 @@ UTEST(EditMatrix, InvariantSweep)
                          (unsigned)d, s, act->name);
 
                 open_text(k_docs[d]);
+                brd_doc_set_tab_size(g_doc, tab_size);
+                brd_doc_set_indent_mode(g_doc, spaces ? BRD_INDENT_SPACES
+                                                      : BRD_INDENT_TABS);
                 fake_clip(act->clip ? act->clip : "");
                 win_edit_debug_set_selection(g_edit, sels[s].ar, sels[s].ac,
                                              sels[s].cr, sels[s].cc);
@@ -1245,7 +1287,28 @@ UTEST(EditMatrix, InvariantSweep)
             }
         }
     }
+}
+
+UTEST(EditMatrix, InvariantSweep)
+{
+    ASSERT_TRUE(env_ensure());
+    g_fail = 0;
+
+    const int k_tabs[] = { 2, 4, 8 };
+    for (size_t i = 0; i < sizeof k_tabs / sizeof k_tabs[0]; i++) {
+        invariant_sweep_for(k_tabs[i], false);
+        invariant_sweep_for(k_tabs[i], true);
+    }
     ASSERT_EQ(0, g_fail);
+}
+
+UTEST(EditMatrix, TabIndentModes)
+{
+    ASSERT_TRUE(env_ensure());
+    run_group(k_tab_spaces, sizeof(k_tab_spaces) / sizeof(k_tab_spaces[0]));
+    run_group(k_outdent_spaces,
+              sizeof(k_outdent_spaces) / sizeof(k_outdent_spaces[0]));
+    run_group(k_tab_auto, sizeof(k_tab_auto) / sizeof(k_tab_auto[0]));
 }
 
 UTEST_STATE();

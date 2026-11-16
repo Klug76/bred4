@@ -232,6 +232,8 @@ static WinTypeSyntax *type_ensure_mut(WinSettings *s, const char *ext,
     memcpy(t->ext, e, strlen(e) + 1);
     memcpy(t->syntax, syn, strlen(syn) + 1);
     t->lang = -1;
+    t->indent_mode = -1;
+    t->vspace = -1;
     return t;
 }
 
@@ -288,6 +290,23 @@ bool win_prefs_set_diag_tip_syntax(WinSettings *s, const char *ext,
 bool win_prefs_set_diag_tip(WinSettings *s, const char *ext, int diag_tip)
 {
     return win_prefs_set_diag_tip_syntax(s, ext, "", diag_tip);
+}
+
+bool win_prefs_set_indent_syntax(WinSettings *s, const char *ext,
+                                 const char *syntax, int tab_size,
+                                 int indent_mode, int vspace)
+{
+    if (!s || !ext) return false;
+    if (tab_size < 0 || tab_size > 16) return false;
+    if (indent_mode < -1 || indent_mode > BRD_INDENT_TABS) return false;
+    if (vspace < -1 || vspace > 1) return false;
+    if (tab_size == 0 && indent_mode < 0 && vspace < 0) return false;
+    WinTypeSyntax *t = type_ensure_mut(s, ext, syntax);
+    if (!t) return false;
+    if (tab_size > 0) t->tab_size = (int16_t)tab_size;
+    if (indent_mode >= 0) t->indent_mode = (int8_t)indent_mode;
+    if (vspace >= 0) t->vspace = (int8_t)vspace;
+    return true;
 }
 
 static const WinTypeSyntax *type_for_path(const WinSettings *s,
@@ -351,10 +370,60 @@ int win_prefs_highlight_for_path(const WinSettings *s, const char *utf8_path,
     return win_prefs_highlight_for_path_ex(s, utf8_path, "", out_lang);
 }
 
+static void indent_resolve(const WinSettings *s, const char *ext,
+                           const char *syntax, BrdLang lang,
+                           BrdIndentPrefs *out)
+{
+    *out = brd_indent_defaults(lang);
+    const WinTypeSyntax *t = s ? win_prefs_type_for(s, ext, syntax) : NULL;
+    if (!t) return;
+    if (t->tab_size > 0) out->tab_size = t->tab_size;
+    if (t->indent_mode >= 0) out->mode = (BrdIndentMode)t->indent_mode;
+    if (t->vspace >= 0) out->vspace = t->vspace != 0;
+}
+
+void win_prefs_indent_for_ext_ex(const WinSettings *s, const char *ext,
+                                 const char *syntax, BrdIndentPrefs *out)
+{
+    if (!out || !ext) return;
+    BrdLang lang = syntax && syntax[0]
+        ? brd_lang_from_name(syntax) : BRD_LANG_NONE;
+    indent_resolve(s, ext, syntax, lang, out);
+}
+
+void win_prefs_indent_for_path_ex(const WinSettings *s, const char *utf8_path,
+                                  const char *syntax, BrdIndentPrefs *out)
+{
+    if (!out) return;
+    char ext[WIN_PREFS_EXT_MAX];
+    win_prefs_ext_for_path(utf8_path, ext);
+    BrdLang lang;
+    if (syntax && syntax[0])
+        lang = brd_lang_from_name(syntax);
+    else
+        lang = utf8_path ? brd_lang_from_path(utf8_path) : BRD_LANG_NONE;
+    indent_resolve(s, ext, syntax, lang, out);
+}
+
 static int parse_diag_value(const char *v, size_t n)
 {
     if (n == 2 && memcmp(v, "on", 2) == 0) return WIN_DIAG_ON;
     if (n == 3 && memcmp(v, "off", 3) == 0) return WIN_DIAG_OFF;
+    return -1;
+}
+
+static int parse_indent_mode(const char *v, size_t n)
+{
+    if (n == 4 && memcmp(v, "auto", 4) == 0) return BRD_INDENT_AUTO;
+    if (n == 6 && memcmp(v, "spaces", 6) == 0) return BRD_INDENT_SPACES;
+    if (n == 4 && memcmp(v, "tabs", 4) == 0) return BRD_INDENT_TABS;
+    return -1;
+}
+
+static int parse_indent_bool(const char *v, size_t n)
+{
+    if (n == 2 && memcmp(v, "on", 2) == 0) return 1;
+    if (n == 3 && memcmp(v, "off", 3) == 0) return 0;
     return -1;
 }
 
@@ -400,6 +469,38 @@ static bool parse_settings(WinSettings *out, const char *text, size_t len)
                     int v = parse_diag_value(line.value, line.value_len);
                     if (v >= 0)
                         win_prefs_set_diag_tip_syntax(out, ext, syntax, v);
+                }
+            }
+            continue;
+        }
+        if (strcmp(r.section, "indent") == 0) {
+            char ext[WIN_PREFS_EXT_MAX], syntax[WIN_PREFS_EXT_MAX];
+            if (line.key_len > 4 && memcmp(line.key, "tab.", 4) == 0) {
+                if (type_key_parse(line.key + 4, line.key_len - 4,
+                                   ext, syntax)) {
+                    int32_t v;
+                    if (brd_ini_parse_i32(line.value, line.value_len, &v)
+                        && v >= 1 && v <= 16)
+                        win_prefs_set_indent_syntax(out, ext, syntax,
+                                                    (int)v, -1, -1);
+                }
+            } else if (line.key_len > 7
+                       && memcmp(line.key, "indent.", 7) == 0) {
+                if (type_key_parse(line.key + 7, line.key_len - 7,
+                                   ext, syntax)) {
+                    int v = parse_indent_mode(line.value, line.value_len);
+                    if (v >= 0)
+                        win_prefs_set_indent_syntax(out, ext, syntax,
+                                                    0, v, -1);
+                }
+            } else if (line.key_len > 7
+                       && memcmp(line.key, "vspace.", 7) == 0) {
+                if (type_key_parse(line.key + 7, line.key_len - 7,
+                                   ext, syntax)) {
+                    int v = parse_indent_bool(line.value, line.value_len);
+                    if (v >= 0)
+                        win_prefs_set_indent_syntax(out, ext, syntax,
+                                                    0, -1, v);
                 }
             }
             continue;
@@ -517,6 +618,42 @@ static char *serialize_settings(const WinSettings *s, size_t *out_len)
             }
         }
     }
+    bool have_indent = false;
+    for (uint8_t i = 0; i < s->type_count; i++) {
+        const WinTypeSyntax *t = &s->types[i];
+        if (t->tab_size > 0 || t->indent_mode >= 0 || t->vspace >= 0) {
+            have_indent = true;
+            break;
+        }
+    }
+    if (have_indent) {
+        brd_ini_w_section(&w, "indent");
+        for (uint8_t i = 0; i < s->type_count; i++) {
+            const WinTypeSyntax *t = &s->types[i];
+            char key[WIN_PREFS_KEY_MAX];
+            char val[WIN_PREFS_KEY_MAX];
+            if (t->tab_size > 0) {
+                type_key_format(key, sizeof key, "tab.", t);
+                snprintf(val, sizeof val, "%d", (int)t->tab_size);
+                brd_ini_w_key_escaped(&w, key, (const uint8_t *)val,
+                                      strlen(val));
+            }
+            if (t->indent_mode >= 0) {
+                const char *v = t->indent_mode == BRD_INDENT_SPACES ? "spaces"
+                              : t->indent_mode == BRD_INDENT_TABS ? "tabs"
+                              : "auto";
+                type_key_format(key, sizeof key, "indent.", t);
+                brd_ini_w_key_escaped(&w, key, (const uint8_t *)v,
+                                      strlen(v));
+            }
+            if (t->vspace >= 0) {
+                const char *v = t->vspace ? "on" : "off";
+                type_key_format(key, sizeof key, "vspace.", t);
+                brd_ini_w_key_escaped(&w, key, (const uint8_t *)v,
+                                      strlen(v));
+            }
+        }
+    }
     return brd_ini_w_finish(&w, out_len);
 }
 
@@ -561,6 +698,9 @@ static bool highlight_equal(const WinSettings *a, const WinSettings *b)
         const WinTypeSyntax *y = &b->types[i];
         if (x->mode != y->mode || x->lang != y->lang
             || x->diag != y->diag || x->diag_tip != y->diag_tip
+            || x->tab_size != y->tab_size
+            || x->indent_mode != y->indent_mode
+            || x->vspace != y->vspace
             || strcmp(x->ext, y->ext) != 0
             || strcmp(x->syntax, y->syntax) != 0)
             return false;
@@ -598,7 +738,16 @@ static bool type_effective_equal(const WinTypeSyntax *x,
     if ((xd == WIN_DIAG_OFF) != (yd == WIN_DIAG_OFF)) return false;
     uint8_t xt = x ? x->diag_tip : WIN_DIAG_DEFAULT;
     uint8_t yt = y ? y->diag_tip : WIN_DIAG_DEFAULT;
-    return (xt == WIN_DIAG_OFF) == (yt == WIN_DIAG_OFF);
+    if ((xt == WIN_DIAG_OFF) != (yt == WIN_DIAG_OFF)) return false;
+    int16_t xts = x ? x->tab_size : 0;
+    int16_t yts = y ? y->tab_size : 0;
+    if (xts != yts) return false;
+    int8_t xis = x ? x->indent_mode : -1;
+    int8_t yis = y ? y->indent_mode : -1;
+    if (xis != yis) return false;
+    int8_t xvs = x ? x->vspace : -1;
+    int8_t yvs = y ? y->vspace : -1;
+    return xvs == yvs;
 }
 
 bool win_prefs_effective_equal(const WinSettings *a, const WinSettings *b)

@@ -76,7 +76,8 @@ static bool apply_op(BrdDoc *doc, const BrdUndoOp *op, int dir,
     case BRD_OP_ENTER: {
         if (!forward) {
             BrdLineBytes nb = brd_doc_line_bytes(doc, op->row + 1);
-            uint32_t added  = nb.ptr ? cells_walk(nb.ptr, nb.len) : 0;
+            uint32_t added  = nb.ptr
+                            ? cells_walk(nb.ptr, nb.len, doc->tab_size) : 0;
             if (!merge_lines_at(doc, op->row)) return false;
             brd_doc_touch_content(doc, op->row);
             cells_bump(doc, op->row, added);
@@ -117,7 +118,8 @@ static bool apply_op(BrdDoc *doc, const BrdUndoOp *op, int dir,
             };
         } else {
             BrdLineBytes nb = brd_doc_line_bytes(doc, op->row + 1);
-            uint32_t added  = nb.ptr ? cells_walk(nb.ptr, nb.len) : 0;
+            uint32_t added  = nb.ptr
+                            ? cells_walk(nb.ptr, nb.len, doc->tab_size) : 0;
             if (!merge_lines_at(doc, op->row)) return false;
             brd_doc_touch_content(doc, op->row);
             cells_bump(doc, op->row, added);
@@ -212,7 +214,9 @@ static bool apply_op(BrdDoc *doc, const BrdUndoOp *op, int dir,
         int n = op->row1 - op->row + 1;
         uint32_t plen = 0;
         uint8_t *txt = payload_copy(op, &plen);
-        if (!op->prefix_insert && (!txt || plen < (uint32_t)(2 * n))) {
+        if (op->prefix_insert
+            ? (!op->prefix_len || !txt || plen < op->prefix_len)
+            : (!txt || plen < (uint32_t)(2 * n))) {
             free(txt);
             return false;
         }
@@ -227,7 +231,7 @@ static bool apply_op(BrdDoc *doc, const BrdUndoOp *op, int dir,
             if (op->prefix_insert) {
                 for (int r = op->row; r <= op->row1; r++) {
                     BrdLine *line = brd_doc_line(doc, r);
-                    brd_gap_delete(line->gap, 0, 1);
+                    brd_gap_delete(line->gap, 0, op->prefix_len);
                     brd_gap_shrink(doc->pool, line->gap);
                     touch_active_line(brd_doc_line(doc, r));
                 }
@@ -250,7 +254,7 @@ static bool apply_op(BrdDoc *doc, const BrdUndoOp *op, int dir,
                 for (int r = op->row; r <= op->row1; r++) {
                     BrdLine *line = brd_doc_line(doc, r);
                     brd_gap_insert_bytes(doc->pool, line->gap, 0,
-                                         (const uint8_t *)"\t", 1);
+                                         txt, op->prefix_len);
                     touch_active_line(brd_doc_line(doc, r));
                 }
             } else {
@@ -280,7 +284,8 @@ static bool apply_op(BrdDoc *doc, const BrdUndoOp *op, int dir,
             .is_line_prefix = true,
         };
         if (op->prefix_insert) {
-            ei->delta_cols = forward ? 1 : -1;
+            ei->delta_cols = forward ? (int)op->prefix_len
+                                     : -(int)op->prefix_len;
         } else {
             const uint8_t *p = (const uint8_t *)*op->text_handle;
             ei->line_deltas = (const int8_t *)(forward ? p + n : p);

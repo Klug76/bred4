@@ -362,6 +362,70 @@ UTEST(Edit, TabInsertsAndOutdentRemovesOneStep)
     ASSERT_TRUE(line_is(0, "keep"));             /* no leading indent: no-op */
 }
 
+UTEST(Edit, TabSizeChangeUpdatesCellsAndCaret)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("a\tb");
+    ASSERT_EQ(5u, brd_grid_line_cells(g_doc, 0));
+
+    win_edit_set_tab_size(g_edit, 8);
+    ASSERT_EQ(8, g_doc->tab_size);
+    ASSERT_EQ(9u, brd_grid_line_cells(g_doc, 0));
+
+    exec(BRED4CMD_DOC_START, false);
+    exec(BRED4CMD_CHAR_RIGHT, false);
+    exec(BRED4CMD_CHAR_RIGHT, false);
+    ASSERT_EQ(2, cur_view().caret_col);
+
+    win_edit_set_tab_size(g_edit, 2);
+    ASSERT_EQ(3u, brd_grid_line_cells(g_doc, 0));
+    ASSERT_EQ(2, cur_view().caret_col);
+
+    win_edit_set_tab_size(g_edit, 4);
+    ASSERT_EQ(5u, brd_grid_line_cells(g_doc, 0));
+}
+
+UTEST(Edit, TabUsesInsertSpaces)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("ab");
+    win_edit_set_indent_mode(g_edit, BRD_INDENT_SPACES);
+    exec(BRED4CMD_LINE_END, false);
+    send_char(L'\t');
+    ASSERT_TRUE(line_is(0, "ab  "));
+    ASSERT_EQ(4, cur_view().caret_col);
+    exec(BRED4CMD_UNDO, false);
+    ASSERT_TRUE(line_is(0, "ab"));
+
+    open_text("\xE4\xBD\xA0");
+    win_edit_set_indent_mode(g_edit, BRD_INDENT_SPACES);
+    exec(BRED4CMD_LINE_END, false);
+    send_char(L'\t');
+    ASSERT_TRUE(line_is(0, "\xE4\xBD\xA0  "));
+    ASSERT_EQ(5, cur_view().caret_col);
+
+    open_text("abcd");
+    win_edit_set_indent_mode(g_edit, BRD_INDENT_SPACES);
+    win_edit_debug_set_selection(g_edit, 0, 1, 0, 3);
+    send_char(L'\t');
+    ASSERT_TRUE(line_is(0, "a   d"));
+    ASSERT_EQ(4, cur_view().caret_col);
+    exec(BRED4CMD_UNDO, false);
+    ASSERT_TRUE(line_is(0, "abcd"));
+
+    open_text("  a\r\n  b");
+    exec(BRED4CMD_LINE_END, false);
+    send_char(L'\t');
+    ASSERT_TRUE(line_is(0, "  a "));
+
+    open_text("\ta\r\n\tb");
+    exec(BRED4CMD_LINE_END, false);
+    send_char(L'\t');
+    ASSERT_TRUE(line_is(0, "\ta\t"));
+
+    win_edit_set_indent_mode(g_edit, BRD_INDENT_TABS);
+}
+
 UTEST(Edit, OverwriteReplacesClusterInOneUndo)
 {
     ASSERT_TRUE(env_ensure());

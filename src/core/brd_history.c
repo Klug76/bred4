@@ -269,6 +269,7 @@ void brd_history_push_prefix(FloPool *pool, BrdHistory *h,
     BrdUndoOp *op = &h->ops[h->pos - 1];
     op->row1          = r1;
     op->prefix_insert = insert;
+    op->prefix_len    = insert ? (uint8_t)text_len : 0;
 }
 
 void brd_history_push_replace_series(FloPool *pool, BrdHistory *h,

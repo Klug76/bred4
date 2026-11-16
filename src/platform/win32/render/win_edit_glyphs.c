@@ -21,7 +21,8 @@ static uint32_t cp_u16_units(uint32_t cp)
 }
 
 uint32_t win_edit_glyphs_build(const uint8_t *text, uint32_t len,
-                               uint32_t cell_col, bool show_invis,
+                               int tab_size, uint32_t cell_col,
+                               bool show_invis,
                                uint16_t *out16, uint32_t out16_cap,
                                BrdDisplayCluster *out, uint32_t max)
 {
@@ -29,7 +30,7 @@ uint32_t win_edit_glyphs_build(const uint8_t *text, uint32_t len,
     BrdCluster c;
 
     while (off < len && n < max
-           && brd_cluster_next(text, len, off, BRD_TAB_SIZE, cell, &c)) {
+           && brd_cluster_next(text, len, off, tab_size, cell, &c)) {
         uint32_t cp = brd_sesc_cp_at(text + off, len - off);
         uint32_t cpos = u16;
         bool dim = false;

@@ -477,6 +477,50 @@ static void indent_lines(EditState *st, bool outdent)
     free(deltas);
 }
 
+static void tab_insert_spaces(EditState *st)
+{
+    BrdView *v = &st->view;
+    BrdDoc *doc = v->doc;
+    if (!doc) return;
+    drop_block(st);
+
+    int row = v->caret_row, col = v->caret_col;
+    int tab_size = doc->tab_size > 0 ? doc->tab_size : 1;
+    EditTxn tx;
+    edit_txn_begin(&tx, st, sel_snap_of(st), true, v->has_selection);
+    if (tx.had_sel) {
+        if (!edit_txn_delete(&tx)) {
+            edit_txn_end(&tx);
+            return;
+        }
+        row = v->caret_row;
+        col = v->caret_col;
+    }
+    uint32_t cell = v->caret_cell >= 0
+        ? (uint32_t)v->caret_cell
+        : brd_grid_cell_of_col(doc, row, (uint32_t)col);
+    int n = tab_size - (int)(cell % (uint32_t)tab_size);
+    if (n < 1) n = tab_size;
+    uint8_t spaces[16];
+    if (n > (int)sizeof spaces) n = (int)sizeof spaces;
+    memset(spaces, ' ', (size_t)n);
+
+    BrdEditInfo ei;
+    int nr = row, nc = col;
+    bool ok = brd_doc_insert_bytes(doc, row, (uint32_t)col, spaces,
+                                   (uint32_t)n, &ei, &nr, &nc);
+    if (!ok) {
+        win_log(WIN_LOG_ERROR, "tab: edit failed");
+        if (tx.had_sel) {
+            edit_txn_note_delete(&tx);
+            edit_txn_finish(&tx, NULL, v->caret_row, v->caret_col, false);
+        }
+        return;
+    }
+    edit_txn_note_delete(&tx);
+    edit_txn_finish(&tx, &ei, nr, nc, false);
+}
+
 void handle_tab(EditState *st, bool shift)
 {
     BrdView *v = &st->view;
@@ -487,6 +531,10 @@ void handle_tab(EditState *st, bool shift)
     if (v->has_selection && v->sel_mode == BRD_SEL_STREAM
         && v->sel_row0 != v->sel_row1) {
         indent_lines(st, false);
+        return;
+    }
+    if (v->doc && brd_doc_indent_spaces(v->doc, v->caret_row)) {
+        tab_insert_spaces(st);
         return;
     }
     type_cp(st, 0x09);

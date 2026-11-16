@@ -11,7 +11,7 @@ void cells_bump(BrdDoc *doc, int row, uint32_t added_cells);
 bool apply_replace_series(BrdDoc *doc, const uint8_t *b, uint32_t len,
                           bool forward);
 bool activate_line(BrdDoc *doc, int row);
-uint32_t cells_walk(const uint8_t *text, uint32_t len);
+uint32_t cells_walk(const uint8_t *text, uint32_t len, int tab_size);
 int64_t cells_after_edit(BrdDoc *doc, int row, uint32_t cells_before,
                          uint32_t edit_byte, const uint8_t *old_text,
                          uint32_t old_len, uint32_t new_len,

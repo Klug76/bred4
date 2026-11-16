@@ -694,7 +694,7 @@ void win_edit_get_char_at_caret(HWND edit, WCHAR *out, int out_cap)
     uint32_t off = (uint32_t)col;
     uint32_t end = off + brd_sesc_seq_len(lb.ptr + off, lb.len - off);
     BrdCluster c;
-    if (brd_cluster_next(lb.ptr, lb.len, off, BRD_TAB_SIZE, 0, &c))
+    if (brd_cluster_next(lb.ptr, lb.len, off, st->view.doc->tab_size, 0, &c))
         end = off + c.byte_len;
 
     int n = 0;
@@ -755,6 +755,31 @@ void win_edit_set_font_pt(HWND edit, int pt)
     update_scrollbar(st);
     if (reveal) ensure_caret_visible(st);
     InvalidateRect(edit, NULL, FALSE);
+}
+
+void win_edit_set_tab_size(HWND edit, int tab_size)
+{
+    EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
+    if (!st || !st->view.doc) return;
+    BrdView *v = &st->view;
+    brd_doc_set_tab_size(v->doc, tab_size);
+    if (v->sel_mode == BRD_SEL_BLOCK && v->caret_cell >= 0) {
+        int col = col_of_cell(st, v->caret_row, v->caret_cell);
+        if (col >= 0) v->caret_col = col;
+    }
+    goal_of_caret(st);
+    if (wrap_on(st)) wrap_sync_layout(st);
+    clamp_scroll(st);
+    update_scrollbar(st);
+    if (st->has_focus) ensure_caret_visible(st);
+    InvalidateRect(edit, NULL, FALSE);
+}
+
+void win_edit_set_indent_mode(HWND edit, BrdIndentMode mode)
+{
+    EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
+    if (!st || !st->view.doc) return;
+    brd_doc_set_indent_mode(st->view.doc, mode);
 }
 
 void win_edit_exec_command(HWND edit, WinEditCmd cmd, bool extend)

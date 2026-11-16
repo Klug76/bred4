@@ -17,7 +17,7 @@ typedef struct {
 } SettingsInit;
 
 typedef struct {
-    HWND pages[3];
+    HWND pages[2];
     WinSettings *values;
     const WinSettings *applied;
     WinDlgSettingsApply apply;
@@ -69,6 +69,39 @@ static void hl_lang_fill(HWND page, BrdLang selected)
         if (idx < 0) continue;
         SendMessageW(combo, CB_SETITEMDATA, (WPARAM)idx, (LPARAM)lang);
         if ((BrdLang)lang == selected)
+            SendMessageW(combo, CB_SETCURSEL, (WPARAM)idx, 0);
+    }
+}
+
+static void tab_combo_fill(HWND page, int tab_size)
+{
+    HWND combo = GetDlgItem(page, IDC_SETTINGS_TAB_SIZE);
+    if (!combo) return;
+    if (tab_size < 1) tab_size = 1;
+    SendMessageW(combo, CB_RESETCONTENT, 0, 0);
+    for (int v = 1; v <= 16; v++) {
+        WCHAR label[8];
+        swprintf(label, 8, L"%d", v);
+        LRESULT idx = SendMessageW(combo, CB_ADDSTRING, 0, (LPARAM)label);
+        if (idx < 0) continue;
+        SendMessageW(combo, CB_SETITEMDATA, (WPARAM)idx, (LPARAM)v);
+        if (v == tab_size)
+            SendMessageW(combo, CB_SETCURSEL, (WPARAM)idx, 0);
+    }
+}
+
+static void indent_mode_combo_fill(HWND page, BrdIndentMode mode)
+{
+    HWND combo = GetDlgItem(page, IDC_SETTINGS_INDENT_MODE);
+    if (!combo) return;
+    static const WCHAR *const labels[] = { L"Auto", L"Spaces", L"Tabs" };
+    SendMessageW(combo, CB_RESETCONTENT, 0, 0);
+    for (int v = BRD_INDENT_AUTO; v <= BRD_INDENT_TABS; v++) {
+        LRESULT idx = SendMessageW(combo, CB_ADDSTRING, 0,
+                                   (LPARAM)labels[v]);
+        if (idx < 0) continue;
+        SendMessageW(combo, CB_SETITEMDATA, (WPARAM)idx, (LPARAM)v);
+        if ((int)mode == v)
             SendMessageW(combo, CB_SETCURSEL, (WPARAM)idx, 0);
     }
 }
@@ -142,7 +175,7 @@ static void place_pages(HWND hdlg)
     MapWindowPoints(HWND_DESKTOP, hdlg, (POINT *)&rc, 2);
     int w = rc.right - rc.left;
     int h = rc.bottom - rc.top;
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < 2; i++) {
         if (!s_dlg.pages[i]) continue;
         SetWindowPos(s_dlg.pages[i], HWND_TOP, rc.left + 1, rc.top + 1,
                      w - 2, h - 2, SWP_NOACTIVATE);
@@ -151,7 +184,7 @@ static void place_pages(HWND hdlg)
 
 static void show_page(int idx)
 {
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < 2; i++) {
         if (s_dlg.pages[i])
             ShowWindow(s_dlg.pages[i], i == idx ? SW_SHOW : SW_HIDE);
     }
@@ -162,7 +195,6 @@ static void fill_sections(HWND hdlg, const WCHAR *type_label)
     HWND list = GetDlgItem(hdlg, IDC_SETTINGS_SECTIONS);
     if (!list) return;
     SendMessageW(list, LB_ADDSTRING, 0, (LPARAM)L"Application");
-    SendMessageW(list, LB_ADDSTRING, 0, (LPARAM)L"Defaults");
     WCHAR item[64];
     swprintf(item, ARRAYSIZE(item), L"Current type: %ls", type_label);
     SendMessageW(list, LB_ADDSTRING, 0, (LPARAM)item);
@@ -197,11 +229,11 @@ static bool settings_collect_into(WinSettings *values)
             : WIN_FONT_PT_DEFAULT;
         values->font_pt = win_font_pt_or_default(values->font_pt);
     }
-    if (s_dlg.pages[2] && s_dlg.type_ext[0]) {
-        int mode = hl_radio_mode(s_dlg.pages[2]);
+    if (s_dlg.pages[1] && s_dlg.type_ext[0]) {
+        int mode = hl_radio_mode(s_dlg.pages[1]);
         int lang = -1;
         if (mode == WIN_HL_ON) {
-            HWND combo = GetDlgItem(s_dlg.pages[2], IDC_SETTINGS_HL_LANG);
+            HWND combo = GetDlgItem(s_dlg.pages[1], IDC_SETTINGS_HL_LANG);
             LRESULT sel = combo
                 ? SendMessageW(combo, CB_GETCURSEL, 0, 0) : CB_ERR;
             if (sel != CB_ERR)
@@ -215,30 +247,53 @@ static bool settings_collect_into(WinSettings *values)
             win_prefs_set_type_syntax(values, s_dlg.type_ext,
                                       s_dlg.type_syntax, mode, lang);
     }
-    if (s_dlg.pages[2] && s_dlg.type_ext[0]) {
+    if (s_dlg.pages[1] && s_dlg.type_ext[0]) {
         const WinTypeSyntax *cur = win_prefs_type_for(
             values, s_dlg.type_ext, s_dlg.type_syntax);
-        HWND errors = GetDlgItem(s_dlg.pages[2], IDC_SETTINGS_DIAG_ERRORS);
+        HWND errors = GetDlgItem(s_dlg.pages[1], IDC_SETTINGS_DIAG_ERRORS);
         if (errors) {
             int have = cur ? cur->diag : WIN_DIAG_DEFAULT;
-            int want = IsDlgButtonChecked(s_dlg.pages[2],
+            int want = IsDlgButtonChecked(s_dlg.pages[1],
                                           IDC_SETTINGS_DIAG_ERRORS)
                            == BST_CHECKED ? WIN_DIAG_DEFAULT : WIN_DIAG_OFF;
             if (want != have)
                 win_prefs_set_diag_syntax(values, s_dlg.type_ext,
                                           s_dlg.type_syntax, want);
         }
-        HWND tips = GetDlgItem(s_dlg.pages[2], IDC_SETTINGS_DIAG_TOOLTIPS);
+        HWND tips = GetDlgItem(s_dlg.pages[1], IDC_SETTINGS_DIAG_TOOLTIPS);
         if (tips && IsWindowEnabled(tips)) {
             cur = win_prefs_type_for(values, s_dlg.type_ext,
                                      s_dlg.type_syntax);
             int have = cur ? cur->diag_tip : WIN_DIAG_DEFAULT;
-            int want = IsDlgButtonChecked(s_dlg.pages[2],
+            int want = IsDlgButtonChecked(s_dlg.pages[1],
                                           IDC_SETTINGS_DIAG_TOOLTIPS)
                            == BST_CHECKED ? WIN_DIAG_DEFAULT : WIN_DIAG_OFF;
             if (want != have)
                 win_prefs_set_diag_tip_syntax(values, s_dlg.type_ext,
                                               s_dlg.type_syntax, want);
+        }
+    }
+    if (s_dlg.pages[1] && s_dlg.type_ext[0]) {
+        BrdIndentPrefs indent;
+        win_prefs_indent_for_ext_ex(values, s_dlg.type_ext,
+                                    s_dlg.type_syntax, &indent);
+        HWND tab = GetDlgItem(s_dlg.pages[1], IDC_SETTINGS_TAB_SIZE);
+        LRESULT sel = tab ? SendMessageW(tab, CB_GETCURSEL, 0, 0) : CB_ERR;
+        if (sel != CB_ERR) {
+            int want = (int)SendMessageW(tab, CB_GETITEMDATA, sel, 0);
+            if (want > 0 && want != indent.tab_size)
+                win_prefs_set_indent_syntax(values, s_dlg.type_ext,
+                                            s_dlg.type_syntax, want, -1, -1);
+        }
+        HWND mode_combo = GetDlgItem(s_dlg.pages[1],
+                                     IDC_SETTINGS_INDENT_MODE);
+        LRESULT msel = mode_combo
+            ? SendMessageW(mode_combo, CB_GETCURSEL, 0, 0) : CB_ERR;
+        if (msel != CB_ERR) {
+            int want = (int)SendMessageW(mode_combo, CB_GETITEMDATA, msel, 0);
+            if (want >= 0 && want != (int)indent.mode)
+                win_prefs_set_indent_syntax(values, s_dlg.type_ext,
+                                            s_dlg.type_syntax, 0, want, -1);
         }
     }
     return true;
@@ -281,10 +336,8 @@ static INT_PTR CALLBACK settings_proc(HWND hdlg, UINT msg, WPARAM wp,
         s_dlg.pages[0] = CreateDialogParamW(inst,
             MAKEINTRESOURCEW(IDD_SETTINGS_APP), hdlg, page_proc, 0);
         s_dlg.pages[1] = CreateDialogParamW(inst,
-            MAKEINTRESOURCEW(IDD_SETTINGS_DEFAULTS), hdlg, page_proc, 0);
-        s_dlg.pages[2] = CreateDialogParamW(inst,
             MAKEINTRESOURCEW(IDD_SETTINGS_TYPE), hdlg, page_proc, 0);
-        for (int i = 0; i < 3; i++) {
+        for (int i = 0; i < 2; i++) {
             if (!s_dlg.pages[i]) {
                 win_log(WIN_LOG_ERROR, "settings: page %d create failed", i);
                 continue;
@@ -317,8 +370,8 @@ static INT_PTR CALLBACK settings_proc(HWND hdlg, UINT msg, WPARAM wp,
                                ? BST_CHECKED : BST_UNCHECKED);
             font_combo_fill(s_dlg.pages[0], init->values->font_pt);
         }
-        if (s_dlg.pages[2]) {
-            SetDlgItemTextW(s_dlg.pages[2], IDC_SETTINGS_TYPE_LABEL,
+        if (s_dlg.pages[1]) {
+            SetDlgItemTextW(s_dlg.pages[1], IDC_SETTINGS_TYPE_LABEL,
                             type_label);
             s_dlg.type_ext[0] = 0;
             s_dlg.type_syntax[0] = 0;
@@ -335,24 +388,31 @@ static INT_PTR CALLBACK settings_proc(HWND hdlg, UINT msg, WPARAM wp,
             const WinTypeSyntax *t = win_prefs_type_for(
                 init->values, s_dlg.type_ext, s_dlg.type_syntax);
             int mode = t ? (int)t->mode : WIN_HL_AUTO;
-            CheckRadioButton(s_dlg.pages[2], IDC_SETTINGS_HL_AUTO,
+            CheckRadioButton(s_dlg.pages[1], IDC_SETTINGS_HL_AUTO,
                              IDC_SETTINGS_HL_OFF,
                              mode == WIN_HL_OFF ? IDC_SETTINGS_HL_OFF
                              : mode == WIN_HL_ON ? IDC_SETTINGS_HL_ON
                                                  : IDC_SETTINGS_HL_AUTO);
-            hl_lang_fill(s_dlg.pages[2],
+            hl_lang_fill(s_dlg.pages[1],
                          t && t->lang > 0 ? (BrdLang)t->lang
                                           : BRD_LANG_NONE);
-            hl_lang_sync(s_dlg.pages[2]);
+            hl_lang_sync(s_dlg.pages[1]);
             int diag = t ? t->diag : WIN_DIAG_DEFAULT;
             int diag_tip = t ? t->diag_tip : WIN_DIAG_DEFAULT;
-            CheckDlgButton(s_dlg.pages[2], IDC_SETTINGS_DIAG_ERRORS,
+            CheckDlgButton(s_dlg.pages[1], IDC_SETTINGS_DIAG_ERRORS,
                            diag == WIN_DIAG_OFF ? BST_UNCHECKED
                                                 : BST_CHECKED);
-            CheckDlgButton(s_dlg.pages[2], IDC_SETTINGS_DIAG_TOOLTIPS,
+            CheckDlgButton(s_dlg.pages[1], IDC_SETTINGS_DIAG_TOOLTIPS,
                            diag_tip == WIN_DIAG_OFF ? BST_UNCHECKED
                                                     : BST_CHECKED);
-            diag_sync(s_dlg.pages[2]);
+            diag_sync(s_dlg.pages[1]);
+            BrdIndentPrefs indent;
+            win_prefs_indent_for_ext_ex(init->values, s_dlg.type_ext,
+                                        s_dlg.type_syntax, &indent);
+            tab_combo_fill(s_dlg.pages[1], indent.tab_size);
+            indent_mode_combo_fill(s_dlg.pages[1], indent.mode);
+            CheckDlgButton(s_dlg.pages[1], IDC_SETTINGS_VSPACE_TYPE,
+                           indent.vspace ? BST_CHECKED : BST_UNCHECKED);
         }
         fill_sections(hdlg, type_label);
         place_pages(hdlg);
@@ -369,16 +429,16 @@ static INT_PTR CALLBACK settings_proc(HWND hdlg, UINT msg, WPARAM wp,
         if (id == IDC_SETTINGS_SECTIONS && code == LBN_SELCHANGE) {
             int sel = (int)SendDlgItemMessageW(hdlg, IDC_SETTINGS_SECTIONS,
                                                LB_GETCURSEL, 0, 0);
-            if (sel >= 0 && sel < 3) show_page(sel);
+            if (sel >= 0 && sel < 2) show_page(sel);
             return TRUE;
         }
         if (code == BN_CLICKED && id >= IDC_SETTINGS_HL_AUTO
             && id <= IDC_SETTINGS_HL_OFF) {
-            hl_lang_sync(s_dlg.pages[2]);
+            hl_lang_sync(s_dlg.pages[1]);
             return TRUE;
         }
         if (code == BN_CLICKED && id == IDC_SETTINGS_DIAG_ERRORS) {
-            diag_sync(s_dlg.pages[2]);
+            diag_sync(s_dlg.pages[1]);
             return TRUE;
         }
         if (id == IDC_SETTINGS_APPLY) {
