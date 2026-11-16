@@ -681,7 +681,8 @@ triple-quote и `meta.member.access` на `.upper()`); Debug-профиль 157 
   `docs/notes/handoff_e3_vspace_2026-11-16.md`,
   `docs/notes/handoff_e5_autoindent_2026-11-16.md`.
 - Аудит E1–E4 (2026-11-16): после E5 (закрыт), по убыванию важности — сброс per-type
-  override в диалоге; сохранение top-row при смене tab size под wrap; поведение
+  override в диалоге (закрыт 2026-11-16: выбор значения дефолта очищает ключ);
+  сохранение top-row при смене tab size под wrap; поведение
   вертикали на границах документа с intra/virtual кареткой; bounded-резолв
   `line_cells` на stale мега-строках в vspace-правках; визуальная колонка в
   статус-баре для virtual/intra; сохранение intra-клетки в sibling-панели;

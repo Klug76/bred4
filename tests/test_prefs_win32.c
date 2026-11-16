@@ -343,6 +343,82 @@ UTEST_F(PrefsFixture, IndentRoundTripAndResolution)
     ASSERT_FALSE(win_prefs_equal(&v2, r));
 }
 
+UTEST_F(PrefsFixture, IndentOverrideClear)
+{
+    (void)utest_fixture;
+    ASSERT_FALSE(win_prefs_load());
+    WinSettings v = *win_prefs_get();
+    uint8_t base = v.type_count;
+
+    ASSERT_TRUE(win_prefs_set_indent_syntax(&v, "py", "python", 8,
+                                            BRD_INDENT_SPACES, 0));
+    ASSERT_TRUE(win_prefs_clear_indent_syntax(&v, "py", "python",
+                                              WIN_INDENT_CLEAR_TAB));
+    const WinTypeSyntax *t = win_prefs_type_entry(&v, "py", "python");
+    ASSERT_TRUE(t != NULL);
+    ASSERT_EQ(0, (int)t->tab_size);
+    ASSERT_EQ(BRD_INDENT_SPACES, (int)t->indent_mode);
+    ASSERT_EQ(0, (int)t->vspace);
+
+    ASSERT_TRUE(win_prefs_clear_indent_syntax(&v, "py", "python",
+                                              WIN_INDENT_CLEAR_MODE
+                                              | WIN_INDENT_CLEAR_VSPACE));
+    ASSERT_TRUE(win_prefs_type_entry(&v, "py", "python") == NULL);
+    ASSERT_EQ(base, v.type_count);
+
+    BrdIndentPrefs p;
+    win_prefs_indent_for_path_ex(&v, "a.py", "python", &p);
+    ASSERT_EQ(4, p.tab_size);
+    ASSERT_EQ(BRD_INDENT_AUTO, (int)p.mode);
+    ASSERT_TRUE(p.vspace);
+
+    ASSERT_TRUE(win_prefs_set_type_syntax(&v, "zz", "", WIN_HL_ON,
+                                          BRD_LANG_CPP));
+    ASSERT_TRUE(win_prefs_set_indent_syntax(&v, "zz", "", 2, -1, -1));
+    uint8_t with_zz = v.type_count;
+    ASSERT_TRUE(win_prefs_clear_indent_syntax(&v, "zz", "",
+                                              WIN_INDENT_CLEAR_TAB));
+    t = win_prefs_type_entry(&v, "zz", "");
+    ASSERT_TRUE(t != NULL);
+    ASSERT_EQ(0, (int)t->tab_size);
+    ASSERT_EQ(WIN_HL_ON, (int)t->mode);
+    ASSERT_EQ(with_zz, v.type_count);
+
+    ASSERT_TRUE(win_prefs_clear_indent_syntax(&v, "qq", "",
+                                              WIN_INDENT_CLEAR_TAB));
+    ASSERT_TRUE(win_prefs_type_entry(&v, "qq", "") == NULL);
+    ASSERT_EQ(with_zz, v.type_count);
+
+    ASSERT_TRUE(win_prefs_set(&v));
+    ASSERT_TRUE(win_prefs_load());
+    const WinSettings *r = win_prefs_get();
+    ASSERT_TRUE(win_prefs_type_entry(r, "py", "python") == NULL);
+    win_prefs_indent_for_path_ex(r, "a.py", "python", &p);
+    ASSERT_EQ(4, p.tab_size);
+    ASSERT_EQ(BRD_INDENT_AUTO, (int)p.mode);
+    ASSERT_TRUE(p.vspace);
+
+    WinSettings w = *r;
+    uint8_t wbase = w.type_count;
+    ASSERT_TRUE(win_prefs_apply_indent_choice(&w, "py", "python", 8,
+                                              BRD_INDENT_SPACES, 0));
+    t = win_prefs_type_entry(&w, "py", "python");
+    ASSERT_TRUE(t != NULL);
+    ASSERT_EQ(8, (int)t->tab_size);
+    ASSERT_EQ(BRD_INDENT_SPACES, (int)t->indent_mode);
+    ASSERT_EQ(0, (int)t->vspace);
+
+    ASSERT_TRUE(win_prefs_apply_indent_choice(&w, "py", "python", 4,
+                                              BRD_INDENT_AUTO, 1));
+    ASSERT_TRUE(win_prefs_type_entry(&w, "py", "python") == NULL);
+    ASSERT_EQ(wbase, w.type_count);
+
+    ASSERT_TRUE(win_prefs_apply_indent_choice(&w, "js", "js", 4,
+                                              BRD_INDENT_AUTO, 1));
+    ASSERT_TRUE(win_prefs_type_entry(&w, "js", "js") == NULL);
+    ASSERT_EQ(wbase, w.type_count);
+}
+
 UTEST_F(PrefsFixture, IndentValuesAreValidated)
 {
     (void)utest_fixture;

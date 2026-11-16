@@ -274,36 +274,25 @@ static bool settings_collect_into(WinSettings *values)
         }
     }
     if (s_dlg.pages[1] && s_dlg.type_ext[0]) {
-        BrdIndentPrefs indent;
-        win_prefs_indent_for_ext_ex(values, s_dlg.type_ext,
-                                    s_dlg.type_syntax, &indent);
+        int want_tab = -1, want_mode = -1, want_vspace = -1;
         HWND tab = GetDlgItem(s_dlg.pages[1], IDC_SETTINGS_TAB_SIZE);
         LRESULT sel = tab ? SendMessageW(tab, CB_GETCURSEL, 0, 0) : CB_ERR;
-        if (sel != CB_ERR) {
-            int want = (int)SendMessageW(tab, CB_GETITEMDATA, sel, 0);
-            if (want > 0 && want != indent.tab_size)
-                win_prefs_set_indent_syntax(values, s_dlg.type_ext,
-                                            s_dlg.type_syntax, want, -1, -1);
-        }
+        if (sel != CB_ERR)
+            want_tab = (int)SendMessageW(tab, CB_GETITEMDATA, sel, 0);
         HWND mode_combo = GetDlgItem(s_dlg.pages[1],
                                      IDC_SETTINGS_INDENT_MODE);
         LRESULT msel = mode_combo
             ? SendMessageW(mode_combo, CB_GETCURSEL, 0, 0) : CB_ERR;
-        if (msel != CB_ERR) {
-            int want = (int)SendMessageW(mode_combo, CB_GETITEMDATA, msel, 0);
-            if (want >= 0 && want != (int)indent.mode)
-                win_prefs_set_indent_syntax(values, s_dlg.type_ext,
-                                            s_dlg.type_syntax, 0, want, -1);
-        }
+        if (msel != CB_ERR)
+            want_mode = (int)SendMessageW(mode_combo, CB_GETITEMDATA, msel, 0);
         HWND vspace = GetDlgItem(s_dlg.pages[1], IDC_SETTINGS_VSPACE_TYPE);
-        if (vspace) {
-            int want = IsDlgButtonChecked(s_dlg.pages[1],
-                                          IDC_SETTINGS_VSPACE_TYPE)
-                           == BST_CHECKED ? 1 : 0;
-            if (want != (indent.vspace ? 1 : 0))
-                win_prefs_set_indent_syntax(values, s_dlg.type_ext,
-                                            s_dlg.type_syntax, 0, -1, want);
-        }
+        if (vspace)
+            want_vspace = IsDlgButtonChecked(s_dlg.pages[1],
+                                             IDC_SETTINGS_VSPACE_TYPE)
+                          == BST_CHECKED ? 1 : 0;
+        win_prefs_apply_indent_choice(values, s_dlg.type_ext,
+                                      s_dlg.type_syntax, want_tab,
+                                      want_mode, want_vspace);
     }
     return true;
 }

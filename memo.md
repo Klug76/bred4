@@ -68,3 +68,15 @@
 **Тесты.** core `test_brd_doc`: `LeadingWhitespaceRunBytesAndCells` (active/clean, cap, tab_size, out-of-range). edit-suite: 12 `Edit.E5*` (spaces/tabs, mid-line, inside indent/leading tab, ws-only, selection inline/2-line, vspace, intra-tab после прогона, cap 4096, wrap multi-row exact + undo/redo, sibling caret). matrix: `k_enter_indent` (12 кейсов с `expect_doc`/`EXP`/undo), существующий sweep зелёный. perf: `Edit.MegaEnterAutoIndentCost` — 4096 пробелов + 2,35 МБ строка, ~1,96 мс, `line_cells` не растёт.
 
 **Верификация.** `build.bat Debug`; `test.bat fast` 50/50 (~18,9 с); `gate.bat` 51/51 + perf 3/3. Доки: keys.md (Enter), ARCHITECTURE §10, PLAN.md (E5 закрыт), plan_vspace_tabs (E5 закрыт). Конверсия отступов при paste по решению автора **не реализована**: оформлена отдельным этапом в PLAN.md и plan_vspace_tabs (целевой стиль до вставки, только строки с col 0, две undo-записи, общий примитив с Convert indentation). memo.md ротирован: записи 2026-11-16 до E5 — `archive/memo-full-2026-11-16b.md`.
+
+## 2026-11-16 — Аудит E1–E4, п.1: сброс per-type override
+
+**Проблема.** Диалог Settings сравнивал выбор в группе Indentation с *эффективным* значением (`win_prefs_indent_for_ext_ex`), а не с дефолтом языка. Поэтому выбор значения, равного дефолту, писал override-ключ в `[indent]`, который оставался в INI и пинил будущие изменения дефолтов. Снять ключ из UI было нельзя.
+
+**Фикс.** В `win_prefs` добавлены `win_prefs_clear_indent_syntax(fields)` (сбрасывает выбранные поля в «unset», удаляет запись из массива, если в ней больше ничего нет) и `win_prefs_apply_indent_choice(ext, syntax, tab, mode, vspace)` — единая политика UI: поле, равное `brd_indent_defaults(lang)`, очищает override; не-дефолтное пишется только если отличается от эффективного (значение из legacy wildcard не пинится). Диалог собирает три want-значения и вызывает один хелпер; дублирование резолва дефолтов убрано. Apply/OK: очистка видна в `win_prefs_equal` (exact), поэтому OK сохраняет нормализацию, даже если `win_prefs_effective_equal` не включил Apply (эффективные значения не изменились). Пустая запись не сериализуется и не создаёт шум в equality.
+
+**Тесты.** `PrefsFixture.IndentOverrideClear`: пополевое очищение, удаление пустой записи, возврат к дефолту (py: 4/auto/on), сохранение записи с highlight-настройками, идемпотентность, `win_prefs_apply_indent_choice` для не-дефолта/дефолта и отсутствие записи при выборе дефолта. Логика диалога теперь тонкая (только чтение контролов), поэтому покрыта на уровне prefs.
+
+**Верификация.** `build.bat Debug`; `test.bat fast` 50/50 (~17,9 с); `gate.bat` 51/51 + perf 3/3. Доки: keys.md (Current type/Indentation), PLAN.md (аудит п.1 закрыт), plan_vspace_tabs (п.1 закрыт).
+
+**Остаток.** Legacy wildcard-ключ (`tab.<ext>`, `indent.<ext>`) не удаляется: он общий для всех syntax одного расширения, поэтому «сброс» при его наличии упрётся в wildcard-значение. Это осознанный компромисс; exact-запись по-прежнему важнее wildcard.
