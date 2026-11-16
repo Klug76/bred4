@@ -8,6 +8,9 @@ typedef enum {
     BRD_INDENT_TABS = 2,
 } BrdIndentMode;
 
+/* Per-type tab stop range; the indent prefix buffer is this many bytes. */
+#define BRD_INDENT_TAB_SIZE_MAX 16
+
 typedef struct {
     int  tab_size;
     BrdIndentMode mode;

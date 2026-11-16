@@ -346,7 +346,8 @@ Paste обновляется по `WM_CLIPBOARDUPDATE`, Undo/Redo/Save/Cut/Copy 
 Ask / Toast, `Show line numbers`, `Highlight matching brackets`, `Syntax highlighting`,
 `Dark theme`, font size; сохраняются в `[settings]` settings.ini) и
 Current type (`.txt (default)` или ext файла): syntax policy Auto/On/Off + язык,
-группа Indentation (`Tab size` 1…16; `[indent]` `tab.<ext>@<syntax>`) и
+группа Indentation (`Tab size` 1…16; `Indent` Auto/Spaces/Tabs; `Virtual space`;
+`[indent]` `tab.`/`indent.`/`vspace.<ext>@<syntax>`) и
 группа Diagnostics (`Highlight errors`, `Show error tooltips`; `[diagnostics]`). Кнопки
 Apply/OK/Cancel: Apply применяет и сохраняет не закрывая диалог, OK — финальная дельта,
 Cancel отбрасывает изменения после последнего Apply (применённое остаётся).
@@ -670,10 +671,11 @@ triple-quote и `meta.member.access` на `.upper()`); Debug-профиль 157 
   за пределы текста, клик правее EOL, sticky-колонка на коротких строках, End одним
   тактом возвращает к реальному EOL; паддинг материализуется только при вводе/paste/Tab
   (пробелы, одна undo-запись), Enter без паддинга; выделение остаётся байтовым и
-  клампится у EOL; под wrap vspace выключен. Остаток (E4): каретка в любую клетку —
-  шаг по клеткам внутри таба и CJK/emoji, правки изнутри кластера по ближайшей границе
-  (таб — исключение, режется на пробелы). Далее E5 — автоотступ на Enter, E6 —
-  vertical selection (BLOCK). План и handoff — `docs/notes/plan_vspace_tabs_2026-11-16.md`,
+  клампится у EOL; под wrap vspace выключен. E4 закрыт (2026-11-16): каретка в любую
+  клетку (шаг по клеткам внутри таба и CJK/emoji), правки изнутри — по ближайшей
+  границе, таб режется на пробелы при вводе/Tab/Enter/overwrite, Delete удаляет кластер
+  под кареткой; persist клетки. Далее E5 — автоотступ на Enter, E6 — vertical selection
+  (BLOCK). План и handoff — `docs/notes/plan_vspace_tabs_2026-11-16.md`,
   `docs/notes/handoff_e3_vspace_2026-11-16.md`.
 - Мультикурсор VS-стиля (Т14): ось кареток поверх блочной селекции, вставка/удаление
   на всех строках, блочный копипаст (строка → на все каретки, прямоугольник → колонкой),

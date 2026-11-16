@@ -113,6 +113,20 @@ uint32_t brd_grid_cell_to_byte(const BrdDeriv *d, uint32_t cell);
  * mid-inclusive half rule. Anchors the windowed map at the goal. */
 uint32_t brd_grid_col_of_cell(BrdDoc *doc, int row, int32_t cell);
 
+/* Cluster covering `cell` (start cell included), for the E4 cell-first
+ * caret: kind is BRD_CLUSTER_TAB for a tab. False at EOL, past the line
+ * and when the windowed map cannot resolve the cell. */
+typedef struct {
+    uint32_t byte_off;
+    uint32_t byte_len;
+    uint32_t first_cell;
+    uint32_t cells;
+    uint8_t  kind;
+} BrdGridCluster;
+
+bool brd_grid_cluster_at_cell(BrdDoc *doc, int row, int32_t cell,
+                              BrdGridCluster *out);
+
 /* ── debug seams ─────────────────────────────────────────────────────── */
 
 /* Cumulative cost of the long-line walk paths; the platform logs the

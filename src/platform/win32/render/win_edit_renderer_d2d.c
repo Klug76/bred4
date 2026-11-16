@@ -6,6 +6,7 @@
 #include "platform/win32/d2d_com/win_d2d_wrap.h"
 #include "platform/win32/win_log.h"
 #include "core/brd_grid.h"
+#include "core/brd_cluster.h"
 #include "core/brd_eaw.h"
 #include "core/brd_sesc.h"
 #include "core/brd_wrap.h"
@@ -1360,10 +1361,28 @@ static void caret_geom(EditRenderer *r, const BrdView *view,
         return;
     }
     if (!view_wrap(view) && view->vspace && view->caret_cell >= 0) {
-        *out_x = origin_x(r, view)
-               + (float)(((double)view->caret_cell - (double)view->h_scroll)
-                         * (double)r->cell_w);
-        *out_w = r->cell_w;
+        double x = origin_x(r, view)
+                 + ((double)view->caret_cell - (double)view->h_scroll)
+                   * (double)r->cell_w;
+        float w = r->cell_w;
+        if (view->overwrite && view->doc) {
+            /* The block covers the cluster that the next overwrite
+             * replaces; an intra-tab cell is one split cell. */
+            BrdGridCluster cl;
+            if (brd_grid_cluster_at_cell(view->doc, view->caret_row,
+                                         view->caret_cell, &cl)) {
+                bool intra_tab = cl.kind == BRD_CLUSTER_TAB
+                    && view->caret_cell > (int32_t)cl.first_cell;
+                if (!intra_tab) {
+                    x = origin_x(r, view)
+                      + ((double)cl.first_cell - (double)view->h_scroll)
+                        * (double)r->cell_w;
+                    w = (float)cl.cells * r->cell_w;
+                }
+            }
+        }
+        *out_x = (float)x;
+        *out_w = w;
         return;
     }
     RowCache *c = NULL;

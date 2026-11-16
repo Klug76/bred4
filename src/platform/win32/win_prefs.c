@@ -297,7 +297,7 @@ bool win_prefs_set_indent_syntax(WinSettings *s, const char *ext,
                                  int indent_mode, int vspace)
 {
     if (!s || !ext) return false;
-    if (tab_size < 0 || tab_size > 16) return false;
+    if (tab_size < 0 || tab_size > BRD_INDENT_TAB_SIZE_MAX) return false;
     if (indent_mode < -1 || indent_mode > BRD_INDENT_TABS) return false;
     if (vspace < -1 || vspace > 1) return false;
     if (tab_size == 0 && indent_mode < 0 && vspace < 0) return false;
@@ -480,7 +480,7 @@ static bool parse_settings(WinSettings *out, const char *text, size_t len)
                                    ext, syntax)) {
                     int32_t v;
                     if (brd_ini_parse_i32(line.value, line.value_len, &v)
-                        && v >= 1 && v <= 16)
+                        && v >= 1 && v <= BRD_INDENT_TAB_SIZE_MAX)
                         win_prefs_set_indent_syntax(out, ext, syntax,
                                                     (int)v, -1, -1);
                 }

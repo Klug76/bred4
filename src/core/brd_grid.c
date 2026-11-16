@@ -492,6 +492,27 @@ uint32_t brd_grid_cell_to_byte(const BrdDeriv *d, uint32_t cell)
     return cell < e->first_cell + e->cells ? e->byte_off : UINT32_MAX;
 }
 
+/* Last map entry whose start cell is <= cell, provided the cell falls
+ * inside it. The caller has already range-checked row/cell. */
+static const BrdCmapEntry *cmap_entry_at_cell(BrdDoc *doc, int row,
+                                              int32_t cell)
+{
+    if (cell < 0 || row < 0 || row >= doc->line_count) return NULL;
+    if ((uint32_t)cell >= brd_grid_line_cells(doc, row)) return NULL;
+    BrdDeriv *d = brd_grid_ensure_map(doc, row, (uint32_t)cell, 0);
+    if (!d || d->count == 0) return NULL;
+    uint32_t lo = 0, hi = d->count;
+    while (lo < hi) {
+        uint32_t mid = (lo + hi) / 2;
+        if (d->clusters[mid].first_cell <= (uint32_t)cell) lo = mid + 1;
+        else                                               hi = mid;
+    }
+    if (lo == 0) return NULL;
+    const BrdCmapEntry *e = &d->clusters[lo - 1];
+    if ((uint32_t)cell >= e->first_cell + e->cells) return NULL;
+    return e;
+}
+
 uint32_t brd_grid_col_of_cell(BrdDoc *doc, int row, int32_t cell)
 {
     if (cell <= 0) return 0;
@@ -502,16 +523,21 @@ uint32_t brd_grid_col_of_cell(BrdDoc *doc, int row, int32_t cell)
 
     /* anchor the map window at the goal: [cell-1024, cell+256] always
      * covers the (much narrower) cluster containing it */
-    BrdDeriv *d = brd_grid_ensure_map(doc, row, (uint32_t)cell, 0);
-    if (!d || d->count == 0) return UINT32_MAX;
-
-    uint32_t lo = 0, hi = d->count;
-    while (lo < hi) {
-        uint32_t mid = (lo + hi) / 2;
-        if (d->clusters[mid].first_cell <= (uint32_t)cell) lo = mid + 1;
-        else                                               hi = mid;
-    }
-    if (lo == 0) return UINT32_MAX;
-    const BrdCmapEntry *e = &d->clusters[lo - 1];
+    const BrdCmapEntry *e = cmap_entry_at_cell(doc, row, cell);
+    if (!e) return UINT32_MAX;
     return brd_cmap_byte_at(e, (uint32_t)cell);
+}
+
+bool brd_grid_cluster_at_cell(BrdDoc *doc, int row, int32_t cell,
+                              BrdGridCluster *out)
+{
+    if (!out) return false;
+    const BrdCmapEntry *e = cmap_entry_at_cell(doc, row, cell);
+    if (!e) return false;
+    out->byte_off   = e->byte_off;
+    out->byte_len   = e->byte_len;
+    out->first_cell = e->first_cell;
+    out->cells      = e->cells;
+    out->kind       = e->kind;
+    return true;
 }

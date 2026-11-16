@@ -384,6 +384,8 @@ void brd_doc_set_tab_size(BrdDoc *doc, int tab_size)
 {
     if (!doc) return;
     if (tab_size < 1) tab_size = 1;
+    if (tab_size > BRD_INDENT_TAB_SIZE_MAX)
+        tab_size = BRD_INDENT_TAB_SIZE_MAX;
     if (doc->tab_size == tab_size) return;
     doc->tab_size = tab_size;
     for (int row = 0; row < doc->line_count; row++) {
@@ -1847,7 +1849,7 @@ bool brd_doc_indent_range(BrdDoc *doc, int r0, int r1, bool outdent,
         }
     }
 
-    uint8_t prefix[16];
+    uint8_t prefix[BRD_INDENT_TAB_SIZE_MAX];
     uint32_t prefix_len = 1;
     if (brd_doc_indent_spaces(doc, r0)) {
         prefix_len = doc->tab_size > 0 ? (uint32_t)doc->tab_size : 1;

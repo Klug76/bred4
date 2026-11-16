@@ -689,18 +689,25 @@ void set_caret_cell(EditState *st, int row, int32_t cell, int byte_col,
     int len = (int)brd_doc_line_len(v->doc, row);
     int32_t cells = (int32_t)brd_grid_line_cells(v->doc, row);
 
-    if (cell < cells) {
-        int col = byte_col;
-        if (col < 0 || col > len) col = col_of_cell(st, row, cell);
-        set_caret(st, row, col < 0 ? len : col, update_goal);
-        return;
-    }
     if (cell < 0) cell = 0;
-    if (byte_col < 0 || byte_col > len) byte_col = len;
+    bool keep_cell = v->vspace && !wrap_on(st);
+    if (cell < cells) {
+        if (!keep_cell) {
+            int col = byte_col;
+            if (col < 0 || col > len) col = col_of_cell(st, row, cell);
+            set_caret(st, row, col < 0 ? len : col, update_goal);
+            return;
+        }
+        if (byte_col < 0 || byte_col > len)
+            byte_col = col_of_cell(st, row, cell);
+        if (byte_col < 0) byte_col = len;
+    } else if (byte_col < 0 || byte_col > len) {
+        byte_col = len;
+    }
     v->caret_row  = row;
     v->caret_col  = byte_col;
     v->caret_cell = cell;
-    v->caret_voff = cell - cells;
+    v->caret_voff = cell > cells ? cell - cells : 0;
     v->caret_affinity = BRD_WRAP_AFFINITY_START;
     if (update_goal) goal_of_caret(st);
     bracket_refresh(st);
@@ -1022,6 +1029,7 @@ void drop_block(EditState *st)
     if (v->sel_mode != BRD_SEL_BLOCK) return;
     brd_view_clear_selection(v);
     v->caret_cell = -1;
+    v->caret_voff = 0;
 }
 
 /* Active corner (row, cell) → byte offset for edits/status. */
@@ -1035,6 +1043,7 @@ void block_set_active(EditState *st, int row, int32_t cell)
 
     v->caret_row  = row;
     v->caret_cell = cell;
+    v->caret_voff = 0;
     BrdDeriv *d = brd_grid_ensure_map(doc, row,
         cell > 0 ? (uint32_t)cell - 1u : 0u, 2u);
     uint32_t byte = d ? brd_grid_cell_to_byte(d, (uint32_t)cell) : UINT32_MAX;
@@ -1123,6 +1132,7 @@ void restore_sel_state(EditState *st, const BrdOpSelSnap *src)
         v->caret_row  = s.caret_row;
         v->caret_col  = s.caret_col;
         v->caret_cell = s.caret_cell;
+        v->caret_voff = 0;
         v->caret_affinity = s.caret_affinity == BRD_WRAP_AFFINITY_END
             ? BRD_WRAP_AFFINITY_END : BRD_WRAP_AFFINITY_START;
         return;

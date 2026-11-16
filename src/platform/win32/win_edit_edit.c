@@ -309,6 +309,71 @@ void edit_txn_finish(EditTxn *tx, const BrdEditInfo *ins_note,
 
 /* ── typing ────────────────────────────────────────────────────────── */
 
+/* Cluster strictly under the caret cell (not at its left edge): a cell
+ * inside a tab or a wide cluster. Requires the E4 cell-first caret. */
+bool caret_cluster_strict(EditState *st, int row, BrdGridCluster *out)
+{
+    BrdView *v = &st->view;
+    if (!v->vspace || wrap_on(st) || v->caret_cell < 0
+        || v->sel_mode == BRD_SEL_BLOCK)
+        return false;
+    BrdGridCluster cl;
+    if (!brd_grid_cluster_at_cell(v->doc, row, v->caret_cell, &cl))
+        return false;
+    if (v->caret_cell <= (int32_t)cl.first_cell) return false;
+    if (out) *out = cl;
+    return true;
+}
+
+/* Replace a tab cluster with prefix spaces, `payload` and suffix spaces in
+ * ONE undo step; the caret lands right after the payload. Typing, Tab and
+ * overwrite inside a tab all use it (Delphi splits the tab to keep the
+ * alignment). */
+static void replace_tab_edit(EditState *st, int row,
+                             const BrdGridCluster *cl,
+                             uint32_t prefix, const uint8_t *payload,
+                             uint32_t payload_len, uint32_t suffix)
+{
+    BrdView *v = &st->view;
+    BrdDoc *doc = v->doc;
+    size_t total = (size_t)prefix + payload_len + suffix;
+    if ((uint64_t)payload_len + prefix + suffix > UINT32_MAX) return;
+    uint8_t *buf = (uint8_t *)malloc(total ? total : 1);
+    if (!buf) {
+        brd_oom_report("malloc", "win_edit.tab.split", total, NULL);
+        return;
+    }
+    memset(buf, ' ', (size_t)prefix);
+    if (payload_len) memcpy(buf + prefix, payload, payload_len);
+    memset(buf + prefix + payload_len, ' ', (size_t)suffix);
+
+    EditTxn tx;
+    edit_txn_begin(&tx, st, sel_snap_of(st), false, true);
+    BrdEditInfo del;
+    bool del_ok = brd_doc_delete_fwd(doc, row, (int)cl->byte_off,
+                                     (int)cl->byte_len, &del);
+    BrdEditInfo ins;
+    int nr = row, nc = (int)cl->byte_off;
+    bool ins_ok = false;
+    if (del_ok)
+        ins_ok = brd_doc_insert_bytes(doc, row, (int)cl->byte_off, buf,
+                                      (uint32_t)total, &ins, &nr, &nc);
+    edit_txn_end(&tx);
+    free(buf);
+    if (!ins_ok) {
+        win_log(WIN_LOG_ERROR, "tab split: edit failed");
+        if (del_ok) {
+            notify_doc_changed(st, &del);
+            after_edit(st, row, (int)cl->byte_off);
+        }
+        return;
+    }
+    del.next = &ins;
+    nc -= (int)suffix;
+    if (nc < (int)cl->byte_off) nc = (int)cl->byte_off;
+    edit_txn_finish(&tx, &del, nr, nc, false);
+}
+
 void type_cp(EditState *st, uint32_t cp)
 {
     LARGE_INTEGER ptc = { 0 };
@@ -360,6 +425,41 @@ void type_cp(EditState *st, uint32_t cp)
             win_log(WIN_LOG_INFO, "prof: type_cp %.1f ms",
                     win_log_prof_ms(ptc));
         return;
+    }
+
+    /* E4: inside a multi-cell cluster. A tab is split at the caret cell;
+     * a wide glyph is replaced whole in overwrite mode and inserted at its
+     * nearest byte edge otherwise (col_of_cell already snapped it). */
+    BrdGridCluster cl;
+    if (!v->has_selection && caret_cluster_strict(st, row, &cl)) {
+        int32_t off = v->caret_cell - (int32_t)cl.first_cell;
+        if (cl.kind == BRD_CLUSTER_TAB) {
+            uint8_t cp_bytes[8];
+            int cp_len = brd_sesc_put_cp(cp_bytes, cp);
+            if (cp_len <= 0) cp_len = brd_sesc_put_cp(cp_bytes, 0xFFFDu);
+            int32_t suffix = v->overwrite
+                ? (int32_t)cl.cells - off - 1
+                : (int32_t)cl.cells - off;
+            if (suffix < 0) suffix = 0;
+            replace_tab_edit(st, row, &cl, (uint32_t)off, cp_bytes,
+                             (uint32_t)cp_len, (uint32_t)suffix);
+            return;
+        }
+        if (v->overwrite) {
+            EditTxn vtx;
+            edit_txn_begin(&vtx, st, sel_snap_of(st), true, false);
+            BrdEditInfo vei;
+            int vnr = row, vnc = col;
+            bool vok = brd_doc_overwrite_cp(doc, row, (int)cl.byte_off, cp,
+                                            &vei, &vnr, &vnc);
+            edit_txn_end(&vtx);
+            if (!vok) {
+                win_log(WIN_LOG_ERROR, "type: edit failed");
+                return;
+            }
+            edit_txn_finish(&vtx, &vei, vnr, vnc, false);
+            return;
+        }
     }
 
     EditTxn tx;
@@ -419,6 +519,51 @@ void type_enter(EditState *st)
     int nr = row, nc = col;
     bool ok;
     note_caret_cell(st);
+
+    /* E4: Enter inside a tab materializes the tab as spaces, then breaks
+     * the line at the caret cell; one undo step. */
+    BrdGridCluster cl;
+    if (!v->has_selection && caret_cluster_strict(st, row, &cl)
+        && cl.kind == BRD_CLUSTER_TAB) {
+        int32_t off = v->caret_cell - (int32_t)cl.first_cell;
+        size_t nsp = cl.cells;
+        uint8_t *spaces = (uint8_t *)malloc(nsp ? nsp : 1);
+        if (!spaces) {
+            brd_oom_report("malloc", "win_edit.enter.tab", nsp, NULL);
+            return;
+        }
+        memset(spaces, ' ', nsp);
+        EditTxn tx;
+        edit_txn_begin(&tx, st, sel_snap_of(st), false, true);
+        BrdEditInfo del, ins, ent;
+        bool del_ok = brd_doc_delete_fwd(doc, row, (int)cl.byte_off,
+                                         (int)cl.byte_len, &del);
+        int ir = row, ic = (int)cl.byte_off;
+        bool ins_ok = del_ok
+            && brd_doc_insert_bytes(doc, row, (int)cl.byte_off, spaces,
+                                    (uint32_t)nsp, &ins, &ir, &ic);
+        bool ent_ok = ins_ok
+            && brd_doc_enter(doc, row, (int)cl.byte_off + (int)off,
+                             &ent, &nr, &nc);
+        edit_txn_end(&tx);
+        free(spaces);
+        if (!ent_ok) {
+            win_log(WIN_LOG_ERROR, "enter: edit failed");
+            if (ins_ok) {
+                del.next = &ins;
+                notify_doc_changed(st, &del);
+                after_edit(st, ir, ic);
+            } else if (del_ok) {
+                notify_doc_changed(st, &del);
+                after_edit(st, row, (int)cl.byte_off);
+            }
+            return;
+        }
+        del.next = &ins;
+        ins.next = &ent;
+        edit_txn_finish(&tx, &del, nr, nc, false);
+        return;
+    }
 
     EditTxn tx;
     edit_txn_begin(&tx, st, sel_snap_of(st), true, v->has_selection);
@@ -523,6 +668,24 @@ static void tab_insert_spaces(EditState *st)
     int row = v->caret_row, col = v->caret_col;
     int tab_size = doc->tab_size > 0 ? doc->tab_size : 1;
 
+    /* E4: inside a tab the tab is split at the caret cell and the stop is
+     * counted from that cell; one undo step, alignment preserved. */
+    BrdGridCluster cl;
+    if (!v->has_selection && caret_cluster_strict(st, row, &cl)
+        && cl.kind == BRD_CLUSTER_TAB) {
+        int32_t off = v->caret_cell - (int32_t)cl.first_cell;
+        int32_t suffix = (int32_t)cl.cells - off;
+        if (suffix < 0) suffix = 0;
+        int n = tab_size - (int)(v->caret_cell % tab_size);
+        if (n < 1) n = tab_size;
+        uint8_t spaces[16];
+        if (n > (int)sizeof spaces) n = (int)sizeof spaces;
+        memset(spaces, ' ', (size_t)n);
+        replace_tab_edit(st, row, &cl, (uint32_t)off, spaces,
+                         (uint32_t)n, (uint32_t)suffix);
+        return;
+    }
+
     /* Virtual space: the padding up to the caret cell is materialized first,
      * then the tab stop is counted from that cell; both go in one doc edit
      * (one undo step). Padding is always spaces, like typing and paste. */
@@ -554,7 +717,7 @@ static void tab_insert_spaces(EditState *st)
         row = v->caret_row;
         col = v->caret_col;
     }
-    uint32_t cell = v->caret_cell >= 0
+    uint32_t cell = pad > 0
         ? (uint32_t)v->caret_cell
         : brd_grid_cell_of_col(doc, row, (uint32_t)col);
     int n = tab_size - (int)(cell % (uint32_t)tab_size);
@@ -675,6 +838,22 @@ static void delete_fwd(EditState *st)
     }
 
     int row = v->caret_row, col = v->caret_col;
+
+    /* E4: Delete removes the whole cluster under the caret (tab or wide
+     * glyph) — the glyph is never cut. */
+    BrdGridCluster cl;
+    if (caret_cluster_strict(st, row, &cl)) {
+        BrdEditInfo del;
+        if (!brd_doc_delete_fwd(doc, row, (int)cl.byte_off,
+                                (int)cl.byte_len, &del)) {
+            win_log(WIN_LOG_ERROR, "delete: edit failed");
+            return;
+        }
+        wrap_note_edit(st, &del);
+        after_edit(st, row, (int)cl.byte_off);
+        notify_doc_changed(st, &del);
+        return;
+    }
     if (col >= (int)caret_line_len(st) && row >= v->doc->line_count - 1)
         return;
 

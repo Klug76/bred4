@@ -262,6 +262,7 @@ void set_caret(EditState *st, int row, int col, bool update_goal);
 void set_caret_cell(EditState *st, int row, int32_t cell, int byte_col,
                     bool update_goal);
 bool caret_is_virtual(EditState *st);
+bool caret_cluster_strict(EditState *st, int row, BrdGridCluster *out);
 void bracket_refresh(EditState *st);
 void ensure_caret_visible(EditState *st);
 bool caret_in_viewport(EditState *st);
