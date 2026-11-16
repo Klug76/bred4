@@ -39,19 +39,19 @@ BEGIN
                     WS_TABSTOP,230,28,52,10
 END
 
-IDD_SETTINGS DIALOGEX 0, 0, 360, 240
+IDD_SETTINGS DIALOGEX 0, 0, 360, 276
 STYLE DS_SETFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION |
       WS_SYSMENU
 FONT 8, "MS Shell Dlg", 400, 0, 0x1
 BEGIN
-    LISTBOX         IDC_SETTINGS_SECTIONS,7,7,100,204,LBS_NOTIFY |
+    LISTBOX         IDC_SETTINGS_SECTIONS,7,7,100,240,LBS_NOTIFY |
                     LBS_NOINTEGRALHEIGHT | WS_VSCROLL | WS_BORDER |
                     WS_TABSTOP
     CONTROL         "",IDC_SETTINGS_PAGE_AREA,"Static",SS_ETCHEDFRAME,
-                    113,7,240,204
-    DEFPUSHBUTTON   "OK",IDOK,247,218,50,14
-    PUSHBUTTON      "Cancel",IDCANCEL,301,218,52,14
-    PUSHBUTTON      "Apply",IDC_SETTINGS_APPLY,193,218,50,14
+                    113,7,240,240
+    DEFPUSHBUTTON   "OK",IDOK,247,254,50,14
+    PUSHBUTTON      "Cancel",IDCANCEL,301,254,52,14
+    PUSHBUTTON      "Apply",IDC_SETTINGS_APPLY,193,254,50,14
 END
 
 IDD_SETTINGS_APP DIALOGEX 0, 0, 240, 204
@@ -84,45 +84,42 @@ BEGIN
                     CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
 END
 
-IDD_SETTINGS_DEFAULTS DIALOGEX 0, 0, 240, 204
-STYLE DS_SETFONT | DS_CONTROL | WS_CHILD
-FONT 8, "MS Shell Dlg", 400, 0, 0x1
-BEGIN
-    LTEXT           "Options for file types without their own settings.",
-                    IDC_STATIC,4,4,232,10
-    CONTROL         "Virtual space",IDC_SETTINGS_VSPACE_DEF,"Button",
-                    BS_AUTOCHECKBOX | WS_DISABLED | WS_TABSTOP,4,20,232,12
-    LTEXT           "Not implemented yet.",IDC_STATIC,20,34,216,10
-END
-
-IDD_SETTINGS_TYPE DIALOGEX 0, 0, 240, 204
+IDD_SETTINGS_TYPE DIALOGEX 0, 0, 240, 240
 STYLE DS_SETFONT | DS_CONTROL | WS_CHILD
 FONT 8, "MS Shell Dlg", 400, 0, 0x1
 BEGIN
     LTEXT           "",IDC_SETTINGS_TYPE_LABEL,4,4,232,12
-    LTEXT           "Options for this file type; unset values inherit from Defaults.",
-                    IDC_STATIC,4,18,232,20
+    LTEXT           "Options for this file type; values not set here use the language defaults.",
+                    IDC_STATIC,4,18,232,10
+    CONTROL         "Indentation",IDC_STATIC,"Button",BS_GROUPBOX,
+                    4,32,232,48
+    LTEXT           "Tab size:",IDC_SETTINGS_INDENT_LABEL,12,46,40,10
+    COMBOBOX        IDC_SETTINGS_TAB_SIZE,56,44,50,80,
+                    CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT           "Indent:",IDC_STATIC,116,46,30,10
+    COMBOBOX        IDC_SETTINGS_INDENT_MODE,148,44,84,80,
+                    CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
     CONTROL         "Virtual space",IDC_SETTINGS_VSPACE_TYPE,"Button",
-                    BS_AUTOCHECKBOX | WS_DISABLED | WS_TABSTOP,4,40,232,12
+                    BS_AUTOCHECKBOX | WS_DISABLED | WS_TABSTOP,12,60,216,10
     CONTROL         "Syntax highlighting",IDC_STATIC,"Button",BS_GROUPBOX,
-                    4,52,232,92
+                    4,88,232,92
     CONTROL         "Auto (file name or first line)",IDC_SETTINGS_HL_AUTO,
                     "Button",BS_AUTORADIOBUTTON | WS_GROUP | WS_TABSTOP,
-                    12,66,216,10
+                    12,102,216,10
     CONTROL         "On:",IDC_SETTINGS_HL_ON,"Button",BS_AUTORADIOBUTTON,
-                    12,80,22,10
-    COMBOBOX        IDC_SETTINGS_HL_LANG,38,78,190,80,
+                    12,116,22,10
+    COMBOBOX        IDC_SETTINGS_HL_LANG,38,114,190,80,
                     CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
     CONTROL         "Off (plain text)",IDC_SETTINGS_HL_OFF,"Button",
-                    BS_AUTORADIOBUTTON,12,94,216,10
+                    BS_AUTORADIOBUTTON,12,130,216,10
     LTEXT           "Per-type choice overrides the global switch; Auto keeps the file name/first-line detection.",
-                    IDC_STATIC,12,110,218,24
+                    IDC_STATIC,12,146,218,24
     CONTROL         "Diagnostics",IDC_STATIC,"Button",BS_GROUPBOX,
-                    4,148,232,52
+                    4,184,232,52
     CONTROL         "Highlight errors",IDC_SETTINGS_DIAG_ERRORS,"Button",
-                    BS_AUTOCHECKBOX | WS_TABSTOP,12,160,216,10
+                    BS_AUTOCHECKBOX | WS_TABSTOP,12,196,216,10
     CONTROL         "Show error tooltips",IDC_SETTINGS_DIAG_TOOLTIPS,"Button",
-                    BS_AUTOCHECKBOX | WS_TABSTOP,12,174,216,10
+                    BS_AUTOCHECKBOX | WS_TABSTOP,12,210,216,10
     LTEXT           "Applies when the type's language has a validator.",
-                    IDC_STATIC,12,188,216,10
+                    IDC_STATIC,12,224,216,10
 END

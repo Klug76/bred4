@@ -102,14 +102,15 @@ typedef struct {
 } BrdClusterHit;
 
 /* Walks clusters from a known boundary to target_byte and reports the
- * cluster containing it. When `marks` is non-NULL, every passed cluster
- * boundary is offered to the landmark list. max_clusters == UINT32_MAX
- * disables the budget; a budget failure returns false with *out_walked
- * telling how many clusters were attempted. */
+ * cluster containing it. tab_size is the tab stop width (>= 1). When
+ * `marks` is non-NULL, every passed cluster boundary is offered to the
+ * landmark list. max_clusters == UINT32_MAX disables the budget; a budget
+ * failure returns false with *out_walked telling how many clusters were
+ * attempted. */
 bool brd_cluster_walk(const BrdLineBytes *lb,
                       uint32_t seed_byte, uint32_t seed_cell,
                       uint32_t target_byte, uint32_t max_clusters,
-                      BrdDeriv *marks, BrdClusterHit *out,
+                      int tab_size, BrdDeriv *marks, BrdClusterHit *out,
                       uint32_t *out_walked);
 
 /* Nearest verified seed at or before col: checkpoint, then a landmark of

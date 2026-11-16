@@ -79,6 +79,7 @@ typedef struct {
     uint32_t font_version;
     uint32_t lex_id;        /* attachment id; 0 = highlighting off */
     uint32_t span_gen;      /* tier-A publish generation; 0 = tier B */
+    uint32_t tab_size;
     uint32_t line_len;
     uint32_t line_cells;
     bool     covers_end;   /* the slice includes the line's last cluster */
@@ -118,6 +119,7 @@ typedef struct {
     uint32_t font_version;
     uint32_t lex_id;
     uint32_t span_gen;
+    uint32_t tab_size;
 } RowKey;
 
 struct EditRenderer {
@@ -495,6 +497,7 @@ static uint32_t row_key_hash(const RowKey *k)
     MIX32(k->font_version);
     MIX32(k->lex_id);
     MIX32(k->span_gen);
+    MIX32(k->tab_size);
 #undef MIX32
     return h;
 }
@@ -509,7 +512,8 @@ static bool row_key_eq(const RowCache *c, const RowKey *k)
         && c->invis        == k->invis
         && c->font_version == k->font_version
         && c->lex_id       == k->lex_id
-        && c->span_gen     == k->span_gen;
+        && c->span_gen     == k->span_gen
+        && c->tab_size     == k->tab_size;
 }
 
 static void row_key_of(const RowCache *c, RowKey *k)
@@ -523,6 +527,7 @@ static void row_key_of(const RowCache *c, RowKey *k)
     k->font_version = c->font_version;
     k->lex_id      = c->lex_id;
     k->span_gen    = c->span_gen;
+    k->tab_size    = c->tab_size;
 }
 
 static void lru_unlink(EditRenderer *r, uint32_t i)
@@ -731,6 +736,7 @@ static RowCache *ensure_row_cache_at(EditRenderer *r, const BrdView *view,
         .font_version = r->font_version,
         .lex_id       = brd_lex_state_id(view->doc),
         .span_gen     = brd_lex_row_span_gen(view->doc, row),
+        .tab_size     = (uint32_t)view->doc->tab_size,
     };
 
     uint32_t idx = 0;
@@ -789,6 +795,7 @@ static RowCache *ensure_row_cache_at(EditRenderer *r, const BrdView *view,
     c->font_version = key.font_version;
     c->lex_id       = key.lex_id;
     c->span_gen     = key.span_gen;
+    c->tab_size     = key.tab_size;
     c->line_len     = lb.len;
     c->line_cells   = brd_grid_line_cells(view->doc, row);
     c->covers_end   = off + len == lb.len;
@@ -815,7 +822,8 @@ static RowCache *ensure_row_cache_at(EditRenderer *r, const BrdView *view,
             return NULL;
 
         uint32_t n = win_edit_glyphs_build(
-            lb.ptr + off, len, d->clusters[lo].first_cell, c->invis,
+            lb.ptr + off, len, view->doc->tab_size,
+            d->clusters[lo].first_cell, c->invis,
             c->u16, c->u16_cap, c->slice_cl, n_cl);
         if (n != n_cl) {
             win_log(WIN_LOG_DEBUG,

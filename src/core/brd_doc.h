@@ -6,6 +6,7 @@
 #include "brd_gap.h"
 #include "brd_sesc.h"
 #include "brd_history.h"
+#include "brd_indent.h"
 
 /*
  * brd_doc.h — editable document layer.
@@ -138,6 +139,8 @@ typedef struct {
     int        line_count;
     uint32_t   content_version;  /* bumped by every content change   */
     uint32_t   escape_count;     /* live byte escapes in the document */
+    int        tab_size;         /* tab stop width in cells (>= 1)      */
+    uint8_t    indent_mode;      /* BrdIndentMode                       */
     uint32_t   max_cells;         /* widest line in cells; grow-sync,
                                    * background shrink (render ms)   */
     int        max_cells_row;     /* argmax row; -1 = unknown        */
@@ -266,6 +269,17 @@ uint32_t     brd_doc_snap_col(BrdDoc *doc, int row, uint32_t col);
  * renderer window. */
 uint32_t     brd_doc_col_step(BrdDoc *doc, int row, uint32_t col, int dir);
 
+/* Change the tab stop width (clamped to >= 1): every line's cells and
+ * deriv caches go stale, checkpoints are dropped, max_cells is re-primed. */
+void         brd_doc_set_tab_size(BrdDoc *doc, int tab_size);
+
+/* Indent with spaces, tabs, or the detected dominant style (Auto). */
+void         brd_doc_set_indent_mode(BrdDoc *doc, BrdIndentMode mode);
+
+/* Effective indent style for `row`: the explicit mode, or the dominant
+ * style of the line and its immediate neighbours (ties pick tabs). */
+bool         brd_doc_indent_spaces(BrdDoc *doc, int row);
+
 /* Move a point past a cluster it was merged into: when the codepoint at
  * `col` joins left (Extend/ZWJ/RI), return that cluster's end. */
 uint32_t     brd_doc_join_col(BrdDoc *doc, int row, uint32_t col);
@@ -332,7 +346,7 @@ bool brd_doc_insert_block(BrdDoc *doc, int row, uint32_t col,
 
 /* Indent/outdent every row in [r0, r1] as ONE history op:
  *   indent  — insert one TAB at col 0;
- *   outdent — remove one leading TAB, else up to BRD_TAB_SIZE spaces.
+ *   outdent — remove one leading TAB, else up to tab_size spaces.
  * deltas receives the signed byte change of every row (r1-r0+1 entries).
  * Rows whose delta is 0 stay clean. caret_row/col describe the pane caret
  * before the edit; the returned op stores the shifted caret for undo/redo

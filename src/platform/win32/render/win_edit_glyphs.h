@@ -20,10 +20,11 @@ typedef struct {
 } BrdDisplayCluster;
 
 /* Build the UTF-16 display text for a cluster-aligned internal byte range.
- * cell_col is the cell coordinate of the range start (tab stops). The
- * substitutions are one UTF-16 unit each. Returns the cluster count, or 0
- * when out16/out capacity is too small. */
+ * tab_size is the tab stop width, cell_col the cell coordinate of the
+ * range start. The substitutions are one UTF-16 unit each. Returns the
+ * cluster count, or 0 when out16/out capacity is too small. */
 uint32_t win_edit_glyphs_build(const uint8_t *text, uint32_t len,
-                               uint32_t cell_col, bool show_invis,
+                               int tab_size, uint32_t cell_col,
+                               bool show_invis,
                                uint16_t *out16, uint32_t out16_cap,
                                BrdDisplayCluster *out, uint32_t max);

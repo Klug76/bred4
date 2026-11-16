@@ -116,6 +116,29 @@ static bool diag_policy_apply(void)
                                              BRD_DIAG_MAX_SPANS_DEFAULT);
 }
 
+/* Per-type indentation for the current document; a manual language
+ * overrides the detected one, like the diagnostics policy. */
+static void indent_policy_apply(void)
+{
+    if (!g_session.doc) return;
+    char utf8[MAX_PATH * 3] = "";
+    if (g_session.meta.path[0])
+        WideCharToMultiByte(CP_UTF8, 0, g_session.meta.path, -1, utf8,
+                            (int)sizeof(utf8), NULL, NULL);
+    const char *path = utf8[0] ? utf8 : "untitled.txt";
+    BrdLang syntax_lang = g_session.meta.lang[0]
+        ? brd_lang_from_name(g_session.meta.lang)
+        : g_session.auto_lang;
+    BrdIndentPrefs indent;
+    win_prefs_indent_for_path_ex(win_prefs_get(), path,
+                                 brd_lang_name(syntax_lang), &indent);
+    for (int i = 0; i < 2; i++) {
+        if (!g_panes[i]) continue;
+        win_edit_set_tab_size(g_panes[i], indent.tab_size);
+        win_edit_set_indent_mode(g_panes[i], indent.mode);
+    }
+}
+
 void panes_set_doc(BrdDoc *doc)
 {
     /* The policy may override the install-pass language; settle it before
@@ -124,6 +147,7 @@ void panes_set_doc(BrdDoc *doc)
     diag_policy_apply();
     for (int i = 0; i < 2; i++)
         if (g_panes[i]) win_edit_set_doc(g_panes[i], doc);
+    indent_policy_apply();
     win_ui_apply_all(&g_ui, g_panes, g_split_on);
 }
 
@@ -131,6 +155,7 @@ void win_main_apply_language_policy(void)
 {
     highlight_policy_apply();
     diag_policy_apply();
+    indent_policy_apply();
     syntax_menu_update_state();
     for (int i = 0; i < 2; i++) {
         if (!g_panes[i]) continue;
@@ -707,6 +732,7 @@ static bool settings_apply(const WinSettings *old, const WinSettings *s)
             }
         }
     }
+    indent_policy_apply();
     if (hl_changed) {
         for (int i = 0; i < 2; i++)
             if (g_panes[i])

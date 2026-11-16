@@ -102,7 +102,7 @@ static bool rebuild_map(BrdDoc *doc, int row, BrdDeriv *d,
     uint32_t      old_count = d->count;
     bool old_usable = old && old_count > 0
         && d->version == doc->content_version
-        && d->tab_size == BRD_TAB_SIZE;
+        && d->tab_size == doc->tab_size;
     if (d->version != doc->content_version)
         mark_clear(d);   /* landmarks died with the edited content     */
 
@@ -150,11 +150,11 @@ static bool rebuild_map(BrdDoc *doc, int row, BrdDeriv *d,
     d->whole     = false;
     d->all_simple = true;
     d->version   = doc->content_version;
-    d->tab_size  = BRD_TAB_SIZE;
+    d->tab_size  = doc->tab_size;
 
     BrdCluster c;
     while (off < lb.len
-           && brd_cluster_next(lb.ptr, lb.len, off, BRD_TAB_SIZE, cell, &c)) {
+           && brd_cluster_next(lb.ptr, lb.len, off, doc->tab_size, cell, &c)) {
         g_walk.rebuild_clusters++;
         if (from_zero) g_walk.rebuild_clusters_from_zero++;
         brd_deriv_mark_record(d, cell, off);
@@ -218,7 +218,7 @@ static BrdDeriv *ensure_map_common(BrdDoc *doc, int row, uint32_t first,
 
     bool valid = (line->flags & BRD_LF_DERIV_STALE) == 0
         && d->version == doc->content_version
-        && d->tab_size == BRD_TAB_SIZE
+        && d->tab_size == doc->tab_size
         && (d->whole || d->count > 0);
     if (valid && map_covers(d, first, span)) return d;
 
@@ -303,7 +303,7 @@ uint32_t brd_grid_line_cells(BrdDoc *doc, int row)
     BrdCluster c;
     g_walk.line_cells_walks++;
     while (off < lb.len
-           && brd_cluster_next(lb.ptr, lb.len, off, BRD_TAB_SIZE, cell, &c)) {
+           && brd_cluster_next(lb.ptr, lb.len, off, doc->tab_size, cell, &c)) {
         g_walk.line_cells_clusters++;
         off += c.byte_len;
         cell += c.cells;
@@ -366,8 +366,8 @@ static bool cell_of_col_impl(BrdDoc *doc, int row, uint32_t col,
 
     BrdClusterHit hit;
     uint32_t walked = 0;
-    bool ok = brd_cluster_walk(&lb, byte, cell, col, budget, map,
-                               &hit, &walked);
+    bool ok = brd_cluster_walk(&lb, byte, cell, col, budget, doc->tab_size,
+                               map, &hit, &walked);
     g_walk.cell_of_col_clusters += walked;
     if (from_zero) g_walk.cell_of_col_clusters_cold += walked;
     if (!ok) return false;

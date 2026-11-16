@@ -66,6 +66,7 @@ set(BRED4_CORE_SOURCES
   src/core/brd_grid.c
   src/core/brd_wrap.c
   src/core/brd_word.c
+  src/core/brd_indent.c
   src/core/brd_fold_table.c
   src/core/brd_search.c
   src/core/brd_ini.c

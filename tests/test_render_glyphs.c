@@ -28,7 +28,7 @@ UTEST(glyphs, substitutions_show_on)
 
     uint16_t u16[32];
     BrdDisplayCluster cl[16];
-    uint32_t cnt = win_edit_glyphs_build(buf, n, 0, true,
+    uint32_t cnt = win_edit_glyphs_build(buf, n, 4, 0, true,
                                          u16, 32, cl, 16);
     ASSERT_EQ(7u, cnt);
 
@@ -70,10 +70,10 @@ UTEST(glyphs, invisibles_do_not_move_grid)
     uint16_t plain[16], shown[16];
     BrdDisplayCluster cl_plain[7], cl_shown[7];
     uint32_t n_plain = win_edit_glyphs_build(INVIS_LINE, sizeof INVIS_LINE,
-                                              0, false, plain, 16,
+                                              4, 0, false, plain, 16,
                                               cl_plain, 7);
     uint32_t n_shown = win_edit_glyphs_build(INVIS_LINE, sizeof INVIS_LINE,
-                                              0, true, shown, 16,
+                                              4, 0, true, shown, 16,
                                               cl_shown, 7);
     ASSERT_EQ(7u, n_plain);
     ASSERT_EQ(n_plain, n_shown);
@@ -90,7 +90,7 @@ UTEST(glyphs, standalone_invisibles)
     BrdDisplayCluster cl[7];
 
     uint32_t n = win_edit_glyphs_build(INVIS_LINE, sizeof INVIS_LINE,
-                                       0, true, u16, 16, cl, 7);
+                                       4, 0, true, u16, 16, cl, 7);
     ASSERT_EQ(7u, n);
     for (uint32_t i = 0; i < n; i++)
         ASSERT_EQ(1u, cl[i].u16_len);
@@ -106,7 +106,7 @@ UTEST(glyphs, standalone_invisibles)
     ASSERT_EQ(1u, cl[4].dim);
 
     n = win_edit_glyphs_build(INVIS_LINE, sizeof INVIS_LINE,
-                              0, false, u16, 16, cl, 7);
+                              4, 0, false, u16, 16, cl, 7);
     ASSERT_EQ(7u, n);
     ASSERT_EQ(0x200C, u16[0]);       /* pass-through when hidden */
     ASSERT_EQ(0x200D, u16[2]);
@@ -120,7 +120,7 @@ UTEST(glyphs, malayalam_and_escape)
     static const uint8_t line[] = { 0xE0, 0xB4, 0x8A, 0xED, 0xB3, 0xBF };
     uint16_t u16[8];
     BrdDisplayCluster cl[4];
-    uint32_t n = win_edit_glyphs_build(line, sizeof line, 0, true,
+    uint32_t n = win_edit_glyphs_build(line, sizeof line, 4, 0, true,
                                         u16, 8, cl, 4);
     ASSERT_EQ(2u, n);
     ASSERT_EQ(0x0D0A, u16[0]);
@@ -136,11 +136,11 @@ UTEST(glyphs, capacity_is_checked)
     uint16_t u16[4];
     BrdDisplayCluster cl[2];
 
-    ASSERT_EQ(0u, win_edit_glyphs_build(emoji, sizeof emoji, 0, true,
+    ASSERT_EQ(0u, win_edit_glyphs_build(emoji, sizeof emoji, 4, 0, true,
                                          u16, 1, cl, 2));
-    ASSERT_EQ(1u, win_edit_glyphs_build(emoji, sizeof emoji, 0, true,
+    ASSERT_EQ(1u, win_edit_glyphs_build(emoji, sizeof emoji, 4, 0, true,
                                          u16, 2, cl, 2));
-    ASSERT_EQ(0u, win_edit_glyphs_build(emoji, sizeof emoji, 0, true,
+    ASSERT_EQ(0u, win_edit_glyphs_build(emoji, sizeof emoji, 4, 0, true,
                                          u16, 2, cl, 0));
 }
 

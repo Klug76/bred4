@@ -1610,6 +1610,37 @@ UTEST_F(DocFixture, TabEditOnMegaLineWithoutAnchorStaysStale)
     ASSERT_EQ(70004u, brd_grid_line_cells(doc, 0));
 }
 
+UTEST_F(DocFixture, TabUndoOnMegaLineEndStaysStale)
+{
+    BrdDoc *doc = utest_fixture->doc;
+    static char text[70001];
+    memset(text, 'a', 70000);
+    text[70000] = 0;
+    BrdEditInfo ei; int nr, nc;
+    ASSERT_TRUE(brd_doc_insert_bytes(doc, 0, 0, (const uint8_t *)text,
+                                     70000, &ei, &nr, &nc));
+    brd_doc_undo_seal(doc);
+    ASSERT_EQ(70000u, brd_grid_line_cells(doc, 0));
+
+    ASSERT_TRUE(brd_doc_insert_bytes(doc, 0, 70000, (const uint8_t *)"\t",
+                                     1, &ei, &nr, &nc));
+    brd_cells_publish(doc, 0, 70004u);   /* undo starts from a known scalar */
+
+    BrdGridWalkStats g0, g1;
+    brd_grid_debug_walk_stats(&g0);
+    BrdEditInfo uei;
+    bool more = true;
+    ASSERT_TRUE(brd_doc_undo(doc, &uei, &nr, &nc, &more, NULL, NULL));
+    brd_grid_debug_walk_stats(&g1);
+    ASSERT_FALSE(more);
+    ASSERT_TRUE(brd_doc_line(doc, 0)->flags & BRD_LF_CELLS_STALE);
+    ASSERT_EQ(0u, (uint32_t)(g1.cell_of_col_clusters
+                             - g0.cell_of_col_clusters));
+    ASSERT_EQ(0u, (uint32_t)(g1.line_cells_clusters
+                             - g0.line_cells_clusters));
+    ASSERT_EQ(70000u, brd_doc_line_len(doc, 0));
+}
+
 UTEST_F(DocFixture, TabEditOnMegaLineWithAnchorStaysExact)
 {
     BrdDoc *doc = utest_fixture->doc;
@@ -3320,6 +3351,121 @@ UTEST_F(DocFixture, EveryOpTypeUndoRedoRoundTrips)
         brd_doc_close(doc);
         brd_file_close(file);
     }
+}
+
+UTEST_F(DocFixture, IndentWithSpacesUndoesExactBytes)
+{
+    BrdDoc *doc = utest_fixture->doc;
+    BrdEditInfo ei;
+    int nr, nc;
+    brd_doc_insert_bytes(doc, 0, 0, (const uint8_t *)"a", 1, &ei, &nr, &nc);
+    brd_doc_enter(doc, 0, 1, &ei, &nr, &nc);
+    brd_doc_insert_bytes(doc, 1, 0, (const uint8_t *)"b", 1, &ei, &nr, &nc);
+    brd_doc_set_tab_size(doc, 2);
+    brd_doc_set_indent_mode(doc, BRD_INDENT_SPACES);
+
+    int8_t deltas[2] = { 0, 0 };
+    ASSERT_TRUE(brd_doc_indent_range(doc, 0, 1, false, 0, 0, deltas, &ei));
+    ASSERT_EQ(2, deltas[0]);
+    ASSERT_EQ(2, deltas[1]);
+    ASSERT_TRUE(line_eq(doc, 0, "  a"));
+    ASSERT_TRUE(line_eq(doc, 1, "  b"));
+
+    BrdEditInfo uei;
+    bool more = true;
+    ASSERT_TRUE(brd_doc_undo(doc, &uei, &nr, &nc, &more, NULL, NULL));
+    ASSERT_FALSE(more);
+    ASSERT_TRUE(line_eq(doc, 0, "a"));
+    ASSERT_TRUE(line_eq(doc, 1, "b"));
+
+    more = true;
+    ASSERT_TRUE(brd_doc_redo(doc, &uei, &nr, &nc, &more, NULL, NULL));
+    ASSERT_FALSE(more);
+    ASSERT_TRUE(line_eq(doc, 0, "  a"));
+    ASSERT_TRUE(line_eq(doc, 1, "  b"));
+
+    ASSERT_TRUE(brd_doc_indent_range(doc, 0, 1, true, 0, 0, deltas, &ei));
+    ASSERT_EQ(-2, deltas[0]);
+    ASSERT_EQ(-2, deltas[1]);
+    ASSERT_TRUE(line_eq(doc, 0, "a"));
+    ASSERT_TRUE(line_eq(doc, 1, "b"));
+}
+
+UTEST_F(DocFixture, UndoOfTabInsertAtLineEndKeepsCells)
+{
+    BrdDoc *doc = utest_fixture->doc;
+    BrdEditInfo ei;
+    int nr, nc;
+    brd_doc_insert_bytes(doc, 0, 0, (const uint8_t *)"\ta", 2, &ei, &nr, &nc);
+    ASSERT_EQ(5u, brd_grid_line_cells(doc, 0));
+    brd_doc_undo_seal(doc);
+    ASSERT_TRUE(brd_doc_insert_bytes(doc, 0, 2, (const uint8_t *)"\t", 1,
+                                     &ei, &nr, &nc));
+    ASSERT_EQ(8u, brd_grid_line_cells(doc, 0));
+
+    BrdEditInfo uei;
+    bool more = true;
+    ASSERT_TRUE(brd_doc_undo(doc, &uei, &nr, &nc, &more, NULL, NULL));
+    ASSERT_FALSE(more);
+    ASSERT_EQ(5u, brd_grid_line_cells(doc, 0));
+    ASSERT_TRUE(line_eq(doc, 0, "\ta"));
+}
+
+UTEST_F(DocFixture, IndentModeAutoFollowsNeighbourIndent)
+{
+    BrdDoc *doc = utest_fixture->doc;
+    BrdEditInfo ei;
+    int nr, nc;
+    brd_doc_insert_bytes(doc, 0, 0, (const uint8_t *)"  a", 3, &ei, &nr, &nc);
+    brd_doc_enter(doc, 0, 3, &ei, &nr, &nc);
+    brd_doc_insert_bytes(doc, 1, 0, (const uint8_t *)"  b", 3, &ei, &nr, &nc);
+    brd_doc_set_tab_size(doc, 2);
+    ASSERT_TRUE(brd_doc_indent_spaces(doc, 0));
+    ASSERT_TRUE(brd_doc_indent_spaces(doc, 1));
+
+    int8_t deltas[1];
+    ASSERT_TRUE(brd_doc_indent_range(doc, 0, 0, false, 0, 0, deltas, &ei));
+    ASSERT_TRUE(line_eq(doc, 0, "    a"));
+
+    brd_doc_set_indent_mode(doc, BRD_INDENT_TABS);
+    ASSERT_FALSE(brd_doc_indent_spaces(doc, 0));
+    brd_doc_set_indent_mode(doc, BRD_INDENT_SPACES);
+    ASSERT_TRUE(brd_doc_indent_spaces(doc, 0));
+}
+
+UTEST_F(DocFixture, IndentModeAutoFallsBackToTabs)
+{
+    BrdDoc *doc = utest_fixture->doc;
+    BrdEditInfo ei;
+    int nr, nc;
+    brd_doc_insert_bytes(doc, 0, 0, (const uint8_t *)"\ta", 2, &ei, &nr, &nc);
+    brd_doc_enter(doc, 0, 2, &ei, &nr, &nc);
+    brd_doc_insert_bytes(doc, 1, 0, (const uint8_t *)"\tb", 2, &ei, &nr, &nc);
+    ASSERT_FALSE(brd_doc_indent_spaces(doc, 0));
+
+    int8_t deltas[1];
+    ASSERT_TRUE(brd_doc_indent_range(doc, 0, 0, false, 0, 0, deltas, &ei));
+    ASSERT_TRUE(line_eq(doc, 0, "\t\ta"));
+}
+
+UTEST_F(DocFixture, IndentOutdentHonoursDocumentTabSize)
+{
+    BrdDoc *doc = utest_fixture->doc;
+    BrdEditInfo ei;
+    int nr, nc;
+    brd_doc_insert_bytes(doc, 0, 0, (const uint8_t *)"  x", 3, &ei, &nr, &nc);
+    brd_doc_set_tab_size(doc, 2);
+    brd_doc_set_indent_mode(doc, BRD_INDENT_TABS);
+
+    int8_t deltas[1];
+    ASSERT_TRUE(brd_doc_indent_range(doc, 0, 0, true, 0, 0, deltas, &ei));
+    ASSERT_EQ(-2, deltas[0]);
+    ASSERT_TRUE(line_eq(doc, 0, "x"));
+
+    ASSERT_TRUE(brd_doc_indent_range(doc, 0, 0, false, 0, 0, deltas, &ei));
+    ASSERT_EQ(1, deltas[0]);
+    ASSERT_TRUE(line_eq(doc, 0, "\tx"));
+    ASSERT_EQ(3u, brd_grid_line_cells(doc, 0));
 }
 
 UTEST_MAIN()

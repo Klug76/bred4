@@ -170,6 +170,12 @@ void win_edit_set_theme(HWND edit, const BrdTheme *theme);
 /* Base editor font size in points; wheel zoom stays a transient delta. */
 void win_edit_set_font_pt(HWND edit, int pt);
 
+/* Document tab stop width in cells (>= 1). */
+void win_edit_set_tab_size(HWND edit, int tab_size);
+
+/* Indent with spaces, tabs, or the detected dominant style (Auto). */
+void win_edit_set_indent_mode(HWND edit, BrdIndentMode mode);
+
 /* Re-prime tier-A for this pane after the document's language changed:
  * viewport band first, then the background scan; repaints the pane. */
 void win_edit_lex_refresh(HWND edit);

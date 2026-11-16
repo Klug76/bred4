@@ -141,6 +141,31 @@ UTEST_F(GridFixture, map_wide_tab_cells)
     }
 }
 
+UTEST_F(GridFixture, tab_size_drives_map_cells)
+{
+    BrdDoc *doc = utest_fixture->doc;
+    insert_line(doc, "a\tb");
+    ASSERT_EQ(5u, brd_grid_line_cells(doc, 0));
+
+    brd_doc_set_tab_size(doc, 8);
+    ASSERT_EQ(9u, brd_grid_line_cells(doc, 0));
+    BrdDeriv *d = brd_grid_ensure_map_whole(doc, 0);
+    ASSERT_TRUE(d != NULL);
+    ASSERT_EQ(3u, d->count);
+    ASSERT_EQ(1u, d->clusters[1].first_cell);
+    ASSERT_EQ(7u, d->clusters[1].cells);
+    ASSERT_EQ(8u, d->clusters[2].first_cell);
+
+    BrdEditInfo ei;
+    int nr, nc;
+    ASSERT_TRUE(brd_doc_insert_bytes(doc, 0, 3, (const uint8_t *)"x", 1,
+                                     &ei, &nr, &nc));
+    ASSERT_EQ(10u, brd_grid_line_cells(doc, 0));
+
+    brd_doc_set_tab_size(doc, 2);
+    ASSERT_EQ(4u, brd_grid_line_cells(doc, 0));
+}
+
 UTEST_F(GridFixture, malayalam_letter_and_escape)
 {
     /* odd_malayalam.bin forced to UTF-16 LE: U+0D0A + odd byte 0xFF */

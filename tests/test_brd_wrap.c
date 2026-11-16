@@ -1016,4 +1016,25 @@ UTEST_F(WrapFixture, cell_col_stale_line_stays_bounded)
     brd_wrap_destroy(w);
 }
 
+UTEST_F(WrapFixture, tab_size_key_resets_and_repacks)
+{
+    BrdDoc *doc = utest_fixture->doc;
+    put_text(doc, 0, 0, "a\tb");
+    BrdWrap *w = wrap_for(doc, 5);
+    ASSERT_TRUE(w != NULL);
+    ASSERT_TRUE(brd_wrap_ensure_line(w, doc, 0));
+    ASSERT_EQ(1u, brd_wrap_line_rows(w, 0));
+
+    brd_doc_set_tab_size(doc, 8);
+    ASSERT_TRUE(brd_wrap_set_tab_size(w, doc->line_count, 8));
+    ASSERT_FALSE(brd_wrap_line_exact(w, 0));
+    ASSERT_TRUE(brd_wrap_ensure_line(w, doc, 0));
+    ASSERT_EQ(3u, brd_wrap_line_rows(w, 0));
+
+    ASSERT_TRUE(brd_wrap_set_tab_size(w, doc->line_count, 8));
+    ASSERT_TRUE(brd_wrap_line_exact(w, 0));
+
+    brd_wrap_destroy(w);
+}
+
 UTEST_MAIN();

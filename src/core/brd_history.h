@@ -97,8 +97,9 @@ typedef enum {
                                * undo re-deletes the inserted range,
                                * redo re-inserts it. */
     BRD_OP_PREFIX_RANGE = 7,  /* bulk line-prefix edit over [row, row1]:
-                               * prefix_insert=true  — one TAB inserted at
-                               *   col 0 of every row;
+                               * prefix_insert=true  — a tab or the tab
+                               *   width in spaces inserted at col 0 of
+                               *   every row (payload: those bytes);
                                * prefix_insert=false — per-row leading
                                *   whitespace removed (payload: counts +
                                *   removed bytes).
@@ -143,6 +144,8 @@ typedef struct {
     int        row1;                 /* BRD_OP_PREFIX_RANGE: last row      */
     bool       prefix_insert;        /* BRD_OP_PREFIX_RANGE: indent vs
                                        * outdent                           */
+    uint8_t    prefix_len;           /* BRD_OP_PREFIX_RANGE insert: bytes
+                                       * put at col 0 of every row          */
 } BrdUndoOp;
 
 typedef struct {
@@ -215,7 +218,8 @@ void brd_history_push_enter(FloPool *pool, BrdHistory *h,
                             int caret_ra, int caret_ca);
 
 /* Push a BRD_OP_PREFIX_RANGE over rows [r0, r1]. text/text_len carry the
- * outdent payload (per-row counts + removed bytes); NULL for indent. */
+ * outdent payload (per-row counts + removed bytes) or the indent prefix
+ * bytes (one tab or the tab width in spaces). */
 void brd_history_push_prefix(FloPool *pool, BrdHistory *h,
                              int r0, int r1, bool insert,
                              const uint8_t *text, uint32_t text_len,

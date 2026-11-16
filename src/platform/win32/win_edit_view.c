@@ -219,6 +219,13 @@ bool wrap_ensure_layout(EditState *st)
         st->wrap_doc_id    = v->doc->doc_id;
         st->wrap_scan_idle = false;
     }
+    if (brd_wrap_tab_size(st->wrap_layout) != v->doc->tab_size) {
+        if (!brd_wrap_set_tab_size(st->wrap_layout, v->doc->line_count,
+                                   v->doc->tab_size))
+            return false;
+        brd_wrap_note_version(st->wrap_layout, v->doc->content_version);
+        st->wrap_scan_idle = false;
+    }
     uint32_t w = wrap_width_cells(st);
     if (brd_wrap_width(st->wrap_layout) != w) {
         if (!brd_wrap_set_width(st->wrap_layout, v->doc->line_count, w))
@@ -271,6 +278,17 @@ uint32_t wrap_sync_layout(EditState *st)
     BrdView *v = &st->view;
     if (!wrap_on(st) || !v->doc) return 0;
 
+    bool tab_changed = false;
+    if (brd_wrap_tab_size(v->wrap_state) != v->doc->tab_size) {
+        if (!brd_wrap_set_tab_size(v->wrap_state, v->doc->line_count,
+                                   v->doc->tab_size))
+            return 0;
+        brd_wrap_note_version(v->wrap_state, v->doc->content_version);
+        st->wrap_scan_idle = false;
+        wrap_anchor_clear(st);
+        tab_changed = true;
+    }
+
     bool shape_changed = false;
     if (st->wrap_doc_id != v->doc->doc_id
         || brd_wrap_line_count(v->wrap_state) != v->doc->line_count
@@ -285,7 +303,7 @@ uint32_t wrap_sync_layout(EditState *st)
     if (shape_changed) wrap_anchor_clear(st);
 
     uint32_t w = wrap_width_cells(st);
-    if (brd_wrap_width(v->wrap_state) == w) return 0;
+    if (brd_wrap_width(v->wrap_state) == w && !tab_changed) return 0;
 
     uint32_t flags = 0;
     BrdWrapRow top = { 0 };

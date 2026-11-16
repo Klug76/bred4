@@ -8,7 +8,7 @@ BrdDeriv *brd_deriv_new(BrdDoc *doc)
     BrdDeriv *d = (BrdDeriv *)calloc(1, sizeof *d);
     if (!d) return NULL;
     d->version  = doc->content_version;
-    d->tab_size = BRD_TAB_SIZE;
+    d->tab_size = doc->tab_size;
     return d;
 }
 
@@ -58,7 +58,7 @@ void brd_deriv_mark_record(BrdDeriv *d, uint32_t cell, uint32_t byte)
 bool brd_cluster_walk(const BrdLineBytes *lb,
                       uint32_t seed_byte, uint32_t seed_cell,
                       uint32_t target_byte, uint32_t max_clusters,
-                      BrdDeriv *marks, BrdClusterHit *out,
+                      int tab_size, BrdDeriv *marks, BrdClusterHit *out,
                       uint32_t *out_walked)
 {
     if (out_walked) *out_walked = 0;
@@ -72,7 +72,7 @@ bool brd_cluster_walk(const BrdLineBytes *lb,
     uint32_t off = seed_byte, cell = seed_cell, walked = 0;
     while (off < target_byte) {
         BrdCluster c;
-        if (!brd_cluster_next(lb->ptr, lb->len, off, BRD_TAB_SIZE, cell, &c))
+        if (!brd_cluster_next(lb->ptr, lb->len, off, tab_size, cell, &c))
             break;
         uint32_t step_byte = off;
         uint32_t step_cell = cell;

@@ -54,6 +54,7 @@ struct BrdWrap {
     uint32_t  *fw_cnt;    /* 1-based Fenwick over block line counts */
     uint64_t   total;
     uint32_t   width;
+    int        tab_size;
     uint32_t   content_version;  /* doc version the breaks were synced at */
     int        line_count;
     int        scan_row;
@@ -290,6 +291,7 @@ typedef struct {
     const uint8_t   *text;
     uint32_t         len;
     uint32_t         width;
+    int              tab_size;
     uint32_t         stable_byte;  /* first byte unchanged in both texts */
     int64_t          delta_byte;   /* new byte offset - old byte offset  */
     const WrapPoint *old;          /* realignment source, may be NULL    */
@@ -338,7 +340,7 @@ static uint32_t wrap_match_old(const WrapWalk *walk, WrapPoint p,
         return UINT32_MAX;
 
     int64_t dc = (int64_t)p.cell - (int64_t)walk->old[lo].cell;
-    if (dc % BRD_TAB_SIZE != 0
+    if (dc % walk->tab_size != 0
         && memchr(walk->text + p.byte, 0x09, walk->len - p.byte))
         return UINT32_MAX;
 
@@ -403,7 +405,7 @@ static bool wrap_walk(BrdWrap *w, const WrapWalk *walk, WrapPoint start,
 
     while (off < walk->len) {
         BrdCluster c;
-        if (!brd_cluster_next(walk->text, walk->len, off, BRD_TAB_SIZE,
+        if (!brd_cluster_next(walk->text, walk->len, off, walk->tab_size,
                               cell, &c))
             break;
         g_walk.walk_clusters++;
@@ -533,13 +535,13 @@ static uint32_t points_to_rows(uint32_t points)
 /* Cell coordinate of the byte column `col` when it lies inside the row
  * starting at `start` (a cluster boundary): walking one row at most. */
 static uint32_t cell_in_row(const uint8_t *text, uint32_t len,
-                            WrapPoint start, uint32_t col)
+                            WrapPoint start, uint32_t col, int tab_size)
 {
     uint32_t off = start.byte;
     uint32_t cell = start.cell;
     while (off < col && off < len) {
         BrdCluster c;
-        if (!brd_cluster_next(text, len, off, BRD_TAB_SIZE, cell, &c))
+        if (!brd_cluster_next(text, len, off, tab_size, cell, &c))
             break;
         off  += c.byte_len;
         cell += (uint32_t)c.cells;
@@ -582,6 +584,7 @@ BrdWrap *brd_wrap_create(void)
         return NULL;
     }
     w->width = 1;
+    w->tab_size = BRD_TAB_SIZE;
     w->content_version = UINT32_MAX;
     return w;
 }
@@ -680,6 +683,22 @@ bool brd_wrap_set_width(BrdWrap *w, int line_count, uint32_t width_cells)
     return true;
 }
 
+bool brd_wrap_set_tab_size(BrdWrap *w, int line_count, int tab_size)
+{
+    if (!w) return false;
+    if (tab_size < 1) tab_size = 1;
+    int lc = line_count > 0 ? line_count : 0;
+    if (w->tab_size == tab_size && w->line_count == lc) return true;
+    if (!brd_wrap_reset(w, lc)) return false;
+    w->tab_size = tab_size;
+    return true;
+}
+
+int brd_wrap_tab_size(const BrdWrap *w)
+{
+    return w ? w->tab_size : 0;
+}
+
 uint32_t brd_wrap_width(const BrdWrap *w)      { return w ? w->width : 0; }
 uint64_t brd_wrap_total_rows(const BrdWrap *w) { return w ? w->total : 0; }
 int      brd_wrap_line_count(const BrdWrap *w) { return w ? w->line_count : 0; }
@@ -722,7 +741,7 @@ bool brd_wrap_ensure_line(BrdWrap *w, BrdDoc *doc, int line)
 
     g_walk.ensure_line_measures++;
     BrdLineBytes lb = brd_doc_line_bytes(doc, line);
-    WrapWalk walk = { lb.ptr, lb.len, w->width, 0, 0, NULL, 0 };
+    WrapWalk walk = { lb.ptr, lb.len, w->width, w->tab_size, 0, 0, NULL, 0 };
     WrapPoint start = { 0, 0 };
     uint32_t n = 0, total = 0, rejoin = 0;
     int64_t dc = 0;
@@ -788,7 +807,7 @@ void brd_wrap_line_edited(BrdWrap *w, BrdDoc *doc, int line,
     int64_t delta_byte = (int64_t)new_len - (int64_t)old_len;
     uint32_t stable = edit_byte + (old_len > new_len ? old_len : new_len);
     WrapWalk walk = {
-        lb.ptr, lb.len, w->width, stable, delta_byte,
+        lb.ptr, lb.len, w->width, w->tab_size, stable, delta_byte,
         br ? br->pts : NULL, br ? br->count : 0,
     };
     WrapPoint start = br ? br->pts[k] : (WrapPoint){ 0, 0 };
@@ -993,7 +1012,8 @@ bool brd_wrap_line_split(BrdWrap *w, BrdDoc *doc, int line,
     if (exact && !multi) {
         /* a single-row line: both parts stay single-row */
         BrdLineBytes lb0 = brd_doc_line_bytes(doc, line);
-        cells0 = cell_in_row(lb0.ptr, lb0.len, (WrapPoint){ 0, 0 }, split_byte);
+        cells0 = cell_in_row(lb0.ptr, lb0.len, (WrapPoint){ 0, 0 },
+                             split_byte, w->tab_size);
         cells1 = brd_grid_line_cells(doc, line + 1);
         built  = true;
     } else if (exact) {
@@ -1005,12 +1025,14 @@ bool brd_wrap_line_split(BrdWrap *w, BrdDoc *doc, int line,
             k = point_of_byte(br, split_byte);
             if (k > br->count - 2) k = br->count - 2;
             uint32_t cut_cell = cell_in_row(lb0.ptr, lb0.len, br->pts[k],
-                                            split_byte);
+                                            split_byte, w->tab_size);
             k0 = k;
             while (k0 > 0
                    && (uint64_t)br->pts[k0 - 1].cell + w->width >= cut_cell)
                 k0--;
-            WrapWalk walk0 = { lb0.ptr, lb0.len, w->width, 0, 0, NULL, 0 };
+            WrapWalk walk0 = {
+                lb0.ptr, lb0.len, w->width, w->tab_size, 0, 0, NULL, 0,
+            };
             uint32_t rejoin0 = 0;
             int64_t dcell0 = 0;
             if (!wrap_walk(w, &walk0, br->pts[k0], &n0, &cells0,
@@ -1029,8 +1051,8 @@ bool brd_wrap_line_split(BrdWrap *w, BrdDoc *doc, int line,
              * are absolute per logical line */
             BrdLineBytes lb1 = brd_doc_line_bytes(doc, line + 1);
             WrapWalk walk1 = {
-                lb1.ptr, lb1.len, w->width, 0, -(int64_t)split_byte,
-                br->pts, br->count,
+                lb1.ptr, lb1.len, w->width, w->tab_size, 0,
+                -(int64_t)split_byte, br->pts, br->count,
             };
             uint32_t n1 = 0, rejoin1 = 0;
             int64_t dcell1 = 0;
@@ -1109,7 +1131,7 @@ bool brd_wrap_line_merge(BrdWrap *w, BrdDoc *doc, int line,
         uint32_t k = point_of_byte(br0, join_byte);
         if (k > br0->count - 2) k = br0->count - 2;
         uint32_t join_cell = cell_in_row(lb.ptr, lb.len, br0->pts[k],
-                                         join_byte);
+                                         join_byte, w->tab_size);
         /* rows whose window can see the appended text re-walk too */
         k0 = k;
         while (k0 > 0
@@ -1122,7 +1144,7 @@ bool brd_wrap_line_merge(BrdWrap *w, BrdDoc *doc, int line,
     int64_t dcell = 0;
     if (exact) {
         WrapWalk walk = {
-            lb.ptr, lb.len, w->width, 0, (int64_t)join_byte,
+            lb.ptr, lb.len, w->width, w->tab_size, 0, (int64_t)join_byte,
             (br1 && br1->count >= 3) ? br1->pts : NULL,
             (br1 && br1->count >= 3) ? br1->count : 0,
         };
@@ -1231,8 +1253,8 @@ bool brd_wrap_byte_cell(BrdWrap *w, BrdDoc *doc, int line, uint32_t byte,
     uint32_t cell = br->pts[k].cell;
 
     BrdClusterHit hit;
-    if (!brd_cluster_walk(&lb, off, cell, byte, UINT32_MAX, NULL,
-                          &hit, NULL))
+    if (!brd_cluster_walk(&lb, off, cell, byte, UINT32_MAX, w->tab_size,
+                          NULL, &hit, NULL))
         return false;
     *out_cell = hit.cell;
     return true;
@@ -1267,7 +1289,7 @@ bool brd_wrap_cell_col(BrdWrap *w, BrdDoc *doc, int line, uint32_t cell,
     uint32_t at  = br->pts[k].cell;
     for (;;) {
         BrdCluster c;
-        if (!brd_cluster_next(lb.ptr, lb.len, off, BRD_TAB_SIZE, at, &c))
+        if (!brd_cluster_next(lb.ptr, lb.len, off, w->tab_size, at, &c))
             break;
         uint32_t end_cell = at + (uint32_t)c.cells;
         if (cell < end_cell) {
@@ -1394,7 +1416,7 @@ static bool scan_chunk(BrdWrap *w, BrdDoc *doc, uint32_t cap,
 
     while (off < lb.len && *used < cap) {
         BrdCluster c;
-        if (!brd_cluster_next(lb.ptr, lb.len, off, BRD_TAB_SIZE, cell, &c)) {
+        if (!brd_cluster_next(lb.ptr, lb.len, off, w->tab_size, cell, &c)) {
             stopped = true;
             break;
         }

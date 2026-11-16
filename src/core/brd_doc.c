@@ -113,12 +113,12 @@ static void free_deriv(BrdLine *line)
  */
 #define MAX_CELLS_EXACT_LIMIT (64u * 1024u)
 
-uint32_t cells_walk(const uint8_t *text, uint32_t len)
+uint32_t cells_walk(const uint8_t *text, uint32_t len, int tab_size)
 {
     uint32_t off = 0, cell = 0;
     BrdCluster c;
     while (off < len
-           && brd_cluster_next(text, len, off, BRD_TAB_SIZE, cell, &c)) {
+           && brd_cluster_next(text, len, off, tab_size, cell, &c)) {
         off  += c.byte_len;
         cell += c.cells;
     }
@@ -166,12 +166,13 @@ void cells_bump(BrdDoc *doc, int row, uint32_t added_cells)
  */
 
 /* Cells of text[0..len) when the first cluster starts at `start`. */
-static uint32_t cells_from(const uint8_t *text, uint32_t len, uint32_t start)
+static uint32_t cells_from(const uint8_t *text, uint32_t len,
+                           uint32_t start, int tab_size)
 {
     uint32_t off = 0, cell = start;
     BrdCluster c;
     while (off < len
-           && brd_cluster_next(text, len, off, BRD_TAB_SIZE, cell, &c)) {
+           && brd_cluster_next(text, len, off, tab_size, cell, &c)) {
         off  += c.byte_len;
         cell += c.cells;
     }
@@ -252,9 +253,20 @@ int64_t cells_after_edit(BrdDoc *doc, int row, uint32_t cells_before,
 
     uint32_t edit_cell = 0;
     if (new_has_tab || old_has_tab) {
-        if (big && !brd_grid_cell_of_col_bounded(doc, row, edit_byte,
-                                                 BRD_GRID_MARK_CELLS,
-                                                 &edit_cell)) {
+        if (edit_byte >= lb.len) {
+            /* the edit sits at the current line end: the cached line
+             * scalar still describes the pre-edit text */
+            if (big && out_unresolved) {
+                BrdLine *line = brd_doc_line(doc, row);
+                line->flags |= BRD_LF_CELLS_STALE;
+                *out_stable_byte = UINT32_MAX;
+                *out_unresolved = true;
+                return 0;
+            }
+            edit_cell = cells_walk(lb.ptr, lb.len, doc->tab_size);
+        } else if (big && !brd_grid_cell_of_col_bounded(doc, row, edit_byte,
+                                                        BRD_GRID_MARK_CELLS,
+                                                        &edit_cell)) {
             BrdLine *line = brd_doc_line(doc, row);
             line->flags |= BRD_LF_CELLS_STALE;
             *out_stable_byte = UINT32_MAX;
@@ -269,15 +281,15 @@ int64_t cells_after_edit(BrdDoc *doc, int row, uint32_t cells_before,
     }
 
     uint32_t new_cells = new_text
-        ? cells_from(new_text, new_len, edit_cell) : 0;
+        ? cells_from(new_text, new_len, edit_cell, doc->tab_size) : 0;
     uint32_t old_cells = (old_text && old_len)
-        ? cells_from(old_text, old_len, edit_cell) : 0;
+        ? cells_from(old_text, old_len, edit_cell, doc->tab_size) : 0;
 
     int64_t  shift = (int64_t)new_cells - (int64_t)old_cells;
     uint32_t off   = edit_byte + new_len;
     uint32_t cell  = edit_cell + new_cells;
 
-    if (off < lb.len && shift % BRD_TAB_SIZE != 0
+    if (off < lb.len && shift % doc->tab_size != 0
         && !memchr(lb.ptr + off, 0x09, lb.len - off)) {
         *out_stable_byte = off;   /* no tab downstream: widths are fixed */
         return shift;
@@ -285,18 +297,18 @@ int64_t cells_after_edit(BrdDoc *doc, int row, uint32_t cells_before,
 
     /* a tab downstream needs the running shift's absolute cell; with no
      * downstream bytes the resolved cell is unused */
-    if (off < lb.len && shift % BRD_TAB_SIZE != 0
+    if (off < lb.len && shift % doc->tab_size != 0
         && !new_has_tab && !old_has_tab)
         cell = brd_grid_cell_of_col(doc, row, edit_byte) + new_cells;
 
-    while (off < lb.len && shift % BRD_TAB_SIZE != 0) {
+    while (off < lb.len && shift % doc->tab_size != 0) {
         BrdCluster c;
-        if (!brd_cluster_next(lb.ptr, lb.len, off, BRD_TAB_SIZE, cell, &c))
+        if (!brd_cluster_next(lb.ptr, lb.len, off, doc->tab_size, cell, &c))
             break;
         if (c.kind == BRD_CLUSTER_TAB) {
             uint32_t old_start = (uint32_t)((int64_t)cell - shift);
-            uint32_t old_w = (uint32_t)BRD_TAB_SIZE
-                           - old_start % (uint32_t)BRD_TAB_SIZE;
+            uint32_t old_w = (uint32_t)doc->tab_size
+                           - old_start % (uint32_t)doc->tab_size;
             shift += (int64_t)c.cells - (int64_t)old_w;
         }
         off  += c.byte_len;
@@ -337,7 +349,7 @@ void brd_cells_recompute_max(BrdDoc *doc)
 }
 
 /* Load-time shortcut: cells <= bytes + tab slack (a tab is one byte but
- * advances at most BRD_TAB_SIZE cells; every other byte yields <= 1 cell).
+ * advances at most tab_size cells; every other byte yields <= 1 cell).
  * The exact pass then shrinks the seed through the normal timer steps. */
 void brd_cells_max_prime(BrdDoc *doc)
 {
@@ -356,7 +368,7 @@ void brd_cells_max_prime(BrdDoc *doc)
             p = t + 1;
         }
         uint64_t ub = (uint64_t)lb.len
-                    + (uint64_t)(BRD_TAB_SIZE - 1) * tabs;
+                    + (uint64_t)(doc->tab_size - 1) * tabs;
         if (ub > UINT32_MAX) ub = UINT32_MAX;
         if ((uint32_t)ub > best) {
             best = (uint32_t)ub;
@@ -366,6 +378,63 @@ void brd_cells_max_prime(BrdDoc *doc)
     doc->max_cells     = best;
     doc->max_cells_row = best_row;
     brd_doc_max_cells_scan_begin(doc);
+}
+
+void brd_doc_set_tab_size(BrdDoc *doc, int tab_size)
+{
+    if (!doc) return;
+    if (tab_size < 1) tab_size = 1;
+    if (doc->tab_size == tab_size) return;
+    doc->tab_size = tab_size;
+    for (int row = 0; row < doc->line_count; row++) {
+        BrdLine *line = brd_doc_line(doc, row);
+        line->flags |= BRD_LF_CELLS_STALE | BRD_LF_DERIV_STALE;
+        line->cells  = BRD_CELLS_UNKNOWN;
+        brd_deriv_forget_cell(doc, row);
+    }
+    brd_cells_max_prime(doc);
+}
+
+void brd_doc_set_indent_mode(BrdDoc *doc, BrdIndentMode mode)
+{
+    if (!doc) return;
+    if ((int)mode < BRD_INDENT_AUTO || (int)mode > BRD_INDENT_TABS) return;
+    doc->indent_mode = (uint8_t)mode;
+}
+
+static int leading_indent_kind(const uint8_t *p, uint32_t len)
+{
+    uint32_t lim = len < 64u ? len : 64u;
+    uint32_t i = 0;
+    while (i < lim && p[i] == 0x20) i++;
+    if (i == 0)
+        return (len && p[0] == 0x09) ? 2 : 0;
+    if (i < lim && p[i] == 0x09) return 2;
+    return 1;
+}
+
+bool brd_doc_indent_spaces(BrdDoc *doc, int row)
+{
+    if (!doc) return false;
+    if (doc->indent_mode == BRD_INDENT_SPACES) return true;
+    if (doc->indent_mode == BRD_INDENT_TABS) return false;
+    if (row < 0 || row >= doc->line_count) return false;
+    int spaces = 0, tabs = 0;
+    for (int r = row - 1; r <= row + 1; r++) {
+        if (r < 0 || r >= doc->line_count) continue;
+        BrdLine *line = brd_doc_line(doc, r);
+        uint32_t len = (line->flags & BRD_LF_ACTIVE)
+            ? (line->gap ? brd_gap_len(line->gap) : 0) : line->text_len;
+        /* mega lines are never indent samples: flattening one here
+         * would cost a whole-line copy per Tab */
+        if (len == 0 || len > MAX_CELLS_EXACT_LIMIT) continue;
+        BrdLineBytes lb = brd_doc_line_bytes(doc, r);
+        if (!lb.ptr) continue;
+        int kind = leading_indent_kind(lb.ptr, lb.len);
+        if (kind == 1) spaces++;
+        else if (kind == 2) tabs++;
+    }
+    return spaces > tabs;
 }
 
 /* Rebase row indices that point into the line array after a structural
@@ -591,6 +660,8 @@ BrdDoc *brd_doc_new(FloPool *pool)
 
     doc->doc_id    = ++g_doc_id;
     doc->pool      = pool;
+    doc->tab_size  = BRD_TAB_SIZE;
+    doc->indent_mode = BRD_INDENT_AUTO;
     doc->paste_eol = BRD_EOL_CRLF;
     doc->max_cells_row = -1;
     doc->scratch_row = UINT32_MAX;
@@ -621,6 +692,8 @@ BrdDoc *brd_doc_from_file(BrdFile *file, FloPool *pool)
     doc->doc_id     = ++g_doc_id;
     doc->file       = file;
     doc->pool       = pool;
+    doc->tab_size   = BRD_TAB_SIZE;
+    doc->indent_mode = BRD_INDENT_AUTO;
     doc->line_count = file->line_count;
     doc->escape_count = file->escape_count;
     doc->max_cells_row = -1;
@@ -835,7 +908,7 @@ void brd_doc_verify(const BrdDoc *doc, const char *where)
             || line->cells == BRD_CELLS_UNKNOWN)
             continue;
         BrdLineBytes lb = brd_doc_line_bytes((BrdDoc *)doc, r);
-        uint32_t walk = cells_walk(lb.ptr, lb.len);
+        uint32_t walk = cells_walk(lb.ptr, lb.len, doc->tab_size);
         if (walk != line->cells) {
             fprintf(stderr,
                     "bred4: cells invariant failed in %s: row %d cached %u "
@@ -918,7 +991,7 @@ uint32_t brd_doc_col_step(BrdDoc *doc, int row, uint32_t col, int dir)
         if (col >= lb.len) return lb.len;
         uint32_t off = brd_doc_snap_col(doc, row, col);
         BrdCluster c;
-        if (!brd_cluster_next(lb.ptr, lb.len, off, BRD_TAB_SIZE, 0, &c))
+        if (!brd_cluster_next(lb.ptr, lb.len, off, doc->tab_size, 0, &c))
             return lb.len;
         return off + c.byte_len;
     }
@@ -953,8 +1026,8 @@ uint32_t brd_doc_snap_col(BrdDoc *doc, int row, uint32_t col)
 
     BrdClusterHit hit;
     uint32_t walked = 0;
-    if (!brd_cluster_walk(&lb, off, cell, col, UINT32_MAX, NULL,
-                          &hit, &walked)) {
+    if (!brd_cluster_walk(&lb, off, cell, col, UINT32_MAX, doc->tab_size,
+                          NULL, &hit, &walked)) {
         brd_grid_debug_note_snap(0, walked);
         return 0;
     }
@@ -1143,7 +1216,8 @@ bool brd_doc_backspace(BrdDoc *doc, int row, int col, int count,
         int    join_col        = (int)brd_doc_line_len(doc, prev);
         BrdEol prev_eol_before = (BrdEol)brd_doc_line(doc, prev)->eol;
         BrdLineBytes rb   = brd_doc_line_bytes(doc, row);
-        uint32_t added    = rb.ptr ? cells_walk(rb.ptr, rb.len) : 0;
+        uint32_t added    = rb.ptr
+                          ? cells_walk(rb.ptr, rb.len, doc->tab_size) : 0;
 
         if (!brd_history_reserve(&doc->hist, 1)) return false;
         if (!merge_lines_at(doc, prev)) return false;
@@ -1218,7 +1292,8 @@ bool brd_doc_delete_fwd(BrdDoc *doc, int row, int col, int count,
 
         BrdEol head_eol_before = (BrdEol)brd_doc_line(doc, row)->eol;
         BrdLineBytes nb = brd_doc_line_bytes(doc, row + 1);
-        uint32_t added = nb.ptr ? cells_walk(nb.ptr, nb.len) : 0;
+        uint32_t added = nb.ptr
+                       ? cells_walk(nb.ptr, nb.len, doc->tab_size) : 0;
 
         if (!brd_history_reserve(&doc->hist, 1)) return false;
         if (!merge_lines_at(doc, row)) return false;
@@ -1423,7 +1498,7 @@ bool delete_range_content(BrdDoc *doc, int r0, uint32_t c0,
             return false;
         }
         memcpy(tail, r1b.ptr + c1, tlen);
-        tail_cells = cells_walk(tail, tlen);
+        tail_cells = cells_walk(tail, tlen, doc->tab_size);
     }
 
     BrdLine *head = brd_doc_line(doc, r0);
@@ -1521,7 +1596,7 @@ bool insert_range_content(BrdDoc *doc, int row, uint32_t col,
     if (n > 1) {
         tail = brd_gap_extract(row_gap, col, lilen, &tlen);
         if (!tail) { free(pieces); return false; }
-        tail_cells = cells_walk(tail, tlen);
+        tail_cells = cells_walk(tail, tlen, doc->tab_size);
     }
 
     /* Pre-create the per-piece gap blocks (pool allocations may move the
@@ -1594,10 +1669,12 @@ bool insert_range_content(BrdDoc *doc, int row, uint32_t col,
     if (n > 1) line->eol = pieces[0].eol;
     escapes_add(doc, added);
     brd_doc_touch_content_at(doc, row, (int32_t)col, (int32_t)col);
-    cells_bump(doc, row, cells_walk(pieces[0].text, pieces[0].len));
+    cells_bump(doc, row,
+               cells_walk(pieces[0].text, pieces[0].len, doc->tab_size));
     for (uint32_t i = 1; i < n; i++)
-        cells_bump(doc, row + (int)i, cells_walk(pieces[i].text, pieces[i].len)
-                                       + (i + 1 == n ? tail_cells : 0));
+        cells_bump(doc, row + (int)i,
+                   cells_walk(pieces[i].text, pieces[i].len, doc->tab_size)
+                       + (i + 1 == n ? tail_cells : 0));
 
     free(gaps);
     free(tail);
@@ -1735,7 +1812,7 @@ bool brd_doc_indent_range(BrdDoc *doc, int r0, int r1, bool outdent,
                 if (lb.ptr[0] == 0x09) {
                     cnt = 1;
                 } else {
-                    while (cnt < lb.len && cnt < BRD_TAB_SIZE
+                    while (cnt < lb.len && cnt < (uint32_t)doc->tab_size
                            && lb.ptr[cnt] == 0x20)
                         cnt++;
                 }
@@ -1770,6 +1847,16 @@ bool brd_doc_indent_range(BrdDoc *doc, int r0, int r1, bool outdent,
         }
     }
 
+    uint8_t prefix[16];
+    uint32_t prefix_len = 1;
+    if (brd_doc_indent_spaces(doc, r0)) {
+        prefix_len = doc->tab_size > 0 ? (uint32_t)doc->tab_size : 1;
+        if (prefix_len > sizeof prefix) prefix_len = (uint32_t)sizeof prefix;
+        memset(prefix, ' ', prefix_len);
+    } else {
+        prefix[0] = 0x09;
+    }
+
     bool ok = true;
     for (int i = 0; i < n && ok; i++) {
         int r = r0 + i;
@@ -1802,9 +1889,8 @@ bool brd_doc_indent_range(BrdDoc *doc, int r0, int r1, bool outdent,
             gaps[i] = brd_gap_create_parts(doc->pool, NULL, 0,
                                            src, src_len);
         } else {
-            deltas[i] = 1;
-            gaps[i] = brd_gap_create_parts(doc->pool,
-                                           (const uint8_t *)"\t", 1,
+            deltas[i] = (int8_t)prefix_len;
+            gaps[i] = brd_gap_create_parts(doc->pool, prefix, prefix_len,
                                            src, src_len);
         }
         free(tmp);
@@ -1837,7 +1923,7 @@ bool brd_doc_indent_range(BrdDoc *doc, int r0, int r1, bool outdent,
     for (int i = 0; i < n; i++) {
         if (deltas[i] == 0) continue;
         cells_bump(doc, r0 + i,
-                   outdent ? 0u : (uint32_t)BRD_TAB_SIZE);
+                   outdent ? 0u : (uint32_t)doc->tab_size);
     }
 
     int cr = caret_row, cc = caret_col;
@@ -1852,13 +1938,14 @@ bool brd_doc_indent_range(BrdDoc *doc, int r0, int r1, bool outdent,
         .row = r0,
         .col = 0,
         .delta_rows = n - 1,
-        .delta_cols = outdent ? 0 : 1,
+        .delta_cols = outdent ? 0 : (int)prefix_len,
         .is_line_prefix = true,
         .line_deltas = deltas,
     };
 
     brd_history_push_prefix(doc->pool, &doc->hist, r0, r1, !outdent,
-                            payload, payload_len,
+                            outdent ? payload : prefix,
+                            outdent ? payload_len : prefix_len,
                             caret_row, caret_col, cr, cc);
     brd_history_seal(&doc->hist);
     free(gaps);
