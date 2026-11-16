@@ -722,8 +722,13 @@ void win_edit_get_caret(HWND edit, int *out_line, int *out_col)
     if (st && st->view.doc) {
         row = st->view.caret_row;
         col = st->view.caret_col;
-        BrdDeriv *d = brd_grid_ensure_map_whole(st->view.doc, row);
-        if (d) col = (int)brd_grid_char_col(d, (uint32_t)col);
+        if (st->view.caret_cell >= 0 && !wrap_on(st)) {
+            /* cell-first caret: the visual column is the truth */
+            col = (int)st->view.caret_cell;
+        } else {
+            BrdDeriv *d = brd_grid_ensure_map_whole(st->view.doc, row);
+            if (d) col = (int)brd_grid_char_col(d, (uint32_t)col);
+        }
     }
     *out_line = row + 1;
     *out_col  = col + 1;
@@ -817,13 +822,19 @@ void win_edit_set_tab_size(HWND edit, int tab_size)
         if (col >= 0) v->caret_col = col;
     } else if (v->caret_cell >= 0) {
         /* a wider tab stop can move the line end past a virtual cell */
-        int32_t cells = (int32_t)brd_grid_line_cells(v->doc, v->caret_row);
-        if (v->caret_cell > cells)
-            v->caret_voff = v->caret_cell - cells;
+        uint32_t cells = 0;
+        if (brd_grid_line_cells_bounded(v->doc, v->caret_row,
+                                        BRD_GRID_MARK_CELLS, &cells)
+            && v->caret_cell > (int32_t)cells)
+            v->caret_voff = v->caret_cell - (int32_t)cells;
         else
             set_caret(st, v->caret_row, v->caret_col, false);
     }
-    goal_of_caret(st);
+    uint32_t goal_cells = 0;
+    if (v->caret_cell >= 0
+        || brd_grid_line_cells_bounded(v->doc, v->caret_row,
+                                       BRD_GRID_MARK_CELLS, &goal_cells))
+        goal_of_caret(st);
     if (wrap_on(st)) wrap_sync_layout(st);
     clamp_scroll(st);
     update_scrollbar(st);

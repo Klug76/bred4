@@ -680,14 +680,15 @@ triple-quote и `meta.member.access` на `.upper()`); Debug-профиль 157 
   следующий. План и handoff — `docs/notes/plan_vspace_tabs_2026-11-16.md`,
   `docs/notes/handoff_e3_vspace_2026-11-16.md`,
   `docs/notes/handoff_e5_autoindent_2026-11-16.md`.
-- Аудит E1–E4 (2026-11-16): после E5 (закрыт), по убыванию важности — сброс per-type
-  override в диалоге (закрыт 2026-11-16: выбор значения дефолта очищает ключ);
-  сохранение top-row при смене tab size под wrap; поведение
-  вертикали на границах документа с intra/virtual кареткой; bounded-резолв
-  `line_cells` на stale мега-строках в vspace-правках; визуальная колонка в
-  статус-баре для virtual/intra; сохранение intra-клетки в sibling-панели;
-  константа `BRD_TAB_SIZE` в `brd_word`; пробелы тестов (render vspace,
-  collect диалога, perf). Детали — plan_vspace_tabs, «После E5 — аудит E1–E4».
+- Аудит E1–E4 (2026-11-16/17): закрыты — сброс per-type override (выбор дефолта
+  очищает ключ); top-row при смене tab size под wrap; вертикаль на границах с
+  intra/virtual (клетка и goal сохраняются); bounded-резолв `line_cells` на stale
+  мега-строках (`brd_grid_line_cells_bounded`, vspace-пути, doc-правки без
+  полного прохода); визуальная колонка статус-бара для cell-first; `BRD_TAB_SIZE`
+  в `brd_word`. Sibling intra-клетка сохраняется, если правка не затрагивает
+  строку каретки (правка той же строки по-прежнему снимает клетку); тестовые
+  пробелы закрыты — render vspace/overwrite, collect диалога, perf смены tab
+  size на мега-строке. Детали — plan_vspace_tabs, «После E5 — аудит E1–E4».
 - Convert indentation (меню, backlog): Edit → Convert Indentation → To Spaces /
   To Tabs (или один пункт с выбором). Область — выделенные строки, без
   выделения — весь документ; ведущий whitespace каждой строки пересчитывается

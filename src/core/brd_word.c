@@ -15,8 +15,13 @@ static bool cp_is_word(uint32_t cp)
 static bool cluster_class(const uint8_t *t, uint32_t len, uint32_t off,
                           uint32_t *out_len, bool *out_word)
 {
+    if (t[off] == 0x09) {
+        *out_word = false;
+        *out_len  = 1;
+        return true;
+    }
     BrdCluster c;
-    if (!brd_cluster_next(t, len, off, BRD_TAB_SIZE, 0, &c))
+    if (!brd_cluster_next(t, len, off, 1, 0, &c))
         return false;
     uint32_t cp = brd_sesc_cp_at(t + off, len - off);
     *out_word = c.kind == BRD_CLUSTER_NORMAL && cp_is_word(cp);

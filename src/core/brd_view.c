@@ -247,6 +247,21 @@ void brd_view_apply_edit_point(BrdView *v, const BrdEditInfo *ei,
     *col = nc;
 }
 
+/* Whether a step changes the content of `row` (a pure row shift does not). */
+static bool edit_touches_row(const BrdEditInfo *e, int row)
+{
+    if (e->is_series) {
+        for (int i = 0; i < e->series_count; i++)
+            if ((int)brd_edit_series_u32(e, i, 0) == row) return true;
+        return false;
+    }
+    if (e->is_line_prefix)
+        return row >= e->row && row <= e->row + e->delta_rows;
+    if (row == e->row) return true;
+    return e->delta_rows < 0 && row > e->row
+        && row <= e->row - e->delta_rows;
+}
+
 /* set_caret keeps every created caret inside the document; the sibling's
  * caret is never set_caret-ed though — the collapsed range start can sit
  * past a line_count that just shrank, so apply clamps the same way. A
@@ -258,10 +273,19 @@ void brd_view_apply_edit(BrdView *v, const BrdEditInfo *ei)
 {
     if (!v || !ei) return;   /* doc may be NULL: clamps are skipped then */
 
-    bool virtual_caret = v->sel_mode != BRD_SEL_BLOCK
-                      && v->vspace && !v->wrap && v->caret_cell >= 0
-                      && v->caret_voff > 0;
+    bool cell_first = v->sel_mode != BRD_SEL_BLOCK
+                   && v->vspace && !v->wrap && v->caret_cell >= 0;
+    bool virtual_caret = cell_first && v->caret_voff > 0;
     int32_t voff = v->caret_voff;
+    int32_t old_cell = v->caret_cell;
+    bool row_touched = false;
+    if (cell_first && !virtual_caret) {
+        for (const BrdEditInfo *e = ei; e; e = e->next)
+            if (edit_touches_row(e, v->caret_row)) {
+                row_touched = true;
+                break;
+            }
+    }
 
     int32_t nr = v->caret_row, nc = v->caret_col;
     for (const BrdEditInfo *e = ei; e; e = e->next)
@@ -273,10 +297,18 @@ void brd_view_apply_edit(BrdView *v, const BrdEditInfo *ei)
     v->caret_row = nr;
     v->caret_col = nc;
     if (virtual_caret && v->doc) {
-        v->caret_col  = (int32_t)brd_doc_line_len(v->doc, nr);
-        v->caret_cell = (int32_t)brd_grid_line_cells(v->doc, nr) + voff;
+        uint32_t cells = 0;
+        v->caret_col = (int32_t)brd_doc_line_len(v->doc, nr);
+        if (brd_grid_line_cells_bounded(v->doc, nr, BRD_GRID_MARK_CELLS,
+                                        &cells))
+            v->caret_cell = (int32_t)cells + voff;
+        else
+            v->caret_cell = old_cell;
         v->caret_voff = voff;
-    } else if (!virtual_caret) {
+    } else if (cell_first && !row_touched) {
+        v->caret_cell = old_cell;
+        v->caret_voff = 0;
+    } else {
         v->caret_cell = -1;
         v->caret_voff = 0;
     }

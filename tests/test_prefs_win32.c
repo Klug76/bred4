@@ -6,7 +6,9 @@
 #include <windows.h>
 #include "utest.h"
 #include "platform/win32/win_prefs.h"
+#include "platform/win32/win_dlg_settings.h"
 #include "platform/win32/win_split.h"
+#include "dlg_ids.h"
 #include "platform/win32/win_state_file.h"
 #include "platform/win32/win_log.h"
 #include <stdio.h>
@@ -417,6 +419,66 @@ UTEST_F(PrefsFixture, IndentOverrideClear)
                                               BRD_INDENT_AUTO, 1));
     ASSERT_TRUE(win_prefs_type_entry(&w, "js", "js") == NULL);
     ASSERT_EQ(wbase, w.type_count);
+}
+
+static void combo_fill(HWND combo, int first, int count, int select)
+{
+    SendMessageW(combo, CB_RESETCONTENT, 0, 0);
+    LRESULT sel = CB_ERR;
+    for (int v = first; v < first + count; v++) {
+        WCHAR label[8];
+        swprintf(label, 8, L"%d", v);
+        LRESULT idx = SendMessageW(combo, CB_ADDSTRING, 0, (LPARAM)label);
+        if (idx == CB_ERR) continue;
+        SendMessageW(combo, CB_SETITEMDATA, (WPARAM)idx, (LPARAM)v);
+        if (v == select) sel = idx;
+    }
+    SendMessageW(combo, CB_SETCURSEL, (WPARAM)sel, 0);
+}
+
+UTEST_F(PrefsFixture, DialogIndentControlsCollect)
+{
+    (void)utest_fixture;
+    ASSERT_FALSE(win_prefs_load());
+    WinSettings v = *win_prefs_get();
+
+    HWND parent = CreateWindowExW(0, L"STATIC", L"", WS_POPUP, 0, 0, 10, 10,
+                                  NULL, NULL, GetModuleHandleW(NULL), NULL);
+    ASSERT_TRUE(parent != NULL);
+    HWND tab = CreateWindowExW(0, L"COMBOBOX", L"",
+                               WS_CHILD | CBS_DROPDOWNLIST, 0, 0, 50, 100,
+                               parent,
+                               (HMENU)(INT_PTR)IDC_SETTINGS_TAB_SIZE,
+                               NULL, NULL);
+    HWND mode = CreateWindowExW(0, L"COMBOBOX", L"",
+                                WS_CHILD | CBS_DROPDOWNLIST, 0, 0, 50, 100,
+                                parent,
+                                (HMENU)(INT_PTR)IDC_SETTINGS_INDENT_MODE,
+                                NULL, NULL);
+    HWND vspace = CreateWindowExW(0, L"BUTTON", L"Virtual space",
+                                  WS_CHILD | BS_AUTOCHECKBOX, 0, 0, 80, 20,
+                                  parent,
+                                  (HMENU)(INT_PTR)IDC_SETTINGS_VSPACE_TYPE,
+                                  NULL, NULL);
+    ASSERT_TRUE(tab && mode && vspace);
+
+    combo_fill(tab, 1, BRD_INDENT_TAB_SIZE_MAX, 8);
+    combo_fill(mode, BRD_INDENT_AUTO, 3, BRD_INDENT_SPACES);
+    CheckDlgButton(parent, IDC_SETTINGS_VSPACE_TYPE, BST_UNCHECKED);
+    win_dlg_settings_test_collect_indent(parent, &v, "py", "python");
+    const WinTypeSyntax *t = win_prefs_type_entry(&v, "py", "python");
+    ASSERT_TRUE(t != NULL);
+    ASSERT_EQ(8, (int)t->tab_size);
+    ASSERT_EQ(BRD_INDENT_SPACES, (int)t->indent_mode);
+    ASSERT_EQ(0, (int)t->vspace);
+
+    combo_fill(tab, 1, BRD_INDENT_TAB_SIZE_MAX, 4);
+    combo_fill(mode, BRD_INDENT_AUTO, 3, BRD_INDENT_AUTO);
+    CheckDlgButton(parent, IDC_SETTINGS_VSPACE_TYPE, BST_CHECKED);
+    win_dlg_settings_test_collect_indent(parent, &v, "py", "python");
+    ASSERT_TRUE(win_prefs_type_entry(&v, "py", "python") == NULL);
+
+    DestroyWindow(parent);
 }
 
 UTEST_F(PrefsFixture, IndentValuesAreValidated)

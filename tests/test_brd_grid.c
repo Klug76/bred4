@@ -988,4 +988,46 @@ UTEST_F(GridFixture, NoteEditDropsStaleMarkBeforeStable)
     ASSERT_EQ(32790u, d->marks[0].cell);
 }
 
+UTEST_F(GridFixture, BoundedLineCellsRefusesStaleMegaLine)
+{
+    const uint32_t n = 200000;
+    uint8_t *raw = (uint8_t *)malloc(n + 2);
+    ASSERT_TRUE(raw != NULL);
+    memset(raw, 'a', n);
+    raw[n - 1] = '\t';
+    raw[n] = 0;
+    raw[n + 1] = 0;
+    BrdFile *file = brd_file_from_mem(raw, n);
+    ASSERT_TRUE(file != NULL);
+    BrdDoc *doc = brd_doc_from_file(file, utest_fixture->pool);
+    ASSERT_TRUE(doc != NULL);
+
+    BrdEditInfo ei;
+    int nr, nc;
+    ASSERT_TRUE(brd_doc_insert_bytes(doc, 0, 100000,
+                                     (const uint8_t *)"\t", 1,
+                                     &ei, &nr, &nc));
+    ASSERT_TRUE((brd_doc_line(doc, 0)->flags & BRD_LF_CELLS_STALE) != 0);
+
+    uint32_t cells = 0;
+    ASSERT_FALSE(brd_grid_line_cells_bounded(doc, 0, 1024, &cells));
+    ASSERT_FALSE(brd_grid_line_cells_bounded(doc, 0, BRD_GRID_MARK_CELLS,
+                                             &cells));
+
+    BrdGridWalkStats w0, w1;
+    brd_grid_debug_walk_stats(&w0);
+    BrdGridCluster cl;
+    ASSERT_TRUE(brd_grid_cluster_at_cell(doc, 0, 5, &cl));
+    brd_grid_debug_walk_stats(&w1);
+    ASSERT_EQ((uint64_t)0,
+              w1.line_cells_clusters - w0.line_cells_clusters);
+
+    uint32_t exact = brd_grid_line_cells(doc, 0);
+    ASSERT_TRUE(brd_grid_line_cells_bounded(doc, 0, 0, &cells));
+    ASSERT_EQ(exact, cells);
+
+    brd_doc_close(doc);
+    brd_file_close(file);
+}
+
 UTEST_MAIN();

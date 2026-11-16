@@ -234,7 +234,13 @@ void exec_move(EditState *st, WinEditCmd cmd, bool extend)
             row--;
             int c = col_of_cell(st, row, st->goal_cell);
             if (c >= 0) col = c;
-        } else if (col != 0) { col = 0; bound_jump = true; }
+        } else if (col != 0) {
+            if (!wrap_on(st) && v->vspace && v->caret_cell >= 0)
+                vcell = caret_cell_now(st, row, col);
+            else
+                col = 0;
+            bound_jump = true;
+        }
         moved = true;
         break;
     case BRED4CMD_LINE_DOWN:
@@ -248,7 +254,10 @@ void exec_move(EditState *st, WinEditCmd cmd, bool extend)
             c = col_of_cell(st, row, st->goal_cell);
             if (c >= 0) col = c;
         } else if (col != line_len_of(st, row)) {
-            col = line_len_of(st, row);
+            if (!wrap_on(st) && v->vspace && v->caret_cell >= 0)
+                vcell = caret_cell_now(st, row, col);
+            else
+                col = line_len_of(st, row);
             bound_jump = true;
         }
         moved = true;
@@ -265,7 +274,13 @@ void exec_move(EditState *st, WinEditCmd cmd, bool extend)
             if (row < 0) row = 0;
             c = col_of_cell(st, row, st->goal_cell);
             if (c >= 0) col = c;
-        } else if (col != 0) { col = 0; bound_jump = true; }
+        } else if (col != 0) {
+            if (!wrap_on(st) && v->vspace && v->caret_cell >= 0)
+                vcell = caret_cell_now(st, row, col);
+            else
+                col = 0;
+            bound_jump = true;
+        }
         moved = true;
         break;
     case BRED4CMD_PAGE_DOWN:
@@ -281,7 +296,10 @@ void exec_move(EditState *st, WinEditCmd cmd, bool extend)
             c = col_of_cell(st, row, st->goal_cell);
             if (c >= 0) col = c;
         } else if (col != line_len_of(st, row)) {
-            col = line_len_of(st, row);
+            if (!wrap_on(st) && v->vspace && v->caret_cell >= 0)
+                vcell = caret_cell_now(st, row, col);
+            else
+                col = line_len_of(st, row);
             bound_jump = true;
         }
         moved = true;
@@ -364,9 +382,9 @@ void exec_move(EditState *st, WinEditCmd cmd, bool extend)
         vcell = st->goal_cell < 0 ? 0 : st->goal_cell;
 
     if (vcell >= 0)
-        set_caret_cell(st, row, vcell, -1, !vertical || bound_jump);
+        set_caret_cell(st, row, vcell, -1, !vertical);
     else
-        set_caret(st, row, col, !vertical || bound_jump);
+        set_caret(st, row, col, !vertical);
     if (extend)
         brd_view_set_stream(v, st->anchor_row, st->anchor_col,
                             row, v->caret_col);

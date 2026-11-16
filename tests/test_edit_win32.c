@@ -2945,6 +2945,38 @@ UTEST(Edit, GetCaretByteColOnLoadedLongLine)
     ASSERT_EQ(9001, col);           /* byte column: the long-line fallback */
 }
 
+UTEST(Edit, GetCaretCellColForIntraAndVirtual)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("\tab");
+    win_edit_set_wrap(g_edit, false);
+    win_edit_set_vspace(g_edit, true);
+    exec(BRED4CMD_LINE_START, false);
+    exec(BRED4CMD_CHAR_RIGHT, false);
+    exec(BRED4CMD_CHAR_RIGHT, false);
+    exec(BRED4CMD_CHAR_RIGHT, false);
+    ASSERT_EQ(3, cur_view().caret_cell);
+
+    int ln = 0, col = 0;
+    win_edit_get_caret(g_edit, &ln, &col);
+    ASSERT_EQ(1, ln);
+    ASSERT_EQ(4, col);              /* visual cell, not the snapped char col */
+
+    open_text("ab");
+    win_edit_set_wrap(g_edit, false);
+    win_edit_set_vspace(g_edit, true);
+    exec(BRED4CMD_LINE_END, false);
+    exec(BRED4CMD_CHAR_RIGHT, false);
+    BrdView v = cur_view();
+    ASSERT_EQ(3, v.caret_cell);
+    ASSERT_EQ(2, v.caret_col);
+
+    win_edit_get_caret(g_edit, &ln, &col);
+    ASSERT_EQ(1, ln);
+    ASSERT_EQ(4, col);
+    win_edit_set_vspace(g_edit, false);
+}
+
 UTEST(Edit, GetCaretByteColOnPastedLongLine)
 {
     ASSERT_TRUE(env_ensure());
@@ -3184,6 +3216,62 @@ UTEST(Edit, WrapToggleRebuildsAfterEditsWhileOff)
     ASSERT_TRUE(brd_wrap_visual_to_row(v.wrap_state, g_doc,
                                        (int64_t)total - 1, &wr));
     ASSERT_EQ(500u, wr.end_byte);
+}
+
+UTEST(Edit, WrapTabSizeKeepsTopRow)
+{
+    ASSERT_TRUE(env_ensure());
+    wrap_off_all();
+
+    const int lines = 60, tabs = 20, tail = 100;
+    size_t per = (size_t)tabs + tail + 1;
+    char *text = (char *)malloc((size_t)lines * per + 1);
+    ASSERT_TRUE(text != NULL);
+    for (int i = 0; i < lines; i++) {
+        char *p = text + (size_t)i * per;
+        memset(p, '\t', tabs);
+        memset(p + tabs, 'a', tail);
+        p[tabs + tail] = i + 1 < lines ? '\n' : 0;
+    }
+    open_text(text);
+    free(text);
+
+    win_edit_set_wrap(g_edit, true);
+    BrdView v = cur_view();
+    ASSERT_TRUE(v.wrap_state != NULL);
+    for (int i = 0; i < g_doc->line_count; i++)
+        ASSERT_TRUE(brd_wrap_ensure_line(v.wrap_state, g_doc, i));
+
+    SCROLLINFO si;
+    memset(&si, 0, sizeof si);
+    si.cbSize = sizeof si;
+    si.fMask  = SIF_ALL;
+    GetScrollInfo(g_edit, SB_VERT, &si);
+    si.fMask = SIF_POS | SIF_TRACKPOS;
+    si.nPos = si.nTrackPos = 30;
+    SetScrollInfo(g_edit, SB_VERT, &si, TRUE);
+    SendMessageW(g_edit, WM_VSCROLL, SB_THUMBTRACK, 0);
+
+    v = cur_view();
+    ASSERT_TRUE(v.v_scroll > 0);
+    BrdWrapRow top_before;
+    ASSERT_TRUE(brd_wrap_visual_to_row(v.wrap_state, g_doc, v.v_scroll,
+                                       &top_before));
+
+    win_edit_set_tab_size(g_edit, 8);
+    ASSERT_EQ(8, g_doc->tab_size);
+
+    v = cur_view();
+    ASSERT_TRUE(v.v_scroll > 0);
+    BrdWrapRow top_after;
+    ASSERT_TRUE(brd_wrap_visual_to_row(v.wrap_state, g_doc, v.v_scroll,
+                                       &top_after));
+    ASSERT_EQ(top_before.line, top_after.line);
+    ASSERT_TRUE(top_after.start_cell <= top_before.start_cell);
+    ASSERT_TRUE(top_before.start_cell < top_after.end_cell);
+
+    win_edit_set_tab_size(g_edit, 4);
+    win_edit_set_wrap(g_edit, false);
 }
 
 UTEST(Edit, ReplaceOneKeepsWrapBreaksExact)
@@ -4916,6 +5004,43 @@ UTEST(Edit, MegaEnterAutoIndentCost)
     ASSERT_EQ((int)indent, cur_view().caret_col);
     ASSERT_EQ((uint64_t)g0.line_cells_clusters,
               (uint64_t)g1.line_cells_clusters);
+}
+
+/* Tab-size change on the 2.35-MB line: the doc marks every line stale;
+ * the caret/goal path must not fall back to a whole-line cell walk. */
+UTEST(Edit, MegaTabSizeChangeCost)
+{
+    ASSERT_TRUE(env_ensure());
+    size_t len = 0;
+    uint8_t *raw = asset_open_or_skip("sample_minified.js", &len);
+    if (!raw) {
+        printf("sample_minified.js not found, skipping (run from repo/build dir)\n");
+        return;
+    }
+
+    doc_free();
+    g_pool = flo_pool_create(64, test_vmem_ops());
+    g_file = brd_file_from_mem(raw, (uint32_t)len);
+    g_doc  = brd_doc_from_file(g_file, g_pool);
+    ASSERT_TRUE(g_doc != NULL);
+    win_edit_set_doc(g_edit, g_doc);
+    if (g_edit2) win_edit_set_doc(g_edit2, g_doc);
+    win_edit_set_wrap(g_edit, false);
+    win_edit_debug_set_selection(g_edit, 0, 500000, 0, 500000);
+
+    BrdGridWalkStats g0, g1;
+    brd_grid_debug_walk_stats(&g0);
+    LARGE_INTEGER t0 = qpc_now();
+    win_edit_set_tab_size(g_edit, 8);
+    double ms = qpc_ms_since(t0);
+    brd_grid_debug_walk_stats(&g1);
+
+    printf("mega tab-size change: %.3f ms\n", ms);
+    TIMING_ASSERT(ms < 100.0);
+    ASSERT_EQ(8, (int)g_doc->tab_size);
+    ASSERT_EQ((uint64_t)0,
+              g1.line_cells_clusters - g0.line_cells_clusters);
+    win_edit_set_tab_size(g_edit, 4);
 }
 
 /* Caret/mouse/range-edit cost on the 2.35-MB single-line sample_minified.js
@@ -6878,6 +7003,37 @@ UTEST(Edit, VSpaceRevealsCaretPastViewport)
     vspace_off();
 }
 
+UTEST(Edit, VSpaceUpOnFirstLineKeepsGoalCell)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("longer\nab");
+    vspace_on();
+    exec(BRED4CMD_LINE_END, false);
+    exec(BRED4CMD_CHAR_RIGHT, false);
+    BrdView v = cur_view();
+    ASSERT_EQ(0, v.caret_row);
+    ASSERT_EQ(7, v.caret_cell);
+
+    exec(BRED4CMD_LINE_UP, false);          /* first line: no row above */
+    v = cur_view();
+    ASSERT_EQ(0, v.caret_row);
+    ASSERT_EQ(6, v.caret_col);
+    ASSERT_EQ(7, v.caret_cell);
+
+    exec(BRED4CMD_LINE_DOWN, false);        /* sticky goal lands past EOL */
+    v = cur_view();
+    ASSERT_EQ(1, v.caret_row);
+    ASSERT_EQ(2, v.caret_col);
+    ASSERT_EQ(7, v.caret_cell);
+
+    exec(BRED4CMD_LINE_UP, false);
+    v = cur_view();
+    ASSERT_EQ(0, v.caret_row);
+    ASSERT_EQ(6, v.caret_col);
+    ASSERT_EQ(7, v.caret_cell);
+    vspace_off();
+}
+
 /* ── E4: cell-first caret inside tabs and wide clusters ────────────── */
 
 UTEST(Edit, E4ArrowsStepInsideTab)
@@ -7038,6 +7194,28 @@ UTEST(Edit, E4VerticalKeepsIntraCell)
     ASSERT_EQ(0, v.caret_row);
     ASSERT_EQ(2, v.caret_cell);
     ASSERT_EQ(1, v.caret_col);
+    vspace_off();
+}
+
+UTEST(Edit, E4VerticalBoundKeepsIntraCell)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("\tab");
+    vspace_on();
+    exec(BRED4CMD_LINE_START, false);
+    exec(BRED4CMD_CHAR_RIGHT, false);
+    exec(BRED4CMD_CHAR_RIGHT, false);
+    ASSERT_EQ(2, cur_view().caret_cell);
+
+    exec(BRED4CMD_LINE_DOWN, false);        /* last line: no row below */
+    BrdView v = cur_view();
+    ASSERT_EQ(0, v.caret_row);
+    ASSERT_EQ(2, v.caret_cell);
+
+    exec(BRED4CMD_LINE_UP, false);          /* first line: no row above */
+    v = cur_view();
+    ASSERT_EQ(0, v.caret_row);
+    ASSERT_EQ(2, v.caret_cell);
     vspace_off();
 }
 
@@ -7313,6 +7491,32 @@ UTEST(Edit, E4SiblingMapsTabSplit)
     ASSERT_EQ(0, v2.caret_row);
     ASSERT_EQ(6, v2.caret_col);               /* delete+insert chain applied */
     vspace_off();
+    win_edit_set_vspace(g_edit2, false);
+}
+
+UTEST(Edit, E4SiblingKeepsIntraCellOnOtherRow)
+{
+    ASSERT_TRUE(env_ensure2());
+    open_text("a\tb\r\nxyz");
+    win_edit_set_wrap(g_edit2, false);
+    win_edit_set_vspace(g_edit2, true);
+    exec_p(g_edit2, BRED4CMD_LINE_START, false);
+    exec_p(g_edit2, BRED4CMD_CHAR_RIGHT, false);
+    exec_p(g_edit2, BRED4CMD_CHAR_RIGHT, false);
+    ASSERT_EQ(2, cur_view_p(g_edit2).caret_cell);
+
+    win_edit_debug_set_selection(g_edit, 1, 3, 1, 3);
+    send_char(L'Q');                        /* other row: cell survives */
+    ASSERT_TRUE(line_is(1, "xyzQ"));
+    BrdView v2 = cur_view_p(g_edit2);
+    ASSERT_EQ(0, v2.caret_row);
+    ASSERT_EQ(2, v2.caret_cell);
+
+    win_edit_debug_set_selection(g_edit, 0, 3, 0, 3);
+    send_char(L'R');                        /* touched row: cell drops */
+    ASSERT_TRUE(line_is(0, "a\tbR"));
+    ASSERT_TRUE(cur_view_p(g_edit2).caret_cell < 0);
+
     win_edit_set_vspace(g_edit2, false);
 }
 

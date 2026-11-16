@@ -534,6 +534,7 @@ set_tests_properties(test_mru_win32 PROPERTIES TIMEOUT 60 LABELS "fast;win32")
 # Application preferences: settings.ini round-trip and field-level merge.
 add_executable(test_prefs_win32 tests/test_prefs_win32.c
   src/platform/win32/win_prefs.c
+  src/platform/win32/win_dlg_settings.c
   src/platform/win32/win_split.c
   src/platform/win32/win_state_file.c
   src/platform/win32/win_file_io.c
@@ -541,6 +542,7 @@ add_executable(test_prefs_win32 tests/test_prefs_win32.c
   ${VMEM_SRC}
 )
 target_link_libraries(test_prefs_win32 PRIVATE bred4_core_test shell32)
+target_include_directories(test_prefs_win32 PRIVATE res)
 bred4_warnings_as_errors(test_prefs_win32)
 target_compile_definitions(test_prefs_win32 PRIVATE WIN_LOG_TEST)
 add_test(NAME test_prefs_win32 COMMAND test_prefs_win32)

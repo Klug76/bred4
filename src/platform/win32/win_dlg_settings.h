@@ -33,3 +33,9 @@ INT_PTR win_dlg_settings(HWND owner, HINSTANCE inst, WinSettings *values,
                          const WinSettings *applied,
                          WinSettingsPage initial_page,
                          WinDlgSettingsApply apply, void *apply_ctx);
+
+#ifdef WIN_LOG_TEST
+/* Test seam: reads the Indentation controls of `page` into `values`. */
+void win_dlg_settings_test_collect_indent(HWND page, WinSettings *values,
+                                          const char *ext, const char *syntax);
+#endif
