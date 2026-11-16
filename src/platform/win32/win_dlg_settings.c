@@ -80,7 +80,7 @@ static void tab_combo_fill(HWND page, int tab_size)
     if (!combo) return;
     if (tab_size < 1) tab_size = 1;
     SendMessageW(combo, CB_RESETCONTENT, 0, 0);
-    for (int v = 1; v <= 16; v++) {
+    for (int v = 1; v <= BRD_INDENT_TAB_SIZE_MAX; v++) {
         WCHAR label[8];
         swprintf(label, 8, L"%d", v);
         LRESULT idx = SendMessageW(combo, CB_ADDSTRING, 0, (LPARAM)label);

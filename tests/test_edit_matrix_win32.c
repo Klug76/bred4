@@ -1188,14 +1188,9 @@ static bool check_invariants(const char *ctx)
         if (v.caret_cell >= 0) {
             int32_t cells = (int32_t)brd_grid_line_cells(g_doc,
                                                          v.caret_row);
-            if (v.caret_col != len) {
+            if (v.caret_cell > cells && v.caret_col != len) {
                 fail_msg(NULL, "%s: virtual caret col %d != line len %d",
                          ctx, v.caret_col, len);
-                ok = false;
-            }
-            if (v.caret_cell < cells) {
-                fail_msg(NULL, "%s: virtual caret cell %d inside %d cells",
-                         ctx, (int)v.caret_cell, (int)cells);
                 ok = false;
             }
         }
@@ -1263,9 +1258,16 @@ static void invariant_sweep_for(int tab_size, bool spaces, bool vspace)
                 win_edit_debug_set_selection(g_edit, sels[s].ar, sels[s].ac,
                                              sels[s].cr, sels[s].cc);
                 if (vspace && !cur_view().has_selection) {
-                    exec_cmd(BRED4CMD_LINE_END, false);
-                    exec_cmd(BRED4CMD_CHAR_RIGHT, false);
-                    exec_cmd(BRED4CMD_CHAR_RIGHT, false);
+                    if ((a & 1) == 0) {
+                        exec_cmd(BRED4CMD_LINE_END, false);
+                        exec_cmd(BRED4CMD_CHAR_RIGHT, false);
+                        exec_cmd(BRED4CMD_CHAR_RIGHT, false);
+                    } else {
+                        /* cell 1: inside the first tab/wide cluster when
+                         * the line starts with one */
+                        exec_cmd(BRED4CMD_LINE_START, false);
+                        exec_cmd(BRED4CMD_CHAR_RIGHT, false);
+                    }
                 }
 
                 uint32_t pre_len = 0;

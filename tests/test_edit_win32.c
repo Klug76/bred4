@@ -6364,7 +6364,7 @@ UTEST(Edit, VSpaceArrowsStepCellsAndReturnToText)
 
     exec(BRED4CMD_CHAR_LEFT, false);
     v = cur_view();
-    ASSERT_TRUE(v.caret_cell < 0);
+    ASSERT_EQ(2, v.caret_cell);               /* EOL cell, not virtual */
     ASSERT_EQ(0, v.caret_voff);
     ASSERT_EQ(2, v.caret_col);
 
@@ -6447,7 +6447,8 @@ UTEST(Edit, VSpaceVerticalKeepsGoalCell)
     v = cur_view();
     ASSERT_EQ(2, v.caret_row);
     ASSERT_EQ(6, v.caret_col);
-    ASSERT_TRUE(v.caret_cell < 0);
+    ASSERT_EQ(6, v.caret_cell);
+    ASSERT_EQ(0, v.caret_voff);
 
     exec(BRED4CMD_LINE_UP, false);
     v = cur_view();
@@ -6720,7 +6721,7 @@ UTEST(Edit, VSpaceExtendClampsSelectionToEol)
 
     exec(BRED4CMD_CHAR_LEFT, true);           /* back to the real EOL */
     v = cur_view();
-    ASSERT_TRUE(v.caret_cell < 0);
+    ASSERT_EQ(3, v.caret_cell);
     ASSERT_EQ(3, v.caret_col);
     ASSERT_EQ(1, v.sel_col0);
     ASSERT_EQ(3, v.sel_col1);
@@ -6827,6 +6828,489 @@ UTEST(Edit, VSpaceRevealsCaretPastViewport)
     ASSERT_TRUE(v.h_scroll > 0);
     ASSERT_TRUE(v.caret_cell - v.h_scroll < cells);
     vspace_off();
+}
+
+/* ── E4: cell-first caret inside tabs and wide clusters ────────────── */
+
+UTEST(Edit, E4ArrowsStepInsideTab)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("a\tb");
+    vspace_on();
+    exec(BRED4CMD_LINE_START, false);
+
+    BrdView v = cur_view();
+    ASSERT_TRUE(v.caret_cell < 0);
+    ASSERT_EQ(0, v.caret_col);
+
+    exec(BRED4CMD_CHAR_RIGHT, false);
+    v = cur_view();
+    ASSERT_EQ(1, v.caret_cell);
+    ASSERT_EQ(1, v.caret_col);
+
+    exec(BRED4CMD_CHAR_RIGHT, false);
+    v = cur_view();
+    ASSERT_EQ(2, v.caret_cell);
+    ASSERT_EQ(1, v.caret_col);               /* tab's left half */
+
+    exec(BRED4CMD_CHAR_RIGHT, false);
+    v = cur_view();
+    ASSERT_EQ(3, v.caret_cell);
+    ASSERT_EQ(2, v.caret_col);               /* tab's right edge */
+
+    exec(BRED4CMD_CHAR_RIGHT, false);
+    v = cur_view();
+    ASSERT_EQ(4, v.caret_cell);
+    ASSERT_EQ(2, v.caret_col);               /* 'b' start */
+
+    exec(BRED4CMD_CHAR_RIGHT, false);
+    v = cur_view();
+    ASSERT_EQ(5, v.caret_cell);
+    ASSERT_EQ(3, v.caret_col);               /* EOL */
+
+    exec(BRED4CMD_CHAR_RIGHT, false);
+    v = cur_view();
+    ASSERT_EQ(6, v.caret_cell);
+    ASSERT_EQ(3, v.caret_col);               /* virtual past EOL */
+    ASSERT_EQ(1, v.caret_voff);
+
+    exec(BRED4CMD_CHAR_LEFT, false);
+    v = cur_view();
+    ASSERT_EQ(5, v.caret_cell);
+    ASSERT_EQ(0, v.caret_voff);
+    exec(BRED4CMD_CHAR_LEFT, false);
+    ASSERT_EQ(4, cur_view().caret_cell);
+    exec(BRED4CMD_CHAR_LEFT, false);
+    v = cur_view();
+    ASSERT_EQ(3, v.caret_cell);
+    ASSERT_EQ(2, v.caret_col);
+    exec(BRED4CMD_CHAR_LEFT, false);
+    v = cur_view();
+    ASSERT_EQ(2, v.caret_cell);
+    ASSERT_EQ(1, v.caret_col);
+    exec(BRED4CMD_CHAR_LEFT, false);
+    ASSERT_EQ(1, cur_view().caret_cell);
+    exec(BRED4CMD_CHAR_LEFT, false);
+    ASSERT_EQ(0, cur_view().caret_cell);
+    ASSERT_TRUE(line_is(0, "a\tb"));
+    vspace_off();
+}
+
+UTEST(Edit, E4ArrowsStepInsideWideGlyph)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("\xE4\xBD\xA0x");               /* 你x */
+    vspace_on();
+    exec(BRED4CMD_LINE_START, false);
+
+    exec(BRED4CMD_CHAR_RIGHT, false);         /* middle of 你 */
+    BrdView v = cur_view();
+    ASSERT_EQ(1, v.caret_cell);
+    ASSERT_EQ(3, v.caret_col);               /* nearest edge: after 你 */
+
+    exec(BRED4CMD_CHAR_RIGHT, false);         /* 你 end / x start */
+    v = cur_view();
+    ASSERT_EQ(2, v.caret_cell);
+    ASSERT_EQ(3, v.caret_col);
+
+    exec(BRED4CMD_CHAR_RIGHT, false);         /* end of x */
+    v = cur_view();
+    ASSERT_EQ(3, v.caret_cell);
+    ASSERT_EQ(4, v.caret_col);
+
+    exec(BRED4CMD_CHAR_RIGHT, false);         /* past EOL */
+    ASSERT_EQ(4, cur_view().caret_cell);
+
+    exec(BRED4CMD_CHAR_LEFT, false);
+    exec(BRED4CMD_CHAR_LEFT, false);
+    v = cur_view();
+    ASSERT_EQ(2, v.caret_cell);
+    ASSERT_EQ(3, v.caret_col);
+    exec(BRED4CMD_CHAR_LEFT, false);
+    v = cur_view();
+    ASSERT_EQ(1, v.caret_cell);
+    ASSERT_EQ(3, v.caret_col);
+    exec(BRED4CMD_CHAR_LEFT, false);
+    v = cur_view();
+    ASSERT_EQ(0, v.caret_cell);
+    ASSERT_EQ(0, v.caret_col);
+    ASSERT_TRUE(line_is(0, "\xE4\xBD\xA0x"));
+    vspace_off();
+}
+
+UTEST(Edit, E4ClickInsideTabAndWideGlyph)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("a\tb");
+    vspace_on();
+    click_at_cell(0, 2.5f);
+    BrdView v = cur_view();
+    ASSERT_EQ(2, v.caret_cell);
+    ASSERT_EQ(1, v.caret_col);
+
+    click_at_cell(0, 3.5f);
+    v = cur_view();
+    ASSERT_EQ(3, v.caret_cell);
+    ASSERT_EQ(2, v.caret_col);
+
+    open_text("\xE4\xBD\xA0x");
+    vspace_on();
+    click_at_cell(0, 1.5f);
+    v = cur_view();
+    ASSERT_EQ(1, v.caret_cell);
+    ASSERT_EQ(3, v.caret_col);
+    vspace_off();
+}
+
+UTEST(Edit, E4VerticalKeepsIntraCell)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("a\tb\nxxxxxxxxxx\n\tz");
+    vspace_on();
+    exec(BRED4CMD_LINE_START, false);
+    exec(BRED4CMD_CHAR_RIGHT, false);
+    exec(BRED4CMD_CHAR_RIGHT, false);         /* cell 2, inside the tab */
+    ASSERT_EQ(2, cur_view().caret_cell);
+
+    exec(BRED4CMD_LINE_DOWN, false);
+    BrdView v = cur_view();
+    ASSERT_EQ(1, v.caret_row);
+    ASSERT_EQ(2, v.caret_cell);
+    ASSERT_EQ(2, v.caret_col);
+
+    exec(BRED4CMD_LINE_DOWN, false);
+    v = cur_view();
+    ASSERT_EQ(2, v.caret_row);
+    ASSERT_EQ(2, v.caret_cell);
+    ASSERT_EQ(1, v.caret_col);                /* second tab's right edge */
+
+    exec(BRED4CMD_LINE_UP, false);
+    exec(BRED4CMD_LINE_UP, false);
+    v = cur_view();
+    ASSERT_EQ(0, v.caret_row);
+    ASSERT_EQ(2, v.caret_cell);
+    ASSERT_EQ(1, v.caret_col);
+    vspace_off();
+}
+
+UTEST(Edit, E4TypeInsideTabSplits)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("a\tb");
+    vspace_on();
+    exec(BRED4CMD_LINE_START, false);
+    exec(BRED4CMD_CHAR_RIGHT, false);
+    exec(BRED4CMD_CHAR_RIGHT, false);         /* cell 2; tab offset 1 */
+
+    send_char(L'X');
+    ASSERT_TRUE(line_is(0, "a X  b"));
+    BrdView v = cur_view();
+    ASSERT_TRUE(v.caret_cell < 0);            /* the edit moved the caret */
+    ASSERT_EQ(3, v.caret_col);
+
+    exec(BRED4CMD_UNDO, false);
+    ASSERT_TRUE(line_is(0, "a\tb"));
+
+    exec(BRED4CMD_CHAR_RIGHT, false);         /* back to cell 2 */
+    exec(BRED4CMD_TOGGLE_OVERWRITE, false);
+    ASSERT_TRUE(cur_view().overwrite);
+    send_char(L'Y');                          /* one cell replaced */
+    ASSERT_TRUE(line_is(0, "a Y b"));
+    v = cur_view();
+    ASSERT_TRUE(v.caret_cell < 0);
+    ASSERT_EQ(3, v.caret_col);
+
+    exec(BRED4CMD_UNDO, false);
+    ASSERT_TRUE(line_is(0, "a\tb"));
+    exec(BRED4CMD_TOGGLE_OVERWRITE, false);
+    ASSERT_FALSE(cur_view().overwrite);
+
+    exec(BRED4CMD_CHAR_RIGHT, false);         /* cell 2 again */
+    send_char((WCHAR)0x4F60);                 /* 你: two cells */
+    ASSERT_TRUE(line_is(0, "a \xE4\xBD\xA0  b"));
+    v = cur_view();
+    ASSERT_TRUE(v.caret_cell < 0);
+    ASSERT_EQ(5, v.caret_col);
+
+    exec(BRED4CMD_UNDO, false);
+    ASSERT_TRUE(line_is(0, "a\tb"));
+    vspace_off();
+}
+
+UTEST(Edit, E4TabKeyInsideTabSplits)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("a\tb");
+    vspace_on();
+    win_edit_set_indent_mode(g_edit, BRD_INDENT_SPACES);
+    exec(BRED4CMD_LINE_START, false);
+    exec(BRED4CMD_CHAR_RIGHT, false);
+    exec(BRED4CMD_CHAR_RIGHT, false);         /* cell 2 */
+
+    send_char(L'\t');                         /* 2 spaces from cell 2 */
+    ASSERT_TRUE(line_is(0, "a     b"));
+    BrdView v = cur_view();
+    ASSERT_TRUE(v.caret_cell < 0);
+    ASSERT_EQ(4, v.caret_col);
+    exec(BRED4CMD_UNDO, false);
+    ASSERT_TRUE(line_is(0, "a\tb"));
+
+    win_edit_set_indent_mode(g_edit, BRD_INDENT_TABS);
+    exec(BRED4CMD_CHAR_RIGHT, false);         /* cell 2 */
+    send_char(L'\t');                         /* pad + literal tab */
+    ASSERT_TRUE(line_is(0, "a \t  b"));
+    v = cur_view();
+    ASSERT_TRUE(v.caret_cell < 0);
+    ASSERT_EQ(3, v.caret_col);
+    exec(BRED4CMD_UNDO, false);
+    ASSERT_TRUE(line_is(0, "a\tb"));
+    vspace_off();
+}
+
+UTEST(Edit, E4OverwriteWideGlyphReplacesCluster)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("\xE4\xBD\xA0x");
+    vspace_on();
+    exec(BRED4CMD_LINE_START, false);
+    exec(BRED4CMD_CHAR_RIGHT, false);         /* middle of 你 */
+    exec(BRED4CMD_TOGGLE_OVERWRITE, false);
+    send_char(L'Q');
+    ASSERT_TRUE(line_is(0, "Qx"));
+    BrdView v = cur_view();
+    ASSERT_EQ(1, v.caret_col);
+    ASSERT_TRUE(v.caret_cell < 0);
+
+    exec(BRED4CMD_UNDO, false);
+    ASSERT_TRUE(line_is(0, "\xE4\xBD\xA0x"));
+    exec(BRED4CMD_TOGGLE_OVERWRITE, false);
+    vspace_off();
+}
+
+UTEST(Edit, E4DeleteRemovesClusterUnderCaret)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("a\tb");
+    vspace_on();
+    exec(BRED4CMD_LINE_START, false);
+    exec(BRED4CMD_CHAR_RIGHT, false);
+    exec(BRED4CMD_CHAR_RIGHT, false);         /* cell 2, tab's left half */
+    exec(BRED4CMD_DELETE_FWD, false);         /* the whole tab */
+    ASSERT_TRUE(line_is(0, "ab"));
+    BrdView v = cur_view();
+    ASSERT_EQ(1, v.caret_col);
+    ASSERT_TRUE(v.caret_cell < 0);
+
+    exec(BRED4CMD_UNDO, false);
+    ASSERT_TRUE(line_is(0, "a\tb"));
+
+    exec(BRED4CMD_CHAR_RIGHT, false);         /* cell 2 */
+    exec(BRED4CMD_DELETE_BACK, false);        /* cluster left of the edge */
+    ASSERT_TRUE(line_is(0, "\tb"));
+
+    open_text("\xE4\xBD\xA0x");
+    vspace_on();
+    exec(BRED4CMD_LINE_START, false);
+    exec(BRED4CMD_CHAR_RIGHT, false);         /* inside 你 */
+    exec(BRED4CMD_DELETE_FWD, false);
+    ASSERT_TRUE(line_is(0, "x"));
+    ASSERT_EQ(0, cur_view().caret_col);
+    exec(BRED4CMD_UNDO, false);
+    ASSERT_TRUE(line_is(0, "\xE4\xBD\xA0x"));
+    vspace_off();
+}
+
+UTEST(Edit, E4EnterInsideTabSplitsLine)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("a\tb");
+    vspace_on();
+    exec(BRED4CMD_LINE_START, false);
+    exec(BRED4CMD_CHAR_RIGHT, false);
+    exec(BRED4CMD_CHAR_RIGHT, false);         /* cell 2; tab offset 1 */
+
+    send_char(L'\r');
+    ASSERT_EQ(2, g_doc->line_count);
+    ASSERT_TRUE(line_is(0, "a "));
+    ASSERT_TRUE(line_is(1, "  b"));
+    BrdView v = cur_view();
+    ASSERT_EQ(1, v.caret_row);
+    ASSERT_EQ(0, v.caret_col);
+
+    exec(BRED4CMD_UNDO, false);
+    ASSERT_EQ(1, g_doc->line_count);
+    ASSERT_TRUE(line_is(0, "a\tb"));
+
+    open_text("\xE4\xBD\xA0x");
+    vspace_on();
+    exec(BRED4CMD_LINE_START, false);
+    exec(BRED4CMD_CHAR_RIGHT, false);
+    send_char(L'\r');                         /* split at the nearest edge */
+    ASSERT_EQ(2, g_doc->line_count);
+    ASSERT_TRUE(line_is(0, "\xE4\xBD\xA0"));
+    ASSERT_TRUE(line_is(1, "x"));
+    vspace_off();
+}
+
+UTEST(Edit, E4PasteInsideTabSplits)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("a\tb");
+    vspace_on();
+    exec(BRED4CMD_LINE_START, false);
+    exec(BRED4CMD_CHAR_RIGHT, false);
+    exec(BRED4CMD_CHAR_RIGHT, false);         /* cell 2; tab offset 1 */
+
+    fake_clip_utf8("Q");
+    exec(BRED4CMD_PASTE, false);
+    ASSERT_TRUE(line_is(0, "a Q  b"));
+    BrdView v = cur_view();
+    ASSERT_TRUE(v.caret_cell < 0);
+    ASSERT_EQ(3, v.caret_col);
+    exec(BRED4CMD_UNDO, false);
+    ASSERT_TRUE(line_is(0, "a\tb"));
+
+    exec(BRED4CMD_CHAR_RIGHT, false);         /* cell 2 */
+    fake_clip_utf8("Q\r\nR");
+    exec(BRED4CMD_PASTE, false);
+    ASSERT_EQ(2, g_doc->line_count);
+    ASSERT_TRUE(line_is(0, "a Q"));
+    ASSERT_TRUE(line_is(1, "R  b"));
+    v = cur_view();
+    ASSERT_EQ(1, v.caret_row);
+    ASSERT_EQ(1, v.caret_col);
+    exec(BRED4CMD_UNDO, false);               /* one undo step */
+    ASSERT_EQ(1, g_doc->line_count);
+    ASSERT_TRUE(line_is(0, "a\tb"));
+    fake_clip_utf8(NULL);
+    vspace_off();
+}
+
+UTEST(Edit, E4PersistInsideTab)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("a\tb");
+    vspace_on();
+    exec(BRED4CMD_LINE_START, false);
+    exec(BRED4CMD_CHAR_RIGHT, false);
+    exec(BRED4CMD_CHAR_RIGHT, false);         /* cell 2 */
+
+    BrdViewPersist p;
+    ASSERT_TRUE(win_edit_capture_persist(g_edit, NULL, &p));
+    ASSERT_TRUE((p.flags & BRD_VIEW_HAS_CELL) != 0);
+    ASSERT_EQ(2, p.caret_cell);
+
+    BrdSaveOpts opts = { .encoding = BRD_ENC_UTF8,
+                         .eol_override = BRD_EOL_NONE, .bom = false };
+    BrdViewPersist sp;
+    ASSERT_TRUE(win_edit_capture_persist(g_edit, &opts, &sp));
+    ASSERT_TRUE((sp.flags & BRD_VIEW_HAS_SOURCE) != 0);
+    exec(BRED4CMD_DOC_START, false);
+    win_edit_restore_view_persist(g_edit, &sp);
+    BrdView v = cur_view();
+    ASSERT_EQ(2, v.caret_cell);
+    ASSERT_EQ(1, v.caret_col);
+
+    exec(BRED4CMD_DOC_END, false);
+    win_edit_restore_view_persist(g_edit, &p);
+    v = cur_view();
+    ASSERT_EQ(0, v.caret_row);
+    ASSERT_EQ(2, v.caret_cell);
+    ASSERT_EQ(1, v.caret_col);
+
+    vspace_off();
+    win_edit_restore_view_persist(g_edit, &p);
+    v = cur_view();
+    ASSERT_TRUE(v.caret_cell < 0);
+    ASSERT_EQ(1, v.caret_col);
+}
+
+UTEST(Edit, E4VspaceOffKeepsClusterSteps)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("a\tb");
+    exec(BRED4CMD_LINE_START, false);
+    exec(BRED4CMD_CHAR_RIGHT, false);
+    BrdView v = cur_view();
+    ASSERT_EQ(1, v.caret_col);
+    ASSERT_TRUE(v.caret_cell < 0);
+
+    exec(BRED4CMD_CHAR_RIGHT, false);         /* tab is one cluster step */
+    v = cur_view();
+    ASSERT_EQ(2, v.caret_col);
+    ASSERT_TRUE(v.caret_cell < 0);
+
+    exec(BRED4CMD_CHAR_RIGHT, false);
+    ASSERT_EQ(3, cur_view().caret_col);
+}
+
+UTEST(Edit, E4SiblingMapsTabSplit)
+{
+    ASSERT_TRUE(env_ensure2());
+    open_text("a\tb");
+    vspace_on();
+    win_edit_set_wrap(g_edit2, false);
+    win_edit_set_vspace(g_edit2, true);
+
+    win_edit_exec_command(g_edit2, BRED4CMD_LINE_END, false);
+    ASSERT_EQ(3, cur_view_p(g_edit2).caret_col);
+
+    exec(BRED4CMD_LINE_START, false);
+    exec(BRED4CMD_CHAR_RIGHT, false);
+    exec(BRED4CMD_CHAR_RIGHT, false);         /* cell 2 in the tab */
+    send_char(L'X');                          /* tab -> " X  " */
+    ASSERT_TRUE(line_is(0, "a X  b"));
+
+    BrdView v2 = cur_view_p(g_edit2);
+    ASSERT_EQ(0, v2.caret_row);
+    ASSERT_EQ(6, v2.caret_col);               /* delete+insert chain applied */
+    vspace_off();
+    win_edit_set_vspace(g_edit2, false);
+}
+
+UTEST(Edit, E4BlockKeepsCellWhenVspaceOff)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("ab\ncd");
+    vspace_on();
+    exec(BRED4CMD_LINE_END, false);
+    exec(BRED4CMD_CHAR_RIGHT, false);         /* virtual cell 3 */
+    exec(BRED4CMD_BLOCK_CHAR_RIGHT, true);    /* block corner at cell 4 */
+    BrdView v = cur_view();
+    ASSERT_EQ(BRD_SEL_BLOCK, (int)v.sel_mode);
+    ASSERT_EQ(4, v.caret_cell);
+    ASSERT_EQ(0, v.caret_voff);
+
+    vspace_off();
+    v = cur_view();
+    ASSERT_EQ(BRD_SEL_BLOCK, (int)v.sel_mode);
+    ASSERT_EQ(4, v.caret_cell);               /* block is cell-based */
+    ASSERT_EQ(2, v.caret_col);
+
+    exec(BRED4CMD_BLOCK_LINE_DOWN, true);
+    v = cur_view();
+    ASSERT_EQ(1, v.caret_row);
+    ASSERT_EQ(4, v.caret_cell);
+    exec(BRED4CMD_CHAR_RIGHT, false);         /* drop the block */
+}
+
+UTEST(Edit, E4CopyViewKeepsBlockCell)
+{
+    ASSERT_TRUE(env_ensure2());
+    open_text("abcd");
+    exec(BRED4CMD_LINE_START, false);
+    exec(BRED4CMD_CHAR_RIGHT, false);
+    exec(BRED4CMD_BLOCK_CHAR_RIGHT, true);    /* block corner at cell 2 */
+    BrdView v = cur_view();
+    ASSERT_EQ(BRD_SEL_BLOCK, (int)v.sel_mode);
+    ASSERT_EQ(2, v.caret_cell);
+
+    win_edit_copy_view(g_edit2, g_edit);
+    BrdView v2 = cur_view_p(g_edit2);
+    ASSERT_EQ(BRD_SEL_BLOCK, (int)v2.sel_mode);
+    ASSERT_EQ(2, v2.caret_cell);
+    ASSERT_EQ(0, v2.caret_voff);
+    exec(BRED4CMD_CHAR_RIGHT, false);         /* drop the block */
 }
 
 UTEST_STATE();

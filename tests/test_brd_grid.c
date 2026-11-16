@@ -141,6 +141,66 @@ UTEST_F(GridFixture, map_wide_tab_cells)
     }
 }
 
+UTEST_F(GridFixture, cluster_at_cell_tab)
+{
+    BrdDoc *doc = utest_fixture->doc;
+    insert_line(doc, "a\tb");
+
+    BrdGridCluster cl;
+    ASSERT_TRUE(brd_grid_cluster_at_cell(doc, 0, 0, &cl));
+    ASSERT_EQ(0u, cl.byte_off);
+    ASSERT_EQ(0u, cl.first_cell);
+    ASSERT_EQ(1u, cl.cells);
+    ASSERT_EQ((int)BRD_CLUSTER_NORMAL, (int)cl.kind);
+
+    for (int cell = 1; cell <= 3; cell++) {
+        ASSERT_TRUE(brd_grid_cluster_at_cell(doc, 0, cell, &cl));
+        ASSERT_EQ(1u, cl.byte_off);
+        ASSERT_EQ(1u, cl.byte_len);
+        ASSERT_EQ(1u, cl.first_cell);
+        ASSERT_EQ(3u, cl.cells);
+        ASSERT_EQ((int)BRD_CLUSTER_TAB, (int)cl.kind);
+    }
+
+    ASSERT_TRUE(brd_grid_cluster_at_cell(doc, 0, 4, &cl));
+    ASSERT_EQ(2u, cl.byte_off);
+    ASSERT_EQ(4u, cl.first_cell);
+    ASSERT_EQ(1u, cl.cells);
+    ASSERT_FALSE(brd_grid_cluster_at_cell(doc, 0, 5, &cl));
+    ASSERT_FALSE(brd_grid_cluster_at_cell(doc, 0, -1, &cl));
+    ASSERT_FALSE(brd_grid_cluster_at_cell(doc, 1, 0, &cl));
+}
+
+UTEST_F(GridFixture, cluster_at_cell_wide)
+{
+    BrdDoc *doc = utest_fixture->doc;
+    insert_line(doc, "\xE4\xBD\xA0x");       /* 你x */
+
+    BrdGridCluster cl;
+    for (int cell = 0; cell <= 1; cell++) {
+        ASSERT_TRUE(brd_grid_cluster_at_cell(doc, 0, cell, &cl));
+        ASSERT_EQ(0u, cl.byte_off);
+        ASSERT_EQ(3u, cl.byte_len);
+        ASSERT_EQ(0u, cl.first_cell);
+        ASSERT_EQ(2u, cl.cells);
+        ASSERT_EQ((int)BRD_CLUSTER_NORMAL, (int)cl.kind);
+    }
+    ASSERT_TRUE(brd_grid_cluster_at_cell(doc, 0, 2, &cl));
+    ASSERT_EQ(3u, cl.byte_off);
+    ASSERT_EQ(2u, cl.first_cell);
+    ASSERT_EQ(1u, cl.cells);
+    ASSERT_FALSE(brd_grid_cluster_at_cell(doc, 0, 3, &cl));
+}
+
+UTEST_F(GridFixture, tab_size_is_capped)
+{
+    BrdDoc *doc = utest_fixture->doc;
+    insert_line(doc, "a\tb");
+    brd_doc_set_tab_size(doc, 100);
+    ASSERT_EQ(BRD_INDENT_TAB_SIZE_MAX, doc->tab_size);
+    ASSERT_EQ(17u, brd_grid_line_cells(doc, 0));
+}
+
 UTEST_F(GridFixture, tab_size_drives_map_cells)
 {
     BrdDoc *doc = utest_fixture->doc;

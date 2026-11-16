@@ -542,4 +542,36 @@ UTEST(BrdView, ApplyEditKeepsVirtualCaretOffset)
     view_doc_free(doc, pool, file);
 }
 
+UTEST(BrdView, ApplyEditBlockIgnoresStaleVirtualOffset)
+{
+    FloPool *pool = NULL;
+    BrdFile *file = NULL;
+    BrdDoc *doc = view_doc_new(&pool, &file, "abcd");
+    ASSERT_TRUE(doc != NULL);
+
+    BrdView v;
+    memset(&v, 0, sizeof v);
+    v.doc = doc;
+    v.vspace = true;
+    v.sel_mode = BRD_SEL_BLOCK;
+    v.caret_row = 0;
+    v.caret_col = 2;
+    v.caret_cell = 6;
+    v.caret_voff = 4;                 /* stale from a virtual stream caret */
+
+    BrdEditInfo ei;
+    int nr = 0, nc = 0;
+    ASSERT_TRUE(brd_doc_insert_bytes(doc, 0, 0, (const uint8_t *)"X", 1,
+                                     &ei, &nr, &nc));
+    brd_view_apply_edit(&v, &ei);
+    ASSERT_EQ((int64_t)0, v.caret_row);
+    ASSERT_EQ((int64_t)3, v.caret_col);    /* mapped, not forced to EOL */
+    ASSERT_EQ((int64_t)-1, v.caret_cell);
+    ASSERT_EQ((int64_t)0, v.caret_voff);
+    ASSERT_FALSE(v.has_selection);
+    ASSERT_EQ(BRD_SEL_NONE, (int)v.sel_mode);
+
+    view_doc_free(doc, pool, file);
+}
+
 UTEST_MAIN()

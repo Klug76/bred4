@@ -446,14 +446,15 @@ static uint32_t paste_segments(const uint8_t *bytes, uint32_t n,
 }
 
 /* Piece-format blob (see brd_doc.h insert_block): every segment with its
- * own EOL marker, the last one BRD_EOL_NONE; `pad` spaces are prepended to
- * the first segment (virtual-space materialization in one undo step).
- * NULL on OOM. */
+ * own EOL marker, the last one BRD_EOL_NONE; pad_first spaces are prepended
+ * to the first segment and pad_last appended to the last (virtual-space /
+ * split-tab materialization in one undo step). NULL on OOM. */
 static uint8_t *paste_blob_build(const struct PasteSeg *seg, uint32_t nseg,
                                  const uint8_t *bytes, BrdEol eol,
-                                 uint32_t pad, uint32_t *out_len)
+                                 uint32_t pad_first, uint32_t pad_last,
+                                 uint32_t *out_len)
 {
-    uint32_t len = 4 + pad;
+    uint32_t len = 4 + pad_first + pad_last;
     for (uint32_t s = 0; s < nseg; s++)
         len += 5 + seg[s].len;
     uint8_t *blob = (uint8_t *)malloc(len);
@@ -468,17 +469,23 @@ static uint8_t *paste_blob_build(const struct PasteSeg *seg, uint32_t nseg,
     *p++ = (uint8_t)(nseg >> 24);
     for (uint32_t s = 0; s < nseg; s++) {
         uint32_t seg_len = seg[s].len;
-        uint32_t sl = seg_len + (s == 0 ? pad : 0);
+        uint32_t first = s == 0 ? pad_first : 0;
+        uint32_t last  = s + 1 == nseg ? pad_last : 0;
+        uint32_t sl = seg_len + first + last;
         *p++ = (uint8_t)sl;
         *p++ = (uint8_t)(sl >> 8);
         *p++ = (uint8_t)(sl >> 16);
         *p++ = (uint8_t)(sl >> 24);
-        if (s == 0 && pad) {
-            memset(p, ' ', pad);
-            p += pad;
+        if (first) {
+            memset(p, ' ', first);
+            p += first;
         }
         if (seg_len) memcpy(p, bytes + seg[s].off, seg_len);
         p += seg_len;
+        if (last) {
+            memset(p, ' ', last);
+            p += last;
+        }
         *p++ = (s + 1 < nseg) ? (uint8_t)eol : (uint8_t)BRD_EOL_NONE;
     }
     *out_len = len;
@@ -539,12 +546,33 @@ void win_edit_cmd_paste(EditState *st)
     nc = col;
     note_caret_cell(st);
 
-    uint32_t pad = 0;
-    if (!v->has_selection && v->vspace && !wrap_on(st)
-        && v->caret_cell
-           > (int32_t)brd_grid_line_cells(doc, row))
-        pad = (uint32_t)(v->caret_cell
-                         - (int32_t)brd_grid_line_cells(doc, row));
+    uint32_t pad_first = 0, pad_last = 0;
+    BrdGridCluster tabcl;
+    bool tab_split = caret_cluster_strict(st, row, &tabcl)
+                  && tabcl.kind == BRD_CLUSTER_TAB;
+    if (tab_split) {
+        pad_first = (uint32_t)(v->caret_cell - (int32_t)tabcl.first_cell);
+        pad_last  = tabcl.cells - pad_first;
+    } else if (!v->has_selection && v->vspace && !wrap_on(st)
+               && v->caret_cell
+                  > (int32_t)brd_grid_line_cells(doc, row)) {
+        pad_first = (uint32_t)(v->caret_cell
+                    - (int32_t)brd_grid_line_cells(doc, row));
+    }
+
+    BrdEditInfo tab_del;
+    bool have_tab_del = false;
+    uint32_t ins_col = (uint32_t)col;
+    if (tab_split) {
+        if (brd_doc_delete_fwd(doc, row, (int)tabcl.byte_off,
+                               (int)tabcl.byte_len, &tab_del)) {
+            have_tab_del = true;
+            ins_col = tabcl.byte_off;
+        } else {
+            tab_split = false;
+            pad_first = pad_last = 0;
+        }
+    }
 
     /* One bulk insert op: a split per clip line copied the whole remaining
      * tail of a huge line into a fresh pool block every time (a 26 KB
@@ -553,21 +581,25 @@ void win_edit_cmd_paste(EditState *st)
     if (n > 0) {
         uint32_t blob_len = 0;
         uint8_t *blob = paste_blob_build(seg, nseg, bytes, doc->paste_eol,
-                                         pad, &blob_len);
+                                         pad_first, pad_last, &blob_len);
         if (blob) {
-            inserted = brd_doc_insert_block(doc, row, (uint32_t)col, blob,
+            inserted = brd_doc_insert_block(doc, row, ins_col, blob,
                                             blob_len, &ei, &nr, &nc);
             if (!inserted) {
-                /* the selection delete above may have landed already;
+                /* the selection/tab delete above may have landed already;
                  * multi-step rollback is out of scope */
                 win_log(WIN_LOG_ERROR, "paste: edit failed");
                 win_toast_show(L"Cannot paste: out of memory.");
-                nr = row, nc = col;
+                nr = row, nc = (int)ins_col;
+            } else if (pad_last) {
+                nc -= (int)pad_last;
+                if (nc < 0) nc = 0;
             }
             free(blob);
         } else {
             win_log(WIN_LOG_ERROR, "paste: blob build failed");
             win_toast_show(L"Cannot paste: out of memory.");
+            nr = row, nc = (int)ins_col;
         }
     }
     edit_txn_end(&tx);
@@ -580,10 +612,17 @@ void win_edit_cmd_paste(EditState *st)
     if (inserted) {
         uint32_t new_len = 0;
         rins = range_insert_bytes(&ei, &new_len)
-            ? range_ei_len(row, col, nr, nc, true, 0, new_len)
-            : range_ei(row, col, nr, nc, true);
+            ? range_ei_len(row, (int)ins_col, nr, nc, true, 0, new_len)
+            : range_ei(row, (int)ins_col, nr, nc, true);
         have_rins = true;
     }
-    edit_txn_finish(&tx, have_rins ? &rins : NULL, nr, nc, false);
+    const BrdEditInfo *ins_note = NULL;
+    if (have_tab_del) {
+        if (have_rins) tab_del.next = &rins;
+        ins_note = &tab_del;
+    } else if (have_rins) {
+        ins_note = &rins;
+    }
+    edit_txn_finish(&tx, ins_note, nr, nc, false);
 }
 

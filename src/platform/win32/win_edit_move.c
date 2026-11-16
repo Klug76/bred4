@@ -10,6 +10,14 @@ int line_len_of(EditState *st, int row)
     return (int)brd_doc_line_len(v->doc, row);
 }
 
+/* Exact caret cell; vspace keeps intra-cluster cells in the view. */
+static int32_t caret_cell_now(EditState *st, int row, int col)
+{
+    BrdView *v = &st->view;
+    if (v->caret_cell >= 0) return v->caret_cell;
+    return (int32_t)edit_cell_of_col(st, row, (uint32_t)col);
+}
+
 /* Word run boundaries need the line's bytes fresh off the doc. */
 void word_move(EditState *st, int dir, int *row, int *col)
 {
@@ -167,16 +175,14 @@ void exec_move(EditState *st, WinEditCmd cmd, bool extend)
 
     switch (cmd) {
     case BRED4CMD_CHAR_LEFT:
-        if (caret_is_virtual(st)) {
-            int32_t cells = (int32_t)brd_grid_line_cells(doc, row);
-            int32_t nc = v->caret_cell - 1;
-            if (nc > cells) {
-                vcell = nc;
-            } else if (nc == cells) {
+        if (!wrap_on(st) && v->vspace) {
+            int32_t cell = caret_cell_now(st, row, col);
+            if (cell > 0) {
+                vcell = cell - 1;
+            } else if (row > 0) {
+                row--;
                 col = line_len_of(st, row);
-            } else {
-                int c = col_of_cell(st, row, nc);
-                col = c >= 0 ? c : 0;
+                vcell = (int32_t)brd_grid_line_cells(doc, row);
             }
             v->caret_affinity = BRD_WRAP_AFFINITY_START;
         } else if (wrap_on(st) && col > 0) {
@@ -192,10 +198,8 @@ void exec_move(EditState *st, WinEditCmd cmd, bool extend)
         break;
     case BRED4CMD_CHAR_RIGHT: {
         int len = line_len_of(st, row);
-        if (!wrap_on(st) && v->vspace && col == len) {
-            int32_t cells = (int32_t)brd_grid_line_cells(doc, row);
-            int32_t base = v->caret_cell > cells ? v->caret_cell : cells;
-            vcell = base + 1;
+        if (!wrap_on(st) && v->vspace) {
+            vcell = caret_cell_now(st, row, col) + 1;
             v->caret_affinity = BRD_WRAP_AFFINITY_START;
         } else if (col < len && wrap_on(st)) {
             wrap_step_horiz(st, &row, &col, +1);
@@ -354,22 +358,18 @@ void exec_move(EditState *st, WinEditCmd cmd, bool extend)
 
     if (!moved) return;
 
-    /* A vertical move into a shorter line keeps the goal column: with
-     * virtual space the caret stays at that cell instead of collapsing
-     * to the line end */
-    if (vertical && !bound_jump && !wrap_on(st) && v->vspace) {
-        int32_t cells = (int32_t)brd_grid_line_cells(doc, row);
-        if (st->goal_cell > cells) vcell = st->goal_cell;
-    }
+    /* A vertical move keeps the exact goal cell (inside a tab/wide cluster
+     * or past EOL): the caret does not collapse to a cluster boundary. */
+    if (vertical && !bound_jump && !wrap_on(st) && v->vspace)
+        vcell = st->goal_cell < 0 ? 0 : st->goal_cell;
 
-    if (extend) {
-        brd_view_set_stream(v, st->anchor_row, st->anchor_col, row, col);
-        if (!vertical || bound_jump) goal_of_caret(st);
-    }
     if (vcell >= 0)
-        set_caret_cell(st, row, vcell, col, !vertical || bound_jump);
+        set_caret_cell(st, row, vcell, -1, !vertical || bound_jump);
     else
         set_caret(st, row, col, !vertical || bound_jump);
+    if (extend)
+        brd_view_set_stream(v, st->anchor_row, st->anchor_col,
+                            row, v->caret_col);
     finish_caret(st);
 }
 

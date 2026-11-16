@@ -258,7 +258,8 @@ void brd_view_apply_edit(BrdView *v, const BrdEditInfo *ei)
 {
     if (!v || !ei) return;   /* doc may be NULL: clamps are skipped then */
 
-    bool virtual_caret = v->vspace && !v->wrap && v->caret_cell >= 0
+    bool virtual_caret = v->sel_mode != BRD_SEL_BLOCK
+                      && v->vspace && !v->wrap && v->caret_cell >= 0
                       && v->caret_voff > 0;
     int32_t voff = v->caret_voff;
 
@@ -283,6 +284,7 @@ void brd_view_apply_edit(BrdView *v, const BrdEditInfo *ei)
     if (v->sel_mode == BRD_SEL_BLOCK) {
         brd_view_clear_selection(v);
         v->caret_cell = -1;
+        v->caret_voff = 0;
         return;
     }
     if (!v->has_selection) return;

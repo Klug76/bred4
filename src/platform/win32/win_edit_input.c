@@ -1002,10 +1002,8 @@ static bool edit_mouse_down(EditState *st, int x, int y, bool shift, bool alt)
     } else {
         brd_view_clear_selection(v);
         int32_t cell = (int32_t)cell_of_client_x(st, (float)x);
-        if (!wrap_on(st) && v->vspace
-            && cell > (int32_t)brd_grid_line_cells(v->doc, row)) {
-            int len = (int)brd_doc_line_len(v->doc, row);
-            set_caret_cell(st, row, cell, len, true);
+        if (!wrap_on(st) && v->vspace) {
+            set_caret_cell(st, row, cell, -1, true);
             col = v->caret_col;
         } else {
             set_caret(st, row, col, true);

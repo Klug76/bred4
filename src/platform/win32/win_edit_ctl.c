@@ -243,7 +243,7 @@ void win_edit_set_vspace(HWND edit, bool on)
     BrdView *v = &st->view;
     if (v->vspace == on) return;
     v->vspace = on;
-    if (!on && v->caret_cell >= 0)
+    if (!on && v->caret_cell >= 0 && v->sel_mode != BRD_SEL_BLOCK)
         set_caret(st, v->caret_row, v->caret_col, true);
     clamp_scroll(st);
     if (st->has_focus) ensure_caret_visible(st);
@@ -356,7 +356,9 @@ void win_edit_copy_view(HWND dst, HWND src)
 
     BrdView *v = &d->view;
     brd_view_assign(v, &s->view, true);
-    if (v->caret_cell >= 0) {
+    if (v->sel_mode == BRD_SEL_BLOCK) {
+        v->caret_voff = 0;          /* block corners are plain cells */
+    } else if (v->caret_cell >= 0) {
         if (!v->vspace || v->wrap) {
             set_caret(d, v->caret_row, v->caret_col, true);
         } else {
@@ -425,12 +427,8 @@ void win_edit_restore_view(HWND edit, const BrdView *snapshot)
     }
     brd_view_clear_selection(v);
     set_caret(st, row, col, true);
-    if (snapshot->caret_cell >= 0 && !wrap_on(st) && v->vspace) {
-        int32_t cells = (int32_t)brd_grid_line_cells(doc, row);
-        if (snapshot->caret_cell > cells)
-            set_caret_cell(st, row, snapshot->caret_cell,
-                           (int)brd_doc_line_len(doc, row), true);
-    }
+    if (snapshot->caret_cell >= 0 && !wrap_on(st) && v->vspace)
+        set_caret_cell(st, row, snapshot->caret_cell, -1, true);
 
     st->anchor_row  = v->caret_row;
     st->anchor_col  = v->caret_col;
@@ -613,8 +611,22 @@ void win_edit_restore_view_persist(HWND edit, const BrdViewPersist *p)
     if (p->flags & BRD_VIEW_HAS_SOURCE) {
         if (restore_source_impl(st, edit, &v, (size_t)p->src_off,
                                 (size_t)p->src_line_off,
-                                p->src_at_eol != 0, p->caret_affinity))
+                                p->src_at_eol != 0, p->caret_affinity)) {
+            /* The source anchor wins over the byte caret, but a matching
+             * restored position still carries the virtual/intra cell. */
+            BrdView *cur = &st->view;
+            if ((p->flags & BRD_VIEW_HAS_CELL) && p->caret_cell >= 0
+                && !wrap_on(st) && cur->vspace
+                && cur->caret_row == p->caret_row
+                && cur->caret_col == p->caret_col) {
+                set_caret_cell(st, cur->caret_row, p->caret_cell, -1, true);
+                clamp_scroll(st);
+                if (st->has_focus) ensure_caret_visible(st);
+                update_scrollbar(st);
+                InvalidateRect(edit, NULL, FALSE);
+            }
             return;
+        }
     }
     if ((p->flags & BRD_VIEW_HAS_CELL) && p->caret_cell >= 0) {
         win_edit_restore_view_at_cell(edit, &v, p->caret_cell);
