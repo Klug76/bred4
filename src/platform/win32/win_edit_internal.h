@@ -207,6 +207,7 @@ typedef struct {
     bool         had_sel;
     bool         group_open;
     bool         del_note_valid;
+    const BrdEditInfo *wrap_note;   /* overrides the layout steps */
 } EditTxn;
 
 void edit_txn_begin(EditTxn *tx, EditState *st, BrdOpSelSnap pre,

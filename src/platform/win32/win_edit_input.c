@@ -1485,8 +1485,7 @@ LRESULT CALLBACK edit_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
             win_edit_invalidate_edit_rows(st, note->steps);
             if (note->wrap && note->wrap != note->steps)
                 win_edit_invalidate_edit_rows(st, note->wrap);
-            for (const BrdEditInfo *e = note->wrap; e; e = e->next)
-                wrap_note_edit(st, e);
+            wrap_note_edit(st, note->wrap);
             int32_t ar = st->anchor_row, ac = st->anchor_col;
             brd_view_apply_edit(&st->view, note->steps);
             brd_view_apply_edit_point(&st->view, note->steps, &ar, &ac);

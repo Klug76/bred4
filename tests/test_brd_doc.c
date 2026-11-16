@@ -3468,4 +3468,49 @@ UTEST_F(DocFixture, IndentOutdentHonoursDocumentTabSize)
     ASSERT_EQ(3u, brd_grid_line_cells(doc, 0));
 }
 
+UTEST_F(DocFixture, LeadingWhitespaceRunBytesAndCells)
+{
+    BrdDoc *doc = utest_fixture->doc;
+    BrdEditInfo ei;
+    int nr, nc;
+    ASSERT_TRUE(brd_doc_insert_bytes(doc, 0, 0,
+                                     (const uint8_t *)" \t  ab\tc", 8,
+                                     &ei, &nr, &nc));
+
+    uint8_t buf[8];
+    memset(buf, 0, sizeof buf);
+    uint32_t cells = 0;
+    ASSERT_EQ(4u, brd_doc_leading_ws(doc, 0, buf, sizeof buf, &cells));
+    ASSERT_EQ(6u, cells);
+    ASSERT_EQ(0, memcmp(buf, " \t  ", 4));
+
+    uint8_t small[2] = { 0, 0 };
+    cells = 0;
+    ASSERT_EQ(4u, brd_doc_leading_ws(doc, 0, small, sizeof small, &cells));
+    ASSERT_EQ(6u, cells);
+    ASSERT_EQ(0, memcmp(small, " \t", 2));
+
+    ASSERT_EQ(4u, brd_doc_leading_ws(doc, 0, NULL, 0, NULL));
+    ASSERT_EQ(0u, brd_doc_leading_ws(doc, 99, NULL, 0, NULL));
+
+    ASSERT_TRUE(brd_doc_enter(doc, 0, 8, &ei, &nr, &nc));
+    ASSERT_TRUE(brd_doc_insert_bytes(doc, 1, 0, (const uint8_t *)"x  ", 3,
+                                     &ei, &nr, &nc));
+    ASSERT_EQ(0u, brd_doc_leading_ws(doc, 1, NULL, 0, NULL));
+
+    brd_doc_set_tab_size(doc, 2);
+    cells = 0;
+    ASSERT_EQ(4u, brd_doc_leading_ws(doc, 0, NULL, 0, &cells));
+    ASSERT_EQ(4u, cells);
+
+    BrdFile *file = NULL;
+    BrdDoc *clean = open_doc(utest_fixture->pool, "\t x\n", &file);
+    ASSERT_TRUE(clean != NULL);
+    cells = 0;
+    ASSERT_EQ(2u, brd_doc_leading_ws(clean, 0, NULL, 0, &cells));
+    ASSERT_EQ(5u, cells);
+    brd_doc_close(clean);
+    brd_file_close(file);
+}
+
 UTEST_MAIN()

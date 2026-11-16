@@ -226,6 +226,13 @@ typedef struct { const uint8_t *ptr; uint32_t len; } BrdLineBytes;
 BrdLineBytes brd_doc_line_bytes(BrdDoc *doc, int row);
 uint32_t     brd_doc_line_len(BrdDoc *doc, int row);   /* bytes */
 
+/* Leading run of spaces/tabs of `row`: copies at most `cap` run bytes to
+ * `dst` (may be NULL), returns the run length, and stores the run's grid
+ * width under doc->tab_size in `out_cells` (may be NULL). Reads only the
+ * run, never the rest of the line. */
+uint32_t     brd_doc_leading_ws(BrdDoc *doc, int row, uint8_t *dst,
+                                uint32_t cap, uint32_t *out_cells);
+
 /* Total UTF-8 bytes including line breaks; recomputed lazily after a
  * content change and cached per content_version. */
 uint64_t     brd_doc_text_bytes(BrdDoc *doc);

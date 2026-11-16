@@ -4870,6 +4870,54 @@ static void print_walk_delta(const char *label,
                                 - w0->ensure_line_measures));
 }
 
+/* Enter on the 2.35-MB single-line asset with a 4-KB leading run: the
+ * prefix scan/copy is O(indent) and must not walk or flatten the line. */
+UTEST(Edit, MegaEnterAutoIndentCost)
+{
+    ASSERT_TRUE(env_ensure());
+    size_t len = 0;
+    uint8_t *raw = asset_open_or_skip("sample_minified.js", &len);
+    if (!raw) {
+        printf("sample_minified.js not found, skipping (run from repo/build dir)\n");
+        return;
+    }
+
+    const uint32_t indent = 4096;
+    uint8_t *text = (uint8_t *)malloc((size_t)indent + len);
+    ASSERT_TRUE(text != NULL);
+    memset(text, ' ', indent);
+    memcpy(text + indent, raw, len);
+    free(raw);
+
+    doc_free();
+    g_pool = flo_pool_create(64, test_vmem_ops());
+    g_file = brd_file_from_mem(text, (uint32_t)(indent + len));
+    g_doc  = brd_doc_from_file(g_file, g_pool);
+    ASSERT_TRUE(g_doc != NULL);
+    win_edit_set_doc(g_edit, g_doc);
+    if (g_edit2) win_edit_set_doc(g_edit2, g_doc);
+    win_edit_set_wrap(g_edit, false);
+
+    exec(BRED4CMD_LINE_END, false);
+    ASSERT_EQ((int)(indent + len), cur_view().caret_col);
+
+    BrdGridWalkStats g0;
+    brd_grid_debug_walk_stats(&g0);
+    LARGE_INTEGER t0 = qpc_now();
+    send_char(L'\r');
+    double ms = qpc_ms_since(t0);
+    BrdGridWalkStats g1;
+    brd_grid_debug_walk_stats(&g1);
+
+    printf("mega enter autoindent: %.3f ms\n", ms);
+    TIMING_ASSERT(ms < 100.0);
+    ASSERT_EQ(2, g_doc->line_count);
+    ASSERT_EQ(indent, brd_doc_line_len(g_doc, 1));
+    ASSERT_EQ((int)indent, cur_view().caret_col);
+    ASSERT_EQ((uint64_t)g0.line_cells_clusters,
+              (uint64_t)g1.line_cells_clusters);
+}
+
 /* Caret/mouse/range-edit cost on the 2.35-MB single-line sample_minified.js
  * under wrap, measured near the end of the line: the diagnostic for the
  * long-line freeze (byte->cell landmark walks and full-line measures).
@@ -7311,6 +7359,302 @@ UTEST(Edit, E4CopyViewKeepsBlockCell)
     ASSERT_EQ(2, v2.caret_cell);
     ASSERT_EQ(0, v2.caret_voff);
     exec(BRED4CMD_CHAR_RIGHT, false);         /* drop the block */
+}
+
+/* ── E5: Enter copies the leading whitespace run ───────────────────── */
+
+UTEST(Edit, E5EnterCopiesSpaceIndent)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("    abc");
+    exec(BRED4CMD_LINE_END, false);
+    ASSERT_EQ(7, cur_view().caret_col);
+
+    send_char(L'\r');
+    ASSERT_EQ(2, g_doc->line_count);
+    ASSERT_TRUE(line_is(0, "    abc"));
+    ASSERT_TRUE(line_is(1, "    "));
+    BrdView v = cur_view();
+    ASSERT_EQ(1, v.caret_row);
+    ASSERT_EQ(4, v.caret_col);
+
+    exec(BRED4CMD_UNDO, false);
+    ASSERT_EQ(1, g_doc->line_count);
+    ASSERT_TRUE(line_is(0, "    abc"));
+    v = cur_view();
+    ASSERT_EQ(0, v.caret_row);
+    ASSERT_EQ(7, v.caret_col);
+
+    exec(BRED4CMD_REDO, false);
+    ASSERT_EQ(2, g_doc->line_count);
+    ASSERT_TRUE(line_is(1, "    "));
+    v = cur_view();
+    ASSERT_EQ(1, v.caret_row);
+    ASSERT_EQ(4, v.caret_col);
+}
+
+UTEST(Edit, E5EnterCopiesTabIndent)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("\t\tabc");
+    exec(BRED4CMD_LINE_END, false);
+
+    send_char(L'\r');
+    ASSERT_EQ(2, g_doc->line_count);
+    ASSERT_TRUE(line_is(0, "\t\tabc"));
+    ASSERT_TRUE(line_is(1, "\t\t"));
+    BrdView v = cur_view();
+    ASSERT_EQ(1, v.caret_row);
+    ASSERT_EQ(2, v.caret_col);
+
+    exec(BRED4CMD_UNDO, false);
+    ASSERT_EQ(1, g_doc->line_count);
+    ASSERT_TRUE(line_is(0, "\t\tabc"));
+}
+
+UTEST(Edit, E5EnterMidLineKeepsIndentAndTail)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("  abc");
+    win_edit_debug_set_selection(g_edit, 0, 3, 0, 3);
+
+    send_char(L'\r');
+    ASSERT_EQ(2, g_doc->line_count);
+    ASSERT_TRUE(line_is(0, "  a"));
+    ASSERT_TRUE(line_is(1, "  bc"));
+    BrdView v = cur_view();
+    ASSERT_EQ(1, v.caret_row);
+    ASSERT_EQ(2, v.caret_col);
+}
+
+UTEST(Edit, E5EnterInsideIndentAddsNoSecondIndent)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("    abc");
+    win_edit_debug_set_selection(g_edit, 0, 1, 0, 1);
+
+    send_char(L'\r');
+    ASSERT_EQ(2, g_doc->line_count);
+    ASSERT_TRUE(line_is(0, " "));
+    ASSERT_TRUE(line_is(1, "   abc"));
+    BrdView v = cur_view();
+    ASSERT_EQ(1, v.caret_row);
+    ASSERT_EQ(0, v.caret_col);
+}
+
+UTEST(Edit, E5EnterWhitespaceOnlyLine)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("    ");
+    exec(BRED4CMD_LINE_END, false);
+
+    send_char(L'\r');
+    ASSERT_EQ(2, g_doc->line_count);
+    ASSERT_TRUE(line_is(0, "    "));
+    ASSERT_TRUE(line_is(1, "    "));
+    BrdView v = cur_view();
+    ASSERT_EQ(1, v.caret_row);
+    ASSERT_EQ(4, v.caret_col);
+
+    exec(BRED4CMD_UNDO, false);
+    ASSERT_EQ(1, g_doc->line_count);
+    ASSERT_TRUE(line_is(0, "    "));
+}
+
+UTEST(Edit, E5EnterSelectionIndentCountedAfterDelete)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("  abc\r\n  def");
+    win_edit_debug_set_selection(g_edit, 0, 2, 1, 2);
+
+    send_char(L'\r');
+    ASSERT_EQ(2, g_doc->line_count);
+    ASSERT_TRUE(line_is(0, "  "));
+    ASSERT_TRUE(line_is(1, "  def"));
+    BrdView v = cur_view();
+    ASSERT_EQ(1, v.caret_row);
+    ASSERT_EQ(2, v.caret_col);
+
+    exec(BRED4CMD_UNDO, false);
+    ASSERT_EQ(2, g_doc->line_count);
+    ASSERT_TRUE(line_is(0, "  abc"));
+    ASSERT_TRUE(line_is(1, "  def"));
+    ASSERT_TRUE(cur_view().has_selection);
+
+    exec(BRED4CMD_REDO, false);
+    ASSERT_TRUE(line_is(0, "  "));
+    ASSERT_TRUE(line_is(1, "  def"));
+}
+
+UTEST(Edit, E5EnterInsideLeadingTabAddsNoIndent)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("\tX");
+    vspace_on();
+    exec(BRED4CMD_LINE_START, false);
+    exec(BRED4CMD_CHAR_RIGHT, false);
+    exec(BRED4CMD_CHAR_RIGHT, false);
+    exec(BRED4CMD_CHAR_RIGHT, false);
+    BrdView v = cur_view();
+    ASSERT_EQ(3, v.caret_cell);
+    ASSERT_EQ(1, v.caret_col);       /* snapped to the tab's right edge */
+
+    send_char(L'\r');
+    ASSERT_EQ(2, g_doc->line_count);
+    ASSERT_TRUE(line_is(0, "   "));
+    ASSERT_TRUE(line_is(1, " X"));
+    v = cur_view();
+    ASSERT_EQ(1, v.caret_row);
+    ASSERT_EQ(0, v.caret_col);
+
+    exec(BRED4CMD_UNDO, false);
+    ASSERT_TRUE(line_is(0, "\tX"));
+    vspace_off();
+}
+
+UTEST(Edit, E5EnterInsideTabAfterIndentCopiesIt)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("  \tab\tc");
+    vspace_on();
+    exec(BRED4CMD_LINE_START, false);
+    for (int i = 0; i < 7; i++) exec(BRED4CMD_CHAR_RIGHT, false);
+    BrdView v = cur_view();
+    ASSERT_EQ(7, v.caret_cell);
+
+    send_char(L'\r');
+    ASSERT_EQ(2, g_doc->line_count);
+    ASSERT_TRUE(line_is(0, "  \tab "));
+    ASSERT_TRUE(line_is(1, "  \t c"));
+    v = cur_view();
+    ASSERT_EQ(1, v.caret_row);
+    ASSERT_EQ(3, v.caret_col);
+
+    exec(BRED4CMD_UNDO, false);
+    ASSERT_TRUE(line_is(0, "  \tab\tc"));
+    vspace_off();
+}
+
+UTEST(Edit, E5EnterVirtualPositionKeepsNoPadding)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("  ab");
+    vspace_on();
+    exec(BRED4CMD_LINE_END, false);
+    exec(BRED4CMD_CHAR_RIGHT, false);
+    exec(BRED4CMD_CHAR_RIGHT, false);
+    ASSERT_TRUE(cur_view().caret_cell > 4);
+
+    send_char(L'\r');
+    ASSERT_EQ(2, g_doc->line_count);
+    ASSERT_TRUE(line_is(0, "  ab"));
+    ASSERT_TRUE(line_is(1, "  "));
+    ASSERT_EQ(4u, brd_doc_line_len(g_doc, 0));
+    BrdView v = cur_view();
+    ASSERT_EQ(1, v.caret_row);
+    ASSERT_EQ(2, v.caret_col);
+    ASSERT_TRUE(v.caret_cell < 0);
+    vspace_off();
+}
+
+UTEST(Edit, E5EnterIndentCopyCap)
+{
+    ASSERT_TRUE(env_ensure());
+    size_t n = 5000 + 1;
+    char *text = (char *)malloc(n + 1);
+    ASSERT_TRUE(text != NULL);
+    memset(text, ' ', 5000);
+    text[5000] = 'x';
+    text[n] = 0;
+    open_text(text);
+    free(text);
+
+    exec(BRED4CMD_LINE_END, false);
+    send_char(L'\r');
+    ASSERT_EQ(2, g_doc->line_count);
+    ASSERT_EQ(5001u, brd_doc_line_len(g_doc, 0));
+    ASSERT_EQ(4096u, brd_doc_line_len(g_doc, 1));
+    BrdLineBytes lb = brd_doc_line_bytes(g_doc, 1);
+    ASSERT_TRUE(lb.ptr != NULL);
+    bool spaces = true;
+    for (uint32_t i = 0; i < lb.len; i++)
+        if (lb.ptr[i] != ' ') spaces = false;
+    ASSERT_TRUE(spaces);
+    ASSERT_EQ(4096, cur_view().caret_col);
+
+    exec(BRED4CMD_UNDO, false);
+    ASSERT_EQ(1, g_doc->line_count);
+    ASSERT_EQ(5001u, brd_doc_line_len(g_doc, 0));
+}
+
+UTEST(Edit, E5EnterWrapLayoutExact)
+{
+    ASSERT_TRUE(env_ensure());
+    size_t tail = 3000;
+    char *text = (char *)malloc(4 + tail + 1);
+    ASSERT_TRUE(text != NULL);
+    memset(text, ' ', 4);
+    memset(text + 4, 'a', tail);
+    text[4 + tail] = 0;
+    open_text(text);
+    free(text);
+
+    win_edit_set_wrap(g_edit, true);
+    ASSERT_TRUE(win_edit_get_wrap(g_edit));
+    win_edit_debug_set_selection(g_edit, 0, 6, 0, 6);
+    uint32_t width = 0;
+    int64_t cvrow = -1;
+    win_edit_debug_wrap(g_edit, &width, NULL, &cvrow);
+    ASSERT_TRUE(width > 8);
+    BrdView v = cur_view();
+    ASSERT_TRUE(v.wrap_state != NULL);
+    ASSERT_TRUE(brd_wrap_line_exact(v.wrap_state, 0));
+
+    send_char(L'\r');
+    ASSERT_EQ(2, g_doc->line_count);
+    ASSERT_TRUE(line_is(0, "    aa"));
+    ASSERT_EQ((uint32_t)(4 + tail - 2), brd_doc_line_len(g_doc, 1));
+    v = cur_view();
+    ASSERT_EQ(1, v.caret_row);
+    ASSERT_EQ(4, v.caret_col);
+    BrdWrap *w = v.wrap_state;
+    ASSERT_TRUE(w != NULL);
+    ASSERT_TRUE(brd_wrap_line_exact(w, 0));
+    ASSERT_TRUE(brd_wrap_line_exact(w, 1));
+    ASSERT_EQ(1u, brd_wrap_line_rows(w, 0));
+    ASSERT_TRUE(brd_wrap_line_rows(w, 1) > 1);
+    ASSERT_EQ((uint64_t)1 + brd_wrap_line_rows(w, 1),
+              brd_wrap_total_rows(w));
+    BrdWrapRow wr;
+    ASSERT_TRUE(brd_wrap_visual_to_row(w, g_doc,
+                                       (int64_t)brd_wrap_total_rows(w) - 1,
+                                       &wr));
+    ASSERT_EQ(1, wr.line);
+    ASSERT_EQ(brd_doc_line_len(g_doc, 1), wr.end_byte);
+
+    exec(BRED4CMD_UNDO, false);
+    ASSERT_EQ(1, g_doc->line_count);
+    ASSERT_EQ(1, brd_wrap_line_count(w));
+    exec(BRED4CMD_REDO, false);
+    ASSERT_EQ(2, g_doc->line_count);
+    ASSERT_EQ(2, brd_wrap_line_count(w));
+    win_edit_set_wrap(g_edit, false);
+}
+
+UTEST(Edit, E5SiblingCaretMapsThroughIndentChain)
+{
+    ASSERT_TRUE(env_ensure2());
+    open_text("  abc");
+    win_edit_set_wrap(g_edit2, false);
+    win_edit_set_vspace(g_edit2, false);
+    win_edit_debug_set_selection(g_edit2, 0, 5, 0, 5);
+
+    exec(BRED4CMD_LINE_END, false);
+    send_char(L'\r');
+    ASSERT_TRUE(line_is(1, "  "));
+    BrdView v2 = cur_view_p(g_edit2);
+    ASSERT_EQ(1, v2.caret_row);
+    ASSERT_EQ(0, v2.caret_col);
 }
 
 UTEST_STATE();

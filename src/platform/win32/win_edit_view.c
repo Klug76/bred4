@@ -1159,7 +1159,7 @@ void restore_sel_state(EditState *st, const BrdOpSelSnap *src)
  * Range notifications carry only the SIGN of delta_cols (brd_view.c);
  * their real byte lengths travel in range_* and, when known, a
  * same-row range realigns precisely instead of re-measuring. */
-static void wrap_note_edit_apply(EditState *st, const BrdEditInfo *ei)
+static void wrap_note_edit_apply_one(EditState *st, const BrdEditInfo *ei)
 {
     BrdView *v = &st->view;
     if (!wrap_on(st) || !ei || !v->doc) return;
@@ -1249,7 +1249,8 @@ void wrap_note_edit(EditState *st, const BrdEditInfo *ei)
     LARGE_INTEGER t0 = { 0 };
     bool prof = win_log_prof() != 0;
     if (prof) QueryPerformanceCounter(&t0);
-    wrap_note_edit_apply(st, ei);
+    for (const BrdEditInfo *e = ei; e; e = e->next)
+        wrap_note_edit_apply_one(st, e);
     if (wrap_on(st) && st->view.wrap_state) {
         BrdWrap *w = st->view.wrap_state;
         int diff = st->view.doc->line_count - brd_wrap_line_count(w);
