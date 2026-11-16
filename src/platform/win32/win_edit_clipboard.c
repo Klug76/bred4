@@ -228,23 +228,27 @@ static bool copy_selection(EditState *st, bool cut)
 {
     BrdDoc *doc = st->view.doc;
     if (!doc || !st->view.has_selection) return false;
-    if (st->view.sel_mode != BRD_SEL_STREAM) {
-        /* block operations are M7 (T12) — say so instead of a silent
-         * no-op */
-        win_toast_show(L"Block selection: copy/cut arrive in M7.");
-        return false;
-    }
-    if (st->view.sel_row0 == st->view.sel_row1
-        && st->view.sel_col0 == st->view.sel_col1)
-        return true;   /* empty selection: nothing to copy or lose */
 
     uint32_t len = 0;
-    uint8_t *bytes = brd_doc_get_text_range(doc,
-        st->view.sel_row0, st->view.sel_col0,
-        st->view.sel_row1, st->view.sel_col1, &len);
-    if (!bytes) {
-        win_log(WIN_LOG_ERROR, "clipboard: cannot read the selection");
-        return false;
+    uint8_t *bytes = NULL;
+    if (st->view.sel_mode == BRD_SEL_BLOCK) {
+        if (!win_block_copy_text(st, &bytes, &len)) {
+            win_log(WIN_LOG_ERROR, "clipboard: cannot read the block");
+            return false;
+        }
+    } else {
+        if (st->view.sel_mode != BRD_SEL_STREAM) return false;
+        if (st->view.sel_row0 == st->view.sel_row1
+            && st->view.sel_col0 == st->view.sel_col1)
+            return true;   /* empty selection: nothing to copy or lose */
+
+        bytes = brd_doc_get_text_range(doc,
+            st->view.sel_row0, st->view.sel_col0,
+            st->view.sel_row1, st->view.sel_col1, &len);
+        if (!bytes) {
+            win_log(WIN_LOG_ERROR, "clipboard: cannot read the selection");
+            return false;
+        }
     }
 
     if (g_clip_fake) {
@@ -313,15 +317,22 @@ static bool copy_selection(EditState *st, bool cut)
 
 void win_edit_cmd_copy(EditState *st, bool cut)
 {
-    bool stream_sel = st->view.has_selection
-                   && st->view.sel_mode == BRD_SEL_STREAM;
+    bool has_sel = st->view.has_selection;
+    bool stream_sel = has_sel && st->view.sel_mode == BRD_SEL_STREAM;
+    bool block_sel  = has_sel && st->view.sel_mode == BRD_SEL_BLOCK;
     if (!copy_selection(st, cut)) {
-        if (stream_sel)
+        if (has_sel)
             win_toast_show(L"Clipboard unavailable: the selection was not "
                            L"copied.");
         return;
     }
-    if (!cut || !stream_sel) return;
+    if (!cut) return;
+    if (block_sel) {
+        if (!win_block_delete(st))
+            win_log(WIN_LOG_ERROR, "cut: block delete failed");
+        return;
+    }
+    if (!stream_sel) return;
     if (!win_edit_delete_selection(st)) return;
     win_edit_after_edit(st, st->view.caret_row, st->view.caret_col);
 }

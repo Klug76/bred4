@@ -385,6 +385,18 @@ void type_cp(EditState *st, uint32_t cp)
     BrdView *v = &st->view;
     BrdDoc *doc = v->doc;
     if (!doc) return;
+
+    if (v->sel_mode == BRD_SEL_BLOCK) {
+        uint8_t cp_bytes[8];
+        int cp_len = brd_sesc_put_cp(cp_bytes, cp);
+        if (cp_len <= 0) cp_len = brd_sesc_put_cp(cp_bytes, 0xFFFDu);
+        if (!win_block_replace(st, cp_bytes, (uint32_t)cp_len))
+            win_log(WIN_LOG_ERROR, "type: block edit failed");
+        if (prof)
+            win_log(WIN_LOG_INFO, "prof: type_cp %.1f ms",
+                    win_log_prof_ms(ptc));
+        return;
+    }
     drop_block(st);
 
     int row = v->caret_row, col = v->caret_col;
@@ -818,6 +830,10 @@ static void tab_insert_spaces(EditState *st)
 void handle_tab(EditState *st, bool shift)
 {
     BrdView *v = &st->view;
+    if (v->sel_mode == BRD_SEL_BLOCK && v->has_selection) {
+        win_block_tab(st, shift);
+        return;
+    }
     if (shift) {
         indent_lines(st, true);
         return;
@@ -1356,9 +1372,17 @@ void edit_exec(EditState *st, WinEditCmd cmd, bool extend)
         exec_block_move(st, cmd, extend);
         return;
     case BRED4CMD_DELETE_BACK:
+        if (st->view.sel_mode == BRD_SEL_BLOCK) {
+            win_block_delete(st);
+            return;
+        }
         backspace(st);
         return;
     case BRED4CMD_DELETE_FWD:
+        if (st->view.sel_mode == BRD_SEL_BLOCK) {
+            win_block_delete(st);
+            return;
+        }
         delete_fwd(st);
         return;
     case BRED4CMD_DELETE_LINE:

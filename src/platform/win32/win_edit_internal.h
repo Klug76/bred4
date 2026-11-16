@@ -228,6 +228,12 @@ const char *pos_suffix(EditState *st, char *buf, size_t cap);
 void win_edit_cmd_copy(EditState *st, bool cut);
 void win_edit_cmd_paste(EditState *st);
 
+/* BLOCK rectangle operations (win_edit_block.c). */
+bool win_block_copy_text(EditState *st, uint8_t **out, uint32_t *out_len);
+bool win_block_delete(EditState *st);
+bool win_block_replace(EditState *st, const uint8_t *payload, uint32_t len);
+bool win_block_tab(EditState *st, bool outdent);
+
 void get_geo(EditState *st, float *cw, float *lh, float *pl, float *pt, float *pr);float text_area_x(EditState *st, float x);
 int32_t visible_rows(EditState *st);
 int32_t visible_cells(EditState *st);

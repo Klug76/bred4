@@ -1,10 +1,13 @@
 #pragma once
 
 /*
- * BRD_OP_REPLACE_SERIES payload (LE):
+ * BRD_OP_REPLACE_SERIES / BRD_OP_REPLACE_SPANS payload (LE):
  *   u32 count, u32 rep_len,
  *   count quads {row, col_before, old_len, new_len, col_after},
- *   replacement bytes (rep_len), then old bytes in span order.
+ *   replacement bytes, then old bytes in span order.
+ * For REPLACE_SERIES rep_len is one shared replacement (new_len ==
+ * rep_len on every quad). For REPLACE_SPANS rep_len is the total and
+ * every quad's new_len bytes are stored in span order.
  * Undo uses col_after, redo uses col_before.
  */
 

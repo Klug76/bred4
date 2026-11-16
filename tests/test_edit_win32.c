@@ -128,6 +128,9 @@ static void send_char(WCHAR ch)
     SendMessageW(g_edit, WM_CHAR, (WPARAM)ch, 0);
 }
 
+static void vspace_on(void);
+static void vspace_off(void);
+
 static void send_wheel(WORD mods, int delta)
 {
     SendMessageW(g_edit, WM_MOUSEWHEEL, MAKEWPARAM(mods, (short)delta), 0);
@@ -875,10 +878,267 @@ UTEST(Edit, BlockViaKeyboardCommandsAndTypingDropsIt)
     ASSERT_EQ(0, v.blk_r0);
     ASSERT_EQ(1, v.blk_r1);
 
-    send_char('Z');                              /* drops to the caret */
+    send_char('Z');                              /* replaces the rectangle */
     v = cur_view();
     ASSERT_FALSE(v.has_selection);
-    ASSERT_TRUE(line_is(1, "abcZ"));             /* active corner = row 1 */
+    ASSERT_TRUE(line_is(0, "abZdef"));
+    ASSERT_TRUE(line_is(1, "abZ"));
+}
+
+UTEST(Edit, BlockCopyTabsWideShortRows)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("\tab\r\nc\r\nde");
+    brd_doc_set_tab_size(g_doc, 4);
+    win_edit_debug_set_block(g_edit, 0, 1, 2, 4);
+    BrdView v = cur_view();
+    ASSERT_EQ(BRD_SEL_BLOCK, (int)v.sel_mode);
+    ASSERT_EQ(1, v.blk_c0);
+    ASSERT_EQ(4, v.blk_c1);
+
+    fake_clip_utf8("sentinel");
+    win_toast_test_reset();
+    exec(BRED4CMD_COPY, false);
+    ASSERT_EQ(0u, win_toast_test_count());
+
+    uint32_t n = 0;
+    uint8_t *c = win_edit_fake_clipboard_copy(&n);
+    ASSERT_TRUE(c != NULL);
+    const char *expect = "   \r\n   \r\ne  ";
+    ASSERT_EQ((int64_t)strlen(expect), (int64_t)n);
+    ASSERT_TRUE(memcmp(c, expect, n) == 0);
+    free(c);
+    ASSERT_EQ(BRD_SEL_BLOCK, (int)cur_view().sel_mode);
+    vspace_off();
+}
+
+UTEST(Edit, BlockCopyPartialWideUsesSpaces)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("\xE4\xBD\xA0\xE5\xA5\xBD\r\nabcd");
+    win_edit_debug_set_block(g_edit, 0, 1, 1, 3);
+
+    fake_clip_utf8("");
+    exec(BRED4CMD_COPY, false);
+    uint32_t n = 0;
+    uint8_t *c = win_edit_fake_clipboard_copy(&n);
+    ASSERT_TRUE(c != NULL);
+    const char *expect = "  \r\nbc";
+    ASSERT_EQ((int64_t)strlen(expect), (int64_t)n);
+    ASSERT_TRUE(memcmp(c, expect, n) == 0);
+    free(c);
+}
+
+UTEST(Edit, BlockDeleteTabSplitShortRowsOneUndo)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("a\tbc\r\nd\r\nefgh");
+    brd_doc_set_tab_size(g_doc, 4);
+    win_edit_debug_set_block(g_edit, 0, 2, 2, 4);
+
+    exec(BRED4CMD_DELETE_FWD, false);
+    ASSERT_TRUE(line_is(0, "a bc"));
+    ASSERT_TRUE(line_is(1, "d"));
+    ASSERT_TRUE(line_is(2, "ef"));
+    BrdView v = cur_view();
+    ASSERT_FALSE(v.has_selection);
+    ASSERT_TRUE(v.sel_mode != BRD_SEL_BLOCK);
+
+    exec(BRED4CMD_UNDO, false);
+    ASSERT_TRUE(line_is(0, "a\tbc"));
+    ASSERT_TRUE(line_is(1, "d"));
+    ASSERT_TRUE(line_is(2, "efgh"));
+    v = cur_view();
+    ASSERT_EQ(BRD_SEL_BLOCK, (int)v.sel_mode);
+    ASSERT_EQ(2, v.blk_c0);
+    ASSERT_EQ(4, v.blk_c1);
+
+    exec(BRED4CMD_REDO, false);
+    ASSERT_TRUE(line_is(0, "a bc"));
+    ASSERT_TRUE(line_is(2, "ef"));
+}
+
+UTEST(Edit, BlockTypingReplacesRowsOneUndo)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("abc\r\ndef");
+    win_edit_debug_set_block(g_edit, 0, 0, 1, 2);
+
+    send_char('X');
+    ASSERT_TRUE(line_is(0, "Xc"));
+    ASSERT_TRUE(line_is(1, "Xf"));
+    ASSERT_FALSE(cur_view().has_selection);
+
+    exec(BRED4CMD_UNDO, false);
+    ASSERT_TRUE(line_is(0, "abc"));
+    ASSERT_TRUE(line_is(1, "def"));
+    ASSERT_EQ(BRD_SEL_BLOCK, (int)cur_view().sel_mode);
+
+    exec(BRED4CMD_REDO, false);
+    ASSERT_TRUE(line_is(0, "Xc"));
+    ASSERT_TRUE(line_is(1, "Xf"));
+}
+
+UTEST(Edit, BlockTypingSplitsTabAtEdges)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("\tab\r\ncd");
+    brd_doc_set_tab_size(g_doc, 4);
+    win_edit_debug_set_block(g_edit, 0, 1, 1, 3);
+
+    send_char('X');
+    ASSERT_TRUE(line_is(0, " X ab"));
+    ASSERT_TRUE(line_is(1, "cX"));
+
+    exec(BRED4CMD_UNDO, false);
+    ASSERT_TRUE(line_is(0, "\tab"));
+    ASSERT_TRUE(line_is(1, "cd"));
+    ASSERT_EQ(BRD_SEL_BLOCK, (int)cur_view().sel_mode);
+}
+
+UTEST(Edit, BlockCutCopiesDeletesAndRestoresBlockOnUndo)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("abcd\r\nwxyz");
+    win_edit_debug_set_block(g_edit, 0, 1, 1, 3);
+    fake_clip_utf8("");
+    win_toast_test_reset();
+
+    exec(BRED4CMD_CUT, false);
+    ASSERT_EQ(0u, win_toast_test_count());
+    uint32_t n = 0;
+    uint8_t *c = win_edit_fake_clipboard_copy(&n);
+    ASSERT_TRUE(c != NULL);
+    const char *expect = "bc\r\nxy";
+    ASSERT_EQ((int64_t)strlen(expect), (int64_t)n);
+    ASSERT_TRUE(memcmp(c, expect, n) == 0);
+    free(c);
+    ASSERT_TRUE(line_is(0, "ad"));
+    ASSERT_TRUE(line_is(1, "wz"));
+    ASSERT_FALSE(cur_view().has_selection);
+
+    exec(BRED4CMD_UNDO, false);
+    ASSERT_TRUE(line_is(0, "abcd"));
+    ASSERT_TRUE(line_is(1, "wxyz"));
+    BrdView v = cur_view();
+    ASSERT_EQ(BRD_SEL_BLOCK, (int)v.sel_mode);
+    ASSERT_EQ(1, v.blk_c0);
+    ASSERT_EQ(3, v.blk_c1);
+
+    exec(BRED4CMD_REDO, false);
+    ASSERT_TRUE(line_is(0, "ad"));
+    ASSERT_TRUE(line_is(1, "wz"));
+}
+
+UTEST(Edit, BlockTabIndentZoneShiftsSelection)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("    a\r\n    b");
+    brd_doc_set_tab_size(g_doc, 4);
+    win_edit_debug_set_block(g_edit, 0, 0, 1, 2);
+
+    win_edit_debug_tab(g_edit, false);
+    ASSERT_TRUE(line_is(0, "        a"));
+    ASSERT_TRUE(line_is(1, "        b"));
+    BrdView v = cur_view();
+    ASSERT_EQ(BRD_SEL_BLOCK, (int)v.sel_mode);
+    ASSERT_EQ(4, v.blk_c0);
+    ASSERT_EQ(6, v.blk_c1);
+
+    win_edit_debug_tab(g_edit, true);
+    ASSERT_TRUE(line_is(0, "    a"));
+    ASSERT_TRUE(line_is(1, "    b"));
+    v = cur_view();
+    ASSERT_EQ(BRD_SEL_BLOCK, (int)v.sel_mode);
+    ASSERT_EQ(0, v.blk_c0);
+    ASSERT_EQ(2, v.blk_c1);
+}
+
+UTEST(Edit, BlockTabTextAtColumnZeroReplacesRectangle)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("ab\r\ncd");
+    brd_doc_set_tab_size(g_doc, 4);
+    brd_doc_set_indent_mode(g_doc, BRD_INDENT_SPACES);
+    win_edit_debug_set_block(g_edit, 0, 0, 1, 2);
+
+    win_edit_debug_tab(g_edit, false);
+    ASSERT_TRUE(line_is(0, "    "));
+    ASSERT_TRUE(line_is(1, "    "));
+    ASSERT_FALSE(cur_view().has_selection);
+
+    exec(BRED4CMD_UNDO, false);
+    ASSERT_TRUE(line_is(0, "ab"));
+    ASSERT_TRUE(line_is(1, "cd"));
+    ASSERT_EQ(BRD_SEL_BLOCK, (int)cur_view().sel_mode);
+}
+
+UTEST(Edit, BlockTabTextReplacesWithSpaces)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("abcd\r\nwxyz");
+    brd_doc_set_tab_size(g_doc, 4);
+    brd_doc_set_indent_mode(g_doc, BRD_INDENT_SPACES);
+    win_edit_debug_set_block(g_edit, 0, 1, 1, 3);
+
+    win_edit_debug_tab(g_edit, false);
+    ASSERT_TRUE(line_is(0, "a   d"));
+    ASSERT_TRUE(line_is(1, "w   z"));
+    ASSERT_FALSE(cur_view().has_selection);
+
+    exec(BRED4CMD_UNDO, false);
+    ASSERT_TRUE(line_is(0, "abcd"));
+    ASSERT_TRUE(line_is(1, "wxyz"));
+    ASSERT_EQ(BRD_SEL_BLOCK, (int)cur_view().sel_mode);
+}
+
+UTEST(Edit, BlockShiftTabRemovesLeftWhitespace)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("    ab\r\n    cd");
+    brd_doc_set_tab_size(g_doc, 4);
+    win_edit_debug_set_block(g_edit, 0, 4, 1, 6);
+
+    win_edit_debug_tab(g_edit, true);
+    ASSERT_TRUE(line_is(0, "ab"));
+    ASSERT_TRUE(line_is(1, "cd"));
+    BrdView v = cur_view();
+    ASSERT_EQ(BRD_SEL_BLOCK, (int)v.sel_mode);
+    ASSERT_EQ(0, v.blk_c0);
+    ASSERT_EQ(2, v.blk_c1);
+
+    exec(BRED4CMD_UNDO, false);
+    ASSERT_TRUE(line_is(0, "    ab"));
+    ASSERT_TRUE(line_is(1, "    cd"));
+    v = cur_view();
+    ASSERT_EQ(BRD_SEL_BLOCK, (int)v.sel_mode);
+    ASSERT_EQ(4, v.blk_c0);
+    ASSERT_EQ(6, v.blk_c1);
+}
+
+UTEST(Edit, BlockDeleteLeavesPartialWideGlyphs)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("\xE4\xBD\xA0\xE5\xA5\xBD\r\nabcd");
+    win_edit_debug_set_block(g_edit, 0, 1, 1, 3);
+
+    exec(BRED4CMD_DELETE_FWD, false);
+    ASSERT_TRUE(line_is(0, "\xE4\xBD\xA0\xE5\xA5\xBD"));
+    ASSERT_TRUE(line_is(1, "ad"));
+    ASSERT_FALSE(cur_view().has_selection);
+}
+
+UTEST(Edit, BlockTypingPadsVirtualCells)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("ab\r\ncd");
+    vspace_on();
+    win_edit_debug_set_block(g_edit, 0, 3, 1, 4);
+
+    send_char('X');
+    ASSERT_TRUE(line_is(0, "ab X"));
+    ASSERT_TRUE(line_is(1, "cd X"));
+    vspace_off();
 }
 
 UTEST(Edit, ScrollbarThumbTrackUsesFullRange)
@@ -3040,7 +3300,7 @@ UTEST(Edit, ClipboardUnitsMapEscapesToFffd)
 
 /* ── toast test seam (P3.6a) ─────────────────────────────────────────── */
 
-UTEST(Edit, ToastBlockCopyExplainsM7)
+UTEST(Edit, BlockCopyFromKeyboardCommands)
 {
     ASSERT_TRUE(env_ensure());
     win_toast_test_reset();
@@ -3053,17 +3313,12 @@ UTEST(Edit, ToastBlockCopyExplainsM7)
 
     exec(BRED4CMD_COPY, false);
 
-    ASSERT_EQ(1u, win_toast_test_count());
-    ASSERT_EQ(0, wcscmp(L"Block selection: copy/cut arrive in M7.",
-                        win_toast_test_last_text()));
-    ASSERT_EQ(0, win_toast_test_last_path_off());
-    ASSERT_EQ((unsigned)BRED4_TOAST_MS, win_toast_test_duration_ms());
-
+    ASSERT_EQ(0u, win_toast_test_count());
     uint32_t n = 0;
     uint8_t *c = win_edit_fake_clipboard_copy(&n);
     ASSERT_TRUE(c != NULL);
-    ASSERT_EQ(8u, n);
-    ASSERT_TRUE(memcmp(c, "sentinel", 8) == 0);
+    ASSERT_EQ(4u, n);
+    ASSERT_TRUE(memcmp(c, "c\r\nc", 4) == 0);
     free(c);
 }
 
@@ -5041,6 +5296,54 @@ UTEST(Edit, MegaTabSizeChangeCost)
     ASSERT_EQ((uint64_t)0,
               g1.line_cells_clusters - g0.line_cells_clusters);
     win_edit_set_tab_size(g_edit, 4);
+}
+
+/* Block copy/delete on the 2.35-MB line: the cell->byte spans must come
+ * from a bounded/windowed map, never from a whole-line cells walk. */
+UTEST(Edit, MegaBlockCopyDeleteCost)
+{
+    ASSERT_TRUE(env_ensure());
+    size_t len = 0;
+    uint8_t *raw = asset_open_or_skip("sample_minified.js", &len);
+    if (!raw) {
+        printf("sample_minified.js not found, skipping (run from repo/build dir)\n");
+        return;
+    }
+
+    doc_free();
+    g_pool = flo_pool_create(64, test_vmem_ops());
+    g_file = brd_file_from_mem(raw, (uint32_t)len);
+    g_doc  = brd_doc_from_file(g_file, g_pool);
+    ASSERT_TRUE(g_doc != NULL);
+    win_edit_set_doc(g_edit, g_doc);
+    if (g_edit2) win_edit_set_doc(g_edit2, g_doc);
+    win_edit_set_wrap(g_edit, false);
+    fake_clip_utf8("");
+
+    win_edit_debug_set_block(g_edit, 0, 500000, 0, 500010);
+    ASSERT_EQ(BRD_SEL_BLOCK, (int)cur_view().sel_mode);
+
+    BrdGridWalkStats g0, g1;
+    brd_grid_debug_walk_stats(&g0);
+    LARGE_INTEGER t0 = qpc_now();
+    exec(BRED4CMD_COPY, false);
+    double ms_copy = qpc_ms_since(t0);
+    brd_grid_debug_walk_stats(&g1);
+    printf("mega block copy: %.3f ms\n", ms_copy);
+    TIMING_ASSERT(ms_copy < 50.0);
+    ASSERT_EQ((uint64_t)g0.line_cells_clusters,
+              (uint64_t)g1.line_cells_clusters);
+
+    brd_grid_debug_walk_stats(&g0);
+    t0 = qpc_now();
+    exec(BRED4CMD_DELETE_FWD, false);
+    double ms_del = qpc_ms_since(t0);
+    brd_grid_debug_walk_stats(&g1);
+    printf("mega block delete: %.3f ms\n", ms_del);
+    TIMING_ASSERT(ms_del < 100.0);
+    ASSERT_EQ((uint64_t)g0.line_cells_clusters,
+              (uint64_t)g1.line_cells_clusters);
+    ASSERT_EQ((int64_t)(len - 10), (int64_t)brd_doc_line_len(g_doc, 0));
 }
 
 /* Caret/mouse/range-edit cost on the 2.35-MB single-line sample_minified.js
