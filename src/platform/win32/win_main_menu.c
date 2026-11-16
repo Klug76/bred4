@@ -269,7 +269,8 @@ void build_menus(HINSTANCE inst)
     HMENU tools = CreatePopupMenu();
     if (!tools)
         win_log(WIN_LOG_ERROR, "menu: tools popup failed");
-    AppendMenuW(tools, MF_STRING, IDM_TOOLS_SETTINGS, L"&Settings...");
+    AppendMenuW(tools, MF_STRING, IDM_TOOLS_SETTINGS,
+                L"&Settings...\tAlt+Enter");
     AppendMenuW(bar, MF_POPUP, (UINT_PTR)tools, L"&Tools");
 
     HMENU help = CreatePopupMenu();
@@ -291,7 +292,7 @@ void build_menus(HINSTANCE inst)
         { FVIRTKEY | FCONTROL,          'H', IDM_SEARCH_REPLACE },
         { FVIRTKEY,                     VK_F3, IDM_SEARCH_FIND_NEXT },
         { FVIRTKEY | FSHIFT,            VK_F3, IDM_SEARCH_FIND_PREV },
-        { FVIRTKEY | FALT,              VK_RETURN, IDM_TOOLS_SETTINGS },
+        { FVIRTKEY | FALT,              VK_RETURN, IDM_TOOLS_SETTINGS_TYPE },
     };
     g_accel = CreateAcceleratorTableW(acc, 9);
     if (!g_accel)

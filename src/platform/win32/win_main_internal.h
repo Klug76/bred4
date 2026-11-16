@@ -80,6 +80,7 @@ typedef enum {
     IDM_EDIT_DELETE,
     IDM_EDIT_SELECT_ALL,
     IDM_TOOLS_SETTINGS = 700,
+    IDM_TOOLS_SETTINGS_TYPE,        /* Alt+Enter: dialog on Current type */
     IDM_HELP_ABOUT = 800,
 } WinMainCmd;
 

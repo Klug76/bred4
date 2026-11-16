@@ -755,7 +755,7 @@ static bool settings_apply_cb(void *ctx, const WinSettings *values)
     return ok;
 }
 
-static void settings_flow(void)
+static void settings_flow(int initial_page)
 {
     WinSettings s = *win_prefs_get();
     SettingsApplyState st = { .applied = s };
@@ -772,7 +772,7 @@ static void settings_flow(void)
 
     win_modal_enter();
     INT_PTR rc = win_dlg_settings(g_main, g_inst, &s, &type, &st.applied,
-                                  settings_apply_cb, &st);
+                                  initial_page, settings_apply_cb, &st);
     win_modal_leave();
     if (rc != IDOK) return;
     settings_apply(&st.applied, &s);
@@ -978,7 +978,10 @@ static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
             syntax_apply(-1);
             break;
         case IDM_TOOLS_SETTINGS:
-            settings_flow();
+            settings_flow(0);
+            break;
+        case IDM_TOOLS_SETTINGS_TYPE:
+            settings_flow(1);
             break;
         case IDM_HELP_ABOUT:
             about_flow();

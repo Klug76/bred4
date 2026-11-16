@@ -12,6 +12,7 @@ typedef struct {
     WinSettings *values;
     const WinDlgSettingsType *type;
     const WinSettings *applied;
+    WinSettingsPage initial_page;
     WinDlgSettingsApply apply;
     void *apply_ctx;
 } SettingsInit;
@@ -198,7 +199,6 @@ static void fill_sections(HWND hdlg, const WCHAR *type_label)
     WCHAR item[64];
     swprintf(item, ARRAYSIZE(item), L"Current type: %ls", type_label);
     SendMessageW(list, LB_ADDSTRING, 0, (LPARAM)item);
-    SendMessageW(list, LB_SETCURSEL, 0, 0);
 }
 
 static bool settings_collect_into(WinSettings *values)
@@ -425,7 +425,10 @@ static INT_PTR CALLBACK settings_proc(HWND hdlg, UINT msg, WPARAM wp,
         }
         fill_sections(hdlg, type_label);
         place_pages(hdlg);
-        show_page(0);
+        int page = init->initial_page == WIN_SETTINGS_PAGE_TYPE ? 1 : 0;
+        SendDlgItemMessageW(hdlg, IDC_SETTINGS_SECTIONS, LB_SETCURSEL,
+                            (WPARAM)page, 0);
+        show_page(page);
         s_dlg.ready = true;
         settings_update_apply(hdlg);
         SetFocus(GetDlgItem(hdlg, IDC_SETTINGS_SECTIONS));
@@ -484,9 +487,12 @@ static INT_PTR CALLBACK settings_proc(HWND hdlg, UINT msg, WPARAM wp,
 INT_PTR win_dlg_settings(HWND owner, HINSTANCE inst, WinSettings *values,
                          const WinDlgSettingsType *type,
                          const WinSettings *applied,
+                         WinSettingsPage initial_page,
                          WinDlgSettingsApply apply, void *apply_ctx)
 {
-    SettingsInit init = { values, type, applied, apply, apply_ctx };
+    SettingsInit init = { .values = values, .type = type, .applied = applied,
+                          .initial_page = initial_page, .apply = apply,
+                          .apply_ctx = apply_ctx };
     return DialogBoxParamW(inst, MAKEINTRESOURCEW(IDD_SETTINGS), owner,
                            settings_proc, (LPARAM)&init);
 }
