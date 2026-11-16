@@ -126,6 +126,24 @@ bool win_prefs_set_indent_syntax(WinSettings *s, const char *ext,
                                  const char *syntax, int tab_size,
                                  int indent_mode, int vspace);
 
+/* Clears the selected per-type indentation fields back to "unset" (the
+ * language default applies). An entry left with no other settings is
+ * removed. */
+enum {
+    WIN_INDENT_CLEAR_TAB    = 1u << 0,
+    WIN_INDENT_CLEAR_MODE   = 1u << 1,
+    WIN_INDENT_CLEAR_VSPACE = 1u << 2,
+};
+bool win_prefs_clear_indent_syntax(WinSettings *s, const char *ext,
+                                   const char *syntax, unsigned fields);
+
+/* Settings UI choice: a field equal to the language default clears its
+ * override; a non-default field is stored only when it differs from the
+ * effective value. Pass -1 to leave a field alone. */
+bool win_prefs_apply_indent_choice(WinSettings *s, const char *ext,
+                                   const char *syntax, int tab_size,
+                                   int indent_mode, int vspace);
+
 /* Per-path policy with an explicit syntax; the exact entry wins over the
  * wildcard entry. */
 int win_prefs_highlight_for_path_ex(const WinSettings *s,
