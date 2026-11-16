@@ -160,6 +160,10 @@ void win_edit_set_doc(HWND edit, BrdDoc *doc);
 void win_edit_set_wrap(HWND edit, bool on);
 bool win_edit_get_wrap(HWND edit);
 
+/* Virtual space past EOL for one pane. Inactive while wrap is on; turning
+ * it off clamps a virtual caret back to the line end. No-op in preview. */
+void win_edit_set_vspace(HWND edit, bool on);
+
 /* Window-wide display flag, applied to every pane. No-op in preview. */
 void win_edit_set_invisibles(HWND edit, bool on);
 bool win_edit_get_invisibles(HWND edit);

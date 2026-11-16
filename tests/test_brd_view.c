@@ -4,7 +4,11 @@
 
 #include "utest.h"
 #include "core/brd_view.h"
+#include "core/flo_pool.h"
+#include "core/brd_grid.h"
+#include "test_vmem.h"
 #include <string.h>
+#include <stdlib.h>
 
 UTEST(BrdView, StreamNormalizesBothDirections)
 {
@@ -455,6 +459,87 @@ UTEST(BrdView, ApplyEditPointMatchesView)
     r = 2; c = 2;
     brd_view_apply_edit_point(&v, &pre, &r, &c);
     ASSERT_EQ(2, r); ASSERT_EQ(0, c);
+}
+
+/* ── virtual caret (E3): the offset survives sibling edits ─────────── */
+
+static BrdDoc *view_doc_new(FloPool **pool_out, BrdFile **file_out,
+                            const char *text)
+{
+    size_t n = strlen(text);
+    uint8_t *buf = (uint8_t *)malloc(n + 2);
+    if (!buf) return NULL;
+    memcpy(buf, text, n);
+    buf[n] = 0;
+    buf[n + 1] = 0;
+    *pool_out = flo_pool_create(4, test_vmem_ops());
+    if (!*pool_out) { free(buf); return NULL; }
+    *file_out = brd_file_from_mem(buf, (uint32_t)n);
+    if (!*file_out) return NULL;
+    BrdDoc *doc = brd_doc_from_file(*file_out, *pool_out);
+    if (doc) brd_cells_recompute_max(doc);
+    return doc;
+}
+
+static void view_doc_free(BrdDoc *doc, FloPool *pool, BrdFile *file)
+{
+    if (doc) brd_doc_close(doc);
+    if (file) brd_file_close(file);
+    if (pool) flo_pool_destroy(pool);
+}
+
+UTEST(BrdView, ApplyEditKeepsVirtualCaretOffset)
+{
+    FloPool *pool = NULL;
+    BrdFile *file = NULL;
+    BrdDoc *doc = view_doc_new(&pool, &file, "ab\ncd");
+    ASSERT_TRUE(doc != NULL);
+    ASSERT_EQ(2u, brd_grid_line_cells(doc, 0));
+
+    BrdView v;
+    memset(&v, 0, sizeof v);
+    v.doc = doc;
+    v.vspace = true;
+    v.caret_row = 0;
+    v.caret_col = 2;
+    v.caret_cell = 5;
+    v.caret_voff = 3;
+
+    BrdEditInfo ei;
+    int nr = 0, nc = 0;
+    ASSERT_TRUE(brd_doc_insert_bytes(doc, 0, 0, (const uint8_t *)"X", 1,
+                                     &ei, &nr, &nc));
+    brd_view_apply_edit(&v, &ei);
+    ASSERT_EQ((int64_t)0, v.caret_row);
+    ASSERT_EQ((int64_t)3, v.caret_col);     /* "Xab" */
+    ASSERT_EQ((int64_t)6, v.caret_cell);    /* 3 cells + offset 3 */
+    ASSERT_EQ((int64_t)3, v.caret_voff);
+
+    BrdEditInfo other;
+    ASSERT_TRUE(brd_doc_insert_bytes(doc, 1, 2, (const uint8_t *)"Z", 1,
+                                     &other, &nr, &nc));
+    brd_view_apply_edit(&v, &other);
+    ASSERT_EQ((int64_t)0, v.caret_row);
+    ASSERT_EQ((int64_t)3, v.caret_col);
+    ASSERT_EQ((int64_t)6, v.caret_cell);
+    ASSERT_EQ((int64_t)3, v.caret_voff);
+
+    /* the offset is a pane policy: without vspace a mapped caret is byte-only */
+    v.vspace = false;
+    brd_view_apply_edit(&v, &other);
+    ASSERT_EQ((int64_t)-1, v.caret_cell);
+    ASSERT_EQ((int64_t)0, v.caret_voff);
+
+    /* wrap clears it too: virtual space is unavailable under wrap */
+    v.vspace = true;
+    v.caret_cell = 5;
+    v.caret_voff = 3;
+    v.wrap = true;
+    brd_view_apply_edit(&v, &other);
+    ASSERT_EQ((int64_t)-1, v.caret_cell);
+    ASSERT_EQ((int64_t)0, v.caret_voff);
+
+    view_doc_free(doc, pool, file);
 }
 
 UTEST_MAIN()

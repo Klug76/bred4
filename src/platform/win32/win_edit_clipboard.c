@@ -446,12 +446,14 @@ static uint32_t paste_segments(const uint8_t *bytes, uint32_t n,
 }
 
 /* Piece-format blob (see brd_doc.h insert_block): every segment with its
- * own EOL marker, the last one BRD_EOL_NONE. NULL on OOM. */
+ * own EOL marker, the last one BRD_EOL_NONE; `pad` spaces are prepended to
+ * the first segment (virtual-space materialization in one undo step).
+ * NULL on OOM. */
 static uint8_t *paste_blob_build(const struct PasteSeg *seg, uint32_t nseg,
                                  const uint8_t *bytes, BrdEol eol,
-                                 uint32_t *out_len)
+                                 uint32_t pad, uint32_t *out_len)
 {
-    uint32_t len = 4;
+    uint32_t len = 4 + pad;
     for (uint32_t s = 0; s < nseg; s++)
         len += 5 + seg[s].len;
     uint8_t *blob = (uint8_t *)malloc(len);
@@ -465,13 +467,18 @@ static uint8_t *paste_blob_build(const struct PasteSeg *seg, uint32_t nseg,
     *p++ = (uint8_t)(nseg >> 16);
     *p++ = (uint8_t)(nseg >> 24);
     for (uint32_t s = 0; s < nseg; s++) {
-        uint32_t sl = seg[s].len;
+        uint32_t seg_len = seg[s].len;
+        uint32_t sl = seg_len + (s == 0 ? pad : 0);
         *p++ = (uint8_t)sl;
         *p++ = (uint8_t)(sl >> 8);
         *p++ = (uint8_t)(sl >> 16);
         *p++ = (uint8_t)(sl >> 24);
-        if (sl) memcpy(p, bytes + seg[s].off, sl);
-        p += sl;
+        if (s == 0 && pad) {
+            memset(p, ' ', pad);
+            p += pad;
+        }
+        if (seg_len) memcpy(p, bytes + seg[s].off, seg_len);
+        p += seg_len;
         *p++ = (s + 1 < nseg) ? (uint8_t)eol : (uint8_t)BRD_EOL_NONE;
     }
     *out_len = len;
@@ -532,6 +539,13 @@ void win_edit_cmd_paste(EditState *st)
     nc = col;
     note_caret_cell(st);
 
+    uint32_t pad = 0;
+    if (!v->has_selection && v->vspace && !wrap_on(st)
+        && v->caret_cell
+           > (int32_t)brd_grid_line_cells(doc, row))
+        pad = (uint32_t)(v->caret_cell
+                         - (int32_t)brd_grid_line_cells(doc, row));
+
     /* One bulk insert op: a split per clip line copied the whole remaining
      * tail of a huge line into a fresh pool block every time (a 26 KB
      * paste into a 2.3 MB line was enough to exhaust the pool). */
@@ -539,7 +553,7 @@ void win_edit_cmd_paste(EditState *st)
     if (n > 0) {
         uint32_t blob_len = 0;
         uint8_t *blob = paste_blob_build(seg, nseg, bytes, doc->paste_eol,
-                                         &blob_len);
+                                         pad, &blob_len);
         if (blob) {
             inserted = brd_doc_insert_block(doc, row, (uint32_t)col, blob,
                                             blob_len, &ei, &nr, &nc);

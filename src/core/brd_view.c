@@ -1,4 +1,5 @@
 #include "brd_view.h"
+#include "brd_grid.h"
 
 bool brd_view_point_le(int r0, int c0, int r1, int c1)
 {
@@ -20,6 +21,7 @@ void brd_view_assign(BrdView *dst, const BrdView *src, bool keep_display)
     bool     crosshair = dst->show_crosshair;
     bool     wrap      = dst->wrap;
     BrdWrap *wstate    = dst->wrap_state;
+    bool     vspace    = dst->vspace;
 
     *dst = *src;
     if (!keep_display) return;
@@ -30,6 +32,7 @@ void brd_view_assign(BrdView *dst, const BrdView *src, bool keep_display)
     dst->show_crosshair  = crosshair;
     dst->wrap            = wrap;
     dst->wrap_state      = wstate;
+    dst->vspace          = vspace;
 }
 
 void brd_view_set_stream(BrdView *v, int arow, int acol, int brow, int bcol)
@@ -255,6 +258,10 @@ void brd_view_apply_edit(BrdView *v, const BrdEditInfo *ei)
 {
     if (!v || !ei) return;   /* doc may be NULL: clamps are skipped then */
 
+    bool virtual_caret = v->vspace && !v->wrap && v->caret_cell >= 0
+                      && v->caret_voff > 0;
+    int32_t voff = v->caret_voff;
+
     int32_t nr = v->caret_row, nc = v->caret_col;
     for (const BrdEditInfo *e = ei; e; e = e->next)
         apply_edit_point(nr, nc, e, &nr, &nc);
@@ -264,6 +271,14 @@ void brd_view_apply_edit(BrdView *v, const BrdEditInfo *ei)
     }
     v->caret_row = nr;
     v->caret_col = nc;
+    if (virtual_caret && v->doc) {
+        v->caret_col  = (int32_t)brd_doc_line_len(v->doc, nr);
+        v->caret_cell = (int32_t)brd_grid_line_cells(v->doc, nr) + voff;
+        v->caret_voff = voff;
+    } else if (!virtual_caret) {
+        v->caret_cell = -1;
+        v->caret_voff = 0;
+    }
 
     if (v->sel_mode == BRD_SEL_BLOCK) {
         brd_view_clear_selection(v);

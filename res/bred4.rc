@@ -100,7 +100,7 @@ BEGIN
     COMBOBOX        IDC_SETTINGS_INDENT_MODE,148,44,84,80,
                     CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
     CONTROL         "Virtual space",IDC_SETTINGS_VSPACE_TYPE,"Button",
-                    BS_AUTOCHECKBOX | WS_DISABLED | WS_TABSTOP,12,60,216,10
+                    BS_AUTOCHECKBOX | WS_TABSTOP,12,60,216,10
     CONTROL         "Syntax highlighting",IDC_STATIC,"Button",BS_GROUPBOX,
                     4,88,232,92
     CONTROL         "Auto (file name or first line)",IDC_SETTINGS_HL_AUTO,

@@ -488,6 +488,9 @@ int32_t max_scroll_h(EditState *st)
     int32_t content = wrap_on(st)
         ? (int32_t)brd_wrap_width(st->view.wrap_state)
         : (int32_t)st->view.doc->max_cells;
+    if (!wrap_on(st) && st->view.vspace && st->view.caret_cell >= 0
+        && content < st->view.caret_cell + 1)
+        content = st->view.caret_cell + 1;
     int32_t max_h = content - visible_cells(st);
     if (max_h > 0) max_h += H_SCROLL_MARGIN_CELLS;
     return max_h < 0 ? 0 : max_h;
@@ -596,6 +599,10 @@ static void goal_of_caret_impl(EditState *st)
     }
     if (!v->doc) return;
 
+    if (!wrap_on(st) && v->caret_cell >= 0) {
+        st->goal_cell = v->caret_cell;
+        return;
+    }
     uint32_t cell = edit_cell_of_col(st, v->caret_row,
                                      (uint32_t)v->caret_col);
     if (wrap_on(st)) {
@@ -663,8 +670,49 @@ void set_caret(EditState *st, int row, int col, bool update_goal)
     v->caret_row  = row;
     v->caret_col  = col;
     v->caret_cell = -1;
+    v->caret_voff = 0;
     if (update_goal) goal_of_caret(st);
     bracket_refresh(st);
+}
+
+/* Position the caret by CELL, allowing positions past EOL: the byte column
+ * stays clamped to the line, and caret_voff remembers how far the cell sits
+ * beyond the line's own cells. A cell inside the text resolves back to a
+ * byte column through col_of_cell (unless the caller supplies one). */
+void set_caret_cell(EditState *st, int row, int32_t cell, int byte_col,
+                    bool update_goal)
+{
+    BrdView *v = &st->view;
+    if (!v->doc) return;
+    if (row >= v->doc->line_count) row = v->doc->line_count - 1;
+    if (row < 0) row = 0;
+    int len = (int)brd_doc_line_len(v->doc, row);
+    int32_t cells = (int32_t)brd_grid_line_cells(v->doc, row);
+
+    if (cell < cells) {
+        int col = byte_col;
+        if (col < 0 || col > len) col = col_of_cell(st, row, cell);
+        set_caret(st, row, col < 0 ? len : col, update_goal);
+        return;
+    }
+    if (cell < 0) cell = 0;
+    if (byte_col < 0 || byte_col > len) byte_col = len;
+    v->caret_row  = row;
+    v->caret_col  = byte_col;
+    v->caret_cell = cell;
+    v->caret_voff = cell - cells;
+    v->caret_affinity = BRD_WRAP_AFFINITY_START;
+    if (update_goal) goal_of_caret(st);
+    bracket_refresh(st);
+}
+
+bool caret_is_virtual(EditState *st)
+{
+    BrdView *v = &st->view;
+    return !wrap_on(st) && v->vspace && v->doc
+        && v->sel_mode != BRD_SEL_BLOCK && v->caret_cell >= 0
+        && v->caret_cell
+           > (int32_t)brd_grid_line_cells(v->doc, v->caret_row);
 }
 
 /* Caret column in scroll coordinates: a screen cell inside the wrapped
@@ -680,7 +728,8 @@ static bool caret_scroll_cell(EditState *st, int64_t vrow, int32_t *cell)
         *cell = (int32_t)wrap_caret_cell(st) - (int32_t)wr.start_cell;
         return true;
     }
-    *cell = v->sel_mode == BRD_SEL_BLOCK
+    *cell = (v->sel_mode == BRD_SEL_BLOCK
+             || (v->vspace && v->caret_cell >= 0))
         ? v->caret_cell
         : (int32_t)brd_grid_cell_of_col(v->doc, v->caret_row,
                                         (uint32_t)v->caret_col);

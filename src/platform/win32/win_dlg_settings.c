@@ -295,6 +295,15 @@ static bool settings_collect_into(WinSettings *values)
                 win_prefs_set_indent_syntax(values, s_dlg.type_ext,
                                             s_dlg.type_syntax, 0, want, -1);
         }
+        HWND vspace = GetDlgItem(s_dlg.pages[1], IDC_SETTINGS_VSPACE_TYPE);
+        if (vspace) {
+            int want = IsDlgButtonChecked(s_dlg.pages[1],
+                                          IDC_SETTINGS_VSPACE_TYPE)
+                           == BST_CHECKED ? 1 : 0;
+            if (want != (indent.vspace ? 1 : 0))
+                win_prefs_set_indent_syntax(values, s_dlg.type_ext,
+                                            s_dlg.type_syntax, 0, -1, want);
+        }
     }
     return true;
 }

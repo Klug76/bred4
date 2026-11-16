@@ -326,6 +326,42 @@ void type_cp(EditState *st, uint32_t cp)
     LARGE_INTEGER pins = { 0 };
     note_caret_cell(st);
 
+    /* Virtual space: typing inserts the padding up to the caret cell and the
+     * character as one doc edit, so history keeps one undo step and sibling
+     * panes get one exact mapping. Overwrite has nothing to replace there. */
+    if (!v->has_selection && caret_is_virtual(st)) {
+        int32_t pad = v->caret_cell
+                    - (int32_t)brd_grid_line_cells(doc, row);
+        uint8_t cp_bytes[8];
+        int cp_len = brd_sesc_put_cp(cp_bytes, cp);
+        if (cp_len <= 0) cp_len = brd_sesc_put_cp(cp_bytes, 0xFFFDu);
+        size_t total = (size_t)pad + (size_t)cp_len;
+        uint8_t *buf = (uint8_t *)malloc(total);
+        if (!buf) {
+            brd_oom_report("malloc", "win_edit.type.pad", total, NULL);
+            return;
+        }
+        memset(buf, ' ', (size_t)pad);
+        memcpy(buf + pad, cp_bytes, (size_t)cp_len);
+        EditTxn vtx;
+        edit_txn_begin(&vtx, st, sel_snap_of(st), true, false);
+        BrdEditInfo vei;
+        int vnr = row, vnc = col;
+        bool vok = brd_doc_insert_bytes(doc, row, (uint32_t)col, buf,
+                                        (uint32_t)total, &vei, &vnr, &vnc);
+        edit_txn_end(&vtx);
+        free(buf);
+        if (!vok) {
+            win_log(WIN_LOG_ERROR, "type: edit failed");
+            return;
+        }
+        edit_txn_finish(&vtx, &vei, vnr, vnc, false);
+        if (prof)
+            win_log(WIN_LOG_INFO, "prof: type_cp %.1f ms",
+                    win_log_prof_ms(ptc));
+        return;
+    }
+
     EditTxn tx;
     edit_txn_begin(&tx, st, sel_snap_of(st), true, v->has_selection);
     if (tx.had_sel) {
@@ -486,11 +522,33 @@ static void tab_insert_spaces(EditState *st)
 
     int row = v->caret_row, col = v->caret_col;
     int tab_size = doc->tab_size > 0 ? doc->tab_size : 1;
+
+    /* Virtual space: the padding up to the caret cell is materialized first,
+     * then the tab stop is counted from that cell; both go in one doc edit
+     * (one undo step). Padding is always spaces, like typing and paste. */
+    int32_t pad = 0;
+    if (!v->has_selection && v->vspace && !wrap_on(st)
+        && v->caret_cell > (int32_t)brd_grid_line_cells(doc, row))
+        pad = v->caret_cell - (int32_t)brd_grid_line_cells(doc, row);
+    uint8_t stack_spaces[16];
+    uint8_t *heap_spaces = NULL;
+    uint8_t *spaces = stack_spaces;
+    if (pad > 0) {
+        heap_spaces = (uint8_t *)malloc((size_t)pad + sizeof stack_spaces);
+        if (!heap_spaces) {
+            brd_oom_report("malloc", "win_edit.tab.pad",
+                           (size_t)pad + sizeof stack_spaces, NULL);
+            return;
+        }
+        spaces = heap_spaces;
+    }
+
     EditTxn tx;
     edit_txn_begin(&tx, st, sel_snap_of(st), true, v->has_selection);
     if (tx.had_sel) {
         if (!edit_txn_delete(&tx)) {
             edit_txn_end(&tx);
+            free(heap_spaces);
             return;
         }
         row = v->caret_row;
@@ -501,14 +559,16 @@ static void tab_insert_spaces(EditState *st)
         : brd_grid_cell_of_col(doc, row, (uint32_t)col);
     int n = tab_size - (int)(cell % (uint32_t)tab_size);
     if (n < 1) n = tab_size;
-    uint8_t spaces[16];
-    if (n > (int)sizeof spaces) n = (int)sizeof spaces;
-    memset(spaces, ' ', (size_t)n);
+    if (n > (int)sizeof stack_spaces) n = (int)sizeof stack_spaces;
+    int total = pad + n;
+    memset(spaces, ' ', (size_t)total);
 
     BrdEditInfo ei;
     int nr = row, nc = col;
     bool ok = brd_doc_insert_bytes(doc, row, (uint32_t)col, spaces,
-                                   (uint32_t)n, &ei, &nr, &nc);
+                                   (uint32_t)total, &ei, &nr, &nc);
+    edit_txn_end(&tx);
+    free(heap_spaces);
     if (!ok) {
         win_log(WIN_LOG_ERROR, "tab: edit failed");
         if (tx.had_sel) {
@@ -558,6 +618,21 @@ static void backspace(EditState *st)
     }
 
     int row = v->caret_row, col = v->caret_col;
+    if (caret_is_virtual(st)) {
+        int32_t cells = (int32_t)brd_grid_line_cells(doc, row);
+        int32_t nc = v->caret_cell - 1;
+        int len = (int)brd_doc_line_len(doc, row);
+        if (nc > cells) {
+            set_caret_cell(st, row, nc, len, true);
+        } else if (nc == cells) {
+            set_caret(st, row, len, true);
+        } else {
+            int c = col_of_cell(st, row, nc);
+            set_caret(st, row, c >= 0 ? c : 0, true);
+        }
+        finish_caret(st);
+        return;
+    }
     if (row == 0 && col == 0) return;
 
     int count;
