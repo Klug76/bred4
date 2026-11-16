@@ -79,4 +79,20 @@ UTEST(BrdViewPersist, EqualComparesEveryField)
     ASSERT_FALSE(brd_view_persist_equal(&a, &b));
 }
 
+UTEST(BrdViewPersist, VirtualCellBeyondLineSurvivesRoundTrip)
+{
+    BrdViewPersist a;
+    BrdViewPersist b;
+    brd_view_persist_init(&a);
+    a.flags = BRD_VIEW_HAS_CARET | BRD_VIEW_HAS_CELL;
+    a.caret_row = 4;
+    a.caret_col = 2;
+    a.caret_cell = 40;      /* 38 cells past EOL of a two-byte line */
+
+    ASSERT_TRUE(brd_view_persist_valid(&a));
+    b = a;
+    ASSERT_TRUE(brd_view_persist_equal(&a, &b));
+    ASSERT_EQ(40, (int)b.caret_cell);
+}
+
 UTEST_MAIN()

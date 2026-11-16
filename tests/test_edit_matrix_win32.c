@@ -64,6 +64,7 @@ static void open_text(const char *utf8)
     g_doc  = brd_doc_from_file(g_file, g_pool);
     brd_cells_recompute_max(g_doc);
     win_edit_set_doc(g_edit, g_doc);
+    win_edit_set_vspace(g_edit, false);
 }
 
 static void send_char(WCHAR ch)
@@ -1184,6 +1185,20 @@ static bool check_invariants(const char *ctx)
                      ctx, v.caret_col, len);
             ok = false;
         }
+        if (v.caret_cell >= 0) {
+            int32_t cells = (int32_t)brd_grid_line_cells(g_doc,
+                                                         v.caret_row);
+            if (v.caret_col != len) {
+                fail_msg(NULL, "%s: virtual caret col %d != line len %d",
+                         ctx, v.caret_col, len);
+                ok = false;
+            }
+            if (v.caret_cell < cells) {
+                fail_msg(NULL, "%s: virtual caret cell %d inside %d cells",
+                         ctx, (int)v.caret_cell, (int)cells);
+                ok = false;
+            }
+        }
     }
     if (v.has_selection) {
         if (v.sel_mode == BRD_SEL_STREAM && (ar < 0 || ar >= rows)) {
@@ -1223,7 +1238,7 @@ static bool check_invariants(const char *ctx)
     return ok;
 }
 
-static void invariant_sweep_for(int tab_size, bool spaces)
+static void invariant_sweep_for(int tab_size, bool spaces, bool vspace)
 {
     for (size_t d = 0; d < sizeof(k_docs) / sizeof(k_docs[0]); d++) {
         SelDesc sels[16];
@@ -1234,16 +1249,24 @@ static void invariant_sweep_for(int tab_size, bool spaces)
                  a++) {
                 const Action *act = &k_actions[a];
                 char ctx[160];
-                snprintf(ctx, sizeof ctx, "doc#%u sel#%d %s",
-                         (unsigned)d, s, act->name);
+                snprintf(ctx, sizeof ctx, "doc#%u sel#%d %s tab=%d%s%s",
+                         (unsigned)d, s, act->name, tab_size,
+                         spaces ? " spaces" : " tabs",
+                         vspace ? " vspace" : "");
 
                 open_text(k_docs[d]);
                 brd_doc_set_tab_size(g_doc, tab_size);
                 brd_doc_set_indent_mode(g_doc, spaces ? BRD_INDENT_SPACES
                                                       : BRD_INDENT_TABS);
+                win_edit_set_vspace(g_edit, vspace);
                 fake_clip(act->clip ? act->clip : "");
                 win_edit_debug_set_selection(g_edit, sels[s].ar, sels[s].ac,
                                              sels[s].cr, sels[s].cc);
+                if (vspace && !cur_view().has_selection) {
+                    exec_cmd(BRED4CMD_LINE_END, false);
+                    exec_cmd(BRED4CMD_CHAR_RIGHT, false);
+                    exec_cmd(BRED4CMD_CHAR_RIGHT, false);
+                }
 
                 uint32_t pre_len = 0;
                 uint8_t *pre = doc_bytes(&pre_len);
@@ -1296,8 +1319,10 @@ UTEST(EditMatrix, InvariantSweep)
 
     const int k_tabs[] = { 2, 4, 8 };
     for (size_t i = 0; i < sizeof k_tabs / sizeof k_tabs[0]; i++) {
-        invariant_sweep_for(k_tabs[i], false);
-        invariant_sweep_for(k_tabs[i], true);
+        invariant_sweep_for(k_tabs[i], false, false);
+        invariant_sweep_for(k_tabs[i], true, false);
+        invariant_sweep_for(k_tabs[i], false, true);
+        invariant_sweep_for(k_tabs[i], true, true);
     }
     ASSERT_EQ(0, g_fail);
 }

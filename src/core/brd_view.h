@@ -35,8 +35,11 @@ typedef struct {
     /* Dual caret (Т13 hook): in BLOCK mode the caret is the active
      * corner's CELL (may sit past EOL of short rows) while caret_col
      * stays its byte projection for edits; in STREAM mode the renderer
-     * derives the cell from caret_col through the cluster map. */
+     * derives the cell from caret_col through the cluster map. Virtual
+     * space past EOL also uses caret_cell; caret_voff keeps the offset
+     * for sibling-pane edits, where the old cells are gone. */
     int32_t caret_cell;
+    int32_t caret_voff;    /* caret_cell - line_cells; 0 = not virtual */
 
     /* Bracket pair under the caret (T7); stale fields are ignored while
      * brk_kind is 0. Computed on caret moves, not in the frame. */
@@ -56,6 +59,7 @@ typedef struct {
      * while wrap is on. */
     bool     wrap;
     BrdWrap *wrap_state;     /* borrowed; NULL when wrap is off      */
+    bool     vspace;         /* policy: caret may sit past EOL       */
     uint8_t  caret_affinity; /* BrdWrapAffinity at a break point     */
 } BrdView;
 

@@ -136,6 +136,7 @@ static void indent_policy_apply(void)
         if (!g_panes[i]) continue;
         win_edit_set_tab_size(g_panes[i], indent.tab_size);
         win_edit_set_indent_mode(g_panes[i], indent.mode);
+        win_edit_set_vspace(g_panes[i], indent.vspace);
     }
 }
 

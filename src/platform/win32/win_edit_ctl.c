@@ -43,6 +43,7 @@ void win_edit_set_doc(HWND edit, BrdDoc *doc)
     v->caret_row = 0;
     v->caret_col = 0;
     v->caret_cell = -1;
+    v->caret_voff = 0;
     goal_of_caret(st);
     st->brk_doc_id  = 0;
     st->brk_version = 0;
@@ -235,6 +236,22 @@ bool win_edit_get_wrap(HWND edit)
     return st && wrap_on(st);
 }
 
+void win_edit_set_vspace(HWND edit, bool on)
+{
+    EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
+    if (!st || !st->view.doc || st->preview) return;
+    BrdView *v = &st->view;
+    if (v->vspace == on) return;
+    v->vspace = on;
+    if (!on && v->caret_cell >= 0)
+        set_caret(st, v->caret_row, v->caret_col, true);
+    clamp_scroll(st);
+    if (st->has_focus) ensure_caret_visible(st);
+    update_scrollbar(st);
+    InvalidateRect(edit, NULL, FALSE);
+    win_log(WIN_LOG_INFO, "vspace: %d", (int)on);
+}
+
 void win_edit_set_invisibles(HWND edit, bool on)
 {
     EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
@@ -339,6 +356,16 @@ void win_edit_copy_view(HWND dst, HWND src)
 
     BrdView *v = &d->view;
     brd_view_assign(v, &s->view, true);
+    if (v->caret_cell >= 0) {
+        if (!v->vspace || v->wrap) {
+            set_caret(d, v->caret_row, v->caret_col, true);
+        } else {
+            int32_t cells = (int32_t)brd_grid_line_cells(v->doc,
+                                                         v->caret_row);
+            v->caret_voff = v->caret_cell > cells
+                ? v->caret_cell - cells : 0;
+        }
+    }
     d->anchor_row   = s->anchor_row;
     d->anchor_col   = s->anchor_col;
     d->banchor_row  = s->banchor_row;
@@ -398,6 +425,12 @@ void win_edit_restore_view(HWND edit, const BrdView *snapshot)
     }
     brd_view_clear_selection(v);
     set_caret(st, row, col, true);
+    if (snapshot->caret_cell >= 0 && !wrap_on(st) && v->vspace) {
+        int32_t cells = (int32_t)brd_grid_line_cells(doc, row);
+        if (snapshot->caret_cell > cells)
+            set_caret_cell(st, row, snapshot->caret_cell,
+                           (int)brd_doc_line_len(doc, row), true);
+    }
 
     st->anchor_row  = v->caret_row;
     st->anchor_col  = v->caret_col;
@@ -494,6 +527,8 @@ static bool restore_source_impl(EditState *st, HWND edit,
     BrdView snap = *snapshot;
     snap.caret_row = row;
     snap.caret_col = (int32_t)col;
+    snap.caret_cell = -1;
+    snap.caret_voff = 0;
     snap.caret_affinity = affinity_of(affinity);
     win_edit_restore_view(edit, &snap);
     return true;
@@ -633,6 +668,8 @@ void win_edit_restore_reload_anchor(HWND edit, const BrdView *snapshot,
         snap.doc = doc;
         snap.caret_row = p->caret_row;
         snap.caret_col = p->caret_col;
+        snap.caret_cell = -1;
+        snap.caret_voff = 0;
         snap.caret_affinity = affinity_of(p->caret_affinity);
         snap.h_scroll = p->h_scroll;
         snap.v_scroll = p->v_scroll;
@@ -766,6 +803,13 @@ void win_edit_set_tab_size(HWND edit, int tab_size)
     if (v->sel_mode == BRD_SEL_BLOCK && v->caret_cell >= 0) {
         int col = col_of_cell(st, v->caret_row, v->caret_cell);
         if (col >= 0) v->caret_col = col;
+    } else if (v->caret_cell >= 0) {
+        /* a wider tab stop can move the line end past a virtual cell */
+        int32_t cells = (int32_t)brd_grid_line_cells(v->doc, v->caret_row);
+        if (v->caret_cell > cells)
+            v->caret_voff = v->caret_cell - cells;
+        else
+            set_caret(st, v->caret_row, v->caret_col, false);
     }
     goal_of_caret(st);
     if (wrap_on(st)) wrap_sync_layout(st);

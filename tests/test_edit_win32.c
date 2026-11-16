@@ -88,6 +88,8 @@ static void open_text(const char *utf8)
     brd_cells_recompute_max(g_doc);   /* load_path does the same */
     win_edit_set_doc(g_edit, g_doc);
     if (g_edit2) win_edit_set_doc(g_edit2, g_doc);
+    win_edit_set_vspace(g_edit, false);
+    if (g_edit2) win_edit_set_vspace(g_edit2, false);
 }
 
 /* Forced encoding: internal escapes need bytes the UTF-8 decoder rejects,
@@ -105,6 +107,8 @@ static void open_text_forced(const char *bytes, BrdEncoding enc)
     brd_cells_recompute_max(g_doc);
     win_edit_set_doc(g_edit, g_doc);
     if (g_edit2) win_edit_set_doc(g_edit2, g_doc);
+    win_edit_set_vspace(g_edit, false);
+    if (g_edit2) win_edit_set_vspace(g_edit2, false);
 }
 
 static BrdView cur_view(void)
@@ -6316,6 +6320,513 @@ UTEST(Edit, BracketRefreshAfterLexChange)
     ASSERT_EQ(2, v.brk_col1);
     win_edit_set_highlight_brackets(g_edit, false);
     win_edit_debug_focus(g_edit, false);
+}
+
+/* ── E3: virtual space past EOL ────────────────────────────────────── */
+
+static void vspace_on(void)
+{
+    win_edit_set_wrap(g_edit, false);   /* vspace is inactive under wrap */
+    win_edit_set_vspace(g_edit, true);
+}
+
+static void vspace_off(void)
+{
+    win_edit_set_vspace(g_edit, false);
+}
+
+UTEST(Edit, VSpaceArrowsStepCellsAndReturnToText)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("ab\nlonger");
+    vspace_on();
+    exec(BRED4CMD_LINE_END, false);
+
+    BrdView v = cur_view();
+    ASSERT_EQ(0, v.caret_row);
+    ASSERT_EQ(2, v.caret_col);
+    ASSERT_TRUE(v.caret_cell < 0);
+
+    exec(BRED4CMD_CHAR_RIGHT, false);
+    v = cur_view();
+    ASSERT_EQ(2, v.caret_col);
+    ASSERT_EQ(3, v.caret_cell);
+    ASSERT_EQ(1, v.caret_voff);
+    ASSERT_TRUE(line_is(0, "ab"));
+
+    exec(BRED4CMD_CHAR_RIGHT, false);
+    ASSERT_EQ(4, cur_view().caret_cell);
+
+    exec(BRED4CMD_CHAR_LEFT, false);
+    v = cur_view();
+    ASSERT_EQ(3, v.caret_cell);
+    ASSERT_EQ(2, v.caret_col);
+
+    exec(BRED4CMD_CHAR_LEFT, false);
+    v = cur_view();
+    ASSERT_TRUE(v.caret_cell < 0);
+    ASSERT_EQ(0, v.caret_voff);
+    ASSERT_EQ(2, v.caret_col);
+
+    exec(BRED4CMD_CHAR_LEFT, false);
+    ASSERT_EQ(1, cur_view().caret_col);
+    vspace_off();
+}
+
+UTEST(Edit, VSpaceRightOnLastLineStaysInLine)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("ab");
+    vspace_on();
+    exec(BRED4CMD_LINE_END, false);
+    exec(BRED4CMD_CHAR_RIGHT, false);
+    BrdView v = cur_view();
+    ASSERT_EQ(0, v.caret_row);
+    ASSERT_EQ(2, v.caret_col);
+    ASSERT_EQ(3, v.caret_cell);
+    ASSERT_TRUE(line_is(0, "ab"));
+    vspace_off();
+}
+
+UTEST(Edit, VSpaceClickBeyondEolTypesPadding)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("ab\nx");
+    vspace_on();
+    click_at_cell(0, 4.5f);
+
+    BrdView v = cur_view();
+    ASSERT_EQ(0, v.caret_row);
+    ASSERT_EQ(2, v.caret_col);
+    ASSERT_EQ(4, v.caret_cell);
+    ASSERT_EQ(2, v.caret_voff);
+
+    send_char(L'Z');
+    ASSERT_TRUE(line_is(0, "ab  Z"));
+    ASSERT_EQ(5, cur_view().caret_col);
+    ASSERT_TRUE(cur_view().caret_cell < 0);
+
+    exec(BRED4CMD_UNDO, false);
+    ASSERT_TRUE(line_is(0, "ab"));
+    vspace_off();
+}
+
+UTEST(Edit, VSpaceEndResetsToRealEol)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("ab\nlonger");
+    vspace_on();
+    exec(BRED4CMD_LINE_END, false);
+    exec(BRED4CMD_CHAR_RIGHT, false);
+    exec(BRED4CMD_CHAR_RIGHT, false);
+    ASSERT_EQ(4, cur_view().caret_cell);
+
+    exec(BRED4CMD_LINE_END, false);
+    BrdView v = cur_view();
+    ASSERT_TRUE(v.caret_cell < 0);
+    ASSERT_EQ(2, v.caret_col);
+    ASSERT_EQ(2, (int)win_edit_debug_goal(g_edit));
+    vspace_off();
+}
+
+UTEST(Edit, VSpaceVerticalKeepsGoalCell)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("abcdef\nx\nabcdef");
+    vspace_on();
+    exec(BRED4CMD_LINE_END, false);           /* goal 6 */
+
+    exec(BRED4CMD_LINE_DOWN, false);
+    BrdView v = cur_view();
+    ASSERT_EQ(1, v.caret_row);
+    ASSERT_EQ(1, v.caret_col);
+    ASSERT_EQ(6, v.caret_cell);
+    ASSERT_EQ(5, v.caret_voff);
+
+    exec(BRED4CMD_LINE_DOWN, false);
+    v = cur_view();
+    ASSERT_EQ(2, v.caret_row);
+    ASSERT_EQ(6, v.caret_col);
+    ASSERT_TRUE(v.caret_cell < 0);
+
+    exec(BRED4CMD_LINE_UP, false);
+    v = cur_view();
+    ASSERT_EQ(1, v.caret_row);
+    ASSERT_EQ(1, v.caret_col);
+    ASSERT_EQ(6, v.caret_cell);
+    vspace_off();
+}
+
+UTEST(Edit, VSpaceTypeAndOverwriteMaterializePadding)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("ab");
+    vspace_on();
+    exec(BRED4CMD_LINE_END, false);
+    exec(BRED4CMD_CHAR_RIGHT, false);
+    exec(BRED4CMD_CHAR_RIGHT, false);         /* cell 4 */
+
+    send_char(L'Z');
+    ASSERT_TRUE(line_is(0, "ab  Z"));
+    ASSERT_EQ(5, cur_view().caret_col);
+
+    exec(BRED4CMD_UNDO, false);
+    ASSERT_TRUE(line_is(0, "ab"));
+    BrdView v = cur_view();
+    ASSERT_TRUE(v.caret_cell < 0);            /* undo keeps a byte caret */
+    ASSERT_EQ(2, v.caret_col);
+
+    exec(BRED4CMD_CHAR_RIGHT, false);
+    exec(BRED4CMD_CHAR_RIGHT, false);
+    exec(BRED4CMD_TOGGLE_OVERWRITE, false);
+    ASSERT_TRUE(cur_view().overwrite);
+    send_char(L'Y');
+    ASSERT_TRUE(line_is(0, "ab  Y"));
+    ASSERT_EQ(5, cur_view().caret_col);
+
+    exec(BRED4CMD_UNDO, false);
+    ASSERT_TRUE(line_is(0, "ab"));
+    vspace_off();
+}
+
+UTEST(Edit, VSpacePasteMaterializesPadding)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("ab\nz");
+    vspace_on();
+    exec(BRED4CMD_LINE_END, false);
+    exec(BRED4CMD_CHAR_RIGHT, false);
+    exec(BRED4CMD_CHAR_RIGHT, false);         /* cell 4 */
+
+    fake_clip_utf8("Q\r\nR");
+    exec(BRED4CMD_PASTE, false);
+    ASSERT_EQ(3, g_doc->line_count);
+    ASSERT_TRUE(line_is(0, "ab  Q"));
+    ASSERT_TRUE(line_is(1, "R"));
+    ASSERT_TRUE(line_is(2, "z"));
+    BrdView v = cur_view();
+    ASSERT_EQ(1, v.caret_row);
+    ASSERT_EQ(1, v.caret_col);
+
+    exec(BRED4CMD_UNDO, false);               /* one undo step */
+    ASSERT_EQ(2, g_doc->line_count);
+    ASSERT_TRUE(line_is(0, "ab"));
+    ASSERT_TRUE(line_is(1, "z"));
+    fake_clip_utf8(NULL);
+    vspace_off();
+}
+
+UTEST(Edit, VSpaceEnterDoesNotMaterialize)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("ab\ncd");
+    vspace_on();
+    exec(BRED4CMD_LINE_END, false);
+    exec(BRED4CMD_CHAR_RIGHT, false);
+    exec(BRED4CMD_CHAR_RIGHT, false);         /* cell 4 */
+
+    send_char(L'\r');
+    ASSERT_EQ(3, g_doc->line_count);
+    ASSERT_TRUE(line_is(0, "ab"));
+    ASSERT_TRUE(line_is(1, ""));
+    ASSERT_TRUE(line_is(2, "cd"));
+    BrdView v = cur_view();
+    ASSERT_EQ(1, v.caret_row);
+    ASSERT_EQ(0, v.caret_col);
+    ASSERT_TRUE(v.caret_cell < 0);
+
+    send_char(L'\r');
+    ASSERT_EQ(4, g_doc->line_count);
+    ASSERT_TRUE(line_is(1, ""));
+    ASSERT_TRUE(line_is(2, ""));
+
+    exec(BRED4CMD_UNDO, false);
+    exec(BRED4CMD_UNDO, false);
+    ASSERT_EQ(2, g_doc->line_count);
+    ASSERT_TRUE(line_is(0, "ab"));
+    ASSERT_TRUE(line_is(1, "cd"));
+    vspace_off();
+}
+
+UTEST(Edit, VSpaceBackspaceStepsBeforeEditing)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("ab\ncd");
+    vspace_on();
+    exec(BRED4CMD_LINE_END, false);
+    exec(BRED4CMD_CHAR_RIGHT, false);
+    exec(BRED4CMD_CHAR_RIGHT, false);         /* cell 4 */
+
+    exec(BRED4CMD_DELETE_BACK, false);
+    BrdView v = cur_view();
+    ASSERT_EQ(2, v.caret_col);
+    ASSERT_EQ(3, v.caret_cell);
+    ASSERT_TRUE(line_is(0, "ab"));
+
+    exec(BRED4CMD_DELETE_BACK, false);
+    v = cur_view();
+    ASSERT_TRUE(v.caret_cell < 0);
+    ASSERT_EQ(2, v.caret_col);
+    ASSERT_TRUE(line_is(0, "ab"));
+
+    exec(BRED4CMD_DELETE_BACK, false);
+    ASSERT_TRUE(line_is(0, "a"));
+    ASSERT_EQ(1, cur_view().caret_col);
+
+    /* an empty line steps through its virtual cells before joining */
+    open_text("ab\n");
+    vspace_on();
+    exec(BRED4CMD_DOC_END, false);
+    exec(BRED4CMD_CHAR_RIGHT, false);
+    v = cur_view();
+    ASSERT_EQ(1, v.caret_row);
+    ASSERT_EQ(0, v.caret_col);
+    ASSERT_EQ(1, v.caret_cell);
+
+    exec(BRED4CMD_DELETE_BACK, false);
+    v = cur_view();
+    ASSERT_TRUE(v.caret_cell < 0);
+    ASSERT_EQ(2, g_doc->line_count);
+
+    exec(BRED4CMD_DELETE_BACK, false);
+    ASSERT_EQ(1, g_doc->line_count);
+    ASSERT_TRUE(line_is(0, "ab"));
+    v = cur_view();
+    ASSERT_EQ(0, v.caret_row);
+    ASSERT_EQ(2, v.caret_col);
+    vspace_off();
+}
+
+UTEST(Edit, VSpaceDeleteJoinsNextLine)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("ab\ncd");
+    vspace_on();
+    exec(BRED4CMD_LINE_END, false);
+    exec(BRED4CMD_CHAR_RIGHT, false);         /* cell 3 */
+
+    exec(BRED4CMD_DELETE_FWD, false);
+    ASSERT_EQ(1, g_doc->line_count);
+    ASSERT_TRUE(line_is(0, "abcd"));
+    BrdView v = cur_view();
+    ASSERT_EQ(0, v.caret_row);
+    ASSERT_EQ(2, v.caret_col);
+    ASSERT_TRUE(v.caret_cell < 0);
+
+    exec(BRED4CMD_UNDO, false);
+    ASSERT_EQ(2, g_doc->line_count);
+    ASSERT_TRUE(line_is(1, "cd"));
+
+    /* the last line has no successor to merge with: no-op */
+    open_text("ab");
+    vspace_on();
+    exec(BRED4CMD_LINE_END, false);
+    exec(BRED4CMD_CHAR_RIGHT, false);
+    exec(BRED4CMD_DELETE_FWD, false);
+    ASSERT_TRUE(line_is(0, "ab"));
+    ASSERT_EQ(3, cur_view().caret_cell);
+    vspace_off();
+}
+
+UTEST(Edit, VSpaceTabMaterializesPad)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("ab");
+    vspace_on();
+    win_edit_set_indent_mode(g_edit, BRD_INDENT_SPACES);
+    exec(BRED4CMD_LINE_END, false);
+    exec(BRED4CMD_CHAR_RIGHT, false);
+    exec(BRED4CMD_CHAR_RIGHT, false);         /* cell 4 */
+
+    send_char(L'\t');                         /* pad 2 + stop 4 */
+    ASSERT_TRUE(line_is(0, "ab      "));
+    ASSERT_EQ(8, cur_view().caret_col);
+    exec(BRED4CMD_UNDO, false);
+    ASSERT_TRUE(line_is(0, "ab"));
+
+    win_edit_set_indent_mode(g_edit, BRD_INDENT_TABS);
+    exec(BRED4CMD_CHAR_RIGHT, false);
+    exec(BRED4CMD_CHAR_RIGHT, false);         /* cell 4 again */
+    send_char(L'\t');                         /* pad 2 spaces + literal tab */
+    ASSERT_TRUE(line_is(0, "ab  \t"));
+    ASSERT_EQ(5, cur_view().caret_col);
+    exec(BRED4CMD_UNDO, false);
+    ASSERT_TRUE(line_is(0, "ab"));
+    vspace_off();
+}
+
+UTEST(Edit, VSpaceWrapClampsCaret)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("abcdef");
+    vspace_on();
+    exec(BRED4CMD_LINE_END, false);
+    exec(BRED4CMD_CHAR_RIGHT, false);
+    exec(BRED4CMD_CHAR_RIGHT, false);
+    ASSERT_EQ(8, cur_view().caret_cell);
+
+    win_edit_set_wrap(g_edit, true);
+    BrdView v = cur_view();
+    ASSERT_TRUE(v.wrap);
+    ASSERT_TRUE(v.caret_cell < 0);
+    ASSERT_EQ(6, v.caret_col);
+
+    exec(BRED4CMD_CHAR_RIGHT, false);         /* last line, wrap on: no move */
+    v = cur_view();
+    ASSERT_TRUE(v.caret_cell < 0);
+    ASSERT_EQ(6, v.caret_col);
+
+    win_edit_set_wrap(g_edit, false);
+    vspace_off();
+}
+
+UTEST(Edit, VSpaceToggleOffClampsCaret)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("ab");
+    vspace_on();
+    exec(BRED4CMD_LINE_END, false);
+    exec(BRED4CMD_CHAR_RIGHT, false);
+    exec(BRED4CMD_CHAR_RIGHT, false);
+    ASSERT_EQ(4, cur_view().caret_cell);
+
+    vspace_off();
+    BrdView v = cur_view();
+    ASSERT_TRUE(v.caret_cell < 0);
+    ASSERT_EQ(2, v.caret_col);
+}
+
+UTEST(Edit, VSpaceExtendClampsSelectionToEol)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("abc\ndef");
+    vspace_on();
+    exec(BRED4CMD_LINE_START, false);
+    exec(BRED4CMD_CHAR_RIGHT, false);         /* col 1 */
+
+    exec(BRED4CMD_CHAR_RIGHT, true);
+    exec(BRED4CMD_CHAR_RIGHT, true);          /* span [1,3) */
+    BrdView v = cur_view();
+    ASSERT_TRUE(v.has_selection);
+    ASSERT_EQ(1, v.sel_col0);
+    ASSERT_EQ(3, v.sel_col1);
+
+    exec(BRED4CMD_CHAR_RIGHT, true);          /* caret cell 4, span clamped */
+    v = cur_view();
+    ASSERT_EQ(3, v.caret_col);
+    ASSERT_EQ(4, v.caret_cell);
+    ASSERT_EQ(1, v.sel_col0);
+    ASSERT_EQ(3, v.sel_col1);
+
+    exec(BRED4CMD_CHAR_LEFT, true);           /* back to the real EOL */
+    v = cur_view();
+    ASSERT_TRUE(v.caret_cell < 0);
+    ASSERT_EQ(3, v.caret_col);
+    ASSERT_EQ(1, v.sel_col0);
+    ASSERT_EQ(3, v.sel_col1);
+    vspace_off();
+}
+
+UTEST(Edit, VSpacePersistRoundTrip)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("ab\ncd");
+    vspace_on();
+    exec(BRED4CMD_LINE_END, false);
+    exec(BRED4CMD_CHAR_RIGHT, false);
+    exec(BRED4CMD_CHAR_RIGHT, false);         /* cell 4 */
+
+    BrdViewPersist p;
+    ASSERT_TRUE(win_edit_capture_persist(g_edit, NULL, &p));
+    ASSERT_TRUE((p.flags & BRD_VIEW_HAS_CELL) != 0);
+    ASSERT_EQ(4, p.caret_cell);
+
+    exec(BRED4CMD_DOC_START, false);
+    win_edit_restore_view_persist(g_edit, &p);
+    BrdView v = cur_view();
+    ASSERT_EQ(0, v.caret_row);
+    ASSERT_EQ(2, v.caret_col);
+    ASSERT_EQ(4, v.caret_cell);
+    ASSERT_EQ(2, v.caret_voff);
+
+    vspace_off();
+    win_edit_restore_view_persist(g_edit, &p);
+    v = cur_view();
+    ASSERT_TRUE(v.caret_cell < 0);
+    ASSERT_EQ(2, v.caret_col);
+}
+
+UTEST(Edit, VSpaceBlockSelectionUnaffected)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("abc\ndef");
+    vspace_on();
+    exec(BRED4CMD_BLOCK_CHAR_RIGHT, true);
+    BrdView v = cur_view();
+    ASSERT_EQ(BRD_SEL_BLOCK, (int)v.sel_mode);
+    ASSERT_EQ(1, v.caret_cell);
+
+    exec(BRED4CMD_BLOCK_LINE_DOWN, true);
+    v = cur_view();
+    ASSERT_EQ(BRD_SEL_BLOCK, (int)v.sel_mode);
+    ASSERT_EQ(1, v.caret_row);
+    ASSERT_EQ(1, v.caret_cell);
+    vspace_off();
+}
+
+UTEST(Edit, VSpaceSiblingKeepsOffset)
+{
+    ASSERT_TRUE(env_ensure2());
+    open_text("ab\ncd");
+    vspace_on();
+    win_edit_set_wrap(g_edit2, false);
+    win_edit_set_vspace(g_edit2, true);
+
+    win_edit_exec_command(g_edit2, BRED4CMD_LINE_END, false);
+    win_edit_exec_command(g_edit2, BRED4CMD_CHAR_RIGHT, false);
+    win_edit_exec_command(g_edit2, BRED4CMD_CHAR_RIGHT, false);
+    BrdView v2 = cur_view_p(g_edit2);
+    ASSERT_EQ(4, v2.caret_cell);
+    ASSERT_EQ(2, v2.caret_voff);
+
+    exec(BRED4CMD_DOC_START, false);
+    send_char(L'X');                          /* row 0 grows by one byte */
+
+    v2 = cur_view_p(g_edit2);
+    ASSERT_EQ(0, v2.caret_row);
+    ASSERT_EQ(3, v2.caret_col);
+    ASSERT_EQ(5, v2.caret_cell);
+    ASSERT_EQ(2, v2.caret_voff);
+
+    exec(BRED4CMD_DOC_END, false);
+    send_char(L'Y');                          /* another row: offset stays */
+
+    v2 = cur_view_p(g_edit2);
+    ASSERT_EQ(0, v2.caret_row);
+    ASSERT_EQ(5, v2.caret_cell);
+    ASSERT_EQ(2, v2.caret_voff);
+    vspace_off();
+    win_edit_set_vspace(g_edit2, false);
+}
+
+UTEST(Edit, VSpaceRevealsCaretPastViewport)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("ab");
+    vspace_on();
+    exec(BRED4CMD_LINE_END, false);
+
+    int cells = 0, rows = 0;
+    win_edit_debug_metrics(g_edit, &cells, &rows);
+    ASSERT_TRUE(cells > 0);
+    for (int i = 0; i < cells + 10; i++)
+        exec(BRED4CMD_CHAR_RIGHT, false);
+
+    BrdView v = cur_view();
+    ASSERT_TRUE(v.caret_cell >= cells + 9);
+    ASSERT_TRUE(v.h_scroll > 0);
+    ASSERT_TRUE(v.caret_cell - v.h_scroll < cells);
+    vspace_off();
 }
 
 UTEST_STATE();

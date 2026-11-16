@@ -1001,11 +1001,19 @@ static bool edit_mouse_down(EditState *st, int x, int y, bool shift, bool alt)
                            row, v->caret_cell);
     } else {
         brd_view_clear_selection(v);
-        set_caret(st, row, col, true);
+        int32_t cell = (int32_t)cell_of_client_x(st, (float)x);
+        if (!wrap_on(st) && v->vspace
+            && cell > (int32_t)brd_grid_line_cells(v->doc, row)) {
+            int len = (int)brd_doc_line_len(v->doc, row);
+            set_caret_cell(st, row, cell, len, true);
+            col = v->caret_col;
+        } else {
+            set_caret(st, row, col, true);
+        }
         st->anchor_row  = row;
         st->anchor_col  = col;
         st->banchor_row  = row;
-        st->banchor_cell = (int32_t)cell_of_client_x(st, (float)x);
+        st->banchor_cell = cell;
         st->dragging      = true;
         st->drag_block    = false;
         st->word_drag     = false;

@@ -103,3 +103,39 @@
 **Анализ.** Параметр `tab_size` в `cells_walk` — только значение; объёмы обхода в split/merge/insert_range те же, что до E1. Новый EOL-tab путь в `cells_after_edit` (`edit_byte >= lb.len`) для строк >64K уходит в unresolved/фон (все production-вызовы передают `out_unresolved`); синхронный `cells_walk` там ограничен `MAX_CELLS_EXACT_LIMIT`. Auto-детект усилен: строки >64K не сэмплируются (O(1) длина из `BrdLine`/`brd_gap_len`, без flatten), скан ведущих пробелов ограничен 64 байтами.
 
 **Тест.** `TabUndoOnMegaLineEndStaysStale` (70K): undo таба в EOL — `CELLS_STALE` + нулевые приросты `cell_of_col_clusters`/`line_cells_clusters`, фон-скан вооружён. `test.bat fast` 50/50; `gate.bat` 51/51 + perf 3/3 (включая `test_brd_doc_stress`).
+
+## 2026-11-16 — E3-семантика Enter и очередь этапов E4–E6
+
+**Решение.** Enter в виртуальной позиции не материализует пробелы: у виртуальной каретки `caret_col == line_len`, поэтому обычный `brd_doc_enter(doc,row,len)` режет по концу текста; байты старой строки не меняются, каретка — в `(row+1,0)`, виртуальная клетка сбрасывается; N×Enter дают пустые строки без хвостовых пробелов, один undo на Enter. Backspace/Delete подавляются виртуальной позицией только при `caret_col > 0`; на пустой строке (`caret_col == 0`) работают обычные склейка/удаление. Материализация остаётся для ввода символа/paste/overwrite/Tab (режим пробелов) — одной undo-группой.
+
+**Очередь после E3.** E4 — полный Т13 (любая клетка, шаг внутри таба и широких символов); **E5 — автоотступ на Enter** (копирует ведущий отступ текущей строки, вставляет реальные байты сразу; не backlog); E6 — vertical selection (BLOCK). План `docs/notes/plan_vspace_tabs_2026-11-16.md` обновлён (E3-материализация, тесты, секция «После E3»).
+
+## 2026-11-16 — Handoff E3 (virtual space за EOL)
+
+Составлен `docs/notes/handoff_e3_vspace_2026-11-16.md`: точки реализации по текущему дереву (после E1/E2), решения и инварианты.
+
+**Ключевое.** `BrdView.vspace` + `caret_voff` (смещение для sibling-панелей в `brd_view_apply_edit`); `set_caret_cell` рядом с `set_caret`; движение в `exec_move` (right/left шаг клеткой, vertical через `goal_cell`, двухтактный End = `h_scroll+visible_cells-1`); клик — обычная ветка `edit_mouse_down`; рендер — vspace-ветка в `caret_geom` по образцу BLOCK; `caret_scroll_cell`/`max_scroll_h` учитывают `caret_cell`; материализация: type_cp — pad+cp одним `insert_bytes` (UTF-8 энкодер), paste — pad в первый piece блоба (одна undo), Enter — без изменений (split по `line_len`, каретка в `(row+1,0)`), Backspace — шаг клеткой при `col>0`, Delete — no-op на виртуальной позиции; per-type `vspace` уже в prefs/INI — осталось включить checkbox 2152, collect и `win_edit_set_vspace` в `indent_policy_apply`; wrap при включении клампит виртуальную каретку к EOL; restore — через `set_caret_cell`, если клетка > cells.
+
+**Открытые решения (по умолчанию в handoff).** Delete на виртуальной — no-op; End-цель — последняя видимая клетка; undo даёт байтовую каретку у EOL; Tab в Tabs-режиме на виртуальной позиции — литеральный `\t` без паддинга.
+
+**Тесты.** edit-suite (движение/клик/End/материализация/Enter/Backspace/Tab/wrap/persist/BLOCK), unit `brd_view_apply_edit` (caret_voff), persist round-trip, matrix sweep с измерением vspace, monkey-последовательности. Ссылка на handoff добавлена в план (секция E3).
+
+## 2026-11-16 — E3: virtual space за концом строки (каретка, материализация, настройка)
+
+**Решения при старте (скорректированы против handoff).** Аудит против VS Code (`editorOptions.ts`: virtual space вне `columnSelection` нет) и ответы автора: Delete на виртуальной позиции **склеивает** со следующей строкой (как Delete в EOL; на последней строке — no-op), а не no-op; **End — один такт** к реальному концу текста со снятием виртуальности (двухтактный End отвергнут); **Backspace** — шаг на клетку влево без правки, в том числе на пустой строке (склейка с предыдущей — только когда каретка уже физически в col 0); **паддинг — только пробелы** (ввод/paste/overwrite/Tab); Tab в режиме Tabs — pad + литеральный `\t`, в Spaces — pad + пробелы до стопа; **undo** после материализации даёт байтовую каретку у EOL (виртуальность в истории не хранится). Handoff дополнен секцией «Уточнено при старте».
+
+**Ядро (`brd_view`).** `BrdView.vspace` (display-политика панели) и `caret_voff` (смещение `caret_cell − line_cells` для sibling-панелей); `brd_view_assign(keep_display)` сохраняет `vspace` панели; `brd_view_apply_edit` для STREAM-виртуальной каретки после байтового маппинга ставит `caret_col = line_len`, `caret_cell = line_cells + voff`; без vspace/wrap клетка снимается.
+
+**Панель (`win_edit_view/ctl`).** `set_caret_cell(row,cell,byte_col,update_goal)` (клетка `< line_cells` → обычный `set_caret`, иначе виртуальная позиция), `caret_is_virtual()`, `goal_of_caret` из `caret_cell`, `caret_scroll_cell`/`max_scroll_h` включают виртуальную клетку (reveal и скроллбар), `set_caret` снимает `caret_cell/voff`, `win_edit_set_tab_size` клампит виртуальную каретку при смене ширины стопов, `win_edit_copy_view`/`win_edit_restore_view` восстанавливают клетку с учётом политики панели, `win_edit_set_doc` чистит voff.
+
+**Движение/клик.** `exec_move`: Right на EOL — `max(caret_cell,cells)+1`; Left шагает клеткой и возвращается в текст через `col_of_cell`; Up/Down/PgUp/PgDn/ScreenTop/Bottom на короткой строке выставляют `vcell = goal_cell` (sticky-колонка не прыгает); End — реальный EOL; extend клампит байтовое выделение у EOL, каретка остаётся виртуальной. Клик правее текста (`edit_mouse_down`) ставит виртуальную клетку; drag не менялся (выделение байтовое).
+
+**Рендер.** `caret_geom` — vspace-ветка по формуле BLOCK (`x = origin + (caret_cell − h_scroll)·cell_w`, ширина клетки) перед обычным STREAM-путём; BLOCK-ветка не тронута.
+
+**Материализация.** `type_cp`/overwrite: pad+cp одним `brd_doc_insert_bytes` (UTF-8 через `brd_sesc_put_cp`), одна undo; paste: pad в длину первого piece блоба (`paste_blob_build(..., pad, ...)`) — одна `insert_block`; Backspace — шаг; Delete — склейка; Enter — без паддинга; Tab — pad+стоп одним insert (Spaces) или pad+`\t` (Tabs). Попутно закрыта утечка глубины undo-группы в `tab_insert_spaces`: при замене выделения отсутствовал `edit_txn_end` (и на успехе, и на ошибке) — теперь группа закрывается всегда, одна undo-группа на действие.
+
+**Настройки.** `IDC_SETTINGS_VSPACE_TYPE` включён в `res/bred4.rc`; collect пишет `vspace.<ext>@<syntax>` только при отличии от resolved; `win_edit_set_vspace` (выключение клампит каретку), `indent_policy_apply` раздаёт флаг обеим панелям; под wrap флаг неактивен (включение wrap клампит каретку существующим `set_caret` в `win_edit_set_wrap`).
+
+**Тесты.** edit-suite: 15 кейсов E3 (шаги right/left, клик за EOL, End, sticky-колонка, ввод/overwrite/paste/Tab/Enter/Backspace/Delete, wrap-кламп, toggle-off, extend-кламп, persist round-trip, BLOCK-регрессия, sibling `caret_voff`, reveal за вьюпорт); `test_brd_view` — `brd_view_apply_edit` с реальным документом (voff при правке своей/соседней строки, снятие при vspace off/wrap); `test_brd_view_persist` — HAS_CELL с клеткой за EOL; matrix `InvariantSweep` — измерение vspace {off,on} × tab {2,4,8} × {spaces,tabs}, при vspace каретка уводится на 2 клетки за EOL перед действием, инвариант `caret_col == line_len` и `caret_cell >= cells` при `caret_cell >= 0`. `build.bat Debug`; `test.bat fast` 50/50; `gate.bat` 51/51 + perf 3/3; `test.bat full` 51/51 (stress ~38 с).
+
+**Доки.** keys.md (движение, End, Backspace/Del, Tab, Settings), ARCHITECTURE.md §10 (виртуальная клетка, E3/E4), PLAN.md (E3 закрыт, очередь E4–E6), REQUIREMENTS.md Т13 (E3; End одним тактом), handoff (уточнения на старте). Ручная приёмка Delphi-сценариев (`docs/notes/vspace.md`: пустая строка, колонка 150, шаг по пустым клеткам, End) — за автором.

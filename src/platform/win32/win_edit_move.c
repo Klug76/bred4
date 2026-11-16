@@ -161,12 +161,25 @@ void exec_move(EditState *st, WinEditCmd cmd, bool extend)
     }
 
     int row = v->caret_row, col = v->caret_col;
+    int32_t vcell = -1;
     bool vertical = false, bound_jump = false;
     bool moved = false;
 
     switch (cmd) {
     case BRED4CMD_CHAR_LEFT:
-        if (wrap_on(st) && col > 0) {
+        if (caret_is_virtual(st)) {
+            int32_t cells = (int32_t)brd_grid_line_cells(doc, row);
+            int32_t nc = v->caret_cell - 1;
+            if (nc > cells) {
+                vcell = nc;
+            } else if (nc == cells) {
+                col = line_len_of(st, row);
+            } else {
+                int c = col_of_cell(st, row, nc);
+                col = c >= 0 ? c : 0;
+            }
+            v->caret_affinity = BRD_WRAP_AFFINITY_START;
+        } else if (wrap_on(st) && col > 0) {
             wrap_step_horiz(st, &row, &col, -1);
         } else if (col > 0) {
             col = st->vt->col_step(st->renderer, v, row, col, -1);
@@ -179,7 +192,12 @@ void exec_move(EditState *st, WinEditCmd cmd, bool extend)
         break;
     case BRED4CMD_CHAR_RIGHT: {
         int len = line_len_of(st, row);
-        if (col < len && wrap_on(st)) {
+        if (!wrap_on(st) && v->vspace && col == len) {
+            int32_t cells = (int32_t)brd_grid_line_cells(doc, row);
+            int32_t base = v->caret_cell > cells ? v->caret_cell : cells;
+            vcell = base + 1;
+            v->caret_affinity = BRD_WRAP_AFFINITY_START;
+        } else if (col < len && wrap_on(st)) {
             wrap_step_horiz(st, &row, &col, +1);
         } else if (col < len) {
             col = st->vt->col_step(st->renderer, v, row, col, +1);
@@ -336,11 +354,22 @@ void exec_move(EditState *st, WinEditCmd cmd, bool extend)
 
     if (!moved) return;
 
+    /* A vertical move into a shorter line keeps the goal column: with
+     * virtual space the caret stays at that cell instead of collapsing
+     * to the line end */
+    if (vertical && !bound_jump && !wrap_on(st) && v->vspace) {
+        int32_t cells = (int32_t)brd_grid_line_cells(doc, row);
+        if (st->goal_cell > cells) vcell = st->goal_cell;
+    }
+
     if (extend) {
         brd_view_set_stream(v, st->anchor_row, st->anchor_col, row, col);
         if (!vertical || bound_jump) goal_of_caret(st);
     }
-    set_caret(st, row, col, !vertical || bound_jump);
+    if (vcell >= 0)
+        set_caret_cell(st, row, vcell, col, !vertical || bound_jump);
+    else
+        set_caret(st, row, col, !vertical || bound_jump);
     finish_caret(st);
 }
 

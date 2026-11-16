@@ -1359,6 +1359,13 @@ static void caret_geom(EditRenderer *r, const BrdView *view,
         *out_w = r->cell_w;
         return;
     }
+    if (!view_wrap(view) && view->vspace && view->caret_cell >= 0) {
+        *out_x = origin_x(r, view)
+               + (float)(((double)view->caret_cell - (double)view->h_scroll)
+                         * (double)r->cell_w);
+        *out_w = r->cell_w;
+        return;
+    }
     RowCache *c = NULL;
     float x_lo = 0.0f, x_hi = 0.0f;
     bool bounded = false;

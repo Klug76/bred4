@@ -259,6 +259,9 @@ void goal_of_caret(EditState *st);
 void goal_sync_layout(EditState *st);
 uint32_t caret_line_len(EditState *st);
 void set_caret(EditState *st, int row, int col, bool update_goal);
+void set_caret_cell(EditState *st, int row, int32_t cell, int byte_col,
+                    bool update_goal);
+bool caret_is_virtual(EditState *st);
 void bracket_refresh(EditState *st);
 void ensure_caret_visible(EditState *st);
 bool caret_in_viewport(EditState *st);
