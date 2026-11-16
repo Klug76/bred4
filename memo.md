@@ -70,3 +70,11 @@
 **Perf смены tab size (п.8).** `win_edit_set_tab_size` больше не зовёт `brd_grid_line_cells` для cell-first каретки (bounded + fallback `set_caret`); `goal_of_caret` вызывается только если bounded cells известны (иначе прежний goal). Тест `Edit.MegaTabSizeChangeCost`: 2,35 МБ строка, 0,2 мс, 0 `line_cells` clusters.
 
 **Верификация.** `build.bat Debug`; `test.bat fast` 50/50 (~18,2 с); `gate.bat` 51/51 + perf 3/3 (Mega-группа 5/5, enter 1,1 мс, tab-size 0,2 мс); stress 12,9 с. Доки: PLAN и plan_vspace_tabs (п.6 — частично, п.8 закрыт).
+
+## 2026-11-17 — Overwrite-каретка внутри CJK/emoji
+
+**Причина.** `caret_geom` в vspace+overwrite растягивал блок на весь кластер для любого multi-cell кластера, кроме intra-tab. Поэтому при стрелках по клеткам внутри CJK/emoji `caret_cell` менялся, а блок стоял на месте до выхода из кластера — визуально «каретка не движется, потом уезжает».
+
+**Фикс.** Блок покрывает весь кластер только на его границе (`caret_cell == cl.first_cell`); внутри multi-cell кластера (таб/CJK/emoji) — одна клетка каретки, как уже было для intra-tab. Семантика overwrite (замена кластера) не менялась, но позиция теперь видна. Тест `render.vspace_intra_wide_overwrite_caret`: клетка 1 в «字» — блок 1 клетка, клетка 0 — весь глиф (2 клетки), клетка 2 (граница) — весь следующий глиф.
+
+**Верификация.** `build.bat Debug`; `test.bat fast` 50/50 (~18,0 с); `gate.bat` 51/51 + perf 3/3. ARCHITECTURE §10 (форма каретки) обновлён: блок шириной кластера — на границе, внутри multi-cell кластера — одна клетка.
