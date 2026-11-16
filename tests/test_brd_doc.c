@@ -16,6 +16,8 @@
 #include "core/flo_pool.h"
 #include "core/brd_doc.h"
 #include "core/brd_grid.h"
+#include "core/brd_series.h"
+#include "core/brd_view.h"
 #include "core/brd_save.h"
 #include "core/brd_sesc.h"
 #include "core/brd_cluster.h"
@@ -1102,6 +1104,52 @@ UTEST_F(DocFixture, ReplaceSeriesWatermarkUsesFirstQuadRow)
     ASSERT_FALSE(brd_doc_replace_matches(doc, &bad, 1, (const uint8_t *)"y", 1,
                                          0, 0, &ei));
     ASSERT_EQ(6u, doc->lex_valid_to);
+    ASSERT_EQ(version, doc->content_version);
+}
+
+/* Per-row replacement: different bytes and lengths on three rows land as
+ * one history op; the series quads describe the forward direction and the
+ * undo restores every row byte-exactly. */
+UTEST_F(DocFixture, ReplaceSpansPerRowBytesAndUndo)
+{
+    BrdDoc *doc = utest_fixture->doc;
+    BrdEditInfo ei; int nr = 0, nc = 0;
+    for (int r = 0; r < 3; r++) {
+        if (r) ASSERT_TRUE(brd_doc_enter(doc, r - 1, 3, &ei, &nr, &nc));
+        ASSERT_TRUE(brd_doc_insert_bytes(doc, r, 0, (const uint8_t *)"abc",
+                                         3, &ei, &nr, &nc));
+    }
+    BrdReplaceSpan spans[3] = {
+        { .row = 0, .col = 1, .old_len = 1,
+          .new_bytes = (const uint8_t *)"XY", .new_len = 2 },
+        { .row = 1, .col = 0, .old_len = 0,
+          .new_bytes = (const uint8_t *)"Q", .new_len = 1 },
+        { .row = 2, .col = 1, .old_len = 2,
+          .new_bytes = NULL, .new_len = 0 },
+    };
+    ASSERT_TRUE(brd_doc_replace_spans(doc, spans, 3, 0, 0, &ei));
+    ASSERT_TRUE(ei.is_series);
+    ASSERT_EQ(3, ei.series_count);
+    ASSERT_EQ(0u, brd_edit_series_u32(&ei, 0, SERIES_I_ROW));
+    ASSERT_EQ(1u, brd_edit_series_u32(&ei, 0, SERIES_I_COL));
+    ASSERT_EQ(2u, brd_edit_series_u32(&ei, 0, SERIES_I_NEW_LEN));
+    ASSERT_EQ(1u, brd_edit_series_u32(&ei, 1, SERIES_I_ROW));
+    ASSERT_EQ(2u, brd_edit_series_u32(&ei, 2, SERIES_I_OLD_LEN));
+    ASSERT_EQ(0u, brd_edit_series_u32(&ei, 2, SERIES_I_NEW_LEN));
+
+    ASSERT_TRUE(doc_bytes_eq(doc, "aXYc\r\nQabc\r\na"));
+
+    BrdOpSelSnap snap;
+    memset(&snap, 0, sizeof snap);
+    ASSERT_TRUE(brd_doc_undo(doc, &ei, &nr, &nc, NULL, NULL, &snap));
+    ASSERT_TRUE(doc_bytes_eq(doc, "abc\r\nabc\r\nabc"));
+    ASSERT_TRUE(brd_doc_redo(doc, &ei, &nr, &nc, NULL, NULL, &snap));
+    ASSERT_TRUE(doc_bytes_eq(doc, "aXYc\r\nQabc\r\na"));
+
+    BrdReplaceSpan bad = { .row = 1, .col = 4, .old_len = 1,
+                           .new_bytes = (const uint8_t *)"x", .new_len = 1 };
+    uint32_t version = doc->content_version;
+    ASSERT_FALSE(brd_doc_replace_spans(doc, &bad, 1, 0, 0, &ei));
     ASSERT_EQ(version, doc->content_version);
 }
 
@@ -3301,6 +3349,18 @@ static bool op_series_one(BrdDoc *doc)
                                    0, 0, &ei);
 }
 
+static bool op_replace_spans_one(BrdDoc *doc)
+{
+    BrdReplaceSpan spans[2] = {
+        { .row = 0, .col = 1, .old_len = 1,
+          .new_bytes = (const uint8_t *)"XY", .new_len = 2 },
+        { .row = 2, .col = 0, .old_len = 2,
+          .new_bytes = NULL, .new_len = 0 },
+    };
+    BrdEditInfo ei;
+    return brd_doc_replace_spans(doc, spans, 2, 0, 0, &ei);
+}
+
 UTEST_F(DocFixture, EveryOpTypeUndoRedoRoundTrips)
 {
     static const struct { const char *name; OpApplyFn fn; } ops[] = {
@@ -3313,6 +3373,7 @@ UTEST_F(DocFixture, EveryOpTypeUndoRedoRoundTrips)
         { "insert-range", op_insert_range_one },
         { "prefix-range", op_prefix_range_one },
         { "series",       op_series_one },
+        { "replace-spans", op_replace_spans_one },
     };
     static const char *base = "abc\r\ndef\r\nghi\r\n";
 

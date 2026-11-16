@@ -75,6 +75,17 @@ typedef struct {
     uint32_t len;
 } BrdFindMatch;
 
+/* One same-line replacement for brd_doc_replace_spans. Spans are applied
+ * together as ONE history op; rows never move and the final line count is
+ * unchanged. new_bytes may be NULL when new_len is 0. */
+typedef struct {
+    int32_t        row;
+    uint32_t       col;
+    uint32_t       old_len;
+    const uint8_t *new_bytes;
+    uint32_t       new_len;
+} BrdReplaceSpan;
+
 /* ── BrdEditInfo ───────────────────────────────────────────────────── */
 /*
  * Returned by every editing function so the platform layer can adjust
@@ -376,6 +387,17 @@ bool brd_doc_replace_matches(BrdDoc *doc,
                              const uint8_t *rep, uint32_t rep_len,
                              int caret_row, int caret_col,
                              BrdEditInfo *ei);
+
+/* Replace arbitrary same-line spans with per-span bytes as ONE history
+ * entry (one undo step, one content_version bump, one series
+ * notification). Spans must be sorted by row, non-overlapping on a row,
+ * and within the current line bytes. Line count never changes. The caret
+ * parameters describe the pane caret before the edit; the returned
+ * notification carries the caret mapped through the series for redo. */
+bool brd_doc_replace_spans(BrdDoc *doc,
+                           const BrdReplaceSpan *spans, int32_t count,
+                           int caret_row, int caret_col,
+                           BrdEditInfo *ei);
 
 /* Enter: split line `row` at byte offset `col`. Head keeps [0,col) and
  * gets doc->paste_eol as its terminator; the new line at row+1 holds the

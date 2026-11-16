@@ -292,10 +292,13 @@ static bool apply_op(BrdDoc *doc, const BrdUndoOp *op, int dir,
         }
         return true;
     }
-    case BRD_OP_REPLACE_SERIES: {
+    case BRD_OP_REPLACE_SERIES:
+    case BRD_OP_REPLACE_SPANS: {
         uint32_t plen = 0;
         uint8_t *txt = payload_copy(op, &plen);
-        bool ok = txt && apply_replace_series(doc, txt, plen, forward);
+        bool ok = txt && (op->type == BRD_OP_REPLACE_SPANS
+                          ? apply_replace_spans(doc, txt, plen, forward)
+                          : apply_replace_series(doc, txt, plen, forward));
         free(txt);
         if (!ok) return false;
         const uint8_t *pp = op->text_handle

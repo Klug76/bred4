@@ -112,6 +112,11 @@ typedef enum {
                                * bytes concatenated. Undo restores the
                                * old spans; redo re-applies. One undo
                                * action, one content_version. */
+    BRD_OP_REPLACE_SPANS  = 9,/* same payload layout, but rep_len is the
+                               * TOTAL replacement length and every quad's
+                               * new_len bytes are stored in span order.
+                               * Block edits (delete/typing over a cell
+                               * rectangle) use one such op. */
 } BrdOpType;
 
 typedef struct {
@@ -233,6 +238,12 @@ void brd_history_push_replace_series(FloPool *pool, BrdHistory *h,
                                      const uint8_t *payload, uint32_t len,
                                      int caret_rb, int caret_cb,
                                      int caret_ra, int caret_ca);
+
+void brd_history_push_replace_spans(FloPool *pool, BrdHistory *h,
+                                    int row, int col,
+                                    const uint8_t *payload, uint32_t len,
+                                    int caret_rb, int caret_cb,
+                                    int caret_ra, int caret_ca);
 
 /* Pop the last undoable entry into *out. Returns false when empty. */
 bool brd_history_undo(BrdHistory *h, BrdUndoOp *out);

@@ -12,12 +12,15 @@
 
 /* ── replace-all series ─────────────────────────────────────────────── */
 /*
- * Payload (BRD_OP_REPLACE_SERIES): u32 count, u32 rep_len, then count
- * quads of 5 u32 {row, col_before, old_len, new_len, col_after}, then the
- * replacement bytes once, then the replaced old bytes concatenated in
- * span order. col_after is the span position in the post-edit line; undo
- * works on that space, redo on col_before. Line count never changes
- * (v1 replacement is single-line), so only per-line content is rebuilt.
+ * Payload (BRD_OP_REPLACE_SERIES / BRD_OP_REPLACE_SPANS): u32 count,
+ * u32 rep_len, then count quads of 5 u32 {row, col_before, old_len,
+ * new_len, col_after}, then replacement bytes, then the replaced old
+ * bytes concatenated in span order. REPLACE_SERIES stores one shared
+ * replacement (rep_len on every quad); REPLACE_SPANS stores per-span
+ * new_len bytes in span order. col_after is the span position in the
+ * post-edit line; undo works on that space, redo on col_before. Line
+ * count never changes (single-line replacements), so only per-line
+ * content is rebuilt.
  */
 
 static void series_put_u32(uint8_t **p, uint32_t v){
@@ -56,7 +59,8 @@ static bool series_parse(const uint8_t *b, uint32_t len, uint32_t *out_count,
  * being applied: spans sorted, non-overlapping, in range, and every
  * current line holding the expected bytes at every span. */
 static bool series_validate(BrdDoc *doc, const uint8_t *b, uint32_t len,
-                            bool forward, uint32_t *out_count,
+                            bool forward, bool per_span_rep,
+                            uint32_t *out_count,
                             uint32_t *out_rep_len, const uint8_t **out_rep,
                             const uint8_t **out_old)
 {
@@ -66,6 +70,7 @@ static bool series_validate(BrdDoc *doc, const uint8_t *b, uint32_t len,
 
     size_t old_total = (size_t)(b + len - old);
     size_t old_off = 0;
+    uint32_t new_total = 0;
     int32_t  prev_row = -1;
     uint32_t prev_end = 0;
     for (uint32_t i = 0; i < n; i++) {
@@ -76,7 +81,8 @@ static bool series_validate(BrdDoc *doc, const uint8_t *b, uint32_t len,
         uint32_t new_len   = series_get_u32(q + SERIES_F_NEW_LEN);
         uint32_t col_after = series_get_u32(q + SERIES_F_COL_AFTER);
 
-        if (new_len != rep_len) return false;
+        if (!per_span_rep && new_len != rep_len) return false;
+        new_total += new_len;
         if (row < prev_row) return false;
         if (row < 0 || row >= doc->line_count) return false;
 
@@ -93,6 +99,7 @@ static bool series_validate(BrdDoc *doc, const uint8_t *b, uint32_t len,
         prev_row = row;
         prev_end = at + rem;
     }
+    if (per_span_rep && new_total != rep_len) return false;
     *out_count   = n;
     *out_rep_len = rep_len;
     *out_rep     = rep;
@@ -102,12 +109,13 @@ static bool series_validate(BrdDoc *doc, const uint8_t *b, uint32_t len,
 
 /* Apply the series in one direction. Every allocation happens before the
  * first document change; the structural phase cannot fail. */
-bool apply_replace_series(BrdDoc *doc, const uint8_t *b, uint32_t len,
-                                 bool forward)
+static bool apply_series_common(BrdDoc *doc, const uint8_t *b, uint32_t len,
+                                bool forward, bool per_span_rep)
 {
     uint32_t n, rep_len;
     const uint8_t *rep, *old_b;
-    if (!series_validate(doc, b, len, forward, &n, &rep_len, &rep, &old_b))
+    if (!series_validate(doc, b, len, forward, per_span_rep,
+                         &n, &rep_len, &rep, &old_b))
         return false;
 
     uint32_t row_cap = 0;
@@ -129,6 +137,7 @@ bool apply_replace_series(BrdDoc *doc, const uint8_t *b, uint32_t len,
 
     uint32_t ri = 0;
     size_t old_off = 0;
+    size_t rep_off = 0;
     uint32_t esc_removed = 0, esc_added = 0;
     bool ok = true;
 
@@ -171,8 +180,16 @@ bool apply_replace_series(BrdDoc *doc, const uint8_t *b, uint32_t len,
             uint32_t at      = forward ? series_get_u32(q + SERIES_F_COL)
                                        : series_get_u32(q + SERIES_F_COL_AFTER);
             uint32_t rem     = forward ? old_len : new_len;
-            const uint8_t *src     = forward ? rep : old_b + old_off;
-            uint32_t       src_len = forward ? new_len : old_len;
+            const uint8_t *src;
+            uint32_t       src_len;
+            if (forward) {
+                src = per_span_rep ? rep + rep_off : rep;
+                src_len = new_len;
+                rep_off += new_len;
+            } else {
+                src = old_b + old_off;
+                src_len = old_len;
+            }
 
             uint32_t copy = at - from;
             if (copy) memcpy(nb + w, cur + from, copy);
@@ -229,6 +246,18 @@ bool apply_replace_series(BrdDoc *doc, const uint8_t *b, uint32_t len,
     free(rows);
     free(gaps);
     return true;
+}
+
+bool apply_replace_series(BrdDoc *doc, const uint8_t *b, uint32_t len,
+                          bool forward)
+{
+    return apply_series_common(doc, b, len, forward, false);
+}
+
+bool apply_replace_spans(BrdDoc *doc, const uint8_t *b, uint32_t len,
+                         bool forward)
+{
+    return apply_series_common(doc, b, len, forward, true);
 }
 
 bool brd_doc_replace_matches(BrdDoc *doc,
@@ -312,6 +341,111 @@ bool brd_doc_replace_matches(BrdDoc *doc,
         op->text_handle ? (const uint8_t *)*op->text_handle : NULL;
     *ei = (BrdEditInfo){
         .row = matches[0].row, .col = (int)matches[0].col,
+        .is_series = true,
+        .series = pool_payload ? pool_payload + 8 : NULL,
+        .series_count = count,
+    };
+    if (pool_payload) {
+        BrdView tmp = { 0 };
+        tmp.doc = doc;
+        int32_t cr = caret_row, cc = caret_col;
+        brd_view_apply_edit_point(&tmp, ei, &cr, &cc);
+        op->caret_row_after = (int)cr;
+        op->caret_col_after = (int)cc;
+    }
+    return true;
+}
+
+bool brd_doc_replace_spans(BrdDoc *doc,
+                           const BrdReplaceSpan *spans, int32_t count,
+                           int caret_row, int caret_col,
+                           BrdEditInfo *ei)
+{
+    *ei = (BrdEditInfo){0};
+    if (!doc || !spans || count <= 0) return false;
+
+    size_t payload_len = SERIES_HEADER_BYTES
+                       + (size_t)count * SERIES_QUAD_BYTES;
+    size_t rep_len = 0;
+    int32_t  prev_row = -1;
+    uint32_t prev_end = 0;
+    for (int32_t i = 0; i < count; i++) {
+        const BrdReplaceSpan *s = &spans[i];
+        if (s->row < 0 || s->row >= doc->line_count) return false;
+        if (s->row < prev_row) return false;
+        if (s->row == prev_row && s->col < prev_end) return false;
+        if (!s->new_bytes && s->new_len) return false;
+        BrdLineBytes lb = brd_doc_line_bytes(doc, s->row);
+        if (s->col > lb.len || lb.len - s->col < s->old_len) return false;
+        payload_len += (size_t)s->old_len + (size_t)s->new_len;
+        rep_len     += (size_t)s->new_len;
+        prev_row = s->row;
+        prev_end = s->col + s->old_len;
+    }
+    if (payload_len > UINT32_MAX || rep_len > UINT32_MAX) return false;
+#if FLO_DEBUG_MODE > 0
+    for (int32_t i = 0; i < count; i++)
+        if (spans[i].new_len)
+            text_verify(spans[i].new_bytes, spans[i].new_len,
+                        "replace spans");
+#endif
+
+    if (!brd_history_reserve(&doc->hist, 1)) return false;
+
+    uint8_t *payload = (uint8_t *)brd_malloc(payload_len);
+    if (!payload) {
+        brd_oom_report("malloc", "brd_doc.replace_spans.payload",
+                       payload_len, NULL);
+        return false;
+    }
+
+    uint8_t *p = payload;
+    series_put_u32(&p, (uint32_t)count);
+    series_put_u32(&p, (uint32_t)rep_len);
+    int32_t cur_row = -1, row_delta = 0;
+    for (int32_t i = 0; i < count; i++) {
+        const BrdReplaceSpan *s = &spans[i];
+        if (s->row != cur_row) {
+            cur_row = s->row;
+            row_delta = 0;
+        }
+        series_put_u32(&p, (uint32_t)s->row);
+        series_put_u32(&p, s->col);
+        series_put_u32(&p, s->old_len);
+        series_put_u32(&p, s->new_len);
+        series_put_u32(&p, (uint32_t)((int32_t)s->col + row_delta));
+        row_delta += (int32_t)s->new_len - (int32_t)s->old_len;
+    }
+    for (int32_t i = 0; i < count; i++) {
+        if (spans[i].new_len)
+            memcpy(p, spans[i].new_bytes, spans[i].new_len);
+        p += spans[i].new_len;
+    }
+    for (int32_t i = 0; i < count; i++) {
+        BrdLineBytes lb = brd_doc_line_bytes(doc, spans[i].row);
+        if (spans[i].old_len)
+            memcpy(p, lb.ptr + spans[i].col, spans[i].old_len);
+        p += spans[i].old_len;
+    }
+
+    if (!apply_replace_spans(doc, payload, (uint32_t)payload_len, true)) {
+        free(payload);
+        return false;
+    }
+
+    brd_history_push_replace_spans(doc->pool, &doc->hist,
+                                   spans[0].row, (int)spans[0].col,
+                                   payload, (uint32_t)payload_len,
+                                   caret_row, caret_col,
+                                   caret_row, caret_col);
+    brd_history_seal(&doc->hist);
+    free(payload);
+
+    BrdUndoOp *op = &doc->hist.ops[doc->hist.pos - 1];
+    const uint8_t *pool_payload =
+        op->text_handle ? (const uint8_t *)*op->text_handle : NULL;
+    *ei = (BrdEditInfo){
+        .row = spans[0].row, .col = (int)spans[0].col,
         .is_series = true,
         .series = pool_payload ? pool_payload + 8 : NULL,
         .series_count = count,
