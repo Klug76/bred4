@@ -845,6 +845,30 @@ uint32_t brd_doc_line_len(BrdDoc *doc, int row)
     return brd_doc_line_bytes(doc, row).len;
 }
 
+uint32_t brd_doc_leading_ws(BrdDoc *doc, int row, uint8_t *dst, uint32_t cap,
+                            uint32_t *out_cells)
+{
+    if (out_cells) *out_cells = 0;
+    if (!doc || row < 0 || row >= doc->line_count) return 0;
+
+    BrdLine *line = brd_doc_line(doc, row);
+    uint32_t len = (line->flags & BRD_LF_ACTIVE)
+        ? (line->gap ? brd_gap_len(line->gap) : 0) : line->text_len;
+    uint32_t tab = doc->tab_size > 0 ? (uint32_t)doc->tab_size
+                                     : (uint32_t)BRD_TAB_SIZE;
+    uint32_t cell = 0, i = 0;
+    for (; i < len; i++) {
+        uint8_t c = (line->flags & BRD_LF_ACTIVE)
+            ? brd_gap_byte_at(line->gap, i)
+            : doc->file->text_buf[line->text_off + i];
+        if (c != 0x20 && c != 0x09) break;
+        if (dst && i < cap) dst[i] = c;
+        cell = (c == 0x09) ? (cell / tab + 1) * tab : cell + 1;
+    }
+    if (out_cells) *out_cells = cell;
+    return i;
+}
+
 uint32_t brd_doc_recount_escapes(const BrdDoc *doc)
 {
     if (!doc) return 0;

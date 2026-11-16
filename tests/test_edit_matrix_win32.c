@@ -605,6 +605,45 @@ static const Case k_enter[] = {
       .ch=L'\r', .expect_doc="a\nbc\ndef", EXP(1,0), UNDO_OK },
 };
 
+static const Case k_enter_indent[] = {
+    { .name="enter-indent-space-end", .doc="  abc", NO_SEL(0,5),
+      .kind=IN_CHAR, .ch=L'\r', .expect_doc="  abc\r\n  ", EXP(1,2),
+      UNDO_OK },
+    { .name="enter-indent-space-mid", .doc="    abc", NO_SEL(0,5),
+      .kind=IN_CHAR, .ch=L'\r', .expect_doc="    a\r\n    bc", EXP(1,4),
+      UNDO_OK },
+    { .name="enter-indent-col0", .doc="  abc", NO_SEL(0,0),
+      .kind=IN_CHAR, .ch=L'\r', .expect_doc="\r\n  abc", EXP(1,0),
+      UNDO_OK },
+    { .name="enter-indent-inside", .doc="  abc", NO_SEL(0,1),
+      .kind=IN_CHAR, .ch=L'\r', .expect_doc=" \r\n abc", EXP(1,0),
+      UNDO_OK },
+    { .name="enter-indent-tab-end", .doc="\t\tabc", NO_SEL(0,5),
+      .kind=IN_CHAR, .ch=L'\r', .expect_doc="\t\tabc\r\n\t\t", EXP(1,2),
+      UNDO_OK },
+    { .name="enter-indent-tab-mid", .doc="\t\tabc", NO_SEL(0,4),
+      .kind=IN_CHAR, .ch=L'\r', .expect_doc="\t\tab\r\n\t\tc", EXP(1,2),
+      UNDO_OK },
+    { .name="enter-indent-mixed-ws", .doc=" \tabc", NO_SEL(0,4),
+      .kind=IN_CHAR, .ch=L'\r', .expect_doc=" \tab\r\n \tc", EXP(1,2),
+      UNDO_OK },
+    { .name="enter-indent-ws-only", .doc="    ", NO_SEL(0,4),
+      .kind=IN_CHAR, .ch=L'\r', .expect_doc="    \r\n    ", EXP(1,4),
+      UNDO_OK },
+    { .name="enter-indent-ws-only-inside", .doc="    ", NO_SEL(0,2),
+      .kind=IN_CHAR, .ch=L'\r', .expect_doc="  \r\n  ", EXP(1,0),
+      UNDO_OK },
+    { .name="enter-indent-sel-inline", .doc="  abc", SEL(0,2,0,4),
+      .kind=IN_CHAR, .ch=L'\r', .expect_doc="  \r\n  c", EXP(1,2),
+      UNDO_OK },
+    { .name="enter-indent-sel-2line", .doc="  abc\r\n  def",
+      SEL(0,2,1,2), .kind=IN_CHAR, .ch=L'\r',
+      .expect_doc="  \r\n  def", EXP(1,2), UNDO_OK },
+    { .name="enter-indent-sel-removes-indent", .doc="  abc", SEL(0,0,0,2),
+      .kind=IN_CHAR, .ch=L'\r', .expect_doc="\r\nabc", EXP(1,0),
+      UNDO_OK },
+};
+
 /* ── Backspace / Delete ─────────────────────────────────────────────── */
 
 static const Case k_backspace[] = {
@@ -875,6 +914,8 @@ UTEST(EditMatrix, TypingAndEnter)
     g_fail = 0;
     run_group(k_type, sizeof(k_type) / sizeof(k_type[0]));
     run_group(k_enter, sizeof(k_enter) / sizeof(k_enter[0]));
+    run_group(k_enter_indent,
+              sizeof(k_enter_indent) / sizeof(k_enter_indent[0]));
     ASSERT_EQ(0, g_fail);
 }
 

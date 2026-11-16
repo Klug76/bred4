@@ -287,24 +287,27 @@ void edit_txn_note_delete(EditTxn *tx)
 void edit_txn_finish(EditTxn *tx, const BrdEditInfo *ins_note,
                             int nr, int nc, bool post_sel)
 {
-    if (ins_note) wrap_note_edit(tx->st, ins_note);
+    const BrdEditInfo *wrap = tx->wrap_note ? tx->wrap_note : ins_note;
+    if (wrap) wrap_note_edit(tx->st, wrap);
     after_edit(tx->st, nr, nc);
     if (post_sel) {
         BrdOpSelSnap post = sel_snap_of(tx->st);
         brd_doc_group_post_sel(tx->doc, &post);
     }
+    const BrdEditInfo *note = NULL;
     if (ins_note) {
-        const BrdEditInfo *note = ins_note;
+        note = ins_note;
         if (tx->del_note_valid) {
             /* one message for the whole transaction: the selection delete
              * and the insert must map sibling points as one composition */
             tx->del_note.next = ins_note;
             note = &tx->del_note;
         }
-        notify_doc_changed(tx->st, note);
     } else if (tx->del_note_valid) {
-        notify_doc_changed(tx->st, &tx->del_note);
+        note = &tx->del_note;
     }
+    if (note)
+        notify_doc_note(tx->st, note, tx->wrap_note ? tx->wrap_note : note);
 }
 
 /* ── typing ────────────────────────────────────────────────────────── */
@@ -507,6 +510,25 @@ void type_cp(EditState *st, uint32_t cp)
         win_log(WIN_LOG_INFO, "prof: type_cp %.1f ms", win_log_prof_ms(ptc));
 }
 
+#define ENTER_INDENT_COPY_MAX 4096u
+
+/* Leading run to copy on Enter. Cell-first carets compare in cells: a snap
+ * inside a tab can leave caret_col at the line end while the caret cell is
+ * still inside the tab. */
+static uint32_t enter_indent_copy(EditState *st, int row, int col,
+                                  uint8_t *buf, bool *copy)
+{
+    BrdView *v = &st->view;
+    uint32_t cells = 0;
+    uint32_t run = brd_doc_leading_ws(v->doc, row, buf,
+                                      ENTER_INDENT_COPY_MAX, &cells);
+    bool inside = v->caret_cell >= 0 && !wrap_on(st)
+        ? (uint32_t)v->caret_cell < cells
+        : (uint32_t)col < run;
+    *copy = !inside && run > 0;
+    return run < ENTER_INDENT_COPY_MAX ? run : ENTER_INDENT_COPY_MAX;
+}
+
 void type_enter(EditState *st)
 {
     BrdView *v = &st->view;
@@ -520,6 +542,13 @@ void type_enter(EditState *st)
     bool ok;
     note_caret_cell(st);
 
+    uint8_t *prefix = (uint8_t *)malloc(ENTER_INDENT_COPY_MAX);
+    if (!prefix) {
+        brd_oom_report("malloc", "win_edit.enter.indent",
+                       ENTER_INDENT_COPY_MAX, NULL);
+        return;
+    }
+
     /* E4: Enter inside a tab materializes the tab as spaces, then breaks
      * the line at the caret cell; one undo step. */
     BrdGridCluster cl;
@@ -530,12 +559,16 @@ void type_enter(EditState *st)
         uint8_t *spaces = (uint8_t *)malloc(nsp ? nsp : 1);
         if (!spaces) {
             brd_oom_report("malloc", "win_edit.enter.tab", nsp, NULL);
+            free(prefix);
             return;
         }
         memset(spaces, ' ', nsp);
+        bool icopy = false;
+        uint32_t ilen = enter_indent_copy(st, row, col, prefix, &icopy);
+
         EditTxn tx;
         edit_txn_begin(&tx, st, sel_snap_of(st), false, true);
-        BrdEditInfo del, ins, ent;
+        BrdEditInfo del, ins, ent = { 0 }, ind, ent_wrap;
         bool del_ok = brd_doc_delete_fwd(doc, row, (int)cl.byte_off,
                                          (int)cl.byte_len, &del);
         int ir = row, ic = (int)cl.byte_off;
@@ -545,8 +578,20 @@ void type_enter(EditState *st)
         bool ent_ok = ins_ok
             && brd_doc_enter(doc, row, (int)cl.byte_off + (int)off,
                              &ent, &nr, &nc);
+        if (ent_ok) {
+            ent_wrap = ent;
+            ent_wrap.next = NULL;
+            tx.wrap_note = &ent_wrap;
+        }
+        bool ind_ok = true;
+        if (ent_ok && icopy) {
+            ind_ok = brd_doc_insert_bytes(doc, nr, 0, prefix, ilen,
+                                          &ind, &ir, &ic);
+            if (ind_ok) nc = ic;
+        }
         edit_txn_end(&tx);
         free(spaces);
+        free(prefix);
         if (!ent_ok) {
             win_log(WIN_LOG_ERROR, "enter: edit failed");
             if (ins_ok) {
@@ -561,23 +606,45 @@ void type_enter(EditState *st)
         }
         del.next = &ins;
         ins.next = &ent;
+        if (icopy) {
+            if (ind_ok)
+                ent.next = &ind;
+            else
+                win_log(WIN_LOG_ERROR, "enter: indent failed");
+        }
         edit_txn_finish(&tx, &del, nr, nc, false);
         return;
     }
 
     EditTxn tx;
-    edit_txn_begin(&tx, st, sel_snap_of(st), true, v->has_selection);
+    edit_txn_begin(&tx, st, sel_snap_of(st), true, true);
     if (tx.had_sel) {
-        bool del_ok = edit_txn_delete(&tx);
-        if (del_ok)
-            ok = brd_doc_enter(doc, v->caret_row, v->caret_col, &ei, &nr, &nc);
-        else
-            ok = false;
-        edit_txn_end(&tx);
-        if (!del_ok) return;
-    } else {
-        ok = brd_doc_enter(doc, row, col, &ei, &nr, &nc);
+        if (!edit_txn_delete(&tx)) {
+            edit_txn_end(&tx);
+            free(prefix);
+            return;
+        }
+        row = v->caret_row;
+        col = v->caret_col;
     }
+    bool icopy = false;
+    uint32_t ilen = enter_indent_copy(st, row, col, prefix, &icopy);
+    ok = brd_doc_enter(doc, row, col, &ei, &nr, &nc);
+    BrdEditInfo ind, ent_wrap;
+    if (ok) {
+        ent_wrap = ei;
+        ent_wrap.next = NULL;
+        tx.wrap_note = &ent_wrap;
+    }
+    bool ind_ok = true;
+    if (ok && icopy) {
+        int ir = nr, ic = nc;
+        ind_ok = brd_doc_insert_bytes(doc, nr, 0, prefix, ilen,
+                                      &ind, &ir, &ic);
+        if (ind_ok) nc = ic;
+    }
+    edit_txn_end(&tx);
+    free(prefix);
     if (!ok) {
         win_log(WIN_LOG_ERROR, "enter: edit failed");
         if (tx.had_sel) {
@@ -585,6 +652,12 @@ void type_enter(EditState *st)
             edit_txn_finish(&tx, NULL, v->caret_row, v->caret_col, false);
         }
         return;
+    }
+    if (icopy) {
+        if (ind_ok)
+            ei.next = &ind;
+        else
+            win_log(WIN_LOG_ERROR, "enter: indent failed");
     }
     edit_txn_note_delete(&tx);
     edit_txn_finish(&tx, &ei, nr, nc, false);
