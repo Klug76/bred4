@@ -3513,4 +3513,38 @@ UTEST_F(DocFixture, LeadingWhitespaceRunBytesAndCells)
     brd_file_close(file);
 }
 
+UTEST_F(DocFixture, StaleMegaLineEditSkipsLineWalk)
+{
+    const size_t n = 200000;
+    char *text = (char *)malloc(n + 1);
+    ASSERT_TRUE(text != NULL);
+    memset(text, 'a', n);
+    text[n - 1] = '\t';
+    text[n] = 0;
+    BrdFile *file = NULL;
+    BrdDoc *doc = open_doc(utest_fixture->pool, text, &file);
+    free(text);
+    ASSERT_TRUE(doc != NULL);
+
+    BrdEditInfo ei;
+    int nr, nc;
+    ASSERT_TRUE(brd_doc_insert_bytes(doc, 0, 100000,
+                                     (const uint8_t *)"\t", 1,
+                                     &ei, &nr, &nc));
+    ASSERT_TRUE((brd_doc_line(doc, 0)->flags & BRD_LF_CELLS_STALE) != 0);
+
+    BrdGridWalkStats g0, g1;
+    brd_grid_debug_walk_stats(&g0);
+    ASSERT_TRUE(brd_doc_insert_bytes(doc, 0, 150000,
+                                     (const uint8_t *)"x", 1,
+                                     &ei, &nr, &nc));
+    brd_grid_debug_walk_stats(&g1);
+    ASSERT_EQ((uint64_t)0,
+              g1.line_cells_clusters - g0.line_cells_clusters);
+    ASSERT_TRUE((brd_doc_line(doc, 0)->flags & BRD_LF_CELLS_STALE) != 0);
+
+    brd_doc_close(doc);
+    brd_file_close(file);
+}
+
 UTEST_MAIN()

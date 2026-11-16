@@ -317,6 +317,47 @@ uint32_t brd_grid_line_cells(BrdDoc *doc, int row)
     return cell;
 }
 
+bool brd_grid_line_cells_bounded(BrdDoc *doc, int row, uint32_t max_clusters,
+                                 uint32_t *out_cells)
+{
+    if (out_cells) *out_cells = 0;
+    if (!doc || row < 0 || row >= doc->line_count) return false;
+
+    BrdLine *line = brd_doc_line(doc, row);
+    BrdLineBytes lb = brd_doc_line_bytes(doc, row);
+    if (!(line->flags & BRD_LF_CELLS_STALE)
+        && line->cells != BRD_CELLS_UNKNOWN) {
+        if (out_cells) *out_cells = line->cells;
+        return true;
+    }
+    if (lb.len <= BRD_GRID_LINE_LIMIT) {
+        uint32_t cells = brd_grid_line_cells(doc, row);
+        if (out_cells) *out_cells = cells;
+        return true;
+    }
+
+    uint32_t byte = 0, cell = 0;
+    brd_deriv_seed(doc, row, lb.len, &byte, &cell);
+    if (byte == 0) return false;   /* no checkpoint/landmark to start from */
+    BrdDeriv *map = line->deriv;
+    if (map && map->version != doc->content_version) map = NULL;
+    BrdClusterHit hit;
+    uint32_t walked = 0;
+    if (!brd_cluster_walk(&lb, byte, cell, lb.len, max_clusters,
+                          doc->tab_size, map, &hit, &walked))
+        return false;
+
+    uint32_t total = hit.cell;
+    brd_cells_publish(doc, row, total);
+    if (line->deriv) {
+        line->deriv->ck_byte  = lb.len;
+        line->deriv->ck_cell  = total;
+        line->deriv->ck_valid = true;
+    }
+    if (out_cells) *out_cells = total;
+    return true;
+}
+
 static bool cell_of_col_impl(BrdDoc *doc, int row, uint32_t col,
                              uint32_t budget, uint32_t *out_cell)
 {
@@ -498,7 +539,10 @@ static const BrdCmapEntry *cmap_entry_at_cell(BrdDoc *doc, int row,
                                               int32_t cell)
 {
     if (cell < 0 || row < 0 || row >= doc->line_count) return NULL;
-    if ((uint32_t)cell >= brd_grid_line_cells(doc, row)) return NULL;
+    uint32_t cells = 0;
+    if (brd_grid_line_cells_bounded(doc, row, BRD_GRID_MARK_CELLS, &cells)
+        && (uint32_t)cell >= cells)
+        return NULL;
     BrdDeriv *d = brd_grid_ensure_map(doc, row, (uint32_t)cell, 0);
     if (!d || d->count == 0) return NULL;
     uint32_t lo = 0, hi = d->count;

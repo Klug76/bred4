@@ -93,17 +93,17 @@ Handoff с точками реализации: `docs/notes/handoff_e3_vspace_20
 
 ## После E5 — аудит E1–E4 (по важности)
 
-E5 закрыт; далее аудит (порядок с paste-конверсией определяется при старте), по
-убыванию важности (детали — memo.md, запись «Аудит E1–E4»):
+E5 закрыт; аудит выполнен по 2026-11-17, кроме п.6 и части п.8 (детали —
+memo.md, записи «Аудит E1–E4»), по убыванию важности:
 
 1. **Per-type override нельзя сбросить** — **закрыто 2026-11-16**: диалог сравнивает выбор с `brd_indent_defaults(lang)`, и значение, равное дефолту, очищает override (`win_prefs_clear_indent_syntax`); запись без остальных настроек удаляется из массива. Не-дефолтное значение по-прежнему пишется только при отличии от эффективного (wildcard-derived значение не пинится). Логика вынесена в `win_prefs_apply_indent_choice`, тест `PrefsFixture.IndentOverrideClear`. Остаток: legacy wildcard-запись не удаляется (затронула бы другие syntax того же ext), поэтому при её наличии «сброс» в диалоге упирается в wildcard-значение.
-2. **Wrap + смена tab size**: `wrap_sync_layout` сбрасывает раскладку до захвата top-row; верх вьюпорта может прыгнуть (каретка reveal'ится). Захватывать top до `brd_wrap_set_tab_size`.
-3. **Вертикаль на границах документа** с intra/virtual кареткой: Down на последней / Up на первой строке прыгает в EOL/col 0 (legacy `bound_jump`), клетка теряется; решить, сохранять ли goal-клетку.
-4. **Mega-line + vspace**: `cmap_entry_at_cell`/`caret_is_virtual` дергают `brd_grid_line_cells` на правках; на stale мега-строке это синхронный полный проход. Нужен bounded/чекпоинт-путь.
-5. **Статус-бар**: Col/char-at-caret показывают байтовую/символьную колонку, а не клетку; для virtual/intra позиции показывать визуальную колонку (или явно документировать).
-6. **Sibling intra-клетка** теряется при чужой правке (`brd_view_apply_edit` снимает cell для non-virtual): при желании сохранять смещение внутри кластера — отдельное поле/пересчёт.
-7. **`brd_word.c`** передаёт `BRD_TAB_SIZE` в `brd_cluster_next` (cells не используются) — заменить на параметр/нейтральное значение, чтобы не маскировать реальный tab size.
-8. **Тестовые пробелы**: render vspace-каретки/overwrite-блока; автоматический тест collect диалога; perf vspace-ввода и смены tab size на мега-строке.
+2. **Wrap + смена tab size** — **закрыто 2026-11-17**: `wrap_sync_layout` захватывает top-row (line + start_cell) до `brd_wrap_set_tab_size`, remap'ит его после `brd_wrap_set_width` и ставит `wrap_anchor`; тест `Edit.WrapTabSizeKeepsTopRow`.
+3. **Вертикаль на границах документа** — **закрыто 2026-11-17**: для cell-first каретки (`vspace && caret_cell >= 0`) `bound_jump` сохраняет клетку и goal (`set_caret_cell` без update_goal); обычная каретка сохраняет legacy EOL/col 0, но goal больше не сбрасывается. Тесты `Edit.VSpaceUpOnFirstLineKeepsGoalCell`, `Edit.E4VerticalBoundKeepsIntraCell`; matrix `down-last-bound`/`up-first-bound` без изменений.
+4. **Mega-line + vspace** — **закрыто 2026-11-17**: `brd_grid_line_cells_bounded` (budget, seed от checkpoint/landmark; без seed на большой строке сразу false); `cmap_entry_at_cell` не делает полный проход; `caret_is_virtual` использует `caret_voff > 0`; padding в `type_cp`/Tab/overwrite считается из `caret_voff`; `set_caret_cell` использует bounded с fallback от прежней позиции; doc-правки (insert/overwrite/delete/undo) при неизвестных cells не сканируют строку, а оставляют scalar stale для фонового pass. Тесты `GridFixture.BoundedLineCellsRefusesStaleMegaLine`, `DocFixture.StaleMegaLineEditSkipsLineWalk`.
+5. **Статус-бар** — **закрыто 2026-11-17**: `win_edit_get_caret` при cell-first каретке (`caret_cell >= 0`, не wrap) отдаёт визуальную клетку, иначе прежнюю символьную колонку; тест `Edit.GetCaretCellColForIntraAndVirtual`.
+6. **Sibling intra-клетка** — **закрыто частично 2026-11-17**: `brd_view_apply_edit` сохраняет `caret_cell`, если ни один шаг цепочки не меняет содержимое строки каретки (правка на другой строке, сдвиг строк); при правке той же строки клетка по-прежнему снимается (нужен пересчёт внутри кластера — отдельное поле, если понадобится). Тест `Edit.E4SiblingKeepsIntraCellOnOtherRow`.
+7. **`brd_word.c`** — **закрыто 2026-11-17**: таб обрабатывается до `brd_cluster_next` как non-word кластер (byte_len 1); для остальных кластеров tab width не нужен (передаётся 1), константа `BRD_TAB_SIZE` больше не маскирует реальный размер.
+8. **Тестовые пробелы** — **закрыто 2026-11-17**: render `vspace_caret_shape` + `vspace_intra_tab_caret_shape` (insert/overwrite, intra-tab, virtual cell); автоматический `PrefsFixture.DialogIndentControlsCollect` через шов `win_dlg_settings_test_collect_indent` (реальные COMBOBOX/BUTTON); perf `Edit.MegaTabSizeChangeCost` (~0,2 мс, без line_cells walks) и `Edit.MegaEnterAutoIndentCost`; bounded `GridFixture.BoundedLineCellsRefusesStaleMegaLine`, `DocFixture.StaleMegaLineEditSkipsLineWalk`.
 
 E6 (vertical selection) и drag/shift-click к байтовой границе остаются отдельной задачей: клеточное выделение — переделка представления выделения (см. «Селекция — сознательное ограничение» выше).
 

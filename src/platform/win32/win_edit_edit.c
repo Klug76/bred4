@@ -398,8 +398,7 @@ void type_cp(EditState *st, uint32_t cp)
      * character as one doc edit, so history keeps one undo step and sibling
      * panes get one exact mapping. Overwrite has nothing to replace there. */
     if (!v->has_selection && caret_is_virtual(st)) {
-        int32_t pad = v->caret_cell
-                    - (int32_t)brd_grid_line_cells(doc, row);
+        int32_t pad = v->caret_voff;
         uint8_t cp_bytes[8];
         int cp_len = brd_sesc_put_cp(cp_bytes, cp);
         if (cp_len <= 0) cp_len = brd_sesc_put_cp(cp_bytes, 0xFFFDu);
@@ -763,9 +762,8 @@ static void tab_insert_spaces(EditState *st)
      * then the tab stop is counted from that cell; both go in one doc edit
      * (one undo step). Padding is always spaces, like typing and paste. */
     int32_t pad = 0;
-    if (!v->has_selection && v->vspace && !wrap_on(st)
-        && v->caret_cell > (int32_t)brd_grid_line_cells(doc, row))
-        pad = v->caret_cell - (int32_t)brd_grid_line_cells(doc, row);
+    if (!v->has_selection && v->vspace && !wrap_on(st))
+        pad = v->caret_voff;
     uint8_t stack_spaces[16];
     uint8_t *heap_spaces = NULL;
     uint8_t *spaces = stack_spaces;
@@ -855,17 +853,12 @@ static void backspace(EditState *st)
 
     int row = v->caret_row, col = v->caret_col;
     if (caret_is_virtual(st)) {
-        int32_t cells = (int32_t)brd_grid_line_cells(doc, row);
         int32_t nc = v->caret_cell - 1;
         int len = (int)brd_doc_line_len(doc, row);
-        if (nc > cells) {
+        if (v->caret_voff > 1)
             set_caret_cell(st, row, nc, len, true);
-        } else if (nc == cells) {
+        else
             set_caret(st, row, len, true);
-        } else {
-            int c = col_of_cell(st, row, nc);
-            set_caret(st, row, c >= 0 ? c : 0, true);
-        }
         finish_caret(st);
         return;
     }

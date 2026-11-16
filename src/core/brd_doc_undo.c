@@ -327,7 +327,9 @@ static bool apply_op(BrdDoc *doc, const BrdUndoOp *op, int dir,
             free(txt);
             return false;
         }
-        uint32_t cells_before = brd_grid_line_cells(doc, op->row);
+        uint32_t cells_before = 0;
+        bool cells_known = brd_grid_line_cells_bounded(
+            doc, op->row, BRD_GRID_MARK_CELLS, &cells_before);
         BrdLine *line = brd_doc_line(doc, op->row);
 
         if (forward) {
@@ -356,7 +358,8 @@ static bool apply_op(BrdDoc *doc, const BrdUndoOp *op, int dir,
                                          : (int32_t)(op->col + op->text_len));
         uint32_t old_len = inserts ? 0 : op->text_len;
         uint32_t new_len = inserts ? plen : 0;
-        bool exact = txt != NULL && (op->text_len == 0 || plen == op->text_len);
+        bool exact = cells_known && txt != NULL
+                  && (op->text_len == 0 || plen == op->text_len);
         if (exact) {
             uint32_t stable = 0;
             bool recount = false;

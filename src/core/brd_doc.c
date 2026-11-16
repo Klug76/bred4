@@ -166,6 +166,11 @@ void cells_bump(BrdDoc *doc, int row, uint32_t added_cells)
  */
 
 /* Cells of text[0..len) when the first cluster starts at `start`. */
+static bool cells_before_edit(BrdDoc *doc, int row, uint32_t *out)
+{
+    return brd_grid_line_cells_bounded(doc, row, BRD_GRID_MARK_CELLS, out);
+}
+
 static uint32_t cells_from(const uint8_t *text, uint32_t len,
                            uint32_t start, int tab_size)
 {
@@ -1086,7 +1091,8 @@ bool brd_doc_insert_bytes(BrdDoc *doc, int row, int col,
     if (!activate_line(doc, row)) return false;
 
     /* exact cells before the edit: the delta below is relative to them */
-    uint32_t cells_before = brd_grid_line_cells(doc, row);
+    uint32_t cells_before = 0;
+    bool cells_known = cells_before_edit(doc, row, &cells_before);
 
     BrdLine *line = brd_doc_line(doc, row);
 
@@ -1099,9 +1105,11 @@ bool brd_doc_insert_bytes(BrdDoc *doc, int row, int col,
     if (len >= 4096u)
         brd_lex_doc_cap_check(doc);
     uint32_t stable = 0;
-    bool recount = false;
-    int64_t delta = cells_after_edit(doc, row, cells_before, (uint32_t)col,
-                                     NULL, 0, len, &stable, &recount);
+    bool recount = !cells_known;
+    int64_t delta = 0;
+    if (cells_known)
+        delta = cells_after_edit(doc, row, cells_before, (uint32_t)col,
+                                 NULL, 0, len, &stable, &recount);
     cells_apply_edit(doc, row, cells_before, delta, recount,
                      (uint32_t)col, 0, len, stable);
 
@@ -1181,7 +1189,8 @@ bool brd_doc_overwrite_cp(BrdDoc *doc, int row, int col, uint32_t cp,
     uint32_t old_len = brd_sesc_seq_len(lb.ptr + col, lb.len - (uint32_t)col);
     memcpy(old_seq, lb.ptr + col, old_len);
 
-    uint32_t cells_before = brd_grid_line_cells(doc, row);
+    uint32_t cells_before = 0;
+    bool cells_known = cells_before_edit(doc, row, &cells_before);
 
     BrdLine *line = brd_doc_line(doc, row);
     brd_gap_delete(line->gap, (uint32_t)col, old_len);
@@ -1194,10 +1203,12 @@ bool brd_doc_overwrite_cp(BrdDoc *doc, int row, int col, uint32_t cp,
     brd_doc_touch_content_at(doc, row, (int32_t)col,
                              (int32_t)(col + old_len));
     uint32_t stable = 0;
-    bool recount = false;
-    int64_t delta = cells_after_edit(doc, row, cells_before, (uint32_t)col,
-                                     old_seq, old_len,
-                                     (uint32_t)new_len, &stable, &recount);
+    bool recount = !cells_known;
+    int64_t delta = 0;
+    if (cells_known)
+        delta = cells_after_edit(doc, row, cells_before, (uint32_t)col,
+                                 old_seq, old_len,
+                                 (uint32_t)new_len, &stable, &recount);
     cells_apply_edit(doc, row, cells_before, delta, recount,
                      (uint32_t)col, old_len, (uint32_t)new_len, stable);
 
@@ -1271,7 +1282,8 @@ bool brd_doc_backspace(BrdDoc *doc, int row, int col, int count,
     if (!brd_history_reserve(&doc->hist, 1)) return false;
     if (!activate_line(doc, row)) return false;
 
-    uint32_t cells_before = brd_grid_line_cells(doc, row);
+    uint32_t cells_before = 0;
+    bool cells_known = cells_before_edit(doc, row, &cells_before);
     uint32_t del_pos = (uint32_t)(col - count);
 
     BrdLine *line = brd_doc_line(doc, row);
@@ -1285,9 +1297,11 @@ bool brd_doc_backspace(BrdDoc *doc, int row, int col, int count,
     escapes_sub(doc, count_escapes_in(del_text, del_len));
     brd_doc_touch_content_at(doc, row, (int32_t)del_pos, (int32_t)col);
     uint32_t stable = 0;
-    bool recount = false;
-    int64_t delta = cells_after_edit(doc, row, cells_before, del_pos,
-                                     del_text, del_len, 0, &stable, &recount);
+    bool recount = !cells_known;
+    int64_t delta = 0;
+    if (cells_known)
+        delta = cells_after_edit(doc, row, cells_before, del_pos,
+                                 del_text, del_len, 0, &stable, &recount);
     cells_apply_edit(doc, row, cells_before, delta, recount,
                      del_pos, del_len, 0, stable);
 
@@ -1345,7 +1359,8 @@ bool brd_doc_delete_fwd(BrdDoc *doc, int row, int col, int count,
     if (!activate_line(doc, row)) return false;
 
     BrdLine *line = brd_doc_line(doc, row);
-    uint32_t cells_before = brd_grid_line_cells(doc, row);
+    uint32_t cells_before = 0;
+    bool cells_known = cells_before_edit(doc, row, &cells_before);
 
     uint32_t del_len = 0;
     uint8_t *del_text = brd_gap_extract(line->gap, (uint32_t)col,
@@ -1357,9 +1372,11 @@ bool brd_doc_delete_fwd(BrdDoc *doc, int row, int col, int count,
     escapes_sub(doc, count_escapes_in(del_text, del_len));
     brd_doc_touch_content_at(doc, row, (int32_t)col, (int32_t)(col + count));
     uint32_t stable = 0;
-    bool recount = false;
-    int64_t delta = cells_after_edit(doc, row, cells_before, (uint32_t)col,
-                                     del_text, del_len, 0, &stable, &recount);
+    bool recount = !cells_known;
+    int64_t delta = 0;
+    if (cells_known)
+        delta = cells_after_edit(doc, row, cells_before, (uint32_t)col,
+                                 del_text, del_len, 0, &stable, &recount);
     cells_apply_edit(doc, row, cells_before, delta, recount,
                      (uint32_t)col, del_len, 0, stable);
 

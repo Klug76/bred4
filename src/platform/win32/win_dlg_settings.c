@@ -201,6 +201,27 @@ static void fill_sections(HWND hdlg, const WCHAR *type_label)
     SendMessageW(list, LB_ADDSTRING, 0, (LPARAM)item);
 }
 
+static void collect_indent_controls(HWND page, WinSettings *values,
+                                    const char *ext, const char *syntax)
+{
+    int want_tab = -1, want_mode = -1, want_vspace = -1;
+    HWND tab = GetDlgItem(page, IDC_SETTINGS_TAB_SIZE);
+    LRESULT sel = tab ? SendMessageW(tab, CB_GETCURSEL, 0, 0) : CB_ERR;
+    if (sel != CB_ERR)
+        want_tab = (int)SendMessageW(tab, CB_GETITEMDATA, sel, 0);
+    HWND mode_combo = GetDlgItem(page, IDC_SETTINGS_INDENT_MODE);
+    LRESULT msel = mode_combo
+        ? SendMessageW(mode_combo, CB_GETCURSEL, 0, 0) : CB_ERR;
+    if (msel != CB_ERR)
+        want_mode = (int)SendMessageW(mode_combo, CB_GETITEMDATA, msel, 0);
+    HWND vspace = GetDlgItem(page, IDC_SETTINGS_VSPACE_TYPE);
+    if (vspace)
+        want_vspace = IsDlgButtonChecked(page, IDC_SETTINGS_VSPACE_TYPE)
+                      == BST_CHECKED ? 1 : 0;
+    win_prefs_apply_indent_choice(values, ext, syntax, want_tab,
+                                  want_mode, want_vspace);
+}
+
 static bool settings_collect_into(WinSettings *values)
 {
     if (!values) return false;
@@ -273,29 +294,19 @@ static bool settings_collect_into(WinSettings *values)
                                               s_dlg.type_syntax, want);
         }
     }
-    if (s_dlg.pages[1] && s_dlg.type_ext[0]) {
-        int want_tab = -1, want_mode = -1, want_vspace = -1;
-        HWND tab = GetDlgItem(s_dlg.pages[1], IDC_SETTINGS_TAB_SIZE);
-        LRESULT sel = tab ? SendMessageW(tab, CB_GETCURSEL, 0, 0) : CB_ERR;
-        if (sel != CB_ERR)
-            want_tab = (int)SendMessageW(tab, CB_GETITEMDATA, sel, 0);
-        HWND mode_combo = GetDlgItem(s_dlg.pages[1],
-                                     IDC_SETTINGS_INDENT_MODE);
-        LRESULT msel = mode_combo
-            ? SendMessageW(mode_combo, CB_GETCURSEL, 0, 0) : CB_ERR;
-        if (msel != CB_ERR)
-            want_mode = (int)SendMessageW(mode_combo, CB_GETITEMDATA, msel, 0);
-        HWND vspace = GetDlgItem(s_dlg.pages[1], IDC_SETTINGS_VSPACE_TYPE);
-        if (vspace)
-            want_vspace = IsDlgButtonChecked(s_dlg.pages[1],
-                                             IDC_SETTINGS_VSPACE_TYPE)
-                          == BST_CHECKED ? 1 : 0;
-        win_prefs_apply_indent_choice(values, s_dlg.type_ext,
-                                      s_dlg.type_syntax, want_tab,
-                                      want_mode, want_vspace);
-    }
+    if (s_dlg.pages[1] && s_dlg.type_ext[0])
+        collect_indent_controls(s_dlg.pages[1], values, s_dlg.type_ext,
+                                s_dlg.type_syntax);
     return true;
 }
+
+#ifdef WIN_LOG_TEST
+void win_dlg_settings_test_collect_indent(HWND page, WinSettings *values,
+                                          const char *ext, const char *syntax)
+{
+    collect_indent_controls(page, values, ext, syntax);
+}
+#endif
 
 static bool settings_collect(void)
 {
