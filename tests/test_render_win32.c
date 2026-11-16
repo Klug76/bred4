@@ -2365,6 +2365,48 @@ UTEST(render, vspace_intra_tab_caret_shape)
     close_mem_doc(file, doc, pool);
 }
 
+UTEST(render, vspace_intra_wide_overwrite_caret)
+{
+    ASSERT_TRUE(ensure_renderer());
+    FloPool *pool = flo_pool_create(4, test_vmem_ops());
+    BrdFile *file;
+    BrdDoc *doc = mem_doc("\xE5\xAD\x97\xE5\xAD\x97", pool, &file); /* 字字 */
+    ASSERT_TRUE(doc != NULL);
+
+    BrdView view = { .doc = doc, .caret_visible = true, .vspace = true,
+                     .overwrite = true, .caret_row = 0, .caret_col = 3,
+                     .caret_cell = 1 };
+
+    float cw, lh, pl, pt, pr;
+    g_vt->get_geometry(g_ren, doc, &cw, &lh, &pl, &pt, &pr);
+
+    BrdFillRect f[32];
+    uint32_t n = g_vt->record_frame_fills(g_ren, &view, f, 32);
+    uint32_t icar = find_fill(f, n, BRD_FILL_CARET, 0);
+    ASSERT_TRUE(icar != UINT32_MAX);
+    ASSERT_NEAR(f[icar].x, pl + cw, 0.05f);   /* one cell inside the glyph */
+    ASSERT_NEAR(f[icar].w, cw, 0.05f);
+    ASSERT_NEAR(f[icar].h, lh, 0.05f);
+
+    view.caret_cell = 0;
+    view.caret_col = 0;
+    n = g_vt->record_frame_fills(g_ren, &view, f, 32);
+    icar = find_fill(f, n, BRD_FILL_CARET, 0);
+    ASSERT_TRUE(icar != UINT32_MAX);
+    ASSERT_NEAR(f[icar].x, pl, 0.05f);        /* boundary: whole glyph */
+    ASSERT_NEAR(f[icar].w, 2.0f * cw, 0.05f);
+
+    view.caret_cell = 2;
+    view.caret_col = 3;
+    n = g_vt->record_frame_fills(g_ren, &view, f, 32);
+    icar = find_fill(f, n, BRD_FILL_CARET, 0);
+    ASSERT_TRUE(icar != UINT32_MAX);
+    ASSERT_NEAR(f[icar].x, pl + 2.0f * cw, 0.05f);
+    ASSERT_NEAR(f[icar].w, 2.0f * cw, 0.05f);
+
+    close_mem_doc(file, doc, pool);
+}
+
 /* Overwrite keeps the block on both sides of a wrap break: the END side
  * is the upper row's right pad, the START side the lower row's first
  * cluster. Insert mode stays a thin bar. */

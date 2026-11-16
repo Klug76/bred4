@@ -1366,19 +1366,17 @@ static void caret_geom(EditRenderer *r, const BrdView *view,
                    * (double)r->cell_w;
         float w = r->cell_w;
         if (view->overwrite && view->doc) {
-            /* The block covers the cluster that the next overwrite
-             * replaces; an intra-tab cell is one split cell. */
+            /* At a cluster boundary the block covers the cluster that the
+             * next overwrite replaces; inside a multi-cell cluster it is
+             * one cell at the caret, so the position stays visible. */
             BrdGridCluster cl;
             if (brd_grid_cluster_at_cell(view->doc, view->caret_row,
-                                         view->caret_cell, &cl)) {
-                bool intra_tab = cl.kind == BRD_CLUSTER_TAB
-                    && view->caret_cell > (int32_t)cl.first_cell;
-                if (!intra_tab) {
-                    x = origin_x(r, view)
-                      + ((double)cl.first_cell - (double)view->h_scroll)
-                        * (double)r->cell_w;
-                    w = (float)cl.cells * r->cell_w;
-                }
+                                         view->caret_cell, &cl)
+                && view->caret_cell == (int32_t)cl.first_cell) {
+                x = origin_x(r, view)
+                  + ((double)cl.first_cell - (double)view->h_scroll)
+                    * (double)r->cell_w;
+                w = (float)cl.cells * r->cell_w;
             }
         }
         *out_x = (float)x;
