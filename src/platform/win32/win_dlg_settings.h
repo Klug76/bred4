@@ -20,9 +20,16 @@ typedef struct {
     const char  *syntax;
 } WinDlgSettingsType;
 
+/* Initial section: the menu opens Application, Alt+Enter Current type. */
+typedef enum {
+    WIN_SETTINGS_PAGE_APP = 0,
+    WIN_SETTINGS_PAGE_TYPE = 1,
+} WinSettingsPage;
+
 /* Modal dialog. applied is the last applied snapshot; Apply is disabled
  * while the controls match it. Returns IDOK or IDCANCEL. */
 INT_PTR win_dlg_settings(HWND owner, HINSTANCE inst, WinSettings *values,
                          const WinDlgSettingsType *type,
                          const WinSettings *applied,
+                         WinSettingsPage initial_page,
                          WinDlgSettingsApply apply, void *apply_ctx);

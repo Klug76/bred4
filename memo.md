@@ -139,3 +139,11 @@
 **Тесты.** edit-suite: 15 кейсов E3 (шаги right/left, клик за EOL, End, sticky-колонка, ввод/overwrite/paste/Tab/Enter/Backspace/Delete, wrap-кламп, toggle-off, extend-кламп, persist round-trip, BLOCK-регрессия, sibling `caret_voff`, reveal за вьюпорт); `test_brd_view` — `brd_view_apply_edit` с реальным документом (voff при правке своей/соседней строки, снятие при vspace off/wrap); `test_brd_view_persist` — HAS_CELL с клеткой за EOL; matrix `InvariantSweep` — измерение vspace {off,on} × tab {2,4,8} × {spaces,tabs}, при vspace каретка уводится на 2 клетки за EOL перед действием, инвариант `caret_col == line_len` и `caret_cell >= cells` при `caret_cell >= 0`. `build.bat Debug`; `test.bat fast` 50/50; `gate.bat` 51/51 + perf 3/3; `test.bat full` 51/51 (stress ~38 с).
 
 **Доки.** keys.md (движение, End, Backspace/Del, Tab, Settings), ARCHITECTURE.md §10 (виртуальная клетка, E3/E4), PLAN.md (E3 закрыт, очередь E4–E6), REQUIREMENTS.md Т13 (E3; End одним тактом), handoff (уточнения на старте). Ручная приёмка Delphi-сценариев (`docs/notes/vspace.md`: пустая строка, колонка 150, шаг по пустым клеткам, End) — за автором.
+
+## 2026-11-16 — Settings: Alt+Enter открывает вкладку Current type
+
+**Поведение.** Tools → Settings открывает диалог на разделе Application (`IDM_TOOLS_SETTINGS` → `settings_flow(0)`); Alt+Enter (акселератор теперь `IDM_TOOLS_SETTINGS_TYPE`) — сразу на разделе Current type (`settings_flow(1)`). В пункте меню добавлена подсказка `Alt+Enter`.
+
+**Реализация.** Новый командный ID `IDM_TOOLS_SETTINGS_TYPE` (`win_main_internal.h`); акселератор `VK_RETURN`+`FALT` перенаправлен на него (`win_main_menu.c`); `settings_flow(int initial_page)` в `win_main.c`; API `win_dlg_settings(..., WinSettingsPage initial_page, ...)` — enum `WIN_SETTINGS_PAGE_APP/TYPE`; `WM_INITDIALOG` выставляет `LB_SETCURSEL` и `show_page` по начальной странице, `fill_sections` больше не форсирует нулевой выбор. Доки: `docs/keys.md` (Settings: меню → Application, Alt+Enter → Current type).
+
+**Проверка.** `build.bat Debug`; `test.bat fast` 50/50. Ручная проверка открытия вкладок — за автором.
