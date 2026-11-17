@@ -7,8 +7,14 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-add_compile_definitions(_WIN32_WINNT=0x0601 WINVER=0x0601 NTDDI_VERSION=0x06010000 UNICODE _UNICODE)
-add_compile_options(/W4 /utf-8)
+if (WIN32)
+  add_compile_definitions(_WIN32_WINNT=0x0601 WINVER=0x0601 NTDDI_VERSION=0x06010000 UNICODE _UNICODE)
+endif()
+if (MSVC)
+  add_compile_options(/W4 /utf-8)
+else()
+  add_compile_options(-Wall -Wextra)
+endif()
 
 # AddressSanitizer (MSVC). /RTC1 conflicts with the instrumentation.
 option(BRED4_ASAN "Build with AddressSanitizer" OFF)
@@ -31,8 +37,10 @@ endfunction()
 
 # DebugStatic: Debug parity on a static CRT — deploys to clean machines
 # without the non-redistributable VC debug DLLs (VCRUNTIME140d etc.)
-set(CMAKE_MSVC_RUNTIME_LIBRARY
-    "MultiThreaded$<$<CONFIG:Debug,DebugStatic>:Debug>$<$<NOT:$<CONFIG:DebugStatic>>:DLL>")
+if (MSVC)
+  set(CMAKE_MSVC_RUNTIME_LIBRARY
+      "MultiThreaded$<$<CONFIG:Debug,DebugStatic>:Debug>$<$<NOT:$<CONFIG:DebugStatic>>:DLL>")
+endif()
 foreach(lang C CXX)
   set(CMAKE_${lang}_FLAGS_DEBUGSTATIC "${CMAKE_${lang}_FLAGS_DEBUG}")
 endforeach()
@@ -187,6 +195,8 @@ bred4_warnings_as_errors(bred4_glyphs_test)
 
 # ── platform object libraries (shared by the app and every test) ──────
 
+if (WIN32)
+
 set(BRED4_EDIT_SOURCES
   src/platform/win32/win_edit_view.c
   src/platform/win32/win_edit_edit.c
@@ -279,6 +289,8 @@ bred4_warnings_as_errors(bred4)
 target_link_libraries(bred4 PRIVATE bred4_core bred4_glyphs comctl32 d2d1 dwrite
                                    shell32 comdlg32 uxtheme)
 
+endif()   # WIN32: GUI, platform object libraries and the app target
+
 # ── tests ──────────────────────────────────────────────────────────────
 
 enable_testing()
@@ -350,6 +362,19 @@ bred4_add_test(test_brd_diag)
 target_compile_definitions(test_brd_diag PRIVATE
   BRED4_ACCEPTANCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets/acceptance")
 
+# Render presentation policy: glyph selection, UTF-16 output, dim flags.
+# Plain C with core headers (no Win32), so it builds on every platform.
+add_executable(test_render_glyphs tests/test_render_glyphs.c ${VMEM_SRC})
+target_link_libraries(test_render_glyphs PRIVATE bred4_glyphs_test)
+target_compile_definitions(test_render_glyphs PRIVATE FLO_DEBUG_MODE=2)
+bred4_warnings_as_errors(test_render_glyphs)
+add_test(NAME test_render_glyphs COMMAND test_render_glyphs)
+set_tests_properties(test_render_glyphs PROPERTIES TIMEOUT 60 LABELS "fast;win32")
+
+# ── Win32 integration tests (GUI, D2D, clipboard, recovery) ────────────
+
+if (WIN32)
+
 # Document session: ownership of the file/document pair, the dirty rule,
 # and the recovery record round-trip; no window, no HWND.
 add_executable(test_session_win32 tests/test_session_win32.c
@@ -397,14 +422,6 @@ target_compile_definitions(test_lex_notice_win32 PRIVATE FLO_DEBUG_MODE=2)
 bred4_warnings_as_errors(test_lex_notice_win32)
 add_test(NAME test_lex_notice_win32 COMMAND test_lex_notice_win32)
 set_tests_properties(test_lex_notice_win32 PROPERTIES TIMEOUT 30 LABELS "fast;win32")
-
-# Render presentation policy: glyph selection, UTF-16 output, dim flags.
-add_executable(test_render_glyphs tests/test_render_glyphs.c ${VMEM_SRC})
-target_link_libraries(test_render_glyphs PRIVATE bred4_glyphs_test)
-target_compile_definitions(test_render_glyphs PRIVATE FLO_DEBUG_MODE=2)
-bred4_warnings_as_errors(test_render_glyphs)
-add_test(NAME test_render_glyphs COMMAND test_render_glyphs)
-set_tests_properties(test_render_glyphs PROPERTIES TIMEOUT 60 LABELS "fast;win32")
 
 # Coerced-width integration test: real DWrite fonts through the wrap.
 add_executable(test_render_win32 tests/test_render_win32.c
@@ -623,6 +640,8 @@ bred4_warnings_as_errors(test_file_io_win32)
 target_compile_definitions(test_file_io_win32 PRIVATE WIN_LOG_TEST)
 add_test(NAME test_file_io_win32 COMMAND test_file_io_win32)
 set_tests_properties(test_file_io_win32 PROPERTIES TIMEOUT 60 LABELS "fast;win32")
+
+endif()   # WIN32: GUI integration tests
 
 add_test(NAME core_pure
          COMMAND ${CMAKE_COMMAND}
