@@ -157,3 +157,7 @@ Overwrite-paste включён в Т14: раздел «Overwrite-paste (OVR)» �
 ## 2026-11-17 — CI: проверка workflow
 
 **Ручной запуск.** `workflow_dispatch` (run 44138177548) — 1m53s: Configure, Build Release, Test core, Test policy, Stage, Upload — зелёные; Publish release пропущен (нет тега). Артефакт `bred4-x64.exe` собран на `windows-latest`. Push тега `v*` запускает тот же workflow и публикует GitHub Release.
+
+## 2026-11-17 — правило: commit messages на английском
+
+**AGENTS.md.** В раздел «Контроль версий» добавлено требование: сообщения коммитов — на английском языке. Push разрешён; тег — только по указанию пользователя.
