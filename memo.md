@@ -153,3 +153,7 @@ Overwrite-paste включён в Т14: раздел «Overwrite-paste (OVR)» �
 ## 2026-11-17 — CI: релиз по тегу
 
 **GitHub Actions.** `.github/workflows/release.yml`: push тега `v*` (или ручной `workflow_dispatch`) → checkout, CMake configure/build Release x64 (VS generator), `ctest -L core -LE slow` и `-L policy`, stage `bred4-x64.exe`, upload artifact и GitHub Release (`softprops/action-gh-release@v2`, release notes генерируются). Win32-тесты в CI не запускаются — остаются в локальном гейте. Release использует динамический CRT, как локальная Release-сборка.
+
+## 2026-11-17 — CI: проверка workflow
+
+**Ручной запуск.** `workflow_dispatch` (run 44138177548) — 1m53s: Configure, Build Release, Test core, Test policy, Stage, Upload — зелёные; Publish release пропущен (нет тега). Артефакт `bred4-x64.exe` собран на `windows-latest`. Push тега `v*` запускает тот же workflow и публикует GitHub Release.
