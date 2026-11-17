@@ -17,7 +17,7 @@ jobs:
         run: uname -m; sysctl -n hw.pagesize
 
       - name: Configure
-        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
+        run: cmake -G Ninja -S . -B build -DCMAKE_BUILD_TYPE=Debug
 
       - name: Build
         run: cmake --build build --parallel
