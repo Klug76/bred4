@@ -44,3 +44,7 @@ compile_commands.json
 # Patch leftovers
 *.orig
 *.rej
+
+# Python
+__pycache__/
+*.pyc
