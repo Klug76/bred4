@@ -49,3 +49,13 @@
 **Тесты.** Core `TrimTrailingWhitespaceRows` (пробелы/табы/whitespace-only → пустая, undo/redo байт-в-байт, no-op без записи). Edit: `TrimTrailingWholeDoc`, `TrimTrailingSelection`, `TrimTrailingBlockKeepsRectangle`, `TrimTrailingKeepsVirtualCaret`, `TrimTrailingNoChangeIsNoop`, `TrimTrailingUnderWrap`; perf `Edit.MegaTrimTrailingCost` (200k строк, Debug ≈126 мс, порог 400). `test.bat fast` — 51/51; `gate.bat` — 52/52 + perf 3/3. Доки: ARCHITECTURE §10, PLAN (backlog-пункт), keys.md.
 
 **Наблюдение.** «Битый» хвост файла в первом прогоне perf-теста оказался ошибкой теста: `memcpy` литерала `"x   \r\n"` с длиной 7 копировал и завершающий NUL (в литерале 6 символов), сдвигая следующие строки. Для сырого буфера под `brd_file_from_mem` длину литерала брать без NUL.
+
+## 2026-11-18 — Портативная сборка ядра: macOS-таргет
+
+**Что сделано.** CMake: платформенный слой (edit/render/toast/log object-библиотеки), приложение `bred4` и Win32-интеграционные тесты включаются только при `WIN32`; MSVC-флаги (`/W4 /utf-8 /WX`), runtime и ASan — только для MSVC, на clang/gcc — `-Wall -Wextra` без `-Werror`. `test_render_glyphs` (чистый C с core-заголовками) вынесен из Win32-блока и регистрируется на любой ОС. README.md/README_RU.md — раздел macOS; `.github/workflows/macos-core.yml` — macos-latest, Debug, `ctest -LE perf`.
+
+**Память.** `FLO_PAGE_SIZE` привязан к странице ОС: 16 КиБ на `__APPLE__ && __aarch64__`, иначе 4 КиБ. Иначе guard-страницы и decommit-единицы пула делили бы страницу с живыми данными: на 16-кибибайтной странице 4-кибибайтный guard попадает в ту же страницу, что и следующая область, а частичный decommit освобождает чужое.
+
+**Тесты.** Три core-теста строили путь к ассетам через литеральный backslash (`"%s\\%s"`), который на macOS не разделитель: `test_brd_detect`, `test_brd_snapshot`, `test_brd_doc_stress` переведены на `/` (MSVC `fopen` принимает). CI run 44168359536 на arm64, `hw.pagesize` 16384: Configure/Build/Test зелёные — 35 записей (31 core fast, 3 policy, glyph, slow stress), perf исключён. Windows: `gate.bat` — 52/52 + perf 3/3; `test_brd_detect` 28/28, `test_brd_snapshot` 8/8.
+
+**Что осталось.** GUI на macOS не портирован (Win32/D2D-слой вне таргета); `-Werror` на clang не включён — сначала чистка предупреждений; mac-специфика — `memo/facts-macos.md`.
