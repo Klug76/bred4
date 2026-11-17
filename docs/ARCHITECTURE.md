@@ -364,7 +364,12 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
   только при вставке в col 0, внутристрочное выравнивание и whitespace-only
   строки не трогаются. Вставка и конвертация — две undo-записи (нет отличий —
   второй записи нет); конвертация идёт через общий `brd_doc_convert_indent` —
-  тот же примитив, что понадобится пункту Convert indentation.
+  тот же примитив, что понадобится пункту Convert indentation. Auto выбирает
+  стиль по образцам `[row-1, row+1]` (мега-строки не образцы), равенство
+  пробелов и табов разрешается в пользу табов. Отказ на любом шаге paste
+  (удаление выделения, split краевого таба, вставка, конвертация) —
+  multi-step-конвенция: применённые шаги остаются, лог/тост, rollback не
+  делается.
 - Форма каретки: insert — узкий 2px-бар; overwrite — блок шириной кластера на его границе;
   внутри multi-cell кластера (таб/CJK/emoji) — одна клетка каретки; за концом логической
   строки или визуального ряда — ровно одна клетка (в wrap при END-affinity это правый пад
@@ -403,13 +408,14 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
 ## 11. Тесты
 
 - Ядро (core) — utest.h, нативный запуск (VMemOps/posix-подобный бэкенд прототипа); бенчи отдельным бинарником (ubench.h).
-- ctest — 54 записи (2026-11-14): 51 блокирующая (31 core-бинарник, включая
-  `test_brd_doc`/`test_brd_doc_stress`; 17 Win32-целей — glyphs/render/edit/matrix/
-  monkey/monkey_split/recovery/MRU/prefs/find_store/find/file_io/session/doc_load/
-  file_type/lex_notice/split — и статические `core_pure`/`fs_policy`/
-  `test_hermetic`) и 3 perf-записи (`test_render_win32_perf`,
-  `test_render_win32_perf_big`, `test_edit_win32_perf`).
-- Метки: `fast` (50 записей), `slow` (только `test_brd_doc_stress`: мега-строки и
+- ctest — 55 записей (2026-11-17): 52 блокирующие (31 core-бинарник, включая
+  `test_brd_doc`/`test_brd_doc_stress`; 18 Win32-целей — glyphs/render/edit/matrix/
+  monkey/monkey_split/monkey_block/recovery/MRU/prefs/find_store/find/file_io/
+  session/doc_load/file_type/lex_notice/split — и статические
+  `core_pure`/`fs_policy`/`test_hermetic`) и 3 perf-записи
+  (`test_render_win32_perf`, `test_render_win32_perf_big`,
+  `test_edit_win32_perf`).
+- Метки: `fast` (51 запись), `slow` (только `test_brd_doc_stress`: мега-строки и
   paste storm, ~38 с Debug / ~60 с ASan), `core`, `win32`, `policy`, `perf`.
   Быстрый цикл — `test.bat fast` (~15 с Debug); `test.bat core|win32` — быстрые
   кейсы модуля, `test.bat slow|full` и конфигурация вторым аргументом

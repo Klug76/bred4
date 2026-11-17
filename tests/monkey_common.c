@@ -149,10 +149,150 @@ static void resize_random(MonkeyEnv *m)
     win_edit_debug_resize(edit, w, h);
 }
 
+static void set_random_block(MonkeyEnv *m)
+{
+    int lines = m->doc->line_count;
+    if (lines <= 0) return;
+    int r0 = rnd_below(m, lines);
+    int r1 = r0 + rnd_below(m, 4);
+    if (r1 >= lines) r1 = lines - 1;
+    int c0 = rnd_below(m, 40);
+    int c1 = c0 + 1 + rnd_below(m, 40);
+    win_edit_debug_set_block(edit_of(m), r0, c0, r1, c1);
+}
+
+static void set_random_stream_sel(MonkeyEnv *m)
+{
+    int lines = m->doc->line_count;
+    if (lines <= 0) return;
+    int r0 = rnd_below(m, lines);
+    int r1 = rnd_below(m, lines);
+    if (r1 < r0) { int t = r0; r0 = r1; r1 = t; }
+    int c0 = rnd_below(m, (int)brd_doc_line_len(m->doc, r0) + 1);
+    int c1 = rnd_below(m, (int)brd_doc_line_len(m->doc, r1) + 1);
+    win_edit_debug_set_selection(edit_of(m), r0, c0, r1, c1);
+}
+
+static void send_tab_seam(MonkeyEnv *m, bool shift)
+{
+    win_edit_debug_tab(edit_of(m), shift);
+}
+
+static void trace_op(MonkeyEnv *m, int roll)
+{
+    if (!m->trace) return;
+    BrdView v;
+    win_edit_debug_view(edit_of(m), &v);
+    uint32_t ww = 0;
+    uint64_t wr = 0;
+    int64_t cv = -1;
+    win_edit_debug_wrap(edit_of(m), &ww, &wr, &cv);
+    printf("op %u roll %d pane %d caret %d:%d sel %d %d:%d-%d:%d "
+           "lines %d wrap %d width %u total %llu line:",
+           m->op_no, roll, m->cur, v.caret_row, v.caret_col,
+           v.has_selection ? 1 : 0, v.sel_row0, v.sel_col0,
+           v.sel_row1, v.sel_col1, m->doc->line_count,
+           cv >= 0, ww, (unsigned long long)wr);
+    if (v.caret_row >= 0 && v.caret_row < m->doc->line_count) {
+        BrdLineBytes lb = brd_doc_line_bytes(m->doc, v.caret_row);
+        for (uint32_t k = 0; k < lb.len && k < 16; k++)
+            printf(" %02X", lb.ptr[k]);
+    }
+    printf("\n");
+}
+
+/* ── block/paste op chain (MONKEY_OPS_BLOCK) ─────────────────────────── */
+
+static void monkey_op_block(MonkeyEnv *m)
+{
+    static const WinEditCmd k_moves[] = {
+        BRED4CMD_CHAR_LEFT,  BRED4CMD_CHAR_RIGHT,
+        BRED4CMD_WORD_LEFT,  BRED4CMD_WORD_RIGHT,
+        BRED4CMD_LINE_UP,    BRED4CMD_LINE_DOWN,
+        BRED4CMD_LINE_START, BRED4CMD_LINE_END,
+    };
+    static const WinEditCmd k_block_moves[] = {
+        BRED4CMD_BLOCK_CHAR_LEFT, BRED4CMD_BLOCK_CHAR_RIGHT,
+        BRED4CMD_BLOCK_LINE_UP,   BRED4CMD_BLOCK_LINE_DOWN,
+    };
+    static const WinEditCmd k_view_keys[] = {
+        BRED4CMD_SCROLL_LINE_UP,    BRED4CMD_SCROLL_LINE_DOWN,
+        BRED4CMD_SCROLL_CHAR_LEFT,  BRED4CMD_SCROLL_CHAR_RIGHT,
+        BRED4CMD_SCROLL_PAGE_UP,    BRED4CMD_SCROLL_PAGE_DOWN,
+        BRED4CMD_SCREEN_TOP,        BRED4CMD_SCREEN_BOTTOM,
+    };
+
+    int roll = rnd_below(m, 100);
+    m->op_no++;
+    trace_op(m, roll);
+
+    if (roll < 10) {
+        int n = 1 + rnd_below(m, 3);
+        for (int i = 0; i < n; i++) type_random_char(m);
+    } else if (roll < 15) {
+        send_char(m, L'\r');
+    } else if (roll < 22) {
+        send_tab_seam(m, rnd_below(m, 2) != 0);
+    } else if (roll < 31) {
+        set_random_block(m);
+    } else if (roll < 37) {
+        exec(m, k_block_moves[rnd_below(m, (int)(sizeof(k_block_moves)
+                                                  / sizeof(k_block_moves[0])))],
+             true);
+    } else if (roll < 42) {
+        set_random_stream_sel(m);
+    } else if (roll < 45) {
+        exec(m, BRED4CMD_COPY, false);
+    } else if (roll < 47) {
+        exec(m, BRED4CMD_CUT, false);
+    } else if (roll < 53) {
+        if (rnd_below(m, 2)) monkey_clip_prime_indent(m);
+        exec(m, BRED4CMD_PASTE, false);
+    } else if (roll < 59) {
+        exec(m, rnd_below(m, 2) ? BRED4CMD_DELETE_BACK
+                                : BRED4CMD_DELETE_FWD, false);
+    } else if (roll < 66) {
+        exec(m, BRED4CMD_UNDO, false);
+    } else if (roll < 70) {
+        exec(m, BRED4CMD_REDO, false);
+    } else if (roll < 75) {
+        click_at_cell(m, rnd_below(m, 30), (float)rnd_below(m, 100));
+    } else if (roll < 78) {
+        send_wheel(m, rnd_below(m, 2) ? 0 : MK_SHIFT,
+                   (rnd_below(m, 2) ? -1 : 1) * 120);
+    } else if (roll < 81) {
+        exec(m, rnd_below(m, 2) ? BRED4CMD_SELECT_ALL
+                                : BRED4CMD_CLEAR_SELECTION, false);
+    } else if (roll < 86) {
+        exec(m, k_moves[rnd_below(m, (int)(sizeof(k_moves)
+                                           / sizeof(k_moves[0])))],
+             rnd_below(m, 4) == 0);
+    } else if (roll < 88) {
+        exec(m, BRED4CMD_TOGGLE_OVERWRITE, false);
+    } else if (roll < 90) {
+        m->vspace = !m->vspace;
+        win_edit_set_vspace(edit_of(m), m->vspace);
+    } else if (roll < 93) {
+        resize_random(m);
+    } else if (roll < 97) {
+        exec(m, k_view_keys[rnd_below(m, (int)(sizeof(k_view_keys)
+                                               / sizeof(k_view_keys[0])))],
+             false);
+    } else {
+        static const UINT k_edit_keys[] = { VK_BACK, VK_DELETE, VK_INSERT };
+        send_key(m, k_edit_keys[rnd_below(m, (int)(sizeof(k_edit_keys)
+                                                   / sizeof(k_edit_keys[0])))]);
+    }
+}
+
 /* ── the op table (weights match the single-pane baseline) ──────────── */
 
 void monkey_op(MonkeyEnv *m)
 {
+    if (m->ops_mode == MONKEY_OPS_BLOCK) {
+        monkey_op_block(m);
+        return;
+    }
     static const WinEditCmd k_moves[] = {
         BRED4CMD_CHAR_LEFT,  BRED4CMD_CHAR_RIGHT,
         BRED4CMD_WORD_LEFT,  BRED4CMD_WORD_RIGHT,
@@ -171,26 +311,7 @@ void monkey_op(MonkeyEnv *m)
 
     int roll = rnd_below(m, 100);
     m->op_no++;
-    if (m->trace) {
-        BrdView v;
-        win_edit_debug_view(edit_of(m), &v);
-        uint32_t ww = 0;
-        uint64_t wr = 0;
-        int64_t cv = -1;
-        win_edit_debug_wrap(edit_of(m), &ww, &wr, &cv);
-        printf("op %u roll %d pane %d caret %d:%d sel %d %d:%d-%d:%d "
-               "lines %d wrap %d width %u total %llu line:",
-               m->op_no, roll, m->cur, v.caret_row, v.caret_col,
-               v.has_selection ? 1 : 0, v.sel_row0, v.sel_col0,
-               v.sel_row1, v.sel_col1, m->doc->line_count,
-               cv >= 0, ww, (unsigned long long)wr);
-        if (v.caret_row >= 0 && v.caret_row < m->doc->line_count) {
-            BrdLineBytes lb = brd_doc_line_bytes(m->doc, v.caret_row);
-            for (uint32_t k = 0; k < lb.len && k < 16; k++)
-                printf(" %02X", lb.ptr[k]);
-        }
-        printf("\n");
-    }
+    trace_op(m, roll);
     if (roll < 24) {
         int n = 1 + rnd_below(m, 3);
         for (int i = 0; i < n; i++) type_random_char(m);
@@ -319,6 +440,19 @@ bool monkey_invariants(MonkeyEnv *m, int *out_pane)
             if (c0 < 0 || c0 > (int)brd_doc_line_len(m->doc, r0)
                 || c1 < 0 || c1 > (int)brd_doc_line_len(m->doc, r1))
                 return invariant_fail(out_pane, i, "selection column out of range");
+        }
+        if (v.has_selection && v.sel_mode == BRD_SEL_BLOCK) {
+            /* cells may sit past EOL by design: only order and the range
+             * of rows are checked here */
+            if (v.wrap)
+                return invariant_fail(out_pane, i, "BLOCK selection under wrap");
+            if (v.blk_r0 < 0 || v.blk_r1 < v.blk_r0
+                || v.blk_r1 >= m->doc->line_count)
+                return invariant_fail(out_pane, i, "block rows out of range");
+            if (v.blk_c0 < 0 || v.blk_c1 < v.blk_c0)
+                return invariant_fail(out_pane, i, "block cells incoherent");
+            if (v.caret_cell < 0)
+                return invariant_fail(out_pane, i, "block caret cell unset");
         }
         uint32_t wrap_width = 0;
         uint64_t wrap_rows = 0;
@@ -452,4 +586,22 @@ bool monkey_clip_prime(MonkeyEnv *m)
                                 (uint32_t)(sizeof(junk_utf8) - 1));
     (void)m;
     return true;
+}
+
+void monkey_clip_prime_indent(MonkeyEnv *m)
+{
+    uint8_t buf[256];
+    uint32_t n = 0;
+    int lines = 1 + rnd_below(m, 4);
+    for (int l = 0; l < lines; l++) {
+        int indent = rnd_below(m, 9);
+        int text = 1 + rnd_below(m, 3);
+        for (int k = 0; k < indent; k++)
+            buf[n++] = (uint8_t)(rnd_below(m, 2) ? ' ' : '\t');
+        for (int k = 0; k < text; k++)
+            buf[n++] = (uint8_t)('a' + rnd_below(m, 26));
+        if (l + 1 < lines || rnd_below(m, 2))
+            buf[n++] = '\r', buf[n++] = '\n';
+    }
+    win_edit_use_fake_clipboard(buf, n);
 }
