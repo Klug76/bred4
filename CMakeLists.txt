@@ -502,6 +502,25 @@ set_tests_properties(test_monkey_split_win32 PROPERTIES
   TIMEOUT 120 LABELS "fast;win32")
 target_compile_definitions(test_monkey_split_win32 PRIVATE WIN_LOG_TEST WIN_TOAST_TEST)
 
+# Block/paste monkey: explicit BLOCK rectangles, block edits, Tab/Shift+Tab
+# and paste with indentation conversion; same byte-exact undo round trip.
+add_executable(test_monkey_block_win32 tests/test_monkey_block_win32.c
+  tests/monkey_common.c
+  $<TARGET_OBJECTS:bred4_edit_objs>
+  $<TARGET_OBJECTS:bred4_toast_test_objs>
+  $<TARGET_OBJECTS:bred4_render_objs>
+  $<TARGET_OBJECTS:bred4_log_test_objs>
+  ${VMEM_SRC}
+)
+target_link_libraries(test_monkey_block_win32 PRIVATE bred4_core_test bred4_glyphs_test d2d1 dwrite)
+bred4_warnings_as_errors(test_monkey_block_win32)
+target_compile_definitions(test_monkey_block_win32 PRIVATE
+  BRED4_TEST_ASSETS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets")
+add_test(NAME test_monkey_block_win32 COMMAND test_monkey_block_win32)
+set_tests_properties(test_monkey_block_win32 PROPERTIES
+  TIMEOUT 120 LABELS "fast;win32")
+target_compile_definitions(test_monkey_block_win32 PRIVATE WIN_LOG_TEST WIN_TOAST_TEST)
+
 # Recovery container: write/claim/peek/load/unclaim, path canonicalization,
 # cleanup of stale/invalid files (own temp directory via env override).
 add_executable(test_recovery_win32 tests/test_recovery_win32.c

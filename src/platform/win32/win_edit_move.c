@@ -421,6 +421,7 @@ void exec_block_move(EditState *st, WinEditCmd cmd, bool extend)
     }
 
     if (row < 0) row = 0;
+    if (row >= v->doc->line_count) row = v->doc->line_count - 1;
     if (cell < 0) cell = 0;
     brd_view_set_block(v, st->banchor_row, st->banchor_cell, row, cell);
     block_set_active(st, row, cell);

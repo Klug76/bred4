@@ -619,6 +619,7 @@ void win_edit_cmd_paste(EditState *st)
             nr = row, nc = (int)ins_col;
         }
     }
+    bool clip_ends_with_eol = nseg > 1 && seg[nseg - 1].len == 0;
     edit_txn_end(&tx);
 
     free(seg);
@@ -644,10 +645,14 @@ void win_edit_cmd_paste(EditState *st)
 
     /* Second undo record: normalize the leading run of the inserted lines.
      * The first line only counts when the paste itself started at col 0;
-     * every following inserted line starts at col 0 by construction. */
+     * every following inserted line starts at col 0 by construction. A clip
+     * ending with an EOL leaves its last segment empty: the last line keeps
+     * the receiver's tail and got no pasted bytes at col 0, so it is not
+     * converted (the tab-split padding appended to it is a separate case). */
     if (inserted && conv_style && nseg > 0
         && nseg <= (uint32_t)(INT_MAX - row)) {
-        int conv_r1 = row + (int)nseg - 1;
+        bool tail_is_receiver = clip_ends_with_eol && pad_last == 0;
+        int conv_r1 = row + (int)nseg - 1 - (tail_is_receiver ? 1 : 0);
         if (conv_r1 >= doc->line_count) conv_r1 = doc->line_count - 1;
         int conv_r0 = row + (ins_col == 0 ? 0 : 1);
         if (conv_r0 <= conv_r1) {

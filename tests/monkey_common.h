@@ -19,13 +19,20 @@ typedef struct MonkeyEnv {
     BrdDoc   *doc;
     uint32_t  rng;
     int       cur;       /* pane that receives the ops */
+    int       ops_mode;  /* MONKEY_OPS_*: which op chain monkey_op runs */
     int       height[2]; /* pane client heights kept across resizes */
     bool      clip_ok;
+    bool      vspace;    /* block-mode chain: current virtual-space toggle */
     int       zoom_dir;
     unsigned  op_no;     /* 1-based op counter for diagnostics */
     bool      trace;     /* BRED4_MONKEY_TRACE: print every roll */
     bool      validate;  /* BRED4_MONKEY_VALIDATE: audit text after ops */
 } MonkeyEnv;
+
+enum {
+    MONKEY_OPS_BASE  = 0, /* stream edits, occasional block moves */
+    MONKEY_OPS_BLOCK = 1, /* explicit BLOCK rectangles, block edits, paste */
+};
 
 /* registers nothing; the caller must have created both HWNDs already */
 void monkey_seed(MonkeyEnv *m, uint32_t seed);
@@ -61,3 +68,7 @@ bool monkey_text_valid(const MonkeyEnv *m, int *out_pane, int *out_row,
                        size_t *out_off, const char **out_why);
 
 bool monkey_clip_prime(MonkeyEnv *m);
+
+/* Fake clipboard with leading spaces/tabs (1-4 lines, ~half of the runs end
+ * with an EOL) so paste exercises the indentation conversion. */
+void monkey_clip_prime_indent(MonkeyEnv *m);

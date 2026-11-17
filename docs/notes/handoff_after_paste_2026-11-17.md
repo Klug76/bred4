@@ -62,7 +62,7 @@ E6 (BLOCK) и paste-конверсия отступов закрыты, гейт
   `win_edit_cmd_copy`; paste-конверсия — `win_edit_cmd_paste`
   (`win_edit_clipboard.c:507`), захват стиля (`:564`), конвертация после
   `edit_txn_finish` (`:648`).
-- **Тесты:** `Edit.Block*` (15), `Edit.Paste*` (10, включая конверсию),
+- **Тесты:** `Edit.Block*` (15), `Edit.Paste*` (12: 8 конверсионных + 4 общих),
   `Edit.MegaBlockCopyDeleteCost`, `Edit.PasteIndentConversionMapsSiblingCaret`;
   core `DocFixture.ReplaceSpansPerRowBytesAndUndo`,
   `ConvertIndentRowsToSpacesAndTabs`, `ConvertIndentNoChangeIsNotAnUndoRecord`,

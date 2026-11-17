@@ -1141,6 +1141,30 @@ UTEST(Edit, BlockTypingPadsVirtualCells)
     vspace_off();
 }
 
+UTEST(Edit, BlockMoveClampsAtLastLine)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("ab");
+    exec(BRED4CMD_DOC_START, false);
+
+    /* a line-down step on the only line must not build a rectangle that
+     * reaches past the document */
+    exec(BRED4CMD_BLOCK_LINE_DOWN, true);
+    BrdView v = cur_view();
+    ASSERT_FALSE(v.has_selection);
+    ASSERT_EQ(BRD_SEL_NONE, (int)v.sel_mode);
+
+    open_text("ab\r\ncd");
+    exec(BRED4CMD_DOC_START, false);
+    exec(BRED4CMD_BLOCK_LINE_DOWN, true);
+    exec(BRED4CMD_BLOCK_CHAR_RIGHT, true);
+    v = cur_view();
+    ASSERT_TRUE(v.has_selection);
+    ASSERT_EQ(BRD_SEL_BLOCK, (int)v.sel_mode);
+    ASSERT_EQ(0, v.blk_r0);
+    ASSERT_EQ(1, v.blk_r1);
+}
+
 UTEST(Edit, ScrollbarThumbTrackUsesFullRange)
 {
     env_ensure();
@@ -1400,6 +1424,46 @@ UTEST(Edit, PasteMidLineKeepsFirstLineIndent)
     exec(BRED4CMD_UNDO, false);                  /* paste */
     ASSERT_EQ(1, g_doc->line_count);
     ASSERT_TRUE(line_is(0, "    ab"));
+}
+
+UTEST(Edit, PasteTrailingEolKeepsTailLineIndent)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("        x");
+    brd_doc_set_tab_size(g_doc, 4);
+    brd_doc_set_indent_mode(g_doc, BRD_INDENT_TABS);
+    exec(BRED4CMD_DOC_START, false);
+    fake_clip_utf8("hi\r\n");                   /* trailing EOL: 2nd line is the tail */
+
+    exec(BRED4CMD_PASTE, false);
+    ASSERT_EQ(2, g_doc->line_count);
+    ASSERT_TRUE(line_is(0, "hi"));
+    ASSERT_TRUE(line_is(1, "        x"));       /* receiver tail, not an inserted line */
+
+    exec(BRED4CMD_UNDO, false);                  /* paste is the only record */
+    ASSERT_EQ(1, g_doc->line_count);
+    ASSERT_TRUE(line_is(0, "        x"));
+    ASSERT_FALSE(brd_doc_can_undo(g_doc));
+}
+
+UTEST(Edit, PasteTrailingEolKeepsLineRemainder)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("  ab        cd");
+    brd_doc_set_tab_size(g_doc, 4);
+    brd_doc_set_indent_mode(g_doc, BRD_INDENT_TABS);
+    exec(BRED4CMD_DOC_START, false);
+    for (int i = 0; i < 4; i++) exec(BRED4CMD_CHAR_RIGHT, false);
+    fake_clip_utf8("\tzz\r\n");                 /* mid-line paste, empty last segment */
+
+    exec(BRED4CMD_PASTE, false);
+    ASSERT_EQ(2, g_doc->line_count);
+    ASSERT_TRUE(line_is(0, "  ab\tzz"));
+    ASSERT_TRUE(line_is(1, "        cd"));      /* original remainder, not converted */
+
+    exec(BRED4CMD_UNDO, false);                  /* paste is the only record */
+    ASSERT_TRUE(line_is(0, "  ab        cd"));
+    ASSERT_FALSE(brd_doc_can_undo(g_doc));
 }
 
 UTEST(Edit, PasteAutoWithoutSamplesDoesNotConvert)
