@@ -1252,6 +1252,11 @@ void win_edit_cmd_paste_ex(EditState *st, bool plain)
                         conv_r0, conv_r1);
                 win_toast_show(L"Paste: indentation conversion failed.");
             } else if (cei.is_series) {
+                /* The insert note measured the pasted rows under the clip's
+                 * own byte lengths; conversion moved them. Invalidate those
+                 * rows now: otherwise the next layout sync sees a stale
+                 * content version and drops the whole wrap layout. */
+                wrap_note_edit(st, &cei);
                 int cr = v->caret_row, cc = v->caret_col;
                 BrdView tmp = { 0 };
                 tmp.doc = doc;

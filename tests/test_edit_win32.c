@@ -1910,6 +1910,38 @@ UTEST(Edit, PasteIndentConversionUnderWrap)
     win_edit_set_wrap(g_edit, false);
 }
 
+/* The post-paste conversion changes the byte length of the receiver row
+ * without moving its cell breaks: the wrap layout measured for the insert
+ * must not keep the old row byte offsets. */
+UTEST(Edit, PasteConversionInvalidatesWrap)
+{
+    ASSERT_TRUE(env_ensure());
+    enum { FILL = 400 };
+    char *text = (char *)malloc(FILL + 6);
+    ASSERT_TRUE(text != NULL);
+    memset(text, 'a', FILL);
+    memcpy(text + FILL, "\r\n\tzz", 6);
+    open_text(text);
+    free(text);
+    brd_doc_set_tab_size(g_doc, 4);
+    brd_doc_set_indent_mode(g_doc, BRD_INDENT_AUTO);
+    win_edit_set_wrap(g_edit, true);
+    exec(BRED4CMD_DOC_START, false);
+    fake_clip_utf8("        X");
+
+    exec(BRED4CMD_PASTE, false);
+    BrdLineBytes lb = brd_doc_line_bytes(g_doc, 0);
+    ASSERT_EQ(2 + 1 + FILL, (int)lb.len);
+    ASSERT_TRUE(memcmp(lb.ptr, "\t\tX", 3) == 0);
+
+    uint32_t len = brd_doc_line_len(g_doc, 0);
+    for (uint32_t col = len - 50; col <= len; col += 7) {
+        ASSERT_EQ((int)brd_grid_cell_of_col(g_doc, 0, col),
+                  (int)win_edit_cell_of_col(g_edit, 0, col));
+    }
+    win_edit_set_wrap(g_edit, false);
+}
+
 UTEST(Edit, PasteOverSelectionConvertsInsertedLines)
 {
     ASSERT_TRUE(env_ensure());
@@ -9085,6 +9117,49 @@ UTEST(Edit, MegaConvertIndentCost)
     TIMING_ASSERT(ms < 400.0);
     ASSERT_TRUE(line_is(0, "\tx"));
     ASSERT_TRUE(line_is(LINES - 1, "\tx"));
+}
+
+UTEST(Edit, MegaPasteConversionCost)
+{
+    ASSERT_TRUE(env_ensure());
+    enum { LINES = 20000 };
+    size_t doc_n = (size_t)LINES * 6;          /* "\tline\r\n" */
+    uint8_t *doc_text = (uint8_t *)malloc(doc_n);
+    ASSERT_TRUE(doc_text != NULL);
+    for (int i = 0; i < LINES; i++)
+        memcpy(doc_text + (size_t)i * 6, "\tline\r\n", 6);
+
+    doc_free();
+    g_pool = flo_pool_create(64, test_vmem_ops());
+    g_file = brd_file_from_mem(doc_text, (uint32_t)doc_n);   /* owns it */
+    ASSERT_TRUE(g_file != NULL);
+    g_doc = brd_doc_from_file(g_file, g_pool);
+    ASSERT_TRUE(g_doc != NULL);
+    brd_cells_recompute_max(g_doc);
+    win_edit_set_doc(g_edit, g_doc);
+    if (g_edit2) win_edit_set_doc(g_edit2, g_doc);
+    brd_doc_set_tab_size(g_doc, 4);
+    brd_doc_set_indent_mode(g_doc, BRD_INDENT_AUTO);
+    win_edit_set_wrap(g_edit, true);
+    exec(BRED4CMD_DOC_START, false);
+
+    size_t clip_n = (size_t)LINES * 9;         /* "    line\r\n" */
+    uint8_t *clip = (uint8_t *)malloc(clip_n);
+    ASSERT_TRUE(clip != NULL);
+    for (int i = 0; i < LINES; i++)
+        memcpy(clip + (size_t)i * 9, "    line\r\n", 9);
+    win_edit_use_fake_clipboard(clip, (uint32_t)clip_n);
+    free(clip);
+
+    LARGE_INTEGER t0 = qpc_now();
+    exec(BRED4CMD_PASTE, false);
+    double ms = qpc_ms_since(t0);
+    printf("paste %d lines + indent conversion under wrap: %.1f ms\n",
+           (int)LINES, ms);
+    TIMING_ASSERT(ms < 300.0);
+    ASSERT_TRUE(line_is(0, "\tline"));
+    ASSERT_TRUE(line_is(LINES - 1, "\tline"));
+    win_edit_set_wrap(g_edit, false);
 }
 
 UTEST_STATE();
