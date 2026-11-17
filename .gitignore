@@ -1,0 +1,46 @@
+# Build output and local caches
+build/
+Testing/
+logs/
+temp/
+editors/
+out/
+.cache/
+.serena/
+.zcode/
+
+# Visual Studio / MSBuild
+.vs/
+*.user
+*.suo
+*.sdf
+*.opensdf
+*.aps
+*.tlog
+*.lastbuildstate
+*.obj
+*.pdb
+*.ilk
+*.iobj
+*.ipdb
+*.res
+*.exe
+*.dll
+*.lib
+*.exp
+
+# CMake
+CMakeCache.txt
+CMakeFiles/
+cmake_install.cmake
+compile_commands.json
+
+# Logs
+*.log
+
+# SVN working-copy metadata (the project has moved to git)
+.svn/
+
+# Patch leftovers
+*.orig
+*.rej
