@@ -59,3 +59,9 @@
 **Тесты.** Три core-теста строили путь к ассетам через литеральный backslash (`"%s\\%s"`), который на macOS не разделитель: `test_brd_detect`, `test_brd_snapshot`, `test_brd_doc_stress` переведены на `/` (MSVC `fopen` принимает). CI run 44168359536 на arm64, `hw.pagesize` 16384: Configure/Build/Test зелёные — 35 записей (31 core fast, 3 policy, glyph, slow stress), perf исключён. Windows: `gate.bat` — 52/52 + perf 3/3; `test_brd_detect` 28/28, `test_brd_snapshot` 8/8.
 
 **Что осталось.** GUI на macOS не портирован (Win32/D2D-слой вне таргета); `-Werror` на clang не включён — сначала чистка предупреждений; mac-специфика — `memo/facts-macos.md`.
+
+## 2026-11-18 — handoff состояния; macOS заморожен
+
+**Handoff.** `docs/notes/handoff_state_2026-11-18.md`: что готово (Т14 clipboard, Convert Indentation, Trim Trailing Whitespace, paste-wrap-инвалидация, memo по машинам, macOS core-target), инварианты line-команд и wrap-инвалидации, точки в дереве, зафиксированные решения, остаток (ручная UI-приёмка, мультикурсор/Classic, тёмная тема, Release/ASan по указанию), команды верификации и состояние git. HEAD `c96a0db`, дерево было чистое.
+
+**macOS заморожен.** Решение автора 18.11: линию macOS дальше не трогаем. Портативная сборка ядра и CI `macos-core` остаются как есть; падение этого workflow не блокирует Windows-работу и не чинится без нового решения. GUI на macOS не портирован.
