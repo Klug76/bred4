@@ -1,0 +1,17 @@
+# aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa Automatically abort script on errors
+option batch abort
+option confirm off
+# Connect to the deployment server
+open sftp://user@example.com/ -hostkey="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAISampleHostKey"
+# Upload the WebGL build
+lcd C:\work\sample_project\build\
+cd /var/www/example.com/bin/webgl/
+put *.*
+call mv -f /var/www/example.com/bin/webgl/index.html.tmp /var/www/example.com/bin/webgl/index.html
+# Upload the template data
+lcd C:\work\sample_project\build\TemplateData\
+cd /var/www/example.com/bin/TemplateData/
+put *.*
+# Mirror the whole build directory
+synchronize remote C:\work\sample_project\build /var/www/example.com/bin/mirror/
+exit
