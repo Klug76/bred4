@@ -3414,6 +3414,91 @@ UTEST_F(DocFixture, EveryOpTypeUndoRedoRoundTrips)
     }
 }
 
+UTEST_F(DocFixture, IndentStyleReportsAutoSamples)
+{
+    BrdDoc *doc = utest_fixture->doc;
+    bool spaces = false;
+    brd_doc_set_indent_mode(doc, BRD_INDENT_AUTO);
+    ASSERT_FALSE(brd_doc_indent_style(doc, 0, &spaces));
+
+    BrdEditInfo ei;
+    int nr = 0, nc = 0;
+    ASSERT_TRUE(brd_doc_insert_bytes(doc, 0, 0, (const uint8_t *)"    a", 5,
+                                     &ei, &nr, &nc));
+    ASSERT_TRUE(brd_doc_indent_style(doc, 0, &spaces));
+    ASSERT_TRUE(spaces);
+
+    ASSERT_TRUE(brd_doc_enter(doc, 0, 5, &ei, &nr, &nc));
+    ASSERT_TRUE(brd_doc_insert_bytes(doc, 1, 0, (const uint8_t *)"\tb", 2,
+                                     &ei, &nr, &nc));
+    ASSERT_TRUE(brd_doc_indent_style(doc, 0, &spaces));
+    ASSERT_FALSE(spaces);
+
+    brd_doc_set_indent_mode(doc, BRD_INDENT_SPACES);
+    ASSERT_TRUE(brd_doc_indent_style(doc, 0, &spaces));
+    ASSERT_TRUE(spaces);
+    brd_doc_set_indent_mode(doc, BRD_INDENT_TABS);
+    ASSERT_TRUE(brd_doc_indent_style(doc, 0, &spaces));
+    ASSERT_FALSE(spaces);
+}
+
+UTEST_F(DocFixture, ConvertIndentRowsToSpacesAndTabs)
+{
+    static const char *base = "  a\r\n\tb\r\n    c\r\n  \t d\r\n   \r\nq";
+    BrdFile *file = NULL;
+    BrdDoc *doc = open_doc(utest_fixture->pool, base, &file);
+    ASSERT_TRUE(doc != NULL);
+    brd_doc_set_tab_size(doc, 4);
+
+    BrdEditInfo ei;
+    ASSERT_TRUE(brd_doc_convert_indent(doc, 0, 5, true, 0, 0, &ei));
+    ASSERT_TRUE(ei.is_series);
+    ASSERT_TRUE(line_eq(doc, 0, "  a"));
+    ASSERT_TRUE(line_eq(doc, 1, "    b"));
+    ASSERT_TRUE(line_eq(doc, 2, "    c"));
+    ASSERT_TRUE(line_eq(doc, 3, "     d"));
+    ASSERT_TRUE(line_eq(doc, 4, "   "));
+    ASSERT_TRUE(line_eq(doc, 5, "q"));
+
+    int nr = 0, nc = 0;
+    ASSERT_TRUE(brd_doc_undo(doc, &ei, &nr, &nc, NULL, NULL, NULL));
+    ASSERT_TRUE(doc_bytes_eq(doc, base));
+    ASSERT_TRUE(brd_doc_redo(doc, &ei, &nr, &nc, NULL, NULL, NULL));
+    ASSERT_TRUE(line_eq(doc, 1, "    b"));
+    ASSERT_TRUE(line_eq(doc, 3, "     d"));
+    ASSERT_TRUE(brd_doc_undo(doc, &ei, &nr, &nc, NULL, NULL, NULL));
+    ASSERT_TRUE(doc_bytes_eq(doc, base));
+
+    ASSERT_TRUE(brd_doc_convert_indent(doc, 0, 5, false, 0, 0, &ei));
+    ASSERT_TRUE(ei.is_series);
+    ASSERT_TRUE(line_eq(doc, 0, "  a"));
+    ASSERT_TRUE(line_eq(doc, 1, "\tb"));
+    ASSERT_TRUE(line_eq(doc, 2, "\tc"));
+    ASSERT_TRUE(line_eq(doc, 3, "\t d"));
+    ASSERT_TRUE(line_eq(doc, 4, "   "));
+
+    ASSERT_TRUE(brd_doc_undo(doc, &ei, &nr, &nc, NULL, NULL, NULL));
+    ASSERT_TRUE(doc_bytes_eq(doc, base));
+
+    brd_doc_close(doc);
+    brd_file_close(file);
+}
+
+UTEST_F(DocFixture, ConvertIndentNoChangeIsNotAnUndoRecord)
+{
+    static const char *base = "q\r\n  w";
+    BrdFile *file = NULL;
+    BrdDoc *doc = open_doc(utest_fixture->pool, base, &file);
+    ASSERT_TRUE(doc != NULL);
+    BrdEditInfo ei;
+    ASSERT_TRUE(brd_doc_convert_indent(doc, 0, 1, true, 0, 0, &ei));
+    ASSERT_FALSE(ei.is_series);
+    ASSERT_FALSE(brd_doc_can_undo(doc));
+    ASSERT_TRUE(doc_bytes_eq(doc, base));
+    brd_doc_close(doc);
+    brd_file_close(file);
+}
+
 UTEST_F(DocFixture, IndentWithSpacesUndoesExactBytes)
 {
     BrdDoc *doc = utest_fixture->doc;

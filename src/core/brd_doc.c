@@ -420,11 +420,15 @@ static int leading_indent_kind(const uint8_t *p, uint32_t len)
     return 1;
 }
 
-bool brd_doc_indent_spaces(BrdDoc *doc, int row)
+bool brd_doc_indent_style(BrdDoc *doc, int row, bool *out_spaces)
 {
+    if (out_spaces) *out_spaces = false;
     if (!doc) return false;
-    if (doc->indent_mode == BRD_INDENT_SPACES) return true;
-    if (doc->indent_mode == BRD_INDENT_TABS) return false;
+    if (doc->indent_mode == BRD_INDENT_SPACES) {
+        if (out_spaces) *out_spaces = true;
+        return true;
+    }
+    if (doc->indent_mode == BRD_INDENT_TABS) return true;
     if (row < 0 || row >= doc->line_count) return false;
     int spaces = 0, tabs = 0;
     for (int r = row - 1; r <= row + 1; r++) {
@@ -441,7 +445,16 @@ bool brd_doc_indent_spaces(BrdDoc *doc, int row)
         if (kind == 1) spaces++;
         else if (kind == 2) tabs++;
     }
-    return spaces > tabs;
+    if (spaces == 0 && tabs == 0) return false;
+    if (out_spaces) *out_spaces = spaces > tabs;
+    return true;
+}
+
+bool brd_doc_indent_spaces(BrdDoc *doc, int row)
+{
+    bool spaces = false;
+    if (!brd_doc_indent_style(doc, row, &spaces)) return false;
+    return spaces;
 }
 
 /* Rebase row indices that point into the line array after a structural

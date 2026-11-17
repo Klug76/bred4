@@ -692,7 +692,9 @@ triple-quote и `meta.member.access` на `.upper()`); Debug-профиль 157 
   мега-строках (`brd_grid_line_cells_bounded`, vspace-пути, doc-правки без
   полного прохода); визуальная колонка статус-бара для cell-first; `BRD_TAB_SIZE`
   в `brd_word`. Sibling intra-клетка сохраняется, если правка не затрагивает
-  строку каретки (правка той же строки по-прежнему снимает клетку); тестовые
+  строку каретки (правка той же строки по-прежнему снимает клетку; решение
+  автора 2026-11-17 — оставить как есть: при F6 каретка остаётся в табе);
+  тестовые
   пробелы закрыты — render vspace/overwrite, collect диалога, perf смены tab
   size на мега-строке. Детали — plan_vspace_tabs, «После E5 — аудит E1–E4».
 - Convert indentation (меню, backlog): Edit → Convert Indentation → To Spaces /
@@ -704,19 +706,24 @@ triple-quote и `meta.member.access` на `.upper()`); Debug-профиль 157 
   vspace/wrap. Открыто: место в меню (Edit/Tools), scope (selection/doc), цель —
   `doc->tab_size` или per-type значение, поведение смешанных пробельно-табовых
   прогонов.
-- Paste: нормализация отступов (следующий этап после E5, отдельно от Convert
-  indentation): после успешной вставки ведущий пробельный прогон вставленных
+- Paste: нормализация отступов — **закрыто 2026-11-17** (отдельно от Convert
+  indentation). После успешной вставки ведущий пробельный прогон вставленных
   строк приводится к эффективному стилю документа. Целевой стиль фиксируется
-  **до** вставки (`indent_mode`; Auto — `brd_doc_indent_spaces` по строке-
-  приёмнику), Auto без непустых образцов — не конвертировать. Область — только
+  **до** вставки (`brd_doc_indent_style`: explicit mode, иначе Auto по строке-
+  приёмнику; Auto без непустых образцов — не конвертировать). Область — только
   строки, которые после вставки начинаются с col 0 (первая — если вставка была
-  в col 0); внутристрочное выравнивание не трогать; исходные табы считать по
-  `doc->tab_size` (исходного размера в клипборде нет). Вставка остаётся первой
+  в col 0); внутристрочное выравнивание и whitespace-only строки не трогаются;
+  исходные табы считаются по `doc->tab_size`. Вставка остаётся первой
   undo-записью, конвертация — второй (нет отличий — нет записи); отказ
-  конвертации после вставки — multi-step-конвенция. Общий core-примитив с Convert
-  indentation; `brd_doc_replace_series` не подходит (требует одинаковый
-  `new_len`). Тесты: paste в пробельный/табовый документ и обратно, первая строка
-  в середине строки, selection, vspace-паддинг, wrap, две undo/redo, sibling.
+  конвертации после вставки — multi-step-конвенция (вставка остаётся, тост).
+  Реализация: общий core-примитив `brd_doc_convert_indent` поверх
+  `brd_doc_replace_spans` (разные `new_len`/байты на строку, одна series-запись);
+  он же пойдёт в Convert indentation. Тесты: `Edit.PasteSpacesIntoAutoTabs*`,
+  `PasteTabsIntoAutoSpaces*`, `PasteMidLineKeepsFirstLineIndent`,
+  `PasteAutoWithoutSamplesDoesNotConvert`, `PasteOverSelection*`,
+  `PasteAtVirtualCell*`, `PasteIndentConversionUnderWrap`,
+  `PasteIndentConversionMapsSiblingCaret`; core `ConvertIndent*`,
+  `IndentStyleReportsAutoSamples`.
 - Overwrite-каретка в CJK/emoji (наблюдение 17.11): сейчас в vspace+overwrite
   внутри wide-кластера блок рисуется на одну клетку (как intra-tab), на границе —
   на весь кластер. Альтернатива для решения автора: блок на весь кластер +
