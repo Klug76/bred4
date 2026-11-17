@@ -920,6 +920,9 @@ static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         case IDM_EDIT_CUT:        active_pane_command(BRED4CMD_CUT);        break;
         case IDM_EDIT_COPY:       active_pane_command(BRED4CMD_COPY);       break;
         case IDM_EDIT_PASTE:      active_pane_command(BRED4CMD_PASTE);      break;
+        case IDM_EDIT_PASTE_PLAIN:
+            active_pane_command(BRED4CMD_PASTE_PLAIN);
+            break;
         case IDM_EDIT_DELETE:     active_pane_command(BRED4CMD_DELETE_FWD); break;
         case IDM_EDIT_SELECT_ALL: active_pane_command(BRED4CMD_SELECT_ALL); break;
         case IDM_SEARCH_NEXT_UNDECODABLE:

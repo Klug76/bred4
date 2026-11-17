@@ -1471,6 +1471,9 @@ void edit_exec(EditState *st, WinEditCmd cmd, bool extend)
     case BRED4CMD_PASTE:
         win_edit_cmd_paste(st);
         return;
+    case BRED4CMD_PASTE_PLAIN:
+        win_edit_cmd_paste_ex(st, true);
+        return;
     case BRED4CMD_SCROLL_LINE_UP:
         scroll_to_rows(st, st->view.v_scroll - 1);
         return;
@@ -1504,6 +1507,7 @@ static const struct { UINT vk; WORD mods; WinEditCmd cmd; } k_hotkeys[] = {
     { 'C', HKMOD_CTRL,               BRED4CMD_COPY },
     { 'X', HKMOD_CTRL,               BRED4CMD_CUT },
     { 'V', HKMOD_CTRL,               BRED4CMD_PASTE },
+    { 'V', HKMOD_CTRL | HKMOD_SHIFT, BRED4CMD_PASTE_PLAIN },
     { VK_DELETE, HKMOD_SHIFT,        BRED4CMD_CUT },
     { VK_INSERT, HKMOD_CTRL,         BRED4CMD_COPY },
     { VK_INSERT, HKMOD_SHIFT,        BRED4CMD_PASTE },

@@ -1,4 +1,5 @@
 #include "win_edit_internal.h"
+#include "core/brd_eaw.h"
 
 /* BLOCK (cell-rectangle) geometry and edits. A rectangle is only cells in
  * BrdView.blk_*; byte spans are derived per row on demand, so tabs and
@@ -220,7 +221,7 @@ static bool block_row_span(EditState *st, int row, uint32_t c0, uint32_t c1,
     uint32_t last_cell_end = 0;
 
     if (known && c0 >= cells) {
-        if (!replace || (payload_len == 0 && c0 == cells)) return true;
+        if (!replace || payload_len == 0) return true;
         uint32_t pad = c0 - cells;
         bool ok = bb_spaces(&nb, pad)
                && bb_add(&nb, payload, payload_len)
@@ -310,13 +311,16 @@ typedef struct {
 static bool block_build_spans(EditState *st, int r0, int r1,
                               uint32_t c0, uint32_t c1,
                               bool replace, const uint8_t *payload,
-                              uint32_t payload_len, const bool *row_mask,
-                              SpanSet *set)
+                              uint32_t payload_len,
+                              const uint8_t *const *row_payload,
+                              const uint32_t *row_lens,
+                              const bool *row_mask, SpanSet *set)
 {
     for (int r = r0; r <= r1; r++) {
         if (row_mask && !row_mask[r - r0]) continue;
-        if (!block_row_span(st, r, c0, c1, replace, payload, payload_len,
-                            set))
+        const uint8_t *pl = row_payload ? row_payload[r - r0] : payload;
+        uint32_t pl_len = row_lens ? row_lens[r - r0] : payload_len;
+        if (!block_row_span(st, r, c0, c1, replace, pl, pl_len, set))
             return false;
     }
     return true;
@@ -325,15 +329,18 @@ static bool block_build_spans(EditState *st, int r0, int r1,
 static bool block_apply(EditState *st, int r0, int r1,
                         uint32_t c0, uint32_t c1,
                         bool replace, const uint8_t *payload,
-                        uint32_t payload_len, const bool *row_mask,
-                        BlockEdit *out)
+                        uint32_t payload_len,
+                        const uint8_t *const *row_payload,
+                        const uint32_t *row_lens,
+                        const bool *row_mask, BlockEdit *out)
 {
     SpanSet set = {0};
     memset(out, 0, sizeof *out);
     BrdDoc *doc = st->view.doc;
     if (!doc) return false;
     if (!block_build_spans(st, r0, r1, c0, c1, replace, payload,
-                           payload_len, row_mask, &set)) {
+                           payload_len, row_payload, row_lens,
+                           row_mask, &set)) {
         span_set_free(&set);
         return false;
     }
@@ -454,8 +461,8 @@ bool win_block_copy_text(EditState *st, uint8_t **out, uint32_t *out_len)
                 if (known && ce > cells) ce = cells;
                 if (ce <= cs) break;
                 bool full = cs == cl_start && ce == cl_end;
-                bool spaces = cl->kind == BRD_CLUSTER_TAB
-                           || (cl->cells > 1 && !full);
+                bool spaces = !full
+                           && (cl->kind == BRD_CLUSTER_TAB || cl->cells > 1);
                 if (spaces) {
                     if (!bb_spaces(&b, ce - cs)) goto oom;
                 } else if (!bb_add(&b, lb.ptr + cl->byte_off, cl->byte_len)) {
@@ -465,7 +472,8 @@ bool win_block_copy_text(EditState *st, uint8_t **out, uint32_t *out_len)
                 if (ce >= c1) break;
             }
         }
-        if (pos < c1 && !bb_spaces(&b, c1 - pos)) goto oom;
+        if (pos < c1 && st->view.vspace && !bb_spaces(&b, c1 - pos))
+            goto oom;
         if (r < r1 && !bb_eol(&b, doc->paste_eol)) goto oom;
     }
     if (b.len > UINT32_MAX) {
@@ -488,7 +496,8 @@ bool win_block_delete(EditState *st)
     int r0 = v->blk_r0, r1 = v->blk_r1;
     uint32_t c0 = (uint32_t)v->blk_c0, c1 = (uint32_t)v->blk_c1;
     BlockEdit be;
-    if (!block_apply(st, r0, r1, c0, c1, false, NULL, 0, NULL, &be))
+    if (!block_apply(st, r0, r1, c0, c1, false, NULL, 0,
+                     NULL, NULL, NULL, &be))
         return false;
     block_commit(st, &be, r0, (int32_t)c0);
     return true;
@@ -502,7 +511,8 @@ bool win_block_replace(EditState *st, const uint8_t *payload, uint32_t len)
     int r0 = v->blk_r0, r1 = v->blk_r1;
     uint32_t c0 = (uint32_t)v->blk_c0, c1 = (uint32_t)v->blk_c1;
     BlockEdit be;
-    if (!block_apply(st, r0, r1, c0, c1, true, payload, len, NULL, &be))
+    if (!block_apply(st, r0, r1, c0, c1, true, payload, len,
+                     NULL, NULL, NULL, &be))
         return false;
     block_commit(st, &be, r0, (int32_t)c0);
     return true;
@@ -609,7 +619,7 @@ static bool block_outdent_left(EditState *st, uint32_t c0, int r0, int r1)
 
     BlockEdit be;
     bool ok = block_apply(st, r0, r1, target, c0, false, NULL, 0,
-                          mask, &be);
+                          NULL, NULL, mask, &be);
     free(mask);
     if (!ok) return false;
     if (!be.changed) return false;
@@ -670,4 +680,200 @@ bool win_block_tab(EditState *st, bool outdent)
         return ok;
     }
     return win_block_replace(st, (const uint8_t *)"\t", 1);
+}
+
+/* Cells taken by `len` payload bytes starting at `start_cell` (tab stops
+ * are relative to the insertion column). */
+static uint32_t paste_cells_from(uint32_t start_cell, const uint8_t *p,
+                                 uint32_t len, int tab_size)
+{
+    if (tab_size < 1) tab_size = 1;
+    uint32_t cell = start_cell;
+    uint32_t off = 0;
+    while (off < len) {
+        uint32_t cp = brd_sesc_cp_at(p + off, len - off);
+        uint32_t n  = brd_sesc_seq_len(p + off, len - off);
+        if (!n) n = 1;
+        off += n;
+        if (cp == '\t')
+            cell += (uint32_t)tab_size - cell % (uint32_t)tab_size;
+        else
+            cell += brd_eaw_cells(cp);
+    }
+    return cell;
+}
+
+/* brd_doc_insert_block blob for nrows clip lines with pad_first spaces on
+ * the first one; the last piece has no EOL (the receiver keeps its tail). */
+static uint8_t *paste_rows_blob(const uint8_t *const *rows,
+                                const uint32_t *lens, int nrows,
+                                BrdEol eol, uint32_t pad_first,
+                                uint32_t *out_len)
+{
+    uint64_t total = 4 + pad_first;
+    for (int i = 0; i < nrows; i++) total += 5 + lens[i];
+    if (total > UINT32_MAX) return NULL;
+    uint8_t *blob = (uint8_t *)malloc((size_t)total);
+    if (!blob) {
+        brd_oom_report("malloc", "win_edit.paste.rows", (size_t)total, NULL);
+        return NULL;
+    }
+    uint8_t *p = blob;
+    uint32_t count = (uint32_t)nrows;
+    *p++ = (uint8_t)count;
+    *p++ = (uint8_t)(count >> 8);
+    *p++ = (uint8_t)(count >> 16);
+    *p++ = (uint8_t)(count >> 24);
+    for (int i = 0; i < nrows; i++) {
+        uint32_t add = i == 0 ? pad_first : 0;
+        uint32_t sl = lens[i] + add;
+        *p++ = (uint8_t)sl;
+        *p++ = (uint8_t)(sl >> 8);
+        *p++ = (uint8_t)(sl >> 16);
+        *p++ = (uint8_t)(sl >> 24);
+        if (add) {
+            memset(p, ' ', add);
+            p += add;
+        }
+        if (lens[i]) memcpy(p, rows[i], lens[i]);
+        p += lens[i];
+        *p++ = i + 1 < nrows ? (uint8_t)eol : (uint8_t)BRD_EOL_NONE;
+    }
+    *out_len = (uint32_t)(p - blob);
+    return blob;
+}
+
+/* Paste clip lines over a BLOCK rectangle.
+ *
+ * nrows == M (or nrows == 1) replaces the rectangle row by row. Otherwise
+ * (or force_full) every one of the M rectangle rows receives the whole
+ * fragment, growing the document by (nrows-1)*M lines — the VS Code
+ * multi-cursor behavior; the classic rectangle model is backlog. */
+bool win_block_paste_rows(EditState *st, const uint8_t *const *rows,
+                          const uint32_t *row_lens, int nrows,
+                          bool force_full)
+{
+    BrdView *v = &st->view;
+    BrdDoc *doc = v->doc;
+    if (!doc || v->sel_mode != BRD_SEL_BLOCK || !v->has_selection)
+        return false;
+    if (nrows < 1 || !rows || !row_lens) return false;
+    int r0 = v->blk_r0, r1 = v->blk_r1;
+    uint32_t c0 = (uint32_t)v->blk_c0, c1 = (uint32_t)v->blk_c1;
+    if (r0 < 0) r0 = 0;
+    if (r1 >= doc->line_count) r1 = doc->line_count - 1;
+    if (r0 > r1 || c1 <= c0) return false;
+
+    int m = r1 - r0 + 1;
+    int active_row = v->caret_row;
+    if (active_row < r0) active_row = r0;
+    if (active_row > r1) active_row = r1;
+
+    bool dup = force_full || (nrows > 1 && nrows != m);
+    if (!dup) {
+        const uint8_t *payload = NULL;
+        uint32_t payload_len = 0;
+        const uint8_t *const *row_payload = NULL;
+        const uint32_t *row_lens_src = NULL;
+        if (nrows == m) {
+            row_payload = rows;
+            row_lens_src = row_lens;
+        } else {
+            payload = rows[0];
+            payload_len = row_lens[0];
+        }
+        BlockEdit be;
+        if (!block_apply(st, r0, r1, c0, c1, true, payload, payload_len,
+                         row_payload, row_lens_src, NULL, &be))
+            return false;
+
+        const uint8_t *pl = row_payload ? row_payload[active_row - r0]
+                                        : payload;
+        uint32_t pl_len = row_lens_src ? row_lens_src[active_row - r0]
+                                       : payload_len;
+        uint32_t end_cell = paste_cells_from(c0, pl, pl_len, doc->tab_size);
+        block_finish(st, active_row, (int32_t)end_cell);
+        if (be.changed) {
+            BrdOpSelSnap post = sel_snap_of(st);
+            brd_doc_group_post_sel(doc, &post);
+            win_edit_notify_doc_changed(st, &be.ei);
+        }
+        return true;
+    }
+
+    BrdOpSelSnap pre = sel_snap_of(st);
+    brd_doc_begin_group_pre(doc, &pre);
+
+    BlockEdit be;
+    if (!block_apply(st, r0, r1, c0, c1, false, NULL, 0,
+                     NULL, NULL, NULL, &be)) {
+        brd_doc_end_group(doc);
+        return false;
+    }
+
+    BrdEditInfo *ins = (BrdEditInfo *)calloc((size_t)m, sizeof *ins);
+    if (!ins) {
+        brd_oom_report("malloc", "win_block.paste.ins",
+                       (size_t)m * sizeof *ins, NULL);
+        brd_doc_end_group(doc);
+        return false;
+    }
+
+    int ins_count = 0;
+    int caret_col = 0;
+    bool caret_set = false;
+    for (int r = r1; r >= r0; r--) {
+        uint32_t cells = 0;
+        row_cells(doc, r, &cells);
+        uint32_t pad = c0 > cells ? c0 - cells : 0;
+        uint32_t ins_col = brd_grid_col_of_cell(doc, r, (int32_t)c0);
+        uint32_t blob_len = 0;
+        uint8_t *blob = paste_rows_blob(rows, row_lens, nrows,
+                                        doc->paste_eol, pad, &blob_len);
+        if (!blob) {
+            brd_doc_end_group(doc);
+            free(ins);
+            return false;
+        }
+        BrdEditInfo ei;
+        int nr = r, nc = (int)ins_col;
+        bool ok = brd_doc_insert_block(doc, r, ins_col, blob, blob_len,
+                                       &ei, &nr, &nc);
+        free(blob);
+        if (!ok) {
+            brd_doc_end_group(doc);
+            free(ins);
+            return false;
+        }
+        ins[ins_count++] = ei;
+        if (r == active_row) {
+            caret_col = nrows > 1 ? (int)row_lens[nrows - 1]
+                                  : (int)(ins_col + pad + row_lens[0]);
+            caret_set = true;
+        }
+    }
+    brd_doc_end_group(doc);
+
+    for (int i = 0; i + 1 < ins_count; i++) ins[i].next = &ins[i + 1];
+    const BrdEditInfo *chain = NULL;
+    if (be.changed) {
+        be.ei.next = ins_count ? &ins[0] : NULL;
+        chain = &be.ei;
+    } else if (ins_count) {
+        chain = &ins[0];
+    }
+
+    drop_block(st);
+    if (caret_set) {
+        int cr = active_row + (active_row - r0 + 1) * (nrows - 1);
+        set_caret(st, cr, caret_col, true);
+        finish_caret(st);
+    }
+    {
+        BrdOpSelSnap post = sel_snap_of(st);
+        brd_doc_group_post_sel(doc, &post);
+    }
+    if (chain) win_edit_notify_doc_changed(st, chain);
+    free(ins);
+    return true;
 }

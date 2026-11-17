@@ -1129,6 +1129,14 @@ void restore_sel_state(EditState *st, const BrdOpSelSnap *src)
     WinSelSnap s = snap_decode(src);
     v->has_selection = true;
     if (s.is_block) {
+        /* BLOCK cannot exist under wrap: keep the caret, drop the block */
+        if (v->wrap) {
+            v->has_selection = false;
+            set_caret(st, s.caret_row, s.caret_col, true);
+            v->caret_affinity = s.caret_affinity == BRD_WRAP_AFFINITY_END
+                ? BRD_WRAP_AFFINITY_END : BRD_WRAP_AFFINITY_START;
+            return;
+        }
         bool caret_at_tl = s.caret_row == s.blk_r0 &&
                            s.caret_cell == s.blk_c0;
         bool caret_at_tr = s.caret_row == s.blk_r0 &&
