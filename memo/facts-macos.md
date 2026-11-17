@@ -39,3 +39,5 @@ ctest --test-dir build -LE perf --output-on-failure
 
 - **Git-процесс (пожелание пользователя):** коммиты пушить в origin сразу после создания, в ответах не предлагать и не обсуждать push; сообщения коммитов — на английском (AGENTS.md). Identity: `user.name` = `user.email` = `oleg.bulychov@gmail.com` (глобально на Mac — как в истории репо с Windows).
 
+- **macOS GUI (M9, линия возобновлена):** заморозка из `handoff_state_2026-11-18.md` снята решением автора 18.11 (Mac-сессия). Стек: Swift + AppKit + CoreText (выбор автора; ObjC/SwiftUI/сторонние тулкиты отвергнуты — мотивация в плане). План — `docs/notes/plan_macos_ui_2026-11-18.md` (карта соответствия Win32→macOS, рецепт CoreText-рендера, этапы M9.0–M9.8, риски). Правила линии: весь mac-код только в `src/platform/mac/`, Windows-файлы не трогать, рендер без C-vtable, первый шаг — спайк смешанной сборки CMake+Swift (M9.0.1).
+
