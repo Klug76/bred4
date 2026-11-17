@@ -380,10 +380,12 @@ bool brd_doc_indent_range(BrdDoc *doc, int r0, int r1, bool outdent,
 bool brd_doc_indent_style(BrdDoc *doc, int row, bool *out_spaces);
 
 /* Convert the leading spaces/tabs run of rows [r0, r1] to spaces or tabs
- * as ONE series edit (one undo record). Empty and whitespace-only lines
- * are left alone. Returns true when the call succeeded, with ei->is_series
- * false when no row differed; false only on an invalid range or OOM. */
+ * as ONE series edit (one undo record). Empty lines are left alone;
+ * whitespace-only lines too unless include_ws_only. Returns true when the
+ * call succeeded, with ei->is_series false when no row differed; false
+ * only on an invalid range or OOM. */
 bool brd_doc_convert_indent(BrdDoc *doc, int r0, int r1, bool to_spaces,
+                            bool include_ws_only,
                             int caret_row, int caret_col,
                             BrdEditInfo *ei);
 

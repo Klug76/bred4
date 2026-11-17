@@ -462,6 +462,7 @@ bool brd_doc_replace_spans(BrdDoc *doc,
 }
 
 bool brd_doc_convert_indent(BrdDoc *doc, int r0, int r1, bool to_spaces,
+                            bool include_ws_only,
                             int caret_row, int caret_col,
                             BrdEditInfo *ei)
 {
@@ -482,7 +483,7 @@ bool brd_doc_convert_indent(BrdDoc *doc, int r0, int r1, bool to_spaces,
         uint32_t cells = 0;
         uint32_t run = brd_doc_leading_ws(doc, r, NULL, 0, &cells);
         if (run == 0 || cells == 0) continue;
-        if (run == brd_doc_line_len(doc, r)) continue;
+        if (!include_ws_only && run == brd_doc_line_len(doc, r)) continue;
 
         uint32_t out_len = to_spaces
             ? cells

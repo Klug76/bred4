@@ -8831,6 +8831,262 @@ UTEST(Edit, PasteIndentConversionMapsSiblingCaret)
     ASSERT_EQ(6, v.caret_col);
 }
 
+/* ── Convert Indentation (Edit menu) ───────────────────────────────── */
+
+UTEST(Edit, ConvertIndentWholeDocToSpaces)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("  a\r\n\tb\r\n   \r\nq");
+    brd_doc_set_tab_size(g_doc, 4);
+    win_edit_set_wrap(g_edit, false);
+    exec(BRED4CMD_DOC_START, false);
+
+    exec(BRED4CMD_CONVERT_SPACES, false);
+    ASSERT_TRUE(line_is(0, "  a"));
+    ASSERT_TRUE(line_is(1, "    b"));
+    ASSERT_TRUE(line_is(2, "   "));
+    ASSERT_TRUE(line_is(3, "q"));
+    BrdView v = cur_view();
+    ASSERT_FALSE(v.has_selection);
+    ASSERT_EQ(0, v.caret_row);
+    ASSERT_EQ(0, v.caret_col);
+
+    exec(BRED4CMD_UNDO, false);
+    ASSERT_TRUE(line_is(1, "\tb"));
+    ASSERT_FALSE(brd_doc_can_undo(g_doc));
+    exec(BRED4CMD_REDO, false);
+    ASSERT_TRUE(line_is(1, "    b"));
+}
+
+UTEST(Edit, ConvertIndentSelectionToTabs)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("    keep\r\n    one\r\n    two\r\n    tail");
+    brd_doc_set_tab_size(g_doc, 4);
+    win_edit_set_wrap(g_edit, false);
+    win_edit_debug_set_selection(g_edit, 1, 4, 2, 4);
+
+    exec(BRED4CMD_CONVERT_TABS, false);
+    ASSERT_TRUE(line_is(0, "    keep"));
+    ASSERT_TRUE(line_is(1, "\tone"));
+    ASSERT_TRUE(line_is(2, "\ttwo"));
+    ASSERT_TRUE(line_is(3, "    tail"));
+
+    BrdView v = cur_view();
+    ASSERT_TRUE(v.has_selection);
+    ASSERT_EQ((int)BRD_SEL_STREAM, (int)v.sel_mode);
+    ASSERT_EQ(1, v.sel_row0);
+    ASSERT_EQ(1, v.sel_col0);
+    ASSERT_EQ(2, v.sel_row1);
+    ASSERT_EQ(1, v.sel_col1);
+    ASSERT_EQ(2, v.caret_row);
+    ASSERT_EQ(1, v.caret_col);
+
+    exec(BRED4CMD_UNDO, false);
+    ASSERT_TRUE(line_is(1, "    one"));
+    ASSERT_TRUE(line_is(2, "    two"));
+    v = cur_view();
+    ASSERT_TRUE(v.has_selection);
+    ASSERT_EQ(4, v.sel_col0);
+    ASSERT_EQ(4, v.sel_col1);
+    ASSERT_EQ(2, v.caret_row);
+    ASSERT_EQ(4, v.caret_col);
+}
+
+UTEST(Edit, ConvertIndentSelectionEndingAtCol0)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("    a\r\n    b\r\n    c");
+    brd_doc_set_tab_size(g_doc, 4);
+    win_edit_set_wrap(g_edit, false);
+    win_edit_debug_set_selection(g_edit, 0, 4, 2, 0);
+
+    exec(BRED4CMD_CONVERT_TABS, false);
+    ASSERT_TRUE(line_is(0, "\ta"));
+    ASSERT_TRUE(line_is(1, "\tb"));
+    ASSERT_TRUE(line_is(2, "    c"));
+}
+
+UTEST(Edit, ConvertIndentNoChangeIsNoop)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("  a\r\n  b");
+    brd_doc_set_tab_size(g_doc, 4);
+    win_edit_set_wrap(g_edit, false);
+    ASSERT_FALSE(brd_doc_can_undo(g_doc));
+
+    exec(BRED4CMD_CONVERT_SPACES, false);
+    ASSERT_FALSE(brd_doc_can_undo(g_doc));
+    ASSERT_TRUE(line_is(0, "  a"));
+    ASSERT_TRUE(line_is(1, "  b"));
+}
+
+UTEST(Edit, ConvertIndentWhitespaceOnlyRows)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("      \r\n\t\r\n      x");
+    brd_doc_set_tab_size(g_doc, 4);
+    win_edit_set_wrap(g_edit, false);
+
+    exec(BRED4CMD_CONVERT_TABS, false);
+    ASSERT_TRUE(line_is(0, "\t  "));
+    ASSERT_TRUE(line_is(1, "\t"));
+    ASSERT_TRUE(line_is(2, "\t  x"));
+
+    exec(BRED4CMD_UNDO, false);
+    ASSERT_TRUE(line_is(0, "      "));
+    ASSERT_TRUE(line_is(1, "\t"));
+    ASSERT_TRUE(line_is(2, "      x"));
+}
+
+UTEST(Edit, ConvertIndentBlockKeepsRectangle)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("    aa\r\n    bb\r\n    cc");
+    brd_doc_set_tab_size(g_doc, 4);
+    win_edit_set_wrap(g_edit, false);
+    win_edit_debug_set_block(g_edit, 0, 1, 2, 3);
+    BrdView before = cur_view();
+    ASSERT_EQ((int)BRD_SEL_BLOCK, (int)before.sel_mode);
+
+    exec(BRED4CMD_CONVERT_TABS, false);
+    ASSERT_TRUE(line_is(0, "\taa"));
+    ASSERT_TRUE(line_is(1, "\tbb"));
+    ASSERT_TRUE(line_is(2, "\tcc"));
+    BrdView v = cur_view();
+    ASSERT_TRUE(v.has_selection);
+    ASSERT_EQ((int)BRD_SEL_BLOCK, (int)v.sel_mode);
+    ASSERT_EQ(before.blk_r0, v.blk_r0);
+    ASSERT_EQ(before.blk_c0, v.blk_c0);
+    ASSERT_EQ(before.blk_r1, v.blk_r1);
+    ASSERT_EQ(before.blk_c1, v.blk_c1);
+
+    exec(BRED4CMD_UNDO, false);
+    ASSERT_TRUE(line_is(0, "    aa"));
+    v = cur_view();
+    ASSERT_EQ((int)BRD_SEL_BLOCK, (int)v.sel_mode);
+    ASSERT_EQ(before.blk_c0, v.blk_c0);
+    ASSERT_EQ(before.blk_c1, v.blk_c1);
+}
+
+UTEST(Edit, ConvertIndentKeepsVirtualCaret)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("\tab\r\nq");
+    brd_doc_set_tab_size(g_doc, 4);
+    win_edit_set_wrap(g_edit, false);
+    win_edit_set_vspace(g_edit, true);
+    exec(BRED4CMD_DOC_START, false);
+    exec(BRED4CMD_LINE_END, false);
+    exec(BRED4CMD_CHAR_RIGHT, false);
+    BrdView before = cur_view();
+    ASSERT_EQ(7, before.caret_cell);
+    ASSERT_EQ(1, before.caret_voff);
+
+    exec(BRED4CMD_CONVERT_SPACES, false);
+    ASSERT_TRUE(line_is(0, "    ab"));
+    BrdView v = cur_view();
+    ASSERT_EQ(7, v.caret_cell);
+    ASSERT_EQ(1, v.caret_voff);
+    ASSERT_EQ(6, v.caret_col);
+
+    exec(BRED4CMD_UNDO, false);
+    ASSERT_TRUE(line_is(0, "\tab"));
+    win_edit_set_vspace(g_edit, false);
+}
+
+UTEST(Edit, ConvertIndentUnderWrap)
+{
+    ASSERT_TRUE(env_ensure());
+    enum { FILL = 250 };
+    char *text = (char *)malloc(2 + FILL + 14 + 1);
+    ASSERT_TRUE(text != NULL);
+    size_t n = 0;
+    memcpy(text + n, "\t\t", 2);
+    n += 2;
+    memset(text + n, 'a', FILL);
+    n += FILL;
+    memcpy(text + n, "\r\n\tsecond line", 14);
+    n += 14;
+    text[n] = 0;
+    open_text(text);
+    free(text);
+    brd_doc_set_tab_size(g_doc, 4);
+    win_edit_set_wrap(g_edit, true);
+    win_edit_debug_set_selection(g_edit, 0, 0, 1, 5);
+
+    uint32_t w = 0;
+    uint64_t rows_before = 0;
+    win_edit_debug_wrap(g_edit, &w, &rows_before, NULL);
+    ASSERT_TRUE(rows_before > 2);
+
+    exec(BRED4CMD_CONVERT_SPACES, false);
+    ASSERT_TRUE(line_is(1, "    second line"));
+    BrdLineBytes lb = brd_doc_line_bytes(g_doc, 0);
+    ASSERT_EQ(8 + FILL, (int)lb.len);
+    ASSERT_TRUE(memcmp(lb.ptr, "        a", 9) == 0);
+    BrdView v = cur_view();
+    ASSERT_TRUE(v.has_selection);
+    ASSERT_EQ(1, v.caret_row);
+    ASSERT_EQ(8, v.caret_col);
+    ASSERT_EQ(8, v.sel_col1);
+
+    uint64_t rows_after = 0;
+    win_edit_debug_wrap(g_edit, &w, &rows_after, NULL);
+    ASSERT_EQ((int64_t)rows_before, (int64_t)rows_after);
+
+    exec(BRED4CMD_UNDO, false);
+    ASSERT_TRUE(line_is(1, "\tsecond line"));
+    win_edit_set_wrap(g_edit, false);
+}
+
+UTEST(Edit, ConvertIndentEmptyDocIsNoop)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("");
+    win_edit_set_wrap(g_edit, false);
+    ASSERT_FALSE(brd_doc_can_undo(g_doc));
+    exec(BRED4CMD_CONVERT_TABS, false);
+    ASSERT_FALSE(brd_doc_can_undo(g_doc));
+    ASSERT_EQ(1, g_doc->line_count);
+    ASSERT_TRUE(line_is(0, ""));
+}
+
+UTEST(Edit, MegaConvertIndentCost)
+{
+    ASSERT_TRUE(env_ensure());
+    enum { LINES = 200000 };
+    size_t n = (size_t)LINES * 7;
+    uint8_t *text = (uint8_t *)malloc(n);
+    ASSERT_TRUE(text != NULL);
+    size_t off = 0;
+    for (int i = 0; i < LINES; i++) {
+        memcpy(text + off, "    x\r\n", 7);
+        off += 7;
+    }
+
+    doc_free();
+    g_pool = flo_pool_create(64, test_vmem_ops());
+    g_file = brd_file_from_mem(text, (uint32_t)n);   /* owns `text` */
+    ASSERT_TRUE(g_file != NULL);
+    g_doc = brd_doc_from_file(g_file, g_pool);
+    ASSERT_TRUE(g_doc != NULL);
+    brd_cells_recompute_max(g_doc);
+    win_edit_set_doc(g_edit, g_doc);
+    if (g_edit2) win_edit_set_doc(g_edit2, g_doc);
+    brd_doc_set_tab_size(g_doc, 4);
+    win_edit_set_wrap(g_edit, false);
+    exec(BRED4CMD_DOC_START, false);
+
+    LARGE_INTEGER t0 = qpc_now();
+    exec(BRED4CMD_CONVERT_TABS, false);
+    double ms = qpc_ms_since(t0);
+    printf("convert indent %d lines to tabs: %.1f ms\n", (int)LINES, ms);
+    TIMING_ASSERT(ms < 400.0);
+    ASSERT_TRUE(line_is(0, "\tx"));
+    ASSERT_TRUE(line_is(LINES - 1, "\tx"));
+}
+
 UTEST_STATE();
 int main(int argc, const char *const argv[])
 {

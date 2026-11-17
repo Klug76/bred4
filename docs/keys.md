@@ -97,11 +97,13 @@
 ## Меню и контекстное меню
 
 Главное меню: File (New/Open/Open Recent, Reload As, Save/Save As, Exit), Edit
-(Undo/Redo, Cut/Copy/Paste/Delete, Select All), Search, View (Word Wrap, Show
+(Undo/Redo, Cut/Copy/Paste/Delete, Select All, Convert Indentation → To Spaces /
+To Tabs), Search, View (Word Wrap, Show
 Invisibles, Show Line Numbers, Split View), Tools (Settings — модальный диалог),
 Help (About).
 Недоступные пункты серятся; на пустом документе (одна пустая строка) серые
-Select All, все пункты Search и кнопки Find/Replace тулбара. Горячие клавиши
+Select All, подменю Convert Indentation, все пункты Search и кнопки
+Find/Replace тулбара. Горячие клавиши
 Edit/View обрабатывает таблица клавиш панели, поэтому они работают при фокусе
 в тексте и не отбираются у поля ввода виджета поиска.
 

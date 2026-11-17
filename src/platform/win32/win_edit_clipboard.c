@@ -1242,7 +1242,7 @@ void win_edit_cmd_paste_ex(EditState *st, bool plain)
             brd_doc_begin_group_pre(doc, &cpre);
             BrdEditInfo cei;
             bool conv_ok = brd_doc_convert_indent(doc, conv_r0, conv_r1,
-                                                  conv_spaces,
+                                                  conv_spaces, false,
                                                   v->caret_row, v->caret_col,
                                                   &cei);
             brd_doc_end_group(doc);

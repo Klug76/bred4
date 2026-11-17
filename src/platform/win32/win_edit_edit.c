@@ -742,6 +742,63 @@ static void indent_lines(EditState *st, bool outdent)
     free(deltas);
 }
 
+/* Convert the leading run of the selected rows: a stream selection, the
+ * rows of a BLOCK, or the whole document without a selection. The block
+ * cells stay valid because conversion preserves the visual width of the
+ * leading run, so the rectangle is kept as is. */
+static void convert_indent_lines(EditState *st, bool to_spaces)
+{
+    BrdView *v = &st->view;
+    BrdDoc *doc = v->doc;
+    if (!doc || doc->line_count <= 0) return;
+
+    bool block = v->has_selection && v->sel_mode == BRD_SEL_BLOCK;
+    int r0, r1;
+    if (block) {
+        r0 = v->blk_r0;
+        r1 = v->blk_r1;
+    } else if (v->has_selection && v->sel_mode == BRD_SEL_STREAM) {
+        stream_selected_rows(v, &r0, &r1);
+    } else {
+        r0 = 0;
+        r1 = doc->line_count - 1;
+    }
+    if (r0 < 0) r0 = 0;
+    if (r1 >= doc->line_count) r1 = doc->line_count - 1;
+    if (r0 > r1) return;
+
+    BrdOpSelSnap pre = sel_snap_of(st);
+    brd_doc_begin_group_pre(doc, &pre);
+    BrdEditInfo ei;
+    bool ok = brd_doc_convert_indent(doc, r0, r1, to_spaces, true,
+                                     v->caret_row, v->caret_col, &ei);
+    brd_doc_end_group(doc);
+    if (!ok) {
+        win_log(WIN_LOG_ERROR, "convert indent: edit failed");
+        return;
+    }
+    if (!ei.is_series) return;   /* already in the target style: no record */
+
+    wrap_note_edit(st, &ei);
+    if (block) {
+        if (v->caret_cell >= 0)
+            block_set_active(st, v->caret_row, v->caret_cell);
+        else
+            set_caret(st, v->caret_row, v->caret_col, true);
+    } else {
+        brd_view_apply_edit(v, &ei);
+        brd_view_apply_edit_point(v, &ei, &st->anchor_row, &st->anchor_col);
+        if (v->caret_cell >= 0)
+            set_caret_cell(st, v->caret_row, v->caret_cell, v->caret_col, true);
+        else
+            set_caret(st, v->caret_row, v->caret_col, true);
+    }
+    finish_caret(st);
+    BrdOpSelSnap post = sel_snap_of(st);
+    brd_doc_group_post_sel(doc, &post);
+    win_edit_notify_doc_changed(st, &ei);
+}
+
 static void tab_insert_spaces(EditState *st)
 {
     BrdView *v = &st->view;
@@ -1473,6 +1530,12 @@ void edit_exec(EditState *st, WinEditCmd cmd, bool extend)
         return;
     case BRED4CMD_PASTE_PLAIN:
         win_edit_cmd_paste_ex(st, true);
+        return;
+    case BRED4CMD_CONVERT_SPACES:
+        convert_indent_lines(st, true);
+        return;
+    case BRED4CMD_CONVERT_TABS:
+        convert_indent_lines(st, false);
         return;
     case BRED4CMD_SCROLL_LINE_UP:
         scroll_to_rows(st, st->view.v_scroll - 1);

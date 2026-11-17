@@ -700,17 +700,24 @@ triple-quote и `meta.member.access` на `.upper()`); Debug-профиль 157 
   тестовые
   пробелы закрыты — render vspace/overwrite, collect диалога, perf смены tab
   size на мега-строке. Детали — plan_vspace_tabs, «После E5 — аудит E1–E4».
-- Convert indentation (меню, backlog): Edit → Convert Indentation → To Spaces /
-  To Tabs (или один пункт с выбором). Область — выделенные строки, без
-  выделения — весь документ; ведущий whitespace каждой строки пересчитывается
+- Convert indentation — **СДЕЛАНО 2026-11-17** (отдельно от нормализации paste).
+  Edit → Convert Indentation → To Spaces / To Tabs; подменю в главном и
+  контекстном меню, на пустом документе popup серый. Область — строки
+  stream-выделения (строка с концом выделения в col 0 не входит), строки BLOCK
+  (прямоугольник сохраняется: конверсия инвариантна по клеткам), без выделения —
+  весь документ. Ведущий пробельно-табовый прогон каждой строки пересчитывается
   по визуальной колонке и `doc->tab_size`: to spaces — все пробелы, to tabs —
-  табы на полных стопах + остаток пробелами. Одна undo-группа; выделение и
-  каретка сохраняются; пустые/whitespace-only строки не ломаются; учитывать
-  vspace/wrap. Открыто: место в меню (Edit/Tools), scope (selection/doc), цель —
-  `doc->tab_size` или per-type значение, поведение смешанных пробельно-табовых
-  прогонов. Core-примитив уже есть — `brd_doc_convert_indent` (paste-конверсия
-  2026-11-17): ведущий прогон, одна series-запись, whitespace-only пропускаются.
-  Входное состояние и решения — `docs/notes/handoff_after_paste_2026-11-17.md`.
+  полные табы + остаток пробелами. Whitespace-only строки конвертируются
+  наравне с текстовыми (флаг `include_ws_only` примитива), пустые — нет;
+  trailing whitespace команда не трогает (кандидат на отдельную команду).
+  Одна series-запись `BRD_OP_REPLACE_SPANS` (нет отличий — нет записи и нет
+  нотификации), каретка/выделение мапятся через series EI (`brd_view_apply_edit`
+  + `brd_view_apply_edit_point`), виртуальная каретка сохраняет `caret_cell/voff`,
+  wrap-кэш инвалидируется `wrap_note_edit`. Реализация: `convert_indent_lines`
+  (`src/platform/win32/win_edit_edit.c`), `BRED4CMD_CONVERT_SPACES/TABS`,
+  `IDM_EDIT_CONVERT_*`; тесты `Edit.ConvertIndent*`, core
+  `ConvertIndentWhitespaceOnlyRows`, perf `Edit.MegaConvertIndentCost`;
+  решения — `docs/notes/plan_convert_indent_2026-11-17.md`.
 - Paste: нормализация отступов — **закрыто 2026-11-17** (отдельно от Convert
   indentation). После успешной вставки ведущий пробельный прогон вставленных
   строк приводится к эффективному стилю документа. Целевой стиль фиксируется
@@ -723,7 +730,7 @@ triple-quote и `meta.member.access` на `.upper()`); Debug-профиль 157 
   конвертации после вставки — multi-step-конвенция (вставка остаётся, тост).
   Реализация: общий core-примитив `brd_doc_convert_indent` поверх
   `brd_doc_replace_spans` (разные `new_len`/байты на строку, одна series-запись);
-  он же пойдёт в Convert indentation. Тесты: `Edit.PasteSpacesIntoAutoTabs*`,
+  он же используется Convert indentation. Тесты: `Edit.PasteSpacesIntoAutoTabs*`,
   `PasteTabsIntoAutoSpaces*`, `PasteMidLineKeepsFirstLineIndent`,
   `PasteAutoWithoutSamplesDoesNotConvert`, `PasteOverSelection*`,
   `PasteAtVirtualCell*`, `PasteIndentConversionUnderWrap`,
