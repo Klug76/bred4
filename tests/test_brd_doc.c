@@ -3537,6 +3537,38 @@ UTEST_F(DocFixture, ConvertIndentWhitespaceOnlyRows)
     brd_file_close(file);
 }
 
+UTEST_F(DocFixture, TrimTrailingWhitespaceRows)
+{
+    static const char *base = "a  \r\nb\t \r\n   \r\n\r\nc";
+    BrdFile *file = NULL;
+    BrdDoc *doc = open_doc(utest_fixture->pool, base, &file);
+    ASSERT_TRUE(doc != NULL);
+
+    BrdEditInfo ei;
+    ASSERT_TRUE(brd_doc_trim_trailing_ws(doc, 0, 4, 0, 0, &ei));
+    ASSERT_TRUE(ei.is_series);
+    ASSERT_TRUE(line_eq(doc, 0, "a"));
+    ASSERT_TRUE(line_eq(doc, 1, "b"));
+    ASSERT_TRUE(line_eq(doc, 2, ""));
+    ASSERT_TRUE(line_eq(doc, 3, ""));
+    ASSERT_TRUE(line_eq(doc, 4, "c"));
+
+    int nr = 0, nc = 0;
+    ASSERT_TRUE(brd_doc_undo(doc, &ei, &nr, &nc, NULL, NULL, NULL));
+    ASSERT_TRUE(doc_bytes_eq(doc, base));
+    ASSERT_TRUE(brd_doc_redo(doc, &ei, &nr, &nc, NULL, NULL, NULL));
+    ASSERT_TRUE(line_eq(doc, 2, ""));
+    ASSERT_TRUE(line_eq(doc, 4, "c"));
+
+    int hist_before = doc->hist.count;
+    ASSERT_TRUE(brd_doc_trim_trailing_ws(doc, 0, 4, 0, 0, &ei));
+    ASSERT_FALSE(ei.is_series);
+    ASSERT_EQ(hist_before, doc->hist.count);
+
+    brd_doc_close(doc);
+    brd_file_close(file);
+}
+
 UTEST_F(DocFixture, IndentWithSpacesUndoesExactBytes)
 {
     BrdDoc *doc = utest_fixture->doc;

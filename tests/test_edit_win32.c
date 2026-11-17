@@ -9084,6 +9084,149 @@ UTEST(Edit, ConvertIndentEmptyDocIsNoop)
     ASSERT_TRUE(line_is(0, ""));
 }
 
+UTEST(Edit, TrimTrailingWholeDoc)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("a  \r\nb\t \r\n   \r\nc");
+    win_edit_set_wrap(g_edit, false);
+    exec(BRED4CMD_DOC_START, false);
+
+    exec(BRED4CMD_TRIM_TRAILING, false);
+    ASSERT_TRUE(line_is(0, "a"));
+    ASSERT_TRUE(line_is(1, "b"));
+    ASSERT_TRUE(line_is(2, ""));
+    ASSERT_TRUE(line_is(3, "c"));
+
+    exec(BRED4CMD_UNDO, false);
+    ASSERT_TRUE(line_is(0, "a  "));
+    ASSERT_TRUE(line_is(1, "b\t "));
+    ASSERT_TRUE(line_is(2, "   "));
+    ASSERT_FALSE(brd_doc_can_undo(g_doc));
+    exec(BRED4CMD_REDO, false);
+    ASSERT_TRUE(line_is(0, "a"));
+}
+
+UTEST(Edit, TrimTrailingSelection)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("a  \r\nb  \r\nc  ");
+    win_edit_set_wrap(g_edit, false);
+    win_edit_debug_set_selection(g_edit, 0, 0, 1, 3);
+
+    exec(BRED4CMD_TRIM_TRAILING, false);
+    ASSERT_TRUE(line_is(0, "a"));
+    ASSERT_TRUE(line_is(1, "b"));
+    ASSERT_TRUE(line_is(2, "c  "));
+    BrdView v = cur_view();
+    ASSERT_TRUE(v.has_selection);
+    ASSERT_EQ(1, v.sel_row1);
+    ASSERT_EQ(1, v.sel_col1);
+    ASSERT_EQ(1, v.caret_row);
+    ASSERT_EQ(1, v.caret_col);
+
+    exec(BRED4CMD_UNDO, false);
+    ASSERT_TRUE(line_is(1, "b  "));
+    v = cur_view();
+    ASSERT_EQ(3, v.sel_col1);
+    ASSERT_EQ(3, v.caret_col);
+}
+
+UTEST(Edit, TrimTrailingBlockKeepsRectangle)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("ab  \r\ncd  \r\nef  ");
+    win_edit_set_wrap(g_edit, false);
+    win_edit_debug_set_block(g_edit, 0, 1, 2, 3);
+    BrdView before = cur_view();
+    ASSERT_EQ((int)BRD_SEL_BLOCK, (int)before.sel_mode);
+
+    exec(BRED4CMD_TRIM_TRAILING, false);
+    ASSERT_TRUE(line_is(0, "ab"));
+    ASSERT_TRUE(line_is(1, "cd"));
+    ASSERT_TRUE(line_is(2, "ef"));
+    BrdView v = cur_view();
+    ASSERT_TRUE(v.has_selection);
+    ASSERT_EQ((int)BRD_SEL_BLOCK, (int)v.sel_mode);
+    ASSERT_EQ(before.blk_r0, v.blk_r0);
+    ASSERT_EQ(before.blk_c0, v.blk_c0);
+    ASSERT_EQ(before.blk_r1, v.blk_r1);
+    ASSERT_EQ(before.blk_c1, v.blk_c1);
+
+    exec(BRED4CMD_UNDO, false);
+    ASSERT_TRUE(line_is(0, "ab  "));
+    v = cur_view();
+    ASSERT_EQ((int)BRD_SEL_BLOCK, (int)v.sel_mode);
+}
+
+UTEST(Edit, TrimTrailingKeepsVirtualCaret)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("ab   \r\nq");
+    win_edit_set_wrap(g_edit, false);
+    win_edit_set_vspace(g_edit, true);
+    exec(BRED4CMD_DOC_START, false);
+    exec(BRED4CMD_LINE_END, false);
+    exec(BRED4CMD_CHAR_RIGHT, false);
+    BrdView before = cur_view();
+    ASSERT_EQ(6, before.caret_cell);
+    ASSERT_EQ(1, before.caret_voff);
+
+    exec(BRED4CMD_TRIM_TRAILING, false);
+    ASSERT_TRUE(line_is(0, "ab"));
+    BrdView v = cur_view();
+    ASSERT_EQ(3, v.caret_cell);
+    ASSERT_EQ(1, v.caret_voff);
+    ASSERT_EQ(2, v.caret_col);
+
+    exec(BRED4CMD_UNDO, false);
+    ASSERT_TRUE(line_is(0, "ab   "));
+    win_edit_set_vspace(g_edit, false);
+}
+
+UTEST(Edit, TrimTrailingNoChangeIsNoop)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("a\r\nb");
+    win_edit_set_wrap(g_edit, false);
+    ASSERT_FALSE(brd_doc_can_undo(g_doc));
+
+    exec(BRED4CMD_TRIM_TRAILING, false);
+    ASSERT_FALSE(brd_doc_can_undo(g_doc));
+    ASSERT_TRUE(line_is(0, "a"));
+    ASSERT_TRUE(line_is(1, "b"));
+}
+
+UTEST(Edit, TrimTrailingUnderWrap)
+{
+    ASSERT_TRUE(env_ensure());
+    enum { FILL = 250 };
+    char *text = (char *)malloc(FILL + 10);
+    ASSERT_TRUE(text != NULL);
+    memset(text, 'a', FILL);
+    memcpy(text + FILL, "     \r\n\tq", 10);
+    open_text(text);
+    free(text);
+    brd_doc_set_tab_size(g_doc, 4);
+    win_edit_set_wrap(g_edit, true);
+    exec(BRED4CMD_DOC_START, false);
+
+    uint32_t w = 0;
+    uint64_t rows_before = 0;
+    win_edit_debug_wrap(g_edit, &w, &rows_before, NULL);
+    ASSERT_TRUE(rows_before > 1);
+
+    exec(BRED4CMD_TRIM_TRAILING, false);
+    BrdLineBytes lb = brd_doc_line_bytes(g_doc, 0);
+    ASSERT_EQ(FILL, (int)lb.len);
+    uint64_t rows_after = 0;
+    win_edit_debug_wrap(g_edit, &w, &rows_after, NULL);
+    ASSERT_TRUE(rows_after >= 1);
+
+    exec(BRED4CMD_UNDO, false);
+    ASSERT_EQ(FILL + 5, (int)brd_doc_line_len(g_doc, 0));
+    win_edit_set_wrap(g_edit, false);
+}
+
 UTEST(Edit, MegaConvertIndentCost)
 {
     ASSERT_TRUE(env_ensure());
@@ -9117,6 +9260,37 @@ UTEST(Edit, MegaConvertIndentCost)
     TIMING_ASSERT(ms < 400.0);
     ASSERT_TRUE(line_is(0, "\tx"));
     ASSERT_TRUE(line_is(LINES - 1, "\tx"));
+}
+
+UTEST(Edit, MegaTrimTrailingCost)
+{
+    ASSERT_TRUE(env_ensure());
+    enum { LINES = 200000 };
+    size_t n = (size_t)LINES * 6;              /* "x   \r\n" */
+    uint8_t *text = (uint8_t *)malloc(n);
+    ASSERT_TRUE(text != NULL);
+    for (int i = 0; i < LINES; i++)
+        memcpy(text + (size_t)i * 6, "x   \r\n", 6);
+
+    doc_free();
+    g_pool = flo_pool_create(64, test_vmem_ops());
+    g_file = brd_file_from_mem(text, (uint32_t)n);   /* owns `text` */
+    ASSERT_TRUE(g_file != NULL);
+    g_doc = brd_doc_from_file(g_file, g_pool);
+    ASSERT_TRUE(g_doc != NULL);
+    brd_cells_recompute_max(g_doc);
+    win_edit_set_doc(g_edit, g_doc);
+    if (g_edit2) win_edit_set_doc(g_edit2, g_doc);
+    win_edit_set_wrap(g_edit, false);
+    exec(BRED4CMD_DOC_START, false);
+
+    LARGE_INTEGER t0 = qpc_now();
+    exec(BRED4CMD_TRIM_TRAILING, false);
+    double ms = qpc_ms_since(t0);
+    printf("trim trailing whitespace %d lines: %.1f ms\n", (int)LINES, ms);
+    TIMING_ASSERT(ms < 400.0);
+    ASSERT_TRUE(line_is(0, "x"));
+    ASSERT_TRUE(line_is(LINES - 1, "x"));
 }
 
 UTEST(Edit, MegaPasteConversionCost)

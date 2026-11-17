@@ -126,6 +126,7 @@ typedef enum {
     BRED4CMD_PASTE_PLAIN,
     BRED4CMD_CONVERT_SPACES,       /* Edit menu: normalize leading runs     */
     BRED4CMD_CONVERT_TABS,
+    BRED4CMD_TRIM_TRAILING,        /* Edit menu: strip trailing spaces/tabs */
     BRED4CMD_SCROLL_LINE_UP,        /* Ctrl+Up: scroll, caret stays       */
     BRED4CMD_SCROLL_LINE_DOWN,
     BRED4CMD_SCROLL_CHAR_LEFT,      /* Alt+Left                           */

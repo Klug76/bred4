@@ -39,3 +39,13 @@
 **Миграция.** «Дежурное» разделено по темам без потери текста (проверка: каждая непустая строка старого файла найдена в новом наборе); исторические абзацы «Статус вех» и «Закрытые значимые баги» вынесены в `archive/dezhurnoe-history-2026-11-17.md`; индекс старых архивов и указатели ротаций — в `archive/README.md`. Записи Convert indentation и paste-wrap перенесены в `memo/log-windows.md`.
 
 **Правила.** Обновлён пользовательский `AGENTS.md` (memo: файлы по машинам, `<os>` = windows/macos/linux, без ротации общего файла) и проектный `AGENTS.md` (ссылка на схему).
+
+## 2026-11-18 — Trim Trailing Whitespace (Edit-меню)
+
+**Команда.** Edit → Trim Trailing Whitespace в главном и контекстном меню, на пустом документе серый; клавиш нет. Область — как у Convert Indentation: строки stream-выделения (строка с концом в col 0 не входит), строки BLOCK, без выделения — весь документ. Удаляются хвостовые пробелы и табы; whitespace-only строка становится пустой, пустые и уже чистые пропускаются, NBSP и прочие Unicode-пробелы не трогаются (это текст).
+
+**Реализация.** Core `brd_doc_trim_trailing_ws` (`brd_doc_series.c`) — один `brd_doc_replace_spans` со спанами `new_len = 0`: одна series-запись, нет отличий — нет записи. Платформенный `trim_trailing_ws` (`win_edit_edit.c`); общий хвост line-команд Convert/Trim вынесен в `line_command_rows` и `line_series_commit` (wrap_note_edit, маппинг каретки/выделения через series EI, BLOCK остаётся с теми же клетками, post-snapshot, одна нотификация). `BRED4CMD_TRIM_TRAILING`, `IDM_EDIT_TRIM_TRAILING`.
+
+**Тесты.** Core `TrimTrailingWhitespaceRows` (пробелы/табы/whitespace-only → пустая, undo/redo байт-в-байт, no-op без записи). Edit: `TrimTrailingWholeDoc`, `TrimTrailingSelection`, `TrimTrailingBlockKeepsRectangle`, `TrimTrailingKeepsVirtualCaret`, `TrimTrailingNoChangeIsNoop`, `TrimTrailingUnderWrap`; perf `Edit.MegaTrimTrailingCost` (200k строк, Debug ≈126 мс, порог 400). `test.bat fast` — 51/51; `gate.bat` — 52/52 + perf 3/3. Доки: ARCHITECTURE §10, PLAN (backlog-пункт), keys.md.
+
+**Наблюдение.** «Битый» хвост файла в первом прогоне perf-теста оказался ошибкой теста: `memcpy` литерала `"x   \r\n"` с длиной 7 копировал и завершающий NUL (в литерале 6 символов), сдвигая следующие строки. Для сырого буфера под `brd_file_from_mem` длину литерала брать без NUL.

@@ -109,6 +109,8 @@ static HMENU build_edit_popup(void)
         mii.wID    = IDM_EDIT_CONVERT_MENU;
         SetMenuItemInfoW(m, (UINT)GetMenuItemCount(m) - 1, TRUE, &mii);
     }
+    AppendMenuW(m, MF_STRING, IDM_EDIT_TRIM_TRAILING,
+                L"Trim Trailing &Whitespace");
     return m;
 }
 
@@ -139,6 +141,8 @@ static void edit_menu_apply_state(HMENU menu)
     EnableMenuItem(menu, IDM_EDIT_SELECT_ALL, MF_BYCOMMAND
                    | (text ? MF_ENABLED : MF_GRAYED));
     EnableMenuItem(menu, IDM_EDIT_CONVERT_MENU, MF_BYCOMMAND
+                   | (text ? MF_ENABLED : MF_GRAYED));
+    EnableMenuItem(menu, IDM_EDIT_TRIM_TRAILING, MF_BYCOMMAND
                    | (text ? MF_ENABLED : MF_GRAYED));
 }
 

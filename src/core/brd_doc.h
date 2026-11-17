@@ -389,6 +389,15 @@ bool brd_doc_convert_indent(BrdDoc *doc, int r0, int r1, bool to_spaces,
                             int caret_row, int caret_col,
                             BrdEditInfo *ei);
 
+/* Trim trailing spaces/tabs of rows [r0, r1] as ONE series edit (one undo
+ * record). Empty and already-clean lines are skipped; a whitespace-only
+ * line becomes empty. Returns true when the call succeeded, with
+ * ei->is_series false when no row differed; false only on an invalid range
+ * or OOM. */
+bool brd_doc_trim_trailing_ws(BrdDoc *doc, int r0, int r1,
+                              int caret_row, int caret_col,
+                              BrdEditInfo *ei);
+
 /* Replace every span of `matches` with `rep` as ONE history entry: one
  * undo step, one content_version bump, one series notification. Spans
  * must be sorted, non-overlapping and come from brd_find_collect on this
