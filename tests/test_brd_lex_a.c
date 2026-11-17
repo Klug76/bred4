@@ -732,8 +732,8 @@ UTEST(lex_a_flat, capmap_whole_match)
     progs[0].accept = 1;
     prog_first(&progs[0], &masks[0]);
     BrdLexVmCapMap capmaps[2] = {
-        { 0, 9, BRD_LEX_VM_CAPMAP_WHOLE },
-        { 2, 3, 0 },
+        { 0, 9, BRD_LEX_VM_CAPMAP_WHOLE, 0 },
+        { 2, 3, 0, 0 },
     };
     BrdLexVmRule rules[1];
     memset(rules, 0, sizeof(rules));

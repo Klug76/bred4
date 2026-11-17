@@ -32,6 +32,8 @@ endif()
 function(bred4_warnings_as_errors target)
   if (MSVC)
     target_compile_options(${target} PRIVATE /WX)
+  else()
+    target_compile_options(${target} PRIVATE -Werror)
   endif()
 endfunction()
 

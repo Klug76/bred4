@@ -27,7 +27,7 @@ static uint32_t put_escape(uint8_t *buf, uint8_t raw)
 static BrdCluster at(const uint8_t *buf, uint32_t len, uint32_t off,
                      int tab_size, uint32_t cell_col)
 {
-    BrdCluster c = { 0, 0, 0, 0xFF, 0 };
+    BrdCluster c = { .kind = 0xFF };
     (void)brd_cluster_next(buf, len, off, tab_size, cell_col, &c);
     return c;
 }
