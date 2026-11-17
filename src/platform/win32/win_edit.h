@@ -123,6 +123,7 @@ typedef enum {
     BRED4CMD_COPY,
     BRED4CMD_CUT,
     BRED4CMD_PASTE,
+    BRED4CMD_PASTE_PLAIN,
     BRED4CMD_SCROLL_LINE_UP,        /* Ctrl+Up: scroll, caret stays       */
     BRED4CMD_SCROLL_LINE_DOWN,
     BRED4CMD_SCROLL_CHAR_LEFT,      /* Alt+Left                           */
@@ -284,6 +285,14 @@ void win_edit_set_preview(HWND edit, bool on);
  * clipboard. */
 void    win_edit_use_fake_clipboard(const uint8_t *bytes, uint32_t len);
 
+/* Same, with an explicit column-marker flag (MSDEVColumnSelect /
+ * vscode-editor-data isBlock). */
+void    win_edit_use_fake_clipboard_ex(const uint8_t *bytes, uint32_t len,
+                                       bool column);
+
+/* True when the fake clipboard carries the column marker. */
+bool    win_edit_fake_clipboard_is_column(void);
+
 /* Fake clipboard contents (caller frees); NULL when the fake is off
  * or empty. */
 uint8_t *win_edit_fake_clipboard_copy(uint32_t *out_len);
@@ -292,6 +301,15 @@ uint8_t *win_edit_fake_clipboard_copy(uint32_t *out_len);
  * fills out when cap is large enough. Byte escapes become U+FFFD. */
 size_t win_edit_debug_clip_units(const uint8_t *bytes, uint32_t len,
                                  WCHAR *out, size_t cap);
+
+/* Registered clipboard format ids (lazy registration); 0 when the id
+ * could not be registered. */
+UINT win_edit_debug_clip_format_column(void);
+UINT win_edit_debug_clip_format_vscode(void);
+
+/* vscode-editor-data payload for the given internal bytes (caller frees). */
+uint8_t *win_edit_debug_clip_vscode_json(const uint8_t *bytes, uint32_t len,
+                                         uint32_t *out_len);
 
 /* Copy of the pane's view state (headless tests). */
 void win_edit_debug_view(HWND edit, BrdView *out);

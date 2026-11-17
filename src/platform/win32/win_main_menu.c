@@ -89,6 +89,8 @@ static HMENU build_edit_popup(void)
     AppendMenuW(m, MF_STRING, IDM_EDIT_CUT, L"Cu&t\tCtrl+X");
     AppendMenuW(m, MF_STRING, IDM_EDIT_COPY, L"&Copy\tCtrl+C");
     AppendMenuW(m, MF_STRING, IDM_EDIT_PASTE, L"&Paste\tCtrl+V");
+    AppendMenuW(m, MF_STRING, IDM_EDIT_PASTE_PLAIN,
+                L"Paste as Plai&n Text\tCtrl+Shift+V");
     AppendMenuW(m, MF_STRING, IDM_EDIT_DELETE, L"&Delete\tDel");
     AppendMenuW(m, MF_SEPARATOR, 0, NULL);
     AppendMenuW(m, MF_STRING, IDM_EDIT_SELECT_ALL, L"Select &All\tCtrl+A");
@@ -114,6 +116,8 @@ static void edit_menu_apply_state(HMENU menu)
     EnableMenuItem(menu, IDM_EDIT_COPY, MF_BYCOMMAND
                    | (sel ? MF_ENABLED : MF_GRAYED));
     EnableMenuItem(menu, IDM_EDIT_PASTE, MF_BYCOMMAND
+                   | (paste ? MF_ENABLED : MF_GRAYED));
+    EnableMenuItem(menu, IDM_EDIT_PASTE_PLAIN, MF_BYCOMMAND
                    | (paste ? MF_ENABLED : MF_GRAYED));
     EnableMenuItem(menu, IDM_EDIT_DELETE, MF_BYCOMMAND
                    | (sel ? MF_ENABLED : MF_GRAYED));

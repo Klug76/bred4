@@ -23,6 +23,7 @@
 #include "core/brd_grid.h"
 #include "core/brd_wrap.h"
 #include "core/brd_sesc.h"
+#include "core/diag/brd_json_dom.h"
 #include "core/lex/brd_lex.h"
 #include "core/diag/brd_diag.h"
 #include "core/brd_bracket.h"
@@ -159,6 +160,13 @@ static void fake_clip_utf8(const char *text)
 {
     size_t n = text ? strlen(text) : 0;
     win_edit_use_fake_clipboard((const uint8_t *)text, (uint32_t)n);
+}
+
+static void fake_clip_column_utf8(const char *text)
+{
+    size_t n = text ? strlen(text) : 0;
+    win_edit_use_fake_clipboard_ex((const uint8_t *)text, (uint32_t)n,
+                                   true);
 }
 
 /* ── environment ───────────────────────────────────────────────────── */
@@ -904,11 +912,22 @@ UTEST(Edit, BlockCopyTabsWideShortRows)
     uint32_t n = 0;
     uint8_t *c = win_edit_fake_clipboard_copy(&n);
     ASSERT_TRUE(c != NULL);
-    const char *expect = "   \r\n   \r\ne  ";
+    const char *expect = "   \r\n\r\ne";
     ASSERT_EQ((int64_t)strlen(expect), (int64_t)n);
     ASSERT_TRUE(memcmp(c, expect, n) == 0);
     free(c);
     ASSERT_EQ(BRD_SEL_BLOCK, (int)cur_view().sel_mode);
+    vspace_off();
+
+    vspace_on();
+    fake_clip_utf8("sentinel");
+    exec(BRED4CMD_COPY, false);
+    c = win_edit_fake_clipboard_copy(&n);
+    ASSERT_TRUE(c != NULL);
+    expect = "   \r\n   \r\ne  ";
+    ASSERT_EQ((int64_t)strlen(expect), (int64_t)n);
+    ASSERT_TRUE(memcmp(c, expect, n) == 0);
+    free(c);
     vspace_off();
 }
 
@@ -927,6 +946,386 @@ UTEST(Edit, BlockCopyPartialWideUsesSpaces)
     ASSERT_EQ((int64_t)strlen(expect), (int64_t)n);
     ASSERT_TRUE(memcmp(c, expect, n) == 0);
     free(c);
+}
+
+UTEST(Edit, BlockCopyMarksColumn)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("abcd\r\nwxyz");
+    win_edit_debug_set_block(g_edit, 0, 1, 1, 3);
+    fake_clip_utf8("");
+    exec(BRED4CMD_COPY, false);
+    ASSERT_TRUE(win_edit_fake_clipboard_is_column());
+
+    win_edit_debug_set_selection(g_edit, 0, 0, 0, 2);
+    fake_clip_utf8("");
+    exec(BRED4CMD_COPY, false);
+    ASSERT_FALSE(win_edit_fake_clipboard_is_column());
+}
+
+UTEST(Edit, ClipboardColumnFormatsRegistered)
+{
+    ASSERT_TRUE(env_ensure());
+    ASSERT_TRUE(win_edit_debug_clip_format_column() != 0);
+    ASSERT_TRUE(win_edit_debug_clip_format_vscode() != 0);
+
+    open_text("abcd\r\nwxyz");
+    win_edit_debug_set_block(g_edit, 0, 1, 1, 3);
+    ASSERT_TRUE(win_edit_can_copy(g_edit));
+    win_edit_debug_set_selection(g_edit, 0, 0, 0, 0);
+    ASSERT_FALSE(win_edit_can_copy(g_edit));
+}
+
+UTEST(Edit, ClipboardVscodeJsonPayload)
+{
+    ASSERT_TRUE(env_ensure());
+    const char text[] = "A\tB\r\nC\"D";
+    uint32_t n = 0;
+    uint8_t *json = win_edit_debug_clip_vscode_json(
+        (const uint8_t *)text, (uint32_t)strlen(text), &n);
+    ASSERT_TRUE(json != NULL);
+
+    BrdJsonDom *dom = NULL;
+    ASSERT_TRUE(brd_json_dom_parse((const char *)json, n, &dom));
+    BrdJsonNode blk = brd_json_member(dom, 0, "isBlock");
+    ASSERT_EQ(BRD_JSON_BOOL, brd_json_type(dom, blk));
+    ASSERT_TRUE(brd_json_bool(dom, blk));
+
+    BrdJsonNode arr = brd_json_member(dom, 0, "multicursorText");
+    ASSERT_EQ(BRD_JSON_ARRAY, brd_json_type(dom, arr));
+    ASSERT_EQ(2u, brd_json_array_len(dom, arr));
+    uint32_t l0 = 0, l1 = 0;
+    const char *s0 = brd_json_str(dom, brd_json_at(dom, arr, 0), &l0);
+    const char *s1 = brd_json_str(dom, brd_json_at(dom, arr, 1), &l1);
+    ASSERT_EQ(3u, l0);
+    ASSERT_TRUE(memcmp(s0, "A\tB", 3) == 0);
+    ASSERT_EQ(3u, l1);
+    ASSERT_TRUE(memcmp(s1, "C\"D", 3) == 0);
+
+    brd_json_dom_free(dom);
+    free(json);
+}
+
+UTEST(Edit, PlainPasteHotkeyCtrlShiftV)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("abcd\r\nwxyz");
+    win_edit_debug_set_block(g_edit, 0, 1, 1, 3);
+    fake_clip_column_utf8("X\r\nY");
+    win_edit_debug_hotkey(g_edit, 'V', true, false, true);
+    ASSERT_EQ(4, g_doc->line_count);
+    ASSERT_TRUE(line_is(0, "aX"));
+    ASSERT_TRUE(line_is(3, "Yz"));
+}
+
+UTEST(Edit, BlockCopyFullTabKeepsTab)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("\tab");
+    brd_doc_set_tab_size(g_doc, 4);
+    win_edit_debug_set_block(g_edit, 0, 0, 0, 4);
+    fake_clip_utf8("");
+    exec(BRED4CMD_COPY, false);
+    uint32_t n = 0;
+    uint8_t *c = win_edit_fake_clipboard_copy(&n);
+    ASSERT_TRUE(c != NULL);
+    ASSERT_EQ(1, (int64_t)n);
+    ASSERT_TRUE(c[0] == '\t');
+    free(c);
+    vspace_off();
+}
+
+UTEST(Edit, BlockPasteRowsByRows)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("abcd\r\nwxyz");
+    win_edit_debug_set_block(g_edit, 0, 1, 1, 3);
+    fake_clip_column_utf8("XY\r\nPQ");
+    exec(BRED4CMD_PASTE, false);
+    ASSERT_TRUE(line_is(0, "aXYd"));
+    ASSERT_TRUE(line_is(1, "wPQz"));
+    ASSERT_FALSE(cur_view().has_selection);
+    BrdView v = cur_view();
+    ASSERT_EQ(1, v.caret_row);
+    ASSERT_EQ(3, v.caret_col);
+
+    exec(BRED4CMD_UNDO, false);
+    ASSERT_TRUE(line_is(0, "abcd"));
+    ASSERT_TRUE(line_is(1, "wxyz"));
+    ASSERT_EQ(BRD_SEL_BLOCK, (int)cur_view().sel_mode);
+
+    exec(BRED4CMD_REDO, false);
+    ASSERT_TRUE(line_is(0, "aXYd"));
+    ASSERT_TRUE(line_is(1, "wPQz"));
+}
+
+UTEST(Edit, BlockPasteEmptyPastEolIsNoop)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("ab");
+    win_edit_debug_set_block(g_edit, 0, 3, 0, 5);
+    fake_clip_utf8("");
+    exec(BRED4CMD_PASTE, false);
+    ASSERT_TRUE(line_is(0, "ab"));
+    ASSERT_FALSE(brd_doc_can_undo(g_doc));
+}
+
+UTEST(Edit, ColumnPasteSplitsTab)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("\tab\r\ncd");
+    brd_doc_set_tab_size(g_doc, 4);
+    vspace_on();
+    click_at_cell(0, 2.5f);
+    ASSERT_EQ(2, cur_view().caret_cell);
+    fake_clip_column_utf8("X\r\nY");
+    exec(BRED4CMD_PASTE, false);
+    ASSERT_TRUE(line_is(0, "  X  ab"));
+    ASSERT_TRUE(line_is(1, "cdY"));
+    vspace_off();
+}
+
+UTEST(Edit, ColumnPasteVirtualCaret)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("ab");
+    vspace_on();
+    click_at_cell(0, 4.5f);
+    ASSERT_EQ(4, cur_view().caret_cell);
+    fake_clip_column_utf8("X");
+    exec(BRED4CMD_PASTE, false);
+    ASSERT_TRUE(line_is(0, "ab  X"));
+    vspace_off();
+}
+
+UTEST(Edit, BlockPasteSingleLineAllRows)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("abcd\r\nwxyz");
+    win_edit_debug_set_block(g_edit, 0, 1, 1, 3);
+    fake_clip_utf8("Z");
+    exec(BRED4CMD_PASTE, false);
+    ASSERT_TRUE(line_is(0, "aZd"));
+    ASSERT_TRUE(line_is(1, "wZz"));
+    BrdView v = cur_view();
+    ASSERT_EQ(1, v.caret_row);
+    ASSERT_EQ(2, v.caret_col);
+}
+
+UTEST(Edit, BlockPasteNeqMDuplicates)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("abcd\r\nefgh\r\nijkl");
+    win_edit_debug_set_block(g_edit, 0, 1, 2, 3);
+    fake_clip_utf8("A\r\nB");
+    exec(BRED4CMD_PASTE, false);
+    ASSERT_EQ(6, g_doc->line_count);
+    ASSERT_TRUE(line_is(0, "aA"));
+    ASSERT_TRUE(line_is(1, "Bd"));
+    ASSERT_TRUE(line_is(2, "eA"));
+    ASSERT_TRUE(line_is(3, "Bh"));
+    ASSERT_TRUE(line_is(4, "iA"));
+    ASSERT_TRUE(line_is(5, "Bl"));
+    BrdView v = cur_view();
+    ASSERT_EQ(5, v.caret_row);
+    ASSERT_EQ(1, v.caret_col);
+
+    exec(BRED4CMD_UNDO, false);
+    ASSERT_EQ(3, g_doc->line_count);
+    ASSERT_TRUE(line_is(0, "abcd"));
+    ASSERT_TRUE(line_is(2, "ijkl"));
+    ASSERT_EQ(BRD_SEL_BLOCK, (int)cur_view().sel_mode);
+}
+
+UTEST(Edit, BlockPasteMarkerKeepsTrailingEmpty)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("abcd\r\nefgh\r\nijkl");
+    win_edit_debug_set_block(g_edit, 0, 1, 2, 3);
+    fake_clip_column_utf8("A\r\nB\r\n");
+    exec(BRED4CMD_PASTE, false);
+    ASSERT_EQ(3, g_doc->line_count);
+    ASSERT_TRUE(line_is(0, "aAd"));
+    ASSERT_TRUE(line_is(1, "eBh"));
+    ASSERT_TRUE(line_is(2, "il"));
+}
+
+UTEST(Edit, BlockPasteNoMarkerStripsTrailingEol)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("abcd\r\nwxyz");
+    win_edit_debug_set_block(g_edit, 0, 1, 1, 3);
+    fake_clip_utf8("x\r\n");
+    exec(BRED4CMD_PASTE, false);
+    ASSERT_TRUE(line_is(0, "axd"));
+    ASSERT_TRUE(line_is(1, "wxz"));
+}
+
+UTEST(Edit, BlockPasteEmptyClipClearsRectangle)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("abcd\r\nwxyz");
+    win_edit_debug_set_block(g_edit, 0, 1, 1, 3);
+    fake_clip_utf8("");
+    exec(BRED4CMD_PASTE, false);
+    ASSERT_TRUE(line_is(0, "ad"));
+    ASSERT_TRUE(line_is(1, "wz"));
+    ASSERT_FALSE(cur_view().has_selection);
+
+    exec(BRED4CMD_UNDO, false);
+    ASSERT_TRUE(line_is(0, "abcd"));
+    ASSERT_TRUE(line_is(1, "wxyz"));
+    ASSERT_EQ(BRD_SEL_BLOCK, (int)cur_view().sel_mode);
+}
+
+UTEST(Edit, PasteEmptyClipAtCaretIsNoop)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("abc");
+    win_edit_debug_set_selection(g_edit, 0, 1, 0, 1);
+    fake_clip_utf8("");
+    exec(BRED4CMD_PASTE, false);
+    ASSERT_TRUE(line_is(0, "abc"));
+    ASSERT_FALSE(brd_doc_can_undo(g_doc));
+}
+
+UTEST(Edit, ColumnPasteAtCaretPadsRight)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("abcd\r\nxy");
+    win_edit_debug_set_selection(g_edit, 0, 1, 0, 1);
+    fake_clip_column_utf8("A\r\nBB");
+    exec(BRED4CMD_PASTE, false);
+    ASSERT_TRUE(line_is(0, "aA bcd"));
+    ASSERT_TRUE(line_is(1, "xBBy"));
+    BrdView v = cur_view();
+    ASSERT_EQ(1, v.caret_row);
+    ASSERT_EQ(3, v.caret_col);
+}
+
+UTEST(Edit, ColumnPasteGrowsEof)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("abc");
+    win_edit_debug_set_selection(g_edit, 0, 1, 0, 1);
+    fake_clip_column_utf8("A\r\nB\r\nC");
+    exec(BRED4CMD_PASTE, false);
+    ASSERT_EQ(3, g_doc->line_count);
+    ASSERT_TRUE(line_is(0, "aAbc"));
+    ASSERT_TRUE(line_is(1, " B"));
+    ASSERT_TRUE(line_is(2, " C"));
+    BrdView v = cur_view();
+    ASSERT_EQ(2, v.caret_row);
+    ASSERT_EQ(2, v.caret_col);
+}
+
+UTEST(Edit, ColumnPasteOverStreamSelection)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("abcd\r\nwxyz");
+    win_edit_debug_set_selection(g_edit, 0, 1, 0, 3);
+    fake_clip_column_utf8("X\r\nY");
+    exec(BRED4CMD_PASTE, false);
+    ASSERT_TRUE(line_is(0, "aXd"));
+    ASSERT_TRUE(line_is(1, "wYxyz"));
+}
+
+UTEST(Edit, ColumnPasteUnderWrap)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("abcdef\r\nghijkl");
+    win_edit_set_wrap(g_edit, true);
+    win_edit_debug_set_selection(g_edit, 0, 2, 0, 2);
+    fake_clip_column_utf8("X\r\nY");
+    exec(BRED4CMD_PASTE, false);
+    ASSERT_TRUE(line_is(0, "abXcdef"));
+    ASSERT_TRUE(line_is(1, "ghYijkl"));
+    win_edit_set_wrap(g_edit, false);
+}
+
+UTEST(Edit, PlainPasteForcesFull)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("abcd\r\nwxyz");
+    win_edit_debug_set_block(g_edit, 0, 1, 1, 3);
+    fake_clip_column_utf8("X\r\nY");
+    exec(BRED4CMD_PASTE_PLAIN, false);
+    ASSERT_EQ(4, g_doc->line_count);
+    ASSERT_TRUE(line_is(0, "aX"));
+    ASSERT_TRUE(line_is(1, "Yd"));
+    ASSERT_TRUE(line_is(2, "wX"));
+    ASSERT_TRUE(line_is(3, "Yz"));
+    BrdView v = cur_view();
+    ASSERT_EQ(3, v.caret_row);
+    ASSERT_EQ(1, v.caret_col);
+}
+
+UTEST(Edit, OverwritePasteReplacesClusters)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("abcd");
+    win_edit_debug_set_selection(g_edit, 0, 0, 0, 0);
+    exec(BRED4CMD_TOGGLE_OVERWRITE, false);
+    fake_clip_utf8("XY");
+    exec(BRED4CMD_PASTE, false);
+    ASSERT_TRUE(line_is(0, "XYcd"));
+
+    exec(BRED4CMD_UNDO, false);
+    ASSERT_TRUE(line_is(0, "abcd"));
+    exec(BRED4CMD_TOGGLE_OVERWRITE, false);
+}
+
+UTEST(Edit, OverwritePasteLongerThanRest)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("abcd");
+    win_edit_debug_set_selection(g_edit, 0, 1, 0, 1);
+    exec(BRED4CMD_TOGGLE_OVERWRITE, false);
+    fake_clip_utf8("XYZ123");
+    exec(BRED4CMD_PASTE, false);
+    ASSERT_TRUE(line_is(0, "aXYZ123"));
+    exec(BRED4CMD_TOGGLE_OVERWRITE, false);
+}
+
+UTEST(Edit, OverwritePasteSelectionWins)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("abcd");
+    win_edit_debug_set_selection(g_edit, 0, 0, 0, 1);
+    exec(BRED4CMD_TOGGLE_OVERWRITE, false);
+    fake_clip_utf8("XY");
+    exec(BRED4CMD_PASTE, false);
+    ASSERT_TRUE(line_is(0, "XYbcd"));
+    exec(BRED4CMD_TOGGLE_OVERWRITE, false);
+}
+
+UTEST(Edit, OverwriteColumnPaste)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("abcd\r\n12");
+    win_edit_debug_set_selection(g_edit, 0, 0, 0, 0);
+    exec(BRED4CMD_TOGGLE_OVERWRITE, false);
+    fake_clip_column_utf8("XY\r\nAB");
+    exec(BRED4CMD_PASTE, false);
+    ASSERT_TRUE(line_is(0, "XYcd"));
+    ASSERT_TRUE(line_is(1, "AB"));
+    BrdView v = cur_view();
+    ASSERT_EQ(1, v.caret_row);
+    ASSERT_EQ(2, v.caret_col);
+    exec(BRED4CMD_TOGGLE_OVERWRITE, false);
+}
+
+UTEST(Edit, BlockPasteNotAffectedByOverwrite)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("abcd\r\nwxyz");
+    win_edit_debug_set_block(g_edit, 0, 1, 1, 3);
+    exec(BRED4CMD_TOGGLE_OVERWRITE, false);
+    fake_clip_utf8("Z");
+    exec(BRED4CMD_PASTE, false);
+    ASSERT_TRUE(line_is(0, "aZd"));
+    ASSERT_TRUE(line_is(1, "wZz"));
+    exec(BRED4CMD_TOGGLE_OVERWRITE, false);
 }
 
 UTEST(Edit, BlockDeleteTabSplitShortRowsOneUndo)

@@ -227,9 +227,15 @@ void win_edit_notify_doc_changed(EditState *st, const BrdEditInfo *ei);
 const char *pos_suffix(EditState *st, char *buf, size_t cap);
 void win_edit_cmd_copy(EditState *st, bool cut);
 void win_edit_cmd_paste(EditState *st);
+void win_edit_cmd_paste_ex(EditState *st, bool plain);
 
 /* BLOCK rectangle operations (win_edit_block.c). */
 bool win_block_copy_text(EditState *st, uint8_t **out, uint32_t *out_len);
+
+/* Paste clip lines over the active BLOCK: row-by-row for nrows == M or 1,
+ * otherwise (or force_full) the whole fragment into every rectangle row. */
+bool win_block_paste_rows(EditState *st, const uint8_t *const *rows,
+                          const uint32_t *row_lens, int nrows, bool full);
 bool win_block_delete(EditState *st);
 bool win_block_replace(EditState *st, const uint8_t *payload, uint32_t len);
 bool win_block_tab(EditState *st, bool outdent);

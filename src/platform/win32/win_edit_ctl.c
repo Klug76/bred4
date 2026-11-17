@@ -863,7 +863,9 @@ bool win_edit_can_copy(HWND edit)
     EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
     if (!st || !st->view.doc) return false;
     const BrdView *v = &st->view;
-    if (!v->has_selection || v->sel_mode != BRD_SEL_STREAM) return false;
+    if (!v->has_selection) return false;
+    if (v->sel_mode == BRD_SEL_BLOCK) return v->blk_c1 > v->blk_c0;
+    if (v->sel_mode != BRD_SEL_STREAM) return false;
     return v->sel_row0 != v->sel_row1 || v->sel_col0 != v->sel_col1;
 }
 
