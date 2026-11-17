@@ -56,7 +56,7 @@ UTEST_F_TEARDOWN(SnapFixture)
 static uint8_t *load_asset(const char *name, size_t *out_len)
 {
     char path[512];
-    snprintf(path, sizeof path, "%s\\%s", BRED4_TEST_ASSETS_DIR, name);
+    snprintf(path, sizeof path, "%s/%s", BRED4_TEST_ASSETS_DIR, name);
     FILE *f = fopen(path, "rb");
     if (!f) return NULL;
     fseek(f, 0, SEEK_END);
