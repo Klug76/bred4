@@ -1,0 +1,4 @@
+module Bred4Core {
+    umbrella header "bred4core.h"
+    export *
+}

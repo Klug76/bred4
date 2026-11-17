@@ -1,6 +1,14 @@
 cmake_minimum_required(VERSION 3.28)
 project(bred4 C CXX)
 
+# macOS GUI line (M9): the Swift platform layer builds only under the Ninja
+# generator — the only one with Swift support in CMake.
+set(BRED4_MAC_SWIFT OFF)
+if (APPLE AND CMAKE_GENERATOR STREQUAL "Ninja")
+  enable_language(Swift)
+  set(BRED4_MAC_SWIFT ON)
+endif()
+
 set(CMAKE_C_STANDARD 17)
 set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_STANDARD 17)
@@ -13,7 +21,7 @@ endif()
 if (MSVC)
   add_compile_options(/W4 /utf-8)
 else()
-  add_compile_options(-Wall -Wextra)
+  add_compile_options($<$<COMPILE_LANGUAGE:C>:-Wall> $<$<COMPILE_LANGUAGE:C>:-Wextra>)
 endif()
 
 # AddressSanitizer (MSVC). /RTC1 conflicts with the instrumentation.
@@ -169,6 +177,19 @@ add_library(bred4_core STATIC $<TARGET_OBJECTS:bred4_core_objs>)
 target_include_directories(bred4_core PUBLIC src)
 add_library(bred4_core_test STATIC $<TARGET_OBJECTS:bred4_core_test_objs>)
 target_include_directories(bred4_core_test PUBLIC src)
+
+# ── mac smoke (M9.0.1): Swift imports bred4_core through the modulemap ─
+
+if (BRED4_MAC_SWIFT)
+  add_executable(bred4_mac_smoke
+    src/platform/mac/smoke/main.swift
+    tests/posix_vmem.c)
+  target_include_directories(bred4_mac_smoke PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/platform/mac/bridging)
+  target_link_libraries(bred4_mac_smoke PRIVATE bred4_core)
+endif()
 
 # Tier-A tables are generated once and checked in; this target refreshes them.
 find_package(Python3 COMPONENTS Interpreter QUIET)
