@@ -64,16 +64,15 @@ Handoff с точками реализации: `docs/notes/handoff_e3_vspace_20
 - **E5 — автоотступ на Enter** — **закрыт 2026-11-16**: новая строка копирует ведущий пробельно-табовый прогон текущей строки байт-в-байт (лимит 4096), если каретка не внутри прогона; cell-first сравнение по клеткам исключает двойной отступ внутри таба; whitespace-only, пустая строка, виртуальная позиция и E4 intra-tab учтены. Split + вставка отступа — одна undo-группа; для wrap передаётся net-уведомление (split читает финальный документ), поэтому отступ не учитывается дважды. Handoff — `docs/notes/handoff_e5_autoindent_2026-11-16.md`; тесты — `test_edit_win32` (E5*), matrix `k_enter_indent`, perf `Edit.MegaEnterAutoIndentCost`.
 - **E6 — vertical selection (BLOCK)** — **закрыт 2026-11-17**: прямоугольник остаётся в клетках, байтовые спаны выводятся на месте; copy разворачивает табы в пробелы и добивает короткие строки/виртуальные клетки, cut/delete/ввод/Tab идут одной серией правок на строку (`brd_doc_replace_spans`, одна undo-группа, undo возвращает блок); краевой таб режется на пробелы, частично выбранный wide-глиф исключается; Tab в зоне отступов сдвигает строки, на текстовом прямоугольнике заменяет его шагом, Shift+Tab удаляет шаг слева; мышь Alt+drag/Shift+click клеточная, обычный drag остаётся байтовым; sibling по-прежнему снимает BLOCK; block paste/колоночная вставка — Т14; мега-строки — bounded-спаны без `line_cells`-прохода. Входное состояние и решения — `docs/notes/handoff_e6_2026-11-17.md`.
 
-## После E5 — paste: конверсия отступов (отдельный этап)
+## После E5 — paste: конверсия отступов (закрыто 2026-11-17)
 
 Не смешивать с E5: поведение вставки меняет существующие paste-тесты и
 пользовательскую семантику. Решение автора 2026-11-16 — конвертировать
-автоматически, без диалога, но двумя undo-шагами.
+автоматически, без диалога, но двумя undo-шагами. Реализовано после E6.
 
-- **Целевой стиль — до вставки**: `doc->indent_mode`; в Auto —
-  `brd_doc_indent_spaces()` по строке-приёмнику. После вставки не решать: Auto-
-  детект увидит вставленные пробелы. Auto без непустых образцов (пустой новый
-  документ) — не конвертировать (иначе «ничьи → табы» превратят 4 пробела в таб).
+- **Целевой стиль — до вставки**: `brd_doc_indent_style()` — explicit mode,
+  иначе Auto по строке-приёмнику; false = образцов нет, не конвертировать.
+  После вставки не решать: Auto-детект увидит вставленные пробелы.
 - **Область**: ведущий пробельно-табовый прогон только тех строк, которые в
   итоговом документе начинаются с col 0. Первая вставленная строка — только при
   вставке в col 0. Внутристрочное выравнивание не трогать.
@@ -83,13 +82,19 @@ Handoff с точками реализации: `docs/notes/handoff_e3_vspace_20
   отдельная запись сразу после. Если отличий нет, второй записи не создаётся.
   Отказ конвертации после успешной вставки — по multi-step-конвенции: вставка
   остаётся, лог/тост.
-- **Реализация**: общий core-примитив с Convert Indentation (PLAN.md, backlog).
-  `brd_doc_replace_series` не подходит: требует одинаковый `new_len` у всех
-  спанов; вариант — новый op «convert leading runs» либо группа per-row
-  prefix-правок.
-- **Тесты**: paste пробелов в табовый документ и наоборот; первая строка при
-  вставке в середину строки не меняется; selection; vspace-паддинг; wrap;
-  две undo/redo байт-в-байт; sibling-каретка.
+- **Реализация**: общий core-примитив `brd_doc_convert_indent` поверх
+  `brd_doc_replace_spans` (появился в E6): разные `new_len`/байты на строку,
+  одна series-запись. Он же пойдёт в Convert Indentation. Пустые/whitespace-only
+  строки пропускаются.
+- **Тесты**: `Edit.PasteSpacesIntoAutoTabsConvertsInsertedLines`,
+  `PasteTabsIntoAutoSpacesConvertsInsertedLines`,
+  `PasteMidLineKeepsFirstLineIndent`, `PasteAutoWithoutSamplesDoesNotConvert`,
+  `PasteOverSelectionConvertsInsertedLines`,
+  `PasteAtVirtualCellConvertsFollowingLines`,
+  `PasteIndentConversionUnderWrap`, `PasteIndentConversionMapsSiblingCaret`;
+  core `DocFixture.ConvertIndentRowsToSpacesAndTabs`,
+  `ConvertIndentNoChangeIsNotAnUndoRecord`,
+  `IndentStyleReportsAutoSamples`.
 
 ## После E5 — аудит E1–E4 (по важности)
 
@@ -101,7 +106,7 @@ memo.md, записи «Аудит E1–E4»), по убыванию важно�
 3. **Вертикаль на границах документа** — **закрыто 2026-11-17**: для cell-first каретки (`vspace && caret_cell >= 0`) `bound_jump` сохраняет клетку и goal (`set_caret_cell` без update_goal); обычная каретка сохраняет legacy EOL/col 0, но goal больше не сбрасывается. Тесты `Edit.VSpaceUpOnFirstLineKeepsGoalCell`, `Edit.E4VerticalBoundKeepsIntraCell`; matrix `down-last-bound`/`up-first-bound` без изменений.
 4. **Mega-line + vspace** — **закрыто 2026-11-17**: `brd_grid_line_cells_bounded` (budget, seed от checkpoint/landmark; без seed на большой строке сразу false); `cmap_entry_at_cell` не делает полный проход; `caret_is_virtual` использует `caret_voff > 0`; padding в `type_cp`/Tab/overwrite считается из `caret_voff`; `set_caret_cell` использует bounded с fallback от прежней позиции; doc-правки (insert/overwrite/delete/undo) при неизвестных cells не сканируют строку, а оставляют scalar stale для фонового pass. Тесты `GridFixture.BoundedLineCellsRefusesStaleMegaLine`, `DocFixture.StaleMegaLineEditSkipsLineWalk`.
 5. **Статус-бар** — **закрыто 2026-11-17**: `win_edit_get_caret` при cell-first каретке (`caret_cell >= 0`, не wrap) отдаёт визуальную клетку, иначе прежнюю символьную колонку; тест `Edit.GetCaretCellColForIntraAndVirtual`.
-6. **Sibling intra-клетка** — **закрыто частично 2026-11-17**: `brd_view_apply_edit` сохраняет `caret_cell`, если ни один шаг цепочки не меняет содержимое строки каретки (правка на другой строке, сдвиг строк); при правке той же строки клетка по-прежнему снимается (нужен пересчёт внутри кластера — отдельное поле, если понадобится). Тест `Edit.E4SiblingKeepsIntraCellOnOtherRow`.
+6. **Sibling intra-клетка** — **закрыто 2026-11-17**: `brd_view_apply_edit` сохраняет `caret_cell`, если ни один шаг цепочки не меняет содержимое строки каретки (правка на другой строке, сдвиг строк); при правке той же строки клетка снимается. Решение автора 2026-11-17 — **оставить как есть**: при F6 каретка оказывается на конце таба, но остаётся внутри него; полноценный пересчёт смещения внутри кластера не нужен. Тест `Edit.E4SiblingKeepsIntraCellOnOtherRow`.
 7. **`brd_word.c`** — **закрыто 2026-11-17**: таб обрабатывается до `brd_cluster_next` как non-word кластер (byte_len 1); для остальных кластеров tab width не нужен (передаётся 1), константа `BRD_TAB_SIZE` больше не маскирует реальный размер.
 8. **Тестовые пробелы** — **закрыто 2026-11-17**: render `vspace_caret_shape` + `vspace_intra_tab_caret_shape` (insert/overwrite, intra-tab, virtual cell); автоматический `PrefsFixture.DialogIndentControlsCollect` через шов `win_dlg_settings_test_collect_indent` (реальные COMBOBOX/BUTTON); perf `Edit.MegaTabSizeChangeCost` (~0,2 мс, без line_cells walks) и `Edit.MegaEnterAutoIndentCost`; bounded `GridFixture.BoundedLineCellsRefusesStaleMegaLine`, `DocFixture.StaleMegaLineEditSkipsLineWalk`.
 

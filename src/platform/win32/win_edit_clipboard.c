@@ -1,4 +1,5 @@
 #include "win_edit_internal.h"
+#include <limits.h>
 
 /* Clipboard commands: copy/cut, paste source and blob assembly. */
 
@@ -557,6 +558,11 @@ void win_edit_cmd_paste(EditState *st)
     nc = col;
     note_caret_cell(st);
 
+    /* The target indent style is fixed before any inserted bytes exist:
+     * AUTO that finds no non-empty sample must not guess. */
+    bool conv_spaces = false;
+    bool conv_style = brd_doc_indent_style(doc, row, &conv_spaces);
+
     uint32_t pad_first = 0, pad_last = 0;
     BrdGridCluster tabcl;
     bool tab_split = caret_cluster_strict(st, row, &tabcl)
@@ -635,5 +641,40 @@ void win_edit_cmd_paste(EditState *st)
         ins_note = &rins;
     }
     edit_txn_finish(&tx, ins_note, nr, nc, false);
+
+    /* Second undo record: normalize the leading run of the inserted lines.
+     * The first line only counts when the paste itself started at col 0;
+     * every following inserted line starts at col 0 by construction. */
+    if (inserted && conv_style && nseg > 0
+        && nseg <= (uint32_t)(INT_MAX - row)) {
+        int conv_r1 = row + (int)nseg - 1;
+        if (conv_r1 >= doc->line_count) conv_r1 = doc->line_count - 1;
+        int conv_r0 = row + (ins_col == 0 ? 0 : 1);
+        if (conv_r0 <= conv_r1) {
+            BrdOpSelSnap cpre = sel_snap_of(st);
+            brd_doc_begin_group_pre(doc, &cpre);
+            BrdEditInfo cei;
+            bool conv_ok = brd_doc_convert_indent(doc, conv_r0, conv_r1,
+                                                  conv_spaces,
+                                                  v->caret_row, v->caret_col,
+                                                  &cei);
+            brd_doc_end_group(doc);
+            if (!conv_ok) {
+                win_log(WIN_LOG_ERROR,
+                        "paste: indent conversion failed (r%d..%d)",
+                        conv_r0, conv_r1);
+                win_toast_show(L"Paste: indentation conversion failed.");
+            } else if (cei.is_series) {
+                int cr = v->caret_row, cc = v->caret_col;
+                BrdView tmp = { 0 };
+                tmp.doc = doc;
+                brd_view_apply_edit_point(&tmp, &cei, &cr, &cc);
+                win_edit_after_edit(st, cr, cc);
+                BrdOpSelSnap cpost = sel_snap_of(st);
+                brd_doc_group_post_sel(doc, &cpost);
+                win_edit_notify_doc_changed(st, &cei);
+            }
+        }
+    }
 }
 

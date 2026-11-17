@@ -374,6 +374,19 @@ bool brd_doc_indent_range(BrdDoc *doc, int r0, int r1, bool outdent,
                           int caret_row, int caret_col,
                           int8_t *deltas, BrdEditInfo *ei);
 
+/* Effective indent style for a row: an explicit mode wins; AUTO counts the
+ * non-empty samples on [row-1, row+1] and returns false when there is no
+ * sample at all (callers must not guess in that case). */
+bool brd_doc_indent_style(BrdDoc *doc, int row, bool *out_spaces);
+
+/* Convert the leading spaces/tabs run of rows [r0, r1] to spaces or tabs
+ * as ONE series edit (one undo record). Empty and whitespace-only lines
+ * are left alone. Returns true when the call succeeded, with ei->is_series
+ * false when no row differed; false only on an invalid range or OOM. */
+bool brd_doc_convert_indent(BrdDoc *doc, int r0, int r1, bool to_spaces,
+                            int caret_row, int caret_col,
+                            BrdEditInfo *ei);
+
 /* Replace every span of `matches` with `rep` as ONE history entry: one
  * undo step, one content_version bump, one series notification. Spans
  * must be sorted, non-overlapping and come from brd_find_collect on this

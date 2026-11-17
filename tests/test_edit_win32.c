@@ -1326,6 +1326,184 @@ UTEST(Edit, PasteMultiLineIsOneUndoStep)
     ASSERT_EQ(2, v.caret_col);
 }
 
+UTEST(Edit, PasteSpacesIntoAutoTabsConvertsInsertedLines)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("\tline");
+    brd_doc_set_tab_size(g_doc, 4);
+    brd_doc_set_indent_mode(g_doc, BRD_INDENT_AUTO);
+    exec(BRED4CMD_DOC_START, false);
+    fake_clip_utf8("    a\r\n    b");
+
+    exec(BRED4CMD_PASTE, false);
+    ASSERT_EQ(2, g_doc->line_count);
+    ASSERT_TRUE(line_is(0, "\ta"));
+    ASSERT_TRUE(line_is(1, "\tb\tline"));
+    BrdView v = cur_view();
+    ASSERT_EQ(1, v.caret_row);
+    ASSERT_EQ(2, v.caret_col);
+
+    exec(BRED4CMD_UNDO, false);                  /* conversion only */
+    ASSERT_TRUE(line_is(0, "    a"));
+    ASSERT_TRUE(line_is(1, "    b\tline"));
+    exec(BRED4CMD_UNDO, false);                  /* paste */
+    ASSERT_EQ(1, g_doc->line_count);
+    ASSERT_TRUE(line_is(0, "\tline"));
+
+    exec(BRED4CMD_REDO, false);
+    ASSERT_TRUE(line_is(0, "    a"));
+    ASSERT_TRUE(line_is(1, "    b\tline"));
+    exec(BRED4CMD_REDO, false);
+    ASSERT_TRUE(line_is(0, "\ta"));
+    ASSERT_TRUE(line_is(1, "\tb\tline"));
+}
+
+UTEST(Edit, PasteTabsIntoAutoSpacesConvertsInsertedLines)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("    line");
+    brd_doc_set_tab_size(g_doc, 4);
+    brd_doc_set_indent_mode(g_doc, BRD_INDENT_AUTO);
+    exec(BRED4CMD_DOC_START, false);
+    fake_clip_utf8("\ta\r\n\tb");
+
+    exec(BRED4CMD_PASTE, false);
+    ASSERT_EQ(2, g_doc->line_count);
+    ASSERT_TRUE(line_is(0, "    a"));
+    ASSERT_TRUE(line_is(1, "    b    line"));
+
+    exec(BRED4CMD_UNDO, false);                  /* conversion only */
+    ASSERT_TRUE(line_is(0, "\ta"));
+    ASSERT_TRUE(line_is(1, "\tb    line"));
+    exec(BRED4CMD_UNDO, false);                  /* paste */
+    ASSERT_EQ(1, g_doc->line_count);
+    ASSERT_TRUE(line_is(0, "    line"));
+}
+
+UTEST(Edit, PasteMidLineKeepsFirstLineIndent)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("    ab");
+    brd_doc_set_tab_size(g_doc, 4);
+    brd_doc_set_indent_mode(g_doc, BRD_INDENT_AUTO);
+    exec(BRED4CMD_LINE_END, false);
+    fake_clip_utf8("\tzz\r\n\tqq");
+
+    exec(BRED4CMD_PASTE, false);
+    ASSERT_EQ(2, g_doc->line_count);
+    ASSERT_TRUE(line_is(0, "    ab\tzz"));
+    ASSERT_TRUE(line_is(1, "    qq"));
+
+    exec(BRED4CMD_UNDO, false);                  /* conversion only */
+    ASSERT_TRUE(line_is(0, "    ab\tzz"));
+    ASSERT_TRUE(line_is(1, "\tqq"));
+    exec(BRED4CMD_UNDO, false);                  /* paste */
+    ASSERT_EQ(1, g_doc->line_count);
+    ASSERT_TRUE(line_is(0, "    ab"));
+}
+
+UTEST(Edit, PasteAutoWithoutSamplesDoesNotConvert)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("");
+    brd_doc_set_tab_size(g_doc, 4);
+    brd_doc_set_indent_mode(g_doc, BRD_INDENT_AUTO);
+    exec(BRED4CMD_DOC_START, false);
+    fake_clip_utf8("\ta\r\n\tb");
+
+    exec(BRED4CMD_PASTE, false);
+    ASSERT_EQ(2, g_doc->line_count);
+    ASSERT_TRUE(line_is(0, "\ta"));
+    ASSERT_TRUE(line_is(1, "\tb"));
+
+    exec(BRED4CMD_UNDO, false);                  /* paste is the only record */
+    ASSERT_EQ(1, g_doc->line_count);
+    ASSERT_TRUE(line_is(0, ""));
+}
+
+UTEST(Edit, PasteIndentConversionUnderWrap)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("\tline\r\n\tsecond");
+    brd_doc_set_tab_size(g_doc, 4);
+    brd_doc_set_indent_mode(g_doc, BRD_INDENT_AUTO);
+    win_edit_set_wrap(g_edit, true);
+    exec(BRED4CMD_DOC_START, false);
+    fake_clip_utf8("    a\r\n    b");
+
+    exec(BRED4CMD_PASTE, false);
+    ASSERT_EQ(3, g_doc->line_count);
+    ASSERT_TRUE(line_is(0, "\ta"));
+    ASSERT_TRUE(line_is(1, "\tb\tline"));
+    ASSERT_TRUE(line_is(2, "\tsecond"));
+
+    exec(BRED4CMD_UNDO, false);                  /* conversion only */
+    ASSERT_TRUE(line_is(0, "    a"));
+    ASSERT_TRUE(line_is(1, "    b\tline"));
+    exec(BRED4CMD_UNDO, false);                  /* paste */
+    ASSERT_EQ(2, g_doc->line_count);
+    ASSERT_TRUE(line_is(0, "\tline"));
+    ASSERT_TRUE(line_is(1, "\tsecond"));
+    win_edit_set_wrap(g_edit, false);
+}
+
+UTEST(Edit, PasteOverSelectionConvertsInsertedLines)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("    line\r\n    keep");
+    brd_doc_set_tab_size(g_doc, 4);
+    brd_doc_set_indent_mode(g_doc, BRD_INDENT_AUTO);
+    win_edit_debug_set_selection(g_edit, 0, 0, 1, 0);
+    fake_clip_utf8("\ta\r\n\tb");
+
+    exec(BRED4CMD_PASTE, false);
+    ASSERT_EQ(2, g_doc->line_count);
+    ASSERT_TRUE(line_is(0, "    a"));
+    ASSERT_TRUE(line_is(1, "    b    keep"));
+
+    exec(BRED4CMD_UNDO, false);                  /* conversion only */
+    ASSERT_TRUE(line_is(0, "\ta"));
+    ASSERT_TRUE(line_is(1, "\tb    keep"));
+    exec(BRED4CMD_UNDO, false);                  /* delete + paste group */
+    ASSERT_EQ(2, g_doc->line_count);
+    ASSERT_TRUE(line_is(0, "    line"));
+    ASSERT_TRUE(line_is(1, "    keep"));
+    BrdView v = cur_view();
+    ASSERT_TRUE(v.has_selection);
+    ASSERT_EQ(0, v.sel_row0);
+    ASSERT_EQ(0, v.sel_col0);
+    ASSERT_EQ(1, v.sel_row1);
+    ASSERT_EQ(0, v.sel_col1);
+}
+
+UTEST(Edit, PasteAtVirtualCellConvertsFollowingLines)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("ab\r\n    x");
+    brd_doc_set_tab_size(g_doc, 4);
+    brd_doc_set_indent_mode(g_doc, BRD_INDENT_AUTO);
+    vspace_on();
+    exec(BRED4CMD_LINE_END, false);
+    exec(BRED4CMD_CHAR_RIGHT, false);            /* virtual cell 3 */
+    fake_clip_utf8("Z\r\n\tq");
+
+    exec(BRED4CMD_PASTE, false);
+    ASSERT_EQ(3, g_doc->line_count);
+    ASSERT_TRUE(line_is(0, "ab Z"));
+    ASSERT_TRUE(line_is(1, "    q"));
+    ASSERT_TRUE(line_is(2, "    x"));
+
+    exec(BRED4CMD_UNDO, false);                  /* conversion only */
+    ASSERT_TRUE(line_is(0, "ab Z"));
+    ASSERT_TRUE(line_is(1, "\tq"));
+    ASSERT_TRUE(line_is(2, "    x"));
+    exec(BRED4CMD_UNDO, false);                  /* paste */
+    ASSERT_EQ(2, g_doc->line_count);
+    ASSERT_TRUE(line_is(0, "ab"));
+    ASSERT_TRUE(line_is(1, "    x"));
+    vspace_off();
+}
+
 UTEST(Edit, PasteEmptyOverSelectionDeletesAndUndoes)
 {
     ASSERT_TRUE(env_ensure());
@@ -8162,6 +8340,32 @@ UTEST(Edit, E5SiblingCaretMapsThroughIndentChain)
     BrdView v2 = cur_view_p(g_edit2);
     ASSERT_EQ(1, v2.caret_row);
     ASSERT_EQ(0, v2.caret_col);
+}
+
+UTEST(Edit, PasteIndentConversionMapsSiblingCaret)
+{
+    ASSERT_TRUE(env_ensure2());
+    open_text("    ab\r\n    cd");
+    brd_doc_set_tab_size(g_doc, 4);
+    brd_doc_set_indent_mode(g_doc, BRD_INDENT_AUTO);
+    win_edit_set_wrap(g_edit2, false);
+    win_edit_set_vspace(g_edit2, false);
+    click_at_cell_p(g_edit2, 0, 6.0f);          /* sibling at the line end */
+    click_at_cell(0, 0.0f);
+    fake_clip_utf8("\tzz");
+
+    exec(BRED4CMD_PASTE, false);
+    ASSERT_TRUE(line_is(0, "    zz    ab"));
+    BrdView v = cur_view_p(g_edit2);
+    ASSERT_EQ(0, v.caret_row);
+    ASSERT_EQ(12, v.caret_col);
+
+    exec(BRED4CMD_UNDO, false);                  /* conversion */
+    exec(BRED4CMD_UNDO, false);                  /* paste */
+    ASSERT_TRUE(line_is(0, "    ab"));
+    v = cur_view_p(g_edit2);
+    ASSERT_EQ(0, v.caret_row);
+    ASSERT_EQ(6, v.caret_col);
 }
 
 UTEST_STATE();

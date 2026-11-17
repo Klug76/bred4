@@ -461,3 +461,69 @@ bool brd_doc_replace_spans(BrdDoc *doc,
     return true;
 }
 
+bool brd_doc_convert_indent(BrdDoc *doc, int r0, int r1, bool to_spaces,
+                            int caret_row, int caret_col,
+                            BrdEditInfo *ei)
+{
+    *ei = (BrdEditInfo){0};
+    if (!doc || r0 < 0 || r1 < r0 || r1 >= doc->line_count) return false;
+
+    int count = r1 - r0 + 1;
+    BrdReplaceSpan *spans = (BrdReplaceSpan *)calloc(
+        (size_t)count, sizeof *spans);
+    if (!spans) {
+        brd_oom_report("malloc", "brd_doc.convert_indent.spans",
+                       (size_t)count * sizeof *spans, NULL);
+        return false;
+    }
+    int tab = doc->tab_size > 0 ? doc->tab_size : BRD_TAB_SIZE;
+    int n = 0;
+    for (int r = r0; r <= r1; r++) {
+        uint32_t cells = 0;
+        uint32_t run = brd_doc_leading_ws(doc, r, NULL, 0, &cells);
+        if (run == 0 || cells == 0) continue;
+        if (run == brd_doc_line_len(doc, r)) continue;
+
+        uint32_t out_len = to_spaces
+            ? cells
+            : (uint32_t)(cells / (uint32_t)tab + cells % (uint32_t)tab);
+        uint8_t *out = (uint8_t *)malloc(out_len ? out_len : 1);
+        if (!out) {
+            brd_oom_report("malloc", "brd_doc.convert_indent.bytes",
+                           out_len, NULL);
+            for (int i = 0; i < n; i++) free((void *)spans[i].new_bytes);
+            free(spans);
+            return false;
+        }
+        if (to_spaces) {
+            memset(out, ' ', out_len);
+        } else {
+            uint32_t full = cells / (uint32_t)tab;
+            uint32_t rem  = cells % (uint32_t)tab;
+            memset(out, 0x09, full);
+            memset(out + full, ' ', rem);
+        }
+
+        BrdLineBytes lb = brd_doc_line_bytes(doc, r);
+        if (out_len == run && lb.ptr && memcmp(lb.ptr, out, run) == 0) {
+            free(out);
+            continue;
+        }
+        spans[n++] = (BrdReplaceSpan){
+            .row = r,
+            .col = 0,
+            .old_len = run,
+            .new_bytes = out,
+            .new_len = out_len,
+        };
+    }
+
+    bool ok = true;
+    if (n > 0)
+        ok = brd_doc_replace_spans(doc, spans, n,
+                                   caret_row, caret_col, ei);
+    for (int i = 0; i < n; i++) free((void *)spans[i].new_bytes);
+    free(spans);
+    return ok;
+}
+
