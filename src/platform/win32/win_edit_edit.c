@@ -742,10 +742,55 @@ static void indent_lines(EditState *st, bool outdent)
     free(deltas);
 }
 
-/* Convert the leading run of the selected rows: a stream selection, the
- * rows of a BLOCK, or the whole document without a selection. The block
- * cells stay valid because conversion preserves the visual width of the
- * leading run, so the rectangle is kept as is. */
+/* Rows a line-oriented command applies to: the rows of a BLOCK rectangle, a
+ * stream selection (a selection ending at col 0 does not include its last
+ * row), or the whole document without a selection. */
+static void line_command_rows(const BrdView *v, int line_count,
+                              int *r0, int *r1)
+{
+    if (v->has_selection && v->sel_mode == BRD_SEL_BLOCK) {
+        *r0 = v->blk_r0;
+        *r1 = v->blk_r1;
+    } else if (v->has_selection && v->sel_mode == BRD_SEL_STREAM) {
+        stream_selected_rows(v, r0, r1);
+    } else {
+        *r0 = 0;
+        *r1 = line_count - 1;
+    }
+    if (*r0 < 0) *r0 = 0;
+    if (*r1 >= line_count) *r1 = line_count - 1;
+}
+
+/* Common tail of a line-oriented series command: wrap invalidation, point
+ * mapping, the post-edit selection snapshot and one notification. A BLOCK
+ * rectangle is kept: its cell coordinates stay valid. */
+static void line_series_commit(EditState *st, const BrdEditInfo *ei,
+                               bool block)
+{
+    BrdView *v = &st->view;
+    wrap_note_edit(st, ei);
+    if (block) {
+        if (v->caret_cell >= 0)
+            block_set_active(st, v->caret_row, v->caret_cell);
+        else
+            set_caret(st, v->caret_row, v->caret_col, true);
+    } else {
+        brd_view_apply_edit(v, ei);
+        brd_view_apply_edit_point(v, ei, &st->anchor_row, &st->anchor_col);
+        if (v->caret_cell >= 0)
+            set_caret_cell(st, v->caret_row, v->caret_cell, v->caret_col, true);
+        else
+            set_caret(st, v->caret_row, v->caret_col, true);
+    }
+    finish_caret(st);
+    BrdOpSelSnap post = sel_snap_of(st);
+    brd_doc_group_post_sel(v->doc, &post);
+    win_edit_notify_doc_changed(st, ei);
+}
+
+/* Convert the leading run of the selected rows. The block cells stay valid
+ * because conversion preserves the visual width of the leading run, so the
+ * rectangle is kept as is. */
 static void convert_indent_lines(EditState *st, bool to_spaces)
 {
     BrdView *v = &st->view;
@@ -754,17 +799,7 @@ static void convert_indent_lines(EditState *st, bool to_spaces)
 
     bool block = v->has_selection && v->sel_mode == BRD_SEL_BLOCK;
     int r0, r1;
-    if (block) {
-        r0 = v->blk_r0;
-        r1 = v->blk_r1;
-    } else if (v->has_selection && v->sel_mode == BRD_SEL_STREAM) {
-        stream_selected_rows(v, &r0, &r1);
-    } else {
-        r0 = 0;
-        r1 = doc->line_count - 1;
-    }
-    if (r0 < 0) r0 = 0;
-    if (r1 >= doc->line_count) r1 = doc->line_count - 1;
+    line_command_rows(v, doc->line_count, &r0, &r1);
     if (r0 > r1) return;
 
     BrdOpSelSnap pre = sel_snap_of(st);
@@ -779,24 +814,36 @@ static void convert_indent_lines(EditState *st, bool to_spaces)
     }
     if (!ei.is_series) return;   /* already in the target style: no record */
 
-    wrap_note_edit(st, &ei);
-    if (block) {
-        if (v->caret_cell >= 0)
-            block_set_active(st, v->caret_row, v->caret_cell);
-        else
-            set_caret(st, v->caret_row, v->caret_col, true);
-    } else {
-        brd_view_apply_edit(v, &ei);
-        brd_view_apply_edit_point(v, &ei, &st->anchor_row, &st->anchor_col);
-        if (v->caret_cell >= 0)
-            set_caret_cell(st, v->caret_row, v->caret_cell, v->caret_col, true);
-        else
-            set_caret(st, v->caret_row, v->caret_col, true);
+    line_series_commit(st, &ei, block);
+}
+
+/* Trim trailing spaces/tabs of the selected rows (whole document without a
+ * selection). A whitespace-only line becomes empty; the rectangle of a
+ * BLOCK selection is kept, its cells may now sit past the trimmed EOL. */
+static void trim_trailing_ws(EditState *st)
+{
+    BrdView *v = &st->view;
+    BrdDoc *doc = v->doc;
+    if (!doc || doc->line_count <= 0) return;
+
+    bool block = v->has_selection && v->sel_mode == BRD_SEL_BLOCK;
+    int r0, r1;
+    line_command_rows(v, doc->line_count, &r0, &r1);
+    if (r0 > r1) return;
+
+    BrdOpSelSnap pre = sel_snap_of(st);
+    brd_doc_begin_group_pre(doc, &pre);
+    BrdEditInfo ei;
+    bool ok = brd_doc_trim_trailing_ws(doc, r0, r1,
+                                       v->caret_row, v->caret_col, &ei);
+    brd_doc_end_group(doc);
+    if (!ok) {
+        win_log(WIN_LOG_ERROR, "trim trailing whitespace: edit failed");
+        return;
     }
-    finish_caret(st);
-    BrdOpSelSnap post = sel_snap_of(st);
-    brd_doc_group_post_sel(doc, &post);
-    win_edit_notify_doc_changed(st, &ei);
+    if (!ei.is_series) return;   /* every tail is already clean: no record */
+
+    line_series_commit(st, &ei, block);
 }
 
 static void tab_insert_spaces(EditState *st)
@@ -1536,6 +1583,9 @@ void edit_exec(EditState *st, WinEditCmd cmd, bool extend)
         return;
     case BRED4CMD_CONVERT_TABS:
         convert_indent_lines(st, false);
+        return;
+    case BRED4CMD_TRIM_TRAILING:
+        trim_trailing_ws(st);
         return;
     case BRED4CMD_SCROLL_LINE_UP:
         scroll_to_rows(st, st->view.v_scroll - 1);

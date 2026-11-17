@@ -528,3 +528,44 @@ bool brd_doc_convert_indent(BrdDoc *doc, int r0, int r1, bool to_spaces,
     return ok;
 }
 
+bool brd_doc_trim_trailing_ws(BrdDoc *doc, int r0, int r1,
+                              int caret_row, int caret_col,
+                              BrdEditInfo *ei)
+{
+    *ei = (BrdEditInfo){0};
+    if (!doc || r0 < 0 || r1 < r0 || r1 >= doc->line_count) return false;
+
+    int count = r1 - r0 + 1;
+    BrdReplaceSpan *spans = (BrdReplaceSpan *)calloc(
+        (size_t)count, sizeof *spans);
+    if (!spans) {
+        brd_oom_report("malloc", "brd_doc.trim_trailing.spans",
+                       (size_t)count * sizeof *spans, NULL);
+        return false;
+    }
+    int n = 0;
+    for (int r = r0; r <= r1; r++) {
+        BrdLineBytes lb = brd_doc_line_bytes(doc, r);
+        if (!lb.ptr || !lb.len) continue;
+        uint32_t end = lb.len;
+        while (end > 0
+               && (lb.ptr[end - 1] == 0x20 || lb.ptr[end - 1] == 0x09))
+            end--;
+        if (end == lb.len) continue;
+        spans[n++] = (BrdReplaceSpan){
+            .row = r,
+            .col = end,
+            .old_len = lb.len - end,
+            .new_bytes = NULL,
+            .new_len = 0,
+        };
+    }
+
+    bool ok = true;
+    if (n > 0)
+        ok = brd_doc_replace_spans(doc, spans, n,
+                                   caret_row, caret_col, ei);
+    free(spans);
+    return ok;
+}
+

@@ -931,6 +931,9 @@ static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         case IDM_EDIT_CONVERT_TABS:
             active_pane_command(BRED4CMD_CONVERT_TABS);
             break;
+        case IDM_EDIT_TRIM_TRAILING:
+            active_pane_command(BRED4CMD_TRIM_TRAILING);
+            break;
         case IDM_SEARCH_NEXT_UNDECODABLE:
             active_pane_command(BRED4CMD_NEXT_UNDECODABLE);
             break;

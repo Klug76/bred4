@@ -709,7 +709,7 @@ triple-quote и `meta.member.access` на `.upper()`); Debug-профиль 157 
   по визуальной колонке и `doc->tab_size`: to spaces — все пробелы, to tabs —
   полные табы + остаток пробелами. Whitespace-only строки конвертируются
   наравне с текстовыми (флаг `include_ws_only` примитива), пустые — нет;
-  trailing whitespace команда не трогает (кандидат на отдельную команду).
+  trailing whitespace команда не трогает (для него отдельная команда ниже).
   Одна series-запись `BRD_OP_REPLACE_SPANS` (нет отличий — нет записи и нет
   нотификации), каретка/выделение мапятся через series EI (`brd_view_apply_edit`
   + `brd_view_apply_edit_point`), виртуальная каретка сохраняет `caret_cell/voff`,
@@ -718,6 +718,19 @@ triple-quote и `meta.member.access` на `.upper()`); Debug-профиль 157 
   `IDM_EDIT_CONVERT_*`; тесты `Edit.ConvertIndent*`, core
   `ConvertIndentWhitespaceOnlyRows`, perf `Edit.MegaConvertIndentCost`;
   решения — `docs/notes/plan_convert_indent_2026-11-17.md`.
+- Trim trailing whitespace — **СДЕЛАНО 2026-11-18**: Edit → Trim Trailing
+  Whitespace (главное и контекстное меню, на пустом документе серый). Область —
+  как у Convert indentation: строки stream-выделения (строка с концом в col 0 не
+  входит), строки BLOCK, без выделения — весь документ. Удаляются хвостовые
+  пробелы и табы; whitespace-only строка становится пустой, пустые и уже чистые
+  пропускаются, NBSP/Unicode-пробелы не трогаются. Одна series-запись
+  `BRD_OP_REPLACE_SPANS` (нет отличий — нет записи и нет нотификации),
+  каретка/выделение мапятся через series EI, виртуальная каретка сохраняет
+  `caret_cell/voff`, BLOCK-прямоугольник сохраняется, wrap-кэш инвалидируется.
+  Реализация: core `brd_doc_trim_trailing_ws`, платформенный `trim_trailing_ws`,
+  общий хвост line-команд — `line_command_rows`/`line_series_commit`; тесты
+  `Edit.TrimTrailing*`, core `TrimTrailingWhitespaceRows`, perf
+  `Edit.MegaTrimTrailingCost` (200k строк, Debug ≈126 мс).
 - Paste: нормализация отступов — **закрыто 2026-11-17** (отдельно от Convert
   indentation). После успешной вставки ведущий пробельный прогон вставленных
   строк приводится к эффективному стилю документа. Целевой стиль фиксируется
