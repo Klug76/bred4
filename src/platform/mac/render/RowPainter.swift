@@ -28,7 +28,9 @@ enum RowPainter {
         for (screenRow, data) in rows {
             guard !data.u16.isEmpty else { continue }
             let rowBottom = viewPxH - CGFloat(screenRow + 1) * metrics.lineH
-            let baselineY = rowBottom + metrics.ascent
+            /* Baseline sits a descent above the row's bottom edge so
+             * ascenders stay inside the row box (y-up space). */
+            let baselineY = rowBottom + metrics.descent
             drawRow(ctx: ctx, metrics: metrics, hScroll: hScroll,
                     data: data, baselineY: baselineY, theme: theme)
         }

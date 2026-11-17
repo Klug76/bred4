@@ -11,6 +11,7 @@ struct GridMetrics {
     let cellW: CGFloat     // snapped to 1/3 physical px (keeps 3 glyph phases)
     let lineH: CGFloat     // whole physical px, rows land on integer y
     let ascent: CGFloat
+    let descent: CGFloat
 
     static func make(fontName: String = "Menlo", size: CGFloat,
                      scale: CGFloat) -> GridMetrics {
@@ -22,7 +23,7 @@ struct GridMetrics {
         let descent = CGFloat(CTFontGetDescent(font)).rounded(.up)
         return GridMetrics(font: font, scale: scale,
                            cellW: cellW, lineH: ascent + descent,
-                           ascent: ascent)
+                           ascent: ascent, descent: descent)
     }
 
     private static func snappedCellWidth(font: CTFont) -> CGFloat {
