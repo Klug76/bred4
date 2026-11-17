@@ -1,0 +1,186 @@
+import Bred4Core
+import AppKit
+import CoreText
+import CoreGraphics
+import Foundation
+
+/* Numeric render tests for the mac skeleton (no NSApplication —
+ * CoreText/CoreGraphics + core only, safe on headless CI). */
+@main
+struct TestRenderMac {
+    static func main() {
+        testMetrics()
+        testGlyphPolicyInterop()
+        testSlicing()
+        testLoadSequence()
+        dumpPNGIfRequested()
+        MacTest.finish()
+    }
+
+    private static func testMetrics() {
+        let a = GridMetrics.make(size: 13, scale: 2)
+        let b = GridMetrics.make(size: 13, scale: 2)
+        MacTest.expect(a.cellW > 0 && a.lineH > a.ascent, "metrics positive")
+        MacTest.expectEq(a.cellW, b.cellW, "cell_w deterministic")
+        MacTest.expect(fmod(a.cellW * 3, 1) < 0.001, "cell_w snapped to 1/3 px")
+
+        let font = a.font
+        func advance(of c: Character) -> CGFloat {
+            let scalar = c.unicodeScalars.first!
+            var ch = [UniChar(UInt16(scalar.value))]
+            var g: [CGGlyph] = [0]
+            precondition(CTFontGetGlyphsForCharacters(font, &ch, &g, 1))
+            var adv = [CGSize](repeating: .zero, count: 1)
+            _ = CTFontGetAdvancesForGlyphs(font, .horizontal, &g, &adv, 1)
+            return adv[0].width
+        }
+        MacTest.expect(advance(of: "M") == advance(of: "W"), "monospace M==W")
+    }
+
+    /* Swift↔C glyph-policy interop: the exact substitution pattern from
+     * test_render_glyphs.c (substitutions_show_on), plus grid cells. */
+    private static func testGlyphPolicyInterop() {
+        let bytes: [UInt8] = [0x61, 0x20, 0x62, 0x09, 0xE4, 0xBD, 0xA0,
+                              0xED, 0xB3, 0xBF,
+                              0xF0, 0x9F, 0x9A, 0x80]
+        var u16 = [UniChar](repeating: 0, count: 32)
+        var cls = [BrdDisplayCluster](repeating: BrdDisplayCluster(), count: 32)
+        let count = win_edit_glyphs_build(bytes, UInt32(bytes.count), 4, 0, true,
+                                          &u16, UInt32(u16.count), &cls, UInt32(cls.count))
+        MacTest.expectEq(count, UInt32(7), "glyph build cluster count")
+        let want: [UniChar] = [0x61, 0xB7, 0x62, 0x2192, 0x4F60, 0xD7,
+                               0xD83D, 0xDE80]
+        var got: [UniChar] = []
+        for i in 0..<Int(count) {
+            let c = cls[i]
+            got.append(contentsOf: u16[Int(c.u16_off)..<Int(c.u16_off) + Int(c.u16_len)])
+        }
+        MacTest.expectEq(got, want, "glyph build u16 sequence")
+
+        // Grid cells of the same bytes via the core cluster walk.
+        var cell: UInt32 = 0
+        var off: UInt32 = 0
+        var hits: [UInt16] = []
+        while off < bytes.count {
+            var cl = BrdCluster()
+            guard brd_cluster_next(bytes, UInt32(bytes.count), off, 4, cell, &cl) else { break }
+            hits.append(cl.cells)
+            off = cl.byte_off + cl.byte_len
+            cell += UInt32(cl.cells)
+        }
+        MacTest.expectEq(hits, [1, 1, 1, 1, 2, 1, 2], "cluster cells a,sp,b,tab,CJK,esc,emoji")
+    }
+
+    private static func testSlicing() {
+        guard let pool = flo_pool_create(64, posix_vmem_ops()) else {
+            MacTest.expect(false, "slicing pool"); return
+        }
+        defer { flo_pool_destroy(pool) }
+        guard let doc = brd_doc_new(pool) else {
+            MacTest.expect(false, "slicing doc"); return
+        }
+        defer { brd_doc_close(doc) }
+
+        var ei = BrdEditInfo()
+        var nr: Int32 = 0
+        var nc: Int32 = 0
+        let longLen = 8500
+        for i in 0..<longLen {
+            let ch = UInt32(UInt8(97 + (i % 26)))
+            assert(brd_doc_insert_cp(doc, 0, Int32(i), ch, &ei, &nr, &nc))
+        }
+
+        var whole: UInt32 = 0
+        let gotCells = brd_grid_line_cells_bounded(doc, 0, UInt32.max, &whole)
+        MacTest.expect(gotCells && whole == UInt32(longLen), "line cells == len for ASCII")
+
+        let map = brd_grid_ensure_map(doc, 0, 100, 80)
+        MacTest.expect(map != nil, "windowed map built")
+        if let map = map {
+            MacTest.expect(map.pointee.all_simple, "ASCII map all_simple")
+            var off: UInt32 = 0
+            var len: UInt32 = 0
+            brd_grid_slice(map, 100, 80, 4, &off, &len)
+            MacTest.expect(len > 0 && off > 0, "slice covers window")
+            var aligned = false
+            for i in 0..<Int(map.pointee.count) {
+                if map.pointee.clusters[i].byte_off == off { aligned = true; break }
+            }
+            MacTest.expect(aligned, "slice starts on a cluster boundary")
+        }
+    }
+
+    /* The DocLoader sequence against in-memory bytes: from_mem → doc →
+     * max_prime → read back. */
+    private static func testLoadSequence() {
+        let text = "hello\nмир\n"
+        let bytes = Array(text.utf8)
+        let buf = malloc(bytes.count)!
+        memcpy(buf, bytes, bytes.count)
+
+        guard let file = brd_file_from_mem(buf.assumingMemoryBound(to: UInt8.self),
+                                           bytes.count) else {
+            MacTest.expect(false, "load file"); return
+        }
+        guard let pool = flo_pool_create(16, posix_vmem_ops()) else {
+            brd_file_close(file)
+            MacTest.expect(false, "load pool"); return
+        }
+        defer { flo_pool_destroy(pool) }
+        defer { brd_file_close(file) }
+        guard let doc = brd_doc_from_file(file, pool) else {
+            brd_file_close(file)
+            MacTest.expect(false, "load doc"); return
+        }
+        brd_cells_max_prime(doc)
+        defer { brd_doc_close(doc) }
+
+        MacTest.expectEq(Int(doc.pointee.line_count), 3, "trailing empty line after EOL")
+        let lb = brd_doc_line_bytes(doc, 1)
+        let line1 = String(decoding: UnsafeBufferPointer(start: lb.ptr, count: Int(lb.len)),
+                           as: UTF8.self)
+        MacTest.expectEq(line1, "мир", "line 1 bytes round-trip")
+        /* Prime is an upper bound: internal bytes count as cells. */
+        MacTest.expectEq(doc.pointee.max_cells, UInt32(6), "max_cells primed")
+    }
+
+    private static func dumpPNGIfRequested() {
+        guard let path = ProcessInfo.processInfo.environment["BRED4_MAC_PNG"] else { return }
+        let metrics = GridMetrics.make(size: 13, scale: 2)
+        let w = 800, h = 400
+        guard let ctx = CGContext(data: nil, width: w, height: h,
+                                  bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { return }
+
+        let lines = ["[int] таблица | 12345", "你好 emoji: 🚀 + 🛠 spaces", "tab:\twidths"]
+        let text = lines.joined(separator: "\n") + "\n"
+        let bytes = Array(text.utf8)
+        let buf = malloc(bytes.count)!
+        memcpy(buf, bytes, bytes.count)
+        guard let file = brd_file_from_mem(buf.assumingMemoryBound(to: UInt8.self),
+                                           bytes.count) else { return }
+        guard let pool = flo_pool_create(64, posix_vmem_ops()) else {
+            brd_file_close(file); return
+        }
+        defer { flo_pool_destroy(pool) }
+        defer { brd_file_close(file) }
+        guard let doc = brd_doc_from_file(file, pool) else { brd_file_close(file); return }
+        brd_cells_max_prime(doc)
+        defer { brd_doc_close(doc) }
+
+        var rows: [(screenRow: Int, data: RowDisplayData)] = []
+        for r in 0..<Int(doc.pointee.line_count) {
+            if let d = RowSource.fetch(doc: doc, row: r, firstCell: 0,
+                                       spanCells: 80) { rows.append((r, d)) }
+        }
+        RowPainter.draw(ctx: ctx, metrics: metrics, hScroll: 0, rows: rows,
+                        theme: RowPainter.Theme(),
+                        viewPxW: CGFloat(w), viewPxH: CGFloat(h))
+        guard let img = ctx.makeImage() else { return }
+        let rep = NSBitmapImageRep(cgImage: img)
+        guard let png = rep.representation(using: .png, properties: [:]) else { return }
+        try? png.write(to: URL(fileURLWithPath: path))
+    }
+}
