@@ -102,18 +102,6 @@ int32_t brd_schema_root(const BrdSchema *sch)
 
 /* ── effective constraints: $ref + allOf expansion ─────────────────── */
 
-static int sch_kind_of(const BrdJsonDom *dom, BrdJsonNode n)
-{
-    switch (brd_json_type(dom, n)) {
-    case BRD_JSON_OBJECT: return BRD_SCH_OBJ;
-    case BRD_JSON_ARRAY: return BRD_SCH_ARR;
-    case BRD_JSON_STRING: return BRD_SCH_STR;
-    case BRD_JSON_NUMBER: return BRD_SCH_NUM;
-    case BRD_JSON_BOOL: return BRD_SCH_BOOL;
-    default: return BRD_SCH_NULL;
-    }
-}
-
 /* "type" keyword of one constraint node: fills `types` with allowed
  * kinds (bitmask), returns false when the keyword is absent. */
 static bool sch_types_one(const BrdSchema *z, BrdJsonNode n, uint8_t *types)
