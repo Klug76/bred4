@@ -2,8 +2,13 @@
 #define BRED4_BRIDGING_CORE_UMBRELLA_H
 
 #include "core/flo_pool.h"
+#include "core/brd_file.h"
+#include "core/brd_detect.h"
 #include "core/brd_doc.h"
 #include "core/brd_width.h"
+#include "core/brd_cluster.h"
+#include "core/brd_grid.h"
+#include "platform/win32/render/win_edit_glyphs.h"
 
 /* tests/posix_vmem.c — mmap-backed VMemOps until the production mac_vmem lands */
 const VMemOps *posix_vmem_ops(void);

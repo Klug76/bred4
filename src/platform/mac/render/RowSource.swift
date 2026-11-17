@@ -1,0 +1,88 @@
+import Bred4Core
+import CoreText
+import Foundation
+
+/* Adapter from core to drawing: fetches one row's cluster-aligned display
+ * data for the cell window [firstCell, firstCell + spanCells). Pool
+ * pointers are never stored — everything is re-fetched per frame, per
+ * the BrdDoc_line_bytes contract (the view dies from any pool call). */
+struct RowDisplayData {
+    struct Cluster {
+        var byteOff: UInt32
+        var firstCell: UInt32
+        var cells: UInt16
+        var u16Off: UInt32
+        var u16Len: UInt16
+    }
+    var row: Int
+    var u16: [UniChar]
+    var clusters: [Cluster]
+}
+
+enum RowSource {
+    /* Cluster map margin in cells (matches the D2D slice margin). */
+    static let sliceMargin: UInt32 = 4
+
+    static func fetch(doc: UnsafeMutablePointer<BrdDoc>, row: Int,
+                      firstCell: UInt32, spanCells: UInt32) -> RowDisplayData? {
+        let tabSize = Int32(doc.pointee.tab_size)
+        guard let deriv = brd_grid_ensure_map(doc, Int32(row), firstCell, spanCells) else {
+            return nil
+        }
+        var off: UInt32 = 0
+        var len: UInt32 = 0
+        brd_grid_slice(deriv, firstCell, spanCells, sliceMargin, &off, &len)
+        if len == 0 { return nil }
+
+        var sliceFirstCell: UInt32 = firstCell
+        guard let clusters = deriv.pointee.clusters else { return nil }
+        for i in 0..<Int(deriv.pointee.count) {
+            if clusters[i].byte_off == off {
+                sliceFirstCell = clusters[i].first_cell
+                break
+            }
+        }
+
+        let lb = brd_doc_line_bytes(doc, Int32(row))
+        if off > lb.len { return nil }
+
+        let text = lb.ptr + Int(off)
+        let textLen = min(len, lb.len - off)
+
+        let u16Cap = UInt32(textLen) * 2 + 8
+        var u16 = [UniChar](repeating: 0, count: Int(u16Cap))
+        let clCap = UInt32(textLen) + 8
+        var cls = [BrdDisplayCluster](repeating: BrdDisplayCluster(), count: Int(clCap))
+
+        let count = win_edit_glyphs_build(text, textLen, tabSize, sliceFirstCell,
+                                          false, &u16, u16Cap, &cls, clCap)
+        if count == 0 { return nil }
+
+        var out = RowDisplayData(row: row, u16: [], clusters: [])
+        out.u16.reserveCapacity(Int(count * 2))
+        for i in 0..<Int(count) {
+            let c = cls[i]
+            let mapCell = mapEntry(deriv: deriv, byteOff: c.byte_off)
+            out.u16.append(contentsOf: u16[Int(c.u16_off)..<Int(c.u16_off + UInt32(c.u16_len))])
+            out.clusters.append(.init(byteOff: c.byte_off,
+                                        firstCell: mapCell?.first_cell ?? sliceFirstCell,
+                                        cells: mapCell?.cells ?? 1,
+                                        u16Off: c.u16_off,
+                                        u16Len: c.u16_len))
+        }
+        return out
+    }
+
+    private static func mapEntry(deriv: UnsafeMutablePointer<BrdDeriv>,
+                                 byteOff: UInt32) -> BrdCmapEntry? {
+        guard let clusters = deriv.pointee.clusters else { return nil }
+        let count = Int(deriv.pointee.count)
+        var lo = 0, hi = count
+        while lo < hi {
+            let mid = (lo + hi) / 2
+            if clusters[mid].byte_off < byteOff { lo = mid + 1 } else { hi = mid }
+        }
+        guard lo < count, clusters[lo].byte_off == byteOff else { return nil }
+        return clusters[lo]
+    }
+}

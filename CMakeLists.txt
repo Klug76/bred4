@@ -178,9 +178,24 @@ target_include_directories(bred4_core PUBLIC src)
 add_library(bred4_core_test STATIC $<TARGET_OBJECTS:bred4_core_test_objs>)
 target_include_directories(bred4_core_test PUBLIC src)
 
-# ── mac smoke (M9.0.1): Swift imports bred4_core through the modulemap ─
+# ── mac (M9.1): app + Swift tests ─────────────────────────────────────
 
 if (BRED4_MAC_SWIFT)
+  add_executable(bred4_mac
+    src/platform/mac/app/main.swift
+    src/platform/mac/app/AppController.swift
+    src/platform/mac/edit/EditView.swift
+    src/platform/mac/render/GridMetrics.swift
+    src/platform/mac/render/RowSource.swift
+    src/platform/mac/render/RowPainter.swift
+    src/platform/mac/io/DocLoader.swift
+    tests/posix_vmem.c)
+  target_include_directories(bred4_mac PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/platform/mac/bridging)
+  target_link_libraries(bred4_mac PRIVATE bred4_glyphs)
+
   add_executable(bred4_mac_smoke
     src/platform/mac/smoke/main.swift
     tests/posix_vmem.c)
@@ -189,6 +204,25 @@ if (BRED4_MAC_SWIFT)
     ${CMAKE_CURRENT_SOURCE_DIR}/tests
     ${CMAKE_CURRENT_SOURCE_DIR}/src/platform/mac/bridging)
   target_link_libraries(bred4_mac_smoke PRIVATE bred4_core)
+
+  function(bred4_add_test_mac name)
+    add_executable(${name}
+      tests/${name}.swift
+      tests/mac_harness.swift
+      src/platform/mac/render/GridMetrics.swift
+      src/platform/mac/render/RowSource.swift
+      src/platform/mac/render/RowPainter.swift
+      tests/posix_vmem.c)
+    target_include_directories(${name} PRIVATE
+      ${CMAKE_CURRENT_SOURCE_DIR}/src
+      ${CMAKE_CURRENT_SOURCE_DIR}/tests
+      ${CMAKE_CURRENT_SOURCE_DIR}/src/platform/mac/bridging)
+    target_link_libraries(${name} PRIVATE bred4_glyphs)
+    add_test(NAME ${name} COMMAND ${name})
+    set_tests_properties(${name} PROPERTIES TIMEOUT 120 LABELS "fast;core")
+  endfunction()
+
+  bred4_add_test_mac(test_render_mac)
 endif()
 
 # Tier-A tables are generated once and checked in; this target refreshes them.
