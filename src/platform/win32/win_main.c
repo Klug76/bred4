@@ -925,6 +925,12 @@ static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
             break;
         case IDM_EDIT_DELETE:     active_pane_command(BRED4CMD_DELETE_FWD); break;
         case IDM_EDIT_SELECT_ALL: active_pane_command(BRED4CMD_SELECT_ALL); break;
+        case IDM_EDIT_CONVERT_SPACES:
+            active_pane_command(BRED4CMD_CONVERT_SPACES);
+            break;
+        case IDM_EDIT_CONVERT_TABS:
+            active_pane_command(BRED4CMD_CONVERT_TABS);
+            break;
         case IDM_SEARCH_NEXT_UNDECODABLE:
             active_pane_command(BRED4CMD_NEXT_UNDECODABLE);
             break;

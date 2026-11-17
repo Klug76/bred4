@@ -3451,7 +3451,7 @@ UTEST_F(DocFixture, ConvertIndentRowsToSpacesAndTabs)
     brd_doc_set_tab_size(doc, 4);
 
     BrdEditInfo ei;
-    ASSERT_TRUE(brd_doc_convert_indent(doc, 0, 5, true, 0, 0, &ei));
+    ASSERT_TRUE(brd_doc_convert_indent(doc, 0, 5, true, false, 0, 0, &ei));
     ASSERT_TRUE(ei.is_series);
     ASSERT_TRUE(line_eq(doc, 0, "  a"));
     ASSERT_TRUE(line_eq(doc, 1, "    b"));
@@ -3469,7 +3469,7 @@ UTEST_F(DocFixture, ConvertIndentRowsToSpacesAndTabs)
     ASSERT_TRUE(brd_doc_undo(doc, &ei, &nr, &nc, NULL, NULL, NULL));
     ASSERT_TRUE(doc_bytes_eq(doc, base));
 
-    ASSERT_TRUE(brd_doc_convert_indent(doc, 0, 5, false, 0, 0, &ei));
+    ASSERT_TRUE(brd_doc_convert_indent(doc, 0, 5, false, false, 0, 0, &ei));
     ASSERT_TRUE(ei.is_series);
     ASSERT_TRUE(line_eq(doc, 0, "  a"));
     ASSERT_TRUE(line_eq(doc, 1, "\tb"));
@@ -3491,10 +3491,48 @@ UTEST_F(DocFixture, ConvertIndentNoChangeIsNotAnUndoRecord)
     BrdDoc *doc = open_doc(utest_fixture->pool, base, &file);
     ASSERT_TRUE(doc != NULL);
     BrdEditInfo ei;
-    ASSERT_TRUE(brd_doc_convert_indent(doc, 0, 1, true, 0, 0, &ei));
+    ASSERT_TRUE(brd_doc_convert_indent(doc, 0, 1, true, false, 0, 0, &ei));
     ASSERT_FALSE(ei.is_series);
     ASSERT_FALSE(brd_doc_can_undo(doc));
     ASSERT_TRUE(doc_bytes_eq(doc, base));
+    brd_doc_close(doc);
+    brd_file_close(file);
+}
+
+UTEST_F(DocFixture, ConvertIndentWhitespaceOnlyRows)
+{
+    static const char *base = "      \r\n\t\r\n      x";
+    BrdFile *file = NULL;
+    BrdDoc *doc = open_doc(utest_fixture->pool, base, &file);
+    ASSERT_TRUE(doc != NULL);
+    brd_doc_set_tab_size(doc, 4);
+
+    BrdEditInfo ei;
+    ASSERT_TRUE(brd_doc_convert_indent(doc, 0, 2, true, false, 0, 0, &ei));
+    ASSERT_FALSE(ei.is_series);
+    ASSERT_FALSE(brd_doc_can_undo(doc));
+    ASSERT_TRUE(doc_bytes_eq(doc, base));
+
+    ASSERT_TRUE(brd_doc_convert_indent(doc, 0, 2, true, true, 0, 0, &ei));
+    ASSERT_TRUE(ei.is_series);
+    ASSERT_TRUE(line_eq(doc, 0, "      "));
+    ASSERT_TRUE(line_eq(doc, 1, "    "));
+    ASSERT_TRUE(line_eq(doc, 2, "      x"));
+
+    int nr = 0, nc = 0;
+    ASSERT_TRUE(brd_doc_undo(doc, &ei, &nr, &nc, NULL, NULL, NULL));
+    ASSERT_TRUE(doc_bytes_eq(doc, base));
+    ASSERT_FALSE(brd_doc_can_undo(doc));
+
+    ASSERT_TRUE(brd_doc_convert_indent(doc, 0, 2, false, true, 0, 0, &ei));
+    ASSERT_TRUE(ei.is_series);
+    ASSERT_TRUE(line_eq(doc, 0, "\t  "));
+    ASSERT_TRUE(line_eq(doc, 1, "\t"));
+    ASSERT_TRUE(line_eq(doc, 2, "\t  x"));
+
+    ASSERT_TRUE(brd_doc_undo(doc, &ei, &nr, &nc, NULL, NULL, NULL));
+    ASSERT_TRUE(doc_bytes_eq(doc, base));
+
     brd_doc_close(doc);
     brd_file_close(file);
 }

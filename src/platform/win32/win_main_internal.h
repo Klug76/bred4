@@ -80,6 +80,9 @@ typedef enum {
     IDM_EDIT_PASTE_PLAIN,
     IDM_EDIT_DELETE,
     IDM_EDIT_SELECT_ALL,
+    IDM_EDIT_CONVERT_SPACES,
+    IDM_EDIT_CONVERT_TABS,
+    IDM_EDIT_CONVERT_MENU,          /* popup id: greys the whole submenu  */
     IDM_TOOLS_SETTINGS = 700,
     IDM_TOOLS_SETTINGS_TYPE,        /* Alt+Enter: dialog on Current type */
     IDM_HELP_ABOUT = 800,

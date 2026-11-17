@@ -94,6 +94,21 @@ static HMENU build_edit_popup(void)
     AppendMenuW(m, MF_STRING, IDM_EDIT_DELETE, L"&Delete\tDel");
     AppendMenuW(m, MF_SEPARATOR, 0, NULL);
     AppendMenuW(m, MF_STRING, IDM_EDIT_SELECT_ALL, L"Select &All\tCtrl+A");
+    AppendMenuW(m, MF_SEPARATOR, 0, NULL);
+    HMENU conv = CreatePopupMenu();
+    if (!conv) {
+        win_log(WIN_LOG_ERROR, "menu: convert popup failed");
+    } else {
+        AppendMenuW(conv, MF_STRING, IDM_EDIT_CONVERT_SPACES, L"To &Spaces");
+        AppendMenuW(conv, MF_STRING, IDM_EDIT_CONVERT_TABS, L"To &Tabs");
+        AppendMenuW(m, MF_POPUP, (UINT_PTR)conv, L"Convert &Indentation");
+        MENUITEMINFO mii;
+        memset(&mii, 0, sizeof mii);
+        mii.cbSize = (UINT)sizeof mii;
+        mii.fMask  = MIIM_ID;
+        mii.wID    = IDM_EDIT_CONVERT_MENU;
+        SetMenuItemInfoW(m, (UINT)GetMenuItemCount(m) - 1, TRUE, &mii);
+    }
     return m;
 }
 
@@ -122,6 +137,8 @@ static void edit_menu_apply_state(HMENU menu)
     EnableMenuItem(menu, IDM_EDIT_DELETE, MF_BYCOMMAND
                    | (sel ? MF_ENABLED : MF_GRAYED));
     EnableMenuItem(menu, IDM_EDIT_SELECT_ALL, MF_BYCOMMAND
+                   | (text ? MF_ENABLED : MF_GRAYED));
+    EnableMenuItem(menu, IDM_EDIT_CONVERT_MENU, MF_BYCOMMAND
                    | (text ? MF_ENABLED : MF_GRAYED));
 }
 
