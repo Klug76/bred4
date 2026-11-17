@@ -1,0 +1,26 @@
+name: macOS core
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  core:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Host
+        run: uname -m; sysctl -n hw.pagesize
+
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
+
+      - name: Build
+        run: cmake --build build --parallel
+
+      - name: Test (core, policy, glyph; perf excluded)
+        run: ctest --test-dir build -LE perf --output-on-failure --no-tests=error

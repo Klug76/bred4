@@ -24,7 +24,16 @@
  * ══════════════════════════════════════════════════════════════════════ */
 
 #define FLO_GRANULARITY       4u
+/* A flo page is the commit/decommit unit AND the guard-page unit, so it must
+ * equal the OS page size: on a larger OS page a sub-page decommit would free
+ * a page shared with live data, and a 4 KiB guard would sit in the same OS
+ * page as the following area. Apple Silicon (macOS arm64) uses 16 KiB pages;
+ * x86 hosts use 4 KiB. */
+#if defined(__APPLE__) && defined(__aarch64__)
+#define FLO_PAGE_SIZE         16384u
+#else
 #define FLO_PAGE_SIZE         4096u
+#endif
 
 /* Number of void* slots per static-area page */
 #define FLO_PP_PAGE_SIZE      ((int)(FLO_PAGE_SIZE / sizeof(void *)))
@@ -35,10 +44,10 @@
 
 /* Maximum static area pages. One page = FLO_PP_PAGE_SIZE slots, so the
  * cap is the hard limit on SIMULTANEOUS live allocations. 16384 pages =
- * 64 MB of VA (committed page-by-page as slots fill) = 2M live blocks —
- * covers per-line gap buffers + undo payloads on multi-million-line
- * documents. The prototype shipped 128 (65k slots), which mass edits
- * (replace-all) on large files could exhaust. */
+ * 64 MB of VA at 4 KiB pages (256 MB at 16 KiB), committed page-by-page
+ * as slots fill; that covers per-line gap buffers + undo payloads on
+ * multi-million-line documents. The prototype shipped 128 (65k slots),
+ * which mass edits (replace-all) on large files could exhaust. */
 #define FLO_MAX_STATIC_CAP    16384
 
 #define FLO_MAGIC             0xbeafc0c0u

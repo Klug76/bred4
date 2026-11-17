@@ -446,7 +446,16 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
 
 ## 11. Тесты
 
-- Ядро (core) — utest.h, нативный запуск (VMemOps/posix-подобный бэкенд прототипа); бенчи отдельным бинарником (ubench.h).
+- Ядро (core) — utest.h, нативный запуск на любой C17-платформе (VMemOps:
+  Win32 — `VirtualAlloc`, POSIX — `mmap/mprotect/madvise`); бенчи отдельным
+  бинарником (ubench.h).
+- Портативная сборка (2026-11-18): CMake включает платформенный слой, GUI и
+  Win32-тесты только при `WIN32`; на macOS/Linux собираются `bred4_core`,
+  core-тесты, policy-проверки и `test_render_glyphs` (чистый C). Флаги
+  MSVC (`/W4 /utf-8 /WX`) и runtime применяются только к MSVC, на clang/gcc —
+  `-Wall -Wextra` без `-Werror`. `FLO_PAGE_SIZE` равен странице ОС (16 КиБ на
+  Apple Silicon, иначе 4 КиБ): guard-страницы и decommit-единицы пула не должны
+  делить страницу с живыми данными. CI — `.github/workflows/macos-core.yml`.
 - ctest — 55 записей (2026-11-17): 52 блокирующие (31 core-бинарник, включая
   `test_brd_doc`/`test_brd_doc_stress`; 18 Win32-целей — glyphs/render/edit/matrix/
   monkey/monkey_split/monkey_block/recovery/MRU/prefs/find_store/find/file_io/

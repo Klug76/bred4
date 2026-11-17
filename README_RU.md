@@ -69,6 +69,21 @@ Debug собирается в `build\` (там же `compile_commands.json` дл
 пути `C:\Program Files\Microsoft Visual Studio\18\Community`; если она
 установлена иначе, поправьте `VSDIR` в `build.bat` и `test.bat`.
 
+### macOS и другие не-Windows хосты
+
+GUI — только Win32, но ядро и портативный набор тестов собираются любым
+C17-компилятором (проверяется в CI на macOS):
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
+cmake --build build --parallel
+ctest --test-dir build -LE perf --output-on-failure
+```
+
+На macOS собираются ядро, policy-проверки и тесты глиф-политики; приложение
+Win32, edit-control, рендерер, clipboard и recovery в эту конфигурацию не
+входят. Платформенный слой включается только при `WIN32`.
+
 ## Тесты
 
 ```sh

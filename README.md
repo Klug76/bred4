@@ -69,6 +69,22 @@ configurations use `build\<Config>`. The scripts expect Visual Studio at
 `C:\Program Files\Microsoft Visual Studio\18\Community`; adjust `VSDIR` in
 `build.bat` and `test.bat` if it is installed elsewhere.
 
+### macOS and other non-Windows hosts
+
+The GUI is Win32-only, but the core and the portable test suite build on any
+C17 toolchain (verified on macOS by CI):
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
+cmake --build build --parallel
+ctest --test-dir build -LE perf --output-on-failure
+```
+
+On macOS this builds the core, the policy checks and the glyph-presentation
+tests; the Win32 application, edit-control, renderer, clipboard and recovery
+targets are not part of this configuration. The platform layer is enabled only
+when `WIN32` is true.
+
 ## Tests
 
 ```sh
