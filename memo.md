@@ -123,3 +123,17 @@ Overwrite-paste включён в Т14: раздел «Overwrite-paste (OVR)» �
 ## 2026-11-17 — Т14 clipboard: Release и ASan
 
 **Release:** `gate.bat release` — сборка чистая (`/WX` в Release), 52/52 ctest, perf 3/3. **ASan:** `build.bat DebugAsan` + `test.bat full Asan` — 52/52, отчётов AddressSanitizer/runtime error нет, известный флейк `sample_minified_h_scroll_frames` не проявился. UI-проверка и real-clipboard interop отложены (Computer Use в сессии недоступен).
+
+## 2026-11-17 — миграция SVN → Git
+
+**Что сделано.** Проект `^/bred4` перенесён в Git с сохранением истории: 214 ревизий (r137–r357), авторы и даты сохранены. Клон — `E:\cpp\work\bred4_git`, ветка `main`. SVN-репозиторий заморожен как архив истории до миграции.
+
+**Как переносили.** `git svn clone -r 137:HEAD --trunk=bred4 --authors-file=...`; URL `svn+ssh://svn@192.168.1.6/cpp`, доступ через `C:\Prog\TelNet2\PLINK.EXE` и Pageant (git-svn не принимает `SVN_SSH` с аргументами — воспринимает всю строку как путь к exe). Старая инкарнация `^/bred4` (прототип, r100) исключена: к r136 путь удалён, текущий проект создан в r137. Сообщения 212 коммитов в SVN были пустыми — subject'ы переписаны в `rN` через `filter-branch`, строка `git-svn-id` сохранена в теле; деревья не изменились (tree hash до и после совпал).
+
+**Проверка.** 756 отслеживаемых файлов побайтово совпали с рабочей копией r357 (смешанная 217:357; клон с `core.autocrlf=false`). В клоне: `build.bat Debug` + `test.bat fast` — 51/51.
+
+**Оформление.** Добавлены `README.md` (EN), `README_RU.md`, `LICENSE` (MIT, © 2026 Klug76), `.gitignore` (svn:ignore + артефакты VS/CMake) и `.gitattributes` с `* -text`: в SVN файлы лежат со смешанными переводами строк (`build.bat` — LF, `CMakeLists.txt` — CRLF), автоконверсия git их бы испортила.
+
+**Правила.** В `AGENTS.md` раздел «Контроль версий» переведён на Git (push выполняет только пользователь); в «Дежурном» memo убрано упоминание модификации SVN-репозитория.
+
+**Следующий шаг.** Подмена рабочего каталога `E:\cpp\work\bred4` на git-клон и настройка удалённого репозитория (GitHub).
