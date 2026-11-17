@@ -1,0 +1,41 @@
+# Журнал: Windows (bred4)
+
+Только записи этой машины; новые — в конец файла. Полные архивные
+журналы — `archive/memo-full-*.md`, ротации этого лога —
+`archive/memo-log-windows-<дата>.md`.
+
+## 2026-11-17 — Convert indentation (Edit-меню)
+
+**Команда.** Edit → Convert Indentation → To Spaces / To Tabs: подменю в главном и контекстном меню (`build_edit_popup`), на пустом документе серый весь popup — id popup-а через `SetMenuItemInfoW(MIIM_ID)`, как у Reload As. `IDM_EDIT_CONVERT_SPACES/TABS/MENU`, `WM_COMMAND` → `active_pane_command(BRED4CMD_CONVERT_*)`. Клавиш и записей в HACCEL нет.
+
+**Поведение.** Scope: строки stream-выделения (строка с концом выделения в col 0 не входит), строки BLOCK, без выделения — весь документ. На BLOCK прямоугольник сохраняется: конверсия инвариантна по клеткам (визуальная ширина ведущего прогона та же), активный угол пересчитывается `block_set_active`, `banchor` не двигается. Stream/документ: каретка и оба угла выделения мапятся через series EI (`brd_view_apply_edit` + `brd_view_apply_edit_point` для `anchor_*`), виртуальная каретка сохраняет `caret_cell`/`caret_voff`; goal/bracket обновляются переустановкой каретки (`set_caret_cell`/`set_caret`). Одна undo-запись `BRD_OP_REPLACE_SPANS` (pre-snapshot через `brd_doc_begin_group_pre`, post — `brd_doc_group_post_sel`); нет отличий — нет записи и нет нотификации. Wrap-кэш инвалидируется `wrap_note_edit` до `finish_caret` (клеточные разрывы те же, байтовые смещения рядов меняются).
+
+**Ядро и пробельные строки.** `brd_doc_convert_indent` получил флаг `include_ws_only` (после `to_spaces`): whitespace-only строки конвертируются наравне с текстовыми — to tabs полные табы + остаток пробелами (6 пробелов при tab_size 4 → `\t  `), to spaces — все клетки пробелами; пустые пропускаются. Paste-конверсия передаёт `false`, её поведение не изменилось. Trailing whitespace команда не трогает — Trim trailing whitespace вынесен в backlog как отдельная команда (решение автора 17.11).
+
+**Тесты.** Core `DocFixture.ConvertIndentWhitespaceOnlyRows` (флаг false не пишет запись; true — обе стороны, undo байт-в-байт). Edit: `ConvertIndentWholeDocToSpaces`, `ConvertIndentSelectionToTabs`, `ConvertIndentSelectionEndingAtCol0`, `ConvertIndentNoChangeIsNoop`, `ConvertIndentWhitespaceOnlyRows`, `ConvertIndentBlockKeepsRectangle`, `ConvertIndentKeepsVirtualCaret`, `ConvertIndentUnderWrap`, `ConvertIndentEmptyDocIsNoop`; perf `Edit.MegaConvertIndentCost` (200k строк `"    x"` → tabs, Debug 160,5 мс, нестрогий порог 400 мс). Верификация: `build.bat Debug`, `test.bat fast` — 51/51; `gate.bat` — 52/52 + perf 3/3 (perf-прогон включает `Edit.MegaConvertIndentCost` со строгим порогом). Решения и карта правок — `docs/notes/plan_convert_indent_2026-11-17.md`; доки — ARCHITECTURE §10, PLAN (backlog-пункт закрыт), keys.md.
+
+**Наблюдение.** Paste-конверсия в `win_edit_clipboard.c` не вызывает `wrap_note_edit` после своей серии: под wrap байтовые смещения рядов могли быть материализованы `win_edit_after_edit` до конверсии. Кандидат на отдельную правку с тестом, поведение paste в этом этапе не трогалось.
+
+**Ротация memo.** Записи после последнего маркера (handoff Т14, очистка приватных ассетов, исправления по аудиту E6/paste) — в `archive/memo-full-2026-11-17f.md`. После ротации файл ~47 КБ: разрослось «Дежурное» (исторические абзацы дублируют ARCHITECTURE/PLAN) — нужна отдельная ручная чистка.
+
+## 2026-11-17 — Paste-конверсия: инвалидация wrap-кэша
+
+**Дефект.** После конверсии отступов paste её series-правка не проходила через `wrap_note_edit`. Строки, которые insert note успел измерить (`edit_txn_finish` → `after_edit` → `ensure_caret_visible` → `brd_wrap_ensure_line`), оставались exact со старыми байтовыми смещениями рядов, а `brd_wrap_content_version` кэша отставал от `doc->content_version`. Следствия: `brd_wrap_byte_cell`/`cell_col`/`snap_byte` давали чужие клетки на сконвертированной длинной строке, а первый же `wrap_sync_layout` (paint/input) видел рассинхрон версий и сбрасывал раскладку целиком (`brd_wrap_reset` — все строки снова estimate).
+
+**Исправление.** В `win_edit_cmd_paste` после успешной конверсии вызывается `wrap_note_edit(st, &cei)` до `win_edit_after_edit`: series-ветка точечно инвалидирует ровно сконвертированные строки и в конце нотирует новый `content_version`. Глобального сброса раскладки больше нет, каретка-reveal сразу измеряет строку по новым байтам.
+
+**Стоимость.** O(число конвертированных строк); уже-estimate строки инвалидатор пропускает почти бесплатно (ранний выход), поэтому на больших вставках цикл — это O(N) чтений массива, а дорогие Fenwick-обновления получают только измеренные строки. Perf-тест `Edit.MegaPasteConversionCost` (20k строк клипа под wrap, Debug ≈65 мс, порог 300) — фикс дешевле прежнего поведения, т.к. исключён полный сброс раскладки.
+
+**Тест.** `Edit.PasteConversionInvalidatesWrap`: длинная строка (400 символов) под wrap, клип `"        X"` в col 0 конвертируется в `"\t\tX"` (клетки те же, байтов −6); byte→cell через wrap-карту (`win_edit_cell_of_col`) сверяется с grid-картой на байтах конца строки. До фикса тест падал, после — зелёный; все `Edit.Paste*` (16) проходят.
+
+**Верификация.** `build.bat Debug`; `test.bat fast` — 51/51; `gate.bat` — 52/52 + perf 3/3. Доки: ARCHITECTURE §10 (paste-абзац), `plan_convert_indent_2026-11-17.md` (кандидат закрыт).
+
+## 2026-11-17 — memo: схема «файлы по машинам»
+
+**Зачем.** Разработка идёт с Windows и macOS; один `memo.md` с дописыванием в конец и ротацией давал конфликты в git: общий хвост файла, переписывание при ротации, правки «Дежурного» in place. Правило «запись = отдельный файл» отклонено: за месяц набирается слишком много файлов.
+
+**Схема.** `memo.md` — короткий вход (что читать и как писать); `memo/facts-common.md` (10,6 КБ) и `memo/facts-windows.md` (15,2 КБ) — дежурные факты, правятся in place; `memo/facts-macos.md` — заготовка под новый доп-target; `memo/log-windows.md` / `memo/log-macos.md` — хронология, каждая машина пишет только свой лог. Ротация — перенос своего лога в `archive/memo-log-<os>-<дата>.md` при >40 КБ; чужой лог не трогается. Конфликтов нет по построению, объём месяца не важен: рабочий лог каждой машины ограничен.
+
+**Миграция.** «Дежурное» разделено по темам без потери текста (проверка: каждая непустая строка старого файла найдена в новом наборе); исторические абзацы «Статус вех» и «Закрытые значимые баги» вынесены в `archive/dezhurnoe-history-2026-11-17.md`; индекс старых архивов и указатели ротаций — в `archive/README.md`. Записи Convert indentation и paste-wrap перенесены в `memo/log-windows.md`.
+
+**Правила.** Обновлён пользовательский `AGENTS.md` (memo: файлы по машинам, `<os>` = windows/macos/linux, без ротации общего файла) и проектный `AGENTS.md` (ссылка на схему).
