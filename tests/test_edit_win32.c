@@ -4082,9 +4082,60 @@ UTEST(Edit, TabMultiLineEndAtColZeroSkipsLastRow)
 
     BrdView v = cur_view();
     ASSERT_TRUE(v.has_selection);
-    ASSERT_EQ(0, v.sel_row0); ASSERT_EQ(1, v.sel_col0);
+    ASSERT_EQ(0, v.sel_row0); ASSERT_EQ(0, v.sel_col0);
     ASSERT_EQ(1, v.sel_row1); ASSERT_EQ(0, v.sel_col1);
     ASSERT_EQ(1, v.caret_row); ASSERT_EQ(0, v.caret_col);
+}
+
+UTEST(Edit, TabMultiLineFromLineStartKeepsIndentSelected)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("aaa\r\nbbb\r\nccc");
+    win_edit_debug_set_selection(g_edit, 0, 0, 2, 3);
+
+    win_edit_debug_tab(g_edit, false);
+    ASSERT_TRUE(line_is(0, "\taaa"));
+    ASSERT_TRUE(line_is(1, "\tbbb"));
+    ASSERT_TRUE(line_is(2, "\tccc"));
+
+    BrdView v;
+    int ar, ac, br, bc;
+    win_edit_debug_selection(g_edit, &v, &ar, &ac, &br, &bc);
+    ASSERT_TRUE(v.has_selection);
+    ASSERT_EQ(0, v.sel_row0); ASSERT_EQ(0, v.sel_col0);
+    ASSERT_EQ(2, v.sel_row1); ASSERT_EQ(4, v.sel_col1);
+    ASSERT_EQ(2, v.caret_row); ASSERT_EQ(4, v.caret_col);
+    ASSERT_EQ(0, ar); ASSERT_EQ(0, ac);
+
+    exec(BRED4CMD_UNDO, false);
+    v = cur_view();
+    ASSERT_EQ(0, v.sel_col0);
+    ASSERT_EQ(3, v.sel_col1);
+
+    exec(BRED4CMD_REDO, false);
+    v = cur_view();
+    ASSERT_EQ(0, v.sel_col0);
+    ASSERT_EQ(4, v.sel_col1);
+}
+
+UTEST(Edit, TabUpwardSelectionWithCaretAtLineStartKeepsZero)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("aaa\r\nbbb");
+    win_edit_debug_set_selection(g_edit, 1, 3, 0, 0);
+
+    win_edit_debug_tab(g_edit, false);
+    ASSERT_TRUE(line_is(0, "\taaa"));
+    ASSERT_TRUE(line_is(1, "\tbbb"));
+
+    BrdView v;
+    int ar, ac, br, bc;
+    win_edit_debug_selection(g_edit, &v, &ar, &ac, &br, &bc);
+    ASSERT_TRUE(v.has_selection);
+    ASSERT_EQ(0, v.sel_row0); ASSERT_EQ(0, v.sel_col0);
+    ASSERT_EQ(1, v.sel_row1); ASSERT_EQ(4, v.sel_col1);
+    ASSERT_EQ(0, v.caret_row); ASSERT_EQ(0, v.caret_col);
+    ASSERT_EQ(1, ar); ASSERT_EQ(4, ac);
 }
 
 UTEST(Edit, TabMultiLineRtlKeepsDirection)
