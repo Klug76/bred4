@@ -93,3 +93,14 @@
 **Решение.** В `win_dark_theme_window` (dark-ветка): `setWindowEraseBgSubclass(wnd)` на сам диалог + `EnumChildWindows`: каждой вложенной `#32770` — `setWindowEraseBgSubclass` (фон) и `setWindowCtlColorSubclass` (static/ectl-цвета на непосредственном родителе, без расчёта на всплытие). Класс `#32770` ловится `GetClassNameW`; в classic оба подкласса pass-through, светлая тема не меняется.
 
 **Проверка.** `build.bat Debug` чисто; `test.bat fast` 51/51. Ручная перепроверка Settings/Goto в dark и live-переключение — за автором (приложение агентом не запускалось).
+## 2026-11-19 — Приёмка тёмной темы: круг 1 правок
+
+**Таск-диалоги (About, prompt'ы) — снова светлые.** `darkTaskDialogIndirect` красит их через IAT-хук `TaskDlgTheme`, а цвет главной инструкции берёт из системного класса `DarkMode_Explorer::TaskDialog` (`GetThemeColor`), на этой Win11 23H2 он — нечитаемый синий на тёмном (fallback константы dmlib — только если класса нет). API переопределения нет, вендоренные файлы не патчим — `win_dark_task_dialog` возвращён на plain `TaskDialogIndirect` с комментарием. Если захочется тёмных — точечный патч вендоренной копии (MPL позволяет), решение за автором.
+
+**Скроллбары.** Включён `_DARKMODELIB_USE_SCROLLBAR_FIX=2` в `bred4_darkmodelib`: IAT-хук comctl32 `OpenNcThemeData` (ord 49) подменяет класс на `Explorer::ScrollBar` — все themed-скроллбары (листбокс Settings, выпадающие списки) тёмные. Нюанс: значение `=1` не линкуется — dmlib-враппер `enableDarkScrollBarForWindowAndChildren` ссылается на функцию, компилируемую только при `>1` (upstream inconsistency); работает `=2`. У главного окна перманентных скроллбаров нет; если автор видел их где-то конкретно — уточнить по скриншоту.
+
+**Заголовок Settings.** Пустой caption — не регресс темы: в шаблоне `IDD_SETTINGS` никогда не было `CAPTION`. Добавлен `CAPTION "Settings"`.
+
+**Тулбар.** Глифы tools24.bmp нарисованы для светлого фона — на тёмном едва видны. Stopgap: при сборке strip'а в dark `recolor_strip_for_dark` перекрашивает пиксели (face с lum>=200 остаются под ключ прозрачности, прочие лерпятся к белому 60% с сохранением оттенков; GetDIBits/SetDIBits 32bpp по DDB). При live-переключении темы `win_toolbar_set_dpi(g_dpi)` пересоздаёт тулбар до `win_dark_apply_chrome` (новый HWND получает подклассы шва). Качественное решение — отдельный тёмный набор иконок, решение за автором.
+
+**Проверка.** `build.bat Debug` чисто; `test.bat fast` 51/51. Live-переключение Auto/Light/Dark по Apply автор проверил — работает. Повторная приёмка (таск-диалоги светлые, скроллбары, тулбар, заголовок Settings) — за автором.
