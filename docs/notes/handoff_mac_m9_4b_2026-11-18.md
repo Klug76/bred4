@@ -3,10 +3,11 @@
 Снимок Mac-сессии после волны M9.4b. Закрыты: аудит M9.4a, soft wrap
 (core `brd_wrap`), две панели, find/replace, сохранение позиции каретки
 и скролла в MRU, EOL-маркеры невидимых, фоновые сканы `max_cells` и
-раскладки. Windows-линия не затронута: правки только в
-`src/platform/mac/`, `tests/*mac*`, секциях CMake под `BRED4_MAC_SWIFT`
-и `memo/*macos*`. Планы — `plan_macos_m9_4_2026-11-18.md` (волны),
-`plan_macos_m9_4b_2026-11-18.md` (эта волны); журнал — `memo/log-macos.md`,
+раскладки. Дополнительно найдена и устранена причина флейка Swift-сборки
+(CMP0157), выполнена живая GUI-приёмка. Windows-линия не затронута:
+правки только в `src/platform/mac/`, `tests/*mac*`, секциях CMake и
+`memo/*macos*`. Планы — `plan_macos_m9_4_2026-11-18.md` (волны),
+`plan_macos_m9_4b_2026-11-18.md` (эта волна); журнал — `memo/log-macos.md`,
 факты — `memo/facts-macos.md`. Предыдущий снимок — `handoff_mac_m9_4_2026-11-18.md`.
 
 ## 0. Что готово и проверено
@@ -54,13 +55,24 @@
   v_scroll — визуальная строка). MRU: `touch(path:view:encoding:)`,
   `view(for:)`; снимок на save/open/close, восстановление при open после
   sync layout. `settings.ini` v1: ключ `wrap`.
+- **Сборка (CMP0157).** Причина флейка `cannotResolveTempPath` — политика
+  CMP0157 в OLD из-за `cmake_minimum_required(3.28)`: CMake склеивал
+  компиляцию и линковку в один `swiftc -emit-executable -incremental`
+  вызов, а `.priors` переживал запуски. Теперь до `project()` стоит
+  `cmake_policy(SET CMP0157 NEW)` под `if(POLICY ...)`; режим —
+  `CMAKE_Swift_COMPILATION_MODE` (Debug `incremental`, Release/прочее
+  `wholemodule`); компиляция и линковка разделены. Устаревшие
+  `-incremental/-wmo` из `CMAKE_Swift_FLAGS_*` старых build-каталогов
+  снимаются в CMakeLists.
 - **Верификация.** `ctest -LE perf` — **40/40** (было 39): новый
   `test_find_mac` + расширенный `test_edit_mac` (раскладка/разрывы/
   правки/скан/единицы скролла/sibling/общий dirty) + клип и EOL-маркеры
   в `test_render_mac`. Живая GUI-приёмка (временный `.app`, CUA) пройдена:
   wrap/End/Down/Cmd+Down, split с синхронизацией печати и Cmd+Z, find
   (1/3→3/3→replace→0/2), Esc, Cmd+S, закрытие и восстановление позиции
-  Ln 6 Col 1 + wrap после перезапуска. Подробности — `memo/log-macos.md`.
+  Ln 6 Col 1 + wrap после перезапуска. Все шесть Swift-таргетов собираются
+  одной сборкой; fresh out-of-tree build и ctest 40/40. Подробности —
+  `memo/log-macos.md`.
 
 ## 1. Инварианты (переносимые без изменений)
 
@@ -91,6 +103,9 @@
 - **Файловая политика:** FS-доступ только в `DocLoader` (чтение),
   `MacSession` (документ), `AppController` (панели), `MruStore`/
   `SettingsStore` (app state); проверяется `fs_policy_mac`.
+- **Сборка:** Swift-таргеты только при `APPLE && Ninja`; CMP0157 NEW
+  (guarded для CMake < 3.29); Debug — incremental, Release — wholemodule;
+  Ninja-пул `bred4_swift_link=1` — страховка.
 - **Memo:** свой лог — `memo/log-macos.md`, факты — `memo/facts-macos.md`;
   коммит → сразу push, сообщения на английском.
 
@@ -118,8 +133,10 @@
 - **Тесты:** `tests/{mac_harness,test_render_mac,test_edit_mac,test_session_mac,test_find_mac}.swift`,
   `check_fs_policy_mac.cmake`; CMake-хелпер `bred4_add_test_mac` включает
   `FindController.swift`.
-- **CMake:** `BRED4_MAC_SWIFT`, Swift-таргеты, Ninja-пул
-  `bred4_swift_link=1`, `-Wall -Wextra` только для C.
+- **CMake:** `cmake_policy(SET CMP0157 NEW)` (guarded) до `project()`;
+  `CMAKE_Swift_COMPILATION_MODE` в mac-блоке; очистка устаревших
+  `-incremental/-wmo`; Swift-таргеты, Ninja-пул `bred4_swift_link=1`,
+  `-Wall -Wextra` только для C.
 
 ## 3. Зафиксированные решения
 
@@ -138,6 +155,14 @@
   перезапуске стартует с начала документа.
 - **Замена — same-line v1** (core не переносит строки в replace);
   многострочная строка замены отклоняется.
+- **CMP0157 NEW, минимум 3.28 сохранён.** Политика включается только при
+  наличии (`if(POLICY ...)`) — CMake 3.28 и ниже остаются на OLD, но
+  Swift-таргеты собираются только на Mac, где CMake 4.5. `singlefile`
+  и обновление тулчейна не понадобились: причина была в политике, а не
+  в Swift 6.0.2.
+- **Release не собирался** (правило AGENTS); каталог Release
+  конфигурировался только для проверки флагов: `-O -wmo` на компиляции,
+  `-O` на линковке.
 
 ## 4. Что осталось
 
@@ -147,8 +172,8 @@
 - **Block selection / overwrite / virtual space** — не входили; block
   есть в Win32, решить для mac.
 - **Автоиндент на Enter, умный Tab по выделению** — примитивы core есть.
-- **EOL-маркеры** сделаны; убедиться в GUI, что выделение на EOL
-  читается (пиксельный тест есть).
+- **EOL-маркеры** сделаны, пиксельный тест есть; отдельно глазами в GUI
+  не проверялись.
 
 **Дальние этапы линии:**
 
@@ -183,25 +208,36 @@ cmake --build build -j 1
 ctest --test-dir build -LE perf --output-on-failure --no-tests=error
 ```
 
-GUI-запуск — только автором: `build/bred4_mac <file>`.
+Сборка всех Swift-таргетов одной командой — норма (флейк устранён).
+Если остался старый build-каталог с pre-CMP0157 флагами, достаточно
+переконфигурировать: CMakeLists снимает `-incremental/-wmo` из
+`CMAKE_Swift_FLAGS_*`. Fresh-проверка:
 
-**Грабли сборки — решено.** Флейк `error: cannotResolveTempPath(<target>-1.swiftmodule)`
-был следствием политики CMP0157 в OLD: CMake склеивал компиляцию и
-линковку в один `swiftc -emit-executable -incremental` вызов, а `.priors`
-переживал запуски. Теперь `cmake_policy(SET CMP0157 NEW)` до `project()`;
-режим задаёт `CMAKE_Swift_COMPILATION_MODE` (Debug — incremental, Release —
-wholemodule), компиляция (`-c ... -output-file-map`) и линковка разделены.
-Старые `-incremental/-wmo` из `CMAKE_Swift_FLAGS_*` снимаются в CMakeLists.
-Проверено: все шесть Swift-таргетов в одной сборке, инкрементальная
-пересборка, fresh out-of-tree build и ctest 40/40.
+```sh
+cmake -G Ninja -DCMAKE_MAKE_PROGRAM=$HOME/.local/bin/ninja \
+      -S . -B /tmp/bred4-fresh -DCMAKE_BUILD_TYPE=Debug
+cmake --build /tmp/bred4-fresh -j 1
+ctest --test-dir /tmp/bred4-fresh -LE perf --no-tests=error
+```
 
-**GUI-приёмка через Computer Use:** см. предыдущий handoff; ограничения
-CUA (модификаторы, координатные клики, AX-меню) не изменились.
+GUI-запуск — только по явному разрешению автора: `build/bred4_mac <file>`.
+Живая приёмка 18.11 выполнена агентом по разрешению автора через временный
+`.app` (bundle id `com.bred4.accept`, копия бинаря в `Contents/MacOS`,
+`open -n ... --args <file>`); процесс закрыт Cmd+W, `settings.ini` возвращён
+(`wrap=0`). CUA в этой сессии доставляет `super`-аккорды (`super+Down`,
+`super+z`, `super+s`, `super+f`, `super+w`), AX-клики по меню и кнопкам
+работают; координатные клики в текстовой области по-прежнему смещаются
+к (0,0) — для позиционирования использовать клавиатуру.
+
+Release-сборка — только по отдельному указанию автора: `test.bat full
+Release` на Windows / ручной `-DCMAKE_BUILD_TYPE=Release` на Mac; в
+обычный гейт не входит.
 
 ## 6. Git
 
 Ветка `main`. Коммиты M9.4b: `e4bd251` (wrap, EOL, аудит), `caf5ada`
 (find/split/view-persist), `4998a04` (wrap scroll anchoring/scan budgets),
-далее — memo/handoff. Дерево чистое, синхрон с origin. Windows-работа
+`96dd0fa` (handoff/docs), `b41d70f` (GUI acceptance log), `12c8f00`
+(CMP0157 build fix). Дерево чистое, синхрон с origin. Windows-работа
 продолжается параллельно без конфликтов: mac-правки только в своих
 каталогах, своей секции CMake и `memo/*macos*`.
