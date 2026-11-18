@@ -1,4 +1,10 @@
 upstream: ozone10/darkmodelib
 commit: e8ec95ba631462f01e238e63f7d06c1e6829a7a1
 version: 0.77.0
-vendored: 2026-11-18 (probe copy; library files unmodified)
+vendored: 2026-11-18 (probe copy), 2026-11-19 (into third_party)
+local patches:
+  src/DmlibHook.cpp (TaskDlgTheme): the system
+  "DarkMode_Explorer::TaskDialog" class returns the light-mode instruction
+  blue, unreadable on the dark pane; the instruction and content text
+  colors are forced to the library fallbacks (marked "bred4" in the file).
+  Everything else is unmodified upstream.

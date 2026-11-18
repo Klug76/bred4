@@ -715,7 +715,7 @@ static void apply_theme_dark(bool dark)
      * before the chrome applies its subclass to the fresh handle. */
     win_toolbar_set_dpi(g_dpi);
     win_toolbar_update_state();
-    win_dark_apply_chrome(g_main, g_toolbar, g_status,
+    win_dark_apply_chrome(g_main, g_toolbar, g_status, g_panes,
                           win_chrome_is_dark());
     win_find_apply_theme();
     win_toast_apply_theme();
@@ -1296,7 +1296,7 @@ static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         g_dpi = dpi;
         panes_set_dpi(dpi);
         win_toolbar_set_dpi(dpi);
-        win_dark_apply_chrome(g_main, g_toolbar, g_status,
+        win_dark_apply_chrome(g_main, g_toolbar, g_status, g_panes,
                               win_chrome_is_dark());
         SetWindowPos(wnd, NULL, sug->left, sug->top,
                      sug->right - sug->left, sug->bottom - sug->top,
@@ -1526,7 +1526,7 @@ int APIENTRY wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
     build_menus(inst);
     PROF_TMARK("menu");
 
-    win_dark_apply_chrome(g_main, g_toolbar, g_status,
+    win_dark_apply_chrome(g_main, g_toolbar, g_status, g_panes,
                           win_chrome_is_dark());
     win_find_apply_theme();
     win_toast_apply_theme();

@@ -540,15 +540,11 @@ bool dmlib_hook::TaskDlgTheme::hook() noexcept
 				g_footerBgClr = kFooterBgClr;
 			}
 
-			if (FAILED(::GetThemeColor(g_hDarkTheme, TDLG_PRIMARYPANEL, 0, TMT_TEXTCOLOR, &g_otherTextClr)))
-			{
-				g_otherTextClr = kOtherTextClr;
-			}
-
-			if (FAILED(::GetThemeColor(g_hDarkTheme, TDLG_MAININSTRUCTIONPANE, 0, TMT_TEXTCOLOR, &g_mainTextClr)))
-			{
-				g_mainTextClr = kMainTextClr;
-			}
+			// bred4: the system dark theme class returns the light-mode
+			// instruction blue, which is unreadable on the dark pane;
+			// keep the library fallbacks for both text colors.
+			g_otherTextClr = kOtherTextClr;
+			g_mainTextClr = kMainTextClr;
 		}
 	}
 

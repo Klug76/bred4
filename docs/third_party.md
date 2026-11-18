@@ -106,8 +106,12 @@ draft-07; сетевых загрузок нет, локальный `$schema` �
 **ozone10/darkmodelib**, commit `e8ec95ba631462f01e238e63f7d06c1e6829a7a1`,
 вендорен 2026-11-19 (probe-копия 18.11 перенесена без изменений файлов).
 Лицензия — **MPL-2.0** (`LICENSE.md`; входящие фрагменты — MIT,
-`LICENSE-MIT.md`, `licenses/`). MPL 2.0 — file-level copyleft: файлы
-библиотеки не модифицируются; изменения только снаружи
-(`src/platform/win32/win_dark.{h,cpp}`). Собирается отдельной статической
-целью `bred4_darkmodelib` (C++20, `/W0`, вне `/WX`), линкуется только в
-`bred4`. Файлы `include/Darkmodelib.h`, `src/*` — near-verbatim upstream.
+`LICENSE-MIT.md`, `licenses/`). MPL 2.0 — file-level copyleft: изменения
+допускаются и публикуются в этом же репозитории. Локальный патч один —
+`src/DmlibHook.cpp` (`TaskDlgTheme`): системный класс
+`DarkMode_Explorer::TaskDialog` отдаёт тёмно-синий цвет инструкции светлой
+темы, нечитаемый на тёмной панели, поэтому цвета текста инструкции и контента
+принудительно берутся из fallback-констант библиотеки (помечено `bred4`
+в файле, см. `UPSTREAM.txt`). Остальное — near-verbatim upstream. Собирается
+отдельной статической целью `bred4_darkmodelib` (C++20, `/W0`, вне `/WX`),
+линкуется только в `bred4`.

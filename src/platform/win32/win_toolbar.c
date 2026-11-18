@@ -1,6 +1,7 @@
 #include "win_main_internal.h"
 #include "win_chrome.h"
 #include "res_ids.h"
+#include <shlwapi.h>
 
 /* Toolbar: bred3's 24px icon strip. Buttons are autosized to the image
  * plus TB_ICON_PAD on every side (4px at 96 dpi -> 32x32), which centers
@@ -115,8 +116,8 @@ void win_toolbar_tip(int cmd, WCHAR *out, int cap)
 }
 
 /* Dark theme: the strip is drawn for a light background. Face pixels
- * keep the transparency key; glyph pixels are blended toward white so
- * the shading survives. */
+ * keep the transparency key; glyph pixels invert their HSL lightness so
+ * dark art turns light with the hue and shading intact. */
 static void recolor_strip_for_dark(HBITMAP bmp, int w, int h)
 {
     BITMAPINFO bi;
@@ -141,10 +142,10 @@ static void recolor_strip_for_dark(HBITMAP bmp, int w, int h)
             COLORREF c = px[i];
             unsigned lum = (GetRValue(c) * 299 + GetGValue(c) * 587
                           + GetBValue(c) * 114) / 1000;
-            if (lum < 200)
-                px[i] = RGB((GetRValue(c) * 102 + 127) / 255 + 153,
-                            (GetGValue(c) * 102 + 127) / 255 + 153,
-                            (GetBValue(c) * 102 + 127) / 255 + 153);
+            if (lum >= 200) continue;
+            WORD hue, lightness, saturation;
+            ColorRGBToHLS(c, &hue, &lightness, &saturation);
+            px[i] = ColorHLSToRGB(hue, (WORD)(255 - lightness), saturation);
         }
         SetDIBits(dc, bmp, 0, h, px, &bi, DIB_RGB_COLORS);
     }
