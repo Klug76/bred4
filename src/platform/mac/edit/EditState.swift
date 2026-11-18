@@ -492,7 +492,8 @@ final class EditState {
     func setVspace(_ on: Bool) {
         guard view.vspace != on else { return }
         view.vspace = on
-        if !on && view.caret_cell >= 0 {
+        if !on && view.caret_cell >= 0
+            && view.sel_mode != BRD_SEL_BLOCK {
             setCaret(row: view.caret_row,
                      col: UInt32(max(0, view.caret_col)), updateGoal: true)
         }
@@ -854,6 +855,7 @@ final class EditState {
 
     @discardableResult
     func selectAll() -> Bool {
+        blockStarted = false
         let last = max(0, lineCount - 1)
         let len = Int32(brd_doc_line_len(doc, last))
         anchorRow = 0
@@ -930,6 +932,21 @@ final class EditState {
         case .lineDown: row += 1
         default: return false
         }
+        blockSetActive(row: row, cell: cell)
+        return true
+    }
+
+    @discardableResult
+    func blockPage(up: Bool, rows: Int) -> Bool {
+        guard !wrapEnabled, rows > 0 else { return false }
+        var row = view.caret_row
+        let cell = caretCell()
+        if !blockActive {
+            blockAnchorRow = row
+            blockAnchorCell = cell
+        }
+        blockStarted = true
+        row += up ? -Int32(rows) : Int32(rows)
         blockSetActive(row: row, cell: cell)
         return true
     }
@@ -1020,12 +1037,12 @@ final class EditState {
         let startCell = max(0, c0)
         let endCell = max(startCell, c1)
         guard endCell > startCell else { return "" }
-        let cells = lineCells(row)
-        if startCell >= cells {
+        let knownCells = lineCellsBounded(row)
+        if let cells = knownCells, startCell >= cells {
             return view.vspace
                 ? String(repeating: " ", count: Int(endCell - startCell)) : ""
         }
-        let stop = min(endCell, cells)
+        let stop = knownCells.map { min(endCell, $0) } ?? endCell
         var out = [UInt8]()
         out.reserveCapacity(Int(stop - startCell))
 
@@ -1041,6 +1058,7 @@ final class EditState {
                                             count: Int(b1 - b0)))
                 }
             }
+            let cells = knownCells ?? lineCells(row)
             if view.vspace && endCell > cells {
                 out.append(contentsOf: [UInt8](repeating: 0x20,
                                                count: Int(endCell - cells)))
@@ -1073,11 +1091,11 @@ final class EditState {
                 cell = ce
             }
         }
-        if cell < stop {
+        if cell < stop && (knownCells != nil || view.vspace) {
             out.append(contentsOf: [UInt8](repeating: 0x20,
                                            count: Int(stop - cell)))
         }
-        if view.vspace && endCell > cells {
+        if view.vspace, let cells = knownCells {
             let from = max(cells, startCell)
             if endCell > from {
                 out.append(contentsOf: [UInt8](repeating: 0x20,
@@ -1241,6 +1259,7 @@ final class EditState {
         let r0 = view.blk_r0
         let r1 = view.blk_r1
         let c0 = view.blk_c0
+        let zero = c0 == view.blk_c1
         guard let delSpans = blockBuildSpans(r0: r0, r1: r1, c0: c0,
                                              c1: view.blk_c1,
                                              replace: false, payload: [])
@@ -1254,9 +1273,18 @@ final class EditState {
         var caretCol: UInt32 = 0
         var r = r1
         while r >= r0 {
-            let cells = lineCells(r)
+            let cells = lineCellsBounded(r) ?? 0
             let pad = UInt32(max(0, c0 - cells))
-            let insPos = blockColOfCell(row: r, cell: c0)
+            let insPos: UInt32
+            if zero {
+                guard let pos = columnInsertPos(row: r, cell: c0) else {
+                    closeReplaceGroup()
+                    return false
+                }
+                insPos = pos
+            } else {
+                insPos = blockColOfCell(row: r, cell: c0)
+            }
             let blob = pasteRowsBlob(rows, eol: eol, padFirst: Int(pad))
             var ei = BrdEditInfo()
             var newRow = r
@@ -1269,6 +1297,8 @@ final class EditState {
                 closeReplaceGroup()
                 return false
             }
+            ei.is_range = true
+            ei.split_col = newCol
             noteEdit(ei)
             if r == activeRow {
                 caretCol = rows.count > 1
@@ -1279,6 +1309,7 @@ final class EditState {
             r -= 1
         }
         brd_view_clear_selection(&view)
+        blockStarted = false
         let finalRow = activeRow + (activeRow - r0 + 1)
             * Int32(max(0, rows.count - 1))
         setCaret(row: finalRow, col: caretCol, updateGoal: true)
@@ -1366,8 +1397,9 @@ final class EditState {
 
     private func rowInWhitespaceRange(_ row: Int32, _ target: Int32,
                                       _ c0: Int32) -> Bool {
-        let cells = lineCells(row)
-        if target >= cells { return false }
+        if let cells = lineCellsBounded(row), target >= cells {
+            return false
+        }
         guard let deriv = brd_grid_ensure_map(doc, row, UInt32(target),
                                               UInt32(max(1, c0 - target)))
         else { return false }
@@ -1438,6 +1470,7 @@ final class EditState {
     /* MARK: - Zero-width axis */
 
     var isBlockAxis: Bool { blockIsAxis() }
+    var hasBlockSelection: Bool { blockActive }
 
     private func axisRowInsertSpan(row: Int32, cell: Int32,
                                    payload: [UInt8]) -> BlockSpan? {
@@ -1494,13 +1527,13 @@ final class EditState {
         if same {
             brd_view_set_block(&view, r0, activeEnd, r1, activeEnd)
             blockStarted = true
-            blockAnchorRow = r0
             blockAnchorCell = activeEnd
             _ = setCaretCell(row: activeRow, cell: activeEnd,
                              byteCol: Int32(blockColOfCell(row: activeRow,
                                                            cell: activeEnd)),
                              updateGoal: true, forceCell: true)
         } else {
+            blockStarted = false
             setCaret(row: activeRow,
                      col: blockColOfCell(row: activeRow, cell: activeEnd),
                      updateGoal: true)
@@ -1557,6 +1590,7 @@ final class EditState {
         }
         if ok {
             brd_view_clear_selection(&view)
+            blockStarted = false
             let finalRow = activeRow + (activeRow - r0 + 1)
             setCaret(row: finalRow, col: 0, updateGoal: true)
         }
@@ -1568,15 +1602,16 @@ final class EditState {
         return ok
     }
 
+    /* End/Home collapse any BLOCK into a zero-width axis on the active
+     * row's line, keeping the row set (Windows E6). */
     @discardableResult
-    func axisEnd() -> Bool {
-        guard blockIsAxis() else { return false }
+    func blockEnd() -> Bool {
+        guard blockActive else { return false }
         let row = view.caret_row
         let cell = lineCells(row)
         brd_view_clear_selection(&view)
         brd_view_set_block(&view, view.blk_r0, cell, view.blk_r1, cell)
         blockStarted = true
-        blockAnchorRow = view.blk_r0
         blockAnchorCell = cell
         _ = setCaretCell(row: row, cell: cell,
                          byteCol: Int32(brd_doc_line_len(doc, row)),
@@ -1585,24 +1620,30 @@ final class EditState {
     }
 
     @discardableResult
-    func axisHome() -> Bool {
-        guard blockIsAxis() else { return false }
+    func blockHome() -> Bool {
+        guard blockActive else { return false }
         let row = view.caret_row
         brd_view_clear_selection(&view)
         brd_view_set_block(&view, view.blk_r0, 0, view.blk_r1, 0)
         blockStarted = true
-        blockAnchorRow = view.blk_r0
         blockAnchorCell = 0
         _ = setCaretCell(row: row, cell: 0, byteCol: 0,
                          updateGoal: true, forceCell: true)
         return true
     }
 
+    @discardableResult
+    func axisEnd() -> Bool { blockEnd() }
+
+    @discardableResult
+    func axisHome() -> Bool { blockHome() }
+
     private func axisRowCellSpan(row: Int32, cell: Int32,
                                  backspace: Bool) -> BlockSpan? {
         guard cell >= 0 else { return nil }
-        let cells = lineCells(row)
-        guard cell < cells else { return nil }
+        if let cells = lineCellsBounded(row), cell >= cells {
+            return nil
+        }
         var cl = BrdGridCluster()
         guard brd_grid_cluster_at_cell(doc, row, cell, &cl) else {
             return nil
@@ -1643,12 +1684,31 @@ final class EditState {
             row -= 1
         }
         brd_view_clear_selection(&view)
+        blockStarted = false
         setCaret(row: max(0, mrow), col: UInt32(max(0, mcol)),
                  updateGoal: true)
         closeReplaceGroup()
         var post = captureSnapshot()
         brd_doc_group_post_sel(doc, &post)
         return true
+    }
+
+    private func applyBlockSpanRaw(_ span: BlockSpan) -> BrdEditInfo? {
+        var ei = BrdEditInfo()
+        var ok = false
+        span.newBytes.withUnsafeBufferPointer { np in
+            var s = BrdReplaceSpan(row: span.row, col: span.col,
+                                   old_len: span.oldLen,
+                                   new_bytes: span.newBytes.isEmpty
+                                       ? nil : np.baseAddress,
+                                   new_len: UInt32(span.newBytes.count))
+            withUnsafePointer(to: &s) {
+                ok = brd_doc_replace_spans(doc, $0, 1,
+                                           view.caret_row, view.caret_col,
+                                           &ei)
+            }
+        }
+        return ok ? ei : nil
     }
 
     private func axisDeleteJoin() -> Bool {
@@ -1661,7 +1721,14 @@ final class EditState {
         var row = r1
         while row >= r0 {
             let cells = lineCells(row)
-            if cell >= cells && row < lineCount - 1 {
+            if cell < cells {
+                if let span = axisRowCellSpan(row: row, cell: cell,
+                                              backspace: false),
+                   var ei = applyBlockSpanRaw(span) {
+                    noteEdit(ei)
+                    brd_view_apply_edit_point(&view, &ei, &mrow, &mcol)
+                }
+            } else if row < lineCount - 1 {
                 let len = Int32(brd_doc_line_len(doc, row))
                 var ei = BrdEditInfo()
                 if brd_doc_delete_fwd(doc, row, len, 1, &ei) {
@@ -1673,6 +1740,7 @@ final class EditState {
             row -= 1
         }
         brd_view_clear_selection(&view)
+        blockStarted = false
         setCaret(row: max(0, mrow), col: UInt32(max(0, mcol)),
                  updateGoal: true)
         closeReplaceGroup()
@@ -1720,7 +1788,13 @@ final class EditState {
     private func axisDelete() -> Bool {
         guard blockIsAxis() else { return false }
         let cell = view.blk_c0
-        if cell >= lineCells(view.caret_row) { return axisDeleteJoin() }
+        var structural = false
+        var probe = view.blk_r0
+        while probe <= view.blk_r1 {
+            if cell >= lineCells(probe) { structural = true; break }
+            probe += 1
+        }
+        if structural { return axisDeleteJoin() }
         var spans: [BlockSpan] = []
         var row = view.blk_r0
         while row <= view.blk_r1 {
@@ -1739,7 +1813,6 @@ final class EditState {
         brd_view_clear_selection(&view)
         brd_view_set_block(&view, view.blk_r0, cell, view.blk_r1, cell)
         blockStarted = true
-        blockAnchorRow = view.blk_r0
         blockAnchorCell = cell
         _ = setCaretCell(row: activeRow, cell: cell,
                          byteCol: Int32(blockColOfCell(row: activeRow,
@@ -1780,6 +1853,7 @@ final class EditState {
         guard ok else { return false }
 
         brd_view_clear_selection(&view)
+        blockStarted = false
         let row = min(max(0, activeRow), max(0, lineCount - 1))
         if view.vspace && !wrapEnabled {
             _ = setCaretCell(row: row, cell: caretCell,
@@ -2044,7 +2118,11 @@ final class EditState {
             brd_doc_insert_block(doc, last, tail, $0.baseAddress,
                                  UInt32($0.count), &ei, &newRow, &newCol)
         }
-        if ok { noteEdit(ei) }
+        if ok {
+            ei.is_range = true
+            ei.split_col = newCol
+            noteEdit(ei)
+        }
         return ok
     }
 
@@ -2081,6 +2159,10 @@ final class EditState {
         }
         let ok = columnInsert(bytes, segments, hadSelection: hadSelection)
         closeReplaceGroup()
+        if ok {
+            var post = captureSnapshot()
+            brd_doc_group_post_sel(doc, &post)
+        }
         return ok
     }
 
@@ -2538,9 +2620,30 @@ final class EditState {
             return indentRows(outdent: outdent)
         }
         let tab = max(1, Int(tabSize))
-        let cell = Int(caretCell())
-        let stop = (cell / tab + 1) * tab
-        return insertText(String(repeating: " ", count: max(1, stop - cell)))
+        let cell = caretCell()
+        let stop = (Int(cell) / tab + 1) * tab
+        let n = Int32(max(1, stop - Int(cell)))
+
+        if caretIsVirtual {
+            return insertVirtualBytes(blockSpaces(n))
+        }
+
+        var cl = BrdGridCluster()
+        if view.vspace,
+           brd_grid_cluster_at_cell(doc, view.caret_row, cell, &cl),
+           cl.kind == UInt8(BRD_CLUSTER_TAB) {
+            let first = Int32(cl.first_cell)
+            let end = first + Int32(cl.cells)
+            if cell >= first && cell < end {
+                var nb = blockSpaces(cell - first)
+                nb.append(contentsOf: blockSpaces(n))
+                nb.append(contentsOf: blockSpaces(end - cell))
+                return replaceSpan(row: view.caret_row, col: cl.byte_off,
+                                   oldLen: cl.byte_len, newBytes: nb,
+                                   caretCell: cell + n)
+            }
+        }
+        return insertBytes(blockSpaces(n))
     }
 
     /* Tab/Shift+Tab over a stream selection, or Shift+Tab on the caret row:
@@ -2670,6 +2773,7 @@ final class EditState {
     /* Put the caret on the far edge of a find hit and select the match;
      * backward search keeps the caret at its start. */
     func selectMatch(row: Int32, col: UInt32, len: UInt32, backward: Bool) {
+        blockStarted = false
         let start = col
         let end = col + len
         anchorRow = row
@@ -2720,6 +2824,7 @@ final class EditState {
         var step = ei
         brd_view_apply_edit(&view, &step)
         brd_view_apply_edit_point(&view, &step, &anchorRow, &anchorCol)
+        if view.sel_mode != BRD_SEL_BLOCK { blockStarted = false }
         view.caret_affinity = 0
         clampToDocument()
         noteEdit(ei)
@@ -2769,6 +2874,7 @@ final class EditState {
         guard applied else { return false }
         brd_doc_undo_seal(doc)
         if !restoreSelection(snap) {
+            blockStarted = false
             brd_view_clear_selection(&view)
             setCaret(row: lastRow, col: UInt32(max(0, lastCol)), updateGoal: true)
         }
@@ -2829,7 +2935,8 @@ final class EditState {
             maxH = max(0, wrapWidthCells - cells)
         } else {
             var maxCells = Int(doc.pointee.max_cells)
-            if view.vspace && view.caret_cell >= 0 {
+            if (view.vspace || view.sel_mode == BRD_SEL_BLOCK)
+                && view.caret_cell >= 0 {
                 maxCells = max(maxCells, Int(view.caret_cell) + 1)
             }
             maxH = EditGeometry.maxScrollH(maxCells: maxCells,
@@ -2896,8 +3003,8 @@ final class EditState {
         view.v_scroll = max(0, p.v_scroll)
         anchorRow = row
         anchorCol = Int32(col)
-        if view.vspace && !wrapEnabled && (p.flags & Self.viewHasCell) != 0
-            && p.caret_cell > lineCells(row) {
+        if view.vspace && !wrapEnabled
+            && (p.flags & Self.viewHasCell) != 0 && p.caret_cell >= 0 {
             setCaretCell(row: row, cell: p.caret_cell, byteCol: Int32(col),
                          updateGoal: false)
         } else {
@@ -3075,6 +3182,7 @@ final class EditState {
             applyWrapEdit(step, wrap: wrap)
             wrapReconcile(at: step.row, wrap: wrap)
         }
+        if view.sel_mode != BRD_SEL_BLOCK { blockStarted = false }
         clampToDocument()
     }
 
@@ -3153,11 +3261,22 @@ final class EditState {
         guard s.hasSelection else { return false }
         let lastRow = max(0, lineCount - 1)
         if s.isBlock {
+            if wrapEnabled {
+                blockStarted = false
+                brd_view_clear_selection(&view)
+                let row = min(max(0, s.caretRow), lastRow)
+                let col = min(UInt32(max(0, s.caretCol)),
+                              brd_doc_line_len(doc, row))
+                setCaret(row: row, col: col, updateGoal: true)
+                view.caret_affinity = s.affinity
+                return true
+            }
             let r0 = min(max(0, s.blkR0), lastRow)
             let r1 = min(max(r0, s.blkR1), lastRow)
             let c0 = max(0, s.blkC0)
             let c1 = max(c0, s.blkC1)
             brd_view_set_block(&view, r0, c0, r1, c1)
+            blockStarted = true
             let row = min(max(0, s.caretRow), lastRow)
             let col = min(UInt32(max(0, s.caretCol)),
                           brd_doc_line_len(doc, row))
@@ -3172,15 +3291,11 @@ final class EditState {
                 view.caret_voff = 0
             }
             view.caret_affinity = s.affinity
-            if row == r0 && view.caret_cell == c0 {
-                blockAnchorRow = r1
-                blockAnchorCell = c1
-            } else {
-                blockAnchorRow = r0
-                blockAnchorCell = c0
-            }
+            blockAnchorRow = row == r0 ? r1 : r0
+            blockAnchorCell = view.caret_cell == c0 ? c1 : c0
             return true
         }
+        blockStarted = false
         let row0 = min(max(0, s.selRow0), lastRow)
         let row1 = min(max(0, s.selRow1), lastRow)
         let col0 = min(UInt32(max(0, s.selCol0)), brd_doc_line_len(doc, row0))
@@ -3192,7 +3307,7 @@ final class EditState {
                            brd_doc_line_len(doc, caretRow))
         view.caret_row = caretRow
         view.caret_col = Int32(caretCol)
-        view.caret_cell = s.caretCell >= 0 ? s.caretCell : -1
+        view.caret_cell = -1
         view.caret_voff = 0
         view.caret_affinity = s.affinity
         if caretRow == view.sel_row0 && Int32(caretCol) == view.sel_col0 {

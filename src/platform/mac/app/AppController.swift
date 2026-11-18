@@ -257,10 +257,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
             ?? session.state?.vspaceEnabled ?? false
         settings?.setVspace(!current, forPath: session.path)
         let on = settings?.vspace(forPath: session.path) ?? false
-        for pane in panes {
-            pane.state?.setVspace(on)
-            pane.needsDisplay = true
-        }
+        for pane in panes { pane.setVirtualSpace(on) }
         activePane?.refreshStatus()
     }
 
@@ -372,6 +369,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
             return false
         }
         for pane in panes { pane.state?.noteSaved() }
+        let vspace = settings?.vspace(forPath: session.path) ?? false
+        for pane in panes { pane.setVirtualSpace(vspace) }
         updateTitle()
         saveViewState()
         rebuildRecentMenu()
