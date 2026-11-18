@@ -1,0 +1,94 @@
+import Bred4Core
+import Foundation
+
+/* View preferences that survive a restart. The core owns the INI text
+ * form; this store owns the Application Support path, the file access and
+ * the value clamping (see check_fs_policy_mac.cmake for the FS policy). */
+struct MacSettings {
+    var lineNumbers = true
+    var invisibles = false
+    var crosshair = false
+    var fontPt: Int32 = 13
+    var theme: Int32 = 0     /* 0 system, 1 light, 2 dark */
+}
+
+final class SettingsStore {
+    private(set) var values = MacSettings()
+    private let fileURL: URL
+
+    init?(fileURL: URL? = nil) {
+        if let fileURL = fileURL {
+            self.fileURL = fileURL
+        } else {
+            guard let base = FileManager.default.urls(for: .applicationSupportDirectory,
+                                                      in: .userDomainMask).first
+            else { return nil }
+            self.fileURL = base
+                .appendingPathComponent("Bred4", isDirectory: true)
+                .appendingPathComponent("settings.ini")
+        }
+        load()
+    }
+
+    func update(_ mutate: (inout MacSettings) -> Void) {
+        mutate(&values)
+        clamp()
+        save()
+    }
+
+    private func clamp() {
+        values.fontPt = min(max(values.fontPt, 6), 72)
+        values.theme = min(max(values.theme, 0), 2)
+    }
+
+    private func load() {
+        guard let data = try? Data(contentsOf: fileURL), !data.isEmpty,
+              let base = data.withUnsafeBytes({ $0.baseAddress }) else { return }
+        var reader = BrdIniReader()
+        guard brd_ini_r_init(&reader, base.assumingMemoryBound(to: CChar.self),
+                             data.count, 1) else { return }
+        var line = BrdIniLine()
+        while brd_ini_r_next(&reader, &line) {
+            guard let key = line.key else { continue }
+            let name = String(
+                decoding: UnsafeRawBufferPointer(start: key, count: line.key_len),
+                as: UTF8.self)
+            var value: Int32 = 0
+            guard brd_ini_parse_i32(line.value, line.value_len, &value) else {
+                continue
+            }
+            switch name {
+            case "line_numbers": values.lineNumbers = value != 0
+            case "invisibles": values.invisibles = value != 0
+            case "crosshair": values.crosshair = value != 0
+            case "font_pt": values.fontPt = value
+            case "theme": values.theme = value
+            default: break
+            }
+        }
+        clamp()
+    }
+
+    private func save() {
+        var writer = BrdIniWriter()
+        brd_ini_w_init(&writer)
+        brd_ini_w_header(&writer, 1)
+        brd_ini_w_section(&writer, "view")
+        brd_ini_w_key_i32(&writer, "line_numbers", values.lineNumbers ? 1 : 0)
+        brd_ini_w_key_i32(&writer, "invisibles", values.invisibles ? 1 : 0)
+        brd_ini_w_key_i32(&writer, "crosshair", values.crosshair ? 1 : 0)
+        brd_ini_w_key_i32(&writer, "font_pt", values.fontPt)
+        brd_ini_w_key_i32(&writer, "theme", values.theme)
+        var len = 0
+        guard let raw = brd_ini_w_finish(&writer, &len) else {
+            brd_ini_w_free(&writer)
+            return
+        }
+        let data = Data(bytes: raw, count: len)
+        free(raw)
+        try? FileManager.default.createDirectory(
+            at: fileURL.deletingLastPathComponent(),
+            withIntermediateDirectories: true)
+        try? data.write(to: fileURL, options: .atomic)
+    }
+}

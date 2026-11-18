@@ -46,6 +46,13 @@ final class MacSession {
     var displayName: String {
         path.map { ($0 as NSString).lastPathComponent } ?? "Untitled"
     }
+    var isBinary: Bool { file?.pointee.is_binary ?? false }
+    var escapeCount: UInt32 { doc?.pointee.escape_count ?? 0 }
+    var eolSummary: String {
+        guard let doc = doc else { return "" }
+        if doc.pointee.is_mixed_eol { return "Mixed" }
+        return String(cString: brd_eol_name(doc.pointee.paste_eol))
+    }
 
     func close() {
         guard !closed else { return }

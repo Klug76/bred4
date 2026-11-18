@@ -11,7 +11,11 @@ import Foundation
 final class EditView: NSView, NSMenuItemValidation {
     private(set) var session: MacSession?
     private var metrics: GridMetrics
-    private let theme = RowPainter.Theme()
+    private(set) var fontSize: CGFloat
+    private(set) var showLineNumbers: Bool
+
+    /* The status bar pulls its five parts through this callback. */
+    var onStatusChanged: ((StatusInfo) -> Void)?
 
     private var state: EditState? { session?.state }
     private var doc: UnsafeMutablePointer<BrdDoc>? { session?.doc }
@@ -24,9 +28,12 @@ final class EditView: NSView, NSMenuItemValidation {
     private var sealTimer: Timer?
     private var caretVisible = true
 
-    init(frame: NSRect, session: MacSession) {
+    init(frame: NSRect, session: MacSession, fontSize: CGFloat = 13,
+         lineNumbers: Bool = true) {
         self.session = session
-        metrics = GridMetrics.make(size: 13, scale: 2)
+        self.fontSize = fontSize
+        self.showLineNumbers = lineNumbers
+        metrics = GridMetrics.make(size: fontSize, scale: 2)
         super.init(frame: frame)
         wantsLayer = true
     }
@@ -62,6 +69,7 @@ final class EditView: NSView, NSMenuItemValidation {
         session.state?.finishCaret(rows: vp.rows, cells: vp.cells)
         pullScrollFromState()
         window?.isDocumentEdited = session.dirty
+        updateStatus()
         restartBlink()
         restartSeal()
         needsDisplay = true
@@ -87,7 +95,7 @@ final class EditView: NSView, NSMenuItemValidation {
 
     override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
-        metrics = GridMetrics.make(size: 13, scale: backingScale)
+        metrics = GridMetrics.make(size: fontSize, scale: backingScale)
         applyScrollFloats()
         needsDisplay = true
     }
@@ -99,10 +107,20 @@ final class EditView: NSView, NSMenuItemValidation {
 
     private var backingScale: CGFloat { window?.backingScaleFactor ?? 2 }
 
-    private func viewport() -> (rows: Int, cells: Int) {
+    private func gutterWidth(_ state: EditState) -> CGFloat {
+        EditGeometry.gutterWidth(lineCount: Int(state.lineCount),
+                                 metrics: metrics,
+                                 showLineNumbers: showLineNumbers)
+    }
+
+    private func viewport() -> (rows: Int, cells: Int, gutter: CGFloat) {
         let scale = backingScale
-        return (EditGeometry.visibleRows(pxH: bounds.height * scale, metrics: metrics),
-                EditGeometry.visibleCells(pxW: bounds.width * scale, metrics: metrics))
+        let gutter = state.map { gutterWidth($0) } ?? 0
+        return (EditGeometry.visibleRows(pxH: bounds.height * scale,
+                                         metrics: metrics),
+                EditGeometry.visibleCells(pxW: bounds.width * scale,
+                                          gutter: gutter, metrics: metrics),
+                gutter)
     }
 
     /* MARK: - Painting */
@@ -113,6 +131,8 @@ final class EditView: NSView, NSMenuItemValidation {
         let scale = backingScale
         let pxW = bounds.width * scale
         let pxH = bounds.height * scale
+        let vp = viewport()
+        let gutter = vp.gutter
 
         ctx.saveGState()
         /* One user unit is one physical pixel past this scale, so the
@@ -121,7 +141,6 @@ final class EditView: NSView, NSMenuItemValidation {
         ctx.translateBy(x: 0, y: pxH)
         ctx.scaleBy(x: 1, y: -1)
 
-        let vp = viewport()
         let first = Int(state.view.v_scroll)
         let last = min(Int(state.lineCount), first + vp.rows)
         var rows: [(screenRow: Int, data: RowDisplayData)] = []
@@ -130,7 +149,8 @@ final class EditView: NSView, NSMenuItemValidation {
             for row in first..<last {
                 if let data = RowSource.fetch(doc: doc, row: row,
                                               firstCell: UInt32(max(0, state.view.h_scroll)),
-                                              spanCells: UInt32(vp.cells + 2)) {
+                                              spanCells: UInt32(vp.cells + 2),
+                                              showInvis: state.showInvisibles) {
                     rows.append((screenRow: row - first, data: data))
                 }
             }
@@ -153,7 +173,7 @@ final class EditView: NSView, NSMenuItemValidation {
                     selection.append(EditGeometry.selectionRect(
                         row: row, cell0: cell0, cell1: cell1, metrics: metrics,
                         hScroll: Int(state.view.h_scroll), viewPxH: pxH,
-                        screenRow: row - first))
+                        screenRow: row - first, gutter: gutter))
                 }
             }
         }
@@ -165,14 +185,20 @@ final class EditView: NSView, NSMenuItemValidation {
             caret = EditGeometry.caretRect(
                 row: Int(state.view.caret_row), cell: Int(state.caretCell()),
                 metrics: metrics, hScroll: Int(state.view.h_scroll),
-                vScroll: first, viewPxH: pxH, width: 2 * scale)
+                vScroll: first, viewPxH: pxH, width: 2 * scale,
+                gutter: gutter)
         }
 
         RowPainter.draw(ctx: ctx, metrics: metrics,
                         hScroll: UInt32(max(0, state.view.h_scroll)),
-                        rows: rows, theme: theme,
+                        rows: rows, theme: currentTheme(),
                         viewPxW: pxW, viewPxH: pxH,
-                        selection: selection, caret: caret)
+                        selection: selection, caret: caret,
+                        gutter: gutter, firstRow: first,
+                        visibleRows: vp.rows, lineCount: Int(state.lineCount),
+                        caretRow: Int(state.view.caret_row),
+                        caretCell: Int(state.caretCell()),
+                        showCrosshair: state.showCrosshair)
         ctx.restoreGState()
     }
 
@@ -221,6 +247,85 @@ final class EditView: NSView, NSMenuItemValidation {
         guard let state = state else { return }
         hScrollF = CGFloat(state.view.h_scroll)
         vScrollF = CGFloat(state.view.v_scroll)
+    }
+
+    /* MARK: - View options */
+
+    @discardableResult
+    func setFontSize(_ points: CGFloat) -> CGFloat {
+        let clamped = min(max(points, 6), 72)
+        guard clamped != fontSize else { return fontSize }
+        fontSize = clamped
+        metrics = GridMetrics.make(size: clamped, scale: backingScale)
+        if let state = state {
+            let vp = viewport()
+            state.finishCaret(rows: vp.rows, cells: vp.cells)
+        }
+        applyScrollFloats()
+        pullScrollFromState()
+        updateStatus()
+        needsDisplay = true
+        return fontSize
+    }
+
+    func setShowLineNumbers(_ on: Bool) {
+        guard on != showLineNumbers else { return }
+        showLineNumbers = on
+        if let state = state {
+            let vp = viewport()
+            state.finishCaret(rows: vp.rows, cells: vp.cells)
+        }
+        applyScrollFloats()
+        pullScrollFromState()
+        updateStatus()
+        needsDisplay = true
+    }
+
+    private func currentTheme() -> RowPainter.Theme {
+        effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            ? .dark() : RowPainter.Theme()
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
+
+    /* MARK: - Status bar */
+
+    private func updateStatus() {
+        guard let session = session, let state = state else {
+            onStatusChanged?(StatusInfo())
+            return
+        }
+        var info = StatusInfo()
+        let pos = state.charColumn()
+        info.position = "Ln \(pos.line), Col \(pos.column)"
+        info.character = Self.formatCodepoints(state.caretCodepoints())
+        info.encoding = String(cString: brd_enc_name(session.encoding))
+            + (session.bom ? ", BOM" : "")
+        info.eol = session.eolSummary
+        var diagnostics = ""
+        if session.escapeCount > 0 {
+            diagnostics = "×\(session.escapeCount)"
+        }
+        if session.isBinary {
+            diagnostics += diagnostics.isEmpty ? "bin" : " bin"
+        }
+        info.diagnostics = diagnostics
+        onStatusChanged?(info)
+    }
+
+    func refreshStatus() { updateStatus() }
+
+    private static func formatCodepoints(_ codepoints: [UInt32]) -> String {
+        guard !codepoints.isEmpty else { return "" }
+        return codepoints.map { cp -> String in
+            if cp >= 0xDC00 && cp <= 0xDCFF {
+                return String(format: "byte 0x%02X", cp - 0xDC00)
+            }
+            return String(format: "U+%04X", cp)
+        }.joined(separator: "+")
     }
 
     /* MARK: - Keyboard */
@@ -373,6 +478,7 @@ final class EditView: NSView, NSMenuItemValidation {
         state.finishCaret(rows: vp.rows, cells: vp.cells)
         pullScrollFromState()
         window?.isDocumentEdited = state.dirty
+        updateStatus()
         restartSeal()
         restartBlink()
         needsDisplay = true
@@ -404,7 +510,9 @@ final class EditView: NSView, NSMenuItemValidation {
         let local = convert(event.locationInWindow, from: nil)
         let scale = backingScale
         let row = EditGeometry.row(pxY: local.y * scale, metrics: metrics)
-        let cell = EditGeometry.cell(pxX: local.x * scale, metrics: metrics)
+        let gutter = state.map { gutterWidth($0) } ?? 0
+        let cell = EditGeometry.cell(pxX: local.x * scale, gutter: gutter,
+                                     metrics: metrics)
         let hScroll = Int(state?.view.h_scroll ?? 0)
         let vScroll = Int(state?.view.v_scroll ?? 0)
         return (Int32(row + vScroll), Int32(cell + hScroll))
@@ -422,6 +530,7 @@ final class EditView: NSView, NSMenuItemValidation {
         let vp = viewport()
         state.finishCaret(rows: vp.rows, cells: vp.cells)
         pullScrollFromState()
+        updateStatus()
         restartSeal()
         restartBlink()
         needsDisplay = true
@@ -433,6 +542,7 @@ final class EditView: NSView, NSMenuItemValidation {
         let row = min(max(0, p.row), max(0, state.lineCount - 1))
         let cell = max(0, p.cell)
         state.dragTo(row: row, cell: cell)
+        updateStatus()
         needsDisplay = true
     }
 }

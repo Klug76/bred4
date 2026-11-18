@@ -42,6 +42,52 @@ final class EditState {
     var hasSelection: Bool { view.has_selection }
     var canUndo: Bool { brd_doc_can_undo(doc) }
     var canRedo: Bool { brd_doc_can_redo(doc) }
+    var showInvisibles: Bool { view.show_invisibles }
+    var showCrosshair: Bool { view.show_crosshair }
+
+    func setShowInvisibles(_ on: Bool) { view.show_invisibles = on }
+    func setCrosshair(_ on: Bool) { view.show_crosshair = on }
+
+    /* Status-bar projection: 1-based logical line and cluster column,
+     * mirroring win_edit_get_caret (byte columns when the map is too
+     * large to measure). */
+    func charColumn() -> (line: Int32, column: Int32) {
+        var column = Int32(max(0, view.caret_col))
+        if view.caret_cell >= 0 {
+            column = view.caret_cell
+        } else if let map = brd_grid_ensure_map_whole(doc, view.caret_row) {
+            let c = brd_grid_char_col(map, UInt32(max(0, view.caret_col)))
+            if c != UInt32.max { column = Int32(c) }
+        }
+        return (view.caret_row + 1, column + 1)
+    }
+
+    /* Codepoints of the cluster at the caret (up to two, like the Win32
+     * status bar); a U+DCxx byte escape is returned raw for "byte 0xNN". */
+    func caretCodepoints() -> [UInt32] {
+        let bytes = brd_doc_line_bytes(doc, view.caret_row)
+        guard let ptr = bytes.ptr else { return [] }
+        let start = UInt32(max(0, view.caret_col))
+        guard start < bytes.len else { return [] }
+
+        var end = start + brd_sesc_seq_len(ptr + Int(start),
+                                           Int(bytes.len - start))
+        var cluster = BrdCluster()
+        if brd_cluster_next(ptr, bytes.len, start, doc.pointee.tab_size, 0,
+                            &cluster) {
+            end = start + cluster.byte_len
+        }
+        var off = start
+        var out: [UInt32] = []
+        while off < end && out.count < 2 {
+            let cp = brd_sesc_cp_at(ptr + Int(off), Int(bytes.len - off))
+            let len = brd_sesc_seq_len(ptr + Int(off), Int(bytes.len - off))
+            if len == 0 { break }
+            out.append(cp)
+            off += len
+        }
+        return out
+    }
 
     func lineLength(_ row: Int32) -> UInt32 { brd_doc_line_len(doc, row) }
 

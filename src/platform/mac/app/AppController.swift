@@ -10,7 +10,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
     private var view: EditView?
     private var session: MacSession?
     private let mru: MruStore? = MruStore()
+    private let settings: SettingsStore? = SettingsStore()
     private var recentMenu: NSMenu?
+    private var statusBar: StatusBarView?
     /* Set when the user already answered the save prompt, so the second
      * close path (window close during termination) does not ask again. */
     private var closeConfirmed = false
@@ -25,17 +27,45 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         guard let session = session else { return }
         self.session = session
 
+        let values = settings?.values ?? MacSettings()
+        applyAppearance()
+
         let rect = NSRect(x: 0, y: 0, width: 960, height: 640)
-        let view = EditView(frame: rect, session: session)
+        let view = EditView(frame: rect, session: session,
+                            fontSize: CGFloat(values.fontPt),
+                            lineNumbers: values.lineNumbers)
+        session.state?.setShowInvisibles(values.invisibles)
+        session.state?.setCrosshair(values.crosshair)
+
+        let status = StatusBarView(frame: .zero)
+        let container = NSView(frame: rect)
+        view.translatesAutoresizingMaskIntoConstraints = false
+        status.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(view)
+        container.addSubview(status)
+        NSLayoutConstraint.activate([
+            view.topAnchor.constraint(equalTo: container.topAnchor),
+            view.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            view.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            view.bottomAnchor.constraint(equalTo: status.topAnchor),
+            status.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            status.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            status.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+            status.heightAnchor.constraint(equalToConstant: StatusBarView.barHeight),
+        ])
+        statusBar = status
+        view.onStatusChanged = { [weak status] info in status?.update(info) }
+
         let win = NSWindow(contentRect: rect,
                            styleMask: [.titled, .closable, .miniaturizable, .resizable],
                            backing: .buffered, defer: false)
-        win.contentView = view
+        win.contentView = container
         win.isReleasedWhenClosed = false
         win.delegate = self
         win.center()
         win.makeKeyAndOrderFront(nil)
         win.makeFirstResponder(view)
+        view.refreshStatus()
 
         window = win
         self.view = view
@@ -122,6 +152,62 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         rebuildRecentMenu()
     }
 
+    /* MARK: - View actions */
+
+    @objc func toggleLineNumbers(_ sender: Any?) {
+        guard let view = view else { return }
+        view.setShowLineNumbers(!view.showLineNumbers)
+        settings?.update { $0.lineNumbers = view.showLineNumbers }
+    }
+
+    @objc func toggleInvisibles(_ sender: Any?) {
+        guard let state = session?.state else { return }
+        state.setShowInvisibles(!state.showInvisibles)
+        view?.needsDisplay = true
+        view?.refreshStatus()
+        settings?.update { $0.invisibles = state.showInvisibles }
+    }
+
+    @objc func toggleCrosshair(_ sender: Any?) {
+        guard let state = session?.state else { return }
+        state.setCrosshair(!state.showCrosshair)
+        view?.needsDisplay = true
+        settings?.update { $0.crosshair = state.showCrosshair }
+    }
+
+    @objc func zoomIn(_ sender: Any?) {
+        guard let view = view else { return }
+        setZoom(view.fontSize + 1)
+    }
+
+    @objc func zoomOut(_ sender: Any?) {
+        guard let view = view else { return }
+        setZoom(view.fontSize - 1)
+    }
+
+    @objc func zoomActualSize(_ sender: Any?) {
+        setZoom(13)
+    }
+
+    private func setZoom(_ points: CGFloat) {
+        guard let view = view else { return }
+        _ = view.setFontSize(points)
+        settings?.update { $0.fontPt = Int32(view.fontSize) }
+    }
+
+    @objc func selectAppearance(_ sender: NSMenuItem) {
+        settings?.update { $0.theme = Int32(sender.tag) }
+        applyAppearance()
+    }
+
+    private func applyAppearance() {
+        switch settings?.values.theme ?? 0 {
+        case 1: NSApp.appearance = NSAppearance(named: .aqua)
+        case 2: NSApp.appearance = NSAppearance(named: .darkAqua)
+        default: NSApp.appearance = nil
+        }
+    }
+
     private func save() -> Bool {
         guard let session = session else { return false }
         guard let target = session.path else { return saveAs() }
@@ -182,6 +268,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         view?.detachSession()
         session?.close()
         session = fresh
+        fresh.state?.setShowInvisibles(settings?.values.invisibles ?? false)
+        fresh.state?.setCrosshair(settings?.values.crosshair ?? false)
         view?.attach(session: fresh)
         closeConfirmed = false
         if let path = fresh.path { mru?.touch(path: path) }
@@ -246,6 +334,19 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         if item.action == #selector(saveDocument(_:)) {
             return session?.dirty ?? false
         }
+        if item.action == #selector(toggleLineNumbers(_:)) {
+            item.state = (view?.showLineNumbers ?? true) ? .on : .off
+        } else if item.action == #selector(toggleInvisibles(_:)) {
+            item.state = (session?.state?.showInvisibles ?? false) ? .on : .off
+        } else if item.action == #selector(toggleCrosshair(_:)) {
+            item.state = (session?.state?.showCrosshair ?? false) ? .on : .off
+        } else if item.action == #selector(selectAppearance(_:)) {
+            item.state = (settings?.values.theme ?? 0) == Int32(item.tag) ? .on : .off
+        } else if item.action == #selector(zoomIn(_:)) {
+            return (view?.fontSize ?? 13) < 72
+        } else if item.action == #selector(zoomOut(_:)) {
+            return (view?.fontSize ?? 13) > 6
+        }
         return true
     }
 
@@ -278,6 +379,56 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         fileMenu.addItem(.separator())
         addFileItem(fileMenu, "Close", #selector(closeDocument(_:)), "w")
         fileItem.submenu = fileMenu
+
+        let viewItem = NSMenuItem()
+        main.addItem(viewItem)
+        let viewMenu = NSMenu(title: "View")
+        let lineNumbers = NSMenuItem(title: "Line Numbers",
+                                     action: #selector(toggleLineNumbers(_:)),
+                                     keyEquivalent: "l")
+        lineNumbers.keyEquivalentModifierMask = [.command, .shift]
+        lineNumbers.target = self
+        viewMenu.addItem(lineNumbers)
+        let invisibles = NSMenuItem(title: "Show Invisibles",
+                                    action: #selector(toggleInvisibles(_:)),
+                                    keyEquivalent: "i")
+        invisibles.keyEquivalentModifierMask = [.command, .shift]
+        invisibles.target = self
+        viewMenu.addItem(invisibles)
+        let crosshair = NSMenuItem(title: "Crosshair",
+                                   action: #selector(toggleCrosshair(_:)),
+                                   keyEquivalent: "")
+        crosshair.target = self
+        viewMenu.addItem(crosshair)
+        viewMenu.addItem(.separator())
+        let zoomIn = NSMenuItem(title: "Zoom In", action: #selector(zoomIn(_:)),
+                                keyEquivalent: "=")
+        zoomIn.target = self
+        viewMenu.addItem(zoomIn)
+        let zoomOut = NSMenuItem(title: "Zoom Out", action: #selector(zoomOut(_:)),
+                                 keyEquivalent: "-")
+        zoomOut.target = self
+        viewMenu.addItem(zoomOut)
+        let actualSize = NSMenuItem(title: "Actual Size",
+                                    action: #selector(zoomActualSize(_:)),
+                                    keyEquivalent: "0")
+        actualSize.target = self
+        viewMenu.addItem(actualSize)
+        viewMenu.addItem(.separator())
+        let appearanceItem = NSMenuItem(title: "Appearance", action: nil,
+                                        keyEquivalent: "")
+        let appearance = NSMenu(title: "Appearance")
+        for (title, tag) in [("System", 0), ("Light", 1), ("Dark", 2)] {
+            let item = NSMenuItem(title: title,
+                                  action: #selector(selectAppearance(_:)),
+                                  keyEquivalent: "")
+            item.target = self
+            item.tag = tag
+            appearance.addItem(item)
+        }
+        appearanceItem.submenu = appearance
+        viewMenu.addItem(appearanceItem)
+        viewItem.submenu = viewMenu
 
         /* Standard mac bindings; Ctrl aliases for the Windows habit live in
          * EditView.keyDown. Validation follows the responder chain. */

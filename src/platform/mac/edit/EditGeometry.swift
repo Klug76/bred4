@@ -3,21 +3,38 @@ import CoreGraphics
 
 /* Pixel-space layout shared by painting and hit-testing: physical
  * pixels, origin at the view's top-left corner, y down. Padding matches
- * the D2D renderer (PAD_LEFT_PX / PAD_TOP_PX). */
+ * the D2D renderer (PAD_LEFT_PX / PAD_TOP_PX); line numbers add a fixed
+ * gutter that the text and the horizontal scroll never enter. */
 enum EditGeometry {
     static let padLeft = GridMetrics.padLeftPx
     static let padTop = GridMetrics.padTopPx
+    static let gutterPad: CGFloat = 6
+    static let gutterRule: CGFloat = 1
 
     /* Scroll headroom past the last row/column, as on Windows. */
     static let scrollMarginRows = 3
     static let scrollMarginCells = 4
 
+    /* Width of the line-number gutter: as many digit cells as the largest
+     * row number needs, plus padding and the separator rule. */
+    static func gutterWidth(lineCount: Int, metrics: GridMetrics,
+                            showLineNumbers: Bool) -> CGFloat {
+        guard showLineNumbers else { return 0 }
+        let digits = max(1, String(max(1, lineCount)).count)
+        return CGFloat(digits) * metrics.digitW + 2 * gutterPad + gutterRule
+    }
+
+    static func textOrigin(gutter: CGFloat) -> CGFloat {
+        gutter + padLeft
+    }
+
     static func visibleRows(pxH: CGFloat, metrics: GridMetrics) -> Int {
         max(1, Int((pxH - padTop) / metrics.lineH))
     }
 
-    static func visibleCells(pxW: CGFloat, metrics: GridMetrics) -> Int {
-        max(1, Int((pxW - padLeft) / metrics.cellW))
+    static func visibleCells(pxW: CGFloat, gutter: CGFloat = 0,
+                             metrics: GridMetrics) -> Int {
+        max(1, Int((pxW - gutter - padLeft) / metrics.cellW))
     }
 
     static func maxScrollV(lineCount: Int, visibleRows: Int) -> Int {
@@ -34,15 +51,17 @@ enum EditGeometry {
         max(0, Int(((pxY - padTop) / metrics.lineH).rounded(.down)))
     }
 
-    static func cell(pxX: CGFloat, metrics: GridMetrics) -> Int {
-        max(0, Int(((pxX - padLeft) / metrics.cellW).rounded(.down)))
+    static func cell(pxX: CGFloat, gutter: CGFloat = 0,
+                     metrics: GridMetrics) -> Int {
+        max(0, Int(((pxX - gutter - padLeft) / metrics.cellW).rounded(.down)))
     }
 
     /* Caret rect in painter coordinates (y-up, origin at the bottom-left). */
     static func caretRect(row: Int, cell: Int, metrics: GridMetrics,
                           hScroll: Int, vScroll: Int, viewPxH: CGFloat,
-                          width: CGFloat) -> CGRect {
-        let x = padLeft + (CGFloat(cell) - CGFloat(hScroll)) * metrics.cellW
+                          width: CGFloat, gutter: CGFloat = 0) -> CGRect {
+        let x = textOrigin(gutter: gutter)
+            + (CGFloat(cell) - CGFloat(hScroll)) * metrics.cellW
         let top = padTop + (CGFloat(row) - CGFloat(vScroll)) * metrics.lineH
         return CGRect(x: x, y: viewPxH - top - metrics.lineH,
                       width: width, height: metrics.lineH)
@@ -52,9 +71,11 @@ enum EditGeometry {
      * cell0..cell1 of that screen row. Width may be zero. */
     static func selectionRect(row: Int, cell0: Int, cell1: Int,
                               metrics: GridMetrics, hScroll: Int,
-                              viewPxH: CGFloat, screenRow: Int) -> CGRect {
-        let x0 = padLeft + (CGFloat(cell0) - CGFloat(hScroll)) * metrics.cellW
-        let x1 = padLeft + (CGFloat(cell1) - CGFloat(hScroll)) * metrics.cellW
+                              viewPxH: CGFloat, screenRow: Int,
+                              gutter: CGFloat = 0) -> CGRect {
+        let origin = textOrigin(gutter: gutter)
+        let x0 = origin + (CGFloat(cell0) - CGFloat(hScroll)) * metrics.cellW
+        let x1 = origin + (CGFloat(cell1) - CGFloat(hScroll)) * metrics.cellW
         let top = padTop + CGFloat(screenRow) * metrics.lineH
         return CGRect(x: x0, y: viewPxH - top - metrics.lineH,
                       width: max(0, x1 - x0), height: metrics.lineH)
