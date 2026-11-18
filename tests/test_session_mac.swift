@@ -20,6 +20,7 @@ struct TestSessionMac {
         testEmptyFile(dir)
         testCloseIdempotent(dir)
         testMruStore(dir)
+        testSettingsStore(dir)
         MacTest.finish()
     }
 
@@ -259,6 +260,52 @@ struct TestSessionMac {
             return
         }
         MacTest.expectEq(reloaded.paths, ["/tmp/c.txt"], "mru persists across instances")
+    }
+
+    private static func testSettingsStore(_ dir: URL) {
+        let file = url(dir, "settings.ini")
+        guard let store = SettingsStore(fileURL: file) else {
+            MacTest.expect(false, "settings store")
+            return
+        }
+        MacTest.expect(store.values.lineNumbers, "settings default line numbers")
+        MacTest.expect(!store.values.invisibles, "settings default invisibles")
+        MacTest.expect(!store.values.crosshair, "settings default crosshair")
+        MacTest.expectEq(store.values.fontPt, Int32(13), "settings default font")
+        MacTest.expectEq(store.values.theme, Int32(0), "settings default theme")
+
+        store.update {
+            $0.lineNumbers = false
+            $0.invisibles = true
+            $0.crosshair = true
+            $0.fontPt = 24
+            $0.theme = 2
+        }
+        guard let reloaded = SettingsStore(fileURL: file) else {
+            MacTest.expect(false, "settings reload")
+            return
+        }
+        MacTest.expect(!reloaded.values.lineNumbers, "settings line numbers persisted")
+        MacTest.expect(reloaded.values.invisibles, "settings invisibles persisted")
+        MacTest.expect(reloaded.values.crosshair, "settings crosshair persisted")
+        MacTest.expectEq(reloaded.values.fontPt, Int32(24), "settings font persisted")
+        MacTest.expectEq(reloaded.values.theme, Int32(2), "settings theme persisted")
+
+        reloaded.update {
+            $0.fontPt = 100
+            $0.theme = 9
+        }
+        MacTest.expectEq(reloaded.values.fontPt, Int32(72), "font size clamped")
+        MacTest.expectEq(reloaded.values.theme, Int32(2), "theme clamped")
+
+        let broken = url(dir, "broken.ini")
+        MacTest.expect(write(Array("not an ini".utf8), to: broken), "broken settings fixture")
+        guard let defaults = SettingsStore(fileURL: broken) else {
+            MacTest.expect(false, "broken settings store")
+            return
+        }
+        MacTest.expectEq(defaults.values.fontPt, Int32(13),
+                         "broken settings fall back to defaults")
     }
 
     private static func testCloseIdempotent(_ dir: URL) {

@@ -16,6 +16,7 @@ struct TestEditMac {
         testLineBoundaryEdits()
         testInputSanitizing()
         testDirty()
+        testStatusProjection()
         testGeometry()
         MacTest.finish()
     }
@@ -279,6 +280,54 @@ struct TestEditMac {
 
     /* MARK: - Geometry */
 
+    private static func testStatusProjection() {
+        withDoc("a你b\nxyz") { doc in
+            let state = EditState(doc: doc)
+            state.move(.documentStart, extend: false, visibleRows: 10)
+            var pos = state.charColumn()
+            MacTest.expectEq(pos.line, Int32(1), "status line")
+            MacTest.expectEq(pos.column, Int32(1), "status column start")
+            MacTest.expectEq(state.caretCodepoints(), [0x61], "status codepoints ASCII")
+
+            state.move(.right, extend: false, visibleRows: 10)
+            pos = state.charColumn()
+            MacTest.expectEq(pos.column, Int32(2), "status column after ASCII")
+            MacTest.expectEq(state.caretCodepoints(), [0x4F60], "status codepoints CJK")
+
+            state.move(.right, extend: false, visibleRows: 10)
+            pos = state.charColumn()
+            MacTest.expectEq(pos.column, Int32(3), "status column after the wide cluster")
+            MacTest.expectEq(state.caretCodepoints(), [0x62], "status codepoints last cluster")
+
+            state.move(.lineDown, extend: false, visibleRows: 10)
+            pos = state.charColumn()
+            MacTest.expectEq(pos.line, Int32(2), "status line after Down")
+            MacTest.expectEq(pos.column, Int32(4), "vertical move keeps the goal column")
+            MacTest.expectEq(state.caretCodepoints(), [],
+                             "status has no codepoint at the line end")
+            state.move(.lineStart, extend: false, visibleRows: 10)
+            pos = state.charColumn()
+            MacTest.expectEq(pos.column, Int32(1), "status column at the line start")
+            MacTest.expectEq(state.caretCodepoints(), [0x78], "status codepoints next line")
+
+            MacTest.expect(!state.showInvisibles, "invisibles default off")
+            state.setShowInvisibles(true)
+            MacTest.expect(state.showInvisibles, "invisibles toggle")
+            MacTest.expect(!state.showCrosshair, "crosshair default off")
+            state.setCrosshair(true)
+            MacTest.expect(state.showCrosshair, "crosshair toggle")
+        }
+
+        withDoc("🚀x") { doc in
+            let state = EditState(doc: doc)
+            state.move(.documentStart, extend: false, visibleRows: 10)
+            MacTest.expectEq(state.caretCodepoints(), [0x1F680],
+                             "status codepoints astral")
+            let pos = state.charColumn()
+            MacTest.expectEq(pos.column, Int32(1), "astral cluster is one column")
+        }
+    }
+
     private static func testGeometry() {
         let metrics = GridMetrics.make(size: 13, scale: 2)
         let scale: CGFloat = 2
@@ -305,6 +354,26 @@ struct TestEditMac {
                                            width: 2 * scale)
         MacTest.expectEq(caret.minX, EditGeometry.padLeft + 2 * metrics.cellW,
                          "caret x on the grid")
+
+        let gutter1 = EditGeometry.gutterWidth(lineCount: 9, metrics: metrics,
+                                               showLineNumbers: true)
+        let gutter2 = EditGeometry.gutterWidth(lineCount: 10, metrics: metrics,
+                                               showLineNumbers: true)
+        let gutterOff = EditGeometry.gutterWidth(lineCount: 9, metrics: metrics,
+                                                 showLineNumbers: false)
+        MacTest.expect(gutter1 > 0 && metrics.digitW > 0, "gutter and digit width")
+        MacTest.expect(abs((gutter2 - gutter1) - metrics.digitW) < 0.001,
+                       "gutter grows by one digit cell")
+        MacTest.expectEq(gutterOff, 0, "gutter disabled")
+        MacTest.expectEq(EditGeometry.cell(
+            pxX: gutter1 + EditGeometry.padLeft + metrics.cellW * 3.5,
+            gutter: gutter1, metrics: metrics), 3, "cell hit test past the gutter")
+        let gutterCaret = EditGeometry.caretRect(
+            row: 2, cell: 3, metrics: metrics, hScroll: 1, vScroll: 1,
+            viewPxH: pxH, width: 2 * scale, gutter: gutter1)
+        MacTest.expectEq(gutterCaret.minX,
+                         gutter1 + EditGeometry.padLeft + 2 * metrics.cellW,
+                         "caret x past the gutter")
         MacTest.expectEq(caret.height, metrics.lineH, "caret height is one row")
         let caretTop = EditGeometry.padTop + (2 - 1) * metrics.lineH
         MacTest.expectEq(caret.minY, pxH - caretTop - metrics.lineH,

@@ -191,7 +191,9 @@ if (BRED4_MAC_SWIFT)
     src/platform/mac/app/AppController.swift
     src/platform/mac/app/MacSession.swift
     src/platform/mac/app/MruStore.swift
+    src/platform/mac/app/SettingsStore.swift
     src/platform/mac/edit/EditView.swift
+    src/platform/mac/edit/StatusBarView.swift
     src/platform/mac/edit/EditState.swift
     src/platform/mac/edit/EditGeometry.swift
     src/platform/mac/render/GridMetrics.swift
@@ -222,6 +224,7 @@ if (BRED4_MAC_SWIFT)
       tests/mac_harness.swift
       src/platform/mac/app/MacSession.swift
       src/platform/mac/app/MruStore.swift
+      src/platform/mac/app/SettingsStore.swift
       src/platform/mac/io/DocLoader.swift
       src/platform/mac/edit/EditState.swift
       src/platform/mac/edit/EditGeometry.swift

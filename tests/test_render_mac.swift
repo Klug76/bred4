@@ -187,6 +187,43 @@ struct TestRenderMac {
 
         let (br, bg, bb) = rgb(w - 5, h - 5)
         MacTest.expect(br > 0.9 && bg > 0.9 && bb > 0.9, "background outside the overlay")
+
+        /* Gutter and crosshair: the numbers sit in a fixed gutter while the
+         * text origin moves, and the crosshair tints the text area only. */
+        let gutter: CGFloat = 40
+        guard let gctx = CGContext(data: nil, width: w, height: h,
+                                   bitsPerComponent: 8, bytesPerRow: 0,
+                                   space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { return }
+        let gsel = EditGeometry.selectionRect(
+            row: 0, cell0: 2, cell1: 5, metrics: metrics,
+            hScroll: 0, viewPxH: pxH, screenRow: 0, gutter: gutter)
+        let gcaret = EditGeometry.caretRect(
+            row: 1, cell: 1, metrics: metrics,
+            hScroll: 0, vScroll: 0, viewPxH: pxH, width: 4, gutter: gutter)
+        RowPainter.draw(ctx: gctx, metrics: metrics, hScroll: 0, rows: [],
+                        theme: RowPainter.Theme(),
+                        viewPxW: CGFloat(w), viewPxH: pxH,
+                        selection: [gsel], caret: gcaret,
+                        gutter: gutter, firstRow: 0, visibleRows: 5,
+                        lineCount: 100, caretRow: 1, caretCell: 1,
+                        showCrosshair: true)
+        let gout = NSBitmapImageRep(cgImage: gctx.makeImage()!)
+        func grgb(_ x: Int, _ y: Int) -> (CGFloat, CGFloat, CGFloat) {
+            let c = gout.colorAt(x: x, y: y)!.usingColorSpace(.sRGB)!
+            return (c.redComponent, c.greenComponent, c.blueComponent)
+        }
+        let numberY = Int(EditGeometry.padTop + metrics.lineH * 1.5)
+        let numberX = Int(gutter - EditGeometry.gutterPad - metrics.digitW * 0.5)
+        let (nr, ng, nb) = grgb(numberX, numberY)
+        MacTest.expect(nr < 0.9 && ng < 0.9 && nb < 0.9,
+                       "line number painted in the gutter")
+        let (xr, xg, xb) = grgb(w - 5, numberY)
+        MacTest.expect(xr < 0.99 && xg < 0.99 && xb < 0.99, "crosshair row tint")
+        let (pr, _, pb) = grgb(Int(gutter + EditGeometry.padLeft + metrics.cellW * 3.5),
+                               Int(EditGeometry.padTop + metrics.lineH * 0.5))
+        MacTest.expect(pb > pr, "selection past the gutter")
     }
 
     private static func dumpPNGIfRequested() {

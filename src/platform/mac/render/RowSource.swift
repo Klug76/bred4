@@ -28,7 +28,8 @@ enum RowSource {
     static let sliceMargin: UInt32 = 4
 
     static func fetch(doc: UnsafeMutablePointer<BrdDoc>, row: Int,
-                      firstCell: UInt32, spanCells: UInt32) -> RowDisplayData? {
+                      firstCell: UInt32, spanCells: UInt32,
+                      showInvis: Bool = false) -> RowDisplayData? {
         let tabSize = Int32(doc.pointee.tab_size)
         guard let deriv = brd_grid_ensure_map(doc, Int32(row), firstCell, spanCells) else {
             return nil
@@ -59,7 +60,7 @@ enum RowSource {
         var cls = [BrdDisplayCluster](repeating: BrdDisplayCluster(), count: Int(clCap))
 
         let count = win_edit_glyphs_build(text, textLen, tabSize, sliceFirstCell,
-                                          false, &u16, u16Cap, &cls, clCap)
+                                          showInvis, &u16, u16Cap, &cls, clCap)
         if count == 0 { return nil }
 
         var out = RowDisplayData(row: row, u16: [], clusters: [])
