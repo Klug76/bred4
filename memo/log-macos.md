@@ -217,3 +217,16 @@
 **Проверка.** `cmake --build build --parallel` — без ошибок и предупреждений; `ctest -LE perf` — 40/40.
 
 **Git.** Коммит `120b355` (после ребейза на `f591712`), запушен в `main`.
+## 2026-11-18 — M9.5: подсветка синтаксиса и структурная диагностика
+
+**Сделано.** `MacSession` владеет языковой политикой: автоопределение `brd_lang_detect` по пути и первым 16 строкам/4096 байтам (binary → NONE), master-выключатели `syntax`/`diagnostics`/`diag_tips`, per-extension overrides (`syntax.<ext>`: 0=Off, >0=BrdLang; `diag.<ext>`: 0=default, 1=on, 2=off), attach `brd_lex_attach`/`brd_diag_attach_limit` (JSON strict/jsonc/jsonl, CSV-диалекты, лимит 100). Save As пересчитывает авто-язык по новому пути и переприменяет политику. Меню View → Syntax (Auto/Off/языки), Edit → Next/Previous Problem (F8/⇧F8), Tools → Settings… (⌘,).
+
+**Рендер.** `RowSource` исправлен на абсолютные byte-offset кластеров (`mapEntry(byteOff: sliceOff + c.byte_off)`): wrap-продолжения и h-scroll больше не схлопывают кластеры в первую клетку; для wrap используется `brd_grid_ensure_map_seeded` с `wr.start_cell/start_byte`. Новый `RowCache` (ключ doc_id/content_version/slice/invis/font/tab/lex_state_id/row_span_gen) хранит `RowDisplayData` + стиль на кластер; lex-спаны берутся через `brd_lex_line_view` (paint не запускает VM). `RowPainter.Theme` получил палитру 15 видов спанов (light/dark, как `win_theme.c`) и цвет ошибки; `drawRow` переключает цвет по стилю кластера.
+
+**Сканы и диагностика.** Таймер 15 мс: `brd_lex_pin_rows` по видимому диапазону, `brd_lex_scan_to` с бюджетом 2 мс/квант 32 КиБ, `brd_lex_republish_rows`; `brd_diag_scan_step` с тем же бюджетом. Любая правка (`noteEdit` → `paneEdited`/`afterCommand`) зовёт `EditView.documentDidChange` — очистка RowCache и перезапуск сканов. В кадре — зигзаги под спанами (4 px), квадрат-маркер в гуттере, `N err`/`N+ err` в статусе, `EditState.goToDiagnostic` через `brd_diag_next`, tooltip с `brd_diag_message` (гуттер — первая ошибка строки). Диагностика следует effective language, как в Windows (syntax Off → валидатор снят).
+
+**Настройки.** `settings.ini` v1: секция `[syntax]` (`syntax`, `diagnostics`, `diag_tips`, `syntax.<ext>`, `diag.<ext>`); страница Settings — master-чекбоксы и редактор пары syntax/diagnostics для введённого расширения (Apply/Remove), изменения сразу применяются к открытому документу.
+
+**Проверка.** Сборка без предупреждений; `ctest -LE perf` — 40/40. Новые сценарии: `test_session_mac` (авто-язык, sniff по первой строке, Save As, INI round-trip синтаксиса/диагностики), `test_edit_mac` (публикация JSON-ошибок, F8-навигация), `test_render_mac` (стили кластеров, continuation-slice wrap, зигзаг и гуттер-маркер пиксельно). GUI-приёмка не запускалась — нужно отдельное разрешение автора.
+
+**Осталось.** JSON schema lookup (локальные схемы), ручной interop с VS Code, GUI-приёмка M9.5, затем M9.6 (IME/NSTextInputClient). Коммит `7179393`.
