@@ -41,7 +41,10 @@
   Обратная совместимость со старыми сборками не поддерживается
   (форматы несовместимы, сброс допустим).
 - Merge/equal/effective_equal/flush: `theme` участвует как прежний
-  `dark_theme` (`PREF_THEME`), поведение field-level merge не меняется.
+  `dark_theme` (`PREF_THEME` 0x40), поведение field-level merge не
+  меняется. `win_prefs_effective_equal` реально кормит доступность
+  кнопки Apply (`win_dlg_settings.c:324`) — включить туда `theme`
+  обязательно, иначе Apply не подсветится после смены темы.
 - Settings → Application: вместо чекбокса строка
   `Theme:` + три radio в один ряд (Auto/Light/Dark). Вертикальный ритм
   страницы (204 единицы) сохраняется; `Use system file dialogs` и
@@ -51,7 +54,8 @@
 
 - `win_chrome.{h,c}` — чистый C, без darkmodelib. Владеет resolved-палитрой
   `COLORREF` (выводится из `BrdTheme`), кистями для WM_CTLCOLOR, флагом
-  `win_chrome_is_dark()` и хуком `WinChromeThemeWindowFn(HWND, bool)`.
+  `win_chrome_is_dark()` и хуком `WinChromeThemeWindowFn(HWND)` — текущий
+  dark шов помнит сам, таскать его через вызовы не нужно.
   Линкуется и в app, и в win32-тесты.
 - `win_dark.{h,cpp}` — C++-шов с C-ABI над darkmodelib, линкуется **только**
   в `bred4`. Экспорт: `win_dark_init`, `win_dark_system_is_dark`,
@@ -61,9 +65,10 @@
   `e8ec95b`), файлы не меняются; отдельная статическая библиотека
   `bred4_darkmodelib` (C++20, `/W0`, без `/WX`). MPL-2.0 — запись в
   `docs/third_party.md`.
-- Хук нужен, чтобы `win_find.c`/`win_dlg_settings.c`/`win_dlg_goto.c`
-  (они компилируются в тестах) не тянули dmlib: в тестах хук NULL и
-  поведение остаётся светлым системным.
+- Хук нужен, чтобы C-модули UI (`win_find.c`, `win_toast.c`,
+  `win_dlg_settings.c` — они компилируются в тестах) не тянули dmlib;
+  `win_dlg_goto.c` собирается только в app, но зовёт тот же хук.
+  В тестах хук NULL — поведение остаётся светлым системным.
 
 ### Резолв темы
 
@@ -78,9 +83,15 @@ chrome_dark    = effective_dark && win_dark_capable()   /* Win10+ */
 - `win_dark_capable()` — Win10+; на Win7 Dark даёт тёмный редактор и
   светлый chrome, как зафиксировано в handoff. Иначе кастомные
   find/toast стали бы тёмными, а их стандартные контролы — светлыми.
-- High contrast в этом этапе специально не обрабатывается: dmlib сам не
-  включает тёмный chrome при HC, редактор следует явной настройке (как
-  сейчас). Полный HC — backlog.
+  По исходникам dmlib `InitDarkMode` допускает только `major == 10`
+  (Win10/11; Win11 тоже major 10) и минимальный build — Win7 отсечён;
+  capability брать после `initDarkModeEx` (supported/isAtLeastWindows10).
+- High contrast вне этапа. Факт по исходникам dmlib: `isEnabled()` и
+  ctlcolor/custom-draw пути HC **не** проверяют — HC гейтит только
+  hook-и GetSysColor/меню (`g_darkModeActive`). Значит явный Dark при
+  HC даст тёмный chrome собственными кистями; это поведение не
+  тестировалось — пометить в приёмке. Полный HC (системные цвета) —
+  backlog.
 - `win_theme_effective(mode, system_dark)` — чистая функция в
   `win_prefs.c`, тестируется без окна.
 
@@ -105,16 +116,22 @@ chrome_dark    = effective_dark && win_dark_capable()   /* Win10+ */
 `ctrlBackground` = `BrdTheme.gutter`, `darkerText` = `BrdTheme.dim`,
 `errorBackground` — из `BrdTheme.error`; edge/hot/disabled/highlight —
 константы `win_chrome.c`, подбираются на приёмке. Светлая тема —
-`setDefaultColors(true)`, системные цвета, как сейчас.
+`DarkModeType::classic` (config 3), а не `light` (0): при classic
+`isEnabled()` false → dmlib гарантированно pass-through, светлая тема
+поведенчески идентична текущей, владелец WM_CTLCOLOR — наш код/система.
+`setDefaultColors` в classic не участвует.
 
 ### Порядок
 
 - `win_log_init` → `win_dark_init` → prefs → `win_ui_init(..., system_dark)`
   → создание окон/меню → `win_chrome_set` + `win_dark_apply_chrome(...)`
-  → `ShowWindow`. Так первый кадр уже в нужной теме, без мигания.
+  → `ShowWindow`. Так первый кадр уже в нужной теме, без мигания;
+  `win_chrome_set` строго до apply — шов читает палитру из `win_chrome`.
 - Live Apply в Settings: `settings_apply` пересчитывает effective-тему,
   обновляет палитру редактора, chrome, find и toast; сам модальный диалог
   после callback вызывает хук и перекрашивается без пересоздания.
+  После смены конфига шов перерисовывает frame (menu bar) —
+  `RedrawWindow(RDW_FRAME)`.
 - OK: тема применяется в `settings_flow` после закрытия диалога — тот же
   путь `settings_apply`.
 - Auto: `WM_SETTINGCHANGE` пересчитывает `system_dark`; если effective
@@ -131,13 +148,18 @@ chrome_dark    = effective_dark && win_dark_capable()   /* Win10+ */
 2. CMake: цель `bred4_darkmodelib` (C++20, `/W0`, `_DARKMODELIB_NO_INI_CONFIG`,
    `_DARKMODELIB_CUSTOM_MEM=0x002`, `STRICT_TYPED_ITEMIDS`, `SUPPORT_UTF8`,
    `VC_EXTRALEAN`), SYSTEM-include, линковка dwmapi/uxtheme/comctl32/gdi32/
-   shlwapi/user32; подключить к `bred4`.
+   shlwapi/user32; подключить к `bred4`. Одновременно добавить
+   `win_chrome.c` в тестовые таргеты `test_find_win32`, `test_edit_win32`,
+   `test_prefs_win32`; для последнего ещё и `render/win_theme.c`
+   (render-объектов там нет).
 3. `win_chrome.{h,c}`: палитра из `BrdTheme`, кисти, флаг, хук.
 4. `win_dark.{h,cpp}`: init + capability + system dark + логи
    версии/режима; пока без применения.
 5. Prefs: `WinThemeMode`, ключ `theme`, миграция, merge/equal/flush,
    `win_theme_effective`; тесты в `test_prefs_win32`; правка
-   `test_edit_win32` под новый `win_ui_init`.
+   `test_edit_win32` под новый `win_ui_init`. Парсер — один проход по
+   строкам: пост-резолв после цикла (флаг `have_theme`), `theme`
+   главнее legacy независимо от порядка ключей в файле.
 6. Build + fast-тесты. Тема ещё нигде не применяется.
 
 ### 1B. Тёмный UI (видимый результат)
@@ -146,7 +168,9 @@ chrome_dark    = effective_dark && win_dark_capable()   /* Win10+ */
    `win_dark_apply_chrome`, порядок до `ShowWindow`.
 2. `settings_apply`: live-переключение темы; `win_find_apply_theme`,
    `win_toast_apply_theme`.
-3. Settings page: radio Auto/Light/Dark, collect/init, хук после Apply.
+3. Settings page: radio Auto/Light/Dark, collect/init, хук после Apply;
+   WS_GROUP на первом radio и на следующем контроле
+   (`Use system file dialogs`), чтобы группа стрелок не уезжала дальше.
 4. Goto: хук на `WM_INITDIALOG` и `WM_SETTINGCHANGE`.
 5. Find: цвета из `win_chrome` (CTLCOLOR, фон, рамка, карандаш), хук для
    стандартных контролов и tooltip.
@@ -184,19 +208,30 @@ third_party, memo. Win7: `DebugStatic` + импорт-аудит + VM-прого
   тёмное; Light/Dark переключаются live в открытом Settings; смена темы
   Windows при Auto подхватывается; выбор переживает рестарт; Settings,
   Goto, find, toast и prompt-диалоги читаемы; встроенные Open/Save
-  светлые, системные — по теме Windows.
+  светлые, системные — по теме Windows. Отдельно взглянуть на HC+Dark
+  (тёмный chrome собственными кистями) — зафиксировать факт, полный HC
+  вне этапа.
 - Затем решение по иконкам (1C) и отдельный Win7-прогон (1D).
 
 ## Риски и ловушки
 
 - **Тулбар:** цветовой ключ BMP не совпадёт с тёмным фоном — до решения
   1C возможны светлые плитки. Это ожидаемо, не баг темы.
-- **Popup-меню на Win10:** на Win11 тёмные через ForceDark; на Win10
-  могут остаться светлыми. Проверить при появлении машины; не блокер.
+- **Popup-меню:** dmlib темит их на Win10 1809+ через
+  `AllowDarkModeForApp`/`FlushMenuThemes` (`SetDarkMode` дёргается при
+  каждой смене конфига); проба подтвердила Win11. Остаточный риск — Win7
+  и очень старые Win10; не блокер.
 - **Find popup:** `WS_EX_LAYERED` + своя отрисовка + dmlib-subclass.
-  В тёмной теме WM_CTLCOLORSTATIC перехватывает dmlib, в светлой — наш
-  обработчик; не дублировать владельца цвета. Tooltip темизировать
+  Владелец WM_CTLCOLORSTATIC: dark — dmlib (`isEnabled()` true), light —
+  наш обработчик (classic-конфиг даёт pass-through). Светлые цвета
+  держать системными, чтобы оба пути совпадали. Tooltip темизировать
   отдельно.
+- **Побочные эффекты `initDarkModeEx`:** process-wide
+  `setSysColor(COLOR_WINDOW/WINDOWTEXT/3DFACE)` (в dark `GetSysColor`
+  возвращает цвета dmlib) и `updateCommonDlgsBrushes()`. Кастомной
+  отрисовке в dark на `GetSysColor` не опираться — только `win_chrome`;
+  legacy-диалоги могут частично краситься даже без наших вызовов
+  (подтверждено пробой: title bar и наш стрип тёмные, shell светлый).
 - **Settings:** страницы — дочерние диалоги; хук ставить после
   `place_pages`/`show_page`, иначе контролы страниц не попадут в
   `EnumChildWindows`.
