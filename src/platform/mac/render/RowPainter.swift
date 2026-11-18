@@ -3,12 +3,11 @@ import CoreText
 import CoreGraphics
 import Foundation
 
-/* CoreText row painter: one CTLine per cluster-aligned row slice, glyphs
- * repositioned on the grid — the CoreText port of the d2d_two_lines1
- * recipe. Cluster origins come from the core cluster map (grid truth);
- * intra-cluster glyphs keep natural advances with the first-glyph
- * adjustment so the cluster fills exactly cells*cell_w. Draws into any
- * CGContext (view or offscreen PNG dump). */
+/* CoreText row painter — the CoreText port of the d2d_two_lines1 recipe.
+ * Cluster origins come from the core cluster map (grid truth); GB11
+ * chains draw per component (comp_cells/comp_u16), like the D2D
+ * renderer. Intra-unit glyphs keep natural advances with the first-glyph
+ * adjustment so the unit fills its cell box. Draws into any CGContext. */
 enum RowPainter {
     struct Theme {
         var bg = CGColor(red: 1, green: 1, blue: 1, alpha: 1)
@@ -32,24 +31,55 @@ enum RowPainter {
              * ascenders stay inside the row box (y-up space). */
             let baselineY = rowBottom + metrics.descent
             drawRow(ctx: ctx, metrics: metrics, hScroll: hScroll,
-                    data: data, baselineY: baselineY, theme: theme)
+                    data: data, baselineY: baselineY)
         }
     }
 
     private static func drawRow(ctx: CGContext, metrics: GridMetrics,
                                 hScroll: UInt32, data: RowDisplayData,
-                                baselineY: CGFloat, theme: Theme) {
-        let cfStr = data.u16.withUnsafeBufferPointer { bp -> CFString in
-            CFStringCreateWithCharacters(nil, bp.baseAddress, data.u16.count)
+                                baselineY: CGFloat) {
+        for c in data.clusters {
+            let clusterX = (CGFloat(c.firstCell) - CGFloat(hScroll)) * metrics.cellW
+            if c.compCells.count > 1 {
+                var u16Base = Int(c.u16Off)
+                var cellBase = 0
+                for k in 0..<c.compCells.count {
+                    let len = Int(c.compU16[k])
+                    guard len > 0 else { continue }
+                    let cells = max(Int(c.compCells[k]), 1)
+                    drawUnit(ctx: ctx, metrics: metrics,
+                             u16: Array(data.u16[u16Base..<u16Base + len]),
+                             x: clusterX + CGFloat(cellBase) * metrics.cellW,
+                             boxW: CGFloat(cells) * metrics.cellW,
+                             baselineY: baselineY)
+                    u16Base += len
+                    cellBase += cells
+                }
+            } else {
+                drawUnit(ctx: ctx, metrics: metrics,
+                         u16: Array(data.u16[Int(c.u16Off)..<Int(c.u16Off) + Int(c.u16Len)]),
+                         x: clusterX,
+                         boxW: CGFloat(c.cells) * metrics.cellW,
+                         baselineY: baselineY)
+            }
+        }
+    }
+
+    /* One cluster (or GB11 component): shape its UTF-16 as its own line
+     * so font fallback picks one glyph set for the unit; the first glyph
+     * lands at x, trailing glyphs fill the box with suffix sums. */
+    private static func drawUnit(ctx: CGContext, metrics: GridMetrics,
+                                 u16: [UniChar], x: CGFloat, boxW: CGFloat,
+                                 baselineY: CGFloat) {
+        guard !u16.isEmpty else { return }
+        let cfStr = u16.withUnsafeBufferPointer { bp -> CFString in
+            CFStringCreateWithCharacters(nil, bp.baseAddress, u16.count)
         }
         let attrs = [kCTFontAttributeName: metrics.font] as CFDictionary
         guard let attrStr = CFAttributedStringCreate(nil, cfStr, attrs) else { return }
         let line = CTLineCreateWithAttributedString(attrStr)
 
-        let runs = CTLineGetGlyphRuns(line) as! [CTRun]
-        var clusterIdx = 0
-
-        for run in runs {
+        for run in CTLineGetGlyphRuns(line) as! [CTRun] {
             let n = CTRunGetGlyphCount(run)
             guard n > 0 else { continue }
             let range = CFRange(location: 0, length: n)
@@ -57,11 +87,16 @@ enum RowPainter {
             CTRunGetGlyphs(run, range, &glyphs)
             var advances = [CGSize](repeating: .zero, count: n)
             CTRunGetAdvances(run, range, &advances)
-            var indices = [CFIndex](repeating: 0, count: n)
-            CTRunGetStringIndices(run, range, &indices)
-            let positions = runPositions(run, n, advances, indices,
-                                         &clusterIdx, metrics, hScroll,
-                                         data, baselineY)
+
+            var positions = [CGPoint](repeating: .zero, count: n)
+            positions[0] = CGPoint(x: x, y: baselineY)
+            if n > 1 {
+                var suffix: CGFloat = 0
+                for i in (1..<n).reversed() {
+                    suffix += advances[i].width
+                    positions[i] = CGPoint(x: x + boxW - suffix, y: baselineY)
+                }
+            }
             let ctFont = (CTRunGetAttributes(run) as NSDictionary)[kCTFontAttributeName] as! CTFont
             glyphs.withUnsafeBufferPointer { gp in
                 positions.withUnsafeBufferPointer { pp in
@@ -69,53 +104,5 @@ enum RowPainter {
                 }
             }
         }
-    }
-
-    private static func runPositions(_ run: CTRun, _ n: Int,
-                                     _ advances: [CGSize], _ indices: [CFIndex],
-                                     _ clusterIdx: inout Int,
-                                     _ metrics: GridMetrics, _ hScroll: UInt32,
-                                     _ data: RowDisplayData,
-                                     _ baselineY: CGFloat) -> [CGPoint] {
-        var positions = [CGPoint](repeating: .zero, count: n)
-        var cur: RowDisplayData.Cluster? = nil
-        var clusterX: CGFloat = 0
-
-        var i = 0
-        while i < n {
-            let u16i = UInt32(indices[i])
-            while clusterIdx < data.clusters.count {
-                let c = data.clusters[clusterIdx]
-                if u16i >= c.u16Off + UInt32(c.u16Len) {
-                    clusterIdx += 1
-                    cur = nil
-                } else {
-                    break
-                }
-            }
-            guard clusterIdx < data.clusters.count else { i += 1; continue }
-            let c = data.clusters[clusterIdx]
-            if cur == nil || u16i == c.u16Off {
-                cur = c
-                clusterX = (CGFloat(c.firstCell) - CGFloat(hScroll)) * metrics.cellW
-            }
-            guard u16i >= c.u16Off else { i += 1; continue }
-
-            // Contiguous glyphs of this cluster inside this run.
-            var j = i
-            while j < n, UInt32(indices[j]) < c.u16Off + UInt32(c.u16Len) { j += 1 }
-            let k = j - i
-            positions[i] = CGPoint(x: clusterX, y: baselineY)
-            if k > 1 {
-                var suffix: CGFloat = 0
-                for t in (i + 1..<j).reversed() {
-                    suffix += advances[t].width
-                    positions[t] = CGPoint(x: clusterX + CGFloat(c.cells) * metrics.cellW - suffix,
-                                           y: baselineY)
-                }
-            }
-            i = j
-        }
-        return positions
     }
 }

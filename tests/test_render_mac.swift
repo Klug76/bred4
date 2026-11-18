@@ -147,34 +147,58 @@ struct TestRenderMac {
     private static func dumpPNGIfRequested() {
         guard let path = ProcessInfo.processInfo.environment["BRED4_MAC_PNG"] else { return }
         let metrics = GridMetrics.make(size: 13, scale: 2)
-        let w = 800, h = 400
+        let w = 900, h = 500
+        let spanCells = UInt32(Double(w) / metrics.cellW) + 2
+
+        var rows: [(screenRow: Int, data: RowDisplayData)] = []
+        if let src = ProcessInfo.processInfo.environment["BRED4_MAC_PNG_FILE"] {
+            guard let data = try? Data(contentsOf: URL(fileURLWithPath: src)),
+                  !data.isEmpty else { return }
+            let buf = malloc(data.count)!
+            data.copyBytes(to: buf.assumingMemoryBound(to: UInt8.self), count: data.count)
+            guard let file = brd_file_from_mem(buf.assumingMemoryBound(to: UInt8.self),
+                                               data.count) else { return }
+            guard let pool = flo_pool_create(64, posix_vmem_ops()) else {
+                brd_file_close(file); return
+            }
+            defer { flo_pool_destroy(pool) }
+            defer { brd_file_close(file) }
+            guard let doc = brd_doc_from_file(file, pool) else {
+                brd_file_close(file); return
+            }
+            brd_cells_max_prime(doc)
+            defer { brd_doc_close(doc) }
+            for r in 0..<Int(doc.pointee.line_count) {
+                if let d = RowSource.fetch(doc: doc, row: r, firstCell: 0,
+                                           spanCells: spanCells) { rows.append((r, d)) }
+            }
+        } else {
+            let lines = ["[int] таблица | 12345", "你好 emoji: 🚀 + 🛠 spaces", "tab:\twidths"]
+            let text = lines.joined(separator: "\n") + "\n"
+            let bytes = Array(text.utf8)
+            let buf = malloc(bytes.count)!
+            memcpy(buf, bytes, bytes.count)
+            guard let file = brd_file_from_mem(buf.assumingMemoryBound(to: UInt8.self),
+                                               bytes.count) else { return }
+            guard let pool = flo_pool_create(64, posix_vmem_ops()) else {
+                brd_file_close(file); return
+            }
+            defer { flo_pool_destroy(pool) }
+            defer { brd_file_close(file) }
+            guard let doc = brd_doc_from_file(file, pool) else { brd_file_close(file); return }
+            brd_cells_max_prime(doc)
+            defer { brd_doc_close(doc) }
+            for r in 0..<Int(doc.pointee.line_count) {
+                if let d = RowSource.fetch(doc: doc, row: r, firstCell: 0,
+                                           spanCells: spanCells) { rows.append((r, d)) }
+            }
+        }
+
         guard let ctx = CGContext(data: nil, width: w, height: h,
                                   bitsPerComponent: 8, bytesPerRow: 0,
                                   space: CGColorSpace(name: CGColorSpace.sRGB)!,
                                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
         else { return }
-
-        let lines = ["[int] таблица | 12345", "你好 emoji: 🚀 + 🛠 spaces", "tab:\twidths"]
-        let text = lines.joined(separator: "\n") + "\n"
-        let bytes = Array(text.utf8)
-        let buf = malloc(bytes.count)!
-        memcpy(buf, bytes, bytes.count)
-        guard let file = brd_file_from_mem(buf.assumingMemoryBound(to: UInt8.self),
-                                           bytes.count) else { return }
-        guard let pool = flo_pool_create(64, posix_vmem_ops()) else {
-            brd_file_close(file); return
-        }
-        defer { flo_pool_destroy(pool) }
-        defer { brd_file_close(file) }
-        guard let doc = brd_doc_from_file(file, pool) else { brd_file_close(file); return }
-        brd_cells_max_prime(doc)
-        defer { brd_doc_close(doc) }
-
-        var rows: [(screenRow: Int, data: RowDisplayData)] = []
-        for r in 0..<Int(doc.pointee.line_count) {
-            if let d = RowSource.fetch(doc: doc, row: r, firstCell: 0,
-                                       spanCells: 80) { rows.append((r, d)) }
-        }
         RowPainter.draw(ctx: ctx, metrics: metrics, hScroll: 0, rows: rows,
                         theme: RowPainter.Theme(),
                         viewPxW: CGFloat(w), viewPxH: CGFloat(h))

@@ -13,6 +13,10 @@ struct RowDisplayData {
         var cells: UInt16
         var u16Off: UInt32
         var u16Len: UInt16
+        /* GB11 drawing split (comp_count > 1): components drawn side by
+         * side inside the cluster box; sums match cells / u16Len. */
+        var compCells: [UInt16] = []
+        var compU16: [UInt8] = []
     }
     var row: Int
     var u16: [UniChar]
@@ -64,11 +68,22 @@ enum RowSource {
             let c = cls[i]
             let mapCell = mapEntry(deriv: deriv, byteOff: c.byte_off)
             out.u16.append(contentsOf: u16[Int(c.u16_off)..<Int(c.u16_off + UInt32(c.u16_len))])
-            out.clusters.append(.init(byteOff: c.byte_off,
-                                        firstCell: mapCell?.first_cell ?? sliceFirstCell,
-                                        cells: mapCell?.cells ?? 1,
-                                        u16Off: c.u16_off,
-                                        u16Len: c.u16_len))
+            var cluster = RowDisplayData.Cluster(
+                byteOff: c.byte_off,
+                firstCell: mapCell?.first_cell ?? sliceFirstCell,
+                cells: mapCell?.cells ?? 1,
+                u16Off: c.u16_off,
+                u16Len: c.u16_len)
+            if c.comp_count > 1 {
+                /* Fixed-size C arrays import as tuples — read the bytes. */
+                cluster.compCells = withUnsafeBytes(of: c.comp_cells) { raw in
+                    Array(raw.bindMemory(to: UInt16.self).prefix(Int(c.comp_count)))
+                }
+                cluster.compU16 = withUnsafeBytes(of: c.comp_u16) { raw in
+                    Array(raw.bindMemory(to: UInt8.self).prefix(Int(c.comp_count)))
+                }
+            }
+            out.clusters.append(cluster)
         }
         return out
     }
