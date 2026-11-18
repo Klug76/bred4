@@ -20,10 +20,11 @@ void win_enc_name_w(BrdEncoding e, WCHAR *out, size_t cap);
 
 namespace {
 
-constexpr DWORD kSaveGroup = 1000;
+constexpr DWORD kEncLabel = 1000;
 constexpr DWORD kEncCombo = 1001;
 constexpr DWORD kEolCombo = 1002;
 constexpr DWORD kBomCheck = 1003;
+constexpr DWORD kEolLabel = 1004;
 
 const struct EolChoice {
     BrdEol eol;
@@ -378,7 +379,7 @@ extern "C" WinDlgSysResult win_dlg_sys_save(HWND owner, WCHAR *path,
     IFileDialogCustomize *custom = nullptr;
     if (SUCCEEDED(dialog->QueryInterface(IID_PPV_ARGS(&custom))) && custom) {
         sink->set_customize(custom);
-        custom->StartVisualGroup(kSaveGroup, L"Save options");
+        custom->AddText(kEncLabel, L"Encoding");
         custom->AddComboBox(kEncCombo);
         const BrdEncoding *encodings = nullptr;
         size_t enc_count = 0;
@@ -391,6 +392,7 @@ extern "C" WinDlgSysResult win_dlg_sys_save(HWND owner, WCHAR *path,
             custom->AddControlItem(kEncCombo, (DWORD)i, name);
         }
         custom->SetSelectedControlItem(kEncCombo, (DWORD)enc_index);
+        custom->AddText(kEolLabel, L"EOL");
         custom->AddComboBox(kEolCombo);
         int eol_index = 0;
         for (size_t i = 0; i < ARRAYSIZE(k_eols); i++) {
@@ -403,8 +405,6 @@ extern "C" WinDlgSysResult win_dlg_sys_save(HWND owner, WCHAR *path,
         custom->SetControlState(
             kBomCheck, bom_capable(initial_enc)
                 ? (CDCS_ENABLED | CDCS_VISIBLE) : CDCS_VISIBLE);
-        custom->EndVisualGroup();
-        custom->MakeProminent(kSaveGroup);
         custom->Release();
     }
 

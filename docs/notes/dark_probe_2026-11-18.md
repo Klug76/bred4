@@ -32,7 +32,7 @@
 | TaskDialog | тёмный, кнопки/иконка читаемы | 36.4 | `darkTaskDialogIndirect` работает |
 | Системный Open (система dark) | полностью тёмный; preview-pane shell справа | 38.0 | опция системных диалогов даёт тёмный диалог |
 | Системный Open при **светлой теме приложения** и тёмной системе | тоже тёмный | 37.8 | диалог следует теме Windows, не приложению |
-| Системный Save + Encoding/EOL/BOM в customize-area | контролы видны и тёмные; `OnFileOk` читает значения; ручной клик даёт QI + `OnItemSelected`/`OnCheckButtonToggled` | 43.8 | live-контролы работают; `Advise` до `Add*` |
+| Системный Save + Encoding/EOL/BOM в customize-area | контролы видны и тёмные; одна строка (Encoding/EOL + BOM) без visual group/`MakeProminent`; `OnFileOk` читает значения; ручной клик даёт QI + `OnItemSelected`/`OnCheckButtonToggled` | 43.8 | live-контролы работают; `Advise` до `Add*`; пустой footer убран |
 | Legacy `GetOpenFileName` + stc32 + dmlib | title bar и наш нижний стрип тёмные, shell (список, навигация, стандартные combo) светлый | 108.7 | полностью без хаков не красится |
 | Импорт-аудит probe-exe | `NO_WIN10_ONLY_STATIC_IMPORTS` | — | ранний Win7-сигнал чистый |
 
@@ -90,6 +90,11 @@ sink: OnCheckButtonToggled id=1003 checked=1 // BOM
   `OnCheckButtonToggled`. Порядок `Advise` → `Add*` обязателен.
   Старый вывод M5 («контролы без событий») был артефактом программного
   изменения/отсутствия взаимодействия; live-контролы жизнеспособны.
+- **Раскладка Save.** `StartVisualGroup` + `MakeProminent` дают
+  вертикальный стек контролов и большой пустой footer. Без группы и
+  `MakeProminent`, с `AddText`-подписями Encoding/EOL, combo и BOM
+  ложатся в одну строку; высота системного Save в пробе уменьшилась
+  с ~704 до ~620 px. В боевом модуле используется этот вариант.
 - **Win7.** Пробный exe не содержит статических импортов Win8+/Win10
   API из контрольного списка. По исходникам darkmodelib:
   `InitDarkMode` отсекает всё, кроме `major == 10`; `SetDarkMode` при
