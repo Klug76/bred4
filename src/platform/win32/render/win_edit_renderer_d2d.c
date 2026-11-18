@@ -1357,7 +1357,7 @@ static void caret_geom(EditRenderer *r, const BrdView *view,
         *out_x = origin_x(r, view)
                + (float)(((double)view->caret_cell - (double)view->h_scroll)
                          * (double)r->cell_w);
-        *out_w = r->cell_w;
+        *out_w = 2.0f;
         return;
     }
     if (!view_wrap(view) && view->vspace && view->caret_cell >= 0) {
@@ -1533,11 +1533,10 @@ static uint32_t compute_fills(EditRenderer *r, const BrdView *view,
 
     /* The caret is pushed first so a small cap can only truncate
      * selection/crosshair fills, never the caret itself. */
-    if (caret_on && caret_x_on) {
+    if (caret_on && caret_x_on && view->sel_mode != BRD_SEL_BLOCK) {
         /* overwrite must stay visible as a block even where there is no
          * cluster to cover: the line end, a row end, an empty line */
-        bool block = view->sel_mode == BRD_SEL_BLOCK || view->overwrite;
-        if (block) {
+        if (view->overwrite) {
             float w = cwd > 0.0f ? cwd : r->cell_w;
             push_fill(out, cap, &n, BRD_FILL_CARET, view->caret_row,
                       cx, caret_y, w, r->line_h);
@@ -1547,13 +1546,13 @@ static uint32_t compute_fills(EditRenderer *r, const BrdView *view,
         }
     }
 
-    /* A zero-width BLOCK is the aligned caret axis: one bar per row at the
-     * shared cell, active row already covered by the block caret above. */
-    if (!wrap && view->sel_mode == BRD_SEL_BLOCK
-        && view->blk_c0 == view->blk_c1
-        && view->blk_r0 < view->blk_r1) {
+    /* Every row of a BLOCK selection carries a thin caret bar at the active
+     * cell: a zero-width block is the aligned caret axis, a wider rectangle
+     * keeps its fill and marks the active edge the same way. */
+    if (!wrap && view->sel_mode == BRD_SEL_BLOCK && view->has_selection
+        && view->caret_cell >= 0) {
         float ax = origin_x(r, view)
-                 + ((float)view->blk_c0 - (float)view->h_scroll) * r->cell_w;
+                 + ((float)view->caret_cell - (float)view->h_scroll) * r->cell_w;
         if (ax >= left_inset(r, view->doc)
             && ax + 2.0f <= (float)r->width) {
             int ar0 = view->blk_r0 > (int)first_v ? view->blk_r0
@@ -1561,8 +1560,6 @@ static uint32_t compute_fills(EditRenderer *r, const BrdView *view,
             int ar1 = view->blk_r1 < (int)last_v - 1 ? view->blk_r1
                                                      : (int)last_v - 1;
             for (int row = ar0; row <= ar1; row++) {
-                if (row == view->caret_row && caret_on && caret_x_on)
-                    continue;
                 push_fill(out, cap, &n, BRD_FILL_CARET, row,
                           ax, row_top_y(r, view, row),
                           2.0f, r->line_h - 2.0f);
