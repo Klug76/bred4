@@ -1,82 +1,146 @@
-# Handoff: macOS-линия M9.4d — vertical selection, virtual space, column clipboard, ось, 18.11.2026
+# Handoff: macOS-линия M9.4d + аудит — vertical selection, virtual space, column clipboard, ось, 18.11.2026
 
-Снимок Mac-сессии после волны M9.4d. Закрыты паритетные пробелы правки:
-virtual space (cell-first каретка), overwrite, BLOCK/прямоугольное выделение,
-колоночный clipboard и zero-width ось мультикурсора. Windows-линия не
-затронута: правки только в `src/platform/mac/`, `tests/*mac*`, секциях
-CMake/`memo/*macos*` и `docs/notes/*mac*`. План —
+Снимок Mac-сессии после волны M9.4d и её аудита. Закрыты паритетные
+пробелы правки: virtual space/cell-first, overwrite, BLOCK, колоночный
+clipboard и zero-width ось. Аудит выполнен и зафиксирован первым пунктом
+ниже; следующим шагом автор согласовал декомпозицию `EditState` (god
+object) до M9.5. Windows-линия не затронута: правки только в
+`src/platform/mac/`, `tests/*mac*`, своей секции CMake и
+`memo/*macos*`/`docs/notes/*mac*`. План —
 `plan_macos_m9_4d_2026-11-18.md`; журнал — `memo/log-macos.md`, факты —
 `memo/facts-macos.md`. Предыдущий снимок — `handoff_mac_m9_4c_2026-11-18.md`.
 
-## 0. Что готово и проверено
+## 0. Аудит M9.4d (закрыт 18.11)
 
-- **D1 — cell-first и virtual space.** `EditState.setCaretCell` держит
-  точную клетку внутри таба/wide и за EOL (`caret_cell`, `caret_voff`);
-  `lineCells` использует bounded-проход с бюджетом `BRD_GRID_MARK_CELLS`.
-  Left/Right/Up/Down/Page/End/клик переведены на клетки при vspace; End —
-  один такт к реальному EOL, клик правее текста — виртуальная каретка.
-  Ввод/paste/Tab материализуют паддинг одной undo-записью; Enter паддинг не
-  материализует; Backspace шагает клеткой; Delete склеивает; wrap снимает
-  виртуальность; persist/MRU и sibling сохраняют `caret_voff`.
+Аудит сверял реализацию с Windows E3/E4/E6/Т14/осью и дополнительно
+проверял: vspace off/on, tab/wide/EOL, undo под wrap, anchor после undo,
+sibling-маппинг вставок, Save As со сменой расширения, MRU intra-tab,
+block page, длинные строки, overwrite Tab, column/axis undo.
+
+**Найдено и исправлено:**
+
+1. **Tab в overwrite mode** затирал кластеры пробелами вместо вставки
+   (Windows `tab_insert_spaces`). Теперь отдельный путь: virtual pad,
+   split таба внутри клетки, вставка пробелов без overwrite.
+2. **End/Home на прямоугольном BLOCK** сбрасывали в STREAM. По E6 любой
+   BLOCK схлопывается в zero-width ось; добавлены `blockEnd`/`blockHome`.
+3. **Undo BLOCK-снимка под wrap** восстанавливал BLOCK при включённом
+   wrap. Теперь под wrap снимок даёт каретку; stream-снимки больше не
+   возвращают `caret_cell` (undo-семантика E3).
+4. **Anchor после undo** для верхне-правого/нижне-левого активного угла
+   вычислялся неверно. Теперь противоположный угол считается по
+   `(row == r0 ? r1 : r0, cell == c0 ? c1 : c0)`.
+5. **`setVspace(false)` с BLOCK** снимал клетку; E4 требует сохранять —
+   BLOCK сохраняет `caret_cell`.
+6. **MRU** восстанавливал клетку только за EOL, теряя intra-tab/wide.
+   Теперь восстанавливается любой `HAS_CELL` при включённом vspace.
+7. **Save As** менял расширение, но vspace оставался прежним. Теперь
+   значение переразрешается по новому пути через `EditView.setVirtualSpace`;
+   View → Virtual Space после снятия виртуальности сразу клампит
+   scroll/status, а не только перерисовывает.
+8. **Sibling-маппинг:** EI от `insert_block` в `blockPasteFull`/`extendEof`
+   не помечались `is_range`/`split_col`; теперь каретка второй панели
+   маппится как range-вставка.
+9. **BLOCK-прокрутка за `max_cells`:** `maxH` не учитывал `caret_cell`
+   блока; добавлено в `clampScroll`/`applyScrollFloats`.
+10. **Alt+Shift+PageUp/Down** отсутствовал — добавлен `blockPage`.
+11. **Границы оси:** Backspace в col0 и Delete на EOL обрабатывали только
+    активную строку; теперь смешанные строки идут серией удалений/склеек,
+    structural-решение принимается по любой короткой строке.
+12. **Anchor row оси** сбрасывался в `r0` после typing/Backspace/Delete/
+    End; теперь сохраняется.
+13. **Длинные строки:** `blockText`, `blockPasteFull`,
+    `rowInWhitespaceRange`, `axisRowCellSpan` переведены на bounded cells;
+    добавлен тест на 10 000-символьной строке (copy/delete/vspace-pad).
+14. **Clipboard:** marker detection получил fallback чтения
+    `vscode-editor-data` из `Data`; column paste делает post-snapshot для
+    redo; stale `blockStarted` очищается в
+    `selectAll`/`selectMatch`/`replaceMatches`/foreign edit.
+
+**Верификация аудита.** `ctest -LE perf` — **40/40**;
+`test_edit_mac` дополнен сценариями overwrite Tab, rectangle End/Home,
+BLOCK-undo под wrap, anchor после undo, vspace toggle с BLOCK, intra-tab
+persist, block page, смешанные axis-границы, axis anchor, sibling
+full-duplicate/column, long-line copy/delete/vspace-pad. Живая GUI-приёмка
+M9.4d выполнена **до** аудита; повторный GUI-прогон после аудита не
+запускался — по правилу нужно отдельное разрешение.
+
+**Вывод.** Критических дефектов не осталось; найденные — краевые и
+покрыты тестами. Архитектурный долг — разросшийся `EditState.swift`
+(~3.3 тыс. строк); автор согласовал декомпозицию первым пунктом следующего
+этапа.
+
+## 1. Первый пункт следующего этапа — декомпозиция `EditState` (согласовано автором)
+
+**Цель.** Механически разделить god object до M9.5, чтобы подсветка,
+диагностика и IME не добавлялись в один файл. Поведение и публичный API
+`EditState` не меняются; тесты остаются теми же.
+
+**Предлагаемое разбиение (Swift extensions, один тип):**
+
+| Файл | Содержимое |
+|---|---|
+| `edit/EditState.swift` | stored state, init/deinit, базовые `setCaret`/`setCaretCell`, `cellOf`/`lineCells`, queries |
+| `edit/EditState+Movement.swift` | `move`, word/page/visual movement, `placeCaret`, click/drag, goal |
+| `edit/EditState+Editing.swift` | `insertText`/`insertBytes`, Enter, Tab, Backspace/Delete, selection delete, autoindent, `indentRows`, overwrite typing |
+| `edit/EditState+Clipboard.swift` | `selectedText`, block/stream/column paste, `insertPasteBlock`, overwrite-paste, `blockText` |
+| `edit/EditState+Block.swift` | BLOCK state/movement, `blockInsert`/`blockDelete`/`blockPaste*`, block spans, indent-zone/outdent-left |
+| `edit/EditState+Axis.swift` | zero-width axis: insert/apply/enter/end/home/backspace/delete/join |
+| `edit/EditState+History.swift` | undo/redo, `openGroup`, snapshots, `applyForeignEdit`, clamp |
+| `edit/EditState+Persist.swift` | vspace policy, `capturePersist`/`restorePersist`, wrap scan helpers if they do not belong to movement |
+
+**Ограничения:**
+
+- только перемещение кода; никаких семантических правок и новых фич;
+- `private`-члены, нужные другим файлам, становятся `internal`
+  (по умолчанию) — это внутренний API одного таргета, не публичный контракт;
+- новые Swift-файлы добавить в списки `bred4_mac` и `bred4_add_test_mac`
+  в `CMakeLists.txt` (Swift-тесты компилируют те же исходники);
+- core и Windows-файлы не трогать;
+- после каждого переноса — сборка; в конце — `ctest -LE perf` (**40/40**)
+  и проверка отсутствия предупреждений;
+- коммит — после полного механического переноса, сообщение на английском.
+
+**Критерий готовности:** `EditState.swift` — state + базовые примитивы;
+block/axis/clipboard/history/persist — отдельные файлы; поведение
+байт-в-байт и тесты без изменений. Только после этого начинать M9.5.
+
+## 2. Что готово в M9.4d
+
+- **D1 — cell-first и virtual space.** `setCaretCell` держит точную клетку
+  внутри таба/wide и за EOL (`caret_cell`, `caret_voff`); `lineCells` —
+  bounded-проход с бюджетом `BRD_GRID_MARK_CELLS`. Left/Right/Up/Down/
+  Page/End/клик переведены на клетки при vspace; End — один такт к EOL;
+  ввод/paste/Tab материализуют паддинг одной undo-записью; Enter паддинг
+  не материализует; Backspace шагает клеткой; Delete склеивает; wrap
+  снимает виртуальность; persist/MRU и sibling сохраняют `caret_voff`.
 - **D1 — overwrite.** Edit → Overwrite Mode (⌥⌘O) и Insert; `OVR` в
-  статус-баре; замена кластера через `brd_doc_replace_spans`, таб режется
-  на пробелы; на виртуальной позиции overwrite = insert; overwrite-paste
-  затирает кластеры в stream и column-вставке, EOL не ест.
-- **D1 — настройка vspace.** `settings.ini` version 1, секция `[indent]`,
-  ключ `vspace.<ext>`; effective — override → `brd_indent_defaults`
-  (`txt`/untitled off, остальные on). View → Virtual Space показывает
-  состояние активной панели, пишет override и применяет к обеим панелям.
-- **D2 — BLOCK.** Клеточный прямоугольник `BRD_SEL_BLOCK`/`blk_*`, активный
-  угол — `caret_cell`; создание Option+Shift+стрелками, Alt+drag и
-  Shift+click; обычный drag/стрелки роняют блок. Copy учитывает vspace,
-  полный/разрезанный таб и частичный wide; `EditView` пишет plain +
-  `vscode-editor-data` (`version:1,isBlock:true,multicursorText`).
-  Cut/delete/typing/Tab — series-правки, одна undo; Tab в indent-zone
-  сдвигает строки, вне — заменяет прямоугольник, Shift+Tab снимает шаг
-  слева; undo возвращает блок. Paste: N==M/1 построчно, N≠M и plain ⌘⇧V —
-  full-duplicate; column paste в каретку/stream с левым паддингом, правой
-  добивкой, EOF-ростом и split таба; пустой клип чистит блок; хвостовой EOL
-  отбрасывается только у клипа без маркера.
-- **D3 — ось.** BLOCK с `c0==c1`, `r0<r1`; typing/Tab/paste идут в общую
-  клетку каждой строки (tab split, padding, wide snap); Backspace/Delete —
-  сериями по строкам, на границах (col0/EOL) склеивают все строки оси;
-  Enter расщепляет каждую строку и схлопывает ось; End/Home переводят блок
-  в ось на EOL/0; отрисовка — caret-bar на каждую видимую строку
-  (`RowPainter.axisCarets`).
-- **Верификация.** `ctest -LE perf` — **40/40**. `test_edit_mac` покрывает
-  vspace (движение/клик/типизация/paste/Tab/Enter/Backspace/Delete/wrap/
-  persist/sibling), overwrite (ASCII/CJK/tab/virtual/overwrite-paste),
-  BLOCK (copy/delete/typing/indent zone/outdent/full/partial wide), column
-  (caret/selection/N==M/1/full/right pad/EOF/tab split/overwrite/empty), ось
-  (создание/типизация коротких строк/Enter/End/paste/full/tab/Backspace/
-  Delete/join). `test_session_mac` — per-ext vspace round-trip и дефолты;
-  `test_render_mac` — пиксельный axis-bar.
+  статус-баре; замена кластера с разрезанием таба; virtual = insert;
+  overwrite-paste в stream и column; Tab в overwrite вставляет пробелы.
+- **D1 — настройка vspace.** `settings.ini` version 1, `[indent]
+  vspace.<ext>`; override → `brd_indent_defaults` (`txt`/untitled off,
+  остальные on); View → Virtual Space пишет override и применяет к обеим
+  панелям; Save As переразрешает значение.
+- **D2 — BLOCK.** Клеточный прямоугольник `BRD_SEL_BLOCK`, Option+Shift+
+  стрелки/Page, Alt+drag, Shift+click; обычный drag/стрелки роняют блок.
+  Copy учитывает vspace, полный/разрезанный таб, частичный wide;
+  `EditView` пишет plain + `vscode-editor-data`. Cut/delete/typing/Tab —
+  series-правки, одна undo, undo возвращает блок. Paste: N==M/1
+  построчно, N≠M и plain ⌘⇧V — full-duplicate; column paste с правой
+  добивкой, EOF-ростом и split таба; пустой клип, хвостовой EOL.
+- **D3 — ось.** BLOCK `c0==c1`; typing/Tab/paste в общую клетку;
+  Backspace/Delete сериями, на границах склеивают все строки; Enter
+  расщепляет все строки и схлопывает; End/Home дают ось на EOL/0;
+  caret-bar на каждой видимой строке (`RowPainter.axisCarets`).
 - **GUI-приёмка (18.11, временный `.app`, CUA).** `.c`-файл: Cmd+Right/
-  Right → Col5, ввод X материализовал `abc X`; ⌥⌘O включил OVR и X заменил
-  `a`; Option+Shift+стрелки построили BLOCK, Z заменил первые две клетки в
-  трёх строках; ось (Option+Shift+Down×2) вставила X в клетку 1 всех строк;
-  BLOCK-copy записал `vscode-editor-data`, Cmd+V вставил колонку, ⌘⇧V —
-  потоком; View → Virtual Space выключил/включил vspace. Приложение закрыто
-  Cmd+W, `pgrep` пуст, `settings.ini` возвращён к дефолтам (override
-  `vspace.c` удалён).
-- **Аудит 18.11 (после приёмки).** Исправлены краевые дефекты: Tab в
-  overwrite mode теперь вставляет пробелы (virtual pad, intra-tab split), а
-  не затирает кластеры; End/Home на любом BLOCK схлопывают его в ось
-  (`blockEnd`/`blockHome`); BLOCK-снимок под wrap больше не возвращает
-  BLOCK, stream-снимки не возвращают `caret_cell`; anchor после undo
-  считается по активному углу; `setVspace(false)` сохраняет cell у BLOCK;
-  MRU восстанавливает intra-tab/wide cell, а не только за EOL; Save As
-  переразрешает vspace по новому расширению, View → Virtual Space сразу
-  клампит scroll/status; EI от `insert_block` в `blockPasteFull`/`extendEof`
-  помечаются `is_range`/`split_col` для sibling; `maxH` учитывает cell
-  BLOCK; добавлен Alt+Shift+PageUp/Down (`blockPage`); ось на границах
-  (Backspace col0 / Delete EOL) обрабатывает все строки, mixed-row серия;
-  anchor row оси не сбрасывается; long-line блоки (copy/delete/paste)
-  используют bounded cells. Аудит-фиксы покрыты `test_edit_mac`;
-  GUI-повторная приёмка после аудита не запускалась (нужно отдельное
-  разрешение).
+  Right → Col5, X материализовал `abc X`; ⌥⌘O включил OVR и X заменил
+  `a`; Option+Shift построил BLOCK, Z заменил первые две клетки в трёх
+  строках; ось вставила X в клетку 1 всех строк; BLOCK-copy записал
+  `vscode-editor-data`, Cmd+V вставил колонку, ⌘⇧V — потоком; View →
+  Virtual Space выключил/включил vspace. Приложение закрыто Cmd+W,
+  `pgrep` пуст, `settings.ini` возвращён к дефолтам.
 
-## 1. Инварианты
+## 3. Инварианты
 
 - **Границы слоёв:** весь mac-код — только `src/platform/mac/`; ядро не
   знает об AppKit/CoreText; Windows-файлы не трогать.
@@ -89,9 +153,11 @@ CMake/`memo/*macos*` и `docs/notes/*mac*`. План —
   клеточный прямоугольник; ось — BLOCK с `c0==c1`.
 - **Одна undo-запись** на paste (включая матрицу/дублирование), cut,
   overwrite-paste, autoindent, smart Tab, блочные правки, ось; undo
-  возвращает BLOCK/ось через pre-snapshot.
+  возвращает BLOCK/ось через pre-snapshot; под wrap BLOCK не
+  восстанавливается.
 - **Sibling:** `onEdit` синхронный; EI-цепочка живёт только на время
-  вызова; BLOCK после чужой правки снимается (core).
+  вызова; `insert_block` EI несут `is_range`/`split_col`; BLOCK после чужой
+  правки снимается (core).
 - **Материализация:** паддинг — только пробелы; Enter его не
   материализует; BLOCK paste паддинг не гейтится по vspace.
 - **Герметичность тестов:** без NSApplication и системного clipboard;
@@ -101,61 +167,53 @@ CMake/`memo/*macos*` и `docs/notes/*mac*`. План —
 - **Memo:** `memo/log-macos.md` / `memo/facts-macos.md`; коммит → push,
   сообщения на английском.
 
-## 2. Точки в дереве
+## 4. Точки в дереве
 
-- `src/platform/mac/edit/EditState.swift` — `setCaretCell`, `lineCells*`,
-  `setVspace`, `toggleOverwrite`, `insertVirtualBytes`, `overwriteText`,
-  `overwritePasteStream`, `selectedText`/`blockText`, `blockMove`,
-  `beginBlock`/`extendBlock`, `block*Spans`, `blockApplySpans`,
-  `blockPasteText`/`blockPasteFull`, `blockIndentZone`/`blockOutdentLeft`,
-  `axis*` (insert/apply/enter/end/home/backspace/delete/join), `canCopy`.
+- `src/platform/mac/edit/EditState.swift` — cell-first/vspace, overwrite,
+  clipboard, BLOCK, ось, history, persist (до декомпозиции §1).
 - `src/platform/mac/edit/EditView.swift` — Option+Shift block keys,
-  Alt+drag/Shift+click, block/axis caret rects, `axisCarets` в painter,
-  `vscode-editor-data` copy/детект, `pastePlain`, OVR, Insert.
+  Alt+drag/Shift+click, block/axis caret rects, `axisCarets`,
+  `vscode-editor-data`, `pastePlain`, OVR, Insert, `setVirtualSpace`.
 - `src/platform/mac/render/RowPainter.swift` — `axisCarets`.
 - `src/platform/mac/app/SettingsStore.swift` — `vspaceOverrides`,
   `vspace(forPath:)`, `setVspace`, INI `[indent]`.
 - `src/platform/mac/app/AppController.swift` — View → Virtual Space,
-  Edit → Overwrite Mode, Paste as Plain Text, применение vspace при
-  open/New/split.
+  Edit → Overwrite Mode, Paste as Plain Text, vspace при open/New/Save
+  As/split.
 - `tests/test_edit_mac.swift`, `tests/test_session_mac.swift`,
   `tests/test_render_mac.swift`.
 
-## 3. Зафиксированные решения
+## 5. Зафиксированные решения
 
 - **Порядок волн:** D1 cell-first/vspace/overwrite → D2 BLOCK/clipboard →
-  D3 ось; D1 можно принимать отдельно.
-- **Block clipboard — plain + `vscode-editor-data`,** без MSDEV: на mac
-  реальный сосед — VS Code; колоночный маркер пишется и читается, plain
-  copy снимает маркер.
-- **Plain paste — ⌘⇧V** (пункт Edit), игнорирует маркер и на BLOCK
-  форсирует full-дубль.
-- **vspace per-extension**, без синтаксиса (attach языков ещё нет);
-  `settings.ini` остаётся version 1, старые файлы читаются.
-- **Overwrite — меню + Insert**, ⌥⌘O как fallback; `OVR` в статусе.
-- **Ось:** structural-правки (склейка/Enter/full-дубль) схлопывают набор
-  кареток в одну; End/Home дают ось на EOL/0.
+  D3 ось; аудит закрыт после D3.
+- **Block clipboard — plain + `vscode-editor-data`,** без MSDEV.
+- **Plain paste — ⌘⇧V,** игнорирует маркер; на BLOCK форсирует full-дубль.
+- **vspace per-extension,** без синтаксиса; `settings.ini` version 1.
+- **Overwrite — меню + Insert,** ⌥⌘O; `OVR` в статусе.
+- **Ось:** structural-правки схлопывают набор кареток в одну; End/Home
+  дают ось на EOL/0.
 - **Block selection не сохраняется в MRU** (MRU несёт caret/scroll).
+- **Декомпозиция `EditState` — первый пункт следующего этапа,** до M9.5.
 
-## 4. Что осталось
+## 6. Что осталось
 
-- **Ручной interop с реальным VS Code:** bred4 пишет маркер и читает его
-  (проверено через `NSPasteboard`/CUA); обратный путь VS Code → bred4 —
-  за автором.
-- **M9.5** — подсветка/диагностика (core A/B, RowCache, сканы),
-  стиль→кластеры, зигзаги/гуттер/статус-бар, страница настроек.
-- **M9.6** — `NSTextInputClient` (marked text), русская раскладка, dead
-  keys, Option-альтернативы, `docs/keys_mac.md`.
-- **M9.7** — monkey-перенос, швы `mac_edit_debug_*`, численные рендер-тесты,
-  CI build-job Swift-таргетов; `bred4_mac_smoke` в ctest.
-- **M9.8** — .app bundle, иконка, native-меню, перф-гейты, ручная приёмка.
-- **Мелочи:** `charColumn` строит карту всей строки для статуса; вторая
-  панель split не восстанавливает позицию (MRU — одна view-запись);
-  autoscroll при протяжке блока/выделения мышью не реализован (общий пробел
-  mac-слоя); Save As не даёт выбрать кодировку, mtime-конфликт не
-  проверяется, recovery отсутствует.
+1. **Декомпозиция `EditState`** (см. §1) — выполнить первой.
+2. **M9.5** — подсветка/диагностика (core A/B, RowCache, сканы),
+   стиль→кластеры, зигзаги/гуттер/статус-бар, страница настроек.
+3. **M9.6** — `NSTextInputClient` (marked text), русская раскладка, dead
+   keys, Option-альтернативы, `docs/keys_mac.md`.
+4. **M9.7** — monkey-перенос, швы `mac_edit_debug_*`, численные
+   рендер-тесты, CI build-job Swift-таргетов; `bred4_mac_smoke` в ctest.
+5. **M9.8** — .app bundle, иконка, native-меню, перф-гейты, ручная приёмка.
+6. **Мелочи:** ручной interop с VS Code (bred4 пишет/читает маркер;
+   обратный путь — за автором); `charColumn` строит карту всей строки для
+   статуса; вторая панель split не восстанавливает позицию (MRU — одна
+   view-запись); autoscroll при протяжке блока/выделения мышью не
+   реализован; Save As не даёт выбрать кодировку, mtime-конфликт не
+   проверяется, recovery отсутствует.
 
-## 5. Верификация
+## 7. Верификация
 
 Из корня на Mac:
 
@@ -170,10 +228,10 @@ ctest --test-dir build -LE perf --output-on-failure --no-tests=error
 умолчанию, после прогона — Cmd+W и `pgrep -fl bred4_mac`; `settings.ini`
 возвращать к дефолтам, если менялся.
 
-## 6. Git
+## 8. Git
 
 Ветка `main`, дерево чистое. Коммиты M9.4d: `0ee83e8` (D1 + план),
 `e9521f0` (BLOCK/column clipboard/ось), `9c1a7c9` (join всех строк оси),
-`736ef14` (краевые фиксы аудита); далее — коммит этого handoff. Ребейзы на
-Windows-коммиты выполнялись автоматически; Windows-линия продолжается без
-конфликтов, mac-правки аддитивны.
+`736ef14` (краевые фиксы аудита), `3d2cfcb` (документация аудита); далее —
+коммит этого handoff. Ребейзы на Windows-коммиты выполнялись автоматически;
+Windows-линия продолжается без конфликтов, mac-правки аддитивны.
