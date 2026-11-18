@@ -14,6 +14,13 @@ final class MacSession {
     private(set) var encoding: BrdEncoding = BRD_ENC_UTF8
     private(set) var bom = false
     private(set) var eolPolicy: BrdEol = BRD_EOL_NONE
+    private(set) var language: BrdLang = BRD_LANG_NONE
+    private(set) var autoLanguage: BrdLang = BRD_LANG_NONE
+    private var syntaxEnabled = true
+    private var syntaxOverride: Int32?
+    private var diagEnabled = true
+    private var diagOverride: Int32?
+    private var diagLimit: UInt32 = 100
     private var closed = false
 
     init?(loaded: DocLoader.Loaded, path: String?) {
@@ -30,6 +37,9 @@ final class MacSession {
             return nil
         }
         state = EditState(doc: doc)
+        autoLanguage = Self.detectLanguage(path: self.path, doc: doc,
+                                           isBinary: file?.pointee.is_binary ?? false)
+        applyLanguage()
     }
 
     static func untitled() -> MacSession? {
@@ -48,6 +58,138 @@ final class MacSession {
     }
     var isBinary: Bool { file?.pointee.is_binary ?? false }
     var escapeCount: UInt32 { doc?.pointee.escape_count ?? 0 }
+    var diagCount: UInt32 { doc.map { brd_diag_count($0) } ?? 0 }
+    var diagTruncated: Bool { doc.map { brd_diag_truncated($0) } ?? false }
+
+    /* The session owns the language policy: auto detection by name/first
+     * lines plus the per-extension syntax/diagnostics overrides. */
+    func applyPolicies(syntaxEnabled: Bool, syntaxOverride: Int32?,
+                       diagEnabled: Bool, diagOverride: Int32?,
+                       diagLimit: UInt32 = 100) {
+        self.syntaxEnabled = syntaxEnabled
+        self.syntaxOverride = syntaxOverride
+        self.diagEnabled = diagEnabled
+        self.diagOverride = diagOverride
+        self.diagLimit = diagLimit
+        refreshAutoLanguage()
+        applyLanguage()
+    }
+
+    /* Save As changes the extension: re-detect and reattach. */
+    func pathDidChange() {
+        refreshAutoLanguage()
+        applyLanguage()
+    }
+
+    private func refreshAutoLanguage() {
+        guard let doc = doc else { return }
+        autoLanguage = Self.detectLanguage(path: path, doc: doc,
+                                           isBinary: file?.pointee.is_binary ?? false)
+    }
+
+    private func effectiveLanguage() -> BrdLang {
+        guard syntaxEnabled else { return BRD_LANG_NONE }
+        if let value = syntaxOverride {
+            if value <= 0 { return BRD_LANG_NONE }
+            return BrdLang(UInt32(value))
+        }
+        return autoLanguage
+    }
+
+    private func applyLanguage() {
+        guard let doc = doc else { return }
+        let lang = effectiveLanguage()
+        language = lang
+        _ = brd_lex_attach(doc, lang)
+        guard diagAllowed(for: lang) else {
+            brd_diag_detach(doc)
+            return
+        }
+        _ = brd_diag_attach_limit(doc, Self.diagLang(for: lang),
+                                  Self.diagMode(for: lang, path: path),
+                                  diagLimit)
+    }
+
+    private func diagAllowed(for lang: BrdLang) -> Bool {
+        if diagOverride == 2 { return false }
+        if diagOverride != 1 && !diagEnabled { return false }
+        return brd_diag_supports(Self.diagLang(for: lang))
+    }
+
+    private static let headLines = 16
+    private static let headCap = 4096
+
+    private static func detectLanguage(path: String?,
+                                       doc: UnsafeMutablePointer<BrdDoc>,
+                                       isBinary: Bool) -> BrdLang {
+        if isBinary { return BRD_LANG_NONE }
+        var head: [UInt8] = []
+        let rows = min(Int(doc.pointee.line_count), headLines)
+        for r in 0..<rows {
+            let lb = brd_doc_line_bytes(doc, Int32(r))
+            guard let ptr = lb.ptr else { continue }
+            let take = min(Int(lb.len), headCap - head.count)
+            if take > 0 {
+                head.append(contentsOf:
+                    UnsafeBufferPointer(start: ptr, count: take))
+            }
+            if r + 1 < rows && head.count < headCap { head.append(0x0A) }
+            if head.count >= headCap { break }
+        }
+        return head.withUnsafeBufferPointer { buffer in
+            let raw = buffer.baseAddress
+            func detect(_ pathPtr: UnsafePointer<CChar>?) -> BrdLang {
+                guard let raw = raw else {
+                    return brd_lang_detect(pathPtr, nil, 0)
+                }
+                return raw.withMemoryRebound(to: CChar.self,
+                                             capacity: buffer.count) {
+                    brd_lang_detect(pathPtr, $0, buffer.count)
+                }
+            }
+            if let path = path, !path.isEmpty {
+                return path.withCString { detect($0) }
+            }
+            return detect(nil)
+        }
+    }
+
+    private static func diagLang(for lang: BrdLang) -> BrdDiagLang {
+        if lang == BRD_LANG_JSON { return BRD_DIAG_JSON }
+        if lang == BRD_LANG_HTML { return BRD_DIAG_HTML }
+        if lang == BRD_LANG_XML { return BRD_DIAG_XML }
+        if lang == BRD_LANG_CSS { return BRD_DIAG_CSS }
+        if lang == BRD_LANG_CSV || lang == BRD_LANG_SCSV
+            || lang == BRD_LANG_TSV {
+            return BRD_DIAG_CSV
+        }
+        return BRD_DIAG_NONE
+    }
+
+    private static func diagMode(for lang: BrdLang, path: String?) -> UInt32 {
+        if lang == BRD_LANG_JSON { return jsonMode(path).rawValue }
+        if lang == BRD_LANG_SCSV { return BRD_DIAG_CSV_SEMICOLON.rawValue }
+        if lang == BRD_LANG_TSV { return BRD_DIAG_CSV_TAB.rawValue }
+        if lang == BRD_LANG_CSV { return BRD_DIAG_CSV_COMMA.rawValue }
+        return 0
+    }
+
+    private static func jsonMode(_ path: String?) -> BrdDiagJsonMode {
+        guard let path = path else { return BRD_DIAG_JSON_STRICT }
+        let name = (path as NSString).lastPathComponent.lowercased()
+        let ext = (path as NSString).pathExtension.lowercased()
+        if ext == "jsonc" || ext == "code-workspace" {
+            return BRD_DIAG_JSONC
+        }
+        if ext == "jsonl" { return BRD_DIAG_JSONL }
+        switch name {
+        case "tsconfig.json", "jsconfig.json", "settings.json",
+             "tasks.json", "launch.json":
+            return BRD_DIAG_JSONC
+        default:
+            return BRD_DIAG_JSON_STRICT
+        }
+    }
     var eolSummary: String {
         guard let doc = doc else { return "" }
         if doc.pointee.is_mixed_eol { return "Mixed" }
@@ -90,6 +232,7 @@ final class MacSession {
         }
         path = target
         state?.noteSaved()
+        pathDidChange()
         return stats
     }
 }

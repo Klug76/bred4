@@ -422,6 +422,30 @@ extension EditState {
         brd_view_set_stream(&view, row, Int32(start), row, Int32(end))
     }
 
+    /* F8/Shift+F8: put the selection on the span reported by brd_diag_next
+     * and leave the caret at its end, like the Win32 search command. */
+    @discardableResult
+    func goToDiagnostic(backward: Bool) -> BrdDiagSpan? {
+        var span = BrdDiagSpan()
+        let dir: Int32 = backward ? -1 : 1
+        guard brd_diag_next(doc, view.caret_row,
+                            UInt32(max(0, view.caret_col)), dir, &span)
+        else { return nil }
+        dropBlock()
+        brd_view_clear_selection(&view)
+        let row = Int32(span.row)
+        let len = brd_doc_line_len(doc, row)
+        let start = min(span.start, len)
+        var end = span.end > start ? span.end : start + 1
+        if end > len { end = len }
+        anchorRow = row
+        anchorCol = Int32(start)
+        view.caret_affinity = 0
+        setCaret(row: row, col: UInt32(end), updateGoal: true)
+        brd_view_set_stream(&view, row, Int32(start), row, Int32(end))
+        return span
+    }
+
     /* One same-line replacement as its own history entry. The caret lands
      * after the replacement so the next search advances. */
     @discardableResult

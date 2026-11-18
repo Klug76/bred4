@@ -12,6 +12,13 @@ struct MacSettings {
     var fontPt: Int32 = 13
     var theme: Int32 = 0     /* 0 system, 1 light, 2 dark */
     var vspaceOverrides: [String: Bool] = [:]
+    var syntaxEnabled = true
+    var diagnosticsEnabled = true
+    var diagTips = true
+    /* Extension -> BrdLang raw value; 0 disables, absent means auto. */
+    var syntaxOverrides: [String: Int32] = [:]
+    /* Extension -> 0 default, 1 on, 2 off. */
+    var diagOverrides: [String: Int32] = [:]
 }
 
 final class SettingsStore {
@@ -67,9 +74,64 @@ final class SettingsStore {
         update { $0.vspaceOverrides[key] = on }
     }
 
+    static func extensionKey(forPath path: String?) -> String {
+        extKey(forPath: path)
+    }
+
+    func syntaxValue(forPath path: String?) -> Int32? {
+        syntaxValue(forExtension: Self.extKey(forPath: path))
+    }
+
+    func syntaxValue(forExtension ext: String) -> Int32? {
+        values.syntaxOverrides[ext]
+    }
+
+    func setSyntax(_ value: Int32?, forPath path: String?) {
+        setSyntax(value, forExtension: Self.extKey(forPath: path))
+    }
+
+    func setSyntax(_ value: Int32?, forExtension ext: String) {
+        update {
+            if let value = value {
+                $0.syntaxOverrides[ext] = value
+            } else {
+                $0.syntaxOverrides.removeValue(forKey: ext)
+            }
+        }
+    }
+
+    func diagValue(forPath path: String?) -> Int32 {
+        diagValue(forExtension: Self.extKey(forPath: path))
+    }
+
+    func diagValue(forExtension ext: String) -> Int32 {
+        values.diagOverrides[ext] ?? 0
+    }
+
+    func setDiag(_ value: Int32, forPath path: String?) {
+        setDiag(value, forExtension: Self.extKey(forPath: path))
+    }
+
+    func setDiag(_ value: Int32, forExtension ext: String) {
+        update {
+            if value == 0 {
+                $0.diagOverrides.removeValue(forKey: ext)
+            } else {
+                $0.diagOverrides[ext] = value
+            }
+        }
+    }
+
     private func clamp() {
         values.fontPt = min(max(values.fontPt, 6), 72)
         values.theme = min(max(values.theme, 0), 2)
+        let langMax = Int32(BRD_LANG_COUNT.rawValue)
+        values.syntaxOverrides = values.syntaxOverrides.filter {
+            $0.value >= 0 && $0.value < langMax
+        }
+        values.diagOverrides = values.diagOverrides.filter {
+            $0.value >= 0 && $0.value <= 2
+        }
     }
 
     private func load() {
@@ -92,6 +154,14 @@ final class SettingsStore {
                 values.vspaceOverrides[String(name.dropFirst(7))] = value != 0
                 continue
             }
+            if name.hasPrefix("syntax.") {
+                values.syntaxOverrides[String(name.dropFirst(7))] = value
+                continue
+            }
+            if name.hasPrefix("diag.") {
+                values.diagOverrides[String(name.dropFirst(5))] = value
+                continue
+            }
             switch name {
             case "line_numbers": values.lineNumbers = value != 0
             case "invisibles": values.invisibles = value != 0
@@ -99,6 +169,9 @@ final class SettingsStore {
             case "wrap": values.wrap = value != 0
             case "font_pt": values.fontPt = value
             case "theme": values.theme = value
+            case "syntax": values.syntaxEnabled = value != 0
+            case "diagnostics": values.diagnosticsEnabled = value != 0
+            case "diag_tips": values.diagTips = value != 0
             default: break
             }
         }
@@ -122,6 +195,21 @@ final class SettingsStore {
                 ("vspace." + ext).withCString {
                     brd_ini_w_key_i32(&writer, $0, on ? 1 : 0)
                 }
+            }
+        }
+        brd_ini_w_section(&writer, "syntax")
+        brd_ini_w_key_i32(&writer, "syntax", values.syntaxEnabled ? 1 : 0)
+        brd_ini_w_key_i32(&writer, "diagnostics",
+                         values.diagnosticsEnabled ? 1 : 0)
+        brd_ini_w_key_i32(&writer, "diag_tips", values.diagTips ? 1 : 0)
+        for (ext, lang) in values.syntaxOverrides.sorted(by: { $0.key < $1.key }) {
+            ("syntax." + ext).withCString {
+                brd_ini_w_key_i32(&writer, $0, lang)
+            }
+        }
+        for (ext, mode) in values.diagOverrides.sorted(by: { $0.key < $1.key }) {
+            ("diag." + ext).withCString {
+                brd_ini_w_key_i32(&writer, $0, mode)
             }
         }
         var len = 0

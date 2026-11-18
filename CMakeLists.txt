@@ -218,6 +218,7 @@ if (BRED4_MAC_SWIFT)
     src/platform/mac/app/MacSession.swift
     src/platform/mac/app/MruStore.swift
     src/platform/mac/app/SettingsStore.swift
+    src/platform/mac/app/SettingsWindow.swift
     src/platform/mac/edit/EditView.swift
     src/platform/mac/edit/StatusBarView.swift
     src/platform/mac/edit/EditState.swift
@@ -232,6 +233,7 @@ if (BRED4_MAC_SWIFT)
     src/platform/mac/edit/FindController.swift
     src/platform/mac/render/GridMetrics.swift
     src/platform/mac/render/RowSource.swift
+    src/platform/mac/render/RowCache.swift
     src/platform/mac/render/RowPainter.swift
     src/platform/mac/io/DocLoader.swift
     tests/posix_vmem.c)
@@ -279,6 +281,7 @@ if (BRED4_MAC_SWIFT)
       src/platform/mac/edit/FindController.swift
       src/platform/mac/render/GridMetrics.swift
       src/platform/mac/render/RowSource.swift
+      src/platform/mac/render/RowCache.swift
       src/platform/mac/render/RowPainter.swift
       tests/posix_vmem.c)
     target_include_directories(${name} PRIVATE
