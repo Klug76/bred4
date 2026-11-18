@@ -1621,27 +1621,70 @@ final class EditState {
                          newBytes: [])
     }
 
-    private func collapseAxisToCaret() {
-        let row = view.caret_row
-        let cell = view.caret_cell >= 0 ? view.caret_cell : caretCell()
-        brd_view_clear_selection(&view)
-        blockStarted = false
-        if view.vspace && !wrapEnabled {
-            _ = setCaretCell(row: row, cell: cell, byteCol: -1,
-                             updateGoal: true)
-        } else {
-            setCaret(row: row, col: blockColOfCell(row: row, cell: cell),
-                     updateGoal: true)
+    private func axisBackspaceJoin() -> Bool {
+        let r0 = view.blk_r0
+        let r1 = view.blk_r1
+        var mrow = view.caret_row
+        var mcol = view.caret_col
+        openGroup()
+        var row = r1
+        while row >= r0 {
+            if row > 0 {
+                var ei = BrdEditInfo()
+                var newRow = row
+                var newCol: Int32 = 0
+                if brd_doc_backspace(doc, row, 0, 1, &ei,
+                                     &newRow, &newCol) {
+                    noteEdit(ei)
+                    brd_view_apply_edit_point(&view, &ei, &mrow, &mcol)
+                }
+            }
+            if row == 0 { break }
+            row -= 1
         }
+        brd_view_clear_selection(&view)
+        setCaret(row: max(0, mrow), col: UInt32(max(0, mcol)),
+                 updateGoal: true)
+        closeReplaceGroup()
+        var post = captureSnapshot()
+        brd_doc_group_post_sel(doc, &post)
+        return true
+    }
+
+    private func axisDeleteJoin() -> Bool {
+        let r0 = view.blk_r0
+        let r1 = view.blk_r1
+        let cell = view.blk_c0
+        var mrow = view.caret_row
+        var mcol = view.caret_col
+        openGroup()
+        var row = r1
+        while row >= r0 {
+            let cells = lineCells(row)
+            if cell >= cells && row < lineCount - 1 {
+                let len = Int32(brd_doc_line_len(doc, row))
+                var ei = BrdEditInfo()
+                if brd_doc_delete_fwd(doc, row, len, 1, &ei) {
+                    noteEdit(ei)
+                    brd_view_apply_edit_point(&view, &ei, &mrow, &mcol)
+                }
+            }
+            if row == 0 { break }
+            row -= 1
+        }
+        brd_view_clear_selection(&view)
+        setCaret(row: max(0, mrow), col: UInt32(max(0, mcol)),
+                 updateGoal: true)
+        closeReplaceGroup()
+        var post = captureSnapshot()
+        brd_doc_group_post_sel(doc, &post)
+        return true
     }
 
     private func axisBackspace() -> Bool {
         guard blockIsAxis() else { return false }
         let cell = view.blk_c0
-        if cell <= 0 {
-            collapseAxisToCaret()
-            return backspace()
-        }
+        if cell <= 0 { return axisBackspaceJoin() }
         let target = cell - 1
         var spans: [BlockSpan] = []
         var row = view.blk_r0
@@ -1677,10 +1720,7 @@ final class EditState {
     private func axisDelete() -> Bool {
         guard blockIsAxis() else { return false }
         let cell = view.blk_c0
-        if cell >= lineCells(view.caret_row) {
-            collapseAxisToCaret()
-            return deleteForward()
-        }
+        if cell >= lineCells(view.caret_row) { return axisDeleteJoin() }
         var spans: [BlockSpan] = []
         var row = view.blk_r0
         while row <= view.blk_r1 {
