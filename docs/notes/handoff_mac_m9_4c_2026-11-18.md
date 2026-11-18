@@ -49,9 +49,15 @@ Tab/Shift+Tab (порт `indent_lines`). Windows-линия не затрону�
   (spaces/tabs, середина, внутри отступа, whitespace-only, пустая строка,
   selection, undo, wrap на короткой и длинной строке, sibling) и smart Tab
   (indent/outdent выделения, outdent строки, no-op, undo, wrap).
-- **Не проверено.** Живая GUI-приёмка ⌘C/⌘X/⌘V, меню и Enter/Tab в окне —
-  запуск GUI только по явному разрешению автора. `NSPasteboard` в
-  headless-тестах не трогается.
+- **GUI-приёмка (18.11, временный `.app`, CUA).** Copy `plain` → `pbpaste`;
+  cut удалил слово и вернулся Undo; paste в конец строки и многострочный
+  внешний буфер `X\nY\nZ` с правильным хвостом; автоиндент таб/пробелы;
+  Tab/Shift+Tab по выделению и текущей строке; Edit-меню: Cut/Copy
+  disabled без выделения и enabled с ним, Paste выполнил вставку; Save
+  disabled после сохранения. Приёмка нашла дефект: Shift+Tab приходит как
+  `NSBackTabCharacter` (0x19), `keyDown` ждал 0x09 — добавлен `case 0x19`,
+  после пересборки проверено живьём. `NSPasteboard` в headless-тестах не
+  трогается.
 
 ## 1. Инварианты (переносимые без изменений)
 
@@ -111,9 +117,6 @@ Tab/Shift+Tab (порт `indent_lines`). Windows-линия не затрону�
 
 **Ближайшее:**
 
-- **GUI-приёмка M9.4c** (за автором): ⌘C/⌘X/⌘V и Edit-меню, cut без
-  выделения выключен, paste многострочного/CRLF, undo одной записью,
-  Enter-автоиндент, Tab/Shift+Tab, split-панели.
 - **Решение по M9.4d:** block selection, overwrite mode, virtual space,
   intra-tab Enter, колоночный clipboard (MSDEV/vscode) — меняют модель
   выделения/каретки, нужна отдельная волна и GUI-приёмка.
@@ -150,7 +153,8 @@ ctest --test-dir build -LE perf --output-on-failure --no-tests=error
 
 ## 6. Git
 
-Ветка `main`, дерево чистое, синхрон с origin. Коммит M9.4c — `c4833a2`
-(после rebase на Windows-коммиты `cf7381e`, `b9f1a4b`). Mac-работа
+Ветка `main`, дерево чистое, синхрон с origin. Коммиты M9.4c — `c4833a2`
+(реализация) и следующий коммит этапа (фикс Shift+Tab, журнал GUI,
+handoff); rebase сделан на Windows-коммиты `cf7381e`, `b9f1a4b`. Mac-работа
 аддитивна: правки только в своих каталогах, своей секции CMake и
 `memo/*macos*`; Windows-линия продолжается без конфликтов.
