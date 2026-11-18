@@ -185,11 +185,15 @@ ctest --test-dir build -LE perf --output-on-failure --no-tests=error
 
 GUI-запуск — только автором: `build/bred4_mac <file>`.
 
-**Грабли сборки:** флейк `error: cannotResolveTempPath(<target>-1.swiftmodule)`
-участился (Swift 6.0.2 + Ninja + CMake, incremental + `-output-file-map`);
-лечится удалением `build/CMakeFiles/<target>.dir/Debug/<target>.priors` и
-отдельной сборкой таргета, при залипании — `--clean-first`. Поиск по
-строке ошибки в интернете ничего не дал.
+**Грабли сборки — решено.** Флейк `error: cannotResolveTempPath(<target>-1.swiftmodule)`
+был следствием политики CMP0157 в OLD: CMake склеивал компиляцию и
+линковку в один `swiftc -emit-executable -incremental` вызов, а `.priors`
+переживал запуски. Теперь `cmake_policy(SET CMP0157 NEW)` до `project()`;
+режим задаёт `CMAKE_Swift_COMPILATION_MODE` (Debug — incremental, Release —
+wholemodule), компиляция (`-c ... -output-file-map`) и линковка разделены.
+Старые `-incremental/-wmo` из `CMAKE_Swift_FLAGS_*` снимаются в CMakeLists.
+Проверено: все шесть Swift-таргетов в одной сборке, инкрементальная
+пересборка, fresh out-of-tree build и ctest 40/40.
 
 **GUI-приёмка через Computer Use:** см. предыдущий handoff; ограничения
 CUA (модификаторы, координатные клики, AX-меню) не изменились.

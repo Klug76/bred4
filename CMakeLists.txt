@@ -1,4 +1,11 @@
 cmake_minimum_required(VERSION 3.28)
+# CMP0157 NEW: let Swift_COMPILATION_MODE choose the mode and keep the
+# compile and link steps separate; the OLD single-driver -emit-executable
+# form intermittently leaves a temporary swiftmodule the linker cannot
+# resolve (cannotResolveTempPath). Guarded: CMake < 3.29 stays OLD.
+if (POLICY CMP0157)
+  cmake_policy(SET CMP0157 NEW)
+endif()
 project(bred4 C CXX)
 
 # macOS GUI line (M9): the Swift platform layer builds only under the Ninja
@@ -7,6 +14,25 @@ set(BRED4_MAC_SWIFT OFF)
 if (APPLE AND CMAKE_GENERATOR STREQUAL "Ninja")
   enable_language(Swift)
   set(BRED4_MAC_SWIFT ON)
+  # CMP0157 NEW: the mode flags live in the compilation-mode property, not
+  # in the per-configuration flags. Keep debug rebuilds incremental and
+  # release whole-module, as the old policy did.
+  if (CMAKE_BUILD_TYPE STREQUAL "Debug" OR CMAKE_BUILD_TYPE STREQUAL "")
+    set(CMAKE_Swift_COMPILATION_MODE incremental)
+  else()
+    set(CMAKE_Swift_COMPILATION_MODE wholemodule)
+  endif()
+  # Build directories configured before the policy switch still carry the
+  # old -incremental/-wmo copies; strip them so the mode is not duplicated
+  # and the link step does not warn.
+  string(REPLACE "-incremental" "" CMAKE_Swift_FLAGS_DEBUG
+         "${CMAKE_Swift_FLAGS_DEBUG}")
+  string(REPLACE "-wmo" "" CMAKE_Swift_FLAGS_RELEASE
+         "${CMAKE_Swift_FLAGS_RELEASE}")
+  string(REPLACE "-wmo" "" CMAKE_Swift_FLAGS_MINSIZEREL
+         "${CMAKE_Swift_FLAGS_MINSIZEREL}")
+  string(REPLACE "-wmo" "" CMAKE_Swift_FLAGS_RELWITHDEBINFO
+         "${CMAKE_Swift_FLAGS_RELWITHDEBINFO}")
 endif()
 
 set(CMAKE_C_STANDARD 17)
