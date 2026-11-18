@@ -909,6 +909,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         editMenu.addItem(NSMenuItem(title: "Paste",
                                     action: #selector(EditView.paste(_:)),
                                     keyEquivalent: "v"))
+        let pastePlain = NSMenuItem(title: "Paste as Plain Text",
+                                    action: #selector(EditView.pastePlain(_:)),
+                                    keyEquivalent: "v")
+        pastePlain.keyEquivalentModifierMask = [.command, .shift]
+        editMenu.addItem(pastePlain)
         let overwrite = NSMenuItem(title: "Overwrite Mode",
                                    action: #selector(EditView.toggleOverwrite(_:)),
                                    keyEquivalent: "o")

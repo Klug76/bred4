@@ -39,6 +39,7 @@ final class EditView: NSView, NSMenuItemValidation {
     private var sealTimer: Timer?
     private var scanTimer: Timer?
     private var caretVisible = true
+    private var blockDrag = false
 
     init(frame: NSRect, session: MacSession, state: EditState? = nil,
          fontSize: CGFloat = 13, lineNumbers: Bool = true,
@@ -275,6 +276,40 @@ final class EditView: NSView, NSMenuItemValidation {
             }
         }
 
+        if state.view.has_selection
+            && state.view.sel_mode == BRD_SEL_BLOCK && !state.wrapEnabled {
+            let row0 = max(first, Int(state.view.blk_r0))
+            let row1 = min(last, Int(state.view.blk_r1) + 1)
+            if row0 < row1 && state.view.blk_c1 > state.view.blk_c0 {
+                for row in row0..<row1 {
+                    selection.append(EditGeometry.selectionRect(
+                        row: row, cell0: Int(state.view.blk_c0),
+                        cell1: Int(state.view.blk_c1), metrics: metrics,
+                        hScroll: Int(state.view.h_scroll), viewPxH: pxH,
+                        screenRow: row - first, gutter: gutter))
+                }
+            }
+        }
+
+        var axisCarets: [CGRect] = []
+        if state.view.has_selection
+            && state.view.sel_mode == BRD_SEL_BLOCK
+            && !state.wrapEnabled
+            && state.view.blk_c0 == state.view.blk_c1
+            && state.view.blk_r0 < state.view.blk_r1 {
+            let row0 = max(first, Int(state.view.blk_r0))
+            let row1 = min(last, Int(state.view.blk_r1) + 1)
+            if row0 < row1 {
+                for row in row0..<row1 {
+                    axisCarets.append(EditGeometry.caretRect(
+                        row: row, cell: Int(state.view.blk_c0),
+                        metrics: metrics, hScroll: Int(state.view.h_scroll),
+                        vScroll: first, viewPxH: pxH, width: 2 * scale,
+                        gutter: gutter))
+                }
+            }
+        }
+
         let findRects = matchRects(state: state, doc: doc, first: first,
                                    last: last, gutter: gutter, pxH: pxH)
         let matchRects = findRects.matches
@@ -316,6 +351,7 @@ final class EditView: NSView, NSMenuItemValidation {
                         rows: rows, theme: currentTheme(),
                         viewPxW: pxW, viewPxH: pxH,
                         selection: selection, caret: caret,
+                        axisCarets: axisCarets,
                         matches: matchRects, currentMatch: currentRect,
                         gutter: gutter,
                         visibleRows: vp.rows,
@@ -802,7 +838,9 @@ final class EditView: NSView, NSMenuItemValidation {
                                   vp: (rows: Int, cells: Int, gutter: CGFloat)) -> Bool {
         switch scalar {
         case NSLeftArrowFunctionKey:
-            if flags.contains(.option) {
+            if flags.contains(.option) && extend {
+                state.blockMove(.left)
+            } else if flags.contains(.option) {
                 state.move(.wordLeft, extend: extend, visibleRows: vp.rows,
                            visibleCells: vp.cells)
             } else if flags.contains(.command) {
@@ -813,7 +851,9 @@ final class EditView: NSView, NSMenuItemValidation {
                            visibleCells: vp.cells)
             }
         case NSRightArrowFunctionKey:
-            if flags.contains(.option) {
+            if flags.contains(.option) && extend {
+                state.blockMove(.right)
+            } else if flags.contains(.option) {
                 state.move(.wordRight, extend: extend, visibleRows: vp.rows,
                            visibleCells: vp.cells)
             } else if flags.contains(.command) {
@@ -827,6 +867,8 @@ final class EditView: NSView, NSMenuItemValidation {
             if flags.contains(.command) {
                 state.move(.documentStart, extend: extend, visibleRows: vp.rows,
                            visibleCells: vp.cells)
+            } else if flags.contains(.option) && extend {
+                state.blockMove(.lineUp)
             } else if flags.contains(.option) {
                 state.move(.pageUp, extend: extend, visibleRows: vp.rows,
                            visibleCells: vp.cells)
@@ -838,6 +880,8 @@ final class EditView: NSView, NSMenuItemValidation {
             if flags.contains(.command) {
                 state.move(.documentEnd, extend: extend, visibleRows: vp.rows,
                            visibleCells: vp.cells)
+            } else if flags.contains(.option) && extend {
+                state.blockMove(.lineDown)
             } else if flags.contains(.option) {
                 state.move(.pageDown, extend: extend, visibleRows: vp.rows,
                            visibleCells: vp.cells)
@@ -846,11 +890,19 @@ final class EditView: NSView, NSMenuItemValidation {
                            visibleCells: vp.cells)
             }
         case NSHomeFunctionKey:
-            state.move(.lineStart, extend: extend, visibleRows: vp.rows,
-                       visibleCells: vp.cells)
+            if state.isBlockAxis {
+                state.axisHome()
+            } else {
+                state.move(.lineStart, extend: extend, visibleRows: vp.rows,
+                           visibleCells: vp.cells)
+            }
         case NSEndFunctionKey:
-            state.move(.lineEnd, extend: extend, visibleRows: vp.rows,
-                       visibleCells: vp.cells)
+            if state.isBlockAxis {
+                state.axisEnd()
+            } else {
+                state.move(.lineEnd, extend: extend, visibleRows: vp.rows,
+                           visibleCells: vp.cells)
+            }
         case NSPageUpFunctionKey:
             state.move(.pageUp, extend: extend, visibleRows: vp.rows,
                        visibleCells: vp.cells)
@@ -875,7 +927,10 @@ final class EditView: NSView, NSMenuItemValidation {
         }
         if isLetter(event, "c", ansiCode: 8) { return performCopy() }
         if isLetter(event, "x", ansiCode: 7) { return performCut() }
-        if isLetter(event, "v", ansiCode: 9) { return performPaste() }
+        if isLetter(event, "v", ansiCode: 9) {
+            return flags.contains(.shift) ? performPaste(forcePlain: true)
+                                          : performPaste()
+        }
         return false
     }
 
@@ -890,7 +945,10 @@ final class EditView: NSView, NSMenuItemValidation {
         }
         if isLetter(event, "c", ansiCode: 8) { return performCopy() }
         if isLetter(event, "x", ansiCode: 7) { return performCut() }
-        if isLetter(event, "v", ansiCode: 9) { return performPaste() }
+        if isLetter(event, "v", ansiCode: 9) {
+            return flags.contains(.shift) ? performPaste(forcePlain: true)
+                                          : performPaste()
+        }
         return false
     }
 
@@ -908,32 +966,57 @@ final class EditView: NSView, NSMenuItemValidation {
 
     /* MARK: - Clipboard */
 
-    private func writePasteboard(_ text: String) -> Bool {
+    private static let vscodeType =
+        NSPasteboard.PasteboardType("vscode-editor-data")
+
+    private func writePasteboard(_ text: String, block: Bool) -> Bool {
         let pb = NSPasteboard.general
         pb.clearContents()
-        return pb.setString(text, forType: .string)
+        guard pb.setString(text, forType: .string) else { return false }
+        if block {
+            let rows = text.components(separatedBy: "\n")
+            let json: [String: Any] = [
+                "version": 1,
+                "isFromEmptySelection": false,
+                "isBlock": true,
+                "multicursorText": rows,
+                "mode": NSNull(),
+            ]
+            if let data = try? JSONSerialization.data(withJSONObject: json),
+               let str = String(data: data, encoding: .utf8) {
+                _ = pb.setString(str, forType: Self.vscodeType)
+            }
+        }
+        return true
     }
 
     private func performCopy() -> Bool {
-        guard let state = state, let text = state.selectedText() else {
-            return false
-        }
-        return writePasteboard(text)
+        guard let state = state, state.canCopy,
+              let text = state.selectedText() else { return false }
+        return writePasteboard(text, block: state.view.sel_mode == BRD_SEL_BLOCK)
     }
 
     private func performCut() -> Bool {
-        guard let state = state, let text = state.selectedText() else {
-            return false
-        }
-        guard writePasteboard(text) else { return false }
+        guard let state = state, state.canCopy,
+              let text = state.selectedText() else { return false }
+        let block = state.view.sel_mode == BRD_SEL_BLOCK
+        guard writePasteboard(text, block: block) else { return false }
         return state.deleteSelection()
     }
 
-    private func performPaste() -> Bool {
+    private func performPaste(forcePlain: Bool = false) -> Bool {
+        let pb = NSPasteboard.general
         guard let state = state,
-              let text = NSPasteboard.general.string(forType: .string)
-        else { return false }
-        return state.pasteText(text)
+              let text = pb.string(forType: .string) else { return false }
+        var column = false
+        if !forcePlain, let json = pb.string(forType: Self.vscodeType),
+           let data = json.data(using: .utf8),
+           let obj = try? JSONSerialization.jsonObject(with: data)
+               as? [String: Any],
+           obj["isBlock"] as? Bool == true {
+            column = true
+        }
+        return state.pasteText(text, column: column, forceFull: forcePlain)
     }
 
     /* MARK: - Menu commands */
@@ -969,6 +1052,12 @@ final class EditView: NSView, NSMenuItemValidation {
         if let state = state, performPaste() { afterCommand(state) }
     }
 
+    @objc func pastePlain(_ sender: Any?) {
+        if let state = state, performPaste(forcePlain: true) {
+            afterCommand(state)
+        }
+    }
+
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         guard let state = state else { return false }
         if menuItem.action == #selector(undo(_:)) { return state.canUndo }
@@ -976,9 +1065,10 @@ final class EditView: NSView, NSMenuItemValidation {
         if menuItem.action == #selector(selectAll(_:)) { return true }
         if menuItem.action == #selector(copy(_:))
             || menuItem.action == #selector(cut(_:)) {
-            return state.hasSelection
+            return state.canCopy
         }
-        if menuItem.action == #selector(paste(_:)) {
+        if menuItem.action == #selector(paste(_:))
+            || menuItem.action == #selector(pastePlain(_:)) {
             return NSPasteboard.general.string(forType: .string) != nil
         }
         if menuItem.action == #selector(toggleOverwrite(_:)) {
@@ -1040,9 +1130,15 @@ final class EditView: NSView, NSMenuItemValidation {
         onFocus?(self)
         guard let state = state else { return }
         let p = pointCell(event)
-        if event.modifierFlags.contains(.shift) {
+        let flags = event.modifierFlags
+        if flags.contains(.option) && !state.wrapEnabled {
+            blockDrag = true
+            state.beginBlock(row: p.row, cell: p.cell)
+        } else if flags.contains(.shift) {
+            blockDrag = state.view.sel_mode == BRD_SEL_BLOCK
             state.shiftClick(row: p.row, cell: p.cell)
         } else {
+            blockDrag = false
             state.click(row: p.row, cell: p.cell)
         }
         let vp = viewport()
@@ -1059,7 +1155,13 @@ final class EditView: NSView, NSMenuItemValidation {
         let p = pointCell(event)
         let row = min(max(0, p.row), max(0, state.lineCount - 1))
         let cell = max(0, p.cell)
-        state.dragTo(row: row, cell: cell)
+        if blockDrag {
+            if !state.extendBlock(row: row, cell: cell) {
+                state.dragTo(row: row, cell: cell)
+            }
+        } else {
+            state.dragTo(row: row, cell: cell)
+        }
         updateStatus()
         needsDisplay = true
     }

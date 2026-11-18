@@ -31,6 +31,9 @@ final class EditState {
 
     private var anchorRow: Int32 = 0
     private var anchorCol: Int32 = 0
+    private var blockAnchorRow: Int32 = 0
+    private var blockAnchorCell: Int32 = 0
+    private var blockStarted = false
     private var goalCell: Int32 = 0
 
     /* Viewport in cells/rows, refreshed by the view. Movement and the
@@ -174,6 +177,7 @@ final class EditState {
      * and the background scan refine. */
     func setWrap(_ on: Bool) {
         guard on != wrapEnabled else { return }
+        if on { dropBlock() }
         if on && view.vspace && view.caret_cell >= 0 {
             setCaret(row: view.caret_row,
                      col: UInt32(max(0, view.caret_col)), updateGoal: true)
@@ -433,7 +437,8 @@ final class EditState {
      * while vspace is on; past EOL it becomes a virtual position. */
     @discardableResult
     private func setCaretCell(row: Int32, cell: Int32, byteCol: Int32,
-                              updateGoal: Bool) -> Bool {
+                              updateGoal: Bool,
+                              forceCell: Bool = false) -> Bool {
         let last = max(0, lineCount - 1)
         let r = min(max(0, row), last)
         let len = Int32(brd_doc_line_len(doc, r))
@@ -450,7 +455,7 @@ final class EditState {
             cells = c
         }
 
-        let keepCell = view.vspace && !wrapEnabled
+        let keepCell = (view.vspace || forceCell) && !wrapEnabled
         if c < cells {
             if !keepCell {
                 let col = (byteCol >= 0 && byteCol <= len)
@@ -491,6 +496,14 @@ final class EditState {
             setCaret(row: view.caret_row,
                      col: UInt32(max(0, view.caret_col)), updateGoal: true)
         }
+    }
+
+    var canCopy: Bool {
+        guard view.has_selection else { return false }
+        if view.sel_mode == BRD_SEL_BLOCK {
+            return view.blk_c1 > view.blk_c0
+        }
+        return true
     }
 
     var overwriteEnabled: Bool { view.overwrite }
@@ -620,6 +633,7 @@ final class EditState {
     func move(_ cmd: Move, extend: Bool, visibleRows: Int,
               visibleCells: Int = 0) -> Bool {
         syncWrap(widthCells: visibleCells, visibleRows: visibleRows)
+        if blockStarted || view.sel_mode == BRD_SEL_BLOCK { dropBlock() }
         if !extend && view.has_selection {
             let toStart: Bool
             switch cmd {
@@ -802,6 +816,7 @@ final class EditState {
 
     @discardableResult
     func click(row: Int32, cell: Int32) -> Bool {
+        if blockStarted || view.sel_mode == BRD_SEL_BLOCK { dropBlock() }
         placeCaret(scrollRow: row, cell: cell, updateGoal: true)
         brd_view_clear_selection(&view)
         anchorRow = view.caret_row
@@ -811,6 +826,9 @@ final class EditState {
 
     @discardableResult
     func shiftClick(row: Int32, cell: Int32) -> Bool {
+        if view.sel_mode == BRD_SEL_BLOCK {
+            return extendBlock(row: row, cell: cell)
+        }
         if !view.has_selection {
             anchorRow = view.caret_row
             anchorCol = view.caret_col
@@ -820,7 +838,10 @@ final class EditState {
 
     @discardableResult
     func dragTo(row: Int32, cell: Int32) -> Bool {
-        extendSelection(toRow: row, cell: cell)
+        if view.sel_mode == BRD_SEL_BLOCK {
+            return extendBlock(row: row, cell: cell)
+        }
+        return extendSelection(toRow: row, cell: cell)
     }
 
     @discardableResult
@@ -847,11 +868,115 @@ final class EditState {
         return true
     }
 
+    /* MARK: - Block selection */
+
+    private var blockActive: Bool {
+        view.sel_mode == BRD_SEL_BLOCK && view.has_selection
+    }
+
+    private func blockIsAxis() -> Bool {
+        blockActive && view.blk_c0 == view.blk_c1
+            && view.blk_r0 < view.blk_r1
+    }
+
+    /* Cell -> byte column without a whole-line walk (the same midpoint
+     * rule as brd_grid_col_of_cell, with the bounded scalar deciding the
+     * past-EOL case). */
+    private func blockColOfCell(row: Int32, cell: Int32) -> UInt32 {
+        if cell <= 0 { return 0 }
+        if let cells = lineCellsBounded(row), cell >= cells {
+            return brd_doc_line_len(doc, row)
+        }
+        var cl = BrdGridCluster()
+        guard brd_grid_cluster_at_cell(doc, row, cell, &cl) else {
+            return brd_doc_line_len(doc, row)
+        }
+        let first = Int32(cl.first_cell)
+        if 2 * (cell - first) < Int32(cl.cells) {
+            return cl.byte_off
+        }
+        return cl.byte_off + cl.byte_len
+    }
+
+    private func blockSetActive(row: Int32, cell: Int32) {
+        let last = max(0, lineCount - 1)
+        let r = min(max(0, row), last)
+        let c = max(0, cell)
+        _ = setCaretCell(row: r, cell: c, byteCol: -1,
+                         updateGoal: true, forceCell: true)
+        brd_view_set_block(&view, blockAnchorRow, blockAnchorCell, r, c)
+        if !view.has_selection {
+            /* A degenerate block is still a cell-first caret. */
+            view.sel_mode = BRD_SEL_NONE
+        }
+    }
+
+    /* Alt+Shift+arrows: start a block at the caret, then move its active
+     * corner by cells/rows. Under wrap the block is unavailable. */
+    @discardableResult
+    func blockMove(_ cmd: Move) -> Bool {
+        guard !wrapEnabled else { return false }
+        var row = view.caret_row
+        var cell = caretCell()
+        if !blockActive {
+            blockAnchorRow = row
+            blockAnchorCell = cell
+        }
+        blockStarted = true
+        switch cmd {
+        case .left: cell -= 1
+        case .right: cell += 1
+        case .lineUp: row -= 1
+        case .lineDown: row += 1
+        default: return false
+        }
+        blockSetActive(row: row, cell: cell)
+        return true
+    }
+
+    @discardableResult
+    func beginBlock(row: Int32, cell: Int32) -> Bool {
+        guard !wrapEnabled else { return false }
+        blockAnchorRow = min(max(0, row), max(0, lineCount - 1))
+        blockAnchorCell = max(0, cell)
+        blockStarted = true
+        blockSetActive(row: blockAnchorRow, cell: blockAnchorCell)
+        return true
+    }
+
+    @discardableResult
+    func extendBlock(row: Int32, cell: Int32) -> Bool {
+        guard blockActive || blockStarted else { return false }
+        blockSetActive(row: row, cell: cell)
+        return true
+    }
+
+    /* Leave BLOCK for a plain caret, keeping the active corner's cell
+     * when virtual space is on and clamping to the line otherwise. */
+    private func dropBlock() {
+        let wasBlock = view.sel_mode == BRD_SEL_BLOCK
+        blockStarted = false
+        guard wasBlock else { return }
+        let row = view.caret_row
+        let cell = view.caret_cell >= 0 ? view.caret_cell : caretCell()
+        brd_view_clear_selection(&view)
+        if view.vspace && !wrapEnabled {
+            _ = setCaretCell(row: row, cell: cell, byteCol: -1,
+                             updateGoal: true)
+        } else {
+            let col = blockColOfCell(row: row, cell: cell)
+            setCaret(row: row, col: col, updateGoal: true)
+        }
+    }
+
     /* MARK: - Clipboard */
 
     /* Stream selection as plain text: logical lines joined with "\n".
      * Internal byte escapes decode to U+FFFD; tabs stay tabs. */
     func selectedText() -> String? {
+        if view.has_selection && view.sel_mode == BRD_SEL_BLOCK {
+            return blockText()
+        }
         guard view.has_selection, view.sel_mode == BRD_SEL_STREAM else {
             return nil
         }
@@ -874,6 +999,819 @@ final class EditState {
         return out
     }
 
+    /* Block copy: cells [c0, c1) of every row. A full tab stays a tab;
+     * a tab or wide glyph cut by the rectangle turns into spaces. Short
+     * rows are padded only when virtual space is on. */
+    private func blockText() -> String? {
+        guard blockActive else { return nil }
+        let c0 = view.blk_c0
+        let c1 = view.blk_c1
+        if c1 <= c0 { return "" }
+        var rows: [String] = []
+        var row = view.blk_r0
+        while row <= view.blk_r1 {
+            rows.append(blockRowText(row: row, c0: c0, c1: c1))
+            row += 1
+        }
+        return rows.joined(separator: "\n")
+    }
+
+    private func blockRowText(row: Int32, c0: Int32, c1: Int32) -> String {
+        let startCell = max(0, c0)
+        let endCell = max(startCell, c1)
+        guard endCell > startCell else { return "" }
+        let cells = lineCells(row)
+        if startCell >= cells {
+            return view.vspace
+                ? String(repeating: " ", count: Int(endCell - startCell)) : ""
+        }
+        let stop = min(endCell, cells)
+        var out = [UInt8]()
+        out.reserveCapacity(Int(stop - startCell))
+
+        guard let deriv = brd_grid_ensure_map(doc, row, UInt32(startCell),
+                                              UInt32(max(1, stop - startCell))) else {
+            let lb = brd_doc_line_bytes(doc, row)
+            if let ptr = lb.ptr {
+                let b0 = brd_grid_col_of_cell(doc, row, startCell)
+                let b1 = brd_grid_col_of_cell(doc, row, stop)
+                if b1 > b0 {
+                    out.append(contentsOf:
+                        UnsafeBufferPointer(start: ptr + Int(b0),
+                                            count: Int(b1 - b0)))
+                }
+            }
+            if view.vspace && endCell > cells {
+                out.append(contentsOf: [UInt8](repeating: 0x20,
+                                               count: Int(endCell - cells)))
+            }
+            return String(decoding: out, as: UTF8.self)
+        }
+
+        let lb = brd_doc_line_bytes(doc, row)
+        var cell = startCell
+        if let clusters = deriv.pointee.clusters, let ptr = lb.ptr {
+            for i in 0..<Int(deriv.pointee.count) {
+                let cl = clusters[i]
+                let clStart = Int32(cl.first_cell)
+                let clEnd = clStart + Int32(cl.cells)
+                let cs = max(clStart, startCell)
+                let ce = min(clEnd, stop)
+                if ce <= cs { continue }
+                if cs == clStart && ce == clEnd {
+                    if cl.kind == UInt8(BRD_CLUSTER_TAB) {
+                        out.append(0x09)
+                    } else {
+                        out.append(contentsOf:
+                            UnsafeBufferPointer(start: ptr + Int(cl.byte_off),
+                                                count: Int(cl.byte_len)))
+                    }
+                } else {
+                    out.append(contentsOf: [UInt8](repeating: 0x20,
+                                                   count: Int(ce - cs)))
+                }
+                cell = ce
+            }
+        }
+        if cell < stop {
+            out.append(contentsOf: [UInt8](repeating: 0x20,
+                                           count: Int(stop - cell)))
+        }
+        if view.vspace && endCell > cells {
+            let from = max(cells, startCell)
+            if endCell > from {
+                out.append(contentsOf: [UInt8](repeating: 0x20,
+                                               count: Int(endCell - from)))
+            }
+        }
+        return String(decoding: out, as: UTF8.self)
+    }
+
+    private struct BlockSpan {
+        var row: Int32
+        var col: UInt32
+        var oldLen: UInt32
+        var newBytes: [UInt8]
+    }
+
+    private func blockSpaces(_ count: Int32) -> [UInt8] {
+        [UInt8](repeating: 0x20, count: Int(max(0, count)))
+    }
+
+    /* One row of a block replace/delete: keep bytes outside the rectangle,
+     * split an intersecting tab around the selected cells and never cut a
+     * wide glyph. */
+    private func blockRowSpan(row: Int32, c0: Int32, c1: Int32,
+                              replace: Bool, payload: [UInt8],
+                              spans: inout [BlockSpan]) -> Bool {
+        let known = lineCellsBounded(row)
+        let lineLen = brd_doc_line_len(doc, row)
+        if let cells = known, c0 >= cells {
+            guard replace && !payload.isEmpty else { return true }
+            var nb = blockSpaces(c0 - cells)
+            nb.append(contentsOf: payload)
+            spans.append(BlockSpan(row: row, col: lineLen, oldLen: 0,
+                                   newBytes: nb))
+            return true
+        }
+
+        let width = max(1, c1 - c0)
+        guard let deriv = brd_grid_ensure_map(doc, row, UInt32(max(0, c0)),
+                                              UInt32(width)) else {
+            return false
+        }
+        let lb = brd_doc_line_bytes(doc, row)
+        guard let ptr = lb.ptr, let clusters = deriv.pointee.clusters else {
+            return true
+        }
+
+        var nb = [UInt8]()
+        var haveSpan = false
+        var spanStart: UInt32 = 0
+        var spanEnd: UInt32 = 0
+        var payloadDone = false
+        var lastCellEnd = c0
+
+        for i in 0..<Int(deriv.pointee.count) {
+            let cl = clusters[i]
+            let clStart = Int32(cl.first_cell)
+            let clEnd = clStart + Int32(cl.cells)
+            if clStart >= c1 { break }
+            if let cells = known, clStart >= cells { break }
+            let cs = max(clStart, c0)
+            var ce = min(clEnd, c1)
+            if let cells = known, ce > cells { ce = cells }
+            if ce <= cs { continue }
+            let full = cs == clStart && ce == clEnd
+
+            if !haveSpan {
+                spanStart = cl.byte_off
+                haveSpan = true
+            }
+            spanEnd = cl.byte_off + cl.byte_len
+            lastCellEnd = ce
+
+            if cl.kind == UInt8(BRD_CLUSTER_TAB) {
+                nb.append(contentsOf: blockSpaces(cs - clStart))
+                if replace && !payloadDone {
+                    nb.append(contentsOf: payload)
+                    payloadDone = true
+                }
+                nb.append(contentsOf: blockSpaces(clEnd - ce))
+            } else if cl.cells > 1 && !full {
+                nb.append(contentsOf:
+                    UnsafeBufferPointer(start: ptr + Int(cl.byte_off),
+                                        count: Int(cl.byte_len)))
+            } else if replace && !payloadDone {
+                nb.append(contentsOf: payload)
+                payloadDone = true
+            }
+        }
+
+        if replace && !payloadDone {
+            let pastEol: Bool
+            if let cells = known {
+                pastEol = c1 > cells
+            } else {
+                pastEol = haveSpan && spanEnd == lb.len && c1 > lastCellEnd
+            }
+            if pastEol {
+                nb.append(contentsOf: payload)
+                payloadDone = true
+            }
+        }
+        guard haveSpan else { return true }
+
+        let oldLen = spanEnd - spanStart
+        if oldLen > 0 && nb.count == Int(oldLen) {
+            let old = Array(UnsafeBufferPointer(start: ptr + Int(spanStart),
+                                                count: Int(oldLen)))
+            if old == nb { return true }
+        }
+        spans.append(BlockSpan(row: row, col: spanStart, oldLen: oldLen,
+                               newBytes: nb))
+        return true
+    }
+
+    private func blockBuildSpans(r0: Int32, r1: Int32, c0: Int32, c1: Int32,
+                                 replace: Bool, payload: [UInt8],
+                                 rowPayloads: [[UInt8]]? = nil) -> [BlockSpan]? {
+        var spans: [BlockSpan] = []
+        var row = r0
+        while row <= r1 {
+            let index = Int(row - r0)
+            let pl = rowPayloads?[index] ?? payload
+            if !blockRowSpan(row: row, c0: c0, c1: c1, replace: replace,
+                             payload: pl, spans: &spans) {
+                return nil
+            }
+            row += 1
+        }
+        return spans
+    }
+
+    private func applySpansRaw(_ spans: [BlockSpan]) -> Bool {
+        guard !spans.isEmpty else { return true }
+        var arena = [UInt8]()
+        for s in spans { arena.append(contentsOf: s.newBytes) }
+        var ei = BrdEditInfo()
+        let ok = arena.withUnsafeBufferPointer { ab in
+            var cspans: [BrdReplaceSpan] = []
+            cspans.reserveCapacity(spans.count)
+            var off = 0
+            for s in spans {
+                cspans.append(BrdReplaceSpan(
+                    row: s.row, col: s.col, old_len: s.oldLen,
+                    new_bytes: s.newBytes.isEmpty ? nil : ab.baseAddress! + off,
+                    new_len: UInt32(s.newBytes.count)))
+                off += s.newBytes.count
+            }
+            return cspans.withUnsafeBufferPointer {
+                brd_doc_replace_spans(doc, $0.baseAddress, Int32($0.count),
+                                      view.caret_row, view.caret_col, &ei)
+            }
+        }
+        if ok { noteEdit(ei) }
+        return ok
+    }
+
+    /* Full duplicate: delete the rectangle, then insert the whole clip
+     * into every row bottom-up, growing by (N-1)*M rows in one group. */
+    private func blockPasteFull(_ rows: [[UInt8]], activeRow: Int32) -> Bool {
+        let r0 = view.blk_r0
+        let r1 = view.blk_r1
+        let c0 = view.blk_c0
+        guard let delSpans = blockBuildSpans(r0: r0, r1: r1, c0: c0,
+                                             c1: view.blk_c1,
+                                             replace: false, payload: [])
+        else { return false }
+        openGroup()
+        guard applySpansRaw(delSpans) else {
+            closeReplaceGroup()
+            return false
+        }
+        let eol = doc.pointee.paste_eol
+        var caretCol: UInt32 = 0
+        var r = r1
+        while r >= r0 {
+            let cells = lineCells(r)
+            let pad = UInt32(max(0, c0 - cells))
+            let insPos = blockColOfCell(row: r, cell: c0)
+            let blob = pasteRowsBlob(rows, eol: eol, padFirst: Int(pad))
+            var ei = BrdEditInfo()
+            var newRow = r
+            var newCol = Int32(insPos)
+            let ok = blob.withUnsafeBufferPointer {
+                brd_doc_insert_block(doc, r, insPos, $0.baseAddress,
+                                     UInt32($0.count), &ei, &newRow, &newCol)
+            }
+            if !ok {
+                closeReplaceGroup()
+                return false
+            }
+            noteEdit(ei)
+            if r == activeRow {
+                caretCol = rows.count > 1
+                    ? UInt32(rows[rows.count - 1].count)
+                    : insPos + pad + UInt32(rows[0].count)
+            }
+            if r == 0 { break }
+            r -= 1
+        }
+        brd_view_clear_selection(&view)
+        let finalRow = activeRow + (activeRow - r0 + 1)
+            * Int32(max(0, rows.count - 1))
+        setCaret(row: finalRow, col: caretCol, updateGoal: true)
+        closeReplaceGroup()
+        var post = captureSnapshot()
+        brd_doc_group_post_sel(doc, &post)
+        return true
+    }
+
+    private func rowLeadingWhitespaceUntil(_ row: Int32, _ c1: Int32) -> Bool {
+        var end = c1
+        if let cells = lineCellsBounded(row) { end = min(end, cells) }
+        if end <= 0 { return true }
+        guard let deriv = brd_grid_ensure_map(doc, row, 0, UInt32(end)) else {
+            return false
+        }
+        let lb = brd_doc_line_bytes(doc, row)
+        guard let ptr = lb.ptr, let clusters = deriv.pointee.clusters else {
+            return true
+        }
+        for i in 0..<Int(deriv.pointee.count) {
+            let cl = clusters[i]
+            let clEnd = Int32(cl.first_cell) + Int32(cl.cells)
+            if Int32(cl.first_cell) >= end { break }
+            if cl.kind == UInt8(BRD_CLUSTER_TAB) { continue }
+            if clEnd > end { return false }
+            for b in Int(cl.byte_off)..<Int(cl.byte_off + cl.byte_len) {
+                if ptr[b] != 0x20 { return false }
+            }
+        }
+        return true
+    }
+
+    private func blockRowsInIndentZone() -> Bool {
+        var row = view.blk_r0
+        while row <= view.blk_r1 {
+            if !rowLeadingWhitespaceUntil(row, view.blk_c1) { return false }
+            row += 1
+        }
+        return true
+    }
+
+    private func blockIndentZone(_ outdent: Bool) -> Bool {
+        let r0 = view.blk_r0
+        let r1 = view.blk_r1
+        let n = Int(r1 - r0 + 1)
+        let activeRow = view.caret_row
+        let activeCell = view.caret_cell
+        let cellsBefore = lineCellsBounded(activeRow) ?? 0
+        var deltas = [Int8](repeating: 0, count: n)
+        var ei = BrdEditInfo()
+        openGroup()
+        var ok = false
+        deltas.withUnsafeMutableBufferPointer {
+            ok = brd_doc_indent_range(doc, r0, r1, outdent,
+                                      view.caret_row, view.caret_col,
+                                      $0.baseAddress, &ei)
+        }
+        guard ok else {
+            closeReplaceGroup()
+            return false
+        }
+        noteEdit(ei)
+        var cellDelta: Int32 = 0
+        if !outdent {
+            cellDelta = Int32(max(1, tabSize))
+        } else if let after = lineCellsBounded(activeRow) {
+            cellDelta = after - cellsBefore
+        }
+        let c0 = max(0, view.blk_c0 + cellDelta)
+        let c1 = max(c0, view.blk_c1 + cellDelta)
+        blockAnchorCell = max(0, blockAnchorCell + cellDelta)
+        let active = max(0, activeCell + cellDelta)
+        brd_view_set_block(&view, r0, c0, r1, c1)
+        blockStarted = true
+        _ = setCaretCell(row: activeRow, cell: active,
+                         byteCol: Int32(blockColOfCell(row: activeRow,
+                                                       cell: active)),
+                         updateGoal: true, forceCell: true)
+        closeReplaceGroup()
+        var post = captureSnapshot()
+        brd_doc_group_post_sel(doc, &post)
+        return true
+    }
+
+    private func rowInWhitespaceRange(_ row: Int32, _ target: Int32,
+                                      _ c0: Int32) -> Bool {
+        let cells = lineCells(row)
+        if target >= cells { return false }
+        guard let deriv = brd_grid_ensure_map(doc, row, UInt32(target),
+                                              UInt32(max(1, c0 - target)))
+        else { return false }
+        let lb = brd_doc_line_bytes(doc, row)
+        guard let ptr = lb.ptr, let clusters = deriv.pointee.clusters else {
+            return true
+        }
+        for i in 0..<Int(deriv.pointee.count) {
+            let cl = clusters[i]
+            let clStart = Int32(cl.first_cell)
+            let clEnd = clStart + Int32(cl.cells)
+            let cs = max(clStart, target)
+            let ce = min(clEnd, c0)
+            if ce <= cs { continue }
+            if clStart >= c0 { break }
+            if cl.kind == UInt8(BRD_CLUSTER_TAB) { continue }
+            for b in Int(cl.byte_off)..<Int(cl.byte_off + cl.byte_len) {
+                if ptr[b] != 0x20 { return false }
+            }
+        }
+        return true
+    }
+
+    private func blockOutdentLeft() -> Bool {
+        let c0 = view.blk_c0
+        let tab = max(1, Int(tabSize))
+        var step = Int(c0) % tab
+        if step == 0 { step = tab }
+        step = min(step, Int(c0))
+        if step == 0 { return false }
+        let target = c0 - Int32(step)
+
+        var spans: [BlockSpan] = []
+        var row = view.blk_r0
+        while row <= view.blk_r1 {
+            if rowInWhitespaceRange(row, target, c0) {
+                _ = blockRowSpan(row: row, c0: target, c1: c0,
+                                 replace: false, payload: [], spans: &spans)
+            }
+            row += 1
+        }
+        if spans.isEmpty { return false }
+
+        let activeRow = view.caret_row
+        let activeCell = view.caret_cell
+        openGroup()
+        guard applySpansRaw(spans) else {
+            closeReplaceGroup()
+            return false
+        }
+        let c0n = max(0, view.blk_c0 - Int32(step))
+        let c1n = max(c0n, view.blk_c1 - Int32(step))
+        blockAnchorCell = max(0, blockAnchorCell - Int32(step))
+        let active = max(0, activeCell - Int32(step))
+        brd_view_set_block(&view, view.blk_r0, c0n,
+                           view.blk_r1, c1n)
+        blockStarted = true
+        _ = setCaretCell(row: activeRow, cell: active,
+                         byteCol: Int32(blockColOfCell(row: activeRow,
+                                                       cell: active)),
+                         updateGoal: true, forceCell: true)
+        closeReplaceGroup()
+        var post = captureSnapshot()
+        brd_doc_group_post_sel(doc, &post)
+        return true
+    }
+
+    /* MARK: - Zero-width axis */
+
+    var isBlockAxis: Bool { blockIsAxis() }
+
+    private func axisRowInsertSpan(row: Int32, cell: Int32,
+                                   payload: [UInt8]) -> BlockSpan? {
+        let known = lineCellsBounded(row)
+        let lineLen = brd_doc_line_len(doc, row)
+        if let cells = known, cell >= cells {
+            var nb = blockSpaces(cell - cells)
+            nb.append(contentsOf: payload)
+            return BlockSpan(row: row, col: lineLen, oldLen: 0, newBytes: nb)
+        }
+
+        var cl = BrdGridCluster()
+        if brd_grid_cluster_at_cell(doc, row, cell, &cl) {
+            let first = Int32(cl.first_cell)
+            let end = first + Int32(cl.cells)
+            if cl.kind == UInt8(BRD_CLUSTER_TAB) && cell > first && cell < end {
+                var nb = blockSpaces(cell - first)
+                nb.append(contentsOf: payload)
+                nb.append(contentsOf: blockSpaces(end - cell))
+                return BlockSpan(row: row, col: cl.byte_off,
+                                 oldLen: cl.byte_len, newBytes: nb)
+            }
+            let col: UInt32
+            if cell <= first {
+                col = cl.byte_off
+            } else if cell >= end {
+                col = cl.byte_off + cl.byte_len
+            } else {
+                col = 2 * (cell - first) < Int32(cl.cells)
+                    ? cl.byte_off : cl.byte_off + cl.byte_len
+            }
+            return BlockSpan(row: row, col: col, oldLen: 0,
+                             newBytes: payload)
+        }
+        return BlockSpan(row: row, col: blockColOfCell(row: row, cell: cell),
+                         oldLen: 0, newBytes: payload)
+    }
+
+    private func axisApply(_ spans: [BlockSpan], ends: [Int32]) -> Bool {
+        guard !spans.isEmpty else { return false }
+        let r0 = view.blk_r0
+        let r1 = view.blk_r1
+        let activeRow = min(max(view.caret_row, r0), r1)
+        let active = Int(activeRow - r0)
+        let activeEnd = ends[active]
+        let same = ends.allSatisfy { $0 == activeEnd }
+
+        openGroup()
+        guard applySpansRaw(spans) else {
+            closeReplaceGroup()
+            return false
+        }
+        brd_view_clear_selection(&view)
+        if same {
+            brd_view_set_block(&view, r0, activeEnd, r1, activeEnd)
+            blockStarted = true
+            blockAnchorRow = r0
+            blockAnchorCell = activeEnd
+            _ = setCaretCell(row: activeRow, cell: activeEnd,
+                             byteCol: Int32(blockColOfCell(row: activeRow,
+                                                           cell: activeEnd)),
+                             updateGoal: true, forceCell: true)
+        } else {
+            setCaret(row: activeRow,
+                     col: blockColOfCell(row: activeRow, cell: activeEnd),
+                     updateGoal: true)
+        }
+        closeReplaceGroup()
+        var post = captureSnapshot()
+        brd_doc_group_post_sel(doc, &post)
+        return true
+    }
+
+    private func axisInsert(_ payload: [UInt8]) -> Bool {
+        guard blockIsAxis() else { return false }
+        let cell = view.blk_c0
+        let end = cell + blockPayloadCells(payload)
+        var spans: [BlockSpan] = []
+        var ends: [Int32] = []
+        var row = view.blk_r0
+        while row <= view.blk_r1 {
+            guard let span = axisRowInsertSpan(row: row, cell: cell,
+                                               payload: payload) else {
+                return false
+            }
+            spans.append(span)
+            ends.append(end)
+            row += 1
+        }
+        return axisApply(spans, ends: ends)
+    }
+
+    private func axisEnter() -> Bool {
+        guard blockIsAxis() else { return false }
+        let r0 = view.blk_r0
+        let r1 = view.blk_r1
+        let cell = view.blk_c0
+        let activeRow = min(max(view.caret_row, r0), r1)
+        openGroup()
+        var ok = true
+        var row = r1
+        while row >= r0 {
+            guard let col = columnInsertPos(row: row, cell: cell) else {
+                ok = false
+                break
+            }
+            var ei = BrdEditInfo()
+            var newRow = row
+            var newCol = Int32(col)
+            if !brd_doc_enter(doc, row, Int32(col), &ei, &newRow, &newCol) {
+                ok = false
+                break
+            }
+            noteEdit(ei)
+            if row == 0 { break }
+            row -= 1
+        }
+        if ok {
+            brd_view_clear_selection(&view)
+            let finalRow = activeRow + (activeRow - r0 + 1)
+            setCaret(row: finalRow, col: 0, updateGoal: true)
+        }
+        closeReplaceGroup()
+        if ok {
+            var post = captureSnapshot()
+            brd_doc_group_post_sel(doc, &post)
+        }
+        return ok
+    }
+
+    @discardableResult
+    func axisEnd() -> Bool {
+        guard blockIsAxis() else { return false }
+        let row = view.caret_row
+        let cell = lineCells(row)
+        brd_view_clear_selection(&view)
+        brd_view_set_block(&view, view.blk_r0, cell, view.blk_r1, cell)
+        blockStarted = true
+        blockAnchorRow = view.blk_r0
+        blockAnchorCell = cell
+        _ = setCaretCell(row: row, cell: cell,
+                         byteCol: Int32(brd_doc_line_len(doc, row)),
+                         updateGoal: true, forceCell: true)
+        return true
+    }
+
+    @discardableResult
+    func axisHome() -> Bool {
+        guard blockIsAxis() else { return false }
+        let row = view.caret_row
+        brd_view_clear_selection(&view)
+        brd_view_set_block(&view, view.blk_r0, 0, view.blk_r1, 0)
+        blockStarted = true
+        blockAnchorRow = view.blk_r0
+        blockAnchorCell = 0
+        _ = setCaretCell(row: row, cell: 0, byteCol: 0,
+                         updateGoal: true, forceCell: true)
+        return true
+    }
+
+    private func axisRowCellSpan(row: Int32, cell: Int32,
+                                 backspace: Bool) -> BlockSpan? {
+        guard cell >= 0 else { return nil }
+        let cells = lineCells(row)
+        guard cell < cells else { return nil }
+        var cl = BrdGridCluster()
+        guard brd_grid_cluster_at_cell(doc, row, cell, &cl) else {
+            return nil
+        }
+        let first = Int32(cl.first_cell)
+        let end = first + Int32(cl.cells)
+        if cl.kind == UInt8(BRD_CLUSTER_TAB) {
+            let left = max(0, cell - first)
+            let right = max(0, end - cell - 1)
+            var nb = blockSpaces(left)
+            nb.append(contentsOf: blockSpaces(right))
+            return BlockSpan(row: row, col: cl.byte_off,
+                             oldLen: cl.byte_len, newBytes: nb)
+        }
+        return BlockSpan(row: row, col: cl.byte_off, oldLen: cl.byte_len,
+                         newBytes: [])
+    }
+
+    private func collapseAxisToCaret() {
+        let row = view.caret_row
+        let cell = view.caret_cell >= 0 ? view.caret_cell : caretCell()
+        brd_view_clear_selection(&view)
+        blockStarted = false
+        if view.vspace && !wrapEnabled {
+            _ = setCaretCell(row: row, cell: cell, byteCol: -1,
+                             updateGoal: true)
+        } else {
+            setCaret(row: row, col: blockColOfCell(row: row, cell: cell),
+                     updateGoal: true)
+        }
+    }
+
+    private func axisBackspace() -> Bool {
+        guard blockIsAxis() else { return false }
+        let cell = view.blk_c0
+        if cell <= 0 {
+            collapseAxisToCaret()
+            return backspace()
+        }
+        let target = cell - 1
+        var spans: [BlockSpan] = []
+        var row = view.blk_r0
+        while row <= view.blk_r1 {
+            if let span = axisRowCellSpan(row: row, cell: target,
+                                          backspace: true) {
+                spans.append(span)
+            }
+            row += 1
+        }
+        let activeRow = view.caret_row
+        openGroup()
+        if !applySpansRaw(spans) {
+            closeReplaceGroup()
+            return false
+        }
+        brd_view_clear_selection(&view)
+        brd_view_set_block(&view, view.blk_r0, target,
+                           view.blk_r1, target)
+        blockStarted = true
+        blockAnchorRow = view.blk_r0
+        blockAnchorCell = target
+        _ = setCaretCell(row: activeRow, cell: target,
+                         byteCol: Int32(blockColOfCell(row: activeRow,
+                                                       cell: target)),
+                         updateGoal: true, forceCell: true)
+        closeReplaceGroup()
+        var post = captureSnapshot()
+        brd_doc_group_post_sel(doc, &post)
+        return true
+    }
+
+    private func axisDelete() -> Bool {
+        guard blockIsAxis() else { return false }
+        let cell = view.blk_c0
+        if cell >= lineCells(view.caret_row) {
+            collapseAxisToCaret()
+            return deleteForward()
+        }
+        var spans: [BlockSpan] = []
+        var row = view.blk_r0
+        while row <= view.blk_r1 {
+            if let span = axisRowCellSpan(row: row, cell: cell,
+                                          backspace: false) {
+                spans.append(span)
+            }
+            row += 1
+        }
+        let activeRow = view.caret_row
+        openGroup()
+        if !applySpansRaw(spans) {
+            closeReplaceGroup()
+            return false
+        }
+        brd_view_clear_selection(&view)
+        brd_view_set_block(&view, view.blk_r0, cell, view.blk_r1, cell)
+        blockStarted = true
+        blockAnchorRow = view.blk_r0
+        blockAnchorCell = cell
+        _ = setCaretCell(row: activeRow, cell: cell,
+                         byteCol: Int32(blockColOfCell(row: activeRow,
+                                                       cell: cell)),
+                         updateGoal: true, forceCell: true)
+        closeReplaceGroup()
+        var post = captureSnapshot()
+        brd_doc_group_post_sel(doc, &post)
+        return true
+    }
+
+    /* Apply the per-row spans as one history entry, leave BLOCK and put
+     * the caret on `caretCell` of the active row. */
+    private func blockApplySpans(_ spans: [BlockSpan], activeRow: Int32,
+                                 caretCell: Int32) -> Bool {
+        guard !spans.isEmpty else { return false }
+        var arena = [UInt8]()
+        for s in spans { arena.append(contentsOf: s.newBytes) }
+        var ei = BrdEditInfo()
+        openGroup()
+        let ok = arena.withUnsafeBufferPointer { ab in
+            var cspans: [BrdReplaceSpan] = []
+            cspans.reserveCapacity(spans.count)
+            var off = 0
+            for s in spans {
+                cspans.append(BrdReplaceSpan(
+                    row: s.row, col: s.col, old_len: s.oldLen,
+                    new_bytes: s.newBytes.isEmpty ? nil : ab.baseAddress! + off,
+                    new_len: UInt32(s.newBytes.count)))
+                off += s.newBytes.count
+            }
+            return cspans.withUnsafeBufferPointer {
+                brd_doc_replace_spans(doc, $0.baseAddress, Int32($0.count),
+                                      view.caret_row, view.caret_col, &ei)
+            }
+        }
+        closeReplaceGroup()
+        guard ok else { return false }
+
+        brd_view_clear_selection(&view)
+        let row = min(max(0, activeRow), max(0, lineCount - 1))
+        if view.vspace && !wrapEnabled {
+            _ = setCaretCell(row: row, cell: caretCell,
+                             byteCol: Int32(blockColOfCell(row: row, cell: caretCell)),
+                             updateGoal: true)
+        } else {
+            setCaret(row: row,
+                     col: blockColOfCell(row: row, cell: caretCell),
+                     updateGoal: true)
+        }
+        noteEdit(ei)
+        var post = captureSnapshot()
+        brd_doc_group_post_sel(doc, &post)
+        return true
+    }
+
+    private func blockPayloadCells(_ payload: [UInt8]) -> Int32 {
+        var cells: Int32 = 0
+        var off = 0
+        while off < payload.count {
+            var cp: UInt32 = 0x20
+            payload.withUnsafeBufferPointer {
+                cp = brd_sesc_cp_at($0.baseAddress! + off,
+                                    payload.count - off)
+            }
+            cells += Int32(max(1, brd_width_cells(cp)))
+            let n = payload.withUnsafeBufferPointer {
+                Int(brd_sesc_seq_len($0.baseAddress! + off,
+                                     payload.count - off))
+            }
+            off += n > 0 ? n : 1
+        }
+        return cells
+    }
+
+    @discardableResult
+    private func blockDelete() -> Bool {
+        guard blockActive, view.blk_c1 > view.blk_c0 else { return false }
+        let c0 = view.blk_c0
+        let activeRow = view.caret_row
+        guard let spans = blockBuildSpans(r0: view.blk_r0, r1: view.blk_r1,
+                                          c0: c0, c1: view.blk_c1,
+                                          replace: false, payload: []) else {
+            return false
+        }
+        if spans.isEmpty {
+            dropBlock()
+            return false
+        }
+        return blockApplySpans(spans, activeRow: activeRow, caretCell: c0)
+    }
+
+    @discardableResult
+    private func blockInsert(_ payload: [UInt8]) -> Bool {
+        guard blockActive else { return false }
+        if blockIsAxis() { return axisInsert(payload) }
+        let c0 = view.blk_c0
+        let activeRow = view.caret_row
+        guard let spans = blockBuildSpans(r0: view.blk_r0, r1: view.blk_r1,
+                                          c0: c0, c1: view.blk_c1,
+                                          replace: true,
+                                          payload: payload) else {
+            return false
+        }
+        if spans.isEmpty {
+            dropBlock()
+            return false
+        }
+        return blockApplySpans(spans, activeRow: activeRow,
+                               caretCell: c0 + blockPayloadCells(payload))
+    }
+
     private func lineSlice(row: Int32, from: Int32, to: Int32) -> String {
         let bytes = brd_doc_line_bytes(doc, row)
         guard let ptr = bytes.ptr, bytes.len > 0 else { return "" }
@@ -888,7 +1826,8 @@ final class EditState {
      * (never bytes inside a line), so a multi-line paste costs one history
      * record and one copy of the old tail. */
     @discardableResult
-    func pasteText(_ text: String) -> Bool {
+    func pasteText(_ text: String, column: Bool = false,
+                   forceFull: Bool = false) -> Bool {
         var bytes = Array(text.utf8)
         if !bytes.isEmpty {
             var length = 0
@@ -900,7 +1839,21 @@ final class EditState {
             free(raw)
         }
 
+        if view.sel_mode == BRD_SEL_BLOCK {
+            return blockPasteText(bytes, column: column,
+                                  forceFull: forceFull)
+        }
+        if column {
+            if bytes.isEmpty && !view.has_selection { return false }
+            return columnPasteText(bytes, pasteSegments(bytes),
+                                   hadSelection: view.has_selection)
+        }
+        if bytes.isEmpty && !view.has_selection { return false }
+
         let hadSelection = view.has_selection
+        if view.overwrite && !hadSelection && !caretIsVirtual {
+            return overwritePasteStream(bytes)
+        }
         if !hadSelection && !bytes.isEmpty && caretIsVirtual {
             let pad = max(0, virtualPad())
             bytes.insert(contentsOf: [UInt8](repeating: 0x20, count: pad),
@@ -920,7 +1873,7 @@ final class EditState {
         return hadSelection || !bytes.isEmpty
     }
 
-    private func insertPasteBlock(_ bytes: [UInt8]) -> Bool {
+    private func pasteSegments(_ bytes: [UInt8]) -> [(off: Int, len: Int)] {
         var segments: [(off: Int, len: Int)] = []
         var i = 0
         while true {
@@ -933,6 +1886,314 @@ final class EditState {
             i = end + ((bytes[end] == 0x0D && end + 1 < bytes.count
                         && bytes[end + 1] == 0x0A) ? 2 : 1)
         }
+        return segments
+    }
+
+    private func overwritePasteStream(_ bytes: [UInt8]) -> Bool {
+        let segments = pasteSegments(bytes)
+        guard let first = segments.first else { return false }
+        let row = view.caret_row
+        let col = UInt32(max(0, view.caret_col))
+        let len = brd_doc_line_len(doc, row)
+        var end = col
+        var off = first.off
+        while off < first.off + first.len && end < len {
+            let step = bytes.withUnsafeBufferPointer {
+                Int(brd_sesc_seq_len($0.baseAddress! + off, bytes.count - off))
+            }
+            let n = step > 0 ? step : 1
+            end += UInt32(n)
+            off += n
+        }
+        if end > len { end = len }
+
+        openGroup()
+        if end > col {
+            var del = BrdEditInfo()
+            if !brd_doc_delete_range(doc, row, Int32(col),
+                                     row, Int32(end), &del) {
+                closeReplaceGroup()
+                return false
+            }
+            noteEdit(del)
+        }
+        let ok = insertPasteBlock(bytes)
+        closeReplaceGroup()
+        if ok {
+            var post = captureSnapshot()
+            brd_doc_group_post_sel(doc, &post)
+        }
+        return ok
+    }
+
+    private func pasteCellsFrom(_ startCell: Int32, _ bytes: [UInt8],
+                                _ off: Int, _ len: Int) -> Int32 {
+        var cell = startCell
+        var i = off
+        let end = off + len
+        let tab = max(1, Int32(tabSize))
+        while i < end {
+            var cp: UInt32 = 0x20
+            bytes.withUnsafeBufferPointer {
+                cp = brd_sesc_cp_at($0.baseAddress! + i, bytes.count - i)
+            }
+            if cp == 0x09 {
+                cell += tab - cell % tab
+            } else {
+                cell += Int32(max(1, brd_width_cells(cp)))
+            }
+            let n = bytes.withUnsafeBufferPointer {
+                Int(brd_sesc_seq_len($0.baseAddress! + i, bytes.count - i))
+            }
+            i += n > 0 ? n : 1
+        }
+        return cell
+    }
+
+    private func pasteRowsBlob(_ rows: [[UInt8]], eol: BrdEol,
+                               padFirst: Int) -> [UInt8] {
+        var blob = [UInt8]()
+        blob.reserveCapacity(4 + padFirst
+            + rows.reduce(0) { $0 + 5 + $1.count })
+        func putU32(_ value: UInt32) {
+            blob.append(UInt8(value & 0xFF))
+            blob.append(UInt8((value >> 8) & 0xFF))
+            blob.append(UInt8((value >> 16) & 0xFF))
+            blob.append(UInt8((value >> 24) & 0xFF))
+        }
+        putU32(UInt32(rows.count))
+        for (index, row) in rows.enumerated() {
+            let pad = index == 0 ? padFirst : 0
+            putU32(UInt32(row.count + pad))
+            if pad > 0 {
+                blob.append(contentsOf:
+                    [UInt8](repeating: 0x20, count: pad))
+            }
+            blob.append(contentsOf: row)
+            blob.append(index + 1 < rows.count
+                        ? UInt8(eol.rawValue)
+                        : UInt8(BRD_EOL_NONE.rawValue))
+        }
+        return blob
+    }
+
+    private func extendEof(_ need: Int) -> Bool {
+        guard need > 0 else { return true }
+        let last = max(0, lineCount - 1)
+        let tail = brd_doc_line_len(doc, last)
+        let count = UInt32(need + 1)
+        var blob = [UInt8]()
+        blob.reserveCapacity(4 + Int(count) * 5)
+        func putU32(_ value: UInt32) {
+            blob.append(UInt8(value & 0xFF))
+            blob.append(UInt8((value >> 8) & 0xFF))
+            blob.append(UInt8((value >> 16) & 0xFF))
+            blob.append(UInt8((value >> 24) & 0xFF))
+        }
+        putU32(count)
+        for i in 0..<Int(count) {
+            putU32(0)
+            blob.append(i + 1 < Int(count)
+                        ? UInt8(doc.pointee.paste_eol.rawValue)
+                        : UInt8(BRD_EOL_NONE.rawValue))
+        }
+        var ei = BrdEditInfo()
+        var newRow = last
+        var newCol = Int32(tail)
+        let ok = blob.withUnsafeBufferPointer {
+            brd_doc_insert_block(doc, last, tail, $0.baseAddress,
+                                 UInt32($0.count), &ei, &newRow, &newCol)
+        }
+        if ok { noteEdit(ei) }
+        return ok
+    }
+
+    /* Byte position for a column insert: a tab under the cell is split
+     * into spaces first, a wide glyph snaps to its nearest edge. */
+    private func columnInsertPos(row: Int32, cell: Int32) -> UInt32? {
+        var cl = BrdGridCluster()
+        if brd_grid_cluster_at_cell(doc, row, cell, &cl),
+           cl.kind == UInt8(BRD_CLUSTER_TAB) {
+            let first = Int32(cl.first_cell)
+            let end = first + Int32(cl.cells)
+            if cell > first && cell < end {
+                let spaces = blockSpaces(Int32(cl.cells))
+                if !replaceSpan(row: row, col: cl.byte_off,
+                                oldLen: cl.byte_len, newBytes: spaces) {
+                    return nil
+                }
+                return cl.byte_off + UInt32(cell - first)
+            }
+        }
+        return blockColOfCell(row: row, cell: cell)
+    }
+
+    private func columnPasteText(_ bytes: [UInt8],
+                                 _ segments: [(off: Int, len: Int)],
+                                 hadSelection: Bool) -> Bool {
+        openGroup()
+        if hadSelection {
+            var del = BrdEditInfo()
+            guard deleteSelectionRaw(&del) else {
+                closeReplaceGroup()
+                return false
+            }
+        }
+        let ok = columnInsert(bytes, segments, hadSelection: hadSelection)
+        closeReplaceGroup()
+        return ok
+    }
+
+    private func columnInsert(_ bytes: [UInt8],
+                              _ segments: [(off: Int, len: Int)],
+                              hadSelection: Bool) -> Bool {
+        guard !segments.isEmpty else { return !view.has_selection }
+        let row = view.caret_row
+        let col = view.caret_col
+        let c0: Int32
+        if view.vspace && !wrapEnabled && view.caret_cell >= 0 {
+            c0 = view.caret_cell
+        } else {
+            c0 = cellOf(row: row, col: col)
+        }
+
+        let need = segments.count - (Int(lineCount) - Int(row))
+        if need > 0 && !extendEof(need) { return false }
+
+        var maxEnd = c0
+        for seg in segments {
+            maxEnd = max(maxEnd,
+                         pasteCellsFrom(c0, bytes, seg.off, seg.len))
+        }
+
+        let finRow = row + Int32(segments.count) - 1
+        var finCol = UInt32(max(0, col))
+        for (i, seg) in segments.enumerated() {
+            let r = row + Int32(i)
+            let cells = lineCells(r)
+            let padLeft = max(0, c0 - cells)
+            let endCell = pasteCellsFrom(c0, bytes, seg.off, seg.len)
+            let padRight = max(0, maxEnd - endCell)
+            guard let insPos = columnInsertPos(row: r, cell: c0) else {
+                return false
+            }
+            if view.overwrite && !hadSelection {
+                let len = brd_doc_line_len(doc, r)
+                var endPos = insPos
+                var off = seg.off
+                while off < seg.off + seg.len && endPos < len {
+                    let step = bytes.withUnsafeBufferPointer {
+                        Int(brd_sesc_seq_len($0.baseAddress! + off,
+                                             bytes.count - off))
+                    }
+                    let n = step > 0 ? step : 1
+                    endPos += UInt32(n)
+                    off += n
+                }
+                if endPos > len { endPos = len }
+                if endPos > insPos {
+                    var del = BrdEditInfo()
+                    if !brd_doc_delete_range(doc, r, Int32(insPos),
+                                             r, Int32(endPos), &del) {
+                        return false
+                    }
+                    noteEdit(del)
+                }
+            }
+            var buf = blockSpaces(padLeft)
+            if seg.len > 0 {
+                buf.append(contentsOf: bytes[seg.off..<(seg.off + seg.len)])
+            }
+            buf.append(contentsOf: blockSpaces(padRight))
+            if !buf.isEmpty {
+                var ei = BrdEditInfo()
+                var newRow = r
+                var newCol = Int32(insPos)
+                let ok = buf.withUnsafeBufferPointer {
+                    brd_doc_insert_bytes(doc, r, Int32(insPos),
+                                         $0.baseAddress, UInt32($0.count),
+                                         &ei, &newRow, &newCol)
+                }
+                if !ok { return false }
+                noteEdit(ei)
+            }
+            if r == finRow {
+                finCol = insPos + UInt32(buf.count)
+            }
+        }
+        setCaret(row: finRow, col: finCol, updateGoal: true)
+        brd_view_clear_selection(&view)
+        return true
+    }
+
+    /* Block target: N==M (or N==1) replaces row by row; other N>1
+     * fragments will use the full-duplicate path. */
+    private func blockPasteText(_ bytes: [UInt8], column: Bool,
+                                forceFull: Bool) -> Bool {
+        var segments = pasteSegments(bytes)
+        if !column && segments.count > 1, segments.last!.len == 0 {
+            segments.removeLast()
+        }
+        if bytes.isEmpty
+            || (segments.count == 1 && segments[0].len == 0) {
+            return blockDelete()
+        }
+
+        let m = Int(view.blk_r1 - view.blk_r0 + 1)
+        let n = segments.count
+        let rows = segments.map { Array(bytes[$0.off..<($0.off + $0.len)]) }
+        if view.blk_c0 == view.blk_c1 {
+            if forceFull || (n > 1 && n != m) {
+                return blockPasteFull(rows, activeRow: view.caret_row)
+            }
+            var spans: [BlockSpan] = []
+            var ends: [Int32] = []
+            var row = view.blk_r0
+            while row <= view.blk_r1 {
+                let index = Int(row - view.blk_r0)
+                let payload = n == 1 ? rows[0] : rows[index]
+                guard let span = axisRowInsertSpan(row: row,
+                                                   cell: view.blk_c0,
+                                                   payload: payload) else {
+                    return false
+                }
+                spans.append(span)
+                ends.append(pasteCellsFrom(view.blk_c0, payload, 0,
+                                           payload.count))
+                row += 1
+            }
+            return axisApply(spans, ends: ends)
+        }
+        if forceFull || (n > 1 && n != m) {
+            return blockPasteFull(rows, activeRow: view.caret_row)
+        }
+        if n == m || n == 1 {
+            let payload = n == 1 ? rows[0] : []
+            guard let spans = blockBuildSpans(
+                r0: view.blk_r0, r1: view.blk_r1,
+                c0: view.blk_c0, c1: view.blk_c1,
+                replace: true, payload: payload,
+                rowPayloads: n == 1 ? nil : rows) else {
+                return false
+            }
+            if spans.isEmpty {
+                dropBlock()
+                return false
+            }
+            let active = min(max(0, Int(view.caret_row - view.blk_r0)),
+                             max(0, m - 1))
+            let activeBytes = n == 1 ? rows[0] : rows[active]
+            let target = view.blk_c0
+                + pasteCellsFrom(view.blk_c0, activeBytes, 0,
+                                 activeBytes.count)
+            return blockApplySpans(spans, activeRow: view.caret_row,
+                                   caretCell: target)
+        }
+        return false
+    }
+
+    private func insertPasteBlock(_ bytes: [UInt8]) -> Bool {
+        let segments = pasteSegments(bytes)
 
         var blob = [UInt8]()
         blob.reserveCapacity(4 + segments.reduce(0) { $0 + 5 + $1.len })
@@ -1018,6 +2279,7 @@ final class EditState {
     private func insertPlainText(_ text: String) -> Bool {
         let bytes = Array(text.utf8)
         guard !bytes.isEmpty else { return false }
+        if view.sel_mode == BRD_SEL_BLOCK { return blockInsert(bytes) }
         if view.has_selection {
             openReplaceGroup()
             var del = BrdEditInfo()
@@ -1174,6 +2436,8 @@ final class EditState {
 
     @discardableResult
     func insertNewline() -> Bool {
+        if blockIsAxis() { return axisEnter() }
+        if view.sel_mode == BRD_SEL_BLOCK { dropBlock() }
         let hadSelection = view.has_selection
         if hadSelection { openReplaceGroup() }
 
@@ -1220,6 +2484,16 @@ final class EditState {
 
     @discardableResult
     func insertTab(outdent: Bool = false) -> Bool {
+        if view.sel_mode == BRD_SEL_BLOCK {
+            if view.blk_c0 == 0 && blockRowsInIndentZone() {
+                return blockIndentZone(outdent)
+            }
+            if outdent { return blockOutdentLeft() }
+            let c0 = view.blk_c0
+            let tab = max(1, Int(tabSize))
+            let stop = (Int(c0) / tab + 1) * tab
+            return blockInsert(blockSpaces(Int32(stop - Int(c0))))
+        }
         if outdent || view.has_selection {
             return indentRows(outdent: outdent)
         }
@@ -1281,6 +2555,7 @@ final class EditState {
 
     @discardableResult
     func backspace() -> Bool {
+        if blockIsAxis() { return axisBackspace() }
         if view.has_selection { return deleteSelection() }
         if caretIsVirtual {
             let row = view.caret_row
@@ -1317,6 +2592,7 @@ final class EditState {
 
     @discardableResult
     func deleteForward() -> Bool {
+        if blockIsAxis() { return axisDelete() }
         if view.has_selection { return deleteSelection() }
         let row = view.caret_row
         let col = view.caret_col
@@ -1335,6 +2611,7 @@ final class EditState {
 
     @discardableResult
     func deleteSelection() -> Bool {
+        if view.sel_mode == BRD_SEL_BLOCK { return blockDelete() }
         guard view.has_selection else { return false }
         openReplaceGroup(isInsert: false)
         var ei = BrdEditInfo()
@@ -1833,8 +3110,37 @@ final class EditState {
 
     private func restoreSelection(_ snap: BrdOpSelSnap) -> Bool {
         let s = decodeSnapshot(snap)
-        guard s.hasSelection, !s.isBlock else { return false }
+        guard s.hasSelection else { return false }
         let lastRow = max(0, lineCount - 1)
+        if s.isBlock {
+            let r0 = min(max(0, s.blkR0), lastRow)
+            let r1 = min(max(r0, s.blkR1), lastRow)
+            let c0 = max(0, s.blkC0)
+            let c1 = max(c0, s.blkC1)
+            brd_view_set_block(&view, r0, c0, r1, c1)
+            let row = min(max(0, s.caretRow), lastRow)
+            let col = min(UInt32(max(0, s.caretCol)),
+                          brd_doc_line_len(doc, row))
+            view.caret_row = row
+            view.caret_col = Int32(col)
+            view.caret_cell = s.caretCell >= 0 ? s.caretCell : -1
+            if view.caret_cell >= 0 {
+                let cells = lineCells(row)
+                view.caret_voff = view.vspace
+                    ? max(0, view.caret_cell - cells) : 0
+            } else {
+                view.caret_voff = 0
+            }
+            view.caret_affinity = s.affinity
+            if row == r0 && view.caret_cell == c0 {
+                blockAnchorRow = r1
+                blockAnchorCell = c1
+            } else {
+                blockAnchorRow = r0
+                blockAnchorCell = c0
+            }
+            return true
+        }
         let row0 = min(max(0, s.selRow0), lastRow)
         let row1 = min(max(0, s.selRow1), lastRow)
         let col0 = min(UInt32(max(0, s.selCol0)), brd_doc_line_len(doc, row0))
