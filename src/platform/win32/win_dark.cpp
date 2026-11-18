@@ -6,6 +6,8 @@
 
 namespace {
 
+constexpr wchar_t kDialogClass[] = L"#32770";
+
 bool g_inited;
 bool g_supported;
 bool g_installed;
@@ -81,6 +83,20 @@ void repaint_frame(HWND main, HWND toolbar, HWND status)
     }
 }
 
+/* Nested dialog pages paint their own background with the #32770 class
+ * brush, and the dialog manager answers WM_CTLCOLOR* without bubbling
+ * to the frame — so the subclasses must sit on the page itself. */
+BOOL CALLBACK theme_dialog_child(HWND child, LPARAM /*lp*/)
+{
+    WCHAR cls[64];
+    if (GetClassNameW(child, cls, static_cast<int>(ARRAYSIZE(cls))) > 0
+        && lstrcmpW(cls, kDialogClass) == 0) {
+        dmlib::setWindowEraseBgSubclass(child);
+        dmlib::setWindowCtlColorSubclass(child);
+    }
+    return TRUE;
+}
+
 } // namespace
 
 bool win_dark_init(void)
@@ -132,6 +148,10 @@ void win_dark_theme_window(HWND wnd)
 
     if (win_chrome_is_dark()) {
         dmlib::setDarkWndNotifySafeEx(wnd, false, true);
+        /* setDarkWndNotifySafeEx covers the controls but not the
+         * dialog's own background. */
+        dmlib::setWindowEraseBgSubclass(wnd);
+        EnumChildWindows(wnd, theme_dialog_child, 0);
     } else {
         dmlib::setChildCtrlsTheme(wnd);
         dmlib::setDarkTitleBarEx(wnd, true);
