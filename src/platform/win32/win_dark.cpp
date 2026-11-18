@@ -164,13 +164,13 @@ void win_dark_theme_window(HWND wnd)
 HRESULT win_dark_task_dialog(const TASKDIALOGCONFIG *cfg,
                              int *button, int *radio, BOOL *verified)
 {
+    /* darkTaskDialogIndirect takes the instruction/content colors from
+     * the system "DarkMode_Explorer::TaskDialog" theme class; on current
+     * Win11 the main instruction renders an unreadable accent blue and
+     * the library exposes no override, so the dialogs stay light until a
+     * tunable path exists (upstream change or a deliberate vendor
+     * patch). */
+    (void)win_chrome_is_dark();
     if (!cfg) return E_INVALIDARG;
-    if (win_chrome_is_dark() && win_dark_capable()) {
-        /* No caller passes a callback, so the dark wrapper can own it. */
-        TASKDIALOGCONFIG dark_cfg = *cfg;
-        dark_cfg.pfCallback = dmlib::DarkTaskDlgCallback;
-        return dmlib::darkTaskDialogIndirect(&dark_cfg, button, radio,
-                                             verified);
-    }
     return TaskDialogIndirect(cfg, button, radio, verified);
 }

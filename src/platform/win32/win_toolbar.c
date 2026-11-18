@@ -1,4 +1,5 @@
 #include "win_main_internal.h"
+#include "win_chrome.h"
 #include "res_ids.h"
 
 /* Toolbar: bred3's 24px icon strip. Buttons are autosized to the image
@@ -113,6 +114,44 @@ void win_toolbar_tip(int cmd, WCHAR *out, int cap)
     }
 }
 
+/* Dark theme: the strip is drawn for a light background. Face pixels
+ * keep the transparency key; glyph pixels are blended toward white so
+ * the shading survives. */
+static void recolor_strip_for_dark(HBITMAP bmp, int w, int h)
+{
+    BITMAPINFO bi;
+    memset(&bi, 0, sizeof bi);
+    bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bi.bmiHeader.biWidth = w;
+    bi.bmiHeader.biHeight = -h;
+    bi.bmiHeader.biPlanes = 1;
+    bi.bmiHeader.biBitCount = 32;
+    bi.bmiHeader.biCompression = BI_RGB;
+
+    size_t n = (size_t)w * (size_t)h;
+    DWORD *px = malloc(n * sizeof *px);
+    if (!px) return;
+    HDC dc = GetDC(NULL);
+    if (!dc) {
+        free(px);
+        return;
+    }
+    if (GetDIBits(dc, bmp, 0, h, px, &bi, DIB_RGB_COLORS) == h) {
+        for (size_t i = 0; i < n; i++) {
+            COLORREF c = px[i];
+            unsigned lum = (GetRValue(c) * 299 + GetGValue(c) * 587
+                          + GetBValue(c) * 114) / 1000;
+            if (lum < 200)
+                px[i] = RGB((GetRValue(c) * 102 + 127) / 255 + 153,
+                            (GetGValue(c) * 102 + 127) / 255 + 153,
+                            (GetBValue(c) * 102 + 127) / 255 + 153);
+        }
+        SetDIBits(dc, bmp, 0, h, px, &bi, DIB_RGB_COLORS);
+    }
+    ReleaseDC(NULL, dc);
+    free(px);
+}
+
 static HBITMAP load_toolbar_bitmap(HINSTANCE inst, UINT dpi, int *out_icon,
                                    int *out_count)
 {
@@ -143,7 +182,11 @@ static HBITMAP load_toolbar_bitmap(HINSTANCE inst, UINT dpi, int *out_icon,
      * describe the stretched bitmap, not the source. */
     *out_icon = scaled;
     *out_count = count;
-    if (scaled == icon) return src;
+    if (scaled == icon) {
+        if (win_chrome_is_dark())
+            recolor_strip_for_dark(src, bm.bmWidth, bm.bmHeight);
+        return src;
+    }
 
     HDC screen = GetDC(NULL);
     if (!screen) {
@@ -176,6 +219,8 @@ static HBITMAP load_toolbar_bitmap(HINSTANCE inst, UINT dpi, int *out_icon,
         if (dst) DeleteObject(dst);
         return NULL;
     }
+    if (win_chrome_is_dark())
+        recolor_strip_for_dark(dst, count * scaled, scaled);
     return dst;
 }
 

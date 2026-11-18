@@ -409,6 +409,7 @@ target_compile_features(bred4_darkmodelib PRIVATE cxx_std_20)
 target_compile_definitions(bred4_darkmodelib PRIVATE
   _DARKMODELIB_NO_INI_CONFIG
   _DARKMODELIB_CUSTOM_MEM=0x002
+  _DARKMODELIB_USE_SCROLLBAR_FIX=2
   STRICT_TYPED_ITEMIDS
   SUPPORT_UTF8
   VC_EXTRALEAN

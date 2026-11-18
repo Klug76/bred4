@@ -711,6 +711,10 @@ static void apply_theme_dark(bool dark)
     g_ui.theme = dark ? WIN_THEME_DARK : WIN_THEME_LIGHT;
     win_chrome_set(dark && win_dark_capable());
     win_ui_apply_all(&g_ui, g_panes, g_split_on);
+    /* The strip is recolored at build time, so the toolbar is recreated
+     * before the chrome applies its subclass to the fresh handle. */
+    win_toolbar_set_dpi(g_dpi);
+    win_toolbar_update_state();
     win_dark_apply_chrome(g_main, g_toolbar, g_status,
                           win_chrome_is_dark());
     win_find_apply_theme();
