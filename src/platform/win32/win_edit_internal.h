@@ -240,6 +240,15 @@ bool win_block_delete(EditState *st);
 bool win_block_replace(EditState *st, const uint8_t *payload, uint32_t len);
 bool win_block_tab(EditState *st, bool outdent);
 
+/* Zero-width BLOCK: one caret per row at the shared cell. */
+bool win_block_is_axis(const EditState *st);
+bool win_block_axis_insert(EditState *st, const uint8_t *payload,
+                           uint32_t len);
+bool win_block_axis_backspace(EditState *st);
+bool win_block_axis_delete(EditState *st);
+bool win_block_axis_enter(EditState *st);
+bool win_block_collapse_to_cell(EditState *st, int32_t cell);
+
 void get_geo(EditState *st, float *cw, float *lh, float *pl, float *pt, float *pr);float text_area_x(EditState *st, float x);
 int32_t visible_rows(EditState *st);
 int32_t visible_cells(EditState *st);

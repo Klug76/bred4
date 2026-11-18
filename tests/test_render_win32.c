@@ -1204,6 +1204,43 @@ UTEST(render, caret_fill_wins_over_selection_truncation)
     flo_pool_destroy(pool);
 }
 
+UTEST(render, zero_width_block_emits_caret_per_row)
+{
+    ASSERT_TRUE(ensure_renderer());
+
+    FloPool *pool = NULL;
+    BrdDoc *doc = uniform_doc("aa", 3, &pool);
+    ASSERT_TRUE(doc != NULL);
+    BrdFile *file = doc->file;
+
+    BrdView view = { .doc = doc };
+    view.has_selection = true;
+    view.sel_mode      = BRD_SEL_BLOCK;
+    view.blk_r0        = 0;
+    view.blk_r1        = 2;
+    view.blk_c0        = 2;
+    view.blk_c1        = 2;
+    view.caret_row     = 2;
+    view.caret_col     = 2;
+    view.caret_cell    = 2;
+    view.caret_visible = true;
+
+    BrdFillRect fills[64];
+    uint32_t n = g_vt->record_frame_fills(g_ren, &view, fills, 64);
+    ASSERT_EQ(3u, n);
+    uint32_t carets = 0, sel = 0;
+    for (uint32_t i = 0; i < n; i++) {
+        if (fills[i].kind == BRD_FILL_CARET) carets++;
+        if (fills[i].kind == BRD_FILL_SEL) sel++;
+    }
+    ASSERT_EQ(3u, carets);
+    ASSERT_EQ(0u, sel);
+
+    brd_doc_close(doc);
+    brd_file_close(file);
+    flo_pool_destroy(pool);
+}
+
 UTEST(render, png_reports_success)
 {
     ASSERT_TRUE(ensure_renderer());

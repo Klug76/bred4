@@ -65,3 +65,48 @@
 **Handoff.** `docs/notes/handoff_state_2026-11-18.md`: что готово (Т14 clipboard, Convert Indentation, Trim Trailing Whitespace, paste-wrap-инвалидация, memo по машинам, macOS core-target), инварианты line-команд и wrap-инвалидации, точки в дереве, зафиксированные решения, остаток (ручная UI-приёмка, мультикурсор/Classic, тёмная тема, Release/ASan по указанию), команды верификации и состояние git. HEAD `c96a0db`, дерево было чистое.
 
 **macOS заморожен.** Решение автора 18.11: линию macOS дальше не трогаем. Портативная сборка ядра и CI `macos-core` остаются как есть; падение этого workflow не блокирует Windows-работу и не чинится без нового решения. GUI на macOS не портирован.
+## 2026-11-18 — Верификация Release + ASan
+
+**Что запускалось.** По указанию автора: `gate.bat release` (Debug-сборка, полный Debug ctest, Debug perf, затем Release-сборка, полный Release ctest, Release perf) и отдельно `build.bat DebugAsan` + `test.bat full Asan`. Исходники не менялись; рабочее дерево до и после прогонов чистое.
+
+**Результат.** Оба прогона exit 0. Debug — 52/52 + perf 3/3; Release — 52/52 + perf 3/3. Release-сборка проходит `/WX`; единственные предупреждения — `C4028` в `tests/ubench.h:123,125` у bench-целей (собираются без `/WX`), новых предупреждений в коде приложения нет. ASan — сборка exit 0, полный набор 52/52 за 54,73 с (`test_brd_doc_stress` 18,99 с); известный флейк `sample_minified_h_scroll_frames` не проявился.
+
+**Ограничение.** `test.bat full` и `test.bat full Asan` идут с `-LE perf`, поэтому perf-кейсы под ASan не гонялись — perf покрыт Debug/Release-прогонами гейта. Release/ASan остаются необязательными и запускаются только по указанию автора.
+
+## 2026-11-18 — UI-приёмка Convert/Trim и clipboard (Computer Use)
+
+**Convert Indentation.** Debug-сборка, фикстура с 4/8 пробелами, табами, смешанным прогоном, trailing whitespace и NBSP. Edit → Convert Indentation → To Tabs на всём документе (Ctrl+A): 4 пробела → `\t`, 8 → `\t\t`, `4 пробела + \t` → `\t\t`, три пробела остались, whitespace-only строка из 4 пробелов стала `\t`, tab-only не изменилась, хвостовые пробелы/табы и NBSP сохранены. To Spaces по выделению строк 2–5: табы стали пробелами, строка 6 (конец выделения в col 0) не тронута. Обе операции — одна undo-запись; Ctrl+Z вернул байты в исходное состояние (сверка через Ctrl+A/C и выгрузку буфера).
+
+**Trim/меню.** Edit → Trim Trailing Whitespace на весь документ: хвостовые пробелы и таб удалены, whitespace-only строки (пробелы и таб) стали пустыми, NBSP в хвосте и ведущий отступ сохранены; undo вернул файл. На пустом документе Edit показывает Convert Indentation и Trim Trailing Whitespace disabled (серые), Select All тоже disabled, Paste активен. Контекстное меню редактора содержит оба пункта; Trim из него выполнен успешно. Convert из контекста не запускался — проверено только наличие пунктов.
+
+**Clipboard Т14.** Блок 3×2 (Alt+Shift+Down/Right; каретка на col 3 эксклюзивна, ширина 2 клетки) через Ctrl+C даёт форматы `MSDEVColumnSelect` + `vscode-editor-data` (плюс UnicodeText/Text/OEMText). Block paste в col 3 строк 4–6 вставил `ab`/`kl`/`uv` колонкой; undo снял одной группой. Paste as Plain Text (Ctrl+Shift+V) в той же позиции вставил `ab\nkl\nuv` как многострочный текст — маркер проигнорирован, содержимое совпало с plain-частью буфера.
+
+**Interop.** bred4 → VS Code: 6 строк scratch-текста вставлены без потерь (VS Code принял CRLF). VS Code → bred4: `VSCODE-SOURCE-123` вставлен. VS Code этой версии не выставляет отдельный CF-формат `vscode-editor-data`, в буфере видны Chromium custom MIME formats; вставка прошла plain-text путём, interop именно маркера с этой версией VS Code не подтверждён. Notepad++ не установлен, MSDEV-сценарий с Visual Studio не запускался.
+
+**Не покрыто.** Overwrite-paste: CUA `pressKey` не поддерживает `Insert` (`unsupported key token`), а пункта меню для overwrite нет — ручная проверка за автором (Ins). Также не проверялись BLOCK + Paste as Plain Text full-дубль и запуск Convert из контекстного меню.
+
+**Завершение.** bred4 закрыт штатно по PID: диалог «Don't Save» → exit; лог `flo exit: 0 live blocks, 0 bytes`, `=== bred4 exit ===`. VS Code закрыт по PID. Рабочее дерево не менялось; приложение запускалось с разрешения автора.
+
+## 2026-11-18 — Ручная приёмка: замечаний нет
+
+**Результат.** Автор прогнал оставшийся ручной чек-лист — overwrite-paste (`Ins`), BLOCK + Paste as Plain Text (full-дубль), interop с Visual Studio (`MSDEVColumnSelect`), plain-обмен с Notepad и VS Code. Все сценарии прошли, замечаний нет. Вместе с прогоном через Computer Use (Convert Indentation, Trim Trailing Whitespace, серое меню, block copy/plain paste, bred4 ↔ VS Code) ручная UI-приёмка этапа закрыта.
+
+**Статус.** Открытых дефектов по этапу нет; в остатке backlog — настоящий мультикурсор Т14, тёмная тема UI и необязательные Release/ASan-прогоны по указанию. Код не менялся.
+
+## 2026-11-18 — Мульти-каретка Т14: выровненная ось
+
+**Решение.** Поведение большой Visual Studio, не VS Code: `Alt+Shift+↑/↓` создаёт ось кареток, `Alt+Shift+←/→` расширяет прямоугольник; короткие строки уходят в виртуальные клетки, общая колонка не разъезжается. Независимые каретки, `Alt+click`/`Ctrl+D` и Classic N≠M — backlog. Ось — это `BLOCK` с `blk_c0==blk_c1` и `blk_r0<blk_r1`; отдельного массива кареток и нового состояния нет. Структурные правки (склейка, Enter, full-дубль paste) сохраняют текст, но схлопывают ось в одну каретку; copy с нулевой оси недоступен.
+
+**Операции.** Ввод, Backspace/Delete, Tab/Shift+Tab, Enter, End/Home и paste применяются ко всем строкам. Вставка/удаление внутри строки — одна series-правка (`brd_doc_replace_spans`): таб режется, wide-глиф не разрезается, за EOL паддинг; клетка оси сдвигается на ширину payload. Backspace в col 0 и Delete на EOL/за EOL склеивают строки построчно снизу вверх в одной undo-группе. End/Home схлопывают любое BLOCK-выделение в ось по активной строке (End — реальный EOL, Home — первый непробельный, повторно col 0). Enter расщепляет все строки в общей клетке. Paste: N==M/N==1 — сегмент в каждую строку; иначе full-дубль; ось сохраняется при одинаковой ширине сегментов, иначе схлопывается; plain-команда форсирует full. Отрисовка — тонкий caret-bar на каждую видимую строку, активная строка сохраняет блочную каретку.
+
+**Реализация.** `win_edit_block.c`: `axis_row_insert_span` (zero-width insert), `axis_delete_row_span`/`axis_apply_row_delete`, `win_block_axis_insert/backspace/delete/enter`, `axis_commit`/`axis_collapse`, `win_block_collapse_to_cell`; `span_set_apply` выделен из `block_apply`; `win_block_paste_rows` принимает нулевую ширину. `win_edit_edit.c`: ветки `type_cp`/`type_enter`/Backspace/Delete; `win_block_tab` для оси. `win_edit_move.c`: End/Home схлопывают BLOCK в ось, helper первого непробельного символа. Renderer: caret-bar по строкам, пропуск нулевых selection-fill. Формат `BrdView`/`BrdOpSelSnap`/undo не менялся: undo восстанавливает zero-width BLOCK, redo — post-состояние.
+
+**Тесты.** В `test_edit_win32` добавлено 24 кейса (ввод на всех строках, паддинг, tab split, wide boundary, Backspace/Delete по строкам и на границах, mixed short/long Delete, склейки col0/EOL, Tab/Shift+Tab, End/Home, Enter в т.ч. внутри таба, paste row-wise/N==1/N≠M/plain, no-op, undo/redo, collapse прямоугольника); `test_edit_win32` — 315/315. `test_render_win32` — тест caret-per-row, 66/66. `monkey_common.c::set_random_block` иногда создаёт нулевую ширину; block-monkey с `BRED4_MONKEY_VALIDATE=1` на сидах 1–3 зелёный. `gate.bat` — 52/52 + perf 3/3.
+
+**Не покрыто.** Ручная UI-приёмка оси за автором; copy/cut с нулевой оси, независимые каретки, меню Multiple Carets и Classic — backlog. Документация: ARCHITECTURE §10, REQUIREMENTS Т14, PLAN, keys.md, `docs/notes/plan_multicursor_axis_2026-11-18.md`; факт — `memo/facts-windows.md`.
+
+## 2026-11-18 — Мульти-каретка: финальная верификация
+
+**Уточнение к предыдущей записи.** После неё добавлен тест full-дубля paste внутри таба и общий helper `axis_split_tab_at` (используется и Enter, и N≠M-paste). Итог: 25 axis-кейсов в `test_edit_win32`; полный `test_edit_win32` — 320/320; `test_render_win32` — 66/66; block-monkey с `BRED4_MONKEY_VALIDATE=1` — сиды 1–4; `gate.bat` — 52/52 + perf 3/3.
+
+**Статус.** Код и тесты этапа готовы, документация обновлена (`ARCHITECTURE` §10, REQUIREMENTS Т14, PLAN, keys.md, `plan_multicursor_axis_2026-11-18.md`, `memo/facts-windows.md`). Ручная UI-приёмка оси (Alt+Shift, ввод, границы строк, Enter, paste) — за автором. В дереве остаются незакоммиченные правки кода и документации.

@@ -11,6 +11,11 @@
 - **Т14 clipboard** — форматы MSDEV/`vscode-editor-data`, блочный copy/paste,
   колоночная вставка, Paste as Plain Text, overwrite-paste; детали и инварианты
   в `handoff_t14_clipboard_2026-11-17.md`.
+- **Т14 мульти-каретка (ось, 18.11)** — `BLOCK` нулевой ширины как выровненная
+  ось (VS box, без desync): ввод, Backspace/Delete, Tab/Shift+Tab, Enter,
+  End/Home и paste на всех строках; склейки/разрывы сохраняют текст и схлопывают
+  ось в одну каретку; отрисовка caret-bar на строку. Детали —
+  `plan_multicursor_axis_2026-11-18.md`.
 - **Convert Indentation** — Edit → Convert Indentation → To Spaces / To Tabs;
   флаг `include_ws_only` у примитива; scope и BLOCK-правила ниже; одна
   series-запись, нет изменений — нет записи. План и решения —
@@ -30,9 +35,15 @@
   Apple Silicon). CI `macos-core` (run 44168359536, arm64/16384) — 35 тестов
   зелёные. GUI не портирован; дальше линию не трогаем.
 - **Верификация 18.11:** Windows `test.bat fast` — 51/51; `gate.bat` — 52/52 +
-  perf 3/3; `test_brd_detect` 28/28, `test_brd_snapshot` 8/8. Release/ASan этого
-  этапа не запускались (только по указанию автора). Руки на GUI: приложение не
-  запускалось, ручная приёмка Convert/Trim/T14 — за автором.
+  perf 3/3; `test_brd_detect` 28/28, `test_brd_snapshot` 8/8; по указанию автора
+  `gate.bat release` — Debug и Release по 52/52 + perf 3/3, `build.bat DebugAsan`
+  + `test.bat full Asan` — 52/52 (54,73 с, известный флейк не проявился). Руки на
+  GUI 18.11: Convert и Trim, серое меню на пустом документе, block copy/plain
+  paste и bred4 ↔ VS Code — пройдено через Computer Use; overwrite-paste,
+  BLOCK+plain full-дубль и interop с Visual Studio автор проверил вручную —
+  замечаний нет. Мульти-каретка 18.11: `test_edit_win32` 320/320,
+  `test_render_win32` 66/66, block-monkey seeds 1–4, `gate.bat` 52/52 + perf 3/3;
+  ручная UI-приёмка оси — за автором.
 
 ## 1. Инварианты
 
@@ -103,15 +114,17 @@
 
 ## 4. Что осталось
 
-1. **Ручная UI-приёмка** (нужен запуск `bred4.exe` с разрешения автора):
-   Convert Indentation и Trim Trailing Whitespace из меню, сценарии Т14
-   (bred4 ↔ Notepad++/VS, bred4 ↔ VS Code), Paste as Plain Text,
-   overwrite-paste; real-clipboard interop форматов MSDEV/`vscode-editor-data`.
-2. **Backlog Т14:** настоящий мультикурсор (M кареток, ввод/Backspace/Delete на
-   всех, рассинхронные End/Home) и опция Classic для N≠M.
+1. **Ручная UI-приёмка** — выполнена 18.11 (Computer Use + ручной прогон
+   автора: overwrite-paste, BLOCK+plain full-дубль, VS-interop); замечаний нет.
+   Открытых пунктов приёмки нет.
+2. **Backlog Т14:** выровненная ось и все операции сделаны 18.11 (см. §0).
+   Осталось: опция Classic для N≠M, независимые каретки (Alt+click,
+   Ctrl+Alt+↑/↓, Ctrl+D/next occurrence), меню Multiple Carets и copy с
+   нулевой оси.
 3. **Тёмная тема UI:** меню/тулбар/статус-бар/диалоги/заголовок
    (`DWMWA_USE_IMMERSIVE_DARK_MODE`), режимы Auto/Light/Dark.
-4. **Release/ASan** — только по явному указанию автора (`gate.bat release`,
+4. **Release/ASan** — прогон 18.11 выполнен и зелёный (см. §0); повторные
+   запуски — только по явному указанию автора (`gate.bat release`,
    `build.bat DebugAsan` + `test.bat full Asan`).
 5. **macOS** — не трогать. Если линия возобновится: включить `-Werror` на clang
    после чистки предупреждений, затем обсуждать GUI-порт отдельно.

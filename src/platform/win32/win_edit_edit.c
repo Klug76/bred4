@@ -390,7 +390,10 @@ void type_cp(EditState *st, uint32_t cp)
         uint8_t cp_bytes[8];
         int cp_len = brd_sesc_put_cp(cp_bytes, cp);
         if (cp_len <= 0) cp_len = brd_sesc_put_cp(cp_bytes, 0xFFFDu);
-        if (!win_block_replace(st, cp_bytes, (uint32_t)cp_len))
+        bool ok = win_block_is_axis(st)
+            ? win_block_axis_insert(st, cp_bytes, (uint32_t)cp_len)
+            : win_block_replace(st, cp_bytes, (uint32_t)cp_len);
+        if (!ok)
             win_log(WIN_LOG_ERROR, "type: block edit failed");
         if (prof)
             win_log(WIN_LOG_INFO, "prof: type_cp %.1f ms",
@@ -545,6 +548,11 @@ void type_enter(EditState *st)
     BrdView *v = &st->view;
     BrdDoc *doc = v->doc;
     if (!doc) return;
+    if (win_block_is_axis(st)) {
+        if (!win_block_axis_enter(st))
+            win_log(WIN_LOG_ERROR, "enter: axis edit failed");
+        return;
+    }
     drop_block(st);
 
     int row = v->caret_row, col = v->caret_col;
@@ -1477,14 +1485,24 @@ void edit_exec(EditState *st, WinEditCmd cmd, bool extend)
         return;
     case BRED4CMD_DELETE_BACK:
         if (st->view.sel_mode == BRD_SEL_BLOCK) {
-            win_block_delete(st);
+            if (win_block_is_axis(st)) {
+                if (!win_block_axis_backspace(st))
+                    win_log(WIN_LOG_ERROR, "backspace: axis edit failed");
+            } else {
+                win_block_delete(st);
+            }
             return;
         }
         backspace(st);
         return;
     case BRED4CMD_DELETE_FWD:
         if (st->view.sel_mode == BRD_SEL_BLOCK) {
-            win_block_delete(st);
+            if (win_block_is_axis(st)) {
+                if (!win_block_axis_delete(st))
+                    win_log(WIN_LOG_ERROR, "delete: axis edit failed");
+            } else {
+                win_block_delete(st);
+            }
             return;
         }
         delete_fwd(st);
