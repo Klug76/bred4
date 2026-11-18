@@ -8,7 +8,7 @@ import Foundation
 enum DocLoader {
     struct Loaded {
         let pool: OpaquePointer
-        let file: UnsafeMutablePointer<BrdFile>
+        let file: UnsafeMutablePointer<BrdFile>?   /* nil for a new document */
         let doc: UnsafeMutablePointer<BrdDoc>
     }
 
@@ -19,8 +19,8 @@ enum DocLoader {
 
     static func load(path: String) -> Loaded? {
         guard let data = try? Data(contentsOf: URL(fileURLWithPath: path)),
-              !data.isEmpty,
               data.count <= maxFileSize else { return nil }
+        if data.isEmpty { return createEmpty() }
 
         let buf = malloc(data.count)!
         data.copyBytes(to: buf.assumingMemoryBound(to: UInt8.self), count: data.count)
@@ -46,6 +46,17 @@ enum DocLoader {
         }
         brd_cells_max_prime(doc)
         return Loaded(pool: pool, file: file, doc: doc)
+    }
+
+    /* New, unsaved document: the pool exists so editing works from the
+     * first keystroke; no BrdFile until the first save (M9.3). */
+    static func createEmpty() -> Loaded? {
+        guard let pool = flo_pool_create(512, posix_vmem_ops()) else { return nil }
+        guard let doc = brd_doc_new(pool) else {
+            flo_pool_destroy(pool)
+            return nil
+        }
+        return Loaded(pool: pool, file: nil, doc: doc)
     }
 
     /* Extension hint for detection: bat/cmd lean CP866 (win_file_type),
