@@ -39,3 +39,11 @@
 **Рендер и policy.** Численная сетка `A你🚀x`: ink каждого кластера в своей клетке, CJK/emoji по 2 клетки, h-scroll slice от левого края, escape → `×` в одной клетке. `check_test_hermetic` сканирует `tests/*.swift` (запрет `NSApplication.shared`, `NSApp.`, окон, `NSScreen`/`CGEvent`/`NSPasteboard`/`NSWorkspace`/`UserDefaults`). `bred4_mac_smoke` без `NSApplication` и в ctest; CI `macos-core` уже собирает Swift-таргеты и гоняет ctest — отдельный job не понадобился.
 
 **Проверка.** Clean build без предупреждений; `ctest -LE perf` — 43/43 (было 40: +`test_view_mac`, +`test_monkey_mac`, +`bred4_mac_smoke`). Monkey stress: 8000 опов seed 12345 и 6000 опов seed 424242 — все три цепочки зелёные. GUI не запускался (этап headless; окна не показываются, clipboard не читается). Коммит `6baa43a`.
+
+## 2026-11-19 — CI: почему macOS core отменялся
+
+**Симптом.** Письма «All jobs were cancelled»; в `gh run list` часть прогонов завершалась failure ровно через 15m02s, у job `conclusion=cancelled`, `steps=[]`, `runner_id=0`, `runner_name=""` — GitHub так и не выдал macOS-раннер и отменил джоб по таймауту очереди.
+
+**Причина.** `macos-core.yml` запускался на каждый push в main, включая Windows-only UI, memo и docs. При серии быстрых пушей (Windows-линия + mac M9.6/M9.7) очередь macOS-джобов приватного репо упиралась в лимит параллельности; хвост ждал раннер >15 минут и отменялся. Сборка и тесты ни при чём: успешные прогоны зелёные, локально 43/43.
+
+**Фикс.** В workflow добавлены `paths` для push и pull_request: `src/platform/mac/**`, `src/core/**`, `src/platform/win32/render/win_edit_glyphs.*` (mac линкует glyph-модуль), `tests/**`, `CMakeLists.txt`, сам workflow; job timeout 30 мин. Windows-only/docs/memo пуши больше не запускают mac CI. `concurrency: cancel-in-progress` намеренно не добавлен: при двух коммитах на этап он генерировал бы новые cancelled-уведомления. Коммит `41de65e`.
