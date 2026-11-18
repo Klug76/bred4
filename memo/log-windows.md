@@ -31,3 +31,11 @@
 **Решение.** В `win_dlg_system.cpp` убраны `StartVisualGroup`/`EndVisualGroup`/`MakeProminent`; добавлены `AddText`-подписи Encoding/EOL, combo и BOM идут в одну строку. В пробе высота системного Save уменьшилась ~704→620 px, пустая область почти ушла; live-события (`OnItemSelected`/`OnCheckButtonToggled`) и чтение на `OnFileOk` сохранены.
 
 **Проверка.** `gate.bat` 52/52 + perf 3/3; ручная проверка раскладки в боевом системном Save — за автором (приложение не запускалось).
+
+## 2026-11-18 — Проба: тулбар и системный Open
+
+**Тулбар.** Первый probe-тулбар собирался без `TB_SETBITMAPSIZE`/`TB_SETBUTTONSIZE`/padding — иконки плющило и резало. После зеркалирования боевых настроек (`icon=24`, `btn=32`, `pad=4`, `indent=6`) 4 иконки читаемы, светлых квадратов нет. Это probe-only; в `win_toolbar.c` размеры уже стоят.
+
+**Open.** Системный Open не имеет наших контролов: encoding только авто, ручной выбор — File → Reload As; Save получил Encoding/EOL/BOM. Подсказка в Settings обновлена: «Open auto-detects; Save offers Encoding/EOL/BOM».
+
+**Проверка.** `gate.bat` 52/52 + perf 3/3; приложение не запускалось.
