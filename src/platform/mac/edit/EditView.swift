@@ -103,8 +103,14 @@ final class EditView: NSView, NSMenuItemValidation {
 
     override func becomeFirstResponder() -> Bool {
         caretVisible = true
+        if let state = state {
+            let vp = viewport()
+            state.finishCaret(rows: vp.rows, cells: vp.cells)
+            pullScrollFromState()
+        }
         restartBlink()
         onFocus?(self)
+        updateStatus()
         needsDisplay = true
         return true
     }
@@ -451,7 +457,6 @@ final class EditView: NSView, NSMenuItemValidation {
         }
         let vp = viewport()
         state.finishCaret(rows: vp.rows, cells: vp.cells)
-        applyScrollFloats()
         pullScrollFromState()
         updateStatus()
         restartBlink()
@@ -503,7 +508,15 @@ final class EditView: NSView, NSMenuItemValidation {
     private func applyScrollFloats() {
         guard let state = state else { return }
         let vp = viewport()
+        let oldV = state.view.v_scroll
+        let oldH = state.view.h_scroll
         state.syncWrap(widthCells: vp.cells, visibleRows: vp.rows)
+        /* A width/shape change re-pins the viewport; the fractional
+         * accumulators must follow it instead of restoring the old row. */
+        if state.view.v_scroll != oldV || state.view.h_scroll != oldH {
+            vScrollF = CGFloat(state.view.v_scroll)
+            hScrollF = CGFloat(state.view.h_scroll)
+        }
         let maxV = EditGeometry.maxScrollV(rows: state.totalRows,
                                            visibleRows: vp.rows)
         let maxH: Int
@@ -538,7 +551,6 @@ final class EditView: NSView, NSMenuItemValidation {
             let vp = viewport()
             state.finishCaret(rows: vp.rows, cells: vp.cells)
         }
-        applyScrollFloats()
         pullScrollFromState()
         updateStatus()
         startScanTimer()
@@ -553,7 +565,6 @@ final class EditView: NSView, NSMenuItemValidation {
             let vp = viewport()
             state.finishCaret(rows: vp.rows, cells: vp.cells)
         }
-        applyScrollFloats()
         pullScrollFromState()
         updateStatus()
         startScanTimer()
@@ -569,7 +580,6 @@ final class EditView: NSView, NSMenuItemValidation {
         let vp = viewport()
         state.setWrap(on)
         state.finishCaret(rows: vp.rows, cells: vp.cells)
-        applyScrollFloats()
         pullScrollFromState()
         updateStatus()
         startScanTimer()
@@ -602,11 +612,14 @@ final class EditView: NSView, NSMenuItemValidation {
     func refreshAfterForeignEdit() {
         guard let state = state else { return }
         syncHighlightsWithDocument()
+        /* A sibling pane's scroll is platform-owned: keep it (clamped)
+         * instead of revealing the mapped caret. */
         let vp = viewport()
-        state.finishCaret(rows: vp.rows, cells: vp.cells)
-        applyScrollFloats()
+        state.syncWrap(widthCells: vp.cells, visibleRows: vp.rows)
+        state.clampScroll(rows: vp.rows, cells: vp.cells)
         pullScrollFromState()
         updateStatus()
+        startScanTimer()
         needsDisplay = true
     }
 
@@ -624,7 +637,7 @@ final class EditView: NSView, NSMenuItemValidation {
 
     private func startScanTimer() {
         guard state != nil, scanTimer == nil else { return }
-        scanTimer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) {
+        scanTimer = Timer.scheduledTimer(withTimeInterval: 0.015, repeats: true) {
             [weak self] _ in
             self?.stepScans()
         }
@@ -649,16 +662,23 @@ final class EditView: NSView, NSMenuItemValidation {
             if state.totalRows != beforeTotal || !state.wrapScanPending {
                 let vp = viewport()
                 state.clampScroll(rows: vp.rows, cells: vp.cells)
-                applyScrollFloats()
                 pullScrollFromState()
+                applyScrollFloats()
                 needsDisplay = true
             }
             more = more || state.wrapScanPending
         }
         if doc.pointee.max_scan_active {
             let before = doc.pointee.max_cells
-            var done = false
-            _ = brd_doc_max_cells_scan_step(doc, 64, &done)
+            let start = ProcessInfo.processInfo.systemUptime
+            while true {
+                var done = false
+                _ = brd_doc_max_cells_scan_step(doc, 64, &done)
+                if done || !doc.pointee.max_scan_active { break }
+                if ProcessInfo.processInfo.systemUptime - start >= 0.002 {
+                    break
+                }
+            }
             if doc.pointee.max_cells != before {
                 applyScrollFloats()
                 pullScrollFromState()

@@ -295,9 +295,11 @@ final class EditState {
     }
 
     /* One bounded background refinement pass; the view timer calls this
-     * while the layout still holds estimates. */
+     * while the layout still holds estimates. Mirrors the Win32 budget:
+     * 64 lines / 8192 clusters per step, repeated until the wall-clock
+     * budget is spent. */
     @discardableResult
-    func wrapScanStep() -> Bool {
+    func wrapScanStep(budget: TimeInterval = 0.002) -> Bool {
         guard wrapEnabled, !wrapScanDone, let wrap = wrapLayout else {
             return false
         }
@@ -307,10 +309,17 @@ final class EditState {
             syncWrap(widthCells: viewportCells, visibleRows: viewportRows)
             return true
         }
-        var done = false
-        _ = brd_wrap_scan_step(wrap, doc, 32, 20000, &done)
+        let start = ProcessInfo.processInfo.systemUptime
+        while true {
+            var done = false
+            guard brd_wrap_scan_step(wrap, doc, 64, 8192, &done) else { break }
+            if done {
+                wrapScanDone = true
+                break
+            }
+            if ProcessInfo.processInfo.systemUptime - start >= budget { break }
+        }
         measureViewport()
-        if done { wrapScanDone = true }
         return true
     }
 

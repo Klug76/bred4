@@ -22,6 +22,8 @@ struct TestEditMac {
         testWrapBreaks()
         testWrapEdits()
         testWrapPersistence()
+        testWrapScan()
+        testWrapScrollUnits()
         testSiblingSync()
         MacTest.finish()
     }
@@ -529,6 +531,35 @@ struct TestEditMac {
                              "a non-wrap pane restores the same caret")
             MacTest.expectEq(plain.view.v_scroll, Int32(1),
                              "a non-wrap pane restores the same scroll")
+        }
+    }
+
+    private static func testWrapScan() {
+        let text = Array(repeating: String(repeating: "x", count: 100),
+                         count: 100).joined(separator: "\n")
+        withDoc(text) { doc in
+            let state = wrapState(doc)
+            while state.wrapScanPending {
+                _ = state.wrapScanStep(budget: 0.05)
+            }
+            MacTest.expectEq(state.totalRows, 700,
+                             "background scan converts every estimate")
+        }
+    }
+
+    private static func testWrapScrollUnits() {
+        withDoc("ab\nabcdefghijklmnopqrstuvwxyz") { doc in
+            let state = EditState(doc: doc)
+            state.click(row: 1, cell: 0)
+            state.setScroll(vScroll: 1, hScroll: 0)
+            state.setWrap(true)
+            state.finishCaret(rows: 1, cells: 16)
+            MacTest.expectEq(state.view.v_scroll, Int32(1),
+                             "wrap-on keeps the top logical line")
+            state.setScroll(vScroll: 2, hScroll: 0)
+            state.setWrap(false)
+            MacTest.expectEq(state.view.v_scroll, Int32(1),
+                             "wrap-off maps the top visual row to its line")
         }
     }
 
