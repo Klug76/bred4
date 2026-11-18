@@ -189,6 +189,8 @@ if (BRED4_MAC_SWIFT)
   add_executable(bred4_mac
     src/platform/mac/app/main.swift
     src/platform/mac/app/AppController.swift
+    src/platform/mac/app/MacSession.swift
+    src/platform/mac/app/MruStore.swift
     src/platform/mac/edit/EditView.swift
     src/platform/mac/edit/EditState.swift
     src/platform/mac/edit/EditGeometry.swift
@@ -218,6 +220,9 @@ if (BRED4_MAC_SWIFT)
     add_executable(${name}
       tests/${name}.swift
       tests/mac_harness.swift
+      src/platform/mac/app/MacSession.swift
+      src/platform/mac/app/MruStore.swift
+      src/platform/mac/io/DocLoader.swift
       src/platform/mac/edit/EditState.swift
       src/platform/mac/edit/EditGeometry.swift
       src/platform/mac/render/GridMetrics.swift
@@ -236,6 +241,7 @@ if (BRED4_MAC_SWIFT)
 
   bred4_add_test_mac(test_render_mac)
   bred4_add_test_mac(test_edit_mac)
+  bred4_add_test_mac(test_session_mac)
 endif()
 
 # Tier-A tables are generated once and checked in; this target refreshes them.
@@ -727,6 +733,16 @@ add_test(NAME fs_policy
                  -DBRED4_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}
                  -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fs_policy.cmake)
 set_tests_properties(fs_policy PROPERTIES TIMEOUT 60 LABELS "fast;policy")
+
+if (BRED4_MAC_SWIFT)
+  # The same policy for the mac Swift layer: reads, writes and the file
+  # panels are confined to their owner modules.
+  add_test(NAME fs_policy_mac
+           COMMAND ${CMAKE_COMMAND}
+                   -DBRED4_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}
+                   -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fs_policy_mac.cmake)
+  set_tests_properties(fs_policy_mac PROPERTIES TIMEOUT 60 LABELS "fast;policy")
+endif()
 
 # Desktop hermeticity: tests must use the win_edit/win_find seams instead of
 # real focus, keyboard-state or user-setting APIs.
