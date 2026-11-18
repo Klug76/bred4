@@ -208,3 +208,12 @@
 **Решение автора.** Декомпозиция `EditState.swift` (god object, ~3.3 тыс. строк) согласована и стоит первой перед M9.5: механически вынести movement/editing/clipboard/block/axis/history/persist в Swift-extensions, без изменения поведения и тестов; `private`-члены становятся `internal`, новые файлы добавляются в `bred4_mac` и `bred4_add_test_mac`; критерий — ctest 40/40 и отсутствие предупреждений. После этого — M9.5 (подсветка/диагностика).
 
 **Осталось.** Реализовать декомпозицию; из функциональных хвостов — ручной interop с VS Code, BLOCK не сохраняется в MRU, autoscroll при протяжке мышью, `charColumn` на мега-строках, Save As/mtime/recovery.
+## 2026-11-18 — Декомпозиция EditState на extensions
+
+**Сделано.** `EditState.swift` (3376 строк) механически разделён на 8 файлов: `EditState.swift` (state, init/deinit, queries, caret-примитивы `setCaret`/`setCaretCell`/`cellOf`/`lineCells`, scrolling, dirty flag), `EditState+Movement.swift` (move/word/page/visual, `placeCaret`, click/drag/shift-click, `selectAll`), `EditState+Editing.swift` (ввод, Enter/Tab, Backspace/Delete, selection delete, автоиндент, `indentRows`, overwrite, find/replace), `EditState+Clipboard.swift` (`selectedText`, stream/block/column paste, `insertPasteBlock`, overwrite-paste), `EditState+Block.swift` (BLOCK state/move/page, spans, `blockPasteFull`, indent zone/outdent), `EditState+Axis.swift` (zero-width ось), `EditState+History.swift` (undo/redo, группы, snapshots, `applyForeignEdit`, clamp), `EditState+Persist.swift` (wrap layout, vspace, capture/restore persist, wrap-edit reconcile). Wrap-layout попал в Persist по таблице handoff («wrap scan helpers if they do not belong to movement»).
+
+**Детали.** Только перемещение кода: `private`-члены, нужные другим файлам, стали internal (у stored `view`/`wrapEnabled` — internal setter); `wasGroupOpen` и `snapshotBytes` перенесены в stored state; все 7 файлов добавлены в `bred4_mac` и `bred4_add_test_mac` (CRLF в CMakeLists сохранён). Проверка переноса скриптом: 2695 непустых строк и 779 объявлений совпадают с исходником (разница — только дубли `import` в новых файлах); тесты не менялись.
+
+**Проверка.** `cmake --build build --parallel` — без ошибок и предупреждений; `ctest -LE perf` — 40/40.
+
+**Git.** Коммит `120b355` (после ребейза на `f591712`), запушен в `main`.
