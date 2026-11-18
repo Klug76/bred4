@@ -18,6 +18,10 @@ struct TestEditMac {
         testDirty()
         testStatusProjection()
         testGeometry()
+        testWrapLayout()
+        testWrapBreaks()
+        testWrapEdits()
+        testWrapPersistence()
         MacTest.finish()
     }
 
@@ -342,9 +346,9 @@ struct TestEditMac {
         MacTest.expectEq(EditGeometry.row(pxY: EditGeometry.padTop + metrics.lineH * 2.5,
                                           metrics: metrics),
                          2, "row hit test")
-        MacTest.expectEq(EditGeometry.maxScrollV(lineCount: 100, visibleRows: 10),
+        MacTest.expectEq(EditGeometry.maxScrollV(rows: 100, visibleRows: 10),
                          93, "vertical scroll margin")
-        MacTest.expectEq(EditGeometry.maxScrollV(lineCount: 3, visibleRows: 10),
+        MacTest.expectEq(EditGeometry.maxScrollV(rows: 3, visibleRows: 10),
                          0, "no vertical scroll for a short document")
         MacTest.expectEq(EditGeometry.maxScrollH(maxCells: 100, visibleCells: 10),
                          94, "horizontal scroll margin")
@@ -380,5 +384,150 @@ struct TestEditMac {
                          "caret y from the top padding and scroll")
         MacTest.expectEq(MemoryLayout<BrdOpSelSnap>.size, 52,
                          "selection snapshot fits the core payload")
+    }
+
+    /* MARK: - Wrap */
+
+    private static func wrapState(_ doc: UnsafeMutablePointer<BrdDoc>,
+                                  rows: Int = 10,
+                                  cells: Int = 16) -> EditState {
+        let state = EditState(doc: doc)
+        state.setWrap(true)
+        state.finishCaret(rows: rows, cells: cells)
+        return state
+    }
+
+    private static func testWrapLayout() {
+        withDoc("abcdefghijklmnopqrstuvwxyz0123\nshort") { doc in
+            let state = wrapState(doc)
+            MacTest.expect(state.wrapEnabled, "wrap enabled")
+            MacTest.expectEq(state.totalRows, 3, "30 chars at 16 cells is two rows")
+            MacTest.expectEq(state.caretVisualRow(), 0, "caret starts on row 0")
+
+            state.click(row: 1, cell: 4)
+            MacTest.expectEq(state.view.caret_col, Int32(20), "click maps the second visual row")
+            MacTest.expectEq(state.caretVisualRow(), 1, "cell 20 lives on the second row")
+
+            state.move(.lineDown, extend: false, visibleRows: 10, visibleCells: 16)
+            MacTest.expectEq(state.view.caret_row, Int32(1), "down leaves the wrapped line")
+            MacTest.expectEq(state.view.caret_col, Int32(4),
+                             "goal keeps the 4-cell row offset")
+            state.move(.lineUp, extend: false, visibleRows: 10, visibleCells: 16)
+            MacTest.expectEq(state.view.caret_row, Int32(0), "up returns to the first line")
+            MacTest.expectEq(state.view.caret_col, Int32(20), "up restores the goal")
+
+            state.click(row: 0, cell: 0)
+            state.move(.lineDown, extend: false, visibleRows: 10, visibleCells: 16)
+            MacTest.expectEq(state.view.caret_col, Int32(16),
+                             "down from the row start lands on the break")
+            state.move(.lineDown, extend: false, visibleRows: 10, visibleCells: 16)
+            MacTest.expectEq(state.view.caret_row, Int32(1), "second down reaches line 1")
+            state.move(.lineUp, extend: false, visibleRows: 10, visibleCells: 16)
+            MacTest.expectEq(state.view.caret_row, Int32(0), "up crosses back")
+            MacTest.expectEq(state.view.caret_col, Int32(16), "up restores the break cell")
+        }
+    }
+
+    private static func testWrapBreaks() {
+        withDoc("abcdefghijklmnopqrstuvwxyz") { doc in
+            let state = wrapState(doc)
+            state.click(row: 0, cell: 15)
+            MacTest.expectEq(state.view.caret_col, Int32(15), "caret before the break")
+            state.move(.right, extend: false, visibleRows: 10, visibleCells: 16)
+            MacTest.expectEq(state.view.caret_col, Int32(16), "right lands on the break")
+            MacTest.expectEq(state.caretVisualRow(), 0,
+                             "an END-affinity break belongs to the upper row")
+            state.move(.right, extend: false, visibleRows: 10, visibleCells: 16)
+            MacTest.expectEq(state.view.caret_col, Int32(16),
+                             "the next right crosses the break without moving")
+            MacTest.expectEq(state.caretVisualRow(), 1,
+                             "the crossing lands on the lower row")
+            state.move(.right, extend: false, visibleRows: 10, visibleCells: 16)
+            MacTest.expectEq(state.view.caret_col, Int32(17), "then advances on the lower row")
+            MacTest.expectEq(state.caretVisualRow(), 1, "and stays there")
+
+            state.click(row: 0, cell: 16)
+            MacTest.expectEq(state.view.caret_col, Int32(16),
+                             "click past the row end clamps to the break")
+            MacTest.expectEq(state.caretVisualRow(), 0,
+                             "a click on the upper row keeps END affinity")
+            state.move(.left, extend: false, visibleRows: 10, visibleCells: 16)
+            MacTest.expectEq(state.view.caret_col, Int32(15),
+                             "left from END affinity steps into the upper row")
+
+            /* END (upper row end) -> START (lower row start) is the crossing
+             * step; both positions keep the same logical byte. */
+            state.move(.right, extend: false, visibleRows: 10, visibleCells: 16)
+            state.move(.right, extend: false, visibleRows: 10, visibleCells: 16)
+            MacTest.expectEq(state.view.caret_col, Int32(16),
+                             "the crossing step keeps the byte")
+            MacTest.expectEq(state.caretVisualRow(), 1,
+                             "the crossing step lands on the lower row")
+            state.move(.left, extend: false, visibleRows: 10, visibleCells: 16)
+            MacTest.expectEq(state.view.caret_col, Int32(16),
+                             "left crosses back without moving")
+            MacTest.expectEq(state.caretVisualRow(), 0,
+                             "and lands on the upper row")
+            state.move(.left, extend: false, visibleRows: 10, visibleCells: 16)
+            MacTest.expectEq(state.view.caret_col, Int32(15),
+                             "break round-trip does not lose a position")
+        }
+    }
+
+    private static func testWrapEdits() {
+        withDoc("abcdefghijklmnopqrstuvwxyz") { doc in
+            let state = wrapState(doc)
+            state.click(row: 0, cell: 5)
+            MacTest.expect(state.insertText(String(repeating: "x", count: 12)),
+                           "insert grows the line")
+            MacTest.expectEq(state.totalRows, 3, "36 chars need three rows")
+            MacTest.expectEq(state.view.caret_col, Int32(17), "caret follows the insert")
+
+            for _ in 0..<12 {
+                _ = state.backspace()
+            }
+            MacTest.expectEq(state.totalRows, 2, "deleting shrinks the layout back")
+            MacTest.expectEq(line(doc, 0), "abcdefghijklmnopqrstuvwxyz",
+                             "text returns to the fixture")
+
+            state.click(row: 0, cell: 8)
+            MacTest.expect(state.insertNewline(), "enter splits the wrapped line")
+            MacTest.expectEq(doc.pointee.line_count, 2, "split line count")
+            MacTest.expectEq(state.totalRows, 3, "two short wrapped lines")
+            MacTest.expect(state.backspace(), "backspace merges the split")
+            MacTest.expectEq(doc.pointee.line_count, 1, "merge line count")
+            MacTest.expectEq(state.totalRows, 2, "merge restores the wrapped rows")
+
+            MacTest.expect(state.undo(), "undo merge")
+            MacTest.expectEq(doc.pointee.line_count, 2, "undo restores the split")
+            MacTest.expectEq(state.totalRows, 3, "undo restores the wrapped rows")
+        }
+    }
+
+    private static func testWrapPersistence() {
+        withDoc("abcdefghijklmnopqrstuvwxyz0123456789") { doc in
+            let state = wrapState(doc)
+            state.finishCaret(rows: 1, cells: 16)
+            state.click(row: 1, cell: 5)
+            state.setScroll(vScroll: 1, hScroll: 0)
+            let persist = state.capturePersist()
+            MacTest.expectEq(persist.caret_row, Int32(0), "persist keeps the logical row")
+            MacTest.expectEq(persist.caret_col, Int32(21), "persist keeps the byte caret")
+            MacTest.expectEq(persist.v_scroll, Int32(1), "persist keeps the visual scroll")
+
+            let restored = wrapState(doc)
+            restored.restorePersist(persist)
+            restored.finishCaret(rows: 1, cells: 16)
+            MacTest.expectEq(restored.view.caret_row, Int32(0), "restore logical row")
+            MacTest.expectEq(restored.view.caret_col, Int32(21), "restore caret col")
+            MacTest.expectEq(restored.view.v_scroll, Int32(1), "restore visual scroll")
+
+            let plain = EditState(doc: doc)
+            plain.restorePersist(persist)
+            MacTest.expectEq(plain.view.caret_col, Int32(21),
+                             "a non-wrap pane restores the same caret")
+            MacTest.expectEq(plain.view.v_scroll, Int32(1),
+                             "a non-wrap pane restores the same scroll")
+        }
     }
 }

@@ -33,7 +33,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         let rect = NSRect(x: 0, y: 0, width: 960, height: 640)
         let view = EditView(frame: rect, session: session,
                             fontSize: CGFloat(values.fontPt),
-                            lineNumbers: values.lineNumbers)
+                            lineNumbers: values.lineNumbers,
+                            wordWrap: values.wrap)
         session.state?.setShowInvisibles(values.invisibles)
         session.state?.setCrosshair(values.crosshair)
 
@@ -103,12 +104,18 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
     /* MARK: - File actions */
 
     @objc func newDocument(_ sender: Any?) {
-        guard confirmDestructiveAction(), let fresh = MacSession.untitled() else { return }
+        guard let fresh = MacSession.untitled() else { return }
+        guard confirmDestructiveAction() else {
+            fresh.close()
+            return
+        }
         install(fresh)
     }
 
+    /* The file is opened before the dirty prompt: answering "Don't Save"
+     * and then cancelling the panel must not leave the current document
+     * armed for a silent close. */
     @objc func openDocument(_ sender: Any?) {
-        guard confirmDestructiveAction() else { return }
         let panel = NSOpenPanel()
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
@@ -117,6 +124,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         guard let opened = MacSession.open(path: url.path) else {
             showError("Could not open “\(url.lastPathComponent)”.",
                       "The file could not be read.")
+            return
+        }
+        guard confirmDestructiveAction() else {
+            opened.close()
             return
         }
         install(opened)
@@ -136,12 +147,15 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
 
     @objc func openRecent(_ sender: NSMenuItem) {
         guard let path = sender.representedObject as? String else { return }
-        guard confirmDestructiveAction() else { return }
         guard let opened = MacSession.open(path: path) else {
             mru?.remove(path: path)
             rebuildRecentMenu()
             showError("Could not open “\((path as NSString).lastPathComponent)”.",
                       "The file could not be read.")
+            return
+        }
+        guard confirmDestructiveAction() else {
+            opened.close()
             return
         }
         install(opened)
@@ -173,6 +187,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         state.setCrosshair(!state.showCrosshair)
         view?.needsDisplay = true
         settings?.update { $0.crosshair = state.showCrosshair }
+    }
+
+    @objc func toggleWordWrap(_ sender: Any?) {
+        guard let view = view else { return }
+        view.setWordWrap(!view.wordWrap)
+        settings?.update { $0.wrap = view.wordWrap }
     }
 
     @objc func zoomIn(_ sender: Any?) {
@@ -270,6 +290,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         session = fresh
         fresh.state?.setShowInvisibles(settings?.values.invisibles ?? false)
         fresh.state?.setCrosshair(settings?.values.crosshair ?? false)
+        fresh.state?.setWrap(view?.wordWrap ?? false)
         view?.attach(session: fresh)
         closeConfirmed = false
         if let path = fresh.path { mru?.touch(path: path) }
@@ -340,6 +361,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
             item.state = (session?.state?.showInvisibles ?? false) ? .on : .off
         } else if item.action == #selector(toggleCrosshair(_:)) {
             item.state = (session?.state?.showCrosshair ?? false) ? .on : .off
+        } else if item.action == #selector(toggleWordWrap(_:)) {
+            item.state = (view?.wordWrap ?? false) ? .on : .off
         } else if item.action == #selector(selectAppearance(_:)) {
             item.state = (settings?.values.theme ?? 0) == Int32(item.tag) ? .on : .off
         } else if item.action == #selector(zoomIn(_:)) {
@@ -400,6 +423,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
                                    keyEquivalent: "")
         crosshair.target = self
         viewMenu.addItem(crosshair)
+        let wrap = NSMenuItem(title: "Word Wrap",
+                              action: #selector(toggleWordWrap(_:)),
+                              keyEquivalent: "")
+        wrap.target = self
+        viewMenu.addItem(wrap)
         viewMenu.addItem(.separator())
         let zoomIn = NSMenuItem(title: "Zoom In", action: #selector(zoomIn(_:)),
                                 keyEquivalent: "=")

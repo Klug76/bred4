@@ -13,9 +13,13 @@ final class EditView: NSView, NSMenuItemValidation {
     private var metrics: GridMetrics
     private(set) var fontSize: CGFloat
     private(set) var showLineNumbers: Bool
+    private(set) var wordWrap: Bool
 
     /* The status bar pulls its five parts through this callback. */
     var onStatusChanged: ((StatusInfo) -> Void)?
+    /* The controller uses it to route the shared status bar and the
+     * split-pane sibling sync. */
+    var onFocus: ((EditView) -> Void)?
 
     private var state: EditState? { session?.state }
     private var doc: UnsafeMutablePointer<BrdDoc>? { session?.doc }
@@ -26,13 +30,15 @@ final class EditView: NSView, NSMenuItemValidation {
 
     private var blinkTimer: Timer?
     private var sealTimer: Timer?
+    private var scanTimer: Timer?
     private var caretVisible = true
 
     init(frame: NSRect, session: MacSession, fontSize: CGFloat = 13,
-         lineNumbers: Bool = true) {
+         lineNumbers: Bool = true, wordWrap: Bool = false) {
         self.session = session
         self.fontSize = fontSize
         self.showLineNumbers = lineNumbers
+        self.wordWrap = wordWrap
         metrics = GridMetrics.make(size: fontSize, scale: 2)
         super.init(frame: frame)
         wantsLayer = true
@@ -49,8 +55,10 @@ final class EditView: NSView, NSMenuItemValidation {
     func stopTimers() {
         blinkTimer?.invalidate()
         sealTimer?.invalidate()
+        scanTimer?.invalidate()
         blinkTimer = nil
         sealTimer = nil
+        scanTimer = nil
     }
 
     /* Drop the borrowed session before its document is closed. */
@@ -64,14 +72,16 @@ final class EditView: NSView, NSMenuItemValidation {
         self.session = session
         hScrollF = 0
         vScrollF = 0
-        applyScrollFloats()
         let vp = viewport()
+        session.state?.setWrap(wordWrap)
         session.state?.finishCaret(rows: vp.rows, cells: vp.cells)
+        applyScrollFloats()
         pullScrollFromState()
         window?.isDocumentEdited = session.dirty
         updateStatus()
         restartBlink()
         restartSeal()
+        startScanTimer()
         needsDisplay = true
     }
 
@@ -81,6 +91,7 @@ final class EditView: NSView, NSMenuItemValidation {
     override func becomeFirstResponder() -> Bool {
         caretVisible = true
         restartBlink()
+        onFocus?(self)
         needsDisplay = true
         return true
     }
@@ -141,17 +152,49 @@ final class EditView: NSView, NSMenuItemValidation {
         ctx.translateBy(x: 0, y: pxH)
         ctx.scaleBy(x: 1, y: -1)
 
+        state.syncWrap(widthCells: vp.cells, visibleRows: vp.rows)
         let first = Int(state.view.v_scroll)
-        let last = min(Int(state.lineCount), first + vp.rows)
-        var rows: [(screenRow: Int, data: RowDisplayData)] = []
+        let total = state.totalRows
+        let last = min(total, first + vp.rows)
+        let hScroll = UInt32(max(0, state.view.h_scroll))
+        var rows: [PaintRow] = []
         rows.reserveCapacity(vp.rows)
+
         if first < last {
-            for row in first..<last {
-                if let data = RowSource.fetch(doc: doc, row: row,
-                                              firstCell: UInt32(max(0, state.view.h_scroll)),
-                                              spanCells: UInt32(vp.cells + 2),
-                                              showInvis: state.showInvisibles) {
-                    rows.append((screenRow: row - first, data: data))
+            if state.wrapEnabled {
+                for v in first..<last {
+                    guard let wr = state.wrapRow(v) else { break }
+                    let line = Int(wr.line)
+                    let lineLen = state.lineLength(wr.line)
+                    let isLast = wr.end_byte >= lineLen
+                    let marks = state.showInvisibles && isLast
+                        ? eolMarks(doc: doc, row: line) : []
+                    let span = max(1, wr.end_cell - wr.start_cell)
+                    let data = RowSource.fetch(doc: doc, row: line,
+                                               firstCell: wr.start_cell,
+                                               spanCells: span,
+                                               showInvis: state.showInvisibles)
+                        ?? RowDisplayData(row: line, u16: [], clusters: [])
+                    rows.append(PaintRow(
+                        screenRow: v - first, line: line,
+                        isLineStart: wr.row == 0,
+                        endCell: wr.end_cell, eolMarks: marks,
+                        clipEndCell: wr.end_cell, data: data))
+                }
+            } else {
+                for row in first..<last {
+                    let data = RowSource.fetch(doc: doc, row: row,
+                                               firstCell: hScroll,
+                                               spanCells: UInt32(vp.cells + 2),
+                                               showInvis: state.showInvisibles)
+                        ?? RowDisplayData(row: row, u16: [], clusters: [])
+                    let marks = state.showInvisibles
+                        ? eolMarks(doc: doc, row: row) : []
+                    let endCell = marks.isEmpty ? 0
+                        : brd_grid_line_cells(doc, Int32(row))
+                    rows.append(PaintRow(screenRow: row - first, line: row,
+                                         isLineStart: true, endCell: endCell,
+                                         eolMarks: marks, data: data))
                 }
             }
         }
@@ -160,46 +203,118 @@ final class EditView: NSView, NSMenuItemValidation {
         if state.view.has_selection && state.view.sel_mode == BRD_SEL_STREAM {
             let row0 = Int(state.view.sel_row0)
             let row1 = Int(state.view.sel_row1)
-            let from = max(first, row0)
-            let to = min(last, row1 + 1)
-            if from < to {
-                for row in from..<to {
-                    let col0 = row == row0 ? UInt32(max(0, state.view.sel_col0)) : 0
-                    let col1 = row == row1 ? UInt32(max(0, state.view.sel_col1))
-                                           : state.lineLength(Int32(row))
-                    if col1 <= col0 { continue }
-                    let cell0 = Int(brd_grid_cell_of_col(doc, Int32(row), col0))
-                    let cell1 = Int(brd_grid_cell_of_col(doc, Int32(row), col1))
-                    selection.append(EditGeometry.selectionRect(
-                        row: row, cell0: cell0, cell1: cell1, metrics: metrics,
-                        hScroll: Int(state.view.h_scroll), viewPxH: pxH,
-                        screenRow: row - first, gutter: gutter))
+            if state.wrapEnabled {
+                if first < last {
+                    for v in first..<last {
+                        guard let wr = state.wrapRow(v) else { break }
+                        let line = Int(wr.line)
+                        if line < row0 || line > row1 { continue }
+                        let lineLen = state.lineLength(wr.line)
+                        let s0 = line == row0 ? UInt32(max(0, state.view.sel_col0)) : 0
+                        let s1 = line == row1 ? UInt32(max(0, state.view.sel_col1))
+                                              : lineLen
+                        let a0 = max(wr.start_byte, s0)
+                        let a1 = min(wr.end_byte, min(s1, lineLen))
+                        if a0 >= a1 { continue }
+                        let cell0 = Int(state.cellOf(row: wr.line, col: Int32(a0)))
+                        let cell1 = Int(state.cellOf(row: wr.line, col: Int32(a1)))
+                        var rect = EditGeometry.selectionRect(
+                            row: v, cell0: cell0 - Int(wr.start_cell),
+                            cell1: cell1 - Int(wr.start_cell), metrics: metrics,
+                            hScroll: Int(state.view.h_scroll), viewPxH: pxH,
+                            screenRow: v - first, gutter: gutter)
+                        if state.showInvisibles && wr.end_byte >= lineLen
+                            && line < row1 {
+                            rect.size.width += CGFloat(eolMarks(doc: doc, row: line).count)
+                                * metrics.cellW
+                        }
+                        selection.append(rect)
+                    }
+                }
+            } else {
+                let from = max(first, row0)
+                let to = min(last, row1 + 1)
+                if from < to {
+                    for row in from..<to {
+                        let col0 = row == row0 ? UInt32(max(0, state.view.sel_col0)) : 0
+                        let col1 = row == row1 ? UInt32(max(0, state.view.sel_col1))
+                                               : state.lineLength(Int32(row))
+                        if col1 <= col0 { continue }
+                        let cell0 = Int(brd_grid_cell_of_col(doc, Int32(row), col0))
+                        let cell1 = Int(brd_grid_cell_of_col(doc, Int32(row), col1))
+                        var rect = EditGeometry.selectionRect(
+                            row: row, cell0: cell0, cell1: cell1, metrics: metrics,
+                            hScroll: Int(state.view.h_scroll), viewPxH: pxH,
+                            screenRow: row - first, gutter: gutter)
+                        if state.showInvisibles && row < row1 {
+                            rect.size.width += CGFloat(eolMarks(doc: doc, row: row).count)
+                                * metrics.cellW
+                        }
+                        selection.append(rect)
+                    }
                 }
             }
         }
 
         var caret: CGRect?
-        let caretScreenRow = Int(state.view.caret_row) - first
-        if caretVisible, window?.firstResponder === self,
-           caretScreenRow >= 0, caretScreenRow < vp.rows {
-            caret = EditGeometry.caretRect(
-                row: Int(state.view.caret_row), cell: Int(state.caretCell()),
-                metrics: metrics, hScroll: Int(state.view.h_scroll),
-                vScroll: first, viewPxH: pxH, width: 2 * scale,
-                gutter: gutter)
+        var caretScreenRow = -1
+        var caretScreenCell = -1
+        if state.wrapEnabled {
+            let visual = state.caretVisualRow()
+            if let wr = state.wrapRow(visual) {
+                caretScreenRow = visual - first
+                caretScreenCell = Int(state.caretCell()) - Int(wr.start_cell)
+                    - Int(state.view.h_scroll)
+                if caretVisible, window?.firstResponder === self,
+                   caretScreenRow >= 0, caretScreenRow < vp.rows {
+                    caret = EditGeometry.caretRect(
+                        row: visual,
+                        cell: Int(state.caretCell()) - Int(wr.start_cell),
+                        metrics: metrics, hScroll: Int(state.view.h_scroll),
+                        vScroll: first, viewPxH: pxH, width: 2 * scale,
+                        gutter: gutter)
+                }
+            }
+        } else {
+            caretScreenRow = Int(state.view.caret_row) - first
+            caretScreenCell = Int(state.caretCell()) - Int(state.view.h_scroll)
+            if caretVisible, window?.firstResponder === self,
+               caretScreenRow >= 0, caretScreenRow < vp.rows {
+                caret = EditGeometry.caretRect(
+                    row: Int(state.view.caret_row), cell: Int(state.caretCell()),
+                    metrics: metrics, hScroll: Int(state.view.h_scroll),
+                    vScroll: first, viewPxH: pxH, width: 2 * scale,
+                    gutter: gutter)
+            }
         }
 
-        RowPainter.draw(ctx: ctx, metrics: metrics,
-                        hScroll: UInt32(max(0, state.view.h_scroll)),
+        RowPainter.draw(ctx: ctx, metrics: metrics, hScroll: hScroll,
                         rows: rows, theme: currentTheme(),
                         viewPxW: pxW, viewPxH: pxH,
                         selection: selection, caret: caret,
-                        gutter: gutter, firstRow: first,
-                        visibleRows: vp.rows, lineCount: Int(state.lineCount),
-                        caretRow: Int(state.view.caret_row),
-                        caretCell: Int(state.caretCell()),
+                        gutter: gutter,
+                        visibleRows: vp.rows,
+                        caretLine: Int(state.view.caret_row),
+                        caretScreenRow: caretScreenRow,
+                        caretScreenCell: caretScreenCell,
                         showCrosshair: state.showCrosshair)
         ctx.restoreGState()
+    }
+
+    private static let eolLF: UInt8 = 1
+    private static let eolCR: UInt8 = 2
+    private static let eolCRLF: UInt8 = 3
+
+    private func eolMarks(doc: UnsafeMutablePointer<BrdDoc>, row: Int) -> [UInt32] {
+        let eol = brd_doc_line(doc, Int32(row)).pointee.eol
+        var marks: [UInt32] = []
+        if eol == Self.eolLF || eol == Self.eolCRLF {
+            marks.append(0x2193)
+        }
+        if eol == Self.eolCR || eol == Self.eolCRLF {
+            marks.append(0x2190)
+        }
+        return marks
     }
 
     /* MARK: - Scrolling */
@@ -229,14 +344,22 @@ final class EditView: NSView, NSMenuItemValidation {
     }
 
     /* Clamp the fractional accumulators against the document and publish
-     * the integer offsets into BrdView. */
+     * the integer offsets into BrdView. With wrap the extent is visual
+     * rows and the horizontal range only exists below the width floor. */
     private func applyScrollFloats() {
         guard let state = state else { return }
         let vp = viewport()
-        let maxV = EditGeometry.maxScrollV(lineCount: Int(state.lineCount),
+        state.syncWrap(widthCells: vp.cells, visibleRows: vp.rows)
+        let maxV = EditGeometry.maxScrollV(rows: state.totalRows,
                                            visibleRows: vp.rows)
-        let maxH = EditGeometry.maxScrollH(maxCells: Int(doc?.pointee.max_cells ?? 0),
-                                           visibleCells: vp.cells)
+        let maxH: Int
+        if state.wrapEnabled {
+            maxH = max(0, state.wrapWidthCells - vp.cells)
+        } else {
+            maxH = EditGeometry.maxScrollH(
+                maxCells: Int(doc?.pointee.max_cells ?? 0),
+                visibleCells: vp.cells)
+        }
         vScrollF = min(max(0, vScrollF), CGFloat(maxV))
         hScrollF = min(max(0, hScrollF), CGFloat(maxH))
         state.setScroll(vScroll: Int32(vScrollF.rounded(.down)),
@@ -264,6 +387,7 @@ final class EditView: NSView, NSMenuItemValidation {
         applyScrollFloats()
         pullScrollFromState()
         updateStatus()
+        startScanTimer()
         needsDisplay = true
         return fontSize
     }
@@ -278,7 +402,106 @@ final class EditView: NSView, NSMenuItemValidation {
         applyScrollFloats()
         pullScrollFromState()
         updateStatus()
+        startScanTimer()
         needsDisplay = true
+    }
+
+    /* Soft wrap toggle: the layout is rebuilt for the current pane width
+     * and the caret reveal keeps the position stable across the change. */
+    func setWordWrap(_ on: Bool) {
+        guard on != wordWrap else { return }
+        wordWrap = on
+        guard let state = state else { return }
+        let vp = viewport()
+        state.setWrap(on)
+        state.finishCaret(rows: vp.rows, cells: vp.cells)
+        applyScrollFloats()
+        pullScrollFromState()
+        updateStatus()
+        startScanTimer()
+        needsDisplay = true
+    }
+
+    /* MARK: - View persistence */
+
+    func capturePersist() -> BrdViewPersist? {
+        state?.capturePersist()
+    }
+
+    func restorePersist(_ persist: BrdViewPersist) {
+        guard let state = state else { return }
+        let vp = viewport()
+        state.syncWrap(widthCells: vp.cells, visibleRows: vp.rows)
+        state.restorePersist(persist)
+        state.finishCaret(rows: vp.rows, cells: vp.cells)
+        hScrollF = CGFloat(state.view.h_scroll)
+        vScrollF = CGFloat(state.view.v_scroll)
+        applyScrollFloats()
+        pullScrollFromState()
+        updateStatus()
+        startScanTimer()
+        needsDisplay = true
+    }
+
+    /* A sibling pane edited the shared document: its EditState has already
+     * mapped the caret/selection; reveal it and repaint. */
+    func refreshAfterForeignEdit() {
+        guard let state = state else { return }
+        let vp = viewport()
+        state.finishCaret(rows: vp.rows, cells: vp.cells)
+        applyScrollFloats()
+        pullScrollFromState()
+        window?.isDocumentEdited = state.dirty
+        updateStatus()
+        needsDisplay = true
+    }
+
+    /* MARK: - Background layout scans */
+
+    private func startScanTimer() {
+        guard state != nil else { return }
+        scanTimer?.invalidate()
+        scanTimer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) {
+            [weak self] _ in
+            self?.stepScans()
+        }
+    }
+
+    private func stopScanTimer() {
+        scanTimer?.invalidate()
+        scanTimer = nil
+    }
+
+    private func stepScans() {
+        guard let state = state, let doc = doc else {
+            stopScanTimer()
+            return
+        }
+        var more = false
+        if state.wrapScanPending {
+            let beforeTotal = state.totalRows
+            _ = state.wrapScanStep()
+            if state.totalRows != beforeTotal || !state.wrapScanPending {
+                let vp = viewport()
+                state.clampScroll(rows: vp.rows, cells: vp.cells)
+                applyScrollFloats()
+                pullScrollFromState()
+                needsDisplay = true
+            }
+            more = more || state.wrapScanPending
+        }
+        if doc.pointee.max_scan_active {
+            let before = doc.pointee.max_cells
+            var done = false
+            _ = brd_doc_max_cells_scan_step(doc, 64, &done)
+            if doc.pointee.max_cells != before {
+                applyScrollFloats()
+                pullScrollFromState()
+                needsDisplay = true
+            }
+            more = more || doc.pointee.max_scan_active
+        }
+        if !more { stopScanTimer() }
     }
 
     private func currentTheme() -> RowPainter.Theme {
@@ -337,6 +560,16 @@ final class EditView: NSView, NSMenuItemValidation {
         }
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         let extend = flags.contains(.shift)
+        let vp = viewport()
+        let scalar = Int(event.charactersIgnoringModifiers?.unicodeScalars.first?.value ?? 0)
+
+        /* Navigation runs before the Cmd/Ctrl branches: Cmd+arrows are
+         * real commands (line/doc start and end), not text shortcuts. */
+        if handleNavigation(scalar, state: state, flags: flags, extend: extend,
+                            vp: vp) {
+            afterCommand(state)
+            return
+        }
 
         /* Command/Control chords never fall through to text input: an
          * unhandled shortcut must not type its letter. */
@@ -351,49 +584,7 @@ final class EditView: NSView, NSMenuItemValidation {
             return
         }
 
-        let vp = viewport()
-        let scalar = Int(event.charactersIgnoringModifiers?.unicodeScalars.first?.value ?? 0)
         switch scalar {
-        case NSLeftArrowFunctionKey:
-            if flags.contains(.option) {
-                state.move(.wordLeft, extend: extend, visibleRows: vp.rows)
-            } else if flags.contains(.command) {
-                state.move(.lineStart, extend: extend, visibleRows: vp.rows)
-            } else {
-                state.move(.left, extend: extend, visibleRows: vp.rows)
-            }
-        case NSRightArrowFunctionKey:
-            if flags.contains(.option) {
-                state.move(.wordRight, extend: extend, visibleRows: vp.rows)
-            } else if flags.contains(.command) {
-                state.move(.lineEnd, extend: extend, visibleRows: vp.rows)
-            } else {
-                state.move(.right, extend: extend, visibleRows: vp.rows)
-            }
-        case NSUpArrowFunctionKey:
-            if flags.contains(.command) {
-                state.move(.documentStart, extend: extend, visibleRows: vp.rows)
-            } else if flags.contains(.option) {
-                state.move(.pageUp, extend: extend, visibleRows: vp.rows)
-            } else {
-                state.move(.lineUp, extend: extend, visibleRows: vp.rows)
-            }
-        case NSDownArrowFunctionKey:
-            if flags.contains(.command) {
-                state.move(.documentEnd, extend: extend, visibleRows: vp.rows)
-            } else if flags.contains(.option) {
-                state.move(.pageDown, extend: extend, visibleRows: vp.rows)
-            } else {
-                state.move(.lineDown, extend: extend, visibleRows: vp.rows)
-            }
-        case NSHomeFunctionKey:
-            state.move(.lineStart, extend: extend, visibleRows: vp.rows)
-        case NSEndFunctionKey:
-            state.move(.lineEnd, extend: extend, visibleRows: vp.rows)
-        case NSPageUpFunctionKey:
-            state.move(.pageUp, extend: extend, visibleRows: vp.rows)
-        case NSPageDownFunctionKey:
-            state.move(.pageDown, extend: extend, visibleRows: vp.rows)
         case NSDeleteFunctionKey:
             state.deleteForward()
         case 0x7F, 0x08:
@@ -410,6 +601,73 @@ final class EditView: NSView, NSMenuItemValidation {
             state.insertText(chars)
         }
         afterCommand(state)
+    }
+
+    private func handleNavigation(_ scalar: Int, state: EditState,
+                                  flags: NSEvent.ModifierFlags,
+                                  extend: Bool,
+                                  vp: (rows: Int, cells: Int, gutter: CGFloat)) -> Bool {
+        switch scalar {
+        case NSLeftArrowFunctionKey:
+            if flags.contains(.option) {
+                state.move(.wordLeft, extend: extend, visibleRows: vp.rows,
+                           visibleCells: vp.cells)
+            } else if flags.contains(.command) {
+                state.move(.lineStart, extend: extend, visibleRows: vp.rows,
+                           visibleCells: vp.cells)
+            } else {
+                state.move(.left, extend: extend, visibleRows: vp.rows,
+                           visibleCells: vp.cells)
+            }
+        case NSRightArrowFunctionKey:
+            if flags.contains(.option) {
+                state.move(.wordRight, extend: extend, visibleRows: vp.rows,
+                           visibleCells: vp.cells)
+            } else if flags.contains(.command) {
+                state.move(.lineEnd, extend: extend, visibleRows: vp.rows,
+                           visibleCells: vp.cells)
+            } else {
+                state.move(.right, extend: extend, visibleRows: vp.rows,
+                           visibleCells: vp.cells)
+            }
+        case NSUpArrowFunctionKey:
+            if flags.contains(.command) {
+                state.move(.documentStart, extend: extend, visibleRows: vp.rows,
+                           visibleCells: vp.cells)
+            } else if flags.contains(.option) {
+                state.move(.pageUp, extend: extend, visibleRows: vp.rows,
+                           visibleCells: vp.cells)
+            } else {
+                state.move(.lineUp, extend: extend, visibleRows: vp.rows,
+                           visibleCells: vp.cells)
+            }
+        case NSDownArrowFunctionKey:
+            if flags.contains(.command) {
+                state.move(.documentEnd, extend: extend, visibleRows: vp.rows,
+                           visibleCells: vp.cells)
+            } else if flags.contains(.option) {
+                state.move(.pageDown, extend: extend, visibleRows: vp.rows,
+                           visibleCells: vp.cells)
+            } else {
+                state.move(.lineDown, extend: extend, visibleRows: vp.rows,
+                           visibleCells: vp.cells)
+            }
+        case NSHomeFunctionKey:
+            state.move(.lineStart, extend: extend, visibleRows: vp.rows,
+                       visibleCells: vp.cells)
+        case NSEndFunctionKey:
+            state.move(.lineEnd, extend: extend, visibleRows: vp.rows,
+                       visibleCells: vp.cells)
+        case NSPageUpFunctionKey:
+            state.move(.pageUp, extend: extend, visibleRows: vp.rows,
+                       visibleCells: vp.cells)
+        case NSPageDownFunctionKey:
+            state.move(.pageDown, extend: extend, visibleRows: vp.rows,
+                       visibleCells: vp.cells)
+        default:
+            return false
+        }
+        return true
     }
 
     /* Cmd is the mac binding (the Edit menu carries the same shortcuts);
@@ -481,6 +739,7 @@ final class EditView: NSView, NSMenuItemValidation {
         updateStatus()
         restartSeal()
         restartBlink()
+        startScanTimer()
         needsDisplay = true
     }
 
@@ -520,6 +779,7 @@ final class EditView: NSView, NSMenuItemValidation {
 
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
+        onFocus?(self)
         guard let state = state else { return }
         let p = pointCell(event)
         if event.modifierFlags.contains(.shift) {

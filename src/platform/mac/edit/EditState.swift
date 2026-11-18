@@ -25,6 +25,22 @@ final class EditState {
     private var anchorCol: Int32 = 0
     private var goalCell: Int32 = 0
 
+    /* Viewport in cells/rows, refreshed by the view. Movement and the
+     * wrap layout read it; the headless tests pass the same values
+     * through finishCaret/move. */
+    private var viewportRows = 0
+    private var viewportCells = 0
+
+    private(set) var wrapEnabled = false
+    private var wrapLayout: OpaquePointer?
+    private var wrapDocId: UInt32 = 0
+    private var wrapScanDone = true
+
+    /* Fired for every applied edit step. The split sibling maps its caret
+     * and selection through the same BrdEditInfo; the pointer is valid
+     * only for the duration of the call (chain pointers included). */
+    var onEdit: ((UnsafePointer<BrdEditInfo>) -> Void)?
+
     init(doc: UnsafeMutablePointer<BrdDoc>) {
         self.doc = doc
         view.doc = doc
@@ -33,6 +49,10 @@ final class EditState {
         view.caret_cell = -1
         view.caret_voff = 0
         goalOfCaret()
+    }
+
+    deinit {
+        if let wrap = wrapLayout { brd_wrap_destroy(wrap) }
     }
 
     /* MARK: - Queries */
@@ -93,18 +113,216 @@ final class EditState {
 
     func caretCell() -> Int32 {
         if view.caret_cell >= 0 { return view.caret_cell }
-        return Int32(brd_grid_cell_of_col(doc, view.caret_row,
-                                          UInt32(max(0, view.caret_col))))
+        return cellOf(row: view.caret_row, col: view.caret_col)
     }
 
+    /* Byte column -> cell, resolving through the wrap breaks first: an
+     * exact multi-row line maps inside the target visual row, so a deep
+     * column does not rescan the line prefix. */
     func cellOf(row: Int32, col: Int32) -> Int32 {
-        Int32(brd_grid_cell_of_col(doc, row, UInt32(max(0, col))))
+        var cell: UInt32 = 0
+        if wrapEnabled, let wrap = wrapLayout,
+           brd_wrap_byte_cell(wrap, doc, row, UInt32(max(0, col)), &cell) {
+            return Int32(cell)
+        }
+        return Int32(brd_grid_cell_of_col(doc, row, UInt32(max(0, col))))
+    }
+
+    /* Cell -> byte column, through the wrap breaks when they are exact. */
+    private func colOfCellWrapped(row: Int32, cell: UInt32) -> UInt32 {
+        var col: UInt32 = 0
+        if wrapEnabled, let wrap = wrapLayout,
+           brd_wrap_cell_col(wrap, doc, row, cell, &col) {
+            return col
+        }
+        let c = brd_grid_col_of_cell(doc, row, Int32(cell))
+        return c == UInt32.max ? brd_doc_line_len(doc, row) : c
+    }
+
+    var totalRows: Int {
+        if wrapEnabled, let wrap = wrapLayout {
+            let total = brd_wrap_total_rows(wrap)
+            return total > UInt64(Int.max) ? Int.max : Int(total)
+        }
+        return Int(lineCount)
+    }
+
+    var wrapWidthCells: Int {
+        guard wrapEnabled, let wrap = wrapLayout else { return 0 }
+        return Int(brd_wrap_width(wrap))
+    }
+
+    private var affinity: BrdWrapAffinity {
+        view.caret_affinity == 1 ? BRD_WRAP_AFFINITY_END
+                                 : BRD_WRAP_AFFINITY_START
+    }
+
+    /* MARK: - Wrap layout */
+
+    /* Toggle soft wrap. The layout keeps its measured rows while wrap is
+     * off; re-enabling resets it to estimates, which the viewport measure
+     * and the background scan refine. */
+    func setWrap(_ on: Bool) {
+        guard on != wrapEnabled else { return }
+        if on {
+            if let wrap = wrapLayout {
+                _ = brd_wrap_reset(wrap, lineCount)
+                brd_wrap_note_version(wrap, doc.pointee.content_version)
+                wrapDocId = doc.pointee.doc_id
+                wrapScanDone = false
+            }
+            wrapEnabled = true
+            view.wrap = true
+            view.wrap_state = wrapLayout
+            view.h_scroll = 0
+            syncWrap(widthCells: viewportCells, visibleRows: viewportRows)
+            goalOfCaret()
+        } else {
+            wrapEnabled = false
+            view.wrap = false
+            view.wrap_state = nil
+            view.caret_affinity = 0
+            view.h_scroll = 0
+            goalOfCaret()
+        }
+    }
+
+    /* Bring the layout in line with the document shape and pane width.
+     * The width is the pane's text cells floored at the wrap minimum, so
+     * a wrapped row always has room for at least one cluster. */
+    func syncWrap(widthCells: Int, visibleRows: Int) {
+        viewportCells = max(0, widthCells)
+        viewportRows = max(0, visibleRows)
+        guard wrapEnabled else { return }
+
+        let wrap: OpaquePointer
+        if let existing = wrapLayout {
+            wrap = existing
+        } else if let created = brd_wrap_create() {
+            wrapLayout = created
+            wrap = created
+            _ = brd_wrap_reset(wrap, lineCount)
+            brd_wrap_note_version(wrap, doc.pointee.content_version)
+            wrapDocId = doc.pointee.doc_id
+            wrapScanDone = false
+        } else {
+            wrapEnabled = false
+            view.wrap = false
+            view.wrap_state = nil
+            return
+        }
+
+        let tab = doc.pointee.tab_size
+        if brd_wrap_tab_size(wrap) != tab {
+            _ = brd_wrap_set_tab_size(wrap, lineCount, tab)
+            brd_wrap_note_version(wrap, doc.pointee.content_version)
+            wrapScanDone = false
+        }
+
+        if wrapDocId != doc.pointee.doc_id
+            || brd_wrap_line_count(wrap) != lineCount
+            || brd_wrap_content_version(wrap) != doc.pointee.content_version {
+            /* A shape change drops every break; keep the caret visible
+             * through the estimates instead of restoring a stale row. */
+            _ = brd_wrap_reset(wrap, lineCount)
+            brd_wrap_note_version(wrap, doc.pointee.content_version)
+            wrapDocId = doc.pointee.doc_id
+            wrapScanDone = false
+            if view.v_scroll > 0 {
+                let vr = brd_wrap_cell_to_visual(wrap, doc, view.caret_row,
+                                                 wrapCaretCell, affinity)
+                view.v_scroll = Int32(min(vr, UInt64(Int32.max)))
+            }
+        }
+
+        let width = UInt32(max(16, viewportCells))
+        if brd_wrap_width(wrap) != width {
+            var top = BrdWrapRow()
+            let haveTop = view.v_scroll > 0
+                && brd_wrap_visual_to_row(wrap, doc, Int64(view.v_scroll), &top)
+            if brd_wrap_set_width(wrap, lineCount, width) {
+                brd_wrap_note_version(wrap, doc.pointee.content_version)
+                wrapScanDone = false
+                if haveTop {
+                    let row = brd_wrap_row_of_cell(wrap, doc, top.line,
+                                                   top.start_cell,
+                                                   BRD_WRAP_AFFINITY_START)
+                    let first = brd_wrap_line_first_row(wrap, top.line)
+                    let target = first + UInt64(row)
+                    view.v_scroll = Int32(min(target, UInt64(Int32.max)))
+                }
+            }
+        }
+
+        view.wrap = true
+        view.wrap_state = wrap
+        measureViewport()
+    }
+
+    private func measureViewport() {
+        guard wrapEnabled, let wrap = wrapLayout, viewportRows > 0 else { return }
+        for k in 0..<viewportRows {
+            var wr = BrdWrapRow()
+            if !brd_wrap_visual_to_row(wrap, doc,
+                                       Int64(view.v_scroll) + Int64(k), &wr) {
+                break
+            }
+        }
+    }
+
+    /* One bounded background refinement pass; the view timer calls this
+     * while the layout still holds estimates. */
+    @discardableResult
+    func wrapScanStep() -> Bool {
+        guard wrapEnabled, !wrapScanDone, let wrap = wrapLayout else {
+            return false
+        }
+        if wrapDocId != doc.pointee.doc_id
+            || brd_wrap_line_count(wrap) != lineCount
+            || brd_wrap_content_version(wrap) != doc.pointee.content_version {
+            syncWrap(widthCells: viewportCells, visibleRows: viewportRows)
+            return true
+        }
+        var done = false
+        _ = brd_wrap_scan_step(wrap, doc, 32, 20000, &done)
+        measureViewport()
+        if done { wrapScanDone = true }
+        return true
+    }
+
+    private var wrapCaretCell: UInt32 {
+        if view.caret_cell >= 0 { return UInt32(max(0, view.caret_cell)) }
+        return UInt32(max(0, cellOf(row: view.caret_row, col: view.caret_col)))
+    }
+
+    func caretVisualRow() -> Int {
+        guard wrapEnabled, let wrap = wrapLayout else { return Int(view.caret_row) }
+        let vr = brd_wrap_cell_to_visual(wrap, doc, view.caret_row,
+                                         wrapCaretCell, affinity)
+        return vr > UInt64(Int.max) ? Int.max : Int(vr)
+    }
+
+    var wrapScanPending: Bool { wrapEnabled && !wrapScanDone }
+
+    func wrapRow(_ visualRow: Int) -> BrdWrapRow? {
+        guard wrapEnabled, let wrap = wrapLayout else { return nil }
+        var wr = BrdWrapRow()
+        guard brd_wrap_visual_to_row(wrap, doc, Int64(visualRow), &wr) else {
+            return nil
+        }
+        return wr
     }
 
     /* MARK: - Caret */
 
     private func goalOfCaret() {
-        goalCell = caretCell()
+        if wrapEnabled, let wr = wrapRow(caretVisualRow()) {
+            /* A wrapped row keeps an offset inside its own cell window:
+             * the next row starts a new line of screen columns. */
+            goalCell = max(0, caretCell() - Int32(wr.start_cell))
+        } else {
+            goalCell = caretCell()
+        }
     }
 
     @discardableResult
@@ -123,8 +341,87 @@ final class EditState {
     }
 
     private func colOfCell(row: Int32, cell: Int32) -> UInt32 {
-        let c = brd_grid_col_of_cell(doc, row, cell)
-        return c == UInt32.max ? brd_doc_line_len(doc, row) : c
+        colOfCellWrapped(row: row, cell: UInt32(max(0, cell)))
+    }
+
+    /* A wrap break is one arrow position seen from two sides: the end of
+     * the upper row and the start of the lower one. A step onto the break
+     * lands on the side it came from; the next step of the same direction
+     * crosses to the other side without moving the logical position. */
+    private func wrapStepHoriz(row: inout Int32, col: inout UInt32,
+                               dir: Int32) {
+        guard let wr = wrapRow(caretVisualRow()) else {
+            col = brd_doc_col_step(doc, row, col, dir)
+            view.caret_affinity = 0
+            return
+        }
+        let endAffinity = view.caret_affinity == 1
+        if dir > 0 && endAffinity && wr.end_byte > wr.start_byte
+            && col == wr.end_byte {
+            view.caret_affinity = 0
+            return
+        }
+        if dir < 0 && !endAffinity && wr.start_cell > 0
+            && col == wr.start_byte {
+            view.caret_affinity = 1
+            return
+        }
+        col = brd_doc_col_step(doc, row, col, dir)
+        if dir > 0 && wr.end_byte > wr.start_byte && col == wr.end_byte {
+            view.caret_affinity = 1
+        } else {
+            view.caret_affinity = 0
+        }
+    }
+
+    /* Move to visual row `target`: the goal is a screen column inside the
+     * row, so the caret keeps its offset across continuation rows and
+     * clamps to the row ends; the affinity follows the clamp. */
+    private func wrapMoveToVisual(_ target: Int) -> (Int32, UInt32, Bool) {
+        let total = totalRows
+        guard total > 0, let wrap = wrapLayout else {
+            return (view.caret_row, UInt32(max(0, view.caret_col)), false)
+        }
+        var v = target
+        var boundJump = false
+        if v < 0 { v = 0; boundJump = true }
+        if v >= total { v = total - 1; boundJump = true }
+        var wr = BrdWrapRow()
+        guard brd_wrap_visual_to_row(wrap, doc, Int64(v), &wr) else {
+            return (view.caret_row, UInt32(max(0, view.caret_col)), boundJump)
+        }
+        var cell = Int64(wr.start_cell) + Int64(goalCell)
+        if cell < Int64(wr.start_cell) { cell = Int64(wr.start_cell) }
+        if cell > Int64(wr.end_cell) { cell = Int64(wr.end_cell) }
+        view.caret_affinity = (cell == Int64(wr.end_cell)
+                               && wr.end_cell > wr.start_cell) ? 1 : 0
+        return (wr.line, colOfCellWrapped(row: wr.line, cell: UInt32(cell)),
+                boundJump)
+    }
+
+    /* Place the caret from a point in scroll space: a logical row without
+     * wrap, a visual row with it. `cell` is the screen cell; the view has
+     * already added h_scroll to it. */
+    @discardableResult
+    private func placeCaret(scrollRow: Int32, cell: Int32,
+                            updateGoal: Bool) -> Bool {
+        if wrapEnabled {
+            let total = totalRows
+            let vr = min(max(0, Int(scrollRow)), max(0, total - 1))
+            guard let wr = wrapRow(vr) else { return false }
+            let start = Int(wr.start_cell)
+            let absCell = min(max(start, start + max(0, Int(cell))),
+                              Int(wr.end_cell))
+            view.caret_affinity = (absCell >= Int(wr.end_cell)
+                                   && wr.end_cell > wr.start_cell) ? 1 : 0
+            return setCaret(row: wr.line,
+                            col: colOfCellWrapped(row: wr.line,
+                                                  cell: UInt32(absCell)),
+                            updateGoal: updateGoal)
+        }
+        let target = min(max(0, scrollRow), max(0, lineCount - 1))
+        return setCaret(row: target, col: colOfCell(row: target, cell: cell),
+                        updateGoal: updateGoal)
     }
 
     private func collapseSelection(toStart: Bool) {
@@ -132,13 +429,16 @@ final class EditState {
         let row = toStart ? view.sel_row0 : view.sel_row1
         let col = toStart ? view.sel_col0 : view.sel_col1
         brd_view_clear_selection(&view)
+        view.caret_affinity = 0
         setCaret(row: row, col: UInt32(max(0, col)), updateGoal: true)
     }
 
     /* MARK: - Movement */
 
     @discardableResult
-    func move(_ cmd: Move, extend: Bool, visibleRows: Int) -> Bool {
+    func move(_ cmd: Move, extend: Bool, visibleRows: Int,
+              visibleCells: Int = 0) -> Bool {
+        syncWrap(widthCells: visibleCells, visibleRows: visibleRows)
         if !extend && view.has_selection {
             let toStart: Bool
             switch cmd {
@@ -162,47 +462,81 @@ final class EditState {
 
         switch cmd {
         case .left:
-            if col > 0 {
+            if wrapEnabled && col > 0 {
+                wrapStepHoriz(row: &row, col: &col, dir: -1)
+            } else if col > 0 {
                 col = brd_doc_col_step(doc, row, col, -1)
             } else if row > 0 {
                 row -= 1
                 col = brd_doc_line_len(doc, row)
             }
         case .right:
-            if col < brd_doc_line_len(doc, row) {
+            if wrapEnabled && col < brd_doc_line_len(doc, row) {
+                wrapStepHoriz(row: &row, col: &col, dir: +1)
+            } else if col < brd_doc_line_len(doc, row) {
                 col = brd_doc_col_step(doc, row, col, +1)
             } else if row < lastRow {
                 row += 1
                 col = 0
             }
         case .wordLeft:
+            view.caret_affinity = 0
             (row, col) = wordStep(dir: -1)
         case .wordRight:
+            view.caret_affinity = 0
             (row, col) = wordStep(dir: +1)
         case .lineUp, .lineDown:
             vertical = true
-            let target = row + (cmd == .lineUp ? -1 : 1)
-            if target < 0 {
-                col = 0
-            } else if target > lastRow {
-                col = brd_doc_line_len(doc, row)
+            if wrapEnabled {
+                let (r, c, _) = wrapMoveToVisual(
+                    caretVisualRow() + (cmd == .lineUp ? -1 : 1))
+                row = r
+                col = c
             } else {
-                row = target
-                col = colOfCell(row: row, cell: goalCell)
+                let target = row + (cmd == .lineUp ? -1 : 1)
+                if target < 0 {
+                    col = 0
+                } else if target > lastRow {
+                    col = brd_doc_line_len(doc, row)
+                } else {
+                    row = target
+                    col = colOfCell(row: row, cell: goalCell)
+                }
             }
         case .pageUp, .pageDown:
             vertical = true
-            let delta = Int32(cmd == .pageUp ? -visibleRows : visibleRows)
-            row = min(max(0, row + delta), lastRow)
-            col = colOfCell(row: row, cell: goalCell)
+            if wrapEnabled {
+                let (r, c, _) = wrapMoveToVisual(
+                    caretVisualRow() + (cmd == .pageUp ? -visibleRows : visibleRows))
+                row = r
+                col = c
+            } else {
+                let delta = Int32(cmd == .pageUp ? -visibleRows : visibleRows)
+                row = min(max(0, row + delta), lastRow)
+                col = colOfCell(row: row, cell: goalCell)
+            }
         case .lineStart:
-            col = 0
+            if wrapEnabled, let wr = wrapRow(caretVisualRow()) {
+                view.caret_affinity = 0
+                row = wr.line
+                col = colOfCellWrapped(row: wr.line, cell: wr.start_cell)
+            } else {
+                col = 0
+            }
         case .lineEnd:
-            col = brd_doc_line_len(doc, row)
+            if wrapEnabled, let wr = wrapRow(caretVisualRow()) {
+                view.caret_affinity = wr.end_cell > wr.start_cell ? 1 : 0
+                row = wr.line
+                col = colOfCellWrapped(row: wr.line, cell: wr.end_cell)
+            } else {
+                col = brd_doc_line_len(doc, row)
+            }
         case .documentStart:
+            view.caret_affinity = 0
             row = 0
             col = 0
         case .documentEnd:
+            view.caret_affinity = 0
             row = lastRow
             col = brd_doc_line_len(doc, row)
         }
@@ -247,9 +581,7 @@ final class EditState {
 
     @discardableResult
     func click(row: Int32, cell: Int32) -> Bool {
-        let target = min(max(0, row), max(0, lineCount - 1))
-        setCaret(row: target, col: colOfCell(row: target, cell: cell),
-                 updateGoal: true)
+        placeCaret(scrollRow: row, cell: cell, updateGoal: true)
         brd_view_clear_selection(&view)
         anchorRow = view.caret_row
         anchorCol = view.caret_col
@@ -272,9 +604,7 @@ final class EditState {
 
     @discardableResult
     private func extendSelection(toRow row: Int32, cell: Int32) -> Bool {
-        let target = min(max(0, row), max(0, lineCount - 1))
-        setCaret(row: target, col: colOfCell(row: target, cell: cell),
-                 updateGoal: true)
+        placeCaret(scrollRow: row, cell: cell, updateGoal: true)
         brd_view_set_stream(&view, anchorRow, anchorCol,
                             view.caret_row, view.caret_col)
         return true
@@ -290,6 +620,7 @@ final class EditState {
         view.caret_col = len
         view.caret_cell = -1
         view.caret_voff = 0
+        view.caret_affinity = 0
         brd_view_set_stream(&view, 0, 0, last, len)
         goalOfCaret()
         return true
@@ -396,7 +727,7 @@ final class EditState {
         let row = view.has_selection ? view.sel_row0 : view.caret_row
         let col = view.has_selection ? UInt32(max(0, view.sel_col0))
                                      : UInt32(max(0, view.caret_col))
-        let cell = Int(brd_grid_cell_of_col(doc, row, col))
+        let cell = Int(cellOf(row: row, col: Int32(col)))
         let stop = (cell / tab + 1) * tab
         return insertText(String(repeating: " ", count: max(1, stop - cell)))
     }
@@ -450,7 +781,6 @@ final class EditState {
         guard ok else { return false }
         setCaret(row: view.caret_row, col: UInt32(max(0, view.caret_col)),
                  updateGoal: true)
-        noteEdit(ei)
         return true
     }
 
@@ -492,6 +822,7 @@ final class EditState {
             applied = true
             lastRow = newRow
             lastCol = newCol
+            noteHistoryStep(ei)
         } while more
         guard applied else { return false }
         brd_doc_undo_seal(doc)
@@ -507,8 +838,29 @@ final class EditState {
     /* MARK: - Scrolling */
 
     /* Windows reveal rules: settle one column short of the last visible
-     * cell so the caret never sits on the edge. */
+     * cell so the caret never sits on the edge. With wrap the units are
+     * visual rows and row-local cells. */
     func ensureVisible(rows: Int, cells: Int) {
+        guard rows > 0, cells > 0 else { return }
+        if wrapEnabled {
+            let visual = caretVisualRow()
+            if visual < Int(view.v_scroll) {
+                view.v_scroll = Int32(visual)
+            } else if visual >= Int(view.v_scroll) + rows {
+                view.v_scroll = Int32(visual - rows + 1)
+            }
+            if let wr = wrapRow(visual) {
+                let local = Int(caretCell()) - Int(wr.start_cell)
+                if local < Int(view.h_scroll) {
+                    view.h_scroll = Int32(max(0, local))
+                } else if local >= Int(view.h_scroll) + cells - 1 {
+                    view.h_scroll = Int32(max(0, local - cells + 2))
+                }
+                let maxH = max(0, wrapWidthCells - cells)
+                view.h_scroll = Int32(min(max(0, Int(view.h_scroll)), maxH))
+            }
+            return
+        }
         let row = Int(view.caret_row)
         if row < Int(view.v_scroll) {
             view.v_scroll = Int32(row)
@@ -529,15 +881,20 @@ final class EditState {
     }
 
     func clampScroll(rows: Int, cells: Int) {
-        let maxV = EditGeometry.maxScrollV(lineCount: Int(lineCount),
-                                           visibleRows: rows)
-        let maxH = EditGeometry.maxScrollH(maxCells: Int(doc.pointee.max_cells),
+        let maxV = EditGeometry.maxScrollV(rows: totalRows, visibleRows: rows)
+        let maxH: Int
+        if wrapEnabled {
+            maxH = max(0, wrapWidthCells - cells)
+        } else {
+            maxH = EditGeometry.maxScrollH(maxCells: Int(doc.pointee.max_cells),
                                            visibleCells: cells)
+        }
         view.v_scroll = Int32(min(max(0, Int(view.v_scroll)), maxV))
         view.h_scroll = Int32(min(max(0, Int(view.h_scroll)), maxH))
     }
 
     func finishCaret(rows: Int, cells: Int) {
+        syncWrap(widthCells: cells, visibleRows: rows)
         clampScroll(rows: rows, cells: cells)
         ensureVisible(rows: rows, cells: cells)
     }
@@ -556,6 +913,50 @@ final class EditState {
     private func refreshDirty() {
         dirty = savedOnce ? true : doc.pointee.hist.pos > 0
     }
+
+    /* MARK: - View persistence */
+
+    /* The MRU/recovery block: caret, an optional cell projection and the
+     * scroll offsets. With wrap v_scroll is a visual row, exactly as the
+     * layout and the renderer define it. */
+    func capturePersist() -> BrdViewPersist {
+        var p = BrdViewPersist()
+        brd_view_persist_init(&p)
+        p.flags = Self.viewHasCaret | Self.viewHasScroll
+        p.caret_row = view.caret_row
+        p.caret_col = view.caret_col
+        p.caret_cell = caretCell()
+        if p.caret_cell >= 0 { p.flags |= Self.viewHasCell }
+        p.caret_affinity = view.caret_affinity
+        p.h_scroll = view.h_scroll
+        p.v_scroll = view.v_scroll
+        return p
+    }
+
+    /* Restore a saved view after the wrap layout has the pane's width
+     * (the caller syncs it first); clamp is the document truth. */
+    func restorePersist(_ source: BrdViewPersist) {
+        var p = source
+        guard brd_view_persist_valid(&p) else { return }
+        let last = max(0, lineCount - 1)
+        let row = min(max(0, p.caret_row), last)
+        let col = min(UInt32(max(0, p.caret_col)), brd_doc_line_len(doc, row))
+        view.caret_row = row
+        view.caret_col = Int32(col)
+        view.caret_cell = -1
+        view.caret_voff = 0
+        view.caret_affinity = p.caret_affinity == 1 ? 1 : 0
+        view.h_scroll = max(0, p.h_scroll)
+        view.v_scroll = max(0, p.v_scroll)
+        anchorRow = row
+        anchorCol = Int32(col)
+        clampToDocument()
+        goalOfCaret()
+    }
+
+    private static let viewHasCaret: UInt32 = 0x1
+    private static let viewHasCell: UInt32 = 0x4
+    private static let viewHasScroll: UInt32 = 0x8
 
     /* MARK: - Edit plumbing */
 
@@ -585,6 +986,7 @@ final class EditState {
             view.caret_cell = -1
             view.caret_voff = 0
             brd_view_clear_selection(&view)
+            noteEdit(ei)
         }
         return ok
     }
@@ -592,11 +994,154 @@ final class EditState {
     private func noteEdit(_ ei: BrdEditInfo) {
         wrapNoteEdit(ei)
         refreshDirty()
+        var step = ei
+        withUnsafePointer(to: &step) { onEdit?($0) }
     }
 
-    /* Wrap layout hook: wrap_note_edit must run after every edit and
-     * before the caret reveal. Wrap is off in M9.2 (M9.4 fills this in). */
-    private func wrapNoteEdit(_ ei: BrdEditInfo) {}
+    /* Undo/redo steps reach the same wrap update and sibling fan-out but
+     * must not touch the dirty flag until the whole group is applied. */
+    private func noteHistoryStep(_ ei: BrdEditInfo) {
+        wrapNoteEdit(ei)
+        var step = ei
+        withUnsafePointer(to: &step) { onEdit?($0) }
+    }
+
+    /* Port of win_edit_view.c wrap_note_edit: apply one edit record to
+     * this pane's breaks, reconcile the line count with the document,
+     * then publish the new content version. */
+    private func wrapNoteEdit(_ ei: BrdEditInfo) {
+        guard wrapEnabled, let wrap = wrapLayout else { return }
+        applyWrapEdit(ei, wrap: wrap)
+        wrapReconcile(at: ei.row, wrap: wrap)
+    }
+
+    private func wrapReconcile(at row: Int32, wrap: OpaquePointer) {
+        let diff = Int(lineCount) - Int(brd_wrap_line_count(wrap))
+        var at = Int(row) + 1
+        let count = Int(brd_wrap_line_count(wrap))
+        if at >= count { at = count - 1 }
+        if at < 0 { at = 0 }
+        if diff > 0 {
+            _ = brd_wrap_lines_inserted(wrap, Int32(at), Int32(diff))
+        } else if diff < 0 {
+            _ = brd_wrap_lines_removed(wrap, Int32(at), Int32(-diff))
+        }
+        brd_wrap_note_version(wrap, doc.pointee.content_version)
+        wrapDocId = doc.pointee.doc_id
+        wrapScanDone = false
+    }
+
+    private func applyWrapEdit(_ ei: BrdEditInfo, wrap: OpaquePointer) {
+        if ei.is_series {
+            for i in 0..<Int(ei.series_count) {
+                let row = Int32(bitPattern: seriesField(ei, span: i, field: 0))
+                if row >= 0 && row < lineCount {
+                    brd_wrap_line_invalidate(wrap, row)
+                }
+            }
+            return
+        }
+        if ei.is_line_prefix {
+            var r1 = ei.row + (ei.delta_rows > 0 ? ei.delta_rows : 0)
+            if r1 >= lineCount { r1 = lineCount - 1 }
+            var row = max(0, ei.row)
+            while row <= r1 {
+                brd_wrap_line_invalidate(wrap, row)
+                row += 1
+            }
+            return
+        }
+        if ei.is_range {
+            if ei.delta_rows > 0 {
+                _ = brd_wrap_lines_inserted(wrap, ei.row + 1, ei.delta_rows)
+                var r1 = ei.row + ei.delta_rows
+                if r1 >= lineCount { r1 = lineCount - 1 }
+                var row = max(0, ei.row)
+                while row <= r1 {
+                    brd_wrap_line_invalidate(wrap, row)
+                    row += 1
+                }
+            } else if ei.delta_rows < 0 {
+                _ = brd_wrap_lines_removed(wrap, ei.row + 1, -ei.delta_rows)
+                brd_wrap_line_invalidate(wrap, ei.row)
+            } else if ei.range_len_known
+                        && brd_wrap_line_exact(wrap, ei.row) {
+                let editByte = UInt32(max(0, ei.col))
+                let editCell = UInt32(max(0, cellOf(row: ei.row,
+                                                    col: Int32(editByte))))
+                brd_wrap_line_edited(wrap, doc, ei.row, editCell, editByte,
+                                     ei.range_old_len, ei.range_new_len)
+            } else {
+                brd_wrap_line_invalidate(wrap, ei.row)
+            }
+            return
+        }
+        if ei.delta_rows > 0 {
+            _ = brd_wrap_line_split(wrap, doc, ei.row, UInt32(max(0, ei.col)))
+            return
+        }
+        if ei.delta_rows < 0 {
+            _ = brd_wrap_line_merge(wrap, doc, ei.row, UInt32(max(0, ei.col)))
+            return
+        }
+
+        var oldLen: UInt32 = 0
+        var newLen: UInt32 = 0
+        if ei.range_len_known {
+            oldLen = ei.range_old_len
+            newLen = ei.range_new_len
+        } else if ei.delta_cols > 0 {
+            newLen = UInt32(ei.delta_cols)
+        } else if ei.delta_cols < 0 {
+            oldLen = UInt32(-ei.delta_cols)
+        } else {
+            brd_wrap_line_invalidate(wrap, ei.row)
+            return
+        }
+        if !brd_wrap_line_exact(wrap, ei.row) { return }
+        let editByte = UInt32(max(0, ei.col))
+        let editCell = UInt32(max(0, cellOf(row: ei.row, col: Int32(editByte))))
+        brd_wrap_line_edited(wrap, doc, ei.row, editCell, editByte,
+                             oldLen, newLen)
+    }
+
+    /* Five u32 fields per replace-all span, little-endian. */
+    private func seriesField(_ ei: BrdEditInfo, span: Int, field: Int) -> UInt32 {
+        guard let p = ei.series else { return 0 }
+        let off = span * 20 + field * 4
+        return UInt32(p[off]) | (UInt32(p[off + 1]) << 8)
+             | (UInt32(p[off + 2]) << 16) | (UInt32(p[off + 3]) << 24)
+    }
+
+    /* Sibling-pane fan-out: map this pane's caret, selection and anchor
+     * through an edit made elsewhere, then keep its layout in sync. */
+    func applyForeignEdit(_ ei: BrdEditInfo) {
+        var step = ei
+        brd_view_apply_edit(&view, &step)
+        brd_view_apply_edit_point(&view, &step, &anchorRow, &anchorCol)
+        if wrapEnabled, let wrap = wrapLayout {
+            applyWrapEdit(step, wrap: wrap)
+            wrapReconcile(at: step.row, wrap: wrap)
+        }
+        clampToDocument()
+    }
+
+    private func clampToDocument() {
+        let last = max(0, lineCount - 1)
+        let row = min(max(0, view.caret_row), last)
+        let col = min(UInt32(max(0, view.caret_col)), brd_doc_line_len(doc, row))
+        view.caret_row = row
+        view.caret_col = Int32(col)
+        view.caret_cell = -1
+        view.caret_voff = 0
+        if view.has_selection {
+            let r0 = min(max(0, view.sel_row0), last)
+            let r1 = min(max(0, view.sel_row1), last)
+            let c0 = min(UInt32(max(0, view.sel_col0)), brd_doc_line_len(doc, r0))
+            let c1 = min(UInt32(max(0, view.sel_col1)), brd_doc_line_len(doc, r1))
+            brd_view_set_stream(&view, r0, Int32(c0), r1, Int32(c1))
+        }
+    }
 
     /* MARK: - Selection snapshots (undo/redo) */
 

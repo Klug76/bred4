@@ -23,6 +23,20 @@ struct RowDisplayData {
     var clusters: [Cluster]
 }
 
+/* One painted screen row: the fetched clusters plus the geometry the
+ * gutter, the row clip and the EOL markers need. Without wrap one row is
+ * one logical line; with wrap several rows share a line and only the
+ * first carries the number. */
+struct PaintRow {
+    var screenRow: Int
+    var line: Int
+    var isLineStart: Bool
+    var endCell: UInt32          /* absolute line cell of the row's end */
+    var eolMarks: [UInt32] = []
+    var clipEndCell: UInt32 = .max
+    var data: RowDisplayData
+}
+
 enum RowSource {
     /* Cluster map margin in cells (matches the D2D slice margin). */
     static let sliceMargin: UInt32 = 4
