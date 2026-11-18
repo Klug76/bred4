@@ -23,6 +23,4 @@ print("width U+4F60:", brd_width_cells(0x4F60))
 
 brd_doc_close(doc)
 flo_pool_destroy(pool)
-
-_ = NSApplication.shared
 print("smoke ok")

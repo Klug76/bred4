@@ -220,6 +220,7 @@ if (BRED4_MAC_SWIFT)
     src/platform/mac/app/SettingsStore.swift
     src/platform/mac/app/SettingsWindow.swift
     src/platform/mac/edit/EditView.swift
+    src/platform/mac/edit/EditView+Debug.swift
     src/platform/mac/edit/StatusBarView.swift
     src/platform/mac/edit/EditState.swift
     src/platform/mac/edit/EditState+Movement.swift
@@ -262,6 +263,9 @@ if (BRED4_MAC_SWIFT)
       src/platform/mac/app/MacSession.swift
       src/platform/mac/app/MruStore.swift
       src/platform/mac/app/SettingsStore.swift
+      src/platform/mac/edit/EditView.swift
+      src/platform/mac/edit/EditView+Debug.swift
+      src/platform/mac/edit/StatusBarView.swift
       src/platform/mac/io/DocLoader.swift
       src/platform/mac/edit/EditState.swift
       src/platform/mac/edit/EditState+Movement.swift
@@ -302,6 +306,12 @@ if (BRED4_MAC_SWIFT)
   bred4_add_test_mac(test_edit_mac)
   bred4_add_test_mac(test_session_mac)
   bred4_add_test_mac(test_find_mac)
+  bred4_add_test_mac(test_view_mac)
+  bred4_add_test_mac(test_monkey_mac)
+
+  add_test(NAME bred4_mac_smoke COMMAND bred4_mac_smoke)
+  set_tests_properties(bred4_mac_smoke PROPERTIES TIMEOUT 60
+                                             LABELS "fast;core")
 endif()
 
 # Tier-A tables are generated once and checked in; this target refreshes them.

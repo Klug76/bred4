@@ -21,6 +21,8 @@ struct TestRenderMac {
         testSyntaxStylesWrap()
         testDiagPainting()
         testMarkedUnderline()
+        testGridAlignment()
+        testEscapeCell()
         testEolMarks()
         dumpPNGIfRequested()
         MacTest.finish()
@@ -313,6 +315,146 @@ struct TestRenderMac {
                        "row glyph inside the clip painted")
         MacTest.expect(cr > 0.9 && cg > 0.9 && cb > 0.9,
                        "clusters past end_cell stay unpainted")
+    }
+
+    /* Numeric grid test: every cluster starts in its own cell box, CJK and
+     * emoji cover two cells, and an h-scroll slice lands at the origin. */
+    private static func testGridAlignment() {
+        let metrics = GridMetrics.make(size: 13, scale: 2)
+        let w = 300, h = 60
+        withDoc("A你🚀x") { doc in
+            func render(hScroll: UInt32, firstCell: UInt32,
+                        span: UInt32) -> NSBitmapImageRep? {
+                guard let data = RowSource.fetch(doc: doc, row: 0,
+                                                 firstCell: firstCell,
+                                                 spanCells: span),
+                      let ctx = CGContext(
+                        data: nil, width: w, height: h, bitsPerComponent: 8,
+                        bytesPerRow: 0,
+                        space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+                else { return nil }
+                let row = PaintRow(screenRow: 0, line: 0, isLineStart: true,
+                                   endCell: 6, data: data)
+                RowPainter.draw(ctx: ctx, metrics: metrics, hScroll: hScroll,
+                                rows: [row], theme: RowPainter.Theme(),
+                                viewPxW: CGFloat(w), viewPxH: CGFloat(h))
+                guard let image = ctx.makeImage() else { return nil }
+                return NSBitmapImageRep(cgImage: image)
+            }
+            func inkMask(_ rep: NSBitmapImageRep) -> [Bool] {
+                var mask = [Bool](repeating: false, count: w)
+                for y in 0..<h {
+                    for x in 0..<w {
+                        let c = rep.colorAt(x: x, y: y)!
+                            .usingColorSpace(.sRGB)!
+                        if c.redComponent < 0.95
+                            || c.greenComponent < 0.95
+                            || c.blueComponent < 0.95 {
+                            mask[x] = true
+                        }
+                    }
+                }
+                return mask
+            }
+            guard let rep = render(hScroll: 0, firstCell: 0, span: 8) else {
+                MacTest.expect(false, "grid render")
+                return
+            }
+            let mask = inkMask(rep)
+            let origin = Int(EditGeometry.padLeft)
+            let cell = metrics.cellW
+            func cellStart(_ c: Int) -> Int {
+                origin + Int(CGFloat(c) * cell)
+            }
+            func hasInk(_ from: Int, _ to: Int) -> Bool {
+                let a = max(0, from)
+                let b = min(w, to)
+                guard a < b else { return false }
+                for x in a..<b where mask[x] { return true }
+                return false
+            }
+            let first = mask.firstIndex(of: true) ?? -1
+            MacTest.expect(first >= origin - 1 && first < origin + Int(cell),
+                           "ASCII starts in cell 0")
+            MacTest.expect(hasInk(cellStart(1), cellStart(3)),
+                           "CJK inks its 2-cell box")
+            MacTest.expect(hasInk(cellStart(2) + 1, cellStart(3)),
+                           "CJK reaches the second cell")
+            MacTest.expect(hasInk(cellStart(3), cellStart(5)),
+                           "emoji inks its 2-cell box")
+            MacTest.expect(hasInk(cellStart(4) + 1, cellStart(5)),
+                           "emoji reaches the second cell")
+            MacTest.expect(hasInk(cellStart(5), cellStart(6)),
+                           "trailing ASCII cell painted")
+            let lastInk = mask.lastIndex(of: true) ?? w
+            MacTest.expect(lastInk < cellStart(6) + 2,
+                           "no ink past the last cluster")
+
+            guard let scrolled = render(hScroll: 3, firstCell: 3, span: 3) else {
+                MacTest.expect(false, "grid slice render")
+                return
+            }
+            let smask = inkMask(scrolled)
+            let scrollFirst = smask.firstIndex(of: true) ?? -1
+            MacTest.expect(scrollFirst >= origin - 1
+                           && scrollFirst < origin + Int(cell),
+                           "h-scroll slice starts at the text origin")
+        }
+    }
+
+    /* An escape cluster (undecodable byte) paints one cell, not two. */
+    private static func testEscapeCell() {
+        let metrics = GridMetrics.make(size: 13, scale: 2)
+        let w = 200, h = 60
+        guard let pool = flo_pool_create(64, posix_vmem_ops()) else { return }
+        defer { flo_pool_destroy(pool) }
+        guard let doc = brd_doc_new(pool) else { return }
+        defer { brd_doc_close(doc) }
+        let bytes: [UInt8] = [0x41, 0xED, 0xB3, 0xBF, 0x20]
+        var ei = BrdEditInfo()
+        var nr: Int32 = 0
+        var nc: Int32 = 0
+        let ok = bytes.withUnsafeBufferPointer {
+            brd_doc_insert_bytes(doc, 0, 0, $0.baseAddress, UInt32($0.count),
+                                 &ei, &nr, &nc)
+        }
+        guard ok,
+              let data = RowSource.fetch(doc: doc, row: 0, firstCell: 0,
+                                         spanCells: 8),
+              let ctx = CGContext(
+                data: nil, width: w, height: h, bitsPerComponent: 8,
+                bytesPerRow: 0,
+                space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else {
+            MacTest.expect(false, "escape cell fixture")
+            return
+        }
+        let row = PaintRow(screenRow: 0, line: 0, isLineStart: true,
+                           endCell: 3, data: data)
+        RowPainter.draw(ctx: ctx, metrics: metrics, hScroll: 0,
+                        rows: [row], theme: RowPainter.Theme(),
+                        viewPxW: CGFloat(w), viewPxH: CGFloat(h))
+        let rep = NSBitmapImageRep(cgImage: ctx.makeImage()!)
+        let origin = Int(EditGeometry.padLeft)
+        let cell = Int(metrics.cellW)
+        func hasInk(_ from: Int, _ to: Int) -> Bool {
+            for y in 0..<h {
+                for x in max(0, from)..<min(w, to) {
+                    let c = rep.colorAt(x: x, y: y)!.usingColorSpace(.sRGB)!
+                    if c.redComponent < 0.95 || c.greenComponent < 0.95
+                        || c.blueComponent < 0.95 {
+                        return true
+                    }
+                }
+            }
+            return false
+        }
+        MacTest.expect(hasInk(origin + cell, origin + 2 * cell),
+                       "escape glyph paints its cell")
+        MacTest.expect(!hasInk(origin + 2 * cell, origin + 3 * cell),
+                       "escape does not spill into the next cell")
     }
 
     /* Invisibles' EOL arrows sit in the cells after the last cluster. */

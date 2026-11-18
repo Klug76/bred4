@@ -1,0 +1,297 @@
+import Bred4Core
+import AppKit
+import Foundation
+
+/* Headless EditView tests: a hidden view without NSApplication, driven by
+ * the mac_edit_debug_* seams. No window is shown, no desktop focus or
+ * system clipboard is touched. */
+@main
+struct TestViewMac {
+    static func main() {
+        testKeyRouting()
+        testMouse()
+        testScrollAndZoom()
+        testResizeAndWrap()
+        testVirtualSpace()
+        testVirtualTime()
+        MacTest.finish()
+    }
+
+    /* MARK: - Fixtures */
+
+    private static func withView(_ text: String, file: String = "fixture.txt",
+                                 wrap: Bool = false,
+                                 _ body: (EditView, MacSession) -> Void) {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("bred4_view_\(UUID().uuidString)",
+                                    isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir,
+                                                 withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent(file)
+        guard let data = text.data(using: .utf8),
+              (try? data.write(to: url)) != nil else {
+            MacTest.expect(false, "view fixture write")
+            return
+        }
+        guard let session = MacSession.open(path: url.path) else {
+            MacTest.expect(false, "view fixture open")
+            return
+        }
+        let view = EditView(frame: NSRect(x: 0, y: 0, width: 800, height: 600),
+                            session: session, fontSize: 13,
+                            lineNumbers: true, wordWrap: wrap)
+        view.attach(session: session)
+        view.debugFocus(true)
+        view.debugResize(width: 800, height: 600)
+        defer {
+            view.debugFocus(false)
+            view.stopTimers()
+            view.detachSession()
+            session.close()
+        }
+        body(view, session)
+    }
+
+    private static func line(_ session: MacSession, _ row: Int32) -> String {
+        guard let doc = session.doc else { return "" }
+        let bytes = brd_doc_line_bytes(doc, row)
+        guard let ptr = bytes.ptr else { return "" }
+        return String(decoding: UnsafeBufferPointer(start: ptr,
+                                                    count: Int(bytes.len)),
+                      as: UTF8.self)
+    }
+
+    private static func key(_ scalar: Int) -> String {
+        guard let u = UnicodeScalar(scalar) else { return "" }
+        return String(Character(u))
+    }
+
+    /* MARK: - Keys */
+
+    private static func testKeyRouting() {
+        withView("alpha\nbeta") { view, session in
+            view.debugType("X")
+            MacTest.expectEq(line(session, 0), "Xalpha", "hidden view types")
+            MacTest.expectEq(view.debugView().caret_col, Int32(1),
+                             "typing advances the caret")
+
+            view.debugKey(characters: "\r", keyCode: 36)
+            MacTest.expectEq(line(session, 0), "X", "Enter splits the line")
+            MacTest.expectEq(line(session, 1), "alpha", "Enter moves the tail")
+            MacTest.expectEq(view.debugView().caret_row, Int32(1),
+                             "Enter moves the caret down")
+
+            view.debugKey(characters: "\t", keyCode: 48)
+            MacTest.expect(line(session, 1).hasPrefix("    "),
+                           "Tab inserts to the stop")
+
+            view.debugKey(characters: key(NSLeftArrowFunctionKey), keyCode: 123)
+            MacTest.expectEq(view.debugView().caret_col, Int32(3),
+                             "left moves one cluster")
+            view.debugKey(characters: key(NSLeftArrowFunctionKey), keyCode: 123,
+                          shift: true)
+            MacTest.expect(view.debugView().has_selection,
+                           "shift+left extends the selection")
+            view.debugKey(characters: key(NSRightArrowFunctionKey), keyCode: 124)
+            MacTest.expect(!view.debugView().has_selection,
+                           "right collapses the selection")
+
+            view.debugKey(characters: key(NSHomeFunctionKey), keyCode: 115)
+            MacTest.expectEq(view.debugView().caret_col, Int32(0),
+                             "Home goes to the line start")
+            view.debugKey(characters: key(NSEndFunctionKey), keyCode: 119)
+            MacTest.expectEq(view.debugView().caret_col, Int32(9),
+                             "End goes to the line end")
+            view.debugKey(characters: key(NSUpArrowFunctionKey), keyCode: 126)
+            MacTest.expectEq(view.debugView().caret_row, Int32(0),
+                             "up crosses the line break")
+
+            view.debugKey(characters: key(NSHomeFunctionKey), keyCode: 115)
+            view.debugKey(characters: key(NSRightArrowFunctionKey), keyCode: 124)
+            let before = line(session, 0)
+            view.debugType("Q")
+            MacTest.expectEq(line(session, 0), before + "Q",
+                             "typing lands at the caret")
+            view.debugKey(characters: "z", keyCode: 6, command: true)
+            MacTest.expectEq(line(session, 0), before,
+                             "Cmd+Z undoes the last run")
+            view.debugKey(characters: "z", keyCode: 6, command: true,
+                          shift: true)
+            MacTest.expectEq(line(session, 0), before + "Q",
+                             "Shift+Cmd+Z redoes the run")
+            view.debugKey(characters: "z", keyCode: 6, command: true)
+            MacTest.expectEq(line(session, 0), before, "undo again")
+
+            view.debugKey(characters: "a", keyCode: 0, command: true)
+            MacTest.expect(view.debugView().has_selection,
+                           "Cmd+A selects everything")
+            view.debugKey(characters: "\u{1B}", keyCode: 53)
+            MacTest.expect(!view.debugView().has_selection,
+                           "Escape clears the selection")
+            MacTest.expectEq(line(session, 0), before,
+                             "Escape does not edit the text")
+
+            view.debugKey(characters: key(NSInsertFunctionKey), keyCode: 114)
+            MacTest.expect(view.debugView().overwrite,
+                           "Insert toggles overwrite")
+            view.debugKey(characters: key(NSInsertFunctionKey), keyCode: 114)
+            MacTest.expect(!view.debugView().overwrite,
+                           "Insert toggles overwrite back")
+
+            view.debugClickCell(row: 0, cell: 0)
+            view.debugKey(characters: key(NSRightArrowFunctionKey), keyCode: 124)
+            view.debugKey(characters: "\u{7F}", keyCode: 51)
+            MacTest.expectEq(line(session, 0), "",
+                             "Backspace removes the character before the caret")
+        }
+    }
+
+    /* MARK: - Mouse */
+
+    private static func testMouse() {
+        withView("abcdef\nghijkl\nmnopqr") { view, session in
+            view.debugClickCell(row: 0, cell: 2)
+            MacTest.expectEq(view.debugView().caret_row, Int32(0),
+                             "click row")
+            MacTest.expectEq(view.debugView().caret_col, Int32(2),
+                             "click column")
+
+            view.debugClickCell(row: 0, cell: 5, shift: true)
+            let v = view.debugView()
+            MacTest.expect(v.has_selection, "shift-click selects")
+            MacTest.expectEq(v.sel_col0, Int32(2), "selection anchor")
+            MacTest.expectEq(v.sel_col1, Int32(5), "selection caret")
+
+            view.debugClickCell(row: 1, cell: 1, option: true)
+            view.debugDragCell(row: 1, cell: 3)
+            MacTest.expectEq(view.debugView().sel_mode, BRD_SEL_BLOCK,
+                             "option-drag starts a block")
+
+            view.debugClickCell(row: 2, cell: 3)
+            MacTest.expectEq(view.debugView().sel_mode, BRD_SEL_NONE,
+                             "plain click drops the block")
+            view.debugClickCell(row: 2, cell: 0)
+            view.debugDragCell(row: 2, cell: 4)
+            let drag = view.debugView()
+            MacTest.expect(drag.has_selection, "drag selects")
+            MacTest.expectEq(drag.sel_col1, Int32(4), "drag reaches the cell")
+            _ = session
+        }
+    }
+
+    /* MARK: - Scroll, zoom */
+
+    private static func testScrollAndZoom() {
+        let long = String(repeating: "word ", count: 80)
+        let lines = (0..<120).map { "\($0) \(long)" }.joined(separator: "\n")
+        withView(lines) { view, _ in
+            view.debugScroll(dy: -1)
+            MacTest.expect(view.debugView().v_scroll > 0,
+                           "wheel scrolls vertically")
+            let v1 = view.debugView().v_scroll
+            view.debugScroll(dy: 1)
+            MacTest.expect(view.debugView().v_scroll < v1,
+                           "wheel scrolls back")
+
+            view.debugScroll(dy: -1, shift: true)
+            MacTest.expect(view.debugView().h_scroll > 0,
+                           "shift+wheel scrolls horizontally")
+            view.debugScroll(dy: 1, shift: true)
+            MacTest.expectEq(view.debugView().h_scroll, Int32(0),
+                             "horizontal scroll clamps at zero")
+
+            let before = view.fontSize
+            view.debugScroll(dy: 1, control: true)
+            MacTest.expectEq(view.fontSize, before + 1, "ctrl+wheel zooms in")
+            view.debugScroll(dy: -1, control: true)
+            MacTest.expectEq(view.fontSize, before, "ctrl+wheel zooms out")
+        }
+    }
+
+    /* MARK: - Resize, wrap */
+
+    private static func testResizeAndWrap() {
+        let text = (0..<80).map { "line \($0) " + String(repeating: "x", count: 40) }
+            .joined(separator: "\n")
+        withView(text) { view, _ in
+            view.debugScroll(dy: 10)
+            let wide = view.debugViewport().rows
+            view.debugResize(width: 500, height: 180)
+            let small = view.debugViewport().rows
+            MacTest.expect(small < wide, "resize shrinks the viewport")
+            MacTest.expect(view.debugView().v_scroll >= 0,
+                           "scroll stays clamped after resize")
+
+            view.debugSetWrap(true)
+            let info = view.debugWrapInfo()
+            MacTest.expect(info.width > 0, "wrap width published")
+            MacTest.expect(info.rows >= Int(view.debugLineCount()),
+                           "wrap rows cover every line")
+            view.debugAdvanceMs(300)
+            let settled = view.debugWrapInfo()
+            MacTest.expect(settled.caretVisual >= 0,
+                           "wrap caret visual row")
+            MacTest.expect(settled.caretVisual < settled.rows,
+                           "wrap caret inside the layout")
+            view.debugSetWrap(false)
+            MacTest.expectEq(view.debugWrapInfo().rows,
+                             Int(view.debugLineCount()),
+                             "unwrapped rows equal the line count")
+        }
+    }
+
+    /* MARK: - Virtual space */
+
+    private static func testVirtualSpace() {
+        withView("ab") { view, session in
+            view.debugSetVspace(true)
+            view.debugSetCaretCell(row: 0, cell: 6)
+            MacTest.expect(view.state?.caretIsVirtual ?? false,
+                           "cell caret becomes virtual")
+            view.debugType("z")
+            MacTest.expectEq(line(session, 0), "ab    z",
+                             "typing materializes the padding")
+            view.debugSetVspace(false)
+            MacTest.expect(!(view.state?.caretIsVirtual ?? true),
+                           "disabling vspace drops the virtual offset")
+        }
+    }
+
+    /* MARK: - Virtual time */
+
+    private static func testVirtualTime() {
+        withView("base") { view, session in
+            view.debugType("a")
+            view.debugAdvanceMs(1600)
+            view.debugType("b")
+            MacTest.expectEq(line(session, 0), "abbase",
+                             "both runs landed")
+            view.debugKey(characters: "z", keyCode: 6, command: true)
+            MacTest.expectEq(line(session, 0), "abase",
+                             "undo removes only the second run")
+            view.debugKey(characters: "z", keyCode: 6, command: true,
+                          shift: true)
+            MacTest.expectEq(line(session, 0), "abbase",
+                             "redo restores the second run")
+        }
+
+        let json = (0..<40).map { "  \"key\($0)\": \($0)," }
+            .joined(separator: "\n")
+        withView("{\n\(json)\n  \"last\": }\n", file: "fixture.json") { view, session in
+            view.debugAdvanceMs(500)
+            guard let doc = session.doc else {
+                MacTest.expect(false, "json doc")
+                return
+            }
+            MacTest.expect(!brd_lex_scan_pending(doc),
+                           "lex scan settles under virtual time")
+            MacTest.expect(brd_lex_valid_to(doc) > 0,
+                           "lex published rows")
+            MacTest.expect(!brd_diag_pending(doc),
+                           "diagnostics settle under virtual time")
+            MacTest.expect(brd_diag_count(doc) > 0,
+                           "broken JSON reports a diagnostic")
+        }
+    }
+}

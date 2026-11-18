@@ -206,13 +206,17 @@ extension EditState {
         let len = brd_doc_line_len(doc, row)
         var end = col
         var off = first.off
+        /* One pasted codepoint consumes one DOCUMENT cluster: stepping by
+         * the payload's byte length would split a wide cluster (CJK,
+         * emoji) when the clip is narrower than the text it replaces. */
         while off < first.off + first.len && end < len {
+            let next = brd_doc_col_step(doc, row, end, +1)
+            if next <= end { break }
+            end = next
             let step = bytes.withUnsafeBufferPointer {
                 Int(brd_sesc_seq_len($0.baseAddress! + off, bytes.count - off))
             }
-            let n = step > 0 ? step : 1
-            end += UInt32(n)
-            off += n
+            off += step > 0 ? step : 1
         }
         if end > len { end = len }
 
@@ -398,14 +402,17 @@ extension EditState {
                 let len = brd_doc_line_len(doc, r)
                 var endPos = insPos
                 var off = seg.off
+                /* One clip codepoint consumes one document cluster; byte
+                 * lengths would split a wide cluster. */
                 while off < seg.off + seg.len && endPos < len {
+                    let next = brd_doc_col_step(doc, r, endPos, +1)
+                    if next <= endPos { break }
+                    endPos = next
                     let step = bytes.withUnsafeBufferPointer {
                         Int(brd_sesc_seq_len($0.baseAddress! + off,
                                              bytes.count - off))
                     }
-                    let n = step > 0 ? step : 1
-                    endPos += UInt32(n)
-                    off += n
+                    off += step > 0 ? step : 1
                 }
                 if endPos > len { endPos = len }
                 if endPos > insPos {
