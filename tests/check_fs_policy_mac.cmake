@@ -1,0 +1,60 @@
+# Filesystem-access policy for the macOS platform layer.
+#
+# The mac layer reaches user media only through the modules that own that
+# policy: DocLoader reads a file the user asked for, MacSession writes the
+# current document, AppController owns the open/save panels, and MruStore
+# keeps app state in Application Support. A new direct FS call anywhere
+# else fails the build, mirroring check_fs_policy.cmake on the Win32 side.
+#
+# Usage: cmake -DBRED4_SOURCE_DIR=<repo root> -P check_fs_policy_mac.cmake
+
+if(NOT BRED4_SOURCE_DIR)
+  message(FATAL_ERROR "BRED4_SOURCE_DIR is not set")
+endif()
+
+set(mac_dir "${BRED4_SOURCE_DIR}/src/platform/mac")
+file(GLOB_RECURSE mac_sources "${mac_dir}/*.swift")
+
+set(read_owner  "DocLoader.swift")
+set(write_owner "MacSession.swift")
+set(panel_owner "AppController.swift")
+set(state_owner "MruStore.swift")
+
+set(read_tokens  "Data(contentsOf:" "String(contentsOf" "FileHandle(" "FileManager.")
+set(write_tokens ".write(to:" "FileManager.")
+set(panel_tokens "NSOpenPanel" "NSSavePanel")
+
+foreach(src IN LISTS mac_sources)
+  get_filename_component(name "${src}" NAME)
+  file(READ "${src}" text)
+
+  foreach(tok IN LISTS read_tokens)
+    string(FIND "${text}" "${tok}" pos)
+    if(NOT pos EQUAL -1
+       AND NOT name STREQUAL read_owner
+       AND NOT name STREQUAL state_owner)
+      message(FATAL_ERROR
+        "${name}: direct filesystem read '${tok}' is outside the policy "
+        "(allowed: ${read_owner}, ${state_owner})")
+    endif()
+  endforeach()
+
+  foreach(tok IN LISTS write_tokens)
+    string(FIND "${text}" "${tok}" pos)
+    if(NOT pos EQUAL -1
+       AND NOT name STREQUAL write_owner
+       AND NOT name STREQUAL state_owner)
+      message(FATAL_ERROR
+        "${name}: direct filesystem write '${tok}' is outside the policy "
+        "(allowed: ${write_owner}, ${state_owner})")
+    endif()
+  endforeach()
+
+  foreach(tok IN LISTS panel_tokens)
+    string(FIND "${text}" "${tok}" pos)
+    if(NOT pos EQUAL -1 AND NOT name STREQUAL panel_owner)
+      message(FATAL_ERROR
+        "${name}: '${tok}' must live in ${panel_owner}")
+    endif()
+  endforeach()
+endforeach()

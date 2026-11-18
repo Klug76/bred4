@@ -5,11 +5,13 @@
 #include "core/brd_file.h"
 #include "core/brd_detect.h"
 #include "core/brd_doc.h"
+#include "core/brd_save.h"
 #include "core/brd_width.h"
 #include "core/brd_cluster.h"
 #include "core/brd_grid.h"
 #include "core/brd_view.h"
 #include "core/brd_word.h"
+#include "core/brd_mru.h"
 #include "core/brd_deriv.h"
 #include "platform/win32/render/win_edit_glyphs.h"
 

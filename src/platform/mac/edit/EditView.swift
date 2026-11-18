@@ -4,18 +4,17 @@ import CoreText
 import CoreGraphics
 import Foundation
 
-/* The edit control: owns the pool/doc pair, the editing state machine and
- * the frame. M9.2 scope: caret, typing over core primitives, mouse
- * placement, stream selection, undo/redo. Wrap, block selection, clipboard
- * and the input method client arrive in later stages. */
+/* The edit control: borrows the document from the session and renders it.
+ * M9.2 scope: caret, typing over core primitives, mouse placement, stream
+ * selection, undo/redo. Wrap, block selection, clipboard and the input
+ * method client arrive in later stages. */
 final class EditView: NSView, NSMenuItemValidation {
-    /* FloPool is an opaque C struct — Swift imports it as OpaquePointer. */
-    private var pool: OpaquePointer?
-    private var file: UnsafeMutablePointer<BrdFile>?
-    private var doc: UnsafeMutablePointer<BrdDoc>?
-    private var state: EditState?
+    private(set) var session: MacSession?
     private var metrics: GridMetrics
     private let theme = RowPainter.Theme()
+
+    private var state: EditState? { session?.state }
+    private var doc: UnsafeMutablePointer<BrdDoc>? { session?.doc }
 
     /* Fractional scroll accumulators; the integer scroll lives in BrdView. */
     private var hScrollF: CGFloat = 0
@@ -25,39 +24,47 @@ final class EditView: NSView, NSMenuItemValidation {
     private var sealTimer: Timer?
     private var caretVisible = true
 
-    init(frame: NSRect, path: String?) {
+    init(frame: NSRect, session: MacSession) {
+        self.session = session
         metrics = GridMetrics.make(size: 13, scale: 2)
-        /* A failed or empty load still yields an editable empty document. */
-        let loaded = path.flatMap { DocLoader.load(path: $0) } ?? DocLoader.createEmpty()
-        pool = loaded?.pool
-        file = loaded?.file
-        doc = loaded?.doc
         super.init(frame: frame)
         wantsLayer = true
-        if let doc = doc {
-            state = EditState(doc: doc)
-        }
     }
 
     required init?(coder: NSCoder) { fatalError("not supported") }
 
     deinit {
-        blinkTimer?.invalidate()
-        sealTimer?.invalidate()
+        stopTimers()
     }
 
-    func shutDown() {
+    /* Called by the controller before the old session is closed and after
+     * a new one is installed (New/Open). */
+    func stopTimers() {
         blinkTimer?.invalidate()
         sealTimer?.invalidate()
         blinkTimer = nil
         sealTimer = nil
-        state = nil
-        if let doc = doc { brd_doc_close(doc) }
-        if let file = file { brd_file_close(file) }
-        if let pool = pool { flo_pool_destroy(pool) }
-        doc = nil
-        file = nil
-        pool = nil
+    }
+
+    /* Drop the borrowed session before its document is closed. */
+    func detachSession() {
+        session = nil
+        stopTimers()
+        needsDisplay = true
+    }
+
+    func attach(session: MacSession) {
+        self.session = session
+        hScrollF = 0
+        vScrollF = 0
+        applyScrollFloats()
+        let vp = viewport()
+        session.state?.finishCaret(rows: vp.rows, cells: vp.cells)
+        pullScrollFromState()
+        window?.isDocumentEdited = session.dirty
+        restartBlink()
+        restartSeal()
+        needsDisplay = true
     }
 
     override var isFlipped: Bool { true }

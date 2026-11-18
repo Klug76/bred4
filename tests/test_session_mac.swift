@@ -1,0 +1,275 @@
+import Bred4Core
+import Foundation
+
+/* Headless session tests: open → edit → save round-trips that keep the
+ * original encoding, BOM and per-line EOLs; Save As; the dirty flag; an
+ * empty file; and the save stats for characters the target cannot carry.
+ * No NSApplication: only Foundation and the core. */
+@main
+struct TestSessionMac {
+    static func main() {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("bred4-session-\(UUID().uuidString)")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        testUtf8RoundTrip(dir)
+        testSaveAsAndDirty(dir)
+        testCp1251RoundTrip(dir)
+        testUtf16Bom(dir)
+        testEmptyFile(dir)
+        testCloseIdempotent(dir)
+        testMruStore(dir)
+        MacTest.finish()
+    }
+
+    /* MARK: - Helpers */
+
+    private static func url(_ dir: URL, _ name: String) -> URL {
+        dir.appendingPathComponent(name)
+    }
+
+    private static func write(_ bytes: [UInt8], to url: URL) -> Bool {
+        do {
+            try Data(bytes).write(to: url)
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    private static func read(_ url: URL) -> [UInt8] {
+        (try? Data(contentsOf: url)).map { Array($0) } ?? []
+    }
+
+    private static func text(_ bytes: [UInt8]) -> String {
+        String(decoding: bytes, as: UTF8.self)
+    }
+
+    private static func line(_ doc: UnsafeMutablePointer<BrdDoc>, _ row: Int32) -> String {
+        let bytes = brd_doc_line_bytes(doc, row)
+        return String(decoding: UnsafeBufferPointer(start: bytes.ptr, count: Int(bytes.len)),
+                      as: UTF8.self)
+    }
+
+    /* Forced-decode fixture: the detection heuristic is not what these
+     * tests are about. */
+    private static func forcedSession(path: String, encoding: BrdEncoding) -> MacSession? {
+        guard let data = try? Data(contentsOf: URL(fileURLWithPath: path)) else { return nil }
+        let buf = malloc(data.count)!
+        _ = data.withUnsafeBytes { src in
+            memcpy(buf, src.baseAddress!, data.count)
+        }
+        guard let file = brd_file_from_mem_force(buf.assumingMemoryBound(to: UInt8.self),
+                                                 data.count, encoding) else { return nil }
+        guard let pool = flo_pool_create(64, posix_vmem_ops()) else {
+            brd_file_close(file)
+            return nil
+        }
+        guard let doc = brd_doc_from_file(file, pool) else {
+            brd_file_close(file)
+            flo_pool_destroy(pool)
+            return nil
+        }
+        brd_cells_max_prime(doc)
+        return MacSession(loaded: DocLoader.Loaded(pool: pool, file: file, doc: doc),
+                          path: path)
+    }
+
+    private static func append(_ session: MacSession, _ text: String) {
+        session.state?.move(.documentEnd, extend: false, visibleRows: 10)
+        _ = session.state?.insertText(text)
+    }
+
+    /* MARK: - Tests */
+
+    private static func testUtf8RoundTrip(_ dir: URL) {
+        let file = url(dir, "roundtrip.txt")
+        MacTest.expect(write(Array("one\ntwo\r\nthree".utf8), to: file), "fixture written")
+        guard let session = MacSession.open(path: file.path) else {
+            MacTest.expect(false, "utf8 open")
+            return
+        }
+        defer { session.close() }
+        MacTest.expectEq(session.encoding, BRD_ENC_UTF8, "utf8 detected")
+        MacTest.expect(!session.bom, "utf8 has no bom")
+        MacTest.expect(!session.dirty, "loaded document is clean")
+        MacTest.expectEq(session.doc?.pointee.line_count, 3, "three lines")
+
+        session.state?.move(.documentStart, extend: false, visibleRows: 10)
+        _ = session.state?.insertText("A")
+        MacTest.expect(session.dirty, "edit makes it dirty")
+        guard let stats = session.save(to: file.path) else {
+            MacTest.expect(false, "utf8 save")
+            return
+        }
+        MacTest.expectEq(stats.unrepr_count, 0, "utf8 save has no replacements")
+        MacTest.expect(!session.dirty, "save clears dirty")
+        MacTest.expectEq(text(read(file)), "Aone\ntwo\r\nthree", "mixed EOLs preserved")
+
+        guard let reopened = MacSession.open(path: file.path) else {
+            MacTest.expect(false, "utf8 reopen")
+            return
+        }
+        defer { reopened.close() }
+        MacTest.expectEq(reopened.doc?.pointee.line_count, 3, "reopened line count")
+        if let doc = reopened.doc {
+            MacTest.expectEq(line(doc, 0), "Aone", "reopened line 0")
+            MacTest.expectEq(line(doc, 1), "two", "reopened line 1")
+            MacTest.expectEq(line(doc, 2), "three", "reopened line 2")
+        }
+    }
+
+    private static func testSaveAsAndDirty(_ dir: URL) {
+        let file = url(dir, "saveas.txt")
+        let copy = url(dir, "saveas-copy.txt")
+        MacTest.expect(write(Array("abc".utf8), to: file), "saveas fixture")
+        guard let session = MacSession.open(path: file.path) else {
+            MacTest.expect(false, "saveas open")
+            return
+        }
+        defer { session.close() }
+        append(session, "d")
+        MacTest.expect(session.dirty, "dirty before save as")
+        guard let stats = session.save(to: copy.path) else {
+            MacTest.expect(false, "save as")
+            return
+        }
+        MacTest.expectEq(stats.unrepr_count, 0, "save as replaces nothing")
+        MacTest.expectEq(session.path ?? "", copy.path, "session follows the new path")
+        MacTest.expect(!session.dirty, "save as clears dirty")
+        MacTest.expectEq(text(read(file)), "abc", "original untouched")
+        MacTest.expectEq(text(read(copy)), "abcd", "save as content")
+        append(session, "e")
+        MacTest.expect(session.dirty, "editing after save as is dirty")
+    }
+
+    private static func testCp1251RoundTrip(_ dir: URL) {
+        let file = url(dir, "cp1251.txt")
+        let cp1251: [UInt8] = [0xCF, 0xF0, 0xE8, 0xE2, 0xE5, 0xF2,
+                               0x2C, 0x20, 0xEC, 0xE8, 0xF0, 0x21]
+        MacTest.expect(write(cp1251, to: file), "cp1251 fixture")
+        guard let session = forcedSession(path: file.path, encoding: BRD_ENC_CP1251) else {
+            MacTest.expect(false, "cp1251 session")
+            return
+        }
+        defer { session.close() }
+        MacTest.expectEq(session.encoding, BRD_ENC_CP1251, "cp1251 metadata")
+        if let doc = session.doc {
+            MacTest.expectEq(line(doc, 0), "Привет, мир!", "cp1251 decoded")
+        }
+
+        append(session, " 🙂")
+        guard let stats = session.save(to: file.path) else {
+            MacTest.expect(false, "cp1251 save")
+            return
+        }
+        MacTest.expectEq(stats.unrepr_count, 1, "emoji is unrepresentable in cp1251")
+        let saved = read(file)
+        MacTest.expect((saved.first ?? 0) == 0xCF, "cp1251 bytes stay cp1251")
+        MacTest.expect((saved.last ?? 0) == 0x3F, "unrepresentable character becomes '?'")
+
+        guard let reopened = forcedSession(path: file.path, encoding: BRD_ENC_CP1251) else {
+            MacTest.expect(false, "cp1251 reopen")
+            return
+        }
+        defer { reopened.close() }
+        if let doc = reopened.doc {
+            MacTest.expectEq(line(doc, 0), "Привет, мир! ?", "cp1251 round-trip text")
+        }
+    }
+
+    private static func testUtf16Bom(_ dir: URL) {
+        let file = url(dir, "utf16.txt")
+        var bytes: [UInt8] = [0xFF, 0xFE]
+        for unit in Array("Hi\n".utf16) {
+            bytes.append(UInt8(unit & 0xFF))
+            bytes.append(UInt8(unit >> 8))
+        }
+        MacTest.expect(write(bytes, to: file), "utf16 fixture")
+        guard let session = MacSession.open(path: file.path) else {
+            MacTest.expect(false, "utf16 open")
+            return
+        }
+        defer { session.close() }
+        MacTest.expectEq(session.encoding, BRD_ENC_UTF16_LE, "utf16le detected")
+        MacTest.expect(session.bom, "utf16 bom flag")
+        session.state?.move(.documentEnd, extend: false, visibleRows: 10)
+        _ = session.state?.insertText("!")
+        guard session.save(to: file.path) != nil else {
+            MacTest.expect(false, "utf16 save")
+            return
+        }
+        let saved = read(file)
+        MacTest.expectEq(Array(saved.prefix(2)), [0xFF, 0xFE], "utf16 bom preserved")
+        let body = Array(saved.dropFirst(2))
+        var units: [UInt16] = []
+        var i = 0
+        while i + 1 < body.count {
+            units.append(UInt16(body[i]) | (UInt16(body[i + 1]) << 8))
+            i += 2
+        }
+        MacTest.expectEq(String(decoding: units, as: UTF16.self), "Hi\n!",
+                         "utf16 content round-trip")
+    }
+
+    private static func testEmptyFile(_ dir: URL) {
+        let file = url(dir, "empty.txt")
+        MacTest.expect(write([], to: file), "empty fixture")
+        guard let session = MacSession.open(path: file.path) else {
+            MacTest.expect(false, "empty open")
+            return
+        }
+        defer { session.close() }
+        MacTest.expectEq(session.doc?.pointee.line_count, 1, "empty file is one empty line")
+        MacTest.expect(!session.dirty, "empty file is clean")
+        _ = session.state?.insertText("hi")
+        MacTest.expect(session.save(to: file.path) != nil, "empty file saved")
+        MacTest.expectEq(text(read(file)), "hi", "empty file gained the text")
+        guard let reopened = MacSession.open(path: file.path) else {
+            MacTest.expect(false, "empty reopen")
+            return
+        }
+        defer { reopened.close() }
+        if let doc = reopened.doc {
+            MacTest.expectEq(line(doc, 0), "hi", "saved empty file reopens")
+        }
+    }
+
+    private static func testMruStore(_ dir: URL) {
+        let file = url(dir, "mru.ini")
+        guard let store = MruStore(fileURL: file) else {
+            MacTest.expect(false, "mru store")
+            return
+        }
+        store.touch(path: "/tmp/a.txt")
+        store.touch(path: "/tmp/b.txt")
+        MacTest.expectEq(store.paths, ["/tmp/b.txt", "/tmp/a.txt"],
+                         "mru lifts the newest to the front")
+        store.touch(path: "/tmp/a.txt")
+        MacTest.expectEq(store.paths, ["/tmp/a.txt", "/tmp/b.txt"],
+                         "re-touch refreshes the entry")
+        store.remove(path: "/tmp/a.txt")
+        MacTest.expectEq(store.paths, ["/tmp/b.txt"], "mru remove")
+        store.clear()
+        MacTest.expectEq(store.paths, [], "mru clear")
+        store.touch(path: "/tmp/c.txt")
+        guard let reloaded = MruStore(fileURL: file) else {
+            MacTest.expect(false, "mru reload")
+            return
+        }
+        MacTest.expectEq(reloaded.paths, ["/tmp/c.txt"], "mru persists across instances")
+    }
+
+    private static func testCloseIdempotent(_ dir: URL) {
+        let file = url(dir, "close.txt")
+        MacTest.expect(write(Array("x".utf8), to: file), "close fixture")
+        guard let session = MacSession.open(path: file.path) else {
+            MacTest.expect(false, "close open")
+            return
+        }
+        session.close()
+        session.close()
+        MacTest.expect(true, "double close is safe")
+    }
+}

@@ -14,6 +14,7 @@ struct TestEditMac {
         testTypingAndUndo()
         testSelectionReplace()
         testLineBoundaryEdits()
+        testInputSanitizing()
         testDirty()
         testGeometry()
         MacTest.finish()
@@ -242,6 +243,20 @@ struct TestEditMac {
         }
     }
 
+    private static func testInputSanitizing() {
+        withDoc("x") { doc in
+            let state = EditState(doc: doc)
+            state.move(.documentEnd, extend: false, visibleRows: 10)
+            MacTest.expect(state.insertText("a\r\nb\tc\u{7}"), "multi-line input accepted")
+            MacTest.expectEq(doc.pointee.line_count, 2, "a line break becomes Enter")
+            MacTest.expectEq(line(doc, 0), "xa", "text before the break")
+            MacTest.expectEq(line(doc, 1), "b   c", "tab expands, control char dropped")
+            state.move(.documentEnd, extend: false, visibleRows: 10)
+            MacTest.expect(!state.insertText("\u{1}\u{7F}"), "control-only input is a no-op")
+            MacTest.expectEq(line(doc, 1), "b   c", "control-only input leaves the text intact")
+        }
+    }
+
     private static func testDirty() {
         withDoc("abc") { doc in
             let state = EditState(doc: doc)
@@ -251,8 +266,11 @@ struct TestEditMac {
             MacTest.expect(state.dirty, "an edit makes the document dirty")
             state.undo()
             MacTest.expect(!state.dirty, "undo back to the load point clears dirty")
+
+            state.insertText("d")
             state.noteSaved()
-            state.redo()
+            MacTest.expect(!state.dirty, "a save clears dirty")
+            state.insertText("e")
             MacTest.expect(state.dirty, "editing after a save is dirty again")
             state.undo()
             MacTest.expect(state.dirty, "dirty stays set after the first save")

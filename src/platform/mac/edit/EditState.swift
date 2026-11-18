@@ -251,8 +251,47 @@ final class EditState {
 
     /* MARK: - Editing */
 
+    /* Typed/pasted text arrives as UTF-8 but the line model has no embedded
+     * EOLs: line breaks become Enter, tabs become tab stops, and the rest of
+     * the C0 range (plus DEL) is dropped. */
     @discardableResult
     func insertText(_ text: String) -> Bool {
+        var changed = false
+        var chunk = String.UnicodeScalarView()
+        var lastWasCR = false
+
+        func flush() -> Bool {
+            guard !chunk.isEmpty else { return false }
+            let piece = String(chunk)
+            chunk.removeAll(keepingCapacity: true)
+            return insertPlainText(piece)
+        }
+
+        for scalar in text.unicodeScalars {
+            if scalar.value == 0x0A && lastWasCR {
+                lastWasCR = false
+                continue
+            }
+            lastWasCR = scalar.value == 0x0D
+            switch scalar.value {
+            case 0x0A, 0x0D:
+                changed = flush() || changed
+                changed = insertNewline() || changed
+            case 0x09:
+                changed = flush() || changed
+                changed = insertTab() || changed
+            case 0x00...0x1F, 0x7F:
+                continue
+            default:
+                chunk.append(scalar)
+            }
+        }
+        changed = flush() || changed
+        return changed
+    }
+
+    @discardableResult
+    private func insertPlainText(_ text: String) -> Bool {
         let bytes = Array(text.utf8)
         guard !bytes.isEmpty else { return false }
         if view.has_selection { openReplaceGroup() }
@@ -459,13 +498,17 @@ final class EditState {
 
     /* MARK: - Dirty flag */
 
+    /* Windows rule: dirty is a stored flag. Before the first save it
+     * mirrors the history depth (undo back to the load point cleans it);
+     * after it, any edit or history step keeps the document dirty until
+     * the next save. */
     func noteSaved() {
         savedOnce = true
-        refreshDirty()
+        dirty = false
     }
 
     private func refreshDirty() {
-        dirty = savedOnce || doc.pointee.hist.pos > 0
+        dirty = savedOnce ? true : doc.pointee.hist.pos > 0
     }
 
     /* MARK: - Edit plumbing */
