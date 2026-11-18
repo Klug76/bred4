@@ -14,3 +14,14 @@
 **Проверка.** После stale-инкремента Swift (тест ссылался на старый memberwise-init `PaintRow`) — clean build без предупреждений; `ctest -LE perf` — 40/40. Новые тесты: композиция (вставка/замена/commit/cancel/равный текст/мультистрочный/виртуальная каретка/BLOCK/одна undo-запись/восстановление выделения), байтовые координаты (LF/CRLF/кириллица/round-trip/substring), word delete; пиксельно — wrap-продолжение от левой границы и marked-подчёркивание. GUI-приёмка не запускалась — нужно отдельное разрешение автора.
 
 **Осталось.** GUI-приёмка M9.6, затем M9.7 (monkey-перенос, швы `mac_edit_debug_*`, численные рендер-тесты, CI build-job) и M9.8. Коммит `e858082`.
+## 2026-11-19 — GUI-приёмка M9.6 и активация input context
+
+**Стенд.** Временный `.app` `com.bred4.accept.m96` (копия `build/bred4_mac`), `sample.txt`; `settings.ini`/`mru.ini` сохранены в `/tmp/m96-accept/backup` и восстановлены после прогона (diff чистый). Активная раскладка — RussianWin, IME в системе нет (включены ABC, RussianWin, CharacterPaletteIM).
+
+**Проверено.** Ввод ASCII и кириллицы через `interpretKeyEvents`/`insertText` («Xпривет hello world», статус `Ln/Col` корректен); `⌥E` в русской раскладке даёт `ў` (Option-альтернатива), `⌥8` в первой сборке — `•`; Esc после `⌘A` снимает выделение, документ не заменяется; `⌥Delete` удаляет слово (`ў тест` → `ў `); `⌘Z` отменяет ввод; `⌘A`/`⌘C` копируют документ (сверено `pbpaste`/`od`); `⌘Q` с вопросом о сохранении и «Don’t Save» закрывает приложение, `pgrep -fl bred4_mac` пуст, файл на диске не изменён.
+
+**Найдено и исправлено.** `NSTextInputContext` не активировался при получении фокуса: `interpretKeyEvents` работал по key-binding пути, а Cocoa Text Input требует активированного контекста («communicates primarily with the client of the activated input context»). Добавлены `inputContext?.activate()` в `becomeFirstResponder`, `deactivate()` в `resignFirstResponder` и `invalidateCharacterCoordinates()` в `afterCommand`; коммит `e348e9e`. После фикса сборка и `ctest -LE perf` — 40/40.
+
+**Ограничение приёмки.** Dead keys живьём не проверить: активна RussianWin без dead keys, CUA не переключает input source (Ctrl+Shift через Karabiner не срабатывает на синтетические события, input-меню в строке меню нет), японского/китайского IME в системе нет. Механика marked text покрыта headless-тестами; при случае проверить на раскладке ABC/IME.
+
+**Итог.** M9.6 закрыт: clean build, 40/40, GUI-приёмка пройдена с указанным ограничением. Коммит фикса `e348e9e`.

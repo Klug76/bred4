@@ -25,7 +25,11 @@ Option-альтернативы через системный input context, к�
 - **Input client.** `EditView: NSTextInputClient` — `insertText`,
   `setMarkedText`, `unmarkText`, `hasMarkedText`, `markedRange`,
   `selectedRange`, `attributedSubstring`, `validAttributesForMarkedText`,
-  `firstRect`, `characterIndex`, `doCommand(by:)`. Координатное
+  `firstRect`, `characterIndex`, `doCommand(by:)`. `NSTextInputContext`
+  активируется в `becomeFirstResponder` и деактивируется в
+  `resignFirstResponder` (без этого Cocoa Text Input не ведёт клиента:
+  dead keys/IME не композируются); `invalidateCharacterCoordinates`
+  вызывается после каждой команды. Координатное
   пространство — байтовые смещения документа (как у Scintilla); якорный
   кэш `byteOffset`/`bytePosition`, `substring` с капом 4 КиБ.
   `firstRect` — кандидатное окно IME в экранных координатах.
@@ -110,9 +114,15 @@ Option-альтернативы через системный input context, к�
 
 ## 5. Что осталось
 
-1. **GUI-приёмка M9.6** — только по разрешению автора: временный
-   `.app`, русская раскладка, `⌥E`+`E`, `⌥8`, IME (если доступен),
-   `⌘Z` после состава, Esc, `⌥Delete`, `⌘S` во время состава.
+1. **GUI-приёмка M9.6 — пройдена 19.11** (временный `.app`
+   `com.bred4.accept.m96`): ввод ASCII и кириллицы, Option-альтернативы
+   русской раскладки (`⌥E` → `ў`), Esc (снятие выделения), `⌥Delete`
+   (удаление слова), `⌘Z`, `⌘A`/`⌘C` и сохранение/закрытие с диалогом.
+   Попутно найдено и исправлено: `NSTextInputContext` не активировался
+   на фокус. **Не проверены живьём dead keys и IME:** активна раскладка
+   RussianWin без dead keys, CUA не переключает input source,
+   японского/китайского IME в системе нет. Проверить при случае на
+   машине с ABC/IME.
 2. **M9.7** — monkey-перенос, швы `mac_edit_debug_*`, скрытый view в
    тестах, численные рендер-тесты, CI build-job Swift-таргетов,
    `bred4_mac_smoke` в ctest.
@@ -141,9 +151,20 @@ commit/cancel/равный текст/мультистрочный/виртуа�
 (LF/CRLF/кириллица/round-trip/substring), word delete; пиксельно —
 wrap-продолжение от левой границы и marked-подчёркивание.
 
-GUI-приёмка не запускалась: нужно явное разрешение автора. После
-прогона — `Cmd+Q`, `pgrep -fl bred4_mac` пуст, `settings.ini`/`mru.ini`
-вернуть из бэкапа.
+GUI-приёмка 19.11 (временный `.app` `com.bred4.accept.m96`,
+`sample.txt`, `settings.ini`/`mru.ini` сохранены и восстановлены,
+diff чистый): ввод ASCII и кириллицы через input context, `⌥E` в
+русской раскладке даёт `ў` (Option-альтернатива), Esc снимает
+выделение (документ не заменяется), `⌥Delete` удаляет слово, `⌘Z`
+отменяет ввод, `⌘A`/`⌘C` копируют документ (проверено `pbpaste`),
+`⌘Q` с вопросом о сохранении и «Don’t Save» закрывает приложение,
+`pgrep -fl bred4_mac` пуст, файл на диске не изменён. Dead keys и IME
+живьём не проверены: активна раскладка RussianWin без dead keys, CUA
+не переключает input source, японского/китайского IME нет.
+
+В ходе приёмки добавлена активация `NSTextInputContext` на фокус
+(коммит `e348e9e`): без неё Cocoa Text Input не ведёт клиента и
+dead keys/IME не композируются.
 
 ## 7. Git
 
