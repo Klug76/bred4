@@ -1717,5 +1717,31 @@ struct TestEditMac {
                              "axis delete keeps the cell")
             MacTest.expect(state.isBlockAxis, "axis delete keeps the axis")
         }
+
+        withDoc("abc\ndef\nghi") { doc in
+            let state = EditState(doc: doc)
+            state.beginBlock(row: 0, cell: 0)
+            state.extendBlock(row: 2, cell: 0)
+            MacTest.expect(state.backspace(), "axis backspace join")
+            MacTest.expectEq(doc.pointee.line_count, 1,
+                             "axis backspace joins every row")
+            MacTest.expectEq(line(doc, 0), "abcdefghi",
+                             "axis backspace joined text")
+            MacTest.expect(!state.hasSelection,
+                           "axis backspace join collapses the axis")
+        }
+
+        withDoc("abc\ndef\nghi") { doc in
+            let state = EditState(doc: doc)
+            state.beginBlock(row: 0, cell: 3)
+            state.extendBlock(row: 2, cell: 3)
+            MacTest.expect(state.deleteForward(), "axis delete join")
+            MacTest.expectEq(doc.pointee.line_count, 1,
+                             "axis delete joins every row")
+            MacTest.expectEq(line(doc, 0), "abcdefghi",
+                             "axis delete joined text")
+            MacTest.expect(!state.hasSelection,
+                           "axis delete join collapses the axis")
+        }
     }
 }
