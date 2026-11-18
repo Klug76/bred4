@@ -124,6 +124,17 @@ IFileOpenDialog (неотключаемый системный preview pane; к�
 (probe2 = выбранный механизм). Preview-режим панели начат в bred4:
 `win_edit_set_preview` (скроллбары+гуттер выключены; каретка/мышь — дописать в Ф6).
 
+**СДЕЛАНО 2026-11-18: опция системных диалогов.** `system_file_dialogs`
+(default off, `[settings]`, `PREF_FILE_DIALOGS`) включает нативные
+`IFileOpenDialog`/`IFileSaveDialog` в `win_dlg_system.{h,cpp}` (C++/COM,
+`ole32 uuid`); встроенные шаблоны остаются default. Open отдаёт
+`BRD_ENC_AUTO`, Save сохраняет текущие encoding/EOL/BOM; ошибка COM —
+fallback на встроенный, путь > `MAX_PATH` — тост и отказ. Системные
+диалоги следуют теме Windows, не `dark_theme`; preview-pane не убирается.
+Кастомные Save-контролы отложены: `IFileDialogControlEvents` в пробе не
+QI-ился (live-события не приходят), значения читаются на `OnFileOk`.
+Детали и скриншоты — `docs/notes/dark_probe_2026-11-18.md`.
+
 **Кодек (core)**: таблицы 1251/866/koi8-r в существующие ветки `brd_sesc_decode/encode`
 (шов заложен в M1; 866/koi8 полные, в 1251 нестандартен только 0x98 → escape).
 

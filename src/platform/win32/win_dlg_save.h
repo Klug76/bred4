@@ -14,6 +14,8 @@
 void win_dlg_save_context(BrdEncoding cur_enc, bool cur_bom);
 
 /* Shows the dialog. On OK: path/encoding/EOL/BOM are written back.
+ * system_dialog selects the native IFileSaveDialog backend; it keeps the
+ * current encoding/EOL/BOM.
  * Returns false on cancel/failure. */
 bool win_dlg_save_as(HWND owner, WCHAR *path, BrdEncoding *out_encoding,
-                     BrdEol *out_eol, bool *out_bom);
+                     BrdEol *out_eol, bool *out_bom, bool system_dialog);

@@ -2,6 +2,8 @@
 #include "win_enc_ui.h"
 #include "dlg_ids.h"
 #include "win_log.h"
+#include "win_dlg_system.h"
+#include "win_toast.h"
 #include "core/brd_file.h"
 #include <commdlg.h>
 #include <uxtheme.h>
@@ -134,8 +136,28 @@ static UINT_PTR CALLBACK save_hook(HWND hdlg, UINT msg, WPARAM wp, LPARAM lp)
 }
 
 bool win_dlg_save_as(HWND owner, WCHAR *path, BrdEncoding *out_encoding,
-                     BrdEol *out_eol, bool *out_bom)
+                     BrdEol *out_eol, bool *out_bom, bool system_dialog)
 {
+    if (system_dialog) {
+        WinDlgSysResult result = win_dlg_sys_save(owner, path, MAX_PATH);
+        if (result == WIN_DLG_SYS_OK) {
+            *out_encoding = g_cur_enc;
+            *out_eol = BRD_EOL_NONE;
+            *out_bom = g_cur_bom && bom_capable(g_cur_enc);
+            win_log(WIN_LOG_INFO,
+                    "system save-as -> %ls (enc %d eol %d bom %d)",
+                    path, (int)*out_encoding, (int)*out_eol, (int)*out_bom);
+            return true;
+        }
+        if (result == WIN_DLG_SYS_CANCEL) return false;
+        if (result == WIN_DLG_SYS_TOO_LONG) {
+            win_toast_show(L"The selected path is too long.");
+            return false;
+        }
+        win_log(WIN_LOG_WARN,
+                "system save-as failed; using the built-in dialog");
+    }
+
     OPENFILENAMEW ofn;
     memset(&ofn, 0, sizeof ofn);
     ofn.lStructSize   = sizeof ofn;

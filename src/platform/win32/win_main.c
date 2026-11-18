@@ -589,7 +589,8 @@ static void open_flow(void)
     dir_name_only(g_session.meta.path, dir);
     win_modal_enter();
     bool chosen = win_dlg_open_file(g_main, g_pool, path, &enc,
-                                    dir[0] ? dir : NULL);
+                                    dir[0] ? dir : NULL,
+                                    win_prefs_get()->system_file_dialogs);
     win_modal_leave();
     if (!chosen)
         return;
