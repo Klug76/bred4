@@ -2,7 +2,7 @@
 #include "win_edit.h"
 #include "win_split.h"
 
-void win_ui_init(WinUiState *ui, const WinSettings *prefs)
+void win_ui_init(WinUiState *ui, const WinSettings *prefs, bool system_dark)
 {
     if (!ui) return;
     ui->wrap = false;
@@ -12,7 +12,10 @@ void win_ui_init(WinUiState *ui, const WinSettings *prefs)
 #endif
     ui->line_numbers = prefs ? prefs->show_line_numbers : true;
     ui->brackets = prefs ? prefs->highlight_brackets : true;
-    ui->theme = prefs && prefs->dark_theme ? WIN_THEME_DARK : WIN_THEME_LIGHT;
+    bool dark = win_prefs_theme_effective(
+        prefs ? (WinThemeMode)prefs->theme : WIN_THEME_MODE_AUTO,
+        system_dark);
+    ui->theme = dark ? WIN_THEME_DARK : WIN_THEME_LIGHT;
     int font_pt = prefs ? prefs->font_pt : WIN_FONT_PT_DEFAULT;
     if (font_pt < WIN_FONT_PT_MIN || font_pt > WIN_FONT_PT_MAX)
         font_pt = WIN_FONT_PT_DEFAULT;

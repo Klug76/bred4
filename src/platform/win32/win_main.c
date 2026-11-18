@@ -5,6 +5,8 @@
 #include "win_prefs.h"
 #include "win_find_store.h"
 #include "win_lex_notice.h"
+#include "win_chrome.h"
+#include "win_dark.h"
 #include "res_ids.h"
 
 /* Application-wide state; declared in win_main_internal.h. */
@@ -215,7 +217,7 @@ int dlg_buttons(PCWSTR icon, const WCHAR *instruction,
 
     int rc = cancel_id;
     win_modal_enter();
-    HRESULT hr = TaskDialogIndirect(&cfg, &rc, NULL, NULL);
+    HRESULT hr = win_dark_task_dialog(&cfg, &rc, NULL, NULL);
     win_modal_leave();
     if (FAILED(hr)) {
         win_log(WIN_LOG_ERROR, "task dialog failed: 0x%08X", (unsigned)hr);
@@ -607,10 +609,19 @@ static void active_pane_command(WinEditCmd cmd)
 
 static void about_flow(void)
 {
+    TASKDIALOGCONFIG cfg = { 0 };
+    cfg.cbSize = sizeof cfg;
+    cfg.hwndParent = g_main;
+    cfg.hInstance = g_inst;
+    cfg.dwFlags = TDF_ALLOW_DIALOG_CANCELLATION
+                | TDF_POSITION_RELATIVE_TO_WINDOW;
+    cfg.pszWindowTitle = L"About Bred4";
+    cfg.pszMainIcon = MAKEINTRESOURCEW(IDI_APP);
+    cfg.pszMainInstruction = L"Bred4";
+    cfg.pszContent = L"Version " APP_VERSION;
+    cfg.dwCommonButtons = TDCBF_OK_BUTTON;
     win_modal_enter();
-    TaskDialog(g_main, g_inst, L"About Bred4", L"Bred4",
-               L"Version " APP_VERSION, TDCBF_OK_BUTTON,
-               MAKEINTRESOURCEW(IDI_APP), NULL);
+    win_dark_task_dialog(&cfg, NULL, NULL, NULL);
     win_modal_leave();
 }
 
@@ -692,6 +703,29 @@ static bool types_diag_differ(const WinSettings *a, const WinSettings *b,
     return false;
 }
 
+/* One switch point for the effective theme: editor palette, chrome
+ * colors, the dmlib chrome and the custom-painted popups. */
+static void apply_theme_dark(bool dark)
+{
+    if ((g_ui.theme == WIN_THEME_DARK) == dark) return;
+    g_ui.theme = dark ? WIN_THEME_DARK : WIN_THEME_LIGHT;
+    win_chrome_set(dark && win_dark_capable());
+    win_ui_apply_all(&g_ui, g_panes, g_split_on);
+    win_dark_apply_chrome(g_main, g_toolbar, g_status,
+                          win_chrome_is_dark());
+    win_find_apply_theme();
+    win_toast_apply_theme();
+    win_log(WIN_LOG_INFO, "theme: editor=%d chrome=%d",
+            (int)g_ui.theme, win_chrome_is_dark() ? 1 : 0);
+}
+
+static void theme_follow_system(void)
+{
+    const WinSettings *s = win_prefs_get();
+    apply_theme_dark(win_prefs_theme_effective(
+        (WinThemeMode)s->theme, win_dark_system_is_dark()));
+}
+
 static bool settings_apply(const WinSettings *old, const WinSettings *s)
 {
     if (!old || !s) return false;
@@ -699,7 +733,9 @@ static bool settings_apply(const WinSettings *old, const WinSettings *s)
 
     bool nums_changed = s->show_line_numbers != old->show_line_numbers;
     bool brackets_changed = s->highlight_brackets != old->highlight_brackets;
-    bool theme_changed = s->dark_theme != old->dark_theme;
+    bool dark_now = win_prefs_theme_effective(
+        (WinThemeMode)s->theme, win_dark_system_is_dark());
+    bool theme_changed = dark_now != (g_ui.theme == WIN_THEME_DARK);
     bool font_changed = s->font_pt != old->font_pt;
     bool hl_changed = s->syntax_highlight != old->syntax_highlight
                    || types_hl_differ(s, old);
@@ -715,10 +751,7 @@ static bool settings_apply(const WinSettings *old, const WinSettings *s)
         win_ui_apply_all(&g_ui, g_panes, g_split_on);
         if (nums_changed) view_menu_update_state();
     }
-    if (theme_changed) {
-        g_ui.theme = s->dark_theme ? WIN_THEME_DARK : WIN_THEME_LIGHT;
-        win_ui_apply_all(&g_ui, g_panes, g_split_on);
-    }
+    if (theme_changed) apply_theme_dark(dark_now);
     if (hl_changed) {
         win_session_refresh_language(&g_session);
         highlight_policy_apply();
@@ -1259,6 +1292,8 @@ static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         g_dpi = dpi;
         panes_set_dpi(dpi);
         win_toolbar_set_dpi(dpi);
+        win_dark_apply_chrome(g_main, g_toolbar, g_status,
+                              win_chrome_is_dark());
         SetWindowPos(wnd, NULL, sug->left, sug->top,
                      sug->right - sug->left, sug->bottom - sug->top,
                      SWP_NOZORDER | SWP_NOACTIVATE);
@@ -1292,6 +1327,7 @@ static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         for (int i = 0; i < 2; i++)
             if (g_panes[i])
                 win_edit_notify_settings_changed(g_panes[i]);
+        theme_follow_system();
         return 0;
 
     case WM_DESTROY:
@@ -1391,9 +1427,11 @@ int APIENTRY wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
     (void)cmdline;
 
     win_log_init();
+    bool system_dark = win_dark_init();
     win_session_init(&g_session);
     win_prefs_load();
-    win_ui_init(&g_ui, win_prefs_get());
+    win_ui_init(&g_ui, win_prefs_get(), system_dark);
+    win_chrome_set(g_ui.theme == WIN_THEME_DARK && win_dark_capable());
     win_find_set_avoid_occlusion(win_prefs_get()->find_avoid_occlusion);
     win_find_set_services(&(WinFindServices){
         .pane               = main_pane_source,
@@ -1483,6 +1521,11 @@ int APIENTRY wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
 
     build_menus(inst);
     PROF_TMARK("menu");
+
+    win_dark_apply_chrome(g_main, g_toolbar, g_status,
+                          win_chrome_is_dark());
+    win_find_apply_theme();
+    win_toast_apply_theme();
 
     /* drops land on the main window or either pane */
     DragAcceptFiles(g_main, TRUE);

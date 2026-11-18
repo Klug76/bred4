@@ -3552,7 +3552,7 @@ UTEST(EditUi, InitUsesPrefsAndDebugDefaults)
     prefs.show_line_numbers = false;
     prefs.split_permille = 375;
     WinUiState ui;
-    win_ui_init(&ui, &prefs);
+    win_ui_init(&ui, &prefs, false);
     ASSERT_FALSE(ui.wrap);
     ASSERT_FALSE(ui.line_numbers);
     ASSERT_EQ(375, ui.split_permille);

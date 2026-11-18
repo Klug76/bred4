@@ -704,7 +704,25 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
 - Тема: `render/win_theme.{h,c}` (`BrdTheme`: фоновые/служебные цвета и
   `syntax[32]`, занято 15 классов (kind 1..15, 15 — invalid/error); Light/Dark). Палитра хранится в
   `EditRenderer.theme`, кисти пересоздаются в `set_theme`; PNG-дамп использует
-  ту же тему. `dark_theme` — в `[settings]`, `WinUiState.theme` — window-wide.
+  ту же тему. Режим — `[settings]` `theme=auto|light|dark` (`WinThemeMode`;
+  legacy `dark_theme=0|1` читается как явные Light/Dark), резолв — header-only
+  `win_prefs_theme_effective`, `WinUiState.theme` — resolved editor-палитра
+  window-wide.
+- Тёмный chrome: darkmodelib 0.77.0 вендорен в `third_party/darkmodelib`
+  (MPL-2.0, файлы не меняются; статическая цель `bred4_darkmodelib`, C++20,
+  `/W0`, вне `/WX`). Слои: `win_chrome.{h,c}` — чистый C, палитра
+  `COLORREF` из `BrdTheme` + кисти для кастомной отрисовки (find, toast) и
+  хук `WinChromeThemeWindowFn(HWND)`; `win_dark.{h,cpp}` — C-ABI над dmlib,
+  линкуется только в `bred4` (тесты хук не ставят и остаются светлыми).
+  Светлая тема — `DarkModeType::classic` (config 3): `isEnabled()` false,
+  dmlib-subclass'ы pass-through; тёмная — config 1 + `setThemeColors` из
+  `win_chrome`. Порядок: `win_dark_init` до окон, `win_chrome_set` до
+  apply, apply после `build_menus` и до `ShowWindow`; live —
+  `apply_theme_dark` в `win_main.c` (Apply/OK в Settings и
+  `WM_SETTINGCHANGE` в Auto). Встроенные Open/Save не темизируются;
+  системные `IFileDialog` следуют теме Windows. В dmlib-конфиге dark
+  `GetSysColor(COLOR_WINDOW/WINDOWTEXT/3DFACE)` подменён process-wide —
+  кастомной отрисовке опираться только на `win_chrome`.
 - Спаны запрашиваются в `ensure_row_cache_at` **до** выдачи байтов строки (state-fill
   внутри `brd_lex_line` может переиспользовать `doc->scratch`); строка ≤32 КБ — целиком,
   длиннее — видимый срез `[off,off+len)`. Стиль кластера — по стартовому байту.

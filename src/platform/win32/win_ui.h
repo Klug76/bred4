@@ -21,8 +21,9 @@ typedef struct {
 } WinUiState;
 
 /* Defaults: wrap off, invisibles on in Debug builds only, line numbers
- * from the persisted settings. */
-void win_ui_init(WinUiState *ui, const WinSettings *prefs);
+ * from the persisted settings. system_dark feeds the Auto resolution. */
+void win_ui_init(WinUiState *ui, const WinSettings *prefs,
+                 bool system_dark);
 
 /* Applies the window-wide flags. Wrap reaches only a visible pane: a
  * hidden sibling is updated by the split reveal. Line numbers and

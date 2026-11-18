@@ -579,18 +579,27 @@ triple-quote и `meta.member.access` на `.upper()`); Debug-профиль 157 
   инкрементальная эквивалентность, сортировка `k_content`, randomized-
   проб с td/li, фикстура `assets/acceptance/invalid_content.html`.
 
-- **Тёмная тема должна перекрашивать и UI, а не только редактор.** Сейчас
-  `dark_theme` — чекбокс в Tools → Settings — меняет только палитру панелей
-  (`BrdTheme`); меню, тулбар, статус-бар, диалоги и заголовок остаются системными
-  светлыми. Нужно: тёмное оформление рамки/меню/тулбара/статус-бара/диалогов
-  (owner-draw или тёмные варианты контролов), заголовок через
-  `DWMWA_USE_IMMERSIVE_DARK_MODE` с guard'ом по версии (Win7-база — fallback
-  light). Вместо чекбокса рассмотреть три состояния: **Auto** (следовать
-  системной теме, `AppsUseLightTheme`), **Light**, **Dark**; persisted-ключ
-  `theme=auto|light|dark` вместо/поверх `dark_theme` (форматы несовместимы —
-  сброс допустим). Auto на Win7/без ключа = light. Приёмка: переключение без
-  перезапуска, редактор и UI согласованы, PNG-дамп и скриншоты — в выбранной
-  теме.
+- **СДЕЛАНО 2026-11-19: тёмная тема UI (этап 1).** Настройка
+  `WinThemeMode` (`theme=auto|light|dark`, legacy `dark_theme=0|1`
+  мигрирует в явные Light/Dark, default Auto); Settings → Application —
+  radio-группа Auto/Light/Dark. Тёмный chrome на darkmodelib 0.77.0
+  (`third_party/darkmodelib`, MPL-2.0; цель `bred4_darkmodelib`, C++20,
+  `/W0`): title bar, menu bar, popup-меню (Win10 1809+), тулбар,
+  статус-бар. C-шов `win_chrome.{h,c}` (палитра из `BrdTheme`, кисти,
+  хук) + C++-шов `win_dark.{h,cpp}` (только `bred4`; тесты dmlib не
+  линкуют). Тёмные также Settings, Go to Line, find, toast и TaskDialog
+  (`darkTaskDialogIndirect`); светлая тема — `DarkModeType::classic`,
+  pass-through. Live-переключение (Apply/OK) и Auto-follow по
+  `WM_SETTINGCHANGE`; `win_chrome_set` строго до apply. На Win7 chrome
+  остаётся светлым (тёмный только редактор). Встроенные Open/Save
+  **не** темизируются, системные `IFileDialog` следуют теме Windows.
+  Детали, решения и ловушки — `docs/notes/plan_dark_theme_2026-11-18.md`.
+
+  Остаток: иконки тулбара (решение автора после визуальной оценки
+  боевого тулбара: цветовой ключ BMP / пересборка / отдельный набор);
+  high contrast (dmlib красит тёмным и при HC — поведение не
+  тестировалось); Win7-VM-прогон (`DebugStatic` + `dumpbin /imports` —
+  уже чист, запуск и открытие/сохранение на VM).
 
   Проба 2026-11-18 (`docs/notes/dark_probe_2026-11-18.md`, darkmodelib 0.77.0):
   тёмный хром, popup-меню и live-переключение в открытом Settings работают;

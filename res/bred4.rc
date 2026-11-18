@@ -89,10 +89,16 @@ BEGIN
                     "Button",BS_AUTOCHECKBOX | WS_TABSTOP,4,128,232,12
     CONTROL         "Syntax highlighting",IDC_SETTINGS_SYNTAX,"Button",
                     BS_AUTOCHECKBOX | WS_TABSTOP,4,144,232,12
-    CONTROL         "Dark theme",IDC_SETTINGS_DARK,"Button",
-                    BS_AUTOCHECKBOX | WS_TABSTOP,4,160,232,12
+    LTEXT           "Theme:",IDC_STATIC,4,161,36,10
+    CONTROL         "Auto",IDC_SETTINGS_THEME_AUTO,"Button",
+                    BS_AUTORADIOBUTTON | WS_GROUP | WS_TABSTOP,44,160,42,12
+    CONTROL         "Light",IDC_SETTINGS_THEME_LIGHT,"Button",
+                    BS_AUTORADIOBUTTON,88,160,44,12
+    CONTROL         "Dark",IDC_SETTINGS_THEME_DARK,"Button",
+                    BS_AUTORADIOBUTTON,134,160,42,12
     CONTROL         "Use system file dialogs",IDC_SETTINGS_SYS_DIALOGS,
-                    "Button",BS_AUTOCHECKBOX | WS_TABSTOP,4,174,232,12
+                    "Button",BS_AUTOCHECKBOX | WS_GROUP | WS_TABSTOP,4,174,
+                    232,12
     LTEXT           "Font size:",IDC_STATIC,4,190,52,12
     COMBOBOX        IDC_SETTINGS_FONT_SIZE,60,188,60,120,
                     CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP

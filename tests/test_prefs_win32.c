@@ -565,21 +565,85 @@ UTEST_F(PrefsFixture, ThemeRoundTrip)
 {
     (void)utest_fixture;
     ASSERT_FALSE(win_prefs_load());
-    ASSERT_FALSE(win_prefs_get()->dark_theme);
+    ASSERT_EQ(WIN_THEME_MODE_AUTO, (int)win_prefs_get()->theme);
 
     WinSettings v = {
         .reload_on_activate = WIN_RELOAD_AUTO,
         .show_line_numbers = true,
         .highlight_brackets = true,
         .syntax_highlight = true,
-        .dark_theme = true,
+        .theme = WIN_THEME_MODE_DARK,
         .split_permille = WIN_SPLIT_PERMILLE_DEFAULT,
     };
     ASSERT_TRUE(win_prefs_set(&v));
-    ASSERT_TRUE(win_prefs_get()->dark_theme);
+    ASSERT_EQ(WIN_THEME_MODE_DARK, (int)win_prefs_get()->theme);
 
     ASSERT_TRUE(win_prefs_load());
-    ASSERT_TRUE(win_prefs_get()->dark_theme);
+    ASSERT_EQ(WIN_THEME_MODE_DARK, (int)win_prefs_get()->theme);
+}
+
+UTEST_F(PrefsFixture, ThemeLegacyBoolMigratesExplicit)
+{
+    WCHAR file[MAX_PATH];
+    prefs_file(utest_fixture->dir, file);
+    ASSERT_TRUE(write_text_file(file,
+        "version=1\n[settings]\ndark_theme=1\n"));
+    ASSERT_TRUE(win_prefs_load());
+    ASSERT_EQ(WIN_THEME_MODE_DARK, (int)win_prefs_get()->theme);
+
+    ASSERT_TRUE(write_text_file(file,
+        "version=1\n[settings]\ndark_theme=0\n"));
+    ASSERT_TRUE(win_prefs_load());
+    ASSERT_EQ(WIN_THEME_MODE_LIGHT, (int)win_prefs_get()->theme);
+
+    /* No keys at all — new-install default stays Auto. */
+    ASSERT_TRUE(write_text_file(file,
+        "version=1\n[settings]\nfont_pt=14\n"));
+    ASSERT_TRUE(win_prefs_load());
+    ASSERT_EQ(WIN_THEME_MODE_AUTO, (int)win_prefs_get()->theme);
+}
+
+UTEST_F(PrefsFixture, ThemeKeyWinsOverLegacyAnyOrder)
+{
+    WCHAR file[MAX_PATH];
+    prefs_file(utest_fixture->dir, file);
+    ASSERT_TRUE(write_text_file(file,
+        "version=1\n[settings]\ndark_theme=1\ntheme=light\n"));
+    ASSERT_TRUE(win_prefs_load());
+    ASSERT_EQ(WIN_THEME_MODE_LIGHT, (int)win_prefs_get()->theme);
+
+    /* Legacy key after the new one must not override it. */
+    ASSERT_TRUE(write_text_file(file,
+        "version=1\n[settings]\ntheme=dark\ndark_theme=0\n"));
+    ASSERT_TRUE(win_prefs_load());
+    ASSERT_EQ(WIN_THEME_MODE_DARK, (int)win_prefs_get()->theme);
+
+    /* An invalid theme value falls back to the legacy bool. */
+    ASSERT_TRUE(write_text_file(file,
+        "version=1\n[settings]\ntheme=nope\ndark_theme=1\n"));
+    ASSERT_TRUE(win_prefs_load());
+    ASSERT_EQ(WIN_THEME_MODE_DARK, (int)win_prefs_get()->theme);
+}
+
+UTEST_F(PrefsFixture, ThemeEffectiveResolution)
+{
+    (void)utest_fixture;
+    ASSERT_FALSE(win_prefs_theme_effective(WIN_THEME_MODE_AUTO, false));
+    ASSERT_TRUE(win_prefs_theme_effective(WIN_THEME_MODE_AUTO, true));
+    ASSERT_FALSE(win_prefs_theme_effective(WIN_THEME_MODE_LIGHT, true));
+    ASSERT_TRUE(win_prefs_theme_effective(WIN_THEME_MODE_DARK, false));
+}
+
+UTEST_F(PrefsFixture, EffectiveEqualSeesTheme)
+{
+    (void)utest_fixture;
+    ASSERT_FALSE(win_prefs_load());
+    WinSettings a = *win_prefs_get();
+    WinSettings b = a;
+    b.theme = WIN_THEME_MODE_DARK;
+    ASSERT_TRUE(win_prefs_equal(&a, &a));
+    ASSERT_FALSE(win_prefs_equal(&a, &b));
+    ASSERT_FALSE(win_prefs_effective_equal(&a, &b));
 }
 
 UTEST_F(PrefsFixture, SystemDialogsRoundTrip)
@@ -877,7 +941,8 @@ UTEST_F(PrefsFixture, ExtSyntaxEffectiveEqual)
     EXPECT_FALSE(win_prefs_effective_equal(&f, &g));
 
     WinSettings h = a;
-    h.dark_theme = !a.dark_theme;
+    h.theme = a.theme == WIN_THEME_MODE_DARK ? WIN_THEME_MODE_LIGHT
+                                             : WIN_THEME_MODE_DARK;
     EXPECT_FALSE(win_prefs_effective_equal(&a, &h));
 
     WinSettings k = a;
