@@ -47,3 +47,11 @@
 **Не можем.** Встроить наш live preview в системный Open нельзя: shell preview-pane не хостит чужой контрол и не управляется приложением; старый docking hack на Win11 23H2 не работает. Shell preview не знает про выбранную кодировку. Поэтому встроенный Open остаётся с нашим превью и «Detected:»; системный даёт нативный диалог + Encoding/Auto-detect (а Save — Encoding/EOL/BOM).
 
 **Проверка.** `gate.bat` 52/52 + perf 3/3; `dumpbin /imports` без Win10-only статических импортов. Ручная проверка в боевом приложении (Open: Auto снят → combo, выбор кодировки, открытие) — за автором; приложение не запускалось.
+
+## 2026-11-18 — Handoff: системные диалоги
+
+**Итог.** `system_file_dialogs` (default off, `[settings]`, `PREF_FILE_DIALOGS`) доведён: нативные Open/Save (`win_dlg_system.cpp`, C++/COM, `ole32 uuid`); Open — Encoding/Auto-detect (combo задизейблен при Auto, live-включение по реальному клику), Save — Encoding/EOL/BOM с live-BOM; выбранные значения возвращаются в open/save flow; `FAIL` — fallback, `TOO_LONG` — тост; встроенные диалоги остаются default. Раскладка Save/Open — одна строка без visual group/`MakeProminent`, пустой footer убран. Подсказка в Settings удалена по решению автора; страница 204. Автор проверил системные диалоги вручную; замечаний нет.
+
+**Handoff.** `docs/notes/handoff_system_dialogs_2026-11-18.md`: состояние, инварианты (`Advise` до `Add*`; control-events только на реальном вводе, программные `Set*` не события; одна строка с `AddText`; системные диалоги по теме Windows; наш preview в системный Open не встраивается), проверка, остаток (этап 1 darkmodelib+Auto/Light/Dark, иконки тулбара, Win7 VM, high contrast), HEAD `f4a4d63`.
+
+**Проверка.** `gate.bat` 52/52 + perf 3/3; `test.bat fast` 51/51; `dumpbin /imports` по `bred4.exe` без Win10-only статических импортов.
