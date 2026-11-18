@@ -37,8 +37,10 @@ enum EditGeometry {
         max(1, Int((pxW - gutter - padLeft) / metrics.cellW))
     }
 
-    static func maxScrollV(lineCount: Int, visibleRows: Int) -> Int {
-        let base = lineCount - visibleRows
+    /* `rows` is the total scroll extent: logical lines without wrap,
+     * visual rows with it. */
+    static func maxScrollV(rows: Int, visibleRows: Int) -> Int {
+        let base = rows - visibleRows
         return base > 0 ? base + scrollMarginRows : 0
     }
 

@@ -271,6 +271,7 @@ struct TestSessionMac {
         MacTest.expect(store.values.lineNumbers, "settings default line numbers")
         MacTest.expect(!store.values.invisibles, "settings default invisibles")
         MacTest.expect(!store.values.crosshair, "settings default crosshair")
+        MacTest.expect(!store.values.wrap, "settings default wrap")
         MacTest.expectEq(store.values.fontPt, Int32(13), "settings default font")
         MacTest.expectEq(store.values.theme, Int32(0), "settings default theme")
 
@@ -278,6 +279,7 @@ struct TestSessionMac {
             $0.lineNumbers = false
             $0.invisibles = true
             $0.crosshair = true
+            $0.wrap = true
             $0.fontPt = 24
             $0.theme = 2
         }
@@ -288,6 +290,7 @@ struct TestSessionMac {
         MacTest.expect(!reloaded.values.lineNumbers, "settings line numbers persisted")
         MacTest.expect(reloaded.values.invisibles, "settings invisibles persisted")
         MacTest.expect(reloaded.values.crosshair, "settings crosshair persisted")
+        MacTest.expect(reloaded.values.wrap, "settings wrap persisted")
         MacTest.expectEq(reloaded.values.fontPt, Int32(24), "settings font persisted")
         MacTest.expectEq(reloaded.values.theme, Int32(2), "settings theme persisted")
 

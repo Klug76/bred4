@@ -8,6 +8,7 @@ struct MacSettings {
     var lineNumbers = true
     var invisibles = false
     var crosshair = false
+    var wrap = false
     var fontPt: Int32 = 13
     var theme: Int32 = 0     /* 0 system, 1 light, 2 dark */
 }
@@ -61,6 +62,7 @@ final class SettingsStore {
             case "line_numbers": values.lineNumbers = value != 0
             case "invisibles": values.invisibles = value != 0
             case "crosshair": values.crosshair = value != 0
+            case "wrap": values.wrap = value != 0
             case "font_pt": values.fontPt = value
             case "theme": values.theme = value
             default: break
@@ -77,6 +79,7 @@ final class SettingsStore {
         brd_ini_w_key_i32(&writer, "line_numbers", values.lineNumbers ? 1 : 0)
         brd_ini_w_key_i32(&writer, "invisibles", values.invisibles ? 1 : 0)
         brd_ini_w_key_i32(&writer, "crosshair", values.crosshair ? 1 : 0)
+        brd_ini_w_key_i32(&writer, "wrap", values.wrap ? 1 : 0)
         brd_ini_w_key_i32(&writer, "font_pt", values.fontPt)
         brd_ini_w_key_i32(&writer, "theme", values.theme)
         var len = 0

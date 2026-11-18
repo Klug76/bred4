@@ -14,6 +14,8 @@ struct TestRenderMac {
         testSlicing()
         testLoadSequence()
         testOverlayPainting()
+        testWrapRendering()
+        testEolMarks()
         dumpPNGIfRequested()
         MacTest.finish()
     }
@@ -202,12 +204,17 @@ struct TestRenderMac {
         let gcaret = EditGeometry.caretRect(
             row: 1, cell: 1, metrics: metrics,
             hScroll: 0, vScroll: 0, viewPxH: pxH, width: 4, gutter: gutter)
-        RowPainter.draw(ctx: gctx, metrics: metrics, hScroll: 0, rows: [],
+        let gutterRows = (0..<5).map {
+            PaintRow(screenRow: $0, line: $0, isLineStart: true, endCell: 0,
+                     data: RowDisplayData(row: $0, u16: [], clusters: []))
+        }
+        RowPainter.draw(ctx: gctx, metrics: metrics, hScroll: 0,
+                        rows: gutterRows,
                         theme: RowPainter.Theme(),
                         viewPxW: CGFloat(w), viewPxH: pxH,
                         selection: [gsel], caret: gcaret,
-                        gutter: gutter, firstRow: 0, visibleRows: 5,
-                        lineCount: 100, caretRow: 1, caretCell: 1,
+                        gutter: gutter, visibleRows: 5,
+                        caretLine: 1, caretScreenRow: 1, caretScreenCell: 1,
                         showCrosshair: true)
         let gout = NSBitmapImageRep(cgImage: gctx.makeImage()!)
         func grgb(_ x: Int, _ y: Int) -> (CGFloat, CGFloat, CGFloat) {
@@ -226,13 +233,107 @@ struct TestRenderMac {
         MacTest.expect(pb > pr, "selection past the gutter")
     }
 
+    /* A wrapped row stops at its clip cell: the slice margin may carry
+     * clusters of the next row, but the painter must not draw them. */
+    private static func testWrapRendering() {
+        let metrics = GridMetrics.make(size: 13, scale: 2)
+        let w = 400, h = 120
+        let pxH = CGFloat(h)
+        guard let pool = flo_pool_create(64, posix_vmem_ops()) else { return }
+        defer { flo_pool_destroy(pool) }
+        guard let doc = brd_doc_new(pool) else { return }
+        defer { brd_doc_close(doc) }
+        var ei = BrdEditInfo()
+        var nr: Int32 = 0
+        var nc: Int32 = 0
+        for i in 0..<20 {
+            _ = brd_doc_insert_cp(doc, 0, Int32(i), UInt32(UnicodeScalar("M").value),
+                                  &ei, &nr, &nc)
+        }
+        guard let wrap = brd_wrap_create() else { return }
+        defer { brd_wrap_destroy(wrap) }
+        _ = brd_wrap_reset(wrap, doc.pointee.line_count)
+        _ = brd_wrap_set_width(wrap, doc.pointee.line_count, 16)
+        brd_wrap_note_version(wrap, doc.pointee.content_version)
+        var wr = BrdWrapRow()
+        guard brd_wrap_visual_to_row(wrap, doc, 0, &wr),
+              wr.end_cell == 16,
+              let data = RowSource.fetch(doc: doc, row: 0,
+                                         firstCell: wr.start_cell,
+                                         spanCells: wr.end_cell - wr.start_cell)
+        else {
+            MacTest.expect(false, "wrap fixture")
+            return
+        }
+        MacTest.expectEq(Int(wr.end_cell - wr.start_cell), 16,
+                         "wrapped row spans the wrap width")
+        var rows: [PaintRow] = []
+        rows.append(PaintRow(screenRow: 0, line: 0, isLineStart: true,
+                             endCell: wr.end_cell, clipEndCell: wr.end_cell,
+                             data: data))
+        guard let ctx = CGContext(data: nil, width: w, height: h,
+                                  bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { return }
+        RowPainter.draw(ctx: ctx, metrics: metrics, hScroll: 0, rows: rows,
+                        theme: RowPainter.Theme(),
+                        viewPxW: CGFloat(w), viewPxH: pxH)
+        let rep = NSBitmapImageRep(cgImage: ctx.makeImage()!)
+        func rgb(_ x: Int, _ y: Int) -> (CGFloat, CGFloat, CGFloat) {
+            let c = rep.colorAt(x: x, y: y)!.usingColorSpace(.sRGB)!
+            return (c.redComponent, c.greenComponent, c.blueComponent)
+        }
+        let y = Int(EditGeometry.padTop + metrics.lineH * 0.5)
+        let inside = Int(EditGeometry.padLeft + metrics.cellW * 15.5)
+        let clipped = Int(EditGeometry.padLeft + metrics.cellW * 16.5)
+        let (ir, ig, ib) = rgb(inside, y)
+        let (cr, cg, cb) = rgb(clipped, y)
+        MacTest.expect(ir < 0.5 && ig < 0.5 && ib < 0.5,
+                       "row glyph inside the clip painted")
+        MacTest.expect(cr > 0.9 && cg > 0.9 && cb > 0.9,
+                       "clusters past end_cell stay unpainted")
+    }
+
+    /* Invisibles' EOL arrows sit in the cells after the last cluster. */
+    private static func testEolMarks() {
+        let metrics = GridMetrics.make(size: 13, scale: 2)
+        let w = 300, h = 120
+        let pxH = CGFloat(h)
+        guard let ctx = CGContext(data: nil, width: w, height: h,
+                                  bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { return }
+        let row = PaintRow(screenRow: 0, line: 0, isLineStart: true,
+                           endCell: 2, eolMarks: [0x2193, 0x2190],
+                           data: RowDisplayData(row: 0, u16: [], clusters: []))
+        RowPainter.draw(ctx: ctx, metrics: metrics, hScroll: 0, rows: [row],
+                        theme: RowPainter.Theme(),
+                        viewPxW: CGFloat(w), viewPxH: pxH)
+        let rep = NSBitmapImageRep(cgImage: ctx.makeImage()!)
+        func rgb(_ x: Int, _ y: Int) -> (CGFloat, CGFloat, CGFloat) {
+            let c = rep.colorAt(x: x, y: y)!.usingColorSpace(.sRGB)!
+            return (c.redComponent, c.greenComponent, c.blueComponent)
+        }
+        let y = Int(EditGeometry.padTop + metrics.lineH * 0.5)
+        let first = Int(EditGeometry.padLeft + metrics.cellW * 2.5)
+        let second = Int(EditGeometry.padLeft + metrics.cellW * 3.5)
+        let (ar, ag, ab) = rgb(first, y)
+        let (br, bg, bb) = rgb(second, y)
+        MacTest.expect(ar < 0.95 && ag < 0.95 && ab < 0.95,
+                       "LF marker painted after the line")
+        MacTest.expect(br < 0.95 && bg < 0.95 && bb < 0.95,
+                       "CR marker painted after the LF marker")
+    }
+
     private static func dumpPNGIfRequested() {
         guard let path = ProcessInfo.processInfo.environment["BRED4_MAC_PNG"] else { return }
         let metrics = GridMetrics.make(size: 13, scale: 2)
         let w = 900, h = 500
         let spanCells = UInt32(Double(w) / metrics.cellW) + 2
 
-        var rows: [(screenRow: Int, data: RowDisplayData)] = []
+        var rows: [PaintRow] = []
         if let src = ProcessInfo.processInfo.environment["BRED4_MAC_PNG_FILE"] {
             guard let data = try? Data(contentsOf: URL(fileURLWithPath: src)),
                   !data.isEmpty else { return }
@@ -252,7 +353,10 @@ struct TestRenderMac {
             defer { brd_doc_close(doc) }
             for r in 0..<Int(doc.pointee.line_count) {
                 if let d = RowSource.fetch(doc: doc, row: r, firstCell: 0,
-                                           spanCells: spanCells) { rows.append((r, d)) }
+                                           spanCells: spanCells) {
+                    rows.append(PaintRow(screenRow: r, line: r,
+                                         isLineStart: true, endCell: 0, data: d))
+                }
             }
         } else {
             let lines = ["[int] таблица | 12345", "你好 emoji: 🚀 + 🛠 spaces", "tab:\twidths"]
@@ -272,7 +376,10 @@ struct TestRenderMac {
             defer { brd_doc_close(doc) }
             for r in 0..<Int(doc.pointee.line_count) {
                 if let d = RowSource.fetch(doc: doc, row: r, firstCell: 0,
-                                           spanCells: spanCells) { rows.append((r, d)) }
+                                           spanCells: spanCells) {
+                    rows.append(PaintRow(screenRow: r, line: r,
+                                         isLineStart: true, endCell: 0, data: d))
+                }
             }
         }
 
