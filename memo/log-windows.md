@@ -55,3 +55,12 @@
 **Handoff.** `docs/notes/handoff_system_dialogs_2026-11-18.md`: состояние, инварианты (`Advise` до `Add*`; control-events только на реальном вводе, программные `Set*` не события; одна строка с `AddText`; системные диалоги по теме Windows; наш preview в системный Open не встраивается), проверка, остаток (этап 1 darkmodelib+Auto/Light/Dark, иконки тулбара, Win7 VM, high contrast), HEAD `f4a4d63`.
 
 **Проверка.** `gate.bat` 52/52 + perf 3/3; `test.bat fast` 51/51; `dumpbin /imports` по `bred4.exe` без Win10-only статических импортов.
+## 2026-11-18 — План: этап 1, тёмная тема UI
+
+**План.** Составлен `docs/notes/plan_dark_theme_2026-11-18.md` по handoff системных диалогов и пробе darkmodelib: настройка `theme=auto|light|dark` с миграцией legacy `dark_theme` в явные Light/Dark, вендоринг darkmodelib 0.77.0 статической библиотекой, C-слой палитры `win_chrome` и C++-шов `win_dark` с C-ABI. Тёмными становятся title bar, menu bar, тулбар, статус-бар, Settings, Goto, find, toast и TaskDialog; встроенные Open/Save остаются светлыми, системные IFileDialog следуют теме Windows. Иконки тулбара и Win7 — отдельные шаги.
+
+**Решения.** Auto — default новых установок; chrome темнеет только при `win_dark_capable()` (Win10+), поэтому на Win7 Dark даёт тёмный редактор и светлый chrome. Live Apply и Auto-follow идут через `settings_apply`/`WM_SETTINGCHANGE` без пересоздания окон. Тесты не линкуют dmlib: все связи через C-хук `win_chrome`, в тестах он NULL.
+
+**Доки.** Исправлены устаревшие утверждения о `IFileDialogControlEvents` в `docs/PLAN.md` и `memo/facts-windows.md`: реальный ввод даёт QI и live-события, программные `Set*` — нет.
+
+**Проверка.** Код не менялся; сборка и тесты не запускались. Изменения — только docs/memo.
