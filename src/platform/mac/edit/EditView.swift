@@ -4,37 +4,54 @@ import CoreText
 import CoreGraphics
 import Foundation
 
-/* The edit control: owns the pool/doc pair, scroll state and painting.
- * M9.1 scope: draw the file, wheel scrolling (Shift = horizontal in
- * cells), resize. No caret, no input, no wrap (M9.2+). */
+/* The edit control: owns the pool/doc pair, the editing state machine and
+ * the frame. M9.2 scope: caret, typing over core primitives, mouse
+ * placement, stream selection, undo/redo. Wrap, block selection, clipboard
+ * and the input method client arrive in later stages. */
 final class EditView: NSView {
     /* FloPool is an opaque C struct — Swift imports it as OpaquePointer. */
     private var pool: OpaquePointer?
     private var file: UnsafeMutablePointer<BrdFile>?
     private var doc: UnsafeMutablePointer<BrdDoc>?
+    private var state: EditState?
     private var metrics: GridMetrics
     private let theme = RowPainter.Theme()
 
-    /* vScroll — first visible row, hScroll — first visible cell. */
-    private var vScroll: UInt32 = 0
-    private var hScroll: UInt32 = 0
-    private var vScrollF: CGFloat = 0
+    /* Fractional scroll accumulators; the integer scroll lives in BrdView. */
     private var hScrollF: CGFloat = 0
+    private var vScrollF: CGFloat = 0
+
+    private var blinkTimer: Timer?
+    private var sealTimer: Timer?
+    private var caretVisible = true
 
     init(frame: NSRect, path: String?) {
         metrics = GridMetrics.make(size: 13, scale: 2)
-        super.init(frame: frame)
-        wantsLayer = true
         /* A failed or empty load still yields an editable empty document. */
         let loaded = path.flatMap { DocLoader.load(path: $0) } ?? DocLoader.createEmpty()
         pool = loaded?.pool
         file = loaded?.file
         doc = loaded?.doc
+        super.init(frame: frame)
+        wantsLayer = true
+        if let doc = doc {
+            state = EditState(doc: doc)
+        }
     }
 
     required init?(coder: NSCoder) { fatalError("not supported") }
 
+    deinit {
+        blinkTimer?.invalidate()
+        sealTimer?.invalidate()
+    }
+
     func shutDown() {
+        blinkTimer?.invalidate()
+        sealTimer?.invalidate()
+        blinkTimer = nil
+        sealTimer = nil
+        state = nil
         if let doc = doc { brd_doc_close(doc) }
         if let file = file { brd_file_close(file) }
         if let pool = pool { flo_pool_destroy(pool) }
@@ -44,17 +61,49 @@ final class EditView: NSView {
     }
 
     override var isFlipped: Bool { true }
+    override var acceptsFirstResponder: Bool { true }
+
+    override func becomeFirstResponder() -> Bool {
+        caretVisible = true
+        restartBlink()
+        needsDisplay = true
+        return true
+    }
+
+    override func resignFirstResponder() -> Bool {
+        blinkTimer?.invalidate()
+        blinkTimer = nil
+        caretVisible = false
+        needsDisplay = true
+        return true
+    }
 
     override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
-        let scale = window?.backingScaleFactor ?? 2
-        metrics = GridMetrics.make(size: 13, scale: scale)
+        metrics = GridMetrics.make(size: 13, scale: backingScale)
+        applyScrollFloats()
         needsDisplay = true
     }
 
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window != nil { restartBlink() }
+    }
+
+    private var backingScale: CGFloat { window?.backingScaleFactor ?? 2 }
+
+    private func viewport() -> (rows: Int, cells: Int) {
+        let scale = backingScale
+        return (EditGeometry.visibleRows(pxH: bounds.height * scale, metrics: metrics),
+                EditGeometry.visibleCells(pxW: bounds.width * scale, metrics: metrics))
+    }
+
+    /* MARK: - Painting */
+
     override func draw(_ dirtyRect: NSRect) {
-        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        let scale = window?.backingScaleFactor ?? 2
+        guard let ctx = NSGraphicsContext.current?.cgContext,
+              let state = state, let doc = doc else { return }
+        let scale = backingScale
         let pxW = bounds.width * scale
         let pxH = bounds.height * scale
 
@@ -65,26 +114,62 @@ final class EditView: NSView {
         ctx.translateBy(x: 0, y: pxH)
         ctx.scaleBy(x: 1, y: -1)
 
-        let lineCount = doc.map { Int($0.pointee.line_count) } ?? 0
-        let visibleRows = max(0, Int(pxH / metrics.lineH))
-        let first = Int(vScroll)
-        let last = min(lineCount, first + visibleRows)
-
+        let vp = viewport()
+        let first = Int(state.view.v_scroll)
+        let last = min(Int(state.lineCount), first + vp.rows)
         var rows: [(screenRow: Int, data: RowDisplayData)] = []
-        rows.reserveCapacity(visibleRows)
-        let spanCells = UInt32(pxW / metrics.cellW) + 2
-        for row in first..<last {
-            if let data = doc.flatMap({ RowSource.fetch(doc: $0, row: row,
-                                                         firstCell: hScroll,
-                                                         spanCells: spanCells) }) {
-                rows.append((screenRow: row - first, data: data))
+        rows.reserveCapacity(vp.rows)
+        if first < last {
+            for row in first..<last {
+                if let data = RowSource.fetch(doc: doc, row: row,
+                                              firstCell: UInt32(max(0, state.view.h_scroll)),
+                                              spanCells: UInt32(vp.cells + 2)) {
+                    rows.append((screenRow: row - first, data: data))
+                }
             }
         }
-        RowPainter.draw(ctx: ctx, metrics: metrics, hScroll: hScroll,
+
+        var selection: [CGRect] = []
+        if state.view.has_selection && state.view.sel_mode == BRD_SEL_STREAM {
+            let row0 = Int(state.view.sel_row0)
+            let row1 = Int(state.view.sel_row1)
+            let from = max(first, row0)
+            let to = min(last, row1 + 1)
+            if from < to {
+                for row in from..<to {
+                    let col0 = row == row0 ? UInt32(max(0, state.view.sel_col0)) : 0
+                    let col1 = row == row1 ? UInt32(max(0, state.view.sel_col1))
+                                           : state.lineLength(Int32(row))
+                    if col1 <= col0 { continue }
+                    let cell0 = Int(brd_grid_cell_of_col(doc, Int32(row), col0))
+                    let cell1 = Int(brd_grid_cell_of_col(doc, Int32(row), col1))
+                    selection.append(EditGeometry.selectionRect(
+                        row: row, cell0: cell0, cell1: cell1, metrics: metrics,
+                        hScroll: Int(state.view.h_scroll), viewPxH: pxH,
+                        screenRow: row - first))
+                }
+            }
+        }
+
+        var caret: CGRect?
+        let caretScreenRow = Int(state.view.caret_row) - first
+        if caretVisible, window?.firstResponder === self,
+           caretScreenRow >= 0, caretScreenRow < vp.rows {
+            caret = EditGeometry.caretRect(
+                row: Int(state.view.caret_row), cell: Int(state.caretCell()),
+                metrics: metrics, hScroll: Int(state.view.h_scroll),
+                vScroll: first, viewPxH: pxH, width: 2 * scale)
+        }
+
+        RowPainter.draw(ctx: ctx, metrics: metrics,
+                        hScroll: UInt32(max(0, state.view.h_scroll)),
                         rows: rows, theme: theme,
-                        viewPxW: pxW, viewPxH: pxH)
+                        viewPxW: pxW, viewPxH: pxH,
+                        selection: selection, caret: caret)
         ctx.restoreGState()
     }
+
+    /* MARK: - Scrolling */
 
     override func scrollWheel(with event: NSEvent) {
         var dx = event.scrollingDeltaX
@@ -101,29 +186,196 @@ final class EditView: NSView {
         if dy != 0 {
             vScrollF -= precise ? dy * backingScale / metrics.lineH : dy * 3
         }
-        clampScroll()
+        applyScrollFloats()
         needsDisplay = true
     }
 
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
-        clampScroll()
+        applyScrollFloats()
     }
 
-    private var backingScale: CGFloat { window?.backingScaleFactor ?? 2 }
-
-    /* Keep both scroll offsets inside the document; called after the wheel,
-     * a resize and every caret reveal. */
-    private func clampScroll() {
-        guard let doc = doc else { return }
-        let lineCount = Int(doc.pointee.line_count)
-        let visibleRows = max(1, Int(bounds.height * backingScale / metrics.lineH))
-        let visibleCells = max(1, Int(bounds.width * backingScale / metrics.cellW))
-        let maxV = max(0, lineCount - visibleRows)
-        let maxH = max(0, Int(doc.pointee.max_cells) - visibleCells)
+    /* Clamp the fractional accumulators against the document and publish
+     * the integer offsets into BrdView. */
+    private func applyScrollFloats() {
+        guard let state = state else { return }
+        let vp = viewport()
+        let maxV = EditGeometry.maxScrollV(lineCount: Int(state.lineCount),
+                                           visibleRows: vp.rows)
+        let maxH = EditGeometry.maxScrollH(maxCells: Int(doc?.pointee.max_cells ?? 0),
+                                           visibleCells: vp.cells)
         vScrollF = min(max(0, vScrollF), CGFloat(maxV))
         hScrollF = min(max(0, hScrollF), CGFloat(maxH))
-        vScroll = UInt32(vScrollF.rounded(.down))
-        hScroll = UInt32(hScrollF.rounded(.down))
+        state.setScroll(vScroll: Int32(vScrollF.rounded(.down)),
+                        hScroll: Int32(hScrollF.rounded(.down)))
+    }
+
+    private func pullScrollFromState() {
+        guard let state = state else { return }
+        hScrollF = CGFloat(state.view.h_scroll)
+        vScrollF = CGFloat(state.view.v_scroll)
+    }
+
+    /* MARK: - Keyboard */
+
+    override func keyDown(with event: NSEvent) {
+        guard let state = state else {
+            super.keyDown(with: event)
+            return
+        }
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        let extend = flags.contains(.shift)
+
+        if flags.contains(.command), handleCommandKey(event, flags: flags) {
+            afterCommand(state)
+            return
+        }
+        if flags.contains(.control) {
+            super.keyDown(with: event)
+            return
+        }
+
+        let vp = viewport()
+        let scalar = Int(event.charactersIgnoringModifiers?.unicodeScalars.first?.value ?? 0)
+        switch scalar {
+        case NSLeftArrowFunctionKey:
+            if flags.contains(.option) {
+                state.move(.wordLeft, extend: extend, visibleRows: vp.rows)
+            } else if flags.contains(.command) {
+                state.move(.lineStart, extend: extend, visibleRows: vp.rows)
+            } else {
+                state.move(.left, extend: extend, visibleRows: vp.rows)
+            }
+        case NSRightArrowFunctionKey:
+            if flags.contains(.option) {
+                state.move(.wordRight, extend: extend, visibleRows: vp.rows)
+            } else if flags.contains(.command) {
+                state.move(.lineEnd, extend: extend, visibleRows: vp.rows)
+            } else {
+                state.move(.right, extend: extend, visibleRows: vp.rows)
+            }
+        case NSUpArrowFunctionKey:
+            if flags.contains(.command) {
+                state.move(.documentStart, extend: extend, visibleRows: vp.rows)
+            } else if flags.contains(.option) {
+                state.move(.pageUp, extend: extend, visibleRows: vp.rows)
+            } else {
+                state.move(.lineUp, extend: extend, visibleRows: vp.rows)
+            }
+        case NSDownArrowFunctionKey:
+            if flags.contains(.command) {
+                state.move(.documentEnd, extend: extend, visibleRows: vp.rows)
+            } else if flags.contains(.option) {
+                state.move(.pageDown, extend: extend, visibleRows: vp.rows)
+            } else {
+                state.move(.lineDown, extend: extend, visibleRows: vp.rows)
+            }
+        case NSHomeFunctionKey:
+            state.move(.lineStart, extend: extend, visibleRows: vp.rows)
+        case NSEndFunctionKey:
+            state.move(.lineEnd, extend: extend, visibleRows: vp.rows)
+        case NSPageUpFunctionKey:
+            state.move(.pageUp, extend: extend, visibleRows: vp.rows)
+        case NSPageDownFunctionKey:
+            state.move(.pageDown, extend: extend, visibleRows: vp.rows)
+        case NSDeleteFunctionKey:
+            state.deleteForward()
+        case 0x7F, 0x08:
+            state.backspace()
+        case 0x0D, 0x0A, 0x03:
+            state.insertNewline()
+        case 0x09:
+            state.insertTab()
+        default:
+            guard let chars = event.characters, !chars.isEmpty else {
+                super.keyDown(with: event)
+                return
+            }
+            state.insertText(chars)
+        }
+        afterCommand(state)
+    }
+
+    private func handleCommandKey(_ event: NSEvent, flags: NSEvent.ModifierFlags) -> Bool {
+        guard let state = state,
+              let key = event.charactersIgnoringModifiers?.lowercased() else { return false }
+        switch key {
+        case "z":
+            return flags.contains(.shift) ? state.redo() : state.undo()
+        case "a":
+            return state.selectAll()
+        default:
+            return false
+        }
+    }
+
+    /* Every command tail: reveal the caret, keep the scroll in range,
+     * restart the caret blink and the undo grouping window. */
+    private func afterCommand(_ state: EditState) {
+        let vp = viewport()
+        state.finishCaret(rows: vp.rows, cells: vp.cells)
+        pullScrollFromState()
+        window?.isDocumentEdited = state.dirty
+        restartSeal()
+        restartBlink()
+        needsDisplay = true
+    }
+
+    private func restartBlink() {
+        blinkTimer?.invalidate()
+        caretVisible = true
+        blinkTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) {
+            [weak self] _ in
+            guard let self = self, self.window?.firstResponder === self else { return }
+            self.caretVisible.toggle()
+            self.needsDisplay = true
+        }
+    }
+
+    /* Windows seals the undo entry after UNDO_SEAL_MS on caret moves. */
+    private func restartSeal() {
+        sealTimer?.invalidate()
+        sealTimer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: false) {
+            [weak self] _ in
+            self?.state?.sealUndo()
+        }
+    }
+
+    /* MARK: - Mouse */
+
+    private func pointCell(_ event: NSEvent) -> (row: Int32, cell: Int32) {
+        let local = convert(event.locationInWindow, from: nil)
+        let scale = backingScale
+        let row = EditGeometry.row(pxY: local.y * scale, metrics: metrics)
+        let cell = EditGeometry.cell(pxX: local.x * scale, metrics: metrics)
+        let hScroll = Int(state?.view.h_scroll ?? 0)
+        let vScroll = Int(state?.view.v_scroll ?? 0)
+        return (Int32(row + vScroll), Int32(cell + hScroll))
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        window?.makeFirstResponder(self)
+        guard let state = state else { return }
+        let p = pointCell(event)
+        if event.modifierFlags.contains(.shift) {
+            state.shiftClick(row: p.row, cell: p.cell)
+        } else {
+            state.click(row: p.row, cell: p.cell)
+        }
+        let vp = viewport()
+        state.finishCaret(rows: vp.rows, cells: vp.cells)
+        pullScrollFromState()
+        restartSeal()
+        restartBlink()
+        needsDisplay = true
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let state = state else { return }
+        let p = pointCell(event)
+        let row = min(max(0, p.row), max(0, state.lineCount - 1))
+        let cell = max(0, p.cell)
+        state.dragTo(row: row, cell: cell)
+        needsDisplay = true
     }
 }

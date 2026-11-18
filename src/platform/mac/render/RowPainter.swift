@@ -12,26 +12,41 @@ enum RowPainter {
     struct Theme {
         var bg = CGColor(red: 1, green: 1, blue: 1, alpha: 1)
         var fg = CGColor(red: 0.12, green: 0.12, blue: 0.12, alpha: 1)
+        var selection = CGColor(red: 0.70, green: 0.80, blue: 0.98, alpha: 1)
+        var caret = CGColor(red: 0.05, green: 0.05, blue: 0.05, alpha: 1)
     }
 
     /* screenRow: 0 = topmost visible row. Context is in physical pixels
-     * (1 user unit = 1 px), y-up. */
+     * (1 user unit = 1 px), y-up. Pass order follows ARCHITECTURE §6:
+     * background, selection, glyphs, caret. */
     static func draw(ctx: CGContext, metrics: GridMetrics,
                      hScroll: UInt32,
                      rows: [(screenRow: Int, data: RowDisplayData)],
-                     theme: Theme, viewPxW: CGFloat, viewPxH: CGFloat) {
+                     theme: Theme, viewPxW: CGFloat, viewPxH: CGFloat,
+                     selection: [CGRect] = [], caret: CGRect? = nil) {
         ctx.setFillColor(theme.bg)
         ctx.fill(CGRect(x: 0, y: 0, width: viewPxW, height: viewPxH))
+
+        if !selection.isEmpty {
+            ctx.setFillColor(theme.selection)
+            for rect in selection { ctx.fill(rect) }
+        }
         ctx.setFillColor(theme.fg)
 
         for (screenRow, data) in rows {
             guard !data.u16.isEmpty else { continue }
-            let rowBottom = viewPxH - CGFloat(screenRow + 1) * metrics.lineH
+            let rowBottom = viewPxH - GridMetrics.padTopPx
+                - CGFloat(screenRow + 1) * metrics.lineH
             /* Baseline sits a descent above the row's bottom edge so
              * ascenders stay inside the row box (y-up space). */
             let baselineY = rowBottom + metrics.descent
             drawRow(ctx: ctx, metrics: metrics, hScroll: hScroll,
                     data: data, baselineY: baselineY)
+        }
+
+        if let caret = caret {
+            ctx.setFillColor(theme.caret)
+            ctx.fill(caret)
         }
     }
 
@@ -39,7 +54,8 @@ enum RowPainter {
                                 hScroll: UInt32, data: RowDisplayData,
                                 baselineY: CGFloat) {
         for c in data.clusters {
-            let clusterX = (CGFloat(c.firstCell) - CGFloat(hScroll)) * metrics.cellW
+            let clusterX = GridMetrics.padLeftPx
+                + (CGFloat(c.firstCell) - CGFloat(hScroll)) * metrics.cellW
             if c.compCells.count > 1 {
                 var u16Base = Int(c.u16Off)
                 var cellBase = 0

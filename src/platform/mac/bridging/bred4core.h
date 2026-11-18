@@ -8,6 +8,9 @@
 #include "core/brd_width.h"
 #include "core/brd_cluster.h"
 #include "core/brd_grid.h"
+#include "core/brd_view.h"
+#include "core/brd_word.h"
+#include "core/brd_deriv.h"
 #include "platform/win32/render/win_edit_glyphs.h"
 
 /* tests/posix_vmem.c — mmap-backed VMemOps until the production mac_vmem lands */
