@@ -5947,6 +5947,144 @@ UTEST(Edit, WrapResizeKeepsTopRow)
     ASSERT_TRUE(scanned.v_scroll != after.v_scroll);
 }
 
+/* ── Go to Line ─────────────────────────────────────────────────────── */
+
+UTEST(Edit, GotoLineMovesCaretAndClearsSelection)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("one\r\ntwo\r\nthree");
+    win_edit_debug_set_selection(g_edit, 0, 0, 1, 2);
+    ASSERT_TRUE(cur_view().has_selection);
+
+    win_edit_goto_line(g_edit, 3);
+
+    BrdView v = cur_view();
+    ASSERT_EQ(2, v.caret_row);
+    ASSERT_EQ(0, v.caret_col);
+    ASSERT_EQ(-1, v.caret_cell);
+    ASSERT_EQ((int)BRD_SEL_NONE, (int)v.sel_mode);
+    ASSERT_FALSE(v.has_selection);
+
+    int line = 0, col = 0;
+    win_edit_get_caret(g_edit, &line, &col);
+    ASSERT_EQ(3, line);
+    ASSERT_EQ(1, col);
+}
+
+UTEST(Edit, GotoLineClampsToDocumentBounds)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("a\r\nb\r\nc");
+    ASSERT_EQ(3, g_doc->line_count);
+
+    win_edit_goto_line(g_edit, 0);
+    ASSERT_EQ(0, cur_view().caret_row);
+    win_edit_goto_line(g_edit, -7);
+    ASSERT_EQ(0, cur_view().caret_row);
+    win_edit_goto_line(g_edit, 999);
+    ASSERT_EQ(2, cur_view().caret_row);
+}
+
+UTEST(Edit, GotoLineCollapsesBlockAxis)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("aa\r\nbb\r\ncc\r\ndd");
+    win_edit_debug_set_block(g_edit, 0, 1, 3, 1);
+    BrdView v = cur_view();
+    ASSERT_EQ((int)BRD_SEL_BLOCK, (int)v.sel_mode);
+    ASSERT_TRUE(v.has_selection);
+
+    win_edit_goto_line(g_edit, 2);
+
+    v = cur_view();
+    ASSERT_EQ(1, v.caret_row);
+    ASSERT_EQ(0, v.caret_col);
+    ASSERT_EQ(-1, v.caret_cell);
+    ASSERT_EQ((int)BRD_SEL_NONE, (int)v.sel_mode);
+    ASSERT_FALSE(v.has_selection);
+}
+
+UTEST(Edit, GotoLineRevealsTargetAndResetsHScroll)
+{
+    ASSERT_TRUE(env_ensure());
+    resize_edit(1184, 361);
+    wrap_off_all();
+
+    char *text = many_a_lines(200, 300);
+    ASSERT_TRUE(text != NULL);
+    open_text(text);
+    free(text);
+    brd_cells_recompute_max(g_doc);
+
+    exec(BRED4CMD_DOC_START, false);
+    exec(BRED4CMD_LINE_END, false);
+    ASSERT_TRUE(cur_view().h_scroll > 0);
+
+    win_edit_goto_line(g_edit, 150);
+
+    BrdView v = cur_view();
+    ASSERT_EQ(149, v.caret_row);
+    ASSERT_EQ(0, v.caret_col);
+    ASSERT_EQ(0, v.h_scroll);
+
+    int cells = 0, rows = 0;
+    win_edit_debug_metrics(g_edit, &cells, &rows);
+    ASSERT_TRUE(rows > 0);
+    ASSERT_TRUE(v.v_scroll <= 149);
+    ASSERT_TRUE(149 < v.v_scroll + rows);
+}
+
+UTEST(Edit, GotoLineUnderWrapUsesDocumentLine)
+{
+    ASSERT_TRUE(env_ensure());
+    resize_edit(1184, 361);
+    wrap_off_all();
+
+    char *text = (char *)malloc(300 + 8);
+    ASSERT_TRUE(text != NULL);
+    memset(text, 'a', 300);
+    memcpy(text + 300, "\r\nshort", 8);
+    open_text(text);
+    free(text);
+    brd_cells_recompute_max(g_doc);
+
+    win_edit_set_wrap(g_edit, true);
+    pump_wrap_scan();
+
+    win_edit_goto_line(g_edit, 2);
+
+    BrdView v = cur_view();
+    ASSERT_EQ(1, v.caret_row);
+    ASSERT_EQ(0, v.caret_col);
+
+    uint64_t total = 0;
+    win_edit_debug_wrap(g_edit, NULL, &total, NULL);
+    int64_t cv = caret_vrow(&v);
+    ASSERT_EQ((int64_t)total - 1, cv);
+
+    int cells = 0, rows = 0;
+    win_edit_debug_metrics(g_edit, &cells, &rows);
+    ASSERT_TRUE(rows > 0);
+    ASSERT_TRUE(v.v_scroll <= cv);
+    ASSERT_TRUE(cv < (int64_t)v.v_scroll + rows);
+
+    win_edit_set_wrap(g_edit, false);
+}
+
+UTEST(Edit, GotoLineDoesNotTouchTextOrUndo)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("alpha\r\nbeta");
+    ASSERT_FALSE(brd_doc_can_undo(g_doc));
+
+    win_edit_goto_line(g_edit, 2);
+
+    ASSERT_FALSE(brd_doc_can_undo(g_doc));
+    ASSERT_EQ(2, g_doc->line_count);
+    ASSERT_TRUE(line_is(0, "alpha"));
+    ASSERT_TRUE(line_is(1, "beta"));
+}
+
 /* With focus the reflow may reveal the caret; the top captured right
  * after WM_SIZE must survive the scan, and the caret must stay visible. */
 UTEST(Edit, WrapResizeFocusedScanKeepsCaret)

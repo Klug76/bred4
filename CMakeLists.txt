@@ -333,6 +333,7 @@ add_executable(bred4 WIN32
   src/platform/win32/win_dlg_save.c
   src/platform/win32/win_enc_ui.c
   src/platform/win32/win_dlg_settings.c
+  src/platform/win32/win_dlg_goto.c
   src/platform/win32/win_vmem.c
   $<TARGET_OBJECTS:bred4_edit_objs>
   $<TARGET_OBJECTS:bred4_render_objs>

@@ -160,6 +160,7 @@ void search_menu_update_state(void)
     EnableMenuItem(g_search_menu, IDM_SEARCH_REPLACE, on);
     EnableMenuItem(g_search_menu, IDM_SEARCH_FIND_NEXT, on);
     EnableMenuItem(g_search_menu, IDM_SEARCH_FIND_PREV, on);
+    EnableMenuItem(g_search_menu, IDM_SEARCH_GOTO, on);
 
     bool esc = g_session.doc && g_session.doc->escape_count > 0;
     UINT esc_state = MF_BYCOMMAND | (esc ? MF_ENABLED : MF_GRAYED);
@@ -258,6 +259,9 @@ void build_menus(HINSTANCE inst)
     AppendMenuW(search, MF_STRING, IDM_SEARCH_FIND_PREV,
                 L"Find &Previous\tShift+F3");
     AppendMenuW(search, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(search, MF_STRING, IDM_SEARCH_GOTO,
+                L"&Go to Line...\tCtrl+G");
+    AppendMenuW(search, MF_SEPARATOR, 0, NULL);
     AppendMenuW(search, MF_STRING, IDM_SEARCH_NEXT_UNDECODABLE,
                 L"&Next Undecodable Byte");
     AppendMenuW(search, MF_STRING, IDM_SEARCH_PREV_UNDECODABLE,
@@ -315,11 +319,12 @@ void build_menus(HINSTANCE inst)
         { FVIRTKEY | FCONTROL | FSHIFT, 'S', IDM_FILE_SAVE_AS },
         { FVIRTKEY | FCONTROL,          'F', IDM_SEARCH_FIND },
         { FVIRTKEY | FCONTROL,          'H', IDM_SEARCH_REPLACE },
+        { FVIRTKEY | FCONTROL,          'G', IDM_SEARCH_GOTO },
         { FVIRTKEY,                     VK_F3, IDM_SEARCH_FIND_NEXT },
         { FVIRTKEY | FSHIFT,            VK_F3, IDM_SEARCH_FIND_PREV },
         { FVIRTKEY | FALT,              VK_RETURN, IDM_TOOLS_SETTINGS_TYPE },
     };
-    g_accel = CreateAcceleratorTableW(acc, 9);
+    g_accel = CreateAcceleratorTableW(acc, 10);
     if (!g_accel)
         win_log(WIN_LOG_ERROR, "menu: accelerator table failed");
     (void)inst;

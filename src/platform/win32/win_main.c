@@ -1,6 +1,7 @@
 #include "win_main_internal.h"
 #include "win_main_split.h"
 #include "win_dlg_settings.h"
+#include "win_dlg_goto.h"
 #include "win_prefs.h"
 #include "win_find_store.h"
 #include "win_lex_notice.h"
@@ -778,6 +779,19 @@ static void settings_flow(int initial_page)
     settings_apply(&st.applied, &s);
 }
 
+static void goto_line_flow(void)
+{
+    if (!win_session_has_text(&g_session) || !g_active_pane) return;
+    int line = 1, col = 1;
+    win_edit_get_caret(g_active_pane, &line, &col);
+    int target = line;
+    win_modal_enter();
+    bool ok = win_dlg_goto_line(g_main, g_inst, g_session.doc->line_count,
+                                line, &target);
+    win_modal_leave();
+    if (ok) win_edit_goto_line(g_active_pane, target);
+}
+
 /* Menu/toolbar language pick: 0 = auto, -1 = off, >0 = BrdLang. */
 static void syntax_apply(int lang)
 {
@@ -961,6 +975,9 @@ static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         case IDM_SEARCH_FIND_PREV:
             if (win_session_has_text(&g_session) && g_active_pane)
                 win_find_repeat(g_active_pane, true);
+            break;
+        case IDM_SEARCH_GOTO:
+            goto_line_flow();
             break;
         case IDM_VIEW_WRAP: {
             SendMessageW(wnd, BRED4WM_SET_WRAP,

@@ -264,6 +264,11 @@ uint32_t win_edit_cell_of_col(HWND edit, int row, uint32_t col);
  * bytes). */
 void win_edit_get_caret(HWND edit, int *out_line, int *out_col);
 
+/* Go to a 1-based document line (clamped to the document): any selection
+ * or block axis collapses, the caret lands at the line start and is
+ * revealed. The goal column is reset; no undo step is created. */
+void win_edit_goto_line(HWND edit, int line);
+
 /* UTF-16 of the grapheme cluster to the RIGHT of the caret (base plus
  * combining marks / ZWJ components), up to out_cap-1 units; L"" if none.
  * out must hold at least 3 WCHARs. */

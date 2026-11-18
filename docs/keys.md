@@ -116,9 +116,19 @@
 
 Главное меню: File (New/Open/Open Recent, Reload As, Save/Save As, Exit), Edit
 (Undo/Redo, Cut/Copy/Paste/Delete, Select All, Convert Indentation → To Spaces /
-To Tabs, Trim Trailing Whitespace), Search, View (Word Wrap, Show
+To Tabs, Trim Trailing Whitespace), Search (Find/Replace, Find Next/Previous,
+Go to Line..., Next/Previous Undecodable Byte, Next/Previous Error), View
+(Word Wrap, Show
 Invisibles, Show Line Numbers, Split View), Tools (Settings — модальный диалог),
 Help (About).
+
+`Search → Go to Line...` (`Ctrl+G`) — модальный диалог с номером строки
+(1-based); текущая строка подставлена и выделена, диапазон показан рядом с
+полем. Пустое поле оставляет диалог открытым; `0` и слишком большое число
+клампятся в `[1, N]`. Каретка ставится в начало строки, выделение и BLOCK-ось
+снимаются, панель прокручивается к строке; под wrap номер считается по
+логическим строкам (как в gutter). Применяется только к активной панели;
+undo-записи не создаётся.
 Недоступные пункты серятся; на пустом документе (одна пустая строка) серые
 Select All, подменю Convert Indentation, Trim Trailing Whitespace, все пункты
 Search и кнопки
