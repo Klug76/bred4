@@ -139,11 +139,10 @@ bool win_dlg_save_as(HWND owner, WCHAR *path, BrdEncoding *out_encoding,
                      BrdEol *out_eol, bool *out_bom, bool system_dialog)
 {
     if (system_dialog) {
-        WinDlgSysResult result = win_dlg_sys_save(owner, path, MAX_PATH);
+        WinDlgSysResult result = win_dlg_sys_save(
+            owner, path, MAX_PATH, out_encoding, out_eol, out_bom);
         if (result == WIN_DLG_SYS_OK) {
-            *out_encoding = g_cur_enc;
-            *out_eol = BRD_EOL_NONE;
-            *out_bom = g_cur_bom && bom_capable(g_cur_enc);
+            if (*out_bom && !bom_capable(*out_encoding)) *out_bom = false;
             win_log(WIN_LOG_INFO,
                     "system save-as -> %ls (enc %d eol %d bom %d)",
                     path, (int)*out_encoding, (int)*out_eol, (int)*out_bom);
