@@ -119,3 +119,6 @@
 **Исправление.** `win_find_init` сохраняет предустановленный `F.headless` через `memset`; popup и tooltip в headless создаются с `WS_EX_NOACTIVATE`; `win_find_set_headless` переключает exstyle и у уже созданных окон; тесты вызывают `win_find_set_headless(true)` перед `win_find_init` (три места). Регресс-шов `win_find_debug_popup_noactivate` + проверка в `HeadlessOpenNeverShowsThePopup`.
 
 **Верификация.** WinEvent-хук во время `test_find_win32` (37/37), `test.bat full` (52/52) и perf-прогонов не зафиксировал ни одного изменения foreground. `gate.bat` — 52/52 + perf 3/3. Факт записан в `memo/facts-windows.md`.
+## 2026-11-18 — handoff по оси Т14 и focus-фиксу
+
+**Handoff.** `docs/notes/handoff_multicursor_axis_2026-11-18.md`: состояние после этапа мульти-каретки и исправления focus-утечки. Зафиксированы поведение выровненной оси, инварианты и точки в дереве, решения (VS-семантика, схлопывание при структурных правках, Classic в backlog), результаты тестов/гейта, остаток (ручная UI-приёмка, Release/ASan по указанию, backlog Т14) и состояние git. В старом `handoff_state_2026-11-18.md` добавлен указатель на новый снимок и оговорка, что macOS-линия возобновлена M9-коммитами другой копии.
