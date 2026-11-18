@@ -93,7 +93,7 @@ BEGIN
                     BS_AUTOCHECKBOX | WS_TABSTOP,4,160,232,12
     CONTROL         "Use system file dialogs",IDC_SETTINGS_SYS_DIALOGS,
                     "Button",BS_AUTOCHECKBOX | WS_TABSTOP,4,174,232,12
-    LTEXT           "System dialogs follow the Windows theme and may show the Windows preview pane. The built-in Open dialog keeps the preview; both Save dialogs offer Encoding/EOL/BOM.",
+    LTEXT           "System dialogs follow the Windows theme and may show the Windows preview pane. Save offers Encoding/EOL/BOM.",
                     IDC_STATIC,4,188,232,28
     LTEXT           "Font size:",IDC_STATIC,4,222,52,12
     COMBOBOX        IDC_SETTINGS_FONT_SIZE,60,220,60,120,
