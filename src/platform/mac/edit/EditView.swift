@@ -14,10 +14,16 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
     /* The pane owns its editing state; a split sibling has its own state
      * over the same document. */
     private(set) var state: EditState?
-    private var metrics: GridMetrics
+    private(set) var metrics: GridMetrics
     private(set) var fontSize: CGFloat
     private(set) var showLineNumbers: Bool
     private(set) var wordWrap: Bool
+    /* Headless tests drive the view without a window; nil follows the
+     * window's first responder. */
+    var debugFocusOverride: Bool?
+    /* Virtual-clock accumulators for the headless seams. */
+    var debugBlinkAccumMs = 0
+    var debugSealAccumMs = 0
 
     /* The status bar pulls its five parts through this callback. */
     var onStatusChanged: ((StatusInfo) -> Void)?
@@ -42,7 +48,7 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
     private var sealTimer: Timer?
     private var scanTimer: Timer?
     private var lexChunk: UInt32 = 16384
-    private var caretVisible = true
+    private(set) var caretVisible = true
     private var blockDrag = false
 
     init(frame: NSRect, session: MacSession, state: EditState? = nil,
@@ -153,13 +159,23 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
 
     private var backingScale: CGFloat { window?.backingScaleFactor ?? 2 }
 
+    private var isEditorFocused: Bool {
+        if let focused = debugFocusOverride { return focused }
+        return window?.firstResponder === self
+    }
+
+    func debugSetCaretVisible(_ visible: Bool) {
+        caretVisible = visible
+        needsDisplay = true
+    }
+
     private func gutterWidth(_ state: EditState) -> CGFloat {
         EditGeometry.gutterWidth(lineCount: Int(state.lineCount),
                                  metrics: metrics,
                                  showLineNumbers: showLineNumbers)
     }
 
-    private func viewport() -> (rows: Int, cells: Int, gutter: CGFloat) {
+    func viewport() -> (rows: Int, cells: Int, gutter: CGFloat) {
         let scale = backingScale
         let gutter = state.map { gutterWidth($0) } ?? 0
         return (EditGeometry.visibleRows(pxH: bounds.height * scale,
@@ -357,7 +373,7 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
                 caretScreenRow = visual - first
                 caretScreenCell = Int(state.caretCell()) - Int(wr.start_cell)
                     - Int(state.view.h_scroll)
-                if caretVisible, window?.firstResponder === self,
+                if caretVisible, isEditorFocused,
                    caretScreenRow >= 0, caretScreenRow < vp.rows {
                     caret = EditGeometry.caretRect(
                         row: visual,
@@ -370,7 +386,7 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
         } else {
             caretScreenRow = Int(state.view.caret_row) - first
             caretScreenCell = Int(state.caretCell()) - Int(state.view.h_scroll)
-            if caretVisible, window?.firstResponder === self,
+            if caretVisible, isEditorFocused,
                caretScreenRow >= 0, caretScreenRow < vp.rows {
                 caret = EditGeometry.caretRect(
                     row: Int(state.view.caret_row), cell: Int(state.caretCell()),
@@ -572,14 +588,28 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
     /* MARK: - Scrolling */
 
     override func scrollWheel(with event: NSEvent) {
-        var dx = event.scrollingDeltaX
-        var dy = event.scrollingDeltaY
+        performScroll(dx: event.scrollingDeltaX,
+                      dy: event.scrollingDeltaY,
+                      precise: event.hasPreciseScrollingDeltas,
+                      shift: event.modifierFlags.contains(.shift),
+                      control: event.modifierFlags.contains(.control))
+    }
+
+    func performScroll(dx: CGFloat, dy: CGFloat, precise: Bool,
+                       shift: Bool, control: Bool) {
+        /* Control+wheel is zoom (Windows habit); a trackpad pinch also
+         * arrives as a scroll with control. */
+        if control && dy != 0 {
+            setFontSize(fontSize + (dy > 0 ? 1 : -1))
+            return
+        }
+        var dx = dx
+        var dy = dy
         /* Shift turns a vertical wheel into horizontal scrolling (Windows
          * habit); a trackpad's own horizontal delta always works. */
-        if event.modifierFlags.contains(.shift) && dx == 0 {
+        if shift && dx == 0 {
             swap(&dx, &dy)
         }
-        let precise = event.hasPreciseScrollingDeltas
         if dx != 0 {
             hScrollF -= precise ? dx * backingScale / metrics.cellW : dx * 3
         }
@@ -773,7 +803,7 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
         scanTimer = nil
     }
 
-    private func stepScans() {
+    func stepScans() {
         guard let state = state, let doc = doc else {
             stopScanTimer()
             return
@@ -1052,15 +1082,36 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
 
     /* MARK: - Keyboard */
 
+    /* Event fields the key logic needs; the debug seam builds one without
+     * an NSEvent, the real handler copies them from the event. */
+    struct KeyStroke {
+        var characters: String?
+        var charactersIgnoringModifiers: String?
+        var keyCode: UInt16
+        var modifiers: NSEvent.ModifierFlags
+    }
+
     override func keyDown(with event: NSEvent) {
+        let key = KeyStroke(
+            characters: event.characters,
+            charactersIgnoringModifiers: event.charactersIgnoringModifiers,
+            keyCode: event.keyCode,
+            modifiers: event.modifierFlags
+                .intersection(.deviceIndependentFlagsMask))
+        handleKey(key, useInputContext: true, event: event)
+    }
+
+    func handleKey(_ key: KeyStroke, useInputContext: Bool,
+                   event: NSEvent?) {
         guard let state = state else {
-            super.keyDown(with: event)
+            if let event = event { super.keyDown(with: event) }
             return
         }
-        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        let flags = key.modifiers
         let extend = flags.contains(.shift)
         let vp = viewport()
-        let scalar = Int(event.charactersIgnoringModifiers?.unicodeScalars.first?.value ?? 0)
+        let scalar = Int(key.charactersIgnoringModifiers?
+            .unicodeScalars.first?.value ?? 0)
         if scalar == NSF8FunctionKey {
             commitComposition()
             gotoProblem(backward: flags.contains(.shift))
@@ -1075,7 +1126,7 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
             if flags.contains(.command) || flags.contains(.control) {
                 state.unmarkText()
                 needsDisplay = true
-            } else {
+            } else if let event = event {
                 interpretKeyEvents([event])
                 return
             }
@@ -1092,13 +1143,13 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
         /* Command/Control chords never fall through to text input: an
          * unhandled shortcut must not type its letter. */
         if flags.contains(.command) {
-            if handleCommandKey(event, flags: flags) { afterCommand(state) }
-            else { super.keyDown(with: event) }
+            if handleCommandKey(key, flags: flags) { afterCommand(state) }
+            else if let event = event { super.keyDown(with: event) }
             return
         }
         if flags.contains(.control) {
-            if handleControlKey(event, flags: flags) { afterCommand(state) }
-            else { super.keyDown(with: event) }
+            if handleControlKey(key, flags: flags) { afterCommand(state) }
+            else if let event = event { super.keyDown(with: event) }
             return
         }
 
@@ -1117,10 +1168,25 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
             state.insertTab(outdent: flags.contains(.shift))
         case 0x19: /* NSBackTabCharacter: Shift+Tab on mac */
             state.insertTab(outdent: true)
+        case 0x1B:
+            if useInputContext, let event = event {
+                interpretKeyEvents([event])
+            } else {
+                let cancelled = state.cancelMarkedText()
+                if !cancelled { _ = state.clearSelection() }
+                afterCommand(state)
+            }
+            return
         default:
-            /* The input context shapes dead keys, Option alternatives and
-             * every keyboard layout; it calls back through insertText. */
-            interpretKeyEvents([event])
+            if useInputContext, let event = event {
+                /* The input context shapes dead keys, Option alternatives
+                 * and every keyboard layout; it calls back through
+                 * insertText. */
+                interpretKeyEvents([event])
+            } else {
+                state.insertText(key.characters ?? "")
+                afterCommand(state)
+            }
             return
         }
         afterCommand(state)
@@ -1219,17 +1285,18 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
 
     /* Cmd is the mac binding (the Edit menu carries the same shortcuts);
      * the keyDown path stays as a fallback for a disabled menu item. */
-    private func handleCommandKey(_ event: NSEvent, flags: NSEvent.ModifierFlags) -> Bool {
+    private func handleCommandKey(_ key: KeyStroke,
+                                  flags: NSEvent.ModifierFlags) -> Bool {
         guard let state = state else { return false }
-        if isLetter(event, "z", ansiCode: 6) {
+        if isLetter(key, "z", ansiCode: 6) {
             return flags.contains(.shift) ? state.redo() : state.undo()
         }
-        if isLetter(event, "a", ansiCode: 0) {
+        if isLetter(key, "a", ansiCode: 0) {
             return state.selectAll()
         }
-        if isLetter(event, "c", ansiCode: 8) { return performCopy() }
-        if isLetter(event, "x", ansiCode: 7) { return performCut() }
-        if isLetter(event, "v", ansiCode: 9) {
+        if isLetter(key, "c", ansiCode: 8) { return performCopy() }
+        if isLetter(key, "x", ansiCode: 7) { return performCut() }
+        if isLetter(key, "v", ansiCode: 9) {
             return flags.contains(.shift) ? performPaste(forcePlain: true)
                                           : performPaste()
         }
@@ -1237,17 +1304,18 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
     }
 
     /* Windows habit: Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y work as aliases. */
-    private func handleControlKey(_ event: NSEvent, flags: NSEvent.ModifierFlags) -> Bool {
+    private func handleControlKey(_ key: KeyStroke,
+                                  flags: NSEvent.ModifierFlags) -> Bool {
         guard let state = state else { return false }
-        if isLetter(event, "z", ansiCode: 6) {
+        if isLetter(key, "z", ansiCode: 6) {
             return flags.contains(.shift) ? state.redo() : state.undo()
         }
-        if isLetter(event, "y", ansiCode: 16) {
+        if isLetter(key, "y", ansiCode: 16) {
             return state.redo()
         }
-        if isLetter(event, "c", ansiCode: 8) { return performCopy() }
-        if isLetter(event, "x", ansiCode: 7) { return performCut() }
-        if isLetter(event, "v", ansiCode: 9) {
+        if isLetter(key, "c", ansiCode: 8) { return performCopy() }
+        if isLetter(key, "x", ansiCode: 7) { return performCut() }
+        if isLetter(key, "v", ansiCode: 9) {
             return flags.contains(.shift) ? performPaste(forcePlain: true)
                                           : performPaste()
         }
@@ -1257,11 +1325,12 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
     /* Shortcut letters arrive layout-dependent: on a Cyrillic layout the
      * produced character is not Latin, so fall back to the ANSI position.
      * A Latin character from a non-ANSI layout still matches by character. */
-    private func isLetter(_ event: NSEvent, _ letter: Character, ansiCode: UInt16) -> Bool {
-        let chars = event.charactersIgnoringModifiers?.lowercased() ?? ""
+    private func isLetter(_ key: KeyStroke, _ letter: Character,
+                          ansiCode: UInt16) -> Bool {
+        let chars = key.charactersIgnoringModifiers?.lowercased() ?? ""
         if chars == String(letter) { return true }
         if let scalar = chars.unicodeScalars.first, scalar.value > 0x7F {
-            return event.keyCode == ansiCode
+            return key.keyCode == ansiCode
         }
         return false
     }
@@ -1603,7 +1672,7 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
 
     /* Every command tail: reveal the caret, keep the scroll in range,
      * restart the caret blink and the undo grouping window. */
-    private func afterCommand(_ state: EditState) {
+    func afterCommand(_ state: EditState) {
         syncHighlightsWithDocument()
         let vp = viewport()
         state.finishCaret(rows: vp.rows, cells: vp.cells)
@@ -1621,7 +1690,7 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
         caretVisible = true
         blinkTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) {
             [weak self] _ in
-            guard let self = self, self.window?.firstResponder === self else { return }
+            guard let self = self, self.isEditorFocused else { return }
             self.caretVisible.toggle()
             self.needsDisplay = true
         }
@@ -1638,10 +1707,6 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
 
     /* MARK: - Mouse */
 
-    private func pointCell(_ event: NSEvent) -> (row: Int32, cell: Int32) {
-        pointCell(at: convert(event.locationInWindow, from: nil))
-    }
-
     private func pointCell(at local: NSPoint) -> (row: Int32, cell: Int32) {
         let scale = backingScale
         let row = EditGeometry.row(pxY: local.y * scale, metrics: metrics)
@@ -1655,11 +1720,15 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
 
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
+        performMouseDown(at: convert(event.locationInWindow, from: nil),
+                         flags: event.modifierFlags)
+    }
+
+    func performMouseDown(at local: NSPoint, flags: NSEvent.ModifierFlags) {
         onFocus?(self)
         commitComposition()
         guard let state = state else { return }
-        let p = pointCell(event)
-        let flags = event.modifierFlags
+        let p = pointCell(at: local)
         if flags.contains(.option) && !state.wrapEnabled {
             blockDrag = true
             state.beginBlock(row: p.row, cell: p.cell)
@@ -1680,8 +1749,12 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
     }
 
     override func mouseDragged(with event: NSEvent) {
+        performMouseDragged(at: convert(event.locationInWindow, from: nil))
+    }
+
+    func performMouseDragged(at local: NSPoint) {
         guard let state = state else { return }
-        let p = pointCell(event)
+        let p = pointCell(at: local)
         let row = min(max(0, p.row), max(0, state.lineCount - 1))
         let cell = max(0, p.cell)
         if blockDrag {

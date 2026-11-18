@@ -124,7 +124,9 @@ extension EditState {
     func clampToDocument() {
         let last = max(0, lineCount - 1)
         let row = min(max(0, view.caret_row), last)
-        let col = min(UInt32(max(0, view.caret_col)), brd_doc_line_len(doc, row))
+        let maxCol = brd_doc_line_len(doc, row)
+        let col = brd_doc_snap_col(doc, row,
+                                   min(UInt32(max(0, view.caret_col)), maxCol))
         let keepCell = view.vspace && !wrapEnabled && view.caret_cell >= 0
         view.caret_row = row
         view.caret_col = Int32(col)
@@ -142,11 +144,22 @@ extension EditState {
             view.caret_cell = -1
             view.caret_voff = 0
         }
-        if view.has_selection {
+        if view.has_selection && view.sel_mode == BRD_SEL_BLOCK {
+            /* A sibling edit keeps the block: cells stay cell-ordered, only
+             * the rows are clamped to the document. */
+            view.blk_r0 = min(max(0, view.blk_r0), last)
+            view.blk_r1 = min(max(0, view.blk_r1), last)
+            view.blk_c0 = max(0, view.blk_c0)
+            view.blk_c1 = max(0, view.blk_c1)
+        } else if view.has_selection {
             let r0 = min(max(0, view.sel_row0), last)
             let r1 = min(max(0, view.sel_row1), last)
-            let c0 = min(UInt32(max(0, view.sel_col0)), brd_doc_line_len(doc, r0))
-            let c1 = min(UInt32(max(0, view.sel_col1)), brd_doc_line_len(doc, r1))
+            let c0 = brd_doc_snap_col(
+                doc, r0,
+                min(UInt32(max(0, view.sel_col0)), brd_doc_line_len(doc, r0)))
+            let c1 = brd_doc_snap_col(
+                doc, r1,
+                min(UInt32(max(0, view.sel_col1)), brd_doc_line_len(doc, r1)))
             brd_view_set_stream(&view, r0, Int32(c0), r1, Int32(c1))
         }
     }

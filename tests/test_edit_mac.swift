@@ -33,6 +33,8 @@ struct TestEditMac {
         testSmartTab()
         testVspace()
         testOverwrite()
+        testOverwritePasteClusters()
+        testSiblingBlockMapping()
         testBlock()
         testColumnClipboard()
         testAxis()
@@ -2113,6 +2115,80 @@ struct TestEditMac {
                              "axis delete mixed long rows")
             MacTest.expect(!state.hasSelection,
                            "axis delete mixed collapses the axis")
+        }
+    }
+
+    /* Overwrite paste consumes DOCUMENT clusters, not payload bytes: a
+     * narrow clip must not split a wide cluster. */
+    private static func testOverwritePasteClusters() {
+        withDoc("日🚀x") { doc in
+            let state = EditState(doc: doc)
+            state.setOverwrite(true)
+            state.setCaret(row: 0, col: 0, updateGoal: true)
+            MacTest.expect(state.pasteText("a"), "overwrite paste one char")
+            MacTest.expectEq(line(doc, 0), "a🚀x",
+                             "one clip char replaces one wide cluster")
+            let bytes = brd_doc_line_bytes(doc, 0)
+            var audit = BrdTextAudit()
+            MacTest.expect(bytes.ptr != nil
+                           && brd_sesc_audit(bytes.ptr!, Int(bytes.len),
+                                             &audit),
+                           "overwrite paste keeps valid text")
+
+            state.setCaret(row: 0, col: 1, updateGoal: true)
+            MacTest.expect(state.pasteText("bc"),
+                           "overwrite paste two chars")
+            MacTest.expectEq(line(doc, 0), "abc",
+                             "two clip chars replace two clusters")
+        }
+
+        /* Column paste with overwrite: each clip cell replaces one
+         * document cluster, including wide ones. */
+        withDoc("日🚀x") { doc in
+            let state = EditState(doc: doc)
+            state.setOverwrite(true)
+            state.setCaret(row: 0, col: 0, updateGoal: true)
+            MacTest.expect(state.pasteText("a\nb\nc", column: true),
+                           "column overwrite paste")
+            MacTest.expectEq(line(doc, 0), "a🚀x",
+                             "column paste replaces one wide cluster")
+            MacTest.expectEq(line(doc, 1), "b", "column paste row 1")
+            MacTest.expectEq(line(doc, 2), "c", "column paste row 2")
+            for row in 0..<3 {
+                let bytes = brd_doc_line_bytes(doc, Int32(row))
+                var audit = BrdTextAudit()
+                MacTest.expect(bytes.ptr != nil
+                               && brd_sesc_audit(bytes.ptr!,
+                                                 Int(bytes.len), &audit),
+                               "column overwrite row \(row) stays valid")
+            }
+        }
+    }
+
+    /* The core mapping drops a BLOCK on a foreign edit (stale cell ranges
+     * cannot be mapped); clampToDocument must not resurrect it as a stream
+     * selection. */
+    private static func testSiblingBlockMapping() {
+        withDoc("abcdef") { doc in
+            let dirty = DocumentDirty()
+            let first = EditState(doc: doc, dirtyState: dirty)
+            let second = EditState(doc: doc, dirtyState: dirty)
+            first.onEdit = { [weak second] ei in
+                second?.applyForeignEdit(ei.pointee)
+            }
+            second.beginBlock(row: 0, cell: 1)
+            second.extendBlock(row: 0, cell: 3)
+            MacTest.expectEq(second.view.sel_mode, BRD_SEL_BLOCK,
+                             "sibling block fixture")
+            first.setCaret(row: 0, col: 0, updateGoal: true)
+            MacTest.expect(first.insertText("XY"), "sibling edit")
+            MacTest.expectEq(line(doc, 0), "XYabcdef", "sibling text")
+            MacTest.expect(!second.view.has_selection,
+                           "foreign edit clears the stale BLOCK")
+            MacTest.expectEq(second.view.sel_mode, BRD_SEL_NONE,
+                             "no stream selection replaces the BLOCK")
+            MacTest.expect(second.view.caret_col >= 0,
+                           "sibling caret stays valid")
         }
     }
 
