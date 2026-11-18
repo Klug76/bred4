@@ -734,6 +734,26 @@ void win_edit_get_caret(HWND edit, int *out_line, int *out_col)
     *out_col  = col + 1;
 }
 
+void win_edit_goto_line(HWND edit, int line)
+{
+    EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
+    if (!st || !st->view.doc) return;
+    BrdDoc *doc = st->view.doc;
+
+    int row = line > 0 ? line - 1 : 0;
+    if (row >= doc->line_count) row = doc->line_count - 1;
+
+    drop_block(st);
+    brd_view_clear_selection(&st->view);
+    st->view.caret_affinity = BRD_WRAP_AFFINITY_START;
+    set_caret(st, row, 0, true);
+    st->anchor_row   = st->view.caret_row;
+    st->anchor_col   = st->view.caret_col;
+    st->banchor_row  = st->view.caret_row;
+    st->banchor_cell = 0;
+    finish_caret(st);
+}
+
 void win_edit_get_char_at_caret(HWND edit, WCHAR *out, int out_cap)
 {
     EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
