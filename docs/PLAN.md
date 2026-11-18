@@ -577,6 +577,17 @@ triple-quote и `meta.member.access` на `.upper()`); Debug-профиль 157 
   перезапуска, редактор и UI согласованы, PNG-дамп и скриншоты — в выбранной
   теме.
 
+  Проба 2026-11-18 (`docs/notes/dark_probe_2026-11-18.md`, darkmodelib 0.77.0):
+  тёмный хром, popup-меню и live-переключение в открытом Settings работают;
+  системные `IFileDialog` следуют теме Windows (на Win11 при тёмной системе
+  тёмные, при светлой — светлые; preview-pane не убирается); кастомные
+  Encoding/EOL/BOM в системном Save рисуются и читаются на `OnFileOk`, но
+  `IFileDialogControlEvents` не QI-ится — live-событий нет; legacy
+  `GetOpenFileName` + stc32 красится только частично (shell светлый).
+  Probe-exe прошёл импорт-аудит без Win10-only статических импортов; финальный
+  Win7-гейт — `DebugStatic` + `dumpbin /imports` по `bred4.exe` и, при
+  наличии VM, запуск.
+
 - Бюджет flo_pool и деградация при исчерпании (обзор — `docs/notes/pool_budget.md`):
   исчерпание пула **фатально во всех конфигурациях** — `brd_oom_report` (лог через
   `brd_oom`-хук) + `abort()`; graceful-отказы идут только по C-куче через `brd_alloc`
