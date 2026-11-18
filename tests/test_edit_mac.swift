@@ -22,6 +22,7 @@ struct TestEditMac {
         testWrapBreaks()
         testWrapEdits()
         testWrapPersistence()
+        testSiblingSync()
         MacTest.finish()
     }
 
@@ -528,6 +529,59 @@ struct TestEditMac {
                              "a non-wrap pane restores the same caret")
             MacTest.expectEq(plain.view.v_scroll, Int32(1),
                              "a non-wrap pane restores the same scroll")
+        }
+    }
+
+    /* Two panes over one document: the editing pane's callback maps the
+     * sibling caret and selection through every edit step. */
+    private static func testSiblingSync() {
+        withDoc("abcdef") { doc in
+            let dirty = DocumentDirty()
+            let a = EditState(doc: doc, dirtyState: dirty)
+            let b = EditState(doc: doc, dirtyState: dirty)
+            a.onEdit = { ei in b.applyForeignEdit(ei.pointee) }
+
+            b.click(row: 0, cell: 1)
+            a.click(row: 0, cell: 0)
+            MacTest.expect(a.insertText("XX"), "sibling insert")
+            MacTest.expectEq(line(doc, 0), "XXabcdef", "inserted text")
+            MacTest.expectEq(b.view.caret_col, Int32(3),
+                             "sibling caret moved with the insert")
+            MacTest.expect(b.dirty, "sibling shares the document dirty flag")
+            b.noteSaved()
+            MacTest.expect(!a.dirty, "save in one pane clears both")
+
+            a.click(row: 0, cell: 1)
+            MacTest.expect(a.backspace(), "sibling delete")
+            MacTest.expectEq(b.view.caret_col, Int32(2),
+                             "sibling caret follows the delete")
+
+            MacTest.expect(a.undo(), "sibling undo")
+            MacTest.expectEq(b.view.caret_col, Int32(3),
+                             "sibling caret follows undo")
+            MacTest.expect(a.redo(), "sibling redo")
+            MacTest.expectEq(b.view.caret_col, Int32(2),
+                             "sibling caret follows redo")
+
+            a.click(row: 0, cell: 1)
+            MacTest.expect(a.insertNewline(), "sibling split")
+            MacTest.expectEq(b.view.caret_col, Int32(1),
+                             "sibling caret lands on the split line")
+            MacTest.expectEq(b.view.caret_row, Int32(1),
+                             "sibling caret row follows the split")
+            MacTest.expect(a.backspace(), "sibling merge")
+            MacTest.expectEq(b.view.caret_row, Int32(0),
+                             "sibling caret returns after the merge")
+            MacTest.expectEq(b.view.caret_col, Int32(2),
+                             "sibling caret column restored")
+
+            b.setWrap(true)
+            b.finishCaret(rows: 2, cells: 16)
+            let rowsBefore = b.totalRows
+            a.click(row: 0, cell: 0)
+            _ = a.insertText(String(repeating: "z", count: 20))
+            MacTest.expect(b.totalRows > rowsBefore,
+                           "sibling wrap layout follows the edit")
         }
     }
 }

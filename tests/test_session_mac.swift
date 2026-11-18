@@ -254,12 +254,34 @@ struct TestSessionMac {
         MacTest.expectEq(store.paths, ["/tmp/b.txt"], "mru remove")
         store.clear()
         MacTest.expectEq(store.paths, [], "mru clear")
-        store.touch(path: "/tmp/c.txt")
+
+        /* View state: flags caret | cell | scroll, no raw-file anchor. */
+        var persist = BrdViewPersist()
+        brd_view_persist_init(&persist)
+        persist.flags = 0x1 | 0x4 | 0x8
+        persist.caret_row = 3
+        persist.caret_col = 7
+        persist.caret_cell = 9
+        persist.h_scroll = 1
+        persist.v_scroll = 2
+        store.touch(path: "/tmp/c.txt", view: persist, encoding: 1)
+        MacTest.expect(store.view(for: "/tmp/c.txt") != nil, "mru view stored")
+        MacTest.expect(store.view(for: "/tmp/missing.txt") == nil,
+                       "mru view is per path")
+
         guard let reloaded = MruStore(fileURL: file) else {
             MacTest.expect(false, "mru reload")
             return
         }
         MacTest.expectEq(reloaded.paths, ["/tmp/c.txt"], "mru persists across instances")
+        if var view = reloaded.view(for: "/tmp/c.txt") {
+            MacTest.expect(brd_view_persist_equal(&view, &persist),
+                           "mru view round-trips")
+            MacTest.expectEq(view.caret_col, Int32(7), "mru view caret col")
+            MacTest.expectEq(view.v_scroll, Int32(2), "mru view scroll")
+        } else {
+            MacTest.expect(false, "mru view survives reload")
+        }
     }
 
     private static func testSettingsStore(_ dir: URL) {

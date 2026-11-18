@@ -1,18 +1,39 @@
 import Bred4Core
 import AppKit
 
+/* Utility panel: Esc closes it and drops the match highlights. */
+final class FindPanel: NSPanel {
+    var onCancel: (() -> Void)?
+
+    override func cancelOperation(_ sender: Any?) {
+        onCancel?()
+        orderOut(nil)
+    }
+}
+
 /* Window controller and owner of the document session: File menu, file
  * dialogs, dirty prompts and the window title. The edit view only borrows
  * the session. One window = one file (ARCHITECTURE §9). */
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
-                         NSMenuItemValidation {
+                         NSMenuItemValidation, NSTextFieldDelegate {
     private var window: NSWindow?
-    private var view: EditView?
+    private var splitView: NSSplitView?
+    private var panes: [EditView] = []
+    private weak var activePane: EditView?
+    private var view: EditView? { panes.first }
     private var session: MacSession?
     private let mru: MruStore? = MruStore()
     private let settings: SettingsStore? = SettingsStore()
     private var recentMenu: NSMenu?
     private var statusBar: StatusBarView?
+
+    private var findController: FindController?
+    private var findPanel: FindPanel?
+    private var findField: NSTextField?
+    private var replaceField: NSTextField?
+    private var findStatus: NSTextField?
+    private var findCaseBox: NSButton?
+    private var findWordBox: NSButton?
     /* Set when the user already answered the save prompt, so the second
      * close path (window close during termination) does not ask again. */
     private var closeConfirmed = false
@@ -39,23 +60,32 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         session.state?.setCrosshair(values.crosshair)
 
         let status = StatusBarView(frame: .zero)
+        let split = NSSplitView(frame: rect)
+        split.isVertical = true
+        split.dividerStyle = .thin
+        split.translatesAutoresizingMaskIntoConstraints = false
+        split.addArrangedSubview(view)
+
         let container = NSView(frame: rect)
-        view.translatesAutoresizingMaskIntoConstraints = false
         status.translatesAutoresizingMaskIntoConstraints = false
-        container.addSubview(view)
+        container.addSubview(split)
         container.addSubview(status)
         NSLayoutConstraint.activate([
-            view.topAnchor.constraint(equalTo: container.topAnchor),
-            view.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-            view.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-            view.bottomAnchor.constraint(equalTo: status.topAnchor),
+            split.topAnchor.constraint(equalTo: container.topAnchor),
+            split.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            split.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+            split.bottomAnchor.constraint(equalTo: status.topAnchor),
             status.leadingAnchor.constraint(equalTo: container.leadingAnchor),
             status.trailingAnchor.constraint(equalTo: container.trailingAnchor),
             status.bottomAnchor.constraint(equalTo: container.bottomAnchor),
             status.heightAnchor.constraint(equalToConstant: StatusBarView.barHeight),
         ])
         statusBar = status
-        view.onStatusChanged = { [weak status] info in status?.update(info) }
+        splitView = split
+        panes = [view]
+        activePane = view
+        wirePane(view)
+        view.attach(session: session)
 
         let win = NSWindow(contentRect: rect,
                            styleMask: [.titled, .closable, .miniaturizable, .resizable],
@@ -69,8 +99,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         view.refreshStatus()
 
         window = win
-        self.view = view
-        if let path = session.path { mru?.touch(path: path) }
+        makeFindController()
+        if let path = session.path {
+            if let persist = mru?.view(for: path) {
+                view.restorePersist(persist)
+            }
+            saveViewState()
+        }
         rebuildRecentMenu()
         updateTitle()
         NSApp.activate(ignoringOtherApps: true)
@@ -82,7 +117,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
     }
 
     func windowWillClose(_ notification: Notification) {
-        closeSession()
+        guard let closing = notification.object as? NSWindow else { return }
+        if closing === window {
+            closeSession()
+        } else if closing === findPanel {
+            clearAllFindHighlights()
+        }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -168,31 +208,94 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
 
     /* MARK: - View actions */
 
+    private var documentDirty: Bool {
+        panes.contains { $0.state?.dirty ?? false }
+    }
+
     @objc func toggleLineNumbers(_ sender: Any?) {
         guard let view = view else { return }
-        view.setShowLineNumbers(!view.showLineNumbers)
-        settings?.update { $0.lineNumbers = view.showLineNumbers }
+        let on = !view.showLineNumbers
+        for pane in panes { pane.setShowLineNumbers(on) }
+        settings?.update { $0.lineNumbers = on }
     }
 
     @objc func toggleInvisibles(_ sender: Any?) {
         guard let state = session?.state else { return }
-        state.setShowInvisibles(!state.showInvisibles)
-        view?.needsDisplay = true
-        view?.refreshStatus()
-        settings?.update { $0.invisibles = state.showInvisibles }
+        let on = !state.showInvisibles
+        for pane in panes {
+            pane.state?.setShowInvisibles(on)
+            pane.needsDisplay = true
+            pane.refreshStatus()
+        }
+        settings?.update { $0.invisibles = on }
     }
 
     @objc func toggleCrosshair(_ sender: Any?) {
         guard let state = session?.state else { return }
-        state.setCrosshair(!state.showCrosshair)
-        view?.needsDisplay = true
-        settings?.update { $0.crosshair = state.showCrosshair }
+        let on = !state.showCrosshair
+        for pane in panes {
+            pane.state?.setCrosshair(on)
+            pane.needsDisplay = true
+        }
+        settings?.update { $0.crosshair = on }
     }
 
     @objc func toggleWordWrap(_ sender: Any?) {
         guard let view = view else { return }
-        view.setWordWrap(!view.wordWrap)
-        settings?.update { $0.wrap = view.wordWrap }
+        let on = !view.wordWrap
+        for pane in panes { pane.setWordWrap(on) }
+        settings?.update { $0.wrap = on }
+    }
+
+    /* Two panes over one document: the second view owns its own EditState
+     * (caret, selection, wrap layout) while the session keeps the pool,
+     * file and doc. */
+    @objc func toggleSplit(_ sender: Any?) {
+        if panes.count > 1 { hideSplit() } else { showSplit() }
+    }
+
+    private func showSplit() {
+        guard let session = session, let doc = session.doc,
+              let split = splitView, panes.count == 1,
+              let first = panes.first else { return }
+        let state = EditState(doc: doc,
+                              dirtyState: first.state?.sharedDirty
+                                  ?? DocumentDirty())
+        state.setShowInvisibles(settings?.values.invisibles ?? false)
+        state.setCrosshair(settings?.values.crosshair ?? false)
+        state.setWrap(first.wordWrap)
+        let second = EditView(frame: first.frame, session: session,
+                              state: state,
+                              fontSize: first.fontSize,
+                              lineNumbers: first.showLineNumbers,
+                              wordWrap: first.wordWrap)
+        split.addArrangedSubview(second)
+        panes.append(second)
+        wirePane(second)
+        second.attach(session: session, state: state)
+        split.adjustSubviews()
+        if split.bounds.width > 0 {
+            split.setPosition(split.bounds.width / 2, ofDividerAt: 0)
+        }
+        activePane = second
+        window?.makeFirstResponder(second)
+        second.refreshStatus()
+        makeFindController()
+        updateTitle()
+    }
+
+    private func hideSplit() {
+        guard panes.count > 1 else { return }
+        let second = panes.removeLast()
+        second.state?.onEdit = nil
+        second.detachSession()
+        second.removeFromSuperview()
+        splitView?.adjustSubviews()
+        activePane = panes.first
+        window?.makeFirstResponder(panes.first)
+        panes.first?.refreshStatus()
+        makeFindController()
+        updateTitle()
     }
 
     @objc func zoomIn(_ sender: Any?) {
@@ -210,9 +313,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
     }
 
     private func setZoom(_ points: CGFloat) {
-        guard let view = view else { return }
-        _ = view.setFontSize(points)
-        settings?.update { $0.fontPt = Int32(view.fontSize) }
+        guard !panes.isEmpty else { return }
+        var applied = points
+        for pane in panes { applied = pane.setFontSize(points) }
+        settings?.update { $0.fontPt = Int32(applied) }
     }
 
     @objc func selectAppearance(_ sender: NSMenuItem) {
@@ -249,8 +353,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
                       "Check the path and permissions.")
             return false
         }
+        for pane in panes { pane.state?.noteSaved() }
         updateTitle()
-        mru?.touch(path: target)
+        saveViewState()
         rebuildRecentMenu()
         reportSave(stats, session: session)
         return true
@@ -282,27 +387,322 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         alert.runModal()
     }
 
+    /* MARK: - Find / replace */
+
+    private func makeFindController() {
+        clearAllFindHighlights()
+        guard let state = activePane?.state else {
+            findController = nil
+            return
+        }
+        let find = FindController(state: state)
+        let query = findField?.stringValue ?? ""
+        find.matchCase = findCaseBox?.state == .on
+        find.wholeWord = findWordBox?.state == .on
+        if !query.isEmpty { find.query = query }
+        findController = find
+        refreshFindHighlights()
+    }
+
+    private func clearAllFindHighlights() {
+        for pane in panes { pane.clearFindHighlights() }
+    }
+
+    @objc func showFindPanel(_ sender: Any?) {
+        presentFindPanel(replace: false)
+    }
+
+    @objc func showReplacePanel(_ sender: Any?) {
+        presentFindPanel(replace: true)
+    }
+
+    private func presentFindPanel(replace: Bool) {
+        let panel = ensureFindPanel()
+        panel.makeKeyAndOrderFront(nil)
+        if replace {
+            panel.makeFirstResponder(replaceField)
+        } else {
+            panel.makeFirstResponder(findField)
+            findField?.selectText(nil)
+        }
+        refreshFindHighlights()
+    }
+
+    @objc func findNextAction(_ sender: Any?) {
+        runFind(backward: false)
+    }
+
+    @objc func findPreviousAction(_ sender: Any?) {
+        runFind(backward: true)
+    }
+
+    private func runFind(backward: Bool) {
+        guard let find = findController else { return }
+        guard find.hasQuery else {
+            presentFindPanel(replace: false)
+            return
+        }
+        if backward { _ = find.previous() } else { _ = find.next() }
+        activePane?.refreshAfterFind()
+        refreshFindHighlights()
+    }
+
+    @objc func replaceAction(_ sender: Any?) {
+        guard let find = findController else { return }
+        if find.current == nil {
+            if find.hasQuery { _ = find.next() } else {
+                presentFindPanel(replace: true)
+                return
+            }
+        }
+        guard find.current != nil else { return }
+        if find.replaceCurrent(with: replaceField?.stringValue ?? "") {
+            activePane?.refreshAfterFind()
+            refreshFindHighlights()
+        } else {
+            NSSound.beep()
+        }
+    }
+
+    @objc func replaceAllAction(_ sender: Any?) {
+        guard let find = findController else { return }
+        let count = find.replaceAll(with: replaceField?.stringValue ?? "")
+        guard count >= 0 else {
+            NSSound.beep()
+            return
+        }
+        activePane?.refreshAfterFind()
+        find.invalidate()
+        refreshFindHighlights()
+    }
+
+    @objc func findOptionsChanged(_ sender: NSButton) {
+        findController?.matchCase = findCaseBox?.state == .on
+        findController?.wholeWord = findWordBox?.state == .on
+        refreshFindHighlights()
+    }
+
+    func controlTextDidChange(_ obj: Notification) {
+        guard let field = obj.object as? NSTextField, field === findField else {
+            return
+        }
+        findController?.query = field.stringValue
+        refreshFindHighlights()
+    }
+
+    private func refreshFindHighlights() {
+        guard let find = findController else {
+            clearAllFindHighlights()
+            updateFindStatus()
+            return
+        }
+        activePane?.setFindHighlights(find.matches, current: find.current)
+        updateFindStatus()
+    }
+
+    private func updateFindStatus() {
+        findStatus?.stringValue = findController?.status ?? ""
+    }
+
+    private func ensureFindPanel() -> FindPanel {
+        if let panel = findPanel { return panel }
+        let panel = FindPanel(
+            contentRect: NSRect(x: 0, y: 0, width: 500, height: 148),
+            styleMask: [.titled, .closable, .utilityWindow],
+            backing: .buffered, defer: false)
+        panel.title = "Find and Replace"
+        panel.isReleasedWhenClosed = false
+        panel.isFloatingPanel = true
+        panel.hidesOnDeactivate = false
+        panel.delegate = self
+        panel.onCancel = { [weak self] in self?.clearAllFindHighlights() }
+
+        let findLabel = NSTextField(labelWithString: "Find:")
+        let findField = NSTextField(string: findController?.query ?? "")
+        findField.delegate = self
+        findField.placeholderString = "Search text"
+        findField.target = self
+        findField.action = #selector(findNextAction(_:))
+        let status = NSTextField(labelWithString: "")
+        status.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+        status.textColor = .secondaryLabelColor
+        status.alignment = .right
+        status.widthAnchor.constraint(equalToConstant: 110).isActive = true
+        findField.widthAnchor.constraint(greaterThanOrEqualToConstant: 280).isActive = true
+
+        let findRow = NSStackView(views: [findLabel, findField, status])
+        findRow.orientation = .horizontal
+        findRow.spacing = 8
+        findLabel.setContentHuggingPriority(.required, for: .horizontal)
+
+        let replaceLabel = NSTextField(labelWithString: "Replace:")
+        let replaceField = NSTextField(string: "")
+        replaceField.placeholderString = "Replacement text"
+        replaceField.target = self
+        replaceField.action = #selector(replaceAction(_:))
+        replaceField.widthAnchor.constraint(greaterThanOrEqualToConstant: 280).isActive = true
+        let replaceRow = NSStackView(views: [replaceLabel, replaceField])
+        replaceRow.orientation = .horizontal
+        replaceRow.spacing = 8
+        replaceLabel.setContentHuggingPriority(.required, for: .horizontal)
+
+        let caseBox = NSButton(checkboxWithTitle: "Case",
+                               target: self,
+                               action: #selector(findOptionsChanged(_:)))
+        let wordBox = NSButton(checkboxWithTitle: "Whole Word",
+                               target: self,
+                               action: #selector(findOptionsChanged(_:)))
+        caseBox.state = findController?.matchCase == true ? .on : .off
+        wordBox.state = findController?.wholeWord == true ? .on : .off
+        let spacer = NSView()
+        spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        let previous = NSButton(title: "Previous", target: self,
+                                action: #selector(findPreviousAction(_:)))
+        let next = NSButton(title: "Next", target: self,
+                            action: #selector(findNextAction(_:)))
+        let replace = NSButton(title: "Replace", target: self,
+                               action: #selector(replaceAction(_:)))
+        let replaceAll = NSButton(title: "Replace All", target: self,
+                                  action: #selector(replaceAllAction(_:)))
+        let optionRow = NSStackView(views: [caseBox, wordBox, spacer,
+                                            previous, next, replace, replaceAll])
+        optionRow.orientation = .horizontal
+        optionRow.spacing = 8
+
+        let stack = NSStackView(views: [findRow, replaceRow, optionRow])
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 10
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        let content = NSView()
+        content.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: content.topAnchor, constant: 10),
+            stack.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 12),
+            stack.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -12),
+            stack.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -10),
+        ])
+        panel.contentView = content
+
+        findPanel = panel
+        self.findField = findField
+        self.replaceField = replaceField
+        findStatus = status
+        findCaseBox = caseBox
+        findWordBox = wordBox
+        updateFindStatus()
+        return panel
+    }
+
     /* MARK: - Session plumbing */
 
     private func install(_ fresh: MacSession) {
-        view?.detachSession()
+        saveViewState()
+        for pane in panes {
+            pane.state?.onEdit = nil
+            pane.detachSession()
+        }
         session?.close()
         session = fresh
-        fresh.state?.setShowInvisibles(settings?.values.invisibles ?? false)
-        fresh.state?.setCrosshair(settings?.values.crosshair ?? false)
-        fresh.state?.setWrap(view?.wordWrap ?? false)
-        view?.attach(session: fresh)
+
+        let invis = settings?.values.invisibles ?? false
+        let cross = settings?.values.crosshair ?? false
+        let wrap = view?.wordWrap ?? false
+        fresh.state?.setShowInvisibles(invis)
+        fresh.state?.setCrosshair(cross)
+        fresh.state?.setWrap(wrap)
+
+        if let first = panes.first {
+            first.attach(session: fresh, state: fresh.state)
+            wirePane(first)
+        }
+        if panes.count > 1, let doc = fresh.doc {
+            let state = EditState(doc: doc,
+                                  dirtyState: fresh.state?.sharedDirty
+                                      ?? DocumentDirty())
+            state.setShowInvisibles(invis)
+            state.setCrosshair(cross)
+            state.setWrap(panes[1].wordWrap)
+            panes[1].attach(session: fresh, state: state)
+            wirePane(panes[1])
+        }
+        activePane = panes.first
+        makeFindController()
         closeConfirmed = false
-        if let path = fresh.path { mru?.touch(path: path) }
+        if let path = fresh.path {
+            if let persist = mru?.view(for: path) {
+                view?.restorePersist(persist)
+            }
+            saveViewState()
+        }
         rebuildRecentMenu()
         updateTitle()
-        window?.makeFirstResponder(view)
+        window?.makeFirstResponder(activePane ?? view)
+        activePane?.refreshStatus()
     }
 
     private func closeSession() {
-        view?.detachSession()
+        saveViewState()
+        for pane in panes {
+            pane.state?.onEdit = nil
+            pane.detachSession()
+        }
         session?.close()
         session = nil
+        findController = nil
+        findPanel?.orderOut(nil)
+    }
+
+    /* MARK: - Panes */
+
+    private func wirePane(_ pane: EditView) {
+        pane.onStatusChanged = { [weak self, weak pane] info in
+            guard let self = self, let pane = pane,
+                  self.activePane === pane else { return }
+            self.statusBar?.update(info)
+        }
+        pane.onFocus = { [weak self] focused in
+            self?.paneFocused(focused)
+        }
+        pane.state?.onEdit = { [weak self, weak pane] ei in
+            guard let self = self, let pane = pane else { return }
+            self.paneEdited(pane, ei: ei)
+        }
+    }
+
+    private func paneFocused(_ pane: EditView) {
+        guard activePane !== pane else {
+            pane.refreshStatus()
+            return
+        }
+        activePane = pane
+        makeFindController()
+        pane.refreshStatus()
+        updateTitle()
+    }
+
+    /* Fan an edit out to the split sibling: its caret, selection, anchor
+     * and wrap layout map through the same edit record, then it repaints. */
+    private func paneEdited(_ pane: EditView,
+                            ei: UnsafePointer<BrdEditInfo>) {
+        for other in panes where other !== pane {
+            other.state?.applyForeignEdit(ei.pointee)
+            other.refreshAfterForeignEdit()
+        }
+        updateTitle()
+        if activePane === pane { pane.refreshStatus() }
+        if findController?.hasQuery == true {
+            findController?.invalidate()
+            refreshFindHighlights()
+        }
+    }
+
+    /* The MRU entry carries the pane view so the next open restores the
+     * caret and scroll; called on save, open and close. */
+    private func saveViewState() {
+        guard let session = session, let path = session.path else { return }
+        mru?.touch(path: path, view: view?.capturePersist(),
+                   encoding: Int32(session.encoding.rawValue))
     }
 
     private func updateTitle() {
@@ -314,11 +714,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
             window.representedURL = nil
             window.title = "Untitled"
         }
-        window.isDocumentEdited = session.dirty
+        window.isDocumentEdited = documentDirty
     }
 
     private func confirmDestructiveAction() -> Bool {
-        guard let session = session, session.dirty else { return true }
+        guard let session = session, documentDirty else { return true }
         let alert = NSAlert()
         alert.messageText = "Do you want to save the changes made to "
                           + "“\(session.displayName)”?"
@@ -353,7 +753,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         if item.action == #selector(saveDocument(_:)) {
-            return session?.dirty ?? false
+            return documentDirty
         }
         if item.action == #selector(toggleLineNumbers(_:)) {
             item.state = (view?.showLineNumbers ?? true) ? .on : .off
@@ -363,6 +763,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
             item.state = (session?.state?.showCrosshair ?? false) ? .on : .off
         } else if item.action == #selector(toggleWordWrap(_:)) {
             item.state = (view?.wordWrap ?? false) ? .on : .off
+        } else if item.action == #selector(toggleSplit(_:)) {
+            item.state = panes.count > 1 ? .on : .off
         } else if item.action == #selector(selectAppearance(_:)) {
             item.state = (settings?.values.theme ?? 0) == Int32(item.tag) ? .on : .off
         } else if item.action == #selector(zoomIn(_:)) {
@@ -428,6 +830,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
                               keyEquivalent: "")
         wrap.target = self
         viewMenu.addItem(wrap)
+        let split = NSMenuItem(title: "Split",
+                               action: #selector(toggleSplit(_:)),
+                               keyEquivalent: "")
+        split.target = self
+        viewMenu.addItem(split)
         viewMenu.addItem(.separator())
         let zoomIn = NSMenuItem(title: "Zoom In", action: #selector(zoomIn(_:)),
                                 keyEquivalent: "=")
@@ -475,6 +882,18 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         editMenu.addItem(NSMenuItem(title: "Select All",
                                     action: #selector(EditView.selectAll(_:)),
                                     keyEquivalent: "a"))
+        editMenu.addItem(.separator())
+        let find = fileMenuItem("Find…", #selector(showFindPanel(_:)), "f")
+        editMenu.addItem(find)
+        let findNext = fileMenuItem("Find Next", #selector(findNextAction(_:)), "g")
+        editMenu.addItem(findNext)
+        let findPrevious = fileMenuItem("Find Previous",
+                                        #selector(findPreviousAction(_:)), "g")
+        findPrevious.keyEquivalentModifierMask = [.command, .shift]
+        editMenu.addItem(findPrevious)
+        let replace = fileMenuItem("Replace…", #selector(showReplacePanel(_:)), "f")
+        replace.keyEquivalentModifierMask = [.command, .option]
+        editMenu.addItem(replace)
         editItem.submenu = editMenu
 
         NSApp.mainMenu = main

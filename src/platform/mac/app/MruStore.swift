@@ -40,9 +40,31 @@ final class MruStore {
 
     /* MARK: - Mutations (each one persists) */
 
-    func touch(path: String) {
-        _ = path.withCString { brd_mru_touch(&mru, $0, nil) }
+    /* Store the path with the pane view (caret, affinity, scroll) and the
+     * encoding when the caller has them; a nil view keeps whatever the
+     * existing entry carried. */
+    func touch(path: String, view: BrdViewPersist? = nil,
+               encoding: Int32 = -1) {
+        if let view = view {
+            var entry = BrdMruEntry()
+            entry.encoding = encoding
+            entry.view = view
+            _ = path.withCString { brd_mru_touch(&mru, $0, &entry) }
+        } else {
+            _ = path.withCString { brd_mru_touch(&mru, $0, nil) }
+        }
         save()
+    }
+
+    func view(for path: String) -> BrdViewPersist? {
+        guard let items = mru.items else { return nil }
+        for index in 0..<Int(mru.count) {
+            guard let stored = items[index].path,
+                  String(cString: stored) == path else { continue }
+            var view = items[index].view
+            return brd_view_persist_valid(&view) ? view : nil
+        }
+        return nil
     }
 
     func remove(path: String) {

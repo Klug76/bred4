@@ -1,0 +1,226 @@
+import Bred4Core
+import Foundation
+
+/* Headless find/replace over the core search: one linear pass answers
+ * next/previous, the N-of-M counter and the highlight list, so they can
+ * never disagree. The panel is a thin AppKit shell around this class; the
+ * tests drive it without NSApplication. */
+final class FindController {
+    /* Match highlight cap: a pathological query ("e" in a megabyte file)
+     * must not turn every frame into a full scan of the list. */
+    static let highlightCap = 20000
+
+    private let state: EditState
+    private(set) var queryBytes: [UInt8] = []
+    private(set) var matches: [BrdFindMatch] = []
+    private(set) var current: BrdFindMatch?
+    private(set) var total = 0
+    private(set) var rank = 0
+
+    var query = "" {
+        didSet { rebuild() }
+    }
+    var matchCase = false {
+        didSet { rebuild() }
+    }
+    var wholeWord = false {
+        didSet { rebuild() }
+    }
+
+    init(state: EditState) {
+        self.state = state
+    }
+
+    var hasQuery: Bool { !queryBytes.isEmpty }
+
+    var status: String {
+        guard hasQuery else { return "" }
+        if total == 0 { return "No results" }
+        return "\(rank) of \(total)"
+    }
+
+    /* MARK: - Navigation */
+
+    @discardableResult
+    func next() -> Bool { find(backward: false) }
+
+    @discardableResult
+    func previous() -> Bool { find(backward: true) }
+
+    @discardableResult
+    func find(backward: Bool) -> Bool {
+        guard !queryBytes.isEmpty else {
+            matches = []
+            total = 0
+            rank = 0
+            current = nil
+            return false
+        }
+        var hit = BrdFindMatch()
+        var stats = BrdFindStats()
+        let flags = self.flags
+        let doc = state.documentPointer
+        let fromRow = state.view.caret_row
+        var fromCol = UInt32(max(0, state.view.caret_col))
+        /* The caret sits on the far edge of the current hit; next starts
+         * after the hit, previous before it, like win_edit_find. */
+        if let hit = current, hit.row == fromRow,
+           fromCol >= hit.col, fromCol <= hit.col + hit.len {
+            fromCol = backward ? hit.col : hit.col + hit.len
+        }
+
+        var found = queryBytes.withUnsafeBufferPointer { bp -> Bool in
+            var q = BrdFindQuery(flags: flags, bytes: bp.baseAddress,
+                                 len: UInt32(bp.count))
+            return brd_find_search(doc, &q, fromRow, fromCol, backward,
+                                   &hit, &stats)
+        }
+        if !found {
+            let wrapRow = backward ? state.lineCount : 0
+            found = queryBytes.withUnsafeBufferPointer { bp -> Bool in
+                var q = BrdFindQuery(flags: flags, bytes: bp.baseAddress,
+                                     len: UInt32(bp.count))
+                return brd_find_search(doc, &q, wrapRow, 0, backward,
+                                       &hit, &stats)
+            }
+        }
+        total = Int(stats.total)
+        rank = Int(stats.rank)
+        guard found else {
+            current = nil
+            return false
+        }
+        current = hit
+        state.selectMatch(row: hit.row, col: hit.col, len: hit.len,
+                          backward: backward)
+        collect()
+        return true
+    }
+
+    /* MARK: - Replace */
+
+    @discardableResult
+    func replaceCurrent(with text: String) -> Bool {
+        guard let hit = current else { return false }
+        guard let replacement = sanitize(text, allowEmpty: true) else {
+            return false
+        }
+        guard state.replaceSpan(row: hit.row, col: hit.col,
+                                oldLen: hit.len, newBytes: replacement) else {
+            return false
+        }
+        current = nil
+        rank = 0
+        collect()
+        return true
+    }
+
+    /* Returns the number of replacements, or -1 when the replacement text
+     * is not representable in the line model. */
+    @discardableResult
+    func replaceAll(with text: String) -> Int {
+        guard hasQuery else { return 0 }
+        guard let replacement = sanitize(text, allowEmpty: true) else {
+            return -1
+        }
+        var raw: UnsafeMutablePointer<BrdFindMatch>?
+        var count: Int32 = 0
+        let flags = self.flags
+        let doc = state.documentPointer
+        let ok = queryBytes.withUnsafeBufferPointer { bp -> Bool in
+            var q = BrdFindQuery(flags: flags, bytes: bp.baseAddress,
+                                 len: UInt32(bp.count))
+            return brd_find_collect(doc, &q, &raw, &count)
+        }
+        guard ok, let all = raw else { return 0 }
+        let hits = Array(UnsafeBufferPointer(start: all, count: Int(count)))
+        free(raw)
+        guard !hits.isEmpty else { return 0 }
+        guard state.replaceMatches(hits, newBytes: replacement) else {
+            return 0
+        }
+        current = nil
+        rank = 0
+        collect()
+        return hits.count
+    }
+
+    /* MARK: - Matches */
+
+    /* Recollect after a document change; the panel calls it before using
+     * `matches` and the view can call it after its own edits. */
+    func invalidate() {
+        collect()
+    }
+
+    private func rebuild() {
+        queryBytes = sanitize(query, allowEmpty: true) ?? []
+        current = nil
+        rank = 0
+        collect()
+    }
+
+    private func collect() {
+        guard !queryBytes.isEmpty else {
+            matches = []
+            total = 0
+            rank = 0
+            current = nil
+            return
+        }
+        var raw: UnsafeMutablePointer<BrdFindMatch>?
+        var count: Int32 = 0
+        let flags = self.flags
+        let doc = state.documentPointer
+        let ok = queryBytes.withUnsafeBufferPointer { bp -> Bool in
+            var q = BrdFindQuery(flags: flags, bytes: bp.baseAddress,
+                                 len: UInt32(bp.count))
+            return brd_find_collect(doc, &q, &raw, &count)
+        }
+        guard ok, let all = raw else {
+            matches = []
+            total = 0
+            return
+        }
+        let n = Int(count)
+        let keep = min(n, Self.highlightCap)
+        matches = Array(UnsafeBufferPointer(start: all, count: keep))
+        free(raw)
+        total = n
+        if let hit = current,
+           !matches.contains(where: { same($0, hit) }) {
+            current = nil
+            rank = 0
+        }
+    }
+
+    private var flags: UInt32 {
+        var value: UInt32 = 0
+        if matchCase { value |= 1 }     /* BRD_FIND_MATCH_CASE */
+        if wholeWord { value |= 2 }     /* BRD_FIND_WHOLE_WORD */
+        return value
+    }
+
+    private func same(_ a: BrdFindMatch, _ b: BrdFindMatch) -> Bool {
+        a.row == b.row && a.col == b.col && a.len == b.len
+    }
+
+    /* External UTF-8 -> internal bytes (escapes are invisible to search
+     * and safe for replacement). A line break cannot be represented: the
+     * v1 replacement is single-line, so it is rejected. Empty text is a
+     * valid deletion for replacement and an absent query otherwise. */
+    private func sanitize(_ text: String, allowEmpty: Bool) -> [UInt8]? {
+        let bytes = Array(text.utf8)
+        if bytes.isEmpty { return allowEmpty ? [] : nil }
+        guard !bytes.contains(0x0A), !bytes.contains(0x0D) else { return nil }
+        var length = 0
+        let raw = bytes.withUnsafeBufferPointer {
+            brd_sesc_sanitize_external($0.baseAddress, $0.count, &length)
+        }
+        guard let raw = raw else { return nil }
+        let out = Array(UnsafeBufferPointer(start: raw, count: length))
+        free(raw)
+        if out.isEmpty && !allowEmpty { return nil }
+        return out
+    }
+}

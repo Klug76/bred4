@@ -1,0 +1,169 @@
+import Bred4Core
+import Foundation
+
+/* Headless find/replace tests: the shared enumeration drives next,
+ * previous, the N-of-M counter and replace-all; no NSApplication. */
+@main
+struct TestFindMac {
+    static func main() {
+        testNavigation()
+        testCaseAndWord()
+        testReplaceOne()
+        testReplaceAll()
+        MacTest.finish()
+    }
+
+    private static func withDoc(_ text: String, _ body: (UnsafeMutablePointer<BrdDoc>) -> Void) {
+        guard let pool = flo_pool_create(64, posix_vmem_ops()) else {
+            MacTest.expect(false, "fixture pool")
+            return
+        }
+        defer { flo_pool_destroy(pool) }
+
+        let bytes = Array(text.utf8)
+        let buf = malloc(bytes.count)!
+        _ = bytes.withUnsafeBufferPointer { src in
+            memcpy(buf, src.baseAddress!, bytes.count)
+        }
+        guard let file = brd_file_from_mem(buf.assumingMemoryBound(to: UInt8.self),
+                                           bytes.count) else {
+            MacTest.expect(false, "fixture file")
+            return
+        }
+        defer { brd_file_close(file) }
+        guard let doc = brd_doc_from_file(file, pool) else {
+            MacTest.expect(false, "fixture doc")
+            return
+        }
+        brd_cells_max_prime(doc)
+        body(doc)
+        brd_doc_close(doc)
+    }
+
+    private static func line(_ doc: UnsafeMutablePointer<BrdDoc>, _ row: Int32) -> String {
+        let bytes = brd_doc_line_bytes(doc, row)
+        return String(decoding: UnsafeBufferPointer(start: bytes.ptr, count: Int(bytes.len)),
+                      as: UTF8.self)
+    }
+
+    private static func testNavigation() {
+        withDoc("foo bar foo\nFOO foo") { doc in
+            let state = EditState(doc: doc)
+            let find = FindController(state: state)
+            find.query = "foo"
+            MacTest.expectEq(find.matches.count, 4, "collect finds every match")
+            MacTest.expectEq(find.total, 4, "collect counts the document")
+            MacTest.expectEq(find.rank, 0, "no current hit before navigation")
+
+            MacTest.expect(find.next(), "next finds the first match")
+            MacTest.expectEq(find.current?.row, Int32(0), "first match row")
+            MacTest.expectEq(find.current?.col, UInt32(0), "first match col")
+            MacTest.expectEq(find.rank, 1, "first match rank")
+            MacTest.expectEq(state.view.sel_col0, Int32(0), "selection starts at the match")
+            MacTest.expectEq(state.view.sel_col1, Int32(3), "selection covers the match")
+            MacTest.expectEq(state.view.caret_col, Int32(3), "forward caret at the match end")
+
+            MacTest.expect(find.next(), "second match")
+            MacTest.expectEq(find.current?.col, UInt32(8), "second match col")
+            MacTest.expectEq(find.rank, 2, "second match rank")
+            MacTest.expect(find.next(), "third match")
+            MacTest.expectEq(find.current?.row, Int32(1), "third match row")
+            MacTest.expectEq(find.current?.col, UInt32(0), "third match col")
+            MacTest.expect(find.next(), "fourth match")
+            MacTest.expectEq(find.current?.col, UInt32(4), "fourth match col")
+            MacTest.expectEq(find.rank, 4, "fourth match rank")
+            MacTest.expect(find.next(), "next wraps")
+            MacTest.expectEq(find.current?.row, Int32(0), "wrap returns to the first row")
+            MacTest.expectEq(find.rank, 1, "wrap returns to rank 1")
+
+            MacTest.expect(find.previous(), "previous wraps backwards")
+            MacTest.expectEq(find.current?.row, Int32(1), "previous lands on the last row")
+            MacTest.expectEq(find.current?.col, UInt32(4), "previous lands on the last match")
+            MacTest.expectEq(find.rank, 4, "previous rank")
+            MacTest.expectEq(state.view.caret_col, Int32(4),
+                             "backward caret at the match start")
+            MacTest.expectEq(find.status, "4 of 4", "status shows rank and total")
+        }
+    }
+
+    private static func testCaseAndWord() {
+        withDoc("foo foobar FOO\nfoo") { doc in
+            let state = EditState(doc: doc)
+            let find = FindController(state: state)
+            find.query = "foo"
+            MacTest.expectEq(find.total, 4, "caseless total")
+
+            find.matchCase = true
+            MacTest.expectEq(find.total, 3, "case-sensitive total drops FOO")
+
+            find.wholeWord = true
+            MacTest.expectEq(find.total, 2, "whole word drops the foobar prefix")
+
+            find.matchCase = false
+            MacTest.expectEq(find.total, 3, "caseless whole word keeps FOO")
+
+            find.wholeWord = false
+            find.query = "missing"
+            MacTest.expectEq(find.total, 0, "absent query")
+            MacTest.expect(!find.next(), "absent query finds nothing")
+            MacTest.expectEq(find.status, "No results", "absent query status")
+        }
+    }
+
+    private static func testReplaceOne() {
+        withDoc("foo bar foo") { doc in
+            let state = EditState(doc: doc)
+            let find = FindController(state: state)
+            find.query = "foo"
+            MacTest.expect(find.next(), "replace fixture hit")
+            MacTest.expect(find.replaceCurrent(with: "X"), "replace the first match")
+            MacTest.expectEq(line(doc, 0), "X bar foo", "first replacement")
+            MacTest.expectEq(find.total, 1, "one match remains")
+            MacTest.expectEq(state.view.caret_col, Int32(1),
+                             "caret follows the replacement")
+            MacTest.expect(state.dirty, "replacement dirties the document")
+
+            MacTest.expect(find.next(), "find the remaining match")
+            MacTest.expect(find.replaceCurrent(with: ""), "delete the remaining match")
+            MacTest.expectEq(line(doc, 0), "X bar ", "empty replacement deletes")
+            MacTest.expectEq(find.total, 0, "no matches after replace")
+            MacTest.expectEq(find.status, "No results", "empty result status")
+
+            MacTest.expect(state.undo(), "undo the deletion")
+            MacTest.expectEq(line(doc, 0), "X bar foo", "undo restores one replacement")
+            MacTest.expect(state.undo(), "undo the replacement")
+            MacTest.expectEq(line(doc, 0), "foo bar foo", "undo restores the fixture")
+            MacTest.expect(!state.dirty, "undo to the load point clears dirty")
+
+            MacTest.expect(find.replaceCurrent(with: "a\nb") == false,
+                           "multi-line replacement is rejected")
+            MacTest.expectEq(line(doc, 0), "foo bar foo",
+                             "rejected replacement leaves the text intact")
+        }
+    }
+
+    private static func testReplaceAll() {
+        withDoc("foo FOO\nfoo") { doc in
+            let state = EditState(doc: doc)
+            let find = FindController(state: state)
+            find.query = "foo"
+            MacTest.expectEq(find.replaceAll(with: "z"), 3, "replace-all count")
+            MacTest.expectEq(line(doc, 0), "z z", "replace-all first line")
+            MacTest.expectEq(line(doc, 1), "z", "replace-all second line")
+            MacTest.expectEq(find.total, 0, "replace-all clears matches")
+            MacTest.expect(state.undo(), "replace-all is one history entry")
+            MacTest.expectEq(line(doc, 0), "foo FOO", "undo restores the first line")
+            MacTest.expectEq(line(doc, 1), "foo", "undo restores the second line")
+
+            MacTest.expectEq(find.replaceAll(with: "a\nb"), -1,
+                             "multi-line replace-all is rejected")
+            MacTest.expectEq(line(doc, 0), "foo FOO", "rejected replace-all changes nothing")
+
+            find.matchCase = true
+            find.query = "FOO"
+            MacTest.expectEq(find.replaceAll(with: "я"), 1,
+                             "replace-all uses sanitized UTF-8")
+            MacTest.expectEq(line(doc, 0), "foo я", "cyrillic replacement")
+        }
+    }
+}
