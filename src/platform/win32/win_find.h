@@ -97,6 +97,8 @@ enum {
  * shows its top-level popup. */
 void win_find_set_headless(bool on);
 bool win_find_debug_visible(void);
+/* Headless popup must never be able to take the foreground. */
+bool win_find_debug_popup_noactivate(void);
 /* The find field owns the widget's keyboard focus. */
 bool win_find_debug_focus_find_field(void);
 /* Headless: simulate the confirmation dialog taking focus away. */

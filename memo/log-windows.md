@@ -110,3 +110,12 @@
 **Уточнение к предыдущей записи.** После неё добавлен тест full-дубля paste внутри таба и общий helper `axis_split_tab_at` (используется и Enter, и N≠M-paste). Итог: 25 axis-кейсов в `test_edit_win32`; полный `test_edit_win32` — 320/320; `test_render_win32` — 66/66; block-monkey с `BRED4_MONKEY_VALIDATE=1` — сиды 1–4; `gate.bat` — 52/52 + perf 3/3.
 
 **Статус.** Код и тесты этапа готовы, документация обновлена (`ARCHITECTURE` §10, REQUIREMENTS Т14, PLAN, keys.md, `plan_multicursor_axis_2026-11-18.md`, `memo/facts-windows.md`). Ручная UI-приёмка оси (Alt+Shift, ввод, границы строк, Enter, paste) — за автором. В дереве остаются незакоммиченные правки кода и документации.
+## 2026-11-18 — Headless find-popup больше не забирает foreground
+
+**Симптом.** При прогоне тестов активное окно Windows иногда на миг теряло фокус. Проверка WinEvent-хуком (`EVENT_SYSTEM_FOREGROUND`) показала: `test_find_win32.exe` делал foreground скрытый `Bred4FindWnd` (`vis=False`, `WS_EX_TOOLWINDOW|WS_EX_LAYERED`, без `WS_EX_NOACTIVATE`), затем фокус возвращался ZCode/приложению. Одиночные фильтры воспроизводили не всегда — гонка при создании popup.
+
+**Причина.** Тестовый fixture вызывал `win_find_init` **до** `win_find_set_headless(true)`. В `win_find_init` флаг headless сбрасывается `memset`, поэтому popup и tooltip создавались без `WS_EX_NOACTIVATE`, и Windows могла активировать скрытый popup. К оси/мульти-каретке отношения не имеет — это старая дыра герметичности find-тестов.
+
+**Исправление.** `win_find_init` сохраняет предустановленный `F.headless` через `memset`; popup и tooltip в headless создаются с `WS_EX_NOACTIVATE`; `win_find_set_headless` переключает exstyle и у уже созданных окон; тесты вызывают `win_find_set_headless(true)` перед `win_find_init` (три места). Регресс-шов `win_find_debug_popup_noactivate` + проверка в `HeadlessOpenNeverShowsThePopup`.
+
+**Верификация.** WinEvent-хук во время `test_find_win32` (37/37), `test.bat full` (52/52) и perf-прогонов не зафиксировал ни одного изменения foreground. `gate.bat` — 52/52 + perf 3/3. Факт записан в `memo/facts-windows.md`.

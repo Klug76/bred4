@@ -253,8 +253,8 @@ UTEST_F_SETUP(FindFixture)
     brd_find_prefs_init(&g_find_saved);
     g_find_saved.flags &= ~BRD_FIND_PREF_LIVE;
     g_find_saved_valid = true;
-    ASSERT_TRUE(win_find_init(g_main, g_inst));
     win_find_set_headless(true);
+    ASSERT_TRUE(win_find_init(g_main, g_inst));
     win_find_set_avoid_occlusion(false);
 }
 
@@ -283,6 +283,7 @@ UTEST_F(FindFixture, HeadlessOpenNeverShowsThePopup)
 {
     (void)utest_fixture;
     open_text("alpha");
+    ASSERT_TRUE(win_find_debug_popup_noactivate());
     ASSERT_FALSE(win_find_debug_visible());
     win_find_open(g_edit, false);
     ASSERT_TRUE(win_find_is_open());
@@ -530,8 +531,8 @@ UTEST_F(FindFixture, HistoryAndOptionsSurviveRestart)
 
     /* a "new process": drop the widget; the in-memory store survives */
     win_find_destroy();
-    ASSERT_TRUE(win_find_init(g_main, g_inst));
     win_find_set_headless(true);
+    ASSERT_TRUE(win_find_init(g_main, g_inst));
 
     /* history loads with the first open */
     win_find_open(g_edit, false);
@@ -1049,8 +1050,8 @@ UTEST_F(FindFixture, LiveToggleSurvivesRestart)
     win_find_close();
 
     win_find_destroy();
-    ASSERT_TRUE(win_find_init(g_main, g_inst));
     win_find_set_headless(true);
+    ASSERT_TRUE(win_find_init(g_main, g_inst));
     win_find_open(g_edit, false);
     ASSERT_TRUE(win_find_debug_live());
 }
