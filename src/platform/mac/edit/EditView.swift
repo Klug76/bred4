@@ -40,6 +40,7 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner {
     private var blinkTimer: Timer?
     private var sealTimer: Timer?
     private var scanTimer: Timer?
+    private var lexChunk: UInt32 = 16384
     private var caretVisible = true
     private var blockDrag = false
 
@@ -92,6 +93,7 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner {
         self.state = state ?? session.state
         hScrollF = 0
         vScrollF = 0
+        lexChunk = 16384
         let vp = viewport()
         knownContentVersion = session.doc?.pointee.content_version ?? 0
         rowCache.clear()
@@ -552,6 +554,7 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner {
             vScrollF -= precise ? dy * backingScale / metrics.lineH : dy * 3
         }
         applyScrollFloats()
+        startScanTimer()
         needsDisplay = true
     }
 
@@ -559,6 +562,7 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner {
         super.setFrameSize(newSize)
         refreshToolTipRect()
         applyScrollFloats()
+        startScanTimer()
     }
 
     /* Clamp the fractional accumulators against the document and publish
@@ -765,17 +769,27 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner {
                 ? Int32(lines.1 + max(1, vp2.rows)) : -1
             let start = ProcessInfo.processInfo.systemUptime
             while true {
-                let done = brd_lex_scan_to(doc, target, 32768)
-                if done || ProcessInfo.processInfo.systemUptime - start >= 0.002 {
+                let call = ProcessInfo.processInfo.systemUptime
+                let done = brd_lex_scan_to(doc, target, lexChunk)
+                let dt = ProcessInfo.processInfo.systemUptime - call
+                if dt > 0.004 {
+                    lexChunk = max(4096, lexChunk / 2)
+                } else if dt < 0.001 && lexChunk < 65536 {
+                    lexChunk = min(65536, lexChunk * 2)
+                }
+                if done || ProcessInfo.processInfo.systemUptime - start >= 0.005 {
                     break
                 }
             }
-            let repaired = brd_lex_republish_rows(doc, Int32(lines.0),
-                                                  Int32(lines.1), 128)
-            if brd_lex_valid_to(doc) != validBefore || repaired > 0 {
-                needsDisplay = true
-            }
-            more = more || brd_lex_scan_pending(doc)
+        }
+        let repaired = brd_lex_republish_rows(doc, Int32(lines.0),
+                                              Int32(lines.1), 128)
+        if brd_lex_valid_to(doc) != validBefore || repaired > 0 {
+            needsDisplay = true
+        }
+        if brd_lex_scan_pending(doc)
+            || lexVisibleMissing(doc: doc, first: lines.0, last: lines.1) {
+            more = true
         } else {
             brd_lex_pin_rows(doc, -1, -1)
         }
@@ -825,7 +839,8 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner {
 
     private func visibleLineRange(_ state: EditState, rows: Int)
         -> (Int, Int) {
-        let first = max(0, Int(state.view.v_scroll))
+        let lastLine = max(0, Int(state.lineCount) - 1)
+        let first = min(max(0, Int(state.view.v_scroll)), lastLine)
         if state.wrapEnabled {
             guard let top = state.wrapRow(first) else { return (0, 0) }
             var last = Int(top.line)
@@ -836,6 +851,26 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner {
         }
         let last = min(Int(state.lineCount) - 1, first + max(0, rows - 1))
         return (first, max(first, last))
+    }
+
+    /* The tier-A row store is direct-mapped: a long scan evicts the
+     * viewport, and a scroll into evicted rows must be repaired by the
+     * timer even when no scan is pending. Mirrors lex_visible_missing. */
+    private func lexVisibleMissing(doc: UnsafeMutablePointer<BrdDoc>,
+                                   first: Int, last: Int) -> Bool {
+        guard !brd_lex_scan_failed(doc) else { return false }
+        let validTo = brd_lex_valid_to(doc)
+        var row = max(0, first)
+        while row <= last {
+            if UInt32(row) < validTo,
+               !brd_lex_row_spans_ready(doc, Int32(row)),
+               brd_doc_line_len(doc, Int32(row)) <= 32768,
+               brd_doc_line(doc, Int32(row)).pointee.pad != 0xFFFF {
+                return true
+            }
+            row += 1
+        }
+        return false
     }
 
     /* Published diagnostics of one logical line, clipped to a wrapped
@@ -935,6 +970,7 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner {
         let pxY = point.y * scale
         let visual = Int(EditGeometry.row(pxY: pxY, metrics: metrics)
                          + Int(state.view.v_scroll))
+        guard visual < state.totalRows else { return "" }
         let line: Int32
         var cell: Int32
         if state.wrapEnabled {
@@ -942,7 +978,7 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner {
             line = wr.line
             cell = Int32(EditGeometry.cell(pxX: pxX, gutter: gutter,
                                            metrics: metrics))
-                + Int32(wr.start_cell)
+                + Int32(wr.start_cell) + state.view.h_scroll
         } else {
             line = Int32(max(0, visual))
             cell = Int32(EditGeometry.cell(pxX: pxX, gutter: gutter,
