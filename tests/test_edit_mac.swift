@@ -29,6 +29,8 @@ struct TestEditMac {
         testPasteText()
         testAutoindent()
         testSmartTab()
+        testVspace()
+        testOverwrite()
         MacTest.finish()
     }
 
@@ -1003,6 +1005,219 @@ struct TestEditMac {
             MacTest.expectEq(line(doc, 0), "    a", "wrap indent row 0")
             MacTest.expectEq(line(doc, 1), "    b", "wrap indent row 1")
             MacTest.expectEq(state.totalRows, 2, "wrap layout keeps the row count")
+        }
+    }
+
+    /* MARK: - Virtual space */
+
+    private static func testVspace() {
+        withDoc("ab\ncd") { doc in
+            let state = EditState(doc: doc)
+            state.setVspace(true)
+            state.click(row: 0, cell: 5)
+            MacTest.expectEq(state.view.caret_col, Int32(2), "vspace click col")
+            MacTest.expectEq(state.view.caret_cell, Int32(5), "vspace click cell")
+            MacTest.expectEq(state.view.caret_voff, Int32(3), "vspace click offset")
+            MacTest.expectEq(state.charColumn().column, Int32(6),
+                             "vspace status shows the cell")
+
+            state.move(.right, extend: false, visibleRows: 10)
+            MacTest.expectEq(state.view.caret_cell, Int32(6), "vspace right cell")
+            state.move(.left, extend: false, visibleRows: 10)
+            MacTest.expectEq(state.view.caret_cell, Int32(5), "vspace left cell")
+            state.move(.left, extend: false, visibleRows: 10)
+            state.move(.left, extend: false, visibleRows: 10)
+            state.move(.left, extend: false, visibleRows: 10)
+            MacTest.expectEq(state.view.caret_cell, Int32(2),
+                             "vspace left reaches the line end")
+            state.move(.left, extend: false, visibleRows: 10)
+            MacTest.expectEq(state.view.caret_col, Int32(1),
+                             "vspace left re-enters the text")
+            MacTest.expectEq(state.view.caret_cell, Int32(1),
+                             "vspace left keeps the cell")
+        }
+
+        withDoc("abcdef\nab\nabcdef") { doc in
+            let state = EditState(doc: doc)
+            state.setVspace(true)
+            state.click(row: 0, cell: 5)
+            state.move(.lineDown, extend: false, visibleRows: 10)
+            MacTest.expectEq(state.view.caret_row, Int32(1), "vspace down row")
+            MacTest.expectEq(state.view.caret_cell, Int32(5),
+                             "vspace down keeps the goal cell")
+            MacTest.expectEq(state.view.caret_col, Int32(2),
+                             "vspace down clamps the byte col")
+            state.move(.lineDown, extend: false, visibleRows: 10)
+            MacTest.expectEq(state.view.caret_cell, Int32(5),
+                             "vspace down returns to the long line")
+            MacTest.expectEq(state.view.caret_col, Int32(5),
+                             "vspace down byte col follows the cell")
+            state.move(.lineUp, extend: false, visibleRows: 10)
+            MacTest.expectEq(state.view.caret_row, Int32(1), "vspace up row")
+            MacTest.expectEq(state.view.caret_cell, Int32(5),
+                             "vspace up keeps the goal cell")
+            MacTest.expectEq(state.view.caret_voff, Int32(3),
+                             "vspace up stays virtual")
+
+            state.move(.lineEnd, extend: false, visibleRows: 10)
+            MacTest.expectEq(state.view.caret_col, Int32(2),
+                             "vspace End returns to the text end")
+            MacTest.expectEq(state.view.caret_cell, Int32(-1),
+                             "vspace End clears the cell")
+        }
+
+        withDoc("ab") { doc in
+            let state = EditState(doc: doc)
+            state.setVspace(true)
+            state.click(row: 0, cell: 5)
+            MacTest.expect(state.insertText("X"), "vspace typing")
+            MacTest.expectEq(line(doc, 0), "ab   X", "vspace typing pads")
+            MacTest.expectEq(state.view.caret_col, Int32(6),
+                             "vspace typing caret")
+            MacTest.expect(state.undo(), "vspace typing undo")
+            MacTest.expectEq(line(doc, 0), "ab", "vspace typing undo text")
+            MacTest.expect(!state.canUndo, "vspace typing is one undo record")
+
+            state.click(row: 0, cell: 5)
+            MacTest.expect(state.pasteText("XY"), "vspace paste")
+            MacTest.expectEq(line(doc, 0), "ab   XY", "vspace paste pads")
+            MacTest.expect(state.undo(), "vspace paste undo")
+            MacTest.expectEq(line(doc, 0), "ab", "vspace paste undo text")
+
+            state.click(row: 0, cell: 5)
+            MacTest.expect(state.insertTab(), "vspace tab")
+            MacTest.expectEq(line(doc, 0), "ab      ", "vspace tab pads to the stop")
+            MacTest.expectEq(state.caretCell(), Int32(8),
+                             "vspace tab stops at cell 8")
+            state.undo()
+
+            state.click(row: 0, cell: 5)
+            MacTest.expect(state.insertNewline(), "vspace enter")
+            MacTest.expectEq(doc.pointee.line_count, 2, "vspace enter splits")
+            MacTest.expectEq(line(doc, 0), "ab", "vspace enter leaves no padding")
+            MacTest.expectEq(line(doc, 1), "", "vspace enter creates an empty row")
+            MacTest.expectEq(state.view.caret_row, Int32(1), "vspace enter row")
+            MacTest.expectEq(state.view.caret_col, Int32(0), "vspace enter col")
+        }
+
+        withDoc("ab\ncd") { doc in
+            let state = EditState(doc: doc)
+            state.setVspace(true)
+            state.click(row: 0, cell: 5)
+            MacTest.expect(state.backspace(), "vspace backspace 1")
+            MacTest.expectEq(state.view.caret_cell, Int32(4), "vspace backspace cell")
+            state.backspace()
+            state.backspace()
+            MacTest.expectEq(state.view.caret_cell, Int32(-1),
+                             "vspace backspace reaches the line end")
+            MacTest.expectEq(state.view.caret_col, Int32(2),
+                             "vspace backspace keeps the text")
+            MacTest.expectEq(line(doc, 0), "ab", "vspace backspace does not edit")
+
+            state.click(row: 0, cell: 5)
+            MacTest.expect(state.deleteForward(), "vspace delete merges")
+            MacTest.expectEq(doc.pointee.line_count, 1, "vspace delete merges rows")
+            MacTest.expectEq(line(doc, 0), "abcd", "vspace delete text")
+        }
+
+        withDoc("abcdefghijklmnopqrst") { doc in
+            let state = EditState(doc: doc)
+            state.setVspace(true)
+            state.click(row: 0, cell: 22)
+            MacTest.expectEq(state.view.caret_voff, Int32(2), "wrap policy virtual")
+            state.setWrap(true)
+            MacTest.expectEq(state.view.caret_cell, Int32(-1),
+                             "wrap clears virtuality")
+            MacTest.expectEq(state.view.caret_col, Int32(20),
+                             "wrap clamps to the line end")
+            state.click(row: 1, cell: 30)
+            MacTest.expectEq(state.view.caret_col, Int32(20),
+                             "wrap click clamps to the wrapped row end")
+        }
+
+        withDoc("ab") { doc in
+            let state = EditState(doc: doc)
+            state.setVspace(true)
+            state.click(row: 0, cell: 5)
+            let persist = state.capturePersist()
+            MacTest.expectEq(persist.caret_cell, Int32(5),
+                             "vspace persist cell")
+            let restored = EditState(doc: doc)
+            restored.setVspace(true)
+            restored.restorePersist(persist)
+            MacTest.expectEq(restored.view.caret_cell, Int32(5),
+                             "vspace restore cell")
+            MacTest.expectEq(restored.view.caret_voff, Int32(3),
+                             "vspace restore offset")
+            MacTest.expectEq(restored.view.caret_col, Int32(2),
+                             "vspace restore byte col")
+        }
+
+        withDoc("ab") { doc in
+            let dirty = DocumentDirty()
+            let a = EditState(doc: doc, dirtyState: dirty)
+            let b = EditState(doc: doc, dirtyState: dirty)
+            a.setVspace(true)
+            b.setVspace(true)
+            a.onEdit = { ei in b.applyForeignEdit(ei.pointee) }
+            b.click(row: 0, cell: 5)
+            a.click(row: 0, cell: 0)
+            MacTest.expect(a.insertText("X"), "vspace sibling insert")
+            MacTest.expectEq(line(doc, 0), "Xab", "vspace sibling text")
+            MacTest.expectEq(b.view.caret_col, Int32(3),
+                             "vspace sibling byte col")
+            MacTest.expectEq(b.view.caret_cell, Int32(6),
+                             "vspace sibling keeps the offset")
+            MacTest.expectEq(b.view.caret_voff, Int32(3),
+                             "vspace sibling offset")
+        }
+    }
+
+    /* MARK: - Overwrite */
+
+    private static func testOverwrite() {
+        withDoc("abc") { doc in
+            let state = EditState(doc: doc)
+            state.setOverwrite(true)
+            MacTest.expect(state.insertText("X"), "overwrite ASCII")
+            MacTest.expectEq(line(doc, 0), "Xbc", "overwrite replaces a cluster")
+            MacTest.expectEq(state.view.caret_col, Int32(1),
+                             "overwrite caret")
+            MacTest.expect(state.undo(), "overwrite undo")
+            MacTest.expectEq(line(doc, 0), "abc", "overwrite undo text")
+            MacTest.expect(!state.canUndo, "overwrite is one undo record")
+        }
+
+        withDoc("你b") { doc in
+            let state = EditState(doc: doc)
+            state.setOverwrite(true)
+            MacTest.expect(state.insertText("a"), "overwrite wide")
+            MacTest.expectEq(line(doc, 0), "ab", "overwrite removes the wide cluster")
+        }
+
+        withDoc("\tb") { doc in
+            let state = EditState(doc: doc)
+            state.setVspace(true)
+            state.setOverwrite(true)
+            state.click(row: 0, cell: 2)
+            MacTest.expectEq(state.view.caret_cell, Int32(2),
+                             "overwrite intra-tab cell")
+            MacTest.expect(state.insertText("X"), "overwrite intra-tab")
+            MacTest.expectEq(line(doc, 0), "  X b",
+                             "overwrite splits the tab")
+            MacTest.expect(state.undo(), "overwrite intra-tab undo")
+            MacTest.expectEq(line(doc, 0), "\tb", "overwrite restores the tab")
+            MacTest.expect(!state.canUndo, "overwrite intra-tab is one undo record")
+        }
+
+        withDoc("ab") { doc in
+            let state = EditState(doc: doc)
+            state.setVspace(true)
+            state.setOverwrite(true)
+            state.click(row: 0, cell: 5)
+            MacTest.expect(state.insertText("X"), "overwrite virtual")
+            MacTest.expectEq(line(doc, 0), "ab   X",
+                             "overwrite on a virtual cell inserts")
         }
     }
 }

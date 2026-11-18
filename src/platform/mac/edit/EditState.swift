@@ -174,6 +174,10 @@ final class EditState {
      * and the background scan refine. */
     func setWrap(_ on: Bool) {
         guard on != wrapEnabled else { return }
+        if on && view.vspace && view.caret_cell >= 0 {
+            setCaret(row: view.caret_row,
+                     col: UInt32(max(0, view.caret_col)), updateGoal: true)
+        }
         if on {
             let logicalTop = Int32(max(0, view.v_scroll))
             if let wrap = wrapLayout {
@@ -405,6 +409,111 @@ final class EditState {
         colOfCellWrapped(row: row, cell: UInt32(max(0, cell)))
     }
 
+    private static let gridMarkCells: UInt32 = 65536
+
+    /* Whole-line cell count with the long-line budget: a stale mega line
+     * may refuse instead of walking every cluster. */
+    private func lineCellsBounded(_ row: Int32) -> Int32? {
+        var cells: UInt32 = 0
+        guard brd_grid_line_cells_bounded(doc, row, Self.gridMarkCells,
+                                          &cells) else { return nil }
+        return Int32(min(cells, UInt32(Int32.max)))
+    }
+
+    private func lineCells(_ row: Int32) -> Int32 {
+        if let cells = lineCellsBounded(row) { return cells }
+        if row == view.caret_row && view.caret_cell >= 0 {
+            return max(0, view.caret_cell - view.caret_voff)
+        }
+        let col = brd_grid_cell_of_col(doc, row, brd_doc_line_len(doc, row))
+        return Int32(min(col, UInt32(Int32.max)))
+    }
+
+    /* Cell-first caret: inside a tab/wide cluster the exact cell is kept
+     * while vspace is on; past EOL it becomes a virtual position. */
+    @discardableResult
+    private func setCaretCell(row: Int32, cell: Int32, byteCol: Int32,
+                              updateGoal: Bool) -> Bool {
+        let last = max(0, lineCount - 1)
+        let r = min(max(0, row), last)
+        let len = Int32(brd_doc_line_len(doc, r))
+        let c = max(0, cell)
+
+        var cells: Int32
+        if let bounded = lineCellsBounded(r) {
+            cells = bounded
+        } else if r == view.caret_row && view.caret_cell >= 0 {
+            cells = max(0, view.caret_cell - view.caret_voff)
+        } else if byteCol >= 0 && byteCol < len {
+            cells = c + 1
+        } else {
+            cells = c
+        }
+
+        let keepCell = view.vspace && !wrapEnabled
+        if c < cells {
+            if !keepCell {
+                let col = (byteCol >= 0 && byteCol <= len)
+                    ? byteCol : Int32(colOfCell(row: r, cell: c))
+                return setCaret(row: r, col: UInt32(max(0, col)),
+                                updateGoal: updateGoal)
+            }
+            var col = byteCol
+            if col < 0 || col > len {
+                col = Int32(colOfCell(row: r, cell: c))
+            }
+            view.caret_row = r
+            view.caret_col = min(max(0, col), len)
+            view.caret_cell = c
+            view.caret_voff = 0
+            view.caret_affinity = 0
+            if updateGoal { goalOfCaret() }
+            return true
+        }
+
+        var col = byteCol
+        if col < 0 || col > len { col = len }
+        view.caret_row = r
+        view.caret_col = col
+        view.caret_cell = c
+        view.caret_voff = c > cells ? c - cells : 0
+        view.caret_affinity = 0
+        if updateGoal { goalOfCaret() }
+        return true
+    }
+
+    var vspaceEnabled: Bool { view.vspace }
+
+    func setVspace(_ on: Bool) {
+        guard view.vspace != on else { return }
+        view.vspace = on
+        if !on && view.caret_cell >= 0 {
+            setCaret(row: view.caret_row,
+                     col: UInt32(max(0, view.caret_col)), updateGoal: true)
+        }
+    }
+
+    var overwriteEnabled: Bool { view.overwrite }
+
+    @discardableResult
+    func toggleOverwrite() -> Bool {
+        view.overwrite.toggle()
+        return view.overwrite
+    }
+
+    func setOverwrite(_ on: Bool) { view.overwrite = on }
+
+    private var caretIsVirtual: Bool {
+        view.vspace && !wrapEnabled && view.caret_cell >= 0
+            && view.caret_voff > 0
+    }
+
+    private func virtualPad() -> Int {
+        if view.caret_voff > 0 { return Int(view.caret_voff) }
+        guard view.caret_cell >= 0 else { return 0 }
+        return max(0, Int(view.caret_cell) - Int(lineCells(view.caret_row)))
+    }
+
     /* A wrap break is one arrow position seen from two sides: the end of
      * the upper row and the start of the lower one. A step onto the break
      * lands on the side it came from; the next step of the same direction
@@ -481,6 +590,17 @@ final class EditState {
                             updateGoal: updateGoal)
         }
         let target = min(max(0, scrollRow), max(0, lineCount - 1))
+        if view.vspace {
+            let c = max(0, cell)
+            if c >= lineCells(target) {
+                return setCaretCell(row: target, cell: c,
+                                    byteCol: Int32(brd_doc_line_len(doc, target)),
+                                    updateGoal: updateGoal)
+            }
+            let col = colOfCell(row: target, cell: c)
+            return setCaretCell(row: target, cell: c,
+                                byteCol: Int32(col), updateGoal: updateGoal)
+        }
         return setCaret(row: target, col: colOfCell(row: target, cell: cell),
                         updateGoal: updateGoal)
     }
@@ -517,14 +637,27 @@ final class EditState {
         }
 
         let lastRow = max(0, lineCount - 1)
+        let cellMode = view.vspace && !wrapEnabled
         var row = view.caret_row
         var col = UInt32(max(0, view.caret_col))
         var vertical = false
+        var targetCell: Int32? = nil
 
         switch cmd {
         case .left:
             if wrapEnabled && col > 0 {
                 wrapStepHoriz(row: &row, col: &col, dir: -1)
+            } else if cellMode {
+                let current = view.caret_cell >= 0
+                    ? view.caret_cell : cellOf(row: row, col: Int32(col))
+                if current > 0 {
+                    targetCell = current - 1
+                    view.caret_affinity = 0
+                } else if row > 0 {
+                    row -= 1
+                    col = brd_doc_line_len(doc, row)
+                    view.caret_affinity = 0
+                }
             } else if col > 0 {
                 col = brd_doc_col_step(doc, row, col, -1)
             } else if row > 0 {
@@ -535,6 +668,11 @@ final class EditState {
         case .right:
             if wrapEnabled && col < brd_doc_line_len(doc, row) {
                 wrapStepHoriz(row: &row, col: &col, dir: +1)
+            } else if cellMode {
+                let current = view.caret_cell >= 0
+                    ? view.caret_cell : cellOf(row: row, col: Int32(col))
+                targetCell = current + 1
+                view.caret_affinity = 0
             } else if col < brd_doc_line_len(doc, row) {
                 col = brd_doc_col_step(doc, row, col, +1)
             } else if row < lastRow {
@@ -544,9 +682,17 @@ final class EditState {
             }
         case .wordLeft:
             view.caret_affinity = 0
+            if cellMode && caretIsVirtual {
+                setCaret(row: row, col: brd_doc_line_len(doc, row),
+                         updateGoal: false)
+            }
             (row, col) = wordStep(dir: -1)
         case .wordRight:
             view.caret_affinity = 0
+            if cellMode && caretIsVirtual {
+                setCaret(row: row, col: brd_doc_line_len(doc, row),
+                         updateGoal: false)
+            }
             (row, col) = wordStep(dir: +1)
         case .lineUp, .lineDown:
             vertical = true
@@ -557,13 +703,15 @@ final class EditState {
                 col = c
             } else {
                 let target = row + (cmd == .lineUp ? -1 : 1)
-                if target < 0 {
-                    col = 0
-                } else if target > lastRow {
-                    col = brd_doc_line_len(doc, row)
+                if target < 0 || target > lastRow {
+                    targetCell = goalCell
                 } else {
                     row = target
-                    col = colOfCell(row: row, cell: goalCell)
+                    if cellMode {
+                        targetCell = goalCell
+                    } else {
+                        col = colOfCell(row: row, cell: goalCell)
+                    }
                 }
             }
         case .pageUp, .pageDown:
@@ -576,7 +724,11 @@ final class EditState {
             } else {
                 let delta = Int32(cmd == .pageUp ? -visibleRows : visibleRows)
                 row = min(max(0, row + delta), lastRow)
-                col = colOfCell(row: row, cell: goalCell)
+                if cellMode {
+                    targetCell = goalCell
+                } else {
+                    col = colOfCell(row: row, cell: goalCell)
+                }
             }
         case .lineStart:
             if wrapEnabled, let wr = wrapRow(caretVisualRow()) {
@@ -604,7 +756,13 @@ final class EditState {
             col = brd_doc_line_len(doc, row)
         }
 
-        setCaret(row: row, col: col, updateGoal: !vertical)
+        if let tc = targetCell {
+            let byte = colOfCell(row: row, cell: tc)
+            setCaretCell(row: row, cell: tc, byteCol: Int32(byte),
+                         updateGoal: !vertical)
+        } else {
+            setCaret(row: row, col: col, updateGoal: !vertical)
+        }
         if extend {
             brd_view_set_stream(&view, anchorRow, anchorCol,
                                 view.caret_row, view.caret_col)
@@ -743,6 +901,11 @@ final class EditState {
         }
 
         let hadSelection = view.has_selection
+        if !hadSelection && !bytes.isEmpty && caretIsVirtual {
+            let pad = max(0, virtualPad())
+            bytes.insert(contentsOf: [UInt8](repeating: 0x20, count: pad),
+                         at: 0)
+        }
         if hadSelection { openReplaceGroup() }
         var ok = true
         if hadSelection {
@@ -855,27 +1018,134 @@ final class EditState {
     private func insertPlainText(_ text: String) -> Bool {
         let bytes = Array(text.utf8)
         guard !bytes.isEmpty else { return false }
-        if view.has_selection { openReplaceGroup() }
-
-        var ok = true
         if view.has_selection {
+            openReplaceGroup()
             var del = BrdEditInfo()
-            ok = deleteSelectionRaw(&del)
+            let deleted = deleteSelectionRaw(&del)
+            let inserted = deleted ? insertBytes(bytes) : false
+            closeReplaceGroup()
+            return inserted
         }
+        if view.overwrite { return overwriteText(bytes) }
+        if caretIsVirtual { return insertVirtualBytes(bytes) }
+        return insertBytes(bytes)
+    }
+
+    private func insertBytes(_ bytes: [UInt8]) -> Bool {
         var ei = BrdEditInfo()
         var newRow = view.caret_row
         var newCol = view.caret_col
-        if ok {
-            ok = bytes.withUnsafeBufferPointer { bp in
-                brd_doc_insert_external_bytes(doc, view.caret_row, view.caret_col,
-                                              bp.baseAddress, UInt32(bp.count),
-                                              &ei, &newRow, &newCol)
-            }
+        let ok = bytes.withUnsafeBufferPointer { bp in
+            brd_doc_insert_external_bytes(doc, view.caret_row, view.caret_col,
+                                          bp.baseAddress, UInt32(bp.count),
+                                          &ei, &newRow, &newCol)
         }
-        closeReplaceGroup()
         guard ok else { return false }
         setCaret(row: newRow, col: UInt32(max(0, newCol)), updateGoal: true)
         brd_view_clear_selection(&view)
+        noteEdit(ei)
+        return true
+    }
+
+    /* Virtual caret: the padding is real spaces and belongs to the same
+     * history record as the typed text. */
+    private func insertVirtualBytes(_ bytes: [UInt8]) -> Bool {
+        let pad = max(0, virtualPad())
+        var payload = [UInt8](repeating: 0x20, count: pad)
+        payload.append(contentsOf: bytes)
+        var ei = BrdEditInfo()
+        var newRow = view.caret_row
+        var newCol = view.caret_col
+        let ok = payload.withUnsafeBufferPointer { bp in
+            brd_doc_insert_bytes(doc, view.caret_row,
+                                 max(0, view.caret_col),
+                                 bp.baseAddress, UInt32(bp.count),
+                                 &ei, &newRow, &newCol)
+        }
+        guard ok else { return false }
+        setCaret(row: newRow, col: UInt32(max(0, newCol)), updateGoal: true)
+        brd_view_clear_selection(&view)
+        noteEdit(ei)
+        return true
+    }
+
+    /* Overwrite walks the scalars of one typed chunk; each replaces the
+     * cluster at the caret. On a virtual position there is nothing to
+     * overwrite, so the padding path runs. */
+    private func overwriteText(_ bytes: [UInt8]) -> Bool {
+        if caretIsVirtual { return insertVirtualBytes(bytes) }
+        openGroup()
+        var off = 0
+        var changed = false
+        while off < bytes.count {
+            let seqLen = bytes.withUnsafeBufferPointer {
+                Int(brd_sesc_seq_len($0.baseAddress! + off, bytes.count - off))
+            }
+            let len = seqLen > 0 ? seqLen : 1
+            var cp: UInt32 = 0xFFFD
+            bytes.withUnsafeBufferPointer {
+                cp = brd_sesc_cp_at($0.baseAddress! + off,
+                                    bytes.count - off)
+            }
+            if overwriteOne(cp: cp, bytes: Array(bytes[off..<(off + len)])) {
+                changed = true
+            }
+            off += len
+        }
+        closeReplaceGroup()
+        return changed
+    }
+
+    private func overwriteOne(cp: UInt32, bytes: [UInt8]) -> Bool {
+        let row = view.caret_row
+        let col = UInt32(max(0, view.caret_col))
+        if col >= brd_doc_line_len(doc, row) { return insertBytes(bytes) }
+
+        let cell = caretCell()
+        var gc = BrdGridCluster()
+        guard brd_grid_cluster_at_cell(doc, row, cell, &gc) else {
+            return insertBytes(bytes)
+        }
+        let newCells = max(1, Int32(brd_width_cells(cp)))
+        let first = Int32(gc.first_cell)
+
+        if gc.kind == UInt8(BRD_CLUSTER_TAB) {
+            let inner = max(0, cell - first)
+            let spaces = [UInt8](repeating: 0x20, count: Int(gc.cells))
+            if !replaceSpan(row: row, col: gc.byte_off, oldLen: gc.byte_len,
+                            newBytes: spaces) { return false }
+            return replaceSpan(row: row, col: gc.byte_off + UInt32(inner),
+                               oldLen: 1, newBytes: bytes,
+                               caretCell: first + inner + newCells)
+        }
+
+        return replaceSpan(row: row, col: gc.byte_off, oldLen: gc.byte_len,
+                           newBytes: bytes,
+                           caretCell: first + newCells)
+    }
+
+    private func replaceSpan(row: Int32, col: UInt32, oldLen: UInt32,
+                             newBytes: [UInt8],
+                             caretCell: Int32? = nil) -> Bool {
+        var ei = BrdEditInfo()
+        var ok = false
+        newBytes.withUnsafeBufferPointer { np in
+            var span = BrdReplaceSpan(row: row, col: col, old_len: oldLen,
+                                      new_bytes: np.baseAddress,
+                                      new_len: UInt32(np.count))
+            withUnsafePointer(to: &span) {
+                ok = brd_doc_replace_spans(doc, $0, 1,
+                                           view.caret_row, view.caret_col, &ei)
+            }
+        }
+        guard ok else { return false }
+        let newCol = Int32(col) + Int32(newBytes.count)
+        if let target = caretCell {
+            setCaretCell(row: row, cell: target, byteCol: newCol,
+                         updateGoal: true)
+        } else {
+            setCaret(row: row, col: UInt32(max(0, newCol)), updateGoal: true)
+        }
         noteEdit(ei)
         return true
     }
@@ -954,9 +1224,7 @@ final class EditState {
             return indentRows(outdent: outdent)
         }
         let tab = max(1, Int(tabSize))
-        let row = view.caret_row
-        let col = UInt32(max(0, view.caret_col))
-        let cell = Int(cellOf(row: row, col: Int32(col)))
+        let cell = Int(caretCell())
         let stop = (cell / tab + 1) * tab
         return insertText(String(repeating: " ", count: max(1, stop - cell)))
     }
@@ -1014,6 +1282,21 @@ final class EditState {
     @discardableResult
     func backspace() -> Bool {
         if view.has_selection { return deleteSelection() }
+        if caretIsVirtual {
+            let row = view.caret_row
+            let cells = lineCells(row)
+            let cell = caretCell()
+            let target = cell - 1
+            if target > cells {
+                setCaretCell(row: row, cell: target,
+                             byteCol: Int32(brd_doc_line_len(doc, row)),
+                             updateGoal: true)
+            } else {
+                setCaret(row: row, col: brd_doc_line_len(doc, row),
+                         updateGoal: true)
+            }
+            return true
+        }
         let row = view.caret_row
         let col = view.caret_col
         var count: Int32 = 1
@@ -1228,7 +1511,11 @@ final class EditState {
         if wrapEnabled {
             maxH = max(0, wrapWidthCells - cells)
         } else {
-            maxH = EditGeometry.maxScrollH(maxCells: Int(doc.pointee.max_cells),
+            var maxCells = Int(doc.pointee.max_cells)
+            if view.vspace && view.caret_cell >= 0 {
+                maxCells = max(maxCells, Int(view.caret_cell) + 1)
+            }
+            maxH = EditGeometry.maxScrollH(maxCells: maxCells,
                                            visibleCells: cells)
         }
         view.v_scroll = Int32(min(max(0, Int(view.v_scroll)), maxV))
@@ -1292,7 +1579,13 @@ final class EditState {
         view.v_scroll = max(0, p.v_scroll)
         anchorRow = row
         anchorCol = Int32(col)
-        clampToDocument()
+        if view.vspace && !wrapEnabled && (p.flags & Self.viewHasCell) != 0
+            && p.caret_cell > lineCells(row) {
+            setCaretCell(row: row, cell: p.caret_cell, byteCol: Int32(col),
+                         updateGoal: false)
+        } else {
+            clampToDocument()
+        }
         goalOfCaret()
     }
 
@@ -1472,10 +1765,23 @@ final class EditState {
         let last = max(0, lineCount - 1)
         let row = min(max(0, view.caret_row), last)
         let col = min(UInt32(max(0, view.caret_col)), brd_doc_line_len(doc, row))
+        let keepCell = view.vspace && !wrapEnabled && view.caret_cell >= 0
         view.caret_row = row
         view.caret_col = Int32(col)
-        view.caret_cell = -1
-        view.caret_voff = 0
+        if keepCell {
+            let cells = lineCells(row)
+            let voff = max(0, view.caret_voff)
+            if voff > 0 || view.caret_cell > cells {
+                view.caret_cell = cells + voff
+                view.caret_voff = voff
+            } else {
+                view.caret_cell = min(view.caret_cell, max(0, cells - 1))
+                view.caret_voff = 0
+            }
+        } else {
+            view.caret_cell = -1
+            view.caret_voff = 0
+        }
         if view.has_selection {
             let r0 = min(max(0, view.sel_row0), last)
             let r1 = min(max(0, view.sel_row1), last)
