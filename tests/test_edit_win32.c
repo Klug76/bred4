@@ -1540,6 +1540,482 @@ UTEST(Edit, BlockTypingPadsVirtualCells)
     vspace_off();
 }
 
+UTEST(Edit, AxisTypingInsertsOnAllRowsOneUndo)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("ab\r\ncd\r\nef");
+    win_edit_debug_set_block(g_edit, 0, 1, 2, 1);
+
+    send_char('X');
+    ASSERT_TRUE(line_is(0, "aXb"));
+    ASSERT_TRUE(line_is(1, "cXd"));
+    ASSERT_TRUE(line_is(2, "eXf"));
+    BrdView v = cur_view();
+    ASSERT_EQ(BRD_SEL_BLOCK, (int)v.sel_mode);
+    ASSERT_TRUE(v.has_selection);
+    ASSERT_EQ(0, v.blk_r0);
+    ASSERT_EQ(2, v.blk_r1);
+    ASSERT_EQ(2, v.blk_c0);
+    ASSERT_EQ(2, v.blk_c1);
+    ASSERT_EQ(2, v.caret_row);
+    ASSERT_EQ(2, v.caret_cell);
+
+    exec(BRED4CMD_UNDO, false);
+    ASSERT_TRUE(line_is(0, "ab"));
+    ASSERT_TRUE(line_is(1, "cd"));
+    ASSERT_TRUE(line_is(2, "ef"));
+    v = cur_view();
+    ASSERT_EQ(1, v.blk_c0);
+    ASSERT_EQ(1, v.blk_c1);
+
+    exec(BRED4CMD_REDO, false);
+    ASSERT_TRUE(line_is(0, "aXb"));
+    ASSERT_TRUE(line_is(1, "cXd"));
+    ASSERT_TRUE(line_is(2, "eXf"));
+    ASSERT_EQ(2, cur_view().blk_c0);
+}
+
+UTEST(Edit, AxisTypingPadsPastEol)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("abcdef\r\nab");
+    win_edit_debug_set_block(g_edit, 0, 5, 1, 5);
+
+    send_char('X');
+    ASSERT_TRUE(line_is(0, "abcdeXf"));
+    ASSERT_TRUE(line_is(1, "ab   X"));
+    ASSERT_EQ(6, cur_view().blk_c0);
+}
+
+UTEST(Edit, AxisTypingSplitsTab)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("\tab\r\n\tcd");
+    brd_doc_set_tab_size(g_doc, 4);
+    win_edit_debug_set_block(g_edit, 0, 1, 1, 1);
+
+    send_char('X');
+    ASSERT_TRUE(line_is(0, " X   ab"));
+    ASSERT_TRUE(line_is(1, " X   cd"));
+    ASSERT_EQ(2, cur_view().blk_c0);
+
+    exec(BRED4CMD_UNDO, false);
+    ASSERT_TRUE(line_is(0, "\tab"));
+    ASSERT_TRUE(line_is(1, "\tcd"));
+}
+
+UTEST(Edit, AxisTypingWideGlyphBoundary)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("\xE4\xBD\xA0" "a\r\nbc");
+    win_edit_debug_set_block(g_edit, 0, 1, 1, 1);
+
+    send_char('X');
+    ASSERT_TRUE(line_is(0, "\xE4\xBD\xA0" "Xa"));
+    ASSERT_TRUE(line_is(1, "bXc"));
+}
+
+UTEST(Edit, AxisBackspaceDeletesPerRow)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("abcd\r\nefgh");
+    win_edit_debug_set_block(g_edit, 0, 2, 1, 2);
+
+    exec(BRED4CMD_DELETE_BACK, false);
+    ASSERT_TRUE(line_is(0, "acd"));
+    ASSERT_TRUE(line_is(1, "egh"));
+    ASSERT_EQ(1, cur_view().blk_c0);
+
+    exec(BRED4CMD_UNDO, false);
+    ASSERT_TRUE(line_is(0, "abcd"));
+    ASSERT_TRUE(line_is(1, "efgh"));
+    ASSERT_EQ(2, cur_view().blk_c0);
+}
+
+UTEST(Edit, AxisBackspaceVirtualIsCaretOnly)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("ab\r\ncd");
+    win_edit_debug_set_block(g_edit, 0, 4, 1, 4);
+
+    exec(BRED4CMD_DELETE_BACK, false);
+    ASSERT_TRUE(line_is(0, "ab"));
+    ASSERT_TRUE(line_is(1, "cd"));
+    ASSERT_EQ(3, cur_view().blk_c0);
+    ASSERT_FALSE(brd_doc_can_undo(g_doc));
+}
+
+UTEST(Edit, AxisBackspaceAtCol0JoinsRowsCollapses)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("aa\r\nbb\r\ncc");
+    win_edit_debug_set_block(g_edit, 0, 0, 2, 0);
+
+    exec(BRED4CMD_DELETE_BACK, false);
+    ASSERT_EQ(1, g_doc->line_count);
+    ASSERT_TRUE(line_is(0, "aabbcc"));
+    BrdView v = cur_view();
+    ASSERT_FALSE(v.has_selection);
+    ASSERT_EQ(0, v.caret_row);
+    ASSERT_EQ(4, v.caret_col);
+
+    exec(BRED4CMD_UNDO, false);
+    ASSERT_EQ(3, g_doc->line_count);
+    ASSERT_TRUE(line_is(0, "aa"));
+    ASSERT_TRUE(line_is(1, "bb"));
+    ASSERT_TRUE(line_is(2, "cc"));
+    v = cur_view();
+    ASSERT_EQ(BRD_SEL_BLOCK, (int)v.sel_mode);
+    ASSERT_EQ(0, v.blk_c0);
+    ASSERT_EQ(0, v.blk_c1);
+    ASSERT_EQ(2, v.blk_r1);
+}
+
+UTEST(Edit, AxisDeleteAtEolJoinsRowsCollapses)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("aa\r\nbb\r\ncc");
+    win_edit_debug_set_block(g_edit, 2, 2, 0, 2);
+
+    exec(BRED4CMD_DELETE_FWD, false);
+    ASSERT_EQ(1, g_doc->line_count);
+    ASSERT_TRUE(line_is(0, "aabbcc"));
+    BrdView v = cur_view();
+    ASSERT_FALSE(v.has_selection);
+    ASSERT_EQ(0, v.caret_row);
+    ASSERT_EQ(2, v.caret_col);
+
+    exec(BRED4CMD_UNDO, false);
+    ASSERT_EQ(3, g_doc->line_count);
+    ASSERT_EQ(2, cur_view().blk_c0);
+}
+
+UTEST(Edit, AxisDeletePerRowKeepsAxis)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("abcd\r\nefgh");
+    win_edit_debug_set_block(g_edit, 0, 2, 1, 2);
+
+    exec(BRED4CMD_DELETE_FWD, false);
+    ASSERT_TRUE(line_is(0, "abd"));
+    ASSERT_TRUE(line_is(1, "efh"));
+    BrdView v = cur_view();
+    ASSERT_EQ(BRD_SEL_BLOCK, (int)v.sel_mode);
+    ASSERT_TRUE(v.has_selection);
+    ASSERT_EQ(2, v.blk_c0);
+    ASSERT_EQ(2, v.blk_c1);
+
+    exec(BRED4CMD_UNDO, false);
+    ASSERT_TRUE(line_is(0, "abcd"));
+    ASSERT_TRUE(line_is(1, "efgh"));
+}
+
+UTEST(Edit, AxisDeleteMixedShortLongRowsCollapses)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("abcd\r\nab\r\nXY");
+    win_edit_debug_set_block(g_edit, 0, 2, 1, 2);
+
+    exec(BRED4CMD_DELETE_FWD, false);
+    ASSERT_EQ(2, g_doc->line_count);
+    ASSERT_TRUE(line_is(0, "abd"));
+    ASSERT_TRUE(line_is(1, "abXY"));
+    BrdView v = cur_view();
+    ASSERT_FALSE(v.has_selection);
+    ASSERT_EQ(1, v.caret_row);
+    ASSERT_EQ(2, v.caret_col);
+
+    exec(BRED4CMD_UNDO, false);
+    ASSERT_EQ(3, g_doc->line_count);
+    ASSERT_TRUE(line_is(0, "abcd"));
+    ASSERT_TRUE(line_is(1, "ab"));
+    ASSERT_TRUE(line_is(2, "XY"));
+}
+
+UTEST(Edit, AxisTabInsertsAndAdvances)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("ab\r\ncd");
+    brd_doc_set_tab_size(g_doc, 4);
+    brd_doc_set_indent_mode(g_doc, BRD_INDENT_SPACES);
+    win_edit_debug_set_block(g_edit, 0, 1, 1, 1);
+
+    win_edit_debug_tab(g_edit, false);
+    ASSERT_TRUE(line_is(0, "a   b"));
+    ASSERT_TRUE(line_is(1, "c   d"));
+    ASSERT_EQ(4, cur_view().blk_c0);
+    ASSERT_EQ(0, cur_view().blk_r0);
+    ASSERT_EQ(1, cur_view().blk_r1);
+
+    exec(BRED4CMD_UNDO, false);
+    ASSERT_TRUE(line_is(0, "ab"));
+    ASSERT_TRUE(line_is(1, "cd"));
+    ASSERT_EQ(1, cur_view().blk_c0);
+}
+
+UTEST(Edit, AxisShiftTabRemovesLeftSpaces)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("    ab\r\n  cd");
+    brd_doc_set_tab_size(g_doc, 4);
+    win_edit_debug_set_block(g_edit, 0, 4, 1, 4);
+
+    win_edit_debug_tab(g_edit, true);
+    ASSERT_TRUE(line_is(0, "ab"));
+    ASSERT_TRUE(line_is(1, "  cd"));
+    BrdView v = cur_view();
+    ASSERT_EQ(BRD_SEL_BLOCK, (int)v.sel_mode);
+    ASSERT_EQ(0, v.blk_c0);
+    ASSERT_EQ(0, v.blk_c1);
+
+    exec(BRED4CMD_UNDO, false);
+    ASSERT_TRUE(line_is(0, "    ab"));
+    ASSERT_TRUE(line_is(1, "  cd"));
+    ASSERT_EQ(4, cur_view().blk_c0);
+}
+
+UTEST(Edit, AxisEndAlignsAtActiveLineEnd)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("abcd\r\nab\r\na");
+    win_edit_debug_set_block(g_edit, 2, 1, 0, 1);
+
+    exec(BRED4CMD_LINE_END, false);
+    BrdView v = cur_view();
+    ASSERT_EQ(BRD_SEL_BLOCK, (int)v.sel_mode);
+    ASSERT_TRUE(v.has_selection);
+    ASSERT_EQ(0, v.blk_r0);
+    ASSERT_EQ(2, v.blk_r1);
+    ASSERT_EQ(4, v.blk_c0);
+    ASSERT_EQ(4, v.blk_c1);
+    ASSERT_EQ(0, v.caret_row);
+    ASSERT_EQ(4, v.caret_cell);
+    ASSERT_TRUE(line_is(0, "abcd"));
+}
+
+UTEST(Edit, AxisHomeFirstNonspaceThenZero)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("    ab\r\n  cd");
+    win_edit_debug_set_block(g_edit, 1, 6, 0, 6);
+
+    exec(BRED4CMD_LINE_START, false);
+    BrdView v = cur_view();
+    ASSERT_EQ(4, v.blk_c0);
+    ASSERT_EQ(4, v.caret_cell);
+
+    exec(BRED4CMD_LINE_START, false);
+    v = cur_view();
+    ASSERT_EQ(0, v.blk_c0);
+    ASSERT_EQ(0, v.caret_cell);
+    ASSERT_EQ(0, v.blk_r0);
+    ASSERT_EQ(1, v.blk_r1);
+}
+
+UTEST(Edit, AxisBackspaceInsideTab)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("\tab\r\n\tcd");
+    brd_doc_set_tab_size(g_doc, 4);
+    win_edit_debug_set_block(g_edit, 0, 2, 1, 2);
+
+    exec(BRED4CMD_DELETE_BACK, false);
+    ASSERT_TRUE(line_is(0, "   ab"));
+    ASSERT_TRUE(line_is(1, "   cd"));
+    ASSERT_EQ(1, cur_view().blk_c0);
+
+    exec(BRED4CMD_UNDO, false);
+    ASSERT_TRUE(line_is(0, "\tab"));
+    ASSERT_TRUE(line_is(1, "\tcd"));
+}
+
+UTEST(Edit, AxisDeleteWideGlyphWhole)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("\xE4\xBD\xA0" "a\r\nbc");
+    win_edit_debug_set_block(g_edit, 0, 1, 1, 1);
+
+    exec(BRED4CMD_DELETE_FWD, false);
+    ASSERT_TRUE(line_is(0, "a"));
+    ASSERT_TRUE(line_is(1, "b"));
+    ASSERT_EQ(1, cur_view().blk_c0);
+}
+
+UTEST(Edit, AxisEnterSplitsTab)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("\tab\r\n\tcd");
+    brd_doc_set_tab_size(g_doc, 4);
+    win_edit_debug_set_block(g_edit, 0, 1, 1, 1);
+
+    send_char(L'\r');
+    ASSERT_EQ(4, g_doc->line_count);
+    ASSERT_TRUE(line_is(0, " "));
+    ASSERT_TRUE(line_is(1, "   ab"));
+    ASSERT_TRUE(line_is(2, " "));
+    ASSERT_TRUE(line_is(3, "   cd"));
+    BrdView v = cur_view();
+    ASSERT_FALSE(v.has_selection);
+    ASSERT_EQ(3, v.caret_row);
+    ASSERT_EQ(0, v.caret_col);
+
+    exec(BRED4CMD_UNDO, false);
+    ASSERT_EQ(2, g_doc->line_count);
+    ASSERT_TRUE(line_is(0, "\tab"));
+    ASSERT_TRUE(line_is(1, "\tcd"));
+}
+
+UTEST(Edit, AxisEndCollapsesRectangularBlock)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("abcd\r\nab");
+    win_edit_debug_set_block(g_edit, 0, 1, 1, 3);
+
+    exec(BRED4CMD_LINE_END, false);
+    ASSERT_TRUE(line_is(0, "abcd"));
+    ASSERT_TRUE(line_is(1, "ab"));
+    BrdView v = cur_view();
+    ASSERT_EQ(BRD_SEL_BLOCK, (int)v.sel_mode);
+    ASSERT_TRUE(v.has_selection);
+    ASSERT_EQ(0, v.blk_r0);
+    ASSERT_EQ(1, v.blk_r1);
+    ASSERT_EQ(2, v.blk_c0);
+    ASSERT_EQ(2, v.blk_c1);
+    ASSERT_EQ(1, v.caret_row);
+    ASSERT_EQ(2, v.caret_cell);
+    ASSERT_FALSE(brd_doc_can_undo(g_doc));
+}
+
+UTEST(Edit, AxisEnterSplitsRowsCollapses)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("abcd\r\nefgh");
+    win_edit_debug_set_block(g_edit, 0, 2, 1, 2);
+
+    send_char(L'\r');
+    ASSERT_EQ(4, g_doc->line_count);
+    ASSERT_TRUE(line_is(0, "ab"));
+    ASSERT_TRUE(line_is(1, "cd"));
+    ASSERT_TRUE(line_is(2, "ef"));
+    ASSERT_TRUE(line_is(3, "gh"));
+    BrdView v = cur_view();
+    ASSERT_FALSE(v.has_selection);
+    ASSERT_EQ(3, v.caret_row);
+    ASSERT_EQ(0, v.caret_col);
+
+    exec(BRED4CMD_UNDO, false);
+    ASSERT_EQ(2, g_doc->line_count);
+    ASSERT_TRUE(line_is(0, "abcd"));
+    ASSERT_TRUE(line_is(1, "efgh"));
+    ASSERT_EQ(2, cur_view().blk_c0);
+}
+
+UTEST(Edit, AxisPasteRowWiseKeepsAxis)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("abcd\r\nefgh");
+    fake_clip_utf8("X\r\nY");
+    win_edit_debug_set_block(g_edit, 0, 2, 1, 2);
+
+    exec(BRED4CMD_PASTE, false);
+    ASSERT_TRUE(line_is(0, "abXcd"));
+    ASSERT_TRUE(line_is(1, "efYgh"));
+    BrdView v = cur_view();
+    ASSERT_EQ(BRD_SEL_BLOCK, (int)v.sel_mode);
+    ASSERT_TRUE(v.has_selection);
+    ASSERT_EQ(3, v.blk_c0);
+    ASSERT_EQ(3, v.blk_c1);
+
+    exec(BRED4CMD_UNDO, false);
+    ASSERT_TRUE(line_is(0, "abcd"));
+    ASSERT_TRUE(line_is(1, "efgh"));
+}
+
+UTEST(Edit, AxisPasteSingleLineAllRows)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("abcd\r\nefgh");
+    fake_clip_utf8("Z");
+    win_edit_debug_set_block(g_edit, 0, 1, 1, 1);
+
+    exec(BRED4CMD_PASTE, false);
+    ASSERT_TRUE(line_is(0, "aZbcd"));
+    ASSERT_TRUE(line_is(1, "eZfgh"));
+    ASSERT_EQ(2, cur_view().blk_c0);
+}
+
+UTEST(Edit, AxisPasteNeqMFullDupCollapses)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("ab\r\ncd\r\nef");
+    fake_clip_utf8("X\r\nY");
+    win_edit_debug_set_block(g_edit, 0, 1, 2, 1);
+
+    exec(BRED4CMD_PASTE, false);
+    ASSERT_EQ(6, g_doc->line_count);
+    ASSERT_TRUE(line_is(0, "aX"));
+    ASSERT_TRUE(line_is(1, "Yb"));
+    ASSERT_TRUE(line_is(2, "cX"));
+    ASSERT_TRUE(line_is(3, "Yd"));
+    ASSERT_TRUE(line_is(4, "eX"));
+    ASSERT_TRUE(line_is(5, "Yf"));
+    BrdView v = cur_view();
+    ASSERT_FALSE(v.has_selection);
+    ASSERT_EQ(5, v.caret_row);
+    ASSERT_EQ(1, v.caret_col);
+
+    exec(BRED4CMD_UNDO, false);
+    ASSERT_EQ(3, g_doc->line_count);
+    ASSERT_EQ(1, cur_view().blk_c0);
+}
+
+UTEST(Edit, AxisPlainPasteForcesFull)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("ab\r\ncd");
+    fake_clip_utf8("X\r\nY");
+    win_edit_debug_set_block(g_edit, 0, 1, 1, 1);
+
+    exec(BRED4CMD_PASTE_PLAIN, false);
+    ASSERT_EQ(4, g_doc->line_count);
+    ASSERT_TRUE(line_is(0, "aX"));
+    ASSERT_TRUE(line_is(1, "Yb"));
+    ASSERT_TRUE(line_is(2, "cX"));
+    ASSERT_TRUE(line_is(3, "Yd"));
+    ASSERT_FALSE(cur_view().has_selection);
+}
+
+UTEST(Edit, AxisPlainPasteInsideTabSplitsIt)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("\tab\r\n\tcd");
+    brd_doc_set_tab_size(g_doc, 4);
+    fake_clip_utf8("X\r\nY");
+    win_edit_debug_set_block(g_edit, 0, 1, 1, 1);
+
+    exec(BRED4CMD_PASTE_PLAIN, false);
+    ASSERT_EQ(4, g_doc->line_count);
+    ASSERT_TRUE(line_is(0, " X"));
+    ASSERT_TRUE(line_is(1, "Y   ab"));
+    ASSERT_TRUE(line_is(2, " X"));
+    ASSERT_TRUE(line_is(3, "Y   cd"));
+    ASSERT_EQ(3, cur_view().caret_row);
+    ASSERT_EQ(1, cur_view().caret_col);
+}
+
+UTEST(Edit, AxisShiftTabNoWhitespaceIsNoop)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("ab\r\ncd");
+    win_edit_debug_set_block(g_edit, 0, 2, 1, 2);
+
+    win_edit_debug_tab(g_edit, true);
+    ASSERT_TRUE(line_is(0, "ab"));
+    ASSERT_TRUE(line_is(1, "cd"));
+    ASSERT_FALSE(brd_doc_can_undo(g_doc));
+    ASSERT_EQ(2, cur_view().blk_c0);
+}
+
 UTEST(Edit, BlockMoveClampsAtLastLine)
 {
     ASSERT_TRUE(env_ensure());

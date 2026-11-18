@@ -1547,6 +1547,29 @@ static uint32_t compute_fills(EditRenderer *r, const BrdView *view,
         }
     }
 
+    /* A zero-width BLOCK is the aligned caret axis: one bar per row at the
+     * shared cell, active row already covered by the block caret above. */
+    if (!wrap && view->sel_mode == BRD_SEL_BLOCK
+        && view->blk_c0 == view->blk_c1
+        && view->blk_r0 < view->blk_r1) {
+        float ax = origin_x(r, view)
+                 + ((float)view->blk_c0 - (float)view->h_scroll) * r->cell_w;
+        if (ax >= left_inset(r, view->doc)
+            && ax + 2.0f <= (float)r->width) {
+            int ar0 = view->blk_r0 > (int)first_v ? view->blk_r0
+                                                  : (int)first_v;
+            int ar1 = view->blk_r1 < (int)last_v - 1 ? view->blk_r1
+                                                     : (int)last_v - 1;
+            for (int row = ar0; row <= ar1; row++) {
+                if (row == view->caret_row && caret_on && caret_x_on)
+                    continue;
+                push_fill(out, cap, &n, BRD_FILL_CARET, row,
+                          ax, row_top_y(r, view, row),
+                          2.0f, r->line_h - 2.0f);
+            }
+        }
+    }
+
     if (view->show_crosshair && caret_on) {
         push_fill(out, cap, &n, BRD_FILL_XHAIR_ROW, view->caret_row,
                   gw, caret_y, (float)r->width - gw, r->line_h);
@@ -1631,9 +1654,10 @@ static uint32_t compute_fills(EditRenderer *r, const BrdView *view,
         float xa = origin_x(r, view)
                  + ((float)view->blk_c0 - (float)view->h_scroll) * r->cell_w;
         float w  = (float)(view->blk_c1 - view->blk_c0) * r->cell_w;
-        for (int row = r0; row <= r1; row++)
-            push_fill(out, cap, &n, BRD_FILL_SEL, row, xa,
-                      row_top_y(r, view, row), w, r->line_h);
+        if (w > 0.0f)
+            for (int row = r0; row <= r1; row++)
+                push_fill(out, cap, &n, BRD_FILL_SEL, row, xa,
+                          row_top_y(r, view, row), w, r->line_h);
     }
 
     /* Tier-A scan progress: a narrow segment at the client's right edge,

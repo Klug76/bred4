@@ -115,6 +115,24 @@ static bool wrap_move_to_visual(EditState *st, int64_t target,
     return true;
 }
 
+static int32_t first_nonspace_cell(BrdDoc *doc, int row)
+{
+    BrdLineBytes lb = brd_doc_line_bytes(doc, row);
+    int tab = doc->tab_size > 0 ? doc->tab_size : 1;
+    int32_t cell = 0;
+    for (uint32_t i = 0; i < lb.len; i++) {
+        uint8_t b = lb.ptr[i];
+        if (b == ' ') {
+            cell++;
+        } else if (b == '\t') {
+            cell += tab - cell % tab;
+        } else {
+            break;
+        }
+    }
+    return cell;
+}
+
 void exec_move(EditState *st, WinEditCmd cmd, bool extend)
 {
     BrdView *v = &st->view;
@@ -130,6 +148,20 @@ void exec_move(EditState *st, WinEditCmd cmd, bool extend)
         return;
     default:
         break;
+    }
+
+    /* End/Home with a BLOCK collapse it into the aligned caret axis: the
+     * shared cell follows the active row, short rows stay virtual. */
+    if (!extend && v->sel_mode == BRD_SEL_BLOCK
+        && (cmd == BRED4CMD_LINE_START || cmd == BRED4CMD_LINE_END)) {
+        int32_t target;
+        if (cmd == BRED4CMD_LINE_END) {
+            target = (int32_t)brd_grid_line_cells(doc, v->caret_row);
+        } else {
+            target = first_nonspace_cell(doc, v->caret_row);
+            if (v->caret_cell == target) target = 0;
+        }
+        if (win_block_collapse_to_cell(st, target)) return;
     }
 
     /* plain navigation with an active selection: collapse to an edge

@@ -157,7 +157,8 @@ static void set_random_block(MonkeyEnv *m)
     int r1 = r0 + rnd_below(m, 4);
     if (r1 >= lines) r1 = lines - 1;
     int c0 = rnd_below(m, 40);
-    int c1 = c0 + 1 + rnd_below(m, 40);
+    int c1 = (r1 > r0 && rnd_below(m, 4) == 0)
+           ? c0 : c0 + 1 + rnd_below(m, 40);
     win_edit_debug_set_block(edit_of(m), r0, c0, r1, c1);
 }
 
