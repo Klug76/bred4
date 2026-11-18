@@ -168,6 +168,27 @@ final class EditState {
     var wasGroupOpen = false
     let snapshotBytes = 52
 
+    /* Active IME composition: the document byte range that holds the
+     * marked text. The text lives in the document so layout, wrap and the
+     * scans see it; the range lets the input client replace it. */
+    struct MarkedTextRange {
+        var row0: Int32
+        var col0: Int32
+        var row1: Int32
+        var col1: Int32
+        /* Document byte offset of row0's line start; composition edits
+         * never move it, so the input client keeps O(1) queries. */
+        var base: Int
+    }
+    var markedText: MarkedTextRange?
+
+    /* Cached document byte offset of a line start. The input client's
+     * coordinate space is byte offsets; composition edits seed the cache
+     * at their own row, other edits fall back to a walk from row 0. */
+    var textAnchorRow: Int32 = 0
+    var textAnchorByte: Int = 0
+    var textAnchorVersion: UInt32 = 0
+
     /* MARK: - Caret */
 
     func goalOfCaret() {

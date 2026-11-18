@@ -144,13 +144,21 @@ enum RowPainter {
                 drawRow(ctx: ctx, metrics: metrics, hScroll: hScroll,
                         textOrigin: textOrigin, data: row.data,
                         styles: row.styles, theme: theme,
-                        baselineY: baselineY, clipEndCell: row.clipEndCell)
+                        baselineY: baselineY, clipEndCell: row.clipEndCell,
+                        cellBase: row.cellBase)
+            }
+            if row.markedCell0 >= 0 {
+                drawMarked(ctx: ctx, metrics: metrics, hScroll: hScroll,
+                           textOrigin: textOrigin, row: row,
+                           rowBottom: rowBottom, color: theme.fg,
+                           viewPxW: viewPxW)
             }
             if !row.eolMarks.isEmpty {
                 ctx.setFillColor(theme.gutterText)
                 drawMarks(ctx: ctx, metrics: metrics, hScroll: hScroll,
                           textOrigin: textOrigin, endCell: row.endCell,
-                          marks: row.eolMarks, baselineY: baselineY)
+                          marks: row.eolMarks, baselineY: baselineY,
+                          cellBase: row.cellBase)
             }
             if !row.diags.isEmpty {
                 drawDiags(ctx: ctx, metrics: metrics, hScroll: hScroll,
@@ -248,9 +256,10 @@ enum RowPainter {
     private static func drawMarks(ctx: CGContext, metrics: GridMetrics,
                                   hScroll: UInt32, textOrigin: CGFloat,
                                   endCell: UInt32, marks: [UInt32],
-                                  baselineY: CGFloat) {
+                                  baselineY: CGFloat,
+                                  cellBase: UInt32) {
         for (i, mark) in marks.enumerated() {
-            let cell = Int(endCell) + i - Int(hScroll)
+            let cell = Int(endCell) + i - Int(cellBase) - Int(hScroll)
             guard cell >= 0 else { continue }
             let x = textOrigin + CGFloat(cell) * metrics.cellW
             let u16 = [UniChar(mark <= 0xFFFF ? UInt16(mark) : 0xFFFD)]
@@ -273,9 +282,11 @@ enum RowPainter {
             let startCell = min(UInt32(max(0, mark.cell0)), endCell)
             if endCell <= startCell { continue }
             var x = textOrigin
-                + (CGFloat(startCell) - CGFloat(hScroll)) * metrics.cellW
+                + (CGFloat(startCell) - CGFloat(row.cellBase)
+                   - CGFloat(hScroll)) * metrics.cellW
             var xEnd = textOrigin
-                + (CGFloat(endCell) - CGFloat(hScroll)) * metrics.cellW
+                + (CGFloat(endCell) - CGFloat(row.cellBase)
+                   - CGFloat(hScroll)) * metrics.cellW
             if xEnd <= textOrigin || x >= viewPxW { continue }
             x = max(x, textOrigin)
             xEnd = min(xEnd, viewPxW)
@@ -293,11 +304,35 @@ enum RowPainter {
         ctx.strokePath()
     }
 
+    /* IME marked text: a solid underline under the composed cells, the
+     * mac convention (NSTextView markedTextAttributes). */
+    private static func drawMarked(ctx: CGContext, metrics: GridMetrics,
+                                   hScroll: UInt32, textOrigin: CGFloat,
+                                   row: PaintRow, rowBottom: CGFloat,
+                                   color: CGColor, viewPxW: CGFloat) {
+        let endCell = min(row.clipEndCell, UInt32(max(0, row.markedCell1)))
+        let startCell = min(UInt32(max(0, row.markedCell0)), endCell)
+        if endCell <= startCell { return }
+        var x = textOrigin
+            + (CGFloat(startCell) - CGFloat(row.cellBase)
+               - CGFloat(hScroll)) * metrics.cellW
+        var xEnd = textOrigin
+            + (CGFloat(endCell) - CGFloat(row.cellBase)
+               - CGFloat(hScroll)) * metrics.cellW
+        if xEnd <= textOrigin || x >= viewPxW { return }
+        x = max(x, textOrigin)
+        xEnd = min(xEnd, viewPxW)
+        let height = max(1, metrics.scale)
+        ctx.setFillColor(color)
+        ctx.fill(CGRect(x: x, y: rowBottom + 1, width: xEnd - x, height: height))
+    }
+
     private static func drawRow(ctx: CGContext, metrics: GridMetrics,
                                 hScroll: UInt32, textOrigin: CGFloat,
                                 data: RowDisplayData, styles: [UInt8],
                                 theme: Theme, baselineY: CGFloat,
-                                clipEndCell: UInt32 = .max) {
+                                clipEndCell: UInt32 = .max,
+                                cellBase: UInt32 = 0) {
         var lastStyle = -1
         for (index, c) in data.clusters.enumerated() {
             if c.firstCell >= clipEndCell { break }
@@ -311,7 +346,8 @@ enum RowPainter {
                 lastStyle = style
             }
             let clusterX = textOrigin
-                + (CGFloat(c.firstCell) - CGFloat(hScroll)) * metrics.cellW
+                + (CGFloat(c.firstCell) - CGFloat(cellBase)
+                   - CGFloat(hScroll)) * metrics.cellW
             if c.compCells.count > 1 {
                 var u16Base = Int(c.u16Off)
                 var cellBase = 0

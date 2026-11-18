@@ -15,10 +15,12 @@ struct TestRenderMac {
         testLoadSequence()
         testOverlayPainting()
         testWrapRendering()
+        testWrapContinuationPaint()
         testContinuationSlice()
         testSyntaxStyles()
         testSyntaxStylesWrap()
         testDiagPainting()
+        testMarkedUnderline()
         testEolMarks()
         dumpPNGIfRequested()
         MacTest.finish()
@@ -330,6 +332,134 @@ struct TestRenderMac {
                                           UInt32($0.count), &ei, &nr, &nc)
         }
         body(doc)
+    }
+
+    /* A continuation row draws from the text origin: the slice cells are
+     * line-absolute, the painter rebases them by the wrap break. */
+    private static func testWrapContinuationPaint() {
+        let metrics = GridMetrics.make(size: 13, scale: 2)
+        let w = 400, h = 120
+        guard let pool = flo_pool_create(64, posix_vmem_ops()) else { return }
+        defer { flo_pool_destroy(pool) }
+        guard let doc = brd_doc_new(pool) else { return }
+        defer { brd_doc_close(doc) }
+        var ei = BrdEditInfo()
+        var nr: Int32 = 0
+        var nc: Int32 = 0
+        for i in 0..<40 {
+            _ = brd_doc_insert_cp(doc, 0, Int32(i), 77, &ei, &nr, &nc)
+        }
+        guard let wrap = brd_wrap_create() else { return }
+        defer { brd_wrap_destroy(wrap) }
+        _ = brd_wrap_reset(wrap, doc.pointee.line_count)
+        _ = brd_wrap_set_width(wrap, doc.pointee.line_count, 16)
+        brd_wrap_note_version(wrap, doc.pointee.content_version)
+        while true {
+            var done = false
+            guard brd_wrap_scan_step(wrap, doc, 64, 8192, &done) else { break }
+            if done { break }
+        }
+        var wr = BrdWrapRow()
+        guard brd_wrap_visual_to_row(wrap, doc, 1, &wr),
+              let data = RowSource.fetch(doc: doc, row: 0,
+                                         firstCell: wr.start_cell,
+                                         spanCells: wr.end_cell - wr.start_cell,
+                                         seedCell: wr.start_cell,
+                                         seedByte: wr.start_byte) else {
+            MacTest.expect(false, "continuation paint fixture")
+            return
+        }
+        let rows = [PaintRow(screenRow: 0, line: 0, isLineStart: false,
+                             endCell: wr.end_cell, clipEndCell: wr.end_cell,
+                             cellBase: wr.start_cell, data: data)]
+        guard let ctx = CGContext(data: nil, width: w, height: h,
+                                  bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { return }
+        RowPainter.draw(ctx: ctx, metrics: metrics, hScroll: 0, rows: rows,
+                        theme: RowPainter.Theme(),
+                        viewPxW: CGFloat(w), viewPxH: CGFloat(h))
+        let rep = NSBitmapImageRep(cgImage: ctx.makeImage()!)
+        let y = Int(EditGeometry.padTop + metrics.lineH * 0.5)
+        var minX = w
+        var maxX = -1
+        for x in 0..<w {
+            let c = rep.colorAt(x: x, y: y)!.usingColorSpace(.sRGB)!
+            if c.redComponent < 0.5 && c.greenComponent < 0.5 {
+                minX = min(minX, x)
+                maxX = max(maxX, x)
+            }
+        }
+        let origin = CGFloat(EditGeometry.padLeft)
+        MacTest.expect(CGFloat(minX) <= origin + metrics.cellW,
+                       "continuation starts at the text origin")
+        MacTest.expect(CGFloat(maxX) < origin + 16 * metrics.cellW,
+                       "continuation stops at the wrap break")
+    }
+
+    /* IME marked text: the underline covers exactly the marked cells and
+     * leaves the rest of the row untouched. */
+    private static func testMarkedUnderline() {
+        let metrics = GridMetrics.make(size: 13, scale: 2)
+        let w = 240, h = 60
+        withDoc("abcdef") { doc in
+            guard let data = RowSource.fetch(doc: doc, row: 0, firstCell: 0,
+                                             spanCells: 8) else {
+                MacTest.expect(false, "marked fixture")
+                return
+            }
+            func render(marked: Bool) -> NSBitmapImageRep? {
+                guard let ctx = CGContext(
+                    data: nil, width: w, height: h, bitsPerComponent: 8,
+                    bytesPerRow: 0,
+                    space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+                else { return nil }
+                var row = PaintRow(screenRow: 0, line: 0, isLineStart: true,
+                                   endCell: 6, data: data)
+                if marked {
+                    row.markedCell0 = 1
+                    row.markedCell1 = 4
+                }
+                RowPainter.draw(ctx: ctx, metrics: metrics, hScroll: 0,
+                                rows: [row], theme: RowPainter.Theme(),
+                                viewPxW: CGFloat(w), viewPxH: CGFloat(h))
+                guard let image = ctx.makeImage() else { return nil }
+                return NSBitmapImageRep(cgImage: image)
+            }
+            guard let plain = render(marked: false),
+                  let marked = render(marked: true) else {
+                MacTest.expect(false, "marked render")
+                return
+            }
+            func rgb(_ rep: NSBitmapImageRep, _ x: Int,
+                     _ y: Int) -> (CGFloat, CGFloat, CGFloat) {
+                let c = rep.colorAt(x: x, y: y)!.usingColorSpace(.sRGB)!
+                return (c.redComponent, c.greenComponent, c.blueComponent)
+            }
+            var diff = 0
+            var minX = w
+            var maxX = -1
+            for y in 0..<h {
+                for x in 0..<w {
+                    let a = rgb(plain, x, y)
+                    let b = rgb(marked, x, y)
+                    if abs(a.0 - b.0) > 0.01 || abs(a.1 - b.1) > 0.01
+                        || abs(a.2 - b.2) > 0.01 {
+                        diff += 1
+                        minX = min(minX, x)
+                        maxX = max(maxX, x)
+                    }
+                }
+            }
+            MacTest.expect(diff > 0, "marked underline painted")
+            let origin = CGFloat(EditGeometry.padLeft)
+            MacTest.expect(CGFloat(minX) >= origin + metrics.cellW - 2,
+                           "underline starts at the first marked cell")
+            MacTest.expect(CGFloat(maxX) <= origin + 4 * metrics.cellW + 2,
+                           "underline ends at the last marked cell")
+        }
     }
 
     /* A wrapped continuation row must keep line-absolute cluster cells:

@@ -405,6 +405,40 @@ extension EditState {
         return true
     }
 
+    /* Option+Delete / Option+Fn+Delete on mac: select the word run in the
+     * direction, then delete it in one record (the Windows Ctrl+Delete). */
+    @discardableResult
+    func deleteWordBackward() -> Bool {
+        if view.has_selection { return deleteSelection() }
+        move(.wordLeft, extend: true, visibleRows: max(1, viewportRows),
+             visibleCells: viewportCells)
+        guard view.has_selection else { return false }
+        return deleteSelection()
+    }
+
+    @discardableResult
+    func deleteWordForward() -> Bool {
+        if view.has_selection { return deleteSelection() }
+        move(.wordRight, extend: true, visibleRows: max(1, viewportRows),
+             visibleCells: viewportCells)
+        guard view.has_selection else { return false }
+        return deleteSelection()
+    }
+
+    /* Esc: drop a stream selection or the block/axis mode. */
+    @discardableResult
+    func clearSelection() -> Bool {
+        if view.sel_mode == BRD_SEL_BLOCK {
+            dropBlock()
+            return true
+        }
+        guard view.has_selection else { return false }
+        brd_view_clear_selection(&view)
+        blockStarted = false
+        goalOfCaret()
+        return true
+    }
+
     /* MARK: - Find / replace */
 
     var documentPointer: UnsafeMutablePointer<BrdDoc> { doc }
