@@ -1138,6 +1138,18 @@ struct TestEditMac {
                              "wrap click clamps to the wrapped row end")
         }
 
+        withDoc("\tb") { doc in
+            let state = EditState(doc: doc)
+            state.setVspace(true)
+            state.click(row: 0, cell: 2)
+            let persist = state.capturePersist()
+            let restored = EditState(doc: doc)
+            restored.setVspace(true)
+            restored.restorePersist(persist)
+            MacTest.expectEq(restored.view.caret_cell, Int32(2),
+                             "vspace restore intra-tab cell")
+        }
+
         withDoc("ab") { doc in
             let state = EditState(doc: doc)
             state.setVspace(true)
@@ -1211,6 +1223,27 @@ struct TestEditMac {
             MacTest.expect(state.undo(), "overwrite intra-tab undo")
             MacTest.expectEq(line(doc, 0), "\tb", "overwrite restores the tab")
             MacTest.expect(!state.canUndo, "overwrite intra-tab is one undo record")
+        }
+
+        withDoc("ab") { doc in
+            let state = EditState(doc: doc)
+            state.setOverwrite(true)
+            state.click(row: 0, cell: 0)
+            MacTest.expect(state.insertTab(), "overwrite tab")
+            MacTest.expectEq(line(doc, 0), "    ab",
+                             "overwrite tab inserts spaces")
+            MacTest.expectEq(state.view.caret_col, Int32(4),
+                             "overwrite tab caret")
+        }
+
+        withDoc("\tb") { doc in
+            let state = EditState(doc: doc)
+            state.setVspace(true)
+            state.click(row: 0, cell: 2)
+            MacTest.expect(state.insertTab(), "vspace intra-tab")
+            MacTest.expectEq(line(doc, 0), "      b", "intra-tab tab split")
+            MacTest.expectEq(state.view.caret_cell, Int32(4),
+                             "intra-tab tab caret")
         }
 
         withDoc("ab") { doc in
@@ -1344,6 +1377,12 @@ struct TestEditMac {
             MacTest.expect(!state.deleteSelection(), "partial wide delete is a no-op")
             MacTest.expectEq(line(doc, 0), "a你b",
                              "partial wide delete keeps the glyph")
+            state.beginBlock(row: 0, cell: 1)
+            state.extendBlock(row: 0, cell: 3)
+            MacTest.expect(state.deleteSelection(), "full wide delete")
+            MacTest.expectEq(line(doc, 0), "ab", "full wide delete text")
+            MacTest.expect(state.undo(), "full wide delete undo")
+            MacTest.expectEq(line(doc, 0), "a你b", "full wide delete undo text")
         }
 
         withDoc("a\tb") { doc in
@@ -1365,6 +1404,41 @@ struct TestEditMac {
             MacTest.expect(state.insertText("X"), "block tab typing")
             MacTest.expectEq(line(doc, 0), "aXb",
                              "block typing replaces the full tab")
+        }
+
+        withDoc("a\tb") { doc in
+            let state = EditState(doc: doc)
+            state.beginBlock(row: 0, cell: 2)
+            state.extendBlock(row: 0, cell: 3)
+            MacTest.expectEq(state.selectedText() ?? "", " ",
+                             "partial tab copy is a space")
+            MacTest.expect(state.deleteSelection(), "partial tab delete")
+            MacTest.expectEq(line(doc, 0), "a  b",
+                             "partial tab delete splits the tab")
+        }
+
+        withDoc("a\tb") { doc in
+            let state = EditState(doc: doc)
+            state.beginBlock(row: 0, cell: 2)
+            state.extendBlock(row: 0, cell: 3)
+            MacTest.expect(state.insertText("X"), "partial tab typing")
+            MacTest.expectEq(line(doc, 0), "a X b",
+                             "partial tab typing splits around the cell")
+        }
+
+        withDoc((0..<10).map(String.init).joined(separator: "\n")) { doc in
+            let state = EditState(doc: doc)
+            state.click(row: 0, cell: 1)
+            MacTest.expect(state.blockPage(up: false, rows: 5),
+                           "block page down")
+            MacTest.expectEq(state.view.blk_r1, Int32(5),
+                             "block page down active row")
+            MacTest.expect(state.blockPage(up: true, rows: 3),
+                           "block page up")
+            MacTest.expectEq(state.view.blk_r0, Int32(0),
+                             "block page up top row")
+            MacTest.expectEq(state.view.blk_r1, Int32(2),
+                             "block page up active row")
         }
 
         withDoc("abcdef\nab") { doc in
@@ -1391,6 +1465,87 @@ struct TestEditMac {
             MacTest.expect(!state.hasSelection, "wrap drops the block")
         }
 
+        withDoc("abcd\nefgh") { doc in
+            let state = EditState(doc: doc)
+            state.setVspace(true)
+            state.beginBlock(row: 0, cell: 1)
+            state.extendBlock(row: 1, cell: 3)
+            MacTest.expect(state.deleteSelection(), "block wrap undo fixture")
+            state.setWrap(true)
+            MacTest.expect(state.undo(), "block wrap undo")
+            MacTest.expectEq(line(doc, 0), "abcd", "block wrap undo text")
+            MacTest.expect(!state.hasSelection,
+                           "block snapshot does not return under wrap")
+        }
+
+        withDoc("abcdef\ndef") { doc in
+            let state = EditState(doc: doc)
+            state.beginBlock(row: 1, cell: 1)
+            state.extendBlock(row: 0, cell: 4)
+            MacTest.expectEq(state.view.caret_cell, Int32(4),
+                             "block active top-right cell")
+            MacTest.expect(state.deleteSelection(), "block top-right delete")
+            MacTest.expect(state.undo(), "block top-right undo")
+            MacTest.expectEq(state.view.sel_mode, BRD_SEL_BLOCK,
+                             "block top-right undo restores mode")
+            MacTest.expect(state.blockMove(.left), "block top-right move")
+            MacTest.expectEq(state.view.blk_c0, Int32(1),
+                             "block top-right anchor left")
+            MacTest.expectEq(state.view.blk_c1, Int32(3),
+                             "block top-right active left")
+            MacTest.expectEq(state.view.blk_r0, Int32(0),
+                             "block top-right keeps the top row")
+            MacTest.expectEq(state.view.blk_r1, Int32(1),
+                             "block top-right keeps the bottom row")
+        }
+
+        withDoc("abc") { doc in
+            let state = EditState(doc: doc)
+            state.beginBlock(row: 0, cell: 0)
+            state.extendBlock(row: 0, cell: 10)
+            state.ensureVisible(rows: 10, cells: 5)
+            state.clampScroll(rows: 10, cells: 5)
+            MacTest.expect(state.view.h_scroll > 0,
+                           "block caret scrolls past max_cells")
+        }
+
+        let longText = String(repeating: "a", count: 10000)
+        withDoc(longText) { doc in
+            let state = EditState(doc: doc)
+            state.beginBlock(row: 0, cell: 9000)
+            state.extendBlock(row: 0, cell: 9005)
+            MacTest.expectEq(state.selectedText() ?? "", "aaaaa",
+                             "long-line block copy")
+            MacTest.expect(state.deleteSelection(), "long-line block delete")
+            MacTest.expectEq(brd_doc_line_len(doc, 0), UInt32(9995),
+                             "long-line block delete length")
+            MacTest.expect(state.undo(), "long-line block delete undo")
+            MacTest.expectEq(brd_doc_line_len(doc, 0), UInt32(10000),
+                             "long-line block undo length")
+        }
+
+        withDoc(longText) { doc in
+            let state = EditState(doc: doc)
+            state.setVspace(true)
+            state.beginBlock(row: 0, cell: 9995)
+            state.extendBlock(row: 0, cell: 10005)
+            MacTest.expectEq(state.selectedText() ?? "",
+                             "aaaaa     ",
+                             "long-line block copy pads with vspace")
+        }
+
+        withDoc("abcd") { doc in
+            let state = EditState(doc: doc)
+            state.setVspace(true)
+            state.beginBlock(row: 0, cell: 3)
+            state.extendBlock(row: 0, cell: 4)
+            state.setVspace(false)
+            MacTest.expectEq(state.view.caret_cell, Int32(4),
+                             "block keeps the cell when vspace goes off")
+            MacTest.expectEq(state.view.sel_mode, BRD_SEL_BLOCK,
+                             "vspace toggle keeps the block")
+        }
+
         withDoc("  a\n  b") { doc in
             brd_doc_set_indent_mode(doc, BRD_INDENT_SPACES)
             let state = EditState(doc: doc)
@@ -1409,6 +1564,10 @@ struct TestEditMac {
             MacTest.expectEq(line(doc, 0), "  a", "outdent zone row 0")
             MacTest.expectEq(state.view.blk_c0, Int32(0),
                              "outdent zone shifts the block back")
+            MacTest.expect(state.undo(), "outdent zone undo")
+            MacTest.expectEq(line(doc, 0), "      a", "outdent zone undo row")
+            MacTest.expect(state.undo(), "indent zone undo")
+            MacTest.expectEq(line(doc, 0), "  a", "indent zone undo row")
         }
 
         withDoc("  a\n  b") { doc in
@@ -1421,6 +1580,10 @@ struct TestEditMac {
             MacTest.expectEq(line(doc, 1), "b", "outdent left row 1")
             MacTest.expectEq(state.view.blk_c0, Int32(0),
                              "outdent left shifts the block")
+            MacTest.expect(state.undo(), "outdent left undo")
+            MacTest.expectEq(line(doc, 0), "  a", "outdent left undo row")
+            MacTest.expectEq(state.view.blk_c0, Int32(2),
+                             "outdent left undo block")
         }
 
         withDoc("abcdef\nabcdef") { doc in
@@ -1508,6 +1671,22 @@ struct TestEditMac {
         }
 
         withDoc("abcdef\nabcdef") { doc in
+            let dirty = DocumentDirty()
+            let a = EditState(doc: doc, dirtyState: dirty)
+            let b = EditState(doc: doc, dirtyState: dirty)
+            a.onEdit = { ei in b.applyForeignEdit(ei.pointee) }
+            b.click(row: 1, cell: 6)
+            a.beginBlock(row: 0, cell: 1)
+            a.extendBlock(row: 1, cell: 4)
+            MacTest.expect(a.pasteText("1\n2\n3", column: true),
+                           "sibling full duplicate")
+            MacTest.expectEq(b.view.caret_row, Int32(5),
+                             "sibling full duplicate caret row")
+            MacTest.expectEq(b.view.caret_col, Int32(3),
+                             "sibling full duplicate caret col")
+        }
+
+        withDoc("abcdef\nabcdef") { doc in
             let state = EditState(doc: doc)
             state.beginBlock(row: 0, cell: 1)
             state.extendBlock(row: 1, cell: 4)
@@ -1542,6 +1721,16 @@ struct TestEditMac {
             MacTest.expectEq(line(doc, 1), "aef", "marker trailing row 1")
         }
 
+        withDoc("abcdef\nabcdef") { doc in
+            let state = EditState(doc: doc)
+            state.beginBlock(row: 0, cell: 1)
+            state.extendBlock(row: 1, cell: 4)
+            MacTest.expect(state.pasteText("X\n", column: false),
+                           "plain block paste strips the trailing EOL")
+            MacTest.expectEq(line(doc, 0), "aXef", "plain trailing row 0")
+            MacTest.expectEq(line(doc, 1), "aXef", "plain trailing row 1")
+        }
+
         withDoc("ab") { doc in
             let state = EditState(doc: doc)
             state.setVspace(true)
@@ -1570,6 +1759,30 @@ struct TestEditMac {
             MacTest.expect(!state.pasteText("", column: true),
                            "empty column clip is a no-op")
             MacTest.expectEq(line(doc, 0), "ab", "empty column clip text")
+        }
+
+        withDoc("ab\ncd") { doc in
+            let dirty = DocumentDirty()
+            let a = EditState(doc: doc, dirtyState: dirty)
+            let b = EditState(doc: doc, dirtyState: dirty)
+            a.onEdit = { ei in b.applyForeignEdit(ei.pointee) }
+            b.click(row: 1, cell: 2)
+            a.click(row: 0, cell: 1)
+            MacTest.expect(a.pasteText("X\nY", column: true),
+                           "sibling column paste")
+            MacTest.expectEq(b.view.caret_row, Int32(1),
+                             "sibling column caret row")
+            MacTest.expectEq(b.view.caret_col, Int32(3),
+                             "sibling column caret col")
+        }
+
+        withDoc("ab\ncd") { doc in
+            let state = wrapState(doc)
+            state.click(row: 0, cell: 1)
+            MacTest.expect(state.pasteText("X\nY", column: true),
+                           "column paste under wrap")
+            MacTest.expectEq(line(doc, 0), "aXb", "wrap column row 0")
+            MacTest.expectEq(line(doc, 1), "cYd", "wrap column row 1")
         }
     }
 
@@ -1605,6 +1818,20 @@ struct TestEditMac {
             MacTest.expect(state.isBlockAxis, "axis undo restores the axis")
         }
 
+        withDoc("abc\ndef\nghi") { doc in
+            let state = EditState(doc: doc)
+            state.click(row: 2, cell: 1)
+            state.blockMove(.lineUp)
+            state.blockMove(.lineUp)
+            MacTest.expect(state.insertText("X"), "axis anchor typing")
+            MacTest.expect(state.blockMove(.lineDown),
+                           "axis anchor moves back")
+            MacTest.expectEq(state.view.blk_r0, Int32(1),
+                             "axis keeps the original anchor row top")
+            MacTest.expectEq(state.view.blk_r1, Int32(2),
+                             "axis keeps the original anchor row bottom")
+        }
+
         withDoc("abc\nd") { doc in
             let state = EditState(doc: doc)
             state.setVspace(true)
@@ -1637,6 +1864,24 @@ struct TestEditMac {
             MacTest.expect(state.isBlockAxis, "axis enter undo restores the axis")
         }
 
+        withDoc("abc\ndef") { doc in
+            let state = EditState(doc: doc)
+            state.beginBlock(row: 0, cell: 1)
+            state.extendBlock(row: 1, cell: 3)
+            MacTest.expect(state.blockEnd(), "rectangle End")
+            MacTest.expectEq(state.view.blk_c0, Int32(3),
+                             "rectangle End cell")
+            MacTest.expectEq(state.view.blk_c1, Int32(3),
+                             "rectangle End width")
+            MacTest.expect(state.isBlockAxis,
+                           "rectangle End becomes an axis")
+            MacTest.expect(state.blockHome(), "rectangle Home")
+            MacTest.expectEq(state.view.blk_c0, Int32(0),
+                             "rectangle Home cell")
+            MacTest.expect(state.isBlockAxis,
+                           "rectangle Home stays an axis")
+        }
+
         withDoc("abc\nde\nfghi") { doc in
             let state = EditState(doc: doc)
             state.beginBlock(row: 0, cell: 1)
@@ -1661,6 +1906,28 @@ struct TestEditMac {
             MacTest.expectEq(state.view.blk_c0, Int32(2),
                              "axis paste keeps the axis")
             MacTest.expect(state.isBlockAxis, "axis paste stays zero width")
+            MacTest.expect(state.undo(), "axis paste undo")
+            MacTest.expectEq(line(doc, 0), "abc", "axis paste undo row 0")
+            MacTest.expect(state.isBlockAxis, "axis paste undo restores the axis")
+
+            MacTest.expect(state.pasteText("Z", column: true),
+                           "axis paste N==1")
+            MacTest.expectEq(line(doc, 0), "aZbc", "axis paste N==1 row 0")
+            MacTest.expectEq(line(doc, 1), "dZef", "axis paste N==1 row 1")
+            MacTest.expect(state.isBlockAxis,
+                           "axis paste N==1 keeps the axis")
+        }
+
+        withDoc("abc\ndef") { doc in
+            let state = EditState(doc: doc)
+            state.beginBlock(row: 0, cell: 1)
+            state.extendBlock(row: 1, cell: 1)
+            MacTest.expect(state.pasteText("X\nYY", column: true),
+                           "axis paste ragged widths")
+            MacTest.expectEq(line(doc, 0), "aXbc", "ragged axis row 0")
+            MacTest.expectEq(line(doc, 1), "dYYef", "ragged axis row 1")
+            MacTest.expect(!state.hasSelection,
+                           "ragged axis widths collapse the axis")
         }
 
         withDoc("abc\ndef") { doc in
@@ -1680,6 +1947,10 @@ struct TestEditMac {
             MacTest.expectEq(state.view.caret_row, Int32(5),
                              "axis duplicate caret row")
             MacTest.expect(!state.hasSelection, "axis duplicate collapses")
+            MacTest.expect(state.undo(), "axis duplicate undo")
+            MacTest.expectEq(doc.pointee.line_count, 2,
+                             "axis duplicate undo rows")
+            MacTest.expect(state.isBlockAxis, "axis duplicate undo restores the axis")
         }
 
         withDoc("abc\ndef") { doc in
@@ -1704,6 +1975,10 @@ struct TestEditMac {
             MacTest.expectEq(state.view.blk_c0, Int32(1),
                              "axis backspace moves the cell")
             MacTest.expect(state.isBlockAxis, "axis backspace keeps the axis")
+            MacTest.expect(state.undo(), "axis backspace undo")
+            MacTest.expectEq(line(doc, 0), "abcd", "axis backspace undo row 0")
+            MacTest.expectEq(state.view.blk_c0, Int32(2),
+                             "axis backspace undo cell")
         }
 
         withDoc("abcd\nefgh") { doc in
@@ -1716,6 +1991,10 @@ struct TestEditMac {
             MacTest.expectEq(state.view.blk_c0, Int32(1),
                              "axis delete keeps the cell")
             MacTest.expect(state.isBlockAxis, "axis delete keeps the axis")
+            MacTest.expect(state.undo(), "axis delete undo")
+            MacTest.expectEq(line(doc, 0), "abcd", "axis delete undo row 0")
+            MacTest.expectEq(state.view.blk_c0, Int32(1),
+                             "axis delete undo cell")
         }
 
         withDoc("abc\ndef\nghi") { doc in
@@ -1729,6 +2008,16 @@ struct TestEditMac {
                              "axis backspace joined text")
             MacTest.expect(!state.hasSelection,
                            "axis backspace join collapses the axis")
+            MacTest.expectEq(state.view.caret_row, Int32(0),
+                             "axis backspace join caret row")
+            MacTest.expectEq(state.view.caret_col, Int32(6),
+                             "axis backspace join caret col")
+            MacTest.expect(state.undo(), "axis backspace join undo")
+            MacTest.expectEq(doc.pointee.line_count, 3,
+                             "axis backspace join undo rows")
+            MacTest.expectEq(line(doc, 0), "abc", "axis join undo row 0")
+            MacTest.expect(state.isBlockAxis,
+                           "axis backspace join undo restores the axis")
         }
 
         withDoc("abc\ndef\nghi") { doc in
@@ -1742,6 +2031,31 @@ struct TestEditMac {
                              "axis delete joined text")
             MacTest.expect(!state.hasSelection,
                            "axis delete join collapses the axis")
+            MacTest.expectEq(state.view.caret_row, Int32(0),
+                             "axis delete join caret row")
+            MacTest.expectEq(state.view.caret_col, Int32(9),
+                             "axis delete join caret col")
+            MacTest.expect(state.undo(), "axis delete join undo")
+            MacTest.expectEq(doc.pointee.line_count, 3,
+                             "axis delete join undo rows")
+            MacTest.expectEq(line(doc, 0), "abc", "axis delete undo row 0")
+            MacTest.expect(state.isBlockAxis,
+                           "axis delete join undo restores the axis")
+        }
+
+        withDoc("abcd\nef\nghij") { doc in
+            let state = EditState(doc: doc)
+            state.beginBlock(row: 0, cell: 3)
+            state.extendBlock(row: 2, cell: 3)
+            MacTest.expect(state.deleteForward(), "axis delete mixed rows")
+            MacTest.expectEq(doc.pointee.line_count, 2,
+                             "axis delete mixed keeps two rows")
+            MacTest.expectEq(line(doc, 0), "abc",
+                             "axis delete mixed short rows")
+            MacTest.expectEq(line(doc, 1), "efghi",
+                             "axis delete mixed long rows")
+            MacTest.expect(!state.hasSelection,
+                           "axis delete mixed collapses the axis")
         }
     }
 }

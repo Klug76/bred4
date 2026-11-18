@@ -560,7 +560,8 @@ final class EditView: NSView, NSMenuItemValidation {
             maxH = max(0, state.wrapWidthCells - vp.cells)
         } else {
             var maxCells = Int(doc?.pointee.max_cells ?? 0)
-            if state.view.vspace && state.view.caret_cell >= 0 {
+            if (state.view.vspace || state.view.sel_mode == BRD_SEL_BLOCK)
+                && state.view.caret_cell >= 0 {
                 maxCells = max(maxCells, Int(state.view.caret_cell) + 1)
             }
             maxH = EditGeometry.maxScrollH(maxCells: maxCells,
@@ -595,6 +596,19 @@ final class EditView: NSView, NSMenuItemValidation {
         startScanTimer()
         needsDisplay = true
         return fontSize
+    }
+
+    /* Virtual-space policy is per pane; a toggle can clamp a virtual
+     * caret, so scroll and status are settled immediately. */
+    func setVirtualSpace(_ on: Bool) {
+        guard let state = state, state.vspaceEnabled != on else { return }
+        state.setVspace(on)
+        let vp = viewport()
+        state.finishCaret(rows: vp.rows, cells: vp.cells)
+        pullScrollFromState()
+        updateStatus()
+        startScanTimer()
+        needsDisplay = true
     }
 
     func setShowLineNumbers(_ on: Bool) {
@@ -890,25 +904,33 @@ final class EditView: NSView, NSMenuItemValidation {
                            visibleCells: vp.cells)
             }
         case NSHomeFunctionKey:
-            if state.isBlockAxis {
-                state.axisHome()
+            if state.hasBlockSelection {
+                state.blockHome()
             } else {
                 state.move(.lineStart, extend: extend, visibleRows: vp.rows,
                            visibleCells: vp.cells)
             }
         case NSEndFunctionKey:
-            if state.isBlockAxis {
-                state.axisEnd()
+            if state.hasBlockSelection {
+                state.blockEnd()
             } else {
                 state.move(.lineEnd, extend: extend, visibleRows: vp.rows,
                            visibleCells: vp.cells)
             }
         case NSPageUpFunctionKey:
-            state.move(.pageUp, extend: extend, visibleRows: vp.rows,
-                       visibleCells: vp.cells)
+            if flags.contains(.option) && extend {
+                state.blockPage(up: true, rows: vp.rows)
+            } else {
+                state.move(.pageUp, extend: extend, visibleRows: vp.rows,
+                           visibleCells: vp.cells)
+            }
         case NSPageDownFunctionKey:
-            state.move(.pageDown, extend: extend, visibleRows: vp.rows,
-                       visibleCells: vp.cells)
+            if flags.contains(.option) && extend {
+                state.blockPage(up: false, rows: vp.rows)
+            } else {
+                state.move(.pageDown, extend: extend, visibleRows: vp.rows,
+                           visibleCells: vp.cells)
+            }
         default:
             return false
         }
@@ -1009,12 +1031,17 @@ final class EditView: NSView, NSMenuItemValidation {
         guard let state = state,
               let text = pb.string(forType: .string) else { return false }
         var column = false
-        if !forcePlain, let json = pb.string(forType: Self.vscodeType),
-           let data = json.data(using: .utf8),
-           let obj = try? JSONSerialization.jsonObject(with: data)
-               as? [String: Any],
-           obj["isBlock"] as? Bool == true {
-            column = true
+        if !forcePlain {
+            let json = pb.string(forType: Self.vscodeType)
+                ?? pb.data(forType: Self.vscodeType).flatMap {
+                    String(data: $0, encoding: .utf8)
+                }
+            if let json = json, let data = json.data(using: .utf8),
+               let obj = try? JSONSerialization.jsonObject(with: data)
+                   as? [String: Any],
+               obj["isBlock"] as? Bool == true {
+                column = true
+            }
         }
         return state.pasteText(text, column: column, forceFull: forcePlain)
     }
