@@ -84,3 +84,12 @@
 **Ловушки по факту сборки.** Заголовкам швов нужны `extern "C"` guards (LNK2019: C-код искал undecorated, C++ экспортировал mangled) — как и предупреждал handoff по win_dlg_system. `win_prefs_theme_effective` из win_prefs.c разваливал линковку ~15 тестов — перенесён в header inline. Светлая тема — `DarkModeType::classic` (3), не `light` (0): при light `isEnabled()` true и dmlib продолжает перехватывать `WM_CTLCOLOR*`; при classic — гарантированный pass-through. Подклассы dmlib guard-ятся `isEnabled()`, поэтому dark→light без снятия subclass безопасно (совпадает с пробой).
 
 **Проверка.** `build.bat Debug` — чисто; `test.bat fast` 51/51; `gate.bat` — Debug 52/52 + perf 3/3; `dumpbin /imports` по `bred4.exe` — только Vista+ (dwmapi/shlwapi/advapi32), Win10-only статических импортов нет. Ручная приёмка (Auto/Light/Dark, live-переключение, смена темы Windows) — за автором, приложение не запускалось. Остаток: иконки тулбара (решение по скриншоту), HC+Dark, Win7-VM.
+## 2026-11-19 — Фикс: фон диалогов в тёмной теме
+
+**Симптом.** Settings в тёмной теме: title bar и контролы тёмные (чекбоксы/кнопки/листбокс — owner-draw dmlib), но фон самого диалога и страниц белый; подписи static — чёрные на белом, подписи чекбоксов — светло-серые (цвет 212 из тёмной палитры) на белом — выцветшие.
+
+**Механика.** `WM_ERASEBKGND` диалога красится кистью класса `#32770` (светлая) — `setDarkWndNotifySafeEx` её не перекрывает (erase-bg-подкласс dmlib — отдельный вызов, в пробе ставился только на главное окно). `WM_CTLCOLOR*` от контролов внутри дочерних страниц (`CreateDialogParamW` → `#32770` child) отвечает менеджер диалога страницы кистью фона страницы и **не всплывает** до `hdlg`, где стоит ctlcolor-подкласс dmlib, — поэтому single-level диалоги в пробе темнели, а наши страницы оставались светлыми.
+
+**Решение.** В `win_dark_theme_window` (dark-ветка): `setWindowEraseBgSubclass(wnd)` на сам диалог + `EnumChildWindows`: каждой вложенной `#32770` — `setWindowEraseBgSubclass` (фон) и `setWindowCtlColorSubclass` (static/ectl-цвета на непосредственном родителе, без расчёта на всплытие). Класс `#32770` ловится `GetClassNameW`; в classic оба подкласса pass-through, светлая тема не меняется.
+
+**Проверка.** `build.bat Debug` чисто; `test.bat fast` 51/51. Ручная перепроверка Settings/Goto в dark и live-переключение — за автором (приложение агентом не запускалось).
