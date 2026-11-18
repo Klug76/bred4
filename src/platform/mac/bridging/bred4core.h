@@ -15,6 +15,9 @@
 #include "core/brd_mru.h"
 #include "core/brd_ini.h"
 #include "core/brd_deriv.h"
+#include "core/lex/brd_lang.h"
+#include "core/lex/brd_lex.h"
+#include "core/diag/brd_diag.h"
 #include "platform/win32/render/win_edit_glyphs.h"
 
 /* tests/posix_vmem.c — mmap-backed VMemOps until the production mac_vmem lands */

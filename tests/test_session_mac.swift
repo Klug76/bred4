@@ -21,6 +21,7 @@ struct TestSessionMac {
         testCloseIdempotent(dir)
         testMruStore(dir)
         testSettingsStore(dir)
+        testLanguagePolicy(dir)
         MacTest.finish()
     }
 
@@ -332,6 +333,28 @@ struct TestSessionMac {
         MacTest.expect(!reloaded.vspace(forPath: "/tmp/a.c"),
                        "vspace C resolves the override")
 
+        reloaded.setSyntax(Int32(BRD_LANG_JSON.rawValue), forExtension: "json")
+        reloaded.setDiag(2, forExtension: "json")
+        reloaded.update {
+            $0.syntaxEnabled = false
+            $0.diagTips = false
+        }
+        guard let syntaxReloaded = SettingsStore(fileURL: file) else {
+            MacTest.expect(false, "syntax settings reload")
+            return
+        }
+        MacTest.expectEq(syntaxReloaded.syntaxValue(forExtension: "json"),
+                         Int32(BRD_LANG_JSON.rawValue),
+                         "syntax override persisted")
+        MacTest.expectEq(syntaxReloaded.diagValue(forExtension: "json"),
+                         Int32(2), "diagnostics override persisted")
+        MacTest.expect(!syntaxReloaded.values.syntaxEnabled,
+                       "syntax master persisted")
+        MacTest.expect(!syntaxReloaded.values.diagTips,
+                       "diag tips persisted")
+        MacTest.expect(syntaxReloaded.values.diagnosticsEnabled,
+                       "diagnostics master stays on")
+
         reloaded.update {
             $0.fontPt = 100
             $0.theme = 9
@@ -347,6 +370,76 @@ struct TestSessionMac {
         }
         MacTest.expectEq(defaults.values.fontPt, Int32(13),
                          "broken settings fall back to defaults")
+    }
+
+    private static func scanDiagnostics(_ session: MacSession) {
+        guard let doc = session.doc else { return }
+        var steps = 0
+        while brd_diag_pending(doc) && steps < 1000 {
+            _ = brd_diag_scan_step(doc, 65536)
+            steps += 1
+        }
+    }
+
+    private static func testLanguagePolicy(_ dir: URL) {
+        let broken = url(dir, "broken.json")
+        MacTest.expect(write(Array("{\"a\": }".utf8), to: broken),
+                       "json fixture")
+        guard let session = MacSession.open(path: broken.path) else {
+            MacTest.expect(false, "json open")
+            return
+        }
+        defer { session.close() }
+        MacTest.expectEq(session.language, BRD_LANG_JSON,
+                         "json language detected")
+        scanDiagnostics(session)
+        MacTest.expect(session.diagCount > 0, "json diagnostics published")
+        MacTest.expect(!session.diagTruncated, "diagnostics not truncated")
+
+        session.applyPolicies(syntaxEnabled: false, syntaxOverride: nil,
+                              diagEnabled: true, diagOverride: nil)
+        MacTest.expectEq(session.language, BRD_LANG_NONE,
+                         "syntax master disables highlighting")
+        MacTest.expectEq(session.diagCount, 0,
+                         "diagnostics follow the effective language")
+        session.applyPolicies(syntaxEnabled: true,
+                              syntaxOverride: Int32(BRD_LANG_JSON.rawValue),
+                              diagEnabled: true, diagOverride: 2)
+        MacTest.expectEq(session.language, BRD_LANG_JSON,
+                         "manual syntax override")
+        scanDiagnostics(session)
+        MacTest.expectEq(session.diagCount, 0,
+                         "per-type diagnostics off detaches the validator")
+        session.applyPolicies(syntaxEnabled: true, syntaxOverride: 0,
+                              diagEnabled: true, diagOverride: nil)
+        MacTest.expectEq(session.language, BRD_LANG_NONE,
+                         "per-type off disables highlighting")
+
+        let sniff = url(dir, "script.txt")
+        MacTest.expect(write(Array("#!/usr/bin/env python\nprint(1)\n".utf8),
+                             to: sniff), "sniff fixture")
+        guard let sniffed = MacSession.open(path: sniff.path) else {
+            MacTest.expect(false, "sniff open")
+            return
+        }
+        defer { sniffed.close() }
+        MacTest.expectEq(sniffed.language, BRD_LANG_PYTHON,
+                         "first line selects the language")
+
+        let plain = url(dir, "payload.txt")
+        MacTest.expect(write(Array("hello\n".utf8), to: plain),
+                       "save-as fixture")
+        guard let saveAs = MacSession.open(path: plain.path) else {
+            MacTest.expect(false, "save-as open")
+            return
+        }
+        defer { saveAs.close() }
+        MacTest.expectEq(saveAs.language, BRD_LANG_NONE,
+                         "plain text stays plain")
+        let target = url(dir, "payload.json")
+        MacTest.expect(saveAs.save(to: target.path) != nil, "save as json")
+        MacTest.expectEq(saveAs.language, BRD_LANG_JSON,
+                         "save as re-detects the language")
     }
 
     private static func testCloseIdempotent(_ dir: URL) {

@@ -9,6 +9,7 @@ import Foundation
 struct RowDisplayData {
     struct Cluster {
         var byteOff: UInt32
+        var byteLen: UInt32 = 0
         var firstCell: UInt32
         var cells: UInt16
         var u16Off: UInt32
@@ -27,6 +28,11 @@ struct RowDisplayData {
  * gutter, the row clip and the EOL markers need. Without wrap one row is
  * one logical line; with wrap several rows share a line and only the
  * first carries the number. */
+struct DiagMark {
+    var cell0: Int
+    var cell1: Int
+}
+
 struct PaintRow {
     var screenRow: Int
     var line: Int
@@ -35,6 +41,9 @@ struct PaintRow {
     var eolMarks: [UInt32] = []
     var clipEndCell: UInt32 = .max
     var data: RowDisplayData
+    var styles: [UInt8] = []
+    var diags: [DiagMark] = []
+    var hasDiag = false
 }
 
 enum RowSource {
@@ -43,11 +52,18 @@ enum RowSource {
 
     static func fetch(doc: UnsafeMutablePointer<BrdDoc>, row: Int,
                       firstCell: UInt32, spanCells: UInt32,
-                      showInvis: Bool = false) -> RowDisplayData? {
+                      showInvis: Bool = false,
+                      seedCell: UInt32? = nil,
+                      seedByte: UInt32? = nil) -> RowDisplayData? {
         let tabSize = Int32(doc.pointee.tab_size)
-        guard let deriv = brd_grid_ensure_map(doc, Int32(row), firstCell, spanCells) else {
-            return nil
+        let deriv: UnsafeMutablePointer<BrdDeriv>?
+        if let seedCell = seedCell, let seedByte = seedByte {
+            deriv = brd_grid_ensure_map_seeded(doc, Int32(row), firstCell,
+                                               spanCells, seedCell, seedByte)
+        } else {
+            deriv = brd_grid_ensure_map(doc, Int32(row), firstCell, spanCells)
         }
+        guard let deriv = deriv else { return nil }
         var off: UInt32 = 0
         var len: UInt32 = 0
         brd_grid_slice(deriv, firstCell, spanCells, sliceMargin, &off, &len)
@@ -81,10 +97,12 @@ enum RowSource {
         out.u16.reserveCapacity(Int(count * 2))
         for i in 0..<Int(count) {
             let c = cls[i]
-            let mapCell = mapEntry(deriv: deriv, byteOff: c.byte_off)
+            let absOff = off + c.byte_off
+            let mapCell = mapEntry(deriv: deriv, byteOff: absOff)
             out.u16.append(contentsOf: u16[Int(c.u16_off)..<Int(c.u16_off + UInt32(c.u16_len))])
             var cluster = RowDisplayData.Cluster(
-                byteOff: c.byte_off,
+                byteOff: absOff,
+                byteLen: mapCell?.byte_len ?? 0,
                 firstCell: mapCell?.first_cell ?? sliceFirstCell,
                 cells: mapCell?.cells ?? 1,
                 u16Off: c.u16_off,

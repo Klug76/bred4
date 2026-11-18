@@ -1,0 +1,166 @@
+import Bred4Core
+import AppKit
+
+/* Settings page (M9.5c): the two master switches plus the syntax and
+ * diagnostics policy for one file type. Every change is written through
+ * SettingsStore immediately and the controller reapplies it to the open
+ * session. */
+final class SettingsWindowController: NSWindowController {
+    private let settings: SettingsStore
+    var onChange: (() -> Void)?
+
+    private let syntaxBox = NSButton(
+        checkboxWithTitle: "Syntax highlighting", target: nil, action: nil)
+    private let diagBox = NSButton(
+        checkboxWithTitle: "Structural diagnostics", target: nil, action: nil)
+    private let tipsBox = NSButton(
+        checkboxWithTitle: "Error tooltips", target: nil, action: nil)
+    private let extField = NSTextField(string: "")
+    private let syntaxPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let diagPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+    private var ext = "txt"
+
+    init(settings: SettingsStore) {
+        self.settings = settings
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 520, height: 240),
+            styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        window.title = "Settings"
+        window.isReleasedWhenClosed = false
+        super.init(window: window)
+        build()
+    }
+
+    required init?(coder: NSCoder) { fatalError("not supported") }
+
+    func show(forPath path: String?) {
+        ext = SettingsStore.extensionKey(forPath: path)
+        let values = settings.values
+        syntaxBox.state = values.syntaxEnabled ? .on : .off
+        diagBox.state = values.diagnosticsEnabled ? .on : .off
+        tipsBox.state = values.diagTips ? .on : .off
+        loadOverrides()
+        window?.makeKeyAndOrderFront(nil)
+    }
+
+    private func loadOverrides() {
+        extField.stringValue = ext
+        if let value = settings.syntaxValue(forExtension: ext) {
+            syntaxPopup.selectItem(withTag: Int(value))
+        } else {
+            syntaxPopup.selectItem(withTag: -1)
+        }
+        diagPopup.selectItem(withTag: Int(settings.diagValue(forExtension: ext)))
+    }
+
+    private func build() {
+        guard let window = window, let content = window.contentView else {
+            return
+        }
+        syntaxPopup.addItem(withTitle: "Auto")
+        syntaxPopup.lastItem?.tag = -1
+        syntaxPopup.addItem(withTitle: "Off")
+        syntaxPopup.lastItem?.tag = 0
+        for raw in 1..<Int(BRD_LANG_COUNT.rawValue) {
+            let lang = BrdLang(UInt32(raw))
+            syntaxPopup.addItem(
+                withTitle: String(cString: brd_lang_display_name(lang)))
+            syntaxPopup.lastItem?.tag = raw
+        }
+        diagPopup.addItem(withTitle: "Default")
+        diagPopup.lastItem?.tag = 0
+        diagPopup.addItem(withTitle: "On")
+        diagPopup.lastItem?.tag = 1
+        diagPopup.addItem(withTitle: "Off")
+        diagPopup.lastItem?.tag = 2
+
+        syntaxBox.target = self
+        syntaxBox.action = #selector(masterChanged)
+        diagBox.target = self
+        diagBox.action = #selector(masterChanged)
+        tipsBox.target = self
+        tipsBox.action = #selector(masterChanged)
+
+        let apply = NSButton(title: "Apply", target: self,
+                             action: #selector(applyOverride))
+        let remove = NSButton(title: "Remove", target: self,
+                              action: #selector(removeOverride))
+        let columns = NSStackView(views: [
+            NSTextField(labelWithString: "File type:"), extField,
+            NSTextField(labelWithString: "Syntax:"), syntaxPopup,
+            NSTextField(labelWithString: "Diagnostics:"), diagPopup,
+            apply, remove,
+        ])
+        columns.orientation = .horizontal
+        columns.spacing = 6
+        columns.alignment = .centerY
+        extField.widthAnchor.constraint(equalToConstant: 64).isActive = true
+
+        let stack = NSStackView(views: [
+            NSStackView(views: [syntaxBox]),
+            NSStackView(views: [diagBox]),
+            NSStackView(views: [tipsBox]),
+            NSBox.separator(),
+            columns,
+            NSTextField(labelWithString:
+                "The overrides apply to files with the extension above; "
+                + "Apply writes them, Remove restores Auto/Default."),
+        ])
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 10
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        content.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: content.leadingAnchor,
+                                           constant: 16),
+            stack.trailingAnchor.constraint(equalTo: content.trailingAnchor,
+                                            constant: -16),
+            stack.topAnchor.constraint(equalTo: content.topAnchor, constant: 16),
+        ])
+    }
+
+    @objc private func masterChanged() {
+        settings.update {
+            $0.syntaxEnabled = syntaxBox.state == .on
+            $0.diagnosticsEnabled = diagBox.state == .on
+            $0.diagTips = tipsBox.state == .on
+        }
+        onChange?()
+    }
+
+    private func enteredExtension() -> String? {
+        var name = extField.stringValue.trimmingCharacters(in: .whitespaces)
+            .lowercased()
+        if name.hasPrefix(".") { name.removeFirst() }
+        return name.isEmpty ? nil : name
+    }
+
+    @objc private func applyOverride() {
+        guard let name = enteredExtension() else { return }
+        ext = name
+        let syntax = syntaxPopup.selectedTag()
+        settings.setSyntax(syntax < 0 ? nil : Int32(syntax),
+                           forExtension: ext)
+        settings.setDiag(Int32(diagPopup.selectedTag()), forExtension: ext)
+        loadOverrides()
+        onChange?()
+    }
+
+    @objc private func removeOverride() {
+        guard let name = enteredExtension() else { return }
+        ext = name
+        settings.setSyntax(nil, forExtension: ext)
+        settings.setDiag(0, forExtension: ext)
+        loadOverrides()
+        onChange?()
+    }
+}
+
+private extension NSBox {
+    static func separator() -> NSBox {
+        let box = NSBox()
+        box.boxType = .separator
+        return box
+    }
+}

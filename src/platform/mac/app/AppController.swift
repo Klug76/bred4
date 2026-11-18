@@ -24,6 +24,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
     private var session: MacSession?
     private let mru: MruStore? = MruStore()
     private let settings: SettingsStore? = SettingsStore()
+    private var settingsWindow: SettingsWindowController?
     private var recentMenu: NSMenu?
     private var statusBar: StatusBarView?
 
@@ -47,6 +48,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         if session == nil { session = MacSession.untitled() }
         guard let session = session else { return }
         self.session = session
+        applyLanguagePolicies(to: session)
 
         let values = settings?.values ?? MacSettings()
         applyAppearance()
@@ -205,6 +207,44 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
     @objc func clearRecent(_ sender: Any?) {
         mru?.clear()
         rebuildRecentMenu()
+    }
+
+    /* The session's language policy: master switches plus the per-file-type
+     * overrides, applied to every open pane. */
+    private func applyLanguagePolicies(to session: MacSession) {
+        let values = settings?.values ?? MacSettings()
+        session.applyPolicies(
+            syntaxEnabled: values.syntaxEnabled,
+            syntaxOverride: settings?.syntaxValue(forPath: session.path),
+            diagEnabled: values.diagnosticsEnabled,
+            diagOverride: settings?.diagValue(forPath: session.path))
+        for pane in panes {
+            pane.diagTipsEnabled = values.diagTips
+            pane.documentDidChange()
+        }
+    }
+
+    @objc func selectSyntax(_ sender: NSMenuItem) {
+        guard let session = session else { return }
+        let tag = Int32(sender.tag)
+        settings?.setSyntax(tag < 0 ? nil : tag, forPath: session.path)
+        applyLanguagePolicies(to: session)
+    }
+
+    @objc func openSettings(_ sender: Any?) {
+        guard let settings = settings else { return }
+        if settingsWindow == nil {
+            let controller = SettingsWindowController(settings: settings)
+            controller.onChange = { [weak self] in self?.settingsChanged() }
+            settingsWindow = controller
+        }
+        settingsWindow?.show(forPath: session?.path)
+    }
+
+    private func settingsChanged() {
+        guard let session = session else { return }
+        applyLanguagePolicies(to: session)
+        activePane?.needsDisplay = true
     }
 
     /* MARK: - View actions */
@@ -369,6 +409,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
             return false
         }
         for pane in panes { pane.state?.noteSaved() }
+        applyLanguagePolicies(to: session)
         let vspace = settings?.vspace(forPath: session.path) ?? false
         for pane in panes { pane.setVirtualSpace(vspace) }
         updateTitle()
@@ -621,6 +662,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         }
         session?.close()
         session = fresh
+        applyLanguagePolicies(to: fresh)
 
         let invis = settings?.values.invisibles ?? false
         let cross = settings?.values.crosshair ?? false
@@ -676,6 +718,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
     /* MARK: - Panes */
 
     private func wirePane(_ pane: EditView) {
+        pane.diagTipsEnabled = settings?.values.diagTips ?? true
         pane.onStatusChanged = { [weak self, weak pane] info in
             guard let self = self, let pane = pane,
                   self.activePane === pane else { return }
@@ -705,6 +748,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
      * and wrap layout map through the same edit record, then it repaints. */
     private func paneEdited(_ pane: EditView,
                             ei: UnsafePointer<BrdEditInfo>) {
+        pane.documentDidChange()
         for other in panes where other !== pane {
             other.state?.applyForeignEdit(ei.pointee)
             other.refreshAfterForeignEdit()
@@ -791,6 +835,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
             item.state = panes.count > 1 ? .on : .off
         } else if item.action == #selector(selectAppearance(_:)) {
             item.state = (settings?.values.theme ?? 0) == Int32(item.tag) ? .on : .off
+        } else if item.action == #selector(selectSyntax(_:)) {
+            let value = settings?.syntaxValue(forPath: session?.path)
+            if item.tag < 0 {
+                item.state = value == nil ? .on : .off
+            } else {
+                item.state = (value ?? -2) == Int32(item.tag) ? .on : .off
+            }
         } else if item.action == #selector(zoomIn(_:)) {
             return (view?.fontSize ?? 13) < 72
         } else if item.action == #selector(zoomOut(_:)) {
@@ -859,6 +910,33 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
                                       keyEquivalent: "")
         virtualSpace.target = self
         viewMenu.addItem(virtualSpace)
+        let syntaxItem = NSMenuItem(title: "Syntax", action: nil,
+                                    keyEquivalent: "")
+        let syntaxMenu = NSMenu(title: "Syntax")
+        let syntaxAuto = NSMenuItem(title: "Auto",
+                                    action: #selector(selectSyntax(_:)),
+                                    keyEquivalent: "")
+        syntaxAuto.tag = -1
+        syntaxAuto.target = self
+        syntaxMenu.addItem(syntaxAuto)
+        let syntaxOff = NSMenuItem(title: "Off",
+                                   action: #selector(selectSyntax(_:)),
+                                   keyEquivalent: "")
+        syntaxOff.tag = 0
+        syntaxOff.target = self
+        syntaxMenu.addItem(syntaxOff)
+        syntaxMenu.addItem(.separator())
+        for raw in 1..<Int(BRD_LANG_COUNT.rawValue) {
+            let lang = BrdLang(UInt32(raw))
+            let item = NSMenuItem(
+                title: String(cString: brd_lang_display_name(lang)),
+                action: #selector(selectSyntax(_:)), keyEquivalent: "")
+            item.tag = raw
+            item.target = self
+            syntaxMenu.addItem(item)
+        }
+        syntaxItem.submenu = syntaxMenu
+        viewMenu.addItem(syntaxItem)
         let split = NSMenuItem(title: "Split",
                                action: #selector(toggleSplit(_:)),
                                keyEquivalent: "")
@@ -943,7 +1021,27 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         let replace = fileMenuItem("Replace…", #selector(showReplacePanel(_:)), "f")
         replace.keyEquivalentModifierMask = [.command, .option]
         editMenu.addItem(replace)
+        editMenu.addItem(.separator())
+        let f8 = String(UnicodeScalar(NSF8FunctionKey)!)
+        editMenu.addItem(NSMenuItem(
+            title: "Next Problem",
+            action: #selector(EditView.nextProblem(_:)), keyEquivalent: f8))
+        let prevProblem = NSMenuItem(
+            title: "Previous Problem",
+            action: #selector(EditView.previousProblem(_:)), keyEquivalent: f8)
+        prevProblem.keyEquivalentModifierMask = [.shift]
+        editMenu.addItem(prevProblem)
         editItem.submenu = editMenu
+
+        let toolsItem = NSMenuItem()
+        main.addItem(toolsItem)
+        let toolsMenu = NSMenu(title: "Tools")
+        let settingsItem = NSMenuItem(title: "Settings…",
+                                      action: #selector(openSettings(_:)),
+                                      keyEquivalent: ",")
+        settingsItem.target = self
+        toolsMenu.addItem(settingsItem)
+        toolsItem.submenu = toolsMenu
 
         NSApp.mainMenu = main
         rebuildRecentMenu()

@@ -15,6 +15,9 @@ struct TestRenderMac {
         testLoadSequence()
         testOverlayPainting()
         testWrapRendering()
+        testContinuationSlice()
+        testSyntaxStyles()
+        testDiagPainting()
         testEolMarks()
         dumpPNGIfRequested()
         MacTest.finish()
@@ -306,6 +309,170 @@ struct TestRenderMac {
     }
 
     /* Invisibles' EOL arrows sit in the cells after the last cluster. */
+    private static func withDoc(_ text: String,
+                                _ body: (UnsafeMutablePointer<BrdDoc>) -> Void) {
+        guard let pool = flo_pool_create(64, posix_vmem_ops()) else { return }
+        defer { flo_pool_destroy(pool) }
+        guard let doc = brd_doc_new(pool) else { return }
+        defer { brd_doc_close(doc) }
+        let bytes = Array(text.utf8)
+        guard !bytes.isEmpty else { return }
+        var ei = BrdEditInfo()
+        var nr: Int32 = 0
+        var nc: Int32 = 0
+        _ = bytes.withUnsafeBufferPointer {
+            brd_doc_insert_external_bytes(doc, 0, 0, $0.baseAddress,
+                                          UInt32($0.count), &ei, &nr, &nc)
+        }
+        body(doc)
+    }
+
+    /* A wrapped continuation row must keep line-absolute cluster cells:
+     * the slice starts four cells before the wrap break. */
+    private static func testContinuationSlice() {
+        withDoc(String(repeating: "M", count: 40)) { doc in
+            guard let wrap = brd_wrap_create() else { return }
+            defer { brd_wrap_destroy(wrap) }
+            _ = brd_wrap_reset(wrap, doc.pointee.line_count)
+            _ = brd_wrap_set_width(wrap, doc.pointee.line_count, 16)
+            brd_wrap_note_version(wrap, doc.pointee.content_version)
+            while true {
+                var done = false
+                guard brd_wrap_scan_step(wrap, doc, 64, 8192, &done) else {
+                    break
+                }
+                if done { break }
+            }
+            var wr = BrdWrapRow()
+            guard brd_wrap_visual_to_row(wrap, doc, 1, &wr) else {
+                MacTest.expect(false, "continuation row")
+                return
+            }
+            MacTest.expectEq(wr.start_cell, 16, "second visual row starts at 16")
+            guard let data = RowSource.fetch(
+                doc: doc, row: 0, firstCell: wr.start_cell,
+                spanCells: wr.end_cell - wr.start_cell) else {
+                MacTest.expect(false, "continuation slice")
+                return
+            }
+            MacTest.expectEq(Int(data.clusters.first?.firstCell ?? 0), 12,
+                             "slice starts at the margin cluster")
+            let cells = data.clusters.map { Int($0.firstCell) }
+            MacTest.expect(cells == cells.sorted(), "cluster cells ascend")
+            MacTest.expectEq(Set(cells).count, cells.count,
+                             "cluster cells are distinct")
+        }
+    }
+
+    /* Syntax spans colour whole clusters: a JSON key is STRING and a digit
+     * is NUMBER, and both survive the RowCache. */
+    private static func testSyntaxStyles() {
+        withDoc("{\"key\": 1}") { doc in
+            _ = brd_lex_attach(doc, BRD_LANG_JSON)
+            let cache = RowCache()
+            guard let row = cache.row(doc: doc, row: 0, firstCell: 0,
+                                      spanCells: 20, showInvis: false,
+                                      fontVersion: 0) else {
+                MacTest.expect(false, "syntax row")
+                return
+            }
+            MacTest.expect(row.styles.contains { $0 != 0 },
+                           "syntax styles applied")
+            func style(atByte byte: Int) -> UInt8? {
+                guard let i = row.data.clusters.firstIndex(where: {
+                    $0.byteOff == UInt32(byte)
+                }) else { return nil }
+                return row.styles[i]
+            }
+            MacTest.expectEq(style(atByte: 2),
+                             UInt8(BRD_LEX_K_TYPE.rawValue) + 1,
+                             "JSON key cluster is a type")
+            MacTest.expectEq(style(atByte: 8),
+                             UInt8(BRD_LEX_K_NUMBER.rawValue) + 1,
+                             "digit cluster is a number")
+        }
+    }
+
+    /* Diagnostics paint a red zigzag under the span and a marker in the
+     * gutter, both from the published span list. */
+    private static func testDiagPainting() {
+        withDoc("{\"a\": }") { doc in
+            _ = brd_diag_attach_limit(doc, BRD_DIAG_JSON,
+                                      BRD_DIAG_JSON_STRICT.rawValue, 100)
+            var steps = 0
+            while brd_diag_pending(doc) && steps < 1000 {
+                _ = brd_diag_scan_step(doc, 65536)
+                steps += 1
+            }
+            var spans: UnsafePointer<BrdDiagSpan>?
+            var count: UInt32 = 0
+            guard brd_diag_line_view(doc, 0, &spans, &count) > 0,
+                  let spans = spans else {
+                MacTest.expect(false, "diagnostics published")
+                return
+            }
+            let span = spans[0]
+            let c0 = Int(brd_grid_cell_of_col(doc, 0, span.start))
+            var c1 = Int(brd_grid_cell_of_col(doc, 0,
+                                              span.end > span.start
+                                                  ? span.end
+                                                  : span.start + 1))
+            if c1 <= c0 { c1 = c0 + 1 }
+            guard let data = RowSource.fetch(doc: doc, row: 0, firstCell: 0,
+                                             spanCells: 32) else {
+                MacTest.expect(false, "diag row")
+                return
+            }
+            var row = PaintRow(screenRow: 0, line: 0, isLineStart: true,
+                               endCell: 0, data: data)
+            row.diags = [DiagMark(cell0: c0, cell1: c1)]
+            row.hasDiag = true
+
+            let metrics = GridMetrics.make(size: 13, scale: 2)
+            let w = 500, h = 120
+            let pxH = CGFloat(h)
+            let gutter = EditGeometry.gutterWidth(lineCount: 1,
+                                                  metrics: metrics,
+                                                  showLineNumbers: true)
+            guard let ctx = CGContext(
+                data: nil, width: w, height: h, bitsPerComponent: 8,
+                bytesPerRow: 0,
+                space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+            else { return }
+            RowPainter.draw(ctx: ctx, metrics: metrics, hScroll: 0,
+                            rows: [row], theme: RowPainter.Theme(),
+                            viewPxW: CGFloat(w), viewPxH: pxH,
+                            gutter: gutter, visibleRows: 4, caretLine: 0)
+            guard let image = ctx.makeImage() else { return }
+            let rep = NSBitmapImageRep(cgImage: image)
+            func isRed(_ x: Int, _ y: Int) -> Bool {
+                guard x >= 0, x < w, y >= 0, y < h,
+                      let c = rep.colorAt(x: x, y: y)?
+                          .usingColorSpace(.sRGB) else { return false }
+                return c.redComponent > 0.5 && c.greenComponent < 0.5
+                    && c.blueComponent < 0.5
+            }
+            var zigzag = false
+            let x0 = Int(EditGeometry.textOrigin(gutter: gutter)
+                         + CGFloat(c0) * metrics.cellW) + 2
+            let yBase = Int(EditGeometry.padTop + metrics.lineH)
+            for dx in -1...2 {
+                for dy in -3...1 where isRed(x0 + dx, yBase + dy) {
+                    zigzag = true
+                }
+            }
+            MacTest.expect(zigzag, "diagnostic zigzag painted")
+            var marker = false
+            for x in 0..<10 {
+                for y in 0..<Int(metrics.lineH) where isRed(x, y) {
+                    marker = true
+                }
+            }
+            MacTest.expect(marker, "gutter diagnostic marker painted")
+        }
+    }
+
     private static func testEolMarks() {
         let metrics = GridMetrics.make(size: 13, scale: 2)
         let w = 300, h = 120

@@ -8,7 +8,7 @@ import Foundation
  * M9.2 scope: caret, typing over core primitives, mouse placement, stream
  * selection, undo/redo. Wrap, block selection, clipboard and the input
  * method client arrive in later stages. */
-final class EditView: NSView, NSMenuItemValidation {
+final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner {
     private(set) var session: MacSession?
     /* The pane owns its editing state; a split sibling has its own state
      * over the same document. */
@@ -27,7 +27,9 @@ final class EditView: NSView, NSMenuItemValidation {
     /* Find highlights: byte spans are mapped to visible rows per frame. */
     var findHighlights: [BrdFindMatch] = []
     var currentMatch: BrdFindMatch?
+    var diagTipsEnabled = true
     private var knownContentVersion: UInt32 = 0
+    private let rowCache = RowCache()
 
     private var doc: UnsafeMutablePointer<BrdDoc>? { session?.doc }
 
@@ -52,6 +54,12 @@ final class EditView: NSView, NSMenuItemValidation {
         metrics = GridMetrics.make(size: fontSize, scale: 2)
         super.init(frame: frame)
         wantsLayer = true
+        refreshToolTipRect()
+    }
+
+    private func refreshToolTipRect() {
+        removeAllToolTips()
+        addToolTip(bounds, owner: self, userData: nil)
     }
 
     required init?(coder: NSCoder) { fatalError("not supported") }
@@ -86,6 +94,7 @@ final class EditView: NSView, NSMenuItemValidation {
         vScrollF = 0
         let vp = viewport()
         knownContentVersion = session.doc?.pointee.content_version ?? 0
+        rowCache.clear()
         findHighlights = []
         currentMatch = nil
         self.state?.setWrap(wordWrap)
@@ -190,31 +199,44 @@ final class EditView: NSView, NSMenuItemValidation {
                     let marks = state.showInvisibles && isLast
                         ? eolMarks(doc: doc, row: line) : []
                     let span = max(1, wr.end_cell - wr.start_cell)
-                    let data = RowSource.fetch(doc: doc, row: line,
-                                               firstCell: wr.start_cell,
-                                               spanCells: span,
-                                               showInvis: state.showInvisibles)
+                    let visual = rowCache.row(
+                        doc: doc, row: line, firstCell: wr.start_cell,
+                        spanCells: span, showInvis: state.showInvisibles,
+                        fontVersion: fontVersion,
+                        seedCell: wr.start_cell, seedByte: wr.start_byte)
+                    let data = visual?.data
                         ?? RowDisplayData(row: line, u16: [], clusters: [])
+                    let diag = diagnostics(doc: doc, state: state, line: line,
+                                           byteFrom: wr.start_byte,
+                                           byteTo: wr.end_byte)
                     rows.append(PaintRow(
                         screenRow: v - first, line: line,
                         isLineStart: wr.row == 0,
                         endCell: wr.end_cell, eolMarks: marks,
-                        clipEndCell: wr.end_cell, data: data))
+                        clipEndCell: wr.end_cell, data: data,
+                        styles: visual?.styles ?? [], diags: diag.marks,
+                        hasDiag: diag.any))
                 }
             } else {
                 for row in first..<last {
-                    let data = RowSource.fetch(doc: doc, row: row,
-                                               firstCell: hScroll,
-                                               spanCells: UInt32(vp.cells + 2),
-                                               showInvis: state.showInvisibles)
+                    let visual = rowCache.row(
+                        doc: doc, row: row, firstCell: hScroll,
+                        spanCells: UInt32(vp.cells + 2),
+                        showInvis: state.showInvisibles,
+                        fontVersion: fontVersion)
+                    let data = visual?.data
                         ?? RowDisplayData(row: row, u16: [], clusters: [])
                     let marks = state.showInvisibles
                         ? eolMarks(doc: doc, row: row) : []
                     let endCell = marks.isEmpty ? 0
                         : brd_grid_line_cells(doc, Int32(row))
+                    let diag = diagnostics(doc: doc, state: state, line: row,
+                                           byteFrom: 0, byteTo: nil)
                     rows.append(PaintRow(screenRow: row - first, line: row,
                                          isLineStart: true, endCell: endCell,
-                                         eolMarks: marks, data: data))
+                                         eolMarks: marks, data: data,
+                                         styles: visual?.styles ?? [],
+                                         diags: diag.marks, hasDiag: diag.any))
                 }
             }
         }
@@ -535,6 +557,7 @@ final class EditView: NSView, NSMenuItemValidation {
 
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
+        refreshToolTipRect()
         applyScrollFloats()
     }
 
@@ -684,8 +707,20 @@ final class EditView: NSView, NSMenuItemValidation {
         let version = doc.pointee.content_version
         guard version != knownContentVersion else { return }
         knownContentVersion = version
+        rowCache.clear()
         findHighlights = []
         currentMatch = nil
+        startScanTimer()
+    }
+
+    /* Edit hook for the controller and afterCommand: the document head
+     * may have moved the language detector, and the scans and the row
+     * cache must follow the new version. */
+    func documentDidChange() {
+        syncHighlightsWithDocument()
+        startScanTimer()
+        updateStatus()
+        needsDisplay = true
     }
 
     private func startScanTimer() {
@@ -721,6 +756,45 @@ final class EditView: NSView, NSMenuItemValidation {
             }
             more = more || state.wrapScanPending
         }
+        let vp2 = viewport()
+        let lines = visibleLineRange(state, rows: vp2.rows)
+        brd_lex_pin_rows(doc, Int32(lines.0), Int32(lines.1))
+        let validBefore = brd_lex_valid_to(doc)
+        if brd_lex_scan_pending(doc) {
+            let target = validBefore < UInt32(lines.1 + 1)
+                ? Int32(lines.1 + max(1, vp2.rows)) : -1
+            let start = ProcessInfo.processInfo.systemUptime
+            while true {
+                let done = brd_lex_scan_to(doc, target, 32768)
+                if done || ProcessInfo.processInfo.systemUptime - start >= 0.002 {
+                    break
+                }
+            }
+            let repaired = brd_lex_republish_rows(doc, Int32(lines.0),
+                                                  Int32(lines.1), 128)
+            if brd_lex_valid_to(doc) != validBefore || repaired > 0 {
+                needsDisplay = true
+            }
+            more = more || brd_lex_scan_pending(doc)
+        } else {
+            brd_lex_pin_rows(doc, -1, -1)
+        }
+        if brd_diag_pending(doc) {
+            let gen = brd_diag_gen(doc)
+            let start = ProcessInfo.processInfo.systemUptime
+            while true {
+                _ = brd_diag_scan_step(doc, 32768)
+                if !brd_diag_pending(doc) { break }
+                if ProcessInfo.processInfo.systemUptime - start >= 0.002 {
+                    break
+                }
+            }
+            if brd_diag_gen(doc) != gen {
+                updateStatus()
+                needsDisplay = true
+            }
+            more = more || brd_diag_pending(doc)
+        }
         if doc.pointee.max_scan_active {
             let before = doc.pointee.max_cells
             let start = ProcessInfo.processInfo.systemUptime
@@ -745,6 +819,55 @@ final class EditView: NSView, NSMenuItemValidation {
     private func currentTheme() -> RowPainter.Theme {
         effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
             ? .dark() : RowPainter.Theme()
+    }
+
+    private var fontVersion: Int { Int(fontSize * 100) }
+
+    private func visibleLineRange(_ state: EditState, rows: Int)
+        -> (Int, Int) {
+        let first = max(0, Int(state.view.v_scroll))
+        if state.wrapEnabled {
+            guard let top = state.wrapRow(first) else { return (0, 0) }
+            var last = Int(top.line)
+            if rows > 1, let bottom = state.wrapRow(first + rows - 1) {
+                last = Int(bottom.line)
+            }
+            return (Int(top.line), max(Int(top.line), last))
+        }
+        let last = min(Int(state.lineCount) - 1, first + max(0, rows - 1))
+        return (first, max(first, last))
+    }
+
+    /* Published diagnostics of one logical line, clipped to a wrapped
+     * visual row. `any` keeps the gutter marker for errors that fall
+     * outside the row's byte window. */
+    private func diagnostics(doc: UnsafeMutablePointer<BrdDoc>,
+                             state: EditState, line: Int,
+                             byteFrom: UInt32, byteTo: UInt32?)
+        -> (marks: [DiagMark], any: Bool) {
+        var spans: UnsafePointer<BrdDiagSpan>?
+        var count: UInt32 = 0
+        guard brd_diag_line_view(doc, Int32(line), &spans, &count) > 0,
+              let spans = spans else { return ([], false) }
+        var marks: [DiagMark] = []
+        for i in 0..<Int(count) {
+            let span = spans[i]
+            var a = Int(span.start)
+            var b = Int(span.end)
+            if b <= a { b = a + 1 }
+            if let to = byteTo {
+                if a >= Int(to) { continue }
+                b = min(b, Int(to))
+            }
+            if b <= Int(byteFrom) { continue }
+            a = max(a, Int(byteFrom))
+            if b <= a { continue }
+            let c0 = Int(state.cellOf(row: Int32(line), col: Int32(a)))
+            var c1 = Int(state.cellOf(row: Int32(line), col: Int32(b)))
+            if c1 <= c0 { c1 = c0 + 1 }
+            marks.append(DiagMark(cell0: c0, cell1: c1))
+        }
+        return (marks, true)
     }
 
     override func viewDidChangeEffectiveAppearance() {
@@ -774,11 +897,78 @@ final class EditView: NSView, NSMenuItemValidation {
         if session.isBinary {
             diagnostics += diagnostics.isEmpty ? "bin" : " bin"
         }
+        let errors = session.diagCount
+        if errors > 0 {
+            let count = session.diagTruncated ? "\(errors)+" : "\(errors)"
+            diagnostics += diagnostics.isEmpty ? "\(count) err"
+                                                : " \(count) err"
+        }
         info.diagnostics = diagnostics
         onStatusChanged?(info)
     }
 
     func refreshStatus() { updateStatus() }
+
+    @objc func nextProblem(_ sender: Any?) { gotoProblem(backward: false) }
+
+    @objc func previousProblem(_ sender: Any?) { gotoProblem(backward: true) }
+
+    private func gotoProblem(backward: Bool) {
+        guard let state = state else { return }
+        guard state.goToDiagnostic(backward: backward) != nil else {
+            NSSound.beep()
+            return
+        }
+        afterCommand(state)
+    }
+
+    /* Tooltip over an error span (or anywhere in the error's gutter row).
+     * The mapping mirrors the mouse hit-test, including wrap and h-scroll. */
+    func view(_ view: NSView, stringForToolTip tag: NSView.ToolTipTag,
+              point: NSPoint, userData data: UnsafeMutableRawPointer?) -> String {
+        guard diagTipsEnabled, let state = state, let doc = doc else {
+            return ""
+        }
+        let scale = backingScale
+        let gutter = gutterWidth(state)
+        let pxX = point.x * scale
+        let pxY = point.y * scale
+        let visual = Int(EditGeometry.row(pxY: pxY, metrics: metrics)
+                         + Int(state.view.v_scroll))
+        let line: Int32
+        var cell: Int32
+        if state.wrapEnabled {
+            guard let wr = state.wrapRow(visual) else { return "" }
+            line = wr.line
+            cell = Int32(EditGeometry.cell(pxX: pxX, gutter: gutter,
+                                           metrics: metrics))
+                + Int32(wr.start_cell)
+        } else {
+            line = Int32(max(0, visual))
+            cell = Int32(EditGeometry.cell(pxX: pxX, gutter: gutter,
+                                           metrics: metrics))
+                + state.view.h_scroll
+        }
+        var spans: UnsafePointer<BrdDiagSpan>?
+        var count: UInt32 = 0
+        guard brd_diag_line_view(doc, line, &spans, &count) > 0,
+              let spans = spans else { return "" }
+        if pxX < gutter {
+            return String(cString: brd_diag_message(spans[0].code))
+        }
+        let col = state.colOfCell(row: line, cell: max(0, cell))
+        for i in 0..<Int(count) {
+            let span = spans[i]
+            if span.end <= span.start {
+                if col == span.start {
+                    return String(cString: brd_diag_message(span.code))
+                }
+            } else if col >= span.start && col < span.end {
+                return String(cString: brd_diag_message(span.code))
+            }
+        }
+        return ""
+    }
 
     private static func formatCodepoints(_ codepoints: [UInt32]) -> String {
         guard !codepoints.isEmpty else { return "" }
@@ -801,6 +991,10 @@ final class EditView: NSView, NSMenuItemValidation {
         let extend = flags.contains(.shift)
         let vp = viewport()
         let scalar = Int(event.charactersIgnoringModifiers?.unicodeScalars.first?.value ?? 0)
+        if scalar == NSF8FunctionKey {
+            gotoProblem(backward: flags.contains(.shift))
+            return
+        }
 
         /* Navigation runs before the Cmd/Ctrl branches: Cmd+arrows are
          * real commands (line/doc start and end), not text shortcuts. */
@@ -1101,6 +1295,10 @@ final class EditView: NSView, NSMenuItemValidation {
         if menuItem.action == #selector(toggleOverwrite(_:)) {
             menuItem.state = state.overwriteEnabled ? .on : .off
         }
+        if menuItem.action == #selector(nextProblem(_:))
+            || menuItem.action == #selector(previousProblem(_:)) {
+            return (session?.diagCount ?? 0) > 0
+        }
         return true
     }
 
@@ -1141,7 +1339,10 @@ final class EditView: NSView, NSMenuItemValidation {
     /* MARK: - Mouse */
 
     private func pointCell(_ event: NSEvent) -> (row: Int32, cell: Int32) {
-        let local = convert(event.locationInWindow, from: nil)
+        pointCell(at: convert(event.locationInWindow, from: nil))
+    }
+
+    private func pointCell(at local: NSPoint) -> (row: Int32, cell: Int32) {
         let scale = backingScale
         let row = EditGeometry.row(pxY: local.y * scale, metrics: metrics)
         let gutter = state.map { gutterWidth($0) } ?? 0
