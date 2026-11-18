@@ -523,9 +523,12 @@ final class EditView: NSView, NSMenuItemValidation {
         if state.wrapEnabled {
             maxH = max(0, state.wrapWidthCells - vp.cells)
         } else {
-            maxH = EditGeometry.maxScrollH(
-                maxCells: Int(doc?.pointee.max_cells ?? 0),
-                visibleCells: vp.cells)
+            var maxCells = Int(doc?.pointee.max_cells ?? 0)
+            if state.view.vspace && state.view.caret_cell >= 0 {
+                maxCells = max(maxCells, Int(state.view.caret_cell) + 1)
+            }
+            maxH = EditGeometry.maxScrollH(maxCells: maxCells,
+                                           visibleCells: vp.cells)
         }
         vScrollF = min(max(0, vScrollF), CGFloat(maxV))
         hScrollF = min(max(0, hScrollF), CGFloat(maxH))
@@ -708,7 +711,8 @@ final class EditView: NSView, NSMenuItemValidation {
         }
         var info = StatusInfo()
         let pos = state.charColumn()
-        info.position = "Ln \(pos.line), Col \(pos.column)"
+        info.position = (state.overwriteEnabled ? "OVR  " : "")
+            + "Ln \(pos.line), Col \(pos.column)"
         info.character = Self.formatCodepoints(state.caretCodepoints())
         info.encoding = String(cString: brd_enc_name(session.encoding))
             + (session.bom ? ", BOM" : "")
@@ -770,6 +774,8 @@ final class EditView: NSView, NSMenuItemValidation {
         }
 
         switch scalar {
+        case NSInsertFunctionKey:
+            state.toggleOverwrite()
         case NSDeleteFunctionKey:
             state.deleteForward()
         case 0x7F, 0x08:
@@ -944,6 +950,13 @@ final class EditView: NSView, NSMenuItemValidation {
         if let state = state, state.selectAll() { afterCommand(state) }
     }
 
+    @objc func toggleOverwrite(_ sender: Any?) {
+        if let state = state {
+            _ = state.toggleOverwrite()
+            afterCommand(state)
+        }
+    }
+
     @objc func copy(_ sender: Any?) {
         if let state = state, performCopy() { afterCommand(state) }
     }
@@ -967,6 +980,9 @@ final class EditView: NSView, NSMenuItemValidation {
         }
         if menuItem.action == #selector(paste(_:)) {
             return NSPasteboard.general.string(forType: .string) != nil
+        }
+        if menuItem.action == #selector(toggleOverwrite(_:)) {
+            menuItem.state = state.overwriteEnabled ? .on : .off
         }
         return true
     }

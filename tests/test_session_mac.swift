@@ -296,6 +296,14 @@ struct TestSessionMac {
         MacTest.expect(!store.values.wrap, "settings default wrap")
         MacTest.expectEq(store.values.fontPt, Int32(13), "settings default font")
         MacTest.expectEq(store.values.theme, Int32(0), "settings default theme")
+        MacTest.expect(!store.vspace(forPath: "/tmp/a.txt"),
+                       "vspace default for txt is off")
+        MacTest.expect(store.vspace(forPath: "/tmp/a.c"),
+                       "vspace default for C is on")
+        MacTest.expect(!store.vspace(forPath: nil),
+                       "vspace default for untitled is off")
+        store.setVspace(true, forPath: "/tmp/a.txt")
+        store.setVspace(false, forPath: "/tmp/a.c")
 
         store.update {
             $0.lineNumbers = false
@@ -315,6 +323,14 @@ struct TestSessionMac {
         MacTest.expect(reloaded.values.wrap, "settings wrap persisted")
         MacTest.expectEq(reloaded.values.fontPt, Int32(24), "settings font persisted")
         MacTest.expectEq(reloaded.values.theme, Int32(2), "settings theme persisted")
+        MacTest.expect(reloaded.values.vspaceOverrides["txt"] == true,
+                       "vspace txt override persisted")
+        MacTest.expect(reloaded.values.vspaceOverrides["c"] == false,
+                       "vspace C override persisted")
+        MacTest.expect(reloaded.vspace(forPath: "/tmp/a.txt"),
+                       "vspace txt resolves the override")
+        MacTest.expect(!reloaded.vspace(forPath: "/tmp/a.c"),
+                       "vspace C resolves the override")
 
         reloaded.update {
             $0.fontPt = 100

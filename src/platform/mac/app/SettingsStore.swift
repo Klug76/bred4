@@ -11,6 +11,7 @@ struct MacSettings {
     var wrap = false
     var fontPt: Int32 = 13
     var theme: Int32 = 0     /* 0 system, 1 light, 2 dark */
+    var vspaceOverrides: [String: Bool] = [:]
 }
 
 final class SettingsStore {
@@ -37,6 +38,35 @@ final class SettingsStore {
         save()
     }
 
+    private static func extKey(forPath path: String?) -> String {
+        guard let path = path, !path.isEmpty else { return "untitled" }
+        let ext = (path as NSString).pathExtension.lowercased()
+        return ext.isEmpty ? "untitled" : ext
+    }
+
+    /* Plain text (and an untitled buffer) keeps virtual space off; other
+     * languages turn it on, matching brd_indent_defaults. */
+    private static func defaultVspace(forPath path: String?) -> Bool {
+        let lang: BrdLang
+        if let path = path, !path.isEmpty {
+            lang = path.withCString { brd_lang_from_path($0) }
+        } else {
+            lang = BRD_LANG_NONE
+        }
+        return brd_indent_defaults(lang).vspace
+    }
+
+    func vspace(forPath path: String?) -> Bool {
+        let key = Self.extKey(forPath: path)
+        if let value = values.vspaceOverrides[key] { return value }
+        return Self.defaultVspace(forPath: path)
+    }
+
+    func setVspace(_ on: Bool, forPath path: String?) {
+        let key = Self.extKey(forPath: path)
+        update { $0.vspaceOverrides[key] = on }
+    }
+
     private func clamp() {
         values.fontPt = min(max(values.fontPt, 6), 72)
         values.theme = min(max(values.theme, 0), 2)
@@ -56,6 +86,10 @@ final class SettingsStore {
                 as: UTF8.self)
             var value: Int32 = 0
             guard brd_ini_parse_i32(line.value, line.value_len, &value) else {
+                continue
+            }
+            if name.hasPrefix("vspace.") {
+                values.vspaceOverrides[String(name.dropFirst(7))] = value != 0
                 continue
             }
             switch name {
@@ -82,6 +116,14 @@ final class SettingsStore {
         brd_ini_w_key_i32(&writer, "wrap", values.wrap ? 1 : 0)
         brd_ini_w_key_i32(&writer, "font_pt", values.fontPt)
         brd_ini_w_key_i32(&writer, "theme", values.theme)
+        if !values.vspaceOverrides.isEmpty {
+            brd_ini_w_section(&writer, "indent")
+            for (ext, on) in values.vspaceOverrides.sorted(by: { $0.key < $1.key }) {
+                ("vspace." + ext).withCString {
+                    brd_ini_w_key_i32(&writer, $0, on ? 1 : 0)
+                }
+            }
+        }
         var len = 0
         guard let raw = brd_ini_w_finish(&writer, &len) else {
             brd_ini_w_free(&writer)

@@ -58,6 +58,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
                             wordWrap: values.wrap)
         session.state?.setShowInvisibles(values.invisibles)
         session.state?.setCrosshair(values.crosshair)
+        session.state?.setVspace(settings?.vspace(forPath: session.path) ?? false)
 
         let status = StatusBarView(frame: .zero)
         let split = NSSplitView(frame: rect)
@@ -247,6 +248,22 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         settings?.update { $0.wrap = on }
     }
 
+    /* Virtual space is a per-extension preference: the menu shows the
+     * active pane's effective value and writes an override for this
+     * file's extension. */
+    @objc func toggleVirtualSpace(_ sender: Any?) {
+        guard let session = session else { return }
+        let current = activePane?.state?.vspaceEnabled
+            ?? session.state?.vspaceEnabled ?? false
+        settings?.setVspace(!current, forPath: session.path)
+        let on = settings?.vspace(forPath: session.path) ?? false
+        for pane in panes {
+            pane.state?.setVspace(on)
+            pane.needsDisplay = true
+        }
+        activePane?.refreshStatus()
+    }
+
     /* Two panes over one document: the second view owns its own EditState
      * (caret, selection, wrap layout) while the session keeps the pool,
      * file and doc. */
@@ -264,6 +281,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         state.setShowInvisibles(settings?.values.invisibles ?? false)
         state.setCrosshair(settings?.values.crosshair ?? false)
         state.setWrap(first.wordWrap)
+        state.setVspace(settings?.vspace(forPath: session.path) ?? false)
         let second = EditView(frame: first.frame, session: session,
                               state: state,
                               fontSize: first.fontSize,
@@ -608,9 +626,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         let invis = settings?.values.invisibles ?? false
         let cross = settings?.values.crosshair ?? false
         let wrap = view?.wordWrap ?? false
+        let vspace = settings?.vspace(forPath: fresh.path) ?? false
         fresh.state?.setShowInvisibles(invis)
         fresh.state?.setCrosshair(cross)
         fresh.state?.setWrap(wrap)
+        fresh.state?.setVspace(vspace)
 
         if let first = panes.first {
             first.attach(session: fresh, state: fresh.state)
@@ -623,6 +643,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
             state.setShowInvisibles(invis)
             state.setCrosshair(cross)
             state.setWrap(panes[1].wordWrap)
+            state.setVspace(vspace)
             panes[1].attach(session: fresh, state: state)
             wirePane(panes[1])
         }
@@ -763,6 +784,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
             item.state = (session?.state?.showCrosshair ?? false) ? .on : .off
         } else if item.action == #selector(toggleWordWrap(_:)) {
             item.state = (view?.wordWrap ?? false) ? .on : .off
+        } else if item.action == #selector(toggleVirtualSpace(_:)) {
+            let on = activePane?.state?.vspaceEnabled
+                ?? session?.state?.vspaceEnabled ?? false
+            item.state = on ? .on : .off
         } else if item.action == #selector(toggleSplit(_:)) {
             item.state = panes.count > 1 ? .on : .off
         } else if item.action == #selector(selectAppearance(_:)) {
@@ -830,6 +855,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
                               keyEquivalent: "")
         wrap.target = self
         viewMenu.addItem(wrap)
+        let virtualSpace = NSMenuItem(title: "Virtual Space",
+                                      action: #selector(toggleVirtualSpace(_:)),
+                                      keyEquivalent: "")
+        virtualSpace.target = self
+        viewMenu.addItem(virtualSpace)
         let split = NSMenuItem(title: "Split",
                                action: #selector(toggleSplit(_:)),
                                keyEquivalent: "")
@@ -879,6 +909,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         editMenu.addItem(NSMenuItem(title: "Paste",
                                     action: #selector(EditView.paste(_:)),
                                     keyEquivalent: "v"))
+        let overwrite = NSMenuItem(title: "Overwrite Mode",
+                                   action: #selector(EditView.toggleOverwrite(_:)),
+                                   keyEquivalent: "o")
+        overwrite.keyEquivalentModifierMask = [.command, .option]
+        editMenu.addItem(overwrite)
         editMenu.addItem(.separator())
         editMenu.addItem(NSMenuItem(title: "Undo",
                                     action: #selector(EditView.undo(_:)),
