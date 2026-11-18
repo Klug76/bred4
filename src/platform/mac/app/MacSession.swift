@@ -21,6 +21,10 @@ final class MacSession {
     private var diagEnabled = true
     private var diagOverride: Int32?
     private var diagLimit: UInt32 = 100
+    private var appliedDiagOn = false
+    private var appliedDiagLang: BrdDiagLang = BRD_DIAG_NONE
+    private var appliedDiagMode: UInt32 = 0
+    private var appliedDiagLimit: UInt32 = 0
     private var closed = false
 
     init?(loaded: DocLoader.Loaded, path: String?) {
@@ -87,10 +91,20 @@ final class MacSession {
                                            isBinary: file?.pointee.is_binary ?? false)
     }
 
+    /* A per-type On/Off entry wins over the master switch; Auto falls
+     * through to it, mirroring win_prefs_highlight_for_path_ex. */
     private func effectiveLanguage() -> BrdLang {
-        guard syntaxEnabled else { return BRD_LANG_NONE }
         if let value = syntaxOverride {
-            if value <= 0 { return BRD_LANG_NONE }
+            if value == 0 { return BRD_LANG_NONE }
+            if value > 0 { return BrdLang(UInt32(value)) }
+        }
+        return syntaxEnabled ? autoLanguage : BRD_LANG_NONE
+    }
+
+    /* Diagnostics follow the detected/manual language, not the highlight
+     * switch: win_main's diag_policy_apply does the same. */
+    private func diagnosticLanguage() -> BrdLang {
+        if let value = syntaxOverride, value > 0 {
             return BrdLang(UInt32(value))
         }
         return autoLanguage
@@ -100,14 +114,27 @@ final class MacSession {
         guard let doc = doc else { return }
         let lang = effectiveLanguage()
         language = lang
-        _ = brd_lex_attach(doc, lang)
-        guard diagAllowed(for: lang) else {
+        /* Re-attaching the same language resets the tier-A store and the
+         * watermark; keep the scan progress when only diagnostics change. */
+        if brd_lex_lang(doc) != lang {
+            _ = brd_lex_attach(doc, lang)
+        }
+        let diagLang = diagnosticLanguage()
+        guard diagAllowed(for: diagLang) else {
             brd_diag_detach(doc)
+            appliedDiagOn = false
             return
         }
-        _ = brd_diag_attach_limit(doc, Self.diagLang(for: lang),
-                                  Self.diagMode(for: lang, path: path),
-                                  diagLimit)
+        let dlang = Self.diagLang(for: diagLang)
+        let mode = Self.diagMode(for: diagLang, path: path)
+        if appliedDiagOn && appliedDiagLang == dlang && appliedDiagMode == mode
+            && appliedDiagLimit == diagLimit {
+            return
+        }
+        appliedDiagOn = brd_diag_attach_limit(doc, dlang, mode, diagLimit)
+        appliedDiagLang = dlang
+        appliedDiagMode = mode
+        appliedDiagLimit = diagLimit
     }
 
     private func diagAllowed(for lang: BrdLang) -> Bool {

@@ -17,6 +17,7 @@ struct TestRenderMac {
         testWrapRendering()
         testContinuationSlice()
         testSyntaxStyles()
+        testSyntaxStylesWrap()
         testDiagPainting()
         testEolMarks()
         dumpPNGIfRequested()
@@ -41,6 +42,10 @@ struct TestRenderMac {
             return adv[0].width
         }
         MacTest.expect(advance(of: "M") == advance(of: "W"), "monospace M==W")
+        MacTest.expectEq(RowPainter.Theme().syntax.count, 15,
+                         "light syntax palette covers every kind")
+        MacTest.expectEq(RowPainter.Theme.dark().syntax.count, 15,
+                         "dark syntax palette covers every kind")
     }
 
     /* Swift↔C glyph-policy interop: the exact substitution pattern from
@@ -390,6 +395,43 @@ struct TestRenderMac {
             MacTest.expectEq(style(atByte: 8),
                              UInt8(BRD_LEX_K_NUMBER.rawValue) + 1,
                              "digit cluster is a number")
+        }
+    }
+
+    /* A string span that crosses a wrap break keeps colouring the
+     * continuation row: style mapping uses line-absolute byte offsets. */
+    private static func testSyntaxStylesWrap() {
+        let text = "{\"k\": \"" + String(repeating: "a", count: 40) + "\"}"
+        withDoc(text) { doc in
+            _ = brd_lex_attach(doc, BRD_LANG_JSON)
+            guard let wrap = brd_wrap_create() else { return }
+            defer { brd_wrap_destroy(wrap) }
+            _ = brd_wrap_reset(wrap, doc.pointee.line_count)
+            _ = brd_wrap_set_width(wrap, doc.pointee.line_count, 16)
+            brd_wrap_note_version(wrap, doc.pointee.content_version)
+            while true {
+                var done = false
+                guard brd_wrap_scan_step(wrap, doc, 64, 8192, &done) else {
+                    break
+                }
+                if done { break }
+            }
+            var wr = BrdWrapRow()
+            guard brd_wrap_visual_to_row(wrap, doc, 1, &wr) else {
+                MacTest.expect(false, "style continuation row")
+                return
+            }
+            let cache = RowCache()
+            guard let row = cache.row(
+                doc: doc, row: 0, firstCell: wr.start_cell,
+                spanCells: wr.end_cell - wr.start_cell, showInvis: false,
+                fontVersion: 0, seedCell: wr.start_cell,
+                seedByte: wr.start_byte) else {
+                MacTest.expect(false, "style continuation slice")
+                return
+            }
+            MacTest.expect(row.styles.contains { $0 != 0 },
+                           "string style crosses the wrap break")
         }
     }
 

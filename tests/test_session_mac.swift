@@ -400,8 +400,16 @@ struct TestSessionMac {
                               diagEnabled: true, diagOverride: nil)
         MacTest.expectEq(session.language, BRD_LANG_NONE,
                          "syntax master disables highlighting")
-        MacTest.expectEq(session.diagCount, 0,
-                         "diagnostics follow the effective language")
+        scanDiagnostics(session)
+        MacTest.expect(session.diagCount > 0,
+                       "diagnostics survive the syntax master switch")
+
+        session.applyPolicies(syntaxEnabled: false,
+                              syntaxOverride: Int32(BRD_LANG_JSON.rawValue),
+                              diagEnabled: true, diagOverride: nil)
+        MacTest.expectEq(session.language, BRD_LANG_JSON,
+                         "per-type syntax wins over the master switch")
+
         session.applyPolicies(syntaxEnabled: true,
                               syntaxOverride: Int32(BRD_LANG_JSON.rawValue),
                               diagEnabled: true, diagOverride: 2)
@@ -414,6 +422,9 @@ struct TestSessionMac {
                               diagEnabled: true, diagOverride: nil)
         MacTest.expectEq(session.language, BRD_LANG_NONE,
                          "per-type off disables highlighting")
+        scanDiagnostics(session)
+        MacTest.expect(session.diagCount > 0,
+                       "diagnostics survive a per-type syntax Off")
 
         let sniff = url(dir, "script.txt")
         MacTest.expect(write(Array("#!/usr/bin/env python\nprint(1)\n".utf8),

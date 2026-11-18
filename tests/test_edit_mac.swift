@@ -18,6 +18,7 @@ struct TestEditMac {
         testDirty()
         testStatusProjection()
         testDiagnostics()
+        testDiagnosticsWrap()
         testGeometry()
         testWrapLayout()
         testWrapBreaks()
@@ -365,6 +366,34 @@ struct TestEditMac {
             MacTest.expect(state.view.has_selection, "error span is selected")
             MacTest.expect(state.goToDiagnostic(backward: true) != nil,
                            "previous problem found")
+        }
+    }
+
+    private static func testDiagnosticsWrap() {
+        let text = "{\"long\":\"" + String(repeating: "a", count: 40)
+            + "\",\"bad\": }"
+        withDoc(text) { doc in
+            let state = EditState(doc: doc)
+            state.setWrap(true)
+            state.syncWrap(widthCells: 16, visibleRows: 10)
+            _ = brd_diag_attach_limit(doc, BRD_DIAG_JSON,
+                                      BRD_DIAG_JSON_STRICT.rawValue, 100)
+            var steps = 0
+            while brd_diag_pending(doc) && steps < 1000 {
+                _ = brd_diag_scan_step(doc, 65536)
+                steps += 1
+            }
+            guard let span = state.goToDiagnostic(backward: false) else {
+                MacTest.expect(false, "wrapped next problem found")
+                return
+            }
+            MacTest.expect(state.wrapEnabled, "wrap stays on after navigation")
+            MacTest.expectEq(state.view.caret_row, Int32(span.row),
+                             "wrapped caret on the error row")
+            MacTest.expect(state.view.has_selection,
+                           "wrapped error span is selected")
+            MacTest.expect(state.caretVisualRow() >= 0,
+                           "wrapped caret has a visual row")
         }
     }
 

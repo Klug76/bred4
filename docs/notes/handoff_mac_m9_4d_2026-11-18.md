@@ -210,8 +210,9 @@ block/axis/clipboard/history/persist — отдельные файлы; пове
 1. **Декомпозиция `EditState`** — выполнена 18.11 (см. §1).
 2. **M9.5** — выполнено 18.11: подсветка/диагностика, RowCache,
    зигзаги/гуттер/статус, F8-навигация, Settings; план —
-   `plan_macos_m9_5_2026-11-18.md`, коммит `7179393`. GUI-приёмка
-   19.11 — дефектов нет.
+   `plan_macos_m9_5_2026-11-18.md`. GUI-приёмка 19.11; аудит 19.11 —
+   7 фиксов (per-type priority, независимость диагностики, repair
+   вытесненных tier-A строк, adaptive chunk, tooltip), ctest 40/40.
 3. **M9.6** — `NSTextInputClient` (marked text), русская раскладка, dead
    keys, Option-альтернативы, `docs/keys_mac.md`.
 4. **M9.7** — monkey-перенос, швы `mac_edit_debug_*`, численные
