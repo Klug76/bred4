@@ -64,3 +64,12 @@
 **Доки.** Исправлены устаревшие утверждения о `IFileDialogControlEvents` в `docs/PLAN.md` и `memo/facts-windows.md`: реальный ввод даёт QI и live-события, программные `Set*` — нет.
 
 **Проверка.** Код не менялся; сборка и тесты не запускались. Изменения — только docs/memo.
+## 2026-11-18 — Аудит плана тёмной темы
+
+**Аудит.** План `docs/notes/plan_dark_theme_2026-11-18.md` сверен с исходниками darkmodelib 0.77.0 (копия в `temp/dark_probe1/third_party`) и боевым кодом. Найдено и исправлено четыре фактические ошибки и четыре пробела; план правлен in place.
+
+**Ошибки.** (1) HC: dmlib `isEnabled()` и ctlcolor-пути high contrast НЕ проверяют — HC гейтит только hook-и GetSysColor/меню (`g_darkModeActive`), явный Dark при HC даст тёмный chrome собственными кистями; старая формулировка «dmlib сам не включает тёмный chrome при HC» неверна. (2) Светлая тема: `isEnabled()` возвращает true для `DarkModeType::light` — dmlib перехватывает WM_CTLCOLOR и в light; для гарантированного pass-through светлая переведена на `classic` (config 3). (3) «win_dlg_goto.c компилируется в тестах» — он только в app. (4) Popup-меню темятся dmlib и на Win10 1809+ (`AllowDarkModeForApp`/`FlushMenuThemes`), риск сужен до Win7.
+
+**Пробелы.** Добавлены: побочные эффекты `initDarkModeEx` (`setSysColor` COLOR_WINDOW/WINDOWTEXT/3DFACE + `updateCommonDlgsBrushes` — в dark GetSysColor подменён, legacy-диалоги частично красятся без наших вызовов); линковка `win_chrome.c` (+`win_theme.c`) в test_find/test_edit/test_prefs; пост-резолв парсера `theme`/legacy при одном проходе; WS_GROUP у radio-группы в Settings-шаблоне. Уточнены: hook-сигнатура `void(*)(HWND)`, `win_chrome_set` строго до apply, перерисовка frame (menu bar) после смены конфига, capability через `InitDarkMode` (major==10, Win7 отсечён), `win_prefs_effective_equal` кормит доступность Apply (`win_dlg_settings.c:324`).
+
+**Проверка.** Код не менялся; изменения — только `docs/notes/plan_dark_theme_2026-11-18.md`.
