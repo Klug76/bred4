@@ -274,12 +274,11 @@ bool win_dlg_open_file(HWND owner, FloPool *pool, WCHAR *out_path,
                        bool system_dialog)
 {
     if (system_dialog) {
-        WinDlgSysResult result =
-            win_dlg_sys_open(owner, out_path, MAX_PATH, initial_dir);
+        WinDlgSysResult result = win_dlg_sys_open(
+            owner, out_path, MAX_PATH, initial_dir, out_encoding);
         if (result == WIN_DLG_SYS_OK) {
-            *out_encoding = BRD_ENC_AUTO;
-            win_log(WIN_LOG_INFO, "system open-dlg -> %ls (enc auto)",
-                    out_path);
+            win_log(WIN_LOG_INFO, "system open-dlg -> %ls (enc %d)",
+                    out_path, *out_encoding);
             return true;
         }
         if (result == WIN_DLG_SYS_CANCEL) return false;

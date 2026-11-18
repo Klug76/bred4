@@ -30,7 +30,7 @@
 | Find-подобный popup | edit/combo/checkbox/buttons тёмные; owner-draw кнопка и кастомная заливка — по цветам темы | 46.0 | ручная отрисовка find-бара совместима |
 | Toast-подобная панель | кастомная заливка/текст тёмные | 44.9 | реализуется вручную |
 | TaskDialog | тёмный, кнопки/иконка читаемы | 36.4 | `darkTaskDialogIndirect` работает |
-| Системный Open (система dark) | полностью тёмный; preview-pane shell справа | 38.0 | опция системных диалогов даёт тёмный диалог |
+| Системный Open (система dark) | полностью тёмный; preview-pane shell справа; Encoding/Auto-detect добавлены в боевом модуле | 38.0 | нативный диалог + выбор кодировки; нашего preview нет |
 | Системный Open при **светлой теме приложения** и тёмной системе | тоже тёмный | 37.8 | диалог следует теме Windows, не приложению |
 | Системный Save + Encoding/EOL/BOM в customize-area | контролы видны и тёмные; одна строка (Encoding/EOL + BOM) без visual group/`MakeProminent`; `OnFileOk` читает значения; ручной клик даёт QI + `OnItemSelected`/`OnCheckButtonToggled` | 43.8 | live-контролы работают; `Advise` до `Add*`; пустой footer убран |
 | Legacy `GetOpenFileName` + stc32 + dmlib | title bar и наш нижний стрип тёмные, shell (список, навигация, стандартные combo) светлый | 108.7 | полностью без хаков не красится |
@@ -83,9 +83,15 @@ sink: OnCheckButtonToggled id=1003 checked=1 // BOM
   даже при светлой теме Bred4. На Win10, вероятно, останутся светлыми;
   на Win7 — нативные Vista-диалоги, светлые. Системный preview-pane
   присутствует и программно не отключается — это тот же минус M5,
-  но в опциональном режиме он приемлем. Системный Open не имеет наших
-  контролов: encoding только авто (ручной выбор — File → Reload As);
-  Save получил Encoding/EOL/BOM. Встроенный Open остаётся с превью.
+  но в опциональном режиме он приемлем. Системный Open **может** иметь
+  наши Encoding/Auto-detect: тот же `IFileDialogCustomize`/
+  `IFileDialogControlEvents`, combo задизейблен при Auto, выбранная
+  кодировка возвращается в open flow. Нельзя встроить только **наш
+  live preview**: shell preview-pane не хостит чужой контрол и не
+  управляется приложением, старый docking на Win11 23H2 не работает.
+  Встроенный Open остаётся с нашим превью и выбором кодировки; система
+  даёт нативный диалог + Encoding/Auto-detect. Save получил
+  Encoding/EOL/BOM.
 - **Кастомные контролы Save.** Encoding/EOL/BOM в customize-area
   рисуются тёмными и читаются на `OnFileOk`. Автопрогон с программными
   `Set*` не даёт QI/событий, но **реальный клик** даёт QI

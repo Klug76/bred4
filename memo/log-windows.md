@@ -39,3 +39,11 @@
 **Open.** Системный Open не имеет наших контролов: encoding только авто, ручной выбор — File → Reload As; Save получил Encoding/EOL/BOM. Подсказка в Settings обновлена: «Open auto-detects; Save offers Encoding/EOL/BOM».
 
 **Проверка.** `gate.bat` 52/52 + perf 3/3; приложение не запускалось.
+
+## 2026-11-18 — Системный Open: Encoding/Auto-detect
+
+**Можем.** В системный Open добавлены Encoding (весь `brd_enc_list`) и Auto-detect: тот же `IFileDialogCustomize`/`IFileDialogControlEvents`, `Advise` до `Add*`; при Auto combo задизейблен, снятие Auto включает его live-событием; выбранная кодировка (или `BRD_ENC_AUTO`) возвращается в `open_flow`. Контролы — одной строкой с `AddText`-подписью Encoding, без visual group/`MakeProminent`.
+
+**Не можем.** Встроить наш live preview в системный Open нельзя: shell preview-pane не хостит чужой контрол и не управляется приложением; старый docking hack на Win11 23H2 не работает. Shell preview не знает про выбранную кодировку. Поэтому встроенный Open остаётся с нашим превью и «Detected:»; системный даёт нативный диалог + Encoding/Auto-detect (а Save — Encoding/EOL/BOM).
+
+**Проверка.** `gate.bat` 52/52 + perf 3/3; `dumpbin /imports` без Win10-only статических импортов. Ручная проверка в боевом приложении (Open: Auto снят → combo, выбор кодировки, открытие) — за автором; приложение не запускалось.
