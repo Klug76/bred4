@@ -221,6 +221,13 @@ if (BRED4_MAC_SWIFT)
     src/platform/mac/edit/EditView.swift
     src/platform/mac/edit/StatusBarView.swift
     src/platform/mac/edit/EditState.swift
+    src/platform/mac/edit/EditState+Movement.swift
+    src/platform/mac/edit/EditState+Editing.swift
+    src/platform/mac/edit/EditState+Clipboard.swift
+    src/platform/mac/edit/EditState+Block.swift
+    src/platform/mac/edit/EditState+Axis.swift
+    src/platform/mac/edit/EditState+History.swift
+    src/platform/mac/edit/EditState+Persist.swift
     src/platform/mac/edit/EditGeometry.swift
     src/platform/mac/edit/FindController.swift
     src/platform/mac/render/GridMetrics.swift
@@ -254,6 +261,20 @@ if (BRED4_MAC_SWIFT)
       src/platform/mac/app/SettingsStore.swift
       src/platform/mac/io/DocLoader.swift
       src/platform/mac/edit/EditState.swift
+      src/platform/mac/edit/EditState+Movement.swift
+      src/platform/mac/edit/EditState+Editing.swift
+      src/platform/mac/edit/EditState+Clipboard.swift
+      src/platform/mac/edit/EditState+Block.swift
+      src/platform/mac/edit/EditState+Axis.swift
+      src/platform/mac/edit/EditState+History.swift
+      src/platform/mac/edit/EditState+Persist.swift
+    src/platform/mac/edit/EditState+Movement.swift
+    src/platform/mac/edit/EditState+Editing.swift
+    src/platform/mac/edit/EditState+Clipboard.swift
+    src/platform/mac/edit/EditState+Block.swift
+    src/platform/mac/edit/EditState+Axis.swift
+    src/platform/mac/edit/EditState+History.swift
+    src/platform/mac/edit/EditState+Persist.swift
       src/platform/mac/edit/EditGeometry.swift
       src/platform/mac/edit/FindController.swift
       src/platform/mac/render/GridMetrics.swift
