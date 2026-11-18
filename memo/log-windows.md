@@ -160,3 +160,15 @@
 **Тесты.** Новые `Edit.TabMultiLineFromLineStartKeepsIndentSelected` (выделение вниз, якорь в col 0; undo/redo держат край в 0) и `Edit.TabUpwardSelectionWithCaretAtLineStartKeepsZero` (выделение вверх, каретка в col 0, якорь едет); `Edit.TabMultiLineEndAtColZeroSkipsLastRow` теперь ожидает `sel_col0 == 0`. В матрице обновлены пять Tab-ожиданий и добавлен кейс `tab-rtl-top-col0`. `test_edit_win32` 328/328, `test_edit_matrix_win32` 10/10, `test.bat fast` 51/51, `gate.bat` 52/52 + perf 3/3.
 
 **Доки.** keys.md (строка `Tab`).
+
+## 2026-11-18 — Проба darkmodelib: тёмный хром и системные диалоги
+
+**Задача.** Перед этапом тёмной темы проверить darkmodelib 0.77.0 (upstream `e8ec95b`) на Win11 23H2: хром, popup-меню, диалоги, live-переключение, системные Open/Save, legacy stc32; ранний Win7-сигнал по импортам.
+
+**Стенд.** Отдельный `temp/dark_probe1` (в .gitignore), C++20, `_WIN32_WINNT=0x0601`, `_DARKMODELIB_NO_INI_CONFIG`, `_DARKMODELIB_CUSTOM_MEM=0x002`, реальный `tools24.bmp`. Автопрогон `--auto` + `probe.log` + BMP→PNG; системная тема тёмная (`AppsUseLightTheme=0`).
+
+**Результаты.** darkmodelib собирается и работает: main dark/light/auto, title bar, menu bar, toolbar, statusbar; popup-меню темнеют при тёмной теме приложения (ForceDark); Settings с listbox/combo/edit/checkbox/radio/groupbox/buttons и live-toggle dark↔light внутри модального диалога; find-подобный popup и toast; TaskDialog — тёмные. Светлая тема выглядит как текущая. Тулбар: светлый фон BMP стал прозрачным, светлых квадратов нет; контраст старых глифов оценивать визуально (отложено). Системные `IFileOpenDialog`/`IFileSaveDialog` на Win11 при тёмной системе тёмные **даже когда тема приложения светлая** — следуют теме Windows, не приложению; системный preview pane присутствует и не отключается. Кастомные Encoding/EOL/BOM в системном Save отрисовались и `OnFileOk` прочитал значения, но диалог не QI-ит `IFileDialogControlEvents` — live-события не приходят; практический вывод старого M5 про «контролы без событий» подтверждён, значения читаются на OK. Legacy `GetOpenFileName`+stc32: тёмными стали title bar и наш нижний стрип, shell (список/навигация/стандартные combo) остался светлым — полностью без хаков не красится. Импорт-аудит probe-exe (`dumpbin /imports`): Win10-only статических импортов нет.
+
+**Ворота.** darkmodelib годится для этапа 1; popup-меню не блокер; live Settings работает. Legacy-диалоги не красить (оставить полностью светлыми), опция системных диалогов остаётся чистым путём и должна явно говорить «follows the Windows theme». Win7: финальный гейт — `DebugStatic` + `dumpbin` по `bred4.exe` + (если VM доступна) запуск; на Win7 darkmodelib no-op, хром светлый.
+
+**Артефакты.** Отчёт `docs/notes/dark_probe_2026-11-18.md`; скриншоты/лог в `temp/dark_probe1/build/` (не коммитятся).
