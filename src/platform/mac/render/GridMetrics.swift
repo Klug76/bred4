@@ -13,6 +13,11 @@ struct GridMetrics {
     let ascent: CGFloat
     let descent: CGFloat
 
+    /* Layout padding in physical pixels, the D2D renderer's PAD_LEFT_PX /
+     * PAD_TOP_PX: the first row's ascenders keep a margin from the edge. */
+    static let padLeftPx: CGFloat = 4
+    static let padTopPx: CGFloat = 3
+
     static func make(fontName: String = "Menlo", size: CGFloat,
                      scale: CGFloat) -> GridMetrics {
         let pxSize = size * scale

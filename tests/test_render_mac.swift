@@ -13,6 +13,7 @@ struct TestRenderMac {
         testGlyphPolicyInterop()
         testSlicing()
         testLoadSequence()
+        testOverlayPainting()
         dumpPNGIfRequested()
         MacTest.finish()
     }
@@ -142,6 +143,50 @@ struct TestRenderMac {
         MacTest.expectEq(line1, "мир", "line 1 bytes round-trip")
         /* Prime is an upper bound: internal bytes count as cells. */
         MacTest.expectEq(doc.pointee.max_cells, UInt32(6), "max_cells primed")
+    }
+
+    /* Selection and caret rects go through the same padding and flip as
+     * the glyphs; read the pixels back to prove the overlay lands on the
+     * grid. */
+    private static func testOverlayPainting() {
+        let metrics = GridMetrics.make(size: 13, scale: 2)
+        let w = 300, h = 200
+        let pxH = CGFloat(h)
+        guard let ctx = CGContext(data: nil, width: w, height: h,
+                                  bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else {
+            MacTest.expect(false, "overlay context")
+            return
+        }
+        let selection = EditGeometry.selectionRect(
+            row: 0, cell0: 2, cell1: 5, metrics: metrics,
+            hScroll: 0, viewPxH: pxH, screenRow: 0)
+        let caret = EditGeometry.caretRect(
+            row: 1, cell: 1, metrics: metrics,
+            hScroll: 0, vScroll: 0, viewPxH: pxH, width: 4)
+        RowPainter.draw(ctx: ctx, metrics: metrics, hScroll: 0, rows: [],
+                        theme: RowPainter.Theme(),
+                        viewPxW: CGFloat(w), viewPxH: pxH,
+                        selection: [selection], caret: caret)
+        let rep = NSBitmapImageRep(cgImage: ctx.makeImage()!)
+        func rgb(_ x: Int, _ y: Int) -> (CGFloat, CGFloat, CGFloat) {
+            let c = rep.colorAt(x: x, y: y)!.usingColorSpace(.sRGB)!
+            return (c.redComponent, c.greenComponent, c.blueComponent)
+        }
+        let selX = Int(EditGeometry.padLeft + metrics.cellW * 3.5)
+        let selY = Int(EditGeometry.padTop + metrics.lineH * 0.5)
+        let (sr, _, sb) = rgb(selX, selY)
+        MacTest.expect(selX > 0 && selY > 0 && sb > sr, "selection painted on the grid")
+
+        let caretX = Int(EditGeometry.padLeft + metrics.cellW + 1)
+        let caretY = Int(EditGeometry.padTop + metrics.lineH * 1.5)
+        let (cr, cg, cb) = rgb(caretX, caretY)
+        MacTest.expect(cr < 0.2 && cg < 0.2 && cb < 0.2, "caret painted a row below")
+
+        let (br, bg, bb) = rgb(w - 5, h - 5)
+        MacTest.expect(br > 0.9 && bg > 0.9 && bb > 0.9, "background outside the overlay")
     }
 
     private static func dumpPNGIfRequested() {

@@ -21,6 +21,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
         win.delegate = self
         win.center()
         win.makeKeyAndOrderFront(nil)
+        win.makeFirstResponder(view)
 
         window = win
         editView = view

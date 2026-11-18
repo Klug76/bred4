@@ -181,10 +181,17 @@ target_include_directories(bred4_core_test PUBLIC src)
 # ── mac (M9.1): app + Swift tests ─────────────────────────────────────
 
 if (BRED4_MAC_SWIFT)
+  # Concurrent Swift driver invocations intermittently fail with
+  # "cannotResolveTempPath" (Swift 6.0.2 + Ninja): their link jobs are
+  # whole-module compiles, so run at most one at a time.
+  set_property(GLOBAL PROPERTY JOB_POOLS bred4_swift_link=1)
+
   add_executable(bred4_mac
     src/platform/mac/app/main.swift
     src/platform/mac/app/AppController.swift
     src/platform/mac/edit/EditView.swift
+    src/platform/mac/edit/EditState.swift
+    src/platform/mac/edit/EditGeometry.swift
     src/platform/mac/render/GridMetrics.swift
     src/platform/mac/render/RowSource.swift
     src/platform/mac/render/RowPainter.swift
@@ -195,6 +202,7 @@ if (BRED4_MAC_SWIFT)
     ${CMAKE_CURRENT_SOURCE_DIR}/tests
     ${CMAKE_CURRENT_SOURCE_DIR}/src/platform/mac/bridging)
   target_link_libraries(bred4_mac PRIVATE bred4_glyphs)
+  set_property(TARGET bred4_mac PROPERTY JOB_POOL_LINK bred4_swift_link)
 
   add_executable(bred4_mac_smoke
     src/platform/mac/smoke/main.swift
@@ -204,11 +212,14 @@ if (BRED4_MAC_SWIFT)
     ${CMAKE_CURRENT_SOURCE_DIR}/tests
     ${CMAKE_CURRENT_SOURCE_DIR}/src/platform/mac/bridging)
   target_link_libraries(bred4_mac_smoke PRIVATE bred4_core)
+  set_property(TARGET bred4_mac_smoke PROPERTY JOB_POOL_LINK bred4_swift_link)
 
   function(bred4_add_test_mac name)
     add_executable(${name}
       tests/${name}.swift
       tests/mac_harness.swift
+      src/platform/mac/edit/EditState.swift
+      src/platform/mac/edit/EditGeometry.swift
       src/platform/mac/render/GridMetrics.swift
       src/platform/mac/render/RowSource.swift
       src/platform/mac/render/RowPainter.swift
@@ -218,11 +229,13 @@ if (BRED4_MAC_SWIFT)
       ${CMAKE_CURRENT_SOURCE_DIR}/tests
       ${CMAKE_CURRENT_SOURCE_DIR}/src/platform/mac/bridging)
     target_link_libraries(${name} PRIVATE bred4_glyphs)
+    set_property(TARGET ${name} PROPERTY JOB_POOL_LINK bred4_swift_link)
     add_test(NAME ${name} COMMAND ${name})
     set_tests_properties(${name} PROPERTIES TIMEOUT 120 LABELS "fast;core")
   endfunction()
 
   bred4_add_test_mac(test_render_mac)
+  bred4_add_test_mac(test_edit_mac)
 endif()
 
 # Tier-A tables are generated once and checked in; this target refreshes them.
