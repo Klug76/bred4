@@ -230,3 +230,10 @@
 **Проверка.** Сборка без предупреждений; `ctest -LE perf` — 40/40. Новые сценарии: `test_session_mac` (авто-язык, sniff по первой строке, Save As, INI round-trip синтаксиса/диагностики), `test_edit_mac` (публикация JSON-ошибок, F8-навигация), `test_render_mac` (стили кластеров, continuation-slice wrap, зигзаг и гуттер-маркер пиксельно). GUI-приёмка не запускалась — нужно отдельное разрешение автора.
 
 **Осталось.** JSON schema lookup (локальные схемы), ручной interop с VS Code, GUI-приёмка M9.5, затем M9.6 (IME/NSTextInputClient). Коммит `7179393`.
+## 2026-11-19 — GUI-приёмка M9.5 (подсветка и диагностика)
+
+**Стенд.** Временный `.app` (`CFBundleIdentifier com.bred4.accept.m95`, копия `build/bred4_mac`), открыт `sample.json` с ошибкой на последней строке (`"gamma":` перед `}`); CUA по bundle id, настройки и MRU предварительно сохранены в `/tmp`, после прогона восстановлены (diff чистый).
+
+**Что проверено.** Подсветка: ключи/строки/числа окрашены (типы/строки/числа), пунктуация обычная. Диагностика: красный зигзаг под `}` на строке 5, красный квадрат в гуттере, статус `1 err`. View → Syntax: пункты Auto/Off/JSON/JavaScript/…/WinSCP; Off убрал подсветку, зигзаг и `1 err` (диагностика следует effective language, как в Windows), Auto вернул всё. F8: каретка/выделение на ошибочном спане, статус `Ln 5, Col 2`; Edit → Next/Previous Problem присутствуют и enabled. Tools → Settings… (⌘,): окно с чекбоксами Syntax highlighting / Structural diagnostics / Error tooltips, полем `json`, popup-ами Auto/Default и кнопками Apply/Remove; переключение master-чекбокса сразу пишет `syntax=0/1` в `settings.ini` и применяется к открытому окну; per-extension сценарий — Syntax=Off + Apply записал `syntax.json=0` и сразу снял подсветку, Remove очистил override и вернул цвета.
+
+**Итог.** Дефектов не найдено; замечаний по вёрстке/поведению нет. Приложение закрыто (Cmd+Q; Settings-окно не закрывалось Cmd+W, потому что File → Close нацелен на главное окно), `pgrep -fl bred4_mac` пуст. GUI-приёмка M9.5 закрыта.
