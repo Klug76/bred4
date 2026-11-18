@@ -127,9 +127,12 @@ IFileOpenDialog (неотключаемый системный preview pane; к�
 **СДЕЛАНО 2026-11-18: опция системных диалогов.** `system_file_dialogs`
 (default off, `[settings]`, `PREF_FILE_DIALOGS`) включает нативные
 `IFileOpenDialog`/`IFileSaveDialog` в `win_dlg_system.{h,cpp}` (C++/COM,
-`ole32 uuid`); встроенные шаблоны остаются default. Open отдаёт
-`BRD_ENC_AUTO`, Save сохраняет текущие encoding/EOL/BOM; ошибка COM —
-fallback на встроенный, путь > `MAX_PATH` — тост и отказ. Системные
+`ole32 uuid`); встроенные шаблоны остаются default. Open имеет
+Encoding/Auto-detect и отдаёт `BRD_ENC_AUTO` или выбранную кодировку; Save
+инициализирует и возвращает encoding/EOL/BOM; ошибка COM — fallback на
+встроенный, путь > `MAX_PATH` — тост и отказ. Наш live preview в системный
+Open не встраивается (только shell preview-pane); встроенный Open остаётся
+с превью. Системные
 диалоги следуют теме Windows, не `dark_theme`; preview-pane не убирается.
 Save-контролы Encoding/EOL/BOM добавлены: `Advise` до `Add*`, live-включение
 BOM по кодировке через `IFileDialogControlEvents` (реальный ввод; программные

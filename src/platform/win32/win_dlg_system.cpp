@@ -26,6 +26,10 @@ constexpr DWORD kEolCombo = 1002;
 constexpr DWORD kBomCheck = 1003;
 constexpr DWORD kEolLabel = 1004;
 
+constexpr DWORD kOpenEncLabel = 2000;
+constexpr DWORD kOpenEncCombo = 2001;
+constexpr DWORD kOpenAutoCheck = 2002;
+
 const struct EolChoice {
     BrdEol eol;
     const WCHAR *name;
@@ -264,14 +268,176 @@ private:
     bool m_initial_bom;
 };
 
+class OpenDialogSink final : public IFileDialogEvents,
+                             public IFileDialogControlEvents {
+public:
+    explicit OpenDialogSink(int *encoding) : m_encoding(encoding) {}
+    ~OpenDialogSink()
+    {
+        if (m_custom) m_custom->Release();
+    }
+
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid,
+                                             void **ppv) override
+    {
+        if (!ppv) return E_POINTER;
+        if (IsEqualIID(riid, IID_IUnknown)
+            || IsEqualIID(riid, IID_IFileDialogEvents)) {
+            *ppv = static_cast<IFileDialogEvents *>(this);
+            AddRef();
+            return S_OK;
+        }
+        if (IsEqualIID(riid, IID_IFileDialogControlEvents)) {
+            *ppv = static_cast<IFileDialogControlEvents *>(this);
+            AddRef();
+            return S_OK;
+        }
+        *ppv = nullptr;
+        return E_NOINTERFACE;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override
+    {
+        return (ULONG)InterlockedIncrement(&m_refs);
+    }
+    ULONG STDMETHODCALLTYPE Release() override
+    {
+        ULONG refs = (ULONG)InterlockedDecrement(&m_refs);
+        if (!refs) delete this;
+        return refs;
+    }
+
+    HRESULT STDMETHODCALLTYPE OnFileOk(IFileDialog *dialog) override
+    {
+        (void)dialog;
+        commit();
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE OnFolderChanging(IFileDialog *dialog,
+                                               IShellItem *folder) override
+    {
+        (void)dialog;
+        (void)folder;
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE OnFolderChange(IFileDialog *dialog) override
+    {
+        (void)dialog;
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE OnSelectionChange(IFileDialog *dialog) override
+    {
+        (void)dialog;
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE OnShareViolation(
+        IFileDialog *dialog, IShellItem *item,
+        FDE_SHAREVIOLATION_RESPONSE *response) override
+    {
+        (void)dialog;
+        (void)item;
+        (void)response;
+        return E_NOTIMPL;
+    }
+    HRESULT STDMETHODCALLTYPE OnTypeChange(IFileDialog *dialog) override
+    {
+        (void)dialog;
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE OnOverwrite(
+        IFileDialog *dialog, IShellItem *item,
+        FDE_OVERWRITE_RESPONSE *response) override
+    {
+        (void)dialog;
+        (void)item;
+        (void)response;
+        return E_NOTIMPL;
+    }
+
+    HRESULT STDMETHODCALLTYPE OnItemSelected(IFileDialogCustomize *pfdc,
+                                             DWORD id, DWORD item) override
+    {
+        (void)pfdc;
+        (void)id;
+        (void)item;
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE OnButtonClicked(IFileDialogCustomize *pfdc,
+                                              DWORD id) override
+    {
+        (void)pfdc;
+        (void)id;
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE OnCheckButtonToggled(IFileDialogCustomize *pfdc,
+                                                   DWORD id,
+                                                   BOOL checked) override
+    {
+        if (id == kOpenAutoCheck && pfdc) {
+            pfdc->SetControlState(
+                kOpenEncCombo, checked
+                    ? CDCS_VISIBLE
+                    : (CDCS_ENABLED | CDCS_VISIBLE));
+            win_log(WIN_LOG_DEBUG, "system open: auto-detect=%d",
+                    checked ? 1 : 0);
+        }
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE OnControlActivating(IFileDialogCustomize *pfdc,
+                                                  DWORD id) override
+    {
+        (void)pfdc;
+        (void)id;
+        return S_OK;
+    }
+
+    void set_customize(IFileDialogCustomize *custom)
+    {
+        if (m_custom) m_custom->Release();
+        m_custom = custom;
+        if (m_custom) m_custom->AddRef();
+    }
+
+    void commit()
+    {
+        if (!m_encoding) return;
+        if (!m_custom) {
+            *m_encoding = BRD_ENC_AUTO;
+            return;
+        }
+        BOOL automatic = TRUE;
+        m_custom->GetCheckButtonState(kOpenAutoCheck, &automatic);
+        if (automatic) {
+            *m_encoding = BRD_ENC_AUTO;
+            return;
+        }
+        DWORD item = 0;
+        if (SUCCEEDED(m_custom->GetSelectedControlItem(kOpenEncCombo, &item))) {
+            BrdEncoding enc = win_enc_at_combo_index((int)item);
+            *m_encoding = enc == BRD_ENC_AUTO ? BRD_ENC_AUTO : (int)enc;
+        } else {
+            *m_encoding = BRD_ENC_AUTO;
+        }
+        win_log(WIN_LOG_DEBUG, "system open: enc=%d", *m_encoding);
+    }
+
+private:
+    LONG m_refs = 1;
+    IFileDialogCustomize *m_custom = nullptr;
+    int *m_encoding;
+};
+
 } // namespace
 
 extern "C" WinDlgSysResult win_dlg_sys_open(HWND owner, WCHAR *out_path,
                                             size_t cap,
-                                            const WCHAR *initial_dir)
+                                            const WCHAR *initial_dir,
+                                            int *encoding)
 {
     if (!out_path || cap == 0) return WIN_DLG_SYS_FAIL;
     out_path[0] = 0;
+    int local_enc = BRD_ENC_AUTO;
+    int *enc = encoding ? encoding : &local_enc;
+    *enc = BRD_ENC_AUTO;
     if (!ensure_ole()) return WIN_DLG_SYS_FAIL;
 
     IFileOpenDialog *dialog = nullptr;
@@ -298,9 +464,40 @@ extern "C" WinDlgSysResult win_dlg_sys_open(HWND owner, WCHAR *out_path,
     dialog->SetFileTypeIndex(1);
     set_initial_folder(dialog, initial_dir);
 
+    OpenDialogSink *sink = new OpenDialogSink(enc);
+    DWORD cookie = 0;
+    if (FAILED(dialog->Advise(sink, &cookie))) {
+        sink->Release();
+        dialog->Release();
+        win_log(WIN_LOG_WARN, "system open-dlg: Advise failed");
+        return WIN_DLG_SYS_FAIL;
+    }
+    IFileDialogCustomize *custom = nullptr;
+    if (SUCCEEDED(dialog->QueryInterface(IID_PPV_ARGS(&custom))) && custom) {
+        sink->set_customize(custom);
+        custom->AddText(kOpenEncLabel, L"Encoding");
+        custom->AddComboBox(kOpenEncCombo);
+        const BrdEncoding *encodings = nullptr;
+        size_t enc_count = 0;
+        brd_enc_list(&encodings, &enc_count);
+        int enc_index = win_enc_combo_index(BRD_ENC_UTF8);
+        if (enc_index < 0 || (size_t)enc_index >= enc_count) enc_index = 0;
+        for (size_t i = 0; i < enc_count; i++) {
+            WCHAR name[64];
+            win_enc_name_w(encodings[i], name, ARRAYSIZE(name));
+            custom->AddControlItem(kOpenEncCombo, (DWORD)i, name);
+        }
+        custom->SetSelectedControlItem(kOpenEncCombo, (DWORD)enc_index);
+        custom->AddCheckButton(kOpenAutoCheck, L"Auto-detect", TRUE);
+        custom->SetControlState(kOpenEncCombo, CDCS_VISIBLE);
+        custom->Release();
+        custom = nullptr;
+    }
+
     hr = dialog->Show(owner);
     WinDlgSysResult result;
     if (SUCCEEDED(hr)) {
+        sink->commit();
         result = copy_result(dialog, out_path, cap);
     } else if (hr == HRESULT_FROM_WIN32(ERROR_CANCELLED)) {
         result = WIN_DLG_SYS_CANCEL;
@@ -310,6 +507,8 @@ extern "C" WinDlgSysResult win_dlg_sys_open(HWND owner, WCHAR *out_path,
         win_log(WIN_LOG_WARN,
                 "system open-dlg failed: 0x%08lX", (unsigned long)hr);
     }
+    dialog->Unadvise(cookie);
+    sink->Release();
     dialog->Release();
     return result;
 }

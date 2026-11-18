@@ -94,11 +94,14 @@ bred4/
    Встроенные `GetOpenFileName`/`GetSaveFileName` с шаблонами stc32 остаются
    default. Опция `system_file_dialogs` (default off) включает нативные
    `IFileOpenDialog`/`IFileSaveDialog` в `win_dlg_system.{h,cpp}` (C++/COM,
-   линковка `ole32 uuid`). Системный Open отдаёт `BRD_ENC_AUTO`; системный Save
-   сохраняет текущие encoding/EOL/BOM. Ошибка COM даёт fallback на встроенный
-   диалог; путь длиннее `MAX_PATH` отклоняется с тостом. Системные диалоги
-   следуют теме Windows, а не `dark_theme` (на Win11 при тёмной системе —
-   тёмные), системный preview-pane не управляется приложением.
+   линковка `ole32 uuid`). Системный Open имеет Encoding/Auto-detect и
+   возвращает `BRD_ENC_AUTO` или выбранную кодировку; системный Save
+   инициализирует и возвращает encoding/EOL/BOM. Наш live preview в системный
+   Open не встраивается: shell preview-pane не хостит чужой контрол и не
+   управляется приложением; встроенный Open остаётся с превью. Ошибка COM даёт
+   fallback на встроенный диалог; путь длиннее `MAX_PATH` отклоняется с тостом.
+   Системные диалоги следуют теме Windows, а не `dark_theme` (на Win11 при
+   тёмной системе — тёмные), системный preview-pane не управляется приложением.
    Save-контролы Encoding/EOL/BOM входят в customize-area: `Advise` до
    `IFileDialogCustomize::Add*`, live-включение BOM по выбранной кодировке через
    `IFileDialogControlEvents` (события приходят на реальный ввод; программные
