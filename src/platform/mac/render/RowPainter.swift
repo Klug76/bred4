@@ -49,6 +49,7 @@ enum RowPainter {
                      rows: [PaintRow],
                      theme: Theme, viewPxW: CGFloat, viewPxH: CGFloat,
                      selection: [CGRect] = [], caret: CGRect? = nil,
+                     axisCarets: [CGRect] = [],
                      matches: [CGRect] = [], currentMatch: CGRect? = nil,
                      gutter: CGFloat = 0,
                      visibleRows: Int = 0, caretLine: Int = -1,
@@ -114,6 +115,10 @@ enum RowPainter {
             }
         }
 
+        if !axisCarets.isEmpty {
+            ctx.setFillColor(theme.caret)
+            for rect in axisCarets { ctx.fill(rect) }
+        }
         if let caret = caret {
             ctx.setFillColor(theme.caret)
             ctx.fill(caret)
