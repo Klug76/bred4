@@ -3,6 +3,7 @@
 #include "win_log.h"
 
 #include <Darkmodelib.h>
+#include <uxtheme.h>
 
 namespace {
 
@@ -83,6 +84,15 @@ void repaint_frame(HWND main, HWND toolbar, HWND status)
     }
 }
 
+/* Non-client scrollbars are drawn by the window manager, out of reach of
+ * the comctl32 OpenNcThemeData hook; the per-window explorer theme is
+ * what darkens them. */
+void theme_nc_scrollbars(HWND wnd, bool dark)
+{
+    if (!wnd) return;
+    SetWindowTheme(wnd, dark ? L"DarkMode_Explorer" : L"", nullptr);
+}
+
 /* Nested dialog pages paint their own background with the #32770 class
  * brush, and the dialog manager answers WM_CTLCOLOR* without bubbling
  * to the frame — so the subclasses must sit on the page itself. */
@@ -120,7 +130,8 @@ bool win_dark_system_is_dark(void)
     return dmlib::isDarkModeReg();
 }
 
-void win_dark_apply_chrome(HWND main, HWND toolbar, HWND status, bool dark)
+void win_dark_apply_chrome(HWND main, HWND toolbar, HWND status,
+                           HWND panes[2], bool dark)
 {
     if (!win_dark_capable()) return;
     g_dark = dark;
@@ -131,6 +142,11 @@ void win_dark_apply_chrome(HWND main, HWND toolbar, HWND status, bool dark)
     apply_colors(dark);
     install_frame_subclasses(main, toolbar, status);
     if (main) dmlib::setDarkTitleBarEx(main, true);
+    theme_nc_scrollbars(main, dark);
+    if (panes) {
+        theme_nc_scrollbars(panes[0], dark);
+        theme_nc_scrollbars(panes[1], dark);
+    }
     repaint_frame(main, toolbar, status);
 }
 
@@ -164,13 +180,14 @@ void win_dark_theme_window(HWND wnd)
 HRESULT win_dark_task_dialog(const TASKDIALOGCONFIG *cfg,
                              int *button, int *radio, BOOL *verified)
 {
-    /* darkTaskDialogIndirect takes the instruction/content colors from
-     * the system "DarkMode_Explorer::TaskDialog" theme class; on current
-     * Win11 the main instruction renders an unreadable accent blue and
-     * the library exposes no override, so the dialogs stay light until a
-     * tunable path exists (upstream change or a deliberate vendor
-     * patch). */
-    (void)win_chrome_is_dark();
     if (!cfg) return E_INVALIDARG;
+    if (win_chrome_is_dark() && win_dark_capable()) {
+        /* The vendored library is patched to force readable instruction
+         * and content colors (see third_party/darkmodelib/UPSTREAM.txt). */
+        TASKDIALOGCONFIG dark_cfg = *cfg;
+        dark_cfg.pfCallback = dmlib::DarkTaskDlgCallback;
+        return dmlib::darkTaskDialogIndirect(&dark_cfg, button, radio,
+                                             verified);
+    }
     return TaskDialogIndirect(cfg, button, radio, verified);
 }
