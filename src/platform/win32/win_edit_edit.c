@@ -725,6 +725,11 @@ static void indent_lines(EditState *st, bool outdent)
     }
 
     int caret_row = v->caret_row, caret_col = v->caret_col;
+    bool top_at_line_start = v->has_selection
+                          && v->sel_mode == BRD_SEL_STREAM
+                          && v->sel_row0 == r0 && v->sel_col0 == 0;
+    bool caret_at_line_start = v->caret_row == r0 && v->caret_col == 0;
+    bool anchor_at_line_start = st->anchor_row == r0 && st->anchor_col == 0;
     BrdEditInfo ei;
     EditTxn tx;
     edit_txn_begin(&tx, st, sel_snap_of(st), false, true);
@@ -746,6 +751,11 @@ static void indent_lines(EditState *st, bool outdent)
         st->anchor_col = acol;
     }
     brd_view_shift_rows(v, r0, r1, deltas);
+    /* An endpoint that sat at the line start keeps that place: the new
+     * indent becomes part of the selection instead of sticking out. */
+    if (top_at_line_start) v->sel_col0 = 0;
+    if (caret_at_line_start) v->caret_col = 0;
+    if (anchor_at_line_start) st->anchor_col = 0;
     edit_txn_finish(&tx, &ei, v->caret_row, v->caret_col, true);
     free(deltas);
 }
