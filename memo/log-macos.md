@@ -25,3 +25,17 @@
 **Ограничение приёмки.** Dead keys живьём не проверить: активна RussianWin без dead keys, CUA не переключает input source (Ctrl+Shift через Karabiner не срабатывает на синтетические события, input-меню в строке меню нет), японского/китайского IME в системе нет. Механика marked text покрыта headless-тестами; при случае проверить на раскладке ABC/IME.
 
 **Итог.** M9.6 закрыт: clean build, 40/40, GUI-приёмка пройдена с указанным ограничением. Коммит фикса `e348e9e`.
+
+## 2026-11-19 — M9.7: швы, скрытый view, monkey и численные тесты
+
+**Швы.** `EditView+Debug.swift`: фокус без окна (`debugFocusOverride`), виртуальное время (`debugAdvanceMs` — scan/blink/seal без запуска run loop), клавиши без `NSEvent` (`KeyStroke` + общий `handleKey`; `keyDown` сохранён), клики/драг/колесо/зум в клетках, установка stream/BLOCK/каретки, wrap/vspace, paste через fake-буфер, чтение `BrdView`/wrap/viewport. `mouseDown`/`mouseDragged`/`scrollWheel` расщеплены на NSEvent-обёртку и `perform*`. `⌃`+колесо — зум (было обещано в `keys_mac.md`, но не реализовано).
+
+**Скрытый view.** `EditView`, `EditView+Debug`, `StatusBarView` добавлены в `bred4_add_test_mac`. Новый `test_view_mac` создаёт view без `NSApplication` и без окна (проверено — AppKit-вью работает headless), гоняет клавиши/Esc/Cmd-аккорды, клики/shift/option-drag, колесо/зум, resize, wrap/vspace и виртуальное время (seal undo разделяет прогоны, lex/diag-сканы завершаются, битый JSON даёт diagnostic).
+
+**Monkey.** `tests/test_monkey_mac.swift` — Swift-перенос оп-стрима: xorshift RNG, цепочки base/BLOCK/split, ввод ASCII/кириллицы/катаканы/CJK/emoji, Enter/Tab, Backspace/Delete/word-delete, движение, клики/колесо, stream/BLOCK, paste с отступами, undo/redo, overwrite, vspace, wrap, zoom, resize; split — две панели с fan-out как в `AppController`. Инварианты: каретка/края на границах кластеров, BLOCK без wrap, wrap-раскладка, последняя строка без EOL, `brd_sesc_audit` каждой строки; финал — undo до конца и побайтовое совпадение с загруженным файлом. Env: `BRED4_MONKEY_OPS`, `BRED4_MONKEY_SEED`, `BRED4_MONKEY_CHAIN`, `BRED4_MONKEY_TRACE`.
+
+**Найдено monkey (исправлено).** (1) `overwritePasteStream` продвигал конец замены по длине байтов клипа, а не по кластерам документа — разрезал CJK/эмодзи, оставляя continuation-байты (core abort «invalid internal text»). (2) То же в `columnInsert` для column overwrite-paste. Оба шагают `brd_doc_col_step`. (3) `clampToDocument` после чужой правки не привязывал каретку/края stream-выделения к границам кластеров (соседняя панель могла остаться внутри UTF-8) и превращал BLOCK в stream; теперь `brd_doc_snap_col`, BLOCK клэмпится по строкам/клеткам. Регрессионные тесты в `test_edit_mac` (overwrite-paste stream/column, sibling BLOCK mapping).
+
+**Рендер и policy.** Численная сетка `A你🚀x`: ink каждого кластера в своей клетке, CJK/emoji по 2 клетки, h-scroll slice от левого края, escape → `×` в одной клетке. `check_test_hermetic` сканирует `tests/*.swift` (запрет `NSApplication.shared`, `NSApp.`, окон, `NSScreen`/`CGEvent`/`NSPasteboard`/`NSWorkspace`/`UserDefaults`). `bred4_mac_smoke` без `NSApplication` и в ctest; CI `macos-core` уже собирает Swift-таргеты и гоняет ctest — отдельный job не понадобился.
+
+**Проверка.** Clean build без предупреждений; `ctest -LE perf` — 43/43 (было 40: +`test_view_mac`, +`test_monkey_mac`, +`bred4_mac_smoke`). Monkey stress: 8000 опов seed 12345 и 6000 опов seed 424242 — все три цепочки зелёные. GUI не запускался (этап headless; окна не показываются, clipboard не читается). Коммит `6baa43a`.
