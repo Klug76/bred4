@@ -168,10 +168,14 @@ struct TestRenderMac {
         let caret = EditGeometry.caretRect(
             row: 1, cell: 1, metrics: metrics,
             hScroll: 0, vScroll: 0, viewPxH: pxH, width: 4)
+        let axisCaret = EditGeometry.caretRect(
+            row: 2, cell: 3, metrics: metrics,
+            hScroll: 0, vScroll: 0, viewPxH: pxH, width: 4)
         RowPainter.draw(ctx: ctx, metrics: metrics, hScroll: 0, rows: [],
                         theme: RowPainter.Theme(),
                         viewPxW: CGFloat(w), viewPxH: pxH,
-                        selection: [selection], caret: caret)
+                        selection: [selection], caret: caret,
+                        axisCarets: [axisCaret])
         let rep = NSBitmapImageRep(cgImage: ctx.makeImage()!)
         func rgb(_ x: Int, _ y: Int) -> (CGFloat, CGFloat, CGFloat) {
             let c = rep.colorAt(x: x, y: y)!.usingColorSpace(.sRGB)!
@@ -186,6 +190,12 @@ struct TestRenderMac {
         let caretY = Int(EditGeometry.padTop + metrics.lineH * 1.5)
         let (cr, cg, cb) = rgb(caretX, caretY)
         MacTest.expect(cr < 0.2 && cg < 0.2 && cb < 0.2, "caret painted a row below")
+
+        let axisX = Int(EditGeometry.padLeft + metrics.cellW * 3 + 1)
+        let axisY = Int(EditGeometry.padTop + metrics.lineH * 2.5)
+        let (ar, ag, ab) = rgb(axisX, axisY)
+        MacTest.expect(ar < 0.2 && ag < 0.2 && ab < 0.2,
+                       "axis caret bar painted on its row")
 
         let (br, bg, bb) = rgb(w - 5, h - 5)
         MacTest.expect(br > 0.9 && bg > 0.9 && bb > 0.9, "background outside the overlay")
