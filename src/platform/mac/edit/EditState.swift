@@ -40,6 +40,8 @@ final class EditState {
     var lineCount: Int32 { Int32(doc.pointee.line_count) }
     var tabSize: Int32 { Int32(doc.pointee.tab_size) }
     var hasSelection: Bool { view.has_selection }
+    var canUndo: Bool { brd_doc_can_undo(doc) }
+    var canRedo: Bool { brd_doc_can_redo(doc) }
 
     func lineLength(_ row: Int32) -> UInt32 { brd_doc_line_len(doc, row) }
 
