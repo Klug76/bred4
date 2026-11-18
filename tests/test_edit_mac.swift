@@ -158,10 +158,13 @@ struct TestEditMac {
             MacTest.expect(state.insertText("b"), "insert b")
             MacTest.expectEq(line(doc, 0), "xab", "typed text lands at the caret")
             MacTest.expectEq(state.view.caret_col, Int32(3), "caret follows typing")
+            MacTest.expect(state.canUndo, "typing leaves an undoable step")
             MacTest.expect(state.undo(), "undo typing")
+            MacTest.expect(state.canRedo, "undo leaves a redoable step")
             MacTest.expectEq(line(doc, 0), "x", "coalesced typing undoes as one step")
             MacTest.expectEq(state.view.caret_col, Int32(1), "undo restores the caret")
             MacTest.expect(state.redo(), "redo typing")
+            MacTest.expect(state.canUndo, "redo leaves an undoable step")
             MacTest.expectEq(line(doc, 0), "xab", "redo returns the text")
             MacTest.expectEq(state.view.caret_col, Int32(3), "redo restores the caret")
 

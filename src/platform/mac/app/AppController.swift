@@ -45,6 +45,25 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
                                    action: #selector(NSApplication.terminate(_:)),
                                    keyEquivalent: "q"))
         appItem.submenu = appMenu
+
+        /* Standard mac bindings; Ctrl aliases for the Windows habit live in
+         * EditView.keyDown. Validation follows the responder chain. */
+        let editItem = NSMenuItem()
+        main.addItem(editItem)
+        let editMenu = NSMenu(title: "Edit")
+        editMenu.addItem(NSMenuItem(title: "Undo",
+                                    action: #selector(EditView.undo(_:)),
+                                    keyEquivalent: "z"))
+        let redo = NSMenuItem(title: "Redo",
+                              action: #selector(EditView.redo(_:)),
+                              keyEquivalent: "z")
+        redo.keyEquivalentModifierMask = [.command, .shift]
+        editMenu.addItem(redo)
+        editMenu.addItem(.separator())
+        editMenu.addItem(NSMenuItem(title: "Select All",
+                                    action: #selector(EditView.selectAll(_:)),
+                                    keyEquivalent: "a"))
+        editItem.submenu = editMenu
         NSApp.mainMenu = main
     }
 }

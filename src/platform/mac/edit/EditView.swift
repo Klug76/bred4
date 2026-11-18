@@ -8,7 +8,7 @@ import Foundation
  * the frame. M9.2 scope: caret, typing over core primitives, mouse
  * placement, stream selection, undo/redo. Wrap, block selection, clipboard
  * and the input method client arrive in later stages. */
-final class EditView: NSView {
+final class EditView: NSView, NSMenuItemValidation {
     /* FloPool is an opaque C struct — Swift imports it as OpaquePointer. */
     private var pool: OpaquePointer?
     private var file: UnsafeMutablePointer<BrdFile>?
@@ -226,12 +226,16 @@ final class EditView: NSView {
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         let extend = flags.contains(.shift)
 
-        if flags.contains(.command), handleCommandKey(event, flags: flags) {
-            afterCommand(state)
+        /* Command/Control chords never fall through to text input: an
+         * unhandled shortcut must not type its letter. */
+        if flags.contains(.command) {
+            if handleCommandKey(event, flags: flags) { afterCommand(state) }
+            else { super.keyDown(with: event) }
             return
         }
         if flags.contains(.control) {
-            super.keyDown(with: event)
+            if handleControlKey(event, flags: flags) { afterCommand(state) }
+            else { super.keyDown(with: event) }
             return
         }
 
@@ -296,17 +300,63 @@ final class EditView: NSView {
         afterCommand(state)
     }
 
+    /* Cmd is the mac binding (the Edit menu carries the same shortcuts);
+     * the keyDown path stays as a fallback for a disabled menu item. */
     private func handleCommandKey(_ event: NSEvent, flags: NSEvent.ModifierFlags) -> Bool {
-        guard let state = state,
-              let key = event.charactersIgnoringModifiers?.lowercased() else { return false }
-        switch key {
-        case "z":
+        guard let state = state else { return false }
+        if isLetter(event, "z", ansiCode: 6) {
             return flags.contains(.shift) ? state.redo() : state.undo()
-        case "a":
-            return state.selectAll()
-        default:
-            return false
         }
+        if isLetter(event, "a", ansiCode: 0) {
+            return state.selectAll()
+        }
+        return false
+    }
+
+    /* Windows habit: Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y work as aliases. */
+    private func handleControlKey(_ event: NSEvent, flags: NSEvent.ModifierFlags) -> Bool {
+        guard let state = state else { return false }
+        if isLetter(event, "z", ansiCode: 6) {
+            return flags.contains(.shift) ? state.redo() : state.undo()
+        }
+        if isLetter(event, "y", ansiCode: 16) {
+            return state.redo()
+        }
+        return false
+    }
+
+    /* Shortcut letters arrive layout-dependent: on a Cyrillic layout the
+     * produced character is not Latin, so fall back to the ANSI position.
+     * A Latin character from a non-ANSI layout still matches by character. */
+    private func isLetter(_ event: NSEvent, _ letter: Character, ansiCode: UInt16) -> Bool {
+        let chars = event.charactersIgnoringModifiers?.lowercased() ?? ""
+        if chars == String(letter) { return true }
+        if let scalar = chars.unicodeScalars.first, scalar.value > 0x7F {
+            return event.keyCode == ansiCode
+        }
+        return false
+    }
+
+    /* MARK: - Menu commands */
+
+    @objc func undo(_ sender: Any?) {
+        if let state = state, state.undo() { afterCommand(state) }
+    }
+
+    @objc func redo(_ sender: Any?) {
+        if let state = state, state.redo() { afterCommand(state) }
+    }
+
+    @objc override func selectAll(_ sender: Any?) {
+        if let state = state, state.selectAll() { afterCommand(state) }
+    }
+
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        guard let state = state else { return false }
+        if menuItem.action == #selector(undo(_:)) { return state.canUndo }
+        if menuItem.action == #selector(redo(_:)) { return state.canRedo }
+        if menuItem.action == #selector(selectAll(_:)) { return true }
+        return true
     }
 
     /* Every command tail: reveal the caret, keep the scroll in range,
