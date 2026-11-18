@@ -1,5 +1,6 @@
 #pragma once
 #include <windows.h>
+#include <stdbool.h>
 #include "core/flo_pool.h"
 
 /*
@@ -13,6 +14,8 @@
 /* Shows the dialog. On OK (file chosen): *out_path receives the path,
  * *out_encoding the chosen encoding (BRD_ENC_AUTO = auto-detect).
  * initial_dir seeds the starting folder (NULL = shell default).
+ * system_dialog selects the native IFileOpenDialog backend.
  * Returns false on cancel/failure. */
 bool win_dlg_open_file(HWND owner, FloPool *pool, WCHAR *out_path,
-                       int *out_encoding, const WCHAR *initial_dir);
+                       int *out_encoding, const WCHAR *initial_dir,
+                       bool system_dialog);

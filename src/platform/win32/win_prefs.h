@@ -67,6 +67,7 @@ typedef struct {
     bool highlight_brackets;
     bool syntax_highlight;        /* master switch for the A/B highlighter */
     bool dark_theme;              /* editor palette: 0 light, 1 dark */
+    bool system_file_dialogs;     /* use native IFileDialog open/save */
     int font_pt;                  /* base editor font size in points */
     int split_permille;   /* 50..950; invalid becomes the default */
     bool find_avoid_occlusion;   /* move the find widget off the match */

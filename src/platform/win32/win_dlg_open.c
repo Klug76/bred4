@@ -7,6 +7,8 @@
 #include "win_log.h"
 #include "win_file_io.h"
 #include "win_doc_load.h"
+#include "win_dlg_system.h"
+#include "win_toast.h"
 #include "core/brd_detect.h"
 #include "core/brd_doc.h"
 #include "core/brd_file.h"
@@ -268,8 +270,27 @@ static UINT_PTR CALLBACK open_hook(HWND hdlg, UINT msg, WPARAM wp, LPARAM lp)
 }
 
 bool win_dlg_open_file(HWND owner, FloPool *pool, WCHAR *out_path,
-                       int *out_encoding, const WCHAR *initial_dir)
+                       int *out_encoding, const WCHAR *initial_dir,
+                       bool system_dialog)
 {
+    if (system_dialog) {
+        WinDlgSysResult result =
+            win_dlg_sys_open(owner, out_path, MAX_PATH, initial_dir);
+        if (result == WIN_DLG_SYS_OK) {
+            *out_encoding = BRD_ENC_AUTO;
+            win_log(WIN_LOG_INFO, "system open-dlg -> %ls (enc auto)",
+                    out_path);
+            return true;
+        }
+        if (result == WIN_DLG_SYS_CANCEL) return false;
+        if (result == WIN_DLG_SYS_TOO_LONG) {
+            win_toast_show(L"The selected path is too long.");
+            return false;
+        }
+        win_log(WIN_LOG_WARN,
+                "system open-dlg failed; using the built-in dialog");
+    }
+
     g_pool = pool;
     g_detect = true;
     g_manual_enc = BRD_ENC_UTF8;

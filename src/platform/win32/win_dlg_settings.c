@@ -242,6 +242,9 @@ static bool settings_collect_into(WinSettings *values)
         values->dark_theme =
             IsDlgButtonChecked(s_dlg.pages[0], IDC_SETTINGS_DARK)
                 == BST_CHECKED;
+        values->system_file_dialogs =
+            IsDlgButtonChecked(s_dlg.pages[0], IDC_SETTINGS_SYS_DIALOGS)
+                == BST_CHECKED;
         HWND font = GetDlgItem(s_dlg.pages[0], IDC_SETTINGS_FONT_SIZE);
         LRESULT fsel = font
             ? SendMessageW(font, CB_GETCURSEL, 0, 0) : CB_ERR;
@@ -376,6 +379,9 @@ static INT_PTR CALLBACK settings_proc(HWND hdlg, UINT msg, WPARAM wp,
                                ? BST_CHECKED : BST_UNCHECKED);
             CheckDlgButton(s_dlg.pages[0], IDC_SETTINGS_DARK,
                            init->values->dark_theme
+                               ? BST_CHECKED : BST_UNCHECKED);
+            CheckDlgButton(s_dlg.pages[0], IDC_SETTINGS_SYS_DIALOGS,
+                           init->values->system_file_dialogs
                                ? BST_CHECKED : BST_UNCHECKED);
             font_combo_fill(s_dlg.pages[0], init->values->font_pt);
         }

@@ -582,6 +582,21 @@ UTEST_F(PrefsFixture, ThemeRoundTrip)
     ASSERT_TRUE(win_prefs_get()->dark_theme);
 }
 
+UTEST_F(PrefsFixture, SystemDialogsRoundTrip)
+{
+    (void)utest_fixture;
+    ASSERT_FALSE(win_prefs_load());
+    ASSERT_FALSE(win_prefs_get()->system_file_dialogs);
+
+    WinSettings v = *win_prefs_get();
+    v.system_file_dialogs = true;
+    ASSERT_TRUE(win_prefs_set(&v));
+    ASSERT_TRUE(win_prefs_get()->system_file_dialogs);
+
+    ASSERT_TRUE(win_prefs_load());
+    ASSERT_TRUE(win_prefs_get()->system_file_dialogs);
+}
+
 UTEST_F(PrefsFixture, CorruptFileSelfHeals)
 {
     WCHAR file[MAX_PATH];
@@ -864,6 +879,10 @@ UTEST_F(PrefsFixture, ExtSyntaxEffectiveEqual)
     WinSettings h = a;
     h.dark_theme = !a.dark_theme;
     EXPECT_FALSE(win_prefs_effective_equal(&a, &h));
+
+    WinSettings k = a;
+    k.system_file_dialogs = !a.system_file_dialogs;
+    EXPECT_FALSE(win_prefs_effective_equal(&a, &k));
 }
 
 UTEST_STATE();

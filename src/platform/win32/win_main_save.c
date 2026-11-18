@@ -264,7 +264,8 @@ bool save_as_flow(void)
     BrdEol eol = BRD_EOL_NONE;
     bool bom = g_session.meta.bom;
     win_modal_enter();
-    bool chosen = win_dlg_save_as(g_main, path, &enc, &eol, &bom);
+    bool chosen = win_dlg_save_as(g_main, path, &enc, &eol, &bom,
+                                  win_prefs_get()->system_file_dialogs);
     win_modal_leave();
     if (!chosen) return false;
 

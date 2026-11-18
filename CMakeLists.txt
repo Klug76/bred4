@@ -382,6 +382,7 @@ add_executable(bred4 WIN32
   src/platform/win32/win_find.c
   src/platform/win32/win_dlg_open.c
   src/platform/win32/win_dlg_save.c
+  src/platform/win32/win_dlg_system.cpp
   src/platform/win32/win_enc_ui.c
   src/platform/win32/win_dlg_settings.c
   src/platform/win32/win_dlg_goto.c
@@ -396,7 +397,7 @@ add_executable(bred4 WIN32
 target_include_directories(bred4 PRIVATE res)
 bred4_warnings_as_errors(bred4)
 target_link_libraries(bred4 PRIVATE bred4_core bred4_glyphs comctl32 d2d1 dwrite
-                                   shell32 comdlg32 uxtheme)
+                                   shell32 comdlg32 uxtheme ole32 uuid)
 
 endif()   # WIN32: GUI, platform object libraries and the app target
 

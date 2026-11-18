@@ -87,8 +87,21 @@ bred4/
    `win_recovery_spawn`; оба в allow-list `fs_policy`. Файлы
    независимы: межфайловых инвариантов нет, поэтому набор не обязан быть атомарным,
    атомарен каждый файл по отдельности.
-4. **Shell-диалоги Open/Save** — обход каталога выполняет comdlg32; превью выделенного
-   файла считается осознанным кликом пользователя.
+4. **Shell-диалоги Open/Save** — обход каталога выполняет comdlg32 (встроенный
+   шаблон) или shell через `IFileDialog` (опция `system_file_dialogs`); превью
+   выделенного файла считается осознанным кликом пользователя.
+
+   Встроенные `GetOpenFileName`/`GetSaveFileName` с шаблонами stc32 остаются
+   default. Опция `system_file_dialogs` (default off) включает нативные
+   `IFileOpenDialog`/`IFileSaveDialog` в `win_dlg_system.{h,cpp}` (C++/COM,
+   линковка `ole32 uuid`). Системный Open отдаёт `BRD_ENC_AUTO`; системный Save
+   сохраняет текущие encoding/EOL/BOM. Ошибка COM даёт fallback на встроенный
+   диалог; путь длиннее `MAX_PATH` отклоняется с тостом. Системные диалоги
+   следуют теме Windows, а не `dark_theme` (на Win11 при тёмной системе —
+   тёмные), системный preview-pane не управляется приложением.
+   `IFileDialogControlEvents` в пробе 2026-11-18 не QI-ился, поэтому live-события
+   кастомных контролов не обещаются; Save-контролы Encoding/EOL/BOM в MVP не
+   входят (значения читаются только на `OnFileOk`, если контролы добавят).
 
 Запрещено: канонизировать, stat'ить или открывать пути, взятые из метаданных
 (recovery-заголовки, маркеры чужих окон), и вообще трогать пользовательские документы
@@ -818,8 +831,8 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
 - **D5. Хранилище состояния приложения.** РЕШЕНО (2026-11-05): три независимых файла
   в `%LOCALAPPDATA%\Bred4` (UTF-8, у каждого свой `version=1`).
   `settings.ini` — `[settings]` (`reload_on_activate=0|1|2`; `show_line_numbers=0|1`;
-  `split_permille=50..950`; `find_avoid_occlusion=0|1`; отсутствие ключей —
-  defaults `2`, `1`, `500` и `0`), `[highlight]`
+  `split_permille=50..950`; `find_avoid_occlusion=0|1`; `system_file_dialogs=0|1`;
+  отсутствие ключей — defaults `2`, `1`, `500`, `0` и `0`), `[highlight]`
   (`type.<ext>@<syntax>=auto|off|on:<lang>`, legacy `type.<ext>` — wildcard)
   и `[diagnostics]` (`type.<ext>@<syntax>=on|off`,
   `tooltip.<ext>@<syntax>=on|off`; default on),
