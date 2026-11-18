@@ -9,6 +9,13 @@ import Foundation
  * Caret columns are byte offsets at cluster boundaries; vertical movement
  * keeps a goal column in CELLS, like the Win32 layer (BrdView.caret_cell
  * stays -1 while virtual space is off). */
+/* Dirty is per document: split panes share one flag and the document's
+ * history depth decides the pre-save state. */
+final class DocumentDirty {
+    var savedOnce = false
+    var dirty = false
+}
+
 final class EditState {
     enum Move {
         case left, right, wordLeft, wordRight
@@ -17,9 +24,10 @@ final class EditState {
     }
 
     private let doc: UnsafeMutablePointer<BrdDoc>
+    private let dirtyState: DocumentDirty
     private(set) var view = BrdView()
-    private(set) var dirty = false
-    private var savedOnce = false
+    var dirty: Bool { dirtyState.dirty }
+    var sharedDirty: DocumentDirty { dirtyState }
 
     private var anchorRow: Int32 = 0
     private var anchorCol: Int32 = 0
@@ -41,8 +49,10 @@ final class EditState {
      * only for the duration of the call (chain pointers included). */
     var onEdit: ((UnsafePointer<BrdEditInfo>) -> Void)?
 
-    init(doc: UnsafeMutablePointer<BrdDoc>) {
+    init(doc: UnsafeMutablePointer<BrdDoc>,
+         dirtyState: DocumentDirty = DocumentDirty()) {
         self.doc = doc
+        self.dirtyState = dirtyState
         view.doc = doc
         view.sel_mode = BRD_SEL_NONE
         view.has_selection = false
@@ -165,6 +175,7 @@ final class EditState {
     func setWrap(_ on: Bool) {
         guard on != wrapEnabled else { return }
         if on {
+            let logicalTop = Int32(max(0, view.v_scroll))
             if let wrap = wrapLayout {
                 _ = brd_wrap_reset(wrap, lineCount)
                 brd_wrap_note_version(wrap, doc.pointee.content_version)
@@ -176,8 +187,17 @@ final class EditState {
             view.wrap_state = wrapLayout
             view.h_scroll = 0
             syncWrap(widthCells: viewportCells, visibleRows: viewportRows)
+            /* v_scroll switches units: keep the top logical line. */
+            if logicalTop > 0, let wrap = wrapLayout {
+                let first = brd_wrap_line_first_row(wrap, logicalTop)
+                view.v_scroll = Int32(min(first, UInt64(Int32.max)))
+            }
             goalOfCaret()
         } else {
+            /* The top visual row maps back to its logical line. */
+            if let top = wrapRow(Int(view.v_scroll)) {
+                view.v_scroll = top.line
+            }
             wrapEnabled = false
             view.wrap = false
             view.wrap_state = nil
@@ -222,16 +242,20 @@ final class EditState {
         if wrapDocId != doc.pointee.doc_id
             || brd_wrap_line_count(wrap) != lineCount
             || brd_wrap_content_version(wrap) != doc.pointee.content_version {
-            /* A shape change drops every break; keep the caret visible
-             * through the estimates instead of restoring a stale row. */
+            /* A shape change drops every break; pin the top line while the
+             * estimates converge instead of jumping to the caret line. */
+            let top = view.v_scroll > 0
+                ? wrapRow(Int(view.v_scroll)) : nil
             _ = brd_wrap_reset(wrap, lineCount)
             brd_wrap_note_version(wrap, doc.pointee.content_version)
             wrapDocId = doc.pointee.doc_id
             wrapScanDone = false
-            if view.v_scroll > 0 {
-                let vr = brd_wrap_cell_to_visual(wrap, doc, view.caret_row,
-                                                 wrapCaretCell, affinity)
-                view.v_scroll = Int32(min(vr, UInt64(Int32.max)))
+            if let top = top {
+                let first = brd_wrap_line_first_row(wrap, top.line)
+                let target = first + UInt64(top.row)
+                view.v_scroll = Int32(min(target, UInt64(Int32.max)))
+            } else {
+                view.v_scroll = 0
             }
         }
 
@@ -295,6 +319,13 @@ final class EditState {
         return UInt32(max(0, cellOf(row: view.caret_row, col: view.caret_col)))
     }
 
+    func visualRow(ofRow row: Int32, col: UInt32) -> Int? {
+        guard wrapEnabled, let wrap = wrapLayout else { return nil }
+        let vr = brd_wrap_cell_to_visual(wrap, doc, row, col,
+                                         BRD_WRAP_AFFINITY_START)
+        return vr > UInt64(Int.max) ? Int.max : Int(vr)
+    }
+
     func caretVisualRow() -> Int {
         guard wrapEnabled, let wrap = wrapLayout else { return Int(view.caret_row) }
         let vr = brd_wrap_cell_to_visual(wrap, doc, view.caret_row,
@@ -311,6 +342,27 @@ final class EditState {
             return nil
         }
         return wr
+    }
+
+    /* The top visible content, used to hold the viewport still while the
+     * background scan turns estimates of the lines above it into rows. */
+    struct WrapTopAnchor {
+        var line: Int32
+        var row: UInt32
+    }
+
+    func captureWrapTopAnchor() -> WrapTopAnchor? {
+        guard wrapEnabled, let top = wrapRow(Int(view.v_scroll)) else {
+            return nil
+        }
+        return WrapTopAnchor(line: top.line, row: top.row)
+    }
+
+    func applyWrapTopAnchor(_ anchor: WrapTopAnchor) {
+        guard wrapEnabled, let wrap = wrapLayout else { return }
+        let first = brd_wrap_line_first_row(wrap, anchor.line)
+        let target = first + UInt64(anchor.row)
+        view.v_scroll = Int32(min(target, UInt64(Int32.max)))
     }
 
     /* MARK: - Caret */
@@ -469,6 +521,7 @@ final class EditState {
             } else if row > 0 {
                 row -= 1
                 col = brd_doc_line_len(doc, row)
+                view.caret_affinity = 0
             }
         case .right:
             if wrapEnabled && col < brd_doc_line_len(doc, row) {
@@ -478,6 +531,7 @@ final class EditState {
             } else if row < lastRow {
                 row += 1
                 col = 0
+                view.caret_affinity = 0
             }
         case .wordLeft:
             view.caret_affinity = 0
@@ -784,6 +838,69 @@ final class EditState {
         return true
     }
 
+    /* MARK: - Find / replace */
+
+    var documentPointer: UnsafeMutablePointer<BrdDoc> { doc }
+
+    /* Put the caret on the far edge of a find hit and select the match;
+     * backward search keeps the caret at its start. */
+    func selectMatch(row: Int32, col: UInt32, len: UInt32, backward: Bool) {
+        let start = col
+        let end = col + len
+        anchorRow = row
+        anchorCol = Int32(backward ? end : start)
+        view.caret_affinity = 0
+        setCaret(row: row, col: backward ? start : end, updateGoal: true)
+        brd_view_set_stream(&view, row, Int32(start), row, Int32(end))
+    }
+
+    /* One same-line replacement as its own history entry. The caret lands
+     * after the replacement so the next search advances. */
+    @discardableResult
+    func replaceSpan(row: Int32, col: UInt32, oldLen: UInt32,
+                     newBytes: [UInt8]) -> Bool {
+        var span = BrdReplaceSpan()
+        span.row = row
+        span.col = col
+        span.old_len = oldLen
+        span.new_len = UInt32(newBytes.count)
+        var ei = BrdEditInfo()
+        let ok = newBytes.withUnsafeBufferPointer { bp in
+            span.new_bytes = bp.baseAddress
+            return brd_doc_replace_spans(doc, &span, 1,
+                                          view.caret_row, view.caret_col, &ei)
+        }
+        guard ok else { return false }
+        view.caret_affinity = 0
+        setCaret(row: row, col: col + UInt32(newBytes.count), updateGoal: true)
+        brd_view_clear_selection(&view)
+        noteEdit(ei)
+        return true
+    }
+
+    /* Replace-all is one series history entry; map this pane's caret and
+     * selection through the series before notifying the siblings. */
+    @discardableResult
+    func replaceMatches(_ matches: [BrdFindMatch], newBytes: [UInt8]) -> Bool {
+        guard !matches.isEmpty else { return false }
+        var ei = BrdEditInfo()
+        let ok = matches.withUnsafeBufferPointer { mp in
+            newBytes.withUnsafeBufferPointer { bp in
+                brd_doc_replace_matches(doc, mp.baseAddress, Int32(mp.count),
+                                         bp.baseAddress, UInt32(bp.count),
+                                         view.caret_row, view.caret_col, &ei)
+            }
+        }
+        guard ok else { return false }
+        var step = ei
+        brd_view_apply_edit(&view, &step)
+        brd_view_apply_edit_point(&view, &step, &anchorRow, &anchorCol)
+        view.caret_affinity = 0
+        clampToDocument()
+        noteEdit(ei)
+        return true
+    }
+
     /* MARK: - Undo / redo */
 
     @discardableResult
@@ -906,12 +1023,12 @@ final class EditState {
      * after it, any edit or history step keeps the document dirty until
      * the next save. */
     func noteSaved() {
-        savedOnce = true
-        dirty = false
+        dirtyState.savedOnce = true
+        dirtyState.dirty = false
     }
 
     private func refreshDirty() {
-        dirty = savedOnce ? true : doc.pointee.hist.pos > 0
+        dirtyState.dirty = dirtyState.savedOnce ? true : doc.pointee.hist.pos > 0
     }
 
     /* MARK: - View persistence */

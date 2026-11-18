@@ -24,6 +24,8 @@ enum RowPainter {
         var gutterActive = CGColor(red: 0.25, green: 0.25, blue: 0.25, alpha: 1)
         var gutterSeparator = CGColor(red: 0.88, green: 0.88, blue: 0.88, alpha: 1)
         var crosshair = CGColor(red: 0, green: 0, blue: 0, alpha: 0.05)
+        var findMatch = CGColor(red: 1.0, green: 0.93, blue: 0.55, alpha: 1)
+        var findCurrent = CGColor(red: 1.0, green: 0.70, blue: 0.25, alpha: 1)
 
         static func dark() -> Theme {
             Theme(bg: CGColor(red: 0.12, green: 0.12, blue: 0.12, alpha: 1),
@@ -33,7 +35,9 @@ enum RowPainter {
                   gutterText: CGColor(red: 0.45, green: 0.45, blue: 0.45, alpha: 1),
                   gutterActive: CGColor(red: 0.80, green: 0.80, blue: 0.80, alpha: 1),
                   gutterSeparator: CGColor(red: 0.24, green: 0.24, blue: 0.24, alpha: 1),
-                  crosshair: CGColor(red: 1, green: 1, blue: 1, alpha: 0.06))
+                  crosshair: CGColor(red: 1, green: 1, blue: 1, alpha: 0.06),
+                  findMatch: CGColor(red: 0.45, green: 0.40, blue: 0.10, alpha: 1),
+                  findCurrent: CGColor(red: 0.68, green: 0.44, blue: 0.12, alpha: 1))
         }
     }
 
@@ -45,6 +49,7 @@ enum RowPainter {
                      rows: [PaintRow],
                      theme: Theme, viewPxW: CGFloat, viewPxH: CGFloat,
                      selection: [CGRect] = [], caret: CGRect? = nil,
+                     matches: [CGRect] = [], currentMatch: CGRect? = nil,
                      gutter: CGFloat = 0,
                      visibleRows: Int = 0, caretLine: Int = -1,
                      caretScreenRow: Int = -1, caretScreenCell: Int = -1,
@@ -59,6 +64,14 @@ enum RowPainter {
         ctx.clip(to: CGRect(x: textOrigin, y: 0,
                             width: textWidth, height: viewPxH))
 
+        if !matches.isEmpty {
+            ctx.setFillColor(theme.findMatch)
+            for rect in matches { ctx.fill(rect) }
+        }
+        if let currentMatch = currentMatch {
+            ctx.setFillColor(theme.findCurrent)
+            ctx.fill(currentMatch)
+        }
         if !selection.isEmpty {
             ctx.setFillColor(theme.selection)
             for rect in selection { ctx.fill(rect) }

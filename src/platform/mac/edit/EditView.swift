@@ -10,6 +10,9 @@ import Foundation
  * method client arrive in later stages. */
 final class EditView: NSView, NSMenuItemValidation {
     private(set) var session: MacSession?
+    /* The pane owns its editing state; a split sibling has its own state
+     * over the same document. */
+    private(set) var state: EditState?
     private var metrics: GridMetrics
     private(set) var fontSize: CGFloat
     private(set) var showLineNumbers: Bool
@@ -21,7 +24,11 @@ final class EditView: NSView, NSMenuItemValidation {
      * split-pane sibling sync. */
     var onFocus: ((EditView) -> Void)?
 
-    private var state: EditState? { session?.state }
+    /* Find highlights: byte spans are mapped to visible rows per frame. */
+    var findHighlights: [BrdFindMatch] = []
+    var currentMatch: BrdFindMatch?
+    private var knownContentVersion: UInt32 = 0
+
     private var doc: UnsafeMutablePointer<BrdDoc>? { session?.doc }
 
     /* Fractional scroll accumulators; the integer scroll lives in BrdView. */
@@ -33,9 +40,11 @@ final class EditView: NSView, NSMenuItemValidation {
     private var scanTimer: Timer?
     private var caretVisible = true
 
-    init(frame: NSRect, session: MacSession, fontSize: CGFloat = 13,
-         lineNumbers: Bool = true, wordWrap: Bool = false) {
+    init(frame: NSRect, session: MacSession, state: EditState? = nil,
+         fontSize: CGFloat = 13, lineNumbers: Bool = true,
+         wordWrap: Bool = false) {
         self.session = session
+        self.state = state ?? session.state
         self.fontSize = fontSize
         self.showLineNumbers = lineNumbers
         self.wordWrap = wordWrap
@@ -64,20 +73,24 @@ final class EditView: NSView, NSMenuItemValidation {
     /* Drop the borrowed session before its document is closed. */
     func detachSession() {
         session = nil
+        state = nil
         stopTimers()
         needsDisplay = true
     }
 
-    func attach(session: MacSession) {
+    func attach(session: MacSession, state: EditState? = nil) {
         self.session = session
+        self.state = state ?? session.state
         hScrollF = 0
         vScrollF = 0
         let vp = viewport()
-        session.state?.setWrap(wordWrap)
-        session.state?.finishCaret(rows: vp.rows, cells: vp.cells)
+        knownContentVersion = session.doc?.pointee.content_version ?? 0
+        findHighlights = []
+        currentMatch = nil
+        self.state?.setWrap(wordWrap)
+        self.state?.finishCaret(rows: vp.rows, cells: vp.cells)
         applyScrollFloats()
         pullScrollFromState()
-        window?.isDocumentEdited = session.dirty
         updateStatus()
         restartBlink()
         restartSeal()
@@ -256,6 +269,11 @@ final class EditView: NSView, NSMenuItemValidation {
             }
         }
 
+        let findRects = matchRects(state: state, doc: doc, first: first,
+                                   last: last, gutter: gutter, pxH: pxH)
+        let matchRects = findRects.matches
+        let currentRect = findRects.current
+
         var caret: CGRect?
         var caretScreenRow = -1
         var caretScreenCell = -1
@@ -292,6 +310,7 @@ final class EditView: NSView, NSMenuItemValidation {
                         rows: rows, theme: currentTheme(),
                         viewPxW: pxW, viewPxH: pxH,
                         selection: selection, caret: caret,
+                        matches: matchRects, currentMatch: currentRect,
                         gutter: gutter,
                         visibleRows: vp.rows,
                         caretLine: Int(state.view.caret_row),
@@ -304,6 +323,141 @@ final class EditView: NSView, NSMenuItemValidation {
     private static let eolLF: UInt8 = 1
     private static let eolCR: UInt8 = 2
     private static let eolCRLF: UInt8 = 3
+
+    /* Find spans as screen rects, bucketed by logical line so a frame only
+     * touches the matches of the visible rows. A match crossing a wrap
+     * break yields one rect per visual row. */
+    private func matchRects(state: EditState,
+                            doc: UnsafeMutablePointer<BrdDoc>, first: Int,
+                            last: Int, gutter: CGFloat,
+                            pxH: CGFloat) -> (matches: [CGRect], current: CGRect?) {
+        var matches: [CGRect] = []
+        var currentRect: CGRect?
+        guard !findHighlights.isEmpty || currentMatch != nil else {
+            return (matches, currentRect)
+        }
+        var byRow: [Int32: [BrdFindMatch]] = [:]
+        for hit in findHighlights {
+            byRow[hit.row, default: []].append(hit)
+        }
+        let hScroll = Int(state.view.h_scroll)
+
+        func isCurrent(_ hit: BrdFindMatch) -> Bool {
+            guard let current = currentMatch else { return false }
+            return hit.row == current.row && hit.col == current.col
+                && hit.len == current.len
+        }
+
+        if state.wrapEnabled {
+            if first >= last { return (matches, currentRect) }
+            for v in first..<last {
+                guard let wr = state.wrapRow(v),
+                      let hits = byRow[wr.line] else { continue }
+                for hit in hits {
+                    let s = max(hit.col, wr.start_byte)
+                    let e = min(hit.col + hit.len, wr.end_byte)
+                    if s >= e { continue }
+                    let cell0 = Int(state.cellOf(row: wr.line, col: Int32(s)))
+                        - Int(wr.start_cell)
+                    let cell1 = Int(state.cellOf(row: wr.line, col: Int32(e)))
+                        - Int(wr.start_cell)
+                    let rect = EditGeometry.selectionRect(
+                        row: v, cell0: cell0, cell1: cell1, metrics: metrics,
+                        hScroll: hScroll, viewPxH: pxH,
+                        screenRow: v - first, gutter: gutter)
+                    matches.append(rect)
+                    if isCurrent(hit) { currentRect = rect }
+                }
+            }
+        } else {
+            for row in first..<last {
+                guard let hits = byRow[Int32(row)] else { continue }
+                for hit in hits {
+                    let cell0 = Int(brd_grid_cell_of_col(doc, hit.row, hit.col))
+                    let cell1 = Int(brd_grid_cell_of_col(doc, hit.row,
+                                                         hit.col + hit.len))
+                    let rect = EditGeometry.selectionRect(
+                        row: row, cell0: cell0, cell1: cell1, metrics: metrics,
+                        hScroll: hScroll, viewPxH: pxH,
+                        screenRow: row - first, gutter: gutter)
+                    matches.append(rect)
+                    if isCurrent(hit) { currentRect = rect }
+                }
+            }
+        }
+        if currentRect == nil, let current = currentMatch {
+            /* The current hit may be outside the highlight cap. */
+            let row = Int(current.row)
+            if state.wrapEnabled {
+                let cell = UInt32(max(0, state.cellOf(row: current.row,
+                                                      col: Int32(current.col))))
+                if let vr = state.visualRow(ofRow: current.row, col: cell),
+                   vr >= first, vr < last, let wr = state.wrapRow(vr) {
+                    let s = max(current.col, wr.start_byte)
+                    let e = min(current.col + current.len, wr.end_byte)
+                    if s < e {
+                        let cell0 = Int(state.cellOf(row: wr.line,
+                                                     col: Int32(s)))
+                            - Int(wr.start_cell)
+                        let cell1 = Int(state.cellOf(row: wr.line,
+                                                     col: Int32(e)))
+                            - Int(wr.start_cell)
+                        currentRect = EditGeometry.selectionRect(
+                            row: vr, cell0: cell0, cell1: cell1,
+                            metrics: metrics, hScroll: hScroll,
+                            viewPxH: pxH, screenRow: vr - first,
+                            gutter: gutter)
+                    }
+                }
+            } else if row >= first, row < last {
+                let cell0 = Int(brd_grid_cell_of_col(doc, current.row,
+                                                     current.col))
+                let cell1 = Int(brd_grid_cell_of_col(doc, current.row,
+                                                     current.col + current.len))
+                currentRect = EditGeometry.selectionRect(
+                    row: row, cell0: cell0, cell1: cell1, metrics: metrics,
+                    hScroll: hScroll, viewPxH: pxH, screenRow: row - first,
+                    gutter: gutter)
+            }
+        }
+        return (matches, currentRect)
+    }
+
+    /* MARK: - Find */
+
+    func setFindHighlights(_ matches: [BrdFindMatch], current: BrdFindMatch?) {
+        findHighlights = matches
+        currentMatch = current
+        if let doc = doc {
+            knownContentVersion = doc.pointee.content_version
+        }
+        needsDisplay = true
+    }
+
+    func clearFindHighlights() {
+        if !findHighlights.isEmpty || currentMatch != nil {
+            findHighlights = []
+            currentMatch = nil
+            needsDisplay = true
+        }
+    }
+
+    /* The find/replace action moved the caret or changed the document;
+     * reveal it and refresh the shared status line. */
+    func refreshAfterFind() {
+        guard let state = state else { return }
+        if let doc = doc {
+            knownContentVersion = doc.pointee.content_version
+        }
+        let vp = viewport()
+        state.finishCaret(rows: vp.rows, cells: vp.cells)
+        applyScrollFloats()
+        pullScrollFromState()
+        updateStatus()
+        restartBlink()
+        startScanTimer()
+        needsDisplay = true
+    }
 
     private func eolMarks(doc: UnsafeMutablePointer<BrdDoc>, row: Int) -> [UInt32] {
         let eol = brd_doc_line(doc, Int32(row)).pointee.eol
@@ -447,20 +601,29 @@ final class EditView: NSView, NSMenuItemValidation {
      * mapped the caret/selection; reveal it and repaint. */
     func refreshAfterForeignEdit() {
         guard let state = state else { return }
+        syncHighlightsWithDocument()
         let vp = viewport()
         state.finishCaret(rows: vp.rows, cells: vp.cells)
         applyScrollFloats()
         pullScrollFromState()
-        window?.isDocumentEdited = state.dirty
         updateStatus()
         needsDisplay = true
     }
 
     /* MARK: - Background layout scans */
 
+    /* A document edit invalidates byte spans of the previous search. */
+    private func syncHighlightsWithDocument() {
+        guard let doc = doc else { return }
+        let version = doc.pointee.content_version
+        guard version != knownContentVersion else { return }
+        knownContentVersion = version
+        findHighlights = []
+        currentMatch = nil
+    }
+
     private func startScanTimer() {
-        guard state != nil else { return }
-        scanTimer?.invalidate()
+        guard state != nil, scanTimer == nil else { return }
         scanTimer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) {
             [weak self] _ in
             self?.stepScans()
@@ -479,8 +642,10 @@ final class EditView: NSView, NSMenuItemValidation {
         }
         var more = false
         if state.wrapScanPending {
+            let anchor = state.captureWrapTopAnchor()
             let beforeTotal = state.totalRows
             _ = state.wrapScanStep()
+            if let anchor = anchor { state.applyWrapTopAnchor(anchor) }
             if state.totalRows != beforeTotal || !state.wrapScanPending {
                 let vp = viewport()
                 state.clampScroll(rows: vp.rows, cells: vp.cells)
@@ -732,10 +897,10 @@ final class EditView: NSView, NSMenuItemValidation {
     /* Every command tail: reveal the caret, keep the scroll in range,
      * restart the caret blink and the undo grouping window. */
     private func afterCommand(_ state: EditState) {
+        syncHighlightsWithDocument()
         let vp = viewport()
         state.finishCaret(rows: vp.rows, cells: vp.cells)
         pullScrollFromState()
-        window?.isDocumentEdited = state.dirty
         updateStatus()
         restartSeal()
         restartBlink()

@@ -196,6 +196,7 @@ if (BRED4_MAC_SWIFT)
     src/platform/mac/edit/StatusBarView.swift
     src/platform/mac/edit/EditState.swift
     src/platform/mac/edit/EditGeometry.swift
+    src/platform/mac/edit/FindController.swift
     src/platform/mac/render/GridMetrics.swift
     src/platform/mac/render/RowSource.swift
     src/platform/mac/render/RowPainter.swift
@@ -228,6 +229,7 @@ if (BRED4_MAC_SWIFT)
       src/platform/mac/io/DocLoader.swift
       src/platform/mac/edit/EditState.swift
       src/platform/mac/edit/EditGeometry.swift
+      src/platform/mac/edit/FindController.swift
       src/platform/mac/render/GridMetrics.swift
       src/platform/mac/render/RowSource.swift
       src/platform/mac/render/RowPainter.swift
@@ -245,6 +247,7 @@ if (BRED4_MAC_SWIFT)
   bred4_add_test_mac(test_render_mac)
   bred4_add_test_mac(test_edit_mac)
   bred4_add_test_mac(test_session_mac)
+  bred4_add_test_mac(test_find_mac)
 endif()
 
 # Tier-A tables are generated once and checked in; this target refreshes them.
