@@ -778,6 +778,8 @@ final class EditView: NSView, NSMenuItemValidation {
             state.insertNewline()
         case 0x09:
             state.insertTab(outdent: flags.contains(.shift))
+        case 0x19: /* NSBackTabCharacter: Shift+Tab on mac */
+            state.insertTab(outdent: true)
         default:
             guard let chars = event.characters, !chars.isEmpty else {
                 super.keyDown(with: event)
