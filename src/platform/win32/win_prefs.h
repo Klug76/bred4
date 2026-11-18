@@ -35,6 +35,16 @@ typedef enum {
     WIN_DIAG_OFF     = 2,
 } WinDiagMode;
 
+/* Theme selector persisted as theme=auto|light|dark. The legacy
+ * dark_theme=0|1 key migrates to an explicit Light/Dark, never to Auto.
+ * Names are prefixed to stay distinct from the resolved WIN_THEME_*
+ * palette kinds in render/win_theme.h. */
+typedef enum {
+    WIN_THEME_MODE_AUTO = 0,
+    WIN_THEME_MODE_LIGHT = 1,
+    WIN_THEME_MODE_DARK = 2,
+} WinThemeMode;
+
 /* In-memory capacity only; settings.ini is a plain key/value list and does
  * not encode the array size, so raising this needs no migration. */
 #define WIN_PREFS_TYPE_MAX 64
@@ -48,6 +58,17 @@ typedef enum {
 /* Out-of-range values fall back to the default instead of clamping, so a
  * corrupt file does not silently pin the editor to an edge. */
 int win_font_pt_or_default(int pt);
+
+/* Resolves the mode against the system preference; Auto follows it.
+ * Header-only: win_ui.c lives in object libraries linked by many test
+ * targets that do not carry win_prefs.c. */
+static inline bool win_prefs_theme_effective(WinThemeMode mode,
+                                             bool system_dark)
+{
+    if (mode == WIN_THEME_MODE_DARK) return true;
+    if (mode == WIN_THEME_MODE_LIGHT) return false;
+    return system_dark;
+}
 
 typedef struct {
     char     ext[WIN_PREFS_EXT_MAX]; /* lowercase, no dot */
@@ -66,7 +87,7 @@ typedef struct {
     bool show_line_numbers;
     bool highlight_brackets;
     bool syntax_highlight;        /* master switch for the A/B highlighter */
-    bool dark_theme;              /* editor palette: 0 light, 1 dark */
+    uint8_t theme;                /* WinThemeMode: editor palette selector */
     bool system_file_dialogs;     /* use native IFileDialog open/save */
     int font_pt;                  /* base editor font size in points */
     int split_permille;   /* 50..950; invalid becomes the default */

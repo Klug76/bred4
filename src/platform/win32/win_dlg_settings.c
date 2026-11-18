@@ -1,6 +1,7 @@
 #define _CRT_SECURE_NO_WARNINGS
 #include "win_dlg_settings.h"
 #include "win_log.h"
+#include "win_chrome.h"
 #include "dlg_ids.h"
 #include <string.h>
 #include <wchar.h>
@@ -37,6 +38,22 @@ static int hl_radio_mode(HWND page)
     if (IsDlgButtonChecked(page, IDC_SETTINGS_HL_ON) == BST_CHECKED)
         return WIN_HL_ON;
     return WIN_HL_AUTO;
+}
+
+static int theme_radio_mode(HWND page)
+{
+    if (IsDlgButtonChecked(page, IDC_SETTINGS_THEME_DARK) == BST_CHECKED)
+        return WIN_THEME_MODE_DARK;
+    if (IsDlgButtonChecked(page, IDC_SETTINGS_THEME_LIGHT) == BST_CHECKED)
+        return WIN_THEME_MODE_LIGHT;
+    return WIN_THEME_MODE_AUTO;
+}
+
+static int theme_radio_id(WinThemeMode mode)
+{
+    if (mode == WIN_THEME_MODE_LIGHT) return IDC_SETTINGS_THEME_LIGHT;
+    if (mode == WIN_THEME_MODE_DARK) return IDC_SETTINGS_THEME_DARK;
+    return IDC_SETTINGS_THEME_AUTO;
 }
 
 static void hl_lang_sync(HWND page)
@@ -239,9 +256,7 @@ static bool settings_collect_into(WinSettings *values)
         values->syntax_highlight =
             IsDlgButtonChecked(s_dlg.pages[0], IDC_SETTINGS_SYNTAX)
                 == BST_CHECKED;
-        values->dark_theme =
-            IsDlgButtonChecked(s_dlg.pages[0], IDC_SETTINGS_DARK)
-                == BST_CHECKED;
+        values->theme = (uint8_t)theme_radio_mode(s_dlg.pages[0]);
         values->system_file_dialogs =
             IsDlgButtonChecked(s_dlg.pages[0], IDC_SETTINGS_SYS_DIALOGS)
                 == BST_CHECKED;
@@ -377,9 +392,10 @@ static INT_PTR CALLBACK settings_proc(HWND hdlg, UINT msg, WPARAM wp,
             CheckDlgButton(s_dlg.pages[0], IDC_SETTINGS_SYNTAX,
                            init->values->syntax_highlight
                                ? BST_CHECKED : BST_UNCHECKED);
-            CheckDlgButton(s_dlg.pages[0], IDC_SETTINGS_DARK,
-                           init->values->dark_theme
-                               ? BST_CHECKED : BST_UNCHECKED);
+            CheckRadioButton(s_dlg.pages[0], IDC_SETTINGS_THEME_AUTO,
+                             IDC_SETTINGS_THEME_DARK,
+                             theme_radio_id((WinThemeMode)
+                                            init->values->theme));
             CheckDlgButton(s_dlg.pages[0], IDC_SETTINGS_SYS_DIALOGS,
                            init->values->system_file_dialogs
                                ? BST_CHECKED : BST_UNCHECKED);
@@ -436,6 +452,7 @@ static INT_PTR CALLBACK settings_proc(HWND hdlg, UINT msg, WPARAM wp,
                             (WPARAM)page, 0);
         show_page(page);
         s_dlg.ready = true;
+        win_chrome_theme_window(hdlg);
         settings_update_apply(hdlg);
         SetFocus(GetDlgItem(hdlg, IDC_SETTINGS_SECTIONS));
         return FALSE;
@@ -462,6 +479,7 @@ static INT_PTR CALLBACK settings_proc(HWND hdlg, UINT msg, WPARAM wp,
         if (id == IDC_SETTINGS_APPLY) {
             if (settings_collect() && s_dlg.apply)
                 s_dlg.apply(s_dlg.apply_ctx, s_dlg.values);
+            win_chrome_theme_window(hdlg);
             settings_update_apply(hdlg);
             return TRUE;
         }
@@ -482,6 +500,10 @@ static INT_PTR CALLBACK settings_proc(HWND hdlg, UINT msg, WPARAM wp,
     case WM_CLOSE:
         EndDialog(hdlg, IDCANCEL);
         return TRUE;
+
+    case WM_SETTINGCHANGE:
+        win_chrome_theme_window(hdlg);
+        return FALSE;
 
     case WM_DESTROY:
         memset(&s_dlg, 0, sizeof s_dlg);

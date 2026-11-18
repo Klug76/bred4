@@ -362,6 +362,11 @@ target_compile_definitions(bred4_render_diag_objs PRIVATE
   BRED4_RENDER_DIAGNOSTICS)
 bred4_warnings_as_errors(bred4_render_diag_objs)
 
+# Chrome palette shared by the app and the custom-painted test targets.
+add_library(bred4_chrome_objs OBJECT src/platform/win32/win_chrome.c)
+target_include_directories(bred4_chrome_objs PUBLIC src)
+bred4_warnings_as_errors(bred4_chrome_objs)
+
 add_library(bred4_toast_objs OBJECT ${BRED4_TOAST_SOURCES})
 target_include_directories(bred4_toast_objs PUBLIC src)
 bred4_warnings_as_errors(bred4_toast_objs)
@@ -379,6 +384,36 @@ add_library(bred4_log_test_objs OBJECT ${BRED4_LOG_SOURCES})
 target_include_directories(bred4_log_test_objs PUBLIC src)
 target_compile_definitions(bred4_log_test_objs PRIVATE WIN_LOG_TEST)
 bred4_warnings_as_errors(bred4_log_test_objs)
+
+# ── darkmodelib (vendored 0.77.0, MPL-2.0): dark chrome ───────────────
+# /W0: upstream code is not held to the project's /W4 /WX bar.
+add_library(bred4_darkmodelib STATIC
+  third_party/darkmodelib/src/Darkmodelib.cpp
+  third_party/darkmodelib/src/DmlibColor.cpp
+  third_party/darkmodelib/src/DmlibDpi.cpp
+  third_party/darkmodelib/src/DmlibHook.cpp
+  third_party/darkmodelib/src/DmlibIni.cpp
+  third_party/darkmodelib/src/DmlibPaintHelper.cpp
+  third_party/darkmodelib/src/DmlibSubclass.cpp
+  third_party/darkmodelib/src/DmlibSubclassControl.cpp
+  third_party/darkmodelib/src/DmlibSubclassWindow.cpp
+  third_party/darkmodelib/src/DmlibWinApi.cpp)
+target_include_directories(bred4_darkmodelib
+  SYSTEM PUBLIC third_party/darkmodelib/include
+  PRIVATE third_party/darkmodelib/src)
+target_compile_features(bred4_darkmodelib PRIVATE cxx_std_20)
+target_compile_definitions(bred4_darkmodelib PRIVATE
+  _DARKMODELIB_NO_INI_CONFIG
+  _DARKMODELIB_CUSTOM_MEM=0x002
+  STRICT_TYPED_ITEMIDS
+  SUPPORT_UTF8
+  VC_EXTRALEAN
+  NOMINMAX
+  WIN32_LEAN_AND_MEAN
+  _CRT_SECURE_NO_WARNINGS)
+target_compile_options(bred4_darkmodelib PRIVATE /W0 /utf-8)
+target_link_libraries(bred4_darkmodelib PUBLIC
+  dwmapi uxtheme comctl32 gdi32 shlwapi user32)
 
 # ── app ────────────────────────────────────────────────────────────────
 
@@ -407,12 +442,14 @@ add_executable(bred4 WIN32
   src/platform/win32/win_dlg_open.c
   src/platform/win32/win_dlg_save.c
   src/platform/win32/win_dlg_system.cpp
+  src/platform/win32/win_dark.cpp
   src/platform/win32/win_enc_ui.c
   src/platform/win32/win_dlg_settings.c
   src/platform/win32/win_dlg_goto.c
   src/platform/win32/win_vmem.c
   $<TARGET_OBJECTS:bred4_edit_objs>
   $<TARGET_OBJECTS:bred4_render_objs>
+  $<TARGET_OBJECTS:bred4_chrome_objs>
   $<TARGET_OBJECTS:bred4_toast_objs>
   $<TARGET_OBJECTS:bred4_log_objs>
   res/app.manifest
@@ -420,7 +457,8 @@ add_executable(bred4 WIN32
 )
 target_include_directories(bred4 PRIVATE res)
 bred4_warnings_as_errors(bred4)
-target_link_libraries(bred4 PRIVATE bred4_core bred4_glyphs comctl32 d2d1 dwrite
+target_link_libraries(bred4 PRIVATE bred4_core bred4_glyphs bred4_darkmodelib
+                                   comctl32 d2d1 dwrite
                                    shell32 comdlg32 uxtheme ole32 uuid)
 
 endif()   # WIN32: GUI, platform object libraries and the app target
@@ -583,6 +621,7 @@ add_executable(test_edit_win32 tests/test_edit_win32.c
   src/platform/win32/win_statusbar.c
   src/platform/win32/win_enc_ui.c
   $<TARGET_OBJECTS:bred4_edit_objs>
+  $<TARGET_OBJECTS:bred4_chrome_objs>
   $<TARGET_OBJECTS:bred4_toast_test_objs>
   $<TARGET_OBJECTS:bred4_render_objs>
   $<TARGET_OBJECTS:bred4_log_test_objs>
@@ -605,6 +644,7 @@ target_compile_definitions(test_edit_win32 PRIVATE WIN_LOG_TEST WIN_TOAST_TEST
 # shapes, undo/redo, hotkey-table equivalence and an invariant sweep.
 add_executable(test_edit_matrix_win32 tests/test_edit_matrix_win32.c
   $<TARGET_OBJECTS:bred4_edit_objs>
+  $<TARGET_OBJECTS:bred4_chrome_objs>
   $<TARGET_OBJECTS:bred4_toast_test_objs>
   $<TARGET_OBJECTS:bred4_render_objs>
   $<TARGET_OBJECTS:bred4_log_test_objs>
@@ -621,6 +661,7 @@ target_compile_definitions(test_edit_matrix_win32 PRIVATE WIN_LOG_TEST WIN_TOAST
 add_executable(test_monkey_win32 tests/test_monkey_win32.c
   tests/monkey_common.c
   $<TARGET_OBJECTS:bred4_edit_objs>
+  $<TARGET_OBJECTS:bred4_chrome_objs>
   $<TARGET_OBJECTS:bred4_toast_test_objs>
   $<TARGET_OBJECTS:bred4_render_objs>
   $<TARGET_OBJECTS:bred4_log_test_objs>
@@ -639,6 +680,7 @@ target_compile_definitions(test_monkey_win32 PRIVATE WIN_LOG_TEST WIN_TOAST_TEST
 add_executable(test_monkey_split_win32 tests/test_monkey_split_win32.c
   tests/monkey_common.c
   $<TARGET_OBJECTS:bred4_edit_objs>
+  $<TARGET_OBJECTS:bred4_chrome_objs>
   $<TARGET_OBJECTS:bred4_toast_test_objs>
   $<TARGET_OBJECTS:bred4_render_objs>
   $<TARGET_OBJECTS:bred4_log_test_objs>
@@ -658,6 +700,7 @@ target_compile_definitions(test_monkey_split_win32 PRIVATE WIN_LOG_TEST WIN_TOAS
 add_executable(test_monkey_block_win32 tests/test_monkey_block_win32.c
   tests/monkey_common.c
   $<TARGET_OBJECTS:bred4_edit_objs>
+  $<TARGET_OBJECTS:bred4_chrome_objs>
   $<TARGET_OBJECTS:bred4_toast_test_objs>
   $<TARGET_OBJECTS:bred4_render_objs>
   $<TARGET_OBJECTS:bred4_log_test_objs>
@@ -706,9 +749,11 @@ set_tests_properties(test_mru_win32 PROPERTIES TIMEOUT 60 LABELS "fast;win32")
 add_executable(test_prefs_win32 tests/test_prefs_win32.c
   src/platform/win32/win_prefs.c
   src/platform/win32/win_dlg_settings.c
+  src/platform/win32/render/win_theme.c
   src/platform/win32/win_split.c
   src/platform/win32/win_state_file.c
   src/platform/win32/win_file_io.c
+  $<TARGET_OBJECTS:bred4_chrome_objs>
   $<TARGET_OBJECTS:bred4_log_test_objs>
   ${VMEM_SRC}
 )
@@ -748,6 +793,7 @@ set_tests_properties(test_find_store_win32 PROPERTIES TIMEOUT 60 LABELS "fast;wi
 add_executable(test_find_win32 tests/test_find_win32.c
   src/platform/win32/win_find.c
   $<TARGET_OBJECTS:bred4_edit_objs>
+  $<TARGET_OBJECTS:bred4_chrome_objs>
   $<TARGET_OBJECTS:bred4_toast_test_objs>
   $<TARGET_OBJECTS:bred4_render_objs>
   $<TARGET_OBJECTS:bred4_log_test_objs>

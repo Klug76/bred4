@@ -30,6 +30,30 @@ int win_font_pt_or_default(int pt)
     return pt;
 }
 
+static const char *theme_name(WinThemeMode mode)
+{
+    switch (mode) {
+    case WIN_THEME_MODE_LIGHT: return "light";
+    case WIN_THEME_MODE_DARK:  return "dark";
+    case WIN_THEME_MODE_AUTO:  break;
+    }
+    return "auto";
+}
+
+static void theme_from_value(const char *v, size_t len,
+                             uint8_t *out, bool *have)
+{
+    if (len == 4 && memcmp(v, "auto", 4) == 0)
+        *out = WIN_THEME_MODE_AUTO;
+    else if (len == 5 && memcmp(v, "light", 5) == 0)
+        *out = WIN_THEME_MODE_LIGHT;
+    else if (len == 4 && memcmp(v, "dark", 4) == 0)
+        *out = WIN_THEME_MODE_DARK;
+    else
+        return;
+    *have = true;
+}
+
 static WinSettings prefs_defaults(void)
 {
     WinSettings s = {
@@ -37,7 +61,7 @@ static WinSettings prefs_defaults(void)
         .show_line_numbers = true,
         .highlight_brackets = true,
         .syntax_highlight = true,
-        .dark_theme = false,
+        .theme = WIN_THEME_MODE_AUTO,
         .system_file_dialogs = false,
         .font_pt = WIN_FONT_PT_DEFAULT,
         .split_permille = WIN_SPLIT_PERMILLE_DEFAULT,
@@ -491,6 +515,10 @@ static bool parse_settings(WinSettings *out, const char *text, size_t len)
     *out = prefs_defaults();
     if (!text || len == 0) return false;
 
+    bool have_theme = false;
+    bool have_legacy = false;
+    bool legacy_dark = false;
+
     BrdIniReader r;
     if (!brd_ini_r_init(&r, text, len, 1)) return false;
 
@@ -587,11 +615,15 @@ static bool parse_settings(WinSettings *out, const char *text, size_t len)
             if (line.value_len != 1) continue;
             if (line.value[0] == '0') out->syntax_highlight = false;
             else if (line.value[0] == '1') out->syntax_highlight = true;
+        } else if (line.key_len == 5
+                   && memcmp(line.key, "theme", 5) == 0) {
+            theme_from_value(line.value, line.value_len, &out->theme,
+                             &have_theme);
         } else if (line.key_len == 10
                    && memcmp(line.key, "dark_theme", 10) == 0) {
             if (line.value_len != 1) continue;
-            if (line.value[0] == '0') out->dark_theme = false;
-            else if (line.value[0] == '1') out->dark_theme = true;
+            if (line.value[0] == '0') { legacy_dark = false; have_legacy = true; }
+            else if (line.value[0] == '1') { legacy_dark = true; have_legacy = true; }
         } else if (line.key_len == 7
                    && memcmp(line.key, "font_pt", 7) == 0) {
             int32_t v;
@@ -616,6 +648,12 @@ static bool parse_settings(WinSettings *out, const char *text, size_t len)
             else if (line.value[0] == '1') out->system_file_dialogs = true;
         }
     }
+
+    /* The new key wins regardless of key order in the file; the legacy
+     * bool migrates to an explicit Light/Dark, never to Auto. */
+    if (!have_theme && have_legacy)
+        out->theme = legacy_dark ? WIN_THEME_MODE_DARK
+                                 : WIN_THEME_MODE_LIGHT;
     return true;
 }
 
@@ -632,7 +670,11 @@ static char *serialize_settings(const WinSettings *s, size_t *out_len)
     brd_ini_w_key_i32(&w, "highlight_brackets",
                       s->highlight_brackets ? 1 : 0);
     brd_ini_w_key_i32(&w, "syntax_highlight", s->syntax_highlight ? 1 : 0);
-    brd_ini_w_key_i32(&w, "dark_theme", s->dark_theme ? 1 : 0);
+    {
+        const char *theme = theme_name((WinThemeMode)s->theme);
+        brd_ini_w_key_escaped(&w, "theme", (const uint8_t *)theme,
+                              strlen(theme));
+    }
     brd_ini_w_key_i32(&w, "font_pt", s->font_pt);
     brd_ini_w_key_i32(&w, "split_permille", s->split_permille);
     brd_ini_w_key_i32(&w, "find_avoid_occlusion",
@@ -782,7 +824,7 @@ bool win_prefs_equal(const WinSettings *a, const WinSettings *b)
         && a->highlight_brackets == b->highlight_brackets
         && a->split_permille == b->split_permille
         && a->find_avoid_occlusion == b->find_avoid_occlusion
-        && a->dark_theme == b->dark_theme
+        && a->theme == b->theme
         && a->system_file_dialogs == b->system_file_dialogs
         && a->font_pt == b->font_pt
         && highlight_equal(a, b);
@@ -824,7 +866,7 @@ bool win_prefs_effective_equal(const WinSettings *a, const WinSettings *b)
         || a->show_line_numbers != b->show_line_numbers
         || a->highlight_brackets != b->highlight_brackets
         || a->syntax_highlight != b->syntax_highlight
-        || a->dark_theme != b->dark_theme
+        || a->theme != b->theme
         || a->system_file_dialogs != b->system_file_dialogs
         || a->font_pt != b->font_pt
         || a->split_permille != b->split_permille
@@ -879,7 +921,7 @@ static bool save_mask(uint32_t mask)
                (size_t)g_current.type_count * sizeof g_current.types[0]);
     }
     if (mask & PREF_THEME)
-        disk.dark_theme = g_current.dark_theme;
+        disk.theme = g_current.theme;
     if (mask & PREF_FILE_DIALOGS)
         disk.system_file_dialogs = g_current.system_file_dialogs;
     if (mask & PREF_FONT)
@@ -919,7 +961,7 @@ bool win_prefs_set(const WinSettings *values)
         mask |= PREF_FIND_AVOID;
     if (!highlight_equal(&v, &g_loaded_values))
         mask |= PREF_HIGHLIGHT;
-    if (v.dark_theme != g_loaded_values.dark_theme)
+    if (v.theme != g_loaded_values.theme)
         mask |= PREF_THEME;
     if (v.system_file_dialogs != g_loaded_values.system_file_dialogs)
         mask |= PREF_FILE_DIALOGS;
@@ -948,7 +990,7 @@ bool win_prefs_flush(void)
         mask |= PREF_FIND_AVOID;
     if (!highlight_equal(&g_current, &g_loaded_values))
         mask |= PREF_HIGHLIGHT;
-    if (g_current.dark_theme != g_loaded_values.dark_theme)
+    if (g_current.theme != g_loaded_values.theme)
         mask |= PREF_THEME;
     if (g_current.system_file_dialogs
         != g_loaded_values.system_file_dialogs)

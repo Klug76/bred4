@@ -1,5 +1,6 @@
 #define _CRT_SECURE_NO_WARNINGS
 #include "win_toast.h"
+#include "win_chrome.h"
 #include <commctrl.h>
 #include <stdbool.h>
 #include <stdlib.h>
@@ -66,10 +67,17 @@ static void paint(HWND wnd, HDC dc)
 {
     RECT rc;
     GetClientRect(wnd, &rc);
-    FillRect(dc, &rc, (HBRUSH)(COLOR_INFOBK + 1));
+    if (win_chrome_is_dark()) {
+        FillRect(dc, &rc, win_chrome_ctrl_brush());
+        FrameRect(dc, &rc, win_chrome_edge_brush());
+    } else {
+        FillRect(dc, &rc, (HBRUSH)(COLOR_INFOBK + 1));
+    }
     SetBkMode(dc, TRANSPARENT);
     SelectObject(dc, g_font);
-    SetTextColor(dc, GetSysColor(COLOR_INFOTEXT));
+    SetTextColor(dc, win_chrome_is_dark()
+        ? win_chrome_colors()->text
+        : GetSysColor(COLOR_INFOTEXT));
     RECT pad = rc;
     pad.left += 6;
 
@@ -264,4 +272,10 @@ void win_toast_notify_app_active(bool active)
     g_active = active;
     if (!active) g_swipe_on = false;
     if (g_wnd) toast_timer_sync(g_wnd);
+}
+
+void win_toast_apply_theme(void)
+{
+    if (g_wnd && IsWindowVisible(g_wnd))
+        InvalidateRect(g_wnd, NULL, TRUE);
 }

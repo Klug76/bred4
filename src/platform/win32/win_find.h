@@ -54,6 +54,9 @@ void win_find_set_pane(HWND pane);
 /* Frame resize / DPI change: reposition over the active pane. */
 void win_find_layout(HWND parent);
 
+/* Chrome theme changed: re-theme the standard controls and repaint. */
+void win_find_apply_theme(void);
+
 /* F3 / Shift+F3 with the widget closed (and from inside it via the
  * accel table): repeat the last search in the given pane. Opens the
  * widget when no pattern exists yet. */

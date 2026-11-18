@@ -2,6 +2,7 @@
 #include "win_edit.h"
 #include "win_log.h"
 #include "win_toast.h"
+#include "win_chrome.h"
 #include "core/brd_search.h"
 #include <uxtheme.h>
 #include <vssym32.h>
@@ -820,14 +821,23 @@ static void draw_expand_button(const DRAWITEMSTRUCT *dis)
     RECT rc = dis->rcItem;
     bool pressed = (dis->itemState & ODS_SELECTED) != 0;
 
-    HTHEME theme = OpenThemeData(dis->hwndItem, L"BUTTON");
-    if (theme) {
-        DrawThemeBackground(theme, dc, BP_PUSHBUTTON,
-                             pressed ? PBS_PRESSED : PBS_NORMAL, &rc, NULL);
-        CloseThemeData(theme);
+    if (win_chrome_is_dark()) {
+        /* The system button themes paint light-styled; use the chrome
+         * palette instead. */
+        FillRect(dc, &rc, pressed ? win_chrome_hot_brush()
+                                  : win_chrome_ctrl_brush());
+        FrameRect(dc, &rc, win_chrome_edge_brush());
     } else {
-        DrawFrameControl(dc, &rc, DFC_BUTTON,
-                         DFCS_BUTTONPUSH | (pressed ? DFCS_PUSHED : 0));
+        HTHEME theme = OpenThemeData(dis->hwndItem, L"BUTTON");
+        if (theme) {
+            DrawThemeBackground(theme, dc, BP_PUSHBUTTON,
+                                pressed ? PBS_PRESSED : PBS_NORMAL, &rc,
+                                NULL);
+            CloseThemeData(theme);
+        } else {
+            DrawFrameControl(dc, &rc, DFC_BUTTON,
+                             DFCS_BUTTONPUSH | (pressed ? DFCS_PUSHED : 0));
+        }
     }
 
     int cx = (rc.left + rc.right) / 2;
@@ -836,7 +846,10 @@ static void draw_expand_button(const DRAWITEMSTRUCT *dis)
         cx += 1;
         cy += 1;
     }
-    HPEN pen = CreatePen(PS_SOLID, 2, GetSysColor(COLOR_BTNTEXT));
+    COLORREF glyph = win_chrome_is_dark()
+        ? win_chrome_colors()->text
+        : GetSysColor(COLOR_BTNTEXT);
+    HPEN pen = CreatePen(PS_SOLID, 2, glyph);
     HGDIOBJ old = SelectObject(dc, pen);
     if (F.with_replace) {
         MoveToEx(dc, cx - 4, cy - 2, NULL);
@@ -855,6 +868,11 @@ static LRESULT CALLBACK find_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
 {
     switch (msg) {
     case WM_CTLCOLORSTATIC:
+        if (win_chrome_is_dark()) {
+            SetBkColor((HDC)wp, win_chrome_colors()->ctrl);
+            SetTextColor((HDC)wp, win_chrome_colors()->text);
+            return (LRESULT)win_chrome_ctrl_brush();
+        }
         SetBkColor((HDC)wp, GetSysColor(COLOR_BTNFACE));
         SetTextColor((HDC)wp, GetSysColor(COLOR_BTNTEXT));
         return (LRESULT)GetSysColorBrush(COLOR_BTNFACE);
@@ -946,8 +964,13 @@ static LRESULT CALLBACK find_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         HDC dc = BeginPaint(wnd, &ps);
         RECT rc;
         GetClientRect(wnd, &rc);
-        FillRect(dc, &rc, GetSysColorBrush(COLOR_BTNFACE));
-        FrameRect(dc, &rc, GetSysColorBrush(COLOR_BTNSHADOW));
+        if (win_chrome_is_dark()) {
+            FillRect(dc, &rc, win_chrome_dlg_brush());
+            FrameRect(dc, &rc, win_chrome_edge_brush());
+        } else {
+            FillRect(dc, &rc, GetSysColorBrush(COLOR_BTNFACE));
+            FrameRect(dc, &rc, GetSysColorBrush(COLOR_BTNSHADOW));
+        }
         EndPaint(wnd, &ps);
         return 0;
     }
@@ -1117,6 +1140,14 @@ void win_find_destroy(void)
 bool win_find_is_open(void)
 {
     return F.inited && F.open;
+}
+
+void win_find_apply_theme(void)
+{
+    if (!F.inited) return;
+    win_chrome_theme_window(F.self);
+    win_chrome_theme_window(F.tooltip);
+    InvalidateRect(F.self, NULL, TRUE);
 }
 
 void win_find_layout(HWND parent)

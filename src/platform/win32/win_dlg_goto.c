@@ -1,5 +1,6 @@
 #define _CRT_SECURE_NO_WARNINGS
 #include "win_dlg_goto.h"
+#include "win_chrome.h"
 #include "dlg_ids.h"
 #include <stdio.h>
 #include <wchar.h>
@@ -24,6 +25,7 @@ static INT_PTR CALLBACK goto_proc(HWND hdlg, UINT msg, WPARAM wp, LPARAM lp)
         SetDlgItemTextW(hdlg, IDC_GOTO_LABEL, label);
         SetDlgItemInt(hdlg, IDC_GOTO_EDIT, (UINT)init->current_line, FALSE);
         SendDlgItemMessageW(hdlg, IDC_GOTO_EDIT, EM_SETSEL, 0, (LPARAM)-1);
+        win_chrome_theme_window(hdlg);
         SetFocus(GetDlgItem(hdlg, IDC_GOTO_EDIT));
         return FALSE;
     }
@@ -53,6 +55,9 @@ static INT_PTR CALLBACK goto_proc(HWND hdlg, UINT msg, WPARAM wp, LPARAM lp)
     case WM_CLOSE:
         EndDialog(hdlg, IDCANCEL);
         return TRUE;
+    case WM_SETTINGCHANGE:
+        win_chrome_theme_window(hdlg);
+        return FALSE;
     }
     return FALSE;
 }

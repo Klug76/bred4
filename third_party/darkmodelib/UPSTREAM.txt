@@ -1,0 +1,4 @@
+upstream: ozone10/darkmodelib
+commit: e8ec95ba631462f01e238e63f7d06c1e6829a7a1
+version: 0.77.0
+vendored: 2026-11-18 (probe copy; library files unmodified)

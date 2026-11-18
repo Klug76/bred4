@@ -25,6 +25,9 @@ void win_toast_show_path(const WCHAR *lead, const WCHAR *path);
  * inactive stays on screen until the app is activated. */
 void win_toast_notify_app_active(bool active);
 
+/* Chrome theme changed: repaint the strip with the new colors. */
+void win_toast_apply_theme(void);
+
 /* Time one toast stays on screen, milliseconds. */
 #define BRED4_TOAST_MS  7000
 
