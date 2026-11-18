@@ -116,6 +116,7 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
 
     override func becomeFirstResponder() -> Bool {
         caretVisible = true
+        inputContext?.activate()
         if let state = state {
             let vp = viewport()
             state.finishCaret(rows: vp.rows, cells: vp.cells)
@@ -130,6 +131,7 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
 
     override func resignFirstResponder() -> Bool {
         commitComposition()
+        inputContext?.deactivate()
         blinkTimer?.invalidate()
         blinkTimer = nil
         caretVisible = false
@@ -1607,6 +1609,7 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
         state.finishCaret(rows: vp.rows, cells: vp.cells)
         pullScrollFromState()
         updateStatus()
+        inputContext?.invalidateCharacterCoordinates()
         restartSeal()
         restartBlink()
         startScanTimer()
