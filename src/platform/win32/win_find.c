@@ -993,7 +993,9 @@ static void add_tool(HWND ctl, const WCHAR *text)
 bool win_find_init(HWND parent, HINSTANCE inst)
 {
     if (F.inited) return true;
+    bool headless = F.headless;
     memset(&F, 0, sizeof F);
+    F.headless = headless;
     F.parent = parent;
 
     WNDCLASSEXW wc;
@@ -1007,7 +1009,9 @@ bool win_find_init(HWND parent, HINSTANCE inst)
     if (!RegisterClassExW(&wc) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS)
         return false;
 
-    F.self = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_LAYERED, FIND_WND_CLASS,
+    DWORD ex_style = WS_EX_TOOLWINDOW | WS_EX_LAYERED;
+    if (F.headless) ex_style |= WS_EX_NOACTIVATE;
+    F.self = CreateWindowExW(ex_style, FIND_WND_CLASS,
                              NULL, WS_POPUP, 0, 0, 0, 0, parent, NULL, inst,
                              NULL);
     if (!F.self) return false;
@@ -1018,7 +1022,9 @@ bool win_find_init(HWND parent, HINSTANCE inst)
     if (SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof ncm, &ncm, 0))
         F.font = CreateFontIndirectW(&ncm.lfMessageFont);
 
-    F.tooltip = CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, NULL,
+    DWORD tip_ex = WS_EX_TOPMOST;
+    if (F.headless) tip_ex |= WS_EX_NOACTIVATE;
+    F.tooltip = CreateWindowExW(tip_ex, TOOLTIPS_CLASSW, NULL,
                                 WS_POPUP | TTS_ALWAYSTIP | TTS_NOPREFIX,
                                 0, 0, 0, 0, F.self, NULL, inst, NULL);
 
@@ -1412,11 +1418,28 @@ void win_find_set_headless(bool on)
 {
     F.headless = on;
     F.headless_focus = NULL;
+    HWND wins[2] = { F.self, F.tooltip };
+    for (int i = 0; i < 2; i++) {
+        if (!wins[i]) continue;
+        LONG_PTR ex = GetWindowLongPtrW(wins[i], GWL_EXSTYLE);
+        if (on)
+            ex |= WS_EX_NOACTIVATE;
+        else
+            ex &= ~WS_EX_NOACTIVATE;
+        SetWindowLongPtrW(wins[i], GWL_EXSTYLE, ex);
+    }
+    find_update_alpha();
 }
 
 bool win_find_debug_visible(void)
 {
     return F.self && IsWindowVisible(F.self) != 0;
+}
+
+bool win_find_debug_popup_noactivate(void)
+{
+    return F.self
+        && (GetWindowLongPtrW(F.self, GWL_EXSTYLE) & WS_EX_NOACTIVATE) != 0;
 }
 
 bool win_find_debug_focus_find_field(void)
