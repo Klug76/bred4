@@ -2,7 +2,7 @@ import AppKit
 
 /* Window controller: one top-level window = one file (ARCHITECTURE §9);
  * the file path comes from argv[1] — dialogs arrive in M9.3. */
-final class AppController: NSObject, NSApplicationDelegate {
+final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var window: NSWindow?
     private var editView: EditView?
 
@@ -18,6 +18,7 @@ final class AppController: NSObject, NSApplicationDelegate {
         win.title = path.map { ( $0 as NSString).lastPathComponent } ?? "bred4"
         win.contentView = view
         win.isReleasedWhenClosed = false
+        win.delegate = self
         win.center()
         win.makeKeyAndOrderFront(nil)
 

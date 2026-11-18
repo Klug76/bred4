@@ -25,17 +25,11 @@ final class EditView: NSView {
         metrics = GridMetrics.make(size: 13, scale: 2)
         super.init(frame: frame)
         wantsLayer = true
-        if let path = path {
-            let loaded = DocLoader.load(path: path)
-            pool = loaded?.pool
-            file = loaded?.file
-            doc = loaded?.doc
-        } else {
-            pool = flo_pool_create(512, posix_vmem_ops())
-            if let pool = pool {
-                doc = brd_doc_new(pool)
-            }
-        }
+        /* A failed or empty load still yields an editable empty document. */
+        let loaded = path.flatMap { DocLoader.load(path: $0) } ?? DocLoader.createEmpty()
+        pool = loaded?.pool
+        file = loaded?.file
+        doc = loaded?.doc
     }
 
     required init?(coder: NSCoder) { fatalError("not supported") }
@@ -65,8 +59,10 @@ final class EditView: NSView {
         let pxH = bounds.height * scale
 
         ctx.saveGState()
+        /* One user unit is one physical pixel past this scale, so the
+         * flip pivots on pxH — not on the height in points. */
         ctx.scaleBy(x: 1 / scale, y: 1 / scale)
-        ctx.translateBy(x: 0, y: bounds.height)
+        ctx.translateBy(x: 0, y: pxH)
         ctx.scaleBy(x: 1, y: -1)
 
         let lineCount = doc.map { Int($0.pointee.line_count) } ?? 0
@@ -91,31 +87,43 @@ final class EditView: NSView {
     }
 
     override func scrollWheel(with event: NSEvent) {
-        let scale = window?.backingScaleFactor ?? 2
-        let lineCount = doc.map { Int($0.pointee.line_count) } ?? 0
-        let visibleRows = max(1, Int(bounds.height * scale / metrics.lineH))
-        let visibleCells = max(1, Int(bounds.width * scale / metrics.cellW))
-        let maxCells = doc.map { $0.pointee.max_cells } ?? 0
-
-        if event.modifierFlags.contains(.shift) && event.deltaX != 0 {
-            hScrollF = event.hasPreciseScrollingDeltas
-                ? hScrollF - event.deltaX * scale / metrics.cellW
-                : hScrollF - event.deltaX * 3
-        } else {
-            vScrollF = event.hasPreciseScrollingDeltas
-                ? vScrollF - event.deltaY * scale / metrics.lineH
-                : vScrollF - event.deltaY * 3
+        var dx = event.scrollingDeltaX
+        var dy = event.scrollingDeltaY
+        /* Shift turns a vertical wheel into horizontal scrolling (Windows
+         * habit); a trackpad's own horizontal delta always works. */
+        if event.modifierFlags.contains(.shift) && dx == 0 {
+            swap(&dx, &dy)
         }
-
-        vScroll = clamp(UInt32(max(0, vScrollF.rounded(.down))),
-                        max: UInt32(max(0, lineCount - visibleRows)))
-        hScroll = clamp(UInt32(max(0, hScrollF.rounded(.down))),
-                        max: maxCells > UInt32(visibleCells)
-                            ? maxCells - UInt32(visibleCells) : 0)
+        let precise = event.hasPreciseScrollingDeltas
+        if dx != 0 {
+            hScrollF -= precise ? dx * backingScale / metrics.cellW : dx * 3
+        }
+        if dy != 0 {
+            vScrollF -= precise ? dy * backingScale / metrics.lineH : dy * 3
+        }
+        clampScroll()
         needsDisplay = true
     }
 
-    private func clamp(_ value: UInt32, max: UInt32) -> UInt32 {
-        value > max ? max : value
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        clampScroll()
+    }
+
+    private var backingScale: CGFloat { window?.backingScaleFactor ?? 2 }
+
+    /* Keep both scroll offsets inside the document; called after the wheel,
+     * a resize and every caret reveal. */
+    private func clampScroll() {
+        guard let doc = doc else { return }
+        let lineCount = Int(doc.pointee.line_count)
+        let visibleRows = max(1, Int(bounds.height * backingScale / metrics.lineH))
+        let visibleCells = max(1, Int(bounds.width * backingScale / metrics.cellW))
+        let maxV = max(0, lineCount - visibleRows)
+        let maxH = max(0, Int(doc.pointee.max_cells) - visibleCells)
+        vScrollF = min(max(0, vScrollF), CGFloat(maxV))
+        hScrollF = min(max(0, hScrollF), CGFloat(maxH))
+        vScroll = UInt32(vScrollF.rounded(.down))
+        hScroll = UInt32(hScrollF.rounded(.down))
     }
 }
