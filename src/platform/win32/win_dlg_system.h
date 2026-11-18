@@ -1,6 +1,7 @@
 #pragma once
 #include <windows.h>
 #include <stddef.h>
+#include "core/brd_file.h"
 
 /*
  * win_dlg_system.h — native IFileOpenDialog/IFileSaveDialog backend.
@@ -24,8 +25,11 @@ WinDlgSysResult win_dlg_sys_open(HWND owner, WCHAR *out_path, size_t cap,
                                  const WCHAR *initial_dir);
 
 /* Uses the current path for the initial folder/name; writes the chosen
- * path back into the same buffer. */
-WinDlgSysResult win_dlg_sys_save(HWND owner, WCHAR *path, size_t cap);
+ * path back into the same buffer. The save dialog starts from
+ * *encoding/*eol/*bom and writes the chosen values back. */
+WinDlgSysResult win_dlg_sys_save(HWND owner, WCHAR *path, size_t cap,
+                                 BrdEncoding *encoding, BrdEol *eol,
+                                 bool *bom);
 
 #ifdef __cplusplus
 }

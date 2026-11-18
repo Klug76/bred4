@@ -13,3 +13,13 @@
 **Проверка.** Debug-сборка; `test.bat fast` 51/51; `gate.bat` 52/52 + perf 3/3; `fs_policy`/`test_hermetic` зелёные; `dumpbin /imports` по `bred4.exe` — без Win10-only статических импортов. Ручная UI-приёмка (включить опцию, Open/Save, cancel/overwrite, тёмный системный диалог на Win11) — за автором; запуск приложения только с разрешения. Win7-VM-прогон — позже по решению автора.
 
 **Ограничения.** Системные диалоги следуют теме Windows, а не Bred4; на Win10/Win7 могут быть светлыми; preview pane не убирается; Save в MVP не меняет encoding/EOL/BOM; `IFileDialogControlEvents` в пробе не QI-ился, live-события не обещаем. Встроенные диалоги остаются по умолчанию и не тронуты.
+
+## 2026-11-18 — Системный Save: Encoding/EOL/BOM и live control events
+
+**Проба.** Автопрогон с программными `SetSelectedControlItem`/`SetCheckButtonState` не даёт ни QI, ни событий: диалог не считает программное изменение пользовательским. Ручной клик в probe system Save дал `QI IFileDialogControlEvents`, `OnItemSelected` (Encoding → UTF-16 LE) и `OnCheckButtonToggled` (BOM). Порядок `Advise` до `IFileDialogCustomize::Add*` важен; значения надёжно читаются на `OnFileOk`. Старый вывод M5 про «контролы без событий» был артефактом отсутствия реального ввода.
+
+**Реализация.** `win_dlg_system.cpp`: `FileDialogSink` реализует `IFileDialogEvents` + `IFileDialogControlEvents`, `Advise` до добавления контролов; Encoding combo из `brd_enc_list`/`win_enc_name_w`, EOL As-is/LF/CRLF/CR, BOM checkbox; `OnItemSelected` live включает/выключает BOM и ставит дефолт (текущая кодировка → текущий BOM; другая → UTF-16 on, UTF-8 off); `OnFileOk`/`commit` читает значения в `*encoding/*eol/*bom`. C ABI `win_dlg_sys_save` расширен; `win_dlg_save.c` передаёт текущие значения и логирует выбранные. Settings note обновлён: built-in Open keeps preview; both Save dialogs offer Encoding/EOL/BOM.
+
+**Проверка.** Debug-сборка; `test.bat fast` 51/51; `gate.bat` 52/52 + perf 3/3; `dumpbin /imports` по `bred4.exe` — без Win10-only статических импортов. Ручная проверка боевого системного Save с контролами — за автором (приложение не запускалось).
+
+**Ограничения.** Системные диалоги следуют теме Windows, не Bred4; preview pane не убирается; на Win10/Win7 могут быть светлыми; Win7-VM-прогон — позже по решению автора.

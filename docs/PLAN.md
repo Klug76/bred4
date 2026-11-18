@@ -131,8 +131,9 @@ IFileOpenDialog (неотключаемый системный preview pane; к�
 `BRD_ENC_AUTO`, Save сохраняет текущие encoding/EOL/BOM; ошибка COM —
 fallback на встроенный, путь > `MAX_PATH` — тост и отказ. Системные
 диалоги следуют теме Windows, не `dark_theme`; preview-pane не убирается.
-Кастомные Save-контролы отложены: `IFileDialogControlEvents` в пробе не
-QI-ился (live-события не приходят), значения читаются на `OnFileOk`.
+Save-контролы Encoding/EOL/BOM добавлены: `Advise` до `Add*`, live-включение
+BOM по кодировке через `IFileDialogControlEvents` (реальный ввод; программные
+`Set*` события не эмулируют), значения читаются на `OnFileOk`.
 Детали и скриншоты — `docs/notes/dark_probe_2026-11-18.md`.
 
 **Кодек (core)**: таблицы 1251/866/koi8-r в существующие ветки `brd_sesc_decode/encode`
