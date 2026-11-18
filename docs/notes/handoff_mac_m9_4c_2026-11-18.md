@@ -154,7 +154,7 @@ ctest --test-dir build -LE perf --output-on-failure --no-tests=error
 ## 6. Git
 
 Ветка `main`, дерево чистое, синхрон с origin. Коммиты M9.4c — `c4833a2`
-(реализация) и следующий коммит этапа (фикс Shift+Tab, журнал GUI,
-handoff); rebase сделан на Windows-коммиты `cf7381e`, `b9f1a4b`. Mac-работа
+(реализация) и `1a59e77` (фикс Shift+Tab, журнал GUI, handoff); rebase
+сделан на Windows-коммиты `cf7381e`, `b9f1a4b`. Mac-работа
 аддитивна: правки только в своих каталогах, своей секции CMake и
 `memo/*macos*`; Windows-линия продолжается без конфликтов.
