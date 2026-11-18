@@ -59,6 +59,22 @@ CMake/`memo/*macos*` и `docs/notes/*mac*`. План —
   потоком; View → Virtual Space выключил/включил vspace. Приложение закрыто
   Cmd+W, `pgrep` пуст, `settings.ini` возвращён к дефолтам (override
   `vspace.c` удалён).
+- **Аудит 18.11 (после приёмки).** Исправлены краевые дефекты: Tab в
+  overwrite mode теперь вставляет пробелы (virtual pad, intra-tab split), а
+  не затирает кластеры; End/Home на любом BLOCK схлопывают его в ось
+  (`blockEnd`/`blockHome`); BLOCK-снимок под wrap больше не возвращает
+  BLOCK, stream-снимки не возвращают `caret_cell`; anchor после undo
+  считается по активному углу; `setVspace(false)` сохраняет cell у BLOCK;
+  MRU восстанавливает intra-tab/wide cell, а не только за EOL; Save As
+  переразрешает vspace по новому расширению, View → Virtual Space сразу
+  клампит scroll/status; EI от `insert_block` в `blockPasteFull`/`extendEof`
+  помечаются `is_range`/`split_col` для sibling; `maxH` учитывает cell
+  BLOCK; добавлен Alt+Shift+PageUp/Down (`blockPage`); ось на границах
+  (Backspace col0 / Delete EOL) обрабатывает все строки, mixed-row серия;
+  anchor row оси не сбрасывается; long-line блоки (copy/delete/paste)
+  используют bounded cells. Аудит-фиксы покрыты `test_edit_mac`;
+  GUI-повторная приёмка после аудита не запускалась (нужно отдельное
+  разрешение).
 
 ## 1. Инварианты
 
@@ -135,8 +151,9 @@ CMake/`memo/*macos*` и `docs/notes/*mac*`. План —
 - **M9.8** — .app bundle, иконка, native-меню, перф-гейты, ручная приёмка.
 - **Мелочи:** `charColumn` строит карту всей строки для статуса; вторая
   панель split не восстанавливает позицию (MRU — одна view-запись);
-  Save As не даёт выбрать кодировку, mtime-конфликт не проверяется,
-  recovery отсутствует.
+  autoscroll при протяжке блока/выделения мышью не реализован (общий пробел
+  mac-слоя); Save As не даёт выбрать кодировку, mtime-конфликт не
+  проверяется, recovery отсутствует.
 
 ## 5. Верификация
 
@@ -156,7 +173,7 @@ ctest --test-dir build -LE perf --output-on-failure --no-tests=error
 ## 6. Git
 
 Ветка `main`, дерево чистое. Коммиты M9.4d: `0ee83e8` (D1 + план),
-`e9521f0` (BLOCK/column clipboard/ось), `9c1a7c9` (join всех строк оси);
-далее — коммит этого handoff. Ребейзы на Windows-коммиты выполнялись
-автоматически; Windows-линия продолжается без конфликтов, mac-правки
-аддитивны.
+`e9521f0` (BLOCK/column clipboard/ось), `9c1a7c9` (join всех строк оси),
+`736ef14` (краевые фиксы аудита); далее — коммит этого handoff. Ребейзы на
+Windows-коммиты выполнялись автоматически; Windows-линия продолжается без
+конфликтов, mac-правки аддитивны.
