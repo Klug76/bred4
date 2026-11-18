@@ -232,6 +232,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
     }
 
     @objc func openSettings(_ sender: Any?) {
+        commitComposition()
         guard let settings = settings else { return }
         if settingsWindow == nil {
             let controller = SettingsWindowController(settings: settings)
@@ -309,6 +310,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
     }
 
     private func showSplit() {
+        commitComposition()
         guard let session = session, let doc = session.doc,
               let split = splitView, panes.count == 1,
               let first = panes.first else { return }
@@ -388,12 +390,14 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
     }
 
     private func save() -> Bool {
+        commitComposition()
         guard let session = session else { return false }
         guard let target = session.path else { return saveAs() }
         return write(session, to: target)
     }
 
     private func saveAs() -> Bool {
+        commitComposition()
         guard let session = session else { return false }
         let panel = NSSavePanel()
         panel.canCreateDirectories = true
@@ -475,6 +479,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
     }
 
     private func presentFindPanel(replace: Bool) {
+        commitComposition()
         let panel = ensureFindPanel()
         panel.makeKeyAndOrderFront(nil)
         if replace {
@@ -781,7 +786,14 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         window.isDocumentEdited = documentDirty
     }
 
+    /* Menu commands reach the controller without a keyDown: finish any IME
+     * composition so no command runs over an open undo group. */
+    private func commitComposition() {
+        (activePane ?? view)?.commitComposition()
+    }
+
     private func confirmDestructiveAction() -> Bool {
+        commitComposition()
         guard let session = session, documentDirty else { return true }
         let alert = NSAlert()
         alert.messageText = "Do you want to save the changes made to "

@@ -36,6 +36,10 @@ struct TestEditMac {
         testBlock()
         testColumnClipboard()
         testAxis()
+        testComposition()
+        testCompositionEdges()
+        testByteCoordinates()
+        testWordDelete()
         MacTest.finish()
     }
 
@@ -2109,6 +2113,194 @@ struct TestEditMac {
                              "axis delete mixed long rows")
             MacTest.expect(!state.hasSelection,
                            "axis delete mixed collapses the axis")
+        }
+    }
+
+    /* MARK: - IME composition */
+
+    private static func testComposition() {
+        withDoc("abc") { doc in
+            let state = EditState(doc: doc)
+            state.setCaret(row: 0, col: 1, updateGoal: true)
+            MacTest.expect(state.setMarkedText("に"), "composition starts")
+            MacTest.expect(state.hasMarkedText, "marked text active")
+            MacTest.expectEq(line(doc, 0), "aにbc", "marked text inserted")
+            guard let marked = state.markedText else {
+                MacTest.expect(false, "marked range present")
+                return
+            }
+            MacTest.expectEq(marked.row0, Int32(0), "marked start row")
+            MacTest.expectEq(marked.col0, Int32(1), "marked start col")
+            MacTest.expectEq(marked.col1, Int32(4), "marked end col in bytes")
+
+            MacTest.expect(state.setMarkedText("にほ"), "composition updates")
+            MacTest.expectEq(line(doc, 0), "aにほbc", "marked text replaced")
+            MacTest.expect(state.commitMarkedText("日本"), "composition commits")
+            MacTest.expectEq(line(doc, 0), "a日本bc", "committed text")
+            MacTest.expect(!state.hasMarkedText, "marking cleared on commit")
+            MacTest.expectEq(state.view.caret_col, Int32(7), "caret after commit")
+            MacTest.expect(state.undo(), "composition undo")
+            MacTest.expectEq(line(doc, 0), "abc",
+                             "one undo removes the whole composition")
+            MacTest.expectEq(state.view.caret_col, Int32(1),
+                             "undo restores the pre-composition caret")
+        }
+
+        withDoc("xyz") { doc in
+            let state = EditState(doc: doc)
+            state.setCaret(row: 0, col: 0, updateGoal: true)
+            MacTest.expect(state.setMarkedText("ab"), "same-text composition")
+            MacTest.expect(!state.commitMarkedText("ab"),
+                           "same text is not rewritten")
+            MacTest.expectEq(line(doc, 0), "abxyz", "same-text commit")
+            MacTest.expect(state.undo(), "same-text undo")
+            MacTest.expectEq(line(doc, 0), "xyz",
+                             "same-text composition is one record")
+        }
+    }
+
+    private static func testCompositionEdges() {
+        withDoc("abc") { doc in
+            let state = EditState(doc: doc)
+            state.setCaret(row: 0, col: 1, updateGoal: true)
+            MacTest.expect(state.setMarkedText("zz"), "cancel setup")
+            MacTest.expect(state.setMarkedText(""), "empty marked text cancels")
+            MacTest.expect(!state.hasMarkedText, "cancel clears the marking")
+            MacTest.expectEq(line(doc, 0), "abc", "cancel restores the text")
+            MacTest.expectEq(state.view.caret_col, Int32(1),
+                             "cancel restores the caret")
+        }
+
+        withDoc("hello") { doc in
+            let state = EditState(doc: doc)
+            MacTest.expect(state.selectAll(), "composition selection setup")
+            MacTest.expect(state.setMarkedText("に"),
+                           "composition over a selection")
+            MacTest.expectEq(line(doc, 0), "に",
+                             "selection replaced by marked text")
+            MacTest.expect(state.commitMarkedText("本"), "commit over selection")
+            MacTest.expectEq(line(doc, 0), "本",
+                             "selection replaced by the commit")
+            MacTest.expect(state.undo(), "selection composition undo")
+            MacTest.expectEq(line(doc, 0), "hello",
+                             "undo restores the selected text")
+            MacTest.expect(state.hasSelection, "undo restores the selection")
+        }
+
+        withDoc("abcd\nefgh") { doc in
+            let state = EditState(doc: doc)
+            state.beginBlock(row: 0, cell: 1)
+            state.extendBlock(row: 1, cell: 2)
+            MacTest.expect(state.setMarkedText("Q"),
+                           "composition drops the block")
+            MacTest.expect(state.view.sel_mode != BRD_SEL_BLOCK,
+                           "block mode dropped at composition start")
+            MacTest.expect(state.commitMarkedText(""),
+                           "empty commit cancels the block composition")
+            MacTest.expectEq(line(doc, 0), "abcd",
+                             "block composition cancelled on row 0")
+            MacTest.expectEq(line(doc, 1), "efgh",
+                             "block composition cancelled on row 1")
+        }
+
+        withDoc("ab\ncd") { doc in
+            let state = EditState(doc: doc)
+            state.setCaret(row: 0, col: 1, updateGoal: true)
+            MacTest.expect(state.setMarkedText("x\ny"), "multiline composition")
+            MacTest.expectEq(doc.pointee.line_count, 3,
+                             "marked newline splits the line")
+            MacTest.expectEq(line(doc, 0), "ax", "multiline marked head")
+            MacTest.expectEq(line(doc, 1), "yb", "multiline marked tail")
+            state.unmarkText()
+            MacTest.expect(!state.hasMarkedText, "unmark clears the marking")
+            MacTest.expectEq(line(doc, 1), "yb", "unmark keeps the text")
+            MacTest.expect(state.undo(), "multiline composition undo")
+            MacTest.expectEq(doc.pointee.line_count, 2,
+                             "undo restores the line count")
+            MacTest.expectEq(line(doc, 0), "ab", "undo restores row 0")
+            MacTest.expectEq(line(doc, 1), "cd", "undo restores row 1")
+        }
+
+        withDoc("ab") { doc in
+            let state = EditState(doc: doc)
+            state.setVspace(true)
+            state.setCaretCell(row: 0, cell: 5, byteCol: 2,
+                               updateGoal: true)
+            MacTest.expect(state.caretIsVirtual, "virtual caret fixture")
+            MacTest.expect(state.setMarkedText("x"),
+                           "composition at a virtual caret")
+            MacTest.expectEq(line(doc, 0), "ab   x",
+                             "marking covers the materialized padding")
+            MacTest.expect(state.setMarkedText(""), "cancel virtual composition")
+            MacTest.expectEq(line(doc, 0), "ab",
+                             "cancel removes the padding too")
+        }
+
+        withDoc("abc") { doc in
+            let state = EditState(doc: doc)
+            state.setCaret(row: 0, col: 1, updateGoal: true)
+            MacTest.expect(state.setMarkedText("q"), "esc composition setup")
+            MacTest.expect(state.cancelMarkedText(), "cancelMarkedText removes it")
+            MacTest.expectEq(line(doc, 0), "abc", "cancelMarkedText restores text")
+            MacTest.expect(!state.clearSelection(), "nothing selected after cancel")
+        }
+    }
+
+    /* MARK: - Input-client byte coordinates */
+
+    private static func testByteCoordinates() {
+        withDoc("a\nбв\r\nc") { doc in
+            let state = EditState(doc: doc)
+            MacTest.expectEq(state.byteOffset(row: 0, col: 0), 0,
+                             "offset of row 0")
+            MacTest.expectEq(state.byteOffset(row: 1, col: 0), 2,
+                             "offset after the LF")
+            MacTest.expectEq(state.byteOffset(row: 1, col: 4), 6,
+                             "offset of the Cyrillic row end")
+            MacTest.expectEq(state.byteOffset(row: 2, col: 0), 8,
+                             "offset after the CRLF")
+            MacTest.expectEq(state.byteOffset(row: 2, col: 1), 9,
+                             "offset of the last byte")
+
+            MacTest.expectEq(state.bytePosition(atByteOffset: 3)?.row, Int32(1),
+                             "position row")
+            MacTest.expectEq(state.bytePosition(atByteOffset: 3)?.col, Int32(1),
+                             "position column")
+            MacTest.expectEq(state.bytePosition(atByteOffset: 7)?.row, Int32(1),
+                             "position inside the CRLF clamps to the line")
+
+            let sub = state.substring(byteRange: NSRange(location: 0, length: 6))
+            MacTest.expectEq(sub?.text, "a\nбв", "substring joins lines")
+            MacTest.expectEq(sub?.actual.length, 6, "substring actual range")
+            let tail = state.substring(byteRange: NSRange(location: 8, length: 1))
+            MacTest.expectEq(tail?.text, "c", "substring tail")
+        }
+    }
+
+    private static func testWordDelete() {
+        withDoc("alpha beta gamma") { doc in
+            let state = EditState(doc: doc)
+            state.setCaret(row: 0, col: 8, updateGoal: true)
+            MacTest.expect(state.deleteWordBackward(), "word delete backward")
+            MacTest.expectEq(line(doc, 0), "alpha ta gamma",
+                             "backward word run removed")
+            MacTest.expect(state.undo(), "word delete undo")
+            MacTest.expectEq(line(doc, 0), "alpha beta gamma",
+                             "undo restores the word")
+            MacTest.expect(state.clearSelection(),
+                           "undo restored the deleted selection")
+            state.setCaret(row: 0, col: 6, updateGoal: true)
+            MacTest.expect(state.deleteWordForward(), "word delete forward")
+            MacTest.expectEq(line(doc, 0), "alpha  gamma",
+                             "forward word run removed")
+        }
+
+        withDoc("abc") { doc in
+            let state = EditState(doc: doc)
+            state.setCaret(row: 0, col: 0, updateGoal: true)
+            MacTest.expect(!state.deleteWordBackward(),
+                           "word delete at the start is a no-op")
+            MacTest.expect(!state.clearSelection(), "nothing to clear")
         }
     }
 }

@@ -8,7 +8,8 @@ import Foundation
  * M9.2 scope: caret, typing over core primitives, mouse placement, stream
  * selection, undo/redo. Wrap, block selection, clipboard and the input
  * method client arrive in later stages. */
-final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner {
+final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
+                      NSTextInputClient {
     private(set) var session: MacSession?
     /* The pane owns its editing state; a split sibling has its own state
      * over the same document. */
@@ -128,6 +129,7 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner {
     }
 
     override func resignFirstResponder() -> Bool {
+        commitComposition()
         blinkTimer?.invalidate()
         blinkTimer = nil
         caretVisible = false
@@ -215,7 +217,8 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner {
                         screenRow: v - first, line: line,
                         isLineStart: wr.row == 0,
                         endCell: wr.end_cell, eolMarks: marks,
-                        clipEndCell: wr.end_cell, data: data,
+                        clipEndCell: wr.end_cell, cellBase: wr.start_cell,
+                        data: data,
                         styles: visual?.styles ?? [], diags: diag.marks,
                         hasDiag: diag.any))
                 }
@@ -241,6 +244,10 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner {
                                          diags: diag.marks, hasDiag: diag.any))
                 }
             }
+        }
+
+        if let marked = state.markedText {
+            applyMarkedCells(rows: &rows, marked: marked, state: state)
         }
 
         var selection: [CGRect] = []
@@ -534,6 +541,30 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner {
             marks.append(0x2190)
         }
         return marks
+    }
+
+    /* Project the composed byte range onto the visible rows: each visual
+     * row keeps only the part of the range that falls inside its own line
+     * window, so a wrap break splits the underline. */
+    private func applyMarkedCells(rows: inout [PaintRow],
+                                  marked: EditState.MarkedTextRange,
+                                  state: EditState) {
+        for i in rows.indices {
+            let line = Int32(rows[i].line)
+            guard line >= marked.row0 && line <= marked.row1 else { continue }
+            let len = Int(state.lineLength(line))
+            let from = marked.row0 == line ? Int(marked.col0) : 0
+            let to = marked.row1 == line ? Int(marked.col1) : len
+            guard to > from else { continue }
+            let c0 = max(Int(state.cellOf(row: line, col: Int32(from))),
+                         Int(rows[i].cellBase))
+            let c1 = min(Int(state.cellOf(row: line, col: Int32(to))),
+                         Int(rows[i].clipEndCell))
+            if c1 > c0 {
+                rows[i].markedCell0 = c0
+                rows[i].markedCell1 = c1
+            }
+        }
     }
 
     /* MARK: - Scrolling */
@@ -949,6 +980,7 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner {
     @objc func previousProblem(_ sender: Any?) { gotoProblem(backward: true) }
 
     private func gotoProblem(backward: Bool) {
+        commitComposition()
         guard let state = state else { return }
         guard state.goToDiagnostic(backward: backward) != nil else {
             NSSound.beep()
@@ -1028,8 +1060,23 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner {
         let vp = viewport()
         let scalar = Int(event.charactersIgnoringModifiers?.unicodeScalars.first?.value ?? 0)
         if scalar == NSF8FunctionKey {
+            commitComposition()
             gotoProblem(backward: flags.contains(.shift))
             return
+        }
+
+        /* A live composition owns the keyboard: arrows, Enter, Escape and
+         * Delete edit the marked text, not the document. Application
+         * chords still win — they commit the composition first so undo and
+         * the clipboard never run over an open group. */
+        if state.hasMarkedText {
+            if flags.contains(.command) || flags.contains(.control) {
+                state.unmarkText()
+                needsDisplay = true
+            } else {
+                interpretKeyEvents([event])
+                return
+            }
         }
 
         /* Navigation runs before the Cmd/Ctrl branches: Cmd+arrows are
@@ -1057,9 +1104,11 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner {
         case NSInsertFunctionKey:
             state.toggleOverwrite()
         case NSDeleteFunctionKey:
-            state.deleteForward()
+            if flags.contains(.option) { state.deleteWordForward() }
+            else { state.deleteForward() }
         case 0x7F, 0x08:
-            state.backspace()
+            if flags.contains(.option) { state.deleteWordBackward() }
+            else { state.backspace() }
         case 0x0D, 0x0A, 0x03:
             state.insertNewline()
         case 0x09:
@@ -1067,11 +1116,10 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner {
         case 0x19: /* NSBackTabCharacter: Shift+Tab on mac */
             state.insertTab(outdent: true)
         default:
-            guard let chars = event.characters, !chars.isEmpty else {
-                super.keyDown(with: event)
-                return
-            }
-            state.insertText(chars)
+            /* The input context shapes dead keys, Option alternatives and
+             * every keyboard layout; it calls back through insertText. */
+            interpretKeyEvents([event])
+            return
         }
         afterCommand(state)
     }
@@ -1216,6 +1264,211 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner {
         return false
     }
 
+    /* MARK: - Input client */
+
+    /* Any non-IME command keeps the composed text but ends the marking,
+     * so the open undo group never spans an unrelated edit. */
+    func commitComposition() {
+        guard let state = state, state.hasMarkedText else { return }
+        state.unmarkText()
+        afterCommand(state)
+    }
+
+    private func composedString(_ string: Any) -> String {
+        if let s = string as? String { return s }
+        if let a = string as? NSAttributedString { return a.string }
+        return ""
+    }
+
+    func insertText(_ string: Any, replacementRange: NSRange) {
+        guard let state = state else { return }
+        if state.hasMarkedText {
+            _ = state.commitMarkedText(composedString(string))
+        } else {
+            _ = state.insertText(composedString(string))
+        }
+        afterCommand(state)
+    }
+
+    func setMarkedText(_ string: Any, selectedRange: NSRange,
+                       replacementRange: NSRange) {
+        guard let state = state else { return }
+        _ = state.setMarkedText(composedString(string))
+        afterCommand(state)
+    }
+
+    func unmarkText() {
+        guard let state = state else { return }
+        state.unmarkText()
+        afterCommand(state)
+    }
+
+    func hasMarkedText() -> Bool {
+        state?.hasMarkedText ?? false
+    }
+
+    func markedRange() -> NSRange {
+        guard let state = state, let range = state.markedText else {
+            return NSRange(location: NSNotFound, length: 0)
+        }
+        let start = state.byteOffset(row: range.row0, col: range.col0)
+        let end = state.byteOffset(row: range.row1, col: range.col1)
+        return NSRange(location: start, length: max(0, end - start))
+    }
+
+    func selectedRange() -> NSRange {
+        guard let state = state else { return NSRange(location: 0, length: 0) }
+        if let range = state.markedText {
+            /* The caret sits at the composed text's end; clause selection
+             * inside the marked range is not rendered yet. */
+            let end = state.byteOffset(row: range.row1, col: range.col1)
+            return NSRange(location: end, length: 0)
+        }
+        if state.view.has_selection && state.view.sel_mode == BRD_SEL_STREAM {
+            let start = state.byteOffset(row: state.view.sel_row0,
+                                         col: state.view.sel_col0)
+            let end = state.byteOffset(row: state.view.sel_row1,
+                                       col: state.view.sel_col1)
+            return NSRange(location: start, length: max(0, end - start))
+        }
+        return NSRange(location: state.byteOffset(row: state.view.caret_row,
+                                                  col: state.view.caret_col),
+                       length: 0)
+    }
+
+    func attributedSubstring(forProposedRange range: NSRange,
+                             actualRange: NSRangePointer?) -> NSAttributedString? {
+        guard let state = state,
+              let (text, used) = state.substring(byteRange: range) else {
+            return nil
+        }
+        actualRange?.pointee = used
+        return NSAttributedString(string: text)
+    }
+
+    func validAttributesForMarkedText() -> [NSAttributedString.Key] { [] }
+
+    func firstRect(forCharacterRange range: NSRange,
+                   actualRange: NSRangePointer?) -> NSRect {
+        guard let state = state, let window = window else { return .zero }
+        let offset = range.location == NSNotFound
+            ? selectedRange().location : range.location
+        guard let pos = state.bytePosition(atByteOffset: offset) else {
+            return .zero
+        }
+        if range.location == NSNotFound {
+            actualRange?.pointee = NSRange(location: offset, length: 0)
+        } else {
+            actualRange?.pointee = range
+        }
+        let scale = backingScale
+        let vp = viewport()
+        let cell = state.cellOf(row: pos.row, col: pos.col)
+        let px = EditGeometry.caretRect(
+            row: Int(pos.row), cell: Int(cell), metrics: metrics,
+            hScroll: Int(state.view.h_scroll),
+            vScroll: Int(state.view.v_scroll),
+            viewPxH: bounds.height * scale, width: 2 * scale,
+            gutter: vp.gutter)
+        let top = convert(NSPoint(x: px.minX / scale, y: px.minY / scale),
+                          to: nil)
+        let bottom = convert(NSPoint(x: px.minX / scale, y: px.maxY / scale),
+                             to: nil)
+        let screenTop = window.convertPoint(toScreen: top)
+        let screenBottom = window.convertPoint(toScreen: bottom)
+        let height = max(abs(screenTop.y - screenBottom.y),
+                         metrics.lineH / scale)
+        return NSRect(x: screenTop.x, y: min(screenTop.y, screenBottom.y),
+                      width: 2, height: height)
+    }
+
+    func characterIndex(for point: NSPoint) -> Int {
+        guard let state = state, let window = window else { return 0 }
+        let inWindow = window.convertPoint(fromScreen: point)
+        let p = pointCell(at: convert(inWindow, from: nil))
+        let row = min(max(0, p.row), max(0, state.lineCount - 1))
+        let cell = max(0, p.cell)
+        let col = state.colOfCell(row: row, cell: cell)
+        return state.byteOffset(row: row, col: Int32(min(col, UInt32(Int32.max))))
+    }
+
+    override func doCommand(by selector: Selector) {
+        guard let state = state else {
+            super.doCommand(by: selector)
+            return
+        }
+        let name = NSStringFromSelector(selector)
+        if name == "cancelOperation:" {
+            let cancelled = state.cancelMarkedText()
+            let cleared = cancelled ? true : state.clearSelection()
+            if cancelled || cleared { afterCommand(state) }
+            return
+        }
+        /* Movement and editing selectors arrive while an input method
+         * declined a key: keep the composed text and end the marking. */
+        if state.hasMarkedText { state.unmarkText() }
+        let vp = viewport()
+        var changed = false
+        switch name {
+        case "insertNewline:", "insertParagraphSeparator:", "insertLineBreak:":
+            changed = state.insertNewline()
+        case "insertTab:":
+            changed = state.insertTab()
+        case "insertBacktab:":
+            changed = state.insertTab(outdent: true)
+        case "deleteBackward:", "deleteBackwardByDecomposingPreviousCharacter:":
+            changed = state.backspace()
+        case "deleteForward:":
+            changed = state.deleteForward()
+        case "deleteWordBackward:":
+            changed = state.deleteWordBackward()
+        case "deleteWordForward:":
+            changed = state.deleteWordForward()
+        case "moveLeft:":
+            changed = state.move(.left, extend: false, visibleRows: vp.rows,
+                                 visibleCells: vp.cells)
+        case "moveRight:":
+            changed = state.move(.right, extend: false, visibleRows: vp.rows,
+                                 visibleCells: vp.cells)
+        case "moveUp:":
+            changed = state.move(.lineUp, extend: false, visibleRows: vp.rows,
+                                 visibleCells: vp.cells)
+        case "moveDown:":
+            changed = state.move(.lineDown, extend: false, visibleRows: vp.rows,
+                                 visibleCells: vp.cells)
+        case "moveWordLeft:":
+            changed = state.move(.wordLeft, extend: false,
+                                 visibleRows: vp.rows, visibleCells: vp.cells)
+        case "moveWordRight:":
+            changed = state.move(.wordRight, extend: false,
+                                 visibleRows: vp.rows, visibleCells: vp.cells)
+        case "moveToBeginningOfLine:":
+            changed = state.move(.lineStart, extend: false,
+                                 visibleRows: vp.rows, visibleCells: vp.cells)
+        case "moveToEndOfLine:":
+            changed = state.move(.lineEnd, extend: false,
+                                 visibleRows: vp.rows, visibleCells: vp.cells)
+        case "moveToBeginningOfDocument:":
+            changed = state.move(.documentStart, extend: false,
+                                 visibleRows: vp.rows, visibleCells: vp.cells)
+        case "moveToEndOfDocument:":
+            changed = state.move(.documentEnd, extend: false,
+                                 visibleRows: vp.rows, visibleCells: vp.cells)
+        case "pageUp:":
+            changed = state.move(.pageUp, extend: false, visibleRows: vp.rows,
+                                 visibleCells: vp.cells)
+        case "pageDown:":
+            changed = state.move(.pageDown, extend: false, visibleRows: vp.rows,
+                                 visibleCells: vp.cells)
+        case "selectAll:":
+            changed = state.selectAll()
+        default:
+            super.doCommand(by: selector)
+            return
+        }
+        if changed { afterCommand(state) }
+    }
+
     /* MARK: - Clipboard */
 
     private static let vscodeType =
@@ -1279,18 +1532,22 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner {
     /* MARK: - Menu commands */
 
     @objc func undo(_ sender: Any?) {
+        commitComposition()
         if let state = state, state.undo() { afterCommand(state) }
     }
 
     @objc func redo(_ sender: Any?) {
+        commitComposition()
         if let state = state, state.redo() { afterCommand(state) }
     }
 
     @objc override func selectAll(_ sender: Any?) {
+        commitComposition()
         if let state = state, state.selectAll() { afterCommand(state) }
     }
 
     @objc func toggleOverwrite(_ sender: Any?) {
+        commitComposition()
         if let state = state {
             _ = state.toggleOverwrite()
             afterCommand(state)
@@ -1298,18 +1555,22 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner {
     }
 
     @objc func copy(_ sender: Any?) {
+        commitComposition()
         if let state = state, performCopy() { afterCommand(state) }
     }
 
     @objc func cut(_ sender: Any?) {
+        commitComposition()
         if let state = state, performCut() { afterCommand(state) }
     }
 
     @objc func paste(_ sender: Any?) {
+        commitComposition()
         if let state = state, performPaste() { afterCommand(state) }
     }
 
     @objc func pastePlain(_ sender: Any?) {
+        commitComposition()
         if let state = state, performPaste(forcePlain: true) {
             afterCommand(state)
         }
@@ -1392,6 +1653,7 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner {
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
         onFocus?(self)
+        commitComposition()
         guard let state = state else { return }
         let p = pointCell(event)
         let flags = event.modifierFlags

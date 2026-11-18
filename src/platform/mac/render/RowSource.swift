@@ -40,10 +40,15 @@ struct PaintRow {
     var endCell: UInt32          /* absolute line cell of the row's end */
     var eolMarks: [UInt32] = []
     var clipEndCell: UInt32 = .max
+    /* Absolute line cell shown at the row's left edge: the wrap break
+     * point for continuation rows, 0 otherwise. */
+    var cellBase: UInt32 = 0
     var data: RowDisplayData
     var styles: [UInt8] = []
     var diags: [DiagMark] = []
     var hasDiag = false
+    var markedCell0: Int = -1
+    var markedCell1: Int = -1
 }
 
 enum RowSource {
