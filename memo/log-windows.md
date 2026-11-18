@@ -23,3 +23,11 @@
 **Проверка.** Debug-сборка; `test.bat fast` 51/51; `gate.bat` 52/52 + perf 3/3; `dumpbin /imports` по `bred4.exe` — без Win10-only статических импортов. Ручная проверка боевого системного Save с контролами — за автором (приложение не запускалось).
 
 **Ограничения.** Системные диалоги следуют теме Windows, не Bred4; preview pane не убирается; на Win10/Win7 могут быть светлыми; Win7-VM-прогон — позже по решению автора.
+
+## 2026-11-18 — Системный Save: компактная раскладка контролов
+
+**Симптом.** `IFileDialogCustomize`: visual group + `MakeProminent` давали вертикальный стек Encoding/EOL/BOM и большой пустой footer внизу системного Save.
+
+**Решение.** В `win_dlg_system.cpp` убраны `StartVisualGroup`/`EndVisualGroup`/`MakeProminent`; добавлены `AddText`-подписи Encoding/EOL, combo и BOM идут в одну строку. В пробе высота системного Save уменьшилась ~704→620 px, пустая область почти ушла; live-события (`OnItemSelected`/`OnCheckButtonToggled`) и чтение на `OnFileOk` сохранены.
+
+**Проверка.** `gate.bat` 52/52 + perf 3/3; ручная проверка раскладки в боевом системном Save — за автором (приложение не запускалось).
