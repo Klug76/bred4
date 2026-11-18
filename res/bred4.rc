@@ -66,7 +66,7 @@ BEGIN
     PUSHBUTTON      "Apply",IDC_SETTINGS_APPLY,193,254,50,14
 END
 
-IDD_SETTINGS_APP DIALOGEX 0, 0, 240, 232
+IDD_SETTINGS_APP DIALOGEX 0, 0, 240, 204
 STYLE DS_SETFONT | DS_CONTROL | WS_CHILD
 FONT 8, "MS Shell Dlg", 400, 0, 0x1
 BEGIN
@@ -93,10 +93,8 @@ BEGIN
                     BS_AUTOCHECKBOX | WS_TABSTOP,4,160,232,12
     CONTROL         "Use system file dialogs",IDC_SETTINGS_SYS_DIALOGS,
                     "Button",BS_AUTOCHECKBOX | WS_TABSTOP,4,174,232,12
-    LTEXT           "System dialogs follow the Windows theme and may show the Windows preview pane. Open offers Encoding/Auto-detect; Save offers Encoding/EOL/BOM.",
-                    IDC_STATIC,4,188,232,28
-    LTEXT           "Font size:",IDC_STATIC,4,222,52,12
-    COMBOBOX        IDC_SETTINGS_FONT_SIZE,60,220,60,120,
+    LTEXT           "Font size:",IDC_STATIC,4,190,52,12
+    COMBOBOX        IDC_SETTINGS_FONT_SIZE,60,188,60,120,
                     CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
 END
 
