@@ -596,9 +596,10 @@ triple-quote и `meta.member.access` на `.upper()`); Debug-профиль 157 
   тёмный хром, popup-меню и live-переключение в открытом Settings работают;
   системные `IFileDialog` следуют теме Windows (на Win11 при тёмной системе
   тёмные, при светлой — светлые; preview-pane не убирается); кастомные
-  Encoding/EOL/BOM в системном Save рисуются и читаются на `OnFileOk`, но
-  `IFileDialogControlEvents` не QI-ится — live-событий нет; legacy
-  `GetOpenFileName` + stc32 красится только частично (shell светлый).
+  Encoding/EOL/BOM в системном Save рисуются и читаются на `OnFileOk`;
+  real-ввод даёт QI `IFileDialogControlEvents` и live-события (программные
+  `Set*` их не эмулируют); legacy `GetOpenFileName` + stc32 красится
+  только частично (shell светлый).
   Probe-exe прошёл импорт-аудит без Win10-only статических импортов; финальный
   Win7-гейт — `DebugStatic` + `dumpbin /imports` по `bred4.exe` и, при
   наличии VM, запуск.
