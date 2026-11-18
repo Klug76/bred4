@@ -870,6 +870,16 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         let editItem = NSMenuItem()
         main.addItem(editItem)
         let editMenu = NSMenu(title: "Edit")
+        editMenu.addItem(NSMenuItem(title: "Cut",
+                                    action: #selector(EditView.cut(_:)),
+                                    keyEquivalent: "x"))
+        editMenu.addItem(NSMenuItem(title: "Copy",
+                                    action: #selector(EditView.copy(_:)),
+                                    keyEquivalent: "c"))
+        editMenu.addItem(NSMenuItem(title: "Paste",
+                                    action: #selector(EditView.paste(_:)),
+                                    keyEquivalent: "v"))
+        editMenu.addItem(.separator())
         editMenu.addItem(NSMenuItem(title: "Undo",
                                     action: #selector(EditView.undo(_:)),
                                     keyEquivalent: "z"))

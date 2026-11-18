@@ -777,7 +777,7 @@ final class EditView: NSView, NSMenuItemValidation {
         case 0x0D, 0x0A, 0x03:
             state.insertNewline()
         case 0x09:
-            state.insertTab()
+            state.insertTab(outdent: flags.contains(.shift))
         default:
             guard let chars = event.characters, !chars.isEmpty else {
                 super.keyDown(with: event)
@@ -865,6 +865,9 @@ final class EditView: NSView, NSMenuItemValidation {
         if isLetter(event, "a", ansiCode: 0) {
             return state.selectAll()
         }
+        if isLetter(event, "c", ansiCode: 8) { return performCopy() }
+        if isLetter(event, "x", ansiCode: 7) { return performCut() }
+        if isLetter(event, "v", ansiCode: 9) { return performPaste() }
         return false
     }
 
@@ -877,6 +880,9 @@ final class EditView: NSView, NSMenuItemValidation {
         if isLetter(event, "y", ansiCode: 16) {
             return state.redo()
         }
+        if isLetter(event, "c", ansiCode: 8) { return performCopy() }
+        if isLetter(event, "x", ansiCode: 7) { return performCut() }
+        if isLetter(event, "v", ansiCode: 9) { return performPaste() }
         return false
     }
 
@@ -890,6 +896,36 @@ final class EditView: NSView, NSMenuItemValidation {
             return event.keyCode == ansiCode
         }
         return false
+    }
+
+    /* MARK: - Clipboard */
+
+    private func writePasteboard(_ text: String) -> Bool {
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        return pb.setString(text, forType: .string)
+    }
+
+    private func performCopy() -> Bool {
+        guard let state = state, let text = state.selectedText() else {
+            return false
+        }
+        return writePasteboard(text)
+    }
+
+    private func performCut() -> Bool {
+        guard let state = state, let text = state.selectedText() else {
+            return false
+        }
+        guard writePasteboard(text) else { return false }
+        return state.deleteSelection()
+    }
+
+    private func performPaste() -> Bool {
+        guard let state = state,
+              let text = NSPasteboard.general.string(forType: .string)
+        else { return false }
+        return state.pasteText(text)
     }
 
     /* MARK: - Menu commands */
@@ -906,11 +942,30 @@ final class EditView: NSView, NSMenuItemValidation {
         if let state = state, state.selectAll() { afterCommand(state) }
     }
 
+    @objc func copy(_ sender: Any?) {
+        if let state = state, performCopy() { afterCommand(state) }
+    }
+
+    @objc func cut(_ sender: Any?) {
+        if let state = state, performCut() { afterCommand(state) }
+    }
+
+    @objc func paste(_ sender: Any?) {
+        if let state = state, performPaste() { afterCommand(state) }
+    }
+
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         guard let state = state else { return false }
         if menuItem.action == #selector(undo(_:)) { return state.canUndo }
         if menuItem.action == #selector(redo(_:)) { return state.canRedo }
         if menuItem.action == #selector(selectAll(_:)) { return true }
+        if menuItem.action == #selector(copy(_:))
+            || menuItem.action == #selector(cut(_:)) {
+            return state.hasSelection
+        }
+        if menuItem.action == #selector(paste(_:)) {
+            return NSPasteboard.general.string(forType: .string) != nil
+        }
         return true
     }
 

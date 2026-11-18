@@ -25,6 +25,10 @@ struct TestEditMac {
         testWrapScan()
         testWrapScrollUnits()
         testSiblingSync()
+        testCopySelection()
+        testPasteText()
+        testAutoindent()
+        testSmartTab()
         MacTest.finish()
     }
 
@@ -400,6 +404,22 @@ struct TestEditMac {
         return state
     }
 
+    /* Place the caret by logical byte through the wrap layout: `click`
+     * takes a visual row and a row-local cell. */
+    private static func wrapPlace(_ state: EditState, row: Int32, col: Int32) {
+        let cell = state.cellOf(row: row, col: col)
+        for visual in 0..<state.totalRows {
+            guard let wr = state.wrapRow(visual) else { continue }
+            let start = Int32(wr.start_cell)
+            let end = Int32(wr.end_cell)
+            if cell >= start && cell <= end {
+                state.click(row: Int32(visual), cell: cell - start)
+                return
+            }
+        }
+        MacTest.expect(false, "wrap place target")
+    }
+
     private static func testWrapLayout() {
         withDoc("abcdefghijklmnopqrstuvwxyz0123\nshort") { doc in
             let state = wrapState(doc)
@@ -613,6 +633,376 @@ struct TestEditMac {
             _ = a.insertText(String(repeating: "z", count: 20))
             MacTest.expect(b.totalRows > rowsBefore,
                            "sibling wrap layout follows the edit")
+        }
+    }
+
+    /* MARK: - Clipboard */
+
+    private static func testCopySelection() {
+        withDoc("one\ntwo\nthree") { doc in
+            let state = EditState(doc: doc)
+            MacTest.expect(state.selectedText() == nil, "copy needs a selection")
+            state.click(row: 0, cell: 1)
+            state.shiftClick(row: 1, cell: 2)
+            MacTest.expectEq(state.selectedText() ?? "", "ne\ntw",
+                             "copy joins rows with LF")
+            state.click(row: 0, cell: 0)
+            state.shiftClick(row: 2, cell: 0)
+            MacTest.expectEq(state.selectedText() ?? "", "one\ntwo\n",
+                             "copy ending at a line start keeps the trailing LF")
+            state.selectAll()
+            MacTest.expectEq(state.selectedText() ?? "", "one\ntwo\nthree",
+                             "copy all")
+        }
+        withDoc("\tx 你\nz") { doc in
+            let state = EditState(doc: doc)
+            state.selectAll()
+            MacTest.expectEq(state.selectedText() ?? "", "\tx 你\nz",
+                             "copy keeps tabs and wide text")
+        }
+    }
+
+    private static func testPasteText() {
+        withDoc("ab") { doc in
+            let state = EditState(doc: doc)
+            state.click(row: 0, cell: 1)
+            MacTest.expect(state.pasteText("XY"), "paste single line")
+            MacTest.expectEq(line(doc, 0), "aXYb", "paste inserts at the caret")
+            MacTest.expectEq(state.view.caret_col, Int32(3),
+                             "paste caret after the text")
+            MacTest.expect(state.dirty, "paste dirties the document")
+            MacTest.expect(state.undo(), "undo paste")
+            MacTest.expectEq(line(doc, 0), "ab", "undo paste text")
+            MacTest.expectEq(state.view.caret_col, Int32(1), "undo paste caret")
+            MacTest.expect(!state.canUndo, "paste is one undo record")
+            MacTest.expect(state.redo(), "redo paste")
+            MacTest.expectEq(line(doc, 0), "aXYb", "redo paste text")
+        }
+
+        withDoc("ab\ncd") { doc in
+            let state = EditState(doc: doc)
+            state.click(row: 0, cell: 1)
+            MacTest.expect(state.pasteText("1\n2\n3"), "paste multi-line")
+            MacTest.expectEq(doc.pointee.line_count, 4, "paste adds rows")
+            MacTest.expectEq(line(doc, 0), "a1", "first pasted line joins the head")
+            MacTest.expectEq(line(doc, 1), "2", "middle pasted line")
+            MacTest.expectEq(line(doc, 2), "3b", "tail joins the last pasted line")
+            MacTest.expectEq(line(doc, 3), "cd", "rows below are preserved")
+            MacTest.expectEq(state.view.caret_row, Int32(2), "paste caret row")
+            MacTest.expectEq(state.view.caret_col, Int32(1), "paste caret col")
+            MacTest.expect(state.undo(), "undo multi-line paste")
+            MacTest.expectEq(doc.pointee.line_count, 2, "undo removes pasted rows")
+            MacTest.expectEq(line(doc, 0), "ab", "undo restores the first line")
+            MacTest.expectEq(line(doc, 1), "cd", "undo restores the second line")
+            MacTest.expectEq(state.view.caret_row, Int32(0),
+                             "undo restores the caret row")
+            MacTest.expectEq(state.view.caret_col, Int32(1),
+                             "undo restores the caret col")
+            MacTest.expect(!state.canUndo, "multi-line paste is one undo record")
+            MacTest.expect(state.redo(), "redo multi-line paste")
+            MacTest.expectEq(state.view.caret_row, Int32(2),
+                             "redo restores the caret row")
+        }
+
+        withDoc("ab") { doc in
+            let state = EditState(doc: doc)
+            state.move(.documentEnd, extend: false, visibleRows: 10)
+            MacTest.expect(state.pasteText("X\n"), "paste with a trailing break")
+            MacTest.expectEq(doc.pointee.line_count, 2, "trailing break adds a row")
+            MacTest.expectEq(line(doc, 0), "abX", "text before the trailing break")
+            MacTest.expectEq(line(doc, 1), "", "trailing break leaves an empty row")
+        }
+
+        withDoc("ab") { doc in
+            let state = EditState(doc: doc)
+            state.move(.documentEnd, extend: false, visibleRows: 10)
+            MacTest.expect(state.pasteText("1\r\n2\rX"), "paste normalizes CRLF/CR")
+            MacTest.expectEq(doc.pointee.line_count, 3, "CRLF and CR split rows")
+            MacTest.expectEq(line(doc, 0), "ab1", "CRLF first line")
+            MacTest.expectEq(line(doc, 1), "2", "CR line")
+            MacTest.expectEq(line(doc, 2), "X", "bare CR line")
+        }
+
+        withDoc("hello world") { doc in
+            let state = EditState(doc: doc)
+            state.click(row: 0, cell: 0)
+            state.shiftClick(row: 0, cell: 5)
+            MacTest.expect(state.pasteText("bye\nworld"), "paste over a selection")
+            MacTest.expectEq(doc.pointee.line_count, 2, "replacement adds a row")
+            MacTest.expectEq(line(doc, 0), "bye", "replacement first line")
+            MacTest.expectEq(line(doc, 1), "world world", "replacement tail")
+            MacTest.expectEq(state.view.caret_row, Int32(1),
+                             "replacement caret row")
+            MacTest.expect(state.undo(), "undo replacement paste")
+            MacTest.expectEq(line(doc, 0), "hello world", "undo restores the text")
+            MacTest.expect(state.hasSelection, "undo restores the selection")
+            MacTest.expectEq(state.view.sel_col1, Int32(5),
+                             "undo restores the selection end")
+            MacTest.expect(!state.canUndo, "replacement paste is one undo record")
+        }
+
+        withDoc("hello") { doc in
+            let state = EditState(doc: doc)
+            state.click(row: 0, cell: 0)
+            state.shiftClick(row: 0, cell: 5)
+            MacTest.expect(state.pasteText(""), "empty paste clears the selection")
+            MacTest.expectEq(line(doc, 0), "", "selection deleted")
+            MacTest.expect(state.undo(), "undo empty paste")
+            MacTest.expectEq(line(doc, 0), "hello", "undo restores the text")
+        }
+
+        withDoc("abc") { doc in
+            let state = EditState(doc: doc)
+            state.click(row: 0, cell: 1)
+            MacTest.expect(!state.pasteText(""),
+                           "empty paste without a selection is a no-op")
+            MacTest.expectEq(line(doc, 0), "abc", "empty paste leaves the text")
+            MacTest.expect(!state.canUndo, "empty paste writes no history")
+        }
+
+        withDoc("x") { doc in
+            let state = EditState(doc: doc)
+            state.move(.documentEnd, extend: false, visibleRows: 10)
+            MacTest.expect(state.pasteText("😀你"), "paste astral and wide text")
+            MacTest.expectEq(line(doc, 0), "x😀你", "Unicode paste text")
+        }
+
+        withDoc("abcdefghijklmnop\nsecond") { doc in
+            let state = wrapState(doc)
+            state.click(row: 0, cell: 3)
+            let before = state.totalRows
+            MacTest.expect(state.pasteText("X\nY\nZ"), "paste under wrap")
+            MacTest.expectEq(doc.pointee.line_count, 4, "wrap paste adds rows")
+            MacTest.expectEq(line(doc, 0), "abcX", "wrap paste first line")
+            MacTest.expectEq(line(doc, 1), "Y", "wrap paste second line")
+            MacTest.expectEq(line(doc, 2), "Zdefghijklmnop",
+                             "wrap paste tail")
+            MacTest.expectEq(line(doc, 3), "second", "wrap paste keeps rows below")
+            MacTest.expectEq(state.totalRows, before + 2,
+                             "wrap layout follows pasted rows")
+            let visual = state.caretVisualRow()
+            MacTest.expect(visual >= 0 && visual < state.totalRows,
+                           "wrap caret maps into the layout")
+            MacTest.expect(state.undo(), "undo wrap paste")
+            MacTest.expectEq(doc.pointee.line_count, 2, "undo wrap paste rows")
+            MacTest.expectEq(state.totalRows, before,
+                             "undo restores the wrap layout")
+            MacTest.expectEq(state.caretVisualRow(), 0,
+                             "undo restores the wrap caret")
+        }
+
+        withDoc("abcdef") { doc in
+            let dirty = DocumentDirty()
+            let a = EditState(doc: doc, dirtyState: dirty)
+            let b = EditState(doc: doc, dirtyState: dirty)
+            a.onEdit = { ei in b.applyForeignEdit(ei.pointee) }
+            b.click(row: 0, cell: 6)
+            a.click(row: 0, cell: 2)
+            MacTest.expect(a.pasteText("X\nY"), "sibling paste")
+            MacTest.expectEq(line(doc, 0), "abX", "sibling paste first line")
+            MacTest.expectEq(line(doc, 1), "Ycdef", "sibling paste tail")
+            MacTest.expectEq(b.view.caret_row, Int32(1),
+                             "sibling caret maps through the range insert")
+            MacTest.expectEq(b.view.caret_col, Int32(5),
+                             "sibling caret keeps its offset from the tail")
+            MacTest.expect(a.undo(), "sibling paste undo")
+            MacTest.expectEq(b.view.caret_row, Int32(0),
+                             "sibling caret returns after undo")
+            MacTest.expectEq(b.view.caret_col, Int32(6),
+                             "sibling caret column restored")
+        }
+    }
+
+    /* MARK: - Indentation */
+
+    private static func testAutoindent() {
+        withDoc("    abc") { doc in
+            let state = EditState(doc: doc)
+            state.move(.documentEnd, extend: false, visibleRows: 10)
+            MacTest.expect(state.insertNewline(), "enter indented line")
+            MacTest.expectEq(doc.pointee.line_count, 2, "enter splits")
+            MacTest.expectEq(line(doc, 0), "    abc", "head keeps the text")
+            MacTest.expectEq(line(doc, 1), "    ", "new line copies the indent")
+            MacTest.expectEq(state.view.caret_row, Int32(1), "indent caret row")
+            MacTest.expectEq(state.view.caret_col, Int32(4), "indent caret col")
+            MacTest.expect(state.undo(), "undo indent enter")
+            MacTest.expectEq(doc.pointee.line_count, 1, "undo merges the rows")
+            MacTest.expectEq(line(doc, 0), "    abc", "undo restores the text")
+            MacTest.expectEq(state.view.caret_col, Int32(7),
+                             "undo restores the caret")
+            MacTest.expect(!state.canUndo, "indent enter is one undo record")
+        }
+
+        withDoc("\tabc") { doc in
+            let state = EditState(doc: doc)
+            state.move(.documentEnd, extend: false, visibleRows: 10)
+            state.insertNewline()
+            MacTest.expectEq(line(doc, 1), "\t", "tab indent is copied as-is")
+        }
+
+        withDoc("    abc") { doc in
+            let state = EditState(doc: doc)
+            state.click(row: 0, cell: 6)
+            state.insertNewline()
+            MacTest.expectEq(line(doc, 0), "    ab", "middle split head")
+            MacTest.expectEq(line(doc, 1), "    c", "middle split copies the indent")
+            MacTest.expectEq(state.view.caret_col, Int32(4), "middle split caret")
+        }
+
+        withDoc("    abc") { doc in
+            let state = EditState(doc: doc)
+            state.click(row: 0, cell: 2)
+            state.insertNewline()
+            MacTest.expectEq(line(doc, 0), "  ", "split inside the indent head")
+            MacTest.expectEq(line(doc, 1), "  abc", "split inside the indent tail")
+            MacTest.expectEq(state.view.caret_col, Int32(0),
+                             "no double indent inside the run")
+        }
+
+        withDoc("    ") { doc in
+            let state = EditState(doc: doc)
+            state.move(.documentEnd, extend: false, visibleRows: 10)
+            state.insertNewline()
+            MacTest.expectEq(line(doc, 0), "    ", "whitespace-only head")
+            MacTest.expectEq(line(doc, 1), "    ",
+                             "whitespace-only line copies the run")
+            MacTest.expectEq(state.view.caret_col, Int32(4),
+                             "whitespace-only caret")
+        }
+
+        withDoc("a\n\nb") { doc in
+            let state = EditState(doc: doc)
+            state.click(row: 1, cell: 0)
+            state.insertNewline()
+            MacTest.expectEq(doc.pointee.line_count, 4, "empty line still splits")
+            MacTest.expectEq(line(doc, 1), "", "empty line head")
+            MacTest.expectEq(line(doc, 2), "", "empty line gets no indent")
+            MacTest.expectEq(state.view.caret_col, Int32(0), "empty line caret")
+        }
+
+        withDoc("  one two") { doc in
+            let state = EditState(doc: doc)
+            state.click(row: 0, cell: 6)
+            state.shiftClick(row: 0, cell: 9)
+            state.insertNewline()
+            MacTest.expectEq(line(doc, 0), "  one ",
+                             "selection deleted before enter")
+            MacTest.expectEq(line(doc, 1), "  ", "indent copied after the delete")
+            MacTest.expectEq(state.view.caret_col, Int32(2),
+                             "selection enter caret")
+            MacTest.expect(state.undo(), "undo selection enter")
+            MacTest.expectEq(line(doc, 0), "  one two",
+                             "undo restores the selection text")
+            MacTest.expect(state.hasSelection,
+                           "undo restores the selection")
+        }
+
+        withDoc("  abc\ndef") { doc in
+            let state = wrapState(doc)
+            state.click(row: 0, cell: 5)
+            state.insertNewline()
+            MacTest.expectEq(line(doc, 1), "  ", "wrap enter copies the indent")
+            MacTest.expectEq(state.totalRows, 3,
+                             "wrap layout follows split and indent")
+            MacTest.expectEq(state.caretVisualRow(), 1,
+                             "wrap caret lands on the new row")
+        }
+
+        let longLine = "    " + String(repeating: "a", count: 60)
+        withDoc(longLine) { doc in
+            let state = wrapState(doc)
+            wrapPlace(state, row: 0, col: 50)
+            MacTest.expectEq(state.view.caret_col, Int32(50),
+                             "long line caret byte")
+            state.insertNewline()
+            MacTest.expectEq(line(doc, 1),
+                             "    " + String(repeating: "a", count: 14),
+                             "long wrapped tail copies the indent")
+            MacTest.expectEq(state.totalRows, 6,
+                             "wrap layout counts the copied indent")
+            MacTest.expectEq(state.caretVisualRow(), 5,
+                             "wrap caret lands on the indented tail row")
+        }
+
+        withDoc("  abc") { doc in
+            let dirty = DocumentDirty()
+            let a = EditState(doc: doc, dirtyState: dirty)
+            let b = EditState(doc: doc, dirtyState: dirty)
+            a.onEdit = { ei in b.applyForeignEdit(ei.pointee) }
+            b.click(row: 0, cell: 5)
+            a.click(row: 0, cell: 5)
+            a.insertNewline()
+            MacTest.expectEq(b.view.caret_row, Int32(1),
+                             "sibling follows the autoindent split")
+            MacTest.expectEq(b.view.caret_col, Int32(0),
+                             "sibling stays at the indent start")
+        }
+    }
+
+    private static func testSmartTab() {
+        withDoc("a\nb\nc") { doc in
+            brd_doc_set_indent_mode(doc, BRD_INDENT_SPACES)
+            let state = EditState(doc: doc)
+            state.click(row: 0, cell: 0)
+            state.shiftClick(row: 2, cell: 1)
+            MacTest.expect(state.insertTab(), "tab indents the selection")
+            MacTest.expectEq(line(doc, 0), "    a", "indent row 0")
+            MacTest.expectEq(line(doc, 1), "    b", "indent row 1")
+            MacTest.expectEq(line(doc, 2), "    c", "indent row 2")
+            MacTest.expectEq(state.view.sel_col0, Int32(0),
+                             "indent keeps the top at line start")
+            MacTest.expectEq(state.view.sel_col1, Int32(5),
+                             "indent shifts the selection end")
+            MacTest.expectEq(state.view.caret_col, Int32(5),
+                             "indent shifts the caret")
+
+            MacTest.expect(state.insertTab(outdent: true),
+                           "shift-tab outdents the selection")
+            MacTest.expectEq(line(doc, 0), "a", "outdent row 0")
+            MacTest.expectEq(line(doc, 1), "b", "outdent row 1")
+            MacTest.expectEq(line(doc, 2), "c", "outdent row 2")
+            MacTest.expectEq(state.view.sel_col1, Int32(1),
+                             "outdent restores the selection end")
+            MacTest.expectEq(state.view.caret_col, Int32(1),
+                             "outdent restores the caret")
+
+            MacTest.expect(state.undo(), "undo outdent")
+            MacTest.expectEq(line(doc, 0), "    a", "undo restores the indent")
+            MacTest.expect(state.undo(), "undo indent")
+            MacTest.expectEq(line(doc, 0), "a", "undo restores the row")
+            MacTest.expect(!state.canUndo, "indent is one undo record")
+        }
+
+        withDoc("    a\nb") { doc in
+            brd_doc_set_indent_mode(doc, BRD_INDENT_SPACES)
+            let state = EditState(doc: doc)
+            state.click(row: 0, cell: 0)
+            state.move(.lineEnd, extend: false, visibleRows: 10)
+            MacTest.expect(state.insertTab(outdent: true),
+                           "shift-tab outdents the caret line")
+            MacTest.expectEq(line(doc, 0), "a", "caret line outdented")
+            MacTest.expectEq(line(doc, 1), "b", "other rows untouched")
+            MacTest.expectEq(state.view.caret_col, Int32(1),
+                             "outdent shifts the caret")
+        }
+
+        withDoc("abc") { doc in
+            let state = EditState(doc: doc)
+            state.click(row: 0, cell: 0)
+            MacTest.expect(!state.insertTab(outdent: true),
+                           "outdent without whitespace is a no-op")
+            MacTest.expectEq(line(doc, 0), "abc", "no-op leaves the text")
+            MacTest.expect(!state.canUndo, "no-op writes no history")
+        }
+
+        withDoc("a\nb") { doc in
+            brd_doc_set_indent_mode(doc, BRD_INDENT_SPACES)
+            let state = wrapState(doc)
+            state.selectAll()
+            MacTest.expect(state.insertTab(), "tab indents under wrap")
+            MacTest.expectEq(line(doc, 0), "    a", "wrap indent row 0")
+            MacTest.expectEq(line(doc, 1), "    b", "wrap indent row 1")
+            MacTest.expectEq(state.totalRows, 2, "wrap layout keeps the row count")
         }
     }
 }

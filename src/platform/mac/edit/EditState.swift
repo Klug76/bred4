@@ -689,6 +689,127 @@ final class EditState {
         return true
     }
 
+    /* MARK: - Clipboard */
+
+    /* Stream selection as plain text: logical lines joined with "\n".
+     * Internal byte escapes decode to U+FFFD; tabs stay tabs. */
+    func selectedText() -> String? {
+        guard view.has_selection, view.sel_mode == BRD_SEL_STREAM else {
+            return nil
+        }
+        let r0 = view.sel_row0
+        let r1 = view.sel_row1
+        if r0 == r1 {
+            return lineSlice(row: r0, from: view.sel_col0, to: view.sel_col1)
+        }
+        var out = lineSlice(row: r0, from: view.sel_col0,
+                            to: Int32(brd_doc_line_len(doc, r0)))
+        out += "\n"
+        var row = r0 + 1
+        while row < r1 {
+            out += lineSlice(row: row, from: 0,
+                             to: Int32(brd_doc_line_len(doc, row)))
+            out += "\n"
+            row += 1
+        }
+        out += lineSlice(row: r1, from: 0, to: view.sel_col1)
+        return out
+    }
+
+    private func lineSlice(row: Int32, from: Int32, to: Int32) -> String {
+        let bytes = brd_doc_line_bytes(doc, row)
+        guard let ptr = bytes.ptr, bytes.len > 0 else { return "" }
+        let start = max(0, min(Int(from), Int(bytes.len)))
+        let end = max(start, min(Int(to), Int(bytes.len)))
+        return String(decoding:
+            UnsafeBufferPointer(start: ptr + start, count: end - start),
+            as: UTF8.self)
+    }
+
+    /* External clipboard text as one insert_block: line breaks become rows
+     * (never bytes inside a line), so a multi-line paste costs one history
+     * record and one copy of the old tail. */
+    @discardableResult
+    func pasteText(_ text: String) -> Bool {
+        var bytes = Array(text.utf8)
+        if !bytes.isEmpty {
+            var length = 0
+            let raw = bytes.withUnsafeBufferPointer {
+                brd_sesc_sanitize_external($0.baseAddress, $0.count, &length)
+            }
+            guard let raw = raw else { return false }
+            bytes = Array(UnsafeBufferPointer(start: raw, count: length))
+            free(raw)
+        }
+
+        let hadSelection = view.has_selection
+        if hadSelection { openReplaceGroup() }
+        var ok = true
+        if hadSelection {
+            var del = BrdEditInfo()
+            ok = deleteSelectionRaw(&del)
+        }
+        if ok && !bytes.isEmpty {
+            ok = insertPasteBlock(bytes)
+        }
+        closeReplaceGroup()
+        if !ok { return false }
+        return hadSelection || !bytes.isEmpty
+    }
+
+    private func insertPasteBlock(_ bytes: [UInt8]) -> Bool {
+        var segments: [(off: Int, len: Int)] = []
+        var i = 0
+        while true {
+            var end = i
+            while end < bytes.count && bytes[end] != 0x0D && bytes[end] != 0x0A {
+                end += 1
+            }
+            segments.append((i, end - i))
+            if end >= bytes.count { break }
+            i = end + ((bytes[end] == 0x0D && end + 1 < bytes.count
+                        && bytes[end + 1] == 0x0A) ? 2 : 1)
+        }
+
+        var blob = [UInt8]()
+        blob.reserveCapacity(4 + segments.reduce(0) { $0 + 5 + $1.len })
+        func putU32(_ value: UInt32) {
+            blob.append(UInt8(value & 0xFF))
+            blob.append(UInt8((value >> 8) & 0xFF))
+            blob.append(UInt8((value >> 16) & 0xFF))
+            blob.append(UInt8((value >> 24) & 0xFF))
+        }
+        putU32(UInt32(segments.count))
+        let eol = UInt8(doc.pointee.paste_eol.rawValue)
+        for (index, seg) in segments.enumerated() {
+            putU32(UInt32(seg.len))
+            if seg.len > 0 {
+                blob.append(contentsOf: bytes[seg.off..<(seg.off + seg.len)])
+            }
+            blob.append(index + 1 < segments.count
+                        ? eol : UInt8(BRD_EOL_NONE.rawValue))
+        }
+
+        var ei = BrdEditInfo()
+        var newRow = view.caret_row
+        var newCol = view.caret_col
+        let ok = blob.withUnsafeBufferPointer {
+            brd_doc_insert_block(doc, view.caret_row,
+                                 UInt32(max(0, view.caret_col)),
+                                 $0.baseAddress, UInt32($0.count),
+                                 &ei, &newRow, &newCol)
+        }
+        guard ok else { return false }
+        /* insert_block leaves the net record unmarked; the sibling pane and
+         * the wrap layout need the range shape (the undo path sets it). */
+        ei.is_range = true
+        ei.split_col = newCol
+        setCaret(row: newRow, col: UInt32(max(0, newCol)), updateGoal: true)
+        brd_view_clear_selection(&view)
+        noteEdit(ei)
+        return true
+    }
+
     /* MARK: - Editing */
 
     /* Typed/pasted text arrives as UTF-8 but the line model has no embedded
@@ -759,6 +880,28 @@ final class EditState {
         return true
     }
 
+    private static let autoindentMaxBytes: UInt32 = 4096
+
+    /* Leading spaces/tabs of `row` when Enter may copy them: the caret must
+     * not sit inside the run (E5 rule; a whitespace-only line copies it). */
+    private func autoindentPrefix(row: Int32) -> [UInt8] {
+        let run = brd_doc_leading_ws(doc, row, nil, 0, nil)
+        if run == 0 || UInt32(max(0, view.caret_col)) < run { return [] }
+        let len = min(Int(run), Int(Self.autoindentMaxBytes))
+        var buf = [UInt8](repeating: 0, count: len)
+        buf.withUnsafeMutableBufferPointer {
+            _ = brd_doc_leading_ws(doc, row, $0.baseAddress, UInt32(len), nil)
+        }
+        return buf
+    }
+
+    private func openGroup() {
+        guard !wasGroupOpen else { return }
+        var pre = captureSnapshot()
+        brd_doc_begin_group_pre(doc, &pre)
+        wasGroupOpen = true
+    }
+
     @discardableResult
     func insertNewline() -> Bool {
         let hadSelection = view.has_selection
@@ -769,6 +912,9 @@ final class EditState {
             var del = BrdEditInfo()
             ok = deleteSelectionRaw(&del)
         }
+        let prefix = ok ? autoindentPrefix(row: view.caret_row) : []
+        if ok && !prefix.isEmpty { openGroup() }
+
         var ei = BrdEditInfo()
         var newRow = view.caret_row
         var newCol = view.caret_col
@@ -776,23 +922,93 @@ final class EditState {
             ok = brd_doc_enter(doc, view.caret_row, view.caret_col,
                                &ei, &newRow, &newCol)
         }
-        closeReplaceGroup()
-        guard ok else { return false }
+        guard ok else {
+            closeReplaceGroup()
+            return false
+        }
         setCaret(row: newRow, col: UInt32(max(0, newCol)), updateGoal: true)
         brd_view_clear_selection(&view)
         noteEdit(ei)
+
+        if !prefix.isEmpty {
+            var ind = BrdEditInfo()
+            var indRow = newRow
+            var indCol = newCol
+            let inserted = prefix.withUnsafeBufferPointer {
+                brd_doc_insert_bytes(doc, newRow, 0, $0.baseAddress,
+                                     UInt32($0.count), &ind, &indRow, &indCol)
+            }
+            if inserted {
+                setCaret(row: indRow, col: UInt32(max(0, indCol)),
+                         updateGoal: true)
+                noteEdit(ind)
+            }
+        }
+        closeReplaceGroup()
         return true
     }
 
     @discardableResult
-    func insertTab() -> Bool {
+    func insertTab(outdent: Bool = false) -> Bool {
+        if outdent || view.has_selection {
+            return indentRows(outdent: outdent)
+        }
         let tab = max(1, Int(tabSize))
-        let row = view.has_selection ? view.sel_row0 : view.caret_row
-        let col = view.has_selection ? UInt32(max(0, view.sel_col0))
-                                     : UInt32(max(0, view.caret_col))
+        let row = view.caret_row
+        let col = UInt32(max(0, view.caret_col))
         let cell = Int(cellOf(row: row, col: Int32(col)))
         let stop = (cell / tab + 1) * tab
         return insertText(String(repeating: " ", count: max(1, stop - cell)))
+    }
+
+    /* Tab/Shift+Tab over a stream selection, or Shift+Tab on the caret row:
+     * one bulk core op with per-row deltas; endpoints that sat at line start
+     * stay there so the new indent joins the selection. */
+    @discardableResult
+    private func indentRows(outdent: Bool) -> Bool {
+        let sel = view.has_selection
+        let first = sel ? view.sel_row0 : view.caret_row
+        let last = sel ? (view.sel_col1 > 0 ? view.sel_row1 : view.sel_row1 - 1)
+                       : view.caret_row
+        let r0 = max(0, first)
+        let r1 = min(max(r0, last), lineCount - 1)
+        guard r1 >= r0 else { return false }
+        let count = Int(r1 - r0 + 1)
+        guard count > 0 else { return false }
+
+        let caretRow = view.caret_row
+        let caretCol = view.caret_col
+        let topAtStart = sel && view.sel_row0 == r0 && view.sel_col0 == 0
+        let caretAtStart = view.caret_row == r0 && view.caret_col == 0
+        let anchorAtStart = anchorRow == r0 && anchorCol == 0
+
+        openGroup()
+        var deltas = [Int8](repeating: 0, count: count)
+        var ei = BrdEditInfo()
+        var ok = false
+        deltas.withUnsafeMutableBufferPointer {
+            ok = brd_doc_indent_range(doc, r0, r1, outdent,
+                                      caretRow, caretCol,
+                                      $0.baseAddress, &ei)
+        }
+        guard ok else {
+            closeReplaceGroup()
+            return false
+        }
+        if anchorRow >= r0 && anchorRow <= r1 {
+            let delta = Int(deltas[Int(anchorRow - r0)])
+            let len = Int(brd_doc_line_len(doc, anchorRow))
+            anchorCol = Int32(max(0, min(Int(anchorCol) + delta, len)))
+        }
+        deltas.withUnsafeBufferPointer {
+            brd_view_shift_rows(&view, r0, r1, $0.baseAddress)
+        }
+        if topAtStart { view.sel_col0 = 0 }
+        if caretAtStart { view.caret_col = 0 }
+        if anchorAtStart { anchorCol = 0 }
+        noteEdit(ei)
+        closeReplaceGroup()
+        return true
     }
 
     @discardableResult
