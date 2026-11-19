@@ -41,12 +41,27 @@
 #define CACHE_MAX_SLOTS    4096
 #define CACHE_NONE         UINT32_MAX
 
-enum { FONT_BASE = 0, FONT_CJK = 1, FONT_SYMBOL = 2, FONT_COUNT = 3 };
+enum {
+    FONT_BASE = 0, FONT_CJK = 1, FONT_SYMBOL = 2, FONT_EMOJI = 3,
+    FONT_COUNT = 4,
+};
 
-static const WCHAR *k_font_candidates[FONT_COUNT][5] = {
-    { L"Consolas", L"Cascadia Code", L"Courier New", NULL },
-    { L"Meiryo", L"Yu Gothic", L"MS Gothic", L"Segoe UI", NULL },
-    { L"Segoe UI Symbol", L"Segoe UI", NULL },
+static const WCHAR *const k_base_fonts[] = {
+    L"Consolas", L"Cascadia Code", L"Courier New", NULL
+};
+static const WCHAR *const k_cjk_fonts[] = {
+    L"Meiryo", L"Yu Gothic", L"MS Gothic", L"Segoe UI", NULL
+};
+static const WCHAR *const k_symbol_fonts[] = {
+    L"Segoe UI Symbol", L"Segoe UI", NULL
+};
+/* The color backend draws the emoji itself; the monochrome one keeps the
+ * symbol font it always used, so the HwndRT picture does not change. */
+static const WCHAR *const k_emoji_color_fonts[] = {
+    L"Segoe UI Emoji", L"Segoe UI Symbol", L"Segoe UI", NULL
+};
+static const WCHAR *const k_emoji_plain_fonts[] = {
+    L"Segoe UI Symbol", L"Segoe UI Emoji", L"Segoe UI", NULL
 };
 
 static WCHAR g_font_families[FONT_COUNT][64];
@@ -146,6 +161,7 @@ struct EditRenderer {
     float    font_ascent[FONT_COUNT];   /* baseline per font slot      */
     uint32_t font_version;
     bool     show_gutter;
+    bool     color_glyphs;          /* target can draw color glyph layers */
     float    scan_mark;             /* 0..1 progress, < 0 hidden */
     HWND     hwnd;
     UINT     width, height;
@@ -249,13 +265,13 @@ static uint8_t cluster_font_slot(const uint8_t *text, uint32_t len,
                                  uint32_t byte_off)
 {
     uint32_t cp = brd_sesc_cp_at(text + byte_off, len - byte_off);
-    /* BMP symbols/emoji (2600–27BF: ✅❤⌨…) astral emoji: Segoe UI
-     * Symbol slot, BEFORE the 2E80 gate — the gate must not swallow
-     * them into the base font: a fallback raised inside a Consolas
-     * layout lifts the whole segment's line baseline */
+    /* BMP symbols/emoji (2600–27BF: ✅❤⌨…) astral emoji: dedicated slot,
+     * BEFORE the 2E80 gate — the gate must not swallow them into the base
+     * font: a fallback raised inside a Consolas layout lifts the whole
+     * segment's line baseline */
     if ((cp >= 0x1F000u && cp <= 0x1FAFFu)
         || (cp >= 0x2600u && cp <= 0x27BFu))
-        return FONT_SYMBOL;
+        return FONT_EMOJI;
     if (cp >= 0x2E80u && brd_eaw_cells(cp) == 2u)
         return FONT_CJK;
     return FONT_BASE;
@@ -352,6 +368,9 @@ static bool create_standard_brushes(EditRenderer *r)
     return ok;
 }
 
+static void pick_font_families(EditRenderer *r);
+static void rebuild_fonts(EditRenderer *r);
+
 static bool create_device_resources(EditRenderer *r)
 {
     RECT rc;
@@ -360,8 +379,17 @@ static bool create_device_resources(EditRenderer *r)
         r->d2d, r->dw, r->hwnd, (UINT32)rc.right, (UINT32)rc.bottom, r->rp,
         &r->rt);
     if (FAILED(hr)) return false;
-    win_log(WIN_LOG_INFO, "render: target=%s",
-            brd_d2d_target_color(r->rt) ? "d3d" : "d2d");
+    bool color = brd_d2d_target_color(r->rt) != 0;
+    win_log(WIN_LOG_INFO, "render: target=%s", color ? "d3d" : "d2d");
+    if (r->fmt[FONT_BASE] && color != r->color_glyphs) {
+        /* a recreated target may lose the color interfaces: swap the
+         * emoji font slot order and rebuild the layouts accordingly */
+        r->color_glyphs = color;
+        pick_font_families(r);
+        rebuild_fonts(r);
+    } else {
+        r->color_glyphs = color;
+    }
     if (!create_standard_brushes(r)) {
         release_device_resources(r);
         return false;
@@ -383,14 +411,23 @@ static void d2d_set_theme(EditRenderer *r, const BrdTheme *theme)
     }
 }
 
+static const WCHAR *const *font_candidates(const EditRenderer *r, int slot)
+{
+    if (slot == FONT_CJK) return k_cjk_fonts;
+    if (slot == FONT_SYMBOL) return k_symbol_fonts;
+    if (slot == FONT_EMOJI)
+        return r->color_glyphs ? k_emoji_color_fonts : k_emoji_plain_fonts;
+    return k_base_fonts;
+}
+
 static void pick_font_families(EditRenderer *r)
 {
     for (int i = 0; i < FONT_COUNT; i++) {
+        const WCHAR *const *cand = font_candidates(r, i);
         UINT32 n = 0;
-        while (k_font_candidates[i][n] != NULL) n++;
-        int pick = brd_dw_pick_font_family(r->dw, k_font_candidates[i], n);
-        const WCHAR *name = pick >= 0
-            ? k_font_candidates[i][pick] : k_font_candidates[i][0];
+        while (cand[n] != NULL) n++;
+        int pick = brd_dw_pick_font_family(r->dw, cand, n);
+        const WCHAR *name = pick >= 0 ? cand[pick] : cand[0];
         wcsncpy(g_font_families[i], name, 63);
         g_font_families[i][63] = 0;
         win_log(WIN_LOG_INFO, "font slot %d: '%ls'%s", i,
@@ -444,8 +481,9 @@ static void rebuild_fonts(EditRenderer *r)
     } else {
         win_log(WIN_LOG_ERROR, "font metrics unavailable, keeping the old ones");
     }
-    win_log(WIN_LOG_INFO, "ascent: %.2f / %.2f / %.2f",
-            r->font_ascent[0], r->font_ascent[1], r->font_ascent[2]);
+    win_log(WIN_LOG_INFO, "ascent: %.2f / %.2f / %.2f / %.2f",
+            r->font_ascent[0], r->font_ascent[1], r->font_ascent[2],
+            r->font_ascent[3]);
     if (win_log_prof())
         win_log(WIN_LOG_INFO, "prof: rebuild fonts %.1f ms",
                 win_log_prof_ms(ptc));
@@ -951,6 +989,7 @@ static bool fill_draw_cl(EditRenderer *r, RowCache *c, RowSegment *s)
         r->draw_cl[k].cols     = c->spans[i].cells;
         r->draw_cl[k].dim      = c->slice_cl[i].dim != 0;
         r->draw_cl[k].style    = c->slice_cl[i].style;
+        r->draw_cl[k].color    = (s->slot == FONT_EMOJI);
         r->draw_cl[k].comp_cells = c->slice_cl[i].comp_count
                                ? c->slice_cl[i].comp_cells : NULL;
         r->draw_cl[k].comp_u16   = c->slice_cl[i].comp_count
@@ -1000,7 +1039,7 @@ static void draw_row(EditRenderer *r, const BrdView *view, RowCache *c,
                               r->brush_text, r->brush_dim,
                               r->brush_syntax, r->syntax_count,
                               r->draw_cl, seg->cl_count, r->cell_w,
-                              c->all_simple);
+                              c->all_simple, top_y, r->line_h);
     }
     draw_diag_underlines(r, view, c, top_y);
 }
@@ -1165,7 +1204,7 @@ static void draw_eol_markers(EditRenderer *r, const BrdView *view,
     brd_dw_draw_grid_text(r->rt, layout, x,
                           top_y + r->font_ascent[FONT_BASE],
                           r->brush_dim, NULL, NULL, 0, cl, n,
-                          r->cell_w, false);
+                          r->cell_w, false, top_y, r->line_h);
     brd_dw_text_layout_release(layout);
 }
 
@@ -1203,7 +1242,7 @@ static void draw_gutter_number(EditRenderer *r, const BrdView *view,
                           gw - ((float)len + 1.0f) * r->cell_w,
                           top_y + r->font_ascent[FONT_BASE],
                           r->brush_dim, NULL, NULL, 0, cl, (uint32_t)len,
-                          r->cell_w, false);
+                          r->cell_w, false, top_y, r->line_h);
     brd_dw_text_layout_release(layout);
 }
 
@@ -1282,12 +1321,14 @@ static void draw_eof_square(EditRenderer *r, float x, float top_y)
     cl.left     = 0.0f;
     cl.cols     = 1;
     cl.dim      = 0;
-    cl.pad[0] = cl.pad[1] = cl.pad[2] = 0;
+    cl.style    = 0;
+    cl.color    = 0;
+    cl.pad[0]   = 0;
     cl.comp_cells = NULL;
     cl.comp_u16   = NULL;
     cl.comp_count = 0;
     brd_dw_draw_grid_text(r->rt, layout, x, top_y, r->brush_dim, NULL, NULL,
-                          0, &cl, 1, r->cell_w, false);
+                          0, &cl, 1, r->cell_w, false, top_y, r->line_h);
     brd_dw_text_layout_release(layout);
 }
 
@@ -2250,6 +2291,16 @@ static EditRenderer *d2d_create(HWND hwnd, UINT dpi)
         goto fail;
     r->rp = brd_dw_build_render_params(r->dw);
 
+    RECT rc;
+    GetClientRect(hwnd, &rc);
+    r->width  = (UINT)rc.right;
+    r->height = (UINT)rc.bottom;
+    /* The target comes first: its color capability decides which emoji
+     * font the slot picks. */
+    r->color_glyphs = false;
+    if (!create_device_resources(r))
+        goto fail;
+
     pick_font_families(r);
     r->font_pt = FONT_PT;
     r->font_px = r->font_pt * (float)dpi / 72.0f;
@@ -2257,13 +2308,7 @@ static EditRenderer *d2d_create(HWND hwnd, UINT dpi)
     if (!r->fmt[FONT_BASE] || r->cell_w <= 0.0f)
         goto fail;
 
-    RECT rc;
-    GetClientRect(hwnd, &rc);
-    r->width  = (UINT)rc.right;
-    r->height = (UINT)rc.bottom;
     cache_reserve(r, viewport_rows(r) * 2 + 8);
-    if (!create_device_resources(r))
-        goto fail;
     if (win_log_prof())
         win_log(WIN_LOG_INFO, "prof: d2d_create %.1f ms",
                 win_log_prof_ms(ptc));

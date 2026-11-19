@@ -501,6 +501,22 @@ D3D-цель), `test.bat full` 52/52, `gate.bat` perf 3/3. Дальше — ср
 `FONT_EMOJI` + `TranslateColorGlyphRun`/`DrawColorBitmapGlyphRun`/COLR с
 клипом по кластеру. План — `docs/notes/plan_m8_d3d_2026-11-19.md`.
 
+**Срез 2 — СДЕЛАНО 2026-11-19.** Слот `FONT_EMOJI` (Segoe UI Emoji →
+Symbol → UI; на нецветной цели порядок обратный, HwndRT-картинка
+прежняя) для `U+1F000..1FAFF` и `U+2600..27BF`; шрифты выбираются после
+создания цели, при смене возможностей цели пересобираются. Цветной
+кластер рисуется отдельным под-раном через
+`IDWriteFactory4::TranslateColorGlyphRun`: bitmap-слои —
+`ID2D1DeviceContext4::DrawColorBitmapGlyphRun`, COLR — `DrawGlyphRun`
+цветом слоя, SVG — монохромный контур; всё под
+`PushAxisAlignedClip` по прямоугольнику кластера, сетка сохраняется.
+PNG-дампы остаются монохромными (WIC-цель). Проверка: весь
+`test_render_win32` (69 тестов) под `BRED4_RENDERER=d3d` зелёный, лог
+`target=d3d` + `font slot 3: 'Segoe UI Emoji'` + `color: color glyph
+layers drawn`; на D2D — Symbol, `test.bat full` 52/52, `gate.bat` perf
+3/3. Срез 3: `[settings] renderer`, пункт Settings, A/B-замер, ручная
+приёмка emoji.
+
 ## Backlog (после v1)
 
 - **Диагностика: этап 1 + UX-этап 2 + HTML/XML сделаны (2026-11-13/14).** Сделано:
