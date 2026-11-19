@@ -183,6 +183,10 @@ struct GridContext {
     UINT32 nat_chars;       /* layout string length (== nat_count's sentinel) */
     const ClusterNat *nat;  /* NULL: no piece anchoring */
     UINT32 nat_count;
+    BrdRenderTarget *color_rt;  /* target with DeviceContext4, or NULL */
+    bool  color_possible;       /* any cluster is a color candidate */
+    float clip_top;             /* cluster clip rect for color layers */
+    float clip_h;
 };
 
 static const DWRITE_GLYPH_OFFSET k_zero_offset = { 0.0f, 0.0f };
@@ -317,6 +321,104 @@ public:
 ID2D1RenderTarget *GridGlyphRenderer::g_target = NULL;
 static GridGlyphRenderer g_grid_renderer;
 
+/* Color layer path: the cluster sub-run is handed to DWrite as a color
+ * glyph run and painted inside the cluster's grid rect. The clip keeps a
+ * bitmap ligature (or a wide color image) from bleeding into the
+ * neighbours; the grid itself is unchanged. Returns false when the run
+ * has no color data, so the caller paints the coerced monochrome run. */
+static bool draw_color_cluster(GridContext *g, const BrdGlyphCluster *ci,
+                               const DWRITE_GLYPH_RUN *sub,
+                               ID2D1SolidColorBrush *ink,
+                               float origin_x, float baseline,
+                               DWRITE_MEASURING_MODE mode)
+{
+    BrdRenderTarget *rt = g->color_rt;
+    if (!rt || !rt->dc4 || !rt->dw4) return false;
+
+    const DWRITE_GLYPH_IMAGE_FORMATS wanted =
+        DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE |
+        DWRITE_GLYPH_IMAGE_FORMATS_CFF |
+        DWRITE_GLYPH_IMAGE_FORMATS_COLR |
+        DWRITE_GLYPH_IMAGE_FORMATS_SVG |
+        DWRITE_GLYPH_IMAGE_FORMATS_PNG |
+        DWRITE_GLYPH_IMAGE_FORMATS_JPEG |
+        DWRITE_GLYPH_IMAGE_FORMATS_TIFF |
+        DWRITE_GLYPH_IMAGE_FORMATS_PREMULTIPLIED_B8G8R8A8;
+
+    IDWriteColorGlyphRunEnumerator1 *layers = NULL;
+    HRESULT hr = rt->dw4->TranslateColorGlyphRun(
+        D2D1::Point2F(origin_x, baseline), sub, NULL, wanted, mode,
+        NULL, 0, &layers);
+    if (FAILED(hr) || !layers) return false;
+
+    D2D1_RECT_F clip = {
+        g->origin_x + ci->left,
+        g->clip_top,
+        g->origin_x + ci->left + (float)ci->cols * g->cell_w,
+        g->clip_top + g->clip_h,
+    };
+    rt->base->PushAxisAlignedClip(&clip, D2D1_ANTIALIAS_MODE_ALIASED);
+
+    bool drew = false;
+    for (;;) {
+        BOOL has = FALSE;
+        if (FAILED(layers->MoveNext(&has)) || !has) break;
+        DWRITE_COLOR_GLYPH_RUN1 const *layer = NULL;
+        if (FAILED(layers->GetCurrentRun(&layer)) || !layer) break;
+        D2D1_POINT_2F origin = D2D1::Point2F(layer->baselineOriginX,
+                                            layer->baselineOriginY);
+        switch (layer->glyphImageFormat) {
+        case DWRITE_GLYPH_IMAGE_FORMATS_PNG:
+        case DWRITE_GLYPH_IMAGE_FORMATS_JPEG:
+        case DWRITE_GLYPH_IMAGE_FORMATS_TIFF:
+        case DWRITE_GLYPH_IMAGE_FORMATS_PREMULTIPLIED_B8G8R8A8:
+            rt->dc4->DrawColorBitmapGlyphRun(
+                layer->glyphImageFormat, origin, &layer->glyphRun,
+                layer->measuringMode,
+                D2D1_COLOR_BITMAP_GLYPH_SNAP_OPTION_DEFAULT);
+            drew = true;
+            break;
+
+        case DWRITE_GLYPH_IMAGE_FORMATS_COLR: {
+            ID2D1SolidColorBrush *brush = ink;
+            ID2D1SolidColorBrush *palette = NULL;
+            if (layer->paletteIndex != 0xFFFF) {
+                D2D1_COLOR_F c = { layer->runColor.r, layer->runColor.g,
+                                   layer->runColor.b, layer->runColor.a };
+                if (SUCCEEDED(rt->base->CreateSolidColorBrush(c, &palette)))
+                    brush = palette;
+            }
+            if (brush)
+                rt->base->DrawGlyphRun(origin, &layer->glyphRun, brush,
+                                        layer->measuringMode);
+            if (palette) palette->Release();
+            drew = true;
+            break;
+        }
+
+        case DWRITE_GLYPH_IMAGE_FORMATS_SVG:
+        default:
+            /* SVG needs DeviceContext6 (Win10 20H1); the outline still
+             * occupies the cluster's grid slot. */
+            if (ink)
+                rt->base->DrawGlyphRun(origin, &layer->glyphRun, ink,
+                                        layer->measuringMode);
+            drew = true;
+            break;
+        }
+    }
+    rt->base->PopAxisAlignedClip();
+    layers->Release();
+    if (drew) {
+        static bool logged = false;
+        if (!logged) {
+            logged = true;
+            win_log(WIN_LOG_INFO, "color: color glyph layers drawn");
+        }
+    }
+    return drew;
+}
+
 HRESULT STDMETHODCALLTYPE GridGlyphRenderer::DrawGlyphRun(
     void *client_ctx, FLOAT, FLOAT baseline_y, DWRITE_MEASURING_MODE mode,
     DWRITE_GLYPH_RUN const *glyph_run,
@@ -342,7 +444,7 @@ HRESULT STDMETHODCALLTYPE GridGlyphRenderer::DrawGlyphRun(
      * viewport on every caret move used to pay it for every visible row.
      * The diagnostic recorder walks the same path, so the numeric glyph
      * tests cover it. */
-    if (g->all_simple && desc && desc->textPosition == 0
+    if (g->all_simple && !g->color_possible && desc && desc->textPosition == 0
         && desc->stringLength == glyph_run->glyphCount
         && g->count == glyph_run->glyphCount
         && glyph_run->glyphOffsets == NULL) {
@@ -691,9 +793,16 @@ HRESULT STDMETHODCALLTYPE GridGlyphRenderer::DrawGlyphRun(
                 x += rp->adv;
             }
         } else {
-            GridGlyphRenderer::g_target->DrawGlyphRun(
-                D2D1::Point2F(origin_x, g->base_baseline), &sub, ink, mode);
-            g->drawn += sub.glyphCount;
+            bool color = false;
+            if (ci && ci->color && g->color_rt)
+                color = draw_color_cluster(g, ci, &sub, ink, origin_x,
+                                           g->base_baseline, mode);
+            if (!color) {
+                GridGlyphRenderer::g_target->DrawGlyphRun(
+                    D2D1::Point2F(origin_x, g->base_baseline), &sub, ink,
+                    mode);
+                g->drawn += sub.glyphCount;
+            }
         }
         s = j;
     }
@@ -1297,12 +1406,19 @@ void brd_dw_draw_grid_text(BrdRenderTarget *rt, BrdTextLayout *layout,
                            BrdBrush *dim_brush, BrdBrush *const *syntax,
                            int syntax_count,
                            const BrdGlyphCluster *clusters, UINT32 count,
-                           float cell_w, bool all_simple)
+                           float cell_w, bool all_simple,
+                           float clip_top, float clip_h)
 {
     if (!rt || !layout || !clusters || count == 0) return;
     GridContext ctx;
     ctx.drawn = 0;
     GridGlyphRenderer::g_target = rt->base;
+    ctx.color_rt   = brd_d2d_target_color(rt) ? rt : NULL;
+    ctx.clip_top   = clip_top;
+    ctx.clip_h     = clip_h;
+    ctx.color_possible = false;
+    for (UINT32 i = 0; i < count; i++)
+        if (clusters[i].color) { ctx.color_possible = true; break; }
     HRESULT hr = E_FAIL;
     try {
         /* layout_nat and the callback's vector scratch can throw
@@ -1368,6 +1484,10 @@ UINT32 brd_dw_draw_grid_text_recorded(BrdRenderTarget *rt,
         ctx.record     = out;
         ctx.record_cap = max;
         ctx.base_baseline = 0.0f;
+        ctx.color_rt   = NULL;
+        ctx.color_possible = false;
+        ctx.clip_top   = 0.0f;
+        ctx.clip_h     = 0.0f;
         ctx.nat        = nat;
         ctx.nat_count  = nat_count;
         ctx.nat_chars  = nat_count ? nat[nat_count - 1].start : 0;

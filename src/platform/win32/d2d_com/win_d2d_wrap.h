@@ -172,7 +172,8 @@ typedef struct {
     UINT16 cols;       /* grid cells the cluster must occupy    */
     UINT8  dim;        /* drawn with dim_brush (invisible chars) */
     UINT8  style;      /* 0/1 text brush, 2..N syntax palette   */
-    UINT8  pad[2];
+    UINT8  color;      /* color-glyph candidate (emoji slot)   */
+    UINT8  pad[1];
     /* Component split (see brd_cluster.h): the advance rewrite divides
      * the cluster's cells across the DW cluster groups that map into
      * it. NULL/0: the whole cols width goes to the cluster's first
@@ -196,13 +197,17 @@ typedef struct {
  * ascent must not shift the runs). Ink brush per cluster:
  * dim ? dim_brush : (style >= 2 ? syntax[style-2] : brush); NULL
  * entries fall back to brush. The renderer splits runs by brush, one
- * DrawGlyphRun per maximal sub-run. */
+ * DrawGlyphRun per maximal sub-run. Clusters flagged `color` on a
+ * color-capable target (D3D + DeviceContext4) are translated into color
+ * glyph layers and painted inside the cluster's grid rect:
+ * [left, left + cols*cell_w) x [clip_top, clip_top + clip_h). */
 void    brd_dw_draw_grid_text(BrdRenderTarget *rt, BrdTextLayout *layout,
                               float origin_x, float origin_y,
                               BrdBrush *brush, BrdBrush *dim_brush,
                               BrdBrush *const *syntax, int syntax_count,
                               const BrdGlyphCluster *clusters, UINT32 count,
-                              float cell_w, bool all_simple);
+                              float cell_w, bool all_simple,
+                              float clip_top, float clip_h);
 
 /* ── headless diagnostics ───────────────────────────────────────────── */
 

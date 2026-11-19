@@ -69,6 +69,15 @@ static bool ensure_renderer(void)
     crt_reports_to_stderr();
 #endif
     win_log_init();
+    /* BRED4_RENDERER=d3d runs the whole suite on the flip target; the
+     * default keeps the D2D HWND target so the suite is machine-neutral. */
+    const char *backend = getenv("BRED4_RENDERER");
+    if (backend && backend[0]) {
+        if (_stricmp(backend, "d3d") == 0)
+            brd_render_set_backend(BRD_RENDER_BACKEND_D3D);
+        else if (_stricmp(backend, "auto") == 0)
+            brd_render_set_backend(BRD_RENDER_BACKEND_AUTO);
+    }
     g_vt = win_edit_renderer_d2d();
 
     WNDCLASSEXW wc = { 0 };
