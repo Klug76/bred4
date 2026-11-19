@@ -116,7 +116,10 @@ uint32_t brd_grid_cell_to_byte(const BrdDeriv *d, uint32_t cell);
  * line_cells -> line_len; a cell inside a multi-cell cluster lands
  * before it while left of the cell midpoint (2*(cell - first) < cells)
  * and after it from the midpoint on — the integer form of the click's
- * mid-inclusive half rule. Anchors the windowed map at the goal. */
+ * mid-inclusive half rule. Anchors the windowed map at the goal.
+ * UINT32_MAX when the cell cannot be resolved: the map refuses and the
+ * stale line-cell count cannot prove the cell past the end; callers keep
+ * their current column instead of jumping to the line end. */
 uint32_t brd_grid_col_of_cell(BrdDoc *doc, int row, int32_t cell);
 
 /* Cluster covering `cell` (start cell included), for the E4 cell-first

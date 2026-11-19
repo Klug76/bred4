@@ -1056,7 +1056,9 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
         if pxX < gutter {
             return String(cString: brd_diag_message(spans[0].code))
         }
-        let col = state.colOfCell(row: line, cell: max(0, cell))
+        guard let col = state.colOfCell(row: line, cell: max(0, cell)) else {
+            return ""
+        }
         for i in 0..<Int(count) {
             let span = spans[i]
             if span.end <= span.start {
@@ -1459,7 +1461,10 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
         let p = pointCell(at: convert(inWindow, from: nil))
         let row = min(max(0, p.row), max(0, state.lineCount - 1))
         let cell = max(0, p.cell)
-        let col = state.colOfCell(row: row, cell: cell)
+        guard let col = state.colOfCell(row: row, cell: cell) else {
+            return state.byteOffset(row: state.view.caret_row,
+                                    col: state.view.caret_col)
+        }
         return state.byteOffset(row: row, col: Int32(min(col, UInt32(Int32.max))))
     }
 

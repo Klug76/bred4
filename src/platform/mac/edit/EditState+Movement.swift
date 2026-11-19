@@ -51,10 +51,12 @@ extension EditState {
         var cell = Int64(wr.start_cell) + Int64(goalCell)
         if cell < Int64(wr.start_cell) { cell = Int64(wr.start_cell) }
         if cell > Int64(wr.end_cell) { cell = Int64(wr.end_cell) }
+        guard let col = colOfCellWrapped(row: wr.line, cell: UInt32(cell)) else {
+            return (view.caret_row, UInt32(max(0, view.caret_col)), boundJump)
+        }
         view.caret_affinity = (cell == Int64(wr.end_cell)
                                && wr.end_cell > wr.start_cell) ? 1 : 0
-        return (wr.line, colOfCellWrapped(row: wr.line, cell: UInt32(cell)),
-                boundJump)
+        return (wr.line, col, boundJump)
     }
 
     /* Place the caret from a point in scroll space: a logical row without
@@ -70,27 +72,29 @@ extension EditState {
             let start = Int(wr.start_cell)
             let absCell = min(max(start, start + max(0, Int(cell))),
                               Int(wr.end_cell))
+            guard let col = colOfCellWrapped(row: wr.line,
+                                             cell: UInt32(absCell)) else {
+                return false
+            }
             view.caret_affinity = (absCell >= Int(wr.end_cell)
                                    && wr.end_cell > wr.start_cell) ? 1 : 0
-            return setCaret(row: wr.line,
-                            col: colOfCellWrapped(row: wr.line,
-                                                  cell: UInt32(absCell)),
-                            updateGoal: updateGoal)
+            return setCaret(row: wr.line, col: col, updateGoal: updateGoal)
         }
         let target = min(max(0, scrollRow), max(0, lineCount - 1))
         if view.vspace {
             let c = max(0, cell)
-            if c >= lineCells(target) {
+            if let cells = lineCellsBounded(target), c >= cells {
                 return setCaretCell(row: target, cell: c,
                                     byteCol: Int32(brd_doc_line_len(doc, target)),
                                     updateGoal: updateGoal)
             }
-            let col = colOfCell(row: target, cell: c)
+            guard let col = colOfCell(row: target, cell: c) else { return false }
             return setCaretCell(row: target, cell: c,
-                                byteCol: Int32(col), updateGoal: updateGoal)
+                                byteCol: Int32(min(col, UInt32(Int32.max))),
+                                updateGoal: updateGoal)
         }
-        return setCaret(row: target, col: colOfCell(row: target, cell: cell),
-                        updateGoal: updateGoal)
+        guard let col = colOfCell(row: target, cell: cell) else { return false }
+        return setCaret(row: target, col: col, updateGoal: updateGoal)
     }
 
     private func collapseSelection(toStart: Bool) {
@@ -198,8 +202,8 @@ extension EditState {
                     row = target
                     if cellMode {
                         targetCell = goalCell
-                    } else {
-                        col = colOfCell(row: row, cell: goalCell)
+                    } else if let mapped = colOfCell(row: row, cell: goalCell) {
+                        col = mapped
                     }
                 }
             }
@@ -215,15 +219,15 @@ extension EditState {
                 row = min(max(0, row + delta), lastRow)
                 if cellMode {
                     targetCell = goalCell
-                } else {
-                    col = colOfCell(row: row, cell: goalCell)
+                } else if let mapped = colOfCell(row: row, cell: goalCell) {
+                    col = mapped
                 }
             }
         case .lineStart:
             if wrapEnabled, let wr = wrapRow(caretVisualRow()) {
                 view.caret_affinity = 0
                 row = wr.line
-                col = colOfCellWrapped(row: wr.line, cell: wr.start_cell)
+                col = wr.start_byte
             } else {
                 col = 0
             }
@@ -231,7 +235,7 @@ extension EditState {
             if wrapEnabled, let wr = wrapRow(caretVisualRow()) {
                 view.caret_affinity = wr.end_cell > wr.start_cell ? 1 : 0
                 row = wr.line
-                col = colOfCellWrapped(row: wr.line, cell: wr.end_cell)
+                col = wr.end_byte
             } else {
                 col = brd_doc_line_len(doc, row)
             }
@@ -246,9 +250,14 @@ extension EditState {
         }
 
         if let tc = targetCell {
-            let byte = colOfCell(row: row, cell: tc)
-            setCaretCell(row: row, cell: tc, byteCol: Int32(byte),
-                         updateGoal: !vertical)
+            if let byte = colOfCell(row: row, cell: tc) {
+                setCaretCell(row: row, cell: tc,
+                             byteCol: Int32(min(byte, UInt32(Int32.max))),
+                             updateGoal: !vertical)
+            } else {
+                setCaretCell(row: row, cell: tc, byteCol: -1,
+                             updateGoal: !vertical)
+            }
         } else {
             setCaret(row: row, col: col, updateGoal: !vertical)
         }

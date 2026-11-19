@@ -95,3 +95,17 @@
 **Release-проверка.** Отдельный `build-release`: сборка 334 шага без предупреждений, `ctest -LE perf` сначала упал на `test_render_mac` — вставка 8500 символов стояла внутри `assert(...)`, а Swift в `-O` не вычисляет автоклоужер, документ оставался пустым. Вызов вынесен из `assert`; Release 44/44, strict perf 0.45 с. Каталог `build-release` удалён.
 
 **Проверка.** Debug 44/44; strict perf 5/5; версия в plist; workflow валиден. Изменений UI нет — приложение не запускалось.
+
+## 2026-11-19 — Фикс: cell-first каретка при неизвестном счёте клеток
+
+**Проблема.** Отказ line-map на мега-строках (`BRD_GRID_LINE_LIMIT=8000`, `BRD_GRID_MARK_CELLS=65536`) — штатный сигнал «счёт неизвестен», но mac-слой трактовал его как «каретка за EOL»: `setCaretCell` подставлял `cells = cell`, а `colOfCellWrapped` превращал `UINT32_MAX` в `line_len`. Клетка 0 на мега-строке уводила каретку в конец, после чего каждый шаг шёл `snap_col → cluster_walk` от начала (213 мс на 2.35 МБ).
+
+**Core.** `brd_grid_col_of_cell` больше не вызывает unbounded `brd_grid_line_cells`: сначала `brd_grid_line_cells_bounded`, затем goal-окно. `line_len` возвращается только при доказанном конце (известный счётчик или последняя запись окна дошла до конца строки), иначе `UINT32_MAX`; контракт описан в `brd_grid.h`. Для известных счётчиков поведение прежнее, Win32-файлы не тронуты.
+
+**Mac.** `colOfCell`/`colOfCellWrapped` → `UInt32?`. `setCaretCell`: известный счётчик — прежние ветки; неизвестный — byteCol, клетка 0 или goal-окно, при неудаче `false` (каретка не двигается), без подстановки EOL. `placeCaret` при nil не двигает каретку; vspace использует `lineCellsBounded`; вертикальные переходы сохраняют колонку при nil; wrap Home/End берут `start_byte`/`end_byte` напрямую; tooltip при nil пуст; IME `characterIndex` отдаёт байтовый offset текущей каретки.
+
+**Тесты.** `test_brd_grid`: `col_of_cell_mega_line_stays_bounded` (окно без whole-line счёта) и `col_of_cell_stale_mega_line_refuses` (end-of-line правка >64 КиБ делает счёт stale; далёкая клетка → `UINT32_MAX`, `line_cells_clusters` не растёт). `test_edit_mac`: `testMegaLineCellFallbacks` (cell 0 → колонка 0 и не virtual, cell 5 → 5, неразрешимая клетка не двигает каретку, byteCol приоритетнее, vspace cell 0 без padding). `test_perf_mac`: гейт `mega_caret` — установка клетки + шаг влево, медиана 0.01 мс (до фикса ~213 мс).
+
+**Проверка.** Debug 44/44; strict perf зелёный (1.5 с); Release-сборка и ctest 44/44, strict perf 0.45 с; `build-release` удалён.
+
+**Осталось.** `lineCells` сохраняет unbounded fallback для edit-путей (clipboard/axis/history) — навигация его больше не использует; Win32 cell-first fallback (`set_caret_cell`) остаётся собственным backlog-пунктом Windows-линии.

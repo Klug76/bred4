@@ -11,6 +11,7 @@ struct TestEditMac {
         testClusterSteps()
         testVerticalGoal()
         testClickMapping()
+        testMegaLineCellFallbacks()
         testTypingAndUndo()
         testSelectionReplace()
         testLineBoundaryEdits()
@@ -171,6 +172,49 @@ struct TestEditMac {
             MacTest.expectEq(state.view.caret_col, Int32(5), "click past EOL clamps to line end")
             state.click(row: 99, cell: 0)
             MacTest.expectEq(state.view.caret_row, Int32(0), "click past the last row clamps")
+        }
+    }
+
+    /* A stale mega-line cell count is "unknown", not zero: cell-first
+     * placement must not collapse to EOL (M9.8b finding). */
+    private static func testMegaLineCellFallbacks() {
+        withDoc(String(repeating: "x", count: 300_000)) { doc in
+            let state = EditState(doc: doc)
+            MacTest.expect(state.setCaretCell(row: 0, cell: 0, byteCol: -1,
+                                              updateGoal: true),
+                           "mega line cell 0 accepted")
+            MacTest.expectEq(state.view.caret_col, Int32(0),
+                             "mega line cell 0 is the line start")
+            MacTest.expect(!state.caretIsVirtual,
+                           "mega line cell 0 is not virtual")
+
+            MacTest.expect(state.setCaretCell(row: 0, cell: 5, byteCol: -1,
+                                              updateGoal: true),
+                           "mega line cell 5 accepted")
+            MacTest.expectEq(state.view.caret_col, Int32(5),
+                             "mega line cell 5 maps through the window")
+
+            let before = state.view.caret_col
+            MacTest.expect(!state.setCaretCell(row: 0, cell: 5_000_000,
+                                               byteCol: -1, updateGoal: true),
+                           "unresolvable cell is refused")
+            MacTest.expectEq(state.view.caret_col, before,
+                             "refused cell keeps the caret")
+
+            MacTest.expect(state.setCaretCell(row: 0, cell: 7, byteCol: 9,
+                                              updateGoal: true),
+                           "known byte column accepted")
+            MacTest.expectEq(state.view.caret_col, Int32(9),
+                             "known byte column wins over the cell")
+
+            state.setVspace(true)
+            MacTest.expect(state.setCaretCell(row: 0, cell: 0, byteCol: -1,
+                                              updateGoal: true),
+                           "vspace cell 0 accepted")
+            MacTest.expectEq(state.view.caret_cell, Int32(0),
+                             "vspace cell 0 keeps the cell")
+            MacTest.expectEq(state.view.caret_voff, Int32(0),
+                             "vspace cell 0 has no padding")
         }
     }
 

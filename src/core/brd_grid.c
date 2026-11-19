@@ -557,18 +557,42 @@ static const BrdCmapEntry *cmap_entry_at_cell(BrdDoc *doc, int row,
     return e;
 }
 
+/* The goal-anchored window may have walked to the line end while the
+ * stale count refused: its final entry then proves cells past the end. */
+static bool cell_past_line_end(BrdDoc *doc, int row, int32_t cell)
+{
+    BrdLine *line = brd_doc_line(doc, row);
+    BrdDeriv *d = line ? line->deriv : NULL;
+    if (!d || d->version != doc->content_version || d->count == 0)
+        return false;
+    const BrdCmapEntry *last = &d->clusters[d->count - 1];
+    if (last->byte_off + last->byte_len != brd_doc_line_len(doc, row))
+        return false;
+    return (uint32_t)cell >= last->first_cell + last->cells;
+}
+
 uint32_t brd_grid_col_of_cell(BrdDoc *doc, int row, int32_t cell)
 {
     if (cell <= 0) return 0;
-    if (row < 0 || row >= doc->line_count) return UINT32_MAX;
-    uint32_t cells = brd_grid_line_cells(doc, row);
-    if ((uint32_t)cell >= cells)
+    if (!doc || row < 0 || row >= doc->line_count) return UINT32_MAX;
+
+    /* A stale mega-line count refuses instead of walking the whole line;
+     * the goal-anchored window below still resolves the cell. */
+    uint32_t cells = 0;
+    bool cells_known = brd_grid_line_cells_bounded(doc, row,
+                                                   BRD_GRID_MARK_CELLS,
+                                                   &cells);
+    if (cells_known && (uint32_t)cell >= cells)
         return brd_doc_line_len(doc, row);
 
     /* anchor the map window at the goal: [cell-1024, cell+256] always
      * covers the (much narrower) cluster containing it */
     const BrdCmapEntry *e = cmap_entry_at_cell(doc, row, cell);
-    if (!e) return UINT32_MAX;
+    if (!e) {
+        if (cell_past_line_end(doc, row, cell))
+            return brd_doc_line_len(doc, row);
+        return UINT32_MAX;
+    }
     return brd_cmap_byte_at(e, (uint32_t)cell);
 }
 
