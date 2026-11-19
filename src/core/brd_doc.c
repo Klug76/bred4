@@ -1054,7 +1054,16 @@ uint32_t brd_doc_join_col(BrdDoc *doc, int row, uint32_t col)
     if (!lb.ptr || col == 0 || col >= lb.len) return col;
     uint32_t cp = brd_sesc_cp_at(lb.ptr + col, lb.len - col);
     if (!brd_cluster_cp_joins_left(cp)) return col;
-    return brd_doc_col_step(doc, row, col, +1);
+    /* The class predicate is context-free: the FIRST regional indicator of
+     * a flag (and a mark at the line start) joins left by class but still
+     * starts its own cluster. Keep a caret that already sits on a cluster
+     * boundary; only a point inside a cluster moves to its end. */
+    uint32_t snap = brd_doc_snap_col(doc, row, col);
+    if (snap == col) return col;
+    BrdCluster c;
+    if (!brd_cluster_next(lb.ptr, lb.len, snap, doc->tab_size, 0, &c))
+        return lb.len;
+    return snap + c.byte_len;
 }
 
 uint32_t brd_doc_snap_col(BrdDoc *doc, int row, uint32_t col)
