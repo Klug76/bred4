@@ -146,3 +146,19 @@ idle-тику (иначе защита второй панели исчезае�
 **Windows — остаётся.** Core-API готов (legacy-вызов совместим); Windows-линии
 нужно перейти на per-HWND owner и загасить scan/pin скрытой панели
 (`IsWindowVisible`-гейт при `SW_HIDE`) — разделы 4 и 6.3.
+
+**Windows — сделано 19.11.** `win_edit_input.c`: все три вызова пиннинга
+(`lex_prime` ×2, `lex_step`) переведены на `brd_lex_pin_rows_for(doc,
+(uintptr_t)st->pane, …)` — панель 0 = owner 0 (эквивалент legacy), панель
+1 = owner 1, как на mac; `st->pane` из «индекса для лога» стал owner-ключом.
+Гейт скрытой панели в `scan_step_timer`: не-headless панель с
+`!IsWindowVisible` снимает свой пин (`brd_lex_pin_clear`), глушит
+`TIMER_SCAN` и не делает ни lex/diag/max/wrap-работы (pane 0 всегда видим
+и берёт глобальную работу на себя). `WM_SHOWWINDOW` в `edit_proc`: при
+скрытии — немедленно снять пин и заглушить таймер (до первого тика гейта),
+при показе — `scan_timer_sync` перезапускает таймер. Гейт обходит
+headless-панели: hermetic-тесты (скрытые родительские окна) ведут себя как
+раньше. Платформенного теста на совместное удержание двух пинов нет —
+механизм покрыт core-тестами (`pin_two_ranges_protect_both`); проводка
+owner'а гоняется всей split-батареей (`ScanMarkHoldBothPanes` и др.).
+Проверка: сборка чистая, `test.bat full` 52/52, `gate.bat` perf 3/3.

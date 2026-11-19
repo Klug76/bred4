@@ -592,14 +592,14 @@ void lex_prime(EditState *st)
     if (!brd_lex_scan_pending(doc)) {
         int vtop = 0, vbot = 0;
         (void)lex_target(st, &vtop, &vbot);
-        brd_lex_pin_rows(doc, vtop, vbot + 1);
+        brd_lex_pin_rows_for(doc, (uintptr_t)st->pane, vtop, vbot + 1);
         (void)lex_repair_visible(st, LEX_REPAIR_BUDGET_MS);
         return;
     }
 
     int vtop = 0, vbot = 0;
     (void)lex_target(st, &vtop, &vbot);
-    brd_lex_pin_rows(doc, vtop, vbot + 1);
+    brd_lex_pin_rows_for(doc, (uintptr_t)st->pane, vtop, vbot + 1);
     int rows = visible_rows(st);
     if (rows < 1) rows = 40;
     lex_scan_budget(st, vbot + rows, LEX_PRIME_BUDGET_MS);
@@ -641,7 +641,7 @@ static void lex_step(EditState *st, LARGE_INTEGER f0)
 
     int vtop = 0, vbot = 0;
     int target = lex_target(st, &vtop, &vbot);
-    brd_lex_pin_rows(doc, vtop, vbot + 1);
+    brd_lex_pin_rows_for(doc, (uintptr_t)st->pane, vtop, vbot + 1);
     uint32_t before = brd_lex_valid_to(doc);
     bool mark_before = brd_lex_scan_pending(doc);
 
@@ -700,6 +700,18 @@ static void scan_step_timer(EditState *st)
     BrdDoc *doc = st->view.doc;
     if (!doc) {
         scan_timer_sync(st);
+        return;
+    }
+
+    /* A hidden split pane keeps its document and view: without this gate
+     * its timer would keep pinning the stale off-screen viewport — the pin
+     * would shield those rows from the visible pane's sweep and every tick
+     * would burn the repair budget on rows nobody paints. Hidden tests are
+     * exempt (headless): they drive the timer through the debug seam. */
+    if (!st->headless && !IsWindowVisible(st->self)) {
+        brd_lex_pin_clear(doc, (uintptr_t)st->pane);
+        KillTimer(st->self, TIMER_SCAN);
+        st->scan_timer_on = false;
         return;
     }
 
@@ -1228,6 +1240,20 @@ LRESULT CALLBACK edit_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
 
     case WM_SIZE:
         edit_resize(st, LOWORD(lp), HIWORD(lp));
+        return 0;
+
+    case WM_SHOWWINDOW:
+        /* Unsplit hides pane 1 without destroying it: drop its viewport pin
+         * immediately, so the visible pane's sweep is not blocked by rows
+         * of a pane nobody paints, and stop its scan timer (the next tick
+         * would only reach the hidden-pane gate). Showing re-arms it. */
+        if (wp) {
+            scan_timer_sync(st);
+        } else if (st->view.doc && !st->headless) {
+            brd_lex_pin_clear(st->view.doc, (uintptr_t)st->pane);
+            KillTimer(st->self, TIMER_SCAN);
+            st->scan_timer_on = false;
+        }
         return 0;
 
     case WM_VSCROLL: {
