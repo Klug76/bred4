@@ -212,7 +212,15 @@ if (BRED4_MAC_SWIFT)
   # whole-module compiles, so run at most one at a time.
   set_property(GLOBAL PROPERTY JOB_POOLS bred4_swift_link=1)
 
-  add_executable(bred4_mac
+  set(BRED4_MAC_MIN_MACOS "${CMAKE_OSX_DEPLOYMENT_TARGET}")
+  if (NOT BRED4_MAC_MIN_MACOS)
+    set(BRED4_MAC_MIN_MACOS "14.0")
+  endif()
+
+  set_source_files_properties(res/bred4.icns PROPERTIES
+    MACOSX_PACKAGE_LOCATION Resources)
+
+  add_executable(bred4_mac MACOSX_BUNDLE
     src/platform/mac/app/main.swift
     src/platform/mac/app/AppController.swift
     src/platform/mac/app/MacSession.swift
@@ -238,6 +246,7 @@ if (BRED4_MAC_SWIFT)
     src/platform/mac/render/RowCache.swift
     src/platform/mac/render/RowPainter.swift
     src/platform/mac/io/DocLoader.swift
+    res/bred4.icns
     tests/posix_vmem.c)
   target_include_directories(bred4_mac PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src
@@ -245,6 +254,16 @@ if (BRED4_MAC_SWIFT)
     ${CMAKE_CURRENT_SOURCE_DIR}/src/platform/mac/bridging)
   target_link_libraries(bred4_mac PRIVATE bred4_glyphs)
   set_property(TARGET bred4_mac PROPERTY JOB_POOL_LINK bred4_swift_link)
+
+  set_target_properties(bred4_mac PROPERTIES
+    OUTPUT_NAME bred4
+    MACOSX_BUNDLE_INFO_PLIST ${CMAKE_CURRENT_SOURCE_DIR}/src/platform/mac/app/Info.plist.in
+    MACOSX_BUNDLE_BUNDLE_NAME bred4
+    MACOSX_BUNDLE_GUI_IDENTIFIER com.bred4.app
+    MACOSX_BUNDLE_SHORT_VERSION_STRING 0.1.0
+    MACOSX_BUNDLE_BUNDLE_VERSION 1
+    MACOSX_BUNDLE_COPYRIGHT "Copyright © 2026 Klug76. MIT License."
+    MACOSX_BUNDLE_ICON_FILE bred4.icns)
 
   add_executable(bred4_mac_smoke
     src/platform/mac/smoke/main.swift
@@ -276,15 +295,6 @@ if (BRED4_MAC_SWIFT)
       src/platform/mac/edit/EditState+History.swift
       src/platform/mac/edit/EditState+Persist.swift
       src/platform/mac/edit/EditState+Composition.swift
-    src/platform/mac/edit/EditState+Composition.swift
-    src/platform/mac/edit/EditState+Movement.swift
-    src/platform/mac/edit/EditState+Editing.swift
-    src/platform/mac/edit/EditState+Clipboard.swift
-    src/platform/mac/edit/EditState+Block.swift
-    src/platform/mac/edit/EditState+Axis.swift
-    src/platform/mac/edit/EditState+History.swift
-    src/platform/mac/edit/EditState+Persist.swift
-    src/platform/mac/edit/EditState+Composition.swift
       src/platform/mac/edit/EditGeometry.swift
       src/platform/mac/edit/FindController.swift
       src/platform/mac/render/GridMetrics.swift

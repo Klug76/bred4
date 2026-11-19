@@ -39,9 +39,16 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
      * close path (window close during termination) does not ask again. */
     private var closeConfirmed = false
 
-    func applicationDidFinishLaunching(_ notification: Notification) {
-        buildMenu()
+    private var appName: String {
+        (Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String)
+            ?? "bred4"
+    }
 
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        buildMenu()
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
         let argPath = CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : nil
         var session = argPath.flatMap { MacSession.open(path: $0) }
         let failedPath = argPath != nil && session == nil ? argPath : nil
@@ -868,7 +875,40 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         let appItem = NSMenuItem()
         main.addItem(appItem)
         let appMenu = NSMenu()
-        appMenu.addItem(NSMenuItem(title: "Quit bred4",
+        appMenu.addItem(NSMenuItem(
+            title: "About \(appName)",
+            action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)),
+            keyEquivalent: ""))
+        appMenu.addItem(.separator())
+        let settingsItem = NSMenuItem(title: "Settings…",
+                                      action: #selector(openSettings(_:)),
+                                      keyEquivalent: ",")
+        settingsItem.target = self
+        appMenu.addItem(settingsItem)
+        appMenu.addItem(.separator())
+        let servicesItem = NSMenuItem(title: "Services", action: nil,
+                                      keyEquivalent: "")
+        let services = NSMenu(title: "Services")
+        servicesItem.submenu = services
+        appMenu.addItem(servicesItem)
+        NSApp.servicesMenu = services
+        appMenu.addItem(.separator())
+        appMenu.addItem(NSMenuItem(
+            title: "Hide \(appName)",
+            action: #selector(NSApplication.hide(_:)),
+            keyEquivalent: "h"))
+        let hideOthers = NSMenuItem(
+            title: "Hide Others",
+            action: #selector(NSApplication.hideOtherApplications(_:)),
+            keyEquivalent: "h")
+        hideOthers.keyEquivalentModifierMask = [.command, .option]
+        appMenu.addItem(hideOthers)
+        appMenu.addItem(NSMenuItem(
+            title: "Show All",
+            action: #selector(NSApplication.unhideAllApplications(_:)),
+            keyEquivalent: ""))
+        appMenu.addItem(.separator())
+        appMenu.addItem(NSMenuItem(title: "Quit \(appName)",
                                    action: #selector(NSApplication.terminate(_:)),
                                    keyEquivalent: "q"))
         appItem.submenu = appMenu
@@ -1044,16 +1084,6 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         prevProblem.keyEquivalentModifierMask = [.shift]
         editMenu.addItem(prevProblem)
         editItem.submenu = editMenu
-
-        let toolsItem = NSMenuItem()
-        main.addItem(toolsItem)
-        let toolsMenu = NSMenu(title: "Tools")
-        let settingsItem = NSMenuItem(title: "Settings…",
-                                      action: #selector(openSettings(_:)),
-                                      keyEquivalent: ",")
-        settingsItem.target = self
-        toolsMenu.addItem(settingsItem)
-        toolsItem.submenu = toolsMenu
 
         NSApp.mainMenu = main
         rebuildRecentMenu()
