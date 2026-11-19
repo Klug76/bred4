@@ -11,6 +11,7 @@ struct TestViewMac {
         testKeyRouting()
         testMouse()
         testDragAutoscroll()
+        testReplacementRangeRoute()
         testScrollAndZoom()
         testResizeAndWrap()
         testVirtualSpace()
@@ -288,6 +289,18 @@ struct TestViewMac {
             MacTest.expectEq(view.debugView().v_scroll, inside,
                              "drag inside the viewport does not autoscroll")
             view.debugEndDrag()
+        }
+    }
+
+    private static func testReplacementRangeRoute() {
+        withView("hello world") { view, session in
+            view.insertText("there", replacementRange: NSRange(location: 6,
+                                                               length: 5))
+            MacTest.expectEq(line(session, 0), "hello there",
+                             "view routes replacementRange")
+            view.debugKey(characters: "z", keyCode: 6, command: true)
+            MacTest.expectEq(line(session, 0), "hello world",
+                             "replacement undo restores the text")
         }
     }
 

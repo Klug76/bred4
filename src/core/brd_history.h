@@ -182,6 +182,11 @@ void brd_history_begin_group(BrdHistory *h);
 void brd_history_begin_group_pre(BrdHistory *h, const BrdOpSelSnap *pre);
 void brd_history_end_group(BrdHistory *h);
 
+/* Drop the redo tail (ops[pos..count-1]), freeing its pool payloads. The
+ * caller has already undone the entry it wants to forget (a canceled
+ * transaction) and must not leave it redoable. Call with no open group. */
+void brd_history_discard_redo(FloPool *pool, BrdHistory *h);
+
 void brd_history_begin_group_range(BrdHistory *h, int r0, int c0, int r1, int c1,
                                    bool is_insert, const BrdOpSelSnap *pre);
 

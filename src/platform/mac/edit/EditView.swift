@@ -1363,6 +1363,9 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
         guard let state = state else { return }
         if state.hasMarkedText {
             _ = state.commitMarkedText(composedString(string))
+        } else if replacementRange.location != NSNotFound {
+            _ = state.replaceText(byteRange: replacementRange,
+                                  with: composedString(string))
         } else {
             _ = state.insertText(composedString(string))
         }

@@ -83,6 +83,19 @@ void brd_history_end_group(BrdHistory *h)
     }
 }
 
+void brd_history_discard_redo(FloPool *pool, BrdHistory *h)
+{
+    for (int i = h->pos; i < h->count; i++) {
+        BrdUndoOp *op = &h->ops[i];
+        if (op->text_handle && *op->text_handle)
+            flo_free(pool, *op->text_handle);
+    }
+    h->count = h->pos;
+    h->last_col_end = -1;
+    if (h->pos > 0)
+        h->ops[h->pos - 1].sealed = true;
+}
+
 static bool hist_grow_min(BrdHistory *h, int need)
 {
     if (need <= h->capacity) return true;

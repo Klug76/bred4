@@ -123,3 +123,19 @@
 **Handoff.** `docs/notes/handoff_mac_m9_9_2026-11-19.md` — M9.8 закрыт, M9.9 выполнен, инварианты, остаток backlog (IME-долги, per-type diag tips, split tier-A, unbounded `lineCells` для edit-путей, Win32 cell-first fallback, необкатанный release-workflow, выключенные push-триггеры mac CI).
 
 **Итог.** Mac-линия: мастер-план M9.0–M9.8 закрыт; дальше — только backlog и опциональные живые проверки.
+
+## 2026-11-19 — M9.10: IME-долги 1 (отмена состава, replacementRange)
+
+**Отмена состава.** `cancelMarkedText` теперь закрывает composition-группу, откатывает её через history и удаляет redo-хвост: marked-текст, удалённое при старте выделение и pre-caret возвращаются из `group_pre`-снимка, нетто-нулевой undo-записи не остаётся, отменённый состав не redoable. Если undo не удался — прежнее ручное удаление marked-диапазона как fallback. `compositionMark` запоминает `brd_doc_history_pos` при старте состава.
+
+**Core.** Добавлены `brd_history_discard_redo(pool, h)` (освобождение payload'ов redo-хвоста, `count = pos`, seal верхней записи), `brd_doc_history_pos` и `brd_doc_discard_redo`; контракт — после `end_group`, без открытой группы. Windows-файлы не тронуты.
+
+**replacementRange вне состава.** `EditView.insertText` при валидном replacementRange без состава зовёт `EditState.replaceText(byteRange:with:)`: байтовый диапазон переводится в `(row,col)` через `bytePosition`, удаляется `brd_doc_delete_range` и заменяется через `composeInsert` внутри одной группы. `composeInsert` выбран потому, что newline/Tab-команды `insertText` закрывают внешнюю группу.
+
+**Тесты.** `test_brd_history::DiscardRedoDropsUndoneGroup`; `test_edit_mac::testCompositionCancel` (cancel поверх selectAll возвращает текст и выделение, `canUndo/canRedo == false`; prior edit + cancel — один undo, лишнего шага нет); `test_edit_mac::testReplacementRange` (ASCII, многострочный диапазон, замена с `\n`, undo/redo); `test_view_mac::testReplacementRangeRoute` (маршрутизация и ⌘Z).
+
+**Проверка.** Debug 44/44; strict perf зелёный (1.6 с); Release-сборка и ctest 44/44, strict perf 44/44; `build-release` удалён.
+
+**Handoff.** `docs/notes/handoff_mac_m9_10_2026-11-19.md` — срез, инварианты, остаток (клаузулы IME, live dead keys, replacementRange внутри setMarkedText, per-type diag tips, split tier-A, unbounded `lineCells`, необкатанный release-workflow, выключенные push-триггеры mac CI).
+
+**Итог.** Два верхних IME-долга закрыты headless; живых IME на машине по-прежнему нет.

@@ -326,6 +326,39 @@ UTEST_F(HistFixture, PushAfterUndoDropsRedoTail)
 
 /* ── ENTER / MERGE: zero-payload ops never coalesce ──────────────────── */
 
+UTEST_F(HistFixture, DiscardRedoDropsUndoneGroup)
+{
+    BrdHistory *h = &utest_fixture->hist;
+    brd_history_push(utest_fixture->pool, h, BRD_OP_INSERT, 0, 0,
+                     (const uint8_t *)"a", 1, 0, 0, 0, 1);
+    brd_history_begin_group(h);
+    brd_history_push(utest_fixture->pool, h, BRD_OP_INSERT, 1, 0,
+                     (const uint8_t *)"b", 1, 1, 0, 1, 1);
+    brd_history_end_group(h);
+    ASSERT_EQ(2, h->pos);
+    ASSERT_EQ(2, h->count);
+
+    BrdUndoOp op;
+    ASSERT_TRUE(brd_history_undo(h, &op));
+    ASSERT_EQ(1, h->pos);
+    brd_history_discard_redo(utest_fixture->pool, h);
+    ASSERT_EQ(1, h->pos);
+    ASSERT_EQ(1, h->count);
+
+    BrdUndoOp redo_attempt;
+    ASSERT_FALSE(brd_history_redo(h, &redo_attempt));
+    ASSERT_TRUE(brd_history_undo(h, &op));
+    ASSERT_TRUE(op_text_eq(&op, "a"));
+    ASSERT_EQ(0, h->pos);
+    ASSERT_FALSE(brd_history_undo(h, &redo_attempt));
+
+    /* The history stays writable after the discard. */
+    brd_history_push(utest_fixture->pool, h, BRD_OP_INSERT, 0, 0,
+                     (const uint8_t *)"c", 1, 0, 0, 0, 1);
+    ASSERT_EQ(1, h->pos);
+    ASSERT_EQ(1, h->count);
+}
+
 UTEST_F(HistFixture, EnterNeverCoalescesEvenAtSamePosition)
 {
     BrdHistory *h = &utest_fixture->hist;
