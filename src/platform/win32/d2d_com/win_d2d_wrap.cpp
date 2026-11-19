@@ -321,15 +321,29 @@ public:
 ID2D1RenderTarget *GridGlyphRenderer::g_target = NULL;
 static GridGlyphRenderer g_grid_renderer;
 
+static float glyph_natural_advance(IDWriteFontFace *face, UINT16 gid,
+                                    float em)
+{
+    if (!face || em <= 0.0f) return 0.0f;
+    DWRITE_FONT_METRICS fm;
+    DWRITE_GLYPH_METRICS gm;
+    face->GetMetrics(&fm);
+    if (!fm.designUnitsPerEm) return 0.0f;
+    if (FAILED(face->GetDesignGlyphMetrics(&gid, 1, &gm, FALSE)))
+        return 0.0f;
+    return (float)gm.advanceWidth * em / (float)fm.designUnitsPerEm;
+}
+
 /* Color layer path: the cluster sub-run is handed to DWrite as a color
- * glyph run and painted inside the cluster's grid rect. The clip keeps a
- * bitmap ligature (or a wide color image) from bleeding into the
- * neighbours; the grid itself is unchanged. Returns false when the run
- * has no color data, so the caller paints the coerced monochrome run. */
+ * glyph run and painted inside the cluster's grid rect. The run keeps its
+ * natural advances and is centered inside the reserved slot, so a
+ * ligature (rainbow flag) or a partially ligated chain does not sit in a
+ * wide empty box; the clip keeps it from bleeding into the neighbours
+ * and the grid itself is unchanged. Returns false when the run has no
+ * color data, so the caller paints the coerced monochrome run. */
 static bool draw_color_cluster(GridContext *g, const BrdGlyphCluster *ci,
                                const DWRITE_GLYPH_RUN *sub,
-                               ID2D1SolidColorBrush *ink,
-                               float origin_x, float baseline,
+                               ID2D1SolidColorBrush *ink, float baseline,
                                DWRITE_MEASURING_MODE mode)
 {
     BrdRenderTarget *rt = g->color_rt;
@@ -345,6 +359,18 @@ static bool draw_color_cluster(GridContext *g, const BrdGlyphCluster *ci,
         DWRITE_GLYPH_IMAGE_FORMATS_TIFF |
         DWRITE_GLYPH_IMAGE_FORMATS_PREMULTIPLIED_B8G8R8A8;
 
+    const float slot_left = g->origin_x + ci->left;
+    const float slot_w = (float)ci->cols * g->cell_w;
+    float total = 0.0f;
+    for (UINT32 i = 0; i < sub->glyphCount; i++)
+        total += sub->glyphAdvances
+               ? sub->glyphAdvances[i]
+               : glyph_natural_advance(sub->fontFace, sub->glyphIndices[i],
+                                       sub->fontEmSize);
+    float origin_x = slot_left;
+    if (total > 0.5f && total + 0.5f < slot_w)
+        origin_x += (slot_w - total) * 0.5f;
+
     IDWriteColorGlyphRunEnumerator1 *layers = NULL;
     HRESULT hr = rt->dw4->TranslateColorGlyphRun(
         D2D1::Point2F(origin_x, baseline), sub, NULL, wanted, mode,
@@ -352,9 +378,9 @@ static bool draw_color_cluster(GridContext *g, const BrdGlyphCluster *ci,
     if (FAILED(hr) || !layers) return false;
 
     D2D1_RECT_F clip = {
-        g->origin_x + ci->left,
+        slot_left,
         g->clip_top,
-        g->origin_x + ci->left + (float)ci->cols * g->cell_w,
+        slot_left + slot_w,
         g->clip_top + g->clip_h,
     };
     rt->base->PushAxisAlignedClip(&clip, D2D1_ANTIALIAS_MODE_ALIASED);
@@ -794,9 +820,17 @@ HRESULT STDMETHODCALLTYPE GridGlyphRenderer::DrawGlyphRun(
             }
         } else {
             bool color = false;
-            if (ci && ci->color && g->color_rt)
-                color = draw_color_cluster(g, ci, &sub, ink, origin_x,
+            if (ci && ci->color && g->color_rt) {
+                DWRITE_GLYPH_RUN nat = sub;
+                if (std::isnan(piece_anchor[s])) {
+                    /* color layers take the natural shape and advances;
+                     * the helper centers the run in the reserved slot */
+                    nat.glyphAdvances = orig_adv ? orig_adv + s : NULL;
+                    nat.glyphOffsets  = orig_off ? orig_off + s : NULL;
+                }
+                color = draw_color_cluster(g, ci, &nat, ink,
                                            g->base_baseline, mode);
+            }
             if (!color) {
                 GridGlyphRenderer::g_target->DrawGlyphRun(
                     D2D1::Point2F(origin_x, g->base_baseline), &sub, ink,
