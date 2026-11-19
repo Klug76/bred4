@@ -27,6 +27,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
     private var settingsWindow: SettingsWindowController?
     private var recentMenu: NSMenu?
     private var statusBar: StatusBarView?
+    private var saveEncodingPopup: NSPopUpButton?
+    private var saveBOMBox: NSButton?
 
     private var findController: FindController?
     private var findPanel: FindPanel?
@@ -189,10 +191,6 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
 
     @objc func saveDocumentAs(_ sender: Any?) {
         _ = saveAs()
-    }
-
-    @objc func closeDocument(_ sender: Any?) {
-        window?.performClose(nil)
     }
 
     @objc func openRecent(_ sender: NSMenuItem) {
@@ -409,12 +407,84 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         let panel = NSSavePanel()
         panel.canCreateDirectories = true
         panel.nameFieldStringValue = session.path == nil ? "Untitled.txt" : session.displayName
+        panel.accessoryView = makeSaveAccessory(session)
+        defer {
+            saveEncodingPopup = nil
+            saveBOMBox = nil
+        }
         guard panel.runModal() == .OK, let url = panel.url else { return false }
-        return write(session, to: url.path)
+        let tag = saveEncodingPopup?.selectedTag() ?? Int(session.encoding.rawValue)
+        let encoding = brd_enc_is_valid(Int32(tag))
+            ? BrdEncoding(UInt32(tag)) : session.encoding
+        let bom = (saveBOMBox?.state == .on) && Self.encodingHasBOM(encoding)
+        return write(session, to: url.path, encoding: encoding, bom: bom)
     }
 
-    private func write(_ session: MacSession, to target: String) -> Bool {
-        guard let stats = session.save(to: target) else {
+    /* UTF-16 always writes a BOM (otherwise the file reopens as a
+     * codepage), legacy codepages never do, UTF-8 leaves the choice. */
+    private func makeSaveAccessory(_ session: MacSession) -> NSView {
+        let view = NSView(frame: NSRect(x: 0, y: 0, width: 360, height: 58))
+        let label = NSTextField(labelWithString: "Encoding:")
+        label.frame = NSRect(x: 0, y: 31, width: 74, height: 20)
+        view.addSubview(label)
+
+        let popup = NSPopUpButton(frame: NSRect(x: 78, y: 27, width: 282, height: 26),
+                                  pullsDown: false)
+        var list: UnsafePointer<BrdEncoding>?
+        var count = 0
+        brd_enc_list(&list, &count)
+        if let list = list {
+            for i in 0..<count {
+                let encoding = list[i]
+                popup.addItem(withTitle: String(cString: brd_enc_name(encoding)))
+                popup.lastItem?.tag = Int(encoding.rawValue)
+            }
+        }
+        popup.selectItem(withTag: Int(session.encoding.rawValue))
+        popup.target = self
+        popup.action = #selector(saveEncodingChanged(_:))
+        view.addSubview(popup)
+
+        let box = NSButton(checkboxWithTitle: "Write BOM", target: nil, action: nil)
+        box.frame = NSRect(x: 78, y: 4, width: 200, height: 20)
+        box.state = session.bom ? .on : .off
+        view.addSubview(box)
+
+        saveEncodingPopup = popup
+        saveBOMBox = box
+        updateBOMBox(for: session.encoding)
+        return view
+    }
+
+    @objc private func saveEncodingChanged(_ sender: Any?) {
+        guard let popup = saveEncodingPopup,
+              brd_enc_is_valid(Int32(popup.selectedTag())) else { return }
+        updateBOMBox(for: BrdEncoding(UInt32(popup.selectedTag())))
+    }
+
+    private func updateBOMBox(for encoding: BrdEncoding) {
+        guard let box = saveBOMBox else { return }
+        if encoding == BRD_ENC_UTF16_LE || encoding == BRD_ENC_UTF16_BE {
+            box.state = .on
+            box.isEnabled = false
+        } else if encoding == BRD_ENC_UTF8 {
+            box.isEnabled = true
+        } else {
+            box.state = .off
+            box.isEnabled = false
+        }
+    }
+
+    private static func encodingHasBOM(_ encoding: BrdEncoding) -> Bool {
+        encoding == BRD_ENC_UTF8 || encoding == BRD_ENC_UTF16_LE
+            || encoding == BRD_ENC_UTF16_BE
+    }
+
+    private func write(_ session: MacSession, to target: String,
+                       encoding: BrdEncoding? = nil,
+                       bom: Bool? = nil) -> Bool {
+        guard let stats = session.save(to: target, encoding: encoding,
+                                       bom: bom) else {
             showError("Could not save “\((target as NSString).lastPathComponent)”.",
                       "Check the path and permissions.")
             return false
@@ -929,7 +999,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         saveAs.keyEquivalentModifierMask = [.command, .shift]
         fileMenu.addItem(saveAs)
         fileMenu.addItem(.separator())
-        addFileItem(fileMenu, "Close", #selector(closeDocument(_:)), "w")
+        fileMenu.addItem(NSMenuItem(title: "Close",
+                                    action: #selector(NSWindow.performClose(_:)),
+                                    keyEquivalent: "w"))
         fileItem.submenu = fileMenu
 
         let viewItem = NSMenuItem()

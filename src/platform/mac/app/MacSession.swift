@@ -236,14 +236,19 @@ final class MacSession {
     }
 
     /* Serialize in the file's own encoding (escapes stay byte-exact) and
-     * replace the target atomically; keeps per-line EOLs. Returns the save
-     * stats on success, nil when serialization or the write failed. */
-    func save(to target: String) -> BrdSaveStats? {
+     * replace the target atomically; keeps per-line EOLs. Save As may
+     * override the encoding/BOM, and a successful write adopts them as
+     * the session's new file metadata. Returns the save stats on success,
+     * nil when serialization or the write failed. */
+    func save(to target: String, encoding newEncoding: BrdEncoding? = nil,
+              bom newBom: Bool? = nil) -> BrdSaveStats? {
         guard let doc = doc else { return nil }
+        let targetEncoding = newEncoding ?? encoding
+        let targetBom = newBom ?? bom
         var opts = BrdSaveOpts()
-        opts.encoding = encoding
+        opts.encoding = targetEncoding
         opts.eol_override = eolPolicy
-        opts.bom = bom
+        opts.bom = targetBom
         var len = 0
         var stats = BrdSaveStats()
         stats.unrepr_row0 = -1
@@ -258,6 +263,8 @@ final class MacSession {
             return nil
         }
         path = target
+        encoding = targetEncoding
+        bom = targetBom
         state?.noteSaved()
         pathDidChange()
         return stats

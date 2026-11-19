@@ -109,3 +109,17 @@
 **Проверка.** Debug 44/44; strict perf зелёный (1.5 с); Release-сборка и ctest 44/44, strict perf 0.45 с; `build-release` удалён.
 
 **Осталось.** `lineCells` сохраняет unbounded fallback для edit-путей (clipboard/axis/history) — навигация его больше не использует; Win32 cell-first fallback (`set_caret_cell`) остаётся собственным backlog-пунктом Windows-линии.
+
+## 2026-11-19 — M9.9: backlog-полировка (⌘W, Save As, autoscroll)
+
+**Закрытие через responder chain.** File → Close переведён с target-AppController на `performClose:` (target nil): `⌘W` закрывает key window — Settings и FindPanel закрываются штатно, окно документа остаётся; `closeDocument(_:)` удалён. Dirty-флоу документа не менялся (delegate `windowShouldClose`).
+
+**Save As с кодировкой.** В `NSSavePanel` — аксессуар: popup из `brd_enc_list`/`brd_enc_name` и чекбокс «Write BOM». UTF-16 форсирует BOM и блокирует чекбокс, cp1251/cp866/koi8-r выключают BOM, UTF-8 оставляет выбор. `MacSession.save(to:encoding:bom:)` принимает override, после успешной записи усыновляет path/encoding/bom и пересчитывает язык. Тесты `test_session_mac`: UTF-16LE с BOM → байты FF FE, re-open декодирует текст, сессия усыновляет метаданные; cp1251 → точные байты и сброс BOM.
+
+**Autoscroll.** `EditView` получил направление drag-autoscroll и таймер 0.05 с: при уходе курсора за `[v_scroll, v_scroll+rows)` / `[h_scroll, h_scroll+cells)` viewport сдвигается на строку/клетку за тик, выделение или BLOCK-угол тянется к краю; `mouseUp`/`stopTimers`/смена сессии гасят таймер. В тестах — seam'ы `debugAutoscrollStep`/`debugEndDrag`; `test_view_mac` проверяет, что drag сам по себе не скроллит, два тика двигают viewport и растягивают выделение, drag внутри области скролла не даёт.
+
+**Проверка.** Debug 44/44; strict perf зелёный (1.5 с); Release-сборка и ctest 44/44, strict perf 0.45 с; `build-release` удалён. GUI-приёмка 19.11 (`sample_lang.json`): Settings закрывается через File → Close, документ остаётся; Save As показывает Encoding UTF-8 и Write BOM; autoscroll живьём не подтверждён — CUA-драг короче 50-мс тика, поведение покрыто headless-тестом. Приложение закрыто через Quit, PID не остался.
+
+**Handoff.** `docs/notes/handoff_mac_m9_9_2026-11-19.md` — M9.8 закрыт, M9.9 выполнен, инварианты, остаток backlog (IME-долги, per-type diag tips, split tier-A, unbounded `lineCells` для edit-путей, Win32 cell-first fallback, необкатанный release-workflow, выключенные push-триггеры mac CI).
+
+**Итог.** Mac-линия: мастер-план M9.0–M9.8 закрыт; дальше — только backlog и опциональные живые проверки.

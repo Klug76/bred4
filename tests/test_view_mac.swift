@@ -10,6 +10,7 @@ struct TestViewMac {
     static func main() {
         testKeyRouting()
         testMouse()
+        testDragAutoscroll()
         testScrollAndZoom()
         testResizeAndWrap()
         testVirtualSpace()
@@ -259,6 +260,36 @@ struct TestViewMac {
     }
 
     /* MARK: - Virtual time */
+
+    private static func testDragAutoscroll() {
+        let lines = (0..<300).map { "line \($0)" }.joined(separator: "\n")
+        withView(lines) { view, _ in
+            view.debugResize(width: 400, height: 120)
+            view.debugClickCell(row: 0, cell: 0)
+            let before = view.debugView().v_scroll
+            view.debugDragCell(row: 299, cell: 0)
+            MacTest.expectEq(view.debugView().v_scroll, before,
+                             "drag alone does not scroll")
+            view.debugAutoscrollStep()
+            view.debugAutoscrollStep()
+            let after = view.debugView().v_scroll
+            MacTest.expect(after > before, "autoscroll moves the viewport")
+            MacTest.expect(view.debugView().has_selection,
+                           "autoscroll extends the selection")
+            view.debugEndDrag()
+            view.debugAutoscrollStep()
+            MacTest.expectEq(view.debugView().v_scroll, after,
+                             "ending the drag stops autoscroll")
+
+            view.debugClickCell(row: 2, cell: 0)
+            let inside = view.debugView().v_scroll
+            view.debugDragCell(row: 3, cell: 1)
+            view.debugAutoscrollStep()
+            MacTest.expectEq(view.debugView().v_scroll, inside,
+                             "drag inside the viewport does not autoscroll")
+            view.debugEndDrag()
+        }
+    }
 
     private static func testVirtualTime() {
         withView("base") { view, session in
