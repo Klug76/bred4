@@ -10,9 +10,9 @@
 
 1. Слои с жёсткими границами; перенос кода из прототипа — только через понимание, не копипастом вслепую.
 2. `src/core` — чистый C17, компилируется без `windows.h` (правило прототипа, проверено практикой). Весь Win32 — в `src/platform/win32`.
-3. Единственный C++ файл проекта — тонкая обёртка над COM/DWrite-заголовками (`win_d2d_wrap.cpp` в прототипе — образец). Ядро и оконный код его не включают.
-4. Рендерер за vtable-швом (`EditRendererVtbl`): оконный код не знает о D2D/DWrite. Сейчас реализован только D2D-бэкенд; шов оставляет место GDI-фолбэку (Remote Desktop/слабые машины) и D3D-бэкенду (M8) без правок ядра — это возможность, а не реализованная ветка.
-5. Базовые API — уровня Windows 7 (`_WIN32_WINNT=0x0601`): Direct2D 1.0 / DirectWrite 1.0 / HwndRenderTarget. Всё новее (Factory2+, DeviceContext4+, flip-модель) — только через runtime-проверки (QueryInterface/LoadLibrary), никогда через compile-time-условия поведения.
+3. C++ — только тонкие обёртки над COM/DX-заголовками (`win_d2d_wrap.cpp`, `win_dlg_system.cpp`, `win_dark.cpp`). Ядро и остальной оконный код их не включают.
+4. Рендерер за vtable-швом (`EditRendererVtbl`): оконный код не знает о D2D/DWrite. Реализованы D2D (HwndRenderTarget) и D3D11/DXGI flip (`ID2D1DeviceContext4`) бэкенды; шов оставляет место GDI-фолбэку (Remote Desktop/слабые машины) без правок ядра.
+5. Базовые API — уровня Windows 7 (`_WIN32_WINNT=0x0601`): Direct2D 1.0 / DirectWrite 1.0 / HwndRenderTarget. Всё новее (Factory2+, DeviceContext4+, flip-модель) — только через runtime-проверки (QueryInterface/LoadLibrary), никогда через compile-time-условия поведения; Win10-заголовки подключает только TU рендер-обёртки, собранный с `NTDDI_WIN10_RS2`.
 6. Культура прототипа: каждое неочевидное решение комментируется вместе с отвергнутой альтернативой; профиль перед оптимизацией (`/PROFILE`), а не догадки.
 7. Память с переносимыми блоками — только через пул двойных указателей (flo_pool), см. §3; никаких «укажателей» в клиентских структурах на содержимое пула.
 
@@ -236,7 +236,7 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
   точное `x = k·cell_w`, поэтому зум/DPI значение скролла не трогают. Sticky-колонка
   Up/Down (`goal_cell`) хранится как доля ширины ячейки — переживает зум и кластеры.
 
-## 6. Рендер (v1: HwndRenderTarget)
+## 6. Рендер (D2D HwndRenderTarget; опционально D3D11 flip)
 
 - Порядок отрисовки кадра (проходы прототипа + crosshair, Т15): Clear → заливка межстрочная →
   заливка колонок (кластеро-осознанная) → прямоугольники селекции (кластеро-осознанные,
@@ -250,14 +250,15 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
 - Внимание: `clusterMap[i]` ран-относительный — обязательно прибавлять `glyphRunDescription->textPosition` (ошибка, найденная в эксперименте).
 - Подсветка/цвета: style-байт кластера (`BrdGlyphCluster.style`), кисти из палитры темы; суб-спаны captures раскладываются по кластерам при сборке слайса (границу внутри кластера определяет стартовый байт). `SetDrawingEffect` не используется (в d2d_two_lines1 он резал всё на 1-глифовые руны — 16k рун в логе; не повторять).
 - DPI: рендер-таргет в identity 96 DPI, все величины заранее масштабируются вручную в физические пиксели (1 DIP = 1 px) — иначе D2D масштабирует после раскладки и размывает ClearType. Зум — пересборкой формата, не SetTransform.
-- Win7-совместимость: автоматический fallback шрифтов в `IDWriteTextLayout` появился только в Win8.1; на Win7 — свой выбор шрифта по диапазонам codepoint (Consolas → CJK-шрифт → Segoe UI Symbol и т.п.) на уровне сегментации слайса. Мы и так сегментируем — ложится в архитектуру. Цветные emoji в v1 недоступны принципиально (bitmap-глифы требуют `ID2D1DeviceContext4`); на Win7+ — монохром через fallback. См. M8.
+- Win7-совместимость: автоматический fallback шрифтов в `IDWriteTextLayout` появился только в Win8.1; на Win7 — свой выбор шрифта по диапазонам codepoint (Consolas → CJK-шрифт → Segoe UI Symbol и т.п.) на уровне сегментации слайса. Мы и так сегментируем — ложится в архитектуру. Цветные emoji — только на D3D-бэкенде (Win10 1703+: `IDWriteFactory4`/`ID2D1DeviceContext4`); на HwndRT и Win7 — монохром через fallback, картинка прежняя.
 - ClearType: Natural, системные gamma/contrast/level; `IsPixelSnappingDisabled = FALSE` в кастомном рендерере критично.
-- Потеря устройства: `EndDraw == D2DERR_RECREATE_TARGET` → пересоздание device-ресурсов таргета. Разделение ресурсов (прототип): фабрики/fallback/рендер-параметры — общие на процесс; таргет/кисти/формат — на панель.
+- Потеря устройства: `EndDraw == D2DERR_RECREATE_TARGET` (или DXGI `DEVICE_REMOVED/RESET` у D3D) → пересоздание device-ресурсов таргета (лениво, на следующем кадре). Разделение ресурсов: фабрики/fallback/рендер-параметры — общие на процесс; таргет/кисти/формат — на панель.
 - Ошибки COM проверяются макросами `HR_CHECK`/`HR_CHECK_ASSERT` (`win_d2d_wrap.h`) — ERROR-лог с сайтом и `hr`; `try/catch` на границе C++ TU оборачивает и построение cluster-metrics, и `Draw`; `brd_d2d_target_resize` возвращает HRESULT, `render_png` — bool (неудачный кадр не оставляет частичный файл).
-- Handles моста типизированы forward-declared COM-интерфейсами; `BrdRenderTarget` — базовый `ID2D1RenderTarget` (обслуживает оконный и WIC-таргет). `Resize` есть только у `ID2D1HwndRenderTarget`, поэтому обёртка делает QueryInterface; UB-каст `void* → Hwnd` удалён.
+- Handles моста типизированы forward-declared COM-интерфейсами; `BrdRenderTarget` — непрозрачный объект-цель (Hwnd/WIC/D3D) с указателем `base` (`ID2D1RenderTarget`) для отрисовки; resize/present/release диспетчеризуются по виду внутри `win_d2d_wrap.cpp`. WIC-обёртка живёт внутри PNG-канваса (`owns_base=false`).
 - Диагностика renderer (`record_*`, `render_png`, `debug_slice_*`, статистика кэша) существует только под `BRED4_RENDER_DIAGNOSTICS` (define у `test_render_win32`); production vtable содержит лишь отрисовку и геометрию.
 - Кэш рядов — open-addressing hash по полному ключу (`doc_id/row/slice/versions`) с intrusive LRU (`O(1)` hit/evict); ёмкость `max(256, viewport_rows*2+8)` с потолком 4096, память — куча (не пул). В `compute_fills` каретка пушится первой, поэтому переполнение cap отбрасывает только SEL/XHAIR.
-- D3D-бэкенд (M8, «если система позволяет»): тот же vtable; за QI — D3D11+DXGI flip+`ID2D1DeviceContext4`, цветные bitmap/COLR-глифы; оживлённый образец — `d2d_two_lines2` (правки под SDK 26100 — см. memo.md). Включение по возможности системы, A/B-замер CPU за тем же швом.
+- D3D-бэкенд (M8, реализован 19.11): тот же vtable; `brd_render_set_backend` (default D2D, приложение — Auto из `[settings] renderer`) выбирает цель. Создание — только runtime QI: `ID2D1Factory1`, `IDWriteFactory4`, затем `D3D11CreateDevice` (BGRA, WARP-фолбэк), `IDXGIDevice → adapter → IDXGIFactory2` (без импорта `CreateDXGIFactory2`), flip-свопчейн (`FLIP_DISCARD`→`FLIP_SEQUENTIAL`), `ID2D1DeviceContext4`, bitmap из DXGI-surface; `Present` в `end_draw`, `DXGI_STATUS_OCCLUDED` — успех. Вся отрисовка идёт через `base`, 96 DPI identity; дочерние окна панелей поддерживаются.
+- Цветные глифы (D3D + DC4): слоты `FONT_BASE/CJK/SYMBOL/EMOJI`; на цветной цели эмодзи-слот берёт Segoe UI Emoji, а кластеры с VS16/enclosing keycap уводятся в него; на монохромной цели порядок обратный (Symbol первым), картинка HwndRT не меняется. Цветной кластер рисуется отдельным под-раном: `IDWriteFactory4::TranslateColorGlyphRun` → bitmap-слои `DrawColorBitmapGlyphRun`, COLR — `DrawGlyphRun` цветом слоя, SVG — контур; формат слоя — **битовые флаги** (`TRUETYPE|COLR` = 0x5), диспетч только по битам. Вокруг — клип по прямоугольнику кластера; прогон идёт естественными advances и центрируется в зарезервированном слоте (`(slot − run)/2`), сетка при этом не меняется. `BrdGlyphCluster.color` — признак цветного кластера.
 
 ## 7. Undo/Redo
 
