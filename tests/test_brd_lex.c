@@ -224,6 +224,16 @@ UTEST(lex, lang_from_path)
     EXPECT_EQ(BRD_LANG_CMAKE, brd_lang_from_path("x.cmake"));
     EXPECT_EQ(BRD_LANG_CMAKE, brd_lang_from_path("dir/CMakeLists.txt"));
     EXPECT_EQ(BRD_LANG_CMAKE, brd_lang_from_path("cmakelists.TXT"));
+    EXPECT_EQ(BRD_LANG_SH,   brd_lang_from_path("deploy.sh"));
+    EXPECT_EQ(BRD_LANG_SH,   brd_lang_from_path("Script.SH"));
+    EXPECT_EQ(BRD_LANG_SH,   brd_lang_from_path("x.bash"));
+    EXPECT_EQ(BRD_LANG_SH,   brd_lang_from_path("x.zsh"));
+    EXPECT_EQ(BRD_LANG_SH,   brd_lang_from_path("x.ksh"));
+    EXPECT_EQ(BRD_LANG_SH,   brd_lang_from_path("dir/.bashrc"));
+    EXPECT_EQ(BRD_LANG_SH,   brd_lang_from_path(".zshrc"));
+    EXPECT_EQ(BRD_LANG_SH,   brd_lang_from_path(".profile"));
+    EXPECT_EQ(BRD_LANG_SWIFT, brd_lang_from_path("App.swift"));
+    EXPECT_EQ(BRD_LANG_SWIFT, brd_lang_from_path("dir/Model.SWIFT"));
     EXPECT_EQ(BRD_LANG_NONE,  brd_lang_from_path("notes.txt"));
     EXPECT_EQ(BRD_LANG_NONE, brd_lang_from_path("Makefile"));
     EXPECT_EQ(BRD_LANG_NONE, brd_lang_from_path("x."));
@@ -269,6 +279,8 @@ UTEST(lex, lang_from_name_and_files)
     EXPECT_STREQ("Registry", brd_lang_display_name(BRD_LANG_REG));
     EXPECT_STREQ("CMake", brd_lang_display_name(BRD_LANG_CMAKE));
     EXPECT_STREQ("WinSCP", brd_lang_display_name(BRD_LANG_WINSCP));
+    EXPECT_STREQ("Shell Script", brd_lang_display_name(BRD_LANG_SH));
+    EXPECT_STREQ("Swift", brd_lang_display_name(BRD_LANG_SWIFT));
     EXPECT_STREQ("Plain Text", brd_lang_display_name(BRD_LANG_NONE));
 }
 
@@ -309,6 +321,13 @@ UTEST(lex, lang_sniff)
               brd_lang_sniff("# note\noption batch abort\n", 26));
     EXPECT_EQ(BRD_LANG_MD,
               brd_lang_sniff("# Title\nplain prose\n", 20));
+    EXPECT_EQ(BRD_LANG_SH,   brd_lang_sniff("#!/bin/sh", 9));
+    EXPECT_EQ(BRD_LANG_SH,   brd_lang_sniff("#!/bin/bash", 11));
+    EXPECT_EQ(BRD_LANG_SH,   brd_lang_sniff("#!/usr/bin/env sh", 17));
+    EXPECT_EQ(BRD_LANG_SH,   brd_lang_sniff("#!/usr/bin/env bash", 19));
+    EXPECT_EQ(BRD_LANG_SH,   brd_lang_sniff("#!/bin/zsh", 10));
+    EXPECT_EQ(BRD_LANG_SH,   brd_lang_sniff("#!/usr/bin/env zsh", 18));
+    EXPECT_EQ(BRD_LANG_SH,   brd_lang_sniff("#!/bin/ksh", 10));
     EXPECT_EQ(BRD_LANG_NONE, brd_lang_sniff("plain prose", 11));
     EXPECT_EQ(BRD_LANG_NONE, brd_lang_sniff("", 0));
     EXPECT_EQ(BRD_LANG_NONE, brd_lang_sniff(NULL, 0));
@@ -327,6 +346,9 @@ UTEST(lex, lang_sniff)
     EXPECT_EQ(BRD_LANG_WINSCP, brd_lang_detect("upload.txt", winscp,
                                                (size_t)strlen(winscp)));
     EXPECT_EQ(BRD_LANG_CMAKE, brd_lang_detect("CMakeLists.txt", "x", 1));
+    EXPECT_EQ(BRD_LANG_SH, brd_lang_detect("run.sh", "<?php", 5));
+    EXPECT_EQ(BRD_LANG_SWIFT, brd_lang_detect("Main.swift", "# Title", 7));
+    EXPECT_EQ(BRD_LANG_SH, brd_lang_detect("notes.txt", "#!/bin/sh", 9));
     EXPECT_EQ(BRD_LANG_REG, brd_lang_detect("x.reg", "plain", 5));
 }
 
@@ -774,6 +796,8 @@ UTEST_F(LexFixture, all_languages_smoke)
         { BRD_LANG_CMAKE, "cmake_minimum_required(VERSION 3.20)\n"
                           "add_executable(app ${SRC})\n" },
         { BRD_LANG_WINSCP, "# comment\noption batch abort\nclose\nexit\n" },
+        { BRD_LANG_SH,   "#!/bin/sh\nif [ -f x ]; then echo $HOME; fi\n" },
+        { BRD_LANG_SWIFT, "@MainActor func f() -> Int { let s = \"x\"; return 1 }\n" },
     };
     for (size_t i = 0; i < sizeof(samples) / sizeof(samples[0]); i++)
         EXPECT_TRUE(lex_sample(utest_fixture->pool, samples[i].text,
@@ -836,6 +860,50 @@ UTEST_F(LexFixture, cpp_preproc_b_tier)
     ASSERT_TRUE(n > 0);
     EXPECT_EQ(BRD_LEX_TIER_B, tier);
     EXPECT_EQ(BRD_LEX_K_PREPROC, kind_at(spans, n, 0));
+}
+
+/* Tier-B fallback: shell variables and Swift attributes survive the
+ * mega-line limit. */
+UTEST_F(LexFixture, sh_variable_b_tier)
+{
+    static char line[33010];
+    const char head[] = "echo $HOME # note ";
+    size_t hlen = sizeof(head) - 1;
+    memcpy(line, head, hlen);
+    memset(line + hlen, ' ', sizeof(line) - hlen - 1);
+    line[sizeof(line) - 1] = 0;
+    ASSERT_TRUE(open_cstr(utest_fixture, line, BRD_LANG_SH));
+    BrdDoc *doc = utest_fixture->doc;
+    const BrdLexSpan *spans = NULL;
+    BrdLexTier tier = BRD_LEX_TIER_NONE;
+
+    int n = lex_row(doc, 0, 0, 64, &spans, &tier);
+    ASSERT_TRUE(n > 0);
+    EXPECT_EQ(BRD_LEX_TIER_B, tier);
+    EXPECT_EQ(BRD_LEX_K_VARIABLE, kind_at(spans, n, 5));
+    EXPECT_EQ(BRD_LEX_K_COMMENT, kind_at(spans, n, 11));
+}
+
+UTEST_F(LexFixture, swift_attribute_b_tier)
+{
+    static char line[33010];
+    const char head[] = "@MainActor func f() { let s = \"x\" } ";
+    size_t hlen = sizeof(head) - 1;
+    memcpy(line, head, hlen);
+    memset(line + hlen, ' ', sizeof(line) - hlen - 1);
+    line[sizeof(line) - 1] = 0;
+    ASSERT_TRUE(open_cstr(utest_fixture, line, BRD_LANG_SWIFT));
+    BrdDoc *doc = utest_fixture->doc;
+    const BrdLexSpan *spans = NULL;
+    BrdLexTier tier = BRD_LEX_TIER_NONE;
+
+    int n = lex_row(doc, 0, 0, 64, &spans, &tier);
+    ASSERT_TRUE(n > 0);
+    EXPECT_EQ(BRD_LEX_TIER_B, tier);
+    EXPECT_EQ(BRD_LEX_K_ATTR, kind_at(spans, n, 0));
+    EXPECT_EQ(BRD_LEX_K_KEYWORD, kind_at(spans, n, 11));
+    EXPECT_EQ(BRD_LEX_K_KEYWORD, kind_at(spans, n, 22));
+    EXPECT_EQ(BRD_LEX_K_STRING, kind_at(spans, n, 30));
 }
 
 UTEST_F(LexFixture, reg_kinds)

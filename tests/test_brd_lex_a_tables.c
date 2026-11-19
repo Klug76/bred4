@@ -355,6 +355,16 @@ UTEST(lex_a_tables, cmake)
     check_grammar(utest_result, BRD_LANG_CMAKE, "cmake");
 }
 
+UTEST(lex_a_tables, sh)
+{
+    check_grammar(utest_result, BRD_LANG_SH, "sh");
+}
+
+UTEST(lex_a_tables, swift)
+{
+    check_grammar(utest_result, BRD_LANG_SWIFT, "swift");
+}
+
 UTEST(lex_a_tables, unsupported_languages)
 {
     static const BrdLang unsupported[] = {

@@ -339,6 +339,48 @@
           "status": "ok"
         }
       ]
+    },
+    "sh": {
+      "api_error": null,
+      "files": [
+        {
+          "name": "shell-unix-bash.tmLanguage.json",
+          "path": "shellscript/shell-unix-bash.tmLanguage.json",
+          "url": "https://raw.githubusercontent.com/microsoft/vscode/90ca413deb758b0b07058d6401c2608423635eb3/extensions/shellscript/syntaxes/shell-unix-bash.tmLanguage.json",
+          "bytes": 56349,
+          "sha256": "838a597b9bbc29bcfc89ca0190118550ae57517ec3e4b4baa1f8500edcf601d1",
+          "status": "ok"
+        },
+        {
+          "name": "language-configuration.json",
+          "path": "shellscript/language-configuration.json",
+          "url": "https://raw.githubusercontent.com/microsoft/vscode/90ca413deb758b0b07058d6401c2608423635eb3/extensions/shellscript/language-configuration.json",
+          "bytes": 562,
+          "sha256": "fb8dec83d74b1fc928862b966fd86adac1d7fab5eaa9d425ba813c92169c8a89",
+          "status": "ok"
+        }
+      ]
+    },
+    "swift": {
+      "api_error": null,
+      "files": [
+        {
+          "name": "swift.tmLanguage.json",
+          "path": "swift/swift.tmLanguage.json",
+          "url": "https://raw.githubusercontent.com/microsoft/vscode/90ca413deb758b0b07058d6401c2608423635eb3/extensions/swift/syntaxes/swift.tmLanguage.json",
+          "bytes": 132833,
+          "sha256": "acd12f33c06092e1ccff5d44bee2b59f288d941bd94747e7178305d3a140e91b",
+          "status": "ok"
+        },
+        {
+          "name": "language-configuration.json",
+          "path": "swift/language-configuration.json",
+          "url": "https://raw.githubusercontent.com/microsoft/vscode/90ca413deb758b0b07058d6401c2608423635eb3/extensions/swift/language-configuration.json",
+          "bytes": 903,
+          "sha256": "9bda4ba38c9d4b0ee3ef0acbc8f9fa85639d37a3b9bd1226868dfa5558146594",
+          "status": "ok"
+        }
+      ]
     }
   },
   "external": [

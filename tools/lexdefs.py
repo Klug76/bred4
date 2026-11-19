@@ -35,6 +35,8 @@ LANG_CSV_TAB = 13
 LANG_REG = 14
 LANG_CMAKE = 15
 LANG_WINSCP = 16
+LANG_SH = 17
+LANG_SWIFT = 18
 
 F_ICASE = 1
 F_PREPROC = 2
@@ -395,6 +397,57 @@ WINSCP_KEYWORDS = {
     "sftp": K_TYPE, "scp": K_TYPE, "ftp": K_TYPE, "ftps": K_TYPE,
 }
 
+SH_KEYWORDS = {
+    "if": K_KEYWORD, "then": K_KEYWORD, "elif": K_KEYWORD,
+    "else": K_KEYWORD, "fi": K_KEYWORD, "case": K_KEYWORD,
+    "esac": K_KEYWORD, "for": K_KEYWORD, "while": K_KEYWORD,
+    "until": K_KEYWORD, "do": K_KEYWORD, "done": K_KEYWORD,
+    "function": K_KEYWORD, "in": K_KEYWORD, "select": K_KEYWORD,
+    "local": K_KEYWORD, "export": K_KEYWORD, "readonly": K_KEYWORD,
+    "declare": K_KEYWORD, "typeset": K_KEYWORD, "unset": K_KEYWORD,
+    "return": K_KEYWORD, "break": K_KEYWORD, "continue": K_KEYWORD,
+    "time": K_KEYWORD,
+}
+
+SWIFT_KEYWORDS = {
+    "associatedtype": K_KEYWORD, "class": K_KEYWORD, "deinit": K_KEYWORD,
+    "enum": K_KEYWORD, "extension": K_KEYWORD, "fileprivate": K_KEYWORD,
+    "func": K_KEYWORD, "import": K_KEYWORD, "init": K_KEYWORD,
+    "inout": K_KEYWORD, "internal": K_KEYWORD, "let": K_KEYWORD,
+    "open": K_KEYWORD, "operator": K_KEYWORD, "private": K_KEYWORD,
+    "precedencegroup": K_KEYWORD, "protocol": K_KEYWORD,
+    "public": K_KEYWORD, "rethrows": K_KEYWORD, "static": K_KEYWORD,
+    "struct": K_KEYWORD, "subscript": K_KEYWORD, "typealias": K_KEYWORD,
+    "var": K_KEYWORD, "break": K_KEYWORD, "case": K_KEYWORD,
+    "catch": K_KEYWORD, "continue": K_KEYWORD, "default": K_KEYWORD,
+    "defer": K_KEYWORD, "do": K_KEYWORD, "else": K_KEYWORD,
+    "fallthrough": K_KEYWORD, "for": K_KEYWORD, "guard": K_KEYWORD,
+    "if": K_KEYWORD, "in": K_KEYWORD, "repeat": K_KEYWORD,
+    "return": K_KEYWORD, "switch": K_KEYWORD, "throw": K_KEYWORD,
+    "throws": K_KEYWORD, "try": K_KEYWORD, "where": K_KEYWORD,
+    "while": K_KEYWORD, "as": K_KEYWORD, "is": K_KEYWORD,
+    "async": K_KEYWORD, "await": K_KEYWORD, "actor": K_KEYWORD,
+    "any": K_KEYWORD, "some": K_KEYWORD, "self": K_KEYWORD,
+    "Self": K_KEYWORD, "super": K_KEYWORD, "convenience": K_KEYWORD,
+    "dynamic": K_KEYWORD, "final": K_KEYWORD, "indirect": K_KEYWORD,
+    "lazy": K_KEYWORD, "mutating": K_KEYWORD, "nonmutating": K_KEYWORD,
+    "optional": K_KEYWORD, "override": K_KEYWORD, "required": K_KEYWORD,
+    "weak": K_KEYWORD, "unowned": K_KEYWORD, "nonisolated": K_KEYWORD,
+    "isolated": K_KEYWORD, "borrowing": K_KEYWORD, "consuming": K_KEYWORD,
+    "distributed": K_KEYWORD,
+    "true": K_CONST, "false": K_CONST, "nil": K_CONST,
+    "Int": K_TYPE, "Int8": K_TYPE, "Int16": K_TYPE, "Int32": K_TYPE,
+    "Int64": K_TYPE, "UInt": K_TYPE, "UInt8": K_TYPE, "UInt16": K_TYPE,
+    "UInt32": K_TYPE, "UInt64": K_TYPE, "Double": K_TYPE,
+    "Float": K_TYPE, "Float80": K_TYPE, "Bool": K_TYPE,
+    "String": K_TYPE, "Character": K_TYPE, "Array": K_TYPE,
+    "Dictionary": K_TYPE, "Set": K_TYPE, "Optional": K_TYPE,
+    "Any": K_TYPE, "AnyObject": K_TYPE, "Void": K_TYPE, "Never": K_TYPE,
+    "Error": K_TYPE, "Result": K_TYPE, "Codable": K_TYPE,
+    "Hashable": K_TYPE, "Equatable": K_TYPE, "Comparable": K_TYPE,
+    "Identifiable": K_TYPE, "Sendable": K_TYPE,
+}
+
 LANGS = [
     {
         "name": "JSON", "kind": LANG_JSON, "flags": 0,
@@ -521,6 +574,16 @@ LANGS = [
         "name": "WINSCP", "kind": LANG_WINSCP, "flags": F_ICASE,
         "line_comments": ["#"], "block": None,
         "quotes": '"\'', "keywords": WINSCP_KEYWORDS,
+    },
+    {
+        "name": "SH", "kind": LANG_SH, "flags": 0,
+        "line_comments": ["#"], "block": None,
+        "quotes": '"\'', "keywords": SH_KEYWORDS,
+    },
+    {
+        "name": "SWIFT", "kind": LANG_SWIFT, "flags": F_TRIPLE,
+        "line_comments": ["//"], "block": ("/*", "*/"),
+        "quotes": '"', "keywords": SWIFT_KEYWORDS,
     },
 ]
 

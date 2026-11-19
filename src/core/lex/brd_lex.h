@@ -50,6 +50,8 @@ typedef enum {
     BRD_LEX_MODE_REG,
     BRD_LEX_MODE_CMAKE,
     BRD_LEX_MODE_WINSCP,
+    BRD_LEX_MODE_SH,
+    BRD_LEX_MODE_SWIFT,
 } BrdLexMode;
 
 typedef enum {

@@ -360,3 +360,27 @@ cmake — 221 правило/16 312 инструкций, 2 backref, 0 skip/appr
 `dump_oracle.js` (`EXT_SCOPE`: `reg`, `cmake`). Golden:
 reg 100.00/100.0 (226 Б), cmake 100.00/100.0 (540 Б), FP/FN 0.
 A-языков — 21, golden-фикстур — 23; B-языков — 25 (WinSCP без A-грамматики).
+
+## 2026-11-19: Shell и Swift (A 23, 25 фикстур, 60/60)
+
+Вендорены `extensions/shellscript` (`source.shell`) и `extensions/swift`
+(`source.swift`) из pinned-коммита `90ca413d` (MIT). A-блобы: sh 18 065 comp /
+97 182 raw, 62 состояния; swift 188 578 comp / 834 032 raw, 136 состояний,
+286 backref. Skip только у самих грамматик: неопределённые include
+`#arithmetic_dollar` (38), `#constraint` (1), `#member-references` (2) и
+6 дублей PCRE-callout в Swift; `external_missing` нет. B-тир: sh красит
+`$VAR`/`${...}`/`$1/$?`, swift — `@Attribute` и `"""` (`F_TRIPLE`).
+
+Markdown встраивает `source.shell`/`source.swift`: md-блоб перегенерирован
+(1 647 485 comp / 7 385 728 raw; было 1 433 808 / 6 452 072). Agree markdown
+остался 100%, class 97.0→94.8 — ```` ```bash ```` теперь получает shell-классы,
+тогда как oracle хранит для него `markup.fenced_code.block.markdown`.
+
+Golden: sh (`highlighting-tests/shellscript.sh`, 250 строк) — **99.35/98.1**,
+FP 0, FN 22 (heredoc-делимитеры/тело); swift (`src/corpus/swift.swift`,
+70 строк) — **98.40/97.7**, FP 18 (разделители `\(...)`: oracle сбрасывает
+`meta.embedded.*`), FN 0. Пороги 99.0/97.5 и 98.0/96.5. Oracle снят
+`tools/gen_lex_a_oracle.js` на Node внутри VS Code (vscode-textmate 9.3.2,
+vscode-oniguruma 1.7.0) — npm/Node в поставку не входят.
+
+A-языков — 23, golden-фикстур — 25; B-языков — 27 (WinSCP без A-грамматики).

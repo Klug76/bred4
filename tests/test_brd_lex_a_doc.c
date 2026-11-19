@@ -363,6 +363,64 @@ UTEST_F(DocFixture, incremental_cmake)
     run_incremental(utest_result, utest_fixture->doc, BRD_LANG_CMAKE, "set");
 }
 
+UTEST_F(DocFixture, incremental_sh)
+{
+    ASSERT_TRUE(open_text(utest_fixture,
+                          "#!/bin/bash\n"
+                          "count=0\n"
+                          "if [ -f \"$HOME/x\" ]; then\n"
+                          "  count=$((count + 1))\n"
+                          "fi\n"
+                          "# done\n",
+                          BRD_LANG_SH));
+    run_incremental(utest_result, utest_fixture->doc, BRD_LANG_SH, "if");
+}
+
+UTEST_F(DocFixture, sh_comment_vs_string)
+{
+    ASSERT_TRUE(open_text(utest_fixture,
+                          "# note\n"
+                          "echo \"# not a comment\"\n",
+                          BRD_LANG_SH));
+    BrdDoc *doc = utest_fixture->doc;
+    uint8_t kind = 0xFF;
+    ASSERT_TRUE(scan_all(doc));
+
+    ASSERT_TRUE(brd_lex_span_kind_at(doc, 0, 2, &kind));
+    EXPECT_EQ(BRD_LEX_K_COMMENT, kind);
+    ASSERT_TRUE(brd_lex_span_kind_at(doc, 1, 7, &kind));
+    EXPECT_EQ(BRD_LEX_K_STRING, kind);
+}
+
+UTEST_F(DocFixture, incremental_swift)
+{
+    ASSERT_TRUE(open_text(utest_fixture,
+                          "import Foundation\n"
+                          "@MainActor\n"
+                          "func greet(_ name: String) -> String {\n"
+                          "    let text = \"Hi\"\n"
+                          "    return text\n"
+                          "}\n",
+                          BRD_LANG_SWIFT));
+    run_incremental(utest_result, utest_fixture->doc, BRD_LANG_SWIFT, "func");
+}
+
+UTEST_F(DocFixture, swift_string_vs_comment)
+{
+    ASSERT_TRUE(open_text(utest_fixture,
+                          "// note\n"
+                          "let path = \"a // b\"\n",
+                          BRD_LANG_SWIFT));
+    BrdDoc *doc = utest_fixture->doc;
+    uint8_t kind = 0xFF;
+    ASSERT_TRUE(scan_all(doc));
+
+    ASSERT_TRUE(brd_lex_span_kind_at(doc, 0, 3, &kind));
+    EXPECT_EQ(BRD_LEX_K_COMMENT, kind);
+    ASSERT_TRUE(brd_lex_span_kind_at(doc, 1, 12, &kind));
+    EXPECT_EQ(BRD_LEX_K_STRING, kind);
+}
+
 UTEST_F(DocFixture, incremental_yaml)
 {
     ASSERT_TRUE(open_text(utest_fixture,

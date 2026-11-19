@@ -38,6 +38,8 @@ typedef enum {
     BRD_LANG_REG,
     BRD_LANG_CMAKE,
     BRD_LANG_WINSCP,
+    BRD_LANG_SH,
+    BRD_LANG_SWIFT,
     BRD_LANG_COUNT
 } BrdLang;
 
