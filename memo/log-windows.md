@@ -25,3 +25,13 @@
 **Проверка.** Сборка чистая, `test.bat full` 52/52, `gate.bat` perf 3/3. Весь `test_render_win32` прогнан на D3D: `BRED4_RENDERER=d3d ./build/test_render_win32.exe` — 69/69; в `bred4_test_dbg.log` `render: target=d3d`, `font slot 3: 'Segoe UI Emoji'`, `color: color glyph layers drawn` (однократный пробник в `draw_color_cluster`). На D2D слот откатывается на Symbol, счётные тесты не изменились.
 
 **Осталось.** Срез 3: ключ `[settings] renderer=auto|d2d|d3d`, пункт Settings, A/B-замер D2D/D3D, `dumpbin`-аудит после среза, ручная приёмка цветных emoji (🚀, ❤️, флаг, ZWJ-семейство) и поведения клипа.
+
+## 2026-11-19 — M8, срез 3 (частично): ключ renderer и A/B
+
+**Ключ.** `[settings] renderer=auto|d2d|d3d` — новый `WinRenderBackend` (`WIN_RENDER_D2D/D3D/AUTO`, default Auto), поле `WinSettings.renderer`, разбор/сериализация/equal/effective_equal/маски (`PREF_RENDERER 0x200`). `win_main` после загрузки настроек маппит значение в `brd_render_set_backend` до создания окон. Смена действует только после перезапуска: рендерер создаётся на `WM_CREATE` каждого контрола, живое пересоздание не делалось. Тест `PrefsFixture.RendererRoundTrip` (default, запись/чтение, неизвестное значение → Auto).
+
+**A/B.** `sample_minified` в Debug, скрытое окно, меряется `draw()` вместе с `EndDraw`/`Present`: wrap-скролл median 33.35 → 2.66 мс (worst 33.44 → 3.29), range-edit 33.36 → 1.39 мс, row-end caret 0.46 мс в установившемся режиме (worst 33.85 → 2.15), thumb-drag worst 23.21 → 19.15 мс, холодный wrap-кадр 314.9 → 257.4 мс. Разница в кадрах — скрытый HwndRT делает GDI-блит в `EndDraw`, flip-модель презентует асинхронно; числа — CPU-стоимость кадра, не vsync.
+
+**Проверка.** Сборка чистая (кроме известных C4028 в ubench.h), `test.bat full` 52/52; ранее в этом же цикле — 69/69 render-тестов на D3D.
+
+**Осталось.** Пункт Settings для выбора рендерера (с пометкой про перезапуск; место в раскладке Application-страницы ограничено), ручная приёмка эмодзи (🚀, ❤️, флаг, ZWJ) и клипа, при желании — проверка потери устройства сбросом драйвера. До приёмки действует `renderer=d2d` как аварийный переключатель.

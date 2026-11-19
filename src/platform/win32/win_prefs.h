@@ -45,6 +45,16 @@ typedef enum {
     WIN_THEME_MODE_DARK = 2,
 } WinThemeMode;
 
+/* Renderer backend persisted as renderer=auto|d2d|d3d. Auto uses the
+ * D3D11 flip target when its interfaces are present and falls back to
+ * the D2D HWND target. Values match BRD_RENDER_BACKEND_* by design;
+ * win_main maps them explicitly. */
+typedef enum {
+    WIN_RENDER_D2D = 0,
+    WIN_RENDER_D3D = 1,
+    WIN_RENDER_AUTO = 2,
+} WinRenderBackend;
+
 /* In-memory capacity only; settings.ini is a plain key/value list and does
  * not encode the array size, so raising this needs no migration. */
 #define WIN_PREFS_TYPE_MAX 64
@@ -88,6 +98,7 @@ typedef struct {
     bool highlight_brackets;
     bool syntax_highlight;        /* master switch for the A/B highlighter */
     uint8_t theme;                /* WinThemeMode: editor palette selector */
+    uint8_t renderer;             /* WinRenderBackend: window target */
     bool system_file_dialogs;     /* use native IFileDialog open/save */
     int font_pt;                  /* base editor font size in points */
     int split_permille;   /* 50..950; invalid becomes the default */

@@ -16,6 +16,7 @@
 #define PREF_THEME      0x40u
 #define PREF_FONT       0x80u
 #define PREF_FILE_DIALOGS 0x100u
+#define PREF_RENDERER   0x200u
 
 static WinState g_state = { L"settings.ini", L"Local\\Bred4Prefs", NULL };
 static bool g_cleanup_done;
@@ -54,6 +55,24 @@ static void theme_from_value(const char *v, size_t len,
     *have = true;
 }
 
+static const char *renderer_name(WinRenderBackend backend)
+{
+    switch (backend) {
+    case WIN_RENDER_D2D: return "d2d";
+    case WIN_RENDER_D3D: return "d3d";
+    case WIN_RENDER_AUTO: break;
+    }
+    return "auto";
+}
+
+static bool renderer_from_value(const char *v, size_t len, uint8_t *out)
+{
+    if (len == 4 && memcmp(v, "auto", 4) == 0)  { *out = WIN_RENDER_AUTO; return true; }
+    if (len == 3 && memcmp(v, "d2d", 3) == 0)   { *out = WIN_RENDER_D2D;  return true; }
+    if (len == 3 && memcmp(v, "d3d", 3) == 0)   { *out = WIN_RENDER_D3D;  return true; }
+    return false;
+}
+
 static WinSettings prefs_defaults(void)
 {
     WinSettings s = {
@@ -62,6 +81,7 @@ static WinSettings prefs_defaults(void)
         .highlight_brackets = true,
         .syntax_highlight = true,
         .theme = WIN_THEME_MODE_AUTO,
+        .renderer = WIN_RENDER_AUTO,
         .system_file_dialogs = false,
         .font_pt = WIN_FONT_PT_DEFAULT,
         .split_permille = WIN_SPLIT_PERMILLE_DEFAULT,
@@ -619,6 +639,10 @@ static bool parse_settings(WinSettings *out, const char *text, size_t len)
                    && memcmp(line.key, "theme", 5) == 0) {
             theme_from_value(line.value, line.value_len, &out->theme,
                              &have_theme);
+        } else if (line.key_len == 8
+                   && memcmp(line.key, "renderer", 8) == 0) {
+            (void)renderer_from_value(line.value, line.value_len,
+                                      &out->renderer);
         } else if (line.key_len == 10
                    && memcmp(line.key, "dark_theme", 10) == 0) {
             if (line.value_len != 1) continue;
@@ -674,6 +698,11 @@ static char *serialize_settings(const WinSettings *s, size_t *out_len)
         const char *theme = theme_name((WinThemeMode)s->theme);
         brd_ini_w_key_escaped(&w, "theme", (const uint8_t *)theme,
                               strlen(theme));
+    }
+    {
+        const char *renderer = renderer_name((WinRenderBackend)s->renderer);
+        brd_ini_w_key_escaped(&w, "renderer", (const uint8_t *)renderer,
+                              strlen(renderer));
     }
     brd_ini_w_key_i32(&w, "font_pt", s->font_pt);
     brd_ini_w_key_i32(&w, "split_permille", s->split_permille);
@@ -825,6 +854,7 @@ bool win_prefs_equal(const WinSettings *a, const WinSettings *b)
         && a->split_permille == b->split_permille
         && a->find_avoid_occlusion == b->find_avoid_occlusion
         && a->theme == b->theme
+        && a->renderer == b->renderer
         && a->system_file_dialogs == b->system_file_dialogs
         && a->font_pt == b->font_pt
         && highlight_equal(a, b);
@@ -867,6 +897,7 @@ bool win_prefs_effective_equal(const WinSettings *a, const WinSettings *b)
         || a->highlight_brackets != b->highlight_brackets
         || a->syntax_highlight != b->syntax_highlight
         || a->theme != b->theme
+        || a->renderer != b->renderer
         || a->system_file_dialogs != b->system_file_dialogs
         || a->font_pt != b->font_pt
         || a->split_permille != b->split_permille
@@ -922,6 +953,8 @@ static bool save_mask(uint32_t mask)
     }
     if (mask & PREF_THEME)
         disk.theme = g_current.theme;
+    if (mask & PREF_RENDERER)
+        disk.renderer = g_current.renderer;
     if (mask & PREF_FILE_DIALOGS)
         disk.system_file_dialogs = g_current.system_file_dialogs;
     if (mask & PREF_FONT)
@@ -963,6 +996,8 @@ bool win_prefs_set(const WinSettings *values)
         mask |= PREF_HIGHLIGHT;
     if (v.theme != g_loaded_values.theme)
         mask |= PREF_THEME;
+    if (v.renderer != g_loaded_values.renderer)
+        mask |= PREF_RENDERER;
     if (v.system_file_dialogs != g_loaded_values.system_file_dialogs)
         mask |= PREF_FILE_DIALOGS;
     if (v.font_pt != g_loaded_values.font_pt)
@@ -992,6 +1027,8 @@ bool win_prefs_flush(void)
         mask |= PREF_HIGHLIGHT;
     if (g_current.theme != g_loaded_values.theme)
         mask |= PREF_THEME;
+    if (g_current.renderer != g_loaded_values.renderer)
+        mask |= PREF_RENDERER;
     if (g_current.system_file_dialogs
         != g_loaded_values.system_file_dialogs)
         mask |= PREF_FILE_DIALOGS;
