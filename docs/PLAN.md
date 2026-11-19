@@ -557,8 +557,21 @@ range-edit 33.36 → 1.39 мс, row-end caret 0.46 мс в установивш�
 см. backlog «Settings dialog UI»): `renderer` — radio-строка
 Auto/Direct2D/Direct3D на вкладке General с пометкой «Takes effect
 after restart.»; apply только persist, смена бэкенда — после
-перезапуска. Гейт: Debug 52/52 + perf 3/3; живая приёмка диалога — за
-автором.
+перезапуска. Гейт: Debug 52/52 + perf 3/3; живая приёмка диалога —
+пройдена 19.11 (CUA): вкладки, Apply/dirty, смена renderer + перезапуск
+(`target=d2d`/`d3d`), тёмная тема live.
+
+**Release-гейт и Release A/B — СДЕЛАНО 2026-11-20.** `gate.bat release`
+(чистая сборка под /WX, 52/52 + perf 3/3), `test.bat full Release`
+52/52. A/B на Release (perf-тесты, `BRED4_RENDERER=d2d/d3d`, то же
+скрытое окно): wrap v_scroll median 16.66 → 1.77 мс, range-edit
+16.72 → 1.02, row-end caret 16.6 → 0.31, h_scroll median 16.66 → 9.48,
+two-pane keystroke worst 33.09 → 16.78; thumb-drag (8.51 ↔ 9.16) и
+cold-кадры — паритет. d2d-кадры в Release упёрлись в floor ~16.6 мс
+(throttling DWM), d3d — под floor: вывод Debug-замера подтверждён.
+Импорт-аудит Release: без dxgi.dll и Win10-only. Остаток этапа:
+Win7-VM/Win10-стенд, реальный сброс драйвера, A/B на видимом окне
+(опционально).
 
 **Приёмка emoji — 2026-11-19.** Живой запуск Debug: 🚀, ❤️, ZWJ-семейство
 цветные, сетка 2 клетки, клип по кластеру без наездов, Maximize
