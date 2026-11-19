@@ -1906,4 +1906,65 @@ UTEST_F(DocFixture, pin_keeps_viewport_rows)
     ASSERT_FALSE(brd_lex_row_spans_ready(doc, 0));
 }
 
+/* Two split panes pin two distant bands: the full sweep must not evict
+ * either band even where its rows collide with their slots (rows 1034-1043
+ * map to the same slots as 10-19). */
+UTEST_F(DocFixture, pin_two_ranges_protect_both)
+{
+    enum { ROWS = 2200 };
+    char *text = (char *)malloc((size_t)ROWS * 8 + 1);
+    ASSERT_TRUE(text != NULL);
+    size_t off = 0;
+    for (int i = 0; i < ROWS; i++)
+        off += (size_t)sprintf(text + off, "k%d=1\n", i);
+    text[off] = 0;
+    ASSERT_TRUE(open_text(utest_fixture, text, BRD_LANG_INI));
+    free(text);
+    BrdDoc *doc = utest_fixture->doc;
+    brd_lex_pin_rows_for(doc, 7, 10, 19);
+    brd_lex_pin_rows_for(doc, 9, 1100, 1119);
+    ASSERT_TRUE(scan_all(doc));
+
+    for (int r = 10; r < 20; r++)
+        ASSERT_TRUE(brd_lex_row_spans_ready(doc, r));
+    for (int r = 1100; r < 1120; r++)
+        ASSERT_TRUE(brd_lex_row_spans_ready(doc, r));
+    /* The sweep rows colliding with the pinned slots were skipped. */
+    for (int r = 1034; r < 1044; r++)
+        EXPECT_FALSE(brd_lex_row_spans_ready(doc, r));
+    EXPECT_FALSE(brd_lex_row_spans_ready(doc, 0));
+}
+
+/* Clearing a pin returns its rows to normal eviction; the other owner's
+ * band stays protected. */
+UTEST_F(DocFixture, pin_clear_restores_eviction)
+{
+    enum { ROWS = 2200 };
+    char *text = (char *)malloc((size_t)ROWS * 8 + 1);
+    ASSERT_TRUE(text != NULL);
+    size_t off = 0;
+    for (int i = 0; i < ROWS; i++)
+        off += (size_t)sprintf(text + off, "k%d=1\n", i);
+    text[off] = 0;
+    ASSERT_TRUE(open_text(utest_fixture, text, BRD_LANG_INI));
+    free(text);
+    BrdDoc *doc = utest_fixture->doc;
+    brd_lex_pin_rows_for(doc, 7, 10, 19);
+    brd_lex_pin_rows_for(doc, 9, 1100, 1119);
+    ASSERT_TRUE(scan_all(doc));
+
+    brd_lex_pin_clear(doc, 9);
+    /* Rows 76-95 republished into the slots of the unpinned band evict it. */
+    ASSERT_TRUE(brd_lex_republish_rows(doc, 76, 95, 32) > 0);
+    EXPECT_FALSE(brd_lex_row_spans_ready(doc, 1100));
+    EXPECT_FALSE(brd_lex_row_spans_ready(doc, 1118));
+    /* Publishing rows colliding with the still-pinned band is refused:
+     * republish runs the VM, but the store keeps the pinned spans. */
+    (void)brd_lex_republish_rows(doc, 1034, 1043, 16);
+    for (int r = 1034; r < 1044; r++)
+        EXPECT_FALSE(brd_lex_row_spans_ready(doc, r));
+    for (int r = 10; r < 20; r++)
+        EXPECT_TRUE(brd_lex_row_spans_ready(doc, r));
+}
+
 UTEST_MAIN();

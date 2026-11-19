@@ -20,8 +20,12 @@ bool lexa_row_spans_ready(const BrdDoc *doc, int row);
  * to paint. A row below an in-line edit keeps its pre-edit generation until
  * the scan republishes it, so its cache entry survives the edit. */
 uint32_t lexa_row_span_gen(const BrdDoc *doc, int row);
-/* Visible band the scan must not evict (first > last clears). */
+/* Visible band the scan must not evict (first > last clears). The legacy
+ * call acts as owner 0; split panes pin their viewports under their own
+ * owner keys. */
 void lexa_pin_rows(BrdDoc *doc, int first, int last);
+void lexa_pin_rows_for(BrdDoc *doc, uintptr_t owner, int first, int last);
+void lexa_pin_clear(BrdDoc *doc, uintptr_t owner);
 /* Republish rows [first, last] already crossed by the scan (below the scan
  * head) that were evicted from the row store, up to max_rows. Runs the VM
  * per row; the platform calls it from the background tick, never from

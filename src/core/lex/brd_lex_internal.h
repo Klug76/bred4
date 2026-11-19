@@ -33,6 +33,16 @@ typedef struct {
  * Cleared to STALE when a line-count change may have moved the row. */
 #define LEX_ROW_SPAN_OLD (UINT32_MAX - 1u)
 
+/* A visible band the scan must not evict, keyed by an opaque owner id so
+ * two split panes can pin their viewports at the same time. */
+typedef struct {
+    uintptr_t owner;
+    int       first;
+    int       last;
+} BrdLexPin;
+
+#define BRD_LEX_PIN_SLOTS 4
+
 struct BrdLex {
     BrdLang             lang;
     const BrdLexTable  *table;
@@ -58,6 +68,5 @@ struct BrdLex {
     uint32_t            a_span_used;
     uint32_t            a_span_cap;
     uint32_t            a_span_gen;
-    int                 a_pin_first;   /* visible rows the scan must not evict */
-    int                 a_pin_last;
+    BrdLexPin           a_pins[BRD_LEX_PIN_SLOTS];
 };

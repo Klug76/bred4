@@ -33,8 +33,11 @@ void lexa_release(BrdLex *l)
     l->a_span_used = 0;
     l->a_span_cap = 0;
     l->a_span_gen = 0;
-    l->a_pin_first = -1;
-    l->a_pin_last = -1;
+    for (int i = 0; i < BRD_LEX_PIN_SLOTS; i++) {
+        l->a_pins[i].owner = 0;
+        l->a_pins[i].first = -1;
+        l->a_pins[i].last = -1;
+    }
 }
 
 static bool a_buf_ensure(BrdLex *l, uint32_t need)
@@ -147,10 +150,16 @@ static void a_span_store_put(BrdLex *l, const BrdDoc *doc, int row,
         &l->a_rows[(uint32_t)row & (LEX_ROW_SPAN_SLOTS - 1u)];
     /* A scan row far ahead must not overwrite the visible band: the paint
      * path would fall back to B and recolour it until the next repair. */
-    if (e->valid && e->row != (uint32_t)row && l->a_pin_first >= 0
-        && (int)e->row >= l->a_pin_first
-        && (int)e->row <= l->a_pin_last
-        && (row < l->a_pin_first || row > l->a_pin_last))
+    bool victim_pinned = false;
+    bool row_pinned = false;
+    for (int i = 0; i < BRD_LEX_PIN_SLOTS; i++) {
+        const BrdLexPin *p = &l->a_pins[i];
+        if (p->first < 0) continue;
+        if ((int)e->row >= p->first && (int)e->row <= p->last)
+            victim_pinned = true;
+        if (row >= p->first && row <= p->last) row_pinned = true;
+    }
+    if (e->valid && e->row != (uint32_t)row && victim_pinned && !row_pinned)
         return;
     if (l->a_span_used + count > l->a_span_cap) {
         uint32_t want = l->a_span_used + count;
@@ -207,17 +216,45 @@ uint32_t lexa_row_span_gen(const BrdDoc *doc, int row)
     return gen;
 }
 
-void lexa_pin_rows(BrdDoc *doc, int first, int last)
+static BrdLexPin *a_pin_slot(BrdLex *l, uintptr_t owner)
+{
+    BrdLexPin *free_slot = NULL;
+    for (int i = 0; i < BRD_LEX_PIN_SLOTS; i++) {
+        BrdLexPin *p = &l->a_pins[i];
+        if (p->first >= 0 && p->owner == owner) return p;
+        if (p->first < 0 && !free_slot) free_slot = p;
+    }
+    /* More live owners than slots: the oldest key loses its pin. */
+    return free_slot ? free_slot : &l->a_pins[0];
+}
+
+void lexa_pin_clear(BrdDoc *doc, uintptr_t owner)
+{
+    BrdLex *l = doc ? doc->lex : NULL;
+    if (!l) return;
+    for (int i = 0; i < BRD_LEX_PIN_SLOTS; i++)
+        if (l->a_pins[i].first >= 0 && l->a_pins[i].owner == owner)
+            l->a_pins[i].first = -1;
+}
+
+void lexa_pin_rows_for(BrdDoc *doc, uintptr_t owner, int first, int last)
 {
     BrdLex *l = doc ? doc->lex : NULL;
     if (!l) return;
     if (first < 0) first = 0;
     if (last < first) {
-        first = -1;
-        last = -1;
+        lexa_pin_clear(doc, owner);
+        return;
     }
-    l->a_pin_first = first;
-    l->a_pin_last = last;
+    BrdLexPin *p = a_pin_slot(l, owner);
+    p->owner = owner;
+    p->first = first;
+    p->last = last;
+}
+
+void lexa_pin_rows(BrdDoc *doc, int first, int last)
+{
+    lexa_pin_rows_for(doc, 0, first, last);
 }
 
 void lexa_spans_cache_note_edit(BrdLex *l, uint32_t version, int line_count,

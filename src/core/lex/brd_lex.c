@@ -277,6 +277,16 @@ void brd_lex_pin_rows(BrdDoc *doc, int first, int last)
     if (doc) lexa_pin_rows(doc, first, last);
 }
 
+void brd_lex_pin_rows_for(BrdDoc *doc, uintptr_t owner, int first, int last)
+{
+    if (doc) lexa_pin_rows_for(doc, owner, first, last);
+}
+
+void brd_lex_pin_clear(BrdDoc *doc, uintptr_t owner)
+{
+    if (doc) lexa_pin_clear(doc, owner);
+}
+
 int brd_lex_republish_rows(BrdDoc *doc, int first, int last, int max_rows)
 {
     if (!doc || !doc->lex || !doc->lex->table) return 0;

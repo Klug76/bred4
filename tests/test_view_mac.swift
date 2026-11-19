@@ -16,6 +16,7 @@ struct TestViewMac {
         testResizeAndWrap()
         testVirtualSpace()
         testVirtualTime()
+        testSplitPins()
         MacTest.finish()
     }
 
@@ -67,6 +68,87 @@ struct TestViewMac {
     private static func key(_ scalar: Int) -> String {
         guard let u = UnicodeScalar(scalar) else { return "" }
         return String(Character(u))
+    }
+
+    /* Two panes on one document, each with its own tier-A pin: the far
+     * sweep of the second pane must not evict the first pane's band even
+     * though sweep rows 1024+i map to the slots of the pinned rows i. */
+    private static func testSplitPins() {
+        withSplit(2200) { first, second, session in
+            guard let doc = session.doc else {
+                MacTest.expect(false, "split fixture doc")
+                return
+            }
+            first.debugTimerTick()
+            MacTest.expect(brd_lex_row_spans_ready(doc, 10),
+                           "first band scanned")
+            MacTest.expect(brd_lex_row_spans_ready(doc, 40),
+                           "first band scanned to the viewport end")
+
+            second.debugSetCaretCell(row: 2010, cell: 0)
+            var ticks = 0
+            while !brd_lex_row_spans_ready(doc, 2010) && ticks < 400 {
+                second.debugTimerTick()
+                ticks += 1
+            }
+            MacTest.expect(brd_lex_row_spans_ready(doc, 2010),
+                           "second band scanned")
+
+            let band = first.debugViewport().rows
+            for r in 0..<band {
+                MacTest.expect(brd_lex_row_spans_ready(doc, Int32(r)),
+                               "pinned band row \(r) survived the sweep")
+            }
+            MacTest.expect(!brd_lex_row_spans_ready(doc, 1024),
+                           "sweep row colliding with the pin was skipped")
+        }
+    }
+
+    private static func withSplit(_ lineCount: Int,
+                                  _ body: (EditView, EditView, MacSession)
+                                      -> Void) {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("bred4_split_\(UUID().uuidString)",
+                                    isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir,
+                                                 withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("fixture.ini")
+        var text = ""
+        for i in 0..<lineCount { text += "k\(i)=1\n" }
+        guard let data = text.data(using: .utf8),
+              (try? data.write(to: url)) != nil else {
+            MacTest.expect(false, "split fixture write")
+            return
+        }
+        guard let session = MacSession.open(path: url.path) else {
+            MacTest.expect(false, "split fixture open")
+            return
+        }
+        let frame = NSRect(x: 0, y: 0, width: 800, height: 600)
+        let first = EditView(frame: frame, session: session, fontSize: 13,
+                             lineNumbers: true, wordWrap: false)
+        first.attach(session: session)
+        let secondState = EditState(doc: session.doc!)
+        let second = EditView(frame: frame, session: session,
+                              state: secondState, fontSize: 13,
+                              lineNumbers: true, wordWrap: false)
+        second.pinOwner = 1
+        second.attach(session: session, state: secondState)
+        first.debugFocus(true)
+        first.debugResize(width: 800, height: 600)
+        second.debugFocus(true)
+        second.debugResize(width: 800, height: 600)
+        defer {
+            first.debugFocus(false)
+            first.stopTimers()
+            first.detachSession()
+            second.debugFocus(false)
+            second.stopTimers()
+            second.detachSession()
+            session.close()
+        }
+        body(first, second, session)
     }
 
     /* MARK: - Keys */

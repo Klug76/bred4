@@ -167,8 +167,14 @@ bool     brd_lex_row_spans_ready(const BrdDoc *doc, int row);
  * an in-line edit keeps its pre-edit generation until the scan confirms it. */
 uint32_t brd_lex_row_span_gen(const BrdDoc *doc, int row);
 /* Rows [first, last] are visible: the background scan must not evict their
- * stored spans. first > last clears the pin. */
+ * stored spans. first > last clears the pin. The legacy call acts as owner
+ * 0; with split, each pane pins its viewport under its own owner key, and
+ * a pinned row is dropped only when the scan publishes a row pinned by
+ * another owner. */
 void     brd_lex_pin_rows(BrdDoc *doc, int first, int last);
+void     brd_lex_pin_rows_for(BrdDoc *doc, uintptr_t owner, int first,
+                              int last);
+void     brd_lex_pin_clear(BrdDoc *doc, uintptr_t owner);
 /* Republish rows [first, last] that the scan already crossed but the row
  * store evicted (direct-mapped slots), up to max_rows. Runs the VM per row;
  * the platform calls it from the background tick, never from paint. */

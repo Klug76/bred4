@@ -133,6 +133,16 @@ viewport** и перепубликовывать его строки — то е
 
 ## 8. Статус
 
-Backlog, не запланировано. Следующая mac-задача — подсветка **sh** и
-**Swift** (см. handoff); split-пиннинг делать после неё, отдельным
-срезом, согласовав core-API с Windows-линией.
+**Core и macOS — сделаны 19.11.** Core: до 4 пин-диапазонов с owner-ключом
+(`BrdLexPin a_pins[]`, `brd_lex_pin_rows_for`/`brd_lex_pin_clear`; legacy
+`brd_lex_pin_rows` = owner 0), guard в `a_span_store_put`: пиннутая строка
+вытесняется только публикацией другой пиннутой. mac: `EditView.pinOwner`
+(первая панель 0, вторая 1), пин в `stepScans` больше не снимается по
+idle-тику (иначе защита второй панели исчезает между тиками), снимается в
+`detachSession`. Тесты: `pin_two_ranges_protect_both`,
+`pin_clear_restores_eviction` (core), `test_view_mac.testSplitPins`
+(две панели на одной сессии; проверено, что с общим owner тест падает).
+
+**Windows — остаётся.** Core-API готов (legacy-вызов совместим); Windows-линии
+нужно перейти на per-HWND owner и загасить scan/pin скрытой панели
+(`IsWindowVisible`-гейт при `SW_HIDE`) — разделы 4 и 6.3.
