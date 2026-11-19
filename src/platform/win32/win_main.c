@@ -1054,10 +1054,10 @@ static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
             syntax_apply(-1);
             break;
         case IDM_TOOLS_SETTINGS:
-            settings_flow(0);
+            settings_flow(WIN_SETTINGS_PAGE_APP);
             break;
         case IDM_TOOLS_SETTINGS_TYPE:
-            settings_flow(1);
+            settings_flow(WIN_SETTINGS_PAGE_TYPE);
             break;
         case IDM_HELP_ABOUT:
             about_flow();

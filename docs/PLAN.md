@@ -553,6 +553,13 @@ range-edit 33.36 → 1.39 мс, row-end caret 0.46 мс в установивш�
 ручная приёмка emoji — после визуальной приёмки; пока ключ правится в
 `settings.ini`.
 
+**Пункт Settings — СДЕЛАНО 2026-11-19** (вместе с ре-дизайном диалога,
+см. backlog «Settings dialog UI»): `renderer` — radio-строка
+Auto/Direct2D/Direct3D на вкладке General с пометкой «Takes effect
+after restart.»; apply только persist, смена бэкенда — после
+перезапуска. Гейт: Debug 52/52 + perf 3/3; живая приёмка диалога — за
+автором.
+
 **Приёмка emoji — 2026-11-19.** Живой запуск Debug: 🚀, ❤️, ZWJ-семейство
 цветные, сетка 2 клетки, клип по кластеру без наездов, Maximize
 (`ResizeBuffers`) переживается; лог `target=d3d` + `font slot 3: Segoe UI
@@ -772,10 +779,14 @@ Emoji` + `color: color glyph layers drawn`; закрытие по PID, `flo exit
   колонке (multi-line indent — пробелами, Shift+Tab удаляет таб или до
   `tab_size` пробелов); Auto — доминирующий отступ текущей и соседних строк
   (ничьи — табы); per-type `[indent] indent.<ext>@<syntax> = auto|spaces|tabs`.
-- Settings dialog UI (после E1): список разделов слишком широк для двух пунктов
+- ~~Settings dialog UI (после E1): список разделов слишком широк для двух пунктов
   (текст `Current type: ext @ Lang` обрезается), под списком много пустого места;
   пересмотреть раскладку — узкий список, эластичная ширина/высота, возможно
-  слияние страниц. Очередь — после v1.
+  слияние страниц~~ — СДЕЛАНО 2026-11-19 иначе: список слева заменён таб-стрипом
+  сверху, три вкладки (General/Editor/Current type), ≤5 опций на вкладке; тип и
+  язык — в подписи вкладки Current type, Font size — в Editor, добавлен пункт
+  Renderer (General, «Takes effect after restart»). Мокап —
+  `temp/settings_redesign/` (не коммитится).
 - ~~Переименование модели настроек `BrdMru`→`BrdPrefs`~~ — СДЕЛАНО 2026-11-05 иначе:
   агрегат разрезан. `BrdMru` теперь означает ровно recent-list (`mru.ini`),
   настройки — `win_prefs` (`settings.ini`), история поиска — `win_find_store`

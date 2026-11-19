@@ -3,11 +3,12 @@
 #include "win_log.h"
 #include "win_chrome.h"
 #include "dlg_ids.h"
+#include <commctrl.h>
 #include <string.h>
 #include <wchar.h>
 
 /* The dialog is modal and single-instance; the pages live as child
- * dialogs inside the placeholder frame. */
+ * dialogs on the tab control. */
 
 typedef struct {
     WinSettings *values;
@@ -19,7 +20,7 @@ typedef struct {
 } SettingsInit;
 
 typedef struct {
-    HWND pages[2];
+    HWND pages[3];
     WinSettings *values;
     const WinSettings *applied;
     WinDlgSettingsApply apply;
@@ -54,6 +55,22 @@ static int theme_radio_id(WinThemeMode mode)
     if (mode == WIN_THEME_MODE_LIGHT) return IDC_SETTINGS_THEME_LIGHT;
     if (mode == WIN_THEME_MODE_DARK) return IDC_SETTINGS_THEME_DARK;
     return IDC_SETTINGS_THEME_AUTO;
+}
+
+static int renderer_radio_id(WinRenderBackend backend)
+{
+    if (backend == WIN_RENDER_D2D) return IDC_SETTINGS_RENDERER_D2D;
+    if (backend == WIN_RENDER_D3D) return IDC_SETTINGS_RENDERER_D3D;
+    return IDC_SETTINGS_RENDERER_AUTO;
+}
+
+static WinRenderBackend renderer_from_page(HWND page)
+{
+    if (IsDlgButtonChecked(page, IDC_SETTINGS_RENDERER_D2D) == BST_CHECKED)
+        return WIN_RENDER_D2D;
+    if (IsDlgButtonChecked(page, IDC_SETTINGS_RENDERER_D3D) == BST_CHECKED)
+        return WIN_RENDER_D3D;
+    return WIN_RENDER_AUTO;
 }
 
 static void hl_lang_sync(HWND page)
@@ -187,35 +204,49 @@ static WinReloadOnActivate reload_from_page(HWND page)
 
 static void place_pages(HWND hdlg)
 {
-    HWND area = GetDlgItem(hdlg, IDC_SETTINGS_PAGE_AREA);
+    HWND tabs = GetDlgItem(hdlg, IDC_SETTINGS_TABS);
+    if (!tabs) return;
     RECT rc;
-    if (!area || !GetWindowRect(area, &rc)) return;
-    MapWindowPoints(HWND_DESKTOP, hdlg, (POINT *)&rc, 2);
-    int w = rc.right - rc.left;
-    int h = rc.bottom - rc.top;
-    for (int i = 0; i < 2; i++) {
+    GetClientRect(tabs, &rc);
+    TabCtrl_AdjustRect(tabs, FALSE, &rc);
+    MapWindowPoints(tabs, hdlg, (POINT *)&rc, 2);
+    for (int i = 0; i < 3; i++) {
         if (!s_dlg.pages[i]) continue;
-        SetWindowPos(s_dlg.pages[i], HWND_TOP, rc.left + 1, rc.top + 1,
-                     w - 2, h - 2, SWP_NOACTIVATE);
+        SetWindowPos(s_dlg.pages[i], HWND_TOP, rc.left, rc.top,
+                     rc.right - rc.left, rc.bottom - rc.top,
+                     SWP_NOACTIVATE);
     }
 }
 
 static void show_page(int idx)
 {
-    for (int i = 0; i < 2; i++) {
+    for (int i = 0; i < 3; i++) {
         if (s_dlg.pages[i])
             ShowWindow(s_dlg.pages[i], i == idx ? SW_SHOW : SW_HIDE);
     }
 }
 
-static void fill_sections(HWND hdlg, const WCHAR *type_label)
+static void tabs_fill(HWND hdlg, const WCHAR *type_label)
 {
-    HWND list = GetDlgItem(hdlg, IDC_SETTINGS_SECTIONS);
-    if (!list) return;
-    SendMessageW(list, LB_ADDSTRING, 0, (LPARAM)L"Application");
-    WCHAR item[64];
+    static const WCHAR *const names[WIN_SETTINGS_PAGE_TYPE] = {
+        L"General", L"Editor",
+    };
+    for (int i = 0; i < WIN_SETTINGS_PAGE_TYPE; i++) {
+        TCITEMW ti;
+        memset(&ti, 0, sizeof ti);
+        ti.mask = TCIF_TEXT;
+        ti.pszText = (WCHAR *)names[i];
+        SendDlgItemMessageW(hdlg, IDC_SETTINGS_TABS, TCM_INSERTITEMW,
+                            (WPARAM)i, (LPARAM)&ti);
+    }
+    WCHAR item[96];
     swprintf(item, ARRAYSIZE(item), L"Current type: %ls", type_label);
-    SendMessageW(list, LB_ADDSTRING, 0, (LPARAM)item);
+    TCITEMW ti;
+    memset(&ti, 0, sizeof ti);
+    ti.mask = TCIF_TEXT;
+    ti.pszText = item;
+    SendDlgItemMessageW(hdlg, IDC_SETTINGS_TABS, TCM_INSERTITEMW,
+                        (WPARAM)WIN_SETTINGS_PAGE_TYPE, (LPARAM)&ti);
 }
 
 static void collect_indent_controls(HWND page, WinSettings *values,
@@ -242,25 +273,30 @@ static void collect_indent_controls(HWND page, WinSettings *values,
 static bool settings_collect_into(WinSettings *values)
 {
     if (!values) return false;
-    if (s_dlg.pages[0]) {
-        values->reload_on_activate = reload_from_page(s_dlg.pages[0]);
+    if (s_dlg.pages[WIN_SETTINGS_PAGE_APP]) {
+        HWND app = s_dlg.pages[WIN_SETTINGS_PAGE_APP];
+        values->reload_on_activate = reload_from_page(app);
+        values->system_file_dialogs =
+            IsDlgButtonChecked(app, IDC_SETTINGS_SYS_DIALOGS)
+                == BST_CHECKED;
+        values->theme = (uint8_t)theme_radio_mode(app);
+        values->renderer = (uint8_t)renderer_from_page(app);
+    }
+    if (s_dlg.pages[WIN_SETTINGS_PAGE_EDITOR]) {
+        HWND editor = s_dlg.pages[WIN_SETTINGS_PAGE_EDITOR];
         values->show_line_numbers =
-            IsDlgButtonChecked(s_dlg.pages[0], IDC_SETTINGS_LINE_NUMBERS)
+            IsDlgButtonChecked(editor, IDC_SETTINGS_LINE_NUMBERS)
                 == BST_CHECKED;
         values->find_avoid_occlusion =
-            IsDlgButtonChecked(s_dlg.pages[0], IDC_SETTINGS_FIND_AVOID)
+            IsDlgButtonChecked(editor, IDC_SETTINGS_FIND_AVOID)
                 == BST_CHECKED;
         values->highlight_brackets =
-            IsDlgButtonChecked(s_dlg.pages[0], IDC_SETTINGS_BRACKETS)
+            IsDlgButtonChecked(editor, IDC_SETTINGS_BRACKETS)
                 == BST_CHECKED;
         values->syntax_highlight =
-            IsDlgButtonChecked(s_dlg.pages[0], IDC_SETTINGS_SYNTAX)
+            IsDlgButtonChecked(editor, IDC_SETTINGS_SYNTAX)
                 == BST_CHECKED;
-        values->theme = (uint8_t)theme_radio_mode(s_dlg.pages[0]);
-        values->system_file_dialogs =
-            IsDlgButtonChecked(s_dlg.pages[0], IDC_SETTINGS_SYS_DIALOGS)
-                == BST_CHECKED;
-        HWND font = GetDlgItem(s_dlg.pages[0], IDC_SETTINGS_FONT_SIZE);
+        HWND font = GetDlgItem(editor, IDC_SETTINGS_FONT_SIZE);
         LRESULT fsel = font
             ? SendMessageW(font, CB_GETCURSEL, 0, 0) : CB_ERR;
         values->font_pt = fsel != CB_ERR
@@ -268,11 +304,12 @@ static bool settings_collect_into(WinSettings *values)
             : WIN_FONT_PT_DEFAULT;
         values->font_pt = win_font_pt_or_default(values->font_pt);
     }
-    if (s_dlg.pages[1] && s_dlg.type_ext[0]) {
-        int mode = hl_radio_mode(s_dlg.pages[1]);
+    if (s_dlg.pages[WIN_SETTINGS_PAGE_TYPE] && s_dlg.type_ext[0]) {
+        HWND type = s_dlg.pages[WIN_SETTINGS_PAGE_TYPE];
+        int mode = hl_radio_mode(type);
         int lang = -1;
         if (mode == WIN_HL_ON) {
-            HWND combo = GetDlgItem(s_dlg.pages[1], IDC_SETTINGS_HL_LANG);
+            HWND combo = GetDlgItem(type, IDC_SETTINGS_HL_LANG);
             LRESULT sel = combo
                 ? SendMessageW(combo, CB_GETCURSEL, 0, 0) : CB_ERR;
             if (sel != CB_ERR)
@@ -286,35 +323,33 @@ static bool settings_collect_into(WinSettings *values)
             win_prefs_set_type_syntax(values, s_dlg.type_ext,
                                       s_dlg.type_syntax, mode, lang);
     }
-    if (s_dlg.pages[1] && s_dlg.type_ext[0]) {
+    if (s_dlg.pages[WIN_SETTINGS_PAGE_TYPE] && s_dlg.type_ext[0]) {
+        HWND type = s_dlg.pages[WIN_SETTINGS_PAGE_TYPE];
         const WinTypeSyntax *cur = win_prefs_type_for(
             values, s_dlg.type_ext, s_dlg.type_syntax);
-        HWND errors = GetDlgItem(s_dlg.pages[1], IDC_SETTINGS_DIAG_ERRORS);
+        HWND errors = GetDlgItem(type, IDC_SETTINGS_DIAG_ERRORS);
         if (errors) {
             int have = cur ? cur->diag : WIN_DIAG_DEFAULT;
-            int want = IsDlgButtonChecked(s_dlg.pages[1],
-                                          IDC_SETTINGS_DIAG_ERRORS)
+            int want = IsDlgButtonChecked(type, IDC_SETTINGS_DIAG_ERRORS)
                            == BST_CHECKED ? WIN_DIAG_DEFAULT : WIN_DIAG_OFF;
             if (want != have)
                 win_prefs_set_diag_syntax(values, s_dlg.type_ext,
                                           s_dlg.type_syntax, want);
         }
-        HWND tips = GetDlgItem(s_dlg.pages[1], IDC_SETTINGS_DIAG_TOOLTIPS);
+        HWND tips = GetDlgItem(type, IDC_SETTINGS_DIAG_TOOLTIPS);
         if (tips && IsWindowEnabled(tips)) {
             cur = win_prefs_type_for(values, s_dlg.type_ext,
                                      s_dlg.type_syntax);
             int have = cur ? cur->diag_tip : WIN_DIAG_DEFAULT;
-            int want = IsDlgButtonChecked(s_dlg.pages[1],
-                                          IDC_SETTINGS_DIAG_TOOLTIPS)
+            int want = IsDlgButtonChecked(type, IDC_SETTINGS_DIAG_TOOLTIPS)
                            == BST_CHECKED ? WIN_DIAG_DEFAULT : WIN_DIAG_OFF;
             if (want != have)
                 win_prefs_set_diag_tip_syntax(values, s_dlg.type_ext,
                                               s_dlg.type_syntax, want);
         }
-    }
-    if (s_dlg.pages[1] && s_dlg.type_ext[0])
-        collect_indent_controls(s_dlg.pages[1], values, s_dlg.type_ext,
+        collect_indent_controls(type, values, s_dlg.type_ext,
                                 s_dlg.type_syntax);
+    }
     return true;
 }
 
@@ -360,11 +395,13 @@ static INT_PTR CALLBACK settings_proc(HWND hdlg, UINT msg, WPARAM wp,
         s_dlg.ready = false;
 
         HINSTANCE inst = (HINSTANCE)GetWindowLongPtrW(hdlg, GWLP_HINSTANCE);
-        s_dlg.pages[0] = CreateDialogParamW(inst,
+        s_dlg.pages[WIN_SETTINGS_PAGE_APP] = CreateDialogParamW(inst,
             MAKEINTRESOURCEW(IDD_SETTINGS_APP), hdlg, page_proc, 0);
-        s_dlg.pages[1] = CreateDialogParamW(inst,
+        s_dlg.pages[WIN_SETTINGS_PAGE_EDITOR] = CreateDialogParamW(inst,
+            MAKEINTRESOURCEW(IDD_SETTINGS_EDITOR), hdlg, page_proc, 0);
+        s_dlg.pages[WIN_SETTINGS_PAGE_TYPE] = CreateDialogParamW(inst,
             MAKEINTRESOURCEW(IDD_SETTINGS_TYPE), hdlg, page_proc, 0);
-        for (int i = 0; i < 2; i++) {
+        for (int i = 0; i < 3; i++) {
             if (!s_dlg.pages[i]) {
                 win_log(WIN_LOG_ERROR, "settings: page %d create failed", i);
                 continue;
@@ -375,35 +412,42 @@ static INT_PTR CALLBACK settings_proc(HWND hdlg, UINT msg, WPARAM wp,
 
         const WCHAR *type_label =
             init->type && init->type->label ? init->type->label : L".txt";
-        if (s_dlg.pages[0]) {
-            CheckRadioButton(s_dlg.pages[0], IDC_SETTINGS_RELOAD_AUTO,
+        HWND app = s_dlg.pages[WIN_SETTINGS_PAGE_APP];
+        if (app) {
+            CheckRadioButton(app, IDC_SETTINGS_RELOAD_AUTO,
                              IDC_SETTINGS_RELOAD_TOAST,
                              reload_radio_id(
                                  init->values->reload_on_activate));
-            CheckDlgButton(s_dlg.pages[0], IDC_SETTINGS_LINE_NUMBERS,
-                           init->values->show_line_numbers
+            CheckDlgButton(app, IDC_SETTINGS_SYS_DIALOGS,
+                           init->values->system_file_dialogs
                                ? BST_CHECKED : BST_UNCHECKED);
-            CheckDlgButton(s_dlg.pages[0], IDC_SETTINGS_FIND_AVOID,
-                           init->values->find_avoid_occlusion
-                               ? BST_CHECKED : BST_UNCHECKED);
-            CheckDlgButton(s_dlg.pages[0], IDC_SETTINGS_BRACKETS,
-                           init->values->highlight_brackets
-                               ? BST_CHECKED : BST_UNCHECKED);
-            CheckDlgButton(s_dlg.pages[0], IDC_SETTINGS_SYNTAX,
-                           init->values->syntax_highlight
-                               ? BST_CHECKED : BST_UNCHECKED);
-            CheckRadioButton(s_dlg.pages[0], IDC_SETTINGS_THEME_AUTO,
+            CheckRadioButton(app, IDC_SETTINGS_THEME_AUTO,
                              IDC_SETTINGS_THEME_DARK,
                              theme_radio_id((WinThemeMode)
                                             init->values->theme));
-            CheckDlgButton(s_dlg.pages[0], IDC_SETTINGS_SYS_DIALOGS,
-                           init->values->system_file_dialogs
-                               ? BST_CHECKED : BST_UNCHECKED);
-            font_combo_fill(s_dlg.pages[0], init->values->font_pt);
+            CheckRadioButton(app, IDC_SETTINGS_RENDERER_AUTO,
+                             IDC_SETTINGS_RENDERER_D3D,
+                             renderer_radio_id(
+                                 (WinRenderBackend)init->values->renderer));
         }
-        if (s_dlg.pages[1]) {
-            SetDlgItemTextW(s_dlg.pages[1], IDC_SETTINGS_TYPE_LABEL,
-                            type_label);
+        HWND editor = s_dlg.pages[WIN_SETTINGS_PAGE_EDITOR];
+        if (editor) {
+            CheckDlgButton(editor, IDC_SETTINGS_LINE_NUMBERS,
+                           init->values->show_line_numbers
+                               ? BST_CHECKED : BST_UNCHECKED);
+            CheckDlgButton(editor, IDC_SETTINGS_FIND_AVOID,
+                           init->values->find_avoid_occlusion
+                               ? BST_CHECKED : BST_UNCHECKED);
+            CheckDlgButton(editor, IDC_SETTINGS_BRACKETS,
+                           init->values->highlight_brackets
+                               ? BST_CHECKED : BST_UNCHECKED);
+            CheckDlgButton(editor, IDC_SETTINGS_SYNTAX,
+                           init->values->syntax_highlight
+                               ? BST_CHECKED : BST_UNCHECKED);
+            font_combo_fill(editor, init->values->font_pt);
+        }
+        HWND type = s_dlg.pages[WIN_SETTINGS_PAGE_TYPE];
+        if (type) {
             s_dlg.type_ext[0] = 0;
             s_dlg.type_syntax[0] = 0;
             if (init->type && init->type->ext) {
@@ -419,61 +463,67 @@ static INT_PTR CALLBACK settings_proc(HWND hdlg, UINT msg, WPARAM wp,
             const WinTypeSyntax *t = win_prefs_type_for(
                 init->values, s_dlg.type_ext, s_dlg.type_syntax);
             int mode = t ? (int)t->mode : WIN_HL_AUTO;
-            CheckRadioButton(s_dlg.pages[1], IDC_SETTINGS_HL_AUTO,
+            CheckRadioButton(type, IDC_SETTINGS_HL_AUTO,
                              IDC_SETTINGS_HL_OFF,
                              mode == WIN_HL_OFF ? IDC_SETTINGS_HL_OFF
                              : mode == WIN_HL_ON ? IDC_SETTINGS_HL_ON
                                                  : IDC_SETTINGS_HL_AUTO);
-            hl_lang_fill(s_dlg.pages[1],
-                         t && t->lang > 0 ? (BrdLang)t->lang
-                                          : BRD_LANG_NONE);
-            hl_lang_sync(s_dlg.pages[1]);
+            hl_lang_fill(type, t && t->lang > 0 ? (BrdLang)t->lang
+                                                : BRD_LANG_NONE);
+            hl_lang_sync(type);
             int diag = t ? t->diag : WIN_DIAG_DEFAULT;
             int diag_tip = t ? t->diag_tip : WIN_DIAG_DEFAULT;
-            CheckDlgButton(s_dlg.pages[1], IDC_SETTINGS_DIAG_ERRORS,
+            CheckDlgButton(type, IDC_SETTINGS_DIAG_ERRORS,
                            diag == WIN_DIAG_OFF ? BST_UNCHECKED
                                                 : BST_CHECKED);
-            CheckDlgButton(s_dlg.pages[1], IDC_SETTINGS_DIAG_TOOLTIPS,
+            CheckDlgButton(type, IDC_SETTINGS_DIAG_TOOLTIPS,
                            diag_tip == WIN_DIAG_OFF ? BST_UNCHECKED
                                                     : BST_CHECKED);
-            diag_sync(s_dlg.pages[1]);
+            diag_sync(type);
             BrdIndentPrefs indent;
             win_prefs_indent_for_ext_ex(init->values, s_dlg.type_ext,
                                         s_dlg.type_syntax, &indent);
-            tab_combo_fill(s_dlg.pages[1], indent.tab_size);
-            indent_mode_combo_fill(s_dlg.pages[1], indent.mode);
-            CheckDlgButton(s_dlg.pages[1], IDC_SETTINGS_VSPACE_TYPE,
+            tab_combo_fill(type, indent.tab_size);
+            indent_mode_combo_fill(type, indent.mode);
+            CheckDlgButton(type, IDC_SETTINGS_VSPACE_TYPE,
                            indent.vspace ? BST_CHECKED : BST_UNCHECKED);
         }
-        fill_sections(hdlg, type_label);
+        tabs_fill(hdlg, type_label);
         place_pages(hdlg);
-        int page = init->initial_page == WIN_SETTINGS_PAGE_TYPE ? 1 : 0;
-        SendDlgItemMessageW(hdlg, IDC_SETTINGS_SECTIONS, LB_SETCURSEL,
+        int page = (int)init->initial_page;
+        if (page < 0 || page > WIN_SETTINGS_PAGE_TYPE) page = 0;
+        SendDlgItemMessageW(hdlg, IDC_SETTINGS_TABS, TCM_SETCURSEL,
                             (WPARAM)page, 0);
         show_page(page);
         s_dlg.ready = true;
         win_chrome_theme_window(hdlg);
         settings_update_apply(hdlg);
-        SetFocus(GetDlgItem(hdlg, IDC_SETTINGS_SECTIONS));
+        SetFocus(GetDlgItem(hdlg, IDC_SETTINGS_TABS));
+        return FALSE;
+    }
+
+    case WM_NOTIFY: {
+        LPNMHDR nm = (LPNMHDR)lp;
+        if (nm && nm->idFrom == IDC_SETTINGS_TABS
+            && nm->code == TCN_SELCHANGE) {
+            int sel = (int)SendDlgItemMessageW(hdlg, IDC_SETTINGS_TABS,
+                                               TCM_GETCURSEL, 0, 0);
+            if (sel >= 0 && sel <= WIN_SETTINGS_PAGE_TYPE) show_page(sel);
+            return TRUE;
+        }
         return FALSE;
     }
 
     case WM_COMMAND: {
         int id = LOWORD(wp);
         int code = HIWORD(wp);
-        if (id == IDC_SETTINGS_SECTIONS && code == LBN_SELCHANGE) {
-            int sel = (int)SendDlgItemMessageW(hdlg, IDC_SETTINGS_SECTIONS,
-                                               LB_GETCURSEL, 0, 0);
-            if (sel >= 0 && sel < 2) show_page(sel);
-            return TRUE;
-        }
         if (code == BN_CLICKED && id >= IDC_SETTINGS_HL_AUTO
             && id <= IDC_SETTINGS_HL_OFF) {
-            hl_lang_sync(s_dlg.pages[1]);
+            hl_lang_sync(s_dlg.pages[WIN_SETTINGS_PAGE_TYPE]);
             return TRUE;
         }
         if (code == BN_CLICKED && id == IDC_SETTINGS_DIAG_ERRORS) {
-            diag_sync(s_dlg.pages[1]);
+            diag_sync(s_dlg.pages[WIN_SETTINGS_PAGE_TYPE]);
             return TRUE;
         }
         if (id == IDC_SETTINGS_APPLY) {
