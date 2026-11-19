@@ -1,0 +1,62 @@
+name: macOS release
+
+# Tag-triggered .app packaging. Branch pushes stay on the manual
+# macos-core workflow: this one fires only for version tags (or a manual
+# run), so it does not add jobs to the macOS runner queue.
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Bundle version (X.Y.Z)
+        required: false
+        default: 0.0.0-dev
+
+permissions:
+  contents: read
+
+jobs:
+  bundle:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Resolve version
+        id: version
+        run: |
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+          else
+            echo "version=${{ inputs.version }}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Host
+        run: uname -m; sysctl -n hw.pagesize
+
+      - name: Configure
+        run: >
+          cmake -G Ninja -S . -B build -DCMAKE_BUILD_TYPE=Release
+          -DBRED4_APP_VERSION="${{ steps.version.outputs.version }}"
+          -DBRED4_APP_BUILD="${{ github.run_number }}"
+
+      - name: Build
+        run: cmake --build build --parallel
+
+      - name: Test (perf excluded)
+        run: ctest --test-dir build -LE perf --output-on-failure --no-tests=error
+
+      - name: Package
+        run: >
+          ditto -c -k --sequesterRsrc --keepParent build/bred4.app
+          "bred4-${{ steps.version.outputs.version }}-macos.zip"
+
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: bred4-${{ steps.version.outputs.version }}-macos
+          path: bred4-${{ steps.version.outputs.version }}-macos.zip
+          if-no-files-found: error

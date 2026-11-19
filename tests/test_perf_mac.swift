@@ -1,0 +1,254 @@
+import Bred4Core
+import AppKit
+import CoreGraphics
+import Foundation
+
+/* Perf gates for the mac layer (M9.8): offscreen paint and a hidden
+ * EditView, no windows, no desktop focus, no system clipboard. Budgets
+ * are asserted only under BRED4_STRICT_TIMING=1 (mac_perf.swift); the
+ * blocking gate prints the baseline. */
+@main
+struct TestPerfMac {
+    static func main() {
+        guard let mega = asset("sample_minified.js"),
+              let lang = asset("sample_lang.json") else {
+            print("perf assets not found, skipping")
+            MacTest.finish()
+        }
+        testRenderHScroll(mega)
+        testRenderVScroll(lang)
+        testTypingMegaLine(mega)
+        testPasteUndo(lang)
+        testLexScan(mega)
+        MacTest.finish()
+    }
+
+    private static func asset(_ name: String) -> String? {
+        for prefix in ["assets/", "../assets/", "../../assets/", "../../../assets/"] {
+            let path = prefix + name
+            if FileManager.default.fileExists(atPath: path) { return path }
+        }
+        return nil
+    }
+
+    private static func key(_ scalar: Int) -> String {
+        guard let scalar = UnicodeScalar(scalar) else { return "" }
+        return String(Character(scalar))
+    }
+
+    private static func makeContext(width: Int, height: Int) -> CGContext? {
+        CGContext(data: nil, width: width, height: height,
+                  bitsPerComponent: 8, bytesPerRow: 0,
+                  space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+    }
+
+    private final class DocFixture {
+        let file: UnsafeMutablePointer<BrdFile>
+        let pool: OpaquePointer
+        let doc: UnsafeMutablePointer<BrdDoc>
+
+        init?(path: String) {
+            guard let data = FileManager.default.contents(atPath: path),
+                  !data.isEmpty else { return nil }
+            let buffer = malloc(data.count)!
+            data.copyBytes(to: buffer.assumingMemoryBound(to: UInt8.self),
+                           count: data.count)
+            guard let file = brd_file_from_mem(
+                buffer.assumingMemoryBound(to: UInt8.self), data.count) else {
+                return nil
+            }
+            guard let pool = flo_pool_create(64, posix_vmem_ops()) else {
+                brd_file_close(file)
+                return nil
+            }
+            guard let doc = brd_doc_from_file(file, pool) else {
+                brd_file_close(file)
+                flo_pool_destroy(pool)
+                return nil
+            }
+            brd_cells_max_prime(doc)
+            self.file = file
+            self.pool = pool
+            self.doc = doc
+        }
+
+        deinit {
+            brd_doc_close(doc)
+            brd_file_close(file)
+            flo_pool_destroy(pool)
+        }
+    }
+
+    private static func paintRows(doc: UnsafeMutablePointer<BrdDoc>,
+                                  firstRow: Int, rows count: Int,
+                                  firstCell: UInt32, span: UInt32,
+                                  ctx: CGContext, metrics: GridMetrics) {
+        var rows: [PaintRow] = []
+        let last = min(firstRow + count, Int(doc.pointee.line_count))
+        for r in firstRow..<last {
+            guard let data = RowSource.fetch(doc: doc, row: r,
+                                             firstCell: firstCell,
+                                             spanCells: span) else { continue }
+            rows.append(PaintRow(screenRow: r - firstRow, line: r,
+                                 isLineStart: true, endCell: 0, data: data))
+        }
+        RowPainter.draw(ctx: ctx, metrics: metrics, hScroll: 0, rows: rows,
+                        theme: RowPainter.Theme(),
+                        viewPxW: CGFloat(ctx.width), viewPxH: CGFloat(ctx.height))
+    }
+
+    /* Mega-line h-scroll: the Win32 perf sweep on sample_minified.js. */
+    private static func testRenderHScroll(_ path: String) {
+        guard let fixture = DocFixture(path: path),
+              let ctx = makeContext(width: 1920, height: 1280) else {
+            MacTest.expect(false, "perf render fixture")
+            return
+        }
+        let metrics = GridMetrics.make(size: 13, scale: 2)
+        let span = UInt32(1920.0 / metrics.cellW) + 2
+        var times: [Double] = []
+        for step in 0..<16 {
+            let offset = UInt32(step) * 100_000
+            let (_, ms) = MacPerf.measure {
+                paintRows(doc: fixture.doc, firstRow: 0, rows: 40,
+                          firstCell: offset, span: span,
+                          ctx: ctx, metrics: metrics)
+            }
+            times.append(ms)
+        }
+        MacPerf.check("render_hscroll median", MacPerf.median(times), under: 100)
+        MacPerf.check("render_hscroll worst", times.max() ?? .infinity,
+                      under: 250)
+        print(String(format: "perf render_hscroll: %d frames, 2.35 MB line",
+                     16))
+    }
+
+    /* Multi-line v-scroll: fresh fetch+paint of a 40-row viewport. */
+    private static func testRenderVScroll(_ path: String) {
+        guard let fixture = DocFixture(path: path),
+              let ctx = makeContext(width: 1920, height: 1280) else {
+            MacTest.expect(false, "perf vscroll fixture")
+            return
+        }
+        let metrics = GridMetrics.make(size: 13, scale: 2)
+        let span = UInt32(1920.0 / metrics.cellW) + 2
+        var times: [Double] = []
+        for start in [0, 500, 1000, 1500, 2000, 2500] {
+            let (_, ms) = MacPerf.measure {
+                paintRows(doc: fixture.doc, firstRow: start, rows: 40,
+                          firstCell: 0, span: span,
+                          ctx: ctx, metrics: metrics)
+            }
+            times.append(ms)
+        }
+        MacPerf.check("render_vscroll median", MacPerf.median(times), under: 100)
+        MacPerf.check("render_vscroll worst", times.max() ?? .infinity,
+                      under: 300)
+    }
+
+    private static func withView(_ path: String,
+                                 _ body: (EditView, MacSession) -> Void) {
+        guard let session = MacSession.open(path: path) else {
+            MacTest.expect(false, "perf session open")
+            return
+        }
+        let view = EditView(frame: NSRect(x: 0, y: 0, width: 960, height: 640),
+                            session: session, fontSize: 13,
+                            lineNumbers: true, wordWrap: false)
+        view.attach(session: session)
+        view.debugFocus(true)
+        view.debugResize(width: 960, height: 640)
+        defer {
+            view.debugFocus(false)
+            view.stopTimers()
+            view.detachSession()
+            session.close()
+        }
+        body(view, session)
+    }
+
+    private static func testTypingMegaLine(_ path: String) {
+        withView(path) { view, session in
+            guard let doc = session.doc else {
+                MacTest.expect(false, "perf typing doc")
+                return
+            }
+            let original = brd_doc_line_len(doc, 0)
+            var times: [Double] = []
+            for _ in 0..<120 {
+                let (_, ms) = MacPerf.measure { view.debugType("a") }
+                times.append(ms)
+            }
+            MacPerf.check("typing median", MacPerf.median(times), under: 30)
+            MacPerf.check("typing worst", times.max() ?? .infinity, under: 150)
+
+            view.debugKey(characters: key(NSHomeFunctionKey), keyCode: 115)
+            var moves: [Double] = []
+            let right = key(NSRightArrowFunctionKey)
+            for _ in 0..<200 {
+                let (_, ms) = MacPerf.measure {
+                    view.debugKey(characters: right, keyCode: 124)
+                }
+                moves.append(ms)
+            }
+            MacPerf.check("caret_move median", MacPerf.median(moves), under: 10)
+
+            let (_, undoMs) = MacPerf.measure {
+                view.debugKey(characters: "z", keyCode: 6, command: true)
+            }
+            MacPerf.check("typing_undo", undoMs, under: 300)
+            MacTest.expectEq(brd_doc_line_len(doc, 0), original,
+                             "typing undo restores the line")
+        }
+    }
+
+    private static func testPasteUndo(_ path: String) {
+        withView(path) { view, session in
+            guard let doc = session.doc else {
+                MacTest.expect(false, "perf paste doc")
+                return
+            }
+            let originalRows = doc.pointee.line_count
+            let line = String(repeating: "x", count: 120) + "\n"
+            let block = String(repeating: line, count: 512)
+            let (_, pasteMs) = MacPerf.measure {
+                view.debugPaste(block)
+            }
+            MacPerf.check("paste_64k", pasteMs, under: 150)
+            let (_, undoMs) = MacPerf.measure {
+                view.debugKey(characters: "z", keyCode: 6, command: true)
+            }
+            MacPerf.check("paste_undo", undoMs, under: 300)
+            MacTest.expectEq(doc.pointee.line_count, originalRows,
+                             "paste undo restores the row count")
+        }
+    }
+
+    /* Full JS lex scan through the production chunked driver. */
+    private static func testLexScan(_ path: String) {
+        withView(path) { view, session in
+            guard let doc = session.doc else {
+                MacTest.expect(false, "perf lex doc")
+                return
+            }
+            var ticks = 0
+            let (_, ms) = MacPerf.measure {
+                while brd_lex_scan_pending(doc) && ticks < 2000 {
+                    view.debugAdvanceMs(15)
+                    ticks += 1
+                }
+            }
+            MacTest.expect(!brd_lex_scan_pending(doc),
+                           "lex scan completes")
+            MacTest.expect(brd_lex_valid_to(doc) > 0, "lex publishes rows")
+            let attrs = try? FileManager.default.attributesOfItem(atPath: path)
+            let bytes = (attrs?[.size] as? NSNumber)?.intValue ?? 0
+            let mb = Double(bytes) / 1_048_576
+            let rate = ms > 0 ? mb / (ms / 1000) : 0
+            print(String(format: "perf lex_scan: %.2f ms, %d ticks, %.1f MB/s",
+                         ms, ticks, rate))
+            MacPerf.check("lex_scan", ms, under: 3000)
+        }
+    }
+}

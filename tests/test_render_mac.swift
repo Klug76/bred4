@@ -102,7 +102,8 @@ struct TestRenderMac {
         let longLen = 8500
         for i in 0..<longLen {
             let ch = UInt32(UInt8(97 + (i % 26)))
-            assert(brd_doc_insert_cp(doc, 0, Int32(i), ch, &ei, &nr, &nc))
+            let inserted = brd_doc_insert_cp(doc, 0, Int32(i), ch, &ei, &nr, &nc)
+            assert(inserted)
         }
 
         var whole: UInt32 = 0
