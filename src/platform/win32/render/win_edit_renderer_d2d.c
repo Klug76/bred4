@@ -356,9 +356,12 @@ static bool create_device_resources(EditRenderer *r)
 {
     RECT rc;
     GetClientRect(r->hwnd, &rc);
-    HRESULT hr = brd_d2d_create_hwnd_target(
-        r->d2d, r->hwnd, (UINT32)rc.right, (UINT32)rc.bottom, r->rp, &r->rt);
+    HRESULT hr = brd_d2d_create_target(
+        r->d2d, r->dw, r->hwnd, (UINT32)rc.right, (UINT32)rc.bottom, r->rp,
+        &r->rt);
     if (FAILED(hr)) return false;
+    win_log(WIN_LOG_INFO, "render: target=%s",
+            brd_d2d_target_color(r->rt) ? "d3d" : "d2d");
     if (!create_standard_brushes(r)) {
         release_device_resources(r);
         return false;

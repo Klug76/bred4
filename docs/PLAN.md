@@ -485,6 +485,22 @@ triple-quote и `meta.member.access` на `.upper()`); Debug-профиль 157 
 потеря устройства переживается; A/B-числа записаны в memo.md; на системах без D3D11 —
 автоматический откат на HwndRT.
 
+**Срез 1 — СДЕЛАНО 2026-11-19.** `BrdRenderTarget` в `win_d2d_wrap` —
+непрозрачный объект-цель (Hwnd/WIC/D3D), выбор бэкенда process-wide
+(`brd_render_set_backend`; default D2D для тестов, приложение просит AUTO
+после настроек). D3D11+DXGI flip + `ID2D1DeviceContext4` живут в том же
+C++ TU, который компилируется с Win10-дефинишенами
+(`_WIN32_WINNT=0x0A00`, `NTDDI_VERSION=NTDDI_WIN10_RS2`), интерфейсы —
+только runtime QI: на Win7/без DC4 — откат на HwndRT. Реализованы
+создание, resize (`ResizeBuffers`), present, классификация device-loss
+(`DXGI_ERROR_DEVICE_REMOVED/RESET`), PNG-путь сохранён (WIC-цель).
+Импорт-аудит: d2d1/DWrite/d3d11 (`D3D11CreateDevice`), без dxgi.dll и
+Win10-only экспортов. Тест `render.backend_targets_and_color_capability`
+(создание на дочернем окне, как у панелей; `BRED4_EXPECT_D3D=1` требует
+D3D-цель), `test.bat full` 52/52, `gate.bat` perf 3/3. Дальше — срез 2:
+`FONT_EMOJI` + `TranslateColorGlyphRun`/`DrawColorBitmapGlyphRun`/COLR с
+клипом по кластеру. План — `docs/notes/plan_m8_d3d_2026-11-19.md`.
+
 ## Backlog (после v1)
 
 - **Диагностика: этап 1 + UX-этап 2 + HTML/XML сделаны (2026-11-13/14).** Сделано:
