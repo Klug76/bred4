@@ -17,6 +17,7 @@ struct TestPerfMac {
         }
         testRenderHScroll(mega)
         testRenderVScroll(lang)
+        testMegaCaret(mega)
         testTypingMegaLine(mega)
         testPasteUndo(lang)
         testLexScan(mega)
@@ -166,6 +167,26 @@ struct TestPerfMac {
             session.close()
         }
         body(view, session)
+    }
+
+    /* A stale mega-line count must not send the caret to EOL: one step
+     * back from the placed cell would then snap from the line start on
+     * every key (the M9.8b finding). */
+    private static func testMegaCaret(_ path: String) {
+        withView(path) { view, _ in
+            var times: [Double] = []
+            let left = key(NSLeftArrowFunctionKey)
+            for cell in 0..<12 {
+                view.debugSetCaretCell(row: 0, cell: Int32(cell))
+                let (_, ms) = MacPerf.measure {
+                    view.debugKey(characters: left, keyCode: 123)
+                }
+                times.append(ms)
+            }
+            MacPerf.check("mega_caret median", MacPerf.median(times), under: 20)
+            MacPerf.check("mega_caret worst", times.max() ?? .infinity,
+                          under: 100)
+        }
     }
 
     private static func testTypingMegaLine(_ path: String) {

@@ -497,6 +497,65 @@ UTEST_F(GridFixture, cell_of_col_beyond_map_window)
     ASSERT_EQ(5003u, brd_grid_cell_of_col(utest_fixture->doc, 0, 5000));
 }
 
+UTEST_F(GridFixture, col_of_cell_mega_line_stays_bounded)
+{
+    /* 30 KB line, a tab at byte 100 (+3 cells): the goal-anchored window
+     * resolves cells without a whole-line cells walk. */
+    char buf[30001];
+    memset(buf, 'x', sizeof(buf) - 1);
+    buf[sizeof(buf) - 1] = 0;
+    buf[100] = '\t';
+    insert_line(utest_fixture->doc, buf);
+    BrdDoc *doc = utest_fixture->doc;
+
+    ASSERT_EQ(0u, brd_grid_col_of_cell(doc, 0, 0));
+
+    BrdGridWalkStats w0, w1;
+    brd_grid_debug_walk_stats(&w0);
+    ASSERT_EQ(5u, brd_grid_col_of_cell(doc, 0, 5));
+    ASSERT_EQ(20000u, brd_grid_col_of_cell(doc, 0, 20003));
+    brd_grid_debug_walk_stats(&w1);
+    ASSERT_EQ((uint64_t)0,
+              w1.line_cells_clusters - w0.line_cells_clusters);
+
+    /* Past the end: clamped once the count or the window proves it. */
+    ASSERT_EQ(30000u, brd_grid_col_of_cell(doc, 0, 30010));
+    ASSERT_EQ(30000u, brd_grid_col_of_cell(doc, 0, 40000));
+}
+
+UTEST_F(GridFixture, col_of_cell_stale_mega_line_refuses)
+{
+    /* 500 KB line; the end-of-line tab leaves the cell count stale and
+     * beyond the walk budget: the count must refuse, not walk the line. */
+    const uint32_t n = 500000;
+    char *buf = (char *)malloc(n + 1);
+    ASSERT_TRUE(buf != NULL);
+    memset(buf, 'x', n);
+    buf[n] = 0;
+    insert_line(utest_fixture->doc, buf);
+    free(buf);
+    BrdDoc *doc = utest_fixture->doc;
+
+    BrdEditInfo ei;
+    int nr, nc;
+    ASSERT_TRUE(brd_doc_insert_bytes(doc, 0, (int)n,
+                                     (const uint8_t *)"\t", 1,
+                                     &ei, &nr, &nc));
+    ASSERT_TRUE((brd_doc_line(doc, 0)->flags & BRD_LF_CELLS_STALE) != 0);
+
+    BrdGridWalkStats w0, w1;
+    brd_grid_debug_walk_stats(&w0);
+    /* The goal window lies past the line; with the count unknown the
+     * answer is "unresolved", not a silent line end. */
+    ASSERT_EQ(UINT32_MAX, brd_grid_col_of_cell(doc, 0, 1000000));
+    brd_grid_debug_walk_stats(&w1);
+    ASSERT_EQ((uint64_t)0,
+              w1.line_cells_clusters - w0.line_cells_clusters);
+
+    /* An in-line cell still resolves from the same stale line. */
+    ASSERT_EQ(5u, brd_grid_col_of_cell(doc, 0, 5));
+}
+
 UTEST_F(GridFixture, col_of_cell_lands_by_cell_center)
 {
     /* row 0: 你好a — bytes 0-2/3-5/6, cells 0-1/2-3/4 (len 7, cells 5) */
