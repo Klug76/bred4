@@ -1444,7 +1444,16 @@ int APIENTRY wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
     bool high_contrast = win_dark_high_contrast();
     win_session_init(&g_session);
     win_prefs_load();
-    brd_render_set_backend(BRD_RENDER_BACKEND_AUTO);
+    {
+        static const int backend[WIN_RENDER_AUTO + 1] = {
+            BRD_RENDER_BACKEND_D2D,
+            BRD_RENDER_BACKEND_D3D,
+            BRD_RENDER_BACKEND_AUTO,
+        };
+        uint8_t rb = win_prefs_get()->renderer;
+        brd_render_set_backend(rb <= WIN_RENDER_AUTO ? backend[rb]
+                                                     : BRD_RENDER_BACKEND_AUTO);
+    }
     win_ui_init(&g_ui, win_prefs_get(), system_dark, high_contrast);
     g_theme_stamp = g_ui.theme == WIN_THEME_SYSTEM ? win_theme_system_stamp()
                                                   : 0u;

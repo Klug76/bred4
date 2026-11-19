@@ -517,6 +517,17 @@ layers drawn`; на D2D — Symbol, `test.bat full` 52/52, `gate.bat` perf
 3/3. Срез 3: `[settings] renderer`, пункт Settings, A/B-замер, ручная
 приёмка emoji.
 
+**Срез 3 — частично 2026-11-19.** Ключ `[settings] renderer=auto|d2d|d3d`
+(`WinRenderBackend`, default Auto; `win_main` маппит его в
+`brd_render_set_backend` до создания окон), тест
+`PrefsFixture.RendererRoundTrip`. A/B на `sample_minified` (Debug,
+скрытое окно, draw + EndDraw/Present): wrap-скролл median 33.35 → 2.66 мс,
+range-edit 33.36 → 1.39 мс, row-end caret 0.46 мс в установившемся режиме
+(worst 2.15), thumb-drag worst 23.21 → 19.15 мс, холодный wrap-кадр
+314.9 → 257.4 мс. Пункт Settings (перезапуск приложения для смены) и
+ручная приёмка emoji — после визуальной приёмки; пока ключ правится в
+`settings.ini`.
+
 ## Backlog (после v1)
 
 - **Диагностика: этап 1 + UX-этап 2 + HTML/XML сделаны (2026-11-13/14).** Сделано:

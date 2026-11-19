@@ -582,6 +582,38 @@ UTEST_F(PrefsFixture, ThemeRoundTrip)
     ASSERT_EQ(WIN_THEME_MODE_DARK, (int)win_prefs_get()->theme);
 }
 
+UTEST_F(PrefsFixture, RendererRoundTrip)
+{
+    (void)utest_fixture;
+    ASSERT_FALSE(win_prefs_load());
+    ASSERT_EQ(WIN_RENDER_AUTO, (int)win_prefs_get()->renderer);
+
+    WinSettings v = {
+        .reload_on_activate = WIN_RELOAD_AUTO,
+        .show_line_numbers = true,
+        .highlight_brackets = true,
+        .syntax_highlight = true,
+        .renderer = WIN_RENDER_D2D,
+        .split_permille = WIN_SPLIT_PERMILLE_DEFAULT,
+    };
+    ASSERT_TRUE(win_prefs_set(&v));
+    ASSERT_TRUE(win_prefs_load());
+    ASSERT_EQ(WIN_RENDER_D2D, (int)win_prefs_get()->renderer);
+
+    WCHAR file[MAX_PATH];
+    prefs_file(utest_fixture->dir, file);
+    ASSERT_TRUE(write_text_file(file,
+        "version=1\n[settings]\nrenderer=d3d\n"));
+    ASSERT_TRUE(win_prefs_load());
+    ASSERT_EQ(WIN_RENDER_D3D, (int)win_prefs_get()->renderer);
+
+    /* An unknown value keeps the default. */
+    ASSERT_TRUE(write_text_file(file,
+        "version=1\n[settings]\nrenderer=gpu\n"));
+    ASSERT_TRUE(win_prefs_load());
+    ASSERT_EQ(WIN_RENDER_AUTO, (int)win_prefs_get()->renderer);
+}
+
 UTEST_F(PrefsFixture, ThemeLegacyBoolMigratesExplicit)
 {
     WCHAR file[MAX_PATH];
