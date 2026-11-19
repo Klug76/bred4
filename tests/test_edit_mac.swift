@@ -9,6 +9,7 @@ import Foundation
 struct TestEditMac {
     static func main() {
         testClusterSteps()
+        testEmojiFlagCaret()
         testVerticalGoal()
         testClickMapping()
         testMegaLineCellFallbacks()
@@ -85,6 +86,48 @@ struct TestEditMac {
         let bytes = brd_doc_line_bytes(doc, row)
         return String(decoding: UnsafeBufferPointer(start: bytes.ptr, count: Int(bytes.len)),
                       as: UTF8.self)
+    }
+
+    /* Left arrow must enter the position before a flag (the first RI is a
+     * cluster boundary) instead of bouncing back to the flag end. */
+    private static func testEmojiFlagCaret() {
+        withDoc("a🇯🇵 b") { doc in
+            let state = EditState(doc: doc)
+            state.setCaret(row: 0, col: 11, updateGoal: true)
+            state.move(.left, extend: false, visibleRows: 10)
+            MacTest.expectEq(state.view.caret_col, Int32(10),
+                             "left to the last char")
+            state.move(.left, extend: false, visibleRows: 10)
+            MacTest.expectEq(state.view.caret_col, Int32(9),
+                             "left to the space after the flag")
+            state.move(.left, extend: false, visibleRows: 10)
+            MacTest.expectEq(state.view.caret_col, Int32(1),
+                             "left enters before the flag")
+            state.move(.left, extend: false, visibleRows: 10)
+            MacTest.expectEq(state.view.caret_col, Int32(0),
+                             "left to the line start")
+        }
+
+        let line = "Line 06: Emoji: 🚀 🌟 🔥 💻 🐍 🇯🇵 🇨🇳 🇷🇺 🇺🇸 ✅ ❌ ⚠️"
+        withDoc(line) { doc in
+            let state = EditState(doc: doc)
+            state.setCaret(row: 0, col: brd_doc_line_len(doc, 0),
+                           updateGoal: true)
+            var previous = state.view.caret_col
+            var steps = 0
+            while previous > 0 && steps < 200 {
+                state.move(.left, extend: false, visibleRows: 10)
+                let now = state.view.caret_col
+                if now >= previous {
+                    MacTest.expect(false, "left stuck at byte \(previous)")
+                    break
+                }
+                previous = now
+                steps += 1
+            }
+            MacTest.expectEq(previous, Int32(0),
+                             "left reaches the emoji line start")
+        }
     }
 
     /* MARK: - Caret movement */

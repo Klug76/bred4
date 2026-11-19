@@ -278,6 +278,28 @@ UTEST_F(DocFixture, BackspaceRemovesMultibyteAtomically)
     ASSERT_EQ(8, (int)brd_doc_line_len(utest_fixture->doc, 0));
 }
 
+/* The first regional indicator of a flag joins left by class but still
+ * starts its own cluster: join_col must not skip it (left arrow used to
+ * bounce back to the flag end). */
+UTEST_F(DocFixture, JoinColKeepsFlagClusterBoundary)
+{
+    static const uint8_t text[] = {
+        'a', 0xF0, 0x9F, 0x87, 0xAF, 0xF0, 0x9F, 0x87, 0xB5, ' ', 'b'
+    };
+    BrdEditInfo ei;
+    int nr, nc;
+    ASSERT_TRUE(brd_doc_insert_bytes(utest_fixture->doc, 0, 0, text,
+                                     sizeof text, &ei, &nr, &nc));
+    BrdDoc *doc = utest_fixture->doc;
+    ASSERT_EQ(11u, brd_doc_line_len(doc, 0));
+
+    ASSERT_EQ(0u, brd_doc_join_col(doc, 0, 0));
+    ASSERT_EQ(1u, brd_doc_join_col(doc, 0, 1));  /* before the pair */
+    ASSERT_EQ(9u, brd_doc_join_col(doc, 0, 5));  /* between the two RIs */
+    ASSERT_EQ(9u, brd_doc_join_col(doc, 0, 9));  /* after the pair */
+    ASSERT_EQ(10u, brd_doc_join_col(doc, 0, 10));
+}
+
 UTEST_F(DocFixture, DeleteFwdRemovesFollowingChar)
 {
     int col = 0;
