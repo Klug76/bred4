@@ -1,28 +1,28 @@
 name: macOS core
 
-# The mac build links the portable core and the Win32 glyph-policy module.
-# Windows-only UI, docs and memo changes cannot affect it, so they are
-# skipped: the metered macOS runner queue stays short, and GitHub no longer
-# cancels jobs that wait too long for a runner.
+# Mac development currently runs on one machine with the local gate
+# (cmake --build + ctest -LE perf). Push-triggered CI is temporarily off;
+# use "Run workflow" from the Actions page when a remote run is needed.
+# To restore the path-filtered push/PR triggers, uncomment them below.
 on:
-  push:
-    branches: [ main ]
-    paths:
-      - 'src/platform/mac/**'
-      - 'src/core/**'
-      - 'src/platform/win32/render/win_edit_glyphs.*'
-      - 'tests/**'
-      - 'CMakeLists.txt'
-      - '.github/workflows/macos-core.yml'
-  pull_request:
-    paths:
-      - 'src/platform/mac/**'
-      - 'src/core/**'
-      - 'src/platform/win32/render/win_edit_glyphs.*'
-      - 'tests/**'
-      - 'CMakeLists.txt'
-      - '.github/workflows/macos-core.yml'
   workflow_dispatch:
+#  push:
+#    branches: [ main ]
+#    paths:
+#      - 'src/platform/mac/**'
+#      - 'src/core/**'
+#      - 'src/platform/win32/render/win_edit_glyphs.*'
+#      - 'tests/**'
+#      - 'CMakeLists.txt'
+#      - '.github/workflows/macos-core.yml'
+#  pull_request:
+#    paths:
+#      - 'src/platform/mac/**'
+#      - 'src/core/**'
+#      - 'src/platform/win32/render/win_edit_glyphs.*'
+#      - 'tests/**'
+#      - 'CMakeLists.txt'
+#      - '.github/workflows/macos-core.yml'
 
 jobs:
   core:
@@ -41,5 +41,5 @@ jobs:
       - name: Build
         run: cmake --build build --parallel
 
-      - name: Test (core, policy, glyph, mac view/monkey; perf excluded)
+      - name: Test (core, policy, mac view/monkey; perf excluded)
         run: ctest --test-dir build -LE perf --output-on-failure --no-tests=error
