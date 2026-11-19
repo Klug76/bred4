@@ -1721,12 +1721,14 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
 
     /* MARK: - Mouse */
 
-    private func pointCell(at local: NSPoint) -> (row: Int32, cell: Int32) {
+    private func pointCell(at local: NSPoint,
+                           clamped: Bool = true) -> (row: Int32, cell: Int32) {
         let scale = backingScale
-        let row = EditGeometry.row(pxY: local.y * scale, metrics: metrics)
+        let row = EditGeometry.row(pxY: local.y * scale, metrics: metrics,
+                                   clamped: clamped)
         let gutter = state.map { gutterWidth($0) } ?? 0
         let cell = EditGeometry.cell(pxX: local.x * scale, gutter: gutter,
-                                     metrics: metrics)
+                                     metrics: metrics, clamped: clamped)
         let hScroll = Int(state?.view.h_scroll ?? 0)
         let vScroll = Int(state?.view.v_scroll ?? 0)
         return (Int32(row + vScroll), Int32(cell + hScroll))
@@ -1776,7 +1778,7 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
 
     func performMouseDragged(at local: NSPoint) {
         guard let state = state else { return }
-        let p = pointCell(at: local)
+        let p = pointCell(at: local, clamped: false)
         let vp = viewport()
         let top = Int(state.view.v_scroll)
         let left = Int(state.view.h_scroll)
