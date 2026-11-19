@@ -27,6 +27,16 @@ void brd_doc_begin_group_pre(BrdDoc *doc, const BrdOpSelSnap *pre)
     brd_history_begin_group_pre(&doc->hist, pre);
 }
 void brd_doc_end_group(BrdDoc *doc)  { brd_history_end_group(&doc->hist); }
+
+int brd_doc_history_pos(const BrdDoc *doc)
+{
+    return doc ? doc->hist.pos : 0;
+}
+
+void brd_doc_discard_redo(BrdDoc *doc)
+{
+    if (doc) brd_history_discard_redo(doc->pool, &doc->hist);
+}
 void brd_doc_begin_group_range(BrdDoc *doc, int r0, int c0, int r1, int c1,
                                bool is_insert, const BrdOpSelSnap *pre)
 {

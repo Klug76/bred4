@@ -41,6 +41,8 @@ struct TestEditMac {
         testAxis()
         testComposition()
         testCompositionEdges()
+        testCompositionCancel()
+        testReplacementRange()
         testByteCoordinates()
         testWordDelete()
         MacTest.finish()
@@ -2363,6 +2365,94 @@ struct TestEditMac {
             MacTest.expect(state.cancelMarkedText(), "cancelMarkedText removes it")
             MacTest.expectEq(line(doc, 0), "abc", "cancelMarkedText restores text")
             MacTest.expect(!state.clearSelection(), "nothing selected after cancel")
+        }
+    }
+
+    /* Canceling a composition reverts the whole group: no net-zero undo
+     * entry, and text replaced by the marking (a stream selection) comes
+     * back with its selection. */
+    private static func testCompositionCancel() {
+        withDoc("abc") { doc in
+            let state = EditState(doc: doc)
+            MacTest.expect(state.selectAll(), "cancel fixture selection")
+            MacTest.expect(state.setMarkedText("か"),
+                           "composition over a selection")
+            MacTest.expectEq(line(doc, 0), "か",
+                             "marked text replaces the selection")
+            MacTest.expect(state.cancelMarkedText(), "cancel the composition")
+            MacTest.expectEq(line(doc, 0), "abc",
+                             "cancel restores the selected text")
+            MacTest.expect(state.view.has_selection,
+                           "cancel restores the selection")
+            MacTest.expect(!state.canUndo, "cancel leaves no undo entry")
+            MacTest.expect(!state.canRedo, "cancel leaves no redo entry")
+        }
+
+        withDoc("x") { doc in
+            let state = EditState(doc: doc)
+            state.setCaret(row: 0, col: 1, updateGoal: true)
+            MacTest.expect(state.insertText("a"), "prior edit")
+            state.sealUndo()
+            MacTest.expect(state.setMarkedText("b"),
+                           "composition after the prior edit")
+            MacTest.expect(state.cancelMarkedText(), "cancel keeps the prior edit")
+            MacTest.expectEq(line(doc, 0), "xa",
+                             "cancel restores the pre-composition text")
+            MacTest.expect(state.canUndo, "prior edit remains undoable")
+            MacTest.expect(!state.canRedo, "canceled composition is not redoable")
+            MacTest.expect(state.undo(), "undo the prior edit")
+            MacTest.expectEq(line(doc, 0), "x", "undo removes only the prior edit")
+            MacTest.expect(!state.canUndo, "no net-zero step hides below")
+        }
+    }
+
+    /* replacementRange outside a composition (autocorrect/dictation):
+     * one undo group for the delete and the insert. */
+    private static func testReplacementRange() {
+        withDoc("hello world") { doc in
+            let state = EditState(doc: doc)
+            MacTest.expect(state.replaceText(byteRange: NSRange(location: 6,
+                                                                length: 5),
+                                             with: "there"),
+                           "replacement range applies")
+            MacTest.expectEq(line(doc, 0), "hello there", "replacement text")
+            MacTest.expectEq(state.view.caret_col, Int32(11),
+                             "caret after the replacement")
+            MacTest.expect(state.undo(), "replacement undo")
+            MacTest.expectEq(line(doc, 0), "hello world",
+                             "undo restores the replaced range")
+            MacTest.expect(state.redo(), "replacement redo")
+            MacTest.expectEq(line(doc, 0), "hello there",
+                             "redo reapplies the replacement")
+        }
+
+        withDoc("aa\nbb\ncc") { doc in
+            let state = EditState(doc: doc)
+            MacTest.expect(state.replaceText(byteRange: NSRange(location: 1,
+                                                                length: 4),
+                                             with: "X"),
+                           "multiline replacement applies")
+            MacTest.expectEq(line(doc, 0), "aX", "multiline replacement row 0")
+            MacTest.expectEq(line(doc, 1), "cc", "multiline replacement row 1")
+            MacTest.expect(state.undo(), "multiline replacement undo")
+            MacTest.expectEq(line(doc, 0), "aa", "undo restores row 0")
+            MacTest.expectEq(line(doc, 1), "bb", "undo restores row 1")
+            MacTest.expectEq(line(doc, 2), "cc", "undo restores row 2")
+        }
+
+        withDoc("one two") { doc in
+            let state = EditState(doc: doc)
+            MacTest.expect(state.replaceText(byteRange: NSRange(location: 4,
+                                                                length: 3),
+                                             with: "a\nb"),
+                           "replacement with a newline applies")
+            MacTest.expectEq(line(doc, 0), "one a", "replacement line 0")
+            MacTest.expectEq(line(doc, 1), "b", "replacement line 1")
+            MacTest.expect(state.undo(), "newline replacement undo")
+            MacTest.expectEq(doc.pointee.line_count, 1,
+                             "undo merges the replacement lines")
+            MacTest.expectEq(line(doc, 0), "one two",
+                             "undo restores the single line")
         }
     }
 

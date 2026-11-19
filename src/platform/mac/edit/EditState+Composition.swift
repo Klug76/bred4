@@ -22,6 +22,7 @@ extension EditState {
         let startRow = view.has_selection ? view.sel_row0 : view.caret_row
         let startCol = view.has_selection ? view.sel_col0 : view.caret_col
         let base = byteOffset(row: startRow, col: 0)
+        compositionMark = brd_doc_history_pos(doc)
         openGroup()
         if view.has_selection {
             var del = BrdEditInfo()
@@ -69,14 +70,65 @@ extension EditState {
         seedTextAnchor(row: range.row0, byte: range.base)
     }
 
+    /* Canceling reverts the whole composition group: the marked text and
+     * any text the marking replaced (a stream selection) come back, and
+     * the group is dropped from history instead of leaving a net-zero
+     * undo entry (or a redoable canceled composition). */
     @discardableResult
     func cancelMarkedText() -> Bool {
         guard let range = markedText else { return false }
-        let changed = deleteMarkedRange(range)
+        let mark = compositionMark
         markedText = nil
         closeReplaceGroup()
+        if brd_doc_history_pos(doc) > mark && undo() {
+            brd_doc_discard_redo(doc)
+            refreshDirty()
+            seedTextAnchor(row: range.row0, byte: range.base)
+            return true
+        }
+        let changed = deleteMarkedRange(range)
+        refreshDirty()
         seedTextAnchor(row: range.row0, byte: range.base)
         return changed
+    }
+
+    /* NSTextInputClient replacementRange outside a composition
+     * (autocorrect, dictation): replace the byte range and insert the text
+     * as one undo group. The text goes through composeInsert because
+     * insertText's newline/Tab commands close the outer group. */
+    @discardableResult
+    func replaceText(byteRange range: NSRange, with text: String) -> Bool {
+        guard range.location != NSNotFound, range.location >= 0,
+              range.length >= 0 else { return insertText(text) }
+        let total = Int(brd_doc_text_bytes(doc))
+        let start = min(range.location, total)
+        let end = min(start + range.length, total)
+        guard start < end else {
+            if let pos = bytePosition(atByteOffset: start) {
+                setCaret(row: pos.row, col: UInt32(max(0, pos.col)),
+                         updateGoal: true)
+                brd_view_clear_selection(&view)
+            }
+            return insertText(text)
+        }
+        guard let p0 = bytePosition(atByteOffset: start),
+              let p1 = bytePosition(atByteOffset: end) else {
+            return insertText(text)
+        }
+        if view.sel_mode == BRD_SEL_BLOCK { dropBlock() }
+        openGroup()
+        var del = BrdEditInfo()
+        guard brd_doc_delete_range(doc, p0.row, p0.col, p1.row, p1.col,
+                                   &del) else {
+            closeReplaceGroup()
+            return false
+        }
+        setCaret(row: p0.row, col: UInt32(max(0, p0.col)), updateGoal: true)
+        brd_view_clear_selection(&view)
+        noteEdit(del)
+        _ = composeInsert(text)
+        closeReplaceGroup()
+        return true
     }
 
     private func replaceMarkedText(with text: String) -> Bool {

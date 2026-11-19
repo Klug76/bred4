@@ -437,6 +437,12 @@ void brd_doc_begin_group(BrdDoc *doc);
  * group's first entry for undo restore; no compact range. */
 void brd_doc_begin_group_pre(BrdDoc *doc, const BrdOpSelSnap *pre);
 void brd_doc_end_group(BrdDoc *doc);
+/* Current history position: undoable entries below it, redo above. */
+int brd_doc_history_pos(const BrdDoc *doc);
+/* Forget the redo tail after the caller undid a canceled transaction;
+ * its payloads are freed and the entries can never be redone. Call with
+ * no open group. */
+void brd_doc_discard_redo(BrdDoc *doc);
 /* pre (nullable): pane selection+caret BEFORE the edit, stored on the
  * group's first entry for undo restore. */
 void brd_doc_begin_group_range(BrdDoc *doc, int r0, int c0, int r1, int c1,

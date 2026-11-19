@@ -183,6 +183,9 @@ final class EditState {
         var base: Int
     }
     var markedText: MarkedTextRange?
+    /* History position at the composition start; cancel reverts this
+     * group and discards its redo tail. */
+    var compositionMark: Int32 = 0
 
     /* Cached document byte offset of a line start. The input client's
      * coordinate space is byte offsets; composition edits seed the cache
