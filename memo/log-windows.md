@@ -127,3 +127,10 @@
 **Правка.** `--toolbars` теперь интерактивный: окно остаётся открытым (главное окно пробы скрывается), закрытие окна сравнения завершает процесс. Автоснимок — отдельный флаг `--toolbars-auto` (снимает `build/auto_toolbars.bmp` и выходит). Причина: короткий автопрогон мигал и не давал рассмотреть, автор его не увидел.
 
 **Проверка.** `--toolbars-auto` — снимок ok, exit 0; `--toolbars` — процесс живёт, в логе «interactive window shown; close it to exit», штатное закрытие по PID даёт `probe exit`.
+## 2026-11-19 — Handoff: тёмная тема UI (этап 1 закрыт)
+
+**Итог.** Этап 1 принят автором: настройка Auto/Light/Dark (`theme=auto|light|dark`, миграция legacy `dark_theme`, default Auto, radio в Settings, `CAPTION "Settings"`), тёмный chrome на вендоренном darkmodelib 0.77.0 (один локальный патч `DmlibHook.cpp` — цвета текста TaskDialog из fallback, помечен `bred4`), C-слой `win_chrome` + C++-шов `win_dark` (extern "C", тесты dmlib не линкуют), светлая тема на classic (pass-through). Тёмные: title bar, menu bar, popup-меню, тулбар, статус-бар, Settings, Goto, find, toast, TaskDialog; встроенные Open/Save светлые, системные IFileDialog по теме Windows. Скроллбары: контролы — IAT-хук (`_DARKMODELIB_USE_SCROLLBAR_FIX=2`), non-client у панелей — `SetWindowTheme(L"DarkMode_Explorer")`. Тулбар: HSL-перекраска глифов при сборке strip'а; сравнение в пробе (`--toolbars` / `--toolbars-auto`) — автор признал перекрашенный вариант лучше, отдельный набор иконок — позже.
+
+**Handoff.** `docs/notes/handoff_dark_theme_2026-11-19.md`: состояние, инварианты и ловушки (extern "C", header-only резолвер, erase-bg + вложенные `#32770` страницы, non-client скроллбары, `_DARKMODELIB_USE_SCROLLBAR_FIX=1` не линкуется, GetSysColor-подмена в dark, пересоздание тулбара на DPI/теме, патч dmlib не терять при апдейте), проверка, остаток (тёмный набор иконок, HC, Win7-VM, Win10), HEAD `4107e67`.
+
+**Проверка.** `gate.bat` — Debug 52/52 + perf 3/3; `test.bat fast` 51/51; `dumpbin /imports` по `bred4.exe` — только Vista+ API, Win10-only статических импортов нет.
