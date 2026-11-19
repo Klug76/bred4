@@ -75,3 +75,9 @@
 **Проверка.** Clean build без предупреждений, `plutil -lint` Info.plist OK, структура бандла на месте, `ctest -LE perf` — 43/43. GUI-приёмка (иконка/Finder/About/Services/Hide) — за автором; приложение не запускалось.
 
 **Дальше.** Второй срез M9.8: перф-гейты (аналог bench) и tag-workflow с артефактом `.app`.
+
+## 2026-11-19 — M9.8 (срез 1): GUI-приёмка bundle
+
+**Приёмка.** По разрешению автора запущен `open -n build/bred4.app` (Untitled, файлов не открывалось). CUA подтвердил: окно и статус-бар на месте; app-меню native — About bred4, Settings…, Services с системным содержимым, Hide bred4/Hide Others/Show All, Quit bred4; Settings открывается из app-меню (окно «Settings» с master-чекбоксами и per-extension редактором); About-панель показывает новую иконку, `bred4`, Version 0.1.0 (1) и copyright MIT; в Dock — иконка с красной закладкой «4» и индикатором запуска. Выход через Quit bred4, процесс завершился (pgrep пуст), окно не редактировалось.
+
+**Итог.** Срез упаковки закрыт полностью. Следующий срез M9.8 — перф-гейты (аналог bench) и tag-triggered workflow с артефактом `.app`.
