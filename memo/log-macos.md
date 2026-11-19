@@ -165,3 +165,11 @@
 **Тесты.** `test_view_mac::testDragAutoscroll` расширен: вниз (как раньше), вверх из прокрученного viewport, влево на горизонтально прокрученной длинной строке и контрольный случай «drag внутри области не скроллит». До фикса up/left падали.
 
 **Проверка.** Debug 44/44; strict perf зелёный; Release 44/44; `build-release` удалён.
+
+## 2026-11-19 — Анализ split/tier-A pinning и handoff перед подсветкой sh/Swift
+
+**Анализ.** `docs/notes/split_tier_a_pinning_2026-11-19.md` — разбор backlog-пункта «split имеет один range tier-A пиннинга»: tier A/B, direct-mapped row-хранилище (1024 слота + 1 МиБ арена), один `a_pin_first/a_pin_last` в core, eviction-проверка и `republish_rows`. На mac обе панели split живут на одном `BrdDoc`, каждая со своим 15-мс таймером и своим `brd_lex_pin_rows`; последний тик перетирает пин, непиненная панель может временно уйти в tier B и чинится republish'ом; при unsplit вторая `EditView` отсоединяется. На Windows — те же два `HWND`-контрола на одном документе, тот же core и такой же per-pane `lex_step`/`lex_repair_visible`; дополнительно скрытая после unsplit панель (`ShowWindow(SW_HIDE)`) сохраняет doc и таймеры, не гейтится по `IsWindowVisible` и во время активного скана может отбирать пин у видимой панели. Последствия — только подсветка/лишняя работа VM, не данные. План фикса — multi-range pin в core + owner id, снятие пина при detach и гашение скрытой панели на Windows.
+
+**Handoff.** `docs/notes/handoff_mac_m9_11_2026-11-19.md` — состояние после M9.10 и двух багфиксов (RI-флаги, autoscroll во все стороны), инварианты, остаток backlog. Зафиксирована следующая задача — **подсветка sh и Swift** (актуально для mac): `tools/langdefs.py` + `gen_lang_table.py`, tier-A грамматики в `tools/grammars/{sh,swift}` + `manifest.json`/`gen_lex_vm.py` + `gen_lex_vm.py --all`, tier-B в `tools/lexdefs.py` + `gen_lex_tables.py`, новые `BrdLang` только в конец перед `COUNT`, CMake-списки types-файлов, тесты detect/lex/render, ассеты `sample.sh`/`sample.swift`.
+
+**Проверка.** Только документация; код после последних фиксов не менялся, гейты (Debug 44/44, strict perf, Release 44/44) пройдены ранее.
