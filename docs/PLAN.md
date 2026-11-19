@@ -617,7 +617,11 @@ triple-quote и `meta.member.access` на `.upper()`); Debug-профиль 157 
   (HC-схемы) и не трогает пиксели цвета кнопочной грани (ключ прозрачности).
   Проверка: `gate.bat` Debug 52/52 + perf 3/3, `test.bat fast` 51/51,
   тесты `EditUi.ThemeKindResolvesModeAndEnvironment` и
-  `render.system_theme_uses_system_colors`. GUI-приёмка — за автором.
+  `render.system_theme_uses_system_colors`. GUI-приёмка 19.11 (Computer
+  Use, Night sky): тема живая, редактор/хром из системных цветов,
+  синтаксис без цветов, тулбар без артефактов, возврат на None — снова
+  тёмная тема; light-HC-схема и цвета owned-popup'ов (Settings, find)
+  глазами не проверены (CUA их не снимает).
   Детали — `docs/notes/handoff_hc_theme_2026-11-19.md`.
 
   Проба 2026-11-18 (`docs/notes/dark_probe_2026-11-18.md`, darkmodelib 0.77.0):
