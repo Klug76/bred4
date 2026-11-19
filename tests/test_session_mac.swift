@@ -15,6 +15,7 @@ struct TestSessionMac {
 
         testUtf8RoundTrip(dir)
         testSaveAsAndDirty(dir)
+        testSaveAsEncodingOverride(dir)
         testCp1251RoundTrip(dir)
         testUtf16Bom(dir)
         testEmptyFile(dir)
@@ -144,6 +145,59 @@ struct TestSessionMac {
         MacTest.expectEq(text(read(copy)), "abcd", "save as content")
         append(session, "e")
         MacTest.expect(session.dirty, "editing after save as is dirty")
+    }
+
+    /* Save As may switch the target encoding: the bytes follow the choice
+     * and the session adopts the new metadata for the next ⌘S. */
+    private static func testSaveAsEncodingOverride(_ dir: URL) {
+        let file = url(dir, "encoding-src.txt")
+        let utf16 = url(dir, "encoding-utf16.txt")
+        let cp = url(dir, "encoding-cp1251.txt")
+        MacTest.expect(write(Array("привет\r\nмир".utf8), to: file),
+                       "encoding fixture")
+        guard let session = MacSession.open(path: file.path) else {
+            MacTest.expect(false, "encoding open")
+            return
+        }
+        defer { session.close() }
+
+        guard let stats = session.save(to: utf16.path,
+                                       encoding: BRD_ENC_UTF16_LE,
+                                       bom: true) else {
+            MacTest.expect(false, "utf16 save as")
+            return
+        }
+        MacTest.expectEq(stats.unrepr_count, 0, "utf16 save replaces nothing")
+        let utf16Bytes = read(utf16)
+        MacTest.expect(utf16Bytes.count >= 2 && utf16Bytes[0] == 0xFF
+                       && utf16Bytes[1] == 0xFE, "utf16 bom written")
+        MacTest.expectEq(session.encoding, BRD_ENC_UTF16_LE,
+                         "session adopts utf16")
+        MacTest.expect(session.bom, "session adopts the bom")
+        MacTest.expectEq(session.path ?? "", utf16.path,
+                         "session follows the utf16 path")
+        guard let reopened = MacSession.open(path: utf16.path) else {
+            MacTest.expect(false, "utf16 reopen")
+            return
+        }
+        defer { reopened.close() }
+        MacTest.expectEq(reopened.encoding, BRD_ENC_UTF16_LE, "utf16 detected")
+        if let doc = reopened.doc {
+            MacTest.expectEq(line(doc, 0), "привет", "utf16 line 0")
+            MacTest.expectEq(line(doc, 1), "мир", "utf16 line 1")
+        }
+
+        guard session.save(to: cp.path, encoding: BRD_ENC_CP1251,
+                           bom: false) != nil else {
+            MacTest.expect(false, "cp1251 save as")
+            return
+        }
+        let cpBytes: [UInt8] = [0xEF, 0xF0, 0xE8, 0xE2, 0xE5, 0xF2,
+                                0x0D, 0x0A, 0xEC, 0xE8, 0xF0]
+        MacTest.expectEq(read(cp), cpBytes, "cp1251 bytes")
+        MacTest.expectEq(session.encoding, BRD_ENC_CP1251,
+                         "session adopts cp1251")
+        MacTest.expect(!session.bom, "cp1251 has no bom")
     }
 
     private static func testCp1251RoundTrip(_ dir: URL) {

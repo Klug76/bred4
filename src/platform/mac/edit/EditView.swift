@@ -50,6 +50,11 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
     private var lexChunk: UInt32 = 16384
     private(set) var caretVisible = true
     private var blockDrag = false
+    private var dragAutoscrollTimer: Timer?
+    private var dragAutoscrollDX = 0
+    private var dragAutoscrollDY = 0
+    private var dragCellRow: Int32 = 0
+    private var dragCellCol: Int32 = 0
 
     init(frame: NSRect, session: MacSession, state: EditState? = nil,
          fontSize: CGFloat = 13, lineNumbers: Bool = true,
@@ -85,6 +90,7 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
         blinkTimer = nil
         sealTimer = nil
         scanTimer = nil
+        stopAutoscroll()
     }
 
     /* Drop the borrowed session before its document is closed. */
@@ -1733,7 +1739,10 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
         onFocus?(self)
         commitComposition()
         guard let state = state else { return }
+        stopAutoscroll()
         let p = pointCell(at: local)
+        dragCellRow = max(0, p.row)
+        dragCellCol = max(0, p.cell)
         if flags.contains(.option) && !state.wrapEnabled {
             blockDrag = true
             state.beginBlock(row: p.row, cell: p.cell)
@@ -1757,11 +1766,36 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
         performMouseDragged(at: convert(event.locationInWindow, from: nil))
     }
 
+    override func mouseUp(with event: NSEvent) {
+        stopAutoscroll()
+        super.mouseUp(with: event)
+    }
+
     func performMouseDragged(at local: NSPoint) {
         guard let state = state else { return }
         let p = pointCell(at: local)
-        let row = min(max(0, p.row), max(0, state.lineCount - 1))
-        let cell = max(0, p.cell)
+        let vp = viewport()
+        let top = Int(state.view.v_scroll)
+        let left = Int(state.view.h_scroll)
+        let last = max(0, Int(state.totalRows) - 1)
+        let bottom = min(top + vp.rows - 1, last)
+        let right = left + vp.cells - 1
+        var dx = 0
+        if Int(p.cell) < left { dx = -1 } else if Int(p.cell) > right { dx = 1 }
+        var dy = 0
+        if Int(p.row) < top { dy = top > 0 ? -1 : 0 }
+        else if Int(p.row) > bottom { dy = bottom < last ? 1 : 0 }
+        setAutoscroll(dx: dx, dy: dy)
+        let row = min(max(Int(p.row), top), bottom)
+        let cell = min(max(Int(p.cell), left), right)
+        dragCellRow = Int32(row)
+        dragCellCol = Int32(max(0, cell))
+        applyDrag(state: state, row: dragCellRow, cell: dragCellCol)
+        updateStatus()
+        needsDisplay = true
+    }
+
+    private func applyDrag(state: EditState, row: Int32, cell: Int32) {
         if blockDrag {
             if !state.extendBlock(row: row, cell: cell) {
                 state.dragTo(row: row, cell: cell)
@@ -1769,6 +1803,55 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
         } else {
             state.dragTo(row: row, cell: cell)
         }
+    }
+
+    private func setAutoscroll(dx: Int, dy: Int) {
+        dragAutoscrollDX = dx
+        dragAutoscrollDY = dy
+        guard dx != 0 || dy != 0 else {
+            stopAutoscroll()
+            return
+        }
+        guard dragAutoscrollTimer == nil else { return }
+        dragAutoscrollTimer = Timer.scheduledTimer(withTimeInterval: 0.05,
+                                                   repeats: true) {
+            [weak self] _ in self?.autoscrollStep()
+        }
+    }
+
+    func stopAutoscroll() {
+        dragAutoscrollTimer?.invalidate()
+        dragAutoscrollTimer = nil
+        dragAutoscrollDX = 0
+        dragAutoscrollDY = 0
+    }
+
+    /* One autoscroll tick: move the viewport by a row/cell and pull the
+     * selection (or the BLOCK corner) to the new edge. */
+    func autoscrollStep() {
+        guard let state = state,
+              dragAutoscrollDX != 0 || dragAutoscrollDY != 0 else { return }
+        let vp = viewport()
+        state.setScroll(vScroll: state.view.v_scroll + Int32(dragAutoscrollDY),
+                        hScroll: state.view.h_scroll + Int32(dragAutoscrollDX))
+        state.clampScroll(rows: vp.rows, cells: vp.cells)
+        pullScrollFromState()
+        let top = Int(state.view.v_scroll)
+        let left = Int(state.view.h_scroll)
+        let last = max(0, Int(state.totalRows) - 1)
+        var row = Int(dragCellRow)
+        if dragAutoscrollDY != 0 {
+            row = dragAutoscrollDY > 0 ? top + vp.rows - 1 : top
+        }
+        row = min(max(0, row), last)
+        var cell = Int(dragCellCol)
+        if dragAutoscrollDX != 0 {
+            cell = dragAutoscrollDX > 0 ? left + vp.cells - 1 : left
+        }
+        cell = max(0, cell)
+        dragCellRow = Int32(row)
+        dragCellCol = Int32(cell)
+        applyDrag(state: state, row: dragCellRow, cell: dragCellCol)
         updateStatus()
         needsDisplay = true
     }

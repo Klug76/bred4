@@ -99,6 +99,15 @@ extension EditView {
         performMouseDragged(at: NSPoint(x: pxX / scale, y: pxY / scale))
     }
 
+    /* Drag autoscroll without a run loop: the test drives the same tick. */
+    func debugAutoscrollStep() {
+        autoscrollStep()
+    }
+
+    func debugEndDrag() {
+        stopAutoscroll()
+    }
+
     func debugScroll(dx: CGFloat = 0, dy: CGFloat = 0,
                      precise: Bool = false, shift: Bool = false,
                      control: Bool = false) {
