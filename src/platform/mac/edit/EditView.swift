@@ -11,6 +11,9 @@ import Foundation
 final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
                       NSTextInputClient {
     private(set) var session: MacSession?
+    /* Owner key of the tier-A pin: split panes pin their viewports under
+     * their own key so one pane's scan cannot evict the other's band. */
+    var pinOwner: UInt = 0
     /* The pane owns its editing state; a split sibling has its own state
      * over the same document. */
     private(set) var state: EditState?
@@ -95,6 +98,9 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
 
     /* Drop the borrowed session before its document is closed. */
     func detachSession() {
+        if let doc = session?.doc {
+            brd_lex_pin_clear(doc, pinOwner)
+        }
         session = nil
         state = nil
         stopTimers()
@@ -831,7 +837,7 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
         }
         let vp2 = viewport()
         let lines = visibleLineRange(state, rows: vp2.rows)
-        brd_lex_pin_rows(doc, Int32(lines.0), Int32(lines.1))
+        brd_lex_pin_rows_for(doc, pinOwner, Int32(lines.0), Int32(lines.1))
         let validBefore = brd_lex_valid_to(doc)
         if brd_lex_scan_pending(doc) {
             let target = validBefore < UInt32(lines.1 + 1)
@@ -859,8 +865,6 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
         if brd_lex_scan_pending(doc)
             || lexVisibleMissing(doc: doc, first: lines.0, last: lines.1) {
             more = true
-        } else {
-            brd_lex_pin_rows(doc, -1, -1)
         }
         if brd_diag_pending(doc) {
             let gen = brd_diag_gen(doc)

@@ -331,6 +331,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
                               fontSize: first.fontSize,
                               lineNumbers: first.showLineNumbers,
                               wordWrap: first.wordWrap)
+        second.pinOwner = 1
         split.addArrangedSubview(second)
         panes.append(second)
         wirePane(second)
