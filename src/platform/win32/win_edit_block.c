@@ -463,9 +463,9 @@ static bool axis_row_insert_span(EditState *st, int row, uint32_t cell,
         return span_set_add(set, row, col, 0, payload, payload_len);
     }
 
-    int col = brd_grid_col_of_cell(doc, row, (int32_t)cell);
-    if (col < 0) col = (int)line_len;
-    return span_set_add(set, row, (uint32_t)col, 0, payload, payload_len);
+    uint32_t col = brd_grid_col_of_cell(doc, row, (int32_t)cell);
+    if (col == UINT32_MAX) col = line_len;
+    return span_set_add(set, row, col, 0, payload, payload_len);
 }
 
 static void block_finish(EditState *st, int row, int32_t cell)
@@ -768,7 +768,8 @@ static bool axis_split_tab_at(EditState *st, int row, uint32_t cell,
         || cl.kind != BRD_CLUSTER_TAB
         || cell <= cl.first_cell
         || cell >= cl.first_cell + cl.cells) {
-        *byte_col = (uint32_t)brd_grid_col_of_cell(doc, row, (int32_t)cell);
+        uint32_t col = brd_grid_col_of_cell(doc, row, (int32_t)cell);
+        *byte_col = col == UINT32_MAX ? brd_doc_line_len(doc, row) : col;
         return true;
     }
     uint8_t *sp = (uint8_t *)malloc(cl.cells ? cl.cells : 1);
