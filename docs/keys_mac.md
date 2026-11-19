@@ -124,7 +124,7 @@ IME-композиция дописывает символы. BLOCK-выделе
 | `View → Split` | вторая панель на тот же документ |
 | `View → Syntax` | Auto / Off / язык подсветки |
 | `View → Appearance` | System / Light / Dark |
-| `⌘,` | Tools → Settings… |
+| `⌘,` | app-меню → Settings… |
 | колесо мыши | вертикальный скролл; `Shift` — горизонтальный; `⌃` — зум |
 
 ## Соответствие Windows → macOS

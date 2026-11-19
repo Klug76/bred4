@@ -61,3 +61,17 @@
 **Handoff.** `docs/notes/handoff_mac_m9_7b_2026-11-19.md` — закрывающий снимок сессии: M9.7 (швы `mac_edit_debug_*`, скрытый view, Swift-monkey, численный рендер, hermetic/policy), три реальных фикса по находкам monkey (overwrite-paste stream/column по кластерам, cluster snap после чужой правки), `⌃`+колесо, состояние CI (push/PR mac-триггеры отключены, `workflow_dispatch`; Windows `release.yml` только теги, 0 запусков, win32-тесты не входят), инварианты, M9.8 и backlog, верификация (43/43, monkey stress 8000/6000), коммиты. Коммит `db5784f`.
 
 **Итог.** M9.7 закрыт. Следующий этап — M9.8: `.app` bundle и иконка, меню в native-стиле, перф-гейты, ручная приёмка; для тег-сборки понадобится отдельный workflow. CI включать только осознанно — очередь macOS-раннеров приватного репо чувствительна к частым пушам.
+
+## 2026-11-19 — M9.8 (срез 1): .app bundle, иконка и native-меню
+
+**Bundle.** `bred4_mac` переведён на `MACOSX_BUNDLE`: выход — `build/bred4.app` (`Contents/MacOS/bred4`, `Contents/Resources/bred4.icns`), Info.plist из нового шаблона `src/platform/mac/app/Info.plist.in` (`com.bred4.app`, 0.1.0/1, `LSMinimumSystemVersion` 14.0, `NSHighResolutionCapable`, `NSPrincipalClass`, copyright MIT). Иконка в ресурсах — source-файл таргета с `MACOSX_PACKAGE_LOCATION Resources`. Тестовые таргеты (`bred4_add_test_mac`, `bred4_mac_smoke`) остались plain executable; ctest и policy-тесты не менялись.
+
+**Иконка.** `tools/make_icon_mac.swift` рисует master 1024×1024 (squircle-подложка, страница с загнутым углом, строки, красная закладка с «4» — мотив Win32 `ico1.ico`), собирает iconset и `.icns` через `iconutil`. В репозитории — `res/bred4_1024.png` и `res/bred4.icns`; все 10 размеров проверены обратным `iconutil -c iconset`.
+
+**Меню.** App-меню доведено до native-вида: About bred4, Settings… ⌘,, Services, Hide/Hide Others/Show All, Quit; меню Tools расформировано, `⌘,` по-прежнему открывает Settings. Меню строится в `applicationWillFinishLaunching` (до окна), имя приложения берётся из `CFBundleName`. `docs/keys_mac.md` обновлён.
+
+**CMake-чистка.** Из списка исходников `bred4_add_test_mac` убраны девять продублированных строк `EditState+*`; CRLF файла сохранены.
+
+**Проверка.** Clean build без предупреждений, `plutil -lint` Info.plist OK, структура бандла на месте, `ctest -LE perf` — 43/43. GUI-приёмка (иконка/Finder/About/Services/Hide) — за автором; приложение не запускалось.
+
+**Дальше.** Второй срез M9.8: перф-гейты (аналог bench) и tag-workflow с артефактом `.app`.
