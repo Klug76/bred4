@@ -548,6 +548,13 @@ Emoji` + `color: color glyph layers drawn`; закрытие по PID, `flo exit
   `©️` цветные, сетка 2 клетки; render-набор 69/69 на D2D и D3D,
   `test.bat full` 52/52, гейт зелёный.
 
+  Флаги RI: системные шрифты Windows флаг не лигатят — зонд DWrite дал
+  2 RI-глифа у `Segoe UI Emoji`/`Symbol`/`UI` и 0 лигатирующих среди всех
+  231 семейства. Решение автора 19.11 — шрифт не вендорить, RI-буквы
+  остаются; флаги возможны только с Twemoji Mozilla (COLR, ~2 МБ,
+  CC-BY) или Noto Color Emoji (CBDT, ~10 МБ, OFL) и приватным font
+  collection — отдельный этап при желании.
+
 ## Backlog (после v1)
 
 - **Диагностика: этап 1 + UX-этап 2 + HTML/XML сделаны (2026-11-13/14).** Сделано:
