@@ -8,6 +8,10 @@ if (POLICY CMP0157)
 endif()
 project(bred4 C CXX)
 
+# macOS bundle version; the tag-triggered release workflow overrides both.
+set(BRED4_APP_VERSION "0.1.0" CACHE STRING "macOS bundle short version")
+set(BRED4_APP_BUILD "1" CACHE STRING "macOS bundle build number")
+
 # macOS GUI line (M9): the Swift platform layer builds only under the Ninja
 # generator — the only one with Swift support in CMake.
 set(BRED4_MAC_SWIFT OFF)
@@ -260,8 +264,8 @@ if (BRED4_MAC_SWIFT)
     MACOSX_BUNDLE_INFO_PLIST ${CMAKE_CURRENT_SOURCE_DIR}/src/platform/mac/app/Info.plist.in
     MACOSX_BUNDLE_BUNDLE_NAME bred4
     MACOSX_BUNDLE_GUI_IDENTIFIER com.bred4.app
-    MACOSX_BUNDLE_SHORT_VERSION_STRING 0.1.0
-    MACOSX_BUNDLE_BUNDLE_VERSION 1
+    MACOSX_BUNDLE_SHORT_VERSION_STRING ${BRED4_APP_VERSION}
+    MACOSX_BUNDLE_BUNDLE_VERSION ${BRED4_APP_BUILD}
     MACOSX_BUNDLE_COPYRIGHT "Copyright © 2026 Klug76. MIT License."
     MACOSX_BUNDLE_ICON_FILE bred4.icns)
 
@@ -275,33 +279,35 @@ if (BRED4_MAC_SWIFT)
   target_link_libraries(bred4_mac_smoke PRIVATE bred4_core)
   set_property(TARGET bred4_mac_smoke PROPERTY JOB_POOL_LINK bred4_swift_link)
 
+  set(BRED4_MAC_TEST_SOURCES
+    tests/mac_harness.swift
+    tests/mac_perf.swift
+    src/platform/mac/app/MacSession.swift
+    src/platform/mac/app/MruStore.swift
+    src/platform/mac/app/SettingsStore.swift
+    src/platform/mac/edit/EditView.swift
+    src/platform/mac/edit/EditView+Debug.swift
+    src/platform/mac/edit/StatusBarView.swift
+    src/platform/mac/io/DocLoader.swift
+    src/platform/mac/edit/EditState.swift
+    src/platform/mac/edit/EditState+Movement.swift
+    src/platform/mac/edit/EditState+Editing.swift
+    src/platform/mac/edit/EditState+Clipboard.swift
+    src/platform/mac/edit/EditState+Block.swift
+    src/platform/mac/edit/EditState+Axis.swift
+    src/platform/mac/edit/EditState+History.swift
+    src/platform/mac/edit/EditState+Persist.swift
+    src/platform/mac/edit/EditState+Composition.swift
+    src/platform/mac/edit/EditGeometry.swift
+    src/platform/mac/edit/FindController.swift
+    src/platform/mac/render/GridMetrics.swift
+    src/platform/mac/render/RowSource.swift
+    src/platform/mac/render/RowCache.swift
+    src/platform/mac/render/RowPainter.swift
+    tests/posix_vmem.c)
+
   function(bred4_add_test_mac name)
-    add_executable(${name}
-      tests/${name}.swift
-      tests/mac_harness.swift
-      src/platform/mac/app/MacSession.swift
-      src/platform/mac/app/MruStore.swift
-      src/platform/mac/app/SettingsStore.swift
-      src/platform/mac/edit/EditView.swift
-      src/platform/mac/edit/EditView+Debug.swift
-      src/platform/mac/edit/StatusBarView.swift
-      src/platform/mac/io/DocLoader.swift
-      src/platform/mac/edit/EditState.swift
-      src/platform/mac/edit/EditState+Movement.swift
-      src/platform/mac/edit/EditState+Editing.swift
-      src/platform/mac/edit/EditState+Clipboard.swift
-      src/platform/mac/edit/EditState+Block.swift
-      src/platform/mac/edit/EditState+Axis.swift
-      src/platform/mac/edit/EditState+History.swift
-      src/platform/mac/edit/EditState+Persist.swift
-      src/platform/mac/edit/EditState+Composition.swift
-      src/platform/mac/edit/EditGeometry.swift
-      src/platform/mac/edit/FindController.swift
-      src/platform/mac/render/GridMetrics.swift
-      src/platform/mac/render/RowSource.swift
-      src/platform/mac/render/RowCache.swift
-      src/platform/mac/render/RowPainter.swift
-      tests/posix_vmem.c)
+    add_executable(${name} tests/${name}.swift ${BRED4_MAC_TEST_SOURCES})
     target_include_directories(${name} PRIVATE
       ${CMAKE_CURRENT_SOURCE_DIR}/src
       ${CMAKE_CURRENT_SOURCE_DIR}/tests
@@ -318,6 +324,13 @@ if (BRED4_MAC_SWIFT)
   bred4_add_test_mac(test_find_mac)
   bred4_add_test_mac(test_view_mac)
   bred4_add_test_mac(test_monkey_mac)
+  bred4_add_test_mac(test_perf_mac)
+
+  # Perf budgets are asserted only in the perf pass (mirrors the Win32
+  # BRED4_STRICT_TIMING entries); the fast pass above prints the baseline.
+  add_test(NAME test_perf_mac_strict COMMAND test_perf_mac)
+  set_tests_properties(test_perf_mac_strict PROPERTIES
+    TIMEOUT 300 LABELS perf ENVIRONMENT "BRED4_STRICT_TIMING=1")
 
   add_test(NAME bred4_mac_smoke COMMAND bred4_mac_smoke)
   set_tests_properties(bred4_mac_smoke PROPERTIES TIMEOUT 60

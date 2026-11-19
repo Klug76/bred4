@@ -81,3 +81,17 @@
 **Приёмка.** По разрешению автора запущен `open -n build/bred4.app` (Untitled, файлов не открывалось). CUA подтвердил: окно и статус-бар на месте; app-меню native — About bred4, Settings…, Services с системным содержимым, Hide bred4/Hide Others/Show All, Quit bred4; Settings открывается из app-меню (окно «Settings» с master-чекбоксами и per-extension редактором); About-панель показывает новую иконку, `bred4`, Version 0.1.0 (1) и copyright MIT; в Dock — иконка с красной закладкой «4» и индикатором запуска. Выход через Quit bred4, процесс завершился (pgrep пуст), окно не редактировалось.
 
 **Итог.** Срез упаковки закрыт полностью. Следующий срез M9.8 — перф-гейты (аналог bench) и tag-triggered workflow с артефактом `.app`.
+
+## 2026-11-19 — M9.8 (срез 2): перф-гейты и tag-сборка .app
+
+**Перф-гейты.** `tests/mac_perf.swift` — Swift-аналог `test_timing.h`: `MacPerf.strict()` читает `BRED4_STRICT_TIMING`, `measure`/`median`, `check` печатает `perf <name>: … ms (budget …)` и падает только в strict-режиме. `tests/test_perf_mac.swift` — пять гейтов без окон и системного clipboard: h-scroll мега-строки `sample_minified.js` (offscreen 1920×1280, Retina scale 2, 16 позиций до 1.5M клеток), v-scroll `sample_lang.json` (40 строк × 6 стартов), ввод 120 символов в мега-строку + 200 шагов каретки + undo, paste 64 КиБ + undo, полный lex-скан 2.35 МБ через production-путь `debugAdvanceMs(15)`. CTest: `test_perf_mac` в fast/core печатает baseline; `test_perf_mac_strict` (LABELS perf, strict env, TIMEOUT 300) — блокирующая проверка. Список исходников mac-тестов вынесен в `BRED4_MAC_TEST_SOURCES`.
+
+**Калибровка.** Debug-baseline: hscroll median 10.4 мс (бюджет 100), worst 12.6 (250); vscroll 7.6 (100); typing median 6.0 (30), worst 20.8 (150); caret move 0.01 (10); typing undo 6.0 (300); paste 64 КиБ 13.6 (150); lex 209.5 мс, 1 тик, 10.7 МБ/с (3000). Strict-прогон стабилен: 5/5 по 1.29 с.
+
+**Находка при калибровке.** Первый прогон дал 213 мс на шаг каретки: `debugSetCaretCell(row: 0, cell: 0)` на мега-строке мапится в EOL (весь line-map не строится, `cells = c`), после чего каждый `brd_doc_col_step` идёт `brd_doc_snap_col → brd_cluster_walk` от начала 2.35 МБ. Профиль `sample` подтвердил горячий путь. В Win32 `set_caret_cell`/`col_of_cell` имеют тот же fallback (отказ карты → EOL), это не mac-регресс; тест-фикстура переведена на каретку в начале строки (Home/стрелки вправо), продукт не менялся.
+
+**Версия и CI.** `BRED4_APP_VERSION`/`BRED4_APP_BUILD` — cache-переменные CMake (0.1.0/1), Info.plist собирается из них; проверено переопределением (`9.9.9`/`42` в plist, затем сброс). Новый `.github/workflows/macos-release.yml`: `push` по тегам `v*` и `workflow_dispatch` с версией, Release + Ninja, `ctest -LE perf`, `ditto`-zip `bred4-<version>-macos.zip`, upload-artifact; push-триггеры mac-core не включались. YAML проверен `ruby -ryaml`.
+
+**Release-проверка.** Отдельный `build-release`: сборка 334 шага без предупреждений, `ctest -LE perf` сначала упал на `test_render_mac` — вставка 8500 символов стояла внутри `assert(...)`, а Swift в `-O` не вычисляет автоклоужер, документ оставался пустым. Вызов вынесен из `assert`; Release 44/44, strict perf 0.45 с. Каталог `build-release` удалён.
+
+**Проверка.** Debug 44/44; strict perf 5/5; версия в plist; workflow валиден. Изменений UI нет — приложение не запускалось.
