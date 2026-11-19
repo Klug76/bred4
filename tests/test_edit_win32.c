@@ -3552,7 +3552,7 @@ UTEST(EditUi, InitUsesPrefsAndDebugDefaults)
     prefs.show_line_numbers = false;
     prefs.split_permille = 375;
     WinUiState ui;
-    win_ui_init(&ui, &prefs, false);
+    win_ui_init(&ui, &prefs, false, false);
     ASSERT_FALSE(ui.wrap);
     ASSERT_FALSE(ui.line_numbers);
     ASSERT_EQ(375, ui.split_permille);
@@ -3561,6 +3561,28 @@ UTEST(EditUi, InitUsesPrefsAndDebugDefaults)
 #else
     ASSERT_FALSE(ui.invisibles);
 #endif
+}
+
+UTEST(EditUi, ThemeKindResolvesModeAndEnvironment)
+{
+    ASSERT_EQ(WIN_THEME_LIGHT,
+              win_ui_theme_kind(WIN_THEME_MODE_AUTO, false, false));
+    ASSERT_EQ(WIN_THEME_DARK,
+              win_ui_theme_kind(WIN_THEME_MODE_AUTO, true, false));
+    ASSERT_EQ(WIN_THEME_LIGHT,
+              win_ui_theme_kind(WIN_THEME_MODE_LIGHT, true, false));
+    ASSERT_EQ(WIN_THEME_DARK,
+              win_ui_theme_kind(WIN_THEME_MODE_DARK, false, false));
+    ASSERT_EQ(WIN_THEME_SYSTEM,
+              win_ui_theme_kind(WIN_THEME_MODE_AUTO, true, true));
+    ASSERT_EQ(WIN_THEME_SYSTEM,
+              win_ui_theme_kind(WIN_THEME_MODE_DARK, false, true));
+
+    WinSettings prefs = { 0 };
+    prefs.theme = WIN_THEME_MODE_DARK;
+    WinUiState ui;
+    win_ui_init(&ui, &prefs, false, true);
+    ASSERT_EQ(WIN_THEME_SYSTEM, ui.theme);
 }
 
 UTEST(EditUi, ApplyAllFollowsSplitVisibility)

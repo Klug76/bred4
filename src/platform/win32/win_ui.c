@@ -2,7 +2,16 @@
 #include "win_edit.h"
 #include "win_split.h"
 
-void win_ui_init(WinUiState *ui, const WinSettings *prefs, bool system_dark)
+int win_ui_theme_kind(WinThemeMode mode, bool system_dark,
+                      bool high_contrast)
+{
+    if (high_contrast) return WIN_THEME_SYSTEM;
+    return win_prefs_theme_effective(mode, system_dark) ? WIN_THEME_DARK
+                                                        : WIN_THEME_LIGHT;
+}
+
+void win_ui_init(WinUiState *ui, const WinSettings *prefs,
+                 bool system_dark, bool high_contrast)
 {
     if (!ui) return;
     ui->wrap = false;
@@ -12,10 +21,9 @@ void win_ui_init(WinUiState *ui, const WinSettings *prefs, bool system_dark)
 #endif
     ui->line_numbers = prefs ? prefs->show_line_numbers : true;
     ui->brackets = prefs ? prefs->highlight_brackets : true;
-    bool dark = win_prefs_theme_effective(
+    ui->theme = win_ui_theme_kind(
         prefs ? (WinThemeMode)prefs->theme : WIN_THEME_MODE_AUTO,
-        system_dark);
-    ui->theme = dark ? WIN_THEME_DARK : WIN_THEME_LIGHT;
+        system_dark, high_contrast);
     int font_pt = prefs ? prefs->font_pt : WIN_FONT_PT_DEFAULT;
     if (font_pt < WIN_FONT_PT_MIN || font_pt > WIN_FONT_PT_MAX)
         font_pt = WIN_FONT_PT_DEFAULT;

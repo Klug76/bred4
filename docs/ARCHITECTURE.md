@@ -702,12 +702,15 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
   кэшей (скобки) и сигнал смены языка. Тема меняет только палитру (кэш не
   инвалидируется).
 - Тема: `render/win_theme.{h,c}` (`BrdTheme`: фоновые/служебные цвета и
-  `syntax[32]`, занято 15 классов (kind 1..15, 15 — invalid/error); Light/Dark). Палитра хранится в
+  `syntax[32]`, занято 15 классов (kind 1..15, 15 — invalid/error); Light/Dark/System). Палитра хранится в
   `EditRenderer.theme`, кисти пересоздаются в `set_theme`; PNG-дамп использует
   ту же тему. Режим — `[settings]` `theme=auto|light|dark` (`WinThemeMode`;
-  legacy `dark_theme=0|1` читается как явные Light/Dark), резолв — header-only
-  `win_prefs_theme_effective`, `WinUiState.theme` — resolved editor-палитра
-  window-wide.
+  legacy `dark_theme=0|1` читается как явные Light/Dark), резолв —
+  `win_ui_theme_kind` (`win_ui.c`): Auto следует системе, High contrast
+  перекрывает всё и даёт палитру `WIN_THEME_SYSTEM` из `GetSysColor`
+  (syntax сведён к тексту, выделение — системный highlight, подмешанный к
+  фону: рендер не умеет менять цвет текста под выделением). `WinUiState.theme`
+  — resolved editor-палитра window-wide.
 - Тёмный chrome: darkmodelib 0.77.0 вендорен в `third_party/darkmodelib`
   (MPL-2.0, файлы не меняются; статическая цель `bred4_darkmodelib`, C++20,
   `/W0`, вне `/WX`). Слои: `win_chrome.{h,c}` — чистый C, палитра
@@ -718,11 +721,13 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
   dmlib-subclass'ы pass-through; тёмная — config 1 + `setThemeColors` из
   `win_chrome`. Порядок: `win_dark_init` до окон, `win_chrome_set` до
   apply, apply после `build_menus` и до `ShowWindow`; live —
-  `apply_theme_dark` в `win_main.c` (Apply/OK в Settings и
-  `WM_SETTINGCHANGE` в Auto). Встроенные Open/Save не темизируются;
-  системные `IFileDialog` следуют теме Windows. В dmlib-конфиге dark
-  `GetSysColor(COLOR_WINDOW/WINDOWTEXT/3DFACE)` подменён process-wide —
-  кастомной отрисовке опираться только на `win_chrome`.
+  `apply_theme_kind` в `win_main.c` (Apply/OK в Settings и
+  `WM_SETTINGCHANGE` в Auto и при смене High contrast). Встроенные Open/Save
+  не темизируются; системные `IFileDialog` следуют теме Windows. В
+  dmlib-конфиге dark `GetSysColor(COLOR_WINDOW/WINDOWTEXT/3DFACE)` подменён
+  process-wide — кастомной отрисовке опираться только на `win_chrome`.
+  High contrast: chrome всегда classic, редактор — `WIN_THEME_SYSTEM`, тема
+  из настроек игнорируется до выключения HC.
 - Спаны запрашиваются в `ensure_row_cache_at` **до** выдачи байтов строки (state-fill
   внутри `brd_lex_line` может переиспользовать `doc->scratch`); строка ≤32 КБ — целиком,
   длиннее — видимый срез `[off,off+len)`. Стиль кластера — по стартовому байту.

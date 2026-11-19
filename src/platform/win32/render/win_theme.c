@@ -1,5 +1,6 @@
 #include "win_theme.h"
 #include "core/lex/brd_lex.h"
+#include <windows.h>
 #include <string.h>
 
 #define C(r, g, b, a) { r, g, b, a }
@@ -66,14 +67,80 @@ static const BrdTheme k_dark = {
     },
 };
 
+static BrdThemeColor from_ref(COLORREF c, float alpha)
+{
+    BrdThemeColor out = {
+        GetRValue(c) / 255.0f,
+        GetGValue(c) / 255.0f,
+        GetBValue(c) / 255.0f,
+        alpha,
+    };
+    return out;
+}
+
+static BrdThemeColor from_sys(int index, float alpha)
+{
+    return from_ref(GetSysColor(index), alpha);
+}
+
+/* The renderer has no per-selection text color, so a solid highlight fill
+ * under window text may lose contrast on light-bg contrast themes. The
+ * fill is tinted halfway to the window background: the system pair is
+ * still visible, and the window text keeps most of its guaranteed
+ * contrast. */
+static COLORREF blend_toward(COLORREF from, COLORREF to, int to_weight)
+{
+    int keep = 255 - to_weight;
+    return RGB((GetRValue(from) * keep + GetRValue(to) * to_weight) / 255,
+               (GetGValue(from) * keep + GetGValue(to) * to_weight) / 255,
+               (GetBValue(from) * keep + GetBValue(to) * to_weight) / 255);
+}
+
+static void init_system_colors(BrdTheme *theme)
+{
+    COLORREF bg  = GetSysColor(COLOR_WINDOW);
+    COLORREF fg  = GetSysColor(COLOR_WINDOWTEXT);
+    COLORREF sel = blend_toward(GetSysColor(COLOR_HIGHLIGHT), bg, 128);
+
+    theme->bg          = from_sys(COLOR_WINDOW, 1.0f);
+    theme->text        = from_sys(COLOR_WINDOWTEXT, 1.0f);
+    theme->caret       = from_sys(COLOR_WINDOWTEXT, 1.0f);
+    theme->dim         = from_sys(COLOR_GRAYTEXT, 1.0f);
+    theme->gutter      = from_sys(COLOR_BTNFACE, 1.0f);
+    theme->sel         = from_ref(sel, 1.0f);
+    theme->bracket     = theme->sel;
+    theme->xhair       = from_ref(fg, 0.35f);
+    theme->caret_block = from_ref(fg, 0.45f);
+    theme->scan_progress = from_sys(COLOR_HIGHLIGHT, 0.5f);
+    theme->error         = from_sys(COLOR_WINDOWTEXT, 1.0f);
+    for (int i = 0; i < BRD_THEME_SYNTAX_MAX; i++)
+        theme->syntax[i] = from_ref(fg, 1.0f);
+}
+
 void win_theme_init(BrdTheme *theme, int kind)
 {
     if (!theme) return;
-    if (kind == WIN_THEME_DARK)
+    if (kind == WIN_THEME_DARK) {
         *theme = k_dark;
-    else
+    } else if (kind == WIN_THEME_SYSTEM) {
+        init_system_colors(theme);
+    } else {
         *theme = k_light;
+    }
     (void)memset(theme->syntax + BRD_LEX_SYNTAX_COUNT, 0,
                  (BRD_THEME_SYNTAX_MAX - BRD_LEX_SYNTAX_COUNT)
                      * sizeof theme->syntax[0]);
+}
+
+unsigned win_theme_system_stamp(void)
+{
+    static const int indices[] = {
+        COLOR_WINDOW, COLOR_WINDOWTEXT, COLOR_GRAYTEXT, COLOR_BTNFACE,
+        COLOR_HIGHLIGHT,
+    };
+    unsigned hash = 2166136261u;
+    for (size_t i = 0; i < sizeof indices / sizeof indices[0]; i++) {
+        hash = (hash ^ (unsigned)GetSysColor(indices[i])) * 16777619u;
+    }
+    return hash;
 }

@@ -22,6 +22,7 @@ WinSession g_session;
 HACCEL     g_accel;
 int        g_dlg_depth;
 WinUiState g_ui;
+static unsigned g_theme_stamp;   /* system-color fingerprint of g_ui.theme */
 
 void win_modal_enter(void)
 {
@@ -705,10 +706,13 @@ static bool types_diag_differ(const WinSettings *a, const WinSettings *b,
 
 /* One switch point for the effective theme: editor palette, chrome
  * colors, the dmlib chrome and the custom-painted popups. */
-static void apply_theme_dark(bool dark)
+static void apply_theme_kind(int kind)
 {
-    if ((g_ui.theme == WIN_THEME_DARK) == dark) return;
-    g_ui.theme = dark ? WIN_THEME_DARK : WIN_THEME_LIGHT;
+    unsigned stamp = kind == WIN_THEME_SYSTEM ? win_theme_system_stamp() : 0u;
+    if (g_ui.theme == kind && g_theme_stamp == stamp) return;
+    g_theme_stamp = stamp;
+    bool dark = kind == WIN_THEME_DARK;
+    g_ui.theme = kind;
     win_chrome_set(dark && win_dark_capable());
     win_ui_apply_all(&g_ui, g_panes, g_split_on);
     /* The strip is recolored at build time, so the toolbar is recreated
@@ -723,11 +727,16 @@ static void apply_theme_dark(bool dark)
             (int)g_ui.theme, win_chrome_is_dark() ? 1 : 0);
 }
 
+static int theme_kind_now(const WinSettings *s)
+{
+    return win_ui_theme_kind((WinThemeMode)s->theme,
+                             win_dark_system_is_dark(),
+                             win_dark_high_contrast());
+}
+
 static void theme_follow_system(void)
 {
-    const WinSettings *s = win_prefs_get();
-    apply_theme_dark(win_prefs_theme_effective(
-        (WinThemeMode)s->theme, win_dark_system_is_dark()));
+    apply_theme_kind(theme_kind_now(win_prefs_get()));
 }
 
 static bool settings_apply(const WinSettings *old, const WinSettings *s)
@@ -737,9 +746,8 @@ static bool settings_apply(const WinSettings *old, const WinSettings *s)
 
     bool nums_changed = s->show_line_numbers != old->show_line_numbers;
     bool brackets_changed = s->highlight_brackets != old->highlight_brackets;
-    bool dark_now = win_prefs_theme_effective(
-        (WinThemeMode)s->theme, win_dark_system_is_dark());
-    bool theme_changed = dark_now != (g_ui.theme == WIN_THEME_DARK);
+    int kind_now = theme_kind_now(s);
+    bool theme_changed = kind_now != g_ui.theme;
     bool font_changed = s->font_pt != old->font_pt;
     bool hl_changed = s->syntax_highlight != old->syntax_highlight
                    || types_hl_differ(s, old);
@@ -755,7 +763,7 @@ static bool settings_apply(const WinSettings *old, const WinSettings *s)
         win_ui_apply_all(&g_ui, g_panes, g_split_on);
         if (nums_changed) view_menu_update_state();
     }
-    if (theme_changed) apply_theme_dark(dark_now);
+    if (theme_changed) apply_theme_kind(kind_now);
     if (hl_changed) {
         win_session_refresh_language(&g_session);
         highlight_policy_apply();
@@ -1432,9 +1440,12 @@ int APIENTRY wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
 
     win_log_init();
     bool system_dark = win_dark_init();
+    bool high_contrast = win_dark_high_contrast();
     win_session_init(&g_session);
     win_prefs_load();
-    win_ui_init(&g_ui, win_prefs_get(), system_dark);
+    win_ui_init(&g_ui, win_prefs_get(), system_dark, high_contrast);
+    g_theme_stamp = g_ui.theme == WIN_THEME_SYSTEM ? win_theme_system_stamp()
+                                                  : 0u;
     win_chrome_set(g_ui.theme == WIN_THEME_DARK && win_dark_capable());
     win_find_set_avoid_occlusion(win_prefs_get()->find_avoid_occlusion);
     win_find_set_services(&(WinFindServices){
