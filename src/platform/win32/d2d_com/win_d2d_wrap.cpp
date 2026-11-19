@@ -367,19 +367,31 @@ static bool draw_color_cluster(GridContext *g, const BrdGlyphCluster *ci,
         if (FAILED(layers->GetCurrentRun(&layer)) || !layer) break;
         D2D1_POINT_2F origin = D2D1::Point2F(layer->baselineOriginX,
                                             layer->baselineOriginY);
-        switch (layer->glyphImageFormat) {
-        case DWRITE_GLYPH_IMAGE_FORMATS_PNG:
-        case DWRITE_GLYPH_IMAGE_FORMATS_JPEG:
-        case DWRITE_GLYPH_IMAGE_FORMATS_TIFF:
-        case DWRITE_GLYPH_IMAGE_FORMATS_PREMULTIPLIED_B8G8R8A8:
+        const DWRITE_GLYPH_IMAGE_FORMATS fmt = layer->glyphImageFormat;
+        const DWRITE_GLYPH_IMAGE_FORMATS bitmap =
+            DWRITE_GLYPH_IMAGE_FORMATS_PNG |
+            DWRITE_GLYPH_IMAGE_FORMATS_JPEG |
+            DWRITE_GLYPH_IMAGE_FORMATS_TIFF |
+            DWRITE_GLYPH_IMAGE_FORMATS_PREMULTIPLIED_B8G8R8A8;
+        if (fmt & bitmap) {
             rt->dc4->DrawColorBitmapGlyphRun(
-                layer->glyphImageFormat, origin, &layer->glyphRun,
-                layer->measuringMode,
+                fmt, origin, &layer->glyphRun, layer->measuringMode,
                 D2D1_COLOR_BITMAP_GLYPH_SNAP_OPTION_DEFAULT);
             drew = true;
-            break;
-
-        case DWRITE_GLYPH_IMAGE_FORMATS_COLR: {
+        } else if ((fmt & DWRITE_GLYPH_IMAGE_FORMATS_SVG)
+                   && !(fmt & (DWRITE_GLYPH_IMAGE_FORMATS_COLR
+                               | DWRITE_GLYPH_IMAGE_FORMATS_TRUETYPE
+                               | DWRITE_GLYPH_IMAGE_FORMATS_CFF))) {
+            /* SVG needs DeviceContext6 (Win10 20H1); the outline still
+             * occupies the cluster's grid slot. */
+            if (ink)
+                rt->base->DrawGlyphRun(origin, &layer->glyphRun, ink,
+                                        layer->measuringMode);
+            drew = true;
+        } else {
+            /* COLR layers (possibly tagged TRUETYPE|COLR by the
+             * enumerator), or a run with no color data: draw the layer
+             * with its own palette color, or the ink brush. */
             ID2D1SolidColorBrush *brush = ink;
             ID2D1SolidColorBrush *palette = NULL;
             if (layer->paletteIndex != 0xFFFF) {
@@ -393,18 +405,6 @@ static bool draw_color_cluster(GridContext *g, const BrdGlyphCluster *ci,
                                         layer->measuringMode);
             if (palette) palette->Release();
             drew = true;
-            break;
-        }
-
-        case DWRITE_GLYPH_IMAGE_FORMATS_SVG:
-        default:
-            /* SVG needs DeviceContext6 (Win10 20H1); the outline still
-             * occupies the cluster's grid slot. */
-            if (ink)
-                rt->base->DrawGlyphRun(origin, &layer->glyphRun, ink,
-                                        layer->measuringMode);
-            drew = true;
-            break;
         }
     }
     rt->base->PopAxisAlignedClip();
