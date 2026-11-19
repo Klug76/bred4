@@ -282,12 +282,39 @@ struct TestViewMac {
             MacTest.expectEq(view.debugView().v_scroll, after,
                              "ending the drag stops autoscroll")
 
-            view.debugClickCell(row: 2, cell: 0)
+            /* Upward: reach a scrolled viewport, then drag above it. */
+            view.debugClickCell(row: 150, cell: 0)
+            let scrolled = view.debugView().v_scroll
+            MacTest.expect(scrolled > 0, "scrolled fixture")
+            view.debugDragCell(row: Int(scrolled) - 2, cell: 0)
+            view.debugAutoscrollStep()
+            view.debugAutoscrollStep()
+            MacTest.expect(view.debugView().v_scroll < scrolled,
+                           "autoscroll moves up")
+            view.debugEndDrag()
+
+            let top = view.debugView().v_scroll
+            view.debugClickCell(row: Int(top), cell: 0)
             let inside = view.debugView().v_scroll
-            view.debugDragCell(row: 3, cell: 1)
+            view.debugDragCell(row: Int(inside) + 1, cell: 1)
             view.debugAutoscrollStep()
             MacTest.expectEq(view.debugView().v_scroll, inside,
                              "drag inside the viewport does not autoscroll")
+            view.debugEndDrag()
+        }
+
+        /* Leftward on a horizontally scrolled long line. */
+        let wide = String(repeating: "x", count: 400)
+        withView(wide) { view, _ in
+            view.debugResize(width: 400, height: 120)
+            view.debugClickCell(row: 0, cell: 300)
+            let scrolledH = view.debugView().h_scroll
+            MacTest.expect(scrolledH > 0, "h-scroll fixture")
+            view.debugDragCell(row: 0, cell: Int(scrolledH) - 3)
+            view.debugAutoscrollStep()
+            view.debugAutoscrollStep()
+            MacTest.expect(view.debugView().h_scroll < scrolledH,
+                           "autoscroll moves left")
             view.debugEndDrag()
         }
     }

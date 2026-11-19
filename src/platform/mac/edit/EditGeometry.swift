@@ -49,13 +49,16 @@ enum EditGeometry {
         return base > 0 ? base + scrollMarginCells : 0
     }
 
-    static func row(pxY: CGFloat, metrics: GridMetrics) -> Int {
-        max(0, Int(((pxY - padTop) / metrics.lineH).rounded(.down)))
+    static func row(pxY: CGFloat, metrics: GridMetrics,
+                    clamped: Bool = true) -> Int {
+        let row = Int(((pxY - padTop) / metrics.lineH).rounded(.down))
+        return clamped ? max(0, row) : row
     }
 
     static func cell(pxX: CGFloat, gutter: CGFloat = 0,
-                     metrics: GridMetrics) -> Int {
-        max(0, Int(((pxX - gutter - padLeft) / metrics.cellW).rounded(.down)))
+                     metrics: GridMetrics, clamped: Bool = true) -> Int {
+        let cell = Int(((pxX - gutter - padLeft) / metrics.cellW).rounded(.down))
+        return clamped ? max(0, cell) : cell
     }
 
     /* Caret rect in painter coordinates (y-up, origin at the bottom-left). */
