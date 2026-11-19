@@ -3478,6 +3478,64 @@ UTEST(render, d2d_device_loss_classifier)
     ASSERT_FALSE(brd_d2d_hresult_is_recreate(E_POINTER));
 }
 
+/* Backend plumbing: the D2D request always yields the HWND target; Auto
+ * yields a target on every system and the D3D one when its Win10
+ * interfaces are present (color-capable and able to present a frame). */
+UTEST(render, backend_targets_and_color_capability)
+{
+    ASSERT_TRUE(ensure_renderer());
+
+    BrdD2DFactory *d2d = NULL;
+    BrdDWFactory *dw = NULL;
+    ASSERT_TRUE(SUCCEEDED(brd_d2d_factory_create(&d2d)));
+    ASSERT_TRUE(SUCCEEDED(brd_dw_factory_create(&dw)));
+    BrdRenderParams *rp = brd_dw_build_render_params(dw);
+
+    BrdRenderTarget *t = NULL;
+    /* The editor creates its renderer on a child window, not on a
+     * top-level one: the flip swap chain must work there too. */
+    HWND child = CreateWindowExW(0, L"Bred4RenderTest", NULL,
+                                 WS_CHILD | WS_VISIBLE, 0, 0, 200, 100,
+                                 g_wnd, NULL, GetModuleHandleW(NULL), NULL);
+    ASSERT_TRUE(child != NULL);
+
+    brd_render_set_backend(BRD_RENDER_BACKEND_D2D);
+    HRESULT hr = brd_d2d_create_target(d2d, dw, child, 200, 100, rp, &t);
+    ASSERT_TRUE(SUCCEEDED(hr));
+    ASSERT_TRUE(t != NULL);
+    ASSERT_FALSE(brd_d2d_target_color(t));
+    ASSERT_TRUE(SUCCEEDED(brd_d2d_target_resize(t, 240, 120)));
+    brd_d2d_target_begin_draw(t);
+    ASSERT_TRUE(SUCCEEDED(brd_d2d_target_end_draw(t)));
+    brd_d2d_target_release(t);
+    t = NULL;
+
+    brd_render_set_backend(BRD_RENDER_BACKEND_AUTO);
+    hr = brd_d2d_create_target(d2d, dw, child, 200, 100, rp, &t);
+    ASSERT_TRUE(SUCCEEDED(hr));
+    ASSERT_TRUE(t != NULL);
+    int color = brd_d2d_target_color(t);
+    /* The suite runs on machines without the Win10 interfaces too; the
+     * env check pins the D3D path on a stand known to support it. */
+    const char *expect = getenv("BRED4_EXPECT_D3D");
+    if (expect && expect[0] && expect[0] != '0')
+        ASSERT_TRUE(color);
+    if (color) {
+        ASSERT_TRUE(SUCCEEDED(brd_d2d_target_resize(t, 240, 120)));
+        brd_d2d_target_begin_draw(t);
+        BrdColor bg = { 0.0f, 0.0f, 0.0f, 1.0f };
+        brd_d2d_target_clear(t, bg);
+        ASSERT_TRUE(SUCCEEDED(brd_d2d_target_end_draw(t)));
+    }
+    brd_d2d_target_release(t);
+
+    brd_render_set_backend(BRD_RENDER_BACKEND_D2D);   /* suite default */
+    DestroyWindow(child);
+    brd_dw_render_params_release(rp);
+    brd_dw_factory_release(dw);
+    brd_d2d_factory_release(d2d);
+}
+
 UTEST_STATE();
 int main(int argc, const char *const argv[])
 {

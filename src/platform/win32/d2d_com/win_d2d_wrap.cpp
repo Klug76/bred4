@@ -1,8 +1,25 @@
+/* This TU alone is compiled against Win10 headers: the optional D3D11
+ * target needs DeviceContext4/DWrite4 declarations. The app keeps its
+ * Win7 base everywhere else and reaches these interfaces only through
+ * runtime QI, so the Win7 path never touches them. */
+#ifdef _WIN32_WINNT
+#undef _WIN32_WINNT
+#endif
+#define _WIN32_WINNT 0x0A00
+#ifdef NTDDI_VERSION
+#undef NTDDI_VERSION
+#endif
+#define NTDDI_VERSION 0x0A000007   /* NTDDI_WIN10_RS2 */
+
 #include "win_d2d_wrap.h"
 #include "platform/win32/win_log.h"
 
 #include <d2d1.h>
+#include <d2d1_3.h>
 #include <dwrite.h>
+#include <dwrite_3.h>
+#include <d3d11.h>
+#include <dxgi1_2.h>
 
 #include <vector>
 #include <limits>
@@ -16,6 +33,43 @@ static D2D1_COLOR_F as_color(BrdColor c)
 {
     D2D1_COLOR_F out = { c.r, c.g, c.b, c.a };
     return out;
+}
+
+/* ── target object ──────────────────────────────────────────────────── */
+
+enum class TargetKind { Hwnd, Wic, D3D };
+
+struct BrdRenderTarget {
+    TargetKind kind;
+    ID2D1RenderTarget *base;   /* every paint call goes through this */
+    bool owns_base;
+    ID2D1HwndRenderTarget *hwnd;   /* borrowed view of base */
+
+    /* D3D kind only. */
+    ID3D11Device        *d3d_device;
+    ID3D11DeviceContext *d3d_ctx;
+    IDXGISwapChain1     *swap;
+    ID2D1Device         *d2d_device;
+    ID2D1DeviceContext  *d2d_ctx;   /* owns base */
+    ID2D1DeviceContext4 *dc4;       /* QI view of d2d_ctx, may be NULL */
+    IDWriteFactory4     *dw4;       /* QI view, may be NULL */
+    ID2D1Bitmap1        *target_bitmap;
+    DXGI_FORMAT          format;
+    UINT32               width;
+    UINT32               height;
+};
+
+static int g_backend = BRD_RENDER_BACKEND_D2D;
+
+void brd_render_set_backend(int backend)
+{
+    if (backend >= BRD_RENDER_BACKEND_D2D && backend <= BRD_RENDER_BACKEND_AUTO)
+        g_backend = backend;
+}
+
+int brd_render_backend(void)
+{
+    return g_backend;
 }
 
 /* ── the grid renderer ────────────────────────────────────────────────
@@ -884,10 +938,235 @@ void brd_dw_text_layout_release(BrdTextLayout *layout)
     delete li;
 }
 
+static void target_free(BrdRenderTarget *t)
+{
+    if (!t) return;
+    if (t->kind == TargetKind::D3D) {
+        if (t->dc4) t->dc4->Release();
+        if (t->dw4) t->dw4->Release();
+        if (t->target_bitmap) t->target_bitmap->Release();
+        if (t->d2d_ctx) t->d2d_ctx->Release();
+        if (t->d2d_device) t->d2d_device->Release();
+        if (t->swap) t->swap->Release();
+        if (t->d3d_ctx) t->d3d_ctx->Release();
+        if (t->d3d_device) t->d3d_device->Release();
+    } else if (t->owns_base && t->base) {
+        t->base->Release();
+    }
+    delete t;
+}
+
+static HRESULT d3d_make_bitmap(ID2D1DeviceContext *ctx, IDXGISwapChain1 *swap,
+                               DXGI_FORMAT format, ID2D1Bitmap1 **out)
+{
+    *out = NULL;
+    if (!ctx || !swap) return E_POINTER;
+    IDXGISurface *surface = NULL;
+    HRESULT hr = swap->GetBuffer(0, BRD_IID(IDXGISurface),
+                                 reinterpret_cast<void **>(&surface));
+    if (FAILED(hr) || !surface) return FAILED(hr) ? hr : E_FAIL;
+    D2D1_BITMAP_PROPERTIES1 bp = D2D1::BitmapProperties1(
+        D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
+        D2D1::PixelFormat(format, D2D1_ALPHA_MODE_IGNORE),
+        96.0f, 96.0f);
+    hr = ctx->CreateBitmapFromDxgiSurface(surface, &bp, out);
+    surface->Release();
+    return hr;
+}
+
+static HRESULT d3d_bind_target(BrdRenderTarget *t)
+{
+    if (!t || !t->d2d_ctx || !t->swap) return E_POINTER;
+    if (t->target_bitmap) {
+        t->d2d_ctx->SetTarget(NULL);
+        t->target_bitmap->Release();
+        t->target_bitmap = NULL;
+    }
+    ID2D1Bitmap1 *bitmap = NULL;
+    HRESULT hr = d3d_make_bitmap(t->d2d_ctx, t->swap, t->format, &bitmap);
+    if (FAILED(hr) || !bitmap) return FAILED(hr) ? hr : E_FAIL;
+    t->target_bitmap = bitmap;
+    t->d2d_ctx->SetTarget(bitmap);
+    return S_OK;
+}
+
+static HRESULT create_d3d_device(UINT32 flags, ID3D11Device **out_dev,
+                                  ID3D11DeviceContext **out_ctx)
+{
+    static const D3D_FEATURE_LEVEL levels[] = {
+        D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0,
+        D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_10_0,
+        D3D_FEATURE_LEVEL_9_3,  D3D_FEATURE_LEVEL_9_2,
+        D3D_FEATURE_LEVEL_9_1,
+    };
+    const UINT count = (UINT)(sizeof levels / sizeof levels[0]);
+    D3D_FEATURE_LEVEL got = D3D_FEATURE_LEVEL_9_1;
+    HRESULT hr = D3D11CreateDevice(NULL, D3D_DRIVER_TYPE_HARDWARE, NULL,
+                                   flags, levels, count, D3D11_SDK_VERSION,
+                                   out_dev, &got, out_ctx);
+    if (hr == E_INVALIDARG) {
+        /* 11_1 is rejected on pre-Win8 runtimes: retry without it */
+        hr = D3D11CreateDevice(NULL, D3D_DRIVER_TYPE_HARDWARE, NULL, flags,
+                               levels + 1, count - 1, D3D11_SDK_VERSION,
+                               out_dev, &got, out_ctx);
+    }
+    if (FAILED(hr)) {
+        hr = D3D11CreateDevice(NULL, D3D_DRIVER_TYPE_WARP, NULL, flags,
+                               levels + 1, count - 1, D3D11_SDK_VERSION,
+                               out_dev, &got, out_ctx);
+    }
+    return hr;
+}
+
+static HRESULT create_d3d_target(BrdD2DFactory *f, BrdDWFactory *dw,
+                                 HWND hwnd, UINT32 w, UINT32 h,
+                                 BrdRenderParams *rp, BrdRenderTarget **out)
+{
+    *out = NULL;
+    ID2D1Factory1 *factory1 = NULL;
+    IDWriteFactory4 *dw4 = NULL;
+    ID3D11Device *device = NULL;
+    ID3D11DeviceContext *d3d_ctx = NULL;
+    IDXGIDevice *dxgi = NULL;
+    IDXGIAdapter *adapter = NULL;
+    IDXGIFactory2 *factory2 = NULL;
+    IDXGISwapChain1 *swap = NULL;
+    ID2D1Device *d2d_device = NULL;
+    ID2D1DeviceContext *d2d_ctx = NULL;
+    ID2D1DeviceContext4 *dc4 = NULL;
+    ID2D1Bitmap1 *bitmap = NULL;
+
+    HRESULT hr = f->QueryInterface(BRD_IID(ID2D1Factory1),
+                                    reinterpret_cast<void **>(&factory1));
+    if (FAILED(hr) || !factory1) {
+        if (factory1) factory1->Release();
+        return FAILED(hr) ? hr : E_NOINTERFACE;
+    }
+    hr = dw->QueryInterface(BRD_IID(IDWriteFactory4),
+                            reinterpret_cast<void **>(&dw4));
+    if (FAILED(hr) || !dw4) {
+        if (dw4) dw4->Release();
+        factory1->Release();
+        return FAILED(hr) ? hr : E_NOINTERFACE;
+    }
+
+    hr = create_d3d_device(D3D11_CREATE_DEVICE_BGRA_SUPPORT, &device,
+                            &d3d_ctx);
+    if (FAILED(hr) || !device) goto fail;
+    hr = device->QueryInterface(BRD_IID(IDXGIDevice),
+                                reinterpret_cast<void **>(&dxgi));
+    if (FAILED(hr) || !dxgi) goto fail;
+    hr = dxgi->GetAdapter(&adapter);
+    if (FAILED(hr) || !adapter) goto fail;
+    hr = adapter->GetParent(BRD_IID(IDXGIFactory2),
+                            reinterpret_cast<void **>(&factory2));
+    if (FAILED(hr) || !factory2) goto fail;
+
+    {
+        DXGI_SWAP_CHAIN_DESC1 sd = {};
+        sd.Width        = w ? w : 1;
+        sd.Height       = h ? h : 1;
+        sd.Format       = DXGI_FORMAT_B8G8R8A8_UNORM;
+        sd.SampleDesc.Count = 1;
+        sd.BufferUsage  = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+        sd.BufferCount  = 2;
+        sd.SwapEffect   = DXGI_SWAP_EFFECT_FLIP_DISCARD;
+        sd.AlphaMode    = DXGI_ALPHA_MODE_IGNORE;
+        hr = factory2->CreateSwapChainForHwnd(device, hwnd, &sd, NULL, NULL,
+                                              &swap);
+        if (hr == E_INVALIDARG) {
+            sd.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
+            hr = factory2->CreateSwapChainForHwnd(device, hwnd, &sd, NULL,
+                                                  NULL, &swap);
+        }
+        if (FAILED(hr) || !swap) goto fail;
+        factory2->MakeWindowAssociation(hwnd, DXGI_MWA_NO_ALT_ENTER);
+    }
+
+    hr = factory1->CreateDevice(dxgi, &d2d_device);
+    if (FAILED(hr) || !d2d_device) goto fail;
+    hr = d2d_device->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE,
+                                         &d2d_ctx);
+    if (FAILED(hr) || !d2d_ctx) goto fail;
+    if (FAILED(d2d_ctx->QueryInterface(BRD_IID(ID2D1DeviceContext4),
+                                       reinterpret_cast<void **>(&dc4))))
+        dc4 = NULL;
+    d2d_ctx->SetDpi(96.0f, 96.0f);
+    d2d_ctx->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE);
+    if (rp) d2d_ctx->SetTextRenderingParams(rp);
+
+    hr = d3d_make_bitmap(d2d_ctx, swap, DXGI_FORMAT_B8G8R8A8_UNORM, &bitmap);
+    if (FAILED(hr) || !bitmap) goto fail;
+    d2d_ctx->SetTarget(bitmap);
+
+    {
+        BrdRenderTarget *t = new (std::nothrow) BrdRenderTarget();
+        if (!t) { hr = E_OUTOFMEMORY; goto fail; }
+        t->kind = TargetKind::D3D;
+        t->base = d2d_ctx;
+        t->owns_base = true;
+        t->hwnd = NULL;
+        t->d3d_device = device;
+        t->d3d_ctx = d3d_ctx;
+        t->swap = swap;
+        t->d2d_device = d2d_device;
+        t->d2d_ctx = d2d_ctx;
+        t->dc4 = dc4;
+        t->dw4 = dw4;
+        t->target_bitmap = bitmap;
+        t->format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        t->width = w;
+        t->height = h;
+        *out = t;
+    }
+    factory1->Release();
+    adapter->Release();
+    factory2->Release();
+    dxgi->Release();
+    return S_OK;
+
+fail:
+    if (bitmap) bitmap->Release();
+    if (dc4) dc4->Release();
+    if (d2d_ctx) d2d_ctx->Release();
+    if (d2d_device) d2d_device->Release();
+    if (swap) swap->Release();
+    if (factory2) factory2->Release();
+    if (adapter) adapter->Release();
+    if (dxgi) dxgi->Release();
+    if (d3d_ctx) d3d_ctx->Release();
+    if (device) device->Release();
+    if (dw4) dw4->Release();
+    if (factory1) factory1->Release();
+    return FAILED(hr) ? hr : E_FAIL;
+}
+
+HRESULT brd_d2d_create_target(BrdD2DFactory *f, BrdDWFactory *dw, HWND hwnd,
+                              UINT32 w, UINT32 h, BrdRenderParams *rp,
+                              BrdRenderTarget **out)
+{
+    if (!out) return E_POINTER;
+    if (g_backend != BRD_RENDER_BACKEND_D2D) {
+        HRESULT hr = create_d3d_target(f, dw, hwnd, w, h, rp, out);
+        if (SUCCEEDED(hr)) return hr;
+        win_log(WIN_LOG_WARN,
+                "render: d3d unavailable hr=0x%08lX, falling back to d2d",
+                (unsigned long)hr);
+    }
+    return brd_d2d_create_hwnd_target(f, hwnd, w, h, rp, out);
+}
+
+int brd_d2d_target_color(BrdRenderTarget *rt)
+{
+    return rt && rt->kind == TargetKind::D3D && rt->dc4 != NULL;
+}
+
 HRESULT brd_d2d_create_hwnd_target(BrdD2DFactory *f, HWND hwnd,
                                    UINT32 w, UINT32 h, BrdRenderParams *rp,
                                    BrdRenderTarget **out)
 {
+    if (!out) return E_POINTER;
+    *out = NULL;
     ID2D1HwndRenderTarget *target = NULL;
     HRESULT hr = f->CreateHwndRenderTarget(
         D2D1::RenderTargetProperties(
@@ -896,43 +1175,70 @@ HRESULT brd_d2d_create_hwnd_target(BrdD2DFactory *f, HWND hwnd,
             96.0f, 96.0f),           /* identity: 1 DIP == 1 px */
         D2D1::HwndRenderTargetProperties(hwnd, D2D1::SizeU(w, h)),
         &target);
+    if (FAILED(hr) || !target) return FAILED(hr) ? hr : E_FAIL;
 
-    if (SUCCEEDED(hr)) {
-        target->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE);
-        if (rp) target->SetTextRenderingParams(rp);
-        *out = target;                   /* derived → base */
+    target->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE);
+    if (rp) target->SetTextRenderingParams(rp);
+
+    BrdRenderTarget *t = new (std::nothrow) BrdRenderTarget();
+    if (!t) {
+        target->Release();
+        return E_OUTOFMEMORY;
     }
-    return hr;
+    t->kind = TargetKind::Hwnd;
+    t->base = target;
+    t->owns_base = true;
+    t->hwnd = target;
+    *out = t;
+    return S_OK;
 }
 
 HRESULT brd_d2d_target_resize(BrdRenderTarget *rt, UINT32 w, UINT32 h)
 {
     if (!rt) return E_POINTER;
-    /* Resize lives on ID2D1HwndRenderTarget only; a WIC target cannot be
-     * resized at all, so the interface query is also the type check. */
-    ID2D1HwndRenderTarget *hw = NULL;
-    HRESULT hr = rt->QueryInterface(BRD_IID(ID2D1HwndRenderTarget),
-                                    reinterpret_cast<void **>(&hw));
-    if (FAILED(hr) || !hw) return FAILED(hr) ? hr : E_FAIL;
-    hr = hw->Resize(D2D1::SizeU(w, h));
-    hw->Release();
-    return hr;
+    if (rt->kind == TargetKind::D3D) {
+        if (!w || !h) return S_OK;      /* minimized: keep buffers */
+        ID2D1Bitmap1 *old = rt->target_bitmap;
+        if (old) {
+            rt->d2d_ctx->SetTarget(NULL);
+            old->Release();
+            rt->target_bitmap = NULL;
+        }
+        HRESULT hr = rt->swap->ResizeBuffers(0, w, h, rt->format, 0);
+        if (FAILED(hr)) return hr;
+        rt->width  = w;
+        rt->height = h;
+        return d3d_bind_target(rt);
+    }
+    if (rt->kind == TargetKind::Wic) return E_NOTIMPL;
+    if (!rt->hwnd) return E_FAIL;
+    return rt->hwnd->Resize(D2D1::SizeU(w, h));
 }
 
 void brd_d2d_target_release(BrdRenderTarget *rt)
 {
-    if (rt) rt->Release();
+    /* A WIC target is a value owned by its canvas; the renderer only
+     * borrows it while dumping a PNG. */
+    if (rt && rt->kind == TargetKind::Wic) return;
+    target_free(rt);
 }
 
 void brd_d2d_target_begin_draw(BrdRenderTarget *rt)
 {
-    if (rt) rt->BeginDraw();
+    if (rt && rt->base) rt->base->BeginDraw();
 }
 
 HRESULT brd_d2d_target_end_draw(BrdRenderTarget *rt)
 {
-    if (!rt) return E_POINTER;
-    return rt->EndDraw();
+    if (!rt || !rt->base) return E_POINTER;
+    HRESULT hr = rt->base->EndDraw();
+    if (FAILED(hr)) return hr;
+    if (rt->kind == TargetKind::D3D && rt->swap) {
+        HRESULT ph = rt->swap->Present(0, 0);
+        if (ph == DXGI_STATUS_OCCLUDED) return S_OK;
+        if (FAILED(ph)) return ph;
+    }
+    return S_OK;
 }
 
 int brd_d2d_hresult_is_recreate(HRESULT hr)
@@ -940,22 +1246,25 @@ int brd_d2d_hresult_is_recreate(HRESULT hr)
     static_assert((unsigned long)D2DERR_RECREATE_TARGET == 0x8899000CL,
                   "D2DERR_RECREATE_TARGET moved: device-loss recovery is "
                   "keyed to 0x8899000C");
-    return hr == D2DERR_RECREATE_TARGET;
+    return hr == D2DERR_RECREATE_TARGET
+        || hr == DXGI_ERROR_DEVICE_REMOVED
+        || hr == DXGI_ERROR_DEVICE_RESET
+        || hr == DXGI_ERROR_DRIVER_INTERNAL_ERROR;
 }
 
 void brd_d2d_target_clear(BrdRenderTarget *rt, BrdColor color)
 {
-    if (!rt) return;
+    if (!rt || !rt->base) return;
     D2D1_COLOR_F c = as_color(color);
-    rt->Clear(&c);
+    rt->base->Clear(&c);
 }
 
 HRESULT brd_d2d_target_create_brush(BrdRenderTarget *rt, BrdColor color,
                                     BrdBrush **out)
 {
-    if (!rt) return E_POINTER;
+    if (!rt || !rt->base) return E_POINTER;
     ID2D1SolidColorBrush *brush = NULL;
-    HRESULT hr = rt->CreateSolidColorBrush(as_color(color), &brush);
+    HRESULT hr = rt->base->CreateSolidColorBrush(as_color(color), &brush);
     *out = brush;
     return hr;
 }
@@ -968,19 +1277,19 @@ void brd_d2d_brush_release(BrdBrush *brush)
 void brd_d2d_target_fill_rect(BrdRenderTarget *rt, float x, float y,
                               float w, float h, BrdBrush *brush)
 {
-    if (!rt || w <= 0.0f || h <= 0.0f) return;
+    if (!rt || !rt->base || w <= 0.0f || h <= 0.0f) return;
     D2D1_RECT_F rect = { x, y, x + w, y + h };
-    rt->FillRectangle(&rect, brush);
+    rt->base->FillRectangle(&rect, brush);
 }
 
 void brd_d2d_target_draw_line(BrdRenderTarget *rt, float x0, float y0,
                               float x1, float y1, BrdBrush *brush,
                               float width)
 {
-    if (!rt || !brush || width <= 0.0f) return;
+    if (!rt || !rt->base || !brush || width <= 0.0f) return;
     D2D1_POINT_2F a = { x0, y0 };
     D2D1_POINT_2F b = { x1, y1 };
-    rt->DrawLine(a, b, brush, width, NULL);
+    rt->base->DrawLine(a, b, brush, width, NULL);
 }
 
 void brd_dw_draw_grid_text(BrdRenderTarget *rt, BrdTextLayout *layout,
@@ -993,7 +1302,7 @@ void brd_dw_draw_grid_text(BrdRenderTarget *rt, BrdTextLayout *layout,
     if (!rt || !layout || !clusters || count == 0) return;
     GridContext ctx;
     ctx.drawn = 0;
-    GridGlyphRenderer::g_target = rt;
+    GridGlyphRenderer::g_target = rt->base;
     HRESULT hr = E_FAIL;
     try {
         /* layout_nat and the callback's vector scratch can throw
@@ -1040,7 +1349,7 @@ UINT32 brd_dw_draw_grid_text_recorded(BrdRenderTarget *rt,
     ctx.record_len = 0;
     ctx.drawn      = 0;
     ID2D1RenderTarget *save_target = GridGlyphRenderer::g_target;
-    GridGlyphRenderer::g_target = rt;
+    GridGlyphRenderer::g_target = rt ? rt->base : NULL;
     HRESULT hr = E_FAIL;
     try {
         /* layout_nat and the callback's vector scratch can throw
@@ -1082,6 +1391,7 @@ struct BrdPNGCanvasImpl {
     IWICImagingFactory *wic;
     IWICBitmap         *bitmap;
     ID2D1RenderTarget  *rt;
+    BrdRenderTarget     target;   /* borrowed wrapper around rt */
 };
 
 static IWICImagingFactory *g_wic;
@@ -1115,6 +1425,7 @@ HRESULT brd_png_canvas_create(BrdD2DFactory *d2d, UINT32 width, UINT32 height,
     c->wic    = g_wic;
     c->bitmap = NULL;
     c->rt     = NULL;
+    c->target = BrdRenderTarget();
 
     hr = g_wic->CreateBitmap(width, height,
                              GUID_WICPixelFormat32bppPBGRA,
@@ -1141,6 +1452,9 @@ HRESULT brd_png_canvas_create(BrdD2DFactory *d2d, UINT32 width, UINT32 height,
      * them to match the AA mode we set */
     c->rt->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
     c->rt->SetTextRenderingParams(NULL);
+    c->target.kind = TargetKind::Wic;
+    c->target.base = c->rt;
+    c->target.owns_base = false;
 
     *out = c;
     return S_OK;
@@ -1149,7 +1463,7 @@ HRESULT brd_png_canvas_create(BrdD2DFactory *d2d, UINT32 width, UINT32 height,
 BrdRenderTarget *brd_png_canvas_target(BrdPNGCanvas *p)
 {
     if (!p) return NULL;
-    return p->rt;
+    return &p->target;
 }
 
 HRESULT brd_png_canvas_save(BrdPNGCanvas *p, const WCHAR *path)

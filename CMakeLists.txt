@@ -496,7 +496,7 @@ add_executable(bred4 WIN32
 target_include_directories(bred4 PRIVATE res)
 bred4_warnings_as_errors(bred4)
 target_link_libraries(bred4 PRIVATE bred4_core bred4_glyphs bred4_darkmodelib
-                                   comctl32 d2d1 dwrite
+                                   comctl32 d2d1 dwrite d3d11 dxgi dxguid
                                    shell32 comdlg32 uxtheme ole32 uuid)
 
 endif()   # WIN32: GUI, platform object libraries and the app target
@@ -640,6 +640,7 @@ add_executable(test_render_win32 tests/test_render_win32.c
   ${VMEM_SRC}
 )
 target_link_libraries(test_render_win32 PRIVATE bred4_core_test bred4_glyphs_test d2d1 dwrite
+                                                d3d11 dxgi dxguid
                                                 windowscodecs ole32)
 bred4_warnings_as_errors(test_render_win32)
 add_test(NAME test_render_win32 COMMAND test_render_win32)
@@ -666,7 +667,8 @@ add_executable(test_edit_win32 tests/test_edit_win32.c
   ${VMEM_SRC}
 )
 target_link_libraries(test_edit_win32 PRIVATE bred4_core_test bred4_glyphs_test
-                                             d2d1 dwrite comctl32)
+                                             d2d1 dwrite d3d11 dxgi dxguid
+                                             comctl32)
 bred4_warnings_as_errors(test_edit_win32)
 add_test(NAME test_edit_win32 COMMAND test_edit_win32)
 set_tests_properties(test_edit_win32 PROPERTIES
@@ -688,7 +690,7 @@ add_executable(test_edit_matrix_win32 tests/test_edit_matrix_win32.c
   $<TARGET_OBJECTS:bred4_log_test_objs>
   ${VMEM_SRC}
 )
-target_link_libraries(test_edit_matrix_win32 PRIVATE bred4_core_test bred4_glyphs_test d2d1 dwrite)
+target_link_libraries(test_edit_matrix_win32 PRIVATE bred4_core_test bred4_glyphs_test d2d1 dwrite d3d11 dxgi dxguid)
 bred4_warnings_as_errors(test_edit_matrix_win32)
 add_test(NAME test_edit_matrix_win32 COMMAND test_edit_matrix_win32)
 set_tests_properties(test_edit_matrix_win32 PROPERTIES
@@ -705,7 +707,7 @@ add_executable(test_monkey_win32 tests/test_monkey_win32.c
   $<TARGET_OBJECTS:bred4_log_test_objs>
   ${VMEM_SRC}
 )
-target_link_libraries(test_monkey_win32 PRIVATE bred4_core_test bred4_glyphs_test d2d1 dwrite)
+target_link_libraries(test_monkey_win32 PRIVATE bred4_core_test bred4_glyphs_test d2d1 dwrite d3d11 dxgi dxguid)
 bred4_warnings_as_errors(test_monkey_win32)
 target_compile_definitions(test_monkey_win32 PRIVATE
   BRED4_TEST_ASSETS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets")
@@ -724,7 +726,7 @@ add_executable(test_monkey_split_win32 tests/test_monkey_split_win32.c
   $<TARGET_OBJECTS:bred4_log_test_objs>
   ${VMEM_SRC}
 )
-target_link_libraries(test_monkey_split_win32 PRIVATE bred4_core_test bred4_glyphs_test d2d1 dwrite)
+target_link_libraries(test_monkey_split_win32 PRIVATE bred4_core_test bred4_glyphs_test d2d1 dwrite d3d11 dxgi dxguid)
 bred4_warnings_as_errors(test_monkey_split_win32)
 target_compile_definitions(test_monkey_split_win32 PRIVATE
   BRED4_TEST_ASSETS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets")
@@ -744,7 +746,7 @@ add_executable(test_monkey_block_win32 tests/test_monkey_block_win32.c
   $<TARGET_OBJECTS:bred4_log_test_objs>
   ${VMEM_SRC}
 )
-target_link_libraries(test_monkey_block_win32 PRIVATE bred4_core_test bred4_glyphs_test d2d1 dwrite)
+target_link_libraries(test_monkey_block_win32 PRIVATE bred4_core_test bred4_glyphs_test d2d1 dwrite d3d11 dxgi dxguid)
 bred4_warnings_as_errors(test_monkey_block_win32)
 target_compile_definitions(test_monkey_block_win32 PRIVATE
   BRED4_TEST_ASSETS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets")
@@ -838,7 +840,8 @@ add_executable(test_find_win32 tests/test_find_win32.c
   ${VMEM_SRC}
 )
 target_link_libraries(test_find_win32 PRIVATE bred4_core_test bred4_glyphs_test d2d1
-                                               dwrite shell32 comctl32
+                                               dwrite d3d11 dxgi dxguid
+                                               shell32 comctl32
                                                uxtheme)
 bred4_warnings_as_errors(test_find_win32)
 target_compile_definitions(test_find_win32 PRIVATE WIN_LOG_TEST WIN_TOAST_TEST)

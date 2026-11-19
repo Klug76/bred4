@@ -8,10 +8,10 @@
  * win_d2d_wrap.h — pure-C bridge to Direct2D + DirectWrite.
  *
  * The single C++ TU (win_d2d_wrap.cpp) is the only file that includes
- * d2d1.h / dwrite.h; the rest of the project sees the plain C surface
- * below. Base level: D2D 1.0 / DWrite 1.0 (Windows 7) — no Factory2+,
- * no TranslateColorGlyphRun, no font-fallback API (the renderer does
- * its own per-range font segmentation).
+ * d2d1.h / dwrite.h. Base level is D2D 1.0 / DWrite 1.0 (the Win7 target
+ * stays intact); the optional D3D11 target uses DeviceContext4/DWrite4
+ * interfaces through runtime QI and is compiled with Win10 headers in
+ * that same TU. C consumers see no SDK types.
  */
 
 /* Forward declarations of the real COM interfaces: no SDK header leaks
@@ -56,10 +56,11 @@ typedef struct IDWriteFactory         BrdDWFactory;
 typedef struct IDWriteRenderingParams BrdRenderParams;
 typedef struct IDWriteTextFormat      BrdTextFormat;
 typedef struct BrdLayoutImpl          BrdTextLayout;
-/* Base render-target interface: serves both the window target
- * (ID2D1HwndRenderTarget) and the offscreen WIC target. Resize is
- * Hwnd-only and is reached through QueryInterface inside the wrapper. */
-typedef struct ID2D1RenderTarget      BrdRenderTarget;
+/* Opaque target object owned by the wrapper: an HWND render target, an
+ * offscreen WIC target, or the D3D11/DXGI flip target. Painting goes
+ * through the same calls for all three; resize/present/release dispatch
+ * on the kind inside the C++ TU. */
+typedef struct BrdRenderTarget        BrdRenderTarget;
 typedef struct ID2D1SolidColorBrush   BrdBrush;
 
 typedef struct { float r, g, b, a; } BrdColor;
@@ -114,6 +115,28 @@ HRESULT brd_dw_create_text_layout(BrdDWFactory *f, const WCHAR *str,
 void    brd_dw_text_layout_release(BrdTextLayout *layout);
 
 /* ── render target ───────────────────────────────────────────────────── */
+
+/* Backend selection, process-wide and read at target creation. The
+ * default is D2D: tests and the Win7 path stay deterministic; the app
+ * opts into AUTO once preferences are loaded. */
+enum {
+    BRD_RENDER_BACKEND_D2D  = 0,
+    BRD_RENDER_BACKEND_D3D  = 1,
+    BRD_RENDER_BACKEND_AUTO = 2,
+};
+void    brd_render_set_backend(int backend);
+int     brd_render_backend(void);
+
+/* Window target for the configured backend: the D3D11/DXGI flip target
+ * when requested and its Win10 interfaces are present, otherwise the
+ * D2D HWND target. AUTO and an explicit D3D request both fall back with
+ * a log entry; the app never runs without a renderer. */
+HRESULT brd_d2d_create_target(BrdD2DFactory *f, BrdDWFactory *dw, HWND hwnd,
+                              UINT32 w, UINT32 h, BrdRenderParams *rp,
+                              BrdRenderTarget **out);
+
+/* True when the target can draw color bitmap/COLR glyph runs. */
+int     brd_d2d_target_color(BrdRenderTarget *rt);
 
 HRESULT brd_d2d_create_hwnd_target(BrdD2DFactory *f, HWND hwnd,
                                    UINT32 w, UINT32 h, BrdRenderParams *rp,

@@ -7,6 +7,7 @@
 #include "win_lex_notice.h"
 #include "win_chrome.h"
 #include "win_dark.h"
+#include "platform/win32/d2d_com/win_d2d_wrap.h"
 #include "res_ids.h"
 
 /* Application-wide state; declared in win_main_internal.h. */
@@ -1443,6 +1444,7 @@ int APIENTRY wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
     bool high_contrast = win_dark_high_contrast();
     win_session_init(&g_session);
     win_prefs_load();
+    brd_render_set_backend(BRD_RENDER_BACKEND_AUTO);
     win_ui_init(&g_ui, win_prefs_get(), system_dark, high_contrast);
     g_theme_stamp = g_ui.theme == WIN_THEME_SYSTEM ? win_theme_system_stamp()
                                                   : 0u;
