@@ -17,12 +17,14 @@ bool g_dark;
 void log_state()
 {
     win_log(WIN_LOG_INFO,
-            "dark: dmlib %d.%d.%d supported=%d systemDark=%d build=%lu",
+            "dark: dmlib %d.%d.%d supported=%d systemDark=%d highContrast=%d "
+            "build=%lu",
             dmlib::getLibInfo(static_cast<int>(dmlib::LibInfo::verMajor)),
             dmlib::getLibInfo(static_cast<int>(dmlib::LibInfo::verMinor)),
             dmlib::getLibInfo(static_cast<int>(dmlib::LibInfo::verRevision)),
             g_supported ? 1 : 0,
             dmlib::isDarkModeReg() ? 1 : 0,
+            win_dark_high_contrast() ? 1 : 0,
             (unsigned long)dmlib::getWindowsBuildNumber());
 }
 
@@ -128,6 +130,16 @@ bool win_dark_capable(void)
 bool win_dark_system_is_dark(void)
 {
     return dmlib::isDarkModeReg();
+}
+
+bool win_dark_high_contrast(void)
+{
+    HIGHCONTRASTW hc = {};
+    hc.cbSize = sizeof hc;
+    if (!SystemParametersInfoW(SPI_GETHIGHCONTRAST,
+                               (UINT)sizeof hc, &hc, 0))
+        return false;
+    return (hc.dwFlags & HCF_HIGHCONTRASTON) != 0;
 }
 
 void win_dark_apply_chrome(HWND main, HWND toolbar, HWND status,

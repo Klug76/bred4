@@ -597,10 +597,28 @@ triple-quote и `meta.member.access` на `.upper()`); Debug-профиль 157 
 
   Остаток: иконки тулбара — решение автора 19.11: оставлена
   HSL-перекраска глифов («новый лучше»), отдельный тёмный набор — позже
-  по желанию автора; high contrast (dmlib красит тёмным и при HC —
-  поведение не тестировалось); Win7-VM-прогон (`DebugStatic` +
+  по желанию автора; Win7-VM-прогон (`DebugStatic` +
   `dumpbin /imports` — уже чист, запуск и открытие/сохранение на VM).
   Handoff — `docs/notes/handoff_dark_theme_2026-11-19.md`.
+
+- **СДЕЛАНО 2026-11-19: High contrast.** HC перекрывает настройку темы:
+  chrome всегда `classic` (без dmlib), редактор — новая палитра
+  `WIN_THEME_SYSTEM` в `render/win_theme.c` целиком из `GetSysColor`
+  (`COLOR_WINDOW/WINDOWTEXT/GRAYTEXT/BTNFACE/HIGHLIGHT`); цвета синтаксиса
+  сведены к цвету текста, выделение и скобки — системный highlight,
+  подмешанный наполовину к фону (рендер не умеет менять цвет текста под
+  выделением, иначе на светлых HC-схемах текст терял контраст), зигзаг
+  диагностики — цвет текста. Резолв переехал из header-only
+  `win_prefs_theme_effective` в `win_ui_theme_kind(mode, system_dark,
+  high_contrast)` (`win_ui.c`, тестируемый шов); `apply_theme_dark`
+  в `win_main.c` стал `apply_theme_kind`. Детект — `win_dark_high_contrast()`
+  (`SPI_GETHIGHCONTRAST`), живая смена — существующий `WM_SETTINGCHANGE`.
+  Тулбар: перекраска глифов теперь также при тёмном фоне системной темы
+  (HC-схемы) и не трогает пиксели цвета кнопочной грани (ключ прозрачности).
+  Проверка: `gate.bat` Debug 52/52 + perf 3/3, `test.bat fast` 51/51,
+  тесты `EditUi.ThemeKindResolvesModeAndEnvironment` и
+  `render.system_theme_uses_system_colors`. GUI-приёмка — за автором.
+  Детали — `docs/notes/handoff_hc_theme_2026-11-19.md`.
 
   Проба 2026-11-18 (`docs/notes/dark_probe_2026-11-18.md`, darkmodelib 0.77.0):
   тёмный хром, popup-меню и live-переключение в открытом Settings работают;

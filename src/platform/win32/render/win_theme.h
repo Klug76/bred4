@@ -32,7 +32,13 @@ typedef struct {
 enum {
     WIN_THEME_LIGHT = 0,
     WIN_THEME_DARK  = 1,
+    /* High contrast: system colors only, syntax colors flattened. */
+    WIN_THEME_SYSTEM = 2,
     WIN_THEME_COUNT,
 };
 
 void win_theme_init(BrdTheme *theme, int kind);
+
+/* Fingerprint of the system colours the WIN_THEME_SYSTEM palette is built
+ * from; a contrast-scheme switch keeps the kind but changes all of them. */
+unsigned win_theme_system_stamp(void);

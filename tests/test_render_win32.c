@@ -914,6 +914,32 @@ UTEST(render, theme_change_keeps_row_cache)
     flo_pool_destroy(pool);
 }
 
+/* High contrast: the palette is built from the system colours and the
+ * syntax colours collapse to the window text, so custom art cannot fight
+ * the user's contrast scheme. */
+UTEST(render, system_theme_uses_system_colors)
+{
+    BrdTheme t;
+    win_theme_init(&t, WIN_THEME_SYSTEM);
+
+    COLORREF bg = GetSysColor(COLOR_WINDOW);
+    COLORREF fg = GetSysColor(COLOR_WINDOWTEXT);
+    COLORREF gutter = GetSysColor(COLOR_BTNFACE);
+    ASSERT_NEAR(GetRValue(bg) / 255.0f, t.bg.r, 0.01f);
+    ASSERT_NEAR(GetGValue(bg) / 255.0f, t.bg.g, 0.01f);
+    ASSERT_NEAR(GetBValue(bg) / 255.0f, t.bg.b, 0.01f);
+    ASSERT_NEAR(GetRValue(fg) / 255.0f, t.text.r, 0.01f);
+    ASSERT_NEAR(GetRValue(gutter) / 255.0f, t.gutter.r, 0.01f);
+    ASSERT_NEAR(1.0f, t.sel.a, 0.01f);
+    ASSERT_NEAR(1.0f, t.error.a, 0.01f);
+
+    for (int i = 0; i < BRD_LEX_SYNTAX_COUNT; i++) {
+        ASSERT_NEAR(GetRValue(fg) / 255.0f, t.syntax[i].r, 0.01f);
+        ASSERT_NEAR(GetGValue(fg) / 255.0f, t.syntax[i].g, 0.01f);
+        ASSERT_NEAR(GetBValue(fg) / 255.0f, t.syntax[i].b, 0.01f);
+    }
+}
+
 /* Comment delimiters use the comment colour (VS Code behaviour): the
  * grammar's punctuation.definition.comment capture must not repaint them
  * as punctuation. */

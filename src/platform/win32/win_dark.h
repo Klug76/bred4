@@ -19,6 +19,10 @@ bool win_dark_init(void);
 bool win_dark_capable(void);
 bool win_dark_system_is_dark(void);
 
+/* High contrast wins over the persisted theme: the chrome stays classic
+ * and the editor uses the system palette. */
+bool win_dark_high_contrast(void);
+
 /* Applies the chrome theme to the frame windows. Safe to call again,
  * e.g. after the toolbar is recreated for a new DPI. The panes carry
  * non-client scrollbars, which are themed per window. */

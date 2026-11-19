@@ -134,3 +134,19 @@
 **Handoff.** `docs/notes/handoff_dark_theme_2026-11-19.md`: состояние, инварианты и ловушки (extern "C", header-only резолвер, erase-bg + вложенные `#32770` страницы, non-client скроллбары, `_DARKMODELIB_USE_SCROLLBAR_FIX=1` не линкуется, GetSysColor-подмена в dark, пересоздание тулбара на DPI/теме, патч dmlib не терять при апдейте), проверка, остаток (тёмный набор иконок, HC, Win7-VM, Win10), HEAD `4107e67`.
 
 **Проверка.** `gate.bat` — Debug 52/52 + perf 3/3; `test.bat fast` 51/51; `dumpbin /imports` по `bred4.exe` — только Vista+ API, Win10-only статических импортов нет.
+
+## 2026-11-19 — High contrast: тема следует системной палитре
+
+**Поведение.** High contrast перекрывает настройку `theme` целиком: chrome остаётся classic (dmlib не активен), редактор получает новую палитру `WIN_THEME_SYSTEM`, собранную из `GetSysColor` (`COLOR_WINDOW/WINDOWTEXT/GRAYTEXT/BTNFACE/HIGHLIGHT`). Сохранённые Auto/Light/Dark продолжают храниться в settings.ini и возвращаются, как только HC выключат; живая реакция — существующий `WM_SETTINGCHANGE` → `theme_follow_system` → `apply_theme_kind`. Работает и на Win7 (dmlib там no-op, а палитра HC от него не зависит).
+
+**Решения по палитре.** Цвета синтаксиса сведены к цвету текста — фиксированная палитра на произвольной HC-схеме даёт нечитаемые комбинации. Выделение и подсветка скобок — системный highlight, подмешанный наполовину к фону окна: рендер не умеет менять цвет текста под выделением, и на светлых HC-схемах (Desert/Night sky) сплошной highlight оставил бы тёмный текст на тёмно-синем. Зигзаг диагностики — цвет текста (красный в HC не гарантирован), crosshair и блок overwrite — цвет текста с alpha 0.35/0.45, прогресс скана — highlight с alpha 0.5, номера строк — `COLOR_GRAYTEXT`.
+
+**Код.** `render/win_theme.{h,c}` — `WIN_THEME_SYSTEM` и сборка палитры (`from_ref`/`blend_toward`); `win_ui_theme_kind(mode, system_dark, high_contrast)` — единственный резолвер (тестируемый, без OS-вызовов; `win_prefs_theme_effective` остался базовым inline-примитивом в `win_prefs.h`); `win_ui_init` принимает `high_contrast`; в `win_main.c` `apply_theme_dark(bool)` заменён на `apply_theme_kind(int)` (ранний выход по равенству вида), `settings_apply` сравнивает виды, а не bool; `win_dark_high_contrast()` в `win_dark.{h,cpp}` (`SPI_GETHIGHCONTRAST`/`HCF_HIGHCONTRASTON`), значение пишется в строку инициализации dmlib.
+
+**Тулбар.** `recolor_strip_for_dark` теперь включается и при светлом chrome, если фон системной темы тёмный (тёмные HC-схемы), и пропускает пиксели цвета `COLOR_BTNFACE` — это ключ прозрачности, который `LR_LOADMAP3DCOLORS` запекает в стрип при загрузке; без защиты на тёмной HC-схеме face-пиксели инвертировались бы в белые квадраты.
+
+**Ловушки.** IAT-хук `GetSysColor` у dmlib стоит только в comctl32, поэтому `GetSysColor` из нашего exe (`win_chrome`, палитра HC) возвращает настоящие системные цвета даже когда dmlib сконфигурирован на dark; HC-палитру можно строить оттуда без обходов. Ключ прозрачности тулбара comctl32 берёт через свой (подменённый) `GetSysColor`, а `LoadImage` мапит 3D-цвета настоящим — на этом расходятся face-пиксели и ключ, отсюда защита по цвету. В light/HC `win_dark_apply_chrome` по-прежнему вызывается (classic, сброс `SetWindowTheme`), поэтому переключение HC↔dark не оставляет explorer-темы на NC-скроллбарах.
+
+**Проверка.** `build.bat Debug` чисто; `gate.bat` — Debug 52/52 + perf 3/3; `test.bat fast` 51/51. Новые тесты: `EditUi.ThemeKindResolvesModeAndEnvironment` (HC перекрывает все режимы, `win_ui_init` отдаёт SYSTEM), `render.system_theme_uses_system_colors` (палитра из `GetSysColor`, синтаксис = текст).
+
+**Дальше.** GUI-приёмка за автором: включить контрастную тему (Night sky и светлую), проверить редактор, выделение, gutter, find/toast, тулбар и Settings; радиогруппа темы в Settings остаётся активной и хранит выбор, но при HC не влияет — подпись/дизейбл при желании автора.

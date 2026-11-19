@@ -115,9 +115,30 @@ void win_toolbar_tip(int cmd, WCHAR *out, int cap)
     }
 }
 
-/* Dark theme: the strip is drawn for a light background. Face pixels
- * keep the transparency key; glyph pixels invert their HSL lightness so
- * dark art turns light with the hue and shading intact. */
+static unsigned ref_luminance(COLORREF c)
+{
+    return (GetRValue(c) * 299 + GetGValue(c) * 587 + GetBValue(c) * 114)
+        / 1000;
+}
+
+/* The toolbar follows the system palette in high contrast, so a dark
+ * contrast scheme needs the same lightness flip as the dark theme. */
+static bool toolbar_bg_is_dark(void)
+{
+    return ref_luminance(GetSysColor(COLOR_BTNFACE)) < 128;
+}
+
+static bool strip_needs_recolor(void)
+{
+    return win_chrome_is_dark() || toolbar_bg_is_dark();
+}
+
+/* The strip is drawn for a light background. Face pixels keep the
+ * transparency key; glyph pixels invert their HSL lightness so dark art
+ * turns light with the hue and shading intact. The key is the button
+ * face colour, which LR_LOADMAP3DCOLORS bakes into the loaded strip; under
+ * a dark system palette it is not light enough for the luminance test to
+ * spare it. */
 static void recolor_strip_for_dark(HBITMAP bmp, int w, int h)
 {
     BITMAPINFO bi;
@@ -137,12 +158,12 @@ static void recolor_strip_for_dark(HBITMAP bmp, int w, int h)
         free(px);
         return;
     }
+    COLORREF key = GetSysColor(COLOR_BTNFACE);
     if (GetDIBits(dc, bmp, 0, h, px, &bi, DIB_RGB_COLORS) == h) {
         for (size_t i = 0; i < n; i++) {
             COLORREF c = px[i];
-            unsigned lum = (GetRValue(c) * 299 + GetGValue(c) * 587
-                          + GetBValue(c) * 114) / 1000;
-            if (lum >= 200) continue;
+            if (c == key) continue;
+            if (ref_luminance(c) >= 200) continue;
             WORD hue, lightness, saturation;
             ColorRGBToHLS(c, &hue, &lightness, &saturation);
             px[i] = ColorHLSToRGB(hue, (WORD)(255 - lightness), saturation);
@@ -184,7 +205,7 @@ static HBITMAP load_toolbar_bitmap(HINSTANCE inst, UINT dpi, int *out_icon,
     *out_icon = scaled;
     *out_count = count;
     if (scaled == icon) {
-        if (win_chrome_is_dark())
+        if (strip_needs_recolor())
             recolor_strip_for_dark(src, bm.bmWidth, bm.bmHeight);
         return src;
     }
@@ -220,7 +241,7 @@ static HBITMAP load_toolbar_bitmap(HINSTANCE inst, UINT dpi, int *out_icon,
         if (dst) DeleteObject(dst);
         return NULL;
     }
-    if (win_chrome_is_dark())
+    if (strip_needs_recolor())
         recolor_strip_for_dark(dst, count * scaled, scaled);
     return dst;
 }
