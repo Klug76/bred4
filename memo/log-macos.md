@@ -55,3 +55,9 @@
 **Проверка.** После пуша `c08e2ea` новый run не создался; очередь пуста, последние прогоны (M9.7: 43/43) зелёные.
 
 **Windows в CI.** `release.yml` запускается только по тегам `v*` и вручную, за всё время — 0 запусков (тегов нет). Он собирает Release MSBuild и гоняет `ctest -L core -LE slow` + `-L policy`; win32-тесты (`fast;win32`) в CI не входят. Windows-линия проверяется локальным `gate.bat`; mac — локальным `cmake --build` + `ctest -LE perf`. Per-push CI на Windows не было и нет.
+
+## 2026-11-19 — Handoff M9.7 и политика CI
+
+**Handoff.** `docs/notes/handoff_mac_m9_7b_2026-11-19.md` — закрывающий снимок сессии: M9.7 (швы `mac_edit_debug_*`, скрытый view, Swift-monkey, численный рендер, hermetic/policy), три реальных фикса по находкам monkey (overwrite-paste stream/column по кластерам, cluster snap после чужой правки), `⌃`+колесо, состояние CI (push/PR mac-триггеры отключены, `workflow_dispatch`; Windows `release.yml` только теги, 0 запусков, win32-тесты не входят), инварианты, M9.8 и backlog, верификация (43/43, monkey stress 8000/6000), коммиты. Коммит `db5784f`.
+
+**Итог.** M9.7 закрыт. Следующий этап — M9.8: `.app` bundle и иконка, меню в native-стиле, перф-гейты, ручная приёмка; для тег-сборки понадобится отдельный workflow. CI включать только осознанно — очередь macOS-раннеров приватного репо чувствительна к частым пушам.
