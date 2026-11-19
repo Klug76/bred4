@@ -415,6 +415,8 @@ struct TestSessionMac {
         }
         MacTest.expectEq(reloaded.values.fontPt, Int32(72), "font size clamped")
         MacTest.expectEq(reloaded.values.theme, Int32(2), "theme clamped")
+        reloaded.update { $0.fontPt = 5 }
+        MacTest.expectEq(reloaded.values.fontPt, Int32(6), "font size clamped low")
 
         let broken = url(dir, "broken.ini")
         MacTest.expect(write(Array("not an ini".utf8), to: broken), "broken settings fixture")

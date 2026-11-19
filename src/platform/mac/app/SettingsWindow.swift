@@ -8,6 +8,9 @@ import AppKit
 final class SettingsWindowController: NSWindowController {
     private let settings: SettingsStore
     var onChange: (() -> Void)?
+    /* Fired after the font size field is committed (Enter): the store has
+     * already clamped and persisted the value. */
+    var onFontSizeChange: ((Int32) -> Void)?
 
     private let syntaxBox = NSButton(
         checkboxWithTitle: "Syntax highlighting", target: nil, action: nil)
@@ -16,6 +19,7 @@ final class SettingsWindowController: NSWindowController {
     private let tipsBox = NSButton(
         checkboxWithTitle: "Error tooltips", target: nil, action: nil)
     private let extField = NSTextField(string: "")
+    private let fontField = NSTextField(string: "")
     private let syntaxPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     private let diagPopup = NSPopUpButton(frame: .zero, pullsDown: false)
     private var ext = "txt"
@@ -23,7 +27,7 @@ final class SettingsWindowController: NSWindowController {
     init(settings: SettingsStore) {
         self.settings = settings
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 520, height: 240),
+            contentRect: NSRect(x: 0, y: 0, width: 520, height: 280),
             styleMask: [.titled, .closable], backing: .buffered, defer: false)
         window.title = "Settings"
         window.isReleasedWhenClosed = false
@@ -39,6 +43,7 @@ final class SettingsWindowController: NSWindowController {
         syntaxBox.state = values.syntaxEnabled ? .on : .off
         diagBox.state = values.diagnosticsEnabled ? .on : .off
         tipsBox.state = values.diagTips ? .on : .off
+        fontField.stringValue = String(values.fontPt)
         loadOverrides()
         window?.makeKeyAndOrderFront(nil)
     }
@@ -80,6 +85,9 @@ final class SettingsWindowController: NSWindowController {
         diagBox.action = #selector(masterChanged)
         tipsBox.target = self
         tipsBox.action = #selector(masterChanged)
+        fontField.target = self
+        fontField.action = #selector(fontChanged)
+        fontField.widthAnchor.constraint(equalToConstant: 48).isActive = true
 
         let apply = NSButton(title: "Apply", target: self,
                              action: #selector(applyOverride))
@@ -96,11 +104,18 @@ final class SettingsWindowController: NSWindowController {
         columns.alignment = .centerY
         extField.widthAnchor.constraint(equalToConstant: 64).isActive = true
 
+        let fontRow = NSStackView(views: [
+            NSTextField(labelWithString: "Font size:"), fontField,
+        ])
+        fontRow.orientation = .horizontal
+        fontRow.spacing = 6
+        fontRow.alignment = .centerY
         let stack = NSStackView(views: [
             NSStackView(views: [syntaxBox]),
             NSStackView(views: [diagBox]),
             NSStackView(views: [tipsBox]),
             NSBox.separator(),
+            fontRow,
             columns,
             NSTextField(labelWithString:
                 "The overrides apply to files with the extension above; "
@@ -118,6 +133,17 @@ final class SettingsWindowController: NSWindowController {
                                             constant: -16),
             stack.topAnchor.constraint(equalTo: content.topAnchor, constant: 16),
         ])
+    }
+
+    @objc private func fontChanged() {
+        let parsed = fontField.stringValue.trimmingCharacters(in: .whitespaces)
+        guard let size = Int(parsed) else {
+            fontField.stringValue = String(settings.values.fontPt)
+            return
+        }
+        settings.update { $0.fontPt = Int32(clamping: size) }
+        fontField.stringValue = String(settings.values.fontPt)
+        onFontSizeChange?(settings.values.fontPt)
     }
 
     @objc private func masterChanged() {

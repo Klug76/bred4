@@ -242,6 +242,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         if settingsWindow == nil {
             let controller = SettingsWindowController(settings: settings)
             controller.onChange = { [weak self] in self?.settingsChanged() }
+            controller.onFontSizeChange = { [weak self] size in
+                self?.applyFontSize(CGFloat(size))
+            }
             settingsWindow = controller
         }
         settingsWindow?.show(forPath: session?.path)
@@ -376,6 +379,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
     }
 
     private func setZoom(_ points: CGFloat) {
+        applyFontSize(points)
+    }
+
+    /* One font size for every pane, persisted to settings.ini. */
+    private func applyFontSize(_ points: CGFloat) {
         guard !panes.isEmpty else { return }
         var applied = points
         for pane in panes { applied = pane.setFontSize(points) }
