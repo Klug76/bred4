@@ -47,3 +47,11 @@
 **Причина.** `macos-core.yml` запускался на каждый push в main, включая Windows-only UI, memo и docs. При серии быстрых пушей (Windows-линия + mac M9.6/M9.7) очередь macOS-джобов приватного репо упиралась в лимит параллельности; хвост ждал раннер >15 минут и отменялся. Сборка и тесты ни при чём: успешные прогоны зелёные, локально 43/43.
 
 **Фикс.** В workflow добавлены `paths` для push и pull_request: `src/platform/mac/**`, `src/core/**`, `src/platform/win32/render/win_edit_glyphs.*` (mac линкует glyph-модуль), `tests/**`, `CMakeLists.txt`, сам workflow; job timeout 30 мин. Windows-only/docs/memo пуши больше не запускают mac CI. `concurrency: cancel-in-progress` намеренно не добавлен: при двух коммитах на этап он генерировал бы новые cancelled-уведомления. Коммит `41de65e`.
+
+## 2026-11-19 — CI: push-триггеры mac CI временно отключены
+
+**Решение автора.** Mac-разработка идёт только на этой машине, тесты гоняются локально; автоматические прогоны на push создавали очередь macOS-раннеров и cancelled-письма. Workflow `macos-core.yml` оставлен, но блоки `push`/`pull_request` закомментированы (path-фильтры сохранены для быстрого восстановления); остался ручной `workflow_dispatch`, job timeout 30 мин сохранён. Включить обратно — раскомментировать блок; коммит `c08e2ea`.
+
+**Проверка.** После пуша `c08e2ea` новый run не создался; очередь пуста, последние прогоны (M9.7: 43/43) зелёные.
+
+**Windows в CI.** `release.yml` запускается только по тегам `v*` и вручную, за всё время — 0 запусков (тегов нет). Он собирает Release MSBuild и гоняет `ctest -L core -LE slow` + `-L policy`; win32-тесты (`fast;win32`) в CI не входят. Windows-линия проверяется локальным `gate.bat`; mac — локальным `cmake --build` + `ctest -LE perf`. Per-push CI на Windows не было и нет.

@@ -44,8 +44,10 @@ stream/column и маппинг чужой правки). Windows-линия н�
   (запрет `NSApplication.shared`, `NSApp.`, показа окон, `NSScreen`,
   `CGEvent`, `NSPasteboard`, `NSWorkspace`, `UserDefaults`).
   `bred4_mac_smoke` больше не создаёт `NSApplication` и входит в ctest
-  (`fast;core`). CI `macos-core` уже собирает Ninja+Swift и гоняет
-  ctest — новые тесты идут туда автоматически, отдельный job не нужен.
+  (`fast;core`). CI `macos-core` собирает Ninja+Swift и гоняет ctest;
+  **с 19.11 push/PR-триггеры временно отключены** (решение автора:
+  mac-разработка идёт на одной машине с локальным гейтом), остался
+  `workflow_dispatch`, path-фильтры сохранены в комментариях workflow.
 - **Правки, найденные monkey.** (1) `overwritePasteStream` продвигал
   конец замены по длине байтов клипа, разрезая CJK/эмодзи; теперь шагает
   по кластерам документа (`brd_doc_col_step`). (2) То же в
@@ -99,8 +101,11 @@ stream/column и маппинг чужой правки). Windows-линия н�
   тестируется, но путь NSTextInputClient покрыт.
 - **Monkey — Swift-порт категорий**, не построчный перенос C-таблицы;
   инварианты и undo-to-file сохранены.
-- **CI без отдельного job**: существующий `macos-core` уже
-  Ninja+Swift+ctest.
+- **CI без отдельного job**: `macos-core` собирает Ninja+Swift+ctest;
+  с 19.11 автоматические push/PR-запуски отключены (остался ручной
+  `workflow_dispatch`), пока mac-разработка локальная. Windows CI —
+  только `release.yml` по тегам, win32-тесты в него не входят; проверка
+  Windows-линии — локальный `gate.bat`.
 - **Смоук — чистый core** без `NSApplication`.
 
 ## 5. Что осталось
