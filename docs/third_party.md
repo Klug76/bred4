@@ -1,6 +1,6 @@
 # Сторонние компоненты и лицензии
 
-Статус: грамматики вендорены 2026-11-07…12 (A1, волна 2 и Python);
+Статус: грамматики вендорены 2026-11-07…19 (A1, волна 2, Python, Shell/Swift);
 состав сверен с `tools/grammars/manifest.json`, лицензии — ниже. Языков
 вне таблицы нет.
 
@@ -37,6 +37,8 @@ MIT (`LICENSE.vscode.txt` скопирован в `tools/grammars/`). Отдел
 | Python | `python/MagicPython.tmLanguage.json` (+ `language-configuration.json`, `LICENSE.magicpython`) | VS Code MIT; upstream MagicStack/MagicPython MIT | vendored 12.11 |
 | Registry | `reg/reg.tmLanguage.json` (plist→JSON) | MIT (mihai-vlc/reg-vscode, commit `e38c4190`) | vendored 14.11 |
 | CMake | `cmake/CMake.tmLanguage.json` | MIT (microsoft/vscode-cmake-tools, commit `c757bfc8`) | vendored 14.11 |
+| Shell | `sh/shell-unix-bash.tmLanguage.json` (+ `language-configuration.json`) | VS Code MIT | vendored 19.11 |
+| Swift | `swift/swift.tmLanguage.json` (+ `language-configuration.json`) | VS Code MIT (Microsoft) | vendored 19.11 |
 
 `extensions/python/syntaxes/MagicRegExp.tmLanguage.json` не вендорен: MagicPython
 на него не ссылается, а его регистрация как `source.regexp.python` подмешивается
@@ -48,7 +50,8 @@ A-блобы вне задачи Python.
 Пары скобок и autoClosingPairs перенесены из встроенных
 `extensions/*/language-configuration.json` VS Code, commit `90ca413d`
 (`json`, `javascript`, `typescript-basics`, `css`, `html`, `xml`,
-`markdown-basics`, `php`, `csharp`, `powershell`, `cpp`, `python`). Лицензия —
+`markdown-basics`, `php`, `csharp`, `powershell`, `cpp`, `python`,
+`shellscript`, `swift`). Лицензия —
 VS Code MIT
 (`tools/grammars/LICENSE.vscode.txt`). Данные входят в генерируемую таблицу
 `src/core/lex/brd_lang_table.c`. Для INI и Batch встроенного конфига в VS Code
@@ -60,9 +63,11 @@ VS Code MIT
 - `src/highlighting-tests/` — корпус VS Code `highlighting-tests` (MIT,
   `src/LICENSE.vscode.txt`), 27 файлов; исходные сниппеты для oracle/golden.
 - `src/corpus/` — малые семплы из пробника `lex_probe1/r5_runtime/corpus`
-  (JSON/INI/HTML/CSS/PHP/XML/CSV); большие стресс-файлы не входят.
-- `oracle/` — дампы `vscode-textmate` 9.3.2 (`lex_probe1/r3_oracle`), MIT;
-  используются только `tools/make_lex_a_golden.py`, не тестами.
+  (JSON/INI/HTML/CSS/PHP/XML/CSV) и синтетический `swift.swift`; большие
+  стресс-файлы не входят.
+- `oracle/` — дампы `vscode-textmate` 9.3.2 (`lex_probe1/r3_oracle` и
+  `tools/gen_lex_a_oracle.js`), MIT; используются только
+  `tools/make_lex_a_golden.py`, не тестами.
 - `*.gold` — сгенерированные фикстуры (hex текста + класс на байт); читаются
   ctest без Node.
 
@@ -70,6 +75,8 @@ VS Code MIT
 
 - **vscode-textmate 9.3.2** и **vscode-oniguruma** — oracle в `lex_probe1/r3_oracle`
   (MIT). В поставку не входят; тесты используют сохранённые golden-дампы, не Node.
+  Новые фикстуры снимаются `tools/gen_lex_a_oracle.js` на Node внутри VS Code
+  (`ELECTRON_RUN_AS_NODE`), пакеты берутся из ресурсов VS Code.
 - **microsoft/edit (LSH)** — только референс архитектуры (план Б, §14
   `plan_t7_t10.md`); код не вендорится.
 - `utest.h` (sheredom), `ubench.h` — тесты/бенчи, уже в репозитории; лицензии — в

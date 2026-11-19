@@ -399,6 +399,39 @@ LANGS = [
             ("{", "}"),
         ],
     },
+    {
+        "id": "sh",
+        "exts": ["sh", "bash", "zsh", "ksh"],
+        "files": [".bashrc", ".zshrc", ".profile"],
+        "first": ["#!/bin/sh", "#!/bin/bash", "#!/usr/bin/env sh",
+                  "#!/usr/bin/env bash", "#!/bin/zsh",
+                  "#!/usr/bin/env zsh", "#!/bin/ksh",
+                  "#!/usr/bin/env ksh"],
+        "brackets": [("{", "}"), ("[", "]"), ("(", ")")],
+        "auto": [
+            ("{", "}"),
+            ("[", "]"),
+            ("(", ")"),
+            ("\"", "\"", ("string",)),
+            ("'", "'", ("string",)),
+            ("`", "`", ("string",)),
+        ],
+    },
+    {
+        "id": "swift",
+        "exts": ["swift"],
+        "files": [],
+        "first": [],
+        "brackets": [("{", "}"), ("[", "]"), ("(", ")")],
+        "auto": [
+            ("{", "}"),
+            ("[", "]"),
+            ("(", ")"),
+            ("\"", "\"", ("string",)),
+            ("'", "'", ("string",)),
+            ("`", "`", ("string",)),
+        ],
+    },
 ]
 
 DISPLAY = {
@@ -427,4 +460,6 @@ DISPLAY = {
     "reg": "Registry",
     "cmake": "CMake",
     "winscp": "WinSCP",
+    "sh": "Shell Script",
+    "swift": "Swift",
 }

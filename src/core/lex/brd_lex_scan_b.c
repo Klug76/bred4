@@ -998,7 +998,8 @@ static void scan_base(const BrdLexTable *t, uint16_t *state,
     int plain_like = t->mode == BRD_LEX_MODE_PLAIN
         || t->mode == BRD_LEX_MODE_CS || t->mode == BRD_LEX_MODE_PS
         || t->mode == BRD_LEX_MODE_PHP || t->mode == BRD_LEX_MODE_CMAKE
-        || t->mode == BRD_LEX_MODE_WINSCP;
+        || t->mode == BRD_LEX_MODE_WINSCP
+        || t->mode == BRD_LEX_MODE_SH || t->mode == BRD_LEX_MODE_SWIFT;
 
     if (in_block) {
         int j = find_prefix(s, 0, len, t->block_close);
@@ -1256,7 +1257,27 @@ static void scan_base(const BrdLexTable *t, uint16_t *state,
         }
 
         if (c == '$' && (t->mode == BRD_LEX_MODE_PS
-                         || t->mode == BRD_LEX_MODE_PHP)) {
+                         || t->mode == BRD_LEX_MODE_PHP
+                         || t->mode == BRD_LEX_MODE_SH)) {
+            if (t->mode == BRD_LEX_MODE_SH) {
+                if (i + 1 < len && (is_digit(s[i + 1])
+                                    || s[i + 1] == '?' || s[i + 1] == '!'
+                                    || s[i + 1] == '#' || s[i + 1] == '@'
+                                    || s[i + 1] == '*' || s[i + 1] == '$'
+                                    || s[i + 1] == '-')) {
+                    emit(e, i, i + 2, BRD_LEX_K_VARIABLE);
+                    i += 2;
+                    continue;
+                }
+                if (i + 1 < len && s[i + 1] == '{') {
+                    int k = i + 2;
+                    while (k < len && s[k] != '}') k++;
+                    if (k < len) k++;
+                    emit(e, i, k, BRD_LEX_K_VARIABLE);
+                    i = k;
+                    continue;
+                }
+            }
             int j = i + 1;
             while (j < len && is_ident_char(s[j], t)) j++;
             if (j > i + 1) {
@@ -1268,6 +1289,15 @@ static void scan_base(const BrdLexTable *t, uint16_t *state,
                 i = j;
                 continue;
             }
+        }
+
+        if (c == '@' && t->mode == BRD_LEX_MODE_SWIFT
+            && i + 1 < len && is_ident_start(s[i + 1], t)) {
+            int j = i + 1;
+            while (j < len && is_ident_char(s[j], t)) j++;
+            emit(e, i, j, BRD_LEX_K_ATTR);
+            i = j;
+            continue;
         }
 
         if (c == '-' && t->mode == BRD_LEX_MODE_WINSCP

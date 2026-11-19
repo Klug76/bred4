@@ -45,6 +45,8 @@ FIXTURES = [
     ("python", "python.py"),
     ("reg_small", "reg_small.reg"),
     ("cmake_small", "cmake_small.cmake"),
+    ("sh", "shellscript.sh"),
+    ("swift", "swift.swift"),
 ]
 
 

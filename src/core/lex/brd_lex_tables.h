@@ -27,3 +27,5 @@ extern const BrdLexTable brd_lex_table_python;
 extern const BrdLexTable brd_lex_table_reg;
 extern const BrdLexTable brd_lex_table_cmake;
 extern const BrdLexTable brd_lex_table_winscp;
+extern const BrdLexTable brd_lex_table_sh;
+extern const BrdLexTable brd_lex_table_swift;

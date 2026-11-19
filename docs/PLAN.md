@@ -406,10 +406,10 @@ toggle; core/win32-тесты (`test_brd_bracket`, `render.bracket_fills`,
 
 ## M7.6 — Синтаксическая подсветка (T10)
 
-**СДЕЛАНО (2026-11-07; волна 2, VM-perf и CSV-flat — 2026-11-12; Python (M7.7) — 2026-11-12; V9/V2-fin — 2026-11-13; reg/CMake/WinSCP — 2026-11-14).**
-B — 25 языков (JSON, INI, BAT, CSV, HTML, JS, TS, C#, PS, CSS, XML, MD, PHP,
+**СДЕЛАНО (2026-11-07; волна 2, VM-perf и CSV-flat — 2026-11-12; Python (M7.7) — 2026-11-12; V9/V2-fin — 2026-11-13; reg/CMake/WinSCP — 2026-11-14; Shell/Swift — 2026-11-19).**
+B — 27 языков (JSON, INI, BAT, CSV, HTML, JS, TS, C#, PS, CSS, XML, MD, PHP,
 YAML/Unity, ShaderLab, HLSL, Haxe, AS3, C/C++, SCSV, TSV, Python, Registry,
-CMake, WinSCP); A — 21
+CMake, WinSCP, Shell, Swift); A — 23
 (те же без CSV/SCSV/TSV/WinSCP: CSV-семейство обслуживает flat-сканер столбцов
 в B, WinSCP — B-тир). A — TextMate/Pike-VM с watermark/`pad`/
 фоном/капами, B — фолбэк для длинных строк и отказа A. H4 (реестр/sniff,
@@ -424,8 +424,9 @@ path-sensitive `first_mask` с run-skip в paragraph: md 10 МиБ Debug
 10.78→**4.77–5.53 с**, `sample.cpp` 419.6→412–423 мс, `brd_doc.c`
 571.9→545–570 мс (`docs/notes/md_fence_fastpath_2026-11-13.md`). Release
 `sample.cpp` 130.9 мс, `brd_doc.c` 167.2 мс (×4.96/×4.37 к baseline V1; до V8).
-Golden 58/58 (23 фикстуры): cpp 99.44/98.4, MD 100/97.0, PHP 100/99.6,
-Python 99.12/99.7, Registry/CMake 100/100, остальные 100/100. Остаток — **A9**: финальные доки (сделаны 12.11) и ручная
+Golden 60/60 (25 фикстур): cpp 99.44/98.4, MD 100/94.8, PHP 100/99.6,
+Python 99.12/99.7, Shell 99.35/98.1, Swift 98.40/97.7, Registry/CMake
+100/100, остальные 100/100. Остаток — **A9**: финальные доки (сделаны 12.11) и ручная
 GUI/Release-приёмка по указанию автора; V6 — backlog.
 
 Определения — TextMate/VS Code грамматики (исходники в `tools/grammars/` + сгенерированные
@@ -473,6 +474,30 @@ triple-quote и `meta.member.access` на `.upper()`); Debug-профиль 157 
 `lex_a_tables.python`, `lex_a_golden.python`, `lex_a_golden.coverage`.
 Ручная GUI/Release-приёмка Python — за автором; handoff —
 `docs/notes/handoff_lex_md_2026-11-12.md`.
+
+## M7.8 — Shell и Swift (B+A)
+
+**СДЕЛАНО (2026-11-19).** В pinned-коммите VS Code `90ca413d` взяты
+`extensions/shellscript` (`source.shell`, `shell-unix-bash.tmLanguage.json`,
+56 КБ) и `extensions/swift` (`source.swift`, `swift.tmLanguage.json`, 133 КБ),
+MIT; `language-configuration` перенесён в `langdefs.py`. B-таблицы: sh —
+комментарий `#`, ключевые слова (`if/then/case/esac/...`); Swift — `//` и
+`/* */`, ключевые слова и типы, `F_TRIPLE` для `"""`; в мега-строках SH
+красит `$VAR`/`${...}`/`$1/$?`, Swift — `@Attribute`. A-блобы: sh 18 065 comp /
+97 182 raw (62 состояния), swift 188 578 comp / 834 032 raw (136 состояний,
+286 backref); skip — только неопределённые в самих грамматиках include
+(`#arithmetic_dollar`, `#constraint`, `#member-references`) и 6 дублей
+PCRE-callout в Swift. Расширения `.sh/.bash/.zsh/.ksh`, файлы
+`.bashrc/.zshrc/.profile`, shebang; Swift — `.swift`. Markdown встраивает
+`source.shell`/`source.swift`, поэтому md-блоб перегенерирован (1 647 485 comp /
+7 385 728 raw): ```` ```bash ```` теперь красится shell-классами, из-за чего
+class-метрика markdown 97.0→94.8 при agree 100%. Golden: sh 99.35/98.1
+(FN — heredoc), swift 98.40/97.7 (FP — разделители интерполяции `\(...)`:
+oracle сбрасывает `meta.embedded.*`). Oracle снят локально
+`tools/gen_lex_a_oracle.js` (Node внутри VS Code, vscode-textmate 9.3.2).
+Тесты: `lex.lang_from_path`, `lang_sniff`, `lex_a_tables.sh/swift`,
+`lex_a_golden.sh/swift`, `lex_a_doc.incremental_sh/swift`, tier-B мега-строки.
+Семплы для ручного просмотра — `assets/sample.sh`, `assets/sample.swift`.
 
 ## M8 — D3D-бэкенд (опциональный)
 

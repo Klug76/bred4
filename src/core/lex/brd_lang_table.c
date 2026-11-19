@@ -113,6 +113,16 @@ static const char *const s_winscp_head[] = { "option batch ", "option confirm ",
 static const BrdLangBracketPair s_winscp_brackets[] = { { "{", "}", 1, 1, 0 }, { "[", "]", 1, 1, 0 }, { "(", ")", 1, 1, 0 } };
 static const BrdLangAutoPair s_winscp_auto[] = { { "\"", "\"", 1, 1, 3 }, { "'", "'", 1, 1, 3 }, { "(", ")", 1, 1, 0 }, { "[", "]", 1, 1, 0 }, { "{", "}", 1, 1, 0 } };
 
+static const char *const s_sh_ext[] = { "sh", "bash", "zsh", "ksh", NULL };
+static const char *const s_sh_files[] = { ".bashrc", ".zshrc", ".profile", NULL };
+static const char *const s_sh_first[] = { "#!/bin/sh", "#!/bin/bash", "#!/usr/bin/env sh", "#!/usr/bin/env bash", "#!/bin/zsh", "#!/usr/bin/env zsh", "#!/bin/ksh", "#!/usr/bin/env ksh", NULL };
+static const BrdLangBracketPair s_sh_brackets[] = { { "{", "}", 1, 1, 0 }, { "[", "]", 1, 1, 0 }, { "(", ")", 1, 1, 0 } };
+static const BrdLangAutoPair s_sh_auto[] = { { "{", "}", 1, 1, 0 }, { "[", "]", 1, 1, 0 }, { "(", ")", 1, 1, 0 }, { "\"", "\"", 1, 1, 1 }, { "'", "'", 1, 1, 1 }, { "`", "`", 1, 1, 1 } };
+
+static const char *const s_swift_ext[] = { "swift", NULL };
+static const BrdLangBracketPair s_swift_brackets[] = { { "{", "}", 1, 1, 0 }, { "[", "]", 1, 1, 0 }, { "(", ")", 1, 1, 0 } };
+static const BrdLangAutoPair s_swift_auto[] = { { "{", "}", 1, 1, 0 }, { "[", "]", 1, 1, 0 }, { "(", ")", 1, 1, 0 }, { "\"", "\"", 1, 1, 1 }, { "'", "'", 1, 1, 1 }, { "`", "`", 1, 1, 1 } };
+
 const BrdLangEntry brd_lang_entries[] = {
     { BRD_LANG_JSON, "json", "JSON", s_json_ext, s_json_files, s_json_first, NULL, s_json_brackets, 2, s_json_auto, 6 },
     { BRD_LANG_JS, "js", "JavaScript", s_js_ext, NULL, s_js_first, NULL, s_js_brackets, 4, s_js_auto, 8 },
@@ -139,6 +149,8 @@ const BrdLangEntry brd_lang_entries[] = {
     { BRD_LANG_REG, "reg", "Registry", s_reg_ext, NULL, s_reg_first, NULL, s_reg_brackets, 3, s_reg_auto, 4 },
     { BRD_LANG_CMAKE, "cmake", "CMake", s_cmake_ext, s_cmake_files, NULL, NULL, s_cmake_brackets, 7, s_cmake_auto, 8 },
     { BRD_LANG_WINSCP, "winscp", "WinSCP", NULL, NULL, NULL, s_winscp_head, s_winscp_brackets, 3, s_winscp_auto, 5 },
+    { BRD_LANG_SH, "sh", "Shell Script", s_sh_ext, s_sh_files, s_sh_first, NULL, s_sh_brackets, 3, s_sh_auto, 6 },
+    { BRD_LANG_SWIFT, "swift", "Swift", s_swift_ext, NULL, NULL, NULL, s_swift_brackets, 3, s_swift_auto, 6 },
 };
 
 const size_t brd_lang_entry_count =

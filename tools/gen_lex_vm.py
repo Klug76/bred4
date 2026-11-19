@@ -13,7 +13,8 @@ zlib version.
 
 The pipeline is the r6 probe's (tmparse + GrammarBuild). Wave 1 emits
 JSON, INI, BAT and CSV; wave 2 adds HTML, JS, CSS, XML, Markdown and PHP
-(nested grammars are inlined into the root language's table).
+(nested grammars are inlined into the root language's table); later waves
+add the remaining built-in languages, including shell and Swift.
 
 Usage:
   python -I tools/gen_lex_vm.py --all
@@ -80,6 +81,8 @@ LANGS = [
     ("python", "python", "MagicPython.tmLanguage.json", "source.python"),
     ("reg", "reg", "reg.tmLanguage.json", "source.reg"),
     ("cmake", "cmake", "CMake.tmLanguage.json", "source.cmake"),
+    ("sh", "sh", "shell-unix-bash.tmLanguage.json", "source.shell"),
+    ("swift", "swift", "swift.tmLanguage.json", "source.swift"),
 ]
 
 # Not emitted into C yet (A5): compiled on demand to report skip/backref
@@ -105,6 +108,8 @@ PROBE_LANGS = {
     "python": ("python", "MagicPython.tmLanguage.json", "source.python"),
     "reg": ("reg", "reg.tmLanguage.json", "source.reg"),
     "cmake": ("cmake", "CMake.tmLanguage.json", "source.cmake"),
+    "sh": ("sh", "shell-unix-bash.tmLanguage.json", "source.shell"),
+    "swift": ("swift", "swift.tmLanguage.json", "source.swift"),
 }
 
 SCOPE_ALIASES = {

@@ -1568,6 +1568,8 @@ static const GoldFixture k_gold_fixtures[] = {
     { BRD_LANG_PYTHON, "python" },
     { BRD_LANG_REG, "reg_small" },
     { BRD_LANG_CMAKE, "cmake_small" },
+    { BRD_LANG_SH, "sh" },
+    { BRD_LANG_SWIFT, "swift" },
 };
 
 UTEST(lex_a_golden, coverage)
@@ -1801,6 +1803,28 @@ UTEST(lex_a_golden, cmake)
     gold_report("cmake", &st);
     ASSERT_TRUE(gold_agree_pct(&st) >= 99.0);
     ASSERT_TRUE(gold_class_pct(&st) >= 99.0);
+}
+
+/* Heredoc delimiters and bodies stay plain: the VS Code grammar relies on
+ * external backreferences the VM does not expand. */
+UTEST(lex_a_golden, sh)
+{
+    GoldStats st;
+    gold_run(utest_result, BRD_LANG_SH, "sh", &st);
+    gold_report("sh", &st);
+    ASSERT_TRUE(gold_agree_pct(&st) >= 99.0);
+    ASSERT_TRUE(gold_class_pct(&st) >= 97.5);
+}
+
+/* The oracle resets meta.embedded.* scopes to plain, so interpolation
+ * delimiters are string-coloured here and count as FP by construction. */
+UTEST(lex_a_golden, swift)
+{
+    GoldStats st;
+    gold_run(utest_result, BRD_LANG_SWIFT, "swift", &st);
+    gold_report("swift", &st);
+    ASSERT_TRUE(gold_agree_pct(&st) >= 98.0);
+    ASSERT_TRUE(gold_class_pct(&st) >= 96.5);
 }
 
 UTEST_MAIN();
