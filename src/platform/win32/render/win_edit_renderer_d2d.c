@@ -261,8 +261,8 @@ static uint32_t viewport_rows(const EditRenderer *r)
     return (uint32_t)(h / r->line_h) + 1u;
 }
 
-static uint8_t cluster_font_slot(const uint8_t *text, uint32_t len,
-                                 uint32_t byte_off)
+static uint8_t cluster_font_slot(const EditRenderer *r, const uint8_t *text,
+                                 uint32_t len, uint32_t byte_off)
 {
     uint32_t cp = brd_sesc_cp_at(text + byte_off, len - byte_off);
     /* BMP symbols/emoji (2600–27BF: ✅❤⌨…) astral emoji: dedicated slot,
@@ -272,6 +272,20 @@ static uint8_t cluster_font_slot(const uint8_t *text, uint32_t len,
     if ((cp >= 0x1F000u && cp <= 0x1FAFFu)
         || (cp >= 0x2600u && cp <= 0x27BFu))
         return FONT_EMOJI;
+    /* VS16 or the enclosing keycap after an ASCII/text base (1️⃣, ©️)
+     * makes the cluster emoji-presenting: the emoji font has a color
+     * glyph for it. The monochrome path keeps the base font, whose
+     * fallback pieces the grid has always used. */
+    if (r->color_glyphs) {
+        uint32_t next = byte_off
+                      + brd_sesc_seq_len(text + byte_off,
+                                         len - byte_off);
+        if (next < len) {
+            uint32_t cp2 = brd_sesc_cp_at(text + next, len - next);
+            if (cp2 == 0xFE0Fu || cp2 == 0x20E3u)
+                return FONT_EMOJI;
+        }
+    }
     if (cp >= 0x2E80u && brd_eaw_cells(cp) == 2u)
         return FONT_CJK;
     return FONT_BASE;
@@ -906,11 +920,11 @@ static RowCache *ensure_row_cache_at(EditRenderer *r, const BrdView *view,
             /* segments: contiguous runs of clusters in the same font */
             c->seg_count = 0;
             for (uint32_t i = 0; i < n; ) {
-                uint8_t font_slot = cluster_font_slot(lb.ptr + off, len,
+                uint8_t font_slot = cluster_font_slot(r, lb.ptr + off, len,
                                                       c->slice_cl[i].byte_off);
                 uint32_t j = i;
                 while (j + 1 < n
-                       && cluster_font_slot(lb.ptr + off, len,
+                       && cluster_font_slot(r, lb.ptr + off, len,
                                             c->slice_cl[j + 1].byte_off)
                           == font_slot)
                     j++;

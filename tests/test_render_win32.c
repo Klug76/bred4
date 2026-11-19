@@ -791,11 +791,14 @@ UTEST(render, stress_noncanonical_sequences)
         }
     }
 
-    /* 4 dim markers, then the pieces of the two symbols */
+    /* 4 dim markers, then the pieces of the two symbols; the color slot
+     * shapes the keycap into one glyph, the base font falls back to
+     * digit + plate (both inside the same 2-cell slot) */
     BrdGlyphPos pos[64];
-    g_vt->record_row_glyphs(g_ren, &view, 0, pos, 64);
+    uint32_t n0 = g_vt->record_row_glyphs(g_ren, &view, 0, pos, 64);
     BrdGlyphPos *tail = pos + 4;
-    ASSERT_TRUE(tail[1].x - tail[0].x >= 0.9f * cw);   /* plate after digit */
+    if (n0 >= 6)
+        ASSERT_TRUE(tail[1].x - tail[0].x >= 0.9f * cw);   /* plate after digit */
     ASSERT_TRUE(tail[0].valid_right - tail[0].valid_left >= 1.9f * cw);
 
     g_vt->record_row_glyphs(g_ren, &view, 1, pos, 64);
