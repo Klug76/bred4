@@ -119,6 +119,24 @@ extension EditView {
         setFontSize(fontSize + delta)
     }
 
+    func debugSetOverwrite(_ on: Bool) {
+        state?.setOverwrite(on)
+        needsDisplay = true
+    }
+
+    /* Paint geometry of the caret: the overwrite block or the 2-px bar.
+     * Ignores the blink phase. */
+    func debugCaretPaint() -> (x: CGFloat, width: CGFloat, height: CGFloat,
+                               block: Bool)? {
+        let scale = backingScale
+        let vp = viewport()
+        guard let paint = caretPaint(first: Int(state?.view.v_scroll ?? 0),
+                                     vp: vp, pxH: bounds.height * scale,
+                                     scale: scale, respectBlink: false),
+              let rect = paint.rect else { return nil }
+        return (rect.minX, rect.width, rect.height, paint.block)
+    }
+
     /* MARK: - Selection and view state */
 
     func debugView() -> BrdView {

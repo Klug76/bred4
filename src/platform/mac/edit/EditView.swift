@@ -169,7 +169,7 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
         if window != nil { restartBlink() }
     }
 
-    private var backingScale: CGFloat { window?.backingScaleFactor ?? 2 }
+    var backingScale: CGFloat { window?.backingScaleFactor ?? 2 }
 
     private var isEditorFocused: Bool {
         if let focused = debugFocusOverride { return focused }
@@ -377,34 +377,15 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
         let currentRect = findRects.current
 
         var caret: CGRect?
+        var caretBlock: CGRect?
         var caretScreenRow = -1
         var caretScreenCell = -1
-        if state.wrapEnabled {
-            let visual = state.caretVisualRow()
-            if let wr = state.wrapRow(visual) {
-                caretScreenRow = visual - first
-                caretScreenCell = Int(state.caretCell()) - Int(wr.start_cell)
-                    - Int(state.view.h_scroll)
-                if caretVisible, isEditorFocused,
-                   caretScreenRow >= 0, caretScreenRow < vp.rows {
-                    caret = EditGeometry.caretRect(
-                        row: visual,
-                        cell: Int(state.caretCell()) - Int(wr.start_cell),
-                        metrics: metrics, hScroll: Int(state.view.h_scroll),
-                        vScroll: first, viewPxH: pxH, width: 2 * scale,
-                        gutter: gutter)
-                }
-            }
-        } else {
-            caretScreenRow = Int(state.view.caret_row) - first
-            caretScreenCell = Int(state.caretCell()) - Int(state.view.h_scroll)
-            if caretVisible, isEditorFocused,
-               caretScreenRow >= 0, caretScreenRow < vp.rows {
-                caret = EditGeometry.caretRect(
-                    row: Int(state.view.caret_row), cell: Int(state.caretCell()),
-                    metrics: metrics, hScroll: Int(state.view.h_scroll),
-                    vScroll: first, viewPxH: pxH, width: 2 * scale,
-                    gutter: gutter)
+        if let paint = caretPaint(first: first, vp: vp, pxH: pxH,
+                                  scale: scale, respectBlink: true) {
+            caretScreenRow = paint.screenRow
+            caretScreenCell = paint.screenCell
+            if let rect = paint.rect {
+                if paint.block { caretBlock = rect } else { caret = rect }
             }
         }
 
@@ -412,6 +393,7 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
                         rows: rows, theme: currentTheme(),
                         viewPxW: pxW, viewPxH: pxH,
                         selection: selection, caret: caret,
+                        caretBlock: caretBlock,
                         axisCarets: axisCarets,
                         matches: matchRects, currentMatch: currentRect,
                         gutter: gutter,
@@ -421,6 +403,67 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
                         caretScreenCell: caretScreenCell,
                         showCrosshair: state.showCrosshair)
         ctx.restoreGState()
+    }
+
+    /* Paint geometry of the caret. In overwrite mode the rect is a block
+     * over the cluster the next keystroke replaces (one cell inside a
+     * multi-cell cluster and at a line end, so the position stays visible);
+     * otherwise the 2-px insertion bar. The screen row/cell come back even
+     * for a hidden caret: the crosshair bands use them. `respectBlink`
+     * gates on the blink phase; the debug seam passes false. */
+    func caretPaint(first: Int, vp: (rows: Int, cells: Int, gutter: CGFloat),
+                    pxH: CGFloat, scale: CGFloat, respectBlink: Bool)
+            -> (screenRow: Int, screenCell: Int, rect: CGRect?, block: Bool)? {
+        guard let state = state else { return nil }
+        let shown = !respectBlink || (caretVisible && isEditorFocused)
+        if state.wrapEnabled {
+            let visual = state.caretVisualRow()
+            guard let wr = state.wrapRow(visual) else { return nil }
+            let screenRow = visual - first
+            let screenCell = Int(state.caretCell()) - Int(wr.start_cell)
+                - Int(state.view.h_scroll)
+            var rect: CGRect? = nil
+            if shown, screenRow >= 0, screenRow < vp.rows {
+                rect = EditGeometry.caretRect(
+                    row: visual, cell: Int(state.caretCell()) - Int(wr.start_cell),
+                    metrics: metrics, hScroll: Int(state.view.h_scroll),
+                    vScroll: first, viewPxH: pxH,
+                    width: state.overwriteEnabled
+                        ? overwriteBlockWidth(row: Int32(wr.line),
+                                              cell: state.caretCell())
+                        : 2 * scale,
+                    gutter: vp.gutter)
+            }
+            return (screenRow, screenCell, rect, state.overwriteEnabled)
+        }
+        let screenRow = Int(state.view.caret_row) - first
+        let screenCell = Int(state.caretCell()) - Int(state.view.h_scroll)
+        var rect: CGRect? = nil
+        if shown, screenRow >= 0, screenRow < vp.rows {
+            rect = EditGeometry.caretRect(
+                row: Int(state.view.caret_row), cell: Int(state.caretCell()),
+                metrics: metrics, hScroll: Int(state.view.h_scroll),
+                vScroll: first, viewPxH: pxH,
+                width: state.overwriteEnabled
+                    ? overwriteBlockWidth(row: state.view.caret_row,
+                                          cell: state.caretCell())
+                    : 2 * scale,
+                gutter: vp.gutter)
+        }
+        return (screenRow, screenCell, rect, state.overwriteEnabled)
+    }
+
+    /* Width of the overwrite block at the caret: the whole cluster the next
+     * keystroke replaces when the caret sits at its first cell, one cell
+     * otherwise (mirrors the Win32 renderer). */
+    private func overwriteBlockWidth(row: Int32, cell: Int32) -> CGFloat {
+        var cl = BrdGridCluster()
+        if let doc = session?.doc,
+           brd_grid_cluster_at_cell(doc, row, cell, &cl),
+           cell == Int32(cl.first_cell), cl.cells > 1 {
+            return CGFloat(cl.cells) * metrics.cellW
+        }
+        return metrics.cellW
     }
 
     private static let eolLF: UInt8 = 1

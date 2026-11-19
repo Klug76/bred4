@@ -16,6 +16,7 @@ struct TestViewMac {
         testResizeAndWrap()
         testVirtualSpace()
         testVirtualTime()
+        testOverwriteCaret()
         testSplitPins()
         MacTest.finish()
     }
@@ -149,6 +150,50 @@ struct TestViewMac {
             session.close()
         }
         body(first, second, session)
+    }
+
+    /* Overwrite paints a block over the cluster the next keystroke
+     * replaces; insert mode keeps the 2-px bar. */
+    private static func testOverwriteCaret() {
+        withView("ab漢字\nxy") { view, _ in
+            let cellW = view.metrics.cellW
+            view.debugSetOverwrite(true)
+
+            view.debugSetCaretCell(row: 0, cell: 0)
+            var paint = view.debugCaretPaint()
+            MacTest.expect(paint?.block == true, "overwrite caret is a block")
+            MacTest.expect(paint != nil
+                           && abs(paint!.width - cellW) < 0.5,
+                           "block covers one ascii cell")
+
+            view.debugSetCaretCell(row: 0, cell: 2)
+            paint = view.debugCaretPaint()
+            MacTest.expect(paint != nil
+                           && abs(paint!.width - cellW * 2) < 0.5,
+                           "block covers the wide cluster")
+
+            view.debugSetCaretCell(row: 0, cell: 4)
+            paint = view.debugCaretPaint()
+            MacTest.expect(paint != nil
+                           && abs(paint!.width - cellW * 2) < 0.5,
+                           "block covers the second wide cluster")
+
+            view.debugSetCaretCell(row: 0, cell: 6)
+            paint = view.debugCaretPaint()
+            MacTest.expect(paint != nil
+                           && abs(paint!.width - cellW) < 0.5,
+                           "line end keeps a one-cell block")
+
+            view.debugSetOverwrite(false)
+            view.debugSetCaretCell(row: 0, cell: 0)
+            paint = view.debugCaretPaint()
+            MacTest.expect(paint?.block == false, "insert caret is a bar")
+            MacTest.expect(paint != nil && paint!.width < cellW,
+                           "bar is narrower than a cell")
+            MacTest.expect(paint != nil
+                           && abs(paint!.height - view.metrics.lineH) < 0.5,
+                           "caret spans the line height")
+        }
     }
 
     /* MARK: - Keys */

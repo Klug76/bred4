@@ -20,6 +20,7 @@ enum RowPainter {
         var fg = CGColor(red: 0.12, green: 0.12, blue: 0.12, alpha: 1)
         var selection = CGColor(red: 0.70, green: 0.80, blue: 0.98, alpha: 1)
         var caret = CGColor(red: 0.05, green: 0.05, blue: 0.05, alpha: 1)
+        var caretBlock = CGColor(red: 0.05, green: 0.05, blue: 0.05, alpha: 0.45)
         var gutterText = CGColor(red: 0.62, green: 0.62, blue: 0.62, alpha: 1)
         var gutterActive = CGColor(red: 0.25, green: 0.25, blue: 0.25, alpha: 1)
         var gutterSeparator = CGColor(red: 0.88, green: 0.88, blue: 0.88, alpha: 1)
@@ -53,6 +54,7 @@ enum RowPainter {
                   fg: CGColor(red: 0.83, green: 0.83, blue: 0.83, alpha: 1),
                   selection: CGColor(red: 0.15, green: 0.31, blue: 0.47, alpha: 1),
                   caret: CGColor(red: 0.90, green: 0.90, blue: 0.90, alpha: 1),
+                  caretBlock: CGColor(red: 0.90, green: 0.90, blue: 0.90, alpha: 0.45),
                   gutterText: CGColor(red: 0.45, green: 0.45, blue: 0.45, alpha: 1),
                   gutterActive: CGColor(red: 0.80, green: 0.80, blue: 0.80, alpha: 1),
                   gutterSeparator: CGColor(red: 0.24, green: 0.24, blue: 0.24, alpha: 1),
@@ -88,6 +90,7 @@ enum RowPainter {
                      rows: [PaintRow],
                      theme: Theme, viewPxW: CGFloat, viewPxH: CGFloat,
                      selection: [CGRect] = [], caret: CGRect? = nil,
+                     caretBlock: CGRect? = nil,
                      axisCarets: [CGRect] = [],
                      matches: [CGRect] = [], currentMatch: CGRect? = nil,
                      gutter: CGFloat = 0,
@@ -174,6 +177,10 @@ enum RowPainter {
         if let caret = caret {
             ctx.setFillColor(theme.caret)
             ctx.fill(caret)
+        }
+        if let caretBlock = caretBlock {
+            ctx.setFillColor(theme.caretBlock)
+            ctx.fill(caretBlock)
         }
         ctx.restoreGState()
 

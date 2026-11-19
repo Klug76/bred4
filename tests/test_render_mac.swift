@@ -184,10 +184,14 @@ struct TestRenderMac {
         let axisCaret = EditGeometry.caretRect(
             row: 2, cell: 3, metrics: metrics,
             hScroll: 0, vScroll: 0, viewPxH: pxH, width: 4)
+        let overwriteBlock = EditGeometry.caretRect(
+            row: 3, cell: 2, metrics: metrics,
+            hScroll: 0, vScroll: 0, viewPxH: pxH, width: metrics.cellW * 2)
         RowPainter.draw(ctx: ctx, metrics: metrics, hScroll: 0, rows: [],
                         theme: RowPainter.Theme(),
                         viewPxW: CGFloat(w), viewPxH: pxH,
                         selection: [selection], caret: caret,
+                        caretBlock: overwriteBlock,
                         axisCarets: [axisCaret])
         let rep = NSBitmapImageRep(cgImage: ctx.makeImage()!)
         func rgb(_ x: Int, _ y: Int) -> (CGFloat, CGFloat, CGFloat) {
@@ -209,6 +213,13 @@ struct TestRenderMac {
         let (ar, ag, ab) = rgb(axisX, axisY)
         MacTest.expect(ar < 0.2 && ag < 0.2 && ab < 0.2,
                        "axis caret bar painted on its row")
+
+        let blockX = Int(EditGeometry.padLeft + metrics.cellW * 3)
+        let blockY = Int(EditGeometry.padTop + metrics.lineH * 3.5)
+        let (blr, blg, blb) = rgb(blockX, blockY)
+        MacTest.expect(blr > 0.4 && blr < 0.7 && blg > 0.4 && blg < 0.7
+                       && blb > 0.4 && blb < 0.7,
+                       "overwrite block blends the caret colour")
 
         let (br, bg, bb) = rgb(w - 5, h - 5)
         MacTest.expect(br > 0.9 && bg > 0.9 && bb > 0.9, "background outside the overlay")
