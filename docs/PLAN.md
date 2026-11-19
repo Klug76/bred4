@@ -771,6 +771,19 @@ triple-quote и `meta.member.access` на `.upper()`); Debug-профиль 157 
   тестовые
   пробелы закрыты — render vspace/overwrite, collect диалога, perf смены tab
   size на мега-строке. Детали — plan_vspace_tabs, «После E5 — аудит E1–E4».
+- **Cell-first и stale мега-строки (2026-11-19, mac-фикс).** Core
+  `brd_grid_col_of_cell` больше не вызывает unbounded `brd_grid_line_cells`:
+  сначала bounded-счётчик, затем goal-anchored окно; `UINT32_MAX` —
+  «разрешить не удалось», `line_len` — только при доказанном конце
+  (`docs/notes/plan_macos_caret_unknown_cells_2026-11-19.md`). Win32:
+  `col_of_cell` уже отдаёт `-1` и вертикальные переходы сохраняют колонку;
+  два прямых вызова в block-axis путях (`win_edit_block.c`) теперь явно
+  клампят отказ к `line_len` вместо приведения к `int`/`uint32_t`.
+  `set_caret_cell` при неизвестном счётчике по-прежнему ставит EOL —
+  Win32 cell-first fallback остаётся backlog. Новый тест
+  `Edit.AxisEnterStaleMegaLineSplitsAtEnd`: Enter по оси на stale
+  мега-строке делит её по концу, не по col 0; core-тесты `col_of_cell_*`
+  выполняются и на Windows.
 - Convert indentation — **СДЕЛАНО 2026-11-17** (отдельно от нормализации paste).
   Edit → Convert Indentation → To Spaces / To Tabs; подменю в главном и
   контекстном меню, на пустом документе popup серый. Область — строки

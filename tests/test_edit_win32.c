@@ -1910,6 +1910,34 @@ UTEST(Edit, AxisEnterSplitsRowsCollapses)
     ASSERT_EQ(2, cur_view().blk_c0);
 }
 
+UTEST(Edit, AxisEnterStaleMegaLineSplitsAtEnd)
+{
+    /* An unknown mega-line cell count is not EOL: a cell past the line
+     * must still split the stale line at its end, not at column 0. */
+    ASSERT_TRUE(env_ensure());
+    size_t n = 500000;
+    char *buf = (char *)malloc(n + 5);
+    ASSERT_TRUE(buf != NULL);
+    memset(buf, 'x', n);
+    memcpy(buf + n, "\r\nab", 5);
+    open_text(buf);
+    free(buf);
+
+    BrdEditInfo ei;
+    int nr, nc;
+    ASSERT_TRUE(brd_doc_insert_bytes(g_doc, 0, (int)n,
+                                     (const uint8_t *)"\t", 1, &ei, &nr, &nc));
+    ASSERT_TRUE((brd_doc_line(g_doc, 0)->flags & BRD_LF_CELLS_STALE) != 0);
+
+    int32_t cell = 1000000;
+    win_edit_debug_set_block(g_edit, 0, cell, 1, cell);
+    send_char(L'\r');
+
+    ASSERT_EQ(4, g_doc->line_count);
+    ASSERT_EQ((uint32_t)n + 1, brd_doc_line_len(g_doc, 0));
+    ASSERT_EQ(0u, brd_doc_line_len(g_doc, 1));
+}
+
 UTEST(Edit, AxisPasteRowWiseKeepsAxis)
 {
     ASSERT_TRUE(env_ensure());
