@@ -40,6 +40,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
     /* Set when the user already answered the save prompt, so the second
      * close path (window close during termination) does not ask again. */
     private var closeConfirmed = false
+    private var evictTimer: Timer?
 
     private var appName: String {
         (Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String)
@@ -120,6 +121,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         }
         rebuildRecentMenu()
         updateTitle()
+        startEvictTimer()
         NSApp.activate(ignoringOtherApps: true)
 
         if let failedPath = failedPath {
@@ -795,6 +797,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
     }
 
     private func closeSession() {
+        evictTimer?.invalidate()
+        evictTimer = nil
         saveViewState()
         for pane in panes {
             pane.state?.onEdit = nil
@@ -804,6 +808,29 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         session = nil
         findController = nil
         findPanel?.orderOut(nil)
+    }
+
+    /* Settled cluster maps above the watermark evict away from every
+     * pane's visible band; revisited rows just re-walk their line. */
+    private func startEvictTimer() {
+        guard evictTimer == nil else { return }
+        evictTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) {
+            [weak self] _ in self?.evictDerivs()
+        }
+    }
+
+    private func evictDerivs() {
+        guard let doc = session?.doc else { return }
+        var bands: [BrdDerivBand] = []
+        for pane in panes {
+            if let band = pane.visibleBand() {
+                bands.append(BrdDerivBand(first: band.0, last: band.1))
+            }
+        }
+        bands.withUnsafeBufferPointer { buf in
+            _ = brd_doc_deriv_evict(doc, buf.baseAddress,
+                                    Int32(buf.count), 4096)
+        }
     }
 
     /* MARK: - Panes */
