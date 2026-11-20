@@ -2,7 +2,9 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include "brd_doc.h"
+#include "brd_save.h"
 #include "brd_view.h"
+#include "brd_view_persist.h"
 #include "brd_wrap.h"
 
 /*
@@ -49,6 +51,13 @@ typedef struct {
      * gate (enabled, focused) stays platform-side. */
     uint32_t brk_doc_id, brk_version, brk_lex_gen;
     int32_t  brk_row, brk_col;
+    /* Wrap ownership (T1.4, port of win_edit_view.c): the anchor pins
+     * the viewport top while the background scan turns estimates above
+     * it into exact row counts. */
+    uint32_t wrap_doc_id;      /* doc_id the layout was last reset on   */
+    bool     wrap_scan_idle;   /* every estimate became exact          */
+    bool     wrap_anchor;
+    int32_t  wrap_anchor_line, wrap_anchor_row, wrap_anchor_vrow;
     /* Undo seal: armed by every caret change (win UNDO_SEAL_MS 1500),
      * fired by brd_edit_tick; a doc switch does NOT disarm (win parity). */
     bool     seal_armed;
@@ -116,12 +125,17 @@ typedef enum {
     BRD_EDIT_CMD_CONVERT_SPACES, BRD_EDIT_CMD_CONVERT_TABS,
     BRD_EDIT_CMD_TRIM_TRAILING,
     BRD_EDIT_CMD_TOGGLE_OVERWRITE,
-    BRD_EDIT_CMD_NEXT_UNDECODABLE, BRD_EDIT_CMD_PREV_UNDECODABLE
+    BRD_EDIT_CMD_NEXT_UNDECODABLE, BRD_EDIT_CMD_PREV_UNDECODABLE,
+    BRD_EDIT_CMD_SCROLL_LINE_UP, BRD_EDIT_CMD_SCROLL_LINE_DOWN,
+    BRD_EDIT_CMD_SCROLL_PAGE_UP, BRD_EDIT_CMD_SCROLL_PAGE_DOWN,
+    BRD_EDIT_CMD_SCROLL_CHAR_LEFT, BRD_EDIT_CMD_SCROLL_CHAR_RIGHT,
+    BRD_EDIT_CMD_NEXT_ERROR, BRD_EDIT_CMD_PREV_ERROR
 } BrdEditCmd;
 
 /* One editing command; false when refused (nothing to do or an edit
- * failed). Block-selection branches arrive with T1.3 — a BLOCK selection
- * is a no-op until then. */
+ * failed). Scroll commands move only the viewport (the caret, the seal
+ * and the on_caret notify stay); NEXT/PREV_ERROR jump to the next
+ * diagnostic span and select it (false = no diagnostics found). */
 bool brd_edit_cmd(BrdEditState *st, BrdEditCmd cmd, uint64_t now_us,
                   const BrdEditViewport *vp);
 
@@ -145,10 +159,55 @@ void brd_edit_tick(BrdEditState *st, uint64_t now_us);
 bool brd_edit_dirty(const BrdDoc *doc, bool saved_once);
 
 /* Sibling-pane path of an edit notification (win BRED4WM_DOC_APPLY):
- * remap caret/selection through the steps, re-derive the goal, refresh
- * brackets, clamp the scroll. Wrap realignment arrives with T1.4. */
+ * realign the wrap layout, remap caret/selection through the steps,
+ * re-derive the goal, refresh brackets, clamp the scroll. */
 void brd_edit_apply_foreign(BrdEditState *st, const BrdEditNote *note,
                             const BrdEditViewport *vp);
+
+/* ── wrap management (T1.4) ─────────────────────────────────────────── */
+
+#define BRD_EDIT_WRAP_MIN_WIDTH_CELLS 16   /* win WRAP_MIN_WIDTH_CELLS */
+
+#define BRD_EDIT_WRAP_SYNC_WIDTH_CHANGED 1u
+#define BRD_EDIT_WRAP_SYNC_CARET_VISIBLE 2u
+
+/* Toggle soft wrap (win win_edit_set_wrap): false when refused (no doc,
+ * OOM). on: the BLOCK selection drops (unavailable under wrap), a
+ * stream selection survives, the top logical line becomes the top
+ * visual row; off: the top visual row becomes the top logical line.
+ * Does not arm the undo seal (a toggle is not an edit). */
+bool brd_edit_set_wrap(BrdEditState *st, bool on, const BrdEditViewport *vp);
+
+/* Reconcile the owned layout with the viewport/doc after a resize, a
+ * doc switch or an edit (win wrap_sync_layout): re-measures at the new
+ * width and keeps the viewport content pinned by the anchor. Returns
+ * BRD_EDIT_WRAP_SYNC_* flags (no focus concept in core: CARET_VISIBLE
+ * is evaluated whenever the caret sits in the viewport). */
+uint32_t brd_edit_wrap_sync(BrdEditState *st, const BrdEditViewport *vp);
+
+/* One background scan quantum (the wrap part of the win scan tick):
+ * reseat a stale anchor, run one brd_wrap_scan_step (done →
+ * wrap_scan_idle), apply the anchor, clamp; without wrap one
+ * brd_doc_max_cells_scan_step. true when a step ran; the platform
+ * loops the call inside its own time budget. */
+bool brd_edit_scan_step(BrdEditState *st, const BrdEditViewport *vp);
+
+/* ── view persist (T1.4) ────────────────────────────────────────────── */
+
+/* Fill `out` from the view (win win_edit_capture_persist): caret,
+ * cell (when resolvable), affinity, scroll, the at-EOL fact and, when
+ * `disk_opts` names the file the doc was loaded from, the raw-file
+ * source anchor. */
+bool brd_edit_capture_persist(BrdEditState *st,
+                              const BrdSaveOpts *disk_opts,
+                              BrdViewPersist *out);
+
+/* Apply a persisted view (win win_edit_restore_view_persist): the
+ * source anchor wins when the doc still has its file; otherwise the
+ * cell (no wrap, vspace) or the byte caret. Does not arm the undo
+ * seal and does not notify (a restore is not an edit). */
+bool brd_edit_restore_persist(BrdEditState *st, const BrdViewPersist *p,
+                              const BrdEditViewport *vp);
 
 /* ── clipboard engine (T1.3) ────────────────────────────────────────── */
 
