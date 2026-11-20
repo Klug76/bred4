@@ -20,7 +20,9 @@ static bool cell_is_default(const BrdTtyCell *c)
 static bool cell_eq(const BrdTtyCell *a, const BrdTtyCell *b)
 {
     return a->cp == b->cp && a->fg == b->fg && a->bg == b->bg
-        && a->flags == b->flags && a->width == b->width;
+        && a->flags == b->flags && a->width == b->width
+        && a->seq_len == b->seq_len
+        && (a->seq_len == 0 || a->seq_hash == b->seq_hash);
 }
 
 /* ── out buffer ─────────────────────────────────────────────────────── */
@@ -227,6 +229,7 @@ static void paint_run(PaintCtx *ps, const BrdTtyScreen *cur,
         paint_goto(ps, row, c);
         if (!attr_eq(ps, cell)) paint_sgr(ps, cell);
         if (cell->cp == 0) out_str(ps->out_buf, " ");
+        else if (cell->seq_len) out_put(ps->out_buf, cell->seq, cell->seq_len);
         else utf8_put(ps->out_buf, cell->cp);
         ps->st->ccol = c + cell->width;
         ps->st->have_pos = true;

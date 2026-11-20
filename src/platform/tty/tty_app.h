@@ -1,0 +1,71 @@
+#pragma once
+#include <stdint.h>
+#include <stdbool.h>
+#include "core/brd_edit_state.h"
+#include "core/flo_pool.h"
+#include "platform/tty/tty_clip.h"
+#include "platform/tty/tty_decode.h"
+#include "platform/tty/tty_paint.h"
+#include "platform/tty/tty_session.h"
+#include "platform/tty/tty_term.h"
+
+/*
+ * tty_app.h — the br4 application: one terminal, one document, the core
+ * edit state machine, a frame renderer and the poll loop. Everything is
+ * driven through the BrdTtyOps seam (raw mode, reads, sizes, SIGWINCH,
+ * output, the monotonic clock) so tests plug a fake and never touch a
+ * real terminal.
+ */
+
+typedef enum {
+    TTY_PROMPT_NONE = 0,
+    TTY_PROMPT_SAVE_DIRTY   /* close request with unsaved changes */
+} TtyPrompt;
+
+typedef struct BrdTtyApp {
+    FloPool         *pool;
+    BrdTtyOps        ops;           /* copied in; ud stays the seam's own */
+    BrdTtyDecode     dec;
+    BrdTtyClipStore  clip;
+    BrdTtyScreen     cur, prev;     /* prev = what the terminal shows */
+    BrdTtyPaintState paint;
+    BrdTtyOut        out;
+    TtySession       sess;
+    BrdEditState     edit;
+    BrdEditViewport  vp;            /* text area (statusline excluded) */
+    bool       quit, needs_paint, alt_entered, bracketed, failed;
+    TtyPrompt  prompt;
+    uint64_t   now_us;
+    int32_t    caret_row, caret_col;  /* screen cell after the last frame */
+    uint8_t   *paste_buf;             /* bracketed-paste accumulation */
+    uint32_t   paste_len, paste_cap;
+    bool       paste_on;
+    char       msg[160];              /* transient statusline message */
+} BrdTtyApp;
+
+/* A fresh empty document; the ops seam is copied. false = pool failed. */
+bool tty_app_init(BrdTtyApp *a, const BrdTtyOps *ops);
+void tty_app_close(BrdTtyApp *a);
+
+/* Open path into the session (false = a.msg carries the reason). */
+bool tty_app_load(BrdTtyApp *a, const char *path);
+
+/* Doc switch: closes the old edit state, releases the previous pair,
+ * initializes the machine on the new doc. Called by the session layer. */
+void tty_app_install(BrdTtyApp *a, BrdFile *file, BrdDoc *doc,
+                     const char *path);
+
+/* Alt-screen enter/leave (raw mode, 1049h/l, bracketed paste 2004h/l). */
+bool tty_app_enter_screen(BrdTtyApp *a);
+void tty_app_leave_screen(BrdTtyApp *a);
+
+/* Terminal size changed (SIGWINCH or CSI 8;t): resize the screen, sync
+ * the wrap layout, mark the frame dirty. */
+void tty_app_on_resize(BrdTtyApp *a);
+
+/* One loop iteration: winch → resize, drain input → dispatch, seal tick,
+ * background scan quants, paint when dirty, then wait/flush. */
+void tty_app_iterate(BrdTtyApp *a);
+
+/* Esc/Ctrl+Q/EOF: dirty → the inline save prompt, else quit. */
+void tty_app_close_request(BrdTtyApp *a);

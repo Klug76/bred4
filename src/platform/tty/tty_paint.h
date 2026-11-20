@@ -9,6 +9,13 @@
  * them to the tty. Cells carry what the caller built from the core
  * pipeline (the core owns East-Asian widths); a wide glyph occupies two
  * cells, the second is a continuation (cp 0, width 0) the painter skips.
+ *
+ * seq/seq_hash (T3.1): a cell may carry the whole cluster's bytes
+ * (base + combining marks, ZWJ chains) to emit verbatim — the terminal
+ * never advances the layout, every run starts at an explicit CUP. The
+ * bytes are borrowed from the caller's frame buffer and are only read
+ * during the diff emit; prev-frame copies keep a stale pointer that is
+ * never dereferenced (cell_eq compares seq_len + seq_hash).
  */
 
 #define BRD_TTY_COLOR_DEFAULT 0xFFFFFFFFu
@@ -24,6 +31,9 @@ typedef struct {
     uint32_t fg, bg;    /* BRD_TTY_COLOR_DEFAULT = terminal default */
     uint8_t  flags;     /* BRD_TTY_CF_* */
     uint8_t  width;     /* 1, 2 or 0 (continuation half) */
+    const uint8_t *seq; /* cluster bytes to emit verbatim; NULL = utf8(cp) */
+    uint8_t  seq_len;
+    uint64_t seq_hash;  /* FNV-1a 64 of the seq bytes; the diff identity */
 } BrdTtyCell;
 
 typedef struct {

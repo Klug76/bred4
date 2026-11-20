@@ -223,8 +223,7 @@ target_include_directories(bred4_core PUBLIC src)
 add_library(bred4_core_test STATIC $<TARGET_OBJECTS:bred4_core_test_objs>)
 target_include_directories(bred4_core_test PUBLIC src)
 
-# ── TTY primitives (T2): POSIX-only platform layer; the app target
-#    (bred4_tty) arrives with T3 ───────────────────────────────────────
+# ── TTY primitives + app (T2/T3.1): POSIX-only platform layer ─────────
 
 if (NOT WIN32)
   set(BRED4_TTY_SOURCES
@@ -234,10 +233,40 @@ if (NOT WIN32)
       src/platform/tty/tty_clip.c
       src/platform/tty/tty_term.c
       src/platform/tty/tty_file_io.c)
+  add_library(bred4_tty_objs OBJECT ${BRED4_TTY_SOURCES})
+  target_include_directories(bred4_tty_objs PUBLIC src)
+  bred4_warnings_as_errors(bred4_tty_objs)
+  target_compile_definitions(bred4_tty_objs PRIVATE
+    $<$<CONFIG:Debug,DebugStatic>:FLO_DEBUG_MODE=2>)
   add_library(bred4_tty_test_objs OBJECT ${BRED4_TTY_SOURCES})
   target_include_directories(bred4_tty_test_objs PUBLIC src)
   bred4_warnings_as_errors(bred4_tty_test_objs)
   target_compile_definitions(bred4_tty_test_objs PRIVATE FLO_DEBUG_MODE=2)
+
+  set(BRED4_TTY_APP_SOURCES
+      src/platform/tty/tty_app.c
+      src/platform/tty/tty_session.c
+      src/platform/tty/tty_render.c
+      src/platform/tty/tty_keys.c)
+  add_library(bred4_tty_app_objs OBJECT ${BRED4_TTY_APP_SOURCES})
+  target_include_directories(bred4_tty_app_objs PUBLIC src)
+  bred4_warnings_as_errors(bred4_tty_app_objs)
+  target_compile_definitions(bred4_tty_app_objs PRIVATE
+    $<$<CONFIG:Debug,DebugStatic>:FLO_DEBUG_MODE=2>)
+  add_library(bred4_tty_app_test_objs OBJECT ${BRED4_TTY_APP_SOURCES})
+  target_include_directories(bred4_tty_app_test_objs PUBLIC src)
+  bred4_warnings_as_errors(bred4_tty_app_test_objs)
+  target_compile_definitions(bred4_tty_app_test_objs PRIVATE
+    FLO_DEBUG_MODE=2)
+
+  # br4: the terminal front-end (tests link the app objects, not main).
+  add_executable(bred4_tty src/platform/tty/tty_main.c
+    $<TARGET_OBJECTS:bred4_tty_objs>
+    $<TARGET_OBJECTS:bred4_tty_app_objs>)
+  target_include_directories(bred4_tty PRIVATE src)
+  target_link_libraries(bred4_tty PRIVATE bred4_core)
+  bred4_warnings_as_errors(bred4_tty)
+  set_target_properties(bred4_tty PROPERTIES OUTPUT_NAME br4)
 endif()
 
 # ── mac (M9.1): app + Swift tests ─────────────────────────────────────
@@ -571,6 +600,22 @@ if (NOT WIN32)
   bred4_add_tty_test(test_tty_clip)
   bred4_add_tty_test(test_tty_term)
   bred4_add_tty_test(test_tty_file_io)
+
+  # App-shell tests: the TTY objects plus the app layer (no main).
+  function(bred4_add_tty_app_test name)
+    add_executable(${name} tests/${name}.c ${VMEM_SRC}
+                    $<TARGET_OBJECTS:bred4_tty_test_objs>
+                    $<TARGET_OBJECTS:bred4_tty_app_test_objs>)
+    target_include_directories(${name} PRIVATE src)
+    target_link_libraries(${name} PRIVATE bred4_core_test)
+    target_compile_definitions(${name} PRIVATE FLO_DEBUG_MODE=2)
+    bred4_warnings_as_errors(${name})
+    add_test(NAME ${name} COMMAND ${name})
+    set_tests_properties(${name} PROPERTIES TIMEOUT 120
+                            LABELS "fast;core;tty")
+  endfunction()
+
+  bred4_add_tty_app_test(test_tty_app)
 endif()
 
 bred4_add_test(test_core)
