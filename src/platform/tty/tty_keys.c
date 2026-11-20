@@ -7,6 +7,8 @@
 
 #include "core/brd_edit_state.h"
 #include "platform/tty/tty_app.h"
+#include "platform/tty/tty_clip_exec.h"
+#include "platform/tty/tty_scan.h"
 
 /*
  * Bind table: KEY events match by (key, mods); TEXT events match
@@ -72,6 +74,9 @@ static const TtyBind k_binds[] = {
     { BRD_TTY_KEY_PAGE_DOWN, 0, BRD_TTY_MOD_ALT, TTY_ACT_CMD, BRD_EDIT_CMD_SCROLL_PAGE_DOWN },
     /* selection */
     { 0, 'a', BRD_TTY_MOD_CTRL, TTY_ACT_MOVE, BRD_EDIT_MOVE_SELECT_ALL },
+    /* diagnostics */
+    { BRD_TTY_KEY_F8, 0, 0,                    TTY_ACT_CMD, BRD_EDIT_CMD_NEXT_ERROR },
+    { BRD_TTY_KEY_F8, 0, BRD_TTY_MOD_SHIFT,    TTY_ACT_CMD, BRD_EDIT_CMD_PREV_ERROR },
     /* editing */
     { BRD_TTY_KEY_BACKSPACE, 0, 0,             TTY_ACT_CMD, BRD_EDIT_CMD_DELETE_BACK },
     { BRD_TTY_KEY_BACKSPACE, 0, BRD_TTY_MOD_CTRL, TTY_ACT_CMD, BRD_EDIT_CMD_DELETE_WORD_BACK },
@@ -120,6 +125,52 @@ static const TtyBind *bind_match(BrdTtyKey key, uint32_t cp, uint32_t mods,
 
 /* ── actions ────────────────────────────────────────────────────────── */
 
+static void clip_osc52_emit(BrdTtyApp *a, const uint8_t *bytes, uint32_t len)
+{
+    size_t out_len = 0;
+    uint8_t *seq = tty_clip_osc52_encode(bytes, len, 'c', false, &out_len);
+    if (!seq) return;
+    a->ops.write_out(a->ops.ud, seq, (int)out_len);
+    free(seq);
+}
+
+void tty_keys_paste_via_exec(BrdTtyApp *a, bool plain)
+{
+    uint8_t *bytes = NULL;
+    size_t len = 0;
+    if (!tty_clip_exec_read(&bytes, &len)) {
+        snprintf(a->msg, sizeof a->msg, "clipboard is unavailable");
+        a->needs_paint = true;
+        return;
+    }
+    brd_edit_paste_bytes(&a->edit, bytes, (uint32_t)len, false, plain,
+                         a->now_us, &a->vp);
+    tty_clip_set(&a->clip, bytes, (uint32_t)len, false);
+    free(bytes);
+}
+
+/* Paste with an empty store: query the terminal (OSC 52) and wait, or
+ * go straight to the exec tools when the terminal never answers. */
+static void start_paste(BrdTtyApp *a, bool plain)
+{
+    if (a->clip.has) {
+        brd_edit_paste(&a->edit, plain, a->now_us, &a->vp);
+        return;
+    }
+    if (!a->osc52_available) {
+        tty_keys_paste_via_exec(a, plain);
+        return;
+    }
+    size_t qlen = 0;
+    uint8_t *q = tty_clip_osc52_encode(NULL, 0, 'c', true, &qlen);
+    if (!q) return;
+    a->ops.write_out(a->ops.ud, q, (int)qlen);
+    free(q);
+    a->paste_pending    = true;
+    a->paste_plain      = plain;
+    a->paste_deadline_us = a->now_us + 300000;   /* 300 ms */
+}
+
 static bool any_selection(const BrdEditState *st)
 {
     return st->view.has_selection
@@ -149,6 +200,7 @@ static void exec_action(BrdTtyApp *a, TtyAction act, int arg, bool extend)
         bool column = false;
         if (brd_edit_copy(st, &bytes, &len, &column)) {
             tty_clip_set(&a->clip, bytes, len, column);
+            clip_osc52_emit(a, bytes, len);
             free(bytes);
         }
         return;
@@ -157,10 +209,10 @@ static void exec_action(BrdTtyApp *a, TtyAction act, int arg, bool extend)
         brd_edit_cut(st, a->now_us, &a->vp);
         return;
     case TTY_ACT_PASTE:
-        brd_edit_paste(st, false, a->now_us, &a->vp);
+        start_paste(a, false);
         return;
     case TTY_ACT_PASTE_PLAIN:
-        brd_edit_paste(st, true, a->now_us, &a->vp);
+        start_paste(a, true);
         return;
     case TTY_ACT_SAVE:
         tty_session_save(a);
@@ -316,6 +368,18 @@ static void paste_end(BrdTtyApp *a)
 void tty_keys_event(BrdTtyApp *a, const BrdTtyEvent *ev)
 {
     a->msg[0] = 0;
+    /* input activity postpones the heavy scan steps (win lex_quiet_touch) */
+    switch (ev->kind) {
+    case BRD_TTY_EV_TEXT:
+    case BRD_TTY_EV_KEY:
+    case BRD_TTY_EV_PASTE_BEGIN:
+    case BRD_TTY_EV_PASTE:
+    case BRD_TTY_EV_PASTE_END:
+        tty_scan_quiet_touch(a);
+        break;
+    default:
+        break;
+    }
     switch (ev->kind) {
     case BRD_TTY_EV_TEXT:
         event_text(a, ev);
@@ -339,9 +403,25 @@ void tty_keys_event(BrdTtyApp *a, const BrdTtyEvent *ev)
     case BRD_TTY_EV_RESIZE:
         tty_app_on_resize(a);
         break;
-    case BRD_TTY_EV_OSC52:
-        free((void *)ev->bytes);   /* the response is consumed in T3.2 */
+    case BRD_TTY_EV_OSC52: {
+        uint8_t *text = NULL;
+        size_t text_len = 0;
+        char sel = 0;
+        bool ok = tty_clip_osc52_decode(ev->bytes, ev->len, &text,
+                                        &text_len, &sel);
+        free((void *)ev->bytes);
+        if (ok) {
+            a->osc52_available = true;
+            a->paste_pending = false;
+            tty_clip_set(&a->clip, text, (uint32_t)text_len, false);
+            if (text_len)
+                brd_edit_paste(&a->edit, a->paste_plain, a->now_us,
+                               &a->vp);
+            free(text);
+            a->needs_paint = true;
+        }
         break;
+    }
     case BRD_TTY_EV_NONE:
     default:
         break;

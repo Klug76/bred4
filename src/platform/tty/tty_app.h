@@ -8,6 +8,7 @@
 #include "platform/tty/tty_paint.h"
 #include "platform/tty/tty_session.h"
 #include "platform/tty/tty_term.h"
+#include "platform/tty/tty_theme.h"
 
 /*
  * tty_app.h — the br4 application: one terminal, one document, the core
@@ -40,6 +41,14 @@ typedef struct BrdTtyApp {
     uint8_t   *paste_buf;             /* bracketed-paste accumulation */
     uint32_t   paste_len, paste_cap;
     bool       paste_on;
+    BrdTtyTheme theme;
+    /* scan driver state (tty_scan.c) */
+    uint64_t    quiet_until_us, lex_mark_t0, evict_t0;
+    uint32_t    lex_chunk;
+    const void *lex_chunk_doc;
+    /* clipboard paste flow (T3.2): OSC 52 query with an exec fallback */
+    bool       paste_pending, paste_plain, osc52_available;
+    uint64_t   paste_deadline_us;
     char       msg[160];              /* transient statusline message */
 } BrdTtyApp;
 

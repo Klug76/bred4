@@ -1,5 +1,7 @@
 #include "tty_paint.h"
 
+#include "tty_theme.h"
+
 #include <stdlib.h>
 #include <string.h>
 
@@ -162,6 +164,11 @@ void tty_paint_state_init(BrdTtyPaintState *st)
     st->bg = BRD_TTY_COLOR_DEFAULT;
 }
 
+void tty_paint_set_color256(BrdTtyPaintState *st, bool on)
+{
+    st->color256 = on;
+}
+
 static void paint_goto(PaintCtx *ps, int32_t row, int32_t col)
 {
     if (!ps->st->have_pos || ps->st->crow != row || ps->st->ccol != col) {
@@ -185,22 +192,32 @@ static void paint_sgr(PaintCtx *ps, const BrdTtyCell *c)
     if (c->flags & BRD_TTY_CF_UNDERLINE) out_str(ps->out_buf, ";4");
     if (c->flags & BRD_TTY_CF_REVERSE)   out_str(ps->out_buf, ";7");
     if (c->fg != BRD_TTY_COLOR_DEFAULT) {
-        out_str(ps->out_buf, ";38;2;");
-        out_u32(ps->out_buf, (c->fg >> 16) & 0xFF);
-        out_str(ps->out_buf, ";");
-        out_u32(ps->out_buf, (c->fg >> 8) & 0xFF);
-        out_str(ps->out_buf, ";");
-        out_u32(ps->out_buf, c->fg & 0xFF);
+        if (ps->st->color256) {
+            out_str(ps->out_buf, ";38;5;");
+            out_u32(ps->out_buf, tty_color_quantize_256(c->fg));
+        } else {
+            out_str(ps->out_buf, ";38;2;");
+            out_u32(ps->out_buf, (c->fg >> 16) & 0xFF);
+            out_str(ps->out_buf, ";");
+            out_u32(ps->out_buf, (c->fg >> 8) & 0xFF);
+            out_str(ps->out_buf, ";");
+            out_u32(ps->out_buf, c->fg & 0xFF);
+        }
     } else {
         out_str(ps->out_buf, ";39");
     }
     if (c->bg != BRD_TTY_COLOR_DEFAULT) {
-        out_str(ps->out_buf, ";48;2;");
-        out_u32(ps->out_buf, (c->bg >> 16) & 0xFF);
-        out_str(ps->out_buf, ";");
-        out_u32(ps->out_buf, (c->bg >> 8) & 0xFF);
-        out_str(ps->out_buf, ";");
-        out_u32(ps->out_buf, c->bg & 0xFF);
+        if (ps->st->color256) {
+            out_str(ps->out_buf, ";48;5;");
+            out_u32(ps->out_buf, tty_color_quantize_256(c->bg));
+        } else {
+            out_str(ps->out_buf, ";48;2;");
+            out_u32(ps->out_buf, (c->bg >> 16) & 0xFF);
+            out_str(ps->out_buf, ";");
+            out_u32(ps->out_buf, (c->bg >> 8) & 0xFF);
+            out_str(ps->out_buf, ";");
+            out_u32(ps->out_buf, c->bg & 0xFF);
+        }
     } else {
         out_str(ps->out_buf, ";49");
     }

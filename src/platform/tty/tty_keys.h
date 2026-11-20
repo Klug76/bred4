@@ -15,3 +15,6 @@ struct BrdTtyApp;
 /* Dispatch one decoder event into the app (keys, text, paste stream,
  * resize, OSC 52). */
 void tty_keys_event(struct BrdTtyApp *a, const BrdTtyEvent *ev);
+
+/* The exec fallback of the clipboard flow (the OSC 52 query timed out). */
+void tty_keys_paste_via_exec(struct BrdTtyApp *a, bool plain);

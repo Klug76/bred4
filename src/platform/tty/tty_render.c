@@ -7,17 +7,23 @@
 #include "core/brd_grid.h"
 #include "core/brd_invis.h"
 #include "core/brd_sesc.h"
+#include "core/diag/brd_diag.h"
+#include "core/lex/brd_lex.h"
 #include "platform/tty/tty_app.h"
+#include "platform/tty/tty_scan.h"
 
 /*
  * The screen is a pure view of the core pipeline: per visible row the
  * cluster map is the layout truth (the same map the caret math uses),
  * entries are emitted as cells with the plan §1 rules (tab → spaces,
- * escape → ×, wide → base + continuation + filler spaces). No syntax
- * colors yet — T3.2 attaches the palette; selection/block paint REVERSE.
+ * escape → ×, wide → base + continuation + filler spaces). Syntax
+ * colors come from the theme palette over the row's lex spans (style =
+ * kind + 1, innermost span wins, gaps plain); diagnostics underline
+ * their byte ranges in the error color; the bracket pair gets the
+ * bracket color. Selection and block paint REVERSE.
  */
 
-#define TTY_SLICE_MARGIN_CELLS 4
+#define TTY_STYLE_CAP 1024
 
 typedef struct {
     bool     active;
@@ -36,13 +42,13 @@ static uint64_t seq_hash_of(const uint8_t *p, uint32_t n)
 }
 
 static void cell_put(BrdTtyApp *a, int32_t row, int32_t col, uint32_t cp,
-                     uint8_t flags, uint8_t width, const uint8_t *seq,
-                     uint32_t seq_len)
+                     uint32_t fg, uint8_t flags, uint8_t width,
+                     const uint8_t *seq, uint32_t seq_len)
 {
     BrdTtyCell *c = tty_screen_at(&a->cur, row, col);
     if (!c) return;
     c->cp       = cp;
-    c->fg       = BRD_TTY_COLOR_DEFAULT;
+    c->fg       = fg;
     c->bg       = BRD_TTY_COLOR_DEFAULT;
     c->flags    = flags;
     c->width    = width;
@@ -51,30 +57,39 @@ static void cell_put(BrdTtyApp *a, int32_t row, int32_t col, uint32_t cp,
     c->seq_hash = seq_len ? seq_hash_of(seq, seq_len) : 0;
 }
 
+static uint32_t style_fg(BrdTtyApp *a, uint8_t style)
+{
+    /* style = kind + 1 (apply_lex_styles); the palette slot is kind − 1 */
+    return style >= 2 && style - 2 < BRD_LEX_SYNTAX_COUNT
+               ? a->theme.syntax[style - 2]
+               : BRD_TTY_COLOR_DEFAULT;
+}
+
 /* One map entry → cells. screen_first is the cell coordinate of screen
  * column 0; sel marks the whole entry (selection columns are cluster
  * boundaries, so a partial intersection is the boundary case). */
 static void fill_entry(BrdTtyApp *a, int32_t row, const BrdCmapEntry *e,
                        int32_t screen_first, const uint8_t *text,
-                       uint32_t text_len, bool show_invis, bool sel)
+                       uint32_t text_len, bool show_invis, bool sel,
+                       uint8_t style)
 {
     int32_t screen_c = (int32_t)e->first_cell - screen_first;
-    uint8_t dim      = 0;
+    uint32_t fg = style_fg(a, style);
+    uint8_t base_flags = sel ? BRD_TTY_CF_REVERSE : 0;
 
     if (e->kind == BRD_CLUSTER_TAB) {
         for (uint32_t i = 0; i < e->cells; i++) {
             bool arrow = show_invis && i == 0;
             cell_put(a, row, screen_c + (int32_t)i,
-                     arrow ? 0x2192u : 0x20u,
-                     (uint8_t)(arrow ? BRD_TTY_CF_DIM : 0)
-                         | (sel ? BRD_TTY_CF_REVERSE : 0),
+                     arrow ? 0x2192u : 0x20u, fg,
+                     (uint8_t)(arrow ? BRD_TTY_CF_DIM : 0) | base_flags,
                      1, NULL, 0);
         }
         return;
     }
     if (e->kind == BRD_CLUSTER_ESCAPE) {
-        cell_put(a, row, screen_c, 0x00D7u,
-                 BRD_TTY_CF_DIM | (sel ? BRD_TTY_CF_REVERSE : 0), 1, NULL, 0);
+        cell_put(a, row, screen_c, 0x00D7u, fg,
+                 (uint8_t)(BRD_TTY_CF_DIM | base_flags), 1, NULL, 0);
         return;
     }
 
@@ -86,27 +101,26 @@ static void fill_entry(BrdTtyApp *a, int32_t row, const BrdCmapEntry *e,
         cp = 0x00B7u;
         seq = NULL;
         seq_len = 0;
-        dim = BRD_TTY_CF_DIM;
+        base_flags |= BRD_TTY_CF_DIM;
     } else if (show_invis && brd_invis_base(cp)) {
         cp = 0x00FFFDu;
         seq = NULL;
         seq_len = 0;
     }
 
-    uint8_t flags = dim | (sel ? BRD_TTY_CF_REVERSE : 0);
     uint32_t w = e->cells;
     if (w <= 1) {
-        cell_put(a, row, screen_c, cp, flags, 1, seq, seq_len);
+        cell_put(a, row, screen_c, cp, fg, base_flags, 1, seq, seq_len);
         return;
     }
     /* Wide (or multi-cell) cluster: the base occupies two cells, the
      * middle is a continuation, the tail is erasing filler — the
      * terminal's own advance is never trusted. */
-    cell_put(a, row, screen_c, cp, flags, 2, seq, seq_len);
+    cell_put(a, row, screen_c, cp, fg, base_flags, 2, seq, seq_len);
     for (uint32_t i = 1; i < w; i++) {
         bool filler = i >= 2;
-        cell_put(a, row, screen_c + (int32_t)i, filler ? 0x20u : 0,
-                 flags, (uint8_t)(filler ? 1 : 0), NULL, 0);
+        cell_put(a, row, screen_c + (int32_t)i, filler ? 0x20u : 0, fg,
+                 base_flags, (uint8_t)(filler ? 1 : 0), NULL, 0);
     }
 }
 
@@ -159,12 +173,54 @@ static bool entry_selected(const RowSel *rs, const BrdCmapEntry *e)
         && e->byte_off < rs->byte1;
 }
 
-/* Every frame rebuilds from scratch: stale cells from the previous
- * frame (a shrunk line, undo, scrolling) must not survive. */
+/* Syntax style per cluster: spans are line-absolute, later spans win
+ * (the innermost rule of apply_lex_styles). */
+static void assign_styles(uint8_t *styles, const BrdCmapEntry *ents,
+                          uint32_t n_ents, const BrdLexSpan *spans,
+                          int n_spans)
+{
+    memset(styles, 0, n_ents);
+    for (int s = 0; s < n_spans; s++) {
+        uint32_t lo = 0, hi = n_ents;
+        while (lo < hi) {
+            uint32_t mid = lo + (hi - lo) / 2;
+            if (ents[mid].byte_off < spans[s].start) lo = mid + 1;
+            else hi = mid;
+        }
+        uint8_t style = (uint8_t)(spans[s].kind + 1u);
+        for (uint32_t i = lo; i < n_ents && ents[i].byte_off < spans[s].end;
+             i++)
+            styles[i] = style;
+    }
+}
+
+/* Paint the cells of a byte range in one color/flag set (diagnostics,
+ * bracket pair). */
+static void highlight_cells(BrdTtyApp *a, int32_t sr,
+                            const BrdCmapEntry *ents, uint32_t n_ents,
+                            int32_t screen_first, uint32_t byte0,
+                            uint32_t byte1, uint32_t fg, uint8_t flags)
+{
+    for (uint32_t i = 0; i < n_ents; i++) {
+        const BrdCmapEntry *e = &ents[i];
+        if (e->byte_off + e->byte_len <= byte0) continue;
+        if (e->byte_off >= byte1) break;
+        for (uint32_t k = 0; k < e->cells; k++) {
+            BrdTtyCell *c = tty_screen_at(&a->cur, sr,
+                                          (int32_t)e->first_cell
+                                              - screen_first
+                                              + (int32_t)k);
+            if (!c) continue;
+            c->flags |= flags;
+            if (fg != BRD_TTY_COLOR_DEFAULT) c->fg = fg;
+        }
+    }
+}
+
 static void blank_row(BrdTtyApp *a, int32_t sr)
 {
     for (int32_t c = 0; c < a->cur.cols; c++)
-        cell_put(a, sr, c, 0, 0, 1, NULL, 0);
+        cell_put(a, sr, c, 0, BRD_TTY_COLOR_DEFAULT, 0, 1, NULL, 0);
 }
 
 static void fill_row(BrdTtyApp *a, int32_t sr, int64_t vrow)
@@ -208,11 +264,57 @@ static void fill_row(BrdTtyApp *a, int32_t sr, int64_t vrow)
 
     uint32_t lo = map_entry_at(d, win_first);
     uint32_t win_end = win_first + win_span;
-    for (uint32_t i = lo; i < d->count && d->clusters[i].first_cell < win_end;
-         i++) {
-        fill_entry(a, sr, &d->clusters[i], (int32_t)win_first, lb.ptr,
-                   lb.len, a->edit.view.show_invisibles,
-                   entry_selected(&rs, &d->clusters[i]));
+    uint32_t hi = lo;
+    while (hi < d->count && d->clusters[hi].first_cell < win_end) hi++;
+    const BrdCmapEntry *ents = d->clusters + lo;
+    uint32_t n_ents = hi - lo;
+    if (n_ents == 0) return;
+
+    uint8_t styles[TTY_STYLE_CAP];
+    const BrdLexSpan *spans = NULL;
+    int n_spans = 0;
+    if (lb.len <= BRD_LEX_LINE_MAX)
+        n_spans = brd_lex_line_view(doc, line, 0, lb.len, &spans, NULL);
+    else
+        n_spans = brd_lex_line_view(doc, line, ents[0].byte_off,
+                                    ents[n_ents - 1].byte_off
+                                        + ents[n_ents - 1].byte_len,
+                                    &spans, NULL);
+    if (n_spans > 0 && n_ents <= TTY_STYLE_CAP)
+        assign_styles(styles, ents, n_ents, spans, n_spans);
+    else if (n_ents <= TTY_STYLE_CAP)
+        memset(styles, 0, n_ents);
+
+    for (uint32_t i = 0; i < n_ents; i++) {
+        fill_entry(a, sr, &ents[i], (int32_t)win_first, lb.ptr, lb.len,
+                   a->edit.view.show_invisibles,
+                   entry_selected(&rs, &ents[i]),
+                   n_ents <= TTY_STYLE_CAP ? styles[i] : 0);
+    }
+
+    /* diagnostics: underline the error byte ranges in the error color */
+    const BrdDiagSpan *dspans = NULL;
+    uint32_t n_dspans = 0;
+    if (brd_diag_line_view(doc, line, &dspans, &n_dspans) > 0) {
+        for (uint32_t i = 0; i < n_dspans; i++)
+            highlight_cells(a, sr, ents, n_ents, (int32_t)win_first,
+                            dspans[i].start, dspans[i].end,
+                            a->theme.error, BRD_TTY_CF_UNDERLINE);
+    }
+
+    /* bracket pair (the core keeps the cache on caret moves) */
+    const BrdView *v = &a->edit.view;
+    if (v->brk_kind != 0) {
+        if (line == v->brk_row0)
+            highlight_cells(a, sr, ents, n_ents, (int32_t)win_first,
+                            (uint32_t)v->brk_col0,
+                            (uint32_t)v->brk_col0 + v->brk_len0,
+                            a->theme.bracket, 0);
+        if (line == v->brk_row1)
+            highlight_cells(a, sr, ents, n_ents, (int32_t)win_first,
+                            (uint32_t)v->brk_col1,
+                            (uint32_t)v->brk_col1 + v->brk_len1,
+                            a->theme.bracket, 0);
     }
 }
 
@@ -288,10 +390,31 @@ static void status_details(BrdTtyApp *a, char *out, size_t cap)
     if (v->wrap) strncat(flag, "WRAP", sizeof flag - strlen(flag) - 1);
     size_t flen = strlen(flag);
     if (flen && flag[flen - 1] == ' ') flag[flen - 1] = 0;
-    snprintf(out, cap, "%s | %s%s | %s | %s | %s", pos,
+
+    char tail[64];
+    tail[0] = 0;
+    BrdDoc *doc = a->sess.doc;
+    if (doc && doc->escape_count)
+        snprintf(tail + strlen(tail), sizeof tail - strlen(tail), "×%u ",
+                 doc->escape_count);
+    if (a->sess.file && a->sess.file->is_binary)
+        strncat(tail, "bin ", sizeof tail - strlen(tail) - 1);
+    uint32_t errors = doc ? brd_diag_count(doc) : 0;
+    if (errors)
+        snprintf(tail + strlen(tail), sizeof tail - strlen(tail),
+                 brd_diag_truncated(doc) ? "%u+ err " : "%u err ", errors);
+    float prog = tty_scan_progress(a);
+    if (prog >= 0.0f)
+        snprintf(tail + strlen(tail), sizeof tail - strlen(tail),
+                 "scan %d%% ", (int)(prog * 100.0f));
+    size_t tlen = strlen(tail);
+    if (tlen && tail[tlen - 1] == ' ') tail[tlen - 1] = 0;
+
+    snprintf(out, cap, "%s | %s%s | %s | %s | %s%s%s", pos,
              brd_enc_name(a->sess.encoding), a->sess.bom ? ", BOM" : "",
-             eol_summary(st->view.doc), flag[0] ? flag : "-",
-             brd_lang_display_name(a->sess.lang));
+             eol_summary(doc), flag[0] ? flag : "-",
+             brd_lang_display_name(a->sess.lang), tail[0] ? " | " : "",
+             tail);
 }
 
 static void render_status(BrdTtyApp *a)
@@ -324,7 +447,7 @@ static void render_status(BrdTtyApp *a)
     for (int32_t c = 0; c < cols; c++) {
         uint8_t ch = (uint8_t)text[c];
         cell_put(a, row, c, ch == 0 ? ' ' : ch < 0x80 ? ch : '?',
-                 BRD_TTY_CF_REVERSE, 1, NULL, 0);
+                 BRD_TTY_COLOR_DEFAULT, BRD_TTY_CF_REVERSE, 1, NULL, 0);
     }
 }
 

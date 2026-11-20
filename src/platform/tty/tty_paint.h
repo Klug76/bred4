@@ -58,16 +58,20 @@ void tty_out_clear(BrdTtyOut *o);
 
 /* Where the terminal cursor and SGR state sit across diffs: T3 owns the
  * struct, the painter updates it after every emit. A fresh (init) state
- * forces a CUP + SGR on the first run. */
+ * forces a CUP + SGR on the first run. color256 quantizes truecolor
+ * fg/bg into xterm-256 SGR (38;5;n) — for terminals without 24-bit
+ * color; the cell keeps its RGB either way. */
 typedef struct {
     int32_t  crow, ccol;
     bool     have_pos;
     uint32_t fg, bg;        /* BRD_TTY_COLOR_DEFAULT = terminal default */
     uint8_t  flags;
     bool     have_attr;
+    bool     color256;
 } BrdTtyPaintState;
 
 void tty_paint_state_init(BrdTtyPaintState *st);
+void tty_paint_set_color256(BrdTtyPaintState *st, bool on);
 
 /* Diff cur against prev: the minimal CUP/SGR/text byte stream that turns
  * prev into cur. After the call prev holds a copy of cur (so the next

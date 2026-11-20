@@ -1,12 +1,15 @@
 #include "tty_app.h"
 
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "core/brd_oom.h"
+#include "platform/tty/tty_clip_exec.h"
 #include "platform/tty/tty_keys.h"
 #include "platform/tty/tty_render.h"
+#include "platform/tty/tty_scan.h"
 #include "platform/tty/tty_vmem.h"
 
 /*
@@ -25,6 +28,28 @@ static void app_oom_report(const char *source, const char *site,
 {
     fprintf(stderr, "br4: out of memory (%s %s %zu bytes%s%s)\n", source,
             site, bytes, detail ? ": " : "", detail ? detail : "");
+}
+
+/* Terminal death and ^C land here: one volatile store, the loop exits
+ * through the normal leave path (raw mode, alt-screen restored). */
+static volatile sig_atomic_t g_sig_quit;
+
+static void sig_quit_handler(int sig)
+{
+    (void)sig;
+    g_sig_quit = 1;
+}
+
+static void app_install_signals(void)
+{
+    signal(SIGINT, sig_quit_handler);
+    signal(SIGTERM, sig_quit_handler);
+    signal(SIGHUP, sig_quit_handler);
+}
+
+static bool app_signal_quit(void)
+{
+    return g_sig_quit != 0;
 }
 
 /* ── BrdEditEnv seams ───────────────────────────────────────────────── */
@@ -70,6 +95,8 @@ bool tty_app_init(BrdTtyApp *a, const BrdTtyOps *ops)
     a->pool = flo_pool_create(TTY_POOL_MB, tty_vmem_ops());
     if (!a->pool) return false;
     brd_oom_set_hook(app_oom_report);
+    tty_theme_dark(&a->theme);
+    app_install_signals();
     tty_session_install_new(a);
     return !a->failed;
 }
@@ -230,6 +257,10 @@ void tty_app_iterate(BrdTtyApp *a)
     if (a->quit) return;
     if (a->ops.now_us) a->now_us = a->ops.now_us(a->ops.ud);
 
+    if (app_signal_quit()) {
+        a->quit = true;   /* terminal death: the leave path still runs */
+        return;
+    }
     if (a->ops.winch_pop(a->ops.ud)) tty_app_on_resize(a);
     if (a->quit) return;
 
@@ -238,13 +269,15 @@ void tty_app_iterate(BrdTtyApp *a)
 
     brd_edit_tick(&a->edit, a->now_us);
 
-    uint64_t deadline = (a->ops.now_us ? a->ops.now_us(a->ops.ud)
-                                       : a->now_us)
-                        + TTY_SCAN_BUDGET_MS * 1000;
-    while (brd_edit_scan_step(&a->edit, &a->vp)) {
-        a->needs_paint = true;
-        if (a->ops.now_us && a->ops.now_us(a->ops.ud) >= deadline) break;
+    if (a->paste_pending && a->now_us >= a->paste_deadline_us) {
+        /* the terminal did not answer the OSC 52 query: fall back to the
+         * exec tools and remember it for the next paste */
+        a->paste_pending = false;
+        a->osc52_available = false;
+        tty_keys_paste_via_exec(a, a->paste_plain);
     }
+
+    tty_scan_tick(a);
 
     if (a->needs_paint) tty_render_paint(a);
     if (a->quit || a->failed) return;
