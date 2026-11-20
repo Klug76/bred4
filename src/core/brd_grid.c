@@ -213,6 +213,7 @@ static BrdDeriv *ensure_map_common(BrdDoc *doc, int row, uint32_t first,
             brd_oom_report("malloc", "brd_grid.ensure_map", sizeof(BrdDeriv), NULL);
             return NULL;
         }
+        doc->deriv_count++;
     }
     BrdDeriv *d = line->deriv;
 

@@ -29,6 +29,7 @@ UTEST_F_SETUP(GridFixture)
 
 UTEST_F_TEARDOWN(GridFixture)
 {
+    brd_deriv_debug_set_watermark(0);
     (void)utest_result;
     brd_doc_close(utest_fixture->doc);
     flo_pool_destroy(utest_fixture->pool);
@@ -83,6 +84,234 @@ UTEST_F(GridFixture, deriv_ensure_short_line_stays_null)
     ASSERT_TRUE(brd_deriv_ensure(utest_fixture->doc, 0, 5) == NULL);
     ASSERT_TRUE(line->deriv == NULL);
 }
+
+/* ── eviction ──────────────────────────────────────────────────────── */
+
+/* Multi-row docs come from a file blob: insert_bytes does not split
+ * rows. Plain helpers: no utest asserts outside test bodies. */
+static char *rows_blob(int rows)
+{
+    char *buf = (char *)malloc((size_t)rows * 3 + 1);
+    char *p = buf;
+    for (int r = 0; r < rows; r++) {
+        *p++ = (char)('a' + r % 26);
+        *p++ = (char)('a' + (r / 26) % 26);
+        if (r + 1 < rows) *p++ = '\n';
+    }
+    *p = 0;
+    return buf;
+}
+
+static BrdDoc *doc_from_text(struct GridFixture *fx, const char *text,
+                             BrdFile **out_file)
+{
+    size_t len = strlen(text);
+    uint8_t *raw = (uint8_t *)malloc(len);
+    memcpy(raw, text, len);
+    BrdFile *f = brd_file_from_mem(raw, (uint32_t)len);
+    if (!f) {
+        free(raw);
+        *out_file = NULL;
+        return NULL;
+    }
+    *out_file = f;
+    return brd_doc_from_file(f, fx->pool);
+}
+
+static void paint_rows(BrdDoc *doc, int rows)
+{
+    for (int r = 0; r < rows; r++)
+        (void)brd_grid_ensure_map(doc, r, 0, 1);
+}
+
+UTEST_F(GridFixture, evict_below_watermark_noop)
+{
+    char *text = rows_blob(8);
+    BrdFile *file = NULL;
+    BrdDoc *doc = doc_from_text(utest_fixture, text, &file);
+    free(text);
+    ASSERT_TRUE(doc != NULL);
+    ASSERT_EQ(8, doc->line_count);
+    paint_rows(doc, 8);
+    ASSERT_EQ(8, doc->deriv_count);
+
+    BrdDerivBand band = { 0, 7 };
+    ASSERT_EQ(0, brd_doc_deriv_evict(doc, &band, 1, 1000));
+    ASSERT_EQ(8, doc->deriv_count);
+
+    brd_doc_close(doc);
+    brd_file_close(file);
+}
+
+UTEST_F(GridFixture, evict_frees_outside_keeps_inside)
+{
+    char *text = rows_blob(1000);
+    BrdFile *file = NULL;
+    BrdDoc *doc = doc_from_text(utest_fixture, text, &file);
+    free(text);
+    ASSERT_TRUE(doc != NULL);
+    paint_rows(doc, 1000);
+    ASSERT_EQ(1000, doc->deriv_count);
+
+    brd_deriv_debug_set_watermark(4);
+    BrdDerivBand band = { 400, 599 };
+    int first_kept = band.first - BRD_DERIV_EVICT_MARGIN;   /* 144 */
+    int last_kept  = band.last + BRD_DERIV_EVICT_MARGIN;    /* 855 */
+    int evicted = brd_doc_deriv_evict(doc, &band, 1, 100000);
+    ASSERT_EQ(1000 - (last_kept - first_kept + 1), evicted);
+    ASSERT_EQ(last_kept - first_kept + 1, doc->deriv_count);
+
+    for (int r = 0; r < first_kept; r++)
+        ASSERT_TRUE(brd_doc_line(doc, r)->deriv == NULL);
+    for (int r = first_kept; r <= last_kept; r++)
+        ASSERT_TRUE(brd_doc_line(doc, r)->deriv != NULL);
+
+    /* an evicted row rebuilds to the same map */
+    BrdDeriv *d = brd_grid_ensure_map_whole(doc, 0);
+    ASSERT_TRUE(d != NULL);
+    uint32_t off = 0, len = 0;
+    brd_grid_slice(d, 0, 2, 0, &off, &len);
+    ASSERT_EQ(0u, off);
+    ASSERT_EQ(2u, len);
+
+    brd_doc_close(doc);
+    brd_file_close(file);
+}
+
+UTEST_F(GridFixture, evict_keeps_long_lines)
+{
+    static char big[BRD_DERIV_EVICT_MAX_BYTES + 2];
+    memset(big, 'x', sizeof(big) - 1);
+    big[sizeof(big) - 1] = 0;
+
+    /* 400 short rows, then the long one (65537 bytes, windowed map) */
+    char *text = rows_blob(400);
+    size_t n = strlen(text);
+    char *tail = (char *)realloc(text, n + strlen(big) + 2);
+    ASSERT_TRUE(tail != NULL);
+    text = tail;
+    text[n] = '\n';
+    memcpy(text + n + 1, big, strlen(big) + 1);
+
+    BrdFile *file = NULL;
+    BrdDoc *doc = doc_from_text(utest_fixture, text, &file);
+    free(text);
+    ASSERT_TRUE(doc != NULL);
+    ASSERT_EQ(401, doc->line_count);
+    paint_rows(doc, 401);
+    ASSERT_EQ(401, doc->deriv_count);
+
+    brd_deriv_debug_set_watermark(4);
+    BrdDerivBand band = { 0, 0 };
+    int evicted = brd_doc_deriv_evict(doc, &band, 1, 100000);
+    /* rows 257..399 fall outside the margin; row 400 is past the byte
+     * threshold and must survive the sweep */
+    ASSERT_EQ(143, evicted);
+    ASSERT_EQ(258, doc->deriv_count);
+    for (int r = 257; r < 400; r++)
+        ASSERT_TRUE(brd_doc_line(doc, r)->deriv == NULL);
+    ASSERT_TRUE(brd_doc_line(doc, 400)->deriv != NULL);
+
+    brd_doc_close(doc);
+    brd_file_close(file);
+}
+
+UTEST_F(GridFixture, evict_budget_respected_and_resumes)
+{
+    char *text = rows_blob(1000);
+    BrdFile *file = NULL;
+    BrdDoc *doc = doc_from_text(utest_fixture, text, &file);
+    free(text);
+    ASSERT_TRUE(doc != NULL);
+    paint_rows(doc, 1000);
+    ASSERT_EQ(1000, doc->deriv_count);
+
+    brd_deriv_debug_set_watermark(4);
+    BrdDerivBand band = { 400, 599 };
+    ASSERT_EQ(0, brd_doc_deriv_evict(doc, &band, 1, 0));
+    ASSERT_EQ(1, brd_doc_deriv_evict(doc, &band, 1, 1));
+    ASSERT_EQ(999, doc->deriv_count);
+
+    int total = 1;
+    /* 21 batches of 50 examined rows: one full cycle plus extra; a batch
+     * inside the kept band returns 0 without being done */
+    for (int i = 0; i < 21; i++)
+        total += brd_doc_deriv_evict(doc, &band, 1, 50);
+    int first_kept = band.first - BRD_DERIV_EVICT_MARGIN;
+    int last_kept  = band.last + BRD_DERIV_EVICT_MARGIN;
+    ASSERT_EQ(1000 - (last_kept - first_kept + 1), total);
+    ASSERT_EQ(last_kept - first_kept + 1, doc->deriv_count);
+    ASSERT_TRUE(brd_doc_line(doc, 0)->deriv == NULL);
+    ASSERT_TRUE(brd_doc_line(doc, 500)->deriv != NULL);
+
+    brd_doc_close(doc);
+    brd_file_close(file);
+}
+
+UTEST_F(GridFixture, evict_then_edit_rebuilds_correct_map)
+{
+    char *text = rows_blob(600);
+    BrdFile *file = NULL;
+    BrdDoc *doc = doc_from_text(utest_fixture, text, &file);
+    free(text);
+    ASSERT_TRUE(doc != NULL);
+    paint_rows(doc, 600);
+    ASSERT_EQ(600, doc->deriv_count);
+
+    brd_deriv_debug_set_watermark(4);
+    BrdDerivBand band = { 500, 599 };
+    brd_doc_deriv_evict(doc, &band, 1, 100000);
+
+    /* edit two evicted rows, near the top and mid-file */
+    BrdEditInfo ei;
+    int nr, nc;
+    brd_doc_insert_bytes(doc, 0, 0, (const uint8_t *)"X", 1, &ei, &nr, &nc);
+    brd_doc_insert_bytes(doc, 100, 0, (const uint8_t *)"Y", 1, &ei, &nr, &nc);
+
+    BrdDeriv *d = brd_grid_ensure_map_whole(doc, 0);
+    ASSERT_TRUE(d != NULL);
+    ASSERT_TRUE(d->whole);
+    uint32_t off = 0, len = 0;
+    brd_grid_slice(d, 0, 3, 0, &off, &len);
+    ASSERT_EQ(0u, off);
+    ASSERT_EQ(3u, len);
+
+    d = brd_grid_ensure_map_whole(doc, 100);
+    ASSERT_TRUE(d != NULL);
+    brd_grid_slice(d, 0, 3, 0, &off, &len);
+    ASSERT_EQ(0u, off);
+    ASSERT_EQ(3u, len);
+    ASSERT_EQ(3u, brd_grid_line_cells(doc, 100));
+
+    brd_doc_close(doc);
+    brd_file_close(file);
+}
+
+#ifdef _DEBUG
+/* Eviction must actually free the settled maps: after the sweep and the
+ * doc close the CRT debug heap shows no net allocation. */
+UTEST_F(GridFixture, evict_returns_heap_to_baseline)
+{
+    _CrtMemState s0, s1, diff;
+    _CrtMemCheckpoint(&s0);
+
+    char *text = rows_blob(600);
+    BrdFile *file = NULL;
+    BrdDoc *doc = doc_from_text(utest_fixture, text, &file);
+    free(text);
+    ASSERT_TRUE(doc != NULL);
+    paint_rows(doc, 600);
+
+    brd_deriv_debug_set_watermark(4);
+    BrdDerivBand band = { 500, 599 };
+    while (brd_doc_deriv_evict(doc, &band, 1, 100) > 0) {}
+
+    brd_doc_close(doc);
+    brd_file_close(file);
+    _CrtMemCheckpoint(&s1);
+    ASSERT_EQ(0, _CrtMemDifference(&diff, &s0, &s1));
+}
+#endif
 
 UTEST_F(GridFixture, cell_of_col_rejects_continuation_checkpoint)
 {

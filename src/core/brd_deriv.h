@@ -7,13 +7,26 @@
  * brd_deriv.h — per-line derived caches owned by the document.
  *
  * BrdLine.deriv is allocated lazily and freed by the doc layer; the grid
- * fills it. Future per-line data (highlight spans, lexer end state) also
- * lives here, never in BrdLine itself.
+ * fills it. A deriv settles for every painted row, so when their count
+ * crosses the watermark, brd_doc_deriv_evict() frees the ones far from
+ * every visible band whose rebuild is a cheap line walk. Future per-line
+ * data (highlight spans, lexer end state) also lives here, never in
+ * BrdLine itself.
  */
 
 #define BRD_TAB_SIZE        4     /* tab stop width in cells        */
 #define BRD_GRID_LINE_LIMIT 8000  /* bytes: longer lines get windowed maps */
 #define BRD_GRID_MARK_CELLS 65536 /* landmark spacing for long-line maps  */
+
+/* Eviction policy (brd_doc_deriv_evict): lines longer than this keep
+ * their deriv — windowed maps, landmarks and the checkpoint cost more to
+ * rebuild than they hold, and the file size cap keeps them few. */
+#define BRD_DERIV_EVICT_MAX_BYTES (64 * 1024)
+/* Rows kept around each band, so a small scroll does not thrash. */
+#define BRD_DERIV_EVICT_MARGIN 256
+/* Live derivs below this never evict: settled maps are tens of MB at
+ * worst and the sweep would only churn rebuilds. */
+#define BRD_DERIV_WATERMARK_ROWS 16384
 
 typedef struct {
     uint32_t byte_off;
@@ -91,6 +104,22 @@ void brd_deriv_forget_cell(BrdDoc *doc, int row);
 void brd_deriv_note_edit(BrdDoc *doc, int row, uint32_t edit_byte,
                          uint32_t old_len, uint32_t new_len,
                          int64_t delta_cells, uint32_t stable_byte);
+
+/* Inclusive doc-row band whose cluster maps eviction keeps. */
+typedef struct {
+    int first, last;
+} BrdDerivBand;
+
+/* Frees the derivs of rows outside every band (plus margin) whose rebuild
+ * is a cheap line walk (length <= BRD_DERIV_EVICT_MAX_BYTES). A fresh map
+ * is rebuilt lazily by the next ensure call. No-op while the live deriv
+ * count is below the watermark; examines at most max_rows rows per call,
+ * resuming where the previous call stopped. Returns the rows evicted. */
+int brd_doc_deriv_evict(BrdDoc *doc, const BrdDerivBand *bands,
+                        int band_count, int max_rows);
+
+/* Test seam: override the watermark row count (0 restores the default). */
+void brd_deriv_debug_set_watermark(uint32_t rows);
 
 /* One cluster step destination: `byte_len == 0` means the target was
  * already a boundary and (byte, cell) is that position. */

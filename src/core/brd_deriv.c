@@ -20,6 +20,7 @@ BrdDeriv *brd_deriv_ensure(BrdDoc *doc, int row, uint32_t len)
     if (line->deriv) return line->deriv;
     if (len <= BRD_GRID_LINE_LIMIT) return NULL;
     line->deriv = brd_deriv_new(doc);
+    if (line->deriv) doc->deriv_count++;
     return line->deriv;
 }
 
@@ -29,6 +30,55 @@ void brd_deriv_destroy(BrdDeriv *d)
     free(d->clusters);
     free(d->marks);
     free(d);
+}
+
+/* ── eviction ──────────────────────────────────────────────────────── */
+
+static uint32_t evict_watermark_rows;   /* 0 = BRD_DERIV_WATERMARK_ROWS */
+
+void brd_deriv_debug_set_watermark(uint32_t rows)
+{
+    evict_watermark_rows = rows;
+}
+
+static uint32_t evict_limit(void)
+{
+    return evict_watermark_rows ? evict_watermark_rows
+                                : BRD_DERIV_WATERMARK_ROWS;
+}
+
+static bool evict_keeps(const BrdDerivBand *bands, int band_count, int row)
+{
+    for (int i = 0; i < band_count; i++) {
+        if (row >= bands[i].first - BRD_DERIV_EVICT_MARGIN
+            && row <= bands[i].last + BRD_DERIV_EVICT_MARGIN) return true;
+    }
+    return false;
+}
+
+int brd_doc_deriv_evict(BrdDoc *doc, const BrdDerivBand *bands,
+                        int band_count, int max_rows)
+{
+    if (!doc || max_rows <= 0 || doc->line_count <= 0) return 0;
+    int limit = (int)evict_limit();
+    if (doc->deriv_count <= limit) return 0;
+    if (doc->deriv_evict_row >= doc->line_count) doc->deriv_evict_row = 0;
+
+    int evicted = 0, looked = 0;
+    while (looked < max_rows && doc->deriv_count > limit) {
+        int row = doc->deriv_evict_row;
+        BrdLine *line = brd_doc_line(doc, row);
+        if (line->deriv && !evict_keeps(bands, band_count, row)
+            && brd_doc_line_len(doc, row) <= BRD_DERIV_EVICT_MAX_BYTES) {
+            doc->deriv_count--;
+            brd_deriv_destroy(line->deriv);
+            line->deriv = NULL;
+            evicted++;
+        }
+        doc->deriv_evict_row = row + 1 >= doc->line_count ? 0 : row + 1;
+        looked++;
+    }
+    return evicted;
 }
 
 void brd_deriv_mark_record(BrdDeriv *d, uint32_t cell, uint32_t byte)
