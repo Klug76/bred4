@@ -223,6 +223,23 @@ target_include_directories(bred4_core PUBLIC src)
 add_library(bred4_core_test STATIC $<TARGET_OBJECTS:bred4_core_test_objs>)
 target_include_directories(bred4_core_test PUBLIC src)
 
+# ── TTY primitives (T2): POSIX-only platform layer; the app target
+#    (bred4_tty) arrives with T3 ───────────────────────────────────────
+
+if (NOT WIN32)
+  set(BRED4_TTY_SOURCES
+      src/platform/tty/tty_vmem.c
+      src/platform/tty/tty_decode.c
+      src/platform/tty/tty_paint.c
+      src/platform/tty/tty_clip.c
+      src/platform/tty/tty_term.c
+      src/platform/tty/tty_file_io.c)
+  add_library(bred4_tty_test_objs OBJECT ${BRED4_TTY_SOURCES})
+  target_include_directories(bred4_tty_test_objs PUBLIC src)
+  bred4_warnings_as_errors(bred4_tty_test_objs)
+  target_compile_definitions(bred4_tty_test_objs PRIVATE FLO_DEBUG_MODE=2)
+endif()
+
 # ── mac (M9.1): app + Swift tests ─────────────────────────────────────
 
 if (BRED4_MAC_SWIFT)
@@ -534,6 +551,27 @@ function(bred4_add_test name)
   add_test(NAME ${name} COMMAND ${name})
   set_tests_properties(${name} PROPERTIES TIMEOUT 120 LABELS "fast;core")
 endfunction()
+
+# TTY primitive tests: core + the src/platform/tty object library.
+if (NOT WIN32)
+  function(bred4_add_tty_test name)
+    add_executable(${name} tests/${name}.c ${VMEM_SRC}
+                    $<TARGET_OBJECTS:bred4_tty_test_objs>)
+    target_include_directories(${name} PRIVATE src)
+    target_link_libraries(${name} PRIVATE bred4_core_test)
+    target_compile_definitions(${name} PRIVATE FLO_DEBUG_MODE=2)
+    bred4_warnings_as_errors(${name})
+    add_test(NAME ${name} COMMAND ${name})
+    set_tests_properties(${name} PROPERTIES TIMEOUT 120
+                            LABELS "fast;core;tty")
+  endfunction()
+
+  bred4_add_tty_test(test_tty_decode)
+  bred4_add_tty_test(test_tty_paint)
+  bred4_add_tty_test(test_tty_clip)
+  bred4_add_tty_test(test_tty_term)
+  bred4_add_tty_test(test_tty_file_io)
+endif()
 
 bred4_add_test(test_core)
 bred4_add_test(test_flo_pool)
@@ -902,6 +940,17 @@ if (BRED4_MAC_SWIFT)
                    -DBRED4_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}
                    -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fs_policy_mac.cmake)
   set_tests_properties(fs_policy_mac PROPERTIES TIMEOUT 60 LABELS "fast;policy")
+endif()
+
+if (NOT WIN32)
+  # The same policy for the TTY layer: every filesystem call lives in
+  # tty_file_io.c.
+  add_test(NAME fs_policy_tty
+           COMMAND ${CMAKE_COMMAND}
+                   -DBRED4_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}
+                   -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/check_fs_policy_tty.cmake)
+  set_tests_properties(fs_policy_tty PROPERTIES TIMEOUT 60
+                       LABELS "fast;policy")
 endif()
 
 # Desktop hermeticity: tests must use the win_edit/win_find seams instead of

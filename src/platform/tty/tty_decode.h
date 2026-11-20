@@ -1,0 +1,87 @@
+#pragma once
+#include <stdint.h>
+#include <stdbool.h>
+
+/*
+ * tty_decode.h — terminal input decoder: bytes → events, a pure state
+ * machine with no I/O. Understands the xterm legacy sequences (CSI /
+ * SS3, tilde keys, alt-prefix ESC, C0 control chars), the kitty CSI u
+ * form, xterm modifyOtherKeys, xterm window-op resize reports, OSC 52
+ * clipboard responses and bracketed paste. Except EV_OSC52, events
+ * reference the caller's feed buffer (or decoder-internal byte arrays)
+ * and are valid until the next tty_decode_feed; pop everything before
+ * the next feed.
+ */
+
+typedef enum {
+    BRD_TTY_KEY_NONE = 0,
+    BRD_TTY_KEY_UP, BRD_TTY_KEY_DOWN, BRD_TTY_KEY_LEFT, BRD_TTY_KEY_RIGHT,
+    BRD_TTY_KEY_HOME, BRD_TTY_KEY_END,
+    BRD_TTY_KEY_PAGE_UP, BRD_TTY_KEY_PAGE_DOWN,
+    BRD_TTY_KEY_INSERT, BRD_TTY_KEY_DELETE,
+    BRD_TTY_KEY_ENTER, BRD_TTY_KEY_TAB, BRD_TTY_KEY_BACKSPACE,
+    BRD_TTY_KEY_ESC,
+    BRD_TTY_KEY_F1, BRD_TTY_KEY_F2, BRD_TTY_KEY_F3, BRD_TTY_KEY_F4,
+    BRD_TTY_KEY_F5, BRD_TTY_KEY_F6, BRD_TTY_KEY_F7, BRD_TTY_KEY_F8,
+    BRD_TTY_KEY_F9, BRD_TTY_KEY_F10, BRD_TTY_KEY_F11, BRD_TTY_KEY_F12
+} BrdTtyKey;
+
+/* xterm modifier encoding: the CSI parameter carries mods+1. */
+#define BRD_TTY_MOD_SHIFT 1u
+#define BRD_TTY_MOD_ALT   2u
+#define BRD_TTY_MOD_CTRL  4u
+#define BRD_TTY_MOD_META  8u
+
+typedef enum {
+    BRD_TTY_EV_NONE = 0,
+    /* Typed text: a borrowed slice (bytes/len) or the inline utf8 form
+     * produced by CSI u / modifyOtherKeys (utf8_len > 0). */
+    BRD_TTY_EV_TEXT,
+    BRD_TTY_EV_KEY,
+    BRD_TTY_EV_PASTE_BEGIN, BRD_TTY_EV_PASTE, BRD_TTY_EV_PASTE_END,
+    BRD_TTY_EV_RESIZE,
+    /* The whole ESC]52;...ST/BEL run; bytes are malloc'd — owned by the
+     * event, the consumer frees them (clipboards exceed any fixed
+     * buffer, so this is the one owning event). */
+    BRD_TTY_EV_OSC52
+} BrdTtyEvKind;
+
+typedef struct {
+    BrdTtyEvKind   kind;
+    bool           owned;  /* EV_OSC52: consumer frees bytes */
+    BrdTtyKey      key;    /* EV_KEY */
+    uint32_t       mods;   /* BRD_TTY_MOD_* bitset */
+    uint8_t        utf8[4]; uint32_t utf8_len;  /* EV_TEXT inline form */
+    const uint8_t *bytes;  uint32_t len;       /* EV_TEXT slice / PASTE /
+                                                * EV_OSC52 */
+    int32_t        rows, cols;                  /* EV_RESIZE */
+} BrdTtyEvent;
+
+#define BRD_TTY_DEC_EVENT_CAP 32
+
+typedef struct {
+    bool         paste_bracketed;   /* the app wrote CSI ?2004h */
+    /* sequence assembly */
+    uint8_t      seq[64];
+    uint32_t     seq_len;
+    bool         seq_esc, seq_csi, seq_ss3, seq_osc;
+    /* OSC 52 collection (malloc'd, grows as the response arrives) */
+    uint8_t     *osc_buf;
+    uint32_t     osc_len, osc_cap;
+    /* bracketed paste: a held terminator prefix copied out of the feed
+     * (the 201~ closer may split across feeds) */
+    uint8_t      paste_hold[6];
+    uint32_t     paste_hold_len;
+    bool         in_paste;
+    /* event queue */
+    BrdTtyEvent  ev[BRD_TTY_DEC_EVENT_CAP];
+    uint32_t     ev_head, ev_count;
+} BrdTtyDecode;
+
+void tty_decode_init(BrdTtyDecode *dec);
+void tty_decode_close(BrdTtyDecode *dec);
+/* Feed raw bytes; queued events pop through tty_decode_pop. */
+void tty_decode_feed(BrdTtyDecode *dec, const uint8_t *data, uint32_t len);
+/* A bare ESC held for the next read resolves into an ESC key press. */
+void tty_decode_flush(BrdTtyDecode *dec);
+bool tty_decode_pop(BrdTtyDecode *dec, BrdTtyEvent *out);

@@ -1,0 +1,501 @@
+#include "tty_decode.h"
+
+#include <stdlib.h>
+#include <string.h>
+
+/*
+ * Decode rules (docs/notes/plan_tty_t2_2026-11-20.md §1):
+ *  - everything the parser cannot account for is handed up as TEXT —
+ *    garbage must never swallow printable text;
+ *  - C0 control letters normalize to TEXT + MOD_CTRL with the lowercase
+ *    letter, the same shape kitty CSI u reports; \x08 is BACKSPACE+CTRL,
+ *    \x7f plain BACKSPACE;
+ *  - a bare ESC resolves only through tty_decode_flush (the caller owns
+ *    the read-timeout decision);
+ *  - inside bracketed paste no sequence is parsed until the 201~ closer
+ *    (matched even when split across feeds, via the held prefix);
+ *  - the OSC 52 clipboard response is the one owning event: its bytes
+ *    are malloc'd and travel with the event.
+ */
+
+#define BRD_TTY_OSC_MAX (8u * 1024u * 1024u)   /* clipboard round-trip cap */
+
+static const char PASTE_END_SEQ[6] = { 0x1B, '[', '2', '0', '1', '~' };
+
+void tty_decode_init(BrdTtyDecode *d)
+{
+    memset(d, 0, sizeof *d);
+}
+
+void tty_decode_close(BrdTtyDecode *d)
+{
+    free(d->osc_buf);
+    d->osc_buf = NULL;
+}
+
+/* ── event queue ────────────────────────────────────────────────────── */
+
+static void ev_push(BrdTtyDecode *d, const BrdTtyEvent *ev)
+{
+    if (d->ev_count >= BRD_TTY_DEC_EVENT_CAP) return;   /* caller drains */
+    d->ev[(d->ev_head + d->ev_count) % BRD_TTY_DEC_EVENT_CAP] = *ev;
+    d->ev_count++;
+}
+
+static void ev_text_slice(BrdTtyDecode *d, const uint8_t *bytes, uint32_t len,
+                          uint32_t mods)
+{
+    BrdTtyEvent ev = { .kind = BRD_TTY_EV_TEXT, .mods = mods,
+                       .bytes = bytes, .len = len };
+    ev_push(d, &ev);
+}
+
+static void ev_text_cp(BrdTtyDecode *d, uint32_t cp, uint32_t mods)
+{
+    BrdTtyEvent ev = { .kind = BRD_TTY_EV_TEXT, .mods = mods };
+    if (cp < 0x80) {
+        ev.utf8[0] = (uint8_t)cp;
+        ev.utf8_len = 1;
+    } else if (cp < 0x800) {
+        ev.utf8[0] = (uint8_t)(0xC0 | (cp >> 6));
+        ev.utf8[1] = (uint8_t)(0x80 | (cp & 0x3F));
+        ev.utf8_len = 2;
+    } else if (cp < 0x10000) {
+        ev.utf8[0] = (uint8_t)(0xE0 | (cp >> 12));
+        ev.utf8[1] = (uint8_t)(0x80 | ((cp >> 6) & 0x3F));
+        ev.utf8[2] = (uint8_t)(0x80 | (cp & 0x3F));
+        ev.utf8_len = 3;
+    } else {
+        ev.utf8[0] = (uint8_t)(0xF0 | (cp >> 18));
+        ev.utf8[1] = (uint8_t)(0x80 | ((cp >> 12) & 0x3F));
+        ev.utf8[2] = (uint8_t)(0x80 | ((cp >> 6) & 0x3F));
+        ev.utf8[3] = (uint8_t)(0x80 | (cp & 0x3F));
+        ev.utf8_len = 4;
+    }
+    ev_push(d, &ev);
+}
+
+static void ev_key(BrdTtyDecode *d, BrdTtyKey key, uint32_t mods)
+{
+    BrdTtyEvent ev = { .kind = BRD_TTY_EV_KEY, .key = key, .mods = mods };
+    ev_push(d, &ev);
+}
+
+/* ── CSI dispatch ───────────────────────────────────────────────────── */
+
+/* Parse the k-th (1-based) parameter; false when missing. Sub-params
+ * after ':' cut the value (kitty alternate keys are ignored). */
+static bool csi_param(const uint8_t *p, uint32_t len, int k, uint32_t *out)
+{
+    uint32_t v = 0;
+    bool have = false;
+    int idx = 1;
+    for (uint32_t i = 0; i < len; i++) {
+        uint8_t c = p[i];
+        if (c == ';') {
+            if (idx == k) { *out = v; return have; }
+            idx++;
+            v = 0;
+            have = false;
+        } else if (c == ':') {
+            if (idx == k) { *out = v; return have; }
+        } else if (c >= '0' && c <= '9') {
+            if (idx == k) {
+                v = v * 10u + (uint32_t)(c - '0');
+                have = true;
+            }
+        }
+    }
+    if (idx == k) { *out = v; return have; }
+    return false;
+}
+
+/* xterm: the modifier parameter is mods+1. */
+static uint32_t csi_mods(const uint8_t *p, uint32_t len)
+{
+    uint32_t m = 0;
+    if (csi_param(p, len, 2, &m) && m >= 1) m -= 1;
+    return m & 0xFu;
+}
+
+static void csi_dispatch(BrdTtyDecode *d, const uint8_t *p, uint32_t len,
+                         uint8_t final)
+{
+    uint32_t mods = csi_mods(p, len);
+    switch (final) {
+    case 'A': ev_key(d, BRD_TTY_KEY_UP, mods); return;
+    case 'B': ev_key(d, BRD_TTY_KEY_DOWN, mods); return;
+    case 'C': ev_key(d, BRD_TTY_KEY_RIGHT, mods); return;
+    case 'D': ev_key(d, BRD_TTY_KEY_LEFT, mods); return;
+    case 'H': ev_key(d, BRD_TTY_KEY_HOME, mods); return;
+    case 'F': ev_key(d, BRD_TTY_KEY_END, mods); return;
+    case 'Z': ev_key(d, BRD_TTY_KEY_TAB, mods | BRD_TTY_MOD_SHIFT); return;
+    case 'P': ev_key(d, BRD_TTY_KEY_F1, mods); return;
+    case 'Q': ev_key(d, BRD_TTY_KEY_F2, mods); return;
+    case 'R': ev_key(d, BRD_TTY_KEY_F3, mods); return;
+    case 'S': ev_key(d, BRD_TTY_KEY_F4, mods); return;
+
+    case 'u': {
+        /* kitty: CSI codepoint[:alts];mods[:event][:text] u */
+        uint32_t cp = 0;
+        if (!csi_param(p, len, 1, &cp)) return;
+        switch (cp) {
+        case 9:   ev_key(d, BRD_TTY_KEY_TAB, mods); return;
+        case 13:  ev_key(d, BRD_TTY_KEY_ENTER, mods); return;
+        case 27:  ev_key(d, BRD_TTY_KEY_ESC, mods); return;
+        case 127: ev_key(d, BRD_TTY_KEY_BACKSPACE, mods); return;
+        default:  ev_text_cp(d, cp, mods); return;
+        }
+    }
+
+    case 't': {
+        uint32_t kind = 0, rows = 0, cols = 0;
+        if (csi_param(p, len, 1, &kind) && kind == 8
+            && csi_param(p, len, 2, &rows) && csi_param(p, len, 3, &cols)
+            && rows > 0 && cols > 0) {
+            BrdTtyEvent ev = { .kind = BRD_TTY_EV_RESIZE,
+                               .rows = (int32_t)rows,
+                               .cols = (int32_t)cols };
+            ev_push(d, &ev);
+        }
+        return;
+    }
+
+    case '~': {
+        uint32_t n = 0;
+        if (!csi_param(p, len, 1, &n)) return;
+        if (d->paste_bracketed && n == 200 && !mods) {
+            d->in_paste = true;
+            d->paste_hold_len = 0;
+            BrdTtyEvent ev = { .kind = BRD_TTY_EV_PASTE_BEGIN };
+            ev_push(d, &ev);
+            return;
+        }
+        if (d->paste_bracketed && n == 201 && !mods) {
+            d->in_paste = false;
+            d->paste_hold_len = 0;
+            BrdTtyEvent ev = { .kind = BRD_TTY_EV_PASTE_END };
+            ev_push(d, &ev);
+            return;
+        }
+        if (n == 27) {
+            /* xterm modifyOtherKeys: CSI 27;mods;char ~ */
+            uint32_t cp = 0;
+            if (csi_param(p, len, 3, &cp) && cp > 0 && cp <= 0x10FFFF) {
+                if (cp == 13)      ev_key(d, BRD_TTY_KEY_ENTER, mods);
+                else if (cp == 9)  ev_key(d, BRD_TTY_KEY_TAB, mods);
+                else if (cp == 27) ev_key(d, BRD_TTY_KEY_ESC, mods);
+                else if (cp == 127)
+                    ev_key(d, BRD_TTY_KEY_BACKSPACE, mods);
+                else               ev_text_cp(d, cp, mods);
+            }
+            return;
+        }
+        switch (n) {
+        case 1: case 7:  ev_key(d, BRD_TTY_KEY_HOME, mods); return;
+        case 2:          ev_key(d, BRD_TTY_KEY_INSERT, mods); return;
+        case 3:          ev_key(d, BRD_TTY_KEY_DELETE, mods); return;
+        case 4: case 8:  ev_key(d, BRD_TTY_KEY_END, mods); return;
+        case 5:          ev_key(d, BRD_TTY_KEY_PAGE_UP, mods); return;
+        case 6:          ev_key(d, BRD_TTY_KEY_PAGE_DOWN, mods); return;
+        case 11:         ev_key(d, BRD_TTY_KEY_F1, mods); return;
+        case 12:         ev_key(d, BRD_TTY_KEY_F2, mods); return;
+        case 13:         ev_key(d, BRD_TTY_KEY_F3, mods); return;
+        case 14:         ev_key(d, BRD_TTY_KEY_F4, mods); return;
+        case 15:         ev_key(d, BRD_TTY_KEY_F5, mods); return;
+        case 17:         ev_key(d, BRD_TTY_KEY_F6, mods); return;
+        case 18:         ev_key(d, BRD_TTY_KEY_F7, mods); return;
+        case 19:         ev_key(d, BRD_TTY_KEY_F8, mods); return;
+        case 20:         ev_key(d, BRD_TTY_KEY_F9, mods); return;
+        case 21:         ev_key(d, BRD_TTY_KEY_F10, mods); return;
+        case 23:         ev_key(d, BRD_TTY_KEY_F11, mods); return;
+        case 24:         ev_key(d, BRD_TTY_KEY_F12, mods); return;
+        default: return;   /* mouse, bracket reports, junk — ignored */
+        }
+    }
+    default:
+        return;   /* cursor reports, private modes, mouse — not input */
+    }
+}
+
+/* ── sequence assembly ──────────────────────────────────────────────── */
+
+static void seq_reset(BrdTtyDecode *d)
+{
+    d->seq_len = 0;
+    d->seq_esc = false;
+    d->seq_csi = false;
+    d->seq_ss3 = false;
+    d->seq_osc = false;
+}
+
+static bool seq_complete(const BrdTtyDecode *d)
+{
+    if (d->seq_ss3) return d->seq_len == 3;   /* ESC O <final> */
+    if (d->seq_csi)
+        return d->seq_len >= 2
+            && d->seq[d->seq_len - 1] >= 0x40
+            && d->seq[d->seq_len - 1] <= 0x7E;
+    return false;
+}
+
+static void seq_dispatch(BrdTtyDecode *d)
+{
+    if (d->seq_csi)
+        csi_dispatch(d, d->seq + 2, d->seq_len - 2, d->seq[d->seq_len - 1]);
+    else if (d->seq_ss3)
+        csi_dispatch(d, NULL, 0, d->seq[2]);
+    seq_reset(d);
+}
+
+/* OSC 52 response: ESC ] 52 ; sel ; payload ST|BEL. The whole run rides
+ * up as one owning event; tty_clip_osc52_decode parses it. The buffer
+ * grows with the response (clipboards exceed any fixed size). */
+static bool osc_byte(BrdTtyDecode *d, uint8_t c)
+{
+    if (d->osc_len >= d->osc_cap) {
+        uint32_t cap = d->osc_cap ? d->osc_cap * 2 : 256;
+        if (cap > BRD_TTY_OSC_MAX) return false;
+        uint8_t *p = (uint8_t *)realloc(d->osc_buf, cap);
+        if (!p) return false;
+        d->osc_buf = p;
+        d->osc_cap = cap;
+    }
+    if (d->osc_len >= BRD_TTY_OSC_MAX) return false;
+    d->osc_buf[d->osc_len++] = c;
+    return true;
+}
+
+static void osc_emit(BrdTtyDecode *d)
+{
+    /* ESC ] 5 2 ; ... → hand the whole run up; everything else drops. */
+    if (d->osc_len >= 8 && d->osc_buf[0] == 0x1B && d->osc_buf[1] == ']'
+        && d->osc_buf[2] == '5' && d->osc_buf[3] == '2'
+        && d->osc_buf[4] == ';') {
+        BrdTtyEvent ev = { .kind = BRD_TTY_EV_OSC52, .owned = true,
+                           .bytes = d->osc_buf, .len = d->osc_len };
+        ev_push(d, &ev);
+        d->osc_buf = NULL;      /* the event owns it now */
+        d->osc_len = 0;
+        d->osc_cap = 0;
+        return;
+    }
+    d->osc_len = 0;             /* reused on the next OSC */
+}
+
+/* ── bracketed paste ────────────────────────────────────────────────── */
+
+/* Step the held closer prefix against data[*i]. Returns true when the
+ * whole closer matched (the paste ended). */
+static bool paste_hold_step(BrdTtyDecode *d, const uint8_t *data,
+                            uint32_t *i)
+{
+    if (data[*i] == (uint8_t)PASTE_END_SEQ[d->paste_hold_len]) {
+        d->paste_hold[d->paste_hold_len++] = data[*i];
+        (*i)++;
+        if (d->paste_hold_len == 6) {
+            d->paste_hold_len = 0;
+            d->in_paste = false;
+            BrdTtyEvent ev = { .kind = BRD_TTY_EV_PASTE_END };
+            ev_push(d, &ev);
+            return true;
+        }
+        return false;
+    }
+    /* the held bytes were ordinary content */
+    ev_text_slice(d, d->paste_hold, d->paste_hold_len, 0);
+    d->paste_hold_len = 0;
+    return false;
+}
+
+static void paste_feed(BrdTtyDecode *d, const uint8_t *data, uint32_t len,
+                       uint32_t *i)
+{
+    /* complete a closer prefix held from the previous feed */
+    while (d->paste_hold_len > 0 && *i < len && d->in_paste)
+        if (paste_hold_step(d, data, i)) return;
+    if (!d->in_paste) return;
+
+    uint32_t start = *i;
+    uint32_t hold = 0;
+    while (*i < len) {
+        if (data[*i] == 0x1B) {
+            uint32_t n = len - *i;
+            if (n >= 6 && memcmp(data + *i, PASTE_END_SEQ, 6) == 0) {
+                if (*i > start)
+                    ev_text_slice(d, data + start, *i - start, 0);
+                *i += 6;
+                d->in_paste = false;
+                d->paste_hold_len = 0;
+                BrdTtyEvent ev = { .kind = BRD_TTY_EV_PASTE_END };
+                ev_push(d, &ev);
+                return;
+            }
+            if (n < 6 && memcmp(data + *i, PASTE_END_SEQ, n) == 0) {
+                /* possible closer split across feeds: hold it */
+                if (*i > start)
+                    ev_text_slice(d, data + start, *i - start, 0);
+                memcpy(d->paste_hold, data + *i, n);
+                d->paste_hold_len = n;
+                *i = len;
+                return;
+            }
+        }
+        (*i)++;
+    }
+
+    /* no closer: a closer prefix at the feed tail is held for the next */
+    uint32_t avail = len - start;
+    for (uint32_t k = avail < 5 ? avail : 5; k >= 1; k--) {
+        if (memcmp(data + len - k, PASTE_END_SEQ, k) == 0) {
+            hold = k;
+            break;
+        }
+    }
+    if (len - hold > start)
+        ev_text_slice(d, data + start, len - hold - start, 0);
+    if (hold) {
+        memcpy(d->paste_hold, data + len - hold, hold);
+        d->paste_hold_len = hold;
+    }
+}
+
+/* ── feed ───────────────────────────────────────────────────────────── */
+
+void tty_decode_feed(BrdTtyDecode *d, const uint8_t *data, uint32_t len)
+{
+    uint32_t i = 0;
+    while (i < len) {
+        uint8_t c = data[i];
+
+        /* 1. sequence assembly (held from a previous feed) */
+        if (d->seq_len > 0) {
+            if (d->seq_esc) {
+                d->seq[1] = c;
+                d->seq_len = 2;
+                d->seq_esc = false;
+                if (c == '[') {
+                    d->seq_csi = true;
+                } else if (c == 'O') {
+                    d->seq_ss3 = true;
+                } else if (c == ']') {
+                    d->seq_osc = true;
+                    /* the collector carries the whole run: seed it with
+                     * the ESC ] prefix tty_clip_osc52_decode expects */
+                    d->osc_len = 0;
+                    osc_byte(d, 0x1B);
+                    osc_byte(d, ']');
+                } else {
+                    ev_text_cp(d, c, BRD_TTY_MOD_ALT);
+                    seq_reset(d);
+                }
+                i++;
+                continue;
+            }
+            if (d->seq_osc) {
+                if (!osc_byte(d, c)) {
+                    /* oversized or OOM: drop the response */
+                    d->osc_len = 0;
+                    seq_reset(d);
+                } else if (c == 0x07
+                           || (c == '\\'
+                               && d->osc_len >= 2
+                               && d->osc_buf[d->osc_len - 2] == 0x1B)) {
+                    osc_emit(d);
+                    seq_reset(d);
+                }
+                i++;
+                continue;
+            }
+            if (d->seq_len < (uint32_t)sizeof d->seq) {
+                d->seq[d->seq_len++] = c;
+                if (seq_complete(d)) seq_dispatch(d);
+                i++;
+                continue;
+            }
+            seq_reset(d);   /* oversized junk — drop */
+            i++;
+            continue;
+        }
+
+        /* 2. bracketed paste: raw pass-through with the closer scanned */
+        if (d->in_paste) {
+            paste_feed(d, data, len, &i);
+            continue;
+        }
+
+        /* 3. ESC */
+        if (c == 0x1B) {
+            d->seq[0] = c;
+            d->seq_len = 1;
+            d->seq_esc = true;
+            i++;
+            continue;
+        }
+
+        /* 4. C0 */
+        if (c == '\t') { ev_key(d, BRD_TTY_KEY_TAB, 0); i++; continue; }
+        if (c == '\r' || c == '\n') {
+            ev_key(d, BRD_TTY_KEY_ENTER, 0);
+            i++;
+            continue;
+        }
+        if (c == 0x7F) {
+            ev_key(d, BRD_TTY_KEY_BACKSPACE, 0);
+            i++;
+            continue;
+        }
+        if (c == 0x08) {
+            ev_key(d, BRD_TTY_KEY_BACKSPACE, BRD_TTY_MOD_CTRL);
+            i++;
+            continue;
+        }
+        if (c < 0x20) {
+            /* C0 control letter → ctrl+letter normalization */
+            static const char tail[4] = { '\\', ']', '^', '_' };
+            uint8_t ch = c <= 0x1A ? (uint8_t)('a' + (c - 1))
+                       : c == 0x00 ? (uint8_t)' '
+                                   : (uint8_t)tail[c - 0x1C];
+            ev_text_cp(d, ch, BRD_TTY_MOD_CTRL);
+            i++;
+            continue;
+        }
+
+        /* 5. printable ASCII run → one borrowed TEXT event */
+        if (c < 0x7F) {
+            uint32_t n = 1;
+            while (i + n < len && data[i + n] >= 0x20 && data[i + n] < 0x7F)
+                n++;
+            ev_text_slice(d, data + i, n, 0);
+            i += n;
+            continue;
+        }
+
+        /* 6. UTF-8 lead: pass the sequence through raw */
+        {
+            uint32_t want = c >= 0xF0 ? 4 : c >= 0xE0 ? 3 : 2;
+            uint32_t have = len - i;
+            uint32_t k = 1;
+            while (k < want && k < have && (data[i + k] & 0xC0) == 0x80) k++;
+            ev_text_slice(d, data + i, k, 0);
+            i += k;
+            continue;
+        }
+    }
+}
+
+void tty_decode_flush(BrdTtyDecode *d)
+{
+    if (d->seq_len == 1 && d->seq_esc && d->seq[0] == 0x1B)
+        ev_key(d, BRD_TTY_KEY_ESC, 0);
+    seq_reset(d);
+}
+
+bool tty_decode_pop(BrdTtyDecode *d, BrdTtyEvent *out)
+{
+    if (d->ev_count == 0) return false;
+    *out = d->ev[d->ev_head];
+    d->ev_head = (d->ev_head + 1) % BRD_TTY_DEC_EVENT_CAP;
+    d->ev_count--;
+    return true;
+}

@@ -1,0 +1,402 @@
+#include "utest.h"
+#include <stdlib.h>
+#include <string.h>
+
+#include "platform/tty/tty_decode.h"
+
+/*
+ * Headless driving of the terminal input decoder: fixtures for the
+ * xterm legacy sequences, kitty CSI u, modifyOtherKeys, bracketed
+ * paste, the OSC 52 response and resize reports; the split-feed
+ * invariant (byte-at-a-time == whole-buffer, modulo TEXT/PASTE run
+ * boundaries which are an optimization, not semantics).
+ */
+
+#define ESC "\x1b"
+
+typedef struct {
+    BrdTtyEvKind kind;
+    BrdTtyKey    key;
+    uint32_t     mods;
+    char         text[256];
+    uint32_t     text_len;
+    int32_t      rows, cols;
+    bool         owned;
+} RecEvent;
+
+typedef struct {
+    RecEvent v[64];
+    int      n;
+    int      fail;
+} RecStream;
+
+#define REEXPECT(stream, cond) do { if (!(cond)) (stream).fail++; } while (0)
+
+static void rec_add(RecStream *s, const BrdTtyEvent *ev)
+{
+    REEXPECT(*s, s->n < 64);
+    if (s->n >= 64) return;
+    RecEvent *r = &s->v[s->n++];
+    r->kind  = ev->kind;
+    r->key   = ev->key;
+    r->mods  = ev->mods;
+    r->owned = ev->owned;
+    r->rows  = ev->rows;
+    r->cols  = ev->cols;
+    r->text_len = 0;
+    if (ev->kind == BRD_TTY_EV_TEXT || ev->kind == BRD_TTY_EV_PASTE
+        || ev->kind == BRD_TTY_EV_OSC52) {
+        const uint8_t *src = ev->bytes;
+        uint32_t n = ev->len;
+        if (ev->utf8_len) {
+            src = ev->utf8;
+            n = ev->utf8_len;
+        }
+        REEXPECT(*s, n <= sizeof r->text);
+        if (n > sizeof r->text) n = (uint32_t)sizeof r->text;
+        memcpy(r->text, src, n);
+        r->text_len = n;
+    }
+}
+
+/* Consecutive TEXT (same mods) and PASTE events merge: run boundaries
+ * are a feed-size artifact, not semantics. */
+static void rec_normalize(RecStream *s)
+{
+    int w = 0;
+    for (int i = 0; i < s->n; i++) {
+        if (w > 0) {
+            RecEvent *prev = &s->v[w - 1];
+            bool same = s->v[i].kind == prev->kind
+                     && s->v[i].mods == prev->mods
+                     && (s->v[i].kind == BRD_TTY_EV_TEXT
+                         || s->v[i].kind == BRD_TTY_EV_PASTE);
+            if (same && prev->text_len + s->v[i].text_len
+                        <= sizeof prev->text) {
+                memcpy(prev->text + prev->text_len, s->v[i].text,
+                       s->v[i].text_len);
+                prev->text_len += s->v[i].text_len;
+                continue;
+            }
+        }
+        if (w != i) s->v[w] = s->v[i];
+        w++;
+    }
+    s->n = w;
+}
+
+/* Run one fixture through the decoder; split=true feeds one byte at a
+ * time (with a flush at the end, as the caller's read timeout would). */
+static void rec_run(RecStream *s, const char *bytes, bool split,
+                    bool bracket)
+{
+    memset(s, 0, sizeof *s);
+    BrdTtyDecode dec;
+    tty_decode_init(&dec);
+    dec.paste_bracketed = bracket;
+    size_t n = strlen(bytes);
+    if (split) {
+        for (size_t i = 0; i < n; i++)
+            tty_decode_feed(&dec, (const uint8_t *)bytes + i, 1);
+    } else {
+        tty_decode_feed(&dec, (const uint8_t *)bytes, (uint32_t)n);
+    }
+    tty_decode_flush(&dec);
+    BrdTtyEvent ev;
+    while (tty_decode_pop(&dec, &ev)) {
+        rec_add(s, &ev);
+        if (ev.owned) free((void *)ev.bytes);
+    }
+    tty_decode_close(&dec);
+    rec_normalize(s);
+}
+
+static void rec_expect_key(RecStream *s, int idx, BrdTtyKey key,
+                           uint32_t mods)
+{
+    REEXPECT(*s, s->n > idx);
+    if (s->n <= idx) return;
+    REEXPECT(*s, s->v[idx].kind == BRD_TTY_EV_KEY);
+    REEXPECT(*s, s->v[idx].key == key);
+    REEXPECT(*s, s->v[idx].mods == mods);
+}
+
+static void rec_expect_text(RecStream *s, int idx, uint32_t mods,
+                            const char *text)
+{
+    REEXPECT(*s, s->n > idx);
+    if (s->n <= idx) return;
+    REEXPECT(*s, s->v[idx].kind == BRD_TTY_EV_TEXT);
+    REEXPECT(*s, s->v[idx].mods == mods);
+    REEXPECT(*s, s->v[idx].text_len == strlen(text));
+    if (s->v[idx].text_len == strlen(text))
+        REEXPECT(*s, memcmp(s->v[idx].text, text, s->v[idx].text_len) == 0);
+}
+
+UTEST(TtyDecode, ArrowsAndModifiers)
+{
+    RecStream s;
+    rec_run(&s, ESC "[A" ESC "[B" ESC "[1;5C" ESC "[1;2D" ESC "OA" ESC "OB",
+            false, false);
+    ASSERT_EQ(0, s.fail);
+    ASSERT_EQ(6, s.n);
+    rec_expect_key(&s, 0, BRD_TTY_KEY_UP, 0);
+    rec_expect_key(&s, 1, BRD_TTY_KEY_DOWN, 0);
+    rec_expect_key(&s, 2, BRD_TTY_KEY_RIGHT, BRD_TTY_MOD_CTRL);
+    rec_expect_key(&s, 3, BRD_TTY_KEY_LEFT, BRD_TTY_MOD_SHIFT);
+    rec_expect_key(&s, 4, BRD_TTY_KEY_UP, 0);
+    rec_expect_key(&s, 5, BRD_TTY_KEY_DOWN, 0);
+}
+
+UTEST(TtyDecode, HomeEndPageInsertDelete)
+{
+    RecStream s;
+    rec_run(&s, ESC "[H" ESC "[F" ESC "[1~" ESC "[2~" ESC "[3~" ESC "[4~"
+                 ESC "[5~" ESC "[6~" ESC "[7~" ESC "[8~" ESC "[3;5~",
+            false, false);
+    ASSERT_EQ(0, s.fail);
+    ASSERT_EQ(11, s.n);
+    rec_expect_key(&s, 0, BRD_TTY_KEY_HOME, 0);
+    rec_expect_key(&s, 1, BRD_TTY_KEY_END, 0);
+    rec_expect_key(&s, 2, BRD_TTY_KEY_HOME, 0);
+    rec_expect_key(&s, 3, BRD_TTY_KEY_INSERT, 0);
+    rec_expect_key(&s, 4, BRD_TTY_KEY_DELETE, 0);
+    rec_expect_key(&s, 5, BRD_TTY_KEY_END, 0);
+    rec_expect_key(&s, 6, BRD_TTY_KEY_PAGE_UP, 0);
+    rec_expect_key(&s, 7, BRD_TTY_KEY_PAGE_DOWN, 0);
+    rec_expect_key(&s, 8, BRD_TTY_KEY_HOME, 0);
+    rec_expect_key(&s, 9, BRD_TTY_KEY_END, 0);
+    rec_expect_key(&s, 10, BRD_TTY_KEY_DELETE, BRD_TTY_MOD_CTRL);
+}
+
+UTEST(TtyDecode, FunctionKeys)
+{
+    RecStream s;
+    rec_run(&s, ESC "OP" ESC "OQ" ESC "OR" ESC "OS"
+                 ESC "[15~" ESC "[17~" ESC "[18~" ESC "[19~" ESC "[20~"
+                 ESC "[21~" ESC "[23~" ESC "[24~",
+            false, false);
+    ASSERT_EQ(0, s.fail);
+    ASSERT_EQ(12, s.n);
+    rec_expect_key(&s, 0, BRD_TTY_KEY_F1, 0);
+    rec_expect_key(&s, 3, BRD_TTY_KEY_F4, 0);
+    rec_expect_key(&s, 4, BRD_TTY_KEY_F5, 0);
+    rec_expect_key(&s, 11, BRD_TTY_KEY_F12, 0);
+}
+
+UTEST(TtyDecode, EnterTabBackspace)
+{
+    RecStream s;
+    rec_run(&s, "\r\n\t" ESC "[Z\x7f\x08", false, false);
+    ASSERT_EQ(0, s.fail);
+    ASSERT_EQ(6, s.n);
+    rec_expect_key(&s, 0, BRD_TTY_KEY_ENTER, 0);
+    rec_expect_key(&s, 1, BRD_TTY_KEY_ENTER, 0);
+    rec_expect_key(&s, 2, BRD_TTY_KEY_TAB, 0);
+    rec_expect_key(&s, 3, BRD_TTY_KEY_TAB, BRD_TTY_MOD_SHIFT);
+    rec_expect_key(&s, 4, BRD_TTY_KEY_BACKSPACE, 0);
+}
+
+UTEST(TtyDecode, AltPrefixAndBareEscape)
+{
+    RecStream s;
+    rec_run(&s, ESC "c", false, false);
+    ASSERT_EQ(0, s.fail);
+    ASSERT_EQ(1, s.n);
+    rec_expect_text(&s, 0, BRD_TTY_MOD_ALT, "c");
+
+    rec_run(&s, ESC, false, false);
+    ASSERT_EQ(0, s.fail);
+    ASSERT_EQ(1, s.n);                       /* flush resolves the bare ESC */
+    rec_expect_key(&s, 0, BRD_TTY_KEY_ESC, 0);
+    rec_run(&s, ESC, true, false);
+    ASSERT_EQ(0, s.fail);
+    ASSERT_EQ(1, s.n);
+    rec_expect_key(&s, 0, BRD_TTY_KEY_ESC, 0);
+
+    /* text after a flushed ESC keeps flowing */
+    rec_run(&s, ESC "x", false, false);
+    ASSERT_EQ(0, s.fail);
+    ASSERT_EQ(1, s.n);
+    rec_expect_text(&s, 0, BRD_TTY_MOD_ALT, "x");
+}
+
+UTEST(TtyDecode, CtrlLetterNormalization)
+{
+    RecStream s;
+    rec_run(&s, "\x01\x03\x1a\x1c\x00", false, false);
+    ASSERT_EQ(0, s.fail);
+    /* the recorder merges same-mod TEXT events: one ctrl-letter run */
+    ASSERT_EQ(1, s.n);
+    rec_expect_text(&s, 0, BRD_TTY_MOD_CTRL, "acz\\ ");
+}
+
+UTEST(TtyDecode, KittyCSIu)
+{
+    RecStream s;
+    rec_run(&s, ESC "[97;5u" ESC "[13u" ESC "[27u" ESC "[127;2u"
+                 ESC "[104u", false, false);
+    ASSERT_EQ(0, s.fail);
+    ASSERT_EQ(5, s.n);
+    rec_expect_text(&s, 0, BRD_TTY_MOD_CTRL, "a");
+    rec_expect_key(&s, 1, BRD_TTY_KEY_ENTER, 0);
+    rec_expect_key(&s, 2, BRD_TTY_KEY_ESC, 0);
+    rec_expect_key(&s, 3, BRD_TTY_KEY_BACKSPACE, BRD_TTY_MOD_ALT);
+    rec_expect_text(&s, 4, 0, "h");
+}
+
+UTEST(TtyDecode, ModifyOtherKeys)
+{
+    RecStream s;
+    rec_run(&s, ESC "[27;5;99~" ESC "[27;1;13~", false, false);
+    ASSERT_EQ(0, s.fail);
+    ASSERT_EQ(2, s.n);
+    rec_expect_text(&s, 0, BRD_TTY_MOD_CTRL, "c");
+    rec_expect_key(&s, 1, BRD_TTY_KEY_ENTER, 0);
+}
+
+UTEST(TtyDecode, ResizeReport)
+{
+    RecStream s;
+    rec_run(&s, ESC "[8;24;80t", false, false);
+    ASSERT_EQ(0, s.fail);
+    ASSERT_EQ(1, s.n);
+    REEXPECT(s, s.v[0].kind == BRD_TTY_EV_RESIZE);
+    REEXPECT(s, s.v[0].rows == 24);
+    REEXPECT(s, s.v[0].cols == 80);
+}
+
+UTEST(TtyDecode, BracketedPaste)
+{
+    RecStream s;
+    rec_run(&s, ESC "[200~hello world\n" ESC "[201~x", false, true);
+    ASSERT_EQ(0, s.fail);
+    ASSERT_EQ(4, s.n);
+    REEXPECT(s, s.v[0].kind == BRD_TTY_EV_PASTE_BEGIN);
+    REEXPECT(s, s.v[1].kind == BRD_TTY_EV_PASTE);
+    REEXPECT(s, s.v[1].text_len == 12);
+    REEXPECT(s, memcmp(s.v[1].text, "hello world\n", 12) == 0);
+    REEXPECT(s, s.v[2].kind == BRD_TTY_EV_PASTE_END);
+    rec_expect_text(&s, 3, 0, "x");
+
+    /* the closer split across feeds */
+    rec_run(&s, ESC "[200~ab" ESC "[2", true, true);
+    ASSERT_EQ(0, s.fail);
+    ASSERT_EQ(2, s.n);
+    REEXPECT(s, s.v[0].kind == BRD_TTY_EV_PASTE_BEGIN);
+    REEXPECT(s, s.v[1].kind == BRD_TTY_EV_PASTE);
+    REEXPECT(s, s.v[1].text_len == 2);
+    rec_run(&s, "01~def", false, true);
+    /* fresh decoder: the split case must complete within one stream */
+    {
+        BrdTtyDecode dec;
+        tty_decode_init(&dec);
+        dec.paste_bracketed = true;
+        tty_decode_feed(&dec, (const uint8_t *)ESC "[200~ab" ESC "[2", 11);
+        tty_decode_feed(&dec, (const uint8_t *)"01~def", 6);
+        tty_decode_flush(&dec);
+        RecStream t;
+        memset(&t, 0, sizeof t);
+        BrdTtyEvent ev;
+        while (tty_decode_pop(&dec, &ev)) rec_add(&t, &ev);
+        tty_decode_close(&dec);
+        rec_normalize(&t);
+        ASSERT_EQ(0, t.fail);
+        ASSERT_EQ(4, t.n);
+        REEXPECT(t, t.v[0].kind == BRD_TTY_EV_PASTE_BEGIN);
+        REEXPECT(t, t.v[1].kind == BRD_TTY_EV_PASTE);
+        REEXPECT(t, t.v[1].text_len == 2);
+        REEXPECT(t, t.v[2].kind == BRD_TTY_EV_PASTE_END);
+        REEXPECT(t, t.v[3].kind == BRD_TTY_EV_TEXT);
+        REEXPECT(t, t.v[3].text_len == 3);
+        REEXPECT(t, memcmp(t.v[3].text, "def", 3) == 0);
+    }
+}
+
+UTEST(TtyDecode, BracketedPasteOffIgnoresClosers)
+{
+    RecStream s;
+    rec_run(&s, ESC "[200~ab" ESC "[201~cd", false, false);
+    ASSERT_EQ(0, s.fail);
+    ASSERT_EQ(1, s.n);   /* the sequences are ignored: one text run abcd */
+    rec_expect_text(&s, 0, 0, "abcd");
+}
+
+UTEST(TtyDecode, Utf8PassesThrough)
+{
+    RecStream s;
+    rec_run(&s, "\xD0\xBF\xD1\x80\xD0\xB8\xD0\xB2\xD0\xB5\xD1\x82"
+                "\xE4\xBD\xA0\xE5\xA5\xBD", false, false);
+    ASSERT_EQ(0, s.fail);
+    /* same mods → one merged TEXT run carrying the raw bytes */
+    ASSERT_EQ(1, s.n);
+    rec_expect_text(&s, 0, 0,
+                    "\xD0\xBF\xD1\x80\xD0\xB8\xD0\xB2\xD0\xB5\xD1\x82"
+                    "\xE4\xBD\xA0\xE5\xA5\xBD");
+}
+
+UTEST(TtyDecode, JunkDoesNotSwallowText)
+{
+    RecStream s;
+    rec_run(&s, "ok" ESC "[?12;34h" ESC "[9999~" ESC "[<45;2;3M" "go",
+            false, false);
+    ASSERT_EQ(0, s.fail);
+    ASSERT_EQ(1, s.n);
+    rec_expect_text(&s, 0, 0, "okgo");
+}
+
+UTEST(TtyDecode, Osc52Response)
+{
+    RecStream s;
+    rec_run(&s, ESC "]52;c;QQ==" ESC "\\", false, false);
+    ASSERT_EQ(0, s.fail);
+    ASSERT_EQ(1, s.n);
+    REEXPECT(s, s.v[0].kind == BRD_TTY_EV_OSC52);
+    REEXPECT(s, s.v[0].owned);
+    REEXPECT(s, s.v[0].text_len == 13);
+    REEXPECT(s, memcmp(s.v[0].text, ESC "]52;c;QQ==" ESC "\\", 13) == 0);
+
+    /* split across feeds, BEL terminator */
+    rec_run(&s, ESC "]52;c;aGVs" "bG8=\x07", true, false);
+    ASSERT_EQ(0, s.fail);
+    ASSERT_EQ(1, s.n);
+    REEXPECT(s, s.v[0].kind == BRD_TTY_EV_OSC52);
+    REEXPECT(s, s.v[0].owned);
+
+    /* non-52 OSC drops silently */
+    rec_run(&s, ESC "]0;title" ESC "\\", false, false);
+    ASSERT_EQ(0, s.fail);
+    ASSERT_EQ(0, s.n);
+}
+
+UTEST(TtyDecode, SplitFeedInvariant)
+{
+    static const char *fixtures[] = {
+        "abc", ESC "[A" ESC "[1;5B" ESC "OP" ESC "[3~" ESC "[Z",
+        "\r\t\x7f\x08\x01\x1a",
+        ESC "[97;5u" ESC "[13u", ESC "[27;5;99~", ESC "[8;24;80t",
+        ESC "[200~hello\nworld" ESC "[201~done",
+        "\xD0\xBF\xD1\x80\xD0\xB8\xD0\xB2\xD0\xB5\xD1\x82",
+        ESC "]52;c;QQ==" ESC "\\", ESC "c" ESC, "ok" ESC "[?25l" "go",
+    };
+    for (size_t f = 0; f < sizeof(fixtures) / sizeof(fixtures[0]); f++) {
+        bool bracket = strstr(fixtures[f], "[200~") != NULL;
+        RecStream whole, split;
+        rec_run(&whole, fixtures[f], false, bracket);
+        rec_run(&split, fixtures[f], true, bracket);
+        ASSERT_EQ(0, whole.fail);
+        ASSERT_EQ(0, split.fail);
+        ASSERT_EQ((int)whole.n, (int)split.n);
+        for (int i = 0; i < whole.n && i < split.n; i++) {
+            ASSERT_EQ((int)whole.v[i].kind, (int)split.v[i].kind);
+            ASSERT_EQ((int)whole.v[i].key, (int)split.v[i].key);
+            ASSERT_EQ((int)whole.v[i].mods, (int)split.v[i].mods);
+            ASSERT_EQ((int)whole.v[i].text_len, (int)split.v[i].text_len);
+            if (whole.v[i].text_len == split.v[i].text_len)
+                ASSERT_EQ(0, memcmp(whole.v[i].text, split.v[i].text,
+                                    whole.v[i].text_len));
+        }
+    }
+}
+
+UTEST_MAIN()

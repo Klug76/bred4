@@ -1,0 +1,300 @@
+#include "utest.h"
+#include <stdlib.h>
+#include <string.h>
+
+#include "platform/tty/tty_paint.h"
+
+/*
+ * Snapshot tests of the cell back-buffer and its SGR diff: no terminal
+ * is involved — the emitted byte stream is compared against exact
+ * strings in the painter's fixed emit order (CUP, SGR, text). The paint
+ * state (terminal cursor + SGR) persists across diffs like the real
+ * writer loop keeps it.
+ */
+
+/* utest macros cannot run inside helper functions: out-of-range puts
+ * surface as failed expectations downstream */
+static void put(BrdTtyScreen *s, int32_t row, int32_t col, uint32_t cp,
+                uint8_t width, uint32_t fg, uint32_t bg, uint8_t flags)
+{
+    BrdTtyCell *c = tty_screen_at(s, row, col);
+    if (!c) return;
+    c->cp = cp;
+    c->width = width;
+    c->fg = fg;
+    c->bg = bg;
+    c->flags = flags;
+}
+
+static void put_cont(BrdTtyScreen *s, int32_t row, int32_t col)
+{
+    BrdTtyCell *c = tty_screen_at(s, row, col);
+    if (!c) return;
+    c->cp = 0;
+    c->width = 0;
+}
+
+UTEST(TtyPaint, FirstFrameSnapshot)
+{
+    BrdTtyScreen cur, prev;
+    tty_screen_init(&cur);
+    tty_screen_init(&prev);
+    ASSERT_TRUE(tty_screen_resize(&cur, 2, 8));
+    put(&cur, 0, 0, 0x4F60, 2, BRD_TTY_COLOR_DEFAULT,
+        BRD_TTY_COLOR_DEFAULT, 0);          /* 你 wide */
+    put_cont(&cur, 0, 1);
+    put(&cur, 0, 2, 'a', 1, BRD_TTY_COLOR_DEFAULT,
+        BRD_TTY_COLOR_DEFAULT, 0);
+    put(&cur, 0, 3, 'b', 1, 0xFF0000, BRD_TTY_COLOR_DEFAULT, 0);
+
+    BrdTtyPaintState st;
+    tty_paint_state_init(&st);
+    BrdTtyOut out;
+    tty_out_init(&out);
+    tty_paint_diff(&cur, &prev, &st, &out);
+    const char *want = "\x1b[2J"
+                       "\x1b[1;1H\x1b[0;39;49m你a"
+                       "\x1b[0;38;2;255;0;0;49mb";   /* fg red: no ;39 */
+    ASSERT_EQ((size_t)strlen(want), out.len);
+    ASSERT_EQ(0, memcmp(out.p, want, out.len));
+    tty_out_close(&out);
+
+    /* prev now mirrors cur: a no-op diff emits nothing */
+    tty_out_init(&out);
+    tty_paint_diff(&cur, &prev, &st, &out);
+    ASSERT_EQ(0u, out.len);
+    tty_out_close(&out);
+
+    tty_screen_close(&cur);
+    tty_screen_close(&prev);
+}
+
+UTEST(TtyPaint, IncrementalPatch)
+{
+    BrdTtyScreen cur, prev;
+    tty_screen_init(&cur);
+    tty_screen_init(&prev);
+    ASSERT_TRUE(tty_screen_resize(&cur, 2, 8));
+    tty_screen_resize(&prev, 2, 8);
+    put(&cur, 1, 0, 'h', 1, BRD_TTY_COLOR_DEFAULT,
+        BRD_TTY_COLOR_DEFAULT, 0);
+    put(&cur, 1, 1, 'i', 1, BRD_TTY_COLOR_DEFAULT,
+        BRD_TTY_COLOR_DEFAULT, 0);
+
+    BrdTtyPaintState st;
+    tty_paint_state_init(&st);
+    BrdTtyOut out;
+    tty_out_init(&out);
+    tty_paint_diff(&cur, &prev, &st, &out);   /* blank prev: first paint */
+    const char *first = "\x1b[2;1H\x1b[0;39;49mhi";
+    ASSERT_EQ((size_t)strlen(first), out.len);
+    ASSERT_EQ(0, memcmp(out.p, first, out.len));
+    tty_out_close(&out);
+
+    put(&cur, 1, 1, 'x', 1, BRD_TTY_COLOR_DEFAULT,
+        BRD_TTY_COLOR_DEFAULT, 0);
+    tty_out_init(&out);
+    tty_paint_diff(&cur, &prev, &st, &out);
+    /* the first paint left the state at default attrs: text only */
+    const char *want = "\x1b[2;2Hx";
+    ASSERT_EQ((size_t)strlen(want), out.len);
+    ASSERT_EQ(0, memcmp(out.p, want, out.len));
+    tty_out_close(&out);
+
+    /* the next patch keeps the attribute state: no SGR re-emit */
+    put(&cur, 1, 0, 'H', 1, BRD_TTY_COLOR_DEFAULT,
+        BRD_TTY_COLOR_DEFAULT, 0);
+    tty_out_init(&out);
+    tty_paint_diff(&cur, &prev, &st, &out);
+    const char *want2 = "\x1b[2;1HH";
+    ASSERT_EQ((size_t)strlen(want2), out.len);
+    ASSERT_EQ(0, memcmp(out.p, want2, out.len));
+    tty_out_close(&out);
+
+    tty_screen_close(&cur);
+    tty_screen_close(&prev);
+}
+
+UTEST(TtyPaint, EraseTailToEol)
+{
+    BrdTtyScreen cur, prev;
+    tty_screen_init(&cur);
+    tty_screen_init(&prev);
+    tty_screen_resize(&cur, 1, 6);
+    tty_screen_resize(&prev, 1, 6);
+    put(&prev, 0, 0, 'a', 1, BRD_TTY_COLOR_DEFAULT,
+        BRD_TTY_COLOR_DEFAULT, 0);
+    put(&prev, 0, 1, 'b', 1, BRD_TTY_COLOR_DEFAULT,
+        BRD_TTY_COLOR_DEFAULT, 0);
+    /* cur: the text was erased — the tail is blank to the row end */
+
+    BrdTtyPaintState st;
+    tty_paint_state_init(&st);
+    BrdTtyOut out;
+    tty_out_init(&out);
+    tty_paint_diff(&cur, &prev, &st, &out);
+    const char *want = "\x1b[1;1H\x1b[K";
+    ASSERT_EQ((size_t)strlen(want), out.len);
+    ASSERT_EQ(0, memcmp(out.p, want, out.len));
+    tty_out_close(&out);
+
+    tty_screen_close(&cur);
+    tty_screen_close(&prev);
+}
+
+UTEST(TtyPaint, EraseTailResetsColoredBg)
+{
+    BrdTtyScreen cur, prev;
+    tty_screen_init(&cur);
+    tty_screen_init(&prev);
+    tty_screen_resize(&cur, 1, 4);
+    tty_screen_resize(&prev, 1, 4);
+
+    BrdTtyPaintState st;
+    tty_paint_state_init(&st);
+    BrdTtyOut out;
+    tty_out_init(&out);
+    /* paint a colored cell first: the terminal SGR state is colored */
+    put(&cur, 0, 0, 'x', 1, BRD_TTY_COLOR_DEFAULT, 0x0033AA,
+        BRD_TTY_CF_REVERSE);
+    tty_paint_diff(&cur, &prev, &st, &out);
+    tty_out_close(&out);
+
+    /* cur: the text was erased — EL must follow an SGR reset so the
+     * erase does not paint the old background */
+    put(&cur, 0, 0, 0, 1, BRD_TTY_COLOR_DEFAULT, BRD_TTY_COLOR_DEFAULT, 0);
+    tty_out_init(&out);
+    tty_paint_diff(&cur, &prev, &st, &out);
+    const char *want = "\x1b[1;1H\x1b[0m\x1b[K";
+    ASSERT_EQ((size_t)strlen(want), out.len);
+    ASSERT_EQ(0, memcmp(out.p, want, out.len));
+    tty_out_close(&out);
+
+    tty_screen_close(&cur);
+    tty_screen_close(&prev);
+}
+
+UTEST(TtyPaint, WideGlyphPairStaysTogether)
+{
+    BrdTtyScreen cur, prev;
+    tty_screen_init(&cur);
+    tty_screen_init(&prev);
+    tty_screen_resize(&cur, 1, 4);
+    tty_screen_resize(&prev, 1, 4);
+    put(&prev, 0, 0, 0x4F60, 2, BRD_TTY_COLOR_DEFAULT,
+        BRD_TTY_COLOR_DEFAULT, 0);        /* 你 */
+    put_cont(&prev, 0, 1);
+    put(&cur, 0, 0, 0x597D, 2, BRD_TTY_COLOR_DEFAULT,
+        BRD_TTY_COLOR_DEFAULT, 0);        /* 好 */
+    put_cont(&cur, 0, 1);
+
+    BrdTtyPaintState st;
+    tty_paint_state_init(&st);
+    BrdTtyOut out;
+    tty_out_init(&out);
+    tty_paint_diff(&cur, &prev, &st, &out);
+    const char *want = "\x1b[1;1H\x1b[0;39;49m好";
+    ASSERT_EQ((size_t)strlen(want), out.len);
+    ASSERT_EQ(0, memcmp(out.p, want, out.len));
+    tty_out_close(&out);
+
+    tty_screen_close(&cur);
+    tty_screen_close(&prev);
+}
+
+UTEST(TtyPaint, AttributesSnapshot)
+{
+    BrdTtyScreen cur, prev;
+    tty_screen_init(&cur);
+    tty_screen_init(&prev);
+    tty_screen_resize(&cur, 1, 4);
+    tty_screen_resize(&prev, 1, 4);
+    put(&cur, 0, 0, 'z', 1, 0x10A0B0, 0x301010,
+        BRD_TTY_CF_BOLD | BRD_TTY_CF_UNDERLINE);
+
+    BrdTtyPaintState st;
+    tty_paint_state_init(&st);
+    BrdTtyOut out;
+    tty_out_init(&out);
+    tty_paint_diff(&cur, &prev, &st, &out);
+    const char *want = "\x1b[1;1H"
+                       "\x1b[0;1;4;38;2;16;160;176;48;2;48;16;16mz";
+    ASSERT_EQ((size_t)strlen(want), out.len);
+    ASSERT_EQ(0, memcmp(out.p, want, out.len));
+    tty_out_close(&out);
+
+    /* same attributes on the next glyph: no SGR re-emit, and the cursor
+     * is already at (0,1) — no CUP either */
+    put(&cur, 0, 1, 'y', 1, 0x10A0B0, 0x301010,
+        BRD_TTY_CF_BOLD | BRD_TTY_CF_UNDERLINE);
+    tty_out_init(&out);
+    tty_paint_diff(&cur, &prev, &st, &out);
+    const char *want2 = "y";
+    ASSERT_EQ((size_t)strlen(want2), out.len);
+    ASSERT_EQ(0, memcmp(out.p, want2, out.len));
+    tty_out_close(&out);
+
+    tty_screen_close(&cur);
+    tty_screen_close(&prev);
+}
+
+UTEST(TtyPaint, ResizeRepaintsEverything)
+{
+    BrdTtyScreen cur, prev;
+    tty_screen_init(&cur);
+    tty_screen_init(&prev);
+    tty_screen_resize(&cur, 1, 4);
+    tty_screen_resize(&prev, 1, 4);
+    put(&prev, 0, 0, 'a', 1, BRD_TTY_COLOR_DEFAULT,
+        BRD_TTY_COLOR_DEFAULT, 0);
+
+    BrdTtyPaintState st;
+    tty_paint_state_init(&st);
+    BrdTtyOut out;
+    tty_out_init(&out);
+    tty_paint_diff(&cur, &prev, &st, &out);   /* no changes */
+    tty_out_close(&out);
+
+    /* the terminal shrank: cur is 2x2 now */
+    ASSERT_TRUE(tty_screen_resize(&cur, 2, 2));
+    put(&cur, 0, 0, 'q', 1, BRD_TTY_COLOR_DEFAULT,
+        BRD_TTY_COLOR_DEFAULT, 0);
+
+    tty_out_init(&out);
+    tty_paint_diff(&cur, &prev, &st, &out);
+    const char *want = "\x1b[2J\x1b[1;1H\x1b[0;39;49mq";
+    ASSERT_EQ((size_t)strlen(want), out.len);
+    ASSERT_EQ(0, memcmp(out.p, want, out.len));
+    tty_out_close(&out);
+
+    tty_screen_close(&cur);
+    tty_screen_close(&prev);
+}
+
+UTEST(TtyPaint, CursorReuseSkipsCup)
+{
+    BrdTtyScreen cur, prev;
+    tty_screen_init(&cur);
+    tty_screen_init(&prev);
+    tty_screen_resize(&cur, 1, 6);
+    tty_screen_resize(&prev, 1, 6);
+    put(&cur, 0, 0, 'a', 1, BRD_TTY_COLOR_DEFAULT,
+        BRD_TTY_COLOR_DEFAULT, 0);
+    put(&cur, 0, 1, 'b', 1, BRD_TTY_COLOR_DEFAULT,
+        BRD_TTY_COLOR_DEFAULT, 0);
+
+    BrdTtyPaintState st;
+    tty_paint_state_init(&st);
+    BrdTtyOut out;
+    tty_out_init(&out);
+    tty_paint_diff(&cur, &prev, &st, &out);
+    const char *want = "\x1b[1;1H\x1b[0;39;49mab";
+    ASSERT_EQ((size_t)strlen(want), out.len);
+    ASSERT_EQ(0, memcmp(out.p, want, out.len));
+    tty_out_close(&out);
+
+    tty_screen_close(&cur);
+    tty_screen_close(&prev);
+}
+
+UTEST_MAIN()
