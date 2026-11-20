@@ -2,7 +2,7 @@
 
 Windows-специфика: сборка/тесты, логи, recovery, инструменты,
 настройки, ограничения. Правятся in place. Кросс-платформенное —
-`facts-common.md`.
+`facts-common.md` (там же — карта EOL репо и правила правок Serena).
 
 **Состояние документа** (31.10): единственный владелец `BrdFile`/`BrdDoc` и сериализационных полей (path/canon/encoding/BOM/EOL/disk/mru_encoding/dirty/saved_once/notified_changed) — `WinSession` в `src/platform/win32/win_session.{h,c}`; `win_main.c` держит `static WinSession g_session` и весь UI. Замена документа — только `win_session_install_{new,file,recovery}` (освобождают старую пару doc→file), save фиксируется `win_session_save_committed`, recovery-половина `RecoveryInfo` — `win_session_fill_recovery_info`. dirty — поле модуля: правило 24.10 применяет `win_session_note_doc_changed` (до первого save — по `hist.pos`, после — sticky); UI (title/status/marker) вызывает контроллер (`doc_ui_refresh`). Тест — `test_session_win32` (без HWND). Preview открывающего диалога — документированное исключение: `PreviewDoc` в `win_dlg_open.c`, вне сессии и dirty/save/MRU/recovery. `fs_policy` разрешает `win_path_canonical` в `win_session.c` — сессия владеет canon.
 
