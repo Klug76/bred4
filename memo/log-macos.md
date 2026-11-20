@@ -275,3 +275,59 @@ ASSERT никогда не выполняются (нашёл по против�
 **Проверка**: полный набор 52/52 (`ctest -LE perf`), Debug сборка
 clean (-Werror), ядро не тронуто, win/mac-слои не тронуты. Запуск br4 в
 Terminal.app — по явному разрешению автора, не гейт среза (гейт T3.2).
+## 2026-11-21 — TTY T3.2: сканы, палитра, клипборд (план → аудит → реализация)
+
+**План+аудит** (`1591bb6`): `plan_tty_t3_2_2026-11-21.md` — порт win
+scan-тика (бюджеты/quiet-window/prime), палитра, OSC 52 + exec-фолбэк,
+evict, приёмка Terminal.app; аудит подтвердил все константы
+(win_edit_internal.h:30-59), k_dark (win_theme.c:39-68),
+apply_lex_styles, diag/statusbar API, EVICT-таймер, quiet-touch-сайты,
+policy-токены. Попутно решено: меню — в T4 (решение 21.11), минибуфер
+с Tab completion + MRU-подсказками (`brd_mru`/`brd_find_prefs` в core),
+реестр отличий br4 от GUI — roadmap §3.1.
+
+**Реализация** (`29c9059`, ~1380 строк): `tty_scan.{c,h}` — тик по
+win-порядку: бюджетный `brd_edit_scan_step` → quiet-gate 120 мс
+(touch на каждое событие ввода) → `lex_step` (пин owner=1,
+`brd_lex_scan_to` с адаптивным чанком 64 Б…64 КиБ вокруг цели 2 мс,
+бюджет 5 мс; repair ≤3 мс; репейнт-триггеры: repaired, ватермарк
+пересёк полосу, переход pending, троттл 50 мс) + diag (2 мс, gen-change
+→ repaint) → evict раз в 1000 мс (band видимого viewport, 4096);
+prime при открытии (пин + 40 мс скан + diag 16 мс + repair).
+`tty_theme.{c,h}` — dark-таблица = RGB-конверсия win k_dark (VS Code
+Dark+), **слоты = kind−1** (win-конвенция: style=kind+1, brush slot =
+style−2 — поймал -Werror array-bounds на K_INVALID=15 при SYNTAX
+_COUNT=15); только fg — bg терминала остаётся default всюду; квантование
+256 — чистая функция (куб 6³ + gray ramp, оба кандидата по
+квадрату расстояния), painter-режим `color256` (`38;5;n`,
+env `BR4_TTY_COLOR=256`; дефолт truecolor — Terminal.app умеет 24 бит,
+COLORTERM не выставляет). Рендер: спаны строки → цвета, diag-спаны →
+UNDERLINE + error fg (без SGR 58 — упрощение), скобки (brk_kind≠0) →
+bracket fg, статуслайн + `×N`/`bin`/`N err[+]`/`scan NN%`.
+`tty_clip_exec.{c,h}` — exec-фолбэк: бэкенд-сейм для тестов, prod popen;
+проба инструментов через READ-сторону (write-проба pbcopy с пустым
+stdin ОЧИСТИЛА бы буфер — отловлено до коммита), порядок
+pbpaste→xclip→xsel, кэш выбора. Паста: empty store + `osc52_available` →
+query `?` + pending (deadline 300 мс); EV_OSC52 → decode → store+paste;
+таймаут → exec и запомнить «терминал молчит» → дальше сразу exec.
+Copy → OSC 52 emit всегда. F8/Shift+F8 → NEXT/PREV_ERROR. Сигналы
+SIGINT/SIGTERM/SIGHUP → флаг → штатный выход (raw_leave/rmcup).
+Policy: `popen(` (подстрока `open(`) разрешён только в tty_clip_exec.c
+(фиксированные argv — pbpaste/xclip/xsel с флагами, пользовательские
+данные в команду не попадают).
+
+**Находки**: конвенция палитры (см. выше); JSON-грамматика красит
+true/false как CONST (0x4FC1FF), не KEYWORD; скобочное матчирование —
+языковое (brd_lang_brackets): на plain-тексте пары нет — тест переведён
+на JSON-файл; тестовые файлы через tty_file_write_direct с неверной
+длиной (хвостовые NUL) делали файл «бинарным» (0x00 в первых 8 КиБ) →
+lang NONE → нет лекс/diag — caught by count==0; paste поверх активного
+выделения замещает его (win-паритет) — ожидания теста переписаны;
+utest ASSERT прерывает тест-функцию — прошлогодняя ловушка с REEXPECT
+после ASSERT.
+
+**Проверка**: полный набор **54/54** (`ctest -LE perf`; 52→54:
+test_tty_scan, test_tty_theme; test_tty_clip/app/paint расширены),
+policy green (popen-исключение), сборка clean (-Werror). Приёмка в
+Terminal.app (byte-identical round trip, цвета, OSC 52 в iTerm2,
+фолбэк pbpaste) — по явному разрешению автора; не гейт коммита.
