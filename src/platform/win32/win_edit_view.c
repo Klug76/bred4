@@ -392,6 +392,31 @@ uint32_t win_edit_cell_of_col(HWND edit, int row, uint32_t col)
     return edit_cell_of_col(st, row, col);
 }
 
+void win_edit_visible_band(HWND edit, BrdDoc **out_doc, int *out_first,
+                           int *out_last)
+{
+    if (out_doc) *out_doc = NULL;
+    EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
+    if (!st || !st->view.doc) return;
+
+    int first = st->view.v_scroll;
+    int last = first + visible_rows(st) - 1;
+    if (st->view.wrap && st->view.wrap_state) {
+        BrdWrapRow wr;
+        if (brd_wrap_visual_to_row(st->view.wrap_state, st->view.doc,
+                                   first, &wr))
+            first = wr.line;
+        if (brd_wrap_visual_to_row(st->view.wrap_state, st->view.doc,
+                                   last, &wr))
+            last = wr.line;
+    }
+    if (last >= st->view.doc->line_count)
+        last = st->view.doc->line_count - 1;
+    if (out_doc) *out_doc = st->view.doc;
+    if (out_first) *out_first = first;
+    if (out_last) *out_last = last;
+}
+
 uint32_t wrap_caret_cell(EditState *st)
 {
     LARGE_INTEGER t0;

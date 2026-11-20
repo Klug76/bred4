@@ -1391,9 +1391,49 @@ static void app_oom_report(const char *source, const char *site,
             source, site, bytes, detail ? detail : "");
 }
 
+/* Deriv eviction: once a second, hand the core the visible bands of the
+ * live panes so the rotating sweep never frees derivs someone paints.
+ * The core keeps its own watermark; a quiet idle window does nothing. */
+#define EVICT_TIMER    2
+#define EVICT_PERIOD_MS 1000
+
+static void CALLBACK evict_timer_proc(HWND wnd, UINT msg, UINT_PTR id,
+                                      DWORD ticks)
+{
+    (void)wnd;
+    (void)msg;
+    (void)id;
+    (void)ticks;
+    if (!g_main) return;
+
+    BrdDoc *doc = NULL;
+    BrdDerivBand bands[2];
+    int n = 0;
+    for (int i = 0; i < 2; i++) {
+        if (!g_panes[i] || !IsWindow(g_panes[i])
+            || !IsWindowVisible(g_panes[i]))
+            continue;
+        int first = 0, last = 0;
+        BrdDoc *pane_doc = NULL;
+        win_edit_visible_band(g_panes[i], &pane_doc, &first, &last);
+        if (!pane_doc || first > last) continue;
+        if (!doc) doc = pane_doc;
+        bands[n].first = first;
+        bands[n].last = last;
+        n++;
+    }
+    if (!doc || !n) return;
+    int evicted = brd_doc_deriv_evict(doc, bands, n, 4096);
+    if (evicted > 0)
+        win_log(WIN_LOG_INFO, "deriv evict: %d rows (live %u)",
+                evicted, (unsigned)doc->deriv_count);
+}
+
+
 static void app_shutdown(void)
 {
     if (g_main) {
+        KillTimer(g_main, EVICT_TIMER);
         DestroyWindow(g_main);
         g_main = NULL;
     }
@@ -1557,6 +1597,8 @@ int APIENTRY wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
     DragAcceptFiles(g_main, TRUE);
     DragAcceptFiles(g_panes[0], TRUE);
     DragAcceptFiles(g_panes[1], TRUE);
+
+    SetTimer(g_main, EVICT_TIMER, EVICT_PERIOD_MS, evict_timer_proc);
 
     /* command line: file names only, the first one wins; the path is
      * kept because activation/recovery run before any document exists */
