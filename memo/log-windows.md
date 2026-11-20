@@ -116,3 +116,8 @@
 **Импорт-аудит Release** (`dumpbin /imports` по `build/Release/bred4.exe`): COMCTL32/d2d1/DWrite/d3d11/SHELL32/COMDLG32/UxTheme/ole32/dwmapi/GDI32/SHLWAPI/USER32/KERNEL32/ADVAPI32 + CRT — dxgi.dll нет, Win10-only статических импортов нет; `D3D11CreateDevice` есть на Win7. Чисто, как в Debug-аудите 19.11.
 
 **Статус M8.** Остаток этапа: A/B на видимом окне (опционально — Release-числа сняты), Win7-VM/Win10-стенд, реальная проверка потери устройства; флаги RI — решение «не вендорить» зафиксировано. Пункт Settings — сделан 19.11 (таб-редизайн).
+## 2026-11-20 — Serena line_ending: зеркальный фикс Windows
+
+**Контекст.** mac-коммит `8df4f86`: правки серены переворачивали CRLF-файлы в LF (native на mac), в gitignored `.serena/project.yml` выставлен `line_ending: crlf`. Windows-зеркало: native здесь = CRLF, серена перевернула бы LF-файлы репо.
+
+**Сделано.** Карта EOL репо снята: CRLF — код/res/docs/CMakeLists/facts-windows; LF — memo.md, memo/log-*.md, facts-common.md, AGENTS.md, README.md. `.serena/project.yml` (gitignored, локальный на машину): `line_ending:` пустой → зафиксирован `crlf` явно (защита от дрейфа глобального конфига; настройка действует с новой сессии серены). Аудит серенных правок 19–20.11 (facts-windows, PLAN, bred4.rc): окончания сохранились, урона нет. Практика записана в `facts-common.md` («EOL репо и Serena»): LF-файлы сереной не править (Edit/Write сохраняют как в файле), после сомнительных правок `git diff --numstat`, возврат unix2dos/perl; отдельный инцидент — `sed -i` переворачивает CRLF→LF (win_main.c 19.11), после sed проверять и чинить unix2dos. Попутно sed при правке project.yml сам перевернул его в LF — поймано и возвращено unix2dos (наглядная демонстрация ловушки).
