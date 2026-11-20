@@ -969,6 +969,14 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
         return (first, max(first, last))
     }
 
+    /* Doc-row band currently visible: the keep zone for deriv eviction. */
+    func visibleBand() -> (Int32, Int32)? {
+        guard let state = state else { return nil }
+        let vp = viewport()
+        let lines = visibleLineRange(state, rows: vp.rows)
+        return (Int32(lines.0), Int32(lines.1))
+    }
+
     /* The tier-A row store is direct-mapped: a long scan evicts the
      * viewport, and a scroll into evicted rows must be repaired by the
      * timer even when no scan is pending. Mirrors lex_visible_missing. */
