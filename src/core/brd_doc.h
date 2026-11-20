@@ -160,6 +160,11 @@ typedef struct {
     uint32_t   max_scan_max;      /* pass maximum so far             */
     int        max_scan_arg;      /* row holding max_scan_max        */
     uint32_t   max_scan_version;  /* content_version at pass start   */
+    /* Live BrdLine.deriv allocations settle for every painted row; the
+     * eviction sweep frees far-from-viewport ones above the watermark
+     * (brd_doc_deriv_evict). */
+    int        deriv_count;
+    int        deriv_evict_row;   /* next row of the eviction sweep    */
     BrdHistory hist;
     BrdEol     paste_eol;      /* EOL for new line breaks            */
     bool       is_mixed_eol;

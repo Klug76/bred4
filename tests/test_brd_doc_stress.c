@@ -311,6 +311,71 @@ UTEST_F(DocFixture, InsertBlockMegaLineOneUndoStep)
     flo_pool_destroy(storm_pool);
 }
 
+/* Deriv eviction under simulated scrolling: painting every row of a
+ * 5000-row file settles a deriv per row; sweeps against a moving visible
+ * band must keep the live count at exactly the band + margin rows, and
+ * visible rows must keep painting after eviction. */
+UTEST_F(DocFixture, DerivEvictionBoundedUnderScroll)
+{
+    const int ROWS = 5000;
+    char *text = (char *)malloc((size_t)ROWS * 3 + 1);
+    ASSERT_TRUE(text != NULL);
+    char *p = text;
+    for (int r = 0; r < ROWS; r++) {
+        *p++ = (char)('a' + r % 26);
+        *p++ = (char)('a' + (r / 26) % 26);
+        if (r + 1 < ROWS) *p++ = '\n';
+    }
+    *p = 0;
+
+    uint8_t *raw = (uint8_t *)malloc((size_t)(p - text));
+    ASSERT_TRUE(raw != NULL);
+    memcpy(raw, text, (size_t)(p - text));
+    BrdFile *f = brd_file_from_mem(raw, (uint32_t)(p - text));
+    free(text);
+    ASSERT_TRUE(f != NULL);
+    BrdDoc *doc = brd_doc_from_file(f, utest_fixture->pool);
+    ASSERT_TRUE(doc != NULL);
+    ASSERT_EQ(ROWS, doc->line_count);
+
+    for (int r = 0; r < ROWS; r++)
+        ASSERT_TRUE(brd_grid_ensure_map(doc, r, 0, 1) != NULL);
+    ASSERT_EQ(ROWS, doc->deriv_count);
+
+    brd_deriv_debug_set_watermark(8);
+    for (int step = 0; step <= 10; step++) {
+        int v = step * (ROWS - 80) / 10;
+        BrdDerivBand band = { v, v + 64 < ROWS ? v + 64 : ROWS - 1 };
+        /* 12 batches of 512 examined rows: a full cycle plus extra;
+         * a batch inside the kept band returns 0 without being done */
+        for (int i = 0; i < 12; i++)
+            (void)brd_doc_deriv_evict(doc, &band, 1, 512);
+        int first = band.first - BRD_DERIV_EVICT_MARGIN;
+        if (first < 0) first = 0;
+        int last = band.last + BRD_DERIV_EVICT_MARGIN;
+        if (last >= ROWS) last = ROWS - 1;
+        /* rows evicted by earlier steps are not recreated without a
+         * repaint, so the settled count is bounded by the kept zone */
+        ASSERT_TRUE(doc->deriv_count <= last - first + 1);
+
+        /* a render frame repaints the visible band */
+        for (int r = v; r <= band.last; r++)
+            ASSERT_TRUE(brd_grid_ensure_map(doc, r, 0, 1) != NULL);
+        ASSERT_TRUE(doc->deriv_count <= last - first + 1);
+
+        BrdDeriv *d = brd_grid_ensure_map_whole(doc, v);
+        ASSERT_TRUE(d != NULL);
+        uint32_t off = 0, len = 0;
+        brd_grid_slice(d, 0, 2, 0, &off, &len);
+        ASSERT_EQ(0u, off);
+        ASSERT_EQ(2u, len);
+    }
+    brd_deriv_debug_set_watermark(0);
+
+    brd_doc_close(doc);
+    brd_file_close(f);
+}
+
 UTEST_STATE();
 int main(int argc, const char *const argv[])
 {

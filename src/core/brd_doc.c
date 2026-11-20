@@ -96,8 +96,9 @@ void touch_active_line(BrdLine *line)
     line->cells  = BRD_CELLS_UNKNOWN;
 }
 
-static void free_deriv(BrdLine *line)
+static void free_deriv(BrdDoc *doc, BrdLine *line)
 {
+    if (line->deriv) doc->deriv_count--;
     brd_deriv_destroy(line->deriv);
     line->deriv = NULL;
 }
@@ -656,7 +657,7 @@ bool merge_lines_at(BrdDoc *doc, int row)
     touch_active_line(cur);
     cur->eol = next->eol;
 
-    free_deriv(next);
+    free_deriv(doc, next);
     brd_gap_destroy(doc->pool, next->gap);
 
     BrdLine *lines = brd_doc_line(doc, 0);
@@ -763,7 +764,7 @@ void brd_doc_close(BrdDoc *doc)
     if (!doc) return;
     for (int i = 0; i < doc->line_count; i++) {
         BrdLine *line = brd_doc_line(doc, i);
-        free_deriv(line);
+        free_deriv(doc, line);
         if (line->gap) brd_gap_destroy(doc->pool, line->gap);
     }
     if (doc->lines_handle && *doc->lines_handle)
@@ -1585,7 +1586,7 @@ bool delete_range_content(BrdDoc *doc, int r0, uint32_t c0,
 
     for (int r = r0 + 1; r <= r1; r++) {
         BrdLine *m = brd_doc_line(doc, r);
-        free_deriv(m);   /* clean lines may carry a rendered cluster map */
+        free_deriv(doc, m);   /* clean lines may carry a rendered cluster map */
         if (m->gap) brd_gap_destroy(doc->pool, m->gap);
     }
     BrdLine *lines = brd_doc_line(doc, 0);
