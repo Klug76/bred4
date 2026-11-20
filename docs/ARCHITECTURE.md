@@ -59,6 +59,13 @@ bred4/
                           # меню/тулбар/статусбар/диалоги (меню и контекстное
                           # меню собираются кодом, тулбар — win_toolbar.c,
                           # статусбар — win_statusbar.c)
+    platform/mac/         # Swift GUI-линия (M9): app/ (контроллер, сессии,
+                          # settings), edit/ (EditState+*, EditView),
+                          # render/, io/, bridging/ (module-map к core),
+                          # smoke/
+    platform/tty/         # (план, T1–T6) консольная линия unix/linux:
+                          # termios+ANSI, свой painter поверх grid-модели;
+                          # roadmap — docs/notes/plan_tty_2026-11-20.md
   tools/                  # gen_lex_tables.py + grammars/<lang>/ (TextMate-исходники,
                           # LICENSE) + gen_width_table.py / gen_fold_table.py
   tests/                  # utest.h (sheredom) + ubench.h; posix_vmem.c для запуска ядра нативно
@@ -506,6 +513,8 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
   `-Wall -Wextra` без `-Werror`. `FLO_PAGE_SIZE` равен странице ОС (16 КиБ на
   Apple Silicon, иначе 4 КиБ): guard-страницы и decommit-единицы пула не должны
   делить страницу с живыми данными. CI — `.github/workflows/macos-core.yml`.
+  Планируемая цель — TTY-линия (unix/linux, `src/platform/tty`; машина
+  состояний консолидируется в core, roadmap — `docs/notes/plan_tty_2026-11-20.md`).
 - ctest — 55 записей (2026-11-17): 52 блокирующие (31 core-бинарник, включая
   `test_brd_doc`/`test_brd_doc_stress`; 18 Win32-целей — glyphs/render/edit/matrix/
   monkey/monkey_split/monkey_block/recovery/MRU/prefs/find_store/find/file_io/
