@@ -39,6 +39,10 @@ MIT (`LICENSE.vscode.txt` скопирован в `tools/grammars/`). Отдел
 | CMake | `cmake/CMake.tmLanguage.json` | MIT (microsoft/vscode-cmake-tools, commit `c757bfc8`) | vendored 14.11 |
 | Shell | `sh/shell-unix-bash.tmLanguage.json` (+ `language-configuration.json`) | VS Code MIT | vendored 19.11 |
 | Swift | `swift/swift.tmLanguage.json` (+ `language-configuration.json`) | VS Code MIT (Microsoft) | vendored 19.11 |
+| Diff | `diff/diff.tmLanguage.json` (+ `language-configuration.json`) | VS Code MIT | vendored 20.11 |
+| Git Commit/Rebase | `git-base/git-{commit,rebase}.tmLanguage.json` (+ language-configurations) | VS Code MIT | vendored 20.11 |
+| Docker | `docker/docker.tmLanguage.json` (+ `language-configuration.json`) | VS Code MIT (Microsoft) | vendored 20.11 |
+| Makefile | `make/make.tmLanguage.json` (+ `language-configuration.json`) | VS Code MIT | vendored 20.11 |
 
 `extensions/python/syntaxes/MagicRegExp.tmLanguage.json` не вендорен: MagicPython
 на него не ссылается, а его регистрация как `source.regexp.python` подмешивается
@@ -51,7 +55,7 @@ A-блобы вне задачи Python.
 `extensions/*/language-configuration.json` VS Code, commit `90ca413d`
 (`json`, `javascript`, `typescript-basics`, `css`, `html`, `xml`,
 `markdown-basics`, `php`, `csharp`, `powershell`, `cpp`, `python`,
-`shellscript`, `swift`). Лицензия —
+`shellscript`, `swift`, `diff`, `git-base`, `docker`, `make`). Лицензия —
 VS Code MIT
 (`tools/grammars/LICENSE.vscode.txt`). Данные входят в генерируемую таблицу
 `src/core/lex/brd_lang_table.c`. Для INI и Batch встроенного конфига в VS Code
@@ -63,10 +67,10 @@ VS Code MIT
 - `src/highlighting-tests/` — корпус VS Code `highlighting-tests` (MIT,
   `src/LICENSE.vscode.txt`), 27 файлов; исходные сниппеты для oracle/golden.
 - `src/corpus/` — малые семплы из пробника `lex_probe1/r5_runtime/corpus`
-  (JSON/INI/HTML/CSS/PHP/XML/CSV) и синтетический `swift.swift`; большие
-  стресс-файлы не входят.
+  (JSON/INI/HTML/CSS/PHP/XML/CSV) и синтетические `swift.swift`,
+  `docker.dockerfile`, `make.makefile`; большие стресс-файлы не входят.
 - `oracle/` — дампы `vscode-textmate` 9.3.2 (`lex_probe1/r3_oracle` и
-  `tools/gen_lex_a_oracle.js`), MIT; используются только
+  `tools/gen_lex_a_oracle.js`), 33 файла, MIT; используются только
   `tools/make_lex_a_golden.py`, не тестами.
 - `*.gold` — сгенерированные фикстуры (hex текста + класс на байт); читаются
   ctest без Node.

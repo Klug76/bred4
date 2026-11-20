@@ -10,6 +10,7 @@ Usage:
 
 import argparse
 import os
+import re
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -129,18 +130,23 @@ def render():
     entries = []
     for lang in d.LANGS:
         name = lang["id"]
-        ext_src, ext_sym = arr(name + "_ext", lang["exts"])
-        file_src, file_sym = arr(name + "_files", lang["files"])
-        first_src, first_sym = arr(name + "_first", lang["first"])
-        head_src, head_sym = arr(name + "_head", lang.get("head", []))
-        br_src, br_sym, br_n = bracket_arrays(name, lang.get("brackets", []))
-        au_src, au_sym, au_n = auto_arrays(name, lang.get("auto", []))
+        # Language ids may contain characters that are not valid in C
+        # identifiers ("git-commit"); the persisted name keeps its spelling.
+        enum_name = re.sub(r"\W", "_", name).upper()
+        sym_name = re.sub(r"\W", "_", name)
+        ext_src, ext_sym = arr(sym_name + "_ext", lang["exts"])
+        file_src, file_sym = arr(sym_name + "_files", lang["files"])
+        first_src, first_sym = arr(sym_name + "_first", lang["first"])
+        head_src, head_sym = arr(sym_name + "_head", lang.get("head", []))
+        br_src, br_sym, br_n = bracket_arrays(sym_name,
+                                              lang.get("brackets", []))
+        au_src, au_sym, au_n = auto_arrays(sym_name, lang.get("auto", []))
         for src in (ext_src, file_src, first_src, head_src, br_src, au_src):
             if src:
                 lines.append(src.rstrip("\n"))
         lines.append("")
         entries.append(
-            f"    {{ BRD_LANG_{name.upper()}, {cstr(name)}, "
+            f"    {{ BRD_LANG_{enum_name}, {cstr(name)}, "
             f"{cstr(d.DISPLAY.get(name, name))}, "
             f"{ext_sym}, {file_sym}, {first_sym}, {head_sym}, "
             f"{br_sym}, {br_n}, {au_sym}, {au_n} }},")

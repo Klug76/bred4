@@ -47,6 +47,11 @@ FIXTURES = [
     ("cmake_small", "cmake_small.cmake"),
     ("sh", "shellscript.sh"),
     ("swift", "swift.swift"),
+    ("diff", "diff.diff"),
+    ("git_commit", "COMMIT_EDITMSG"),
+    ("git_rebase", "git-rebase-todo"),
+    ("docker", "docker.dockerfile"),
+    ("make", "make.makefile"),
 ]
 
 

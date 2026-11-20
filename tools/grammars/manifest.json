@@ -381,6 +381,98 @@
           "status": "ok"
         }
       ]
+    },
+    "diff": {
+      "api_error": null,
+      "files": [
+        {
+          "name": "diff.tmLanguage.json",
+          "path": "diff/syntaxes/diff.tmLanguage.json",
+          "url": "https://raw.githubusercontent.com/microsoft/vscode/90ca413deb758b0b07058d6401c2608423635eb3/extensions/diff/syntaxes/diff.tmLanguage.json",
+          "bytes": 3670,
+          "sha256": "cba6db0303642b5218a7a3ef8e946df05d17745ece381a978ff171d29a51e2f0",
+          "status": "ok"
+        },
+        {
+          "name": "language-configuration.json",
+          "path": "diff/language-configuration.json",
+          "url": "https://raw.githubusercontent.com/microsoft/vscode/90ca413deb758b0b07058d6401c2608423635eb3/extensions/diff/language-configuration.json",
+          "bytes": 135,
+          "sha256": "c6f567c346902039a391e120b6c52390a90d88fc235a63abb685cd841093b2c7",
+          "status": "ok"
+        }
+      ]
+    },
+    "git-base": {
+      "api_error": null,
+      "files": [
+        {
+          "name": "git-commit.tmLanguage.json",
+          "path": "git-base/syntaxes/git-commit.tmLanguage.json",
+          "url": "https://raw.githubusercontent.com/microsoft/vscode/90ca413deb758b0b07058d6401c2608423635eb3/extensions/git-base/syntaxes/git-commit.tmLanguage.json",
+          "bytes": 2322,
+          "sha256": "ab22b2dab5076daf6a8f990f02bdf6a9b9db99bb647c0d8bbcf15e3eb31f1005",
+          "status": "ok"
+        },
+        {
+          "name": "git-rebase.tmLanguage.json",
+          "path": "git-base/syntaxes/git-rebase.tmLanguage.json",
+          "url": "https://raw.githubusercontent.com/microsoft/vscode/90ca413deb758b0b07058d6401c2608423635eb3/extensions/git-base/syntaxes/git-rebase.tmLanguage.json",
+          "bytes": 1516,
+          "sha256": "3c45cc21be0af9a599fb25b35207db9e2a438a84eaa17e54812875235a2266f0",
+          "status": "ok"
+        },
+        {
+          "name": "git-commit.language-configuration.json",
+          "path": "git-base/languages/git-commit.language-configuration.json",
+          "url": "https://raw.githubusercontent.com/microsoft/vscode/90ca413deb758b0b07058d6401c2608423635eb3/extensions/git-base/languages/git-commit.language-configuration.json",
+          "bytes": 504,
+          "sha256": "10c17a7c62d360a0f97bce821e263e809ed4b755ccfbca1c955b9a9c0d0b1e1c",
+          "status": "ok"
+        }
+      ]
+    },
+    "docker": {
+      "api_error": null,
+      "files": [
+        {
+          "name": "docker.tmLanguage.json",
+          "path": "docker/syntaxes/docker.tmLanguage.json",
+          "url": "https://raw.githubusercontent.com/microsoft/vscode/90ca413deb758b0b07058d6401c2608423635eb3/extensions/docker/syntaxes/docker.tmLanguage.json",
+          "bytes": 2576,
+          "sha256": "4702cc4b636c67fb31627a19f77d7e8b33f8655aced4aef8764eba626257421d",
+          "status": "ok"
+        },
+        {
+          "name": "language-configuration.json",
+          "path": "docker/language-configuration.json",
+          "url": "https://raw.githubusercontent.com/microsoft/vscode/90ca413deb758b0b07058d6401c2608423635eb3/extensions/docker/language-configuration.json",
+          "bytes": 449,
+          "sha256": "46d552df9fd0b3114510a5c1b6f1797eb1bdc80ef5697be96944bc0d97444157",
+          "status": "ok"
+        }
+      ]
+    },
+    "make": {
+      "api_error": null,
+      "files": [
+        {
+          "name": "make.tmLanguage.json",
+          "path": "make/syntaxes/make.tmLanguage.json",
+          "url": "https://raw.githubusercontent.com/microsoft/vscode/90ca413deb758b0b07058d6401c2608423635eb3/extensions/make/syntaxes/make.tmLanguage.json",
+          "bytes": 13193,
+          "sha256": "09c59caddf7731489e43c03f3aaa117785618753dd37f53c023590c531f12379",
+          "status": "ok"
+        },
+        {
+          "name": "language-configuration.json",
+          "path": "make/language-configuration.json",
+          "url": "https://raw.githubusercontent.com/microsoft/vscode/90ca413deb758b0b07058d6401c2608423635eb3/extensions/make/language-configuration.json",
+          "bytes": 452,
+          "sha256": "8ac660169f1d44efc7448ac312eeca15aea2baa586ea6aea708ff8313b35a4cf",
+          "status": "ok"
+        }
+      ]
     }
   },
   "external": [

@@ -232,10 +232,21 @@ UTEST(lex, lang_from_path)
     EXPECT_EQ(BRD_LANG_SH,   brd_lang_from_path("dir/.bashrc"));
     EXPECT_EQ(BRD_LANG_SH,   brd_lang_from_path(".zshrc"));
     EXPECT_EQ(BRD_LANG_SH,   brd_lang_from_path(".profile"));
+    EXPECT_EQ(BRD_LANG_GIT_COMMIT, brd_lang_from_path("COMMIT_EDITMSG"));
+    EXPECT_EQ(BRD_LANG_GIT_COMMIT, brd_lang_from_path("dir/MERGE_MSG"));
+    EXPECT_EQ(BRD_LANG_GIT_REBASE, brd_lang_from_path("git-rebase-todo"));
+    EXPECT_EQ(BRD_LANG_DOCKER, brd_lang_from_path("Dockerfile"));
+    EXPECT_EQ(BRD_LANG_MAKE, brd_lang_from_path("Makefile"));
+    EXPECT_EQ(BRD_LANG_MAKE, brd_lang_from_path("GNUmakefile"));
     EXPECT_EQ(BRD_LANG_SWIFT, brd_lang_from_path("App.swift"));
     EXPECT_EQ(BRD_LANG_SWIFT, brd_lang_from_path("dir/Model.SWIFT"));
+    EXPECT_EQ(BRD_LANG_DIFF, brd_lang_from_path("x.diff"));
+    EXPECT_EQ(BRD_LANG_DIFF, brd_lang_from_path("PATCH.PATCH"));
+    EXPECT_EQ(BRD_LANG_DOCKER, brd_lang_from_path("svc.dockerfile"));
+    EXPECT_EQ(BRD_LANG_MAKE, brd_lang_from_path("x.mk"));
+    EXPECT_EQ(BRD_LANG_MAKE, brd_lang_from_path("x.MAK"));
     EXPECT_EQ(BRD_LANG_NONE,  brd_lang_from_path("notes.txt"));
-    EXPECT_EQ(BRD_LANG_NONE, brd_lang_from_path("Makefile"));
+    EXPECT_EQ(BRD_LANG_MAKE, brd_lang_from_path("Makefile"));
     EXPECT_EQ(BRD_LANG_NONE, brd_lang_from_path("x."));
     EXPECT_EQ(BRD_LANG_NONE, brd_lang_from_path(NULL));
 
@@ -281,6 +292,11 @@ UTEST(lex, lang_from_name_and_files)
     EXPECT_STREQ("WinSCP", brd_lang_display_name(BRD_LANG_WINSCP));
     EXPECT_STREQ("Shell Script", brd_lang_display_name(BRD_LANG_SH));
     EXPECT_STREQ("Swift", brd_lang_display_name(BRD_LANG_SWIFT));
+    EXPECT_STREQ("Diff", brd_lang_display_name(BRD_LANG_DIFF));
+    EXPECT_STREQ("Git Commit", brd_lang_display_name(BRD_LANG_GIT_COMMIT));
+    EXPECT_STREQ("Git Rebase", brd_lang_display_name(BRD_LANG_GIT_REBASE));
+    EXPECT_STREQ("Docker", brd_lang_display_name(BRD_LANG_DOCKER));
+    EXPECT_STREQ("Makefile", brd_lang_display_name(BRD_LANG_MAKE));
     EXPECT_STREQ("Plain Text", brd_lang_display_name(BRD_LANG_NONE));
 }
 
@@ -328,6 +344,8 @@ UTEST(lex, lang_sniff)
     EXPECT_EQ(BRD_LANG_SH,   brd_lang_sniff("#!/bin/zsh", 10));
     EXPECT_EQ(BRD_LANG_SH,   brd_lang_sniff("#!/usr/bin/env zsh", 18));
     EXPECT_EQ(BRD_LANG_SH,   brd_lang_sniff("#!/bin/ksh", 10));
+    EXPECT_EQ(BRD_LANG_DIFF, brd_lang_sniff("diff --git a/x b/x", 17));
+    EXPECT_EQ(BRD_LANG_MAKE, brd_lang_sniff("#!/usr/bin/make -f", 18));
     EXPECT_EQ(BRD_LANG_NONE, brd_lang_sniff("plain prose", 11));
     EXPECT_EQ(BRD_LANG_NONE, brd_lang_sniff("", 0));
     EXPECT_EQ(BRD_LANG_NONE, brd_lang_sniff(NULL, 0));
@@ -337,7 +355,7 @@ UTEST(lex, lang_sniff)
     EXPECT_EQ(BRD_LANG_PHP,  brd_lang_detect("notes.txt", "<?php", 5));
     EXPECT_EQ(BRD_LANG_MD,   brd_lang_detect(NULL, "# Title", 7));
     EXPECT_EQ(BRD_LANG_CPP,  brd_lang_detect("x.c", "package p;", 10));
-    EXPECT_EQ(BRD_LANG_NONE, brd_lang_detect("Makefile", "all:", 4));
+    EXPECT_EQ(BRD_LANG_MAKE, brd_lang_detect("Makefile", "all:", 4));
 
     const char *reg = "Windows Registry Editor Version 5.00\n";
     EXPECT_EQ(BRD_LANG_REG, brd_lang_detect("notes.txt", reg,
@@ -349,6 +367,10 @@ UTEST(lex, lang_sniff)
     EXPECT_EQ(BRD_LANG_SH, brd_lang_detect("run.sh", "<?php", 5));
     EXPECT_EQ(BRD_LANG_SWIFT, brd_lang_detect("Main.swift", "# Title", 7));
     EXPECT_EQ(BRD_LANG_SH, brd_lang_detect("notes.txt", "#!/bin/sh", 9));
+    EXPECT_EQ(BRD_LANG_DIFF, brd_lang_detect("notes.diff", "<?php", 5));
+    const char *diffhead = "diff --git a/x b/x\n";
+    EXPECT_EQ(BRD_LANG_DIFF, brd_lang_detect("notes.txt", diffhead,
+                                             (size_t)strlen(diffhead)));
     EXPECT_EQ(BRD_LANG_REG, brd_lang_detect("x.reg", "plain", 5));
 }
 
@@ -798,10 +820,16 @@ UTEST_F(LexFixture, all_languages_smoke)
         { BRD_LANG_WINSCP, "# comment\noption batch abort\nclose\nexit\n" },
         { BRD_LANG_SH,   "#!/bin/sh\nif [ -f x ]; then echo $HOME; fi\n" },
         { BRD_LANG_SWIFT, "@MainActor func f() -> Int { let s = \"x\"; return 1 }\n" },
+        { BRD_LANG_DIFF, "@@ -1 +1 @@\n-old\n+new\n ctx\ndiff --git a/x b/x\n" },
+        { BRD_LANG_GIT_COMMIT, "# subject\nlsh: flip legacy flag\n\nbody\n" },
+        { BRD_LANG_GIT_REBASE, "pick abc123 msg\nexec echo hi\n# note\n" },
+        { BRD_LANG_DOCKER, "FROM alpine:3.19\nRUN echo ${HOME}\nCMD [\"app\"]\n" },
+        { BRD_LANG_MAKE, "all: app\n\t$(CC) -o $@ app\nifeq ($(DEBUG),1)\nCFLAGS += -g\nendif\n" },
     };
-    for (size_t i = 0; i < sizeof(samples) / sizeof(samples[0]); i++)
+    for (size_t i = 0; i < sizeof(samples) / sizeof(samples[0]); i++) {
         EXPECT_TRUE(lex_sample(utest_fixture->pool, samples[i].text,
                                samples[i].lang) > 0);
+    }
 }
 
 UTEST_F(LexFixture, attach_none)
@@ -904,6 +932,29 @@ UTEST_F(LexFixture, swift_attribute_b_tier)
     EXPECT_EQ(BRD_LEX_K_KEYWORD, kind_at(spans, n, 11));
     EXPECT_EQ(BRD_LEX_K_KEYWORD, kind_at(spans, n, 22));
     EXPECT_EQ(BRD_LEX_K_STRING, kind_at(spans, n, 30));
+}
+
+/* Tier-B fallback: docker reuses the shell mode, so variables and
+ * comments survive the mega-line limit. */
+UTEST_F(LexFixture, docker_variable_b_tier)
+{
+    static char line[33010];
+    const char head[] = "RUN echo $HOME # note ";
+    size_t hlen = sizeof(head) - 1;
+    memcpy(line, head, hlen);
+    memset(line + hlen, ' ', sizeof(line) - hlen - 1);
+    line[sizeof(line) - 1] = 0;
+    ASSERT_TRUE(open_cstr(utest_fixture, line, BRD_LANG_DOCKER));
+    BrdDoc *doc = utest_fixture->doc;
+    const BrdLexSpan *spans = NULL;
+    BrdLexTier tier = BRD_LEX_TIER_NONE;
+
+    int n = lex_row(doc, 0, 0, 64, &spans, &tier);
+    ASSERT_TRUE(n > 0);
+    EXPECT_EQ(BRD_LEX_TIER_B, tier);
+    EXPECT_EQ(BRD_LEX_K_KEYWORD, kind_at(spans, n, 0));
+    EXPECT_EQ(BRD_LEX_K_VARIABLE, kind_at(spans, n, 9));
+    EXPECT_EQ(BRD_LEX_K_COMMENT, kind_at(spans, n, 15));
 }
 
 UTEST_F(LexFixture, reg_kinds)
