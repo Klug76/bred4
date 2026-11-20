@@ -1,11 +1,13 @@
 #include "brd_edit_state.h"
 #include "brd_bracket.h"
 #include "brd_cluster.h"
+#include "brd_eaw.h"
 #include "brd_grid.h"
 #include "brd_oom.h"
 #include "brd_word.h"
 #include "lex/brd_lex.h"
 
+#include <limits.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -19,6 +21,31 @@
 #define ES_H_SCROLL_MARGIN_CELLS 4
 #define ES_UNDO_SEAL_US (1500u * 1000u)   /* win UNDO_SEAL_MS */
 #define ES_ENTER_INDENT_COPY_MAX 4096u
+
+/* ── block selection (T1.3) — forward declarations ──────────────────── */
+
+static bool es_block_is_axis(const BrdEditState *st);
+static bool es_block_axis_insert(BrdEditState *st, const uint8_t *payload,
+                                 uint32_t len, uint64_t now_us,
+                                 const BrdEditViewport *vp);
+static bool es_block_axis_enter(BrdEditState *st, uint64_t now_us,
+                                const BrdEditViewport *vp);
+static bool es_block_axis_backspace(BrdEditState *st, uint64_t now_us,
+                                    const BrdEditViewport *vp);
+static bool es_block_axis_delete(BrdEditState *st, uint64_t now_us,
+                                 const BrdEditViewport *vp);
+static bool es_block_replace(BrdEditState *st, const uint8_t *payload,
+                             uint32_t len, uint64_t now_us,
+                             const BrdEditViewport *vp);
+static bool es_block_delete(BrdEditState *st, uint64_t now_us,
+                            const BrdEditViewport *vp);
+static bool es_block_tab(BrdEditState *st, bool outdent, uint64_t now_us,
+                         const BrdEditViewport *vp);
+static bool es_block_collapse_to_cell(BrdEditState *st, int32_t cell,
+                                      uint64_t now_us,
+                                      const BrdEditViewport *vp);
+static bool es_block_move(BrdEditState *st, BrdEditMove cmd, bool extend,
+                          uint64_t now_us, const BrdEditViewport *vp);
 
 /* ── small helpers ──────────────────────────────────────────────────── */
 
@@ -566,12 +593,57 @@ static int32_t caret_cell_now(BrdEditState *st, int row, int col)
     return (int32_t)edit_cell_of_col(st, row, (uint32_t)col);
 }
 
+/* Home target for a plain caret: the first non-space cell (tabs count as
+ * tab stops); a second Home goes to cell 0. */
+static int32_t es_first_nonspace_cell(BrdDoc *doc, int row)
+{
+    BrdLineBytes lb = brd_doc_line_bytes(doc, row);
+    int tab = doc->tab_size > 0 ? doc->tab_size : 1;
+    int32_t cell = 0;
+    for (uint32_t i = 0; i < lb.len; i++) {
+        uint8_t b = lb.ptr[i];
+        if (b == ' ') {
+            cell++;
+        } else if (b == '\t') {
+            cell += tab - cell % tab;
+        } else {
+            break;
+        }
+    }
+    return cell;
+}
+
 bool brd_edit_move(BrdEditState *st, BrdEditMove cmd, bool extend,
                    uint64_t now_us, const BrdEditViewport *vp)
 {
     BrdView *v = &st->view;
     BrdDoc *doc = v->doc;
     if (!doc) return false;
+
+    switch (cmd) {
+    case BRD_EDIT_MOVE_BLOCK_CHAR_LEFT:
+    case BRD_EDIT_MOVE_BLOCK_CHAR_RIGHT:
+    case BRD_EDIT_MOVE_BLOCK_LINE_UP:
+    case BRD_EDIT_MOVE_BLOCK_LINE_DOWN:
+        return es_block_move(st, cmd, extend, now_us, vp);
+    default:
+        break;
+    }
+
+    /* End/Home with a BLOCK collapse it into the aligned caret axis: the
+     * shared cell follows the active row, short rows stay virtual. */
+    if (!extend && v->sel_mode == BRD_SEL_BLOCK
+        && (cmd == BRD_EDIT_MOVE_LINE_START
+            || cmd == BRD_EDIT_MOVE_LINE_END)) {
+        int32_t target;
+        if (cmd == BRD_EDIT_MOVE_LINE_END) {
+            target = (int32_t)brd_grid_line_cells(doc, v->caret_row);
+        } else {
+            target = es_first_nonspace_cell(doc, v->caret_row);
+            if (v->caret_cell == target) target = 0;
+        }
+        if (es_block_collapse_to_cell(st, target, now_us, vp)) return true;
+    }
 
     switch (cmd) {
     case BRD_EDIT_MOVE_SELECT_ALL: {
@@ -1022,6 +1094,14 @@ static bool es_range_delete_bytes(const BrdEditInfo *del_ei, uint32_t *out_len)
     return true;
 }
 
+/* Same for a bulk insert: single-piece blobs stay on one row. */
+static bool es_range_insert_bytes(const BrdEditInfo *ins_ei, uint32_t *out_len)
+{
+    if (ins_ei->delta_rows != 0 || ins_ei->delta_cols <= 0) return false;
+    *out_len = (uint32_t)ins_ei->delta_cols;
+    return true;
+}
+
 /* Same for a bulk insert: single-piece blobs stay on one row. Used by
  * the paste engine (T1.3). */
 
@@ -1252,8 +1332,15 @@ static bool es_type_cp(BrdEditState *st, uint32_t cp, uint64_t now_us,
     BrdDoc *doc = v->doc;
     if (!doc) return false;
 
-    if (v->sel_mode == BRD_SEL_BLOCK)
-        return false;   /* T1.3: axis insert / rectangle replace */
+    if (v->sel_mode == BRD_SEL_BLOCK) {
+        uint8_t cp_bytes[8];
+        int cp_len = brd_sesc_put_cp(cp_bytes, cp);
+        if (cp_len <= 0) cp_len = brd_sesc_put_cp(cp_bytes, 0xFFFDu);
+        return es_block_is_axis(st)
+            ? es_block_axis_insert(st, cp_bytes, (uint32_t)cp_len,
+                                   now_us, vp)
+            : es_block_replace(st, cp_bytes, (uint32_t)cp_len, now_us, vp);
+    }
 
     drop_block(st);
 
@@ -1384,8 +1471,8 @@ static bool es_type_enter(BrdEditState *st, uint64_t now_us,
     BrdView *v = &st->view;
     BrdDoc *doc = v->doc;
     if (!doc) return false;
-    if (v->sel_mode == BRD_SEL_BLOCK)
-        return false;   /* T1.3: axis enter (E6/Т14) */
+    if (es_block_is_axis(st))
+        return es_block_axis_enter(st, now_us, vp);
     drop_block(st);
 
     int row = v->caret_row, col = v->caret_col;
@@ -1798,7 +1885,7 @@ static bool es_handle_tab(BrdEditState *st, bool shift, uint64_t now_us,
 {
     BrdView *v = &st->view;
     if (v->sel_mode == BRD_SEL_BLOCK && v->has_selection)
-        return false;   /* T1.3: block tab (indent zone / replace) */
+        return es_block_tab(st, shift, now_us, vp);
     if (shift)
         return es_indent_lines(st, true, now_us, vp);
     if (v->has_selection && v->sel_mode == BRD_SEL_STREAM
@@ -1807,6 +1894,12 @@ static bool es_handle_tab(BrdEditState *st, bool shift, uint64_t now_us,
     if (v->doc && brd_doc_indent_spaces(v->doc, v->caret_row))
         return es_tab_insert_spaces(st, now_us, vp);
     return es_type_cp(st, 0x09, now_us, vp);
+}
+
+bool brd_edit_tab(BrdEditState *st, bool shift, uint64_t now_us,
+                  const BrdEditViewport *vp)
+{
+    return es_handle_tab(st, shift, now_us, vp);
 }
 
 /* ── backspace / delete ─────────────────────────────────────────────── */
@@ -2225,8 +2318,13 @@ bool brd_edit_cmd(BrdEditState *st, BrdEditCmd cmd, uint64_t now_us,
     switch (cmd) {
     case BRD_EDIT_CMD_DELETE_BACK:
     case BRD_EDIT_CMD_DELETE_FWD:
-        if (v->sel_mode == BRD_SEL_BLOCK)
-            return false;   /* T1.3: axis delete / rectangle delete */
+        if (v->sel_mode == BRD_SEL_BLOCK) {
+            if (es_block_is_axis(st))
+                return cmd == BRD_EDIT_CMD_DELETE_BACK
+                    ? es_block_axis_backspace(st, now_us, vp)
+                    : es_block_axis_delete(st, now_us, vp);
+            return es_block_delete(st, now_us, vp);
+        }
         return cmd == BRD_EDIT_CMD_DELETE_BACK
             ? es_backspace(st, now_us, vp)
             : es_delete_fwd(st, now_us, vp);
@@ -2322,6 +2420,2097 @@ void brd_edit_apply_foreign(BrdEditState *st, const BrdEditNote *note,
     clamp_scroll(st, vp);
 }
 
+/* ── block selection (T1.3) ─────────────────────────────────────────── */
+
+/* BLOCK (cell-rectangle) geometry and edits. A rectangle is only cells in
+ * BrdView.blk_*; byte spans are derived per row on demand, so tabs and
+ * wide clusters keep the E4 rules: tabs are split into spaces at the
+ * rectangle edge and a partially selected wide glyph is excluded whole. */
+
+typedef struct {
+    uint8_t *p;
+    size_t   len, cap;
+} EsByteBuf;
+
+static bool es_bb_reserve(EsByteBuf *b, size_t extra)
+{
+    if (b->len + extra <= b->cap) return true;
+    size_t cap = b->cap ? b->cap : 64;
+    while (cap < b->len + extra) cap *= 2;
+    uint8_t *p = (uint8_t *)realloc(b->p, cap);
+    if (!p) {
+        brd_oom_report("malloc", "brd_block.buf", cap, NULL);
+        return false;
+    }
+    b->p = p;
+    b->cap = cap;
+    return true;
+}
+
+static bool es_bb_add(EsByteBuf *b, const uint8_t *p, size_t n)
+{
+    if (n == 0) return true;
+    if (!es_bb_reserve(b, n)) return false;
+    memcpy(b->p + b->len, p, n);
+    b->len += n;
+    return true;
+}
+
+static bool es_bb_spaces(EsByteBuf *b, size_t n)
+{
+    if (n == 0) return true;
+    if (!es_bb_reserve(b, n)) return false;
+    memset(b->p + b->len, ' ', n);
+    b->len += n;
+    return true;
+}
+
+static bool es_bb_eol(EsByteBuf *b, BrdEol eol)
+{
+    static const uint8_t crlf[2] = { 0x0D, 0x0A };
+    if (eol == BRD_EOL_CRLF || eol == BRD_EOL_NONE)
+        return es_bb_add(b, crlf, 2);
+    return es_bb_add(b,
+                     (const uint8_t *)(eol == BRD_EOL_CR ? "\r" : "\n"), 1);
+}
+
+typedef struct {
+    int32_t  row;
+    uint32_t col, old_len, new_len;
+    size_t   new_off;
+} EsPendingSpan;
+
+typedef struct {
+    EsPendingSpan *v;
+    int            count, cap;
+    uint8_t       *arena;
+    size_t         arena_len, arena_cap;
+} EsSpanSet;
+
+static void es_span_set_free(EsSpanSet *s)
+{
+    free(s->v);
+    free(s->arena);
+    memset(s, 0, sizeof *s);
+}
+
+static bool es_span_set_add(EsSpanSet *s, int row, uint32_t col,
+                            uint32_t old_len, const uint8_t *new_bytes,
+                            uint32_t new_len)
+{
+    if (new_len) {
+        if (s->arena_len + new_len > s->arena_cap) {
+            size_t cap = s->arena_cap ? s->arena_cap : 256;
+            while (cap < s->arena_len + new_len) cap *= 2;
+            uint8_t *p = (uint8_t *)realloc(s->arena, cap);
+            if (!p) {
+                brd_oom_report("malloc", "brd_block.spans", cap, NULL);
+                return false;
+            }
+            s->arena = p;
+            s->arena_cap = cap;
+        }
+        memcpy(s->arena + s->arena_len, new_bytes, new_len);
+    }
+    if (s->count == s->cap) {
+        int cap = s->cap ? s->cap * 2 : 8;
+        EsPendingSpan *v = (EsPendingSpan *)realloc(
+            s->v, (size_t)cap * sizeof *v);
+        if (!v) {
+            brd_oom_report("malloc", "brd_block.spans",
+                           (size_t)cap * sizeof *v, NULL);
+            return false;
+        }
+        s->v = v;
+        s->cap = cap;
+    }
+    EsPendingSpan *ps = &s->v[s->count++];
+    ps->row = row;
+    ps->col = col;
+    ps->old_len = old_len;
+    ps->new_len = new_len;
+    ps->new_off = s->arena_len;
+    s->arena_len += new_len;
+    return true;
+}
+
+static bool es_row_cells(BrdDoc *doc, int row, uint32_t *out)
+{
+    return brd_grid_line_cells_bounded(doc, row, BRD_GRID_MARK_CELLS, out);
+}
+
+/* Window of clusters covering the rectangle part of the row. False when
+ * the row ends before c0 or the map cannot be built. */
+static bool es_row_clusters_open(BrdDoc *doc, int row, uint32_t c0,
+                                 uint32_t c1, bool cells_known,
+                                 uint32_t cells, BrdDeriv **out_d,
+                                 uint32_t *out_i)
+{
+    if (cells_known && c0 >= cells) return false;
+    uint32_t end = c1;
+    if (cells_known && end > cells) end = cells;
+    uint32_t span = end > c0 ? end - c0 : 1;
+    BrdDeriv *d = brd_grid_ensure_map(doc, row, c0, span);
+    if (!d || d->count == 0) return false;
+    uint32_t i = 0;
+    while (i < d->count
+           && (uint64_t)d->clusters[i].first_cell
+              + d->clusters[i].cells <= c0)
+        i++;
+    if (i >= d->count) return false;
+    *out_d = d;
+    *out_i = i;
+    return true;
+}
+
+static bool es_row_in_range(BrdDoc *doc, int row, uint32_t c0, uint32_t c1,
+                            bool cells_known, uint32_t cells)
+{
+    if (cells_known && c0 >= cells) return false;
+    BrdDeriv *d = NULL;
+    uint32_t i = 0;
+    if (!es_row_clusters_open(doc, row, c0, c1, cells_known, cells, &d, &i))
+        return false;
+    for (; i < d->count; i++) {
+        const BrdCmapEntry *cl = &d->clusters[i];
+        uint32_t cl_end = cl->first_cell + cl->cells;
+        if (cl->first_cell >= c1) break;
+        if (cells_known && cl->first_cell >= cells) break;
+        uint32_t cs = cl->first_cell > c0 ? cl->first_cell : c0;
+        uint32_t ce = cl_end < c1 ? cl_end : c1;
+        if (cells_known && ce > cells) ce = cells;
+        if (ce <= cs) continue;
+        if (cl->kind == BRD_CLUSTER_TAB) continue;
+        BrdLineBytes lb = brd_doc_line_bytes(doc, row);
+        for (uint32_t b = cl->byte_off; b < cl->byte_off + cl->byte_len; b++)
+            if (lb.ptr[b] != ' ') return false;
+    }
+    return true;
+}
+
+/* True when cells [0, c1) of the row are leading spaces/tabs (virtual
+ * cells past EOL count as whitespace). */
+static bool es_row_leading_ws_until(BrdDoc *doc, int row, uint32_t c1)
+{
+    uint32_t cells = 0;
+    bool known = es_row_cells(doc, row, &cells);
+    uint32_t end = c1;
+    if (known && end > cells) end = cells;
+    if (end == 0) return true;
+
+    BrdDeriv *d = NULL;
+    uint32_t i = 0;
+    if (!es_row_clusters_open(doc, row, 0, end, known, cells, &d, &i))
+        return false;
+    BrdLineBytes lb = brd_doc_line_bytes(doc, row);
+    for (; i < d->count; i++) {
+        const BrdCmapEntry *cl = &d->clusters[i];
+        uint32_t cl_end = cl->first_cell + cl->cells;
+        if (cl->first_cell >= end) break;
+        if (cl->kind == BRD_CLUSTER_TAB) continue;
+        if (cl_end > end) return false;
+        for (uint32_t b = cl->byte_off; b < cl->byte_off + cl->byte_len; b++)
+            if (lb.ptr[b] != ' ') return false;
+    }
+    return true;
+}
+
+static bool es_block_rows_in_indent_zone(BrdEditState *st)
+{
+    BrdView *v = &st->view;
+    BrdDoc *doc = v->doc;
+    uint32_t c1 = (uint32_t)v->blk_c1;
+    for (int r = v->blk_r0; r <= v->blk_r1; r++)
+        if (!es_row_leading_ws_until(doc, r, c1)) return false;
+    return true;
+}
+
+static bool es_axis_row_insert_span(BrdEditState *st, int row, uint32_t cell,
+                                    const uint8_t *payload,
+                                    uint32_t payload_len, EsSpanSet *set);
+static uint32_t es_paste_cells_from(uint32_t start_cell, const uint8_t *p,
+                                    uint32_t len, int tab_size);
+
+/* Build the byte span of one row for a delete/replace. The replacement
+ * keeps bytes outside the rectangle, splits an intersecting tab into
+ * spaces around the selected cells, and preserves a partially selected
+ * wide glyph. */
+static bool es_block_row_span(BrdEditState *st, int row, uint32_t c0,
+                              uint32_t c1, bool replace,
+                              const uint8_t *payload, uint32_t payload_len,
+                              EsSpanSet *set)
+{
+    BrdDoc *doc = st->view.doc;
+    uint32_t cells = 0;
+    bool known = es_row_cells(doc, row, &cells);
+    uint32_t line_len = brd_doc_line_len(doc, row);
+
+    if (replace && c0 == c1 && payload_len)
+        return es_axis_row_insert_span(st, row, c0, payload, payload_len,
+                                       set);
+
+    EsByteBuf nb = { 0 };
+    bool have_span = false, payload_done = false;
+    uint32_t span_start = 0, span_end = 0;
+    uint32_t last_cell_end = 0;
+
+    if (known && c0 >= cells) {
+        if (!replace || payload_len == 0) return true;
+        uint32_t pad = c0 - cells;
+        bool ok = es_bb_spaces(&nb, pad)
+               && es_bb_add(&nb, payload, payload_len)
+               && es_span_set_add(set, row, line_len, 0, nb.p,
+                                  (uint32_t)nb.len);
+        free(nb.p);
+        return ok;
+    }
+
+    BrdDeriv *d = NULL;
+    uint32_t i = 0;
+    if (!es_row_clusters_open(doc, row, c0, c1, known, cells, &d, &i)) {
+        /* A short row was handled above; this is an allocation/map
+         * failure, not a virtual tail. */
+        free(nb.p);
+        return false;
+    }
+
+    BrdLineBytes lb = brd_doc_line_bytes(doc, row);
+    for (; i < d->count; i++) {
+        const BrdCmapEntry *cl = &d->clusters[i];
+        uint32_t cl_start = cl->first_cell;
+        uint32_t cl_end   = cl_start + cl->cells;
+        if (cl_start >= c1) break;
+        if (known && cl_start >= cells) break;
+        uint32_t cs = cl_start > c0 ? cl_start : c0;
+        uint32_t ce = cl_end < c1 ? cl_end : c1;
+        if (known && ce > cells) ce = cells;
+        if (ce <= cs) break;
+        bool full = cs == cl_start && ce == cl_end;
+        bool tab  = cl->kind == BRD_CLUSTER_TAB;
+
+        if (!have_span) {
+            span_start = cl->byte_off;
+            have_span = true;
+        }
+        span_end = cl->byte_off + cl->byte_len;
+        last_cell_end = ce;
+
+        if (tab) {
+            if (!es_bb_spaces(&nb, cs - cl_start)) goto oom;
+            if (replace && !payload_done) {
+                if (!es_bb_add(&nb, payload, payload_len)) goto oom;
+                payload_done = true;
+            }
+            if (!es_bb_spaces(&nb, cl_end - ce)) goto oom;
+        } else if (cl->cells > 1 && !full) {
+            if (!es_bb_add(&nb, lb.ptr + cl->byte_off, cl->byte_len))
+                goto oom;
+        } else if (replace && !payload_done) {
+            if (!es_bb_add(&nb, payload, payload_len)) goto oom;
+            payload_done = true;
+        }
+    }
+
+    if (replace && !payload_done) {
+        bool past_eol = known ? c1 > cells
+                              : (have_span && span_end == lb.len
+                                 && c1 > last_cell_end);
+        if (past_eol) {
+            if (!es_bb_add(&nb, payload, payload_len)) goto oom;
+            payload_done = true;
+        }
+    }
+
+    if (!have_span) {
+        free(nb.p);
+        return true;
+    }
+    uint32_t old_len = span_end - span_start;
+    bool same = nb.len == old_len
+             && (old_len == 0
+                 || (nb.p && memcmp(nb.p, lb.ptr + span_start, old_len)
+                     == 0));
+    bool ok = same || es_span_set_add(set, row, span_start, old_len,
+                                      nb.p, (uint32_t)nb.len);
+    free(nb.p);
+    return ok;
+
+oom:
+    free(nb.p);
+    return false;
+}
+
+typedef struct {
+    bool        changed;
+    BrdEditInfo ei;
+} EsBlockEdit;
+
+static bool es_block_build_spans(BrdEditState *st, int r0, int r1,
+                                 uint32_t c0, uint32_t c1, bool replace,
+                                 const uint8_t *payload, uint32_t payload_len,
+                                 const uint8_t *const *row_payload,
+                                 const uint32_t *row_lens,
+                                 const bool *row_mask, EsSpanSet *set)
+{
+    for (int r = r0; r <= r1; r++) {
+        if (row_mask && !row_mask[r - r0]) continue;
+        const uint8_t *pl = row_payload ? row_payload[r - r0] : payload;
+        uint32_t pl_len = row_lens ? row_lens[r - r0] : payload_len;
+        if (!es_block_row_span(st, r, c0, c1, replace, pl, pl_len, set))
+            return false;
+    }
+    return true;
+}
+
+static bool es_span_set_apply(BrdEditState *st, EsSpanSet *set,
+                              EsBlockEdit *out)
+{
+    memset(out, 0, sizeof *out);
+    if (set->count == 0) {
+        es_span_set_free(set);
+        return true;
+    }
+
+    BrdReplaceSpan *spans = (BrdReplaceSpan *)malloc(
+        (size_t)set->count * sizeof *spans);
+    if (!spans) {
+        brd_oom_report("malloc", "brd_block.spans.out",
+                       (size_t)set->count * sizeof *spans, NULL);
+        es_span_set_free(set);
+        return false;
+    }
+    for (int i = 0; i < set->count; i++) {
+        EsPendingSpan *ps = &set->v[i];
+        spans[i] = (BrdReplaceSpan){
+            .row = ps->row,
+            .col = ps->col,
+            .old_len = ps->old_len,
+            .new_bytes = ps->new_len ? set->arena + ps->new_off : NULL,
+            .new_len = ps->new_len,
+        };
+    }
+
+    BrdView *v = &st->view;
+    BrdOpSelSnap pre = sel_snap_of(st);
+    brd_doc_begin_group_pre(v->doc, &pre);
+    bool ok = brd_doc_replace_spans(v->doc, spans, set->count,
+                                    v->caret_row, v->caret_col, &out->ei);
+    brd_doc_end_group(v->doc);
+    free(spans);
+    es_span_set_free(set);
+    if (!ok) return false;
+    out->changed = true;
+    return true;
+}
+
+static bool es_block_apply(BrdEditState *st, int r0, int r1,
+                           uint32_t c0, uint32_t c1, bool replace,
+                           const uint8_t *payload, uint32_t payload_len,
+                           const uint8_t *const *row_payload,
+                           const uint32_t *row_lens, const bool *row_mask,
+                           EsBlockEdit *out)
+{
+    EsSpanSet set = { 0 };
+    BrdDoc *doc = st->view.doc;
+    if (!doc) {
+        memset(out, 0, sizeof *out);
+        return false;
+    }
+    if (!es_block_build_spans(st, r0, r1, c0, c1, replace, payload,
+                              payload_len, row_payload, row_lens,
+                              row_mask, &set)) {
+        es_span_set_free(&set);
+        memset(out, 0, sizeof *out);
+        return false;
+    }
+    return es_span_set_apply(st, &set, out);
+}
+
+/* Cell -> byte column without a whole-line cells walk: the bounded scalar
+ * decides the past-EOL case, the cluster map resolves the boundary. */
+static int es_block_col_of_cell(BrdDoc *doc, int row, int32_t cell)
+{
+    if (cell <= 0) return 0;
+    uint32_t cells = 0;
+    if (brd_grid_line_cells_bounded(doc, row, BRD_GRID_MARK_CELLS, &cells)
+        && (uint32_t)cell >= cells)
+        return (int)brd_doc_line_len(doc, row);
+    BrdGridCluster cl;
+    if (!brd_grid_cluster_at_cell(doc, row, cell, &cl))
+        return (int)brd_doc_line_len(doc, row);
+    return 2u * ((uint32_t)cell - cl.first_cell) < cl.cells
+         ? (int)cl.byte_off
+         : (int)(cl.byte_off + cl.byte_len);
+}
+
+/* Insert payload at a zero-width axis cell on one row. A tab is split
+ * around the insertion point, a wide glyph is never cut (the insertion
+ * snaps to its nearest byte edge), and cells past EOL are padded. */
+static bool es_axis_row_insert_span(BrdEditState *st, int row, uint32_t cell,
+                                    const uint8_t *payload,
+                                    uint32_t payload_len, EsSpanSet *set)
+{
+    BrdDoc *doc = st->view.doc;
+    uint32_t cells = 0;
+    bool known = es_row_cells(doc, row, &cells);
+    uint32_t line_len = brd_doc_line_len(doc, row);
+
+    if (known && cell >= cells) {
+        EsByteBuf nb = { 0 };
+        bool ok = es_bb_spaces(&nb, cell - cells)
+               && es_bb_add(&nb, payload, payload_len)
+               && es_span_set_add(set, row, line_len, 0,
+                                  nb.p, (uint32_t)nb.len);
+        free(nb.p);
+        return ok;
+    }
+
+    BrdGridCluster cl;
+    if (brd_grid_cluster_at_cell(doc, row, (int32_t)cell, &cl)) {
+        uint32_t first = cl.first_cell;
+        uint32_t end   = first + cl.cells;
+        if (cl.kind == BRD_CLUSTER_TAB && cell > first && cell < end) {
+            EsByteBuf nb = { 0 };
+            bool ok = es_bb_spaces(&nb, cell - first)
+                   && es_bb_add(&nb, payload, payload_len)
+                   && es_bb_spaces(&nb, end - cell)
+                   && es_span_set_add(set, row, cl.byte_off, cl.byte_len,
+                                      nb.p, (uint32_t)nb.len);
+            free(nb.p);
+            return ok;
+        }
+        uint32_t col;
+        if (cell <= first)
+            col = cl.byte_off;
+        else if (cell >= end)
+            col = cl.byte_off + cl.byte_len;
+        else
+            col = 2u * (cell - first) < cl.cells
+                ? cl.byte_off : cl.byte_off + cl.byte_len;
+        return es_span_set_add(set, row, col, 0, payload, payload_len);
+    }
+
+    uint32_t col = brd_grid_col_of_cell(doc, row, (int32_t)cell);
+    if (col == UINT32_MAX) col = line_len;
+    return es_span_set_add(set, row, col, 0, payload, payload_len);
+}
+
+static void es_block_finish(BrdEditState *st, int row, int32_t cell,
+                            uint64_t now_us, const BrdEditViewport *vp)
+{
+    BrdView *v = &st->view;
+    brd_view_clear_selection(v);
+    v->caret_cell = -1;
+    v->caret_voff = 0;
+    if (!wrap_on(st) && v->vspace) {
+        brd_edit_set_caret_cell(st, row, cell, -1, true);
+    } else {
+        brd_edit_set_caret(st, row,
+                           es_block_col_of_cell(v->doc, row, cell), true);
+    }
+    brd_edit_finish_caret(st, vp, now_us);
+}
+
+static void es_block_commit(BrdEditState *st, const EsBlockEdit *be,
+                            int row, int32_t cell, uint64_t now_us,
+                            const BrdEditViewport *vp)
+{
+    es_block_finish(st, row, cell, now_us, vp);
+    if (be->changed) {
+        BrdOpSelSnap post = sel_snap_of(st);
+        brd_doc_group_post_sel(st->view.doc, &post);
+        notify_doc_changed(st, &be->ei);
+    }
+}
+
+static bool es_block_is_axis(const BrdEditState *st)
+{
+    const BrdView *v = &st->view;
+    return v->doc && v->sel_mode == BRD_SEL_BLOCK && v->has_selection
+        && v->blk_c0 == v->blk_c1 && v->blk_r0 < v->blk_r1;
+}
+
+/* Keep the zero-width rectangle as the caret axis after an edit. */
+static void es_axis_commit(BrdEditState *st, int32_t cell, int active_row,
+                           const EsBlockEdit *be, uint64_t now_us,
+                           const BrdEditViewport *vp)
+{
+    BrdView *v = &st->view;
+    if (cell < 0) cell = 0;
+    v->blk_c0 = v->blk_c1 = cell;
+    st->banchor_cell = cell;
+    v->sel_mode = BRD_SEL_BLOCK;
+    v->has_selection = true;
+    es_block_set_active(st, active_row, cell);
+    if (be && be->changed) {
+        BrdOpSelSnap post = sel_snap_of(st);
+        brd_doc_group_post_sel(v->doc, &post);
+        notify_doc_changed(st, &be->ei);
+    }
+    brd_edit_finish_caret(st, vp, now_us);
+}
+
+static void es_axis_map_point(BrdEditState *st, const BrdEditInfo *chain,
+                              int32_t *row, int32_t *col)
+{
+    for (const BrdEditInfo *e = chain; e; e = e->next)
+        brd_view_apply_edit_point(&st->view, e, row, col);
+}
+
+/* A structural edit (join/split/full paste) cannot stay a contiguous
+ * rectangle: keep the text edits and collapse the axis to one caret. */
+static void es_axis_collapse(BrdEditState *st, const BrdEditInfo *chain,
+                             int32_t row, int32_t col, uint64_t now_us,
+                             const BrdEditViewport *vp)
+{
+    BrdView *v = &st->view;
+    drop_block(st);
+    brd_edit_set_caret(st, row, col, true);
+    if (chain) {
+        BrdOpSelSnap post = sel_snap_of(st);
+        brd_doc_group_post_sel(v->doc, &post);
+        notify_doc_changed(st, chain);
+    }
+    brd_edit_finish_caret(st, vp, now_us);
+}
+
+/* One-cell delete for the axis at `cell`: tab loses one cell and becomes
+ * spaces, a wide cluster disappears whole. Past EOL is a no-op. */
+static bool es_axis_delete_row_span(BrdEditState *st, int row, uint32_t cell,
+                                    bool left, EsSpanSet *set)
+{
+    BrdDoc *doc = st->view.doc;
+    if (left && cell == 0) return true;
+    uint32_t target = left ? cell - 1 : cell;
+    uint32_t cells = 0;
+    if (es_row_cells(doc, row, &cells) && target >= cells) return true;
+    BrdGridCluster cl;
+    if (!brd_grid_cluster_at_cell(doc, row, (int32_t)target, &cl))
+        return true;
+    if (cl.kind == BRD_CLUSTER_TAB && cl.cells > 1) {
+        EsByteBuf nb = { 0 };
+        bool ok = es_bb_spaces(&nb, cl.cells - 1)
+               && es_span_set_add(set, row, cl.byte_off, cl.byte_len,
+                                  nb.p, (uint32_t)nb.len);
+        free(nb.p);
+        return ok;
+    }
+    return es_span_set_add(set, row, cl.byte_off, cl.byte_len, NULL, 0);
+}
+
+static bool es_axis_apply_row_delete(BrdEditState *st, int row,
+                                     uint32_t cell, bool left,
+                                     BrdEditInfo *out, bool *changed)
+{
+    EsSpanSet set = { 0 };
+    *changed = false;
+    if (!es_axis_delete_row_span(st, row, cell, left, &set)) {
+        es_span_set_free(&set);
+        return false;
+    }
+    if (set.count == 0) {
+        es_span_set_free(&set);
+        return true;
+    }
+    EsPendingSpan *ps = &set.v[0];
+    BrdReplaceSpan sp = {
+        .row = ps->row,
+        .col = ps->col,
+        .old_len = ps->old_len,
+        .new_bytes = ps->new_len ? set.arena + ps->new_off : NULL,
+        .new_len = ps->new_len,
+    };
+    BrdView *v = &st->view;
+    bool ok = brd_doc_replace_spans(v->doc, &sp, 1,
+                                    v->caret_row, v->caret_col, out);
+    es_span_set_free(&set);
+    if (ok) *changed = true;
+    return ok;
+}
+
+static bool es_block_axis_insert(BrdEditState *st, const uint8_t *payload,
+                                 uint32_t len, uint64_t now_us,
+                                 const BrdEditViewport *vp)
+{
+    if (!es_block_is_axis(st) || !payload || !len) return false;
+    BrdView *v = &st->view;
+    int32_t cell = v->blk_c0;
+    int active = v->caret_row;
+    uint32_t out_cell = es_paste_cells_from((uint32_t)cell, payload, len,
+                                            v->doc->tab_size);
+    EsBlockEdit be;
+    if (!es_block_apply(st, v->blk_r0, v->blk_r1, (uint32_t)cell,
+                        (uint32_t)cell, true, payload, len,
+                        NULL, NULL, NULL, &be))
+        return false;
+    if (!be.changed) return true;
+    es_axis_commit(st, (int32_t)out_cell, active, &be, now_us, vp);
+    return true;
+}
+
+static bool es_axis_backspace_join(BrdEditState *st, uint64_t now_us,
+                                   const BrdEditViewport *vp)
+{
+    BrdView *v = &st->view;
+    BrdDoc *doc = v->doc;
+    int r0 = v->blk_r0, r1 = v->blk_r1;
+    int active = v->caret_row;
+    int32_t mrow = active, mcol = v->caret_col;
+
+    BrdOpSelSnap pre = sel_snap_of(st);
+    brd_doc_begin_group_pre(doc, &pre);
+    int n = r1 - r0 + 1;
+    BrdEditInfo *steps = (BrdEditInfo *)calloc((size_t)n, sizeof *steps);
+    if (!steps) {
+        brd_oom_report("malloc", "brd_block.axis.join",
+                       (size_t)n * sizeof *steps, NULL);
+        brd_doc_end_group(doc);
+        return false;
+    }
+    int count = 0;
+    for (int r = r1; r >= r0; r--) {
+        if (r == 0) continue;
+        BrdEditInfo ei;
+        int nr = r, nc = 0;
+        if (brd_doc_backspace(doc, r, 0, 1, &ei, &nr, &nc))
+            steps[count++] = ei;
+    }
+    brd_doc_end_group(doc);
+
+    if (!count) {
+        free(steps);
+        return true;
+    }
+    for (int i = 0; i + 1 < count; i++)
+        steps[i].next = &steps[i + 1];
+    es_axis_map_point(st, &steps[0], &mrow, &mcol);
+    es_axis_collapse(st, &steps[0], mrow, mcol, now_us, vp);
+    free(steps);
+    return true;
+}
+
+static bool es_block_axis_backspace(BrdEditState *st, uint64_t now_us,
+                                    const BrdEditViewport *vp)
+{
+    if (!es_block_is_axis(st)) return false;
+    BrdView *v = &st->view;
+    int32_t cell = v->blk_c0;
+    int active = v->caret_row;
+    if (cell <= 0) return es_axis_backspace_join(st, now_us, vp);
+
+    EsSpanSet set = { 0 };
+    for (int r = v->blk_r0; r <= v->blk_r1; r++) {
+        if (!es_axis_delete_row_span(st, r, (uint32_t)cell, true, &set)) {
+            es_span_set_free(&set);
+            return false;
+        }
+    }
+    EsBlockEdit be;
+    if (!es_span_set_apply(st, &set, &be)) return false;
+    es_axis_commit(st, cell - 1, active, &be, now_us, vp);
+    return true;
+}
+
+static bool es_block_axis_delete(BrdEditState *st, uint64_t now_us,
+                                 const BrdEditViewport *vp)
+{
+    if (!es_block_is_axis(st)) return false;
+    BrdView *v = &st->view;
+    BrdDoc *doc = v->doc;
+    int r0 = v->blk_r0, r1 = v->blk_r1;
+    uint32_t cell = (uint32_t)v->blk_c0;
+    int active = v->caret_row;
+
+    bool structural = false;
+    for (int r = r0; r <= r1; r++)
+        if (cell >= brd_grid_line_cells(doc, r)) {
+            structural = true;
+            break;
+        }
+
+    if (!structural) {
+        EsSpanSet set = { 0 };
+        for (int r = r0; r <= r1; r++) {
+            if (!es_axis_delete_row_span(st, r, cell, false, &set)) {
+                es_span_set_free(&set);
+                return false;
+            }
+        }
+        EsBlockEdit be;
+        if (!es_span_set_apply(st, &set, &be)) return false;
+        es_axis_commit(st, (int32_t)cell, active, &be, now_us, vp);
+        return true;
+    }
+
+    int32_t mrow = active, mcol = v->caret_col;
+    BrdOpSelSnap pre = sel_snap_of(st);
+    brd_doc_begin_group_pre(doc, &pre);
+    int n = r1 - r0 + 1;
+    BrdEditInfo *steps = (BrdEditInfo *)calloc((size_t)n, sizeof *steps);
+    if (!steps) {
+        brd_oom_report("malloc", "brd_block.axis.delete",
+                       (size_t)n * sizeof *steps, NULL);
+        brd_doc_end_group(doc);
+        return false;
+    }
+    int count = 0;
+    bool failed = false;
+    for (int r = r1; r >= r0 && !failed; r--) {
+        uint32_t cells = brd_grid_line_cells(doc, r);
+        if (cell < cells) {
+            BrdEditInfo ei;
+            bool changed = false;
+            if (!es_axis_apply_row_delete(st, r, cell, false, &ei,
+                                          &changed)) {
+                failed = true;
+                break;
+            }
+            if (changed) steps[count++] = ei;
+        } else {
+            BrdEditInfo ei;
+            if (brd_doc_delete_fwd(doc, r,
+                                   (int)brd_doc_line_len(doc, r), 1, &ei))
+                steps[count++] = ei;
+        }
+    }
+    brd_doc_end_group(doc);
+    if (failed && !count) {
+        free(steps);
+        return false;
+    }
+    if (!count) {
+        free(steps);
+        return true;
+    }
+    for (int i = 0; i + 1 < count; i++)
+        steps[i].next = &steps[i + 1];
+    es_axis_map_point(st, &steps[0], &mrow, &mcol);
+    es_axis_collapse(st, &steps[0], mrow, mcol, now_us, vp);
+    free(steps);
+    return true;
+}
+
+/* Split a tab at the zero-width axis cell before a multi-line insert, so
+ * the block paste keeps the same cell geometry as row-wise insertion. */
+static bool es_axis_split_tab_at(BrdEditState *st, int row, uint32_t cell,
+                                 BrdEditInfo *out, bool *changed,
+                                 uint32_t *byte_col)
+{
+    BrdDoc *doc = st->view.doc;
+    *changed = false;
+    BrdGridCluster cl;
+    if (!brd_grid_cluster_at_cell(doc, row, (int32_t)cell, &cl)
+        || cl.kind != BRD_CLUSTER_TAB
+        || cell <= cl.first_cell
+        || cell >= cl.first_cell + cl.cells) {
+        uint32_t col = brd_grid_col_of_cell(doc, row, (int32_t)cell);
+        *byte_col = col == UINT32_MAX ? brd_doc_line_len(doc, row) : col;
+        return true;
+    }
+    uint8_t *sp = (uint8_t *)malloc(cl.cells ? cl.cells : 1);
+    if (!sp) {
+        brd_oom_report("malloc", "brd_block.axis.tab", cl.cells, NULL);
+        return false;
+    }
+    memset(sp, ' ', cl.cells);
+    EsSpanSet set = { 0 };
+    bool ok = es_span_set_add(&set, row, cl.byte_off, cl.byte_len,
+                              sp, cl.cells);
+    free(sp);
+    if (!ok) {
+        es_span_set_free(&set);
+        return false;
+    }
+    EsPendingSpan *ps = &set.v[0];
+    BrdReplaceSpan ssp = {
+        .row = ps->row,
+        .col = ps->col,
+        .old_len = ps->old_len,
+        .new_bytes = ps->new_len ? set.arena + ps->new_off : NULL,
+        .new_len = ps->new_len,
+    };
+    BrdView *v = &st->view;
+    ok = brd_doc_replace_spans(doc, &ssp, 1,
+                               v->caret_row, v->caret_col, out);
+    es_span_set_free(&set);
+    if (!ok) return false;
+    *byte_col = cl.byte_off + (cell - cl.first_cell);
+    *changed = true;
+    return true;
+}
+
+static bool es_block_axis_enter(BrdEditState *st, uint64_t now_us,
+                                const BrdEditViewport *vp)
+{
+    if (!es_block_is_axis(st)) return false;
+    BrdView *v = &st->view;
+    BrdDoc *doc = v->doc;
+    int r0 = v->blk_r0, r1 = v->blk_r1;
+    uint32_t cell = (uint32_t)v->blk_c0;
+    int active = v->caret_row;
+    int32_t mrow = active, mcol = v->caret_col;
+
+    BrdOpSelSnap pre = sel_snap_of(st);
+    brd_doc_begin_group_pre(doc, &pre);
+    int cap = 2 * (r1 - r0 + 1);
+    BrdEditInfo *steps = (BrdEditInfo *)calloc((size_t)cap, sizeof *steps);
+    if (!steps) {
+        brd_oom_report("malloc", "brd_block.axis.enter",
+                       (size_t)cap * sizeof *steps, NULL);
+        brd_doc_end_group(doc);
+        return false;
+    }
+    int count = 0;
+    bool failed = false;
+    for (int r = r1; r >= r0 && !failed; r--) {
+        uint32_t col;
+        BrdEditInfo split_ei;
+        bool split = false;
+        if (!es_axis_split_tab_at(st, r, cell, &split_ei, &split, &col)) {
+            failed = true;
+            break;
+        }
+        if (split) steps[count++] = split_ei;
+        BrdEditInfo ei;
+        int nr = r, nc = (int)col;
+        if (!brd_doc_enter(doc, r, (int)col, &ei, &nr, &nc)) {
+            failed = true;
+            break;
+        }
+        steps[count++] = ei;
+    }
+    brd_doc_end_group(doc);
+    if (failed && !count) {
+        free(steps);
+        return false;
+    }
+    for (int i = 0; i + 1 < count; i++)
+        steps[i].next = &steps[i + 1];
+    es_axis_map_point(st, &steps[0], &mrow, &mcol);
+    es_axis_collapse(st, &steps[0], mrow, mcol, now_us, vp);
+    free(steps);
+    return true;
+}
+
+static bool es_block_collapse_to_cell(BrdEditState *st, int32_t cell,
+                                      uint64_t now_us,
+                                      const BrdEditViewport *vp)
+{
+    BrdView *v = &st->view;
+    if (v->sel_mode != BRD_SEL_BLOCK || !v->has_selection
+        || v->blk_r0 >= v->blk_r1)
+        return false;
+    if (cell < 0) cell = 0;
+    v->blk_c0 = v->blk_c1 = cell;
+    st->banchor_cell = cell;
+    v->sel_mode = BRD_SEL_BLOCK;
+    v->has_selection = true;
+    es_block_set_active(st, v->caret_row, cell);
+    brd_edit_finish_caret(st, vp, now_us);
+    return true;
+}
+
+/* Block copy text: per row, walk clusters — a full tab stays a tab, a tab
+ * or wide glyph cut by the rectangle turns into spaces; short rows pad
+ * only with vspace. Rows join with clip_eol (win CRLF / mac LF). */
+static bool es_block_copy_text(BrdEditState *st, uint8_t **out,
+                               uint32_t *out_len)
+{
+    *out = NULL;
+    *out_len = 0;
+    BrdView *v = &st->view;
+    BrdDoc *doc = v->doc;
+    if (!doc || v->sel_mode != BRD_SEL_BLOCK || !v->has_selection)
+        return false;
+    int r0 = v->blk_r0, r1 = v->blk_r1;
+    uint32_t c0 = (uint32_t)v->blk_c0, c1 = (uint32_t)v->blk_c1;
+    if (r0 < 0) r0 = 0;
+    if (r1 >= doc->line_count) r1 = doc->line_count - 1;
+    if (r0 > r1 || c1 <= c0) return false;
+
+    EsByteBuf b = { 0 };
+    for (int r = r0; r <= r1; r++) {
+        uint32_t cells = 0;
+        bool known = es_row_cells(doc, r, &cells);
+        uint32_t pos = c0;
+        if (!known || pos < cells) {
+            BrdDeriv *d = NULL;
+            uint32_t i = 0;
+            if (!es_row_clusters_open(doc, r, c0, c1, known, cells,
+                                      &d, &i)) {
+                free(b.p);
+                return false;
+            }
+            BrdLineBytes lb = brd_doc_line_bytes(doc, r);
+            for (; i < d->count; i++) {
+                const BrdCmapEntry *cl = &d->clusters[i];
+                uint32_t cl_start = cl->first_cell;
+                uint32_t cl_end = cl_start + cl->cells;
+                if (cl_start >= c1) break;
+                if (known && cl_start >= cells) break;
+                uint32_t cs = cl_start > pos ? cl_start : pos;
+                uint32_t ce = cl_end < c1 ? cl_end : c1;
+                if (known && ce > cells) ce = cells;
+                if (ce <= cs) break;
+                bool full = cs == cl_start && ce == cl_end;
+                bool spaces = !full
+                           && (cl->kind == BRD_CLUSTER_TAB || cl->cells > 1);
+                if (spaces) {
+                    if (!es_bb_spaces(&b, ce - cs)) goto oom;
+                } else if (!es_bb_add(&b, lb.ptr + cl->byte_off,
+                                      cl->byte_len)) {
+                    goto oom;
+                }
+                pos = ce;
+                if (ce >= c1) break;
+            }
+        }
+        if (pos < c1 && st->view.vspace && !es_bb_spaces(&b, c1 - pos))
+            goto oom;
+        if (r < r1 && !es_bb_eol(&b, st->clip_eol)) goto oom;
+    }
+    if (b.len > UINT32_MAX) {
+        free(b.p);
+        return false;
+    }
+    *out = b.p;
+    *out_len = (uint32_t)b.len;
+    return true;
+
+oom:
+    free(b.p);
+    return false;
+}
+
+static bool es_block_delete(BrdEditState *st, uint64_t now_us,
+                            const BrdEditViewport *vp)
+{
+    BrdView *v = &st->view;
+    if (v->sel_mode != BRD_SEL_BLOCK || !v->has_selection) return false;
+    int r0 = v->blk_r0, r1 = v->blk_r1;
+    uint32_t c0 = (uint32_t)v->blk_c0, c1 = (uint32_t)v->blk_c1;
+    EsBlockEdit be;
+    if (!es_block_apply(st, r0, r1, c0, c1, false, NULL, 0,
+                        NULL, NULL, NULL, &be))
+        return false;
+    es_block_commit(st, &be, r0, (int32_t)c0, now_us, vp);
+    return true;
+}
+
+static bool es_block_replace(BrdEditState *st, const uint8_t *payload,
+                             uint32_t len, uint64_t now_us,
+                             const BrdEditViewport *vp)
+{
+    BrdView *v = &st->view;
+    if (v->sel_mode != BRD_SEL_BLOCK || !v->has_selection) return false;
+    if (!payload && len) return false;
+    int r0 = v->blk_r0, r1 = v->blk_r1;
+    uint32_t c0 = (uint32_t)v->blk_c0, c1 = (uint32_t)v->blk_c1;
+    EsBlockEdit be;
+    if (!es_block_apply(st, r0, r1, c0, c1, true, payload, len,
+                        NULL, NULL, NULL, &be))
+        return false;
+    es_block_commit(st, &be, r0, (int32_t)c0, now_us, vp);
+    return true;
+}
+
+/* Indent/outdent the block rows in the leading-whitespace zone, keeping
+ * the rectangle selected and shifting it with the text. */
+static bool es_block_indent_zone(BrdEditState *st, bool outdent,
+                                 uint64_t now_us, const BrdEditViewport *vp)
+{
+    BrdView *v = &st->view;
+    BrdDoc *doc = v->doc;
+    int r0 = v->blk_r0, r1 = v->blk_r1;
+    int n = r1 - r0 + 1;
+    int8_t *deltas = (int8_t *)malloc((size_t)n);
+    if (!deltas) {
+        brd_oom_report("malloc", "brd_block.indent.deltas", (size_t)n, NULL);
+        return false;
+    }
+
+    int active_row = v->caret_row;
+    int32_t active_cell = v->caret_cell;
+    uint32_t cells_before = 0;
+    bool cells_known = es_row_cells(doc, active_row, &cells_before);
+
+    BrdOpSelSnap pre = sel_snap_of(st);
+    BrdEditInfo ei;
+    brd_doc_begin_group_pre(doc, &pre);
+    bool ok = brd_doc_indent_range(doc, r0, r1, outdent,
+                                   v->caret_row, v->caret_col, deltas, &ei);
+    brd_doc_end_group(doc);
+    if (!ok) {
+        free(deltas);
+        return false;
+    }
+
+    int32_t cell_delta = 0;
+    if (!outdent) {
+        uint32_t tab = doc->tab_size > 0 ? (uint32_t)doc->tab_size : 1u;
+        cell_delta = (int32_t)tab;
+    } else if (cells_known) {
+        uint32_t cells_after = 0;
+        if (es_row_cells(doc, active_row, &cells_after))
+            cell_delta = (int32_t)cells_after - (int32_t)cells_before;
+    }
+    free(deltas);
+
+    int32_t c0 = v->blk_c0 + cell_delta;
+    int32_t c1 = v->blk_c1 + cell_delta;
+    int32_t anchor = st->banchor_cell + cell_delta;
+    if (c0 < 0) c0 = 0;
+    if (c1 < c0) c1 = c0;
+    if (anchor < 0) anchor = 0;
+    active_cell += cell_delta;
+    if (active_cell < 0) active_cell = 0;
+
+    st->banchor_cell = anchor;
+    es_block_set_active(st, active_row, active_cell);
+    brd_view_set_block(v, st->banchor_row, st->banchor_cell,
+                       active_row, v->caret_cell);
+    if (v->sel_mode != BRD_SEL_BLOCK) {
+        /* the rectangle collapsed */
+        es_block_finish(st, active_row, active_cell, now_us, vp);
+    } else {
+        BrdOpSelSnap post = sel_snap_of(st);
+        brd_doc_group_post_sel(doc, &post);
+    }
+    notify_doc_changed(st, &ei);
+    brd_edit_finish_caret(st, vp, now_us);
+    return true;
+}
+
+/* Delete up to one indent step of whitespace immediately left of c0 on
+ * every row that has whitespace there; other rows stay untouched. */
+static bool es_block_outdent_left(BrdEditState *st, uint32_t c0, int r0,
+                                  int r1, uint64_t now_us,
+                                  const BrdEditViewport *vp)
+{
+    BrdView *v = &st->view;
+    BrdDoc *doc = v->doc;
+    uint32_t tab = doc->tab_size > 0 ? (uint32_t)doc->tab_size : 1u;
+    uint32_t step = c0 % tab;
+    if (step == 0) step = tab;
+    if (step > c0) step = c0;
+    if (step == 0) return false;
+    uint32_t target = c0 - step;
+
+    int n = r1 - r0 + 1;
+    bool *mask = (bool *)calloc((size_t)n, sizeof *mask);
+    if (!mask) {
+        brd_oom_report("malloc", "brd_block.outdent.mask", (size_t)n, NULL);
+        return false;
+    }
+    bool any = false;
+    for (int r = r0; r <= r1; r++) {
+        uint32_t cells = 0;
+        bool known = es_row_cells(doc, r, &cells);
+        if (es_row_in_range(doc, r, target, c0, known, cells)) {
+            mask[r - r0] = true;
+            any = true;
+        }
+    }
+    if (!any) {
+        free(mask);
+        return false;
+    }
+
+    EsBlockEdit be;
+    bool ok = es_block_apply(st, r0, r1, target, c0, false, NULL, 0,
+                             NULL, NULL, mask, &be);
+    free(mask);
+    if (!ok) return false;
+    if (!be.changed) return false;
+
+    int32_t c0n = (int32_t)c0 - (int32_t)step;
+    int32_t c1n = v->blk_c1 - (int32_t)step;
+    int32_t anchor = st->banchor_cell - (int32_t)step;
+    int32_t active = v->caret_cell - (int32_t)step;
+    if (c0n < 0) c0n = 0;
+    if (c1n < c0n) c1n = c0n;
+    if (anchor < 0) anchor = 0;
+    if (active < 0) active = 0;
+    st->banchor_cell = anchor;
+    es_block_set_active(st, v->caret_row, active);
+    brd_view_set_block(v, st->banchor_row, st->banchor_cell,
+                       v->caret_row, v->caret_cell);
+    if (v->sel_mode != BRD_SEL_BLOCK) {
+        es_block_finish(st, v->caret_row, active, now_us, vp);
+    } else {
+        BrdOpSelSnap post = sel_snap_of(st);
+        brd_doc_group_post_sel(doc, &post);
+    }
+    notify_doc_changed(st, &be.ei);
+    brd_edit_finish_caret(st, vp, now_us);
+    return true;
+}
+
+static bool es_block_tab(BrdEditState *st, bool outdent, uint64_t now_us,
+                         const BrdEditViewport *vp)
+{
+    BrdView *v = &st->view;
+    BrdDoc *doc = v->doc;
+    if (!doc || v->sel_mode != BRD_SEL_BLOCK || !v->has_selection)
+        return false;
+    if (wrap_on(st)) return false;
+
+    if (v->blk_c0 == 0 && es_block_rows_in_indent_zone(st))
+        return es_block_indent_zone(st, outdent, now_us, vp);
+    if (outdent) return es_block_outdent_left(st, (uint32_t)v->blk_c0,
+                                              v->blk_r0, v->blk_r1,
+                                              now_us, vp);
+
+    if (es_block_is_axis(st)) {
+        uint32_t tab = doc->tab_size > 0 ? (uint32_t)doc->tab_size : 1u;
+        uint8_t stack_spaces[32];
+        uint8_t *spaces = stack_spaces;
+        uint32_t n = 0;
+        if (brd_doc_indent_spaces(doc, v->blk_r0)) {
+            n = tab - (uint32_t)v->blk_c0 % tab;
+            if (n == 0) n = tab;
+            if (n > sizeof stack_spaces) {
+                spaces = (uint8_t *)malloc(n);
+                if (!spaces) {
+                    brd_oom_report("malloc", "brd_block.axis.tab", n, NULL);
+                    return false;
+                }
+            }
+            memset(spaces, ' ', n);
+            bool ok = es_block_axis_insert(st, spaces, n, now_us, vp);
+            if (spaces != stack_spaces) free(spaces);
+            return ok;
+        }
+        return es_block_axis_insert(st, (const uint8_t *)"\t", 1,
+                                    now_us, vp);
+    }
+
+    uint32_t tab = doc->tab_size > 0 ? (uint32_t)doc->tab_size : 1u;
+    uint8_t stack_spaces[32];
+    uint8_t *spaces = stack_spaces;
+    uint32_t n = 0;
+    if (brd_doc_indent_spaces(doc, v->blk_r0)) {
+        n = tab - (uint32_t)v->blk_c0 % tab;
+        if (n == 0) n = tab;
+        if (n > sizeof stack_spaces) {
+            spaces = (uint8_t *)malloc(n);
+            if (!spaces) {
+                brd_oom_report("malloc", "brd_block.tab.spaces", n, NULL);
+                return false;
+            }
+        }
+        memset(spaces, ' ', n);
+        bool ok = es_block_replace(st, spaces, n, now_us, vp);
+        if (spaces != stack_spaces) free(spaces);
+        return ok;
+    }
+    return es_block_replace(st, (const uint8_t *)"\t", 1, now_us, vp);
+}
+
+/* Cells taken by `len` payload bytes starting at `start_cell` (tab stops
+ * are relative to the insertion column). */
+static uint32_t es_paste_cells_from(uint32_t start_cell, const uint8_t *p,
+                                    uint32_t len, int tab_size)
+{
+    if (tab_size < 1) tab_size = 1;
+    uint32_t cell = start_cell;
+    uint32_t off = 0;
+    while (off < len) {
+        uint32_t cp = brd_sesc_cp_at(p + off, len - off);
+        uint32_t n  = brd_sesc_seq_len(p + off, len - off);
+        if (!n) n = 1;
+        off += n;
+        if (cp == '\t')
+            cell += (uint32_t)tab_size - cell % (uint32_t)tab_size;
+        else
+            cell += brd_eaw_cells(cp);
+    }
+    return cell;
+}
+
+/* brd_doc_insert_block blob for nrows clip lines with pad_first spaces on
+ * the first one; the last piece has no EOL (the receiver keeps its tail). */
+static uint8_t *es_paste_rows_blob(const uint8_t *const *rows,
+                                   const uint32_t *lens, int nrows,
+                                   BrdEol eol, uint32_t pad_first,
+                                   uint32_t *out_len)
+{
+    uint64_t total = 4 + pad_first;
+    for (int i = 0; i < nrows; i++) total += 5 + lens[i];
+    if (total > UINT32_MAX) return NULL;
+    uint8_t *blob = (uint8_t *)malloc((size_t)total);
+    if (!blob) {
+        brd_oom_report("malloc", "brd_edit.paste.rows", (size_t)total, NULL);
+        return NULL;
+    }
+    uint8_t *p = blob;
+    uint32_t count = (uint32_t)nrows;
+    *p++ = (uint8_t)count;
+    *p++ = (uint8_t)(count >> 8);
+    *p++ = (uint8_t)(count >> 16);
+    *p++ = (uint8_t)(count >> 24);
+    for (int i = 0; i < nrows; i++) {
+        uint32_t add = i == 0 ? pad_first : 0;
+        uint32_t sl = lens[i] + add;
+        *p++ = (uint8_t)sl;
+        *p++ = (uint8_t)(sl >> 8);
+        *p++ = (uint8_t)(sl >> 16);
+        *p++ = (uint8_t)(sl >> 24);
+        if (add) {
+            memset(p, ' ', add);
+            p += add;
+        }
+        if (lens[i]) memcpy(p, rows[i], lens[i]);
+        p += lens[i];
+        *p++ = i + 1 < nrows ? (uint8_t)eol : (uint8_t)BRD_EOL_NONE;
+    }
+    *out_len = (uint32_t)(p - blob);
+    return blob;
+}
+
+/* Paste clip lines over a BLOCK rectangle.
+ *
+ * nrows == M (or nrows == 1) replaces the rectangle row by row. Otherwise
+ * (or force_full) every one of the M rectangle rows receives the whole
+ * fragment, growing the document by (nrows-1)*M lines — the VS Code
+ * multi-cursor behavior; the classic rectangle model is backlog. */
+static bool es_block_paste_rows(BrdEditState *st, const uint8_t *const *rows,
+                                const uint32_t *row_lens, int nrows,
+                                bool force_full, uint64_t now_us,
+                                const BrdEditViewport *vp)
+{
+    BrdView *v = &st->view;
+    BrdDoc *doc = v->doc;
+    if (!doc || v->sel_mode != BRD_SEL_BLOCK || !v->has_selection)
+        return false;
+    if (nrows < 1 || !rows || !row_lens) return false;
+    int r0 = v->blk_r0, r1 = v->blk_r1;
+    uint32_t c0 = (uint32_t)v->blk_c0, c1 = (uint32_t)v->blk_c1;
+    if (r0 < 0) r0 = 0;
+    if (r1 >= doc->line_count) r1 = doc->line_count - 1;
+    if (r0 > r1 || c1 < c0) return false;
+    bool zero = c1 == c0;
+
+    int m = r1 - r0 + 1;
+    int active_row = v->caret_row;
+    if (active_row < r0) active_row = r0;
+    if (active_row > r1) active_row = r1;
+
+    bool dup = force_full || (nrows > 1 && nrows != m);
+    if (!dup) {
+        const uint8_t *payload = NULL;
+        uint32_t payload_len = 0;
+        const uint8_t *const *row_payload = NULL;
+        const uint32_t *row_lens_src = NULL;
+        if (nrows == m) {
+            row_payload = rows;
+            row_lens_src = row_lens;
+        } else {
+            payload = rows[0];
+            payload_len = row_lens[0];
+        }
+        EsBlockEdit be;
+        if (!es_block_apply(st, r0, r1, c0, c1, true, payload, payload_len,
+                            row_payload, row_lens_src, NULL, &be))
+            return false;
+
+        const uint8_t *pl = row_payload ? row_payload[active_row - r0]
+                                        : payload;
+        uint32_t pl_len = row_lens_src ? row_lens_src[active_row - r0]
+                                       : payload_len;
+        uint32_t end_cell = es_paste_cells_from(c0, pl, pl_len,
+                                                doc->tab_size);
+        if (zero) {
+            bool same = true;
+            for (int r = r0; r <= r1 && same; r++) {
+                const uint8_t *p = row_payload
+                    ? row_payload[r - r0] : payload;
+                uint32_t l = row_lens_src ? row_lens_src[r - r0]
+                                          : payload_len;
+                if (es_paste_cells_from(c0, p, l, doc->tab_size) != end_cell)
+                    same = false;
+            }
+            if (!be.changed) return true;
+            if (same) {
+                es_axis_commit(st, (int32_t)end_cell, active_row, &be,
+                               now_us, vp);
+            } else {
+                es_axis_collapse(st, &be.ei, active_row,
+                                 es_block_col_of_cell(doc, active_row,
+                                                      (int32_t)end_cell),
+                                 now_us, vp);
+            }
+            return true;
+        }
+        es_block_finish(st, active_row, (int32_t)end_cell, now_us, vp);
+        if (be.changed) {
+            BrdOpSelSnap post = sel_snap_of(st);
+            brd_doc_group_post_sel(doc, &post);
+            notify_doc_changed(st, &be.ei);
+        }
+        return true;
+    }
+
+    BrdOpSelSnap pre = sel_snap_of(st);
+    brd_doc_begin_group_pre(doc, &pre);
+
+    EsBlockEdit be;
+    memset(&be, 0, sizeof be);
+    if (!zero
+        && !es_block_apply(st, r0, r1, c0, c1, false, NULL, 0,
+                           NULL, NULL, NULL, &be)) {
+        brd_doc_end_group(doc);
+        return false;
+    }
+
+    BrdEditInfo *ins = (BrdEditInfo *)calloc((size_t)2 * m, sizeof *ins);
+    if (!ins) {
+        brd_oom_report("malloc", "brd_block.paste.ins",
+                       (size_t)2 * m * sizeof *ins, NULL);
+        brd_doc_end_group(doc);
+        return false;
+    }
+
+    int ins_count = 0;
+    int caret_col = 0;
+    bool caret_set = false;
+    for (int r = r1; r >= r0; r--) {
+        uint32_t cells = 0;
+        es_row_cells(doc, r, &cells);
+        uint32_t pad = c0 > cells ? c0 - cells : 0;
+        uint32_t ins_col;
+        if (zero) {
+            BrdEditInfo split_ei;
+            bool split = false;
+            if (!es_axis_split_tab_at(st, r, c0, &split_ei, &split,
+                                      &ins_col)) {
+                brd_doc_end_group(doc);
+                free(ins);
+                return false;
+            }
+            if (split) ins[ins_count++] = split_ei;
+        } else {
+            ins_col = brd_grid_col_of_cell(doc, r, (int32_t)c0);
+        }
+        uint32_t blob_len = 0;
+        uint8_t *blob = es_paste_rows_blob(rows, row_lens, nrows,
+                                           doc->paste_eol, pad, &blob_len);
+        if (!blob) {
+            brd_doc_end_group(doc);
+            free(ins);
+            return false;
+        }
+        BrdEditInfo ei;
+        int nr = r, nc = (int)ins_col;
+        bool ok = brd_doc_insert_block(doc, r, ins_col, blob, blob_len,
+                                       &ei, &nr, &nc);
+        free(blob);
+        if (!ok) {
+            brd_doc_end_group(doc);
+            free(ins);
+            return false;
+        }
+        ins[ins_count++] = ei;
+        if (r == active_row) {
+            caret_col = nrows > 1 ? (int)row_lens[nrows - 1]
+                                  : (int)(ins_col + pad + row_lens[0]);
+            caret_set = true;
+        }
+    }
+    brd_doc_end_group(doc);
+
+    for (int i = 0; i + 1 < ins_count; i++) ins[i].next = &ins[i + 1];
+    const BrdEditInfo *chain = NULL;
+    if (be.changed) {
+        be.ei.next = ins_count ? &ins[0] : NULL;
+        chain = &be.ei;
+    } else if (ins_count) {
+        chain = &ins[0];
+    }
+
+    drop_block(st);
+    if (caret_set) {
+        int cr = active_row + (active_row - r0 + 1) * (nrows - 1);
+        brd_edit_set_caret(st, cr, caret_col, true);
+        brd_edit_finish_caret(st, vp, now_us);
+    }
+    {
+        BrdOpSelSnap post = sel_snap_of(st);
+        brd_doc_group_post_sel(doc, &post);
+    }
+    if (chain) notify_doc_changed(st, chain);
+    free(ins);
+    return true;
+}
+
+static bool es_block_move(BrdEditState *st, BrdEditMove cmd, bool extend,
+                          uint64_t now_us, const BrdEditViewport *vp)
+{
+    BrdView *v = &st->view;
+    (void)extend;
+    if (!v->doc) return false;
+    if (wrap_on(st)) return false;   /* block selection is unavailable */
+
+    int row = v->caret_row;
+    int32_t cell = v->caret_cell >= 0
+        ? v->caret_cell
+        : (int32_t)brd_grid_cell_of_col(v->doc, row,
+                                        (uint32_t)v->caret_col);
+
+    if (v->sel_mode != BRD_SEL_BLOCK) {
+        st->banchor_row  = row;
+        st->banchor_cell = cell;
+        v->sel_mode      = BRD_SEL_BLOCK;
+        v->has_selection = false;
+    }
+
+    switch (cmd) {
+    case BRD_EDIT_MOVE_BLOCK_CHAR_LEFT:  cell--; break;
+    case BRD_EDIT_MOVE_BLOCK_CHAR_RIGHT: cell++; break;
+    case BRD_EDIT_MOVE_BLOCK_LINE_UP:    row--; break;
+    case BRD_EDIT_MOVE_BLOCK_LINE_DOWN:  row++; break;
+    default: return false;
+    }
+
+    if (row < 0) row = 0;
+    if (row >= v->doc->line_count) row = v->doc->line_count - 1;
+    if (cell < 0) cell = 0;
+    brd_view_set_block(v, st->banchor_row, st->banchor_cell, row, cell);
+    es_block_set_active(st, row, cell);
+    brd_edit_finish_caret(st, vp, now_us);
+    return true;
+}
+
+/* ── clipboard engine (T1.3) ────────────────────────────────────────── */
+
+typedef struct {
+    uint32_t off, len;
+} EsPasteSeg;
+
+/* Copy the active selection: block → the cell-rectangle text; stream →
+ * each line keeps its own EOL. An empty stream selection is a no-op. */
+static bool es_copy_selection(BrdEditState *st, uint8_t **out_bytes,
+                              uint32_t *out_len, bool *out_column)
+{
+    BrdDoc *doc = st->view.doc;
+    *out_bytes = NULL;
+    *out_len = 0;
+    *out_column = false;
+    if (!doc || !st->view.has_selection) return false;
+
+    bool is_block = st->view.sel_mode == BRD_SEL_BLOCK;
+    uint32_t len = 0;
+    uint8_t *bytes = NULL;
+    if (is_block) {
+        if (!es_block_copy_text(st, &bytes, &len)) return false;
+    } else {
+        if (st->view.sel_mode != BRD_SEL_STREAM) return false;
+        if (st->view.sel_row0 == st->view.sel_row1
+            && st->view.sel_col0 == st->view.sel_col1)
+            return true;   /* empty selection: nothing to copy or lose */
+
+        bytes = brd_doc_get_text_range(doc,
+            st->view.sel_row0, st->view.sel_col0,
+            st->view.sel_row1, st->view.sel_col1, &len);
+        if (!bytes) return false;
+    }
+    *out_bytes = bytes;
+    *out_len = len;
+    *out_column = is_block;
+    return true;
+}
+
+bool brd_edit_copy(BrdEditState *st, uint8_t **out_bytes, uint32_t *out_len,
+                   bool *out_column)
+{
+    uint8_t *bytes = NULL;
+    uint32_t len = 0;
+    bool column = false;
+    if (!es_copy_selection(st, &bytes, &len, &column)) return false;
+    if (st->env.clip_set)
+        st->env.clip_set(st->env.ud, bytes, len, column);
+    if (out_bytes) *out_bytes = bytes;
+    if (out_len) *out_len = len;
+    if (out_column) *out_column = column;
+    return true;
+}
+
+bool brd_edit_cut(BrdEditState *st, uint64_t now_us,
+                  const BrdEditViewport *vp)
+{
+    BrdView *v = &st->view;
+    bool has_sel = v->has_selection;
+    bool stream_sel = has_sel && v->sel_mode == BRD_SEL_STREAM;
+    bool block_sel  = has_sel && v->sel_mode == BRD_SEL_BLOCK;
+    uint8_t *bytes = NULL;
+    uint32_t len = 0;
+    bool column = false;
+    if (!es_copy_selection(st, &bytes, &len, &column)) return false;
+    if (st->env.clip_set)
+        st->env.clip_set(st->env.ud, bytes, len, column);
+    free(bytes);
+    if (!has_sel) return true;
+    if (block_sel) return es_block_delete(st, now_us, vp);
+    if (!stream_sel) return true;
+    if (!es_delete_selection(st, vp, now_us)) return false;
+    es_after_edit(st, v->caret_row, v->caret_col, now_us, vp);
+    return true;
+}
+
+/* Split internal bytes into paste lines: a plain CR/LF byte scan (UTF-8
+ * keeps 0x0D/0x0A bytes only inside line breaks). Returns the segment
+ * count; fills seg when non-NULL (must hold the counted number). */
+static uint32_t es_paste_segments(const uint8_t *bytes, uint32_t n,
+                                  EsPasteSeg *seg)
+{
+    uint32_t count = 0, i = 0;
+    for (;;) {
+        uint32_t end = i;
+        while (end < n && bytes[end] != 0x0D && bytes[end] != 0x0A)
+            end++;
+        if (seg) {
+            seg[count].off = i;
+            seg[count].len = end - i;
+        }
+        count++;
+        if (end >= n) break;
+        i = end + ((bytes[end] == 0x0D && end + 1 < n
+                    && bytes[end + 1] == 0x0A) ? 2u : 1u);
+    }
+    return count;
+}
+
+/* Piece-format blob (see brd_doc.h insert_block): every segment with its
+ * own EOL marker, the last one BRD_EOL_NONE; pad_first spaces are
+ * prepended to the first segment and pad_last appended to the last
+ * (virtual-space / split-tab materialization in one undo step). */
+static uint8_t *es_paste_blob_build(const EsPasteSeg *seg, uint32_t nseg,
+                                    const uint8_t *bytes, BrdEol eol,
+                                    uint32_t pad_first, uint32_t pad_last,
+                                    uint32_t *out_len)
+{
+    uint32_t len = 4 + pad_first + pad_last;
+    for (uint32_t s = 0; s < nseg; s++)
+        len += 5 + seg[s].len;
+    uint8_t *blob = (uint8_t *)malloc(len);
+    if (!blob) {
+        brd_oom_report("malloc", "brd_edit.paste.blob", len, NULL);
+        return NULL;
+    }
+    uint8_t *p = blob;
+    *p++ = (uint8_t)nseg;
+    *p++ = (uint8_t)(nseg >> 8);
+    *p++ = (uint8_t)(nseg >> 16);
+    *p++ = (uint8_t)(nseg >> 24);
+    for (uint32_t s = 0; s < nseg; s++) {
+        uint32_t seg_len = seg[s].len;
+        uint32_t first = s == 0 ? pad_first : 0;
+        uint32_t last  = s + 1 == nseg ? pad_last : 0;
+        uint32_t sl = seg_len + first + last;
+        *p++ = (uint8_t)sl;
+        *p++ = (uint8_t)(sl >> 8);
+        *p++ = (uint8_t)(sl >> 16);
+        *p++ = (uint8_t)(sl >> 24);
+        if (first) {
+            memset(p, ' ', first);
+            p += first;
+        }
+        if (seg_len) memcpy(p, bytes + seg[s].off, seg_len);
+        p += seg_len;
+        if (last) {
+            memset(p, ' ', last);
+            p += last;
+        }
+        *p++ = (s + 1 < nseg) ? (uint8_t)eol : (uint8_t)BRD_EOL_NONE;
+    }
+    *out_len = len;
+    return blob;
+}
+
+static uint32_t es_clip_cells_from(uint32_t start_cell, const uint8_t *p,
+                                   uint32_t len, int tab_size)
+{
+    return es_paste_cells_from(start_cell, p, len, tab_size);
+}
+
+static uint32_t es_clip_clusters(const uint8_t *p, uint32_t len)
+{
+    uint32_t count = 0, off = 0;
+    while (off < len) {
+        uint32_t n = brd_sesc_seq_len(p + off, len - off);
+        if (!n) n = 1;
+        off += n;
+        count++;
+    }
+    return count;
+}
+
+/* Byte column after `count` clusters from byte column col (line end as
+ * the cap: an overwrite never eats the EOL). */
+static uint32_t es_clip_advance_clusters(BrdDoc *doc, int row, uint32_t col,
+                                         uint32_t count)
+{
+    BrdLineBytes lb = brd_doc_line_bytes(doc, row);
+    uint32_t off = col;
+    while (count-- && off < lb.len) {
+        uint32_t n = brd_sesc_seq_len(lb.ptr + off, lb.len - off);
+        if (!n) n = 1;
+        off += n;
+    }
+    return off;
+}
+
+/* 1 = split, 0 = no tab edge at the cell, -1 = allocation/edit failure. */
+static int es_split_tab_at(BrdEditState *st, int row, uint32_t cell,
+                           BrdEditInfo *out)
+{
+    BrdDoc *doc = st->view.doc;
+    BrdGridCluster cl;
+    if (!brd_grid_cluster_at_cell(doc, row, (int32_t)cell, &cl)) return 0;
+    if (cl.kind != BRD_CLUSTER_TAB) return 0;
+    if (cell <= cl.first_cell
+        || cell >= cl.first_cell + cl.cells) return 0;
+    uint8_t *sp = (uint8_t *)malloc(cl.cells ? cl.cells : 1);
+    if (!sp) {
+        brd_oom_report("malloc", "brd_edit.paste.tabsplit", cl.cells, NULL);
+        return -1;
+    }
+    memset(sp, ' ', cl.cells);
+    BrdReplaceSpan span = {
+        .row = row,
+        .col = cl.byte_off,
+        .old_len = cl.byte_len,
+        .new_bytes = sp,
+        .new_len = cl.cells,
+    };
+    bool ok = brd_doc_replace_spans(doc, &span, 1,
+                                    st->view.caret_row,
+                                    st->view.caret_col, out);
+    free(sp);
+    return ok ? 1 : -1;
+}
+
+/* Append `need` empty lines at EOF as one insert_block op. */
+static bool es_paste_extend_eof(BrdDoc *doc, int need, BrdEditInfo *out)
+{
+    if (need <= 0) return true;
+    int last = doc->line_count - 1;
+    uint32_t tail = brd_doc_line_len(doc, last);
+    uint32_t count = (uint32_t)need + 1;
+    uint32_t len = 4 + count * 5;
+    uint8_t *blob = (uint8_t *)malloc(len);
+    if (!blob) {
+        brd_oom_report("malloc", "brd_edit.paste.eof", len, NULL);
+        return false;
+    }
+    uint8_t *p = blob;
+    *p++ = (uint8_t)count;
+    *p++ = (uint8_t)(count >> 8);
+    *p++ = (uint8_t)(count >> 16);
+    *p++ = (uint8_t)(count >> 24);
+    for (uint32_t i = 0; i < count; i++) {
+        *p++ = 0;
+        *p++ = 0;
+        *p++ = 0;
+        *p++ = 0;
+        *p++ = i + 1 < count ? (uint8_t)doc->paste_eol
+                             : (uint8_t)BRD_EOL_NONE;
+    }
+    int nr = last, nc = (int)tail;
+    bool ok = brd_doc_insert_block(doc, last, tail, blob, len, out,
+                                   &nr, &nc);
+    free(blob);
+    return ok;
+}
+
+/* Column insert at the caret (or at the start of a deleted stream
+ * selection): one line per clip row, left padding to the caret cell,
+ * right padding to the widest row, EOF grown as needed. */
+static bool es_paste_column(BrdEditState *st, const uint8_t *bytes,
+                            const EsPasteSeg *seg, uint32_t nseg,
+                            BrdOpSelSnap pre, uint64_t now_us,
+                            const BrdEditViewport *vp)
+{
+    BrdView *v = &st->view;
+    BrdDoc *doc = v->doc;
+    if (!nseg) return false;
+
+    EsTxn tx;
+    es_txn_begin(&tx, st, pre, true, true);
+    if (!es_txn_delete(&tx)) {
+        es_txn_end(&tx);
+        return false;
+    }
+
+    int row = v->caret_row, col = v->caret_col;
+    uint32_t c0 = (!wrap_on(st) && v->caret_cell >= 0)
+                ? (uint32_t)v->caret_cell
+                : edit_cell_of_col(st, row, (uint32_t)col);
+
+    BrdEditInfo *steps = (BrdEditInfo *)calloc((size_t)nseg * 3 + 2,
+                                               sizeof *steps);
+    if (!steps) {
+        brd_oom_report("malloc", "brd_edit.paste.colsteps",
+                       ((size_t)nseg * 3 + 2) * sizeof *steps, NULL);
+        es_txn_end(&tx);
+        return false;
+    }
+    int nsteps = 0;
+    bool failed = false;
+
+    int need = (int)nseg - (doc->line_count - row);
+    if (need > 0) {
+        if (es_paste_extend_eof(doc, need, &steps[nsteps])) {
+            nsteps++;
+        } else {
+            failed = true;
+        }
+    }
+
+    uint32_t max_end = c0;
+    if (!failed) {
+        for (uint32_t i = 0; i < nseg; i++) {
+            uint32_t end = es_clip_cells_from(c0, bytes + seg[i].off,
+                                              seg[i].len, doc->tab_size);
+            if (end > max_end) max_end = end;
+        }
+    }
+
+    int fin_row = row + (int)nseg - 1;
+    int fin_col = col;
+    for (uint32_t i = 0; !failed && i < nseg; i++) {
+        int r = row + (int)i;
+        uint32_t cells = brd_grid_line_cells(doc, r);
+        uint32_t pad_left = c0 > cells ? c0 - cells : 0;
+        uint32_t end_cell = es_clip_cells_from(c0, bytes + seg[i].off,
+                                               seg[i].len, doc->tab_size);
+        uint32_t pad_right = max_end > end_cell ? max_end - end_cell : 0;
+
+        BrdEditInfo sp_ei;
+        int sp = es_split_tab_at(st, r, c0, &sp_ei);
+        if (sp < 0) {
+            failed = true;
+            break;
+        }
+        if (sp) steps[nsteps++] = sp_ei;
+        uint32_t ins_pos = brd_grid_col_of_cell(doc, r, (int32_t)c0);
+
+        if (v->overwrite && !tx.had_sel) {
+            uint32_t ncl = es_clip_clusters(bytes + seg[i].off, seg[i].len);
+            uint32_t end_pos = es_clip_advance_clusters(doc, r, ins_pos,
+                                                        ncl);
+            if (end_pos > ins_pos) {
+                BrdEditInfo de;
+                if (!brd_doc_delete_range(doc, r, (int)ins_pos,
+                                          r, (int)end_pos, &de)) {
+                    failed = true;
+                    break;
+                }
+                steps[nsteps++] = de;
+            }
+        }
+        if (failed) break;
+
+        uint32_t total = pad_left + seg[i].len + pad_right;
+        uint8_t *buf = (uint8_t *)malloc(total ? total : 1);
+        if (!buf) {
+            brd_oom_report("malloc", "brd_edit.paste.colrow",
+                           total ? total : 1, NULL);
+            failed = true;
+            break;
+        }
+        uint8_t *p = buf;
+        if (pad_left) {
+            memset(p, ' ', pad_left);
+            p += pad_left;
+        }
+        if (seg[i].len) {
+            memcpy(p, bytes + seg[i].off, seg[i].len);
+            p += seg[i].len;
+        }
+        if (pad_right) {
+            memset(p, ' ', pad_right);
+            p += pad_right;
+        }
+        if (total) {
+            BrdEditInfo ie;
+            int nr = r, nc = (int)ins_pos;
+            bool ok = brd_doc_insert_bytes(doc, r, ins_pos, buf, total,
+                                           &ie, &nr, &nc);
+            free(buf);
+            if (!ok) {
+                failed = true;
+                break;
+            }
+            steps[nsteps++] = ie;
+        } else {
+            free(buf);
+        }
+        if (r == fin_row) fin_col = (int)(ins_pos + total);
+    }
+    es_txn_end(&tx);
+
+    for (int i = 0; i + 1 < nsteps; i++) steps[i].next = &steps[i + 1];
+    const BrdEditInfo *chain = nsteps ? &steps[0] : NULL;
+    es_txn_note_delete(&tx);
+    es_txn_finish(&tx, chain, fin_row, fin_col, false, now_us, vp);
+    free(steps);
+    return !failed;
+}
+
+/* ── paste dispatch (T1.3) ──────────────────────────────────────────── */
+
+static bool es_paste_ex(BrdEditState *st, const uint8_t *bytes, uint32_t n,
+                        bool column, bool plain, uint64_t now_us,
+                        const BrdEditViewport *vp)
+{
+    BrdView *v = &st->view;
+    BrdDoc *doc = v->doc;
+    if (!doc) return false;
+    if (plain) column = false;
+
+    /* An empty clip with nothing selected has nothing to paste; a bulk
+     * insert of zero bytes would leave a zero-length undo op behind. */
+    if (n == 0 && !v->has_selection) return true;
+
+    uint32_t nseg = 0;
+    EsPasteSeg *seg = NULL;
+    if (n > 0) {
+        nseg = es_paste_segments(bytes, n, NULL);
+        seg = (EsPasteSeg *)malloc((size_t)nseg * sizeof *seg);
+        if (!seg) {
+            brd_oom_report("malloc", "brd_edit.paste.segments",
+                           (size_t)nseg * sizeof *seg, NULL);
+            return false;
+        }
+        es_paste_segments(bytes, n, seg);
+    }
+
+    BrdOpSelSnap pre = sel_snap_of(st);
+    bool block = v->has_selection && v->sel_mode == BRD_SEL_BLOCK;
+    if (block) {
+        /* External clips almost always end with an EOL; a marked clip
+         * does not, so its trailing empty line is intentional. */
+        if (!column && nseg > 1 && seg[nseg - 1].len == 0) nseg--;
+        if (n == 0) nseg = 1;
+        static const uint8_t empty_row = 0;
+        const uint8_t **rows = (const uint8_t **)calloc(
+            (size_t)nseg, sizeof *rows);
+        uint32_t *lens = (uint32_t *)calloc((size_t)nseg, sizeof *lens);
+        if (!rows || !lens) {
+            brd_oom_report("malloc", "brd_edit.paste.rows",
+                           (size_t)nseg * (sizeof *rows + sizeof *lens),
+                           NULL);
+            free(rows);
+            free(lens);
+            free(seg);
+            return false;
+        }
+        for (uint32_t i = 0; i < nseg; i++) {
+            rows[i] = n ? bytes + seg[i].off : &empty_row;
+            lens[i] = n ? seg[i].len : 0;
+        }
+        bool ok = es_block_paste_rows(st, rows, lens, (int)nseg, plain,
+                                      now_us, vp);
+        free(rows);
+        free(lens);
+        free(seg);
+        return ok;
+    }
+
+    if (column && nseg > 0) {
+        bool ok = es_paste_column(st, bytes, seg, nseg, pre, now_us, vp);
+        free(seg);
+        return ok;
+    }
+
+    drop_block(st);
+
+    int row = v->caret_row, col = v->caret_col;
+    BrdEditInfo ei;
+    int nr, nc;
+    EsTxn tx;
+    es_txn_begin(&tx, st, pre, true, true);
+    bool del_ok = es_txn_delete(&tx);
+    if (!del_ok) {
+        es_txn_end(&tx);
+        free(seg);
+        return false;
+    }
+    row = v->caret_row;
+    col = v->caret_col;
+    nr = row;
+    nc = col;
+
+    /* The target indent style is fixed before any inserted bytes exist:
+     * AUTO that finds no non-empty sample must not guess. */
+    bool conv_spaces = false;
+    bool conv_style = brd_doc_indent_style(doc, row, &conv_spaces);
+
+    uint32_t pad_first = 0, pad_last = 0;
+    BrdGridCluster tabcl;
+    bool tab_split = caret_cluster_strict(st, row, &tabcl)
+                  && tabcl.kind == BRD_CLUSTER_TAB;
+    if (tab_split) {
+        pad_first = (uint32_t)(v->caret_cell - (int32_t)tabcl.first_cell);
+        pad_last  = tabcl.cells - pad_first;
+    } else if (!v->has_selection && v->vspace && !wrap_on(st)
+               && v->caret_cell
+                  > (int32_t)brd_grid_line_cells(doc, row)) {
+        pad_first = (uint32_t)(v->caret_cell
+                    - (int32_t)brd_grid_line_cells(doc, row));
+    }
+
+    BrdEditInfo tab_del;
+    bool have_tab_del = false;
+    uint32_t ins_col = (uint32_t)col;
+    if (tab_split) {
+        if (brd_doc_delete_fwd(doc, row, (int)tabcl.byte_off,
+                               (int)tabcl.byte_len, &tab_del)) {
+            have_tab_del = true;
+            ins_col = tabcl.byte_off;
+        } else {
+            tab_split = false;
+            pad_first = pad_last = 0;
+        }
+    }
+
+    /* Overwrite: replace as many clusters as the first clip line carries,
+     * never past the EOL. A selection was already deleted above (selection
+     * wins over overtype), and the tab-split branch above is itself an
+     * overwrite of the tab. */
+    BrdEditInfo ovr_del;
+    bool have_ovr_del = false;
+    if (v->overwrite && !tx.had_sel && !tab_split && nseg > 0) {
+        uint32_t ncl = es_clip_clusters(bytes + seg[0].off, seg[0].len);
+        uint32_t end = es_clip_advance_clusters(doc, row, ins_col, ncl);
+        if (end > ins_col
+            && brd_doc_delete_range(doc, row, (int)ins_col, row, (int)end,
+                                    &ovr_del))
+            have_ovr_del = true;
+    }
+
+    /* One bulk insert op: a split per clip line copied the whole remaining
+     * tail of a huge line into a fresh pool block every time (a 26 KB
+     * paste into a 2.3 MB line was enough to exhaust the pool). */
+    bool inserted = false;
+    if (n > 0) {
+        uint32_t blob_len = 0;
+        uint8_t *blob = es_paste_blob_build(seg, nseg, bytes,
+                                            doc->paste_eol,
+                                            pad_first, pad_last, &blob_len);
+        if (blob) {
+            inserted = brd_doc_insert_block(doc, row, ins_col, blob,
+                                            blob_len, &ei, &nr, &nc);
+            if (!inserted) {
+                /* the selection/tab delete above may have landed already;
+                 * multi-step rollback is out of scope */
+                nr = row, nc = (int)ins_col;
+            } else if (pad_last) {
+                nc -= (int)pad_last;
+                if (nc < 0) nc = 0;
+            }
+            free(blob);
+        } else {
+            nr = row, nc = (int)ins_col;
+        }
+    }
+    bool clip_ends_with_eol = nseg > 1 && seg[nseg - 1].len == 0;
+    es_txn_end(&tx);
+
+    free(seg);
+    es_txn_note_delete(&tx);
+    BrdEditInfo rins;
+    bool have_rins = false;
+    if (inserted) {
+        uint32_t new_len = 0;
+        rins = es_range_insert_bytes(&ei, &new_len)
+            ? es_range_ei_len(row, (int)ins_col, nr, nc, true, 0, new_len)
+            : es_range_ei(row, (int)ins_col, nr, nc, true);
+        have_rins = true;
+    }
+    const BrdEditInfo *ins_note = NULL;
+    if (have_tab_del) {
+        if (have_rins) tab_del.next = &rins;
+        ins_note = &tab_del;
+    } else if (have_ovr_del) {
+        if (have_rins) ovr_del.next = &rins;
+        ins_note = &ovr_del;
+    } else if (have_rins) {
+        ins_note = &rins;
+    }
+    es_txn_finish(&tx, ins_note, nr, nc, false, now_us, vp);
+
+    /* Second undo record: normalize the leading run of the inserted lines.
+     * The first line only counts when the paste itself started at col 0;
+     * every following inserted line starts at col 0 by construction. A
+     * clip ending with an EOL leaves its last segment empty: the last
+     * line keeps the receiver's tail and got no pasted bytes at col 0, so
+     * it is not converted (the tab-split padding appended to it is a
+     * separate case). */
+    if (inserted && conv_style && nseg > 0
+        && nseg <= (uint32_t)(INT_MAX - row)) {
+        bool tail_is_receiver = clip_ends_with_eol && pad_last == 0;
+        int conv_r1 = row + (int)nseg - 1 - (tail_is_receiver ? 1 : 0);
+        if (conv_r1 >= doc->line_count) conv_r1 = doc->line_count - 1;
+        int conv_r0 = row + (ins_col == 0 ? 0 : 1);
+        if (conv_r0 <= conv_r1) {
+            BrdOpSelSnap cpre = sel_snap_of(st);
+            brd_doc_begin_group_pre(doc, &cpre);
+            BrdEditInfo cei;
+            bool conv_ok = brd_doc_convert_indent(doc, conv_r0, conv_r1,
+                                                  conv_spaces, false,
+                                                  v->caret_row, v->caret_col,
+                                                  &cei);
+            brd_doc_end_group(doc);
+            if (conv_ok && cei.is_series) {
+                int cr = v->caret_row, cc = v->caret_col;
+                BrdView tmp = { 0 };
+                tmp.doc = doc;
+                brd_view_apply_edit_point(&tmp, &cei, &cr, &cc);
+                es_after_edit(st, cr, cc, now_us, vp);
+                BrdOpSelSnap cpost = sel_snap_of(st);
+                brd_doc_group_post_sel(doc, &cpost);
+                notify_doc_changed(st, &cei);
+            }
+        }
+    }
+    return true;
+}
+
+bool brd_edit_paste_bytes(BrdEditState *st, const uint8_t *bytes,
+                          uint32_t len, bool column, bool plain,
+                          uint64_t now_us, const BrdEditViewport *vp)
+{
+    if (!st->view.doc) return false;
+    uint8_t *clean = NULL;
+    const uint8_t *src = bytes;
+    if (bytes && len) {
+        size_t clen = 0;
+        clean = brd_sesc_sanitize_external(bytes, len, &clen);
+        if (!clean) return false;
+        src = clean;
+        len = (uint32_t)clen;
+    }
+    bool ok = es_paste_ex(st, src, len, column, plain, now_us, vp);
+    free(clean);
+    return ok;
+}
+
+bool brd_edit_paste(BrdEditState *st, bool plain, uint64_t now_us,
+                    const BrdEditViewport *vp)
+{
+    if (!st->env.clip_get) return false;
+    uint8_t *bytes = NULL;
+    uint32_t len = 0;
+    bool column = false;
+    if (!st->env.clip_get(st->env.ud, &bytes, &len, &column)) return false;
+    bool ok = brd_edit_paste_bytes(st, bytes, len, column, plain,
+                                   now_us, vp);
+    free(bytes);
+    return ok;
+}
+
 /* ── lifecycle ──────────────────────────────────────────────────────── */
 
 void brd_edit_state_init(BrdEditState *st, BrdDoc *doc,
@@ -2334,6 +4523,7 @@ void brd_edit_state_init(BrdEditState *st, BrdDoc *doc,
     st->view.wrap_state = st->wrap_layout;   /* borrowed; wrap_on() still
                                               * requires view.wrap */
     st->view.caret_cell = -1;
+    st->clip_eol = BRD_EOL_CRLF;
     if (doc) goal_of_caret(st);
     bracket_refresh(st);
 }
