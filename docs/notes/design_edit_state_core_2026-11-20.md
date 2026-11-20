@@ -84,8 +84,11 @@ drag/autoscroll-накопители добавляются по потребн�
 - **wrap/reveal**: `sync_wrap`/`scan_step`/`ensure_caret_visible`/
   `clamp_scroll`/`finish_caret`.
 - **persist**: `capture_persist`/`restore_persist` (`BrdViewPersist`) +
-  52-байтный снапшот undo-selection — кодек байт-в-байт совместим с
-  win-структурой (`BrdOpSelSnap.data[52]`, core копирует только байты).
+  52-байтный снапшот undo-selection — core определяет свой явный
+  little-endian кодек (byte0: bit0 has_sel, bit1 is_block; byte1:
+  affinity; 11×LE int32 с офф. 4: sel r0/c0/r1/c1, blk r0/c0/r1/c1,
+  caret row/col/cell); win/mac пере-кодируют на него в T5 — их текущие
+  layouts независимы (win — memcpy struct, mac — свой LE).
 
 ## 5. Вне core
 
