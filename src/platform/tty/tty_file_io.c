@@ -1,0 +1,156 @@
+#include "tty_file_io.h"
+
+#include "core/brd_file.h"
+
+#include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <unistd.h>
+
+static uint64_t stat_mtime_ns(const struct stat *st)
+{
+#if defined(__APPLE__)
+    return (uint64_t)st->st_mtimespec.tv_sec * 1000000000u
+         + (uint64_t)st->st_mtimespec.tv_nsec;
+#else
+    return (uint64_t)st->st_mtim.tv_sec * 1000000000u
+         + (uint64_t)st->st_mtim.tv_nsec;
+#endif
+}
+
+bool tty_file_read_bytes(const char *path, uint8_t **out, size_t *out_len,
+                         TtyFileStat *out_stat, uint32_t *out_errno)
+{
+    if (out_errno) *out_errno = 0;
+    if (out_stat) *out_stat = (TtyFileStat){ 0 };
+    *out = NULL;
+    *out_len = 0;
+
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) {
+        if (out_errno) *out_errno = (uint32_t)errno;
+        return false;
+    }
+    struct stat st;
+    if (fstat(fd, &st) != 0) {
+        if (out_errno) *out_errno = (uint32_t)errno;
+        close(fd);
+        return false;
+    }
+    if (out_stat) {
+        out_stat->exists   = true;
+        out_stat->size     = (uint64_t)st.st_size;
+        out_stat->mtime_ns = stat_mtime_ns(&st);
+    }
+    if ((uint64_t)st.st_size > BRD_MAX_FILE_SIZE) {
+        if (out_errno) *out_errno = (uint32_t)EFBIG;
+        close(fd);
+        return false;
+    }
+
+    size_t len = (size_t)st.st_size;
+    uint8_t *buf = (uint8_t *)malloc(len + 2);
+    if (!buf) {
+        if (out_errno) *out_errno = (uint32_t)ENOMEM;
+        close(fd);
+        return false;
+    }
+    size_t got = 0;
+    while (got < len) {
+        ssize_t n = read(fd, buf + got, len - got);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            if (out_errno) *out_errno = (uint32_t)errno;
+            free(buf);
+            close(fd);
+            return false;
+        }
+        if (n == 0) {              /* the file shrank under the read */
+            len = got;
+            break;
+        }
+        got += (size_t)n;
+    }
+    close(fd);
+    buf[got] = 0;
+    buf[got + 1] = 0;
+    *out = buf;
+    *out_len = got;
+    return true;
+}
+
+bool tty_file_write_atomic(const char *path, const uint8_t *bytes,
+                           size_t len)
+{
+    size_t plen = strlen(path);
+    char *tmp = (char *)malloc(plen + 16);
+    if (!tmp) return false;
+    snprintf(tmp, plen + 16, "%s.tmp.XXXXXX", path);
+
+    int fd = mkstemp(tmp);
+    if (fd < 0) {
+        free(tmp);
+        return false;
+    }
+    size_t put = 0;
+    bool ok = true;
+    while (ok && put < len) {
+        ssize_t n = write(fd, bytes + put, len - put);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            ok = false;
+            break;
+        }
+        put += (size_t)n;
+    }
+    if (ok && fsync(fd) != 0) ok = false;
+    close(fd);
+    if (ok && rename(tmp, path) != 0) ok = false;
+    if (!ok) unlink(tmp);
+    free(tmp);
+    return ok;
+}
+
+bool tty_file_write_direct(const char *path, const uint8_t *bytes,
+                           size_t len)
+{
+    int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    if (fd < 0) return false;
+    size_t put = 0;
+    bool ok = true;
+    while (ok && put < len) {
+        ssize_t n = write(fd, bytes + put, len - put);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            ok = false;
+            break;
+        }
+        put += (size_t)n;
+    }
+    close(fd);
+    return ok;
+}
+
+bool tty_file_stat_ex(const char *path, TtyFileStat *out)
+{
+    memset(out, 0, sizeof *out);
+    struct stat st;
+    if (stat(path, &st) != 0) {
+        if (errno == ENOENT || errno == ENOTDIR) return true;
+        return false;   /* exists but not queryable */
+    }
+    out->exists   = true;
+    out->size     = (uint64_t)st.st_size;
+    out->mtime_ns = stat_mtime_ns(&st);
+    return true;
+}
+
+bool tty_file_stat_equal(const TtyFileStat *a, const TtyFileStat *b)
+{
+    return a->exists == b->exists && a->size == b->size
+        && a->mtime_ns == b->mtime_ns;
+}

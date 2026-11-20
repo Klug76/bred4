@@ -1,0 +1,44 @@
+#pragma once
+#include <stdint.h>
+#include <stdbool.h>
+#include <stddef.h>
+
+/*
+ * tty_file_io.h — the file-system owner of the TTY target: reading a
+ * document the user asked for, faithful atomic saves and staleness
+ * snapshots. Every direct FS call of src/platform/tty lives here
+ * (tests/check_fs_policy_tty.cmake enforces it). Paths are UTF-8 bytes.
+ */
+
+typedef struct {
+    bool     exists;
+    uint64_t size;
+    uint64_t mtime_ns;
+} TtyFileStat;
+
+/* Reads the whole file; *out is malloc'd with 2 null-pad bytes (the
+ * brd_file_from_mem contract). Fails on BRD_MAX_FILE_SIZE overflow.
+ * out_stat (may be NULL) receives the fstat captured from the same
+ * handle, so the baseline describes the bytes actually read. out_errno
+ * (may be NULL) receives errno. */
+bool tty_file_read_bytes(const char *path, uint8_t **out, size_t *out_len,
+                         TtyFileStat *out_stat, uint32_t *out_errno);
+
+/* Atomic replace of `path`: the bytes land in a temp file beside the
+ * target (mkstemp), are fsynced, and rename(2) swaps the name in. On any
+ * failure the original file is untouched and the temp file removed. */
+bool tty_file_write_atomic(const char *path, const uint8_t *bytes,
+                           size_t len);
+
+/* Direct single-buffer truncate-and-write into the path's own file
+ * object. NOT atomic: for callers that write their own temp file and
+ * rename it (recovery, MRU settings). */
+bool tty_file_write_direct(const char *path, const uint8_t *bytes,
+                           size_t len);
+
+/* Stat that tells a missing file apart from a failed stat: returns
+ * false when the file exists but could not be queried (permission
+ * denied); *out then keeps the "not present" baseline. */
+bool tty_file_stat_ex(const char *path, TtyFileStat *out);
+
+bool tty_file_stat_equal(const TtyFileStat *a, const TtyFileStat *b);
