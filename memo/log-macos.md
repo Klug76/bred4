@@ -52,3 +52,6 @@
 **Прочее.** Генератор `gen_lang_table.py` научен санитизировать не-C-идентификаторы в id (`git-commit` → `BRD_LANG_GIT_COMMIT`, символы `s_git_commit_*`) — persisted name сохраняет дефис. Счётчики: B 32, A 28, фикстур 30, golden 65/65; сэмплы `assets/sample.patch`/`Dockerfile`/`Makefile`; md-блоб пересобран (1 658 252 comp / 7 430 664 raw, markdown golden без изменений). **Кап меню Windows достигнут: 32 языка = 32 слота `IDM_VIEW_SYNTAX_*`** — следующее добавление языка требует расширения капа (`win_main_internal.h`, Windows-линия).
 
 **Проверка.** Все `--check` зелёные; сборка без предупреждений; ctest -LE perf 44/44 (27 с), strict perf 1.47 с. EOL восстановлены скриптом (Serena-правки).
+## 2026-11-20 — GUI-приёмка Diff/Docker/Makefile
+
+**Пройдена.** Три запуска свежей сборки `bred4.app` (по одному на сэмпл), все закрыты штатно (⌘Q, файлы не менялись). `sample.patch`: заголовок `diff --git`, `index`, `---`/`+++`, hunk `@@ … @@` с контекстом, `-`/`+`-строки и подпись `2.39.0` — всё окрашено различимо. `Dockerfile`: инструкции teal, строки синим, `${VERSION}` внутри строки подсвечен. `assets/Makefile`: цели и `:=`/`?=`-присваивания окрашены, рецепты с `$(...)` после первой цели не серые (видимый эффект фикса zero-width end), `ifeq`/`endif` — keywords. Автоопределение: `sample.patch` → Diff, `Dockerfile` → Docker, `Makefile` → Makefile. Замечаний нет.
