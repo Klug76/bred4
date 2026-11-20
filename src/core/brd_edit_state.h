@@ -24,6 +24,9 @@ typedef struct {
 typedef struct {
     void *ud;
     void (*on_caret)(void *ud);  /* status bar / repaint; NULL = silent */
+    /* fan-out of one edit transaction to sibling panes (win
+     * BRED4WM_DOC_CHANGED); the note is valid only during the call */
+    void (*on_doc_note)(void *ud, const BrdEditNote *note);
 } BrdEditEnv;
 
 typedef struct {
@@ -38,6 +41,10 @@ typedef struct {
      * gate (enabled, focused) stays platform-side. */
     uint32_t brk_doc_id, brk_version, brk_lex_gen;
     int32_t  brk_row, brk_col;
+    /* Undo seal: armed by every caret change (win UNDO_SEAL_MS 1500),
+     * fired by brd_edit_tick; a doc switch does NOT disarm (win parity). */
+    bool     seal_armed;
+    uint64_t seal_deadline;
     BrdEditEnv env;
 } BrdEditState;
 
@@ -61,9 +68,10 @@ void brd_edit_state_init(BrdEditState *st, BrdDoc *doc,
 void brd_edit_state_close(BrdEditState *st);
 
 /* One movement command; false when cmd is not a movement. extend grows
- * the stream selection from the anchor instead of collapsing it. */
+ * the stream selection from the anchor instead of collapsing it. Every
+ * caret change re-arms the undo seal at now_us + 1500 ms. */
 bool brd_edit_move(BrdEditState *st, BrdEditMove cmd, bool extend,
-                   const BrdEditViewport *vp);
+                   uint64_t now_us, const BrdEditViewport *vp);
 
 void brd_edit_set_caret(BrdEditState *st, int row, int col,
                         bool update_goal);
@@ -72,12 +80,54 @@ void brd_edit_set_caret(BrdEditState *st, int row, int col,
 void brd_edit_set_caret_cell(BrdEditState *st, int row, int32_t cell,
                              int byte_col, bool update_goal);
 
-/* clamp + reveal + the on_caret notify; the platform adds its own
- * scrollbar/blink handling on top. */
-void brd_edit_finish_caret(BrdEditState *st, const BrdEditViewport *vp);
+/* clamp + reveal + seal re-arm + the on_caret notify; the platform adds
+ * its own scrollbar/blink handling on top. */
+void brd_edit_finish_caret(BrdEditState *st, const BrdEditViewport *vp,
+                           uint64_t now_us);
 
 /* The owned wrap layout: tests (and T1.4 wrap management) configure the
  * width through brd_wrap_* directly. */
 BrdWrap *brd_edit_wrap(BrdEditState *st);
 
 int32_t brd_edit_goal(const BrdEditState *st);
+
+/* ── editing (T1.2) ─────────────────────────────────────────────────── */
+
+typedef enum {
+    BRD_EDIT_CMD_NONE = 0,
+    BRD_EDIT_CMD_DELETE_BACK, BRD_EDIT_CMD_DELETE_FWD,
+    BRD_EDIT_CMD_DELETE_WORD_BACK, BRD_EDIT_CMD_DELETE_WORD_FWD,
+    BRD_EDIT_CMD_DELETE_LINE,
+    BRD_EDIT_CMD_UNDO, BRD_EDIT_CMD_REDO,
+    BRD_EDIT_CMD_OUTDENT,
+    BRD_EDIT_CMD_CONVERT_SPACES, BRD_EDIT_CMD_CONVERT_TABS,
+    BRD_EDIT_CMD_TRIM_TRAILING,
+    BRD_EDIT_CMD_TOGGLE_OVERWRITE,
+    BRD_EDIT_CMD_NEXT_UNDECODABLE, BRD_EDIT_CMD_PREV_UNDECODABLE
+} BrdEditCmd;
+
+/* One editing command; false when refused (nothing to do or an edit
+ * failed). Block-selection branches arrive with T1.3 — a BLOCK selection
+ * is a no-op until then. */
+bool brd_edit_cmd(BrdEditState *st, BrdEditCmd cmd, uint64_t now_us,
+                  const BrdEditViewport *vp);
+
+/* Type an external UTF-8 string: CR/CRLF/LF become Enter commands, tab
+ * becomes the tab command, C0/DEL codepoints are dropped, the rest is
+ * typed (mac insertText semantics; win assembles the same stream from
+ * WM_CHAR). */
+bool brd_edit_text(BrdEditState *st, const uint8_t *utf8, uint32_t len,
+                   uint64_t now_us, const BrdEditViewport *vp);
+
+/* Platform timer tick: fires the undo seal when its deadline passed. */
+void brd_edit_tick(BrdEditState *st, uint64_t now_us);
+
+/* The "24.10" dirty rule shared by both GUI platforms; the platform
+ * session owns the saved_once flag. */
+bool brd_edit_dirty(const BrdDoc *doc, bool saved_once);
+
+/* Sibling-pane path of an edit notification (win BRED4WM_DOC_APPLY):
+ * remap caret/selection through the steps, re-derive the goal, refresh
+ * brackets, clamp the scroll. Wrap realignment arrives with T1.4. */
+void brd_edit_apply_foreign(BrdEditState *st, const BrdEditNote *note,
+                            const BrdEditViewport *vp);
