@@ -837,7 +837,10 @@ BrdLineBytes brd_doc_line_bytes(BrdDoc *doc, int row)
     if (line->flags & BRD_LF_ACTIVE) {
         if (!line->gap) return b;
         b.len = brd_gap_len(line->gap);
-        if (!b.len) return b;
+        if (!b.len) {
+            scratch_fit(doc, 0);
+            return b;
+        }
 
         /* The pool block is [LEFT|GAP|RIGHT]; it is a valid logical view
          * only when the gap is parked at the end. Otherwise flatten into
@@ -846,6 +849,10 @@ BrdLineBytes brd_doc_line_bytes(BrdDoc *doc, int row)
          * visual row, and every call used to copy the whole line. */
         uint8_t *buf = (uint8_t *)*line->gap->handle;
         if (line->gap->gap_end == line->gap->capacity) {
+            /* reads that never touch the scratch still shrink it: a cap
+             * left behind by an old mega flatten would outlive the doc
+             * otherwise (the shrink itself preserves the cache content) */
+            scratch_fit(doc, 0);
             b.ptr = buf;
             return b;
         }
@@ -874,6 +881,8 @@ BrdLineBytes brd_doc_line_bytes(BrdDoc *doc, int row)
         doc->scratch_gap_start = line->gap->gap_start;
         doc->scratch_gap_end   = line->gap->gap_end;
     } else {
+        /* inactive row: the file text lends directly, the scratch is idle */
+        scratch_fit(doc, 0);
         b.len = line->text_len;
         b.ptr = b.len ? doc->file->text_buf + line->text_off : NULL;
     }
