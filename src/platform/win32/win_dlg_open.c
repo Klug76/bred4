@@ -6,6 +6,7 @@
 #include "win_edit.h"
 #include "win_log.h"
 #include "win_file_io.h"
+#include "win_vmem.h"
 #include "win_doc_load.h"
 #include "win_dlg_system.h"
 #include "win_toast.h"
@@ -34,7 +35,9 @@ typedef struct {
     BrdDoc  *doc;
 } PreviewDoc;
 
-static FloPool  *g_pool;
+/* Previews live in a private pool: wholesale-destroyed when the dialog
+ * closes, the session pool never hosts anything but the session doc. */
+static FloPool  *g_preview_pool;
 static PreviewDoc g_prev;
 static bool      g_detect;       /* checkbox state */
 static bool      g_preview_ok;   /* layout sanity for the log */
@@ -107,7 +110,7 @@ static void set_detected(HWND hdlg, const BrdFile *file, bool manual)
 static void load_preview(HWND hdlg)
 {
     HWND pv = GetDlgItem(hdlg, IDC_PREVIEW);
-    if (!pv || !g_pool) return;
+    if (!pv || !g_preview_pool) return;
 
     WCHAR path[MAX_PATH];
     path[0] = 0;
@@ -167,7 +170,7 @@ static void load_preview(HWND hdlg)
     WinLoadedDoc ld;
     WinDocLoadStatus status = win_doc_build_from_mem(
         buf, rd, g_detect ? BRD_ENC_AUTO : (int)g_manual_enc,
-        hint, g_pool, &ld);
+        hint, g_preview_pool, &ld);
     if (status != WIN_DOC_LOAD_OK) {
         win_doc_loaded_close(&ld);
         return;
@@ -192,7 +195,7 @@ static void empty_preview(HWND hdlg)
 
     WinLoadedDoc ld;
     if (win_doc_build_from_mem(empty, 0, BRD_ENC_AUTO, BRD_HINT_NONE,
-                               g_pool, &ld) != WIN_DOC_LOAD_OK) {
+                               g_preview_pool, &ld) != WIN_DOC_LOAD_OK) {
         win_doc_loaded_close(&ld);
         return;
     }
@@ -269,7 +272,7 @@ static UINT_PTR CALLBACK open_hook(HWND hdlg, UINT msg, WPARAM wp, LPARAM lp)
     return 0;
 }
 
-bool win_dlg_open_file(HWND owner, FloPool *pool, WCHAR *out_path,
+bool win_dlg_open_file(HWND owner, WCHAR *out_path,
                        int *out_encoding, const WCHAR *initial_dir,
                        bool system_dialog)
 {
@@ -290,7 +293,7 @@ bool win_dlg_open_file(HWND owner, FloPool *pool, WCHAR *out_path,
                 "system open-dlg failed; using the built-in dialog");
     }
 
-    g_pool = pool;
+    g_preview_pool = flo_pool_create(512, win_vmem_ops());
     g_detect = true;
     g_manual_enc = BRD_ENC_UTF8;
     g_preview_ok = false;
@@ -326,6 +329,7 @@ bool win_dlg_open_file(HWND owner, FloPool *pool, WCHAR *out_path,
         win_log(WIN_LOG_INFO, "open-dlg -> <cancel>");
     }
     preview_close(&g_prev);
-    g_pool = NULL;
+    flo_pool_destroy(g_preview_pool);
+    g_preview_pool = NULL;
     return chosen;
 }

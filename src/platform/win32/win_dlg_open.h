@@ -16,6 +16,6 @@
  * initial_dir seeds the starting folder (NULL = shell default).
  * system_dialog selects the native IFileOpenDialog backend.
  * Returns false on cancel/failure. */
-bool win_dlg_open_file(HWND owner, FloPool *pool, WCHAR *out_path,
+bool win_dlg_open_file(HWND owner, WCHAR *out_path,
                        int *out_encoding, const WCHAR *initial_dir,
                        bool system_dialog);

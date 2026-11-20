@@ -592,7 +592,7 @@ static void open_flow(void)
     WCHAR dir[MAX_PATH];
     dir_name_only(g_session.meta.path, dir);
     win_modal_enter();
-    bool chosen = win_dlg_open_file(g_main, g_pool, path, &enc,
+    bool chosen = win_dlg_open_file(g_main, path, &enc,
                                     dir[0] ? dir : NULL,
                                     win_prefs_get()->system_file_dialogs);
     win_modal_leave();
