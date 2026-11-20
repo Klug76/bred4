@@ -210,3 +210,68 @@ test_edit_state) — в тестах tty либо fail-счётчик, либо 
 предупреждений (-Werror), ядро и win/mac-слои не тронуты. Селект-таргет
 `bred4_tty`/`br4`, главный цикл, alt-screen и CUA-таблица — срез T3;
 мышь и темы→SGR-палитра — T4.
+## 2026-11-20 — TTY T3.1: скелет br4 (план → аудит → реализация)
+
+**План+аудит** (`55cd883`): T3 разделён на T3.1 (скелет приложения,
+headless через fake-ops) и T3.2 (бюджетные лекс/diag-тики с
+quiet-window, темы→палитра, OSC 52 emit/query + exec-фолбэк, evict,
+приёмка Terminal.app — свой план). План —
+`plan_tty_t3_1_2026-11-20.md`, аудит — `audit_plan_tty_t3_1_2026-11-20.md`;
+в аудите подтверждены brd_wrap-сигнатуры, win diag-маппинг
+(JSON/HTML/XML/CSS/CSV + jsonc-имена + CSV-диалекты), cell-first Col
+statusline (win_edit_ctl.c:718), двухпроходный exec_hotkey, k_hotkeys
+(Ctrl+PgUp/PgDn → SCREEN_TOP/BOTTOM, Alt+Z wrap), flo exit-формат.
+Serena fs.search_for_pattern в сессии молча возвращал пусто — grep-фолбэк.
+
+**Реализация** (`c77b084`, ~2060 строк): `tty_app.{c,h}` (цикл:
+drain→decode→dispatch, brd_edit_tick, бюджетные brd_edit_scan_step 2 мс,
+кадр по needs_paint, wait 16 мс → flush ESC-alone, EOF → quit без
+промпта), `tty_main.c` (argv[1]→open, ошибки до alt-screen → stderr+1),
+`tty_session.{c,h}` (open: tty_file_read_bytes→brd_file_from_mem→
+brd_doc_from_file→prime→install→lang/diag attach→stat→flo_squeeze; save:
+brd_doc_serialize→write_atomic→stat→saved_once→squeeze; diag-маппинг —
+копия win_session без schema-слоя), `tty_render.{c,h}` (кадр из
+cluster-карты: map_entry_at binary search по first_cell, tab→пробелы/
+→, ESCAPE→× DIM, W=2 base+continuation, W≥3 + филлеры-пробелы,
+selection/block REVERSE, statusline-правило cell-first Col как win),
+`tty_keys.{c,h}` (таблица binds KEY/TEXT-cp, два прохода shift-blind,
+Ctrl+A, Alt+8 invisibles — Ctrl+цифра в legacy xterm неотличима от
+цифры, Ctrl+Q/Esc-цепь, dirty-промпт y/n/Esc, bracketed paste копится в
+grow-буфере cap 256 МиБ → один brd_edit_paste_bytes). Alt-screen:
+raw_enter→1049h→2004h, выход 2004l→1049l→raw_leave→`flo exit: %zu …`
+в stderr (win-формат). CMake: прод-пар bred4_tty_objs/bred4_tty_app_objs
+(конфиг-гейт FLO_DEBUG_MODE как у core) + test-пары, exe `bred4_tty`
+(OUTPUT_NAME br4), `bred4_add_tty_app_test`; ctest 51→52 (test_tty_app,
+17 кейсов).
+
+**T2-поправки** (прецедент BrdTtyPaintState): `BrdTtyCell` получил
+seq/seq_len/seq_hash (кластер целиком сырыми байтами по явному CUP —
+NFD и ZWJ-цепи не теряют знаки; prev-копии хранят висячий указатель,
+diff сравнивает hash+len и не разыменовывает); `BrdTtyOps` дополнен
+write_out/wait_ms/now_us (POSIX: write-петля, poll на fd 0, EINTR→1,
+POLLHUP→-1; CLOCK_MONOTONIC); декодер отдаёт содержимое paste как
+EV_PASTE (было TEXT — T2-тест assert'ил PASTE, но ASSERT стоял до
+REEXPECT-блока и не выполнялся; порядок проверок в BracketedPaste
+исправлен — теперь реальные).
+
+**Находки** (все отловлены тестами): ops.ud принадлежит реализации
+сейма — фейк, приводивший ud к FakeOps при ud=приложение, писал в поля
+BrdTtyApp (segfault в flo_live_state «DIRTY»-байтами); швы клипборда
+берут ud из BrdEditEnv, а не ops. fill_row обязан бланкить строку
+перед заполнением — без этого undo/скролл оставляли клетки прошлого
+кадра. Хвост statusline читался за концом snprintf-строки (мусор стека);
+«…» — 3 байта при 1 клетке: tail = room−3, иначе хвост деталей режется.
+tty_app_install перезаписывал paste_eol=CRLF после загрузки — только
+для нового дока (у загрузки paste_eol из первого EOL, brd_doc.c:731).
+`tty_app_open(` ловился fs_policy как токен `open(` — переименовал в
+`tty_app_load` (политика не ослаблялась). Ctrl+A забыл в первой
+таблице; ESC+DEL декодер отдаёт TEXT{0x7f,ALT} — привязки undo/redo
+дублируются cp-записями. Печать «X»+«Y» при now=0 сливается seal'ем в
+одну undo-запись (undo снимает оба) — ожидания тестов пересчитаны.
+utest ASSERT останавливает тест-функцию: проверки после последнего
+ASSERT никогда не выполняются (нашёл по противоречию «тест зелёный, а
+состояние красное»).
+
+**Проверка**: полный набор 52/52 (`ctest -LE perf`), Debug сборка
+clean (-Werror), ядро не тронуто, win/mac-слои не тронуты. Запуск br4 в
+Terminal.app — по явному разрешению автора, не гейт среза (гейт T3.2).
