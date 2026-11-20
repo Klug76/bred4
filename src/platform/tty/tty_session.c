@@ -10,6 +10,7 @@
 #include "core/lex/brd_lang.h"
 #include "core/lex/brd_lex.h"
 #include "platform/tty/tty_app.h"
+#include "platform/tty/tty_scan.h"
 
 /* The BrdLang → BrdDiagLang mapping and mode rules mirror
  * win_session.c (diag_lang_for/diag_mode_for); the JSON schema layer
@@ -133,6 +134,7 @@ void tty_session_install_new(BrdTtyApp *a)
     BrdDoc *doc = brd_doc_new(a->pool);
     tty_app_install(a, NULL, doc, NULL);
     attach_language(a, NULL, NULL, 0, false);
+    tty_scan_prime(a);
     a->needs_paint = true;
 }
 
@@ -169,6 +171,7 @@ bool tty_session_open_file(BrdTtyApp *a, const char *path)
                           : BRD_LANG_HEAD_BYTES;
     attach_language(a, path, (const char *)file->text_buf, head_len,
                     file->is_binary);
+    tty_scan_prime(a);
     s->disk = st;
     flo_squeeze(a->pool);
     a->needs_paint = true;

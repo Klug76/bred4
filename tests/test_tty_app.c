@@ -6,6 +6,7 @@
 
 #include "core/brd_doc.h"
 #include "platform/tty/tty_app.h"
+#include "platform/tty/tty_clip_exec.h"
 
 /*
  * br4 against a fake ops seam: scripted input chunks, a virtual clock
@@ -693,6 +694,120 @@ UTEST(TtyApp, WriteFailureStopsTheLoop)
     app_step(&a);
     ASSERT_TRUE(a.failed);
     ASSERT_TRUE(a.quit);
+    tty_app_close(&a);
+}
+
+
+static bool exec_read_called;
+static bool stub_exec_read(uint8_t **out, size_t *out_len)
+{
+    exec_read_called = true;
+    const char *payload = "from-exec";
+    *out_len = strlen(payload);
+    *out = (uint8_t *)malloc(*out_len);
+    memcpy(*out, payload, *out_len);
+    return true;
+}
+
+static bool stub_exec_write(const uint8_t *bytes, size_t len)
+{
+    (void)bytes;
+    (void)len;
+    return true;
+}
+
+UTEST(TtyApp, CopyEmitsOsc52AndPasteUsesResponse)
+{
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+
+    app_feed(&a, "hi");
+    app_step(&a);
+    out_reset(&a);
+    app_feed(&a, "\x01");       /* Ctrl+A */
+    app_step(&a);
+    app_feed(&a, "\x03");       /* Ctrl+C */
+    app_step(&a);
+    /* the copy emitted an OSC 52 set with the base64 of "hi" */
+    ASSERT_TRUE(out_has(&a, "\x1b]52;c;aGk="));
+
+    /* the terminal answers a query: "okay" base64 b2theQ== */
+    tty_clip_store_close(&a.clip);
+    tty_clip_store_init(&a.clip);   /* empty store, response still trusted */
+    ASSERT_FALSE(a.clip.has);
+    a.osc52_available = true;
+    out_reset(&a);
+    app_feed(&a, "\x16");       /* Ctrl+V → query */
+    app_step(&a);
+    ASSERT_TRUE(a.paste_pending);
+    ASSERT_TRUE(out_has(&a, "\x1b]52;c;?"));
+    app_feed(&a, "\x1b]52;c;b2theQ==\x1b\\");
+    app_step(&a);
+    ASSERT_FALSE(a.paste_pending);
+    /* the paste replaced the active selection ("hi") */
+    ASSERT_TRUE(cell_is(&a, 0, 0, 'o'));
+    ASSERT_TRUE(cell_is(&a, 0, 3, 'y'));
+    ASSERT_FALSE(cell_is(&a, 0, 4, 'y'));
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, PasteFallsBackToExecOnSilence)
+{
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+
+    /* stub exec backend: the terminal never answers, the tool chain does */
+    exec_read_called = true;
+    tty_clip_exec_set_backend(stub_exec_read, stub_exec_write);
+
+    app_feed(&a, "hi");
+    app_step(&a);
+    app_feed(&a, "\x16");       /* Ctrl+V: empty store, no OSC 52 support */
+    app_step(&a);
+    ASSERT_TRUE(exec_read_called);
+    ASSERT_FALSE(a.paste_pending);
+    ASSERT_TRUE(cell_is(&a, 0, 2, 'f'));   /* hi + from-exec */
+    ASSERT_TRUE(cell_is(&a, 0, 10, 'c'));
+
+    tty_clip_exec_set_backend(NULL, NULL);
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, BracketPairGetsBracketColor)
+{
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+
+    /* brackets are language-scoped: a JSON file with a {} pair */
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    td_write(&td, "pair.json", "{\n}\n");
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "pair.json", (char[300]){0},
+                                         300)));
+    /* caret after '}' on row 1: the pair spans rows 0 and 1 */
+    brd_edit_set_caret(&a.edit, 1, 1, false);
+    app_step(&a);
+    ASSERT_TRUE(a.edit.view.brk_kind != 0);
+    bool r0 = false, r1 = false;
+    for (int32_t c = 0; c < 8; c++) {
+        BrdTtyCell *c0 = tty_screen_at(&a.cur, 0, c);
+        BrdTtyCell *c1 = tty_screen_at(&a.cur, 1, c);
+        if (c0 && c0->cp == '{' && c0->fg == a.theme.bracket) r0 = true;
+        if (c1 && c1->cp == '}' && c1->fg == a.theme.bracket) r1 = true;
+    }
+    ASSERT_TRUE(r0);
+    ASSERT_TRUE(r1);
+
     tty_app_close(&a);
 }
 

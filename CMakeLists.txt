@@ -232,7 +232,10 @@ if (NOT WIN32)
       src/platform/tty/tty_paint.c
       src/platform/tty/tty_clip.c
       src/platform/tty/tty_term.c
-      src/platform/tty/tty_file_io.c)
+      src/platform/tty/tty_file_io.c
+      src/platform/tty/tty_theme.c
+      src/platform/tty/tty_clip_exec.c
+      src/platform/tty/tty_scan.c)
   add_library(bred4_tty_objs OBJECT ${BRED4_TTY_SOURCES})
   target_include_directories(bred4_tty_objs PUBLIC src)
   bred4_warnings_as_errors(bred4_tty_objs)
@@ -600,6 +603,7 @@ if (NOT WIN32)
   bred4_add_tty_test(test_tty_clip)
   bred4_add_tty_test(test_tty_term)
   bred4_add_tty_test(test_tty_file_io)
+  bred4_add_tty_test(test_tty_theme)
 
   # App-shell tests: the TTY objects plus the app layer (no main).
   function(bred4_add_tty_app_test name)
@@ -616,6 +620,7 @@ if (NOT WIN32)
   endfunction()
 
   bred4_add_tty_app_test(test_tty_app)
+  bred4_add_tty_app_test(test_tty_scan)
 endif()
 
 bred4_add_test(test_core)

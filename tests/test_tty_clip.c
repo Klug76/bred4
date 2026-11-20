@@ -3,6 +3,7 @@
 #include <string.h>
 
 #include "platform/tty/tty_clip.h"
+#include "platform/tty/tty_clip_exec.h"
 
 /*
  * OSC 52 codec and the in-session clip store behind the BrdEditEnv
@@ -147,6 +148,47 @@ UTEST(TtyClip, LargePayloadRoundTrip)
     free(dec);
     free(osc);
     free(src);
+}
+
+
+static int stub_writes;
+static bool stub_read(uint8_t **out, size_t *out_len)
+{
+    const char *payload = "stub";
+    *out_len = strlen(payload);
+    *out = (uint8_t *)malloc(*out_len);
+    memcpy(*out, payload, *out_len);
+    return true;
+}
+
+static bool stub_write(const uint8_t *bytes, size_t len)
+{
+    (void)bytes;
+    (void)len;
+    stub_writes++;
+    return true;
+}
+
+UTEST(TtyClipExec, BackendSeam)
+{
+    uint8_t *bytes = NULL;
+    size_t len = 0;
+    tty_clip_exec_set_backend(stub_read, stub_write);
+    ASSERT_TRUE(tty_clip_exec_read(&bytes, &len));
+    ASSERT_EQ((size_t)4, len);
+    ASSERT_EQ(0, memcmp(bytes, "stub", 4));
+    free(bytes);
+
+    stub_writes = 0;
+    ASSERT_TRUE(tty_clip_exec_write((const uint8_t *)"x", 1));
+    ASSERT_EQ(1, stub_writes);
+
+    /* restore the prod (popen) backend; a smoke read either works or
+     * fails cleanly — the tests never assert real clipboard content */
+    tty_clip_exec_set_backend(NULL, NULL);
+    bytes = NULL;
+    (void)tty_clip_exec_read(&bytes, &len);
+    free(bytes);
 }
 
 UTEST_MAIN()
