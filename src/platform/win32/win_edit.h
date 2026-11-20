@@ -260,6 +260,12 @@ void win_edit_get_view(HWND edit, BrdView *out);
  * has one (wrapped rows resolve inside the row), grid otherwise. */
 uint32_t win_edit_cell_of_col(HWND edit, int row, uint32_t col);
 
+/* Inclusive doc-row band the pane currently paints (wrap layout folded
+ * to logical lines; last clamped to the document). The doc pointer is
+ * borrowed. Used by the deriv-eviction timer. */
+void win_edit_visible_band(HWND edit, BrdDoc **out_doc, int *out_first,
+                           int *out_last);
+
 /* Current caret, display 1-based Ln/Col (Col counts characters, not
  * bytes). */
 void win_edit_get_caret(HWND edit, int *out_line, int *out_col);
