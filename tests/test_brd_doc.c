@@ -26,6 +26,9 @@
 #include "test_vmem.h"
 #include <string.h>
 #include <stdlib.h>
+#ifdef _DEBUG
+#include <crtdbg.h>
+#endif
 
 #include "test_brd_doc_common.h"
 
@@ -3271,6 +3274,111 @@ UTEST_F(DocFixture, LineBytesSurvivesScratchFailure)
     brd_doc_close(doc);
     brd_file_close(f);
 }
+
+/* ── scratch_fit: growth reserve and lazy shrink ─────────────────────── */
+
+/* Builds "ab\n<big>" so row 0 is short and row 1 a ~200 KB mega row. */
+static BrdDoc *make_short_and_mega(struct DocFixture *fx, BrdFile **out_file,
+                                   char *big, size_t big_len)
+{
+    char *blob = (char *)malloc(3 + big_len);
+    memcpy(blob, "ab\n", 3);
+    memcpy(blob + 3, big, big_len);
+    *out_file = make_file((const uint8_t *)blob, 3 + big_len);
+    free(blob);
+    BrdDoc *doc = brd_doc_from_file(*out_file, fx->pool);
+    return doc;
+}
+
+UTEST_F(DocFixture, ScratchShrinksAfterMegaFlatten)
+{
+    static char big[200 * 1024];
+    memset(big, 'x', sizeof(big) - 1);
+    big[sizeof(big) - 1] = 'y';   /* tail marker */
+
+    BrdFile *f = NULL;
+    BrdDoc *doc = make_short_and_mega(utest_fixture, &f,
+                                      big, sizeof(big));
+    ASSERT_TRUE(doc != NULL);
+    ASSERT_EQ(2, doc->line_count);
+
+    BrdEditInfo ei;
+    int nr = 0, nc = 0;
+    /* mid-line inserts activate both rows with a mid-block gap */
+    brd_doc_insert_bytes(doc, 0, 1, (const uint8_t *)"Q", 1, &ei, &nr, &nc);
+    BrdLineBytes lb = brd_doc_line_bytes(doc, 0);
+    ASSERT_EQ(3u, lb.len);
+    ASSERT_TRUE(lb.ptr != NULL && memcmp(lb.ptr, "aQb", 3) == 0);
+
+    brd_doc_insert_bytes(doc, 1, 1000, (const uint8_t *)"Q", 1, &ei, &nr, &nc);
+    lb = brd_doc_line_bytes(doc, 1);
+    ASSERT_EQ((uint32_t)sizeof(big) + 1, lb.len);
+    ASSERT_TRUE(lb.ptr != NULL);
+    ASSERT_TRUE(lb.ptr[0] == 'x' && lb.ptr[1000] == 'Q'
+                && lb.ptr[lb.len - 1] == 'y');
+    ASSERT_TRUE(doc->scratch_cap >= (uint32_t)sizeof(big));
+
+    /* the short row flattens again: the mega cap must give way */
+    lb = brd_doc_line_bytes(doc, 0);
+    ASSERT_EQ(3u, lb.len);
+    ASSERT_TRUE(lb.ptr != NULL && memcmp(lb.ptr, "aQb", 3) == 0);
+    ASSERT_TRUE(doc->scratch_cap < 8192u);
+
+    brd_doc_close(doc);
+    brd_file_close(f);
+}
+
+UTEST_F(DocFixture, ScratchTypingStopsReallocating)
+{
+    BrdFile *f = make_file((const uint8_t *)"seed", 4);
+    BrdDoc *doc = brd_doc_from_file(f, utest_fixture->pool);
+    ASSERT_TRUE(doc != NULL);
+
+    BrdEditInfo ei;
+    int nr = 0, nc = 0;
+    /* typing at the END parks the gap (no flatten): type mid-line */
+    brd_doc_insert_bytes(doc, 0, 2, (const uint8_t *)"-", 1, &ei, &nr, &nc);
+    (void)brd_doc_line_bytes(doc, 0);
+    uint32_t cap = doc->scratch_cap;
+    ASSERT_TRUE(cap >= 5u);
+
+    for (int i = 0; i < 10; i++) {
+        brd_doc_insert_bytes(doc, 0, 2, (const uint8_t *)"x", 1, &ei, &nr, &nc);
+        BrdLineBytes lb = brd_doc_line_bytes(doc, 0);
+        ASSERT_EQ((uint32_t)(6 + i), lb.len);
+    }
+    ASSERT_EQ(cap, doc->scratch_cap);   /* the reserve absorbed the typing */
+
+    brd_doc_close(doc);
+    brd_file_close(f);
+}
+
+#ifdef _DEBUG
+UTEST_F(DocFixture, ScratchShrinkReturnsHeapToBaseline)
+{
+    _CrtMemState s0, s1, diff;
+    _CrtMemCheckpoint(&s0);
+
+    static char big[200 * 1024];
+    memset(big, 'x', sizeof(big) - 1);
+    big[sizeof(big) - 1] = 'y';
+    BrdFile *f = NULL;
+    BrdDoc *doc = make_short_and_mega(utest_fixture, &f, big, sizeof(big));
+    ASSERT_TRUE(doc != NULL);
+
+    BrdEditInfo ei;
+    int nr = 0, nc = 0;
+    brd_doc_insert_bytes(doc, 1, 1000, (const uint8_t *)"Q", 1, &ei, &nr, &nc);
+    (void)brd_doc_line_bytes(doc, 1);
+    (void)brd_doc_line_bytes(doc, 0);
+    ASSERT_TRUE(doc->scratch_cap < 8192u);
+
+    brd_doc_close(doc);
+    brd_file_close(f);
+    _CrtMemCheckpoint(&s1);
+    ASSERT_EQ(0, _CrtMemDifference(&diff, &s0, &s1));
+}
+#endif
 
 /* A tab-free edit has a phase-free cell delta: the doc core must not
  * resolve the absolute cell (an O(line) walk on a mega line). The walk

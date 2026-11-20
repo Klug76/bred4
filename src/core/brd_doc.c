@@ -802,6 +802,32 @@ void brd_doc_touch_content_at(BrdDoc *doc, int row, int32_t col_min,
 
 /* ── content access ────────────────────────────────────────────────── */
 
+/* The flatten buffer is shared by the active line: grow with a gap-style
+ * reserve (typing used to realloc per byte) and shrink lazily when a
+ * mega-line flatten left a huge cap behind. */
+#define BRD_SCRATCH_SHRINK_MIN (64u * 1024u)
+
+static bool scratch_fit(BrdDoc *doc, uint32_t len)
+{
+    uint32_t want = len + (len >= 4096u ? len / 8u : 0u) + 1u;
+    if (want < 256u) want = 256u;
+    if (doc->scratch_cap < len) {
+        uint8_t *ns = (uint8_t *)brd_realloc(doc->scratch, want);
+        if (!ns) return false;
+        doc->scratch     = ns;
+        doc->scratch_cap = want;
+        return true;
+    }
+    if (doc->scratch_cap > 2u * want + BRD_SCRATCH_SHRINK_MIN) {
+        uint8_t *ns = (uint8_t *)brd_realloc(doc->scratch, want);
+        if (ns) {   /* a failed shrink keeps the oversized block */
+            doc->scratch     = ns;
+            doc->scratch_cap = want;
+        }
+    }
+    return true;
+}
+
 BrdLineBytes brd_doc_line_bytes(BrdDoc *doc, int row)
 {
     BrdLineBytes b = { NULL, 0 };
@@ -828,23 +854,18 @@ BrdLineBytes brd_doc_line_bytes(BrdDoc *doc, int row)
             && doc->scratch_gap_start == line->gap->gap_start
             && doc->scratch_gap_end == line->gap->gap_end
             && doc->scratch_cap >= b.len) {
+            scratch_fit(doc, b.len);   /* lazy shrink; content survives */
             b.ptr = doc->scratch;
             return b;
         }
-        if (doc->scratch_cap < b.len) {
-            uint32_t cap = b.len < 256 ? 256 : b.len;
-            uint8_t *ns = (uint8_t *)brd_realloc(doc->scratch, cap);
-            if (!ns) {
-                /* reads must not fail: park the gap and lend the pool block
-                 * instead (callers cannot tell an empty line from a failed
-                 * flatten) */
-                brd_oom_report("malloc", "brd_doc.line_bytes.scratch", cap, NULL);
-                brd_gap_park(line->gap);
-                b.ptr = (uint8_t *)*line->gap->handle;
-                return b;
-            }
-            doc->scratch    = ns;
-            doc->scratch_cap = cap;
+        if (!scratch_fit(doc, b.len)) {
+            /* reads must not fail: park the gap and lend the pool block
+             * instead (callers cannot tell an empty line from a failed
+             * flatten) */
+            brd_oom_report("malloc", "brd_doc.line_bytes.scratch", b.len, NULL);
+            brd_gap_park(line->gap);
+            b.ptr = (uint8_t *)*line->gap->handle;
+            return b;
         }
         brd_gap_flatten_to(line->gap, doc->scratch);
         b.ptr = doc->scratch;
