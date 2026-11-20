@@ -72,7 +72,7 @@ typedef enum {
     IDM_VIEW_SYNTAX_AUTO,
     IDM_VIEW_SYNTAX_OFF,
     IDM_VIEW_SYNTAX_FIRST = 530,
-    IDM_VIEW_SYNTAX_LAST  = IDM_VIEW_SYNTAX_FIRST + 31,
+    IDM_VIEW_SYNTAX_LAST  = IDM_VIEW_SYNTAX_FIRST + 63,
     IDM_EDIT_UNDO = 600,
     IDM_EDIT_REDO,
     IDM_EDIT_CUT,
@@ -89,6 +89,11 @@ typedef enum {
     IDM_TOOLS_SETTINGS_TYPE,        /* Alt+Enter: dialog on Current type */
     IDM_HELP_ABOUT = 800,
 } WinMainCmd;
+
+/* The syntax menu maps language N to IDM_VIEW_SYNTAX_FIRST + N - 1;
+ * BrdLang is append-only, so the id block has to cover every language. */
+_Static_assert(BRD_LANG_COUNT - 1 <= IDM_VIEW_SYNTAX_LAST - IDM_VIEW_SYNTAX_FIRST + 1,
+               "syntax menu outgrew its command-id block");
 
 /* Runtime options; both are persisted in [settings]. */
 extern HWND g_toolbar, g_status, g_main;
