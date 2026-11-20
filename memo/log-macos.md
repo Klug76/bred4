@@ -130,3 +130,40 @@
 ## 2026-11-20 — Handoff TTY-линии после T1.3
 
 **Снапшот.** `docs/notes/handoff_tty_t1_3_2026-11-20.md`: решения линии (консолидация в core, TTY-first, termios+ANSI без ncurses, команда `br4`), что готово (S0 + T1.1–T1.3: машина состояний ~2400 строк в `src/core/brd_edit_state`, 101 кейс, ctest 45/45), находки порта (wrap_state wiring, whole-line карта, break-модель, BLOCK cell-first, undo-каретки, seal µs, LE-кодек снапшота), инварианты, точки в дереве, backlog (T1.4 → T2 → T3 `br4` → T4 → T5 → T6), git-хронология. Следующий шаг — T1.4 (wrap-менеджмент/persist), потом T2/T3.
+## 2026-11-20 — TTY T1.4: wrap-менеджмент, SCROLL_*, persist, diag в core
+
+**Срез выполнен** (`7cd26b2`, план+аудит `bfa959b`): машина состояний
+`brd_edit_state` закрыта целиком. План `plan_tty_t1_4_2026-11-20.md`,
+аудит `audit_plan_tty_t1_4_2026-11-20.md` (все адреса вёркнуты; две
+поправки: wrap-нота в `es_line_series_commit` — первым оператором;
+del-нота применяется в `es_txn_note_delete`, ins/wrap_note — в
+`es_txn_finish`, как в win). Реализовано: wrap-владение
+(`es_wrap_ensure_layout/sync/measure`, anchor clear/reseat/apply,
+`brd_edit_set_wrap` — toggle без now_us, seal не трогается;
+`brd_edit_scan_step` — один квант за вызов: max_cells-шаг + wrap-скан
+64 строк/8192 кластеров, платформа крутит бюджет;
+`brd_edit_wrap_sync` с WRAP_SYNC_*-флагами — has_focus-гейт не
+портируется), `es_wrap_note_edit(+_one)` с проводкой во все edit-пути
+(delete_selection, txn note_delete/finish + `EsTxn.wrap_note` (ent_wrap
+в обоих enter-путях), backspace/delete_fwd/delete_word/delete_line,
+undo/redo (NET-нота перед notify), line_series_commit, apply_foreign),
+`max_scroll_v` anchor-floor, SCROLL_* (6 команд) + NEXT/PREV_ERROR
+(`brd_diag_next`, span → stream-селекция) в `brd_edit_cmd`,
+`brd_edit_capture_persist`/`brd_edit_restore_persist` (source → cell →
+bytes, restore не армит seal и не нотифицирует). Тесты: 19 кейсов
+(101→120) — set_wrap on/off/idempotent, sync-флаги/пин топа,
+anchor-удержание контента при скане, max_cells-шаг
+(`brd_cells_max_prime`), typing/enter/merge/indent/undo под wrap,
+sibling-wrap, SCROLL_*, persist round-trip/source-anchor/at-EOL/wrap-пин,
+diag next/prev/no-errors.
+
+**Находка для тестов wrap**: `brd_wrap_visual_to_row` (и reveal-путь)
+меряют проходимые строки — абсолютные v_scroll-ожидания до скана
+неустойчивы; anchor-инварианты формулировать относительно (контент топа
+сохраняется; после скана v_scroll == точный `first_row` строки). Не
+собирать тесты через `cmake --build -q` — молча тестируется старый
+бинарь (дважды словил).
+
+**Проверка**: полный набор 45/45 (`ctest -LE perf`), сборка без
+предупреждений; src/platform не тронут. blockPage — при T5,
+replace-wrap-сайты — с find-срезом T4.
