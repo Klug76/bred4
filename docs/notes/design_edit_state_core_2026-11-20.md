@@ -31,6 +31,10 @@ typedef struct BrdEditState {
     int32_t  anchor_row, anchor_col;    /* stream-якорь, байты */
     int32_t  banchor_row, banchor_cell; /* block-якорь, клетки */
     int32_t  drag_row, drag_cell;       /* mouse-drag */
+    /* bracket-кэш (T7): ключ doc/version/lex-gen/каретка; гейт
+     * подсветки (highlight/focus) остаётся платформенным */
+    uint32_t brk_doc_id, brk_version, brk_lex_gen;
+    int32_t  brk_row, brk_col;
     BrdEditEnv env;            /* сеймы: notify/clipboard/log (§3) */
 } BrdEditState;
 ```
