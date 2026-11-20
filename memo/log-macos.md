@@ -167,3 +167,46 @@ diag next/prev/no-errors.
 **Проверка**: полный набор 45/45 (`ctest -LE perf`), сборка без
 предупреждений; src/platform не тронут. blockPage — при T5,
 replace-wrap-сайты — с find-срезом T4.
+## 2026-11-20 — TTY T2: примитивы `src/platform/tty/`
+
+**Срез выполнен** (`b058106`, план+аудит `3beec38`): терминальные
+примитивы без приложения, все headless. Модули: `tty_vmem` (прод-POSIX
+VMemOps, mmap/mprotect/madvise с обтяжкой диапазонов до страниц;
+тестовый `tests/posix_vmem.c` не тронут), `tty_decode` (байты → события:
+xterm-легенда CSI/SS3/тильда-клавиши, kitty CSI u, modifyOtherKeys
+CSI 27;m;c~, alt-префикс ESC+char, C0-нормализация ctrl+букв
+(\x08 → BACKSPACE+CTRL, \x7f → BACKSPACE), resize-репорты CSI 8;r;c,t,
+bracketed paste (закрыватель CSI 201~ держится копией префикса через
+границы фидов), OSC 52-ответы → событие-владелец `BRD_TTY_EV_OSC52`
+(malloc-байты, потребитель освобождает; коллектор растится до 8 МиБ);
+ESC-alone решается только `tty_decode_flush`; инвариант «фид по 1 байту
+== целиком» после merge-нормализации TEXT/PASTE-ранов), `tty_paint`
+(cell back-buffer {cp, fg/bg 24-бит RGB|default, flags, width 1/2/0} +
+diff → CUP/SGR/EL; `BrdTtyPaintState` — курсор+SGR терминала между
+вызовами, хранится у платформы; EL только когда хвост до конца строки
+полностью default, с защитным reset цветного фона; полный repaint при
+resize), `tty_clip` (base64 + OSC 52 encode/query/decode, ST и BEL;
+in-session store под швы `BrdEditEnv.clip_get/clip_set` с
+column-флагом; OSC 52 text-only — маркер колонки живёт в store,
+кросс-приложенческий column-paste деградирует в plain, реестр
+расхождений design §6 дополнен), `tty_term` (ops-сейм raw_enter/
+raw_leave/read_bytes/get_size/winch_pop; POSIX: cfmakeraw+VMIN=0/
+VTIME=0, TIOCGWINSZ, SIGWINCH — хендлер только volatile sig_atomic_t),
+`tty_file_io` (FS-owner: read с 2-NUL и BRD_MAX_FILE_SIZE, write_atomic
+mkstemp+fsync+rename, write_direct, stat_ex/stat_equal, mtime в нс).
+Policy: `tests/check_fs_policy_tty.cmake` — open-класс токенов только в
+tty_file_io.c (fd-уровень read/write свободен — fd приходит только из
+policy-guarded open), скан .c без заголовков (комментарий с «rename(2)»
+в .h ловился как токен). CMake: `bred4_tty_test_objs` (NOT WIN32),
+`bred4_add_tty_test` (label tty), ctest 45→51.
+
+**Находки**: base64-декодер — pads==1 выбрасывает последний байт, не
+средний (поймал round-trip на n=2); OSC-коллектор обязан нести полный
+ран с префиксом ESC]52; utest-макросы не работают в хелперах (рекорд
+test_edit_state) — в тестах tty либо fail-счётчик, либо тихие guard'ы.
+Тесты не собирать через `cmake --build -q` (проверено на T1.4).
+
+**Проверка**: полный набор 51/51 (`ctest -LE perf`), сборка без
+предупреждений (-Werror), ядро и win/mac-слои не тронуты. Селект-таргет
+`bred4_tty`/`br4`, главный цикл, alt-screen и CUA-таблица — срез T3;
+мышь и темы→SGR-палитра — T4.
