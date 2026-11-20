@@ -365,6 +365,31 @@ UTEST(lex_a_tables, swift)
     check_grammar(utest_result, BRD_LANG_SWIFT, "swift");
 }
 
+UTEST(lex_a_tables, diff)
+{
+    check_grammar(utest_result, BRD_LANG_DIFF, "diff");
+}
+
+UTEST(lex_a_tables, git_commit)
+{
+    check_grammar(utest_result, BRD_LANG_GIT_COMMIT, "git_commit");
+}
+
+UTEST(lex_a_tables, git_rebase)
+{
+    check_grammar(utest_result, BRD_LANG_GIT_REBASE, "git_rebase");
+}
+
+UTEST(lex_a_tables, docker)
+{
+    check_grammar(utest_result, BRD_LANG_DOCKER, "docker");
+}
+
+UTEST(lex_a_tables, make)
+{
+    check_grammar(utest_result, BRD_LANG_MAKE, "make");
+}
+
 UTEST(lex_a_tables, unsupported_languages)
 {
     static const BrdLang unsupported[] = {

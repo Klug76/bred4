@@ -123,6 +123,29 @@ static const char *const s_swift_ext[] = { "swift", NULL };
 static const BrdLangBracketPair s_swift_brackets[] = { { "{", "}", 1, 1, 0 }, { "[", "]", 1, 1, 0 }, { "(", ")", 1, 1, 0 } };
 static const BrdLangAutoPair s_swift_auto[] = { { "{", "}", 1, 1, 0 }, { "[", "]", 1, 1, 0 }, { "(", ")", 1, 1, 0 }, { "\"", "\"", 1, 1, 1 }, { "'", "'", 1, 1, 1 }, { "`", "`", 1, 1, 1 } };
 
+static const char *const s_diff_ext[] = { "diff", "patch", NULL };
+static const char *const s_diff_first[] = { "diff --git ", NULL };
+static const BrdLangBracketPair s_diff_brackets[] = { { "{", "}", 1, 1, 0 }, { "[", "]", 1, 1, 0 }, { "(", ")", 1, 1, 0 } };
+
+static const char *const s_git_commit_files[] = { "COMMIT_EDITMSG", "MERGE_MSG", "TAG_EDITMSG", "NOTES_EDITMSG", NULL };
+static const BrdLangBracketPair s_git_commit_brackets[] = { { "{", "}", 1, 1, 0 }, { "[", "]", 1, 1, 0 }, { "(", ")", 1, 1, 0 } };
+static const BrdLangAutoPair s_git_commit_auto[] = { { "{", "}", 1, 1, 0 }, { "[", "]", 1, 1, 0 }, { "(", ")", 1, 1, 0 }, { "'", "'", 1, 1, 3 }, { "\"", "\"", 1, 1, 1 }, { "`", "`", 1, 1, 3 }, { "/**", " */", 3, 3, 1 } };
+
+static const char *const s_git_rebase_files[] = { "git-rebase-todo", NULL };
+static const BrdLangBracketPair s_git_rebase_brackets[] = { { "{", "}", 1, 1, 0 }, { "[", "]", 1, 1, 0 }, { "(", ")", 1, 1, 0 } };
+static const BrdLangAutoPair s_git_rebase_auto[] = { { "{", "}", 1, 1, 0 }, { "[", "]", 1, 1, 0 }, { "(", ")", 1, 1, 0 }, { "'", "'", 1, 1, 3 }, { "\"", "\"", 1, 1, 1 }, { "`", "`", 1, 1, 3 }, { "/**", " */", 3, 3, 1 } };
+
+static const char *const s_docker_ext[] = { "dockerfile", NULL };
+static const char *const s_docker_files[] = { "Dockerfile", NULL };
+static const BrdLangBracketPair s_docker_brackets[] = { { "{", "}", 1, 1, 0 }, { "[", "]", 1, 1, 0 }, { "(", ")", 1, 1, 0 } };
+static const BrdLangAutoPair s_docker_auto[] = { { "{", "}", 1, 1, 0 }, { "[", "]", 1, 1, 0 }, { "(", ")", 1, 1, 0 }, { "'", "'", 1, 1, 0 }, { "\"", "\"", 1, 1, 0 } };
+
+static const char *const s_make_ext[] = { "mk", "mak", "mkfile", "dsp", NULL };
+static const char *const s_make_files[] = { "Makefile", "GNUmakefile", "BSDmakefile", "Makefile.txt", NULL };
+static const char *const s_make_first[] = { "#!/usr/bin/make", "#!/usr/bin/env make", NULL };
+static const BrdLangBracketPair s_make_brackets[] = { { "{", "}", 1, 1, 0 }, { "[", "]", 1, 1, 0 }, { "(", ")", 1, 1, 0 } };
+static const BrdLangAutoPair s_make_auto[] = { { "{", "}", 1, 1, 0 }, { "[", "]", 1, 1, 0 }, { "(", ")", 1, 1, 0 }, { "'", "'", 1, 1, 3 }, { "\"", "\"", 1, 1, 3 } };
+
 const BrdLangEntry brd_lang_entries[] = {
     { BRD_LANG_JSON, "json", "JSON", s_json_ext, s_json_files, s_json_first, NULL, s_json_brackets, 2, s_json_auto, 6 },
     { BRD_LANG_JS, "js", "JavaScript", s_js_ext, NULL, s_js_first, NULL, s_js_brackets, 4, s_js_auto, 8 },
@@ -151,6 +174,11 @@ const BrdLangEntry brd_lang_entries[] = {
     { BRD_LANG_WINSCP, "winscp", "WinSCP", NULL, NULL, NULL, s_winscp_head, s_winscp_brackets, 3, s_winscp_auto, 5 },
     { BRD_LANG_SH, "sh", "Shell Script", s_sh_ext, s_sh_files, s_sh_first, NULL, s_sh_brackets, 3, s_sh_auto, 6 },
     { BRD_LANG_SWIFT, "swift", "Swift", s_swift_ext, NULL, NULL, NULL, s_swift_brackets, 3, s_swift_auto, 6 },
+    { BRD_LANG_DIFF, "diff", "Diff", s_diff_ext, NULL, s_diff_first, NULL, s_diff_brackets, 3, NULL, 0 },
+    { BRD_LANG_GIT_COMMIT, "git-commit", "Git Commit", NULL, s_git_commit_files, NULL, NULL, s_git_commit_brackets, 3, s_git_commit_auto, 7 },
+    { BRD_LANG_GIT_REBASE, "git-rebase", "Git Rebase", NULL, s_git_rebase_files, NULL, NULL, s_git_rebase_brackets, 3, s_git_rebase_auto, 7 },
+    { BRD_LANG_DOCKER, "docker", "Docker", s_docker_ext, s_docker_files, NULL, NULL, s_docker_brackets, 3, s_docker_auto, 5 },
+    { BRD_LANG_MAKE, "make", "Makefile", s_make_ext, s_make_files, s_make_first, NULL, s_make_brackets, 3, s_make_auto, 5 },
 };
 
 const size_t brd_lang_entry_count =

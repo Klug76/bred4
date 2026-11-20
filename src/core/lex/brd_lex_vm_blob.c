@@ -27,6 +27,11 @@ extern const BrdLexVmBlob brd_lex_vm_blob_reg;
 extern const BrdLexVmBlob brd_lex_vm_blob_cmake;
 extern const BrdLexVmBlob brd_lex_vm_blob_sh;
 extern const BrdLexVmBlob brd_lex_vm_blob_swift;
+extern const BrdLexVmBlob brd_lex_vm_blob_diff;
+extern const BrdLexVmBlob brd_lex_vm_blob_git_commit;
+extern const BrdLexVmBlob brd_lex_vm_blob_git_rebase;
+extern const BrdLexVmBlob brd_lex_vm_blob_docker;
+extern const BrdLexVmBlob brd_lex_vm_blob_make;
 
 #define BLOB_MAGIC 0x31584C42u
 #define BLOB_VERSION 3u
@@ -351,6 +356,11 @@ static const BrdLexVmBlob *default_blob(BrdLang lang)
     case BRD_LANG_CMAKE: return &brd_lex_vm_blob_cmake;
     case BRD_LANG_SH:    return &brd_lex_vm_blob_sh;
     case BRD_LANG_SWIFT: return &brd_lex_vm_blob_swift;
+    case BRD_LANG_DIFF:  return &brd_lex_vm_blob_diff;
+    case BRD_LANG_GIT_COMMIT: return &brd_lex_vm_blob_git_commit;
+    case BRD_LANG_GIT_REBASE: return &brd_lex_vm_blob_git_rebase;
+    case BRD_LANG_DOCKER: return &brd_lex_vm_blob_docker;
+    case BRD_LANG_MAKE:  return &brd_lex_vm_blob_make;
     default:            return NULL;
     }
 }

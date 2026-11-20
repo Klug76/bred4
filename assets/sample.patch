@@ -1,0 +1,16 @@
+diff --git a/src/app.c b/src/app.c
+index 1a2b3c4..5d6e7f8 100644
+--- a/src/app.c
++++ b/src/app.c
+@@ -12,9 +12,11 @@ static int frame(void)
+     // context line 12
+     // context line 13
+-    int legacy = 1;
+-    update(legacy);
++    int legacy = 0;
++    update(legacy);
++    // added: migration note
+     return 0;
+ }
+-- 
+2.39.0

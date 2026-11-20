@@ -406,10 +406,11 @@ toggle; core/win32-тесты (`test_brd_bracket`, `render.bracket_fills`,
 
 ## M7.6 — Синтаксическая подсветка (T10)
 
-**СДЕЛАНО (2026-11-07; волна 2, VM-perf и CSV-flat — 2026-11-12; Python (M7.7) — 2026-11-12; V9/V2-fin — 2026-11-13; reg/CMake/WinSCP — 2026-11-14; Shell/Swift — 2026-11-19).**
-B — 27 языков (JSON, INI, BAT, CSV, HTML, JS, TS, C#, PS, CSS, XML, MD, PHP,
+**СДЕЛАНО (2026-11-07; волна 2, VM-perf и CSV-flat — 2026-11-12; Python (M7.7) — 2026-11-12; V9/V2-fin — 2026-11-13; reg/CMake/WinSCP — 2026-11-14; Shell/Swift — 2026-11-19; Diff/Git/Docker/Make — 2026-11-20).**
+B — 32 языка (JSON, INI, BAT, CSV, HTML, JS, TS, C#, PS, CSS, XML, MD, PHP,
 YAML/Unity, ShaderLab, HLSL, Haxe, AS3, C/C++, SCSV, TSV, Python, Registry,
-CMake, WinSCP, Shell, Swift); A — 23
+CMake, WinSCP, Shell, Swift, Diff, Git Commit, Git Rebase, Docker,
+Makefile); A — 28
 (те же без CSV/SCSV/TSV/WinSCP: CSV-семейство обслуживает flat-сканер столбцов
 в B, WinSCP — B-тир). A — TextMate/Pike-VM с watermark/`pad`/
 фоном/капами, B — фолбэк для длинных строк и отказа A. H4 (реестр/sniff,
@@ -424,8 +425,9 @@ path-sensitive `first_mask` с run-skip в paragraph: md 10 МиБ Debug
 10.78→**4.77–5.53 с**, `sample.cpp` 419.6→412–423 мс, `brd_doc.c`
 571.9→545–570 мс (`docs/notes/md_fence_fastpath_2026-11-13.md`). Release
 `sample.cpp` 130.9 мс, `brd_doc.c` 167.2 мс (×4.96/×4.37 к baseline V1; до V8).
-Golden 60/60 (25 фикстур): cpp 99.44/98.4, MD 100/94.8, PHP 100/99.6,
-Python 99.12/99.7, Shell 99.35/98.1, Swift 98.40/97.7, Registry/CMake
+Golden 65/65 (30 фикстур): cpp 99.44/98.4, MD 100/94.8, PHP 100/99.6,
+Python 99.12/99.7, Shell 99.35/98.1, Swift 98.40/97.7, Git Commit
+99.01/100, Git Rebase 98.64/100, Docker/Make/Diff 100/100, Registry/CMake
 100/100, остальные 100/100. Остаток — **A9**: финальные доки (сделаны 12.11) и ручная
 GUI/Release-приёмка по указанию автора; V6 — backlog.
 
@@ -498,6 +500,46 @@ oracle сбрасывает `meta.embedded.*`). Oracle снят локально
 Тесты: `lex.lang_from_path`, `lang_sniff`, `lex_a_tables.sh/swift`,
 `lex_a_golden.sh/swift`, `lex_a_doc.incremental_sh/swift`, tier-B мега-строки.
 Семплы для ручного просмотра — `assets/sample.sh`, `assets/sample.swift`.
+
+## M7.9 — Diff, Git Commit/Rebase, Docker, Makefile (B+A)
+
+**СДЕЛАНО (2026-11-20).** В том же pinned-коммите `90ca413d` вендорены
+`extensions/diff` (`source.diff`), `extensions/git-base` (`text.git-commit`,
+`text.git-rebase`; exec-строки встраивают `source.shell`), `extensions/docker`
+(`source.dockerfile`) и `extensions/make` (`source.makefile`), MIT.
+Фикстуры: `diff.diff`/`COMMIT_EDITMSG`/`git-rebase-todo` из
+`highlighting-tests` + синтетические `docker.dockerfile`/`make.makefile`.
+A-блобы: diff 2 308 comp / 9 384 raw, git_commit 3 363 / 13 848,
+git_rebase 18 584 / 98 958 (shell инлайнится для `exec`), docker 1 126 /
+4 824, make 6 363 / 29 724. B-тир: diff — plain без keywords; git-commit —
+plain c `#`; git-rebase — `#` + keywords `pick/…/merge`; docker
+переиспользует `BRD_LEX_MODE_SH` (`$VAR`/`${...}`, `F_ICASE` keywords);
+make — plain, `#`, `F_ICASE` keywords. Детект: `.diff/.patch`,
+`COMMIT_EDITMSG/MERGE_MSG/TAG_EDITMSG/NOTES_EDITMSG`, `git-rebase-todo`,
+`.dockerfile`/`Dockerfile`, `.mk/.mak/.mkfile/.dsp` +
+`Makefile/GNUmakefile/BSDmakefile/Makefile.txt`, shebang make.
+Markdown встраивает все четыре scope'а — md-блоб перегенерирован
+(1 658 252 comp / 7 430 664 raw), markdown golden без изменений.
+
+**Фикс движка (генератор):** `[^\]$`-ends (makefile target/recipe) съедают
+LF строки, после чего `$`-assert в VM проверялся против line_end и
+проваливался — контекст target утекал и все следующие строки кодировались
+как prerequisites (make golden 89.40, «всё серое после первой цели»).
+Вендоренная грамматика переписана на эквивалентный zero-width end
+`(?!\)$` (та же семантика, LF не съедается) — make 100/100, регрессий
+нет. Общий фикс VM-assert `$`-после-`
+` не делался: он ломал markdown
+fence-family (129→104 спана).
+
+**Метрики:** diff/docker/make 100.00/100.0; git_commit 99.01/100 (FP —
+invalid-подсветка длинной summary); git_rebase 98.64/100 (FP — наш движок
+применяет shell-include внутри match-captures, vscode-textmate 9.x — нет;
+проверено контрольно-позитивным тестом markdown-fence, где content-level
+include работает).
+
+**Кап меню Windows достигнут:** 32 языка = `IDM_VIEW_SYNTAX_FIRST..+31`
+(32 слота) ровно; следующее добавление языка требует расширения капа на
+Windows-линии (`win_main_internal.h`).
 
 ## M8 — D3D-бэкенд (опциональный)
 

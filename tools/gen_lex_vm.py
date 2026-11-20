@@ -83,6 +83,13 @@ LANGS = [
     ("cmake", "cmake", "CMake.tmLanguage.json", "source.cmake"),
     ("sh", "sh", "shell-unix-bash.tmLanguage.json", "source.shell"),
     ("swift", "swift", "swift.tmLanguage.json", "source.swift"),
+    ("diff", "diff", "diff.tmLanguage.json", "source.diff"),
+    ("git_commit", "git-base", "git-commit.tmLanguage.json",
+     "text.git-commit"),
+    ("git_rebase", "git-base", "git-rebase.tmLanguage.json",
+     "text.git-rebase"),
+    ("docker", "docker", "docker.tmLanguage.json", "source.dockerfile"),
+    ("make", "make", "make.tmLanguage.json", "source.makefile"),
 ]
 
 # Not emitted into C yet (A5): compiled on demand to report skip/backref
@@ -110,6 +117,13 @@ PROBE_LANGS = {
     "cmake": ("cmake", "CMake.tmLanguage.json", "source.cmake"),
     "sh": ("sh", "shell-unix-bash.tmLanguage.json", "source.shell"),
     "swift": ("swift", "swift.tmLanguage.json", "source.swift"),
+    "diff": ("diff", "diff.tmLanguage.json", "source.diff"),
+    "git_commit": ("git-base", "git-commit.tmLanguage.json",
+                   "text.git-commit"),
+    "git_rebase": ("git-base", "git-rebase.tmLanguage.json",
+                   "text.git-rebase"),
+    "docker": ("docker", "docker.tmLanguage.json", "source.dockerfile"),
+    "make": ("make", "make.tmLanguage.json", "source.makefile"),
 }
 
 SCOPE_ALIASES = {

@@ -37,6 +37,11 @@ LANG_CMAKE = 15
 LANG_WINSCP = 16
 LANG_SH = 17
 LANG_SWIFT = 18
+LANG_DIFF = 19
+LANG_GIT_COMMIT = 20
+LANG_GIT_REBASE = 21
+LANG_DOCKER = 22
+LANG_MAKE = 23
 
 F_ICASE = 1
 F_PREPROC = 2
@@ -448,6 +453,29 @@ SWIFT_KEYWORDS = {
     "Identifiable": K_TYPE, "Sendable": K_TYPE,
 }
 
+GIT_REBASE_KEYWORDS = {
+    "pick": K_KEYWORD, "squash": K_KEYWORD, "fixup": K_KEYWORD,
+    "reword": K_KEYWORD, "edit": K_KEYWORD, "drop": K_KEYWORD,
+    "exec": K_KEYWORD, "break": K_KEYWORD, "label": K_KEYWORD,
+    "reset": K_KEYWORD, "merge": K_KEYWORD,
+}
+
+DOCKER_KEYWORDS = {
+    "from": K_KEYWORD, "run": K_KEYWORD, "cmd": K_KEYWORD,
+    "label": K_KEYWORD, "expose": K_KEYWORD, "env": K_KEYWORD,
+    "add": K_KEYWORD, "copy": K_KEYWORD, "entrypoint": K_KEYWORD,
+    "volume": K_KEYWORD, "user": K_KEYWORD, "workdir": K_KEYWORD,
+    "arg": K_KEYWORD, "onbuild": K_KEYWORD, "stopsignal": K_KEYWORD,
+    "healthcheck": K_KEYWORD, "shell": K_KEYWORD, "as": K_KEYWORD,
+}
+
+MAKE_KEYWORDS = {
+    "ifeq": K_KEYWORD, "ifneq": K_KEYWORD, "ifdef": K_KEYWORD,
+    "ifndef": K_KEYWORD, "else": K_KEYWORD, "endif": K_KEYWORD,
+    "include": K_KEYWORD, "define": K_KEYWORD, "endef": K_KEYWORD,
+    "export": K_KEYWORD, "unexport": K_KEYWORD, "override": K_KEYWORD,
+}
+
 LANGS = [
     {
         "name": "JSON", "kind": LANG_JSON, "flags": 0,
@@ -584,6 +612,31 @@ LANGS = [
         "name": "SWIFT", "kind": LANG_SWIFT, "flags": F_TRIPLE,
         "line_comments": ["//"], "block": ("/*", "*/"),
         "quotes": '"', "keywords": SWIFT_KEYWORDS,
+    },
+    {
+        "name": "DIFF", "kind": LANG_DIFF, "flags": 0,
+        "line_comments": [], "block": None,
+        "quotes": '', "keywords": {},
+    },
+    {
+        "name": "GIT_COMMIT", "kind": LANG_GIT_COMMIT, "flags": 0,
+        "line_comments": ["#"], "block": None,
+        "quotes": '', "keywords": {},
+    },
+    {
+        "name": "GIT_REBASE", "kind": LANG_GIT_REBASE, "flags": 0,
+        "line_comments": ["#"], "block": None,
+        "quotes": '', "keywords": GIT_REBASE_KEYWORDS,
+    },
+    {
+        "name": "DOCKER", "kind": LANG_DOCKER, "flags": F_ICASE,
+        "line_comments": ["#"], "block": None,
+        "quotes": '"\'', "keywords": DOCKER_KEYWORDS,
+    },
+    {
+        "name": "MAKE", "kind": LANG_MAKE, "flags": F_ICASE,
+        "line_comments": ["#"], "block": None,
+        "quotes": '"\'', "keywords": MAKE_KEYWORDS,
     },
 ]
 

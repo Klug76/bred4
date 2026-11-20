@@ -156,6 +156,11 @@ set(BRED4_CORE_SOURCES
   src/core/lex/types/brd_lex_tables_winscp.c
   src/core/lex/types/brd_lex_tables_sh.c
   src/core/lex/types/brd_lex_tables_swift.c
+  src/core/lex/types/brd_lex_tables_diff.c
+  src/core/lex/types/brd_lex_tables_git_commit.c
+  src/core/lex/types/brd_lex_tables_git_rebase.c
+  src/core/lex/types/brd_lex_tables_docker.c
+  src/core/lex/types/brd_lex_tables_make.c
   src/core/lex/brd_lex_vm_blob.c
   src/core/lex/brd_lex_inflate.c
   src/core/lex/miniz/miniz_tinfl.c
@@ -182,6 +187,11 @@ set(BRED4_CORE_SOURCES
   src/core/lex/types/brd_lex_vm_blob_cmake.c
   src/core/lex/types/brd_lex_vm_blob_sh.c
   src/core/lex/types/brd_lex_vm_blob_swift.c
+  src/core/lex/types/brd_lex_vm_blob_diff.c
+  src/core/lex/types/brd_lex_vm_blob_git_commit.c
+  src/core/lex/types/brd_lex_vm_blob_git_rebase.c
+  src/core/lex/types/brd_lex_vm_blob_docker.c
+  src/core/lex/types/brd_lex_vm_blob_make.c
   src/core/lex/brd_lex_vm.c
   src/core/brd_bracket.c
   src/core/diag/brd_diag.c

@@ -1570,6 +1570,11 @@ static const GoldFixture k_gold_fixtures[] = {
     { BRD_LANG_CMAKE, "cmake_small" },
     { BRD_LANG_SH, "sh" },
     { BRD_LANG_SWIFT, "swift" },
+    { BRD_LANG_DIFF, "diff" },
+    { BRD_LANG_GIT_COMMIT, "git_commit" },
+    { BRD_LANG_GIT_REBASE, "git_rebase" },
+    { BRD_LANG_DOCKER, "docker" },
+    { BRD_LANG_MAKE, "make" },
 };
 
 UTEST(lex_a_golden, coverage)
@@ -1825,6 +1830,58 @@ UTEST(lex_a_golden, swift)
     gold_report("swift", &st);
     ASSERT_TRUE(gold_agree_pct(&st) >= 98.0);
     ASSERT_TRUE(gold_class_pct(&st) >= 96.5);
+}
+
+/* git-rebase embeds the shell grammar for exec lines; the inherited
+ * arithmetic_dollar gap is the same upstream miss as in sh. */
+UTEST(lex_a_golden, diff)
+{
+    GoldStats st;
+    gold_run(utest_result, BRD_LANG_DIFF, "diff", &st);
+    gold_report("diff", &st);
+    ASSERT_TRUE(gold_agree_pct(&st) >= 99.0);
+    ASSERT_TRUE(gold_class_pct(&st) >= 98.0);
+}
+
+/* The commit summary keeps its own 50-column invalid hint the oracle
+ * does not reproduce on this fixture (FP 18 on `& diff test`). */
+UTEST(lex_a_golden, git_commit)
+{
+    GoldStats st;
+    gold_run(utest_result, BRD_LANG_GIT_COMMIT, "git_commit", &st);
+    gold_report("git_commit", &st);
+    ASSERT_TRUE(gold_agree_pct(&st) >= 99.0);
+    ASSERT_TRUE(gold_class_pct(&st) >= 99.0);
+}
+
+/* vscode-textmate leaves exec-line contents plain: the shell grammar
+ * include inside match-captures does not resolve there. Our engine
+ * applies it (richer colouring, FP only). */
+UTEST(lex_a_golden, git_rebase)
+{
+    GoldStats st;
+    gold_run(utest_result, BRD_LANG_GIT_REBASE, "git_rebase", &st);
+    gold_report("git_rebase", &st);
+    ASSERT_TRUE(gold_agree_pct(&st) >= 98.5);
+    ASSERT_TRUE(gold_class_pct(&st) >= 99.0);
+}
+
+UTEST(lex_a_golden, docker)
+{
+    GoldStats st;
+    gold_run(utest_result, BRD_LANG_DOCKER, "docker", &st);
+    gold_report("docker", &st);
+    ASSERT_TRUE(gold_agree_pct(&st) >= 99.0);
+    ASSERT_TRUE(gold_class_pct(&st) >= 98.0);
+}
+
+UTEST(lex_a_golden, make)
+{
+    GoldStats st;
+    gold_run(utest_result, BRD_LANG_MAKE, "make", &st);
+    gold_report("make", &st);
+    ASSERT_TRUE(gold_agree_pct(&st) >= 99.0);
+    ASSERT_TRUE(gold_class_pct(&st) >= 98.0);
 }
 
 UTEST_MAIN();

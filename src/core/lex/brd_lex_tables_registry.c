@@ -30,4 +30,9 @@ const BrdLexTable *const brd_lex_tables[BRD_LANG_COUNT] = {
     [BRD_LANG_WINSCP] = &brd_lex_table_winscp,
     [BRD_LANG_SH] = &brd_lex_table_sh,
     [BRD_LANG_SWIFT] = &brd_lex_table_swift,
+    [BRD_LANG_DIFF] = &brd_lex_table_diff,
+    [BRD_LANG_GIT_COMMIT] = &brd_lex_table_git_commit,
+    [BRD_LANG_GIT_REBASE] = &brd_lex_table_git_rebase,
+    [BRD_LANG_DOCKER] = &brd_lex_table_docker,
+    [BRD_LANG_MAKE] = &brd_lex_table_make,
 };
