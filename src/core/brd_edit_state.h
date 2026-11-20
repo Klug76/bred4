@@ -27,6 +27,14 @@ typedef struct {
     /* fan-out of one edit transaction to sibling panes (win
      * BRED4WM_DOC_CHANGED); the note is valid only during the call */
     void (*on_doc_note)(void *ud, const BrdEditNote *note);
+    /* Clipboard backend (win: CF_UNICODETEXT + markers; TTY: OSC 52 /
+     * pbcopy). NULL = no clipboard. get returns malloc'd internal bytes
+     * the caller frees (false = nothing to paste; true with len 0 =
+     * an empty clip) and the column marker flag. */
+    bool (*clip_get)(void *ud, uint8_t **out_bytes, uint32_t *out_len,
+                     bool *out_column);
+    void (*clip_set)(void *ud, const uint8_t *bytes, uint32_t len,
+                     bool column);
 } BrdEditEnv;
 
 typedef struct {
@@ -45,6 +53,9 @@ typedef struct {
      * fired by brd_edit_tick; a doc switch does NOT disarm (win parity). */
     bool     seal_armed;
     uint64_t seal_deadline;
+    /* EOL written between block-copy rows (win joins with CRLF; mac with
+     * LF — the T5 divergence). Stream copies keep each line's own EOL. */
+    BrdEol   clip_eol;
     BrdEditEnv env;
 } BrdEditState;
 
@@ -57,7 +68,9 @@ typedef enum {
     BRD_EDIT_MOVE_LINE_START, BRD_EDIT_MOVE_LINE_END,
     BRD_EDIT_MOVE_DOC_START, BRD_EDIT_MOVE_DOC_END,
     BRD_EDIT_MOVE_SCREEN_TOP, BRD_EDIT_MOVE_SCREEN_BOTTOM,
-    BRD_EDIT_MOVE_SELECT_ALL, BRD_EDIT_MOVE_CLEAR_SELECTION
+    BRD_EDIT_MOVE_SELECT_ALL, BRD_EDIT_MOVE_CLEAR_SELECTION,
+    BRD_EDIT_MOVE_BLOCK_CHAR_LEFT, BRD_EDIT_MOVE_BLOCK_CHAR_RIGHT,
+    BRD_EDIT_MOVE_BLOCK_LINE_UP, BRD_EDIT_MOVE_BLOCK_LINE_DOWN
 } BrdEditMove;
 
 /* init zeroes the state, resets scroll/caret, derives the goal and
@@ -119,6 +132,11 @@ bool brd_edit_cmd(BrdEditState *st, BrdEditCmd cmd, uint64_t now_us,
 bool brd_edit_text(BrdEditState *st, const uint8_t *utf8, uint32_t len,
                    uint64_t now_us, const BrdEditViewport *vp);
 
+/* The Tab key: plain insert (or the block/axis/indent-zone paths), with
+ * shift → outdent (indent zone / block outdent / plain outdent). */
+bool brd_edit_tab(BrdEditState *st, bool shift, uint64_t now_us,
+                  const BrdEditViewport *vp);
+
 /* Platform timer tick: fires the undo seal when its deadline passed. */
 void brd_edit_tick(BrdEditState *st, uint64_t now_us);
 
@@ -131,3 +149,30 @@ bool brd_edit_dirty(const BrdDoc *doc, bool saved_once);
  * brackets, clamp the scroll. Wrap realignment arrives with T1.4. */
 void brd_edit_apply_foreign(BrdEditState *st, const BrdEditNote *note,
                             const BrdEditViewport *vp);
+
+/* ── clipboard engine (T1.3) ────────────────────────────────────────── */
+
+/* Copy the active selection (stream: each line keeps its own EOL; block:
+ * the cell rectangle with the E3/E4 rules, rows joined with clip_eol).
+ * Returns malloc'd internal bytes the caller frees; out_column carries
+ * the block marker for the platform packaging. */
+bool brd_edit_copy(BrdEditState *st, uint8_t **out_bytes, uint32_t *out_len,
+                   bool *out_column);
+
+/* Copy + delete the selection (one command). */
+bool brd_edit_cut(BrdEditState *st, uint64_t now_us,
+                  const BrdEditViewport *vp);
+
+/* Paste from the env clipboard backend; plain forces the full-duplicate
+ * block path and ignores the column marker. */
+bool brd_edit_paste(BrdEditState *st, bool plain, uint64_t now_us,
+                    const BrdEditViewport *vp);
+
+/* Paste the given internal bytes (sanitized: escapes/malformed → U+FFFD,
+ * like the OS conversion both GUI platforms do). Dispatch: BLOCK
+ * selection → N==M / N==1 row-wise, N≠M full duplicate; column marker →
+ * column insert; else the stream paste (+ the indent conversion as a
+ * second undo record). */
+bool brd_edit_paste_bytes(BrdEditState *st, const uint8_t *bytes,
+                          uint32_t len, bool column, bool plain,
+                          uint64_t now_us, const BrdEditViewport *vp);

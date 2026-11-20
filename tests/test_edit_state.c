@@ -32,6 +32,11 @@ typedef struct {
     int notes;             /* on_doc_note count */
     int chain_len;         /* steps of the last note */
     BrdEditState *foreign; /* sibling pane to apply notes to */
+    /* fake clipboard */
+    bool clip_on;
+    bool clip_column;
+    uint32_t clip_len;
+    uint8_t *clip;
 } EsEnv;
 
 static int es_fail;
@@ -56,6 +61,40 @@ static void es_on_note(void *ud, const BrdEditNote *note)
         brd_edit_apply_foreign(e->foreign, note, vp_std());
 }
 
+static bool es_clip_get(void *ud, uint8_t **out_bytes, uint32_t *out_len,
+                        bool *out_column)
+{
+    EsEnv *e = (EsEnv *)ud;
+    if (!e->clip_on) return false;
+    *out_column = e->clip_column;
+    *out_len = e->clip_len;
+    *out_bytes = NULL;
+    if (e->clip_len) {
+        *out_bytes = (uint8_t *)malloc(e->clip_len);
+        if (!*out_bytes) return false;
+        memcpy(*out_bytes, e->clip, e->clip_len);
+    }
+    return true;
+}
+
+static void es_clip_set(void *ud, const uint8_t *bytes, uint32_t len,
+                        bool column)
+{
+    EsEnv *e = (EsEnv *)ud;
+    free(e->clip);
+    e->clip = NULL;
+    e->clip_len = 0;
+    e->clip_on = true;
+    e->clip_column = column;
+    if (len) {
+        e->clip = (uint8_t *)malloc(len);
+        if (e->clip) {
+            memcpy(e->clip, bytes, len);
+            e->clip_len = len;
+        }
+    }
+}
+
 static bool es_open(EsEnv *e, const char *text)
 {
     size_t n = strlen(text);
@@ -73,7 +112,8 @@ static bool es_open(EsEnv *e, const char *text)
     if (!e->doc) return false;
     brd_cells_recompute_max(e->doc);
     BrdEditEnv env = { .ud = e, .on_caret = es_on_caret,
-                       .on_doc_note = es_on_note };
+                       .on_doc_note = es_on_note,
+                       .clip_get = es_clip_get, .clip_set = es_clip_set };
     brd_edit_state_init(&e->st, e->doc, &env);
     return true;
 }
@@ -81,6 +121,7 @@ static bool es_open(EsEnv *e, const char *text)
 static void es_close(EsEnv *e)
 {
     brd_edit_state_close(&e->st);
+    free(e->clip);
     if (e->doc) brd_doc_close(e->doc);
     if (e->file) brd_file_close(e->file);
     if (e->pool) flo_pool_destroy(e->pool);
@@ -1512,6 +1553,444 @@ UTEST(EditState, EditingInvariantSweep)
         ASSERT_EQ(0, es_fail);
         es_close(&e);
     }
+}
+
+/* ── 18. block selection (T1.3) ─────────────────────────────────────── */
+
+/* anchor cell (ar,acell) + active corner (cr,ccell) — win
+ * win_edit_debug_set_block semantics, normalized */
+static void es_install_block(EsEnv *e, int ar, int acell, int cr, int ccell)
+{
+    e->st.banchor_row = ar;
+    e->st.banchor_cell = acell;
+    brd_edit_set_caret(&e->st, cr, 0, true);
+    brd_edit_set_caret_cell(&e->st, cr, ccell, -1, true);
+    /* win keeps the caret cell-first while a BLOCK is active */
+    e->st.view.caret_cell = ccell;
+    e->st.view.caret_voff = 0;
+    e->st.view.sel_mode = BRD_SEL_BLOCK;
+    e->st.view.has_selection = true;
+    e->st.view.blk_r0 = ar < cr ? ar : cr;
+    e->st.view.blk_c0 = acell < ccell ? acell : ccell;
+    e->st.view.blk_r1 = ar < cr ? cr : ar;
+    e->st.view.blk_c1 = acell < ccell ? ccell : acell;
+}
+
+static void es_expect_clip(EsEnv *e, const char *text, bool column)
+{
+    ES_EXPECT(e->clip_on);
+    ES_EXPECT(e->clip_column == column);
+    ES_EXPECT(e->clip_len == strlen(text));
+    if (e->clip && e->clip_len == strlen(text))
+        ES_EXPECT(memcmp(e->clip, text, e->clip_len) == 0);
+}
+
+static void es_clip_prime(EsEnv *e, const char *text, bool column)
+{
+    es_clip_set(e, (const uint8_t *)text, (uint32_t)strlen(text), column);
+}
+
+UTEST(EditState, BlockCopyTabsAndShortRows)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, "\tabc\r\nxy"));
+    es_install_block(&e, 0, 0, 1, 4);
+    uint8_t *bytes = NULL;
+    uint32_t len = 0;
+    bool col = false;
+    ASSERT_TRUE(brd_edit_copy(&e.st, &bytes, &len, &col));
+    es_expect_clip(&e, "\t\r\nxy", true);
+    ES_EXPECT(len == 5);
+    ES_EXPECT(memcmp(bytes, "\t\r\nxy", 5) == 0);
+    free(bytes);
+    e.st.view.vspace = true;
+    ASSERT_TRUE(brd_edit_copy(&e.st, &bytes, &len, &col));
+    es_expect_clip(&e, "\t\r\nxy  ", true);
+    ES_EXPECT(len == 7);
+    ES_EXPECT(memcmp(bytes, "\t\r\nxy  ", 7) == 0);
+    free(bytes);
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
+UTEST(EditState, BlockCopyPartialWide)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, "a\xE4\xBD\xA0" "b\r\ncd"));
+    es_install_block(&e, 0, 0, 1, 2);
+    uint8_t *bytes = NULL;
+    uint32_t len = 0;
+    bool col = false;
+    ASSERT_TRUE(brd_edit_copy(&e.st, &bytes, &len, &col));
+    ES_EXPECT(len == 6);
+    ES_EXPECT(memcmp(bytes, "a \r\ncd", 6) == 0);
+    free(bytes);
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
+UTEST(EditState, BlockCopyLFPolicy)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, D3));
+    es_install_block(&e, 0, 0, 1, 1);
+    e.st.clip_eol = BRD_EOL_LF;
+    uint8_t *bytes = NULL;
+    uint32_t len = 0;
+    bool col = false;
+    ASSERT_TRUE(brd_edit_copy(&e.st, &bytes, &len, &col));
+    ES_EXPECT(len == 3);
+    ES_EXPECT(memcmp(bytes, "a\nd", 3) == 0);
+    free(bytes);
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
+UTEST(EditState, BlockTypingReplacesOneUndo)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, D3));
+    es_install_block(&e, 0, 1, 1, 3);
+    es_type(&e, "Z");
+    es_expect_doc(&e, "aZ\r\ndZ\r\nghi");
+    es_cmd(&e, BRD_EDIT_CMD_UNDO);
+    es_expect_doc(&e, D3);
+    ES_EXPECT(e.st.view.sel_mode == BRD_SEL_BLOCK);
+    ES_EXPECT(e.st.view.has_selection);
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
+UTEST(EditState, BlockDeleteTabSplit)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, "\tab\r\nxy"));
+    es_install_block(&e, 0, 2, 1, 6);
+    es_cmd(&e, BRD_EDIT_CMD_DELETE_FWD);
+    es_expect_doc(&e, "  \r\nxy");
+    es_cmd(&e, BRD_EDIT_CMD_UNDO);
+    es_expect_doc(&e, "\tab\r\nxy");
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
+UTEST(EditState, BlockMoveSeedsAndClamps)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, D3));
+    es_install(&e, 0, 0, 0, 1);
+    es_move(&e, BRD_EDIT_MOVE_BLOCK_CHAR_RIGHT, false);
+    ES_EXPECT(e.st.view.sel_mode == BRD_SEL_BLOCK);
+    ES_EXPECT(e.st.view.has_selection);
+    ES_EXPECT(e.st.view.blk_r0 == 0 && e.st.view.blk_c0 == 1);
+    ES_EXPECT(e.st.view.blk_r1 == 0 && e.st.view.blk_c1 == 2);
+    for (int i = 0; i < 5; i++)
+        es_move(&e, BRD_EDIT_MOVE_BLOCK_LINE_DOWN, false);
+    ES_EXPECT(e.st.view.blk_r1 == 2);
+    es_move(&e, BRD_EDIT_MOVE_BLOCK_CHAR_LEFT, false);
+    ES_EXPECT(e.st.view.blk_c1 == 1);
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
+/* ── 19. axis (T1.3) ────────────────────────────────────────────────── */
+
+UTEST(EditState, AxisTypingInsertsAllRows)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, "abc\r\nde\r\nf"));
+    es_install_block(&e, 0, 1, 2, 1);
+    es_type(&e, "Z");
+    es_expect_doc(&e, "aZbc\r\ndZe\r\nfZ");
+    ES_EXPECT(e.st.view.blk_c0 == 2 && e.st.view.blk_c1 == 2);
+    es_cmd(&e, BRD_EDIT_CMD_UNDO);
+    es_expect_doc(&e, "abc\r\nde\r\nf");
+    ES_EXPECT(e.st.view.blk_c0 == 1 && e.st.view.blk_c1 == 1);
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
+UTEST(EditState, AxisBackspaceJoinsCollapses)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, D3));
+    es_install_block(&e, 0, 0, 1, 0);
+    es_cmd(&e, BRD_EDIT_CMD_DELETE_BACK);
+    es_expect_doc(&e, "abcdef\r\nghi");
+    ES_EXPECT(e.st.view.sel_mode == BRD_SEL_NONE);
+    es_cmd(&e, BRD_EDIT_CMD_UNDO);
+    es_expect_doc(&e, D3);
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
+UTEST(EditState, AxisDeletePerRowKeepsAxis)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, "ab\r\ncd"));
+    es_install_block(&e, 0, 1, 1, 1);
+    es_cmd(&e, BRD_EDIT_CMD_DELETE_FWD);
+    es_expect_doc(&e, "a\r\nc");
+    ES_EXPECT(e.st.view.blk_c0 == 1 && e.st.view.blk_c1 == 1);
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
+UTEST(EditState, AxisDeleteStructuralCollapses)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, "ab\r\ncd\r\ne"));
+    es_install_block(&e, 0, 2, 1, 2);
+    es_cmd(&e, BRD_EDIT_CMD_DELETE_FWD);
+    es_expect_doc(&e, "abcde");
+    ES_EXPECT(e.st.view.sel_mode == BRD_SEL_NONE);
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
+UTEST(EditState, AxisEnterSplitsCollapses)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, "abc\r\ndef"));
+    es_install_block(&e, 0, 1, 1, 1);
+    es_type(&e, "\r\n");
+    es_expect_doc(&e, "a\r\nbc\r\nd\r\nef");
+    ES_EXPECT(e.st.view.sel_mode == BRD_SEL_NONE);
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
+UTEST(EditState, AxisEndCollapsesRectHomeFirstNonspace)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, "  xy\r\nab\r\ncd"));
+    es_install_block(&e, 0, 0, 1, 1);
+    es_install(&e, 0, 0, 1, 0);          /* re-anchor caret on row 1 */
+    brd_edit_set_caret_cell(&e.st, 1, 1, -1, true);
+    e.st.view.sel_mode = BRD_SEL_BLOCK;
+    e.st.view.has_selection = true;
+    e.st.view.blk_r0 = 0; e.st.view.blk_c0 = 0;
+    e.st.view.blk_r1 = 1; e.st.view.blk_c1 = 1;
+    es_move(&e, BRD_EDIT_MOVE_LINE_END, false);
+    ES_EXPECT(e.st.view.blk_c0 == 2 && e.st.view.blk_c1 == 2);
+    es_move(&e, BRD_EDIT_MOVE_LINE_START, false);
+    ES_EXPECT(e.st.view.blk_c0 == 0 && e.st.view.blk_c1 == 0);
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
+UTEST(EditState, AxisTabAdvances)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, "abc\r\ndef"));
+    es_install_block(&e, 0, 1, 1, 1);
+    es_type(&e, "\t");
+    es_expect_doc(&e, "a\tbc\r\nd\tef");
+    ES_EXPECT(e.st.view.blk_c0 == 4 && e.st.view.blk_c1 == 4);
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
+/* ── 20. block tab / paste (T1.3) ───────────────────────────────────── */
+
+UTEST(EditState, BlockTabIndentZone)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, "  ab\r\n  cd"));
+    es_install_block(&e, 0, 0, 1, 1);
+    es_type(&e, "\t");
+    es_expect_doc(&e, "      ab\r\n      cd");
+    ES_EXPECT(e.st.view.blk_c0 == 4 && e.st.view.blk_c1 == 5);
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
+UTEST(EditState, BlockShiftTabOutdentLeft)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, "    ab\r\n    cd"));
+    es_install_block(&e, 0, 2, 1, 4);
+    ASSERT_TRUE(brd_edit_tab(&e.st, true, e.now, vp_std()));
+    es_expect_doc(&e, "  ab\r\n  cd");
+    ES_EXPECT(e.st.view.blk_c0 == 0 && e.st.view.blk_c1 == 2);
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
+UTEST(EditState, BlockTabTextReplaces)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, "abc\r\ndef"));
+    es_install_block(&e, 0, 2, 1, 3);
+    es_type(&e, "\t");
+    es_expect_doc(&e, "ab\t\r\nde\t");
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
+UTEST(EditState, PasteStreamOneUndo)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, "abc"));
+    es_install(&e, 0, 0, 0, 3);
+    es_clip_prime(&e, "X\r\nY", false);
+    ASSERT_TRUE(brd_edit_paste(&e.st, false, e.now, vp_std()));
+    es_expect_doc(&e, "abcX\r\nY");
+    es_expect_caret(&e, 1, 1);
+    es_cmd(&e, BRD_EDIT_CMD_UNDO);
+    es_expect_doc(&e, "abc");
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
+UTEST(EditState, PasteConvertsIndentSecondRecord)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, "\tA\r\nB"));
+    es_install(&e, 0, 0, 1, 0);
+    es_clip_prime(&e, "    x\r\ny", false);
+    ASSERT_TRUE(brd_edit_paste(&e.st, false, e.now, vp_std()));
+    es_expect_doc(&e, "\tA\r\n\tx\r\nyB");
+    es_cmd(&e, BRD_EDIT_CMD_UNDO);
+    es_expect_doc(&e, "\tA\r\n    x\r\nyB");
+    es_cmd(&e, BRD_EDIT_CMD_UNDO);
+    es_expect_doc(&e, "\tA\r\nB");
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
+UTEST(EditState, PasteColumnGrowsEof)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, "ab"));
+    es_install(&e, 0, 0, 0, 1);
+    es_clip_prime(&e, "X\r\nY\r\nZ", true);
+    ASSERT_TRUE(brd_edit_paste(&e.st, false, e.now, vp_std()));
+    es_expect_doc(&e, "aXb\r\n Y\r\n Z");
+    es_expect_caret(&e, 2, 2);
+    es_cmd(&e, BRD_EDIT_CMD_UNDO);
+    es_expect_doc(&e, "ab");
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
+UTEST(EditState, BlockPasteNeqMFullDuplicate)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, D3));
+    es_install_block(&e, 0, 1, 2, 1);
+    es_clip_prime(&e, "P\r\nQ", false);
+    ASSERT_TRUE(brd_edit_paste(&e.st, false, e.now, vp_std()));
+    es_expect_doc(&e, "aP\r\nQbc\r\ndP\r\nQef\r\ngP\r\nQhi");
+    es_expect_caret(&e, 5, 1);
+    es_cmd(&e, BRD_EDIT_CMD_UNDO);
+    es_expect_doc(&e, D3);
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
+UTEST(EditState, BlockPasteMarkerKeepsTrailingEmpty)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, D3));
+    es_install_block(&e, 0, 0, 1, 1);
+    es_clip_prime(&e, "X\r\n", true);
+    ASSERT_TRUE(brd_edit_paste(&e.st, false, e.now, vp_std()));
+    es_expect_doc(&e, "Xbc\r\nef\r\nghi");
+    es_close(&e);
+}
+
+UTEST(EditState, BlockPastePlainStripsTrailingEol)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, D3));
+    es_install_block(&e, 0, 0, 1, 1);
+    es_clip_prime(&e, "X\r\n", false);
+    ASSERT_TRUE(brd_edit_paste(&e.st, false, e.now, vp_std()));
+    es_expect_doc(&e, "Xbc\r\nXef\r\nghi");
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
+UTEST(EditState, EmptyClipOverBlockClearsRect)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, "abc\r\ndef"));
+    es_install_block(&e, 0, 0, 1, 1);
+    es_clip_prime(&e, "", true);
+    ASSERT_TRUE(brd_edit_paste(&e.st, false, e.now, vp_std()));
+    es_expect_doc(&e, "bc\r\nef");
+    es_cmd(&e, BRD_EDIT_CMD_UNDO);
+    es_expect_doc(&e, "abc\r\ndef");
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
+UTEST(EditState, EmptyClipNoSelectionNoop)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, "abc"));
+    es_install(&e, 0, 0, 0, 1);
+    es_clip_prime(&e, "", false);
+    ASSERT_TRUE(brd_edit_paste(&e.st, false, e.now, vp_std()));
+    es_expect_doc(&e, "abc");
+    ES_EXPECT(!brd_doc_can_undo(e.doc));
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
+UTEST(EditState, CutStreamRestoresOnUndo)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, "abcdef"));
+    es_install_sel(&e, 0, 1, 0, 4);
+    ASSERT_TRUE(brd_edit_cut(&e.st, e.now, vp_std()));
+    es_expect_doc(&e, "aef");
+    es_expect_clip(&e, "bcd", false);
+    es_cmd(&e, BRD_EDIT_CMD_UNDO);
+    es_expect_doc(&e, "abcdef");
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
+UTEST(EditState, CutBlockRestoresOnUndo)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, "abc\r\ndef"));
+    es_install_block(&e, 0, 1, 1, 2);
+    ASSERT_TRUE(brd_edit_cut(&e.st, e.now, vp_std()));
+    es_expect_doc(&e, "ac\r\ndf");
+    es_expect_clip(&e, "b\r\ne", true);
+    es_cmd(&e, BRD_EDIT_CMD_UNDO);
+    es_expect_doc(&e, "abc\r\ndef");
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
 }
 
 UTEST_MAIN()
