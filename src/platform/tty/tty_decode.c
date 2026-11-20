@@ -50,6 +50,16 @@ static void ev_text_slice(BrdTtyDecode *d, const uint8_t *bytes, uint32_t len,
     ev_push(d, &ev);
 }
 
+/* Paste content between EV_PASTE_BEGIN and EV_PASTE_END; borrowed from
+ * the feed like TEXT. */
+static void ev_paste_slice(BrdTtyDecode *d, const uint8_t *bytes,
+                           uint32_t len)
+{
+    BrdTtyEvent ev = { .kind = BRD_TTY_EV_PASTE, .bytes = bytes,
+                       .len = len };
+    ev_push(d, &ev);
+}
+
 static void ev_text_cp(BrdTtyDecode *d, uint32_t cp, uint32_t mods)
 {
     BrdTtyEvent ev = { .kind = BRD_TTY_EV_TEXT, .mods = mods };
@@ -303,7 +313,7 @@ static bool paste_hold_step(BrdTtyDecode *d, const uint8_t *data,
         return false;
     }
     /* the held bytes were ordinary content */
-    ev_text_slice(d, d->paste_hold, d->paste_hold_len, 0);
+    ev_paste_slice(d, d->paste_hold, d->paste_hold_len);
     d->paste_hold_len = 0;
     return false;
 }
@@ -323,7 +333,7 @@ static void paste_feed(BrdTtyDecode *d, const uint8_t *data, uint32_t len,
             uint32_t n = len - *i;
             if (n >= 6 && memcmp(data + *i, PASTE_END_SEQ, 6) == 0) {
                 if (*i > start)
-                    ev_text_slice(d, data + start, *i - start, 0);
+                    ev_paste_slice(d, data + start, *i - start);
                 *i += 6;
                 d->in_paste = false;
                 d->paste_hold_len = 0;
@@ -334,7 +344,7 @@ static void paste_feed(BrdTtyDecode *d, const uint8_t *data, uint32_t len,
             if (n < 6 && memcmp(data + *i, PASTE_END_SEQ, n) == 0) {
                 /* possible closer split across feeds: hold it */
                 if (*i > start)
-                    ev_text_slice(d, data + start, *i - start, 0);
+                    ev_paste_slice(d, data + start, *i - start);
                 memcpy(d->paste_hold, data + *i, n);
                 d->paste_hold_len = n;
                 *i = len;
@@ -353,7 +363,7 @@ static void paste_feed(BrdTtyDecode *d, const uint8_t *data, uint32_t len,
         }
     }
     if (len - hold > start)
-        ev_text_slice(d, data + start, len - hold - start, 0);
+        ev_paste_slice(d, data + start, len - hold - start);
     if (hold) {
         memcpy(d->paste_hold, data + len - hold, hold);
         d->paste_hold_len = hold;

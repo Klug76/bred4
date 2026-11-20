@@ -1,0 +1,42 @@
+#pragma once
+#include <stdint.h>
+#include <stdbool.h>
+#include "core/brd_doc.h"
+#include "core/brd_file.h"
+#include "platform/tty/tty_file_io.h"
+
+/*
+ * tty_session.h — document lifecycle of the TTY target: open (read →
+ * decode → doc → language/diag attach → staleness baseline) and save
+ * (serialize → atomic write → committed). UTF-8 paths; the file/doc
+ * pair mirrors WinSession without MRU, recovery or per-type prefs
+ * (those are T4).
+ */
+
+struct BrdTtyApp;   /* tty_app.h defines it; session edits through it */
+
+typedef struct {
+    BrdFile    *file;       /* NULL for a fresh document */
+    BrdDoc     *doc;
+    char        path[4096];
+    bool        has_path;
+    BrdEncoding encoding;   /* what the file was decoded as / saves as */
+    bool        bom;
+    BrdEol      eol_policy;
+    BrdLang     lang;
+    bool        saved_once;
+    TtyFileStat disk;       /* the baseline of the bytes on disk */
+} TtySession;
+
+void tty_session_init(TtySession *s);
+void tty_session_close(TtySession *s);
+
+/* A fresh empty document (brd_doc_new + install + no language). */
+void tty_session_install_new(struct BrdTtyApp *a);
+
+/* Full open into the app (switches the doc, attaches language and
+ * diagnostics, squeezes the pool). false = a.msg carries the reason. */
+bool tty_session_open_file(struct BrdTtyApp *a, const char *path);
+
+/* Serialize + atomic write + committed bookkeeping. false = a.msg. */
+bool tty_session_save(struct BrdTtyApp *a);

@@ -1,0 +1,699 @@
+#include "utest.h"
+#include <fcntl.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+#include "core/brd_doc.h"
+#include "platform/tty/tty_app.h"
+
+/*
+ * br4 against a fake ops seam: scripted input chunks, a virtual clock
+ * and a captured output stream. The loop is driven one iterate at a
+ * time; assertions read screen cells (tty_paint) and the document.
+ * No real terminal, no real clock, no real tty state.
+ */
+
+#define TTY_ROWS 24
+#define TTY_COLS 80
+
+typedef struct {
+    /* input script: one chunk per read call */
+    const char *chunk[32];
+    int         chunk_count, chunk_pos;
+    /* capture */
+    uint8_t *out;
+    size_t   out_len, out_cap;
+    int32_t  rows, cols;
+    bool     winch, size_ok, raw_ok, write_ok;
+    int      wait_rc;
+    uint64_t now;
+    int      enters, leaves, waits;
+} FakeOps;
+
+static bool fo_enter(void *ud)
+{
+    ((FakeOps *)ud)->enters++;
+    return ((FakeOps *)ud)->raw_ok;
+}
+
+static void fo_leave(void *ud)
+{
+    ((FakeOps *)ud)->leaves++;
+}
+
+static int fo_read(void *ud, uint8_t *buf, int cap)
+{
+    FakeOps *f = (FakeOps *)ud;
+    if (f->chunk_pos >= f->chunk_count) return 0;
+    const char *c = f->chunk[f->chunk_pos++];
+    int n = (int)strlen(c);
+    if (n > cap) n = cap;
+    memcpy(buf, c, (size_t)n);
+    return n;
+}
+
+static bool fo_size(void *ud, int32_t *rows, int32_t *cols)
+{
+    FakeOps *f = (FakeOps *)ud;
+    if (!f->size_ok) return false;
+    *rows = f->rows;
+    *cols = f->cols;
+    return true;
+}
+
+static bool fo_winch(void *ud)
+{
+    FakeOps *f = (FakeOps *)ud;
+    if (!f->winch) return false;
+    f->winch = false;
+    return true;
+}
+
+static bool fo_write(void *ud, const uint8_t *bytes, int len)
+{
+    FakeOps *f = (FakeOps *)ud;
+    if (!f->write_ok || len <= 0) return f->write_ok;
+    if (f->out_len + (size_t)len > f->out_cap) {
+        size_t cap = f->out_cap ? f->out_cap : 1024;
+        while (cap < f->out_len + (size_t)len) cap *= 2;
+        uint8_t *p = (uint8_t *)realloc(f->out, cap);
+        if (!p) return false;
+        f->out = p;
+        f->out_cap = cap;
+    }
+    memcpy(f->out + f->out_len, bytes, (size_t)len);
+    f->out_len += (size_t)len;
+    return true;
+}
+
+static int fo_wait(void *ud, int timeout_ms)
+{
+    (void)timeout_ms;
+    ((FakeOps *)ud)->waits++;
+    return ((FakeOps *)ud)->wait_rc;
+}
+
+static uint64_t fo_now(void *ud)
+{
+    return ((FakeOps *)ud)->now;
+}
+
+static const BrdTtyOps k_fake = {
+    .ud = NULL,
+    .raw_enter = fo_enter, .raw_leave = fo_leave, .read_bytes = fo_read,
+    .get_size = fo_size, .winch_pop = fo_winch, .write_out = fo_write,
+    .wait_ms = fo_wait, .now_us = fo_now,
+};
+
+/* ops.ud belongs to the seam: every test gets a copy aimed at its fake */
+static BrdTtyOps fake_ops(FakeOps *f)
+{
+    BrdTtyOps ops = k_fake;
+    ops.ud = f;
+    return ops;
+}
+
+static void fake_init(FakeOps *f)
+{
+    memset(f, 0, sizeof *f);
+    f->rows = TTY_ROWS;
+    f->cols = TTY_COLS;
+    f->size_ok = true;
+    f->raw_ok = true;
+    f->write_ok = true;
+}
+
+static void app_feed(BrdTtyApp *a, const char *bytes)
+{
+    FakeOps *f = (FakeOps *)a->ops.ud;
+    if (f->chunk_count >= 32) return;   /* script overflow: tests stay small */
+    f->chunk[f->chunk_count++] = bytes;
+}
+
+static void app_step(BrdTtyApp *a)
+{
+    tty_app_iterate(a);
+}
+
+/* ── temp files (the same mkdtemp pattern as test_tty_file_io) ──────── */
+
+typedef struct {
+    char dir[256];
+} TempDir;
+
+static const char *td_path(TempDir *td, const char *name, char *buf,
+                           size_t cap)
+{
+    snprintf(buf, cap, "%s/%s", td->dir, name);
+    return buf;
+}
+
+static bool td_make(TempDir *td)
+{
+    const char *base = getenv("TMPDIR");
+    if (!base || !*base) base = "/tmp";
+    snprintf(td->dir, sizeof td->dir, "%s/bred4-tty-app-XXXXXX", base);
+    return mkdtemp(td->dir) != NULL;
+}
+
+static bool td_write(TempDir *td, const char *name, const char *content)
+{
+    char p[300];
+    return tty_file_write_direct(td_path(td, name, p, sizeof p),
+                                 (const uint8_t *)content, strlen(content));
+}
+
+static bool td_read(TempDir *td, const char *name, char *buf, size_t cap)
+{
+    char p[300];
+    uint8_t *bytes = NULL;
+    size_t len = 0;
+    if (!tty_file_read_bytes(td_path(td, name, p, sizeof p), &bytes, &len,
+                             NULL, NULL))
+        return false;
+    bool ok = len + 1 <= cap;
+    if (ok) {
+        memcpy(buf, bytes, len);
+        buf[len] = 0;
+    }
+    free(bytes);
+    return ok;
+}
+
+/* ── cell helpers ───────────────────────────────────────────────────── */
+
+static bool cell_is(BrdTtyApp *a, int32_t row, int32_t col,
+                    uint32_t cp)
+{
+    const BrdTtyCell *c = tty_screen_at(&a->cur, row, col);
+    return c && c->cp == cp;
+}
+
+static bool cell_flags(BrdTtyApp *a, int32_t row, int32_t col,
+                       uint8_t flags)
+{
+    const BrdTtyCell *c = tty_screen_at(&a->cur, row, col);
+    return c && (c->flags & flags) == flags;
+}
+
+static bool out_has(const BrdTtyApp *a, const char *needle)
+{
+    size_t n = strlen(needle);
+    if (a->ops.ud && ((FakeOps *)a->ops.ud)->out_len < n) return false;
+    for (size_t i = 0; i + n <= ((FakeOps *)a->ops.ud)->out_len; i++)
+        if (memcmp(((FakeOps *)a->ops.ud)->out + i, needle, n) == 0)
+            return true;
+    return false;
+}
+
+/* out capture must be dropped between steps — the scan is cumulative */
+static void out_reset(BrdTtyApp *a)
+{
+    ((FakeOps *)a->ops.ud)->out_len = 0;
+}
+
+/* ── tests ──────────────────────────────────────────────────────────── */
+
+UTEST(TtyApp, BootstrapSequence)
+{
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    ASSERT_TRUE(a.sess.doc != NULL);
+    ASSERT_EQ(0u, (size_t)a.sess.doc->hist.pos);
+
+    ASSERT_TRUE(tty_app_enter_screen(&a));
+    ASSERT_EQ(1, f.enters);
+    ASSERT_TRUE(a.bracketed);
+    ASSERT_TRUE(a.dec.paste_bracketed);
+    ASSERT_TRUE(out_has(&a, "\x1b[?1049h\x1b[H\x1b[2J"));
+    ASSERT_TRUE(out_has(&a, "\x1b[?2004h"));
+
+    /* an idle iterate paints the initial frame and waits */
+    out_reset(&a);
+    app_step(&a);
+    ASSERT_FALSE(a.needs_paint);
+    ASSERT_TRUE(out_has(&a, "\x1b[1;1H"));
+    ASSERT_EQ(1, f.waits);
+
+    tty_app_leave_screen(&a);
+    ASSERT_EQ(1, f.leaves);
+    ASSERT_FALSE(a.bracketed);
+    ASSERT_FALSE(a.dec.paste_bracketed);
+    ASSERT_TRUE(out_has(&a, "\x1b[?2004l"));
+    ASSERT_TRUE(out_has(&a, "\x1b[?1049l"));
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, OpenRendersTextAndStatusline)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    td_write(&td, "doc.txt", "hello\nworld\n");
+
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "doc.txt", (char[300]){0},
+                                         300)));
+    ASSERT_EQ(3, a.sess.doc->line_count);   /* trailing empty tail line */
+    app_step(&a);
+
+    for (int i = 0; i < 5; i++)
+        ASSERT_TRUE(cell_is(&a, 0, i, (uint32_t)("hello"[i])));
+    ASSERT_TRUE(cell_is(&a, 1, 0, 'w'));
+
+    /* statusline on the last row: reversed with position and encoding */
+    ASSERT_TRUE(cell_flags(&a, TTY_ROWS - 1, 0, BRD_TTY_CF_REVERSE));
+    char row[128];
+    for (int i = 0; i < 120; i++) {
+        const BrdTtyCell *c = tty_screen_at(&a.cur, TTY_ROWS - 1, i);
+        row[i] = c ? (char)c->cp : 0;
+    }
+    row[120] = 0;
+    ASSERT_TRUE(strstr(row, "doc.txt") != NULL);
+    ASSERT_TRUE(strstr(row, "Ln 1, Col 1") != NULL);
+    ASSERT_TRUE(strstr(row, "UTF-8") != NULL);
+    ASSERT_TRUE(strstr(row, "Plain Text") != NULL);
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, TypingMovementUndo)
+{
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+
+    app_feed(&a, "X");          /* plain text */
+    app_step(&a);
+    ASSERT_TRUE(cell_is(&a, 0, 0, 'X'));
+
+    app_feed(&a, "\x1b[C");     /* right */
+    app_step(&a);
+    app_feed(&a, "Y");
+    app_step(&a);
+    /* X|Y with the caret between: line 0 = "XY" */
+    ASSERT_TRUE(cell_is(&a, 0, 0, 'X'));
+    ASSERT_TRUE(cell_is(&a, 0, 1, 'Y'));
+
+    /* "X" and "Y" type within the undo seal: one merged entry */
+    app_feed(&a, "\x1a");       /* Ctrl+Z */
+    app_step(&a);
+    ASSERT_FALSE(cell_is(&a, 0, 0, 'X'));
+    ASSERT_FALSE(cell_is(&a, 0, 1, 'Y'));
+
+    app_feed(&a, "\x1b[122;6u"); /* kitty CSI u: Ctrl+Shift+Z → redo */
+    app_step(&a);
+    ASSERT_TRUE(cell_is(&a, 0, 0, 'X'));
+    ASSERT_TRUE(cell_is(&a, 0, 1, 'Y'));
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, ShiftArrowExtendsSelection)
+{
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+
+    app_feed(&a, "abc");
+    app_step(&a);
+    app_feed(&a, "\x1b[1;2D");  /* Shift+Left (legacy: mods param 2) */
+    app_step(&a);
+    ASSERT_TRUE(a.edit.view.has_selection);
+    ASSERT_TRUE(cell_flags(&a, 0, 2, BRD_TTY_CF_REVERSE));   /* sel [2..3) */
+
+    app_feed(&a, "\x1b");       /* bare ESC → flush on the wait timeout */
+    app_step(&a);
+    ASSERT_FALSE(a.edit.view.has_selection);
+    ASSERT_FALSE(cell_flags(&a, 0, 1, BRD_TTY_CF_REVERSE));
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, ClipboardRoundTrip)
+{
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+
+    app_feed(&a, "hi");
+    app_step(&a);
+    app_feed(&a, "\x01");       /* Ctrl+A select all */
+    app_step(&a);
+    app_feed(&a, "\x03");       /* Ctrl+C */
+    app_step(&a);
+    ASSERT_TRUE(a.clip.has);
+    ASSERT_EQ(2u, a.clip.len);
+
+    app_feed(&a, "\x1b[F");     /* End */
+    app_step(&a);
+    app_feed(&a, "\x16");       /* Ctrl+V */
+    app_step(&a);
+    /* doc now "hihi" */
+    ASSERT_TRUE(cell_is(&a, 0, 2, 'h'));
+    ASSERT_TRUE(cell_is(&a, 0, 3, 'i'));
+
+    app_feed(&a, "\x1b[3~");    /* Del: nothing selected → no-op */
+    app_step(&a);
+    app_feed(&a, "\x1b[96;6u"); /* kitty Ctrl+` — no binding: typed? ctrl → dropped */
+    app_step(&a);
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, BracketedPasteIsOneUndoStep)
+{
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    ASSERT_TRUE(tty_app_enter_screen(&a));   /* arms paste_bracketed */
+
+    app_feed(&a, "\x1b[200~one\ntwo\x1b[201~");
+    app_step(&a);
+    ASSERT_FALSE(a.paste_on);
+    ASSERT_EQ(1u, (size_t)a.sess.doc->hist.pos);
+    ASSERT_TRUE(cell_is(&a, 0, 0, 'o'));
+    ASSERT_TRUE(cell_is(&a, 1, 0, 't'));   /* second line */
+
+    app_feed(&a, "\x1a");
+    app_step(&a);
+    ASSERT_EQ(0u, (size_t)a.sess.doc->hist.pos);
+    ASSERT_FALSE(cell_is(&a, 1, 0, 't'));
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, WideAndEscapeClusters)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    td_write(&td, "cjk.txt", "\xe4\xbd\xa0\xe5\xa5\xbd\xff\n");
+
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "cjk.txt", (char[300]){0},
+                                         300)));
+    app_step(&a);
+
+    ASSERT_TRUE(cell_is(&a, 0, 0, 0x4F60));   /* 你 */
+    const BrdTtyCell *c1 = tty_screen_at(&a.cur, 0, 1);
+    ASSERT_TRUE(c1 != NULL);
+    ASSERT_EQ(0u, c1->cp);
+    ASSERT_EQ(0, c1->width);
+    ASSERT_TRUE(cell_is(&a, 0, 2, 0x597D));   /* 好 */
+    ASSERT_TRUE(cell_is(&a, 0, 4, 0x00D7));   /* escape → × */
+    ASSERT_TRUE(cell_flags(&a, 0, 4, BRD_TTY_CF_DIM));
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, TabRendersSpacesByCells)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    td_write(&td, "tab.txt", "a\tb\n");
+
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "tab.txt", (char[300]){0},
+                                         300)));
+    app_step(&a);
+    ASSERT_TRUE(cell_is(&a, 0, 0, 'a'));
+    ASSERT_TRUE(cell_is(&a, 0, 1, ' '));
+    ASSERT_TRUE(cell_is(&a, 0, 4, 'b'));   /* tab stop 4 */
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, SaveRoundTripByteIdentical)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    td_write(&td, "doc.txt", "abc\ndef\n");
+
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "doc.txt", (char[300]){0},
+                                         300)));
+    app_feed(&a, "X");          /* "Xabc" */
+    app_step(&a);
+    app_feed(&a, "\x13");       /* Ctrl+S */
+    app_step(&a);
+
+    char buf[64];
+    ASSERT_TRUE(td_read(&td, "doc.txt", buf, sizeof buf));
+    ASSERT_TRUE(strcmp(buf, "Xabc\ndef\n") == 0);
+    ASSERT_TRUE(a.sess.saved_once);
+    /* brd_edit_dirty(doc, true) stays true by the 24.10 contract — the
+     * save prompt is driven by it, win parity */
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, SaveWithoutPathErrors)
+{
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    app_feed(&a, "\x13");       /* Ctrl+S */
+    app_step(&a);
+    ASSERT_TRUE(strstr(a.msg, "no file name") != NULL);
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, QuitPromptPaths)
+{
+    /* 'n' exits without saving */
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    td_write(&td, "doc.txt", "abc\n");
+
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "doc.txt", (char[300]){0},
+                                         300)));
+    app_feed(&a, "X");
+    app_step(&a);
+    app_feed(&a, "\x11");       /* Ctrl+Q */
+    app_step(&a);
+    ASSERT_EQ(TTY_PROMPT_SAVE_DIRTY, a.prompt);
+    ASSERT_FALSE(a.quit);
+
+    app_feed(&a, "n");
+    app_step(&a);
+    ASSERT_TRUE(a.quit);
+    char buf[64];
+    ASSERT_TRUE(td_read(&td, "doc.txt", buf, sizeof buf));
+    ASSERT_TRUE(strcmp(buf, "abc\n") == 0);
+    tty_app_close(&a);
+
+    /* 'y' saves and exits */
+    fake_init(&f);
+    BrdTtyApp b;
+    BrdTtyOps ops2 = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&b, &ops2));
+    ASSERT_TRUE(tty_app_load(&b, td_path(&td, "doc.txt", (char[300]){0},
+                                         300)));
+    app_feed(&b, "X");
+    app_step(&b);
+    app_feed(&b, "\x11");
+    app_step(&b);
+    app_feed(&b, "y");
+    app_step(&b);
+    ASSERT_TRUE(b.quit);
+    ASSERT_TRUE(td_read(&td, "doc.txt", buf, sizeof buf));
+    ASSERT_TRUE(strcmp(buf, "Xabc\n") == 0);
+    tty_app_close(&b);
+
+    /* Esc cancels the prompt, second Esc after clearing edits re-asks */
+    fake_init(&f);
+    BrdTtyApp c;
+    BrdTtyOps ops3 = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&c, &ops3));
+    ASSERT_TRUE(tty_app_load(&c, td_path(&td, "doc.txt", (char[300]){0},
+                                         300)));
+    app_feed(&c, "X");
+    app_step(&c);
+    app_feed(&c, "\x11");
+    app_step(&c);
+    app_feed(&c, "\x1b");
+    app_step(&c);
+    ASSERT_EQ(TTY_PROMPT_NONE, c.prompt);
+    ASSERT_FALSE(c.quit);
+    tty_app_close(&c);
+}
+
+UTEST(TtyApp, EscChainSelectionThenClose)
+{
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+
+    app_feed(&a, "hi");
+    app_step(&a);
+    app_feed(&a, "\x01");       /* Ctrl+A selects */
+    app_step(&a);
+    ASSERT_TRUE(a.edit.view.has_selection);
+    app_feed(&a, "\x1b");       /* ESC: selection goes first */
+    app_step(&a);
+    ASSERT_FALSE(a.edit.view.has_selection);
+    ASSERT_FALSE(a.quit);       /* still editing: the doc is dirty */
+    app_feed(&a, "\x1b");       /* second ESC → the save prompt */
+    app_step(&a);
+    ASSERT_EQ(TTY_PROMPT_SAVE_DIRTY, a.prompt);
+    app_feed(&a, "n");
+    app_step(&a);
+    ASSERT_TRUE(a.quit);
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, WrapToggleAndInvisibles)
+{
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+
+    app_feed(&a, "\x1b\x7a");   /* Alt+Z (ESC prefix) → wrap on */
+    app_step(&a);
+    ASSERT_TRUE(a.edit.view.wrap);
+
+    app_feed(&a, "\x1b\x7a");
+    app_step(&a);
+    ASSERT_FALSE(a.edit.view.wrap);
+
+    app_feed(&a, "\x1b" "8");      /* Alt+8 → invisibles on */
+    app_step(&a);
+    ASSERT_TRUE(a.edit.view.show_invisibles);
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, ResizeViaWinchAndEscapeSequence)
+{
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+
+    f.winch = true;
+    out_reset(&a);
+    app_step(&a);
+    /* same size → repaint still emitted (full diff repaint path) */
+    ASSERT_TRUE(out_has(&a, "\x1b[1;1H"));
+
+    f.rows = 10;
+    f.cols = 40;
+    app_feed(&a, "\x1b[8;10;40t");   /* CSI 8;rows;cols t */
+    app_step(&a);
+    ASSERT_EQ(10, a.cur.rows);
+    ASSERT_EQ(40, a.cur.cols);
+    ASSERT_EQ(9, a.vp.rows);
+    ASSERT_TRUE(cell_flags(&a, 9, 0, BRD_TTY_CF_REVERSE));
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, ByteFeedingEqualsWholeChunks)
+{
+    /* the loop-level twin of the decoder invariant for non-ESC input:
+     * feed one byte per step == feed the sequence at once (ESC-alone
+     * resolves on a wait timeout, so ESC sequences are excluded) */
+    const char *seq = "hi\x01\x03\x16";
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    for (const char *p = seq; *p; p++) {
+        char one[2] = { *p, 0 };
+        app_feed(&a, one);
+        app_step(&a);
+    }
+    FakeOps g;
+    fake_init(&g);
+    BrdTtyApp b;
+    BrdTtyOps ops2 = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&b, &ops2));
+    app_feed(&b, seq);
+    app_step(&b);
+
+    const BrdView *va = &a.edit.view;
+    const BrdView *vb = &b.edit.view;
+    ASSERT_EQ(va->caret_row, vb->caret_row);
+    ASSERT_EQ(va->caret_col, vb->caret_col);
+    ASSERT_EQ(2, va->caret_col);   /* pasted "hi" replaced the selection */
+    ASSERT_TRUE(cell_is(&a, 0, 1, 'i'));
+    ASSERT_TRUE(cell_is(&b, 0, 1, 'i'));
+    ASSERT_FALSE(cell_is(&a, 0, 2, 'h'));
+    ASSERT_FALSE(cell_is(&b, 0, 2, 'h'));
+
+    tty_app_close(&a);
+    tty_app_close(&b);
+}
+
+UTEST(TtyApp, EofQuitsWithoutPrompt)
+{
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    f.wait_rc = -1;             /* stdin closed */
+    app_step(&a);
+    ASSERT_TRUE(a.quit);
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, WriteFailureStopsTheLoop)
+{
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    f.write_ok = false;
+    app_feed(&a, "X");
+    app_step(&a);
+    ASSERT_TRUE(a.failed);
+    ASSERT_TRUE(a.quit);
+    tty_app_close(&a);
+}
+
+UTEST_MAIN()

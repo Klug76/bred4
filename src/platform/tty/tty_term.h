@@ -21,6 +21,13 @@ typedef struct {
     bool (*get_size)(void *ud, int32_t *rows, int32_t *cols);
     /* Consume the pending SIGWINCH flag: true = a resize happened. */
     bool (*winch_pop)(void *ud);
+    /* T3.1: emit painted bytes (false = fatal write error), block until
+     * input may be available or the timeout passes (1 = maybe input,
+     * 0 = timed out, -1 = EOF/error), and a monotonic microsecond
+     * clock (the `now_us` seam of the core). */
+    bool (*write_out)(void *ud, const uint8_t *bytes, int len);
+    int  (*wait_ms)(void *ud, int timeout_ms);
+    uint64_t (*now_us)(void *ud);
 } BrdTtyOps;
 
 /* The POSIX implementation (stdin/stdout of the process). */

@@ -297,4 +297,51 @@ UTEST(TtyPaint, CursorReuseSkipsCup)
     tty_screen_close(&prev);
 }
 
+UTEST(TtyPaint, SeqBytesEmittedVerbatim)
+{
+    /* A cluster cell carrying raw bytes (base + combining mark) emits
+     * them verbatim at the CUP instead of utf8(cp). */
+    BrdTtyScreen cur, prev;
+    tty_screen_init(&cur);
+    tty_screen_init(&prev);
+    ASSERT_TRUE(tty_screen_resize(&cur, 1, 8));
+    const uint8_t e_acute[] = "e\xcc\x81";   /* e + U+0301 */
+    BrdTtyCell *c = tty_screen_at(&cur, 0, 0);
+    ASSERT_TRUE(c != NULL);
+    c->cp = 'e';
+    c->width = 1;
+    c->seq = e_acute;
+    c->seq_len = 3;
+    c->seq_hash = 0x1111;
+
+    BrdTtyPaintState st;
+    tty_paint_state_init(&st);
+    BrdTtyOut out;
+    tty_out_init(&out);
+    tty_paint_diff(&cur, &prev, &st, &out);
+    const char *want = "\x1b[2J\x1b[1;1H\x1b[0;39;49m" "e\xcc\x81";
+    ASSERT_EQ((size_t)strlen(want), out.len);
+    ASSERT_EQ(0, memcmp(out.p, want, out.len));
+    tty_out_close(&out);
+
+    /* unchanged seq (hash identity) → nothing; changed bytes with the
+     * same cp+len → repainted */
+    tty_out_init(&out);
+    tty_paint_diff(&cur, &prev, &st, &out);
+    ASSERT_EQ(0u, out.len);
+    tty_out_close(&out);
+
+    c->seq_hash = 0x2222;
+    tty_out_init(&out);
+    tty_paint_diff(&cur, &prev, &st, &out);
+    /* incremental: CUP + the verbatim bytes; SGR is unchanged */
+    const char *want2 = "\x1b[1;1H" "e\xcc\x81";
+    ASSERT_EQ((size_t)strlen(want2), out.len);
+    ASSERT_EQ(0, memcmp(out.p, want2, out.len));
+    tty_out_close(&out);
+
+    tty_screen_close(&cur);
+    tty_screen_close(&prev);
+}
+
 UTEST_MAIN()

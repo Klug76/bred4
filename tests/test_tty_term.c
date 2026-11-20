@@ -12,9 +12,12 @@
 
 typedef struct {
     int enters, leaves;
-    int reads;
+    int reads, writes, waits;
     int winch;
     bool raw_ok, size_ok;
+    bool write_ok;
+    int wait_rc;
+    uint64_t now;
     const char *next_read;
 } FakeTerm;
 
@@ -58,6 +61,27 @@ static bool fake_winch(void *ud)
     return true;
 }
 
+static bool fake_write(void *ud, const uint8_t *bytes, int len)
+{
+    FakeTerm *f = (FakeTerm *)ud;
+    f->writes++;
+    return f->write_ok && bytes && len >= 0;
+}
+
+static int fake_wait(void *ud, int timeout_ms)
+{
+    FakeTerm *f = (FakeTerm *)ud;
+    f->waits++;
+    (void)timeout_ms;
+    return f->wait_rc;
+}
+
+static uint64_t fake_now(void *ud)
+{
+    FakeTerm *f = (FakeTerm *)ud;
+    return f->now;
+}
+
 UTEST(TtyTerm, PosixOpsSmoke)
 {
     const BrdTtyOps *ops = tty_term_ops();
@@ -67,17 +91,22 @@ UTEST(TtyTerm, PosixOpsSmoke)
     ASSERT_TRUE(ops->read_bytes != NULL);
     ASSERT_TRUE(ops->get_size != NULL);
     ASSERT_TRUE(ops->winch_pop != NULL);
+    ASSERT_TRUE(ops->write_out != NULL);
+    ASSERT_TRUE(ops->wait_ms != NULL);
+    ASSERT_TRUE(ops->now_us != NULL);
     /* consume-once semantics on the real flag (idle: no resize) */
     ASSERT_FALSE(ops->winch_pop(NULL));
 }
 
 UTEST(TtyTerm, FakeOpsContract)
 {
-    FakeTerm f = { .raw_ok = true, .size_ok = true };
+    FakeTerm f = { .raw_ok = true, .size_ok = true, .write_ok = true,
+                   .wait_rc = 1 };
     BrdTtyOps ops = { .ud = &f,
                       .raw_enter = fake_enter, .raw_leave = fake_leave,
                       .read_bytes = fake_read, .get_size = fake_size,
-                      .winch_pop = fake_winch };
+                      .winch_pop = fake_winch, .write_out = fake_write,
+                      .wait_ms = fake_wait, .now_us = fake_now };
 
     ASSERT_TRUE(ops.raw_enter(ops.ud));
     ASSERT_EQ(1, f.enters);
@@ -102,6 +131,21 @@ UTEST(TtyTerm, FakeOpsContract)
     ASSERT_TRUE(ops.winch_pop(ops.ud));
     ASSERT_TRUE(ops.winch_pop(ops.ud));
     ASSERT_FALSE(ops.winch_pop(ops.ud));   /* consumed once */
+
+    ASSERT_TRUE(ops.write_out(ops.ud, (const uint8_t *)"x", 1));
+    ASSERT_EQ(1, f.writes);
+    f.write_ok = false;
+    ASSERT_FALSE(ops.write_out(ops.ud, (const uint8_t *)"x", 1));
+
+    ASSERT_EQ(1, ops.wait_ms(ops.ud, 16));
+    ASSERT_EQ(1, f.waits);
+    f.wait_rc = 0;
+    ASSERT_EQ(0, ops.wait_ms(ops.ud, 16));
+    f.wait_rc = -1;
+    ASSERT_EQ(-1, ops.wait_ms(ops.ud, 16));
+
+    f.now = 1234;
+    ASSERT_EQ((uint64_t)1234, ops.now_us(ops.ud));
 
     ops.raw_leave(ops.ud);
     ASSERT_EQ(1, f.leaves);

@@ -1,0 +1,263 @@
+#include "tty_app.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "core/brd_oom.h"
+#include "platform/tty/tty_keys.h"
+#include "platform/tty/tty_render.h"
+#include "platform/tty/tty_vmem.h"
+
+/*
+ * The loop (plan §1): winch → resize, drain reads → decode → dispatch,
+ * seal tick, budgeted background scan quants, a frame when dirty, then
+ * wait; a wait timeout flushes a bare ESC. EOF exits without the save
+ * prompt (nobody is left to answer it).
+ */
+
+#define TTY_IDLE_MS        16
+#define TTY_SCAN_BUDGET_MS 2   /* win SCAN_BUDGET_MS */
+#define TTY_POOL_MB        512 /* win_main.c parity */
+
+static void app_oom_report(const char *source, const char *site,
+                           size_t bytes, const char *detail)
+{
+    fprintf(stderr, "br4: out of memory (%s %s %zu bytes%s%s)\n", source,
+            site, bytes, detail ? ": " : "", detail ? detail : "");
+}
+
+/* ── BrdEditEnv seams ───────────────────────────────────────────────── */
+
+static void env_on_caret(void *ud)
+{
+    ((BrdTtyApp *)ud)->needs_paint = true;
+}
+
+static void env_on_doc_note(void *ud, const BrdEditNote *note)
+{
+    (void)note;   /* one pane: the note fans out to nobody */
+    ((BrdTtyApp *)ud)->needs_paint = true;
+}
+
+static bool env_clip_get(void *ud, uint8_t **out_bytes, uint32_t *out_len,
+                         bool *out_column)
+{
+    return tty_clip_get(&((BrdTtyApp *)ud)->clip, out_bytes, out_len,
+                        out_column);
+}
+
+static void env_clip_set(void *ud, const uint8_t *bytes, uint32_t len,
+                         bool column)
+{
+    tty_clip_set(&((BrdTtyApp *)ud)->clip, bytes, len, column);
+}
+
+/* ── lifecycle ──────────────────────────────────────────────────────── */
+
+bool tty_app_init(BrdTtyApp *a, const BrdTtyOps *ops)
+{
+    memset(a, 0, sizeof *a);
+    a->ops = *ops;   /* ud belongs to the seam implementation, not us */
+    tty_decode_init(&a->dec);
+    tty_clip_store_init(&a->clip);
+    tty_screen_init(&a->cur);
+    tty_screen_init(&a->prev);
+    tty_paint_state_init(&a->paint);
+    tty_out_init(&a->out);
+    tty_session_init(&a->sess);
+    if (a->ops.now_us) a->now_us = a->ops.now_us(a->ops.ud);
+    a->pool = flo_pool_create(TTY_POOL_MB, tty_vmem_ops());
+    if (!a->pool) return false;
+    brd_oom_set_hook(app_oom_report);
+    tty_session_install_new(a);
+    return !a->failed;
+}
+
+void tty_app_close(BrdTtyApp *a)
+{
+    brd_edit_state_close(&a->edit);
+    tty_session_close(&a->sess);
+    tty_clip_store_close(&a->clip);
+    tty_decode_close(&a->dec);
+    tty_screen_close(&a->cur);
+    tty_screen_close(&a->prev);
+    tty_out_close(&a->out);
+    free(a->paste_buf);
+    if (a->pool) {
+        size_t blocks = 0, bytes = 0;
+        flo_live_state(a->pool, &blocks, &bytes);
+        fprintf(stderr, "flo exit: %zu live blocks, %zu bytes%s\n", blocks,
+                bytes, blocks ? " - LEAK" : "");
+        flo_pool_destroy(a->pool);
+        a->pool = NULL;
+    }
+    memset(a, 0, sizeof *a);
+}
+
+bool tty_app_load(BrdTtyApp *a, const char *path)
+{
+    return tty_session_open_file(a, path);
+}
+
+void tty_app_install(BrdTtyApp *a, BrdFile *file, BrdDoc *doc,
+                     const char *path)
+{
+    TtySession *s = &a->sess;
+    brd_edit_state_close(&a->edit);
+    if (s->doc) brd_doc_close(s->doc);
+    if (s->file) brd_file_close(s->file);
+    s->file = file;
+    s->doc  = doc;
+    s->has_path = path != NULL;
+    s->path[0] = 0;
+    if (path) snprintf(s->path, sizeof s->path, "%s", path);
+    s->encoding   = file ? file->encoding : BRD_ENC_UTF8;
+    s->bom        = file && file->bom_len > 0;
+    s->eol_policy = BRD_EOL_NONE;
+    s->saved_once = false;
+    s->lang       = BRD_LANG_NONE;
+    memset(&s->disk, 0, sizeof s->disk);
+    if (!doc) {
+        snprintf(a->msg, sizeof a->msg, "document does not fit the pool");
+        a->failed = true;
+        return;
+    }
+    /* paste_eol: CRLF for a fresh document (win parity); a loaded doc
+     * keeps the first EOL brd_doc_from_file detected. */
+    if (!file) doc->paste_eol = BRD_EOL_CRLF;
+    BrdEditEnv env = { .ud = a,
+                       .on_caret    = env_on_caret,
+                       .on_doc_note = env_on_doc_note,
+                       .clip_get    = env_clip_get,
+                       .clip_set    = env_clip_set };
+    brd_edit_state_init(&a->edit, doc, &env);
+    tty_app_on_resize(a);
+}
+
+/* ── screen ─────────────────────────────────────────────────────────── */
+
+void tty_app_on_resize(BrdTtyApp *a)
+{
+    int32_t rows = 0, cols = 0;
+    if (!a->ops.get_size(a->ops.ud, &rows, &cols)) return;
+    if (rows < 1) rows = 1;
+    if (cols < 4) cols = 4;
+    if (!tty_screen_resize(&a->cur, rows, cols)) return;
+    a->vp.rows  = rows > 1 ? rows - 1 : 1;
+    a->vp.cells = cols;
+    brd_edit_wrap_sync(&a->edit, &a->vp);
+    a->needs_paint = true;
+}
+
+bool tty_app_enter_screen(BrdTtyApp *a)
+{
+    if (a->alt_entered) return true;
+    if (!a->ops.raw_enter(a->ops.ud)) {
+        snprintf(a->msg, sizeof a->msg, "terminal: raw mode failed");
+        return false;
+    }
+    a->alt_entered = true;
+    static const uint8_t alt[] = "\x1b[?1049h\x1b[H\x1b[2J";
+    static const uint8_t bp[]  = "\x1b[?2004h";
+    if (!a->ops.write_out(a->ops.ud, alt, (int)(sizeof alt - 1))
+        || !a->ops.write_out(a->ops.ud, bp, (int)(sizeof bp - 1))) {
+        a->failed = true;
+        return false;
+    }
+    a->bracketed = true;
+    a->dec.paste_bracketed = true;
+    tty_app_on_resize(a);
+    a->needs_paint = true;
+    return true;
+}
+
+void tty_app_leave_screen(BrdTtyApp *a)
+{
+    if (!a->alt_entered) return;
+    a->alt_entered = false;
+    static const uint8_t off[] = "\x1b[?2004l";
+    static const uint8_t rm[]  = "\x1b[?1049l";
+    if (a->bracketed) {
+        a->bracketed = false;
+        a->dec.paste_bracketed = false;
+        a->ops.write_out(a->ops.ud, off, (int)(sizeof off - 1));
+    }
+    a->ops.write_out(a->ops.ud, rm, (int)(sizeof rm - 1));
+    a->ops.raw_leave(a->ops.ud);
+}
+
+/* ── exit path ──────────────────────────────────────────────────────── */
+
+void tty_app_close_request(BrdTtyApp *a)
+{
+    if (brd_edit_dirty(a->sess.doc, a->sess.saved_once)) {
+        a->prompt = TTY_PROMPT_SAVE_DIRTY;
+        a->needs_paint = true;
+        return;
+    }
+    a->quit = true;
+}
+
+/* ── the loop ───────────────────────────────────────────────────────── */
+
+static void drain_and_dispatch(BrdTtyApp *a)
+{
+    uint8_t buf[4096];
+    for (;;) {
+        int n = a->ops.read_bytes(a->ops.ud, buf, (int)sizeof buf);
+        if (n <= 0) return;
+        tty_decode_feed(&a->dec, buf, (uint32_t)n);
+        BrdTtyEvent ev;
+        while (tty_decode_pop(&a->dec, &ev)) {
+            tty_keys_event(a, &ev);
+            if (a->quit) return;
+        }
+    }
+}
+
+static void dispatch_popped(BrdTtyApp *a)
+{
+    BrdTtyEvent ev;
+    while (tty_decode_pop(&a->dec, &ev)) {
+        tty_keys_event(a, &ev);
+        if (a->quit) return;
+    }
+}
+
+void tty_app_iterate(BrdTtyApp *a)
+{
+    if (a->quit) return;
+    if (a->ops.now_us) a->now_us = a->ops.now_us(a->ops.ud);
+
+    if (a->ops.winch_pop(a->ops.ud)) tty_app_on_resize(a);
+    if (a->quit) return;
+
+    drain_and_dispatch(a);
+    if (a->quit) return;
+
+    brd_edit_tick(&a->edit, a->now_us);
+
+    uint64_t deadline = (a->ops.now_us ? a->ops.now_us(a->ops.ud)
+                                       : a->now_us)
+                        + TTY_SCAN_BUDGET_MS * 1000;
+    while (brd_edit_scan_step(&a->edit, &a->vp)) {
+        a->needs_paint = true;
+        if (a->ops.now_us && a->ops.now_us(a->ops.ud) >= deadline) break;
+    }
+
+    if (a->needs_paint) tty_render_paint(a);
+    if (a->quit || a->failed) return;
+
+    int rc = a->ops.wait_ms ? a->ops.wait_ms(a->ops.ud, TTY_IDLE_MS) : 0;
+    if (rc < 0) {
+        a->quit = true;   /* EOF: nobody answers the save prompt */
+        return;
+    }
+    if (rc == 0) {
+        tty_decode_flush(&a->dec);
+        dispatch_popped(a);
+        if (a->quit) return;
+        if (a->needs_paint) tty_render_paint(a);
+    }
+}

@@ -270,7 +270,6 @@ UTEST(TtyDecode, BracketedPaste)
 {
     RecStream s;
     rec_run(&s, ESC "[200~hello world\n" ESC "[201~x", false, true);
-    ASSERT_EQ(0, s.fail);
     ASSERT_EQ(4, s.n);
     REEXPECT(s, s.v[0].kind == BRD_TTY_EV_PASTE_BEGIN);
     REEXPECT(s, s.v[1].kind == BRD_TTY_EV_PASTE);
@@ -278,14 +277,15 @@ UTEST(TtyDecode, BracketedPaste)
     REEXPECT(s, memcmp(s.v[1].text, "hello world\n", 12) == 0);
     REEXPECT(s, s.v[2].kind == BRD_TTY_EV_PASTE_END);
     rec_expect_text(&s, 3, 0, "x");
+    ASSERT_EQ(0, s.fail);
 
     /* the closer split across feeds */
     rec_run(&s, ESC "[200~ab" ESC "[2", true, true);
-    ASSERT_EQ(0, s.fail);
     ASSERT_EQ(2, s.n);
     REEXPECT(s, s.v[0].kind == BRD_TTY_EV_PASTE_BEGIN);
     REEXPECT(s, s.v[1].kind == BRD_TTY_EV_PASTE);
     REEXPECT(s, s.v[1].text_len == 2);
+    ASSERT_EQ(0, s.fail);
     rec_run(&s, "01~def", false, true);
     /* fresh decoder: the split case must complete within one stream */
     {
@@ -301,7 +301,6 @@ UTEST(TtyDecode, BracketedPaste)
         while (tty_decode_pop(&dec, &ev)) rec_add(&t, &ev);
         tty_decode_close(&dec);
         rec_normalize(&t);
-        ASSERT_EQ(0, t.fail);
         ASSERT_EQ(4, t.n);
         REEXPECT(t, t.v[0].kind == BRD_TTY_EV_PASTE_BEGIN);
         REEXPECT(t, t.v[1].kind == BRD_TTY_EV_PASTE);
@@ -310,6 +309,7 @@ UTEST(TtyDecode, BracketedPaste)
         REEXPECT(t, t.v[3].kind == BRD_TTY_EV_TEXT);
         REEXPECT(t, t.v[3].text_len == 3);
         REEXPECT(t, memcmp(t.v[3].text, "def", 3) == 0);
+        ASSERT_EQ(0, t.fail);
     }
 }
 

@@ -1,0 +1,349 @@
+#include "tty_keys.h"
+
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "core/brd_edit_state.h"
+#include "platform/tty/tty_app.h"
+
+/*
+ * Bind table: KEY events match by (key, mods); TEXT events match
+ * (cp, mods) with the cp lowercased under Ctrl (kitty/modifyOtherKeys
+ * send uppercase under Shift). The movement family participates in the
+ * shift-blind second pass (win exec_hotkey): Shift stays the uniform
+ * extend modifier. Ctrl-digits are unreachable on legacy xterm, so
+ * invisibles also binds Alt+8.
+ */
+
+typedef enum {
+    TTY_ACT_NONE = 0,
+    TTY_ACT_MOVE,
+    TTY_ACT_CMD,
+    TTY_ACT_TEXT,
+    TTY_ACT_TAB,
+    TTY_ACT_COPY,
+    TTY_ACT_CUT,
+    TTY_ACT_PASTE,
+    TTY_ACT_PASTE_PLAIN,
+    TTY_ACT_SAVE,
+    TTY_ACT_QUIT,
+    TTY_ACT_WRAP,
+    TTY_ACT_INVIS,
+} TtyAction;
+
+typedef struct {
+    BrdTtyKey key;
+    uint32_t  cp;      /* 0 = KEY-based */
+    uint32_t  mods;
+    TtyAction act;
+    int       arg;     /* BrdEditMove / BrdEditCmd value */
+} TtyBind;
+
+static const TtyBind k_binds[] = {
+    /* movement (extend via the shift-blind pass) */
+    { BRD_TTY_KEY_LEFT,   0, 0,                TTY_ACT_MOVE, BRD_EDIT_MOVE_CHAR_LEFT },
+    { BRD_TTY_KEY_RIGHT,  0, 0,                TTY_ACT_MOVE, BRD_EDIT_MOVE_CHAR_RIGHT },
+    { BRD_TTY_KEY_UP,     0, 0,                TTY_ACT_MOVE, BRD_EDIT_MOVE_LINE_UP },
+    { BRD_TTY_KEY_DOWN,   0, 0,                TTY_ACT_MOVE, BRD_EDIT_MOVE_LINE_DOWN },
+    { BRD_TTY_KEY_LEFT,   0, BRD_TTY_MOD_CTRL, TTY_ACT_MOVE, BRD_EDIT_MOVE_WORD_LEFT },
+    { BRD_TTY_KEY_RIGHT,  0, BRD_TTY_MOD_CTRL, TTY_ACT_MOVE, BRD_EDIT_MOVE_WORD_RIGHT },
+    { BRD_TTY_KEY_HOME,   0, 0,                TTY_ACT_MOVE, BRD_EDIT_MOVE_LINE_START },
+    { BRD_TTY_KEY_END,    0, 0,                TTY_ACT_MOVE, BRD_EDIT_MOVE_LINE_END },
+    { BRD_TTY_KEY_HOME,   0, BRD_TTY_MOD_CTRL, TTY_ACT_MOVE, BRD_EDIT_MOVE_DOC_START },
+    { BRD_TTY_KEY_END,    0, BRD_TTY_MOD_CTRL, TTY_ACT_MOVE, BRD_EDIT_MOVE_DOC_END },
+    { BRD_TTY_KEY_PAGE_UP,   0, 0,             TTY_ACT_MOVE, BRD_EDIT_MOVE_PAGE_UP },
+    { BRD_TTY_KEY_PAGE_DOWN, 0, 0,             TTY_ACT_MOVE, BRD_EDIT_MOVE_PAGE_DOWN },
+    { BRD_TTY_KEY_PAGE_UP,   0, BRD_TTY_MOD_CTRL, TTY_ACT_MOVE, BRD_EDIT_MOVE_SCREEN_TOP },
+    { BRD_TTY_KEY_PAGE_DOWN, 0, BRD_TTY_MOD_CTRL, TTY_ACT_MOVE, BRD_EDIT_MOVE_SCREEN_BOTTOM },
+    { BRD_TTY_KEY_LEFT,   0, BRD_TTY_MOD_ALT | BRD_TTY_MOD_SHIFT, TTY_ACT_MOVE, BRD_EDIT_MOVE_BLOCK_CHAR_LEFT },
+    { BRD_TTY_KEY_RIGHT,  0, BRD_TTY_MOD_ALT | BRD_TTY_MOD_SHIFT, TTY_ACT_MOVE, BRD_EDIT_MOVE_BLOCK_CHAR_RIGHT },
+    { BRD_TTY_KEY_UP,     0, BRD_TTY_MOD_ALT | BRD_TTY_MOD_SHIFT, TTY_ACT_MOVE, BRD_EDIT_MOVE_BLOCK_LINE_UP },
+    { BRD_TTY_KEY_DOWN,   0, BRD_TTY_MOD_ALT | BRD_TTY_MOD_SHIFT, TTY_ACT_MOVE, BRD_EDIT_MOVE_BLOCK_LINE_DOWN },
+    /* scroll (caret untouched) */
+    { BRD_TTY_KEY_LEFT,   0, BRD_TTY_MOD_ALT,  TTY_ACT_CMD, BRD_EDIT_CMD_SCROLL_CHAR_LEFT },
+    { BRD_TTY_KEY_RIGHT,  0, BRD_TTY_MOD_ALT,  TTY_ACT_CMD, BRD_EDIT_CMD_SCROLL_CHAR_RIGHT },
+    { BRD_TTY_KEY_UP,     0, BRD_TTY_MOD_ALT,  TTY_ACT_CMD, BRD_EDIT_CMD_SCROLL_LINE_UP },
+    { BRD_TTY_KEY_DOWN,   0, BRD_TTY_MOD_ALT,  TTY_ACT_CMD, BRD_EDIT_CMD_SCROLL_LINE_DOWN },
+    { BRD_TTY_KEY_UP,     0, BRD_TTY_MOD_CTRL, TTY_ACT_CMD, BRD_EDIT_CMD_SCROLL_LINE_UP },
+    { BRD_TTY_KEY_DOWN,   0, BRD_TTY_MOD_CTRL, TTY_ACT_CMD, BRD_EDIT_CMD_SCROLL_LINE_DOWN },
+    { BRD_TTY_KEY_PAGE_UP,   0, BRD_TTY_MOD_ALT, TTY_ACT_CMD, BRD_EDIT_CMD_SCROLL_PAGE_UP },
+    { BRD_TTY_KEY_PAGE_DOWN, 0, BRD_TTY_MOD_ALT, TTY_ACT_CMD, BRD_EDIT_CMD_SCROLL_PAGE_DOWN },
+    /* selection */
+    { 0, 'a', BRD_TTY_MOD_CTRL, TTY_ACT_MOVE, BRD_EDIT_MOVE_SELECT_ALL },
+    /* editing */
+    { BRD_TTY_KEY_BACKSPACE, 0, 0,             TTY_ACT_CMD, BRD_EDIT_CMD_DELETE_BACK },
+    { BRD_TTY_KEY_BACKSPACE, 0, BRD_TTY_MOD_CTRL, TTY_ACT_CMD, BRD_EDIT_CMD_DELETE_WORD_BACK },
+    { BRD_TTY_KEY_BACKSPACE, 0, BRD_TTY_MOD_ALT, TTY_ACT_CMD, BRD_EDIT_CMD_UNDO },
+    { 0, 0x7f, BRD_TTY_MOD_ALT,                TTY_ACT_CMD, BRD_EDIT_CMD_UNDO },
+    { BRD_TTY_KEY_BACKSPACE, 0, BRD_TTY_MOD_ALT | BRD_TTY_MOD_SHIFT, TTY_ACT_CMD, BRD_EDIT_CMD_REDO },
+    { 0, 0x7f, BRD_TTY_MOD_ALT | BRD_TTY_MOD_SHIFT, TTY_ACT_CMD, BRD_EDIT_CMD_REDO },
+    { BRD_TTY_KEY_DELETE,    0, 0,             TTY_ACT_CMD, BRD_EDIT_CMD_DELETE_FWD },
+    { BRD_TTY_KEY_DELETE,    0, BRD_TTY_MOD_CTRL, TTY_ACT_CMD, BRD_EDIT_CMD_DELETE_WORD_FWD },
+    { BRD_TTY_KEY_ENTER,     0, 0,             TTY_ACT_TEXT, 0 },
+    { BRD_TTY_KEY_TAB,       0, 0,             TTY_ACT_TAB, 0 },
+    { BRD_TTY_KEY_INSERT,    0, 0,             TTY_ACT_CMD, BRD_EDIT_CMD_TOGGLE_OVERWRITE },
+    { BRD_TTY_KEY_INSERT,    0, BRD_TTY_MOD_SHIFT, TTY_ACT_PASTE, 0 },
+    /* clipboard */
+    { 0, 'c', BRD_TTY_MOD_CTRL,                TTY_ACT_COPY, 0 },
+    { 0, 'x', BRD_TTY_MOD_CTRL,                TTY_ACT_CUT, 0 },
+    { 0, 'v', BRD_TTY_MOD_CTRL,                TTY_ACT_PASTE, 0 },
+    { 0, 'v', BRD_TTY_MOD_CTRL | BRD_TTY_MOD_SHIFT, TTY_ACT_PASTE_PLAIN, 0 },
+    /* undo */
+    { 0, 'z', BRD_TTY_MOD_CTRL,                TTY_ACT_CMD, BRD_EDIT_CMD_UNDO },
+    { 0, 'z', BRD_TTY_MOD_CTRL | BRD_TTY_MOD_SHIFT, TTY_ACT_CMD, BRD_EDIT_CMD_REDO },
+    { 0, 'y', BRD_TTY_MOD_CTRL,                TTY_ACT_CMD, BRD_EDIT_CMD_DELETE_LINE },
+    /* app */
+    { 0, 's', BRD_TTY_MOD_CTRL,                TTY_ACT_SAVE, 0 },
+    { 0, 'q', BRD_TTY_MOD_CTRL,                TTY_ACT_QUIT, 0 },
+    { 0, '8', BRD_TTY_MOD_CTRL,                TTY_ACT_INVIS, 0 },
+    { 0, '8', BRD_TTY_MOD_ALT,                 TTY_ACT_INVIS, 0 },
+    { 0, 'z', BRD_TTY_MOD_ALT,                 TTY_ACT_WRAP, 0 },
+};
+
+static const TtyBind *bind_match(BrdTtyKey key, uint32_t cp, uint32_t mods,
+                                 bool blind_shift)
+{
+    if (blind_shift) mods &= ~BRD_TTY_MOD_SHIFT;
+    for (size_t i = 0; i < sizeof k_binds / sizeof k_binds[0]; i++) {
+        const TtyBind *b = &k_binds[i];
+        if (b->key != key) continue;
+        if (key == BRD_TTY_KEY_NONE
+            && b->cp != (mods & BRD_TTY_MOD_CTRL ? cp | 0x20u : cp))
+            continue;
+        if (b->mods != mods) continue;
+        return b;
+    }
+    return NULL;
+}
+
+/* ── actions ────────────────────────────────────────────────────────── */
+
+static bool any_selection(const BrdEditState *st)
+{
+    return st->view.has_selection
+        && (st->view.sel_mode == BRD_SEL_STREAM
+            || st->view.sel_mode == BRD_SEL_BLOCK);
+}
+
+static void exec_action(BrdTtyApp *a, TtyAction act, int arg, bool extend)
+{
+    BrdEditState *st = &a->edit;
+    switch (act) {
+    case TTY_ACT_MOVE:
+        brd_edit_move(st, (BrdEditMove)arg, extend, a->now_us, &a->vp);
+        return;
+    case TTY_ACT_CMD:
+        brd_edit_cmd(st, (BrdEditCmd)arg, a->now_us, &a->vp);
+        return;
+    case TTY_ACT_TEXT:
+        brd_edit_text(st, (const uint8_t *)"\r", 1, a->now_us, &a->vp);
+        return;
+    case TTY_ACT_TAB:
+        brd_edit_tab(st, extend, a->now_us, &a->vp);
+        return;
+    case TTY_ACT_COPY: {
+        uint8_t *bytes = NULL;
+        uint32_t len = 0;
+        bool column = false;
+        if (brd_edit_copy(st, &bytes, &len, &column)) {
+            tty_clip_set(&a->clip, bytes, len, column);
+            free(bytes);
+        }
+        return;
+    }
+    case TTY_ACT_CUT:
+        brd_edit_cut(st, a->now_us, &a->vp);
+        return;
+    case TTY_ACT_PASTE:
+        brd_edit_paste(st, false, a->now_us, &a->vp);
+        return;
+    case TTY_ACT_PASTE_PLAIN:
+        brd_edit_paste(st, true, a->now_us, &a->vp);
+        return;
+    case TTY_ACT_SAVE:
+        tty_session_save(a);
+        return;
+    case TTY_ACT_QUIT:
+        if (brd_edit_dirty(a->sess.doc, a->sess.saved_once)) {
+            a->prompt = TTY_PROMPT_SAVE_DIRTY;
+            return;
+        }
+        a->quit = true;
+        return;
+    case TTY_ACT_WRAP:
+        brd_edit_set_wrap(st, !st->view.wrap, &a->vp);
+        return;
+    case TTY_ACT_INVIS:
+        st->view.show_invisibles = !st->view.show_invisibles;
+        return;
+    case TTY_ACT_NONE:
+    default:
+        return;
+    }
+}
+
+/* ── prompt (the inline save dialog) ────────────────────────────────── */
+
+static void prompt_answer(BrdTtyApp *a, char ch)
+{
+    if (ch == 'y' || ch == 'Y') {
+        if (tty_session_save(a)) {
+            a->prompt = TTY_PROMPT_NONE;
+            a->quit = true;
+        }
+        return;
+    }
+    if (ch == 'n' || ch == 'N') {
+        a->prompt = TTY_PROMPT_NONE;
+        a->quit = true;
+    }
+}
+
+static void handle_prompt(BrdTtyApp *a, const BrdTtyEvent *ev)
+{
+    if (ev->kind == BRD_TTY_EV_KEY) {
+        if (ev->key == BRD_TTY_KEY_ESC) {
+            a->prompt = TTY_PROMPT_NONE;
+            return;
+        }
+        if (ev->key == BRD_TTY_KEY_ENTER) prompt_answer(a, 'y');
+        return;
+    }
+    if (ev->kind != BRD_TTY_EV_TEXT || ev->mods) return;
+    uint8_t ch = ev->utf8_len ? ev->utf8[0] : (ev->len ? ev->bytes[0] : 0);
+    prompt_answer(a, (char)ch);
+}
+
+/* ── event dispatch ─────────────────────────────────────────────────── */
+
+static void event_text(BrdTtyApp *a, const BrdTtyEvent *ev)
+{
+    uint32_t mods = ev->mods;
+    uint32_t cp = 0;
+    if (ev->utf8_len && ev->utf8[0] < 0x80)
+        cp = ev->utf8[0];
+    else if (!ev->utf8_len && ev->len == 1 && ev->bytes[0] < 0x80)
+        cp = ev->bytes[0];
+    if ((mods & BRD_TTY_MOD_CTRL) && cp >= 'A' && cp <= 'Z') cp |= 0x20u;
+
+    if (a->prompt != TTY_PROMPT_NONE) {
+        handle_prompt(a, ev);
+        return;
+    }
+
+    const TtyBind *hit = bind_match(BRD_TTY_KEY_NONE, cp, mods, false);
+    bool extend = false;
+    if (!hit && mods & BRD_TTY_MOD_SHIFT) {
+        hit = bind_match(BRD_TTY_KEY_NONE, cp, mods, true);
+        extend = hit != NULL;
+    }
+    if (hit) {
+        exec_action(a, hit->act, hit->arg, extend);
+        return;
+    }
+    if (mods & (BRD_TTY_MOD_CTRL | BRD_TTY_MOD_ALT | BRD_TTY_MOD_META))
+        return;
+    if (!ev->utf8_len && !ev->len) return;
+    const uint8_t *text = ev->utf8_len ? ev->utf8 : ev->bytes;
+    uint32_t len = ev->utf8_len ? ev->utf8_len : ev->len;
+    brd_edit_text(&a->edit, text, len, a->now_us, &a->vp);
+}
+
+static void event_key(BrdTtyApp *a, const BrdTtyEvent *ev)
+{
+    if (a->prompt != TTY_PROMPT_NONE) {
+        handle_prompt(a, ev);
+        return;
+    }
+    if (ev->key == BRD_TTY_KEY_ESC) {
+        if (any_selection(&a->edit))
+            brd_edit_move(&a->edit, BRD_EDIT_MOVE_CLEAR_SELECTION, false,
+                          a->now_us, &a->vp);
+        else if (brd_edit_dirty(a->sess.doc, a->sess.saved_once))
+            a->prompt = TTY_PROMPT_SAVE_DIRTY;
+        else
+            a->quit = true;
+        return;
+    }
+
+    const TtyBind *hit = bind_match(ev->key, 0, ev->mods, false);
+    bool extend = false;
+    if (!hit && ev->mods & BRD_TTY_MOD_SHIFT) {
+        hit = bind_match(ev->key, 0, ev->mods, true);
+        extend = hit != NULL;
+    }
+    if (hit) exec_action(a, hit->act, hit->arg, extend);
+}
+
+static void paste_chunk(BrdTtyApp *a, const uint8_t *bytes, uint32_t len)
+{
+#define TTY_PASTE_CAP (256u * 1024u * 1024u)
+    uint64_t need = (uint64_t)a->paste_len + len;
+    if (need > TTY_PASTE_CAP) {
+        snprintf(a->msg, sizeof a->msg, "paste: too large");
+        a->paste_on = false;
+        return;
+    }
+    if (need > a->paste_cap) {
+        uint32_t cap = a->paste_cap ? a->paste_cap : 4096;
+        while ((uint64_t)cap < need) cap *= 2;
+        uint8_t *p = (uint8_t *)realloc(a->paste_buf, cap);
+        if (!p) {
+            snprintf(a->msg, sizeof a->msg, "paste: out of memory");
+            a->paste_on = false;
+            return;
+        }
+        a->paste_buf = p;
+        a->paste_cap = cap;
+    }
+    memcpy(a->paste_buf + a->paste_len, bytes, len);
+    a->paste_len += len;
+#undef TTY_PASTE_CAP
+}
+
+static void paste_end(BrdTtyApp *a)
+{
+    if (!a->paste_on) return;
+    a->paste_on = false;
+    if (a->paste_len)
+        brd_edit_paste_bytes(&a->edit, a->paste_buf, a->paste_len, false,
+                             false, a->now_us, &a->vp);
+    a->paste_len = 0;
+}
+
+void tty_keys_event(BrdTtyApp *a, const BrdTtyEvent *ev)
+{
+    a->msg[0] = 0;
+    switch (ev->kind) {
+    case BRD_TTY_EV_TEXT:
+        event_text(a, ev);
+        a->needs_paint = true;
+        break;
+    case BRD_TTY_EV_KEY:
+        event_key(a, ev);
+        a->needs_paint = true;
+        break;
+    case BRD_TTY_EV_PASTE_BEGIN:
+        a->paste_on = true;
+        a->paste_len = 0;
+        break;
+    case BRD_TTY_EV_PASTE:
+        paste_chunk(a, ev->bytes, ev->len);
+        break;
+    case BRD_TTY_EV_PASTE_END:
+        paste_end(a);
+        a->needs_paint = true;
+        break;
+    case BRD_TTY_EV_RESIZE:
+        tty_app_on_resize(a);
+        break;
+    case BRD_TTY_EV_OSC52:
+        free((void *)ev->bytes);   /* the response is consumed in T3.2 */
+        break;
+    case BRD_TTY_EV_NONE:
+    default:
+        break;
+    }
+}
