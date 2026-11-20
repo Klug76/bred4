@@ -9,6 +9,8 @@
 #include "core/brd_grid.h"
 #include "core/brd_save.h"
 #include "core/brd_wrap.h"
+#include "core/diag/brd_diag.h"
+#include "core/diag/brd_schema.h"
 #include "core/flo_pool.h"
 #include "test_vmem.h"
 
@@ -1989,6 +1991,456 @@ UTEST(EditState, CutBlockRestoresOnUndo)
     es_expect_clip(&e, "b\r\ne", true);
     es_cmd(&e, BRD_EDIT_CMD_UNDO);
     es_expect_doc(&e, "abc\r\ndef");
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
+/* ── 21. wrap management / scroll / persist / diag (T1.4) ───────────── */
+
+#define ES_WIDE3 "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\r\n" \
+                 "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\r\n" \
+                 "cccccccccccccccccccccccccccccccccccccccc"
+#define ES_WIDE10 "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n" \
+                  "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n" \
+                  "cccccccccccccccccccccccccccccccccccccccc\n" \
+                  "dddddddddddddddddddddddddddddddddddddddd\n" \
+                  "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee\n" \
+                  "ffffffffffffffffffffffffffffffffffffffff\n" \
+                  "gggggggggggggggggggggggggggggggggggggggg\n" \
+                  "hhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhhh\n" \
+                  "iiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiiii\n" \
+                  "jjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjjj"
+
+static const BrdEditViewport *vp_wide(void)
+{
+    static const BrdEditViewport vp = { 3, 24 };
+    return &vp;
+}
+
+/* drive the background scan to convergence */
+static void es_scan_idle(EsEnv *e, const BrdEditViewport *vp)
+{
+    for (int i = 0; i < 1000 && brd_edit_scan_step(&e->st, vp); i++)
+        ;
+}
+
+UTEST(EditState, SetWrapOnKeepsCaretDropsBlock)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, D3));
+    es_install_block(&e, 0, 1, 1, 2);
+    ES_EXPECT(e.st.view.has_selection);
+    ASSERT_TRUE(brd_edit_set_wrap(&e.st, true, vp_std()));
+    ES_EXPECT(e.st.view.wrap);
+    ES_EXPECT(!e.st.view.has_selection);
+    es_expect_caret(&e, 1, 2);
+    ES_EXPECT(e.st.view.v_scroll == 0);   /* top line 0 → its first row */
+    ES_EXPECT(e.st.view.caret_affinity == BRD_WRAP_AFFINITY_START);
+    ASSERT_TRUE(brd_edit_set_wrap(&e.st, true, vp_std()));  /* idempotent */
+    ES_EXPECT(e.st.view.wrap);
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
+UTEST(EditState, SetWrapOffRestoresLogicalRow)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, ES_WIDE10));
+    es_install(&e, 0, 0, 0, 0);
+    ASSERT_TRUE(brd_edit_set_wrap(&e.st, true, vp_std()));
+    es_scan_idle(&e, vp_std());          /* 40 cells @ width 16 → 3 rows */
+    ES_EXPECT(e.st.wrap_scan_idle);
+    ES_EXPECT(brd_wrap_total_rows(e.st.view.wrap_state) == 30u);
+    es_install(&e, 0, 0, 5, 0);
+    brd_edit_finish_caret(&e.st, vp_std(), 0);
+    ES_EXPECT(e.st.view.v_scroll == 13);  /* reveal: caret at viewport bottom */
+    ASSERT_TRUE(brd_edit_set_wrap(&e.st, false, vp_std()));
+    ES_EXPECT(!e.st.view.wrap);
+    ES_EXPECT(e.st.view.wrap_state == NULL);
+    ES_EXPECT(e.st.view.v_scroll == 4);   /* top visual row 13 → line 4 */
+    es_expect_caret(&e, 5, 0);
+    ASSERT_TRUE(brd_edit_set_wrap(&e.st, false, vp_std()));  /* idempotent */
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
+UTEST(EditState, WrapSyncWidthPinsTopContent)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, ES_WIDE10));
+    es_install(&e, 0, 0, 0, 0);
+    ASSERT_TRUE(brd_edit_set_wrap(&e.st, true, vp_std()));
+    es_scan_idle(&e, vp_std());
+    ES_EXPECT(e.st.wrap_scan_idle);
+    for (int i = 0; i < 3; i++) es_cmd(&e, BRD_EDIT_CMD_SCROLL_PAGE_DOWN);
+    ES_EXPECT(e.st.view.v_scroll == 9);
+    BrdWrapRow before;
+    ES_EXPECT(brd_wrap_visual_to_row(e.st.view.wrap_state, e.doc,
+                                     e.st.view.v_scroll, &before));
+    uint32_t flags = brd_edit_wrap_sync(&e.st, vp_wide());
+    ES_EXPECT(flags & BRD_EDIT_WRAP_SYNC_WIDTH_CHANGED);
+    ES_EXPECT(brd_wrap_width(e.st.view.wrap_state) == 24u);
+    BrdWrapRow after;
+    ES_EXPECT(brd_wrap_visual_to_row(e.st.view.wrap_state, e.doc,
+                                     e.st.view.v_scroll, &after));
+    ES_EXPECT(before.line == after.line);  /* pinned content */
+    ES_EXPECT(e.st.wrap_anchor);
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
+UTEST(EditState, WrapSyncCaretVisibleFlag)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, ES_WIDE10));
+    es_install(&e, 0, 0, 0, 0);
+    ASSERT_TRUE(brd_edit_set_wrap(&e.st, true, vp_wide()));
+    es_scan_idle(&e, vp_wide());         /* 40 cells @ width 24 → 2 rows */
+    ES_EXPECT(e.st.wrap_scan_idle);
+    /* caret on line 1: visual row 2, inside the 3-row viewport */
+    es_install(&e, 0, 0, 1, 0);
+    brd_edit_finish_caret(&e.st, vp_wide(), 0);
+    uint32_t flags = brd_edit_wrap_sync(&e.st, vp_std());
+    ES_EXPECT(flags & BRD_EDIT_WRAP_SYNC_CARET_VISIBLE);
+    /* caret on line 5: visual row 10, outside the viewport; the reveal
+     * above scrolled, pin the viewport back to row 0 first */
+    es_install(&e, 0, 0, 5, 0);
+    brd_edit_finish_caret(&e.st, vp_wide(), 0);
+    e.st.view.v_scroll = 0;
+    e.st.wrap_anchor_vrow = 0;
+    flags = brd_edit_wrap_sync(&e.st, vp_wide());
+    ES_EXPECT(flags & BRD_EDIT_WRAP_SYNC_WIDTH_CHANGED);
+    ES_EXPECT(!(flags & BRD_EDIT_WRAP_SYNC_CARET_VISIBLE));
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
+UTEST(EditState, WrapScanAnchorKeepsContent)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, ES_WIDE10));
+    es_install(&e, 0, 0, 0, 0);
+    ASSERT_TRUE(brd_edit_set_wrap(&e.st, true, vp_std()));
+    for (int i = 0; i < 3; i++) es_cmd(&e, BRD_EDIT_CMD_SCROLL_PAGE_DOWN);
+    ES_EXPECT(e.st.view.v_scroll == 9);
+    /* the reseat walks measure as they go; whatever line the viewport
+     * top names now, the scan must keep exactly that content */
+    BrdWrapRow before;
+    ES_EXPECT(brd_wrap_visual_to_row(e.st.view.wrap_state, e.doc,
+                                     e.st.view.v_scroll, &before));
+    es_scan_idle(&e, vp_std());
+    ES_EXPECT(e.st.wrap_scan_idle);
+    ES_EXPECT(brd_wrap_total_rows(e.st.view.wrap_state) == 30u);
+    BrdWrapRow wr;
+    ES_EXPECT(brd_wrap_visual_to_row(e.st.view.wrap_state, e.doc,
+                                     e.st.view.v_scroll, &wr));
+    ES_EXPECT(wr.line == before.line);
+    ES_EXPECT((int64_t)e.st.view.v_scroll
+              == (int64_t)brd_wrap_line_first_row(e.st.view.wrap_state,
+                                                  before.line)
+                     + before.row);
+    ES_EXPECT(!e.st.wrap_anchor);        /* idle → anchor released */
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
+UTEST(EditState, ScanStepCoversMaxCells)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, ES_WIDE10));
+    brd_cells_max_prime(e.doc);          /* estimate + scan begin */
+    ES_EXPECT(e.doc->max_scan_active);
+    es_scan_idle(&e, vp_std());
+    ES_EXPECT(!e.doc->max_scan_active);
+    ES_EXPECT(e.doc->max_cells == 40u);  /* exact: 40-cell lines */
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
+UTEST(EditState, WrapTypingRealignsLayout)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, D3));
+    es_install(&e, 0, 0, 1, 3);
+    ASSERT_TRUE(brd_edit_set_wrap(&e.st, true, vp_std()));
+    es_type(&e, "XYZ");
+    es_expect_doc(&e, "abc\r\ndefXYZ\r\nghi");
+    ES_EXPECT((int)brd_wrap_line_count(e.st.view.wrap_state)
+              == e.doc->line_count);
+    es_cmd(&e, BRD_EDIT_CMD_UNDO);
+    ES_EXPECT((int)brd_wrap_line_count(e.st.view.wrap_state)
+              == e.doc->line_count);
+    es_expect_doc(&e, D3);
+    es_cmd(&e, BRD_EDIT_CMD_REDO);
+    ES_EXPECT((int)brd_wrap_line_count(e.st.view.wrap_state)
+              == e.doc->line_count);
+    es_expect_doc(&e, "abc\r\ndefXYZ\r\nghi");
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
+UTEST(EditState, WrapEnterSplitAndBackspaceMerge)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, D3));
+    es_install(&e, 0, 0, 0, 3);
+    ASSERT_TRUE(brd_edit_set_wrap(&e.st, true, vp_std()));
+    es_type(&e, "\n");
+    es_expect_doc(&e, "abc\r\n\r\ndef\r\nghi");
+    ES_EXPECT((int)brd_wrap_line_count(e.st.view.wrap_state) == 4);
+    es_cmd(&e, BRD_EDIT_CMD_DELETE_BACK);
+    es_expect_doc(&e, D3);
+    ES_EXPECT((int)brd_wrap_line_count(e.st.view.wrap_state) == 3);
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
+UTEST(EditState, WrapIndentSeriesSyncs)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, D3));
+    es_install_sel(&e, 0, 0, 1, 1);
+    ASSERT_TRUE(brd_edit_set_wrap(&e.st, true, vp_std()));
+    es_type(&e, "\t");
+    es_expect_doc(&e, "\tabc\r\n\tdef\r\nghi");
+    ES_EXPECT((int)brd_wrap_line_count(e.st.view.wrap_state) == 3);
+    es_cmd(&e, BRD_EDIT_CMD_UNDO);
+    es_expect_doc(&e, D3);
+    ES_EXPECT((int)brd_wrap_line_count(e.st.view.wrap_state) == 3);
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
+UTEST(EditState, SiblingWrapStaysConsistent)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, D3));
+    BrdEditState sib;
+    BrdEditEnv senv = { 0 };
+    brd_edit_state_init(&sib, e.doc, &senv);
+    e.foreign = &sib;
+    ASSERT_TRUE(brd_edit_set_wrap(&sib, true, vp_std()));
+    sib.anchor_row = 2;
+    sib.anchor_col = 0;
+    brd_edit_set_caret(&sib, 2, 1, true);
+    es_install(&e, 0, 0, 0, 3);
+    es_type(&e, "X\r\nY");
+    ES_EXPECT(sib.view.caret_row == 3 && sib.view.caret_col == 1);
+    ES_EXPECT((int)brd_wrap_line_count(sib.view.wrap_state)
+              == e.doc->line_count);
+    brd_edit_state_close(&sib);
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
+#define ES_20C10 "0123456789abcdefghij\n0123456789abcdefghij\n" \
+                 "0123456789abcdefghij\n0123456789abcdefghij\n" \
+                 "0123456789abcdefghij\n0123456789abcdefghij\n" \
+                 "0123456789abcdefghij\n0123456789abcdefghij\n" \
+                 "0123456789abcdefghij\n0123456789abcdefghij"
+
+UTEST(EditState, ScrollCommandsCaretStays)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, ES_20C10));
+    es_install(&e, 0, 0, 3, 1);
+    int carets = e.carets;
+    es_cmd(&e, BRD_EDIT_CMD_SCROLL_LINE_DOWN);
+    ES_EXPECT(e.st.view.v_scroll == 1);
+    es_cmd(&e, BRD_EDIT_CMD_SCROLL_PAGE_DOWN);
+    ES_EXPECT(e.st.view.v_scroll == 4);
+    es_cmd(&e, BRD_EDIT_CMD_SCROLL_CHAR_RIGHT);
+    ES_EXPECT(e.st.view.h_scroll == 1);
+    es_cmd(&e, BRD_EDIT_CMD_SCROLL_CHAR_LEFT);
+    ES_EXPECT(e.st.view.h_scroll == 0);
+    es_expect_caret(&e, 3, 1);
+    ES_EXPECT(e.carets == carets);        /* scroll is not a caret change */
+    ES_EXPECT(!e.st.seal_armed);
+    e.st.view.v_scroll = 10;              /* max: 10 - 3 + margin 3 */
+    es_cmd(&e, BRD_EDIT_CMD_SCROLL_LINE_DOWN);
+    ES_EXPECT(e.st.view.v_scroll == 10);
+    es_cmd(&e, BRD_EDIT_CMD_SCROLL_LINE_UP);
+    ES_EXPECT(e.st.view.v_scroll == 9);
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
+UTEST(EditState, ScrollPageUpFromBottom)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, ES_20C10));
+    es_install(&e, 0, 0, 3, 0);
+    e.st.view.v_scroll = 10;
+    es_cmd(&e, BRD_EDIT_CMD_SCROLL_PAGE_UP);
+    ES_EXPECT(e.st.view.v_scroll == 7);
+    es_cmd(&e, BRD_EDIT_CMD_SCROLL_PAGE_DOWN);
+    ES_EXPECT(e.st.view.v_scroll == 10);
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
+UTEST(EditState, PersistCaptureRestoreRoundTrip)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, D3));
+    es_install(&e, 0, 0, 1, 1);
+    BrdViewPersist p;
+    ASSERT_TRUE(brd_edit_capture_persist(&e.st, NULL, &p));
+    ES_EXPECT(p.flags == (BRD_VIEW_HAS_CARET | BRD_VIEW_HAS_SCROLL
+                          | BRD_VIEW_HAS_CELL));
+    ES_EXPECT(p.caret_row == 1 && p.caret_col == 1);
+    ES_EXPECT(p.caret_cell == 1);
+    ES_EXPECT(p.src_at_eol == 0);
+    ES_EXPECT(brd_view_persist_valid(&p));
+    brd_edit_set_caret(&e.st, 2, 2, true);
+    e.st.view.v_scroll = 1;
+    int carets = e.carets;
+    ASSERT_TRUE(brd_edit_restore_persist(&e.st, &p, vp_std()));
+    es_expect_caret(&e, 1, 1);
+    ES_EXPECT(e.st.view.v_scroll == 0);
+    ES_EXPECT(e.carets == carets);        /* restore is not an edit */
+    ES_EXPECT(!e.st.seal_armed);
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
+UTEST(EditState, PersistSourceAnchorWins)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, "abcdef"));
+    es_install(&e, 0, 0, 0, 3);
+    BrdSaveOpts opts = { .encoding = BRD_ENC_UTF8,
+                         .eol_override = BRD_EOL_NONE, .bom = false };
+    BrdViewPersist p;
+    ASSERT_TRUE(brd_edit_capture_persist(&e.st, &opts, &p));
+    ES_EXPECT(p.flags & BRD_VIEW_HAS_SOURCE);
+    ES_EXPECT(p.src_off == 3u);
+    es_install(&e, 0, 0, 0, 0);
+    es_type(&e, "XY");                    /* doc shifts two bytes */
+    es_expect_doc(&e, "XYabcdef");
+    ASSERT_TRUE(brd_edit_restore_persist(&e.st, &p, vp_std()));
+    es_expect_caret(&e, 0, 3);            /* same content point */
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
+UTEST(EditState, PersistAtEolWithoutSource)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, "abc\r\ndef"));
+    es_install(&e, 0, 0, 0, 3);
+    BrdViewPersist p;
+    ASSERT_TRUE(brd_edit_capture_persist(&e.st, NULL, &p));
+    ES_EXPECT(p.src_at_eol == 1);
+    ES_EXPECT(!(p.flags & BRD_VIEW_HAS_SOURCE));
+    es_install(&e, 0, 0, 1, 0);
+    ASSERT_TRUE(brd_edit_restore_persist(&e.st, &p, vp_std()));
+    es_expect_caret(&e, 0, 3);
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
+UTEST(EditState, PersistWrapPinsCaretRow)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, ES_WIDE10));
+    es_install(&e, 0, 0, 0, 0);
+    ASSERT_TRUE(brd_edit_set_wrap(&e.st, true, vp_std()));
+    es_install(&e, 0, 0, 5, 0);
+    brd_edit_finish_caret(&e.st, vp_std(), 0);
+    BrdViewPersist p;
+    ASSERT_TRUE(brd_edit_capture_persist(&e.st, NULL, &p));
+    e.st.view.v_scroll = 0;
+    ASSERT_TRUE(brd_edit_restore_persist(&e.st, &p, vp_std()));
+    es_expect_caret(&e, 5, 0);
+    /* the caret drives the wrapped viewport: its visual row is pinned
+     * on top (at the current estimate mix) and stays anchored while the
+     * scan refines the rows above it */
+    ES_EXPECT(e.st.wrap_anchor);
+    ES_EXPECT((int64_t)e.st.view.v_scroll
+              == (int64_t)brd_wrap_line_first_row(e.st.view.wrap_state, 5));
+    es_scan_idle(&e, vp_std());
+    ES_EXPECT(e.st.wrap_scan_idle);
+    ES_EXPECT(e.st.view.v_scroll == 15);  /* exact first_row(5) */
+    BrdWrapRow wr;
+    ES_EXPECT(brd_wrap_visual_to_row(e.st.view.wrap_state, e.doc,
+                                     e.st.view.v_scroll, &wr));
+    ES_EXPECT(wr.line == 5);              /* content kept in place */
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
+UTEST(EditState, DiagNextSelectsSpan)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, "}\n1\n}\n"));
+    ASSERT_TRUE(brd_diag_attach(e.doc, BRD_DIAG_JSON, BRD_DIAG_JSON_STRICT));
+    for (int i = 0; i < 200000 && brd_diag_pending(e.doc); i++)
+        brd_diag_scan_step(e.doc, 4096);
+    ES_EXPECT(!brd_diag_pending(e.doc));
+    es_install(&e, 0, 0, 0, 0);
+    BrdDiagSpan s;
+    ES_EXPECT(brd_diag_next(e.doc, 0, 0, 1, &s));
+    es_cmd(&e, BRD_EDIT_CMD_NEXT_ERROR);
+    es_expect_caret(&e, (int)s.row, (int)s.end);
+    ES_EXPECT(e.st.view.has_selection);
+    ES_EXPECT(e.st.view.sel_row0 == (int)s.row);
+    ES_EXPECT(e.st.view.sel_col0 == (int)s.start);
+    ES_EXPECT(e.st.view.sel_row1 == (int)s.row);
+    ES_EXPECT(e.st.view.sel_col1 == (int)s.end);
+    brd_schema_release_all();
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
+UTEST(EditState, DiagPrevWrapsBackward)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, "}\n1\n}\n"));
+    ASSERT_TRUE(brd_diag_attach(e.doc, BRD_DIAG_JSON, BRD_DIAG_JSON_STRICT));
+    for (int i = 0; i < 200000 && brd_diag_pending(e.doc); i++)
+        brd_diag_scan_step(e.doc, 4096);
+    es_install(&e, 0, 0, 0, 0);
+    BrdDiagSpan s;
+    ES_EXPECT(brd_diag_next(e.doc, 0, 0, -1, &s));
+    es_cmd(&e, BRD_EDIT_CMD_PREV_ERROR);
+    es_expect_caret(&e, (int)s.row, (int)s.end);
+    brd_schema_release_all();
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
+UTEST(EditState, DiagNoErrorsRefused)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, "{}"));
+    ASSERT_TRUE(brd_diag_attach(e.doc, BRD_DIAG_JSON, BRD_DIAG_JSON_STRICT));
+    for (int i = 0; i < 200000 && brd_diag_pending(e.doc); i++)
+        brd_diag_scan_step(e.doc, 4096);
+    es_install(&e, 0, 0, 0, 0);
+    ES_EXPECT(!brd_edit_cmd(&e.st, BRD_EDIT_CMD_NEXT_ERROR, 0, vp_std()));
+    ES_EXPECT(!brd_edit_cmd(&e.st, BRD_EDIT_CMD_PREV_ERROR, 0, vp_std()));
+    es_expect_caret(&e, 0, 0);
+    brd_schema_release_all();
     ASSERT_EQ(0, es_fail);
     es_close(&e);
 }

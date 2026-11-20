@@ -5,6 +5,7 @@
 #include "brd_grid.h"
 #include "brd_oom.h"
 #include "brd_word.h"
+#include "diag/brd_diag.h"
 #include "lex/brd_lex.h"
 
 #include <limits.h>
@@ -21,6 +22,8 @@
 #define ES_H_SCROLL_MARGIN_CELLS 4
 #define ES_UNDO_SEAL_US (1500u * 1000u)   /* win UNDO_SEAL_MS */
 #define ES_ENTER_INDENT_COPY_MAX 4096u
+#define ES_SCAN_STEP_ROWS 64              /* win SCAN_STEP_ROWS */
+#define ES_WRAP_SCAN_CLUSTER_CAP 8192     /* win WRAP_SCAN_CLUSTER_CAP */
 
 /* ── block selection (T1.3) — forward declarations ──────────────────── */
 
@@ -86,6 +89,121 @@ static uint64_t wrap_caret_visual(BrdEditState *st)
         ? BRD_WRAP_AFFINITY_END : BRD_WRAP_AFFINITY_START;
     return brd_wrap_cell_to_visual(v->wrap_state, v->doc, v->caret_row,
                                    wrap_caret_cell(st), aff);
+}
+
+/* ── wrap management (T1.4, port of win_edit_view.c) ────────────────── */
+
+/* Full cells that fit the viewport, floored at the wrap minimum: a
+ * wrapped row is never narrower than BRD_EDIT_WRAP_MIN_WIDTH_CELLS. */
+static uint32_t es_wrap_width(const BrdEditState *st,
+                              const BrdEditViewport *vp)
+{
+    (void)st;
+    int32_t w = vp ? vp->cells : 0;
+    return w < BRD_EDIT_WRAP_MIN_WIDTH_CELLS ? BRD_EDIT_WRAP_MIN_WIDTH_CELLS
+                                             : (uint32_t)w;
+}
+
+static bool es_wrap_ensure_layout(BrdEditState *st,
+                                  const BrdEditViewport *vp)
+{
+    BrdView *v = &st->view;
+    if (!v->doc) return false;
+    if (!st->wrap_layout) {
+        st->wrap_layout = brd_wrap_create();
+        if (!st->wrap_layout) return false;
+    }
+    if (st->wrap_doc_id != v->doc->doc_id
+        || brd_wrap_line_count(st->wrap_layout) != v->doc->line_count
+        || brd_wrap_content_version(st->wrap_layout)
+               != v->doc->content_version) {
+        if (!brd_wrap_reset(st->wrap_layout, v->doc->line_count))
+            return false;
+        brd_wrap_note_version(st->wrap_layout, v->doc->content_version);
+        st->wrap_doc_id    = v->doc->doc_id;
+        st->wrap_scan_idle = false;
+    }
+    if (brd_wrap_tab_size(st->wrap_layout) != v->doc->tab_size) {
+        if (!brd_wrap_set_tab_size(st->wrap_layout, v->doc->line_count,
+                                   v->doc->tab_size))
+            return false;
+        brd_wrap_note_version(st->wrap_layout, v->doc->content_version);
+        st->wrap_scan_idle = false;
+    }
+    uint32_t w = es_wrap_width(st, vp);
+    if (brd_wrap_width(st->wrap_layout) != w) {
+        if (!brd_wrap_set_width(st->wrap_layout, v->doc->line_count, w))
+            return false;
+        brd_wrap_note_version(st->wrap_layout, v->doc->content_version);
+        st->wrap_scan_idle = false;
+    }
+    v->wrap       = true;
+    v->wrap_state = st->wrap_layout;
+    return true;
+}
+
+/* Measure the rows the viewport covers. The paint would measure them
+ * anyway, but the reflow reveal and the first frame must see exact rows:
+ * otherwise the rows between the anchor and the caret keep growing as
+ * the scan refines them and the caret drifts out of the view. */
+static void es_wrap_measure_viewport(BrdEditState *st,
+                                     const BrdEditViewport *vp)
+{
+    BrdView *v = &st->view;
+    if (!wrap_on(st) || !v->doc) return;
+    for (int32_t k = 0; k < vp->rows; k++) {
+        BrdWrapRow wr;
+        if (!brd_wrap_visual_to_row(v->wrap_state, v->doc,
+                                    (int64_t)v->v_scroll + k, &wr))
+            break;
+    }
+}
+
+static void es_wrap_anchor_clear(BrdEditState *st)
+{
+    st->wrap_anchor = false;
+}
+
+/* Pin whatever the viewport shows now: the anchor follows viewport moves
+ * made while the layout is still converging. */
+static void es_wrap_anchor_reseat(BrdEditState *st)
+{
+    BrdView *v = &st->view;
+    BrdWrapRow wr;
+    if (!v->doc || !v->wrap_state
+        || !brd_wrap_visual_to_row(v->wrap_state, v->doc, v->v_scroll, &wr)) {
+        es_wrap_anchor_clear(st);
+        return;
+    }
+    st->wrap_anchor      = true;
+    st->wrap_anchor_line = wr.line;
+    st->wrap_anchor_row  = wr.row;
+    st->wrap_anchor_vrow = v->v_scroll;
+}
+
+/* Rows above the anchor are estimates until the scan reaches them, so
+ * line_first_row undercounts: move v_scroll by the same amount to keep
+ * the viewport content in place. */
+static void es_wrap_anchor_apply(BrdEditState *st)
+{
+    BrdView *v = &st->view;
+    if (!st->wrap_anchor) return;
+    if (!v->doc || !v->wrap_state
+        || st->wrap_anchor_line < 0
+        || st->wrap_anchor_line >= v->doc->line_count) {
+        es_wrap_anchor_clear(st);
+        return;
+    }
+    if (v->v_scroll != st->wrap_anchor_vrow) {
+        es_wrap_anchor_reseat(st);
+        return;
+    }
+    int64_t vr = (int64_t)brd_wrap_line_first_row(v->wrap_state,
+                                                 st->wrap_anchor_line)
+               + st->wrap_anchor_row;
+    if (vr > INT32_MAX) vr = INT32_MAX;
+    v->v_scroll = (int32_t)vr;
+    st->wrap_anchor_vrow = (int32_t)vr;
 }
 
 /* Visual cell -> byte column of the goal on row `row`; -1 on conversion
@@ -368,6 +486,10 @@ static int32_t max_scroll_v(BrdEditState *st, const BrdEditViewport *vp)
         max_v = (int64_t)st->view.doc->line_count - vp->rows;
     }
     if (max_v > 0) max_v += ES_V_SCROLL_MARGIN_ROWS;
+    /* the anchor names a row in a layout whose rows above are estimates:
+     * their undercounted total would clamp the pinned content away */
+    if (st->wrap_anchor && max_v < (int64_t)st->view.v_scroll)
+        max_v = st->view.v_scroll;
     if (max_v > INT32_MAX) max_v = INT32_MAX;
     return max_v < 0 ? 0 : (int32_t)max_v;
 }
@@ -403,7 +525,10 @@ static void scroll_to_rows(BrdEditState *st, int32_t val,
 {
     if (val < 0) val = 0;
     if (val > max_scroll_v(st, vp)) val = max_scroll_v(st, vp);
+    if (st->view.v_scroll == val) return;
     st->view.v_scroll = val;
+    if (st->wrap_anchor) es_wrap_anchor_reseat(st);
+    es_wrap_measure_viewport(st, vp);
 }
 
 static void scroll_to_cells(BrdEditState *st, int32_t val,
@@ -411,6 +536,7 @@ static void scroll_to_cells(BrdEditState *st, int32_t val,
 {
     if (val < 0) val = 0;
     if (val > max_scroll_h(st, vp)) val = max_scroll_h(st, vp);
+    if (st->view.h_scroll == val) return;
     st->view.h_scroll = val;
 }
 
@@ -489,6 +615,187 @@ static void drop_block(BrdEditState *st)
     brd_view_clear_selection(v);
     v->caret_cell = -1;
     v->caret_voff = 0;
+}
+
+/* ── wrap management: public entry points ───────────────────────────── */
+
+bool brd_edit_set_wrap(BrdEditState *st, bool on, const BrdEditViewport *vp)
+{
+    BrdView *v = &st->view;
+    if (!v->doc) return false;
+    if (on == wrap_on(st)) return true;
+    es_wrap_anchor_clear(st);
+
+    if (on) {
+        if (!es_wrap_ensure_layout(st, vp)) return false;
+        /* a STREAM selection is logical (byte columns), so it survives the
+         * toggle; BLOCK is unavailable under wrap and has to go */
+        if (v->sel_mode == BRD_SEL_BLOCK) drop_block(st);
+
+        /* the top logical line becomes the top visual row */
+        int32_t top = v->v_scroll;
+        if (top < 0) top = 0;
+        if (top >= v->doc->line_count) top = v->doc->line_count - 1;
+        bool caret_in_view = v->caret_row >= top
+                          && v->caret_row < top + vp->rows;
+        int64_t vr = (int64_t)brd_wrap_line_first_row(v->wrap_state, top);
+        v->v_scroll = vr > INT32_MAX ? INT32_MAX : (int32_t)vr;
+
+        /* Unmeasured lines read as one row: measure the ones the reveal
+         * decision depends on first, or the first paint reflows them and
+         * the caret drops below the viewport. */
+        if (caret_in_view) {
+            for (int line = top; line <= v->caret_row; line++)
+                brd_wrap_ensure_line(v->wrap_state, v->doc, line);
+        }
+
+        /* Pin the top line while the background scan turns the rows above
+         * it from estimates into real counts; scroll_to_rows reseats the
+         * anchor when the reveal below moves the viewport. */
+        st->wrap_anchor      = true;
+        st->wrap_anchor_line = top;
+        st->wrap_anchor_row  = 0;
+        st->wrap_anchor_vrow = v->v_scroll;
+        /* h_scroll survives as a screen offset; clamp_scroll below puts it
+         * into the wrap range (0 unless the pane is below the width floor) */
+        v->caret_affinity = BRD_WRAP_AFFINITY_START;
+        brd_edit_set_caret(st, v->caret_row, v->caret_col, true);
+    } else {
+        BrdWrapRow wr;
+        if (v->wrap_state
+            && brd_wrap_visual_to_row(v->wrap_state, v->doc,
+                                      v->v_scroll, &wr))
+            v->v_scroll = wr.line;
+        v->wrap       = false;
+        v->wrap_state = NULL;
+        v->caret_affinity = BRD_WRAP_AFFINITY_START;
+        brd_edit_set_caret(st, v->caret_row, v->caret_col, true);
+    }
+    clamp_scroll(st, vp);
+    ensure_caret_visible(st, vp);
+    return true;
+}
+
+/* Pane width or document shape changed: re-measure when wrap is on.
+ * A width change invalidates every break, so v_scroll -- a visual row
+ * index -- would keep its number but change its content. The top row is
+ * captured before the commit and remapped at the new width; it stays
+ * pinned until the scan has made the rows above it exact. */
+uint32_t brd_edit_wrap_sync(BrdEditState *st, const BrdEditViewport *vp)
+{
+    BrdView *v = &st->view;
+    if (!wrap_on(st) || !v->doc) return 0;
+
+    BrdWrap *w = v->wrap_state;
+    uint32_t width = es_wrap_width(st, vp);
+    bool tab_changed = brd_wrap_tab_size(w) != v->doc->tab_size;
+    bool shape_before = st->wrap_doc_id != v->doc->doc_id
+        || brd_wrap_line_count(w) != v->doc->line_count
+        || (!tab_changed
+            && brd_wrap_content_version(w) != v->doc->content_version);
+
+    BrdWrapRow top = { 0 };
+    bool have_top = false;
+    if (!shape_before && v->v_scroll > 0
+        && (tab_changed || brd_wrap_width(w) != width)) {
+        /* capture before the tab-size reset drops every break: the old
+         * breaks define what the viewport shows now */
+        have_top = brd_wrap_visual_to_row(w, v->doc, v->v_scroll, &top);
+    }
+
+    if (tab_changed) {
+        if (!brd_wrap_set_tab_size(w, v->doc->line_count,
+                                   v->doc->tab_size))
+            return 0;
+        brd_wrap_note_version(w, v->doc->content_version);
+        st->wrap_scan_idle = false;
+        es_wrap_anchor_clear(st);
+    }
+
+    bool shape_changed = false;
+    if (st->wrap_doc_id != v->doc->doc_id
+        || brd_wrap_line_count(w) != v->doc->line_count
+        || brd_wrap_content_version(w) != v->doc->content_version) {
+        if (brd_wrap_reset(w, v->doc->line_count)) {
+            brd_wrap_note_version(w, v->doc->content_version);
+            st->wrap_doc_id    = v->doc->doc_id;
+            st->wrap_scan_idle = false;
+            shape_changed = true;
+        }
+    }
+    if (shape_changed) es_wrap_anchor_clear(st);
+
+    if (brd_wrap_width(w) == width && !tab_changed) return 0;
+
+    uint32_t flags = 0;
+    {
+        /* no focus concept in core: the caret gate win ties to has_focus
+         * is evaluated whenever the caret sits in the viewport */
+        int64_t vr = (int64_t)wrap_caret_visual(st);
+        if (vr >= v->v_scroll
+            && vr < (int64_t)v->v_scroll + vp->rows)
+            flags |= BRD_EDIT_WRAP_SYNC_CARET_VISIBLE;
+    }
+
+    if (!brd_wrap_set_width(w, v->doc->line_count, width))
+        return 0;
+    brd_wrap_note_version(v->wrap_state, v->doc->content_version);
+    st->wrap_scan_idle = false;
+    flags |= BRD_EDIT_WRAP_SYNC_WIDTH_CHANGED;
+
+    if (have_top) {
+        uint32_t row = brd_wrap_row_of_cell(v->wrap_state, v->doc, top.line,
+                                            top.start_cell,
+                                            BRD_WRAP_AFFINITY_START);
+        int64_t vr = (int64_t)brd_wrap_line_first_row(v->wrap_state, top.line)
+                   + row;
+        if (vr > INT32_MAX) vr = INT32_MAX;
+        v->v_scroll = (int32_t)vr;
+        st->wrap_anchor      = true;
+        st->wrap_anchor_line = top.line;
+        st->wrap_anchor_row  = row;
+        st->wrap_anchor_vrow = (int32_t)vr;
+    }
+    es_wrap_measure_viewport(st, vp);
+    return flags;
+}
+
+/* One background scan quantum (the wrap part of the win scan tick); the
+ * platform loops the call inside its own time budget. */
+bool brd_edit_scan_step(BrdEditState *st, const BrdEditViewport *vp)
+{
+    BrdView *v = &st->view;
+    BrdDoc *doc = v->doc;
+    if (!doc) return false;
+
+    bool any = false;
+    if (doc->max_scan_active) {
+        bool done = false;
+        brd_doc_max_cells_scan_step(doc, ES_SCAN_STEP_ROWS, &done);
+        any = true;
+        if (!doc->max_scan_active)
+            clamp_scroll(st, vp);   /* the pass published exact max_cells */
+    }
+    if (!wrap_on(st) || st->wrap_scan_idle) return any;
+
+    /* a viewport move outside the reflow makes the old anchor stale;
+     * re-pin before the sums change under it */
+    if (st->wrap_anchor && v->v_scroll != st->wrap_anchor_vrow)
+        es_wrap_anchor_reseat(st);
+
+    bool done = false;
+    if (!brd_wrap_scan_step(v->wrap_state, doc, ES_SCAN_STEP_ROWS,
+                            ES_WRAP_SCAN_CLUSTER_CAP, &done))
+        return any;
+    any = true;
+    if (done) {
+        /* a full pass converted every estimate: totals are honest */
+        st->wrap_scan_idle = true;
+    }
+    if (st->wrap_anchor) es_wrap_anchor_apply(st);
+    clamp_scroll(st, vp);
+    if (st->wrap_scan_idle) es_wrap_anchor_clear(st);
+    return any;
 }
 
 /* ── movement ───────────────────────────────────────────────────────── */
@@ -1054,6 +1361,119 @@ static void es_after_edit(BrdEditState *st, int new_row, int new_col,
     brd_edit_finish_caret(st, vp, now_us);
 }
 
+/* ── wrap invalidation after an edit (T1.4, port of win_edit_view.c) ── */
+
+/* Apply one edit notification to the pane's wrap layout: a single-line
+ * edit realigns its breaks in place; structural and range edits shift
+ * the layout and re-measure the surviving lines. Runs in the editing
+ * pane before the caret reveal and in every sibling on DOC_APPLY.
+ * Range notifications carry only the SIGN of delta_cols (brd_view.c);
+ * their real byte lengths travel in range_* and, when known, a
+ * same-row range realigns precisely instead of re-measuring. */
+static void es_wrap_note_edit_one(BrdEditState *st, const BrdEditInfo *ei)
+{
+    BrdView *v = &st->view;
+    if (!wrap_on(st) || !ei || !v->doc) return;
+    BrdWrap *w   = v->wrap_state;
+    BrdDoc  *doc = v->doc;
+    st->wrap_scan_idle = false;
+
+    if (ei->is_series) {
+        /* replace-all: same line count, per-row in-line spans */
+        for (int i = 0; i < ei->series_count; i++) {
+            int r = (int)brd_edit_series_u32(ei, i, 0);
+            if (r >= 0 && r < doc->line_count)
+                brd_wrap_line_invalidate(w, r);
+        }
+        return;
+    }
+
+    if (ei->is_line_prefix) {
+        /* indent/outdent: prefixes changed, the line count did not */
+        int r1 = ei->row + (ei->delta_rows > 0 ? ei->delta_rows : 0);
+        if (r1 >= doc->line_count) r1 = doc->line_count - 1;
+        for (int r = ei->row; r <= r1; r++)
+            brd_wrap_line_invalidate(w, r);
+        return;
+    }
+
+    if (ei->is_range) {
+        if (ei->delta_rows > 0) {
+            brd_wrap_lines_inserted(w, ei->row + 1, ei->delta_rows);
+            int r1 = ei->row + ei->delta_rows;
+            if (r1 >= doc->line_count) r1 = doc->line_count - 1;
+            for (int r = ei->row; r <= r1; r++)
+                brd_wrap_line_invalidate(w, r);
+        } else if (ei->delta_rows < 0) {
+            brd_wrap_lines_removed(w, ei->row + 1, -ei->delta_rows);
+            brd_wrap_line_invalidate(w, ei->row);
+        } else if (ei->range_len_known && brd_wrap_line_exact(w, ei->row)) {
+            /* same-row range with real byte lengths: realign in place */
+            uint32_t edit_byte = ei->col > 0 ? (uint32_t)ei->col : 0u;
+            uint32_t edit_cell = edit_cell_of_col(st, ei->row, edit_byte);
+            brd_wrap_line_edited(w, doc, ei->row, edit_cell, edit_byte,
+                                 ei->range_old_len, ei->range_new_len);
+        } else {
+            brd_wrap_line_invalidate(w, ei->row);
+        }
+        return;
+    }
+
+    if (ei->delta_rows > 0) {          /* Enter: `row` was split */
+        brd_wrap_line_split(w, doc, ei->row, (uint32_t)ei->col);
+        return;
+    }
+    if (ei->delta_rows < 0) {          /* merge: row+1 folded into row */
+        brd_wrap_line_merge(w, doc, ei->row, (uint32_t)ei->col);
+        return;
+    }
+
+    /* same-line edit: keep the exact breaks and realign from the edit */
+    uint32_t old_len = 0, new_len = 0;
+    if (ei->range_len_known) {
+        old_len = ei->range_old_len;
+        new_len = ei->range_new_len;
+    } else if (ei->delta_cols > 0) {
+        new_len = (uint32_t)ei->delta_cols;
+    } else if (ei->delta_cols < 0) {
+        old_len = (uint32_t)(-ei->delta_cols);
+    } else {
+        /* equal-length replacement (overwrite): lengths unknown */
+        brd_wrap_line_invalidate(w, ei->row);
+        return;
+    }
+    if (!brd_wrap_line_exact(w, ei->row)) return;
+    uint32_t edit_byte = ei->col > 0 ? (uint32_t)ei->col : 0u;
+    uint32_t edit_cell = edit_cell_of_col(st, ei->row, edit_byte);
+    brd_wrap_line_edited(w, doc, ei->row, edit_cell, edit_byte,
+                         old_len, new_len);
+}
+
+/* Apply the edit's row delta, then reconcile the layout with the actual
+ * line count: a group note describes one range (say, the selection part
+ * of a paste), while the group may also insert or remove rows. Fixing the
+ * difference at the edit point keeps every other line's breaks. */
+static void es_wrap_note_edit(BrdEditState *st, const BrdEditInfo *ei)
+{
+    for (const BrdEditInfo *e = ei; e; e = e->next)
+        es_wrap_note_edit_one(st, e);
+    if (wrap_on(st) && st->view.wrap_state && st->view.doc) {
+        BrdWrap *w = st->view.wrap_state;
+        int diff = st->view.doc->line_count
+                 - (int)brd_wrap_line_count(w);
+        int at = ei->row + 1;
+        if (at >= (int)brd_wrap_line_count(w))
+            at = (int)brd_wrap_line_count(w) - 1;
+        if (at < 0) at = 0;
+        if (diff > 0)
+            brd_wrap_lines_inserted(w, at, diff);
+        else if (diff < 0)
+            brd_wrap_lines_removed(w, at, -diff);
+        brd_wrap_note_version(w, st->view.doc->content_version);
+    }
+    if (wrap_on(st) && st->wrap_anchor) es_wrap_anchor_reseat(st);
+}
+
 /* ── range-shaped notes ─────────────────────────────────────────────── */
 
 /* One range-shaped notification for a whole range multi-step edit. On a
@@ -1139,6 +1559,9 @@ typedef struct {
     BrdDoc *doc;
     BrdOpSelSnap pre;
     BrdEditInfo del_ei;
+    /* wrap note override: an Enter's split rides alone (the indent
+     * insert lands inside the split's re-measured halves) */
+    const BrdEditInfo *wrap_note;
     int r0, c0, r1, c1;
     bool had_sel;
     bool group_open;
@@ -1204,6 +1627,7 @@ static void es_txn_note_delete(EsTxn *tx)
     if (!tx->had_sel) return;
     tx->del_ei = es_range_delete_ei(tx->r0, tx->c0, tx->r1, tx->c1,
                                     &tx->del_ei);
+    es_wrap_note_edit(tx->st, &tx->del_ei);
     tx->del_note_valid = true;
 }
 
@@ -1211,6 +1635,8 @@ static void es_txn_finish(EsTxn *tx, const BrdEditInfo *ins_note,
                           int nr, int nc, bool post_sel, uint64_t now_us,
                           const BrdEditViewport *vp)
 {
+    const BrdEditInfo *wrap = tx->wrap_note ? tx->wrap_note : ins_note;
+    if (wrap) es_wrap_note_edit(tx->st, wrap);
     es_after_edit(tx->st, nr, nc, now_us, vp);
     if (post_sel) {
         BrdOpSelSnap post = sel_snap_of(tx->st);
@@ -1228,7 +1654,7 @@ static void es_txn_finish(EsTxn *tx, const BrdEditInfo *ins_note,
     } else if (tx->del_note_valid) {
         note = &tx->del_ei;
     }
-    if (note) notify_doc_note(tx->st, note, NULL);
+    if (note) notify_doc_note(tx->st, note, wrap ? wrap : note);
 }
 
 static bool es_delete_selection(BrdEditState *st, const BrdEditViewport *vp,
@@ -1244,6 +1670,7 @@ static bool es_delete_selection(BrdEditState *st, const BrdEditViewport *vp,
     brd_doc_end_group(doc);
     if (!ok) return false;
     BrdEditInfo rei = es_range_delete_ei(r0, c0, r1, c1, &del_ei);
+    es_wrap_note_edit(st, &rei);
     notify_doc_changed(st, &rei);
     (void)vp; (void)now_us;
     return true;
@@ -1506,7 +1933,7 @@ static bool es_type_enter(BrdEditState *st, uint64_t now_us,
 
         EsTxn tx;
         es_txn_begin(&tx, st, sel_snap_of(st), false, true);
-        BrdEditInfo del, ins, ent = { 0 }, ind;
+        BrdEditInfo del, ins, ent = { 0 }, ind, ent_wrap;
         bool del_ok = brd_doc_delete_fwd(doc, row, (int)cl.byte_off,
                                          (int)cl.byte_len, &del);
         int ir = row, ic = (int)cl.byte_off;
@@ -1516,6 +1943,11 @@ static bool es_type_enter(BrdEditState *st, uint64_t now_us,
         bool ent_ok = ins_ok
             && brd_doc_enter(doc, row, (int)cl.byte_off + (int)off,
                              &ent, &nr, &nc);
+        if (ent_ok) {
+            ent_wrap = ent;
+            ent_wrap.next = NULL;
+            tx.wrap_note = &ent_wrap;
+        }
         bool ind_ok = true;
         if (ent_ok && icopy) {
             ind_ok = brd_doc_insert_bytes(doc, nr, 0, prefix, ilen,
@@ -1560,7 +1992,12 @@ static bool es_type_enter(BrdEditState *st, uint64_t now_us,
     bool icopy = false;
     uint32_t ilen = es_enter_indent_copy(st, row, col, prefix, &icopy);
     ok = brd_doc_enter(doc, row, col, &ei, &nr, &nc);
-    BrdEditInfo ind;
+    BrdEditInfo ind, ent_wrap;
+    if (ok) {
+        ent_wrap = ei;
+        ent_wrap.next = NULL;
+        tx.wrap_note = &ent_wrap;
+    }
     bool ind_ok = true;
     if (ok && icopy) {
         int ir = nr, ic = nc;
@@ -1707,14 +2144,16 @@ static void es_block_set_active(BrdEditState *st, int row, int32_t cell)
     goal_of_caret(st);
 }
 
-/* Common tail of a line-oriented series command: point mapping, the
- * post-edit selection snapshot and one notification. A BLOCK rectangle is
- * kept: its cell coordinates stay valid (wrap realignment — T1.4). */
+/* Common tail of a line-oriented series command: wrap invalidation, point
+ * mapping, the post-edit selection snapshot and one notification. A BLOCK
+ * rectangle is kept: its cell coordinates stay valid (conversion
+ * preserves the visual width of the leading run). */
 static void es_line_series_commit(BrdEditState *st, const BrdEditInfo *ei,
                                   bool block, uint64_t now_us,
                                   const BrdEditViewport *vp)
 {
     BrdView *v = &st->view;
+    es_wrap_note_edit(st, ei);
     if (block) {
         if (v->caret_cell >= 0)
             es_block_set_active(st, v->caret_row, v->caret_cell);
@@ -1944,6 +2383,7 @@ static bool es_backspace(BrdEditState *st, uint64_t now_us,
     BrdEditInfo ei;
     int nr, nc;
     if (!brd_doc_backspace(doc, row, col, count, &ei, &nr, &nc)) return false;
+    es_wrap_note_edit(st, &ei);
     es_after_edit(st, nr, nc, now_us, vp);
     notify_doc_changed(st, &ei);
     return true;
@@ -1974,6 +2414,7 @@ static bool es_delete_fwd(BrdEditState *st, uint64_t now_us,
         if (!brd_doc_delete_fwd(doc, row, (int)cl.byte_off,
                                 (int)cl.byte_len, &del))
             return false;
+        es_wrap_note_edit(st, &del);
         es_after_edit(st, row, (int)cl.byte_off, now_us, vp);
         notify_doc_changed(st, &del);
         return true;
@@ -1993,6 +2434,7 @@ static bool es_delete_fwd(BrdEditState *st, uint64_t now_us,
 
     BrdEditInfo ei;
     if (!brd_doc_delete_fwd(doc, row, col, count, &ei)) return false;
+    es_wrap_note_edit(st, &ei);
     es_after_edit(st, row, col, now_us, vp);
     notify_doc_changed(st, &ei);
     return true;
@@ -2028,19 +2470,23 @@ static bool es_delete_word(BrdEditState *st, bool fwd, uint64_t now_us,
         if (fwd) {
             ok = brd_doc_delete_fwd(doc, row, col, count, &ei);
             if (!ok) return false;
+            es_wrap_note_edit(st, &ei);
             es_after_edit(st, row, col, now_us, vp);
         } else {
             ok = brd_doc_backspace(doc, row, col, count, &ei, &nr, &nc);
             if (!ok) return false;
+            es_wrap_note_edit(st, &ei);
             es_after_edit(st, nr, nc, now_us, vp);
         }
     } else if (fwd) {
         ok = brd_doc_delete_fwd(doc, row, col, 1, &ei);
         if (!ok) return false;
+        es_wrap_note_edit(st, &ei);
         es_after_edit(st, row, col, now_us, vp);
     } else {
         ok = brd_doc_backspace(doc, row, 0, 1, &ei, &nr, &nc);
         if (!ok) return false;
+        es_wrap_note_edit(st, &ei);
         es_after_edit(st, nr, nc, now_us, vp);
     }
     notify_doc_changed(st, &ei);
@@ -2104,6 +2550,7 @@ static bool es_delete_line(BrdEditState *st, uint64_t now_us,
     } else {
         rei = es_applied_group_ei(r0, 0, before, after, false, 0);
     }
+    es_wrap_note_edit(st, &rei);
     es_after_edit(st, r0, 0, now_us, vp);
     notify_doc_changed(st, &rei);
     return true;
@@ -2253,6 +2700,7 @@ static bool es_undo_redo(BrdEditState *st, bool redo, uint64_t now_us,
     /* Notify before the local restore: a line-prefix op's line_deltas
      * may point into the history payload, and restore/finish can touch
      * the pool. */
+    es_wrap_note_edit(st, &wrap_ei);
     if (chain.n > 0 && !chain.oom) {
         for (int i = 0; i + 1 < chain.n; i++)
             chain.v[i].next = &chain.v[i + 1];
@@ -2307,6 +2755,35 @@ static bool es_find_escape(BrdEditState *st, int dir, uint64_t now_us,
     return true;
 }
 
+/* Search menu: jump to the next/previous diagnostic span and select it
+ * (port of win exec_find_error; the "no errors" toast stays platform). */
+static bool es_find_error(BrdEditState *st, int dir, uint64_t now_us,
+                          const BrdEditViewport *vp)
+{
+    BrdDoc *doc = st->view.doc;
+    if (!doc) return false;
+    BrdDiagSpan s;
+    if (!brd_diag_next(doc, st->view.caret_row,
+                       (uint32_t)st->view.caret_col, dir, &s))
+        return false;
+    drop_block(st);
+    brd_view_clear_selection(&st->view);
+    uint32_t len = brd_doc_line_len(doc, (int)s.row);
+    uint32_t start = s.start < len ? s.start : len;
+    uint32_t end = s.end > start ? s.end : start + 1;
+    if (end > len) end = len;
+    st->anchor_row = (int)s.row;
+    st->anchor_col = (int)start;
+    brd_edit_set_caret(st, (int)s.row, (int)end, true);
+    brd_view_set_stream(&st->view, (int)s.row, (int)start,
+                        st->view.caret_row, st->view.caret_col);
+    st->banchor_row = st->view.caret_row;
+    st->banchor_cell = (int32_t)brd_grid_cell_of_col(
+        doc, st->view.caret_row, (uint32_t)st->view.caret_col);
+    brd_edit_finish_caret(st, vp, now_us);
+    return true;
+}
+
 /* ── command dispatcher ─────────────────────────────────────────────── */
 
 bool brd_edit_cmd(BrdEditState *st, BrdEditCmd cmd, uint64_t now_us,
@@ -2356,6 +2833,28 @@ bool brd_edit_cmd(BrdEditState *st, BrdEditCmd cmd, uint64_t now_us,
         return es_find_escape(st, +1, now_us, vp);
     case BRD_EDIT_CMD_PREV_UNDECODABLE:
         return es_find_escape(st, -1, now_us, vp);
+    case BRD_EDIT_CMD_NEXT_ERROR:
+        return es_find_error(st, +1, now_us, vp);
+    case BRD_EDIT_CMD_PREV_ERROR:
+        return es_find_error(st, -1, now_us, vp);
+    case BRD_EDIT_CMD_SCROLL_LINE_UP:
+        scroll_to_rows(st, v->v_scroll - 1, vp);
+        return true;
+    case BRD_EDIT_CMD_SCROLL_LINE_DOWN:
+        scroll_to_rows(st, v->v_scroll + 1, vp);
+        return true;
+    case BRD_EDIT_CMD_SCROLL_PAGE_UP:
+        scroll_to_rows(st, v->v_scroll - vp->rows, vp);
+        return true;
+    case BRD_EDIT_CMD_SCROLL_PAGE_DOWN:
+        scroll_to_rows(st, v->v_scroll + vp->rows, vp);
+        return true;
+    case BRD_EDIT_CMD_SCROLL_CHAR_LEFT:
+        scroll_to_cells(st, v->h_scroll - 1, vp);
+        return true;
+    case BRD_EDIT_CMD_SCROLL_CHAR_RIGHT:
+        scroll_to_cells(st, v->h_scroll + 1, vp);
+        return true;
     default:
         return false;
     }
@@ -2412,6 +2911,7 @@ void brd_edit_apply_foreign(BrdEditState *st, const BrdEditNote *note,
                             const BrdEditViewport *vp)
 {
     if (!note || !note->steps || !st->view.doc) return;
+    if (note->wrap) es_wrap_note_edit(st, note->wrap);
     brd_view_apply_edit(&st->view, note->steps);
     brd_view_apply_edit_point(&st->view, note->steps,
                               &st->anchor_row, &st->anchor_col);
@@ -4545,4 +5045,242 @@ BrdWrap *brd_edit_wrap(BrdEditState *st)
 int32_t brd_edit_goal(const BrdEditState *st)
 {
     return st->goal_cell;
+}
+
+/* ── view persist (T1.4, port of win_edit_ctl.c) ────────────────────── */
+
+static uint8_t es_persist_affinity(uint8_t a)
+{
+    return a == BRD_WRAP_AFFINITY_END ? BRD_WRAP_AFFINITY_END
+                                      : BRD_WRAP_AFFINITY_START;
+}
+
+/* Snap a persisted byte column to a cluster boundary: the wrap layout
+ * resolves it inside the target visual row (and seeds the deriv cell),
+ * the doc walk keeps the no-wrap path. */
+static int es_snap_col(BrdEditState *st, const BrdEditViewport *vp,
+                       int row, uint32_t col)
+{
+    BrdView *v = &st->view;
+    if (!v->doc || row < 0 || row >= v->doc->line_count) return 0;
+    if (v->wrap && es_wrap_ensure_layout(st, vp)
+        && brd_wrap_ensure_line(v->wrap_state, v->doc, row)) {
+        uint32_t sb, sc;
+        if (brd_wrap_snap_byte(v->wrap_state, v->doc, row, col, &sb, &sc)) {
+            brd_deriv_note_cell(v->doc, row, sb, sc);
+            return (int)sb;
+        }
+    }
+    return (int)brd_doc_snap_col(v->doc, row, col);
+}
+
+/* Common restore tail: assign the snapshot onto the view, keep the
+ * display flags, drop the selection, place the caret. Under wrap the
+ * caret drives the viewport: rows above it are estimates until the scan
+ * measures them, so the caret's row is pinned as the viewport top. */
+static void es_restore_view(BrdEditState *st, const BrdEditViewport *vp,
+                            const BrdView *snapshot)
+{
+    es_wrap_anchor_clear(st);
+
+    BrdView *v = &st->view;
+    BrdDoc *doc      = v->doc;
+
+    int row = snapshot->caret_row;
+    if (row < 0) row = 0;
+    if (row >= doc->line_count) row = doc->line_count - 1;
+    int col = snapshot->caret_col < 0
+        ? 0
+        : es_snap_col(st, vp, row, (uint32_t)snapshot->caret_col);
+
+    brd_view_assign(v, snapshot, true);
+    v->caret_affinity = es_persist_affinity(snapshot->caret_affinity);
+    if (v->wrap) {
+        /* the snapshot's v_scroll is logical (it comes from the persist
+         * capture): in a wrapped pane the caret drives the view instead */
+        v->h_scroll = 0;
+        v->v_scroll = 0;
+        brd_edit_wrap_sync(st, vp);
+    }
+    brd_view_clear_selection(v);
+    brd_edit_set_caret(st, row, col, true);
+    if (snapshot->caret_cell >= 0 && !wrap_on(st) && v->vspace)
+        brd_edit_set_caret_cell(st, row, snapshot->caret_cell, -1, true);
+
+    st->anchor_row  = v->caret_row;
+    st->anchor_col  = v->caret_col;
+    st->banchor_row = v->caret_row;
+    st->banchor_cell = (int32_t)edit_cell_of_col(st, v->caret_row,
+                                                 (uint32_t)v->caret_col);
+    if (wrap_on(st)) {
+        uint32_t cell = wrap_caret_cell(st);
+        BrdWrapAffinity aff = v->caret_affinity == BRD_WRAP_AFFINITY_END
+            ? BRD_WRAP_AFFINITY_END : BRD_WRAP_AFFINITY_START;
+        uint32_t rrow = brd_wrap_row_of_cell(v->wrap_state, doc,
+                                             v->caret_row, cell, aff);
+        int64_t vr = (int64_t)brd_wrap_line_first_row(v->wrap_state,
+                                                     v->caret_row) + rrow;
+        if (vr < 0) vr = 0;
+        if (vr > INT32_MAX) vr = INT32_MAX;
+        v->v_scroll = (int32_t)vr;
+        es_wrap_measure_viewport(st, vp);
+        clamp_scroll(st, vp);
+        es_wrap_anchor_reseat(st);
+    } else {
+        clamp_scroll(st, vp);
+    }
+    ensure_caret_visible(st, vp);
+}
+
+static void es_restore_view_at_cell(BrdEditState *st,
+                                    const BrdEditViewport *vp,
+                                    const BrdView *snapshot,
+                                    int32_t caret_cell)
+{
+    BrdView snap = *snapshot;
+    int row = snap.caret_row;
+    if (row < 0) row = 0;
+    if (row >= st->view.doc->line_count) row = st->view.doc->line_count - 1;
+    if (caret_cell >= 0) {
+        uint32_t col = UINT32_MAX;
+        BrdView *v = &st->view;
+        if (v->wrap && es_wrap_ensure_layout(st, vp)
+            && brd_wrap_ensure_line(v->wrap_state, v->doc, row)
+            && brd_wrap_cell_col(v->wrap_state, v->doc, row,
+                                 (uint32_t)caret_cell, &col)) {
+            uint32_t note_cell;
+            if (brd_wrap_byte_cell(v->wrap_state, v->doc, row, col,
+                                   &note_cell))
+                brd_deriv_note_cell(v->doc, row, col, note_cell);
+        } else {
+            col = brd_grid_col_of_cell(st->view.doc, row, caret_cell);
+        }
+        if (col != UINT32_MAX) snap.caret_col = (int32_t)col;
+    }
+    es_restore_view(st, vp, &snap);
+}
+
+static bool es_restore_source(BrdEditState *st, const BrdEditViewport *vp,
+                              const BrdView *snapshot,
+                              size_t src_off, size_t line_off,
+                              bool at_eol, uint8_t affinity)
+{
+    BrdDoc *doc = st->view.doc;
+    if (!doc || !doc->file || !snapshot) return false;
+
+    int row = 0;
+    uint32_t col = 0;
+    if (at_eol) {
+        if (!brd_file_source_line_start(doc->file, line_off, &row))
+            return false;
+        if (row < 0) row = 0;
+        if (row >= doc->line_count) row = doc->line_count - 1;
+        col = brd_doc_line_len(doc, row);
+    } else {
+        if (!brd_file_source_point(doc->file, src_off, &row, &col, NULL))
+            return false;
+        if (row < 0) row = 0;
+        if (row >= doc->line_count) row = doc->line_count - 1;
+        uint32_t len = brd_doc_line_len(doc, row);
+        if (col > len) col = len;
+    }
+
+    BrdView snap = *snapshot;
+    snap.caret_row = row;
+    snap.caret_col = (int32_t)col;
+    snap.caret_cell = -1;
+    snap.caret_voff = 0;
+    snap.caret_affinity = es_persist_affinity(affinity);
+    es_restore_view(st, vp, &snap);
+    return true;
+}
+
+bool brd_edit_capture_persist(BrdEditState *st, const BrdSaveOpts *disk_opts,
+                              BrdViewPersist *out)
+{
+    if (!st || !st->view.doc || !out) return false;
+    BrdView *v = &st->view;
+
+    brd_view_persist_init(out);
+    out->flags = BRD_VIEW_HAS_CARET | BRD_VIEW_HAS_SCROLL;
+    out->caret_row = v->caret_row;
+    out->caret_col = v->caret_col;
+    out->caret_cell = v->caret_cell;
+    if (out->caret_cell < 0) {
+        out->caret_cell = (int32_t)edit_cell_of_col(
+            st, v->caret_row,
+            v->caret_col < 0 ? 0u : (uint32_t)v->caret_col);
+    }
+    if (out->caret_cell >= 0) out->flags |= BRD_VIEW_HAS_CELL;
+    out->caret_affinity = es_persist_affinity((uint8_t)v->caret_affinity);
+    out->h_scroll = v->h_scroll;
+    out->v_scroll = v->v_scroll;
+
+    int row = v->caret_row;
+    if (row < 0) row = 0;
+    if (row >= v->doc->line_count) row = v->doc->line_count - 1;
+    uint32_t col = v->caret_col < 0 ? 0 : (uint32_t)v->caret_col;
+    uint32_t len = brd_doc_line_len(v->doc, row);
+    if (col > len) col = len;
+    out->src_at_eol = col == len;
+
+    if (!disk_opts || !v->doc->file) return true;
+
+    BrdSourceOffsets so;
+    if (!brd_doc_source_offsets(v->doc, disk_opts, row, col, &so))
+        return true;
+    out->flags |= BRD_VIEW_HAS_SOURCE;
+    out->src_off = (uint64_t)so.caret;
+    out->src_line_off = (uint64_t)so.line;
+    return true;
+}
+
+bool brd_edit_restore_persist(BrdEditState *st, const BrdViewPersist *p,
+                              const BrdEditViewport *vp)
+{
+    if (!st || !p || !st->view.doc) return false;
+
+    BrdView snap;
+    memset(&snap, 0, sizeof snap);
+    snap.doc = st->view.doc;
+    snap.caret_row = p->caret_row;
+    snap.caret_col = p->caret_col;
+    snap.caret_cell = p->caret_cell;
+    snap.caret_affinity = es_persist_affinity(p->caret_affinity);
+    snap.h_scroll = p->h_scroll;
+    snap.v_scroll = p->v_scroll;
+    if (!(p->flags & BRD_VIEW_HAS_SOURCE) && p->src_at_eol) {
+        int row = snap.caret_row;
+        if (row < 0) row = 0;
+        if (row >= st->view.doc->line_count)
+            row = st->view.doc->line_count - 1;
+        snap.caret_row = row;
+        snap.caret_col = (int32_t)brd_doc_line_len(st->view.doc, row);
+    }
+
+    if (p->flags & BRD_VIEW_HAS_SOURCE) {
+        if (es_restore_source(st, vp, &snap, (size_t)p->src_off,
+                              (size_t)p->src_line_off,
+                              p->src_at_eol != 0, p->caret_affinity)) {
+            /* The source anchor wins over the byte caret, but a matching
+             * restored position still carries the virtual/intra cell. */
+            BrdView *cur = &st->view;
+            if ((p->flags & BRD_VIEW_HAS_CELL) && p->caret_cell >= 0
+                && !wrap_on(st) && cur->vspace
+                && cur->caret_row == p->caret_row
+                && cur->caret_col == p->caret_col) {
+                brd_edit_set_caret_cell(st, cur->caret_row, p->caret_cell,
+                                        -1, true);
+                clamp_scroll(st, vp);
+                ensure_caret_visible(st, vp);
+            }
+            return true;
+        }
+    }
+    if ((p->flags & BRD_VIEW_HAS_CELL) && p->caret_cell >= 0) {
+        es_restore_view_at_cell(st, vp, &snap, p->caret_cell);
+    } else {
+        es_restore_view(st, vp, &snap);
+    }
+    return true;
 }
