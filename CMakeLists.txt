@@ -104,6 +104,7 @@ set(BRED4_CORE_SOURCES
   src/core/brd_save.c
   src/core/brd_snapshot.c
   src/core/brd_view.c
+  src/core/brd_edit_state.c
   src/core/brd_unicode_tables.c
   src/core/brd_eaw.c
   src/core/brd_invis.c
@@ -569,6 +570,7 @@ bred4_add_test(test_brd_cluster)
 bred4_add_test(test_brd_grid)
 bred4_add_test(test_brd_wrap)
 bred4_add_test(test_brd_view)
+bred4_add_test(test_edit_state)
 bred4_add_test(test_brd_word)
 bred4_add_test(test_brd_search)
 bred4_add_test(test_brd_mru)
