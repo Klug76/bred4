@@ -337,12 +337,12 @@ UTEST(TtyApp, ShiftArrowExtendsSelection)
     app_step(&a);
     app_feed(&a, "\x1b[1;2D");  /* Shift+Left (legacy: mods param 2) */
     app_step(&a);
-    ASSERT_TRUE(a.edit.view.has_selection);
+    ASSERT_TRUE(a.edit[0].view.has_selection);
     ASSERT_TRUE(cell_flags(&a, 1, 2, BRD_TTY_CF_REVERSE));   /* sel [2..3) */
 
     app_feed(&a, "\x1b");       /* bare ESC → flush on the wait timeout */
     app_step(&a);
-    ASSERT_FALSE(a.edit.view.has_selection);
+    ASSERT_FALSE(a.edit[0].view.has_selection);
     ASSERT_FALSE(cell_flags(&a, 1, 1, BRD_TTY_CF_REVERSE));
 
     tty_app_close(&a);
@@ -585,10 +585,10 @@ UTEST(TtyApp, EscChainSelectionThenClose)
     app_step(&a);
     app_feed(&a, "\x01");       /* Ctrl+A selects */
     app_step(&a);
-    ASSERT_TRUE(a.edit.view.has_selection);
+    ASSERT_TRUE(a.edit[0].view.has_selection);
     app_feed(&a, "\x1b");       /* ESC: selection goes first */
     app_step(&a);
-    ASSERT_FALSE(a.edit.view.has_selection);
+    ASSERT_FALSE(a.edit[0].view.has_selection);
     ASSERT_FALSE(a.quit);       /* still editing: the doc is dirty */
     app_feed(&a, "\x1b");       /* second ESC → the save prompt */
     app_step(&a);
@@ -832,7 +832,7 @@ UTEST(TtyApp, MenuCheckboxTogglesWrap)
 
     app_feed(&a, "\x1b\x7a");   /* Alt+Z: wrap on */
     app_step(&a);
-    ASSERT_TRUE(a.edit.view.wrap);
+    ASSERT_TRUE(a.edit[0].view.wrap);
 
     app_feed(&a, "\x1b[20~");   /* F9 */
     app_feed(&a, "\x1b[C");     /* Edit */
@@ -848,7 +848,7 @@ UTEST(TtyApp, MenuCheckboxTogglesWrap)
 
     app_feed(&a, "\r");         /* Enter on Word Wrap */
     app_step(&a);
-    ASSERT_FALSE(a.edit.view.wrap);
+    ASSERT_FALSE(a.edit[0].view.wrap);
 
     tty_app_close(&a);
 }
@@ -879,7 +879,7 @@ UTEST(TtyApp, MenuUndecodableNavWorks)
     app_feed(&a, "\r");
     app_step(&a);
     ASSERT_EQ(TTY_MODE_NONE, a.mode);
-    ASSERT_EQ(2, a.edit.view.caret_col);   /* the \xff escape at col 2 */
+    ASSERT_EQ(2, a.edit[0].view.caret_col);   /* the \xff escape at col 2 */
 
     tty_app_close(&a);
 }
@@ -895,15 +895,15 @@ UTEST(TtyApp, WrapToggleAndInvisibles)
 
     app_feed(&a, "\x1b\x7a");   /* Alt+Z (ESC prefix) → wrap on */
     app_step(&a);
-    ASSERT_TRUE(a.edit.view.wrap);
+    ASSERT_TRUE(a.edit[0].view.wrap);
 
     app_feed(&a, "\x1b\x7a");
     app_step(&a);
-    ASSERT_FALSE(a.edit.view.wrap);
+    ASSERT_FALSE(a.edit[0].view.wrap);
 
     app_feed(&a, "\x1b" "8");      /* Alt+8 → invisibles on */
     app_step(&a);
-    ASSERT_TRUE(a.edit.view.show_invisibles);
+    ASSERT_TRUE(a.edit[0].view.show_invisibles);
 
     tty_app_close(&a);
 }
@@ -929,7 +929,7 @@ UTEST(TtyApp, ResizeViaWinchAndEscapeSequence)
     app_step(&a);
     ASSERT_EQ(10, a.cur.rows);
     ASSERT_EQ(40, a.cur.cols);
-    ASSERT_EQ(8, a.vp.rows);
+    ASSERT_EQ(8, a.vp[0].rows);
     ASSERT_TRUE(cell_flags(&a, 9, 0, BRD_TTY_CF_REVERSE));
 
     tty_app_close(&a);
@@ -961,8 +961,8 @@ UTEST(TtyApp, ByteFeedingEqualsWholeChunks)
     app_feed(&b, seq);
     app_step(&b);
 
-    const BrdView *va = &a.edit.view;
-    const BrdView *vb = &b.edit.view;
+    const BrdView *va = &a.edit[0].view;
+    const BrdView *vb = &b.edit[0].view;
     ASSERT_EQ(va->caret_row, vb->caret_row);
     ASSERT_EQ(va->caret_col, vb->caret_col);
     ASSERT_EQ(2, va->caret_col);   /* pasted "hi" replaced the selection */
@@ -1106,9 +1106,9 @@ UTEST(TtyApp, BracketPairGetsBracketColor)
     ASSERT_TRUE(tty_app_load(&a, td_path(&td, "pair.json", (char[300]){0},
                                          300)));
     /* caret after '}' on row 1: the pair spans rows 0 and 1 */
-    brd_edit_set_caret(&a.edit, 1, 1, false);
+    brd_edit_set_caret(&a.edit[0], 1, 1, false);
     app_step(&a);
-    ASSERT_TRUE(a.edit.view.brk_kind != 0);
+    ASSERT_TRUE(a.edit[0].view.brk_kind != 0);
     bool r0 = false, r1 = false;
     for (int32_t c = 0; c < 8; c++) {
         BrdTtyCell *c0 = tty_screen_at(&a.cur, 1, c);
@@ -1271,8 +1271,8 @@ UTEST(TtyApp, GotoLinePrompt)
     app_feed(&a, "\r");
     app_step(&a);
     ASSERT_EQ(TTY_MODE_NONE, a.mode);
-    ASSERT_EQ(1, a.edit.view.caret_row);
-    ASSERT_EQ(0, a.edit.view.caret_col);
+    ASSERT_EQ(1, a.edit[0].view.caret_row);
+    ASSERT_EQ(0, a.edit[0].view.caret_col);
 
     /* empty input keeps the prompt open (win parity) */
     app_feed(&a, "\x1b[20~");
@@ -1356,10 +1356,10 @@ UTEST(TtyApp, FindBasicAndF3)
     app_feed(&a, "\r");
     app_step(&a);
     ASSERT_EQ(TTY_MODE_NONE, a.mode);
-    ASSERT_TRUE(a.edit.view.has_selection);
-    ASSERT_EQ(0, a.edit.view.sel_row0);
-    ASSERT_EQ(0, a.edit.view.sel_col0);
-    ASSERT_EQ(3, a.edit.view.sel_col1);
+    ASSERT_TRUE(a.edit[0].view.has_selection);
+    ASSERT_EQ(0, a.edit[0].view.sel_row0);
+    ASSERT_EQ(0, a.edit[0].view.sel_col0);
+    ASSERT_EQ(3, a.edit[0].view.sel_col1);
     char row[128];
     for (int i = 0; i < 120; i++) {
         const BrdTtyCell *c = tty_screen_at(&a.cur, TTY_ROWS - 1, i);
@@ -1370,12 +1370,12 @@ UTEST(TtyApp, FindBasicAndF3)
 
     app_feed(&a, "\x1b[13~");   /* F3 */
     app_step(&a);
-    ASSERT_EQ(8, a.edit.view.sel_col0);   /* second match [8,11) */
-    ASSERT_EQ(11, a.edit.view.caret_col);
+    ASSERT_EQ(8, a.edit[0].view.sel_col0);   /* second match [8,11) */
+    ASSERT_EQ(11, a.edit[0].view.caret_col);
 
     app_feed(&a, "\x1b");       /* Esc clears the selection first */
     app_step(&a);
-    ASSERT_FALSE(a.edit.view.has_selection);
+    ASSERT_FALSE(a.edit[0].view.has_selection);
 
     tty_app_close(&a);
 }
@@ -1397,15 +1397,15 @@ UTEST(TtyApp, FindWrapsBothWays)
 
     app_feed(&a, "\x06" "foo\r");  /* Ctrl+F foo Enter → first match */
     app_step(&a);
-    ASSERT_EQ(0, a.edit.view.sel_col0);
+    ASSERT_EQ(0, a.edit[0].view.sel_col0);
 
     app_feed(&a, "\x1b[13~");   /* F3 → second match, caret at 11 */
     app_step(&a);
-    ASSERT_EQ(8, a.edit.view.sel_col0);
+    ASSERT_EQ(8, a.edit[0].view.sel_col0);
 
     app_feed(&a, "\x1b[13;2~"); /* Shift+F3: base = match start → first */
     app_step(&a);
-    ASSERT_EQ(0, a.edit.view.sel_col0);
+    ASSERT_EQ(0, a.edit[0].view.sel_col0);
 
     tty_app_close(&a);
 }
@@ -1493,15 +1493,15 @@ UTEST(TtyApp, ReplaceOneByOne)
     app_feed(&a, "\r");          /* the first match selected, phase 2 */
     app_step(&a);
     ASSERT_TRUE(a.mb.phase2);
-    ASSERT_TRUE(a.edit.view.has_selection);
-    ASSERT_EQ(0, a.edit.view.sel_col0);
+    ASSERT_TRUE(a.edit[0].view.has_selection);
+    ASSERT_EQ(0, a.edit[0].view.sel_col0);
 
     app_feed(&a, "qux");
     app_feed(&a, "\r");          /* replace + jump to the second match */
     app_step(&a);
-    ASSERT_TRUE(a.edit.view.has_selection);
-    ASSERT_EQ(8, a.edit.view.sel_col0);
-    ASSERT_EQ(11, a.edit.view.caret_col);
+    ASSERT_TRUE(a.edit[0].view.has_selection);
+    ASSERT_EQ(8, a.edit[0].view.sel_col0);
+    ASSERT_EQ(11, a.edit[0].view.caret_col);
 
     app_feed(&a, "\r");          /* replace it again: no more matches */
     app_step(&a);
@@ -1744,13 +1744,13 @@ UTEST(TtyApp, MouseClickMovesCaret)
 
     app_feed(&a, "\x1b[<0;4;2M");   /* press: text row 0, col 3 */
     app_step(&a);
-    ASSERT_EQ(0, a.edit.view.caret_row);
-    ASSERT_EQ(3, a.edit.view.caret_col);
+    ASSERT_EQ(0, a.edit[0].view.caret_row);
+    ASSERT_EQ(3, a.edit[0].view.caret_col);
 
     app_feed(&a, "\x1b[<0;3;3M");   /* row 1, col 2 */
     app_step(&a);
-    ASSERT_EQ(1, a.edit.view.caret_row);
-    ASSERT_EQ(2, a.edit.view.caret_col);
+    ASSERT_EQ(1, a.edit[0].view.caret_row);
+    ASSERT_EQ(2, a.edit[0].view.caret_col);
 
     tty_app_close(&a);
 }
@@ -1773,9 +1773,9 @@ UTEST(TtyApp, MouseDragSelects)
     app_feed(&a, "\x1b[<0;2;2M");   /* press at col 1 */
     app_feed(&a, "\x1b[<32;5;2M");  /* drag to col 4 */
     app_step(&a);
-    ASSERT_TRUE(a.edit.view.has_selection);
-    ASSERT_EQ(1, a.edit.view.sel_col0);
-    ASSERT_EQ(4, a.edit.view.caret_col);
+    ASSERT_TRUE(a.edit[0].view.has_selection);
+    ASSERT_EQ(1, a.edit[0].view.sel_col0);
+    ASSERT_EQ(4, a.edit[0].view.caret_col);
 
     tty_app_close(&a);
 }
@@ -1801,11 +1801,11 @@ UTEST(TtyApp, MouseWheelScrolls)
 
     app_feed(&a, "\x1b[<65;1;1M");  /* wheel down: 3 lines */
     app_step(&a);
-    ASSERT_EQ(3, a.edit.view.v_scroll);
+    ASSERT_EQ(3, a.edit[0].view.v_scroll);
 
     app_feed(&a, "\x1b[<64;1;1M");  /* wheel up */
     app_step(&a);
-    ASSERT_EQ(0, a.edit.view.v_scroll);
+    ASSERT_EQ(0, a.edit[0].view.v_scroll);
 
     tty_app_close(&a);
 }
@@ -1883,8 +1883,8 @@ UTEST(TtyApp, SettingsIniAndEnvColor)
     BrdTtyOps opss = fake_ops(&f);
     ASSERT_TRUE(tty_app_init(&s, &opss));
     ASSERT_TRUE(s.color256);
-    ASSERT_TRUE(s.edit.view.show_invisibles);
-    ASSERT_TRUE(s.edit.view.wrap);
+    ASSERT_TRUE(s.edit[0].view.show_invisibles);
+    ASSERT_TRUE(s.edit[0].view.wrap);
     ASSERT_FALSE(s.gutter);          /* the ini turns the default off */
     tty_app_close(&s);
 
@@ -1953,7 +1953,7 @@ UTEST(TtyApp, ViewPersistRoundtrip)
     app_step(&a);
     app_feed(&a, "\x1b[C\x1b[C\x1b[C\x1b[C\x1b[C");
     app_step(&a);
-    ASSERT_EQ(5, a.edit.view.caret_col);
+    ASSERT_EQ(5, a.edit[0].view.caret_col);
 
     tty_session_capture_view(&a);
     tty_session_commit_mru(&a);
@@ -1965,8 +1965,8 @@ UTEST(TtyApp, ViewPersistRoundtrip)
     ASSERT_TRUE(tty_app_init(&b, &ops2));
     ASSERT_TRUE(tty_app_load(&b, td_path(&td, "doc.txt", (char[300]){0},
                                          300)));
-    ASSERT_EQ(5, b.edit.view.caret_col);   /* the view came back */
-    ASSERT_EQ(0, b.edit.view.caret_row);
+    ASSERT_EQ(5, b.edit[0].view.caret_col);   /* the view came back */
+    ASSERT_EQ(0, b.edit[0].view.caret_row);
     tty_app_close(&b);
 
     if (kx[0]) setenv("XDG_CONFIG_HOME", kx, 1);
@@ -2003,6 +2003,56 @@ UTEST(TtyApp, AmbiwidthNarrowOverride)
     ASSERT_TRUE(cell_is(&b, 1, 0, 0x26A0));
     ASSERT_TRUE(cell_is(&b, 1, 1, 'x'));       /* one cell in narrow mode */
     tty_app_close(&b);
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, SplitToggleFocusAndFanOut)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    td_write(&td, "doc.txt", "abc\n");
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "doc.txt", (char[300]){0},
+                                         300)));
+    app_step(&a);
+
+    app_feed(&a, "\x1f");        /* Ctrl+_ toggles the split */
+    app_step(&a);
+    ASSERT_TRUE(a.split);
+    ASSERT_EQ(11, a.vp[0].rows);
+    ASSERT_EQ(11, a.vp[1].rows);
+    ASSERT_TRUE(cell_flags(&a, 12, 0, BRD_TTY_CF_REVERSE));  /* pane1 caret */
+
+    app_feed(&a, "\x1b[C");      /* park pane0's caret off the corner */
+    app_step(&a);
+    app_feed(&a, "\x1b[17~");    /* F6 → pane 1 */
+    app_step(&a);
+    ASSERT_EQ(1, a.pane);
+    app_feed(&a, "X");
+    app_step(&a);
+    ASSERT_TRUE(cell_is(&a, 12, 0, 'X'));   /* pane1 shows the edit */
+    ASSERT_TRUE(cell_is(&a, 1, 0, 'X'));    /* pane0 mirrors the same doc */
+    ASSERT_EQ(2, a.edit[0].view.caret_col); /* remapped +1 by the insert */
+    ASSERT_TRUE(cell_is(&a, 1, 3, 'c'));
+    ASSERT_TRUE(cell_flags(&a, 1, 2, BRD_TTY_CF_REVERSE));  /* its caret */
+
+    app_feed(&a, "\x1b[<0;3;14M");  /* a click inside pane1 activates it */
+    app_step(&a);
+    ASSERT_EQ(1, a.pane);
+    app_feed(&a, "\x1b[<0;3;3M");   /* a click in pane0 */
+    app_step(&a);
+    ASSERT_EQ(0, a.pane);
+
+    app_feed(&a, "\x1f");
+    app_step(&a);
+    ASSERT_FALSE(a.split);
+    ASSERT_EQ(22, a.vp[0].rows);
+
     tty_app_close(&a);
 }
 

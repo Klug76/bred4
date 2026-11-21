@@ -352,13 +352,13 @@ void tty_minibuf_find_again(BrdTtyApp *a, bool backward)
     q.len   = a->find_len;
     BrdFindMatch hit;
     BrdFindStats stats;
-    int from_row = a->edit.view.caret_row;
-    uint32_t from_col = (uint32_t)a->edit.view.caret_col;
-    if (backward && a->edit.view.has_selection
-        && a->edit.view.sel_mode == BRD_SEL_STREAM) {
+    int from_row = a->edit[a->pane].view.caret_row;
+    uint32_t from_col = (uint32_t)a->edit[a->pane].view.caret_col;
+    if (backward && a->edit[a->pane].view.has_selection
+        && a->edit[a->pane].view.sel_mode == BRD_SEL_STREAM) {
         /* base = the current match's start, so it excludes itself */
-        from_row = a->edit.anchor_row;
-        from_col = (uint32_t)a->edit.anchor_col;
+        from_row = a->edit[a->pane].anchor_row;
+        from_col = (uint32_t)a->edit[a->pane].anchor_col;
     }
     bool ok = brd_find_search(doc, &q, from_row, from_col, backward, &hit,
                               &stats);
@@ -374,16 +374,16 @@ void tty_minibuf_find_again(BrdTtyApp *a, bool backward)
         a->needs_paint = true;
         return;
     }
-    brd_view_clear_selection(&a->edit.view);
-    a->edit.anchor_row   = hit.row;
-    a->edit.anchor_col   = (int)hit.col;
-    a->edit.banchor_row  = hit.row;
-    a->edit.banchor_cell = (int32_t)brd_grid_cell_of_col(doc, hit.row,
+    brd_view_clear_selection(&a->edit[a->pane].view);
+    a->edit[a->pane].anchor_row   = hit.row;
+    a->edit[a->pane].anchor_col   = (int)hit.col;
+    a->edit[a->pane].banchor_row  = hit.row;
+    a->edit[a->pane].banchor_cell = (int32_t)brd_grid_cell_of_col(doc, hit.row,
                                                          hit.col);
-    brd_edit_set_caret(&a->edit, hit.row, (int)(hit.col + hit.len), true);
-    brd_view_set_stream(&a->edit.view, hit.row, (int)hit.col,
-                        a->edit.view.caret_row, a->edit.view.caret_col);
-    brd_edit_finish_caret(&a->edit, &a->vp, a->now_us);
+    brd_edit_set_caret(&a->edit[a->pane], hit.row, (int)(hit.col + hit.len), true);
+    brd_view_set_stream(&a->edit[a->pane].view, hit.row, (int)hit.col,
+                        a->edit[a->pane].view.caret_row, a->edit[a->pane].view.caret_col);
+    brd_edit_finish_caret(&a->edit[a->pane], &a->vp[a->pane], a->now_us);
     snprintf(a->msg, sizeof a->msg, "match %d of %d", stats.rank,
              stats.total);
 }
@@ -406,17 +406,17 @@ static bool mb_replace_spans(BrdTtyApp *a, const BrdFindMatch *spans,
     BrdEditInfo ei;
     bool done = brd_doc_replace_matches(doc, spans, count, rp,
                                         (uint32_t)rlen_sz,
-                                        a->edit.view.caret_row,
-                                        a->edit.view.caret_col, &ei);
+                                        a->edit[a->pane].view.caret_row,
+                                        a->edit[a->pane].view.caret_col, &ei);
     free(rp);
     if (!done) return false;
-    brd_view_clear_selection(&a->edit.view);
-    if (a->edit.view.wrap)   /* same line count: re-derive the rows */
-        brd_edit_set_wrap(&a->edit, true, &a->vp);
-    int cr = a->edit.view.caret_row, cc = a->edit.view.caret_col;
-    brd_view_apply_edit_point(&a->edit.view, &ei, &cr, &cc);
-    brd_edit_set_caret(&a->edit, cr, cc, true);
-    brd_edit_finish_caret(&a->edit, &a->vp, a->now_us);
+    brd_view_clear_selection(&a->edit[a->pane].view);
+    if (a->edit[a->pane].view.wrap)   /* same line count: re-derive the rows */
+        brd_edit_set_wrap(&a->edit[a->pane], true, &a->vp[a->pane]);
+    int cr = a->edit[a->pane].view.caret_row, cc = a->edit[a->pane].view.caret_col;
+    brd_view_apply_edit_point(&a->edit[a->pane].view, &ei, &cr, &cc);
+    brd_edit_set_caret(&a->edit[a->pane], cr, cc, true);
+    brd_edit_finish_caret(&a->edit[a->pane], &a->vp[a->pane], a->now_us);
     a->needs_paint = true;
     return true;
 }
@@ -493,7 +493,7 @@ static void mb_execute(BrdTtyApp *a)
             a->find_len = mb->len;
             a->find_has = true;
             tty_minibuf_find_again(a, false);
-            if (!a->edit.view.has_selection) {
+            if (!a->edit[a->pane].view.has_selection) {
                 tty_minibuf_close(a);   /* not found: the message stays */
                 return;
             }
@@ -503,22 +503,22 @@ static void mb_execute(BrdTtyApp *a)
             a->needs_paint = true;
             return;
         }
-        if (!a->edit.view.has_selection
-            || a->edit.view.caret_row != a->edit.view.sel_row0) {
+        if (!a->edit[a->pane].view.has_selection
+            || a->edit[a->pane].view.caret_row != a->edit[a->pane].view.sel_row0) {
             tty_minibuf_find_again(a, false);
             return;
         }
         BrdFindMatch one;
-        one.row = a->edit.view.sel_row0;
-        one.col = (uint32_t)a->edit.view.sel_col0;
-        one.len = (uint32_t)(a->edit.view.caret_col
-                             - a->edit.view.sel_col0);
+        one.row = a->edit[a->pane].view.sel_row0;
+        one.col = (uint32_t)a->edit[a->pane].view.sel_col0;
+        one.len = (uint32_t)(a->edit[a->pane].view.caret_col
+                             - a->edit[a->pane].view.sel_col0);
         if (!mb_replace_spans(a, &one, 1)) return;
         if (mb->rlen)
             hist_push(a->prefs.replace, &a->prefs.replace_count,
                       mb->rbuf, mb->rlen);
         tty_minibuf_find_again(a, false);   /* the next occurrence */
-        if (!a->edit.view.has_selection)
+        if (!a->edit[a->pane].view.has_selection)
             tty_minibuf_close(a);           /* exhausted: the msg stays */
         return;
     case TTY_MB_GOTO: {
@@ -536,8 +536,8 @@ static void mb_execute(BrdTtyApp *a)
         if (n < 1) n = 1;
         if (n > a->sess.doc->line_count) n = a->sess.doc->line_count;
         tty_minibuf_close(a);
-        brd_edit_set_caret(&a->edit, (int)(n - 1), 0, false);
-        brd_edit_finish_caret(&a->edit, &a->vp, a->now_us);
+        brd_edit_set_caret(&a->edit[a->pane], (int)(n - 1), 0, false);
+        brd_edit_finish_caret(&a->edit[a->pane], &a->vp[a->pane], a->now_us);
         return;
     }
     default:

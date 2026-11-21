@@ -175,7 +175,8 @@ bool tty_session_open_file(BrdTtyApp *a, const char *path)
     brd_mru_touch(&a->mru, path, NULL);
     for (size_t i = 0; i < a->mru.count; i++) {
         if (strcmp(a->mru.items[i].path, path) != 0) continue;
-        brd_edit_restore_persist(&a->edit, &a->mru.items[i].view, &a->vp);
+        brd_edit_restore_persist(&a->edit[a->pane], &a->mru.items[i].view,
+                                 &a->vp[a->pane]);
         break;
     }
 
@@ -198,7 +199,7 @@ void tty_session_capture_view(BrdTtyApp *a)
         if (strcmp(a->mru.items[i].path, a->sess.path) != 0) continue;
         BrdSaveOpts opts = { a->sess.encoding, BRD_EOL_NONE, a->sess.bom };
         BrdViewPersist view;
-        brd_edit_capture_persist(&a->edit, &opts, &view);
+        brd_edit_capture_persist(&a->edit[a->pane], &opts, &view);
         a->mru.items[i].view = view;
         return;
     }
@@ -304,11 +305,13 @@ void tty_session_load_settings(BrdTtyApp *a)
                         a->color256 = true;
                 } else if (l.key_len == 10
                            && strncmp(l.key, "invisibles", 10) == 0) {
-                    if (on) a->edit.view.show_invisibles = true;
-                    if (off) a->edit.view.show_invisibles = false;
+                    if (on) a->edit[a->pane].view.show_invisibles = true;
+                    if (off) a->edit[a->pane].view.show_invisibles = false;
                 } else if (l.key_len == 4
                            && strncmp(l.key, "wrap", 4) == 0) {
-                    if (on || off) brd_edit_set_wrap(&a->edit, on, &a->vp);
+                    if (on || off)
+                        brd_edit_set_wrap(&a->edit[a->pane], on,
+                                          &a->vp[a->pane]);
                 } else if (l.key_len == 6
                            && strncmp(l.key, "gutter", 6) == 0) {
                     if (on) a->gutter = true;

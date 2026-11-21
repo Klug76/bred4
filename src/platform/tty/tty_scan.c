@@ -51,10 +51,10 @@ static bool quiet_active(BrdTtyApp *a)
  * first so the visible text becomes authoritative. */
 static int lex_target(BrdTtyApp *a, int *out_vtop, int *out_vbot)
 {
-    BrdDoc *doc = a->edit.view.doc;
-    int rows = a->vp.rows;
+    BrdDoc *doc = a->edit[a->pane].view.doc;
+    int rows = a->vp[a->pane].rows;
     if (rows < 1) rows = 40;
-    int vtop = a->edit.view.v_scroll > 0 ? a->edit.view.v_scroll : 0;
+    int vtop = a->edit[a->pane].view.v_scroll > 0 ? a->edit[a->pane].view.v_scroll : 0;
     int vbot = vtop + rows;
     if (out_vtop) *out_vtop = vtop;
     if (out_vbot) *out_vbot = vbot;
@@ -66,7 +66,7 @@ static int lex_target(BrdTtyApp *a, int *out_vtop, int *out_vbot)
  * would block a whole tick. */
 static void scan_lex_budget(BrdTtyApp *a, int target, double budget_ms)
 {
-    BrdDoc *doc = a->edit.view.doc;
+    BrdDoc *doc = a->edit[a->pane].view.doc;
     if (a->lex_chunk == 0 || a->lex_chunk_doc != (const void *)doc) {
         a->lex_chunk     = TTY_LEX_CHUNK_MIN;
         a->lex_chunk_doc = (const void *)doc;
@@ -104,10 +104,10 @@ static bool row_repairable(BrdDoc *doc, int row)
 
 static int scan_repair_visible(BrdTtyApp *a, double budget_ms)
 {
-    BrdDoc *doc = a->edit.view.doc;
+    BrdDoc *doc = a->edit[a->pane].view.doc;
     if (!doc->lex || brd_lex_scan_failed(doc)) return 0;
-    int vtop = a->edit.view.v_scroll > 0 ? a->edit.view.v_scroll : 0;
-    int rows = a->vp.rows;
+    int vtop = a->edit[a->pane].view.v_scroll > 0 ? a->edit[a->pane].view.v_scroll : 0;
+    int rows = a->vp[a->pane].rows;
     if (rows < 1) rows = 40;
     int last = vtop + rows + 1;
     if (last >= doc->line_count) last = doc->line_count - 1;
@@ -124,10 +124,10 @@ static int scan_repair_visible(BrdTtyApp *a, double budget_ms)
 
 static bool scan_visible_missing(BrdTtyApp *a)
 {
-    BrdDoc *doc = a->edit.view.doc;
+    BrdDoc *doc = a->edit[a->pane].view.doc;
     if (!doc->lex || brd_lex_scan_failed(doc)) return false;
-    int vtop = a->edit.view.v_scroll > 0 ? a->edit.view.v_scroll : 0;
-    int rows = a->vp.rows;
+    int vtop = a->edit[a->pane].view.v_scroll > 0 ? a->edit[a->pane].view.v_scroll : 0;
+    int rows = a->vp[a->pane].rows;
     if (rows < 1) rows = 40;
     int last = vtop + rows + 1;
     if (last >= doc->line_count) last = doc->line_count - 1;
@@ -138,7 +138,7 @@ static bool scan_visible_missing(BrdTtyApp *a)
 
 static void scan_lex_step(BrdTtyApp *a)
 {
-    BrdDoc *doc = a->edit.view.doc;
+    BrdDoc *doc = a->edit[a->pane].view.doc;
     if (!doc->lex) return;
 
     int vtop = 0, vbot = 0;
@@ -171,7 +171,7 @@ static void scan_lex_step(BrdTtyApp *a)
 
 static void scan_diag_run(BrdTtyApp *a, double budget_ms)
 {
-    BrdDoc *doc = a->edit.view.doc;
+    BrdDoc *doc = a->edit[a->pane].view.doc;
     if (!doc || !brd_diag_pending(doc)) return;
     uint64_t t0 = tick_now(a);
     uint32_t gen0 = brd_diag_gen(doc);
@@ -187,24 +187,33 @@ static void scan_diag_run(BrdTtyApp *a, double budget_ms)
 
 bool tty_scan_pending(BrdTtyApp *a)
 {
-    BrdDoc *doc = a->edit.view.doc;
+    BrdDoc *doc = a->edit[a->pane].view.doc;
     if (!doc) return false;
     if (doc->max_scan_active) return true;
     if (brd_lex_scan_pending(doc)) return true;
     if (brd_diag_pending(doc)) return true;
     if (doc->lex && scan_visible_missing(a)) return true;
-    return a->edit.view.wrap && a->edit.view.wrap_state
-        && !a->edit.wrap_scan_idle;
+    for (int i = 0; i < 2; i++) {
+        if (!a->split && i == 1) break;
+        if (a->edit[i].view.wrap && a->edit[i].view.wrap_state
+            && !a->edit[i].wrap_scan_idle)
+            return true;
+    }
+    return false;
 }
 
 void tty_scan_tick(BrdTtyApp *a)
 {
-    BrdDoc *doc = a->edit.view.doc;
+    BrdDoc *doc = a->edit[a->pane].view.doc;
     if (!doc) return;
 
     uint64_t t0 = tick_now(a);
-    while (brd_edit_scan_step(&a->edit, &a->vp)) {
-        a->needs_paint = true;
+    int pane_count = a->split ? 2 : 1;
+    for (int pi = 0; pi < pane_count; pi++) {
+        while (brd_edit_scan_step(&a->edit[pi], &a->vp[pi])) {
+            a->needs_paint = true;
+            if (elapsed_ms(t0, tick_now(a)) >= TTY_SCAN_BUDGET_MS) break;
+        }
         if (elapsed_ms(t0, tick_now(a)) >= TTY_SCAN_BUDGET_MS) break;
     }
 
@@ -221,8 +230,9 @@ void tty_scan_tick(BrdTtyApp *a)
     if (elapsed_ms(a->evict_t0, tick_now(a)) >= TTY_EVICT_PERIOD_MS) {
         a->evict_t0 = tick_now(a);
         BrdDerivBand band;
-        band.first = a->edit.view.v_scroll > 0 ? a->edit.view.v_scroll : 0;
-        band.last  = band.first + a->vp.rows;
+        band.first = a->edit[a->pane].view.v_scroll > 0
+                         ? a->edit[a->pane].view.v_scroll : 0;
+        band.last  = band.first + a->vp[a->pane].rows;
         if (band.last >= doc->line_count) band.last = doc->line_count - 1;
         if (doc->line_count > 0 && band.first <= band.last)
             brd_doc_deriv_evict(doc, &band, 1, 4096);
@@ -231,13 +241,13 @@ void tty_scan_tick(BrdTtyApp *a)
 
 void tty_scan_prime(BrdTtyApp *a)
 {
-    BrdDoc *doc = a->edit.view.doc;
+    BrdDoc *doc = a->edit[a->pane].view.doc;
     if (!doc) return;
     int vtop = 0, vbot = 0;
     (void)lex_target(a, &vtop, &vbot);
     brd_lex_pin_rows_for(doc, TTY_SCAN_OWNER, vtop, vbot + 1);
     if (brd_lex_scan_pending(doc)) {
-        int rows = a->vp.rows;
+        int rows = a->vp[a->pane].rows;
         if (rows < 1) rows = 40;
         scan_lex_budget(a, vbot + rows, TTY_LEX_PRIME_BUDGET_MS);
     }
@@ -248,7 +258,7 @@ void tty_scan_prime(BrdTtyApp *a)
 
 float tty_scan_progress(BrdTtyApp *a)
 {
-    BrdDoc *doc = a->edit.view.doc;
+    BrdDoc *doc = a->edit[a->pane].view.doc;
     if (!doc || !doc->lex || doc->line_count <= 0
         || brd_lex_scan_failed(doc))
         return -1.0f;

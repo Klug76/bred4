@@ -56,26 +56,30 @@ static bool app_signal_quit(void)
 
 static void env_on_caret(void *ud)
 {
-    ((BrdTtyApp *)ud)->needs_paint = true;
+    ((struct BrdTtyApp *)ud)->needs_paint = true;
 }
 
+/* The owner pane's edit fans out to the sibling through apply_foreign. */
 static void env_on_doc_note(void *ud, const BrdEditNote *note)
 {
-    (void)note;   /* one pane: the note fans out to nobody */
-    ((BrdTtyApp *)ud)->needs_paint = true;
+    BrdTtyApp *a = ((TtyPaneTag *)ud)->app;
+    if (a->split)
+        brd_edit_apply_foreign(&a->edit[((TtyPaneTag *)ud)->idx ^ 1], note,
+                               &a->vp[((TtyPaneTag *)ud)->idx ^ 1]);
+    a->needs_paint = true;
 }
 
 static bool env_clip_get(void *ud, uint8_t **out_bytes, uint32_t *out_len,
                          bool *out_column)
 {
-    return tty_clip_get(&((BrdTtyApp *)ud)->clip, out_bytes, out_len,
+    return tty_clip_get(&((TtyPaneTag *)ud)->app->clip, out_bytes, out_len,
                         out_column);
 }
 
 static void env_clip_set(void *ud, const uint8_t *bytes, uint32_t len,
                          bool column)
 {
-    tty_clip_set(&((BrdTtyApp *)ud)->clip, bytes, len, column);
+    tty_clip_set(&((TtyPaneTag *)ud)->app->clip, bytes, len, column);
 }
 
 /* ── lifecycle ──────────────────────────────────────────────────────── */
@@ -111,7 +115,8 @@ void tty_app_close(BrdTtyApp *a)
 {
     tty_minibuf_close(a);
     brd_mru_free(&a->mru);
-    brd_edit_state_close(&a->edit);
+    brd_edit_state_close(&a->edit[0]);
+    brd_edit_state_close(&a->edit[1]);
     tty_session_close(&a->sess);
     tty_clip_store_close(&a->clip);
     tty_decode_close(&a->dec);
@@ -139,7 +144,8 @@ void tty_app_install(BrdTtyApp *a, BrdFile *file, BrdDoc *doc,
                      const char *path)
 {
     TtySession *s = &a->sess;
-    brd_edit_state_close(&a->edit);
+    brd_edit_state_close(&a->edit[0]);
+    brd_edit_state_close(&a->edit[1]);
     if (s->doc) brd_doc_close(s->doc);
     if (s->file) brd_file_close(s->file);
     s->file = file;
@@ -161,12 +167,16 @@ void tty_app_install(BrdTtyApp *a, BrdFile *file, BrdDoc *doc,
     /* paste_eol: CRLF for a fresh document (win parity); a loaded doc
      * keeps the first EOL brd_doc_from_file detected. */
     if (!file) doc->paste_eol = BRD_EOL_CRLF;
-    BrdEditEnv env = { .ud = a,
-                       .on_caret    = env_on_caret,
-                       .on_doc_note = env_on_doc_note,
-                       .clip_get    = env_clip_get,
-                       .clip_set    = env_clip_set };
-    brd_edit_state_init(&a->edit, doc, &env);
+    for (int i = 0; i < 2; i++) {
+        a->pane_tag[i].app = a;
+        a->pane_tag[i].idx = i;
+        BrdEditEnv env = { .ud = &a->pane_tag[i],
+                           .on_caret    = env_on_caret,
+                           .on_doc_note = env_on_doc_note,
+                           .clip_get    = env_clip_get,
+                           .clip_set    = env_clip_set };
+        brd_edit_state_init(&a->edit[i], doc, &env);
+    }
     tty_app_on_resize(a);
 }
 
@@ -179,13 +189,20 @@ void tty_app_on_resize(BrdTtyApp *a)
     if (rows < 1) rows = 1;
     if (cols < 4) cols = 4;
     if (!tty_screen_resize(&a->cur, rows, cols)) return;
-    a->vp.rows  = rows > TTY_MENU_BAR_ROWS + 1
-                      ? rows - 1 - TTY_MENU_BAR_ROWS : 1;
-    a->vp.cells = cols;
-    if (a->gutter && a->vp.cells > 4)
-        a->vp.cells -= tty_render_gutter_width(a);
-    if (a->vp.cells < 4) a->vp.cells = 4;
-    brd_edit_wrap_sync(&a->edit, &a->vp);
+    int32_t text_rows = rows > TTY_MENU_BAR_ROWS + 1
+                            ? rows - 1 - TTY_MENU_BAR_ROWS
+                            : 1;
+    for (int i = 0; i < 2; i++) {
+        a->vp[i].rows  = !a->split || i == 0 ? text_rows
+                                             : text_rows - text_rows / 2;
+        if (a->split) a->vp[i].rows = i == 0 ? text_rows / 2
+                                             : text_rows - text_rows / 2;
+        a->vp[i].cells = cols;
+        if (a->gutter && a->vp[i].cells > 4)
+            a->vp[i].cells -= tty_render_gutter_width(a);
+        if (a->vp[i].cells < 4) a->vp[i].cells = 4;
+        brd_edit_wrap_sync(&a->edit[i], &a->vp[i]);
+    }
     a->needs_paint = true;
 }
 
@@ -284,7 +301,8 @@ void tty_app_iterate(BrdTtyApp *a)
     drain_and_dispatch(a);
     if (a->quit) return;
 
-    brd_edit_tick(&a->edit, a->now_us);
+    brd_edit_tick(&a->edit[0], a->now_us);
+    brd_edit_tick(&a->edit[1], a->now_us);
 
     if (a->paste_pending && a->now_us >= a->paste_deadline_us) {
         /* the terminal did not answer the OSC 52 query: fall back to the

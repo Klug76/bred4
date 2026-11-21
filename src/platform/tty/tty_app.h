@@ -42,8 +42,14 @@ typedef struct BrdTtyApp {
     BrdTtyPaintState paint;
     BrdTtyOut        out;
     TtySession       sess;
-    BrdEditState     edit;
-    BrdEditViewport  vp;            /* text area (chrome excluded) */
+    BrdEditState     edit[2];       /* panes on the shared doc */
+    BrdEditViewport  vp[2];         /* text area per pane (chrome out) */
+    int        pane;                /* the active pane */
+    bool       split;
+    struct {
+        struct BrdTtyApp *app;
+        int        idx;
+    } pane_tag[2];
     bool       gutter;              /* line numbers (View menu) */
     bool       color256;            /* the settings/env color mode */
     bool       quit, needs_paint, alt_entered, bracketed, failed;
@@ -71,6 +77,11 @@ typedef struct BrdTtyApp {
     uint64_t   paste_deadline_us;
     char       msg[160];              /* transient statusline message */
 } BrdTtyApp;
+
+typedef struct {
+    struct BrdTtyApp *app;
+    int        idx;
+} TtyPaneTag;
 
 /* A fresh empty document; the ops seam is copied. false = pool failed. */
 bool tty_app_init(BrdTtyApp *a, const BrdTtyOps *ops);
