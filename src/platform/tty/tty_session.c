@@ -7,6 +7,7 @@
 
 #include "core/brd_find_prefs.h"
 #include "core/brd_ini.h"
+#include "core/brd_width.h"
 #include "core/brd_mru.h"
 #include "core/diag/brd_diag.h"
 #include "core/flo_pool.h"
@@ -312,6 +313,14 @@ void tty_session_load_settings(BrdTtyApp *a)
                            && strncmp(l.key, "gutter", 6) == 0) {
                     if (on) a->gutter = true;
                     if (off) a->gutter = false;
+                } else if (l.key_len == 9
+                           && strncmp(l.key, "ambiwidth", 9) == 0) {
+                    if (l.value_len == 6
+                        && strncmp(l.value, "narrow", 6) == 0)
+                        brd_width_set_ambiwidth(1);
+                    if (l.value_len == 7
+                        && strncmp(l.value, "default", 7) == 0)
+                        brd_width_set_ambiwidth(0);
                 }
             }
         }
@@ -320,6 +329,9 @@ void tty_session_load_settings(BrdTtyApp *a)
     const char *env = getenv("BR4_TTY_COLOR");
     if (env && env[0]) a->color256 = strncmp(env, "256", 3) == 0;
     tty_paint_set_color256(&a->paint, a->color256);
+    const char *amb = getenv("BR4_TTY_AMBIWIDTH");
+    if (amb && amb[0])
+        brd_width_set_ambiwidth(strncmp(amb, "narrow", 6) == 0);
 }
 
 void tty_session_commit_prefs(BrdTtyApp *a)

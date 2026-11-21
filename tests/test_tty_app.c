@@ -1973,4 +1973,37 @@ UTEST(TtyApp, ViewPersistRoundtrip)
     else unsetenv("XDG_CONFIG_HOME");
 }
 
+UTEST(TtyApp, AmbiwidthNarrowOverride)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    td_write(&td, "doc.txt", "\xe2\x9a\xa0" "x\n");
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "doc.txt", (char[300]){0},
+                                         300)));
+    app_step(&a);
+    ASSERT_TRUE(cell_is(&a, 1, 0, 0x26A0));
+    ASSERT_TRUE(cell_is(&a, 1, 2, 'x'));       /* conservative: 2 cells */
+
+    setenv("BR4_TTY_AMBIWIDTH", "narrow", 1);
+    BrdTtyApp b;
+    BrdTtyOps ops2 = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&b, &ops2));
+    b.gutter = false;
+    ASSERT_TRUE(tty_app_load(&b, td_path(&td, "doc.txt", (char[300]){0},
+                                         300)));
+    app_step(&b);
+    unsetenv("BR4_TTY_AMBIWIDTH");
+
+    ASSERT_TRUE(cell_is(&b, 1, 0, 0x26A0));
+    ASSERT_TRUE(cell_is(&b, 1, 1, 'x'));       /* one cell in narrow mode */
+    tty_app_close(&b);
+    tty_app_close(&a);
+}
+
 UTEST_MAIN()
