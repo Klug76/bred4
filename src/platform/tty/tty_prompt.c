@@ -626,6 +626,20 @@ void tty_minibuf_key(BrdTtyApp *a, const BrdTtyEvent *ev)
 
 /* ── render ─────────────────────────────────────────────────────────── */
 
+void tty_minibuf_click(BrdTtyApp *a, int32_t row, int32_t col)
+{
+    if (row != a->cur.rows - 1) return;
+    int32_t byte = col - (int32_t)strlen(kind_label(a));
+    char *buf;
+    uint32_t *plen, *pcur;
+    mb_active(a, &buf, &plen, &pcur);
+    if (byte < 0) byte = 0;
+    if ((uint32_t)byte > *plen) byte = (int32_t)*plen;
+    while ((uint32_t)byte < *plen && (buf[byte] & 0xC0) == 0x80) byte++;
+    *pcur = (uint32_t)byte;
+    a->needs_paint = true;
+}
+
 int tty_minibuf_caret_col(BrdTtyApp *a)
 {
     uint32_t cur = a->mb.phase2 ? a->mb.rcur : a->mb.cur;

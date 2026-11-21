@@ -10,6 +10,7 @@
 #include "platform/tty/tty_clip_exec.h"
 #include "platform/tty/tty_menu.h"
 #include "platform/tty/tty_prompt.h"
+#include "platform/tty/tty_render.h"
 #include "platform/tty/tty_scan.h"
 
 /*
@@ -326,6 +327,97 @@ static void handle_mode(BrdTtyApp *a, const BrdTtyEvent *ev)
     }
 }
 
+/* ── mouse (SGR 1006) ───────────────────────────────────────────────── */
+
+/* Left press/drag: the caret follows the clicked cell; a stream
+ * selection spans from the anchor (a fresh anchor without extend). */
+/* extend_always = a drag (the press laid the anchor down); extend_if_sel
+ * = shift-press (continues an existing stream selection). */
+static void mouse_point(BrdTtyApp *a, int32_t row, int32_t col,
+                        bool extend_always, bool extend_if_sel)
+{
+    BrdEditState *st = &a->edit;
+    BrdDoc *doc = st->view.doc;
+    if (!doc) return;
+    int64_t vrow = (int64_t)st->view.v_scroll + row - TTY_MENU_BAR_ROWS;
+    int32_t colv = col - tty_render_gutter_width(a);
+    if (colv < 0) return;   /* gutter clicks are not wired (registry) */
+    int32_t cell = colv + (int32_t)st->view.h_scroll;
+    int line;
+    int32_t doc_cell;
+    if (st->view.wrap) {
+        int64_t last = (int64_t)brd_wrap_total_rows(st->view.wrap_state);
+        if (vrow > last - 1) vrow = last - 1;
+        BrdWrapRow wr;
+        if (vrow < 0
+            || !brd_wrap_visual_to_row(st->view.wrap_state, doc, vrow, &wr))
+            return;
+        line = wr.line;
+        doc_cell = (int32_t)wr.start_cell + cell;
+    } else {
+        if (vrow >= (int64_t)doc->line_count) vrow = doc->line_count - 1;
+        if (vrow < 0) return;
+        line = (int)vrow;
+        doc_cell = cell;
+    }
+    bool extend_sel = extend_always
+                   || (extend_if_sel && st->view.has_selection
+                       && st->view.sel_mode == BRD_SEL_STREAM);
+    brd_edit_set_caret_cell(st, line, doc_cell, -1, true);
+    if (!extend_sel) {   /* the press lays the drag anchor down */
+        st->anchor_row = st->view.caret_row;
+        st->anchor_col = st->view.caret_col;
+    }
+    brd_view_set_stream(&st->view, st->anchor_row, st->anchor_col,
+                        st->view.caret_row, st->view.caret_col);
+    brd_edit_finish_caret(st, &a->vp, a->now_us);
+    a->needs_paint = true;
+}
+
+static void tty_keys_mouse(BrdTtyApp *a, const BrdTtyEvent *ev)
+{
+    if (ev->mouse_act == BRD_TTY_MOUSE_PRESS
+        && ev->mouse_row < TTY_MENU_BAR_ROWS) {
+        tty_menu_click(a, ev->mouse_row, ev->mouse_col);
+        return;
+    }
+    switch (a->mode) {
+    case TTY_MODE_MENU:
+        if (ev->mouse_act == BRD_TTY_MOUSE_PRESS)
+            tty_menu_click(a, ev->mouse_row, ev->mouse_col);
+        return;
+    case TTY_MODE_PROMPT:
+        if (ev->mouse_act == BRD_TTY_MOUSE_PRESS)
+            tty_minibuf_click(a, ev->mouse_row, ev->mouse_col);
+        return;
+    case TTY_MODE_CONFIRM:
+        return;
+    default:
+        break;
+    }
+    switch (ev->mouse_act) {
+    case BRD_TTY_MOUSE_WHEEL_UP:
+        for (int i = 0; i < 3; i++)
+            brd_edit_cmd(&a->edit, BRD_EDIT_CMD_SCROLL_LINE_UP, a->now_us,
+                         &a->vp);
+        return;
+    case BRD_TTY_MOUSE_WHEEL_DOWN:
+        for (int i = 0; i < 3; i++)
+            brd_edit_cmd(&a->edit, BRD_EDIT_CMD_SCROLL_LINE_DOWN, a->now_us,
+                         &a->vp);
+        return;
+    case BRD_TTY_MOUSE_PRESS:
+        mouse_point(a, ev->mouse_row, ev->mouse_col, false,
+                    (ev->mods & BRD_TTY_MOD_SHIFT) != 0);
+        return;
+    case BRD_TTY_MOUSE_DRAG:
+        mouse_point(a, ev->mouse_row, ev->mouse_col, true, false);
+        return;
+    default:
+        return;
+    }
+}
+
 /* ── event dispatch ─────────────────────────────────────────────────── */
 
 static void event_text(BrdTtyApp *a, const BrdTtyEvent *ev)
@@ -466,6 +558,9 @@ void tty_keys_event(BrdTtyApp *a, const BrdTtyEvent *ev)
         break;
     case BRD_TTY_EV_RESIZE:
         tty_app_on_resize(a);
+        break;
+    case BRD_TTY_EV_MOUSE:
+        tty_keys_mouse(a, ev);
         break;
     case BRD_TTY_EV_OSC52: {
         uint8_t *text = NULL;
