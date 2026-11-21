@@ -4,6 +4,9 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "core/brd_grid.h"
+#include "core/brd_search.h"
+
 #include "platform/tty/tty_app.h"
 #include "platform/tty/tty_file_io.h"
 #include "platform/tty/tty_keys.h"
@@ -287,6 +290,76 @@ static void mb_completion(BrdTtyApp *a)
     mb_load_candidates(a);
 }
 
+/* ── find (F3 / the FIND prompt) ────────────────────────────────────── */
+
+static void find_push_history(BrdTtyApp *a, const char *text, uint32_t len)
+{
+    BrdFindPrefs *p = &a->prefs;
+    if (len >= BRD_HIST_TEXT_MAX) len = BRD_HIST_TEXT_MAX - 1;
+    if (p->find_count && p->find[0].len == len
+        && memcmp(p->find[0].text, text, len) == 0)
+        return;
+    BrdHistEntry e;
+    memset(&e, 0, sizeof e);
+    e.len = (uint16_t)len;
+    memcpy(e.text, text, len);
+    int n = p->find_count < BRD_HIST_CAP ? p->find_count + 1 : BRD_HIST_CAP;
+    memmove(&p->find[1], &p->find[0], (size_t)(n - 1) * sizeof e);
+    p->find[0] = e;
+    p->find_count = n;
+}
+
+void tty_minibuf_find_again(BrdTtyApp *a, bool backward)
+{
+    BrdDoc *doc = a->sess.doc;
+    if (!a->find_len) {
+        snprintf(a->msg, sizeof a->msg, "no search pattern");
+        a->needs_paint = true;
+        return;
+    }
+    BrdFindQuery q;
+    q.flags = a->prefs.flags
+              & (uint32_t)(BRD_FIND_MATCH_CASE | BRD_FIND_WHOLE_WORD);
+    q.bytes = (const uint8_t *)a->find_query;
+    q.len   = a->find_len;
+    BrdFindMatch hit;
+    BrdFindStats stats;
+    int from_row = a->edit.view.caret_row;
+    uint32_t from_col = (uint32_t)a->edit.view.caret_col;
+    if (backward && a->edit.view.has_selection
+        && a->edit.view.sel_mode == BRD_SEL_STREAM) {
+        /* base = the current match's start, so it excludes itself */
+        from_row = a->edit.anchor_row;
+        from_col = (uint32_t)a->edit.anchor_col;
+    }
+    bool ok = brd_find_search(doc, &q, from_row, from_col, backward, &hit,
+                              &stats);
+    if (!ok && (a->prefs.flags & BRD_FIND_PREF_WRAP))
+        ok = backward
+            ? brd_find_search(doc, &q, doc->line_count - 1,
+                              brd_doc_line_len(doc, doc->line_count - 1),
+                              true, &hit, &stats)
+            : brd_find_search(doc, &q, 0, 0, false, &hit, &stats);
+    if (!ok) {
+        snprintf(a->msg, sizeof a->msg, "not found: %.*s",
+                 (int)a->find_len, a->find_query);
+        a->needs_paint = true;
+        return;
+    }
+    brd_view_clear_selection(&a->edit.view);
+    a->edit.anchor_row   = hit.row;
+    a->edit.anchor_col   = (int)hit.col;
+    a->edit.banchor_row  = hit.row;
+    a->edit.banchor_cell = (int32_t)brd_grid_cell_of_col(doc, hit.row,
+                                                         hit.col);
+    brd_edit_set_caret(&a->edit, hit.row, (int)(hit.col + hit.len), true);
+    brd_view_set_stream(&a->edit.view, hit.row, (int)hit.col,
+                        a->edit.view.caret_row, a->edit.view.caret_col);
+    brd_edit_finish_caret(&a->edit, &a->vp, a->now_us);
+    snprintf(a->msg, sizeof a->msg, "match %d of %d", stats.rank,
+             stats.total);
+}
+
 /* ── execution ──────────────────────────────────────────────────────── */
 
 static void mb_expand(BrdTtyApp *a, char *out, uint32_t cap)
@@ -314,6 +387,15 @@ static void mb_execute(BrdTtyApp *a)
         tty_minibuf_close(a);
         (void)tty_session_save(a);
         return;
+    case TTY_MB_FIND:
+        if (!mb->len) return;   /* an empty query keeps the prompt open */
+        find_push_history(a, mb->buf, mb->len);
+        memcpy(a->find_query, mb->buf, mb->len);
+        a->find_len = mb->len;
+        a->find_has = true;
+        tty_minibuf_find_again(a, false);
+        tty_minibuf_close(a);
+        return;
     case TTY_MB_GOTO: {
         uint32_t i = 0;
         while (i < mb->len && (mb->buf[i] == ' ' || mb->buf[i] == '\t')) i++;
@@ -340,6 +422,38 @@ static void mb_execute(BrdTtyApp *a)
 
 /* ── keys ───────────────────────────────────────────────────────────── */
 
+/* Up/Down walk the find history (name_sel doubles as the cursor). */
+static void mb_history(BrdTtyApp *a, int dir)
+{
+    TtyMinibuf *mb = &a->mb;
+    if (mb->kind != TTY_MB_FIND) return;
+    int count = a->prefs.find_count;
+    if (!count) return;
+    int idx = dir > 0 ? (mb->name_sel >= count - 1 ? count - 1
+                                                   : mb->name_sel + 1)
+                      : (mb->name_sel <= 0 ? -1 : mb->name_sel - 1);
+    mb_clear_candidates(mb);   /* zeroes name_sel: keep the index aside */
+    mb->name_sel = idx;
+    if (idx < 0) {
+        mb->buf[0] = 0;
+        mb->len = 0;
+        mb->cur = 0;
+        return;
+    }
+    const BrdHistEntry *e = &a->prefs.find[idx];
+    memcpy(mb->buf, e->text, e->len);
+    mb->buf[e->len] = 0;
+    mb->len = e->len;
+    mb->cur = mb->len;
+}
+
+static void mb_toggle_flag(BrdTtyApp *a, uint32_t bit, const char *name)
+{
+    a->prefs.flags ^= bit;
+    snprintf(a->msg, sizeof a->msg, "%s %s", name,
+             a->prefs.flags & bit ? "on" : "off");
+}
+
 void tty_minibuf_key(BrdTtyApp *a, const BrdTtyEvent *ev)
 {
     a->needs_paint = true;
@@ -354,10 +468,23 @@ void tty_minibuf_key(BrdTtyApp *a, const BrdTtyEvent *ev)
         case BRD_TTY_KEY_BACKSPACE: mb_delete(a, false); return;
         case BRD_TTY_KEY_DELETE:    mb_delete(a, true); return;
         case BRD_TTY_KEY_TAB:       mb_completion(a); return;
+        case BRD_TTY_KEY_UP:        mb_history(a, 1); return;
+        case BRD_TTY_KEY_DOWN:      mb_history(a, -1); return;
         default:                    return;
         }
     }
-    if (ev->kind != BRD_TTY_EV_TEXT || ev->mods) return;
+    if (ev->kind != BRD_TTY_EV_TEXT) return;
+    if (ev->mods == BRD_TTY_MOD_ALT) {
+        uint8_t ch = ev->utf8_len ? ev->utf8[0]
+                                  : (ev->len ? ev->bytes[0] : 0);
+        if (ch >= 'A' && ch <= 'Z') ch = (uint8_t)(ch + 0x20);
+        if (a->mb.kind == TTY_MB_FIND && ch == 'c')
+            mb_toggle_flag(a, BRD_FIND_MATCH_CASE, "match case");
+        if (a->mb.kind == TTY_MB_FIND && ch == 'w')
+            mb_toggle_flag(a, BRD_FIND_WHOLE_WORD, "whole word");
+        return;
+    }
+    if (ev->mods) return;
     const uint8_t *src = ev->utf8_len ? ev->utf8 : ev->bytes;
     uint32_t len = ev->utf8_len ? ev->utf8_len : ev->len;
     if (len) mb_insert(a, src, len);
@@ -422,5 +549,23 @@ void tty_minibuf_render(BrdTtyApp *a)
         uint8_t ch = (uint8_t)mb->buf[i];
         tty_render_put_cp(a, row, x, ch < 0x80u ? ch : '?',
                           BRD_TTY_COLOR_DEFAULT, BRD_TTY_CF_REVERSE);
+    }
+    if (mb->kind == TTY_MB_FIND) {
+        static const struct {
+            const char *mark;
+            uint32_t    bit;
+        } k_marks[] = {
+            { " Aa", BRD_FIND_MATCH_CASE },
+            { " ab", BRD_FIND_WHOLE_WORD },
+        };
+        for (int m = 0; m < 2 && x < cols; m++) {
+            bool on = a->prefs.flags & k_marks[m].bit;
+            x += tty_render_text_out(a, row, x, k_marks[m].mark,
+                                     on ? a->theme.menu_hot_fg
+                                        : BRD_TTY_COLOR_DEFAULT,
+                                     (uint8_t)(on ? BRD_TTY_CF_REVERSE
+                                                  : (BRD_TTY_CF_DIM
+                                                     | BRD_TTY_CF_REVERSE)));
+        }
     }
 }

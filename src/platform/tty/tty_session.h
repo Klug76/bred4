@@ -46,3 +46,7 @@ void tty_session_load_mru(struct BrdTtyApp *a);
 
 /* Merge a->mru with the disk copy and commit it. */
 void tty_session_commit_mru(struct BrdTtyApp *a);
+
+/* ${config}/bred4/find.ini → a->prefs; commit merges and writes. */
+void tty_session_load_prefs(struct BrdTtyApp *a);
+void tty_session_commit_prefs(struct BrdTtyApp *a);

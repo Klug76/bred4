@@ -17,7 +17,8 @@ typedef enum {
     TTY_MB_NONE = 0,
     TTY_MB_OPEN,
     TTY_MB_SAVE_AS,
-    TTY_MB_GOTO
+    TTY_MB_GOTO,
+    TTY_MB_FIND
 } TtyMinibufKind;
 
 /* What the dirty-confirm dialog continues with after y/n. */
@@ -45,5 +46,7 @@ void tty_minibuf_open_flow(struct BrdTtyApp *a);
 void tty_minibuf_key(struct BrdTtyApp *a, const BrdTtyEvent *ev);
 void tty_minibuf_paste(struct BrdTtyApp *a, const uint8_t *bytes,
                        uint32_t len);
+/* The current find query runs again (F3/Shift+F3, menu). */
+void tty_minibuf_find_again(struct BrdTtyApp *a, bool backward);
 void tty_minibuf_render(struct BrdTtyApp *a);
 int  tty_minibuf_caret_col(struct BrdTtyApp *a);

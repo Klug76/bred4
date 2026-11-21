@@ -1291,4 +1291,136 @@ UTEST(TtyApp, MruRoundtrip)
     else unsetenv("XDG_CONFIG_HOME");
 }
 
+UTEST(TtyApp, FindBasicAndF3)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    td_write(&td, "doc.txt", "foo bar foo\n");
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "doc.txt", (char[300]){0},
+                                         300)));
+    app_step(&a);
+
+    app_feed(&a, "\x06");       /* Ctrl+F */
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_PROMPT, a.mode);
+
+    app_feed(&a, "foo");
+    app_feed(&a, "\r");
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_NONE, a.mode);
+    ASSERT_TRUE(a.edit.view.has_selection);
+    ASSERT_EQ(0, a.edit.view.sel_row0);
+    ASSERT_EQ(0, a.edit.view.sel_col0);
+    ASSERT_EQ(3, a.edit.view.sel_col1);
+    char row[128];
+    for (int i = 0; i < 120; i++) {
+        const BrdTtyCell *c = tty_screen_at(&a.cur, TTY_ROWS - 1, i);
+        row[i] = c && c->cp >= 0x20 && c->cp < 0x7F ? (char)c->cp : '.';
+    }
+    row[120] = 0;
+    ASSERT_TRUE(strstr(row, "of 2") != NULL);
+
+    app_feed(&a, "\x1b[13~");   /* F3 */
+    app_step(&a);
+    ASSERT_EQ(8, a.edit.view.sel_col0);   /* second match [8,11) */
+    ASSERT_EQ(11, a.edit.view.caret_col);
+
+    app_feed(&a, "\x1b");       /* Esc clears the selection first */
+    app_step(&a);
+    ASSERT_FALSE(a.edit.view.has_selection);
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, FindWrapsBothWays)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    td_write(&td, "doc.txt", "foo bar foo\n");
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "doc.txt", (char[300]){0},
+                                         300)));
+    app_step(&a);
+
+    app_feed(&a, "\x06" "foo\r");  /* Ctrl+F foo Enter → first match */
+    app_step(&a);
+    ASSERT_EQ(0, a.edit.view.sel_col0);
+
+    app_feed(&a, "\x1b[13~");   /* F3 → second match, caret at 11 */
+    app_step(&a);
+    ASSERT_EQ(8, a.edit.view.sel_col0);
+
+    app_feed(&a, "\x1b[13;2~"); /* Shift+F3: base = match start → first */
+    app_step(&a);
+    ASSERT_EQ(0, a.edit.view.sel_col0);
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, FindHistoryAndFlags)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    td_write(&td, "doc.txt", "foo bar\n");
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "doc.txt", (char[300]){0},
+                                         300)));
+    app_step(&a);
+
+    app_feed(&a, "\x06" "bar\r");   /* run one query to fill the history */
+    app_step(&a);
+
+    app_feed(&a, "\x06");        /* Ctrl+F: the prompt is empty again */
+    app_step(&a);
+    ASSERT_EQ(0u, (size_t)a.mb.len);
+
+    app_feed(&a, "\x1b[A");      /* Up: history → "bar" */
+    app_step(&a);
+    ASSERT_TRUE(strcmp(a.mb.buf, "bar") == 0);
+
+    app_feed(&a, "\x1b" "c");    /* Alt+C: match case on, input survives */
+    app_step(&a);
+    ASSERT_TRUE(a.prefs.flags & BRD_FIND_MATCH_CASE);
+    ASSERT_TRUE(strcmp(a.mb.buf, "bar") == 0);
+
+    app_feed(&a, "\x1b[B");      /* Down: back to the fresh input */
+    app_step(&a);
+    ASSERT_EQ(0u, (size_t)a.mb.len);
+
+    app_feed(&a, "\x1b");
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_NONE, a.mode);
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, FindNextWithoutPattern)
+{
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+
+    app_feed(&a, "\x1b[13~");   /* F3 with no query yet */
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_NONE, a.mode);
+    ASSERT_TRUE(strstr(a.msg, "no search pattern") != NULL);
+
+    tty_app_close(&a);
+}
+
 UTEST_MAIN()
