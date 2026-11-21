@@ -259,6 +259,10 @@ void tty_keys_exec_action(BrdTtyApp *a, TtyAction act, int arg, bool extend)
     case TTY_ACT_REPLACE:
         tty_minibuf_begin(a, TTY_MB_REPLACE, "");
         return;
+    case TTY_ACT_GUTTER:
+        a->gutter = !a->gutter;
+        tty_app_on_resize(a);
+        return;
     case TTY_ACT_NONE:
     default:
         return;

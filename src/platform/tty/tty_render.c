@@ -71,9 +71,9 @@ static uint32_t style_fg(BrdTtyApp *a, uint8_t style)
 static void fill_entry(BrdTtyApp *a, int32_t row, const BrdCmapEntry *e,
                        int32_t screen_first, const uint8_t *text,
                        uint32_t text_len, bool show_invis, bool sel,
-                       uint8_t style)
+                       uint8_t style, int32_t x0)
 {
-    int32_t screen_c = (int32_t)e->first_cell - screen_first;
+    int32_t screen_c = (int32_t)e->first_cell - screen_first + x0;
     uint32_t fg = style_fg(a, style);
     uint8_t base_flags = sel ? BRD_TTY_CF_REVERSE : 0;
 
@@ -199,7 +199,8 @@ static void assign_styles(uint8_t *styles, const BrdCmapEntry *ents,
 static void highlight_cells(BrdTtyApp *a, int32_t sr,
                             const BrdCmapEntry *ents, uint32_t n_ents,
                             int32_t screen_first, uint32_t byte0,
-                            uint32_t byte1, uint32_t fg, uint8_t flags)
+                            uint32_t byte1, uint32_t fg, uint8_t flags,
+                            int32_t x0)
 {
     for (uint32_t i = 0; i < n_ents; i++) {
         const BrdCmapEntry *e = &ents[i];
@@ -209,7 +210,7 @@ static void highlight_cells(BrdTtyApp *a, int32_t sr,
             BrdTtyCell *c = tty_screen_at(&a->cur, sr,
                                           (int32_t)e->first_cell
                                               - screen_first
-                                              + (int32_t)k);
+                                              + (int32_t)k + x0);
             if (!c) continue;
             c->flags |= flags;
             if (fg != BRD_TTY_COLOR_DEFAULT) c->fg = fg;
@@ -227,6 +228,7 @@ static void fill_row(BrdTtyApp *a, int32_t sr, int64_t vrow)
 {
     BrdDoc *doc = a->edit.view.doc;
     int32_t cols = a->cur.cols;
+    int32_t x0 = a->gutter ? tty_render_gutter_width(a) : 0;
     blank_row(a, sr);
     int line;
     uint32_t win_first, win_span;
@@ -250,7 +252,7 @@ static void fill_row(BrdTtyApp *a, int32_t sr, int64_t vrow)
         if ((int64_t)vrow >= doc->line_count) return;
         line      = (int)vrow;
         win_first = (uint32_t)a->edit.view.h_scroll;
-        win_span  = (uint32_t)cols;
+        win_span  = (uint32_t)(cols - x0);
     }
 
     BrdDeriv *d = have_seed
@@ -289,7 +291,7 @@ static void fill_row(BrdTtyApp *a, int32_t sr, int64_t vrow)
         fill_entry(a, sr, &ents[i], (int32_t)win_first, lb.ptr, lb.len,
                    a->edit.view.show_invisibles,
                    entry_selected(&rs, &ents[i]),
-                   n_ents <= TTY_STYLE_CAP ? styles[i] : 0);
+                   n_ents <= TTY_STYLE_CAP ? styles[i] : 0, x0);
     }
 
     /* diagnostics: underline the error byte ranges in the error color */
@@ -299,7 +301,7 @@ static void fill_row(BrdTtyApp *a, int32_t sr, int64_t vrow)
         for (uint32_t i = 0; i < n_dspans; i++)
             highlight_cells(a, sr, ents, n_ents, (int32_t)win_first,
                             dspans[i].start, dspans[i].end,
-                            a->theme.error, BRD_TTY_CF_UNDERLINE);
+                            a->theme.error, BRD_TTY_CF_UNDERLINE, x0);
     }
 
     /* bracket pair (the core keeps the cache on caret moves) */
@@ -309,12 +311,12 @@ static void fill_row(BrdTtyApp *a, int32_t sr, int64_t vrow)
             highlight_cells(a, sr, ents, n_ents, (int32_t)win_first,
                             (uint32_t)v->brk_col0,
                             (uint32_t)v->brk_col0 + v->brk_len0,
-                            a->theme.bracket, 0);
+                            a->theme.bracket, 0, x0);
         if (line == v->brk_row1)
             highlight_cells(a, sr, ents, n_ents, (int32_t)win_first,
                             (uint32_t)v->brk_col1,
                             (uint32_t)v->brk_col1 + v->brk_len1,
-                            a->theme.bracket, 0);
+                            a->theme.bracket, 0, x0);
     }
 }
 
@@ -346,7 +348,7 @@ static void caret_screen(BrdTtyApp *a, int32_t *out_row, int32_t *out_col)
     if (sr < 0) sr = 0;
     if (sr >= a->vp.rows) sr = a->vp.rows - 1;
     if (sc < 0) sc = 0;
-    if (sc >= a->cur.cols) sc = a->cur.cols - 1;
+    if (sc >= a->vp.cells) sc = a->vp.cells - 1;
     *out_row = sr + TTY_MENU_BAR_ROWS;
     *out_col = sc;
 }
@@ -451,6 +453,55 @@ static void render_status(BrdTtyApp *a)
     }
 }
 
+/* ── gutter ─────────────────────────────────────────────────────────── */
+
+int32_t tty_render_gutter_width(struct BrdTtyApp *a)
+{
+    if (!a->gutter) return 0;
+    uint32_t n = a->sess.doc ? (uint32_t)a->sess.doc->line_count : 1;
+    int32_t digits = 1;
+    while (n >= 10) {
+        n /= 10;
+        digits++;
+    }
+    return digits + 1 >= 3 ? digits + 1 : 3;
+}
+
+/* Numbers sit on the first visual row of every logical line; the caret
+ * line keeps the plain fg, the rest are dim. */
+static void render_gutter(BrdTtyApp *a)
+{
+    int32_t w = tty_render_gutter_width(a);
+    BrdDoc *doc = a->edit.view.doc;
+    const BrdView *v = &a->edit.view;
+    for (int32_t r = 0; r < a->vp.rows; r++) {
+        int32_t sr = r + TTY_MENU_BAR_ROWS;
+        int64_t vrow = (int64_t)v->v_scroll + r;
+        int line = -1;
+        if (v->wrap) {
+            BrdWrapRow wr;
+            if (brd_wrap_visual_to_row(v->wrap_state, doc, vrow, &wr)
+                && wr.start_byte == 0
+                && (int64_t)wr.line < doc->line_count)
+                line = wr.line;
+        } else if (vrow < doc->line_count) {
+            line = (int)vrow;
+        }
+        char num[32];
+        memset(num, ' ', (size_t)w);
+        num[w] = 0;
+        if (line >= 0)
+            snprintf(num, sizeof num, "%*d ", (int)w - 1, line + 1);
+        uint32_t fg = line >= 0 && line == v->caret_row
+                          ? BRD_TTY_COLOR_DEFAULT
+                          : a->theme.dim;
+        for (int32_t c = 0; c < w; c++) {
+            uint8_t ch = (uint8_t)(num[c] ? num[c] : ' ');
+            cell_put(a, sr, c, ch < 0x80u ? ch : '?', fg, 0, 1, NULL, 0);
+        }
+    }
+}
+
 /* ── overlay primitives ─────────────────────────────────────────────── */
 
 void tty_render_fill_rect(struct BrdTtyApp *a, int32_t row, int32_t col,
@@ -489,6 +540,7 @@ void tty_render_paint(BrdTtyApp *a)
     for (int32_t r = 0; r < a->vp.rows; r++)
         fill_row(a, r + TTY_MENU_BAR_ROWS,
                  (int64_t)a->edit.view.v_scroll + r);
+    if (a->gutter) render_gutter(a);
     if (a->cur.rows > 1) {
         if (a->mode == TTY_MODE_PROMPT)
             tty_minibuf_render(a);

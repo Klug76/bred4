@@ -54,6 +54,7 @@ static bool en_nonempty(struct BrdTtyApp *a)
     return !(doc->line_count == 1 && brd_doc_line_len(doc, 0) == 0);
 }
 static bool en_find_next(BrdTtyApp *a) { return a->find_has; }
+static bool chk_gutter(BrdTtyApp *a) { return a->gutter; }
 static bool chk_wrap(BrdTtyApp *a)  { return a->edit.view.wrap; }
 static bool chk_invis(BrdTtyApp *a) { return a->edit.view.show_invisibles; }
 
@@ -113,7 +114,7 @@ static const TtyMenuItem k_view[] = {
       TTY_ACT_WRAP, 0 },
     { "Show Invisibles",   en_always, chk_invis, false, NULL, 0,
       TTY_ACT_INVIS, 0 },
-    { "Show Line Numbers", en_never, NULL, false, NULL, 0, TTY_ACT_NONE, 0 },
+    { "Show Line Numbers", en_always, chk_gutter, false, NULL, 0, TTY_ACT_GUTTER, 0 },
     { "Split View",        en_never, NULL, false, NULL, 0, TTY_ACT_NONE, 0 },
 };
 

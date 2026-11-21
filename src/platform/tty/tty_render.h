@@ -15,6 +15,9 @@ struct BrdTtyApp;
  * then move the terminal cursor onto the caret cell. */
 void tty_render_paint(struct BrdTtyApp *a);
 
+/* The line-number column width when the gutter is on (0 = off). */
+int32_t tty_render_gutter_width(struct BrdTtyApp *a);
+
 /* Overlay primitives (menu/prompt panels): cells into the frame buffer
  * only — the diff emits the bytes. Both clip to the screen; text_out
  * takes ASCII (other bytes become '?') and returns the cells written. */

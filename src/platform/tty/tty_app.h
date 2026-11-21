@@ -43,7 +43,9 @@ typedef struct BrdTtyApp {
     BrdTtyOut        out;
     TtySession       sess;
     BrdEditState     edit;
-    BrdEditViewport  vp;            /* text area (statusline excluded) */
+    BrdEditViewport  vp;            /* text area (chrome excluded) */
+    bool       gutter;              /* line numbers (View menu; the
+                                       settings default lands in T4.8) */
     bool       quit, needs_paint, alt_entered, bracketed, failed;
     TtyMode    mode;
     TtyMenuState menu;

@@ -180,6 +180,9 @@ void tty_app_on_resize(BrdTtyApp *a)
     a->vp.rows  = rows > TTY_MENU_BAR_ROWS + 1
                       ? rows - 1 - TTY_MENU_BAR_ROWS : 1;
     a->vp.cells = cols;
+    if (a->gutter && a->vp.cells > 4)
+        a->vp.cells -= tty_render_gutter_width(a);
+    if (a->vp.cells < 4) a->vp.cells = 4;
     brd_edit_wrap_sync(&a->edit, &a->vp);
     a->needs_paint = true;
 }
