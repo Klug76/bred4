@@ -1544,4 +1544,136 @@ UTEST(TtyApp, ReplaceNotFoundAndMenu)
     tty_app_close(&a);
 }
 
+static void boot_gutter(BrdTtyApp *a)
+{
+    a->gutter = true;
+    tty_app_on_resize(a);
+    a->needs_paint = true;
+}
+
+UTEST(TtyApp, GutterRendersAndOffsets)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    char big[128];
+    big[0] = 0;
+    for (int i = 0; i < 12; i++)
+        snprintf(big + strlen(big), sizeof big - strlen(big), "aa\n");
+    td_write(&td, "doc.txt", big);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "doc.txt", (char[300]){0},
+                                         300)));
+    boot_gutter(&a);
+    app_step(&a);
+
+    ASSERT_EQ(3, tty_render_gutter_width(&a));   /* 12 lines → "  1 " */
+    ASSERT_TRUE(cell_is(&a, 1, 0, ' '));
+    ASSERT_TRUE(cell_is(&a, 1, 1, '1'));         /* "%2d " right-aligned */
+    ASSERT_TRUE(cell_is(&a, 1, 2, ' '));
+    ASSERT_TRUE(cell_is(&a, 1, 3, 'a'));         /* the text shifts right */
+    ASSERT_TRUE(cell_is(&a, 2, 1, '2'));
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, GutterWidthGrowsWithLines)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    char big[512];
+    big[0] = 0;
+    for (int i = 0; i < 100; i++)
+        snprintf(big + strlen(big), sizeof big - strlen(big), "x\n");
+    td_write(&td, "doc.txt", big);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "doc.txt", (char[300]){0},
+                                         300)));
+    boot_gutter(&a);
+    app_step(&a);
+
+    ASSERT_EQ(4, tty_render_gutter_width(&a));   /* 3 digits + pad */
+    ASSERT_TRUE(cell_is(&a, 1, 2, '1'));
+    ASSERT_TRUE(cell_is(&a, 1, 3, ' '));
+    ASSERT_TRUE(cell_is(&a, 1, 4, 'x'));
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, GutterToggleFromMenu)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    td_write(&td, "doc.txt", "hello\n");
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "doc.txt", (char[300]){0},
+                                         300)));
+    app_step(&a);
+    ASSERT_TRUE(cell_is(&a, 1, 0, 'h'));         /* off: text at col 0 */
+
+    app_feed(&a, "\x1b[20~");    /* F9 → View (3 Rights) → Down×2 */
+    app_feed(&a, "\x1b[C");
+    app_feed(&a, "\x1b[C");
+    app_feed(&a, "\x1b[C");
+    app_feed(&a, "\x1b[B");
+    app_feed(&a, "\x1b[B");
+    app_feed(&a, "\r");
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_NONE, a.mode);
+    ASSERT_TRUE(a.gutter);
+    ASSERT_TRUE(cell_is(&a, 1, 1, '1'));         /* on: " 1 " + hello */
+    ASSERT_TRUE(cell_is(&a, 1, 3, 'h'));
+
+    app_feed(&a, "\x1b[20~");
+    app_feed(&a, "\x1b[C");
+    app_feed(&a, "\x1b[C");
+    app_feed(&a, "\x1b[C");
+    app_feed(&a, "\x1b[B");
+    app_feed(&a, "\x1b[B");
+    app_feed(&a, "\r");
+    app_step(&a);
+    ASSERT_FALSE(a.gutter);
+    ASSERT_TRUE(cell_is(&a, 1, 0, 'h'));
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, GutterWrapContinuationBlank)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    char big[128];
+    big[0] = 0;
+    for (int i = 0; i < 100; i++)
+        snprintf(big + strlen(big), sizeof big - strlen(big), "xy");
+    td_write(&td, "doc.txt", big);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "doc.txt", (char[300]){0},
+                                         300)));
+    boot_gutter(&a);
+    app_feed(&a, "\x1b\x7a");    /* Alt+Z: wrap on */
+    app_step(&a);
+
+    ASSERT_TRUE(cell_is(&a, 1, 1, '1'));         /* first visual row */
+    ASSERT_TRUE(cell_is(&a, 2, 1, ' '));         /* continuation: blank */
+    ASSERT_TRUE(cell_is(&a, 2, 3, 'x') || cell_is(&a, 2, 3, 'y'));
+
+    tty_app_close(&a);
+}
+
 UTEST_MAIN()
