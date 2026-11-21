@@ -54,3 +54,6 @@ void tty_session_commit_prefs(struct BrdTtyApp *a);
 /* ${config}/bred4/settings.ini [tty] applied to the fresh app; the
  * BR4_TTY_COLOR env wins over the file. */
 void tty_session_load_settings(struct BrdTtyApp *a);
+
+/* The pane view into the current MRU entry (exit path). */
+void tty_session_capture_view(struct BrdTtyApp *a);

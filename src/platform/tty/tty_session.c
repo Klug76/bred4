@@ -169,6 +169,14 @@ bool tty_session_open_file(BrdTtyApp *a, const char *path)
     brd_cells_max_prime(doc);
 
     tty_app_install(a, file, doc, path);
+    /* the persisted view first: the scan primes against the restored
+     * viewport, not a default one */
+    brd_mru_touch(&a->mru, path, NULL);
+    for (size_t i = 0; i < a->mru.count; i++) {
+        if (strcmp(a->mru.items[i].path, path) != 0) continue;
+        brd_edit_restore_persist(&a->edit, &a->mru.items[i].view, &a->vp);
+        break;
+    }
 
     size_t head_len = file->text_len < BRD_LANG_HEAD_BYTES
                           ? file->text_len
@@ -177,10 +185,22 @@ bool tty_session_open_file(BrdTtyApp *a, const char *path)
                     file->is_binary);
     tty_scan_prime(a);
     s->disk = st;
-    brd_mru_touch(&a->mru, path, NULL);
     flo_squeeze(a->pool);
     a->needs_paint = true;
     return true;
+}
+
+void tty_session_capture_view(BrdTtyApp *a)
+{
+    if (!a->sess.has_path || !a->sess.doc || !a->mru.count) return;
+    for (size_t i = 0; i < a->mru.count; i++) {
+        if (strcmp(a->mru.items[i].path, a->sess.path) != 0) continue;
+        BrdSaveOpts opts = { a->sess.encoding, BRD_EOL_NONE, a->sess.bom };
+        BrdViewPersist view;
+        brd_edit_capture_persist(&a->edit, &opts, &view);
+        a->mru.items[i].view = view;
+        return;
+    }
 }
 
 bool tty_session_save(BrdTtyApp *a)
