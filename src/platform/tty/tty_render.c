@@ -489,7 +489,12 @@ void tty_render_paint(BrdTtyApp *a)
     for (int32_t r = 0; r < a->vp.rows; r++)
         fill_row(a, r + TTY_MENU_BAR_ROWS,
                  (int64_t)a->edit.view.v_scroll + r);
-    if (a->cur.rows > 1) render_status(a);
+    if (a->cur.rows > 1) {
+        if (a->mode == TTY_MODE_PROMPT)
+            tty_minibuf_render(a);
+        else
+            render_status(a);
+    }
     tty_menu_render(a);
 
     tty_paint_diff(&a->cur, &a->prev, &a->paint, &a->out);
@@ -500,7 +505,13 @@ void tty_render_paint(BrdTtyApp *a)
         return;
     }
 
-    caret_screen(a, &a->caret_row, &a->caret_col);
+    if (a->mode == TTY_MODE_PROMPT) {
+        a->caret_row = a->cur.rows - 1;
+        a->caret_col = tty_minibuf_caret_col(a);
+        if (a->caret_col >= a->cur.cols) a->caret_col = a->cur.cols - 1;
+    } else {
+        caret_screen(a, &a->caret_row, &a->caret_col);
+    }
     char cup[32];
     int n = snprintf(cup, sizeof cup, "\x1b[%d;%dH", a->caret_row + 1,
                      a->caret_col + 1);

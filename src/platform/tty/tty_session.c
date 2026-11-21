@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "core/brd_mru.h"
 #include "core/diag/brd_diag.h"
 #include "core/flo_pool.h"
 #include "core/lex/brd_lang.h"
@@ -173,6 +174,7 @@ bool tty_session_open_file(BrdTtyApp *a, const char *path)
                     file->is_binary);
     tty_scan_prime(a);
     s->disk = st;
+    brd_mru_touch(&a->mru, path, NULL);
     flo_squeeze(a->pool);
     a->needs_paint = true;
     return true;
@@ -202,6 +204,43 @@ bool tty_session_save(BrdTtyApp *a)
     tty_file_stat_ex(s->path, &s->disk);
     s->saved_once = true;
     brd_doc_mark_saved(s->doc);
+    brd_mru_touch(&a->mru, s->path, NULL);
     flo_squeeze(a->pool);
     return true;
+}
+
+void tty_session_load_mru(BrdTtyApp *a)
+{
+    char dir[1024], path[1200];
+    if (!tty_file_config_dir(dir, sizeof dir)) return;
+    snprintf(path, sizeof path, "%s/mru.ini", dir);
+    uint8_t *bytes = NULL;
+    size_t len = 0;
+    if (!tty_file_read_bytes(path, &bytes, &len, NULL, NULL)) return;
+    brd_mru_parse(&a->mru, (const char *)bytes, len);
+    free(bytes);
+}
+
+void tty_session_commit_mru(BrdTtyApp *a)
+{
+    if (!a->mru.count) return;
+    char dir[1024], path[1200];
+    if (!tty_file_config_dir(dir, sizeof dir)) return;
+    snprintf(path, sizeof path, "%s/mru.ini", dir);
+    BrdMru disk;
+    brd_mru_init(&disk);
+    uint8_t *bytes = NULL;
+    size_t len = 0;
+    if (tty_file_read_bytes(path, &bytes, &len, NULL, NULL)) {
+        brd_mru_parse(&disk, (const char *)bytes, len);
+        free(bytes);
+    }
+    brd_mru_merge(&a->mru, &disk);
+    brd_mru_free(&disk);
+    size_t out_len = 0;
+    char *text = brd_mru_serialize(&a->mru, &out_len);
+    if (!text) return;
+    tty_file_make_dir(dir);
+    tty_file_write_atomic(path, (const uint8_t *)text, out_len);
+    free(text);
 }

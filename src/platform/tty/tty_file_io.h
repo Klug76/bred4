@@ -42,3 +42,20 @@ bool tty_file_write_direct(const char *path, const uint8_t *bytes,
 bool tty_file_stat_ex(const char *path, TtyFileStat *out);
 
 bool tty_file_stat_equal(const TtyFileStat *a, const TtyFileStat *b);
+
+/* Sorted entry names of a directory (no "." and ".."): a malloc'd array
+ * of malloc'd strings; free with tty_file_list_free. false = opendir
+ * failed. */
+bool tty_file_list_dir(const char *path, char ***out_names, int *out_count);
+void tty_file_list_free(char **names, int count);
+
+/* ${XDG_CONFIG_HOME:-$HOME/.config}/bred4 into out. false = neither
+ * variable is set. */
+bool tty_file_config_dir(char *out, uint32_t cap);
+
+/* mkdir(0755); true also when it already exists. */
+bool tty_file_make_dir(const char *path);
+
+/* "~" and "~/..." expand from $HOME; other input copies verbatim
+ * (false = the "~user" form or a too-small buffer). */
+bool tty_file_expand_path(const char *in, char *out, uint32_t cap);

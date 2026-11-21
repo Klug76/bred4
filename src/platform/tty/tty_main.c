@@ -1,6 +1,7 @@
 #include <stdio.h>
 
 #include "platform/tty/tty_app.h"
+#include "platform/tty/tty_session.h"
 #include "platform/tty/tty_term.h"
 
 /*
@@ -34,6 +35,7 @@ int main(int argc, char **argv)
 
     while (!app.quit) tty_app_iterate(&app);
 
+    tty_session_commit_mru(&app);
     tty_app_leave_screen(&app);
     bool failed = app.failed;
     tty_app_close(&app);

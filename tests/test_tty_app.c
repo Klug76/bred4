@@ -848,7 +848,8 @@ UTEST(TtyApp, MenuUndecodableNavWorks)
     app_feed(&a, "\x1b[20~");   /* F9 → File */
     app_feed(&a, "\x1b[C");     /* Edit */
     app_feed(&a, "\x1b[C");     /* Search */
-    app_feed(&a, "\x1b[B");     /* Down: first enabled = Next Undecodable */
+    app_feed(&a, "\x1b[B");     /* Down over the grey items → Go to Line */
+    app_feed(&a, "\x1b[B");     /* → Next Undecodable Byte */
     app_feed(&a, "\r");
     app_step(&a);
     ASSERT_EQ(TTY_MODE_NONE, a.mode);
@@ -1084,6 +1085,210 @@ UTEST(TtyApp, BracketPairGetsBracketColor)
     ASSERT_TRUE(r1);
 
     tty_app_close(&a);
+}
+
+UTEST(TtyApp, CtrlOOpenFlowWithDirtyConfirm)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    td_write(&td, "a.txt", "aaa\n");
+    td_write(&td, "b.txt", "bbb\n");
+
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "a.txt", (char[300]){0},
+                                         300)));
+    app_feed(&a, "X");
+    app_step(&a);
+
+    app_feed(&a, "\x0f");       /* Ctrl+O */
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_CONFIRM, a.mode);
+
+    app_feed(&a, "y");          /* save, then the Open prompt */
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_PROMPT, a.mode);
+    ASSERT_TRUE(cell_is(&a, TTY_ROWS - 1, 0, 'O'));
+    ASSERT_TRUE(cell_is(&a, TTY_ROWS - 1, 4, ':'));   /* "Open: " */
+
+    char p[300];
+    td_path(&td, "b.txt", p, sizeof p);
+    app_feed(&a, p);
+    app_feed(&a, "\r");
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_NONE, a.mode);
+    ASSERT_TRUE(strstr(a.sess.path, "b.txt") != NULL);
+    ASSERT_TRUE(cell_is(&a, 1, 0, 'b'));
+
+    char buf[64];
+    ASSERT_TRUE(td_read(&td, "a.txt", buf, sizeof buf));
+    ASSERT_TRUE(strcmp(buf, "Xaaa\n") == 0);
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, OpenCompletionCycle)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    td_write(&td, "foo.txt", "one\n");
+    td_write(&td, "foo2.txt", "two\n");
+
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+
+    app_feed(&a, "\x0f");       /* Ctrl+O */
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_PROMPT, a.mode);
+
+    char p[300];
+    td_path(&td, "f", p, sizeof p);
+    app_feed(&a, p);
+    app_step(&a);
+    app_feed(&a, "\t");         /* Tab: LCP of foo.txt / foo2.txt */
+    app_step(&a);
+    char want[300];
+    snprintf(want, sizeof want, "%s/foo", td.dir);
+    ASSERT_TRUE(strcmp(a.mb.buf, want) == 0);
+    ASSERT_EQ(2, a.mb.name_count);
+
+    app_feed(&a, "\t");         /* Tab: cycle → foo2.txt */
+    app_step(&a);
+    snprintf(want, sizeof want, "%s/foo2.txt", td.dir);
+    ASSERT_TRUE(strcmp(a.mb.buf, want) == 0);
+
+    app_feed(&a, "\r");
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_NONE, a.mode);
+    ASSERT_TRUE(strstr(a.sess.path, "foo2.txt") != NULL);
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, SaveAsWritesPath)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+
+    app_feed(&a, "Q");
+    app_step(&a);
+    app_feed(&a, "\x1b[20~");   /* F9 */
+    app_feed(&a, "\x1b[B");     /* Down over the grey items → Open */
+    app_feed(&a, "\x1b[B");     /* → Save */
+    app_feed(&a, "\x1b[B");     /* → Save As */
+    app_feed(&a, "\r");
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_PROMPT, a.mode);
+
+    char p[300];
+    td_path(&td, "out.txt", p, sizeof p);
+    app_feed(&a, p);
+    app_feed(&a, "\r");
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_NONE, a.mode);
+    char buf[64];
+    ASSERT_TRUE(td_read(&td, "out.txt", buf, sizeof buf));
+    ASSERT_TRUE(strcmp(buf, "Q") == 0);
+    ASSERT_TRUE(strstr(a.sess.path, "out.txt") != NULL);
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, GotoLinePrompt)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    td_write(&td, "doc.txt", "l1\nl2\nl3\n");
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "doc.txt", (char[300]){0},
+                                         300)));
+    app_step(&a);
+
+    app_feed(&a, "\x1b[20~");   /* F9 */
+    app_feed(&a, "\x1b[C");     /* Edit */
+    app_feed(&a, "\x1b[C");     /* Search */
+    app_feed(&a, "\x1b[B");     /* Down: first enabled = Go to Line */
+    app_feed(&a, "\r");
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_PROMPT, a.mode);
+
+    app_feed(&a, "2");
+    app_feed(&a, "\r");
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_NONE, a.mode);
+    ASSERT_EQ(1, a.edit.view.caret_row);
+    ASSERT_EQ(0, a.edit.view.caret_col);
+
+    /* empty input keeps the prompt open (win parity) */
+    app_feed(&a, "\x1b[20~");
+    app_feed(&a, "\x1b[C");
+    app_feed(&a, "\x1b[C");
+    app_feed(&a, "\x1b[B");
+    app_feed(&a, "\r");
+    app_step(&a);
+    app_feed(&a, "\r");
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_PROMPT, a.mode);
+    app_feed(&a, "\x1b");
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_NONE, a.mode);
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, MruRoundtrip)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    td_write(&td, "doc.txt", "abc\n");
+    TempDir cfg;
+    ASSERT_TRUE(td_make(&cfg));
+
+    const char *old = getenv("XDG_CONFIG_HOME");
+    char keep[512] = { 0 };
+    if (old) snprintf(keep, sizeof keep, "%s", old);
+    setenv("XDG_CONFIG_HOME", cfg.dir, 1);
+
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "doc.txt", (char[300]){0},
+                                         300)));
+    ASSERT_EQ((size_t)1, a.mru.count);
+    tty_session_commit_mru(&a);
+
+    char buf[512];
+    ASSERT_TRUE(td_read(&cfg, "bred4/mru.ini", buf, sizeof buf));
+    ASSERT_TRUE(strstr(buf, "doc.txt") != NULL);
+
+    fake_init(&f);
+    BrdTtyApp b;
+    BrdTtyOps ops2 = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&b, &ops2));
+    ASSERT_EQ((size_t)1, b.mru.count);
+    ASSERT_TRUE(strstr(b.mru.items[0].path, "doc.txt") != NULL);
+    tty_app_close(&b);
+
+    tty_app_close(&a);
+    if (keep[0]) setenv("XDG_CONFIG_HOME", keep, 1);
+    else unsetenv("XDG_CONFIG_HOME");
 }
 
 UTEST_MAIN()

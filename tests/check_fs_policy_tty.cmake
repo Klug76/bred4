@@ -24,7 +24,8 @@ set(read_owner  "tty_file_io.c")
 set(fs_tokens
     "fopen(" "open(" "openat(" "freopen(" "rename(" "renameat("
     "unlink(" "remove(" "mkdir(" "mkdtemp(" "mkstemp(" "stat("
-    "lstat(" "opendir(" "truncate(" "tmpfile(" "pathconf(")
+    "lstat(" "opendir(" "readdir(" "closedir(" "truncate(" "tmpfile("
+    "pathconf(")
 set(popen_owner "tty_clip_exec.c")
 
 foreach(src IN LISTS tty_sources)

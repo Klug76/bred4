@@ -2,11 +2,13 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include "core/brd_edit_state.h"
+#include "core/brd_mru.h"
 #include "core/flo_pool.h"
 #include "platform/tty/tty_clip.h"
 #include "platform/tty/tty_decode.h"
 #include "platform/tty/tty_menu.h"
 #include "platform/tty/tty_paint.h"
+#include "platform/tty/tty_prompt.h"
 #include "platform/tty/tty_session.h"
 #include "platform/tty/tty_term.h"
 #include "platform/tty/tty_theme.h"
@@ -43,6 +45,9 @@ typedef struct BrdTtyApp {
     bool       quit, needs_paint, alt_entered, bracketed, failed;
     TtyMode    mode;
     TtyMenuState menu;
+    TtyMinibuf   mb;
+    TtyConfirmGoal confirm_goal;
+    BrdMru       mru;
     uint64_t   now_us;
     int32_t    caret_row, caret_col;  /* screen cell after the last frame */
     uint8_t   *paste_buf;             /* bracketed-paste accumulation */

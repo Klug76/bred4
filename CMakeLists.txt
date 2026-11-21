@@ -249,6 +249,7 @@ if (NOT WIN32)
   set(BRED4_TTY_APP_SOURCES
       src/platform/tty/tty_app.c
       src/platform/tty/tty_menu.c
+      src/platform/tty/tty_prompt.c
       src/platform/tty/tty_session.c
       src/platform/tty/tty_render.c
       src/platform/tty/tty_keys.c)
@@ -621,6 +622,7 @@ if (NOT WIN32)
   endfunction()
 
   bred4_add_tty_app_test(test_tty_app)
+  bred4_add_tty_app_test(test_tty_prompt)
   bred4_add_tty_app_test(test_tty_scan)
 endif()
 

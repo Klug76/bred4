@@ -2,6 +2,7 @@
 
 #include "core/brd_file.h"
 
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
@@ -153,4 +154,87 @@ bool tty_file_stat_equal(const TtyFileStat *a, const TtyFileStat *b)
 {
     return a->exists == b->exists && a->size == b->size
         && a->mtime_ns == b->mtime_ns;
+}
+
+static int list_cmp(const void *a, const void *b)
+{
+    return strcmp(*(const char *const *)a, *(const char *const *)b);
+}
+
+bool tty_file_list_dir(const char *path, char ***out_names, int *out_count)
+{
+    *out_names = NULL;
+    *out_count = 0;
+    DIR *d = opendir(path);
+    if (!d) return false;
+    char **names = NULL;
+    int count = 0, cap = 0;
+    struct dirent *e;
+    while ((e = readdir(d)) != NULL) {
+        const char *nm = e->d_name;
+        if (nm[0] == '.' && (!nm[1] || (nm[1] == '.' && !nm[2]))) continue;
+        if (count == cap) {
+            int ncap = cap ? cap * 2 : 32;
+            char **grown = (char **)realloc(names, (size_t)ncap * sizeof *grown);
+            if (!grown) break;
+            names = grown;
+            cap = ncap;
+        }
+        char *copy = (char *)malloc(strlen(nm) + 1);
+        if (!copy) break;
+        strcpy(copy, nm);
+        names[count++] = copy;
+    }
+    closedir(d);
+    if (count) qsort(names, (size_t)count, sizeof *names, list_cmp);
+    *out_names = names;
+    *out_count = count;
+    return true;
+}
+
+void tty_file_list_free(char **names, int count)
+{
+    for (int i = 0; i < count; i++) free(names[i]);
+    free(names);
+}
+
+bool tty_file_config_dir(char *out, uint32_t cap)
+{
+    const char *xdg = getenv("XDG_CONFIG_HOME");
+    const char *home = getenv("HOME");
+    int n;
+    if (xdg && xdg[0])
+        n = snprintf(out, cap, "%s/bred4", xdg);
+    else if (home && home[0])
+        n = snprintf(out, cap, "%s/.config/bred4", home);
+    else
+        return false;
+    return n > 0 && (uint32_t)n < cap;
+}
+
+bool tty_file_make_dir(const char *path)
+{
+    if (mkdir(path, 0755) == 0) return true;
+    return errno == EEXIST;
+}
+
+bool tty_file_expand_path(const char *in, char *out, uint32_t cap)
+{
+    if (in[0] != '~') {
+        uint32_t n = (uint32_t)strlen(in);
+        if (n >= cap) return false;
+        memcpy(out, in, n + 1);
+        return true;
+    }
+    if (in[1] && in[1] != '/') return false;   /* the "~user" form stays raw */
+    const char *home = getenv("HOME");
+    if (!home || !home[0]) return false;
+    if (!in[1]) {
+        uint32_t n = (uint32_t)strlen(home);
+        if (n >= cap) return false;
+        memcpy(out, home, n + 1);
+        return true;
+    }
+    int n = snprintf(out, cap, "%s/%s", home, in + 2);
+    return n > 0 && (uint32_t)n < cap;
 }
