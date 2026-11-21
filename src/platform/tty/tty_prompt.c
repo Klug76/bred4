@@ -670,7 +670,8 @@ static void mb_render_panel(BrdTtyApp *a)
     for (int s = 0; s < shown; s++) {
         int i = start + s;
         bool selected = i == mb->name_sel;
-        uint32_t fg = selected ? a->theme.menu_sel_fg : a->theme.menu_fg;
+        uint32_t fg = selected ? a->theme.menu_sel_fg
+                               : BRD_TTY_COLOR_DEFAULT;
         uint8_t flags = (uint8_t)((selected ? BRD_TTY_CF_BOLD : 0)
                                   | BRD_TTY_CF_REVERSE);
         /* left-truncate long paths: the tail is what identifies them */
