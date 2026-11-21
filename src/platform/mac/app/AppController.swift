@@ -1182,15 +1182,17 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         replace.keyEquivalentModifierMask = [.command, .option]
         editMenu.addItem(replace)
         editMenu.addItem(.separator())
-        let f8 = String(UnicodeScalar(NSF8FunctionKey)!)
+        /* Problem navigation is menu-only: hardware F8/F6-class keys are
+         * system actions on macOS (Music, Focus), the events never reach
+         * the app. EditView.handleKey still honors NSF8 for keyboards
+         * that deliver it. */
         editMenu.addItem(NSMenuItem(
-            title: "Next Problem",
-            action: #selector(EditView.nextProblem(_:)), keyEquivalent: f8))
-        let prevProblem = NSMenuItem(
+            title: "Next Problem", action: #selector(EditView.nextProblem(_:)),
+            keyEquivalent: ""))
+        editMenu.addItem(NSMenuItem(
             title: "Previous Problem",
-            action: #selector(EditView.previousProblem(_:)), keyEquivalent: f8)
-        prevProblem.keyEquivalentModifierMask = [.shift]
-        editMenu.addItem(prevProblem)
+            action: #selector(EditView.previousProblem(_:)),
+            keyEquivalent: ""))
         editItem.submenu = editMenu
 
         NSApp.mainMenu = main
