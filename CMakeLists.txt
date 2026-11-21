@@ -248,6 +248,7 @@ if (NOT WIN32)
 
   set(BRED4_TTY_APP_SOURCES
       src/platform/tty/tty_app.c
+      src/platform/tty/tty_menu.c
       src/platform/tty/tty_session.c
       src/platform/tty/tty_render.c
       src/platform/tty/tty_keys.c)

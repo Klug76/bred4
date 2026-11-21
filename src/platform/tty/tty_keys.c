@@ -8,6 +8,7 @@
 #include "core/brd_edit_state.h"
 #include "platform/tty/tty_app.h"
 #include "platform/tty/tty_clip_exec.h"
+#include "platform/tty/tty_menu.h"
 #include "platform/tty/tty_scan.h"
 
 /*
@@ -18,22 +19,6 @@
  * extend modifier. Ctrl-digits are unreachable on legacy xterm, so
  * invisibles also binds Alt+8.
  */
-
-typedef enum {
-    TTY_ACT_NONE = 0,
-    TTY_ACT_MOVE,
-    TTY_ACT_CMD,
-    TTY_ACT_TEXT,
-    TTY_ACT_TAB,
-    TTY_ACT_COPY,
-    TTY_ACT_CUT,
-    TTY_ACT_PASTE,
-    TTY_ACT_PASTE_PLAIN,
-    TTY_ACT_SAVE,
-    TTY_ACT_QUIT,
-    TTY_ACT_WRAP,
-    TTY_ACT_INVIS,
-} TtyAction;
 
 typedef struct {
     BrdTtyKey key;
@@ -105,6 +90,10 @@ static const TtyBind k_binds[] = {
     { 0, '8', BRD_TTY_MOD_CTRL,                TTY_ACT_INVIS, 0 },
     { 0, '8', BRD_TTY_MOD_ALT,                 TTY_ACT_INVIS, 0 },
     { 0, 'z', BRD_TTY_MOD_ALT,                 TTY_ACT_WRAP, 0 },
+    /* menu */
+    { BRD_TTY_KEY_F9,  0, 0, TTY_ACT_MENU, 0 },
+    { BRD_TTY_KEY_F10, 0, 0, TTY_ACT_MENU, 0 },
+    { 0, 'f', BRD_TTY_MOD_ALT,                 TTY_ACT_MENU, 0 },
 };
 
 static const TtyBind *bind_match(BrdTtyKey key, uint32_t cp, uint32_t mods,
@@ -178,7 +167,7 @@ static bool any_selection(const BrdEditState *st)
             || st->view.sel_mode == BRD_SEL_BLOCK);
 }
 
-static void exec_action(BrdTtyApp *a, TtyAction act, int arg, bool extend)
+void tty_keys_exec_action(BrdTtyApp *a, TtyAction act, int arg, bool extend)
 {
     BrdEditState *st = &a->edit;
     switch (act) {
@@ -230,6 +219,12 @@ static void exec_action(BrdTtyApp *a, TtyAction act, int arg, bool extend)
     case TTY_ACT_INVIS:
         st->view.show_invisibles = !st->view.show_invisibles;
         return;
+    case TTY_ACT_MENU:
+        tty_menu_toggle(a);
+        return;
+    case TTY_ACT_ABOUT:
+        snprintf(a->msg, sizeof a->msg, "bred4 terminal line");
+        return;
     case TTY_ACT_NONE:
     default:
         return;
@@ -275,8 +270,10 @@ static void handle_mode(BrdTtyApp *a, const BrdTtyEvent *ev)
         handle_confirm(a, ev);
         return;
     case TTY_MODE_MENU:
+        tty_menu_key(a, ev);
+        return;
     case TTY_MODE_PROMPT:
-        /* each mode gets its real handler with its slice; Esc leaves */
+        /* the minibuffer arrives with its slice; Esc leaves */
         if (ev->kind == BRD_TTY_EV_KEY && ev->key == BRD_TTY_KEY_ESC)
             a->mode = TTY_MODE_NONE;
         return;
@@ -309,7 +306,7 @@ static void event_text(BrdTtyApp *a, const BrdTtyEvent *ev)
         extend = hit != NULL;
     }
     if (hit) {
-        exec_action(a, hit->act, hit->arg, extend);
+        tty_keys_exec_action(a, hit->act, hit->arg, extend);
         return;
     }
     if (mods & (BRD_TTY_MOD_CTRL | BRD_TTY_MOD_ALT | BRD_TTY_MOD_META))
@@ -343,7 +340,7 @@ static void event_key(BrdTtyApp *a, const BrdTtyEvent *ev)
         hit = bind_match(ev->key, 0, ev->mods, true);
         extend = hit != NULL;
     }
-    if (hit) exec_action(a, hit->act, hit->arg, extend);
+    if (hit) tty_keys_exec_action(a, hit->act, hit->arg, extend);
 }
 
 static void paste_chunk(BrdTtyApp *a, const uint8_t *bytes, uint32_t len)

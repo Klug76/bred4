@@ -5,6 +5,7 @@
 #include "core/flo_pool.h"
 #include "platform/tty/tty_clip.h"
 #include "platform/tty/tty_decode.h"
+#include "platform/tty/tty_menu.h"
 #include "platform/tty/tty_paint.h"
 #include "platform/tty/tty_session.h"
 #include "platform/tty/tty_term.h"
@@ -25,6 +26,9 @@ typedef enum {
     TTY_MODE_PROMPT     /* minibuffer input (T4.3) */
 } TtyMode;
 
+/* Rows reserved above the text area: the menu bar. */
+#define TTY_MENU_BAR_ROWS 1
+
 typedef struct BrdTtyApp {
     FloPool         *pool;
     BrdTtyOps        ops;           /* copied in; ud stays the seam's own */
@@ -38,6 +42,7 @@ typedef struct BrdTtyApp {
     BrdEditViewport  vp;            /* text area (statusline excluded) */
     bool       quit, needs_paint, alt_entered, bracketed, failed;
     TtyMode    mode;
+    TtyMenuState menu;
     uint64_t   now_us;
     int32_t    caret_row, caret_col;  /* screen cell after the last frame */
     uint8_t   *paste_buf;             /* bracketed-paste accumulation */

@@ -347,7 +347,7 @@ static void caret_screen(BrdTtyApp *a, int32_t *out_row, int32_t *out_col)
     if (sr >= a->vp.rows) sr = a->vp.rows - 1;
     if (sc < 0) sc = 0;
     if (sc >= a->cur.cols) sc = a->cur.cols - 1;
-    *out_row = sr;
+    *out_row = sr + TTY_MENU_BAR_ROWS;
     *out_col = sc;
 }
 
@@ -473,6 +473,12 @@ int32_t tty_render_text_out(struct BrdTtyApp *a, int32_t row, int32_t col,
     return n;
 }
 
+void tty_render_put_cp(struct BrdTtyApp *a, int32_t row, int32_t col,
+                       uint32_t cp, uint32_t fg, uint8_t flags)
+{
+    cell_put(a, row, col, cp, fg, flags, 1, NULL, 0);
+}
+
 /* ── frame + emit ───────────────────────────────────────────────────── */
 
 void tty_render_paint(BrdTtyApp *a)
@@ -481,8 +487,10 @@ void tty_render_paint(BrdTtyApp *a)
 
     tty_out_clear(&a->out);
     for (int32_t r = 0; r < a->vp.rows; r++)
-        fill_row(a, r, (int64_t)a->edit.view.v_scroll + r);
+        fill_row(a, r + TTY_MENU_BAR_ROWS,
+                 (int64_t)a->edit.view.v_scroll + r);
     if (a->cur.rows > 1) render_status(a);
+    tty_menu_render(a);
 
     tty_paint_diff(&a->cur, &a->prev, &a->paint, &a->out);
     if (a->out.len
