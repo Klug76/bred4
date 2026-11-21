@@ -320,7 +320,8 @@ UTEST(TtyPaint, SeqBytesEmittedVerbatim)
     BrdTtyOut out;
     tty_out_init(&out);
     tty_paint_diff(&cur, &prev, &st, &out);
-    const char *want = "\x1b[2J\x1b[1;1H\x1b[0;39;49m" "e\xcc\x81";
+    const char *want = "\x1b[2J\x1b[1;1H\x1b[0;39;49m" "e\xcc\x81"
+                       "\x1b[1;2H\x1b[K";   /* blank tail: overflow erase */
     ASSERT_EQ((size_t)strlen(want), out.len);
     ASSERT_EQ(0, memcmp(out.p, want, out.len));
     tty_out_close(&out);
@@ -336,7 +337,7 @@ UTEST(TtyPaint, SeqBytesEmittedVerbatim)
     tty_out_init(&out);
     tty_paint_diff(&cur, &prev, &st, &out);
     /* incremental: CUP + the verbatim bytes; SGR is unchanged */
-    const char *want2 = "\x1b[1;1H" "e\xcc\x81";
+    const char *want2 = "\x1b[1;1H" "e\xcc\x81" "\x1b[1;2H\x1b[K";
     ASSERT_EQ((size_t)strlen(want2), out.len);
     ASSERT_EQ(0, memcmp(out.p, want2, out.len));
     tty_out_close(&out);
@@ -412,6 +413,124 @@ UTEST(TtyPaint, NarrowNonAsciiReanchored)
                        "\x1b[1;2Hx"
                        "\xe2\x80\x8d"          /* tracked col 2 */
                        "\x1b[1;4Hy";
+    ASSERT_EQ((size_t)strlen(want), out.len);
+    ASSERT_EQ(0, memcmp(out.p, want, out.len));
+    tty_out_close(&out);
+
+    tty_screen_close(&cur);
+    tty_screen_close(&prev);
+}
+
+UTEST(TtyPaint, SeqStrayTailErased)
+{
+    /* a seq chunk the terminal may lay out wider than the model cells
+     * (Terminal.app draws ZWJ chains component by component): with a
+     * blank grid tail the overflow zone is erased (CUP + EL) */
+    BrdTtyScreen cur, prev;
+    tty_screen_init(&cur);
+    tty_screen_init(&prev);
+    ASSERT_TRUE(tty_screen_resize(&cur, 1, 8));
+    const uint8_t chain[] = "\xf0\x9f\x91\xa9\xe2\x80\x8d"
+                            "\xf0\x9f\x92\xbb";   /* 👩🏻‍💻-shaped chunk */
+    BrdTtyCell *c = tty_screen_at(&cur, 0, 0);
+    ASSERT_TRUE(c != NULL);
+    c->cp = 0x1F469;
+    c->width = 2;
+    c->seq = chain;
+    c->seq_len = 11;
+    c->seq_hash = 0x4444;
+    put_cont(&cur, 0, 1);
+    put(&cur, 0, 2, ' ', 1, BRD_TTY_COLOR_DEFAULT,
+        BRD_TTY_COLOR_DEFAULT, 0);          /* erasing filler */
+    put(&cur, 0, 3, ' ', 1, BRD_TTY_COLOR_DEFAULT,
+        BRD_TTY_COLOR_DEFAULT, 0);          /* erasing filler */
+
+    BrdTtyPaintState st;
+    tty_paint_state_init(&st);
+    BrdTtyOut out;
+    tty_out_init(&out);
+    tty_paint_diff(&cur, &prev, &st, &out);
+    const char *want = "\x1b[2J"
+                       "\x1b[1;1H\x1b[0;39;49m"
+                       "\xf0\x9f\x91\xa9\xe2\x80\x8d\xf0\x9f\x92\xbb"
+                       "\x1b[1;3H\x1b[K"    /* overflow erase ... */
+                       "\x1b[1;3H "         /* ... then the fillers */
+                       " ";
+    ASSERT_EQ((size_t)strlen(want), out.len);
+    ASSERT_EQ(0, memcmp(out.p, want, out.len));
+    tty_out_close(&out);
+
+    tty_screen_close(&cur);
+    tty_screen_close(&prev);
+}
+
+UTEST(TtyPaint, SeqStrayTailKeptWhenContent)
+{
+    /* live content after the chunk: no erase, the next cell keeps its
+     * own explicit CUP */
+    BrdTtyScreen cur, prev;
+    tty_screen_init(&cur);
+    tty_screen_init(&prev);
+    ASSERT_TRUE(tty_screen_resize(&cur, 1, 8));
+    const uint8_t chain[] = "\xf0\x9f\x91\xa9\xe2\x80\x8d"
+                            "\xf0\x9f\x92\xbb";
+    BrdTtyCell *c = tty_screen_at(&cur, 0, 0);
+    ASSERT_TRUE(c != NULL);
+    c->cp = 0x1F469;
+    c->width = 2;
+    c->seq = chain;
+    c->seq_len = 11;
+    c->seq_hash = 0x4444;
+    put_cont(&cur, 0, 1);
+    put(&cur, 0, 2, 'x', 1, BRD_TTY_COLOR_DEFAULT,
+        BRD_TTY_COLOR_DEFAULT, 0);
+
+    BrdTtyPaintState st;
+    tty_paint_state_init(&st);
+    BrdTtyOut out;
+    tty_out_init(&out);
+    tty_paint_diff(&cur, &prev, &st, &out);
+    const char *want = "\x1b[2J"
+                       "\x1b[1;1H\x1b[0;39;49m"
+                       "\xf0\x9f\x91\xa9\xe2\x80\x8d\xf0\x9f\x92\xbb"
+                       "\x1b[1;3Hx";
+    ASSERT_EQ((size_t)strlen(want), out.len);
+    ASSERT_EQ(0, memcmp(out.p, want, out.len));
+    tty_out_close(&out);
+
+    tty_screen_close(&cur);
+    tty_screen_close(&prev);
+}
+
+UTEST(TtyPaint, SeqStrayTailErasesWithAttrReset)
+{
+    /* the chunk carries REVERSE (selection): the erase must follow an
+     * SGR reset or it paints an inverted band */
+    BrdTtyScreen cur, prev;
+    tty_screen_init(&cur);
+    tty_screen_init(&prev);
+    ASSERT_TRUE(tty_screen_resize(&cur, 1, 8));
+    const uint8_t chain[] = "\xf0\x9f\x91\xa9\xe2\x80\x8d"
+                            "\xf0\x9f\x92\xbb";
+    BrdTtyCell *c = tty_screen_at(&cur, 0, 0);
+    ASSERT_TRUE(c != NULL);
+    c->cp = 0x1F469;
+    c->width = 2;
+    c->seq = chain;
+    c->seq_len = 11;
+    c->seq_hash = 0x4444;
+    c->flags = BRD_TTY_CF_REVERSE;
+    put_cont(&cur, 0, 1);
+
+    BrdTtyPaintState st;
+    tty_paint_state_init(&st);
+    BrdTtyOut out;
+    tty_out_init(&out);
+    tty_paint_diff(&cur, &prev, &st, &out);
+    const char *want = "\x1b[2J"
+                       "\x1b[1;1H\x1b[0;7;39;49m"
+                       "\xf0\x9f\x91\xa9\xe2\x80\x8d\xf0\x9f\x92\xbb"
+                       "\x1b[0m\x1b[1;3H\x1b[K";
     ASSERT_EQ((size_t)strlen(want), out.len);
     ASSERT_EQ(0, memcmp(out.p, want, out.len));
     tty_out_close(&out);

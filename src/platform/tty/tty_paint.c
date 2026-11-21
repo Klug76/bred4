@@ -259,6 +259,38 @@ static void paint_run(PaintCtx *ps, const BrdTtyScreen *cur,
             ps->st->ccol = c + 1;
             ps->st->have_pos = true;
         }
+        /* a multi-byte chunk can also be laid out wider than the model's
+         * own cells (Terminal.app draws ZWJ chains component by
+         * component): erase the blank-rendering run that follows —
+         * erasing-model fillers and empty cells — so the overflow
+         * leaves no stray glyphs right of the caret */
+        if (cell->seq_len) {
+            int32_t ce = c + cell->width;
+            int32_t t = ce;
+            while (t < cur->cols) {
+                const BrdTtyCell *e = &cur->cells[(size_t)row
+                                                  * (size_t)cur->cols
+                                                  + (size_t)t];
+                if (e->width != 1 || (e->cp != 0 && e->cp != 0x20)
+                    || e->flags != 0 || e->bg != BRD_TTY_COLOR_DEFAULT)
+                    break;
+                t++;
+            }
+            if (t > ce) {
+                if (ps->st->bg != BRD_TTY_COLOR_DEFAULT
+                    || ps->st->flags != 0) {
+                    out_str(ps->out_buf, "\x1b[0m");
+                    ps->st->fg = BRD_TTY_COLOR_DEFAULT;
+                    ps->st->bg = BRD_TTY_COLOR_DEFAULT;
+                    ps->st->flags = 0;
+                    ps->st->have_attr = true;
+                }
+                paint_goto(ps, row, ce);
+                out_str(ps->out_buf, "\x1b[K");
+                ps->st->ccol = cur->cols;
+                ps->st->have_pos = true;
+            }
+        }
     }
 }
 
