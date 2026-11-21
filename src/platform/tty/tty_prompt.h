@@ -18,7 +18,8 @@ typedef enum {
     TTY_MB_OPEN,
     TTY_MB_SAVE_AS,
     TTY_MB_GOTO,
-    TTY_MB_FIND
+    TTY_MB_FIND,
+    TTY_MB_REPLACE
 } TtyMinibufKind;
 
 /* What the dirty-confirm dialog continues with after y/n. */
@@ -31,6 +32,9 @@ typedef struct {
     uint32_t cur;    /* byte cursor */
     char   **names;  /* cycle candidates (full buffer replacements) */
     int      name_count, name_sel;
+    bool     phase2;   /* REPLACE: the query is set, the field is "with" */
+    char     rbuf[4096];
+    uint32_t rlen, rcur;
 } TtyMinibuf;
 
 /* The pure completion piece: the common prefix of the candidates

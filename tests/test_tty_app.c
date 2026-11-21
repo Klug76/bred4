@@ -848,7 +848,8 @@ UTEST(TtyApp, MenuUndecodableNavWorks)
     app_feed(&a, "\x1b[20~");   /* F9 → File */
     app_feed(&a, "\x1b[C");     /* Edit */
     app_feed(&a, "\x1b[C");     /* Search */
-    app_feed(&a, "\x1b[B");     /* Down over the grey items → Go to Line */
+    app_feed(&a, "\x1b[B");     /* Down → Replace */
+    app_feed(&a, "\x1b[B");     /* → Go to Line (grey Find Next skipped) */
     app_feed(&a, "\x1b[B");     /* → Next Undecodable Byte */
     app_feed(&a, "\r");
     app_step(&a);
@@ -1222,7 +1223,8 @@ UTEST(TtyApp, GotoLinePrompt)
     app_feed(&a, "\x1b[20~");   /* F9 */
     app_feed(&a, "\x1b[C");     /* Edit */
     app_feed(&a, "\x1b[C");     /* Search */
-    app_feed(&a, "\x1b[B");     /* Down: first enabled = Go to Line */
+    app_feed(&a, "\x1b[B");     /* Down → Replace */
+    app_feed(&a, "\x1b[B");     /* → Go to Line */
     app_feed(&a, "\r");
     app_step(&a);
     ASSERT_EQ(TTY_MODE_PROMPT, a.mode);
@@ -1419,6 +1421,125 @@ UTEST(TtyApp, FindNextWithoutPattern)
     app_step(&a);
     ASSERT_EQ(TTY_MODE_NONE, a.mode);
     ASSERT_TRUE(strstr(a.msg, "no search pattern") != NULL);
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, ReplaceOneByOne)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    td_write(&td, "doc.txt", "foo bar foo\n");
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "doc.txt", (char[300]){0},
+                                         300)));
+    app_step(&a);
+
+    app_feed(&a, "\x12");        /* Ctrl+R */
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_PROMPT, a.mode);
+    ASSERT_TRUE(cell_is(&a, TTY_ROWS - 1, 0, 'R'));   /* "Replace: " */
+
+    app_feed(&a, "foo");
+    app_feed(&a, "\r");          /* the first match selected, phase 2 */
+    app_step(&a);
+    ASSERT_TRUE(a.mb.phase2);
+    ASSERT_TRUE(a.edit.view.has_selection);
+    ASSERT_EQ(0, a.edit.view.sel_col0);
+
+    app_feed(&a, "qux");
+    app_feed(&a, "\r");          /* replace + jump to the second match */
+    app_step(&a);
+    ASSERT_TRUE(a.edit.view.has_selection);
+    ASSERT_EQ(8, a.edit.view.sel_col0);
+    ASSERT_EQ(11, a.edit.view.caret_col);
+
+    app_feed(&a, "\r");          /* replace it again: no more matches */
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_NONE, a.mode);
+    BrdLineBytes lb = brd_doc_line_bytes(a.sess.doc, 0);
+    ASSERT_EQ(11u, (size_t)lb.len);
+    ASSERT_TRUE(memcmp(lb.ptr, "qux bar qux", 11) == 0);
+
+    app_feed(&a, "\x1a");        /* one undo restores only the last span */
+    app_step(&a);
+    lb = brd_doc_line_bytes(a.sess.doc, 0);
+    ASSERT_TRUE(memcmp(lb.ptr, "qux bar foo", 11) == 0);
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, ReplaceAllAltA)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    td_write(&td, "doc.txt", "foo foo\n");
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "doc.txt", (char[300]){0},
+                                         300)));
+    app_step(&a);
+
+    app_feed(&a, "\x12");
+    app_step(&a);
+    app_feed(&a, "foo");
+    app_feed(&a, "\r");
+    app_step(&a);
+    app_feed(&a, "x");
+    app_feed(&a, "\x1b" "a");    /* Alt+A: replace all in one op */
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_NONE, a.mode);
+    BrdLineBytes lb = brd_doc_line_bytes(a.sess.doc, 0);
+    ASSERT_EQ(3u, (size_t)lb.len);
+    ASSERT_TRUE(memcmp(lb.ptr, "x x", 3) == 0);
+    ASSERT_TRUE(strstr(a.msg, "replaced 2") != NULL);
+
+    app_feed(&a, "\x1a");        /* one undo restores both spans */
+    app_step(&a);
+    lb = brd_doc_line_bytes(a.sess.doc, 0);
+    ASSERT_EQ(7u, (size_t)lb.len);
+    ASSERT_TRUE(memcmp(lb.ptr, "foo foo", 7) == 0);
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, ReplaceNotFoundAndMenu)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    td_write(&td, "doc.txt", "foo\n");
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "doc.txt", (char[300]){0},
+                                         300)));
+    app_step(&a);
+
+    app_feed(&a, "\x12");
+    app_step(&a);
+    app_feed(&a, "zzz");
+    app_feed(&a, "\r");
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_NONE, a.mode);
+    ASSERT_TRUE(strstr(a.msg, "not found") != NULL);
+
+    app_feed(&a, "\x1b[20~");    /* F9 → the Search section → Replace */
+    app_feed(&a, "\x1b[C");
+    app_feed(&a, "\x1b[C");
+    app_feed(&a, "\x1b[B");
+    app_feed(&a, "\r");
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_PROMPT, a.mode);
+    ASSERT_EQ(TTY_MB_REPLACE, a.mb.kind);
 
     tty_app_close(&a);
 }

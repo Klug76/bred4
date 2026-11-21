@@ -101,6 +101,7 @@ static const TtyBind k_binds[] = {
     { 0, 'f', BRD_TTY_MOD_CTRL,                TTY_ACT_FIND, 0 },
     { BRD_TTY_KEY_F3, 0, 0,                    TTY_ACT_FIND_NEXT, 0 },
     { BRD_TTY_KEY_F3, 0, BRD_TTY_MOD_SHIFT,    TTY_ACT_FIND_PREV, 0 },
+    { 0, 'r', BRD_TTY_MOD_CTRL,                TTY_ACT_REPLACE, 0 },
 };
 
 static const TtyBind *bind_match(BrdTtyKey key, uint32_t cp, uint32_t mods,
@@ -254,6 +255,9 @@ void tty_keys_exec_action(BrdTtyApp *a, TtyAction act, int arg, bool extend)
         return;
     case TTY_ACT_FIND_PREV:
         tty_minibuf_find_again(a, true);
+        return;
+    case TTY_ACT_REPLACE:
+        tty_minibuf_begin(a, TTY_MB_REPLACE, "");
         return;
     case TTY_ACT_NONE:
     default:

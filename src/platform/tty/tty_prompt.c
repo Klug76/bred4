@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "core/brd_grid.h"
+#include "core/brd_sesc.h"
 #include "core/brd_search.h"
 
 #include "platform/tty/tty_app.h"
@@ -24,12 +25,14 @@
 
 #define TTY_MB_PANEL_ROWS 8
 
-static const char *kind_label(TtyMinibufKind kind)
+static const char *kind_label(BrdTtyApp *a)
 {
-    switch (kind) {
+    switch (a->mb.kind) {
     case TTY_MB_OPEN:    return "Open: ";
     case TTY_MB_SAVE_AS: return "Save As: ";
     case TTY_MB_GOTO:    return "Go to line: ";
+    case TTY_MB_FIND:    return "Find: ";
+    case TTY_MB_REPLACE: return a->mb.phase2 ? "Replace with: " : "Replace: ";
     default:             return "";
     }
 }
@@ -103,51 +106,70 @@ void tty_minibuf_open_flow(BrdTtyApp *a)
 
 /* ── editing ────────────────────────────────────────────────────────── */
 
+/* The field the caret edits: the query, or the replacement in phase 2. */
+static void mb_active(BrdTtyApp *a, char **buf, uint32_t **len, uint32_t **cur)
+{
+    if (a->mb.phase2) {
+        *buf = a->mb.rbuf;
+        *len = &a->mb.rlen;
+        *cur = &a->mb.rcur;
+        return;
+    }
+    *buf = a->mb.buf;
+    *len = &a->mb.len;
+    *cur = &a->mb.cur;
+}
+
 static void mb_insert(BrdTtyApp *a, const uint8_t *bytes, uint32_t len)
 {
-    TtyMinibuf *mb = &a->mb;
-    uint32_t room = (uint32_t)sizeof mb->buf - 1 - mb->len;
+    char *buf;
+    uint32_t *plen, *pcur;
+    mb_active(a, &buf, &plen, &pcur);
+    uint32_t room = (uint32_t)sizeof a->mb.buf - 1 - *plen;
     if (len > room) len = room;
     if (!len) return;
-    memmove(mb->buf + mb->cur + len, mb->buf + mb->cur, mb->len - mb->cur + 1);
-    memcpy(mb->buf + mb->cur, bytes, len);
-    mb->cur += len;
-    mb->len += len;
-    mb_clear_candidates(mb);
+    memmove(buf + *pcur + len, buf + *pcur, *plen - *pcur + 1);
+    memcpy(buf + *pcur, bytes, len);
+    *pcur += len;
+    *plen += len;
+    mb_clear_candidates(&a->mb);
 }
 
 static void mb_delete(BrdTtyApp *a, bool fwd)
 {
-    TtyMinibuf *mb = &a->mb;
+    char *buf;
+    uint32_t *plen, *pcur;
+    mb_active(a, &buf, &plen, &pcur);
     if (!fwd) {
-        if (!mb->cur) return;
-        uint32_t start = mb->cur - 1;
-        while (start > 0 && (mb->buf[start] & 0xC0) == 0x80) start--;
-        memmove(mb->buf + start, mb->buf + mb->cur, mb->len - mb->cur + 1);
-        mb->len -= mb->cur - start;
-        mb->cur = start;
+        if (!*pcur) return;
+        uint32_t start = *pcur - 1;
+        while (start > 0 && (buf[start] & 0xC0) == 0x80) start--;
+        memmove(buf + start, buf + *pcur, *plen - *pcur + 1);
+        *plen -= *pcur - start;
+        *pcur = start;
     } else {
-        if (mb->cur >= mb->len) return;
-        uint32_t end = mb->cur + 1;
-        while (end < mb->len && (mb->buf[end] & 0xC0) == 0x80) end++;
-        memmove(mb->buf + mb->cur, mb->buf + end, mb->len - end + 1);
-        mb->len -= end - mb->cur;
+        if (*pcur >= *plen) return;
+        uint32_t end = *pcur + 1;
+        while (end < *plen && (buf[end] & 0xC0) == 0x80) end++;
+        memmove(buf + *pcur, buf + end, *plen - end + 1);
+        *plen -= end - *pcur;
     }
-    mb_clear_candidates(mb);
+    mb_clear_candidates(&a->mb);
 }
 
 static void mb_move(BrdTtyApp *a, bool fwd)
 {
-    TtyMinibuf *mb = &a->mb;
+    char *buf;
+    uint32_t *plen, *pcur;
+    mb_active(a, &buf, &plen, &pcur);
     if (!fwd) {
-        if (!mb->cur) return;
-        mb->cur--;
-        while (mb->cur > 0 && (mb->buf[mb->cur] & 0xC0) == 0x80) mb->cur--;
+        if (!*pcur) return;
+        (*pcur)--;
+        while (*pcur > 0 && (buf[*pcur] & 0xC0) == 0x80) (*pcur)--;
     } else {
-        if (mb->cur >= mb->len) return;
-        mb->cur++;
-        while (mb->cur < mb->len && (mb->buf[mb->cur] & 0xC0) == 0x80)
-            mb->cur++;
+        if (*pcur >= *plen) return;
+        (*pcur)++;
+        while (*pcur < *plen && (buf[*pcur] & 0xC0) == 0x80) (*pcur)++;
     }
 }
 
@@ -281,6 +303,7 @@ static void mb_load_candidates(BrdTtyApp *a)
 
 static void mb_completion(BrdTtyApp *a)
 {
+    if (a->mb.phase2) return;   /* completion applies to the query only */
     TtyMinibuf *mb = &a->mb;
     if (mb->names) {
         mb->name_sel = (mb->name_sel + 1) % mb->name_count;
@@ -292,21 +315,26 @@ static void mb_completion(BrdTtyApp *a)
 
 /* ── find (F3 / the FIND prompt) ────────────────────────────────────── */
 
-static void find_push_history(BrdTtyApp *a, const char *text, uint32_t len)
+static void hist_push(BrdHistEntry *list, int *count, const char *text,
+                      uint32_t len)
 {
-    BrdFindPrefs *p = &a->prefs;
     if (len >= BRD_HIST_TEXT_MAX) len = BRD_HIST_TEXT_MAX - 1;
-    if (p->find_count && p->find[0].len == len
-        && memcmp(p->find[0].text, text, len) == 0)
+    if (*count && list[0].len == len
+        && memcmp(list[0].text, text, len) == 0)
         return;
     BrdHistEntry e;
     memset(&e, 0, sizeof e);
     e.len = (uint16_t)len;
     memcpy(e.text, text, len);
-    int n = p->find_count < BRD_HIST_CAP ? p->find_count + 1 : BRD_HIST_CAP;
-    memmove(&p->find[1], &p->find[0], (size_t)(n - 1) * sizeof e);
-    p->find[0] = e;
-    p->find_count = n;
+    int n = *count < BRD_HIST_CAP ? *count + 1 : BRD_HIST_CAP;
+    memmove(&list[1], &list[0], (size_t)(n - 1) * sizeof e);
+    list[0] = e;
+    *count = n;
+}
+
+static void find_push_history(BrdTtyApp *a, const char *text, uint32_t len)
+{
+    hist_push(a->prefs.find, &a->prefs.find_count, text, len);
 }
 
 void tty_minibuf_find_again(BrdTtyApp *a, bool backward)
@@ -360,6 +388,67 @@ void tty_minibuf_find_again(BrdTtyApp *a, bool backward)
              stats.total);
 }
 
+/* ── replace (the REPLACE prompt) ───────────────────────────────────── */
+
+/* One history-op span swap; the post-edit plumbing mirrors the win
+ * replace-all flow (selection clear, wrap re-derive, caret remap). */
+static bool mb_replace_spans(BrdTtyApp *a, const BrdFindMatch *spans,
+                             int32_t count)
+{
+    uint8_t *rp = NULL;
+    size_t rlen_sz = 0;
+    if (a->mb.rlen > 0) {
+        rp = brd_sesc_sanitize_external((const uint8_t *)a->mb.rbuf,
+                                        a->mb.rlen, &rlen_sz);
+        if (!rp) return false;
+    }
+    BrdDoc *doc = a->sess.doc;
+    BrdEditInfo ei;
+    bool done = brd_doc_replace_matches(doc, spans, count, rp,
+                                        (uint32_t)rlen_sz,
+                                        a->edit.view.caret_row,
+                                        a->edit.view.caret_col, &ei);
+    free(rp);
+    if (!done) return false;
+    brd_view_clear_selection(&a->edit.view);
+    if (a->edit.view.wrap)   /* same line count: re-derive the rows */
+        brd_edit_set_wrap(&a->edit, true, &a->vp);
+    int cr = a->edit.view.caret_row, cc = a->edit.view.caret_col;
+    brd_view_apply_edit_point(&a->edit.view, &ei, &cr, &cc);
+    brd_edit_set_caret(&a->edit, cr, cc, true);
+    brd_edit_finish_caret(&a->edit, &a->vp, a->now_us);
+    a->needs_paint = true;
+    return true;
+}
+
+static void mb_replace_all(BrdTtyApp *a)
+{
+    if (!a->find_len) return;
+    BrdFindQuery q;
+    q.flags = a->prefs.flags
+              & (uint32_t)(BRD_FIND_MATCH_CASE | BRD_FIND_WHOLE_WORD);
+    q.bytes = (const uint8_t *)a->find_query;
+    q.len   = a->find_len;
+    BrdFindMatch *all = NULL;
+    int32_t count = 0;
+    bool ok = brd_find_collect(a->sess.doc, &q, &all, &count);
+    if (!ok || count <= 0) {
+        free(all);
+        snprintf(a->msg, sizeof a->msg, "not found: %.*s",
+                 (int)a->find_len, a->find_query);
+        tty_minibuf_close(a);
+        return;
+    }
+    if (mb_replace_spans(a, all, count)) {
+        if (a->mb.rlen)
+            hist_push(a->prefs.replace, &a->prefs.replace_count,
+                      a->mb.rbuf, a->mb.rlen);
+        snprintf(a->msg, sizeof a->msg, "replaced %d", (int)count);
+    }
+    free(all);
+    tty_minibuf_close(a);
+}
+
 /* ── execution ──────────────────────────────────────────────────────── */
 
 static void mb_expand(BrdTtyApp *a, char *out, uint32_t cap)
@@ -396,6 +485,42 @@ static void mb_execute(BrdTtyApp *a)
         tty_minibuf_find_again(a, false);
         tty_minibuf_close(a);
         return;
+    case TTY_MB_REPLACE:
+        if (!mb->phase2) {
+            if (!mb->len) return;   /* an empty query keeps the prompt */
+            find_push_history(a, mb->buf, mb->len);
+            memcpy(a->find_query, mb->buf, mb->len);
+            a->find_len = mb->len;
+            a->find_has = true;
+            tty_minibuf_find_again(a, false);
+            if (!a->edit.view.has_selection) {
+                tty_minibuf_close(a);   /* not found: the message stays */
+                return;
+            }
+            mb->phase2 = true;
+            mb->rlen = 0;
+            mb->rcur = 0;
+            a->needs_paint = true;
+            return;
+        }
+        if (!a->edit.view.has_selection
+            || a->edit.view.caret_row != a->edit.view.sel_row0) {
+            tty_minibuf_find_again(a, false);
+            return;
+        }
+        BrdFindMatch one;
+        one.row = a->edit.view.sel_row0;
+        one.col = (uint32_t)a->edit.view.sel_col0;
+        one.len = (uint32_t)(a->edit.view.caret_col
+                             - a->edit.view.sel_col0);
+        if (!mb_replace_spans(a, &one, 1)) return;
+        if (mb->rlen)
+            hist_push(a->prefs.replace, &a->prefs.replace_count,
+                      mb->rbuf, mb->rlen);
+        tty_minibuf_find_again(a, false);   /* the next occurrence */
+        if (!a->edit.view.has_selection)
+            tty_minibuf_close(a);           /* exhausted: the msg stays */
+        return;
     case TTY_MB_GOTO: {
         uint32_t i = 0;
         while (i < mb->len && (mb->buf[i] == ' ' || mb->buf[i] == '\t')) i++;
@@ -426,25 +551,29 @@ static void mb_execute(BrdTtyApp *a)
 static void mb_history(BrdTtyApp *a, int dir)
 {
     TtyMinibuf *mb = &a->mb;
-    if (mb->kind != TTY_MB_FIND) return;
-    int count = a->prefs.find_count;
+    if (mb->kind != TTY_MB_FIND && mb->kind != TTY_MB_REPLACE) return;
+    const BrdHistEntry *list = mb->phase2 ? a->prefs.replace
+                                          : a->prefs.find;
+    int count = mb->phase2 ? a->prefs.replace_count : a->prefs.find_count;
     if (!count) return;
     int idx = dir > 0 ? (mb->name_sel >= count - 1 ? count - 1
                                                    : mb->name_sel + 1)
                       : (mb->name_sel <= 0 ? -1 : mb->name_sel - 1);
     mb_clear_candidates(mb);   /* zeroes name_sel: keep the index aside */
     mb->name_sel = idx;
+    char *buf;
+    uint32_t *plen, *pcur;
+    mb_active(a, &buf, &plen, &pcur);
     if (idx < 0) {
-        mb->buf[0] = 0;
-        mb->len = 0;
-        mb->cur = 0;
+        buf[0] = 0;
+        *plen = 0;
+        *pcur = 0;
         return;
     }
-    const BrdHistEntry *e = &a->prefs.find[idx];
-    memcpy(mb->buf, e->text, e->len);
-    mb->buf[e->len] = 0;
-    mb->len = e->len;
-    mb->cur = mb->len;
+    memcpy(buf, list[idx].text, list[idx].len);
+    buf[list[idx].len] = 0;
+    *plen = list[idx].len;
+    *pcur = list[idx].len;
 }
 
 static void mb_toggle_flag(BrdTtyApp *a, uint32_t bit, const char *name)
@@ -463,8 +592,9 @@ void tty_minibuf_key(BrdTtyApp *a, const BrdTtyEvent *ev)
         case BRD_TTY_KEY_ENTER:     mb_execute(a); return;
         case BRD_TTY_KEY_LEFT:      mb_move(a, false); return;
         case BRD_TTY_KEY_RIGHT:     mb_move(a, true); return;
-        case BRD_TTY_KEY_HOME:      a->mb.cur = 0; return;
-        case BRD_TTY_KEY_END:       a->mb.cur = a->mb.len; return;
+        case BRD_TTY_KEY_HOME:      a->mb.cur = 0; a->mb.rcur = 0; return;
+        case BRD_TTY_KEY_END:       a->mb.cur = a->mb.len;
+                                    a->mb.rcur = a->mb.rlen; return;
         case BRD_TTY_KEY_BACKSPACE: mb_delete(a, false); return;
         case BRD_TTY_KEY_DELETE:    mb_delete(a, true); return;
         case BRD_TTY_KEY_TAB:       mb_completion(a); return;
@@ -478,10 +608,14 @@ void tty_minibuf_key(BrdTtyApp *a, const BrdTtyEvent *ev)
         uint8_t ch = ev->utf8_len ? ev->utf8[0]
                                   : (ev->len ? ev->bytes[0] : 0);
         if (ch >= 'A' && ch <= 'Z') ch = (uint8_t)(ch + 0x20);
-        if (a->mb.kind == TTY_MB_FIND && ch == 'c')
+        bool search_prompt = a->mb.kind == TTY_MB_FIND
+                          || a->mb.kind == TTY_MB_REPLACE;
+        if (search_prompt && ch == 'c')
             mb_toggle_flag(a, BRD_FIND_MATCH_CASE, "match case");
-        if (a->mb.kind == TTY_MB_FIND && ch == 'w')
+        if (search_prompt && ch == 'w')
             mb_toggle_flag(a, BRD_FIND_WHOLE_WORD, "whole word");
+        if (ch == 'a' && a->mb.kind == TTY_MB_REPLACE && a->mb.phase2)
+            mb_replace_all(a);
         return;
     }
     if (ev->mods) return;
@@ -494,7 +628,8 @@ void tty_minibuf_key(BrdTtyApp *a, const BrdTtyEvent *ev)
 
 int tty_minibuf_caret_col(BrdTtyApp *a)
 {
-    return (int)(strlen(kind_label(a->mb.kind)) + a->mb.cur);
+    uint32_t cur = a->mb.phase2 ? a->mb.rcur : a->mb.cur;
+    return (int)(strlen(kind_label(a)) + cur);
 }
 
 static void mb_render_panel(BrdTtyApp *a)
@@ -540,17 +675,19 @@ void tty_minibuf_render(BrdTtyApp *a)
     mb_render_panel(a);
     tty_render_fill_rect(a, row, 0, 1, cols, BRD_TTY_COLOR_DEFAULT,
                          BRD_TTY_CF_REVERSE);
-    const char *label = kind_label(a->mb.kind);
+    const char *label = kind_label(a);
     tty_render_text_out(a, row, 0, label, BRD_TTY_COLOR_DEFAULT,
                         BRD_TTY_CF_REVERSE);
     int32_t x = (int32_t)strlen(label);
-    const TtyMinibuf *mb = &a->mb;
-    for (uint32_t i = 0; i < mb->len && x < cols; i++, x++) {
-        uint8_t ch = (uint8_t)mb->buf[i];
+    const char *src = a->mb.phase2 ? a->mb.rbuf : a->mb.buf;
+    uint32_t slen = a->mb.phase2 ? a->mb.rlen : a->mb.len;
+    for (uint32_t i = 0; i < slen && x < cols; i++, x++) {
+        uint8_t ch = (uint8_t)src[i];
         tty_render_put_cp(a, row, x, ch < 0x80u ? ch : '?',
                           BRD_TTY_COLOR_DEFAULT, BRD_TTY_CF_REVERSE);
     }
-    if (mb->kind == TTY_MB_FIND) {
+    if ((a->mb.kind == TTY_MB_FIND || a->mb.kind == TTY_MB_REPLACE)
+        && x + 1 < cols) {
         static const struct {
             const char *mark;
             uint32_t    bit;
@@ -558,6 +695,7 @@ void tty_minibuf_render(BrdTtyApp *a)
             { " Aa", BRD_FIND_MATCH_CASE },
             { " ab", BRD_FIND_WHOLE_WORD },
         };
+        x += 1;
         for (int m = 0; m < 2 && x < cols; m++) {
             bool on = a->prefs.flags & k_marks[m].bit;
             x += tty_render_text_out(a, row, x, k_marks[m].mark,

@@ -94,7 +94,7 @@ static const TtyMenuItem k_edit[] = {
 
 static const TtyMenuItem k_search[] = {
     { "Find",          en_always,    NULL, false, NULL, 0, TTY_ACT_FIND, 0 },
-    { "Replace",       en_never, NULL, false, NULL, 0, TTY_ACT_NONE, 0 },
+    { "Replace",       en_always,    NULL, false, NULL, 0, TTY_ACT_REPLACE, 0 },
     { "Find Next",     en_find_next, NULL, false, NULL, 0, TTY_ACT_FIND_NEXT, 0 },
     { "Find Previous", en_find_next, NULL, false, NULL, 0, TTY_ACT_FIND_PREV, 0 },
     { "Go to Line...", en_nonempty, NULL, false, NULL, 0, TTY_ACT_GOTO, 0 },
