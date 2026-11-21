@@ -53,7 +53,8 @@ UTEST(TtyPaint, FirstFrameSnapshot)
     tty_out_init(&out);
     tty_paint_diff(&cur, &prev, &st, &out);
     const char *want = "\x1b[2J"
-                       "\x1b[1;1H\x1b[0;39;49m你a"
+                       "\x1b[1;1H\x1b[0;39;49m你"
+                       "\x1b[1;3Ha"                  /* re-anchor after wide */
                        "\x1b[0;38;2;255;0;0;49mb";   /* fg red: no ;39 */
     ASSERT_EQ((size_t)strlen(want), out.len);
     ASSERT_EQ(0, memcmp(out.p, want, out.len));
@@ -338,6 +339,81 @@ UTEST(TtyPaint, SeqBytesEmittedVerbatim)
     const char *want2 = "\x1b[1;1H" "e\xcc\x81";
     ASSERT_EQ((size_t)strlen(want2), out.len);
     ASSERT_EQ(0, memcmp(out.p, want2, out.len));
+    tty_out_close(&out);
+
+    tty_screen_close(&cur);
+    tty_screen_close(&prev);
+}
+
+UTEST(TtyPaint, WideAdvanceReanchored)
+{
+    /* after a wide base the next cell must carry an explicit CUP: the
+     * terminal's own advance for the glyph is never trusted */
+    BrdTtyScreen cur, prev;
+    tty_screen_init(&cur);
+    tty_screen_init(&prev);
+    ASSERT_TRUE(tty_screen_resize(&cur, 1, 8));
+    put(&cur, 0, 0, 0x4F60, 2, BRD_TTY_COLOR_DEFAULT,
+        BRD_TTY_COLOR_DEFAULT, 0);          /* 你 wide */
+    put_cont(&cur, 0, 1);
+    put(&cur, 0, 2, ' ', 1, BRD_TTY_COLOR_DEFAULT,
+        BRD_TTY_COLOR_DEFAULT, 0);          /* erasing filler */
+    put(&cur, 0, 3, 'x', 1, BRD_TTY_COLOR_DEFAULT,
+        BRD_TTY_COLOR_DEFAULT, 0);
+
+    BrdTtyPaintState st;
+    tty_paint_state_init(&st);
+    BrdTtyOut out;
+    tty_out_init(&out);
+    tty_paint_diff(&cur, &prev, &st, &out);
+    const char *want = "\x1b[2J"
+                       "\x1b[1;1H\x1b[0;39;49m你"
+                       "\x1b[1;3H "
+                       "x";                    /* ASCII run: still tracked */
+    ASSERT_EQ((size_t)strlen(want), out.len);
+    ASSERT_EQ(0, memcmp(out.p, want, out.len));
+    tty_out_close(&out);
+
+    tty_screen_close(&cur);
+    tty_screen_close(&prev);
+}
+
+UTEST(TtyPaint, NarrowNonAsciiReanchored)
+{
+    /* width-1 non-ASCII glyphs and seq cells may advance differently in
+     * the terminal (halfwidth kana are two cells there, invisibles are
+     * zero-width): their neighbors always get an explicit CUP */
+    BrdTtyScreen cur, prev;
+    tty_screen_init(&cur);
+    tty_screen_init(&prev);
+    ASSERT_TRUE(tty_screen_resize(&cur, 1, 8));
+    put(&cur, 0, 0, 0xFF71, 1, BRD_TTY_COLOR_DEFAULT,
+        BRD_TTY_COLOR_DEFAULT, 0);          /* ｱ halfwidth kana */
+    put(&cur, 0, 1, 'x', 1, BRD_TTY_COLOR_DEFAULT,
+        BRD_TTY_COLOR_DEFAULT, 0);
+    const uint8_t zwj[] = "\xe2\x80\x8d";  /* U+200D: zero-advance */
+    BrdTtyCell *c = tty_screen_at(&cur, 0, 2);
+    ASSERT_TRUE(c != NULL);
+    c->cp = 0x200D;
+    c->width = 1;
+    c->seq = zwj;
+    c->seq_len = 3;
+    c->seq_hash = 0x3333;
+    put(&cur, 0, 3, 'y', 1, BRD_TTY_COLOR_DEFAULT,
+        BRD_TTY_COLOR_DEFAULT, 0);
+
+    BrdTtyPaintState st;
+    tty_paint_state_init(&st);
+    BrdTtyOut out;
+    tty_out_init(&out);
+    tty_paint_diff(&cur, &prev, &st, &out);
+    const char *want = "\x1b[2J"
+                       "\x1b[1;1H\x1b[0;39;49m\xef\xbd\xb1"
+                       "\x1b[1;2Hx"
+                       "\xe2\x80\x8d"          /* tracked col 2 */
+                       "\x1b[1;4Hy";
+    ASSERT_EQ((size_t)strlen(want), out.len);
+    ASSERT_EQ(0, memcmp(out.p, want, out.len));
     tty_out_close(&out);
 
     tty_screen_close(&cur);
