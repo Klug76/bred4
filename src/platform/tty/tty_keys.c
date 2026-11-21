@@ -353,7 +353,7 @@ static void mouse_point(BrdTtyApp *a, int32_t row, int32_t col,
     BrdDoc *doc = st->view.doc;
     if (!doc) return;
     int32_t base = TTY_MENU_BAR_ROWS
-                   + (a->split && a->pane == 1 ? a->vp[0].rows : 0);
+                   + (a->split && a->pane == 1 ? a->vp[0].rows + 1 : 0);
     int64_t vrow = (int64_t)st->view.v_scroll + row - base;
     int32_t colv = col - tty_render_gutter_width(a);
     if (colv < 0) return;   /* gutter clicks are not wired (registry) */
@@ -413,7 +413,7 @@ static void tty_keys_mouse(BrdTtyApp *a, const BrdTtyEvent *ev)
     if (a->split && ev->mouse_act == BRD_TTY_MOUSE_PRESS
         && ev->mouse_row >= TTY_MENU_BAR_ROWS) {
         int32_t top = TTY_MENU_BAR_ROWS;
-        a->pane = ev->mouse_row >= top + a->vp[0].rows ? 1 : 0;
+        a->pane = ev->mouse_row >= top + a->vp[0].rows + 1 ? 1 : 0;
         a->needs_paint = true;
     }
     switch (ev->mouse_act) {

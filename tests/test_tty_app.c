@@ -2024,9 +2024,10 @@ UTEST(TtyApp, SplitToggleFocusAndFanOut)
     app_feed(&a, "\x1f");        /* Ctrl+_ toggles the split */
     app_step(&a);
     ASSERT_TRUE(a.split);
-    ASSERT_EQ(11, a.vp[0].rows);
-    ASSERT_EQ(11, a.vp[1].rows);
-    ASSERT_TRUE(cell_flags(&a, 12, 0, BRD_TTY_CF_REVERSE));  /* pane1 caret */
+    ASSERT_EQ(10, a.vp[0].rows);
+    ASSERT_EQ(10, a.vp[1].rows);             /* one row → the separator */
+    ASSERT_TRUE(cell_flags(&a, 11, 0, BRD_TTY_CF_REVERSE));  /* separator */
+    ASSERT_TRUE(cell_flags(&a, 12, 0, BRD_TTY_CF_UNDERLINE));  /* pane1 */
 
     app_feed(&a, "\x1b[C");      /* park pane0's caret off the corner */
     app_step(&a);
@@ -2039,7 +2040,9 @@ UTEST(TtyApp, SplitToggleFocusAndFanOut)
     ASSERT_TRUE(cell_is(&a, 1, 0, 'X'));    /* pane0 mirrors the same doc */
     ASSERT_EQ(2, a.edit[0].view.caret_col); /* remapped +1 by the insert */
     ASSERT_TRUE(cell_is(&a, 1, 3, 'c'));
-    ASSERT_TRUE(cell_flags(&a, 1, 2, BRD_TTY_CF_REVERSE));  /* its caret */
+    /* pane0 is inactive: its caret is an underline, not a cursor cell */
+    ASSERT_TRUE(cell_is(&a, 1, 2, 'b'));
+    ASSERT_TRUE(cell_flags(&a, 1, 2, BRD_TTY_CF_UNDERLINE));
 
     app_feed(&a, "\x1b[<0;3;14M");  /* a click inside pane1 activates it */
     app_step(&a);
