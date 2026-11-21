@@ -219,7 +219,7 @@ static void exec_action(BrdTtyApp *a, TtyAction act, int arg, bool extend)
         return;
     case TTY_ACT_QUIT:
         if (brd_edit_dirty(a->sess.doc, a->sess.saved_once)) {
-            a->prompt = TTY_PROMPT_SAVE_DIRTY;
+            a->mode = TTY_MODE_CONFIRM;
             return;
         }
         a->quit = true;
@@ -236,36 +236,53 @@ static void exec_action(BrdTtyApp *a, TtyAction act, int arg, bool extend)
     }
 }
 
-/* ── prompt (the inline save dialog) ────────────────────────────────── */
+/* ── modal modes ────────────────────────────────────────────────────── */
 
-static void prompt_answer(BrdTtyApp *a, char ch)
+static void confirm_answer(BrdTtyApp *a, char ch)
 {
     if (ch == 'y' || ch == 'Y') {
         if (tty_session_save(a)) {
-            a->prompt = TTY_PROMPT_NONE;
+            a->mode = TTY_MODE_NONE;
             a->quit = true;
         }
         return;
     }
     if (ch == 'n' || ch == 'N') {
-        a->prompt = TTY_PROMPT_NONE;
+        a->mode = TTY_MODE_NONE;
         a->quit = true;
     }
 }
 
-static void handle_prompt(BrdTtyApp *a, const BrdTtyEvent *ev)
+static void handle_confirm(BrdTtyApp *a, const BrdTtyEvent *ev)
 {
     if (ev->kind == BRD_TTY_EV_KEY) {
         if (ev->key == BRD_TTY_KEY_ESC) {
-            a->prompt = TTY_PROMPT_NONE;
+            a->mode = TTY_MODE_NONE;
             return;
         }
-        if (ev->key == BRD_TTY_KEY_ENTER) prompt_answer(a, 'y');
+        if (ev->key == BRD_TTY_KEY_ENTER) confirm_answer(a, 'y');
         return;
     }
     if (ev->kind != BRD_TTY_EV_TEXT || ev->mods) return;
     uint8_t ch = ev->utf8_len ? ev->utf8[0] : (ev->len ? ev->bytes[0] : 0);
-    prompt_answer(a, (char)ch);
+    confirm_answer(a, (char)ch);
+}
+
+static void handle_mode(BrdTtyApp *a, const BrdTtyEvent *ev)
+{
+    switch (a->mode) {
+    case TTY_MODE_CONFIRM:
+        handle_confirm(a, ev);
+        return;
+    case TTY_MODE_MENU:
+    case TTY_MODE_PROMPT:
+        /* each mode gets its real handler with its slice; Esc leaves */
+        if (ev->kind == BRD_TTY_EV_KEY && ev->key == BRD_TTY_KEY_ESC)
+            a->mode = TTY_MODE_NONE;
+        return;
+    default:
+        return;
+    }
 }
 
 /* ── event dispatch ─────────────────────────────────────────────────── */
@@ -280,8 +297,8 @@ static void event_text(BrdTtyApp *a, const BrdTtyEvent *ev)
         cp = ev->bytes[0];
     if ((mods & BRD_TTY_MOD_CTRL) && cp >= 'A' && cp <= 'Z') cp |= 0x20u;
 
-    if (a->prompt != TTY_PROMPT_NONE) {
-        handle_prompt(a, ev);
+    if (a->mode != TTY_MODE_NONE) {
+        handle_mode(a, ev);
         return;
     }
 
@@ -305,8 +322,8 @@ static void event_text(BrdTtyApp *a, const BrdTtyEvent *ev)
 
 static void event_key(BrdTtyApp *a, const BrdTtyEvent *ev)
 {
-    if (a->prompt != TTY_PROMPT_NONE) {
-        handle_prompt(a, ev);
+    if (a->mode != TTY_MODE_NONE) {
+        handle_mode(a, ev);
         return;
     }
     if (ev->key == BRD_TTY_KEY_ESC) {
@@ -314,7 +331,7 @@ static void event_key(BrdTtyApp *a, const BrdTtyEvent *ev)
             brd_edit_move(&a->edit, BRD_EDIT_MOVE_CLEAR_SELECTION, false,
                           a->now_us, &a->vp);
         else if (brd_edit_dirty(a->sess.doc, a->sess.saved_once))
-            a->prompt = TTY_PROMPT_SAVE_DIRTY;
+            a->mode = TTY_MODE_CONFIRM;
         else
             a->quit = true;
         return;

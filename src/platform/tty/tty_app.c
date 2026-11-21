@@ -219,7 +219,7 @@ void tty_app_leave_screen(BrdTtyApp *a)
 void tty_app_close_request(BrdTtyApp *a)
 {
     if (brd_edit_dirty(a->sess.doc, a->sess.saved_once)) {
-        a->prompt = TTY_PROMPT_SAVE_DIRTY;
+        a->mode = TTY_MODE_CONFIRM;
         a->needs_paint = true;
         return;
     }

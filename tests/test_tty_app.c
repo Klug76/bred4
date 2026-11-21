@@ -7,6 +7,7 @@
 #include "core/brd_doc.h"
 #include "platform/tty/tty_app.h"
 #include "platform/tty/tty_clip_exec.h"
+#include "platform/tty/tty_render.h"
 
 /*
  * br4 against a fake ops seam: scripted input chunks, a virtual clock
@@ -511,7 +512,7 @@ UTEST(TtyApp, QuitPromptPaths)
     app_step(&a);
     app_feed(&a, "\x11");       /* Ctrl+Q */
     app_step(&a);
-    ASSERT_EQ(TTY_PROMPT_SAVE_DIRTY, a.prompt);
+    ASSERT_EQ(TTY_MODE_CONFIRM, a.mode);
     ASSERT_FALSE(a.quit);
 
     app_feed(&a, "n");
@@ -553,7 +554,7 @@ UTEST(TtyApp, QuitPromptPaths)
     app_step(&c);
     app_feed(&c, "\x1b");
     app_step(&c);
-    ASSERT_EQ(TTY_PROMPT_NONE, c.prompt);
+    ASSERT_EQ(TTY_MODE_NONE, c.mode);
     ASSERT_FALSE(c.quit);
     tty_app_close(&c);
 }
@@ -577,10 +578,124 @@ UTEST(TtyApp, EscChainSelectionThenClose)
     ASSERT_FALSE(a.quit);       /* still editing: the doc is dirty */
     app_feed(&a, "\x1b");       /* second ESC → the save prompt */
     app_step(&a);
-    ASSERT_EQ(TTY_PROMPT_SAVE_DIRTY, a.prompt);
+    ASSERT_EQ(TTY_MODE_CONFIRM, a.mode);
     app_feed(&a, "n");
     app_step(&a);
     ASSERT_TRUE(a.quit);
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, ModeGateEatsKeysUntilEsc)
+{
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+
+    app_feed(&a, "X");
+    app_step(&a);
+    ASSERT_TRUE(cell_is(&a, 0, 0, 'X'));
+
+    a.mode = TTY_MODE_PROMPT;   /* the entry point arrives with its slice */
+    app_feed(&a, "YZ");
+    app_feed(&a, "\x1b[C");
+    app_feed(&a, "\x11");       /* Ctrl+Q must not quit through the gate */
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_PROMPT, a.mode);
+    ASSERT_FALSE(a.quit);
+    ASSERT_TRUE(cell_is(&a, 0, 1, 0));
+
+    app_feed(&a, "\x1b");
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_NONE, a.mode);
+    app_feed(&a, "Y");
+    app_step(&a);
+    ASSERT_TRUE(cell_is(&a, 0, 1, 'Y'));
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, MenuModeConsumesKeysUntilEsc)
+{
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+
+    app_feed(&a, "hi");
+    app_step(&a);
+    a.mode = TTY_MODE_MENU;
+    app_feed(&a, "\x1b[Z");     /* any key: consumed, nothing hits the doc */
+    app_feed(&a, "x");
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_MENU, a.mode);
+    ASSERT_TRUE(cell_is(&a, 0, 2, 0));
+
+    app_feed(&a, "\x1b");
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_NONE, a.mode);
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, OverlayHelpersPaintAndClip)
+{
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    app_step(&a);
+
+    tty_render_text_out(&a, 2, 3, "Open", a.theme.menu_fg,
+                        BRD_TTY_CF_REVERSE);
+    for (int i = 0; i < 4; i++)
+        ASSERT_TRUE(cell_is(&a, 2, 3 + i, (uint32_t)("Open"[i])));
+    const BrdTtyCell *c = tty_screen_at(&a.cur, 2, 3);
+    ASSERT_EQ((uint32_t)a.theme.menu_fg, c->fg);
+    ASSERT_TRUE(cell_flags(&a, 2, 3, BRD_TTY_CF_REVERSE));
+
+    tty_render_fill_rect(&a, 4, 4, 2, 3, BRD_TTY_COLOR_DEFAULT,
+                         BRD_TTY_CF_REVERSE);
+    ASSERT_TRUE(cell_is(&a, 5, 6, 0));
+    ASSERT_TRUE(cell_flags(&a, 5, 6, BRD_TTY_CF_REVERSE));
+
+    tty_render_text_out(&a, TTY_ROWS - 1, TTY_COLS - 2, "toolong",
+                        BRD_TTY_COLOR_DEFAULT, 0);
+    tty_render_fill_rect(&a, 0, TTY_COLS - 1, 3, 5, BRD_TTY_COLOR_DEFAULT,
+                         0);
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, OverlayDiffRepaintsOnlyOverlay)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    td_write(&td, "doc.txt", "hello\nworld\n");
+
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "doc.txt", (char[300]){0},
+                                         300)));
+    app_step(&a);               /* prev = the plain document frame */
+    out_reset(&a);
+    tty_out_clear(&a.out);
+
+    tty_render_text_out(&a, 1, 0, "MENU", a.theme.menu_fg,
+                        BRD_TTY_CF_REVERSE);
+    tty_paint_diff(&a.cur, &a.prev, &a.paint, &a.out);
+    a.ops.write_out(a.ops.ud, a.out.p, (int)a.out.len);
+
+    ASSERT_TRUE(out_has(&a, "\x1b[2;1H"));
+    ASSERT_FALSE(out_has(&a, "\x1b[1;"));
+    ASSERT_FALSE(out_has(&a, "\x1b[3;"));
 
     tty_app_close(&a);
 }
