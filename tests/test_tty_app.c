@@ -2056,4 +2056,12 @@ UTEST(TtyApp, SplitToggleFocusAndFanOut)
     tty_app_close(&a);
 }
 
-UTEST_MAIN()
+/* Hermetic config: a live br4 run writes mru.ini/find.ini into the
+ * real ~/.config/bred4; the assertions here must not see them. */
+UTEST_STATE();
+int main(int argc, const char *const argv[])
+{
+    static char dir[] = "/tmp/bred4-test-cfg-XXXXXX";
+    if (mkdtemp(dir)) setenv("XDG_CONFIG_HOME", dir, 1);
+    return utest_main(argc, argv);
+}

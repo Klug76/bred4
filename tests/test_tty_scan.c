@@ -260,4 +260,11 @@ UTEST(TtyScan, TickIsBoundedAndRepeatable)
     tty_app_close(&a);
 }
 
-UTEST_MAIN()
+/* Hermetic config: see test_tty_app.c. */
+UTEST_STATE();
+int main(int argc, const char *const argv[])
+{
+    static char dir[] = "/tmp/bred4-test-cfg-XXXXXX";
+    if (mkdtemp(dir)) setenv("XDG_CONFIG_HOME", dir, 1);
+    return utest_main(argc, argv);
+}
