@@ -308,11 +308,14 @@ static void render_row(BrdTtyApp *a, int row, int x, int width,
                        const TtyMenuItem *it, bool selected)
 {
     bool on = it->enabled(a);
+    /* panel text keeps the default fg: REVERSE then swaps the terminal's
+     * own colors, which stays readable in light and dark themes alike
+     * (menu_fg washes out on a light background) */
     uint32_t fg = BRD_TTY_COLOR_DEFAULT;
     uint8_t flags = (uint8_t)((selected ? BRD_TTY_CF_BOLD : 0)
                               | BRD_TTY_CF_DIM | BRD_TTY_CF_REVERSE);
     if (on) {
-        fg = selected ? a->theme.menu_sel_fg : a->theme.menu_fg;
+        fg = selected ? a->theme.menu_sel_fg : BRD_TTY_COLOR_DEFAULT;
         flags = (uint8_t)((selected ? BRD_TTY_CF_BOLD : 0)
                           | BRD_TTY_CF_REVERSE);
     }
