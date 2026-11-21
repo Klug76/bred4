@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "core/brd_find_prefs.h"
 #include "core/brd_mru.h"
 #include "core/diag/brd_diag.h"
 #include "core/flo_pool.h"
@@ -239,6 +240,40 @@ void tty_session_commit_mru(BrdTtyApp *a)
     brd_mru_free(&disk);
     size_t out_len = 0;
     char *text = brd_mru_serialize(&a->mru, &out_len);
+    if (!text) return;
+    tty_file_make_dir(dir);
+    tty_file_write_atomic(path, (const uint8_t *)text, out_len);
+    free(text);
+}
+
+void tty_session_load_prefs(BrdTtyApp *a)
+{
+    char dir[1024], path[1200];
+    if (!tty_file_config_dir(dir, sizeof dir)) return;
+    snprintf(path, sizeof path, "%s/find.ini", dir);
+    uint8_t *bytes = NULL;
+    size_t len = 0;
+    if (!tty_file_read_bytes(path, &bytes, &len, NULL, NULL)) return;
+    brd_find_prefs_parse(&a->prefs, (const char *)bytes, len);
+    free(bytes);
+}
+
+void tty_session_commit_prefs(BrdTtyApp *a)
+{
+    char dir[1024], path[1200];
+    if (!tty_file_config_dir(dir, sizeof dir)) return;
+    snprintf(path, sizeof path, "%s/find.ini", dir);
+    BrdFindPrefs disk;
+    brd_find_prefs_init(&disk);
+    uint8_t *bytes = NULL;
+    size_t len = 0;
+    if (tty_file_read_bytes(path, &bytes, &len, NULL, NULL)) {
+        brd_find_prefs_parse(&disk, (const char *)bytes, len);
+        free(bytes);
+    }
+    brd_find_prefs_merge(&a->prefs, &disk);
+    size_t out_len = 0;
+    char *text = brd_find_prefs_serialize(&a->prefs, &out_len);
     if (!text) return;
     tty_file_make_dir(dir);
     tty_file_write_atomic(path, (const uint8_t *)text, out_len);

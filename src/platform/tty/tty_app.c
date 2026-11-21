@@ -92,7 +92,9 @@ bool tty_app_init(BrdTtyApp *a, const BrdTtyOps *ops)
     tty_out_init(&a->out);
     tty_session_init(&a->sess);
     brd_mru_init(&a->mru);
+    brd_find_prefs_init(&a->prefs);
     tty_session_load_mru(a);
+    tty_session_load_prefs(a);
     if (a->ops.now_us) a->now_us = a->ops.now_us(a->ops.ud);
     a->pool = flo_pool_create(TTY_POOL_MB, tty_vmem_ops());
     if (!a->pool) return false;

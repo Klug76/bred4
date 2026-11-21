@@ -53,6 +53,7 @@ static bool en_nonempty(struct BrdTtyApp *a)
     BrdDoc *doc = a->sess.doc;
     return !(doc->line_count == 1 && brd_doc_line_len(doc, 0) == 0);
 }
+static bool en_find_next(BrdTtyApp *a) { return a->find_has; }
 static bool chk_wrap(BrdTtyApp *a)  { return a->edit.view.wrap; }
 static bool chk_invis(BrdTtyApp *a) { return a->edit.view.show_invisibles; }
 
@@ -92,10 +93,10 @@ static const TtyMenuItem k_edit[] = {
 };
 
 static const TtyMenuItem k_search[] = {
-    { "Find",          en_never, NULL, false, NULL, 0, TTY_ACT_NONE, 0 },
+    { "Find",          en_always,    NULL, false, NULL, 0, TTY_ACT_FIND, 0 },
     { "Replace",       en_never, NULL, false, NULL, 0, TTY_ACT_NONE, 0 },
-    { "Find Next",     en_never, NULL, false, NULL, 0, TTY_ACT_NONE, 0 },
-    { "Find Previous", en_never, NULL, false, NULL, 0, TTY_ACT_NONE, 0 },
+    { "Find Next",     en_find_next, NULL, false, NULL, 0, TTY_ACT_FIND_NEXT, 0 },
+    { "Find Previous", en_find_next, NULL, false, NULL, 0, TTY_ACT_FIND_PREV, 0 },
     { "Go to Line...", en_nonempty, NULL, false, NULL, 0, TTY_ACT_GOTO, 0 },
     { "Next Undecodable Byte", en_nonempty, NULL, false, NULL, 0,
       TTY_ACT_CMD, BRD_EDIT_CMD_NEXT_UNDECODABLE },

@@ -2,7 +2,9 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include "core/brd_edit_state.h"
+#include "core/brd_find_prefs.h"
 #include "core/brd_mru.h"
+#include "core/brd_search.h"
 #include "core/flo_pool.h"
 #include "platform/tty/tty_clip.h"
 #include "platform/tty/tty_decode.h"
@@ -48,6 +50,10 @@ typedef struct BrdTtyApp {
     TtyMinibuf   mb;
     TtyConfirmGoal confirm_goal;
     BrdMru       mru;
+    BrdFindPrefs prefs;
+    char     find_query[4096];      /* the query behind F3 */
+    uint32_t find_len;
+    bool     find_has;
     uint64_t   now_us;
     int32_t    caret_row, caret_col;  /* screen cell after the last frame */
     uint8_t   *paste_buf;             /* bracketed-paste accumulation */
