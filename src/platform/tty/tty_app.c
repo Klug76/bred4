@@ -171,7 +171,8 @@ void tty_app_on_resize(BrdTtyApp *a)
     if (rows < 1) rows = 1;
     if (cols < 4) cols = 4;
     if (!tty_screen_resize(&a->cur, rows, cols)) return;
-    a->vp.rows  = rows > 1 ? rows - 1 : 1;
+    a->vp.rows  = rows > TTY_MENU_BAR_ROWS + 1
+                      ? rows - 1 - TTY_MENU_BAR_ROWS : 1;
     a->vp.cells = cols;
     brd_edit_wrap_sync(&a->edit, &a->vp);
     a->needs_paint = true;

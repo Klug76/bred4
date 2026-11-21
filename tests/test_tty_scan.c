@@ -185,7 +185,7 @@ UTEST(TtyScan, PrimePinsAndCompletesSmallDoc)
     app_step(&a);
     /* the JSON grammar colors true/false as CONST; cell 7 sits on
      * 'true' ("{\"k\": true}" — cols 6..9) */
-    BrdTtyCell *kw = tty_screen_at(&a.cur, 0, 7);
+    BrdTtyCell *kw = tty_screen_at(&a.cur, 1, 7);
     ASSERT_TRUE(kw != NULL);
     ASSERT_EQ((uint32_t)'r', kw->cp);
     ASSERT_EQ((uint32_t)0x4FC1FF, kw->fg);
@@ -211,7 +211,7 @@ UTEST(TtyScan, DiagnosticsPublishedAndCounted)
     /* the error underline paints the error color with UNDERLINE */
     bool seen = false;
     for (int32_t c = 0; c < 9 && !seen; c++) {
-        BrdTtyCell *cell = tty_screen_at(&a.cur, 0, c);
+        BrdTtyCell *cell = tty_screen_at(&a.cur, 1, c);
         if (cell && (cell->flags & BRD_TTY_CF_UNDERLINE)
             && cell->fg == a.theme.error)
             seen = true;

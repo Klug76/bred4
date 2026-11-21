@@ -1,0 +1,377 @@
+#include "tty_menu.h"
+
+#include <stdio.h>
+#include <string.h>
+
+#include "platform/tty/tty_app.h"
+#include "platform/tty/tty_keys.h"
+#include "platform/tty/tty_render.h"
+
+/*
+ * Items mirror the win menu snapshot (docs/keys.md). Entries whose
+ * feature lands in a later T4 slice are disabled placeholders (act NONE
+ * + enabled false); they still render dim, exactly like the win menu
+ * greys them. Hotkeys are first letters: a unique letter runs the item
+ * at once, a repeated letter cycles the selection (win behavior).
+ */
+
+typedef struct menu_item {
+    const char *label;
+    bool (*enabled)(struct BrdTtyApp *a);
+    bool (*checked)(struct BrdTtyApp *a);
+    bool sub;
+    const struct menu_item *sub_items;
+    int sub_count;
+    TtyAction act;
+    int arg;
+} TtyMenuItem;
+
+typedef struct {
+    const char        *title;
+    const TtyMenuItem *items;
+    int                count;
+} TtyMenuSection;
+
+static bool en_always(struct BrdTtyApp *a) { (void)a; return true; }
+static bool en_never(struct BrdTtyApp *a)  { (void)a; return false; }
+static bool en_undo(struct BrdTtyApp *a)
+{
+    return a->sess.doc->hist.pos > 0;
+}
+static bool en_redo(struct BrdTtyApp *a)
+{
+    return a->sess.doc->hist.pos < a->sess.doc->hist.count;
+}
+static bool en_selection(struct BrdTtyApp *a)
+{
+    const BrdView *v = &a->edit.view;
+    return v->has_selection
+        && (v->sel_mode == BRD_SEL_STREAM || v->sel_mode == BRD_SEL_BLOCK);
+}
+static bool en_nonempty(struct BrdTtyApp *a)
+{
+    BrdDoc *doc = a->sess.doc;
+    return !(doc->line_count == 1 && brd_doc_line_len(doc, 0) == 0);
+}
+static bool chk_wrap(BrdTtyApp *a)  { return a->edit.view.wrap; }
+static bool chk_invis(BrdTtyApp *a) { return a->edit.view.show_invisibles; }
+
+static const TtyMenuItem k_convert[] = {
+    { "To Spaces", en_nonempty, NULL, false, NULL, 0,
+      TTY_ACT_CMD, BRD_EDIT_CMD_CONVERT_SPACES },
+    { "To Tabs",   en_nonempty, NULL, false, NULL, 0,
+      TTY_ACT_CMD, BRD_EDIT_CMD_CONVERT_TABS },
+};
+
+static const TtyMenuItem k_file[] = {
+    { "New",         en_never,  NULL, false, NULL, 0, TTY_ACT_NONE, 0 },
+    { "Open",        en_never,  NULL, false, NULL, 0, TTY_ACT_NONE, 0 },
+    { "Open Recent", en_never,  NULL, false, NULL, 0, TTY_ACT_NONE, 0 },
+    { "Reload As",   en_never,  NULL, false, NULL, 0, TTY_ACT_NONE, 0 },
+    { "Save",        en_always, NULL, false, NULL, 0, TTY_ACT_SAVE, 0 },
+    { "Save As",     en_never,  NULL, false, NULL, 0, TTY_ACT_NONE, 0 },
+    { "Exit",        en_always, NULL, false, NULL, 0, TTY_ACT_QUIT, 0 },
+};
+
+static const TtyMenuItem k_edit[] = {
+    { "Undo",   en_undo,      NULL, false, NULL, 0,
+      TTY_ACT_CMD, BRD_EDIT_CMD_UNDO },
+    { "Redo",   en_redo,      NULL, false, NULL, 0,
+      TTY_ACT_CMD, BRD_EDIT_CMD_REDO },
+    { "Cut",    en_selection, NULL, false, NULL, 0, TTY_ACT_CUT, 0 },
+    { "Copy",   en_selection, NULL, false, NULL, 0, TTY_ACT_COPY, 0 },
+    { "Paste",  en_always,    NULL, false, NULL, 0, TTY_ACT_PASTE, 0 },
+    { "Delete", en_selection, NULL, false, NULL, 0,
+      TTY_ACT_CMD, BRD_EDIT_CMD_DELETE_FWD },
+    { "Select All", en_nonempty, NULL, false, NULL, 0,
+      TTY_ACT_MOVE, BRD_EDIT_MOVE_SELECT_ALL },
+    { "Convert Indentation", en_nonempty, NULL, true, k_convert, 2,
+      TTY_ACT_NONE, 0 },
+    { "Trim Trailing Whitespace", en_nonempty, NULL, false, NULL, 0,
+      TTY_ACT_CMD, BRD_EDIT_CMD_TRIM_TRAILING },
+};
+
+static const TtyMenuItem k_search[] = {
+    { "Find",          en_never, NULL, false, NULL, 0, TTY_ACT_NONE, 0 },
+    { "Replace",       en_never, NULL, false, NULL, 0, TTY_ACT_NONE, 0 },
+    { "Find Next",     en_never, NULL, false, NULL, 0, TTY_ACT_NONE, 0 },
+    { "Find Previous", en_never, NULL, false, NULL, 0, TTY_ACT_NONE, 0 },
+    { "Go to Line...", en_never, NULL, false, NULL, 0, TTY_ACT_NONE, 0 },
+    { "Next Undecodable Byte", en_nonempty, NULL, false, NULL, 0,
+      TTY_ACT_CMD, BRD_EDIT_CMD_NEXT_UNDECODABLE },
+    { "Previous Undecodable Byte", en_nonempty, NULL, false, NULL, 0,
+      TTY_ACT_CMD, BRD_EDIT_CMD_PREV_UNDECODABLE },
+    { "Next Error", en_nonempty, NULL, false, NULL, 0,
+      TTY_ACT_CMD, BRD_EDIT_CMD_NEXT_ERROR },
+    { "Previous Error", en_nonempty, NULL, false, NULL, 0,
+      TTY_ACT_CMD, BRD_EDIT_CMD_PREV_ERROR },
+};
+
+static const TtyMenuItem k_view[] = {
+    { "Word Wrap",         en_always, chk_wrap,  false, NULL, 0,
+      TTY_ACT_WRAP, 0 },
+    { "Show Invisibles",   en_always, chk_invis, false, NULL, 0,
+      TTY_ACT_INVIS, 0 },
+    { "Show Line Numbers", en_never, NULL, false, NULL, 0, TTY_ACT_NONE, 0 },
+    { "Split View",        en_never, NULL, false, NULL, 0, TTY_ACT_NONE, 0 },
+};
+
+static const TtyMenuItem k_tools[] = {
+    { "Settings", en_never, NULL, false, NULL, 0, TTY_ACT_NONE, 0 },
+};
+
+static const TtyMenuItem k_help[] = {
+    { "About", en_always, NULL, false, NULL, 0, TTY_ACT_ABOUT, 0 },
+};
+
+static const TtyMenuSection k_sections[] = {
+    { "File", k_file, 7 },   { "Edit", k_edit, 9 },   { "Search", k_search, 9 },
+    { "View", k_view, 4 },   { "Tools", k_tools, 1 }, { "Help", k_help, 1 },
+};
+#define TTY_MENU_NSECTIONS ((int)(sizeof k_sections / sizeof k_sections[0]))
+
+/* ── state helpers ──────────────────────────────────────────────────── */
+
+static const TtyMenuSection *cur_section(BrdTtyApp *a)
+{
+    return &k_sections[a->menu.section];
+}
+
+static const TtyMenuItem *cur_items(BrdTtyApp *a, int *count)
+{
+    const TtyMenuSection *s = cur_section(a);
+    if (a->menu.sub_open) {
+        *count = s->items[a->menu.item].sub_count;
+        return s->items[a->menu.item].sub_items;
+    }
+    *count = s->count;
+    return s->items;
+}
+
+static const TtyMenuItem *cur_focus(BrdTtyApp *a)
+{
+    int count = 0;
+    const TtyMenuItem *items = cur_items(a, &count);
+    int idx = a->menu.sub_open ? a->menu.sub : a->menu.item;
+    if (idx < 0 || idx >= count) return NULL;
+    return &items[idx];
+}
+
+static void run_item(BrdTtyApp *a, const TtyMenuItem *it)
+{
+    if (!it || !it->enabled(a)) return;
+    a->mode = TTY_MODE_NONE;
+    tty_keys_exec_action(a, it->act, it->arg, false);
+}
+
+static void move_focus(BrdTtyApp *a, int dir)
+{
+    int count = 0;
+    const TtyMenuItem *items = cur_items(a, &count);
+    int *idx = a->menu.sub_open ? &a->menu.sub : &a->menu.item;
+    if (!count) return;
+    for (int step = 0; step < count; step++) {
+        *idx = (*idx + dir + count) % count;
+        if (items[*idx].enabled(a)) return;
+    }
+}
+
+static void move_section(BrdTtyApp *a, int dir)
+{
+    a->menu.section =
+        (a->menu.section + dir + TTY_MENU_NSECTIONS) % TTY_MENU_NSECTIONS;
+    a->menu.item = 0;
+    a->menu.sub_open = false;
+}
+
+static void menu_letter(BrdTtyApp *a, char ch)
+{
+    int count = 0;
+    const TtyMenuItem *items = cur_items(a, &count);
+    int *idx = a->menu.sub_open ? &a->menu.sub : &a->menu.item;
+    int matches = 0, first = -1;
+    for (int i = 0; i < count; i++) {
+        char c0 = items[i].label[0];
+        if (c0 && (char)(c0 | 0x20) == ch) {
+            matches++;
+            if (first < 0) first = i;
+        }
+    }
+    if (!matches) return;
+    if (matches == 1) {
+        *idx = first;
+        run_item(a, &items[first]);
+        return;
+    }
+    for (int step = 0; step < count; step++) {
+        *idx = (*idx + 1) % count;
+        char c0 = items[*idx].label[0];
+        if (c0 && (char)(c0 | 0x20) == ch) return;
+    }
+}
+
+/* ── keys ───────────────────────────────────────────────────────────── */
+
+void tty_menu_toggle(BrdTtyApp *a)
+{
+    if (a->mode == TTY_MODE_MENU) {   /* F9 toggles (mc behavior) */
+        a->mode = TTY_MODE_NONE;
+        a->needs_paint = true;
+        return;
+    }
+    a->mode = TTY_MODE_MENU;
+    a->menu.section = 0;
+    a->menu.item = 0;
+    a->menu.sub_open = false;
+    a->menu.sub = 0;
+    a->needs_paint = true;
+}
+
+void tty_menu_key(BrdTtyApp *a, const BrdTtyEvent *ev)
+{
+    a->needs_paint = true;
+    if (ev->kind == BRD_TTY_EV_TEXT) {
+        if (ev->mods) return;
+        uint8_t ch = ev->utf8_len ? ev->utf8[0]
+                                  : (ev->len ? ev->bytes[0] : 0);
+        if (ch >= 'A' && ch <= 'Z') ch = (uint8_t)(ch + 0x20);
+        if (ch < 'a' || ch > 'z') return;
+        menu_letter(a, (char)ch);
+        return;
+    }
+    if (ev->kind != BRD_TTY_EV_KEY) return;
+    switch (ev->key) {
+    case BRD_TTY_KEY_ESC:
+        if (a->menu.sub_open) a->menu.sub_open = false;
+        else a->mode = TTY_MODE_NONE;
+        return;
+    case BRD_TTY_KEY_LEFT:
+        if (a->menu.sub_open) a->menu.sub_open = false;
+        else move_section(a, -1);
+        return;
+    case BRD_TTY_KEY_RIGHT: {
+        const TtyMenuItem *it = cur_focus(a);
+        if (it && it->sub && !a->menu.sub_open) {
+            a->menu.sub_open = true;
+            a->menu.sub = 0;
+        } else {
+            move_section(a, 1);
+        }
+        return;
+    }
+    case BRD_TTY_KEY_UP:
+        move_focus(a, -1);
+        return;
+    case BRD_TTY_KEY_DOWN:
+        move_focus(a, 1);
+        return;
+    case BRD_TTY_KEY_ENTER: {
+        const TtyMenuItem *it = cur_focus(a);
+        if (it && it->sub && !a->menu.sub_open) {
+            a->menu.sub_open = true;
+            a->menu.sub = 0;
+            return;
+        }
+        run_item(a, it);
+        return;
+    }
+    default:
+        return;
+    }
+}
+
+/* ── render ─────────────────────────────────────────────────────────── */
+
+static int section_x(int s)
+{
+    int x = 0;
+    for (int i = 0; i < s; i++)
+        x += (int)strlen(k_sections[i].title) + 2;
+    return x;
+}
+
+static int panel_width(const TtyMenuItem *items, int count)
+{
+    int w = 3;   /* check + space + right pad */
+    for (int i = 0; i < count; i++) {
+        int need = 2 + (int)strlen(items[i].label) + (items[i].sub ? 2 : 0)
+                 + 1;
+        if (need > w) w = need;
+    }
+    return w;
+}
+
+static void render_row(BrdTtyApp *a, int row, int x, int width,
+                       const TtyMenuItem *it, bool selected)
+{
+    bool on = it->enabled(a);
+    uint32_t fg = BRD_TTY_COLOR_DEFAULT;
+    uint8_t flags = (uint8_t)((selected ? BRD_TTY_CF_BOLD : 0)
+                              | BRD_TTY_CF_DIM | BRD_TTY_CF_REVERSE);
+    if (on) {
+        fg = selected ? a->theme.menu_sel_fg : a->theme.menu_fg;
+        flags = (uint8_t)((selected ? BRD_TTY_CF_BOLD : 0)
+                          | BRD_TTY_CF_REVERSE);
+    }
+    tty_render_fill_rect(a, row, x, 1, width, BRD_TTY_COLOR_DEFAULT,
+                         BRD_TTY_CF_REVERSE);
+    if (it->checked && it->checked(a))
+        tty_render_put_cp(a, row, x, 0x2713u, fg, flags);
+    const char *label = it->label;
+    if (on && !selected && label[0]) {
+        char hot[2] = { label[0], 0 };
+        tty_render_text_out(a, row, x + 2, hot, a->theme.menu_hot_fg,
+                            BRD_TTY_CF_REVERSE);
+        tty_render_text_out(a, row, x + 3, label + 1, fg, flags);
+    } else {
+        tty_render_text_out(a, row, x + 2, label, fg, flags);
+    }
+    if (it->sub)
+        tty_render_text_out(a, row, x + width - 3, " >", fg, flags);
+}
+
+static void render_dropdown(BrdTtyApp *a)
+{
+    const TtyMenuSection *s = cur_section(a);
+    int x = section_x(a->menu.section);
+    int w = panel_width(s->items, s->count);
+    int count = s->count;
+    if (count > a->cur.rows - 2) count = a->cur.rows - 2;
+    tty_render_fill_rect(a, 1, x, count, w, BRD_TTY_COLOR_DEFAULT,
+                         BRD_TTY_CF_REVERSE);
+    for (int i = 0; i < count; i++)
+        render_row(a, 1 + i, x, w, &s->items[i], !a->menu.sub_open
+                                                && i == a->menu.item);
+    if (!a->menu.sub_open) return;
+    const TtyMenuItem *parent = &s->items[a->menu.item];
+    int sx = x + w;
+    int sw = panel_width(parent->sub_items, parent->sub_count);
+    int scount = parent->sub_count;
+    if (scount > a->cur.rows - 2) scount = a->cur.rows - 2;
+    tty_render_fill_rect(a, 1, sx, scount, sw, BRD_TTY_COLOR_DEFAULT,
+                         BRD_TTY_CF_REVERSE);
+    for (int i = 0; i < scount; i++)
+        render_row(a, 1 + i, sx, sw, &parent->sub_items[i],
+                   i == a->menu.sub);
+}
+
+static void render_bar(BrdTtyApp *a)
+{
+    tty_render_fill_rect(a, 0, 0, 1, a->cur.cols, BRD_TTY_COLOR_DEFAULT,
+                         BRD_TTY_CF_REVERSE);
+    for (int s = 0; s < TTY_MENU_NSECTIONS; s++) {
+        bool open = a->mode == TTY_MODE_MENU && a->menu.section == s;
+        uint32_t fg = open ? a->theme.menu_sel_fg : BRD_TTY_COLOR_DEFAULT;
+        uint8_t flags = open ? (uint8_t)(BRD_TTY_CF_BOLD | BRD_TTY_CF_REVERSE)
+                             : BRD_TTY_CF_REVERSE;
+        char buf[32];
+        snprintf(buf, sizeof buf, " %s ", k_sections[s].title);
+        tty_render_text_out(a, 0, section_x(s), buf, fg, flags);
+    }
+}
+
+void tty_menu_render(BrdTtyApp *a)
+{
+    render_bar(a);
+    if (a->mode == TTY_MODE_MENU) render_dropdown(a);
+}

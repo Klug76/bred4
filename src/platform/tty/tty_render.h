@@ -23,3 +23,7 @@ void tty_render_fill_rect(struct BrdTtyApp *a, int32_t row, int32_t col,
                           uint8_t flags);
 int32_t tty_render_text_out(struct BrdTtyApp *a, int32_t row, int32_t col,
                             const char *text, uint32_t fg, uint8_t flags);
+
+/* One arbitrary codepoint cell (menu checkmarks); width 1. */
+void tty_render_put_cp(struct BrdTtyApp *a, int32_t row, int32_t col,
+                       uint32_t cp, uint32_t fg, uint8_t flags);

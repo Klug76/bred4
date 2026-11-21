@@ -12,9 +12,32 @@
 
 struct BrdTtyApp;
 
+/* The app-level actions (the bind table and the menu share them). */
+typedef enum {
+    TTY_ACT_NONE = 0,
+    TTY_ACT_MOVE,
+    TTY_ACT_CMD,
+    TTY_ACT_TEXT,
+    TTY_ACT_TAB,
+    TTY_ACT_COPY,
+    TTY_ACT_CUT,
+    TTY_ACT_PASTE,
+    TTY_ACT_PASTE_PLAIN,
+    TTY_ACT_SAVE,
+    TTY_ACT_QUIT,
+    TTY_ACT_WRAP,
+    TTY_ACT_INVIS,
+    TTY_ACT_MENU,
+    TTY_ACT_ABOUT
+} TtyAction;
+
 /* Dispatch one decoder event into the app (keys, text, paste stream,
  * resize, OSC 52). */
 void tty_keys_event(struct BrdTtyApp *a, const BrdTtyEvent *ev);
+
+/* Run one app action. */
+void tty_keys_exec_action(struct BrdTtyApp *a, TtyAction act, int arg,
+                          bool extend);
 
 /* The exec fallback of the clipboard flow (the OSC 52 query timed out). */
 void tty_keys_paste_via_exec(struct BrdTtyApp *a, bool plain);

@@ -268,8 +268,8 @@ UTEST(TtyApp, OpenRendersTextAndStatusline)
     app_step(&a);
 
     for (int i = 0; i < 5; i++)
-        ASSERT_TRUE(cell_is(&a, 0, i, (uint32_t)("hello"[i])));
-    ASSERT_TRUE(cell_is(&a, 1, 0, 'w'));
+        ASSERT_TRUE(cell_is(&a, 1, i, (uint32_t)("hello"[i])));
+    ASSERT_TRUE(cell_is(&a, 2, 0, 'w'));
 
     /* statusline on the last row: reversed with position and encoding */
     ASSERT_TRUE(cell_flags(&a, TTY_ROWS - 1, 0, BRD_TTY_CF_REVERSE));
@@ -297,26 +297,26 @@ UTEST(TtyApp, TypingMovementUndo)
 
     app_feed(&a, "X");          /* plain text */
     app_step(&a);
-    ASSERT_TRUE(cell_is(&a, 0, 0, 'X'));
+    ASSERT_TRUE(cell_is(&a, 1, 0, 'X'));
 
     app_feed(&a, "\x1b[C");     /* right */
     app_step(&a);
     app_feed(&a, "Y");
     app_step(&a);
     /* X|Y with the caret between: line 0 = "XY" */
-    ASSERT_TRUE(cell_is(&a, 0, 0, 'X'));
-    ASSERT_TRUE(cell_is(&a, 0, 1, 'Y'));
+    ASSERT_TRUE(cell_is(&a, 1, 0, 'X'));
+    ASSERT_TRUE(cell_is(&a, 1, 1, 'Y'));
 
     /* "X" and "Y" type within the undo seal: one merged entry */
     app_feed(&a, "\x1a");       /* Ctrl+Z */
     app_step(&a);
-    ASSERT_FALSE(cell_is(&a, 0, 0, 'X'));
-    ASSERT_FALSE(cell_is(&a, 0, 1, 'Y'));
+    ASSERT_FALSE(cell_is(&a, 1, 0, 'X'));
+    ASSERT_FALSE(cell_is(&a, 1, 1, 'Y'));
 
     app_feed(&a, "\x1b[122;6u"); /* kitty CSI u: Ctrl+Shift+Z → redo */
     app_step(&a);
-    ASSERT_TRUE(cell_is(&a, 0, 0, 'X'));
-    ASSERT_TRUE(cell_is(&a, 0, 1, 'Y'));
+    ASSERT_TRUE(cell_is(&a, 1, 0, 'X'));
+    ASSERT_TRUE(cell_is(&a, 1, 1, 'Y'));
 
     tty_app_close(&a);
 }
@@ -334,12 +334,12 @@ UTEST(TtyApp, ShiftArrowExtendsSelection)
     app_feed(&a, "\x1b[1;2D");  /* Shift+Left (legacy: mods param 2) */
     app_step(&a);
     ASSERT_TRUE(a.edit.view.has_selection);
-    ASSERT_TRUE(cell_flags(&a, 0, 2, BRD_TTY_CF_REVERSE));   /* sel [2..3) */
+    ASSERT_TRUE(cell_flags(&a, 1, 2, BRD_TTY_CF_REVERSE));   /* sel [2..3) */
 
     app_feed(&a, "\x1b");       /* bare ESC → flush on the wait timeout */
     app_step(&a);
     ASSERT_FALSE(a.edit.view.has_selection);
-    ASSERT_FALSE(cell_flags(&a, 0, 1, BRD_TTY_CF_REVERSE));
+    ASSERT_FALSE(cell_flags(&a, 1, 1, BRD_TTY_CF_REVERSE));
 
     tty_app_close(&a);
 }
@@ -366,8 +366,8 @@ UTEST(TtyApp, ClipboardRoundTrip)
     app_feed(&a, "\x16");       /* Ctrl+V */
     app_step(&a);
     /* doc now "hihi" */
-    ASSERT_TRUE(cell_is(&a, 0, 2, 'h'));
-    ASSERT_TRUE(cell_is(&a, 0, 3, 'i'));
+    ASSERT_TRUE(cell_is(&a, 1, 2, 'h'));
+    ASSERT_TRUE(cell_is(&a, 1, 3, 'i'));
 
     app_feed(&a, "\x1b[3~");    /* Del: nothing selected → no-op */
     app_step(&a);
@@ -390,13 +390,13 @@ UTEST(TtyApp, BracketedPasteIsOneUndoStep)
     app_step(&a);
     ASSERT_FALSE(a.paste_on);
     ASSERT_EQ(1u, (size_t)a.sess.doc->hist.pos);
-    ASSERT_TRUE(cell_is(&a, 0, 0, 'o'));
-    ASSERT_TRUE(cell_is(&a, 1, 0, 't'));   /* second line */
+    ASSERT_TRUE(cell_is(&a, 1, 0, 'o'));
+    ASSERT_TRUE(cell_is(&a, 2, 0, 't'));   /* second line */
 
     app_feed(&a, "\x1a");
     app_step(&a);
     ASSERT_EQ(0u, (size_t)a.sess.doc->hist.pos);
-    ASSERT_FALSE(cell_is(&a, 1, 0, 't'));
+    ASSERT_FALSE(cell_is(&a, 2, 0, 't'));
 
     tty_app_close(&a);
 }
@@ -416,14 +416,14 @@ UTEST(TtyApp, WideAndEscapeClusters)
                                          300)));
     app_step(&a);
 
-    ASSERT_TRUE(cell_is(&a, 0, 0, 0x4F60));   /* 你 */
-    const BrdTtyCell *c1 = tty_screen_at(&a.cur, 0, 1);
+    ASSERT_TRUE(cell_is(&a, 1, 0, 0x4F60));   /* 你 */
+    const BrdTtyCell *c1 = tty_screen_at(&a.cur, 1, 1);
     ASSERT_TRUE(c1 != NULL);
     ASSERT_EQ(0u, c1->cp);
     ASSERT_EQ(0, c1->width);
-    ASSERT_TRUE(cell_is(&a, 0, 2, 0x597D));   /* 好 */
-    ASSERT_TRUE(cell_is(&a, 0, 4, 0x00D7));   /* escape → × */
-    ASSERT_TRUE(cell_flags(&a, 0, 4, BRD_TTY_CF_DIM));
+    ASSERT_TRUE(cell_is(&a, 1, 2, 0x597D));   /* 好 */
+    ASSERT_TRUE(cell_is(&a, 1, 4, 0x00D7));   /* escape → × */
+    ASSERT_TRUE(cell_flags(&a, 1, 4, BRD_TTY_CF_DIM));
 
     tty_app_close(&a);
 }
@@ -442,9 +442,9 @@ UTEST(TtyApp, TabRendersSpacesByCells)
     ASSERT_TRUE(tty_app_load(&a, td_path(&td, "tab.txt", (char[300]){0},
                                          300)));
     app_step(&a);
-    ASSERT_TRUE(cell_is(&a, 0, 0, 'a'));
-    ASSERT_TRUE(cell_is(&a, 0, 1, ' '));
-    ASSERT_TRUE(cell_is(&a, 0, 4, 'b'));   /* tab stop 4 */
+    ASSERT_TRUE(cell_is(&a, 1, 0, 'a'));
+    ASSERT_TRUE(cell_is(&a, 1, 1, ' '));
+    ASSERT_TRUE(cell_is(&a, 1, 4, 'b'));   /* tab stop 4 */
 
     tty_app_close(&a);
 }
@@ -596,7 +596,7 @@ UTEST(TtyApp, ModeGateEatsKeysUntilEsc)
 
     app_feed(&a, "X");
     app_step(&a);
-    ASSERT_TRUE(cell_is(&a, 0, 0, 'X'));
+    ASSERT_TRUE(cell_is(&a, 1, 0, 'X'));
 
     a.mode = TTY_MODE_PROMPT;   /* the entry point arrives with its slice */
     app_feed(&a, "YZ");
@@ -605,14 +605,14 @@ UTEST(TtyApp, ModeGateEatsKeysUntilEsc)
     app_step(&a);
     ASSERT_EQ(TTY_MODE_PROMPT, a.mode);
     ASSERT_FALSE(a.quit);
-    ASSERT_TRUE(cell_is(&a, 0, 1, 0));
+    ASSERT_TRUE(cell_is(&a, 1, 1, 0));
 
     app_feed(&a, "\x1b");
     app_step(&a);
     ASSERT_EQ(TTY_MODE_NONE, a.mode);
     app_feed(&a, "Y");
     app_step(&a);
-    ASSERT_TRUE(cell_is(&a, 0, 1, 'Y'));
+    ASSERT_TRUE(cell_is(&a, 1, 1, 'Y'));
 
     tty_app_close(&a);
 }
@@ -632,7 +632,7 @@ UTEST(TtyApp, MenuModeConsumesKeysUntilEsc)
     app_feed(&a, "x");
     app_step(&a);
     ASSERT_EQ(TTY_MODE_MENU, a.mode);
-    ASSERT_TRUE(cell_is(&a, 0, 2, 0));
+    ASSERT_TRUE(cell_is(&a, 1, 2, 'N'));
 
     app_feed(&a, "\x1b");
     app_step(&a);
@@ -665,7 +665,7 @@ UTEST(TtyApp, OverlayHelpersPaintAndClip)
 
     tty_render_text_out(&a, TTY_ROWS - 1, TTY_COLS - 2, "toolong",
                         BRD_TTY_COLOR_DEFAULT, 0);
-    tty_render_fill_rect(&a, 0, TTY_COLS - 1, 3, 5, BRD_TTY_COLOR_DEFAULT,
+    tty_render_fill_rect(&a, 1, TTY_COLS - 1, 3, 5, BRD_TTY_COLOR_DEFAULT,
                          0);
 
     tty_app_close(&a);
@@ -688,14 +688,171 @@ UTEST(TtyApp, OverlayDiffRepaintsOnlyOverlay)
     out_reset(&a);
     tty_out_clear(&a.out);
 
-    tty_render_text_out(&a, 1, 0, "MENU", a.theme.menu_fg,
+    tty_render_text_out(&a, 2, 0, "MENU", a.theme.menu_fg,
                         BRD_TTY_CF_REVERSE);
     tty_paint_diff(&a.cur, &a.prev, &a.paint, &a.out);
     a.ops.write_out(a.ops.ud, a.out.p, (int)a.out.len);
 
-    ASSERT_TRUE(out_has(&a, "\x1b[2;1H"));
+    ASSERT_TRUE(out_has(&a, "\x1b[3;1H"));
     ASSERT_FALSE(out_has(&a, "\x1b[1;"));
-    ASSERT_FALSE(out_has(&a, "\x1b[3;"));
+    ASSERT_FALSE(out_has(&a, "\x1b[2;"));
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, MenubarRenderedOnRow0)
+{
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    app_step(&a);
+
+    ASSERT_TRUE(cell_flags(&a, 0, 0, BRD_TTY_CF_REVERSE));
+    ASSERT_TRUE(cell_is(&a, 0, 1, 'F'));    /* " File " */
+    ASSERT_TRUE(cell_is(&a, 0, 7, 'E'));    /* " Edit " */
+    ASSERT_TRUE(cell_is(&a, 0, 13, 'S'));   /* " Search " */
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, F9OpensFileMenuAndEscCloses)
+{
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    app_step(&a);
+
+    app_feed(&a, "\x1b[20~");   /* F9 */
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_MENU, a.mode);
+    ASSERT_TRUE(cell_flags(&a, 1, 2, BRD_TTY_CF_DIM));   /* "New" dim */
+
+    app_feed(&a, "\x1b");
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_NONE, a.mode);
+    ASSERT_TRUE(cell_is(&a, 1, 2, 0));   /* the dropdown cells are gone */
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, MenuEnterRunsUndo)
+{
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+
+    app_feed(&a, "X");
+    app_step(&a);
+    ASSERT_TRUE(cell_is(&a, 1, 0, 'X'));
+
+    app_feed(&a, "\x1b[20~");   /* F9 → File */
+    app_feed(&a, "\x1b[C");     /* Right → Edit */
+    app_feed(&a, "\r");         /* Enter → Undo */
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_NONE, a.mode);
+    ASSERT_FALSE(cell_is(&a, 1, 0, 'X'));
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, MenuLetterRunsUniqueItem)
+{
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+
+    app_feed(&a, "\x1b[20~");   /* F9 */
+    app_feed(&a, "e");          /* Exit is unique in File */
+    app_step(&a);
+    ASSERT_TRUE(a.quit);        /* the clean doc quits without a prompt */
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, MenuLetterCyclesDuplicates)
+{
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+
+    app_feed(&a, "\x1b[20~");   /* F9 */
+    app_feed(&a, "s");          /* Save / Save As share the first letter */
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_MENU, a.mode);
+    ASSERT_TRUE(cell_flags(&a, 5, 2, BRD_TTY_CF_BOLD));   /* Save */
+
+    app_feed(&a, "s");
+    app_step(&a);
+    ASSERT_TRUE(cell_flags(&a, 6, 2, BRD_TTY_CF_BOLD));   /* Save As */
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, MenuCheckboxTogglesWrap)
+{
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+
+    app_feed(&a, "\x1b\x7a");   /* Alt+Z: wrap on */
+    app_step(&a);
+    ASSERT_TRUE(a.edit.view.wrap);
+
+    app_feed(&a, "\x1b[20~");   /* F9 */
+    app_feed(&a, "\x1b[C");     /* Edit */
+    app_feed(&a, "\x1b[C");     /* Search */
+    app_feed(&a, "\x1b[C");     /* View */
+    app_step(&a);
+    bool check = false;
+    for (int32_t c = 0; c < a.cur.cols; c++) {
+        const BrdTtyCell *cell = tty_screen_at(&a.cur, 1, c);
+        if (cell && cell->cp == 0x2713u) check = true;
+    }
+    ASSERT_TRUE(check);
+
+    app_feed(&a, "\r");         /* Enter on Word Wrap */
+    app_step(&a);
+    ASSERT_FALSE(a.edit.view.wrap);
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, MenuUndecodableNavWorks)
+{
+    /* Search items mapped onto core commands are live */
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    td_write(&td, "bin.txt", "ab\xff" "cd\n");
+
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "bin.txt", (char[300]){0},
+                                         300)));
+    app_step(&a);
+
+    app_feed(&a, "\x1b[20~");   /* F9 → File */
+    app_feed(&a, "\x1b[C");     /* Edit */
+    app_feed(&a, "\x1b[C");     /* Search */
+    app_feed(&a, "\x1b[B");     /* Down: first enabled = Next Undecodable */
+    app_feed(&a, "\r");
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_NONE, a.mode);
+    ASSERT_EQ(2, a.edit.view.caret_col);   /* the \xff escape at col 2 */
 
     tty_app_close(&a);
 }
@@ -743,7 +900,7 @@ UTEST(TtyApp, ResizeViaWinchAndEscapeSequence)
     app_step(&a);
     ASSERT_EQ(10, a.cur.rows);
     ASSERT_EQ(40, a.cur.cols);
-    ASSERT_EQ(9, a.vp.rows);
+    ASSERT_EQ(8, a.vp.rows);
     ASSERT_TRUE(cell_flags(&a, 9, 0, BRD_TTY_CF_REVERSE));
 
     tty_app_close(&a);
@@ -778,10 +935,10 @@ UTEST(TtyApp, ByteFeedingEqualsWholeChunks)
     ASSERT_EQ(va->caret_row, vb->caret_row);
     ASSERT_EQ(va->caret_col, vb->caret_col);
     ASSERT_EQ(2, va->caret_col);   /* pasted "hi" replaced the selection */
-    ASSERT_TRUE(cell_is(&a, 0, 1, 'i'));
-    ASSERT_TRUE(cell_is(&b, 0, 1, 'i'));
-    ASSERT_FALSE(cell_is(&a, 0, 2, 'h'));
-    ASSERT_FALSE(cell_is(&b, 0, 2, 'h'));
+    ASSERT_TRUE(cell_is(&a, 1, 1, 'i'));
+    ASSERT_TRUE(cell_is(&b, 1, 1, 'i'));
+    ASSERT_FALSE(cell_is(&a, 1, 2, 'h'));
+    ASSERT_FALSE(cell_is(&b, 1, 2, 'h'));
 
     tty_app_close(&a);
     tty_app_close(&b);
@@ -866,9 +1023,9 @@ UTEST(TtyApp, CopyEmitsOsc52AndPasteUsesResponse)
     app_step(&a);
     ASSERT_FALSE(a.paste_pending);
     /* the paste replaced the active selection ("hi") */
-    ASSERT_TRUE(cell_is(&a, 0, 0, 'o'));
-    ASSERT_TRUE(cell_is(&a, 0, 3, 'y'));
-    ASSERT_FALSE(cell_is(&a, 0, 4, 'y'));
+    ASSERT_TRUE(cell_is(&a, 1, 0, 'o'));
+    ASSERT_TRUE(cell_is(&a, 1, 3, 'y'));
+    ASSERT_FALSE(cell_is(&a, 1, 4, 'y'));
 
     tty_app_close(&a);
 }
@@ -891,8 +1048,8 @@ UTEST(TtyApp, PasteFallsBackToExecOnSilence)
     app_step(&a);
     ASSERT_TRUE(exec_read_called);
     ASSERT_FALSE(a.paste_pending);
-    ASSERT_TRUE(cell_is(&a, 0, 2, 'f'));   /* hi + from-exec */
-    ASSERT_TRUE(cell_is(&a, 0, 10, 'c'));
+    ASSERT_TRUE(cell_is(&a, 1, 2, 'f'));   /* hi + from-exec */
+    ASSERT_TRUE(cell_is(&a, 1, 10, 'c'));
 
     tty_clip_exec_set_backend(NULL, NULL);
     tty_app_close(&a);
@@ -918,8 +1075,8 @@ UTEST(TtyApp, BracketPairGetsBracketColor)
     ASSERT_TRUE(a.edit.view.brk_kind != 0);
     bool r0 = false, r1 = false;
     for (int32_t c = 0; c < 8; c++) {
-        BrdTtyCell *c0 = tty_screen_at(&a.cur, 0, c);
-        BrdTtyCell *c1 = tty_screen_at(&a.cur, 1, c);
+        BrdTtyCell *c0 = tty_screen_at(&a.cur, 1, c);
+        BrdTtyCell *c1 = tty_screen_at(&a.cur, 2, c);
         if (c0 && c0->cp == '{' && c0->fg == a.theme.bracket) r0 = true;
         if (c1 && c1->cp == '}' && c1->fg == a.theme.bracket) r1 = true;
     }
