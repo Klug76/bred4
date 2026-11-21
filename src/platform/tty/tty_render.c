@@ -224,9 +224,9 @@ static void blank_row(BrdTtyApp *a, int32_t sr)
         cell_put(a, sr, c, 0, BRD_TTY_COLOR_DEFAULT, 0, 1, NULL, 0);
 }
 
-static void fill_row(BrdTtyApp *a, int32_t sr, int64_t vrow)
+static void fill_row(BrdTtyApp *a, int pane, int32_t sr, int64_t vrow)
 {
-    BrdDoc *doc = a->edit.view.doc;
+    BrdDoc *doc = a->edit[pane].view.doc;
     int32_t cols = a->cur.cols;
     int32_t x0 = a->gutter ? tty_render_gutter_width(a) : 0;
     blank_row(a, sr);
@@ -235,10 +235,10 @@ static void fill_row(BrdTtyApp *a, int32_t sr, int64_t vrow)
     uint32_t seed_byte = 0;
     bool have_seed = false;
 
-    if (a->edit.view.wrap) {
+    if (a->edit[pane].view.wrap) {
         BrdWrapRow wr;
-        if (!brd_wrap_visual_to_row(a->edit.view.wrap_state, doc, vrow,
-                                    &wr)
+        if (!brd_wrap_visual_to_row(a->edit[pane].view.wrap_state, doc,
+                                    vrow, &wr)
             || (int64_t)wr.line >= doc->line_count)
             return;
         line      = wr.line;
@@ -251,7 +251,7 @@ static void fill_row(BrdTtyApp *a, int32_t sr, int64_t vrow)
     } else {
         if ((int64_t)vrow >= doc->line_count) return;
         line      = (int)vrow;
-        win_first = (uint32_t)a->edit.view.h_scroll;
+        win_first = (uint32_t)a->edit[pane].view.h_scroll;
         win_span  = (uint32_t)(cols - x0);
     }
 
@@ -262,7 +262,7 @@ static void fill_row(BrdTtyApp *a, int32_t sr, int64_t vrow)
     if (!d || d->count == 0) return;
 
     BrdLineBytes lb = brd_doc_line_bytes(doc, line);
-    RowSel rs = row_sel(&a->edit, doc, line);
+    RowSel rs = row_sel(&a->edit[pane], doc, line);
 
     uint32_t lo = map_entry_at(d, win_first);
     uint32_t win_end = win_first + win_span;
@@ -289,12 +289,11 @@ static void fill_row(BrdTtyApp *a, int32_t sr, int64_t vrow)
 
     for (uint32_t i = 0; i < n_ents; i++) {
         fill_entry(a, sr, &ents[i], (int32_t)win_first, lb.ptr, lb.len,
-                   a->edit.view.show_invisibles,
+                   a->edit[pane].view.show_invisibles,
                    entry_selected(&rs, &ents[i]),
                    n_ents <= TTY_STYLE_CAP ? styles[i] : 0, x0);
     }
 
-    /* diagnostics: underline the error byte ranges in the error color */
     const BrdDiagSpan *dspans = NULL;
     uint32_t n_dspans = 0;
     if (brd_diag_line_view(doc, line, &dspans, &n_dspans) > 0) {
@@ -304,8 +303,7 @@ static void fill_row(BrdTtyApp *a, int32_t sr, int64_t vrow)
                             a->theme.error, BRD_TTY_CF_UNDERLINE, x0);
     }
 
-    /* bracket pair (the core keeps the cache on caret moves) */
-    const BrdView *v = &a->edit.view;
+    const BrdView *v = &a->edit[pane].view;
     if (v->brk_kind != 0) {
         if (line == v->brk_row0)
             highlight_cells(a, sr, ents, n_ents, (int32_t)win_first,
@@ -321,9 +319,10 @@ static void fill_row(BrdTtyApp *a, int32_t sr, int64_t vrow)
 }
 
 /* Screen cell of the caret: the same cell-first rule as win. */
-static void caret_screen(BrdTtyApp *a, int32_t *out_row, int32_t *out_col)
+static void caret_screen(BrdTtyApp *a, int pane, int32_t base,
+                         int32_t *out_row, int32_t *out_col)
 {
-    const BrdView *v = &a->edit.view;
+    const BrdView *v = &a->edit[pane].view;
     BrdDoc *doc = v->doc;
     int32_t sr = 0, sc = 0;
 
@@ -346,10 +345,10 @@ static void caret_screen(BrdTtyApp *a, int32_t *out_row, int32_t *out_col)
         sc = (int32_t)(cell - (uint32_t)v->h_scroll);
     }
     if (sr < 0) sr = 0;
-    if (sr >= a->vp.rows) sr = a->vp.rows - 1;
+    if (sr >= a->vp[pane].rows) sr = a->vp[pane].rows - 1;
     if (sc < 0) sc = 0;
-    if (sc >= a->vp.cells) sc = a->vp.cells - 1;
-    *out_row = sr + TTY_MENU_BAR_ROWS;
+    if (sc >= a->vp[pane].cells) sc = a->vp[pane].cells - 1;
+    *out_row = sr + base;
     *out_col = sc;
 }
 
@@ -371,7 +370,7 @@ static void status_details(BrdTtyApp *a, char *out, size_t cap)
         snprintf(out, cap, "%s", a->msg);
         return;
     }
-    const BrdEditState *st = &a->edit;
+    const BrdEditState *st = &a->edit[a->pane];
     const BrdView *v = &st->view;
     char pos[64];
     if (v->wrap || v->caret_cell < 0) {
@@ -472,32 +471,38 @@ int32_t tty_render_gutter_width(struct BrdTtyApp *a)
 static void render_gutter(BrdTtyApp *a)
 {
     int32_t w = tty_render_gutter_width(a);
-    BrdDoc *doc = a->edit.view.doc;
-    const BrdView *v = &a->edit.view;
-    for (int32_t r = 0; r < a->vp.rows; r++) {
-        int32_t sr = r + TTY_MENU_BAR_ROWS;
-        int64_t vrow = (int64_t)v->v_scroll + r;
-        int line = -1;
-        if (v->wrap) {
-            BrdWrapRow wr;
-            if (brd_wrap_visual_to_row(v->wrap_state, doc, vrow, &wr)
-                && wr.start_byte == 0
-                && (int64_t)wr.line < doc->line_count)
-                line = wr.line;
-        } else if (vrow < doc->line_count) {
-            line = (int)vrow;
-        }
-        char num[32];
-        memset(num, ' ', (size_t)w);
-        num[w] = 0;
-        if (line >= 0)
-            snprintf(num, sizeof num, "%*d ", (int)w - 1, line + 1);
-        uint32_t fg = line >= 0 && line == v->caret_row
-                          ? BRD_TTY_COLOR_DEFAULT
-                          : a->theme.dim;
-        for (int32_t c = 0; c < w; c++) {
-            uint8_t ch = (uint8_t)(num[c] ? num[c] : ' ');
-            cell_put(a, sr, c, ch < 0x80u ? ch : '?', fg, 0, 1, NULL, 0);
+    int32_t top = TTY_MENU_BAR_ROWS;
+    int pane_count = a->split ? 2 : 1;
+    for (int p = 0; p < pane_count; p++) {
+        int32_t base = top + (p == 1 ? a->vp[0].rows : 0);
+        BrdDoc *doc = a->edit[p].view.doc;
+        const BrdView *v = &a->edit[p].view;
+        for (int32_t r = 0; r < a->vp[p].rows; r++) {
+            int32_t sr = base + r;
+            int64_t vrow = (int64_t)v->v_scroll + r;
+            int line = -1;
+            if (v->wrap) {
+                BrdWrapRow wr;
+                if (brd_wrap_visual_to_row(v->wrap_state, doc, vrow, &wr)
+                    && wr.start_byte == 0
+                    && (int64_t)wr.line < doc->line_count)
+                    line = wr.line;
+            } else if (vrow < doc->line_count) {
+                line = (int)vrow;
+            }
+            char num[32];
+            memset(num, ' ', (size_t)w);
+            num[w] = 0;
+            if (line >= 0)
+                snprintf(num, sizeof num, "%*d ", (int)w - 1, line + 1);
+            uint32_t fg = line >= 0 && line == v->caret_row
+                              ? BRD_TTY_COLOR_DEFAULT
+                              : a->theme.dim;
+            for (int32_t c = 0; c < w; c++) {
+                uint8_t ch = (uint8_t)(num[c] ? num[c] : ' ');
+                cell_put(a, sr, c, ch < 0x80u ? ch : '?', fg, 0, 1, NULL,
+                         0);
+            }
         }
     }
 }
@@ -537,10 +542,23 @@ void tty_render_paint(BrdTtyApp *a)
     a->needs_paint = false;
 
     tty_out_clear(&a->out);
-    for (int32_t r = 0; r < a->vp.rows; r++)
-        fill_row(a, r + TTY_MENU_BAR_ROWS,
-                 (int64_t)a->edit.view.v_scroll + r);
+    int32_t top = TTY_MENU_BAR_ROWS;
+    for (int32_t r = 0; r < a->vp[0].rows; r++)
+        fill_row(a, 0, top + r, (int64_t)a->edit[0].view.v_scroll + r);
+    if (a->split)
+        for (int32_t r = 0; r < a->vp[1].rows; r++)
+            fill_row(a, 1, top + a->vp[0].rows + r,
+                     (int64_t)a->edit[1].view.v_scroll + r);
     if (a->gutter) render_gutter(a);
+    /* the inactive pane's caret is a drawn cell; only the active pane
+     * gets the terminal cursor (registry §3.1) */
+    if (a->split) {
+        int32_t ir = 0, ic = 0;
+        caret_screen(a, a->pane ^ 1,
+                     top + (a->pane == 0 ? a->vp[0].rows : 0), &ir, &ic);
+        cell_put(a, ir, ic, 0, BRD_TTY_COLOR_DEFAULT, BRD_TTY_CF_REVERSE,
+                 1, NULL, 0);
+    }
     if (a->cur.rows > 1) {
         if (a->mode == TTY_MODE_PROMPT)
             tty_minibuf_render(a);
@@ -557,13 +575,7 @@ void tty_render_paint(BrdTtyApp *a)
         return;
     }
 
-    if (a->mode == TTY_MODE_PROMPT) {
-        a->caret_row = a->cur.rows - 1;
-        a->caret_col = tty_minibuf_caret_col(a);
-        if (a->caret_col >= a->cur.cols) a->caret_col = a->cur.cols - 1;
-    } else {
-        caret_screen(a, &a->caret_row, &a->caret_col);
-    }
+    caret_screen(a, a->pane, top, &a->caret_row, &a->caret_col);
     char cup[32];
     int n = snprintf(cup, sizeof cup, "\x1b[%d;%dH", a->caret_row + 1,
                      a->caret_col + 1);

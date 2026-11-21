@@ -98,6 +98,9 @@ static const TtyBind k_binds[] = {
     { 0, 'f', BRD_TTY_MOD_ALT,                 TTY_ACT_MENU, 0 },
     /* file */
     { 0, 'o', BRD_TTY_MOD_CTRL,                TTY_ACT_OPEN, 0 },
+    /* view */
+    { 0, '_', BRD_TTY_MOD_CTRL,                TTY_ACT_SPLIT, 0 },
+    { BRD_TTY_KEY_F6, 0, 0,                    TTY_ACT_FOCUS, 0 },
     /* search */
     { 0, 'f', BRD_TTY_MOD_CTRL,                TTY_ACT_FIND, 0 },
     { BRD_TTY_KEY_F3, 0, 0,                    TTY_ACT_FIND_NEXT, 0 },
@@ -112,9 +115,11 @@ static const TtyBind *bind_match(BrdTtyKey key, uint32_t cp, uint32_t mods,
     for (size_t i = 0; i < sizeof k_binds / sizeof k_binds[0]; i++) {
         const TtyBind *b = &k_binds[i];
         if (b->key != key) continue;
-        if (key == BRD_TTY_KEY_NONE
-            && b->cp != (mods & BRD_TTY_MOD_CTRL ? cp | 0x20u : cp))
-            continue;
+        if (key == BRD_TTY_KEY_NONE) {
+            /* Ctrl lowercases letters, but ^_ arrives as '_' raw */
+            uint32_t want = mods & BRD_TTY_MOD_CTRL ? cp | 0x20u : cp;
+            if (b->cp != want && b->cp != cp) continue;
+        }
         if (b->mods != mods) continue;
         return b;
     }
@@ -144,8 +149,8 @@ void tty_keys_paste_via_exec(BrdTtyApp *a, bool plain)
     if (a->mode == TTY_MODE_PROMPT)
         tty_minibuf_paste(a, bytes, (uint32_t)len);
     else
-        brd_edit_paste_bytes(&a->edit, bytes, (uint32_t)len, false, plain,
-                             a->now_us, &a->vp);
+        brd_edit_paste_bytes(&a->edit[a->pane], bytes, (uint32_t)len, false, plain,
+                             a->now_us, &a->vp[a->pane]);
     tty_clip_set(&a->clip, bytes, (uint32_t)len, false);
     free(bytes);
 }
@@ -155,7 +160,7 @@ void tty_keys_paste_via_exec(BrdTtyApp *a, bool plain)
 static void start_paste(BrdTtyApp *a, bool plain)
 {
     if (a->clip.has) {
-        brd_edit_paste(&a->edit, plain, a->now_us, &a->vp);
+        brd_edit_paste(&a->edit[a->pane], plain, a->now_us, &a->vp[a->pane]);
         return;
     }
     if (!a->osc52_available) {
@@ -181,19 +186,19 @@ static bool any_selection(const BrdEditState *st)
 
 void tty_keys_exec_action(BrdTtyApp *a, TtyAction act, int arg, bool extend)
 {
-    BrdEditState *st = &a->edit;
+    BrdEditState *st = &a->edit[a->pane];
     switch (act) {
     case TTY_ACT_MOVE:
-        brd_edit_move(st, (BrdEditMove)arg, extend, a->now_us, &a->vp);
+        brd_edit_move(st, (BrdEditMove)arg, extend, a->now_us, &a->vp[a->pane]);
         return;
     case TTY_ACT_CMD:
-        brd_edit_cmd(st, (BrdEditCmd)arg, a->now_us, &a->vp);
+        brd_edit_cmd(st, (BrdEditCmd)arg, a->now_us, &a->vp[a->pane]);
         return;
     case TTY_ACT_TEXT:
-        brd_edit_text(st, (const uint8_t *)"\r", 1, a->now_us, &a->vp);
+        brd_edit_text(st, (const uint8_t *)"\r", 1, a->now_us, &a->vp[a->pane]);
         return;
     case TTY_ACT_TAB:
-        brd_edit_tab(st, extend, a->now_us, &a->vp);
+        brd_edit_tab(st, extend, a->now_us, &a->vp[a->pane]);
         return;
     case TTY_ACT_COPY: {
         uint8_t *bytes = NULL;
@@ -207,7 +212,7 @@ void tty_keys_exec_action(BrdTtyApp *a, TtyAction act, int arg, bool extend)
         return;
     }
     case TTY_ACT_CUT:
-        brd_edit_cut(st, a->now_us, &a->vp);
+        brd_edit_cut(st, a->now_us, &a->vp[a->pane]);
         return;
     case TTY_ACT_PASTE:
         start_paste(a, false);
@@ -227,7 +232,7 @@ void tty_keys_exec_action(BrdTtyApp *a, TtyAction act, int arg, bool extend)
         a->quit = true;
         return;
     case TTY_ACT_WRAP:
-        brd_edit_set_wrap(st, !st->view.wrap, &a->vp);
+        brd_edit_set_wrap(st, !st->view.wrap, &a->vp[a->pane]);
         return;
     case TTY_ACT_INVIS:
         st->view.show_invisibles = !st->view.show_invisibles;
@@ -263,6 +268,14 @@ void tty_keys_exec_action(BrdTtyApp *a, TtyAction act, int arg, bool extend)
     case TTY_ACT_GUTTER:
         a->gutter = !a->gutter;
         tty_app_on_resize(a);
+        return;
+    case TTY_ACT_SPLIT:
+        a->split = !a->split;
+        tty_app_on_resize(a);
+        return;
+    case TTY_ACT_FOCUS:
+        if (a->split) a->pane ^= 1;
+        a->needs_paint = true;
         return;
     case TTY_ACT_NONE:
     default:
@@ -336,10 +349,12 @@ static void handle_mode(BrdTtyApp *a, const BrdTtyEvent *ev)
 static void mouse_point(BrdTtyApp *a, int32_t row, int32_t col,
                         bool extend_always, bool extend_if_sel)
 {
-    BrdEditState *st = &a->edit;
+    BrdEditState *st = &a->edit[a->pane];
     BrdDoc *doc = st->view.doc;
     if (!doc) return;
-    int64_t vrow = (int64_t)st->view.v_scroll + row - TTY_MENU_BAR_ROWS;
+    int32_t base = TTY_MENU_BAR_ROWS
+                   + (a->split && a->pane == 1 ? a->vp[0].rows : 0);
+    int64_t vrow = (int64_t)st->view.v_scroll + row - base;
     int32_t colv = col - tty_render_gutter_width(a);
     if (colv < 0) return;   /* gutter clicks are not wired (registry) */
     int32_t cell = colv + (int32_t)st->view.h_scroll;
@@ -370,7 +385,7 @@ static void mouse_point(BrdTtyApp *a, int32_t row, int32_t col,
     }
     brd_view_set_stream(&st->view, st->anchor_row, st->anchor_col,
                         st->view.caret_row, st->view.caret_col);
-    brd_edit_finish_caret(st, &a->vp, a->now_us);
+    brd_edit_finish_caret(st, &a->vp[a->pane], a->now_us);
     a->needs_paint = true;
 }
 
@@ -395,16 +410,22 @@ static void tty_keys_mouse(BrdTtyApp *a, const BrdTtyEvent *ev)
     default:
         break;
     }
+    if (a->split && ev->mouse_act == BRD_TTY_MOUSE_PRESS
+        && ev->mouse_row >= TTY_MENU_BAR_ROWS) {
+        int32_t top = TTY_MENU_BAR_ROWS;
+        a->pane = ev->mouse_row >= top + a->vp[0].rows ? 1 : 0;
+        a->needs_paint = true;
+    }
     switch (ev->mouse_act) {
     case BRD_TTY_MOUSE_WHEEL_UP:
         for (int i = 0; i < 3; i++)
-            brd_edit_cmd(&a->edit, BRD_EDIT_CMD_SCROLL_LINE_UP, a->now_us,
-                         &a->vp);
+            brd_edit_cmd(&a->edit[a->pane], BRD_EDIT_CMD_SCROLL_LINE_UP, a->now_us,
+                         &a->vp[a->pane]);
         return;
     case BRD_TTY_MOUSE_WHEEL_DOWN:
         for (int i = 0; i < 3; i++)
-            brd_edit_cmd(&a->edit, BRD_EDIT_CMD_SCROLL_LINE_DOWN, a->now_us,
-                         &a->vp);
+            brd_edit_cmd(&a->edit[a->pane], BRD_EDIT_CMD_SCROLL_LINE_DOWN, a->now_us,
+                         &a->vp[a->pane]);
         return;
     case BRD_TTY_MOUSE_PRESS:
         mouse_point(a, ev->mouse_row, ev->mouse_col, false,
@@ -450,7 +471,7 @@ static void event_text(BrdTtyApp *a, const BrdTtyEvent *ev)
     if (!ev->utf8_len && !ev->len) return;
     const uint8_t *text = ev->utf8_len ? ev->utf8 : ev->bytes;
     uint32_t len = ev->utf8_len ? ev->utf8_len : ev->len;
-    brd_edit_text(&a->edit, text, len, a->now_us, &a->vp);
+    brd_edit_text(&a->edit[a->pane], text, len, a->now_us, &a->vp[a->pane]);
 }
 
 static void event_key(BrdTtyApp *a, const BrdTtyEvent *ev)
@@ -460,9 +481,9 @@ static void event_key(BrdTtyApp *a, const BrdTtyEvent *ev)
         return;
     }
     if (ev->key == BRD_TTY_KEY_ESC) {
-        if (any_selection(&a->edit))
-            brd_edit_move(&a->edit, BRD_EDIT_MOVE_CLEAR_SELECTION, false,
-                          a->now_us, &a->vp);
+        if (any_selection(&a->edit[a->pane]))
+            brd_edit_move(&a->edit[a->pane], BRD_EDIT_MOVE_CLEAR_SELECTION, false,
+                          a->now_us, &a->vp[a->pane]);
         else if (brd_edit_dirty(a->sess.doc, a->sess.saved_once)) {
             a->confirm_goal = TTY_CONFIRM_QUIT;
             a->mode = TTY_MODE_CONFIRM;
@@ -515,8 +536,8 @@ static void paste_end(BrdTtyApp *a)
         if (a->mode == TTY_MODE_PROMPT)
             tty_minibuf_paste(a, a->paste_buf, a->paste_len);
         else
-            brd_edit_paste_bytes(&a->edit, a->paste_buf, a->paste_len,
-                                 false, false, a->now_us, &a->vp);
+            brd_edit_paste_bytes(&a->edit[a->pane], a->paste_buf, a->paste_len,
+                                 false, false, a->now_us, &a->vp[a->pane]);
     }
     a->paste_len = 0;
 }
@@ -577,8 +598,8 @@ void tty_keys_event(BrdTtyApp *a, const BrdTtyEvent *ev)
                 if (a->mode == TTY_MODE_PROMPT)
                     tty_minibuf_paste(a, text, (uint32_t)text_len);
                 else
-                    brd_edit_paste(&a->edit, a->paste_plain, a->now_us,
-                                   &a->vp);
+                    brd_edit_paste(&a->edit[a->pane], a->paste_plain, a->now_us,
+                                   &a->vp[a->pane]);
             }
             free(text);
             a->needs_paint = true;

@@ -36,7 +36,9 @@ typedef enum {
     TTY_ACT_FIND_NEXT,
     TTY_ACT_FIND_PREV,
     TTY_ACT_REPLACE,
-    TTY_ACT_GUTTER
+    TTY_ACT_GUTTER,
+    TTY_ACT_SPLIT,
+    TTY_ACT_FOCUS
 } TtyAction;
 
 /* Dispatch one decoder event into the app (keys, text, paste stream,

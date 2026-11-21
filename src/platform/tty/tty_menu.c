@@ -44,7 +44,7 @@ static bool en_redo(struct BrdTtyApp *a)
 }
 static bool en_selection(struct BrdTtyApp *a)
 {
-    const BrdView *v = &a->edit.view;
+    const BrdView *v = &a->edit[a->pane].view;
     return v->has_selection
         && (v->sel_mode == BRD_SEL_STREAM || v->sel_mode == BRD_SEL_BLOCK);
 }
@@ -55,8 +55,9 @@ static bool en_nonempty(struct BrdTtyApp *a)
 }
 static bool en_find_next(BrdTtyApp *a) { return a->find_has; }
 static bool chk_gutter(BrdTtyApp *a) { return a->gutter; }
-static bool chk_wrap(BrdTtyApp *a)  { return a->edit.view.wrap; }
-static bool chk_invis(BrdTtyApp *a) { return a->edit.view.show_invisibles; }
+static bool chk_split(BrdTtyApp *a)  { return a->split; }
+static bool chk_wrap(BrdTtyApp *a)  { return a->edit[a->pane].view.wrap; }
+static bool chk_invis(BrdTtyApp *a) { return a->edit[a->pane].view.show_invisibles; }
 
 static const TtyMenuItem k_convert[] = {
     { "To Spaces", en_nonempty, NULL, false, NULL, 0,
@@ -115,7 +116,7 @@ static const TtyMenuItem k_view[] = {
     { "Show Invisibles",   en_always, chk_invis, false, NULL, 0,
       TTY_ACT_INVIS, 0 },
     { "Show Line Numbers", en_always, chk_gutter, false, NULL, 0, TTY_ACT_GUTTER, 0 },
-    { "Split View",        en_never, NULL, false, NULL, 0, TTY_ACT_NONE, 0 },
+    { "Split View",        en_always, chk_split, false, NULL, 0, TTY_ACT_SPLIT, 0 },
 };
 
 static const TtyMenuItem k_tools[] = {
