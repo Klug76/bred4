@@ -149,6 +149,8 @@ typedef struct {
     void     **lines_handle;   /* flo_pool → BrdLine[] (one block)   */
     int        line_count;
     uint32_t   content_version;  /* bumped by every content change   */
+    uint32_t   saved_version;    /* content_version at the last save */
+    bool       has_saved;        /* a save has stamped saved_version */
     uint32_t   escape_count;     /* live byte escapes in the document */
     int        tab_size;         /* tab stop width in cells (>= 1)      */
     uint8_t    indent_mode;      /* BrdIndentMode                       */

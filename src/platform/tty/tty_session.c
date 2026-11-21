@@ -201,6 +201,7 @@ bool tty_session_save(BrdTtyApp *a)
     }
     tty_file_stat_ex(s->path, &s->disk);
     s->saved_once = true;
+    brd_doc_mark_saved(s->doc);
     flo_squeeze(a->pool);
     return true;
 }
