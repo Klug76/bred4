@@ -50,3 +50,7 @@ void tty_session_commit_mru(struct BrdTtyApp *a);
 /* ${config}/bred4/find.ini → a->prefs; commit merges and writes. */
 void tty_session_load_prefs(struct BrdTtyApp *a);
 void tty_session_commit_prefs(struct BrdTtyApp *a);
+
+/* ${config}/bred4/settings.ini [tty] applied to the fresh app; the
+ * BR4_TTY_COLOR env wins over the file. */
+void tty_session_load_settings(struct BrdTtyApp *a);

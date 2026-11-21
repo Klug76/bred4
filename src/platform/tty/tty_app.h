@@ -44,8 +44,8 @@ typedef struct BrdTtyApp {
     TtySession       sess;
     BrdEditState     edit;
     BrdEditViewport  vp;            /* text area (chrome excluded) */
-    bool       gutter;              /* line numbers (View menu; the
-                                       settings default lands in T4.8) */
+    bool       gutter;              /* line numbers (View menu) */
+    bool       color256;            /* the settings/env color mode */
     bool       quit, needs_paint, alt_entered, bracketed, failed;
     TtyMode    mode;
     TtyMenuState menu;

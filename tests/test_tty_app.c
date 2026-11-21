@@ -224,6 +224,7 @@ UTEST(TtyApp, BootstrapSequence)
     BrdTtyApp a;
     BrdTtyOps ops = fake_ops(&f);
     ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
     ASSERT_TRUE(a.sess.doc != NULL);
     ASSERT_EQ(0u, (size_t)a.sess.doc->hist.pos);
 
@@ -262,6 +263,7 @@ UTEST(TtyApp, OpenRendersTextAndStatusline)
     BrdTtyApp a;
     BrdTtyOps ops = fake_ops(&f);
     ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
     ASSERT_TRUE(tty_app_load(&a, td_path(&td, "doc.txt", (char[300]){0},
                                          300)));
     ASSERT_EQ(3, a.sess.doc->line_count);   /* trailing empty tail line */
@@ -294,6 +296,7 @@ UTEST(TtyApp, TypingMovementUndo)
     BrdTtyApp a;
     BrdTtyOps ops = fake_ops(&f);
     ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
 
     app_feed(&a, "X");          /* plain text */
     app_step(&a);
@@ -328,6 +331,7 @@ UTEST(TtyApp, ShiftArrowExtendsSelection)
     BrdTtyApp a;
     BrdTtyOps ops = fake_ops(&f);
     ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
 
     app_feed(&a, "abc");
     app_step(&a);
@@ -351,6 +355,7 @@ UTEST(TtyApp, ClipboardRoundTrip)
     BrdTtyApp a;
     BrdTtyOps ops = fake_ops(&f);
     ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
 
     app_feed(&a, "hi");
     app_step(&a);
@@ -384,6 +389,7 @@ UTEST(TtyApp, BracketedPasteIsOneUndoStep)
     BrdTtyApp a;
     BrdTtyOps ops = fake_ops(&f);
     ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
     ASSERT_TRUE(tty_app_enter_screen(&a));   /* arms paste_bracketed */
 
     app_feed(&a, "\x1b[200~one\ntwo\x1b[201~");
@@ -412,6 +418,7 @@ UTEST(TtyApp, WideAndEscapeClusters)
     BrdTtyApp a;
     BrdTtyOps ops = fake_ops(&f);
     ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
     ASSERT_TRUE(tty_app_load(&a, td_path(&td, "cjk.txt", (char[300]){0},
                                          300)));
     app_step(&a);
@@ -439,6 +446,7 @@ UTEST(TtyApp, TabRendersSpacesByCells)
     BrdTtyApp a;
     BrdTtyOps ops = fake_ops(&f);
     ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
     ASSERT_TRUE(tty_app_load(&a, td_path(&td, "tab.txt", (char[300]){0},
                                          300)));
     app_step(&a);
@@ -460,6 +468,7 @@ UTEST(TtyApp, SaveRoundTripByteIdentical)
     BrdTtyApp a;
     BrdTtyOps ops = fake_ops(&f);
     ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
     ASSERT_TRUE(tty_app_load(&a, td_path(&td, "doc.txt", (char[300]){0},
                                          300)));
     app_feed(&a, "X");          /* "Xabc" */
@@ -487,6 +496,7 @@ UTEST(TtyApp, SaveWithoutPathErrors)
     BrdTtyApp a;
     BrdTtyOps ops = fake_ops(&f);
     ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
     app_feed(&a, "\x13");       /* Ctrl+S */
     app_step(&a);
     ASSERT_TRUE(strstr(a.msg, "no file name") != NULL);
@@ -506,6 +516,7 @@ UTEST(TtyApp, QuitPromptPaths)
     BrdTtyApp a;
     BrdTtyOps ops = fake_ops(&f);
     ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
     ASSERT_TRUE(tty_app_load(&a, td_path(&td, "doc.txt", (char[300]){0},
                                          300)));
     app_feed(&a, "X");
@@ -528,6 +539,7 @@ UTEST(TtyApp, QuitPromptPaths)
     BrdTtyApp b;
     BrdTtyOps ops2 = fake_ops(&f);
     ASSERT_TRUE(tty_app_init(&b, &ops2));
+    b.gutter = false;
     ASSERT_TRUE(tty_app_load(&b, td_path(&td, "doc.txt", (char[300]){0},
                                          300)));
     app_feed(&b, "X");
@@ -546,6 +558,7 @@ UTEST(TtyApp, QuitPromptPaths)
     BrdTtyApp c;
     BrdTtyOps ops3 = fake_ops(&f);
     ASSERT_TRUE(tty_app_init(&c, &ops3));
+    c.gutter = false;
     ASSERT_TRUE(tty_app_load(&c, td_path(&td, "doc.txt", (char[300]){0},
                                          300)));
     app_feed(&c, "X");
@@ -566,6 +579,7 @@ UTEST(TtyApp, EscChainSelectionThenClose)
     BrdTtyApp a;
     BrdTtyOps ops = fake_ops(&f);
     ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
 
     app_feed(&a, "hi");
     app_step(&a);
@@ -593,6 +607,7 @@ UTEST(TtyApp, ModeGateEatsKeysUntilEsc)
     BrdTtyApp a;
     BrdTtyOps ops = fake_ops(&f);
     ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
 
     app_feed(&a, "X");
     app_step(&a);
@@ -624,6 +639,7 @@ UTEST(TtyApp, MenuModeConsumesKeysUntilEsc)
     BrdTtyApp a;
     BrdTtyOps ops = fake_ops(&f);
     ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
 
     app_feed(&a, "hi");
     app_step(&a);
@@ -648,6 +664,7 @@ UTEST(TtyApp, OverlayHelpersPaintAndClip)
     BrdTtyApp a;
     BrdTtyOps ops = fake_ops(&f);
     ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
     app_step(&a);
 
     tty_render_text_out(&a, 2, 3, "Open", a.theme.menu_fg,
@@ -682,6 +699,7 @@ UTEST(TtyApp, OverlayDiffRepaintsOnlyOverlay)
     BrdTtyApp a;
     BrdTtyOps ops = fake_ops(&f);
     ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
     ASSERT_TRUE(tty_app_load(&a, td_path(&td, "doc.txt", (char[300]){0},
                                          300)));
     app_step(&a);               /* prev = the plain document frame */
@@ -707,6 +725,7 @@ UTEST(TtyApp, MenubarRenderedOnRow0)
     BrdTtyApp a;
     BrdTtyOps ops = fake_ops(&f);
     ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
     app_step(&a);
 
     ASSERT_TRUE(cell_flags(&a, 0, 0, BRD_TTY_CF_REVERSE));
@@ -724,6 +743,7 @@ UTEST(TtyApp, F9OpensFileMenuAndEscCloses)
     BrdTtyApp a;
     BrdTtyOps ops = fake_ops(&f);
     ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
     app_step(&a);
 
     app_feed(&a, "\x1b[20~");   /* F9 */
@@ -746,6 +766,7 @@ UTEST(TtyApp, MenuEnterRunsUndo)
     BrdTtyApp a;
     BrdTtyOps ops = fake_ops(&f);
     ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
 
     app_feed(&a, "X");
     app_step(&a);
@@ -768,6 +789,7 @@ UTEST(TtyApp, MenuLetterRunsUniqueItem)
     BrdTtyApp a;
     BrdTtyOps ops = fake_ops(&f);
     ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
 
     app_feed(&a, "\x1b[20~");   /* F9 */
     app_feed(&a, "e");          /* Exit is unique in File */
@@ -784,6 +806,7 @@ UTEST(TtyApp, MenuLetterCyclesDuplicates)
     BrdTtyApp a;
     BrdTtyOps ops = fake_ops(&f);
     ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
 
     app_feed(&a, "\x1b[20~");   /* F9 */
     app_feed(&a, "s");          /* Save / Save As share the first letter */
@@ -805,6 +828,7 @@ UTEST(TtyApp, MenuCheckboxTogglesWrap)
     BrdTtyApp a;
     BrdTtyOps ops = fake_ops(&f);
     ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
 
     app_feed(&a, "\x1b\x7a");   /* Alt+Z: wrap on */
     app_step(&a);
@@ -841,6 +865,7 @@ UTEST(TtyApp, MenuUndecodableNavWorks)
     BrdTtyApp a;
     BrdTtyOps ops = fake_ops(&f);
     ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
     ASSERT_TRUE(tty_app_load(&a, td_path(&td, "bin.txt", (char[300]){0},
                                          300)));
     app_step(&a);
@@ -866,6 +891,7 @@ UTEST(TtyApp, WrapToggleAndInvisibles)
     BrdTtyApp a;
     BrdTtyOps ops = fake_ops(&f);
     ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
 
     app_feed(&a, "\x1b\x7a");   /* Alt+Z (ESC prefix) → wrap on */
     app_step(&a);
@@ -889,6 +915,7 @@ UTEST(TtyApp, ResizeViaWinchAndEscapeSequence)
     BrdTtyApp a;
     BrdTtyOps ops = fake_ops(&f);
     ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
 
     f.winch = true;
     out_reset(&a);
@@ -919,6 +946,7 @@ UTEST(TtyApp, ByteFeedingEqualsWholeChunks)
     BrdTtyApp a;
     BrdTtyOps ops = fake_ops(&f);
     ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
     for (const char *p = seq; *p; p++) {
         char one[2] = { *p, 0 };
         app_feed(&a, one);
@@ -929,6 +957,7 @@ UTEST(TtyApp, ByteFeedingEqualsWholeChunks)
     BrdTtyApp b;
     BrdTtyOps ops2 = fake_ops(&f);
     ASSERT_TRUE(tty_app_init(&b, &ops2));
+    b.gutter = false;
     app_feed(&b, seq);
     app_step(&b);
 
@@ -953,6 +982,7 @@ UTEST(TtyApp, EofQuitsWithoutPrompt)
     BrdTtyApp a;
     BrdTtyOps ops = fake_ops(&f);
     ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
     f.wait_rc = -1;             /* stdin closed */
     app_step(&a);
     ASSERT_TRUE(a.quit);
@@ -966,6 +996,7 @@ UTEST(TtyApp, WriteFailureStopsTheLoop)
     BrdTtyApp a;
     BrdTtyOps ops = fake_ops(&f);
     ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
     f.write_ok = false;
     app_feed(&a, "X");
     app_step(&a);
@@ -1000,6 +1031,7 @@ UTEST(TtyApp, CopyEmitsOsc52AndPasteUsesResponse)
     BrdTtyApp a;
     BrdTtyOps ops = fake_ops(&f);
     ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
 
     app_feed(&a, "hi");
     app_step(&a);
@@ -1039,6 +1071,7 @@ UTEST(TtyApp, PasteFallsBackToExecOnSilence)
     BrdTtyApp a;
     BrdTtyOps ops = fake_ops(&f);
     ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
 
     /* stub exec backend: the terminal never answers, the tool chain does */
     exec_read_called = true;
@@ -1064,6 +1097,7 @@ UTEST(TtyApp, BracketPairGetsBracketColor)
     BrdTtyApp a;
     BrdTtyOps ops = fake_ops(&f);
     ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
 
     /* brackets are language-scoped: a JSON file with a {} pair */
     TempDir td;
@@ -1100,6 +1134,7 @@ UTEST(TtyApp, CtrlOOpenFlowWithDirtyConfirm)
     BrdTtyApp a;
     BrdTtyOps ops = fake_ops(&f);
     ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
     ASSERT_TRUE(tty_app_load(&a, td_path(&td, "a.txt", (char[300]){0},
                                          300)));
     app_feed(&a, "X");
@@ -1143,6 +1178,7 @@ UTEST(TtyApp, OpenCompletionCycle)
     BrdTtyApp a;
     BrdTtyOps ops = fake_ops(&f);
     ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
 
     app_feed(&a, "\x0f");       /* Ctrl+O */
     app_step(&a);
@@ -1181,6 +1217,7 @@ UTEST(TtyApp, SaveAsWritesPath)
     BrdTtyApp a;
     BrdTtyOps ops = fake_ops(&f);
     ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
 
     app_feed(&a, "Q");
     app_step(&a);
@@ -1216,6 +1253,7 @@ UTEST(TtyApp, GotoLinePrompt)
     BrdTtyApp a;
     BrdTtyOps ops = fake_ops(&f);
     ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
     ASSERT_TRUE(tty_app_load(&a, td_path(&td, "doc.txt", (char[300]){0},
                                          300)));
     app_step(&a);
@@ -1271,6 +1309,7 @@ UTEST(TtyApp, MruRoundtrip)
     BrdTtyApp a;
     BrdTtyOps ops = fake_ops(&f);
     ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
     ASSERT_TRUE(tty_app_load(&a, td_path(&td, "doc.txt", (char[300]){0},
                                          300)));
     ASSERT_EQ((size_t)1, a.mru.count);
@@ -1284,6 +1323,7 @@ UTEST(TtyApp, MruRoundtrip)
     BrdTtyApp b;
     BrdTtyOps ops2 = fake_ops(&f);
     ASSERT_TRUE(tty_app_init(&b, &ops2));
+    b.gutter = false;
     ASSERT_EQ((size_t)1, b.mru.count);
     ASSERT_TRUE(strstr(b.mru.items[0].path, "doc.txt") != NULL);
     tty_app_close(&b);
@@ -1303,6 +1343,7 @@ UTEST(TtyApp, FindBasicAndF3)
     BrdTtyApp a;
     BrdTtyOps ops = fake_ops(&f);
     ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
     ASSERT_TRUE(tty_app_load(&a, td_path(&td, "doc.txt", (char[300]){0},
                                          300)));
     app_step(&a);
@@ -1349,6 +1390,7 @@ UTEST(TtyApp, FindWrapsBothWays)
     BrdTtyApp a;
     BrdTtyOps ops = fake_ops(&f);
     ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
     ASSERT_TRUE(tty_app_load(&a, td_path(&td, "doc.txt", (char[300]){0},
                                          300)));
     app_step(&a);
@@ -1378,6 +1420,7 @@ UTEST(TtyApp, FindHistoryAndFlags)
     BrdTtyApp a;
     BrdTtyOps ops = fake_ops(&f);
     ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
     ASSERT_TRUE(tty_app_load(&a, td_path(&td, "doc.txt", (char[300]){0},
                                          300)));
     app_step(&a);
@@ -1416,6 +1459,7 @@ UTEST(TtyApp, FindNextWithoutPattern)
     BrdTtyApp a;
     BrdTtyOps ops = fake_ops(&f);
     ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
 
     app_feed(&a, "\x1b[13~");   /* F3 with no query yet */
     app_step(&a);
@@ -1435,6 +1479,7 @@ UTEST(TtyApp, ReplaceOneByOne)
     BrdTtyApp a;
     BrdTtyOps ops = fake_ops(&f);
     ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
     ASSERT_TRUE(tty_app_load(&a, td_path(&td, "doc.txt", (char[300]){0},
                                          300)));
     app_step(&a);
@@ -1483,6 +1528,7 @@ UTEST(TtyApp, ReplaceAllAltA)
     BrdTtyApp a;
     BrdTtyOps ops = fake_ops(&f);
     ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
     ASSERT_TRUE(tty_app_load(&a, td_path(&td, "doc.txt", (char[300]){0},
                                          300)));
     app_step(&a);
@@ -1520,6 +1566,7 @@ UTEST(TtyApp, ReplaceNotFoundAndMenu)
     BrdTtyApp a;
     BrdTtyOps ops = fake_ops(&f);
     ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
     ASSERT_TRUE(tty_app_load(&a, td_path(&td, "doc.txt", (char[300]){0},
                                          300)));
     app_step(&a);
@@ -1565,6 +1612,7 @@ UTEST(TtyApp, GutterRendersAndOffsets)
     BrdTtyApp a;
     BrdTtyOps ops = fake_ops(&f);
     ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
     ASSERT_TRUE(tty_app_load(&a, td_path(&td, "doc.txt", (char[300]){0},
                                          300)));
     boot_gutter(&a);
@@ -1594,6 +1642,7 @@ UTEST(TtyApp, GutterWidthGrowsWithLines)
     BrdTtyApp a;
     BrdTtyOps ops = fake_ops(&f);
     ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
     ASSERT_TRUE(tty_app_load(&a, td_path(&td, "doc.txt", (char[300]){0},
                                          300)));
     boot_gutter(&a);
@@ -1617,6 +1666,7 @@ UTEST(TtyApp, GutterToggleFromMenu)
     BrdTtyApp a;
     BrdTtyOps ops = fake_ops(&f);
     ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
     ASSERT_TRUE(tty_app_load(&a, td_path(&td, "doc.txt", (char[300]){0},
                                          300)));
     app_step(&a);
@@ -1663,6 +1713,7 @@ UTEST(TtyApp, GutterWrapContinuationBlank)
     BrdTtyApp a;
     BrdTtyOps ops = fake_ops(&f);
     ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
     ASSERT_TRUE(tty_app_load(&a, td_path(&td, "doc.txt", (char[300]){0},
                                          300)));
     boot_gutter(&a);
@@ -1686,6 +1737,7 @@ UTEST(TtyApp, MouseClickMovesCaret)
     BrdTtyApp a;
     BrdTtyOps ops = fake_ops(&f);
     ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
     ASSERT_TRUE(tty_app_load(&a, td_path(&td, "doc.txt", (char[300]){0},
                                          300)));
     app_step(&a);
@@ -1713,6 +1765,7 @@ UTEST(TtyApp, MouseDragSelects)
     BrdTtyApp a;
     BrdTtyOps ops = fake_ops(&f);
     ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
     ASSERT_TRUE(tty_app_load(&a, td_path(&td, "doc.txt", (char[300]){0},
                                          300)));
     app_step(&a);
@@ -1741,6 +1794,7 @@ UTEST(TtyApp, MouseWheelScrolls)
     BrdTtyApp a;
     BrdTtyOps ops = fake_ops(&f);
     ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
     ASSERT_TRUE(tty_app_load(&a, td_path(&td, "doc.txt", (char[300]){0},
                                          300)));
     app_step(&a);
@@ -1763,6 +1817,7 @@ UTEST(TtyApp, MouseMenuClickAndBar)
     BrdTtyApp a;
     BrdTtyOps ops = fake_ops(&f);
     ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
     app_step(&a);
 
     app_feed(&a, "\x1b[<0;3;1M");   /* press on the bar: File */
@@ -1784,6 +1839,7 @@ UTEST(TtyApp, MousePromptClick)
     BrdTtyApp a;
     BrdTtyOps ops = fake_ops(&f);
     ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
 
     app_feed(&a, "\x0f");           /* Ctrl+O */
     app_step(&a);
@@ -1799,6 +1855,79 @@ UTEST(TtyApp, MousePromptClick)
     ASSERT_TRUE(strcmp(a.mb.buf, "abXc") == 0);
 
     tty_app_close(&a);
+}
+
+UTEST(TtyApp, SettingsIniAndEnvColor)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir cfg;
+    ASSERT_TRUE(td_make(&cfg));
+    char sub[300];
+    td_path(&cfg, "bred4", sub, sizeof sub);
+    ASSERT_TRUE(tty_file_make_dir(sub));
+    td_write(&cfg, "bred4/settings.ini",
+             "version=1\n[tty]\ncolor=256\ninvisibles=on\nwrap=on\n"
+             "gutter=off\n");
+
+    const char *ox = getenv("XDG_CONFIG_HOME");
+    const char *oc = getenv("BR4_TTY_COLOR");
+    char kx[512] = { 0 };
+    char kc[64] = { 0 };
+    if (ox) snprintf(kx, sizeof kx, "%s", ox);
+    if (oc) snprintf(kc, sizeof kc, "%s", oc);
+    setenv("XDG_CONFIG_HOME", cfg.dir, 1);
+    unsetenv("BR4_TTY_COLOR");
+
+    BrdTtyApp s;
+    BrdTtyOps opss = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&s, &opss));
+    ASSERT_TRUE(s.color256);
+    ASSERT_TRUE(s.edit.view.show_invisibles);
+    ASSERT_TRUE(s.edit.view.wrap);
+    ASSERT_FALSE(s.gutter);          /* the ini turns the default off */
+    tty_app_close(&s);
+
+    setenv("BR4_TTY_COLOR", "truecolor", 1);
+    BrdTtyApp t;
+    BrdTtyOps opst = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&t, &opst));
+    ASSERT_FALSE(t.color256);        /* the env wins over the ini */
+    tty_app_close(&t);
+    unsetenv("BR4_TTY_COLOR");
+
+    BrdTtyApp u;
+    BrdTtyOps opsu = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&u, &opsu));
+    ASSERT_FALSE(u.gutter);          /* the ini still drives the gutter */
+    tty_app_close(&u);
+
+    if (kx[0]) setenv("XDG_CONFIG_HOME", kx, 1);
+    else unsetenv("XDG_CONFIG_HOME");
+    if (kc[0]) setenv("BR4_TTY_COLOR", kc, 1);
+    else unsetenv("BR4_TTY_COLOR");
+}
+
+UTEST(TtyApp, SettingsDefaultsNoFile)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir cfg;
+    ASSERT_TRUE(td_make(&cfg));
+    const char *ox = getenv("XDG_CONFIG_HOME");
+    char kx[512] = { 0 };
+    if (ox) snprintf(kx, sizeof kx, "%s", ox);
+    setenv("XDG_CONFIG_HOME", cfg.dir, 1);
+
+    BrdTtyApp d;
+    BrdTtyOps opsd = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&d, &opsd));
+    ASSERT_TRUE(d.gutter);           /* win parity default */
+    ASSERT_FALSE(d.color256);        /* truecolor default */
+    tty_app_close(&d);
+
+    if (kx[0]) setenv("XDG_CONFIG_HOME", kx, 1);
+    else unsetenv("XDG_CONFIG_HOME");
 }
 
 UTEST_MAIN()

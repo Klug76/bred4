@@ -100,8 +100,10 @@ bool tty_app_init(BrdTtyApp *a, const BrdTtyOps *ops)
     if (!a->pool) return false;
     brd_oom_set_hook(app_oom_report);
     tty_theme_dark(&a->theme);
+    a->gutter = true;   /* win parity: Show Line Numbers on */
     app_install_signals();
     tty_session_install_new(a);
+    tty_session_load_settings(a);
     return !a->failed;
 }
 
