@@ -19,9 +19,11 @@
  */
 
 typedef enum {
-    TTY_PROMPT_NONE = 0,
-    TTY_PROMPT_SAVE_DIRTY   /* close request with unsaved changes */
-} TtyPrompt;
+    TTY_MODE_NONE = 0,
+    TTY_MODE_CONFIRM,   /* the inline save dialog (y/n/Esc) */
+    TTY_MODE_MENU,      /* menubar + dropdown overlay (T4.2) */
+    TTY_MODE_PROMPT     /* minibuffer input (T4.3) */
+} TtyMode;
 
 typedef struct BrdTtyApp {
     FloPool         *pool;
@@ -35,7 +37,7 @@ typedef struct BrdTtyApp {
     BrdEditState     edit;
     BrdEditViewport  vp;            /* text area (statusline excluded) */
     bool       quit, needs_paint, alt_entered, bracketed, failed;
-    TtyPrompt  prompt;
+    TtyMode    mode;
     uint64_t   now_us;
     int32_t    caret_row, caret_col;  /* screen cell after the last frame */
     uint8_t   *paste_buf;             /* bracketed-paste accumulation */

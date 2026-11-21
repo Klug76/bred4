@@ -361,7 +361,7 @@ static const char *eol_summary(const BrdDoc *doc)
 
 static void status_details(BrdTtyApp *a, char *out, size_t cap)
 {
-    if (a->prompt == TTY_PROMPT_SAVE_DIRTY) {
+    if (a->mode == TTY_MODE_CONFIRM) {
         snprintf(out, cap, "[Modified] Save changes? (y/n/Esc)");
         return;
     }
@@ -449,6 +449,28 @@ static void render_status(BrdTtyApp *a)
         cell_put(a, row, c, ch == 0 ? ' ' : ch < 0x80 ? ch : '?',
                  BRD_TTY_COLOR_DEFAULT, BRD_TTY_CF_REVERSE, 1, NULL, 0);
     }
+}
+
+/* ── overlay primitives ─────────────────────────────────────────────── */
+
+void tty_render_fill_rect(struct BrdTtyApp *a, int32_t row, int32_t col,
+                          int32_t rows, int32_t cols, uint32_t fg,
+                          uint8_t flags)
+{
+    for (int32_t r = row; r < row + rows; r++)
+        for (int32_t c = col; c < col + cols; c++)
+            cell_put(a, r, c, 0, fg, flags, 1, NULL, 0);
+}
+
+int32_t tty_render_text_out(struct BrdTtyApp *a, int32_t row, int32_t col,
+                            const char *text, uint32_t fg, uint8_t flags)
+{
+    int32_t n = 0;
+    for (const char *p = text; *p; p++, n++)
+        cell_put(a, row, col + n,
+                 (uint8_t)*p < 0x80u ? (uint32_t)(uint8_t)*p : '?',
+                 fg, flags, 1, NULL, 0);
+    return n;
 }
 
 /* ── frame + emit ───────────────────────────────────────────────────── */
