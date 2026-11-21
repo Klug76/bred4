@@ -119,6 +119,7 @@ UTEST(TtyScan, QuietWindowPostponesLex)
     BrdTtyOps ops = fake_ops(&f);
     BrdTtyApp a;
     ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
 
     char body[8192];
     size_t off = 0;
@@ -167,6 +168,7 @@ UTEST(TtyScan, PrimePinsAndCompletesSmallDoc)
     BrdTtyOps ops = fake_ops(&f);
     BrdTtyApp a;
     ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
     ASSERT_TRUE(td_write("small.json", "{\"k\": true}\n", 12));
     ASSERT_TRUE(tty_app_load(&a, td_path("small.json", (char[300]){0},
                                          300)));
@@ -203,6 +205,7 @@ UTEST(TtyScan, DiagnosticsPublishedAndCounted)
     BrdTtyOps ops = fake_ops(&f);
     BrdTtyApp a;
     ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
     ASSERT_TRUE(td_write("bad.json", "{\"a\": }\n", 8));
     ASSERT_TRUE(tty_app_load(&a, td_path("bad.json", (char[300]){0}, 300)));
     ASSERT_TRUE(brd_diag_count(a.sess.doc) > 0);
@@ -243,6 +246,7 @@ UTEST(TtyScan, TickIsBoundedAndRepeatable)
     BrdTtyOps ops = fake_ops(&f);
     BrdTtyApp a;
     ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
     char body[65536];
     for (size_t i = 0; i + 24 < sizeof body; i += 24)
         memcpy(body + i, "{\"a\": 1}\n{\"b\": 2}\n", 19);

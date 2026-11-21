@@ -6,12 +6,14 @@
 #include <string.h>
 
 #include "core/brd_find_prefs.h"
+#include "core/brd_ini.h"
 #include "core/brd_mru.h"
 #include "core/diag/brd_diag.h"
 #include "core/flo_pool.h"
 #include "core/lex/brd_lang.h"
 #include "core/lex/brd_lex.h"
 #include "platform/tty/tty_app.h"
+#include "platform/tty/tty_paint.h"
 #include "platform/tty/tty_scan.h"
 
 /* The BrdLang → BrdDiagLang mapping and mode rules mirror
@@ -256,6 +258,48 @@ void tty_session_load_prefs(BrdTtyApp *a)
     if (!tty_file_read_bytes(path, &bytes, &len, NULL, NULL)) return;
     brd_find_prefs_parse(&a->prefs, (const char *)bytes, len);
     free(bytes);
+}
+
+void tty_session_load_settings(BrdTtyApp *a)
+{
+    char dir[1024], path[1200];
+    if (!tty_file_config_dir(dir, sizeof dir)) return;
+    snprintf(path, sizeof path, "%s/settings.ini", dir);
+    uint8_t *bytes = NULL;
+    size_t len = 0;
+    if (tty_file_read_bytes(path, &bytes, &len, NULL, NULL)) {
+        BrdIniReader r;
+        if (brd_ini_r_init(&r, (const char *)bytes, len, 1)) {
+            BrdIniLine l;
+            while (brd_ini_r_next(&r, &l)) {
+                if (strcmp(r.section, "tty") != 0 || !l.key) continue;
+                bool on = l.value_len == 2
+                          && strncmp(l.value, "on", 2) == 0;
+                bool off = l.value_len == 3
+                           && strncmp(l.value, "off", 3) == 0;
+                if (l.key_len == 5 && strncmp(l.key, "color", 5) == 0) {
+                    if (l.value_len == 3
+                        && strncmp(l.value, "256", 3) == 0)
+                        a->color256 = true;
+                } else if (l.key_len == 10
+                           && strncmp(l.key, "invisibles", 10) == 0) {
+                    if (on) a->edit.view.show_invisibles = true;
+                    if (off) a->edit.view.show_invisibles = false;
+                } else if (l.key_len == 4
+                           && strncmp(l.key, "wrap", 4) == 0) {
+                    if (on || off) brd_edit_set_wrap(&a->edit, on, &a->vp);
+                } else if (l.key_len == 6
+                           && strncmp(l.key, "gutter", 6) == 0) {
+                    if (on) a->gutter = true;
+                    if (off) a->gutter = false;
+                }
+            }
+        }
+        free(bytes);
+    }
+    const char *env = getenv("BR4_TTY_COLOR");
+    if (env && env[0]) a->color256 = strncmp(env, "256", 3) == 0;
+    tty_paint_set_color256(&a->paint, a->color256);
 }
 
 void tty_session_commit_prefs(BrdTtyApp *a)
