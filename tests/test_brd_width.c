@@ -9,6 +9,18 @@
 #include "core/brd_eaw.h"
 #include <stdint.h>
 
+UTEST(width, ambiwidth_narrow_override)
+{
+    EXPECT_EQ(2u, brd_width_cells(0x26A0));
+    brd_width_set_ambiwidth(1);
+    EXPECT_EQ(1u, brd_width_cells(0x00A9));
+    EXPECT_EQ(1u, brd_width_cells(0x26A0));
+    EXPECT_EQ(1u, brd_width_cells(0x2764));
+    EXPECT_EQ(2u, brd_width_cells(0x3042));   /* real wide stays wide */
+    brd_width_set_ambiwidth(0);
+    EXPECT_EQ(2u, brd_width_cells(0x26A0));   /* back to conservative */
+}
+
 UTEST(width, narrow_samples)
 {
     static const uint32_t cps[] = {
