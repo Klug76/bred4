@@ -1930,4 +1930,47 @@ UTEST(TtyApp, SettingsDefaultsNoFile)
     else unsetenv("XDG_CONFIG_HOME");
 }
 
+UTEST(TtyApp, ViewPersistRoundtrip)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    TempDir cfg;
+    ASSERT_TRUE(td_make(&cfg));
+    td_write(&td, "doc.txt", "alpha beta\n");
+
+    const char *ox = getenv("XDG_CONFIG_HOME");
+    char kx[512] = { 0 };
+    if (ox) snprintf(kx, sizeof kx, "%s", ox);
+    setenv("XDG_CONFIG_HOME", cfg.dir, 1);
+
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "doc.txt", (char[300]){0},
+                                         300)));
+    app_step(&a);
+    app_feed(&a, "\x1b[C\x1b[C\x1b[C\x1b[C\x1b[C");
+    app_step(&a);
+    ASSERT_EQ(5, a.edit.view.caret_col);
+
+    tty_session_capture_view(&a);
+    tty_session_commit_mru(&a);
+    tty_app_close(&a);
+
+    fake_init(&f);
+    BrdTtyApp b;
+    BrdTtyOps ops2 = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&b, &ops2));
+    ASSERT_TRUE(tty_app_load(&b, td_path(&td, "doc.txt", (char[300]){0},
+                                         300)));
+    ASSERT_EQ(5, b.edit.view.caret_col);   /* the view came back */
+    ASSERT_EQ(0, b.edit.view.caret_row);
+    tty_app_close(&b);
+
+    if (kx[0]) setenv("XDG_CONFIG_HOME", kx, 1);
+    else unsetenv("XDG_CONFIG_HOME");
+}
+
 UTEST_MAIN()

@@ -35,6 +35,7 @@ int main(int argc, char **argv)
 
     while (!app.quit) tty_app_iterate(&app);
 
+    tty_session_capture_view(&app);
     tty_session_commit_mru(&app);
     tty_session_commit_prefs(&app);
     tty_app_leave_screen(&app);
