@@ -40,3 +40,9 @@ bool tty_session_open_file(struct BrdTtyApp *a, const char *path);
 
 /* Serialize + atomic write + committed bookkeeping. false = a.msg. */
 bool tty_session_save(struct BrdTtyApp *a);
+
+/* ${config}/bred4/mru.ini → a->mru (a missing file leaves it empty). */
+void tty_session_load_mru(struct BrdTtyApp *a);
+
+/* Merge a->mru with the disk copy and commit it. */
+void tty_session_commit_mru(struct BrdTtyApp *a);

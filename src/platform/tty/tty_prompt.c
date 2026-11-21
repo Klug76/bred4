@@ -1,0 +1,426 @@
+#include "tty_prompt.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "platform/tty/tty_app.h"
+#include "platform/tty/tty_file_io.h"
+#include "platform/tty/tty_keys.h"
+#include "platform/tty/tty_render.h"
+
+/*
+ * The minibuf lives in the statusline row; the candidate panel floats
+ * above it. Candidates are full buffer-replacement strings: the matching
+ * directory entries (prefixed with the typed directory, "~" kept as
+ * typed) and the MRU paths. The first Tab extends the input to the LCP
+ * of the directory candidates (or splices the first MRU candidate when
+ * the directory has no match); the next Tabs cycle the list; any edit
+ * clears it.
+ */
+
+#define TTY_MB_PANEL_ROWS 8
+
+static const char *kind_label(TtyMinibufKind kind)
+{
+    switch (kind) {
+    case TTY_MB_OPEN:    return "Open: ";
+    case TTY_MB_SAVE_AS: return "Save As: ";
+    case TTY_MB_GOTO:    return "Go to line: ";
+    default:             return "";
+    }
+}
+
+uint32_t tty_prompt_lcp(const char *const *names, int count, char *out,
+                        uint32_t cap)
+{
+    if (count <= 0 || !names || !names[0]) return 0;
+    uint32_t n = 0;
+    for (;; n++) {
+        char c = names[0][n];
+        if (!c) break;
+        bool all = true;
+        for (int i = 1; i < count; i++) {
+            if (names[i][n] != c) {
+                all = false;
+                break;
+            }
+        }
+        if (!all) break;
+    }
+    if (n > cap) n = cap;
+    if (n) memcpy(out, names[0], n);
+    return n;
+}
+
+/* ── widget state ───────────────────────────────────────────────────── */
+
+static void mb_clear_candidates(TtyMinibuf *mb)
+{
+    for (int i = 0; i < mb->name_count; i++) free(mb->names[i]);
+    free(mb->names);
+    mb->names = NULL;
+    mb->name_count = 0;
+    mb->name_sel = 0;
+}
+
+void tty_minibuf_begin(BrdTtyApp *a, TtyMinibufKind kind,
+                       const char *prefill)
+{
+    TtyMinibuf *mb = &a->mb;
+    memset(mb, 0, sizeof *mb);
+    mb->kind = kind;
+    mb->len = (uint32_t)strlen(prefill);
+    if (mb->len >= sizeof mb->buf) mb->len = (uint32_t)sizeof mb->buf - 1;
+    memcpy(mb->buf, prefill, mb->len);
+    mb->buf[mb->len] = 0;
+    mb->cur = mb->len;
+    a->mode = TTY_MODE_PROMPT;
+    a->needs_paint = true;
+}
+
+void tty_minibuf_close(BrdTtyApp *a)
+{
+    mb_clear_candidates(&a->mb);
+    memset(&a->mb, 0, sizeof a->mb);
+    a->mode = TTY_MODE_NONE;
+    a->needs_paint = true;
+}
+
+void tty_minibuf_open_flow(BrdTtyApp *a)
+{
+    a->confirm_goal = TTY_CONFIRM_OPEN;
+    if (brd_edit_dirty(a->sess.doc, a->sess.saved_once)) {
+        a->mode = TTY_MODE_CONFIRM;
+        a->needs_paint = true;
+        return;
+    }
+    tty_minibuf_begin(a, TTY_MB_OPEN, "");
+}
+
+/* ── editing ────────────────────────────────────────────────────────── */
+
+static void mb_insert(BrdTtyApp *a, const uint8_t *bytes, uint32_t len)
+{
+    TtyMinibuf *mb = &a->mb;
+    uint32_t room = (uint32_t)sizeof mb->buf - 1 - mb->len;
+    if (len > room) len = room;
+    if (!len) return;
+    memmove(mb->buf + mb->cur + len, mb->buf + mb->cur, mb->len - mb->cur + 1);
+    memcpy(mb->buf + mb->cur, bytes, len);
+    mb->cur += len;
+    mb->len += len;
+    mb_clear_candidates(mb);
+}
+
+static void mb_delete(BrdTtyApp *a, bool fwd)
+{
+    TtyMinibuf *mb = &a->mb;
+    if (!fwd) {
+        if (!mb->cur) return;
+        uint32_t start = mb->cur - 1;
+        while (start > 0 && (mb->buf[start] & 0xC0) == 0x80) start--;
+        memmove(mb->buf + start, mb->buf + mb->cur, mb->len - mb->cur + 1);
+        mb->len -= mb->cur - start;
+        mb->cur = start;
+    } else {
+        if (mb->cur >= mb->len) return;
+        uint32_t end = mb->cur + 1;
+        while (end < mb->len && (mb->buf[end] & 0xC0) == 0x80) end++;
+        memmove(mb->buf + mb->cur, mb->buf + end, mb->len - end + 1);
+        mb->len -= end - mb->cur;
+    }
+    mb_clear_candidates(mb);
+}
+
+static void mb_move(BrdTtyApp *a, bool fwd)
+{
+    TtyMinibuf *mb = &a->mb;
+    if (!fwd) {
+        if (!mb->cur) return;
+        mb->cur--;
+        while (mb->cur > 0 && (mb->buf[mb->cur] & 0xC0) == 0x80) mb->cur--;
+    } else {
+        if (mb->cur >= mb->len) return;
+        mb->cur++;
+        while (mb->cur < mb->len && (mb->buf[mb->cur] & 0xC0) == 0x80)
+            mb->cur++;
+    }
+}
+
+void tty_minibuf_paste(BrdTtyApp *a, const uint8_t *bytes, uint32_t len)
+{
+    mb_insert(a, bytes, len);
+    a->needs_paint = true;
+}
+
+/* ── completion ─────────────────────────────────────────────────────── */
+
+/* The replacement text for the last segment: everything after the last
+ * '/' (the candidates splice over it). */
+static uint32_t mb_segment(const TtyMinibuf *mb, uint32_t *out_start)
+{
+    uint32_t start = 0;
+    for (uint32_t i = 0; i < mb->len; i++)
+        if (mb->buf[i] == '/') start = i + 1;
+    *out_start = start;
+    return mb->len - start;
+}
+
+static bool seg_match(const char *name, const char *seg, uint32_t seg_len)
+{
+    return strlen(name) >= seg_len && strncmp(name, seg, seg_len) == 0;
+}
+
+static void mb_splice(BrdTtyApp *a, const char *cand)
+{
+    TtyMinibuf *mb = &a->mb;
+    uint32_t n = (uint32_t)strlen(cand);
+    if (n >= sizeof mb->buf) n = (uint32_t)sizeof mb->buf - 1;
+    memcpy(mb->buf, cand, n);
+    mb->buf[n] = 0;
+    mb->len = n;
+    mb->cur = n;
+}
+
+static char *mb_dup(const char *s, uint32_t n)
+{
+    char *copy = (char *)malloc((size_t)n + 1);
+    if (copy) {
+        memcpy(copy, s, n);
+        copy[n] = 0;
+    }
+    return copy;
+}
+
+static void mb_load_candidates(BrdTtyApp *a)
+{
+    TtyMinibuf *mb = &a->mb;
+    char dir[4096], exp[4096];
+    uint32_t seg_start = 0;
+    uint32_t seg_len = mb_segment(mb, &seg_start);
+    memcpy(dir, mb->buf, seg_start);
+    dir[seg_start] = 0;
+    const char *real_dir = dir;
+    if (dir[0] == '~' && tty_file_expand_path(dir, exp, sizeof exp))
+        real_dir = exp;
+
+    char **names = NULL;
+    int count = 0;
+    bool listed = real_dir[0] && tty_file_list_dir(real_dir, &names, &count);
+    uint32_t cap = (uint32_t)count + (uint32_t)a->mru.count + 1;
+    char **cand = (char **)malloc((size_t)cap * sizeof *cand);
+    if (!cand) {
+        if (listed) tty_file_list_free(names, count);
+        return;
+    }
+    int n = 0, dir_n = 0;
+    if (listed) {
+        for (int i = 0; i < count; i++) {
+            size_t nl = strlen(names[i]);
+            if (!seg_match(names[i], mb->buf + seg_start, seg_len)) continue;
+            char *full = mb_dup(mb->buf, seg_start);
+            char *grown = full ? (char *)realloc(full, seg_start + nl + 1)
+                               : NULL;
+            if (!grown) {
+                free(full);
+                break;
+            }
+            memcpy(grown + seg_start, names[i], nl + 1);
+            cand[n++] = grown;
+        }
+        tty_file_list_free(names, count);
+        dir_n = n;
+    }
+    /* MRU hints: an empty segment offers the recent paths, otherwise
+     * the basename must match the typed segment */
+    for (size_t m = 0; m < a->mru.count; m++) {
+        const char *p = a->mru.items[m].path;
+        const char *base = strrchr(p, '/');
+        base = base ? base + 1 : p;
+        if (seg_len && !seg_match(base, mb->buf + seg_start, seg_len))
+            continue;
+        char *full = mb_dup(p, (uint32_t)strlen(p));
+        if (!full) break;
+        cand[n++] = full;
+    }
+    for (int i = 0; i < n; i++)
+        for (int j = i + 1; j < n;) {
+            if (strcmp(cand[i], cand[j]) == 0) {
+                free(cand[j]);
+                cand[j] = cand[--n];
+            } else {
+                j++;
+            }
+        }
+    if (!n) {
+        free(cand);
+        return;
+    }
+    if (dir_n > 1) {
+        /* extend the segment to the common prefix of the dir candidates */
+        char lcp[4096];
+        uint32_t llen = tty_prompt_lcp((const char *const *)cand, dir_n,
+                                       lcp, sizeof lcp);
+        if (llen > seg_start && llen < sizeof mb->buf) {
+            memcpy(mb->buf + seg_start, lcp + seg_start, llen - seg_start);
+            mb->len = llen;
+            mb->cur = llen;
+            mb->buf[mb->len] = 0;
+        }
+    } else {
+        mb_splice(a, cand[0]);
+    }
+    mb->names = cand;
+    mb->name_count = n;
+    mb->name_sel = 0;
+}
+
+static void mb_completion(BrdTtyApp *a)
+{
+    TtyMinibuf *mb = &a->mb;
+    if (mb->names) {
+        mb->name_sel = (mb->name_sel + 1) % mb->name_count;
+        mb_splice(a, mb->names[mb->name_sel]);
+        return;
+    }
+    mb_load_candidates(a);
+}
+
+/* ── execution ──────────────────────────────────────────────────────── */
+
+static void mb_expand(BrdTtyApp *a, char *out, uint32_t cap)
+{
+    if (!tty_file_expand_path(a->mb.buf, out, cap))
+        snprintf(out, cap, "%s", a->mb.buf);
+}
+
+static void mb_execute(BrdTtyApp *a)
+{
+    TtyMinibuf *mb = &a->mb;
+    char path[4096];
+    switch (mb->kind) {
+    case TTY_MB_OPEN:
+        if (!mb->len) return;
+        mb_expand(a, path, sizeof path);
+        tty_minibuf_close(a);   /* the message survives the close */
+        (void)tty_session_open_file(a, path);
+        return;
+    case TTY_MB_SAVE_AS:
+        if (!mb->len) return;
+        mb_expand(a, path, sizeof path);
+        snprintf(a->sess.path, sizeof a->sess.path, "%s", path);
+        a->sess.has_path = true;
+        tty_minibuf_close(a);
+        (void)tty_session_save(a);
+        return;
+    case TTY_MB_GOTO: {
+        uint32_t i = 0;
+        while (i < mb->len && (mb->buf[i] == ' ' || mb->buf[i] == '\t')) i++;
+        if (i >= mb->len) return;   /* empty input keeps the prompt open */
+        long n = 0;
+        bool any = false;
+        while (i < mb->len && mb->buf[i] >= '0' && mb->buf[i] <= '9') {
+            if (n < 100000000) n = n * 10 + (mb->buf[i] - '0');
+            i++;
+            any = true;
+        }
+        if (!any) return;
+        if (n < 1) n = 1;
+        if (n > a->sess.doc->line_count) n = a->sess.doc->line_count;
+        tty_minibuf_close(a);
+        brd_edit_set_caret(&a->edit, (int)(n - 1), 0, false);
+        brd_edit_finish_caret(&a->edit, &a->vp, a->now_us);
+        return;
+    }
+    default:
+        return;
+    }
+}
+
+/* ── keys ───────────────────────────────────────────────────────────── */
+
+void tty_minibuf_key(BrdTtyApp *a, const BrdTtyEvent *ev)
+{
+    a->needs_paint = true;
+    if (ev->kind == BRD_TTY_EV_KEY) {
+        switch (ev->key) {
+        case BRD_TTY_KEY_ESC:       tty_minibuf_close(a); return;
+        case BRD_TTY_KEY_ENTER:     mb_execute(a); return;
+        case BRD_TTY_KEY_LEFT:      mb_move(a, false); return;
+        case BRD_TTY_KEY_RIGHT:     mb_move(a, true); return;
+        case BRD_TTY_KEY_HOME:      a->mb.cur = 0; return;
+        case BRD_TTY_KEY_END:       a->mb.cur = a->mb.len; return;
+        case BRD_TTY_KEY_BACKSPACE: mb_delete(a, false); return;
+        case BRD_TTY_KEY_DELETE:    mb_delete(a, true); return;
+        case BRD_TTY_KEY_TAB:       mb_completion(a); return;
+        default:                    return;
+        }
+    }
+    if (ev->kind != BRD_TTY_EV_TEXT || ev->mods) return;
+    const uint8_t *src = ev->utf8_len ? ev->utf8 : ev->bytes;
+    uint32_t len = ev->utf8_len ? ev->utf8_len : ev->len;
+    if (len) mb_insert(a, src, len);
+}
+
+/* ── render ─────────────────────────────────────────────────────────── */
+
+int tty_minibuf_caret_col(BrdTtyApp *a)
+{
+    return (int)(strlen(kind_label(a->mb.kind)) + a->mb.cur);
+}
+
+static void mb_render_panel(BrdTtyApp *a)
+{
+    TtyMinibuf *mb = &a->mb;
+    if (!mb->names) return;
+    int32_t cols = a->cur.cols;
+    int32_t last_row = a->cur.rows - 2;
+    if (last_row < 1) return;
+    int shown = mb->name_count < TTY_MB_PANEL_ROWS ? mb->name_count
+                                                   : TTY_MB_PANEL_ROWS;
+    if (shown > last_row) shown = last_row;
+    int start = mb->name_sel + 1 > shown ? mb->name_sel + 1 - shown : 0;
+
+    int32_t width = 4;
+    for (int i = 0; i < mb->name_count; i++) {
+        int32_t need = (int32_t)strlen(mb->names[i]) + 2;
+        if (need > width) width = need;
+    }
+    if (width > cols) width = cols;
+
+    tty_render_fill_rect(a, last_row - shown + 1, 0, shown, width,
+                         BRD_TTY_COLOR_DEFAULT, BRD_TTY_CF_REVERSE);
+    for (int s = 0; s < shown; s++) {
+        int i = start + s;
+        bool selected = i == mb->name_sel;
+        uint32_t fg = selected ? a->theme.menu_sel_fg : a->theme.menu_fg;
+        uint8_t flags = (uint8_t)((selected ? BRD_TTY_CF_BOLD : 0)
+                                  | BRD_TTY_CF_REVERSE);
+        /* left-truncate long paths: the tail is what identifies them */
+        const char *nm = mb->names[i];
+        size_t len = strlen(nm);
+        size_t room = (size_t)width - 2;
+        if (len > room) nm += len - room;
+        tty_render_text_out(a, last_row - shown + 1 + s, 1, nm, fg, flags);
+    }
+}
+
+void tty_minibuf_render(BrdTtyApp *a)
+{
+    int32_t row = a->cur.rows - 1;
+    int32_t cols = a->cur.cols;
+    mb_render_panel(a);
+    tty_render_fill_rect(a, row, 0, 1, cols, BRD_TTY_COLOR_DEFAULT,
+                         BRD_TTY_CF_REVERSE);
+    const char *label = kind_label(a->mb.kind);
+    tty_render_text_out(a, row, 0, label, BRD_TTY_COLOR_DEFAULT,
+                        BRD_TTY_CF_REVERSE);
+    int32_t x = (int32_t)strlen(label);
+    const TtyMinibuf *mb = &a->mb;
+    for (uint32_t i = 0; i < mb->len && x < cols; i++, x++) {
+        uint8_t ch = (uint8_t)mb->buf[i];
+        tty_render_put_cp(a, row, x, ch < 0x80u ? ch : '?',
+                          BRD_TTY_COLOR_DEFAULT, BRD_TTY_CF_REVERSE);
+    }
+}

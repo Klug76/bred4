@@ -1,0 +1,49 @@
+#pragma once
+#include <stdint.h>
+#include <stdbool.h>
+#include "platform/tty/tty_decode.h"
+
+/*
+ * tty_prompt.h — the minibuffer: the statusline row swaps to an input
+ * field (Open / Save As / Go to line). Tab completes over the names of
+ * the directory being typed (tty_file_list_dir) plus the MRU paths;
+ * tty_prompt_lcp is the pure piece (headless-tested), the cycle list
+ * lives in the widget.
+ */
+
+struct BrdTtyApp;
+
+typedef enum {
+    TTY_MB_NONE = 0,
+    TTY_MB_OPEN,
+    TTY_MB_SAVE_AS,
+    TTY_MB_GOTO
+} TtyMinibufKind;
+
+/* What the dirty-confirm dialog continues with after y/n. */
+typedef enum { TTY_CONFIRM_QUIT = 0, TTY_CONFIRM_OPEN } TtyConfirmGoal;
+
+typedef struct {
+    TtyMinibufKind kind;
+    char     buf[4096];
+    uint32_t len;    /* bytes used */
+    uint32_t cur;    /* byte cursor */
+    char   **names;  /* cycle candidates (full buffer replacements) */
+    int      name_count, name_sel;
+} TtyMinibuf;
+
+/* The pure completion piece: the common prefix of the candidates
+ * (bytes written to out, capped, no NUL). */
+uint32_t tty_prompt_lcp(const char *const *names, int count, char *out,
+                        uint32_t cap);
+
+void tty_minibuf_begin(struct BrdTtyApp *a, TtyMinibufKind kind,
+                       const char *prefill);
+void tty_minibuf_close(struct BrdTtyApp *a);
+/* Ctrl+O / menu Open: a dirty document confirms first. */
+void tty_minibuf_open_flow(struct BrdTtyApp *a);
+void tty_minibuf_key(struct BrdTtyApp *a, const BrdTtyEvent *ev);
+void tty_minibuf_paste(struct BrdTtyApp *a, const uint8_t *bytes,
+                       uint32_t len);
+void tty_minibuf_render(struct BrdTtyApp *a);
+int  tty_minibuf_caret_col(struct BrdTtyApp *a);

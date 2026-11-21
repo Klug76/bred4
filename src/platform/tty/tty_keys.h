@@ -28,7 +28,10 @@ typedef enum {
     TTY_ACT_WRAP,
     TTY_ACT_INVIS,
     TTY_ACT_MENU,
-    TTY_ACT_ABOUT
+    TTY_ACT_ABOUT,
+    TTY_ACT_OPEN,
+    TTY_ACT_SAVE_AS,
+    TTY_ACT_GOTO
 } TtyAction;
 
 /* Dispatch one decoder event into the app (keys, text, paste stream,

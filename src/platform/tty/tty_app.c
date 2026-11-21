@@ -91,6 +91,8 @@ bool tty_app_init(BrdTtyApp *a, const BrdTtyOps *ops)
     tty_paint_state_init(&a->paint);
     tty_out_init(&a->out);
     tty_session_init(&a->sess);
+    brd_mru_init(&a->mru);
+    tty_session_load_mru(a);
     if (a->ops.now_us) a->now_us = a->ops.now_us(a->ops.ud);
     a->pool = flo_pool_create(TTY_POOL_MB, tty_vmem_ops());
     if (!a->pool) return false;
@@ -103,6 +105,8 @@ bool tty_app_init(BrdTtyApp *a, const BrdTtyOps *ops)
 
 void tty_app_close(BrdTtyApp *a)
 {
+    tty_minibuf_close(a);
+    brd_mru_free(&a->mru);
     brd_edit_state_close(&a->edit);
     tty_session_close(&a->sess);
     tty_clip_store_close(&a->clip);
@@ -220,6 +224,7 @@ void tty_app_leave_screen(BrdTtyApp *a)
 void tty_app_close_request(BrdTtyApp *a)
 {
     if (brd_edit_dirty(a->sess.doc, a->sess.saved_once)) {
+        a->confirm_goal = TTY_CONFIRM_QUIT;
         a->mode = TTY_MODE_CONFIRM;
         a->needs_paint = true;
         return;

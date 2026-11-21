@@ -189,4 +189,86 @@ UTEST(TtyFileIo, StatSnapshot)
     ASSERT_FALSE(tty_file_stat_equal(&before, &copy));
 }
 
+UTEST(TtyFileIo, ListDirSortedWithoutDots)
+{
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    char p[300];
+    td_path(&td, "b", p, sizeof p);
+    ASSERT_TRUE(tty_file_write_direct(p, (const uint8_t *)"x", 1));
+    td_path(&td, "a", p, sizeof p);
+    ASSERT_TRUE(tty_file_write_direct(p, (const uint8_t *)"x", 1));
+    td_path(&td, ".hidden", p, sizeof p);
+    ASSERT_TRUE(tty_file_write_direct(p, (const uint8_t *)"x", 1));
+
+    char **names = NULL;
+    int count = 0;
+    ASSERT_TRUE(tty_file_list_dir(td.dir, &names, &count));
+    ASSERT_EQ(3, count);              /* "." ".." are dropped */
+    ASSERT_TRUE(strcmp(names[0], ".hidden") == 0);
+    ASSERT_TRUE(strcmp(names[1], "a") == 0);
+    ASSERT_TRUE(strcmp(names[2], "b") == 0);
+    tty_file_list_free(names, count);
+
+    ASSERT_FALSE(tty_file_list_dir("/no/such/dir", &names, &count));
+    ASSERT_TRUE(names == NULL);
+    ASSERT_EQ(0, count);
+}
+
+UTEST(TtyFileIo, MkdirIsIdempotent)
+{
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    char p[300];
+    td_path(&td, "sub", p, sizeof p);
+    ASSERT_TRUE(tty_file_make_dir(p));
+    ASSERT_TRUE(tty_file_make_dir(p));
+}
+
+UTEST(TtyFileIo, ConfigDirPrefersXdg)
+{
+    const char *old = getenv("XDG_CONFIG_HOME");
+    char keep[512] = { 0 };
+    if (old) snprintf(keep, sizeof keep, "%s", old);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    setenv("XDG_CONFIG_HOME", td.dir, 1);
+
+    char out[512];
+    ASSERT_TRUE(tty_file_config_dir(out, sizeof out));
+    ASSERT_TRUE(strncmp(out, td.dir, strlen(td.dir)) == 0);
+    ASSERT_TRUE(strstr(out, "/bred4") != NULL);
+
+    unsetenv("XDG_CONFIG_HOME");
+    ASSERT_TRUE(tty_file_config_dir(out, sizeof out));
+    const char *home = getenv("HOME");
+    ASSERT_TRUE(home && strstr(out, home) == out);
+    ASSERT_TRUE(strstr(out, "/.config/bred4") != NULL);
+
+    if (keep[0]) setenv("XDG_CONFIG_HOME", keep, 1);
+}
+
+UTEST(TtyFileIo, ExpandPathTilde)
+{
+    char out[512];
+    ASSERT_TRUE(tty_file_expand_path("plain.txt", out, sizeof out));
+    ASSERT_TRUE(strcmp(out, "plain.txt") == 0);
+
+    const char *old = getenv("HOME");
+    char keep[512] = { 0 };
+    if (old) snprintf(keep, sizeof keep, "%s", old);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    setenv("HOME", td.dir, 1);
+
+    ASSERT_TRUE(tty_file_expand_path("~", out, sizeof out));
+    ASSERT_TRUE(strcmp(out, td.dir) == 0);
+    ASSERT_TRUE(tty_file_expand_path("~/sub/file", out, sizeof out));
+    ASSERT_TRUE(strncmp(out, td.dir, strlen(td.dir)) == 0);
+    ASSERT_TRUE(strcmp(out + strlen(td.dir), "/sub/file") == 0);
+    ASSERT_FALSE(tty_file_expand_path("~root/x", out, sizeof out));
+
+    if (keep[0]) setenv("HOME", keep, 1);
+}
+
 UTEST_MAIN()

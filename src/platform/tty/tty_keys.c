@@ -9,6 +9,7 @@
 #include "platform/tty/tty_app.h"
 #include "platform/tty/tty_clip_exec.h"
 #include "platform/tty/tty_menu.h"
+#include "platform/tty/tty_prompt.h"
 #include "platform/tty/tty_scan.h"
 
 /*
@@ -94,6 +95,8 @@ static const TtyBind k_binds[] = {
     { BRD_TTY_KEY_F9,  0, 0, TTY_ACT_MENU, 0 },
     { BRD_TTY_KEY_F10, 0, 0, TTY_ACT_MENU, 0 },
     { 0, 'f', BRD_TTY_MOD_ALT,                 TTY_ACT_MENU, 0 },
+    /* file */
+    { 0, 'o', BRD_TTY_MOD_CTRL,                TTY_ACT_OPEN, 0 },
 };
 
 static const TtyBind *bind_match(BrdTtyKey key, uint32_t cp, uint32_t mods,
@@ -132,8 +135,11 @@ void tty_keys_paste_via_exec(BrdTtyApp *a, bool plain)
         a->needs_paint = true;
         return;
     }
-    brd_edit_paste_bytes(&a->edit, bytes, (uint32_t)len, false, plain,
-                         a->now_us, &a->vp);
+    if (a->mode == TTY_MODE_PROMPT)
+        tty_minibuf_paste(a, bytes, (uint32_t)len);
+    else
+        brd_edit_paste_bytes(&a->edit, bytes, (uint32_t)len, false, plain,
+                             a->now_us, &a->vp);
     tty_clip_set(&a->clip, bytes, (uint32_t)len, false);
     free(bytes);
 }
@@ -208,6 +214,7 @@ void tty_keys_exec_action(BrdTtyApp *a, TtyAction act, int arg, bool extend)
         return;
     case TTY_ACT_QUIT:
         if (brd_edit_dirty(a->sess.doc, a->sess.saved_once)) {
+            a->confirm_goal = TTY_CONFIRM_QUIT;
             a->mode = TTY_MODE_CONFIRM;
             return;
         }
@@ -225,6 +232,16 @@ void tty_keys_exec_action(BrdTtyApp *a, TtyAction act, int arg, bool extend)
     case TTY_ACT_ABOUT:
         snprintf(a->msg, sizeof a->msg, "bred4 terminal line");
         return;
+    case TTY_ACT_OPEN:
+        tty_minibuf_open_flow(a);
+        return;
+    case TTY_ACT_SAVE_AS:
+        tty_minibuf_begin(a, TTY_MB_SAVE_AS,
+                          a->sess.has_path ? a->sess.path : "");
+        return;
+    case TTY_ACT_GOTO:
+        tty_minibuf_begin(a, TTY_MB_GOTO, "");
+        return;
     case TTY_ACT_NONE:
     default:
         return;
@@ -233,18 +250,26 @@ void tty_keys_exec_action(BrdTtyApp *a, TtyAction act, int arg, bool extend)
 
 /* ── modal modes ────────────────────────────────────────────────────── */
 
+static void confirm_done(BrdTtyApp *a)
+{
+    if (a->confirm_goal == TTY_CONFIRM_OPEN)
+        tty_minibuf_begin(a, TTY_MB_OPEN, "");
+    else
+        a->quit = true;
+}
+
 static void confirm_answer(BrdTtyApp *a, char ch)
 {
     if (ch == 'y' || ch == 'Y') {
         if (tty_session_save(a)) {
             a->mode = TTY_MODE_NONE;
-            a->quit = true;
+            confirm_done(a);
         }
         return;
     }
     if (ch == 'n' || ch == 'N') {
         a->mode = TTY_MODE_NONE;
-        a->quit = true;
+        confirm_done(a);
     }
 }
 
@@ -273,9 +298,7 @@ static void handle_mode(BrdTtyApp *a, const BrdTtyEvent *ev)
         tty_menu_key(a, ev);
         return;
     case TTY_MODE_PROMPT:
-        /* the minibuffer arrives with its slice; Esc leaves */
-        if (ev->kind == BRD_TTY_EV_KEY && ev->key == BRD_TTY_KEY_ESC)
-            a->mode = TTY_MODE_NONE;
+        tty_minibuf_key(a, ev);
         return;
     default:
         return;
@@ -327,8 +350,10 @@ static void event_key(BrdTtyApp *a, const BrdTtyEvent *ev)
         if (any_selection(&a->edit))
             brd_edit_move(&a->edit, BRD_EDIT_MOVE_CLEAR_SELECTION, false,
                           a->now_us, &a->vp);
-        else if (brd_edit_dirty(a->sess.doc, a->sess.saved_once))
+        else if (brd_edit_dirty(a->sess.doc, a->sess.saved_once)) {
+            a->confirm_goal = TTY_CONFIRM_QUIT;
             a->mode = TTY_MODE_CONFIRM;
+        }
         else
             a->quit = true;
         return;
@@ -373,9 +398,13 @@ static void paste_end(BrdTtyApp *a)
 {
     if (!a->paste_on) return;
     a->paste_on = false;
-    if (a->paste_len)
-        brd_edit_paste_bytes(&a->edit, a->paste_buf, a->paste_len, false,
-                             false, a->now_us, &a->vp);
+    if (a->paste_len) {
+        if (a->mode == TTY_MODE_PROMPT)
+            tty_minibuf_paste(a, a->paste_buf, a->paste_len);
+        else
+            brd_edit_paste_bytes(&a->edit, a->paste_buf, a->paste_len,
+                                 false, false, a->now_us, &a->vp);
+    }
     a->paste_len = 0;
 }
 
@@ -428,9 +457,13 @@ void tty_keys_event(BrdTtyApp *a, const BrdTtyEvent *ev)
             a->osc52_available = true;
             a->paste_pending = false;
             tty_clip_set(&a->clip, text, (uint32_t)text_len, false);
-            if (text_len)
-                brd_edit_paste(&a->edit, a->paste_plain, a->now_us,
-                               &a->vp);
+            if (text_len) {
+                if (a->mode == TTY_MODE_PROMPT)
+                    tty_minibuf_paste(a, text, (uint32_t)text_len);
+                else
+                    brd_edit_paste(&a->edit, a->paste_plain, a->now_us,
+                                   &a->vp);
+            }
             free(text);
             a->needs_paint = true;
         }

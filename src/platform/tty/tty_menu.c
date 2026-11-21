@@ -65,11 +65,11 @@ static const TtyMenuItem k_convert[] = {
 
 static const TtyMenuItem k_file[] = {
     { "New",         en_never,  NULL, false, NULL, 0, TTY_ACT_NONE, 0 },
-    { "Open",        en_never,  NULL, false, NULL, 0, TTY_ACT_NONE, 0 },
+    { "Open",        en_always, NULL, false, NULL, 0, TTY_ACT_OPEN, 0 },
     { "Open Recent", en_never,  NULL, false, NULL, 0, TTY_ACT_NONE, 0 },
     { "Reload As",   en_never,  NULL, false, NULL, 0, TTY_ACT_NONE, 0 },
     { "Save",        en_always, NULL, false, NULL, 0, TTY_ACT_SAVE, 0 },
-    { "Save As",     en_never,  NULL, false, NULL, 0, TTY_ACT_NONE, 0 },
+    { "Save As",     en_always, NULL, false, NULL, 0, TTY_ACT_SAVE_AS, 0 },
     { "Exit",        en_always, NULL, false, NULL, 0, TTY_ACT_QUIT, 0 },
 };
 
@@ -96,7 +96,7 @@ static const TtyMenuItem k_search[] = {
     { "Replace",       en_never, NULL, false, NULL, 0, TTY_ACT_NONE, 0 },
     { "Find Next",     en_never, NULL, false, NULL, 0, TTY_ACT_NONE, 0 },
     { "Find Previous", en_never, NULL, false, NULL, 0, TTY_ACT_NONE, 0 },
-    { "Go to Line...", en_never, NULL, false, NULL, 0, TTY_ACT_NONE, 0 },
+    { "Go to Line...", en_nonempty, NULL, false, NULL, 0, TTY_ACT_GOTO, 0 },
     { "Next Undecodable Byte", en_nonempty, NULL, false, NULL, 0,
       TTY_ACT_CMD, BRD_EDIT_CMD_NEXT_UNDECODABLE },
     { "Previous Undecodable Byte", en_nonempty, NULL, false, NULL, 0,
