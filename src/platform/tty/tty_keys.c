@@ -582,6 +582,7 @@ void tty_keys_event(BrdTtyApp *a, const BrdTtyEvent *ev)
         break;
     case BRD_TTY_EV_MOUSE:
         tty_keys_mouse(a, ev);
+        a->needs_paint = true;   /* wheel scrolls repaint like keys do */
         break;
     case BRD_TTY_EV_OSC52: {
         uint8_t *text = NULL;
