@@ -248,8 +248,17 @@ static void paint_run(PaintCtx *ps, const BrdTtyScreen *cur,
         if (cell->cp == 0) out_str(ps->out_buf, " ");
         else if (cell->seq_len) out_put(ps->out_buf, cell->seq, cell->seq_len);
         else utf8_put(ps->out_buf, cell->cp);
-        ps->st->ccol = c + cell->width;
-        ps->st->have_pos = true;
+        /* the terminal's advance for the glyph just written is not
+         * necessarily `width` cells (emoji components, ZWJ glue,
+         * halfwidth kana, zero-width invisibles): re-anchor the next
+         * cell with an explicit CUP instead of trusting it. Plain
+         * ASCII always advances exactly one cell. */
+        if (cell->seq_len || cell->cp > 0x7Fu || cell->width != 1)
+            ps->st->have_pos = false;
+        else {
+            ps->st->ccol = c + 1;
+            ps->st->have_pos = true;
+        }
     }
 }
 
