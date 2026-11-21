@@ -310,15 +310,13 @@ static void render_row(BrdTtyApp *a, int row, int x, int width,
     bool on = it->enabled(a);
     /* panel text keeps the default fg: REVERSE then swaps the terminal's
      * own colors, which stays readable in light and dark themes alike
-     * (menu_fg washes out on a light background) */
+     * (explicit fg like menu_fg/menu_sel_fg goes white-on-white or
+     * black-on-black depending on the theme) */
     uint32_t fg = BRD_TTY_COLOR_DEFAULT;
-    uint8_t flags = (uint8_t)((selected ? BRD_TTY_CF_BOLD : 0)
-                              | BRD_TTY_CF_DIM | BRD_TTY_CF_REVERSE);
-    if (on) {
-        fg = selected ? a->theme.menu_sel_fg : BRD_TTY_COLOR_DEFAULT;
-        flags = (uint8_t)((selected ? BRD_TTY_CF_BOLD : 0)
-                          | BRD_TTY_CF_REVERSE);
-    }
+    uint8_t sel_flags = (uint8_t)(BRD_TTY_CF_BOLD | BRD_TTY_CF_UNDERLINE);
+    uint8_t flags = (uint8_t)((selected ? sel_flags : 0)
+                              | (on ? 0 : BRD_TTY_CF_DIM)
+                              | BRD_TTY_CF_REVERSE);
     tty_render_fill_rect(a, row, x, 1, width, BRD_TTY_COLOR_DEFAULT,
                          BRD_TTY_CF_REVERSE);
     if (it->checked && it->checked(a))
@@ -427,7 +425,7 @@ static void render_bar(BrdTtyApp *a)
                          BRD_TTY_CF_REVERSE);
     for (int s = 0; s < TTY_MENU_NSECTIONS; s++) {
         bool open = a->mode == TTY_MODE_MENU && a->menu.section == s;
-        uint32_t fg = open ? a->theme.menu_sel_fg : BRD_TTY_COLOR_DEFAULT;
+        uint32_t fg = BRD_TTY_COLOR_DEFAULT;
         uint8_t flags = open ? (uint8_t)(BRD_TTY_CF_BOLD | BRD_TTY_CF_REVERSE)
                              : BRD_TTY_CF_REVERSE;
         char buf[32];
