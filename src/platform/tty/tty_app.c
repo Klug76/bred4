@@ -189,14 +189,17 @@ void tty_app_on_resize(BrdTtyApp *a)
     if (rows < 1) rows = 1;
     if (cols < 4) cols = 4;
     if (!tty_screen_resize(&a->cur, rows, cols)) return;
-    int32_t text_rows = rows > TTY_MENU_BAR_ROWS + 1
-                            ? rows - 1 - TTY_MENU_BAR_ROWS
-                            : 1;
+    int32_t chrome = TTY_MENU_BAR_ROWS + 1 + (a->split ? 1 : 0);
+    int32_t text_rows = rows > chrome ? rows - chrome : 1;
     for (int i = 0; i < 2; i++) {
-        a->vp[i].rows  = !a->split || i == 0 ? text_rows
-                                             : text_rows - text_rows / 2;
-        if (a->split) a->vp[i].rows = i == 0 ? text_rows / 2
-                                             : text_rows - text_rows / 2;
+        if (a->split) {
+            /* pane1 loses a row to the visible separator */
+            a->vp[i].rows = i == 0 ? text_rows / 2
+                                   : text_rows - text_rows / 2 - 1;
+        } else {
+            a->vp[i].rows = text_rows;
+        }
+        if (a->vp[i].rows < 1) a->vp[i].rows = 1;
         a->vp[i].cells = cols;
         if (a->gutter && a->vp[i].cells > 4)
             a->vp[i].cells -= tty_render_gutter_width(a);
