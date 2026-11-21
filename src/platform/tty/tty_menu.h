@@ -24,5 +24,8 @@ void tty_menu_toggle(struct BrdTtyApp *a);
 /* Menu-mode key routing (the mode gate consumes everything else). */
 void tty_menu_key(struct BrdTtyApp *a, const BrdTtyEvent *ev);
 
+/* A left press on the bar (any mode) or on an open panel. */
+void tty_menu_click(struct BrdTtyApp *a, int32_t row, int32_t col);
+
 /* Frame contribution: menubar always, dropdown in menu mode. */
 void tty_menu_render(struct BrdTtyApp *a);

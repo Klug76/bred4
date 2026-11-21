@@ -131,6 +131,38 @@ static uint32_t csi_mods(const uint8_t *p, uint32_t len)
 static void csi_dispatch(BrdTtyDecode *d, const uint8_t *p, uint32_t len,
                          uint8_t final)
 {
+    if ((final == 'M' || final == 'm') && len >= 4 && p[0] == '<') {
+        /* SGR 1006: CSI < b ; x ; y M/m — buttons 0-2, motion 32,
+         * wheel 64, mods 4/8/16; x/y are 1-based cells. Everything
+         * else in the family stays junk and is dropped. */
+        uint32_t b = 0, x = 0, y = 0;
+        if (csi_param(p + 1, len - 1, 1, &b)
+            && csi_param(p + 1, len - 1, 2, &x)
+            && csi_param(p + 1, len - 1, 3, &y)
+            && b < 256u && x >= 1u && y >= 1u && x <= 32767u
+            && y <= 32767u) {
+            BrdTtyEvent ev = { .kind = BRD_TTY_EV_MOUSE,
+                               .mouse_col = (int16_t)(x - 1),
+                               .mouse_row = (int16_t)(y - 1),
+                               .mouse_btn = (uint8_t)(b & 3u),
+                               .mods = (b >> 2) & 7u };
+            if (final == 'm') {
+                ev.mouse_act = BRD_TTY_MOUSE_RELEASE;
+            } else if (b & 64u) {
+                if (ev.mouse_btn == 0) ev.mouse_act = BRD_TTY_MOUSE_WHEEL_UP;
+                else if (ev.mouse_btn == 1) ev.mouse_act = BRD_TTY_MOUSE_WHEEL_DOWN;
+                else return;
+            } else if (b & 32u) {
+                if (ev.mouse_btn == 3) return;
+                ev.mouse_act = BRD_TTY_MOUSE_DRAG;
+            } else {
+                if (ev.mouse_btn == 3) return;
+                ev.mouse_act = BRD_TTY_MOUSE_PRESS;
+            }
+            ev_push(d, &ev);
+        }
+        return;
+    }
     uint32_t mods = csi_mods(p, len);
     switch (final) {
     case 'A': ev_key(d, BRD_TTY_KEY_UP, mods); return;

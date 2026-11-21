@@ -357,6 +357,66 @@ static void render_dropdown(BrdTtyApp *a)
                    i == a->menu.sub);
 }
 
+/* ── mouse ──────────────────────────────────────────────────────────── */
+
+static int bar_section_at(int32_t col)
+{
+    for (int s = 0; s < TTY_MENU_NSECTIONS; s++) {
+        int x = section_x(s);
+        int w = (int)strlen(k_sections[s].title) + 2;
+        if (col >= x && col < x + w) return s;
+    }
+    return -1;
+}
+
+void tty_menu_click(BrdTtyApp *a, int32_t row, int32_t col)
+{
+    a->needs_paint = true;
+    if (row == 0) {
+        int s = bar_section_at(col);
+        if (s < 0) return;
+        if (a->mode == TTY_MODE_MENU && a->menu.section == s)
+            a->mode = TTY_MODE_NONE;   /* the active title toggles */
+        else {
+            a->mode = TTY_MODE_MENU;
+            a->menu.section = s;
+            a->menu.item = 0;
+            a->menu.sub_open = false;
+            a->menu.sub = 0;
+        }
+        return;
+    }
+    if (a->mode != TTY_MODE_MENU) return;
+    const TtyMenuSection *s = cur_section(a);
+    int x = section_x(a->menu.section);
+    int w = panel_width(s->items, s->count);
+    if (col >= x && col < x + w && row >= 1 && row < 1 + s->count) {
+        a->menu.item = row - 1;
+        const TtyMenuItem *it = &s->items[row - 1];
+        if (it->sub && !a->menu.sub_open) {
+            a->menu.sub_open = true;
+            a->menu.sub = 0;
+            return;
+        }
+        run_item(a, it);   /* disabled items keep the menu open */
+        return;
+    }
+    if (a->menu.sub_open) {
+        const TtyMenuItem *parent = &s->items[a->menu.item];
+        int sx = x + w;
+        int sw = panel_width(parent->sub_items, parent->sub_count);
+        if (col >= sx && col < sx + sw && row >= 1
+            && row < 1 + parent->sub_count) {
+            a->menu.sub = row - 1;
+            run_item(a, &parent->sub_items[row - 1]);
+            return;
+        }
+    }
+    a->mode = TTY_MODE_NONE;   /* a press outside every panel closes */
+}
+
+/* ── render ─────────────────────────────────────────────────────────── */
+
 static void render_bar(BrdTtyApp *a)
 {
     tty_render_fill_rect(a, 0, 0, 1, a->cur.cols, BRD_TTY_COLOR_DEFAULT,

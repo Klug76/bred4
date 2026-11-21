@@ -1676,4 +1676,129 @@ UTEST(TtyApp, GutterWrapContinuationBlank)
     tty_app_close(&a);
 }
 
+UTEST(TtyApp, MouseClickMovesCaret)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    td_write(&td, "doc.txt", "hello\nworld\n");
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "doc.txt", (char[300]){0},
+                                         300)));
+    app_step(&a);
+
+    app_feed(&a, "\x1b[<0;4;2M");   /* press: text row 0, col 3 */
+    app_step(&a);
+    ASSERT_EQ(0, a.edit.view.caret_row);
+    ASSERT_EQ(3, a.edit.view.caret_col);
+
+    app_feed(&a, "\x1b[<0;3;3M");   /* row 1, col 2 */
+    app_step(&a);
+    ASSERT_EQ(1, a.edit.view.caret_row);
+    ASSERT_EQ(2, a.edit.view.caret_col);
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, MouseDragSelects)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    td_write(&td, "doc.txt", "hello\nworld\n");
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "doc.txt", (char[300]){0},
+                                         300)));
+    app_step(&a);
+
+    app_feed(&a, "\x1b[<0;2;2M");   /* press at col 1 */
+    app_feed(&a, "\x1b[<32;5;2M");  /* drag to col 4 */
+    app_step(&a);
+    ASSERT_TRUE(a.edit.view.has_selection);
+    ASSERT_EQ(1, a.edit.view.sel_col0);
+    ASSERT_EQ(4, a.edit.view.caret_col);
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, MouseWheelScrolls)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    char big[128];
+    big[0] = 0;
+    for (int i = 0; i < 30; i++)
+        snprintf(big + strlen(big), sizeof big - strlen(big), "l\n");
+    td_write(&td, "doc.txt", big);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "doc.txt", (char[300]){0},
+                                         300)));
+    app_step(&a);
+
+    app_feed(&a, "\x1b[<65;1;1M");  /* wheel down: 3 lines */
+    app_step(&a);
+    ASSERT_EQ(3, a.edit.view.v_scroll);
+
+    app_feed(&a, "\x1b[<64;1;1M");  /* wheel up */
+    app_step(&a);
+    ASSERT_EQ(0, a.edit.view.v_scroll);
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, MouseMenuClickAndBar)
+{
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    app_step(&a);
+
+    app_feed(&a, "\x1b[<0;3;1M");   /* press on the bar: File */
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_MENU, a.mode);
+    ASSERT_EQ(0, a.menu.section);
+
+    app_feed(&a, "\x1b[<0;3;8M");   /* dropdown row 7 = Exit */
+    app_step(&a);
+    ASSERT_TRUE(a.quit);            /* the clean doc quits */
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, MousePromptClick)
+{
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+
+    app_feed(&a, "\x0f");           /* Ctrl+O */
+    app_step(&a);
+    app_feed(&a, "abc");
+    app_step(&a);
+
+    app_feed(&a, "\x1b[<0;9;24M");  /* click inside the input, col 8 */
+    app_step(&a);
+    ASSERT_EQ(2u, (size_t)a.mb.cur);
+
+    app_feed(&a, "X");
+    app_step(&a);
+    ASSERT_TRUE(strcmp(a.mb.buf, "abXc") == 0);
+
+    tty_app_close(&a);
+}
+
 UTEST_MAIN()

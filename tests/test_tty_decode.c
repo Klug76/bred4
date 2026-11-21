@@ -338,7 +338,7 @@ UTEST(TtyDecode, Utf8PassesThrough)
 UTEST(TtyDecode, JunkDoesNotSwallowText)
 {
     RecStream s;
-    rec_run(&s, "ok" ESC "[?12;34h" ESC "[9999~" ESC "[<45;2;3M" "go",
+    rec_run(&s, "ok" ESC "[?12;34h" ESC "[9999~" ESC "[<999;2;3M" "go",
             false, false);
     ASSERT_EQ(0, s.fail);
     ASSERT_EQ(1, s.n);
@@ -397,6 +397,61 @@ UTEST(TtyDecode, SplitFeedInvariant)
                                     whole.v[i].text_len));
         }
     }
+}
+
+UTEST(TtyDecode, MouseSgr1006)
+{
+    BrdTtyDecode d;
+    tty_decode_init(&d);
+
+    tty_decode_feed(&d, (const uint8_t *)"\x1b[<0;10;5M", 10);
+    BrdTtyEvent ev;
+    ASSERT_TRUE(tty_decode_pop(&d, &ev));
+    ASSERT_EQ((int)BRD_TTY_EV_MOUSE, (int)ev.kind);
+    ASSERT_EQ((int)BRD_TTY_MOUSE_PRESS, (int)ev.mouse_act);
+    ASSERT_EQ(0u, (size_t)ev.mouse_btn);
+    ASSERT_EQ(9, ev.mouse_col);
+    ASSERT_EQ(4, ev.mouse_row);
+    ASSERT_EQ(0u, (size_t)ev.mods);
+    ASSERT_FALSE(tty_decode_pop(&d, &ev));
+
+    tty_decode_feed(&d, (const uint8_t *)"\x1b[<0;10;5m", 10);
+    ASSERT_TRUE(tty_decode_pop(&d, &ev));
+    ASSERT_EQ((int)BRD_TTY_MOUSE_RELEASE, (int)ev.mouse_act);
+
+    tty_decode_feed(&d, (const uint8_t *)"\x1b[<32;12;6M", 11);
+    ASSERT_TRUE(tty_decode_pop(&d, &ev));
+    ASSERT_EQ((int)BRD_TTY_MOUSE_DRAG, (int)ev.mouse_act);
+    ASSERT_EQ(11, ev.mouse_col);
+    ASSERT_EQ(5, ev.mouse_row);
+
+    tty_decode_feed(&d, (const uint8_t *)"\x1b[<64;1;1M", 10);
+    ASSERT_TRUE(tty_decode_pop(&d, &ev));
+    ASSERT_EQ((int)BRD_TTY_MOUSE_WHEEL_UP, (int)ev.mouse_act);
+
+    tty_decode_feed(&d, (const uint8_t *)"\x1b[<65;1;1M", 10);
+    ASSERT_TRUE(tty_decode_pop(&d, &ev));
+    ASSERT_EQ((int)BRD_TTY_MOUSE_WHEEL_DOWN, (int)ev.mouse_act);
+
+    tty_decode_feed(&d, (const uint8_t *)"\x1b[<4;2;2M", 9);
+    ASSERT_TRUE(tty_decode_pop(&d, &ev));
+    ASSERT_EQ((int)BRD_TTY_MOUSE_PRESS, (int)ev.mouse_act);
+    ASSERT_EQ(BRD_TTY_MOD_SHIFT, ev.mods);
+
+    tty_decode_close(&d);
+}
+
+UTEST(TtyDecode, MouseJunkDropped)
+{
+    BrdTtyDecode d;
+    tty_decode_init(&d);
+    tty_decode_feed(&d, (const uint8_t *)"\x1b[<300;1;1M", 11);
+    tty_decode_feed(&d, (const uint8_t *)"\x1b[<0;0;5M", 9);
+    tty_decode_feed(&d, (const uint8_t *)"\x1b[<66;1;1M", 10);
+    tty_decode_feed(&d, (const uint8_t *)"\x1b[<3;1;1M", 9);
+    BrdTtyEvent ev;
+    ASSERT_FALSE(tty_decode_pop(&d, &ev));
+    tty_decode_close(&d);
 }
 
 UTEST_MAIN()

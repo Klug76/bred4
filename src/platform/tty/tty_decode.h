@@ -43,8 +43,19 @@ typedef enum {
     /* The whole ESC]52;...ST/BEL run; bytes are malloc'd — owned by the
      * event, the consumer frees them (clipboards exceed any fixed
      * buffer, so this is the one owning event). */
-    BRD_TTY_EV_OSC52
+    BRD_TTY_EV_OSC52,
+    BRD_TTY_EV_MOUSE
 } BrdTtyEvKind;
+
+/* EV_MOUSE actions (SGR 1006 encoding). */
+typedef enum {
+    BRD_TTY_MOUSE_NONE = 0,
+    BRD_TTY_MOUSE_PRESS,
+    BRD_TTY_MOUSE_RELEASE,
+    BRD_TTY_MOUSE_DRAG,
+    BRD_TTY_MOUSE_WHEEL_UP,
+    BRD_TTY_MOUSE_WHEEL_DOWN
+} BrdTtyMouse;
 
 typedef struct {
     BrdTtyEvKind   kind;
@@ -55,6 +66,8 @@ typedef struct {
     const uint8_t *bytes;  uint32_t len;       /* EV_TEXT slice / PASTE /
                                                 * EV_OSC52 */
     int32_t        rows, cols;                  /* EV_RESIZE */
+    int16_t        mouse_row, mouse_col;        /* EV_MOUSE, 0-based */
+    uint8_t        mouse_btn, mouse_act;        /* buttons 0-2; BrdTtyMouse */
 } BrdTtyEvent;
 
 #define BRD_TTY_DEC_EVENT_CAP 32
