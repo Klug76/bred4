@@ -1436,7 +1436,16 @@ UTEST(EditState, DirtyHelper)
     es_type(&e, "X");
     ES_EXPECT(brd_edit_dirty(e.doc, false));
     es_cmd(&e, BRD_EDIT_CMD_UNDO);
-    ES_EXPECT(!brd_edit_dirty(e.doc, false));
+    /* win parity: the version bumps on undo too — still dirty */
+    ES_EXPECT(brd_edit_dirty(e.doc, false));
+    ES_EXPECT(brd_edit_dirty(e.doc, true));
+    /* a completed save stamps the marker: clean until the next edit */
+    brd_doc_mark_saved(e.doc);
+    ES_EXPECT(!brd_edit_dirty(e.doc, true));
+    es_install(&e, 0, 0, 0, 3);
+    es_type(&e, "Y");
+    ES_EXPECT(brd_edit_dirty(e.doc, true));    /* even merged into one op */
+    es_cmd(&e, BRD_EDIT_CMD_UNDO);
     ES_EXPECT(brd_edit_dirty(e.doc, true));
     ASSERT_EQ(0, es_fail);
     es_close(&e);

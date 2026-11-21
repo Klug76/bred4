@@ -470,8 +470,11 @@ UTEST(TtyApp, SaveRoundTripByteIdentical)
     ASSERT_TRUE(td_read(&td, "doc.txt", buf, sizeof buf));
     ASSERT_TRUE(strcmp(buf, "Xabc\ndef\n") == 0);
     ASSERT_TRUE(a.sess.saved_once);
-    /* brd_edit_dirty(doc, true) stays true by the 24.10 contract — the
-     * save prompt is driven by it, win parity */
+    /* the save stamps the saved marker: clean until the next edit */
+    ASSERT_TRUE(!brd_edit_dirty(a.sess.doc, a.sess.saved_once));
+    app_feed(&a, "Y");          /* "YXabc" */
+    app_step(&a);
+    ASSERT_TRUE(brd_edit_dirty(a.sess.doc, a.sess.saved_once));
 
     tty_app_close(&a);
 }

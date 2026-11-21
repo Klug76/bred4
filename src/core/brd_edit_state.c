@@ -2902,9 +2902,22 @@ void brd_edit_tick(BrdEditState *st, uint64_t now_us)
     if (st->view.doc) brd_doc_undo_seal(st->view.doc);
 }
 
+/* win parity: content_version != saved_version is the single dirty
+ * predicate (audit 30.10); a save stamps the marker, so clean right
+ * after the save and dirty again on the next content change */
 bool brd_edit_dirty(const BrdDoc *doc, bool saved_once)
 {
-    return saved_once || (doc && doc->hist.pos > 0);
+    if (!doc) return false;
+    if (doc->has_saved)
+        return doc->content_version != doc->saved_version;
+    return saved_once || doc->content_version > 0;
+}
+
+void brd_doc_mark_saved(BrdDoc *doc)
+{
+    if (!doc) return;
+    doc->saved_version = doc->content_version;
+    doc->has_saved = true;
 }
 
 void brd_edit_apply_foreign(BrdEditState *st, const BrdEditNote *note,
