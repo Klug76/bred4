@@ -550,7 +550,10 @@ int32_t tty_render_gutter_width(struct BrdTtyApp *a)
  * line keeps the plain fg, the rest are dim. */
 static void render_gutter(BrdTtyApp *a)
 {
+    char num[32];
     int32_t w = tty_render_gutter_width(a);
+    if (w < 1) w = 1;
+    if (w > (int32_t)sizeof num - 2) w = (int32_t)sizeof num - 2;
     int32_t top = TTY_MENU_BAR_ROWS;
     int pane_count = a->split ? 2 : 1;
     for (int p = 0; p < pane_count; p++) {
@@ -570,7 +573,6 @@ static void render_gutter(BrdTtyApp *a)
             } else if (vrow < doc->line_count) {
                 line = (int)vrow;
             }
-            char num[32];
             memset(num, ' ', (size_t)w);
             num[w] = 0;
             if (line >= 0)
