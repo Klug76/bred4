@@ -450,6 +450,10 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
   bounded/windowed-путями, без полного `line_cells`-прохода; сама серия правок
   перестраивает строку (O(строки)), как и replace-all. Мышь: Alt+drag и Shift+click
   при активном блоке двигают клеточные углы; обычный drag остаётся байтовым.
+  Движок BLOCK и clipboard-операций — в core (`brd_edit_copy`/`cut`/`paste_bytes`
+  через `BrdEditEnv.clip_get/clip_set`); платформа упаковывает `CF_UNICODETEXT`/
+  `MSDEVColumnSelect`/`vscode-editor-data` и читает OS-клип, отдельного
+  `win_edit_block.c` больше нет.
 - Мульти-каретка (Т14, 2026-11-18): `BLOCK` с `blk_c0 == blk_c1` и
   `blk_r0 < blk_r1` — выровненная ось, по каретке на строку в общей клетке;
   короткие строки виртуальны, X-координата не рассыпается (поведение большой

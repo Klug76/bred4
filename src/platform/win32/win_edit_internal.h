@@ -146,56 +146,18 @@ uint64_t win_edit_now_us(EditState *st);
 BrdEditViewport win_edit_viewport(EditState *st);
 /* Layout convention (cells = floor) for the core wrap management. */
 BrdEditViewport win_edit_wrap_viewport(EditState *st);
-typedef struct {
-    EditState   *st;
-    BrdDoc      *doc;
-    BrdOpSelSnap pre;
-    BrdEditInfo  del_ei;
-    BrdEditInfo  del_note;
-    int          r0, c0, r1, c1;
-    bool         had_sel;
-    bool         group_open;
-    bool         del_note_valid;
-    const BrdEditInfo *wrap_note;   /* overrides the layout steps */
-} EditTxn;
-
-void edit_txn_begin(EditTxn *tx, EditState *st, BrdOpSelSnap pre,
-                    bool range_group, bool open_group);
-bool edit_txn_delete(EditTxn *tx);
-void edit_txn_end(EditTxn *tx);
-void edit_txn_note_delete(EditTxn *tx);
-void edit_txn_finish(EditTxn *tx, const BrdEditInfo *ins_note,
-                     int nr, int nc, bool post_sel);
 BrdEditInfo range_ei(int r0, int c0, int r1, int c1, bool is_insert);
 BrdEditInfo range_ei_len(int r0, int c0, int r1, int c1, bool is_insert,
                          uint32_t old_len, uint32_t new_len);
-bool range_insert_bytes(const BrdEditInfo *ins_ei, uint32_t *out_len);
-bool win_edit_delete_selection(EditState *st);
-void win_edit_after_edit(EditState *st, int new_row, int new_col);
-void win_edit_notify_doc_changed(EditState *st, const BrdEditInfo *ei);
 const char *pos_suffix(EditState *st, char *buf, size_t cap);
 void win_edit_cmd_copy(EditState *st, bool cut);
 void win_edit_cmd_paste(EditState *st);
 void win_edit_cmd_paste_ex(EditState *st, bool plain);
-
-/* BLOCK rectangle operations (win_edit_block.c). */
-bool win_block_copy_text(EditState *st, uint8_t **out, uint32_t *out_len);
-
-/* Paste clip lines over the active BLOCK: row-by-row for nrows == M or 1,
- * otherwise (or force_full) the whole fragment into every rectangle row. */
-bool win_block_paste_rows(EditState *st, const uint8_t *const *rows,
-                          const uint32_t *row_lens, int nrows, bool full);
-bool win_block_delete(EditState *st);
-bool win_block_replace(EditState *st, const uint8_t *payload, uint32_t len);
-bool win_block_tab(EditState *st, bool outdent);
-
-/* Zero-width BLOCK: one caret per row at the shared cell. */
-bool win_block_is_axis(const EditState *st);
-bool win_block_axis_insert(EditState *st, const uint8_t *payload,
-                           uint32_t len);
-bool win_block_axis_backspace(EditState *st);
-bool win_block_axis_delete(EditState *st);
-bool win_block_axis_enter(EditState *st);
+/* Clipboard backend for BrdEditEnv (fake store or the Win32 clipboard). */
+bool win_edit_clip_get(void *ud, uint8_t **out_bytes, uint32_t *out_len,
+                       bool *out_column);
+bool win_edit_clip_set(void *ud, const uint8_t *bytes, uint32_t len,
+                       bool column);
 
 void get_geo(EditState *st, float *cw, float *lh, float *pl, float *pt, float *pr);float text_area_x(EditState *st, float x);
 int32_t visible_rows(EditState *st);
@@ -211,8 +173,6 @@ uint32_t wrap_sync_layout(EditState *st);
 uint32_t wrap_caret_cell(EditState *st);
 uint64_t wrap_caret_visual(EditState *st);
 uint32_t edit_cell_of_col(EditState *st, int row, uint32_t col);
-void note_cell_at(EditState *st, int row, uint32_t col);
-void note_caret_cell(EditState *st);
 int32_t max_scroll_h(EditState *st);
 void clamp_scroll(EditState *st);
 void update_scrollbar(EditState *st);
@@ -220,7 +180,6 @@ void scroll_to_rows(EditState *st, int32_t v);
 void scroll_to_cells(EditState *st, int32_t h);
 int col_of_cell(EditState *st, int row, int32_t cell);
 float cell_of_client_x(EditState *st, float client_x);
-bool caret_cluster_strict(EditState *st, int row, BrdGridCluster *out);
 void ensure_caret_visible(EditState *st);
 bool caret_in_viewport(EditState *st);
 void ensure_match_visible(EditState *st);

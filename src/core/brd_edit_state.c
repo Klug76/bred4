@@ -5403,6 +5403,10 @@ static bool es_paste_ex(BrdEditState *st, const uint8_t *bytes, uint32_t n,
                                                   &cei);
             brd_doc_end_group(doc);
             if (conv_ok && cei.is_series) {
+                /* the insert note measured the pasted rows under the clip's
+                 * own byte lengths; conversion moved them, so realign the
+                 * local wrap layout before the caret tail */
+                es_wrap_note_edit(st, &cei);
                 int cr = v->caret_row, cc = v->caret_col;
                 BrdView tmp = { 0 };
                 tmp.doc = doc;

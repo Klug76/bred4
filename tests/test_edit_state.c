@@ -3246,6 +3246,44 @@ UTEST(EditState, WrapNoteRealignsLayout)
     es_close(&e);
 }
 
+UTEST(EditState, PasteConversionRealignsWrap)
+{
+    es_fail = 0;
+    EsEnv e;
+    enum { FILL = 400 };
+    char text[FILL + 6 + 1];
+    memset(text, 'a', FILL);
+    memcpy(text + FILL, "\r\n\tzz", 6);
+    text[FILL + 6] = 0;
+    ASSERT_TRUE(es_open(&e, text));
+    brd_doc_set_tab_size(e.doc, 4);
+    brd_doc_set_indent_mode(e.doc, BRD_INDENT_AUTO);
+    BrdEditViewport vp = { 3, 16 };
+    ASSERT_TRUE(brd_edit_set_wrap(&e.st, true, &vp));
+    brd_edit_set_caret(&e.st, 0, 0, true);
+
+    e.clip_on = true;
+    e.clip_column = false;
+    e.clip = (uint8_t *)malloc(9);
+    ASSERT_TRUE(e.clip != NULL);
+    memcpy(e.clip, "        X", 9);
+    e.clip_len = 9;
+    ASSERT_TRUE(brd_edit_paste(&e.st, false, 0, &vp));
+
+    /* the indent conversion moved bytes of the receiver row: the wrap
+     * layout must be realigned, not left on the insert's byte offsets */
+    BrdWrap *w = brd_edit_wrap(&e.st);
+    ES_EXPECT(brd_wrap_ensure_line(w, e.doc, 0));
+    uint32_t len = brd_doc_line_len(e.doc, 0);
+    for (uint32_t col = len - 50; col <= len; col += 7) {
+        uint32_t cell = 0;
+        if (brd_wrap_byte_cell(w, e.doc, 0, col, &cell))
+            ES_EXPECT(cell == brd_grid_cell_of_col(e.doc, 0, col));
+    }
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
 UTEST(EditState, SnapColUsesWrapLayout)
 {
     es_fail = 0;
