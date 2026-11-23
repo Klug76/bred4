@@ -118,6 +118,66 @@ BrdWrap *brd_edit_wrap(BrdEditState *st);
 
 int32_t brd_edit_goal(const BrdEditState *st);
 
+/* ── scroll (T5.2a) ─────────────────────────────────────────────────── */
+
+/* Maximum scroll for the viewport (win_edit_view.c math): zero while the
+ * content fits, the scroll margins appear only once scrolling is
+ * possible. */
+int32_t brd_edit_max_scroll_v(const BrdEditState *st,
+                              const BrdEditViewport *vp);
+int32_t brd_edit_max_scroll_h(const BrdEditState *st,
+                              const BrdEditViewport *vp);
+
+/* Clamp both axes into range. */
+void brd_edit_clamp_scroll(BrdEditState *st, const BrdEditViewport *vp);
+
+/* Move one axis, clamped; rows reseats the wrap anchor and measures the
+ * viewport. The platform updates its scrollbar and paint. */
+void brd_edit_scroll_to_rows(BrdEditState *st, int32_t rows,
+                             const BrdEditViewport *vp);
+void brd_edit_scroll_to_cells(BrdEditState *st, int32_t cells,
+                              const BrdEditViewport *vp);
+
+/* Set both axes (scrollbar drag/wheel); the pair is clamped after the
+ * move. With wrap on the vertical value is a visual row, otherwise a
+ * logical one. */
+void brd_edit_set_scroll(BrdEditState *st, int32_t rows, int32_t cells,
+                         const BrdEditViewport *vp);
+
+/* Reveal without the clamp (win ensure_caret_visible): scrollbar/zoom
+ * paths that already clamped in place use this; layout paths use
+ * brd_edit_reveal_caret. */
+void brd_edit_ensure_caret_visible(BrdEditState *st,
+                                   const BrdEditViewport *vp);
+
+/* The caret lies inside the viewport with the current metrics (zoom and
+ * resize sample this before the metrics change). */
+bool brd_edit_caret_in_viewport(const BrdEditState *st,
+                                const BrdEditViewport *vp);
+
+/* ── view entry (T5.2a) ─────────────────────────────────────────────── */
+
+/* Restore a pane view snapshot (Reload As/MRU): display flags stay, the
+ * selection drops, the caret/scroll are clamped into the new geometry. */
+void brd_edit_restore_view(BrdEditState *st, const BrdView *snapshot,
+                           const BrdEditViewport *vp);
+void brd_edit_restore_view_at_cell(BrdEditState *st,
+                                   const BrdView *snapshot,
+                                   int32_t caret_cell,
+                                   const BrdEditViewport *vp);
+
+/* Split-copy: the portable state of a sibling pane on the same document
+ * (view with its selection, anchors, goal). Display flags stay the
+ * destination's. */
+bool brd_edit_copy_view_from(BrdEditState *dst, const BrdEditState *src,
+                             const BrdEditViewport *vp);
+
+/* Point the machine at another document (Reload/New/MRU): display flags
+ * and the wrap mode stay, caret/scroll/selection/anchors reset, the wrap
+ * layout is rebuilt for the new doc (wrap drops when it cannot). */
+void brd_edit_swap_doc(BrdEditState *st, BrdDoc *doc,
+                       const BrdEditViewport *vp);
+
 /* ── editing (T1.2) ─────────────────────────────────────────────────── */
 
 typedef enum {

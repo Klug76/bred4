@@ -2454,4 +2454,182 @@ UTEST(EditState, DiagNoErrorsRefused)
     es_close(&e);
 }
 
+/* ── T5.2a: scroll and view entry ───────────────────────────────────── */
+
+UTEST(EditState, ScrollMaxUsesPastEndMargins)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, "a\nb\nc\nd\ne\nf\ng\nh\ni\nj"));
+    BrdEditViewport vp = { 3, 10 };
+    BrdEditViewport big = { 20, 10 };
+    /* 10 lines with 3 visible: the 3-row past-end margin joins the
+     * range; a fitting document stays non-scrollable. */
+    ES_EXPECT(brd_edit_max_scroll_v(&e.st, &vp) == 10);
+    ES_EXPECT(brd_edit_max_scroll_v(&e.st, &big) == 0);
+    ES_EXPECT(brd_edit_max_scroll_h(&e.st, &vp) == 0);
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
+UTEST(EditState, ScrollToClampsBothAxes)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, "0123456789abcdefghij"));
+    BrdEditViewport vp = { 3, 10 };
+    ES_EXPECT(brd_edit_max_scroll_h(&e.st, &vp) == 14);
+    brd_edit_scroll_to_cells(&e.st, -5, &vp);
+    ES_EXPECT(e.st.view.h_scroll == 0);
+    brd_edit_scroll_to_cells(&e.st, 100, &vp);
+    ES_EXPECT(e.st.view.h_scroll == 14);
+    brd_edit_scroll_to_rows(&e.st, 100, &vp);
+    ES_EXPECT(e.st.view.v_scroll == 0);   /* a single line fits */
+    brd_edit_set_scroll(&e.st, 5, 100, &vp);
+    ES_EXPECT(e.st.view.v_scroll == 0);
+    ES_EXPECT(e.st.view.h_scroll == 14);
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
+UTEST(EditState, CaretInViewportNoWrap)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, "a\nb\nc\nd\ne\nf\ng\nh\ni\nj"));
+    BrdEditViewport vp = { 3, 10 };
+    brd_edit_set_caret(&e.st, 5, 0, true);
+    ES_EXPECT(!brd_edit_caret_in_viewport(&e.st, &vp));
+    brd_edit_set_scroll(&e.st, 5, 0, &vp);
+    ES_EXPECT(brd_edit_caret_in_viewport(&e.st, &vp));
+    brd_edit_set_caret(&e.st, 2, 0, true);
+    ES_EXPECT(!brd_edit_caret_in_viewport(&e.st, &vp));
+    brd_edit_set_scroll(&e.st, 2, 0, &vp);
+    ES_EXPECT(brd_edit_caret_in_viewport(&e.st, &vp));
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
+UTEST(EditState, CaretAtRightEdgeIsOutside)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, "0123456789abcdefghij"));
+    BrdEditViewport vp = { 3, 10 };
+    brd_edit_set_caret(&e.st, 0, 9, true);
+    /* the rightmost cell borders the EOL pad: it is not "visible" */
+    ES_EXPECT(!brd_edit_caret_in_viewport(&e.st, &vp));
+    brd_edit_scroll_to_cells(&e.st, 1, &vp);
+    ES_EXPECT(brd_edit_caret_in_viewport(&e.st, &vp));
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
+UTEST(EditState, CaretInViewportUnderWrap)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e,
+        "0123456789abcdefghij0123456789abcdefghij\n"
+        "0123456789abcdefghij0123456789abcdefghij\n"
+        "0123456789abcdefghij0123456789abcdefghij\n"
+        "0123456789abcdefghij0123456789abcdefghij"));
+    BrdEditViewport vp = { 3, 16 };
+    ASSERT_TRUE(brd_edit_set_wrap(&e.st, true, &vp));
+    for (int i = 0; i < e.doc->line_count; i++)
+        ES_EXPECT(brd_wrap_ensure_line(brd_edit_wrap(&e.st), e.doc, i));
+    brd_edit_set_caret(&e.st, 0, 20, true);   /* visual row 1 */
+    ES_EXPECT(brd_edit_caret_in_viewport(&e.st, &vp));
+    brd_edit_set_scroll(&e.st, 2, 0, &vp);
+    ES_EXPECT(!brd_edit_caret_in_viewport(&e.st, &vp));
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
+UTEST(EditState, RestoreViewDropsSelection)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, D3));
+    es_install_sel(&e, 0, 0, 1, 1);
+    BrdView snap = e.st.view;
+    e.st.view.show_invisibles = true;
+    brd_edit_set_caret(&e.st, 2, 2, true);
+    brd_view_clear_selection(&e.st.view);
+    brd_edit_restore_view(&e.st, &snap, vp_std());
+    es_expect_caret(&e, 1, 1);
+    ES_EXPECT(!e.st.view.has_selection);
+    ES_EXPECT(e.st.view.sel_mode == BRD_SEL_NONE);
+    ES_EXPECT(e.st.view.show_invisibles);
+    ES_EXPECT(e.st.anchor_row == 1 && e.st.anchor_col == 1);
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
+UTEST(EditState, RestoreViewAtCellKeepsVirtualCaret)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, D3));
+    e.st.view.vspace = true;
+    BrdView snap;
+    memset(&snap, 0, sizeof snap);
+    snap.doc = e.doc;
+    snap.caret_row = 0;
+    snap.caret_col = 0;
+    snap.caret_cell = 7;
+    brd_edit_restore_view_at_cell(&e.st, &snap, 7, vp_std());
+    ES_EXPECT(e.st.view.caret_cell == 7);
+    ES_EXPECT(e.st.view.caret_col == (int)brd_doc_line_len(e.doc, 0));
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
+UTEST(EditState, CopyViewKeepsSelectionAndAnchors)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, D3));
+    BrdEditState sib;
+    BrdEditEnv senv = { 0 };
+    brd_edit_state_init(&sib, e.doc, &senv);
+    sib.view.show_invisibles = true;
+    es_install_sel(&e, 0, 1, 1, 2);
+    ES_EXPECT(brd_edit_copy_view_from(&sib, &e.st, vp_std()));
+    ES_EXPECT(sib.view.caret_row == 1 && sib.view.caret_col == 2);
+    ES_EXPECT(sib.view.has_selection && sib.view.sel_mode == BRD_SEL_STREAM);
+    ES_EXPECT(sib.view.sel_row0 == 0 && sib.view.sel_col0 == 1);
+    ES_EXPECT(sib.view.sel_row1 == 1 && sib.view.sel_col1 == 2);
+    ES_EXPECT(sib.anchor_row == 0 && sib.anchor_col == 1);
+    ES_EXPECT(sib.view.show_invisibles);   /* destination display stays */
+    ES_EXPECT(!brd_edit_copy_view_from(&sib, &e.st, NULL));
+    brd_edit_state_close(&sib);
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
+UTEST(EditState, SwapDocKeepsDisplayResetsCaret)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, D3));
+    e.st.view.show_invisibles = true;
+    e.st.view.vspace = true;
+    ASSERT_TRUE(brd_edit_set_wrap(&e.st, true, vp_std()));
+    es_install_sel(&e, 0, 0, 1, 1);
+    brd_edit_scroll_to_cells(&e.st, 5, vp_std());
+    brd_edit_swap_doc(&e.st, e.doc, vp_std());
+    ES_EXPECT(e.st.view.caret_row == 0 && e.st.view.caret_col == 0);
+    ES_EXPECT(e.st.view.caret_cell == -1);
+    ES_EXPECT(!e.st.view.has_selection);
+    ES_EXPECT(e.st.view.v_scroll == 0 && e.st.view.h_scroll == 0);
+    ES_EXPECT(e.st.view.show_invisibles);
+    ES_EXPECT(e.st.view.vspace);
+    ES_EXPECT(e.st.view.wrap && e.st.view.wrap_state != NULL);
+    ES_EXPECT(e.st.anchor_row == 0 && e.st.anchor_col == 0);
+    ES_EXPECT(e.st.banchor_row == 0 && e.st.banchor_cell == 0);
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
 UTEST_MAIN()
