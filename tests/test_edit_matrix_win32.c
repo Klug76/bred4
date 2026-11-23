@@ -1032,6 +1032,8 @@ static const Binding k_bindings[] = {
     { VK_END, true, false, false, BRED4CMD_DOC_END, false, "ctrl-end" },
     { VK_END, false, false, false, BRED4CMD_LINE_END, false, "end" },
     { VK_F6, false, false, false, BRED4CMD_FOCUS_NEXT_PANE, false, "f6" },
+    { VK_OEM_2, true, false, false, BRED4CMD_TOGGLE_SPLIT, false,
+      "ctrl-oem2" },
     { VK_DIVIDE, true, false, false, BRED4CMD_TOGGLE_SPLIT, false,
       "ctrl-divide" },
     /* Shift-blind fallback */

@@ -451,6 +451,7 @@ static const struct { UINT vk; WORD mods; WinEditCmd cmd; } k_hotkeys[] = {
     { VK_HOME,  0,                   BRED4CMD_LINE_START },
     { VK_END,   HKMOD_CTRL,          BRED4CMD_DOC_END },
     { VK_END,   0,                   BRED4CMD_LINE_END },
+    { VK_OEM_2, HKMOD_CTRL,          BRED4CMD_TOGGLE_SPLIT },
     { VK_DIVIDE, HKMOD_CTRL,         BRED4CMD_TOGGLE_SPLIT },
     { VK_F6, 0,                      BRED4CMD_FOCUS_NEXT_PANE },
     { VK_F8, 0,                      BRED4CMD_NEXT_ERROR },
@@ -475,6 +476,8 @@ static const char *hotkey_name(UINT vk)
     case VK_NEXT:   return "PgDn";
     case VK_HOME:   return "Home";
     case VK_END:    return "End";
+    case VK_OEM_2:  return "Slash";
+    case VK_DIVIDE: return "NumSlash";
     default:
         if ((vk >= '0' && vk <= '9') || (vk >= 'A' && vk <= 'Z')) {
             buf[2] = (char)vk;
