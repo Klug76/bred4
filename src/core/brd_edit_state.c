@@ -2238,6 +2238,247 @@ static void es_block_set_active(BrdEditState *st, int row, int32_t cell)
     goal_of_caret(st);
 }
 
+/* ── mouse selection (T5.2a, port of win_edit_input.c / mac EditView) ─ */
+
+enum {
+    ES_DRAG_NONE = 0,
+    ES_DRAG_STREAM,
+    ES_DRAG_BLOCK,
+    ES_DRAG_WORD
+};
+
+static void es_notify_caret(BrdEditState *st)
+{
+    if (st->env.on_caret) st->env.on_caret(st->env.ud);
+}
+
+static void es_clamp_hit(const BrdEditState *st, const BrdEditHit *hit,
+                         int *out_row, uint32_t *out_col)
+{
+    const BrdView *v = &st->view;
+    int row = hit->row;
+    if (row < 0) row = 0;
+    if (row >= v->doc->line_count) row = v->doc->line_count - 1;
+    int32_t col = hit->col < 0 ? 0 : hit->col;
+    uint32_t len = brd_doc_line_len(v->doc, row);
+    if ((uint32_t)col > len) col = (int32_t)len;
+    *out_row = row;
+    *out_col = (uint32_t)col;
+}
+
+/* Place the caret from a platform hit: the vspace path keeps the clicked
+ * cell, the wrap path keeps the row edge affinity. */
+static void es_place_hit(BrdEditState *st, const BrdEditHit *hit)
+{
+    BrdView *v = &st->view;
+    if (!wrap_on(st) && v->vspace && hit->cell >= 0)
+        brd_edit_set_caret_cell(st, hit->row, hit->cell, -1, true);
+    else
+        brd_edit_set_caret(st, hit->row, hit->col, true);
+    if (wrap_on(st))
+        v->caret_affinity = hit->affinity == BRD_WRAP_AFFINITY_END
+            ? BRD_WRAP_AFFINITY_END : BRD_WRAP_AFFINITY_START;
+}
+
+static int32_t es_hit_cell(const BrdEditState *st, const BrdEditHit *hit)
+{
+    if (hit->cell >= 0) return hit->cell;
+    int row;
+    uint32_t col;
+    es_clamp_hit(st, hit, &row, &col);
+    return (int32_t)edit_cell_of_col(st, row, col);
+}
+
+static bool es_click_block(BrdEditState *st, const BrdEditHit *hit)
+{
+    BrdView *v = &st->view;
+    if (wrap_on(st)) return false;
+    int row;
+    uint32_t col;
+    es_clamp_hit(st, hit, &row, &col);
+    int32_t cell = hit->cell >= 0 ? hit->cell
+                                  : (int32_t)edit_cell_of_col(st, row, col);
+    if (cell < 0) cell = 0;
+    brd_view_clear_selection(v);
+    st->banchor_row  = row;
+    st->banchor_cell = cell;
+    es_block_set_active(st, row, cell);
+    brd_view_set_block(v, row, cell, v->caret_row, v->caret_cell);
+    st->drag_mode = ES_DRAG_BLOCK;
+    return true;
+}
+
+bool brd_edit_click(BrdEditState *st, BrdEditClick kind,
+                    const BrdEditHit *hit, uint64_t now_us,
+                    const BrdEditViewport *vp)
+{
+    if (!st || !hit || !vp || !st->view.doc) return false;
+    BrdView *v = &st->view;
+
+    switch (kind) {
+    case BRD_EDIT_CLICK_BLOCK:
+        if (!es_click_block(st, hit)) return false;
+        brd_edit_finish_caret(st, vp, now_us);
+        return true;
+
+    case BRD_EDIT_CLICK_EXTEND:
+        if (v->sel_mode == BRD_SEL_BLOCK && v->has_selection) {
+            if (wrap_on(st)) return false;
+            if (!brd_edit_extend_block(st, hit->row, es_hit_cell(st, hit)))
+                return false;
+        } else {
+            if (!v->has_selection) {
+                st->anchor_row = v->caret_row;
+                st->anchor_col = v->caret_col;
+            }
+            es_place_hit(st, hit);
+            brd_view_set_stream(v, st->anchor_row, st->anchor_col,
+                                v->caret_row, v->caret_col);
+            st->drag_mode = ES_DRAG_STREAM;
+        }
+        brd_edit_finish_caret(st, vp, now_us);
+        return true;
+
+    case BRD_EDIT_CLICK_WORD: {
+        int row;
+        uint32_t col;
+        es_clamp_hit(st, hit, &row, &col);
+        BrdLineBytes lb = brd_doc_line_bytes(v->doc, row);
+        uint32_t s = col, e = col;
+        if (lb.ptr) brd_word_expand(lb.ptr, lb.len, col, &s, &e);
+        st->anchor_row = row;
+        st->anchor_col = (int)s;
+        brd_view_set_stream(v, row, (int)s, row, (int)e);
+        st->drag_mode = ES_DRAG_WORD;
+        brd_edit_set_caret(st, row, (int)e, true);
+        if (wrap_on(st))
+            v->caret_affinity = hit->affinity == BRD_WRAP_AFFINITY_END
+                ? BRD_WRAP_AFFINITY_END : BRD_WRAP_AFFINITY_START;
+        brd_edit_finish_caret(st, vp, now_us);
+        return true;
+    }
+
+    case BRD_EDIT_CLICK_LINE: {
+        int row;
+        uint32_t col;
+        es_clamp_hit(st, hit, &row, &col);
+        uint32_t len = brd_doc_line_len(v->doc, row);
+        st->anchor_row = row;
+        st->anchor_col = 0;
+        brd_view_set_stream(v, row, 0, row, (int)len);
+        st->drag_mode = ES_DRAG_STREAM;
+        brd_edit_finish_caret(st, vp, now_us);
+        return true;
+    }
+
+    case BRD_EDIT_CLICK:
+    default:
+        drop_block(st);
+        brd_view_clear_selection(v);
+        es_place_hit(st, hit);
+        st->anchor_row   = v->caret_row;
+        st->anchor_col   = v->caret_col;
+        st->banchor_row  = v->caret_row;
+        st->banchor_cell = (int32_t)edit_cell_of_col(
+            st, v->caret_row, (uint32_t)v->caret_col);
+        st->drag_mode = ES_DRAG_STREAM;
+        brd_edit_finish_caret(st, vp, now_us);
+        return true;
+    }
+}
+
+void brd_edit_drag_to(BrdEditState *st, const BrdEditHit *hit,
+                      uint64_t now_us, const BrdEditViewport *vp)
+{
+    (void)now_us;
+    (void)vp;
+    if (!st || !hit || !st->view.doc || st->drag_mode == ES_DRAG_NONE) return;
+    BrdView *v = &st->view;
+
+    if (st->drag_mode == ES_DRAG_BLOCK) {
+        if (wrap_on(st)) {
+            /* a block rectangle cannot survive into wrap mode */
+            st->drag_mode = ES_DRAG_STREAM;
+        } else {
+            int32_t cell = es_hit_cell(st, hit);
+            es_block_set_active(st, hit->row, cell);
+            brd_view_set_block(v, st->banchor_row, st->banchor_cell,
+                               v->caret_row, v->caret_cell);
+            es_notify_caret(st);
+            return;
+        }
+    }
+
+    if (st->drag_mode == ES_DRAG_WORD) {
+        int row;
+        uint32_t col;
+        es_clamp_hit(st, hit, &row, &col);
+        BrdLineBytes lb = brd_doc_line_bytes(v->doc, row);
+        if (row == st->anchor_row && lb.ptr) {
+            /* expand the word under the pointer and extend from the
+             * anchor word: forward takes its end, backward its start */
+            uint32_t s, e;
+            brd_word_expand(lb.ptr, lb.len, col, &s, &e);
+            col = (uint32_t)st->anchor_col <= col ? e : s;
+        }
+        brd_edit_set_caret(st, row, (int)col, true);
+        if (wrap_on(st))
+            v->caret_affinity = hit->affinity == BRD_WRAP_AFFINITY_END
+                ? BRD_WRAP_AFFINITY_END : BRD_WRAP_AFFINITY_START;
+        brd_view_set_stream(v, st->anchor_row, st->anchor_col,
+                            v->caret_row, v->caret_col);
+    } else {
+        es_place_hit(st, hit);
+        brd_view_set_stream(v, st->anchor_row, st->anchor_col,
+                            v->caret_row, v->caret_col);
+    }
+    es_notify_caret(st);
+}
+
+void brd_edit_drag_end(BrdEditState *st)
+{
+    if (st) st->drag_mode = ES_DRAG_NONE;
+}
+
+bool brd_edit_begin_block(BrdEditState *st, int row, int32_t cell)
+{
+    if (!st || !st->view.doc || wrap_on(st)) return false;
+    BrdView *v = &st->view;
+    if (row < 0) row = 0;
+    if (row >= v->doc->line_count) row = v->doc->line_count - 1;
+    if (cell < 0) cell = 0;
+    brd_view_clear_selection(v);
+    st->banchor_row  = row;
+    st->banchor_cell = cell;
+    es_block_set_active(st, row, cell);
+    brd_view_set_block(v, row, cell, v->caret_row, v->caret_cell);
+    st->drag_mode = ES_DRAG_BLOCK;
+    return true;
+}
+
+bool brd_edit_extend_block(BrdEditState *st, int row, int32_t cell)
+{
+    if (!st || !st->view.doc) return false;
+    if (st->drag_mode != ES_DRAG_BLOCK
+        && st->view.sel_mode != BRD_SEL_BLOCK)
+        return false;
+    BrdView *v = &st->view;
+    es_block_set_active(st, row, cell);
+    brd_view_set_block(v, st->banchor_row, st->banchor_cell,
+                       v->caret_row, v->caret_cell);
+    return true;
+}
+
+void brd_edit_drop_block(BrdEditState *st)
+{
+    if (st) drop_block(st);
+}
+
+bool brd_edit_block_is_axis(const BrdEditState *st)
+{
+    return st && es_block_is_axis(st);
+}
+
 /* Common tail of a line-oriented series command: wrap invalidation, point
  * mapping, the post-edit selection snapshot and one notification. A BLOCK
  * rectangle is kept: its cell coordinates stay valid (conversion

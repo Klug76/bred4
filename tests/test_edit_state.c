@@ -2632,4 +2632,177 @@ UTEST(EditState, SwapDocKeepsDisplayResetsCaret)
     es_close(&e);
 }
 
+/* ── T5.2a: mouse selection entry ───────────────────────────────────── */
+
+static BrdEditHit es_hit(int row, int col, int32_t cell)
+{
+    BrdEditHit h = { row, col, cell, BRD_WRAP_AFFINITY_START };
+    return h;
+}
+
+UTEST(EditState, ClickPlacesCaretAndArmsDrag)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, D3));
+    BrdEditHit h = es_hit(1, 2, 2);
+    int before = e.carets;
+    ES_EXPECT(brd_edit_click(&e.st, BRD_EDIT_CLICK, &h, 0, vp_std()));
+    es_expect_caret(&e, 1, 2);
+    ES_EXPECT(e.carets == before + 1);
+    ES_EXPECT(e.st.anchor_row == 1 && e.st.anchor_col == 2);
+    ES_EXPECT(e.st.banchor_row == 1 && e.st.banchor_cell == 2);
+    ES_EXPECT(e.st.drag_mode != 0);
+    brd_edit_drag_end(&e.st);
+    ES_EXPECT(e.st.drag_mode == 0);
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
+UTEST(EditState, ShiftClickExtendsStream)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, D3));
+    BrdEditHit a = es_hit(0, 1, 1);
+    BrdEditHit b = es_hit(1, 2, 2);
+    ES_EXPECT(brd_edit_click(&e.st, BRD_EDIT_CLICK, &a, 0, vp_std()));
+    ES_EXPECT(brd_edit_click(&e.st, BRD_EDIT_CLICK_EXTEND, &b, 0, vp_std()));
+    es_expect_caret(&e, 1, 2);
+    es_expect_sel(&e, 0, 1, 1, 2);
+    ES_EXPECT(e.st.anchor_row == 0 && e.st.anchor_col == 1);
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
+UTEST(EditState, ClickKeepsVirtualCellInVspace)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, D3));
+    e.st.view.vspace = true;
+    BrdEditHit past = es_hit(0, 3, 5);
+    ES_EXPECT(brd_edit_click(&e.st, BRD_EDIT_CLICK, &past, 0, vp_std()));
+    ES_EXPECT(e.st.view.caret_cell == 5);
+    ES_EXPECT(e.st.view.caret_col == 3);
+    ES_EXPECT(e.st.view.caret_voff == 2);
+    BrdEditHit inside = es_hit(0, 1, 1);
+    ES_EXPECT(brd_edit_click(&e.st, BRD_EDIT_CLICK, &inside, 0, vp_std()));
+    ES_EXPECT(e.st.view.caret_cell == 1);
+    ES_EXPECT(e.st.view.caret_col == 1);
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
+UTEST(EditState, AltClickStartsBlockDrag)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, D3));
+    BrdEditHit a = es_hit(0, 1, 1);
+    BrdEditHit b = es_hit(1, 3, 3);
+    ES_EXPECT(brd_edit_click(&e.st, BRD_EDIT_CLICK_BLOCK, &a, 0, vp_std()));
+    ES_EXPECT(e.st.drag_mode != 0);
+    ES_EXPECT(!e.st.view.has_selection);     /* degenerate rectangle */
+    brd_edit_drag_to(&e.st, &b, 0, vp_std());
+    ES_EXPECT(e.st.view.has_selection);
+    ES_EXPECT(e.st.view.sel_mode == BRD_SEL_BLOCK);
+    ES_EXPECT(e.st.view.blk_r0 == 0 && e.st.view.blk_c0 == 1);
+    ES_EXPECT(e.st.view.blk_r1 == 1 && e.st.view.blk_c1 == 3);
+    ES_EXPECT(e.st.view.caret_cell == 3);
+    brd_edit_drag_end(&e.st);
+    ES_EXPECT(e.st.view.has_selection);
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
+UTEST(EditState, BlockClickRefusedUnderWrap)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, D3));
+    BrdEditViewport vp = { 3, 16 };
+    ASSERT_TRUE(brd_edit_set_wrap(&e.st, true, &vp));
+    BrdEditHit h = es_hit(0, 1, -1);
+    ES_EXPECT(!brd_edit_click(&e.st, BRD_EDIT_CLICK_BLOCK, &h, 0, &vp));
+    ES_EXPECT(e.st.drag_mode == 0);
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
+UTEST(EditState, BlockDragFallsBackToStreamUnderWrap)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, D3));
+    BrdEditHit a = es_hit(0, 1, 1);
+    ES_EXPECT(brd_edit_click(&e.st, BRD_EDIT_CLICK, &a, 0, vp_std()));
+    ES_EXPECT(brd_edit_begin_block(&e.st, 0, 1));
+    BrdEditViewport vp = { 3, 16 };
+    ASSERT_TRUE(brd_edit_set_wrap(&e.st, true, &vp));
+    BrdEditHit b = es_hit(0, 2, -1);
+    brd_edit_drag_to(&e.st, &b, 0, &vp);
+    ES_EXPECT(e.st.view.sel_mode == BRD_SEL_STREAM);
+    es_expect_sel(&e, 0, 1, 0, 2);
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
+UTEST(EditState, DoubleClickSelectsWordAndDrag)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, "foo bar baz"));
+    BrdEditHit word = es_hit(0, 5, 5);
+    ES_EXPECT(brd_edit_click(&e.st, BRD_EDIT_CLICK_WORD, &word, 0, vp_std()));
+    es_expect_sel(&e, 0, 4, 0, 7);
+    es_expect_caret(&e, 0, 7);
+    ES_EXPECT(e.st.anchor_row == 0 && e.st.anchor_col == 4);
+
+    BrdEditHit fwd = es_hit(0, 9, 9);
+    brd_edit_drag_to(&e.st, &fwd, 0, vp_std());
+    es_expect_sel(&e, 0, 4, 0, 11);   /* forward: through "baz" */
+
+    BrdEditHit back = es_hit(0, 2, 2);
+    brd_edit_drag_to(&e.st, &back, 0, vp_std());
+    es_expect_sel(&e, 0, 0, 0, 4);    /* backward: through "foo" */
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
+UTEST(EditState, TripleClickSelectsLine)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, D3));
+    BrdEditHit line = es_hit(1, 0, 0);
+    ES_EXPECT(brd_edit_click(&e.st, BRD_EDIT_CLICK_LINE, &line, 0, vp_std()));
+    es_expect_sel(&e, 1, 0, 1, 3);
+    ES_EXPECT(e.st.anchor_row == 1 && e.st.anchor_col == 0);
+    BrdEditHit drag = es_hit(2, 1, 1);
+    brd_edit_drag_to(&e.st, &drag, 0, vp_std());
+    es_expect_sel(&e, 1, 0, 2, 1);
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
+UTEST(EditState, BlockEntryExtendDrop)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, D3));
+    ES_EXPECT(!brd_edit_extend_block(&e.st, 1, 2));   /* nothing armed */
+    ES_EXPECT(brd_edit_begin_block(&e.st, 1, 2));
+    ES_EXPECT(brd_edit_extend_block(&e.st, 2, 2));
+    ES_EXPECT(e.st.view.sel_mode == BRD_SEL_BLOCK);
+    ES_EXPECT(e.st.view.blk_r0 == 1 && e.st.view.blk_c0 == 2);
+    ES_EXPECT(e.st.view.blk_r1 == 2 && e.st.view.blk_c1 == 2);
+    ES_EXPECT(brd_edit_block_is_axis(&e.st));
+    brd_edit_drop_block(&e.st);
+    ES_EXPECT(!e.st.view.has_selection);
+    ES_EXPECT(e.st.view.caret_cell == -1);
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
 UTEST_MAIN()
