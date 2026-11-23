@@ -6,6 +6,7 @@
 #include <unistd.h>
 
 #include "core/brd_doc.h"
+#include "core/brd_width.h"
 #include "platform/tty/tty_app.h"
 #include "platform/tty/tty_clip_exec.h"
 #include "platform/tty/tty_render.h"
@@ -2750,6 +2751,119 @@ UTEST(TtyApp, ReloadMenuAndDirtyConfirm)
     tty_app_close(&a);
 }
 
+UTEST(TtyApp, OpenCanonicalizesThePath)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td, cfg;
+    ASSERT_TRUE(td_make(&td));
+    ASSERT_TRUE(td_make(&cfg));
+    char real[300], link[300];
+    td_path(&td, "real.txt", real, sizeof real);
+    td_path(&td, "link.txt", link, sizeof link);
+    td_write(&td, "real.txt", "abc\n");
+    ASSERT_EQ(0, symlink(real, link));
+
+    const char *ox = getenv("XDG_CONFIG_HOME");
+    char keep[512] = { 0 };
+    if (ox) snprintf(keep, sizeof keep, "%s", ox);
+    setenv("XDG_CONFIG_HOME", cfg.dir, 1);
+
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    ASSERT_TRUE(tty_app_load(&a, link));
+    char *want = realpath(real, NULL);   /* macOS: /var → /private/var */
+    ASSERT_TRUE(want != NULL);
+    ASSERT_TRUE(strcmp(a.sess.path, want) == 0);
+    ASSERT_EQ(1u, (size_t)a.mru.count);
+    ASSERT_TRUE(strcmp(a.mru.items[0].path, want) == 0);
+    free(want);
+    tty_app_close(&a);
+
+    if (keep[0]) setenv("XDG_CONFIG_HOME", keep, 1);
+    else unsetenv("XDG_CONFIG_HOME");
+}
+
+UTEST(TtyApp, WheelScrollsThePaneUnderThePointer)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    char big[128];
+    big[0] = 0;
+    for (int i = 0; i < 30; i++)
+        snprintf(big + strlen(big), sizeof big - strlen(big), "l\n");
+    td_write(&td, "doc.txt", big);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "doc.txt", (char[300]){0},
+                                         300)));
+    app_feed(&a, "\x1b[17~");    /* F6: split, pane 1 focused */
+    app_step(&a);
+    ASSERT_TRUE(a.split);
+    ASSERT_EQ(1, a.pane);
+
+    app_feed(&a, "\x1b[<65;3;3M");   /* wheel down over pane 0 */
+    app_step(&a);
+    ASSERT_EQ(1, a.pane);            /* focus did not move */
+    ASSERT_EQ(3, a.edit[0].view.v_scroll);
+    ASSERT_EQ(0, a.edit[1].view.v_scroll);
+
+    int32_t row = TTY_MENU_BAR_ROWS + a.vp[0].rows + 2;   /* pane 1 */
+    char seq[32];
+    snprintf(seq, sizeof seq, "\x1b[<65;3;%dM", row);
+    app_feed(&a, seq);
+    app_step(&a);
+    ASSERT_EQ(1, a.pane);
+    ASSERT_EQ(3, a.edit[0].view.v_scroll);
+    ASSERT_EQ(3, a.edit[1].view.v_scroll);
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, CompletionAppendsDirectorySlash)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td, cfg;
+    ASSERT_TRUE(td_make(&td));
+    ASSERT_TRUE(td_make(&cfg));
+    char sub[300];
+    td_path(&td, "onlydir", sub, sizeof sub);
+    ASSERT_TRUE(tty_file_make_dir(sub));
+
+    const char *ox = getenv("XDG_CONFIG_HOME");
+    char keep[512] = { 0 };
+    if (ox) snprintf(keep, sizeof keep, "%s", ox);
+    setenv("XDG_CONFIG_HOME", cfg.dir, 1);
+
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    app_feed(&a, "\x0f");       /* Ctrl+O */
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_PROMPT, a.mode);
+
+    char typed[320];
+    snprintf(typed, sizeof typed, "%s/o", td.dir);
+    app_feed(&a, typed);
+    app_feed(&a, "\t");
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_PROMPT, a.mode);
+    size_t n = strlen(a.mb.buf);
+    ASSERT_TRUE(n > 0 && a.mb.buf[n - 1] == '/');
+    tty_app_close(&a);
+
+    if (keep[0]) setenv("XDG_CONFIG_HOME", keep, 1);
+    else unsetenv("XDG_CONFIG_HOME");
+}
+
 UTEST(TtyApp, ReplaceOneByOne)
 {
     FakeOps f;
@@ -3468,6 +3582,7 @@ UTEST(TtyApp, AmbiwidthNarrowOverride)
     ASSERT_TRUE(cell_is(&b, 1, 1, 'x'));       /* one cell in narrow mode */
     tty_app_close(&b);
     tty_app_close(&a);
+    brd_width_set_ambiwidth(0);   /* the global width mode stays put */
 }
 
 UTEST(TtyApp, SplitToggleFocusAndFanOut)

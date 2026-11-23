@@ -134,6 +134,16 @@ static void session_set_error(BrdTtyApp *a, const char *what, uint32_t err)
              (unsigned)err);
 }
 
+/* MRU and the session path are absolute: a relative name breaks Open
+ * Recent from another cwd and duplicates entries. */
+static void session_abs_path(TtySession *s)
+{
+    char *abs = realpath(s->path, NULL);
+    if (!abs) return;
+    snprintf(s->path, sizeof s->path, "%s", abs);
+    free(abs);
+}
+
 void tty_session_install_new(BrdTtyApp *a)
 {
     BrdDoc *doc = brd_doc_new(a->pool);
@@ -170,11 +180,12 @@ bool tty_session_open_file(BrdTtyApp *a, const char *path)
     brd_cells_max_prime(doc);
 
     tty_app_install(a, file, doc, path);
+    session_abs_path(&a->sess);
     /* the persisted view first: the scan primes against the restored
      * viewport, not a default one */
-    brd_mru_touch(&a->mru, path, NULL);
+    brd_mru_touch(&a->mru, s->path, NULL);
     for (size_t i = 0; i < a->mru.count; i++) {
-        if (strcmp(a->mru.items[i].path, path) != 0) continue;
+        if (strcmp(a->mru.items[i].path, s->path) != 0) continue;
         brd_edit_restore_persist(&a->edit[a->pane], &a->mru.items[i].view,
                                  &a->vp[a->pane]);
         break;
@@ -227,6 +238,7 @@ bool tty_session_save(BrdTtyApp *a)
         session_set_error(a, "save", werr);
         return false;
     }
+    session_abs_path(s);
     tty_file_stat_ex(s->path, &s->disk);
     s->saved_once = true;
     brd_doc_mark_saved(s->doc);

@@ -302,14 +302,24 @@ static void mb_load_candidates(BrdTtyApp *a)
         for (int i = 0; i < count; i++) {
             size_t nl = strlen(names[i]);
             if (!seg_match(names[i], mb->buf + seg_start, seg_len)) continue;
+            char probe[4200];
+            int pn = snprintf(probe, sizeof probe, "%s%s", real_dir,
+                              names[i]);
+            size_t extra = pn > 0 && (size_t)pn < sizeof probe
+                               && tty_file_is_dir(probe) ? 1 : 0;
             char *full = mb_dup(mb->buf, seg_start);
-            char *grown = full ? (char *)realloc(full, seg_start + nl + 1)
-                               : NULL;
+            char *grown = full
+                ? (char *)realloc(full, seg_start + nl + extra + 1)
+                : NULL;
             if (!grown) {
                 free(full);
                 break;
             }
             memcpy(grown + seg_start, names[i], nl + 1);
+            if (extra) {
+                grown[seg_start + nl] = '/';
+                grown[seg_start + nl + 1] = 0;
+            }
             cand[n++] = grown;
         }
         tty_file_list_free(names, count);

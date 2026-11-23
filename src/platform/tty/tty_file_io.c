@@ -205,6 +205,12 @@ bool tty_file_stat_equal(const TtyFileStat *a, const TtyFileStat *b)
         && a->mtime_ns == b->mtime_ns;
 }
 
+bool tty_file_is_dir(const char *path)
+{
+    struct stat st;
+    return stat(path, &st) == 0 && S_ISDIR(st.st_mode);
+}
+
 static int list_cmp(const void *a, const void *b)
 {
     return strcmp(*(const char *const *)a, *(const char *const *)b);

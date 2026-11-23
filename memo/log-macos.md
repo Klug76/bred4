@@ -45,3 +45,14 @@
 **Reload.** `tty_session_reload` запоминает `BrdViewPersist` и wrap обеих панелей, перечитывает путь через `tty_session_open_file` и восстанавливает вид (открытие само ставит MRU-вид активной панели, наш restore идёт после). Пункт File → «Reload As» (заглушка с `TTY_ACT_NONE`) заменён на «Reload»: включён при `has_path`, буква `r`; грязный документ спрашивает `TTY_CONFIRM_RELOAD` («Discard changes and reload?»), чистый перечитывается сразу. Строка confirm теперь выбирается по `confirm_goal`.
 
 **Тесты.** `SaveConflictOverwrite` (y → файл перезаписан, baseline обновлён, следующий Ctrl+S молчит), `SaveConflictReload` (n → содержимое с диска, dirty снят, caret сохранён), `ReloadMenuAndDirtyConfirm` (n сохраняет правки, y отбрасывает, чистый reload без вопроса). `test_tty_app` 98/98, `ctest -LE perf` 55/55. Доки: `docs/keys.md` (File → Reload, stale-подсказка Ctrl+S). После среза P1/P2 аудита закрыты полностью, остались P3.
+## 2026-11-23 — TTY-полировка P3: MRU, колесо, completion, тест-гигиена (A21, A25, A28, A30)
+
+**A21.** `session_abs_path` канонизирует `TtySession.path` через `realpath`: в `tty_session_open_file` — сразу после install (MRU-touch и поиск сохранённого вида идут по канону), в `tty_session_save` — после успешной записи (Save As из относительного имени тоже оседает абсолютным). На mac `/var/...` превращается в `/private/var/...`. Тест `OpenCanonicalizesThePath` открывает файл через симлинк и сверяет `sess.path`/MRU с каноном.
+
+**A25.** Колесо скроллит панель под курсором (win parity) и не двигает фокус: `pane_at_row` вынесен из клик-активации и используется обоими путями. Тест `WheelScrollsThePaneUnderThePointer`: при фокусе на pane1 колесо над pane0 скроллит только pane0.
+
+**A28.** Tab-completion добавляет `/` к каталогам: новый `tty_file_is_dir` в `tty_file_io.c` (FS-политика: `stat(` только в owner-файле), `mb_load_candidates` зондирует полный путь и растит кандидата на один байт. Тест `CompletionAppendsDirectorySlash` (единственный каталог `onlydir` → после Tab буфер кончается `/`).
+
+**A30.** `AmbiwidthNarrowOverride` в конце возвращает `brd_width_set_ambiwidth(0)` — глобальный width-режим больше не течёт в следующие кейсы.
+
+**Прогоны.** `test_tty_app` 101/101, `ctest -LE perf` 55/55, ASan-сборка `test_tty_app` чистая. Доки: `docs/keys.md` (колесо в split). Остались P3: A16 (h-скролл минибуфера), A17 (UTF-8 в статусе), A19 (wrap-persist — задокументирован), A20 (Save As без языка), A23 (OSC-overflow), A24 (idle-поллинг), A29 (мёртвый код).
