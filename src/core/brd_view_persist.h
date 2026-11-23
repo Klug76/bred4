@@ -28,7 +28,10 @@ typedef struct {
     uint8_t  src_at_eol;      /* caret is at the logical end of the line */
     uint8_t  caret_affinity;  /* BRD_WRAP_AFFINITY_* */
     int32_t  h_scroll;        /* cells */
-    int32_t  v_scroll;        /* logical rows */
+    int32_t  v_scroll;        /* logical rows; under wrap, the logical
+                               * line of the top visual row. A wrapped
+                               * restore pins the viewport to the caret
+                               * and ignores this value (win parity). */
 } BrdViewPersist;
 
 void brd_view_persist_init(BrdViewPersist *v);

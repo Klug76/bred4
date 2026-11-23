@@ -24,6 +24,7 @@
 #define ES_ENTER_INDENT_COPY_MAX 4096u
 #define ES_SCAN_STEP_ROWS 64              /* win SCAN_STEP_ROWS */
 #define ES_WRAP_SCAN_CLUSTER_CAP 8192     /* win WRAP_SCAN_CLUSTER_CAP */
+#define ES_MATCH_PEEK_CELLS 8             /* win MATCH_PEEK_CELLS */
 
 /* ── block selection (T1.3) — forward declarations ──────────────────── */
 
@@ -5429,6 +5430,255 @@ bool brd_edit_paste(BrdEditState *st, bool plain, uint64_t now_us,
     return ok;
 }
 
+/* ── find / match reveal (T5.2a, port of win_edit_edit.c) ───────────── */
+
+static bool find_fresh(const BrdEditState *st)
+{
+    return st->view.doc && st->find_hit_valid
+        && st->find_hit_version == st->view.doc->content_version;
+}
+
+/* Cells of the current single-line stream selection; reveal and the
+ * platform occlusion query agree on this span. */
+static bool es_match_cells(const BrdEditState *st, int32_t *out_s,
+                           int32_t *out_e, bool *out_caret_at_end)
+{
+    const BrdView *v = &st->view;
+    if (!v->doc || !v->has_selection || v->sel_mode != BRD_SEL_STREAM
+        || v->sel_row0 != v->sel_row1)
+        return false;
+    *out_s = (int32_t)edit_cell_of_col(st, v->sel_row0,
+                                       (uint32_t)v->sel_col0);
+    *out_e = (int32_t)edit_cell_of_col(st, v->sel_row1,
+                                       (uint32_t)v->sel_col1);
+    *out_caret_at_end = v->caret_row == v->sel_row1
+                     && v->caret_col == v->sel_col1;
+    return true;
+}
+
+static void es_match_visible_cells(BrdEditState *st, int32_t s, int32_t e,
+                                   bool caret_at_end,
+                                   const BrdEditViewport *vp)
+{
+    BrdView *v = &st->view;
+    int32_t cells = vp->cells;
+    if (cells < 3) return;
+    int32_t room = cells - 2;                 /* last cell is the EOL pad */
+    int32_t peek = ES_MATCH_PEEK_CELLS < room ? ES_MATCH_PEEK_CELLS : room;
+    int32_t h = v->h_scroll;
+    int32_t len = e - s;
+
+    if (len <= room) {
+        if (s >= h && e <= h + room) return;
+        if (s < h) h = s;
+        if (e > h + room) h = e - cells + 2;
+    } else if (caret_at_end) {
+        if (e > h + room) h = e - cells + 2;
+        if (e - peek < h) h = e - peek;
+    } else {
+        if (s < h) h = s;
+        if (s + peek > h + room) h = s + peek - cells + 2;
+        if (h > s) h = s;
+    }
+    scroll_to_cells(st, h, vp);
+}
+
+void brd_edit_reveal_match(BrdEditState *st, const BrdEditViewport *vp)
+{
+    if (!st || !vp || !st->view.doc) return;
+    BrdView *v = &st->view;
+    int32_t s, e;
+    bool caret_at_end;
+    if (!es_match_cells(st, &s, &e, &caret_at_end)) return;
+
+    if (!wrap_on(st)) {
+        es_match_visible_cells(st, s, e, caret_at_end, vp);
+        return;
+    }
+
+    int32_t cells = vp->cells;
+    if (cells < 3) return;
+    int32_t room = cells - 2;
+    int32_t peek = ES_MATCH_PEEK_CELLS < room ? ES_MATCH_PEEK_CELLS : room;
+
+    BrdWrap *w = v->wrap_state;
+    int32_t last = e > s ? e - 1 : e;
+    uint64_t vs = brd_wrap_cell_to_visual(w, v->doc, v->sel_row0,
+                                          (uint32_t)s,
+                                          BRD_WRAP_AFFINITY_START);
+    uint64_t ve = brd_wrap_cell_to_visual(w, v->doc, v->sel_row1,
+                                          (uint32_t)last,
+                                          BRD_WRAP_AFFINITY_START);
+
+    if (vs == ve) {
+        BrdWrapRow wr;
+        if (!brd_wrap_visual_to_row(w, v->doc, (int64_t)vs, &wr)) return;
+        int32_t base = (int32_t)wr.start_cell;
+        es_match_visible_cells(st, s - base, e - base, caret_at_end, vp);
+        return;
+    }
+
+    /* the match crosses a soft break: show both rows when they fit */
+    if ((int64_t)ve - (int64_t)vs + 1 <= vp->rows) {
+        int32_t lo = (int32_t)(ve - (uint64_t)vp->rows + 1);
+        if (lo < 0) lo = 0;
+        int32_t vtop = v->v_scroll;
+        if (vtop > (int32_t)vs) vtop = (int32_t)vs;
+        if (vtop < lo) vtop = lo;
+        scroll_to_rows(st, vtop, vp);
+    }
+
+    /* horizontal follow-up in the caret's own visual row */
+    int64_t caret_vrow = caret_at_end ? (int64_t)ve : (int64_t)vs;
+    BrdWrapRow wr;
+    if (!brd_wrap_visual_to_row(w, v->doc, caret_vrow, &wr)) return;
+    int32_t base = (int32_t)wr.start_cell;
+    int32_t cs = (caret_at_end ? e : s) - base;
+    int32_t h = v->h_scroll;
+    if (caret_at_end) {
+        if (cs - peek < h) h = cs - peek;
+    } else {
+        if (cs + peek > h + room) h = cs + peek - cells + 2;
+    }
+    scroll_to_cells(st, h, vp);
+}
+
+void brd_edit_select_match(BrdEditState *st, const BrdFindMatch *hit,
+                           bool backward, uint64_t now_us,
+                           const BrdEditViewport *vp)
+{
+    if (!st || !hit || !vp || !st->view.doc) return;
+    BrdView *v = &st->view;
+    drop_block(st);
+    brd_view_clear_selection(v);
+
+    int row = hit->row;
+    if (row < 0) row = 0;
+    if (row >= v->doc->line_count) row = v->doc->line_count - 1;
+    int32_t len = (int32_t)brd_doc_line_len(v->doc, row);
+    int32_t start = hit->col > (uint32_t)len ? len : (int32_t)hit->col;
+    int32_t end = start + (int32_t)hit->len;
+    if (end > len) end = len;
+
+    st->anchor_row = row;
+    st->anchor_col = backward ? end : start;
+    brd_edit_set_caret(st, row, backward ? start : end, true);
+    brd_view_set_stream(v, row, st->anchor_col,
+                        v->caret_row, v->caret_col);
+    st->banchor_row  = v->caret_row;
+    st->banchor_cell = (int32_t)edit_cell_of_col(
+        st, v->caret_row, (uint32_t)v->caret_col);
+    brd_edit_finish_caret(st, vp, now_us);
+    brd_edit_reveal_match(st, vp);
+}
+
+/* Shared search+apply tail: retry from the document edge when wrapping,
+ * then select the hit and remember it. */
+static bool es_find_run(BrdEditState *st, const BrdFindQuery *q,
+                        bool backward, bool wrap, int32_t from_row,
+                        uint32_t from_col, uint64_t now_us,
+                        const BrdEditViewport *vp, BrdEditFind *out)
+{
+    BrdDoc *doc = st->view.doc;
+    BrdFindStats stats = { 0, 0 };
+    BrdFindMatch hit;
+    memset(&hit, 0, sizeof hit);
+
+    bool found = brd_find_search(doc, q, from_row, from_col, backward,
+                                 &hit, &stats);
+    if (!found && wrap) {
+        int32_t wrap_row = backward ? doc->line_count : 0;
+        found = brd_find_search(doc, q, wrap_row, 0, backward, &hit, &stats);
+    }
+    if (out) {
+        out->found = found;
+        out->total = stats.total;
+        out->rank  = found ? stats.rank : 0;
+    }
+    if (!found) return false;
+
+    brd_edit_select_match(st, &hit, backward, now_us, vp);
+    st->find_hit         = hit;
+    st->find_hit_valid   = true;
+    st->find_hit_version = doc->content_version;
+    st->find_total       = stats.total;
+    st->find_rank        = stats.rank;
+    return true;
+}
+
+bool brd_edit_find(BrdEditState *st, const BrdFindQuery *q, bool backward,
+                   bool wrap, bool restart, uint64_t now_us,
+                   const BrdEditViewport *vp, BrdEditFind *out)
+{
+    if (out) {
+        out->found = false;
+        out->total = 0;
+        out->rank  = 0;
+    }
+    if (!st || !q || !q->bytes || !q->len || !vp || !st->view.doc)
+        return false;
+
+    BrdView *v = &st->view;
+    int32_t from_row = v->caret_row;
+    uint32_t from_col = (uint32_t)(v->caret_col < 0 ? 0 : v->caret_col);
+    bool fresh = find_fresh(st);
+    if (fresh && restart) {
+        from_row = st->find_hit.row;
+        from_col = st->find_hit.col;
+    } else if (fresh
+               && st->find_hit.row == from_row
+               && from_col >= st->find_hit.col
+               && from_col <= st->find_hit.col + st->find_hit.len) {
+        from_col = backward ? st->find_hit.col
+                            : st->find_hit.col + st->find_hit.len;
+    }
+    return es_find_run(st, q, backward, wrap, from_row, from_col,
+                       now_us, vp, out);
+}
+
+bool brd_edit_find_live(BrdEditState *st, const BrdFindQuery *q, bool wrap,
+                        int32_t anchor_row, uint32_t anchor_col,
+                        uint64_t now_us, const BrdEditViewport *vp,
+                        BrdEditFind *out)
+{
+    if (out) {
+        out->found = false;
+        out->total = 0;
+        out->rank  = 0;
+    }
+    if (!st || !q || !q->bytes || !q->len || !vp || !st->view.doc)
+        return false;
+
+    BrdView *v = &st->view;
+    if (anchor_row < 0) {
+        if (v->has_selection && v->sel_mode == BRD_SEL_STREAM) {
+            anchor_row = v->sel_row0;
+            anchor_col = (uint32_t)v->sel_col0;
+        } else {
+            anchor_row = v->caret_row;
+            anchor_col = (uint32_t)(v->caret_col < 0 ? 0 : v->caret_col);
+        }
+    }
+    return es_find_run(st, q, false, wrap, anchor_row, anchor_col,
+                       now_us, vp, out);
+}
+
+bool brd_edit_find_state(const BrdEditState *st, BrdEditFind *out)
+{
+    bool fresh = find_fresh(st);
+    if (out) {
+        out->found = fresh;
+        out->total = fresh ? st->find_total : 0;
+        out->rank  = fresh ? st->find_rank : 0;
+    }
+    return fresh;
+}
+
+const BrdFindMatch *brd_edit_find_hit(const BrdEditState *st)
+{
+    return find_fresh(st) ? &st->find_hit : NULL;
+}
+
 /* ── lifecycle ──────────────────────────────────────────────────────── */
 
 void brd_edit_state_init(BrdEditState *st, BrdDoc *doc,
@@ -5634,7 +5884,18 @@ bool brd_edit_capture_persist(BrdEditState *st, const BrdSaveOpts *disk_opts,
     if (out->caret_cell >= 0) out->flags |= BRD_VIEW_HAS_CELL;
     out->caret_affinity = es_persist_affinity((uint8_t)v->caret_affinity);
     out->h_scroll = v->h_scroll;
-    out->v_scroll = v->v_scroll;
+    if (v->wrap && v->wrap_state) {
+        /* the persist contract is logical rows: under wrap the runtime
+         * value is a visual row, so store the top row's logical line */
+        BrdWrapRow top;
+        if (brd_wrap_visual_to_row(v->wrap_state, v->doc, v->v_scroll,
+                                   &top))
+            out->v_scroll = top.line;
+        else
+            out->v_scroll = v->caret_row;
+    } else {
+        out->v_scroll = v->v_scroll;
+    }
 
     int row = v->caret_row;
     if (row < 0) row = 0;
@@ -5791,5 +6052,78 @@ void brd_edit_swap_doc(BrdEditState *st, BrdDoc *doc,
     st->anchor_col   = 0;
     st->banchor_row  = 0;
     st->banchor_cell = 0;
+    st->find_hit_valid = false;
+    st->reload_valid   = false;
     if (vp) clamp_scroll(st, vp);
+}
+
+/* ── reload anchors (T5.2a, port of win_edit_ctl.c) ─────────────────── */
+
+bool brd_edit_capture_reload(BrdEditState *st, const BrdSaveOpts *disk_opts,
+                             BrdViewPersist *out, bool *out_sticky)
+{
+    if (out_sticky) *out_sticky = false;
+    if (!st || !out || !st->view.doc) return false;
+    if (!brd_edit_capture_persist(st, disk_opts, out)) return false;
+
+    BrdView *v = &st->view;
+    if (disk_opts && v->doc->file && st->reload_valid
+        && v->doc->doc_id == st->reload_doc_id
+        && v->doc->content_version == st->reload_version
+        && v->caret_row == st->reload_row
+        && v->caret_col == st->reload_col) {
+        out->flags |= BRD_VIEW_HAS_SOURCE;
+        out->src_off = st->reload_off;
+        out->src_line_off = st->reload_line_off;
+        out->src_at_eol = st->reload_at_eol ? 1 : 0;
+        out->caret_affinity = st->reload_affinity == BRD_WRAP_AFFINITY_END
+            ? BRD_WRAP_AFFINITY_END : BRD_WRAP_AFFINITY_START;
+        if (out_sticky) *out_sticky = true;
+        return true;
+    }
+    st->reload_valid = false;
+    return true;
+}
+
+void brd_edit_restore_reload(BrdEditState *st, const BrdViewPersist *p,
+                             const BrdEditViewport *vp)
+{
+    if (!st || !p || !vp || !st->view.doc) return;
+    BrdDoc *doc = st->view.doc;
+
+    if (p->flags & BRD_VIEW_HAS_SOURCE) {
+        BrdView snap;
+        memset(&snap, 0, sizeof snap);
+        snap.doc = doc;
+        snap.caret_row = p->caret_row;
+        snap.caret_col = p->caret_col;
+        snap.caret_cell = -1;
+        snap.caret_affinity = es_persist_affinity(p->caret_affinity);
+        snap.h_scroll = p->h_scroll;
+        snap.v_scroll = p->v_scroll;
+        if (es_restore_source(st, vp, &snap, (size_t)p->src_off,
+                              (size_t)p->src_line_off,
+                              p->src_at_eol != 0, p->caret_affinity)) {
+            st->reload_valid      = true;
+            st->reload_off        = p->src_off;
+            st->reload_line_off   = p->src_line_off;
+            st->reload_at_eol     = p->src_at_eol != 0;
+            st->reload_affinity   = es_persist_affinity(p->caret_affinity);
+            st->reload_doc_id     = doc->doc_id;
+            st->reload_version    = doc->content_version;
+            st->reload_row        = st->view.caret_row;
+            st->reload_col        = st->view.caret_col;
+            return;
+        }
+    }
+
+    st->reload_valid = false;
+    BrdViewPersist fallback = *p;
+    fallback.flags &= ~BRD_VIEW_HAS_SOURCE;
+    brd_edit_restore_persist(st, &fallback, vp);
+}
+
+void brd_edit_reload_anchor_clear(BrdEditState *st)
+{
+    if (st) st->reload_valid = false;
 }

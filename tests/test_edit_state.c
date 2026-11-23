@@ -2951,4 +2951,177 @@ UTEST(EditState, IndentCommandIndentsSelection)
     es_close(&e);
 }
 
+/* ── T5.2a: find, reload anchors, persist contract ─────────────────── */
+
+UTEST(EditState, FindSelectsAndTracksState)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, "one two one two"));
+    BrdFindQuery q = { 0, (const uint8_t *)"two", 3 };
+    BrdEditFind out;
+    ES_EXPECT(brd_edit_find(&e.st, &q, false, false, false, 0, vp_std(),
+                            &out));
+    ES_EXPECT(out.found && out.total == 2 && out.rank == 1);
+    es_expect_sel(&e, 0, 4, 0, 7);
+    es_expect_caret(&e, 0, 7);
+
+    ES_EXPECT(brd_edit_find(&e.st, &q, false, false, false, 0, vp_std(),
+                            &out));
+    ES_EXPECT(out.rank == 2);
+    es_expect_sel(&e, 0, 12, 0, 15);
+
+    ES_EXPECT(!brd_edit_find(&e.st, &q, false, false, false, 0, vp_std(),
+                             &out));
+    ES_EXPECT(!out.found && out.total == 2);
+
+    ES_EXPECT(brd_edit_find(&e.st, &q, false, true, false, 0, vp_std(),
+                            &out));
+    ES_EXPECT(out.rank == 1);
+    es_expect_sel(&e, 0, 4, 0, 7);
+
+    BrdEditFind state;
+    ES_EXPECT(brd_edit_find_state(&e.st, &state));
+    ES_EXPECT(state.rank == 1 && state.total == 2);
+    const BrdFindMatch *hit = brd_edit_find_hit(&e.st);
+    ES_EXPECT(hit != NULL && hit->row == 0 && hit->col == 4 && hit->len == 3);
+
+    /* an edit moves the version on: the hit is stale */
+    es_type(&e, "X");
+    ES_EXPECT(!brd_edit_find_state(&e.st, &state));
+    ES_EXPECT(brd_edit_find_hit(&e.st) == NULL);
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
+UTEST(EditState, FindBackwardPlacesCaretAtStart)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, "two x two"));
+    BrdFindQuery q = { 0, (const uint8_t *)"two", 3 };
+    BrdEditFind out;
+    brd_edit_set_caret(&e.st, 0, 9, true);
+    ES_EXPECT(brd_edit_find(&e.st, &q, true, false, false, 0, vp_std(),
+                            &out));
+    ES_EXPECT(out.found && out.rank == 2);
+    es_expect_caret(&e, 0, 6);
+    es_expect_sel(&e, 0, 6, 0, 9);
+
+    ES_EXPECT(brd_edit_find(&e.st, &q, true, false, false, 0, vp_std(),
+                            &out));
+    ES_EXPECT(out.rank == 1);
+    es_expect_caret(&e, 0, 0);
+    es_expect_sel(&e, 0, 0, 0, 3);
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
+UTEST(EditState, FindLiveUsesAnchor)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, "a a a"));
+    BrdFindQuery q = { 0, (const uint8_t *)"a", 1 };
+    BrdEditFind out;
+    ES_EXPECT(brd_edit_find_live(&e.st, &q, false, 0, 2, 0, vp_std(),
+                                 &out));
+    ES_EXPECT(out.found && out.rank == 2);
+    es_expect_sel(&e, 0, 2, 0, 3);
+
+    /* anchor -1 falls back to the caret when nothing is selected */
+    brd_view_clear_selection(&e.st.view);
+    brd_edit_set_caret(&e.st, 0, 4, true);
+    ES_EXPECT(brd_edit_find_live(&e.st, &q, false, -1, 0, 0, vp_std(),
+                                 &out));
+    ES_EXPECT(out.rank == 3);
+    es_expect_sel(&e, 0, 4, 0, 5);
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
+UTEST(EditState, RevealMatchShowsWholeSpanOrPeek)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, "0123456789abcdefghijklmnopqrstuvwxyzABCD"));
+    BrdEditViewport vp = { 3, 10 };
+
+    /* a short match scrolled off to the left comes back whole */
+    brd_view_set_stream(&e.st.view, 0, 0, 0, 6);
+    brd_edit_set_caret(&e.st, 0, 6, true);
+    brd_edit_scroll_to_cells(&e.st, 20, &vp);
+    brd_edit_reveal_match(&e.st, &vp);
+    ES_EXPECT(e.st.view.h_scroll == 0);
+
+    /* a long match keeps the caret plus the peek window */
+    brd_view_set_stream(&e.st.view, 0, 0, 0, 20);
+    brd_edit_set_caret(&e.st, 0, 20, true);
+    brd_edit_scroll_to_cells(&e.st, 0, &vp);
+    brd_edit_reveal_match(&e.st, &vp);
+    ES_EXPECT(e.st.view.h_scroll == 12);
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
+UTEST(EditState, ReloadAnchorStickyCapture)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, D3));
+    BrdSaveOpts opts = { .encoding = BRD_ENC_UTF8,
+                         .eol_override = BRD_EOL_NONE, .bom = false };
+    brd_edit_set_caret(&e.st, 1, 1, true);
+    BrdViewPersist p;
+    bool sticky = true;
+    ES_EXPECT(brd_edit_capture_reload(&e.st, &opts, &p, &sticky));
+    ES_EXPECT(!sticky);
+    ES_EXPECT((p.flags & BRD_VIEW_HAS_SOURCE) != 0);
+    uint64_t off = p.src_off, line_off = p.src_line_off;
+
+    brd_edit_restore_reload(&e.st, &p, vp_std());
+    es_expect_caret(&e, 1, 1);
+    sticky = false;
+    ES_EXPECT(brd_edit_capture_reload(&e.st, &opts, &p, &sticky));
+    ES_EXPECT(sticky);
+    ES_EXPECT(p.src_off == off && p.src_line_off == line_off);
+
+    /* a caret move drops the sticky anchor */
+    brd_edit_set_caret(&e.st, 2, 0, true);
+    sticky = true;
+    ES_EXPECT(brd_edit_capture_reload(&e.st, &opts, &p, &sticky));
+    ES_EXPECT(!sticky);
+    brd_edit_reload_anchor_clear(&e.st);
+    ES_EXPECT(!e.st.reload_valid);
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
+UTEST(EditState, PersistScrollIsLogicalUnderWrap)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e,
+        "0123456789abcdefghij0123456789abcdefghij\n"
+        "0123456789abcdefghij0123456789abcdefghij\n"
+        "0123456789abcdefghij0123456789abcdefghij\n"
+        "0123456789abcdefghij0123456789abcdefghij"));
+    BrdEditViewport vp = { 3, 16 };
+    ASSERT_TRUE(brd_edit_set_wrap(&e.st, true, &vp));
+    for (int i = 0; i < e.doc->line_count; i++)
+        ES_EXPECT(brd_wrap_ensure_line(brd_edit_wrap(&e.st), e.doc, i));
+    brd_edit_set_caret(&e.st, 3, 20, true);
+    brd_edit_scroll_to_rows(&e.st, 4, &vp);   /* visual row in line 1 */
+
+    BrdViewPersist p;
+    ES_EXPECT(brd_edit_capture_persist(&e.st, NULL, &p));
+    ES_EXPECT(p.v_scroll == 1);
+
+    brd_edit_set_caret(&e.st, 0, 0, true);
+    ES_EXPECT(brd_edit_restore_persist(&e.st, &p, &vp));
+    ES_EXPECT(e.st.view.caret_row == 3 && e.st.view.caret_col == 20);
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
 UTEST_MAIN()
