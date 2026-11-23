@@ -293,10 +293,9 @@ bool tty_session_reload(BrdTtyApp *a)
         return false;
     }
     BrdViewPersist snap[2];
-    bool have[2], wrap[2];
+    bool have[2];
     for (int i = 0; i < 2; i++) {
         have[i] = a->edit[i].view.doc != NULL;
-        wrap[i] = a->edit[i].view.wrap;
         if (have[i]) brd_edit_capture_persist(&a->edit[i], NULL, &snap[i]);
     }
     char path[sizeof a->sess.path];
@@ -304,7 +303,6 @@ bool tty_session_reload(BrdTtyApp *a)
     if (!tty_session_open_file(a, path)) return false;
     for (int i = 0; i < 2; i++) {
         if (!have[i] || (i == 1 && !a->split)) continue;
-        brd_edit_set_wrap(&a->edit[i], wrap[i], &a->vp[i]);
         brd_edit_restore_persist(&a->edit[i], &snap[i], &a->vp[i]);
     }
     snprintf(a->msg, sizeof a->msg, "reloaded");

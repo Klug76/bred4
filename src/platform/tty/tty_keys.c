@@ -245,18 +245,18 @@ static void split_toggle(BrdTtyApp *a)
         int to = from ^ 1;
         brd_edit_set_wrap(&a->edit[to], a->edit[from].view.wrap, &a->vp[to]);
         a->split = true;
-        a->pane = to;
+        tty_app_focus_pane(a, to);
         tty_app_on_resize(a);
         pane_view_copy(a, from, to);
     } else if (a->pane == 1) {
         brd_edit_set_wrap(&a->edit[0], a->edit[1].view.wrap, &a->vp[0]);
         a->split = false;
-        a->pane = 0;
+        tty_app_focus_pane(a, 0);
         tty_app_on_resize(a);
         pane_view_copy(a, 1, 0);
     } else {
         a->split = false;
-        a->pane = 0;
+        tty_app_focus_pane(a, 0);
         tty_app_on_resize(a);
     }
     a->needs_paint = true;
@@ -702,10 +702,8 @@ static void tty_keys_mouse(BrdTtyApp *a, const BrdTtyEvent *ev)
         /* only a press inside a pane's text area activates it: the
          * separator and the status row are inert */
         int pane = pane_at_row(a, ev->mouse_row);
-        if (pane >= 0 && pane != a->pane) {
-            a->pane = pane;
-            a->needs_paint = true;
-        }
+        if (pane >= 0 && pane != a->pane)
+            tty_app_focus_pane(a, pane);
     }
     switch (ev->mouse_act) {
     case BRD_TTY_MOUSE_WHEEL_UP:
