@@ -299,7 +299,7 @@ void tty_keys_exec_action(BrdTtyApp *a, TtyAction act, int arg, bool extend)
         start_paste(a, true);
         return;
     case TTY_ACT_SAVE:
-        tty_session_save(a);
+        tty_session_save_flow(a);
         return;
     case TTY_ACT_QUIT:
         if (brd_edit_dirty(a->sess.doc, a->sess.saved_once)) {
@@ -343,6 +343,19 @@ void tty_keys_exec_action(BrdTtyApp *a, TtyAction act, int arg, bool extend)
     case TTY_ACT_SAVE_AS:
         tty_minibuf_begin(a, TTY_MB_SAVE_AS,
                           a->sess.has_path ? a->sess.path : "");
+        return;
+    case TTY_ACT_RELOAD:
+        if (!a->sess.has_path) {
+            snprintf(a->msg, sizeof a->msg, "reload: no file name");
+            return;
+        }
+        if (brd_edit_dirty(a->sess.doc, a->sess.saved_once)) {
+            a->confirm_goal = TTY_CONFIRM_RELOAD;
+            a->mode = TTY_MODE_CONFIRM;
+            a->needs_paint = true;
+            return;
+        }
+        (void)tty_session_reload(a);
         return;
     case TTY_ACT_GOTO:
         tty_minibuf_begin(a, TTY_MB_GOTO, "");
@@ -411,6 +424,26 @@ void tty_keys_confirm_resume(BrdTtyApp *a)
 
 static void confirm_answer(BrdTtyApp *a, char ch)
 {
+    /* the save-conflict and reload dialogs answer their own questions */
+    if (a->confirm_goal == TTY_CONFIRM_OVERWRITE) {
+        if (ch == 'y' || ch == 'Y') {
+            a->mode = TTY_MODE_NONE;
+            (void)tty_session_save(a);   /* the user chose the editor copy */
+        } else if (ch == 'n' || ch == 'N') {
+            a->mode = TTY_MODE_NONE;
+            (void)tty_session_reload(a);
+        }
+        return;
+    }
+    if (a->confirm_goal == TTY_CONFIRM_RELOAD) {
+        if (ch == 'y' || ch == 'Y') {
+            a->mode = TTY_MODE_NONE;
+            (void)tty_session_reload(a);
+        } else if (ch == 'n' || ch == 'N') {
+            a->mode = TTY_MODE_NONE;
+        }
+        return;
+    }
     if (ch == 'y' || ch == 'Y') {
         if (!a->sess.has_path) {
             /* win opens Save As from the same prompt; the goal is
