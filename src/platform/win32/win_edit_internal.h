@@ -108,6 +108,7 @@ typedef struct {
     /* find (M7): the widget is per-pane; pattern, options, history and the
      * applied hit live in the frame and core state. */
     bool         find_open;             /* widget open over this pane       */
+    BrdFindRange find_range;            /* Find in Selection snapshot       */
     bool         diag_tooltips;         /* per-type error tooltips */
     HWND         tip;
     TOOLINFOW    tip_ti;

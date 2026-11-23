@@ -79,6 +79,7 @@ enum {
     FC_WORD,
     FC_WRAP,
     FC_LIVE,
+    FC_SEL,
     FC_PREV,
     FC_NEXT,
     FC_REPLACE_ONE,
@@ -93,7 +94,7 @@ static struct {
     HWND self, parent, pane;
     HWND tooltip;
     HWND combo_find, combo_rep, counter;
-    HWND btn_case, btn_word, btn_wrap, btn_live;
+    HWND btn_case, btn_word, btn_wrap, btn_live, btn_sel;
     HWND btn_prev, btn_next, btn_replace, btn_all, btn_expand, btn_close;
     HFONT font;
     UINT dpi;
@@ -102,6 +103,9 @@ static struct {
     uint32_t flags;
     bool wrap;
     bool live;
+    bool in_sel;                /* Find in Selection toggle is on */
+    BrdFindRange sel_range;     /* snapshot captured when it turned on */
+    int replacing;              /* a replace call is editing the doc */
     bool typed;                 /* the find text changed while live was on */
     WCHAR pattern[FIND_TEXT_MAX];
     WCHAR replace[FIND_TEXT_MAX];
@@ -257,6 +261,56 @@ static void read_options(void)
         F.flags |= BRD_FIND_WHOLE_WORD;
     F.wrap = SendMessageW(F.btn_wrap, BM_GETCHECK, 0, 0) == BST_CHECKED;
     F.live = SendMessageW(F.btn_live, BM_GETCHECK, 0, 0) == BST_CHECKED;
+}
+
+/* Find in Selection: the toggle snapshots the pane's stream selection and
+ * the pane keeps the range, so every find/count/replace call reads it.
+ * A block selection is refused (D7: the range is stream-only). */
+static bool pane_stream_span(BrdView *out)
+{
+    if (!F.pane) return false;
+    win_edit_get_view(F.pane, out);
+    if (!out->has_selection || out->sel_mode != BRD_SEL_STREAM) return false;
+    if (out->sel_row0 > out->sel_row1) return false;
+    return out->sel_row0 < out->sel_row1
+        || out->sel_col0 < out->sel_col1;
+}
+
+static void sel_range_clear(void)
+{
+    F.in_sel = false;
+    memset(&F.sel_range, 0, sizeof F.sel_range);
+    if (F.pane) win_edit_set_find_range(F.pane, NULL);
+    if (F.btn_sel)
+        SendMessageW(F.btn_sel, BM_SETCHECK, BST_UNCHECKED, 0);
+}
+
+static bool sel_range_capture(void)
+{
+    BrdView v;
+    if (!pane_stream_span(&v)) return false;
+    F.sel_range.active = true;
+    F.sel_range.row0 = v.sel_row0;
+    F.sel_range.col0 = (uint32_t)v.sel_col0;
+    F.sel_range.row1 = v.sel_row1;
+    F.sel_range.col1 = (uint32_t)v.sel_col1;
+    F.in_sel = true;
+    win_edit_set_find_range(F.pane, &F.sel_range);
+    return true;
+}
+
+/* Keeps the toggle honest: the pane range can disappear under an open
+ * widget (Reload, doc swap). */
+static void sel_toggle_sync(void)
+{
+    if (!F.btn_sel) return;
+    if (F.in_sel && F.pane) {
+        BrdFindRange cur;
+        win_edit_get_find_range(F.pane, &cur);
+        if (!cur.active) sel_range_clear();
+    }
+    BrdView v;
+    EnableWindow(F.btn_sel, F.in_sel || pane_stream_span(&v));
 }
 
 /* A single ordinary character (letter, digit, space or TAB) is almost
@@ -457,9 +511,11 @@ static void do_replace_one(void)
     remember_replace();
 
     BrdFindOutcome o;
+    F.replacing++;
     bool ok = win_edit_replace_one(F.pane, (const uint8_t *)pat, plen,
                                    F.flags, (const uint8_t *)rep, rlen,
                                    F.wrap, &o);
+    F.replacing--;
     if (!ok) {
         if (!o.found && o.total == 0) {
             set_counter_text(L"No results");
@@ -474,6 +530,8 @@ static void do_replace_one(void)
     } else {
         win_toast_show(L"No more matches.");
     }
+    /* byte columns in the snapshot no longer anchor after an edit */
+    sel_range_clear();
     find_avoid_occlusion();
 }
 
@@ -514,10 +572,16 @@ static void do_replace_all(void)
     }
 
     int32_t replaced = 0;
-    if (!win_edit_replace_all(F.pane, (const uint8_t *)pat, plen, F.flags,
-                              (const uint8_t *)rep, rlen, &replaced))
+    F.replacing++;
+    bool replaced_ok = win_edit_replace_all(F.pane, (const uint8_t *)pat,
+                                            plen, F.flags,
+                                            (const uint8_t *)rep, rlen,
+                                            &replaced);
+    F.replacing--;
+    if (!replaced_ok)
         return;
 
+    sel_range_clear();
     WCHAR msg[128];
     swprintf(msg, 128, L"Replaced %d occurrence(s).", replaced);
     win_toast_show(msg);
@@ -539,6 +603,7 @@ static void layout_controls(int w, int h)
     const int tog2 = find_scale(30);
     const int tog3 = find_scale(30);
     const int tog4 = find_scale(30);
+    const int tog5 = find_scale(30);
     const int nav  = find_scale(28);
 
     int y = pad;
@@ -547,9 +612,9 @@ static void layout_controls(int w, int h)
     x += chev + gap;
 
     /* every item after the combo is preceded by one gap, then the right
-     * pad: counter, four toggles, prev, next, close */
+     * pad: counter, five toggles, prev, next, close */
     int fixed = gap + cnt + gap + tog1 + gap + tog2 + gap + tog3 + gap
-              + tog4 + gap + nav + gap + nav + gap + nav;
+              + tog4 + gap + tog5 + gap + nav + gap + nav + gap + nav;
     int combo_w = w - x - fixed - pad;
     if (combo_w < find_scale(80)) combo_w = find_scale(80);
     MoveWindow(F.combo_find, x, y, combo_w, row, TRUE);
@@ -565,6 +630,8 @@ static void layout_controls(int w, int h)
     x += tog3 + gap;
     MoveWindow(F.btn_live, x, y, tog4, row, TRUE);
     x += tog4 + gap;
+    MoveWindow(F.btn_sel, x, y, tog5, row, TRUE);
+    x += tog5 + gap;
     MoveWindow(F.btn_prev, x, y, nav, row, TRUE);
     x += nav + gap;
     MoveWindow(F.btn_next, x, y, nav, row, TRUE);
@@ -603,7 +670,7 @@ static void widget_size(int *out_w, int *out_h)
     /* the combo sits optically low in its slot, so the bottom edge needs
      * a little more air than the top one */
     const int pad_bottom = find_scale(8);
-    *out_w = find_scale(580);
+    *out_w = find_scale(610);
     *out_h = pad + row + (F.with_replace ? row_gap + row : 0) + pad_bottom;
 }
 
@@ -640,6 +707,7 @@ static void widget_relayout(void)
 {
     if (!F.self || !F.parent) return;
     F.dpi = svc_dpi();
+    sel_toggle_sync();
 
     int w, h;
     widget_size(&w, &h);
@@ -919,10 +987,24 @@ static LRESULT CALLBACK find_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         case FC_LIVE:
             if (code == BN_CLICKED) on_toggle();
             return 0;
+        case FC_SEL:
+            if (code == BN_CLICKED) {
+                bool on = SendMessageW(F.btn_sel, BM_GETCHECK, 0, 0)
+                          == BST_CHECKED;
+                if (on && !sel_range_capture()) {
+                    sel_range_clear();
+                    win_toast_show(L"Select some text first.");
+                } else if (!on) {
+                    sel_range_clear();
+                }
+                sel_toggle_sync();
+                update_action_buttons();
+                if (F.live) schedule_live_search();
+            }
+            return 0;
         case FC_PREV:
             if (code == BN_CLICKED) do_search(true, false);
-            return 0;
-        case FC_NEXT:
+            return 0;        case FC_NEXT:
             if (code == BN_CLICKED) do_search(false, false);
             return 0;
         case FC_REPLACE_ONE:
@@ -1078,6 +1160,10 @@ bool win_find_init(HWND parent, HINSTANCE inst)
                                 WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX
                                     | BS_PUSHLIKE | BS_NOTIFY,
                                 FC_LIVE);
+    F.btn_sel    = make_control(L"BUTTON", L"\u25AD",
+                                WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX
+                                    | BS_PUSHLIKE | BS_NOTIFY,
+                                FC_SEL);
     F.btn_prev   = make_control(L"BUTTON", L"\u25B2",
                                 WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON
                                     | BS_NOTIFY,
@@ -1102,9 +1188,9 @@ bool win_find_init(HWND parent, HINSTANCE inst)
                                  FC_REPLACE_ALL);
 
     if (!F.combo_find || !F.combo_rep || !F.counter || !F.btn_case
-        || !F.btn_word || !F.btn_wrap || !F.btn_live || !F.btn_prev
-        || !F.btn_next || !F.btn_replace || !F.btn_all || !F.btn_expand
-        || !F.btn_close)
+        || !F.btn_word || !F.btn_wrap || !F.btn_live || !F.btn_sel
+        || !F.btn_prev || !F.btn_next || !F.btn_replace || !F.btn_all
+        || !F.btn_expand || !F.btn_close)
         return false;
 
     SendMessageW(F.combo_find, CB_LIMITTEXT, FIND_TEXT_MAX - 1, 0);
@@ -1117,6 +1203,7 @@ bool win_find_init(HWND parent, HINSTANCE inst)
     add_tool(F.btn_word, L"Match Whole Word (Alt+W)");
     add_tool(F.btn_wrap, L"Wrap Around (Alt+O)");
     add_tool(F.btn_live, L"Search As You Type (Alt+T)");
+    add_tool(F.btn_sel, L"Find In Selection");
     add_tool(F.btn_expand, L"Show Replace");
     add_tool(F.btn_close, L"Close (Esc)");
 
@@ -1158,6 +1245,15 @@ void win_find_layout(HWND parent)
     find_avoid_occlusion();
 }
 
+/* Any edit drifts the snapshot's byte columns: drop the toggle. The
+ * widget's own replace calls keep it until they return (the advance inside
+ * a replace must still stay in the selection). */
+void win_find_on_doc_changed(void)
+{
+    if (!F.inited || F.replacing) return;
+    if (F.in_sel) sel_range_clear();
+}
+
 void win_find_set_avoid_occlusion(bool on)
 {
     if (g_avoid_occlusion == on) return;
@@ -1177,6 +1273,7 @@ void win_find_set_pane(HWND pane)
         win_edit_set_find_open(F.pane, false);
         win_edit_set_find_open(pane, true);
     }
+    if (F.pane != pane) sel_range_clear();
     F.pane = pane;
     if (F.headless && F.headless_focus
         && (F.headless_focus == F.self
@@ -1221,6 +1318,7 @@ void win_find_open(HWND pane, bool with_replace)
         win_edit_set_find_open(pane, true);
         counter_from_pane();
         update_action_buttons();
+        sel_toggle_sync();
     }
     bool was_replace = F.with_replace;
     F.with_replace = with_replace;
@@ -1245,6 +1343,7 @@ void win_find_close(void)
 {
     if (!F.inited || !F.open) return;
     cancel_live_timer();
+    sel_range_clear();
     /* the live query was actually searched: keep it for F3 and history */
     if (F.typed) {
         remember_find();
@@ -1321,6 +1420,33 @@ void win_find_debug_type(const WCHAR *find_text)
 bool win_find_debug_live(void)
 {
     return F.inited && F.live;
+}
+
+/* Drives the Find in Selection toggle through the same capture path the
+ * checkbox uses; returns the effective state. */
+bool win_find_debug_in_selection(bool on)
+{
+    if (!F.inited) return false;
+    if (on) {
+        if (!sel_range_capture()) {
+            sel_range_clear();
+            return false;
+        }
+    } else {
+        sel_range_clear();
+    }
+    sel_toggle_sync();
+    return F.in_sel;
+}
+
+bool win_find_debug_selection_range(BrdFindRange *out)
+{
+    if (!F.inited || !F.in_sel) {
+        if (out) memset(out, 0, sizeof *out);
+        return false;
+    }
+    if (out) *out = F.sel_range;
+    return true;
 }
 
 bool win_find_debug_enabled(int button)

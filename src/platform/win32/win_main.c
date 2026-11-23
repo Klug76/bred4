@@ -1191,6 +1191,7 @@ static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         for (int i = 0; i < 2; i++)
             if (g_panes[i] && g_panes[i] != src)
                 SendMessageW(g_panes[i], BRED4WM_DOC_APPLY, 0, lp);
+        win_find_on_doc_changed();
         doc_dirty_recheck();
         win_statusbar_set_doc(g_status, &g_session);
         win_toolbar_update_state();

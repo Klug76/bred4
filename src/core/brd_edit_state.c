@@ -5616,8 +5616,17 @@ static bool es_find_run(BrdEditState *st, const BrdFindQuery *q,
     bool found = brd_find_search(doc, q, from_row, from_col, backward,
                                  &hit, &stats);
     if (!found && wrap) {
-        int32_t wrap_row = backward ? doc->line_count : 0;
-        found = brd_find_search(doc, q, wrap_row, 0, backward, &hit, &stats);
+        int32_t wrap_row;
+        uint32_t wrap_col = 0;
+        if (q->range.active) {
+            /* wrap stays inside the selection range */
+            wrap_row = backward ? q->range.row1 : q->range.row0;
+            wrap_col = backward ? q->range.col1 : q->range.col0;
+        } else {
+            wrap_row = backward ? doc->line_count : 0;
+        }
+        found = brd_find_search(doc, q, wrap_row, wrap_col, backward, &hit,
+                                &stats);
     }
     if (out) {
         out->found = found;
@@ -5679,7 +5688,11 @@ bool brd_edit_find_live(BrdEditState *st, const BrdFindQuery *q, bool wrap,
         return false;
 
     BrdView *v = &st->view;
-    if (anchor_row < 0) {
+    if (q->range.active) {
+        /* live search inside a selection always starts at its beginning */
+        anchor_row = q->range.row0;
+        anchor_col = q->range.col0;
+    } else if (anchor_row < 0) {
         if (v->has_selection && v->sel_mode == BRD_SEL_STREAM) {
             anchor_row = v->sel_row0;
             anchor_col = (uint32_t)v->sel_col0;

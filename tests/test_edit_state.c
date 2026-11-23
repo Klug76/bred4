@@ -3097,6 +3097,48 @@ UTEST(EditState, FindLiveUsesAnchor)
     es_close(&e);
 }
 
+UTEST(EditState, FindWrapAndLiveStayInsideRange)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, "foo foo foo"));
+    BrdFindQuery q = { 0, (const uint8_t *)"foo", 3 };
+    q.range.active = true;
+    q.range.row0 = 0;
+    q.range.col0 = 4;
+    q.range.row1 = 0;
+    q.range.col1 = 7;
+    BrdEditFind out;
+
+    /* the caret sits before the range: the search clamps to its start */
+    ES_EXPECT(brd_edit_find(&e.st, &q, false, false, false, 0, vp_std(),
+                            &out));
+    ES_EXPECT(out.found && out.total == 1 && out.rank == 1);
+    es_expect_sel(&e, 0, 4, 0, 7);
+    es_expect_caret(&e, 0, 7);
+
+    /* nothing more inside the range without wrap */
+    ES_EXPECT(!brd_edit_find(&e.st, &q, false, false, false, 0, vp_std(),
+                             &out));
+    ES_EXPECT(out.total == 1);
+
+    /* wrap restarts at the range start, not at the document top */
+    ES_EXPECT(brd_edit_find(&e.st, &q, false, true, false, 0, vp_std(),
+                            &out));
+    ES_EXPECT(out.rank == 1);
+    es_expect_sel(&e, 0, 4, 0, 7);
+
+    /* live search ignores the pane anchor and starts at the range */
+    brd_view_clear_selection(&e.st.view);
+    brd_edit_set_caret(&e.st, 0, 0, true);
+    ES_EXPECT(brd_edit_find_live(&e.st, &q, false, -1, 0, 0, vp_std(),
+                                 &out));
+    ES_EXPECT(out.found && out.total == 1 && out.rank == 1);
+    es_expect_sel(&e, 0, 4, 0, 7);
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
 UTEST(EditState, RevealMatchShowsWholeSpanOrPeek)
 {
     es_fail = 0;

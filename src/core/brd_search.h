@@ -25,15 +25,28 @@ enum {
     BRD_FIND_WHOLE_WORD = 1u << 1,   /* both neighbours are non-word   */
 };
 
+/* Optional stream range (Find in Selection). The span is half-open:
+ * a match must lie entirely inside [row0/col0 .. row1/col1). An active
+ * empty or inverted range yields no matches; `active == false` scans the
+ * whole document. Zero initializers keep the range off. */
+typedef struct {
+    bool     active;
+    int32_t  row0;
+    uint32_t col0;
+    int32_t  row1;
+    uint32_t col1;
+} BrdFindRange;
+
 typedef struct {
     uint32_t       flags;
     const uint8_t *bytes;   /* sanitized internal UTF-8, no escapes */
     uint32_t       len;
+    BrdFindRange   range;   /* keep last: `{ flags, bytes, len }` inits */
 } BrdFindQuery;
 
 typedef struct {
-    int32_t total;   /* matches in the whole document               */
-    int32_t rank;    /* 1-based index of the returned hit; 0 = none */
+    int32_t total;   /* matches in the whole document (or in the range) */
+    int32_t rank;    /* 1-based index of the returned hit; 0 = none     */
 } BrdFindStats;
 
 /* First occurrence of needle in haystack, or NULL. An empty needle yields

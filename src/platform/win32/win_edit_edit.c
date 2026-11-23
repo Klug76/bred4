@@ -574,6 +574,7 @@ bool win_edit_find(HWND hwnd, const uint8_t *pattern, uint32_t len,
     if (!pat) return false;
 
     BrdFindQuery q = { flags, pat, plen };
+    q.range = st->find_range;
     BrdEditViewport vp = win_edit_viewport(st);
     BrdEditFind res;
     bool found = brd_edit_find(&st->core, &q, backward, wrap, restart,
@@ -602,6 +603,7 @@ bool win_edit_find_live(HWND hwnd, const uint8_t *pattern, uint32_t len,
     if (!pat) return false;
 
     BrdFindQuery q = { flags, pat, plen };
+    q.range = st->find_range;
     BrdEditViewport vp = win_edit_viewport(st);
     BrdEditFind res;
     bool found = brd_edit_find_live(&st->core, &q, wrap, anchor_row,
@@ -641,6 +643,7 @@ bool win_edit_find_count(HWND edit, const uint8_t *pattern, uint32_t len,
     if (!pat) return false;
 
     BrdFindQuery q = { flags, pat, plen };
+    q.range = st->find_range;
     BrdFindMatch *all = NULL;
     int32_t count = 0;
     bool ok = brd_find_collect(st->core.view.doc, &q, &all, &count);
@@ -811,6 +814,7 @@ bool win_edit_replace_all(HWND hwnd, const uint8_t *pattern, uint32_t len,
     if (!pat) return false;
 
     BrdFindQuery q = { flags, pat, plen };
+    q.range = st->find_range;
     BrdFindMatch *all = NULL;
     int32_t count = 0;
     bool ok = brd_find_collect(doc, &q, &all, &count);

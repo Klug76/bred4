@@ -3,6 +3,7 @@
 #include <commctrl.h>
 #include <stdbool.h>
 #include "core/brd_find_prefs.h"
+#include "core/brd_search.h"
 
 /*
  * win_find.h — the VSCode-style find/replace widget (M7).
@@ -53,6 +54,9 @@ void win_find_set_pane(HWND pane);
 
 /* Frame resize / DPI change: reposition over the active pane. */
 void win_find_layout(HWND parent);
+
+/* Any document edit drifts the Find in Selection snapshot: drop it. */
+void win_find_on_doc_changed(void);
 
 /* Chrome theme changed: re-theme the standard controls and repaint. */
 void win_find_apply_theme(void);
@@ -111,6 +115,10 @@ void win_find_debug_set_text(const WCHAR *find_text, const WCHAR *replace_text);
 /* Simulates a user edit of the find field (fires CBN_EDITCHANGE). */
 void win_find_debug_type(const WCHAR *find_text);
 bool win_find_debug_live(void);
+/* Find in Selection toggle through the real capture path; false when the
+ * pane has no non-empty stream selection to snapshot. */
+bool win_find_debug_in_selection(bool on);
+bool win_find_debug_selection_range(BrdFindRange *out);
 bool win_find_debug_enabled(int button);
 void win_find_debug_exec(int cmd);
 int  win_find_debug_counter(WCHAR *out, int cap);

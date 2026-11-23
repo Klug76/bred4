@@ -70,16 +70,14 @@ final class FindController {
         }
 
         var found = queryBytes.withUnsafeBufferPointer { bp -> Bool in
-            var q = BrdFindQuery(flags: flags, bytes: bp.baseAddress,
-                                 len: UInt32(bp.count))
+            var q = BrdFindQuery(flags: flags, bytes: bp.baseAddress, len: UInt32(bp.count), range: BrdFindRange())
             return brd_find_search(doc, &q, fromRow, fromCol, backward,
                                    &hit, &stats)
         }
         if !found {
             let wrapRow = backward ? state.lineCount : 0
             found = queryBytes.withUnsafeBufferPointer { bp -> Bool in
-                var q = BrdFindQuery(flags: flags, bytes: bp.baseAddress,
-                                     len: UInt32(bp.count))
+                var q = BrdFindQuery(flags: flags, bytes: bp.baseAddress, len: UInt32(bp.count), range: BrdFindRange())
                 return brd_find_search(doc, &q, wrapRow, 0, backward,
                                        &hit, &stats)
             }
@@ -128,8 +126,7 @@ final class FindController {
         let flags = self.flags
         let doc = state.documentPointer
         let ok = queryBytes.withUnsafeBufferPointer { bp -> Bool in
-            var q = BrdFindQuery(flags: flags, bytes: bp.baseAddress,
-                                 len: UInt32(bp.count))
+            var q = BrdFindQuery(flags: flags, bytes: bp.baseAddress, len: UInt32(bp.count), range: BrdFindRange())
             return brd_find_collect(doc, &q, &raw, &count)
         }
         guard ok, let all = raw else { return 0 }
@@ -173,8 +170,7 @@ final class FindController {
         let flags = self.flags
         let doc = state.documentPointer
         let ok = queryBytes.withUnsafeBufferPointer { bp -> Bool in
-            var q = BrdFindQuery(flags: flags, bytes: bp.baseAddress,
-                                 len: UInt32(bp.count))
+            var q = BrdFindQuery(flags: flags, bytes: bp.baseAddress, len: UInt32(bp.count), range: BrdFindRange())
             return brd_find_collect(doc, &q, &raw, &count)
         }
         guard ok, let all = raw else {

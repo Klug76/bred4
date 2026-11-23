@@ -27,6 +27,10 @@ void win_edit_set_doc(HWND edit, BrdDoc *doc)
     EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
     if (!st) return;
     win_edit_tip_hide(st);
+    /* the session closes the outgoing document before installing the new
+     * one: point the view at the new doc first, or the geometry reads the
+     * freed line count */
+    st->core.view.doc = doc;
     BrdEditViewport vp = win_edit_wrap_viewport(st);
     brd_edit_swap_doc(&st->core, doc, &vp);
     /* per-document input state: nothing may leak into the next file */
@@ -43,6 +47,7 @@ void win_edit_set_doc(HWND edit, BrdDoc *doc)
     if (st->vt && st->renderer)
         st->vt->set_scan_mark(st->renderer, -1.0f);
     st->last_dblclk   = 0;
+    memset(&st->find_range, 0, sizeof st->find_range);
     st->wheel_zoom_acc  = 0;
     st->wheel_lines_acc = 0;
     st->wheel_cells_acc = 0;
@@ -135,6 +140,26 @@ void win_edit_set_find_open(HWND edit, bool open)
 {
     EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
     if (st) st->find_open = open;
+}
+
+void win_edit_set_find_range(HWND edit, const BrdFindRange *range)
+{
+    EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
+    if (!st) return;
+    if (range && range->active)
+        st->find_range = *range;
+    else
+        memset(&st->find_range, 0, sizeof st->find_range);
+}
+
+void win_edit_get_find_range(HWND edit, BrdFindRange *out)
+{
+    EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
+    if (!out) return;
+    if (st)
+        *out = st->find_range;
+    else
+        memset(out, 0, sizeof *out);
 }
 
 void win_edit_set_wrap(HWND edit, bool on)
