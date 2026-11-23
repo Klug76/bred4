@@ -224,6 +224,39 @@ static void blank_row(BrdTtyApp *a, int32_t sr)
         cell_put(a, sr, c, 0, BRD_TTY_COLOR_DEFAULT, 0, 1, NULL, 0);
 }
 
+/* EOL marks (↓ LF, ← CR) right after the line's last cell, dim like the
+ * other invisibles. The caller proves the line end is in this window:
+ * the map walk stopped at the text (last cluster at or before win_end),
+ * not at its own forward margin. */
+static void fill_eol_marks(BrdTtyApp *a, int pane, int32_t sr, int32_t line,
+                           uint32_t cells, uint32_t win_first, int32_t x0,
+                           const RowSel *rs)
+{
+    const BrdView *v = &a->edit[pane].view;
+    uint8_t eol = brd_doc_line(v->doc, line)->eol;
+    uint32_t marks[2];
+    uint32_t n = 0;
+    if (eol == BRD_EOL_LF || eol == BRD_EOL_CRLF) marks[n++] = 0x2193u;
+    if (eol == BRD_EOL_CR || eol == BRD_EOL_CRLF) marks[n++] = 0x2190u;
+
+    for (uint32_t i = 0; i < n; i++) {
+        uint32_t cell = cells + i;
+        if (cell < win_first) continue;
+        int32_t sc = (int32_t)(cell - win_first) + x0;
+        if (sc >= a->cur.cols) continue;
+        uint8_t flags = BRD_TTY_CF_DIM;
+        if (rs->active) {
+            bool hit = rs->cell0 >= 0
+                           ? (int32_t)cell >= rs->cell0
+                                 && (int32_t)cell < rs->cell1
+                           : line < v->sel_row1;
+            if (hit) flags |= BRD_TTY_CF_REVERSE;
+        }
+        cell_put(a, sr, sc, marks[i], BRD_TTY_COLOR_DEFAULT, flags, 1,
+                 NULL, 0);
+    }
+}
+
 static void fill_row(BrdTtyApp *a, int pane, int32_t sr, int64_t vrow)
 {
     BrdDoc *doc = a->edit[pane].view.doc;
@@ -259,10 +292,17 @@ static void fill_row(BrdTtyApp *a, int pane, int32_t sr, int64_t vrow)
         ? brd_grid_ensure_map_seeded(doc, line, win_first, win_span,
                                      win_first, seed_byte)
         : brd_grid_ensure_map(doc, line, win_first, win_span);
-    if (!d || d->count == 0) return;
+    if (!d) return;
 
     BrdLineBytes lb = brd_doc_line_bytes(doc, line);
     RowSel rs = row_sel(&a->edit[pane], doc, line);
+    bool show_inv = a->edit[pane].view.show_invisibles;
+
+    if (d->count == 0) {
+        if (show_inv && lb.len == 0)
+            fill_eol_marks(a, pane, sr, line, 0, win_first, x0, &rs);
+        return;
+    }
 
     uint32_t lo = map_entry_at(d, win_first);
     uint32_t win_end = win_first + win_span;
@@ -289,9 +329,15 @@ static void fill_row(BrdTtyApp *a, int pane, int32_t sr, int64_t vrow)
 
     for (uint32_t i = 0; i < n_ents; i++) {
         fill_entry(a, sr, &ents[i], (int32_t)win_first, lb.ptr, lb.len,
-                   a->edit[pane].view.show_invisibles,
-                   entry_selected(&rs, &ents[i]),
+                   show_inv, entry_selected(&rs, &ents[i]),
                    n_ents <= TTY_STYLE_CAP ? styles[i] : 0, x0);
+    }
+
+    if (show_inv && hi == d->count) {
+        const BrdCmapEntry *last = &ents[n_ents - 1];
+        uint32_t cells = last->first_cell + last->cells;
+        if (cells <= win_end)
+            fill_eol_marks(a, pane, sr, line, cells, win_first, x0, &rs);
     }
 
     const BrdDiagSpan *dspans = NULL;
