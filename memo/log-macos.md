@@ -9,3 +9,16 @@
 **Quit-confirm (A2).** `y` на безымянном dirty-документе открывает Save As (`confirm_save_as`), успешная запись возобновляет цель confirm через экспорт `tty_keys_confirm_resume`; Esc отменяет Save As вместе с выходом; ошибка save с существующим путём остаётся в CONFIRM и видна в строке подтверждения (`msg` + вопрос). Тесты: quit→y→Save As→Enter→quit+saved, Esc-отмена, confirm с несуществующим каталогом.
 
 **Прогоны.** `build/test_tty_decode` 19/19, `build/test_tty_app` 89/89, `ctest -LE perf` 55/55; временная ASan-сборка clang в `/tmp/bred4-asan` (вне репозитория) — `test_tty_app` 89/89 без ошибок и утечек. Доки: `docs/keys.md` (Save As из quit), `memo/facts-common.md` (срез фиксов). Дальше по §6 аудита — гейты режимов/координат: A10–A12, A15, A18.
+## 2026-11-23 — TTY-аудит: гейты режимов/координат (A10–A12, A15, A18)
+
+**Paste по режимам (A10).** `paste_allowed` = NONE|PROMPT; гейт стоит в `start_paste` (в оверлеях не шлётся OSC 52 query), в `tty_keys_paste_via_exec`, в `paste_end` (bracketed paste в MENU/SETTINGS/CONFIRM отбрасывается) и в обработчике OSC52-ответа. Тест `PasteIgnoredInOverlays`: меню, Settings и confirm — документ не меняется, query в меню не уходит. Тест изолирует XDG: Esc из Settings коммитит settings.ini и иначе писал `gutter=off` в общий hermetic-каталог прогона, роняя следующие gutter-тесты.
+
+**Координаты (A11/A12).** `mouse_point`/`mouse_row_line` отвергают строки вне текстовой области панели (статус, разделитель split); активация панели по клику — только внутри её текстовой области, разделитель и статус инертны. Menubar-клик обрабатывается только в NONE/MENU: в PROMPT/CONFIRM он больше не переключает режим (текст минибуфера не теряется), `tty_minibuf_begin` страхует от утечки `names`. Тесты: `StatusAndSeparatorClicksAreInert`, `MenubarClickKeepsModalMode`.
+
+**Очередь событий (A15).** `BRD_TTY_DEC_EVENT_CAP` 32→512: 4-КиБ чтение плотных SGR-репортов (~372 события) больше не теряет хвост; при переполнении owned-событие (OSC52) освобождается, а не течёт. Тест `MouseBurstKeepsRelease`: 40 drag + RELEASE в одном feed, доходят все 41.
+
+**Меню (A18).** `menu_toggle_key` в `tty_menu_key`: F9/F10/Alt+F закрывают открытое меню (toggle-ветка `tty_menu_toggle` теперь достижима). Тест `MenuToggleKeysClose` на все три клавиши.
+
+**Латентный баг.** ASan-прогон вскрыл `env_on_caret`: `ud` — это `TtyPaneTag*`, а каст шёл к `BrdTtyApp*`; запись `needs_paint` попадала по смещению внутрь app-структуры и «работала» случайно. Исправлено на `TtyPaneTag`, анонимный дубль `pane_tag` заменён typedef'ом (пункт A29 о мёртвых дублях). Без фикса после сдвига полей TypingMovementUndo падал SIGSEGV под ASan.
+
+**Прогоны.** `test_tty_decode` 20/20, `test_tty_app` 93/93, `ctest -LE perf` 55/55, ASan-сборка `/tmp/bred4-asan` — 93/93 без ошибок и утечек. Дальше — core-контракты (A5 goto, A13 stale/reload) и хранилище (A14/A27/A26).

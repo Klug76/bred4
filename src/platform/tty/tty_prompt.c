@@ -75,6 +75,7 @@ void tty_minibuf_begin(BrdTtyApp *a, TtyMinibufKind kind,
                        const char *prefill)
 {
     TtyMinibuf *mb = &a->mb;
+    mb_clear_candidates(mb);
     memset(mb, 0, sizeof *mb);
     mb->kind = kind;
     mb->len = (uint32_t)strlen(prefill);

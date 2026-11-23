@@ -272,9 +272,25 @@ void tty_menu_toggle(BrdTtyApp *a)
     a->needs_paint = true;
 }
 
+/* The menu's own open keys toggle it: pressing one while the dropdown
+ * is open closes it (the same promise the bind table makes). */
+static bool menu_toggle_key(const BrdTtyEvent *ev)
+{
+    if (ev->kind == BRD_TTY_EV_KEY)
+        return ev->key == BRD_TTY_KEY_F9 || ev->key == BRD_TTY_KEY_F10;
+    if (ev->kind != BRD_TTY_EV_TEXT || ev->mods != BRD_TTY_MOD_ALT)
+        return false;
+    uint8_t ch = ev->utf8_len ? ev->utf8[0] : (ev->len ? ev->bytes[0] : 0);
+    return ch == 'f' || ch == 'F';
+}
+
 void tty_menu_key(BrdTtyApp *a, const BrdTtyEvent *ev)
 {
     a->needs_paint = true;
+    if (menu_toggle_key(ev)) {
+        tty_menu_toggle(a);
+        return;
+    }
     if (ev->kind == BRD_TTY_EV_TEXT) {
         if (ev->mods) return;
         uint8_t ch = ev->utf8_len ? ev->utf8[0]

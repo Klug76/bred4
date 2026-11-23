@@ -144,8 +144,16 @@ static void clip_osc52_emit(BrdTtyApp *a, const uint8_t *bytes, uint32_t len)
     free(seq);
 }
 
+/* The document accepts paste only in the editing mode; the prompt owns
+ * bracketed paste itself, the other overlays swallow it. */
+static bool paste_allowed(const BrdTtyApp *a)
+{
+    return a->mode == TTY_MODE_NONE || a->mode == TTY_MODE_PROMPT;
+}
+
 void tty_keys_paste_via_exec(BrdTtyApp *a, bool plain)
 {
+    if (!paste_allowed(a)) return;
     uint8_t *bytes = NULL;
     size_t len = 0;
     if (!tty_clip_exec_read(&bytes, &len)) {
@@ -166,6 +174,7 @@ void tty_keys_paste_via_exec(BrdTtyApp *a, bool plain)
  * go straight to the exec tools when the terminal never answers. */
 static void start_paste(BrdTtyApp *a, bool plain)
 {
+    if (!paste_allowed(a)) return;
     if (a->clip.has) {
         brd_edit_paste(&a->edit[a->pane], plain, a->now_us, &a->vp[a->pane]);
         return;
@@ -471,6 +480,7 @@ static void mouse_point(BrdTtyApp *a, int32_t row, int32_t col,
     if (!doc) return;
     int32_t base = TTY_MENU_BAR_ROWS
                    + (a->split && a->pane == 1 ? a->vp[0].rows + 1 : 0);
+    if (row < base || row >= base + a->vp[a->pane].rows) return;
     int64_t vrow = (int64_t)st->view.v_scroll + row - base;
     int32_t colv = col - tty_render_gutter_width(a);
     if (colv < 0) return;   /* gutter clicks are not wired (registry) */
@@ -514,6 +524,7 @@ static int mouse_row_line(BrdTtyApp *a, int32_t row)
     if (!doc) return -1;
     int32_t base = TTY_MENU_BAR_ROWS
                    + (a->split && a->pane == 1 ? a->vp[0].rows + 1 : 0);
+    if (row < base || row >= base + a->vp[a->pane].rows) return -1;
     int64_t vrow = (int64_t)st->view.v_scroll + row - base;
     if (st->view.wrap) {
         int64_t last = (int64_t)brd_wrap_total_rows(st->view.wrap_state);
@@ -623,7 +634,8 @@ static void tty_keys_mouse(BrdTtyApp *a, const BrdTtyEvent *ev)
         return;
     }
     if (ev->mouse_act == BRD_TTY_MOUSE_PRESS
-        && ev->mouse_row < TTY_MENU_BAR_ROWS) {
+        && ev->mouse_row < TTY_MENU_BAR_ROWS
+        && (a->mode == TTY_MODE_NONE || a->mode == TTY_MODE_MENU)) {
         tty_menu_click(a, ev->mouse_row, ev->mouse_col);
         return;
     }
@@ -641,11 +653,21 @@ static void tty_keys_mouse(BrdTtyApp *a, const BrdTtyEvent *ev)
     default:
         break;
     }
-    if (a->split && ev->mouse_act == BRD_TTY_MOUSE_PRESS
-        && ev->mouse_row >= TTY_MENU_BAR_ROWS) {
+    if (a->split && ev->mouse_act == BRD_TTY_MOUSE_PRESS) {
+        /* only a press inside a pane's text area activates it: the
+         * separator and the status row are inert */
         int32_t top = TTY_MENU_BAR_ROWS;
-        a->pane = ev->mouse_row >= top + a->vp[0].rows + 1 ? 1 : 0;
-        a->needs_paint = true;
+        int32_t sep = top + a->vp[0].rows;
+        int pane = -1;
+        if (ev->mouse_row >= top && ev->mouse_row < sep)
+            pane = 0;
+        else if (ev->mouse_row > sep
+                 && ev->mouse_row < sep + 1 + a->vp[1].rows)
+            pane = 1;
+        if (pane >= 0 && pane != a->pane) {
+            a->pane = pane;
+            a->needs_paint = true;
+        }
     }
     switch (ev->mouse_act) {
     case BRD_TTY_MOUSE_WHEEL_UP:
@@ -772,6 +794,10 @@ static void paste_end(BrdTtyApp *a)
 {
     if (!a->paste_on) return;
     a->paste_on = false;
+    if (!paste_allowed(a)) {
+        a->paste_len = 0;
+        return;
+    }
     if (a->paste_len) {
         if (a->mode == TTY_MODE_PROMPT)
             tty_minibuf_paste(a, a->paste_buf, a->paste_len);
@@ -836,7 +862,7 @@ void tty_keys_event(BrdTtyApp *a, const BrdTtyEvent *ev)
             a->osc52_blocked = false;
             a->paste_pending = false;
             tty_clip_set(&a->clip, text, (uint32_t)text_len, false);
-            if (answer_pending && text_len) {
+            if (answer_pending && text_len && paste_allowed(a)) {
                 if (a->mode == TTY_MODE_PROMPT)
                     tty_minibuf_paste(a, text, (uint32_t)text_len);
                 else
