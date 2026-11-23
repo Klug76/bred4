@@ -23,7 +23,11 @@ typedef enum {
 } TtyMinibufKind;
 
 /* What the dirty-confirm dialog continues with after y/n. */
-typedef enum { TTY_CONFIRM_QUIT = 0, TTY_CONFIRM_OPEN } TtyConfirmGoal;
+typedef enum {
+    TTY_CONFIRM_QUIT = 0,
+    TTY_CONFIRM_OPEN,
+    TTY_CONFIRM_OPEN_RECENT
+} TtyConfirmGoal;
 
 typedef struct {
     TtyMinibufKind kind;

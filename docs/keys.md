@@ -176,7 +176,9 @@ Application — режим при изменении файла на диске 
   выбора; клики мышью работают.
 - **Файлы**: Ctrl+O — Open через минибуфер (Tab — completion: LCP +
   цикл кандидатов + панель списка; `~` раскрывается); Save As —
-  меню File; Ctrl+G — Go to Line; Ctrl+S — Save.
+  меню File; Ctrl+G — Go to Line; Ctrl+S — Save. File → Open Recent —
+  динамическое подменю MRU (Enter/клик открывает файл с восстановлением
+  вида; при dirty — save-подтверждение).
 - **Поиск**: Ctrl+F — find с префиллом (выделение/слово под кареткой/
   последний запрос; Alt+C — Aa, Alt+W — ab, Alt+O — wrap, ↑/↓ —
   история); F3/Shift+F3 — next/prev (F3 без предыдущего поиска
@@ -196,7 +198,11 @@ Application — режим при изменении файла на диске 
   Shift+F10 (контекстное меню) в tty не поддержаны — см. реестр.
 - **Прочее**: Ctrl+Q — выход (dirty → save-подтверждение; Esc-цепь:
   промпт → выделение → выход), F8/Shift+F8 — следующий/предыдущий
-  problem (находки диагностики).
+  problem (находки диагностики). Tools → Settings (Alt+Enter) —
+  оверлей настроек: ↑/↓ — выбор, Enter/Space/клик — переключить,
+  Esc или клик вне панели — закрыть; записывает блок `[tty]` в
+  settings.ini (чужие секции сохраняются); Ambiwidth применяется со
+  следующего старта.
 - **Мышь** (SGR 1006): клик — каретка, Shift+клик — extend,
   drag — выделение, колесо — скролл по 3 строки; клики открывают
   меню, выбирают пункты, ставят каретку в минибуфере и активируют
@@ -206,6 +212,7 @@ Application — режим при изменении файла на диске 
   1 клетка).
 - **Состояние**: `${XDG_CONFIG_HOME:-$HOME/.config}/bred4/` —
   settings.ini (`[tty]` `color=256`, `invisibles`, `wrap`, `gutter`,
-  `ambiwidth=narrow`), mru.ini, find.ini. Env `BR4_TTY_COLOR=256` и
+  `ambiwidth=narrow`; Settings-диалог переписывает только `[tty]`),
+  mru.ini, find.ini. Env `BR4_TTY_COLOR=256` и
   `BR4_TTY_AMBIWIDTH=narrow` старше ini. Каретка/скроллы каждого
   файла восстанавливаются при открытии (mru.ini).

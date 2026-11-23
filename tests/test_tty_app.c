@@ -1388,6 +1388,7 @@ UTEST(TtyApp, SaveAsWritesPath)
     app_step(&a);
     app_feed(&a, "\x1b[20~");   /* F9 */
     app_feed(&a, "\x1b[B");     /* Down over the grey items → Open */
+    app_feed(&a, "\x1b[B");     /* → Open Recent */
     app_feed(&a, "\x1b[B");     /* → Save */
     app_feed(&a, "\x1b[B");     /* → Save As */
     app_feed(&a, "\r");
@@ -1496,6 +1497,100 @@ UTEST(TtyApp, MruRoundtrip)
     tty_app_close(&a);
     if (keep[0]) setenv("XDG_CONFIG_HOME", keep, 1);
     else unsetenv("XDG_CONFIG_HOME");
+}
+
+UTEST(TtyApp, OpenRecentMenuOpensFile)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    td_write(&td, "a.txt", "aaa\n");
+    td_write(&td, "b.txt", "bbb\n");
+    char pa[300], pb[300];
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "a.txt", pa, sizeof pa)));
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "b.txt", pb, sizeof pb)));
+    app_step(&a);
+    ASSERT_EQ((size_t)2, a.mru.count);
+    ASSERT_TRUE(strstr(a.mru.items[0].path, "b.txt") != NULL);
+
+    app_feed(&a, "\x1b[20~");           /* F9 → File */
+    app_feed(&a, "\x1b[B\x1b[B");       /* New → Open → Open Recent */
+    app_feed(&a, "\r");                 /* open the submenu */
+    app_step(&a);
+    ASSERT_TRUE(a.menu.sub_open);
+
+    app_feed(&a, "\x1b[B");             /* the second entry: a.txt */
+    app_feed(&a, "\r");
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_NONE, a.mode);
+    ASSERT_TRUE(strstr(a.sess.path, "a.txt") != NULL);
+    ASSERT_TRUE(strstr(a.mru.items[0].path, "a.txt") != NULL);  /* bumped */
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, OpenRecentEmptyDisabled)
+{
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    ASSERT_EQ((size_t)0, a.mru.count);
+
+    app_feed(&a, "\x1b[20~");
+    app_feed(&a, "\x1b[B\x1b[B");
+    app_feed(&a, "\r");
+    app_step(&a);
+    ASSERT_TRUE(a.menu.sub_open);
+
+    app_feed(&a, "\r");                 /* "No recent files" is disabled */
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_MENU, a.mode);
+    ASSERT_TRUE(a.menu.sub_open);
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, OpenRecentDirtyConfirm)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    td_write(&td, "a.txt", "aaa\n");
+    td_write(&td, "b.txt", "bbb\n");
+    char pa[300], pb[300];
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "a.txt", pa, sizeof pa)));
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "b.txt", pb, sizeof pb)));
+    app_step(&a);
+    app_feed(&a, "X");                  /* dirty */
+    app_step(&a);
+
+    app_feed(&a, "\x1b[20~");
+    app_feed(&a, "\x1b[B\x1b[B");
+    app_feed(&a, "\r");
+    app_feed(&a, "\x1b[B");             /* a.txt */
+    app_feed(&a, "\r");
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_CONFIRM, a.mode);
+
+    app_feed(&a, "n");                  /* discard and open */
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_NONE, a.mode);
+    ASSERT_TRUE(strstr(a.sess.path, "a.txt") != NULL);
+
+    tty_app_close(&a);
 }
 
 UTEST(TtyApp, FindBasicAndF3)
@@ -1844,6 +1939,122 @@ UTEST(TtyApp, SettingsSurviveFileOpen)
     tty_app_close(&a);
     if (keep[0]) setenv("XDG_CONFIG_HOME", keep, 1);
     else unsetenv("XDG_CONFIG_HOME");
+}
+
+UTEST(TtyApp, SettingsDialogTogglesAndPersists)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir cfg;
+    ASSERT_TRUE(td_make(&cfg));
+    char sub[300];
+    td_path(&cfg, "bred4", sub, sizeof sub);
+    ASSERT_TRUE(tty_file_make_dir(sub));
+    td_write(&cfg, "bred4/settings.ini",
+             "version=1\n[settings]\ntheme=dark\n");
+
+    const char *ox = getenv("XDG_CONFIG_HOME");
+    char keep[512] = { 0 };
+    if (ox) snprintf(keep, sizeof keep, "%s", ox);
+    setenv("XDG_CONFIG_HOME", cfg.dir, 1);
+
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+
+    app_feed(&a, "\x1b\r");          /* Alt+Enter → Settings */
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_SETTINGS, a.mode);
+
+    app_feed(&a, "\r");              /* Word Wrap on (both panes) */
+    app_step(&a);
+    ASSERT_TRUE(a.edit[0].view.wrap);
+    ASSERT_TRUE(a.edit[1].view.wrap);
+
+    app_feed(&a, "\x1b[B\r");        /* Invisibles on */
+    app_step(&a);
+    ASSERT_TRUE(a.edit[0].view.show_invisibles);
+
+    out_reset(&a);
+    app_feed(&a, "\x1b[B\x1b[B\r");  /* Color 256 */
+    app_step(&a);
+    ASSERT_TRUE(a.color256);
+    ASSERT_TRUE(out_has(&a, "\x1b[2J"));   /* palette: full repaint */
+
+    app_feed(&a, "\x1b[B\r");        /* Ambiwidth narrow (persisted) */
+    app_step(&a);
+    ASSERT_TRUE(a.settings_ambi_narrow);
+
+    app_feed(&a, "\x1b");            /* close + commit */
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_NONE, a.mode);
+
+    char buf[512];
+    ASSERT_TRUE(td_read(&cfg, "bred4/settings.ini", buf, sizeof buf));
+    ASSERT_TRUE(strstr(buf, "version=1") != NULL);
+    ASSERT_TRUE(strstr(buf, "[settings]") != NULL);
+    ASSERT_TRUE(strstr(buf, "theme=dark") != NULL);
+    ASSERT_TRUE(strstr(buf, "[tty]") != NULL);
+    ASSERT_TRUE(strstr(buf, "wrap=on") != NULL);
+    ASSERT_TRUE(strstr(buf, "invisibles=on") != NULL);
+    ASSERT_TRUE(strstr(buf, "color=256") != NULL);
+    ASSERT_TRUE(strstr(buf, "ambiwidth=narrow") != NULL);
+
+    tty_app_close(&a);
+    if (keep[0]) setenv("XDG_CONFIG_HOME", keep, 1);
+    else unsetenv("XDG_CONFIG_HOME");
+}
+
+UTEST(TtyApp, SettingsClickToggles)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir cfg;
+    ASSERT_TRUE(td_make(&cfg));
+    const char *ox = getenv("XDG_CONFIG_HOME");
+    char keep[512] = { 0 };
+    if (ox) snprintf(keep, sizeof keep, "%s", ox);
+    setenv("XDG_CONFIG_HOME", cfg.dir, 1);
+
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    app_feed(&a, "\x1b\r");
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_SETTINGS, a.mode);
+
+    /* the panel is 40 wide at x=20, y=2: Color is the row y+4 */
+    app_feed(&a, "\x1b[<0;25;7M");
+    app_step(&a);
+    ASSERT_TRUE(a.color256);
+
+    app_feed(&a, "\x1b[<0;25;20M");  /* a click outside closes + commits */
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_NONE, a.mode);
+
+    tty_app_close(&a);
+    if (keep[0]) setenv("XDG_CONFIG_HOME", keep, 1);
+    else unsetenv("XDG_CONFIG_HOME");
+}
+
+UTEST(TtyApp, SettingsMenuEntry)
+{
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+
+    app_feed(&a, "\x1b[20~");                    /* F9 → File */
+    app_feed(&a, "\x1b[C\x1b[C\x1b[C\x1b[C");    /* → Tools */
+    app_feed(&a, "\r");                          /* Settings */
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_SETTINGS, a.mode);
+
+    tty_app_close(&a);   /* no Esc: the commit is not exercised here */
 }
 
 UTEST(TtyApp, ReplaceOneByOne)

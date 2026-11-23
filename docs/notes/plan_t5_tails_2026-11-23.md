@@ -208,7 +208,30 @@ Drag начинает обычное выделение и сбрасывает 
 **Риски.** Декодер не различает клик-каунт — только пресс; тайминг
 только через `ops.now_us`.
 
-## 5. Open Recent подменю (M-L)
+## 5. Open Recent подменю (M-L) — **сделано 23.11**
+
+**Сделано:** динамическая подмена через `sub_items_of` (маркер —
+`TTY_ACT_OPEN_RECENT` + пустой `sub_items`; таблица `g_dyn`, cap 16);
+пункты-пути без hotkey-подсветки, ширина панели урезана
+(`TTY_MENU_PATH_CELLS`), label — суффикс по клеткам; пустой MRU →
+disabled «No recent files»; `TTY_ACT_OPEN_RECENT` (стабильная копия
+пути), dirty → `TTY_CONFIRM_OPEN_RECENT` + `pending_mru`; открытие —
+`tty_session_open_file` (touch + restore вида). Тесты:
+`OpenRecentMenuOpensFile`, `OpenRecentEmptyDisabled`,
+`OpenRecentDirtyConfirm`; `SaveAsWritesPath` поправлен (Open Recent
+больше не серый).
+
+**Аудит.** Подменю жёстко зашиты в `TtyMenuItem.sub_items/sub_count`, и
+их читают четыре места: `cur_items`, `render_dropdown`, `tty_menu_click`,
+`panel_width`. Динамике нужен единый аксессор подменю + провайдер
+(таблица `TtyMenuItem`, cap 16, статический буфер — приложение одно).
+Пункты путей: `path`-флаг (без hotkey-подсветки и буквенного прыжка),
+ширина панели урезается, label рисуется суффиксом
+`tty_render_utf8_suffix` (кириллица/длинные пути). MRU: `brd_mru_touch`
+сохраняет view существующей записи (`view_copy` с NULL — no-op), а
+`tty_session_open_file` сам делает touch + restore по пути. Dirty:
+новый `TTY_CONFIRM_OPEN_RECENT` + pending-индекс, `confirm_done`
+открывает файл; сохранение — прежний путь.
 
 **Механизм.** Динамическое подменю File → Open Recent.
 - `TtyMenuItem` получает провайдер
@@ -234,7 +257,30 @@ view; dirty → confirm-цепочка; пустой MRU; битый путь �
 **Риски.** Render/click/hotkey сейчас предполагают статические
 массивы; путь должен жить, пока меню открыто (указатели в `BrdMru`).
 
-## 6. Settings-диалог tty (M-L)
+## 6. Settings-диалог tty (M-L) — **сделано 23.11**
+
+**Сделано:** `tty_settings.c/h` + `TTY_MODE_SETTINGS`: оверлей 40×7,
+пункты Wrap/Invisibles/Line Numbers/Color/Ambiwidth; ↑/↓, Enter/
+Space/клик — переключить, Esc/клик вне — закрыть; wrap/invis
+применяются к обеим панелям, gutter → resize, color → full repaint
+(`prev` сброшен), ambiwidth — только persisted (пометка «on restart»).
+`tty_session_commit_settings` заменяет только блок `[tty]` (прочие
+секции сохраняются, header `version=1` при необходимости). Вход —
+Tools→Settings и Alt+Enter (legacy ESC CR и CSI-u). Тесты:
+`SettingsDialogTogglesAndPersists`, `SettingsClickToggles`,
+`SettingsMenuEntry`.
+
+**Аудит.** Loader уже читает `color/invisibles/wrap/gutter/ambiwidth`,
+но wrap/invis применяет одноразово — после среза 2 значения хранятся в
+`settings_*` и применяются в install. `settings.ini` общий с GUI (mac
+пишет `[settings]`), поэтому commit заменяет только блок `[tty]`.
+Смена цвета меняет только SGR, но не клетки — diff не перерисует, нужен
+полный кадр (`tty_screen_close(&a->prev)` → full path). Смена ambiwidth
+на лету требует инвалидации всех deriv/wrap (ключи — content_version+
+tab_size), поэтому persisted-значение пишется и применяется со
+следующего старта (в диалоге — пометка). Gutter → `tty_app_on_resize`.
+Новая мода `TTY_MODE_SETTINGS`, оверлей клетками, вход — Tools→Settings
+и Alt+Enter.
 
 **UI.** Новая мода `TTY_MODE_SETTINGS` + клеточный оверлей (по образцу
 меню): Wrap, Invisibles, Gutter, Color (256/truecolor), Ambiwidth

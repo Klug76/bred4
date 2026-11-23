@@ -12,6 +12,7 @@
 #include "core/lex/brd_lex.h"
 #include "platform/tty/tty_app.h"
 #include "platform/tty/tty_scan.h"
+#include "platform/tty/tty_settings.h"
 
 /*
  * The screen is a pure view of the core pipeline: per visible row the
@@ -743,6 +744,7 @@ void tty_render_paint(BrdTtyApp *a)
             render_status(a);
     }
     tty_menu_render(a);
+    if (a->mode == TTY_MODE_SETTINGS) tty_settings_render(a);
 
     tty_paint_diff(&a->cur, &a->prev, &a->paint, &a->out);
     if (a->out.len

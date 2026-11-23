@@ -13,6 +13,7 @@
 #include "platform/tty/tty_prompt.h"
 #include "platform/tty/tty_render.h"
 #include "platform/tty/tty_scan.h"
+#include "platform/tty/tty_settings.h"
 
 /*
  * Bind table: KEY events match by (key, mods); TEXT events match
@@ -74,6 +75,8 @@ static const TtyBind k_binds[] = {
     { 0, 0x7f, BRD_TTY_MOD_ALT | BRD_TTY_MOD_SHIFT, TTY_ACT_CMD, BRD_EDIT_CMD_REDO },
     { BRD_TTY_KEY_DELETE,    0, 0,             TTY_ACT_CMD, BRD_EDIT_CMD_DELETE_FWD },
     { BRD_TTY_KEY_DELETE,    0, BRD_TTY_MOD_CTRL, TTY_ACT_CMD, BRD_EDIT_CMD_DELETE_WORD_FWD },
+    { BRD_TTY_KEY_ENTER,     0, BRD_TTY_MOD_ALT, TTY_ACT_SETTINGS, 0 },
+    { 0, 13, BRD_TTY_MOD_ALT,                  TTY_ACT_SETTINGS, 0 },
     { BRD_TTY_KEY_ENTER,     0, 0,             TTY_ACT_TEXT, 0 },
     { BRD_TTY_KEY_TAB,       0, 0,             TTY_ACT_TAB, 0 },
     { BRD_TTY_KEY_INSERT,    0, 0,             TTY_ACT_CMD, BRD_EDIT_CMD_TOGGLE_OVERWRITE },
@@ -312,6 +315,22 @@ void tty_keys_exec_action(BrdTtyApp *a, TtyAction act, int arg, bool extend)
     case TTY_ACT_OPEN:
         tty_minibuf_open_flow(a);
         return;
+    case TTY_ACT_OPEN_RECENT: {
+        if (arg < 0 || (size_t)arg >= a->mru.count) return;
+        /* the MRU array is reordered by the open itself: use a stable
+         * copy, not a pointer into a->mru.items */
+        char path[sizeof a->sess.path];
+        snprintf(path, sizeof path, "%s", a->mru.items[arg].path);
+        if (brd_edit_dirty(a->sess.doc, a->sess.saved_once)) {
+            a->confirm_goal = TTY_CONFIRM_OPEN_RECENT;
+            a->pending_mru = arg;
+            a->mode = TTY_MODE_CONFIRM;
+            a->needs_paint = true;
+            return;
+        }
+        (void)tty_session_open_file(a, path);
+        return;
+    }
     case TTY_ACT_SAVE_AS:
         tty_minibuf_begin(a, TTY_MB_SAVE_AS,
                           a->sess.has_path ? a->sess.path : "");
@@ -346,6 +365,9 @@ void tty_keys_exec_action(BrdTtyApp *a, TtyAction act, int arg, bool extend)
     case TTY_ACT_SPLIT:
         split_toggle(a);
         return;
+    case TTY_ACT_SETTINGS:
+        tty_settings_begin(a);
+        return;
     case TTY_ACT_FOCUS:
         if (!a->split) {
             split_toggle(a);
@@ -364,10 +386,18 @@ void tty_keys_exec_action(BrdTtyApp *a, TtyAction act, int arg, bool extend)
 
 static void confirm_done(BrdTtyApp *a)
 {
-    if (a->confirm_goal == TTY_CONFIRM_OPEN)
+    if (a->confirm_goal == TTY_CONFIRM_OPEN) {
         tty_minibuf_begin(a, TTY_MB_OPEN, "");
-    else
+    } else if (a->confirm_goal == TTY_CONFIRM_OPEN_RECENT) {
+        if (a->pending_mru >= 0 && (size_t)a->pending_mru < a->mru.count) {
+            char path[sizeof a->sess.path];
+            snprintf(path, sizeof path, "%s",
+                     a->mru.items[a->pending_mru].path);
+            (void)tty_session_open_file(a, path);
+        }
+    } else {
         a->quit = true;
+    }
 }
 
 static void confirm_answer(BrdTtyApp *a, char ch)
@@ -411,6 +441,9 @@ static void handle_mode(BrdTtyApp *a, const BrdTtyEvent *ev)
         return;
     case TTY_MODE_PROMPT:
         tty_minibuf_key(a, ev);
+        return;
+    case TTY_MODE_SETTINGS:
+        tty_settings_key(a, ev);
         return;
     default:
         return;
@@ -577,6 +610,11 @@ static void mouse_press(BrdTtyApp *a, const BrdTtyEvent *ev)
 
 static void tty_keys_mouse(BrdTtyApp *a, const BrdTtyEvent *ev)
 {
+    if (a->mode == TTY_MODE_SETTINGS) {
+        if (ev->mouse_act == BRD_TTY_MOUSE_PRESS)
+            tty_settings_click(a, ev->mouse_row, ev->mouse_col);
+        return;
+    }
     if (ev->mouse_act == BRD_TTY_MOUSE_PRESS
         && ev->mouse_row < TTY_MENU_BAR_ROWS) {
         tty_menu_click(a, ev->mouse_row, ev->mouse_col);
