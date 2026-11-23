@@ -77,6 +77,8 @@ static const TtyBind k_binds[] = {
     { BRD_TTY_KEY_TAB,       0, 0,             TTY_ACT_TAB, 0 },
     { BRD_TTY_KEY_INSERT,    0, 0,             TTY_ACT_CMD, BRD_EDIT_CMD_TOGGLE_OVERWRITE },
     { BRD_TTY_KEY_INSERT,    0, BRD_TTY_MOD_SHIFT, TTY_ACT_PASTE, 0 },
+    { BRD_TTY_KEY_INSERT,    0, BRD_TTY_MOD_CTRL,  TTY_ACT_COPY, 0 },
+    { BRD_TTY_KEY_DELETE,    0, BRD_TTY_MOD_SHIFT, TTY_ACT_CUT, 0 },
     /* clipboard */
     { 0, 'c', BRD_TTY_MOD_CTRL,                TTY_ACT_COPY, 0 },
     { 0, 'x', BRD_TTY_MOD_CTRL,                TTY_ACT_CUT, 0 },
@@ -103,6 +105,7 @@ static const TtyBind k_binds[] = {
     { BRD_TTY_KEY_F6, 0, 0,                    TTY_ACT_FOCUS, 0 },
     /* search */
     { 0, 'f', BRD_TTY_MOD_CTRL,                TTY_ACT_FIND, 0 },
+    { 0, 'g', BRD_TTY_MOD_CTRL,                TTY_ACT_GOTO, 0 },
     { BRD_TTY_KEY_F3, 0, 0,                    TTY_ACT_FIND_NEXT, 0 },
     { BRD_TTY_KEY_F3, 0, BRD_TTY_MOD_SHIFT,    TTY_ACT_FIND_PREV, 0 },
     { 0, 'r', BRD_TTY_MOD_CTRL,                TTY_ACT_REPLACE, 0 },
@@ -184,6 +187,68 @@ static bool any_selection(const BrdEditState *st)
             || st->view.sel_mode == BRD_SEL_BLOCK);
 }
 
+/* The new pane opens with the active view: wrap mode, display flags,
+ * caret, scroll and selection. The core restore places the caret and
+ * scroll; the selection corners are plain view fields. */
+static void pane_view_copy(BrdTtyApp *a, int from, int to)
+{
+    BrdEditState *src = &a->edit[from];
+    BrdEditState *dst = &a->edit[to];
+    brd_edit_set_wrap(dst, src->view.wrap, &a->vp[to]);
+    BrdViewPersist p;
+    if (brd_edit_capture_persist(src, NULL, &p))
+        brd_edit_restore_persist(dst, &p, &a->vp[to]);
+    dst->view.show_invisibles = src->view.show_invisibles;
+    dst->view.show_crosshair  = src->view.show_crosshair;
+    dst->view.overwrite       = src->view.overwrite;
+    dst->view.vspace          = src->view.vspace;
+    if (src->view.has_selection) {
+        dst->view.sel_mode      = src->view.sel_mode;
+        dst->view.has_selection = true;
+        dst->view.sel_row0 = src->view.sel_row0;
+        dst->view.sel_col0 = src->view.sel_col0;
+        dst->view.sel_row1 = src->view.sel_row1;
+        dst->view.sel_col1 = src->view.sel_col1;
+        dst->view.blk_r0 = src->view.blk_r0;
+        dst->view.blk_c0 = src->view.blk_c0;
+        dst->view.blk_r1 = src->view.blk_r1;
+        dst->view.blk_c1 = src->view.blk_c1;
+    } else {
+        brd_view_clear_selection(&dst->view);
+    }
+    dst->anchor_row   = src->anchor_row;
+    dst->anchor_col   = src->anchor_col;
+    dst->banchor_row  = src->banchor_row;
+    dst->banchor_cell = src->banchor_cell;
+}
+
+/* Split parity (docs/keys.md): enabling gives the new pane the active
+ * view and the focus; disabling hands the lower pane's view back to the
+ * remaining one. */
+static void split_toggle(BrdTtyApp *a)
+{
+    if (!a->split) {
+        int from = a->pane;
+        int to = from ^ 1;
+        brd_edit_set_wrap(&a->edit[to], a->edit[from].view.wrap, &a->vp[to]);
+        a->split = true;
+        a->pane = to;
+        tty_app_on_resize(a);
+        pane_view_copy(a, from, to);
+    } else if (a->pane == 1) {
+        brd_edit_set_wrap(&a->edit[0], a->edit[1].view.wrap, &a->vp[0]);
+        a->split = false;
+        a->pane = 0;
+        tty_app_on_resize(a);
+        pane_view_copy(a, 1, 0);
+    } else {
+        a->split = false;
+        a->pane = 0;
+        tty_app_on_resize(a);
+    }
+    a->needs_paint = true;
+}
+
 void tty_keys_exec_action(BrdTtyApp *a, TtyAction act, int arg, bool extend)
 {
     BrdEditState *st = &a->edit[a->pane];
@@ -254,28 +319,39 @@ void tty_keys_exec_action(BrdTtyApp *a, TtyAction act, int arg, bool extend)
         tty_minibuf_begin(a, TTY_MB_GOTO, "");
         return;
     case TTY_ACT_FIND:
-        tty_minibuf_begin(a, TTY_MB_FIND, "");
+        tty_minibuf_search_begin(a, TTY_MB_FIND);
         return;
     case TTY_ACT_FIND_NEXT:
+        if (!a->find_len) {
+            tty_minibuf_search_begin(a, TTY_MB_FIND);
+            return;
+        }
         tty_minibuf_find_again(a, false);
         return;
     case TTY_ACT_FIND_PREV:
+        if (!a->find_len) {
+            tty_minibuf_search_begin(a, TTY_MB_FIND);
+            return;
+        }
         tty_minibuf_find_again(a, true);
         return;
     case TTY_ACT_REPLACE:
-        tty_minibuf_begin(a, TTY_MB_REPLACE, "");
+        tty_minibuf_search_begin(a, TTY_MB_REPLACE);
         return;
     case TTY_ACT_GUTTER:
         a->gutter = !a->gutter;
         tty_app_on_resize(a);
         return;
     case TTY_ACT_SPLIT:
-        a->split = !a->split;
-        tty_app_on_resize(a);
+        split_toggle(a);
         return;
     case TTY_ACT_FOCUS:
-        if (a->split) a->pane ^= 1;
-        a->needs_paint = true;
+        if (!a->split) {
+            split_toggle(a);
+        } else {
+            a->pane ^= 1;
+            a->needs_paint = true;
+        }
         return;
     case TTY_ACT_NONE:
     default:

@@ -52,6 +52,8 @@ typedef struct BrdTtyApp {
     } pane_tag[2];
     bool       gutter;              /* line numbers (View menu) */
     bool       color256;            /* the settings/env color mode */
+    bool       settings_invis_set, settings_invis_on;
+    bool       settings_wrap_set, settings_wrap_on;
     bool       quit, needs_paint, alt_entered, bracketed, failed;
     TtyMode    mode;
     TtyMenuState menu;

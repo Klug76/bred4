@@ -23,7 +23,56 @@
 выигрыш. 5-6 — новые механизмы (динамические пункты, мода + writer).
 7 — перф-чувствительный, поэтому последним.
 
-## 1. Курсор в минибуфере (S)
+## Аудит плана (23.11, по коду)
+
+- **Новая находка: split-паритет.** `TTY_ACT_SPLIT` только флагует
+  `a->split` (`tty_keys.c:272-275`): при включении вторая панель не
+  получает вид активной и фокус (docs/keys.md:97 обещает обратное), при
+  выключении с активной панелью 1 `a->pane` остаётся 1 — каретка/ввод
+  уходят в невидимую панель (CUP под текстовой областью). Входит в
+  срез 2 (2b): общий split-action с копией вида и передачей фокуса.
+- **F3/Ctrl+F**: `TTY_ACT_FIND_NEXT` при пустом `find_len` печатает
+  «no search pattern» (`tty_prompt.c:343-346`); Ctrl+F открывает пустой
+  (`tty_keys.c:256-258`). Internal→external хелпера нет — префилл
+  выделением/словом только при `brd_sesc_audit().escapes == 0`, иначе
+  последний запрос.
+- **Shift+Del/Ctrl+Ins**: точная привязка сработает до shift-blind
+  (`bind_match` сначала точные mods, `tty_keys.c:496-501`); иначе
+  Shift+Del уходит в Delete-forward.
+- **F6**: `TTY_ACT_FOCUS` без сплита ничего не делает
+  (`tty_keys.c:276-279`) — включение через общий split-action.
+- **Debug-invisibles**: `WrapToggleAndInvisibles` (`test_tty_app.c:887`)
+  ожидает off по умолчанию; при включении debug-дефолта тест правится.
+  **Уточнение при реализации**: app-объекты тестов всегда компилируются
+  с `FLO_DEBUG_MODE=2`, поэтому дефолт в `tty_app_init` включил бы
+  невидимые во всех рендер-тестах; дефолт реализован в `tty_main.c`
+  (реальный exe, CMake-дефинишн на `bred4_tty`), settings.ini сильнее.
+- **Новая находка: настройки терялись при открытии файла.**
+  `tty_app_install` пересоздаёт оба `BrdEditState`, а loader
+  `settings.ini` применял wrap/invisibles одноразово к активной панели —
+  после Ctrl+O/argv настройки сбрасывались. Исправлено в срезе 2:
+  значения хранятся в `BrdTtyApp` (`settings_*`) и применяются в
+  `tty_app_install` через `tty_settings_apply`.
+- **Гуттер/double-click**: RELEASE декодируется, но приложение его
+  игнорирует (`tty_keys.c:392-439`) — понадобится обработка release для
+  drag-состояний; окно клика — `ops.now_us` (`f.now` в тестах).
+- **Win/mac гуттер-кликов не имеют** (только диагностика-hover) —
+  tty-лид подтверждён.
+- **Open Recent**: `k_file[]` и подменю статические (`sub_items`);
+  MRU-путь открывается существующим `tty_session_open_file` с restore
+  из `a->mru` (`tty_session.c:172-181`) — провайдер подменю реализуем;
+  состояние меню — `TtyMenuState`.
+- **Settings**: `settings.ini` общий с GUI (mac пишет `[settings]`);
+  writer — `brd_ini_w_*` (прецедент `win_prefs.c`), нужна замена только
+  блока `[tty]`; env `BR4_TTY_*` уже поверх.
+- **Live-find**: `BRD_FIND_PREF_LIVE` (bit 3) существует и включён по
+  умолчанию (`brd_find_prefs_init`); mac-образец —
+  `FindController.highlightCap = 20000` + `setFindHighlights`, win —
+  `win_edit_find_live`. Гейт подсветки — этот бит.
+- **Порядок**: без изменений; 2b (split) входит в срез 2, т.к. F6-
+  включение и так меняет split-action.
+
+## 1. Курсор в минибуфере (S) — **сделано 23.11**
 
 **Проблема.** `tty_minibuf_caret_col()` — мёртвая: в `TTY_MODE_PROMPT`
 кадр всё равно ставит CUP на каретку редактора, и терминальный курсор
@@ -33,7 +82,7 @@
 `a->mode == TTY_MODE_PROMPT` ставить `caret_row = rows - 1`,
 `caret_col = min(tty_minibuf_caret_col(a), cols - 1)`; иначе — прежний
 `caret_screen`. Фаза REPLACE (`rbuf`/`rcur`) уже учтена в функции.
-MENU/CONFIRM не трогать.
+Тест `MinibufferCursorFollowsInput`.
 
 **Файлы.** `tty_render.c` (paint, финальный CUP), `tty_prompt.c/h`.
 
@@ -45,9 +94,23 @@ MENU/CONFIRM не трогать.
 горизонтального скролла минибуфера нет (вне среза) — длинный ввод
 упирается в край.
 
-## 2. keys.md drift (S-M)
+## 2. keys.md drift + split-паритет (S-M) — **сделано 23.11**
 
-**Реализовать (паритет):**
+**Сделано:** Ctrl+Ins copy / Shift+Del cut (точные привязки до
+shift-blind), Ctrl+G goto, F3 без запроса открывает минибуфер,
+Ctrl+F/Ctrl+R — префилл (выделение → слово → последний запрос, только
+escape-free текст), Alt+O — wrap в find, Shift+Enter — предыдущее
+совпадение, F6 при выключенном сплите включает его, Debug-дефолт
+invisibles в `tty_main.c` (settings.ini сильнее). Split-паритет:
+`split_toggle` копирует вид активной панели (`pane_view_copy`:
+wrap/флаги/каретка/скролл/выделение) и передаёт фокус; при выключении
+вид нижней панели переходит в оставшуюся. Попутно исправлено:
+настройки wrap/invisibles больше не теряются при открытии файла
+(`settings_*` + `tty_settings_apply` в install). Тесты:
+`FindPrefillSelectionAndWord`, `FindShiftEnterPrevious`,
+`FindAltOTogglesWrap`, `ClipboardAliasesAndGoto`,
+`F6EnablesSplitAndFocuses`, `SettingsSurviveFileOpen`, обновлённый
+`SplitToggleFocusAndFanOut`.
 - Ctrl+Ins = copy, Shift+Del = cut — точные привязки ДО shift-blind
   прохода (иначе Shift+Del станет Delete-forward); если терминал не
   доставляет `CSI 3;2~`/`CSI 2;2~` — задокументировать ограничение.

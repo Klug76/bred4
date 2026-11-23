@@ -178,6 +178,7 @@ void tty_app_install(BrdTtyApp *a, BrdFile *file, BrdDoc *doc,
         brd_edit_state_init(&a->edit[i], doc, &env);
     }
     tty_app_on_resize(a);
+    tty_settings_apply(a);
 }
 
 /* ── screen ─────────────────────────────────────────────────────────── */

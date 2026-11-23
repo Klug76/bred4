@@ -199,6 +199,16 @@ static bool cell_flags(BrdTtyApp *a, int32_t row, int32_t col,
     return c && (c->flags & flags) == flags;
 }
 
+/* Ctrl+F/Ctrl+R prefill the selection, the word under the caret or the
+ * last query; tests that type a fresh query drop it first (the prompt
+ * has no select-all key). */
+static void mb_drop_prefill(BrdTtyApp *a)
+{
+    a->mb.len = 0;
+    a->mb.cur = 0;
+    a->mb.buf[0] = 0;
+}
+
 static bool out_has(const BrdTtyApp *a, const char *needle)
 {
     size_t n = strlen(needle);
@@ -1033,6 +1043,36 @@ UTEST(TtyApp, MinibufferRendersWideGlyph)
     tty_app_close(&a);
 }
 
+UTEST(TtyApp, MinibufferCursorFollowsInput)
+{
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+
+    app_feed(&a, "\x06");   /* Ctrl+F */
+    app_step(&a);
+    ASSERT_EQ(TTY_ROWS - 1, a.caret_row);
+    ASSERT_EQ(6, a.caret_col);                  /* "Find: " */
+
+    app_feed(&a, "\xd0\x9f\xd1\x80\xd0\xb8");  /* При */
+    app_step(&a);
+    ASSERT_EQ(TTY_ROWS - 1, a.caret_row);
+    ASSERT_EQ(9, a.caret_col);
+
+    app_feed(&a, "\xe4\xbd\xa0");              /* 你 → two cells */
+    app_step(&a);
+    ASSERT_EQ(11, a.caret_col);
+
+    app_feed(&a, "\x1b[H");                    /* Home */
+    app_step(&a);
+    ASSERT_EQ(6, a.caret_col);
+
+    tty_app_close(&a);
+}
+
 UTEST(TtyApp, ResizeViaWinchAndEscapeSequence)
 {
     FakeOps f;
@@ -1476,6 +1516,7 @@ UTEST(TtyApp, FindBasicAndF3)
     app_feed(&a, "\x06");       /* Ctrl+F */
     app_step(&a);
     ASSERT_EQ(TTY_MODE_PROMPT, a.mode);
+    mb_drop_prefill(&a);        /* the word under the caret is offered */
 
     app_feed(&a, "foo");
     app_feed(&a, "\r");
@@ -1520,7 +1561,10 @@ UTEST(TtyApp, FindWrapsBothWays)
                                          300)));
     app_step(&a);
 
-    app_feed(&a, "\x06" "foo\r");  /* Ctrl+F foo Enter → first match */
+    app_feed(&a, "\x06");       /* Ctrl+F */
+    app_step(&a);
+    mb_drop_prefill(&a);
+    app_feed(&a, "foo\r");      /* foo Enter → first match */
     app_step(&a);
     ASSERT_EQ(0, a.edit[0].view.sel_col0);
 
@@ -1550,11 +1594,15 @@ UTEST(TtyApp, FindHistoryAndFlags)
                                          300)));
     app_step(&a);
 
-    app_feed(&a, "\x06" "bar\r");   /* run one query to fill the history */
+    app_feed(&a, "\x06");        /* run one query to fill the history */
+    app_step(&a);
+    mb_drop_prefill(&a);
+    app_feed(&a, "bar\r");
     app_step(&a);
 
-    app_feed(&a, "\x06");        /* Ctrl+F: the prompt is empty again */
+    app_feed(&a, "\x06");        /* Ctrl+F */
     app_step(&a);
+    mb_drop_prefill(&a);
     ASSERT_EQ(0u, (size_t)a.mb.len);
 
     app_feed(&a, "\x1b[A");      /* Up: history → "bar" */
@@ -1586,12 +1634,216 @@ UTEST(TtyApp, FindNextWithoutPattern)
     ASSERT_TRUE(tty_app_init(&a, &ops));
     a.gutter = false;
 
-    app_feed(&a, "\x1b[13~");   /* F3 with no query yet */
+    app_feed(&a, "\x1b[13~");   /* F3 with no query yet: opens the prompt */
     app_step(&a);
-    ASSERT_EQ(TTY_MODE_NONE, a.mode);
-    ASSERT_TRUE(strstr(a.msg, "no search pattern") != NULL);
+    ASSERT_EQ(TTY_MODE_PROMPT, a.mode);
+    ASSERT_EQ(TTY_MB_FIND, a.mb.kind);
 
     tty_app_close(&a);
+}
+
+UTEST(TtyApp, FindPrefillSelectionAndWord)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    td_write(&td, "doc.txt", "alpha beta\n");
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "doc.txt", (char[300]){0},
+                                         300)));
+    app_step(&a);
+
+    app_feed(&a, "\x06");        /* Ctrl+F: the word under the caret */
+    app_step(&a);
+    ASSERT_EQ(5u, (size_t)a.mb.len);
+    ASSERT_TRUE(strcmp(a.mb.buf, "alpha") == 0);
+
+    app_feed(&a, "\x1b");        /* Esc */
+    app_step(&a);
+    app_feed(&a, "\x1b[H");      /* Home, six right to "beta" */
+    app_feed(&a, "\x1b[C\x1b[C\x1b[C\x1b[C\x1b[C\x1b[C");
+    app_step(&a);
+    app_feed(&a, "\x1b[1;2C\x1b[1;2C\x1b[1;2C\x1b[1;2C");  /* select beta */
+    app_step(&a);
+    ASSERT_TRUE(a.edit[0].view.has_selection);
+    ASSERT_EQ(6, a.edit[0].view.sel_col0);
+    ASSERT_EQ(10, a.edit[0].view.sel_col1);
+
+    app_feed(&a, "\x06");        /* the selection wins over the word */
+    app_step(&a);
+    ASSERT_EQ(4u, (size_t)a.mb.len);
+    ASSERT_TRUE(strcmp(a.mb.buf, "beta") == 0);
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, FindShiftEnterPrevious)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    td_write(&td, "doc.txt", "one two one\n");
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "doc.txt", (char[300]){0},
+                                         300)));
+    app_step(&a);
+
+    app_feed(&a, "\x06");
+    app_step(&a);
+    mb_drop_prefill(&a);
+    app_feed(&a, "one\r");
+    app_step(&a);
+    ASSERT_EQ(0, a.edit[0].view.sel_col0);
+
+    app_feed(&a, "\x1b[13~");    /* F3 → the second match */
+    app_step(&a);
+    ASSERT_EQ(8, a.edit[0].view.sel_col0);
+    ASSERT_EQ(11, a.edit[0].view.caret_col);
+
+    app_feed(&a, "\x06");        /* the selection prefills the field */
+    app_step(&a);
+    ASSERT_EQ(3u, (size_t)a.mb.len);
+    app_feed(&a, "\x1b[13;2u");  /* Shift+Enter → previous match */
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_NONE, a.mode);
+    ASSERT_EQ(0, a.edit[0].view.sel_col0);
+    ASSERT_EQ(3, a.edit[0].view.caret_col);
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, FindAltOTogglesWrap)
+{
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+
+    app_feed(&a, "\x06");
+    app_step(&a);
+    ASSERT_TRUE(a.prefs.flags & BRD_FIND_PREF_WRAP);   /* default on */
+    app_feed(&a, "\x1b" "o");
+    app_step(&a);
+    ASSERT_FALSE(a.prefs.flags & BRD_FIND_PREF_WRAP);
+    app_feed(&a, "\x1b" "o");
+    app_step(&a);
+    ASSERT_TRUE(a.prefs.flags & BRD_FIND_PREF_WRAP);
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, ClipboardAliasesAndGoto)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    td_write(&td, "doc.txt", "abc\n");
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "doc.txt", (char[300]){0},
+                                         300)));
+    app_step(&a);
+
+    app_feed(&a, "\x1b[H\x1b[1;2C\x1b[1;2C");   /* select "ab" */
+    app_step(&a);
+    ASSERT_EQ(2, a.edit[0].view.sel_col1);
+
+    app_feed(&a, "\x1b[2;5~");   /* Ctrl+Insert → copy */
+    app_step(&a);
+    ASSERT_TRUE(a.clip.has);
+    ASSERT_EQ(2u, a.clip.len);
+    ASSERT_TRUE(memcmp(a.clip.bytes, "ab", 2) == 0);
+
+    app_feed(&a, "\x1b[3;2~");   /* Shift+Delete → cut */
+    app_step(&a);
+    BrdLineBytes lb = brd_doc_line_bytes(a.sess.doc, 0);
+    ASSERT_EQ(1u, (size_t)lb.len);
+    ASSERT_TRUE(memcmp(lb.ptr, "c", 1) == 0);
+    ASSERT_TRUE(a.clip.has);
+    ASSERT_EQ(2u, a.clip.len);
+
+    app_feed(&a, "\x07");        /* Ctrl+G → Go to line */
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_PROMPT, a.mode);
+    ASSERT_EQ(TTY_MB_GOTO, a.mb.kind);
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, F6EnablesSplitAndFocuses)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    td_write(&td, "doc.txt", "abc\n");
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "doc.txt", (char[300]){0},
+                                         300)));
+    app_step(&a);
+
+    app_feed(&a, "\x1b[17~");    /* F6 with the split off enables it */
+    app_step(&a);
+    ASSERT_TRUE(a.split);
+    ASSERT_EQ(1, a.pane);
+
+    app_feed(&a, "\x1b[17~");    /* then it moves the focus */
+    app_step(&a);
+    ASSERT_EQ(0, a.pane);
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, SettingsSurviveFileOpen)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir cfg, td;
+    ASSERT_TRUE(td_make(&cfg));
+    ASSERT_TRUE(td_make(&td));
+    char sub[300];
+    td_path(&cfg, "bred4", sub, sizeof sub);
+    ASSERT_TRUE(tty_file_make_dir(sub));
+    td_write(&cfg, "bred4/settings.ini",
+             "version=1\n[tty]\ninvisibles=on\nwrap=on\n");
+    td_write(&td, "doc.txt", "abc\n");
+
+    const char *ox = getenv("XDG_CONFIG_HOME");
+    char keep[512] = { 0 };
+    if (ox) snprintf(keep, sizeof keep, "%s", ox);
+    setenv("XDG_CONFIG_HOME", cfg.dir, 1);
+
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "doc.txt", (char[300]){0},
+                                         300)));
+    app_step(&a);
+    ASSERT_TRUE(a.edit[0].view.show_invisibles);
+    ASSERT_TRUE(a.edit[1].view.show_invisibles);
+    ASSERT_TRUE(a.edit[0].view.wrap);
+    ASSERT_TRUE(a.edit[1].view.wrap);
+
+    tty_app_close(&a);
+    if (keep[0]) setenv("XDG_CONFIG_HOME", keep, 1);
+    else unsetenv("XDG_CONFIG_HOME");
 }
 
 UTEST(TtyApp, ReplaceOneByOne)
@@ -1613,6 +1865,7 @@ UTEST(TtyApp, ReplaceOneByOne)
     app_step(&a);
     ASSERT_EQ(TTY_MODE_PROMPT, a.mode);
     ASSERT_TRUE(cell_is(&a, TTY_ROWS - 1, 0, 'R'));   /* "Replace: " */
+    mb_drop_prefill(&a);
 
     app_feed(&a, "foo");
     app_feed(&a, "\r");          /* the first match selected, phase 2 */
@@ -1660,6 +1913,7 @@ UTEST(TtyApp, ReplaceAllAltA)
 
     app_feed(&a, "\x12");
     app_step(&a);
+    mb_drop_prefill(&a);
     app_feed(&a, "foo");
     app_feed(&a, "\r");
     app_step(&a);
@@ -2146,40 +2400,48 @@ UTEST(TtyApp, SplitToggleFocusAndFanOut)
                                          300)));
     app_step(&a);
 
-    app_feed(&a, "\x1f");        /* Ctrl+_ toggles the split */
+    app_feed(&a, "\x1b[C");      /* pane0 caret at col 1 */
+    app_step(&a);
+    ASSERT_EQ(1, a.edit[0].view.caret_col);
+
+    app_feed(&a, "\x1f");        /* Ctrl+_ enables and focuses pane1 */
     app_step(&a);
     ASSERT_TRUE(a.split);
+    ASSERT_EQ(1, a.pane);
+    ASSERT_EQ(1, a.edit[1].view.caret_col);  /* the active view is copied */
     ASSERT_EQ(10, a.vp[0].rows);
     ASSERT_EQ(10, a.vp[1].rows);             /* one row → the separator */
     ASSERT_TRUE(cell_flags(&a, 11, 0, BRD_TTY_CF_REVERSE));  /* separator */
-    ASSERT_TRUE(cell_flags(&a, 12, 0, BRD_TTY_CF_UNDERLINE));  /* pane1 */
-
-    app_feed(&a, "\x1b[C");      /* park pane0's caret off the corner */
-    app_step(&a);
-    app_feed(&a, "\x1b[17~");    /* F6 → pane 1 */
-    app_step(&a);
-    ASSERT_EQ(1, a.pane);
-    app_feed(&a, "X");
-    app_step(&a);
-    ASSERT_TRUE(cell_is(&a, 12, 0, 'X'));   /* pane1 shows the edit */
-    ASSERT_TRUE(cell_is(&a, 1, 0, 'X'));    /* pane0 mirrors the same doc */
-    ASSERT_EQ(2, a.edit[0].view.caret_col); /* remapped +1 by the insert */
-    ASSERT_TRUE(cell_is(&a, 1, 3, 'c'));
     /* pane0 is inactive: its caret is an underline, not a cursor cell */
-    ASSERT_TRUE(cell_is(&a, 1, 2, 'b'));
-    ASSERT_TRUE(cell_flags(&a, 1, 2, BRD_TTY_CF_UNDERLINE));
+    ASSERT_TRUE(cell_is(&a, 1, 1, 'b'));
+    ASSERT_TRUE(cell_flags(&a, 1, 1, BRD_TTY_CF_UNDERLINE));
 
-    app_feed(&a, "\x1b[<0;3;14M");  /* a click inside pane1 activates it */
+    app_feed(&a, "X");           /* typing in pane1 fans out */
     app_step(&a);
-    ASSERT_EQ(1, a.pane);
-    app_feed(&a, "\x1b[<0;3;3M");   /* a click in pane0 */
+    ASSERT_TRUE(cell_is(&a, 12, 1, 'X'));   /* pane1 shows the edit */
+    ASSERT_TRUE(cell_is(&a, 1, 1, 'X'));    /* pane0 mirrors the same doc */
+    ASSERT_EQ(1, a.edit[0].view.caret_col); /* the sibling keeps its spot */
+    ASSERT_EQ(2, a.edit[1].view.caret_col);
+    ASSERT_TRUE(cell_is(&a, 1, 3, 'c'));
+
+    app_feed(&a, "\x1b[17~");    /* F6 → pane 0 */
     app_step(&a);
     ASSERT_EQ(0, a.pane);
+    app_feed(&a, "\x1b[17~");    /* F6 → back to pane 1 */
+    app_step(&a);
+    ASSERT_EQ(1, a.pane);
 
-    app_feed(&a, "\x1f");
+    app_feed(&a, "\x1b[C\x1b[C"); /* pane1 caret to col 4 (EOL) */
+    app_step(&a);
+    ASSERT_EQ(4, a.edit[1].view.caret_col);
+
+    app_feed(&a, "\x1f");        /* disable: the lower view moves up */
     app_step(&a);
     ASSERT_FALSE(a.split);
+    ASSERT_EQ(0, a.pane);
     ASSERT_EQ(22, a.vp[0].rows);
+    ASSERT_EQ(4, a.edit[0].view.caret_col);
+    ASSERT_EQ(1, a.caret_row);   /* the cursor stays in the text area */
 
     tty_app_close(&a);
 }

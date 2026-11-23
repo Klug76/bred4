@@ -47,6 +47,9 @@ void tty_minibuf_begin(struct BrdTtyApp *a, TtyMinibufKind kind,
 void tty_minibuf_close(struct BrdTtyApp *a);
 /* Ctrl+O / menu Open: a dirty document confirms first. */
 void tty_minibuf_open_flow(struct BrdTtyApp *a);
+/* Ctrl+F / Ctrl+R / F3 without a query: the field starts with the
+ * single-line selection, the word under the caret or the last query. */
+void tty_minibuf_search_begin(struct BrdTtyApp *a, TtyMinibufKind kind);
 void tty_minibuf_key(struct BrdTtyApp *a, const BrdTtyEvent *ev);
 void tty_minibuf_paste(struct BrdTtyApp *a, const uint8_t *bytes,
                        uint32_t len);
