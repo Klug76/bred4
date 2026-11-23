@@ -84,36 +84,85 @@ bool tty_file_read_bytes(const char *path, uint8_t **out, size_t *out_len,
     return true;
 }
 
-bool tty_file_write_atomic(const char *path, const uint8_t *bytes,
-                           size_t len)
+static void fsync_parent_dir(const char *path)
 {
-    size_t plen = strlen(path);
-    char *tmp = (char *)malloc(plen + 16);
-    if (!tmp) return false;
-    snprintf(tmp, plen + 16, "%s.tmp.XXXXXX", path);
+    char *copy = strdup(path);
+    if (!copy) return;
+    char *slash = strrchr(copy, '/');
+    const char *dir = ".";
+    if (slash) {
+        if (slash == copy) slash[1] = 0;
+        else *slash = 0;
+        dir = copy;
+    }
+    int fd = open(dir, O_RDONLY | O_CLOEXEC);
+    if (fd >= 0) {
+        (void)fsync(fd);
+        close(fd);
+    }
+    free(copy);
+}
 
-    int fd = mkstemp(tmp);
-    if (fd < 0) {
-        free(tmp);
+bool tty_file_write_atomic(const char *path, const uint8_t *bytes,
+                           size_t len, uint32_t *out_errno)
+{
+    if (out_errno) *out_errno = 0;
+
+    struct stat st;
+    mode_t mode;
+    if (stat(path, &st) == 0) {
+        mode = st.st_mode & 0777;   /* no setuid/setgid on rewritten data */
+    } else if (errno != ENOENT) {
+        if (out_errno) *out_errno = (uint32_t)errno;
+        return false;
+    } else {
+        mode_t um = umask(0);
+        umask(um);
+        mode = 0666 & ~um;
+    }
+
+    /* a symlink keeps pointing at its target: write (and rename) there */
+    char *target = realpath(path, NULL);
+    if (!target) target = strdup(path);
+    if (!target) {
+        if (out_errno) *out_errno = (uint32_t)ENOMEM;
         return false;
     }
-    size_t put = 0;
-    bool ok = true;
-    while (ok && put < len) {
-        ssize_t n = write(fd, bytes + put, len - put);
-        if (n < 0) {
-            if (errno == EINTR) continue;
-            ok = false;
-            break;
-        }
-        put += (size_t)n;
+    size_t plen = strlen(target);
+    char *tmp = (char *)malloc(plen + 16);
+    if (!tmp) {
+        free(target);
+        if (out_errno) *out_errno = (uint32_t)ENOMEM;
+        return false;
     }
-    if (ok && fsync(fd) != 0) ok = false;
-    close(fd);
-    if (ok && rename(tmp, path) != 0) ok = false;
-    if (!ok) unlink(tmp);
+    snprintf(tmp, plen + 16, "%s.tmp.XXXXXX", target);
+
+    int err = 0;
+    int fd = mkstemp(tmp);
+    if (fd < 0) {
+        err = errno;
+    } else {
+        if (fchmod(fd, mode) != 0) err = errno;
+        size_t put = 0;
+        while (!err && put < len) {
+            ssize_t n = write(fd, bytes + put, len - put);
+            if (n < 0) {
+                if (errno == EINTR) continue;
+                err = errno;
+                break;
+            }
+            put += (size_t)n;
+        }
+        if (!err && fsync(fd) != 0) err = errno;
+        if (close(fd) != 0 && !err) err = errno;
+        if (!err && rename(tmp, target) != 0) err = errno;
+    }
+    if (err) unlink(tmp);
+    else fsync_parent_dir(target);
     free(tmp);
-    return ok;
+    free(target);
+    if (out_errno) *out_errno = (uint32_t)err;
+    return err == 0;
 }
 
 bool tty_file_write_direct(const char *path, const uint8_t *bytes,

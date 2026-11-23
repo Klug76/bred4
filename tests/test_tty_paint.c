@@ -175,6 +175,37 @@ UTEST(TtyPaint, EraseTailResetsColoredBg)
     tty_screen_close(&prev);
 }
 
+UTEST(TtyPaint, EraseTailResetsReverse)
+{
+    BrdTtyScreen cur, prev;
+    tty_screen_init(&cur);
+    tty_screen_init(&prev);
+    tty_screen_resize(&cur, 1, 4);
+    tty_screen_resize(&prev, 1, 4);
+
+    BrdTtyPaintState st;
+    tty_paint_state_init(&st);
+    BrdTtyOut out;
+    tty_out_init(&out);
+    /* a REVERSE cell with the default bg: the terminal SGR state is 7 */
+    put(&cur, 0, 0, 'x', 1, BRD_TTY_COLOR_DEFAULT, BRD_TTY_COLOR_DEFAULT,
+        BRD_TTY_CF_REVERSE);
+    tty_paint_diff(&cur, &prev, &st, &out);
+    tty_out_close(&out);
+
+    /* clearing it must reset SGR before EL, or the erase paints reverse */
+    put(&cur, 0, 0, 0, 1, BRD_TTY_COLOR_DEFAULT, BRD_TTY_COLOR_DEFAULT, 0);
+    tty_out_init(&out);
+    tty_paint_diff(&cur, &prev, &st, &out);
+    const char *want = "\x1b[1;1H\x1b[0m\x1b[K";
+    ASSERT_EQ((size_t)strlen(want), out.len);
+    ASSERT_EQ(0, memcmp(out.p, want, out.len));
+    tty_out_close(&out);
+
+    tty_screen_close(&cur);
+    tty_screen_close(&prev);
+}
+
 UTEST(TtyPaint, WideGlyphPairStaysTogether)
 {
     BrdTtyScreen cur, prev;

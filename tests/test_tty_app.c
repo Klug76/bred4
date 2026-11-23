@@ -2,6 +2,7 @@
 #include <fcntl.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include "core/brd_doc.h"
@@ -2586,6 +2587,47 @@ UTEST(TtyApp, SettingsMenuEntry)
     ASSERT_EQ(TTY_MODE_SETTINGS, a.mode);
 
     tty_app_close(&a);   /* no Esc: the commit is not exercised here */
+}
+
+UTEST(TtyApp, SettingsCommitKeepsUnreadableFile)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir cfg;
+    ASSERT_TRUE(td_make(&cfg));
+    char sub[300];
+    td_path(&cfg, "bred4", sub, sizeof sub);
+    ASSERT_TRUE(tty_file_make_dir(sub));
+    td_write(&cfg, "bred4/settings.ini", "version=1\n[keep]\nx=1\n");
+    char path[320];
+    td_path(&cfg, "bred4/settings.ini", path, sizeof path);
+    ASSERT_EQ(0, chmod(path, 0000));   /* readable name, unreadable bytes */
+
+    const char *ox = getenv("XDG_CONFIG_HOME");
+    char keep[512] = { 0 };
+    if (ox) snprintf(keep, sizeof keep, "%s", ox);
+    setenv("XDG_CONFIG_HOME", cfg.dir, 1);
+
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    app_feed(&a, "\x1b\r");     /* Settings */
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_SETTINGS, a.mode);
+    app_feed(&a, "\x1b");       /* close → commit */
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_NONE, a.mode);
+    ASSERT_TRUE(strstr(a.msg, "settings:") != NULL);
+    tty_app_close(&a);
+
+    /* the unreadable file was not overwritten with an empty [tty] block */
+    ASSERT_EQ(0, chmod(path, 0600));
+    char buf[128];
+    ASSERT_TRUE(td_read(&cfg, "bred4/settings.ini", buf, sizeof buf));
+    ASSERT_TRUE(strstr(buf, "[keep]") != NULL);
+
+    if (keep[0]) setenv("XDG_CONFIG_HOME", keep, 1);
+    else unsetenv("XDG_CONFIG_HOME");
 }
 
 UTEST(TtyApp, ReplaceOneByOne)

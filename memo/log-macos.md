@@ -27,3 +27,14 @@
 **A5.** В core добавлен `brd_edit_goto_line(st, line, now_us, vp)` — зеркало `win_edit_goto_line`: caret в начало строки (1-based, клампится), снимаются stream/BLOCK-выделение, оба anchor'а (`anchor_*`, `banchor_*`) и sticky goal (`set_caret(..., update_goal=true)`), затем `finish_caret` (clamp+reveal+seal). tty-обработчик Go to Line переведён на неё вместо `set_caret(false)` + `finish_caret`.
 
 **Тест.** `GotoDropsSelectionAndGoal`: после Ctrl+A и колонки 2 goto на строку 2 даёт caret (1,0), `has_selection=false`, `sel_mode=NONE`, anchor=(1,0); следующий Down остаётся в колонке 0 (старый goal не тянет). `test_tty_app` 94/94. Остальные пункты T5.2a (A19 wrap-persist, A13 stale/reload) не входили.
+## 2026-11-23 — TTY-аудит: хранилище и пейнтер (A9, A14, A26, A27)
+
+**Atomic save (A14).** `tty_file_write_atomic` переписан: mode существующей цели читается `stat`'ом и ставится `fchmod` на tmp (маска 0777 — setuid/setgid на перезаписанные данные не возвращаются), симлинк остаётся симлинком (`realpath` → temp и rename в target), каталог после rename fsync'ается, новый файл получает `0666 & ~umask` вместо 0600. Ошибки не теряются: сигнатура `tty_file_write_atomic(..., uint32_t *out_errno)`.
+
+**errno save (A27).** `tty_session_save` берёт errno из writer'а, а не глобальный после close/unlink: сообщение всегда про настоящую причину. Тесты `WriteAtomicKeepsMode` (0640), `WriteAtomicKeepsSymlink` (lstat — всё ещё link, target обновлён), `WriteAtomicFailureKeepsOriginal` (ENOENT в out_errno).
+
+**settings-коммит (A26).** `buf_add` возвращает bool, сборка проверяется; `tty_session_commit_settings` при ошибке чтения кроме ENOENT файл не пишет (иначе стирал чужие секции) и показывает `settings: ...` в статусе. Тест `SettingsCommitKeepsUnreadableFile`: chmod 000 → Esc из Settings → msg, `[keep]` на месте.
+
+**EL под REVERSE (A9).** В blank-to-EOL пути SGR сбрасывается и при `flags != 0`: EL красит эффективным фоном, а под SGR 7 это fg. Тест `EraseTailResetsReverse`.
+
+**Прогоны.** `test_tty_file_io` 13/13, `test_tty_paint` 15/15, `test_tty_app` 95/95, `ctest -LE perf` 55/55; ASan-сборка (tty_app + file_io) без ошибок и утечек.

@@ -353,7 +353,10 @@ void tty_paint_diff(const BrdTtyScreen *cur, BrdTtyScreen *prev,
             }
             if (blank_to_eol) {
                 paint_goto(ps, r, c0);
-                if (ps->st->bg != BRD_TTY_COLOR_DEFAULT) {
+                /* EL paints with the effective background, which under
+                 * REVERSE is the foreground: reset the whole SGR state */
+                if (ps->st->bg != BRD_TTY_COLOR_DEFAULT
+                    || ps->st->flags != 0) {
                     out_str(out, "\x1b[0m");
                     ps->st->fg = BRD_TTY_COLOR_DEFAULT;
                     ps->st->bg = BRD_TTY_COLOR_DEFAULT;

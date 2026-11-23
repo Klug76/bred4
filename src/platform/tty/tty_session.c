@@ -220,10 +220,11 @@ bool tty_session_save(BrdTtyApp *a)
         snprintf(a->msg, sizeof a->msg, "save: serialize failed");
         return false;
     }
-    bool ok = tty_file_write_atomic(s->path, bytes, len);
+    uint32_t werr = 0;
+    bool ok = tty_file_write_atomic(s->path, bytes, len, &werr);
     free(bytes);
     if (!ok) {
-        session_set_error(a, "save", errno);
+        session_set_error(a, "save", werr);
         return false;
     }
     tty_file_stat_ex(s->path, &s->disk);
@@ -266,7 +267,7 @@ void tty_session_commit_mru(BrdTtyApp *a)
     char *text = brd_mru_serialize(&a->mru, &out_len);
     if (!text) return;
     tty_file_make_dir(dir);
-    tty_file_write_atomic(path, (const uint8_t *)text, out_len);
+    tty_file_write_atomic(path, (const uint8_t *)text, out_len, NULL);
     free(text);
 }
 
@@ -358,24 +359,27 @@ void tty_session_load_settings(BrdTtyApp *a)
     tty_settings_apply(a);
 }
 
-static void buf_add(char **out, size_t *n, size_t *cap, const char *s,
+static bool buf_add(char **out, size_t *n, size_t *cap, const char *s,
                     size_t len)
 {
     if (*n + len + 1 > *cap) {
         size_t nc = *cap ? *cap * 2 : 256;
         while (nc < *n + len + 1) nc *= 2;
         char *p = (char *)realloc(*out, nc);
-        if (!p) return;
+        if (!p) return false;
         *out = p;
         *cap = nc;
     }
     memcpy(*out + *n, s, len);
     *n += len;
     (*out)[*n] = 0;
+    return true;
 }
 
 /* settings.ini is shared with the GUI: keep every section except [tty]
- * and append the current tty block. */
+ * and append the current tty block. A read that fails for anything but
+ * "missing" leaves the file alone: rewriting it would drop the other
+ * sections. */
 void tty_session_commit_settings(BrdTtyApp *a)
 {
     char dir[1024], path[1200];
@@ -383,10 +387,17 @@ void tty_session_commit_settings(BrdTtyApp *a)
     snprintf(path, sizeof path, "%s/settings.ini", dir);
     uint8_t *bytes = NULL;
     size_t len = 0;
-    tty_file_read_bytes(path, &bytes, &len, NULL, NULL);
+    uint32_t rerr = 0;
+    if (!tty_file_read_bytes(path, &bytes, &len, NULL, &rerr)
+        && rerr != ENOENT) {
+        snprintf(a->msg, sizeof a->msg, "settings: %s (%u)",
+                 strerror((int)rerr), (unsigned)rerr);
+        return;
+    }
 
     char *out = NULL;
     size_t n = 0, cap = 0;
+    bool build_ok = true;
     bool have_header = false;
     bool in_tty = false;
     size_t i = 0;
@@ -407,13 +418,16 @@ void tty_session_commit_settings(BrdTtyApp *a)
             if (in_tty && t != j) in_tty = false;   /* [tty-extra] */
         }
         if (!in_tty)
-            buf_add(&out, &n, &cap, (const char *)bytes + i, next - i);
+            build_ok = buf_add(&out, &n, &cap, (const char *)bytes + i,
+                               next - i) && build_ok;
         i = next;
     }
     free(bytes);
 
-    if (!have_header) buf_add(&out, &n, &cap, "version=1\n", 10);
-    if (n > 0 && out[n - 1] != '\n') buf_add(&out, &n, &cap, "\n", 1);
+    if (!have_header)
+        build_ok = buf_add(&out, &n, &cap, "version=1\n", 10) && build_ok;
+    if (n > 0 && out[n - 1] != '\n')
+        build_ok = buf_add(&out, &n, &cap, "\n", 1) && build_ok;
     char sect[160];
     int sn = snprintf(sect, sizeof sect,
                       "[tty]\ncolor=%s\ninvisibles=%s\nwrap=%s\n"
@@ -423,10 +437,18 @@ void tty_session_commit_settings(BrdTtyApp *a)
                       a->edit[a->pane].view.wrap ? "on" : "off",
                       a->gutter ? "on" : "off",
                       a->settings_ambi_narrow ? "narrow" : "default");
-    if (sn > 0) buf_add(&out, &n, &cap, sect, (size_t)sn);
-    if (!out) return;
+    if (sn > 0)
+        build_ok = buf_add(&out, &n, &cap, sect, (size_t)sn) && build_ok;
+    if (!build_ok || !out) {
+        free(out);
+        snprintf(a->msg, sizeof a->msg, "settings: out of memory");
+        return;
+    }
     tty_file_make_dir(dir);
-    tty_file_write_atomic(path, (const uint8_t *)out, n);
+    uint32_t werr = 0;
+    if (!tty_file_write_atomic(path, (const uint8_t *)out, n, &werr))
+        snprintf(a->msg, sizeof a->msg, "settings: %s (%u)",
+                 strerror((int)werr), (unsigned)werr);
     free(out);
 }
 
@@ -447,6 +469,6 @@ void tty_session_commit_prefs(BrdTtyApp *a)
     char *text = brd_find_prefs_serialize(&a->prefs, &out_len);
     if (!text) return;
     tty_file_make_dir(dir);
-    tty_file_write_atomic(path, (const uint8_t *)text, out_len);
+    tty_file_write_atomic(path, (const uint8_t *)text, out_len, NULL);
     free(text);
 }

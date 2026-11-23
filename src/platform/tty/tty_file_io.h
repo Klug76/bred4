@@ -25,10 +25,13 @@ bool tty_file_read_bytes(const char *path, uint8_t **out, size_t *out_len,
                          TtyFileStat *out_stat, uint32_t *out_errno);
 
 /* Atomic replace of `path`: the bytes land in a temp file beside the
- * target (mkstemp), are fsynced, and rename(2) swaps the name in. On any
- * failure the original file is untouched and the temp file removed. */
+ * target (mkstemp), are fsynced, and rename(2) swaps the name in. An
+ * existing file keeps its mode; a symlink stays a symlink (the write
+ * goes to its target); the directory is fsynced. On any failure the
+ * original file is untouched, the temp file removed, and *out_errno
+ * (may be NULL) receives the OS error. */
 bool tty_file_write_atomic(const char *path, const uint8_t *bytes,
-                           size_t len);
+                           size_t len, uint32_t *out_errno);
 
 /* Direct single-buffer truncate-and-write into the path's own file
  * object. NOT atomic: for callers that write their own temp file and
