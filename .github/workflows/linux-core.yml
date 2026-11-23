@@ -39,5 +39,12 @@ jobs:
       - name: Build
         run: cmake --build build --parallel
 
+      - name: Upload br4
+        uses: actions/upload-artifact@v4
+        with:
+          name: br4-linux-x64
+          path: build/br4
+          if-no-files-found: error
+
       - name: Test (core, policy, tty; perf excluded)
         run: ctest --test-dir build -LE perf --output-on-failure --no-tests=error
