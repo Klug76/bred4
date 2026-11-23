@@ -100,6 +100,46 @@ def auto_arrays(name, pairs):
             sym, len(pairs))
 
 
+def group_blocks():
+    """Validate GROUPS and return (array code, table entry code)."""
+    known = {lang["id"] for lang in d.LANGS}
+    seen = set()
+    group_ids = set()
+    arrays = []
+    entries = []
+    for gid, label, members in d.GROUPS:
+        if not re.fullmatch(r"[a-z0-9_]+", gid):
+            raise SystemExit(f"langdefs.GROUPS: bad group id {gid!r}")
+        if gid in group_ids:
+            raise SystemExit(f"langdefs.GROUPS: duplicate group {gid!r}")
+        group_ids.add(gid)
+        if not label:
+            raise SystemExit(f"langdefs.GROUPS: empty label for {gid!r}")
+        if not members:
+            raise SystemExit(f"langdefs.GROUPS: empty group {gid!r}")
+        items = []
+        for name in members:
+            if name not in known:
+                raise SystemExit(
+                    f"langdefs.GROUPS: unknown language {name!r} in {gid!r}")
+            if name in seen:
+                raise SystemExit(
+                    f"langdefs.GROUPS: {name!r} is in more than one group")
+            seen.add(name)
+            enum_name = re.sub(r"\W", "_", name).upper()
+            items.append(f"BRD_LANG_{enum_name}")
+        sym = "s_group_" + gid
+        arrays.append(
+            f"static const uint8_t {sym}[] = {{ {', '.join(items)} }};")
+        entries.append(
+            f"    {{ {cstr(gid)}, {cstr(label)}, {sym}, {len(items)} }},")
+    missing = sorted(known - seen)
+    if missing:
+        raise SystemExit(
+            "langdefs.GROUPS: not in any group: " + ", ".join(missing))
+    return arrays, entries
+
+
 def render():
     header = [
         BANNER,
@@ -125,7 +165,11 @@ def render():
         "extern const BrdLangEntry brd_lang_entries[];",
         "extern const size_t brd_lang_entry_count;",
         "",
+        "extern const BrdLangGroupEntry brd_lang_groups[];",
+        "extern const size_t brd_lang_groups_count;",
+        "",
     ]
+    group_arrays, group_entries = group_blocks()
     lines = [BANNER, '#include "brd_lang.h"', '#include "brd_lang_table.h"', ""]
     entries = []
     for lang in d.LANGS:
@@ -156,6 +200,15 @@ def render():
     lines.append("")
     lines.append("const size_t brd_lang_entry_count =")
     lines.append("    sizeof(brd_lang_entries) / sizeof(brd_lang_entries[0]);")
+    lines.append("")
+    lines.extend(group_arrays)
+    lines.append("")
+    lines.append("const BrdLangGroupEntry brd_lang_groups[] = {")
+    lines.extend(group_entries)
+    lines.append("};")
+    lines.append("")
+    lines.append("const size_t brd_lang_groups_count =")
+    lines.append("    sizeof(brd_lang_groups) / sizeof(brd_lang_groups[0]);")
     lines.append("")
     return "\n".join(header), "\n".join(lines)
 

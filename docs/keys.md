@@ -119,7 +119,7 @@
 To Tabs, Trim Trailing Whitespace), Search (Find/Replace, Find Next/Previous,
 Go to Line..., Next/Previous Undecodable Byte, Next/Previous Error), View
 (Word Wrap, Show
-Invisibles, Show Line Numbers, Split View), Tools (Settings — модальный диалог),
+Invisibles, Show Line Numbers, Syntax → Auto/Off + группы Programming / Scripting / Web & Markup / Data & Config / Build & Ops / Shaders / Diffs & VCS, Split View), Tools (Settings — модальный диалог),
 Help (About).
 
 `Search → Go to Line...` (`Ctrl+G`) — модальный диалог с номером строки

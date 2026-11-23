@@ -20,3 +20,6 @@ typedef struct {
 
 extern const BrdLangEntry brd_lang_entries[];
 extern const size_t brd_lang_entry_count;
+
+extern const BrdLangGroupEntry brd_lang_groups[];
+extern const size_t brd_lang_groups_count;

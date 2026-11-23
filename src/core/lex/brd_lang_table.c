@@ -183,3 +183,24 @@ const BrdLangEntry brd_lang_entries[] = {
 
 const size_t brd_lang_entry_count =
     sizeof(brd_lang_entries) / sizeof(brd_lang_entries[0]);
+
+static const uint8_t s_group_programming[] = { BRD_LANG_CPP, BRD_LANG_CS, BRD_LANG_JS, BRD_LANG_TS, BRD_LANG_SWIFT, BRD_LANG_HAXE, BRD_LANG_AS3 };
+static const uint8_t s_group_scripting[] = { BRD_LANG_PYTHON, BRD_LANG_PHP, BRD_LANG_PS, BRD_LANG_SH, BRD_LANG_BAT };
+static const uint8_t s_group_web[] = { BRD_LANG_HTML, BRD_LANG_XML, BRD_LANG_CSS, BRD_LANG_MD };
+static const uint8_t s_group_data[] = { BRD_LANG_JSON, BRD_LANG_YAML, BRD_LANG_INI, BRD_LANG_CSV, BRD_LANG_SCSV, BRD_LANG_TSV, BRD_LANG_REG };
+static const uint8_t s_group_build[] = { BRD_LANG_CMAKE, BRD_LANG_MAKE, BRD_LANG_DOCKER, BRD_LANG_WINSCP };
+static const uint8_t s_group_shaders[] = { BRD_LANG_HLSL, BRD_LANG_SHADERLAB };
+static const uint8_t s_group_vcs[] = { BRD_LANG_DIFF, BRD_LANG_GIT_COMMIT, BRD_LANG_GIT_REBASE };
+
+const BrdLangGroupEntry brd_lang_groups[] = {
+    { "programming", "Programming", s_group_programming, 7 },
+    { "scripting", "Scripting", s_group_scripting, 5 },
+    { "web", "Web & Markup", s_group_web, 4 },
+    { "data", "Data & Config", s_group_data, 7 },
+    { "build", "Build & Ops", s_group_build, 4 },
+    { "shaders", "Shaders", s_group_shaders, 2 },
+    { "vcs", "Diffs & VCS", s_group_vcs, 3 },
+};
+
+const size_t brd_lang_groups_count =
+    sizeof(brd_lang_groups) / sizeof(brd_lang_groups[0]);

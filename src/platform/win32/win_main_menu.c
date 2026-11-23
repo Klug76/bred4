@@ -16,33 +16,67 @@ static int syntax_current_id(void)
     return IDM_VIEW_SYNTAX_FIRST + (int)id - 1;
 }
 
+/* Menu strings treat '&' as a mnemonic marker; double it to show the
+ * character literally (group labels such as "Web & Markup"). */
+static bool menu_label_utf8(const char *utf8, WCHAR *out, int cap)
+{
+    WCHAR tmp[64];
+    if (!MultiByteToWideChar(CP_UTF8, 0, utf8, -1, tmp,
+                             (int)(sizeof tmp / sizeof tmp[0])))
+        return false;
+    int o = 0;
+    for (int i = 0; tmp[i] && o + 2 < cap; i++) {
+        if (tmp[i] == L'&') out[o++] = L'&';
+        out[o++] = tmp[i];
+    }
+    out[o] = 0;
+    return true;
+}
+
 static void syntax_menu_fill(HMENU menu)
 {
     AppendMenuW(menu, MF_STRING, IDM_VIEW_SYNTAX_AUTO, L"&Auto");
     AppendMenuW(menu, MF_STRING, IDM_VIEW_SYNTAX_OFF, L"&Off");
     AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
-    for (int lang = 1; lang < BRD_LANG_COUNT; lang++) {
-        const char *name = brd_lang_display_name((BrdLang)lang);
-        WCHAR label[64];
-        if (!MultiByteToWideChar(CP_UTF8, 0, name, -1, label,
+    for (size_t g = 0; g < brd_lang_group_count(); g++) {
+        const BrdLangGroupEntry *grp = brd_lang_group_at(g);
+        if (!grp || grp->count == 0) continue;
+        HMENU sub = CreatePopupMenu();
+        if (!sub) continue;
+        for (int i = 0; i < grp->count; i++) {
+            int lang = (int)grp->langs[i];
+            const char *name = brd_lang_display_name((BrdLang)lang);
+            WCHAR label[64];
+            if (!menu_label_utf8(name, label,
                                  (int)(sizeof label / sizeof label[0])))
-            continue;
-        AppendMenuW(menu, MF_STRING, IDM_VIEW_SYNTAX_FIRST + lang - 1,
-                    label);
+                continue;
+            AppendMenuW(sub, MF_STRING, IDM_VIEW_SYNTAX_FIRST + lang - 1,
+                        label);
+        }
+        WCHAR label[64];
+        if (!menu_label_utf8(grp->display, label,
+                             (int)(sizeof label / sizeof label[0]))
+            || !AppendMenuW(menu, MF_POPUP, (UINT_PTR)sub, label))
+            DestroyMenu(sub);
     }
 }
 
 static void syntax_menu_checks(HMENU menu)
 {
     int cur = syntax_current_id();
-    CheckMenuItem(menu, IDM_VIEW_SYNTAX_AUTO, MF_BYCOMMAND
-                  | (cur == IDM_VIEW_SYNTAX_AUTO ? MF_CHECKED : MF_UNCHECKED));
-    CheckMenuItem(menu, IDM_VIEW_SYNTAX_OFF, MF_BYCOMMAND
-                  | (cur == IDM_VIEW_SYNTAX_OFF ? MF_CHECKED : MF_UNCHECKED));
-    for (int lang = 1; lang < BRD_LANG_COUNT; lang++) {
-        int id = IDM_VIEW_SYNTAX_FIRST + lang - 1;
-        CheckMenuItem(menu, id, MF_BYCOMMAND
-                      | (cur == id ? MF_CHECKED : MF_UNCHECKED));
+    int count = GetMenuItemCount(menu);
+    for (int i = 0; i < count; i++) {
+        HMENU sub = GetSubMenu(menu, i);
+        if (sub) {
+            syntax_menu_checks(sub);
+            continue;
+        }
+        UINT id = GetMenuItemID(menu, i);
+        if (id == (UINT)-1) continue;   /* separator */
+        if (id == IDM_VIEW_SYNTAX_AUTO || id == IDM_VIEW_SYNTAX_OFF
+            || (id >= IDM_VIEW_SYNTAX_FIRST && id <= IDM_VIEW_SYNTAX_LAST))
+            CheckMenuItem(menu, id, MF_BYCOMMAND
+                          | (cur == (int)id ? MF_CHECKED : MF_UNCHECKED));
     }
 }
 
