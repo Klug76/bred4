@@ -161,8 +161,8 @@ static RowSel row_sel(const BrdEditState *st, BrdDoc *doc, int line)
     rs.active = true;
     rs.byte0  = line == v->sel_row0 ? v->sel_col0 : 0;
     rs.byte1  = line == v->sel_row1
-                    ? v->sel_col1
-                    : (uint32_t)brd_doc_line_len(doc, line);
+                    ? (uint32_t)v->sel_col1
+                    : brd_doc_line_len(doc, line);
     return rs;
 }
 
