@@ -1,0 +1,43 @@
+name: Linux core
+
+# Linux has no developer machine of its own: core, policy and the TTY
+# layer run here on demand. Trigger policy mirrors macos-core — push/PR
+# is off until run count and minutes are known; uncomment to restore.
+
+on:
+  workflow_dispatch:
+#  push:
+#    branches: [ main ]
+#    paths:
+#      - 'src/core/**'
+#      - 'src/platform/tty/**'
+#      - 'tests/**'
+#      - 'CMakeLists.txt'
+#      - '.github/workflows/linux-core.yml'
+#  pull_request:
+#    paths:
+#      - 'src/core/**'
+#      - 'src/platform/tty/**'
+#      - 'tests/**'
+#      - 'CMakeLists.txt'
+#      - '.github/workflows/linux-core.yml'
+
+jobs:
+  core:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Host
+        run: uname -m; getconf PAGESIZE; cc --version | head -1
+
+      - name: Configure
+        run: cmake -G Ninja -S . -B build -DCMAKE_BUILD_TYPE=Debug
+
+      - name: Build
+        run: cmake --build build --parallel
+
+      - name: Test (core, policy, tty; perf excluded)
+        run: ctest --test-dir build -LE perf --output-on-failure --no-tests=error

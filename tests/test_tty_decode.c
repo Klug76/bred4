@@ -184,6 +184,20 @@ UTEST(TtyDecode, FunctionKeys)
     rec_expect_key(&s, 11, BRD_TTY_KEY_F12, 0);
 }
 
+UTEST(TtyDecode, LinuxConsoleFunctionKeys)
+{
+    RecStream s;
+    rec_run(&s, ESC "[[A" ESC "[[B" ESC "[[C" ESC "[[D" ESC "[[E",
+            false, false);
+    ASSERT_EQ(0, s.fail);
+    ASSERT_EQ(5, s.n);
+    rec_expect_key(&s, 0, BRD_TTY_KEY_F1, 0);
+    rec_expect_key(&s, 1, BRD_TTY_KEY_F2, 0);
+    rec_expect_key(&s, 2, BRD_TTY_KEY_F3, 0);
+    rec_expect_key(&s, 3, BRD_TTY_KEY_F4, 0);
+    rec_expect_key(&s, 4, BRD_TTY_KEY_F5, 0);
+}
+
 UTEST(TtyDecode, EnterTabBackspace)
 {
     RecStream s;
