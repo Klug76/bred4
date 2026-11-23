@@ -54,6 +54,8 @@ void tty_session_commit_prefs(struct BrdTtyApp *a);
 /* ${config}/bred4/settings.ini [tty] applied to the fresh app; the
  * BR4_TTY_COLOR env wins over the file. */
 void tty_session_load_settings(struct BrdTtyApp *a);
+/* Rewrite the [tty] block; other sections stay (shared settings.ini). */
+void tty_session_commit_settings(struct BrdTtyApp *a);
 /* The persisted view settings onto a fresh pair of edit states (a
  * document install recreates them). */
 void tty_settings_apply(struct BrdTtyApp *a);

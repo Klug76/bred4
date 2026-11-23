@@ -332,11 +332,15 @@ void tty_session_load_settings(BrdTtyApp *a)
                 } else if (l.key_len == 9
                            && strncmp(l.key, "ambiwidth", 9) == 0) {
                     if (l.value_len == 6
-                        && strncmp(l.value, "narrow", 6) == 0)
+                        && strncmp(l.value, "narrow", 6) == 0) {
                         brd_width_set_ambiwidth(1);
+                        a->settings_ambi_narrow = true;
+                    }
                     if (l.value_len == 7
-                        && strncmp(l.value, "default", 7) == 0)
+                        && strncmp(l.value, "default", 7) == 0) {
                         brd_width_set_ambiwidth(0);
+                        a->settings_ambi_narrow = false;
+                    }
                 }
             }
         }
@@ -346,14 +350,88 @@ void tty_session_load_settings(BrdTtyApp *a)
     if (env && env[0]) a->color256 = strncmp(env, "256", 3) == 0;
     tty_paint_set_color256(&a->paint, a->color256);
     const char *amb = getenv("BR4_TTY_AMBIWIDTH");
-    if (amb && amb[0])
-        brd_width_set_ambiwidth(strncmp(amb, "narrow", 6) == 0);
+    if (amb && amb[0]) {
+        bool narrow = strncmp(amb, "narrow", 6) == 0;
+        brd_width_set_ambiwidth(narrow);
+        a->settings_ambi_narrow = narrow;
+    }
     tty_settings_apply(a);
 }
 
-void tty_session_commit_prefs(BrdTtyApp *a)
+static void buf_add(char **out, size_t *n, size_t *cap, const char *s,
+                    size_t len)
+{
+    if (*n + len + 1 > *cap) {
+        size_t nc = *cap ? *cap * 2 : 256;
+        while (nc < *n + len + 1) nc *= 2;
+        char *p = (char *)realloc(*out, nc);
+        if (!p) return;
+        *out = p;
+        *cap = nc;
+    }
+    memcpy(*out + *n, s, len);
+    *n += len;
+    (*out)[*n] = 0;
+}
+
+/* settings.ini is shared with the GUI: keep every section except [tty]
+ * and append the current tty block. */
+void tty_session_commit_settings(BrdTtyApp *a)
 {
     char dir[1024], path[1200];
+    if (!tty_file_config_dir(dir, sizeof dir)) return;
+    snprintf(path, sizeof path, "%s/settings.ini", dir);
+    uint8_t *bytes = NULL;
+    size_t len = 0;
+    tty_file_read_bytes(path, &bytes, &len, NULL, NULL);
+
+    char *out = NULL;
+    size_t n = 0, cap = 0;
+    bool have_header = false;
+    bool in_tty = false;
+    size_t i = 0;
+    while (i < len) {
+        size_t j = i;
+        while (j < len && bytes[j] != '\n') j++;
+        size_t next = j < len ? j + 1 : j;
+        size_t k = i;
+        while (k < j && (bytes[k] == ' ' || bytes[k] == '\t')) k++;
+        if (!in_tty && j - k >= 8 && memcmp(bytes + k, "version=", 8) == 0)
+            have_header = true;
+        if (k < j && bytes[k] == '[') {
+            in_tty = j - k >= 5 && memcmp(bytes + k, "[tty]", 5) == 0;
+            size_t t = k + 5;
+            while (t < j && (bytes[t] == ' ' || bytes[t] == '\t'
+                             || bytes[t] == '\r'))
+                t++;
+            if (in_tty && t != j) in_tty = false;   /* [tty-extra] */
+        }
+        if (!in_tty)
+            buf_add(&out, &n, &cap, (const char *)bytes + i, next - i);
+        i = next;
+    }
+    free(bytes);
+
+    if (!have_header) buf_add(&out, &n, &cap, "version=1\n", 10);
+    if (n > 0 && out[n - 1] != '\n') buf_add(&out, &n, &cap, "\n", 1);
+    char sect[160];
+    int sn = snprintf(sect, sizeof sect,
+                      "[tty]\ncolor=%s\ninvisibles=%s\nwrap=%s\n"
+                      "gutter=%s\nambiwidth=%s\n",
+                      a->color256 ? "256" : "truecolor",
+                      a->edit[a->pane].view.show_invisibles ? "on" : "off",
+                      a->edit[a->pane].view.wrap ? "on" : "off",
+                      a->gutter ? "on" : "off",
+                      a->settings_ambi_narrow ? "narrow" : "default");
+    if (sn > 0) buf_add(&out, &n, &cap, sect, (size_t)sn);
+    if (!out) return;
+    tty_file_make_dir(dir);
+    tty_file_write_atomic(path, (const uint8_t *)out, n);
+    free(out);
+}
+
+void tty_session_commit_prefs(BrdTtyApp *a)
+{    char dir[1024], path[1200];
     if (!tty_file_config_dir(dir, sizeof dir)) return;
     snprintf(path, sizeof path, "%s/find.ini", dir);
     BrdFindPrefs disk;

@@ -27,7 +27,8 @@ typedef enum {
     TTY_MODE_NONE = 0,
     TTY_MODE_CONFIRM,   /* the inline save dialog (y/n/Esc) */
     TTY_MODE_MENU,      /* menubar + dropdown overlay (T4.2) */
-    TTY_MODE_PROMPT     /* minibuffer input (T4.3) */
+    TTY_MODE_PROMPT,    /* minibuffer input (T4.3) */
+    TTY_MODE_SETTINGS   /* Tools → Settings overlay (T5.5) */
 } TtyMode;
 
 /* Rows reserved above the text area: the menu bar. */
@@ -54,11 +55,14 @@ typedef struct BrdTtyApp {
     bool       color256;            /* the settings/env color mode */
     bool       settings_invis_set, settings_invis_on;
     bool       settings_wrap_set, settings_wrap_on;
+    bool       settings_ambi_narrow;
+    int        settings_sel;          /* Settings dialog row */
     bool       quit, needs_paint, alt_entered, bracketed, failed;
     TtyMode    mode;
     TtyMenuState menu;
     TtyMinibuf   mb;
     TtyConfirmGoal confirm_goal;
+    int        pending_mru;           /* OPEN_RECENT index awaiting y/n */
     BrdMru       mru;
     BrdFindPrefs prefs;
     char     find_query[4096];      /* the query behind F3 */

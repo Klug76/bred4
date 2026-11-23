@@ -34,6 +34,48 @@ typedef struct {
 
 static bool en_always(struct BrdTtyApp *a) { (void)a; return true; }
 static bool en_never(struct BrdTtyApp *a)  { (void)a; return false; }
+
+#define TTY_MENU_DYN_MAX    16
+#define TTY_MENU_PATH_CELLS 40
+
+static TtyMenuItem g_dyn[TTY_MENU_DYN_MAX];
+
+static int open_recent_items(struct BrdTtyApp *a, TtyMenuItem *out, int cap)
+{
+    if (cap <= 0) return 0;
+    if (a->mru.count == 0) {
+        out[0] = (TtyMenuItem){
+            .label = "No recent files",
+            .enabled = en_never,
+            .act = TTY_ACT_NONE,
+        };
+        return 1;
+    }
+    int limit = a->mru.count < (size_t)cap ? (int)a->mru.count : cap;
+    for (int i = 0; i < limit; i++) {
+        out[i] = (TtyMenuItem){
+            .label = a->mru.items[i].path,
+            .enabled = en_always,
+            .act = TTY_ACT_OPEN_RECENT,
+            .arg = i,
+        };
+    }
+    return limit;
+}
+
+static const TtyMenuItem *sub_items_of(BrdTtyApp *a, const TtyMenuItem *parent,
+                                       int *count)
+{
+    /* Open Recent is the dynamic submenu: built from the MRU on every
+     * access (the items live in g_dyn until the next build). */
+    if (parent->sub && parent->act == TTY_ACT_OPEN_RECENT
+        && parent->sub_items == NULL) {
+        *count = open_recent_items(a, g_dyn, TTY_MENU_DYN_MAX);
+        return g_dyn;
+    }
+    *count = parent->sub_count;
+    return parent->sub_items;
+}
 static bool en_undo(struct BrdTtyApp *a)
 {
     return a->sess.doc->hist.pos > 0;
@@ -69,7 +111,7 @@ static const TtyMenuItem k_convert[] = {
 static const TtyMenuItem k_file[] = {
     { "New",         en_never,  NULL, false, NULL, 0, TTY_ACT_NONE, 0 },
     { "Open",        en_always, NULL, false, NULL, 0, TTY_ACT_OPEN, 0 },
-    { "Open Recent", en_never,  NULL, false, NULL, 0, TTY_ACT_NONE, 0 },
+    { "Open Recent", en_always, NULL, true, NULL, 0, TTY_ACT_OPEN_RECENT, 0 },
     { "Reload As",   en_never,  NULL, false, NULL, 0, TTY_ACT_NONE, 0 },
     { "Save",        en_always, NULL, false, NULL, 0, TTY_ACT_SAVE, 0 },
     { "Save As",     en_always, NULL, false, NULL, 0, TTY_ACT_SAVE_AS, 0 },
@@ -120,7 +162,7 @@ static const TtyMenuItem k_view[] = {
 };
 
 static const TtyMenuItem k_tools[] = {
-    { "Settings", en_never, NULL, false, NULL, 0, TTY_ACT_NONE, 0 },
+    { "Settings", en_always, NULL, false, NULL, 0, TTY_ACT_SETTINGS, 0 },
 };
 
 static const TtyMenuItem k_help[] = {
@@ -143,10 +185,8 @@ static const TtyMenuSection *cur_section(BrdTtyApp *a)
 static const TtyMenuItem *cur_items(BrdTtyApp *a, int *count)
 {
     const TtyMenuSection *s = cur_section(a);
-    if (a->menu.sub_open) {
-        *count = s->items[a->menu.item].sub_count;
-        return s->items[a->menu.item].sub_items;
-    }
+    if (a->menu.sub_open)
+        return sub_items_of(a, &s->items[a->menu.item], count);
     *count = s->count;
     return s->items;
 }
@@ -194,6 +234,7 @@ static void menu_letter(BrdTtyApp *a, char ch)
     int *idx = a->menu.sub_open ? &a->menu.sub : &a->menu.item;
     int matches = 0, first = -1;
     for (int i = 0; i < count; i++) {
+        if (items[i].act == TTY_ACT_OPEN_RECENT) continue;
         char c0 = items[i].label[0];
         if (c0 && (char)(c0 | 0x20) == ch) {
             matches++;
@@ -208,6 +249,7 @@ static void menu_letter(BrdTtyApp *a, char ch)
     }
     for (int step = 0; step < count; step++) {
         *idx = (*idx + 1) % count;
+        if (items[*idx].act == TTY_ACT_OPEN_RECENT) continue;
         char c0 = items[*idx].label[0];
         if (c0 && (char)(c0 | 0x20) == ch) return;
     }
@@ -297,8 +339,16 @@ static int panel_width(const TtyMenuItem *items, int count)
 {
     int w = 3;   /* check + space + right pad */
     for (int i = 0; i < count; i++) {
-        int need = 2 + (int)strlen(items[i].label) + (items[i].sub ? 2 : 0)
-                 + 1;
+        int cells;
+        if (items[i].act == TTY_ACT_OPEN_RECENT) {
+            int32_t c = tty_render_utf8_cells(items[i].label,
+                                              (uint32_t)strlen(
+                                                  items[i].label));
+            cells = c > TTY_MENU_PATH_CELLS ? TTY_MENU_PATH_CELLS : (int)c;
+        } else {
+            cells = (int)strlen(items[i].label);
+        }
+        int need = 2 + cells + (items[i].sub ? 2 : 0) + 1;
         if (need > w) w = need;
     }
     return w;
@@ -322,11 +372,17 @@ static void render_row(BrdTtyApp *a, int row, int x, int width,
     if (it->checked && it->checked(a))
         tty_render_put_cp(a, row, x, 0x2713u, fg, flags);
     const char *label = it->label;
-    if (on && !selected && label[0]) {
+    bool path = it->act == TTY_ACT_OPEN_RECENT;
+    if (on && !selected && label[0] && !path) {
         char hot[2] = { label[0], 0 };
         tty_render_text_out(a, row, x + 2, hot, a->theme.menu_hot_fg,
                             BRD_TTY_CF_REVERSE);
         tty_render_text_out(a, row, x + 3, label + 1, fg, flags);
+    } else if (path) {
+        uint32_t len = (uint32_t)strlen(label);
+        uint32_t from = tty_render_utf8_suffix(label, len, width - 3);
+        tty_render_text_utf8(a, row, x + 2, label + from, len - from,
+                             fg, flags);
     } else {
         tty_render_text_out(a, row, x + 2, label, fg, flags);
     }
@@ -339,6 +395,9 @@ static void render_dropdown(BrdTtyApp *a)
     const TtyMenuSection *s = cur_section(a);
     int x = section_x(a->menu.section);
     int w = panel_width(s->items, s->count);
+    int maxw = a->cur.cols - x;
+    if (maxw < 1) return;
+    if (w > maxw) w = maxw;
     int count = s->count;
     if (count > a->cur.rows - 2) count = a->cur.rows - 2;
     tty_render_fill_rect(a, 1, x, count, w, BRD_TTY_COLOR_DEFAULT,
@@ -348,15 +407,19 @@ static void render_dropdown(BrdTtyApp *a)
                                                 && i == a->menu.item);
     if (!a->menu.sub_open) return;
     const TtyMenuItem *parent = &s->items[a->menu.item];
+    int sub_count = 0;
+    const TtyMenuItem *sub = sub_items_of(a, parent, &sub_count);
     int sx = x + w;
-    int sw = panel_width(parent->sub_items, parent->sub_count);
-    int scount = parent->sub_count;
+    if (sx >= a->cur.cols) return;
+    int sw = panel_width(sub, sub_count);
+    int smax = a->cur.cols - sx;
+    if (sw > smax) sw = smax;
+    int scount = sub_count;
     if (scount > a->cur.rows - 2) scount = a->cur.rows - 2;
     tty_render_fill_rect(a, 1, sx, scount, sw, BRD_TTY_COLOR_DEFAULT,
                          BRD_TTY_CF_REVERSE);
     for (int i = 0; i < scount; i++)
-        render_row(a, 1 + i, sx, sw, &parent->sub_items[i],
-                   i == a->menu.sub);
+        render_row(a, 1 + i, sx, sw, &sub[i], i == a->menu.sub);
 }
 
 /* ── mouse ──────────────────────────────────────────────────────────── */
@@ -392,6 +455,9 @@ void tty_menu_click(BrdTtyApp *a, int32_t row, int32_t col)
     const TtyMenuSection *s = cur_section(a);
     int x = section_x(a->menu.section);
     int w = panel_width(s->items, s->count);
+    int maxw = a->cur.cols - x;
+    if (maxw < 1) return;
+    if (w > maxw) w = maxw;
     if (col >= x && col < x + w && row >= 1 && row < 1 + s->count) {
         a->menu.item = row - 1;
         const TtyMenuItem *it = &s->items[row - 1];
@@ -405,12 +471,20 @@ void tty_menu_click(BrdTtyApp *a, int32_t row, int32_t col)
     }
     if (a->menu.sub_open) {
         const TtyMenuItem *parent = &s->items[a->menu.item];
+        int sub_count = 0;
+        const TtyMenuItem *sub = sub_items_of(a, parent, &sub_count);
         int sx = x + w;
-        int sw = panel_width(parent->sub_items, parent->sub_count);
+        int sw = panel_width(sub, sub_count);
+        int smax = a->cur.cols - sx;
+        if (sx >= a->cur.cols || smax < 1) {
+            a->mode = TTY_MODE_NONE;
+            return;
+        }
+        if (sw > smax) sw = smax;
         if (col >= sx && col < sx + sw && row >= 1
-            && row < 1 + parent->sub_count) {
+            && row < 1 + sub_count) {
             a->menu.sub = row - 1;
-            run_item(a, &parent->sub_items[row - 1]);
+            run_item(a, &sub[row - 1]);
             return;
         }
     }
