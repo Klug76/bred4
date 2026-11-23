@@ -73,7 +73,7 @@ static void csv_scan(BrdDiag *d, int row, uint32_t off, const uint8_t *p,
                 break;
             }
             s->phase = CV_AFTER_QUOTE;
-            /* fall through: the byte starts the after-quote run */
+            /* fall through - the byte starts the after-quote run */
         default:
             if (c == s->delim) {
                 s->fields++;
