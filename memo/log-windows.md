@@ -173,3 +173,12 @@
 **Пробел core.** `es_backspace`/`es_delete_fwd` не перешагивали визуальный конец строки под wrap: порт потерял win-fallback `renderer col_step → brd_doc_col_step`, поэтому Delete на row end с END-affinity не удалял CJK-кластер (падал `Edit.WrapDeleteAtRowEndRemovesWholeCluster`). Fallback возвращён в обе функции core; `test_edit_state` 156/156 после правки.
 
 **Проверка.** Debug `/WX` чисто; `test_edit_win32` 330/330, `test_edit_matrix_win32` 225/225, `test_edit_state` 156/156, `test_monkey_win32`/`test_monkey_split_win32`/`test_monkey_block_win32`/`test_find_win32` зелёные; `gate.bat` — 53/53 + perf 3/3. Дифф: 137 вставок / 1282 удаления, EOL сохранены. Следующий срез — W2 (движение, `win_edit_move.c` → `brd_edit_move`).
+## 2026-11-23 — T5.2 win32 W2: движение на BrdEditState
+
+**Ритм.** План `docs/notes/plan_t5_2_win32_w2_2026-11-23.md`, аудит по коду `docs/notes/audit_plan_t5_2_win32_w2_2026-11-23.md` (P1 нет; два P2 — perf-оракул и non-wrap PAGE — внесены), затем код.
+
+**Правки** (коммит `274ed4c`). `edit_exec` свёл 14 движений, 4 BLOCK-команды и SELECT_ALL/CLEAR_SELECTION в одну метку-группу → `edit_move_cmd` → `brd_edit_move` (маппинг `edit_move_of`; `false` не логируется — легальный no-op BLOCK-под-wrap/без doc). `win_edit_move.c` удалён целиком (465 строк), запись из CMake убрана; `line_len_of` переехал в `win_edit_view.c` (им пользуются drag/word-click в input.c), мёртвые `goal_sync_layout` и `win_block_collapse_to_cell` удалены; `win_edit_internal.h` вычищен (`word_move`/`exec_move`/`exec_block_move`), комментарии core-модуля больше не ссылаются на удалённый файл, `ARCHITECTURE.md` обновлён. Мёртвый `len` в word-drag (`win_edit_input.c:233`) убран.
+
+**Новый тест.** `Edit.PageDownMovesViewportRows` — non-wrap PAGE_DOWN/PAGE_UP на 200-строчном документе: каретка уходит ровно на `visible_rows` и возвращается в 0; закрывает дыру, что hotkey-таблица сравнивает hotkey с тем же `edit_exec` и не ловит неверный маппинг PAGE.
+
+**Проверка.** Debug `/WX` чисто; `test_edit_win32` 331/331, `test_edit_matrix_win32` 225/225, `test_edit_state` 156/156, `test_monkey_win32`/`test_monkey_split_win32`/`test_monkey_block_win32`/`test_find_win32` зелёные; strict `test_edit_win32_perf` (`Edit.Mega*`, `BRED4_STRICT_TIMING=1`) прогнан явно — зелёный; `gate.bat` 53/53 + perf 3/3. Следующий срез — W3 (view/scroll/wrap/focus).
