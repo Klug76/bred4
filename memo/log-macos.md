@@ -71,3 +71,8 @@
 **A29.** Удалены мёртвые `tty_app_close_request` (+декларация), `find_hl_version` (только записывался) и слоты темы `menu_fg`/`menu_sel_fg` (рендер меню сознательно на REVERSE+default); тесты используют литерал цвета. `tty_scan_pending` оставлен — это тест-шов.
 
 **Прогоны.** `test_tty_app` 105/105, `test_tty_decode` 21/21, `ctest -LE perf` 55/55; ASan (app + decoder) чисто. Остался только A19 (wrap-persist скролла — задокументированный долг контракта, T5.2a).
+## 2026-11-23 — Handoff c: аудит TTY закрыт
+
+**Документ.** `docs/notes/handoff_t5_2026-11-23c.md` — снапшот после семи коммитов среза: все P1/P2/P3 аудита, кроме A19. Зафиксированы решения (OSC 52 `osc52_blocked` и поздний ответ, paste-гейты по режимам, stale-guard Save Over/Reload, File → Reload с сохранением вида, Save As язык/путь, canonical paths, колесо под курсором, adaptive idle, event cap 512, atomic save mode/симлинк/fsync, settings-коммит), инварианты и ловушки (UTF-8 inline-события, `osc_skip` до BEL/ST, layout/reveal, FS-политика `stat(` только в `tty_file_io.c`, XDG-гигиена тестов), оставшаяся работа (T5.2a и A19, win-сборка и T5.2 win, T5.3/T5.4, живая приёмка Terminal.app, pty-перепрогон) и риски (A19, 300-мс первая вставка, quit-confirm без stale-проверки, xattr/ACL, несобранный win).
+
+**База.** ctest 55/55, `test_tty_app` 105/105, `test_tty_decode` 21/21, file_io 13/13, paint 15/15, прочие tty 2/6/4/3/3; ASan (clang, `/tmp/bred4-asan`) чисто. Facts: ссылка на handoff c; из старого T4.1-абзаца убраны удалённые слоты темы `menu_fg`/`menu_sel_fg`.
