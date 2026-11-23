@@ -194,7 +194,7 @@ static bool row_leading_ws_until(BrdDoc *doc, int row, uint32_t c1)
 
 static bool block_rows_in_indent_zone(EditState *st)
 {
-    BrdView *v = &st->view;
+    BrdView *v = &st->core.view;
     BrdDoc *doc = v->doc;
     uint32_t c1 = (uint32_t)v->blk_c1;
     for (int r = v->blk_r0; r <= v->blk_r1; r++)
@@ -216,7 +216,7 @@ static bool block_row_span(EditState *st, int row, uint32_t c0, uint32_t c1,
                            bool replace, const uint8_t *payload,
                            uint32_t payload_len, SpanSet *set)
 {
-    BrdDoc *doc = st->view.doc;
+    BrdDoc *doc = st->core.view.doc;
     uint32_t cells = 0;
     bool known = row_cells(doc, row, &cells);
     uint32_t line_len = brd_doc_line_len(doc, row);
@@ -362,7 +362,7 @@ static bool span_set_apply(EditState *st, SpanSet *set, BlockEdit *out)
         };
     }
 
-    BrdView *v = &st->view;
+    BrdView *v = &st->core.view;
     BrdOpSelSnap pre = sel_snap_of(st);
     brd_doc_begin_group_pre(v->doc, &pre);
     bool ok = brd_doc_replace_spans(v->doc, spans, set->count,
@@ -384,7 +384,7 @@ static bool block_apply(EditState *st, int r0, int r1,
                         const bool *row_mask, BlockEdit *out)
 {
     SpanSet set = {0};
-    BrdDoc *doc = st->view.doc;
+    BrdDoc *doc = st->core.view.doc;
     if (!doc) {
         memset(out, 0, sizeof *out);
         return false;
@@ -423,7 +423,7 @@ static bool axis_row_insert_span(EditState *st, int row, uint32_t cell,
                                  const uint8_t *payload, uint32_t payload_len,
                                  SpanSet *set)
 {
-    BrdDoc *doc = st->view.doc;
+    BrdDoc *doc = st->core.view.doc;
     uint32_t cells = 0;
     bool known = row_cells(doc, row, &cells);
     uint32_t line_len = brd_doc_line_len(doc, row);
@@ -470,7 +470,7 @@ static bool axis_row_insert_span(EditState *st, int row, uint32_t cell,
 
 static void block_finish(EditState *st, int row, int32_t cell)
 {
-    BrdView *v = &st->view;
+    BrdView *v = &st->core.view;
     brd_view_clear_selection(v);
     v->caret_cell = -1;
     v->caret_voff = 0;
@@ -488,14 +488,14 @@ static void block_commit(EditState *st, const BlockEdit *be,
     block_finish(st, row, cell);
     if (be->changed) {
         BrdOpSelSnap post = sel_snap_of(st);
-        brd_doc_group_post_sel(st->view.doc, &post);
+        brd_doc_group_post_sel(st->core.view.doc, &post);
         win_edit_notify_doc_changed(st, &be->ei);
     }
 }
 
 bool win_block_is_axis(const EditState *st)
 {
-    const BrdView *v = &st->view;
+    const BrdView *v = &st->core.view;
     return v->doc && v->sel_mode == BRD_SEL_BLOCK && v->has_selection
         && v->blk_c0 == v->blk_c1 && v->blk_r0 < v->blk_r1;
 }
@@ -504,10 +504,10 @@ bool win_block_is_axis(const EditState *st)
 static void axis_commit(EditState *st, int32_t cell, int active_row,
                         const BlockEdit *be)
 {
-    BrdView *v = &st->view;
+    BrdView *v = &st->core.view;
     if (cell < 0) cell = 0;
     v->blk_c0 = v->blk_c1 = cell;
-    st->banchor_cell = cell;
+    st->core.banchor_cell = cell;
     v->sel_mode = BRD_SEL_BLOCK;
     v->has_selection = true;
     block_set_active(st, active_row, cell);
@@ -523,7 +523,7 @@ static void axis_map_point(EditState *st, const BrdEditInfo *chain,
                            int32_t *row, int32_t *col)
 {
     for (const BrdEditInfo *e = chain; e; e = e->next)
-        brd_view_apply_edit_point(&st->view, e, row, col);
+        brd_view_apply_edit_point(&st->core.view, e, row, col);
 }
 
 /* A structural edit (join/split/full paste) cannot stay a contiguous
@@ -531,7 +531,7 @@ static void axis_map_point(EditState *st, const BrdEditInfo *chain,
 static void axis_collapse(EditState *st, const BrdEditInfo *chain,
                           int32_t row, int32_t col)
 {
-    BrdView *v = &st->view;
+    BrdView *v = &st->core.view;
     drop_block(st);
     set_caret(st, row, col, true);
     if (chain) {
@@ -547,7 +547,7 @@ static void axis_collapse(EditState *st, const BrdEditInfo *chain,
 static bool axis_delete_row_span(EditState *st, int row, uint32_t cell,
                                  bool left, SpanSet *set)
 {
-    BrdDoc *doc = st->view.doc;
+    BrdDoc *doc = st->core.view.doc;
     if (left && cell == 0) return true;
     uint32_t target = left ? cell - 1 : cell;
     uint32_t cells = 0;
@@ -587,7 +587,7 @@ static bool axis_apply_row_delete(EditState *st, int row, uint32_t cell,
         .new_bytes = ps->new_len ? set.arena + ps->new_off : NULL,
         .new_len = ps->new_len,
     };
-    BrdView *v = &st->view;
+    BrdView *v = &st->core.view;
     bool ok = brd_doc_replace_spans(v->doc, &sp, 1,
                                     v->caret_row, v->caret_col, out);
     span_set_free(&set);
@@ -599,7 +599,7 @@ bool win_block_axis_insert(EditState *st, const uint8_t *payload,
                            uint32_t len)
 {
     if (!win_block_is_axis(st) || !payload || !len) return false;
-    BrdView *v = &st->view;
+    BrdView *v = &st->core.view;
     int32_t cell = v->blk_c0;
     int active = v->caret_row;
     uint32_t out_cell = paste_cells_from((uint32_t)cell, payload, len,
@@ -616,7 +616,7 @@ bool win_block_axis_insert(EditState *st, const uint8_t *payload,
 
 static bool axis_backspace_join(EditState *st)
 {
-    BrdView *v = &st->view;
+    BrdView *v = &st->core.view;
     BrdDoc *doc = v->doc;
     int r0 = v->blk_r0, r1 = v->blk_r1;
     int active = v->caret_row;
@@ -657,7 +657,7 @@ static bool axis_backspace_join(EditState *st)
 bool win_block_axis_backspace(EditState *st)
 {
     if (!win_block_is_axis(st)) return false;
-    BrdView *v = &st->view;
+    BrdView *v = &st->core.view;
     int32_t cell = v->blk_c0;
     int active = v->caret_row;
     if (cell <= 0) return axis_backspace_join(st);
@@ -678,7 +678,7 @@ bool win_block_axis_backspace(EditState *st)
 bool win_block_axis_delete(EditState *st)
 {
     if (!win_block_is_axis(st)) return false;
-    BrdView *v = &st->view;
+    BrdView *v = &st->core.view;
     BrdDoc *doc = v->doc;
     int r0 = v->blk_r0, r1 = v->blk_r1;
     uint32_t cell = (uint32_t)v->blk_c0;
@@ -761,7 +761,7 @@ static bool axis_split_tab_at(EditState *st, int row, uint32_t cell,
                               BrdEditInfo *out, bool *changed,
                               uint32_t *byte_col)
 {
-    BrdDoc *doc = st->view.doc;
+    BrdDoc *doc = st->core.view.doc;
     *changed = false;
     BrdGridCluster cl;
     if (!brd_grid_cluster_at_cell(doc, row, (int32_t)cell, &cl)
@@ -794,7 +794,7 @@ static bool axis_split_tab_at(EditState *st, int row, uint32_t cell,
         .new_bytes = ps->new_len ? set.arena + ps->new_off : NULL,
         .new_len = ps->new_len,
     };
-    BrdView *v = &st->view;
+    BrdView *v = &st->core.view;
     ok = brd_doc_replace_spans(doc, &ssp, 1,
                                v->caret_row, v->caret_col, out);
     span_set_free(&set);
@@ -807,7 +807,7 @@ static bool axis_split_tab_at(EditState *st, int row, uint32_t cell,
 bool win_block_axis_enter(EditState *st)
 {
     if (!win_block_is_axis(st)) return false;
-    BrdView *v = &st->view;
+    BrdView *v = &st->core.view;
     BrdDoc *doc = v->doc;
     int r0 = v->blk_r0, r1 = v->blk_r1;
     uint32_t cell = (uint32_t)v->blk_c0;
@@ -860,13 +860,13 @@ bool win_block_axis_enter(EditState *st)
 
 bool win_block_collapse_to_cell(EditState *st, int32_t cell)
 {
-    BrdView *v = &st->view;
+    BrdView *v = &st->core.view;
     if (v->sel_mode != BRD_SEL_BLOCK || !v->has_selection
         || v->blk_r0 >= v->blk_r1)
         return false;
     if (cell < 0) cell = 0;
     v->blk_c0 = v->blk_c1 = cell;
-    st->banchor_cell = cell;
+    st->core.banchor_cell = cell;
     v->sel_mode = BRD_SEL_BLOCK;
     v->has_selection = true;
     block_set_active(st, v->caret_row, cell);
@@ -878,7 +878,7 @@ bool win_block_copy_text(EditState *st, uint8_t **out, uint32_t *out_len)
 {
     *out = NULL;
     *out_len = 0;
-    BrdView *v = &st->view;
+    BrdView *v = &st->core.view;
     BrdDoc *doc = v->doc;
     if (!doc || v->sel_mode != BRD_SEL_BLOCK || !v->has_selection)
         return false;
@@ -923,7 +923,7 @@ bool win_block_copy_text(EditState *st, uint8_t **out, uint32_t *out_len)
                 if (ce >= c1) break;
             }
         }
-        if (pos < c1 && st->view.vspace && !bb_spaces(&b, c1 - pos))
+        if (pos < c1 && st->core.view.vspace && !bb_spaces(&b, c1 - pos))
             goto oom;
         if (r < r1 && !bb_eol(&b, doc->paste_eol)) goto oom;
     }
@@ -942,7 +942,7 @@ oom:
 
 bool win_block_delete(EditState *st)
 {
-    BrdView *v = &st->view;
+    BrdView *v = &st->core.view;
     if (v->sel_mode != BRD_SEL_BLOCK || !v->has_selection) return false;
     int r0 = v->blk_r0, r1 = v->blk_r1;
     uint32_t c0 = (uint32_t)v->blk_c0, c1 = (uint32_t)v->blk_c1;
@@ -956,7 +956,7 @@ bool win_block_delete(EditState *st)
 
 bool win_block_replace(EditState *st, const uint8_t *payload, uint32_t len)
 {
-    BrdView *v = &st->view;
+    BrdView *v = &st->core.view;
     if (v->sel_mode != BRD_SEL_BLOCK || !v->has_selection) return false;
     if (!payload && len) return false;
     int r0 = v->blk_r0, r1 = v->blk_r1;
@@ -973,7 +973,7 @@ bool win_block_replace(EditState *st, const uint8_t *payload, uint32_t len)
  * the rectangle selected and shifting it with the text. */
 static bool block_indent_zone(EditState *st, bool outdent)
 {
-    BrdView *v = &st->view;
+    BrdView *v = &st->core.view;
     BrdDoc *doc = v->doc;
     int r0 = v->blk_r0, r1 = v->blk_r1;
     int n = r1 - r0 + 1;
@@ -1012,16 +1012,16 @@ static bool block_indent_zone(EditState *st, bool outdent)
 
     int32_t c0 = v->blk_c0 + cell_delta;
     int32_t c1 = v->blk_c1 + cell_delta;
-    int32_t anchor = st->banchor_cell + cell_delta;
+    int32_t anchor = st->core.banchor_cell + cell_delta;
     if (c0 < 0) c0 = 0;
     if (c1 < c0) c1 = c0;
     if (anchor < 0) anchor = 0;
     active_cell += cell_delta;
     if (active_cell < 0) active_cell = 0;
 
-    st->banchor_cell = anchor;
+    st->core.banchor_cell = anchor;
     block_set_active(st, active_row, active_cell);
-    brd_view_set_block(v, st->banchor_row, st->banchor_cell,
+    brd_view_set_block(v, st->core.banchor_row, st->core.banchor_cell,
                        active_row, v->caret_cell);
     if (v->sel_mode != BRD_SEL_BLOCK) {
         /* the rectangle collapsed */
@@ -1039,7 +1039,7 @@ static bool block_indent_zone(EditState *st, bool outdent)
  * every row that has whitespace there; other rows stay untouched. */
 static bool block_outdent_left(EditState *st, uint32_t c0, int r0, int r1)
 {
-    BrdView *v = &st->view;
+    BrdView *v = &st->core.view;
     BrdDoc *doc = v->doc;
     uint32_t tab = doc->tab_size > 0 ? (uint32_t)doc->tab_size : 1u;
     uint32_t step = c0 % tab;
@@ -1077,15 +1077,15 @@ static bool block_outdent_left(EditState *st, uint32_t c0, int r0, int r1)
 
     int32_t c0n = (int32_t)c0 - (int32_t)step;
     int32_t c1n = v->blk_c1 - (int32_t)step;
-    int32_t anchor = st->banchor_cell - (int32_t)step;
+    int32_t anchor = st->core.banchor_cell - (int32_t)step;
     int32_t active = v->caret_cell - (int32_t)step;
     if (c0n < 0) c0n = 0;
     if (c1n < c0n) c1n = c0n;
     if (anchor < 0) anchor = 0;
     if (active < 0) active = 0;
-    st->banchor_cell = anchor;
+    st->core.banchor_cell = anchor;
     block_set_active(st, v->caret_row, active);
-    brd_view_set_block(v, st->banchor_row, st->banchor_cell,
+    brd_view_set_block(v, st->core.banchor_row, st->core.banchor_cell,
                        v->caret_row, v->caret_cell);
     if (v->sel_mode != BRD_SEL_BLOCK) {
         block_finish(st, v->caret_row, active);
@@ -1100,7 +1100,7 @@ static bool block_outdent_left(EditState *st, uint32_t c0, int r0, int r1)
 
 bool win_block_tab(EditState *st, bool outdent)
 {
-    BrdView *v = &st->view;
+    BrdView *v = &st->core.view;
     BrdDoc *doc = v->doc;
     if (!doc || v->sel_mode != BRD_SEL_BLOCK || !v->has_selection)
         return false;
@@ -1227,7 +1227,7 @@ bool win_block_paste_rows(EditState *st, const uint8_t *const *rows,
                           const uint32_t *row_lens, int nrows,
                           bool force_full)
 {
-    BrdView *v = &st->view;
+    BrdView *v = &st->core.view;
     BrdDoc *doc = v->doc;
     if (!doc || v->sel_mode != BRD_SEL_BLOCK || !v->has_selection)
         return false;

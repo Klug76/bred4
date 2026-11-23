@@ -100,26 +100,26 @@ static void clip_preview(const WCHAR *text, size_t units, char out[200])
 
 const char *pos_suffix(EditState *st, char *buf, size_t cap)
 {
-    BrdView *v = &st->view;
+    BrdView *v = &st->core.view;
     if (v->has_selection) {
         if (v->sel_mode == BRD_SEL_BLOCK)
             snprintf(buf, cap,
                      " (pane %d, caret %d:%d c%d goal %d"
                      " scroll %d:%d, blk %d:%d-%d:%d)",
                      st->pane, v->caret_row, v->caret_col, v->caret_cell,
-                     st->goal_cell, v->h_scroll, v->v_scroll,
+                     st->core.goal_cell, v->h_scroll, v->v_scroll,
                      v->blk_r0, v->blk_c0, v->blk_r1, v->blk_c1);
         else
             snprintf(buf, cap,
                      " (pane %d, caret %d:%d goal %d scroll %d:%d,"
                      " sel %d:%d-%d:%d)",
-                     st->pane, v->caret_row, v->caret_col, st->goal_cell,
+                     st->pane, v->caret_row, v->caret_col, st->core.goal_cell,
                      v->h_scroll, v->v_scroll,
                      v->sel_row0, v->sel_col0, v->sel_row1, v->sel_col1);
     } else {
         snprintf(buf, cap,
                  " (pane %d, caret %d:%d goal %d scroll %d:%d)",
-                 st->pane, v->caret_row, v->caret_col, st->goal_cell,
+                 st->pane, v->caret_row, v->caret_col, st->core.goal_cell,
                  v->h_scroll, v->v_scroll);
     }
     return buf;
@@ -429,10 +429,10 @@ static void clip_put_column_formats(const uint8_t *json, uint32_t json_len)
  * the selection only after the copy succeeded. */
 static bool copy_selection(EditState *st, bool cut)
 {
-    BrdDoc *doc = st->view.doc;
-    if (!doc || !st->view.has_selection) return false;
+    BrdDoc *doc = st->core.view.doc;
+    if (!doc || !st->core.view.has_selection) return false;
 
-    bool is_block = st->view.sel_mode == BRD_SEL_BLOCK;
+    bool is_block = st->core.view.sel_mode == BRD_SEL_BLOCK;
     uint32_t len = 0;
     uint8_t *bytes = NULL;
     if (is_block) {
@@ -441,14 +441,14 @@ static bool copy_selection(EditState *st, bool cut)
             return false;
         }
     } else {
-        if (st->view.sel_mode != BRD_SEL_STREAM) return false;
-        if (st->view.sel_row0 == st->view.sel_row1
-            && st->view.sel_col0 == st->view.sel_col1)
+        if (st->core.view.sel_mode != BRD_SEL_STREAM) return false;
+        if (st->core.view.sel_row0 == st->core.view.sel_row1
+            && st->core.view.sel_col0 == st->core.view.sel_col1)
             return true;   /* empty selection: nothing to copy or lose */
 
         bytes = brd_doc_get_text_range(doc,
-            st->view.sel_row0, st->view.sel_col0,
-            st->view.sel_row1, st->view.sel_col1, &len);
+            st->core.view.sel_row0, st->core.view.sel_col0,
+            st->core.view.sel_row1, st->core.view.sel_col1, &len);
         if (!bytes) {
             win_log(WIN_LOG_ERROR, "clipboard: cannot read the selection");
             return false;
@@ -528,9 +528,9 @@ static bool copy_selection(EditState *st, bool cut)
 
 void win_edit_cmd_copy(EditState *st, bool cut)
 {
-    bool has_sel = st->view.has_selection;
-    bool stream_sel = has_sel && st->view.sel_mode == BRD_SEL_STREAM;
-    bool block_sel  = has_sel && st->view.sel_mode == BRD_SEL_BLOCK;
+    bool has_sel = st->core.view.has_selection;
+    bool stream_sel = has_sel && st->core.view.sel_mode == BRD_SEL_STREAM;
+    bool block_sel  = has_sel && st->core.view.sel_mode == BRD_SEL_BLOCK;
     if (!copy_selection(st, cut)) {
         if (has_sel)
             win_toast_show(L"Clipboard unavailable: the selection was not "
@@ -545,7 +545,7 @@ void win_edit_cmd_copy(EditState *st, bool cut)
     }
     if (!stream_sel) return;
     if (!win_edit_delete_selection(st)) return;
-    win_edit_after_edit(st, st->view.caret_row, st->view.caret_col);
+    win_edit_after_edit(st, st->core.view.caret_row, st->core.view.caret_col);
 }
 
 /* ── paste: source, segmentation, blob ─────────────────────────────── */
@@ -820,7 +820,7 @@ static uint32_t clip_advance_clusters(BrdDoc *doc, int row, uint32_t col,
 static int split_tab_at(EditState *st, int row, uint32_t cell,
                         BrdEditInfo *out)
 {
-    BrdDoc *doc = st->view.doc;
+    BrdDoc *doc = st->core.view.doc;
     BrdGridCluster cl;
     if (!brd_grid_cluster_at_cell(doc, row, (int32_t)cell, &cl)) return 0;
     if (cl.kind != BRD_CLUSTER_TAB) return 0;
@@ -840,7 +840,7 @@ static int split_tab_at(EditState *st, int row, uint32_t cell,
         .new_len = cl.cells,
     };
     bool ok = brd_doc_replace_spans(doc, &span, 1,
-                                    st->view.caret_row, st->view.caret_col,
+                                    st->core.view.caret_row, st->core.view.caret_col,
                                     out);
     free(sp);
     return ok ? 1 : -1;
@@ -885,7 +885,7 @@ static bool paste_column(EditState *st, const uint8_t *bytes,
                          const struct PasteSeg *seg, uint32_t nseg,
                          BrdOpSelSnap pre)
 {
-    BrdView *v = &st->view;
+    BrdView *v = &st->core.view;
     BrdDoc *doc = v->doc;
     if (!nseg) return false;
 
@@ -1023,7 +1023,7 @@ void win_edit_cmd_paste(EditState *st)
 
 void win_edit_cmd_paste_ex(EditState *st, bool plain)
 {
-    BrdView *v = &st->view;
+    BrdView *v = &st->core.view;
     BrdDoc *doc = v->doc;
     if (!doc) return;
 

@@ -5,6 +5,7 @@
 #include "win_log.h"
 #include "win_toast.h"
 #include "platform/win32/render/win_edit_renderer.h"
+#include "core/brd_edit_state.h"
 #include "core/brd_grid.h"
 #include "core/brd_wrap.h"
 #include "core/lex/brd_lex.h"
@@ -85,27 +86,11 @@ typedef struct {
     BrdWrapWalkStats wrap0;
 } EditProf;
 
-/* Reload As raw anchor: file offsets that survive a chain of re-decodes
- * while the caret stays where the last restore put it. */
-typedef struct {
-    bool     valid;
-    size_t   off;
-    size_t   line_off;
-    bool     at_eol;
-    uint8_t  affinity;
-    uint32_t doc_id;
-    uint32_t version;
-    int32_t  row;
-    int32_t  col;
-} ReloadAnchorState;
-
 typedef struct {
     const EditRendererVtbl *vt;
     EditRenderer           *renderer;
-    BrdView                 view;
-    BrdWrap                *wrap_layout; /* owned; view.wrap_state borrows */
+    BrdEditState            core;
     HWND                    self;
-    bool    has_focus;
     bool    app_active;
     bool    headless;                   /* no real capture/focus/keys (tests) */
     bool    headless_ctrl;              /* emulated modifier state */
@@ -117,10 +102,6 @@ typedef struct {
     bool    preview_saved_invisibles;
     bool    show_line_numbers;          /* window-wide display option     */
     int     pane;                       /* index set by win_main (log)   */
-    int32_t goal_cell;                  /* no-wrap cells; wrap screen col */
-    uint32_t goal_width;                /* wrap width the goal belongs to */
-    int32_t anchor_row, anchor_col;     /* stream anchor, bytes          */
-    int32_t banchor_row, banchor_cell;  /* block anchor corner, cells    */
     bool    dragging;
     bool    drag_block;
     bool    word_drag;
@@ -138,7 +119,6 @@ typedef struct {
     int     wheel_zoom_acc;
     int     wheel_lines_acc;
     int     wheel_cells_acc;
-    bool    wrap_scan_idle;             /* no estimates left to refine     */
     bool    scan_timer_on;              /* TIMER_SCAN armed                */
     BrdTheme theme;                     /* last applied pane palette       */
     bool    theme_valid;
@@ -148,28 +128,10 @@ typedef struct {
     LARGE_INTEGER lex_mark_done_t0;     /* scan completion hold (QPC)       */
     uint32_t lex_chunk;                 /* adaptive bytes per scan_to call  */
     const void *lex_chunk_doc;          /* document the chunk was tuned for */
-    uint32_t wrap_doc_id;               /* document the layout belongs to  */
-    /* Top visual row pinned across a width reflow: v_scroll indexes rows
-     * the new width invalidated, so it is recomputed from this anchor
-     * while the scan makes the rows above exact. */
-    bool     wrap_anchor;
-    int      wrap_anchor_line;
-    uint32_t wrap_anchor_row;
-    int32_t  wrap_anchor_vrow;          /* v_scroll currently showing it   */
-    /* Reload As raw anchor: the requested file offsets survive a chain of
-     * re-decodes while the caret stays where the last restore put it. */
-    ReloadAnchorState reload_src;
     DWORD   last_dblclk;
-    /* find (M7): per-pane current match and its cached counter. The
-     * pattern, options and history are frame-owned and shared by the
-     * panes; a match survives closing the widget so F3 continues. */
+    /* find (M7): the widget is per-pane; pattern, options, history and the
+     * applied hit live in the frame and core state. */
     bool         find_open;             /* widget open over this pane       */
-    bool         find_hit_valid;
-    BrdFindMatch find_hit;
-    uint32_t     find_hit_version;      /* content_version of the hit       */
-    int32_t      find_total, find_rank; /* cached counter                   */
-    /* Bracket pair (T7): cached for one caret position. */
-    bool         highlight_brackets;
     bool         diag_tooltips;         /* per-type error tooltips */
     HWND         tip;
     TOOLINFOW    tip_ti;
@@ -178,13 +140,6 @@ typedef struct {
     bool         tip_tracking;
     int32_t      tip_row;
     uint32_t     tip_start;
-    uint32_t     brk_doc_id;
-    uint32_t     brk_version;
-    uint32_t     brk_lex_gen;
-    int32_t      brk_row, brk_col;
-    uint8_t      brk_kind;
-    int32_t      brk_row0, brk_col0, brk_row1, brk_col1;
-    uint8_t      brk_len0, brk_len1;
     EditProf     prof;
 } EditState;
 
