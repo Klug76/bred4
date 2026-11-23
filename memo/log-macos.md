@@ -22,3 +22,8 @@
 **Латентный баг.** ASan-прогон вскрыл `env_on_caret`: `ud` — это `TtyPaneTag*`, а каст шёл к `BrdTtyApp*`; запись `needs_paint` попадала по смещению внутрь app-структуры и «работала» случайно. Исправлено на `TtyPaneTag`, анонимный дубль `pane_tag` заменён typedef'ом (пункт A29 о мёртвых дублях). Без фикса после сдвига полей TypingMovementUndo падал SIGSEGV под ASan.
 
 **Прогоны.** `test_tty_decode` 20/20, `test_tty_app` 93/93, `ctest -LE perf` 55/55, ASan-сборка `/tmp/bred4-asan` — 93/93 без ошибок и утечек. Дальше — core-контракты (A5 goto, A13 stale/reload) и хранилище (A14/A27/A26).
+## 2026-11-23 — TTY-аудит: core-операция goto (A5)
+
+**A5.** В core добавлен `brd_edit_goto_line(st, line, now_us, vp)` — зеркало `win_edit_goto_line`: caret в начало строки (1-based, клампится), снимаются stream/BLOCK-выделение, оба anchor'а (`anchor_*`, `banchor_*`) и sticky goal (`set_caret(..., update_goal=true)`), затем `finish_caret` (clamp+reveal+seal). tty-обработчик Go to Line переведён на неё вместо `set_caret(false)` + `finish_caret`.
+
+**Тест.** `GotoDropsSelectionAndGoal`: после Ctrl+A и колонки 2 goto на строку 2 даёт caret (1,0), `has_selection=false`, `sel_mode=NONE`, anchor=(1,0); следующий Down остаётся в колонке 0 (старый goal не тянет). `test_tty_app` 94/94. Остальные пункты T5.2a (A19 wrap-persist, A13 stale/reload) не входили.
