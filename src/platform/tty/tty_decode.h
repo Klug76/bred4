@@ -83,6 +83,9 @@ typedef struct {
     /* OSC 52 collection (malloc'd, grows as the response arrives) */
     uint8_t     *osc_buf;
     uint32_t     osc_len, osc_cap;
+    /* an oversized OSC run: swallow through BEL/ST instead of reparsing
+     * the payload as typed input */
+    bool         osc_skip, osc_skip_esc;
     /* bracketed paste: a held terminator prefix copied out of the feed
      * (the 201~ closer may split across feeds) */
     uint8_t      paste_hold[6];

@@ -377,8 +377,8 @@ static void render_row(BrdTtyApp *a, int row, int x, int width,
     bool on = it->enabled(a);
     /* panel text keeps the default fg: REVERSE then swaps the terminal's
      * own colors, which stays readable in light and dark themes alike
-     * (explicit fg like menu_fg/menu_sel_fg goes white-on-white or
-     * black-on-black depending on the theme) */
+     * (an explicit fg goes white-on-white or black-on-black depending
+     * on the theme) */
     uint32_t fg = BRD_TTY_COLOR_DEFAULT;
     uint8_t sel_flags = (uint8_t)(BRD_TTY_CF_BOLD | BRD_TTY_CF_UNDERLINE);
     uint8_t flags = (uint8_t)((selected ? sel_flags : 0)

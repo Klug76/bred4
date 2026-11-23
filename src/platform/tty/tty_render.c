@@ -523,11 +523,11 @@ static void render_status(BrdTtyApp *a)
         snprintf(text, sizeof text, "%s  %s", pbuf, det);
     }
     size_t tlen = strlen(text);
-    for (int32_t c = 0; c < cols; c++) {
-        uint8_t ch = (size_t)c < tlen ? (uint8_t)text[c] : (uint8_t)' ';
-        cell_put(a, row, c, ch < 0x80 ? ch : '?',
-                 BRD_TTY_COLOR_DEFAULT, BRD_TTY_CF_REVERSE, 1, NULL, 0);
-    }
+    for (int32_t c = 0; c < cols; c++)
+        cell_put(a, row, c, ' ', BRD_TTY_COLOR_DEFAULT, BRD_TTY_CF_REVERSE,
+                 1, NULL, 0);
+    tty_render_text_utf8(a, row, 0, text, (uint32_t)tlen,
+                         BRD_TTY_COLOR_DEFAULT, BRD_TTY_CF_REVERSE);
 }
 
 /* ── gutter ─────────────────────────────────────────────────────────── */

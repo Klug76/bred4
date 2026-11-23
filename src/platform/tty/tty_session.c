@@ -267,6 +267,25 @@ void tty_session_save_flow(BrdTtyApp *a)
     (void)tty_session_save(a);
 }
 
+void tty_session_apply_language(BrdTtyApp *a)
+{
+    BrdDoc *doc = a->sess.doc;
+    if (!doc) return;
+    uint8_t head[BRD_LANG_HEAD_BYTES];
+    size_t n = 0;
+    for (int row = 0; row < 8 && row < doc->line_count && n < sizeof head;
+         row++) {
+        BrdLineBytes lb = brd_doc_line_bytes(doc, row);
+        size_t take = lb.len < sizeof head - n ? lb.len : sizeof head - n;
+        memcpy(head + n, lb.ptr, take);
+        n += take;
+        if (n >= sizeof head || take < lb.len) break;
+        head[n++] = '\n';
+    }
+    attach_language(a, a->sess.path, (const char *)head, n, false);
+    tty_scan_prime(a);
+}
+
 bool tty_session_reload(BrdTtyApp *a)
 {
     if (!a->sess.has_path) {

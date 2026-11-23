@@ -56,3 +56,18 @@
 **A30.** `AmbiwidthNarrowOverride` в конце возвращает `brd_width_set_ambiwidth(0)` — глобальный width-режим больше не течёт в следующие кейсы.
 
 **Прогоны.** `test_tty_app` 101/101, `ctest -LE perf` 55/55, ASan-сборка `test_tty_app` чистая. Доки: `docs/keys.md` (колесо в split). Остались P3: A16 (h-скролл минибуфера), A17 (UTF-8 в статусе), A19 (wrap-persist — задокументирован), A20 (Save As без языка), A23 (OSC-overflow), A24 (idle-поллинг), A29 (мёртвый код).
+## 2026-11-23 — TTY-полировка P3: Save As, статус, минибуфер, OSC, idle, чистка (A16, A17, A20, A23, A24, A29)
+
+**A20.** `tty_session_apply_language` пересобирает head документа (первые строки) и зовёт `attach_language` + `tty_scan_prime`; вызывается после успешного Save As. Сам Save As больше не оставляет `sess.path` на неудавшейся записи: старый путь/`has_path` восстанавливаются, успешная запись канонизируется `realpath`. Тест `SaveAsReattachesLanguage` (fresh doc → out.json = `BRD_LANG_JSON`; провальный второй Save As сохраняет прежний путь).
+
+**A17.** `render_status` сначала заполняет строку пробелами в REVERSE, затем рисует собранный текст через `tty_render_text_utf8`: кириллица в пути больше не превращается в `?`. Тест `StatusRendersUtf8Path` ищет U+0444 в строке статуса.
+
+**A16.** Минибуфер получил горизонтальный сдвиг: `mb_field_shift` считает, сколько клеток поля надо отбросить, чтобы каретка осталась на правом краю; `tty_minibuf_caret_col` учитывает тот же сдвиг, рендер режет поле через `tty_render_utf8_suffix`, label не скроллится. Тест `MinibufferScrollsLongInput` (100 символов: caret=79, хвост виден).
+
+**A23.** При переполнении OSC (>8 МиБ) декодер ставит `osc_skip` и глотает байты до BEL/ST (с учётом ST, разрезанного по feed); payload больше не репарсится как обычный ввод. Тест `OversizedOscSkipsToTerminator`: 8 МиБ + 64 base64-хвоста до BEL, затем `Y` — OSC52-события нет, доходит только `Y`.
+
+**A24.** Idle-таймаут адаптивный: `app_idle_ms` даёт 16 мс только при held ESC, ожидании OSC52, открытой пасте, `find_hl_pending` или `tty_scan_pending`; иначе 120 мс (seal 1.5 с такую гранулярность терпит). Тест `IdleTimeoutAdapts` (fake ops пишет последний timeout).
+
+**A29.** Удалены мёртвые `tty_app_close_request` (+декларация), `find_hl_version` (только записывался) и слоты темы `menu_fg`/`menu_sel_fg` (рендер меню сознательно на REVERSE+default); тесты используют литерал цвета. `tty_scan_pending` оставлен — это тест-шов.
+
+**Прогоны.** `test_tty_app` 105/105, `test_tty_decode` 21/21, `ctest -LE perf` 55/55; ASan (app + decoder) чисто. Остался только A19 (wrap-persist скролла — задокументированный долг контракта, T5.2a).

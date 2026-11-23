@@ -78,7 +78,6 @@ typedef struct BrdTtyApp {
     BrdFindMatch *find_hl;          /* live matches of the open prompt */
     int32_t  find_hl_count, find_hl_current;
     uint64_t find_hl_sig, find_hl_due_us;
-    uint32_t find_hl_version;
     bool     find_hl_pending;
     uint64_t   now_us;
     int32_t    caret_row, caret_col;  /* screen cell after the last frame */
@@ -123,6 +122,3 @@ void tty_app_on_resize(BrdTtyApp *a);
 /* One loop iteration: winch → resize, drain input → dispatch, seal tick,
  * background scan quants, paint when dirty, then wait/flush. */
 void tty_app_iterate(BrdTtyApp *a);
-
-/* Esc/Ctrl+Q/EOF: dirty → the inline save prompt, else quit. */
-void tty_app_close_request(BrdTtyApp *a);
