@@ -1057,3 +1057,12 @@ if (BRED4_ASAN AND MSVC)
     message(WARNING "BRED4_ASAN: no clang_rt.asan_*dynamic DLL next to cl.exe")
   endif()
 endif()
+
+# ── install ─────────────────────────────────────────────────────────
+# br4 is self-contained: settings live in ${XDG_CONFIG_HOME:-~/.config}
+# /bred4, no assets are needed at runtime. GUI targets ship through
+# their own platform flows.
+if (NOT WIN32)
+  include(GNUInstallDirs)
+  install(TARGETS bred4_tty RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+endif()
