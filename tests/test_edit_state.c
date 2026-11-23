@@ -2679,9 +2679,9 @@ UTEST(EditState, ClickPlacesCaretAndArmsDrag)
     ES_EXPECT(e.carets == before + 1);
     ES_EXPECT(e.st.anchor_row == 1 && e.st.anchor_col == 2);
     ES_EXPECT(e.st.banchor_row == 1 && e.st.banchor_cell == 2);
-    ES_EXPECT(e.st.drag_mode != 0);
+    ES_EXPECT(brd_edit_drag_active(&e.st));
     brd_edit_drag_end(&e.st);
-    ES_EXPECT(e.st.drag_mode == 0);
+    ES_EXPECT(!brd_edit_drag_active(&e.st));
     ASSERT_EQ(0, es_fail);
     es_close(&e);
 }

@@ -870,6 +870,40 @@ UTEST(Edit, DoubleClickSelectsWord)
     (void)lh;
 }
 
+UTEST(Edit, WordDragExtendsToPointerWord)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("foo bar baz");
+    float cw, lh, pl, pt, pr;
+    win_edit_debug_geometry(g_edit, g_doc, &cw, &lh, &pl, &pt, &pr);
+    (void)pr;
+    int y = (int)(pt + 0.5f * lh);
+    int x = (int)(pl + 5.5f * cw);               /* inside "bar" */
+    SendMessageW(g_edit, WM_LBUTTONDBLCLK, 0, MAKELPARAM((short)x, (short)y));
+
+    /* the word under the pointer defines the edge, not the anchor word */
+    int x_fwd = (int)(pl + 9.5f * cw);           /* inside "baz" */
+    SendMessageW(g_edit, WM_MOUSEMOVE, MK_LBUTTON,
+                 MAKELPARAM((short)x_fwd, (short)y));
+    BrdView v = cur_view();
+    ASSERT_TRUE(v.has_selection);
+    ASSERT_EQ(4, v.sel_col0);
+    ASSERT_EQ(11, v.sel_col1);
+    ASSERT_EQ(11, v.caret_col);
+
+    int x_back = (int)(pl + 1.5f * cw);          /* inside "foo" */
+    SendMessageW(g_edit, WM_MOUSEMOVE, MK_LBUTTON,
+                 MAKELPARAM((short)x_back, (short)y));
+    v = cur_view();
+    ASSERT_EQ(0, v.sel_col0);
+    ASSERT_EQ(4, v.sel_col1);
+    ASSERT_EQ(0, v.caret_col);
+
+    SendMessageW(g_edit, WM_LBUTTONUP, 0, MAKELPARAM((short)x_back, (short)y));
+    v = cur_view();
+    ASSERT_TRUE(v.has_selection);                /* the drag end keeps it */
+}
+
 UTEST(Edit, BlockViaKeyboardCommandsAndTypingDropsIt)
 {
     ASSERT_TRUE(env_ensure());
@@ -5339,6 +5373,45 @@ UTEST(Edit, WrapDisablesBlockSelection)
     ASSERT_TRUE(v.sel_mode != BRD_SEL_BLOCK);
 }
 
+/* Block selection is unavailable under wrap (Т12), so Alt+down must fall
+ * through to a plain caret click and the drag stays byte-based. */
+UTEST(Edit, AltDragUnderWrapFallsBackToStream)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("");
+    wrap_off_all();
+    win_edit_set_wrap(g_edit, true);
+    open_text("abc\r\ndef");
+    win_edit_set_wrap(g_edit, true);
+
+    float cw, lh, pl, pt, pr;
+    win_edit_debug_geometry(g_edit, g_doc, &cw, &lh, &pl, &pt, &pr);
+    (void)pr;
+    int x0 = (int)(pl + 1.5f * cw);
+    int y0 = (int)(pt + 0.5f * lh);
+    int x1 = (int)(pl + 2.5f * cw);
+    int y1 = (int)(pt + 1.5f * lh);
+
+    win_edit_debug_modifiers(g_edit, false, true, false);
+    SendMessageW(g_edit, WM_LBUTTONDOWN, 0, MAKELPARAM((short)x0, (short)y0));
+    win_edit_debug_modifiers(g_edit, false, false, false);
+    SendMessageW(g_edit, WM_MOUSEMOVE, MK_LBUTTON,
+                 MAKELPARAM((short)x1, (short)y1));
+    SendMessageW(g_edit, WM_LBUTTONUP, 0, MAKELPARAM((short)x1, (short)y1));
+
+    BrdView v = cur_view();
+    ASSERT_TRUE(v.has_selection);
+    ASSERT_EQ(BRD_SEL_STREAM, (int)v.sel_mode);
+    ASSERT_EQ(0, v.sel_row0);
+    ASSERT_EQ(1, v.sel_col0);
+    ASSERT_EQ(1, v.sel_row1);
+    ASSERT_EQ(2, v.sel_col1);
+    ASSERT_EQ(1, v.caret_row);
+    ASSERT_EQ(2, v.caret_col);
+
+    win_edit_set_wrap(g_edit, false);
+}
+
 /* A STREAM selection is logical (byte columns), so toggling wrap must
  * keep it; only BLOCK — unavailable under wrap — is dropped. */
 UTEST(Edit, WrapToggleKeepsStreamSelection)
@@ -6180,6 +6253,7 @@ UTEST(Edit, GotoLineCollapsesBlockAxis)
 {
     ASSERT_TRUE(env_ensure());
     open_text("aa\r\nbb\r\ncc\r\ndd");
+    wrap_off_all();
     win_edit_debug_set_block(g_edit, 0, 1, 3, 1);
     BrdView v = cur_view();
     ASSERT_EQ((int)BRD_SEL_BLOCK, (int)v.sel_mode);

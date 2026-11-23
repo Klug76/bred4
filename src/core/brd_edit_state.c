@@ -2501,6 +2501,11 @@ void brd_edit_drag_end(BrdEditState *st)
     if (st) st->drag_mode = ES_DRAG_NONE;
 }
 
+bool brd_edit_drag_active(const BrdEditState *st)
+{
+    return st && st->drag_mode != ES_DRAG_NONE;
+}
+
 bool brd_edit_begin_block(BrdEditState *st, int row, int32_t cell)
 {
     if (!st || !st->view.doc || wrap_on(st)) return false;

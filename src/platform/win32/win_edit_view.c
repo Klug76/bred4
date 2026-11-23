@@ -129,13 +129,6 @@ bool wrap_on(EditState *st)
     return st->core.view.wrap && st->core.view.wrap_state != NULL;
 }
 
-int line_len_of(EditState *st, int row)
-{
-    BrdView *v = &st->core.view;
-    if (!v->doc || row < 0 || row >= v->doc->line_count) return 0;
-    return (int)brd_doc_line_len(v->doc, row);
-}
-
 /* Pane width or document shape changed: re-measure when wrap is on.
  * A width change invalidates every break, so v_scroll -- a visual row
  * index -- would keep its number but change its content. The top row is
@@ -564,26 +557,6 @@ void finish_caret(EditState *st)
 }
 
 /* ── selection helpers ─────────────────────────────────────────────── */
-
-/* Active corner (row, cell) → byte offset for edits/status. */
-void block_set_active(EditState *st, int row, int32_t cell)
-{
-    BrdView *v = &st->core.view;
-    BrdDoc *doc = v->doc;
-    if (row < 0) row = 0;
-    if (row >= doc->line_count) row = doc->line_count - 1;
-    if (cell < 0) cell = 0;
-
-    v->caret_row  = row;
-    v->caret_cell = cell;
-    v->caret_voff = 0;
-    BrdDeriv *d = brd_grid_ensure_map(doc, row,
-        cell > 0 ? (uint32_t)cell - 1u : 0u, 2u);
-    uint32_t byte = d ? brd_grid_cell_to_byte(d, (uint32_t)cell) : UINT32_MAX;
-    int len = (int)brd_doc_line_len(doc, row);
-    v->caret_col = (byte == UINT32_MAX || (int)byte > len) ? len : (int)byte;
-    brd_edit_goal_sync(&st->core);
-}
 
 typedef struct {
     bool    has_sel;
