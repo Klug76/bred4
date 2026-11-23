@@ -1086,14 +1086,25 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         syntaxOff.target = self
         syntaxMenu.addItem(syntaxOff)
         syntaxMenu.addItem(.separator())
-        for raw in 1..<Int(BRD_LANG_COUNT.rawValue) {
-            let lang = BrdLang(UInt32(raw))
-            let item = NSMenuItem(
-                title: String(cString: brd_lang_display_name(lang)),
-                action: #selector(selectSyntax(_:)), keyEquivalent: "")
-            item.tag = raw
-            item.target = self
-            syntaxMenu.addItem(item)
+        for gi in 0..<brd_lang_group_count() {
+            guard let group = brd_lang_group_at(gi),
+                  let langs = group.pointee.langs else { continue }
+            let title = String(cString: group.pointee.display)
+            let groupItem = NSMenuItem(title: title, action: nil,
+                                       keyEquivalent: "")
+            let groupMenu = NSMenu(title: title)
+            for li in 0..<Int(group.pointee.count) {
+                let raw = Int(langs[li])
+                let lang = BrdLang(UInt32(raw))
+                let item = NSMenuItem(
+                    title: String(cString: brd_lang_display_name(lang)),
+                    action: #selector(selectSyntax(_:)), keyEquivalent: "")
+                item.tag = raw
+                item.target = self
+                groupMenu.addItem(item)
+            }
+            groupItem.submenu = groupMenu
+            syntaxMenu.addItem(groupItem)
         }
         syntaxItem.submenu = syntaxMenu
         viewMenu.addItem(syntaxItem)

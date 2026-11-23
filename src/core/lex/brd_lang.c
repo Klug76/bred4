@@ -156,6 +156,16 @@ const char *brd_lang_display_name(BrdLang lang)
     return "Plain Text";
 }
 
+size_t brd_lang_group_count(void)
+{
+    return brd_lang_groups_count;
+}
+
+const BrdLangGroupEntry *brd_lang_group_at(size_t index)
+{
+    return index < brd_lang_groups_count ? &brd_lang_groups[index] : NULL;
+}
+
 const BrdLangBracketPair *brd_lang_brackets(BrdLang lang, int *count)
 {
     if (count) *count = 0;

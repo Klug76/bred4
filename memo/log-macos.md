@@ -131,3 +131,10 @@
 **Дефекты аудита живьём.** Воспроизведены A1 (OSC 52 query не отправляется), A3 (двойной Esc проглочен, выделение выжило), A7 (shrink 30→8: статус Ln 61, каретка вне окна, видимы L33…L38), A10 (paste в открытом меню правит документ), A11 (клик по статусстроке → Ln 29), A22 (OSC52-ответ без запроса вставляет текст). Остальные P2/P3 — по коду/ASan-probe (§1–§3 аудита).
 
 **Не покрыто.** Реальная визуальная палитра и ширины глифов в Terminal.app (pty-эмулятор сверяет текст, не пиксели), настоящий системный `pbpaste`/ответ терминала на OSC 52 (подставной backend), IME — вне TTY; это остаётся автору. Результат записан в `docs/notes/audit_tty_2026-11-23.md` §8.
+## 2026-11-23 — Группировка меню языков
+
+**Сделано.** View → Syntax в Win32 (и toolbar-дропдаун) и macOS разбит на 7 подгрупп: Programming (C/C++, C#, JavaScript, TypeScript, Swift, Haxe, ActionScript 3), Scripting (Python, PHP, PowerShell, Shell Script, Batch), Web & Markup (HTML, XML, CSS, Markdown), Data & Config (JSON, YAML, INI, CSV, Semicolon CSV, TSV, Registry), Build & Ops (CMake, Makefile, Docker, WinSCP), Shaders (HLSL, ShaderLab), Diffs & VCS (Diff, Git Commit, Git Rebase); Auto/Off остались сверху. Единый источник — `tools/langdefs.py GROUPS`; генератор `gen_lang_table.py` валидирует покрытие (каждый язык ровно один раз) и выдаёт `brd_lang_groups`/`brd_lang_group_at` (`BrdLangGroupEntry` в `brd_lang.h`). Win рекурсивно ищет пункты в подменю для чекмарок, `&` в подписях экранируется (`Web && Markup`); mac по-прежнему ставит state по tag. Settings-списки (Win ComboBox, mac NSPopUpButton) по решению остались плоскими. ID команд Win (`IDM_VIEW_SYNTAX_FIRST + lang - 1`) и теги mac не менялись.
+
+**Проверка.** Сборка (core + Swift) чистая; `ctest -LE perf` 55/55; `test_brd_lex` 40/40, новый кейс `lex.lang_menu_groups` (уникальность групп/подписей, покрытие всех языков, `NULL` за границей). Win-код на mac не компилируется — сборка/визуальная проверка меню Win и меню mac остаются за автором.
+
+**Доки.** `docs/keys.md` (View) и `docs/keys_mac.md` (View → Syntax) обновлены; генератор `--check` зелёный.

@@ -131,7 +131,7 @@ PC-раскладки).
 | `View → Word Wrap` | перенос строк |
 | `View → Virtual Space` | виртуальное пространство (per-extension) |
 | `View → Split` | вторая панель на тот же документ |
-| `View → Syntax` | Auto / Off / язык подсветки |
+| `View → Syntax` | Auto / Off / язык подсветки (подменю групп: Programming, Scripting, Web & Markup, Data & Config, Build & Ops, Shaders, Diffs & VCS) |
 | `View → Appearance` | System / Light / Dark |
 | `⌘,` | app-меню → Settings… |
 | колесо мыши | вертикальный скролл; `Shift` — горизонтальный; `⌃` — зум |

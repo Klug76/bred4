@@ -300,6 +300,37 @@ UTEST(lex, lang_from_name_and_files)
     EXPECT_STREQ("Plain Text", brd_lang_display_name(BRD_LANG_NONE));
 }
 
+UTEST(lex, lang_menu_groups)
+{
+    size_t total = 0;
+    for (size_t g = 0; g < brd_lang_group_count(); g++) {
+        const BrdLangGroupEntry *grp = brd_lang_group_at(g);
+        ASSERT_TRUE(grp != NULL);
+        ASSERT_TRUE(grp->name && grp->name[0]);
+        ASSERT_TRUE(grp->display && grp->display[0]);
+        ASSERT_TRUE(grp->langs != NULL);
+        ASSERT_TRUE(grp->count > 0);
+        for (size_t h = 0; h < g; h++) {
+            const BrdLangGroupEntry *prev = brd_lang_group_at(h);
+            ASSERT_TRUE(prev != NULL);
+            ASSERT_STRNE(grp->name, prev->name);
+            ASSERT_STRNE(grp->display, prev->display);
+        }
+        for (int i = 0; i < grp->count; i++) {
+            int lang = (int)grp->langs[i];
+            ASSERT_TRUE(lang > 0 && lang < BRD_LANG_COUNT);
+            for (size_t h = 0; h < g; h++) {
+                const BrdLangGroupEntry *prev = brd_lang_group_at(h);
+                for (int j = 0; j < prev->count; j++)
+                    ASSERT_NE(lang, (int)prev->langs[j]);
+            }
+            total++;
+        }
+    }
+    ASSERT_EQ((size_t)BRD_LANG_COUNT - 1, total);
+    ASSERT_TRUE(brd_lang_group_at(brd_lang_group_count()) == NULL);
+}
+
 UTEST(lex, lang_sniff)
 {
     EXPECT_EQ(BRD_LANG_PHP,  brd_lang_sniff("  <?php echo 1;", 15));

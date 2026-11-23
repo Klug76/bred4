@@ -87,6 +87,19 @@ BrdLang brd_lang_from_name(const char *name);
 /* Menu label ("JSON", "JavaScript", ...); "Plain Text" for NONE. */
 const char *brd_lang_display_name(BrdLang lang);
 
+/* Menu grouping of the selectable languages (BRD_LANG_NONE is not a
+ * member: platforms render "Auto"/"Off" above the groups). The order is
+ * the curated menu order; generated from tools/langdefs.py. */
+typedef struct {
+    const char *name;      /* stable id, e.g. "programming" */
+    const char *display;   /* menu label, e.g. "Programming" */
+    const uint8_t *langs;  /* BrdLang values in menu order */
+    uint8_t count;
+} BrdLangGroupEntry;
+
+size_t brd_lang_group_count(void);
+const BrdLangGroupEntry *brd_lang_group_at(size_t index);
+
 /* Bracket pairs from the VS Code language configuration; NULL when the
  * language has none. */
 const BrdLangBracketPair *brd_lang_brackets(BrdLang lang, int *count);

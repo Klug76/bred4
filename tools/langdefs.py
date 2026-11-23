@@ -537,3 +537,19 @@ DISPLAY = {
     "docker": "Docker",
     "make": "Makefile",
 }
+
+# Menu grouping of the selectable languages: ordered (id, label, members).
+# Every language must appear exactly once; gen_lang_table.py enforces it.
+# BRD_LANG_NONE is not a member: the platforms render "Auto" and "Off"
+# above the groups.
+GROUPS = [
+    ("programming", "Programming",
+     ["cpp", "cs", "js", "ts", "swift", "haxe", "as3"]),
+    ("scripting", "Scripting", ["python", "php", "ps", "sh", "bat"]),
+    ("web", "Web & Markup", ["html", "xml", "css", "md"]),
+    ("data", "Data & Config",
+     ["json", "yaml", "ini", "csv", "scsv", "tsv", "reg"]),
+    ("build", "Build & Ops", ["cmake", "make", "docker", "winscp"]),
+    ("shaders", "Shaders", ["hlsl", "shaderlab"]),
+    ("vcs", "Diffs & VCS", ["diff", "git-commit", "git-rebase"]),
+]
