@@ -146,10 +146,14 @@ void tty_app_install(BrdTtyApp *a, BrdFile *file, BrdDoc *doc,
                      const char *path)
 {
     TtySession *s = &a->sess;
-    brd_edit_state_close(&a->edit[0]);
-    brd_edit_state_close(&a->edit[1]);
-    if (s->doc) brd_doc_close(s->doc);
-    if (s->file) brd_file_close(s->file);
+    if (!doc) {
+        snprintf(a->msg, sizeof a->msg, "document does not fit the pool");
+        a->failed = true;
+        return;
+    }
+    BrdDoc *old_doc = s->doc;
+    BrdFile *old_file = s->file;
+
     s->file = file;
     s->doc  = doc;
     s->has_path = path != NULL;
@@ -161,26 +165,39 @@ void tty_app_install(BrdTtyApp *a, BrdFile *file, BrdDoc *doc,
     s->saved_once = false;
     s->lang       = BRD_LANG_NONE;
     memset(&s->disk, 0, sizeof s->disk);
-    if (!doc) {
-        snprintf(a->msg, sizeof a->msg, "document does not fit the pool");
-        a->failed = true;
-        return;
-    }
     /* paste_eol: CRLF for a fresh document (win parity); a loaded doc
      * keeps the first EOL brd_doc_from_file detected. */
     if (!file) doc->paste_eol = BRD_EOL_CRLF;
     for (int i = 0; i < 2; i++) {
         a->pane_tag[i].app = a;
         a->pane_tag[i].idx = i;
-        BrdEditEnv env = { .ud = &a->pane_tag[i],
-                           .on_caret    = env_on_caret,
-                           .on_doc_note = env_on_doc_note,
-                           .clip_get    = env_clip_get,
-                           .clip_set    = env_clip_set };
-        brd_edit_state_init(&a->edit[i], doc, &env);
+        if (a->edit[i].wrap_layout) {
+            /* an installed pane keeps its display flags and wrap mode
+             * across the doc swap (win win_edit_set_doc) */
+            brd_edit_swap_doc(&a->edit[i], doc, &a->vp[i]);
+        } else {
+            BrdEditEnv env = { .ud = &a->pane_tag[i],
+                               .on_caret    = env_on_caret,
+                               .on_doc_note = env_on_doc_note,
+                               .clip_get    = env_clip_get,
+                               .clip_set    = env_clip_set };
+            brd_edit_state_init(&a->edit[i], doc, &env);
+        }
     }
+    if (old_doc) brd_doc_close(old_doc);
+    if (old_file) brd_file_close(old_file);
     tty_app_on_resize(a);
-    tty_settings_apply(a);
+    tty_app_focus_pane(a, a->pane);
+}
+
+void tty_app_focus_pane(BrdTtyApp *a, int pane)
+{
+    if (!a) return;
+    if (pane != 1) pane = 0;
+    a->pane = pane;
+    brd_edit_set_focus(&a->edit[0], pane == 0);
+    brd_edit_set_focus(&a->edit[1], pane == 1);
+    a->needs_paint = true;
 }
 
 /* ── screen ─────────────────────────────────────────────────────────── */

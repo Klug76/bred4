@@ -2589,6 +2589,29 @@ UTEST(EditState, RestoreViewAtCellKeepsVirtualCaret)
     es_close(&e);
 }
 
+UTEST(EditState, RestoreViewSkipsRevealWhenUnfocused)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, "a\nb\nc\nd\ne\nf\ng\nh\ni\nj"));
+    BrdView snap;
+    memset(&snap, 0, sizeof snap);
+    snap.doc = e.doc;
+    snap.caret_row = 5;
+    snap.caret_col = 0;
+    brd_edit_restore_view(&e.st, &snap, vp_std());
+    ES_EXPECT(e.st.view.caret_row == 5);
+    ES_EXPECT(e.st.view.v_scroll == 3);   /* focused: caret revealed */
+
+    snap.v_scroll = 0;
+    brd_edit_set_focus(&e.st, false);
+    brd_edit_restore_view(&e.st, &snap, vp_std());
+    ES_EXPECT(e.st.view.caret_row == 5);
+    ES_EXPECT(e.st.view.v_scroll == 0);   /* inactive pane keeps its view */
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
 UTEST(EditState, CopyViewKeepsSelectionAndAnchors)
 {
     es_fail = 0;

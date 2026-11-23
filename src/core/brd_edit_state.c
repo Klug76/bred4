@@ -5799,7 +5799,10 @@ static void es_restore_view(BrdEditState *st, const BrdEditViewport *vp,
     } else {
         clamp_scroll(st, vp);
     }
-    ensure_caret_visible(st, vp);
+    /* win restore reveals the caret only for the focused pane (the
+     * inactive pane keeps its persisted scroll); a wrapped pane always
+     * reveals because the caret drives the viewport */
+    if (st->focused || wrap_on(st)) ensure_caret_visible(st, vp);
 }
 
 static void es_restore_view_at_cell(BrdEditState *st,

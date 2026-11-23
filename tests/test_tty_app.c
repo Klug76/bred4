@@ -2707,6 +2707,34 @@ UTEST(TtyApp, SaveConflictReload)
     tty_app_close(&a);
 }
 
+UTEST(TtyApp, ReloadKeepsDisplayFlags)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    td_write(&td, "doc.txt", "abc\n");
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "doc.txt", (char[300]){0},
+                                         300)));
+    app_step(&a);
+    a.edit[0].view.show_invisibles = true;
+    ASSERT_TRUE(brd_edit_set_wrap(&a.edit[0], true, &a.vp[0]));
+
+    ASSERT_TRUE(td_write(&td, "doc.txt", "external\n"));
+    app_feed(&a, "\x1b[20~");   /* F9 → File */
+    app_feed(&a, "r");          /* Reload */
+    app_step(&a);
+    ASSERT_TRUE(strstr(a.msg, "reloaded") != NULL);
+    ASSERT_TRUE(a.edit[0].view.show_invisibles);
+    ASSERT_TRUE(a.edit[0].view.wrap);
+
+    tty_app_close(&a);
+}
+
 UTEST(TtyApp, ReloadMenuAndDirtyConfirm)
 {
     FakeOps f;

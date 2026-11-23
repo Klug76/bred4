@@ -106,10 +106,15 @@ void tty_app_close(BrdTtyApp *a);
 /* Open path into the session (false = a.msg carries the reason). */
 bool tty_app_load(BrdTtyApp *a, const char *path);
 
-/* Doc switch: closes the old edit state, releases the previous pair,
- * initializes the machine on the new doc. Called by the session layer. */
+/* Doc switch: keeps the installed pane state (display flags, wrap mode),
+ * swaps the machine onto the new doc or initializes it on the first
+ * install; releases the previous pair. Called by the session layer. */
 void tty_app_install(BrdTtyApp *a, BrdFile *file, BrdDoc *doc,
                      const char *path);
+
+/* Make `pane` the active one: the core focus gate follows the same flag
+ * (brackets and wrap_sync reporting are per-pane). */
+void tty_app_focus_pane(BrdTtyApp *a, int pane);
 
 /* Alt-screen enter/leave (raw mode, 1049h/l, bracketed paste 2004h/l). */
 bool tty_app_enter_screen(BrdTtyApp *a);
