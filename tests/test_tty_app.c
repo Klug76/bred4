@@ -199,6 +199,25 @@ static bool cell_flags(BrdTtyApp *a, int32_t row, int32_t col,
     return c && (c->flags & flags) == flags;
 }
 
+/* ASCII run anywhere on the row (the paint buffer, not the output
+ * stream: this reads what the frame says). */
+static bool row_has(BrdTtyApp *a, int32_t row, const char *needle)
+{
+    size_t n = strlen(needle);
+    if (!n) return true;
+    for (int32_t c = 0; c + (int32_t)n <= a->cur.cols; c++) {
+        size_t k = 0;
+        while (k < n) {
+            const BrdTtyCell *cell = tty_screen_at(&a->cur, row,
+                                                   c + (int32_t)k);
+            if (!cell || cell->cp != (uint32_t)(uint8_t)needle[k]) break;
+            k++;
+        }
+        if (k == n) return true;
+    }
+    return false;
+}
+
 /* Ctrl+F/Ctrl+R prefill the selection, the word under the caret or the
  * last query; tests that type a fresh query drop it first (the prompt
  * has no select-all key). */
@@ -1212,7 +1231,6 @@ UTEST(TtyApp, CopyEmitsOsc52AndPasteUsesResponse)
     tty_clip_store_close(&a.clip);
     tty_clip_store_init(&a.clip);   /* empty store, response still trusted */
     ASSERT_FALSE(a.clip.has);
-    a.osc52_available = true;
     out_reset(&a);
     app_feed(&a, "\x16");       /* Ctrl+V → query */
     app_step(&a);
@@ -1239,19 +1257,191 @@ UTEST(TtyApp, PasteFallsBackToExecOnSilence)
     a.gutter = false;
 
     /* stub exec backend: the terminal never answers, the tool chain does */
-    exec_read_called = true;
+    exec_read_called = false;
     tty_clip_exec_set_backend(stub_exec_read, stub_exec_write);
 
     app_feed(&a, "hi");
     app_step(&a);
-    app_feed(&a, "\x16");       /* Ctrl+V: empty store, no OSC 52 support */
+    app_feed(&a, "\x16");       /* Ctrl+V: empty store, query first */
+    app_step(&a);
+    ASSERT_TRUE(a.paste_pending);
+    ASSERT_FALSE(exec_read_called);
+    /* the terminal stays silent: the 300 ms deadline picks the exec chain */
+    f.now += 300000;
     app_step(&a);
     ASSERT_TRUE(exec_read_called);
     ASSERT_FALSE(a.paste_pending);
     ASSERT_TRUE(cell_is(&a, 1, 2, 'f'));   /* hi + from-exec */
     ASSERT_TRUE(cell_is(&a, 1, 10, 'c'));
 
+    /* a response that arrives after the fallback is stored, not pasted */
+    app_feed(&a, "\x1b]52;c;b2theQ==\x1b\\");
+    app_step(&a);
+    ASSERT_TRUE(a.clip.has);
+    ASSERT_FALSE(cell_is(&a, 1, 11, 'o'));
+
     tty_clip_exec_set_backend(NULL, NULL);
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, QuitConfirmUnnamedOpensSaveAs)
+{
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+
+    app_feed(&a, "X");
+    app_step(&a);
+    app_feed(&a, "\x11");       /* Ctrl+Q on an unnamed dirty doc */
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_CONFIRM, a.mode);
+    app_feed(&a, "y");
+    app_step(&a);
+    /* no path to save to: the win flow opens Save As, the goal waits */
+    ASSERT_EQ(TTY_MODE_PROMPT, a.mode);
+    ASSERT_EQ((int)TTY_MB_SAVE_AS, (int)a.mb.kind);
+    ASSERT_TRUE(a.confirm_save_as);
+    ASSERT_FALSE(a.quit);
+
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    char path[300], buf[64];
+    snprintf(path, sizeof path, "%s/new.txt", td.dir);
+    app_feed(&a, path);
+    app_step(&a);
+    app_feed(&a, "\r");
+    app_step(&a);
+    ASSERT_TRUE(a.quit);
+    ASSERT_TRUE(td_read(&td, "new.txt", buf, sizeof buf));
+    ASSERT_TRUE(strcmp(buf, "X") == 0);
+    tty_app_close(&a);
+
+    /* Esc cancels the Save As and with it the quit */
+    fake_init(&f);
+    BrdTtyApp b;
+    BrdTtyOps ops2 = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&b, &ops2));
+    b.gutter = false;
+    app_feed(&b, "X");
+    app_step(&b);
+    app_feed(&b, "\x11");
+    app_step(&b);
+    app_feed(&b, "y");
+    app_step(&b);
+    ASSERT_EQ(TTY_MODE_PROMPT, b.mode);
+    app_feed(&b, "\x1b");
+    app_step(&b);
+    ASSERT_EQ(TTY_MODE_NONE, b.mode);
+    ASSERT_FALSE(b.confirm_save_as);
+    ASSERT_FALSE(b.quit);
+    tty_app_close(&b);
+}
+
+UTEST(TtyApp, ConfirmSaveErrorShowsMessage)
+{
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+
+    app_feed(&a, "X");
+    app_step(&a);
+    /* a path whose directory does not exist: the write fails */
+    snprintf(a.sess.path, sizeof a.sess.path, "/nonexistent-bred4/out.txt");
+    a.sess.has_path = true;
+    app_feed(&a, "\x11");
+    app_step(&a);
+    app_feed(&a, "y");
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_CONFIRM, a.mode);
+    ASSERT_FALSE(a.quit);
+    ASSERT_TRUE(strstr(a.msg, "save:") != NULL);
+    /* the failure is visible in the confirm line, not hidden */
+    ASSERT_TRUE(row_has(&a, a.cur.rows - 1, "save:"));
+    ASSERT_TRUE(row_has(&a, a.cur.rows - 1, "Save changes?"));
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, GutterGrowthRelayoutsViewport)
+{
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+
+    ASSERT_EQ(3, tty_render_gutter_width(&a));   /* one line: "  1 " */
+    ASSERT_EQ(TTY_COLS - 3, a.vp[0].cells);
+
+    /* 100 Enter presses cross the 3→4 digit boundary; chunks keep the
+     * decoder queue (32 events) from dropping them */
+    char nl[11];
+    memset(nl, '\n', 10);
+    nl[10] = 0;
+    for (int i = 0; i < 10; i++) app_feed(&a, nl);
+    app_step(&a);
+    ASSERT_EQ(101, a.sess.doc->line_count);
+    ASSERT_EQ(4, tty_render_gutter_width(&a));
+    ASSERT_EQ(a.layout_gutter, tty_render_gutter_width(&a));
+    ASSERT_EQ(TTY_COLS - 4, a.vp[0].cells);
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, ShrinkRevealsCaret)
+{
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+
+    char nl[11];
+    memset(nl, '\n', 10);
+    nl[10] = 0;
+    for (int i = 0; i < 5; i++) app_feed(&a, nl);
+    app_step(&a);
+    int32_t caret_row = a.edit[0].view.caret_row;
+    ASSERT_TRUE(caret_row > 40);
+    ASSERT_TRUE(caret_row < a.edit[0].view.v_scroll + a.vp[0].rows);
+
+    /* 24 → 6 rows: the caret must not fall below the shorter viewport */
+    f.rows = 6;
+    f.winch = true;
+    app_step(&a);
+    ASSERT_EQ(6, a.cur.rows);
+    ASSERT_EQ(4, a.vp[0].rows);
+    ASSERT_TRUE(caret_row >= a.edit[0].view.v_scroll);
+    ASSERT_TRUE(caret_row < a.edit[0].view.v_scroll + a.vp[0].rows);
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, WideStatuslineStaysInBounds)
+{
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+
+    /* wider than the 1024-byte status builder: ASan catches an OOB read */
+    f.cols = 1100;
+    f.winch = true;
+    app_step(&a);
+    ASSERT_EQ(1100, a.cur.cols);
+    ASSERT_TRUE(row_has(&a, a.cur.rows - 1, "[No Name]"));
+    ASSERT_TRUE(cell_flags(&a, a.cur.rows - 1, a.cur.cols - 1,
+                           BRD_TTY_CF_REVERSE));
+
     tty_app_close(&a);
 }
 

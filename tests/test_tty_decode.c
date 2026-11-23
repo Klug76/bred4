@@ -335,6 +335,69 @@ UTEST(TtyDecode, Utf8PassesThrough)
                     "\xE4\xBD\xA0\xE5\xA5\xBD");
 }
 
+UTEST(TtyDecode, Utf8SplitByReadBoundary)
+{
+    /* one read ends on a lead byte: the decoder holds it for the tail,
+     * so the core never sees a lone lead (two TEXT events would merge
+     * in the recorder, so the boundaries are checked raw) */
+    BrdTtyDecode d;
+    tty_decode_init(&d);
+    tty_decode_feed(&d, (const uint8_t *)"\xD0", 1);
+    BrdTtyEvent ev;
+    ASSERT_FALSE(tty_decode_pop(&d, &ev));
+    tty_decode_feed(&d, (const uint8_t *)"\xBF", 1);
+    ASSERT_TRUE(tty_decode_pop(&d, &ev));
+    ASSERT_EQ((int)BRD_TTY_EV_TEXT, (int)ev.kind);
+    ASSERT_EQ(2, (int)ev.utf8_len);
+    ASSERT_EQ(0, memcmp(ev.utf8, "\xD0\xBF", 2));
+    ASSERT_FALSE(tty_decode_pop(&d, &ev));
+
+    /* a 4-byte scalar split in two reads holds three bytes */
+    tty_decode_feed(&d, (const uint8_t *)"\xF0\x9F", 2);
+    ASSERT_FALSE(tty_decode_pop(&d, &ev));
+    tty_decode_feed(&d, (const uint8_t *)"\x98\x80", 2);
+    ASSERT_TRUE(tty_decode_pop(&d, &ev));
+    ASSERT_EQ(4, (int)ev.utf8_len);
+    ASSERT_EQ(0, memcmp(ev.utf8, "\xF0\x9F\x98\x80", 4));
+    ASSERT_FALSE(tty_decode_pop(&d, &ev));
+
+    /* a non-continuation resolves the held prefix as text */
+    tty_decode_feed(&d, (const uint8_t *)"\xD0", 1);
+    tty_decode_feed(&d, (const uint8_t *)"A", 1);
+    ASSERT_TRUE(tty_decode_pop(&d, &ev));
+    ASSERT_EQ(1, (int)ev.utf8_len);
+    ASSERT_EQ(0, memcmp(ev.utf8, "\xD0", 1));
+    ASSERT_TRUE(tty_decode_pop(&d, &ev));
+    ASSERT_EQ(1, (int)ev.len);
+    ASSERT_EQ(0, memcmp(ev.bytes, "A", 1));
+
+    tty_decode_close(&d);
+}
+
+UTEST(TtyDecode, EscEscInOneFeed)
+{
+    RecStream s;
+    rec_run(&s, ESC ESC, false, false);
+    ASSERT_EQ(0, s.fail);
+    ASSERT_EQ(2, s.n);
+    rec_expect_key(&s, 0, BRD_TTY_KEY_ESC, 0);
+    rec_expect_key(&s, 1, BRD_TTY_KEY_ESC, 0);
+
+    /* split by reads with a flush between gives the same two presses */
+    rec_run(&s, ESC ESC, true, false);
+    ASSERT_EQ(0, s.fail);
+    ASSERT_EQ(2, s.n);
+    rec_expect_key(&s, 0, BRD_TTY_KEY_ESC, 0);
+    rec_expect_key(&s, 1, BRD_TTY_KEY_ESC, 0);
+
+    /* the second ESC still opens a sequence: ESC, then Up */
+    rec_run(&s, ESC ESC "[A", false, false);
+    ASSERT_EQ(0, s.fail);
+    ASSERT_EQ(2, s.n);
+    rec_expect_key(&s, 0, BRD_TTY_KEY_ESC, 0);
+    rec_expect_key(&s, 1, BRD_TTY_KEY_UP, 0);
+}
+
 UTEST(TtyDecode, JunkDoesNotSwallowText)
 {
     RecStream s;

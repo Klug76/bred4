@@ -12,6 +12,9 @@
  *    \x7f plain BACKSPACE;
  *  - a bare ESC resolves only through tty_decode_flush (the caller owns
  *    the read-timeout decision);
+ *  - an ESC ESC pair in one feed is two presses, not an Alt prefix;
+ *  - a UTF-8 sequence split by a read boundary is held until its tail
+ *    arrives, so a lead byte never reaches the core alone;
  *  - inside bracketed paste no sequence is parsed until the 201~ closer
  *    (matched even when split across feeds, via the held prefix);
  *  - the OSC 52 clipboard response is the one owning event: its bytes
@@ -47,6 +50,17 @@ static void ev_text_slice(BrdTtyDecode *d, const uint8_t *bytes, uint32_t len,
 {
     BrdTtyEvent ev = { .kind = BRD_TTY_EV_TEXT, .mods = mods,
                        .bytes = bytes, .len = len };
+    ev_push(d, &ev);
+}
+
+/* A scalar assembled from decoder state: carried inline, so the event
+ * does not point into the reusable hold buffer. */
+static void ev_text_inline(BrdTtyDecode *d, const uint8_t *bytes,
+                           uint32_t len, uint32_t mods)
+{
+    BrdTtyEvent ev = { .kind = BRD_TTY_EV_TEXT, .mods = mods,
+                       .utf8_len = len };
+    memcpy(ev.utf8, bytes, len);
     ev_push(d, &ev);
 }
 
@@ -407,12 +421,34 @@ static void paste_feed(BrdTtyDecode *d, const uint8_t *data, uint32_t len,
 void tty_decode_feed(BrdTtyDecode *d, const uint8_t *data, uint32_t len)
 {
     uint32_t i = 0;
+
+    /* 0. a UTF-8 sequence split by the previous feed read */
+    if (d->utf8_hold_len) {
+        uint8_t lead = d->utf8_hold[0];
+        uint32_t want = lead >= 0xF0 ? 4 : lead >= 0xE0 ? 3 : 2;
+        while (d->utf8_hold_len < want && i < len
+               && (data[i] & 0xC0) == 0x80)
+            d->utf8_hold[d->utf8_hold_len++] = data[i++];
+        if (d->utf8_hold_len < want && i >= len) return;   /* still split */
+        /* complete, or the next byte is not a continuation: a broken
+         * lead is handed up as text rather than swallowed */
+        ev_text_inline(d, d->utf8_hold, d->utf8_hold_len, 0);
+        d->utf8_hold_len = 0;
+    }
+
     while (i < len) {
         uint8_t c = data[i];
 
         /* 1. sequence assembly (held from a previous feed) */
         if (d->seq_len > 0) {
             if (d->seq_esc) {
+                if (c == 0x1B) {
+                    /* ESC ESC is two presses, not an Alt prefix: deliver
+                     * the first and keep the second as a lone ESC */
+                    ev_key(d, BRD_TTY_KEY_ESC, 0);
+                    i++;
+                    continue;
+                }
                 d->seq[1] = c;
                 d->seq_len = 2;
                 d->seq_esc = false;
@@ -519,6 +555,13 @@ void tty_decode_feed(BrdTtyDecode *d, const uint8_t *data, uint32_t len)
             uint32_t have = len - i;
             uint32_t k = 1;
             while (k < want && k < have && (data[i + k] & 0xC0) == 0x80) k++;
+            if (k < want && k == have) {
+                /* the sequence continues in the next read */
+                memcpy(d->utf8_hold, data + i, k);
+                d->utf8_hold_len = k;
+                i = len;
+                continue;
+            }
             ev_text_slice(d, data + i, k, 0);
             i += k;
             continue;

@@ -90,6 +90,7 @@ void tty_minibuf_close(BrdTtyApp *a)
 {
     mb_clear_candidates(&a->mb);
     memset(&a->mb, 0, sizeof a->mb);
+    a->confirm_save_as = false;
     a->mode = TTY_MODE_NONE;
     a->needs_paint = true;
 }
@@ -627,14 +628,16 @@ static void mb_execute(BrdTtyApp *a)
         tty_minibuf_close(a);   /* the message survives the close */
         (void)tty_session_open_file(a, path);
         return;
-    case TTY_MB_SAVE_AS:
+    case TTY_MB_SAVE_AS: {
         if (!mb->len) return;
+        bool resume = a->confirm_save_as;
         mb_expand(a, path, sizeof path);
         snprintf(a->sess.path, sizeof a->sess.path, "%s", path);
         a->sess.has_path = true;
         tty_minibuf_close(a);
-        (void)tty_session_save(a);
+        if (tty_session_save(a) && resume) tty_keys_confirm_resume(a);
         return;
+    }
     case TTY_MB_FIND:
         if (!mb->len) return;   /* an empty query keeps the prompt open */
         find_push_history(a, mb->buf, mb->len);

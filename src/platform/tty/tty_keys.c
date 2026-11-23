@@ -170,7 +170,7 @@ static void start_paste(BrdTtyApp *a, bool plain)
         brd_edit_paste(&a->edit[a->pane], plain, a->now_us, &a->vp[a->pane]);
         return;
     }
-    if (!a->osc52_available) {
+    if (a->osc52_blocked) {
         tty_keys_paste_via_exec(a, plain);
         return;
     }
@@ -384,7 +384,7 @@ void tty_keys_exec_action(BrdTtyApp *a, TtyAction act, int arg, bool extend)
 
 /* ── modal modes ────────────────────────────────────────────────────── */
 
-static void confirm_done(BrdTtyApp *a)
+void tty_keys_confirm_resume(BrdTtyApp *a)
 {
     if (a->confirm_goal == TTY_CONFIRM_OPEN) {
         tty_minibuf_begin(a, TTY_MB_OPEN, "");
@@ -403,15 +403,22 @@ static void confirm_done(BrdTtyApp *a)
 static void confirm_answer(BrdTtyApp *a, char ch)
 {
     if (ch == 'y' || ch == 'Y') {
+        if (!a->sess.has_path) {
+            /* win opens Save As from the same prompt; the goal is
+             * resumed by the prompt after a successful save */
+            a->confirm_save_as = true;
+            tty_minibuf_begin(a, TTY_MB_SAVE_AS, "");
+            return;
+        }
         if (tty_session_save(a)) {
             a->mode = TTY_MODE_NONE;
-            confirm_done(a);
+            tty_keys_confirm_resume(a);
         }
         return;
     }
     if (ch == 'n' || ch == 'N') {
         a->mode = TTY_MODE_NONE;
-        confirm_done(a);
+        tty_keys_confirm_resume(a);
     }
 }
 
@@ -825,10 +832,11 @@ void tty_keys_event(BrdTtyApp *a, const BrdTtyEvent *ev)
                                         &text_len, &sel);
         free((void *)ev->bytes);
         if (ok) {
-            a->osc52_available = true;
+            bool answer_pending = a->paste_pending;
+            a->osc52_blocked = false;
             a->paste_pending = false;
             tty_clip_set(&a->clip, text, (uint32_t)text_len, false);
-            if (text_len) {
+            if (answer_pending && text_len) {
                 if (a->mode == TTY_MODE_PROMPT)
                     tty_minibuf_paste(a, text, (uint32_t)text_len);
                 else

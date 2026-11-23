@@ -184,15 +184,13 @@ void tty_app_install(BrdTtyApp *a, BrdFile *file, BrdDoc *doc,
 
 /* ── screen ─────────────────────────────────────────────────────────── */
 
-void tty_app_on_resize(BrdTtyApp *a)
+/* Install the text-area geometry; runs on every resize and whenever the
+ * gutter width changes with the document shape (a new digit). */
+static void app_layout(BrdTtyApp *a)
 {
-    int32_t rows = 0, cols = 0;
-    if (!a->ops.get_size(a->ops.ud, &rows, &cols)) return;
-    if (rows < 1) rows = 1;
-    if (cols < 4) cols = 4;
-    if (!tty_screen_resize(&a->cur, rows, cols)) return;
     int32_t chrome = TTY_MENU_BAR_ROWS + 1 + (a->split ? 1 : 0);
-    int32_t text_rows = rows > chrome ? rows - chrome : 1;
+    int32_t text_rows = a->cur.rows > chrome ? a->cur.rows - chrome : 1;
+    a->layout_gutter = a->gutter ? tty_render_gutter_width(a) : 0;
     for (int i = 0; i < 2; i++) {
         if (a->split) {
             /* pane1 loses a row to the visible separator */
@@ -202,13 +200,36 @@ void tty_app_on_resize(BrdTtyApp *a)
             a->vp[i].rows = text_rows;
         }
         if (a->vp[i].rows < 1) a->vp[i].rows = 1;
-        a->vp[i].cells = cols;
-        if (a->gutter && a->vp[i].cells > 4)
-            a->vp[i].cells -= tty_render_gutter_width(a);
+        a->vp[i].cells = a->cur.cols;
+        if (a->layout_gutter && a->vp[i].cells > 4)
+            a->vp[i].cells -= a->layout_gutter;
         if (a->vp[i].cells < 4) a->vp[i].cells = 4;
-        brd_edit_wrap_sync(&a->edit[i], &a->vp[i]);
+        uint32_t sync = brd_edit_wrap_sync(&a->edit[i], &a->vp[i]);
+        /* win edit_resize: a width reflow reveals only a caret that was
+         * in the viewport, a pure height change always does */
+        bool reveal = (sync & BRD_EDIT_WRAP_SYNC_WIDTH_CHANGED)
+                          ? (sync & BRD_EDIT_WRAP_SYNC_CARET_VISIBLE) != 0
+                          : true;
+        if (i == a->pane && reveal)
+            brd_edit_reveal_caret(&a->edit[i], &a->vp[i]);
     }
     a->needs_paint = true;
+}
+
+static void app_layout_check(BrdTtyApp *a)
+{
+    int32_t gutter = a->gutter ? tty_render_gutter_width(a) : 0;
+    if (gutter != a->layout_gutter) app_layout(a);
+}
+
+void tty_app_on_resize(BrdTtyApp *a)
+{
+    int32_t rows = 0, cols = 0;
+    if (!a->ops.get_size(a->ops.ud, &rows, &cols)) return;
+    if (rows < 1) rows = 1;
+    if (cols < 4) cols = 4;
+    if (!tty_screen_resize(&a->cur, rows, cols)) return;
+    app_layout(a);
 }
 
 bool tty_app_enter_screen(BrdTtyApp *a)
@@ -305,6 +326,7 @@ void tty_app_iterate(BrdTtyApp *a)
 
     drain_and_dispatch(a);
     if (a->quit) return;
+    app_layout_check(a);
 
     brd_edit_tick(&a->edit[0], a->now_us);
     brd_edit_tick(&a->edit[1], a->now_us);
@@ -313,7 +335,7 @@ void tty_app_iterate(BrdTtyApp *a)
         /* the terminal did not answer the OSC 52 query: fall back to the
          * exec tools and remember it for the next paste */
         a->paste_pending = false;
-        a->osc52_available = false;
+        a->osc52_blocked = true;
         tty_keys_paste_via_exec(a, a->paste_plain);
     }
 
