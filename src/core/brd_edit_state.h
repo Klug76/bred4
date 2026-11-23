@@ -138,6 +138,12 @@ BrdWrap *brd_edit_wrap(BrdEditState *st);
 
 int32_t brd_edit_goal(const BrdEditState *st);
 
+/* Re-derive the sticky goal from the caret (win goal_of_caret): BLOCK
+ * keeps the corner cell, wrap uses the screen column of the visual row.
+ * The caret setters already do this; platform paths that write the view
+ * fields directly (drag, block corner) call it explicitly. */
+void brd_edit_goal_sync(BrdEditState *st);
+
 /* ── scroll (T5.2a) ─────────────────────────────────────────────────── */
 
 /* Maximum scroll for the viewport (win_edit_view.c math): zero while the
@@ -376,6 +382,11 @@ void brd_edit_set_focus(BrdEditState *st, bool focused);
 
 /* Bracket-pair highlighting setting (win highlight_brackets). */
 void brd_edit_set_highlight_brackets(BrdEditState *st, bool on);
+
+/* Rebuild the bracket pair cache now (win bracket_refresh): the platform
+ * calls it after a lex generation change; focus and the setters already
+ * refresh on their own. */
+void brd_edit_refresh_brackets(BrdEditState *st);
 
 /* ── view persist (T1.4) ────────────────────────────────────────────── */
 

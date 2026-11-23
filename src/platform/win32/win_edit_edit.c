@@ -132,7 +132,7 @@ static void after_edit(EditState *st, int new_row, int new_col)
     LARGE_INTEGER ptc = { 0 };
     int prof = win_log_prof();
     if (prof) QueryPerformanceCounter(&ptc);
-    set_caret(st, new_row, new_col, true);
+    brd_edit_set_caret(&st->core, new_row, new_col, true);
     finish_caret(st);
     if (prof)
         win_log(WIN_LOG_INFO, "prof: after_edit %.1f ms",
@@ -758,14 +758,15 @@ static bool find_run(EditState *st, const uint8_t *pat, uint32_t plen,
         return false;
     }
 
-    drop_block(st);
+    brd_edit_drop_block(&st->core);
     brd_view_clear_selection(&st->core.view);
     int anchor_row = hit.row;
     int anchor_col = backward ? (int)(hit.col + hit.len) : (int)hit.col;
     st->core.anchor_row  = anchor_row;
     st->core.anchor_col  = anchor_col;
-    set_caret(st, hit.row,
-              backward ? (int)hit.col : (int)(hit.col + hit.len), true);
+    brd_edit_set_caret(&st->core, hit.row,
+                       backward ? (int)hit.col : (int)(hit.col + hit.len),
+                       true);
     brd_view_set_stream(&st->core.view, anchor_row, anchor_col,
                         st->core.view.caret_row, st->core.view.caret_col);
     st->core.banchor_row  = st->core.view.caret_row;
@@ -1088,7 +1089,7 @@ bool win_edit_replace_all(HWND hwnd, const uint8_t *pattern, uint32_t len,
         return false;
     }
 
-    drop_block(st);
+    brd_edit_drop_block(&st->core);
     brd_view_clear_selection(&st->core.view);
     st->core.find_hit_valid = false;
 

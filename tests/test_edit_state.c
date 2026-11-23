@@ -2907,6 +2907,30 @@ UTEST(EditState, FocusGatesBracketCache)
     es_close(&e);
 }
 
+UTEST(EditState, GoalSyncAndBracketRefresh)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, "x(a)"));
+    ASSERT_TRUE(brd_lex_attach(e.doc, BRD_LANG_CPP));
+
+    /* the setters keep their own caches; a direct view write (drag/block
+     * paths) is exactly what the explicit refresh exists for */
+    brd_edit_set_caret(&e.st, 0, 0, true);           /* 'x': no pair */
+    ASSERT_EQ(0, (int)e.st.view.brk_kind);
+    e.st.view.caret_row = 0;
+    e.st.view.caret_col = 1;
+    brd_edit_refresh_brackets(&e.st);
+    ASSERT_TRUE(e.st.view.brk_kind != 0);
+
+    brd_edit_set_caret(&e.st, 0, 2, false);          /* goal stays at 0 */
+    ASSERT_EQ(0, (int)brd_edit_goal(&e.st));
+    brd_edit_goal_sync(&e.st);
+    ASSERT_EQ(2, (int)brd_edit_goal(&e.st));
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
 UTEST(EditState, WrapSyncHidesCaretFlagWhenUnfocused)
 {
     es_fail = 0;

@@ -475,9 +475,10 @@ static void block_finish(EditState *st, int row, int32_t cell)
     v->caret_cell = -1;
     v->caret_voff = 0;
     if (!wrap_on(st) && v->vspace) {
-        set_caret_cell(st, row, cell, -1, true);
+        brd_edit_set_caret_cell(&st->core, row, cell, -1, true);
     } else {
-        set_caret(st, row, block_col_of_cell(v->doc, row, cell), true);
+        brd_edit_set_caret(&st->core, row,
+                           block_col_of_cell(v->doc, row, cell), true);
     }
     finish_caret(st);
 }
@@ -532,8 +533,8 @@ static void axis_collapse(EditState *st, const BrdEditInfo *chain,
                           int32_t row, int32_t col)
 {
     BrdView *v = &st->core.view;
-    drop_block(st);
-    set_caret(st, row, col, true);
+    brd_edit_drop_block(&st->core);
+    brd_edit_set_caret(&st->core, row, col, true);
     if (chain) {
         BrdOpSelSnap post = sel_snap_of(st);
         brd_doc_group_post_sel(v->doc, &post);
@@ -1354,10 +1355,10 @@ bool win_block_paste_rows(EditState *st, const uint8_t *const *rows,
         chain = &ins[0];
     }
 
-    drop_block(st);
+    brd_edit_drop_block(&st->core);
     if (caret_set) {
         int cr = active_row + (active_row - r0 + 1) * (nrows - 1);
-        set_caret(st, cr, caret_col, true);
+        brd_edit_set_caret(&st->core, cr, caret_col, true);
         finish_caret(st);
     }
     {

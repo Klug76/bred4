@@ -1100,7 +1100,7 @@ void win_edit_cmd_paste_ex(EditState *st, bool plain)
         return;
     }
 
-    drop_block(st);
+    brd_edit_drop_block(&st->core);
 
     int row = v->caret_row, col = v->caret_col;
     BrdEditInfo ei;
