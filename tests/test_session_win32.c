@@ -207,7 +207,7 @@ UTEST_F(SessionFixture, NewIsClean)
     ASSERT_EQ(BRD_EOL_CRLF, doc->paste_eol);
 }
 
-UTEST_F(SessionFixture, EditUndoBeforeFirstSave)
+UTEST_F(SessionFixture, EditUndoBeforeFirstSaveStaysDirty)
 {
     BrdDoc *doc = brd_doc_new(utest_fixture->pool);
     ASSERT_TRUE(doc != NULL);
@@ -218,12 +218,11 @@ UTEST_F(SessionFixture, EditUndoBeforeFirstSave)
     ASSERT_TRUE(win_session_note_doc_changed(&utest_fixture->s));
     ASSERT_TRUE(win_session_dirty(&utest_fixture->s));
 
+    /* the core rule counts content versions: undo bumps it as well */
     ASSERT_TRUE(undo_all(doc));
     ASSERT_EQ(0, doc->hist.pos);
-    ASSERT_TRUE(win_session_note_doc_changed(&utest_fixture->s));
-    ASSERT_FALSE(win_session_dirty(&utest_fixture->s));
-
     ASSERT_FALSE(win_session_note_doc_changed(&utest_fixture->s));
+    ASSERT_TRUE(win_session_dirty(&utest_fixture->s));
 }
 
 UTEST_F(SessionFixture, SaveCommitsAndSticks)

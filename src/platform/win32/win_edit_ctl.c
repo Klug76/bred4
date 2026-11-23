@@ -312,149 +312,21 @@ void win_edit_restore_view_at_cell(HWND edit, const BrdView *snapshot,
     restore_view_tail(st);
 }
 
-static uint8_t affinity_of(uint8_t a)
-{
-    return a == BRD_WRAP_AFFINITY_END ? BRD_WRAP_AFFINITY_END
-                                      : BRD_WRAP_AFFINITY_START;
-}
-
-static bool restore_source_impl(EditState *st, HWND edit,
-                                const BrdView *snapshot,
-                                size_t src_off, size_t line_off,
-                                bool at_eol, uint8_t affinity)
-{
-    BrdDoc *doc = st->core.view.doc;
-    if (!doc || !doc->file || !snapshot) return false;
-
-    int row = 0;
-    uint32_t col = 0;
-    if (at_eol) {
-        if (!brd_file_source_line_start(doc->file, line_off, &row))
-            return false;
-        if (row < 0) row = 0;
-        if (row >= doc->line_count) row = doc->line_count - 1;
-        col = brd_doc_line_len(doc, row);
-    } else {
-        if (!brd_file_source_point(doc->file, src_off, &row, &col, NULL))
-            return false;
-        if (row < 0) row = 0;
-        if (row >= doc->line_count) row = doc->line_count - 1;
-        uint32_t len = brd_doc_line_len(doc, row);
-        if (col > len) col = len;
-    }
-
-    BrdView snap = *snapshot;
-    snap.caret_row = row;
-    snap.caret_col = (int32_t)col;
-    snap.caret_cell = -1;
-    snap.caret_voff = 0;
-    snap.caret_affinity = affinity_of(affinity);
-    win_edit_restore_view(edit, &snap);
-    return true;
-}
-
-void win_edit_restore_view_at_source(HWND edit, const BrdView *snapshot,
-                                     size_t src_off, size_t line_off,
-                                     bool at_eol, uint8_t affinity)
-{
-    EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
-    if (!st || !snapshot || !st->core.view.doc) return;
-    if (!restore_source_impl(st, edit, snapshot, src_off, line_off,
-                              at_eol, affinity))
-        win_edit_restore_view(edit, snapshot);
-}
-
 bool win_edit_capture_persist(HWND edit, const BrdSaveOpts *disk_opts,
                               BrdViewPersist *out)
 {
     EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
     if (!st || !st->core.view.doc || !out) return false;
-
-    BrdView v;
-    win_edit_get_view(edit, &v);
-
-    brd_view_persist_init(out);
-    out->flags = BRD_VIEW_HAS_CARET | BRD_VIEW_HAS_SCROLL;
-    out->caret_row = v.caret_row;
-    out->caret_col = v.caret_col;
-    out->caret_cell = v.caret_cell;
-    if (out->caret_cell < 0) {
-        out->caret_cell = edit_cell_of_col(st, v.caret_row,
-                                           v.caret_col < 0
-                                               ? 0 : (uint32_t)v.caret_col);
-    }
-    if (out->caret_cell >= 0) out->flags |= BRD_VIEW_HAS_CELL;
-    out->caret_affinity = affinity_of(v.caret_affinity);
-    out->h_scroll = v.h_scroll;
-    out->v_scroll = v.v_scroll;
-
-    int row = v.caret_row;
-    if (row < 0) row = 0;
-    if (row >= v.doc->line_count) row = v.doc->line_count - 1;
-    uint32_t col = v.caret_col < 0 ? 0 : (uint32_t)v.caret_col;
-    uint32_t len = brd_doc_line_len(v.doc, row);
-    if (col > len) col = len;
-    out->src_at_eol = col == len;
-
-    if (!disk_opts || !v.doc->file) return true;
-
-    BrdSourceOffsets so;
-    if (!brd_doc_source_offsets(v.doc, disk_opts, row, col, &so))
-        return true;
-    out->flags |= BRD_VIEW_HAS_SOURCE;
-    out->src_off = (uint64_t)so.caret;
-    out->src_line_off = (uint64_t)so.line;
-    return true;
+    return brd_edit_capture_persist(&st->core, disk_opts, out);
 }
 
 void win_edit_restore_view_persist(HWND edit, const BrdViewPersist *p)
 {
     EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
     if (!st || !p || !st->core.view.doc) return;
-
-    BrdView v;
-    memset(&v, 0, sizeof v);
-    v.doc = st->core.view.doc;
-    v.caret_row = p->caret_row;
-    v.caret_col = p->caret_col;
-    v.caret_cell = p->caret_cell;
-    v.caret_affinity = affinity_of(p->caret_affinity);
-    v.h_scroll = p->h_scroll;
-    v.v_scroll = p->v_scroll;
-    if (!(p->flags & BRD_VIEW_HAS_SOURCE) && p->src_at_eol) {
-        int row = v.caret_row;
-        if (row < 0) row = 0;
-        if (row >= v.doc->line_count) row = v.doc->line_count - 1;
-        v.caret_row = row;
-        v.caret_col = (int32_t)brd_doc_line_len(v.doc, row);
-    }
-
-    if (p->flags & BRD_VIEW_HAS_SOURCE) {
-        if (restore_source_impl(st, edit, &v, (size_t)p->src_off,
-                                (size_t)p->src_line_off,
-                                p->src_at_eol != 0, p->caret_affinity)) {
-            /* The source anchor wins over the byte caret, but a matching
-             * restored position still carries the virtual/intra cell. */
-            BrdView *cur = &st->core.view;
-            if ((p->flags & BRD_VIEW_HAS_CELL) && p->caret_cell >= 0
-                && !wrap_on(st) && cur->vspace
-                && cur->caret_row == p->caret_row
-                && cur->caret_col == p->caret_col) {
-                brd_edit_set_caret_cell(&st->core, cur->caret_row,
-                                        p->caret_cell, -1, true);
-                clamp_scroll(st);
-                if (st->core.focused) ensure_caret_visible(st);
-                update_scrollbar(st);
-                InvalidateRect(edit, NULL, FALSE);
-            }
-            return;
-        }
-    }
-    if ((p->flags & BRD_VIEW_HAS_CELL) && p->caret_cell >= 0) {
-        win_edit_restore_view_at_cell(edit, &v, p->caret_cell);
-    } else {
-        win_edit_restore_view(edit, &v);
-    }
+    BrdEditViewport layout_vp = win_edit_wrap_viewport(st);
+    brd_edit_restore_persist(&st->core, p, &layout_vp);
+    restore_view_tail(st);
 }
 
 bool win_edit_capture_reload_anchor(HWND edit, const BrdSaveOpts *disk_opts,
@@ -465,26 +337,8 @@ bool win_edit_capture_reload_anchor(HWND edit, const BrdSaveOpts *disk_opts,
     memset(out, 0, sizeof *out);
     brd_view_persist_init(&out->view);
     if (!st->core.view.doc) return false;
-    if (!win_edit_capture_persist(edit, disk_opts, &out->view))
-        return false;
-
-    BrdView *v = &st->core.view;
-    if (disk_opts && v->doc->file
-        && st->core.reload_valid
-        && v->doc->doc_id == st->core.reload_doc_id
-        && v->doc->content_version == st->core.reload_version
-        && v->caret_row == st->core.reload_row
-        && v->caret_col == st->core.reload_col) {
-        out->view.flags |= BRD_VIEW_HAS_SOURCE;
-        out->view.src_off = st->core.reload_off;
-        out->view.src_line_off = st->core.reload_line_off;
-        out->view.src_at_eol = st->core.reload_at_eol ? 1 : 0;
-        out->view.caret_affinity = affinity_of(st->core.reload_affinity);
-        out->sticky = true;
-        return true;
-    }
-    st->core.reload_valid = false;
-    return true;
+    return brd_edit_capture_reload(&st->core, disk_opts, &out->view,
+                                   &out->sticky);
 }
 
 void win_edit_restore_reload_anchor(HWND edit, const BrdView *snapshot,
@@ -493,46 +347,15 @@ void win_edit_restore_reload_anchor(HWND edit, const BrdView *snapshot,
     EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
     if (!st || !anchor || !st->core.view.doc) return;
     (void)snapshot;
-    BrdDoc *doc = st->core.view.doc;
-    const BrdViewPersist *p = &anchor->view;
-
-    if (p->flags & BRD_VIEW_HAS_SOURCE) {
-        BrdView snap;
-        memset(&snap, 0, sizeof snap);
-        snap.doc = doc;
-        snap.caret_row = p->caret_row;
-        snap.caret_col = p->caret_col;
-        snap.caret_cell = -1;
-        snap.caret_voff = 0;
-        snap.caret_affinity = affinity_of(p->caret_affinity);
-        snap.h_scroll = p->h_scroll;
-        snap.v_scroll = p->v_scroll;
-        if (restore_source_impl(st, edit, &snap, (size_t)p->src_off,
-                                (size_t)p->src_line_off,
-                                p->src_at_eol != 0, p->caret_affinity)) {
-            st->core.reload_valid    = true;
-            st->core.reload_off      = (uint64_t)p->src_off;
-            st->core.reload_line_off = (uint64_t)p->src_line_off;
-            st->core.reload_at_eol   = p->src_at_eol != 0;
-            st->core.reload_affinity = affinity_of(p->caret_affinity);
-            st->core.reload_doc_id   = doc->doc_id;
-            st->core.reload_version  = doc->content_version;
-            st->core.reload_row      = st->core.view.caret_row;
-            st->core.reload_col      = st->core.view.caret_col;
-            return;
-        }
-    }
-
-    st->core.reload_valid = false;
-    BrdViewPersist fallback = *p;
-    fallback.flags &= ~BRD_VIEW_HAS_SOURCE;
-    win_edit_restore_view_persist(edit, &fallback);
+    BrdEditViewport layout_vp = win_edit_wrap_viewport(st);
+    brd_edit_restore_reload(&st->core, &anchor->view, &layout_vp);
+    restore_view_tail(st);
 }
 
 void win_edit_reload_anchor_clear(HWND edit)
 {
     EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
-    if (st) st->core.reload_valid = false;
+    if (st) brd_edit_reload_anchor_clear(&st->core);
 }
 
 void win_edit_get_caret(HWND edit, int *out_line, int *out_col)
@@ -558,20 +381,8 @@ void win_edit_goto_line(HWND edit, int line)
 {
     EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
     if (!st || !st->core.view.doc) return;
-    BrdDoc *doc = st->core.view.doc;
-
-    int row = line > 0 ? line - 1 : 0;
-    if (row >= doc->line_count) row = doc->line_count - 1;
-
-    brd_edit_drop_block(&st->core);
-    brd_view_clear_selection(&st->core.view);
-    st->core.view.caret_affinity = BRD_WRAP_AFFINITY_START;
-    brd_edit_set_caret(&st->core, row, 0, true);
-    st->core.anchor_row   = st->core.view.caret_row;
-    st->core.anchor_col   = st->core.view.caret_col;
-    st->core.banchor_row  = st->core.view.caret_row;
-    st->core.banchor_cell = 0;
-    finish_caret(st);
+    BrdEditViewport vp = win_edit_viewport(st);
+    brd_edit_goto_line(&st->core, line, win_edit_now_us(st), &vp);
 }
 
 void win_edit_get_char_at_caret(HWND edit, WCHAR *out, int out_cap)

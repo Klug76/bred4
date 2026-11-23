@@ -2377,8 +2377,10 @@ UTEST(EditState, PersistWrapPinsCaretRow)
     ASSERT_TRUE(brd_edit_set_wrap(&e.st, true, vp_std()));
     es_install(&e, 0, 0, 5, 0);
     brd_edit_finish_caret(&e.st, vp_std(), 0);
+    e.st.view.h_scroll = 3;               /* a width-floor artifact */
     BrdViewPersist p;
     ASSERT_TRUE(brd_edit_capture_persist(&e.st, NULL, &p));
+    ES_EXPECT(p.h_scroll == 0);           /* meaningless at another width */
     e.st.view.v_scroll = 0;
     ASSERT_TRUE(brd_edit_restore_persist(&e.st, &p, vp_std()));
     es_expect_caret(&e, 5, 0);

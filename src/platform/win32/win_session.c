@@ -2,6 +2,7 @@
 #include "win_session.h"
 #include "win_log.h"
 #include "win_file_io.h"
+#include "core/brd_edit_state.h"
 #include "core/lex/brd_lang.h"
 #include "core/lex/brd_lex.h"
 #include "core/diag/brd_diag.h"
@@ -430,7 +431,8 @@ void win_session_save_committed(WinSession *s, const WCHAR *path,
                 "baseline: %ls", s->meta.path);
     s->meta.notified_changed = false;
     s->meta.saved_once = true;
-    s->meta.dirty = false;
+    brd_doc_mark_saved(s->doc);
+    s->meta.dirty = brd_edit_dirty(s->doc, s->meta.saved_once);
     if (path_changed && !s->meta.lang[0])
         attach_language(s, s->meta.path, NULL,
                         s->file && s->file->is_binary);
@@ -438,7 +440,7 @@ void win_session_save_committed(WinSession *s, const WCHAR *path,
 
 bool win_session_note_doc_changed(WinSession *s)
 {
-    bool d = s->meta.saved_once || (s->doc && s->doc->hist.pos > 0);
+    bool d = brd_edit_dirty(s->doc, s->meta.saved_once);
     if (d == s->meta.dirty) return false;
     s->meta.dirty = d;
     return true;

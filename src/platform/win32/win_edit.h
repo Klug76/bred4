@@ -239,11 +239,6 @@ bool win_edit_capture_reload_anchor(HWND edit, const BrdSaveOpts *disk_opts,
 void win_edit_restore_reload_anchor(HWND edit, const BrdView *snapshot,
                                     const WinEditReloadAnchor *anchor);
 
-/* One-shot raw-anchor restore (MRU): no sticky state is recorded. */
-void win_edit_restore_view_at_source(HWND edit, const BrdView *snapshot,
-                                     size_t src_off, size_t line_off,
-                                     bool at_eol, uint8_t affinity);
-
 /* Persisted view projection: capture adds the raw-file anchor when the
  * save target is known; restore prefers source, then cell, then byte col. */
 bool win_edit_capture_persist(HWND edit, const BrdSaveOpts *disk_opts,
