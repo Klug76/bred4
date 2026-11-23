@@ -148,6 +148,18 @@ static uint32_t csi_mods(const uint8_t *p, uint32_t len)
 static void csi_dispatch(BrdTtyDecode *d, const uint8_t *p, uint32_t len,
                          uint8_t final)
 {
+    if (len == 2 && p[0] == '[') {
+        /* Linux console: the second '[' is an intermediate byte, and
+         * ESC [ [ A .. E are F1 .. F5. */
+        switch (final) {
+        case 'A': ev_key(d, BRD_TTY_KEY_F1, 0); return;
+        case 'B': ev_key(d, BRD_TTY_KEY_F2, 0); return;
+        case 'C': ev_key(d, BRD_TTY_KEY_F3, 0); return;
+        case 'D': ev_key(d, BRD_TTY_KEY_F4, 0); return;
+        case 'E': ev_key(d, BRD_TTY_KEY_F5, 0); return;
+        default:  return;
+        }
+    }
     if ((final == 'M' || final == 'm') && len >= 4 && p[0] == '<') {
         /* SGR 1006: CSI < b ; x ; y M/m — buttons 0-2, motion 32,
          * wheel 64, mods 4/8/16; x/y are 1-based cells. Everything
@@ -291,10 +303,13 @@ static void seq_reset(BrdTtyDecode *d)
 static bool seq_complete(const BrdTtyDecode *d)
 {
     if (d->seq_ss3) return d->seq_len == 3;   /* ESC O <final> */
-    if (d->seq_csi)
+    if (d->seq_csi) {
+        /* Linux console F1-F5: ESC [ [ A .. E — keep reading past "ESC[[" */
+        if (d->seq_len == 3 && d->seq[2] == '[') return false;
         return d->seq_len >= 2
             && d->seq[d->seq_len - 1] >= 0x40
             && d->seq[d->seq_len - 1] <= 0x7E;
+    }
     return false;
 }
 
