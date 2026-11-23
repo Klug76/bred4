@@ -21,10 +21,10 @@
  * replaced only through win_session_install_*(), which close the outgoing
  * doc and then its file.
  *
- * dirty follows the 24.10 rule: until the first save it mirrors the
- * history depth (undo back to zero cleans it); after the first save any
- * change dirties it and only save/load/new clean up. The field is written
- * only by this module; callers ask win_session_dirty().
+ * dirty follows the core rule (brd_edit_dirty): before the first save a
+ * non-zero content version is dirty (undo does not clean it), after it the
+ * version must match the saved marker and only a save stamps it. The field
+ * is written only by this module; callers ask win_session_dirty().
  *
  * One documented exception: the open dialog's preview owns a transient
  * BrdDoc/BrdFile pair outside the session (PreviewDoc in win_dlg_open.c).

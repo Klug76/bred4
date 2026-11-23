@@ -5925,10 +5925,12 @@ bool brd_edit_capture_persist(BrdEditState *st, const BrdSaveOpts *disk_opts,
     }
     if (out->caret_cell >= 0) out->flags |= BRD_VIEW_HAS_CELL;
     out->caret_affinity = es_persist_affinity((uint8_t)v->caret_affinity);
-    out->h_scroll = v->h_scroll;
     if (v->wrap && v->wrap_state) {
         /* the persist contract is logical rows: under wrap the runtime
-         * value is a visual row, so store the top row's logical line */
+         * value is a visual row, so store the top row's logical line. An
+         * h offset there only exists below the width floor and means
+         * cells inside a row: meaningless at another pane width. */
+        out->h_scroll = 0;
         BrdWrapRow top;
         if (brd_wrap_visual_to_row(v->wrap_state, v->doc, v->v_scroll,
                                    &top))
@@ -5936,6 +5938,7 @@ bool brd_edit_capture_persist(BrdEditState *st, const BrdSaveOpts *disk_opts,
         else
             out->v_scroll = v->caret_row;
     } else {
+        out->h_scroll = v->h_scroll;
         out->v_scroll = v->v_scroll;
     }
 
@@ -5995,7 +5998,7 @@ bool brd_edit_restore_persist(BrdEditState *st, const BrdViewPersist *p,
                 brd_edit_set_caret_cell(st, cur->caret_row, p->caret_cell,
                                         -1, true);
                 clamp_scroll(st, vp);
-                ensure_caret_visible(st, vp);
+                if (st->focused) ensure_caret_visible(st, vp);
             }
             return true;
         }
