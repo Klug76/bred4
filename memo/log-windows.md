@@ -193,3 +193,6 @@
 **Проверка.** Debug `/WX` чисто; `test_edit_win32` 331/331, `test_edit_matrix_win32` 225/225, strict `test_edit_win32_perf` зелёный; `gate.bat` 53/53 + perf 3/3.
 
 **Остаток.** W3b (wrap ownership: set_wrap/wrap_sync/wrap_note/scan + port copy/restore на core + тест `WrapScanTimerFollowsPending`) и W3c (set_caret/finish/goal/drop_block/bracket_refresh/vspace-setter). Планы и P1 уже зафиксированы в аудите — следующий шаг начинать с W3b.
+## 2026-11-23 — Handoff T5.2 win32: W0–W3a, следующий W3b
+
+**Документ.** `docs/notes/handoff_t5_2_win32_2026-11-23.md` — снапшот Windows-линии: что сделано в W0/W1/W2/W3a, инварианты и ловушки (core-дефолты focus/brackets, две viewport-конвенции, единый sel-snap layout, seal через tick+прямой seal, легальный false у движения, fallback `col_step` в delete, scan ownership), состояние тестов (edit 331/331, matrix 225, state 156, gate 53/53 + perf 3/3), остаток W3b/W3c с тремя P1 из аудита и W4–W8, карта файлов, команды проверки (ctest брать из VS) и git-состояние. Handoff создан по просьбе автора как точка входа для следующей сессии; код не менялся.
