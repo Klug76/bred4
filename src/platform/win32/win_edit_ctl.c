@@ -30,9 +30,7 @@ void win_edit_set_doc(HWND edit, BrdDoc *doc)
     /* per-document input state: nothing may leak into the next file */
     win_edit_lex_quiet_reset();
     st->pending_high  = 0;
-    st->dragging      = false;
-    st->drag_block    = false;
-    st->word_drag     = false;
+    brd_edit_drag_end(&st->core);
     st->autoscroll_dir   = 0;
     st->autoscroll_dir_x = 0;
     st->autoscroll_frac  = 0.0;
@@ -148,7 +146,7 @@ void win_edit_set_wrap(HWND edit, bool on)
     BrdEditViewport layout_vp = win_edit_wrap_viewport(st);
     if (!brd_edit_set_wrap(&st->core, on, &layout_vp)) return;
     /* a block drag cannot survive into wrap mode */
-    if (on) st->drag_block = false;
+    if (on) brd_edit_drag_end(&st->core);
     clamp_scroll(st);
     ensure_caret_visible(st);
     update_scrollbar(st);
@@ -252,7 +250,7 @@ void win_edit_set_preview(HWND edit, bool on)
         st->core.view.show_invisibles = false;
         KillTimer(edit, TIMER_BLINK);
         st->core.view.caret_visible = false;
-        st->dragging = false;
+        brd_edit_drag_end(&st->core);
         st->core.view.h_scroll = 0;
         ShowScrollBar(edit, SB_BOTH, FALSE);
     } else {
@@ -777,20 +775,9 @@ void win_edit_debug_set_block(HWND edit, int anchor_row, int anchor_cell,
 {
     EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
     if (!st || !st->core.view.doc) return;
-    BrdDoc *doc = st->core.view.doc;
-
-    if (anchor_row < 0) anchor_row = 0;
-    if (anchor_row >= doc->line_count) anchor_row = doc->line_count - 1;
-    if (anchor_cell < 0) anchor_cell = 0;
-    if (caret_row < 0) caret_row = 0;
-    if (caret_row >= doc->line_count) caret_row = doc->line_count - 1;
-    if (caret_cell < 0) caret_cell = 0;
-
-    st->core.banchor_row  = anchor_row;
-    st->core.banchor_cell = anchor_cell;
-    brd_view_set_block(&st->core.view, anchor_row, anchor_cell,
-                       caret_row, caret_cell);
-    block_set_active(st, caret_row, caret_cell);
+    if (!brd_edit_begin_block(&st->core, anchor_row, anchor_cell)) return;
+    brd_edit_extend_block(&st->core, caret_row, caret_cell);
+    brd_edit_drag_end(&st->core);
     clamp_scroll(st);
     update_scrollbar(st);
     InvalidateRect(edit, NULL, FALSE);

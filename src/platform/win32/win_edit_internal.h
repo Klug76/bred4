@@ -88,9 +88,6 @@ typedef struct {
     bool    preview_saved_invisibles;
     bool    show_line_numbers;          /* window-wide display option     */
     int     pane;                       /* index set by win_main (log)   */
-    bool    dragging;
-    bool    drag_block;
-    bool    word_drag;
     POINT   last_cursor;
     int     autoscroll_dir;
     double  autoscroll_frac;
@@ -187,7 +184,6 @@ void restart_blink(EditState *st);
 void restart_seal_timer(EditState *st);
 void log_focus(const char *what, HWND other);
 void finish_caret(EditState *st);
-void block_set_active(EditState *st, int row, int32_t cell);
 BrdOpSelSnap sel_snap_of(const EditState *st);
 void wrap_note_edit(EditState *st, const BrdEditInfo *ei);
 /* Drops the rows a document edit touched from the pane's row cache. */
@@ -195,7 +191,6 @@ void win_edit_invalidate_edit_rows(EditState *st, const BrdEditInfo *ei);
 /* Row range of an edit chain (first = INT_MAX, last = -1 when empty). */
 void win_edit_edit_rows_range(const BrdEditInfo *ei, int *first, int *last);
 bool exec_hotkey(EditState *st, UINT vk, bool ctrl, bool alt, bool shift);
-int line_len_of(EditState *st, int row);
 void edit_exec(EditState *st, WinEditCmd cmd, bool extend);
 const char *pos_suffix(EditState *st, char *buf, size_t cap);
 LRESULT CALLBACK edit_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp);

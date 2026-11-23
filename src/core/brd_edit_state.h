@@ -240,6 +240,9 @@ void brd_edit_drag_to(BrdEditState *st, const BrdEditHit *hit,
 /* Button-up/capture-lost: the selection stays, the drag disarms. */
 void brd_edit_drag_end(BrdEditState *st);
 
+/* Whether a click armed a drag (platform gates mouse-move/capture-lost). */
+bool brd_edit_drag_active(const BrdEditState *st);
+
 /* Block selection entry (Alt+click): clears the selection, anchors at
  * (row, cell) and arms the block drag. Refused under wrap. */
 bool brd_edit_begin_block(BrdEditState *st, int row, int32_t cell);
