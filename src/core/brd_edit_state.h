@@ -344,6 +344,15 @@ void brd_edit_reveal_caret(BrdEditState *st, const BrdEditViewport *vp);
  * loops the call inside its own time budget. */
 bool brd_edit_scan_step(BrdEditState *st, const BrdEditViewport *vp);
 
+/* The owned wrap layout still has estimates to refine (platform scan
+ * timer, progress mark). False without wrap. */
+bool brd_edit_wrap_scan_pending(const BrdEditState *st);
+
+/* Realign the wrap layout after a document edit made outside the core
+ * machine (the platform replace path): the same step mapping the edit
+ * paths use, without touching the caret/selection. */
+void brd_edit_wrap_note(BrdEditState *st, const BrdEditInfo *ei);
+
 /* ── env setters (T5.2a) ────────────────────────────────────────────── */
 
 /* EOL written between block-copy rows (win CRLF, mac LF). */
