@@ -399,8 +399,10 @@ bool brd_find_search(BrdDoc *doc, const BrdFindQuery *q,
 
 typedef struct {
     BrdFindMatch *arr;
-    int32_t       count;
+    int32_t       count;   /* stored */
     int32_t       cap;
+    int32_t       total;   /* seen */
+    int32_t       max;     /* 0 = unlimited */
     bool          oom;
 } CollectCtx;
 
@@ -408,6 +410,8 @@ static bool collect_sink(void *vctx, int32_t row, const BrdFindMatch *m)
 {
     (void)row;
     CollectCtx *c = (CollectCtx *)vctx;
+    c->total++;
+    if (c->max > 0 && c->count >= c->max) return true;
     if (c->count == c->cap) {
         int32_t ncap = c->cap ? c->cap * 2 : 64;
         BrdFindMatch *na = (BrdFindMatch *)realloc(
@@ -423,11 +427,13 @@ static bool collect_sink(void *vctx, int32_t row, const BrdFindMatch *m)
     return true;
 }
 
-bool brd_find_collect(BrdDoc *doc, const BrdFindQuery *q,
-                      BrdFindMatch **out_matches, int32_t *out_count)
+static bool collect_impl(BrdDoc *doc, const BrdFindQuery *q, int32_t cap,
+                         BrdFindMatch **out_matches, int32_t *out_count,
+                         int32_t *out_total)
 {
     if (out_matches) *out_matches = NULL;
     if (out_count) *out_count = 0;
+    if (out_total) *out_total = 0;
     if (!doc || doc->line_count <= 0 || !out_matches || !out_count)
         return false;
 
@@ -435,7 +441,7 @@ bool brd_find_collect(BrdDoc *doc, const BrdFindQuery *q,
     uint8_t *store = NULL;
     if (!matcher_init(&m, q, &store)) return false;
 
-    CollectCtx ctx = { NULL, 0, 0, false };
+    CollectCtx ctx = { NULL, 0, 0, 0, cap, false };
     bool complete = scan_doc(doc, &m, collect_sink, &ctx);
 
     matcher_free(&m, store);
@@ -449,5 +455,19 @@ bool brd_find_collect(BrdDoc *doc, const BrdFindQuery *q,
     }
     *out_matches = ctx.arr;
     *out_count = ctx.count;
+    if (out_total) *out_total = ctx.total;
     return true;
+}
+
+bool brd_find_collect(BrdDoc *doc, const BrdFindQuery *q,
+                      BrdFindMatch **out_matches, int32_t *out_count)
+{
+    return collect_impl(doc, q, 0, out_matches, out_count, NULL);
+}
+
+bool brd_find_collect_capped(BrdDoc *doc, const BrdFindQuery *q, int32_t cap,
+                             BrdFindMatch **out_matches, int32_t *out_count,
+                             int32_t *out_total)
+{
+    return collect_impl(doc, q, cap, out_matches, out_count, out_total);
 }

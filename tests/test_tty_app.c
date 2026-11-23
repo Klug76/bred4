@@ -1837,6 +1837,135 @@ UTEST(TtyApp, FindAltOTogglesWrap)
     tty_app_close(&a);
 }
 
+UTEST(TtyApp, LiveFindHighlights)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    td_write(&td, "doc.txt", "foo bar foo\n");
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "doc.txt", (char[300]){0},
+                                         300)));
+    app_step(&a);
+
+    app_feed(&a, "\x06");
+    app_step(&a);
+    mb_drop_prefill(&a);
+    app_feed(&a, "foo");
+    app_step(&a);
+    ASSERT_FALSE(cell_flags(&a, 1, 0, BRD_TTY_CF_UNDERLINE));  /* debounce */
+
+    f.now += 100000;
+    app_step(&a);
+    ASSERT_TRUE(cell_flags(&a, 1, 0, BRD_TTY_CF_UNDERLINE));
+    ASSERT_TRUE(cell_flags(&a, 1, 0, BRD_TTY_CF_BOLD));    /* the current */
+    ASSERT_FALSE(cell_flags(&a, 1, 4, BRD_TTY_CF_UNDERLINE)); /* space */
+    ASSERT_TRUE(cell_flags(&a, 1, 8, BRD_TTY_CF_UNDERLINE));
+    ASSERT_FALSE(cell_flags(&a, 1, 8, BRD_TTY_CF_BOLD));
+
+    app_feed(&a, "\x1b");   /* Esc closes the prompt and clears */
+    app_step(&a);
+    ASSERT_FALSE(cell_flags(&a, 1, 0, BRD_TTY_CF_UNDERLINE));
+    ASSERT_FALSE(cell_flags(&a, 1, 0, BRD_TTY_CF_BOLD));
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, LiveFindCurrentMatch)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    td_write(&td, "doc.txt", "foo bar foo\n");
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "doc.txt", (char[300]){0},
+                                         300)));
+    app_feed(&a, "\x1b[C\x1b[C\x1b[C\x1b[C");   /* caret to col 4 */
+    app_step(&a);
+
+    app_feed(&a, "\x06");
+    app_step(&a);
+    mb_drop_prefill(&a);
+    app_feed(&a, "foo");
+    app_step(&a);
+    f.now += 100000;
+    app_step(&a);
+
+    ASSERT_FALSE(cell_flags(&a, 1, 0, BRD_TTY_CF_BOLD));
+    ASSERT_TRUE(cell_flags(&a, 1, 8, BRD_TTY_CF_BOLD));
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, LiveFindFollowsFlags)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    td_write(&td, "doc.txt", "foo bar foo\n");
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "doc.txt", (char[300]){0},
+                                         300)));
+    app_step(&a);
+
+    app_feed(&a, "\x06");
+    app_step(&a);
+    mb_drop_prefill(&a);
+    app_feed(&a, "FOO");        /* caseless: matches */
+    app_step(&a);
+    f.now += 100000;
+    app_step(&a);
+    ASSERT_TRUE(cell_flags(&a, 1, 0, BRD_TTY_CF_UNDERLINE));
+
+    app_feed(&a, "\x1b" "c");   /* Alt+C: match case on → no matches */
+    app_step(&a);
+    f.now += 100000;
+    app_step(&a);
+    ASSERT_FALSE(cell_flags(&a, 1, 0, BRD_TTY_CF_UNDERLINE));
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, LiveFindPrefDisabled)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    td_write(&td, "doc.txt", "foo bar foo\n");
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    a.prefs.flags &= ~BRD_FIND_PREF_LIVE;
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "doc.txt", (char[300]){0},
+                                         300)));
+    app_step(&a);
+
+    app_feed(&a, "\x06");
+    app_step(&a);
+    mb_drop_prefill(&a);
+    app_feed(&a, "foo");
+    app_step(&a);
+    f.now += 100000;
+    app_step(&a);
+    ASSERT_FALSE(cell_flags(&a, 1, 0, BRD_TTY_CF_UNDERLINE));
+
+    tty_app_close(&a);
+}
+
 UTEST(TtyApp, ClipboardAliasesAndGoto)
 {
     FakeOps f;

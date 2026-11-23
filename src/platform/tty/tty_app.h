@@ -68,6 +68,11 @@ typedef struct BrdTtyApp {
     char     find_query[4096];      /* the query behind F3 */
     uint32_t find_len;
     bool     find_has;
+    BrdFindMatch *find_hl;          /* live matches of the open prompt */
+    int32_t  find_hl_count, find_hl_current;
+    uint64_t find_hl_sig, find_hl_due_us;
+    uint32_t find_hl_version;
+    bool     find_hl_pending;
     uint64_t   now_us;
     int32_t    caret_row, caret_col;  /* screen cell after the last frame */
     uint64_t   click_us;              /* the last press in the chain */
