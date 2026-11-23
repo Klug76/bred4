@@ -20,3 +20,6 @@
 **Доки.** D7 в ARCHITECTURE закрыт реализацией Q1; Т11 в REQUIREMENTS — статус; PLAN §M7 — «сделано Q1»; handoff — `handoff_q1_2026-11-24.md`.
 
 **Остаток.** По `audit_backlog` §1: кеш total/rank `(pattern,version)` (S/M, прямое продолжение поиска), multi-line replace bulk swap (M/L), post-v1 IME/файловые ошибки/длинные пути/recovery/MRU/UAC, подсветка всех совпадений, M8/VM-стенд. Живая GUI-приёмка Q1 — по желанию автора.
+## 2026-11-24 — Handoff для mac-машины (продолжение TTY)
+
+**Документ.** `docs/notes/handoff_mac_tty_2026-11-24.md` — снапшот для mac-копии после win-линии (T5.2 + Q1): что забрать pull'ом и **сразу удалить stale `*.swift.o`** (изменился `brd_search.h` — Swift не трекает C-заголовки, иначе SIGTRAP layout-mismatch), что проверить (сборка Swift/tty, ctest `-LE perf`, `test_brd_search` 26, `test_edit_state` 160), продолжение TTY: T4 закрыт кроме T4.12 (Linux F-клавиши → T6/CI), опциональный Q1 в tty find-prompt (ядро готово), T5.4-остатки (copy-EOL setter не зовётся, mac delete-line, `blockPage`, column markers), затем mac GUI T5.3. Ловушки: `BrdFindRange` последним полем и нулевые query, STREAM-only/BLOCK запрещён, EOL-файлы (tty_prompt/FindController — LF), урок UAF (не читать закрытый doc через старый `view.doc`). Windows-линия на `97cd174`, тегов нет.
