@@ -245,7 +245,7 @@ static void drag_update(EditState *st, int x, int y)
         v->caret_row = row;
         v->caret_col = col;
         v->caret_cell = -1;
-        goal_of_caret(st);
+        brd_edit_goal_sync(&st->core);
         brd_view_set_stream(v, st->core.anchor_row, st->core.anchor_col, row, col);
     }
     restart_blink(st);
@@ -878,7 +878,6 @@ static void edit_gain_focus(EditState *st, HWND other)
     /* keyboard activation (F6) must reveal a caret that a sibling's
      * edits may have moved out of this pane's viewport */
     ensure_caret_visible(st);
-    bracket_refresh(st);
     SendMessageW(GetParent(st->self), BRED4WM_PANE_FOCUSED,
                  (WPARAM)st->self, 0);
     InvalidateRect(st->self, NULL, FALSE);
@@ -892,7 +891,6 @@ static void edit_lose_focus(EditState *st, HWND other)
     st->pending_high = 0;
     KillTimer(st->self, TIMER_BLINK);
     st->core.view.caret_visible = false;
-    bracket_refresh(st);
     InvalidateRect(st->self, NULL, FALSE);
 }
 
@@ -992,10 +990,10 @@ static bool edit_mouse_down(EditState *st, int x, int y, bool shift, bool alt)
         brd_view_clear_selection(v);
         int32_t cell = (int32_t)cell_of_client_x(st, (float)x);
         if (!wrap_on(st) && v->vspace) {
-            set_caret_cell(st, row, cell, -1, true);
+            brd_edit_set_caret_cell(&st->core, row, cell, -1, true);
             col = v->caret_col;
         } else {
-            set_caret(st, row, col, true);
+            brd_edit_set_caret(&st->core, row, col, true);
         }
         st->core.anchor_row  = row;
         st->core.anchor_col  = col;
@@ -1009,7 +1007,7 @@ static bool edit_mouse_down(EditState *st, int x, int y, bool shift, bool alt)
     }
     if (st->dragging && !st->headless) SetCapture(st->self);
     autoscroll_arm(st, x, y);
-    caret_changed(st);
+    finish_caret(st);
     prof_end(st, "click", 0.0);
     return true;
 }
@@ -1331,9 +1329,9 @@ LRESULT CALLBACK edit_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
             int row, col;
             pixel_to_point(st, client.x, client.y, &row, &col, NULL);
             if (!point_in_selection(st, row, col, client.x)) {
-                drop_block(st);
+                brd_edit_drop_block(&st->core);
                 brd_view_clear_selection(&st->core.view);
-                set_caret(st, row, col, true);
+                brd_edit_set_caret(&st->core, row, col, true);
                 st->core.anchor_row = st->core.view.caret_row;
                 st->core.anchor_col = st->core.view.caret_col;
                 st->core.banchor_row = st->core.view.caret_row;
@@ -1429,7 +1427,7 @@ LRESULT CALLBACK edit_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
             st->word_drag  = false;
             st->dragging   = true;
             if (!st->headless) SetCapture(wnd);
-            caret_changed(st);
+            finish_caret(st);
             st->last_dblclk = now;
             return 0;
         }
@@ -1446,8 +1444,8 @@ LRESULT CALLBACK edit_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         st->drag_block = false;
         if (!st->headless) SetCapture(wnd);
 
-        set_caret(st, row, (int)e, true);
-        caret_changed(st);
+        brd_edit_set_caret(&st->core, row, (int)e, true);
+        finish_caret(st);
         return 0;
     }
 
@@ -1496,8 +1494,8 @@ LRESULT CALLBACK edit_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
             brd_view_apply_edit_point(&st->core.view, note->steps, &ar, &ac);
             st->core.anchor_row = ar;
             st->core.anchor_col = ac;
-            goal_of_caret(st);
-            bracket_refresh(st);
+            brd_edit_goal_sync(&st->core);
+            brd_edit_refresh_brackets(&st->core);
             clamp_scroll(st);
             update_scrollbar(st);
             scan_timer_sync(st);

@@ -942,6 +942,11 @@ void brd_edit_set_highlight_brackets(BrdEditState *st, bool on)
     bracket_refresh(st);
 }
 
+void brd_edit_refresh_brackets(BrdEditState *st)
+{
+    if (st) bracket_refresh(st);
+}
+
 /* ── movement ───────────────────────────────────────────────────────── */
 
 /* Word run boundaries need the line's bytes fresh off the doc. */
@@ -5730,6 +5735,11 @@ BrdWrap *brd_edit_wrap(BrdEditState *st)
 int32_t brd_edit_goal(const BrdEditState *st)
 {
     return st->goal_cell;
+}
+
+void brd_edit_goal_sync(BrdEditState *st)
+{
+    if (st) goal_of_caret(st);
 }
 
 /* ── view persist (T1.4, port of win_edit_ctl.c) ────────────────────── */

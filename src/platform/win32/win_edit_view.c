@@ -1,64 +1,4 @@
 #include "win_edit_internal.h"
-#include "core/brd_bracket.h"
-#include "core/lex/brd_lex.h"
-
-/* ── bracket pairs (T7/T7.1) ───────────────────────────────────────── */
-
-static bool bracket_lex_kind(void *ctx, int32_t row, uint32_t col,
-                             BrdBracketLexKind *kind)
-{
-    uint8_t k = BRD_LEX_K_PLAIN;
-    if (!brd_lex_span_kind_best((BrdDoc *)ctx, row, col, &k)) return false;
-    switch (k) {
-    case BRD_LEX_K_STRING:  *kind = BRD_BRACKET_LEX_STRING; break;
-    case BRD_LEX_K_COMMENT: *kind = BRD_BRACKET_LEX_COMMENT; break;
-    default:                *kind = BRD_BRACKET_LEX_PLAIN; break;
-    }
-    return true;
-}
-
-void bracket_refresh(EditState *st)
-{
-    BrdView *v = &st->core.view;
-    if (!st->core.brackets_enabled || !v->doc) {
-        v->brk_kind = 0;
-        return;
-    }
-    if (!st->core.focused) {
-        /* A pair belongs to the focused pane; the key is rebuilt when
-         * focus returns so a search that moved the caret still counts. */
-        v->brk_kind = 0;
-        st->core.brk_row = -1;
-        return;
-    }
-    uint32_t lex_gen = brd_lex_gen(v->doc);
-    if (st->core.brk_doc_id == v->doc->doc_id
-        && st->core.brk_version == v->doc->content_version
-        && st->core.brk_lex_gen == lex_gen
-        && st->core.brk_row == v->caret_row
-        && st->core.brk_col == v->caret_col)
-        return;
-    v->brk_kind = 0;
-    st->core.brk_doc_id  = v->doc->doc_id;
-    st->core.brk_version = v->doc->content_version;
-    st->core.brk_row     = v->caret_row;
-    st->core.brk_col     = v->caret_col;
-
-    BrdBracketLex lex = { bracket_lex_kind, v->doc };
-    BrdBracketOpts opts = { .lang = brd_lex_lang(v->doc), .lex = &lex };
-    BrdBracketMatch m;
-    if (brd_bracket_match(v->doc, v->caret_row, (uint32_t)v->caret_col,
-                          &opts, &m)) {
-        v->brk_kind = m.kind;
-        v->brk_row0 = m.row0;
-        v->brk_col0 = (int32_t)m.col0;
-        v->brk_len0 = m.len0;
-        v->brk_row1 = m.row1;
-        v->brk_col1 = (int32_t)m.col1;
-        v->brk_len1 = m.len1;
-    }
-    st->core.brk_lex_gen = brd_lex_gen(v->doc);
-}
 
 /* ── profiling probes (BRED4_PROFILE) ──────────────────────────────── */
 
@@ -406,132 +346,6 @@ float cell_of_client_x(EditState *st, float client_x)
     return (client_x - pl) / cw + (float)st->core.view.h_scroll;
 }
 
-static void goal_of_caret_impl(EditState *st)
-{
-    BrdView *v = &st->core.view;
-    if (v->sel_mode == BRD_SEL_BLOCK) {
-        st->core.goal_cell = v->caret_cell;
-        return;
-    }
-    if (!v->doc) return;
-
-    if (!wrap_on(st) && v->caret_cell >= 0) {
-        st->core.goal_cell = v->caret_cell;
-        return;
-    }
-    uint32_t cell = edit_cell_of_col(st, v->caret_row,
-                                     (uint32_t)v->caret_col);
-    if (wrap_on(st)) {
-        /* wrap: the sticky goal is a screen column (offset from the
-         * visual row start), so Up/Down keep it across continuation rows */
-        BrdWrapAffinity aff = v->caret_affinity == BRD_WRAP_AFFINITY_END
-            ? BRD_WRAP_AFFINITY_END : BRD_WRAP_AFFINITY_START;
-        uint32_t rrow = brd_wrap_row_of_cell(v->wrap_state, v->doc,
-                                             v->caret_row, cell, aff);
-        uint64_t vrow = brd_wrap_line_first_row(v->wrap_state, v->caret_row)
-                      + rrow;
-        BrdWrapRow wr;
-        if (brd_wrap_visual_to_row(v->wrap_state, v->doc, (int64_t)vrow,
-                                   &wr)) {
-            st->core.goal_cell = (int32_t)cell - (int32_t)wr.start_cell;
-            st->core.goal_width = brd_wrap_width(v->wrap_state);
-            return;
-        }
-    }
-    st->core.goal_cell = (int32_t)cell;
-}
-
-void goal_of_caret(EditState *st)
-{
-    LARGE_INTEGER t0;
-    bool prof = prof_probe_begin(&t0);
-    goal_of_caret_impl(st);
-    prof_probe_add(prof, t0, &st->prof.goal_ms, &st->prof.goal_n);
-}
-
-/* The wrap goal is a screen column of the row layout, and a width change
- * moves every row start. Re-derive it on the first vertical move after
- * the change instead of measuring the caret line on every resize step;
- * the same width means the same breaks, so a resize back keeps it. */
-void set_caret(EditState *st, int row, int col, bool update_goal)
-{
-    BrdView *v = &st->core.view;
-    if (!v->doc) return;
-    if (row >= v->doc->line_count) row = v->doc->line_count - 1;
-    if (row < 0) row = 0;
-    int len = (int)brd_doc_line_len(v->doc, row);
-    if (col < 0) col = 0;
-    if (col > len) col = len;
-    /* An edit that leaves a joining codepoint (Extend/ZWJ/RI) right after
-     * the caret merges it into the preceding cluster: the byte position is
-     * no longer a cluster boundary. Move past the merged cluster. */
-    if (col > 0 && col < len)
-        col = (int)brd_doc_join_col(v->doc, row, (uint32_t)col);
-    v->caret_row  = row;
-    v->caret_col  = col;
-    v->caret_cell = -1;
-    v->caret_voff = 0;
-    if (update_goal) goal_of_caret(st);
-    bracket_refresh(st);
-}
-
-/* Position the caret by CELL, allowing positions past EOL: the byte column
- * stays clamped to the line, and caret_voff remembers how far the cell sits
- * beyond the line's own cells. A cell inside the text resolves back to a
- * byte column through col_of_cell (unless the caller supplies one). */
-void set_caret_cell(EditState *st, int row, int32_t cell, int byte_col,
-                    bool update_goal)
-{
-    BrdView *v = &st->core.view;
-    if (!v->doc) return;
-    if (row >= v->doc->line_count) row = v->doc->line_count - 1;
-    if (row < 0) row = 0;
-    int len = (int)brd_doc_line_len(v->doc, row);
-    if (cell < 0) cell = 0;
-
-    uint32_t cells_u = 0;
-    int32_t cells = 0;
-    if (brd_grid_line_cells_bounded(v->doc, row, BRD_GRID_MARK_CELLS,
-                                    &cells_u))
-        cells = (int32_t)cells_u;
-    else if (row == v->caret_row && v->caret_cell >= 0)
-        cells = v->caret_cell - v->caret_voff;
-    else if (byte_col >= 0 && byte_col < len)
-        cells = cell + 1;
-    else
-        cells = cell;
-
-    bool keep_cell = v->vspace && !wrap_on(st);
-    if (cell < cells) {
-        if (!keep_cell) {
-            int col = byte_col;
-            if (col < 0 || col > len) col = col_of_cell(st, row, cell);
-            set_caret(st, row, col < 0 ? len : col, update_goal);
-            return;
-        }
-        if (byte_col < 0 || byte_col > len)
-            byte_col = col_of_cell(st, row, cell);
-        if (byte_col < 0) byte_col = len;
-    } else if (byte_col < 0 || byte_col > len) {
-        byte_col = len;
-    }
-    v->caret_row  = row;
-    v->caret_col  = byte_col;
-    v->caret_cell = cell;
-    v->caret_voff = cell > cells ? cell - cells : 0;
-    v->caret_affinity = BRD_WRAP_AFFINITY_START;
-    if (update_goal) goal_of_caret(st);
-    bracket_refresh(st);
-}
-
-bool caret_is_virtual(EditState *st)
-{
-    BrdView *v = &st->core.view;
-    return !wrap_on(st) && v->vspace && v->doc
-        && v->sel_mode != BRD_SEL_BLOCK && v->caret_cell >= 0
-        && v->caret_voff > 0;
-}
-
 /* Whether the caret lies inside the viewport with the current metrics.
  * Zoom samples this before changing them: an off-screen caret must not
  * pull the viewport back. */
@@ -761,35 +575,16 @@ void restart_seal_timer(EditState *st)
     SetTimer(st->self, TIMER_UNDO_SEAL, UNDO_SEAL_MS, NULL);
 }
 
-void caret_changed(EditState *st)
-{
-    restart_blink(st);
-    restart_seal_timer(st);
-    ensure_caret_visible(st);
-    InvalidateRect(st->self, NULL, FALSE);
-    SendMessageW(GetParent(st->self), BRED4WM_CARET,
-                 (WPARAM)st->self, 0);
-}
-
-/* Tail shared by every caret-affecting action. */
+/* Tail shared by every caret-affecting action: the core clamps, reveals,
+ * arms the undo seal and calls the caret env hook; the platform supplies
+ * the geometry and its clock. */
 void finish_caret(EditState *st)
 {
-    clamp_scroll(st);
-    update_scrollbar(st);
-    caret_changed(st);
+    BrdEditViewport vp = win_edit_viewport(st);
+    brd_edit_finish_caret(&st->core, &vp, win_edit_now_us(st));
 }
 
 /* ── selection helpers ─────────────────────────────────────────────── */
-
-/* Any edit drops a BLOCK selection to its caret (§10); block ops are M7. */
-void drop_block(EditState *st)
-{
-    BrdView *v = &st->core.view;
-    if (v->sel_mode != BRD_SEL_BLOCK) return;
-    brd_view_clear_selection(v);
-    v->caret_cell = -1;
-    v->caret_voff = 0;
-}
 
 /* Active corner (row, cell) → byte offset for edits/status. */
 void block_set_active(EditState *st, int row, int32_t cell)
@@ -808,7 +603,7 @@ void block_set_active(EditState *st, int row, int32_t cell)
     uint32_t byte = d ? brd_grid_cell_to_byte(d, (uint32_t)cell) : UINT32_MAX;
     int len = (int)brd_doc_line_len(doc, row);
     v->caret_col = (byte == UINT32_MAX || (int)byte > len) ? len : (int)byte;
-    goal_of_caret(st);
+    brd_edit_goal_sync(&st->core);
 }
 
 typedef struct {
