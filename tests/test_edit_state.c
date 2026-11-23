@@ -3222,4 +3222,25 @@ UTEST(EditState, WrapNoteRealignsLayout)
     es_close(&e);
 }
 
+UTEST(EditState, SnapColUsesWrapLayout)
+{
+    es_fail = 0;
+    EsEnv e;
+    /* U+4F60 (3 bytes, 2 cells), tab, 'x' */
+    ASSERT_TRUE(es_open(&e, "\xE4\xBD\xA0\tx"));
+    BrdEditViewport vp = { 3, 16 };
+    ASSERT_TRUE(brd_edit_set_wrap(&e.st, true, &vp));
+    ES_EXPECT(brd_edit_snap_col(&e.st, &vp, 0, 1) == 0);   /* mid cluster */
+    ES_EXPECT(brd_edit_snap_col(&e.st, &vp, 0, 3) == 3);   /* tab start */
+    ES_EXPECT(brd_edit_snap_col(&e.st, &vp, 0, 4) == 4);   /* 'x' */
+    ES_EXPECT(brd_edit_snap_col(&e.st, &vp, 7, 0) == 0);   /* bad row */
+
+    ASSERT_TRUE(brd_edit_set_wrap(&e.st, false, &vp));
+    ES_EXPECT(brd_edit_snap_col(&e.st, &vp, 0, 1) == 0);
+    ES_EXPECT(brd_edit_snap_col(&e.st, &vp, 0, 3) == 3);
+    ES_EXPECT(brd_edit_snap_col(&e.st, &vp, 0, 4) == 4);
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
 UTEST_MAIN()

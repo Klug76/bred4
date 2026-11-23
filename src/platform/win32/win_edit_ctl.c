@@ -25,8 +25,7 @@ void win_edit_set_doc(HWND edit, BrdDoc *doc)
     EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
     if (!st) return;
     win_edit_tip_hide(st);
-    /* wrap layout width follows win's floor (visible_cells = floor + 1) */
-    BrdEditViewport vp = { visible_rows(st), visible_cells(st) - 1 };
+    BrdEditViewport vp = win_edit_wrap_viewport(st);
     brd_edit_swap_doc(&st->core, doc, &vp);
     /* per-document input state: nothing may leak into the next file */
     win_edit_lex_quiet_reset();
@@ -142,58 +141,14 @@ void win_edit_set_wrap(HWND edit, bool on)
 {
     EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
     if (!st || !st->core.view.doc || st->preview) return;
-    BrdView *v = &st->core.view;
     if (on == wrap_on(st)) return;
-    wrap_anchor_clear(st);
-
-    if (on) {
-        if (!wrap_ensure_layout(st)) return;
-        /* a block drag cannot survive into wrap mode */
-        st->drag_block = false;
-        /* a STREAM selection is logical (byte columns), so it survives the
-         * toggle; BLOCK is unavailable under wrap and has to go */
-        if (v->sel_mode == BRD_SEL_BLOCK) drop_block(st);
-
-        /* the top logical line becomes the top visual row */
-        int32_t top = v->v_scroll;
-        if (top < 0) top = 0;
-        if (top >= v->doc->line_count) top = v->doc->line_count - 1;
-        int32_t rows = visible_rows(st);
-        bool caret_in_view = v->caret_row >= top
-                          && v->caret_row < top + rows;
-        int64_t vr = (int64_t)brd_wrap_line_first_row(v->wrap_state, top);
-        v->v_scroll = vr > INT32_MAX ? INT32_MAX : (int32_t)vr;
-
-        /* Unmeasured lines read as one row: measure the ones the reveal
-         * decision depends on first, or the first paint reflows them and
-         * the caret drops below the viewport. */
-        if (caret_in_view) {
-            for (int line = top; line <= v->caret_row; line++)
-                brd_wrap_ensure_line(v->wrap_state, v->doc, line);
-        }
-
-        /* Pin the top line while the background scan turns the rows above
-         * it from estimates into real counts; scroll_to_rows reseats the
-         * anchor when the reveal below moves the viewport. */
-        st->core.wrap_anchor      = true;
-        st->core.wrap_anchor_line = top;
-        st->core.wrap_anchor_row  = 0;
-        st->core.wrap_anchor_vrow = v->v_scroll;
-        /* h_scroll survives as a screen offset; clamp_scroll below puts it
-         * into the wrap range (0 unless the pane is below the width floor) */
-        v->caret_affinity = BRD_WRAP_AFFINITY_START;
-        set_caret(st, v->caret_row, v->caret_col, true);
-    } else {
-        BrdWrapRow wr;
-        if (v->wrap_state
-            && brd_wrap_visual_to_row(v->wrap_state, v->doc,
-                                      v->v_scroll, &wr))
-            v->v_scroll = wr.line;
-        v->wrap       = false;
-        v->wrap_state = NULL;
-        v->caret_affinity = BRD_WRAP_AFFINITY_START;
-        set_caret(st, v->caret_row, v->caret_col, true);
-    }
+    /* the core owns layout, anchor and the caret remap; its internal
+     * clamp/reveal uses the layout width, so the platform redoes both
+     * with the reveal width (floor + 1) */
+    BrdEditViewport layout_vp = win_edit_wrap_viewport(st);
+    if (!brd_edit_set_wrap(&st->core, on, &layout_vp)) return;
+    /* a block drag cannot survive into wrap mode */
+    if (on) st->drag_block = false;
     clamp_scroll(st);
     ensure_caret_visible(st);
     update_scrollbar(st);
@@ -324,39 +279,10 @@ void win_edit_copy_view(HWND dst, HWND src)
     if (!dst || dst == src) return;
     EditState *s = (EditState *)GetWindowLongPtrW(src, GWLP_USERDATA);
     EditState *d = (EditState *)GetWindowLongPtrW(dst, GWLP_USERDATA);
-    if (!s || !d || !d->core.view.doc || d->core.view.doc != s->core.view.doc) return;
+    if (!s || !d) return;
 
-    BrdView *v = &d->core.view;
-    brd_view_assign(v, &s->core.view, true);
-    if (v->sel_mode == BRD_SEL_BLOCK) {
-        v->caret_voff = 0;          /* block corners are plain cells */
-    } else if (v->caret_cell >= 0) {
-        if (!v->vspace || v->wrap) {
-            set_caret(d, v->caret_row, v->caret_col, true);
-        } else {
-            int32_t cells = (int32_t)brd_grid_line_cells(v->doc,
-                                                         v->caret_row);
-            v->caret_voff = v->caret_cell > cells
-                ? v->caret_cell - cells : 0;
-        }
-    }
-    d->core.anchor_row   = s->core.anchor_row;
-    d->core.anchor_col   = s->core.anchor_col;
-    d->core.banchor_row  = s->core.banchor_row;
-    d->core.banchor_cell = s->core.banchor_cell;
-    d->core.reload_valid    = s->core.reload_valid;
-    d->core.reload_off      = s->core.reload_off;
-    d->core.reload_line_off = s->core.reload_line_off;
-    d->core.reload_at_eol   = s->core.reload_at_eol;
-    d->core.reload_affinity = s->core.reload_affinity;
-    d->core.reload_doc_id   = s->core.reload_doc_id;
-    d->core.reload_version  = s->core.reload_version;
-    d->core.reload_row      = s->core.reload_row;
-    d->core.reload_col      = s->core.reload_col;
-    wrap_anchor_clear(d);
-    goal_of_caret(d);
-    clamp_scroll(d);
-    if (v->wrap && v->wrap_state) ensure_caret_visible(d);
+    BrdEditViewport vp = win_edit_viewport(d);
+    if (!brd_edit_copy_view_from(&d->core, &s->core, &vp)) return;
     update_scrollbar(d);
     InvalidateRect(dst, NULL, FALSE);
 }
@@ -364,82 +290,24 @@ void win_edit_copy_view(HWND dst, HWND src)
 /* Reload As: bring back the pane's view against the reloaded document —
  * scroll/caret/selection are clamped to the new geometry. Display
  * settings and timers of the pane stay as they were. */
-static int snap_col_here(EditState *st, int row, uint32_t col)
+static void restore_view_tail(EditState *st)
 {
-    BrdView *v = &st->core.view;
-    if (!v->doc || row < 0 || row >= v->doc->line_count) return 0;
-    if (v->wrap && wrap_ensure_layout(st)
-        && brd_wrap_ensure_line(v->wrap_state, v->doc, row)) {
-        uint32_t sb, sc;
-        if (brd_wrap_snap_byte(v->wrap_state, v->doc, row, col, &sb, &sc)) {
-            brd_deriv_note_cell(v->doc, row, sb, sc);
-            return (int)sb;
-        }
-    }
-    return (int)brd_doc_snap_col(v->doc, row, col);
+    /* the core ran its wrap sync with the layout width; the reveal and
+     * clamp belong to the reveal width (floor + 1) */
+    clamp_scroll(st);
+    if (st->core.focused || wrap_on(st)) ensure_caret_visible(st);
+    scan_timer_sync(st);
+    update_scrollbar(st);
+    InvalidateRect(st->self, NULL, FALSE);
 }
 
 void win_edit_restore_view(HWND edit, const BrdView *snapshot)
 {
     EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
     if (!st || !snapshot || !st->core.view.doc) return;
-    wrap_anchor_clear(st);
-
-    BrdView *v = &st->core.view;
-    BrdDoc *doc      = v->doc;
-
-    int row = snapshot->caret_row;
-    if (row < 0) row = 0;
-    if (row >= doc->line_count) row = doc->line_count - 1;
-    int col = snapshot->caret_col < 0
-        ? 0
-        : snap_col_here(st, row, (uint32_t)snapshot->caret_col);
-
-    brd_view_assign(v, snapshot, true);
-    v->caret_affinity  = snapshot->caret_affinity == BRD_WRAP_AFFINITY_END
-        ? BRD_WRAP_AFFINITY_END : BRD_WRAP_AFFINITY_START;
-    if (v->wrap) {
-        /* the snapshot's v_scroll is logical (it comes from get_view):
-         * in a wrapped pane the caret drives the view instead */
-        v->h_scroll = 0;
-        v->v_scroll = 0;
-        wrap_sync_layout(st);
-    }
-    brd_view_clear_selection(v);
-    set_caret(st, row, col, true);
-    if (snapshot->caret_cell >= 0 && !wrap_on(st) && v->vspace)
-        set_caret_cell(st, row, snapshot->caret_cell, -1, true);
-
-    st->core.anchor_row  = v->caret_row;
-    st->core.anchor_col  = v->caret_col;
-    st->core.banchor_row = v->caret_row;
-    st->core.banchor_cell = (int32_t)edit_cell_of_col(st, v->caret_row,
-                                                 (uint32_t)v->caret_col);
-    goal_of_caret(st);
-    if (wrap_on(st)) {
-        /* Rows above the caret are estimates (one row each) until the
-         * scan measures them, so the usual reveal can park the viewport
-         * short and leave the caret off screen. Pin the caret's row as
-         * the viewport top and keep it anchored while the scan refines. */
-        uint32_t cell = wrap_caret_cell(st);
-        BrdWrapAffinity aff = v->caret_affinity == BRD_WRAP_AFFINITY_END
-            ? BRD_WRAP_AFFINITY_END : BRD_WRAP_AFFINITY_START;
-        uint32_t rrow = brd_wrap_row_of_cell(v->wrap_state, doc, v->caret_row,
-                                             cell, aff);
-        int64_t vr = (int64_t)brd_wrap_line_first_row(v->wrap_state,
-                                                     v->caret_row) + rrow;
-        if (vr < 0) vr = 0;
-        if (vr > INT32_MAX) vr = INT32_MAX;
-        v->v_scroll = (int32_t)vr;
-        wrap_measure_viewport(st);
-        clamp_scroll(st);
-        wrap_anchor_reseat(st);
-    } else {
-        clamp_scroll(st);
-    }
-    if (st->core.focused || wrap_on(st)) ensure_caret_visible(st);
-    update_scrollbar(st);
-    InvalidateRect(st->self, NULL, FALSE);
+    BrdEditViewport layout_vp = win_edit_wrap_viewport(st);
+    brd_edit_restore_view(&st->core, snapshot, &layout_vp);
+    restore_view_tail(st);
 }
 
 void win_edit_restore_view_at_cell(HWND edit, const BrdView *snapshot,
@@ -447,28 +315,10 @@ void win_edit_restore_view_at_cell(HWND edit, const BrdView *snapshot,
 {
     EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
     if (!st || !snapshot || !st->core.view.doc) return;
-
-    BrdView snap = *snapshot;
-    int row = snap.caret_row;
-    if (row < 0) row = 0;
-    if (row >= st->core.view.doc->line_count) row = st->core.view.doc->line_count - 1;
-    if (caret_cell >= 0) {
-        uint32_t col = UINT32_MAX;
-        BrdView *v = &st->core.view;
-        if (v->wrap && wrap_ensure_layout(st)
-            && brd_wrap_ensure_line(v->wrap_state, v->doc, row)
-            && brd_wrap_cell_col(v->wrap_state, v->doc, row,
-                                 (uint32_t)caret_cell, &col)) {
-            uint32_t note_cell;
-            if (brd_wrap_byte_cell(v->wrap_state, v->doc, row, col,
-                                   &note_cell))
-                brd_deriv_note_cell(v->doc, row, col, note_cell);
-        } else {
-            col = brd_grid_col_of_cell(st->core.view.doc, row, caret_cell);
-        }
-        if (col != UINT32_MAX) snap.caret_col = (int32_t)col;
-    }
-    win_edit_restore_view(edit, &snap);
+    BrdEditViewport layout_vp = win_edit_wrap_viewport(st);
+    brd_edit_restore_view_at_cell(&st->core, snapshot, caret_cell,
+                                  &layout_vp);
+    restore_view_tail(st);
 }
 
 static uint8_t affinity_of(uint8_t a)
@@ -899,20 +749,23 @@ void win_edit_debug_set_selection(HWND edit, int anchor_row, int anchor_col,
     EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
     if (!st || !st->core.view.doc) return;
     BrdDoc *doc = st->core.view.doc;
+    BrdEditViewport layout_vp = win_edit_wrap_viewport(st);
 
     if (anchor_row < 0) anchor_row = 0;
     if (anchor_row >= doc->line_count) anchor_row = doc->line_count - 1;
     int alen = (int)brd_doc_line_len(doc, anchor_row);
     if (anchor_col < 0) anchor_col = 0;
     if (anchor_col > alen) anchor_col = alen;
-    anchor_col = snap_col_here(st, anchor_row, (uint32_t)anchor_col);
+    anchor_col = brd_edit_snap_col(&st->core, &layout_vp, anchor_row,
+                                   (uint32_t)anchor_col);
 
     if (caret_row < 0) caret_row = 0;
     if (caret_row >= doc->line_count) caret_row = doc->line_count - 1;
     int clen = (int)brd_doc_line_len(doc, caret_row);
     if (caret_col < 0) caret_col = 0;
     if (caret_col > clen) caret_col = clen;
-    caret_col = snap_col_here(st, caret_row, (uint32_t)caret_col);
+    caret_col = brd_edit_snap_col(&st->core, &layout_vp, caret_row,
+                                  (uint32_t)caret_col);
 
     st->core.anchor_row = anchor_row;
     st->core.anchor_col = anchor_col;

@@ -23,6 +23,14 @@ BrdEditViewport win_edit_viewport(EditState *st)
     return vp;
 }
 
+/* Wrap layout width is win's floor: the +1 in win_edit_viewport is the
+ * EOL pad of the reveal/scroll math, not a cell the layout may use. */
+BrdEditViewport win_edit_wrap_viewport(EditState *st)
+{
+    BrdEditViewport vp = { visible_rows(st), visible_cells(st) - 1 };
+    return vp;
+}
+
 /* Core caret tail: the core already clamped, revealed the caret and armed
  * the undo seal; the platform adds blink/scrollbar/scan/status. */
 static void edit_env_caret(void *ud)

@@ -6002,6 +6002,13 @@ void brd_edit_restore_view_at_cell(BrdEditState *st,
     es_restore_view_at_cell(st, vp, snapshot, caret_cell);
 }
 
+int brd_edit_snap_col(BrdEditState *st, const BrdEditViewport *vp,
+                      int row, uint32_t col)
+{
+    if (!st || !vp || !st->view.doc) return 0;
+    return es_snap_col(st, vp, row, col);
+}
+
 bool brd_edit_copy_view_from(BrdEditState *dst, const BrdEditState *src,
                              const BrdEditViewport *vp)
 {
