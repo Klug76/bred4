@@ -3,6 +3,7 @@
 #include <stdbool.h>
 #include "brd_doc.h"
 #include "brd_save.h"
+#include "brd_search.h"
 #include "brd_view.h"
 #include "brd_view_persist.h"
 #include "brd_wrap.h"
@@ -63,6 +64,20 @@ typedef struct {
      * fired by brd_edit_tick; a doc switch does NOT disarm (win parity). */
     bool     seal_armed;
     uint64_t seal_deadline;
+    /* Last applied search hit (win find_hit/find_total/find_rank); stale
+     * once the doc version moves on. */
+    BrdFindMatch find_hit;
+    int32_t  find_total, find_rank;
+    uint32_t find_hit_version;
+    bool     find_hit_valid;
+    /* Sticky raw-file anchor of the last reload restore (win
+     * ReloadAnchorState): capture uses it while doc/caret stay put. */
+    bool     reload_valid;
+    uint64_t reload_off, reload_line_off;
+    bool     reload_at_eol;
+    uint8_t  reload_affinity;
+    uint32_t reload_doc_id, reload_version;
+    int32_t  reload_row, reload_col;
     /* EOL written between block-copy rows (win joins with CRLF; mac with
      * LF — the T5 divergence). Stream copies keep each line's own EOL. */
     BrdEol   clip_eol;
@@ -364,6 +379,22 @@ bool brd_edit_capture_persist(BrdEditState *st,
 bool brd_edit_restore_persist(BrdEditState *st, const BrdViewPersist *p,
                               const BrdEditViewport *vp);
 
+/* Reload path (win_edit_capture_reload_anchor): capture the view and,
+ * while the caret still sits where the last reload landed, replace the
+ * source anchor with the sticky one. out_sticky (nullable) reports
+ * which source was used. */
+bool brd_edit_capture_reload(BrdEditState *st, const BrdSaveOpts *disk_opts,
+                             BrdViewPersist *out, bool *out_sticky);
+
+/* Restore after a doc reload: the source anchor wins, then a matching
+ * virtual cell; the landed point becomes sticky for the next capture
+ * (win_edit_restore_reload_anchor). */
+void brd_edit_restore_reload(BrdEditState *st, const BrdViewPersist *p,
+                             const BrdEditViewport *vp);
+
+/* Drop the sticky reload anchor (save target changed). */
+void brd_edit_reload_anchor_clear(BrdEditState *st);
+
 /* ── clipboard engine (T1.3) ────────────────────────────────────────── */
 
 /* Copy the active selection (stream: each line keeps its own EOL; block:
@@ -390,3 +421,43 @@ bool brd_edit_paste(BrdEditState *st, bool plain, uint64_t now_us,
 bool brd_edit_paste_bytes(BrdEditState *st, const uint8_t *bytes,
                           uint32_t len, bool column, bool plain,
                           uint64_t now_us, const BrdEditViewport *vp);
+
+/* ── find / match reveal (T5.2a) ────────────────────────────────────── */
+
+typedef struct {
+    bool    found;
+    int32_t total;   /* matches in the document                       */
+    int32_t rank;    /* 1-based index of the applied hit; 0 = none    */
+} BrdEditFind;
+
+/* Apply one search hit (win find_run tail): the BLOCK selection drops,
+ * the caret lands on the far edge of the search direction, the match is
+ * selected and revealed. */
+void brd_edit_select_match(BrdEditState *st, const BrdFindMatch *hit,
+                           bool backward, uint64_t now_us,
+                           const BrdEditViewport *vp);
+
+/* Search and apply. `q` must be sanitized internal bytes
+ * (brd_sesc_sanitize_external). The win next/previous rule: a fresh hit
+ * containing the caret continues after/before it; `restart` starts from
+ * the hit itself. The hit/total/rank stay in the state for
+ * brd_edit_find_state and F3/Shift+F3. */
+bool brd_edit_find(BrdEditState *st, const BrdFindQuery *q, bool backward,
+                   bool wrap, bool restart, uint64_t now_us,
+                   const BrdEditViewport *vp, BrdEditFind *out);
+
+/* Incremental search from an explicit anchor; anchor_row < 0 = the
+ * stream selection start or the caret (win_edit_find_live). */
+bool brd_edit_find_live(BrdEditState *st, const BrdFindQuery *q, bool wrap,
+                        int32_t anchor_row, uint32_t anchor_col,
+                        uint64_t now_us, const BrdEditViewport *vp,
+                        BrdEditFind *out);
+
+/* The last hit while the document version still matches it. */
+bool brd_edit_find_state(const BrdEditState *st, BrdEditFind *out);
+const BrdFindMatch *brd_edit_find_hit(const BrdEditState *st);
+
+/* Reveal the current single-line selection as a search match (win
+ * ensure_match_visible): the whole match when it fits, otherwise the
+ * caret plus the peek window. Called after finish_caret. */
+void brd_edit_reveal_match(BrdEditState *st, const BrdEditViewport *vp);
