@@ -282,6 +282,16 @@ void tty_session_load_prefs(BrdTtyApp *a)
     free(bytes);
 }
 
+void tty_settings_apply(BrdTtyApp *a)
+{
+    for (int i = 0; i < 2; i++) {
+        if (a->settings_invis_set)
+            a->edit[i].view.show_invisibles = a->settings_invis_on;
+        if (a->settings_wrap_set)
+            brd_edit_set_wrap(&a->edit[i], a->settings_wrap_on, &a->vp[i]);
+    }
+}
+
 void tty_session_load_settings(BrdTtyApp *a)
 {
     char dir[1024], path[1200];
@@ -305,13 +315,16 @@ void tty_session_load_settings(BrdTtyApp *a)
                         a->color256 = true;
                 } else if (l.key_len == 10
                            && strncmp(l.key, "invisibles", 10) == 0) {
-                    if (on) a->edit[a->pane].view.show_invisibles = true;
-                    if (off) a->edit[a->pane].view.show_invisibles = false;
+                    if (on || off) {
+                        a->settings_invis_set = true;
+                        a->settings_invis_on = on;
+                    }
                 } else if (l.key_len == 4
                            && strncmp(l.key, "wrap", 4) == 0) {
-                    if (on || off)
-                        brd_edit_set_wrap(&a->edit[a->pane], on,
-                                          &a->vp[a->pane]);
+                    if (on || off) {
+                        a->settings_wrap_set = true;
+                        a->settings_wrap_on = on;
+                    }
                 } else if (l.key_len == 6
                            && strncmp(l.key, "gutter", 6) == 0) {
                     if (on) a->gutter = true;
@@ -335,6 +348,7 @@ void tty_session_load_settings(BrdTtyApp *a)
     const char *amb = getenv("BR4_TTY_AMBIWIDTH");
     if (amb && amb[0])
         brd_width_set_ambiwidth(strncmp(amb, "narrow", 6) == 0);
+    tty_settings_apply(a);
 }
 
 void tty_session_commit_prefs(BrdTtyApp *a)

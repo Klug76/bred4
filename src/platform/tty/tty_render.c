@@ -752,8 +752,16 @@ void tty_render_paint(BrdTtyApp *a)
         return;
     }
 
-    caret_screen(a, a->pane, top + (a->pane == 1 ? a->vp[0].rows + 1 : 0),
-                 &a->caret_row, &a->caret_col);
+    if (a->mode == TTY_MODE_PROMPT) {
+        a->caret_row = a->cur.rows - 1;
+        int col = tty_minibuf_caret_col(a);
+        if (col < 0) col = 0;
+        a->caret_col = col < a->cur.cols ? col : a->cur.cols - 1;
+    } else {
+        caret_screen(a, a->pane,
+                     top + (a->pane == 1 ? a->vp[0].rows + 1 : 0),
+                     &a->caret_row, &a->caret_col);
+    }
     char cup[32];
     int n = snprintf(cup, sizeof cup, "\x1b[%d;%dH", a->caret_row + 1,
                      a->caret_col + 1);

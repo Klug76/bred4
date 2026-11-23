@@ -7,6 +7,7 @@
 #include "core/brd_grid.h"
 #include "core/brd_sesc.h"
 #include "core/brd_search.h"
+#include "core/brd_word.h"
 
 #include "platform/tty/tty_app.h"
 #include "platform/tty/tty_file_io.h"
@@ -102,6 +103,61 @@ void tty_minibuf_open_flow(BrdTtyApp *a)
         return;
     }
     tty_minibuf_begin(a, TTY_MB_OPEN, "");
+}
+
+/* Escape-free internal text is valid external UTF-8: a selection or word
+ * with byte escapes is skipped rather than searched as U+FFFD. */
+static bool mb_prefill_copy(const uint8_t *p, uint32_t len, char *out,
+                            uint32_t cap)
+{
+    if (len == 0 || cap < 2) return false;
+    BrdTextAudit audit;
+    if (!brd_sesc_audit(p, len, &audit) || audit.escapes) return false;
+    uint32_t n = len < cap - 1 ? len : cap - 1;
+    while (n > 0 && n < len && (p[n] & 0xC0u) == 0x80u) n--;
+    memcpy(out, p, n);
+    out[n] = 0;
+    return n > 0;
+}
+
+/* Single-line selection → the word under the caret → the last query. */
+static void find_prefill(BrdTtyApp *a, char *out, uint32_t cap)
+{
+    out[0] = 0;
+    BrdDoc *doc = a->sess.doc;
+    if (!doc) return;
+    BrdView *v = &a->edit[a->pane].view;
+    int row = v->caret_row;
+    if (row < 0) row = 0;
+    if (row >= doc->line_count) row = doc->line_count - 1;
+    uint32_t from = 0, to = 0;
+    if (v->has_selection && v->sel_mode == BRD_SEL_STREAM
+        && v->sel_row0 == v->sel_row1 && v->sel_col1 > v->sel_col0) {
+        row = v->sel_row0;
+        from = (uint32_t)v->sel_col0;
+        to = (uint32_t)v->sel_col1;
+    } else {
+        BrdLineBytes lb = brd_doc_line_bytes(doc, row);
+        uint32_t col = v->caret_col < 0 ? 0 : (uint32_t)v->caret_col;
+        brd_word_expand(lb.ptr, lb.len, col, &from, &to);
+    }
+    if (to > from) {
+        BrdLineBytes lb = brd_doc_line_bytes(doc, row);
+        if (to > lb.len) to = lb.len;
+        if (mb_prefill_copy(lb.ptr + from, to - from, out, cap)) return;
+    }
+    if (a->find_len) {
+        uint32_t n = a->find_len < cap - 1 ? a->find_len : cap - 1;
+        memcpy(out, a->find_query, n);
+        out[n] = 0;
+    }
+}
+
+void tty_minibuf_search_begin(BrdTtyApp *a, TtyMinibufKind kind)
+{
+    char prefill[sizeof a->mb.buf];
+    find_prefill(a, prefill, sizeof prefill);
+    tty_minibuf_begin(a, kind, prefill);
 }
 
 /* ── editing ────────────────────────────────────────────────────────── */
@@ -589,7 +645,24 @@ void tty_minibuf_key(BrdTtyApp *a, const BrdTtyEvent *ev)
     if (ev->kind == BRD_TTY_EV_KEY) {
         switch (ev->key) {
         case BRD_TTY_KEY_ESC:       tty_minibuf_close(a); return;
-        case BRD_TTY_KEY_ENTER:     mb_execute(a); return;
+        case BRD_TTY_KEY_ENTER: {
+            bool backward = (ev->mods & BRD_TTY_MOD_SHIFT) != 0;
+            bool search_field = a->mb.kind == TTY_MB_FIND
+                             || (a->mb.kind == TTY_MB_REPLACE
+                                 && !a->mb.phase2);
+            if (backward && search_field) {
+                if (!a->mb.len) return;
+                find_push_history(a, a->mb.buf, a->mb.len);
+                memcpy(a->find_query, a->mb.buf, a->mb.len);
+                a->find_len = a->mb.len;
+                a->find_has = true;
+                tty_minibuf_find_again(a, true);
+                if (a->mb.kind == TTY_MB_FIND) tty_minibuf_close(a);
+                return;
+            }
+            mb_execute(a);
+            return;
+        }
         case BRD_TTY_KEY_LEFT:      mb_move(a, false); return;
         case BRD_TTY_KEY_RIGHT:     mb_move(a, true); return;
         case BRD_TTY_KEY_HOME:      a->mb.cur = 0; a->mb.rcur = 0; return;
@@ -614,6 +687,8 @@ void tty_minibuf_key(BrdTtyApp *a, const BrdTtyEvent *ev)
             mb_toggle_flag(a, BRD_FIND_MATCH_CASE, "match case");
         if (search_prompt && ch == 'w')
             mb_toggle_flag(a, BRD_FIND_WHOLE_WORD, "whole word");
+        if (search_prompt && ch == 'o')
+            mb_toggle_flag(a, BRD_FIND_PREF_WRAP, "wrap");
         if (ch == 'a' && a->mb.kind == TTY_MB_REPLACE && a->mb.phase2)
             mb_replace_all(a);
         return;

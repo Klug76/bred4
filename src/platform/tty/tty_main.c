@@ -33,6 +33,16 @@ int main(int argc, char **argv)
         return 1;
     }
 
+#if defined(FLO_DEBUG_MODE) && FLO_DEBUG_MODE > 0
+    /* debug parity with the GUI: invisibles on unless settings.ini says
+     * otherwise (the tests link the app objects without this main) */
+    if (!app.settings_invis_set) {
+        app.edit[0].view.show_invisibles = true;
+        app.edit[1].view.show_invisibles = true;
+        app.needs_paint = true;
+    }
+#endif
+
     while (!app.quit) tty_app_iterate(&app);
 
     tty_session_capture_view(&app);

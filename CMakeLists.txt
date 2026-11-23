@@ -271,6 +271,8 @@ if (NOT WIN32)
   target_include_directories(bred4_tty PRIVATE src)
   target_link_libraries(bred4_tty PRIVATE bred4_core)
   bred4_warnings_as_errors(bred4_tty)
+  target_compile_definitions(bred4_tty PRIVATE
+    $<$<CONFIG:Debug,DebugStatic>:FLO_DEBUG_MODE=2>)
   set_target_properties(bred4_tty PROPERTIES OUTPUT_NAME br4)
 endif()
 
