@@ -7,3 +7,16 @@
 **Флейк (найден этим же гейтом).** `gate.bat release` упал на `Edit.WrapWidePaneDisablesHScroll` (`test_edit_win32.c:5893`): фильтрованный Release-прогон — 8 падений из 30. Проба: `w` (`brd_wrap_width`) иногда 117, caret после `LINE_END` = 125 при одинаковой геометрии (`rc=1167`, `cw=8.667`) — тест снимал ширину раскладки до досезда метрик рендерера и сравнивал её с концом визуальной строки, посчитанным уже по новой ширине. К правке хоткея отношения не имеет (wrap-код не тронут); на W8-гейте проходил случайно. Фикс (коммит `00dc25a`): тест перечитывает ширину после `LINE_END` (`w_after`) и сравнивает с ней — 30/30 в Release.
 
 **Проверка.** `gate.bat release`: Debug 53/53 + perf 3/3; Release 53/53 + perf 3/3 (повторный прогон без флейка).
+## 2026-11-24 — Q1: поиск «в выделении» (D7) закрыт
+
+**План и аудит.** `audit_backlog_2026-11-23.md` (полный инвентарь открытых пунктов после T5.2: win-хвосты, mac T5.3, tty T4/T6, core T5.4 и пост-v1 backlog), затем `plan_q1_search_selection_2026-11-23.md` + `audit_plan_q1_search_selection_2026-11-23.md` (коммиты `26d650d`/`0837cd4`). Аудит плана: P1 — tty создаёт `BrdFindQuery` по полям без обнуления (новое поле = мусор), `line_next` без верхней границы, wrap ретраит от края документа, live-якорь; win — без смены 48 сигнатур (поле панели + setter), виджет-ширина 580 DIP, сброс диапазона после замен.
+
+**Правки** (коммит `6084c61`, 19 файлов, +582/−46). Core: `BrdFindRange` последним полем `BrdFindQuery`; `scan_doc` режет строки/границы, `line_next` получил `limit`, `brd_find_search` клампит старт, `es_find_run` замыкает wrap внутри диапазона, `brd_edit_find_live` якорится на его начале; `stats/collect` — по диапазону. Win: `EditState.find_range` + `win_edit_set/get_find_range`, `q.range` в find/live/count/replace_all, сброс в `set_doc`; виджет — тогл «In selection» (▭) со снимком STREAM-выделения, disabled без выделения и при BLOCK, сброс на смену панели/закрытие/изменение документа (`win_find_on_doc_changed` из win_main и тест-родителя; `F.replacing` защищает advance внутри replace), после замены; popup 610 DIP; debug-швы. Платформы: tty-запросы `= {0}`, mac Swift `range: BrdFindRange()`.
+
+**Latent UAF (нашёл ASan).** `win_edit_set_doc` считал `win_edit_wrap_viewport` до swap'а: `view.doc` ещё указывал на уже закрытый сессией документ, и `gutter_w` (`win_edit_renderer_d2d.c:201`) читал `doc->line_count` из освобождённой памяти — реальный путь open/reload/new. Фикс: `view.doc = doc` до расчёта геометрии, затем прежний `brd_edit_swap_doc` (семантика drop-wrap при OOM сохранена). До фикса ASan валил три win32-набора.
+
+**Проверка.** Debug `gate.bat` 53/53 + perf 3/3; Release `gate.bat release` 53/53 + perf 3/3 (`/WX` чисто); **DebugAsan полного набора 53/53** без отчётов. Счётчики: `test_edit_win32` 338 (+2), `test_brd_search` 26 (+6), `test_edit_state` 160 (+1), `test_find_win32` 40 (+3); matrix 225, monkey/split/block зелёные.
+
+**Доки.** D7 в ARCHITECTURE закрыт реализацией Q1; Т11 в REQUIREMENTS — статус; PLAN §M7 — «сделано Q1»; handoff — `handoff_q1_2026-11-24.md`.
+
+**Остаток.** По `audit_backlog` §1: кеш total/rank `(pattern,version)` (S/M, прямое продолжение поиска), multi-line replace bulk swap (M/L), post-v1 IME/файловые ошибки/длинные пути/recovery/MRU/UAC, подсветка всех совпадений, M8/VM-стенд. Живая GUI-приёмка Q1 — по желанию автора.
