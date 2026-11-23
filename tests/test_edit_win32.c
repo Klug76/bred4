@@ -7265,6 +7265,54 @@ UTEST(Edit, FindRestartReevaluatesSameMatch)
     ASSERT_EQ(4, cur_view().sel_col0);
 }
 
+UTEST(Edit, FindInSelectionBoundaries)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("foo foo foo");
+    const uint8_t *pat = (const uint8_t *)"foo";
+    BrdFindOutcome o;
+    BrdFindRange r = { true, 0, 4, 0, 7 };
+    win_edit_set_find_range(g_edit, &r);
+
+    ASSERT_TRUE(win_edit_find(g_edit, pat, 3, 0, false, false, false, &o));
+    ASSERT_EQ(1, o.rank);
+    ASSERT_EQ(1, o.total);
+    BrdView v = cur_view();
+    ASSERT_EQ(4, v.sel_col0);
+    ASSERT_EQ(7, v.sel_col1);
+
+    /* nothing else inside the range; wrap restarts at the range start */
+    ASSERT_FALSE(win_edit_find(g_edit, pat, 3, 0, false, false, false, &o));
+    ASSERT_EQ(1, o.total);
+    ASSERT_TRUE(win_edit_find(g_edit, pat, 3, 0, false, true, false, &o));
+    ASSERT_EQ(4, cur_view().sel_col0);
+
+    /* a match starting before the range is excluded */
+    BrdFindRange tight = { true, 0, 5, 0, 7 };
+    win_edit_set_find_range(g_edit, &tight);
+    ASSERT_FALSE(win_edit_find(g_edit, pat, 3, 0, false, false, true, &o));
+    ASSERT_EQ(0, o.total);
+
+    win_edit_set_find_range(g_edit, NULL);
+    ASSERT_TRUE(win_edit_find(g_edit, pat, 3, 0, false, false, true, &o));
+    ASSERT_EQ(3, o.total);
+}
+
+UTEST(Edit, ReplaceAllInSelectionOnly)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("foo foo foo");
+    BrdFindRange r = { true, 0, 4, 0, 8 };
+    win_edit_set_find_range(g_edit, &r);
+
+    int32_t replaced = 0;
+    ASSERT_TRUE(win_edit_replace_all(g_edit, (const uint8_t *)"foo", 3, 0,
+                                      (const uint8_t *)"X", 1, &replaced));
+    ASSERT_EQ(1, replaced);
+    ASSERT_TRUE(line_is(0, "foo X foo"));
+    win_edit_set_find_range(g_edit, NULL);
+}
+
 UTEST(Edit, FindCaseAndWholeWord)
 {
     ASSERT_TRUE(env_ensure());

@@ -413,7 +413,7 @@ void tty_minibuf_find_again(BrdTtyApp *a, bool backward)
         a->needs_paint = true;
         return;
     }
-    BrdFindQuery q;
+    BrdFindQuery q = { 0 };
     q.flags = a->prefs.flags
               & (uint32_t)(BRD_FIND_MATCH_CASE | BRD_FIND_WHOLE_WORD);
     q.bytes = (const uint8_t *)a->find_query;
@@ -594,7 +594,7 @@ static bool mb_replace_spans(BrdTtyApp *a, const BrdFindMatch *spans,
 static void mb_replace_all(BrdTtyApp *a)
 {
     if (!a->find_len) return;
-    BrdFindQuery q;
+    BrdFindQuery q = { 0 };
     q.flags = a->prefs.flags
               & (uint32_t)(BRD_FIND_MATCH_CASE | BRD_FIND_WHOLE_WORD);
     q.bytes = (const uint8_t *)a->find_query;

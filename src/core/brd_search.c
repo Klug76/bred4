@@ -175,6 +175,7 @@ typedef struct {
     uint32_t       pat_cp_count;
     bool           fold;
     bool           whole_word;
+    BrdFindRange   range;        /* copied from the query; active = on  */
 } BrdMatcher;
 
 static bool word_ok(const BrdMatcher *m, const uint8_t *t, uint32_t len,
@@ -209,20 +210,25 @@ static bool match_at(const BrdMatcher *m, const uint8_t *t, uint32_t len,
     return true;
 }
 
-/* First accepted match in the line at or after byte offset from. */
+/* First accepted match in the line at or after byte offset `from`; the
+ * match must fit before `limit` (exclusive). `len` stays the full line
+ * length so whole-word context is document-wide. */
 static bool line_next(const BrdMatcher *m, const uint8_t *t, uint32_t len,
-                      uint32_t from, uint32_t *out_col, uint32_t *out_len)
+                      uint32_t from, uint32_t limit,
+                      uint32_t *out_col, uint32_t *out_len)
 {
     if (!t || len == 0) return false;
-    if (from > len) from = len;
+    if (limit > len) limit = len;
+    if (from > limit) from = limit;
 
     if (m->fold) {
         uint32_t p = from;
-        while (p < len) {
-            uint32_t n = brd_sesc_seq_len(t + p, len - p);
-            if (brd_uni_fold(brd_sesc_cp_at(t + p, len - p)) == m->pat_cp[0]) {
+        while (p < limit) {
+            uint32_t n = brd_sesc_seq_len(t + p, limit - p);
+            if (brd_uni_fold(brd_sesc_cp_at(t + p, limit - p))
+                    == m->pat_cp[0]) {
                 uint32_t mlen;
-                if (match_at(m, t, len, p, &mlen)
+                if (match_at(m, t, limit, p, &mlen)
                     && word_ok(m, t, len, p, p + mlen)) {
                     *out_col = p;
                     *out_len = mlen;
@@ -236,8 +242,8 @@ static bool line_next(const BrdMatcher *m, const uint8_t *t, uint32_t len,
 
     uint32_t p = from;
     for (;;) {
-        if (len - p < m->pat_len) return false;
-        const uint8_t *h = brd_memmem(t + p, len - p, m->pat, m->pat_len);
+        if (limit - p < m->pat_len) return false;
+        const uint8_t *h = brd_memmem(t + p, limit - p, m->pat, m->pat_len);
         if (!h) return false;
         uint32_t col = (uint32_t)(h - t);
         if (word_ok(m, t, len, col, col + m->pat_len)) {
@@ -254,12 +260,33 @@ typedef bool (*BrdMatchFn)(void *ctx, int32_t row, const BrdFindMatch *m);
 static bool scan_doc(BrdDoc *doc, const BrdMatcher *m,
                      BrdMatchFn fn, void *ctx)
 {
-    for (int r = 0; r < doc->line_count; r++) {
+    int32_t r0 = 0;
+    int32_t r1 = doc->line_count - 1;
+    if (m->range.active) {
+        r0 = m->range.row0;
+        r1 = m->range.row1;
+        if (r0 < 0) r0 = 0;
+        if (r1 >= doc->line_count) r1 = doc->line_count - 1;
+        /* an empty or inverted range matches nothing */
+        if (r0 > r1) return true;
+    }
+
+    for (int32_t r = r0; r <= r1; r++) {
         BrdLineBytes lb = brd_doc_line_bytes(doc, r);
         if (!lb.ptr || lb.len == 0) continue;
 
-        uint32_t off = 0, col, mlen;
-        while (line_next(m, lb.ptr, lb.len, off, &col, &mlen)) {
+        uint32_t from = 0;
+        uint32_t limit = lb.len;
+        if (m->range.active) {
+            if (r == r0)
+                from = m->range.col0 > lb.len ? lb.len : m->range.col0;
+            if (r == r1)
+                limit = m->range.col1 > lb.len ? lb.len : m->range.col1;
+            if (from >= limit) continue;
+        }
+
+        uint32_t off = from, col, mlen;
+        while (line_next(m, lb.ptr, lb.len, off, limit, &col, &mlen)) {
             BrdFindMatch hit = { r, col, mlen };
             if (!fn(ctx, r, &hit)) return false;
             off = col + mlen;
@@ -278,6 +305,7 @@ static bool matcher_init(BrdMatcher *m, const BrdFindQuery *q, uint8_t **store)
 
     m->fold = (q->flags & BRD_FIND_MATCH_CASE) == 0;
     m->whole_word = (q->flags & BRD_FIND_WHOLE_WORD) != 0;
+    m->range = q->range;
     m->pat_cp = NULL;
     m->pat_cp_count = 0;
 
@@ -376,6 +404,25 @@ bool brd_find_search(BrdDoc *doc, const BrdFindQuery *q,
     if (from_row >= doc->line_count) {
         from_row = doc->line_count - 1;
         from_col = brd_doc_line_len(doc, from_row);
+    }
+    if (q->range.active) {
+        int32_t r0 = q->range.row0;
+        int32_t r1 = q->range.row1;
+        if (r0 < 0) r0 = 0;
+        if (r1 >= doc->line_count) r1 = doc->line_count - 1;
+        if (from_row < r0
+            || (from_row == r0 && from_col < q->range.col0)) {
+            from_row = r0;
+            from_col = q->range.col0;
+        }
+        if (from_row > r1
+            || (from_row == r1 && from_col > q->range.col1)) {
+            from_row = r1;
+            from_col = q->range.col1;
+        }
+        if (from_row < 0) from_row = 0;
+        if (from_row >= doc->line_count)
+            from_row = doc->line_count - 1;
     }
     uint32_t line_len = brd_doc_line_len(doc, from_row);
     if (from_col > line_len) from_col = line_len;

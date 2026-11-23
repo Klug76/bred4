@@ -101,6 +101,7 @@ static LRESULT CALLBACK parent_proc(HWND w, UINT m, WPARAM wp, LPARAM lp)
         for (int i = 0; i < 2; i++)
             if (g_panes[i] && g_panes[i] != src)
                 SendMessageW(g_panes[i], BRED4WM_DOC_APPLY, 0, lp);
+        win_find_on_doc_changed();
         return 0;
     }
     if (m == BRED4WM_SCAN_PUBLISHED) {
@@ -1157,6 +1158,69 @@ UTEST_F(FindFixture, EmptyFindDisablesActionButtons)
     win_find_debug_type(L"beta");
     ASSERT_TRUE(win_find_debug_enabled(WIN_FIND_BTN_NEXT));
     ASSERT_TRUE(win_find_debug_enabled(WIN_FIND_BTN_REPLACE_ALL));
+}
+
+UTEST_F(FindFixture, InSelectionRequiresStreamSelection)
+{
+    (void)utest_fixture;
+    open_text("foo foo foo");
+    win_find_open(g_edit, false);
+
+    /* no selection: the toggle cannot turn on */
+    ASSERT_FALSE(win_find_debug_in_selection(true));
+    BrdFindRange r;
+    ASSERT_FALSE(win_find_debug_selection_range(&r));
+
+    /* a stream selection snapshots its span */
+    win_edit_debug_set_selection(g_edit, 0, 4, 0, 7);
+    ASSERT_TRUE(win_find_debug_in_selection(true));
+    ASSERT_TRUE(win_find_debug_selection_range(&r));
+    ASSERT_TRUE(r.active);
+    ASSERT_EQ(0, (int)r.row0);
+    ASSERT_EQ(4, (int)r.col0);
+    ASSERT_EQ(0, (int)r.row1);
+    ASSERT_EQ(7, (int)r.col1);
+
+    /* a block selection is refused (D7: stream-only) */
+    win_find_debug_in_selection(false);
+    win_edit_debug_set_block(g_edit, 0, 1, 0, 3);
+    ASSERT_FALSE(win_find_debug_in_selection(true));
+    ASSERT_FALSE(win_find_debug_selection_range(&r));
+    win_edit_set_find_range(g_edit, NULL);
+}
+
+UTEST_F(FindFixture, InSelectionCountsAndClearsOnReplace)
+{
+    (void)utest_fixture;
+    open_text("foo foo foo");
+    win_edit_debug_set_selection(g_edit, 0, 4, 0, 8);
+    win_find_open(g_edit, false);
+    ASSERT_TRUE(win_find_debug_in_selection(true));
+    win_find_debug_set_text(L"foo", L"X");
+
+    WCHAR c[64];
+    win_find_debug_exec(WIN_FIND_CMD_NEXT);
+    win_find_debug_counter(c, 64);
+    ASSERT_TRUE(wcscmp(c, L"1 of 1") == 0);
+
+    win_find_debug_exec(WIN_FIND_CMD_REPLACE_ONE);
+    ASSERT_TRUE(line_is(0, "foo X foo"));
+    BrdFindRange r;
+    ASSERT_FALSE(win_find_debug_selection_range(&r));
+}
+
+UTEST_F(FindFixture, InSelectionClearsOnEdit)
+{
+    (void)utest_fixture;
+    open_text("foo foo foo");
+    win_edit_debug_set_selection(g_edit, 0, 4, 0, 8);
+    win_find_open(g_edit, false);
+    ASSERT_TRUE(win_find_debug_in_selection(true));
+
+    win_edit_debug_char(g_edit, L'x', false);
+    BrdFindRange r;
+    ASSERT_FALSE(win_find_debug_selection_range(&r));
+    ASSERT_FALSE(win_find_debug_in_selection(true));
 }
 
 UTEST_STATE();

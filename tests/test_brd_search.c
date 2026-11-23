@@ -655,4 +655,143 @@ UTEST(BrdView, ReplaceSeriesPointMapping)
     ASSERT_TRUE(r == 0 && c == 11);
 }
 
+/* ── range (find in selection) ──────────────────────────────────────── */
+
+static bool find_range(BrdDoc *doc, const char *pat, uint32_t flags,
+                       int32_t row0, uint32_t col0, int32_t row1,
+                       uint32_t col1, int32_t from_row, uint32_t from_col,
+                       bool backward, BrdFindMatch *hit, BrdFindStats *stats)
+{
+    BrdFindQuery q = { flags, (const uint8_t *)pat, (uint32_t)strlen(pat) };
+    q.range.active = true;
+    q.range.row0 = row0;
+    q.range.col0 = col0;
+    q.range.row1 = row1;
+    q.range.col1 = col1;
+    return brd_find_search(doc, &q, from_row, from_col, backward, hit, stats);
+}
+
+UTEST_F(SearchFixture, RangeFiltersAndCounts)
+{
+    BrdDoc *doc = load_utf8(utest_fixture, "one two one two\none two");
+    ASSERT_TRUE(doc != NULL);
+    BrdFindMatch hit;
+    BrdFindStats stats;
+
+    /* only the second "two" of row 0 lies in [8,15) */
+    ASSERT_TRUE(find_range(doc, "two", 0, 0, 8, 0, 15, 0, 0, false,
+                           &hit, &stats));
+    ASSERT_TRUE(hit_is(&hit, 0, 12, 3));
+    ASSERT_EQ(1, stats.total);
+    ASSERT_EQ(1, stats.rank);
+
+    /* a match straddling the end is excluded */
+    ASSERT_FALSE(find_range(doc, "two", 0, 0, 8, 0, 14, 0, 0, false,
+                            &hit, &stats));
+    ASSERT_EQ(0, stats.total);
+}
+
+UTEST_F(SearchFixture, RangeClampsMultiRowEdges)
+{
+    BrdDoc *doc = load_utf8(utest_fixture, "xx one\none two\none");
+    ASSERT_TRUE(doc != NULL);
+    BrdFindMatch hit;
+    BrdFindStats stats;
+
+    /* [0,3 .. 2,3): row 0 starts at col 3, row 2 ends at col 3 */
+    ASSERT_TRUE(find_range(doc, "one", 0, 0, 3, 2, 3, 0, 0, false,
+                           &hit, &stats));
+    ASSERT_TRUE(hit_is(&hit, 0, 3, 3));
+    ASSERT_EQ(3, stats.total);
+
+    BrdFindQuery q = { 0, (const uint8_t *)"one", 3 };
+    q.range.active = true;
+    q.range.row0 = 0;
+    q.range.col0 = 3;
+    q.range.row1 = 2;
+    q.range.col1 = 3;
+    BrdFindMatch *all = NULL;
+    int32_t count = 0;
+    ASSERT_TRUE(brd_find_collect(doc, &q, &all, &count));
+    ASSERT_EQ(3, count);
+    ASSERT_TRUE(hit_is(&all[0], 0, 3, 3));
+    ASSERT_TRUE(hit_is(&all[1], 1, 0, 3));
+    ASSERT_TRUE(hit_is(&all[2], 2, 0, 3));
+    free(all);
+}
+
+UTEST_F(SearchFixture, RangeBackwardStopsAtEnd)
+{
+    BrdDoc *doc = load_utf8(utest_fixture, "aa aa aa");
+    ASSERT_TRUE(doc != NULL);
+    BrdFindMatch hit;
+    BrdFindStats stats;
+
+    /* range [3,8): matches at 3 and 6 */
+    ASSERT_TRUE(find_range(doc, "aa", 0, 0, 3, 0, 8, 0, 8, true,
+                           &hit, &stats));
+    ASSERT_TRUE(hit_is(&hit, 0, 6, 2));
+    ASSERT_EQ(2, stats.total);
+
+    /* backward from the range start has nothing before it */
+    ASSERT_FALSE(find_range(doc, "aa", 0, 0, 3, 0, 8, 0, 3, true,
+                            &hit, &stats));
+}
+
+UTEST_F(SearchFixture, RangeWholeWordAtBoundary)
+{
+    BrdDoc *doc = load_utf8(utest_fixture, "foobar foo");
+    ASSERT_TRUE(doc != NULL);
+    BrdFindMatch hit;
+    BrdFindStats stats;
+
+    /* "foo" at 0 is followed by a word char, so it is no whole word */
+    ASSERT_FALSE(find_range(doc, "foo", BRD_FIND_WHOLE_WORD, 0, 0, 0, 6,
+                            0, 0, false, &hit, &stats));
+    ASSERT_TRUE(find_range(doc, "foo", BRD_FIND_WHOLE_WORD, 0, 7, 0, 10,
+                           0, 0, false, &hit, &stats));
+    ASSERT_TRUE(hit_is(&hit, 0, 7, 3));
+}
+
+UTEST_F(SearchFixture, RangeEmptyOrInvertedMatchesNothing)
+{
+    BrdDoc *doc = load_utf8(utest_fixture, "one two");
+    ASSERT_TRUE(doc != NULL);
+    BrdFindMatch hit;
+    BrdFindStats stats;
+
+    ASSERT_FALSE(find_range(doc, "one", 0, 1, 0, 0, 10, 0, 0, false,
+                            &hit, &stats));
+    ASSERT_EQ(0, stats.total);
+    ASSERT_FALSE(find_range(doc, "one", 0, 0, 2, 0, 2, 0, 0, false,
+                            &hit, &stats));
+    ASSERT_EQ(0, stats.total);
+}
+
+UTEST_F(SearchFixture, RangeCaselessAndCappedCollect)
+{
+    BrdDoc *doc = load_utf8(utest_fixture, "Foo foo\nfoo");
+    ASSERT_TRUE(doc != NULL);
+    BrdFindMatch hit;
+    BrdFindStats stats;
+
+    ASSERT_TRUE(find_range(doc, "FOO", 0, 0, 4, 0, 7, 0, 0, false,
+                           &hit, &stats));
+    ASSERT_TRUE(hit_is(&hit, 0, 4, 3));
+
+    BrdFindQuery q = { 0, (const uint8_t *)"foo", 3 };
+    q.range.active = true;
+    q.range.row0 = 0;
+    q.range.col0 = 0;
+    q.range.row1 = 1;
+    q.range.col1 = 3;
+    BrdFindMatch *all = NULL;
+    int32_t count = 0;
+    int32_t total = 0;
+    ASSERT_TRUE(brd_find_collect_capped(doc, &q, 2, &all, &count, &total));
+    ASSERT_EQ(2, count);
+    ASSERT_EQ(3, total);
+    free(all);
+}
+
 UTEST_MAIN()

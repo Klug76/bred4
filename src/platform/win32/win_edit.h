@@ -447,6 +447,12 @@ bool win_edit_find_count(HWND edit, const uint8_t *pattern, uint32_t len,
 size_t win_edit_find_prefill(HWND edit, WCHAR *out, size_t cap,
                              int32_t *out_row, uint32_t *out_col);
 
+/* Find in Selection: limit this pane's searches to a stream range (the
+ * widget snapshots the pane selection). NULL or active=false scans the
+ * whole document; any document swap clears it. */
+void win_edit_set_find_range(HWND edit, const BrdFindRange *range);
+void win_edit_get_find_range(HWND edit, BrdFindRange *out);
+
 /* Replace the pane's current match with `rep` (external UTF-8) as ONE
  * undo step, then search for the next match. Without a fresh current
  * match the call searches first (like Replace with a stale state). */
