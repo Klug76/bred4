@@ -47,16 +47,18 @@ MSVC и clang эти диагностики не выдают, поэтому wi
   (macOS берёт из libSystem, MSVC не нужно). `if (UNIX AND NOT APPLE)` →
   `m` для `bred4_bench` и `bench_search`.
 
-## 3. Состояние и возобновление
+## 3. Состояние
 
 - mac: сборка без предупреждений, `ctest -LE perf` 55/55.
-- Linux: прогоны остановились на линковке бенчей (`sqrt`); зелёного
-  прогона ещё не было. После `-lm` следующий шаг — тесты, где возможны
-  runtime-расхождения (пути, `/tmp`, отсутствие tty в CI).
-- **Workflow выключен 24.11 по просьбе автора** (письма о failed-прогонах):
-  `disabled_manually`. Включение и запуск:
-  `gh workflow enable linux-core.yml`, затем
-  `gh workflow run linux-core.yml --ref main`.
+- Linux: прогон 24.11 — **46/46 passed** (core + policy + tty;
+  `test_brd_doc_stress` 17.7 с, весь шаг 57 с). Портативное ядро и TTY
+  на glibc/GCC собираются и проходят набор без платформенных допущений.
+- Workflow включён, триггер — только `workflow_dispatch` (push/PR-блок
+  закомментирован, как у `macos-core`), поэтому автозапусков и писем нет.
+  Запуск: `gh workflow run linux-core.yml --ref main`. Если автозапуск
+  понадобится — раскомментировать push/PR-блок с path-фильтрами;
+  `ubuntu-latest` — GitHub-hosted, очередь не проблема (в отличие от
+  macOS-раннеров приватного репо).
 - **Осталось за автором:** живая проверка F-клавиш в Linux-терминале
   (WSL или реальный Linux) — в CI интерактивную доставку не проверить;
   заодно приёмка хвостов T5.5 (мышь/Alt+Enter/F9/F10/F6).
