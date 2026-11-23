@@ -3,6 +3,58 @@
 #include "core/brd_search.h"
 #include <limits.h>
 
+static void notify_doc_note(EditState *st, const BrdEditInfo *steps,
+                            const BrdEditInfo *wrap);
+
+uint64_t win_edit_now_us(EditState *st)
+{
+    if (st->headless) return st->headless_us;
+    LARGE_INTEGER now, freq;
+    QueryPerformanceCounter(&now);
+    QueryPerformanceFrequency(&freq);
+    if (freq.QuadPart <= 0) return 0;
+    return (uint64_t)((double)now.QuadPart * 1000000.0
+                      / (double)freq.QuadPart);
+}
+
+BrdEditViewport win_edit_viewport(EditState *st)
+{
+    BrdEditViewport vp = { visible_rows(st), visible_cells(st) };
+    return vp;
+}
+
+/* Core caret tail: the core already clamped, revealed the caret and armed
+ * the undo seal; the platform adds blink/scrollbar/scan/status. */
+static void edit_env_caret(void *ud)
+{
+    EditState *st = (EditState *)ud;
+    restart_blink(st);
+    if (st->core.seal_armed) restart_seal_timer(st);
+    update_scrollbar(st);
+    scan_timer_sync(st);
+    InvalidateRect(st->self, NULL, FALSE);
+    SendMessageW(GetParent(st->self), BRED4WM_CARET, (WPARAM)st->self, 0);
+}
+
+static void edit_env_note(void *ud, const BrdEditNote *note)
+{
+    EditState *st = (EditState *)ud;
+    notify_doc_note(st, note->steps, note->wrap);
+}
+
+void win_edit_state_init(EditState *st)
+{
+    BrdEditEnv env = { 0 };
+    env.ud = st;
+    env.on_caret = edit_env_caret;
+    env.on_doc_note = edit_env_note;
+    brd_edit_state_init(&st->core, NULL, &env);
+    /* win defaults: focus and bracket highlight arrive from WM_SETFOCUS
+     * and the settings dialog, not from the state init */
+    brd_edit_set_focus(&st->core, false);
+    brd_edit_set_highlight_brackets(&st->core, false);
+}
+
 /* ── deletion of a stream selection (assume an outer undo group) ───── */
 
 /* notify helpers are defined after after_edit; declared here because
@@ -11,8 +63,6 @@ static void notify_doc_changed(EditState *st, const BrdEditInfo *ei);
 static bool range_delete_bytes(const BrdEditInfo *del_ei, uint32_t *out_len);
 static BrdEditInfo range_delete_ei(int r0, int c0, int r1, int c1,
                                    const BrdEditInfo *del_ei);
-static bool acc_step_delta(const BrdEditInfo *ei, uint32_t *old_len,
-                           uint32_t *new_len);
 
 /* The merged end column must be snapshotted BEFORE the merge loop —
  * line lengths change under it (prototype trap #8). Returns false when
@@ -218,20 +268,6 @@ static BrdEditInfo range_delete_ei(int r0, int c0, int r1, int c1,
     return range_ei(r0, c0, r1, c1, false);
 }
 
-/* Net effect of a group that stopped midway: only the rows that actually
- * moved. A delete leaves its tail at col 0; an insert tail sits on the
- * last successful caret column. */
-static BrdEditInfo applied_group_ei(int r0, int c0, int before, int after,
-                                    bool planned_insert, int tail_col)
-{
-    int actual = after - before;
-    if (actual < 0)
-        return range_ei(r0, c0, r0 - actual, 0, false);
-    if (actual > 0)
-        return range_ei(r0, c0, r0 + actual, tail_col, true);
-    return range_ei(r0, c0, r0, c0, planned_insert);
-}
-
 /* ── edit transaction ──────────────────────────────────────────────── */
 
 /* Common prologue/epilogue of a multi-step command: one history group,
@@ -328,1132 +364,10 @@ bool caret_cluster_strict(EditState *st, int row, BrdGridCluster *out)
     return true;
 }
 
-/* Replace a tab cluster with prefix spaces, `payload` and suffix spaces in
- * ONE undo step; the caret lands right after the payload. Typing, Tab and
- * overwrite inside a tab all use it (Delphi splits the tab to keep the
- * alignment). */
-static void replace_tab_edit(EditState *st, int row,
-                             const BrdGridCluster *cl,
-                             uint32_t prefix, const uint8_t *payload,
-                             uint32_t payload_len, uint32_t suffix)
+static bool edit_core_cmd(EditState *st, BrdEditCmd cmd)
 {
-    BrdView *v = &st->core.view;
-    BrdDoc *doc = v->doc;
-    size_t total = (size_t)prefix + payload_len + suffix;
-    if ((uint64_t)payload_len + prefix + suffix > UINT32_MAX) return;
-    uint8_t *buf = (uint8_t *)malloc(total ? total : 1);
-    if (!buf) {
-        brd_oom_report("malloc", "win_edit.tab.split", total, NULL);
-        return;
-    }
-    memset(buf, ' ', (size_t)prefix);
-    if (payload_len) memcpy(buf + prefix, payload, payload_len);
-    memset(buf + prefix + payload_len, ' ', (size_t)suffix);
-
-    EditTxn tx;
-    edit_txn_begin(&tx, st, sel_snap_of(st), false, true);
-    BrdEditInfo del;
-    bool del_ok = brd_doc_delete_fwd(doc, row, (int)cl->byte_off,
-                                     (int)cl->byte_len, &del);
-    BrdEditInfo ins;
-    int nr = row, nc = (int)cl->byte_off;
-    bool ins_ok = false;
-    if (del_ok)
-        ins_ok = brd_doc_insert_bytes(doc, row, (int)cl->byte_off, buf,
-                                      (uint32_t)total, &ins, &nr, &nc);
-    edit_txn_end(&tx);
-    free(buf);
-    if (!ins_ok) {
-        win_log(WIN_LOG_ERROR, "tab split: edit failed");
-        if (del_ok) {
-            notify_doc_changed(st, &del);
-            after_edit(st, row, (int)cl->byte_off);
-        }
-        return;
-    }
-    del.next = &ins;
-    nc -= (int)suffix;
-    if (nc < (int)cl->byte_off) nc = (int)cl->byte_off;
-    edit_txn_finish(&tx, &del, nr, nc, false);
-}
-
-void type_cp(EditState *st, uint32_t cp)
-{
-    LARGE_INTEGER ptc = { 0 };
-    int prof = win_log_prof();
-    if (prof) QueryPerformanceCounter(&ptc);
-    BrdView *v = &st->core.view;
-    BrdDoc *doc = v->doc;
-    if (!doc) return;
-
-    if (v->sel_mode == BRD_SEL_BLOCK) {
-        uint8_t cp_bytes[8];
-        int cp_len = brd_sesc_put_cp(cp_bytes, cp);
-        if (cp_len <= 0) cp_len = brd_sesc_put_cp(cp_bytes, 0xFFFDu);
-        bool ok = win_block_is_axis(st)
-            ? win_block_axis_insert(st, cp_bytes, (uint32_t)cp_len)
-            : win_block_replace(st, cp_bytes, (uint32_t)cp_len);
-        if (!ok)
-            win_log(WIN_LOG_ERROR, "type: block edit failed");
-        if (prof)
-            win_log(WIN_LOG_INFO, "prof: type_cp %.1f ms",
-                    win_log_prof_ms(ptc));
-        return;
-    }
-    drop_block(st);
-
-    int row = v->caret_row, col = v->caret_col;
-    BrdEditInfo ei;
-    int nr = row, nc = col;
-    bool ok;
-    LARGE_INTEGER pins = { 0 };
-    note_caret_cell(st);
-
-    /* Virtual space: typing inserts the padding up to the caret cell and the
-     * character as one doc edit, so history keeps one undo step and sibling
-     * panes get one exact mapping. Overwrite has nothing to replace there. */
-    if (!v->has_selection && caret_is_virtual(st)) {
-        int32_t pad = v->caret_voff;
-        uint8_t cp_bytes[8];
-        int cp_len = brd_sesc_put_cp(cp_bytes, cp);
-        if (cp_len <= 0) cp_len = brd_sesc_put_cp(cp_bytes, 0xFFFDu);
-        size_t total = (size_t)pad + (size_t)cp_len;
-        uint8_t *buf = (uint8_t *)malloc(total);
-        if (!buf) {
-            brd_oom_report("malloc", "win_edit.type.pad", total, NULL);
-            return;
-        }
-        memset(buf, ' ', (size_t)pad);
-        memcpy(buf + pad, cp_bytes, (size_t)cp_len);
-        EditTxn vtx;
-        edit_txn_begin(&vtx, st, sel_snap_of(st), true, false);
-        BrdEditInfo vei;
-        int vnr = row, vnc = col;
-        bool vok = brd_doc_insert_bytes(doc, row, (uint32_t)col, buf,
-                                        (uint32_t)total, &vei, &vnr, &vnc);
-        edit_txn_end(&vtx);
-        free(buf);
-        if (!vok) {
-            win_log(WIN_LOG_ERROR, "type: edit failed");
-            return;
-        }
-        edit_txn_finish(&vtx, &vei, vnr, vnc, false);
-        if (prof)
-            win_log(WIN_LOG_INFO, "prof: type_cp %.1f ms",
-                    win_log_prof_ms(ptc));
-        return;
-    }
-
-    /* E4: inside a multi-cell cluster. A tab is split at the caret cell;
-     * a wide glyph is replaced whole in overwrite mode and inserted at its
-     * nearest byte edge otherwise (col_of_cell already snapped it). */
-    BrdGridCluster cl;
-    if (!v->has_selection && caret_cluster_strict(st, row, &cl)) {
-        int32_t off = v->caret_cell - (int32_t)cl.first_cell;
-        if (cl.kind == BRD_CLUSTER_TAB) {
-            uint8_t cp_bytes[8];
-            int cp_len = brd_sesc_put_cp(cp_bytes, cp);
-            if (cp_len <= 0) cp_len = brd_sesc_put_cp(cp_bytes, 0xFFFDu);
-            int32_t suffix = v->overwrite
-                ? (int32_t)cl.cells - off - 1
-                : (int32_t)cl.cells - off;
-            if (suffix < 0) suffix = 0;
-            replace_tab_edit(st, row, &cl, (uint32_t)off, cp_bytes,
-                             (uint32_t)cp_len, (uint32_t)suffix);
-            return;
-        }
-        if (v->overwrite) {
-            EditTxn vtx;
-            edit_txn_begin(&vtx, st, sel_snap_of(st), true, false);
-            BrdEditInfo vei;
-            int vnr = row, vnc = col;
-            bool vok = brd_doc_overwrite_cp(doc, row, (int)cl.byte_off, cp,
-                                            &vei, &vnr, &vnc);
-            edit_txn_end(&vtx);
-            if (!vok) {
-                win_log(WIN_LOG_ERROR, "type: edit failed");
-                return;
-            }
-            edit_txn_finish(&vtx, &vei, vnr, vnc, false);
-            return;
-        }
-    }
-
-    EditTxn tx;
-    edit_txn_begin(&tx, st, sel_snap_of(st), true, v->has_selection);
-    if (tx.had_sel) {
-        bool del_ok = edit_txn_delete(&tx);
-        if (del_ok) {
-            row = v->caret_row;
-            col = v->caret_col;
-            if (v->overwrite)
-                ok = brd_doc_overwrite_cp(doc, row, col, cp, &ei, &nr, &nc);
-            else
-                ok = brd_doc_insert_cp(doc, row, col, cp, &ei, &nr, &nc);
-        } else {
-            ok = false;
-        }
-        edit_txn_end(&tx);
-        if (!del_ok) return;
-    } else if (v->overwrite) {
-        if (prof) QueryPerformanceCounter(&pins);
-        ok = brd_doc_overwrite_cp(doc, row, col, cp, &ei, &nr, &nc);
-        if (prof)
-            win_log(WIN_LOG_INFO, "prof: insert %.1f ms",
-                    win_log_prof_ms(pins));
-    } else {
-        if (prof) QueryPerformanceCounter(&pins);
-        ok = brd_doc_insert_cp(doc, row, col, cp, &ei, &nr, &nc);
-        if (prof)
-            win_log(WIN_LOG_INFO, "prof: insert %.1f ms",
-                    win_log_prof_ms(pins));
-    }
-    if (!ok) {
-        win_log(WIN_LOG_ERROR, "type: edit failed");
-        if (tx.had_sel) {
-            /* the selection delete landed, the insert did not: report
-             * what really changed (multi-step rollback is out of scope) */
-            edit_txn_note_delete(&tx);
-            edit_txn_finish(&tx, NULL, v->caret_row, v->caret_col, false);
-        }
-        return;
-    }
-    edit_txn_note_delete(&tx);
-    edit_txn_finish(&tx, &ei, nr, nc, false);
-    if (prof)
-        win_log(WIN_LOG_INFO, "prof: type_cp %.1f ms", win_log_prof_ms(ptc));
-}
-
-#define ENTER_INDENT_COPY_MAX 4096u
-
-/* Leading run to copy on Enter. Cell-first carets compare in cells: a snap
- * inside a tab can leave caret_col at the line end while the caret cell is
- * still inside the tab. */
-static uint32_t enter_indent_copy(EditState *st, int row, int col,
-                                  uint8_t *buf, bool *copy)
-{
-    BrdView *v = &st->core.view;
-    uint32_t cells = 0;
-    uint32_t run = brd_doc_leading_ws(v->doc, row, buf,
-                                      ENTER_INDENT_COPY_MAX, &cells);
-    bool inside = v->caret_cell >= 0 && !wrap_on(st)
-        ? (uint32_t)v->caret_cell < cells
-        : (uint32_t)col < run;
-    *copy = !inside && run > 0;
-    return run < ENTER_INDENT_COPY_MAX ? run : ENTER_INDENT_COPY_MAX;
-}
-
-void type_enter(EditState *st)
-{
-    BrdView *v = &st->core.view;
-    BrdDoc *doc = v->doc;
-    if (!doc) return;
-    if (win_block_is_axis(st)) {
-        if (!win_block_axis_enter(st))
-            win_log(WIN_LOG_ERROR, "enter: axis edit failed");
-        return;
-    }
-    drop_block(st);
-
-    int row = v->caret_row, col = v->caret_col;
-    BrdEditInfo ei;
-    int nr = row, nc = col;
-    bool ok;
-    note_caret_cell(st);
-
-    uint8_t *prefix = (uint8_t *)malloc(ENTER_INDENT_COPY_MAX);
-    if (!prefix) {
-        brd_oom_report("malloc", "win_edit.enter.indent",
-                       ENTER_INDENT_COPY_MAX, NULL);
-        return;
-    }
-
-    /* E4: Enter inside a tab materializes the tab as spaces, then breaks
-     * the line at the caret cell; one undo step. */
-    BrdGridCluster cl;
-    if (!v->has_selection && caret_cluster_strict(st, row, &cl)
-        && cl.kind == BRD_CLUSTER_TAB) {
-        int32_t off = v->caret_cell - (int32_t)cl.first_cell;
-        size_t nsp = cl.cells;
-        uint8_t *spaces = (uint8_t *)malloc(nsp ? nsp : 1);
-        if (!spaces) {
-            brd_oom_report("malloc", "win_edit.enter.tab", nsp, NULL);
-            free(prefix);
-            return;
-        }
-        memset(spaces, ' ', nsp);
-        bool icopy = false;
-        uint32_t ilen = enter_indent_copy(st, row, col, prefix, &icopy);
-
-        EditTxn tx;
-        edit_txn_begin(&tx, st, sel_snap_of(st), false, true);
-        BrdEditInfo del, ins, ent = { 0 }, ind, ent_wrap;
-        bool del_ok = brd_doc_delete_fwd(doc, row, (int)cl.byte_off,
-                                         (int)cl.byte_len, &del);
-        int ir = row, ic = (int)cl.byte_off;
-        bool ins_ok = del_ok
-            && brd_doc_insert_bytes(doc, row, (int)cl.byte_off, spaces,
-                                    (uint32_t)nsp, &ins, &ir, &ic);
-        bool ent_ok = ins_ok
-            && brd_doc_enter(doc, row, (int)cl.byte_off + (int)off,
-                             &ent, &nr, &nc);
-        if (ent_ok) {
-            ent_wrap = ent;
-            ent_wrap.next = NULL;
-            tx.wrap_note = &ent_wrap;
-        }
-        bool ind_ok = true;
-        if (ent_ok && icopy) {
-            ind_ok = brd_doc_insert_bytes(doc, nr, 0, prefix, ilen,
-                                          &ind, &ir, &ic);
-            if (ind_ok) nc = ic;
-        }
-        edit_txn_end(&tx);
-        free(spaces);
-        free(prefix);
-        if (!ent_ok) {
-            win_log(WIN_LOG_ERROR, "enter: edit failed");
-            if (ins_ok) {
-                del.next = &ins;
-                notify_doc_changed(st, &del);
-                after_edit(st, ir, ic);
-            } else if (del_ok) {
-                notify_doc_changed(st, &del);
-                after_edit(st, row, (int)cl.byte_off);
-            }
-            return;
-        }
-        del.next = &ins;
-        ins.next = &ent;
-        if (icopy) {
-            if (ind_ok)
-                ent.next = &ind;
-            else
-                win_log(WIN_LOG_ERROR, "enter: indent failed");
-        }
-        edit_txn_finish(&tx, &del, nr, nc, false);
-        return;
-    }
-
-    EditTxn tx;
-    edit_txn_begin(&tx, st, sel_snap_of(st), true, true);
-    if (tx.had_sel) {
-        if (!edit_txn_delete(&tx)) {
-            edit_txn_end(&tx);
-            free(prefix);
-            return;
-        }
-        row = v->caret_row;
-        col = v->caret_col;
-    }
-    bool icopy = false;
-    uint32_t ilen = enter_indent_copy(st, row, col, prefix, &icopy);
-    ok = brd_doc_enter(doc, row, col, &ei, &nr, &nc);
-    BrdEditInfo ind, ent_wrap;
-    if (ok) {
-        ent_wrap = ei;
-        ent_wrap.next = NULL;
-        tx.wrap_note = &ent_wrap;
-    }
-    bool ind_ok = true;
-    if (ok && icopy) {
-        int ir = nr, ic = nc;
-        ind_ok = brd_doc_insert_bytes(doc, nr, 0, prefix, ilen,
-                                      &ind, &ir, &ic);
-        if (ind_ok) nc = ic;
-    }
-    edit_txn_end(&tx);
-    free(prefix);
-    if (!ok) {
-        win_log(WIN_LOG_ERROR, "enter: edit failed");
-        if (tx.had_sel) {
-            edit_txn_note_delete(&tx);
-            edit_txn_finish(&tx, NULL, v->caret_row, v->caret_col, false);
-        }
-        return;
-    }
-    if (icopy) {
-        if (ind_ok)
-            ei.next = &ind;
-        else
-            win_log(WIN_LOG_ERROR, "enter: indent failed");
-    }
-    edit_txn_note_delete(&tx);
-    edit_txn_finish(&tx, &ei, nr, nc, false);
-}
-
-/* A stream selection that ends at col 0 covers whole rows but not the row
- * holding the caret. */
-static void stream_selected_rows(const BrdView *v, int *r0, int *r1)
-{
-    *r0 = v->sel_row0;
-    *r1 = (v->sel_col1 > 0) ? v->sel_row1 : v->sel_row1 - 1;
-    if (*r1 < *r0) *r1 = *r0;
-}
-
-/* Tab over a multi-line selection indent every touched row; Shift+Tab
- * outdents them. One bulk doc op, one history entry, one notification. */
-static void indent_lines(EditState *st, bool outdent)
-{
-    BrdView *v = &st->core.view;
-    BrdDoc *doc = v->doc;
-    if (!doc) return;
-    drop_block(st);
-
-    int r0, r1;
-    if (v->has_selection && v->sel_mode == BRD_SEL_STREAM) {
-        stream_selected_rows(v, &r0, &r1);
-    } else {
-        r0 = r1 = v->caret_row;
-    }
-
-    if (outdent) {
-        bool any = false;
-        for (int r = r0; r <= r1 && !any; r++) {
-            BrdLineBytes lb = brd_doc_line_bytes(doc, r);
-            if (lb.len > 0 && (lb.ptr[0] == 0x09 || lb.ptr[0] == 0x20))
-                any = true;
-        }
-        if (!any) return;
-    }
-
-    int n = r1 - r0 + 1;
-    int8_t *deltas = (int8_t *)malloc((size_t)n);
-    if (!deltas) {
-        brd_oom_report("malloc", "win_edit.indent.deltas", (size_t)n, NULL);
-        return;
-    }
-
-    int caret_row = v->caret_row, caret_col = v->caret_col;
-    bool top_at_line_start = v->has_selection
-                          && v->sel_mode == BRD_SEL_STREAM
-                          && v->sel_row0 == r0 && v->sel_col0 == 0;
-    bool caret_at_line_start = v->caret_row == r0 && v->caret_col == 0;
-    bool anchor_at_line_start = st->core.anchor_row == r0 && st->core.anchor_col == 0;
-    BrdEditInfo ei;
-    EditTxn tx;
-    edit_txn_begin(&tx, st, sel_snap_of(st), false, true);
-    bool ok = brd_doc_indent_range(doc, r0, r1, outdent,
-                                   caret_row, caret_col, deltas, &ei);
-    edit_txn_end(&tx);
-    if (!ok) {
-        win_log(WIN_LOG_ERROR, "%s: edit failed", outdent ? "outdent" : "indent");
-        free(deltas);
-        return;
-    }
-
-    if (st->core.anchor_row >= r0 && st->core.anchor_row <= r1) {
-        int arow = st->core.anchor_row;
-        int acol = st->core.anchor_col + deltas[arow - r0];
-        int len = (int)brd_doc_line_len(doc, arow);
-        if (acol < 0) acol = 0;
-        if (acol > len) acol = len;
-        st->core.anchor_col = acol;
-    }
-    brd_view_shift_rows(v, r0, r1, deltas);
-    /* An endpoint that sat at the line start keeps that place: the new
-     * indent becomes part of the selection instead of sticking out. */
-    if (top_at_line_start) v->sel_col0 = 0;
-    if (caret_at_line_start) v->caret_col = 0;
-    if (anchor_at_line_start) st->core.anchor_col = 0;
-    edit_txn_finish(&tx, &ei, v->caret_row, v->caret_col, true);
-    free(deltas);
-}
-
-/* Rows a line-oriented command applies to: the rows of a BLOCK rectangle, a
- * stream selection (a selection ending at col 0 does not include its last
- * row), or the whole document without a selection. */
-static void line_command_rows(const BrdView *v, int line_count,
-                              int *r0, int *r1)
-{
-    if (v->has_selection && v->sel_mode == BRD_SEL_BLOCK) {
-        *r0 = v->blk_r0;
-        *r1 = v->blk_r1;
-    } else if (v->has_selection && v->sel_mode == BRD_SEL_STREAM) {
-        stream_selected_rows(v, r0, r1);
-    } else {
-        *r0 = 0;
-        *r1 = line_count - 1;
-    }
-    if (*r0 < 0) *r0 = 0;
-    if (*r1 >= line_count) *r1 = line_count - 1;
-}
-
-/* Common tail of a line-oriented series command: wrap invalidation, point
- * mapping, the post-edit selection snapshot and one notification. A BLOCK
- * rectangle is kept: its cell coordinates stay valid. */
-static void line_series_commit(EditState *st, const BrdEditInfo *ei,
-                               bool block)
-{
-    BrdView *v = &st->core.view;
-    wrap_note_edit(st, ei);
-    if (block) {
-        if (v->caret_cell >= 0)
-            block_set_active(st, v->caret_row, v->caret_cell);
-        else
-            set_caret(st, v->caret_row, v->caret_col, true);
-    } else {
-        brd_view_apply_edit(v, ei);
-        brd_view_apply_edit_point(v, ei, &st->core.anchor_row, &st->core.anchor_col);
-        if (v->caret_cell >= 0)
-            set_caret_cell(st, v->caret_row, v->caret_cell, v->caret_col, true);
-        else
-            set_caret(st, v->caret_row, v->caret_col, true);
-    }
-    finish_caret(st);
-    BrdOpSelSnap post = sel_snap_of(st);
-    brd_doc_group_post_sel(v->doc, &post);
-    win_edit_notify_doc_changed(st, ei);
-}
-
-/* Convert the leading run of the selected rows. The block cells stay valid
- * because conversion preserves the visual width of the leading run, so the
- * rectangle is kept as is. */
-static void convert_indent_lines(EditState *st, bool to_spaces)
-{
-    BrdView *v = &st->core.view;
-    BrdDoc *doc = v->doc;
-    if (!doc || doc->line_count <= 0) return;
-
-    bool block = v->has_selection && v->sel_mode == BRD_SEL_BLOCK;
-    int r0, r1;
-    line_command_rows(v, doc->line_count, &r0, &r1);
-    if (r0 > r1) return;
-
-    BrdOpSelSnap pre = sel_snap_of(st);
-    brd_doc_begin_group_pre(doc, &pre);
-    BrdEditInfo ei;
-    bool ok = brd_doc_convert_indent(doc, r0, r1, to_spaces, true,
-                                     v->caret_row, v->caret_col, &ei);
-    brd_doc_end_group(doc);
-    if (!ok) {
-        win_log(WIN_LOG_ERROR, "convert indent: edit failed");
-        return;
-    }
-    if (!ei.is_series) return;   /* already in the target style: no record */
-
-    line_series_commit(st, &ei, block);
-}
-
-/* Trim trailing spaces/tabs of the selected rows (whole document without a
- * selection). A whitespace-only line becomes empty; the rectangle of a
- * BLOCK selection is kept, its cells may now sit past the trimmed EOL. */
-static void trim_trailing_ws(EditState *st)
-{
-    BrdView *v = &st->core.view;
-    BrdDoc *doc = v->doc;
-    if (!doc || doc->line_count <= 0) return;
-
-    bool block = v->has_selection && v->sel_mode == BRD_SEL_BLOCK;
-    int r0, r1;
-    line_command_rows(v, doc->line_count, &r0, &r1);
-    if (r0 > r1) return;
-
-    BrdOpSelSnap pre = sel_snap_of(st);
-    brd_doc_begin_group_pre(doc, &pre);
-    BrdEditInfo ei;
-    bool ok = brd_doc_trim_trailing_ws(doc, r0, r1,
-                                       v->caret_row, v->caret_col, &ei);
-    brd_doc_end_group(doc);
-    if (!ok) {
-        win_log(WIN_LOG_ERROR, "trim trailing whitespace: edit failed");
-        return;
-    }
-    if (!ei.is_series) return;   /* every tail is already clean: no record */
-
-    line_series_commit(st, &ei, block);
-}
-
-static void tab_insert_spaces(EditState *st)
-{
-    BrdView *v = &st->core.view;
-    BrdDoc *doc = v->doc;
-    if (!doc) return;
-    drop_block(st);
-
-    int row = v->caret_row, col = v->caret_col;
-    int tab_size = doc->tab_size > 0 ? doc->tab_size : 1;
-
-    /* E4: inside a tab the tab is split at the caret cell and the stop is
-     * counted from that cell; one undo step, alignment preserved. */
-    BrdGridCluster cl;
-    if (!v->has_selection && caret_cluster_strict(st, row, &cl)
-        && cl.kind == BRD_CLUSTER_TAB) {
-        int32_t off = v->caret_cell - (int32_t)cl.first_cell;
-        int32_t suffix = (int32_t)cl.cells - off;
-        if (suffix < 0) suffix = 0;
-        int n = tab_size - (int)(v->caret_cell % tab_size);
-        if (n < 1) n = tab_size;
-        uint8_t spaces[16];
-        if (n > (int)sizeof spaces) n = (int)sizeof spaces;
-        memset(spaces, ' ', (size_t)n);
-        replace_tab_edit(st, row, &cl, (uint32_t)off, spaces,
-                         (uint32_t)n, (uint32_t)suffix);
-        return;
-    }
-
-    /* Virtual space: the padding up to the caret cell is materialized first,
-     * then the tab stop is counted from that cell; both go in one doc edit
-     * (one undo step). Padding is always spaces, like typing and paste. */
-    int32_t pad = 0;
-    if (!v->has_selection && v->vspace && !wrap_on(st))
-        pad = v->caret_voff;
-    uint8_t stack_spaces[16];
-    uint8_t *heap_spaces = NULL;
-    uint8_t *spaces = stack_spaces;
-    if (pad > 0) {
-        heap_spaces = (uint8_t *)malloc((size_t)pad + sizeof stack_spaces);
-        if (!heap_spaces) {
-            brd_oom_report("malloc", "win_edit.tab.pad",
-                           (size_t)pad + sizeof stack_spaces, NULL);
-            return;
-        }
-        spaces = heap_spaces;
-    }
-
-    EditTxn tx;
-    edit_txn_begin(&tx, st, sel_snap_of(st), true, v->has_selection);
-    if (tx.had_sel) {
-        if (!edit_txn_delete(&tx)) {
-            edit_txn_end(&tx);
-            free(heap_spaces);
-            return;
-        }
-        row = v->caret_row;
-        col = v->caret_col;
-    }
-    uint32_t cell = pad > 0
-        ? (uint32_t)v->caret_cell
-        : brd_grid_cell_of_col(doc, row, (uint32_t)col);
-    int n = tab_size - (int)(cell % (uint32_t)tab_size);
-    if (n < 1) n = tab_size;
-    if (n > (int)sizeof stack_spaces) n = (int)sizeof stack_spaces;
-    int total = pad + n;
-    memset(spaces, ' ', (size_t)total);
-
-    BrdEditInfo ei;
-    int nr = row, nc = col;
-    bool ok = brd_doc_insert_bytes(doc, row, (uint32_t)col, spaces,
-                                   (uint32_t)total, &ei, &nr, &nc);
-    edit_txn_end(&tx);
-    free(heap_spaces);
-    if (!ok) {
-        win_log(WIN_LOG_ERROR, "tab: edit failed");
-        if (tx.had_sel) {
-            edit_txn_note_delete(&tx);
-            edit_txn_finish(&tx, NULL, v->caret_row, v->caret_col, false);
-        }
-        return;
-    }
-    edit_txn_note_delete(&tx);
-    edit_txn_finish(&tx, &ei, nr, nc, false);
-}
-
-void handle_tab(EditState *st, bool shift)
-{
-    BrdView *v = &st->core.view;
-    if (v->sel_mode == BRD_SEL_BLOCK && v->has_selection) {
-        win_block_tab(st, shift);
-        return;
-    }
-    if (shift) {
-        indent_lines(st, true);
-        return;
-    }
-    if (v->has_selection && v->sel_mode == BRD_SEL_STREAM
-        && v->sel_row0 != v->sel_row1) {
-        indent_lines(st, false);
-        return;
-    }
-    if (v->doc && brd_doc_indent_spaces(v->doc, v->caret_row)) {
-        tab_insert_spaces(st);
-        return;
-    }
-    type_cp(st, 0x09);
-}
-
-/* ── backspace / delete ────────────────────────────────────────────── */
-
-static void backspace(EditState *st)
-{
-    BrdView *v = &st->core.view;
-    BrdDoc *doc = v->doc;
-    if (!doc) return;
-
-    if (v->sel_mode == BRD_SEL_BLOCK) drop_block(st);
-    note_caret_cell(st);
-
-    if (v->has_selection) {
-        if (!delete_selection(st)) return;
-        after_edit(st, v->caret_row, v->caret_col);
-        return;
-    }
-
-    int row = v->caret_row, col = v->caret_col;
-    if (caret_is_virtual(st)) {
-        int32_t nc = v->caret_cell - 1;
-        int len = (int)brd_doc_line_len(doc, row);
-        if (v->caret_voff > 1)
-            set_caret_cell(st, row, nc, len, true);
-        else
-            set_caret(st, row, len, true);
-        finish_caret(st);
-        return;
-    }
-    if (row == 0 && col == 0) return;
-
-    int count;
-    if (col == 0) {
-        count = 1;                     /* brd_doc_backspace merges at col 0 */
-    } else {
-        /* the renderer map is a viewport window: use it while it sees the
-         * cluster, fall back to the document walk when it does not */
-        int prev = st->vt->col_step(st->renderer, v, row, col, -1);
-        if (prev >= col)
-            prev = (int)brd_doc_col_step(doc, row, (uint32_t)col, -1);
-        if (prev >= col) return;
-        count = col - prev;
-    }
-
-    BrdEditInfo ei;
-    int nr, nc;
-    if (!brd_doc_backspace(doc, row, col, count, &ei, &nr, &nc)) {
-        win_log(WIN_LOG_ERROR, "backspace: edit failed");
-        return;
-    }
-    wrap_note_edit(st, &ei);
-    after_edit(st, nr, nc);
-    notify_doc_changed(st, &ei);
-}
-
-static void delete_fwd(EditState *st)
-{
-    BrdView *v = &st->core.view;
-    BrdDoc *doc = v->doc;
-    if (!doc) return;
-
-    if (v->sel_mode == BRD_SEL_BLOCK) drop_block(st);
-    note_caret_cell(st);
-
-    if (v->has_selection) {
-        if (!delete_selection(st)) return;
-        after_edit(st, v->caret_row, v->caret_col);
-        return;
-    }
-
-    int row = v->caret_row, col = v->caret_col;
-
-    /* E4: Delete removes the whole cluster under the caret (tab or wide
-     * glyph) — the glyph is never cut. */
-    BrdGridCluster cl;
-    if (caret_cluster_strict(st, row, &cl)) {
-        BrdEditInfo del;
-        if (!brd_doc_delete_fwd(doc, row, (int)cl.byte_off,
-                                (int)cl.byte_len, &del)) {
-            win_log(WIN_LOG_ERROR, "delete: edit failed");
-            return;
-        }
-        wrap_note_edit(st, &del);
-        after_edit(st, row, (int)cl.byte_off);
-        notify_doc_changed(st, &del);
-        return;
-    }
-    if (col >= (int)caret_line_len(st) && row >= v->doc->line_count - 1)
-        return;
-
-    int count;
-    if (col >= (int)brd_doc_line_len(doc, row)) {
-        count = 1;                     /* delete_fwd at EOL merges */
-    } else {
-        int next = st->vt->col_step(st->renderer, v, row, col, +1);
-        if (next <= col)
-            next = (int)brd_doc_col_step(doc, row, (uint32_t)col, +1);
-        if (next <= col) return;
-        count = next - col;
-    }
-
-    BrdEditInfo ei;
-    if (!brd_doc_delete_fwd(doc, row, col, count, &ei)) {
-        win_log(WIN_LOG_ERROR, "delete: edit failed");
-        return;
-    }
-    wrap_note_edit(st, &ei);
-    after_edit(st, row, col);
-    notify_doc_changed(st, &ei);
-}
-
-/* Ctrl+Backspace / Ctrl+Del: remove what ONE word-move press crosses
- * (byte-run boundary of brd_word); a selection wins like plain Del. */
-static void delete_word(EditState *st, bool fwd)
-{
-    BrdView *v = &st->core.view;
-    BrdDoc *doc = v->doc;
-    if (!doc) return;
-
-    if (v->sel_mode == BRD_SEL_BLOCK) drop_block(st);
-    note_caret_cell(st);
-
-    if (v->has_selection) {
-        if (!delete_selection(st)) return;
-        after_edit(st, v->caret_row, v->caret_col);
-        return;
-    }
-
-    int row = v->caret_row, col = v->caret_col;
-    int trow = row, tcol = col;
-    word_move(st, fwd ? +1 : -1, &trow, &tcol);
-
-    BrdEditInfo ei;
-    int nr, nc;
-    bool ok;
-    if (trow == row) {
-        int count = fwd ? tcol - col : col - tcol;
-        if (count < 1) return;
-        if (fwd) {
-            ok = brd_doc_delete_fwd(doc, row, col, count, &ei);
-            if (!ok) {
-                win_log(WIN_LOG_ERROR, "delete word: edit failed");
-                return;
-            }
-            wrap_note_edit(st, &ei);
-            after_edit(st, row, col);
-            notify_doc_changed(st, &ei);
-        } else {
-            ok = brd_doc_backspace(doc, row, col, count, &ei, &nr, &nc);
-            if (!ok) {
-                win_log(WIN_LOG_ERROR, "delete word: edit failed");
-                return;
-            }
-            wrap_note_edit(st, &ei);
-            after_edit(st, nr, nc);
-            notify_doc_changed(st, &ei);
-        }
-    } else if (fwd) {
-        ok = brd_doc_delete_fwd(doc, row, col, 1, &ei);
-        if (!ok) {
-            win_log(WIN_LOG_ERROR, "delete word: edit failed");
-            return;
-        }
-        wrap_note_edit(st, &ei);
-        after_edit(st, row, col);
-        notify_doc_changed(st, &ei);
-    } else {
-        ok = brd_doc_backspace(doc, row, 0, 1, &ei, &nr, &nc);
-        if (!ok) {
-            win_log(WIN_LOG_ERROR, "delete word: edit failed");
-            return;
-        }
-        wrap_note_edit(st, &ei);
-        after_edit(st, nr, nc);
-        notify_doc_changed(st, &ei);
-    }
-}
-
-/* Ctrl+Y: delete whole lines. STREAM selection → its rows; last line of
- * the document only clears (its EOL has no successor to merge with). */
-static void delete_line(EditState *st)
-{
-    BrdView *v = &st->core.view;
-    BrdDoc *doc = v->doc;
-    if (!doc) return;
-
-    BrdOpSelSnap pre = sel_snap_of(st);   /* before any drop/clear */
-
-    int r0, r1;
-    if (v->sel_mode == BRD_SEL_BLOCK) {
-        drop_block(st);
-        r0 = r1 = v->caret_row;
-    } else if (v->has_selection) {
-        stream_selected_rows(v, &r0, &r1);
-        brd_view_clear_selection(v);
-    } else {
-        r0 = r1 = v->caret_row;
-    }
-
-    int clears = r1 - r0 + 1;
-    int last_len = (int)brd_doc_line_len(doc, r1);
-    /* Clearing a non-final row also removes the EOL after it and pulls
-     * the next line into r0: the range that really changes is [r0, r1+1]
-     * (join at col 0). Reporting r0..r1 desynced the wrap layout and a
-     * later vertical move then took a stale row's byte position. */
-    bool has_tail = r1 + 1 < doc->line_count;
-    int far_row = has_tail ? r1 + 1 : r1;
-    int far_col = has_tail ? 0 : last_len;
-    int before = doc->line_count;
-    BrdEditInfo ei;
-    bool ok = true;
-    brd_doc_begin_group_range(doc, r0, 0, far_row, far_col, false, &pre);
-    for (int r = r1; r >= r0 && ok; r--) {
-        int len = (int)brd_doc_line_len(doc, r);
-        if (len > 0) ok = brd_doc_delete_fwd(doc, r, 0, len, &ei);
-    }
-    /* A selection ending at the last document line has one EOL less to
-     * remove: its last row is only cleared. */
-    int merges = has_tail ? clears : clears - 1;
-    for (int i = 0; i < merges && ok; i++)
-        ok = brd_doc_delete_fwd(doc, r0, 0, 1, &ei);
-    brd_doc_end_group(doc);
-    if (!ok)
-        win_log(WIN_LOG_ERROR,
-                "delete line: edit failed (r0=%d r1=%d len=%d tail=%d)",
-                r0, r1, last_len, (int)has_tail);
-
-    int after = doc->line_count;
-    int removed = before - after;
-    BrdEditInfo rei;
-    if (ok && removed == merges) {
-        if (removed > 0)
-            rei = range_ei(r0, 0, r0 + removed, 0, false);
-        else
-            rei = range_ei_len(r0, 0, r0, last_len, false,
-                               (uint32_t)last_len, 0);
-    } else {
-        rei = applied_group_ei(r0, 0, before, after, false, 0);
-    }
-    wrap_note_edit(st, &rei);
-    after_edit(st, r0, 0);
-    notify_doc_changed(st, &rei);
-}
-
-/* ── undo / redo ───────────────────────────────────────────────────── */
-
-/* Add one undo/redo step to the group total; false when the step is not a
- * same-row in-place edit with a known length. The accumulated row/col is
- * the group's net replacement span: the minimum column on one row. */
-static bool acc_step_note(const BrdEditInfo *ei, int *row, int *col,
-                          uint32_t *old_len, uint32_t *new_len)
-{
-    if (ei->is_series || ei->is_line_prefix
-        || ei->delta_rows != 0 || ei->delta_cols == 0)
-        return false;
-    if (*row < 0) {
-        *row = ei->row;
-        *col = ei->col;
-    } else if (ei->row != *row) {
-        return false;
-    } else if (ei->col < *col) {
-        *col = ei->col;
-    }
-    if (ei->delta_cols < 0) *old_len += (uint32_t)(-ei->delta_cols);
-    else                    *new_len += (uint32_t)ei->delta_cols;
-    return true;
-}
-
-/* Collected per-step eis of one undo/redo group. The notification is the
- * exact sequence the document went through, so sibling panes map points
- * through the real edits instead of a guessed net range. */
-typedef struct {
-    BrdEditInfo  inline_buf[8];
-    BrdEditInfo *v;
-    int          n, cap;
-    bool         oom;
-} NoteChain;
-
-static void note_chain_init(NoteChain *c)
-{
-    c->v   = c->inline_buf;
-    c->n   = 0;
-    c->cap = (int)(sizeof c->inline_buf / sizeof c->inline_buf[0]);
-    c->oom = false;
-}
-
-static void note_chain_push(NoteChain *c, const BrdEditInfo *ei)
-{
-    if (c->oom) return;
-    if (c->n == c->cap) {
-        int nc = c->cap * 2;
-        BrdEditInfo *nv = (BrdEditInfo *)malloc((size_t)nc * sizeof *nv);
-        if (!nv) {
-            c->oom = true;
-            return;
-        }
-        memcpy(nv, c->v, (size_t)c->n * sizeof *nv);
-        if (c->v != c->inline_buf) free(c->v);
-        c->v   = nv;
-        c->cap = nc;
-    }
-    c->v[c->n] = *ei;
-    c->v[c->n].next = NULL;
-    c->n++;
-}
-
-static void note_chain_free(NoteChain *c)
-{
-    if (c->v != c->inline_buf) free(c->v);
-}
-
-static void undo_redo(EditState *st, bool redo)
-{
-    BrdDoc *doc = st->core.view.doc;
-    if (!doc) return;
-
-    typedef bool (*StepFn)(BrdDoc *, BrdEditInfo *, int *, int *,
-                           bool *, BrdGroupRange *, BrdOpSelSnap *);
-    StepFn step = redo ? brd_doc_redo : brd_doc_undo;
-
-    BrdEditInfo ei = { 0 };
-    int nr = 0, nc = 0;
-    bool more = false;
-    BrdGroupRange range;
-    memset(&range, 0, sizeof(range));
-    BrdOpSelSnap snap = {0};   /* surviving value = the completing op's */
-    int before_lines = doc->line_count;
-    uint32_t acc_old = 0, acc_new = 0;
-    bool acc_ok = true;
-    int acc_row = -1, acc_col = 0;
-    NoteChain chain;
-    note_chain_init(&chain);
-    if (!step(doc, &ei, &nr, &nc, &more, &range, &snap)) {
-        bool nothing = redo ? !brd_doc_can_redo(doc) : !brd_doc_can_undo(doc);
-        win_log(nothing ? WIN_LOG_DEBUG : WIN_LOG_ERROR, "%s: %s",
-                redo ? "redo" : "undo",
-                nothing ? "nothing to do" : "step failed");
-        return;
-    }
-    note_chain_push(&chain, &ei);
-    acc_ok = acc_step_note(&ei, &acc_row, &acc_col, &acc_old, &acc_new)
-             && acc_ok;
-    while (more) {
-        if (!step(doc, &ei, &nr, &nc, &more, &range, &snap)) {
-            win_log(WIN_LOG_ERROR, "%s: group stopped on a failed step",
-                    redo ? "redo" : "undo");
-            break;
-        }
-        note_chain_push(&chain, &ei);
-        acc_ok = acc_step_note(&ei, &acc_row, &acc_col, &acc_old, &acc_new)
-                 && acc_ok;
-    }
-    brd_doc_undo_seal(doc);
-
-    /* The wrap layout needs the NET effect: a step chain cannot be applied
-     * step by step against the final document (an intermediate row may no
-     * longer exist). Point mapping, on the other hand, is exact only with
-     * the step chain. */
-    int after_lines = doc->line_count;
-    int actual = after_lines - before_lines;
-    BrdEditInfo wrap_ei;
-    if (range.has_range) {
-        bool is_insert = redo ? range.is_insert : !range.is_insert;
-        int planned = is_insert ? (range.row1 - range.row0)
-                                : -(range.row1 - range.row0);
-        if (actual != planned) {
-            wrap_ei = applied_group_ei(range.row0, range.col0, before_lines,
-                                       after_lines, is_insert, nc);
-        } else {
-            wrap_ei = (acc_ok && range.row0 == range.row1)
-                ? range_ei_len(range.row0, range.col0, range.row1, range.col1,
-                               is_insert, acc_old, acc_new)
-                : range_ei(range.row0, range.col0, range.row1, range.col1,
-                           is_insert);
-        }
-    } else if (acc_ok && acc_row >= 0 && actual == 0) {
-        wrap_ei = (BrdEditInfo){
-            .row = acc_row, .col = acc_col,
-            .delta_cols = (int)acc_new - (int)acc_old,
-            .range_len_known = true,
-            .range_old_len = acc_old, .range_new_len = acc_new,
-        };
-    } else {
-        wrap_ei = ei;
-        if (!wrap_ei.is_line_prefix && !wrap_ei.is_series
-            && wrap_ei.delta_rows != actual)
-            wrap_ei = applied_group_ei(wrap_ei.row, wrap_ei.col, before_lines,
-                                       after_lines, actual > 0, wrap_ei.col);
-    }
-
-    /* Notify before the local restore: a line-prefix op's line_deltas
-     * may point into the history payload, and restore/finish can touch
-     * the pool. Undo runs the group's store direction backwards, redo
-     * runs it forwards, so the chain is in the order the doc saw. */
-    wrap_note_edit(st, &wrap_ei);
-    if (chain.n > 0 && !chain.oom) {
-        for (int i = 0; i + 1 < chain.n; i++)
-            chain.v[i].next = &chain.v[i + 1];
-        notify_doc_note(st, chain.v, &wrap_ei);
-    } else {
-        notify_doc_note(st, &ei, &wrap_ei);   /* OOM: last step only */
-    }
-    note_chain_free(&chain);
-
-    /* The recorded pane state wins; without one (snapshot-less push
-     * paths, commands that dropped the selection) fall back to the
-     * group pivot and no selection — the old behavior. */
-    if (win_sel_snap_has_sel(&snap)) {
-        restore_sel_state(st, &snap);
-        finish_caret(st);
-    } else {
-        /* No snapshot: the old behavior. On undo the completing op is
-         * the group-start, which carries the range — deletes land on the
-         * pivot. Insert groups (the single-op paste) complete on the op
-         * itself: its caret_after, the end of the inserted block. */
-        if (range.has_range && !range.is_insert) {
-            nr = range.row0;
-            nc = range.col0;
-        }
-        brd_view_clear_selection(&st->core.view);
-        after_edit(st, nr, nc);
-        st->core.anchor_row = st->core.view.caret_row;
-        st->core.anchor_col = st->core.view.caret_col;
-    }
-    goal_of_caret(st);
-}
-
-/* ── clipboard ─────────────────────────────────────────────────────── */
-
-/* Internal bytes -> UTF-16 with CRLF terminators (the CF_UNICODETEXT
- * convention); a lone LF or CR also becomes a pair. Sizes when w is
- * NULL, fills otherwise (w must hold the sized count). Byte escapes
- * have no Unicode representation: they become U+FFFD (valid to other
- * apps); the raw bytes survive only in the document/save path. */
-/* ── movement ──────────────────────────────────────────────────────── */
-
-static void exec_find_escape(EditState *st, int dir)
-{
-    if (!st->core.view.doc) return;
-    int out_row = 0;
-    uint32_t out_col = 0;
-    if (!brd_doc_find_escape(st->core.view.doc, st->core.view.caret_row,
-                             (uint32_t)st->core.view.caret_col, dir,
-                             &out_row, &out_col)) {
-        win_toast_show(L"No undecodable byte found.");
-        return;
-    }
-
-    drop_block(st);
-    brd_view_clear_selection(&st->core.view);
-    st->core.anchor_row = out_row;
-    st->core.anchor_col = (int)out_col;
-    st->core.banchor_row = out_row;
-    st->core.banchor_cell = brd_grid_cell_of_col(st->core.view.doc, out_row, out_col);
-    set_caret(st, out_row, (int)out_col, true);
-    finish_caret(st);
-}
-
-static void exec_find_error(EditState *st, int dir)
-{
-    BrdDoc *doc = st->core.view.doc;
-    if (!doc) return;
-    BrdDiagSpan s;
-    if (!brd_diag_next(doc, st->core.view.caret_row,
-                       (uint32_t)st->core.view.caret_col, dir, &s)) {
-        win_toast_show(L"No errors found.");
-        return;
-    }
-    drop_block(st);
-    brd_view_clear_selection(&st->core.view);
-    uint32_t len = brd_doc_line_len(doc, (int)s.row);
-    uint32_t start = s.start < len ? s.start : len;
-    uint32_t end = s.end > start ? s.end : start + 1;
-    if (end > len) end = len;
-    st->core.anchor_row = (int)s.row;
-    st->core.anchor_col = (int)start;
-    set_caret(st, (int)s.row, (int)end, true);
-    brd_view_set_stream(&st->core.view, (int)s.row, (int)start,
-                        st->core.view.caret_row, st->core.view.caret_col);
-    st->core.banchor_row = st->core.view.caret_row;
-    st->core.banchor_cell = brd_grid_cell_of_col(doc, st->core.view.caret_row,
-                                            (uint32_t)st->core.view.caret_col);
-    finish_caret(st);
+    BrdEditViewport vp = win_edit_viewport(st);
+    return brd_edit_cmd(&st->core, cmd, win_edit_now_us(st), &vp);
 }
 
 void edit_exec(EditState *st, WinEditCmd cmd, bool extend)
@@ -1476,16 +390,20 @@ void edit_exec(EditState *st, WinEditCmd cmd, bool extend)
         exec_move(st, cmd, extend);
         return;
     case BRED4CMD_NEXT_UNDECODABLE:
-        exec_find_escape(st, +1);
-        return;
     case BRED4CMD_PREV_UNDECODABLE:
-        exec_find_escape(st, -1);
+        if (!st->core.view.doc) return;
+        if (!edit_core_cmd(st, cmd == BRED4CMD_NEXT_UNDECODABLE
+                              ? BRD_EDIT_CMD_NEXT_UNDECODABLE
+                              : BRD_EDIT_CMD_PREV_UNDECODABLE))
+            win_toast_show(L"No undecodable byte found.");
         return;
     case BRED4CMD_NEXT_ERROR:
-        exec_find_error(st, +1);
-        return;
     case BRED4CMD_PREV_ERROR:
-        exec_find_error(st, -1);
+        if (!st->core.view.doc) return;
+        if (!edit_core_cmd(st, cmd == BRED4CMD_NEXT_ERROR
+                              ? BRD_EDIT_CMD_NEXT_ERROR
+                              : BRD_EDIT_CMD_PREV_ERROR))
+            win_toast_show(L"No errors found.");
         return;
     case BRED4CMD_BLOCK_CHAR_LEFT:
     case BRED4CMD_BLOCK_CHAR_RIGHT:
@@ -1494,44 +412,39 @@ void edit_exec(EditState *st, WinEditCmd cmd, bool extend)
         exec_block_move(st, cmd, extend);
         return;
     case BRED4CMD_DELETE_BACK:
-        if (st->core.view.sel_mode == BRD_SEL_BLOCK) {
-            if (win_block_is_axis(st)) {
-                if (!win_block_axis_backspace(st))
-                    win_log(WIN_LOG_ERROR, "backspace: axis edit failed");
-            } else {
-                win_block_delete(st);
-            }
-            return;
-        }
-        backspace(st);
+        if (!edit_core_cmd(st, BRD_EDIT_CMD_DELETE_BACK))
+            win_log(WIN_LOG_ERROR, "backspace: edit failed");
         return;
     case BRED4CMD_DELETE_FWD:
-        if (st->core.view.sel_mode == BRD_SEL_BLOCK) {
-            if (win_block_is_axis(st)) {
-                if (!win_block_axis_delete(st))
-                    win_log(WIN_LOG_ERROR, "delete: axis edit failed");
-            } else {
-                win_block_delete(st);
-            }
-            return;
-        }
-        delete_fwd(st);
+        if (!edit_core_cmd(st, BRD_EDIT_CMD_DELETE_FWD))
+            win_log(WIN_LOG_ERROR, "delete: edit failed");
         return;
     case BRED4CMD_DELETE_LINE:
-        delete_line(st);
+        if (!edit_core_cmd(st, BRD_EDIT_CMD_DELETE_LINE))
+            win_log(WIN_LOG_ERROR, "delete line: edit failed");
         return;
     case BRED4CMD_DELETE_WORD_BACK:
-        delete_word(st, false);
+        if (!edit_core_cmd(st, BRD_EDIT_CMD_DELETE_WORD_BACK))
+            win_log(WIN_LOG_ERROR, "delete word: edit failed");
         return;
     case BRED4CMD_DELETE_WORD_FWD:
-        delete_word(st, true);
+        if (!edit_core_cmd(st, BRD_EDIT_CMD_DELETE_WORD_FWD))
+            win_log(WIN_LOG_ERROR, "delete word: edit failed");
         return;
     case BRED4CMD_UNDO:
-        undo_redo(st, false);
+    case BRED4CMD_REDO: {
+        BrdDoc *doc = st->core.view.doc;
+        if (!doc) return;
+        bool redo = cmd == BRED4CMD_REDO;
+        if (!edit_core_cmd(st, redo ? BRD_EDIT_CMD_REDO : BRD_EDIT_CMD_UNDO)) {
+            bool nothing = redo ? !brd_doc_can_redo(doc)
+                                : !brd_doc_can_undo(doc);
+            win_log(nothing ? WIN_LOG_DEBUG : WIN_LOG_ERROR, "%s: %s",
+                    redo ? "redo" : "undo",
+                    nothing ? "nothing to do" : "step failed");
+        }
         return;
-    case BRED4CMD_REDO:
-        undo_redo(st, true);
-        return;
+    }
     case BRED4CMD_SELECT_ALL: {
         BrdView *v = &st->core.view;
         if (!v->doc) return;
@@ -1562,14 +475,12 @@ void edit_exec(EditState *st, WinEditCmd cmd, bool extend)
         InvalidateRect(st->self, NULL, FALSE);
         return;
     case BRED4CMD_OUTDENT:
-        indent_lines(st, true);
+        if (!edit_core_cmd(st, BRD_EDIT_CMD_OUTDENT))
+            win_log(WIN_LOG_ERROR, "outdent: edit failed");
         return;
     case BRED4CMD_TOGGLE_OVERWRITE:
-        st->core.view.overwrite = !st->core.view.overwrite;
-        brd_doc_undo_seal(st->core.view.doc);
-        kill_seal(st);
-        restart_blink(st);
-        InvalidateRect(st->self, NULL, FALSE);
+        if (!edit_core_cmd(st, BRD_EDIT_CMD_TOGGLE_OVERWRITE))
+            win_log(WIN_LOG_ERROR, "overwrite: edit failed");
         win_log(WIN_LOG_INFO, "overwrite: %d", (int)st->core.view.overwrite);
         return;
     case BRED4CMD_TOGGLE_INVISIBLES:
@@ -1607,13 +518,16 @@ void edit_exec(EditState *st, WinEditCmd cmd, bool extend)
         win_edit_cmd_paste_ex(st, true);
         return;
     case BRED4CMD_CONVERT_SPACES:
-        convert_indent_lines(st, true);
+        if (!edit_core_cmd(st, BRD_EDIT_CMD_CONVERT_SPACES))
+            win_log(WIN_LOG_ERROR, "convert indent: edit failed");
         return;
     case BRED4CMD_CONVERT_TABS:
-        convert_indent_lines(st, false);
+        if (!edit_core_cmd(st, BRD_EDIT_CMD_CONVERT_TABS))
+            win_log(WIN_LOG_ERROR, "convert indent: edit failed");
         return;
     case BRED4CMD_TRIM_TRAILING:
-        trim_trailing_ws(st);
+        if (!edit_core_cmd(st, BRD_EDIT_CMD_TRIM_TRAILING))
+            win_log(WIN_LOG_ERROR, "trim trailing whitespace: edit failed");
         return;
     case BRED4CMD_SCROLL_LINE_UP:
         scroll_to_rows(st, st->core.view.v_scroll - 1);

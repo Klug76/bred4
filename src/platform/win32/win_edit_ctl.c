@@ -1,10 +1,5 @@
 #include "win_edit_internal.h"
 
-void kill_seal(EditState *st)
-{
-    KillTimer(st->self, TIMER_UNDO_SEAL);
-}
-
 BOOL win_edit_register(HINSTANCE inst)
 {
     WNDCLASSEXW wc = { 0 };
@@ -976,7 +971,10 @@ void win_edit_debug_hotkey(HWND edit, UINT vk, bool ctrl, bool alt, bool shift)
 void win_edit_debug_tab(HWND edit, bool shift)
 {
     EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
-    if (st) handle_tab(st, shift);
+    if (st) {
+        BrdEditViewport vp = win_edit_viewport(st);
+        brd_edit_tab(&st->core, shift, win_edit_now_us(st), &vp);
+    }
 }
 
 int32_t win_edit_debug_goal(HWND edit)

@@ -2767,6 +2767,8 @@ static bool es_backspace(BrdEditState *st, uint64_t now_us,
         count = 1;                     /* brd_doc_backspace merges at col 0 */
     } else {
         int prev = (int)col_step_portable(st, row, (uint32_t)col, -1);
+        if (prev >= col)
+            prev = (int)brd_doc_col_step(doc, row, (uint32_t)col, -1);
         if (prev >= col) return true;
         count = col - prev;
     }
@@ -2819,6 +2821,8 @@ static bool es_delete_fwd(BrdEditState *st, uint64_t now_us,
         count = 1;                     /* delete_fwd at EOL merges */
     } else {
         int next = (int)col_step_portable(st, row, (uint32_t)col, +1);
+        if (next <= col)
+            next = (int)brd_doc_col_step(doc, row, (uint32_t)col, +1);
         if (next <= col) return true;
         count = next - col;
     }
