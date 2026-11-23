@@ -933,7 +933,7 @@ static uint16_t json_state_save(const BrdDiag *d, uint8_t *out)
     wr32(out + 20, s->tok_row);
     wr32(out + 24, s->tok_start);
     wr32(out + 28, s->esc_start);
-    uint16_t n = JSON_CKPT_HDR;
+    uint32_t n = JSON_CKPT_HDR;
     int opens = 0;
     for (int i = 0; i < s->depth; i++) {
         const DiagFrame *f = &s->stack[i];
