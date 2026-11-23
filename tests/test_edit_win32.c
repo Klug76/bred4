@@ -3088,6 +3088,29 @@ UTEST(Edit, ScreenTopBottomJumpsToViewportEdges)
     ASSERT_EQ(50 + rows - 1, v.sel_row1);
 }
 
+UTEST(Edit, PageDownMovesViewportRows)
+{
+    ASSERT_TRUE(env_ensure());
+    static char many[200 * 3 + 1];
+    memset(many, 0, sizeof(many));
+    for (int i = 0; i < 200; i++) memcpy(many + 3 * i, "x\r\n", 3);
+    open_text(many);
+
+    float cw, lh, pl, pt, pr;
+    win_edit_debug_geometry(g_edit, g_doc, &cw, &lh, &pl, &pt, &pr);
+    RECT rc;
+    GetClientRect(g_edit, &rc);
+    int rows = (int)(((float)rc.bottom - pt) / lh);
+    if (rows < 1) rows = 1;
+    (void)cw; (void)pl; (void)pr;
+    ASSERT_TRUE(rows > 1 && rows < 200);
+
+    exec(BRED4CMD_PAGE_DOWN, false);
+    ASSERT_EQ(rows, cur_view().caret_row);
+    exec(BRED4CMD_PAGE_UP, false);
+    ASSERT_EQ(0, cur_view().caret_row);
+}
+
 UTEST(Edit, ScrollKeysLeaveTheCaretAlone)
 {
     ASSERT_TRUE(env_ensure());

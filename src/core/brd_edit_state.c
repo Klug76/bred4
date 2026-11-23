@@ -13,7 +13,7 @@
 #include <string.h>
 
 /* Portable editing state machine, ported from the Win32 layer
- * (win_edit_move.c, caret/goal/scroll/reveal of win_edit_view.c). The
+ * (movement, editing, caret/goal/scroll/reveal). The
  * renderer-vtable seams are replaced: cluster steps go through
  * brd_doc_col_step / the deriv map, viewport sizes arrive as arguments,
  * the platform notifications become the BrdEditEnv callbacks. */

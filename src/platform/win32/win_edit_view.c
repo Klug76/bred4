@@ -189,6 +189,13 @@ bool wrap_on(EditState *st)
     return st->core.view.wrap && st->core.view.wrap_state != NULL;
 }
 
+int line_len_of(EditState *st, int row)
+{
+    BrdView *v = &st->core.view;
+    if (!v->doc || row < 0 || row >= v->doc->line_count) return 0;
+    return (int)brd_doc_line_len(v->doc, row);
+}
+
 /* Full cells that fit in the text area, floored at the wrap minimum: a
  * wrapped row is never narrower than WRAP_MIN_WIDTH_CELLS. */
 static uint32_t wrap_width_cells(EditState *st)
@@ -666,14 +673,6 @@ void goal_of_caret(EditState *st)
  * moves every row start. Re-derive it on the first vertical move after
  * the change instead of measuring the caret line on every resize step;
  * the same width means the same breaks, so a resize back keeps it. */
-void goal_sync_layout(EditState *st)
-{
-    BrdView *v = &st->core.view;
-    if (!wrap_on(st) || !v->wrap_state) return;
-    if (st->core.goal_width == brd_wrap_width(v->wrap_state)) return;
-    goal_of_caret(st);
-}
-
 void set_caret(EditState *st, int row, int col, bool update_goal)
 {
     BrdView *v = &st->core.view;
