@@ -12,9 +12,8 @@
  * brd_edit_state.h — portable editing state machine over BrdDoc/BrdView:
  * caret placement (bytes and cells), movement, stream selection, the
  * sticky goal column, reveal/clamp scroll math. One module for every
- * platform layer (Win32, macOS, TTY); ported from win_edit_move.c /
- * win_edit_view.c with the renderer-vtable seams replaced by the doc's
- * deriv map and viewport sizes passed in as arguments. The platform
+ * platform layer (Win32, macOS, TTY); ported from the Win32 edit layer
+ * with the renderer-vtable seams replaced by the doc's deriv map and viewport sizes passed in as arguments. The platform
  * keeps key tables, IME, timers, the OS clipboard, file IO and render.
  * Design: docs/notes/design_edit_state_core_2026-11-20.md.
  */

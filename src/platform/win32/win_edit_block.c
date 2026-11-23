@@ -858,22 +858,6 @@ bool win_block_axis_enter(EditState *st)
     return true;
 }
 
-bool win_block_collapse_to_cell(EditState *st, int32_t cell)
-{
-    BrdView *v = &st->core.view;
-    if (v->sel_mode != BRD_SEL_BLOCK || !v->has_selection
-        || v->blk_r0 >= v->blk_r1)
-        return false;
-    if (cell < 0) cell = 0;
-    v->blk_c0 = v->blk_c1 = cell;
-    st->core.banchor_cell = cell;
-    v->sel_mode = BRD_SEL_BLOCK;
-    v->has_selection = true;
-    block_set_active(st, v->caret_row, cell);
-    finish_caret(st);
-    return true;
-}
-
 bool win_block_copy_text(EditState *st, uint8_t **out, uint32_t *out_len)
 {
     *out = NULL;

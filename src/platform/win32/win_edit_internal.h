@@ -208,7 +208,6 @@ bool win_block_axis_insert(EditState *st, const uint8_t *payload,
 bool win_block_axis_backspace(EditState *st);
 bool win_block_axis_delete(EditState *st);
 bool win_block_axis_enter(EditState *st);
-bool win_block_collapse_to_cell(EditState *st, int32_t cell);
 
 void get_geo(EditState *st, float *cw, float *lh, float *pl, float *pt, float *pr);float text_area_x(EditState *st, float x);
 int32_t visible_rows(EditState *st);
@@ -239,7 +238,6 @@ void scroll_to_cells(EditState *st, int32_t h);
 int col_of_cell(EditState *st, int row, int32_t cell);
 float cell_of_client_x(EditState *st, float client_x);
 void goal_of_caret(EditState *st);
-void goal_sync_layout(EditState *st);
 void set_caret(EditState *st, int row, int col, bool update_goal);
 void set_caret_cell(EditState *st, int row, int32_t cell, int byte_col,
                     bool update_goal);
@@ -264,9 +262,6 @@ void win_edit_invalidate_edit_rows(EditState *st, const BrdEditInfo *ei);
 void win_edit_edit_rows_range(const BrdEditInfo *ei, int *first, int *last);
 bool exec_hotkey(EditState *st, UINT vk, bool ctrl, bool alt, bool shift);
 int line_len_of(EditState *st, int row);
-void word_move(EditState *st, int dir, int *row, int *col);
-void exec_move(EditState *st, WinEditCmd cmd, bool extend);
-void exec_block_move(EditState *st, WinEditCmd cmd, bool extend);
 void edit_exec(EditState *st, WinEditCmd cmd, bool extend);
 const char *pos_suffix(EditState *st, char *buf, size_t cap);
 LRESULT CALLBACK edit_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp);

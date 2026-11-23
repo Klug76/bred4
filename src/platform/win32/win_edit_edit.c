@@ -370,6 +370,40 @@ static bool edit_core_cmd(EditState *st, BrdEditCmd cmd)
     return brd_edit_cmd(&st->core, cmd, win_edit_now_us(st), &vp);
 }
 
+static BrdEditMove edit_move_of(WinEditCmd cmd)
+{
+    switch (cmd) {
+    case BRED4CMD_CHAR_LEFT:        return BRD_EDIT_MOVE_CHAR_LEFT;
+    case BRED4CMD_CHAR_RIGHT:       return BRD_EDIT_MOVE_CHAR_RIGHT;
+    case BRED4CMD_WORD_LEFT:        return BRD_EDIT_MOVE_WORD_LEFT;
+    case BRED4CMD_WORD_RIGHT:       return BRD_EDIT_MOVE_WORD_RIGHT;
+    case BRED4CMD_LINE_UP:          return BRD_EDIT_MOVE_LINE_UP;
+    case BRED4CMD_LINE_DOWN:        return BRD_EDIT_MOVE_LINE_DOWN;
+    case BRED4CMD_PAGE_UP:          return BRD_EDIT_MOVE_PAGE_UP;
+    case BRED4CMD_PAGE_DOWN:        return BRD_EDIT_MOVE_PAGE_DOWN;
+    case BRED4CMD_LINE_START:       return BRD_EDIT_MOVE_LINE_START;
+    case BRED4CMD_LINE_END:         return BRD_EDIT_MOVE_LINE_END;
+    case BRED4CMD_DOC_START:        return BRD_EDIT_MOVE_DOC_START;
+    case BRED4CMD_DOC_END:          return BRD_EDIT_MOVE_DOC_END;
+    case BRED4CMD_SCREEN_TOP:       return BRD_EDIT_MOVE_SCREEN_TOP;
+    case BRED4CMD_SCREEN_BOTTOM:    return BRD_EDIT_MOVE_SCREEN_BOTTOM;
+    case BRED4CMD_BLOCK_CHAR_LEFT:  return BRD_EDIT_MOVE_BLOCK_CHAR_LEFT;
+    case BRED4CMD_BLOCK_CHAR_RIGHT: return BRD_EDIT_MOVE_BLOCK_CHAR_RIGHT;
+    case BRED4CMD_BLOCK_LINE_UP:    return BRD_EDIT_MOVE_BLOCK_LINE_UP;
+    case BRED4CMD_BLOCK_LINE_DOWN:  return BRD_EDIT_MOVE_BLOCK_LINE_DOWN;
+    case BRED4CMD_SELECT_ALL:       return BRD_EDIT_MOVE_SELECT_ALL;
+    case BRED4CMD_CLEAR_SELECTION:  return BRD_EDIT_MOVE_CLEAR_SELECTION;
+    default:                        return BRD_EDIT_MOVE_NONE;
+    }
+}
+
+static void edit_move_cmd(EditState *st, WinEditCmd cmd, bool extend)
+{
+    BrdEditViewport vp = win_edit_viewport(st);
+    brd_edit_move(&st->core, edit_move_of(cmd), extend,
+                  win_edit_now_us(st), &vp);
+}
+
 void edit_exec(EditState *st, WinEditCmd cmd, bool extend)
 {
     switch (cmd) {
@@ -387,7 +421,13 @@ void edit_exec(EditState *st, WinEditCmd cmd, bool extend)
     case BRED4CMD_DOC_END:
     case BRED4CMD_SCREEN_TOP:
     case BRED4CMD_SCREEN_BOTTOM:
-        exec_move(st, cmd, extend);
+    case BRED4CMD_BLOCK_CHAR_LEFT:
+    case BRED4CMD_BLOCK_CHAR_RIGHT:
+    case BRED4CMD_BLOCK_LINE_UP:
+    case BRED4CMD_BLOCK_LINE_DOWN:
+    case BRED4CMD_SELECT_ALL:
+    case BRED4CMD_CLEAR_SELECTION:
+        edit_move_cmd(st, cmd, extend);
         return;
     case BRED4CMD_NEXT_UNDECODABLE:
     case BRED4CMD_PREV_UNDECODABLE:
@@ -404,12 +444,6 @@ void edit_exec(EditState *st, WinEditCmd cmd, bool extend)
                               ? BRD_EDIT_CMD_NEXT_ERROR
                               : BRD_EDIT_CMD_PREV_ERROR))
             win_toast_show(L"No errors found.");
-        return;
-    case BRED4CMD_BLOCK_CHAR_LEFT:
-    case BRED4CMD_BLOCK_CHAR_RIGHT:
-    case BRED4CMD_BLOCK_LINE_UP:
-    case BRED4CMD_BLOCK_LINE_DOWN:
-        exec_block_move(st, cmd, extend);
         return;
     case BRED4CMD_DELETE_BACK:
         if (!edit_core_cmd(st, BRD_EDIT_CMD_DELETE_BACK))
@@ -445,20 +479,6 @@ void edit_exec(EditState *st, WinEditCmd cmd, bool extend)
         }
         return;
     }
-    case BRED4CMD_SELECT_ALL: {
-        BrdView *v = &st->core.view;
-        if (!v->doc) return;
-        drop_block(st);
-        st->core.anchor_row = 0;
-        st->core.anchor_col = 0;
-        /* everything including the file's final EOL: the trailing empty
-         * line is part of the document (as in VS Code) */
-        int last = v->doc->line_count - 1;
-        brd_view_set_stream(v, 0, 0, last, line_len_of(st, last));
-        set_caret(st, last, line_len_of(st, last), true);
-        finish_caret(st);
-        return;
-    }
     case BRED4CMD_ESCAPE:
         /* the find widget owns the first Esc level: while it is open a
          * match selection stays and the frame is asked to close the
@@ -469,10 +489,6 @@ void edit_exec(EditState *st, WinEditCmd cmd, bool extend)
             return;
         }
         SendMessageW(GetParent(st->self), BRED4WM_ESCAPE, 0, 0);
-        return;
-    case BRED4CMD_CLEAR_SELECTION:
-        brd_view_clear_selection(&st->core.view);
-        InvalidateRect(st->self, NULL, FALSE);
         return;
     case BRED4CMD_OUTDENT:
         if (!edit_core_cmd(st, BRD_EDIT_CMD_OUTDENT))

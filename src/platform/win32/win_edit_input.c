@@ -230,7 +230,6 @@ static void drag_update(EditState *st, int x, int y)
                            row, v->caret_cell);
     } else {
         if (st->word_drag) {
-            int len = line_len_of(st, row);
             int arow = st->core.anchor_row;
             uint32_t a_col = (uint32_t)st->core.anchor_col;
             BrdLineBytes lb = brd_doc_line_bytes(v->doc, row);
@@ -241,7 +240,6 @@ static void drag_update(EditState *st, int x, int y)
                 brd_word_expand(lb.ptr, lb.len, lo, &s, &e);
                 if (st->core.anchor_col <= col) col = (int)e;
                 else                       col = (int)s;
-                (void)len;
             }
         }
         v->caret_row = row;

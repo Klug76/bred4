@@ -45,7 +45,7 @@ bred4/
                           # загрузчик preview/main), win_recovery_spawn
                           # (CreateProcess + env handoff), win_session
                           # (владелец документа), win_edit_ctl/input/edit/view
-                          # + win_edit_clipboard/win_edit_move + win_edit_internal.h
+                          # + win_edit_clipboard + win_edit_internal.h
                           # (панель), win_find (виджет поиска/замены),
                           # win_dlg_settings (Settings: список разделов +
                           # страницы), win_file_io, win_state_file (app-state:
