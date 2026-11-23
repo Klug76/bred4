@@ -5708,6 +5708,11 @@ const BrdFindMatch *brd_edit_find_hit(const BrdEditState *st)
     return find_fresh(st) ? &st->find_hit : NULL;
 }
 
+void brd_edit_find_clear(BrdEditState *st)
+{
+    if (st) st->find_hit_valid = false;
+}
+
 /* ── lifecycle ──────────────────────────────────────────────────────── */
 
 void brd_edit_state_init(BrdEditState *st, BrdDoc *doc,

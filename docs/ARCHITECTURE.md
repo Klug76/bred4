@@ -456,6 +456,10 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
   `win_edit_block.c` больше нет. Машина мыши — тоже в core (`brd_edit_click`/
   `drag_to`/`drag_end`, hit `BrdEditHit`); платформа делает пиксельный hit-test,
   capture и автоскролл, отдельных `dragging/drag_block/word_drag` больше нет.
+  Поиск и применение попадания (выделение + reveal) — в core
+  (`brd_edit_find`/`_live`/`_state`, `brd_edit_select_match`/
+  `brd_edit_reveal_match`); платформа санитизирует паттерн, логирует, держит
+  виджет/счётчик/prefill и замену на doc-API + sel-snap.
 - Мульти-каретка (Т14, 2026-11-18): `BLOCK` с `blk_c0 == blk_c1` и
   `blk_r0 < blk_r1` — выровненная ось, по каретке на строку в общей клетке;
   короткие строки виртуальны, X-координата не рассыпается (поведение большой

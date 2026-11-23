@@ -486,6 +486,10 @@ bool brd_edit_find_live(BrdEditState *st, const BrdFindQuery *q, bool wrap,
 bool brd_edit_find_state(const BrdEditState *st, BrdEditFind *out);
 const BrdFindMatch *brd_edit_find_hit(const BrdEditState *st);
 
+/* Forget the cached hit. A successful edit makes it stale by content
+ * version anyway; the platform replace-failure path needs it explicitly. */
+void brd_edit_find_clear(BrdEditState *st);
+
 /* Reveal the current single-line selection as a search match (win
  * ensure_match_visible): the whole match when it fits, otherwise the
  * caret plus the peek window. Called after finish_caret. */
