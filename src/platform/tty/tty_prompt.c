@@ -523,7 +523,10 @@ void tty_find_live_tick(BrdTtyApp *a)
         live_clear(a);
         return;
     }
-    BrdFindQuery q = { flags, qbytes, (uint32_t)qlen };
+    BrdFindQuery q = { 0 };
+    q.flags = flags;
+    q.bytes = qbytes;
+    q.len   = (uint32_t)qlen;
     BrdFindMatch *all = NULL;
     int32_t count = 0, total = 0;
     bool ok = qlen > 0

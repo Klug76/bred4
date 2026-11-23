@@ -70,7 +70,7 @@ static bool find_in(BrdDoc *doc, const char *pat, uint32_t flags,
                     int32_t from_row, uint32_t from_col, bool backward,
                     BrdFindMatch *hit, BrdFindStats *stats)
 {
-    BrdFindQuery q = { flags, (const uint8_t *)pat, (uint32_t)strlen(pat) };
+    BrdFindQuery q = { .flags = flags, .bytes = (const uint8_t *)pat, .len = (uint32_t)strlen(pat) };
     return brd_find_search(doc, &q, from_row, from_col, backward, hit, stats);
 }
 
@@ -224,7 +224,7 @@ UTEST_F(SearchFixture, NonOverlappingEnumeration)
     ASSERT_TRUE(hit_is(&hit, 0, 2, 2));
     ASSERT_EQ(2, st.rank);
 
-    BrdFindQuery q = { 0, (const uint8_t *)"aa", 2 };
+    BrdFindQuery q = { .flags = 0, .bytes = (const uint8_t *)"aa", .len = 2 };
     BrdFindMatch *all = NULL;
     int32_t count = -1;
     ASSERT_TRUE(brd_find_collect(d, &q, &all, &count));
@@ -238,7 +238,7 @@ UTEST_F(SearchFixture, CollectCapped)
     BrdDoc *d = load_utf8(utest_fixture, "foo foo foo");
     ASSERT_TRUE(d != NULL);
 
-    BrdFindQuery q = { 0, (const uint8_t *)"foo", 3 };
+    BrdFindQuery q = { .flags = 0, .bytes = (const uint8_t *)"foo", .len = 3 };
     BrdFindMatch *all = NULL;
     int32_t count = -1, total = -1;
     ASSERT_TRUE(brd_find_collect_capped(d, &q, 2, &all, &count, &total));
@@ -381,7 +381,7 @@ UTEST_F(SearchFixture, EscapesAreInvisible)
     ASSERT_EQ(0, st.total);
 
     /* a pattern carrying an escape sequence is rejected outright */
-    BrdFindQuery bad = { 0, raw, 1 };
+    BrdFindQuery bad = { .flags = 0, .bytes = raw, .len = 1 };
     ASSERT_TRUE(!brd_find_search(d, &bad, 0, 0, false, &hit, &st));
     ASSERT_EQ(0, st.total);
 }
@@ -443,7 +443,7 @@ UTEST_F(SearchFixture, CollectMatches)
     BrdDoc *d = load_utf8(utest_fixture, "ab ab\nab");
     ASSERT_TRUE(d != NULL);
 
-    BrdFindQuery q = { BRD_FIND_MATCH_CASE, (const uint8_t *)"ab", 2 };
+    BrdFindQuery q = { .flags = BRD_FIND_MATCH_CASE, .bytes = (const uint8_t *)"ab", .len = 2 };
     BrdFindMatch *all = NULL;
     int32_t count = 0;
     ASSERT_TRUE(brd_find_collect(d, &q, &all, &count));
@@ -452,7 +452,7 @@ UTEST_F(SearchFixture, CollectMatches)
                 && hit_is(&all[1], 0, 3, 2) && hit_is(&all[2], 1, 0, 2));
     free(all);
 
-    BrdFindQuery none = { 0, (const uint8_t *)"zz", 2 };
+    BrdFindQuery none = { .flags = 0, .bytes = (const uint8_t *)"zz", .len = 2 };
     all = NULL;
     count = -1;
     ASSERT_TRUE(brd_find_collect(d, &none, &all, &count));
@@ -475,7 +475,7 @@ UTEST_F(SearchFixture, ReplaceAllSeries)
     BrdDoc *d = load_utf8(utest_fixture, "foo bar foo\nfoo\nuntouched");
     ASSERT_TRUE(d != NULL);
 
-    BrdFindQuery q = { 0, (const uint8_t *)"foo", 3 };
+    BrdFindQuery q = { .flags = 0, .bytes = (const uint8_t *)"foo", .len = 3 };
     BrdFindMatch *all = NULL;
     int32_t count = 0;
     ASSERT_TRUE(brd_find_collect(d, &q, &all, &count));
@@ -520,7 +520,7 @@ UTEST_F(SearchFixture, ReplaceAllWithEmptyReplacement)
     BrdDoc *d = load_utf8(utest_fixture, "a-b-c\nab-c");
     ASSERT_TRUE(d != NULL);
 
-    BrdFindQuery q = { BRD_FIND_MATCH_CASE, (const uint8_t *)"-", 1 };
+    BrdFindQuery q = { .flags = BRD_FIND_MATCH_CASE, .bytes = (const uint8_t *)"-", .len = 1 };
     BrdFindMatch *all = NULL;
     int32_t count = 0;
     ASSERT_TRUE(brd_find_collect(d, &q, &all, &count));
@@ -552,7 +552,7 @@ UTEST_F(SearchFixture, ReplaceAllKeepsEscapeAccounting)
     ASSERT_TRUE(d != NULL);
     ASSERT_EQ(2u, d->escape_count);
 
-    BrdFindQuery q = { 0, (const uint8_t *)"xx", 2 };
+    BrdFindQuery q = { .flags = 0, .bytes = (const uint8_t *)"xx", .len = 2 };
     BrdFindMatch *all = NULL;
     int32_t count = 0;
     ASSERT_TRUE(brd_find_collect(d, &q, &all, &count));
@@ -582,7 +582,7 @@ UTEST_F(SearchFixture, ReplaceAllOomContract)
     BrdDoc *d = load_utf8(utest_fixture, original);
     ASSERT_TRUE(d != NULL);
 
-    BrdFindQuery q = { 0, (const uint8_t *)"foo", 3 };
+    BrdFindQuery q = { .flags = 0, .bytes = (const uint8_t *)"foo", .len = 3 };
     BrdFindMatch *all = NULL;
     int32_t count = 0;
     ASSERT_TRUE(brd_find_collect(d, &q, &all, &count));
@@ -662,7 +662,7 @@ static bool find_range(BrdDoc *doc, const char *pat, uint32_t flags,
                        uint32_t col1, int32_t from_row, uint32_t from_col,
                        bool backward, BrdFindMatch *hit, BrdFindStats *stats)
 {
-    BrdFindQuery q = { flags, (const uint8_t *)pat, (uint32_t)strlen(pat) };
+    BrdFindQuery q = { .flags = flags, .bytes = (const uint8_t *)pat, .len = (uint32_t)strlen(pat) };
     q.range.active = true;
     q.range.row0 = row0;
     q.range.col0 = col0;
@@ -704,7 +704,7 @@ UTEST_F(SearchFixture, RangeClampsMultiRowEdges)
     ASSERT_TRUE(hit_is(&hit, 0, 3, 3));
     ASSERT_EQ(3, stats.total);
 
-    BrdFindQuery q = { 0, (const uint8_t *)"one", 3 };
+    BrdFindQuery q = { .flags = 0, .bytes = (const uint8_t *)"one", .len = 3 };
     q.range.active = true;
     q.range.row0 = 0;
     q.range.col0 = 3;
@@ -779,7 +779,7 @@ UTEST_F(SearchFixture, RangeCaselessAndCappedCollect)
                            &hit, &stats));
     ASSERT_TRUE(hit_is(&hit, 0, 4, 3));
 
-    BrdFindQuery q = { 0, (const uint8_t *)"foo", 3 };
+    BrdFindQuery q = { .flags = 0, .bytes = (const uint8_t *)"foo", .len = 3 };
     q.range.active = true;
     q.range.row0 = 0;
     q.range.col0 = 0;

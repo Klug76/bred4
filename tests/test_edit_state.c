@@ -3007,7 +3007,7 @@ UTEST(EditState, FindSelectsAndTracksState)
     es_fail = 0;
     EsEnv e;
     ASSERT_TRUE(es_open(&e, "one two one two"));
-    BrdFindQuery q = { 0, (const uint8_t *)"two", 3 };
+    BrdFindQuery q = { .flags = 0, .bytes = (const uint8_t *)"two", .len = 3 };
     BrdEditFind out;
     ES_EXPECT(brd_edit_find(&e.st, &q, false, false, false, 0, vp_std(),
                             &out));
@@ -3056,7 +3056,7 @@ UTEST(EditState, FindBackwardPlacesCaretAtStart)
     es_fail = 0;
     EsEnv e;
     ASSERT_TRUE(es_open(&e, "two x two"));
-    BrdFindQuery q = { 0, (const uint8_t *)"two", 3 };
+    BrdFindQuery q = { .flags = 0, .bytes = (const uint8_t *)"two", .len = 3 };
     BrdEditFind out;
     brd_edit_set_caret(&e.st, 0, 9, true);
     ES_EXPECT(brd_edit_find(&e.st, &q, true, false, false, 0, vp_std(),
@@ -3079,7 +3079,7 @@ UTEST(EditState, FindLiveUsesAnchor)
     es_fail = 0;
     EsEnv e;
     ASSERT_TRUE(es_open(&e, "a a a"));
-    BrdFindQuery q = { 0, (const uint8_t *)"a", 1 };
+    BrdFindQuery q = { .flags = 0, .bytes = (const uint8_t *)"a", .len = 1 };
     BrdEditFind out;
     ES_EXPECT(brd_edit_find_live(&e.st, &q, false, 0, 2, 0, vp_std(),
                                  &out));
@@ -3102,7 +3102,7 @@ UTEST(EditState, FindWrapAndLiveStayInsideRange)
     es_fail = 0;
     EsEnv e;
     ASSERT_TRUE(es_open(&e, "foo foo foo"));
-    BrdFindQuery q = { 0, (const uint8_t *)"foo", 3 };
+    BrdFindQuery q = { .flags = 0, .bytes = (const uint8_t *)"foo", .len = 3 };
     q.range.active = true;
     q.range.row0 = 0;
     q.range.col0 = 4;
