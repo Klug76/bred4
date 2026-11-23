@@ -46,6 +46,9 @@ bool tty_file_stat_ex(const char *path, TtyFileStat *out);
 
 bool tty_file_stat_equal(const TtyFileStat *a, const TtyFileStat *b);
 
+/* true when the path names a directory (completion appends '/'). */
+bool tty_file_is_dir(const char *path);
+
 /* Sorted entry names of a directory (no "." and ".."): a malloc'd array
  * of malloc'd strings; free with tty_file_list_free. false = opendir
  * failed. */

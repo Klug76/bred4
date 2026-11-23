@@ -659,6 +659,18 @@ static void mouse_press(BrdTtyApp *a, const BrdTtyEvent *ev)
     }
 }
 
+/* Pane whose text area holds the screen row; -1 for chrome rows. */
+static int pane_at_row(const BrdTtyApp *a, int32_t row)
+{
+    int32_t top = TTY_MENU_BAR_ROWS;
+    if (row < top) return -1;
+    if (!a->split) return row < top + a->vp[0].rows ? 0 : -1;
+    int32_t sep = top + a->vp[0].rows;
+    if (row < sep) return 0;
+    if (row > sep && row < sep + 1 + a->vp[1].rows) return 1;
+    return -1;
+}
+
 static void tty_keys_mouse(BrdTtyApp *a, const BrdTtyEvent *ev)
 {
     if (a->mode == TTY_MODE_SETTINGS) {
@@ -689,14 +701,7 @@ static void tty_keys_mouse(BrdTtyApp *a, const BrdTtyEvent *ev)
     if (a->split && ev->mouse_act == BRD_TTY_MOUSE_PRESS) {
         /* only a press inside a pane's text area activates it: the
          * separator and the status row are inert */
-        int32_t top = TTY_MENU_BAR_ROWS;
-        int32_t sep = top + a->vp[0].rows;
-        int pane = -1;
-        if (ev->mouse_row >= top && ev->mouse_row < sep)
-            pane = 0;
-        else if (ev->mouse_row > sep
-                 && ev->mouse_row < sep + 1 + a->vp[1].rows)
-            pane = 1;
+        int pane = pane_at_row(a, ev->mouse_row);
         if (pane >= 0 && pane != a->pane) {
             a->pane = pane;
             a->needs_paint = true;
@@ -704,15 +709,18 @@ static void tty_keys_mouse(BrdTtyApp *a, const BrdTtyEvent *ev)
     }
     switch (ev->mouse_act) {
     case BRD_TTY_MOUSE_WHEEL_UP:
+    case BRD_TTY_MOUSE_WHEEL_DOWN: {
+        /* the wheel scrolls the pane under the pointer (win parity),
+         * without moving the focus */
+        int pane = pane_at_row(a, ev->mouse_row);
+        if (pane < 0) pane = a->pane;
+        BrdEditCmd cmd = ev->mouse_act == BRD_TTY_MOUSE_WHEEL_UP
+                             ? BRD_EDIT_CMD_SCROLL_LINE_UP
+                             : BRD_EDIT_CMD_SCROLL_LINE_DOWN;
         for (int i = 0; i < 3; i++)
-            brd_edit_cmd(&a->edit[a->pane], BRD_EDIT_CMD_SCROLL_LINE_UP, a->now_us,
-                         &a->vp[a->pane]);
+            brd_edit_cmd(&a->edit[pane], cmd, a->now_us, &a->vp[pane]);
         return;
-    case BRD_TTY_MOUSE_WHEEL_DOWN:
-        for (int i = 0; i < 3; i++)
-            brd_edit_cmd(&a->edit[a->pane], BRD_EDIT_CMD_SCROLL_LINE_DOWN, a->now_us,
-                         &a->vp[a->pane]);
-        return;
+    }
     case BRD_TTY_MOUSE_PRESS:
         mouse_press(a, ev);
         return;
