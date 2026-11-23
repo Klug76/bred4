@@ -629,21 +629,21 @@ void tty_minibuf_key(BrdTtyApp *a, const BrdTtyEvent *ev)
 void tty_minibuf_click(BrdTtyApp *a, int32_t row, int32_t col)
 {
     if (row != a->cur.rows - 1) return;
-    int32_t byte = col - (int32_t)strlen(kind_label(a));
+    int32_t cell = col - (int32_t)strlen(kind_label(a));
+    if (cell < 0) cell = 0;
     char *buf;
     uint32_t *plen, *pcur;
     mb_active(a, &buf, &plen, &pcur);
-    if (byte < 0) byte = 0;
-    if ((uint32_t)byte > *plen) byte = (int32_t)*plen;
-    while ((uint32_t)byte < *plen && (buf[byte] & 0xC0) == 0x80) byte++;
-    *pcur = (uint32_t)byte;
+    *pcur = tty_render_utf8_byte_at_cell(buf, *plen, cell);
     a->needs_paint = true;
 }
 
 int tty_minibuf_caret_col(BrdTtyApp *a)
 {
+    const char *buf = a->mb.phase2 ? a->mb.rbuf : a->mb.buf;
     uint32_t cur = a->mb.phase2 ? a->mb.rcur : a->mb.cur;
-    return (int)(strlen(kind_label(a)) + cur);
+    return (int)(strlen(kind_label(a))
+                 + (size_t)tty_render_utf8_cells(buf, cur));
 }
 
 static void mb_render_panel(BrdTtyApp *a)
@@ -660,7 +660,9 @@ static void mb_render_panel(BrdTtyApp *a)
 
     int32_t width = 4;
     for (int i = 0; i < mb->name_count; i++) {
-        int32_t need = (int32_t)strlen(mb->names[i]) + 2;
+        int32_t need = 2 + tty_render_utf8_cells(mb->names[i],
+                                                 (uint32_t)strlen(
+                                                     mb->names[i]));
         if (need > width) width = need;
     }
     if (width > cols) width = cols;
@@ -677,9 +679,10 @@ static void mb_render_panel(BrdTtyApp *a)
         /* left-truncate long paths: the tail is what identifies them */
         const char *nm = mb->names[i];
         size_t len = strlen(nm);
-        size_t room = (size_t)width - 2;
-        if (len > room) nm += len - room;
-        tty_render_text_out(a, last_row - shown + 1 + s, 1, nm, fg, flags);
+        uint32_t from = tty_render_utf8_suffix(nm, (uint32_t)len,
+                                               width - 2);
+        tty_render_text_utf8(a, last_row - shown + 1 + s, 1, nm + from,
+                             (uint32_t)(len - from), fg, flags);
     }
 }
 
@@ -696,11 +699,8 @@ void tty_minibuf_render(BrdTtyApp *a)
     int32_t x = (int32_t)strlen(label);
     const char *src = a->mb.phase2 ? a->mb.rbuf : a->mb.buf;
     uint32_t slen = a->mb.phase2 ? a->mb.rlen : a->mb.len;
-    for (uint32_t i = 0; i < slen && x < cols; i++, x++) {
-        uint8_t ch = (uint8_t)src[i];
-        tty_render_put_cp(a, row, x, ch < 0x80u ? ch : '?',
-                          BRD_TTY_COLOR_DEFAULT, BRD_TTY_CF_REVERSE);
-    }
+    x += tty_render_text_utf8(a, row, x, src, slen, BRD_TTY_COLOR_DEFAULT,
+                              BRD_TTY_CF_REVERSE);
     if ((a->mb.kind == TTY_MB_FIND || a->mb.kind == TTY_MB_REPLACE)
         && x + 1 < cols) {
         static const struct {

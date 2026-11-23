@@ -7,6 +7,7 @@
 #include "core/brd_grid.h"
 #include "core/brd_invis.h"
 #include "core/brd_sesc.h"
+#include "core/brd_width.h"
 #include "core/diag/brd_diag.h"
 #include "core/lex/brd_lex.h"
 #include "platform/tty/tty_app.h"
@@ -579,6 +580,130 @@ void tty_render_put_cp(struct BrdTtyApp *a, int32_t row, int32_t col,
                        uint32_t cp, uint32_t fg, uint8_t flags)
 {
     cell_put(a, row, col, cp, fg, flags, 1, NULL, 0);
+}
+
+/* One UTF-8 scalar; false for a malformed lead byte, a broken
+ * continuation, an overlong form, a surrogate or an out-of-range value. */
+static bool utf8_at(const uint8_t *s, uint32_t len, uint32_t pos,
+                    uint32_t *cp, uint32_t *adv)
+{
+    uint32_t b = s[pos];
+    if (b < 0x80u) {
+        *cp = b;
+        *adv = 1;
+        return true;
+    }
+    uint32_t need, v, min;
+    if ((b & 0xE0u) == 0xC0u) {
+        need = 1; v = b & 0x1Fu; min = 0x80u;
+    } else if ((b & 0xF0u) == 0xE0u) {
+        need = 2; v = b & 0x0Fu; min = 0x800u;
+    } else if ((b & 0xF8u) == 0xF0u) {
+        need = 3; v = b & 0x07u; min = 0x10000u;
+    } else {
+        return false;
+    }
+    if (pos + need >= len) return false;
+    for (uint32_t k = 1; k <= need; k++) {
+        uint32_t c = s[pos + k];
+        if ((c & 0xC0u) != 0x80u) return false;
+        v = (v << 6) | (c & 0x3Fu);
+    }
+    if (v < min || v > 0x10FFFFu || (v >= 0xD800u && v <= 0xDFFFu))
+        return false;
+    *cp = v;
+    *adv = need + 1;
+    return true;
+}
+
+/* Display width of a scalar as overlays draw it: control bytes become
+ * '?', the rest follows the core width table (never below one cell). */
+static uint32_t utf8_width(uint32_t cp)
+{
+    if (cp < 0x20u || cp == 0x7Fu) return 1;
+    uint32_t w = brd_width_cells(cp);
+    return w < 1 ? 1 : w;
+}
+
+int32_t tty_render_text_utf8(struct BrdTtyApp *a, int32_t row, int32_t col,
+                             const char *text, uint32_t len, uint32_t fg,
+                             uint8_t flags)
+{
+    const uint8_t *s = (const uint8_t *)text;
+    int32_t x = 0;
+    for (uint32_t pos = 0; pos < len; ) {
+        uint32_t cp, adv;
+        if (!utf8_at(s, len, pos, &cp, &adv)) {
+            cp = '?';
+            adv = 1;
+        }
+        pos += adv;
+        if (cp < 0x20u || cp == 0x7Fu) cp = '?';
+        uint32_t w = utf8_width(cp);
+        if (col + x + (int32_t)w > a->cur.cols) break;
+        cell_put(a, row, col + x, cp, fg, flags,
+                 (uint8_t)(w > 1 ? 2 : 1), NULL, 0);
+        for (uint32_t i = 1; i < w; i++)
+            cell_put(a, row, col + x + (int32_t)i, i >= 2 ? 0x20u : 0, fg,
+                     flags, (uint8_t)(i >= 2 ? 1 : 0), NULL, 0);
+        x += (int32_t)w;
+    }
+    return x;
+}
+
+int32_t tty_render_utf8_cells(const char *text, uint32_t len)
+{
+    const uint8_t *s = (const uint8_t *)text;
+    int32_t cells = 0;
+    for (uint32_t pos = 0; pos < len; ) {
+        uint32_t cp, adv;
+        if (!utf8_at(s, len, pos, &cp, &adv)) {
+            cp = '?';
+            adv = 1;
+        }
+        pos += adv;
+        cells += (int32_t)utf8_width(cp);
+    }
+    return cells;
+}
+
+uint32_t tty_render_utf8_byte_at_cell(const char *text, uint32_t len,
+                                      int32_t cell)
+{
+    const uint8_t *s = (const uint8_t *)text;
+    int32_t x = 0;
+    uint32_t pos = 0;
+    while (pos < len) {
+        uint32_t cp, adv;
+        if (!utf8_at(s, len, pos, &cp, &adv)) {
+            cp = '?';
+            adv = 1;
+        }
+        uint32_t w = utf8_width(cp);
+        if (cell < x + (int32_t)w)
+            return (cell - x) * 2 >= (int32_t)w ? pos + adv : pos;
+        x += (int32_t)w;
+        pos += adv;
+    }
+    return len;
+}
+
+uint32_t tty_render_utf8_suffix(const char *text, uint32_t len,
+                                int32_t room)
+{
+    const uint8_t *s = (const uint8_t *)text;
+    int32_t cells = tty_render_utf8_cells(text, len);
+    uint32_t pos = 0;
+    while (cells > room && pos < len) {
+        uint32_t cp, adv;
+        if (!utf8_at(s, len, pos, &cp, &adv)) {
+            cp = '?';
+            adv = 1;
+        }
+        cells -= (int32_t)utf8_width(cp);
+        pos += adv;
+    }
+    return pos;
 }
 
 /* ── frame + emit ───────────────────────────────────────────────────── */

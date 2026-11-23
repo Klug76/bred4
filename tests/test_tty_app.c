@@ -974,6 +974,65 @@ UTEST(TtyApp, InvisiblesEolMarksRespectWrap)
     tty_app_close(&a);
 }
 
+UTEST(TtyApp, MinibufferRendersUtf8)
+{
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+
+    app_feed(&a, "\x06");   /* Ctrl+F → find prompt */
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_PROMPT, a.mode);
+
+    app_feed(&a, "\xd0\x9f\xd1\x80\xd0\xb8");   /* При */
+    app_step(&a);
+
+    int32_t row = TTY_ROWS - 1;
+    ASSERT_TRUE(cell_is(&a, row, 6, 0x041F));   /* П */
+    ASSERT_TRUE(cell_is(&a, row, 7, 0x0440));   /* р */
+    ASSERT_TRUE(cell_is(&a, row, 8, 0x0438));   /* и */
+    const BrdTtyCell *c = tty_screen_at(&a.cur, row, 6);
+    ASSERT_TRUE(c != NULL);
+    ASSERT_EQ(1u, c->width);
+    ASSERT_EQ(9, tty_minibuf_caret_col(&a));    /* label 6 + 3 cells */
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, MinibufferRendersWideGlyph)
+{
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+
+    app_feed(&a, "\x06");
+    app_step(&a);
+    app_feed(&a, "\xe4\xbd\xa0");   /* 你 */
+    app_step(&a);
+
+    int32_t row = TTY_ROWS - 1;
+    const BrdTtyCell *c0 = tty_screen_at(&a.cur, row, 6);
+    const BrdTtyCell *c1 = tty_screen_at(&a.cur, row, 7);
+    ASSERT_TRUE(c0 != NULL && c1 != NULL);
+    ASSERT_EQ(0x4F60u, c0->cp);
+    ASSERT_EQ(2u, c0->width);
+    ASSERT_EQ(0u, c1->width);                   /* continuation cell */
+    ASSERT_EQ(8, tty_minibuf_caret_col(&a));    /* 6 + 2 cells */
+
+    tty_minibuf_click(&a, row, 6);              /* left half → before */
+    ASSERT_EQ(0u, a.mb.cur);
+    tty_minibuf_click(&a, row, 7);              /* right half → after */
+    ASSERT_EQ(3u, a.mb.cur);
+
+    tty_app_close(&a);
+}
+
 UTEST(TtyApp, ResizeViaWinchAndEscapeSequence)
 {
     FakeOps f;
