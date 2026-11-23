@@ -259,6 +259,18 @@ static void fill_eol_marks(BrdTtyApp *a, int pane, int32_t sr, int32_t line,
     }
 }
 
+/* First cached live-find match whose row is >= line (matches are sorted). */
+static int32_t find_hl_lower(const BrdTtyApp *a, int line)
+{
+    int32_t lo = 0, hi = a->find_hl_count;
+    while (lo < hi) {
+        int32_t mid = (lo + hi) / 2;
+        if (a->find_hl[mid].row < line) lo = mid + 1;
+        else hi = mid;
+    }
+    return lo;
+}
+
 static void fill_row(BrdTtyApp *a, int pane, int32_t sr, int64_t vrow)
 {
     BrdDoc *doc = a->edit[pane].view.doc;
@@ -340,6 +352,17 @@ static void fill_row(BrdTtyApp *a, int pane, int32_t sr, int64_t vrow)
         uint32_t cells = last->first_cell + last->cells;
         if (cells <= win_end)
             fill_eol_marks(a, pane, sr, line, cells, win_first, x0, &rs);
+    }
+
+    for (int32_t i = find_hl_lower(a, line);
+         i < a->find_hl_count && a->find_hl[i].row == line; i++) {
+        const BrdFindMatch *m = &a->find_hl[i];
+        uint8_t ff = (uint8_t)(BRD_TTY_CF_UNDERLINE
+                               | (i == a->find_hl_current
+                                      ? BRD_TTY_CF_BOLD : 0));
+        highlight_cells(a, sr, ents, n_ents, (int32_t)win_first,
+                        m->col, m->col + m->len,
+                        BRD_TTY_COLOR_DEFAULT, ff, x0);
     }
 
     const BrdDiagSpan *dspans = NULL;

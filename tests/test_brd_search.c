@@ -233,6 +233,23 @@ UTEST_F(SearchFixture, NonOverlappingEnumeration)
     free(all);
 }
 
+UTEST_F(SearchFixture, CollectCapped)
+{
+    BrdDoc *d = load_utf8(utest_fixture, "foo foo foo");
+    ASSERT_TRUE(d != NULL);
+
+    BrdFindQuery q = { 0, (const uint8_t *)"foo", 3 };
+    BrdFindMatch *all = NULL;
+    int32_t count = -1, total = -1;
+    ASSERT_TRUE(brd_find_collect_capped(d, &q, 2, &all, &count, &total));
+    ASSERT_EQ(2, count);
+    ASSERT_EQ(3, total);
+    ASSERT_TRUE(all != NULL);
+    ASSERT_TRUE(hit_is(&all[0], 0, 0, 3));
+    ASSERT_TRUE(hit_is(&all[1], 0, 4, 3));
+    free(all);
+}
+
 UTEST_F(SearchFixture, CaseFoldingAscii)
 {
     BrdDoc *d = load_utf8(utest_fixture, "Foo foo FOO fOo");

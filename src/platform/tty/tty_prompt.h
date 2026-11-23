@@ -59,6 +59,8 @@ void tty_minibuf_paste(struct BrdTtyApp *a, const uint8_t *bytes,
                        uint32_t len);
 /* The current find query runs again (F3/Shift+F3, menu). */
 void tty_minibuf_find_again(struct BrdTtyApp *a, bool backward);
+/* The debounced live-highlight pass; call once per app iteration. */
+void tty_find_live_tick(struct BrdTtyApp *a);
 void tty_minibuf_render(struct BrdTtyApp *a);
 /* A left press: positions the caret inside the input field. */
 void tty_minibuf_click(struct BrdTtyApp *a, int32_t row, int32_t col);

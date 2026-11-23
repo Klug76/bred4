@@ -185,7 +185,9 @@ Application — режим при изменении файла на диске 
   открывает минибуфер); Ctrl+R — replace (win Ctrl+H занят
   Ctrl+Backspace терминала): Enter — заменить и искать дальше,
   Shift+Enter в поле поиска — предыдущее совпадение, Alt+A — заменить
-  всё; история — find.ini.
+  всё; история — find.ini. При наборе — живая подсветка совпадений
+  (дебаунс ~80 мс; все — UNDERLINE, текущее — BOLD+UNDERLINE; гейт
+  `BRD_FIND_PREF_LIVE` из find.ini; документ > 8 МБ — без live).
 - **Вид**: Ctrl+8 / Alt+8 — невидимые (в Debug-сборке br4 включены
   при старте, если settings.ini не задаёт иное), Alt+Z — wrap,
   Ctrl+_ — сплит (win Ctrl+/ — нумпад; в терминале это ^_), F6 —

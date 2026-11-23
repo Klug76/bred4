@@ -58,3 +58,10 @@ bool brd_find_search(BrdDoc *doc, const BrdFindQuery *q,
  * replace-all after confirmation. False on OOM or an invalid query. */
 bool brd_find_collect(BrdDoc *doc, const BrdFindQuery *q,
                       BrdFindMatch **out_matches, int32_t *out_count);
+
+/* Same, but stores at most `cap` matches (<= 0 = unlimited) while still
+ * counting the document total; the live-highlight path uses this so a
+ * pathological match count cannot blow the allocation. */
+bool brd_find_collect_capped(BrdDoc *doc, const BrdFindQuery *q, int32_t cap,
+                             BrdFindMatch **out_matches, int32_t *out_count,
+                             int32_t *out_total);

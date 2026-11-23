@@ -444,6 +444,109 @@ void tty_minibuf_find_again(BrdTtyApp *a, bool backward)
              stats.total);
 }
 
+/* ── live find highlights ───────────────────────────────────────────── */
+
+#define TTY_FIND_HL_CAP   20000
+#define TTY_FIND_LIVE_US  80000        /* input debounce */
+#define TTY_FIND_LIVE_MAX (8u * 1024u * 1024u)
+
+static void live_clear(BrdTtyApp *a)
+{
+    free(a->find_hl);
+    a->find_hl = NULL;
+    a->find_hl_count = 0;
+    a->find_hl_current = -1;
+    a->find_hl_sig = 0;
+    a->find_hl_pending = false;
+}
+
+static uint64_t live_sig(BrdTtyApp *a, uint32_t flags)
+{
+    uint64_t h = 0xcbf29ce484222325ull;
+    for (uint32_t i = 0; i < a->mb.len; i++) {
+        h ^= (uint8_t)a->mb.buf[i];
+        h *= 0x100000001b3ull;
+    }
+    h ^= flags;
+    h *= 0x100000001b3ull;
+    h ^= a->sess.doc->content_version;
+    h *= 0x100000001b3ull;
+    return h;
+}
+
+/* Rebuild the match cache after the debounce; the first match at or after
+ * the caret is the one Enter would jump to. */
+void tty_find_live_tick(BrdTtyApp *a)
+{
+    bool active = a->mode == TTY_MODE_PROMPT && a->mb.len > 0
+               && !a->mb.phase2
+               && (a->mb.kind == TTY_MB_FIND || a->mb.kind == TTY_MB_REPLACE)
+               && (a->prefs.flags & BRD_FIND_PREF_LIVE)
+               && a->sess.doc
+               && brd_doc_text_bytes(a->sess.doc) <= TTY_FIND_LIVE_MAX;
+    if (!active) {
+        if (a->find_hl || a->find_hl_count) {
+            live_clear(a);
+            a->needs_paint = true;
+        }
+        return;
+    }
+
+    uint32_t flags = a->prefs.flags
+                     & (uint32_t)(BRD_FIND_MATCH_CASE | BRD_FIND_WHOLE_WORD);
+    uint64_t sig = live_sig(a, flags);
+    if (sig != a->find_hl_sig) {
+        a->find_hl_sig = sig;
+        a->find_hl_due_us = a->now_us + TTY_FIND_LIVE_US;
+        a->find_hl_pending = true;
+        return;
+    }
+    if (!a->find_hl_pending || a->now_us < a->find_hl_due_us) return;
+    a->find_hl_pending = false;
+
+    size_t qlen = 0;
+    uint8_t *qbytes = brd_sesc_sanitize_external(
+        (const uint8_t *)a->mb.buf, a->mb.len, &qlen);
+    if (!qbytes) {
+        live_clear(a);
+        return;
+    }
+    BrdFindQuery q = { flags, qbytes, (uint32_t)qlen };
+    BrdFindMatch *all = NULL;
+    int32_t count = 0, total = 0;
+    bool ok = qlen > 0
+           && brd_find_collect_capped(a->sess.doc, &q, TTY_FIND_HL_CAP,
+                                      &all, &count, &total);
+    (void)total;
+    free(qbytes);
+    if (!ok) {
+        live_clear(a);
+        a->needs_paint = true;
+        return;
+    }
+
+    free(a->find_hl);
+    a->find_hl = all;
+    a->find_hl_count = count;
+    a->find_hl_version = a->sess.doc->content_version;
+
+    int32_t cur = -1;
+    const BrdView *v = &a->edit[a->pane].view;
+    int32_t row = v->caret_row;
+    uint32_t col = v->caret_col < 0 ? 0 : (uint32_t)v->caret_col;
+    for (int32_t i = 0; i < count; i++) {
+        const BrdFindMatch *m = &all[i];
+        if (m->row > row || (m->row == row && m->col >= col)) {
+            cur = i;
+            break;
+        }
+    }
+    if (cur < 0 && (a->prefs.flags & BRD_FIND_PREF_WRAP) && count > 0)
+        cur = 0;
+    a->find_hl_current = cur;
+    a->needs_paint = true;
+}
+
 /* ── replace (the REPLACE prompt) ───────────────────────────────────── */
 
 /* One history-op span swap; the post-edit plumbing mirrors the win

@@ -307,7 +307,17 @@ commit пишет `[tty]` и не трогает чужую секцию; пов
 **Риски.** Клоббер общего settings.ini; порядок load/apply; env vs
 persist (что показывать как «текущее»).
 
-## 7. Live-подсветка find (M)
+## 7. Live-подсветка find (M) — **сделано 23.11**
+
+**Сделано:** `tty_find_live_tick` (дебаунс 80 мс по `now_us`,
+FNV-сигнатура query+flags+content_version): `brd_sesc_sanitize_external`
+→ новый `brd_find_collect_capped` (кэп 20000, total считается, core-тест
+`CollectCapped`); кэш в app, текущее — первое совпадение ≥ каретки
+(при wrap — с начала); порог документа 8 МБ и гейт `BRD_FIND_PREF_LIVE`;
+рендер в `fill_row` до diagnostics: все — UNDERLINE, текущее
+BOLD+UNDERLINE. Тик вызывается и после flush ESC (иначе кадр рисовал
+старые highlights). Тесты: `LiveFindHighlights`, `LiveFindCurrentMatch`,
+`LiveFindFollowsFlags`, `LiveFindPrefDisabled`.
 
 **Поведение.** Пока открыт FIND/REPLACE и запрос непуст — подсвечивать
 совпадения в видимых строках; текущее (куда прыгнет Enter) — отдельным

@@ -124,6 +124,7 @@ void tty_app_close(BrdTtyApp *a)
     tty_screen_close(&a->prev);
     tty_out_close(&a->out);
     free(a->paste_buf);
+    free(a->find_hl);
     if (a->pool) {
         size_t blocks = 0, bytes = 0;
         flo_live_state(a->pool, &blocks, &bytes);
@@ -317,6 +318,7 @@ void tty_app_iterate(BrdTtyApp *a)
     }
 
     tty_scan_tick(a);
+    tty_find_live_tick(a);
 
     if (a->needs_paint) tty_render_paint(a);
     if (a->quit || a->failed) return;
@@ -330,6 +332,9 @@ void tty_app_iterate(BrdTtyApp *a)
         tty_decode_flush(&a->dec);
         dispatch_popped(a);
         if (a->quit) return;
+        /* a flushed ESC can close the prompt: refresh the live highlight
+         * cache before the frame that follows */
+        tty_find_live_tick(a);
         if (a->needs_paint) tty_render_paint(a);
     }
 }
