@@ -3147,4 +3147,79 @@ UTEST(EditState, PersistScrollIsLogicalUnderWrap)
     es_close(&e);
 }
 
+/* ── T5.2 win prerequisites: scan query, reload copy, wrap note ─────── */
+
+UTEST(EditState, WrapScanPendingQuery)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e,
+        "0123456789abcdefghij0123456789abcdefghij\n"
+        "0123456789abcdefghij0123456789abcdefghij"));
+    BrdEditViewport vp = { 3, 16 };
+    ASSERT_TRUE(brd_edit_set_wrap(&e.st, true, &vp));
+    ES_EXPECT(brd_edit_wrap_scan_pending(&e.st));
+    for (int i = 0; i < 1000 && brd_edit_wrap_scan_pending(&e.st); i++)
+        (void)brd_edit_scan_step(&e.st, &vp);
+    ES_EXPECT(!brd_edit_wrap_scan_pending(&e.st));
+
+    ASSERT_TRUE(brd_edit_set_wrap(&e.st, false, &vp));
+    ES_EXPECT(!brd_edit_wrap_scan_pending(&e.st));
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
+UTEST(EditState, CopyViewCarriesReloadAnchor)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, D3));
+    BrdEditState sib;
+    BrdEditEnv senv = { 0 };
+    brd_edit_state_init(&sib, e.doc, &senv);
+
+    BrdSaveOpts opts = { .encoding = BRD_ENC_UTF8,
+                         .eol_override = BRD_EOL_NONE, .bom = false };
+    brd_edit_set_caret(&e.st, 1, 1, true);
+    BrdViewPersist p;
+    bool sticky = false;
+    ASSERT_TRUE(brd_edit_capture_reload(&e.st, &opts, &p, &sticky));
+    brd_edit_restore_reload(&e.st, &p, vp_std());
+    ES_EXPECT(e.st.reload_valid);
+
+    ES_EXPECT(brd_edit_copy_view_from(&sib, &e.st, vp_std()));
+    ES_EXPECT(sib.reload_valid);
+    BrdViewPersist p2;
+    bool sticky2 = false;
+    ES_EXPECT(brd_edit_capture_reload(&sib, &opts, &p2, &sticky2));
+    ES_EXPECT(sticky2);
+    ES_EXPECT(p2.src_off == p.src_off);
+    ES_EXPECT(p2.src_line_off == p.src_line_off);
+
+    brd_edit_state_close(&sib);
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
+UTEST(EditState, WrapNoteRealignsLayout)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, "aaaaaaaaaaaaaaaa"));
+    BrdEditViewport vp = { 3, 16 };
+    ASSERT_TRUE(brd_edit_set_wrap(&e.st, true, &vp));
+    ES_EXPECT(brd_wrap_ensure_line(brd_edit_wrap(&e.st), e.doc, 0));
+    ES_EXPECT(brd_wrap_total_rows(brd_edit_wrap(&e.st)) == 1);
+
+    BrdEditInfo ei;
+    int nr = 0, nc = 0;
+    ASSERT_TRUE(brd_doc_insert_bytes(e.doc, 0, 16,
+                                     (const uint8_t *)"bbbbbbbbbbbbbbbb",
+                                     16, &ei, &nr, &nc));
+    brd_edit_wrap_note(&e.st, &ei);
+    ES_EXPECT(brd_wrap_total_rows(brd_edit_wrap(&e.st)) == 2);
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
 UTEST_MAIN()

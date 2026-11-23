@@ -902,6 +902,11 @@ bool brd_edit_scan_step(BrdEditState *st, const BrdEditViewport *vp)
     return any;
 }
 
+bool brd_edit_wrap_scan_pending(const BrdEditState *st)
+{
+    return st && wrap_on(st) && !st->wrap_scan_idle;
+}
+
 /* ── env setters (T5.2a) ────────────────────────────────────────────── */
 
 void brd_edit_set_clip_eol(BrdEditState *st, BrdEol eol)
@@ -1611,6 +1616,12 @@ static void es_wrap_note_edit(BrdEditState *st, const BrdEditInfo *ei)
         brd_wrap_note_version(w, st->view.doc->content_version);
     }
     if (wrap_on(st) && st->wrap_anchor) es_wrap_anchor_reseat(st);
+}
+
+void brd_edit_wrap_note(BrdEditState *st, const BrdEditInfo *ei)
+{
+    if (!st || !ei || !st->view.doc) return;
+    es_wrap_note_edit(st, ei);
 }
 
 /* ── range-shaped notes ─────────────────────────────────────────────── */
@@ -6012,6 +6023,17 @@ bool brd_edit_copy_view_from(BrdEditState *dst, const BrdEditState *src,
     dst->anchor_col  = src->anchor_col;
     dst->banchor_row = src->banchor_row;
     dst->banchor_cell = src->banchor_cell;
+    /* the reload anchor is pane state, not view state: split-copy must
+     * carry it or the copied pane loses the sticky source position */
+    dst->reload_valid      = src->reload_valid;
+    dst->reload_off        = src->reload_off;
+    dst->reload_line_off   = src->reload_line_off;
+    dst->reload_at_eol     = src->reload_at_eol;
+    dst->reload_affinity   = src->reload_affinity;
+    dst->reload_doc_id     = src->reload_doc_id;
+    dst->reload_version    = src->reload_version;
+    dst->reload_row        = src->reload_row;
+    dst->reload_col        = src->reload_col;
     es_wrap_anchor_clear(dst);
     goal_of_caret(dst);
     /* the copied view carries the source pane's bracket fields; rebuild
