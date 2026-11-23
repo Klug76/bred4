@@ -5963,6 +5963,40 @@ static void pump_wrap_scan(void)
         SendMessageW(g_edit, WM_TIMER, TIMER_SCAN, 0);
 }
 
+/* The scan timer follows the layout's pending estimates: a wrap toggle or
+ * a width change arms TIMER_SCAN, the idle scan disarms it. */
+UTEST(Edit, WrapScanTimerFollowsPending)
+{
+    ASSERT_TRUE(env_ensure());
+    resize_edit(1184, 361);
+    open_text("");
+    wrap_off_all();
+    win_edit_set_wrap(g_edit, true);
+
+    char *text = many_a_lines(200, 100);
+    ASSERT_TRUE(text != NULL);
+    open_text(text);
+    free(text);
+    win_edit_set_wrap(g_edit, true);
+    ASSERT_TRUE(win_edit_debug_scan_timer(g_edit));
+
+    for (int i = 0; i < 200 && win_edit_debug_scan_timer(g_edit); i++)
+        SendMessageW(g_edit, WM_TIMER, TIMER_SCAN, 0);
+    ASSERT_FALSE(win_edit_debug_scan_timer(g_edit));
+
+    float cw, lh, pl, pt, pr;
+    win_edit_debug_geometry(g_edit, g_doc, &cw, &lh, &pl, &pt, &pr);
+    resize_edit((int)((float)pl + 40.0f * cw + (float)pr), 361);
+    ASSERT_TRUE(win_edit_debug_scan_timer(g_edit));
+
+    for (int i = 0; i < 200 && win_edit_debug_scan_timer(g_edit); i++)
+        SendMessageW(g_edit, WM_TIMER, TIMER_SCAN, 0);
+    ASSERT_FALSE(win_edit_debug_scan_timer(g_edit));
+
+    wrap_off_all();
+    resize_edit(1184, 361);
+}
+
 /* Toggling wrap with the caret visible near the end of a file whose lines
  * wrap must leave it in view: the toggle pins the top line and measures
  * the lines between it and the caret before deciding whether to reveal. */

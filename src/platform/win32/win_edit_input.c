@@ -455,7 +455,7 @@ static bool scan_pending(EditState *st)
     if (brd_lex_scan_pending(doc)) return true;
     if (brd_diag_pending(doc)) return true;
     if (lex_visible_missing(st)) return true;
-    return st->core.view.wrap && st->core.view.wrap_state && !st->core.wrap_scan_idle;
+    return brd_edit_wrap_scan_pending(&st->core);
 }
 
 /* Input activity postpones tier-A steps in every pane: the scan is
@@ -717,22 +717,34 @@ static void scan_step_timer(EditState *st)
     QueryPerformanceCounter(&t0);
     QueryPerformanceFrequency(&f0);
 
-    if (doc->max_scan_active) {
-        bool done = false;
-        while (!done) {
-            brd_doc_max_cells_scan_step(doc, SCAN_STEP_ROWS, &done);
+    BrdEditViewport vp = win_edit_viewport(st);
+    bool max_pending  = doc->max_scan_active;
+    bool wrap_pending = brd_edit_wrap_scan_pending(&st->core);
+    bool wrap_ran     = false;
+    int32_t v_before  = st->core.view.v_scroll;
+
+    /* The core owns both scan parts: one max-cells step and one wrap step
+     * per call, with the anchor reseat/apply and the clamps inside. The
+     * platform keeps the time budget and publishes the finished max pass. */
+    if (max_pending || wrap_pending) {
+        for (;;) {
+            if (!brd_edit_scan_step(&st->core, &vp)) break;
+            if (wrap_pending) wrap_ran = true;
+            if (max_pending && !doc->max_scan_active) {   /* pass published */
+                max_pending = false;
+                update_scrollbar(st);
+                SendMessageW(GetParent(st->self), BRED4WM_SCAN_PUBLISHED,
+                             (WPARAM)st->self, 0);
+                InvalidateRect(st->self, NULL, FALSE);
+            }
+            if (!doc->max_scan_active
+                && !brd_edit_wrap_scan_pending(&st->core))
+                break;
             LARGE_INTEGER t1;
             QueryPerformanceCounter(&t1);
             if ((double)(t1.QuadPart - t0.QuadPart) / (double)f0.QuadPart
                 > SCAN_BUDGET_MS)
                 break;
-        }
-        if (!doc->max_scan_active) {   /* pass published */
-            clamp_scroll(st);
-            update_scrollbar(st);
-            SendMessageW(GetParent(st->self), BRED4WM_SCAN_PUBLISHED,
-                         (WPARAM)st->self, 0);
-            InvalidateRect(st->self, NULL, FALSE);
         }
     }
 
@@ -750,50 +762,16 @@ static void scan_step_timer(EditState *st)
         }
     }
 
-    if (!wrap_on(st) || st->core.wrap_scan_idle) {
-        scan_timer_sync(st);
-        scan_prof_log(t0, f0);
-        return;
-    }
-
-    /* a viewport move outside the reflow makes the old anchor stale;
-     * re-pin before the sums change under it */
-    if (st->core.wrap_anchor && st->core.view.v_scroll != st->core.wrap_anchor_vrow)
-        wrap_anchor_reseat(st);
-
-    int32_t v_before = st->core.view.v_scroll;
-    bool any = false;
-    for (;;) {
-        bool done = false;
-        if (!brd_wrap_scan_step(st->core.view.wrap_state, doc, SCAN_STEP_ROWS,
-                                WRAP_SCAN_CLUSTER_CAP, &done))
-            break;
-        any = true;
-        if (done) {
-            /* a full pass converted every estimate: totals are honest */
-            st->core.wrap_scan_idle = true;
-            break;
-        }
-        LARGE_INTEGER t1;
-        QueryPerformanceCounter(&t1);
-        if ((double)(t1.QuadPart - t0.QuadPart) / (double)f0.QuadPart
-            > SCAN_BUDGET_MS)
-            break;
-    }
-    if (any) {
-        /* the totals moved: the thumb converges to the honest share;
-         * visible rows are measured synchronously, so repaint only when
-         * the clamp moved the view. A moving anchor keeps the same
-         * content at a new row number and needs no repaint. */
-        bool anchored = st->core.wrap_anchor;
-        if (anchored) wrap_anchor_apply(st);
-        int32_t v_set = st->core.view.v_scroll;
-        clamp_scroll(st);
+    if (wrap_ran) {
+        /* the totals moved: the thumb converges to the honest share.
+         * A moving anchor keeps the same content at a new row number and
+         * needs no repaint; a clamp that walked away from the anchor row
+         * (or any move without an anchor) does. */
         update_scrollbar(st);
-        if (st->core.view.v_scroll != v_set
-            || (!anchored && st->core.view.v_scroll != v_before))
+        if (st->core.view.v_scroll != v_before
+            && (!st->core.wrap_anchor
+                || st->core.view.v_scroll != st->core.wrap_anchor_vrow))
             InvalidateRect(st->self, NULL, FALSE);
-        if (st->core.wrap_scan_idle) wrap_anchor_clear(st);
     }
     scan_timer_sync(st);
     scan_prof_log(t0, f0);
@@ -1102,9 +1080,9 @@ static void edit_resize(EditState *st, int w, int h)
      * caret the user had scrolled out of view. The same-width WM_SIZE
      * that follows the reflow must not reveal either: the layout is
      * still converging and the reveal would be estimate-based. */
-    bool width_changed = (sync & WRAP_SYNC_WIDTH_CHANGED) != 0;
+    bool width_changed = (sync & BRD_EDIT_WRAP_SYNC_WIDTH_CHANGED) != 0;
     bool may_reveal = width_changed
-        ? (sync & WRAP_SYNC_CARET_VISIBLE) != 0
+        ? (sync & BRD_EDIT_WRAP_SYNC_CARET_VISIBLE) != 0
         : !st->core.wrap_anchor;
     if (st->core.focused && may_reveal)
         ensure_caret_visible(st);

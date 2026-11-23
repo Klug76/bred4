@@ -352,6 +352,13 @@ bool brd_edit_wrap_scan_pending(const BrdEditState *st);
  * paths use, without touching the caret/selection. */
 void brd_edit_wrap_note(BrdEditState *st, const BrdEditInfo *ei);
 
+/* Snap a byte column onto a cluster boundary of the current wrap layout
+ * (win snap_col_here): the line is measured and its break map seeded, so
+ * the following caret placement does not rescan it. Falls back to the
+ * plain doc snap without wrap. */
+int brd_edit_snap_col(BrdEditState *st, const BrdEditViewport *vp,
+                      int row, uint32_t col);
+
 /* ── env setters (T5.2a) ────────────────────────────────────────────── */
 
 /* EOL written between block-copy rows (win CRLF, mac LF). */

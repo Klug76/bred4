@@ -23,17 +23,9 @@
 #define EDIT_WND_CLASS       L"Bred4EditCtrl"
 #define WHEEL_CELLS          3
 #define WHEEL_LINES          3
-#define V_SCROLL_MARGIN_ROWS 3
-#define H_SCROLL_MARGIN_CELLS 4
-/* Word wrap never packs rows tighter than this: an arbitrarily narrow pane
- * would otherwise turn a mega line into one row per cell (millions of
- * break points, long measurements). Below the floor the layout keeps this
- * width and horizontal scrolling comes back (bred3 had the same 16). */
-#define WRAP_MIN_WIDTH_CELLS 16
 #define UNDO_SEAL_MS         1500
 #define SCAN_INTERVAL_MS     15
 #define SCAN_BUDGET_MS       2.0
-#define SCAN_STEP_ROWS       64
 #define LEX_SCAN_CHUNK_BYTES (64u * 1024u)
 #define LEX_SCAN_CHUNK_MIN       64u
 #define LEX_SCAN_CALL_TARGET_MS 2.0
@@ -53,7 +45,6 @@
 #define LEX_PROGRESS_REPAINT_MS 50.0
 /* The full scan mark stays visible this long after the scan completes. */
 #define LEX_MARK_HOLD_MS     220.0
-#define WRAP_SCAN_CLUSTER_CAP 8192   /* background measure quantum */
 #define AUTOSCROLL_MS        50
 #define AUTOSCROLL_RATE_BASE 20.0   /* rows or cells per second at the edge */
 #define AUTOSCROLL_RATE_MAX  160.0  /* cap, reached after the ramp */
@@ -68,11 +59,6 @@ enum {
 };
 
 enum { HKMOD_CTRL = 1, HKMOD_ALT = 2, HKMOD_SHIFT = 4 };
-
-enum {
-    WRAP_SYNC_WIDTH_CHANGED = 1u,
-    WRAP_SYNC_CARET_VISIBLE = 2u,
-};
 
 /* Per-operation accumulator for the BRED4_PROFILE probes: the categories
  * overlap (goal includes its cell resolution, reveal includes the visual
@@ -158,6 +144,8 @@ uint64_t win_edit_now_us(EditState *st);
 /* Reveal/scroll viewport convention (cells = floor + 1). Not for the
  * wrap layout width: that stays win's floor (visible_cells - 1). */
 BrdEditViewport win_edit_viewport(EditState *st);
+/* Layout convention (cells = floor) for the core wrap management. */
+BrdEditViewport win_edit_wrap_viewport(EditState *st);
 typedef struct {
     EditState   *st;
     BrdDoc      *doc;
@@ -219,17 +207,12 @@ void diag_prime(EditState *st);
 void win_edit_tip_hide(EditState *st);
 /* Tier-A scan mark value pushed to the renderer: 0..1 progress, < 0 hidden. */
 float scan_mark_progress(EditState *st);
-bool wrap_ensure_layout(EditState *st);
-void wrap_measure_viewport(EditState *st);
 uint32_t wrap_sync_layout(EditState *st);
 uint32_t wrap_caret_cell(EditState *st);
 uint64_t wrap_caret_visual(EditState *st);
 uint32_t edit_cell_of_col(EditState *st, int row, uint32_t col);
 void note_cell_at(EditState *st, int row, uint32_t col);
 void note_caret_cell(EditState *st);
-void wrap_anchor_clear(EditState *st);
-void wrap_anchor_reseat(EditState *st);
-void wrap_anchor_apply(EditState *st);
 int32_t max_scroll_h(EditState *st);
 void clamp_scroll(EditState *st);
 void update_scrollbar(EditState *st);
