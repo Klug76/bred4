@@ -135,7 +135,21 @@ Edit-инструментом).
 **Тесты.** По кейсу на каждую привязку/поведение; отдельно — что
 Shift+Del не деградирует в Delete-forward.
 
-## 3. Клики по гуттеру (S-M)
+## 3. Клики по гуттеру (S-M) — **сделано 23.11**
+
+**Сделано:** `mouse_row_line` (row→line, wrap-aware), `mouse_select_lines`
+(line-wise stream, направление задаёт фиксированный конец),
+`gutter_drag`/`gutter_line` в app; press в гуттере выделяет строку,
+drag — построчно, RELEASE завершает. Тесты: `GutterClickSelectsLine`,
+`GutterDragSelectsLines`, `GutterClickWrappedSelectsLogicalLine`.
+
+**Аудит.** RELEASE декодируется (`mouse_act = BRD_TTY_MOUSE_RELEASE`),
+но приложение его игнорировало — добавлена обработка. Все кнопки идут
+через `mouse_point`; новые фичи гейтятся по `mouse_btn == 0` (левая).
+`now_us` обновляется перед диспетчеризацией (`tty_app.c:296`), так что
+тесты управляют временем через `f.now`. Ширина гуттера — минимум 3
+клетки (`tty_render_gutter_width`), текст начинается с `x0 = width`.
+Wrap-строка мапится на логическую через `brd_wrap_visual_to_row`.
 
 **Семантика.** Пресс по номеру строки выбирает всю логическую строку
 (stream `[line,0]..[line,len]`); drag по гуттеру расширяет построчно;
@@ -158,7 +172,21 @@ continuation-визуальная строка (номер на ней не ри
 **Риски.** Win/mac гуттер-кликов не имеют (только диагностика-hover) —
 это tty-лид; при желании позже портируется в GUI.
 
-## 4. Double/triple-click (M)
+## 4. Double/triple-click (M) — **сделано 23.11**
+
+**Сделано:** цепочка кликов в `BrdTtyApp` (`click_us/row/col/count`,
+окно 400 мс, допуск ±1 клетка, только левая кнопка без модификаторов);
+double → `mouse_select_word` (`brd_word_expand`), triple → строка,
+после triple счётчик сбрасывается; drag сбрасывает цепочку. Тесты:
+`DoubleClickSelectsWord`, `DoubleClickTimeoutResets`,
+`TripleClickSelectsLine`.
+
+**Аудит.** Декодер даёт только PRESS/RELEASE/DRAG, клик-каунта нет —
+счётчик и окно 400 мс живут в `BrdTtyApp` на `now_us`. Границы слова —
+`brd_word_expand` по байтам строки; каретка после `mouse_point` уже
+привязана к границе кластера. Смена направления line-drag меняет
+фиксированный конец: вниз — anchor `(press,0)`, вверх — anchor
+`(press,len)` (иначе последняя строка не входит в выделение).
 
 **Семантика GUI.** Double-click — слово (`brd_word_expand`), triple —
 строка (`[0,len]`). Окно 400 мс, допуск ≤ 1 клетка; серия

@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "core/brd_edit_state.h"
+#include "core/brd_word.h"
 #include "platform/tty/tty_app.h"
 #include "platform/tty/tty_clip_exec.h"
 #include "platform/tty/tty_menu.h"
@@ -465,6 +466,115 @@ static void mouse_point(BrdTtyApp *a, int32_t row, int32_t col,
     a->needs_paint = true;
 }
 
+/* Screen row → logical line of the active pane; -1 outside the text. */
+static int mouse_row_line(BrdTtyApp *a, int32_t row)
+{
+    BrdEditState *st = &a->edit[a->pane];
+    BrdDoc *doc = st->view.doc;
+    if (!doc) return -1;
+    int32_t base = TTY_MENU_BAR_ROWS
+                   + (a->split && a->pane == 1 ? a->vp[0].rows + 1 : 0);
+    int64_t vrow = (int64_t)st->view.v_scroll + row - base;
+    if (st->view.wrap) {
+        int64_t last = (int64_t)brd_wrap_total_rows(st->view.wrap_state);
+        BrdWrapRow wr;
+        if (vrow < 0 || vrow > last - 1
+            || !brd_wrap_visual_to_row(st->view.wrap_state, doc, vrow, &wr))
+            return -1;
+        return wr.line;
+    }
+    if (vrow < 0 || vrow >= (int64_t)doc->line_count) return -1;
+    return (int)vrow;
+}
+
+/* Whole logical lines [anchor_line, cur_line] as a stream selection; the
+ * caret sits on the moving end (dragging up puts it at the line start). */
+static void mouse_select_lines(BrdTtyApp *a, int anchor_line, int cur_line)
+{
+    BrdEditState *st = &a->edit[a->pane];
+    BrdDoc *doc = st->view.doc;
+    if (!doc) return;
+    int lo = anchor_line < cur_line ? anchor_line : cur_line;
+    int hi = anchor_line < cur_line ? cur_line : anchor_line;
+    int32_t hi_len = (int32_t)brd_doc_line_len(doc, hi);
+    int caret_row, caret_col, anchor_row, anchor_col;
+    if (cur_line >= anchor_line) {
+        caret_row = hi;  caret_col = hi_len;
+        anchor_row = lo; anchor_col = 0;
+    } else {
+        caret_row = lo;  caret_col = 0;
+        anchor_row = hi; anchor_col = hi_len;
+    }
+    brd_edit_set_caret(st, caret_row, caret_col, true);
+    st->anchor_row = anchor_row;
+    st->anchor_col = anchor_col;
+    brd_view_set_stream(&st->view, anchor_row, anchor_col,
+                        caret_row, caret_col);
+    brd_edit_finish_caret(st, &a->vp[a->pane], a->now_us);
+    a->needs_paint = true;
+}
+
+/* The word under the caret after a double click. */
+static void mouse_select_word(BrdTtyApp *a)
+{
+    BrdEditState *st = &a->edit[a->pane];
+    BrdLineBytes lb = brd_doc_line_bytes(st->view.doc, st->view.caret_row);
+    uint32_t start = 0, end = 0;
+    brd_word_expand(lb.ptr, lb.len, (uint32_t)st->view.caret_col,
+                    &start, &end);
+    if (end <= start) return;
+    brd_edit_set_caret(st, st->view.caret_row, (int)end, true);
+    st->anchor_row = st->view.caret_row;
+    st->anchor_col = (int)start;
+    brd_view_set_stream(&st->view, st->view.caret_row, (int)start,
+                        st->view.caret_row, (int)end);
+    brd_edit_finish_caret(st, &a->vp[a->pane], a->now_us);
+    a->needs_paint = true;
+}
+
+/* Left press: gutter → whole-line selection (and a line drag), text →
+ * caret + the double/triple-click chain. */
+static void mouse_press(BrdTtyApp *a, const BrdTtyEvent *ev)
+{
+    bool left = ev->mouse_btn == 0;
+    bool chain = left && ev->mods == 0;
+    if (chain) {
+        bool same = a->click_count > 0 && a->now_us >= a->click_us
+                 && a->now_us - a->click_us <= 400000
+                 && a->click_row == ev->mouse_row
+                 && (a->click_col > ev->mouse_col
+                         ? a->click_col - ev->mouse_col
+                         : ev->mouse_col - a->click_col) <= 1;
+        a->click_count = same ? a->click_count + 1 : 1;
+        a->click_us  = a->now_us;
+        a->click_row = ev->mouse_row;
+        a->click_col = ev->mouse_col;
+    } else {
+        a->click_count = 0;
+    }
+
+    if (ev->mouse_col < tty_render_gutter_width(a)) {
+        a->click_count = 0;
+        if (!left) return;
+        int line = mouse_row_line(a, ev->mouse_row);
+        if (line < 0) return;
+        a->gutter_drag = true;
+        a->gutter_line = line;
+        mouse_select_lines(a, line, line);
+        return;
+    }
+
+    mouse_point(a, ev->mouse_row, ev->mouse_col, false,
+                (ev->mods & BRD_TTY_MOD_SHIFT) != 0);
+    if (a->click_count == 2) {
+        mouse_select_word(a);
+    } else if (a->click_count >= 3) {
+        int line = mouse_row_line(a, ev->mouse_row);
+        if (line >= 0) mouse_select_lines(a, line, line);
+        a->click_count = 0;
+    }
+}
+
 static void tty_keys_mouse(BrdTtyApp *a, const BrdTtyEvent *ev)
 {
     if (ev->mouse_act == BRD_TTY_MOUSE_PRESS
@@ -504,11 +614,20 @@ static void tty_keys_mouse(BrdTtyApp *a, const BrdTtyEvent *ev)
                          &a->vp[a->pane]);
         return;
     case BRD_TTY_MOUSE_PRESS:
-        mouse_point(a, ev->mouse_row, ev->mouse_col, false,
-                    (ev->mods & BRD_TTY_MOD_SHIFT) != 0);
+        mouse_press(a, ev);
         return;
     case BRD_TTY_MOUSE_DRAG:
-        mouse_point(a, ev->mouse_row, ev->mouse_col, true, false);
+        a->click_count = 0;
+        if (a->gutter_drag) {
+            int line = mouse_row_line(a, ev->mouse_row);
+            if (line >= 0)
+                mouse_select_lines(a, a->gutter_line, line);
+        } else {
+            mouse_point(a, ev->mouse_row, ev->mouse_col, true, false);
+        }
+        return;
+    case BRD_TTY_MOUSE_RELEASE:
+        a->gutter_drag = false;
         return;
     default:
         return;
