@@ -7238,6 +7238,31 @@ UTEST(Edit, FindNextPrevCounterAndWrap)
     }
 }
 
+UTEST(Edit, FindRestartReevaluatesSameMatch)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("foo foo");
+    const uint8_t *pat = (const uint8_t *)"foo";
+    BrdFindOutcome o;
+    ASSERT_TRUE(win_edit_find(g_edit, pat, 3, 0, false, false, false, &o));
+    ASSERT_EQ(1, o.rank);
+    BrdView v = cur_view();
+    ASSERT_EQ(0, v.sel_col0);
+    ASSERT_EQ(3, v.sel_col1);
+
+    /* restart re-evaluates the current match instead of advancing */
+    ASSERT_TRUE(win_edit_find(g_edit, pat, 3, 0, false, false, true, &o));
+    ASSERT_EQ(1, o.rank);
+    v = cur_view();
+    ASSERT_EQ(0, v.sel_col0);
+    ASSERT_EQ(3, v.sel_col1);
+
+    /* without restart the same call advances past it */
+    ASSERT_TRUE(win_edit_find(g_edit, pat, 3, 0, false, false, false, &o));
+    ASSERT_EQ(2, o.rank);
+    ASSERT_EQ(4, cur_view().sel_col0);
+}
+
 UTEST(Edit, FindCaseAndWholeWord)
 {
     ASSERT_TRUE(env_ensure());

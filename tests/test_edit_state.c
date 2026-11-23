@@ -3037,6 +3037,14 @@ UTEST(EditState, FindSelectsAndTracksState)
     es_type(&e, "X");
     ES_EXPECT(!brd_edit_find_state(&e.st, &state));
     ES_EXPECT(brd_edit_find_hit(&e.st) == NULL);
+
+    /* a fresh hit stays until the platform forgets it explicitly */
+    ES_EXPECT(brd_edit_find(&e.st, &q, false, true, false, 0, vp_std(),
+                            &out));
+    ES_EXPECT(brd_edit_find_state(&e.st, &state));
+    brd_edit_find_clear(&e.st);
+    ES_EXPECT(!brd_edit_find_state(&e.st, &state));
+    ES_EXPECT(brd_edit_find_hit(&e.st) == NULL);
     ASSERT_EQ(0, es_fail);
     es_close(&e);
 }
