@@ -146,4 +146,42 @@ MSYS_NO_PATHCONV=1 cmd /c build.bat DebugAsan
 MSYS_NO_PATHCONV=1 cmd /c test.bat full Asan
 ```
 
-## 7. Статус реализации
+## 7. Статус реализации — СДЕЛАНО 24.11 (win, `6084c61`, одним коммитом)
+
+- **Core.** `BrdFindRange {active,row0,col0,row1,col1}` последним полем
+  `BrdFindQuery` (позиционные инициализаторы не ломаются); `scan_doc`
+  режет строки `[row0..row1]` и старт `row0` до `col0`, конец `row1` —
+  до `col1`; `line_next` получил верхнюю границу (матч не пересекает
+  `col1`, контекст слова — по всей строке); `brd_find_search` клампит
+  старт в диапазон; `es_find_run` замыкает wrap внутри диапазона;
+  `brd_edit_find_live` при активном диапазоне якорится на его начало.
+  tty-запросы обнулены (`= {0}`), mac Swift — `range: BrdFindRange()`.
+- **Win.** `EditState.find_range` + `win_edit_set_find_range/get`;
+  четыре query-сайта (`find`, `live`, `count`, `replace_all`) кладут
+  `q.range`; `win_edit_set_doc` сбрасывает. Виджет: пятый тогл «In
+  selection» (▭, тултип), снимок STREAM-выделения при включении,
+  disabled без выделения и при BLOCK, сброс на смене панели, закрытии,
+  любом EDIT (новый `win_find_on_doc_changed`, вызван из win_main и
+  тест-родителя; собственные replace-вызовы защищены `F.replacing`,
+  чтобы advance шёл внутри диапазона) и после замены; ширина popup 580
+  → 610 DIP. Debug-швы `win_find_debug_in_selection`/
+  `_selection_range`.
+- **Найден и устранён latent UAF (ASan).** `win_edit_set_doc` считал
+  `win_edit_wrap_viewport` до swap'а: `view.doc` ещё указывал на
+  **уже закрытый** сессией документ → `gutter_w` читал
+  `doc->line_count` из освобождённой памяти (в приложении — при каждом
+  open/reload/new). Фикс: `view.doc = doc` до расчёта геометрии; swap
+  сохраняет прежнюю семантику (включая drop-wrap при OOM).
+- **Тесты.** `test_brd_search` 20 → 26 (6 диапазонных кейсов),
+  `test_edit_state` 159 → 160 (`FindWrapAndLiveStayInsideRange`),
+  `test_edit_win32` 336 → 338 (`FindInSelectionBoundaries`,
+  `ReplaceAllInSelectionOnly`), `test_find_win32` 37 → 40
+  (`InSelectionRequiresStreamSelection`, `InSelectionCountsAndClearsOnReplace`,
+  `InSelectionClearsOnEdit`); matrix 225 (10 групп) без изменений.
+- **Проверка.** Debug `gate.bat` 53/53 + perf 3/3; Release
+  `gate.bat release` 53/53 + perf 3/3; **DebugAsan полного набора
+  53/53** — чисто после UAF-фикса (до него три win32-теста падали на
+  `heap-use-after-free` в `win_edit_renderer_d2d.c:201`).
+- **Доки.** D7 в ARCHITECTURE — реализация Q1; Т11 в REQUIREMENTS —
+  статус; PLAN §M7-поиск — «сделано Q1»; `docs/keys.md` — Ctrl+/ уже
+  поправлен отдельно (24.11).
