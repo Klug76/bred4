@@ -5890,7 +5890,9 @@ UTEST(Edit, WrapWidePaneDisablesHScroll)
     win_edit_debug_set_selection(g_edit, 0, 0, 0, 0);
     exec(BRED4CMD_LINE_END, false);
     BrdView v = cur_view();
-    ASSERT_EQ((int)w, v.caret_col);
+    uint32_t w_after = 0;
+    win_edit_debug_wrap(g_edit, &w_after, NULL, NULL);
+    ASSERT_EQ((int)w_after, v.caret_col);
     ASSERT_EQ(0, (int)v.h_scroll);
 
     SCROLLINFO si = { .cbSize = sizeof(si), .fMask = SIF_RANGE | SIF_PAGE };
