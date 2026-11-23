@@ -46,7 +46,7 @@ typedef struct {
     uint32_t goal_width;       /* wrap width the goal was derived at   */
     int32_t  anchor_row, anchor_col;     /* stream anchor, bytes       */
     int32_t  banchor_row, banchor_cell;  /* block anchor (T12; T1.3)   */
-    int32_t  drag_row, drag_cell;        /* mouse drag (mac port)      */
+    uint8_t  drag_mode;                  /* BrdEditDragMode; 0 = none  */
     /* Bracket pair cache (T7): rebuilt on caret moves; the highlight
      * gate (enabled, focused) stays platform-side. */
     uint32_t brk_doc_id, brk_version, brk_lex_gen;
@@ -177,6 +177,55 @@ bool brd_edit_copy_view_from(BrdEditState *dst, const BrdEditState *src,
  * layout is rebuilt for the new doc (wrap drops when it cannot). */
 void brd_edit_swap_doc(BrdEditState *st, BrdDoc *doc,
                        const BrdEditViewport *vp);
+
+/* ── mouse selection (T5.2a) ────────────────────────────────────────── */
+
+/* A platform hit-test result: the logical row and byte column are
+ * authoritative, `cell` is the visual cell when the platform resolved
+ * one (no wrap), `affinity` carries the wrapped-row edge (START/END). */
+typedef struct {
+    int32_t row;
+    int32_t col;
+    int32_t cell;
+    uint8_t affinity;
+} BrdEditHit;
+
+typedef enum {
+    BRD_EDIT_CLICK = 0,       /* plain: caret, fresh anchors            */
+    BRD_EDIT_CLICK_EXTEND,    /* shift: extend stream/block             */
+    BRD_EDIT_CLICK_BLOCK,     /* alt: start a block (refused under wrap) */
+    BRD_EDIT_CLICK_WORD,      /* double: word, the drag expands words   */
+    BRD_EDIT_CLICK_LINE       /* triple: the whole logical line         */
+} BrdEditClick;
+
+/* Mouse-down entry: place the caret/selection, arm the drag and finish
+ * the caret (clamp+reveal+seal+notify). false when the kind is not
+ * available (block under wrap). */
+bool brd_edit_click(BrdEditState *st, BrdEditClick kind,
+                    const BrdEditHit *hit, uint64_t now_us,
+                    const BrdEditViewport *vp);
+
+/* Mouse-move entry: extends from the click anchor (block rectangle,
+ * word run or stream span). Scroll reveal stays platform-side (drag
+ * autoscroll); the caret/notify only. */
+void brd_edit_drag_to(BrdEditState *st, const BrdEditHit *hit,
+                      uint64_t now_us, const BrdEditViewport *vp);
+
+/* Button-up/capture-lost: the selection stays, the drag disarms. */
+void brd_edit_drag_end(BrdEditState *st);
+
+/* Block selection entry (Alt+click): clears the selection, anchors at
+ * (row, cell) and arms the block drag. Refused under wrap. */
+bool brd_edit_begin_block(BrdEditState *st, int row, int32_t cell);
+
+/* Move the block's active corner; false when no block drag is armed. */
+bool brd_edit_extend_block(BrdEditState *st, int row, int32_t cell);
+
+/* Drop a BLOCK selection to the caret (win parity: caret_cell resets). */
+void brd_edit_drop_block(BrdEditState *st);
+
+/* The block is a zero-width vertical axis (one cell column). */
+bool brd_edit_block_is_axis(const BrdEditState *st);
 
 /* ── editing (T1.2) ─────────────────────────────────────────────────── */
 
