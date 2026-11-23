@@ -62,7 +62,7 @@ static void cell_put(BrdTtyApp *a, int32_t row, int32_t col, uint32_t cp,
 static uint32_t style_fg(BrdTtyApp *a, uint8_t style)
 {
     /* style = kind + 1 (apply_lex_styles); the palette slot is kind − 1 */
-    return style >= 2 && style - 2 < BRD_LEX_SYNTAX_COUNT
+    return style >= 2 && (uint32_t)style - 2 < BRD_LEX_SYNTAX_COUNT
                ? a->theme.syntax[style - 2]
                : BRD_TTY_COLOR_DEFAULT;
 }
@@ -160,8 +160,9 @@ static RowSel row_sel(const BrdEditState *st, BrdDoc *doc, int line)
     if (line < v->sel_row0 || line > v->sel_row1) return rs;
     rs.active = true;
     rs.byte0  = line == v->sel_row0 ? v->sel_col0 : 0;
-    rs.byte1  = line == v->sel_row1 ? v->sel_col1
-                                    : brd_doc_line_len(doc, line);
+    rs.byte1  = line == v->sel_row1
+                    ? v->sel_col1
+                    : (uint32_t)brd_doc_line_len(doc, line);
     return rs;
 }
 
@@ -503,7 +504,7 @@ static void render_status(BrdTtyApp *a)
     status_details(a, det, sizeof det);
     size_t dl = strlen(det);
     size_t avail = (size_t)cols;
-    char text[1024];
+    char text[1152];   /* 768-byte path, then "  " and the 320-byte detail */
     memset(text, 0, sizeof text);
     if (dl + 2 >= avail) {
         snprintf(text, sizeof text, "%s", det);
@@ -512,13 +513,14 @@ static void render_status(BrdTtyApp *a)
         size_t plen = strlen(p);
         size_t room = avail - dl - 2;
         char pbuf[768];
+        if (room > sizeof pbuf - 1) room = sizeof pbuf - 1;
         if (plen <= room) {
-            snprintf(pbuf, sizeof pbuf, "%s", p);
+            snprintf(pbuf, sizeof pbuf, "%.*s", (int)plen, p);
         } else {
             /* "…" is one cell but three bytes: keep the tail a few
              * bytes shorter so the row still fits cols cells */
             size_t tail = room >= 4 ? room - 3 : 0;
-            snprintf(pbuf, sizeof pbuf, "…%s", p + plen - tail);
+            snprintf(pbuf, sizeof pbuf, "…%.*s", (int)tail, p + plen - tail);
         }
         snprintf(text, sizeof text, "%s  %s", pbuf, det);
     }
