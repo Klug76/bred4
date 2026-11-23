@@ -3,19 +3,12 @@
 #include <commctrl.h>
 #include "win_edit.h"
 #include "win_log.h"
-#include "win_toast.h"
 #include "platform/win32/render/win_edit_renderer.h"
 #include "core/brd_edit_state.h"
 #include "core/brd_grid.h"
 #include "core/brd_wrap.h"
-#include "core/lex/brd_lex.h"
-#include "core/brd_cluster.h"
-#include "core/brd_sesc.h"
-#include "core/brd_word.h"
-#include "core/brd_oom.h"
 #include <stdlib.h>
 #include <string.h>
-#include <math.h>
 #include <stdio.h>
 
 /* Shared between the win_edit translation units. */
@@ -156,7 +149,9 @@ bool win_edit_clip_get(void *ud, uint8_t **out_bytes, uint32_t *out_len,
 bool win_edit_clip_set(void *ud, const uint8_t *bytes, uint32_t len,
                        bool column);
 
-void get_geo(EditState *st, float *cw, float *lh, float *pl, float *pt, float *pr);float text_area_x(EditState *st, float x);
+void get_geo(EditState *st, float *cw, float *lh, float *pl, float *pt,
+             float *pr);
+float text_area_x(EditState *st, float x);
 int32_t visible_rows(EditState *st);
 int32_t visible_cells(EditState *st);
 bool wrap_on(EditState *st);
@@ -191,6 +186,5 @@ void win_edit_invalidate_edit_rows(EditState *st, const BrdEditInfo *ei);
 void win_edit_edit_rows_range(const BrdEditInfo *ei, int *first, int *last);
 bool exec_hotkey(EditState *st, UINT vk, bool ctrl, bool alt, bool shift);
 void edit_exec(EditState *st, WinEditCmd cmd, bool extend);
-const char *pos_suffix(EditState *st, char *buf, size_t cap);
 LRESULT CALLBACK edit_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp);
 

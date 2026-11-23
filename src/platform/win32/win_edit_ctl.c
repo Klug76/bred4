@@ -1,4 +1,6 @@
 #include "win_edit_internal.h"
+#include "core/brd_cluster.h"
+#include "core/brd_sesc.h"
 
 BOOL win_edit_register(HINSTANCE inst)
 {
