@@ -169,7 +169,7 @@ static uint16_t css_state_save(const BrdDiag *d, uint8_t *out)
     wr32(out + 9, s->comment_off);
     wr32(out + 13, s->quote_row);
     wr32(out + 17, s->quote_off);
-    uint16_t n = CSS_CKPT_HDR + 8;
+    uint32_t n = CSS_CKPT_HDR + 8;
     int opens = 0;
     for (int i = 0; i < s->depth && i < CSS_OPEN_MAX; i++) {
         if (n + 8 > BRD_DIAG_CKPT_BLOB_MAX) break;
@@ -179,7 +179,7 @@ static uint16_t css_state_save(const BrdDiag *d, uint8_t *out)
         opens++;
     }
     out[4] = (uint8_t)opens;
-    return n;
+    return (uint16_t)n;
 }
 
 static void css_state_restore(BrdDiag *d, const uint8_t *blob, uint16_t len,
