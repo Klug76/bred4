@@ -908,6 +908,72 @@ UTEST(TtyApp, WrapToggleAndInvisibles)
     tty_app_close(&a);
 }
 
+UTEST(TtyApp, InvisiblesEolMarks)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    td_write(&td, "eol.txt", "ab\r\n\ncd\nx\r");
+
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "eol.txt", (char[300]){0},
+                                         300)));
+    app_step(&a);
+
+    ASSERT_TRUE(cell_is(&a, 1, 2, 0));   /* no marks while off */
+    ASSERT_TRUE(cell_is(&a, 2, 0, 0));
+
+    app_feed(&a, "\x1b" "8");            /* Alt+8 → invisibles on */
+    app_step(&a);
+
+    ASSERT_TRUE(cell_is(&a, 1, 2, 0x2193));   /* CRLF: ↓ then ← */
+    ASSERT_TRUE(cell_is(&a, 1, 3, 0x2190));
+    ASSERT_TRUE(cell_flags(&a, 1, 2, BRD_TTY_CF_DIM));
+    ASSERT_TRUE(cell_is(&a, 2, 0, 0x2193));   /* empty LF line */
+    ASSERT_TRUE(cell_is(&a, 3, 2, 0x2193));   /* LF line */
+    ASSERT_TRUE(cell_is(&a, 4, 1, 0x2190));   /* CR line */
+    ASSERT_TRUE(cell_is(&a, 5, 0, 0));        /* last line: no terminator */
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, InvisiblesEolMarksRespectWrap)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    char text[128];
+    memset(text, 'a', 100);
+    text[100] = '\n';
+    text[101] = 'b';
+    text[102] = '\n';
+    text[103] = 0;
+    td_write(&td, "long.txt", text);
+
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "long.txt", (char[300]){0},
+                                         300)));
+    app_feed(&a, "\x1b\x7a");   /* Alt+Z → wrap on */
+    app_feed(&a, "\x1b" "8");   /* Alt+8 → invisibles on */
+    app_step(&a);
+
+    ASSERT_TRUE(cell_is(&a, 1, 79, 'a'));     /* first visual row: text */
+    ASSERT_TRUE(cell_is(&a, 2, 19, 'a'));
+    ASSERT_TRUE(cell_is(&a, 2, 20, 0x2193));  /* mark after the line end */
+    ASSERT_TRUE(cell_is(&a, 3, 0, 'b'));
+    ASSERT_TRUE(cell_is(&a, 3, 1, 0x2193));
+
+    tty_app_close(&a);
+}
+
 UTEST(TtyApp, ResizeViaWinchAndEscapeSequence)
 {
     FakeOps f;
