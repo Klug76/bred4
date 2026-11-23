@@ -1814,6 +1814,51 @@ UTEST(TtyApp, GotoLinePrompt)
     tty_app_close(&a);
 }
 
+UTEST(TtyApp, GotoDropsSelectionAndGoal)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    td_write(&td, "doc.txt", "l1\nl2\nl3\n");
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "doc.txt", (char[300]){0},
+                                         300)));
+    app_step(&a);
+
+    /* a sticky column and a whole-document selection before the goto */
+    app_feed(&a, "\x1b[C\x1b[C");
+    app_step(&a);
+    ASSERT_EQ(2, a.edit[0].view.caret_col);
+    app_feed(&a, "\x01");       /* Ctrl+A */
+    app_step(&a);
+    ASSERT_TRUE(a.edit[0].view.has_selection);
+
+    app_feed(&a, "\x07");       /* Ctrl+G */
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_PROMPT, a.mode);
+    app_feed(&a, "2");
+    app_feed(&a, "\r");
+    app_step(&a);
+    ASSERT_EQ(1, a.edit[0].view.caret_row);
+    ASSERT_EQ(0, a.edit[0].view.caret_col);
+    ASSERT_FALSE(a.edit[0].view.has_selection);
+    ASSERT_EQ(BRD_SEL_NONE, a.edit[0].view.sel_mode);
+    ASSERT_EQ(1, a.edit[0].anchor_row);
+    ASSERT_EQ(0, a.edit[0].anchor_col);
+
+    /* the old goal is gone: Down keeps the new column 0 */
+    app_feed(&a, "\x1b[B");
+    app_step(&a);
+    ASSERT_EQ(2, a.edit[0].view.caret_row);
+    ASSERT_EQ(0, a.edit[0].view.caret_col);
+
+    tty_app_close(&a);
+}
+
 UTEST(TtyApp, MruRoundtrip)
 {
     FakeOps f;

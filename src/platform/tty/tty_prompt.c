@@ -699,8 +699,8 @@ static void mb_execute(BrdTtyApp *a)
         if (n < 1) n = 1;
         if (n > a->sess.doc->line_count) n = a->sess.doc->line_count;
         tty_minibuf_close(a);
-        brd_edit_set_caret(&a->edit[a->pane], (int)(n - 1), 0, false);
-        brd_edit_finish_caret(&a->edit[a->pane], &a->vp[a->pane], a->now_us);
+        brd_edit_goto_line(&a->edit[a->pane], (int)n, a->now_us,
+                           &a->vp[a->pane]);
         return;
     }
     default:

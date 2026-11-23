@@ -624,6 +624,24 @@ static void drop_block(BrdEditState *st)
     v->caret_voff = 0;
 }
 
+void brd_edit_goto_line(BrdEditState *st, int line, uint64_t now_us,
+                        const BrdEditViewport *vp)
+{
+    BrdView *v = &st->view;
+    if (!v->doc) return;
+    int row = line > 0 ? line - 1 : 0;
+    if (row >= v->doc->line_count) row = v->doc->line_count - 1;
+    drop_block(st);
+    brd_view_clear_selection(v);
+    v->caret_affinity = BRD_WRAP_AFFINITY_START;
+    brd_edit_set_caret(st, row, 0, true);
+    st->anchor_row   = v->caret_row;
+    st->anchor_col   = v->caret_col;
+    st->banchor_row  = v->caret_row;
+    st->banchor_cell = 0;
+    brd_edit_finish_caret(st, vp, now_us);
+}
+
 /* ── wrap management: public entry points ───────────────────────────── */
 
 bool brd_edit_set_wrap(BrdEditState *st, bool on, const BrdEditViewport *vp)

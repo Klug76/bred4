@@ -102,6 +102,11 @@ void brd_edit_set_caret(BrdEditState *st, int row, int col,
 void brd_edit_set_caret_cell(BrdEditState *st, int row, int32_t cell,
                              int byte_col, bool update_goal);
 
+/* Go to Line (win parity): caret to the start of `line` (1-based), the
+ * stream/BLOCK selection, both anchors and the sticky goal drop. */
+void brd_edit_goto_line(BrdEditState *st, int line, uint64_t now_us,
+                        const BrdEditViewport *vp);
+
 /* clamp + reveal + seal re-arm + the on_caret notify; the platform adds
  * its own scrollbar/blink handling on top. */
 void brd_edit_finish_caret(BrdEditState *st, const BrdEditViewport *vp,
