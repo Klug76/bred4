@@ -1,7 +1,9 @@
 #include "utest.h"
+#include <errno.h>
 #include <fcntl.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include "core/brd_file.h"
@@ -101,7 +103,10 @@ UTEST(TtyFileIo, WriteAtomicRoundTrip)
     td_path(&td, "save.txt", p, sizeof p);
     ASSERT_TRUE(tty_file_write_direct(p, (const uint8_t *)"old", 3));
 
-    ASSERT_TRUE(tty_file_write_atomic(p, (const uint8_t *)"new bytes", 9));
+    uint32_t err = 7;
+    ASSERT_TRUE(tty_file_write_atomic(p, (const uint8_t *)"new bytes", 9,
+                                      &err));
+    ASSERT_EQ(0u, err);
     uint8_t *bytes = NULL;
     size_t len = 0;
     ASSERT_TRUE(tty_file_read_bytes(p, &bytes, &len, NULL, NULL));
@@ -126,14 +131,54 @@ UTEST(TtyFileIo, WriteAtomicFailureKeepsOriginal)
     ASSERT_TRUE(tty_file_write_direct(p, (const uint8_t *)"keep", 4));
 
     /* an impossible target: the directory component does not exist */
+    uint32_t err = 0;
     ASSERT_FALSE(tty_file_write_atomic(
-        "/nonexistent-dir/keep.txt", (const uint8_t *)"x", 1));
+        "/nonexistent-dir/keep.txt", (const uint8_t *)"x", 1, &err));
+    ASSERT_EQ((uint32_t)ENOENT, err);
     /* the original is untouched */
     uint8_t *bytes = NULL;
     size_t len = 0;
     ASSERT_TRUE(tty_file_read_bytes(p, &bytes, &len, NULL, NULL));
     ASSERT_EQ(4u, len);
     ASSERT_EQ(0, memcmp(bytes, "keep", 4));
+    free(bytes);
+}
+
+UTEST(TtyFileIo, WriteAtomicKeepsMode)
+{
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    char p[300];
+    td_path(&td, "mode.txt", p, sizeof p);
+    ASSERT_TRUE(tty_file_write_direct(p, (const uint8_t *)"old", 3));
+    ASSERT_EQ(0, chmod(p, 0640));
+
+    ASSERT_TRUE(tty_file_write_atomic(p, (const uint8_t *)"new", 3, NULL));
+    struct stat st;
+    ASSERT_EQ(0, stat(p, &st));
+    ASSERT_EQ((mode_t)0640, (mode_t)(st.st_mode & 07777));
+}
+
+UTEST(TtyFileIo, WriteAtomicKeepsSymlink)
+{
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    char real[300], link[300];
+    td_path(&td, "real.txt", real, sizeof real);
+    td_path(&td, "link.txt", link, sizeof link);
+    ASSERT_TRUE(tty_file_write_direct(real, (const uint8_t *)"old", 3));
+    ASSERT_EQ(0, symlink(real, link));
+
+    ASSERT_TRUE(tty_file_write_atomic(link, (const uint8_t *)"new", 3, NULL));
+
+    struct stat st;
+    ASSERT_EQ(0, lstat(link, &st));
+    ASSERT_TRUE(S_ISLNK(st.st_mode));   /* the link is still a link */
+    uint8_t *bytes = NULL;
+    size_t len = 0;
+    ASSERT_TRUE(tty_file_read_bytes(real, &bytes, &len, NULL, NULL));
+    ASSERT_EQ(3u, len);
+    ASSERT_EQ(0, memcmp(bytes, "new", 3));
     free(bytes);
 }
 
