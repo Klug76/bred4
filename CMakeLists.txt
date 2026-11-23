@@ -1024,6 +1024,11 @@ target_compile_definitions(bred4_bench PRIVATE FLO_DEBUG_MODE=0)
 # Search/replace timings on the 2.3-MB minified asset and a 10-MB document.
 add_executable(bench_search tests/bench_search.c ${VMEM_SRC})
 target_link_libraries(bench_search PRIVATE bred4_core)
+if (UNIX AND NOT APPLE)
+  # ubench.h uses sqrt; only Linux needs the explicit libm.
+  target_link_libraries(bred4_bench PRIVATE m)
+  target_link_libraries(bench_search PRIVATE m)
+endif()
 target_compile_definitions(bench_search PRIVATE FLO_DEBUG_MODE=0
   BRED4_TEST_ASSETS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets")
 
