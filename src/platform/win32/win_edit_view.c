@@ -500,20 +500,8 @@ void wrap_anchor_apply(EditState *st)
  * already possible — a fitting document stays non-scrollable. */
 static int32_t max_scroll_v(EditState *st)
 {
-    int64_t max_v;
-    if (wrap_on(st)) {
-        max_v = (int64_t)brd_wrap_total_rows(st->core.view.wrap_state)
-              - visible_rows(st);
-    } else {
-        max_v = (int64_t)st->core.view.doc->line_count - visible_rows(st);
-    }
-    if (max_v > 0) max_v += V_SCROLL_MARGIN_ROWS;
-    /* the anchor names a row in a layout whose rows above are estimates:
-     * their undercounted total would clamp the pinned content away */
-    if (st->core.wrap_anchor && max_v < (int64_t)st->core.view.v_scroll)
-        max_v = st->core.view.v_scroll;
-    if (max_v > INT32_MAX) max_v = INT32_MAX;
-    return max_v < 0 ? 0 : (int32_t)max_v;
+    BrdEditViewport vp = win_edit_viewport(st);
+    return brd_edit_max_scroll_v(&st->core, &vp);
 }
 
 /* Content width in cells: the wrapped row width under wrap (which is at
@@ -521,25 +509,16 @@ static int32_t max_scroll_v(EditState *st)
  * pane is narrower than the floor), the widest line otherwise. */
 int32_t max_scroll_h(EditState *st)
 {
-    int32_t content = wrap_on(st)
-        ? (int32_t)brd_wrap_width(st->core.view.wrap_state)
-        : (int32_t)st->core.view.doc->max_cells;
-    if (!wrap_on(st) && st->core.view.vspace && st->core.view.caret_cell >= 0
-        && content < st->core.view.caret_cell + 1)
-        content = st->core.view.caret_cell + 1;
-    int32_t max_h = content - visible_cells(st);
-    if (max_h > 0) max_h += H_SCROLL_MARGIN_CELLS;
-    return max_h < 0 ? 0 : max_h;
+    BrdEditViewport vp = win_edit_viewport(st);
+    return brd_edit_max_scroll_h(&st->core, &vp);
 }
 
 void clamp_scroll(EditState *st)
 {
     BrdView *v = &st->core.view;
     if (!v->doc || !st->renderer) return;
-    if (v->h_scroll < 0) v->h_scroll = 0;
-    if (v->h_scroll > max_scroll_h(st)) v->h_scroll = max_scroll_h(st);
-    if (v->v_scroll < 0) v->v_scroll = 0;
-    if (v->v_scroll > max_scroll_v(st)) v->v_scroll = max_scroll_v(st);
+    BrdEditViewport vp = win_edit_viewport(st);
+    brd_edit_clamp_scroll(&st->core, &vp);
 }
 
 void update_scrollbar(EditState *st)
@@ -583,22 +562,18 @@ static void scroll_changed(EditState *st)
 
 void scroll_to_rows(EditState *st, int32_t v)
 {
-    if (v < 0) v = 0;
-    if (v > max_scroll_v(st)) v = max_scroll_v(st);
-    if (st->core.view.v_scroll == v) return;
-    st->core.view.v_scroll = v;
-    if (st->core.wrap_anchor) wrap_anchor_reseat(st);
-    wrap_measure_viewport(st);
-    scroll_changed(st);
+    BrdEditViewport vp = win_edit_viewport(st);
+    int32_t before = st->core.view.v_scroll;
+    brd_edit_scroll_to_rows(&st->core, v, &vp);
+    if (st->core.view.v_scroll != before) scroll_changed(st);
 }
 
 void scroll_to_cells(EditState *st, int32_t h)
 {
-    if (h < 0) h = 0;
-    if (h > max_scroll_h(st)) h = max_scroll_h(st);
-    if (st->core.view.h_scroll == h) return;
-    st->core.view.h_scroll = h;
-    scroll_changed(st);
+    BrdEditViewport vp = win_edit_viewport(st);
+    int32_t before = st->core.view.h_scroll;
+    brd_edit_scroll_to_cells(&st->core, h, &vp);
+    if (st->core.view.h_scroll != before) scroll_changed(st);
 }
 
 /* ── caret / goal ──────────────────────────────────────────────────── */
@@ -752,75 +727,24 @@ bool caret_is_virtual(EditState *st)
         && v->caret_voff > 0;
 }
 
-/* Caret column in scroll coordinates: a screen cell inside the wrapped
- * row (only meaningful below the wrap width floor), a grid cell otherwise.
- * False when the wrapped row is not resolvable yet. */
-static bool caret_scroll_cell(EditState *st, int64_t vrow, int32_t *cell)
-{
-    BrdView *v = &st->core.view;
-    if (wrap_on(st)) {
-        BrdWrapRow wr;
-        if (!brd_wrap_visual_to_row(v->wrap_state, v->doc, vrow, &wr))
-            return false;
-        *cell = (int32_t)wrap_caret_cell(st) - (int32_t)wr.start_cell;
-        return true;
-    }
-    *cell = (v->sel_mode == BRD_SEL_BLOCK
-             || (v->vspace && v->caret_cell >= 0))
-        ? v->caret_cell
-        : (int32_t)brd_grid_cell_of_col(v->doc, v->caret_row,
-                                        (uint32_t)v->caret_col);
-    return true;
-}
-
-static void ensure_caret_visible_impl(EditState *st)
-{
-    BrdView *v = &st->core.view;
-    if (!v->doc || !st->renderer) return;
-    int32_t rows = visible_rows(st);
-    int32_t cells = visible_cells(st);
-    int64_t vr = wrap_on(st) ? (int64_t)wrap_caret_visual(st)
-                             : (int64_t)v->caret_row;
-
-    if (vr < v->v_scroll)
-        scroll_to_rows(st, (int32_t)vr);
-    else if (vr >= (int64_t)v->v_scroll + rows)
-        scroll_to_rows(st, (int32_t)(vr - rows + 1));
-
-    int32_t cell;
-    if (!caret_scroll_cell(st, vr, &cell)) return;
-    if (cell < v->h_scroll)
-        scroll_to_cells(st, cell);
-    else if (cell >= v->h_scroll + cells - 1)
-        /* settle one column short of the last one: the rightmost column
-         * borders the EOL-marker pad, where the caret bar clips off */
-        scroll_to_cells(st, cell - cells + 2);
-}
-
 /* Whether the caret lies inside the viewport with the current metrics.
  * Zoom samples this before changing them: an off-screen caret must not
  * pull the viewport back. */
 bool caret_in_viewport(EditState *st)
 {
-    BrdView *v = &st->core.view;
-    if (!v->doc || !st->renderer) return false;
-    int64_t vr = wrap_on(st) ? (int64_t)wrap_caret_visual(st)
-                             : (int64_t)v->caret_row;
-    if (vr < v->v_scroll || vr >= (int64_t)v->v_scroll + visible_rows(st))
-        return false;
-    int32_t cell;
-    if (!caret_scroll_cell(st, vr, &cell))
-        return true;
-    return cell >= v->h_scroll
-        && cell < v->h_scroll + visible_cells(st) - 1;
+    if (!st->core.view.doc || !st->renderer) return false;
+    BrdEditViewport vp = win_edit_viewport(st);
+    return brd_edit_caret_in_viewport(&st->core, &vp);
 }
 
 void ensure_caret_visible(EditState *st)
 {
-    LARGE_INTEGER t0;
-    bool prof = prof_probe_begin(&t0);
-    ensure_caret_visible_impl(st);
-    prof_probe_add(prof, t0, &st->prof.reveal_ms, &st->prof.reveal_n);
+    BrdView *v = &st->core.view;
+    if (!v->doc || !st->renderer) return;
+    BrdEditViewport vp = win_edit_viewport(st);
+    int32_t v0 = v->v_scroll, h0 = v->h_scroll;
+    brd_edit_ensure_caret_visible(&st->core, &vp);
+    if (v->v_scroll != v0 || v->h_scroll != h0) scroll_changed(st);
 }
 
 /* Find reveal: the caret sits on the far edge of the search direction, so
