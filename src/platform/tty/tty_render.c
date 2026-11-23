@@ -434,7 +434,10 @@ static const char *eol_summary(const BrdDoc *doc)
 static void status_details(BrdTtyApp *a, char *out, size_t cap)
 {
     if (a->mode == TTY_MODE_CONFIRM) {
-        snprintf(out, cap, "[Modified] Save changes? (y/n/Esc)");
+        if (a->msg[0])
+            snprintf(out, cap, "%s  Save changes? (y/n/Esc)", a->msg);
+        else
+            snprintf(out, cap, "[Modified] Save changes? (y/n/Esc)");
         return;
     }
     if (a->msg[0]) {
@@ -516,9 +519,10 @@ static void render_status(BrdTtyApp *a)
         }
         snprintf(text, sizeof text, "%s  %s", pbuf, det);
     }
+    size_t tlen = strlen(text);
     for (int32_t c = 0; c < cols; c++) {
-        uint8_t ch = (uint8_t)text[c];
-        cell_put(a, row, c, ch == 0 ? ' ' : ch < 0x80 ? ch : '?',
+        uint8_t ch = (size_t)c < tlen ? (uint8_t)text[c] : (uint8_t)' ';
+        cell_put(a, row, c, ch < 0x80 ? ch : '?',
                  BRD_TTY_COLOR_DEFAULT, BRD_TTY_CF_REVERSE, 1, NULL, 0);
     }
 }

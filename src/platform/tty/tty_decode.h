@@ -86,6 +86,10 @@ typedef struct {
     uint8_t      paste_hold[6];
     uint32_t     paste_hold_len;
     bool         in_paste;
+    /* a UTF-8 sequence cut by a read boundary: the lead and the
+     * continuations seen so far, joined with the next feed */
+    uint8_t      utf8_hold[4];
+    uint32_t     utf8_hold_len;
     /* event queue */
     BrdTtyEvent  ev[BRD_TTY_DEC_EVENT_CAP];
     uint32_t     ev_head, ev_count;

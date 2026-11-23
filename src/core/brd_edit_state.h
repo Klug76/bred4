@@ -189,6 +189,10 @@ bool brd_edit_set_wrap(BrdEditState *st, bool on, const BrdEditViewport *vp);
  * is evaluated whenever the caret sits in the viewport). */
 uint32_t brd_edit_wrap_sync(BrdEditState *st, const BrdEditViewport *vp);
 
+/* Move the scroll so the caret is inside the viewport. For platform
+ * layout paths (resize, gutter growth): no undo seal, no caret hook. */
+void brd_edit_reveal_caret(BrdEditState *st, const BrdEditViewport *vp);
+
 /* One background scan quantum (the wrap part of the win scan tick):
  * reseat a stale anchor, run one brd_wrap_scan_step (done →
  * wrap_scan_idle), apply the anchor, clamp; without wrap one

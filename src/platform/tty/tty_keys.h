@@ -53,3 +53,6 @@ void tty_keys_exec_action(struct BrdTtyApp *a, TtyAction act, int arg,
 
 /* The exec fallback of the clipboard flow (the OSC 52 query timed out). */
 void tty_keys_paste_via_exec(struct BrdTtyApp *a, bool plain);
+
+/* Continue what the dirty-confirm dialog guarded (after Save As). */
+void tty_keys_confirm_resume(struct BrdTtyApp *a);

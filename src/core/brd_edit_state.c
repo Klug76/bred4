@@ -586,6 +586,13 @@ static void ensure_caret_visible(BrdEditState *st,
         scroll_to_cells(st, cell - vp->cells + 2, vp);
 }
 
+void brd_edit_reveal_caret(BrdEditState *st, const BrdEditViewport *vp)
+{
+    if (!st->view.doc) return;
+    clamp_scroll(st, vp);
+    ensure_caret_visible(st, vp);
+}
+
 static void seal_arm(BrdEditState *st, uint64_t now_us)
 {
     st->seal_armed = true;

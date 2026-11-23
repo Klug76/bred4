@@ -52,6 +52,7 @@ typedef struct BrdTtyApp {
         int        idx;
     } pane_tag[2];
     bool       gutter;              /* line numbers (View menu) */
+    int32_t    layout_gutter;       /* the width the panes were laid out for */
     bool       color256;            /* the settings/env color mode */
     bool       settings_invis_set, settings_invis_on;
     bool       settings_wrap_set, settings_wrap_on;
@@ -62,6 +63,7 @@ typedef struct BrdTtyApp {
     TtyMenuState menu;
     TtyMinibuf   mb;
     TtyConfirmGoal confirm_goal;
+    bool       confirm_save_as;       /* the confirm's y opened Save As */
     int        pending_mru;           /* OPEN_RECENT index awaiting y/n */
     BrdMru       mru;
     BrdFindPrefs prefs;
@@ -88,7 +90,7 @@ typedef struct BrdTtyApp {
     uint32_t    lex_chunk;
     const void *lex_chunk_doc;
     /* clipboard paste flow (T3.2): OSC 52 query with an exec fallback */
-    bool       paste_pending, paste_plain, osc52_available;
+    bool       paste_pending, paste_plain, osc52_blocked;
     uint64_t   paste_deadline_us;
     char       msg[160];              /* transient statusline message */
 } BrdTtyApp;
