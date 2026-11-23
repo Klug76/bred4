@@ -1,5 +1,6 @@
 #include "win_edit_internal.h"
 #include "core/diag/brd_diag.h"
+#include "core/lex/brd_lex.h"
 
 void win_edit_tip_hide(EditState *st)
 {

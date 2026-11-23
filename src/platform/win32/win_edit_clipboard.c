@@ -1,5 +1,8 @@
 #include "win_edit_internal.h"
+#include "win_toast.h"
 #include "core/diag/brd_json_dom.h"
+#include "core/brd_oom.h"
+#include "core/brd_sesc.h"
 
 /* Clipboard commands: copy/cut, paste source and blob assembly. */
 

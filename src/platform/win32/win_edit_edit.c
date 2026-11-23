@@ -1,6 +1,9 @@
 #include "win_edit_internal.h"
+#include "win_toast.h"
 #include "core/diag/brd_diag.h"
 #include "core/brd_search.h"
+#include "core/brd_sesc.h"
+#include "core/brd_word.h"
 #include <limits.h>
 
 static void notify_doc_note(EditState *st, const BrdEditInfo *steps,
