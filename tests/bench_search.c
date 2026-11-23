@@ -109,7 +109,7 @@ UBENCH_EX(Search, FindSearch10MB)
     FloPool *pool;
     BrdFile *file;
     BrdDoc *doc = make_doc(&pool, &file);
-    BrdFindQuery q = { 0, (const uint8_t *)"gamma", 5 };
+    BrdFindQuery q = { .flags = 0, .bytes = (const uint8_t *)"gamma", .len = 5 };
     BrdFindMatch hit;
     BrdFindStats stats = { 0, 0 };
 
@@ -128,7 +128,7 @@ UBENCH_EX(Replace, All10MB)
     FloPool *pool;
     BrdFile *file;
     BrdDoc *doc = make_doc(&pool, &file);
-    BrdFindQuery q = { 0, (const uint8_t *)"beta", 4 };
+    BrdFindQuery q = { .flags = 0, .bytes = (const uint8_t *)"beta", .len = 4 };
 
     UBENCH_DO_BENCHMARK() {
         BrdFindMatch *all = NULL;

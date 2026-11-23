@@ -41,7 +41,7 @@ typedef struct {
     uint32_t       flags;
     const uint8_t *bytes;   /* sanitized internal UTF-8, no escapes */
     uint32_t       len;
-    BrdFindRange   range;   /* keep last: `{ flags, bytes, len }` inits */
+    BrdFindRange   range;   /* keep last; `{ flags, bytes, len }` fails -Wextra */
 } BrdFindQuery;
 
 typedef struct {
