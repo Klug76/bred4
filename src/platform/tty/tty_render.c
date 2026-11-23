@@ -434,10 +434,13 @@ static const char *eol_summary(const BrdDoc *doc)
 static void status_details(BrdTtyApp *a, char *out, size_t cap)
 {
     if (a->mode == TTY_MODE_CONFIRM) {
-        if (a->msg[0])
-            snprintf(out, cap, "%s  Save changes? (y/n/Esc)", a->msg);
-        else
-            snprintf(out, cap, "[Modified] Save changes? (y/n/Esc)");
+        const char *q = "[Modified] Save changes? (y/n/Esc)";
+        if (a->confirm_goal == TTY_CONFIRM_OVERWRITE)
+            q = "File changed on disk: y=Save Over, n=Reload, Esc=Cancel";
+        else if (a->confirm_goal == TTY_CONFIRM_RELOAD)
+            q = "Discard changes and reload? (y/n/Esc)";
+        if (a->msg[0]) snprintf(out, cap, "%s  %s", a->msg, q);
+        else snprintf(out, cap, "%s", q);
         return;
     }
     if (a->msg[0]) {

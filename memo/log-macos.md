@@ -38,3 +38,10 @@
 **EL под REVERSE (A9).** В blank-to-EOL пути SGR сбрасывается и при `flags != 0`: EL красит эффективным фоном, а под SGR 7 это fg. Тест `EraseTailResetsReverse`.
 
 **Прогоны.** `test_tty_file_io` 13/13, `test_tty_paint` 15/15, `test_tty_app` 95/95, `ctest -LE perf` 55/55; ASan-сборка (tty_app + file_io) без ошибок и утечек.
+## 2026-11-23 — TTY: stale-guard и Reload (A13)
+
+**Сохранение.** `tty_session_disk_changed` сравнивает baseline `TtySession.disk` (снимок open/save) с текущим stat по size/mtime; `tty_session_save_flow` — новый путь Ctrl+S/меню Save: при расхождении открывается CONFIRM с целью `TTY_CONFIRM_OVERWRITE` («File changed on disk: y=Save Over, n=Reload, Esc=Cancel»). `y` пишет редакторскую копию и обновляет baseline, `n` перечитывает файл с диска, Esc отменяет. Quit-confirm `y` по-прежнему пишет без вопроса — это явное «сохранить и выйти».
+
+**Reload.** `tty_session_reload` запоминает `BrdViewPersist` и wrap обеих панелей, перечитывает путь через `tty_session_open_file` и восстанавливает вид (открытие само ставит MRU-вид активной панели, наш restore идёт после). Пункт File → «Reload As» (заглушка с `TTY_ACT_NONE`) заменён на «Reload»: включён при `has_path`, буква `r`; грязный документ спрашивает `TTY_CONFIRM_RELOAD` («Discard changes and reload?»), чистый перечитывается сразу. Строка confirm теперь выбирается по `confirm_goal`.
+
+**Тесты.** `SaveConflictOverwrite` (y → файл перезаписан, baseline обновлён, следующий Ctrl+S молчит), `SaveConflictReload` (n → содержимое с диска, dirty снят, caret сохранён), `ReloadMenuAndDirtyConfirm` (n сохраняет правки, y отбрасывает, чистый reload без вопроса). `test_tty_app` 98/98, `ctest -LE perf` 55/55. Доки: `docs/keys.md` (File → Reload, stale-подсказка Ctrl+S). После среза P1/P2 аудита закрыты полностью, остались P3.

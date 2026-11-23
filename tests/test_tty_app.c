@@ -2630,6 +2630,126 @@ UTEST(TtyApp, SettingsCommitKeepsUnreadableFile)
     else unsetenv("XDG_CONFIG_HOME");
 }
 
+UTEST(TtyApp, SaveConflictOverwrite)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    td_write(&td, "doc.txt", "abc\n");
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "doc.txt", (char[300]){0},
+                                         300)));
+    app_step(&a);
+    app_feed(&a, "X");
+    app_step(&a);
+
+    /* another writer replaced the file behind the editor */
+    ASSERT_TRUE(td_write(&td, "doc.txt", "external\n"));
+    app_feed(&a, "\x13");       /* Ctrl+S */
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_CONFIRM, a.mode);
+    ASSERT_EQ((int)TTY_CONFIRM_OVERWRITE, (int)a.confirm_goal);
+    ASSERT_TRUE(row_has(&a, a.cur.rows - 1, "File changed on disk"));
+
+    app_feed(&a, "y");          /* keep the editor copy */
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_NONE, a.mode);
+    char out[64];
+    ASSERT_TRUE(td_read(&td, "doc.txt", out, sizeof out));
+    ASSERT_TRUE(strcmp(out, "Xabc\n") == 0);
+
+    /* the save refreshed the baseline: the next Ctrl+S is silent */
+    app_feed(&a, "\x13");
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_NONE, a.mode);
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, SaveConflictReload)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    td_write(&td, "doc.txt", "abc\n");
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "doc.txt", (char[300]){0},
+                                         300)));
+    app_step(&a);
+    app_feed(&a, "X");
+    app_step(&a);
+    ASSERT_EQ(1, a.edit[0].view.caret_col);
+
+    ASSERT_TRUE(td_write(&td, "doc.txt", "external\n"));
+    app_feed(&a, "\x13");
+    app_step(&a);
+    ASSERT_EQ((int)TTY_CONFIRM_OVERWRITE, (int)a.confirm_goal);
+    app_feed(&a, "n");          /* keep the disk copy */
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_NONE, a.mode);
+    ASSERT_TRUE(strstr(a.msg, "reloaded") != NULL);
+    ASSERT_TRUE(cell_is(&a, 1, 0, 'e'));
+    ASSERT_FALSE(brd_edit_dirty(a.sess.doc, a.sess.saved_once));
+    ASSERT_EQ(1, a.edit[0].view.caret_col);   /* the view survived */
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, ReloadMenuAndDirtyConfirm)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    td_write(&td, "doc.txt", "abc\n");
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "doc.txt", (char[300]){0},
+                                         300)));
+    app_step(&a);
+    app_feed(&a, "X");
+    app_step(&a);
+
+    app_feed(&a, "\x1b[20~");   /* F9 → File */
+    app_feed(&a, "r");          /* Reload */
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_CONFIRM, a.mode);
+    ASSERT_EQ((int)TTY_CONFIRM_RELOAD, (int)a.confirm_goal);
+    ASSERT_TRUE(row_has(&a, a.cur.rows - 1, "Discard changes and reload?"));
+    app_feed(&a, "n");          /* keep the local edits */
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_NONE, a.mode);
+    ASSERT_TRUE(cell_is(&a, 1, 0, 'X'));
+
+    app_feed(&a, "\x1b[20~");
+    app_feed(&a, "r");
+    app_step(&a);
+    app_feed(&a, "y");          /* discard them */
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_NONE, a.mode);
+    ASSERT_TRUE(cell_is(&a, 1, 0, 'a'));
+    ASSERT_FALSE(brd_edit_dirty(a.sess.doc, a.sess.saved_once));
+
+    /* a clean document reloads without asking */
+    app_feed(&a, "\x1b[20~");
+    app_feed(&a, "r");
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_NONE, a.mode);
+    ASSERT_TRUE(strstr(a.msg, "reloaded") != NULL);
+
+    tty_app_close(&a);
+}
+
 UTEST(TtyApp, ReplaceOneByOne)
 {
     FakeOps f;

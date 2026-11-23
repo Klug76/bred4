@@ -41,6 +41,15 @@ bool tty_session_open_file(struct BrdTtyApp *a, const char *path);
 /* Serialize + atomic write + committed bookkeeping. false = a.msg. */
 bool tty_session_save(struct BrdTtyApp *a);
 
+/* true when the bytes on disk no longer match the open/save baseline. */
+bool tty_session_disk_changed(struct BrdTtyApp *a);
+
+/* Ctrl+S / menu Save: a changed disk asks first (the overwrite confirm). */
+void tty_session_save_flow(struct BrdTtyApp *a);
+
+/* Re-read the current path, keeping both panes' caret/scroll/wrap. */
+bool tty_session_reload(struct BrdTtyApp *a);
+
 /* ${config}/bred4/mru.ini → a->mru (a missing file leaves it empty). */
 void tty_session_load_mru(struct BrdTtyApp *a);
 

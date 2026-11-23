@@ -114,7 +114,7 @@
 
 ## Меню и контекстное меню
 
-Главное меню: File (New/Open/Open Recent, Reload As, Save/Save As, Exit), Edit
+Главное меню: File (New/Open/Open Recent, Reload, Save/Save As, Exit), Edit
 (Undo/Redo, Cut/Copy/Paste/Delete, Select All, Convert Indentation → To Spaces /
 To Tabs, Trim Trailing Whitespace), Search (Find/Replace, Find Next/Previous,
 Go to Line..., Next/Previous Undecodable Byte, Next/Previous Error), View
@@ -176,7 +176,9 @@ Application — режим при изменении файла на диске 
   выбора; клики мышью работают.
 - **Файлы**: Ctrl+O — Open через минибуфер (Tab — completion: LCP +
   цикл кандидатов + панель списка; `~` раскрывается); Save As —
-  меню File; Ctrl+G — Go to Line; Ctrl+S — Save. File → Open Recent —
+  меню File;
+  File → Reload — перечитать файл (грязный — подтверждение; Ctrl+S при
+  внешней правке предлагает Save Over/Reload); Ctrl+G — Go to Line; Ctrl+S — Save. File → Open Recent —
   динамическое подменю MRU (Enter/клик открывает файл с восстановлением
   вида; при dirty — save-подтверждение).
 - **Поиск**: Ctrl+F — find с префиллом (выделение/слово под кареткой/

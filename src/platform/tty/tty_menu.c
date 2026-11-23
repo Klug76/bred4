@@ -34,6 +34,7 @@ typedef struct {
 
 static bool en_always(struct BrdTtyApp *a) { (void)a; return true; }
 static bool en_never(struct BrdTtyApp *a)  { (void)a; return false; }
+static bool en_path(struct BrdTtyApp *a)   { return a->sess.has_path; }
 
 #define TTY_MENU_DYN_MAX    16
 #define TTY_MENU_PATH_CELLS 40
@@ -112,7 +113,7 @@ static const TtyMenuItem k_file[] = {
     { "New",         en_never,  NULL, false, NULL, 0, TTY_ACT_NONE, 0 },
     { "Open",        en_always, NULL, false, NULL, 0, TTY_ACT_OPEN, 0 },
     { "Open Recent", en_always, NULL, true, NULL, 0, TTY_ACT_OPEN_RECENT, 0 },
-    { "Reload As",   en_never,  NULL, false, NULL, 0, TTY_ACT_NONE, 0 },
+    { "Reload",      en_path,   NULL, false, NULL, 0, TTY_ACT_RELOAD, 0 },
     { "Save",        en_always, NULL, false, NULL, 0, TTY_ACT_SAVE, 0 },
     { "Save As",     en_always, NULL, false, NULL, 0, TTY_ACT_SAVE_AS, 0 },
     { "Exit",        en_always, NULL, false, NULL, 0, TTY_ACT_QUIT, 0 },

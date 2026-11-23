@@ -26,7 +26,9 @@ typedef enum {
 typedef enum {
     TTY_CONFIRM_QUIT = 0,
     TTY_CONFIRM_OPEN,
-    TTY_CONFIRM_OPEN_RECENT
+    TTY_CONFIRM_OPEN_RECENT,
+    TTY_CONFIRM_OVERWRITE,   /* disk changed: y=save over, n=reload */
+    TTY_CONFIRM_RELOAD       /* Reload with local edits: y=discard */
 } TtyConfirmGoal;
 
 typedef struct {

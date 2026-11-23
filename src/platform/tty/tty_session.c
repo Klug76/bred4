@@ -235,6 +235,52 @@ bool tty_session_save(BrdTtyApp *a)
     return true;
 }
 
+bool tty_session_disk_changed(BrdTtyApp *a)
+{
+    TtySession *s = &a->sess;
+    if (!s->has_path || !s->disk.exists) return false;
+    TtyFileStat cur;
+    if (!tty_file_stat_ex(s->path, &cur)) return true;
+    return !tty_file_stat_equal(&s->disk, &cur);
+}
+
+void tty_session_save_flow(BrdTtyApp *a)
+{
+    if (tty_session_disk_changed(a)) {
+        a->confirm_goal = TTY_CONFIRM_OVERWRITE;
+        a->mode = TTY_MODE_CONFIRM;
+        a->needs_paint = true;
+        return;
+    }
+    (void)tty_session_save(a);
+}
+
+bool tty_session_reload(BrdTtyApp *a)
+{
+    if (!a->sess.has_path) {
+        snprintf(a->msg, sizeof a->msg, "reload: no file name");
+        return false;
+    }
+    BrdViewPersist snap[2];
+    bool have[2], wrap[2];
+    for (int i = 0; i < 2; i++) {
+        have[i] = a->edit[i].view.doc != NULL;
+        wrap[i] = a->edit[i].view.wrap;
+        if (have[i]) brd_edit_capture_persist(&a->edit[i], NULL, &snap[i]);
+    }
+    char path[sizeof a->sess.path];
+    snprintf(path, sizeof path, "%s", a->sess.path);
+    if (!tty_session_open_file(a, path)) return false;
+    for (int i = 0; i < 2; i++) {
+        if (!have[i] || (i == 1 && !a->split)) continue;
+        brd_edit_set_wrap(&a->edit[i], wrap[i], &a->vp[i]);
+        brd_edit_restore_persist(&a->edit[i], &snap[i], &a->vp[i]);
+    }
+    snprintf(a->msg, sizeof a->msg, "reloaded");
+    a->needs_paint = true;
+    return true;
+}
+
 void tty_session_load_mru(BrdTtyApp *a)
 {
     char dir[1024], path[1200];
