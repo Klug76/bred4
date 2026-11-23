@@ -164,3 +164,6 @@
 - **Уточнение.** На машине автора **gcc 8** (devtoolset-8), не 11 — на диагноз это не влияет: слабый range-анализ `-Wformat-truncation` у обоих, фикс гуттера (кламп ширины) остаётся верным.
 - **Bundle отпал.** `git bundle create --version=1` на git 2.47 отвечает `fatal: unsupported bundle version 1`, а v2/v3 git 1.8.3.1 (машина автора) не читает. Значит, git-канал — патчи.
 - **Сделано.** `git format-patch -1 98391e0` → `/Volumes/netdir/bred4/patches/0001-gutter-format-fix.patch` (1.2 КБ); `BUILD_CENTOS7.md` §9: clone по HTTPS с PAT при наличии сети, иначе `git am`/`patch -p1` из `patches/`, обратный канал — `git format-patch` с их стороны. Факты поправлены (devtoolset-8, канал обмена).
+## 2026-11-24 — путь шары на CentOS: /netdir/files/bred4
+
+- Автор сообщил точку монтирования на CentOS: `/netdir/files/bred4` (с mac — `/Volumes/netdir/bred4`). В `BUILD_CENTOS7.md` подставлены конкретные пути (распаковка архива, `patches/`), добавлена строка про соответствие точек монтирования; формулировка про GCC поправлена на «старые GCC (devtoolset-8)». Факты обновлены.
