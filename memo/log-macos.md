@@ -167,3 +167,9 @@
 ## 2026-11-24 — путь шары на CentOS: /netdir/files/bred4
 
 - Автор сообщил точку монтирования на CentOS: `/netdir/files/bred4` (с mac — `/Volumes/netdir/bred4`). В `BUILD_CENTOS7.md` подставлены конкретные пути (распаковка архива, `patches/`), добавлена строка про соответствие точек монтирования; формулировка про GCC поправлена на «старые GCC (devtoolset-8)». Факты обновлены.
+## 2026-11-24 — fs_policy на CMake 3.28: IN_LIST без версии политик
+
+- **Симптом.** Сборка автора (CMake 3.28, gcc 8) прошла полностью, `ctest` — 45/46: `fs_policy` упал на `if(NOT name IN_LIST fs_owner_files)` — сначала warning CMP0057, затем `Unknown arguments specified`. В script-режиме (`cmake -P`) у процесса нет версии политик, `IN_LIST` — оператор только при CMP0057 NEW, а OLD-поведение доступно до CMake 3.31. CI (`ubuntu-latest`, CMake 3.31) и mac (CMake 4.5, где OLD уже удалён) этого не видят — дыра в покрытии.
+- **Фикс.** `cmake_minimum_required(VERSION 3.28)` в `tests/check_fs_policy.cmake` и `tests/check_fs_policy_mac.cmake` (с комментарием о причине). mac: policy 5/5, полный набор 55/55; Linux CI после правки — зелёный.
+- **Доставка.** `git format-patch -1 --start-number 2` → `/Volumes/netdir/bred4/patches/0002-Pin-a-policy-version-in-the-FS-policy-scripts.patch`; на машине автора — `git am` поверх 0001.
+- **Урок.** Policy-скрипты (и вообще CMake-код) проверять на минимально заявленной версии 3.28, а не только на версиях CI/мака.
