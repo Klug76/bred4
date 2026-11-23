@@ -25,10 +25,11 @@ void tty_clip_store_init(BrdTtyClipStore *c);
 void tty_clip_store_close(BrdTtyClipStore *c);
 
 /* BrdEditEnv seams (ud = BrdTtyClipStore*). Contract: get false =
- * nothing to paste (never stored); true with len 0 = an empty clip. */
+ * nothing to paste (never stored); true with len 0 = an empty clip.
+ * set false = the store could not take the bytes (OOM). */
 bool tty_clip_get(void *ud, uint8_t **out_bytes, uint32_t *out_len,
                   bool *out_column);
-void tty_clip_set(void *ud, const uint8_t *bytes, uint32_t len,
+bool tty_clip_set(void *ud, const uint8_t *bytes, uint32_t len,
                   bool column);
 
 /* Build ESC]52;<sel>;<base64>ST (or ESC]52;<sel>;?ST when query):

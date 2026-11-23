@@ -32,10 +32,11 @@ typedef struct {
     /* Clipboard backend (win: CF_UNICODETEXT + markers; TTY: OSC 52 /
      * pbcopy). NULL = no clipboard. get returns malloc'd internal bytes
      * the caller frees (false = nothing to paste; true with len 0 =
-     * an empty clip) and the column marker flag. */
+     * an empty clip) and the column marker flag. set returns false when
+     * packing failed (cut must then keep its selection). */
     bool (*clip_get)(void *ud, uint8_t **out_bytes, uint32_t *out_len,
                      bool *out_column);
-    void (*clip_set)(void *ud, const uint8_t *bytes, uint32_t len,
+    bool (*clip_set)(void *ud, const uint8_t *bytes, uint32_t len,
                      bool column);
 } BrdEditEnv;
 
@@ -65,6 +66,11 @@ typedef struct {
     /* EOL written between block-copy rows (win joins with CRLF; mac with
      * LF — the T5 divergence). Stream copies keep each line's own EOL. */
     BrdEol   clip_eol;
+    /* Pane gates: brackets are rebuilt only while enabled and focused
+     * (win has_focus/highlight_brackets); wrap_sync reports
+     * CARET_VISIBLE only for a focused pane. */
+    bool     focused;
+    bool     brackets_enabled;
     BrdEditEnv env;
 } BrdEditState;
 
@@ -235,7 +241,7 @@ typedef enum {
     BRD_EDIT_CMD_DELETE_WORD_BACK, BRD_EDIT_CMD_DELETE_WORD_FWD,
     BRD_EDIT_CMD_DELETE_LINE,
     BRD_EDIT_CMD_UNDO, BRD_EDIT_CMD_REDO,
-    BRD_EDIT_CMD_OUTDENT,
+    BRD_EDIT_CMD_INDENT, BRD_EDIT_CMD_OUTDENT,
     BRD_EDIT_CMD_CONVERT_SPACES, BRD_EDIT_CMD_CONVERT_TABS,
     BRD_EDIT_CMD_TRIM_TRAILING,
     BRD_EDIT_CMD_TOGGLE_OVERWRITE,
@@ -259,6 +265,15 @@ bool brd_edit_cmd(BrdEditState *st, BrdEditCmd cmd, uint64_t now_us,
  * WM_CHAR). */
 bool brd_edit_text(BrdEditState *st, const uint8_t *utf8, uint32_t len,
                    uint64_t now_us, const BrdEditViewport *vp);
+
+/* Type one codepoint (win WM_CHAR; UTF-16 surrogates are assembled by
+ * the platform) — the same command stream as brd_edit_text. */
+bool brd_edit_codepoint(BrdEditState *st, uint32_t cp, uint64_t now_us,
+                        const BrdEditViewport *vp);
+
+/* Enter/Return (win type_enter / mac insertNewline). */
+bool brd_edit_enter(BrdEditState *st, uint64_t now_us,
+                    const BrdEditViewport *vp);
 
 /* The Tab key: plain insert (or the block/axis/indent-zone paths), with
  * shift → outdent (indent zone / block outdent / plain outdent). */
@@ -299,8 +314,8 @@ bool brd_edit_set_wrap(BrdEditState *st, bool on, const BrdEditViewport *vp);
 /* Reconcile the owned layout with the viewport/doc after a resize, a
  * doc switch or an edit (win wrap_sync_layout): re-measures at the new
  * width and keeps the viewport content pinned by the anchor. Returns
- * BRD_EDIT_WRAP_SYNC_* flags (no focus concept in core: CARET_VISIBLE
- * is evaluated whenever the caret sits in the viewport). */
+ * BRD_EDIT_WRAP_SYNC_* flags; CARET_VISIBLE is reported only for a
+ * focused pane (win has_focus). */
 uint32_t brd_edit_wrap_sync(BrdEditState *st, const BrdEditViewport *vp);
 
 /* Move the scroll so the caret is inside the viewport. For platform
@@ -313,6 +328,24 @@ void brd_edit_reveal_caret(BrdEditState *st, const BrdEditViewport *vp);
  * brd_doc_max_cells_scan_step. true when a step ran; the platform
  * loops the call inside its own time budget. */
 bool brd_edit_scan_step(BrdEditState *st, const BrdEditViewport *vp);
+
+/* ── env setters (T5.2a) ────────────────────────────────────────────── */
+
+/* EOL written between block-copy rows (win CRLF, mac LF). */
+void brd_edit_set_clip_eol(BrdEditState *st, BrdEol eol);
+
+/* Virtual space toggle: turning it off drops the past-EOL cell back to
+ * the byte caret, then the scroll clamps (reveal only when focused). */
+void brd_edit_set_vspace(BrdEditState *st, bool on,
+                         const BrdEditViewport *vp);
+
+/* Pane focus: brackets are cleared while unfocused and rebuilt on
+ * return (a search may have moved the caret); wrap_sync reports
+ * CARET_VISIBLE only for a focused pane. */
+void brd_edit_set_focus(BrdEditState *st, bool focused);
+
+/* Bracket-pair highlighting setting (win highlight_brackets). */
+void brd_edit_set_highlight_brackets(BrdEditState *st, bool on);
 
 /* ── view persist (T1.4) ────────────────────────────────────────────── */
 

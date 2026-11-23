@@ -12,6 +12,7 @@
 #include "core/diag/brd_diag.h"
 #include "core/diag/brd_schema.h"
 #include "core/flo_pool.h"
+#include "core/lex/brd_lex.h"
 #include "test_vmem.h"
 
 /* Headless driving of the portable editing state machine: the same
@@ -37,6 +38,7 @@ typedef struct {
     /* fake clipboard */
     bool clip_on;
     bool clip_column;
+    bool clip_fail;        /* the backend refuses to pack */
     uint32_t clip_len;
     uint8_t *clip;
 } EsEnv;
@@ -79,10 +81,11 @@ static bool es_clip_get(void *ud, uint8_t **out_bytes, uint32_t *out_len,
     return true;
 }
 
-static void es_clip_set(void *ud, const uint8_t *bytes, uint32_t len,
+static bool es_clip_set(void *ud, const uint8_t *bytes, uint32_t len,
                         bool column)
 {
     EsEnv *e = (EsEnv *)ud;
+    if (e->clip_fail) return false;
     free(e->clip);
     e->clip = NULL;
     e->clip_len = 0;
@@ -95,6 +98,7 @@ static void es_clip_set(void *ud, const uint8_t *bytes, uint32_t len,
             e->clip_len = len;
         }
     }
+    return true;
 }
 
 static bool es_open(EsEnv *e, const char *text)
@@ -2801,6 +2805,148 @@ UTEST(EditState, BlockEntryExtendDrop)
     brd_edit_drop_block(&e.st);
     ES_EXPECT(!e.st.view.has_selection);
     ES_EXPECT(e.st.view.caret_cell == -1);
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
+/* ── T5.2a: env setters and text entry ──────────────────────────────── */
+
+UTEST(EditState, CutKeepsSelectionWhenClipFails)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, D3));
+    es_install_sel(&e, 0, 0, 0, 2);
+    e.clip_fail = true;
+    ES_EXPECT(!brd_edit_cut(&e.st, 0, vp_std()));
+    es_expect_doc(&e, D3);
+    ES_EXPECT(e.st.view.has_selection);
+    e.clip_fail = false;
+    ES_EXPECT(brd_edit_cut(&e.st, 0, vp_std()));
+    es_expect_doc(&e, "c\r\ndef\r\nghi");
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
+UTEST(EditState, CopyWithoutBytesReportsPackFailure)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, D3));
+    es_install_sel(&e, 0, 0, 0, 2);
+    e.clip_fail = true;
+    ES_EXPECT(!brd_edit_copy(&e.st, NULL, NULL, NULL));
+    uint8_t *bytes = NULL;
+    uint32_t len = 0;
+    ES_EXPECT(brd_edit_copy(&e.st, &bytes, &len, NULL));
+    ES_EXPECT(bytes && len == 2 && memcmp(bytes, "ab", 2) == 0);
+    free(bytes);
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
+UTEST(EditState, VspaceOffResetsVirtualCaret)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, D3));
+    brd_edit_set_vspace(&e.st, true, vp_std());
+    brd_edit_set_caret_cell(&e.st, 0, 5, -1, true);
+    ES_EXPECT(e.st.view.caret_cell == 5);
+    ES_EXPECT(e.st.view.caret_voff == 2);
+    brd_edit_set_vspace(&e.st, false, vp_std());
+    ES_EXPECT(!e.st.view.vspace);
+    ES_EXPECT(e.st.view.caret_cell == -1);
+    ES_EXPECT(e.st.view.caret_col == 3);
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
+UTEST(EditState, FocusGatesBracketCache)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, "()"));
+    ASSERT_TRUE(brd_lex_attach(e.doc, BRD_LANG_CPP));
+    brd_edit_set_caret(&e.st, 0, 0, true);
+    ES_EXPECT(e.st.view.brk_kind != 0);
+    brd_edit_set_focus(&e.st, false);
+    ES_EXPECT(e.st.view.brk_kind == 0);
+    brd_edit_set_caret(&e.st, 0, 1, true);
+    ES_EXPECT(e.st.view.brk_kind == 0);
+    brd_edit_set_focus(&e.st, true);
+    ES_EXPECT(e.st.view.brk_kind != 0);
+    brd_edit_set_highlight_brackets(&e.st, false);
+    ES_EXPECT(e.st.view.brk_kind == 0);
+    brd_edit_set_highlight_brackets(&e.st, true);
+    ES_EXPECT(e.st.view.brk_kind != 0);
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
+UTEST(EditState, WrapSyncHidesCaretFlagWhenUnfocused)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, "abc"));
+    BrdEditViewport vp = { 3, 16 };
+    ASSERT_TRUE(brd_edit_set_wrap(&e.st, true, &vp));
+    BrdEditViewport wide = { 3, 20 };
+    BrdEditViewport wider = { 3, 24 };
+    brd_edit_set_focus(&e.st, false);
+    uint32_t flags = brd_edit_wrap_sync(&e.st, &wide);
+    ES_EXPECT((flags & BRD_EDIT_WRAP_SYNC_WIDTH_CHANGED) != 0);
+    ES_EXPECT((flags & BRD_EDIT_WRAP_SYNC_CARET_VISIBLE) == 0);
+    brd_edit_set_focus(&e.st, true);
+    flags = brd_edit_wrap_sync(&e.st, &wider);
+    ES_EXPECT((flags & BRD_EDIT_WRAP_SYNC_WIDTH_CHANGED) != 0);
+    ES_EXPECT((flags & BRD_EDIT_WRAP_SYNC_CARET_VISIBLE) != 0);
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
+UTEST(EditState, CodepointEntryMatchesText)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, D3));
+    brd_edit_set_caret(&e.st, 0, 0, true);
+    ASSERT_TRUE(brd_edit_codepoint(&e.st, 0x03B1u, 0, vp_std()));
+    es_expect_doc(&e, "\xCE\xB1" "abc\r\ndef\r\nghi");
+    ASSERT_EQ(0, es_fail);
+    es_expect_caret(&e, 0, 2);
+    ASSERT_EQ(0, es_fail);
+    ASSERT_TRUE(brd_edit_codepoint(&e.st, 0x1F600u, 0, vp_std()));
+    es_expect_doc(&e, "\xCE\xB1" "\xF0\x9F\x98\x80" "abc\r\ndef\r\nghi");
+    ASSERT_EQ(0, es_fail);
+    es_expect_caret(&e, 0, 6);
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
+UTEST(EditState, EnterEntrySplitsLine)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, D3));
+    brd_edit_set_caret(&e.st, 0, 3, true);
+    ES_EXPECT(brd_edit_enter(&e.st, 0, vp_std()));
+    es_expect_doc(&e, "abc\r\n\r\ndef\r\nghi");
+    es_expect_caret(&e, 1, 0);
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
+UTEST(EditState, IndentCommandIndentsSelection)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, "p\r\nq"));
+    es_install_sel(&e, 0, 0, 1, 1);
+    es_cmd(&e, BRD_EDIT_CMD_INDENT);
+    es_expect_doc(&e, "\tp\r\n\tq");
+    es_cmd(&e, BRD_EDIT_CMD_OUTDENT);
+    es_expect_doc(&e, "p\r\nq");
     ASSERT_EQ(0, es_fail);
     es_close(&e);
 }
