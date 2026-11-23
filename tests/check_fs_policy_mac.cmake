@@ -8,6 +8,10 @@
 #
 # Usage: cmake -DBRED4_SOURCE_DIR=<repo root> -P check_fs_policy_mac.cmake
 
+# Script mode has no policy version of its own; without this IN_LIST
+# (CMP0057) is not an operator on CMake < 3.31.
+cmake_minimum_required(VERSION 3.28)
+
 if(NOT BRED4_SOURCE_DIR)
   message(FATAL_ERROR "BRED4_SOURCE_DIR is not set")
 endif()
