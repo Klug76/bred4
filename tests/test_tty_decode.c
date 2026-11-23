@@ -398,6 +398,33 @@ UTEST(TtyDecode, EscEscInOneFeed)
     rec_expect_key(&s, 1, BRD_TTY_KEY_UP, 0);
 }
 
+UTEST(TtyDecode, MouseBurstKeepsRelease)
+{
+    /* a 4 KiB read of dense SGR reports carries more events than the old
+     * 32-slot queue held; the RELEASE at the end must survive */
+    char buf[1024];
+    size_t n = 0;
+    for (int i = 0; i < 40; i++)
+        n += (size_t)snprintf(buf + n, sizeof buf - n, ESC "[<32;%d;2M",
+                              i + 1);
+    n += (size_t)snprintf(buf + n, sizeof buf - n, ESC "[<0;5;2m");
+
+    BrdTtyDecode d;
+    tty_decode_init(&d);
+    tty_decode_feed(&d, (const uint8_t *)buf, (uint32_t)n);
+    BrdTtyEvent ev;
+    int count = 0;
+    int last = BRD_TTY_MOUSE_NONE;
+    while (tty_decode_pop(&d, &ev)) {
+        if (ev.kind != BRD_TTY_EV_MOUSE) continue;
+        count++;
+        last = ev.mouse_act;
+    }
+    ASSERT_EQ(41, count);
+    ASSERT_EQ((int)BRD_TTY_MOUSE_RELEASE, last);
+    tty_decode_close(&d);
+}
+
 UTEST(TtyDecode, JunkDoesNotSwallowText)
 {
     RecStream s;

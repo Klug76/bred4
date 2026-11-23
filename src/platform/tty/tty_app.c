@@ -56,7 +56,7 @@ static bool app_signal_quit(void)
 
 static void env_on_caret(void *ud)
 {
-    ((struct BrdTtyApp *)ud)->needs_paint = true;
+    ((TtyPaneTag *)ud)->app->needs_paint = true;
 }
 
 /* The owner pane's edit fans out to the sibling through apply_foreign. */

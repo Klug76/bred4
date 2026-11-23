@@ -70,7 +70,9 @@ typedef struct {
     uint8_t        mouse_btn, mouse_act;        /* buttons 0-2; BrdTtyMouse */
 } BrdTtyEvent;
 
-#define BRD_TTY_DEC_EVENT_CAP 32
+/* Covers the densest input: a full 4 KiB read is at most ~372 SGR mouse
+ * reports, and a dropped RELEASE would leave a drag stuck. */
+#define BRD_TTY_DEC_EVENT_CAP 512
 
 typedef struct {
     bool         paste_bracketed;   /* the app wrote CSI ?2004h */

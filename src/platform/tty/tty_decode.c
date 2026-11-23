@@ -40,7 +40,10 @@ void tty_decode_close(BrdTtyDecode *d)
 
 static void ev_push(BrdTtyDecode *d, const BrdTtyEvent *ev)
 {
-    if (d->ev_count >= BRD_TTY_DEC_EVENT_CAP) return;   /* caller drains */
+    if (d->ev_count >= BRD_TTY_DEC_EVENT_CAP) {
+        if (ev->owned) free((void *)ev->bytes);   /* nobody would free it */
+        return;   /* caller drains */
+    }
     d->ev[(d->ev_head + d->ev_count) % BRD_TTY_DEC_EVENT_CAP] = *ev;
     d->ev_count++;
 }

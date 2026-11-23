@@ -1445,6 +1445,173 @@ UTEST(TtyApp, WideStatuslineStaysInBounds)
     tty_app_close(&a);
 }
 
+UTEST(TtyApp, PasteIgnoredInOverlays)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir cfg;
+    ASSERT_TRUE(td_make(&cfg));
+    const char *ox = getenv("XDG_CONFIG_HOME");
+    char keep[512] = { 0 };
+    if (ox) snprintf(keep, sizeof keep, "%s", ox);
+    setenv("XDG_CONFIG_HOME", cfg.dir, 1);   /* the settings commit stays local */
+
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    ASSERT_TRUE(tty_app_enter_screen(&a));   /* arms paste_bracketed */
+
+    app_feed(&a, "A");
+    app_step(&a);
+    ASSERT_EQ(1u, (size_t)brd_doc_line_len(a.sess.doc, 0));
+
+    /* menu: bracketed paste and Ctrl+V are swallowed, no OSC 52 query */
+    app_feed(&a, "\x1b[20~");    /* F9 */
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_MENU, a.mode);
+    out_reset(&a);
+    app_feed(&a, "\x1b[200~X\x1b[201~");
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_MENU, a.mode);
+    ASSERT_EQ(1u, (size_t)brd_doc_line_len(a.sess.doc, 0));
+    app_feed(&a, "\x16");       /* Ctrl+V */
+    app_step(&a);
+    ASSERT_FALSE(a.paste_pending);
+    ASSERT_FALSE(out_has(&a, "\x1b]52;c;?"));
+    app_feed(&a, "\x1b");
+    app_step(&a);
+
+    /* settings */
+    app_feed(&a, "\x1b\r");     /* Alt+Enter */
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_SETTINGS, a.mode);
+    app_feed(&a, "\x1b[200~X\x1b[201~");
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_SETTINGS, a.mode);
+    ASSERT_EQ(1u, (size_t)brd_doc_line_len(a.sess.doc, 0));
+    app_feed(&a, "\x1b");
+    app_step(&a);
+
+    /* dirty-confirm */
+    app_feed(&a, "\x1b");       /* no selection, dirty → confirm */
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_CONFIRM, a.mode);
+    app_feed(&a, "\x1b[200~X\x1b[201~");
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_CONFIRM, a.mode);
+    ASSERT_EQ(1u, (size_t)brd_doc_line_len(a.sess.doc, 0));
+    app_feed(&a, "\x1b");       /* cancel the confirm */
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_NONE, a.mode);
+
+    tty_app_close(&a);
+    if (keep[0]) setenv("XDG_CONFIG_HOME", keep, 1);
+    else unsetenv("XDG_CONFIG_HOME");
+}
+
+UTEST(TtyApp, StatusAndSeparatorClicksAreInert)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    td_write(&td, "doc.txt",
+             "0\n1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n15\n16\n17\n"
+             "18\n19\n");
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "doc.txt", (char[300]){0},
+                                         300)));
+    app_feed(&a, "\x1b[17~");    /* F6: split, pane 1 focused */
+    app_step(&a);
+    ASSERT_TRUE(a.split);
+
+    /* focus pane 0 by a press inside its text area */
+    app_feed(&a, "\x1b[<0;4;3M");
+    app_step(&a);
+    ASSERT_EQ(0, a.pane);
+    int32_t caret_row = a.edit[0].view.caret_row;
+    int32_t v_scroll = a.edit[0].view.v_scroll;
+
+    int32_t sep = TTY_MENU_BAR_ROWS + a.vp[0].rows;
+    char seq[32];
+    snprintf(seq, sizeof seq, "\x1b[<0;6;%dM", sep + 1);
+    app_feed(&a, seq);          /* the split separator */
+    app_step(&a);
+    ASSERT_EQ(caret_row, a.edit[0].view.caret_row);
+    ASSERT_EQ(v_scroll, a.edit[0].view.v_scroll);
+    ASSERT_EQ(0, a.pane);
+
+    snprintf(seq, sizeof seq, "\x1b[<0;6;%dM", a.cur.rows);
+    app_feed(&a, seq);          /* the statusline */
+    app_step(&a);
+    ASSERT_EQ(caret_row, a.edit[0].view.caret_row);
+    ASSERT_EQ(v_scroll, a.edit[0].view.v_scroll);
+    ASSERT_EQ(0, a.pane);
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, MenubarClickKeepsModalMode)
+{
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+
+    app_feed(&a, "\x0f");       /* Ctrl+O → clean doc: the prompt opens */
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_PROMPT, a.mode);
+    ASSERT_EQ((int)TTY_MB_OPEN, (int)a.mb.kind);
+    app_feed(&a, "\x1b[<0;5;1M");   /* menubar click */
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_PROMPT, a.mode);
+    ASSERT_EQ((int)TTY_MB_OPEN, (int)a.mb.kind);
+    app_feed(&a, "\x1b");       /* close the prompt */
+    app_step(&a);
+
+    app_feed(&a, "A");
+    app_step(&a);
+    app_feed(&a, "\x1b");       /* dirty → confirm */
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_CONFIRM, a.mode);
+    app_feed(&a, "\x1b[<0;5;1M");
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_CONFIRM, a.mode);
+    app_feed(&a, "n");
+    app_step(&a);
+    ASSERT_TRUE(a.quit);
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, MenuToggleKeysClose)
+{
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+
+    static const char *keys[] = { "\x1b[20~", "\x1b[21~", ("\x1b" "f") };
+    for (size_t i = 0; i < sizeof keys / sizeof keys[0]; i++) {
+        app_feed(&a, "\x1b[20~");   /* F9 opens */
+        app_step(&a);
+        ASSERT_EQ(TTY_MODE_MENU, a.mode);
+        app_feed(&a, keys[i]);
+        app_step(&a);
+        ASSERT_EQ(TTY_MODE_NONE, a.mode);
+    }
+
+    tty_app_close(&a);
+}
+
 UTEST(TtyApp, BracketPairGetsBracketColor)
 {
     FakeOps f;

@@ -34,6 +34,14 @@ typedef enum {
 /* Rows reserved above the text area: the menu bar. */
 #define TTY_MENU_BAR_ROWS 1
 
+typedef struct BrdTtyApp BrdTtyApp;
+
+/* The edit-state seam's ud: the pane that owns the callback. */
+typedef struct TtyPaneTag {
+    BrdTtyApp *app;
+    int        idx;
+} TtyPaneTag;
+
 typedef struct BrdTtyApp {
     FloPool         *pool;
     BrdTtyOps        ops;           /* copied in; ud stays the seam's own */
@@ -47,10 +55,7 @@ typedef struct BrdTtyApp {
     BrdEditViewport  vp[2];         /* text area per pane (chrome out) */
     int        pane;                /* the active pane */
     bool       split;
-    struct {
-        struct BrdTtyApp *app;
-        int        idx;
-    } pane_tag[2];
+    TtyPaneTag pane_tag[2];
     bool       gutter;              /* line numbers (View menu) */
     int32_t    layout_gutter;       /* the width the panes were laid out for */
     bool       color256;            /* the settings/env color mode */
@@ -94,11 +99,6 @@ typedef struct BrdTtyApp {
     uint64_t   paste_deadline_us;
     char       msg[160];              /* transient statusline message */
 } BrdTtyApp;
-
-typedef struct {
-    struct BrdTtyApp *app;
-    int        idx;
-} TtyPaneTag;
 
 /* A fresh empty document; the ops seam is copied. false = pool failed. */
 bool tty_app_init(BrdTtyApp *a, const BrdTtyOps *ops);
