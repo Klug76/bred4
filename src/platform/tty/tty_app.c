@@ -77,10 +77,10 @@ static bool env_clip_get(void *ud, uint8_t **out_bytes, uint32_t *out_len,
                         out_column);
 }
 
-static void env_clip_set(void *ud, const uint8_t *bytes, uint32_t len,
+static bool env_clip_set(void *ud, const uint8_t *bytes, uint32_t len,
                          bool column)
 {
-    tty_clip_set(&((TtyPaneTag *)ud)->app->clip, bytes, len, column);
+    return tty_clip_set(&((TtyPaneTag *)ud)->app->clip, bytes, len, column);
 }
 
 /* ── lifecycle ──────────────────────────────────────────────────────── */

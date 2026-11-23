@@ -314,6 +314,17 @@ static bool es_bracket_lex_kind(void *ctx, int32_t row, uint32_t col,
 static void bracket_refresh(BrdEditState *st)
 {
     BrdView *v = &st->view;
+    if (!st->brackets_enabled) {
+        v->brk_kind = 0;
+        return;
+    }
+    if (!st->focused) {
+        /* a pair belongs to the focused pane; the cache is rebuilt when
+         * focus returns so a search that moved the caret still counts */
+        v->brk_kind = 0;
+        st->brk_row = -1;
+        return;
+    }
     if (!v->doc) {
         v->brk_kind = 0;
         return;
@@ -822,9 +833,7 @@ uint32_t brd_edit_wrap_sync(BrdEditState *st, const BrdEditViewport *vp)
     if (brd_wrap_width(w) == width && !tab_changed) return 0;
 
     uint32_t flags = 0;
-    {
-        /* no focus concept in core: the caret gate win ties to has_focus
-         * is evaluated whenever the caret sits in the viewport */
+    if (st->focused) {
         int64_t vr = (int64_t)wrap_caret_visual(st);
         if (vr >= v->v_scroll
             && vr < (int64_t)v->v_scroll + vp->rows)
@@ -890,6 +899,41 @@ bool brd_edit_scan_step(BrdEditState *st, const BrdEditViewport *vp)
     clamp_scroll(st, vp);
     if (st->wrap_scan_idle) es_wrap_anchor_clear(st);
     return any;
+}
+
+/* ── env setters (T5.2a) ────────────────────────────────────────────── */
+
+void brd_edit_set_clip_eol(BrdEditState *st, BrdEol eol)
+{
+    if (st) st->clip_eol = eol;
+}
+
+void brd_edit_set_vspace(BrdEditState *st, bool on,
+                         const BrdEditViewport *vp)
+{
+    if (!st || !st->view.doc) return;
+    BrdView *v = &st->view;
+    if (v->vspace == on) return;
+    v->vspace = on;
+    if (!on && v->caret_cell >= 0 && v->sel_mode != BRD_SEL_BLOCK)
+        brd_edit_set_caret(st, v->caret_row, v->caret_col, true);
+    if (vp) clamp_scroll(st, vp);
+    if (st->focused && vp) ensure_caret_visible(st, vp);
+}
+
+void brd_edit_set_focus(BrdEditState *st, bool focused)
+{
+    if (!st || st->focused == focused) return;
+    st->focused = focused;
+    bracket_refresh(st);
+}
+
+void brd_edit_set_highlight_brackets(BrdEditState *st, bool on)
+{
+    if (!st || st->brackets_enabled == on) return;
+    st->brackets_enabled = on;
+    if (on) st->brk_row = -1;
+    bracket_refresh(st);
 }
 
 /* ── movement ───────────────────────────────────────────────────────── */
@@ -3150,6 +3194,8 @@ bool brd_edit_cmd(BrdEditState *st, BrdEditCmd cmd, uint64_t now_us,
         return es_undo_redo(st, false, now_us, vp);
     case BRD_EDIT_CMD_REDO:
         return es_undo_redo(st, true, now_us, vp);
+    case BRD_EDIT_CMD_INDENT:
+        return es_indent_lines(st, false, now_us, vp);
     case BRD_EDIT_CMD_OUTDENT:
         return es_indent_lines(st, true, now_us, vp);
     case BRD_EDIT_CMD_CONVERT_SPACES:
@@ -3226,6 +3272,20 @@ bool brd_edit_text(BrdEditState *st, const uint8_t *utf8, uint32_t len,
         i++;
     }
     return true;
+}
+
+bool brd_edit_codepoint(BrdEditState *st, uint32_t cp, uint64_t now_us,
+                        const BrdEditViewport *vp)
+{
+    if (!st || !vp || !st->view.doc) return false;
+    return es_type_cp(st, cp, now_us, vp);
+}
+
+bool brd_edit_enter(BrdEditState *st, uint64_t now_us,
+                    const BrdEditViewport *vp)
+{
+    if (!st || !vp || !st->view.doc) return false;
+    return es_type_enter(st, now_us, vp);
 }
 
 /* ── seal timer / dirty / sibling apply ─────────────────────────────── */
@@ -4775,12 +4835,19 @@ bool brd_edit_copy(BrdEditState *st, uint8_t **out_bytes, uint32_t *out_len,
     uint32_t len = 0;
     bool column = false;
     if (!es_copy_selection(st, &bytes, &len, &column)) return false;
+    bool packed = true;
     if (st->env.clip_set)
-        st->env.clip_set(st->env.ud, bytes, len, column);
-    if (out_bytes) *out_bytes = bytes;
+        packed = st->env.clip_set(st->env.ud, bytes, len, column);
+    if (out_bytes) {
+        *out_bytes = bytes;
+    } else {
+        free(bytes);
+    }
     if (out_len) *out_len = len;
     if (out_column) *out_column = column;
-    return true;
+    /* a caller that asked for the bytes still gets them; a clipboard-only
+     * call reports the pack failure so the platform can surface it */
+    return packed || out_bytes != NULL;
 }
 
 bool brd_edit_cut(BrdEditState *st, uint64_t now_us,
@@ -4794,9 +4861,12 @@ bool brd_edit_cut(BrdEditState *st, uint64_t now_us,
     uint32_t len = 0;
     bool column = false;
     if (!es_copy_selection(st, &bytes, &len, &column)) return false;
+    bool packed = true;
     if (st->env.clip_set)
-        st->env.clip_set(st->env.ud, bytes, len, column);
+        packed = st->env.clip_set(st->env.ud, bytes, len, column);
     free(bytes);
+    /* never delete text that did not reach the clipboard */
+    if (!packed) return false;
     if (!has_sel) return true;
     if (block_sel) return es_block_delete(st, now_us, vp);
     if (!stream_sel) return true;
@@ -5372,6 +5442,8 @@ void brd_edit_state_init(BrdEditState *st, BrdDoc *doc,
                                               * requires view.wrap */
     st->view.caret_cell = -1;
     st->clip_eol = BRD_EOL_CRLF;
+    st->focused = true;
+    st->brackets_enabled = true;
     if (doc) goal_of_caret(st);
     bracket_refresh(st);
 }

@@ -181,7 +181,7 @@ bool tty_clip_get(void *ud, uint8_t **out_bytes, uint32_t *out_len,
     return true;
 }
 
-void tty_clip_set(void *ud, const uint8_t *bytes, uint32_t len, bool column)
+bool tty_clip_set(void *ud, const uint8_t *bytes, uint32_t len, bool column)
 {
     BrdTtyClipStore *c = (BrdTtyClipStore *)ud;
     free(c->bytes);
@@ -191,9 +191,9 @@ void tty_clip_set(void *ud, const uint8_t *bytes, uint32_t len, bool column)
     c->has    = true;
     if (len) {
         c->bytes = (uint8_t *)malloc(len);
-        if (c->bytes) {
-            memcpy(c->bytes, bytes, len);
-            c->len = len;
-        }
+        if (!c->bytes) return false;
+        memcpy(c->bytes, bytes, len);
+        c->len = len;
     }
+    return true;
 }
