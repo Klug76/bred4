@@ -2208,6 +2208,39 @@ UTEST(Edit, CtrlASelectsAllAndCopies)
     free(c);
 }
 
+UTEST(Edit, ClipEnvRoundTrip)
+{
+    ASSERT_TRUE(env_ensure());
+    EditState *st = (EditState *)GetWindowLongPtrW(g_edit, GWLP_USERDATA);
+    ASSERT_TRUE(st != NULL);
+    fake_clip_utf8("sentinel");
+
+    const char payload[] = "ab\ncd";
+    ASSERT_TRUE(win_edit_clip_set(st, (const uint8_t *)payload,
+                                  (uint32_t)(sizeof payload - 1), true));
+    uint8_t *bytes = NULL;
+    uint32_t len = 0;
+    bool column = false;
+    ASSERT_TRUE(win_edit_clip_get(st, &bytes, &len, &column));
+    ASSERT_EQ((int64_t)(sizeof payload - 1), (int64_t)len);
+    ASSERT_TRUE(column);
+    ASSERT_TRUE(memcmp(bytes, payload, len) == 0);
+    free(bytes);
+
+    /* an empty copy never wiped the clipboard in the win engine */
+    ASSERT_TRUE(win_edit_clip_set(st, NULL, 0, false));
+    bytes = NULL;
+    len = 0;
+    column = false;
+    ASSERT_TRUE(win_edit_clip_get(st, &bytes, &len, &column));
+    ASSERT_EQ((int64_t)(sizeof payload - 1), (int64_t)len);
+    ASSERT_TRUE(column);                 /* the previous state survives */
+    ASSERT_TRUE(memcmp(bytes, payload, len) == 0);
+    free(bytes);
+
+    win_edit_use_fake_clipboard(NULL, 0);
+}
+
 UTEST(Edit, ClipboardSetTextUsesFakeClip)
 {
     ASSERT_TRUE(env_ensure());

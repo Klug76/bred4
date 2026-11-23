@@ -56,73 +56,13 @@ void win_edit_state_init(EditState *st)
     env.ud = st;
     env.on_caret = edit_env_caret;
     env.on_doc_note = edit_env_note;
+    env.clip_get = win_edit_clip_get;
+    env.clip_set = win_edit_clip_set;
     brd_edit_state_init(&st->core, NULL, &env);
     /* win defaults: focus and bracket highlight arrive from WM_SETFOCUS
      * and the settings dialog, not from the state init */
     brd_edit_set_focus(&st->core, false);
     brd_edit_set_highlight_brackets(&st->core, false);
-}
-
-/* ── deletion of a stream selection (assume an outer undo group) ───── */
-
-/* notify helpers are defined after after_edit; declared here because
- * delete_selection notifies first */
-static void notify_doc_changed(EditState *st, const BrdEditInfo *ei);
-static bool range_delete_bytes(const BrdEditInfo *del_ei, uint32_t *out_len);
-static BrdEditInfo range_delete_ei(int r0, int c0, int r1, int c1,
-                                   const BrdEditInfo *del_ei);
-
-/* The merged end column must be snapshotted BEFORE the merge loop —
- * line lengths change under it (prototype trap #8). Returns false when
- * the document edit was refused; the selection then stays as it was. */
-static bool delete_selection_ops(EditState *st, BrdEditInfo *out_ei)
-{
-    BrdView *v = &st->core.view;
-    int r0 = v->sel_row0, c0 = v->sel_col0;
-    int r1 = v->sel_row1, c1 = v->sel_col1;
-
-    BrdEditInfo ei;
-    note_cell_at(st, r0, (uint32_t)c0);
-    note_cell_at(st, r1, (uint32_t)c1);
-    if (!brd_doc_delete_range(v->doc, r0, c0, r1, c1, &ei)) {
-        win_log(WIN_LOG_ERROR, "delete selection: edit failed");
-        return false;
-    }
-    if (out_ei) *out_ei = ei;
-    v->caret_row  = r0;
-    v->caret_col  = c0;
-    v->caret_cell = -1;
-    brd_view_clear_selection(v);
-    return true;
-}
-
-static void stream_sel_to_range(BrdView *v, int *r0, int *c0, int *r1, int *c1)
-{
-    *r0 = v->sel_row0; *c0 = v->sel_col0;
-    *r1 = v->sel_row1; *c1 = v->sel_col1;
-}
-
-static bool delete_selection(EditState *st)
-{
-    LARGE_INTEGER ptc = { 0 };
-    int prof = win_log_prof();
-    if (prof) QueryPerformanceCounter(&ptc);
-    BrdDoc *doc = st->core.view.doc;
-    int r0, c0, r1, c1;
-    stream_sel_to_range(&st->core.view, &r0, &c0, &r1, &c1);
-    BrdOpSelSnap pre = sel_snap_of(st);
-    brd_doc_begin_group_range(doc, r0, c0, r1, c1, false, &pre);
-    BrdEditInfo del_ei;
-    bool ok = delete_selection_ops(st, &del_ei);
-    brd_doc_end_group(doc);
-    if (!ok) return false;
-    BrdEditInfo rei = range_delete_ei(r0, c0, r1, c1, &del_ei);
-    wrap_note_edit(st, &rei);
-    notify_doc_changed(st, &rei);
-    if (prof)
-        win_log(WIN_LOG_INFO, "prof: delete_selection %.1f ms",
-                win_log_prof_ms(ptc));
-    return true;
 }
 
 /* ── tail of an edit ───────────────────────────────────────────────── */
@@ -206,21 +146,6 @@ static void notify_doc_changed(EditState *st, const BrdEditInfo *ei)
     notify_doc_note(st, ei, ei);
 }
 
-bool win_edit_delete_selection(EditState *st)
-{
-    return delete_selection(st);
-}
-
-void win_edit_after_edit(EditState *st, int new_row, int new_col)
-{
-    after_edit(st, new_row, new_col);
-}
-
-void win_edit_notify_doc_changed(EditState *st, const BrdEditInfo *ei)
-{
-    notify_doc_changed(st, ei);
-}
-
 /* One range-shaped notification for a whole range multi-step edit. On a
  * zero-row range the sign of delta_cols carries the direction (delete
  * keeps it negative, insert never negative) because delta_rows carries
@@ -259,14 +184,6 @@ static bool range_delete_bytes(const BrdEditInfo *del_ei, uint32_t *out_len)
     return true;
 }
 
-/* Same for a bulk insert: single-piece blobs stay on one row. */
-bool range_insert_bytes(const BrdEditInfo *ins_ei, uint32_t *out_len)
-{
-    if (ins_ei->delta_rows != 0 || ins_ei->delta_cols <= 0) return false;
-    *out_len = (uint32_t)ins_ei->delta_cols;
-    return true;
-}
-
 static BrdEditInfo range_delete_ei(int r0, int c0, int r1, int c1,
                                    const BrdEditInfo *del_ei)
 {
@@ -276,101 +193,7 @@ static BrdEditInfo range_delete_ei(int r0, int c0, int r1, int c1,
     return range_ei(r0, c0, r1, c1, false);
 }
 
-/* ── edit transaction ──────────────────────────────────────────────── */
-
-/* Common prologue/epilogue of a multi-step command: one history group,
- * one delete note, one insert note, one notification batch. The caller
- * keeps its own prologue (drop_block, row validation) and the edit itself. */
-
-void edit_txn_begin(EditTxn *tx, EditState *st, BrdOpSelSnap pre,
-                           bool range_group, bool open_group)
-{
-    memset(tx, 0, sizeof(*tx));
-    tx->st = st;
-    tx->doc = st->core.view.doc;
-    tx->pre = pre;
-    BrdView *v = &st->core.view;
-    tx->had_sel = v->has_selection;
-    if (tx->had_sel) {
-        stream_sel_to_range(v, &tx->r0, &tx->c0, &tx->r1, &tx->c1);
-    } else {
-        tx->r0 = tx->r1 = v->caret_row;
-        tx->c0 = tx->c1 = v->caret_col;
-    }
-    if (open_group) {
-        if (range_group)
-            brd_doc_begin_group_range(tx->doc, tx->r0, tx->c0, tx->r1, tx->c1,
-                                      true, &tx->pre);
-        else
-            brd_doc_begin_group_pre(tx->doc, &tx->pre);
-        tx->group_open = true;
-    }
-}
-
-bool edit_txn_delete(EditTxn *tx)
-{
-    return !tx->had_sel || delete_selection_ops(tx->st, &tx->del_ei);
-}
-
-void edit_txn_end(EditTxn *tx)
-{
-    if (!tx->group_open) return;
-    brd_doc_end_group(tx->doc);
-    tx->group_open = false;
-}
-
-void edit_txn_note_delete(EditTxn *tx)
-{
-    if (!tx->had_sel) return;
-    tx->del_note = range_delete_ei(tx->r0, tx->c0, tx->r1, tx->c1,
-                                   &tx->del_ei);
-    wrap_note_edit(tx->st, &tx->del_note);
-    tx->del_note_valid = true;
-}
-
-void edit_txn_finish(EditTxn *tx, const BrdEditInfo *ins_note,
-                            int nr, int nc, bool post_sel)
-{
-    const BrdEditInfo *wrap = tx->wrap_note ? tx->wrap_note : ins_note;
-    if (wrap) wrap_note_edit(tx->st, wrap);
-    after_edit(tx->st, nr, nc);
-    if (post_sel) {
-        BrdOpSelSnap post = sel_snap_of(tx->st);
-        brd_doc_group_post_sel(tx->doc, &post);
-    }
-    const BrdEditInfo *note = NULL;
-    if (ins_note) {
-        note = ins_note;
-        if (tx->del_note_valid) {
-            /* one message for the whole transaction: the selection delete
-             * and the insert must map sibling points as one composition */
-            tx->del_note.next = ins_note;
-            note = &tx->del_note;
-        }
-    } else if (tx->del_note_valid) {
-        note = &tx->del_note;
-    }
-    if (note)
-        notify_doc_note(tx->st, note, tx->wrap_note ? tx->wrap_note : note);
-}
-
 /* ── typing ────────────────────────────────────────────────────────── */
-
-/* Cluster strictly under the caret cell (not at its left edge): a cell
- * inside a tab or a wide cluster. Requires the E4 cell-first caret. */
-bool caret_cluster_strict(EditState *st, int row, BrdGridCluster *out)
-{
-    BrdView *v = &st->core.view;
-    if (!v->vspace || wrap_on(st) || v->caret_cell < 0
-        || v->sel_mode == BRD_SEL_BLOCK)
-        return false;
-    BrdGridCluster cl;
-    if (!brd_grid_cluster_at_cell(v->doc, row, v->caret_cell, &cl))
-        return false;
-    if (v->caret_cell <= (int32_t)cl.first_cell) return false;
-    if (out) *out = cl;
-    return true;
-}
 
 static bool edit_core_cmd(EditState *st, BrdEditCmd cmd)
 {

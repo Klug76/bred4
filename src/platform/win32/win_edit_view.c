@@ -161,27 +161,6 @@ uint32_t edit_cell_of_col(EditState *st, int row, uint32_t col)
     return brd_grid_cell_of_col(v->doc, row, col);
 }
 
-/* The platform already knows positions the doc core would otherwise walk
- * to: let it record the boundary so a tab edit does not rescan the line.
- * Only cluster boundaries are passed here (caret/selection columns). */
-void note_cell_at(EditState *st, int row, uint32_t col)
-{
-    BrdView *v = &st->core.view;
-    if (!wrap_on(st) || !v->doc) return;
-    if (row < 0 || row >= v->doc->line_count) return;
-    /* never measure a line just to record a seed; the caret line is
-     * already exact, and offscreen selection ends are not worth it */
-    if (!brd_wrap_line_exact(v->wrap_state, row)) return;
-    uint32_t sb, sc;
-    if (brd_wrap_snap_byte(v->wrap_state, v->doc, row, col, &sb, &sc))
-        brd_deriv_note_cell(v->doc, row, sb, sc);
-}
-
-void note_caret_cell(EditState *st)
-{
-    note_cell_at(st, st->core.view.caret_row, (uint32_t)st->core.view.caret_col);
-}
-
 uint32_t win_edit_cell_of_col(HWND edit, int row, uint32_t col)
 {
     EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
