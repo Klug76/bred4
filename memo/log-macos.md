@@ -132,3 +132,8 @@
 - **Результат.** `Linux core` (`.github/workflows/linux-core.yml`) на Ubuntu: **46/46 passed**, Debug/Ninja, весь шаг 57 с (`test_brd_doc_stress` 17.7 с). mac-линия после всех правок — 55/55. CI-часть T6 (последний открытый пункт T4) закрыта.
 - **Чем окупилась линия.** Шесть упавших прогонов вскрыли то, что MSVC и clang не видят: `-Wtype-limits` (snapshot-overflow), `-Wsign-compare` (diag-слой и `tty_render`), `-Wimplicit-fallthrough` (csv), `-Wformat-truncation` (статус-строка tty — две настоящие обрезки: путь по 768 байтам мимо свободного места и посреди UTF-8, `text[1024]` под `pbuf + "  " + det`), `-lm` для `ubench.h`. Плюс headless-фикс консольных F1–F5 (`ESC[[A`…`E`).
 - **Режим.** Триггер остался только `workflow_dispatch` — автозапуск по push не включался (письма о падениях и минуты — решение автора; push/PR-блок с path-фильтрами лежит закомментированным). Живая приёмка F-клавиш в Linux-терминале (WSL/реальный Linux) — за автором; T5.5-хвосты (мышь/Alt+Enter/F9/F10/F6) — там же.
+## 2026-11-24 — Linux-бинарник br4 для живой проверки
+
+- **Выгрузка.** В `linux-core.yml` добавлен шаг `actions/upload-artifact` (`br4-linux-x64`, путь `build/br4`, после Build — бинарник есть даже при падении тестов). Прогон `45264274797` — зелёный (46/46), артефакт скачан через `gh run download`.
+- **Доставка.** `br4` — ELF 64-bit x86-64 PIE, Debug, не stripped (6.2 МБ), `GLIBC_2.34` максимум символов → нужен Ubuntu 22.04+/Debian 12. Скопирован в `/Volumes/netdir/bred4/br4-linux-x64`, sha256 `b31dd706…4f1eb10e2`, бит исполнения сохранён.
+- **Дальше.** Живая приёмка на Linux: F-клавиши (в т.ч. `TERM=linux` F1–F5), хвосты T5.5 (мышь, Alt+Enter, F6/F9/F10), палитра в xterm/VTE. Обратная связь — по чек-листу `handoff_tty_t4_2026-11-21.md` §6.
