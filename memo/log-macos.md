@@ -138,3 +138,10 @@
 **Проверка.** Сборка (core + Swift) чистая; `ctest -LE perf` 55/55; `test_brd_lex` 40/40, новый кейс `lex.lang_menu_groups` (уникальность групп/подписей, покрытие всех языков, `NULL` за границей). Win-код на mac не компилируется — сборка/визуальная проверка меню Win и меню mac остаются за автором.
 
 **Доки.** `docs/keys.md` (View) и `docs/keys_mac.md` (View → Syntax) обновлены; генератор `--check` зелёный.
+## 2026-11-23 — mac-GUI проверка меню + handoff
+
+**Проверка.** Запустил `build/bred4.app` с `/tmp/br4_menu_check.json` (разрешение автора). AX-дерево View→Syntax: Auto, Off и 7 подгрупп (Programming, Scripting, Web & Markup, Data & Config, Build & Ops, Shaders, Diffs & VCS), все 32 языка в нужном порядке. Выбор `Data & Config → YAML` записал `syntax.json=14` в `~/Library/Application Support/Bred4/settings.ini`; возврат `Auto` снял override. Приложение закрыто штатно Cmd+Q (PID 21684 завершился). Скриншот окна с JSON-подсветкой снят; popup-меню — отдельные поверхности, в window-scoped захват не попадают, поэтому структура меню проверена по AX. Побочный эффект: `/tmp/br4_menu_check.json` остался в MRU (`mru.ini`), настройки восстановлены.
+
+**Handoff.** `docs/notes/handoff_t5_2026-11-23b.md`: TTY-аудит (1 P1/14 P2/15 P3, приоритеты §6), pty-приёмка 72/72, меню языков (структура, core-API, тест, EOL-ловушка), дальнейшие шаги — фиксы аудита, T5.2a, win-сборка меню, T5.2–T5.4.
+
+**Состояние.** `ctest -LE perf` 55/55, `test_brd_lex` 40/40; win-меню не собрано (Win-тулчейна на mac нет).
