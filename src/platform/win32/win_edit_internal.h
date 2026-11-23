@@ -152,6 +152,12 @@ void prof_probe_add(bool on, LARGE_INTEGER t0, double *ms, unsigned *n);
 
 /* Functions defined in one win_edit TU and used by another. */
 void win_edit_lex_quiet_reset(void);
+/* Core-state shell: init with the platform env (caret/notify hooks). */
+void win_edit_state_init(EditState *st);
+uint64_t win_edit_now_us(EditState *st);
+/* Reveal/scroll viewport convention (cells = floor + 1). Not for the
+ * wrap layout width: that stays win's floor (visible_cells - 1). */
+BrdEditViewport win_edit_viewport(EditState *st);
 typedef struct {
     EditState   *st;
     BrdDoc      *doc;
@@ -234,7 +240,6 @@ int col_of_cell(EditState *st, int row, int32_t cell);
 float cell_of_client_x(EditState *st, float client_x);
 void goal_of_caret(EditState *st);
 void goal_sync_layout(EditState *st);
-uint32_t caret_line_len(EditState *st);
 void set_caret(EditState *st, int row, int col, bool update_goal);
 void set_caret_cell(EditState *st, int row, int32_t cell, int byte_col,
                     bool update_goal);
@@ -245,29 +250,24 @@ void ensure_caret_visible(EditState *st);
 bool caret_in_viewport(EditState *st);
 void ensure_match_visible(EditState *st);
 void restart_blink(EditState *st);
+void restart_seal_timer(EditState *st);
 void log_focus(const char *what, HWND other);
 void caret_changed(EditState *st);
 void finish_caret(EditState *st);
 void drop_block(EditState *st);
 void block_set_active(EditState *st, int row, int32_t cell);
 BrdOpSelSnap sel_snap_of(const EditState *st);
-bool win_sel_snap_has_sel(const BrdOpSelSnap *s);
-void restore_sel_state(EditState *st, const BrdOpSelSnap *s);
 void wrap_note_edit(EditState *st, const BrdEditInfo *ei);
 /* Drops the rows a document edit touched from the pane's row cache. */
 void win_edit_invalidate_edit_rows(EditState *st, const BrdEditInfo *ei);
 /* Row range of an edit chain (first = INT_MAX, last = -1 when empty). */
 void win_edit_edit_rows_range(const BrdEditInfo *ei, int *first, int *last);
 bool exec_hotkey(EditState *st, UINT vk, bool ctrl, bool alt, bool shift);
-void handle_tab(EditState *st, bool shift);
 int line_len_of(EditState *st, int row);
 void word_move(EditState *st, int dir, int *row, int *col);
 void exec_move(EditState *st, WinEditCmd cmd, bool extend);
 void exec_block_move(EditState *st, WinEditCmd cmd, bool extend);
-void type_cp(EditState *st, uint32_t cp);
-void type_enter(EditState *st);
 void edit_exec(EditState *st, WinEditCmd cmd, bool extend);
 const char *pos_suffix(EditState *st, char *buf, size_t cap);
 LRESULT CALLBACK edit_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp);
-void kill_seal(EditState *st);
 

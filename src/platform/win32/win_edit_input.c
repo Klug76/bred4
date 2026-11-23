@@ -928,8 +928,9 @@ static void edit_focus_window(EditState *st)
 static bool edit_char_input(EditState *st, WCHAR ch, bool shift)
 {
     if (!st->core.view.doc) return false;
+    BrdEditViewport vp = win_edit_viewport(st);
     if (ch == 0x0D) {
-        type_enter(st);
+        brd_edit_enter(&st->core, win_edit_now_us(st), &vp);
         if (!st->headless) {
             char sbuf[160];
             win_log(WIN_LOG_INFO, "key: Enter%s",
@@ -938,7 +939,7 @@ static bool edit_char_input(EditState *st, WCHAR ch, bool shift)
         return true;
     }
     if (ch == 0x09) {
-        handle_tab(st, shift);
+        brd_edit_tab(&st->core, shift, win_edit_now_us(st), &vp);
         if (!st->headless) {
             char sbuf[160];
             win_log(WIN_LOG_INFO, "key: %sTab%s",
@@ -958,12 +959,12 @@ static bool edit_char_input(EditState *st, WCHAR ch, bool shift)
                 + ((uint32_t)(st->pending_high - 0xD800u) << 10)
                 + (uint32_t)(ch - 0xDC00u);
             st->pending_high = 0;
-            type_cp(st, cp);
+            brd_edit_codepoint(&st->core, cp, win_edit_now_us(st), &vp);
         }
         return true;
     }
     st->pending_high = 0;
-    type_cp(st, (uint32_t)ch);
+    brd_edit_codepoint(&st->core, (uint32_t)ch, win_edit_now_us(st), &vp);
     return true;
 }
 
@@ -1122,6 +1123,7 @@ static bool edit_timer(EditState *st, UINT id)
         InvalidateRect(st->self, NULL, FALSE);
         return true;
     case TIMER_UNDO_SEAL:
+        brd_edit_tick(&st->core, win_edit_now_us(st));
         if (st->core.view.doc) brd_doc_undo_seal(st->core.view.doc);
         KillTimer(st->self, TIMER_UNDO_SEAL);
         return true;
@@ -1179,11 +1181,7 @@ LRESULT CALLBACK edit_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         st->self = wnd;
         st->show_line_numbers = true;
         st->diag_tooltips = true;
-        brd_edit_state_init(&st->core, NULL, NULL);
-        /* win defaults: focus and bracket highlight arrive from
-         * WM_SETFOCUS and the settings dialog, not from the state init */
-        brd_edit_set_focus(&st->core, false);
-        brd_edit_set_highlight_brackets(&st->core, false);
+        win_edit_state_init(st);
         SetWindowLongPtrW(wnd, GWLP_USERDATA, (LONG_PTR)st);
         return TRUE;
 
