@@ -170,12 +170,13 @@ BrdDoc *brd_doc_from_snapshot(const uint8_t *buf, size_t len, FloPool *pool)
         if (sum > body_len) return NULL;
     }
     if (sum != body_len) return NULL;
-    if ((uint64_t)body_len > (uint64_t)SIZE_MAX - 2) return NULL;
+    size_t raw_len = (size_t)body_len + 2;
+    if (raw_len < (size_t)body_len) return NULL;   /* size_t wrap */
 
     BrdFile *file = (BrdFile *)calloc(1, sizeof(*file));
     BrdFileLine *lines = (BrdFileLine *)malloc(
         (size_t)line_count * sizeof(*lines));
-    uint8_t *raw = (uint8_t *)malloc((size_t)body_len + 2);
+    uint8_t *raw = (uint8_t *)malloc(raw_len);
     if (!file || !lines || !raw) {
         free(file);
         free(lines);
