@@ -540,7 +540,6 @@ void tty_find_live_tick(BrdTtyApp *a)
     free(a->find_hl);
     a->find_hl = all;
     a->find_hl_count = count;
-    a->find_hl_version = a->sess.doc->content_version;
 
     int32_t cur = -1;
     const BrdView *v = &a->edit[a->pane].view;
@@ -643,10 +642,21 @@ static void mb_execute(BrdTtyApp *a)
         if (!mb->len) return;
         bool resume = a->confirm_save_as;
         mb_expand(a, path, sizeof path);
+        /* a failed write must not leave the session on a path that does
+         * not exist: keep the old one until the save commits */
+        char old_path[sizeof a->sess.path];
+        bool old_has = a->sess.has_path;
+        snprintf(old_path, sizeof old_path, "%s", a->sess.path);
         snprintf(a->sess.path, sizeof a->sess.path, "%s", path);
         a->sess.has_path = true;
         tty_minibuf_close(a);
-        if (tty_session_save(a) && resume) tty_keys_confirm_resume(a);
+        if (tty_session_save(a)) {
+            tty_session_apply_language(a);
+            if (resume) tty_keys_confirm_resume(a);
+        } else {
+            snprintf(a->sess.path, sizeof a->sess.path, "%s", old_path);
+            a->sess.has_path = old_has;
+        }
         return;
     }
     case TTY_MB_FIND:
@@ -830,12 +840,37 @@ void tty_minibuf_click(BrdTtyApp *a, int32_t row, int32_t col)
     a->needs_paint = true;
 }
 
-int tty_minibuf_caret_col(BrdTtyApp *a)
+/* Display cells from the row start to the caret (label included). */
+static uint32_t mb_caret_cells(BrdTtyApp *a)
 {
+    const char *label = kind_label(a);
     const char *buf = a->mb.phase2 ? a->mb.rbuf : a->mb.buf;
     uint32_t cur = a->mb.phase2 ? a->mb.rcur : a->mb.cur;
-    return (int)(strlen(kind_label(a))
-                 + (size_t)tty_render_utf8_cells(buf, cur));
+    return (uint32_t)tty_render_utf8_cells(label, (uint32_t)strlen(label))
+         + (uint32_t)tty_render_utf8_cells(buf, cur);
+}
+
+/* Cells dropped from the front of the field so the caret stays visible
+ * (the label itself never scrolls away); 0 while the input fits. */
+static uint32_t mb_field_shift(BrdTtyApp *a, int32_t cols)
+{
+    uint32_t label_cells = (uint32_t)tty_render_utf8_cells(
+        kind_label(a), (uint32_t)strlen(kind_label(a)));
+    uint32_t field_caret = mb_caret_cells(a) - label_cells;
+    uint32_t field_cols = cols > (int32_t)label_cells
+                              ? (uint32_t)(cols - label_cells)
+                              : 0;
+    if (field_cols == 0 || field_caret < field_cols) return 0;
+    return field_caret - field_cols + 1;
+}
+
+int tty_minibuf_caret_col(BrdTtyApp *a)
+{
+    uint32_t label_cells = (uint32_t)tty_render_utf8_cells(
+        kind_label(a), (uint32_t)strlen(kind_label(a)));
+    uint32_t col = mb_caret_cells(a) - mb_field_shift(a, a->cur.cols);
+    if (col < label_cells) col = label_cells;
+    return (int)col;
 }
 
 static void mb_render_panel(BrdTtyApp *a)
@@ -888,11 +923,15 @@ void tty_minibuf_render(BrdTtyApp *a)
     const char *label = kind_label(a);
     tty_render_text_out(a, row, 0, label, BRD_TTY_COLOR_DEFAULT,
                         BRD_TTY_CF_REVERSE);
-    int32_t x = (int32_t)strlen(label);
+    int32_t x = (int32_t)tty_render_utf8_cells(label, (uint32_t)strlen(label));
     const char *src = a->mb.phase2 ? a->mb.rbuf : a->mb.buf;
     uint32_t slen = a->mb.phase2 ? a->mb.rlen : a->mb.len;
-    x += tty_render_text_utf8(a, row, x, src, slen, BRD_TTY_COLOR_DEFAULT,
-                              BRD_TTY_CF_REVERSE);
+    uint32_t total = (uint32_t)tty_render_utf8_cells(src, slen);
+    uint32_t shift = mb_field_shift(a, cols);
+    uint32_t from = tty_render_utf8_suffix(src, slen,
+                                           (int32_t)(total - shift));
+    x += tty_render_text_utf8(a, row, x, src + from, slen - from,
+                              BRD_TTY_COLOR_DEFAULT, BRD_TTY_CF_REVERSE);
     if ((a->mb.kind == TTY_MB_FIND || a->mb.kind == TTY_MB_REPLACE)
         && x + 1 < cols) {
         static const struct {

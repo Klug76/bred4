@@ -9,7 +9,9 @@
 #include "core/brd_width.h"
 #include "platform/tty/tty_app.h"
 #include "platform/tty/tty_clip_exec.h"
+#include "platform/tty/tty_keys.h"
 #include "platform/tty/tty_render.h"
+#include "platform/tty/tty_scan.h"
 
 /*
  * br4 against a fake ops seam: scripted input chunks, a virtual clock
@@ -31,6 +33,7 @@ typedef struct {
     int32_t  rows, cols;
     bool     winch, size_ok, raw_ok, write_ok;
     int      wait_rc;
+    int      last_wait_ms;
     uint64_t now;
     int      enters, leaves, waits;
 } FakeOps;
@@ -93,8 +96,8 @@ static bool fo_write(void *ud, const uint8_t *bytes, int len)
 
 static int fo_wait(void *ud, int timeout_ms)
 {
-    (void)timeout_ms;
     ((FakeOps *)ud)->waits++;
+    ((FakeOps *)ud)->last_wait_ms = timeout_ms;
     return ((FakeOps *)ud)->wait_rc;
 }
 
@@ -698,12 +701,12 @@ UTEST(TtyApp, OverlayHelpersPaintAndClip)
     a.gutter = false;
     app_step(&a);
 
-    tty_render_text_out(&a, 2, 3, "Open", a.theme.menu_fg,
+    tty_render_text_out(&a, 2, 3, "Open", 0xCCCCCCu,
                         BRD_TTY_CF_REVERSE);
     for (int i = 0; i < 4; i++)
         ASSERT_TRUE(cell_is(&a, 2, 3 + i, (uint32_t)("Open"[i])));
     const BrdTtyCell *c = tty_screen_at(&a.cur, 2, 3);
-    ASSERT_EQ((uint32_t)a.theme.menu_fg, c->fg);
+    ASSERT_EQ((uint32_t)0xCCCCCCu, c->fg);
     ASSERT_TRUE(cell_flags(&a, 2, 3, BRD_TTY_CF_REVERSE));
 
     tty_render_fill_rect(&a, 4, 4, 2, 3, BRD_TTY_COLOR_DEFAULT,
@@ -737,7 +740,7 @@ UTEST(TtyApp, OverlayDiffRepaintsOnlyOverlay)
     out_reset(&a);
     tty_out_clear(&a.out);
 
-    tty_render_text_out(&a, 2, 0, "MENU", a.theme.menu_fg,
+    tty_render_text_out(&a, 2, 0, "MENU", 0xCCCCCCu,
                         BRD_TTY_CF_REVERSE);
     tty_paint_diff(&a.cur, &a.prev, &a.paint, &a.out);
     a.ops.write_out(a.ops.ud, a.out.p, (int)a.out.len);
@@ -2862,6 +2865,121 @@ UTEST(TtyApp, CompletionAppendsDirectorySlash)
 
     if (keep[0]) setenv("XDG_CONFIG_HOME", keep, 1);
     else unsetenv("XDG_CONFIG_HOME");
+}
+
+UTEST(TtyApp, SaveAsReattachesLanguage)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    app_feed(&a, "{}");
+    app_step(&a);
+    ASSERT_EQ(BRD_LANG_NONE, a.sess.lang);
+
+    tty_keys_exec_action(&a, TTY_ACT_SAVE_AS, 0, false);
+    ASSERT_EQ(TTY_MODE_PROMPT, a.mode);
+    char path[300];
+    snprintf(path, sizeof path, "%s/out.json", td.dir);
+    app_feed(&a, path);
+    app_feed(&a, "\r");
+    app_step(&a);
+    ASSERT_TRUE(a.sess.has_path);
+    ASSERT_EQ(BRD_LANG_JSON, a.sess.lang);   /* the new extension wins */
+    ASSERT_TRUE(strstr(a.sess.path, "out.json") != NULL);
+
+    /* a failed Save As leaves the old path in place */
+    char old[sizeof a.sess.path];
+    snprintf(old, sizeof old, "%s", a.sess.path);
+    tty_keys_exec_action(&a, TTY_ACT_SAVE_AS, 0, false);
+    app_feed(&a, "/nonexistent-bred4/x.json");
+    app_feed(&a, "\r");
+    app_step(&a);
+    ASSERT_TRUE(a.sess.has_path);
+    ASSERT_TRUE(strcmp(a.sess.path, old) == 0);
+    ASSERT_TRUE(strstr(a.msg, "save:") != NULL);
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, StatusRendersUtf8Path)
+{
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    snprintf(a.sess.path, sizeof a.sess.path,
+             "/tmp/\xD1\x84\xD0\xB0\xD0\xB9\xD0\xBB.txt");
+    a.sess.has_path = true;
+    a.needs_paint = true;
+    app_step(&a);
+
+    bool found = false;
+    int32_t row = a.cur.rows - 1;
+    for (int32_t c = 0; c < a.cur.cols; c++) {
+        const BrdTtyCell *cell = tty_screen_at(&a.cur, row, c);
+        if (cell && cell->cp == 0x0444) found = true;   /* 'ф' */
+    }
+    ASSERT_TRUE(found);
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, MinibufferScrollsLongInput)
+{
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+
+    app_feed(&a, "\x0f");       /* Ctrl+O */
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_PROMPT, a.mode);
+    char longin[128];
+    for (int i = 0; i < 10; i++)
+        memcpy(longin + i * 10, "abcdefghij", 10);
+    longin[100] = 0;
+    app_feed(&a, longin);
+    app_step(&a);
+
+    /* the caret sits on the right edge and the tail stays visible */
+    ASSERT_EQ(TTY_COLS - 1, a.caret_col);
+    int32_t row = a.cur.rows - 1;
+    ASSERT_TRUE(cell_is(&a, row, TTY_COLS - 2, 'j'));
+    /* "Open: " occupies 6 cells; the field is shifted by 27 cells */
+    ASSERT_TRUE(cell_is(&a, row, 6, 'h'));
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, IdleTimeoutAdapts)
+{
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+
+    for (int i = 0; i < 200 && tty_scan_pending(&a); i++)
+        app_step(&a);
+    ASSERT_FALSE(tty_scan_pending(&a));
+    app_step(&a);
+    ASSERT_EQ(120, f.last_wait_ms);   /* nothing in flight: slow poll */
+
+    app_feed(&a, "\x1b");             /* a held ESC needs the fast poll */
+    app_step(&a);
+    ASSERT_EQ(16, f.last_wait_ms);
+
+    tty_app_close(&a);
 }
 
 UTEST(TtyApp, ReplaceOneByOne)

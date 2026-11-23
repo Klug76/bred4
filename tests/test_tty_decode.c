@@ -489,6 +489,41 @@ UTEST(TtyDecode, SplitFeedInvariant)
     }
 }
 
+UTEST(TtyDecode, OversizedOscSkipsToTerminator)
+{
+    /* a >8 MiB OSC payload is dropped whole: its tail must not be
+     * reparsed as typed text */
+    const size_t payload = (size_t)8 * 1024 * 1024 + 64;
+    uint8_t *buf = (uint8_t *)malloc(payload + 16);
+    ASSERT_TRUE(buf != NULL);
+    memcpy(buf, "\x1b]52;c;", 7);
+    memset(buf + 7, 'A', payload);
+    size_t n = 7 + payload;
+    buf[n++] = 0x07;        /* the oversized run still ends at BEL */
+    buf[n++] = 'Y';
+
+    BrdTtyDecode d;
+    tty_decode_init(&d);
+    tty_decode_feed(&d, buf, (uint32_t)n);
+    BrdTtyEvent ev;
+    int osc = 0, texts = 0;
+    bool saw_y = false;
+    while (tty_decode_pop(&d, &ev)) {
+        if (ev.kind == BRD_TTY_EV_OSC52) {
+            osc++;
+        } else if (ev.kind == BRD_TTY_EV_TEXT) {
+            texts++;
+            if (ev.utf8_len == 1 && ev.utf8[0] == 'Y') saw_y = true;
+            if (ev.len == 1 && ev.bytes[0] == 'Y') saw_y = true;
+        }
+    }
+    ASSERT_EQ(0, osc);
+    ASSERT_EQ(1, texts);
+    ASSERT_TRUE(saw_y);
+    tty_decode_close(&d);
+    free(buf);
+}
+
 UTEST(TtyDecode, MouseSgr1006)
 {
     BrdTtyDecode d;

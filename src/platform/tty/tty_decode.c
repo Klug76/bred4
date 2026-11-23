@@ -442,6 +442,19 @@ void tty_decode_feed(BrdTtyDecode *d, const uint8_t *data, uint32_t len)
     while (i < len) {
         uint8_t c = data[i];
 
+        /* 0a. an oversized OSC payload is dropped through its terminator;
+         * its base64 tail must never reach the document as text */
+        if (d->osc_skip) {
+            if (c == 0x07 || (d->osc_skip_esc && c == '\\')) {
+                d->osc_skip = false;
+                d->osc_skip_esc = false;
+            } else {
+                d->osc_skip_esc = c == 0x1B;
+            }
+            i++;
+            continue;
+        }
+
         /* 1. sequence assembly (held from a previous feed) */
         if (d->seq_len > 0) {
             if (d->seq_esc) {
@@ -475,8 +488,13 @@ void tty_decode_feed(BrdTtyDecode *d, const uint8_t *data, uint32_t len)
             }
             if (d->seq_osc) {
                 if (!osc_byte(d, c)) {
-                    /* oversized or OOM: drop the response */
+                    /* oversized or OOM: drop the rest of the run, up to
+                     * its BEL/ST terminator */
                     d->osc_len = 0;
+                    if (c != 0x07) {
+                        d->osc_skip = true;
+                        d->osc_skip_esc = c == 0x1B;
+                    }
                     seq_reset(d);
                 } else if (c == 0x07
                            || (c == '\\'

@@ -50,6 +50,10 @@ void tty_session_save_flow(struct BrdTtyApp *a);
 /* Re-read the current path, keeping both panes' caret/scroll/wrap. */
 bool tty_session_reload(struct BrdTtyApp *a);
 
+/* Re-detect language and diagnostics for a new path (Save As): the
+ * extension decides the grammar, the doc's head feeds the shebang. */
+void tty_session_apply_language(struct BrdTtyApp *a);
+
 /* ${config}/bred4/mru.ini → a->mru (a missing file leaves it empty). */
 void tty_session_load_mru(struct BrdTtyApp *a);
 

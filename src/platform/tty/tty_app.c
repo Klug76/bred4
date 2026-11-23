@@ -19,7 +19,8 @@
  * prompt (nobody is left to answer it).
  */
 
-#define TTY_IDLE_MS        16
+#define TTY_IDLE_MS        16    /* input/scan work pending */
+#define TTY_IDLE_SLOW_MS   120   /* nothing pending: battery-friendly */
 #define TTY_SCAN_BUDGET_MS 2   /* win SCAN_BUDGET_MS */
 #define TTY_POOL_MB        512 /* win_main.c parity */
 
@@ -273,19 +274,6 @@ void tty_app_leave_screen(BrdTtyApp *a)
     a->ops.raw_leave(a->ops.ud);
 }
 
-/* ── exit path ──────────────────────────────────────────────────────── */
-
-void tty_app_close_request(BrdTtyApp *a)
-{
-    if (brd_edit_dirty(a->sess.doc, a->sess.saved_once)) {
-        a->confirm_goal = TTY_CONFIRM_QUIT;
-        a->mode = TTY_MODE_CONFIRM;
-        a->needs_paint = true;
-        return;
-    }
-    a->quit = true;
-}
-
 /* ── the loop ───────────────────────────────────────────────────────── */
 
 static void drain_and_dispatch(BrdTtyApp *a)
@@ -310,6 +298,17 @@ static void dispatch_popped(BrdTtyApp *a)
         tty_keys_event(a, &ev);
         if (a->quit) return;
     }
+}
+
+/* A fast poll only while something is in flight: a held ESC, the OSC 52
+ * answer, an open paste, the live-find debounce or background scans.
+ * Everything else may sleep longer (undo seal granularity tolerates it). */
+static int app_idle_ms(BrdTtyApp *a)
+{
+    if (a->dec.seq_len > 0 || a->paste_pending || a->paste_on
+        || a->find_hl_pending || tty_scan_pending(a))
+        return TTY_IDLE_MS;
+    return TTY_IDLE_SLOW_MS;
 }
 
 void tty_app_iterate(BrdTtyApp *a)
@@ -345,7 +344,7 @@ void tty_app_iterate(BrdTtyApp *a)
     if (a->needs_paint) tty_render_paint(a);
     if (a->quit || a->failed) return;
 
-    int rc = a->ops.wait_ms ? a->ops.wait_ms(a->ops.ud, TTY_IDLE_MS) : 0;
+    int rc = a->ops.wait_ms ? a->ops.wait_ms(a->ops.ud, app_idle_ms(a)) : 0;
     if (rc < 0) {
         a->quit = true;   /* EOF: nobody answers the save prompt */
         return;
