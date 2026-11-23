@@ -66,6 +66,10 @@ typedef struct BrdTtyApp {
     bool     find_has;
     uint64_t   now_us;
     int32_t    caret_row, caret_col;  /* screen cell after the last frame */
+    uint64_t   click_us;              /* the last press in the chain */
+    int32_t    click_row, click_col, click_count;
+    bool       gutter_drag;           /* a line-wise drag is in progress */
+    int32_t    gutter_line;           /* its fixed anchor line */
     uint8_t   *paste_buf;             /* bracketed-paste accumulation */
     uint32_t   paste_len, paste_cap;
     bool       paste_on;

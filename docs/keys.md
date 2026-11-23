@@ -200,7 +200,10 @@ Application — режим при изменении файла на диске 
 - **Мышь** (SGR 1006): клик — каретка, Shift+клик — extend,
   drag — выделение, колесо — скролл по 3 строки; клики открывают
   меню, выбирают пункты, ставят каретку в минибуфере и активируют
-  панель. Гуттер-клики и double-click — не в T4 (реестр).
+  панель. Гуттер: клик — выделение логической строки, drag —
+  построчно (continuation-строка в wrap мапится на всю строку).
+  Double-click — слово, triple-click — строка (окно 400 мс, допуск
+  1 клетка).
 - **Состояние**: `${XDG_CONFIG_HOME:-$HOME/.config}/bred4/` —
   settings.ini (`[tty]` `color=256`, `invisibles`, `wrap`, `gutter`,
   `ambiwidth=narrow`), mru.ini, find.ini. Env `BR4_TTY_COLOR=256` и

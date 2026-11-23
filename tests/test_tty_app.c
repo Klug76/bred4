@@ -2159,6 +2159,187 @@ UTEST(TtyApp, MouseDragSelects)
     tty_app_close(&a);
 }
 
+UTEST(TtyApp, GutterClickSelectsLine)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    td_write(&td, "doc.txt", "hello\nworld\n");
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "doc.txt", (char[300]){0},
+                                         300)));
+    app_step(&a);
+    ASSERT_EQ(3, tty_render_gutter_width(&a));
+
+    app_feed(&a, "\x1b[<0;1;2M");   /* gutter, first text row → line 0 */
+    app_step(&a);
+    ASSERT_TRUE(a.edit[0].view.has_selection);
+    ASSERT_EQ(BRD_SEL_STREAM, a.edit[0].view.sel_mode);
+    ASSERT_EQ(0, a.edit[0].view.sel_row0);
+    ASSERT_EQ(0, a.edit[0].view.sel_col0);
+    ASSERT_EQ(0, a.edit[0].view.sel_row1);
+    ASSERT_EQ(5, a.edit[0].view.sel_col1);
+    ASSERT_EQ(5, a.edit[0].view.caret_col);
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, GutterDragSelectsLines)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    td_write(&td, "doc.txt", "hello\nworld\n");
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "doc.txt", (char[300]){0},
+                                         300)));
+    app_step(&a);
+
+    app_feed(&a, "\x1b[<0;1;2M");    /* press on line 0 */
+    app_feed(&a, "\x1b[<32;1;3M");   /* drag to line 1 */
+    app_step(&a);
+    ASSERT_EQ(0, a.edit[0].view.sel_row0);
+    ASSERT_EQ(0, a.edit[0].view.sel_col0);
+    ASSERT_EQ(1, a.edit[0].view.sel_row1);
+    ASSERT_EQ(5, a.edit[0].view.sel_col1);
+    ASSERT_EQ(1, a.edit[0].view.caret_row);
+    ASSERT_EQ(5, a.edit[0].view.caret_col);
+
+    app_feed(&a, "\x1b[<0;1;3m");    /* release ends the line drag */
+    app_step(&a);
+    ASSERT_FALSE(a.gutter_drag);
+
+    app_feed(&a, "\x1b[<0;1;3M");    /* press on line 1, drag up */
+    app_feed(&a, "\x1b[<32;1;2M");
+    app_step(&a);
+    ASSERT_EQ(0, a.edit[0].view.sel_row0);
+    ASSERT_EQ(0, a.edit[0].view.sel_col0);
+    ASSERT_EQ(1, a.edit[0].view.sel_row1);
+    ASSERT_EQ(5, a.edit[0].view.sel_col1);
+    ASSERT_EQ(0, a.edit[0].view.caret_row);
+    ASSERT_EQ(0, a.edit[0].view.caret_col);
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, GutterClickWrappedSelectsLogicalLine)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    char text[128];
+    memset(text, 'a', 100);
+    text[100] = '\n';
+    text[101] = 0;
+    td_write(&td, "long.txt", text);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "long.txt", (char[300]){0},
+                                         300)));
+    app_feed(&a, "\x1b\x7a");   /* Alt+Z → wrap */
+    app_step(&a);
+    ASSERT_TRUE(a.edit[0].view.wrap);
+
+    app_feed(&a, "\x1b[<0;1;3M");   /* continuation row → the same line */
+    app_step(&a);
+    ASSERT_EQ(0, a.edit[0].view.sel_row0);
+    ASSERT_EQ(0, a.edit[0].view.sel_col0);
+    ASSERT_EQ(0, a.edit[0].view.sel_row1);
+    ASSERT_EQ(100, a.edit[0].view.sel_col1);
+    ASSERT_EQ(100, a.edit[0].view.caret_col);
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, DoubleClickSelectsWord)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    td_write(&td, "doc.txt", "alpha beta\n");
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "doc.txt", (char[300]){0},
+                                         300)));
+    app_step(&a);
+
+    app_feed(&a, "\x1b[<0;3;2M");   /* first press inside "alpha" */
+    app_step(&a);
+    app_feed(&a, "\x1b[<0;3;2M");   /* second press: the chain selects */
+    app_step(&a);
+    ASSERT_TRUE(a.edit[0].view.has_selection);
+    ASSERT_EQ(0, a.edit[0].view.sel_col0);
+    ASSERT_EQ(5, a.edit[0].view.sel_col1);
+    ASSERT_EQ(5, a.edit[0].view.caret_col);
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, DoubleClickTimeoutResets)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    td_write(&td, "doc.txt", "alpha beta\n");
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "doc.txt", (char[300]){0},
+                                         300)));
+    app_step(&a);
+
+    app_feed(&a, "\x1b[<0;3;2M");
+    app_step(&a);
+    f.now = 500000;                  /* beyond the 400 ms window */
+    app_feed(&a, "\x1b[<0;3;2M");
+    app_step(&a);
+    ASSERT_FALSE(a.edit[0].view.has_selection);
+    ASSERT_EQ(2, a.edit[0].view.caret_col);
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, TripleClickSelectsLine)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    td_write(&td, "doc.txt", "alpha beta\n");
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "doc.txt", (char[300]){0},
+                                         300)));
+    app_step(&a);
+
+    app_feed(&a, "\x1b[<0;3;2M");   /* three presses inside the window */
+    app_feed(&a, "\x1b[<0;3;2M");
+    app_feed(&a, "\x1b[<0;3;2M");
+    app_step(&a);
+    ASSERT_TRUE(a.edit[0].view.has_selection);
+    ASSERT_EQ(0, a.edit[0].view.sel_col0);
+    ASSERT_EQ(10, a.edit[0].view.sel_col1);
+    ASSERT_EQ(10, a.edit[0].view.caret_col);
+    ASSERT_EQ(0, a.click_count);     /* the chain restarts */
+
+    tty_app_close(&a);
+}
+
 UTEST(TtyApp, MouseWheelScrolls)
 {
     FakeOps f;
