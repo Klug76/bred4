@@ -50,6 +50,33 @@ struct TestRenderMac {
                          "light syntax palette covers every kind")
         MacTest.expectEq(RowPainter.Theme.dark().syntax.count, 15,
                          "dark syntax palette covers every kind")
+
+        /* Style bytes are kind + 1 (0 = plain), so the palette lookup is
+         * style - 2 — the same rule as the Windows renderer. */
+        let theme = RowPainter.Theme()
+        func same(_ a: CGColor, _ b: CGColor) -> Bool {
+            guard let ca = a.components, let cb = b.components else {
+                return false
+            }
+            return ca == cb
+        }
+        MacTest.expect(
+            same(RowPainter.syntaxColor(style: 2, theme: theme),
+                 theme.syntax[0]),
+            "style 2 is the comment slot")
+        MacTest.expect(
+            same(RowPainter.syntaxColor(
+                     style: Int(BRD_LEX_K_MARKUP.rawValue) + 1, theme: theme),
+                 theme.syntax[13]),
+            "markup keeps its slot")
+        MacTest.expect(
+            same(RowPainter.syntaxColor(
+                     style: Int(BRD_LEX_K_INVALID.rawValue) + 1, theme: theme),
+                 theme.syntax[14]),
+            "invalid keeps its slot")
+        MacTest.expect(
+            same(RowPainter.syntaxColor(style: 1, theme: theme), theme.fg),
+            "style 1 falls back to the text colour")
     }
 
     /* Swift↔C glyph-policy interop: the exact substitution pattern from

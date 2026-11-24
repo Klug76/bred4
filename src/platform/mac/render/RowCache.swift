@@ -130,7 +130,7 @@ final class RowCache {
         guard n > 0, let spans = spans else { return styles }
         for s in 0..<Int(n) {
             let span = spans[s]
-            let style = UInt8(min(Int(span.kind), 14) + 1)
+            let style = UInt8(min(Int(span.kind), 15) + 1)
             var lo = 0
             var hi = count
             while lo < hi {
