@@ -4560,10 +4560,11 @@ UTEST(TtyApp, FindKeepsTheRestOfTheLine)
 
 UTEST(TtyApp, ControlUnitsNeverReachTheTerminal)
 {
-    /* a NUL makes it binary; NUL is a one-cell blank, every other control
-     * unit holds two cells */
+    /* a NUL makes it binary and is painted as a one-cell blank; ENQ is the
+     * byte PuTTY answers with its own name, so the fixture keeps it; every
+     * other control unit holds two cells */
     static const uint8_t bin[] =
-        "a\x00\x07\x0e\x1b[6n\x7f\xc2\x9b\xc2\x80Z\n";
+        "a\x00\x07\x0e\x05\x1b[6n\x7f\xc2\x9b\xc2\x80Z\n";
     FakeOps f;
     fake_init(&f);
     TempDir td;
@@ -4585,14 +4586,16 @@ UTEST(TtyApp, ControlUnitsNeverReachTheTerminal)
     ASSERT_TRUE(cell_is(&a, 1, 3, 'G'));
     ASSERT_TRUE(cell_is(&a, 1, 4, '^'));   /* SO */
     ASSERT_TRUE(cell_is(&a, 1, 5, 'N'));
-    ASSERT_TRUE(cell_is(&a, 1, 6, '^'));   /* ESC */
-    ASSERT_TRUE(cell_is(&a, 1, 7, '['));
-    ASSERT_TRUE(cell_flags(&a, 1, 6, BRD_TTY_CF_DIM));
-    ASSERT_TRUE(cell_is(&a, 1, 11, '^'));  /* DEL */
-    ASSERT_TRUE(cell_is(&a, 1, 12, '?'));
-    ASSERT_TRUE(cell_is(&a, 1, 13, 0x00D7));   /* C1: the escape sign */
-    ASSERT_TRUE(cell_is(&a, 1, 15, 0x00D7));
-    ASSERT_TRUE(cell_is(&a, 1, 17, 'Z'));
+    ASSERT_TRUE(cell_is(&a, 1, 6, '^'));   /* ENQ: the PuTTY answerback */
+    ASSERT_TRUE(cell_is(&a, 1, 7, 'E'));
+    ASSERT_TRUE(cell_is(&a, 1, 8, '^'));   /* ESC */
+    ASSERT_TRUE(cell_is(&a, 1, 9, '['));
+    ASSERT_TRUE(cell_flags(&a, 1, 8, BRD_TTY_CF_DIM));
+    ASSERT_TRUE(cell_is(&a, 1, 13, '^'));  /* DEL */
+    ASSERT_TRUE(cell_is(&a, 1, 14, '?'));
+    ASSERT_TRUE(cell_is(&a, 1, 15, 0x00D7));   /* C1: the escape sign */
+    ASSERT_TRUE(cell_is(&a, 1, 17, 0x00D7));
+    ASSERT_TRUE(cell_is(&a, 1, 19, 'Z'));
     ASSERT_TRUE(out_is_control_free(&f));
 
     /* the frame alone types nothing: the document stays clean */
