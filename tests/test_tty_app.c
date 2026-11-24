@@ -3869,6 +3869,32 @@ UTEST(TtyApp, MruLoadCanonicalizesLegacyPaths)
     else unsetenv("XDG_CONFIG_HOME");
 }
 
+UTEST(TtyApp, FailedOpenShowsHeldMessage)
+{
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+
+    ASSERT_FALSE(tty_app_load(&a, "/nonexistent/br4-missing.txt"));
+    ASSERT_TRUE(a.msg[0] != 0);
+    ASSERT_TRUE(a.needs_paint);
+    ASSERT_TRUE(strstr(a.msg, "open:") != NULL);
+
+    /* the mouse release that follows a menu click must not wipe it */
+    app_feed(&a, "\x1b[<0;3;2m");
+    app_step(&a);
+    ASSERT_TRUE(a.msg[0] != 0);
+
+    f.now = TTY_MSG_HOLD_US + 1;
+    app_step(&a);
+    ASSERT_TRUE(a.msg[0] == 0);
+
+    tty_app_close(&a);
+}
+
 /* Hermetic config: a live br4 run writes mru.ini/find.ini into the
  * real ~/.config/bred4; the assertions here must not see them. */
 UTEST_STATE();

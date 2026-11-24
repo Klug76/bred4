@@ -849,7 +849,10 @@ static void paste_end(BrdTtyApp *a)
 
 void tty_keys_event(BrdTtyApp *a, const BrdTtyEvent *ev)
 {
-    a->msg[0] = 0;
+    if (a->msg[0] && (a->msg_hold_us == 0 || a->now_us >= a->msg_hold_us)) {
+        a->msg[0] = 0;
+        a->msg_hold_us = 0;
+    }
     /* input activity postpones the heavy scan steps (win lex_quiet_touch) */
     switch (ev->kind) {
     case BRD_TTY_EV_TEXT:
