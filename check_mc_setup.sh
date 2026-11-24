@@ -46,11 +46,14 @@ done
 
 echo
 echo "== what fresh shells see"
+fresh_ok=0
 if command -v bash >/dev/null 2>&1; then
-    printf "  login bash      : "
-    bash -lc 'printf "%s | %s\n" "${EDITOR:-unset}" "$(command -v br4 || echo br4-missing)"' 2>/dev/null
-    printf "  interactive bash: "
-    bash -ic 'printf "%s | %s\n" "${EDITOR:-unset}" "$(command -v br4 || echo br4-missing)"' 2>/dev/null
+    login_view=$(bash -lc 'printf "%s | %s" "${EDITOR:-unset}" "$(command -v br4 || echo br4-missing)"' 2>/dev/null)
+    inter_view=$(bash -ic 'printf "%s | %s" "${EDITOR:-unset}" "$(command -v br4 || echo br4-missing)"' 2>/dev/null)
+    echo "  login bash      : $login_view"
+    echo "  interactive bash: $inter_view"
+    case "$login_view" in br4*) fresh_ok=1 ;; esac
+    case "$inter_view" in br4*) fresh_ok=1 ;; esac
 fi
 
 echo
@@ -81,8 +84,14 @@ echo "== verdict hints"
 if ! command -v br4 >/dev/null 2>&1; then
     echo "  br4 not in PATH: run ./install.sh and add ~/.local/bin to PATH."
 fi
-if [ "$found" -eq 1 ]; then
-    echo "  An mc is running now: if its EDITOR is missing/vi, it started"
-    echo "  before the change. Close it, open a NEW terminal, start mc again."
+if [ -z "${EDITOR:-}" ] && [ "$fresh_ok" -eq 1 ]; then
+    echo "  THIS shell has no EDITOR while fresh shells do: it started"
+    echo "  before the rc change (or it is a long-lived tmux/screen session)."
+    echo "  An mc started from here inherits the empty EDITOR and runs vi."
+    echo "  Fix now:   export EDITOR=br4     (then start mc from this shell)"
+    echo "  Permanent: exec bash -l  or open a NEW terminal (tmux: restart it)"
 fi
-echo "  After fixing: open a NEW terminal, restart mc (F4)."
+if [ "$found" -eq 1 ]; then
+    echo "  An mc is running now: it keeps the environment it started with."
+fi
+echo "  After fixing: start mc from a shell where EDITOR=br4, then F4."

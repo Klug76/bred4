@@ -194,8 +194,11 @@ git clone https://<TOKEN>@github.com/Klug76/bred4.git
 - предупреждает, если `br4` не в PATH.
 
 Если F4 открывает **vi**, значит mc перешёл на внешний редактор, но не
-видит `EDITOR` (обычно login-shell bash читает `~/.bash_profile`, а не
-`~/.bashrc`) или `br4` нет в PATH у mc. Скрипт `check_mc_setup.sh` рядом
+видит `EDITOR`: либо login-shell bash читает `~/.bash_profile` (а не
+только `~/.bashrc`), либо сама сессия стартовала до правки rc (частая
+причина — долгоживущий tmux/screen, который держит старое окружение),
+либо `br4` нет в PATH у mc. В текущей сессии лечится `export EDITOR=br4`
+перед запуском mc или `exec bash -l`; в tmux — перезапуск сервера/сессии. Скрипт `check_mc_setup.sh` рядом
 показывает шелл, PATH, `use_internal_edit`, rc-файлы и что увидит свежий
 login/interactive shell:
 
