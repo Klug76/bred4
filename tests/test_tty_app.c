@@ -624,6 +624,10 @@ UTEST(TtyApp, EscChainSelectionThenClose)
     app_step(&a);
     ASSERT_FALSE(a.edit[0].view.has_selection);
     ASSERT_FALSE(a.quit);       /* still editing: the doc is dirty */
+    app_feed(&a, "\x1b");       /* first ESC of the pair: only a hint */
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_NONE, a.mode);
+    ASSERT_TRUE(strstr(a.msg, "press Esc again") != NULL);
     app_feed(&a, "\x1b");       /* second ESC → the save prompt */
     app_step(&a);
     ASSERT_EQ(TTY_MODE_CONFIRM, a.mode);
@@ -1518,6 +1522,9 @@ UTEST(TtyApp, PasteIgnoredInOverlays)
     app_step(&a);
 
     /* dirty-confirm */
+    app_feed(&a, "\x1b");       /* first ESC of the pair: hint only */
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_NONE, a.mode);
     app_feed(&a, "\x1b");       /* no selection, dirty → confirm */
     app_step(&a);
     ASSERT_EQ(TTY_MODE_CONFIRM, a.mode);
@@ -1600,6 +1607,8 @@ UTEST(TtyApp, MenubarClickKeepsModalMode)
     app_step(&a);
 
     app_feed(&a, "A");
+    app_step(&a);
+    app_feed(&a, "\x1b");       /* first ESC of the pair: hint only */
     app_step(&a);
     app_feed(&a, "\x1b");       /* dirty → confirm */
     app_step(&a);
@@ -3417,6 +3426,7 @@ UTEST(TtyApp, GutterClickSelectsLine)
     BrdTtyApp a;
     BrdTtyOps ops = fake_ops(&f);
     ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = true;
     ASSERT_TRUE(tty_app_load(&a, td_path(&td, "doc.txt", (char[300]){0},
                                          300)));
     app_step(&a);
@@ -3445,6 +3455,7 @@ UTEST(TtyApp, GutterDragSelectsLines)
     BrdTtyApp a;
     BrdTtyOps ops = fake_ops(&f);
     ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = true;
     ASSERT_TRUE(tty_app_load(&a, td_path(&td, "doc.txt", (char[300]){0},
                                          300)));
     app_step(&a);
@@ -3490,6 +3501,7 @@ UTEST(TtyApp, GutterClickWrappedSelectsLogicalLine)
     BrdTtyApp a;
     BrdTtyOps ops = fake_ops(&f);
     ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = true;
     ASSERT_TRUE(tty_app_load(&a, td_path(&td, "long.txt", (char[300]){0},
                                          300)));
     app_feed(&a, "\x1b\x7a");   /* Alt+Z → wrap */
@@ -4454,6 +4466,33 @@ UTEST(TtyApp, PromptPastesViaExecFallback)
     app_step(&a);
     ASSERT_TRUE(exec_read_called);
     ASSERT_TRUE(strstr(a.mb.buf, "from-exec") != NULL);
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, EscTwiceQuitsCleanDocument)
+{
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+
+    app_feed(&a, "\x1b");              /* first Esc: a hint, no exit */
+    app_step(&a);
+    ASSERT_FALSE(a.quit);
+    ASSERT_TRUE(strstr(a.msg, "press Esc again") != NULL);
+
+    /* the pair expired: the next Esc starts a fresh one */
+    f.now += 2000000;
+    app_feed(&a, "\x1b");
+    app_step(&a);
+    ASSERT_FALSE(a.quit);
+
+    app_feed(&a, "\x1b");              /* second Esc within the window */
+    app_step(&a);
+    ASSERT_TRUE(a.quit);
 
     tty_app_close(&a);
 }
