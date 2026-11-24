@@ -245,3 +245,8 @@
 - **Тесты.** `TtyApp.WrapCaretSurvivesMegaLineSwitch` (1 МБ одна строка + wrap → XML, курсор следует за кареткой), `TtyApp.WrapCaretFollowsOnShortLines` (короткие строки под wrap, screen col == caret col). В `MenuUndecodableNavWorks` учтены два новых пункта меню.
 - **Баг 2 (Ctrl+Home/End).** Headless-тест с `CSI 1;5H/F` подтверждает, что приложение обрабатывает модифицированные Home/End корректно (в т.ч. под wrap) — значит, Terminal.app не доставляет комбинацию (на mac-клавиатурах Home/End = Fn+←/→). Добавлены гарантированные пункты меню Search → `Go to Start of File` / `Go to End of File` (`TTY_ACT_MOVE`, `en_nonempty`). Точную привязку под конкретный терминал решим по выводу `cat -v` от автора.
 - **Прогоны.** `test_tty_app` 120/120, полный набор 55/55.
+## 2026-11-24 — края документа: решение «только меню»
+
+- **Проверка автора:** `cat -v` на Ctrl+Home, Ctrl+End и Ctrl+← не дал **ничего** — Terminal.app эти комбинации не отправляет (macOS забирает Ctrl+стрелки на Spaces/Mission Control). Option-комбинации автору недоступны («на PC-клавиатуре нет Option»). Остаются Ctrl+буквы (C0-байты), обычные клавиши и меню.
+- **Решение автора:** новых клавиш не вводить, оставить только меню Search → `Go to Start of File` / `Go to End of File` (добавлены ранее в `b4220c2`; `TTY_ACT_MOVE` + `en_nonempty`).
+- **Следствие, записанное в доки:** Ctrl+Home/End в tty работают лишь при доставке терминалом; шаг по словам Ctrl+←/→ на macOS-терминале в этой связке тоже не доставляется (удаление слов Ctrl+Backspace/Delete работает — идёт C0-байтами). В `docs/keys.md` §Поиск добавлен пункт про меню-путь к краям файла и причину.
