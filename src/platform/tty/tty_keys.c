@@ -119,6 +119,49 @@ static const TtyBind k_binds[] = {
     { 0, 'r', BRD_TTY_MOD_CTRL,                TTY_ACT_REPLACE, 0 },
 };
 
+uint32_t tty_ev_first_cp(const BrdTtyEvent *ev)
+{
+    const uint8_t *p = ev->utf8_len ? ev->utf8 : ev->bytes;
+    uint32_t n = ev->utf8_len ? ev->utf8_len : ev->len;
+    if (!p || !n) return 0;
+    uint8_t c = p[0];
+    if (c < 0x80) return c;
+    if ((c & 0xE0) == 0xC0 && n >= 2)
+        return ((uint32_t)(c & 0x1Fu) << 6) | (p[1] & 0x3Fu);
+    if ((c & 0xF0) == 0xE0 && n >= 3)
+        return ((uint32_t)(c & 0x0Fu) << 12)
+             | ((uint32_t)(p[1] & 0x3Fu) << 6) | (p[2] & 0x3Fu);
+    if ((c & 0xF8) == 0xF0 && n >= 4)
+        return ((uint32_t)(c & 0x07u) << 18)
+             | ((uint32_t)(p[1] & 0x3Fu) << 12)
+             | ((uint32_t)(p[2] & 0x3Fu) << 6) | (p[3] & 0x3Fu);
+    return c;
+}
+
+uint32_t tty_key_qwerty_letter(uint32_t cp)
+{
+    static const struct { uint32_t ru, en; } pairs[] = {
+        { 0x0439, 'q' }, { 0x0446, 'w' }, { 0x0443, 'e' }, { 0x043A, 'r' },
+        { 0x0435, 't' }, { 0x043D, 'y' }, { 0x0433, 'u' }, { 0x0448, 'i' },
+        { 0x0449, 'o' }, { 0x0437, 'p' }, { 0x0444, 'a' }, { 0x044B, 's' },
+        { 0x0432, 'd' }, { 0x0430, 'f' }, { 0x043F, 'g' }, { 0x0440, 'h' },
+        { 0x043E, 'j' }, { 0x043B, 'k' }, { 0x0434, 'l' }, { 0x044F, 'z' },
+        { 0x0447, 'x' }, { 0x0441, 'c' }, { 0x043C, 'v' }, { 0x0438, 'b' },
+        { 0x0442, 'n' }, { 0x044C, 'm' }, { 0x0451, '`' },
+    };
+    if (cp == 0x0401) return '`';             /* Ё */
+    bool upper = false;
+    uint32_t lower = cp;
+    if (cp >= 0x0410 && cp <= 0x042F) {
+        lower = cp + 0x20;
+        upper = true;
+    }
+    for (size_t i = 0; i < sizeof pairs / sizeof pairs[0]; i++)
+        if (pairs[i].ru == lower)
+            return upper ? pairs[i].en - 0x20 : pairs[i].en;
+    return cp;
+}
+
 static const TtyBind *bind_match(BrdTtyKey key, uint32_t cp, uint32_t mods,
                                  bool blind_shift)
 {
@@ -486,8 +529,11 @@ static void handle_confirm(BrdTtyApp *a, const BrdTtyEvent *ev)
         return;
     }
     if (ev->kind != BRD_TTY_EV_TEXT || ev->mods) return;
-    uint8_t ch = ev->utf8_len ? ev->utf8[0] : (ev->len ? ev->bytes[0] : 0);
-    confirm_answer(a, (char)ch);
+    uint32_t cp = tty_ev_first_cp(ev);
+    char ch = 0;
+    if (cp == 'y' || cp == 'Y' || cp == 0x043D || cp == 0x041D) ch = 'y';
+    else if (cp == 'n' || cp == 'N' || cp == 0x0442 || cp == 0x0422) ch = 'n';
+    if (ch) confirm_answer(a, ch);
 }
 
 static void handle_mode(BrdTtyApp *a, const BrdTtyEvent *ev)
@@ -769,12 +815,9 @@ static void tty_keys_mouse(BrdTtyApp *a, const BrdTtyEvent *ev)
 static void event_text(BrdTtyApp *a, const BrdTtyEvent *ev)
 {
     uint32_t mods = ev->mods;
-    uint32_t cp = 0;
-    if (ev->utf8_len && ev->utf8[0] < 0x80)
-        cp = ev->utf8[0];
-    else if (!ev->utf8_len && ev->len == 1 && ev->bytes[0] < 0x80)
-        cp = ev->bytes[0];
+    uint32_t cp = tty_ev_first_cp(ev);
     if ((mods & BRD_TTY_MOD_CTRL) && cp >= 'A' && cp <= 'Z') cp |= 0x20u;
+    if (mods & BRD_TTY_MOD_ALT) cp = tty_key_qwerty_letter(cp);
 
     if (a->mode != TTY_MODE_NONE) {
         handle_mode(a, ev);

@@ -53,6 +53,13 @@ void tty_keys_event(struct BrdTtyApp *a, const BrdTtyEvent *ev);
 void tty_keys_exec_action(struct BrdTtyApp *a, TtyAction act, int arg,
                           bool extend);
 
+/* First codepoint of a TEXT event; 0 when the event carries no text. */
+uint32_t tty_ev_first_cp(const BrdTtyEvent *ev);
+
+/* The QWERTY letter printed at the same physical key (ЙЦУКЕН → QWERTY),
+ * so Alt+letter shortcuts do not depend on the input layout. */
+uint32_t tty_key_qwerty_letter(uint32_t cp);
+
 /* The exec fallback of the clipboard flow (the OSC 52 query timed out). */
 void tty_keys_paste_via_exec(struct BrdTtyApp *a, bool plain);
 

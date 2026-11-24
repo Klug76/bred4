@@ -79,7 +79,7 @@ typedef struct {
     /* sequence assembly */
     uint8_t      seq[64];
     uint32_t     seq_len;
-    bool         seq_esc, seq_csi, seq_ss3, seq_osc;
+    bool         seq_esc, seq_csi, seq_ss3, seq_osc, seq_utf8;
     /* OSC 52 collection (malloc'd, grows as the response arrives) */
     uint8_t     *osc_buf;
     uint32_t     osc_len, osc_cap;

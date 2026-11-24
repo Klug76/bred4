@@ -828,9 +828,8 @@ void tty_minibuf_key(BrdTtyApp *a, const BrdTtyEvent *ev)
     }
     if (ev->kind != BRD_TTY_EV_TEXT) return;
     if (ev->mods == BRD_TTY_MOD_ALT) {
-        uint8_t ch = ev->utf8_len ? ev->utf8[0]
-                                  : (ev->len ? ev->bytes[0] : 0);
-        if (ch >= 'A' && ch <= 'Z') ch = (uint8_t)(ch + 0x20);
+        uint32_t ch = tty_key_qwerty_letter(tty_ev_first_cp(ev));
+        if (ch >= 'A' && ch <= 'Z') ch += 0x20;
         bool search_prompt = a->mb.kind == TTY_MB_FIND
                           || a->mb.kind == TTY_MB_REPLACE;
         if (search_prompt && ch == 'c')

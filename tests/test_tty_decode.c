@@ -198,6 +198,21 @@ UTEST(TtyDecode, LinuxConsoleFunctionKeys)
     rec_expect_key(&s, 4, BRD_TTY_KEY_F5, 0);
 }
 
+UTEST(TtyDecode, AltCyrillicLetter)
+{
+    RecStream s;
+    rec_run(&s, ESC "\xd1\x8f", false, false);   /* Alt+Я (RU z key) */
+    ASSERT_EQ(0, s.fail);
+    ASSERT_EQ(1, s.n);
+    rec_expect_text(&s, 0, BRD_TTY_MOD_ALT, "\xd1\x8f");
+
+    /* the ESC + UTF-8 pair split across reads still assembles */
+    rec_run(&s, ESC "\xd1\x8f", true, false);
+    ASSERT_EQ(0, s.fail);
+    ASSERT_EQ(1, s.n);
+    rec_expect_text(&s, 0, BRD_TTY_MOD_ALT, "\xd1\x8f");
+}
+
 UTEST(TtyDecode, EnterTabBackspace)
 {
     RecStream s;
