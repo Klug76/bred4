@@ -1,0 +1,28 @@
+# Bred4 visual sample for the SSH config grammar.
+Port 22
+AddressFamily any
+ListenAddress 0.0.0.0
+
+HostKey /etc/ssh/ssh_host_ed25519_key
+HostKey /etc/ssh/ssh_host_rsa_key
+
+PermitRootLogin no
+PasswordAuthentication yes
+KbdInteractiveAuthentication no
+UsePAM yes
+X11Forwarding no
+AllowTcpForwarding no
+ClientAliveInterval 300
+ClientAliveCountMax 2
+MaxAuthTries 4
+LogLevel VERBOSE
+Banner /etc/issue.net
+
+# Restrict the admin group to key-only access.
+Match Group admins
+    PasswordAuthentication no
+    PubkeyAuthentication yes
+    AuthorizedKeysFile %h/.ssh/authorized_keys
+
+Subsystem sftp /usr/lib/openssh/sftp-server
+Include /etc/ssh/sshd_config.d/*.conf
