@@ -337,6 +337,29 @@ struct TestSessionMac {
         } else {
             MacTest.expect(false, "mru view survives reload")
         }
+
+        /* Name identity follows macOS (case-insensitive), and a matching
+         * entry adopts the caller's spelling. */
+        reloaded.touch(path: "/tmp/MiXeD.txt", view: persist, encoding: 1)
+        reloaded.touch(path: "/tmp/mixed.TXT", view: persist, encoding: 1)
+        MacTest.expectEq(reloaded.paths.first, "/tmp/mixed.TXT",
+                         "mru folds the name case and keeps the last spelling")
+        MacTest.expect(reloaded.view(for: "/tmp/MIXED.txt") != nil,
+                       "mru view lookup folds the name case")
+
+        /* Paths are stored, never resolved: a link and its target are two
+         * entries by design. */
+        let target = url(dir, "target.txt")
+        let link = url(dir, "link.txt")
+        try? "x".write(to: target, atomically: true, encoding: .utf8)
+        try? FileManager.default.createSymbolicLink(at: link,
+                                                   withDestinationURL: target)
+        reloaded.touch(path: link.path)
+        reloaded.touch(path: target.path)
+        let aliases = reloaded.paths.filter {
+            $0 == link.path || $0 == target.path
+        }
+        MacTest.expectEq(aliases.count, 2, "mru keeps a link and its target apart")
     }
 
     private static func testSettingsStore(_ dir: URL) {
