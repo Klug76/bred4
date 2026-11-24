@@ -334,6 +334,16 @@ enum RowPainter {
         ctx.fill(CGRect(x: x, y: rowBottom + 1, width: xEnd - x, height: height))
     }
 
+    /* Style bytes are span kind + 1 (0 = plain), the same convention the
+     * Windows renderer uses; the palette is indexed from the comment slot. */
+    static func syntaxColor(style: Int, theme: Theme) -> CGColor {
+        if style >= 2 {
+            let index = style - 2
+            if index < theme.syntax.count { return theme.syntax[index] }
+        }
+        return theme.fg
+    }
+
     private static func drawRow(ctx: CGContext, metrics: GridMetrics,
                                 hScroll: UInt32, textOrigin: CGFloat,
                                 data: RowDisplayData, styles: [UInt8],
@@ -345,11 +355,7 @@ enum RowPainter {
             if c.firstCell >= clipEndCell { break }
             let style = index < styles.count ? Int(styles[index]) : 0
             if style != lastStyle {
-                if style > 0 && style <= theme.syntax.count {
-                    ctx.setFillColor(theme.syntax[style - 1])
-                } else {
-                    ctx.setFillColor(theme.fg)
-                }
+                ctx.setFillColor(syntaxColor(style: style, theme: theme))
                 lastStyle = style
             }
             let clusterX = textOrigin

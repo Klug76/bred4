@@ -58,3 +58,10 @@
 ## 2026-11-25 — поправка по MRU: маска в policy не понадобилась
 
 Отбрасывание относительных записей при load сделано компакцией списка (free + сдвиг), а не `brd_mru_remove` по пути: на mac свёртка могла снять не ту запись, если в списке оказались две относительные записи, различающиеся регистром. Поэтому маска `brd_mru_remove(` в `check_fs_policy_tty.cmake` убрана — токен `realpath(` остался. Тест `MruLoadDropsRelativePaths` расширен двумя относительными записями с разным регистром; `test_tty_app` 139/139, политики зелёные.
+## 2026-11-25 — GUI-приёмка mac: 37 языков, пять образцов и фикс сдвига палитры
+
+**Приёмка.** `build/bred4.app` открыл пять образцов (`assets/lex/build/*`) и `paths`-случай (`etc/nginx/sites-available/default` без расширения) — подсветка на всех, подсказка пути работает. View → Syntax: Auto/Off + 7 групп, 37 языков, пять новых (Nginx, Apache, Samba, systemd, SSH Config) в Build & Ops. Ручной выбор Nginx применён к `neutral.txt` — палитра сменилась.
+
+**Дефект (исправлен).** Markdown в mac GUI был целиком красным: `RowCache` клампил kind в style как `min(kind,14)+1`, а `RowPainter` индексировал `syntax[style-1]`; Windows индексирует `style-2`. Сдвиг на слот: comment→string, string→keyword, type→function, markup→invalid (красный), invalid→markup. Исправлено: style = `min(kind,15)+1` (kind 15 → style 16), новый `RowPainter.syntaxColor(style:theme:)` индексирует `style-2` и отдаёт `fg` для style < 2 — как в win. Регресс-тест в `test_render_mac` (style 2 → comment, markup → 13, invalid → 14, style 1 → fg).
+
+**Проверка.** `test_render_mac` зелёный (новые строки), `ctest -LE perf` 55/55. Тестовые записи MRU (`/tmp/bred4-accept/*`) убраны из `~/Library/Application Support/Bred4/mru.ini` после закрытия окон, прежние записи остались.
