@@ -1,12 +1,11 @@
 import CoreGraphics
-import CoreText
 import Foundation
 import ImageIO
 
 /* Regenerates the macOS app icon: a 1024 px master PNG plus a full
- * .iconset compiled by /usr/bin/iconutil. The motif follows the Win32
- * icon (res/ico1.ico): a document page with a folded corner, text lines
- * and a red bookmark carrying the "4". Usage:
+ * .iconset compiled by /usr/bin/iconutil. The motif is a document page
+ * with a folded corner and text lines; the Win32 icon (res/ico1.ico) is
+ * a separate resource. Usage:
  *
  *   swift tools/make_icon_mac.swift res/bred4_1024.png res/bred4.icns
  */
@@ -57,28 +56,6 @@ func fillGradient(_ ctx: CGContext, _ path: CGPath, from: CGColor, to: CGColor,
     ctx.drawLinearGradient(gradient, start: start, end: end,
                            options: [.drawsBeforeStartLocation,
                                      .drawsAfterEndLocation])
-    ctx.restoreGState()
-}
-
-func drawFour(_ ctx: CGContext, center: CGPoint, size: CGFloat) {
-    var font = CTFontCreateUIFontForLanguage(.system, size, nil)
-        ?? CTFontCreateWithName("Helvetica" as CFString, size, nil)
-    font = CTFontCreateCopyWithSymbolicTraits(font, size, nil,
-                                              .boldTrait, .boldTrait) ?? font
-    let attributes: [CFString: Any] = [
-        kCTFontAttributeName: font,
-        kCTForegroundColorAttributeName: color(0xFFFFFF, 0.97),
-    ]
-    let string = CFAttributedStringCreate(nil, "4" as CFString,
-                                          attributes as CFDictionary)!
-    let line = CTLineCreateWithAttributedString(string)
-    let bounds = CTLineGetBoundsWithOptions(line, .useGlyphPathBounds)
-    ctx.saveGState()
-    ctx.translateBy(x: center.x - bounds.width / 2 - bounds.origin.x,
-                    y: center.y + bounds.height / 2 + bounds.origin.y)
-    ctx.scaleBy(x: 1, y: -1)
-    ctx.textPosition = .zero
-    CTLineDraw(line, ctx)
     ctx.restoreGState()
 }
 
@@ -141,30 +118,6 @@ func drawIcon(_ ctx: CGContext) {
         ctx.fillPath()
         y += 56
     }
-
-    let tabRect = CGRect(x: 196, y: 424, width: 152, height: 288)
-    let tab = roundedRect(tabRect, 26)
-    ctx.saveGState()
-    ctx.setShadow(offset: CGSize(width: 0, height: 10), blur: 24,
-                  color: color(0x5A0C08, 0.30))
-    ctx.addPath(tab)
-    ctx.setFillColor(color(0xD8352C))
-    ctx.fillPath()
-    ctx.restoreGState()
-    fillGradient(ctx, tab, from: color(0xF3564D), to: color(0xC01F18),
-                 start: CGPoint(x: tabRect.midX, y: tabRect.minY),
-                 end: CGPoint(x: tabRect.midX, y: tabRect.maxY))
-    ctx.addPath(tab)
-    ctx.setStrokeColor(color(0x8E120D, 0.55))
-    ctx.setLineWidth(2)
-    ctx.strokePath()
-    ctx.addPath(roundedRect(CGRect(x: tabRect.minX + 8, y: tabRect.minY + 8,
-                                   width: tabRect.width - 16, height: 62),
-                             20))
-    ctx.setFillColor(color(0xFFFFFF, 0.14))
-    ctx.fillPath()
-    drawFour(ctx, center: CGPoint(x: tabRect.midX, y: tabRect.midY + 6),
-             size: 156)
 }
 
 func makeMaster() -> CGImage {

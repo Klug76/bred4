@@ -68,3 +68,8 @@
 ## 2026-11-25 — Dock-запуск GUI: симлинк ~/Applications/bred4.app
 
 Создан `~/Applications` и симлинк `bred4.app` → `build/bred4.app`; приложение запущено из него (`open ~/Applications/bred4.app`, pid 22713). LaunchServices отдаёт разрешённый путь (`lsappinfo` → `bundle path = .../build/bred4.app`), поэтому «Keep in Dock» из меню работающего приложения, скорее всего, запинит build-путь, а не симлинк; проверка — `defaults read com.apple.dock persistent-apps` после pin. Install-правило для `bred4_mac` отложено до стабилизации Release (записано в `facts-macos.md`).
+## 2026-11-25 — mac-иконка без бейджа «4»
+
+Из `tools/make_icon_mac.swift` убрана красная вкладка с цифрой «4» (читалась как бейдж непрочитанных уведомлений) вместе с `drawFour` и `import CoreText`; `res/bred4_1024.png` и `res/bred4.icns` перегенерированы, бандл пересобран, приложение перезапущено из `~/Applications/bred4.app`. Win32 `res/ico1.ico` не трогался — mac-иконка отдельная.
+
+Dock-pin, сделанный пользователем, лёг на `build/bred4.app`, не на симлинк (`defaults read com.apple.dock persistent-apps` → `file:///Users/.../build/bred4.app/`): LaunchServices отдаёт разрешённый путь. Симлинк остаётся для запуска, Dock — на build-пути; после `clean.sh` иконка оживает после следующей сборки. Новая иконка в Dock видна (снимок полосы экрана), кэш не понадобился.
