@@ -198,7 +198,13 @@ git clone https://<TOKEN>@github.com/Klug76/bred4.git
 только `~/.bashrc`), либо сама сессия стартовала до правки rc (частая
 причина — долгоживущий tmux/screen, который держит старое окружение),
 либо `br4` нет в PATH у mc. В текущей сессии лечится `export EDITOR=br4`
-перед запуском mc или `exec bash -l`; в tmux — перезапуск сервера/сессии. Скрипт `check_mc_setup.sh` рядом
+перед запуском mc или `exec bash -l`; в tmux — перезапуск сервера/сессии.
+Скрипт можно запускать **sourced** — тогда он экспортирует `EDITOR` в
+текущий шелл сам (обычный `sh script` этого не может по природе Unix):
+
+```
+. /netdir/files/bred4/mc_br4_setup.sh      # bash/zsh: и настройка, и текущий шелл
+``` Скрипт `check_mc_setup.sh` рядом
 показывает шелл, PATH, `use_internal_edit`, rc-файлы и что увидит свежий
 login/interactive shell:
 

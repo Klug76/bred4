@@ -3,7 +3,17 @@
 #   use_internal_edit=false  in the mc ini ([Midnight-Commander])
 #   export EDITOR=br4        in the startup files of the login shell
 # Idempotent. Close every mc instance first: mc rewrites the ini on exit.
-set -eu
+# Run it sourced ('. ./mc_br4_setup.sh') to also fix the CURRENT shell:
+# a plain 'sh script' cannot export into its parent.
+sourced=0
+if [ -n "${BASH_SOURCE:-}" ] && [ "${BASH_SOURCE[0]}" != "$0" ]; then
+    sourced=1
+fi
+if [ "$sourced" -eq 1 ]; then
+    set -u      # never leave -e behind in the caller's shell
+else
+    set -eu
+fi
 
 if ! command -v br4 >/dev/null 2>&1; then
     echo "warning: br4 is not in PATH (./install.sh puts it into ~/.local/bin)"
@@ -96,5 +106,18 @@ echo "mc ini:   $ini  (use_internal_edit=false)"
 for rc in $rcs; do
     echo "shell rc: $rc  (export EDITOR=br4)"
 done
-echo "open a NEW terminal and restart mc; F4 opens br4, F3 stays internal"
+
+if [ "$sourced" -eq 1 ]; then
+    export EDITOR=br4
+    case ":$PATH:" in
+    *":$HOME/.local/bin:"*) ;;
+    *) [ -x "$HOME/.local/bin/br4" ] && export PATH="$HOME/.local/bin:$PATH" ;;
+    esac
+    echo "current shell: EDITOR=$EDITOR (mc started from here will use br4)"
+else
+    echo "current shell unchanged: a script cannot export into its parent."
+    echo "  fix now : export EDITOR=br4"
+    echo "  or next : . $0   (sourced mode exports into this shell)"
+fi
+echo "open a NEW terminal (or the fixed shell) and restart mc; F4 opens br4"
 echo "diagnose with: sh check_mc_setup.sh"
