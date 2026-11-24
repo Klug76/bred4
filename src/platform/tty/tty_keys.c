@@ -319,7 +319,7 @@ void tty_keys_exec_action(BrdTtyApp *a, TtyAction act, int arg, bool extend)
         tty_menu_toggle(a);
         return;
     case TTY_ACT_ABOUT:
-        snprintf(a->msg, sizeof a->msg, "bred4 terminal line");
+        tty_about_begin(a);
         return;
     case TTY_ACT_OPEN:
         tty_minibuf_open_flow(a);
@@ -498,6 +498,9 @@ static void handle_mode(BrdTtyApp *a, const BrdTtyEvent *ev)
         return;
     case TTY_MODE_SETTINGS:
         tty_settings_key(a, ev);
+        return;
+    case TTY_MODE_ABOUT:
+        tty_about_key(a, ev);
         return;
     default:
         return;
@@ -687,6 +690,10 @@ static void tty_keys_mouse(BrdTtyApp *a, const BrdTtyEvent *ev)
     if (a->mode == TTY_MODE_SETTINGS) {
         if (ev->mouse_act == BRD_TTY_MOUSE_PRESS)
             tty_settings_click(a, ev->mouse_row, ev->mouse_col);
+        return;
+    }
+    if (a->mode == TTY_MODE_ABOUT) {
+        if (ev->mouse_act == BRD_TTY_MOUSE_PRESS) tty_about_click(a);
         return;
     }
     if (ev->mouse_act == BRD_TTY_MOUSE_PRESS

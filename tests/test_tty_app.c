@@ -4051,6 +4051,39 @@ UTEST(TtyApp, ClearListDropsMruAndFile)
     else unsetenv("XDG_CONFIG_HOME");
 }
 
+UTEST(TtyApp, AboutOverlayShowsVersionAndCloses)
+{
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    app_step(&a);
+
+    tty_keys_exec_action(&a, TTY_ACT_ABOUT, 0, false);
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_ABOUT, a.mode);
+    ASSERT_TRUE(row_has(&a, 2, "About"));
+    ASSERT_TRUE(row_has(&a, 4, "br4"));
+    ASSERT_TRUE(row_has(&a, 4, "terminal line"));
+    const BrdTtyCell *bar = tty_screen_at(&a.cur, 0, 0);
+    ASSERT_TRUE(bar && bar->fg == a.theme.dim);
+
+    app_feed(&a, "\x1b[<0;5;10M");     /* a click anywhere closes */
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_NONE, a.mode);
+
+    tty_keys_exec_action(&a, TTY_ACT_ABOUT, 0, false);
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_ABOUT, a.mode);
+    app_feed(&a, "\x1b");
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_NONE, a.mode);
+
+    tty_app_close(&a);
+}
+
 /* Hermetic config: a live br4 run writes mru.ini/find.ini into the
  * real ~/.config/bred4; the assertions here must not see them. */
 UTEST_STATE();
