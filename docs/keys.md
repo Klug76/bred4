@@ -197,7 +197,11 @@ Application — режим при изменении файла на диске 
   `BRD_FIND_PREF_LIVE` из find.ini; документ > 8 МБ — без live).
   На пустом документе find/replace/goto/next/prev недоступны (пункты
   меню погашены, Ctrl+F/F3/Ctrl+R/Ctrl+G показывают «document is
-  empty») — win parity.
+  empty») — win parity. Search → Go to Start of File / Go to End of
+  File — края документа; Ctrl+Home/End в tty срабатывают, только если
+  терминал их доставляет (macOS часто перехватывает Ctrl+стрелки —
+  Spaces/Mission Control, а Ctrl+Home на PC-клавиатуре не уходит в
+  приложение), поэтому в меню есть гарантированный путь.
 - **Вид**: Ctrl+8 / Alt+8 — невидимые (в Debug-сборке br4 включены
   при старте, если settings.ini не задаёт иное), Alt+Z — wrap,
   Ctrl+_ — сплит (win Ctrl+/ — основная клавиша `/`, в RU та же
