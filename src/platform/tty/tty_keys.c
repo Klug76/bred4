@@ -67,6 +67,7 @@ static const TtyBind k_binds[] = {
     { BRD_TTY_KEY_PAGE_DOWN, 0, BRD_TTY_MOD_ALT, TTY_ACT_CMD, BRD_EDIT_CMD_SCROLL_PAGE_DOWN },
     /* selection */
     { 0, 'a', BRD_TTY_MOD_CTRL, TTY_ACT_MOVE, BRD_EDIT_MOVE_SELECT_ALL },
+    { 0, 't', BRD_TTY_MOD_CTRL, TTY_ACT_MARK, 0 },
     /* diagnostics */
     { BRD_TTY_KEY_F8, 0, 0,                    TTY_ACT_CMD, BRD_EDIT_CMD_NEXT_ERROR },
     { BRD_TTY_KEY_F8, 0, BRD_TTY_MOD_SHIFT,    TTY_ACT_CMD, BRD_EDIT_CMD_PREV_ERROR },
@@ -321,9 +322,16 @@ static void split_toggle(BrdTtyApp *a)
 void tty_keys_exec_action(BrdTtyApp *a, TtyAction act, int arg, bool extend)
 {
     BrdEditState *st = &a->edit[a->pane];
+    if (act != TTY_ACT_MOVE && act != TTY_ACT_MARK) a->mark_latch = false;
     switch (act) {
     case TTY_ACT_MOVE:
-        brd_edit_move(st, (BrdEditMove)arg, extend, a->now_us, &a->vp[a->pane]);
+        if (arg == BRD_EDIT_MOVE_SELECT_ALL) a->mark_latch = false;
+        brd_edit_move(st, (BrdEditMove)arg, extend || a->mark_latch, a->now_us,
+                      &a->vp[a->pane]);
+        return;
+    case TTY_ACT_MARK:
+        a->mark_latch = !a->mark_latch;
+        a->needs_paint = true;
         return;
     case TTY_ACT_CMD:
         brd_edit_cmd(st, (BrdEditCmd)arg, a->now_us, &a->vp[a->pane]);
@@ -855,6 +863,11 @@ static void event_key(BrdTtyApp *a, const BrdTtyEvent *ev)
         return;
     }
     if (ev->key == BRD_TTY_KEY_ESC) {
+        if (a->mark_latch) {
+            /* Esc ends the mark; the next one clears the selection */
+            a->mark_latch = false;
+            return;
+        }
         if (any_selection(&a->edit[a->pane])) {
             brd_edit_move(&a->edit[a->pane], BRD_EDIT_MOVE_CLEAR_SELECTION,
                           false, a->now_us, &a->vp[a->pane]);
@@ -945,10 +958,13 @@ void tty_keys_event(BrdTtyApp *a, const BrdTtyEvent *ev)
     if (ev->kind == BRD_TTY_EV_TEXT || ev->kind == BRD_TTY_EV_KEY
         || ev->kind == BRD_TTY_EV_PASTE
         || ev->kind == BRD_TTY_EV_PASTE_BEGIN
-        || ev->kind == BRD_TTY_EV_PASTE_END
-        || (ev->kind == BRD_TTY_EV_MOUSE
-            && ev->mouse_act == BRD_TTY_MOUSE_PRESS))
+        || ev->kind == BRD_TTY_EV_PASTE_END)
         a->find_info[0] = 0;
+    if (ev->kind == BRD_TTY_EV_MOUSE
+        && ev->mouse_act == BRD_TTY_MOUSE_PRESS) {
+        a->find_info[0] = 0;
+        a->mark_latch = false;
+    }
     if (!(ev->kind == BRD_TTY_EV_KEY && ev->key == BRD_TTY_KEY_ESC)) {
         a->esc_us   = 0;
         a->esc_wait = false;

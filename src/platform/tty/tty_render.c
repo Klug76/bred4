@@ -483,6 +483,7 @@ static void status_details(BrdTtyApp *a, char *out, size_t cap)
     if (brd_edit_dirty(a->sess.doc, a->sess.saved_once))
         strncat(flag, "M ", sizeof flag - strlen(flag) - 1);
     if (v->overwrite) strncat(flag, "OVR ", sizeof flag - strlen(flag) - 1);
+    if (a->mark_latch) strncat(flag, "SEL ", sizeof flag - strlen(flag) - 1);
     if (v->wrap) strncat(flag, "WRAP", sizeof flag - strlen(flag) - 1);
     size_t flen = strlen(flag);
     if (flen && flag[flen - 1] == ' ') flag[flen - 1] = 0;
