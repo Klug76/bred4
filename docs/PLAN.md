@@ -1101,6 +1101,26 @@ Emoji` + `color: color glyph layers drawn`; закрытие по PID, `flo exit
   смене выделения/правке, лимит подсвеченных (как в VS Code) и отключение на
   мега-строках. После v1.
 
+- **Длины путей и Windows long paths (24.11, отложено автором — пока не делаем).**
+  Win32 GUI держит `MAX_PATH` = 260 сквозь всю линию: `WinDocMeta.path/canon`,
+  `RecoveryInfo.path`, MRU-буфер `MAX_PATH*3`, диалоги; в манифесте
+  (`res/app.manifest`) нет `longPathAware`, префикс `\\?\` срезается и
+  отвергается, поэтому ОС не откроет путь >259 даже при `LongPathsEnabled=1`.
+  Системный IFileDialog отказывает честно (`WIN_DLG_SYS_TOO_LONG` + тост),
+  legacy `GetOpenFileName` длиннее не вернёт, но CLI-путь (`cli_path[MAX_PATH]`)
+  и `win_session_install_*`/recovery копируют `wcsncpy(..., MAX_PATH-1)` —
+  молчаливая обрезка (латентный риск «сохранить не туда»). TTY:
+  `TtySession.path[4096]` = Linux `PATH_MAX` (macOS 1024) — реально открываемый
+  путь не режется; слабости — `snprintf` в `tty_app_install` без guard и
+  конфиг-пути `dir[1024]/path[1200]`. mac GUI своего лимита не имеет
+  (Swift String/URL, предел ОС 1024), но Recent показывает только
+  `lastPathComponent` — одноимённые файлы неразличимы. Порядок работ:
+  (1) Windows — явный отказ вместо обрезки на CLI/install/recovery; (2) tty —
+  guard длины в `tty_app_install`, расширить конфиг-буферы; (3) при реальной
+  потребности — long paths (`longPathAware` + динамические буферы + `\\?\`);
+  (4) mac GUI — сокращённый путь в Recent. Аудит и цифры — `memo/facts-common.md`
+  (24.11).
+
 ## Стратегия тестов (сквозная)
 
 - **`build.bat`**: собирает все цели и запускает только тривиальный `test_core`; это не
