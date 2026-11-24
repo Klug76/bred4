@@ -16,6 +16,7 @@ struct BrdTtyApp;
 typedef enum {
     TTY_ACT_NONE = 0,
     TTY_ACT_MOVE,
+    TTY_ACT_MARK,
     TTY_ACT_CMD,
     TTY_ACT_TEXT,
     TTY_ACT_TAB,

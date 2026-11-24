@@ -4424,6 +4424,87 @@ UTEST(TtyApp, FindNextFromTheMenuSurvivesTheMouseRelease)
     tty_app_close(&a);
 }
 
+UTEST(TtyApp, CtrlTLatchSelectsWithPlainArrows)
+{
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+
+    app_feed(&a, "abc\ndef");
+    app_step(&a);
+    app_feed(&a, "\x1b[1;5H");           /* Ctrl+Home: document start */
+    app_step(&a);
+    app_feed(&a, "\x14");               /* Ctrl+T: the mark follows */
+    app_step(&a);
+    ASSERT_TRUE(a.mark_latch);
+    ASSERT_TRUE(row_has(&a, a.cur.rows - 1, "SEL"));
+
+    app_feed(&a, "\x1b[C\x1b[C\x1b[C");  /* plain Rights extend it */
+    app_step(&a);
+    app_feed(&a, "\x1b[B");              /* and Down */
+    app_step(&a);
+    ASSERT_EQ(BRD_SEL_STREAM, a.edit[0].view.sel_mode);
+    ASSERT_EQ(0, a.edit[0].view.sel_row0);
+    ASSERT_EQ(0, a.edit[0].view.sel_col0);
+    ASSERT_EQ(1, a.edit[0].view.sel_row1);
+    ASSERT_EQ(3, a.edit[0].view.sel_col1);
+
+    app_feed(&a, "\x14");               /* mark off, the span stays */
+    app_step(&a);
+    ASSERT_FALSE(a.mark_latch);
+    ASSERT_TRUE(a.edit[0].view.has_selection);
+    ASSERT_TRUE(!row_has(&a, a.cur.rows - 1, "SEL"));
+    app_feed(&a, "\x1b[C");             /* a plain move collapses it */
+    app_step(&a);
+    ASSERT_FALSE(a.edit[0].view.has_selection);
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, CtrlTLatchEndsOnEscAndTyping)
+{
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+
+    app_feed(&a, "abc");
+    app_step(&a);
+    app_feed(&a, "\x1b[H");
+    app_step(&a);
+    app_feed(&a, "\x14");
+    app_feed(&a, "\x1b[C\x1b[C");
+    app_step(&a);
+    ASSERT_TRUE(a.edit[0].view.has_selection);
+
+    app_feed(&a, "\x1b");               /* Esc ends the mark, keeps it */
+    app_step(&a);
+    ASSERT_FALSE(a.mark_latch);
+    ASSERT_TRUE(a.edit[0].view.has_selection);
+    app_feed(&a, "\x1b");               /* the next Esc clears it */
+    app_step(&a);
+    ASSERT_FALSE(a.edit[0].view.has_selection);
+
+    app_feed(&a, "\x1b[H");
+    app_feed(&a, "\x14");               /* mark on, select one char */
+    app_feed(&a, "\x1b[C");
+    app_step(&a);
+    ASSERT_TRUE(a.mark_latch);
+    app_feed(&a, "Z");                  /* typing replaces and ends it */
+    app_step(&a);
+    ASSERT_FALSE(a.mark_latch);
+    BrdLineBytes lb = brd_doc_line_bytes(a.sess.doc, 0);
+    ASSERT_EQ(3u, (size_t)lb.len);
+    ASSERT_TRUE(memcmp(lb.ptr, "Zbc", 3) == 0);
+
+    tty_app_close(&a);
+}
+
 UTEST(TtyApp, WrapCaretAndDocEndsSurviveBigToSmallSwitch)
 {
     FakeOps f;

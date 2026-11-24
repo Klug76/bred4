@@ -63,6 +63,7 @@ typedef struct BrdTtyApp {
     bool       split;
     TtyPaneTag pane_tag[2];
     bool       gutter;              /* line numbers (View menu) */
+    bool       mark_latch;          /* Ctrl+T: movement extends the selection */
     int32_t    layout_gutter;       /* the width the panes were laid out for */
     bool       color256;            /* the settings/env color mode */
     bool       settings_invis_set, settings_invis_on;

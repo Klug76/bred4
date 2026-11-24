@@ -64,6 +64,7 @@ static void env_on_caret(void *ud)
 static void env_on_doc_note(void *ud, const BrdEditNote *note)
 {
     BrdTtyApp *a = ((TtyPaneTag *)ud)->app;
+    a->mark_latch = false;   /* an edit ends the Ctrl+T mark */
     if (a->split)
         brd_edit_apply_foreign(&a->edit[((TtyPaneTag *)ud)->idx ^ 1], note,
                                &a->vp[((TtyPaneTag *)ud)->idx ^ 1]);
