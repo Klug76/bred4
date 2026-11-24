@@ -608,4 +608,33 @@ UTEST(TtyDecode, MouseJunkDropped)
     tty_decode_close(&d);
 }
 
+UTEST(TtyDecode, MouseX10PayloadIsNotTyped)
+{
+    RecStream s;
+    /* button, x and y are three raw bytes after CSI M: the app asks for
+     * SGR, so they must not reach the document as text */
+    rec_run(&s, ESC "[M!!\"x", false, false);
+    ASSERT_EQ(0, s.fail);
+    ASSERT_EQ(1, s.n);
+    rec_expect_text(&s, 0, 0, "x");
+
+    /* the count survives a read boundary */
+    rec_run(&s, ESC "[M!!\"x", true, false);
+    ASSERT_EQ(0, s.fail);
+    ASSERT_EQ(1, s.n);
+    rec_expect_text(&s, 0, 0, "x");
+
+    /* SS3 M is a keypad key and a parameterized CSI M carries its data
+     * inline (urxvt): neither takes the text that follows */
+    rec_run(&s, ESC "OMx", false, false);
+    ASSERT_EQ(0, s.fail);
+    ASSERT_EQ(1, s.n);
+    rec_expect_text(&s, 0, 0, "x");
+
+    rec_run(&s, ESC "[32;10;10Mx", false, false);
+    ASSERT_EQ(0, s.fail);
+    ASSERT_EQ(1, s.n);
+    rec_expect_text(&s, 0, 0, "x");
+}
+
 UTEST_MAIN()

@@ -18,11 +18,11 @@
  * The screen is a pure view of the core pipeline: per visible row the
  * cluster map is the layout truth (the same map the caret math uses),
  * entries are emitted as cells with the plan §1 rules (tab → spaces,
- * escape → ×, wide → base + continuation + filler spaces). Syntax
- * colors come from the theme palette over the row's lex spans (style =
- * kind + 1, innermost span wins, gaps plain); diagnostics underline
- * their byte ranges in the error color; the bracket pair gets the
- * bracket color. Selection and block paint REVERSE.
+ * escape → ×, control → caret notation, wide → base + continuation +
+ * filler spaces). Syntax colors come from the theme palette over the
+ * row's lex spans (style = kind + 1, innermost span wins, gaps plain);
+ * diagnostics underline their byte ranges in the error color; the
+ * bracket pair gets the bracket color. Selection and block paint REVERSE.
  */
 
 #define TTY_STYLE_CAP 1024
@@ -98,6 +98,20 @@ static void fill_entry(BrdTtyApp *a, int32_t row, const BrdCmapEntry *e,
     uint32_t cp = brd_sesc_cp_at(text + e->byte_off, text_len - e->byte_off);
     const uint8_t *seq = text + e->byte_off;
     uint32_t seq_len = e->byte_len;
+
+    if (cp != 0 && !tty_paint_cp_safe(cp)) {
+        /* a control unit holds two cells: C0 and DEL in caret notation,
+         * C1 with the byte-escape sign */
+        uint8_t cflags = (uint8_t)(BRD_TTY_CF_DIM | base_flags);
+        uint32_t head = cp >= 0x80u ? 0x00D7u : '^';
+        uint32_t tail = cp >= 0x80u ? 0x20u
+                      : cp == 0x7Fu ? '?' : cp ^ 0x40u;
+        cell_put(a, row, screen_c, head, fg, cflags, 1, NULL, 0);
+        for (uint32_t i = 1; i < e->cells; i++)
+            cell_put(a, row, screen_c + (int32_t)i, i == 1 ? tail : 0x20u,
+                     fg, cflags, 1, NULL, 0);
+        return;
+    }
 
     if (show_invis && cp == 0x20u) {
         cp = 0x00B7u;
@@ -663,11 +677,12 @@ static bool utf8_at(const uint8_t *s, uint32_t len, uint32_t pos,
     return true;
 }
 
-/* Display width of a scalar as overlays draw it: control bytes become
- * '?', the rest follows the core width table (never below one cell). */
+/* Display width of a scalar as overlays draw it: a control codepoint
+ * becomes '?', the rest follows the core width table (never below one
+ * cell). */
 static uint32_t utf8_width(uint32_t cp)
 {
-    if (cp < 0x20u || cp == 0x7Fu) return 1;
+    if (!tty_paint_cp_safe(cp)) return 1;
     uint32_t w = brd_width_cells(cp);
     return w < 1 ? 1 : w;
 }
@@ -685,7 +700,7 @@ int32_t tty_render_text_utf8(struct BrdTtyApp *a, int32_t row, int32_t col,
             adv = 1;
         }
         pos += adv;
-        if (cp < 0x20u || cp == 0x7Fu) cp = '?';
+        if (!tty_paint_cp_safe(cp)) cp = '?';
         uint32_t w = utf8_width(cp);
         if (col + x + (int32_t)w > a->cur.cols) break;
         cell_put(a, row, col + x, cp, fg, flags,

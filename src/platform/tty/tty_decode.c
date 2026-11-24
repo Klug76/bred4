@@ -17,6 +17,8 @@
  *    arrives, so a lead byte never reaches the core alone;
  *  - inside bracketed paste no sequence is parsed until the 201~ closer
  *    (matched even when split across feeds, via the held prefix);
+ *  - an X10 mouse report (CSI M + three payload bytes) is dropped whole:
+ *    the app asks for SGR, so the payload is never typed text;
  *  - the OSC 52 clipboard response is the one owning event: its bytes
  *    are malloc'd and travel with the event.
  */
@@ -284,6 +286,11 @@ static void csi_dispatch(BrdTtyDecode *d, const uint8_t *p, uint32_t len,
         default: return;   /* mouse, bracket reports, junk — ignored */
         }
     }
+    case 'M':
+        /* X10 mouse report: the bare CSI M carries its button/x/y in the
+         * three bytes that follow */
+        if (len == 1) d->x10_left = 3;
+        return;
     default:
         return;   /* cursor reports, private modes, mouse — not input */
     }
@@ -467,6 +474,13 @@ void tty_decode_feed(BrdTtyDecode *d, const uint8_t *data, uint32_t len)
             } else {
                 d->osc_skip_esc = c == 0x1B;
             }
+            i++;
+            continue;
+        }
+
+        /* 0b. the payload of an X10 mouse report */
+        if (d->x10_left) {
+            d->x10_left--;
             i++;
             continue;
         }
