@@ -144,8 +144,21 @@ cmake --build build 2>&1 | tail -40
 
 ## 9. Обновления
 
-Шара — только транспорт: обновление приходит новым `bred4-src.tar.gz`.
-Распаковать в отдельный каталог и собрать заново:
+Два пути.
+
+**Патч на существующее дерево** (быстро): рядом с архивом лежит
+`fix-*.patch` и `apply_fix.sh` — применяет все патчи из своего каталога,
+через `git apply` при наличии git и через `patch -p1` без него;
+уже применённые пропускает.
+
+```
+sh /netdir/files/bred4/apply_fix.sh            # → ~/bred4-src
+sh /netdir/files/bred4/apply_fix.sh ~/bred4-src
+cd ~/bred4-src && ./build.sh Release
+```
+
+**Новый архив** (когда изменений много): распаковать в отдельный каталог
+и собрать заново:
 
 ```
 sh /netdir/files/bred4/unpack_bred4.sh ~/bred4-src-new
