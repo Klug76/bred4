@@ -520,11 +520,14 @@ void tty_menu_click(BrdTtyApp *a, int32_t row, int32_t col)
 
 static void render_bar(BrdTtyApp *a)
 {
-    tty_render_fill_rect(a, 0, 0, 1, a->cur.cols, BRD_TTY_COLOR_DEFAULT,
-                         BRD_TTY_CF_REVERSE);
+    /* A modal dialog owns the input: dim the bar so it does not read as
+     * clickable (its clicks are ignored by the key router). */
+    bool modal = a->mode != TTY_MODE_NONE && a->mode != TTY_MODE_MENU;
+    uint32_t fg_bar = modal ? a->theme.dim : BRD_TTY_COLOR_DEFAULT;
+    tty_render_fill_rect(a, 0, 0, 1, a->cur.cols, fg_bar, BRD_TTY_CF_REVERSE);
     for (int s = 0; s < TTY_MENU_NSECTIONS; s++) {
         bool open = a->mode == TTY_MODE_MENU && a->menu.section == s;
-        uint32_t fg = BRD_TTY_COLOR_DEFAULT;
+        uint32_t fg = fg_bar;
         uint8_t flags = open ? (uint8_t)(BRD_TTY_CF_BOLD | BRD_TTY_CF_REVERSE)
                              : BRD_TTY_CF_REVERSE;
         char buf[32];

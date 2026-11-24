@@ -369,12 +369,14 @@ static void mb_load_candidates(BrdTtyApp *a)
     mb->name_sel = 0;
 }
 
-static void mb_completion(BrdTtyApp *a)
+static void mb_completion(BrdTtyApp *a, bool back)
 {
     if (a->mb.phase2) return;   /* completion applies to the query only */
     TtyMinibuf *mb = &a->mb;
     if (mb->names) {
-        mb->name_sel = (mb->name_sel + 1) % mb->name_count;
+        int n = mb->name_count;
+        mb->name_sel = back ? (mb->name_sel <= 0 ? n - 1 : mb->name_sel - 1)
+                            : (mb->name_sel + 1) % n;
         mb_splice(a, mb->names[mb->name_sel]);
         return;
     }
@@ -774,7 +776,15 @@ void tty_minibuf_key(BrdTtyApp *a, const BrdTtyEvent *ev)
     a->needs_paint = true;
     if (ev->kind == BRD_TTY_EV_KEY) {
         switch (ev->key) {
-        case BRD_TTY_KEY_ESC:       tty_minibuf_close(a); return;
+        case BRD_TTY_KEY_ESC:
+            if (a->mb.names) {
+                /* the panel closes first: one Esc should not throw away
+                 * the path the user is still editing */
+                mb_clear_candidates(&a->mb);
+                return;
+            }
+            tty_minibuf_close(a);
+            return;
         case BRD_TTY_KEY_ENTER: {
             bool backward = (ev->mods & BRD_TTY_MOD_SHIFT) != 0;
             bool search_field = a->mb.kind == TTY_MB_FIND
@@ -800,9 +810,19 @@ void tty_minibuf_key(BrdTtyApp *a, const BrdTtyEvent *ev)
                                     a->mb.rcur = a->mb.rlen; return;
         case BRD_TTY_KEY_BACKSPACE: mb_delete(a, false); return;
         case BRD_TTY_KEY_DELETE:    mb_delete(a, true); return;
-        case BRD_TTY_KEY_TAB:       mb_completion(a); return;
-        case BRD_TTY_KEY_UP:        mb_history(a, 1); return;
-        case BRD_TTY_KEY_DOWN:      mb_history(a, -1); return;
+        case BRD_TTY_KEY_TAB:
+            mb_completion(a, (ev->mods & BRD_TTY_MOD_SHIFT) != 0);
+            return;
+        /* a visible panel takes the arrows; without one they stay the
+         * find/replace history (Open has none, so they are inert) */
+        case BRD_TTY_KEY_UP:
+            if (a->mb.names) mb_completion(a, true);
+            else mb_history(a, 1);
+            return;
+        case BRD_TTY_KEY_DOWN:
+            if (a->mb.names) mb_completion(a, false);
+            else mb_history(a, -1);
+            return;
         default:                    return;
         }
     }
