@@ -112,6 +112,7 @@ static void attach_language(BrdTtyApp *a, const char *path,
     BrdLang lang = binary ? BRD_LANG_NONE
                           : brd_lang_detect(path, head, head_len);
     a->sess.lang = lang;
+    a->sess.lang_manual = false;
     brd_lex_attach(a->sess.doc, lang);
     diag_attach(a, lang, path);
 }
@@ -236,18 +237,36 @@ bool tty_session_open_file(BrdTtyApp *a, const char *path)
     /* the persisted view first: the scan primes against the restored
      * viewport, not a default one */
     mru_touch_path(a, s->path);
+    BrdLang manual = BRD_LANG_NONE;
+    bool has_manual = false;
     for (size_t i = 0; i < a->mru.count; i++) {
         if (strcmp(a->mru.items[i].path, s->path) != 0) continue;
         brd_edit_restore_persist(&a->edit[a->pane], &a->mru.items[i].view,
                                  &a->vp[a->pane]);
+        const char *name = a->mru.items[i].lang;
+        if (name[0]) {
+            if (strcmp(name, "none") == 0) {
+                has_manual = true;
+            } else {
+                manual = brd_lang_from_name(name);
+                has_manual = manual != BRD_LANG_NONE;
+            }
+        }
         break;
     }
 
     size_t head_len = file->text_len < BRD_LANG_HEAD_BYTES
                           ? file->text_len
                           : BRD_LANG_HEAD_BYTES;
-    attach_language(a, path, (const char *)file->text_buf, head_len,
-                    file->is_binary);
+    if (has_manual && !file->is_binary) {
+        s->lang = manual;
+        s->lang_manual = true;
+        brd_lex_attach(s->doc, manual);
+        diag_attach(a, manual, path);
+    } else {
+        attach_language(a, path, (const char *)file->text_buf, head_len,
+                        file->is_binary);
+    }
     tty_scan_prime(a);
     s->disk = st;
     flo_squeeze(a->pool);
@@ -339,7 +358,29 @@ void tty_session_apply_language(BrdTtyApp *a)
         head[n++] = '\n';
     }
     attach_language(a, a->sess.path, (const char *)head, n, false);
+    if (a->sess.has_path)
+        (void)brd_mru_set_lang(&a->mru, a->sess.path, "");
     tty_scan_prime(a);
+}
+
+void tty_session_set_language(BrdTtyApp *a, int lang)
+{
+    if (!a->sess.doc) return;
+    if (lang < 0) {                      /* Auto: re-detect by path + head */
+        tty_session_apply_language(a);
+        a->needs_paint = true;
+        return;
+    }
+    if (lang >= BRD_LANG_COUNT) return;
+    a->sess.lang = (BrdLang)lang;
+    a->sess.lang_manual = true;
+    brd_lex_attach(a->sess.doc, a->sess.lang);
+    diag_attach(a, a->sess.lang, a->sess.path);
+    if (a->sess.has_path)
+        (void)brd_mru_set_lang(&a->mru, a->sess.path,
+                               brd_lang_name(a->sess.lang));
+    tty_scan_prime(a);
+    a->needs_paint = true;
 }
 
 bool tty_session_reload(BrdTtyApp *a)

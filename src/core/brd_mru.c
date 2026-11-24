@@ -137,6 +137,22 @@ bool brd_mru_update_view(BrdMru *m, const char *path,
     return true;
 }
 
+bool brd_mru_set_lang(BrdMru *m, const char *path, const char *lang)
+{
+    if (!m || !path || !lang) return false;
+    if (lang[0] && strcmp(lang, "none") != 0
+        && brd_lang_from_name(lang) == BRD_LANG_NONE)
+        return false;
+    size_t n = strlen(lang);
+    if (n >= BRD_MRU_LANG_MAX) return false;
+    BrdMruEntry *e = find_mut(m, path);
+    if (!e) return false;
+    memcpy(e->lang, lang, n + 1);
+    e->used_ft = stamp(m, 0);
+    lift_to_front(m, (size_t)(e - m->items));
+    return true;
+}
+
 bool brd_mru_remove(BrdMru *m, const char *path)
 {
     if (!m || !path) return false;

@@ -14,8 +14,10 @@ struct BrdTtyApp;
 typedef struct {
     int  section;   /* menubar section the dropdown belongs to */
     int  item;      /* highlighted dropdown item */
+    int  top;       /* first visible dropdown row (long lists scroll) */
     bool sub_open;  /* a submenu (Convert Indentation) is visible */
     int  sub;       /* highlighted submenu item when sub_open */
+    int  sub_top;   /* first visible submenu row */
 } TtyMenuState;
 
 /* F9/F10/Alt+F: toggle the menu (opens on File). */
