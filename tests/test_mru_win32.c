@@ -145,6 +145,18 @@ static bool touch_path(BrdMru *m, const WCHAR *path, int32_t row,
     return touch_path_enc(m, path, row, col, BRD_ENC_AUTO);
 }
 
+static bool write_list_file(const WCHAR *dir, BrdMru *m)
+{
+    size_t len = 0;
+    char *text = brd_mru_serialize(m, &len);
+    if (!text) return false;
+    WCHAR file[MAX_PATH];
+    mru_file(dir, file);
+    bool ok = write_text_file(file, text);
+    free(text);
+    return ok;
+}
+
 UTEST_F(MruFixture, MissingFileIsEmpty)
 {
     ASSERT_TRUE(win_path_media_store_allowed(utest_fixture->dir));
@@ -423,6 +435,130 @@ UTEST_F(MruFixture, CaptureOnlyUpdatesExisting)
     ASSERT_EQ(43, m.items[0].view.caret_col);
     ASSERT_EQ(BRD_ENC_CP866, m.items[0].encoding);
 
+    brd_mru_free(&m);
+}
+
+UTEST_F(MruFixture, LoadCollapsesLegacyCase)
+{
+    ASSERT_TRUE(win_path_media_store_allowed(utest_fixture->dir));
+
+    BrdMru legacy;
+    brd_mru_init(&legacy);
+    ASSERT_TRUE(brd_mru_touch(&legacy, "C:\\FOO.TXT", NULL));
+    ASSERT_TRUE(brd_mru_touch(&legacy, "C:\\foo.txt", NULL));
+    ASSERT_EQ(2u, legacy.count);
+    ASSERT_TRUE(write_list_file(utest_fixture->dir, &legacy));
+    brd_mru_free(&legacy);
+
+    BrdMru m;
+    brd_mru_init(&m);
+    ASSERT_TRUE(win_mru_load(&m));
+    ASSERT_EQ(1u, m.count);
+    ASSERT_STREQ("C:\\foo.txt", m.items[0].path);
+    brd_mru_free(&m);
+}
+
+UTEST_F(MruFixture, TouchCollapsesCyrillicCase)
+{
+    ASSERT_TRUE(win_path_media_store_allowed(utest_fixture->dir));
+
+    WCHAR upper[MAX_PATH], lower[MAX_PATH];
+    make_path(utest_fixture->dir, L"\u041F\u0440\u0438\u0432\u0435\u0442.txt",
+              upper);
+    make_path(utest_fixture->dir, L"\u043F\u0440\u0438\u0432\u0435\u0442.txt",
+              lower);
+    ASSERT_TRUE(write_text_file(upper, "x"));
+
+    BrdMru m;
+    brd_mru_init(&m);
+    win_mru_load(&m);
+    ASSERT_TRUE(touch_path(&m, upper, 1, 2));
+    ASSERT_TRUE(touch_path(&m, lower, 3, 4));
+    ASSERT_EQ(1u, m.count);
+    ASSERT_EQ(3, m.items[0].view.caret_row);
+
+    WCHAR lexical[MAX_PATH];
+    char expect[WIN_MRU_PATH_UTF8_MAX];
+    ASSERT_TRUE(win_path_lexical(lower, lexical));
+    ASSERT_TRUE(wide_to_utf8_test(lexical, expect, sizeof expect));
+    ASSERT_STREQ(expect, m.items[0].path);
+    brd_mru_free(&m);
+}
+
+UTEST_F(MruFixture, LoadKeepsRemoteEntriesQuickly)
+{
+    BrdMru legacy;
+    brd_mru_init(&legacy);
+    ASSERT_TRUE(brd_mru_touch(&legacy,
+                              "\\\\10.255.255.1\\share\\file.txt", NULL));
+    ASSERT_TRUE(brd_mru_touch(&legacy, "C:\\bred4-missing\\gone.txt", NULL));
+    ASSERT_TRUE(write_list_file(utest_fixture->dir, &legacy));
+    brd_mru_free(&legacy);
+
+    LARGE_INTEGER t0, t1, freq;
+    QueryPerformanceCounter(&t0);
+    BrdMru m;
+    brd_mru_init(&m);
+    ASSERT_TRUE(win_mru_load(&m));
+    QueryPerformanceCounter(&t1);
+    QueryPerformanceFrequency(&freq);
+
+    ASSERT_EQ(2u, m.count);
+    ASSERT_STREQ("C:\\bred4-missing\\gone.txt", m.items[0].path);
+    ASSERT_STREQ("\\\\10.255.255.1\\share\\file.txt", m.items[1].path);
+
+    double ms = (double)(t1.QuadPart - t0.QuadPart) * 1000.0
+              / (double)freq.QuadPart;
+    ASSERT_TRUE_MSG(ms < 100.0, "load must not probe listed paths");
+    brd_mru_free(&m);
+}
+
+UTEST_F(MruFixture, TouchWorksAfterTheFileIsGone)
+{
+    ASSERT_TRUE(win_path_media_store_allowed(utest_fixture->dir));
+
+    WCHAR path[MAX_PATH];
+    make_path(utest_fixture->dir, L"gone.txt", path);
+    ASSERT_TRUE(write_text_file(path, "x"));
+
+    BrdMru m;
+    brd_mru_init(&m);
+    win_mru_load(&m);
+    ASSERT_TRUE(touch_path(&m, path, 1, 2));
+    ASSERT_TRUE(DeleteFileW(path));
+    ASSERT_TRUE(touch_path(&m, path, 5, 6));
+    ASSERT_EQ(1u, m.count);
+    ASSERT_EQ(5, m.items[0].view.caret_row);
+    ASSERT_EQ(6, m.items[0].view.caret_col);
+    brd_mru_free(&m);
+}
+
+UTEST_F(MruFixture, SaveDoesNotProbeListedPaths)
+{
+    BrdMru legacy;
+    brd_mru_init(&legacy);
+    ASSERT_TRUE(brd_mru_touch(&legacy,
+                              "\\\\10.255.255.1\\share\\file.txt", NULL));
+    ASSERT_TRUE(brd_mru_touch(&legacy, "C:\\bred4-missing\\gone.txt", NULL));
+    ASSERT_TRUE(write_list_file(utest_fixture->dir, &legacy));
+    brd_mru_free(&legacy);
+
+    BrdMru m;
+    brd_mru_init(&m);
+    ASSERT_TRUE(win_mru_load(&m));
+    ASSERT_EQ(2u, m.count);
+
+    LARGE_INTEGER t0, t1, freq;
+    QueryPerformanceCounter(&t0);
+    bool saved = win_mru_save(&m);
+    QueryPerformanceCounter(&t1);
+    QueryPerformanceFrequency(&freq);
+
+    ASSERT_TRUE(saved);
+    ASSERT_EQ(2u, m.count);
+    double ms = (double)(t1.QuadPart - t0.QuadPart) * 1000.0
+              / (double)freq.QuadPart;
+    ASSERT_TRUE_MSG(ms < 100.0, "save must not probe listed paths");
     brd_mru_free(&m);
 }
 

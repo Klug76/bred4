@@ -107,3 +107,15 @@ UNC-записи; `Привет.txt`/`привет.txt` дают одну зап
 - `src/platform/tty/tty_file_io.{h,c}` — образец FS-owner с
   `tty_file_canonical`; `src/platform/mac/app/MruStore.swift` — образец
   платформенного флага и поиска вида.
+
+## 6. Статус M1 (win, 25.11)
+
+M1 закрыт: `win_mru_init` (`brd_mru_init` + `brd_mru_set_fold_case(true)`)
+используется в `win_mru_load` и для локальных `BrdMru disk` в
+`save_internal`/`win_mru_forget`; ключ остался лексическим, канонизации и
+новых ФС-вызовов нет. Тесты `LoadCollapsesLegacyCase`,
+`TouchCollapsesCyrillicCase`, `LoadKeepsRemoteEntriesQuickly`,
+`TouchWorksAfterTheFileIsGone`, `SaveDoesNotProbeListedPaths` —
+`test_mru_win32` 17/17. Гейты: `gate.bat` Debug 53/53 + perf 3/3;
+`test.bat full Asan` 53/53; `/WX` чисто. Release не гонялся (по указанию в
+конце этапа).

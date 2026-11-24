@@ -14,6 +14,14 @@
 static WinState g_state = { L"mru.ini", L"Local\\Bred4Mru", NULL };
 static bool   g_cleanup_done;
 
+/* NTFS compares names case-insensitively; the flag must be set before
+ * parse/merge/dedupe, which normalize the list. */
+static void win_mru_init(BrdMru *m)
+{
+    brd_mru_init(m);
+    brd_mru_set_fold_case(m, true);
+}
+
 static bool save_internal(BrdMru *m)
 {
     if (!m) return false;
@@ -32,7 +40,7 @@ static bool save_internal(BrdMru *m)
     }
 
     BrdMru disk;
-    brd_mru_init(&disk);
+    win_mru_init(&disk);
     char *text = NULL;
     size_t len = 0;
     if (win_state_read(file, &text, &len)) {
@@ -60,7 +68,7 @@ bool win_mru_load(BrdMru *m)
 {
     if (!m) return false;
     brd_mru_free(m);
-    brd_mru_init(m);
+    win_mru_init(m);
 
     WCHAR file[MAX_PATH], tmp[MAX_PATH];
     if (!win_state_paths(&g_state, file, tmp)) return false;
@@ -118,7 +126,7 @@ bool win_mru_forget(BrdMru *m, const char *path)
     }
 
     BrdMru disk;
-    brd_mru_init(&disk);
+    win_mru_init(&disk);
     char *text = NULL;
     size_t len = 0;
     if (win_state_read(file, &text, &len)) {
