@@ -941,7 +941,14 @@ void tty_keys_event(BrdTtyApp *a, const BrdTtyEvent *ev)
         a->msg[0] = 0;
         a->msg_hold_us = 0;
     }
-    a->find_info[0] = 0;
+    /* the result outlives the mouse release that follows a menu click */
+    if (ev->kind == BRD_TTY_EV_TEXT || ev->kind == BRD_TTY_EV_KEY
+        || ev->kind == BRD_TTY_EV_PASTE
+        || ev->kind == BRD_TTY_EV_PASTE_BEGIN
+        || ev->kind == BRD_TTY_EV_PASTE_END
+        || (ev->kind == BRD_TTY_EV_MOUSE
+            && ev->mouse_act == BRD_TTY_MOUSE_PRESS))
+        a->find_info[0] = 0;
     if (!(ev->kind == BRD_TTY_EV_KEY && ev->key == BRD_TTY_KEY_ESC)) {
         a->esc_us   = 0;
         a->esc_wait = false;
