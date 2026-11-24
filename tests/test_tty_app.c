@@ -1735,6 +1735,67 @@ UTEST(TtyApp, OpenCompletionCycle)
     tty_app_close(&a);
 }
 
+UTEST(TtyApp, OpenCompletionShiftTabAndArrows)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    td_write(&td, "foo.txt", "one\n");
+    td_write(&td, "foo2.txt", "two\n");
+
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+
+    app_feed(&a, "\x0f");
+    app_step(&a);
+    char p[300], want[300];
+    td_path(&td, "f", p, sizeof p);
+    app_feed(&a, p);
+    app_step(&a);
+    app_feed(&a, "\t");               /* LCP of foo.txt / foo2.txt */
+    app_step(&a);
+    ASSERT_EQ(2, a.mb.name_count);
+    ASSERT_EQ(0, a.mb.name_sel);
+
+    app_feed(&a, "\x1b[Z");            /* Shift+Tab wraps back from 0 */
+    app_step(&a);
+    ASSERT_EQ(1, a.mb.name_sel);
+    snprintf(want, sizeof want, "%s/foo2.txt", td.dir);
+    ASSERT_TRUE(strcmp(a.mb.buf, want) == 0);
+
+    app_feed(&a, "\x1b[Z");            /* Shift+Tab again → foo.txt */
+    app_step(&a);
+    ASSERT_EQ(0, a.mb.name_sel);
+    snprintf(want, sizeof want, "%s/foo.txt", td.dir);
+    ASSERT_TRUE(strcmp(a.mb.buf, want) == 0);
+
+    app_feed(&a, "\x1b[B");            /* Down → foo2.txt */
+    app_step(&a);
+    ASSERT_EQ(1, a.mb.name_sel);
+
+    app_feed(&a, "\x1b[A");            /* Up → foo.txt */
+    app_step(&a);
+    ASSERT_EQ(0, a.mb.name_sel);
+
+    /* a modal prompt dims the menu bar so it does not read as clickable */
+    const BrdTtyCell *bar = tty_screen_at(&a.cur, 0, 0);
+    ASSERT_TRUE(bar && bar->fg == a.theme.dim);
+
+    /* Esc hides the panel first; the second Esc leaves the prompt */
+    app_feed(&a, "\x1b");
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_PROMPT, a.mode);
+    ASSERT_TRUE(a.mb.names == NULL);
+    app_feed(&a, "\x1b");
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_NONE, a.mode);
+
+    tty_app_close(&a);
+}
+
 UTEST(TtyApp, SaveAsWritesPath)
 {
     FakeOps f;

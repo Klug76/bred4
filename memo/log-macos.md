@@ -205,3 +205,10 @@
 - **Clear List.** В подменю File → Open Recent добавлен последний пункт `Clear List` (паритет win `IDM_FILE_MRU_CLEAR`, при пустом списке disabled). Действие `TTY_ACT_MRU_CLEAR` → `tty_session_clear_mru`: `brd_mru_clear` + **перезапись** mru.ini пустым списком (именно перезапись, не `commit_mru`: тот мержит с диском и вернул бы старые записи), сообщение `recent list cleared`. `TTY_MENU_DYN_MAX` поднят до `BRD_MRU_CAP + 1`.
 - **Тесты.** `LongErrorPathKeepsReason` — причина и basename на месте, длина ≤ ширины, имя видно на нижней строке; `ClearListDropsMruAndFile` — навигация по меню до пункта, очистка, пустой mru.ini переживает перезапуск. `test_tty_app` 112/112, полный набор 55/55.
 - **Доставка.** Коммит `8ad63bb`; патч `0006-Add-Clear-List-to-Open-Recent-and-fit-long-error-pat.patch` в `/tmp/p6/` (шара не смонтирована).
+## 2026-11-24 — минибуфер: Shift+Tab, стрелки по подсказкам, двухступенчатый Esc, притушенный меню-бар
+
+- **Согласовано с автором** (три решения): стрелки листают панель только когда она показана; меню-бар при модальном диалоге притушить и игнорировать клики; Esc двухступенчатый.
+- **Клавиши.** `mb_completion(a, back)` — цикл с заворотом вперёд/назад; Shift+Tab приходит как `TAB|SHIFT` (CSI Z); Up/Down при `mb.names` двигают выделение и подставляют кандидата, без панели — прежняя история find/replace (в Open её нет, значит no-op, как и было). Esc: при показанной панели снимает только её (`mb_clear_candidates`), второй Esc закрывает диалог.
+- **Меню-бар.** `render_bar`: в режимах PROMPT/CONFIRM/SETTINGS заливка и буквы рисуются `theme.dim` (без bold); клики уже отсекаются роутером (`TTY_MODE_PROMPT` → обработчик минибуфера, `CONFIRM` → return). Модальность не размывается.
+- **Тесты.** `TtyApp.OpenCompletionShiftTabAndArrows`: LCP, Shift+Tab назад с заворотом, Up/Down по панели, `fg == theme.dim` у меню-бара, Esc×2. `test_tty_app` 113/113, полный набор 55/55.
+- **Доки.** `docs/keys.md` §TTY-линия — новое поведение Tab/Shift+Tab/Up/Down/Esc и притушенный бар.
