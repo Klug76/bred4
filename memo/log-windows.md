@@ -44,3 +44,16 @@
 **Решение и план.** Ключ MRU = итог `GetFinalPathNameByHandleW` (fallback — лексический абсолютный), как у маркера single-instance; формат не меняется. W1: ключевой хелпер с media-гейтом на лексическом и на каноническом виде (junction в сеть). W2: touch/capture ключуют канон, после успеха `rekey(m,0,key)` + `dedupe`. W3: load — только лексический проход (меню без FS). W4: save/forget — `merge` → `mru_canonicalize` → `dedupe` → запись, так схлопываются легаси-дубли 8.3/ссылок. W0 (опционально, общее с маком): усыновление написания в `touch`/`update_view` и max-`stamp`. W6: восемь новых win-кейсов (канонический ключ, кириллический регистр, легаси-дубли, 8.3, fallback, отказ сети при load).
 
 **Остаток.** Реализация по W0–W7, затем `test.bat fast` → `gate.bat` (+ DebugAsan, если берём W0).
+## 2026-11-25 — Win catch-up мак-линии: 37 языков, TTY Syntax, группы assets
+
+**Что пришло.** Fast-forward `ea9244d..f442bc9` без конфликтов: восемь мак-коммитов — пять B-языков (nginx, Apache, Samba, systemd, SSH; только B-тир, CONF-сканер, `BRD_LEX_MODE_CONF`, `F_ANGLE`, INI-`$VAR`), `paths`-детект в реестре (в т.ч. `/etc/nginx/sites-available/default`), TTY View → Syntax с `brd_mru_set_lang` и per-file языком в `mru.ini`, реструктуризация `assets/` (`lex/<group>`, `render`, `perf`, `encodings`) с образцами на все 37 языков, перегенерация md-блоба, TTY-фикс control-байтов/бинарников, новые handoff-документы (`handoff_mac_tty_2026-11-24b`, `handoff_server_langs_2026-11-25`) и `tools/probe_keys.c`.
+
+**Win32-проверка.** `build.bat Debug` под `/WX` чисто (новые `brd_lex_tables_{nginx,apache,samba,systemd,ssh}.c` уже в `CMakeLists`); `test.bat fast` 52/52; `gate.bat` 53/53 + perf 3/3; `test_brd_lex` 45/45, `test_brd_detect` 28/28; DebugAsan полный набор 53/53 без отчётов санитайзера. Меню View → Syntax строится динамически из `brd_lang_groups`, `_Static_assert` на 64 ID-слота проходит — пять языков попадают в Build & Ops без правок Win32. Детект Win получает полный путь (`win_session.c:279`), поэтому `paths`-подсказки работают и в GUI. Пути образцов в win-тестах идут через `test_asset_paths.h`/`BRED4_TEST_ASSETS_DIR`; прямых ссылок на старую плоскую раскладку не осталось, скипов в ctest нет.
+
+**Генераторы на Windows.** `gen_lang_table.py --check`, `gen_lex_tables.py --check`, `gen_lex_vm.py --all --check` — всё «up to date», включая `md` (1658364 comp / 7430840 raw). Открытый вопрос mac-handoff о платформенной зависимости md-блоба закрыт: на Windows расхождения нет.
+
+**Решение.** MRU-lang API (`brd_mru_set_lang`) на Win пока не подключаем — по указанию автора отложено; Win-MRU остаётся на `meta.path` без per-file языка.
+
+**Факты.** В `facts-windows.md` обновлены счётчики ctest: 56 записей = 53 блокирующих (32 core + 18 win32 + 3 policy) + 3 perf, метка `fast` — 52, ~22 с в Debug.
+
+**Не сделано.** Визуальная приёмка GUI (37 языков в меню, подсветка пяти новых образцов) — за автором, `bred4.exe` не запускался.
