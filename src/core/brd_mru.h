@@ -47,6 +47,15 @@ bool brd_mru_update_view(BrdMru *m, const char *path,
                          const BrdMruEntry *view);
 
 bool brd_mru_remove(BrdMru *m, const char *path);
+
+/* Re-key an entry after the platform canonicalizes a path (realpath and
+ * the like): the old string is freed. False on a bad index or OOM. */
+bool brd_mru_rekey(BrdMru *m, size_t idx, const char *path);
+
+/* Order by used_ft and collapse entries whose paths compare equal.
+ * Platforms call it after canonicalizing the loaded paths. */
+void brd_mru_dedupe(BrdMru *m);
+
 void brd_mru_clear(BrdMru *m);
 
 /* Union by path, newer used_ft wins; the result is capped and ordered. */

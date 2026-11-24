@@ -144,6 +144,29 @@ static void session_abs_path(TtySession *s)
     free(abs);
 }
 
+/* MRU keys are absolute paths: "x", "./x" and the absolute spelling of
+ * one file must not become separate entries. */
+static bool mru_canon(char *out, size_t cap, const char *path)
+{
+    char *abs = realpath(path, NULL);
+    if (!abs) return false;
+    size_t n = strlen(abs);
+    if (n >= cap) {
+        free(abs);
+        return false;
+    }
+    memcpy(out, abs, n + 1);
+    free(abs);
+    return true;
+}
+
+static void mru_touch_path(BrdTtyApp *a, const char *path)
+{
+    char abs[sizeof a->sess.path];
+    const char *key = mru_canon(abs, sizeof abs, path) ? abs : path;
+    brd_mru_touch(&a->mru, key, NULL);
+}
+
 void tty_session_install_new(BrdTtyApp *a)
 {
     BrdDoc *doc = brd_doc_new(a->pool);
@@ -183,7 +206,7 @@ bool tty_session_open_file(BrdTtyApp *a, const char *path)
     session_abs_path(&a->sess);
     /* the persisted view first: the scan primes against the restored
      * viewport, not a default one */
-    brd_mru_touch(&a->mru, s->path, NULL);
+    mru_touch_path(a, s->path);
     for (size_t i = 0; i < a->mru.count; i++) {
         if (strcmp(a->mru.items[i].path, s->path) != 0) continue;
         brd_edit_restore_persist(&a->edit[a->pane], &a->mru.items[i].view,
@@ -242,7 +265,7 @@ bool tty_session_save(BrdTtyApp *a)
     tty_file_stat_ex(s->path, &s->disk);
     s->saved_once = true;
     brd_doc_mark_saved(s->doc);
-    brd_mru_touch(&a->mru, s->path, NULL);
+    mru_touch_path(a, s->path);
     flo_squeeze(a->pool);
     return true;
 }
@@ -320,6 +343,15 @@ void tty_session_load_mru(BrdTtyApp *a)
     if (!tty_file_read_bytes(path, &bytes, &len, NULL, NULL)) return;
     brd_mru_parse(&a->mru, (const char *)bytes, len);
     free(bytes);
+    /* legacy entries may spell one file differently; canonicalize and
+     * collapse them before the menu is built */
+    char abs[sizeof a->sess.path];
+    for (size_t i = 0; i < a->mru.count; i++) {
+        if (!mru_canon(abs, sizeof abs, a->mru.items[i].path)) continue;
+        if (strcmp(abs, a->mru.items[i].path) == 0) continue;
+        (void)brd_mru_rekey(&a->mru, i, abs);
+    }
+    brd_mru_dedupe(&a->mru);
 }
 
 void tty_session_commit_mru(BrdTtyApp *a)
