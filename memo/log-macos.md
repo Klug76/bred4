@@ -65,3 +65,6 @@
 **Дефект (исправлен).** Markdown в mac GUI был целиком красным: `RowCache` клампил kind в style как `min(kind,14)+1`, а `RowPainter` индексировал `syntax[style-1]`; Windows индексирует `style-2`. Сдвиг на слот: comment→string, string→keyword, type→function, markup→invalid (красный), invalid→markup. Исправлено: style = `min(kind,15)+1` (kind 15 → style 16), новый `RowPainter.syntaxColor(style:theme:)` индексирует `style-2` и отдаёт `fg` для style < 2 — как в win. Регресс-тест в `test_render_mac` (style 2 → comment, markup → 13, invalid → 14, style 1 → fg).
 
 **Проверка.** `test_render_mac` зелёный (новые строки), `ctest -LE perf` 55/55. Тестовые записи MRU (`/tmp/bred4-accept/*`) убраны из `~/Library/Application Support/Bred4/mru.ini` после закрытия окон, прежние записи остались.
+## 2026-11-25 — Dock-запуск GUI: симлинк ~/Applications/bred4.app
+
+Создан `~/Applications` и симлинк `bred4.app` → `build/bred4.app`; приложение запущено из него (`open ~/Applications/bred4.app`, pid 22713). LaunchServices отдаёт разрешённый путь (`lsappinfo` → `bundle path = .../build/bred4.app`), поэтому «Keep in Dock» из меню работающего приложения, скорее всего, запинит build-путь, а не симлинк; проверка — `defaults read com.apple.dock persistent-apps` после pin. Install-правило для `bred4_mac` отложено до стабилизации Release (записано в `facts-macos.md`).
