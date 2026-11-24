@@ -268,7 +268,11 @@ Application — режим при изменении файла на диске 
   описаны; лечится двумя записями в Settings → Profiles → Keyboard →
   «+»: Action **Send Text**, Text `\033[1;2A` для Shift+↑ и
   `\033[1;2B` для Shift+↓ (поле Send Text пишет управляющие символы
-  восьмеричными escape'ами, ESC = `\033`).
+  восьмеричными escape'ами, ESC = `\033`). Доставку на конкретном
+  терминале показывает проба `tools/probe_keys.c` — отдельный бинарник,
+  без сборки редактора: `cc -O2 tools/probe_keys.c -o /tmp/probe_keys`
+  (Ctrl+Q — выход и сводка; `--dump` разбирает сохранённый поток).
+  Ctrl+T приходит одним байтом `0x14` во всех трёх терминалах.
 - **Состояние**: `${XDG_CONFIG_HOME:-$HOME/.config}/bred4/` —
   settings.ini (`[tty]` `color=256`, `invisibles`, `wrap`, `gutter`,
   `ambiwidth=narrow`; Settings-диалог переписывает только `[tty]`),
