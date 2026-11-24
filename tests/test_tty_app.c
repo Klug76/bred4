@@ -4497,6 +4497,45 @@ UTEST(TtyApp, EscTwiceQuitsCleanDocument)
     tty_app_close(&a);
 }
 
+UTEST(TtyApp, FindKeepsTheRestOfTheLine)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    td_write(&td, "brackets_js.js",
+             "// Bracket check: ${ } in templates, { } [ ] ( ) in code.\n"
+             "const value = 42;\n"
+             "const label = \"string with { braces } and ( parens )\";\n"
+             "function demo(arg) {\n"
+             "    return arg ? { ok: true } : null;\n"
+             "}\n");
+
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = true;
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "brackets_js.js",
+                                         (char[300]){0}, 300)));
+    app_step(&a);
+    ASSERT_TRUE(row_has(&a, 1, "// Bracket check"));
+    ASSERT_TRUE(row_has(&a, 2, "const value = 42;"));
+    ASSERT_TRUE(row_has(&a, 3, "const label = "));
+
+    out_reset(&a);
+    app_feed(&a, "\x06");              /* Ctrl+F */
+    app_step(&a);
+    app_feed(&a, "const");
+    app_step(&a);
+    ASSERT_TRUE(row_has(&a, 2, "const value = 42;"));
+    ASSERT_FALSE(out_has(&a, "\x1b[K"));   /* no mid-row erase */
+    app_feed(&a, "\r");                /* execute the search */
+    app_step(&a);
+    ASSERT_TRUE(row_has(&a, 2, "const value = 42;"));
+
+    tty_app_close(&a);
+}
+
 /* Hermetic config: a live br4 run writes mru.ini/find.ini into the
  * real ~/.config/bred4; the assertions here must not see them. */
 UTEST_STATE();
