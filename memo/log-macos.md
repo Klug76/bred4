@@ -25,3 +25,15 @@
 **Не закрыто.** Dirty сразу при открытии `.exe` на Linux-терминале автора, без нажатий. По коду вывод dirty не даёт (`content_version++` только в notify, harness даёт `dirty=0`), полный запрос терминалу из файла не складывается. Кандидаты: answerback на `ENQ`, X10-мышь (теперь глотается), остаток очереди ввода (`term_raw_enter` — `TCSANOW`, без flush). Снять байты: `strace -e trace=read -s 64 -o /tmp/br4-read.txt br4 <file>`.
 
 **Проверка Linux CI.** Run `45438986009` на `8ad6ff6`: gcc без предупреждений, 46/46 passed (core+policy+tty, perf исключён). Артефакт `br4-linux-x64` собран уже с фиксом: `gh run download 45438986009 -n br4-linux-x64 -D <каталог>` — на нём автор проверяет dirty-при-открытии на своём Linux-терминале.
+
+## 2026-11-24 — шара: архив из git + патч контролов; проверки
+
+**Состав прежнего архива.** Он собран tar'ом из рабочего каталога: 1329 записей, внутри мусор `.cache/clangd` (253 файла), `.zcode/plans` (6), `tools/__pycache__` (4), исключался только `archive/`; снимок — `main` до win-коммитов (файлов `docs/notes/handoff_win_*`/`plan_win_mru_*` в нём нет). Локальная копия прежнего архива — `/tmp/br4_delivery/bred4-src.old.tar.gz`.
+
+**Новый архив.** `git archive HEAD -- . ':(exclude)archive'`: 984 файла ровно = `git ls-files` минус `archive/`, мусора 0, биты исполнения у скриптов сохранены; 11.4 МБ, sha256 `2956e810…a5f2f40f`. На шаре заменён под стабильным именем `bred4-src.tar.gz`, sha256 на шаре сверен.
+
+**Патч.** `fix-2026-11-24-tty-controls.patch` — 6 файлов `src/platform/tty/` (source-only, как прежний), plain unified diff без git-заголовков, 12760 байт, sha256 `6e718d36…254fd625`; на шаре рядом с `apply_fix.sh`.
+
+**Проверки.** Дерево из прежнего архива: find-erase skip, controls applied — и через `git apply`, и через no-git `patch -p1`; повторный прогон — оба skip; 6 файлов побайтово равны HEAD. Release-сборка пропатченного дерева (как `./build.sh Release`) и `ctest -LE perf` — 55/55. Сценарий «дерево без find-erase» (патч откатан в дереве): оба патча применились по алфавиту, итог снова = HEAD. Новый архив: оба патча skip, фикс/новые тесты/`docs/keys.md` внутри. `._bred4-src.tar.gz` и `._fix-…patch` (AppleDouble сервера шары) удалены — на Linux `._fix-….patch` иначе попадал бы в глоб `apply_fix.sh`.
+
+**Обновление на CentOS.** Либо `sh /netdir/files/bred4/apply_fix.sh` на существующем `~/bred4-src` (наложит только новый патч), либо `sh /netdir/files/bred4/unpack_bred4.sh ~/bred4-src` поверх дерева (архив уже содержит фикс; лишние файлы прежнего tar-снимка `.cache/clangd`, `.zcode/plans`, `tools/__pycache__` останутся — их можно снести `rm -rf`), затем `scl enable devtoolset-8 bash && ./build.sh Release`.
