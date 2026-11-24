@@ -8,8 +8,13 @@
  * brd_mru.h — recent-files list and its text form.
  *
  * Paths are opaque UTF-8 strings supplied by the platform; this module
- * performs no filesystem access. Entries are ordered most recent first.
- * The format is line-oriented: "version=2", then a [recent] section whose
+ * performs no filesystem access. Two paths are the same entry when their
+ * bytes are equal, or when they fold to the same Unicode simple case fold
+ * after brd_mru_set_fold_case(true) (NTFS, APFS and HFS+ compare names
+ * case-insensitively; Linux does not). A matching entry adopts the
+ * caller's spelling. Link aliases, 8.3 short names and Unicode
+ * normalization variants stay distinct entries by design. The format is
+ * line-oriented: "version=2", then a [recent] section whose
  * lines are tab-separated records: used_ft, encoding, view flags, caret
  * row/col/cell, raw-file anchor offsets, at-eol/affinity, h/v scroll,
  * language id ("none"/"" accepted) and the percent-escaped path. Malformed
@@ -32,10 +37,15 @@ typedef struct {
 typedef struct {
     BrdMruEntry *items;
     size_t       count;
+    bool         fold_case; /* platform compares names case-insensitively */
 } BrdMru;
 
 void brd_mru_init(BrdMru *m);
 void brd_mru_free(BrdMru *m);
+
+/* Path identity for lookups, merges and dedupe. Set it before parsing or
+ * merging; the default is byte equality. */
+void brd_mru_set_fold_case(BrdMru *m, bool fold);
 
 /* Insert or refresh an entry and lift it to the front. path and the view
  * fields (including encoding) are copied; view->path is ignored and view

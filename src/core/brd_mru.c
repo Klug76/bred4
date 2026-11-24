@@ -1,25 +1,33 @@
 #include "brd_mru.h"
 #include "brd_file.h"
+#include "brd_fold_table.h"
 #include "brd_ini.h"
+#include "brd_sesc.h"
 #include "core/lex/brd_lang.h"
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
 
-static int is_fold(int c)
+static bool path_eq_fold(const char *a, const char *b)
 {
-    return c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c;
+    size_t la = strlen(a), lb = strlen(b);
+    size_t ia = 0, ib = 0;
+    while (ia < la && ib < lb) {
+        const uint8_t *pa = (const uint8_t *)a + ia;
+        const uint8_t *pb = (const uint8_t *)b + ib;
+        uint32_t ca = brd_uni_fold(brd_sesc_cp_at(pa, la - ia));
+        uint32_t cb = brd_uni_fold(brd_sesc_cp_at(pb, lb - ib));
+        if (ca != cb) return false;
+        ia += brd_sesc_seq_len(pa, la - ia);
+        ib += brd_sesc_seq_len(pb, lb - ib);
+    }
+    return ia == la && ib == lb;
 }
 
-static bool path_eq(const char *a, const char *b)
+static bool path_eq(const BrdMru *m, const char *a, const char *b)
 {
-    while (*a && *b) {
-        if (is_fold((unsigned char)*a) != is_fold((unsigned char)*b))
-            return false;
-        a++;
-        b++;
-    }
-    return *a == *b;
+    if (m->fold_case) return path_eq_fold(a, b);
+    return strcmp(a, b) == 0;
 }
 
 static char *dup_str(const char *s)
@@ -30,10 +38,19 @@ static char *dup_str(const char *s)
     return p;
 }
 
+static void adopt_spelling(BrdMruEntry *e, const char *path)
+{
+    if (strcmp(e->path, path) == 0) return;
+    char *copy = dup_str(path);
+    if (!copy) return;
+    free(e->path);
+    e->path = copy;
+}
+
 static BrdMruEntry *find_mut(BrdMru *m, const char *path)
 {
     for (size_t i = 0; i < m->count; i++)
-        if (path_eq(m->items[i].path, path)) return &m->items[i];
+        if (path_eq(m, m->items[i].path, path)) return &m->items[i];
     return NULL;
 }
 
@@ -48,7 +65,9 @@ static void view_copy(BrdMruEntry *dst, const BrdMruEntry *view)
 
 static uint64_t stamp(const BrdMru *m, uint64_t requested)
 {
-    uint64_t top = m->count ? m->items[0].used_ft : 0;
+    uint64_t top = 0;
+    for (size_t i = 0; i < m->count; i++)
+        if (m->items[i].used_ft > top) top = m->items[i].used_ft;
     return requested > top ? requested : top + 1;
 }
 
@@ -76,6 +95,12 @@ void brd_mru_init(BrdMru *m)
 {
     m->items = NULL;
     m->count = 0;
+    m->fold_case = false;
+}
+
+void brd_mru_set_fold_case(BrdMru *m, bool fold)
+{
+    if (m) m->fold_case = fold;
 }
 
 /* A rejected or absent header leaves the caller with an empty list. */
@@ -101,6 +126,7 @@ bool brd_mru_touch(BrdMru *m, const char *path, const BrdMruEntry *view)
     if (e) {
         e->used_ft = stamp(m, view ? view->used_ft : 0);
         view_copy(e, view);
+        adopt_spelling(e, path);
         lift_to_front(m, (size_t)(e - m->items));
         return true;
     }
@@ -133,6 +159,7 @@ bool brd_mru_update_view(BrdMru *m, const char *path,
     if (!e) return false;
     e->used_ft = stamp(m, view ? view->used_ft : 0);
     view_copy(e, view);
+    adopt_spelling(e, path);
     lift_to_front(m, (size_t)(e - m->items));
     return true;
 }
@@ -148,6 +175,7 @@ bool brd_mru_set_lang(BrdMru *m, const char *path, const char *lang)
     BrdMruEntry *e = find_mut(m, path);
     if (!e) return false;
     memcpy(e->lang, lang, n + 1);
+    adopt_spelling(e, path);
     e->used_ft = stamp(m, 0);
     lift_to_front(m, (size_t)(e - m->items));
     return true;
@@ -157,7 +185,7 @@ bool brd_mru_remove(BrdMru *m, const char *path)
 {
     if (!m || !path) return false;
     for (size_t i = 0; i < m->count; i++) {
-        if (!path_eq(m->items[i].path, path)) continue;
+        if (!path_eq(m, m->items[i].path, path)) continue;
         free(m->items[i].path);
         memmove(m->items + i, m->items + i + 1,
                 (m->count - i - 1) * sizeof *m->items);
@@ -191,7 +219,7 @@ static void normalize(BrdMru *m)
     for (size_t i = 0; i < m->count; i++) {
         bool dup = false;
         for (size_t j = 0; j < kept; j++) {
-            if (path_eq(m->items[i].path, m->items[j].path)) {
+            if (path_eq(m, m->items[i].path, m->items[j].path)) {
                 dup = true;
                 break;
             }
@@ -242,7 +270,7 @@ void brd_mru_merge(BrdMru *dst, const BrdMru *src)
     }
     for (size_t i = 0; i < src->count && ok && n < BRD_MRU_CAP * 2; i++) {
         size_t j = 0;
-        while (j < n && !path_eq(tmp[j].path, src->items[i].path)) j++;
+        while (j < n && !path_eq(dst, tmp[j].path, src->items[i].path)) j++;
         if (j < n) {
             if (src->items[i].used_ft > tmp[j].used_ft) {
                 char *copy = dup_str(src->items[i].path);
