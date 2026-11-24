@@ -245,6 +245,44 @@ UTEST(lex, lang_from_path)
     EXPECT_EQ(BRD_LANG_DOCKER, brd_lang_from_path("svc.dockerfile"));
     EXPECT_EQ(BRD_LANG_MAKE, brd_lang_from_path("x.mk"));
     EXPECT_EQ(BRD_LANG_MAKE, brd_lang_from_path("x.MAK"));
+    EXPECT_EQ(BRD_LANG_SH,   brd_lang_from_path(".bash_profile"));
+    EXPECT_EQ(BRD_LANG_SH,   brd_lang_from_path(".zshenv"));
+    EXPECT_EQ(BRD_LANG_SH,   brd_lang_from_path(".zprofile"));
+    EXPECT_EQ(BRD_LANG_INI,  brd_lang_from_path("my.cnf"));
+    EXPECT_EQ(BRD_LANG_INI,  brd_lang_from_path("app.desktop"));
+    EXPECT_EQ(BRD_LANG_INI,  brd_lang_from_path(".gitconfig"));
+    EXPECT_EQ(BRD_LANG_INI,  brd_lang_from_path(".npmrc"));
+    EXPECT_EQ(BRD_LANG_NGINX, brd_lang_from_path("nginx.conf"));
+    EXPECT_EQ(BRD_LANG_NGINX, brd_lang_from_path("/etc/nginx/nginx.conf"));
+    EXPECT_EQ(BRD_LANG_NGINX,
+              brd_lang_from_path("/etc/nginx/sites-available/default"));
+    EXPECT_EQ(BRD_LANG_NGINX, brd_lang_from_path("/etc/nginx/conf.d/app.conf"));
+    EXPECT_EQ(BRD_LANG_NGINX, brd_lang_from_path("deploy/nginx/site.conf"));
+    EXPECT_EQ(BRD_LANG_NGINX, brd_lang_from_path("C:\\nginx\\conf\\app.conf"));
+    EXPECT_EQ(BRD_LANG_APACHE, brd_lang_from_path("httpd.conf"));
+    EXPECT_EQ(BRD_LANG_APACHE, brd_lang_from_path("dir/apache2.conf"));
+    EXPECT_EQ(BRD_LANG_APACHE, brd_lang_from_path("dir/.htaccess"));
+    EXPECT_EQ(BRD_LANG_APACHE,
+              brd_lang_from_path("/etc/apache2/sites-available/000-default.conf"));
+    EXPECT_EQ(BRD_LANG_APACHE, brd_lang_from_path("/etc/httpd/conf.d/ssl.conf"));
+    EXPECT_EQ(BRD_LANG_APACHE,
+              brd_lang_from_path("C:\\Apache24\\conf\\extra\\httpd-ssl.conf"));
+    EXPECT_EQ(BRD_LANG_SAMBA, brd_lang_from_path("smb.conf"));
+    EXPECT_EQ(BRD_LANG_SAMBA, brd_lang_from_path("/etc/samba/smb.conf"));
+    EXPECT_EQ(BRD_LANG_SYSTEMD,
+              brd_lang_from_path("/etc/systemd/system/app.service"));
+    EXPECT_EQ(BRD_LANG_SYSTEMD,
+              brd_lang_from_path("/home/u/.config/systemd/user/x.timer"));
+    EXPECT_EQ(BRD_LANG_SYSTEMD, brd_lang_from_path("x.socket"));
+    EXPECT_EQ(BRD_LANG_SYSTEMD, brd_lang_from_path("systemd/app.mount"));
+    EXPECT_EQ(BRD_LANG_SSH, brd_lang_from_path("/etc/ssh/sshd_config"));
+    EXPECT_EQ(BRD_LANG_SSH, brd_lang_from_path("ssh_config"));
+    EXPECT_EQ(BRD_LANG_SSH, brd_lang_from_path("/home/u/.ssh/config"));
+    EXPECT_EQ(BRD_LANG_SSH,
+              brd_lang_from_path("/etc/ssh/sshd_config.d/10-x.conf"));
+    EXPECT_EQ(BRD_LANG_INI, brd_lang_from_path("mynginx/site.conf"));
+    EXPECT_EQ(BRD_LANG_HTML, brd_lang_from_path("/etc/nginx/html/index.html"));
+    EXPECT_EQ(BRD_LANG_CSV, brd_lang_from_path("/etc/nginx/x.csv"));
     EXPECT_EQ(BRD_LANG_NONE,  brd_lang_from_path("notes.txt"));
     EXPECT_EQ(BRD_LANG_MAKE, brd_lang_from_path("Makefile"));
     EXPECT_EQ(BRD_LANG_NONE, brd_lang_from_path("x."));
@@ -297,6 +335,11 @@ UTEST(lex, lang_from_name_and_files)
     EXPECT_STREQ("Git Rebase", brd_lang_display_name(BRD_LANG_GIT_REBASE));
     EXPECT_STREQ("Docker", brd_lang_display_name(BRD_LANG_DOCKER));
     EXPECT_STREQ("Makefile", brd_lang_display_name(BRD_LANG_MAKE));
+    EXPECT_STREQ("Nginx", brd_lang_display_name(BRD_LANG_NGINX));
+    EXPECT_STREQ("Apache", brd_lang_display_name(BRD_LANG_APACHE));
+    EXPECT_STREQ("Samba", brd_lang_display_name(BRD_LANG_SAMBA));
+    EXPECT_STREQ("systemd", brd_lang_display_name(BRD_LANG_SYSTEMD));
+    EXPECT_STREQ("SSH Config", brd_lang_display_name(BRD_LANG_SSH));
     EXPECT_STREQ("Plain Text", brd_lang_display_name(BRD_LANG_NONE));
 }
 
@@ -856,6 +899,11 @@ UTEST_F(LexFixture, all_languages_smoke)
         { BRD_LANG_GIT_REBASE, "pick abc123 msg\nexec echo hi\n# note\n" },
         { BRD_LANG_DOCKER, "FROM alpine:3.19\nRUN echo ${HOME}\nCMD [\"app\"]\n" },
         { BRD_LANG_MAKE, "all: app\n\t$(CC) -o $@ app\nifeq ($(DEBUG),1)\nCFLAGS += -g\nendif\n" },
+        { BRD_LANG_NGINX, "worker_processes auto;\n" },
+        { BRD_LANG_APACHE, "ServerName example.com\n" },
+        { BRD_LANG_SAMBA, "[global]\nworkgroup = WORKGROUP\n" },
+        { BRD_LANG_SYSTEMD, "[Service]\nExecStart=/bin/true\n" },
+        { BRD_LANG_SSH, "Host *\n    User git\n" },
     };
     for (size_t i = 0; i < sizeof(samples) / sizeof(samples[0]); i++) {
         EXPECT_TRUE(lex_sample(utest_fixture->pool, samples[i].text,
@@ -1095,6 +1143,174 @@ UTEST_F(LexFixture, winscp_kinds)
     EXPECT_EQ(BRD_LEX_K_STRING, kind_at(spans, n, 4));
 }
 
+UTEST_F(LexFixture, nginx_kinds)
+{
+    ASSERT_TRUE(open_cstr(utest_fixture,
+        "user www-data;\n"
+        "worker_processes auto;\n"
+        "http {\n"
+        "    root /var/www;\n"
+        "    try_files $uri =404;\n"
+        "    # note\n"
+        "}\n",
+        BRD_LANG_NGINX));
+    const BrdLexSpan *spans = NULL;
+    int n = lex_whole_view(utest_fixture->doc, 0, &spans);
+    EXPECT_EQ(BRD_LEX_K_KEYWORD, kind_at(spans, n, 0));
+
+    n = lex_whole_view(utest_fixture->doc, 1, &spans);
+    EXPECT_EQ(BRD_LEX_K_KEYWORD, kind_at(spans, n, 0));
+    EXPECT_EQ(BRD_LEX_K_CONST, kind_at(spans, n, 17));
+
+    n = lex_whole_view(utest_fixture->doc, 2, &spans);
+    EXPECT_EQ(BRD_LEX_K_KEYWORD, kind_at(spans, n, 0));
+
+    n = lex_whole_view(utest_fixture->doc, 3, &spans);
+    EXPECT_EQ(BRD_LEX_K_KEYWORD, kind_at(spans, n, 4));
+
+    n = lex_whole_view(utest_fixture->doc, 4, &spans);
+    EXPECT_EQ(BRD_LEX_K_KEYWORD, kind_at(spans, n, 4));
+    EXPECT_EQ(BRD_LEX_K_VARIABLE, kind_at(spans, n, 14));
+    EXPECT_EQ(BRD_LEX_K_NUMBER, kind_at(spans, n, 20));
+
+    n = lex_whole_view(utest_fixture->doc, 5, &spans);
+    EXPECT_EQ(BRD_LEX_K_COMMENT, kind_at(spans, n, 4));
+}
+
+UTEST_F(LexFixture, apache_kinds)
+{
+    ASSERT_TRUE(open_cstr(utest_fixture,
+        "<VirtualHost *:80>\n"
+        "    ServerName example.com\n"
+        "    Require all granted\n"
+        "    ErrorLog ${APACHE_LOG_DIR}/error.log\n"
+        "</VirtualHost>\n",
+        BRD_LANG_APACHE));
+    const BrdLexSpan *spans = NULL;
+    int n = lex_whole_view(utest_fixture->doc, 0, &spans);
+    EXPECT_EQ(BRD_LEX_K_TAG, kind_at(spans, n, 1));
+    EXPECT_EQ(BRD_LEX_K_NUMBER, kind_at(spans, n, 15));
+
+    n = lex_whole_view(utest_fixture->doc, 1, &spans);
+    EXPECT_EQ(BRD_LEX_K_KEYWORD, kind_at(spans, n, 4));
+
+    n = lex_whole_view(utest_fixture->doc, 2, &spans);
+    EXPECT_EQ(BRD_LEX_K_KEYWORD, kind_at(spans, n, 4));
+    EXPECT_EQ(BRD_LEX_K_CONST, kind_at(spans, n, 12));
+    EXPECT_EQ(BRD_LEX_K_CONST, kind_at(spans, n, 16));
+
+    n = lex_whole_view(utest_fixture->doc, 3, &spans);
+    EXPECT_EQ(BRD_LEX_K_KEYWORD, kind_at(spans, n, 4));
+    EXPECT_EQ(BRD_LEX_K_VARIABLE, kind_at(spans, n, 13));
+
+    n = lex_whole_view(utest_fixture->doc, 4, &spans);
+    EXPECT_EQ(BRD_LEX_K_TAG, kind_at(spans, n, 2));
+}
+
+UTEST_F(LexFixture, ssh_kinds)
+{
+    ASSERT_TRUE(open_cstr(utest_fixture,
+        "Host bastion\n"
+        "    HostName 10.0.0.5\n"
+        "    StrictHostKeyChecking ask\n"
+        "    ProxyCommand ssh -W %h:%p jump\n"
+        "# comment\n"
+        "    User git\n",
+        BRD_LANG_SSH));
+    const BrdLexSpan *spans = NULL;
+    int n = lex_whole_view(utest_fixture->doc, 0, &spans);
+    EXPECT_EQ(BRD_LEX_K_KEYWORD, kind_at(spans, n, 0));
+
+    n = lex_whole_view(utest_fixture->doc, 1, &spans);
+    EXPECT_EQ(BRD_LEX_K_KEYWORD, kind_at(spans, n, 4));
+    EXPECT_EQ(BRD_LEX_K_NUMBER, kind_at(spans, n, 13));
+
+    n = lex_whole_view(utest_fixture->doc, 2, &spans);
+    EXPECT_EQ(BRD_LEX_K_KEYWORD, kind_at(spans, n, 4));
+    EXPECT_EQ(BRD_LEX_K_CONST, kind_at(spans, n, 26));
+
+    n = lex_whole_view(utest_fixture->doc, 3, &spans);
+    EXPECT_EQ(BRD_LEX_K_KEYWORD, kind_at(spans, n, 4));
+    EXPECT_EQ(BRD_LEX_K_VARIABLE, kind_at(spans, n, 24));
+    EXPECT_EQ(BRD_LEX_K_VARIABLE, kind_at(spans, n, 27));
+
+    n = lex_whole_view(utest_fixture->doc, 4, &spans);
+    EXPECT_EQ(BRD_LEX_K_COMMENT, kind_at(spans, n, 0));
+
+    n = lex_whole_view(utest_fixture->doc, 5, &spans);
+    EXPECT_EQ(BRD_LEX_K_KEYWORD, kind_at(spans, n, 4));
+}
+
+UTEST_F(LexFixture, systemd_kinds)
+{
+    ASSERT_TRUE(open_cstr(utest_fixture,
+        "[Unit]\n"
+        "Description=Demo %i\n"
+        "[Service]\n"
+        "ExecStart=/usr/bin/app --flag\n"
+        "Restart=on-failure\n"
+        "TimeoutSec=10\n"
+        "# comment\n",
+        BRD_LANG_SYSTEMD));
+    const BrdLexSpan *spans = NULL;
+    int n = lex_whole_view(utest_fixture->doc, 0, &spans);
+    EXPECT_EQ(BRD_LEX_K_TAG, kind_at(spans, n, 1));
+
+    n = lex_whole_view(utest_fixture->doc, 1, &spans);
+    EXPECT_EQ(BRD_LEX_K_KEYWORD, kind_at(spans, n, 0));
+    EXPECT_EQ(BRD_LEX_K_VARIABLE, kind_at(spans, n, 17));
+
+    n = lex_whole_view(utest_fixture->doc, 2, &spans);
+    EXPECT_EQ(BRD_LEX_K_TAG, kind_at(spans, n, 1));
+
+    n = lex_whole_view(utest_fixture->doc, 3, &spans);
+    EXPECT_EQ(BRD_LEX_K_KEYWORD, kind_at(spans, n, 0));
+
+    n = lex_whole_view(utest_fixture->doc, 4, &spans);
+    EXPECT_EQ(BRD_LEX_K_KEYWORD, kind_at(spans, n, 0));
+    EXPECT_EQ(0, kind_at(spans, n, 8));   /* on-failure stays plain */
+
+    n = lex_whole_view(utest_fixture->doc, 5, &spans);
+    EXPECT_EQ(BRD_LEX_K_KEYWORD, kind_at(spans, n, 0));
+    EXPECT_EQ(BRD_LEX_K_NUMBER, kind_at(spans, n, 11));
+
+    n = lex_whole_view(utest_fixture->doc, 6, &spans);
+    EXPECT_EQ(BRD_LEX_K_COMMENT, kind_at(spans, n, 0));
+}
+
+UTEST_F(LexFixture, samba_kinds)
+{
+    ASSERT_TRUE(open_cstr(utest_fixture,
+        "[global]\n"
+        "; comment\n"
+        "   workgroup = WORKGROUP\n"
+        "   log file = /var/log/samba/log.%m\n"
+        "   read only = no\n"
+        "   max log size = 1000\n",
+        BRD_LANG_SAMBA));
+    const BrdLexSpan *spans = NULL;
+    int n = lex_whole_view(utest_fixture->doc, 0, &spans);
+    EXPECT_EQ(BRD_LEX_K_TAG, kind_at(spans, n, 1));
+
+    n = lex_whole_view(utest_fixture->doc, 1, &spans);
+    EXPECT_EQ(BRD_LEX_K_COMMENT, kind_at(spans, n, 0));
+
+    n = lex_whole_view(utest_fixture->doc, 2, &spans);
+    EXPECT_EQ(BRD_LEX_K_KEYWORD, kind_at(spans, n, 3));
+
+    n = lex_whole_view(utest_fixture->doc, 3, &spans);
+    EXPECT_EQ(BRD_LEX_K_KEYWORD, kind_at(spans, n, 3));
+    EXPECT_EQ(BRD_LEX_K_VARIABLE, kind_at(spans, n, 33));
+
+    n = lex_whole_view(utest_fixture->doc, 4, &spans);
+    EXPECT_EQ(BRD_LEX_K_KEYWORD, kind_at(spans, n, 3));
+    EXPECT_EQ(BRD_LEX_K_CONST, kind_at(spans, n, 15));
+
+    n = lex_whole_view(utest_fixture->doc, 5, &spans);
+    EXPECT_EQ(BRD_LEX_K_KEYWORD, kind_at(spans, n, 3));
+    EXPECT_EQ(BRD_LEX_K_NUMBER, kind_at(spans, n, 18));
+}
+
 UTEST_F(LexFixture, bounds)
 {
     ASSERT_TRUE(open_cstr(utest_fixture, "1\n", BRD_LANG_JSON));
@@ -1221,6 +1437,26 @@ UTEST(lex, lang_brackets_and_auto_pairs)
     au = brd_lang_auto_pairs(BRD_LANG_WINSCP, &count);
     ASSERT_TRUE(au != NULL);
     EXPECT_EQ(5, count);
+
+    br = brd_lang_brackets(BRD_LANG_NGINX, &count);
+    ASSERT_TRUE(br != NULL);
+    EXPECT_EQ(3, count);
+    br = brd_lang_brackets(BRD_LANG_APACHE, &count);
+    ASSERT_TRUE(br != NULL);
+    EXPECT_EQ(3, count);
+    br = brd_lang_brackets(BRD_LANG_SAMBA, &count);
+    ASSERT_TRUE(br != NULL);
+    EXPECT_EQ(1, count);
+    EXPECT_STREQ("[", br[0].open);
+    br = brd_lang_brackets(BRD_LANG_SYSTEMD, &count);
+    ASSERT_TRUE(br != NULL);
+    EXPECT_EQ(1, count);
+    EXPECT_STREQ("[", br[0].open);
+    EXPECT_TRUE(brd_lang_brackets(BRD_LANG_SSH, &count) == NULL);
+    EXPECT_EQ(0, count);
+    au = brd_lang_auto_pairs(BRD_LANG_SSH, &count);
+    ASSERT_TRUE(au != NULL);
+    EXPECT_EQ(1, count);
 
     br = brd_lang_brackets(BRD_LANG_CPP, &count);
     ASSERT_TRUE(br != NULL);

@@ -7,7 +7,8 @@
  * State word of a tier-B line; it never touches BrdLine.pad:
  *   bit0 block comment, bit1 MD fence, bit2 MD table, bit3 XML CDATA,
  *   bit4 block comment inside an MD fence, bits5..7 fence language id,
- *   bit8 multi-line string, bit9 its delimiter is a double quote.
+ *   bit8 multi-line string, bit9 its delimiter is a double quote,
+ *   bit11 the previous CONF line ended with a continuation backslash.
  */
 #define LS_BLOCK        0x001u
 #define LS_FENCE        0x002u
@@ -23,6 +24,7 @@
 #define LS_MLSTR        0x100u
 #define LS_MLDQ         0x200u
 #define LS_MLTRIPLE     0x400u
+#define LS_CONF_CONT    0x800u
 
 /* How a string marks a delimiter as content: a backslash, a doubled
  * delimiter, or PowerShell's backtick (double quotes) plus doubling. */

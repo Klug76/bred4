@@ -47,8 +47,8 @@ static const char *const s_xml_first[] = { "<?xml", NULL };
 static const BrdLangBracketPair s_xml_brackets[] = { { "<!--", "-->", 4, 3, 1 }, { "<", ">", 1, 1, 0 }, { "{", "}", 1, 1, 0 }, { "(", ")", 1, 1, 0 } };
 static const BrdLangAutoPair s_xml_auto[] = { { "{", "}", 1, 1, 0 }, { "[", "]", 1, 1, 0 }, { "(", ")", 1, 1, 0 }, { "\"", "\"", 1, 1, 1 }, { "'", "'", 1, 1, 1 }, { "<!--", "-->", 4, 3, 3 } };
 
-static const char *const s_ini_ext[] = { "ini", "conf", "properties", "cfg", "editorconfig", NULL };
-static const char *const s_ini_files[] = { ".editorconfig", NULL };
+static const char *const s_ini_ext[] = { "ini", "conf", "properties", "cfg", "cnf", "editorconfig", "desktop", NULL };
+static const char *const s_ini_files[] = { ".editorconfig", ".gitconfig", ".npmrc", NULL };
 static const BrdLangBracketPair s_ini_brackets[] = { { "{", "}", 1, 1, 0 }, { "[", "]", 1, 1, 0 }, { "(", ")", 1, 1, 0 } };
 
 static const char *const s_bat_ext[] = { "bat", "cmd", NULL };
@@ -114,7 +114,7 @@ static const BrdLangBracketPair s_winscp_brackets[] = { { "{", "}", 1, 1, 0 }, {
 static const BrdLangAutoPair s_winscp_auto[] = { { "\"", "\"", 1, 1, 3 }, { "'", "'", 1, 1, 3 }, { "(", ")", 1, 1, 0 }, { "[", "]", 1, 1, 0 }, { "{", "}", 1, 1, 0 } };
 
 static const char *const s_sh_ext[] = { "sh", "bash", "zsh", "ksh", NULL };
-static const char *const s_sh_files[] = { ".bashrc", ".zshrc", ".profile", NULL };
+static const char *const s_sh_files[] = { ".bashrc", ".zshrc", ".profile", ".bash_profile", ".bash_login", ".bash_aliases", ".zshenv", ".zprofile", ".zlogin", NULL };
 static const char *const s_sh_first[] = { "#!/bin/sh", "#!/bin/bash", "#!/usr/bin/env sh", "#!/usr/bin/env bash", "#!/bin/zsh", "#!/usr/bin/env zsh", "#!/bin/ksh", "#!/usr/bin/env ksh", NULL };
 static const BrdLangBracketPair s_sh_brackets[] = { { "{", "}", 1, 1, 0 }, { "[", "]", 1, 1, 0 }, { "(", ")", 1, 1, 0 } };
 static const BrdLangAutoPair s_sh_auto[] = { { "{", "}", 1, 1, 0 }, { "[", "]", 1, 1, 0 }, { "(", ")", 1, 1, 0 }, { "\"", "\"", 1, 1, 1 }, { "'", "'", 1, 1, 1 }, { "`", "`", 1, 1, 1 } };
@@ -146,39 +146,69 @@ static const char *const s_make_first[] = { "#!/usr/bin/make", "#!/usr/bin/env m
 static const BrdLangBracketPair s_make_brackets[] = { { "{", "}", 1, 1, 0 }, { "[", "]", 1, 1, 0 }, { "(", ")", 1, 1, 0 } };
 static const BrdLangAutoPair s_make_auto[] = { { "{", "}", 1, 1, 0 }, { "[", "]", 1, 1, 0 }, { "(", ")", 1, 1, 0 }, { "'", "'", 1, 1, 3 }, { "\"", "\"", 1, 1, 3 } };
 
+static const char *const s_nginx_files[] = { "nginx.conf", NULL };
+static const char *const s_nginx_paths[] = { "/etc/nginx/", "/usr/local/etc/nginx/", "/usr/local/nginx/conf/", "/opt/nginx/conf/", "nginx/", NULL };
+static const BrdLangBracketPair s_nginx_brackets[] = { { "{", "}", 1, 1, 0 }, { "[", "]", 1, 1, 0 }, { "(", ")", 1, 1, 0 } };
+static const BrdLangAutoPair s_nginx_auto[] = { { "{", "}", 1, 1, 0 }, { "[", "]", 1, 1, 0 }, { "(", ")", 1, 1, 0 }, { "\"", "\"", 1, 1, 3 }, { "'", "'", 1, 1, 3 } };
+
+static const char *const s_apache_files[] = { "httpd.conf", "apache2.conf", ".htaccess", NULL };
+static const char *const s_apache_paths[] = { "/etc/apache2/", "/etc/httpd/", "/usr/local/apache2/conf/", "apache/", "apache2/", "apache24/", "httpd/", NULL };
+static const BrdLangBracketPair s_apache_brackets[] = { { "{", "}", 1, 1, 0 }, { "[", "]", 1, 1, 0 }, { "(", ")", 1, 1, 0 } };
+static const BrdLangAutoPair s_apache_auto[] = { { "{", "}", 1, 1, 0 }, { "[", "]", 1, 1, 0 }, { "(", ")", 1, 1, 0 }, { "\"", "\"", 1, 1, 3 } };
+
+static const char *const s_samba_files[] = { "smb.conf", NULL };
+static const char *const s_samba_paths[] = { "/etc/samba/", "/usr/local/samba/lib/", "samba/", NULL };
+static const BrdLangBracketPair s_samba_brackets[] = { { "[", "]", 1, 1, 0 } };
+static const BrdLangAutoPair s_samba_auto[] = { { "\"", "\"", 1, 1, 3 } };
+
+static const char *const s_systemd_ext[] = { "service", "timer", "socket", "target", "mount", "path", "automount", "swap", "slice", "scope", NULL };
+static const char *const s_systemd_files[] = { "system.conf", "user.conf", NULL };
+static const char *const s_systemd_paths[] = { "/etc/systemd/", "/usr/lib/systemd/", "/lib/systemd/", "/.config/systemd/", "systemd/", NULL };
+static const BrdLangBracketPair s_systemd_brackets[] = { { "[", "]", 1, 1, 0 } };
+static const BrdLangAutoPair s_systemd_auto[] = { { "\"", "\"", 1, 1, 3 } };
+
+static const char *const s_ssh_files[] = { "ssh_config", "sshd_config", NULL };
+static const char *const s_ssh_paths[] = { "/etc/ssh/", "/.ssh/", NULL };
+static const BrdLangAutoPair s_ssh_auto[] = { { "\"", "\"", 1, 1, 3 } };
+
 const BrdLangEntry brd_lang_entries[] = {
-    { BRD_LANG_JSON, "json", "JSON", s_json_ext, s_json_files, s_json_first, NULL, s_json_brackets, 2, s_json_auto, 6 },
-    { BRD_LANG_JS, "js", "JavaScript", s_js_ext, NULL, s_js_first, NULL, s_js_brackets, 4, s_js_auto, 8 },
-    { BRD_LANG_TS, "ts", "TypeScript", s_ts_ext, NULL, NULL, NULL, s_ts_brackets, 4, s_ts_auto, 8 },
-    { BRD_LANG_CSS, "css", "CSS", s_css_ext, NULL, NULL, NULL, s_css_brackets, 3, s_css_auto, 5 },
-    { BRD_LANG_MD, "md", "Markdown", s_md_ext, NULL, s_md_first, NULL, s_md_brackets, 3, s_md_auto, 4 },
-    { BRD_LANG_CS, "cs", "C#", s_cs_ext, NULL, s_cs_first, NULL, s_cs_brackets, 3, s_cs_auto, 5 },
-    { BRD_LANG_PS, "ps", "PowerShell", s_ps_ext, NULL, s_ps_first, NULL, s_ps_brackets, 3, s_ps_auto, 8 },
-    { BRD_LANG_HTML, "html", "HTML", s_html_ext, NULL, s_html_first, NULL, s_html_brackets, 3, s_html_auto, 6 },
-    { BRD_LANG_XML, "xml", "XML", s_xml_ext, s_xml_files, s_xml_first, NULL, s_xml_brackets, 4, s_xml_auto, 6 },
-    { BRD_LANG_INI, "ini", "INI", s_ini_ext, s_ini_files, NULL, NULL, s_ini_brackets, 3, NULL, 0 },
-    { BRD_LANG_BAT, "bat", "Batch", s_bat_ext, NULL, s_bat_first, NULL, s_bat_brackets, 3, NULL, 0 },
-    { BRD_LANG_CSV, "csv", "CSV", s_csv_ext, NULL, NULL, NULL, NULL, 0, NULL, 0 },
-    { BRD_LANG_PHP, "php", "PHP", s_php_ext, NULL, s_php_first, NULL, s_php_brackets, 3, s_php_auto, 6 },
-    { BRD_LANG_YAML, "yaml", "YAML", s_yaml_ext, NULL, s_yaml_first, NULL, s_yaml_brackets, 3, s_yaml_auto, 6 },
-    { BRD_LANG_SHADERLAB, "shaderlab", "ShaderLab", s_shaderlab_ext, NULL, NULL, NULL, s_shaderlab_brackets, 3, s_shaderlab_auto, 4 },
-    { BRD_LANG_HLSL, "hlsl", "HLSL", s_hlsl_ext, NULL, NULL, NULL, s_hlsl_brackets, 3, s_hlsl_auto, 4 },
-    { BRD_LANG_HAXE, "haxe", "Haxe", s_haxe_ext, NULL, s_haxe_first, NULL, s_haxe_brackets, 3, s_haxe_auto, 5 },
-    { BRD_LANG_AS3, "as3", "ActionScript 3", s_as3_ext, NULL, s_as3_first, NULL, s_as3_brackets, 3, s_as3_auto, 5 },
-    { BRD_LANG_CPP, "cpp", "C/C++", s_cpp_ext, NULL, NULL, NULL, s_cpp_brackets, 3, s_cpp_auto, 7 },
-    { BRD_LANG_PYTHON, "python", "Python", s_python_ext, s_python_files, s_python_first, NULL, s_python_brackets, 3, s_python_auto, 22 },
-    { BRD_LANG_SCSV, "scsv", "Semicolon CSV", s_scsv_ext, NULL, NULL, NULL, NULL, 0, NULL, 0 },
-    { BRD_LANG_TSV, "tsv", "TSV", s_tsv_ext, NULL, NULL, NULL, NULL, 0, NULL, 0 },
-    { BRD_LANG_REG, "reg", "Registry", s_reg_ext, NULL, s_reg_first, NULL, s_reg_brackets, 3, s_reg_auto, 4 },
-    { BRD_LANG_CMAKE, "cmake", "CMake", s_cmake_ext, s_cmake_files, NULL, NULL, s_cmake_brackets, 7, s_cmake_auto, 8 },
-    { BRD_LANG_WINSCP, "winscp", "WinSCP", NULL, NULL, NULL, s_winscp_head, s_winscp_brackets, 3, s_winscp_auto, 5 },
-    { BRD_LANG_SH, "sh", "Shell Script", s_sh_ext, s_sh_files, s_sh_first, NULL, s_sh_brackets, 3, s_sh_auto, 6 },
-    { BRD_LANG_SWIFT, "swift", "Swift", s_swift_ext, NULL, NULL, NULL, s_swift_brackets, 3, s_swift_auto, 6 },
-    { BRD_LANG_DIFF, "diff", "Diff", s_diff_ext, NULL, s_diff_first, NULL, s_diff_brackets, 3, NULL, 0 },
-    { BRD_LANG_GIT_COMMIT, "git-commit", "Git Commit", NULL, s_git_commit_files, NULL, NULL, s_git_commit_brackets, 3, s_git_commit_auto, 7 },
-    { BRD_LANG_GIT_REBASE, "git-rebase", "Git Rebase", NULL, s_git_rebase_files, NULL, NULL, s_git_rebase_brackets, 3, s_git_rebase_auto, 7 },
-    { BRD_LANG_DOCKER, "docker", "Docker", s_docker_ext, s_docker_files, NULL, NULL, s_docker_brackets, 3, s_docker_auto, 5 },
-    { BRD_LANG_MAKE, "make", "Makefile", s_make_ext, s_make_files, s_make_first, NULL, s_make_brackets, 3, s_make_auto, 5 },
+    { BRD_LANG_JSON, "json", "JSON", s_json_ext, s_json_files, NULL, s_json_first, NULL, s_json_brackets, 2, s_json_auto, 6 },
+    { BRD_LANG_JS, "js", "JavaScript", s_js_ext, NULL, NULL, s_js_first, NULL, s_js_brackets, 4, s_js_auto, 8 },
+    { BRD_LANG_TS, "ts", "TypeScript", s_ts_ext, NULL, NULL, NULL, NULL, s_ts_brackets, 4, s_ts_auto, 8 },
+    { BRD_LANG_CSS, "css", "CSS", s_css_ext, NULL, NULL, NULL, NULL, s_css_brackets, 3, s_css_auto, 5 },
+    { BRD_LANG_MD, "md", "Markdown", s_md_ext, NULL, NULL, s_md_first, NULL, s_md_brackets, 3, s_md_auto, 4 },
+    { BRD_LANG_CS, "cs", "C#", s_cs_ext, NULL, NULL, s_cs_first, NULL, s_cs_brackets, 3, s_cs_auto, 5 },
+    { BRD_LANG_PS, "ps", "PowerShell", s_ps_ext, NULL, NULL, s_ps_first, NULL, s_ps_brackets, 3, s_ps_auto, 8 },
+    { BRD_LANG_HTML, "html", "HTML", s_html_ext, NULL, NULL, s_html_first, NULL, s_html_brackets, 3, s_html_auto, 6 },
+    { BRD_LANG_XML, "xml", "XML", s_xml_ext, s_xml_files, NULL, s_xml_first, NULL, s_xml_brackets, 4, s_xml_auto, 6 },
+    { BRD_LANG_INI, "ini", "INI", s_ini_ext, s_ini_files, NULL, NULL, NULL, s_ini_brackets, 3, NULL, 0 },
+    { BRD_LANG_BAT, "bat", "Batch", s_bat_ext, NULL, NULL, s_bat_first, NULL, s_bat_brackets, 3, NULL, 0 },
+    { BRD_LANG_CSV, "csv", "CSV", s_csv_ext, NULL, NULL, NULL, NULL, NULL, 0, NULL, 0 },
+    { BRD_LANG_PHP, "php", "PHP", s_php_ext, NULL, NULL, s_php_first, NULL, s_php_brackets, 3, s_php_auto, 6 },
+    { BRD_LANG_YAML, "yaml", "YAML", s_yaml_ext, NULL, NULL, s_yaml_first, NULL, s_yaml_brackets, 3, s_yaml_auto, 6 },
+    { BRD_LANG_SHADERLAB, "shaderlab", "ShaderLab", s_shaderlab_ext, NULL, NULL, NULL, NULL, s_shaderlab_brackets, 3, s_shaderlab_auto, 4 },
+    { BRD_LANG_HLSL, "hlsl", "HLSL", s_hlsl_ext, NULL, NULL, NULL, NULL, s_hlsl_brackets, 3, s_hlsl_auto, 4 },
+    { BRD_LANG_HAXE, "haxe", "Haxe", s_haxe_ext, NULL, NULL, s_haxe_first, NULL, s_haxe_brackets, 3, s_haxe_auto, 5 },
+    { BRD_LANG_AS3, "as3", "ActionScript 3", s_as3_ext, NULL, NULL, s_as3_first, NULL, s_as3_brackets, 3, s_as3_auto, 5 },
+    { BRD_LANG_CPP, "cpp", "C/C++", s_cpp_ext, NULL, NULL, NULL, NULL, s_cpp_brackets, 3, s_cpp_auto, 7 },
+    { BRD_LANG_PYTHON, "python", "Python", s_python_ext, s_python_files, NULL, s_python_first, NULL, s_python_brackets, 3, s_python_auto, 22 },
+    { BRD_LANG_SCSV, "scsv", "Semicolon CSV", s_scsv_ext, NULL, NULL, NULL, NULL, NULL, 0, NULL, 0 },
+    { BRD_LANG_TSV, "tsv", "TSV", s_tsv_ext, NULL, NULL, NULL, NULL, NULL, 0, NULL, 0 },
+    { BRD_LANG_REG, "reg", "Registry", s_reg_ext, NULL, NULL, s_reg_first, NULL, s_reg_brackets, 3, s_reg_auto, 4 },
+    { BRD_LANG_CMAKE, "cmake", "CMake", s_cmake_ext, s_cmake_files, NULL, NULL, NULL, s_cmake_brackets, 7, s_cmake_auto, 8 },
+    { BRD_LANG_WINSCP, "winscp", "WinSCP", NULL, NULL, NULL, NULL, s_winscp_head, s_winscp_brackets, 3, s_winscp_auto, 5 },
+    { BRD_LANG_SH, "sh", "Shell Script", s_sh_ext, s_sh_files, NULL, s_sh_first, NULL, s_sh_brackets, 3, s_sh_auto, 6 },
+    { BRD_LANG_SWIFT, "swift", "Swift", s_swift_ext, NULL, NULL, NULL, NULL, s_swift_brackets, 3, s_swift_auto, 6 },
+    { BRD_LANG_DIFF, "diff", "Diff", s_diff_ext, NULL, NULL, s_diff_first, NULL, s_diff_brackets, 3, NULL, 0 },
+    { BRD_LANG_GIT_COMMIT, "git-commit", "Git Commit", NULL, s_git_commit_files, NULL, NULL, NULL, s_git_commit_brackets, 3, s_git_commit_auto, 7 },
+    { BRD_LANG_GIT_REBASE, "git-rebase", "Git Rebase", NULL, s_git_rebase_files, NULL, NULL, NULL, s_git_rebase_brackets, 3, s_git_rebase_auto, 7 },
+    { BRD_LANG_DOCKER, "docker", "Docker", s_docker_ext, s_docker_files, NULL, NULL, NULL, s_docker_brackets, 3, s_docker_auto, 5 },
+    { BRD_LANG_MAKE, "make", "Makefile", s_make_ext, s_make_files, NULL, s_make_first, NULL, s_make_brackets, 3, s_make_auto, 5 },
+    { BRD_LANG_NGINX, "nginx", "Nginx", NULL, s_nginx_files, s_nginx_paths, NULL, NULL, s_nginx_brackets, 3, s_nginx_auto, 5 },
+    { BRD_LANG_APACHE, "apache", "Apache", NULL, s_apache_files, s_apache_paths, NULL, NULL, s_apache_brackets, 3, s_apache_auto, 4 },
+    { BRD_LANG_SAMBA, "samba", "Samba", NULL, s_samba_files, s_samba_paths, NULL, NULL, s_samba_brackets, 1, s_samba_auto, 1 },
+    { BRD_LANG_SYSTEMD, "systemd", "systemd", s_systemd_ext, s_systemd_files, s_systemd_paths, NULL, NULL, s_systemd_brackets, 1, s_systemd_auto, 1 },
+    { BRD_LANG_SSH, "ssh", "SSH Config", NULL, s_ssh_files, s_ssh_paths, NULL, NULL, NULL, 0, s_ssh_auto, 1 },
 };
 
 const size_t brd_lang_entry_count =
@@ -188,7 +218,7 @@ static const uint8_t s_group_programming[] = { BRD_LANG_CPP, BRD_LANG_CS, BRD_LA
 static const uint8_t s_group_scripting[] = { BRD_LANG_PYTHON, BRD_LANG_PHP, BRD_LANG_PS, BRD_LANG_SH, BRD_LANG_BAT };
 static const uint8_t s_group_web[] = { BRD_LANG_HTML, BRD_LANG_XML, BRD_LANG_CSS, BRD_LANG_MD };
 static const uint8_t s_group_data[] = { BRD_LANG_JSON, BRD_LANG_YAML, BRD_LANG_INI, BRD_LANG_CSV, BRD_LANG_SCSV, BRD_LANG_TSV, BRD_LANG_REG };
-static const uint8_t s_group_build[] = { BRD_LANG_CMAKE, BRD_LANG_MAKE, BRD_LANG_DOCKER, BRD_LANG_WINSCP };
+static const uint8_t s_group_build[] = { BRD_LANG_CMAKE, BRD_LANG_MAKE, BRD_LANG_DOCKER, BRD_LANG_WINSCP, BRD_LANG_NGINX, BRD_LANG_APACHE, BRD_LANG_SAMBA, BRD_LANG_SYSTEMD, BRD_LANG_SSH };
 static const uint8_t s_group_shaders[] = { BRD_LANG_HLSL, BRD_LANG_SHADERLAB };
 static const uint8_t s_group_vcs[] = { BRD_LANG_DIFF, BRD_LANG_GIT_COMMIT, BRD_LANG_GIT_REBASE };
 
@@ -197,7 +227,7 @@ const BrdLangGroupEntry brd_lang_groups[] = {
     { "scripting", "Scripting", s_group_scripting, 5 },
     { "web", "Web & Markup", s_group_web, 4 },
     { "data", "Data & Config", s_group_data, 7 },
-    { "build", "Build & Ops", s_group_build, 4 },
+    { "build", "Build & Ops", s_group_build, 9 },
     { "shaders", "Shaders", s_group_shaders, 2 },
     { "vcs", "Diffs & VCS", s_group_vcs, 3 },
 };

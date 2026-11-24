@@ -162,6 +162,11 @@ set(BRED4_CORE_SOURCES
   src/core/lex/types/brd_lex_tables_git_rebase.c
   src/core/lex/types/brd_lex_tables_docker.c
   src/core/lex/types/brd_lex_tables_make.c
+  src/core/lex/types/brd_lex_tables_nginx.c
+  src/core/lex/types/brd_lex_tables_apache.c
+  src/core/lex/types/brd_lex_tables_samba.c
+  src/core/lex/types/brd_lex_tables_systemd.c
+  src/core/lex/types/brd_lex_tables_ssh.c
   src/core/lex/brd_lex_vm_blob.c
   src/core/lex/brd_lex_inflate.c
   src/core/lex/miniz/miniz_tinfl.c

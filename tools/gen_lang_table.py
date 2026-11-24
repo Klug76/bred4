@@ -154,6 +154,7 @@ def render():
         "    const char *display;  /* UI label, e.g. \"JavaScript\" */",
         "    const char *const *exts;     /* lowercase, NULL-terminated */",
         "    const char *const *files;    /* exact basenames, case-insensitive */",
+        "    const char *const *paths;    /* directory hints, see langdefs.py */",
         "    const char *const *first;    /* first-line prefixes, case-insensitive */",
         "    const char *const *head;     /* any-head-line prefixes, case-insensitive */",
         "    const BrdLangBracketPair *brackets;",
@@ -180,19 +181,21 @@ def render():
         sym_name = re.sub(r"\W", "_", name)
         ext_src, ext_sym = arr(sym_name + "_ext", lang["exts"])
         file_src, file_sym = arr(sym_name + "_files", lang["files"])
+        path_src, path_sym = arr(sym_name + "_paths", lang.get("paths", []))
         first_src, first_sym = arr(sym_name + "_first", lang["first"])
         head_src, head_sym = arr(sym_name + "_head", lang.get("head", []))
         br_src, br_sym, br_n = bracket_arrays(sym_name,
                                               lang.get("brackets", []))
         au_src, au_sym, au_n = auto_arrays(sym_name, lang.get("auto", []))
-        for src in (ext_src, file_src, first_src, head_src, br_src, au_src):
+        for src in (ext_src, file_src, path_src, first_src, head_src, br_src,
+                    au_src):
             if src:
                 lines.append(src.rstrip("\n"))
         lines.append("")
         entries.append(
             f"    {{ BRD_LANG_{enum_name}, {cstr(name)}, "
             f"{cstr(d.DISPLAY.get(name, name))}, "
-            f"{ext_sym}, {file_sym}, {first_sym}, {head_sym}, "
+            f"{ext_sym}, {file_sym}, {path_sym}, {first_sym}, {head_sym}, "
             f"{br_sym}, {br_n}, {au_sym}, {au_n} }},")
     lines.append("const BrdLangEntry brd_lang_entries[] = {")
     lines.extend(entries)
