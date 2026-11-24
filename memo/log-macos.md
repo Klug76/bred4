@@ -178,3 +178,10 @@
 - **Сборка.** У автора (CentOS 7.9, gcc 8/devtoolset-8, CMake 3.28, glibc 2.17) после патчей 0001 (ширина `%*d` в гуттере) и 0002 (`cmake_minimum_required` в policy-скриптах) — 46/46, `br4` запускается и работает. T6 закрыт по обеим половинам: CI зелёный, локальная сборка на минимальном заявленном тулчейне проходит.
 - **Приёмка.** Автор отметил «много недоделок», разбор отложен, списка пока нет. Чек-лист: `handoff_tty_t4_2026-11-21.md` §6 — F-клавиши (в т.ч. консольные F1–F5), мышь, Alt+Enter, F6-сплит, F9/F10-меню, палитра в xterm/VTE; хвосты T5.5.
 - **Доставка.** Канал — архив + `patches/` на шаре (`/netdir/files/bred4` на CentOS); дерево автора под git, обновление `git am`.
+## 2026-11-24 — MRU: дубликат одного файла в Open Recent
+
+- **Баг.** Открытие файла из `Open Recent` добавило вторую запись того же файла (на скриншоте — `./Documents/.../foo3.txt` и `Documents/.../foo3.txt`). Причина: ядро ключует записи MRU по строке пути, а tty сохранял разные написания одного файла (`x`, `./x`, абсолютный): `path_eq`/`normalize` их не схлопывают, и каждый вариант живёт отдельной записью.
+- **Фикс ядра.** `brd_mru_rekey(m, idx, path)` — платформенная канонизация ключа (освобождает старую строку) и `brd_mru_dedupe(m)` — публичный `normalize` (порядок по `used_ft` + схлопывание равных путей).
+- **Фикс tty.** `mru_canon` (realpath; ключ — абсолютный путь, fallback — исходная строка) и `mru_touch_path` в `tty_session_open_file`/`tty_session_save`; `tty_session_load_mru` канонизирует загруженные записи и вызывает `brd_mru_dedupe` — легаси-дубликаты чистятся при старте, включая уже записанный `./`-вариант.
+- **Тесты.** `Mru.RekeyAndDedupeCollapseSpellings`, `TtyApp.RelativeSpellingsShareOneMruEntry`, `TtyApp.MruLoadCanonicalizesLegacyPaths` (последние два — с chdir в temp-каталог, XDG_CONFIG_HOME локальный). `test_brd_mru` 12/12, `test_tty_app` 108/108, полный набор 55/55.
+- **Доставка.** Коммит `7fbcc2f`; патч `0003-Key-the-MRU-by-canonical-absolute-paths.patch` собран в `/tmp/p3/`, но шара в этот момент не смонтирована (`/Volumes/netdir` отсутствует) — положить в `patches/` сразу не удалось.
