@@ -909,6 +909,8 @@ UTEST(TtyApp, MenuUndecodableNavWorks)
     app_feed(&a, "\x1b[C");     /* Search */
     app_feed(&a, "\x1b[B");     /* Down → Replace */
     app_feed(&a, "\x1b[B");     /* → Go to Line (grey Find Next skipped) */
+    app_feed(&a, "\x1b[B");     /* → Go to Start of File */
+    app_feed(&a, "\x1b[B");     /* → Go to End of File */
     app_feed(&a, "\x1b[B");     /* → Next Undecodable Byte */
     app_feed(&a, "\r");
     app_step(&a);
@@ -4210,6 +4212,123 @@ UTEST(TtyApp, CtrlAliasesForF3AndF6)
     app_step(&a);
     ASSERT_TRUE(a.split);
     ASSERT_EQ(pane ^ 1, a.pane);
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, WrapCaretAndDocEndsSurviveBigToSmallSwitch)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    char big[400 * 128 + 64];
+    size_t n = 0;
+    for (int i = 0; i < 400 && n < sizeof big - 128; i++)
+        n += (size_t)snprintf(big + n, sizeof big - n,
+                              "{\"key%03d\": \"%s\"}\n", i,
+                              "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+                              "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx");
+    td_write(&td, "big.json", big);
+    td_write(&td, "doc.xml",
+             "<?xml version=\"1.0\"?>\n<root>\n  <child/>\n</root>\n");
+
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "big.json", (char[300]){0}, 300)));
+    app_feed(&a, "\x1bz");             /* Alt+Z: wrap on */
+    app_step(&a);
+    ASSERT_TRUE(a.edit[0].view.wrap);
+
+    app_feed(&a, "\x1b[C");
+    app_step(&a);
+    ASSERT_EQ(1, a.edit[0].view.caret_col);
+
+    app_feed(&a, "\x1b[1;5F");         /* Ctrl+End: end of document */
+    app_step(&a);
+    ASSERT_EQ(a.sess.doc->line_count - 1, a.edit[0].view.caret_row);
+    ASSERT_TRUE(a.caret_row > 0);      /* the cursor is on screen */
+    app_feed(&a, "\x1b[1;5H");         /* Ctrl+Home: start of document */
+    app_step(&a);
+    ASSERT_EQ(0, a.edit[0].view.caret_row);
+    ASSERT_EQ(0, a.edit[0].view.caret_col);
+
+    /* a small XML document replaces the big wrapped one */
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "doc.xml", (char[300]){0}, 300)));
+    app_step(&a);
+    ASSERT_TRUE(a.edit[0].view.wrap);
+    app_feed(&a, "\x1b[C");
+    app_step(&a);
+    ASSERT_EQ(1, a.edit[0].view.caret_col);
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, WrapCaretSurvivesMegaLineSwitch)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    size_t mega_len = 1024 * 1024;
+    char *mega = (char *)malloc(mega_len + 2);
+    ASSERT_TRUE(mega != NULL);
+    for (size_t i = 0; i < mega_len; i++) mega[i] = (i % 17 == 16) ? ' ' : 'x';
+    mega[mega_len] = '\n';
+    mega[mega_len + 1] = 0;
+    td_write(&td, "mega.json", mega);
+    free(mega);
+    td_write(&td, "doc.xml", "<?xml version=\"1.0\"?>\n<root/>\n");
+
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "mega.json", (char[300]){0}, 300)));
+    app_feed(&a, "\x1bz");             /* Alt+Z: wrap on */
+    app_step(&a);
+    ASSERT_TRUE(a.edit[0].view.wrap);
+
+    app_feed(&a, "\x1b[C");
+    app_step(&a);
+    ASSERT_EQ(1, a.edit[0].view.caret_col);
+
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "doc.xml", (char[300]){0}, 300)));
+    app_step(&a);
+    ASSERT_TRUE(a.edit[0].view.wrap);
+    app_feed(&a, "\x1b[C");
+    app_step(&a);
+    ASSERT_EQ(1, a.edit[0].view.caret_col);
+    ASSERT_EQ(1, a.caret_col);         /* and the drawn cursor follows */
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, WrapCaretFollowsOnShortLines)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    td_write(&td, "short.txt", "abc\ndef\n");
+
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "short.txt", (char[300]){0}, 300)));
+    app_feed(&a, "\x1bz");             /* Alt+Z: wrap on */
+    app_step(&a);
+    ASSERT_TRUE(a.edit[0].view.wrap);
+
+    app_feed(&a, "\x1b[H");            /* Home */
+    app_step(&a);
+    app_feed(&a, "\x1b[C\x1b[C");     /* right twice */
+    app_step(&a);
+    ASSERT_EQ(2, a.edit[0].view.caret_col);
+    ASSERT_EQ(2, a.caret_col);          /* the drawn cursor follows */
 
     tty_app_close(&a);
 }
