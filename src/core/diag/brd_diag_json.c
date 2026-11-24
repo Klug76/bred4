@@ -975,7 +975,7 @@ static uint16_t json_state_save(const BrdDiag *d, uint8_t *out)
             n += s->last_len;
         }
     }
-    return n;
+    return (uint16_t)n;   /* bounded by BRD_DIAG_CKPT_BLOB_MAX */
 }
 
 static void json_state_restore(BrdDiag *d, const uint8_t *blob, uint16_t len,

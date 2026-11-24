@@ -453,8 +453,7 @@ bool win_session_dirty(const WinSession *s)
 
 bool win_session_has_text(const WinSession *s)
 {
-    if (!s || !s->doc) return false;
-    return s->doc->line_count > 1 || brd_doc_line_len(s->doc, 0) > 0;
+    return s && brd_doc_has_text(s->doc);
 }
 
 bool win_session_disk_matches(const WinSession *s, const WinFileStat *cur)
