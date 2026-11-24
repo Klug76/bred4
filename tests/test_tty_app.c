@@ -4292,6 +4292,39 @@ UTEST(TtyApp, FindCountKeepsTheCaretPositionVisible)
     tty_app_close(&a);
 }
 
+UTEST(TtyApp, FindNextFromTheMenuSurvivesTheMouseRelease)
+{
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+
+    app_feed(&a, "abc abc");
+    app_step(&a);
+    app_feed(&a, "\x1b[H");
+    app_step(&a);
+    app_feed(&a, "\x06");
+    app_step(&a);
+    app_feed(&a, "\r");
+    app_step(&a);
+    ASSERT_TRUE(strstr(a.find_info, "match 1 of 2") != NULL);
+
+    app_feed(&a, "\x1b[<0;15;1M");    /* menubar: Search */
+    app_step(&a);
+    app_feed(&a, "\x1b[<0;16;4M");    /* Find Next */
+    app_step(&a);
+    ASSERT_TRUE(strstr(a.find_info, "match 2 of 2") != NULL);
+
+    app_feed(&a, "\x1b[<0;16;4m");    /* the release must not wipe it */
+    app_step(&a);
+    ASSERT_TRUE(strstr(a.find_info, "match 2 of 2") != NULL);
+    ASSERT_TRUE(row_has(&a, a.cur.rows - 1, "match 2 of 2"));
+
+    tty_app_close(&a);
+}
+
 UTEST(TtyApp, WrapCaretAndDocEndsSurviveBigToSmallSwitch)
 {
     FakeOps f;
