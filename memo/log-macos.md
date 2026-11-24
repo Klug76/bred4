@@ -139,3 +139,9 @@
 **Реализация.** `TTY_ACT_MARK`, биндинг `{0,'t',CTRL}`, `bool mark_latch`. MOVE идёт с `extend || mark_latch`; ядро при первом extend ставит анкер в каретку (`brd_edit_move`), поэтому «пустое» выделение не нужно и Ctrl+T ничего не сдвигает. Повторный Ctrl+T фиксирует. Снимается: Esc (первый — защёлка, второй — выделение, quit-пара не открывается), не-MOVE действие, Ctrl+A, правка/вставка/undo (через `env_on_doc_note`), mouse-press. В статусе — `SEL`. Декодер не менялся: C0-нормализация уже даёт `'t'`+CTRL, kitty `CSI 116;5u` — туда же.
 
 **Проверки.** `TtyApp.CtrlTLatchSelectsWithPlainArrows`: Ctrl+T, три Right + Down → `sel (0,0)-(1,3)`, повторный Ctrl+T оставляет выделение, обычный Right схлопывает; `TtyApp.CtrlTLatchEndsOnEscAndTyping`: Esc→Esc и набор с заменой выделения. `test_tty_app` 135/135, `ctest -LE perf` 55/55. Доки: `docs/keys.md` (пункт «Защёлка выделения — Ctrl+T»), реестр §3.1.
+
+## 2026-11-24 — доставка: свежий архив с Ctrl+T-защёлкой
+
+**Архив.** `git archive HEAD -- . ':(exclude)archive'` → 11 492 369 байт, 1064 записи, sha256 `52a58328…b61fb550`, снимок `main` `e9bdb55`; мусора (`.cache/`, `__pycache__`, `.zcode/`, `._*`) 0. Положен на шару как `bred4-src.tar.gz` (перезапись прежнего `2956e810…`/`ee3b042`), sha256 копии совпал, AppleDouble `._bred4-src.tar.gz` удалён. В архиве — Ctrl+T-защёлка, `SEL`, тесты и `tools/probe_keys.{c,sh}`.
+
+**Как обновить CentOS.** `unpack_bred4.sh` → `scl enable devtoolset-8 bash` → `./build.sh Release && ./install.sh` (без `install.sh` в PATH останется старый `~/.local/bin/br4`). Патчи `fix-*.patch` на этом дереве дают `already applied` — накладывать не нужно.
