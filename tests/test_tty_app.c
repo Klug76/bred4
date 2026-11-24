@@ -2052,6 +2052,67 @@ UTEST(TtyApp, OpenRecentMenuOpensFile)
     tty_app_close(&a);
 }
 
+UTEST(TtyApp, OpenRecentBriefsLongPaths)
+{
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    ASSERT_TRUE(brd_mru_touch(
+        &a.mru,
+        "/home/user/projects/bred4/src/components/widgets/"
+        "very_long_file_name.c", NULL));
+
+    app_feed(&a, "\x1b[20~");            /* F9 -> File */
+    app_feed(&a, "\x1b[B\x1b[B");        /* Open -> Open Recent */
+    app_feed(&a, "\x1b[C");              /* open the submenu */
+    app_step(&a);
+    ASSERT_TRUE(a.menu.sub_open);
+
+    int32_t row = 1;
+    int32_t x = 16;                      /* the File panel, submenu after it */
+    ASSERT_TRUE(cell_is(&a, row, x + 2, '/'));
+    ASSERT_TRUE(cell_is(&a, row, x + 2 + 17, 0x2026u));
+    ASSERT_TRUE(cell_is(&a, row, x + 2 + 18, '/'));
+    ASSERT_TRUE(row_has(&a, row, "very_long_file_name.c"));
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, PathBriefRules)
+{
+    char out[256];
+
+    tty_render_path_brief("/tmp/a.txt", 40, out, sizeof out);
+    ASSERT_STREQ("/tmp/a.txt", out);
+
+    tty_render_path_brief(
+        "/home/user/projects/bred4/src/components/widgets/"
+        "very_long_file_name.c", 40, out, sizeof out);
+    ASSERT_STREQ("/home/user/projec\xE2\x80\xA6/very_long_file_name.c", out);
+    ASSERT_EQ(40, tty_render_utf8_cells(out, (uint32_t)strlen(out)));
+
+    tty_render_path_brief(
+        "/data/0123456789/leaf_name_that_is_far_too_long_for_the_budget"
+        ".tar.gz", 40, out, sizeof out);
+    ASSERT_STREQ("/\xE2\x80\xA6/is_far_too_long_for_the_budget.tar.gz", out);
+
+    tty_render_path_brief(
+        "aa/bb/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+        ".c", 40, out, sizeof out);
+    ASSERT_TRUE(strncmp(out, "\xE2\x80\xA6", 3) == 0);
+    ASSERT_TRUE(strstr(out, ".c") != NULL);
+    ASSERT_EQ(40, tty_render_utf8_cells(out, (uint32_t)strlen(out)));
+
+    tty_render_path_brief("/abc/def.txt", 3, out, sizeof out);
+    ASSERT_STREQ("txt", out);
+    tty_render_path_brief("/日a/file.txt", 12, out, sizeof out);
+    ASSERT_STREQ("/…/file.txt", out);
+    ASSERT_EQ(11, tty_render_utf8_cells(out, (uint32_t)strlen(out)));
+}
+
 UTEST(TtyApp, OpenRecentEmptyDisabled)
 {
     FakeOps f;

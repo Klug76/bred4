@@ -411,10 +411,13 @@ static void render_row(BrdTtyApp *a, int row, int x, int width,
                             BRD_TTY_CF_REVERSE);
         tty_render_text_out(a, row, x + 3, label + 1, fg, flags);
     } else if (path) {
-        uint32_t len = (uint32_t)strlen(label);
-        uint32_t from = tty_render_utf8_suffix(label, len, width - 3);
-        tty_render_text_utf8(a, row, x + 2, label + from, len - from,
-                             fg, flags);
+        int32_t room = width - 3;
+        if (room < 0) room = 0;
+        if (room > TTY_MENU_PATH_CELLS) room = TTY_MENU_PATH_CELLS;
+        char brief[TTY_MENU_PATH_CELLS * 4 + 8];
+        tty_render_path_brief(label, room, brief, sizeof brief);
+        tty_render_text_utf8(a, row, x + 2, brief,
+                             (uint32_t)strlen(brief), fg, flags);
     } else {
         tty_render_text_out(a, row, x + 2, label, fg, flags);
     }
