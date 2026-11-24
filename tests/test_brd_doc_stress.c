@@ -96,7 +96,8 @@ UTEST_F(DocFixture, PasteStormDelUndoDelUndoCrash6363)
 
     if (!g_repro_file) {
         static char path[512];
-        snprintf(path, sizeof path, "%s/sample_lang_jp.hx", BRED4_TEST_ASSETS_DIR);
+        snprintf(path, sizeof path, "%s/lex/programming/sample_lang_jp.hx",
+                 BRED4_TEST_ASSETS_DIR);
         FILE *probe = fopen(path, "rb");
         if (probe) { fclose(probe); g_repro_file = path; }
     }

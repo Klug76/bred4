@@ -812,7 +812,8 @@ set_tests_properties(test_edit_matrix_win32 PROPERTIES
   TIMEOUT 120 LABELS "fast;win32")
 target_compile_definitions(test_edit_matrix_win32 PRIVATE WIN_LOG_TEST WIN_TOAST_TEST)
 
-# Monkey test: random op storm over assets/sample_lang_jp.hx, full-undo 1:1 check.
+# Monkey test: random op storm over assets/lex/programming/sample_lang_jp.hx,
+# full-undo 1:1 check.
 add_executable(test_monkey_win32 tests/test_monkey_win32.c
   tests/monkey_common.c
   $<TARGET_OBJECTS:bred4_edit_objs>

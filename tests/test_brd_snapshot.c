@@ -17,6 +17,7 @@
 #include "core/brd_save.h"
 #include "core/brd_doc.h"
 #include "test_vmem.h"
+#include "test_asset_paths.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -56,7 +57,7 @@ UTEST_F_TEARDOWN(SnapFixture)
 static uint8_t *load_asset(const char *name, size_t *out_len)
 {
     char path[512];
-    snprintf(path, sizeof path, "%s/%s", BRED4_TEST_ASSETS_DIR, name);
+    if (!asset_find_path(name, path, sizeof path)) return NULL;
     FILE *f = fopen(path, "rb");
     if (!f) return NULL;
     fseek(f, 0, SEEK_END);
