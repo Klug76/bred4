@@ -129,10 +129,10 @@ void tty_session_close(TtySession *s)
     memset(s, 0, sizeof *s);
 }
 
-/* Failures keep the status line for TTY_MSG_HOLD_US: a menu click is
- * followed by a mouse release that would wipe a plain message before it
- * can be read. */
-static void session_error(BrdTtyApp *a, const char *fmt, ...)
+/* A held message owns the status line for TTY_MSG_HOLD_US: a menu click
+ * is followed by a mouse release that would wipe a plain message before
+ * it can be read. */
+static void session_message(BrdTtyApp *a, const char *fmt, ...)
 {
     va_list ap;
     va_start(ap, fmt);
@@ -154,14 +154,14 @@ static void session_set_error(BrdTtyApp *a, const char *what,
     size_t plen = strlen(path);
     size_t tlen = strlen(tail);
     if (lead + plen + tlen <= cap) {
-        session_error(a, "%s: %s%s", what, path, tail);
+        session_message(a, "%s: %s%s", what, path, tail);
         return;
     }
     /* keep the tail of the path (the file name) and the reason; the
      * directory prefix is the part we can afford to drop */
     size_t room = cap > lead + tlen + 4 ? cap - lead - tlen - 4 : 1;
     if (room > plen) room = plen;
-    session_error(a, "%s: …%s%s", what, path + plen - room, tail);
+    session_message(a, "%s: …%s%s", what, path + plen - room, tail);
 }
 
 /* MRU and the session path are absolute: a relative name breaks Open
@@ -220,13 +220,13 @@ bool tty_session_open_file(BrdTtyApp *a, const char *path)
     /* from_mem owns raw (and frees it on every failure path). */
     BrdFile *file = brd_file_from_mem(raw, raw_len);
     if (!file) {
-        session_error(a, "open: decode failed");
+        session_message(a, "open: decode failed");
         return false;
     }
     BrdDoc *doc = brd_doc_from_file(file, a->pool);
     if (!doc) {
         brd_file_close(file);
-        session_error(a, "open: document does not fit the pool");
+        session_message(a, "open: document does not fit the pool");
         return false;
     }
     brd_cells_max_prime(doc);
@@ -251,6 +251,10 @@ bool tty_session_open_file(BrdTtyApp *a, const char *path)
     tty_scan_prime(a);
     s->disk = st;
     flo_squeeze(a->pool);
+    /* win parity: NUL is normal in UTF-16 text, so those are not flagged */
+    if (file->is_binary && file->encoding != BRD_ENC_UTF16_LE
+        && file->encoding != BRD_ENC_UTF16_BE)
+        session_message(a, "Binary file shown as text.");
     a->needs_paint = true;
     return true;
 }
@@ -272,7 +276,7 @@ bool tty_session_save(BrdTtyApp *a)
 {
     TtySession *s = &a->sess;
     if (!s->has_path) {
-        session_error(a, "save: no file name");
+        session_message(a, "save: no file name");
         return false;
     }
     BrdSaveOpts opts = { s->encoding, BRD_EOL_NONE, s->bom };
@@ -280,7 +284,7 @@ bool tty_session_save(BrdTtyApp *a)
     BrdSaveStats stats;
     uint8_t *bytes = brd_doc_serialize(s->doc, &opts, &len, &stats);
     if (!bytes) {
-        session_error(a, "save: serialize failed");
+        session_message(a, "save: serialize failed");
         return false;
     }
     uint32_t werr = 0;
@@ -341,7 +345,7 @@ void tty_session_apply_language(BrdTtyApp *a)
 bool tty_session_reload(BrdTtyApp *a)
 {
     if (!a->sess.has_path) {
-        session_error(a, "reload: no file name");
+        session_message(a, "reload: no file name");
         return false;
     }
     BrdViewPersist snap[2];
@@ -358,6 +362,7 @@ bool tty_session_reload(BrdTtyApp *a)
         brd_edit_restore_persist(&a->edit[i], &snap[i], &a->vp[i]);
     }
     snprintf(a->msg, sizeof a->msg, "reloaded");
+    a->msg_hold_us = 0;
     a->needs_paint = true;
     return true;
 }
@@ -540,7 +545,7 @@ void tty_session_commit_settings(BrdTtyApp *a)
     uint32_t rerr = 0;
     if (!tty_file_read_bytes(path, &bytes, &len, NULL, &rerr)
         && rerr != ENOENT) {
-        session_error(a, "settings: %s (%u)", strerror((int)rerr),
+        session_message(a, "settings: %s (%u)", strerror((int)rerr),
                   (unsigned)rerr);
         return;
     }
@@ -591,13 +596,13 @@ void tty_session_commit_settings(BrdTtyApp *a)
         build_ok = buf_add(&out, &n, &cap, sect, (size_t)sn) && build_ok;
     if (!build_ok || !out) {
         free(out);
-        session_error(a, "settings: out of memory");
+        session_message(a, "settings: out of memory");
         return;
     }
     tty_file_make_dir(dir);
     uint32_t werr = 0;
     if (!tty_file_write_atomic(path, (const uint8_t *)out, n, &werr))
-        session_error(a, "settings: %s (%u)", strerror((int)werr),
+        session_message(a, "settings: %s (%u)", strerror((int)werr),
                   (unsigned)werr);
     free(out);
 }

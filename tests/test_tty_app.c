@@ -249,6 +249,28 @@ static void out_reset(BrdTtyApp *a)
     ((FakeOps *)a->ops.ud)->out_len = 0;
 }
 
+/* The captured stream minus the app's own CSI sequences: nothing a
+ * terminal executes may be left (C0, DEL, the UTF-8 pair of a C1). */
+static bool out_is_control_free(const FakeOps *f)
+{
+    for (size_t i = 0; i < f->out_len; i++) {
+        uint8_t b = f->out[i];
+        if (b == 0x1b) {
+            if (i + 1 >= f->out_len || f->out[i + 1] != '[') return false;
+            i += 2;
+            while (i < f->out_len && f->out[i] >= 0x20 && f->out[i] <= 0x3f)
+                i++;
+            if (i >= f->out_len || f->out[i] < 0x40 || f->out[i] > 0x7e)
+                return false;
+        } else if (b < 0x20 || b == 0x7f) {
+            return false;
+        } else if (b == 0xc2 && i + 1 < f->out_len && f->out[i + 1] < 0xa0) {
+            return false;
+        }
+    }
+    return true;
+}
+
 /* ── tests ──────────────────────────────────────────────────────────── */
 
 UTEST(TtyApp, BootstrapSequence)
@@ -4532,6 +4554,98 @@ UTEST(TtyApp, FindKeepsTheRestOfTheLine)
     app_feed(&a, "\r");                /* execute the search */
     app_step(&a);
     ASSERT_TRUE(row_has(&a, 2, "const value = 42;"));
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, ControlUnitsNeverReachTheTerminal)
+{
+    /* a NUL makes it binary; NUL is a one-cell blank, every other control
+     * unit holds two cells */
+    static const uint8_t bin[] =
+        "a\x00\x07\x0e\x1b[6n\x7f\xc2\x9b\xc2\x80Z\n";
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    char p[300];
+    ASSERT_TRUE(tty_file_write_direct(td_path(&td, "doc.bin", p, sizeof p),
+                                      bin, sizeof bin - 1));
+
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    ASSERT_TRUE(tty_app_load(&a, p));
+    ASSERT_TRUE(a.sess.file->is_binary);
+    app_step(&a);
+
+    ASSERT_TRUE(cell_is(&a, 1, 0, 'a'));
+    ASSERT_TRUE(cell_is(&a, 1, 2, '^'));   /* BEL */
+    ASSERT_TRUE(cell_is(&a, 1, 3, 'G'));
+    ASSERT_TRUE(cell_is(&a, 1, 4, '^'));   /* SO */
+    ASSERT_TRUE(cell_is(&a, 1, 5, 'N'));
+    ASSERT_TRUE(cell_is(&a, 1, 6, '^'));   /* ESC */
+    ASSERT_TRUE(cell_is(&a, 1, 7, '['));
+    ASSERT_TRUE(cell_flags(&a, 1, 6, BRD_TTY_CF_DIM));
+    ASSERT_TRUE(cell_is(&a, 1, 11, '^'));  /* DEL */
+    ASSERT_TRUE(cell_is(&a, 1, 12, '?'));
+    ASSERT_TRUE(cell_is(&a, 1, 13, 0x00D7));   /* C1: the escape sign */
+    ASSERT_TRUE(cell_is(&a, 1, 15, 0x00D7));
+    ASSERT_TRUE(cell_is(&a, 1, 17, 'Z'));
+    ASSERT_TRUE(out_is_control_free(&f));
+
+    /* the frame alone types nothing: the document stays clean */
+    for (int i = 0; i < 3; i++) {
+        f.now += 100000;
+        app_step(&a);
+    }
+    ASSERT_FALSE(brd_edit_dirty(a.sess.doc, a.sess.saved_once));
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, BinaryOpenShowsToast)
+{
+    static const uint8_t bin[] = "MZ\x00\x90\x00\n";
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    char p[300];
+    ASSERT_TRUE(tty_file_write_direct(td_path(&td, "app.exe", p, sizeof p),
+                                      bin, sizeof bin - 1));
+
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    ASSERT_TRUE(tty_app_load(&a, p));
+    ASSERT_TRUE(strcmp(a.msg, "Binary file shown as text.") == 0);
+    app_step(&a);
+    ASSERT_TRUE(row_has(&a, a.cur.rows - 1, "Binary file shown as text."));
+
+    /* held like a failure: the mouse release of the Open click must not
+     * wipe it, then it goes by itself */
+    app_feed(&a, "\x1b[<0;3;2m");
+    app_step(&a);
+    ASSERT_TRUE(a.msg[0] != 0);
+    f.now = TTY_MSG_HOLD_US + 1;
+    app_step(&a);
+    ASSERT_TRUE(a.msg[0] == 0);
+
+    /* a text file opens silently */
+    td_write(&td, "plain.txt", "hello\n");
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "plain.txt", p, sizeof p)));
+    ASSERT_TRUE(a.msg[0] == 0);
+
+    /* win parity: NUL is normal in UTF-16, a flag there raises no toast */
+    static const uint8_t u16[] = "\xff\xfe\x00\x00a\x00b\x00\n\x00";
+    ASSERT_TRUE(tty_file_write_direct(td_path(&td, "wide.txt", p, sizeof p),
+                                      u16, sizeof u16 - 1));
+    ASSERT_TRUE(tty_app_load(&a, p));
+    ASSERT_TRUE(a.sess.file->is_binary);
+    ASSERT_TRUE(a.msg[0] == 0);
 
     tty_app_close(&a);
 }

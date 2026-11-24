@@ -11,7 +11,8 @@
  * cells, the second is a continuation (cp 0, width 0) the painter skips.
  *
  * seq/seq_hash (T3.1): a cell may carry the whole cluster's bytes
- * (base + combining marks, ZWJ chains) to emit verbatim — the terminal
+ * (base + combining marks, ZWJ chains) to emit verbatim — control
+ * codepoints are never part of it (tty_paint_cp_safe); the terminal
  * never advances the layout, every run starts at an explicit CUP. The
  * bytes are borrowed from the caller's frame buffer and are only read
  * during the diff emit; prev-frame copies keep a stale pointer that is
@@ -51,6 +52,10 @@ void tty_screen_init(BrdTtyScreen *s);
 bool tty_screen_resize(BrdTtyScreen *s, int32_t rows, int32_t cols);
 void tty_screen_close(BrdTtyScreen *s);
 BrdTtyCell *tty_screen_at(BrdTtyScreen *s, int32_t row, int32_t col);
+
+/* false for C0, DEL and C1: a terminal executes those instead of drawing
+ * them, so no cell may put one into the stream. */
+bool tty_paint_cp_safe(uint32_t cp);
 
 void tty_out_init(BrdTtyOut *o);
 void tty_out_close(BrdTtyOut *o);

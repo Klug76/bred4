@@ -123,6 +123,11 @@ BrdTtyCell *tty_screen_at(BrdTtyScreen *s, int32_t row, int32_t col)
     return &s->cells[(size_t)row * (size_t)s->cols + (size_t)col];
 }
 
+bool tty_paint_cp_safe(uint32_t cp)
+{
+    return cp >= 0x20u && (cp < 0x7Fu || cp > 0x9Fu);
+}
+
 static void utf8_put(BrdTtyOut *o, uint32_t cp)
 {
     char b[4];
@@ -234,6 +239,29 @@ static bool attr_eq(PaintCtx *ps, const BrdTtyCell *c)
         && ps->st->flags == c->flags;
 }
 
+#if defined(FLO_DEBUG_MODE) && FLO_DEBUG_MODE > 0
+#include <stdio.h>
+/* A control codepoint in the stream is a producer bug; a C1 one is the
+ * UTF-8 pair C2 80..9F. */
+static void paint_check(const BrdTtyCell *c)
+{
+    if (c->cp == 0) return;
+    bool bad = !tty_paint_cp_safe(c->cp);
+    for (uint32_t i = 0; !bad && i < c->seq_len; i++) {
+        uint8_t b = c->seq[i];
+        bad = b < 0x20u || b == 0x7Fu
+              || (b == 0xC2u && i + 1 < c->seq_len && c->seq[i + 1] < 0xA0u);
+    }
+    if (bad) {
+        fprintf(stderr, "br4: control codepoint in the terminal stream "
+                        "(cell U+%04X)\n", c->cp);
+        abort();
+    }
+}
+#else
+#define paint_check(c) ((void)(c))
+#endif
+
 /* Write one row segment [c0, c1) (c1 exclusive, no continuation cells
  * inside), then leave the cursor past the segment. */
 static void paint_run(PaintCtx *ps, const BrdTtyScreen *cur,
@@ -243,6 +271,7 @@ static void paint_run(PaintCtx *ps, const BrdTtyScreen *cur,
         const BrdTtyCell *cell = &cur->cells[(size_t)row
                                              * (size_t)cur->cols + (size_t)c];
         if (cell->width == 0) continue;   /* continuation half */
+        paint_check(cell);
         paint_goto(ps, row, c);
         if (!attr_eq(ps, cell)) paint_sgr(ps, cell);
         if (cell->cp == 0) out_str(ps->out_buf, " ");
