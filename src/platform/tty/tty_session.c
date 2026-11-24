@@ -399,9 +399,16 @@ void tty_session_load_mru(BrdTtyApp *a)
     /* A relative record cannot be reopened from another cwd; resolving
      * it here would touch a file nobody asked for, so it is dropped. The
      * case rule has already collapsed legacy spellings while parsing. */
-    for (size_t i = a->mru.count; i-- > 0;)
-        if (a->mru.items[i].path[0] != '/')
-            brd_mru_remove(&a->mru, a->mru.items[i].path);
+    size_t kept = 0;
+    for (size_t i = 0; i < a->mru.count; i++) {
+        if (a->mru.items[i].path[0] != '/') {
+            free(a->mru.items[i].path);
+            continue;
+        }
+        if (kept != i) a->mru.items[kept] = a->mru.items[i];
+        kept++;
+    }
+    a->mru.count = kept;
 }
 
 void tty_session_clear_mru(BrdTtyApp *a)

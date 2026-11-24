@@ -4203,8 +4203,10 @@ UTEST(TtyApp, MruLoadDropsRelativePaths)
     a.gutter = false;
     char abs[512];
     snprintf(abs, sizeof abs, "%s/doc.txt", td.dir);
-    /* what an older build could have written: a path relative to its cwd */
+    /* what an older build could have written: paths relative to its cwd,
+     * including two case variants of one spelling */
     ASSERT_TRUE(brd_mru_touch(&a.mru, "./doc.txt", NULL));
+    ASSERT_TRUE(brd_mru_touch(&a.mru, "./DOC.TXT", NULL));
     ASSERT_TRUE(brd_mru_touch(&a.mru, abs, NULL));
     tty_session_commit_mru(&a);
     tty_app_close(&a);
