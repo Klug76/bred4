@@ -540,24 +540,14 @@ static void render_status(BrdTtyApp *a)
                              BRD_TTY_COLOR_DEFAULT, BRD_TTY_CF_REVERSE);
         return;
     }
-    char text[1152];   /* 768-byte path, then "  " and the 320-byte detail */
-    memset(text, 0, sizeof text);
     const char *p = a->sess.has_path ? a->sess.path : "[No Name]";
-    size_t plen = strlen(p);
-    size_t room = avail - dl - 2;
-    char pbuf[768];
-    if (room > sizeof pbuf - 1) room = sizeof pbuf - 1;
-    if (plen <= room) {
-        snprintf(pbuf, sizeof pbuf, "%.*s", (int)plen, p);
-    } else {
-        /* "…" is one cell but three bytes: keep the tail a few
-         * bytes shorter so the row still fits cols cells */
-        size_t tail = room >= 4 ? room - 3 : 0;
-        snprintf(pbuf, sizeof pbuf, "…%.*s", (int)tail, p + plen - tail);
-    }
-    snprintf(text, sizeof text, "%s  %s", pbuf, det);
-    size_t tlen = strlen(text);
-    tty_render_text_utf8(a, row, 0, text, (uint32_t)tlen,
+    char pbuf[sizeof a->sess.path + 8];
+    tty_render_path_brief(p, (int32_t)(avail - dl - 2), pbuf, sizeof pbuf);
+    int32_t cells = tty_render_text_utf8(a, row, 0, pbuf,
+                                         (uint32_t)strlen(pbuf),
+                                         BRD_TTY_COLOR_DEFAULT,
+                                         BRD_TTY_CF_REVERSE);
+    tty_render_text_utf8(a, row, cells + 2, det, (uint32_t)dl,
                          BRD_TTY_COLOR_DEFAULT, BRD_TTY_CF_REVERSE);
 }
 
