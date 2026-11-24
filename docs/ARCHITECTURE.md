@@ -584,11 +584,14 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
   `types/brd_lex_vm_blob_<lang>.c` (A-таблицы: raw-deflate блоб; лениво
   разжимается в `brd_lex_vm_blob.c` при первом attach языка и кэшируется на
   процесс); `brd_bracket` (T7/T7.1) остаётся в `core/`.
-- Языки: B-таблицы — 32; A-таблицы — 28 (JSON, INI, BAT, HTML, JS, TS,
+- Языки: B-таблицы — 37; A-таблицы — 28 (JSON, INI, BAT, HTML, JS, TS,
   C#, PS, CSS, XML, MD, PHP, YAML/Unity, ShaderLab, HLSL, Haxe, AS3, C/C++,
   Python, Registry, CMake, Shell, Swift, Diff, Git Commit, Git Rebase,
   Docker, Makefile); CSV/SCSV/TSV — flat-сканер столбцов в B (без VM),
   WinSCP — B-тир с автоопределением по первым строкам, см. §12.2.
+  nginx, Apache, Samba, systemd и ssh — B-тир: CONF-сканер директив
+  (nginx/Apache/ssh) и INI-сканер с секциями/спецификаторами
+  (Samba/systemd), см. §12.2.
   B — фолбэк для длинных строк/отказа A.
   Для YAML бинарные `.asset/.meta` (Unity) автоподсветку не получают: auto-attach
   пропускается по `BrdFile.is_binary`.
@@ -640,6 +643,14 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
   FUNCTION, COMMENT, STRING, VARIABLE, NUMBER, TYPE, MARKUP, CONST), число
   столбцов не ограничено. `SliceSeed.csv_col` переносит номер столбца через
   срез. A-грамматики у этих языков нет; `lex_valid_to` не используется.
+- **Конфиги серверов** — nginx, Apache и ssh идут через `BRD_LEX_MODE_CONF`:
+  директива в начале инструкции (начало строки, после `{`, `;`, `}` и, для
+  Apache, `>`), `#`-комментарии, строки, `$var`/`${var}`/`%h`, числа;
+  `F_ANGLE` включает контейнеры `<VirtualHost ...>` (имя — TAG) и перенос
+  `\` (`LS_CONF_CONT`). Samba и systemd — INI-сканер: `[global]`/`[Service]`
+  → TAG, ключ → KEYWORD, `%m`/`%i`/`%h` → VARIABLE, числа,
+  `yes/no/on/off/auto` → CONST. A-грамматик нет; `lex_valid_to` не
+  используется.
 - Капы: строка 32 КБ — A её не сканирует, `pad[row] = pad[row+1]` (стек не
   меняется), рендер идёт через B-срез; документ 16 МБ — подсветка off с причиной
   (`lex_off`), `pad` обнуляется, снятие — повторный attach.
@@ -771,9 +782,13 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
 
 ### 12.5 Язык, типы, настройки
 
-- Реестр: `tools/langdefs.py` (расширения, точные имена, литеральные first-line
-  префиксы, пары скобок и autoClosingPairs) → `src/core/lex/brd_lang_table.{h,c}`
-  генератором `tools/gen_lang_table.py`; `brd_lang_sniff`/`brd_lang_detect` — только
+- Реестр: `tools/langdefs.py` (расширения, точные имена, каталоги-подсказки
+  `paths`, литеральные first-line префиксы, пары скобок и autoClosingPairs) →
+  `src/core/lex/brd_lang_table.{h,c}` генератором `tools/gen_lang_table.py`.
+  Порядок в `brd_lang_from_path`: точные имена → `paths` → расширения; подсказка
+  каталога побеждает только нейтральный результат расширения (нет языка или INI),
+  поэтому `/etc/nginx/html/index.html` остаётся HTML, а
+  `/etc/apache2/sites-available/x.conf` — Apache. `brd_lang_sniff`/`brd_lang_detect` — только
   когда путь не дал язык. Для `.csv` `brd_lang_detect` по первой строке считает
   `,`/`;`/`\t` вне кавычек и выбирает CSV/SCSV/TSV (ничья → CSV). Пары скобок и
   autoClosingPairs перенесены из VS Code `language-configuration.json` (A7.5);
@@ -786,7 +801,8 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
   type-политики. Смена языка при Save As/Reload As пересчитывается (Save As с
   новым расширением заново запускает автоопределение); `lang` переживает
   перезапуск (MRU v2, recovery v4; старые версии отвергаются).
-- UI: View → Syntax (Auto/Off/32 языков; меню Win32 рассчитано на 32 слота — кап достигнут), кнопка-иконка Syntax ▼
+- UI: View → Syntax (Auto/Off/37 языков; меню Win32 — 64 слота,
+  занято 37), кнопка-иконка Syntax ▼
   (`TBSTYLE_DROPDOWN`, иконка 12 из `tools24.bmp`, тултип с текущим языком);
   Tools → Settings: мастер `syntax_highlight` и страница Current type
   (Auto/On/Off + выбор языка + Diagnostics); подпись типа — `.txt @ CMake`

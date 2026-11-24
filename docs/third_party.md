@@ -62,6 +62,10 @@ VS Code MIT
 нет — сохранён прежний набор `()[]{}`; у CSV пар нет. YAML-конфигурация взята из
 `redhat-developer/vscode-yaml` (MIT, `tools/grammars/yaml/`).
 
+Для nginx, Apache, Samba, systemd и ssh встроенных конфигураций VS Code нет:
+пары заданы локально в `langdefs.py`, A-грамматик у этих языков нет (только
+B-таблицы).
+
 ## Тестовые ассеты подсветки (`tests/assets/lex_a/`)
 
 - `src/highlighting-tests/` — корпус VS Code `highlighting-tests` (MIT,
