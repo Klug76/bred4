@@ -894,6 +894,12 @@ uint32_t brd_doc_line_len(BrdDoc *doc, int row)
     return brd_doc_line_bytes(doc, row).len;
 }
 
+bool brd_doc_has_text(BrdDoc *doc)
+{
+    if (!doc) return false;
+    return doc->line_count > 1 || brd_doc_line_len(doc, 0) > 0;
+}
+
 uint32_t brd_doc_leading_ws(BrdDoc *doc, int row, uint8_t *dst, uint32_t cap,
                             uint32_t *out_cells)
 {

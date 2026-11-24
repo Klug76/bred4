@@ -244,6 +244,10 @@ typedef struct { const uint8_t *ptr; uint32_t len; } BrdLineBytes;
 BrdLineBytes brd_doc_line_bytes(BrdDoc *doc, int row);
 uint32_t     brd_doc_line_len(BrdDoc *doc, int row);   /* bytes */
 
+/* Any text at all: more than one line or a non-empty first line. The
+ * win/TTY search commands gate on this. */
+bool         brd_doc_has_text(BrdDoc *doc);
+
 /* Leading run of spaces/tabs of `row`: copies at most `cap` run bytes to
  * `dst` (may be NULL), returns the run length, and stores the run's grid
  * width under doc->tab_size in `out_cells` (may be NULL). Reads only the

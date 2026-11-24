@@ -363,27 +363,29 @@ void tty_keys_exec_action(BrdTtyApp *a, TtyAction act, int arg, bool extend)
         (void)tty_session_reload(a);
         return;
     case TTY_ACT_GOTO:
-        tty_minibuf_begin(a, TTY_MB_GOTO, "");
-        return;
     case TTY_ACT_FIND:
-        tty_minibuf_search_begin(a, TTY_MB_FIND);
-        return;
     case TTY_ACT_FIND_NEXT:
-        if (!a->find_len) {
-            tty_minibuf_search_begin(a, TTY_MB_FIND);
-            return;
-        }
-        tty_minibuf_find_again(a, false);
-        return;
     case TTY_ACT_FIND_PREV:
-        if (!a->find_len) {
+    case TTY_ACT_REPLACE:
+        /* win parity: the search commands are off on an empty document */
+        if (!brd_doc_has_text(a->sess.doc)) {
+            snprintf(a->msg, sizeof a->msg, "document is empty");
+            a->needs_paint = true;
+            return;
+        }
+        if (act == TTY_ACT_GOTO) {
+            tty_minibuf_begin(a, TTY_MB_GOTO, "");
+            return;
+        }
+        if (act == TTY_ACT_REPLACE) {
+            tty_minibuf_search_begin(a, TTY_MB_REPLACE);
+            return;
+        }
+        if (act == TTY_ACT_FIND || !a->find_len) {
             tty_minibuf_search_begin(a, TTY_MB_FIND);
             return;
         }
-        tty_minibuf_find_again(a, true);
-        return;
-    case TTY_ACT_REPLACE:
-        tty_minibuf_search_begin(a, TTY_MB_REPLACE);
+        tty_minibuf_find_again(a, act == TTY_ACT_FIND_PREV);
         return;
     case TTY_ACT_GUTTER:
         a->gutter = !a->gutter;

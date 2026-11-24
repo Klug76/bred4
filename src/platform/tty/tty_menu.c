@@ -101,10 +101,12 @@ static bool en_selection(struct BrdTtyApp *a)
 }
 static bool en_nonempty(struct BrdTtyApp *a)
 {
-    BrdDoc *doc = a->sess.doc;
-    return !(doc->line_count == 1 && brd_doc_line_len(doc, 0) == 0);
+    return brd_doc_has_text(a->sess.doc);
 }
-static bool en_find_next(BrdTtyApp *a) { return a->find_has; }
+static bool en_find_next(struct BrdTtyApp *a)
+{
+    return brd_doc_has_text(a->sess.doc) && a->find_has;
+}
 static bool chk_gutter(BrdTtyApp *a) { return a->gutter; }
 static bool chk_split(BrdTtyApp *a)  { return a->split; }
 static bool chk_wrap(BrdTtyApp *a)  { return a->edit[a->pane].view.wrap; }
@@ -146,8 +148,8 @@ static const TtyMenuItem k_edit[] = {
 };
 
 static const TtyMenuItem k_search[] = {
-    { "Find",          en_always,    NULL, false, NULL, 0, TTY_ACT_FIND, 0 },
-    { "Replace",       en_always,    NULL, false, NULL, 0, TTY_ACT_REPLACE, 0 },
+    { "Find",          en_nonempty,  NULL, false, NULL, 0, TTY_ACT_FIND, 0 },
+    { "Replace",       en_nonempty,  NULL, false, NULL, 0, TTY_ACT_REPLACE, 0 },
     { "Find Next",     en_find_next, NULL, false, NULL, 0, TTY_ACT_FIND_NEXT, 0 },
     { "Find Previous", en_find_next, NULL, false, NULL, 0, TTY_ACT_FIND_PREV, 0 },
     { "Go to Line...", en_nonempty, NULL, false, NULL, 0, TTY_ACT_GOTO, 0 },

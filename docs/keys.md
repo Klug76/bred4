@@ -194,6 +194,9 @@ Application — режим при изменении файла на диске 
   всё; история — find.ini. При наборе — живая подсветка совпадений
   (дебаунс ~80 мс; все — UNDERLINE, текущее — BOLD+UNDERLINE; гейт
   `BRD_FIND_PREF_LIVE` из find.ini; документ > 8 МБ — без live).
+  На пустом документе find/replace/goto/next/prev недоступны (пункты
+  меню погашены, Ctrl+F/F3/Ctrl+R/Ctrl+G показывают «document is
+  empty») — win parity.
 - **Вид**: Ctrl+8 / Alt+8 — невидимые (в Debug-сборке br4 включены
   при старте, если settings.ini не задаёт иное), Alt+Z — wrap,
   Ctrl+_ — сплит (win Ctrl+/ — основная клавиша `/`, в RU та же
