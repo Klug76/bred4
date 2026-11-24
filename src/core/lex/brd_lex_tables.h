@@ -34,3 +34,8 @@ extern const BrdLexTable brd_lex_table_git_commit;
 extern const BrdLexTable brd_lex_table_git_rebase;
 extern const BrdLexTable brd_lex_table_docker;
 extern const BrdLexTable brd_lex_table_make;
+extern const BrdLexTable brd_lex_table_nginx;
+extern const BrdLexTable brd_lex_table_apache;
+extern const BrdLexTable brd_lex_table_samba;
+extern const BrdLexTable brd_lex_table_systemd;
+extern const BrdLexTable brd_lex_table_ssh;

@@ -1,5 +1,6 @@
 #include "brd_lang.h"
 #include "brd_lang_table.h"
+#include <string.h>
 
 static int lower(int c)
 {
@@ -35,6 +36,42 @@ static const char *base_name(const char *path)
     return base;
 }
 
+static int path_char_eq(char a, char b)
+{
+    if (a == '\\') a = '/';
+    if (b == '\\') b = '/';
+    return lower((unsigned char)a) == lower((unsigned char)b);
+}
+
+/* A fragment that does not start with a separator must start a path
+ * component, so "nginx/" does not match "mynginx/"; a leading separator
+ * anchors the fragment by itself, which keeps "/.ssh/" usable. */
+static int path_fragment_match(const char *path, const char *frag)
+{
+    size_t flen = strlen(frag);
+    if (flen == 0) return 0;
+    int anchored = frag[0] == '/' || frag[0] == '\\';
+    for (const char *p = path; *p; p++) {
+        if (!anchored && p != path && p[-1] != '/' && p[-1] != '\\')
+            continue;
+        size_t i = 0;
+        for (; i < flen; i++)
+            if (p[i] == 0 || !path_char_eq(p[i], frag[i])) break;
+        if (i == flen) return 1;
+    }
+    return 0;
+}
+
+static BrdLang path_hint(const char *path)
+{
+    for (size_t i = 0; i < brd_lang_entry_count; i++) {
+        const BrdLangEntry *e = &brd_lang_entries[i];
+        for (const char *const *f = e->paths; f && *f; f++)
+            if (path_fragment_match(path, *f)) return (BrdLang)e->lang;
+    }
+    return BRD_LANG_NONE;
+}
+
 BrdLang brd_lang_from_path(const char *utf8_path)
 {
     if (!utf8_path) return BRD_LANG_NONE;
@@ -47,19 +84,31 @@ BrdLang brd_lang_from_path(const char *utf8_path)
         }
     }
 
+    BrdLang ext_lang = BRD_LANG_NONE;
     const char *dot = NULL;
     for (const char *p = base; *p; p++)
         if (*p == '.') dot = p;
-    if (!dot || dot[1] == 0) return BRD_LANG_NONE;
-    const char *ext = dot + 1;
-
-    for (size_t i = 0; i < brd_lang_entry_count; i++) {
-        const BrdLangEntry *e = &brd_lang_entries[i];
-        for (const char *const *x = e->exts; x && *x; x++) {
-            if (ci_eq(ext, *x)) return (BrdLang)e->lang;
+    if (dot && dot[1]) {
+        const char *ext = dot + 1;
+        for (size_t i = 0; i < brd_lang_entry_count; i++) {
+            const BrdLangEntry *e = &brd_lang_entries[i];
+            for (const char *const *x = e->exts; x && *x; x++) {
+                if (ci_eq(ext, *x)) {
+                    ext_lang = (BrdLang)e->lang;
+                    break;
+                }
+            }
+            if (ext_lang != BRD_LANG_NONE) break;
         }
     }
-    return BRD_LANG_NONE;
+
+    /* Directory hints beat only a neutral extension result: the generic
+     * config mapping (ini) and an unknown extension. */
+    if (ext_lang == BRD_LANG_NONE || ext_lang == BRD_LANG_INI) {
+        BrdLang hint = path_hint(utf8_path);
+        if (hint != BRD_LANG_NONE) return hint;
+    }
+    return ext_lang;
 }
 
 static size_t line_length(const char *text, size_t len)

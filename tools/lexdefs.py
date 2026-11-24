@@ -42,10 +42,12 @@ LANG_GIT_COMMIT = 20
 LANG_GIT_REBASE = 21
 LANG_DOCKER = 22
 LANG_MAKE = 23
+LANG_CONF = 24
 
 F_ICASE = 1
 F_PREPROC = 2
 F_TRIPLE = 4
+F_ANGLE = 8
 
 JS_KEYWORDS = {
     "break": K_KEYWORD, "case": K_KEYWORD, "catch": K_KEYWORD,
@@ -476,6 +478,34 @@ MAKE_KEYWORDS = {
     "export": K_KEYWORD, "unexport": K_KEYWORD, "override": K_KEYWORD,
 }
 
+NGINX_KEYWORDS = {
+    "on": K_CONST, "off": K_CONST, "yes": K_CONST, "no": K_CONST,
+    "none": K_CONST, "all": K_CONST, "auto": K_CONST, "any": K_CONST,
+    "default": K_CONST,
+}
+
+APACHE_KEYWORDS = {
+    "on": K_CONST, "off": K_CONST, "all": K_CONST, "none": K_CONST,
+    "any": K_CONST, "granted": K_CONST, "denied": K_CONST,
+    "default": K_CONST, "optional": K_CONST, "disabled": K_CONST,
+    "enabled": K_CONST, "strict": K_CONST, "unsafe": K_CONST,
+}
+
+SAMBA_KEYWORDS = {
+    "yes": K_CONST, "no": K_CONST, "auto": K_CONST, "true": K_CONST,
+    "false": K_CONST,
+}
+
+SYSTEMD_KEYWORDS = {
+    "yes": K_CONST, "no": K_CONST, "on": K_CONST, "off": K_CONST,
+    "true": K_CONST, "false": K_CONST, "auto": K_CONST,
+}
+
+SSH_KEYWORDS = {
+    "yes": K_CONST, "no": K_CONST, "ask": K_CONST, "auto": K_CONST,
+    "any": K_CONST, "none": K_CONST, "all": K_CONST, "force": K_CONST,
+}
+
 LANGS = [
     {
         "name": "JSON", "kind": LANG_JSON, "flags": 0,
@@ -636,7 +666,32 @@ LANGS = [
     {
         "name": "MAKE", "kind": LANG_MAKE, "flags": F_ICASE,
         "line_comments": ["#"], "block": None,
-        "quotes": '"\'', "keywords": MAKE_KEYWORDS,
+        "quotes": "\"'", "keywords": MAKE_KEYWORDS,
+    },
+    {
+        "name": "NGINX", "kind": LANG_CONF, "flags": 0,
+        "line_comments": ["#"], "block": None,
+        "quotes": "\"'", "keywords": NGINX_KEYWORDS,
+    },
+    {
+        "name": "APACHE", "kind": LANG_CONF, "flags": F_ICASE | F_ANGLE,
+        "line_comments": ["#"], "block": None,
+        "quotes": "\"", "keywords": APACHE_KEYWORDS,
+    },
+    {
+        "name": "SAMBA", "kind": LANG_INI, "flags": F_ICASE,
+        "line_comments": [";", "#"], "block": None,
+        "quotes": "\"'", "keywords": SAMBA_KEYWORDS,
+    },
+    {
+        "name": "SYSTEMD", "kind": LANG_INI, "flags": F_ICASE,
+        "line_comments": [";", "#"], "block": None,
+        "quotes": "\"'", "keywords": SYSTEMD_KEYWORDS,
+    },
+    {
+        "name": "SSH", "kind": LANG_CONF, "flags": F_ICASE,
+        "line_comments": ["#"], "block": None,
+        "quotes": "\"", "keywords": SSH_KEYWORDS,
     },
 ]
 

@@ -689,6 +689,176 @@ static void scan_markup(const BrdLexTable *t, uint16_t *state,
     }
 }
 
+static int conf_ident_char(uint8_t c)
+{
+    return is_alpha(c) || is_digit(c) || c == '_' || c == '-';
+}
+
+static int conf_comment(const BrdLexTable *t, const uint8_t *s, int i,
+                        int len, EmitCtx *e)
+{
+    for (int k = 0; k < t->line_comment_count; k++) {
+        if (starts_with(s, len, i, &t->line_comments[k])) {
+            emit(e, i, len, BRD_LEX_K_COMMENT);
+            e->line_comment = 1;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* `$name`, `${name}`, `%{name}` and the single-letter `%h` forms; returns
+ * the end offset or 0 when no variable starts at i. */
+static int conf_variable(const uint8_t *s, int i, int len)
+{
+    uint8_t c = s[i];
+    int j = i + 1;
+    if (j < len && s[j] == '{') {
+        j++;
+        while (j < len && s[j] != '}' && !is_space(s[j])) j++;
+        if (j < len && s[j] == '}') j++;
+    } else if (j < len
+               && (is_alpha(s[j]) || s[j] == '_'
+                   || (c == '$' && is_digit(s[j])))) {
+        if (c == '$') {
+            while (j < len && (is_alpha(s[j]) || is_digit(s[j])
+                               || s[j] == '_'))
+                j++;
+        } else {
+            j++;   /* %h, %p: a single option letter */
+        }
+    }
+    return j > i + 1 ? j : 0;
+}
+
+/* `<VirtualHost *:80>` and `</VirtualHost>`: the name is a tag, the
+ * arguments keep the ordinary token colours. */
+static int conf_container(const BrdLexTable *t, const uint8_t *s, int i,
+                          int len, EmitCtx *e)
+{
+    emit(e, i, i + 1, BRD_LEX_K_PUNCT);
+    int j = i + 1;
+    if (j < len && s[j] == '/') {
+        emit(e, j, j + 1, BRD_LEX_K_PUNCT);
+        j++;
+    }
+    int start = j;
+    while (j < len && (is_alpha(s[j]) || is_digit(s[j]) || s[j] == '_'))
+        j++;
+    if (j > start) emit(e, start, j, BRD_LEX_K_TAG);
+    while (j < len && s[j] != '>') {
+        if (conf_comment(t, s, j, len, e)) return len;
+        if (quote_ok(t, s[j])) {
+            int end = scan_string(s, j, len, s[j]);
+            if (end < 0) {
+                emit(e, j, len, BRD_LEX_K_STRING);
+                e->open_quote = s[j];
+                return len;
+            }
+            emit(e, j, end, BRD_LEX_K_STRING);
+            j = end;
+            continue;
+        }
+        if (is_digit(s[j])) {
+            int end = scan_number(s, j, len, 0);
+            emit(e, j, end, BRD_LEX_K_NUMBER);
+            j = end;
+            continue;
+        }
+        int var = (s[j] == '$' || s[j] == '%')
+                      ? conf_variable(s, j, len) : 0;
+        if (var > 0) {
+            emit(e, j, var, BRD_LEX_K_VARIABLE);
+            j = var;
+            continue;
+        }
+        j++;
+    }
+    if (j < len) {
+        emit(e, j, j + 1, BRD_LEX_K_PUNCT);
+        j++;
+    }
+    return j;
+}
+
+static void scan_conf(const BrdLexTable *t, uint16_t *state,
+                      const uint8_t *s, int len, EmitCtx *e)
+{
+    int cont = (*state & LS_CONF_CONT) != 0;
+    clear_bits(state, LS_CONF_CONT);
+    int stmt = !cont;
+    int angle = (t->flags & BRD_LEX_F_ANGLE) != 0;
+    int i = 0;
+    while (i < len) {
+        uint8_t c = s[i];
+        if (is_space(c)) {
+            i++;
+            continue;
+        }
+        if (conf_comment(t, s, i, len, e)) return;
+        if (stmt && angle && c == '<') {
+            i = conf_container(t, s, i, len, e);
+            stmt = 1;
+            continue;
+        }
+        if (quote_ok(t, c)) {
+            int end = scan_string(s, i, len, c);
+            if (end < 0) {
+                emit(e, i, len, BRD_LEX_K_STRING);
+                e->open_quote = c;
+                return;
+            }
+            emit(e, i, end, BRD_LEX_K_STRING);
+            i = end;
+            stmt = 0;
+            continue;
+        }
+        if (c == '$' || c == '%') {
+            int end = conf_variable(s, i, len);
+            if (end > 0) {
+                emit(e, i, end, BRD_LEX_K_VARIABLE);
+                i = end;
+                stmt = 0;
+                continue;
+            }
+            i++;
+            continue;
+        }
+        if (is_digit(c)) {
+            int j = scan_number(s, i, len, 0);
+            emit(e, i, j, BRD_LEX_K_NUMBER);
+            i = j;
+            stmt = 0;
+            continue;
+        }
+        if (is_alpha(c) || c == '_') {
+            int j = i + 1;
+            while (j < len && conf_ident_char(s[j])) j++;
+            int kind = kw_lookup(t, s + i, j - i);
+            if (stmt) emit(e, i, j, kind ? kind : BRD_LEX_K_KEYWORD);
+            else if (kind) emit(e, i, j, kind);
+            i = j;
+            stmt = 0;
+            continue;
+        }
+        if (c == '{' || c == '}' || c == ';') {
+            stmt = 1;
+            i++;
+            continue;
+        }
+        if (c == '\\') {
+            int j = i + 1;
+            while (j < len && is_space(s[j])) j++;
+            if (j >= len) {
+                *state |= LS_CONF_CONT;
+                return;
+            }
+        }
+        stmt = 0;
+        i++;
+    }
+}
+
 static void scan_ini(const BrdLexTable *t, const uint8_t *s, int len,
                      EmitCtx *e)
 {
@@ -700,9 +870,20 @@ static void scan_ini(const BrdLexTable *t, const uint8_t *s, int len,
         return;
     }
     if (i < len && s[i] == '[') {
+        int open = i;
         int j = i + 1;
         while (j < len && s[j] != ']') j++;
-        i = (j < len) ? j + 1 : len;
+        int ns = open + 1, ne = j;
+        while (ns < ne && is_space(s[ns])) ns++;
+        while (ne > ns && is_space(s[ne - 1])) ne--;
+        emit(e, open, open + 1, BRD_LEX_K_PUNCT);
+        if (ne > ns) emit(e, ns, ne, BRD_LEX_K_TAG);
+        if (j < len) {
+            emit(e, j, j + 1, BRD_LEX_K_PUNCT);
+            i = j + 1;
+        } else {
+            i = len;
+        }
     }
     int eq = -1;
     for (int k = i; k < len; k++) {
@@ -735,6 +916,38 @@ static void scan_ini(const BrdLexTable *t, const uint8_t *s, int len,
             }
             emit(e, k, end, BRD_LEX_K_STRING);
             k = end;
+            continue;
+        }
+        if (s[k] == '%' && k + 1 < len
+            && (is_alpha(s[k + 1]) || s[k + 1] == '{')) {
+            int j = k + 1;
+            if (s[j] == '{') {
+                j++;
+                while (j < len && s[j] != '}' && !is_space(s[j])) j++;
+                if (j < len && s[j] == '}') j++;
+            } else {
+                j++;
+                while (j < len && (is_alpha(s[j]) || is_digit(s[j]))) j++;
+            }
+            emit(e, k, j, BRD_LEX_K_VARIABLE);
+            k = j;
+            continue;
+        }
+        if (is_digit(s[k])) {
+            int j = scan_number(s, k, len, 0);
+            emit(e, k, j, BRD_LEX_K_NUMBER);
+            k = j;
+            continue;
+        }
+        if (is_alpha(s[k]) || s[k] == '_') {
+            int j = k + 1;
+            while (j < len && (is_alpha(s[j]) || is_digit(s[j])
+                               || s[j] == '_' || s[j] == '-'
+                               || s[j] == '.'))
+                j++;
+            int kind = kw_lookup(t, s + k, j - k);
+            if (kind) emit(e, k, j, kind);
+            k = j;
             continue;
         }
         k++;
@@ -1393,6 +1606,9 @@ void scan_line(const BrdLexTable *t, uint16_t *state,
         break;
     case BRD_LEX_MODE_INI:
         scan_ini(t, s, len, e);
+        break;
+    case BRD_LEX_MODE_CONF:
+        scan_conf(t, state, s, len, e);
         break;
     case BRD_LEX_MODE_REG:
         scan_reg(t, s, len, e);

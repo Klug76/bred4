@@ -35,4 +35,9 @@ const BrdLexTable *const brd_lex_tables[BRD_LANG_COUNT] = {
     [BRD_LANG_GIT_REBASE] = &brd_lex_table_git_rebase,
     [BRD_LANG_DOCKER] = &brd_lex_table_docker,
     [BRD_LANG_MAKE] = &brd_lex_table_make,
+    [BRD_LANG_NGINX] = &brd_lex_table_nginx,
+    [BRD_LANG_APACHE] = &brd_lex_table_apache,
+    [BRD_LANG_SAMBA] = &brd_lex_table_samba,
+    [BRD_LANG_SYSTEMD] = &brd_lex_table_systemd,
+    [BRD_LANG_SSH] = &brd_lex_table_ssh,
 };

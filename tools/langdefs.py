@@ -13,7 +13,16 @@ language configurations at commit 90ca413d (the grammar manifest commit):
 extensions/<lang>/language-configuration.json, MIT.  Languages whose VS Code
 configuration does not exist (ini, bat) keep the previous generic set; csv
 has no pairs.  The optional third element of an auto pair lists `notIn`
-scopes; only "string" and "comment" are represented.
+scopes; only "string" and "comment" are represented.  Server configs
+(nginx, apache, samba, systemd, ssh) have no VS Code configuration either:
+their pairs are local and deliberately conservative.
+
+`paths` lists directory fragments for formats whose names say little
+(/etc/nginx/sites-available/default, sshd_config.d/*.conf).  A fragment
+matches the full path case-insensitively at a component boundary when it
+starts with a letter, or anywhere when it starts with a separator; `/`
+and `\\` compare equal.  Path hints override only the neutral extension
+results (unknown and ini), so /etc/nginx/html/index.html stays HTML.
 """
 
 LANGS = [
@@ -160,8 +169,9 @@ LANGS = [
     },
     {
         "id": "ini",
-        "exts": ["ini", "conf", "properties", "cfg", "editorconfig"],
-        "files": [".editorconfig"],
+        "exts": ["ini", "conf", "properties", "cfg", "cnf", "editorconfig",
+                 "desktop"],
+        "files": [".editorconfig", ".gitconfig", ".npmrc"],
         "first": [],
         "brackets": [("{", "}"), ("[", "]"), ("(", ")")],
         "auto": [],
@@ -402,7 +412,9 @@ LANGS = [
     {
         "id": "sh",
         "exts": ["sh", "bash", "zsh", "ksh"],
-        "files": [".bashrc", ".zshrc", ".profile"],
+        "files": [".bashrc", ".zshrc", ".profile", ".bash_profile",
+                  ".bash_login", ".bash_aliases", ".zshenv", ".zprofile",
+                  ".zlogin"],
         "first": ["#!/bin/sh", "#!/bin/bash", "#!/usr/bin/env sh",
                   "#!/usr/bin/env bash", "#!/bin/zsh",
                   "#!/usr/bin/env zsh", "#!/bin/ksh",
@@ -501,6 +513,73 @@ LANGS = [
             ("\"", "\"", ("string", "comment")),
         ],
     },
+    {
+        "id": "nginx",
+        "exts": [],
+        "files": ["nginx.conf"],
+        "paths": ["/etc/nginx/", "/usr/local/etc/nginx/",
+                  "/usr/local/nginx/conf/", "/opt/nginx/conf/", "nginx/"],
+        "first": [],
+        "brackets": [("{", "}"), ("[", "]"), ("(", ")")],
+        "auto": [
+            ("{", "}"),
+            ("[", "]"),
+            ("(", ")"),
+            ("\"", "\"", ("string", "comment")),
+            ("'", "'", ("string", "comment")),
+        ],
+    },
+    {
+        "id": "apache",
+        "exts": [],
+        "files": ["httpd.conf", "apache2.conf", ".htaccess"],
+        "paths": ["/etc/apache2/", "/etc/httpd/",
+                  "/usr/local/apache2/conf/", "apache/", "apache2/",
+                  "apache24/", "httpd/"],
+        "first": [],
+        "brackets": [("{", "}"), ("[", "]"), ("(", ")")],
+        "auto": [
+            ("{", "}"),
+            ("[", "]"),
+            ("(", ")"),
+            ("\"", "\"", ("string", "comment")),
+        ],
+    },
+    {
+        "id": "samba",
+        "exts": [],
+        "files": ["smb.conf"],
+        "paths": ["/etc/samba/", "/usr/local/samba/lib/", "samba/"],
+        "first": [],
+        "brackets": [("[", "]")],
+        "auto": [
+            ("\"", "\"", ("string", "comment")),
+        ],
+    },
+    {
+        "id": "systemd",
+        "exts": ["service", "timer", "socket", "target", "mount", "path",
+                 "automount", "swap", "slice", "scope"],
+        "files": ["system.conf", "user.conf"],
+        "paths": ["/etc/systemd/", "/usr/lib/systemd/", "/lib/systemd/",
+                  "/.config/systemd/", "systemd/"],
+        "first": [],
+        "brackets": [("[", "]")],
+        "auto": [
+            ("\"", "\"", ("string", "comment")),
+        ],
+    },
+    {
+        "id": "ssh",
+        "exts": [],
+        "files": ["ssh_config", "sshd_config"],
+        "paths": ["/etc/ssh/", "/.ssh/"],
+        "first": [],
+        "brackets": [],
+        "auto": [
+            ("\"", "\"", ("string", "comment")),
+        ],
+    },
 ]
 
 DISPLAY = {
@@ -536,6 +615,11 @@ DISPLAY = {
     "git-rebase": "Git Rebase",
     "docker": "Docker",
     "make": "Makefile",
+    "nginx": "Nginx",
+    "apache": "Apache",
+    "samba": "Samba",
+    "systemd": "systemd",
+    "ssh": "SSH Config",
 }
 
 # Menu grouping of the selectable languages: ordered (id, label, members).
@@ -549,7 +633,8 @@ GROUPS = [
     ("web", "Web & Markup", ["html", "xml", "css", "md"]),
     ("data", "Data & Config",
      ["json", "yaml", "ini", "csv", "scsv", "tsv", "reg"]),
-    ("build", "Build & Ops", ["cmake", "make", "docker", "winscp"]),
+    ("build", "Build & Ops", ["cmake", "make", "docker", "winscp", "nginx",
+                              "apache", "samba", "systemd", "ssh"]),
     ("shaders", "Shaders", ["hlsl", "shaderlab"]),
     ("vcs", "Diffs & VCS", ["diff", "git-commit", "git-rebase"]),
 ]

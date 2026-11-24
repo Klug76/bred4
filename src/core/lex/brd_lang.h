@@ -3,12 +3,14 @@
 #include <stdint.h>
 
 /*
- * brd_lang.h — file name / first line to syntax language mapping.
+ * brd_lang.h — file name / path / first line to syntax language mapping.
  *
- * The registry (extensions, exact file names, first-line prefixes) is
- * generated from tools/langdefs.py into brd_lang_table.h.  The platform
- * owns manual selection and per-type overrides; this layer answers what
- * the name and the first line look like.
+ * The registry (extensions, exact file names, directory hints, first-line
+ * prefixes) is generated from tools/langdefs.py into brd_lang_table.h.
+ * Directory hints only override the neutral extension results (unknown
+ * and ini): a concrete language named by the extension always wins.
+ * The platform owns manual selection and per-type overrides; this layer
+ * answers what the name and the first line look like.
  */
 
 typedef enum {
@@ -45,6 +47,11 @@ typedef enum {
     BRD_LANG_GIT_REBASE,
     BRD_LANG_DOCKER,
     BRD_LANG_MAKE,
+    BRD_LANG_NGINX,
+    BRD_LANG_APACHE,
+    BRD_LANG_SAMBA,
+    BRD_LANG_SYSTEMD,
+    BRD_LANG_SSH,
     BRD_LANG_COUNT
 } BrdLang;
 
