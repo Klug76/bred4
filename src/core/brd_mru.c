@@ -194,6 +194,21 @@ static void normalize(BrdMru *m)
     m->count = kept;
 }
 
+bool brd_mru_rekey(BrdMru *m, size_t idx, const char *path)
+{
+    if (!m || !path || !path[0] || idx >= m->count) return false;
+    char *copy = dup_str(path);
+    if (!copy) return false;
+    free(m->items[idx].path);
+    m->items[idx].path = copy;
+    return true;
+}
+
+void brd_mru_dedupe(BrdMru *m)
+{
+    if (m) normalize(m);
+}
+
 void brd_mru_merge(BrdMru *dst, const BrdMru *src)
 {
     if (!dst || !src) return;

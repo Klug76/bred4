@@ -330,6 +330,26 @@ UTEST(Mru, Version1Rejected)
     brd_mru_free(&m);
 }
 
+UTEST(Mru, RekeyAndDedupeCollapseSpellings)
+{
+    BrdMru m;
+    brd_mru_init(&m);
+    ASSERT_TRUE(touch(&m, "./a.txt", 100));
+    ASSERT_TRUE(touch(&m, "/home/u/a.txt", 200));
+    ASSERT_EQ(2u, m.count);
+
+    /* both spellings canonicalize to one path on the platform side */
+    ASSERT_TRUE(brd_mru_rekey(&m, 1, "/home/u/a.txt"));
+    brd_mru_dedupe(&m);
+    ASSERT_EQ(1u, m.count);
+    ASSERT_STREQ("/home/u/a.txt", m.items[0].path);
+    ASSERT_EQ(200u, m.items[0].used_ft);   /* the newer entry survives */
+
+    ASSERT_FALSE(brd_mru_rekey(&m, 7, "/x"));
+    ASSERT_FALSE(brd_mru_rekey(&m, 0, ""));
+    brd_mru_free(&m);
+}
+
 UTEST_STATE();
 int main(int argc, const char *const argv[])
 {

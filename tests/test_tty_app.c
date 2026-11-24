@@ -3792,6 +3792,83 @@ UTEST(TtyApp, SplitToggleFocusAndFanOut)
     tty_app_close(&a);
 }
 
+UTEST(TtyApp, RelativeSpellingsShareOneMruEntry)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    td_write(&td, "doc.txt", "abc\n");
+    TempDir cfg;
+    ASSERT_TRUE(td_make(&cfg));
+
+    const char *old = getenv("XDG_CONFIG_HOME");
+    char keep[512] = { 0 };
+    if (old) snprintf(keep, sizeof keep, "%s", old);
+    setenv("XDG_CONFIG_HOME", cfg.dir, 1);
+
+    char cwd[1024];
+    bool have_cwd = getcwd(cwd, sizeof cwd) != NULL;
+    ASSERT_EQ(0, chdir(td.dir));
+
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    ASSERT_TRUE(tty_app_load(&a, "./doc.txt"));
+    ASSERT_TRUE(tty_app_load(&a, "doc.txt"));
+    ASSERT_EQ((size_t)1, a.mru.count);
+    ASSERT_EQ('/', a.mru.items[0].path[0]);
+
+    tty_app_close(&a);
+    if (have_cwd) (void)chdir(cwd);
+    if (keep[0]) setenv("XDG_CONFIG_HOME", keep, 1);
+    else unsetenv("XDG_CONFIG_HOME");
+}
+
+UTEST(TtyApp, MruLoadCanonicalizesLegacyPaths)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    td_write(&td, "doc.txt", "abc\n");
+    TempDir cfg;
+    ASSERT_TRUE(td_make(&cfg));
+
+    const char *old = getenv("XDG_CONFIG_HOME");
+    char keep[512] = { 0 };
+    if (old) snprintf(keep, sizeof keep, "%s", old);
+    setenv("XDG_CONFIG_HOME", cfg.dir, 1);
+
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    /* what an older build wrote: a path relative to its cwd */
+    ASSERT_TRUE(brd_mru_touch(&a.mru, "./doc.txt", NULL));
+    tty_session_commit_mru(&a);
+    tty_app_close(&a);
+
+    char cwd[1024];
+    bool have_cwd = getcwd(cwd, sizeof cwd) != NULL;
+    ASSERT_EQ(0, chdir(td.dir));
+
+    fake_init(&f);
+    BrdTtyApp b;
+    BrdTtyOps ops2 = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&b, &ops2));
+    b.gutter = false;
+    ASSERT_EQ((size_t)1, b.mru.count);
+    ASSERT_EQ('/', b.mru.items[0].path[0]);
+    ASSERT_TRUE(strstr(b.mru.items[0].path, "doc.txt") != NULL);
+
+    tty_app_close(&b);
+    if (have_cwd) (void)chdir(cwd);
+    if (keep[0]) setenv("XDG_CONFIG_HOME", keep, 1);
+    else unsetenv("XDG_CONFIG_HOME");
+}
+
 /* Hermetic config: a live br4 run writes mru.ini/find.ini into the
  * real ~/.config/bred4; the assertions here must not see them. */
 UTEST_STATE();
