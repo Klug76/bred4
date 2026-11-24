@@ -181,6 +181,7 @@ void tty_app_install(BrdTtyApp *a, BrdFile *file, BrdDoc *doc,
     s->eol_policy = BRD_EOL_NONE;
     s->saved_once = false;
     s->lang       = BRD_LANG_NONE;
+    a->find_info[0] = 0;
     memset(&s->disk, 0, sizeof s->disk);
     /* paste_eol: CRLF for a fresh document (win parity); a loaded doc
      * keeps the first EOL brd_doc_from_file detected. */

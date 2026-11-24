@@ -158,6 +158,7 @@ static void find_prefill(BrdTtyApp *a, char *out, uint32_t cap)
 void tty_minibuf_search_begin(BrdTtyApp *a, TtyMinibufKind kind)
 {
     char prefill[sizeof a->mb.buf];
+    a->find_info[0] = 0;
     find_prefill(a, prefill, sizeof prefill);
     tty_minibuf_begin(a, kind, prefill);
 }
@@ -454,7 +455,7 @@ void tty_minibuf_find_again(BrdTtyApp *a, bool backward)
     brd_view_set_stream(&a->edit[a->pane].view, hit.row, (int)hit.col,
                         a->edit[a->pane].view.caret_row, a->edit[a->pane].view.caret_col);
     brd_edit_finish_caret(&a->edit[a->pane], &a->vp[a->pane], a->now_us);
-    snprintf(a->msg, sizeof a->msg, "match %d of %d", stats.rank,
+    snprintf(a->find_info, sizeof a->find_info, "match %d of %d", stats.rank,
              stats.total);
 }
 
