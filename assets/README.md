@@ -10,15 +10,16 @@ group directories and the role directories); nothing here is a build input.
 - `lex/<group-id>/` — visual samples for View → Syntax. The directory name is
   the group id from `tools/langdefs.py GROUPS` (the menu label lives only
   there):
-  - `programming/` — C/C++, C#, JS/TS, Swift, Haxe, AS3
-    (`bench/sample.cpp` is the C++ performance corpus and stays in `bench/`);
+  - `programming/` — C/C++ (`sample.cpp`; the 67.5 KB performance corpus
+    `bench/sample.cpp` stays in `bench/`), C#, JS/TS, Swift, Haxe, AS3;
   - `scripting/` — Python, PHP, PowerShell, Shell, Batch;
   - `web/` — HTML, XML, CSS, Markdown;
   - `data/` — JSON, YAML, INI, CSV/SCSV/TSV, Registry;
   - `build/` — CMake, Makefile, Docker, WinSCP, nginx, Apache, Samba,
     systemd, SSH config;
-  - `shaders/` — HLSL, ShaderLab (no sample yet);
-  - `vcs/` — Diff, Git Commit, Git Rebase.
+  - `shaders/` — HLSL, ShaderLab;
+  - `vcs/` — Diff (`sample.patch`), Git Commit (`COMMIT_EDITMSG`) and
+    Git Rebase (`git-rebase-todo`).
 - `render/` — glyph/emoji and render-regression probes (`foo*.txt`,
   `frames*.txt`, `bug.txt`).
 - `perf/` — large single-line corpora: `sample_minified.js` (2.3 MB, one
@@ -34,8 +35,11 @@ group directories and the role directories); nothing here is a build input.
 
 Keep file names stable: auto-detection uses the basename
 (`nginx.conf`, `Dockerfile`, `sshd_config`, `*.service`), so moving a sample
-between group directories does not change its language. A later cleanup can
-group the role directories the same way; until then keep their names stable.
+between group directories does not change its language. Every language in
+`lex/` has at least one `sample.<ext>`; the exact-name formats
+(`COMMIT_EDITMSG`, `git-rebase-todo`) keep their canonical names so the
+detector sees them. A later cleanup can group the role directories the same
+way; until then keep their names stable.
 
 `temp/` is disposable scratch; see `temp/README.md`. Large generated inputs are
 not stored in the repository: `tools/gen_acceptance_assets.py` creates the
