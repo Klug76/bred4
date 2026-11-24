@@ -212,3 +212,10 @@
 - **Меню-бар.** `render_bar`: в режимах PROMPT/CONFIRM/SETTINGS заливка и буквы рисуются `theme.dim` (без bold); клики уже отсекаются роутером (`TTY_MODE_PROMPT` → обработчик минибуфера, `CONFIRM` → return). Модальность не размывается.
 - **Тесты.** `TtyApp.OpenCompletionShiftTabAndArrows`: LCP, Shift+Tab назад с заворотом, Up/Down по панели, `fg == theme.dim` у меню-бара, Esc×2. `test_tty_app` 113/113, полный набор 55/55.
 - **Доки.** `docs/keys.md` §TTY-линия — новое поведение Tab/Shift+Tab/Up/Down/Esc и притушенный бар.
+## 2026-11-24 — Help → About: модальный оверлей вместо статус-строки
+
+- **Баг.** About писал `"bred4 terminal line"` в `a->msg`, то есть в статус-строку, которая снимается следующим вводом — выглядело как «ничего не происходит».
+- **Фикс.** Новый `TTY_MODE_ABOUT` и оверлей в стиле Settings (`tty_settings.c`, общий `box_at`): рамка 44×5, заголовок `About`, строка `br4 <version> - bred4 terminal line`, подсказка `Esc / Enter / click closes`. Версия приходит из `BRED4_APP_VERSION` (CMake-cache, добавлен compile-definition для `bred4_tty_app_objs`/`bred4_tty_app_test_objs`; fallback `"dev"`). Закрытие: Esc/Enter или любой клик; меню-бар в этом режиме притушен (модальный).
+- **Тесты.** `TtyApp.AboutOverlayShowsVersionAndCloses` — заголовок/строка продукта, dim-бар, клик и Esc закрывают. `test_tty_app` 114/114, полный набор 55/55.
+- **Доки.** `docs/keys.md` (Прочее) — About и способ закрытия.
+- **Открытый вопрос.** Закрытие Settings мышью: сейчас работает только клик вне панели (это описано в keys.md, но неочевидно); варианты вынесены автору на выбор.

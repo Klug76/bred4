@@ -258,12 +258,14 @@ if (NOT WIN32)
   target_include_directories(bred4_tty_app_objs PUBLIC src)
   bred4_warnings_as_errors(bred4_tty_app_objs)
   target_compile_definitions(bred4_tty_app_objs PRIVATE
-    $<$<CONFIG:Debug,DebugStatic>:FLO_DEBUG_MODE=2>)
+    $<$<CONFIG:Debug,DebugStatic>:FLO_DEBUG_MODE=2>
+    BRED4_APP_VERSION="${BRED4_APP_VERSION}")
   add_library(bred4_tty_app_test_objs OBJECT ${BRED4_TTY_APP_SOURCES})
   target_include_directories(bred4_tty_app_test_objs PUBLIC src)
   bred4_warnings_as_errors(bred4_tty_app_test_objs)
   target_compile_definitions(bred4_tty_app_test_objs PRIVATE
-    FLO_DEBUG_MODE=2)
+    FLO_DEBUG_MODE=2
+    BRED4_APP_VERSION="${BRED4_APP_VERSION}")
 
   # br4: the terminal front-end (tests link the app objects, not main).
   add_executable(bred4_tty src/platform/tty/tty_main.c

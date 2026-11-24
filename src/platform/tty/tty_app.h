@@ -28,7 +28,8 @@ typedef enum {
     TTY_MODE_CONFIRM,   /* the inline save dialog (y/n/Esc) */
     TTY_MODE_MENU,      /* menubar + dropdown overlay (T4.2) */
     TTY_MODE_PROMPT,    /* minibuffer input (T4.3) */
-    TTY_MODE_SETTINGS   /* Tools → Settings overlay (T5.5) */
+    TTY_MODE_SETTINGS,  /* Tools → Settings overlay (T5.5) */
+    TTY_MODE_ABOUT      /* Help → About overlay */
 } TtyMode;
 
 /* Rows reserved above the text area: the menu bar. */

@@ -77,16 +77,22 @@ static void settings_toggle(BrdTtyApp *a, int i)
     a->needs_paint = true;
 }
 
+static void box_at(BrdTtyApp *a, int32_t bw, int32_t bh, int32_t *x,
+                   int32_t *y)
+{
+    *x = (a->cur.cols - bw) / 2;
+    if (*x < 0) *x = 0;
+    *y = 2;
+    if (*y + bh > a->cur.rows) *y = a->cur.rows - bh;
+    if (*y < 1) *y = 1;
+}
+
 static void dialog_box(BrdTtyApp *a, int32_t *x, int32_t *y, int32_t *w,
                        int32_t *h)
 {
     *w = 40;
     *h = SETTINGS_ITEMS + 2;
-    *x = (a->cur.cols - *w) / 2;
-    if (*x < 0) *x = 0;
-    *y = 2;
-    if (*y + *h > a->cur.rows) *y = a->cur.rows - *h;
-    if (*y < 1) *y = 1;
+    box_at(a, *w, *h, x, y);
 }
 
 void tty_settings_begin(BrdTtyApp *a)
@@ -142,6 +148,50 @@ void tty_settings_click(BrdTtyApp *a, int32_t row, int32_t col)
     if (i < 0 || i >= SETTINGS_ITEMS) return;
     a->settings_sel = i;
     settings_toggle(a, i);
+}
+
+/* ── About overlay ──────────────────────────────────────────────────── */
+
+#ifndef BRED4_APP_VERSION
+#define BRED4_APP_VERSION "dev"
+#endif
+
+void tty_about_begin(BrdTtyApp *a)
+{
+    a->mode = TTY_MODE_ABOUT;
+    a->needs_paint = true;
+}
+
+void tty_about_key(BrdTtyApp *a, const BrdTtyEvent *ev)
+{
+    if (ev->kind != BRD_TTY_EV_KEY) return;
+    if (ev->key != BRD_TTY_KEY_ESC && ev->key != BRD_TTY_KEY_ENTER) return;
+    a->mode = TTY_MODE_NONE;
+    a->needs_paint = true;
+}
+
+void tty_about_click(BrdTtyApp *a)
+{
+    a->mode = TTY_MODE_NONE;
+    a->needs_paint = true;
+}
+
+void tty_about_render(BrdTtyApp *a)
+{
+    int32_t x, y, w = 44, h = 5;
+    box_at(a, w, h, &x, &y);
+    tty_render_fill_rect(a, y, x, h, w, BRD_TTY_COLOR_DEFAULT,
+                         BRD_TTY_CF_REVERSE);
+    tty_render_text_out(a, y, x + 2, "About", BRD_TTY_COLOR_DEFAULT,
+                        (uint8_t)(BRD_TTY_CF_REVERSE | BRD_TTY_CF_BOLD));
+    char line[64];
+    snprintf(line, sizeof line, "br4 %s - bred4 terminal line",
+             BRED4_APP_VERSION);
+    tty_render_text_out(a, y + 2, x + 2, line, BRD_TTY_COLOR_DEFAULT,
+                        BRD_TTY_CF_REVERSE);
+    tty_render_text_out(a, y + h - 1, x + 2, "Esc / Enter / click closes",
+                        BRD_TTY_COLOR_DEFAULT,
+                        (uint8_t)(BRD_TTY_CF_REVERSE | BRD_TTY_CF_DIM));
 }
 
 void tty_settings_render(BrdTtyApp *a)

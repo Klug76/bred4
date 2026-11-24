@@ -788,6 +788,7 @@ void tty_render_paint(BrdTtyApp *a)
     }
     tty_menu_render(a);
     if (a->mode == TTY_MODE_SETTINGS) tty_settings_render(a);
+    if (a->mode == TTY_MODE_ABOUT) tty_about_render(a);
 
     tty_paint_diff(&a->cur, &a->prev, &a->paint, &a->out);
     if (a->out.len
