@@ -32,6 +32,10 @@ typedef struct {
     int       arg;     /* BrdEditMove / BrdEditCmd value */
 } TtyBind;
 
+/* mcedit parity: the editor leaves on a double Esc, so a stray press
+ * does not throw the session away. */
+#define TTY_ESC_QUIT_US 1500000ull
+
 static const TtyBind k_binds[] = {
     /* movement (extend via the shift-blind pass) */
     { BRD_TTY_KEY_LEFT,   0, 0,                TTY_ACT_MOVE, BRD_EDIT_MOVE_CHAR_LEFT },
@@ -851,15 +855,30 @@ static void event_key(BrdTtyApp *a, const BrdTtyEvent *ev)
         return;
     }
     if (ev->key == BRD_TTY_KEY_ESC) {
-        if (any_selection(&a->edit[a->pane]))
-            brd_edit_move(&a->edit[a->pane], BRD_EDIT_MOVE_CLEAR_SELECTION, false,
-                          a->now_us, &a->vp[a->pane]);
-        else if (brd_edit_dirty(a->sess.doc, a->sess.saved_once)) {
+        if (any_selection(&a->edit[a->pane])) {
+            brd_edit_move(&a->edit[a->pane], BRD_EDIT_MOVE_CLEAR_SELECTION,
+                          false, a->now_us, &a->vp[a->pane]);
+            a->esc_us   = 0;
+            a->esc_wait = false;
+            return;
+        }
+        bool again = a->esc_wait && a->now_us >= a->esc_us
+                  && a->now_us - a->esc_us <= TTY_ESC_QUIT_US;
+        if (!again) {
+            a->esc_wait = true;
+            a->esc_us = a->now_us;
+            snprintf(a->msg, sizeof a->msg, "press Esc again to quit");
+            a->msg_hold_us = a->now_us + TTY_ESC_QUIT_US;
+            a->needs_paint = true;
+            return;
+        }
+        a->esc_wait = false;
+        if (brd_edit_dirty(a->sess.doc, a->sess.saved_once)) {
             a->confirm_goal = TTY_CONFIRM_QUIT;
             a->mode = TTY_MODE_CONFIRM;
-        }
-        else
+        } else {
             a->quit = true;
+        }
         return;
     }
 
@@ -921,6 +940,10 @@ void tty_keys_event(BrdTtyApp *a, const BrdTtyEvent *ev)
     if (a->msg[0] && (a->msg_hold_us == 0 || a->now_us >= a->msg_hold_us)) {
         a->msg[0] = 0;
         a->msg_hold_us = 0;
+    }
+    if (!(ev->kind == BRD_TTY_EV_KEY && ev->key == BRD_TTY_KEY_ESC)) {
+        a->esc_us   = 0;
+        a->esc_wait = false;
     }
     /* input activity postpones the heavy scan steps (win lex_quiet_touch) */
     switch (ev->kind) {

@@ -104,6 +104,8 @@ typedef struct BrdTtyApp {
     uint64_t   paste_deadline_us;
     char       msg[160];              /* transient statusline message */
     uint64_t   msg_hold_us;           /* 0 = clear on the next input */
+    uint64_t   esc_us;                 /* the first Esc of a quit pair */
+    bool       esc_wait;               /* that pair is still open */
 } BrdTtyApp;
 
 /* A fresh empty document; the ops seam is copied. false = pool failed. */
