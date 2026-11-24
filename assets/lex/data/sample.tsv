@@ -1,0 +1,4 @@
+id	name	score	active
+1	Alice	91.5	true
+2	Smith, John	78.25	false
+3	Quoted value	100	true

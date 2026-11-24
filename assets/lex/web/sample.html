@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Bred4 HTML sample</title>
+  <style>
+    body { margin: 0; font-family: system-ui, sans-serif; }
+    .badge { color: #0b7285; }
+  </style>
+</head>
+<body>
+  <!-- inline script shows the nested JS grammar -->
+  <h1 class="badge">Bred4 &amp; HTML</h1>
+  <p title="quoted &quot;value&quot;">Text &lt;entity&gt; sample.</p>
+  <form method="post" action="/save">
+    <label for="name">Name</label>
+    <input id="name" name="name" value="demo" required>
+    <button type="submit">Save</button>
+  </form>
+  <script>
+    const badge = document.querySelector('.badge');
+    badge.addEventListener('click', () => badge.classList.toggle('active'));
+  </script>
+</body>
+</html>

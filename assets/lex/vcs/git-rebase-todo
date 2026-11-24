@@ -1,0 +1,11 @@
+pick 1a2b3c4 Add the TTY syntax submenu
+reword 5d6e7f8 Group the curated assets
+squash 9a0b1c2 Document the layout
+fixup 3d4e5f6 Fix a typo
+exec make -C build test
+# Rebase 1122334..5566778 onto 99aabbc (5 commands)
+#
+# Commands:
+# p, pick <commit> = use commit
+# r, reword <commit> = use commit, but edit the commit message
+# s, squash <commit> = use commit, but meld into previous commit

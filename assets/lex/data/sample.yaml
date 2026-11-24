@@ -1,0 +1,26 @@
+# Bred4 visual sample for the YAML grammar.
+version: 1
+project: bred4
+enabled: true
+timeout: 30
+threshold: 0.75
+empty: null
+tags: [editor, tty, syntax]
+defaults: &defaults
+  retries: 3
+  backoff: 1.5
+services:
+  api:
+    <<: *defaults
+    host: 127.0.0.1
+    ports:
+      - 8080
+      - 8443
+  worker:
+    <<: *defaults
+    command: >
+      run --jobs 4
+      --queue default
+script: |
+  set -e
+  echo "hello"

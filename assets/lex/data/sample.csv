@@ -1,0 +1,5 @@
+id,name,email,score,active
+1,Alice,alice@example.com,91.5,true
+2,"Smith, John",john@example.com,78.25,false
+3,"He said ""hi""",quote@example.com,100,true
+4,Bob,bob@example.com,0.5,true
