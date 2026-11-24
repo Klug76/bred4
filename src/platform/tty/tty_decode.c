@@ -298,6 +298,7 @@ static void seq_reset(BrdTtyDecode *d)
     d->seq_csi = false;
     d->seq_ss3 = false;
     d->seq_osc = false;
+    d->seq_utf8 = false;
 }
 
 static bool seq_complete(const BrdTtyDecode *d)
@@ -483,6 +484,21 @@ void tty_decode_feed(BrdTtyDecode *d, const uint8_t *data, uint32_t len)
                 d->seq[1] = c;
                 d->seq_len = 2;
                 d->seq_esc = false;
+                if (c >= 0x80) {
+                    /* Alt with a non-ASCII layout letter (e.g. Alt+Z on a
+                     * Russian layout): hold the UTF-8 sequence */
+                    if (c < 0xC0) {
+                        seq_reset(d);
+                        i++;
+                        continue;
+                    }
+                    d->seq[1] = c;
+                    d->seq_len = 2;
+                    d->seq_esc = false;
+                    d->seq_utf8 = true;
+                    i++;
+                    continue;
+                }
                 if (c == '[') {
                     d->seq_csi = true;
                 } else if (c == 'O') {
@@ -516,6 +532,22 @@ void tty_decode_feed(BrdTtyDecode *d, const uint8_t *data, uint32_t len)
                                && d->osc_len >= 2
                                && d->osc_buf[d->osc_len - 2] == 0x1B)) {
                     osc_emit(d);
+                    seq_reset(d);
+                }
+                i++;
+                continue;
+            }
+            if (d->seq_utf8) {
+                uint8_t lead = d->seq[1];
+                uint32_t want = lead >= 0xF0 ? 4 : lead >= 0xE0 ? 3 : 2;
+                if ((c & 0xC0) != 0x80) {
+                    seq_reset(d);
+                    i++;
+                    continue;
+                }
+                d->seq[d->seq_len++] = c;
+                if (d->seq_len == 1 + want) {
+                    ev_text_inline(d, d->seq + 1, want, BRD_TTY_MOD_ALT);
                     seq_reset(d);
                 }
                 i++;

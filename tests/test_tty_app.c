@@ -4333,6 +4333,73 @@ UTEST(TtyApp, WrapCaretFollowsOnShortLines)
     tty_app_close(&a);
 }
 
+UTEST(TtyApp, AltShortcutsFollowRussianLayout)
+{
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    app_step(&a);
+
+    ASSERT_FALSE(a.edit[0].view.wrap);
+    app_feed(&a, "\x1b\xd1\x8f");     /* Alt+Я = Alt+Z on ЙЦУКЕН */
+    app_step(&a);
+    ASSERT_TRUE(a.edit[0].view.wrap);
+    app_feed(&a, "\x1b\xd1\x8f");
+    app_step(&a);
+    ASSERT_FALSE(a.edit[0].view.wrap);
+
+    /* Alt+С inside the find prompt toggles match case */
+    app_feed(&a, "abc");
+    app_step(&a);
+    app_feed(&a, "\x06");
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_PROMPT, a.mode);
+    bool before = (a.prefs.flags & BRD_FIND_MATCH_CASE) != 0;
+    app_feed(&a, "\x1b\xd1\x81");     /* Alt+С */
+    app_step(&a);
+    ASSERT_TRUE(((a.prefs.flags & BRD_FIND_MATCH_CASE) != 0) != before);
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, ConfirmAnswersInRussian)
+{
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    app_feed(&a, "x");
+    app_step(&a);
+    app_feed(&a, "\x11");              /* Ctrl+Q → save confirm */
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_CONFIRM, a.mode);
+    app_feed(&a, "\xd1\x82");         /* т = no */
+    app_step(&a);
+    ASSERT_TRUE(a.quit);
+    tty_app_close(&a);
+
+    fake_init(&f);
+    BrdTtyApp b;
+    BrdTtyOps ops2 = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&b, &ops2));
+    b.gutter = false;
+    app_feed(&b, "x");
+    app_step(&b);
+    app_feed(&b, "\x11");
+    app_step(&b);
+    ASSERT_EQ(TTY_MODE_CONFIRM, b.mode);
+    app_feed(&b, "\xd0\xbd");         /* н = yes; unnamed → Save As */
+    app_step(&b);
+    ASSERT_EQ(TTY_MODE_PROMPT, b.mode);
+    ASSERT_EQ((int)TTY_MB_SAVE_AS, (int)b.mb.kind);
+    tty_app_close(&b);
+}
+
 /* Hermetic config: a live br4 run writes mru.ini/find.ini into the
  * real ~/.config/bred4; the assertions here must not see them. */
 UTEST_STATE();
