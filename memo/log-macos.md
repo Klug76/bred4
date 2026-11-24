@@ -185,3 +185,10 @@
 - **Фикс tty.** `mru_canon` (realpath; ключ — абсолютный путь, fallback — исходная строка) и `mru_touch_path` в `tty_session_open_file`/`tty_session_save`; `tty_session_load_mru` канонизирует загруженные записи и вызывает `brd_mru_dedupe` — легаси-дубликаты чистятся при старте, включая уже записанный `./`-вариант.
 - **Тесты.** `Mru.RekeyAndDedupeCollapseSpellings`, `TtyApp.RelativeSpellingsShareOneMruEntry`, `TtyApp.MruLoadCanonicalizesLegacyPaths` (последние два — с chdir в temp-каталог, XDG_CONFIG_HOME локальный). `test_brd_mru` 12/12, `test_tty_app` 108/108, полный набор 55/55.
 - **Доставка.** Коммит `7fbcc2f`; патч `0003-Key-the-MRU-by-canonical-absolute-paths.patch` собран в `/tmp/p3/`, но шара в этот момент не смонтирована (`/Volumes/netdir` отсутствует) — положить в `patches/` сразу не удалось.
+## 2026-11-24 — ошибка открытия удалённого файла не видна
+
+- **Баг.** Открытие удалённого файла из Open Recent «ничего не делает»; тост если и появляется, то на долю секунды.
+- **Причина.** (1) `tty_session_open_file` на ошибках писал `a->msg` без `needs_paint` — кадр с сообщением не запрашивался, его показывал только случайный следующий repaint. (2) `tty_keys_event` сбрасывал `msg` в начале любого события, а клик по меню — это press+release: release стирал сообщение сразу после показа.
+- **Фикс.** Поле `msg_hold_us` + `TTY_MSG_HOLD_US` (7 с, паритет win `BRED4_TOAST_MS`): ошибки сессии идут через `session_error` (сообщение + hold + `needs_paint`); `tty_keys_event` не снимает сообщение с неистёкшим hold; `tty_app_iterate` снимает по дедлайну и перерисовывает; `app_idle_ms` просыпается к дедлайну. Обычные сообщения (find, «reloaded») по-прежнему снимаются следующим вводом.
+- **Тесты.** `TtyApp.FailedOpenShowsHeldMessage` — ошибка видна сразу, переживает mouse-release, снимается по виртуальным часам. `test_tty_app` 109/109, полный набор 55/55.
+- **Доставка.** Коммит `1b66490`; патч `0004-Hold-failure-messages-on-screen-and-repaint-them.patch` собран в `/tmp/p4/`, шара `/Volumes/netdir` в этот момент всё ещё не смонтирована.
