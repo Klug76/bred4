@@ -458,6 +458,9 @@ void tty_keys_exec_action(BrdTtyApp *a, TtyAction act, int arg, bool extend)
     case TTY_ACT_SETTINGS:
         tty_settings_begin(a);
         return;
+    case TTY_ACT_SYNTAX:
+        tty_session_set_language(a, arg);
+        return;
     case TTY_ACT_FOCUS:
         if (!a->split) {
             split_toggle(a);

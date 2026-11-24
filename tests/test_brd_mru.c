@@ -104,6 +104,50 @@ UTEST(Mru, UpdateViewDoesNotInsert)
     brd_mru_free(&m);
 }
 
+UTEST(Mru, SetLanguage)
+{
+    BrdMru m;
+    brd_mru_init(&m);
+    ASSERT_TRUE(touch(&m, "C:\\a.txt", 100));
+    ASSERT_TRUE(touch(&m, "C:\\b.txt", 200));
+    ASSERT_STREQ("C:\\b.txt", m.items[0].path);
+
+    ASSERT_TRUE(brd_mru_set_lang(&m, "c:\\A.txt", "nginx"));
+    ASSERT_EQ(2u, m.count);
+    ASSERT_STREQ("C:\\a.txt", m.items[0].path);
+    ASSERT_STREQ("nginx", m.items[0].lang);
+    ASSERT_TRUE(m.items[0].used_ft > 200u);
+    ASSERT_EQ(2, m.items[0].view.caret_row);   /* the view is untouched */
+
+    ASSERT_TRUE(brd_mru_set_lang(&m, "C:\\a.txt", ""));
+    ASSERT_STREQ("", m.items[0].lang);
+    ASSERT_TRUE(brd_mru_set_lang(&m, "C:\\a.txt", "none"));
+    ASSERT_STREQ("none", m.items[0].lang);
+
+    ASSERT_FALSE(brd_mru_set_lang(&m, "C:\\a.txt", "klingon"));
+    ASSERT_FALSE(brd_mru_set_lang(&m, "C:\\missing.txt", "nginx"));
+    ASSERT_FALSE(brd_mru_set_lang(&m, NULL, "nginx"));
+    ASSERT_FALSE(brd_mru_set_lang(&m, "C:\\a.txt", NULL));
+
+    size_t len = 0;
+    char *text = brd_mru_serialize(&m, &len);
+    ASSERT_TRUE(text != NULL);
+    BrdMru parsed;
+    brd_mru_init(&parsed);
+    ASSERT_TRUE(brd_mru_parse(&parsed, text, len));
+    free(text);
+    bool found = false;
+    for (size_t i = 0; i < parsed.count; i++) {
+        if (strcmp(parsed.items[i].path, "C:\\a.txt") != 0) continue;
+        EXPECT_STREQ("none", parsed.items[i].lang);
+        found = true;
+    }
+    ASSERT_TRUE(found);
+    brd_mru_free(&parsed);
+
+    brd_mru_free(&m);
+}
+
 UTEST(Mru, RemoveAndClear)
 {
     BrdMru m;

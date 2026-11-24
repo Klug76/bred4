@@ -61,6 +61,11 @@ void brd_mru_clear(BrdMru *m);
 /* Union by path, newer used_ft wins; the result is capped and ordered. */
 void brd_mru_merge(BrdMru *dst, const BrdMru *src);
 
+/* Store the per-file language ("", "none" or a brd_lang_name id). The
+ * entry is lifted to the front; a missing path, an unknown id or a name
+ * longer than the field is rejected. */
+bool brd_mru_set_lang(BrdMru *m, const char *path, const char *lang);
+
 /* Serialize to a malloc'd NUL-terminated buffer; *out_len excludes the
  * terminator. NULL on allocation failure. */
 char *brd_mru_serialize(const BrdMru *m, size_t *out_len);

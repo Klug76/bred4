@@ -7,6 +7,7 @@
 
 #include "core/brd_doc.h"
 #include "core/brd_width.h"
+#include "core/lex/brd_lex.h"
 #include "platform/tty/tty_app.h"
 #include "platform/tty/tty_clip_exec.h"
 #include "platform/tty/tty_keys.h"
@@ -917,6 +918,144 @@ UTEST(TtyApp, MenuCheckboxTogglesWrap)
     app_feed(&a, "\r");         /* Enter on Word Wrap */
     app_step(&a);
     ASSERT_FALSE(a.edit[0].view.wrap);
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, SyntaxMenuAppliesAndPersists)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    td_write(&td, "site.conf", "user nginx;\n");
+    char path[300];
+
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "site.conf", path,
+                                         sizeof path)));
+    ASSERT_EQ(BRD_LANG_INI, a.sess.lang);
+    ASSERT_FALSE(a.sess.lang_manual);
+
+    app_feed(&a, "\x1b[20~");                  /* F9 → File */
+    app_feed(&a, "\x1b[C\x1b[C\x1b[C");        /* Edit, Search, View */
+    app_feed(&a, "\x1b[B\x1b[B\x1b[B\x1b[B\x1b[B");  /* → Syntax */
+    app_feed(&a, "\r");
+    app_step(&a);
+    ASSERT_TRUE(a.menu.sub_open);
+    ASSERT_TRUE(row_has(&a, 1, "Auto"));
+    ASSERT_TRUE(row_has(&a, 2, "Off"));
+
+    app_feed(&a, "n");                         /* the only N: Nginx */
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_NONE, a.mode);
+    ASSERT_EQ(BRD_LANG_NGINX, a.sess.lang);
+    ASSERT_TRUE(a.sess.lang_manual);
+    ASSERT_EQ(BRD_LANG_NGINX, brd_lex_lang(a.sess.doc));
+    bool stored = false;
+    for (size_t i = 0; i < a.mru.count; i++) {
+        if (strcmp(a.mru.items[i].path, a.sess.path) != 0) continue;
+        ASSERT_STREQ("nginx", a.mru.items[i].lang);
+        stored = true;
+    }
+    ASSERT_TRUE(stored);
+
+    /* Reopening lands on the checked language, not on Auto. */
+    app_feed(&a, "\x1b[20~");
+    app_feed(&a, "\x1b[C\x1b[C\x1b[C");
+    app_feed(&a, "\x1b[B\x1b[B\x1b[B\x1b[B\x1b[B");
+    app_feed(&a, "\r");
+    app_step(&a);
+    ASSERT_TRUE(a.menu.sub_open);
+    ASSERT_TRUE(a.menu.sub > 2);
+    ASSERT_EQ(BRD_LANG_NGINX, a.sess.lang);
+
+    /* 'a' matches Auto, Apache and ActionScript 3: the second press
+     * reaches Auto from Apache. */
+    app_feed(&a, "a");
+    app_feed(&a, "a");
+    app_feed(&a, "\r");
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_NONE, a.mode);
+    ASSERT_FALSE(a.sess.lang_manual);
+    ASSERT_EQ(BRD_LANG_INI, a.sess.lang);      /* re-detected from .conf */
+    for (size_t i = 0; i < a.mru.count; i++) {
+        if (strcmp(a.mru.items[i].path, a.sess.path) != 0) continue;
+        ASSERT_STREQ("", a.mru.items[i].lang);
+    }
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, SyntaxMenuScrollsAndOff)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    td_write(&td, "notes.txt", "plain\n");
+
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "notes.txt",
+                                         (char[300]){0}, 300)));
+    ASSERT_EQ(BRD_LANG_NONE, a.sess.lang);
+
+    app_feed(&a, "\x1b[20~");
+    app_feed(&a, "\x1b[C\x1b[C\x1b[C");
+    app_feed(&a, "\x1b[B\x1b[B\x1b[B\x1b[B\x1b[B");
+    app_feed(&a, "\r");
+    app_feed(&a, "n");                         /* Nginx */
+    app_step(&a);
+    ASSERT_EQ(BRD_LANG_NGINX, a.sess.lang);
+    ASSERT_TRUE(a.sess.lang_manual);
+
+    /* Shrink the terminal: the submenu is longer than one screen and has
+     * to scroll to the checked row. */
+    f.rows = 10;
+    f.cols = 60;
+    app_feed(&a, "\x1b[8;10;60t");
+    app_step(&a);
+    ASSERT_EQ(10, a.cur.rows);
+
+    app_feed(&a, "\x1b[20~");
+    app_feed(&a, "\x1b[C\x1b[C\x1b[C");
+    app_feed(&a, "\x1b[B\x1b[B\x1b[B\x1b[B\x1b[B");
+    app_feed(&a, "\r");
+    app_step(&a);
+    ASSERT_TRUE(a.menu.sub_open);
+    ASSERT_TRUE(a.menu.sub_top > 0);
+    bool nginx_visible = false, auto_visible = false;
+    for (int32_t r = 1; r < a.cur.rows; r++) {
+        if (row_has(&a, r, "Nginx")) nginx_visible = true;
+        if (row_has(&a, r, "Auto")) auto_visible = true;
+    }
+    ASSERT_TRUE(nginx_visible);
+    ASSERT_FALSE(auto_visible);
+
+    app_feed(&a, "\x1b[A\x1b[A");              /* Up keeps the row in view */
+    app_step(&a);
+    ASSERT_TRUE(a.menu.sub_top > 0);
+
+    app_feed(&a, "\x1b[5~\x1b[5~\x1b[5~\x1b[5~");   /* PgUp ×4 → Auto */
+    app_step(&a);
+    ASSERT_EQ(0, a.menu.sub);
+    ASSERT_TRUE(row_has(&a, 1, "Auto"));
+
+    app_feed(&a, "o");                         /* Off is unique */
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_NONE, a.mode);
+    ASSERT_EQ(BRD_LANG_NONE, a.sess.lang);
+    ASSERT_TRUE(a.sess.lang_manual);
+    for (size_t i = 0; i < a.mru.count; i++) {
+        if (strcmp(a.mru.items[i].path, a.sess.path) != 0) continue;
+        ASSERT_STREQ("none", a.mru.items[i].lang);
+    }
 
     tty_app_close(&a);
 }

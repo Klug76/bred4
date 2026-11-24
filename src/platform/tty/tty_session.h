@@ -24,6 +24,7 @@ typedef struct {
     bool        bom;
     BrdEol      eol_policy;
     BrdLang     lang;
+    bool        lang_manual;  /* the language came from the Syntax menu */
     bool        saved_once;
     TtyFileStat disk;       /* the baseline of the bytes on disk */
 } TtySession;
@@ -53,6 +54,10 @@ bool tty_session_reload(struct BrdTtyApp *a);
 /* Re-detect language and diagnostics for a new path (Save As): the
  * extension decides the grammar, the doc's head feeds the shebang. */
 void tty_session_apply_language(struct BrdTtyApp *a);
+
+/* View → Syntax: -1 = auto (re-detect), 0 = off, else a BrdLang. The
+ * choice is persisted in the MRU entry of the current path. */
+void tty_session_set_language(struct BrdTtyApp *a, int lang);
 
 /* ${config}/bred4/mru.ini → a->mru (a missing file leaves it empty). */
 void tty_session_load_mru(struct BrdTtyApp *a);
