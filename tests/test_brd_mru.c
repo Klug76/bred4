@@ -1,10 +1,10 @@
 /*
  * tests/test_brd_mru.c — MRU list semantics and text format.
  *
- * Covers ordering, case-insensitive dedup, the entry cap, view-only
- * updates, removal/clear, merge across processes, escaping round-trip
- * for non-ASCII and control bytes, and tolerant parsing of hand-edited
- * or damaged files.
+ * Covers ordering, path identity (byte-exact and case-folded), the entry
+ * cap, view-only updates, spelling adoption, removal/clear, merge across
+ * processes, escaping round-trip for non-ASCII and control bytes, and
+ * tolerant parsing of hand-edited or damaged files.
  */
 
 #if defined(_WIN32)
@@ -59,11 +59,72 @@ UTEST(Mru, OrderAndDedup)
     ASSERT_STREQ("C:\\b.txt", m.items[1].path);
     ASSERT_STREQ("C:\\a.txt", m.items[2].path);
 
-    ASSERT_TRUE(touch(&m, "c:\\A.TXT", 400));
+    ASSERT_TRUE(touch(&m, "C:\\a.txt", 400));
     ASSERT_EQ(3u, m.count);
     ASSERT_STREQ("C:\\a.txt", m.items[0].path);
     ASSERT_STREQ("C:\\c.txt", m.items[1].path);
     ASSERT_EQ(400u, m.items[0].used_ft);
+
+    brd_mru_free(&m);
+}
+
+UTEST(Mru, CaseVariantsDifferWhenExact)
+{
+    BrdMru m;
+    brd_mru_init(&m);
+
+    ASSERT_TRUE(touch(&m, "/home/u/README", 100));
+    ASSERT_TRUE(touch(&m, "/home/u/readme", 200));
+    ASSERT_EQ(2u, m.count);
+    ASSERT_STREQ("/home/u/readme", m.items[0].path);
+    ASSERT_STREQ("/home/u/README", m.items[1].path);
+
+    brd_mru_free(&m);
+}
+
+UTEST(Mru, FoldMergesCaseVariantsAndAdoptsSpelling)
+{
+    BrdMru m;
+    brd_mru_init(&m);
+    brd_mru_set_fold_case(&m, true);
+
+    ASSERT_TRUE(touch(&m, "C:\\Привет.txt", 100));
+    ASSERT_TRUE(touch(&m, "c:\\привет.TXT", 200));
+    ASSERT_EQ(1u, m.count);
+    ASSERT_STREQ("c:\\привет.TXT", m.items[0].path);
+    ASSERT_EQ(200u, m.items[0].used_ft);
+
+    ASSERT_TRUE(touch(&m, "C:\\README", 300));
+    ASSERT_TRUE(touch(&m, "c:\\readme", 400));
+    ASSERT_EQ(2u, m.count);
+    ASSERT_STREQ("c:\\readme", m.items[0].path);
+
+    BrdMruEntry v = mk_view(500, 1, 2);
+    ASSERT_TRUE(brd_mru_update_view(&m, "C:\\ReAdMe", &v));
+    ASSERT_EQ(2u, m.count);
+    ASSERT_STREQ("C:\\ReAdMe", m.items[0].path);
+    ASSERT_EQ(1, m.items[0].view.caret_row);
+
+    ASSERT_TRUE(brd_mru_remove(&m, "C:\\readme"));
+    ASSERT_EQ(1u, m.count);
+
+    brd_mru_free(&m);
+}
+
+UTEST(Mru, StampUsesListMax)
+{
+    BrdMru m;
+    brd_mru_init(&m);
+
+    ASSERT_TRUE(touch(&m, "C:\\a.txt", 100));
+    ASSERT_TRUE(touch(&m, "C:\\b.txt", 500));
+    ASSERT_EQ(2u, m.count);
+    m.items[1].used_ft = 900;   /* a tail entry with a future stamp */
+
+    ASSERT_TRUE(brd_mru_touch(&m, "C:\\c.txt", NULL));
+    ASSERT_EQ(3u, m.count);
+    ASSERT_STREQ("C:\\c.txt", m.items[0].path);
+    ASSERT_EQ(901u, m.items[0].used_ft);
 
     brd_mru_free(&m);
 }
@@ -96,7 +157,7 @@ UTEST(Mru, UpdateViewDoesNotInsert)
 
     ASSERT_TRUE(touch(&m, "C:\\a.txt", 100));
     BrdMruEntry nv = mk_view(200, 9, 13);
-    ASSERT_TRUE(brd_mru_update_view(&m, "c:\\A.txt", &nv));
+    ASSERT_TRUE(brd_mru_update_view(&m, "C:\\a.txt", &nv));
     ASSERT_EQ(1u, m.count);
     ASSERT_EQ(9, m.items[0].view.caret_row);
     ASSERT_EQ(13, m.items[0].view.caret_col);
@@ -112,7 +173,7 @@ UTEST(Mru, SetLanguage)
     ASSERT_TRUE(touch(&m, "C:\\b.txt", 200));
     ASSERT_STREQ("C:\\b.txt", m.items[0].path);
 
-    ASSERT_TRUE(brd_mru_set_lang(&m, "c:\\A.txt", "nginx"));
+    ASSERT_TRUE(brd_mru_set_lang(&m, "C:\\a.txt", "nginx"));
     ASSERT_EQ(2u, m.count);
     ASSERT_STREQ("C:\\a.txt", m.items[0].path);
     ASSERT_STREQ("nginx", m.items[0].lang);
@@ -155,7 +216,7 @@ UTEST(Mru, RemoveAndClear)
 
     ASSERT_TRUE(touch(&m, "C:\\a.txt", 100));
     ASSERT_TRUE(touch(&m, "C:\\b.txt", 200));
-    ASSERT_TRUE(brd_mru_remove(&m, "c:\\A.TXT"));
+    ASSERT_TRUE(brd_mru_remove(&m, "C:\\a.txt"));
     ASSERT_EQ(1u, m.count);
     ASSERT_STREQ("C:\\b.txt", m.items[0].path);
     ASSERT_FALSE(brd_mru_remove(&m, "C:\\a.txt"));
@@ -218,6 +279,9 @@ UTEST(Mru, ParseTolerance)
 {
     BrdMru m;
     brd_mru_init(&m);
+    /* the fixture repeats one path in another case; a case-insensitive
+     * platform must collapse it while parsing */
+    brd_mru_set_fold_case(&m, true);
 
     ASSERT_FALSE(brd_mru_parse(&m, "", 0));
     ASSERT_EQ(0u, m.count);
