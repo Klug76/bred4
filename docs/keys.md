@@ -195,6 +195,9 @@ Application — режим при изменении файла на диске 
   всё; история — find.ini. При наборе — живая подсветка совпадений
   (дебаунс ~80 мс; все — UNDERLINE, текущее — BOLD+UNDERLINE; гейт
   `BRD_FIND_PREF_LIVE` из find.ini; документ > 8 МБ — без live).
+  Счётчик `match N of M` — поле деталей статусной строки
+  (`... | Text | match 3 of 17`), позиция каретки остаётся видимой;
+  гаснет на следующем вводе, как прочие быстрые сообщения.
   На пустом документе find/replace/goto/next/prev недоступны (пункты
   меню погашены, Ctrl+F/F3/Ctrl+R/Ctrl+G показывают «document is
   empty») — win parity. Search → Go to Start of File / Go to End of
@@ -249,6 +252,19 @@ Application — режим при изменении файла на диске 
   построчно (continuation-строка в wrap мапится на всю строку).
   Double-click — слово, triple-click — строка (окно 400 мс, допуск
   1 клетка).
+- **Доставка Shift+стрелок** (24.11): extend работает, только если
+  терминал шлёт `CSI 1;2A..D`. **PuTTY** этого не делает: в
+  `format_arrow_key` он передаёт лишь Ctrl, Shift у стрелок и
+  над-клавиш теряется (Ctrl+стрелки он кодирует как `SS3`, а Alt —
+  префиксным `ESC`), поэтому в PuTTY клавиатурного extend и пошагового
+  перемещения по словам нет — выделяйте мышью (drag/Shift+клик) или
+  работайте в терминале, который шлёт модификаторы (Windows Terminal,
+  xterm, iTerm2). **Terminal.app** отдаёт Shift+←/→ (`ESC[1;2D/C`), но
+  Shift+↑/↓ у него заняты прокруткой и в `keyMappings.plist` не
+  описаны; лечится двумя записями в Settings → Profiles → Keyboard →
+  «+»: Action **Send Text**, Text `\033[1;2A` для Shift+↑ и
+  `\033[1;2B` для Shift+↓ (поле Send Text пишет управляющие символы
+  восьмеричными escape'ами, ESC = `\033`).
 - **Состояние**: `${XDG_CONFIG_HOME:-$HOME/.config}/bred4/` —
   settings.ini (`[tty]` `color=256`, `invisibles`, `wrap`, `gutter`,
   `ambiwidth=narrow`; Settings-диалог переписывает только `[tty]`),

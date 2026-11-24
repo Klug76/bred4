@@ -487,9 +487,12 @@ static void status_details(BrdTtyApp *a, char *out, size_t cap)
     size_t flen = strlen(flag);
     if (flen && flag[flen - 1] == ' ') flag[flen - 1] = 0;
 
-    char tail[64];
+    char tail[128];
     tail[0] = 0;
     BrdDoc *doc = a->sess.doc;
+    if (a->find_info[0])
+        snprintf(tail + strlen(tail), sizeof tail - strlen(tail), "%s ",
+                 a->find_info);
     if (doc && doc->escape_count)
         snprintf(tail + strlen(tail), sizeof tail - strlen(tail), "×%u ",
                  doc->escape_count);

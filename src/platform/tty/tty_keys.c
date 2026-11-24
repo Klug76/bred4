@@ -941,6 +941,7 @@ void tty_keys_event(BrdTtyApp *a, const BrdTtyEvent *ev)
         a->msg[0] = 0;
         a->msg_hold_us = 0;
     }
+    a->find_info[0] = 0;
     if (!(ev->kind == BRD_TTY_EV_KEY && ev->key == BRD_TTY_KEY_ESC)) {
         a->esc_us   = 0;
         a->esc_wait = false;
