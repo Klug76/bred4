@@ -271,7 +271,9 @@ Application — режим при изменении файла на диске 
   восьмеричными escape'ами, ESC = `\033`). Доставку на конкретном
   терминале показывает проба `tools/probe_keys.c` — отдельный бинарник,
   без сборки редактора: `cc -O2 tools/probe_keys.c -o /tmp/probe_keys`
-  (Ctrl+Q — выход и сводка; `--dump` разбирает сохранённый поток).
+  (Ctrl+Q — выход и сводка; `--dump` разбирает сохранённый поток) или
+  `sh tools/probe_keys.sh` (сама найдёт компилятор). Копии — на шаре:
+  `probe_keys.c`/`probe_keys.sh`, запуск `sh probe_keys.sh`.
   Ctrl+T приходит одним байтом `0x14` во всех трёх терминалах.
 - **Состояние**: `${XDG_CONFIG_HOME:-$HOME/.config}/bred4/` —
   settings.ini (`[tty]` `color=256`, `invisibles`, `wrap`, `gutter`,
