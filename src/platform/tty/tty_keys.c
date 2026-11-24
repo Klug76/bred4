@@ -107,11 +107,15 @@ static const TtyBind k_binds[] = {
     /* view */
     { 0, '_', BRD_TTY_MOD_CTRL,                TTY_ACT_SPLIT, 0 },
     { BRD_TTY_KEY_F6, 0, 0,                    TTY_ACT_FOCUS, 0 },
+    { 0, 'w', BRD_TTY_MOD_CTRL,                TTY_ACT_FOCUS, 0 },
     /* search */
     { 0, 'f', BRD_TTY_MOD_CTRL,                TTY_ACT_FIND, 0 },
     { 0, 'g', BRD_TTY_MOD_CTRL,                TTY_ACT_GOTO, 0 },
     { BRD_TTY_KEY_F3, 0, 0,                    TTY_ACT_FIND_NEXT, 0 },
     { BRD_TTY_KEY_F3, 0, BRD_TTY_MOD_SHIFT,    TTY_ACT_FIND_PREV, 0 },
+    /* F3/F6 are not deliverable on every Mac terminal: key aliases */
+    { 0, 'n', BRD_TTY_MOD_CTRL,                TTY_ACT_FIND_NEXT, 0 },
+    { 0, 'p', BRD_TTY_MOD_CTRL,                TTY_ACT_FIND_PREV, 0 },
     { 0, 'r', BRD_TTY_MOD_CTRL,                TTY_ACT_REPLACE, 0 },
 };
 

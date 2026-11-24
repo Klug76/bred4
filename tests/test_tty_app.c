@@ -4175,6 +4175,45 @@ UTEST(TtyApp, SearchCommandsNeedText)
     tty_app_close(&a);
 }
 
+UTEST(TtyApp, CtrlAliasesForF3AndF6)
+{
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+
+    app_feed(&a, "abc abc");
+    app_step(&a);
+    app_feed(&a, "\x1b[H");           /* Home: the first match is at col 0 */
+    app_step(&a);
+    app_feed(&a, "\x06");             /* Ctrl+F, prefill "abc" */
+    app_step(&a);
+    app_feed(&a, "\r");
+    app_step(&a);
+    ASSERT_TRUE(strstr(a.msg, "match 1 of 2") != NULL);
+
+    app_feed(&a, "\x0e");             /* Ctrl+N = Find Next (F3 alias) */
+    app_step(&a);
+    ASSERT_TRUE(strstr(a.msg, "match 2 of 2") != NULL);
+
+    app_feed(&a, "\x10");             /* Ctrl+P = Find Previous */
+    app_step(&a);
+    ASSERT_TRUE(strstr(a.msg, "match 1 of 2") != NULL);
+
+    app_feed(&a, "\x17");             /* Ctrl+W = F6: split when none */
+    app_step(&a);
+    ASSERT_TRUE(a.split);
+    int pane = a.pane;
+    app_feed(&a, "\x17");             /* again: focus the other pane */
+    app_step(&a);
+    ASSERT_TRUE(a.split);
+    ASSERT_EQ(pane ^ 1, a.pane);
+
+    tty_app_close(&a);
+}
+
 /* Hermetic config: a live br4 run writes mru.ini/find.ini into the
  * real ~/.config/bred4; the assertions here must not see them. */
 UTEST_STATE();

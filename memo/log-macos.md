@@ -231,3 +231,10 @@
 - **Фикс.** В ядро добавлен `brd_doc_has_text(doc)` (line_count > 1 || line_len(0) > 0); tty `en_nonempty` теперь через него, Find/Replace переведены на `en_nonempty`, Find Next/Prev — на `brd_doc_has_text && find_has`. В `tty_keys_exec_action` общий guard для GOTO/FIND/FIND_NEXT/FIND_PREV/REPLACE: на пустом документе — сообщение `document is empty` и выход (клавиши Ctrl+F/F3/Ctrl+R/Ctrl+G тоже).
 - **Тесты.** `DocFixture.HasTextPredicate` (пусто/один символ/разрыв строки) и `TtyApp.SearchCommandsNeedText` (action, Ctrl+F, F3 на пустом; после ввода текст — промпт открывается). Четыре старых теста, полагавшихся на find на пустом документе, дополнены вводом текста (префилл пуст при каретке в EOL). `test_tty_app` 116/116, полный набор 55/55.
 - **Доки.** `docs/keys.md` — строка про недоступность поиска на пустом документе.
+## 2026-11-24 — алиасы для F3/F6 на mac-терминале
+
+- **Контекст.** На mac-клавиатурах F3/F6 не доставляются приложению (системное поведение клавиш), а у next/prev и фокуса панелей не было альтернатив.
+- **Решение автора.** Ctrl+N / Ctrl+P — Find Next / Find Previous; Ctrl+W — Focus Other Pane (без split включает его, как F6); плюс пункт меню View → Focus Other Pane.
+- **Реализация.** `k_binds`: `Ctrl+N/Ctrl+P → TTY_ACT_FIND_NEXT/PREV`, `Ctrl+W → TTY_ACT_FOCUS` (F3/Shift+F3 и F6 остались алиасами, если профиль терминала их всё же отдаст). `k_view`: новый пункт `Focus Other Pane`; `TTY_ACT_FOCUS` уже имеет нужную семантику (split_toggle при отсутствии split, иначе смена панели). Внутри find-промпта Enter/Shift+Enter уже дают next/prev — Ctrl+буквы там не дублировались.
+- **Тесты.** `TtyApp.CtrlAliasesForF3AndF6`: поиск «abc» (2 совпадения), Ctrl+N → match 2 of 2, Ctrl+P → match 1 of 2, Ctrl+W дважды — split, затем смена панели. `test_tty_app` 117/117, полный набор 55/55.
+- **Доки.** `docs/keys.md` §Поиск и §Вид — алиасы и пункт меню.
