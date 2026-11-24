@@ -34,6 +34,11 @@ typedef enum {
 /* Rows reserved above the text area: the menu bar. */
 #define TTY_MENU_BAR_ROWS 1
 
+/* How long a failure message survives input: a menu click is followed by
+ * a mouse release that would otherwise wipe the reason immediately.
+ * win_toast keeps its line for the same 7 s. */
+#define TTY_MSG_HOLD_US 7000000ull
+
 typedef struct BrdTtyApp BrdTtyApp;
 
 /* The edit-state seam's ud: the pane that owns the callback. */
@@ -97,6 +102,7 @@ typedef struct BrdTtyApp {
     bool       paste_pending, paste_plain, osc52_blocked;
     uint64_t   paste_deadline_us;
     char       msg[160];              /* transient statusline message */
+    uint64_t   msg_hold_us;           /* 0 = clear on the next input */
 } BrdTtyApp;
 
 /* A fresh empty document; the ops seam is copied. false = pool failed. */

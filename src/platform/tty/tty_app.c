@@ -322,6 +322,12 @@ static void dispatch_popped(BrdTtyApp *a)
  * Everything else may sleep longer (undo seal granularity tolerates it). */
 static int app_idle_ms(BrdTtyApp *a)
 {
+    if (a->msg[0] && a->msg_hold_us > a->now_us) {
+        uint64_t left_ms = (a->msg_hold_us - a->now_us) / 1000u + 1u;
+        return left_ms < (uint64_t)TTY_IDLE_SLOW_MS
+                   ? (int)left_ms
+                   : TTY_IDLE_SLOW_MS;
+    }
     if (a->dec.seq_len > 0 || a->paste_pending || a->paste_on
         || a->find_hl_pending || tty_scan_pending(a))
         return TTY_IDLE_MS;
@@ -332,6 +338,11 @@ void tty_app_iterate(BrdTtyApp *a)
 {
     if (a->quit) return;
     if (a->ops.now_us) a->now_us = a->ops.now_us(a->ops.ud);
+    if (a->msg[0] && a->msg_hold_us && a->now_us >= a->msg_hold_us) {
+        a->msg[0] = 0;
+        a->msg_hold_us = 0;
+        a->needs_paint = true;
+    }
 
     if (app_signal_quit()) {
         a->quit = true;   /* terminal death: the leave path still runs */
