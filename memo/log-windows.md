@@ -74,3 +74,8 @@
 ## 2026-11-25 — Release-гейт после MRU M1
 
 **Прогон.** `gate.bat release`: Debug 53/53 + perf 3/3; Release 53/53 + perf 3/3. `/WX` чисто, единственные предупреждения — известный vendored C4028 в `tests/ubench.h`; `_DEBUG`-кейсы в Release не регистрируются. Живая приёмка MRU отложена автором (меню при вынутом USB, кириллический регистр, схлопывание легаси-записи, обновление подписи).
+## 2026-11-25 — Markdown-классы: pull с мака и win-прогон
+
+**Что пришло.** Шесть коммитов (`688d676`…`a008d99`): md-скоупы разведены по классам — `markup.heading`/`meta.heading` → keyword (3), `markup.inline.raw` → string (2), `string.other.link`/`markup.underline.link`/`constant.other.reference.link` → variable (8), остальной markup — 14; блобы md/php/cpp и `markdown.gold` перегенерированы, в win-теме светлой палитры `markup` 0.30 → 0.42 (единственная win-правка, уже в коммите мака); mac-рендер индексирует палитру как win, иконка mac без красного бейджа. Handoff — `handoff_win_md_kinds_2026-11-25.md`.
+
+**Проверка.** `python -I tools/gen_lex_vm.py --all --check` на Windows чист (все блобы up to date — платформенной зависимости нет); `build.bat Debug` под `/WX` чист; `test.bat fast` 52/52; `gate.bat` Debug 53/53 + perf 3/3 (`test_brd_lex_a`/`test_brd_lex_a_doc` на новом golden зелёные). Release не гонялся. Живая приёмка md отложена: заголовок синий, inline-код красный, ссылки синие, Off/Auto.
