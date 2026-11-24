@@ -170,6 +170,7 @@ static const TtyMenuItem k_view[] = {
       TTY_ACT_INVIS, 0 },
     { "Show Line Numbers", en_always, chk_gutter, false, NULL, 0, TTY_ACT_GUTTER, 0 },
     { "Split View",        en_always, chk_split, false, NULL, 0, TTY_ACT_SPLIT, 0 },
+    { "Focus Other Pane", en_always, NULL,      false, NULL, 0, TTY_ACT_FOCUS, 0 },
 };
 
 static const TtyMenuItem k_tools[] = {
