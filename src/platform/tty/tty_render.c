@@ -400,8 +400,11 @@ static void caret_screen(BrdTtyApp *a, int pane, int32_t base,
 
     if (v->wrap) {
         uint32_t cell = 0;
-        brd_wrap_byte_cell(v->wrap_state, doc, v->caret_row,
-                           (uint32_t)v->caret_col, &cell);
+        if (!brd_wrap_byte_cell(v->wrap_state, doc, v->caret_row,
+                                (uint32_t)v->caret_col, &cell))
+            /* a line that fits one row has no breaks to resolve against */
+            cell = brd_grid_cell_of_col(doc, v->caret_row,
+                                        (uint32_t)v->caret_col);
         int64_t vrow = (int64_t)brd_wrap_cell_to_visual(
             v->wrap_state, doc, v->caret_row, cell, v->caret_affinity);
         BrdWrapRow wr;
