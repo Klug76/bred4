@@ -205,6 +205,27 @@ bool tty_file_stat_equal(const TtyFileStat *a, const TtyFileStat *b)
         && a->mtime_ns == b->mtime_ns;
 }
 
+bool tty_file_canonical(const char *path, char *out, size_t cap)
+{
+    if (!path || !path[0] || cap == 0) return false;
+    char *abs = realpath(path, NULL);
+    if (!abs) return false;
+    size_t n = strlen(abs);
+    bool ok = n < cap;
+    if (ok) memcpy(out, abs, n + 1);
+    free(abs);
+    return ok;
+}
+
+bool tty_file_names_fold_case(void)
+{
+#if defined(__APPLE__)
+    return true;
+#else
+    return false;
+#endif
+}
+
 bool tty_file_is_dir(const char *path)
 {
     struct stat st;

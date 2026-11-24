@@ -4182,7 +4182,7 @@ UTEST(TtyApp, RelativeSpellingsShareOneMruEntry)
     else unsetenv("XDG_CONFIG_HOME");
 }
 
-UTEST(TtyApp, MruLoadCanonicalizesLegacyPaths)
+UTEST(TtyApp, MruLoadDropsRelativePaths)
 {
     FakeOps f;
     fake_init(&f);
@@ -4201,14 +4201,13 @@ UTEST(TtyApp, MruLoadCanonicalizesLegacyPaths)
     BrdTtyOps ops = fake_ops(&f);
     ASSERT_TRUE(tty_app_init(&a, &ops));
     a.gutter = false;
-    /* what an older build wrote: a path relative to its cwd */
+    char abs[512];
+    snprintf(abs, sizeof abs, "%s/doc.txt", td.dir);
+    /* what an older build could have written: a path relative to its cwd */
     ASSERT_TRUE(brd_mru_touch(&a.mru, "./doc.txt", NULL));
+    ASSERT_TRUE(brd_mru_touch(&a.mru, abs, NULL));
     tty_session_commit_mru(&a);
     tty_app_close(&a);
-
-    char cwd[1024];
-    bool have_cwd = getcwd(cwd, sizeof cwd) != NULL;
-    ASSERT_EQ(0, chdir(td.dir));
 
     fake_init(&f);
     BrdTtyApp b;
@@ -4216,13 +4215,67 @@ UTEST(TtyApp, MruLoadCanonicalizesLegacyPaths)
     ASSERT_TRUE(tty_app_init(&b, &ops2));
     b.gutter = false;
     ASSERT_EQ((size_t)1, b.mru.count);
-    ASSERT_EQ('/', b.mru.items[0].path[0]);
-    ASSERT_TRUE(strstr(b.mru.items[0].path, "doc.txt") != NULL);
+    ASSERT_STREQ(abs, b.mru.items[0].path);
 
     tty_app_close(&b);
-    if (have_cwd) (void)chdir(cwd);
     if (keep[0]) setenv("XDG_CONFIG_HOME", keep, 1);
     else unsetenv("XDG_CONFIG_HOME");
+}
+
+UTEST(TtyApp, MruLoadDoesNotResolvePaths)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    td_write(&td, "doc.txt", "abc\n");
+    TempDir cfg;
+    ASSERT_TRUE(td_make(&cfg));
+
+    const char *old = getenv("XDG_CONFIG_HOME");
+    char keep[512] = { 0 };
+    if (old) snprintf(keep, sizeof keep, "%s", old);
+    setenv("XDG_CONFIG_HOME", cfg.dir, 1);
+
+    /* an existing file reached through a "." component: resolving the
+     * record at load would rewrite it, the stored string must survive */
+    char dotted[512];
+    snprintf(dotted, sizeof dotted, "%s/./doc.txt", td.dir);
+
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    ASSERT_TRUE(brd_mru_touch(&a.mru, dotted, NULL));
+    tty_session_commit_mru(&a);
+    tty_app_close(&a);
+
+    fake_init(&f);
+    BrdTtyApp b;
+    BrdTtyOps ops2 = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&b, &ops2));
+    b.gutter = false;
+    ASSERT_EQ((size_t)1, b.mru.count);
+    ASSERT_STREQ(dotted, b.mru.items[0].path);
+
+    tty_app_close(&b);
+    if (keep[0]) setenv("XDG_CONFIG_HOME", keep, 1);
+    else unsetenv("XDG_CONFIG_HOME");
+}
+
+UTEST(TtyApp, MruUsesTheHostCaseRule)
+{
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+#if defined(__APPLE__)
+    ASSERT_TRUE(a.mru.fold_case);
+#else
+    ASSERT_FALSE(a.mru.fold_case);
+#endif
+    tty_app_close(&a);
 }
 
 UTEST(TtyApp, FailedOpenShowsHeldMessage)
