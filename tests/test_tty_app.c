@@ -4084,6 +4084,52 @@ UTEST(TtyApp, AboutOverlayShowsVersionAndCloses)
     tty_app_close(&a);
 }
 
+UTEST(TtyApp, SettingsCloseRowAndOutside)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir cfg;
+    ASSERT_TRUE(td_make(&cfg));
+    const char *old = getenv("XDG_CONFIG_HOME");
+    char keep[512] = { 0 };
+    if (old) snprintf(keep, sizeof keep, "%s", old);
+    setenv("XDG_CONFIG_HOME", cfg.dir, 1);
+
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    app_step(&a);
+
+    tty_keys_exec_action(&a, TTY_ACT_SETTINGS, 0, false);
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_SETTINGS, a.mode);
+    ASSERT_TRUE(row_has(&a, 2, "Settings"));
+    ASSERT_TRUE(row_has(&a, 8, "[ Close ]"));
+
+    /* keyboard: Up from the first item wraps onto Close; Enter closes */
+    app_feed(&a, "\x1b[A");
+    app_step(&a);
+    ASSERT_EQ(5, a.settings_sel);
+    app_feed(&a, "\r");
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_NONE, a.mode);
+
+    /* mouse: a press on the Close row closes (and commits) */
+    tty_keys_exec_action(&a, TTY_ACT_SETTINGS, 0, false);
+    app_step(&a);
+    int32_t bx = (a.cur.cols - 40) / 2;
+    char seq[40];
+    snprintf(seq, sizeof seq, "\x1b[<0;%d;9M", bx + 31);
+    app_feed(&a, seq);
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_NONE, a.mode);
+
+    tty_app_close(&a);
+    if (keep[0]) setenv("XDG_CONFIG_HOME", keep, 1);
+    else unsetenv("XDG_CONFIG_HOME");
+}
+
 /* Hermetic config: a live br4 run writes mru.ini/find.ini into the
  * real ~/.config/bred4; the assertions here must not see them. */
 UTEST_STATE();
