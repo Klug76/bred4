@@ -199,3 +199,9 @@
 - **Клик.** `mouse_press`: нажатие на нижнюю строку при активном сообщении снимает его (`msg_hold_us = 0`, repaint) и не уходит в выделение текста. Без клика сообщение снимается по 7-секундному дедлайну.
 - **Тесты.** Обновлены ожидания (`Cannot save file`), `FailedOpenShowsHeldMessage` проверяет имя файла на нижней строке, новый `TtyApp.StatusClickDismissesMessage` — клик по строке. `test_tty_app` 110/110, полный набор 55/55.
 - **Доставка.** Коммит `ebb93f5`; патч `0005-Show-status-messages-on-the-full-row-and-name-the-fa.patch` в `/tmp/p5/` — шара `/Volumes/netdir` всё ещё не смонтирована.
+## 2026-11-24 — длинный тост и Clear List в Open Recent
+
+- **Нехватка ширины.** `tty_render_text_utf8` обрывает текст на границе экрана (без переноса и без эллипсиса), `a->msg` ограничен 160 байтами — длинный путь съедал причину ошибки. Теперь `session_set_error` считает ширину (`a->cur.cols`, не больше буфера) и при нехватке режет **путь слева** с `…`, сохраняя имя файла и `(<strerror>, <errno>)`: `Cannot open file: …/long-missing.txt (No such file or directory, 2)`.
+- **Clear List.** В подменю File → Open Recent добавлен последний пункт `Clear List` (паритет win `IDM_FILE_MRU_CLEAR`, при пустом списке disabled). Действие `TTY_ACT_MRU_CLEAR` → `tty_session_clear_mru`: `brd_mru_clear` + **перезапись** mru.ini пустым списком (именно перезапись, не `commit_mru`: тот мержит с диском и вернул бы старые записи), сообщение `recent list cleared`. `TTY_MENU_DYN_MAX` поднят до `BRD_MRU_CAP + 1`.
+- **Тесты.** `LongErrorPathKeepsReason` — причина и basename на месте, длина ≤ ширины, имя видно на нижней строке; `ClearListDropsMruAndFile` — навигация по меню до пункта, очистка, пустой mru.ini переживает перезапуск. `test_tty_app` 112/112, полный набор 55/55.
+- **Доставка.** Коммит `8ad63bb`; патч `0006-Add-Clear-List-to-Open-Recent-and-fit-long-error-pat.patch` в `/tmp/p6/` (шара не смонтирована).
