@@ -60,3 +60,14 @@
 ## 2026-11-25 — Резюме аудита MRU-API и разбора ФС
 
 **Документ.** `docs/notes/audit_mru_api_summary_2026-11-25.md` — выжимка аудита (`plan_win_mru_canon_2026-11-24.md` §2) и обсуждения обращения к ФС: классы вызовов (`GetFullPathNameW` — без ФС, `GetDriveTypeW` — mount manager, `CreateFileW`+`GetFinalPathNameByHandleW` — реальное открытие), что план добавляет (W1 — один открытый «горячий» файл на touch/capture, W3 — ноль вызовов на load, W4 — ≤16 на save/forget под мьютексом), остаточные риски (junction в сеть — второй гейт, отсутствующий/занятый файл — быстрый fallback, провайдер без final name, 250-мс таймаут лока) и отвергнутые альтернативы (канонизация на load, фон-поток, v3 с file id, передача `meta.canon`). Код не менялся.
+## 2026-11-25 — MRU M1: win на контракт fold_case
+
+**Что пришло с мака.** Девять коммитов (`08b799a`…`9e7fa37`) по `audit_mru_keys_2026-11-25.md` (ревизия 2): ключ MRU — абсолютный путь в написании вызывающего на момент open/save; канонизация отменена (решение автора: фризы недопустимы, дубли сим-/хардлинков приемлемы), регистр решает ядро — `BrdMru.fold_case` + простая Unicode-свёртка вместо A-Z, совпадение усыновляет написание, `stamp` по максимуму. tty больше не зовёт `realpath` на load (`tty_file_canonical` в FS-owner, относительные записи отбрасываются компакцией), mac `MruStore` включает fold и ищет вид `.caseInsensitive`. Наши `plan_win_mru_canon_2026-11-24.md` и резюме получили шапки «заменено»; `PLAN.md` M5.5 и `ARCHITECTURE.md` D5 обновлены. Handoff — `handoff_win_mru_2026-11-25.md`.
+
+**Правка win.** `win_mru_init` = `brd_mru_init` + `brd_mru_set_fold_case(true)` в трёх точках: `win_mru_load`, локальные `BrdMru disk` в `save_internal` и `win_mru_forget` (флаг обязан стоять до `parse`/`merge`). Ключ остался лексическим (`win_path_lexical`), media-гейт и сигнатуры не менялись, канонизации и новых обращений к путям списка нет. `win_mru.c` +11/−3.
+
+**Тесты** (`test_mru_win32`, +5 → 17/17). `LoadCollapsesLegacyCase` (v2 с `C:\FOO.TXT`/`C:\foo.txt` → одна запись, выживает новое написание), `TouchCollapsesCyrillicCase` (`Привет.txt`/`привет.txt` → одна, подпись — написание вызывающего), `LoadKeepsRemoteEntriesQuickly` (UNC+missing, load <100 мс), `TouchWorksAfterTheFileIsGone` (touch после `DeleteFileW` — файл не открывается), `SaveDoesNotProbeListedPaths` (UNC в списке, save <100 мс).
+
+**Проверка.** `gate.bat`: Debug 53/53 + perf 3/3; `test.bat full Asan` 53/53, отчётов нет; `/WX` чисто. Release не гонялся.
+
+**Факты.** В `facts-windows.md` добавлен абзац «MRU (25.11)»: ключ, флаг, запрет ФС по путям списка, отношение к ссылкам/8.3 и `meta.canon`.
