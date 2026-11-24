@@ -117,5 +117,6 @@ M1 закрыт: `win_mru_init` (`brd_mru_init` + `brd_mru_set_fold_case(true)`)
 `TouchCollapsesCyrillicCase`, `LoadKeepsRemoteEntriesQuickly`,
 `TouchWorksAfterTheFileIsGone`, `SaveDoesNotProbeListedPaths` —
 `test_mru_win32` 17/17. Гейты: `gate.bat` Debug 53/53 + perf 3/3;
-`test.bat full Asan` 53/53; `/WX` чисто. Release не гонялся (по указанию в
-конце этапа).
+`test.bat full Asan` 53/53; `gate.bat release` — Debug 53/53 + perf 3/3 и
+Release 53/53 + perf 3/3 (`/WX` чисто, только vendored C4028 в `ubench.h`).
+Живая приёмка отложена автором.
