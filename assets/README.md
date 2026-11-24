@@ -17,7 +17,7 @@ group directories and the role directories); nothing here is a build input.
   - `data/` — JSON, YAML, INI, CSV/SCSV/TSV, Registry;
   - `build/` — CMake, Makefile, Docker, WinSCP, nginx, Apache, Samba,
     systemd, SSH config;
-  - `shaders/` — HLSL, ShaderLab (empty for now);
+  - `shaders/` — HLSL, ShaderLab (no sample yet);
   - `vcs/` — Diff, Git Commit, Git Rebase.
 - `render/` — glyph/emoji and render-regression probes (`foo*.txt`,
   `frames*.txt`, `bug.txt`).
