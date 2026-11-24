@@ -3918,6 +3918,78 @@ UTEST(TtyApp, StatusClickDismissesMessage)
     tty_app_close(&a);
 }
 
+UTEST(TtyApp, LongErrorPathKeepsReason)
+{
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+
+    char path[300];
+    size_t n = (size_t)snprintf(path, sizeof path, "/nonexistent/");
+    while (n < 220) path[n++] = 'a';
+    snprintf(path + n, sizeof path - n, "/long-missing.txt");
+    ASSERT_FALSE(tty_app_load(&a, path));
+    ASSERT_TRUE(strstr(a.msg, "No such file or directory") != NULL);
+    ASSERT_TRUE(strstr(a.msg, "long-missing.txt") != NULL);
+    ASSERT_TRUE(strstr(a.msg, "…") != NULL);
+    ASSERT_TRUE(strlen(a.msg) <= (size_t)TTY_COLS);
+
+    app_step(&a);
+    ASSERT_TRUE(row_has(&a, a.cur.rows - 1, "long-missing.txt"));
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, ClearListDropsMruAndFile)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    td_write(&td, "a.txt", "aaa\n");
+    td_write(&td, "b.txt", "bbb\n");
+    TempDir cfg;
+    ASSERT_TRUE(td_make(&cfg));
+
+    const char *old = getenv("XDG_CONFIG_HOME");
+    char keep[512] = { 0 };
+    if (old) snprintf(keep, sizeof keep, "%s", old);
+    setenv("XDG_CONFIG_HOME", cfg.dir, 1);
+
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "a.txt", (char[300]){0}, 300)));
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "b.txt", (char[300]){0}, 300)));
+    ASSERT_EQ((size_t)2, a.mru.count);
+
+    app_feed(&a, "\x1b[20~");          /* F9 → File */
+    app_feed(&a, "\x1b[B\x1b[B");      /* New → Open → Open Recent */
+    app_feed(&a, "\r");                /* open the submenu */
+    app_feed(&a, "\x1b[B\x1b[B");      /* b.txt → a.txt → Clear List */
+    app_feed(&a, "\r");
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_NONE, a.mode);
+    ASSERT_EQ((size_t)0, a.mru.count);
+    ASSERT_TRUE(strstr(a.msg, "recent list cleared") != NULL);
+
+    tty_app_close(&a);
+
+    fake_init(&f);
+    BrdTtyApp b;
+    BrdTtyOps ops2 = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&b, &ops2));
+    ASSERT_EQ((size_t)0, b.mru.count);
+    tty_app_close(&b);
+
+    if (keep[0]) setenv("XDG_CONFIG_HOME", keep, 1);
+    else unsetenv("XDG_CONFIG_HOME");
+}
+
 /* Hermetic config: a live br4 run writes mru.ini/find.ini into the
  * real ~/.config/bred4; the assertions here must not see them. */
 UTEST_STATE();

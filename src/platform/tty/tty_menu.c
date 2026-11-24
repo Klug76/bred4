@@ -36,7 +36,7 @@ static bool en_always(struct BrdTtyApp *a) { (void)a; return true; }
 static bool en_never(struct BrdTtyApp *a)  { (void)a; return false; }
 static bool en_path(struct BrdTtyApp *a)   { return a->sess.has_path; }
 
-#define TTY_MENU_DYN_MAX    16
+#define TTY_MENU_DYN_MAX    (BRD_MRU_CAP + 1)   /* entries + Clear List */
 #define TTY_MENU_PATH_CELLS 40
 
 static TtyMenuItem g_dyn[TTY_MENU_DYN_MAX];
@@ -44,24 +44,32 @@ static TtyMenuItem g_dyn[TTY_MENU_DYN_MAX];
 static int open_recent_items(struct BrdTtyApp *a, TtyMenuItem *out, int cap)
 {
     if (cap <= 0) return 0;
+    int n = 0;
     if (a->mru.count == 0) {
-        out[0] = (TtyMenuItem){
+        out[n++] = (TtyMenuItem){
             .label = "No recent files",
             .enabled = en_never,
             .act = TTY_ACT_NONE,
         };
-        return 1;
+    } else {
+        int limit = a->mru.count < (size_t)cap - 1 ? (int)a->mru.count : cap - 1;
+        for (int i = 0; i < limit; i++) {
+            out[n++] = (TtyMenuItem){
+                .label = a->mru.items[i].path,
+                .enabled = en_always,
+                .act = TTY_ACT_OPEN_RECENT,
+                .arg = i,
+            };
+        }
     }
-    int limit = a->mru.count < (size_t)cap ? (int)a->mru.count : cap;
-    for (int i = 0; i < limit; i++) {
-        out[i] = (TtyMenuItem){
-            .label = a->mru.items[i].path,
-            .enabled = en_always,
-            .act = TTY_ACT_OPEN_RECENT,
-            .arg = i,
+    if (n < cap) {
+        out[n++] = (TtyMenuItem){
+            .label = "Clear List",
+            .enabled = a->mru.count ? en_always : en_never,
+            .act = TTY_ACT_MRU_CLEAR,
         };
     }
-    return limit;
+    return n;
 }
 
 static const TtyMenuItem *sub_items_of(BrdTtyApp *a, const TtyMenuItem *parent,
