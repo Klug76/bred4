@@ -193,6 +193,16 @@ git clone https://<TOKEN>@github.com/Klug76/bred4.git
   (zsh → `~/.zshrc`, bash → `~/.bashrc`, иначе `~/.profile`);
 - предупреждает, если `br4` не в PATH.
 
+Если F4 открывает **vi**, значит mc перешёл на внешний редактор, но не
+видит `EDITOR` (обычно login-shell bash читает `~/.bash_profile`, а не
+`~/.bashrc`) или `br4` нет в PATH у mc. Скрипт `check_mc_setup.sh` рядом
+показывает шелл, PATH, `use_internal_edit`, rc-файлы и что увидит свежий
+login/interactive shell:
+
+```
+sh /netdir/files/bred4/check_mc_setup.sh
+```
+
 После перезапуска mc: F4 (и пункт меню Edit) открывает br4, F3 остаётся
 внутренним просмотрщиком. Ручной эквивалент — `use_internal_edit=false`
 в `[Midnight-Commander]` + `EDITOR=br4` в окружении (mc вызывает
