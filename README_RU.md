@@ -29,10 +29,11 @@ PerMonitorV2 для HiDPI.
 - **Поиск и замена** — Two-Way, учёт регистра и целого слова, переход по кругу,
   замена всего, история поиска и замены.
 - **Подсветка синтаксиса** — грамматики TextMate/VS Code, исполняемые
-  собственным движком Pike-VM (два яруса, около 32 языков), включая C/C++, C#,
+  собственным движком Pike-VM (два яруса, около 37 языков), включая C/C++, C#,
   Python, TypeScript/JavaScript, JSON, HTML/CSS/XML, Markdown, PowerShell, PHP,
   CMake, Registry, YAML/Unity, HLSL/ShaderLab, Haxe, ActionScript 3, Shell/Bash,
-  Swift, Diff, Git, Docker и Makefile.
+  Swift, Diff, Git, Docker, Makefile, nginx, Apache, Samba, systemd и
+  ssh/sshd.
 - **Диагностика** — проверка JSON/JSONC/JSONL (включая JSON Schema), HTML/XML,
   CSS и CSV/TSV с красной волной, маркерами на гуттере, подсказками и переходом
   по F8.

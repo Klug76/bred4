@@ -407,12 +407,12 @@ toggle; core/win32-тесты (`test_brd_bracket`, `render.bracket_fills`,
 ## M7.6 — Синтаксическая подсветка (T10)
 
 **СДЕЛАНО (2026-11-07; волна 2, VM-perf и CSV-flat — 2026-11-12; Python (M7.7) — 2026-11-12; V9/V2-fin — 2026-11-13; reg/CMake/WinSCP — 2026-11-14; Shell/Swift — 2026-11-19; Diff/Git/Docker/Make — 2026-11-20).**
-B — 32 языка (JSON, INI, BAT, CSV, HTML, JS, TS, C#, PS, CSS, XML, MD, PHP,
+B — 37 языков (JSON, INI, BAT, CSV, HTML, JS, TS, C#, PS, CSS, XML, MD, PHP,
 YAML/Unity, ShaderLab, HLSL, Haxe, AS3, C/C++, SCSV, TSV, Python, Registry,
 CMake, WinSCP, Shell, Swift, Diff, Git Commit, Git Rebase, Docker,
-Makefile); A — 28
+Makefile, Nginx, Apache, Samba, systemd, SSH Config); A — 28
 (те же без CSV/SCSV/TSV/WinSCP: CSV-семейство обслуживает flat-сканер столбцов
-в B, WinSCP — B-тир). A — TextMate/Pike-VM с watermark/`pad`/
+в B, WinSCP — B-тир; новые серверные конфиги — тоже B-тир). A — TextMate/Pike-VM с watermark/`pad`/
 фоном/капами, B — фолбэк для длинных строк и отказа A. H4 (реестр/sniff,
 `lang` в MRU/recovery, UI, тема) и T7.1 — A7.1–A7.5; A7.7 (A-таблицы TS/C#/PS)
 и A8 (trie/AC, память MD, мега-строки) закрыты 07.11. VM-perf 11–13.11:
@@ -537,9 +537,9 @@ invalid-подсветка длинной summary); git_rebase 98.64/100 (FP —
 проверено контрольно-позитивным тестом markdown-fence, где content-level
 include работает).
 
-**Кап меню Windows достигнут:** 32 языка = `IDM_VIEW_SYNTAX_FIRST..+31`
-(32 слота) ровно; следующее добавление языка требует расширения капа на
-Windows-линии (`win_main_internal.h`).
+**Кап меню Windows:** 64 слота (`IDM_VIEW_SYNTAX_FIRST..+63`), занято 37;
+новые языки добавляются в конец enum без расширения капа
+(`win_main_internal.h`).
 
 ## M8 — D3D-бэкенд (опциональный)
 

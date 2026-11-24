@@ -49,7 +49,8 @@ Markdown-списки/emphasis и C#-tuple-паттерны могут подс�
 C/C++ — сделано 2026-11-11 (волна 2, A/B-язык `cpp`); Python — M7.7
 (2026-11-12, B+A).
 
-**Статус (2026-11-20):** ярус B — 32 языка; ярус A (TextMate/Pike-VM) — 28 языков,
+**Статус (2026-11-24):** ярус B — 37 языков (добавлены Nginx, Apache, Samba,
+systemd, SSH Config — CONF/INI-сканеры без VM); ярус A (TextMate/Pike-VM) — 28 языков,
 включая TS/C#/PowerShell (A7.7, 07.11), C/C++ (волна 2, 11.11), Python (M7.7,
 12.11), Registry и CMake (14.11), Shell и Swift (19.11), Diff, Git
 Commit/Rebase, Docker и Makefile (20.11). CSV/SCSV/TSV
