@@ -223,6 +223,14 @@ static bool row_has(BrdTtyApp *a, int32_t row, const char *needle)
     return false;
 }
 
+/* Cell index of a codepoint on the row, -1 when absent. */
+static int32_t row_find_cp(BrdTtyApp *a, int32_t row, uint32_t cp)
+{
+    for (int32_t c = 0; c < a->cur.cols; c++)
+        if (cell_is(a, row, c, cp)) return c;
+    return -1;
+}
+
 /* Ctrl+F/Ctrl+R prefill the selection, the word under the caret or the
  * last query; tests that type a fresh query drop it first (the prompt
  * has no select-all key). */
@@ -2111,6 +2119,36 @@ UTEST(TtyApp, PathBriefRules)
     tty_render_path_brief("/日a/file.txt", 12, out, sizeof out);
     ASSERT_STREQ("/…/file.txt", out);
     ASSERT_EQ(11, tty_render_utf8_cells(out, (uint32_t)strlen(out)));
+}
+
+UTEST(TtyApp, StatusPathUsesTheBriefRules)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    td_write(&td, "a.txt", "aaa\n");
+
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "a.txt", (char[300]){0}, 300)));
+    snprintf(a.sess.path, sizeof a.sess.path,
+             "/home/user/projects/bred4/src/components/widgets/"
+             "very_long_file_name.c");
+    a.needs_paint = true;
+    app_step(&a);
+
+    int32_t row = a.cur.rows - 1;
+    int32_t ell = row_find_cp(&a, row, 0x2026u);
+    ASSERT_TRUE(ell > 0);                        /* the head keeps the root */
+    ASSERT_TRUE(cell_is(&a, row, 0, '/'));
+    ASSERT_TRUE(cell_is(&a, row, ell + 1, '/'));
+    ASSERT_TRUE(row_has(&a, row, "very_long_file_name.c"));
+    ASSERT_TRUE(row_has(&a, row, "UTF-8"));
+
+    tty_app_close(&a);
 }
 
 UTEST(TtyApp, OpenRecentEmptyDisabled)
