@@ -14,11 +14,11 @@
   `test_brd_mru` 16/16.
 - **tty.** `realpath` вынесен в FS-owner (`tty_file_canonical`,
   `tty_file_io.c`) и вызывается только на open/save; `tty_session_load_mru`
-  больше не резолвит записи, а отбрасывает не-абсолютные. Флаг свёртки —
-  `tty_file_names_fold_case()` (mac true, Linux false) в `tty_app_init` и в
-  локальном `disk` в `commit_mru`. `realpath(` добавлен в fs_tokens
-  (`check_fs_policy_tty.cmake`), с исключением для `brd_mru_remove(` —
-  это правка списка, а не `unlink(2)`. `test_tty_app` 139/139.
+  больше не резолвит записи, а отбрасывает не-абсолютные (компакцией списка,
+  без `brd_mru_remove` по пути). Флаг свёртки — `tty_file_names_fold_case()`
+  (mac true, Linux false) в `tty_app_init` и в локальном `disk` в
+  `commit_mru`. `realpath(` добавлен в fs_tokens
+  (`check_fs_policy_tty.cmake`). `test_tty_app` 139/139.
 - **mac.** `MruStore` включает fold, `view(for:)` сравнивает
   `.caseInsensitive`. Пути не канонизируются; тест фиксирует, что симлинк и
   цель — две записи. `test_session_mac` зелёный.
