@@ -225,3 +225,9 @@
 - **Реализация.** `SETTINGS_SEL_COUNT = SETTINGS_ITEMS + 1`; `settings_sel` ходит по пунктам и Close; Enter/Space/←/→ на Close (или клик по строке) → `settings_close` (commit + mode NONE); Esc и клик вне панели идут через тот же `settings_close`. Панель выросла на строку (`h = items + 3`: заголовок, 5 пунктов, Close, подсказка про ambiwidth), кнопка рисуется справа (`x + w - 11`) и выделяется bold+underline при выборе.
 - **Тесты.** `TtyApp.SettingsCloseRowAndOutside` — отрисовка `[ Close ]`, ↑ с первого пункта заворачивает на Close, Enter закрывает; клик по строке (SGR, y=9) закрывает. `test_tty_app` 115/115, полный набор 55/55.
 - **Доки.** `docs/keys.md` — Settings: ↑/↓ включают Close, клик по строке/Esc/клик вне панели закрывают.
+## 2026-11-24 — find гейтится пустым документом (win parity)
+
+- **Баг.** В tty Find/Replace были `en_always` и открывались на пустом документе; в win `search_menu_update_state` гасит Find/Replace/Find Next/Prev/Go to Line по `win_session_has_text`.
+- **Фикс.** В ядро добавлен `brd_doc_has_text(doc)` (line_count > 1 || line_len(0) > 0); tty `en_nonempty` теперь через него, Find/Replace переведены на `en_nonempty`, Find Next/Prev — на `brd_doc_has_text && find_has`. В `tty_keys_exec_action` общий guard для GOTO/FIND/FIND_NEXT/FIND_PREV/REPLACE: на пустом документе — сообщение `document is empty` и выход (клавиши Ctrl+F/F3/Ctrl+R/Ctrl+G тоже).
+- **Тесты.** `DocFixture.HasTextPredicate` (пусто/один символ/разрыв строки) и `TtyApp.SearchCommandsNeedText` (action, Ctrl+F, F3 на пустом; после ввода текст — промпт открывается). Четыре старых теста, полагавшихся на find на пустом документе, дополнены вводом текста (префилл пуст при каретке в EOL). `test_tty_app` 116/116, полный набор 55/55.
+- **Доки.** `docs/keys.md` — строка про недоступность поиска на пустом документе.

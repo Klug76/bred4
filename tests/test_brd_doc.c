@@ -3964,4 +3964,17 @@ UTEST_F(DocFixture, StaleMegaLineEditSkipsLineWalk)
     brd_file_close(file);
 }
 
+UTEST_F(DocFixture, HasTextPredicate)
+{
+    ASSERT_FALSE(brd_doc_has_text(NULL));
+    ASSERT_FALSE(brd_doc_has_text(utest_fixture->doc));
+    int col = 0;
+    type_text(utest_fixture->doc, 0, &col, "x");
+    ASSERT_TRUE(brd_doc_has_text(utest_fixture->doc));
+    BrdEditInfo ei;
+    int nr, nc;
+    ASSERT_TRUE(brd_doc_enter(utest_fixture->doc, 0, 1, &ei, &nr, &nc));
+    ASSERT_TRUE(brd_doc_has_text(utest_fixture->doc));
+}
+
 UTEST_MAIN()

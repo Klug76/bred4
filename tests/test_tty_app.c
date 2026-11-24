@@ -1017,6 +1017,8 @@ UTEST(TtyApp, MinibufferRendersUtf8)
     ASSERT_TRUE(tty_app_init(&a, &ops));
     a.gutter = false;
 
+    app_feed(&a, "abc");
+    app_step(&a);
     app_feed(&a, "\x06");   /* Ctrl+F → find prompt */
     app_step(&a);
     ASSERT_EQ(TTY_MODE_PROMPT, a.mode);
@@ -1045,6 +1047,8 @@ UTEST(TtyApp, MinibufferRendersWideGlyph)
     ASSERT_TRUE(tty_app_init(&a, &ops));
     a.gutter = false;
 
+    app_feed(&a, "abc");            /* find needs text; the caret is at EOL */
+    app_step(&a);
     app_feed(&a, "\x06");
     app_step(&a);
     app_feed(&a, "\xe4\xbd\xa0");   /* 你 */
@@ -1076,6 +1080,8 @@ UTEST(TtyApp, MinibufferCursorFollowsInput)
     ASSERT_TRUE(tty_app_init(&a, &ops));
     a.gutter = false;
 
+    app_feed(&a, "abc");
+    app_step(&a);
     app_feed(&a, "\x06");   /* Ctrl+F */
     app_step(&a);
     ASSERT_EQ(TTY_ROWS - 1, a.caret_row);
@@ -2197,6 +2203,8 @@ UTEST(TtyApp, FindNextWithoutPattern)
     ASSERT_TRUE(tty_app_init(&a, &ops));
     a.gutter = false;
 
+    app_feed(&a, "abc");
+    app_step(&a);
     app_feed(&a, "\x1b[13~");   /* F3 with no query yet: opens the prompt */
     app_step(&a);
     ASSERT_EQ(TTY_MODE_PROMPT, a.mode);
@@ -2292,6 +2300,8 @@ UTEST(TtyApp, FindAltOTogglesWrap)
     ASSERT_TRUE(tty_app_init(&a, &ops));
     a.gutter = false;
 
+    app_feed(&a, "abc");
+    app_step(&a);
     app_feed(&a, "\x06");
     app_step(&a);
     ASSERT_TRUE(a.prefs.flags & BRD_FIND_PREF_WRAP);   /* default on */
@@ -4128,6 +4138,41 @@ UTEST(TtyApp, SettingsCloseRowAndOutside)
     tty_app_close(&a);
     if (keep[0]) setenv("XDG_CONFIG_HOME", keep, 1);
     else unsetenv("XDG_CONFIG_HOME");
+}
+
+UTEST(TtyApp, SearchCommandsNeedText)
+{
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    app_step(&a);
+
+    tty_keys_exec_action(&a, TTY_ACT_FIND, 0, false);
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_NONE, a.mode);
+    ASSERT_TRUE(strstr(a.msg, "document is empty") != NULL);
+
+    app_feed(&a, "\x06");              /* Ctrl+F is gated too */
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_NONE, a.mode);
+
+    tty_keys_exec_action(&a, TTY_ACT_FIND_NEXT, 0, false);
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_NONE, a.mode);
+
+    app_feed(&a, "x");
+    app_step(&a);
+    tty_keys_exec_action(&a, TTY_ACT_FIND, 0, false);
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_PROMPT, a.mode);
+    app_feed(&a, "\x1b");
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_NONE, a.mode);
+
+    tty_app_close(&a);
 }
 
 /* Hermetic config: a live br4 run writes mru.ini/find.ini into the
