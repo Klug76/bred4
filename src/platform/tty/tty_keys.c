@@ -620,6 +620,12 @@ static void mouse_select_word(BrdTtyApp *a)
  * caret + the double/triple-click chain. */
 static void mouse_press(BrdTtyApp *a, const BrdTtyEvent *ev)
 {
+    if (a->msg[0] && ev->mouse_row == a->cur.rows - 1) {
+        a->msg[0] = 0;
+        a->msg_hold_us = 0;
+        a->needs_paint = true;
+        return;
+    }
     bool left = ev->mouse_btn == 0;
     bool chain = left && ev->mods == 0;
     if (chain) {

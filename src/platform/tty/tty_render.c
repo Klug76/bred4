@@ -440,7 +440,7 @@ static void status_details(BrdTtyApp *a, char *out, size_t cap)
             q = "File changed on disk: y=Save Over, n=Reload, Esc=Cancel";
         else if (a->confirm_goal == TTY_CONFIRM_RELOAD)
             q = "Discard changes and reload? (y/n/Esc)";
-        if (a->msg[0]) snprintf(out, cap, "%s  %s", a->msg, q);
+        if (a->msg[0]) snprintf(out, cap, "%s  %s", q, a->msg);
         else snprintf(out, cap, "%s", q);
         return;
     }
@@ -500,34 +500,43 @@ static void render_status(BrdTtyApp *a)
 {
     int32_t row = a->cur.rows - 1;
     int32_t cols = a->cur.cols;
+    for (int32_t c = 0; c < cols; c++)
+        cell_put(a, row, c, ' ', BRD_TTY_COLOR_DEFAULT, BRD_TTY_CF_REVERSE,
+                 1, NULL, 0);
     char det[320];
     status_details(a, det, sizeof det);
     size_t dl = strlen(det);
     size_t avail = (size_t)cols;
+    if (a->msg[0] && a->mode != TTY_MODE_CONFIRM) {
+        /* the message owns the whole row: the caret/path details of the
+         * current document would only obscure what went wrong */
+        tty_render_text_utf8(a, row, 0, a->msg, (uint32_t)strlen(a->msg),
+                             BRD_TTY_COLOR_DEFAULT, BRD_TTY_CF_REVERSE);
+        return;
+    }
+    if (a->mode == TTY_MODE_CONFIRM || dl + 2 >= avail) {
+        /* a modal question replaces the caret/path block outright */
+        tty_render_text_utf8(a, row, 0, det, (uint32_t)dl,
+                             BRD_TTY_COLOR_DEFAULT, BRD_TTY_CF_REVERSE);
+        return;
+    }
     char text[1152];   /* 768-byte path, then "  " and the 320-byte detail */
     memset(text, 0, sizeof text);
-    if (dl + 2 >= avail) {
-        snprintf(text, sizeof text, "%s", det);
+    const char *p = a->sess.has_path ? a->sess.path : "[No Name]";
+    size_t plen = strlen(p);
+    size_t room = avail - dl - 2;
+    char pbuf[768];
+    if (room > sizeof pbuf - 1) room = sizeof pbuf - 1;
+    if (plen <= room) {
+        snprintf(pbuf, sizeof pbuf, "%.*s", (int)plen, p);
     } else {
-        const char *p = a->sess.has_path ? a->sess.path : "[No Name]";
-        size_t plen = strlen(p);
-        size_t room = avail - dl - 2;
-        char pbuf[768];
-        if (room > sizeof pbuf - 1) room = sizeof pbuf - 1;
-        if (plen <= room) {
-            snprintf(pbuf, sizeof pbuf, "%.*s", (int)plen, p);
-        } else {
-            /* "…" is one cell but three bytes: keep the tail a few
-             * bytes shorter so the row still fits cols cells */
-            size_t tail = room >= 4 ? room - 3 : 0;
-            snprintf(pbuf, sizeof pbuf, "…%.*s", (int)tail, p + plen - tail);
-        }
-        snprintf(text, sizeof text, "%s  %s", pbuf, det);
+        /* "…" is one cell but three bytes: keep the tail a few
+         * bytes shorter so the row still fits cols cells */
+        size_t tail = room >= 4 ? room - 3 : 0;
+        snprintf(pbuf, sizeof pbuf, "…%.*s", (int)tail, p + plen - tail);
     }
+    snprintf(text, sizeof text, "%s  %s", pbuf, det);
     size_t tlen = strlen(text);
-    for (int32_t c = 0; c < cols; c++)
-        cell_put(a, row, c, ' ', BRD_TTY_COLOR_DEFAULT, BRD_TTY_CF_REVERSE,
-                 1, NULL, 0);
     tty_render_text_utf8(a, row, 0, text, (uint32_t)tlen,
                          BRD_TTY_COLOR_DEFAULT, BRD_TTY_CF_REVERSE);
 }

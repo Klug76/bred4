@@ -1365,9 +1365,9 @@ UTEST(TtyApp, ConfirmSaveErrorShowsMessage)
     app_step(&a);
     ASSERT_EQ(TTY_MODE_CONFIRM, a.mode);
     ASSERT_FALSE(a.quit);
-    ASSERT_TRUE(strstr(a.msg, "save:") != NULL);
-    /* the failure is visible in the confirm line, not hidden */
-    ASSERT_TRUE(row_has(&a, a.cur.rows - 1, "save:"));
+    ASSERT_TRUE(strstr(a.msg, "Cannot save file") != NULL);
+    /* the failure is visible next to the question, not hidden */
+    ASSERT_TRUE(row_has(&a, a.cur.rows - 1, "Cannot save file"));
     ASSERT_TRUE(row_has(&a, a.cur.rows - 1, "Save changes?"));
 
     tty_app_close(&a);
@@ -2929,7 +2929,7 @@ UTEST(TtyApp, SaveAsReattachesLanguage)
     app_step(&a);
     ASSERT_TRUE(a.sess.has_path);
     ASSERT_TRUE(strcmp(a.sess.path, old) == 0);
-    ASSERT_TRUE(strstr(a.msg, "save:") != NULL);
+    ASSERT_TRUE(strstr(a.msg, "Cannot save file") != NULL);
 
     tty_app_close(&a);
 }
@@ -3881,7 +3881,9 @@ UTEST(TtyApp, FailedOpenShowsHeldMessage)
     ASSERT_FALSE(tty_app_load(&a, "/nonexistent/br4-missing.txt"));
     ASSERT_TRUE(a.msg[0] != 0);
     ASSERT_TRUE(a.needs_paint);
-    ASSERT_TRUE(strstr(a.msg, "open:") != NULL);
+    ASSERT_TRUE(strstr(a.msg, "Cannot open file") != NULL);
+    app_step(&a);
+    ASSERT_TRUE(row_has(&a, a.cur.rows - 1, "br4-missing.txt"));
 
     /* the mouse release that follows a menu click must not wipe it */
     app_feed(&a, "\x1b[<0;3;2m");
@@ -3889,6 +3891,27 @@ UTEST(TtyApp, FailedOpenShowsHeldMessage)
     ASSERT_TRUE(a.msg[0] != 0);
 
     f.now = TTY_MSG_HOLD_US + 1;
+    app_step(&a);
+    ASSERT_TRUE(a.msg[0] == 0);
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, StatusClickDismissesMessage)
+{
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+
+    ASSERT_FALSE(tty_app_load(&a, "/nonexistent/br4-missing.txt"));
+    app_step(&a);
+    ASSERT_TRUE(a.msg[0] != 0);
+
+    /* a press on the status row dismisses the message at once */
+    app_feed(&a, "\x1b[<0;5;24M");
     app_step(&a);
     ASSERT_TRUE(a.msg[0] == 0);
 

@@ -142,9 +142,10 @@ static void session_error(BrdTtyApp *a, const char *fmt, ...)
     a->needs_paint = true;
 }
 
-static void session_set_error(BrdTtyApp *a, const char *what, uint32_t err)
+static void session_set_error(BrdTtyApp *a, const char *what,
+                              const char *path, uint32_t err)
 {
-    session_error(a, "%s: %s (%u)", what, strerror((int)err),
+    session_error(a, "%s: %s (%s, %u)", what, path, strerror((int)err),
                   (unsigned)err);
 }
 
@@ -198,7 +199,7 @@ bool tty_session_open_file(BrdTtyApp *a, const char *path)
     TtyFileStat st;
     uint32_t err = 0;
     if (!tty_file_read_bytes(path, &raw, &raw_len, &st, &err)) {
-        session_set_error(a, "open", err);
+        session_set_error(a, "Cannot open file", path, err);
         return false;
     }
     /* from_mem owns raw (and frees it on every failure path). */
@@ -271,7 +272,7 @@ bool tty_session_save(BrdTtyApp *a)
     bool ok = tty_file_write_atomic(s->path, bytes, len, &werr);
     free(bytes);
     if (!ok) {
-        session_set_error(a, "save", werr);
+        session_set_error(a, "Cannot save file", s->path, werr);
         return false;
     }
     session_abs_path(s);
