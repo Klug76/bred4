@@ -908,7 +908,8 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
 - **D3. simdutf: исходники или dll** (вопрос меморандума). По умолчанию — вендорить исходники; dll не нужен.
 - **D4. Перетаскиваемый разделитель split.** РЕШЕНО (2026-11-05): draggable. Доля хранится в permille (`split_permille`, 50..950, default 500), минимум 40 DIP на панель; frame-логика — `win_main_split.c`, чистая арифметика — `win_split.c`. Живой ресайз панелей на каждый mousemove заменён линией-превью; панели догоняют после паузы ~150 мс (debounce, отложенный D2D resize) и окончательно перекладываются на отпускании — D2D `HwndRenderTarget` мигал при `Resize`.
 - **D5. Хранилище состояния приложения.** РЕШЕНО (2026-11-05): три независимых файла
-  в `%LOCALAPPDATA%\Bred4` (UTF-8, у каждого свой `version=1`).
+  в `%LOCALAPPDATA%\Bred4` (UTF-8; `settings.ini` и `find.ini` — `version=1`,
+  `mru.ini` — `version=2`).
   `settings.ini` — `[settings]` (`reload_on_activate=0|1|2`; `show_line_numbers=0|1`;
   `split_permille=50..950`; `find_avoid_occlusion=0|1`; `system_file_dialogs=0|1`;
   отсутствие ключей — defaults `2`, `1`, `500`, `0` и `0`), `[highlight]`
@@ -925,7 +926,7 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
   `flags`: биты 0-1 — case/whole word, бит 2 — wrap, бит 3 — поиск при наборе
   (search-as-you-type), default on для свежего файла.
   `mru.ini` — `[recent]`, владелец `win_mru`, запись
-  `used_ft\tencoding\tview_flags\tcaret_row\tcaret_col\tcaret_cell\tsrc_off\tsrc_line_off\tsrc_at_eol\tcaret_affinity\th_scroll\tv_scroll\t<путь>`
+  `used_ft\tencoding\tview_flags\tcaret_row\tcaret_col\tcaret_cell\tsrc_off\tsrc_line_off\tsrc_at_eol\tcaret_affinity\th_scroll\tv_scroll\t<lang>\t<путь>`
   (hex — used_ft/src_off/src_line_off; percent-escaping пути; `encoding` — `-1`
   (auto) или `BrdEncoding`; `view_flags` — `BRD_VIEW_HAS_*`), слияние union по
   `used_ft`, cap 16. Позиция в файле — единый `BrdViewPersist` (source anchor →
@@ -940,8 +941,13 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
   (не должно роумиться вместе с `HKCU\Software`), тесты изолируются env-переменной,
   нет portable-режима и простой инспекции. JSON отклонён: all-or-nothing при порче
   (построчный формат теряет максимум одну запись) и лишняя зависимость при нуле
-  сторонних runtime-библиотек. Путь хранится в лексической форме
-  (`GetFullPathNameW`, без открытия файла); сетевые и отключаемые носители не
+  сторонних runtime-библиотек. Путь — абсолютный, в написании вызывающего на
+  момент open/save (win — `GetFullPathNameW`, без открытия файла; tty — `realpath`
+  на open/save; mac — путь из панели). Идентичность задаёт ядро: байтовое
+  равенство или простая Unicode-свёртка регистра, если платформа включила
+  `BrdMru.fold_case` (NTFS, APFS/HFS+); совпавшая запись усыновляет новое
+  написание. Симлинки, жёсткие ссылки, 8.3 и NFC/NFD-варианты остаются отдельными
+  записями осознанно. Сетевые и отключаемые носители не
   добавляются (класс тома проверяется при открытии, UNC — лексически), при показе
   меню ФС по путям списка не трогается вообще.
 - **D6 (M2).** РЕШЕНО: escape — отдельный кластер ровно в 1 клетку; core отдаёт `kind`,
