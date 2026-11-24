@@ -85,3 +85,11 @@
 **Правка.** `find_info` снимается только на TEXT/KEY/PASTE* и на mouse-**press**; release/drag/колесо/OSC/resize его не трогают (`tty_keys.c`, `tty_keys_event`). Клик по другому месту или любая клавиша по-прежнему убирают счётчик; новый Find Next переустанавливает его после очистки (очистка идёт до dispatch).
 
 **Проверка.** Новый регресс `TtyApp.FindNextFromTheMenuSurvivesTheMouseRelease` (Search → Find Next кликом, затем release) проверен мутацией: с безусловной очисткой падает на строке 4322. `ctest -LE perf` — 55/55, `test_tty_app` 130/130.
+
+## 2026-11-24 — MRU-меню tty: длинные пути сокращаются по правилам GUI
+
+**Запрос автора.** В мру-меню не влезающие пути надо сокращать «нашей» функцией с её правилами. Нашлась `win_path_brief` (`src/platform/win32/win_file_io.c`, вызов из `mru_fill_menu` с `MRU_MENU_PATH_CHARS=65`): влезает — без изменений; иначе корень + `...\` + хвост, хвост растёт целыми компонентами не выше 60% бюджета, лист сохраняется целиком; если лист не влезает — корень, `...\` и конец листа (расширение выживает); совсем узко — голый суффикс.
+
+**Перенос.** `tty_render_path_brief(path, room, out, cap)` в `tty_render.c` (`tty_render.h`) — те же правила, но бюджет и длины в клетках (UTF-8, `tty_render_utf8_cells/suffix`), разделитель `/`, корень `/`, многоточие `…` одной клеткой: резерв под `…/` — 2 клетки вместо 4 у win. Широкий глиф на границе головы не разрезается (`cell_prefix`, через `tty_render_utf8_byte_at_cell` с откатом). `render_row` (`tty_menu.c`) для `TTY_ACT_OPEN_RECENT` зовёт его с `room = width-3` (панель ограничена `TTY_MENU_PATH_CELLS=40`), label в таблице пунктов остаётся полным путём — сокращение только на выводе. Например `/home/user/projects/bred4/src/components/widgets/very_long_file_name.c` в бюджете 40 → `/home/user/projec…/very_long_file_name.c`.
+
+**Проверки.** `TtyApp.PathBriefRules` — таблица правил (влезает, 60%-хвост, лист не влезает, room≤3, CJK-граница без разреза глифа); `TtyApp.OpenRecentBriefsLongPaths` — строка меню (клетка 18 = `/`, клетка 35 = `…`, 36 = `/`, basename виден) проверена мутацией: с прежним голым суффиксом падает. `ctest -LE perf` — 55/55. Обновлены `docs/keys.md` (TTY → Файлы) и реестр §3.1 (`plan_tty_2026-11-20.md`).

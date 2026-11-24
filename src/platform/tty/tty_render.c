@@ -771,6 +771,87 @@ uint32_t tty_render_utf8_suffix(const char *text, uint32_t len,
     return pos;
 }
 
+/* Byte offset of the longest prefix that fits `room` cells; a wide glyph
+ * whose second half would overrun stays out. */
+static uint32_t cell_prefix(const char *text, uint32_t len, int32_t room)
+{
+    const uint8_t *s = (const uint8_t *)text;
+    uint32_t pos = tty_render_utf8_byte_at_cell(text, len, room);
+    if (pos > len) pos = len;
+    while (pos > 0 && tty_render_utf8_cells(text, pos) > room) {
+        pos--;
+        while (pos > 0 && (s[pos] & 0xC0u) == 0x80u) pos--;
+    }
+    return pos;
+}
+
+void tty_render_path_brief(const char *path, int32_t room, char *out,
+                           uint32_t cap)
+{
+    if (!out || cap == 0) return;
+    out[0] = 0;
+    if (!path || !path[0] || room <= 0) return;
+
+    uint32_t len = (uint32_t)strlen(path);
+    int32_t cells = tty_render_utf8_cells(path, len);
+    if (cells <= room) {
+        snprintf(out, cap, "%s", path);
+        return;
+    }
+    if (room <= 3) {
+        uint32_t from = tty_render_utf8_suffix(path, len, room);
+        snprintf(out, cap, "%s", path + from);
+        return;
+    }
+
+    uint32_t root = path[0] == '/' ? 1 : 0;
+    const char *leaf = NULL;
+    for (uint32_t i = len; i > root; i--) {
+        if (path[i - 1] == '/') {
+            leaf = path + i;
+            break;
+        }
+    }
+    if (!leaf && root < len) leaf = path + root;
+    uint32_t leaf_len = leaf ? (uint32_t)strlen(leaf) : 0;
+    uint32_t tail = leaf ? (uint32_t)(leaf - path) : len;
+    int32_t avail = room - 2;                       /* the "…/" ellipsis */
+    int32_t tail_cells = tty_render_utf8_cells(path + tail, len - tail);
+
+    if (leaf_len > 0 && tail_cells <= avail) {
+        /* The tail may grow up to 60% of the budget, never below the
+         * leaf; the rest goes to the head, which ends inside a dropped
+         * directory when the budget does not reach its start. */
+        int32_t target = avail * 3 / 5;
+        if (target > tail_cells) {
+            for (uint32_t i = tail; i > root; i--) {
+                if (path[i - 1] != '/') continue;
+                int32_t grown = tty_render_utf8_cells(path + i, len - i);
+                if (grown > target) break;
+                tail = i;
+                tail_cells = grown;
+            }
+        }
+        uint32_t head = cell_prefix(path, len, avail - tail_cells);
+        snprintf(out, cap, "%.*s…/%s", (int)head, path, path + tail);
+        return;
+    }
+
+    /* The leaf alone does not fit: keep the root and the end of the
+     * leaf, so the extension survives. */
+    if (root > 0 && root + 2 < (uint32_t)room && leaf_len > 0) {
+        int32_t keep = room - (int32_t)root - 2;
+        uint32_t from = tty_render_utf8_suffix(leaf, leaf_len, keep);
+        if (from > 0 && from < leaf_len) {
+            snprintf(out, cap, "%.*s…/%s", (int)root, path, leaf + from);
+            return;
+        }
+    }
+
+    uint32_t from = tty_render_utf8_suffix(path, len, room - 1);
+    snprintf(out, cap, "…%s", path + from);
+}
+
 /* ── frame + emit ───────────────────────────────────────────────────── */
 
 void tty_render_paint(BrdTtyApp *a)

@@ -50,3 +50,10 @@ uint32_t tty_render_utf8_byte_at_cell(const char *text, uint32_t len,
  * (left truncation for long overlay labels). */
 uint32_t tty_render_utf8_suffix(const char *text, uint32_t len,
                                 int32_t room);
+
+/* Fit a path into `room` display cells: keep the root and the tail (up
+ * to 60% of the budget, the leaf always survives) with an ellipsis in
+ * the middle; a leaf that cannot fit keeps the root and its own end.
+ * `out` is always NUL-terminated. */
+void tty_render_path_brief(const char *path, int32_t room, char *out,
+                           uint32_t cap);
