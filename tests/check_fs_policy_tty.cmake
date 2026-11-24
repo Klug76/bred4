@@ -31,8 +31,6 @@ set(popen_owner "tty_clip_exec.c")
 foreach(src IN LISTS tty_sources)
   get_filename_component(name "${src}" NAME)
   file(READ "${src}" text)
-  # Core list edit whose name happens to contain the POSIX token.
-  string(REPLACE "brd_mru_remove(" "brd_mru_edit(" text "${text}")
   foreach(tok IN LISTS fs_tokens)
     string(FIND "${text}" "${tok}" pos)
     if(NOT pos EQUAL -1
