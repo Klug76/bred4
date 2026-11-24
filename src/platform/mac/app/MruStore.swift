@@ -21,6 +21,7 @@ final class MruStore {
                 .appendingPathComponent("mru.ini")
         }
         brd_mru_init(&mru)
+        brd_mru_set_fold_case(&mru, true)
         load()
     }
 
@@ -59,8 +60,11 @@ final class MruStore {
     func view(for path: String) -> BrdViewPersist? {
         guard let items = mru.items else { return nil }
         for index in 0..<Int(mru.count) {
-            guard let stored = items[index].path,
-                  String(cString: stored) == path else { continue }
+            guard let stored = items[index].path else { continue }
+            let candidate = String(cString: stored)
+            if candidate.compare(path, options: .caseInsensitive) != .orderedSame {
+                continue
+            }
             var view = items[index].view
             return brd_view_persist_valid(&view) ? view : nil
         }
