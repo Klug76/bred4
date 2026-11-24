@@ -165,37 +165,15 @@ static void session_set_error(BrdTtyApp *a, const char *what,
     session_message(a, "%s: …%s%s", what, path + plen - room, tail);
 }
 
-/* MRU and the session path are absolute: a relative name breaks Open
- * Recent from another cwd and duplicates entries. */
+/* The session path is absolute: a relative name breaks Open Recent from
+ * another cwd. Resolving it here — while the file is actually opened or
+ * saved — is the only filesystem access a path gets; MRU entries are
+ * compared as stored strings. */
 static void session_abs_path(TtySession *s)
 {
-    char *abs = realpath(s->path, NULL);
-    if (!abs) return;
-    snprintf(s->path, sizeof s->path, "%s", abs);
-    free(abs);
-}
-
-/* MRU keys are absolute paths: "x", "./x" and the absolute spelling of
- * one file must not become separate entries. */
-static bool mru_canon(char *out, size_t cap, const char *path)
-{
-    char *abs = realpath(path, NULL);
-    if (!abs) return false;
-    size_t n = strlen(abs);
-    if (n >= cap) {
-        free(abs);
-        return false;
-    }
-    memcpy(out, abs, n + 1);
-    free(abs);
-    return true;
-}
-
-static void mru_touch_path(BrdTtyApp *a, const char *path)
-{
-    char abs[sizeof a->sess.path];
-    const char *key = mru_canon(abs, sizeof abs, path) ? abs : path;
-    brd_mru_touch(&a->mru, key, NULL);
+    char abs[sizeof s->path];
+    if (tty_file_canonical(s->path, abs, sizeof abs))
+        snprintf(s->path, sizeof s->path, "%s", abs);
 }
 
 void tty_session_install_new(BrdTtyApp *a)
@@ -236,7 +214,7 @@ bool tty_session_open_file(BrdTtyApp *a, const char *path)
     session_abs_path(&a->sess);
     /* the persisted view first: the scan primes against the restored
      * viewport, not a default one */
-    mru_touch_path(a, s->path);
+    brd_mru_touch(&a->mru, s->path, NULL);
     BrdLang manual = BRD_LANG_NONE;
     bool has_manual = false;
     for (size_t i = 0; i < a->mru.count; i++) {
@@ -317,7 +295,7 @@ bool tty_session_save(BrdTtyApp *a)
     tty_file_stat_ex(s->path, &s->disk);
     s->saved_once = true;
     brd_doc_mark_saved(s->doc);
-    mru_touch_path(a, s->path);
+    brd_mru_touch(&a->mru, s->path, NULL);
     flo_squeeze(a->pool);
     return true;
 }
@@ -418,15 +396,12 @@ void tty_session_load_mru(BrdTtyApp *a)
     if (!tty_file_read_bytes(path, &bytes, &len, NULL, NULL)) return;
     brd_mru_parse(&a->mru, (const char *)bytes, len);
     free(bytes);
-    /* legacy entries may spell one file differently; canonicalize and
-     * collapse them before the menu is built */
-    char abs[sizeof a->sess.path];
-    for (size_t i = 0; i < a->mru.count; i++) {
-        if (!mru_canon(abs, sizeof abs, a->mru.items[i].path)) continue;
-        if (strcmp(abs, a->mru.items[i].path) == 0) continue;
-        (void)brd_mru_rekey(&a->mru, i, abs);
-    }
-    brd_mru_dedupe(&a->mru);
+    /* A relative record cannot be reopened from another cwd; resolving
+     * it here would touch a file nobody asked for, so it is dropped. The
+     * case rule has already collapsed legacy spellings while parsing. */
+    for (size_t i = a->mru.count; i-- > 0;)
+        if (a->mru.items[i].path[0] != '/')
+            brd_mru_remove(&a->mru, a->mru.items[i].path);
 }
 
 void tty_session_clear_mru(BrdTtyApp *a)
@@ -451,6 +426,7 @@ void tty_session_commit_mru(BrdTtyApp *a)
     snprintf(path, sizeof path, "%s/mru.ini", dir);
     BrdMru disk;
     brd_mru_init(&disk);
+    brd_mru_set_fold_case(&disk, tty_file_names_fold_case());
     uint8_t *bytes = NULL;
     size_t len = 0;
     if (tty_file_read_bytes(path, &bytes, &len, NULL, NULL)) {

@@ -46,6 +46,15 @@ bool tty_file_stat_ex(const char *path, TtyFileStat *out);
 
 bool tty_file_stat_equal(const TtyFileStat *a, const TtyFileStat *b);
 
+/* Canonical absolute path (realpath): symlinks, "."/".." and the volume's
+ * stored name case. Call it only for a file that is being opened or
+ * saved; MRU entries are compared as stored strings and never resolved. */
+bool tty_file_canonical(const char *path, char *out, size_t cap);
+
+/* True when the host compares file names case-insensitively by default
+ * (macOS APFS/HFS+); false on Linux. No filesystem access. */
+bool tty_file_names_fold_case(void);
+
 /* true when the path names a directory (completion appends '/'). */
 bool tty_file_is_dir(const char *path);
 
