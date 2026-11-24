@@ -212,6 +212,11 @@ login/interactive shell:
 sh /netdir/files/bred4/check_mc_setup.sh
 ```
 
+Вернуть встроенный mcedit: `sh mc_mcedit_setup.sh` — ставит
+`use_internal_edit=true` (rc-файлы не трогает; `--clean-rc` дополнительно
+убирает добавленные строки `export EDITOR=br4`). Оба скрипта идемпотентны
+и работают при закрытом mc.
+
 После перезапуска mc: F4 (и пункт меню Edit) открывает br4, F3 остаётся
 внутренним просмотрщиком. Ручной эквивалент — `use_internal_edit=false`
 в `[Midnight-Commander]` + `EDITOR=br4` в окружении (mc вызывает
