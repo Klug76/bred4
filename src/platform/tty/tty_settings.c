@@ -16,6 +16,7 @@
  */
 
 #define SETTINGS_ITEMS 5
+#define SETTINGS_SEL_COUNT (SETTINGS_ITEMS + 1)   /* the close row */
 
 static const char *const k_label[SETTINGS_ITEMS] = {
     "Word Wrap", "Show Invisibles", "Line Numbers", "Color", "Ambiwidth",
@@ -91,8 +92,15 @@ static void dialog_box(BrdTtyApp *a, int32_t *x, int32_t *y, int32_t *w,
                        int32_t *h)
 {
     *w = 40;
-    *h = SETTINGS_ITEMS + 2;
+    *h = SETTINGS_ITEMS + 3;   /* title, items, [ Close ], hint */
     box_at(a, *w, *h, x, y);
+}
+
+static void settings_close(BrdTtyApp *a)
+{
+    tty_session_commit_settings(a);
+    a->mode = TTY_MODE_NONE;
+    a->needs_paint = true;
 }
 
 void tty_settings_begin(BrdTtyApp *a)
@@ -106,28 +114,29 @@ void tty_settings_key(BrdTtyApp *a, const BrdTtyEvent *ev)
 {
     a->needs_paint = true;
     if (ev->kind == BRD_TTY_EV_TEXT) {
-        if (!ev->mods && ev->len == 1 && ev->bytes[0] == ' ')
-            settings_toggle(a, a->settings_sel);
+        if (!ev->mods && ev->len == 1 && ev->bytes[0] == ' ') {
+            if (a->settings_sel == SETTINGS_ITEMS) settings_close(a);
+            else settings_toggle(a, a->settings_sel);
+        }
         return;
     }
     if (ev->kind != BRD_TTY_EV_KEY) return;
     switch (ev->key) {
     case BRD_TTY_KEY_ESC:
-        tty_session_commit_settings(a);
-        a->mode = TTY_MODE_NONE;
-        a->needs_paint = true;
+        settings_close(a);
         return;
     case BRD_TTY_KEY_UP:
         a->settings_sel =
-            (a->settings_sel + SETTINGS_ITEMS - 1) % SETTINGS_ITEMS;
+            (a->settings_sel + SETTINGS_SEL_COUNT - 1) % SETTINGS_SEL_COUNT;
         return;
     case BRD_TTY_KEY_DOWN:
-        a->settings_sel = (a->settings_sel + 1) % SETTINGS_ITEMS;
+        a->settings_sel = (a->settings_sel + 1) % SETTINGS_SEL_COUNT;
         return;
     case BRD_TTY_KEY_ENTER:
     case BRD_TTY_KEY_LEFT:
     case BRD_TTY_KEY_RIGHT:
-        settings_toggle(a, a->settings_sel);
+        if (a->settings_sel == SETTINGS_ITEMS) settings_close(a);
+        else settings_toggle(a, a->settings_sel);
         return;
     default:
         return;
@@ -140,11 +149,14 @@ void tty_settings_click(BrdTtyApp *a, int32_t row, int32_t col)
     dialog_box(a, &x, &y, &w, &h);
     a->needs_paint = true;
     if (col < x || col >= x + w || row < y || row >= y + h) {
-        tty_session_commit_settings(a);
-        a->mode = TTY_MODE_NONE;
+        settings_close(a);
         return;
     }
     int i = row - (y + 1);
+    if (i == SETTINGS_ITEMS) {
+        settings_close(a);
+        return;
+    }
     if (i < 0 || i >= SETTINGS_ITEMS) return;
     a->settings_sel = i;
     settings_toggle(a, i);
@@ -215,6 +227,13 @@ void tty_settings_render(BrdTtyApp *a)
         tty_render_text_out(a, r, x + w - 2 - (int32_t)strlen(v), v,
                             BRD_TTY_COLOR_DEFAULT, flags);
     }
+    bool close_sel = a->settings_sel == SETTINGS_ITEMS;
+    tty_render_text_out(a, y + 1 + SETTINGS_ITEMS, x + w - 11, "[ Close ]",
+                        BRD_TTY_COLOR_DEFAULT,
+                        (uint8_t)(BRD_TTY_CF_REVERSE
+                                  | (close_sel ? (BRD_TTY_CF_BOLD
+                                                  | BRD_TTY_CF_UNDERLINE)
+                                               : 0)));
     tty_render_text_out(a, y + h - 1, x + 2,
                         "ambiwidth applies on restart",
                         BRD_TTY_COLOR_DEFAULT,
