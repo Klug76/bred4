@@ -1167,7 +1167,7 @@ UTEST(lex_a_flat, nested_markdown_fences)
     n = brd_lex_vm_text_flat(vm, (const uint8_t *)link,
                             (uint32_t)strlen(link), spans, 512, &overflow);
     ASSERT_FALSE(overflow);
-    ASSERT_EQ(BRD_LEX_K_STRING, kind_at(spans, n, 9));     /* Example */
+    ASSERT_EQ(BRD_LEX_K_VARIABLE, kind_at(spans, n, 9));  /* Example, link title */
     brd_lex_vm_free(vm);
 }
 
@@ -1265,9 +1265,9 @@ UTEST(lex_a_flat, md_frontmatter_document_anchors)
                                 &overflow);
     ASSERT_FALSE(overflow);
     ASSERT_TRUE(kind_at(spans, n, 4) != 0);
-    ASSERT_EQ(BRD_LEX_K_MARKUP, kind_at(spans, n, 24));
+    ASSERT_EQ(BRD_LEX_K_KEYWORD, kind_at(spans, n, 24));
     ASSERT_EQ(0, kind_at(spans, n, 28));
-    ASSERT_EQ(BRD_LEX_K_MARKUP, kind_at(spans, n, 36));
+    ASSERT_EQ(BRD_LEX_K_KEYWORD, kind_at(spans, n, 36));
     brd_lex_vm_free(vm);
 }
 

@@ -45,7 +45,7 @@ enum RowPainter {
             CGColor(red: 0.50, green: 0.25, blue: 0.50, alpha: 1),
             CGColor(red: 0.45, green: 0.10, blue: 0.10, alpha: 1),
             CGColor(red: 0.55, green: 0.25, blue: 0.05, alpha: 1),
-            CGColor(red: 0.30, green: 0.30, blue: 0.30, alpha: 1),
+            CGColor(red: 0.42, green: 0.42, blue: 0.42, alpha: 1),
             CGColor(red: 0.804, green: 0.192, blue: 0.192, alpha: 1),
         ]
 
