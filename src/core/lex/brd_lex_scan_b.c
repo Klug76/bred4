@@ -918,7 +918,7 @@ static void scan_ini(const BrdLexTable *t, const uint8_t *s, int len,
             k = end;
             continue;
         }
-        if (s[k] == '%' && k + 1 < len
+        if ((s[k] == '%' || s[k] == '$') && k + 1 < len
             && (is_alpha(s[k + 1]) || s[k + 1] == '{')) {
             int j = k + 1;
             if (s[j] == '{') {

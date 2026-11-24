@@ -1250,7 +1250,8 @@ UTEST_F(LexFixture, systemd_kinds)
         "ExecStart=/usr/bin/app --flag\n"
         "Restart=on-failure\n"
         "TimeoutSec=10\n"
-        "# comment\n",
+        "# comment\n"
+        "ExecReload=/bin/kill -HUP $MAINPID\n",
         BRD_LANG_SYSTEMD));
     const BrdLexSpan *spans = NULL;
     int n = lex_whole_view(utest_fixture->doc, 0, &spans);
@@ -1276,6 +1277,10 @@ UTEST_F(LexFixture, systemd_kinds)
 
     n = lex_whole_view(utest_fixture->doc, 6, &spans);
     EXPECT_EQ(BRD_LEX_K_COMMENT, kind_at(spans, n, 0));
+
+    n = lex_whole_view(utest_fixture->doc, 7, &spans);
+    EXPECT_EQ(BRD_LEX_K_KEYWORD, kind_at(spans, n, 0));
+    EXPECT_EQ(BRD_LEX_K_VARIABLE, kind_at(spans, n, 26));
 }
 
 UTEST_F(LexFixture, samba_kinds)
