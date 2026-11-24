@@ -842,6 +842,11 @@ void tty_minibuf_key(BrdTtyApp *a, const BrdTtyEvent *ev)
             mb_replace_all(a);
         return;
     }
+    if (ev->mods == BRD_TTY_MOD_CTRL) {
+        if (tty_key_qwerty_letter(tty_ev_first_cp(ev)) == 'v')
+            tty_keys_paste_flow(a, false);
+        return;
+    }
     if (ev->mods) return;
     const uint8_t *src = ev->utf8_len ? ev->utf8 : ev->bytes;
     uint32_t len = ev->utf8_len ? ev->utf8_len : ev->len;

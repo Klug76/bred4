@@ -182,15 +182,6 @@ static const TtyBind *bind_match(BrdTtyKey key, uint32_t cp, uint32_t mods,
 
 /* ── actions ────────────────────────────────────────────────────────── */
 
-static void clip_osc52_emit(BrdTtyApp *a, const uint8_t *bytes, uint32_t len)
-{
-    size_t out_len = 0;
-    uint8_t *seq = tty_clip_osc52_encode(bytes, len, 'c', false, &out_len);
-    if (!seq) return;
-    a->ops.write_out(a->ops.ud, seq, (int)out_len);
-    free(seq);
-}
-
 /* The document accepts paste only in the editing mode; the prompt owns
  * bracketed paste itself, the other overlays swallow it. */
 static bool paste_allowed(const BrdTtyApp *a)
@@ -238,6 +229,20 @@ static void start_paste(BrdTtyApp *a, bool plain)
     a->paste_pending    = true;
     a->paste_plain      = plain;
     a->paste_deadline_us = a->now_us + 300000;   /* 300 ms */
+}
+
+void tty_keys_paste_flow(BrdTtyApp *a, bool plain)
+{
+    if (a->mode == TTY_MODE_PROMPT) {
+        if (a->clip.has) {
+            tty_minibuf_paste(a, a->clip.bytes, a->clip.len);
+            a->needs_paint = true;
+            return;
+        }
+        start_paste(a, plain);   /* the answer routes into the prompt */
+        return;
+    }
+    start_paste(a, plain);
 }
 
 static bool any_selection(const BrdEditState *st)
@@ -329,21 +334,18 @@ void tty_keys_exec_action(BrdTtyApp *a, TtyAction act, int arg, bool extend)
         uint8_t *bytes = NULL;
         uint32_t len = 0;
         bool column = false;
-        if (brd_edit_copy(st, &bytes, &len, &column)) {
-            tty_clip_set(&a->clip, bytes, len, column);
-            clip_osc52_emit(a, bytes, len);
-            free(bytes);
-        }
+        /* the env clip_set seam stores and publishes (OSC 52 + exec) */
+        if (brd_edit_copy(st, &bytes, &len, &column)) free(bytes);
         return;
     }
     case TTY_ACT_CUT:
         brd_edit_cut(st, a->now_us, &a->vp[a->pane]);
         return;
     case TTY_ACT_PASTE:
-        start_paste(a, false);
+        tty_keys_paste_flow(a, false);
         return;
     case TTY_ACT_PASTE_PLAIN:
-        start_paste(a, true);
+        tty_keys_paste_flow(a, true);
         return;
     case TTY_ACT_SAVE:
         tty_session_save_flow(a);
