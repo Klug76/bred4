@@ -79,3 +79,8 @@
 **Что пришло.** Шесть коммитов (`688d676`…`a008d99`): md-скоупы разведены по классам — `markup.heading`/`meta.heading` → keyword (3), `markup.inline.raw` → string (2), `string.other.link`/`markup.underline.link`/`constant.other.reference.link` → variable (8), остальной markup — 14; блобы md/php/cpp и `markdown.gold` перегенерированы, в win-теме светлой палитры `markup` 0.30 → 0.42 (единственная win-правка, уже в коммите мака); mac-рендер индексирует палитру как win, иконка mac без красного бейджа. Handoff — `handoff_win_md_kinds_2026-11-25.md`.
 
 **Проверка.** `python -I tools/gen_lex_vm.py --all --check` на Windows чист (все блобы up to date — платформенной зависимости нет); `build.bat Debug` под `/WX` чист; `test.bat fast` 52/52; `gate.bat` Debug 53/53 + perf 3/3 (`test_brd_lex_a`/`test_brd_lex_a_doc` на новом golden зелёные). Release не гонялся. Живая приёмка md отложена: заголовок синий, inline-код красный, ссылки синие, Off/Auto.
+## 2026-11-25 — Замечание: per-directory case sensitivity
+
+**Проверка SDK.** `FileCaseSensitiveInfo` есть в Windows SDK 10.0.26100: `FILE_CASE_SENSITIVE_INFO { ULONG Flags; }` (`WinBase.h:9099`), флаг `FILE_CS_FLAG_CASE_SENSITIVE_DIR 0x1` (`winnt.h:15557`), info-класс гейтится `NTDDI_VERSION >= NTDDI_WIN10_19H1` (`minwinbase.h:207`).
+
+**Запись.** Замечание добавлено в `audit_mru_keys_2026-11-25.md` §7 и в handoff §3: флаг можно спрашивать у каталога документа в момент open/save (файл всё равно открыт, policy разрешает), но не у путей MRU-списка; на Win7/сетевых ФС/не-NTFS — мягкий откат к платформенному правилу. `BrdMru.fold_case` — флаг списка, а не записи, поэтому точная схема «по каталогу» — отдельная правка ядра (per-entry правило или отдельный список). Код не менялся, реализация отложена.
