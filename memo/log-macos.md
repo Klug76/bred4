@@ -145,3 +145,9 @@
 **Архив.** `git archive HEAD -- . ':(exclude)archive'` → 11 492 369 байт, 1064 записи, sha256 `52a58328…b61fb550`, снимок `main` `e9bdb55`; мусора (`.cache/`, `__pycache__`, `.zcode/`, `._*`) 0. Положен на шару как `bred4-src.tar.gz` (перезапись прежнего `2956e810…`/`ee3b042`), sha256 копии совпал, AppleDouble `._bred4-src.tar.gz` удалён. В архиве — Ctrl+T-защёлка, `SEL`, тесты и `tools/probe_keys.{c,sh}`.
 
 **Как обновить CentOS.** `unpack_bred4.sh` → `scl enable devtoolset-8 bash` → `./build.sh Release && ./install.sh` (без `install.sh` в PATH останется старый `~/.local/bin/br4`). Патчи `fix-*.patch` на этом дереве дают `already applied` — накладывать не нужно.
+
+## 2026-11-24 — решение: F3 остаётся Find Next, защёлка на Ctrl+T везде
+
+**Контекст.** Автор предложил на Linux сделать F3 основным вариантом защёлки, а Ctrl+T оставить для всех tty. У F3 уже есть значение: Find Next (Shift+F3 — предыдущее) в tty и в win/mac GUI, оно же в общей таблице `keys.md`. Плюс «F3 на Linux / Ctrl+T на mac» — это разная раскладка одной клавиши на двух машинах при общем tty-таргете и общих тестах (mac локально + Linux CI). Варианты (оставить F3=Find; F3-защёлка на всех tty с переносом Find на Ctrl+N/Ctrl+P; F3 только на Linux) предложены автору.
+
+**Решение.** Оставляем F3 = Find Next на всех линиях; защёлка — только `Ctrl+T` на всех tty. Код уже соответствует — правок нет. Записано в `docs/keys.md` (приписка в пункте «Защёлка выделения — Ctrl+T») и `memo/facts-common.md`.
