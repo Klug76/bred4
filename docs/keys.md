@@ -263,9 +263,10 @@ Application — режим при изменении файла на диске 
   префиксным `ESC`), поэтому в PuTTY клавиатурного extend и пошагового
   перемещения по словам нет — выделяйте мышью (drag/Shift+клик) или
   работайте в терминале, который шлёт модификаторы (Windows Terminal,
-  xterm, iTerm2). **Terminal.app** отдаёт Shift+←/→ (`ESC[1;2D/C`), но
-  Shift+↑/↓ у него заняты прокруткой и в `keyMappings.plist` не
-  описаны; лечится двумя записями в Settings → Profiles → Keyboard →
+  xterm, iTerm2). **Terminal.app** (проба 24.11): Shift+←/→ приходят
+  как `ESC[1;2D/C`, а Shift+↑/↓ — **голыми** `ESC[A/B`: записей в
+  `keyMappings.plist` для них нет и терминал отбрасывает Shift (не
+  прокручивает); лечится двумя записями в Settings → Profiles → Keyboard →
   «+»: Action **Send Text**, Text `\033[1;2A` для Shift+↑ и
   `\033[1;2B` для Shift+↓ (поле Send Text пишет управляющие символы
   восьмеричными escape'ами, ESC = `\033`). Доставку на конкретном
