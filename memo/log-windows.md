@@ -23,3 +23,12 @@
 ## 2026-11-24 — Handoff для mac-машины (продолжение TTY)
 
 **Документ.** `docs/notes/handoff_mac_tty_2026-11-24.md` — снапшот для mac-копии после win-линии (T5.2 + Q1): что забрать pull'ом и **сразу удалить stale `*.swift.o`** (изменился `brd_search.h` — Swift не трекает C-заголовки, иначе SIGTRAP layout-mismatch), что проверить (сборка Swift/tty, ctest `-LE perf`, `test_brd_search` 26, `test_edit_state` 160), продолжение TTY: T4 закрыт кроме T4.12 (Linux F-клавиши → T6/CI), опциональный Q1 в tty find-prompt (ядро готово), T5.4-остатки (copy-EOL setter не зовётся, mac delete-line, `blockPage`, column markers), затем mac GUI T5.3. Ловушки: `BrdFindRange` последним полем и нулевые query, STREAM-only/BLOCK запрещён, EOL-файлы (tty_prompt/FindController — LF), урок UAF (не читать закрытый doc через старый `view.doc`). Windows-линия на `97cd174`, тегов нет.
+## 2026-11-24 — Win catch-up после мак/Linux-коммитов
+
+**Что пришло.** Мак-линия запушила ~70 коммитов (tty T6/Linux CI, mc-интеграция, GCC-фиксы): core — `brd_doc_has_text`, `brd_mru_rekey`/`brd_mru_dedupe` (tty канонизирует MRU-пути), фикс `brd_snapshot` (size_t-wrap вместо `SIZE_MAX - 2`), casts в `brd_diag_css/csv`; тесты переведены на designated-init (GCC `-Wextra`); CMake — libm/install только под `NOT WIN32`, policy-pin в fs_policy-скриптах.
+
+**Найдено/исправлено** (коммит `a40847b`; перед push — `pull --rebase`, мак успел добавить mc-revert скрипты). `brd_diag_json.c:978`: после перевода курсора на unsigned (`25ed157`) функция `uint16_t` возвращала `uint32_t` → MSVC C4244 под `/WX` (в css/csv cast уже был, json пропустили). Фикс — `(uint16_t)n` (n ≤ `BRD_DIAG_CKPT_BLOB_MAX` = 1024). Win-дубль `win_session_has_text` заменён на core `brd_doc_has_text` (единое правило).
+
+**Проверка.** Debug `test.bat full` 53/53; `gate.bat release` — Debug 53/53 + perf 3/3, Release 53/53 + perf 3/3 (`/WX` чисто); **DebugAsan полного набора 53/53** — отчётов санитайзера нет.
+
+**Урок (в фактах).** После pull'а мак/Linux-коммитов обязателен win-прогон: GCC-фиксы (`-Wextra`/narrowing) могут ломать MSVC `/WX`. Порядок: `git pull --rebase` → `build.bat Debug` → `gate.bat release`; core-правки — ещё `build.bat DebugAsan` + `test.bat full Asan`.
