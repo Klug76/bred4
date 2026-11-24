@@ -1,0 +1,25 @@
+# Bred4 visual sample for the systemd unit grammar.
+[Unit]
+Description=Bred4 demo service %i
+Documentation=man:systemd.service(5)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=notify
+ExecStart=/usr/local/bin/bred4-demo --config /etc/bred4/demo.conf
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-failure
+RestartSec=5s
+TimeoutStartSec=30
+Environment="DEMO_MODE=on" "DEMO_PORT=8080"
+User=bred4
+Group=bred4
+WorkingDirectory=/var/lib/bred4
+ReadWritePaths=/var/lib/bred4
+ProtectSystem=strict
+NoNewPrivileges=yes
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target
