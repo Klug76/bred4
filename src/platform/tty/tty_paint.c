@@ -259,11 +259,12 @@ static void paint_run(PaintCtx *ps, const BrdTtyScreen *cur,
             ps->st->ccol = c + 1;
             ps->st->have_pos = true;
         }
-        /* a multi-byte chunk can also be laid out wider than the model's
-         * own cells (Terminal.app draws ZWJ chains component by
-         * component): erase the blank-rendering run that follows —
-         * erasing-model fillers and empty cells — so the overflow
-         * leaves no stray glyphs right of the caret */
+        /* a wide chunk can also be laid out wider than the model's own
+         * cells (Terminal.app draws ZWJ chains component by component):
+         * blank cells right of it may keep the overflow. Repaint that
+         * blank run cell by cell — erase-to-EOL would eat text outside
+         * the changed run (the live-highlight frame erases the rest of
+         * every matched line). */
         if (cell->seq_len) {
             int32_t ce = c + cell->width;
             int32_t t = ce;
@@ -276,7 +277,8 @@ static void paint_run(PaintCtx *ps, const BrdTtyScreen *cur,
                     break;
                 t++;
             }
-            if (t > ce) {
+            if (t == cur->cols && t > ce) {
+                /* blanks to the row end: one erase is cheap and safe */
                 if (ps->st->bg != BRD_TTY_COLOR_DEFAULT
                     || ps->st->flags != 0) {
                     out_str(ps->out_buf, "\x1b[0m");
@@ -289,6 +291,17 @@ static void paint_run(PaintCtx *ps, const BrdTtyScreen *cur,
                 out_str(ps->out_buf, "\x1b[K");
                 ps->st->ccol = cur->cols;
                 ps->st->have_pos = true;
+            } else {
+                /* a mid-row run: clear it cell by cell, EL would eat the
+                 * text the incremental frame did not touch */
+                for (int32_t k = ce; k < t; k++) {
+                    paint_goto(ps, row, k);
+                    out_str(ps->out_buf, " ");
+                }
+                if (t > ce) {
+                    ps->st->ccol = t;
+                    ps->st->have_pos = true;
+                }
             }
         }
     }
