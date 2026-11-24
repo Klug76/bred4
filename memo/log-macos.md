@@ -73,3 +73,10 @@
 Из `tools/make_icon_mac.swift` убрана красная вкладка с цифрой «4» (читалась как бейдж непрочитанных уведомлений) вместе с `drawFour` и `import CoreText`; `res/bred4_1024.png` и `res/bred4.icns` перегенерированы, бандл пересобран, приложение перезапущено из `~/Applications/bred4.app`. Win32 `res/ico1.ico` не трогался — mac-иконка отдельная.
 
 Dock-pin, сделанный пользователем, лёг на `build/bred4.app`, не на симлинк (`defaults read com.apple.dock persistent-apps` → `file:///Users/.../build/bred4.app/`): LaunchServices отдаёт разрешённый путь. Симлинк остаётся для запуска, Dock — на build-пути; после `clean.sh` иконка оживает после следующей сборки. Сразу после пересборки Dock показывал старую иконку: помогли `lsregister -f` на бандл, чистка `$TMPDIR/../C/com.apple.iconservices` и `killall Dock` (перезапуск Dock сам по себе кэш не сбрасывал). После этого иконка в Dock новая, без бейджа.
+## 2026-11-25 — Markdown: заголовки/код/ссылки по классам, контраст markup
+
+**Находка.** Подсветка md работала, но все `markup.*` и `meta.heading` шли в один класс markup (kind 14): заголовки/жирный/курсив одним серым, отсюда «выключенный» вид; цвет слота (0.30) почти совпадал с текстом (0.12).
+
+**Правки.** `scope_class` в `gen_lex_vm.py` и `make_lex_a_golden.py`: `markup.heading`/`meta.heading` → keyword (3), `markup.inline.raw` → string (2), `string.other.link`/`markup.underline.link`/`constant.other.reference.link` → variable (8), остальной markup — 14. Перегенерены блобы md, php и cpp (в php/cpp тоже есть markup-scopes) и `markdown.gold`; `gen_lex_vm.py --all --check` чист. Две проверки в `test_brd_lex_a` обновлены (ссылка → VARIABLE, заголовки → KEYWORD). Слот markup в светлых темах `win_theme.c` и `RowPainter.Theme` поднят 0.30 → 0.42. Живая проверка: заголовки синие, inline-код красный, ссылки синие, C внутри ```-блока по-прежнему цветной.
+
+**Гейт.** `ctest -LE perf` 55/55.

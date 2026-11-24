@@ -31,7 +31,7 @@ static const BrdTheme k_light = {
         C(0.50f, 0.25f, 0.50f, 1.0f),   /* preproc  */
         C(0.45f, 0.10f, 0.10f, 1.0f),   /* tag      */
         C(0.55f, 0.25f, 0.05f, 1.0f),   /* attr     */
-        C(0.30f, 0.30f, 0.30f, 1.0f),   /* markup   */
+        C(0.42f, 0.42f, 0.42f, 1.0f),   /* markup   */
         C(0.804f, 0.192f, 0.192f, 1.0f), /* invalid */
     },
 };

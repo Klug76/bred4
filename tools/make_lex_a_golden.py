@@ -67,6 +67,11 @@ def scope_class(name):
         return 12
     if n.startswith("support.function.regname"):
         return 13
+    # Markdown link titles and targets are one entity; the generic string
+    # and markup rules below would split them into two colours.
+    if n.startswith(("string.other.link", "markup.underline.link",
+                     "constant.other.reference.link")):
+        return 8
     if n.startswith("string"):
         return 2
     if n.startswith("keyword.operator"):
@@ -129,7 +134,11 @@ def scope_class(name):
         return 12
     if n.startswith("entity.other.attribute-name"):
         return 13
-    if n.startswith(("markup", "meta.heading")):
+    if n.startswith(("markup.heading", "meta.heading")):
+        return 3
+    if n.startswith("markup.inline.raw"):
+        return 2
+    if n.startswith("markup"):
         return 14
     if n.startswith(("meta.preprocessor", "keyword.control.preprocessor")):
         return 11
