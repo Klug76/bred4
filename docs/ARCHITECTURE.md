@@ -69,7 +69,9 @@ bred4/
   tools/                  # gen_lex_tables.py + grammars/<lang>/ (TextMate-исходники,
                           # LICENSE) + gen_width_table.py / gen_fold_table.py
   tests/                  # utest.h (sheredom) + ubench.h; posix_vmem.c для запуска ядра нативно
-  assets/                 # sample_minified.js (2.3 МБ, одна строка), emoji/CJK/RI-файлы, ascii-таблицы
+  assets/                 # lex/<group-id>/ (образцы языков по группам меню),
+                          # perf/sample_minified.js (2.3 МБ, одна строка),
+                          # render/, encodings/, bench/, acceptance/
 ```
 
 Слои данных: `BrdFile` (сырые байты) → `BrdDoc` (редактируемые строки) → `EditorView` (снимок состояния панели: скролл, селекция) → рендерер (vtable). Тот же паттерн, что в прототипе.

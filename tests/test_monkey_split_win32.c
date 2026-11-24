@@ -123,7 +123,8 @@ UTEST(MonkeySplit, sample_lang_jpTwoPanes)
 
     ASSERT_TRUE(env_ensure(m));
     ASSERT_TRUE(monkey_open_file(m,
-                                 BRED4_TEST_ASSETS_DIR "/sample_lang_jp.hx"));
+                                 BRED4_TEST_ASSETS_DIR
+                                 "/lex/programming/sample_lang_jp.hx"));
     m->clip_ok = monkey_clip_prime(m);
     const int file_lines = m->file->line_count;
 

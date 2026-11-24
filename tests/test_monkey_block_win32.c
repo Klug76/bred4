@@ -91,7 +91,8 @@ UTEST(MonkeyBlock, sample_lang_jpBlockPasteOps)
 
     ASSERT_TRUE(env_ensure(m));
     ASSERT_TRUE(monkey_open_file(m,
-                                 BRED4_TEST_ASSETS_DIR "/sample_lang_jp.hx"));
+                                 BRED4_TEST_ASSETS_DIR
+                                 "/lex/programming/sample_lang_jp.hx"));
     m->ops_mode = MONKEY_OPS_BLOCK;
     m->clip_ok  = true;
     win_edit_set_tab_size(m->edit[0], 4);

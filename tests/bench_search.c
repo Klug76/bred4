@@ -46,7 +46,8 @@ static uint8_t *read_file(const char *path, size_t *out_len)
 UBENCH_EX(Search, MemmemSampleMinifiedMiddle)
 {
     size_t len = 0;
-    uint8_t *hay = read_file(BRED4_TEST_ASSETS_DIR "/sample_minified.js", &len);
+    uint8_t *hay = read_file(BRED4_TEST_ASSETS_DIR "/perf/sample_minified.js",
+                             &len);
     if (!hay) {
         fprintf(stderr, "bench: sample_minified.js not found\n");
         exit(1);

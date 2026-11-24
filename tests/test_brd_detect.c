@@ -16,6 +16,8 @@
 #define BRED4_TEST_ASSETS_DIR ""
 #endif
 
+#include "test_asset_paths.h"
+
 /* Encode a UTF-8 text into a raw form whose bytes the detector must
  * recognize as `enc` (the codec's '?' replacement is not hit by the
  * corpus texts). */
@@ -243,7 +245,7 @@ UTEST(detect, ExtHintBreaksTheTie)
 static uint8_t *load_asset(const char *name, size_t *out_len)
 {
     char path[512];
-    snprintf(path, sizeof path, "%s/%s", BRED4_TEST_ASSETS_DIR, name);
+    if (!asset_find_path(name, path, sizeof path)) return NULL;
     FILE *f = fopen(path, "rb");
     if (!f) return NULL;
     fseek(f, 0, SEEK_END);

@@ -499,7 +499,8 @@ oracle сбрасывает `meta.embedded.*`). Oracle снят локально
 `tools/gen_lex_a_oracle.js` (Node внутри VS Code, vscode-textmate 9.3.2).
 Тесты: `lex.lang_from_path`, `lang_sniff`, `lex_a_tables.sh/swift`,
 `lex_a_golden.sh/swift`, `lex_a_doc.incremental_sh/swift`, tier-B мега-строки.
-Семплы для ручного просмотра — `assets/sample.sh`, `assets/sample.swift`.
+Семплы для ручного просмотра — `assets/lex/scripting/sample.sh`,
+`assets/lex/programming/sample.swift`.
 
 ## M7.9 — Diff, Git Commit/Rebase, Docker, Makefile (B+A)
 
@@ -631,7 +632,7 @@ Emoji` + `color: color glyph layers drawn`; закрытие по PID, `flo exit
   (ASCII-база + VS16/`U+20E3`) шли в base-шрифт без цвета. На цветной
   цели слот теперь учитывает следующий кодпоинт (`FE0F`/`20E3`) и уводит
   кластер в `FONT_EMOJI`; на монохромной целью правило выключено, картинка
-  HwndRT прежняя. Живая проверка `assets/foo3.txt` — keycap-строка и
+  HwndRT прежняя. Живая проверка `assets/render/foo3.txt` — keycap-строка и
   `©️` цветные, сетка 2 клетки; render-набор 69/69 на D2D и D3D,
   `test.bat full` 52/52, гейт зелёный.
 
