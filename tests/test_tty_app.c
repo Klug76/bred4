@@ -1214,11 +1214,19 @@ static bool stub_exec_read(uint8_t **out, size_t *out_len)
     return true;
 }
 
+static int exec_writes;
+
 static bool stub_exec_write(const uint8_t *bytes, size_t len)
 {
     (void)bytes;
     (void)len;
+    exec_writes++;
     return true;
+}
+
+static void exec_stub_install(void)
+{
+    tty_clip_exec_set_backend(stub_exec_read, stub_exec_write);
 }
 
 UTEST(TtyApp, CopyEmitsOsc52AndPasteUsesResponse)
@@ -1235,8 +1243,11 @@ UTEST(TtyApp, CopyEmitsOsc52AndPasteUsesResponse)
     out_reset(&a);
     app_feed(&a, "\x01");       /* Ctrl+A */
     app_step(&a);
+    exec_writes = 0;
     app_feed(&a, "\x03");       /* Ctrl+C */
     app_step(&a);
+    /* the copy also reached the exec tool (Terminal.app needs it) */
+    ASSERT_EQ(1, exec_writes);
     /* the copy emitted an OSC 52 set with the base64 of "hi" */
     ASSERT_TRUE(out_has(&a, "\x1b]52;c;aGk="));
 
@@ -1293,7 +1304,7 @@ UTEST(TtyApp, PasteFallsBackToExecOnSilence)
     ASSERT_TRUE(a.clip.has);
     ASSERT_FALSE(cell_is(&a, 1, 11, 'o'));
 
-    tty_clip_exec_set_backend(NULL, NULL);
+    exec_stub_install();
     tty_app_close(&a);
 }
 
@@ -4400,6 +4411,53 @@ UTEST(TtyApp, ConfirmAnswersInRussian)
     tty_app_close(&b);
 }
 
+UTEST(TtyApp, PromptPastesInternalClipboard)
+{
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+
+    ASSERT_TRUE(tty_clip_set(&a.clip, (const uint8_t *)"hello", 5, false));
+    app_feed(&a, "abc");
+    app_step(&a);
+    app_feed(&a, "\x06");
+    app_step(&a);
+    ASSERT_EQ(TTY_MODE_PROMPT, a.mode);
+    app_feed(&a, "\x16");              /* Ctrl+V: in-session store */
+    app_step(&a);
+    ASSERT_TRUE(strcmp(a.mb.buf, "hello") == 0);
+
+    tty_app_close(&a);
+}
+
+UTEST(TtyApp, PromptPastesViaExecFallback)
+{
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+
+    exec_read_called = false;
+    app_feed(&a, "abc");
+    app_step(&a);
+    app_feed(&a, "\x06");
+    app_step(&a);
+    app_feed(&a, "\x16");              /* empty store: query the terminal */
+    app_step(&a);
+    ASSERT_TRUE(a.paste_pending);
+    f.now += 300000;                    /* silence → the exec chain */
+    app_step(&a);
+    ASSERT_TRUE(exec_read_called);
+    ASSERT_TRUE(strstr(a.mb.buf, "from-exec") != NULL);
+
+    tty_app_close(&a);
+}
+
 /* Hermetic config: a live br4 run writes mru.ini/find.ini into the
  * real ~/.config/bred4; the assertions here must not see them. */
 UTEST_STATE();
@@ -4407,5 +4465,8 @@ int main(int argc, const char *const argv[])
 {
     static char dir[] = "/tmp/bred4-test-cfg-XXXXXX";
     if (mkdtemp(dir)) setenv("XDG_CONFIG_HOME", dir, 1);
+    /* the copy path publishes through pbcopy/xclip: keep the tests off
+     * the real system clipboard */
+    exec_stub_install();
     return utest_main(argc, argv);
 }

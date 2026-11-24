@@ -53,6 +53,10 @@ void tty_keys_event(struct BrdTtyApp *a, const BrdTtyEvent *ev);
 void tty_keys_exec_action(struct BrdTtyApp *a, TtyAction act, int arg,
                           bool extend);
 
+/* Paste into the focused surface: the prompt takes the in-session store
+ * directly, everything else goes through the system clipboard flow. */
+void tty_keys_paste_flow(struct BrdTtyApp *a, bool plain);
+
 /* First codepoint of a TEXT event; 0 when the event carries no text. */
 uint32_t tty_ev_first_cp(const BrdTtyEvent *ev);
 

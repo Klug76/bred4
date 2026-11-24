@@ -262,3 +262,10 @@
 - **Клавиши.** Экспортированы `tty_ev_first_cp` (первый codepoint TEXT-события) и `tty_key_qwerty_letter` (ЙЦУКЕН→QWERTY по физической клавише, 33 буквы + ё). `event_text` нормализует cp для ALT перед `bind_match` (включая shift-blind проход), `tty_minibuf_key` — для флагов поиска, `handle_confirm` принимает `y/Y/н/Н` и `n/N/т/Т`.
 - **Тесты.** `TtyApp.AltShortcutsFollowRussianLayout` (Alt+Я включает wrap; Alt+С в промпте переключает Aa), `TtyApp.ConfirmAnswersInRussian` (т = нет → quit; н = да → Save As). `test_tty_decode` 23/23, `test_tty_app` 122/122, полный набор 55/55.
 - **Доки.** `docs/keys.md` §Прочее — ответы н/т в подтверждениях.
+## 2026-11-24 — копирование в системный буфер и Ctrl+V в промпте
+
+- **Диагноз.** Ctrl+C клал текст во внутренний буфер сессии и слал OSC 52; Terminal.app OSC 52 не поддерживает, а exec-фолбэка для **записи** не было (`tty_clip_exec_write` существовал, но не вызывался) — наружу ничего не попадало. В промпте поиска Ctrl+V глотался обработчиком минибуфера (Cmd+V терминала работал через bracketed paste).
+- **Копирование.** Публикация перенесена в `env_clip_set` (`tty_app.c`): сохранение в store → OSC 52 set + `tty_clip_exec_write` (pbcopy/xclip). Так покрыты и copy, и cut (у cut раньше OSC 52 вообще не отправлялся); обработчик `TTY_ACT_COPY` больше не дублирует store/OSC, только освобождает байты.
+- **Промпт.** Новый `tty_keys_paste_flow` (экспорт в tty_keys.h): в `TTY_MODE_PROMPT` при непустом store — `tty_minibuf_paste` напрямую; иначе обычный флоу (OSC 52 → таймаут → pbpaste), ответ маршрутизируется в минибуфер через `paste_chunk`. `TTY_ACT_PASTE(_PLAIN)` и Ctrl+V в промпте идут через него.
+- **Тесты.** `exec_stub_install` в `main` (тесты не трогают реальный буфер), счётчик exec-записей, `PromptPastesInternalClipboard`, `PromptPastesViaExecFallback`; в copy-тесте проверяется вызов exec-тула. `test_tty_app` 124/124, полный набор 55/55.
+- **Доки.** `docs/keys.md` §TTY-линия — пункт «Буфер».

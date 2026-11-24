@@ -77,10 +77,27 @@ static bool env_clip_get(void *ud, uint8_t **out_bytes, uint32_t *out_len,
                         out_column);
 }
 
+/* Publish a copy to the outside world: OSC 52 for terminals that support
+ * it, then the exec tool — Terminal.app ignores OSC 52, and pbcopy/xclip
+ * is what actually reaches the system clipboard there. */
+static void clip_publish(BrdTtyApp *a, const uint8_t *bytes, uint32_t len)
+{
+    size_t n = 0;
+    uint8_t *seq = tty_clip_osc52_encode(bytes, len, 'c', false, &n);
+    if (seq) {
+        a->ops.write_out(a->ops.ud, seq, (int)n);
+        free(seq);
+    }
+    (void)tty_clip_exec_write(bytes, len);
+}
+
 static bool env_clip_set(void *ud, const uint8_t *bytes, uint32_t len,
                          bool column)
 {
-    return tty_clip_set(&((TtyPaneTag *)ud)->app->clip, bytes, len, column);
+    BrdTtyApp *a = ((TtyPaneTag *)ud)->app;
+    if (!tty_clip_set(&a->clip, bytes, len, column)) return false;
+    clip_publish(a, bytes, len);
+    return true;
 }
 
 /* ── lifecycle ──────────────────────────────────────────────────────── */
