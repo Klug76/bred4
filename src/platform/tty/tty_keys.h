@@ -41,6 +41,7 @@ typedef enum {
     TTY_ACT_SPLIT,
     TTY_ACT_FOCUS,
     TTY_ACT_OPEN_RECENT,
+    TTY_ACT_MRU_CLEAR,
     TTY_ACT_SETTINGS
 } TtyAction;
 

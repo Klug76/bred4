@@ -180,7 +180,8 @@ Application — режим при изменении файла на диске 
   File → Reload — перечитать файл (грязный — подтверждение; Ctrl+S при
   внешней правке предлагает Save Over/Reload); Ctrl+G — Go to Line; Ctrl+S — Save. File → Open Recent —
   динамическое подменю MRU (Enter/клик открывает файл с восстановлением
-  вида; при dirty — save-подтверждение).
+  вида; при dirty — save-подтверждение); последний пункт подменю —
+  `Clear List` (чистит MRU и mru.ini).
 - **Поиск**: Ctrl+F — find с префиллом (выделение/слово под кареткой/
   последний запрос; Alt+C — Aa, Alt+W — ab, Alt+O — wrap, ↑/↓ —
   история); F3/Shift+F3 — next/prev (F3 без предыдущего поиска

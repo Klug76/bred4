@@ -324,6 +324,11 @@ void tty_keys_exec_action(BrdTtyApp *a, TtyAction act, int arg, bool extend)
     case TTY_ACT_OPEN:
         tty_minibuf_open_flow(a);
         return;
+    case TTY_ACT_MRU_CLEAR:
+        tty_session_clear_mru(a);
+        snprintf(a->msg, sizeof a->msg, "recent list cleared");
+        a->needs_paint = true;
+        return;
     case TTY_ACT_OPEN_RECENT: {
         if (arg < 0 || (size_t)arg >= a->mru.count) return;
         /* the MRU array is reordered by the open itself: use a stable

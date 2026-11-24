@@ -145,8 +145,23 @@ static void session_error(BrdTtyApp *a, const char *fmt, ...)
 static void session_set_error(BrdTtyApp *a, const char *what,
                               const char *path, uint32_t err)
 {
-    session_error(a, "%s: %s (%s, %u)", what, path, strerror((int)err),
-                  (unsigned)err);
+    char tail[96];
+    snprintf(tail, sizeof tail, " (%s, %u)", strerror((int)err),
+             (unsigned)err);
+    size_t cap = a->cur.cols > 0 ? (size_t)a->cur.cols : 80u;
+    if (cap > sizeof a->msg - 1) cap = sizeof a->msg - 1;
+    size_t lead = strlen(what) + 2;          /* ": " */
+    size_t plen = strlen(path);
+    size_t tlen = strlen(tail);
+    if (lead + plen + tlen <= cap) {
+        session_error(a, "%s: %s%s", what, path, tail);
+        return;
+    }
+    /* keep the tail of the path (the file name) and the reason; the
+     * directory prefix is the part we can afford to drop */
+    size_t room = cap > lead + tlen + 4 ? cap - lead - tlen - 4 : 1;
+    if (room > plen) room = plen;
+    session_error(a, "%s: …%s%s", what, path + plen - room, tail);
 }
 
 /* MRU and the session path are absolute: a relative name breaks Open
@@ -366,6 +381,20 @@ void tty_session_load_mru(BrdTtyApp *a)
         (void)brd_mru_rekey(&a->mru, i, abs);
     }
     brd_mru_dedupe(&a->mru);
+}
+
+void tty_session_clear_mru(BrdTtyApp *a)
+{
+    brd_mru_clear(&a->mru);
+    char dir[1024], path[1200];
+    if (!tty_file_config_dir(dir, sizeof dir)) return;
+    snprintf(path, sizeof path, "%s/mru.ini", dir);
+    size_t len = 0;
+    char *text = brd_mru_serialize(&a->mru, &len);
+    if (!text) return;
+    tty_file_make_dir(dir);
+    tty_file_write_atomic(path, (const uint8_t *)text, len, NULL);
+    free(text);
 }
 
 void tty_session_commit_mru(BrdTtyApp *a)
