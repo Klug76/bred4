@@ -386,14 +386,13 @@ final class EditState {
      * pretending the cell is past EOL. */
     @discardableResult
     func setCaretCell(row: Int32, cell: Int32, byteCol: Int32,
-                              updateGoal: Bool,
-                              forceCell: Bool = false) -> Bool {
+                              updateGoal: Bool) -> Bool {
         let last = max(0, lineCount - 1)
         let r = min(max(0, row), last)
         let len = Int32(brd_doc_line_len(doc, r))
         let c = max(0, cell)
         let knownCells = lineCellsBounded(r)
-        let keepCell = (view.vspace || forceCell) && !wrapEnabled
+        let keepCell = view.vspace && !wrapEnabled
 
         if let cells = knownCells, c < cells {
             guard let col = resolvedCol(row: r, cell: c, byteCol: byteCol,

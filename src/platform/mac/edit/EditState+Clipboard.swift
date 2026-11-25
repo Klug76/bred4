@@ -154,49 +154,4 @@ extension EditState {
         var vp = coreViewportNow()
         return brd_edit_paste(core, plain, nowUs(), &vp)
     }
-
-    func pasteRowsBlob(_ rows: [[UInt8]], eol: BrdEol,
-                               padFirst: Int) -> [UInt8] {
-        var blob = [UInt8]()
-        blob.reserveCapacity(4 + padFirst
-            + rows.reduce(0) { $0 + 5 + $1.count })
-        func putU32(_ value: UInt32) {
-            blob.append(UInt8(value & 0xFF))
-            blob.append(UInt8((value >> 8) & 0xFF))
-            blob.append(UInt8((value >> 16) & 0xFF))
-            blob.append(UInt8((value >> 24) & 0xFF))
-        }
-        putU32(UInt32(rows.count))
-        for (index, row) in rows.enumerated() {
-            let pad = index == 0 ? padFirst : 0
-            putU32(UInt32(row.count + pad))
-            if pad > 0 {
-                blob.append(contentsOf:
-                    [UInt8](repeating: 0x20, count: pad))
-            }
-            blob.append(contentsOf: row)
-            blob.append(index + 1 < rows.count
-                        ? UInt8(eol.rawValue)
-                        : UInt8(BRD_EOL_NONE.rawValue))
-        }
-        return blob
-    }
-
-    func columnInsertPos(row: Int32, cell: Int32) -> UInt32? {
-        var cl = BrdGridCluster()
-        if brd_grid_cluster_at_cell(doc, row, cell, &cl),
-           cl.kind == UInt8(BRD_CLUSTER_TAB) {
-            let first = Int32(cl.first_cell)
-            let end = first + Int32(cl.cells)
-            if cell > first && cell < end {
-                let spaces = blockSpaces(Int32(cl.cells))
-                if !replaceSpan(row: row, col: cl.byte_off,
-                                oldLen: cl.byte_len, newBytes: spaces) {
-                    return nil
-                }
-                return cl.byte_off + UInt32(cell - first)
-            }
-        }
-        return blockColOfCell(row: row, cell: cell)
-    }
 }
