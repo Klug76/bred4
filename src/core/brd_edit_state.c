@@ -1725,6 +1725,20 @@ static BrdEditInfo es_applied_group_ei(int r0, int c0, int before, int after,
     return es_range_ei(r0, c0, r0, c0, planned_insert);
 }
 
+/* Net wrap record of a multi-row group: the row mapping of a group whose
+ * line count did not move as planned cannot be expressed as one precise
+ * range, but every row the group could have touched is known. The layout
+ * only needs those rows re-measured; es_wrap_note_edit reconciles the
+ * line count afterwards. */
+static BrdEditInfo es_wrap_rows_ei(int r0, int span)
+{
+    BrdEditInfo ei = { 0 };
+    ei.row = r0;
+    ei.is_line_prefix = true;
+    ei.delta_rows = span > 0 ? span : 0;
+    return ei;
+}
+
 /* ── edit transaction ───────────────────────────────────────────────── */
 
 /* Common prologue/epilogue of a multi-step command: one history group,
@@ -1831,7 +1845,13 @@ static void es_txn_finish(EsTxn *tx, const BrdEditInfo *ins_note,
     } else if (tx->del_note_valid) {
         note = &tx->del_ei;
     }
-    if (note) notify_doc_note(tx->st, note, wrap ? wrap : note);
+    if (note) {
+        /* The note's wrap record is the step chain itself: a sibling's
+         * layout starts at the pre-transaction state and must see the
+         * selection delete as well as the insert (the editing pane
+         * already applied the delete in es_txn_note_delete). */
+        notify_doc_note(tx->st, note, note);
+    }
 }
 
 static bool es_delete_selection(BrdEditState *st, const BrdEditViewport *vp,
@@ -3097,7 +3117,15 @@ static bool es_undo_redo(BrdEditState *st, bool redo, uint64_t now_us,
         bool is_insert = redo ? range.is_insert : !range.is_insert;
         int planned = is_insert ? (range.row1 - range.row0)
                                 : -(range.row1 - range.row0);
-        if (actual != planned) {
+        if (range.row0 != range.row1) {
+            /* A multi-row group: the rows that survived the group also
+             * changed, so the net record must cover the whole affected
+             * span; the line count is reconciled afterwards. */
+            int last = range.row0 + (range.row1 - range.row0) + actual;
+            if (last > after_lines - 1) last = after_lines - 1;
+            if (last < range.row0) last = range.row0;
+            wrap_ei = es_wrap_rows_ei(range.row0, last - range.row0);
+        } else if (actual != planned) {
             wrap_ei = es_applied_group_ei(range.row0, range.col0,
                                           before_lines, after_lines,
                                           is_insert, nc);
