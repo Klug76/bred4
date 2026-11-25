@@ -1601,39 +1601,14 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
     private static let vscodeType =
         NSPasteboard.PasteboardType("vscode-editor-data")
 
-    private func writePasteboard(_ text: String, block: Bool) -> Bool {
-        let pb = NSPasteboard.general
-        pb.clearContents()
-        guard pb.setString(text, forType: .string) else { return false }
-        if block {
-            let rows = text.components(separatedBy: "\n")
-            let json: [String: Any] = [
-                "version": 1,
-                "isFromEmptySelection": false,
-                "isBlock": true,
-                "multicursorText": rows,
-                "mode": NSNull(),
-            ]
-            if let data = try? JSONSerialization.data(withJSONObject: json),
-               let str = String(data: data, encoding: .utf8) {
-                _ = pb.setString(str, forType: Self.vscodeType)
-            }
-        }
-        return true
-    }
-
     private func performCopy() -> Bool {
-        guard let state = state, state.canCopy,
-              let text = state.selectedText() else { return false }
-        return writePasteboard(text, block: state.view.sel_mode == BRD_SEL_BLOCK)
+        guard let state = state, state.canCopy else { return false }
+        return state.copy()
     }
 
     private func performCut() -> Bool {
-        guard let state = state, state.canCopy,
-              let text = state.selectedText() else { return false }
-        let block = state.view.sel_mode == BRD_SEL_BLOCK
-        guard writePasteboard(text, block: block) else { return false }
-        return state.deleteSelection()
+        guard let state = state, state.canCopy else { return false }
+        return state.cut()
     }
 
     private func performPaste(forcePlain: Bool = false) -> Bool {

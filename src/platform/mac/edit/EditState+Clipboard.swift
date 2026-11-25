@@ -1,134 +1,131 @@
+import AppKit
 import Bred4Core
 import Foundation
+
+/* The system pasteboard: plain text plus the vscode-editor-data JSON
+ * that carries the column marker. The only AppKit touchpoint of the
+ * clipboard layer. */
+final class SystemClipboard: MacClipboardBackend {
+    private static let vscodeType =
+        NSPasteboard.PasteboardType("vscode-editor-data")
+
+    func readClipboard() -> (bytes: [UInt8], column: Bool)? {
+        let pb = NSPasteboard.general
+        guard let text = pb.string(forType: .string) else { return nil }
+        return (Array(text.utf8), Self.isColumn(pb))
+    }
+
+    func writeClipboard(_ bytes: [UInt8], column: Bool) -> Bool {
+        guard let text = String(bytes: bytes, encoding: .utf8) else {
+            return false
+        }
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        guard pb.setString(text, forType: .string) else { return false }
+        if column, let json = Self.vscodeJSON(text) {
+            _ = pb.setString(json, forType: Self.vscodeType)
+        }
+        return true
+    }
+
+    private static func isColumn(_ pb: NSPasteboard) -> Bool {
+        let json = pb.string(forType: vscodeType)
+            ?? pb.data(forType: vscodeType).flatMap {
+                String(data: $0, encoding: .utf8)
+            }
+        guard let json, let data = json.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data)
+                  as? [String: Any] else { return false }
+        return obj["isBlock"] as? Bool == true
+    }
+
+    private static func vscodeJSON(_ text: String) -> String? {
+        let rows = text.components(separatedBy: "\n")
+        let json: [String: Any] = [
+            "version": 1,
+            "isFromEmptySelection": false,
+            "isBlock": true,
+            "multicursorText": rows,
+            "mode": NSNull(),
+        ]
+        guard let data = try? JSONSerialization.data(withJSONObject: json)
+        else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+}
 
 extension EditState {
     /* MARK: - Clipboard */
 
-    /* Stream selection as plain text: logical lines joined with "\n".
-     * Internal byte escapes decode to U+FFFD; tabs stay tabs. */
+    /* Core copy: the returned internal bytes are decoded for the
+     * platform (escapes become U+FFFD, every line separator an LF). */
+    @discardableResult
+    func copy() -> Bool {
+        brd_edit_copy(core, nil, nil, nil)
+    }
+
+    @discardableResult
+    func cut() -> Bool {
+        var vp = coreViewportNow()
+        return brd_edit_cut(core, nowUs(), &vp)
+    }
+
     func selectedText() -> String? {
-        if view.has_selection && view.sel_mode == BRD_SEL_BLOCK {
-            return blockText()
-        }
-        guard view.has_selection, view.sel_mode == BRD_SEL_STREAM else {
-            return nil
-        }
-        let r0 = view.sel_row0
-        let r1 = view.sel_row1
-        if r0 == r1 {
-            return lineSlice(row: r0, from: view.sel_col0, to: view.sel_col1)
-        }
-        var out = lineSlice(row: r0, from: view.sel_col0,
-                            to: Int32(brd_doc_line_len(doc, r0)))
-        out += "\n"
-        var row = r0 + 1
-        while row < r1 {
-            out += lineSlice(row: row, from: 0,
-                             to: Int32(brd_doc_line_len(doc, row)))
-            out += "\n"
-            row += 1
-        }
-        out += lineSlice(row: r1, from: 0, to: view.sel_col1)
-        return out
+        var bytes: UnsafeMutablePointer<UInt8>?
+        var len: UInt32 = 0
+        var column = false
+        guard brd_edit_copy(core, &bytes, &len, &column) else { return nil }
+        guard let bytes else { return "" }
+        defer { free(bytes) }
+        return String(decoding: externalClipBytes(bytes, len: Int(len)),
+                      as: UTF8.self)
     }
 
-    /* Block copy: cells [c0, c1) of every row. A full tab stays a tab;
-     * a tab or wide glyph cut by the rectangle turns into spaces. Short
-     * rows are padded only when virtual space is on. */
-    private func blockText() -> String? {
-        guard blockActive else { return nil }
-        let c0 = view.blk_c0
-        let c1 = view.blk_c1
-        if c1 <= c0 { return "" }
-        var rows: [String] = []
-        var row = view.blk_r0
-        while row <= view.blk_r1 {
-            rows.append(blockRowText(row: row, c0: c0, c1: c1))
-            row += 1
-        }
-        return rows.joined(separator: "\n")
+    /* Env clip_set: internal bytes -> external UTF-8 for the backend.
+     * An empty copy is a successful no-op (the clipboard keeps its old
+     * contents, like the Win32 engine). */
+    func writeClipboard(_ bytes: UnsafePointer<UInt8>?, len: Int,
+                        column: Bool) -> Bool {
+        if len == 0 { return true }
+        guard let backend = clipboardBackend else { return false }
+        return backend.writeClipboard(externalClipBytes(bytes, len: len),
+                                      column: column)
     }
 
-    private func blockRowText(row: Int32, c0: Int32, c1: Int32) -> String {
-        let startCell = max(0, c0)
-        let endCell = max(startCell, c1)
-        guard endCell > startCell else { return "" }
-        let knownCells = lineCellsBounded(row)
-        if let cells = knownCells, startCell >= cells {
-            return view.vspace
-                ? String(repeating: " ", count: Int(endCell - startCell)) : ""
-        }
-        let stop = knownCells.map { min(endCell, $0) } ?? endCell
+    private func externalClipBytes(_ bytes: UnsafePointer<UInt8>?,
+                                   len: Int) -> [UInt8] {
+        guard let bytes, len > 0 else { return [] }
         var out = [UInt8]()
-        out.reserveCapacity(Int(stop - startCell))
-
-        guard let deriv = brd_grid_ensure_map(doc, row, UInt32(startCell),
-                                              UInt32(max(1, stop - startCell))) else {
-            let lb = brd_doc_line_bytes(doc, row)
-            if let ptr = lb.ptr {
-                let b0 = brd_grid_col_of_cell(doc, row, startCell)
-                let b1 = brd_grid_col_of_cell(doc, row, stop)
-                if b1 > b0 {
-                    out.append(contentsOf:
-                        UnsafeBufferPointer(start: ptr + Int(b0),
-                                            count: Int(b1 - b0)))
-                }
-            }
-            let cells = knownCells ?? lineCells(row)
-            if view.vspace && endCell > cells {
-                out.append(contentsOf: [UInt8](repeating: 0x20,
-                                               count: Int(endCell - cells)))
-            }
-            return String(decoding: out, as: UTF8.self)
-        }
-
-        let lb = brd_doc_line_bytes(doc, row)
-        var cell = startCell
-        if let clusters = deriv.pointee.clusters, let ptr = lb.ptr {
-            for i in 0..<Int(deriv.pointee.count) {
-                let cl = clusters[i]
-                let clStart = Int32(cl.first_cell)
-                let clEnd = clStart + Int32(cl.cells)
-                let cs = max(clStart, startCell)
-                let ce = min(clEnd, stop)
-                if ce <= cs { continue }
-                if cs == clStart && ce == clEnd {
-                    if cl.kind == UInt8(BRD_CLUSTER_TAB) {
-                        out.append(0x09)
-                    } else {
-                        out.append(contentsOf:
-                            UnsafeBufferPointer(start: ptr + Int(cl.byte_off),
-                                                count: Int(cl.byte_len)))
-                    }
+        out.reserveCapacity(len + 8)
+        var off = 0
+        while off < len {
+            let cp = brd_sesc_cp_at(bytes + off, len - off)
+            let n = Int(brd_sesc_seq_len(bytes + off, len - off))
+            let step = n > 0 ? n : 1
+            if cp == 0x0D || cp == 0x0A {
+                /* one line separator: a CRLF pair counts once */
+                if cp == 0x0D && off + step < len
+                    && bytes[off + step] == 0x0A {
+                    off += step + 1
                 } else {
-                    out.append(contentsOf: [UInt8](repeating: 0x20,
-                                                   count: Int(ce - cs)))
+                    off += step
                 }
-                cell = ce
+                out.append(0x0A)
+                continue
             }
-        }
-        if cell < stop && (knownCells != nil || view.vspace) {
-            out.append(contentsOf: [UInt8](repeating: 0x20,
-                                           count: Int(stop - cell)))
-        }
-        if view.vspace, let cells = knownCells {
-            let from = max(cells, startCell)
-            if endCell > from {
-                out.append(contentsOf: [UInt8](repeating: 0x20,
-                                               count: Int(endCell - from)))
+            let scalar = (cp >= 0xDC00 && cp <= 0xDCFF) ? 0xFFFD : cp
+            var scratch = [UInt8](repeating: 0, count: 4)
+            let wrote = scratch.withUnsafeMutableBufferPointer {
+                brd_sesc_put_cp($0.baseAddress, scalar)
             }
+            if wrote > 0 {
+                out.append(contentsOf: scratch[0..<Int(wrote)])
+            } else {
+                out.append(contentsOf: [0xEF, 0xBF, 0xBD])
+            }
+            off += step
         }
-        return String(decoding: out, as: UTF8.self)
-    }
-
-    private func lineSlice(row: Int32, from: Int32, to: Int32) -> String {
-        let bytes = brd_doc_line_bytes(doc, row)
-        guard let ptr = bytes.ptr, bytes.len > 0 else { return "" }
-        let start = max(0, min(Int(from), Int(bytes.len)))
-        let end = max(start, min(Int(to), Int(bytes.len)))
-        return String(decoding:
-            UnsafeBufferPointer(start: ptr + start, count: end - start),
-            as: UTF8.self)
+        return out
     }
 
     /* External clipboard text as one insert_block: line breaks become rows

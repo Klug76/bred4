@@ -16,6 +16,14 @@ final class DocumentDirty {
     var dirty = false
 }
 
+/* Clipboard backend: external UTF-8 plus the column marker. The system
+ * implementation packs NSPasteboard; tests install a memory backend so
+ * they never touch the desktop clipboard. */
+protocol MacClipboardBackend: AnyObject {
+    func readClipboard() -> (bytes: [UInt8], column: Bool)?
+    func writeClipboard(_ bytes: [UInt8], column: Bool) -> Bool
+}
+
 /* Core env callbacks carry no context: the owning EditState travels in
  * `ud` unretained (the state owns the core state, not the reverse). */
 private let macEditOnCaret: @convention(c) (UnsafeMutableRawPointer?) -> Void = {
@@ -88,6 +96,10 @@ final class EditState {
     var onCaret: (() -> Void)?
     var onDocNote: ((UnsafePointer<BrdEditNote>) -> Void)?
 
+    /* NULL means "no clipboard": headless states copy bytes into the
+     * caller's buffer and paste only explicit bytes. */
+    var clipboardBackend: MacClipboardBackend?
+
     func handleCoreCaret() {
         onCaret?()
     }
@@ -121,6 +133,31 @@ final class EditState {
         env.ud = Unmanaged.passUnretained(self).toOpaque()
         env.on_caret = macEditOnCaret
         env.on_doc_note = macEditOnDocNote
+        env.clip_get = { ud, outBytes, outLen, outColumn in
+            guard let ud else { return false }
+            let state = Unmanaged<EditState>.fromOpaque(ud)
+                .takeUnretainedValue()
+            guard let clip = state.clipboardBackend?.readClipboard() else {
+                return false
+            }
+            let count = clip.bytes.count
+            let buf = malloc(max(1, count))!.assumingMemoryBound(to: UInt8.self)
+            if count > 0 {
+                _ = clip.bytes.withUnsafeBufferPointer {
+                    memcpy(buf, $0.baseAddress!, count)
+                }
+            }
+            outBytes?.pointee = buf
+            outLen?.pointee = UInt32(count)
+            outColumn?.pointee = clip.column
+            return true
+        }
+        env.clip_set = { ud, bytes, len, column in
+            guard let ud else { return false }
+            let state = Unmanaged<EditState>.fromOpaque(ud)
+                .takeUnretainedValue()
+            return state.writeClipboard(bytes, len: Int(len), column: column)
+        }
         brd_edit_state_init(core, doc, &env)
         brd_edit_set_focus(core, false)
         brd_edit_set_highlight_brackets(core, false)

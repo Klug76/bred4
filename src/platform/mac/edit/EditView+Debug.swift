@@ -211,6 +211,23 @@ extension EditView {
 
     /* MARK: - Clipboard (engine paths, no system pasteboard) */
 
+    /* A memory clipboard for the debug seams: the core engine runs its
+     * whole env path without touching NSPasteboard. */
+    private final class DebugClipboard: MacClipboardBackend {
+        var bytes: [UInt8] = []
+        var column = false
+
+        func readClipboard() -> (bytes: [UInt8], column: Bool)? {
+            (bytes, column)
+        }
+
+        func writeClipboard(_ bytes: [UInt8], column: Bool) -> Bool {
+            self.bytes = bytes
+            self.column = column
+            return true
+        }
+    }
+
     func debugPaste(_ text: String, column: Bool = false) {
         guard let state = state else { return }
         _ = state.pasteText(text, column: column, forceFull: false)
@@ -218,12 +235,18 @@ extension EditView {
     }
 
     func debugCopyText() -> String? {
-        state?.selectedText()
+        guard let state = state else { return nil }
+        let clip = DebugClipboard()
+        state.clipboardBackend = clip
+        guard state.copy() else { return nil }
+        return String(decoding: clip.bytes, as: UTF8.self)
     }
 
     @discardableResult
     func debugCut() -> Bool {
-        guard let state = state, state.deleteSelection() else { return false }
+        guard let state = state else { return false }
+        state.clipboardBackend = DebugClipboard()
+        guard state.cut() else { return false }
         afterCommand(state)
         return true
     }
