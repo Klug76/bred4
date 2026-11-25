@@ -6,11 +6,9 @@ extension EditState {
 
     /* Typed text arrives as UTF-8: the core turns CR/CRLF/LF into Enter,
      * Tab into the tab command, drops the rest of the C0 range and types
-     * the remaining codepoints one by one. BLOCK typing stays on the block
-     * engine until the block slice. */
+     * the remaining codepoints one by one (BLOCK/axis included). */
     @discardableResult
     func insertText(_ text: String) -> Bool {
-        if view.sel_mode == BRD_SEL_BLOCK { return insertBlockText(text) }
         let bytes = Array(text.utf8)
         guard !bytes.isEmpty else { return false }
         let version = doc.pointee.content_version
@@ -22,19 +20,24 @@ extension EditState {
         let grouped = (view.has_selection || view.overwrite)
             && text.unicodeScalars.count > 1 && hasActionableScalar(text)
         if grouped {
-            /* A range group, like the core's own replace transactions:
-             * the undo net record then covers every touched row. */
+            /* A stream selection opens a range group (the undo net record
+             * then covers every touched row); a BLOCK rectangle only needs
+             * the pre-edit snapshot. */
             var pre = captureSnapshot()
-            brd_doc_begin_group_range(doc,
-                                      view.has_selection ? view.sel_row0
-                                                         : view.caret_row,
-                                      view.has_selection ? view.sel_col0
-                                                         : view.caret_col,
-                                      view.has_selection ? view.sel_row1
-                                                         : view.caret_row,
-                                      view.has_selection ? view.sel_col1
-                                                         : view.caret_col,
-                                      true, &pre)
+            if view.sel_mode == BRD_SEL_BLOCK {
+                brd_doc_begin_group_pre(doc, &pre)
+            } else {
+                brd_doc_begin_group_range(doc,
+                                          view.has_selection ? view.sel_row0
+                                                             : view.caret_row,
+                                          view.has_selection ? view.sel_col0
+                                                             : view.caret_col,
+                                          view.has_selection ? view.sel_row1
+                                                             : view.caret_row,
+                                          view.has_selection ? view.sel_col1
+                                                             : view.caret_col,
+                                          true, &pre)
+            }
         }
         var vp = coreViewportNow()
         _ = bytes.withUnsafeBufferPointer {
@@ -54,91 +57,42 @@ extension EditState {
         }
     }
 
-    private func insertBlockText(_ text: String) -> Bool {
-        var changed = false
-        var chunk = String.UnicodeScalarView()
-        var lastWasCR = false
-
-        func flush() -> Bool {
-            guard !chunk.isEmpty else { return false }
-            let piece = Array(String(chunk).utf8)
-            chunk.removeAll(keepingCapacity: true)
-            return blockInsert(piece)
-        }
-
-        for scalar in text.unicodeScalars {
-            if scalar.value == 0x0A && lastWasCR {
-                lastWasCR = false
-                continue
-            }
-            lastWasCR = scalar.value == 0x0D
-            switch scalar.value {
-            case 0x0A, 0x0D:
-                changed = flush() || changed
-                changed = insertNewline() || changed
-            case 0x09:
-                changed = flush() || changed
-                changed = insertTab() || changed
-            case 0x00...0x1F, 0x7F:
-                continue
-            default:
-                chunk.append(scalar)
-            }
-        }
-        changed = flush() || changed
-        return changed
-    }
-
     @discardableResult
     func insertNewline() -> Bool {
-        if blockIsAxis() { return axisEnter() }
-        if view.sel_mode == BRD_SEL_BLOCK { dropBlock() }
         var vp = coreViewportNow()
         return brd_edit_enter(core, nowUs(), &vp)
     }
 
     @discardableResult
     func insertTab(outdent: Bool = false) -> Bool {
-        if view.sel_mode == BRD_SEL_BLOCK { return insertBlockTab(outdent) }
         let version = doc.pointee.content_version
         var vp = coreViewportNow()
         _ = brd_edit_tab(core, outdent, nowUs(), &vp)
         return doc.pointee.content_version != version
     }
 
-    private func insertBlockTab(_ outdent: Bool) -> Bool {
-        if view.blk_c0 == 0 && blockRowsInIndentZone() {
-            return blockIndentZone(outdent)
-        }
-        if outdent { return blockOutdentLeft() }
-        let c0 = view.blk_c0
-        let tab = max(1, Int(tabSize))
-        let stop = (Int(c0) / tab + 1) * tab
-        return blockInsert(blockSpaces(Int32(stop - Int(c0))))
-    }
-
     @discardableResult
     func backspace() -> Bool {
-        if blockIsAxis() { return axisBackspace() }
-        if view.has_selection { return deleteSelection() }
         var vp = coreViewportNow()
         return brd_edit_cmd(core, BRD_EDIT_CMD_DELETE_BACK, nowUs(), &vp)
     }
 
     @discardableResult
     func deleteForward() -> Bool {
-        if blockIsAxis() { return axisDelete() }
-        if view.has_selection { return deleteSelection() }
         var vp = coreViewportNow()
         return brd_edit_cmd(core, BRD_EDIT_CMD_DELETE_FWD, nowUs(), &vp)
     }
 
     @discardableResult
     func deleteSelection() -> Bool {
-        if view.sel_mode == BRD_SEL_BLOCK { return blockDelete() }
         guard view.has_selection else { return false }
+        let version = doc.pointee.content_version
         var vp = coreViewportNow()
-        return brd_edit_cmd(core, BRD_EDIT_CMD_DELETE_BACK, nowUs(), &vp)
+        _ = brd_edit_cmd(core, BRD_EDIT_CMD_DELETE_BACK, nowUs(), &vp)
+        /* A BLOCK rectangle can cover only part of a wide glyph: the
+         * command executes but nothing changes, and the old contract is
+         * false for that no-op. */
+        return doc.pointee.content_version != version
     }
 
     /* Option+Delete / Option+Fn+Delete: the core deletes what one

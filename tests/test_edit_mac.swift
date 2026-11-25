@@ -2177,8 +2177,8 @@ struct TestEditMac {
             state.beginBlock(row: 0, cell: 1)
             state.extendBlock(row: 1, cell: 1)
             MacTest.expect(state.insertTab(), "axis tab")
-            MacTest.expectEq(line(doc, 0), "a   bc", "axis tab row 0")
-            MacTest.expectEq(line(doc, 1), "d   ef", "axis tab row 1")
+            MacTest.expectEq(line(doc, 0), "a\tbc", "axis tab row 0")
+            MacTest.expectEq(line(doc, 1), "d\tef", "axis tab row 1")
             MacTest.expectEq(state.view.blk_c0, Int32(4), "axis tab cell")
             MacTest.expect(state.isBlockAxis, "axis tab keeps the axis")
         }
