@@ -53,6 +53,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
     private var findStatus: NSTextField?
     private var findCaseBox: NSButton?
     private var findWordBox: NSButton?
+    private var findSelBox: NSButton?
     /* Typing is debounced like the win panel (FIND_LIVE_MS): one pass per
      * pause instead of one per keystroke. The highlight list gets the same
      * treatment after document edits. */
@@ -158,7 +159,17 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         } else if closing === findPanel {
             cancelFindQuery()
             cancelFindRefresh()
+            findController?.clearFindRange(rebuild: false)
+            findSelBox?.state = .off
             clearAllFindHighlights()
+        }
+    }
+
+    /* A selection made while the panel was open enables Find in Selection
+     * only after the panel becomes key again. */
+    func windowDidBecomeKey(_ notification: Notification) {
+        if let key = notification.object as? NSWindow, key === findPanel {
+            updateFindSelectionToggle()
         }
     }
 
@@ -576,6 +587,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         find.wholeWord = findWordBox?.state == .on
         if !query.isEmpty { find.query = query }
         findController = find
+        findSelBox?.state = .off
+        updateFindSelectionToggle()
         refreshFindHighlights()
     }
 
@@ -596,6 +609,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         flushFindQuery()
         applyFindQuery()
         let panel = ensureFindPanel()
+        updateFindSelectionToggle()
         panel.makeKeyAndOrderFront(nil)
         if replace {
             panel.makeFirstResponder(replaceField)
@@ -667,6 +681,59 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         findController?.matchCase = findCaseBox?.state == .on
         findController?.wholeWord = findWordBox?.state == .on
         refreshFindHighlights()
+    }
+
+    /* Find in Selection: the tick snapshots the pane's stream selection;
+     * a block selection or no selection refuses the toggle, like win. */
+    @objc func findSelectionChanged(_ sender: NSButton) {
+        flushFindQuery()
+        cancelFindRefresh()
+        guard let find = findController else {
+            sender.state = .off
+            return
+        }
+        if sender.state == .on {
+            guard let captured = captureFindRange() else {
+                sender.state = .off
+                NSSound.beep()
+                find.clearFindRange()
+                updateFindSelectionToggle()
+                refreshFindHighlights()
+                return
+            }
+            find.setFindRange(captured)
+        } else {
+            find.clearFindRange()
+        }
+        updateFindSelectionToggle()
+        refreshFindHighlights()
+    }
+
+    private func currentStreamSelection() -> BrdView? {
+        guard let v = activePane?.state?.view else { return nil }
+        guard v.has_selection, v.sel_mode == BRD_SEL_STREAM else { return nil }
+        guard v.sel_row0 < v.sel_row1
+              || (v.sel_row0 == v.sel_row1 && v.sel_col0 < v.sel_col1)
+        else { return nil }
+        return v
+    }
+
+    private func captureFindRange() -> BrdFindRange? {
+        guard let v = currentStreamSelection() else { return nil }
+        var r = BrdFindRange()
+        r.active = true
+        r.row0 = v.sel_row0
+        r.col0 = UInt32(v.sel_col0)
+        r.row1 = v.sel_row1
+        r.col1 = UInt32(v.sel_col1)
+        return r
+    }
+
+    private func updateFindSelectionToggle() {
+        guard let box = findSelBox else { return }
+        box.state = findController?.inSelection == true ? .on : .off
+        box.isEnabled = findController?.inSelection == true
+                     || currentStreamSelection() != nil
     }
 
     func controlTextDidChange(_ obj: Notification) {
@@ -750,7 +817,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
     private func ensureFindPanel() -> FindPanel {
         if let panel = findPanel { return panel }
         let panel = FindPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 500, height: 148),
+            contentRect: NSRect(x: 0, y: 0, width: 500, height: 184),
             styleMask: [.titled, .closable, .utilityWindow],
             backing: .buffered, defer: false)
         panel.title = "Find and Replace"
@@ -761,6 +828,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         panel.onCancel = { [weak self] in
             self?.cancelFindQuery()
             self?.cancelFindRefresh()
+            self?.findController?.clearFindRange(rebuild: false)
+            self?.findSelBox?.state = .off
             self?.clearAllFindHighlights()
         }
 
@@ -800,8 +869,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         let wordBox = NSButton(checkboxWithTitle: "Whole Word",
                                target: self,
                                action: #selector(findOptionsChanged(_:)))
+        let selBox = NSButton(checkboxWithTitle: "Selection",
+                              target: self,
+                              action: #selector(findSelectionChanged(_:)))
         caseBox.state = findController?.matchCase == true ? .on : .off
         wordBox.state = findController?.wholeWord == true ? .on : .off
+        selBox.state = findController?.inSelection == true ? .on : .off
         let spacer = NSView()
         spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
         let previous = NSButton(title: "Previous", target: self,
@@ -812,12 +885,19 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
                                action: #selector(replaceAction(_:)))
         let replaceAll = NSButton(title: "Replace All", target: self,
                                   action: #selector(replaceAllAction(_:)))
-        let optionRow = NSStackView(views: [caseBox, wordBox, spacer,
-                                            previous, next, replace, replaceAll])
-        optionRow.orientation = .horizontal
-        optionRow.spacing = 8
+        let checkRow = NSStackView(views: [caseBox, wordBox, selBox, spacer])
+        checkRow.orientation = .horizontal
+        checkRow.spacing = 8
+        let buttonRow = NSStackView(views: [previous, next, replace, replaceAll])
+        buttonRow.orientation = .horizontal
+        buttonRow.spacing = 8
+        let buttonSpacer = NSView()
+        buttonSpacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        let buttonsRow = NSStackView(views: [buttonSpacer, buttonRow])
+        buttonsRow.orientation = .horizontal
+        buttonsRow.spacing = 8
 
-        let stack = NSStackView(views: [findRow, replaceRow, optionRow])
+        let stack = NSStackView(views: [findRow, replaceRow, checkRow, buttonsRow])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 10
@@ -838,6 +918,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         findStatus = status
         findCaseBox = caseBox
         findWordBox = wordBox
+        findSelBox = selBox
         updateFindStatus()
         return panel
     }
@@ -972,6 +1053,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         }
         updateTitle()
         if activePane === pane { pane.refreshStatus() }
+        if findController?.inSelection == true {
+            /* byte columns of the snapshot no longer anchor after an edit */
+            findController?.clearFindRange(rebuild: false)
+            findSelBox?.state = .off
+        }
         if findController?.hasQuery == true {
             scheduleFindRefresh()
         }

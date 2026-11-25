@@ -18,6 +18,11 @@ final class FindController {
     private(set) var rank = 0
     private var collectedVersion: UInt32 = 0
     private var collectFresh = false
+    /* Find in Selection: a snapshot of the pane's stream selection taken
+     * when the toggle is turned on; any edit, pane switch or panel close
+     * drops it, like the win widget. */
+    private(set) var range = BrdFindRange()
+    var inSelection: Bool { range.active }
 
     var query = "" {
         didSet { rebuild() }
@@ -31,6 +36,19 @@ final class FindController {
 
     init(state: EditState) {
         self.state = state
+    }
+
+    func setFindRange(_ r: BrdFindRange) {
+        range = r
+        rebuild()
+    }
+
+    /* rebuild=false keeps the current list: the caller is about to edit
+     * the document and its debounced refresh will recollect anyway. */
+    func clearFindRange(rebuild: Bool = true) {
+        guard range.active else { return }
+        range = BrdFindRange()
+        if rebuild { self.rebuild() }
     }
 
     var hasQuery: Bool { !queryBytes.isEmpty }
@@ -73,15 +91,24 @@ final class FindController {
         }
 
         var found = queryBytes.withUnsafeBufferPointer { bp -> Bool in
-            var q = BrdFindQuery(flags: flags, bytes: bp.baseAddress, len: UInt32(bp.count), range: BrdFindRange())
+            var q = BrdFindQuery(flags: flags, bytes: bp.baseAddress, len: UInt32(bp.count), range: range)
             return brd_find_next(doc, &q, fromRow, fromCol, backward,
                                  &hit, &rank)
         }
         if !found {
-            let wrapRow = backward ? state.lineCount : 0
+            let wrapRow: Int32
+            let wrapCol: UInt32
+            if range.active {
+                /* wrap stays inside the captured selection */
+                wrapRow = backward ? range.row1 : range.row0
+                wrapCol = backward ? range.col1 : range.col0
+            } else {
+                wrapRow = backward ? state.lineCount : 0
+                wrapCol = 0
+            }
             found = queryBytes.withUnsafeBufferPointer { bp -> Bool in
-                var q = BrdFindQuery(flags: flags, bytes: bp.baseAddress, len: UInt32(bp.count), range: BrdFindRange())
-                return brd_find_next(doc, &q, wrapRow, 0, backward,
+                var q = BrdFindQuery(flags: flags, bytes: bp.baseAddress, len: UInt32(bp.count), range: range)
+                return brd_find_next(doc, &q, wrapRow, wrapCol, backward,
                                      &hit, &rank)
             }
         }
@@ -137,7 +164,7 @@ final class FindController {
         let flags = self.flags
         let doc = state.documentPointer
         let ok = queryBytes.withUnsafeBufferPointer { bp -> Bool in
-            var q = BrdFindQuery(flags: flags, bytes: bp.baseAddress, len: UInt32(bp.count), range: BrdFindRange())
+            var q = BrdFindQuery(flags: flags, bytes: bp.baseAddress, len: UInt32(bp.count), range: range)
             return brd_find_collect(doc, &q, &raw, &count)
         }
         guard ok, let all = raw else { return 0 }
@@ -183,7 +210,7 @@ final class FindController {
         let flags = self.flags
         let doc = state.documentPointer
         let ok = queryBytes.withUnsafeBufferPointer { bp -> Bool in
-            var q = BrdFindQuery(flags: flags, bytes: bp.baseAddress, len: UInt32(bp.count), range: BrdFindRange())
+            var q = BrdFindQuery(flags: flags, bytes: bp.baseAddress, len: UInt32(bp.count), range: range)
             return brd_find_collect(doc, &q, &raw, &count)
         }
         guard ok, let all = raw else {
