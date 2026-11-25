@@ -363,7 +363,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
               let first = panes.first else { return }
         let state = EditState(doc: doc,
                               dirtyState: first.state?.sharedDirty
-                                  ?? DocumentDirty())
+                                  ?? DocumentDirty(),
+                              clipboard: first.state?.clipboardBackend)
         state.setShowInvisibles(settings?.values.invisibles ?? false)
         state.setCrosshair(settings?.values.crosshair ?? false)
         state.setWrap(first.wordWrap)
@@ -381,6 +382,16 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         split.adjustSubviews()
         if split.bounds.width > 0 {
             split.setPosition(split.bounds.width / 2, ofDividerAt: 0)
+        }
+        /* The second pane starts with the first pane's view (win
+         * parity): caret, selection, anchors and scroll are copied once
+         * the split has given it the real viewport. */
+        if let firstState = first.state {
+            let vp = second.viewport()
+            if state.copyViewFrom(firstState, rows: vp.rows,
+                                  cells: vp.cells) {
+                second.refreshAfterForeignEdit()
+            }
         }
         activePane = second
         window?.makeFirstResponder(second)

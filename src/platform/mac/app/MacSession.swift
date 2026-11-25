@@ -40,8 +40,7 @@ final class MacSession {
             close()
             return nil
         }
-        state = EditState(doc: doc)
-        state?.clipboardBackend = SystemClipboard()
+        state = EditState(doc: doc, clipboard: SystemClipboard())
         autoLanguage = Self.detectLanguage(path: self.path, doc: doc,
                                            isBinary: file?.pointee.is_binary ?? false)
         applyLanguage()

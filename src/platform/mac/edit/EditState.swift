@@ -22,6 +22,7 @@ final class DocumentDirty {
 protocol MacClipboardBackend: AnyObject {
     func readClipboard() -> (bytes: [UInt8], column: Bool)?
     func writeClipboard(_ bytes: [UInt8], column: Bool) -> Bool
+    func hasClipboard() -> Bool
 }
 
 /* Core env callbacks carry no context: the owning EditState travels in
@@ -125,9 +126,11 @@ final class EditState {
     }
 
     init(doc: UnsafeMutablePointer<BrdDoc>,
-         dirtyState: DocumentDirty = DocumentDirty()) {
+         dirtyState: DocumentDirty = DocumentDirty(),
+         clipboard: MacClipboardBackend? = nil) {
         self.doc = doc
         self.dirtyState = dirtyState
+        self.clipboardBackend = clipboard
         core = UnsafeMutablePointer<BrdEditState>.allocate(capacity: 1)
         var env = BrdEditEnv()
         env.ud = Unmanaged.passUnretained(self).toOpaque()
@@ -141,7 +144,9 @@ final class EditState {
                 return false
             }
             let count = clip.bytes.count
-            let buf = malloc(max(1, count))!.assumingMemoryBound(to: UInt8.self)
+            guard count <= Int(UInt32.max),
+                  let raw = malloc(max(1, count)) else { return false }
+            let buf = raw.assumingMemoryBound(to: UInt8.self)
             if count > 0 {
                 _ = clip.bytes.withUnsafeBufferPointer {
                     memcpy(buf, $0.baseAddress!, count)
@@ -173,6 +178,15 @@ final class EditState {
 
     func setFocused(_ on: Bool) {
         brd_edit_set_focus(core, on)
+    }
+
+    /* Split: the new pane starts with the source pane's portable view
+     * (caret, selection, anchors, scroll); the destination keeps its
+     * display flags and its own wrap layout. */
+    @discardableResult
+    func copyViewFrom(_ source: EditState, rows: Int, cells: Int) -> Bool {
+        var vp = coreViewport(rows: rows, cells: cells)
+        return brd_edit_copy_view_from(core, source.core, &vp)
     }
 
     /* ── time and viewport ─────────────────────────────────────────────── */
@@ -444,6 +458,10 @@ final class EditState {
         }
         return true
     }
+
+    /* Advisory gate for the Paste menu: the backend decides, so a split
+     * pane and a test fake answer like the pane's own clipboard. */
+    var canPaste: Bool { clipboardBackend?.hasClipboard() ?? false }
 
     var overwriteEnabled: Bool { view.overwrite }
 

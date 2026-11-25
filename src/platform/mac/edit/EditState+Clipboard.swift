@@ -15,6 +15,10 @@ final class SystemClipboard: MacClipboardBackend {
         return (Array(text.utf8), Self.isColumn(pb))
     }
 
+    func hasClipboard() -> Bool {
+        NSPasteboard.general.string(forType: .string) != nil
+    }
+
     func writeClipboard(_ bytes: [UInt8], column: Bool) -> Bool {
         guard let text = String(bytes: bytes, encoding: .utf8) else {
             return false
@@ -35,7 +39,9 @@ final class SystemClipboard: MacClipboardBackend {
             }
         guard let json, let data = json.data(using: .utf8),
               let obj = try? JSONSerialization.jsonObject(with: data)
-                  as? [String: Any] else { return false }
+                  as? [String: Any],
+              let version = obj["version"] as? NSNumber,
+              version.intValue == 1 else { return false }
         return obj["isBlock"] as? Bool == true
     }
 
@@ -66,14 +72,23 @@ extension EditState {
 
     @discardableResult
     func cut() -> Bool {
+        let version = doc.pointee.content_version
         var vp = coreViewportNow()
-        return brd_edit_cut(core, nowUs(), &vp)
+        let ok = brd_edit_cut(core, nowUs(), &vp)
+        /* A partial-wide BLOCK covers no whole cluster: the command
+         * executes but deletes nothing, and the old contract is false. */
+        return ok && doc.pointee.content_version != version
     }
 
+    /* Read-only view of the selection: the bytes path must not write the
+     * system pasteboard, so the store hook is muted for the call. */
     func selectedText() -> String? {
         var bytes: UnsafeMutablePointer<UInt8>?
         var len: UInt32 = 0
         var column = false
+        let store = core.pointee.env.clip_set
+        core.pointee.env.clip_set = nil
+        defer { core.pointee.env.clip_set = store }
         guard brd_edit_copy(core, &bytes, &len, &column) else { return nil }
         guard let bytes else { return "" }
         defer { free(bytes) }
@@ -128,6 +143,13 @@ extension EditState {
         return out
     }
 
+    /* An empty clip changes nothing unless it covers a rectangle (which
+     * it clears); a bare caret and a zero-width axis are no-ops. */
+    private func emptyPasteNoop() -> Bool {
+        if !view.has_selection { return true }
+        return view.sel_mode == BRD_SEL_BLOCK && blockIsAxis()
+    }
+
     /* External clipboard text as one core paste transaction: line breaks
      * become rows (never bytes inside a line), so a multi-line paste
      * costs one history record and one copy of the old tail. */
@@ -135,15 +157,12 @@ extension EditState {
     func pasteText(_ text: String, column: Bool = false,
                    forceFull: Bool = false) -> Bool {
         let bytes = Array(text.utf8)
-        let hadSelection = view.has_selection
+        if bytes.isEmpty && emptyPasteNoop() { return false }
         var vp = coreViewportNow()
-        let ok = bytes.withUnsafeBufferPointer {
+        return bytes.withUnsafeBufferPointer {
             brd_edit_paste_bytes(core, $0.baseAddress, UInt32($0.count),
                                  column, forceFull, nowUs(), &vp)
         }
-        /* The core treats an empty clip with nothing selected as a
-         * successful no-op; the platform contract is false for it. */
-        return ok && (hadSelection || !bytes.isEmpty)
     }
 
     /* Paste from the platform clipboard (the core reads it through the
@@ -151,6 +170,8 @@ extension EditState {
      * forces the full-duplicate block path. */
     @discardableResult
     func paste(plain: Bool = false) -> Bool {
+        guard let clip = clipboardBackend?.readClipboard() else { return false }
+        if clip.bytes.isEmpty && emptyPasteNoop() { return false }
         var vp = coreViewportNow()
         return brd_edit_paste(core, plain, nowUs(), &vp)
     }

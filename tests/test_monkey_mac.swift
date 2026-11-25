@@ -65,6 +65,12 @@ struct TestMonkeyMac {
                                                 state: state) else {
                     return nil
                 }
+                if let firstState = first.state {
+                    let vp = second.viewport()
+                    _ = state.copyViewFrom(firstState, rows: vp.rows,
+                                           cells: vp.cells)
+                    second.refreshAfterForeignEdit()
+                }
                 self.views = [first, second]
             } else {
                 self.views = [first]
@@ -100,6 +106,7 @@ struct TestMonkeyMac {
                 session: session, state: state, fontSize: 13,
                 lineNumbers: true, wordWrap: false)
             view.attach(session: session, state: state)
+            view.debugInstallClipboard()
             view.debugFocus(true)
             view.debugResize(width: 900, height: 500)
             return view

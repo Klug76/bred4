@@ -1671,7 +1671,7 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
         }
         if menuItem.action == #selector(paste(_:))
             || menuItem.action == #selector(pastePlain(_:)) {
-            return NSPasteboard.general.string(forType: .string) != nil
+            return state.canPaste
         }
         if menuItem.action == #selector(toggleOverwrite(_:)) {
             menuItem.state = state.overwriteEnabled ? .on : .off
