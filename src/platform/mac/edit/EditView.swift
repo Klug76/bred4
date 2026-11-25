@@ -1802,15 +1802,19 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
         if flags.contains(.option) && !state.wrapEnabled {
             blockDrag = true
             state.beginBlock(row: p.row, cell: p.cell)
+            let vp = viewport()
+            state.finishCaret(rows: vp.rows, cells: vp.cells)
         } else if flags.contains(.shift) {
             blockDrag = state.view.sel_mode == BRD_SEL_BLOCK
             state.shiftClick(row: p.row, cell: p.cell)
+            if blockDrag {
+                let vp = viewport()
+                state.finishCaret(rows: vp.rows, cells: vp.cells)
+            }
         } else {
             blockDrag = false
             state.click(row: p.row, cell: p.cell)
         }
-        let vp = viewport()
-        state.finishCaret(rows: vp.rows, cells: vp.cells)
         pullScrollFromState()
         updateStatus()
         restartSeal()
@@ -1824,6 +1828,7 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
 
     override func mouseUp(with event: NSEvent) {
         stopAutoscroll()
+        state?.dragEnd()
         super.mouseUp(with: event)
     }
 

@@ -2,45 +2,6 @@ import Bred4Core
 import Foundation
 
 extension EditState {
-    /* Place the caret from a point in scroll space: a logical row without
-     * wrap, a visual row with it. `cell` is the screen cell; the view has
-     * already added h_scroll to it. Kept for the mouse hit-test until the
-     * click slice moves it behind BrdEditHit. */
-    @discardableResult
-    private func placeCaret(scrollRow: Int32, cell: Int32,
-                            updateGoal: Bool) -> Bool {
-        if wrapEnabled {
-            let total = totalRows
-            let vr = min(max(0, Int(scrollRow)), max(0, total - 1))
-            guard let wr = wrapRow(vr) else { return false }
-            let start = Int(wr.start_cell)
-            let absCell = min(max(start, start + max(0, Int(cell))),
-                              Int(wr.end_cell))
-            guard let col = colOfCellWrapped(row: wr.line,
-                                             cell: UInt32(absCell)) else {
-                return false
-            }
-            view.caret_affinity = (absCell >= Int(wr.end_cell)
-                                   && wr.end_cell > wr.start_cell) ? 1 : 0
-            return setCaret(row: wr.line, col: col, updateGoal: updateGoal)
-        }
-        let target = min(max(0, scrollRow), max(0, lineCount - 1))
-        if view.vspace {
-            let c = max(0, cell)
-            if let cells = lineCellsBounded(target), c >= cells {
-                return setCaretCell(row: target, cell: c,
-                                    byteCol: Int32(brd_doc_line_len(doc, target)),
-                                    updateGoal: updateGoal)
-            }
-            guard let col = colOfCell(row: target, cell: c) else { return false }
-            return setCaretCell(row: target, cell: c,
-                                byteCol: Int32(min(col, UInt32(Int32.max))),
-                                updateGoal: updateGoal)
-        }
-        guard let col = colOfCell(row: target, cell: cell) else { return false }
-        return setCaret(row: target, col: col, updateGoal: updateGoal)
-    }
-
     /* MARK: - Movement */
 
     private func coreMove(_ cmd: Move) -> BrdEditMove {
@@ -71,14 +32,56 @@ extension EditState {
 
     /* MARK: - Mouse */
 
+    /* Resolve a scroll-space point (a visual row under wrap) to the core
+     * hit: logical row and byte column are authoritative, `cell` is set
+     * only without wrap, and `affinity` carries the wrapped-row edge. */
+    func hitTest(scrollRow: Int32, cell: Int32) -> BrdEditHit? {
+        var hit = BrdEditHit()
+        hit.cell = -1
+        hit.affinity = UInt8(BRD_WRAP_AFFINITY_START.rawValue)
+        if wrapEnabled {
+            let total = totalRows
+            let vr = min(max(0, Int(scrollRow)), max(0, total - 1))
+            guard let wr = wrapRow(vr) else { return nil }
+            let start = Int(wr.start_cell)
+            let absCell = min(max(start, start + max(0, Int(cell))),
+                              Int(wr.end_cell))
+            guard let col = colOfCellWrapped(row: wr.line,
+                                             cell: UInt32(absCell)) else {
+                return nil
+            }
+            hit.row = wr.line
+            hit.col = Int32(min(col, UInt32(Int32.max)))
+            hit.affinity = (absCell >= Int(wr.end_cell)
+                            && wr.end_cell > wr.start_cell)
+                ? UInt8(BRD_WRAP_AFFINITY_END.rawValue)
+                : UInt8(BRD_WRAP_AFFINITY_START.rawValue)
+            return hit
+        }
+        let row = min(max(0, scrollRow), max(0, lineCount - 1))
+        hit.row = row
+        hit.cell = max(0, cell)
+        let c = max(0, cell)
+        if view.vspace, let cells = lineCellsBounded(row), c >= cells {
+            hit.col = Int32(brd_doc_line_len(doc, row))
+            return hit
+        }
+        guard let col = colOfCell(row: row, cell: c) else { return nil }
+        hit.col = Int32(min(col, UInt32(Int32.max)))
+        return hit
+    }
+
+    private func coreViewportNow() -> BrdEditViewport {
+        coreViewport(rows: max(1, viewportRows), cells: max(1, viewportCells))
+    }
+
     @discardableResult
     func click(row: Int32, cell: Int32) -> Bool {
-        if blockStarted || view.sel_mode == BRD_SEL_BLOCK { dropBlock() }
-        placeCaret(scrollRow: row, cell: cell, updateGoal: true)
-        brd_view_clear_selection(&core.pointee.view)
-        anchorRow = view.caret_row
-        anchorCol = view.caret_col
-        return true
+        guard var hit = hitTest(scrollRow: row, cell: cell) else {
+            return false
+        }
+        var vp = coreViewportNow()
+        return brd_edit_click(core, BRD_EDIT_CLICK, &hit, nowUs(), &vp)
     }
 
     @discardableResult
@@ -86,11 +89,11 @@ extension EditState {
         if view.sel_mode == BRD_SEL_BLOCK {
             return extendBlock(row: row, cell: cell)
         }
-        if !view.has_selection {
-            anchorRow = view.caret_row
-            anchorCol = view.caret_col
+        guard var hit = hitTest(scrollRow: row, cell: cell) else {
+            return false
         }
-        return extendSelection(toRow: row, cell: cell)
+        var vp = coreViewportNow()
+        return brd_edit_click(core, BRD_EDIT_CLICK_EXTEND, &hit, nowUs(), &vp)
     }
 
     @discardableResult
@@ -98,15 +101,16 @@ extension EditState {
         if view.sel_mode == BRD_SEL_BLOCK {
             return extendBlock(row: row, cell: cell)
         }
-        return extendSelection(toRow: row, cell: cell)
+        guard var hit = hitTest(scrollRow: row, cell: cell) else {
+            return false
+        }
+        var vp = coreViewportNow()
+        brd_edit_drag_to(core, &hit, nowUs(), &vp)
+        return true
     }
 
-    @discardableResult
-    private func extendSelection(toRow row: Int32, cell: Int32) -> Bool {
-        placeCaret(scrollRow: row, cell: cell, updateGoal: true)
-        brd_view_set_stream(&core.pointee.view, anchorRow, anchorCol,
-                            view.caret_row, view.caret_col)
-        return true
+    func dragEnd() {
+        brd_edit_drag_end(core)
     }
 
     @discardableResult

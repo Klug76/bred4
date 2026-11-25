@@ -56,3 +56,12 @@
 **Проверка.** Диффов поведения не найдено: `test_edit_mac` all ok (движение/goal/collapse/vspace/wrap), `test_view_mac` all ok, monkey base/block/split all ok, `ctest -LE perf` 55/55.
 
 **Дальше.** M1c — `hitTest` → `BrdEditHit`, stream click/shift/drag на core, `dragEnd` в mouseUp, убрать лишний `finishCaret` после click (P8).
+## 2026-11-25 — T5.3 M1c: мышь на core, M1 закрыт
+
+**Правки.** `hitTest(scrollRow:cell:)` разрешает точку прокрутки в `BrdEditHit`: логическая строка и байт-колонка авторитетны, `cell` — только без wrap, `affinity` — край визуальной строки, неразрешимая мега-клетка возвращает nil. `click`/`shiftClick`/`dragTo` (stream) → `brd_edit_click`/`brd_edit_drag_to`, `dragEnd` в `mouseUp`; лишний `finishCaret` после core-клика убран (P8), option-block и block-shift остаются Swift и финишируют сами; `placeCaret`/`extendSelection` удалены.
+
+**Гейт.** `ctest -LE perf` 55/55; `test_edit_mac`/`test_view_mac`/`test_monkey_mac` all ok; perf strict: typing 6.1/6.6 мс (бюджет 30/150), caret_move 0.02 (10), paste_64k 14.0 (150), vscroll 22.7 (100), lex 203 мс (3000). **M1 (caret/движение/скролл/view) закрыт.**
+
+**Итог M1.** `EditState+Movement.swift` сжат с 355 до ~170 строк, вся математика движения/кликов — в core; Swift остались обёртки, hit-test, block-ветки и мега-строковые фолбэки `setCaretCell` (P7 до M3). Побочно в ядре закрыт BLOCK h-scroll (`max_scroll_h`), тест `BlockCaretExtendsHorizontalScroll`.
+
+**Дальше.** M2 — правка/undo на core (`text`/`enter`/`tab`/`cmd`), seal через `brd_edit_tick`, P0-снимки для composition/replace; по ритму — отдельный план/аудит среза.
