@@ -82,6 +82,10 @@ B2 закрыт на mac-линии: ядро, mac-панель, tty-защит�
 - ASan на mac (дерево `build/Asan`): `ASAN_OPTIONS=detect_leaks=0
   ./build/Asan/test_brd_search` — 46/46 чисто.
 - Бенчи: `./build/Release/bench_search --filter='Search.Multiline*'`.
+- Живая приёмка Release-бандла 25.11: Cmd+Enter в поле поиска → `foo\nbar`,
+  `0 of 2` → 1 → 2 → wrap, выделение и подсветка на обеих строках спана,
+  Replace/Replace All — «Multi-line: search only» без правки документа,
+  Esc/Cmd+Q чистые.
 
 ## 5. Инварианты и ловушки
 
