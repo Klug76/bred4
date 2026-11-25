@@ -37,6 +37,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
     private var findStatus: NSTextField?
     private var findCaseBox: NSButton?
     private var findWordBox: NSButton?
+    /* Typing is debounced like the win panel (FIND_LIVE_MS): one pass per
+     * pause instead of one per keystroke. */
+    private var findQueryTimer: Timer?
     /* Set when the user already answered the save prompt, so the second
      * close path (window close during termination) does not ask again. */
     private var closeConfirmed = false
@@ -135,6 +138,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         if closing === window {
             closeSession()
         } else if closing === findPanel {
+            cancelFindQuery()
             clearAllFindHighlights()
         }
     }
@@ -540,6 +544,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
     /* MARK: - Find / replace */
 
     private func makeFindController() {
+        cancelFindQuery()
         clearAllFindHighlights()
         guard let state = activePane?.state else {
             findController = nil
@@ -568,6 +573,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
 
     private func presentFindPanel(replace: Bool) {
         commitComposition()
+        flushFindQuery()
+        applyFindQuery()
         let panel = ensureFindPanel()
         panel.makeKeyAndOrderFront(nil)
         if replace {
@@ -588,6 +595,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
     }
 
     private func runFind(backward: Bool) {
+        flushFindQuery()
         guard let find = findController else { return }
         guard find.hasQuery else {
             presentFindPanel(replace: false)
@@ -599,6 +607,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
     }
 
     @objc func replaceAction(_ sender: Any?) {
+        flushFindQuery()
         guard let find = findController else { return }
         if find.current == nil {
             if find.hasQuery { _ = find.next() } else {
@@ -616,6 +625,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
     }
 
     @objc func replaceAllAction(_ sender: Any?) {
+        flushFindQuery()
         guard let find = findController else { return }
         let count = find.replaceAll(with: replaceField?.stringValue ?? "")
         guard count >= 0 else {
@@ -628,6 +638,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
     }
 
     @objc func findOptionsChanged(_ sender: NSButton) {
+        flushFindQuery()
         findController?.matchCase = findCaseBox?.state == .on
         findController?.wholeWord = findWordBox?.state == .on
         refreshFindHighlights()
@@ -637,7 +648,36 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         guard let field = obj.object as? NSTextField, field === findField else {
             return
         }
-        findController?.query = field.stringValue
+        scheduleFindQuery()
+    }
+
+    private func scheduleFindQuery() {
+        findQueryTimer?.invalidate()
+        let timer = Timer(timeInterval: 0.15, repeats: false) { [weak self] _ in
+            guard let self else { return }
+            self.findQueryTimer = nil
+            self.applyFindQuery()
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        findQueryTimer = timer
+    }
+
+    private func cancelFindQuery() {
+        findQueryTimer?.invalidate()
+        findQueryTimer = nil
+    }
+
+    /* A pending keystroke must land before a command reads the query. */
+    private func flushFindQuery() {
+        guard let timer = findQueryTimer else { return }
+        timer.invalidate()
+        findQueryTimer = nil
+        applyFindQuery()
+    }
+
+    private func applyFindQuery() {
+        guard let find = findController, let field = findField else { return }
+        if find.query != field.stringValue { find.query = field.stringValue }
         refreshFindHighlights()
     }
 
@@ -666,7 +706,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         panel.isFloatingPanel = true
         panel.hidesOnDeactivate = false
         panel.delegate = self
-        panel.onCancel = { [weak self] in self?.clearAllFindHighlights() }
+        panel.onCancel = { [weak self] in
+            self?.cancelFindQuery()
+            self?.clearAllFindHighlights()
+        }
 
         let findLabel = NSTextField(labelWithString: "Find:")
         let findField = NSTextField(string: findController?.query ?? "")

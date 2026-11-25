@@ -16,6 +16,8 @@ final class FindController {
     private(set) var current: BrdFindMatch?
     private(set) var total = 0
     private(set) var rank = 0
+    private var collectedVersion: UInt32 = 0
+    private var collectFresh = false
 
     var query = "" {
         didSet { rebuild() }
@@ -91,7 +93,7 @@ final class FindController {
         current = hit
         state.selectMatch(row: hit.row, col: hit.col, len: hit.len,
                           backward: backward)
-        collect()
+        if !matchesFresh { collect() }
         return true
     }
 
@@ -163,6 +165,8 @@ final class FindController {
             total = 0
             rank = 0
             current = nil
+            collectedVersion = state.documentPointer.pointee.content_version
+            collectFresh = true
             return
         }
         var raw: UnsafeMutablePointer<BrdFindMatch>?
@@ -176,6 +180,7 @@ final class FindController {
         guard ok, let all = raw else {
             matches = []
             total = 0
+            collectFresh = false
             return
         }
         let n = Int(count)
@@ -183,11 +188,20 @@ final class FindController {
         matches = Array(UnsafeBufferPointer(start: all, count: keep))
         free(raw)
         total = n
+        collectedVersion = doc.pointee.content_version
+        collectFresh = true
         if let hit = current,
            !matches.contains(where: { same($0, hit) }) {
             current = nil
             rank = 0
         }
+    }
+
+    /* The match list depends on the query, the flags and the document, and
+     * all three recollect on change; a navigation press only moves `rank`. */
+    private var matchesFresh: Bool {
+        collectFresh
+            && collectedVersion == state.documentPointer.pointee.content_version
     }
 
     private var flags: UInt32 {
