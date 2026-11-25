@@ -168,15 +168,98 @@ const uint8_t *brd_memmem(const uint8_t *hay, size_t hay_len,
 
 /* ── matcher ────────────────────────────────────────────────────────── */
 
+/* A pattern with '\n' is a sequence of per-line segments: the document
+ * line break is the only '\n' in the logical text, so segment 0 must end
+ * exactly at a line end, middle segments must equal whole lines, and the
+ * last segment must start a line. */
+typedef struct {
+    uint32_t off;        /* byte offset in pat        */
+    uint32_t len;        /* byte length               */
+    uint32_t cp_start;   /* first index in pat_cp     */
+    uint32_t cp_count;   /* codepoint count           */
+} BrdPatternSeg;
+
 typedef struct {
     const uint8_t *pat;          /* padded copy of the query bytes     */
     uint32_t       pat_len;
     uint32_t      *pat_cp;       /* caseless: folded pattern codepoints */
     uint32_t       pat_cp_count;
+    BrdPatternSeg *seg;          /* non-NULL: multi-line pattern       */
+    uint32_t       seg_count;
     bool           fold;
     bool           whole_word;
     BrdFindRange   range;        /* copied from the query; active = on  */
 } BrdMatcher;
+
+/* Folded-aware whole-line comparison: a middle segment has to consume the
+ * line completely (byte lengths may differ under case folding). */
+static bool seg_equals_line(const BrdMatcher *m, const BrdPatternSeg *s,
+                            const uint8_t *t, uint32_t len)
+{
+    if (!m->fold) {
+        if (s->len != len) return false;
+        return len == 0 || memcmp(t, m->pat + s->off, len) == 0;
+    }
+    uint32_t p = 0;
+    for (uint32_t i = 0; i < s->cp_count; i++) {
+        if (p >= len) return false;
+        if (brd_uni_fold(brd_sesc_cp_at(t + p, len - p))
+            != m->pat_cp[s->cp_start + i])
+            return false;
+        uint32_t n = brd_sesc_seq_len(t + p, len - p);
+        p += n ? n : 1;
+    }
+    return p == len;
+}
+
+/* Suffix match: segment 0 is pinned to the line end. Returns its start. */
+static bool seg_suffix(const BrdMatcher *m, const BrdPatternSeg *s,
+                       const uint8_t *t, uint32_t len, uint32_t *out_start)
+{
+    if (!m->fold) {
+        if (s->len > len) return false;
+        uint32_t start = len - s->len;
+        if (s->len && memcmp(t + start, m->pat + s->off, s->len) != 0)
+            return false;
+        *out_start = start;
+        return true;
+    }
+    uint32_t off = len;
+    for (uint32_t i = s->cp_count; i > 0; i--) {
+        if (off == 0) return false;
+        uint32_t prev = (uint32_t)brd_sesc_prev_off(t, off);
+        if (brd_uni_fold(brd_sesc_cp_at(t + prev, off - prev))
+            != m->pat_cp[s->cp_start + i - 1])
+            return false;
+        off = prev;
+    }
+    *out_start = off;
+    return true;
+}
+
+/* Prefix match: the last segment starts its line. Returns the exclusive
+ * end byte (folded text may consume a different byte count). */
+static bool seg_prefix(const BrdMatcher *m, const BrdPatternSeg *s,
+                       const uint8_t *t, uint32_t len, uint32_t *out_end)
+{
+    if (!m->fold) {
+        if (s->len > len) return false;
+        if (s->len && memcmp(t, m->pat + s->off, s->len) != 0) return false;
+        *out_end = s->len;
+        return true;
+    }
+    uint32_t p = 0;
+    for (uint32_t i = 0; i < s->cp_count; i++) {
+        if (p >= len) return false;
+        if (brd_uni_fold(brd_sesc_cp_at(t + p, len - p))
+            != m->pat_cp[s->cp_start + i])
+            return false;
+        uint32_t n = brd_sesc_seq_len(t + p, len - p);
+        p += n ? n : 1;
+    }
+    *out_end = p;
+    return true;
+}
 
 static bool word_ok(const BrdMatcher *m, const uint8_t *t, uint32_t len,
                     uint32_t start, uint32_t end)
@@ -287,12 +370,85 @@ static bool scan_doc(BrdDoc *doc, const BrdMatcher *m,
 
         uint32_t off = from, col, mlen;
         while (line_next(m, lb.ptr, lb.len, off, limit, &col, &mlen)) {
-            BrdFindMatch hit = { r, col, mlen };
+            BrdFindMatch hit = { r, col, mlen, r, col + mlen };
             if (!fn(ctx, r, &hit)) return false;
             off = col + mlen;
         }
     }
     return true;
+}
+
+/* Multi-line scan. The pattern's '\n' is the document line break, so
+ * segment 0 is pinned to the end of the start line, middle segments must
+ * equal whole lines and the last one starts its line: one candidate per
+ * start row, in document order. Matches are enumerated non-overlapping,
+ * like the single-line path. */
+static bool scan_doc_multiline(BrdDoc *doc, const BrdMatcher *m,
+                               BrdMatchFn fn, void *ctx)
+{
+    int32_t r0 = 0;
+    int32_t r1 = doc->line_count - 1;
+    uint32_t c0 = 0, c1 = 0;
+    if (m->range.active) {
+        r0 = m->range.row0;
+        r1 = m->range.row1;
+        c0 = m->range.col0;
+        c1 = m->range.col1;
+        if (r0 < 0) r0 = 0;
+        if (r1 >= doc->line_count) r1 = doc->line_count - 1;
+        if (r0 > r1) return true;
+    }
+    int32_t span = (int32_t)m->seg_count;
+    if (span > r1 - r0 + 1) return true;
+
+    int32_t last_start = r1 - span + 1;
+    int32_t prev_end_row = -1;
+    uint32_t prev_end_col = 0;
+
+    for (int32_t r = r0; r <= last_start; r++) {
+        BrdLineBytes lb = brd_doc_line_bytes(doc, r);
+        uint32_t start;
+        if (!seg_suffix(m, &m->seg[0], lb.ptr, lb.len, &start)) continue;
+        if (prev_end_row > r
+            || (prev_end_row == r && start < prev_end_col))
+            continue;
+        if (m->range.active && r == r0 && start < c0) continue;
+        /* The start line is still the current one: check its boundary
+         * before another line fetch can recycle the scratch buffer. */
+        if (m->whole_word && start > 0
+            && brd_word_cluster_is_word_before(lb.ptr, lb.len, start))
+            continue;
+
+        bool ok = true;
+        for (int32_t k = 1; k + 1 < span && ok; k++) {
+            BrdLineBytes mb = brd_doc_line_bytes(doc, r + k);
+            ok = seg_equals_line(m, &m->seg[k], mb.ptr, mb.len);
+        }
+        if (!ok) continue;
+
+        int32_t er = r + span - 1;
+        BrdLineBytes eb = brd_doc_line_bytes(doc, er);
+        uint32_t end_col;
+        if (!seg_prefix(m, &m->seg[span - 1], eb.ptr, eb.len, &end_col))
+            continue;
+        if (m->range.active && er == r1 && end_col > c1) continue;
+        if (m->whole_word && end_col < eb.len
+            && brd_word_cluster_is_word(eb.ptr, eb.len, end_col))
+            continue;
+
+        BrdFindMatch hit = { r, start, lb.len - start, er, end_col };
+        if (!fn(ctx, r, &hit)) return false;
+        prev_end_row = er;
+        prev_end_col = end_col;
+    }
+    return true;
+}
+
+static bool scan_any(BrdDoc *doc, const BrdMatcher *m,
+                     BrdMatchFn fn, void *ctx)
+{
+    if (m->seg) return scan_doc_multiline(doc, m, fn, ctx);
+    return scan_doc(doc, m, fn, ctx);
 }
 
 static bool matcher_init(BrdMatcher *m, const BrdFindQuery *q, uint8_t **store)
@@ -303,11 +459,18 @@ static bool matcher_init(BrdMatcher *m, const BrdFindQuery *q, uint8_t **store)
     BrdTextAudit audit;
     if (!brd_sesc_audit(q->bytes, q->len, &audit)) return false;
 
+    /* A query has no line model: '\r' is meaningless, and '\n' is the
+     * line-break wildcard. */
+    if (q->len && memchr(q->bytes, '\r', q->len)) return false;
+    const uint8_t *lf = q->len ? memchr(q->bytes, '\n', q->len) : NULL;
+
     m->fold = (q->flags & BRD_FIND_MATCH_CASE) == 0;
     m->whole_word = (q->flags & BRD_FIND_WHOLE_WORD) != 0;
     m->range = q->range;
     m->pat_cp = NULL;
     m->pat_cp_count = 0;
+    m->seg = NULL;
+    m->seg_count = 0;
 
     uint8_t *pat = (uint8_t *)malloc((size_t)q->len + 2);
     if (!pat) {
@@ -346,6 +509,44 @@ static bool matcher_init(BrdMatcher *m, const BrdFindQuery *q, uint8_t **store)
         m->pat_cp = cps;
         m->pat_cp_count = i;
     }
+    if (lf) {
+        uint32_t seg_count = 1;
+        for (uint32_t i = 0; i < q->len; i++)
+            if (pat[i] == '\n') seg_count++;
+        BrdPatternSeg *seg = (BrdPatternSeg *)calloc(
+            seg_count, sizeof(BrdPatternSeg));
+        if (!seg) {
+            brd_oom_report("malloc", "brd_search.segments",
+                           (size_t)seg_count * sizeof(BrdPatternSeg), NULL);
+            free(pat);
+            free(m->pat_cp);
+            m->pat_cp = NULL;
+            m->pat = NULL;
+            m->pat_len = 0;
+            *store = NULL;
+            return false;
+        }
+        uint32_t s = 0, seg_off = 0, seg_cp = 0, cp = 0;
+        for (uint32_t i = 0; i < q->len; cp++) {
+            if (pat[i] == '\n') {
+                seg[s].off = seg_off;
+                seg[s].len = i - seg_off;
+                seg[s].cp_start = seg_cp;
+                seg[s].cp_count = cp - seg_cp;
+                s++;
+                seg_off = ++i;
+                seg_cp = cp + 1;
+                continue;
+            }
+            i += brd_sesc_seq_len(pat + i, q->len - i);
+        }
+        seg[s].off = seg_off;
+        seg[s].len = q->len - seg_off;
+        seg[s].cp_start = seg_cp;
+        seg[s].cp_count = cp - seg_cp;
+        m->seg = seg;
+        m->seg_count = s + 1;
+    }
     return true;
 }
 
@@ -353,6 +554,7 @@ static void matcher_free(BrdMatcher *m, uint8_t *store)
 {
     free(store);
     free(m->pat_cp);
+    free(m->seg);
 }
 
 /* ── document scan ──────────────────────────────────────────────────── */
@@ -367,18 +569,26 @@ typedef struct {
     int32_t      hit_rank;
 } SearchCtx;
 
+static bool pos_ge(int32_t row, uint32_t col, int32_t at_row, uint32_t at_col)
+{
+    return row > at_row || (row == at_row && col >= at_col);
+}
+
+static bool pos_le(int32_t row, uint32_t col, int32_t at_row, uint32_t at_col)
+{
+    return row < at_row || (row == at_row && col <= at_col);
+}
+
 static bool search_sink(void *vctx, int32_t row, const BrdFindMatch *m)
 {
     SearchCtx *c = (SearchCtx *)vctx;
+    (void)row;
     c->index++;
     bool qualifies;
     if (!c->backward)
-        qualifies = row > c->from_row
-                 || (row == c->from_row && m->col >= c->from_col);
+        qualifies = pos_ge(m->row, m->col, c->from_row, c->from_col);
     else
-        qualifies = row < c->from_row
-                 || (row == c->from_row
-                     && (uint64_t)m->col + m->len <= c->from_col);
+        qualifies = pos_le(m->end_row, m->end_col, c->from_row, c->from_col);
     if (qualifies && (!c->found || c->backward)) {
         c->hit = *m;
         c->hit_rank = c->index;
@@ -439,8 +649,8 @@ bool brd_find_search(BrdDoc *doc, const BrdFindQuery *q,
     uint8_t *store = NULL;
     if (!matcher_init(&m, q, &store)) return false;
 
-    SearchCtx ctx = { from_row, from_col, backward, 0, false, { 0, 0, 0 }, 0 };
-    scan_doc(doc, &m, search_sink, &ctx);
+    SearchCtx ctx = { from_row, from_col, backward, 0, false, { 0, 0, 0, 0, 0 }, 0 };
+    scan_any(doc, &m, search_sink, &ctx);
 
     matcher_free(&m, store);
 
@@ -473,12 +683,9 @@ static bool next_sink(void *vctx, int32_t row, const BrdFindMatch *m)
     c->index++;
     bool qualifies;
     if (!c->backward)
-        qualifies = row > c->from_row
-                 || (row == c->from_row && m->col >= c->from_col);
+        qualifies = pos_ge(m->row, m->col, c->from_row, c->from_col);
     else
-        qualifies = row < c->from_row
-                 || (row == c->from_row
-                     && (uint64_t)m->col + m->len <= c->from_col);
+        qualifies = pos_le(m->end_row, m->end_col, c->from_row, c->from_col);
     if (qualifies) {
         c->hit = *m;
         c->rank = c->index;
@@ -501,8 +708,8 @@ bool brd_find_next(BrdDoc *doc, const BrdFindQuery *q,
     uint8_t *store = NULL;
     if (!matcher_init(&m, q, &store)) return false;
 
-    NextCtx ctx = { from_row, from_col, backward, 0, 0, false, { 0, 0, 0 } };
-    scan_doc(doc, &m, next_sink, &ctx);
+    NextCtx ctx = { from_row, from_col, backward, 0, 0, false, { 0, 0, 0, 0, 0 } };
+    scan_any(doc, &m, next_sink, &ctx);
 
     matcher_free(&m, store);
 
@@ -557,7 +764,7 @@ static bool collect_impl(BrdDoc *doc, const BrdFindQuery *q, int32_t cap,
     if (!matcher_init(&m, q, &store)) return false;
 
     CollectCtx ctx = { NULL, 0, 0, 0, cap, false };
-    bool complete = scan_doc(doc, &m, collect_sink, &ctx);
+    bool complete = scan_any(doc, &m, collect_sink, &ctx);
 
     matcher_free(&m, store);
 
@@ -605,7 +812,7 @@ bool brd_find_count(BrdDoc *doc, const BrdFindQuery *q, int32_t *out_total)
     if (!matcher_init(&m, q, &store)) return false;
 
     int32_t total = 0;
-    (void)scan_doc(doc, &m, count_sink, &total);
+    (void)scan_any(doc, &m, count_sink, &total);
 
     matcher_free(&m, store);
 

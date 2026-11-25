@@ -744,6 +744,9 @@ bool win_edit_replace_one(HWND hwnd, const uint8_t *pattern, uint32_t len,
 
     const BrdFindMatch *hp = brd_edit_find_hit(&st->core);
     if (!hp) return false;
+    /* A multi-line pattern has no same-line replace path (the delete below
+     * would leave the rest of the match behind). */
+    if (hp->end_row != hp->row) return false;
     BrdFindMatch hit = *hp;
     BrdOpSelSnap pre = sel_snap_of(st);
     brd_doc_begin_group_range(doc, hit.row, (int)hit.col,

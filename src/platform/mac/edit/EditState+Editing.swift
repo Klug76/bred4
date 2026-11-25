@@ -444,16 +444,23 @@ extension EditState {
     var documentPointer: UnsafeMutablePointer<BrdDoc> { doc }
 
     /* Put the caret on the far edge of a find hit and select the match;
-     * backward search keeps the caret at its start. */
-    func selectMatch(row: Int32, col: UInt32, len: UInt32, backward: Bool) {
+     * backward search keeps the caret at its start. A multi-line pattern
+     * yields a span across rows. */
+    func selectMatch(row: Int32, col: UInt32, endRow: Int32, endCol: UInt32,
+                     backward: Bool) {
         blockStarted = false
-        let start = col
-        let end = col + len
-        anchorRow = row
-        anchorCol = Int32(backward ? end : start)
+        let lastRow = max(0, lineCount - 1)
+        let startRow = min(max(0, row), lastRow)
+        let stopRow = min(max(startRow, endRow), lastRow)
+        let start = min(col, brd_doc_line_len(doc, startRow))
+        let stop = min(endCol, brd_doc_line_len(doc, stopRow))
+        anchorRow = backward ? stopRow : startRow
+        anchorCol = Int32(backward ? stop : start)
         view.caret_affinity = 0
-        setCaret(row: row, col: backward ? start : end, updateGoal: true)
-        brd_view_set_stream(&view, row, Int32(start), row, Int32(end))
+        setCaret(row: backward ? startRow : stopRow,
+                 col: backward ? start : stop, updateGoal: true)
+        brd_view_set_stream(&view, startRow, Int32(start),
+                            stopRow, Int32(stop))
     }
 
     /* F8/Shift+F8: put the selection on the span reported by brd_diag_next

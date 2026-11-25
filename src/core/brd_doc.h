@@ -68,11 +68,17 @@ typedef struct {
 } BrdLine;
 
 /* A match span as reported by brd_search and consumed by
- * brd_doc_replace_matches. Columns are byte offsets. */
+ * brd_doc_replace_matches. Columns are byte offsets. A pattern may carry
+ * '\n' (multi-line search): the match then starts on `row` with `len`
+ * bytes (the rest of that line) and ends at `end_row`/`end_col`. For a
+ * single-line match end_row == row and end_col == col + len. The replace
+ * APIs accept single-line matches only. */
 typedef struct {
     int32_t  row;
     uint32_t col;
     uint32_t len;
+    int32_t  end_row;
+    uint32_t end_col;   /* exclusive */
 } BrdFindMatch;
 
 /* One same-line replacement for brd_doc_replace_spans. Spans are applied

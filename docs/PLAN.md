@@ -322,8 +322,10 @@ Two-Way (Crochemore–Perrin, мусевский memmem эталон), caseless 
 replace-all, один линейный проход на действие. `brd_doc_replace_matches` +
 `BRD_OP_REPLACE_SERIES`: одна undo-операция, один `content_version`, одно
 series-уведомление (`BrdEditInfo.is_series`, квады `{row,col_before,old_len,new_len,
-col_after}`) — серия однострочная (v1), число строк не меняется; полный
-`BrdLine[]`-swap под многострочные вхождения — backlog. Платформа: виджет
+col_after}`) — серия однострочная (v1), число строк не меняется. Многострочные
+вхождения закрыты 25.11: замена — `BrdEditInfo.is_block`/`BRD_OP_REPLACE_BLOCK` (B1),
+поиск по шаблону с `\n` — сегментный матчер и спан `BrdFindMatch.end_row/end_col` (B2);
+замена многострочного *шаблона* (спан через строки) осталась backlog. Платформа: виджет
 `win_find.c` (оверлей в правом верхнем углу активной панели, комбо с историей 16,
 тогглы Aa/ab/↻ — loop включён по умолчанию, кнопка отключает, кнопка ×,
 счётчик, тосты, TaskDialog на «заменить всё»; Ctrl+F всегда открывает строку

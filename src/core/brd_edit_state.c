@@ -5593,13 +5593,20 @@ void brd_edit_select_match(BrdEditState *st, const BrdFindMatch *hit,
     if (row >= v->doc->line_count) row = v->doc->line_count - 1;
     int32_t len = (int32_t)brd_doc_line_len(v->doc, row);
     int32_t start = hit->col > (uint32_t)len ? len : (int32_t)hit->col;
-    int32_t end = start + (int32_t)hit->len;
-    if (end > len) end = len;
 
-    st->anchor_row = row;
+    int end_row = hit->end_row;
+    if (end_row < row) end_row = row;
+    if (end_row >= v->doc->line_count) end_row = v->doc->line_count - 1;
+    int32_t end_len = (int32_t)brd_doc_line_len(v->doc, end_row);
+    int32_t end = hit->end_col > (uint32_t)end_len
+                ? end_len : (int32_t)hit->end_col;
+    if (end_row == row && end < start) end = start;
+
+    st->anchor_row = backward ? end_row : row;
     st->anchor_col = backward ? end : start;
-    brd_edit_set_caret(st, row, backward ? start : end, true);
-    brd_view_set_stream(v, row, st->anchor_col,
+    brd_edit_set_caret(st, backward ? row : end_row,
+                       backward ? start : end, true);
+    brd_view_set_stream(v, st->anchor_row, st->anchor_col,
                         v->caret_row, v->caret_col);
     st->banchor_row  = v->caret_row;
     st->banchor_cell = (int32_t)edit_cell_of_col(
@@ -5671,11 +5678,14 @@ bool brd_edit_find(BrdEditState *st, const BrdFindQuery *q, bool backward,
         from_row = st->find_hit.row;
         from_col = st->find_hit.col;
     } else if (fresh
-               && st->find_hit.row == from_row
-               && from_col >= st->find_hit.col
-               && from_col <= st->find_hit.col + st->find_hit.len) {
-        from_col = backward ? st->find_hit.col
-                            : st->find_hit.col + st->find_hit.len;
+               && (from_row > st->find_hit.row
+                   || (from_row == st->find_hit.row
+                       && from_col >= st->find_hit.col))
+               && (from_row < st->find_hit.end_row
+                   || (from_row == st->find_hit.end_row
+                       && from_col <= st->find_hit.end_col))) {
+        from_row = backward ? st->find_hit.row : st->find_hit.end_row;
+        from_col = backward ? st->find_hit.col : st->find_hit.end_col;
     }
     return es_find_run(st, q, backward, wrap, from_row, from_col,
                        now_us, vp, out);

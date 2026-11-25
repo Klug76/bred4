@@ -12,6 +12,7 @@ struct TestFindMac {
         testReplaceOne()
         testReplaceAll()
         testReplaceMultiline()
+        testMultiLinePattern()
         testFindInSelection()
         MacTest.finish()
     }
@@ -236,6 +237,57 @@ struct TestFindMac {
             MacTest.expectEq(find.total, 0, "replace-one clears matches")
             MacTest.expect(state.undo(), "replace-one is one undo")
             MacTest.expectEq(line(doc, 0), "foo bar", "replace-one undo")
+        }
+    }
+
+    /* A pattern with "\n" (typed as the two visible characters) matches
+     * across line breaks; navigation selects the whole span. Replace is
+     * refused: a spanning match needs its own core op. */
+    private static func testMultiLinePattern() {
+        withDoc("foo\nbar\nkeep\nfoo\nbar") { doc in
+            let state = EditState(doc: doc)
+            let find = FindController(state: state)
+            find.query = "foo\\nbar"
+            MacTest.expectEq(find.total, 2, "multi-line pattern total")
+            MacTest.expectEq(find.matches.count, 2, "multi-line highlight count")
+
+            MacTest.expect(find.next(), "first multi-line hit")
+            MacTest.expectEq(find.current?.row, Int32(0), "hit starts on row 0")
+            MacTest.expectEq(find.current?.end_row, Int32(1), "hit ends on row 1")
+            MacTest.expectEq(find.current?.end_col, UInt32(3), "hit covers bar")
+            MacTest.expectEq(state.view.sel_row0, Int32(0), "selection start row")
+            MacTest.expectEq(state.view.sel_row1, Int32(1), "selection end row")
+            MacTest.expectEq(state.view.sel_col1, Int32(3), "selection end col")
+            MacTest.expectEq(state.view.caret_row, Int32(1), "caret end row")
+            MacTest.expectEq(state.view.caret_col, Int32(3), "caret end col")
+
+            MacTest.expect(find.next(), "second multi-line hit")
+            MacTest.expectEq(find.current?.row, Int32(3), "second hit row")
+            MacTest.expectEq(find.rank, 2, "second hit rank")
+
+            MacTest.expect(find.next(), "multi-line next wraps")
+            MacTest.expectEq(find.rank, 1, "wrap rank")
+            MacTest.expectEq(find.status, "1 of 2", "status counts spans")
+
+            /* a real LF in the query means the same thing */
+            find.query = "foo\nbar"
+            MacTest.expectEq(find.total, 2, "real LF query total")
+
+            let version = doc.pointee.content_version
+            MacTest.expect(find.next(), "hit before replace")
+            MacTest.expect(find.replaceCurrent(with: "X") == false,
+                           "replace refuses a spanning match")
+            MacTest.expectEq(find.replaceFailure, .multiLineMatch,
+                             "replace failure is reported")
+            MacTest.expectEq(doc.pointee.content_version, version,
+                             "refused replace leaves the document alone")
+
+            MacTest.expectEq(find.replaceAll(with: "X"), -2,
+                             "replace-all refuses spanning matches")
+            MacTest.expectEq(doc.pointee.content_version, version,
+                             "refused replace-all leaves the document alone")
+            MacTest.expectEq(line(doc, 0), "foo", "row 0 untouched")
+            MacTest.expectEq(line(doc, 1), "bar", "row 1 untouched")
         }
     }
 

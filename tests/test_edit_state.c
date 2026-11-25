@@ -3074,6 +3074,54 @@ UTEST(EditState, FindBackwardPlacesCaretAtStart)
     es_close(&e);
 }
 
+UTEST(EditState, FindSelectsMultiLineSpan)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, "foo\nbar\nfoo\nbar"));
+    BrdFindQuery q = { .flags = 0, .bytes = (const uint8_t *)"foo\nbar",
+                       .len = 7 };
+    BrdEditFind out;
+    ES_EXPECT(brd_edit_find(&e.st, &q, false, false, false, 0, vp_std(),
+                            &out));
+    ES_EXPECT(out.found && out.total == 2 && out.rank == 1);
+    es_expect_sel(&e, 0, 0, 1, 3);
+    es_expect_caret(&e, 1, 3);
+
+    ES_EXPECT(brd_edit_find(&e.st, &q, false, false, false, 0, vp_std(),
+                            &out));
+    ES_EXPECT(out.rank == 2);
+    es_expect_sel(&e, 2, 0, 3, 3);
+    es_expect_caret(&e, 3, 3);
+
+    const BrdFindMatch *hit = brd_edit_find_hit(&e.st);
+    ES_EXPECT(hit != NULL && hit->row == 2 && hit->col == 0
+              && hit->end_row == 3 && hit->end_col == 3);
+
+    /* backward from the far edge steps to the previous match */
+    ES_EXPECT(brd_edit_find(&e.st, &q, true, false, false, 0, vp_std(),
+                            &out));
+    ES_EXPECT(out.rank == 1);
+    es_expect_sel(&e, 0, 0, 1, 3);
+    es_expect_caret(&e, 0, 0);
+
+    /* there is nothing before the first match */
+    ES_EXPECT(!brd_edit_find(&e.st, &q, true, false, false, 0, vp_std(),
+                             &out));
+    ES_EXPECT(!out.found && out.total == 2);
+
+    /* a fresh backward search from the document end lands on the last */
+    brd_edit_find_clear(&e.st);
+    brd_edit_set_caret(&e.st, 3, 3, true);
+    ES_EXPECT(brd_edit_find(&e.st, &q, true, false, false, 0, vp_std(),
+                            &out));
+    ES_EXPECT(out.rank == 2);
+    es_expect_sel(&e, 2, 0, 3, 3);
+    es_expect_caret(&e, 2, 0);
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
 UTEST(EditState, FindLiveUsesAnchor)
 {
     es_fail = 0;
