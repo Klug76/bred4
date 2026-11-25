@@ -6,9 +6,12 @@ extension EditState {
 
     /* Typed text arrives as UTF-8: the core turns CR/CRLF/LF into Enter,
      * Tab into the tab command, drops the rest of the C0 range and types
-     * the remaining codepoints one by one (BLOCK/axis included). */
+     * the remaining codepoints one by one. A BLOCK rectangle takes the
+     * chunk as a whole (one insert per row), otherwise the first codepoint
+     * would replace the rectangle and the rest would land as stream text. */
     @discardableResult
     func insertText(_ text: String) -> Bool {
+        if view.sel_mode == BRD_SEL_BLOCK { return insertBlockText(text) }
         let bytes = Array(text.utf8)
         guard !bytes.isEmpty else { return false }
         let version = doc.pointee.content_version
@@ -21,23 +24,18 @@ extension EditState {
             && text.unicodeScalars.count > 1 && hasActionableScalar(text)
         if grouped {
             /* A stream selection opens a range group (the undo net record
-             * then covers every touched row); a BLOCK rectangle only needs
-             * the pre-edit snapshot. */
+             * then covers every touched row). */
             var pre = captureSnapshot()
-            if view.sel_mode == BRD_SEL_BLOCK {
-                brd_doc_begin_group_pre(doc, &pre)
-            } else {
-                brd_doc_begin_group_range(doc,
-                                          view.has_selection ? view.sel_row0
-                                                             : view.caret_row,
-                                          view.has_selection ? view.sel_col0
-                                                             : view.caret_col,
-                                          view.has_selection ? view.sel_row1
-                                                             : view.caret_row,
-                                          view.has_selection ? view.sel_col1
-                                                             : view.caret_col,
-                                          true, &pre)
-            }
+            brd_doc_begin_group_range(doc,
+                                      view.has_selection ? view.sel_row0
+                                                         : view.caret_row,
+                                      view.has_selection ? view.sel_col0
+                                                         : view.caret_col,
+                                      view.has_selection ? view.sel_row1
+                                                         : view.caret_row,
+                                      view.has_selection ? view.sel_col1
+                                                         : view.caret_col,
+                                      true, &pre)
         }
         var vp = coreViewportNow()
         _ = bytes.withUnsafeBufferPointer {
@@ -50,6 +48,61 @@ extension EditState {
         return doc.pointee.content_version != version
     }
 
+    /* Chunk typing over a rectangle: plain runs go to the block engine as
+     * one payload (all rows in one history record); a line break or a tab
+     * inside the chunk is its own command, after which the block is gone
+     * and the rest of the chunk types as stream text. */
+    private func insertBlockText(_ text: String) -> Bool {
+        let version = doc.pointee.content_version
+        var chunk = [UInt8]()
+        chunk.reserveCapacity(text.utf8.count)
+        var lastWasCR = false
+        let grouped = text.unicodeScalars.count > 1 && hasActionableScalar(text)
+        if grouped {
+            var pre = captureSnapshot()
+            brd_doc_begin_group_pre(doc, &pre)
+        }
+
+        func flush() -> Bool {
+            guard !chunk.isEmpty else { return false }
+            defer { chunk.removeAll(keepingCapacity: true) }
+            var vp = coreViewportNow()
+            if view.sel_mode == BRD_SEL_BLOCK {
+                return chunk.withUnsafeBufferPointer {
+                    brd_edit_block_insert(core, $0.baseAddress,
+                                          UInt32($0.count), nowUs(), &vp)
+                }
+            }
+            return chunk.withUnsafeBufferPointer {
+                brd_edit_text(core, $0.baseAddress, UInt32($0.count),
+                              nowUs(), &vp)
+            }
+        }
+
+        for scalar in text.unicodeScalars {
+            if scalar.value == 0x0A && lastWasCR {
+                lastWasCR = false
+                continue
+            }
+            lastWasCR = scalar.value == 0x0D
+            switch scalar.value {
+            case 0x0A, 0x0D:
+                _ = flush()
+                _ = insertNewline()
+            case 0x09:
+                _ = flush()
+                _ = insertTab()
+            case 0x00...0x1F, 0x7F:
+                continue
+            default:
+                chunk.append(contentsOf: String(scalar).utf8)
+            }
+        }
+        _ = flush()
+        if grouped { brd_doc_end_group(doc) }
+        return doc.pointee.content_version != version
+    }
+
     private func hasActionableScalar(_ text: String) -> Bool {
         text.unicodeScalars.contains {
             $0.value == 0x09 || $0.value == 0x0A || $0.value == 0x0D
@@ -59,6 +112,11 @@ extension EditState {
 
     @discardableResult
     func insertNewline() -> Bool {
+        /* A rectangle is dropped by the platform so the active cell
+         * survives under virtual space (the core drop clears it, and an
+         * Enter inside a tab must split at the cell). The axis goes to
+         * the core, which breaks every row itself. */
+        if view.sel_mode == BRD_SEL_BLOCK && !blockIsAxis() { dropBlock() }
         var vp = coreViewportNow()
         return brd_edit_enter(core, nowUs(), &vp)
     }
@@ -73,14 +131,22 @@ extension EditState {
 
     @discardableResult
     func backspace() -> Bool {
+        let blockNoop = view.sel_mode == BRD_SEL_BLOCK
+        let version = doc.pointee.content_version
         var vp = coreViewportNow()
-        return brd_edit_cmd(core, BRD_EDIT_CMD_DELETE_BACK, nowUs(), &vp)
+        let ok = brd_edit_cmd(core, BRD_EDIT_CMD_DELETE_BACK, nowUs(), &vp)
+        if blockNoop && doc.pointee.content_version == version { return false }
+        return ok
     }
 
     @discardableResult
     func deleteForward() -> Bool {
+        let blockNoop = view.sel_mode == BRD_SEL_BLOCK
+        let version = doc.pointee.content_version
         var vp = coreViewportNow()
-        return brd_edit_cmd(core, BRD_EDIT_CMD_DELETE_FWD, nowUs(), &vp)
+        let ok = brd_edit_cmd(core, BRD_EDIT_CMD_DELETE_FWD, nowUs(), &vp)
+        if blockNoop && doc.pointee.content_version == version { return false }
+        return ok
     }
 
     @discardableResult

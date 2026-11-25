@@ -4375,11 +4375,14 @@ static bool es_block_delete(BrdEditState *st, uint64_t now_us,
     if (v->sel_mode != BRD_SEL_BLOCK || !v->has_selection) return false;
     int r0 = v->blk_r0, r1 = v->blk_r1;
     uint32_t c0 = (uint32_t)v->blk_c0, c1 = (uint32_t)v->blk_c1;
+    int active = v->caret_row;
+    if (active < r0) active = r0;
+    if (active > r1) active = r1;
     EsBlockEdit be;
     if (!es_block_apply(st, r0, r1, c0, c1, false, NULL, 0,
                         NULL, NULL, NULL, &be))
         return false;
-    es_block_commit(st, &be, r0, (int32_t)c0, now_us, vp);
+    es_block_commit(st, &be, active, (int32_t)c0, now_us, vp);
     return true;
 }
 
@@ -4392,12 +4395,34 @@ static bool es_block_replace(BrdEditState *st, const uint8_t *payload,
     if (!payload && len) return false;
     int r0 = v->blk_r0, r1 = v->blk_r1;
     uint32_t c0 = (uint32_t)v->blk_c0, c1 = (uint32_t)v->blk_c1;
+    int active = v->caret_row;
+    if (active < r0) active = r0;
+    if (active > r1) active = r1;
     EsBlockEdit be;
     if (!es_block_apply(st, r0, r1, c0, c1, true, payload, len,
                         NULL, NULL, NULL, &be))
         return false;
-    es_block_commit(st, &be, r0, (int32_t)c0, now_us, vp);
+    /* The caret continues after the payload on the ACTIVE row: the next
+     * keystroke must extend the replacement there, not jump to the top
+     * row's left edge. */
+    int32_t out_cell = (int32_t)es_paste_cells_from(
+        c0, payload, len, v->doc ? v->doc->tab_size : 4);
+    es_block_commit(st, &be, active, out_cell, now_us, vp);
     return true;
+}
+
+/* A whole UTF-8 payload into a BLOCK: one edit per row, so an IME or
+ * dictation chunk replaces the rectangle as a whole instead of typing
+ * the first codepoint into it and the rest as stream text. */
+bool brd_edit_block_insert(BrdEditState *st, const uint8_t *utf8, uint32_t len,
+                           uint64_t now_us, const BrdEditViewport *vp)
+{
+    if (!st || !vp || !st->view.doc || !utf8 || len == 0) return false;
+    if (st->view.sel_mode != BRD_SEL_BLOCK || !st->view.has_selection)
+        return false;
+    if (es_block_is_axis(st))
+        return es_block_axis_insert(st, utf8, len, now_us, vp);
+    return es_block_replace(st, utf8, len, now_us, vp);
 }
 
 /* Indent/outdent the block rows in the leading-whitespace zone, keeping
@@ -4856,10 +4881,10 @@ static bool es_block_move(BrdEditState *st, BrdEditMove cmd, bool extend,
     case BRD_EDIT_MOVE_BLOCK_LINE_UP:    row--; break;
     case BRD_EDIT_MOVE_BLOCK_LINE_DOWN:  row++; break;
     case BRD_EDIT_MOVE_BLOCK_PAGE_UP:
-        row -= vp->rows > 0 ? vp->rows : 1;
+        row -= vp->rows;
         break;
     case BRD_EDIT_MOVE_BLOCK_PAGE_DOWN:
-        row += vp->rows > 0 ? vp->rows : 1;
+        row += vp->rows;
         break;
     default: return false;
     }
