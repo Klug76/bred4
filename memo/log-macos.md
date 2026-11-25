@@ -132,3 +132,10 @@ Dock-pin, сделанный пользователем, лёг на `build/bred
 **mac UI.** Поле замены принимает `\n`: Cmd+Enter вставляет видимые два символа, реальный LF из буфера тоже проходит, `\\` даёт один `\`, CR по-прежнему отвергается. `FindController` выбирает block-путь по наличию LF; Replace One тоже умеет multi-line.
 
 **Проверка.** `test_brd_search` 33/33 (3 новых: один run с undo/redo и `brd_doc_validate`, два run'а с нетронутыми строками и маппингом точки, EOL при split), `test_find_mac` зелёный (multi-line Replace All и Replace One, одна undo), `ctest -LE perf` 55/55, ASan-прогон `test_brd_search` чист. `Replace.AllMultiline100k` (100k матчей → 200k строк + undo) — 140 мс; до фикса O(n²) в построении payload было 11.3 с (для каждой строки run'а перебирались все матчи run'а).
+## 2026-11-25 — живая приёмка B1 в mac GUI
+
+**Сценарий.** Release-бандл открыл `accept.txt` («foo bar foo / keep line / foo tail»), Cmd+F → «foo» (3 совпадения), Cmd+Opt+F → поле замены, Cmd+Enter + «X» + «Y», Replace All.
+
+**Найденный дефект.** Первая сборка Cmd+Enter проглотила: AppKit мапит аккорд в `insertNewlineIgnoringFieldEditor:`, а не в `insertNewline:`, поэтому делегат `control(_:textView:doCommandBy:)` не срабатывал (в поле осталось «XY», перевод строки не вставился). Фикс: `FindPanel.performKeyEquivalent` перехватывает Cmd+Return, пока первым респондером стоит поле замены, и вставляет видимые `\n`. Делегатный метод удалён.
+
+**Результат приёмки.** Replace All дал ровно 6 строк: `X`, `Y bar X`, `Y`, `keep line`, `X`, `Y tail` (два run'а: строка 0 и строка 2, `keep line` не тронута), статус «No results». Cmd+Z вернул исходные 3 строки одной отменой, Save снова disabled (документ на точке загрузки), Cmd+Q закрыл приложение без промпта; процесс завершился, `pgrep bred4` пуст. Подсветка/счётчик после Cmd+Opt+F показали «1 of 3».

@@ -1,9 +1,25 @@
 import Bred4Core
 import AppKit
 
-/* Utility panel: Esc closes it and drops the match highlights. */
+/* Utility panel: Esc closes it and drops the match highlights. Cmd+Enter
+ * writes a visible "\n" into the replacement field — the controller turns
+ * it into a line break. Key-equivalent level is used because AppKit maps
+ * the chord to insertNewlineIgnoringFieldEditor:, which a single-line
+ * field editor silently drops. */
 final class FindPanel: NSPanel {
     var onCancel: (() -> Void)?
+    weak var cmdReturnField: NSTextField?
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if event.modifierFlags.contains(.command),
+           event.charactersIgnoringModifiers == "\r",
+           let field = cmdReturnField,
+           let editor = field.currentEditor() as? NSTextView {
+            editor.insertText("\\n", replacementRange: editor.selectedRange())
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
+    }
 
     override func cancelOperation(_ sender: Any?) {
         onCancel?()
@@ -660,17 +676,6 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         scheduleFindQuery()
     }
 
-    /* Cmd+Enter writes a visible "\n" into the replacement field; the
-     * controller turns it into a line break. The field stays single-line. */
-    func control(_ control: NSControl, textView: NSTextView,
-                 doCommandBy commandSelector: Selector) -> Bool {
-        guard control === replaceField,
-              commandSelector == #selector(NSResponder.insertNewline(_:)),
-              NSEvent.modifierFlags.contains(.command) else { return false }
-        textView.insertText("\\n", replacementRange: textView.selectedRange())
-        return true
-    }
-
     private func scheduleFindQuery() {
         findQueryTimer?.invalidate()
         let timer = Timer(timeInterval: 0.15, repeats: false) { [weak self] _ in
@@ -780,7 +785,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         let replaceLabel = NSTextField(labelWithString: "Replace:")
         let replaceField = NSTextField(string: "")
         replaceField.placeholderString = "Replace (\\n = new line)"
-        replaceField.delegate = self
+        panel.cmdReturnField = replaceField
         replaceField.target = self
         replaceField.action = #selector(replaceAction(_:))
         replaceField.widthAnchor.constraint(greaterThanOrEqualToConstant: 280).isActive = true
