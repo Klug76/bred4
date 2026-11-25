@@ -13,3 +13,10 @@
 **Найденные баги по ходу.** (1) В подсчёте сегментов сравнивался указатель в `q->bytes` с концом копии `pat` — `memchr` уходил за буфер, поймано крашем первого же теста. (2) `brd_edit_select_match` для backward ставил anchor в `(row, end_col)` — выделение схлопывалось на первой строке спана. (3) TTY replace-one собирал `BrdFindMatch` вручную без end-полей — строгая проверка спана отвергала замену (`ReplaceOneByOne`).
 
 **Доки.** `docs/notes/handoff_multiline_pattern_2026-11-25.md` (API, семантика, платформы, числа, ловушки, что осталось: замена многострочного шаблона — отдельный core-op); `handoff_win_search_fastpath` — B2-раздел обновлён; `handoff_mac_search_replace_close` §7 помечен закрытым; `PLAN.md` и `REQUIREMENTS.md` (T11) — статусы; `memo/facts-common.md` и `memo/facts-macos.md` — факты и числа. Лог ротирован: старый `memo/log-macos.md` → `archive/memo-log-macos-2026-11-25.md`.
+## 2026-11-25 — живая приёмка B2 в mac GUI
+
+**Сценарий.** Release-бандл (`build/Release/bred4.app`, запущен `open -n -a … --args /tmp/bred4_b2_accept.txt`) открыл файл «foo / bar / keep / foo / bar». Cmd+F, в поле поиска набрано `foo`, Cmd+Enter (вставил видимые `\n`), затем `bar`: панель показала `0 of 2`, то есть запрос разобран как многострочный.
+
+**Результат.** Enter — `1 of 2`, выделены строки 1–2 (выделение через разрыв), каретка Ln 2 Col 4; Enter — `2 of 2`, строки 4–5, Ln 5 Col 4; ещё Enter — wrap на `1 of 2`. Все совпадения подсвечены сегментами на обеих строках спана, текущее — синим. Cmd+Opt+F → поле замены, «X», Enter и клик Replace All: статус «Multi-line: search only», документ не изменился (Save disabled, текст `foo/bar/keep/foo/bar`), выделение и подсветка остались. Esc закрыл панель и снял подсветку (выделение осталось), Cmd+Q вышел без промпта, `pgrep -x bred4` пуст.
+
+**Замечание.** Показ панели замены (Cmd+Opt+F) заново применяет запрос и сбрасывает `current`, поэтому первый Enter в поле замены сначала прыгает на первое совпадение и уже потом отказывает — это поведение `presentFindPanel`, не новый дефект.
