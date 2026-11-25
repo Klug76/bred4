@@ -12,6 +12,7 @@ struct TestFindMac {
         testReplaceOne()
         testReplaceAll()
         testReplaceMultiline()
+        testFindInSelection()
         MacTest.finish()
     }
 
@@ -235,6 +236,52 @@ struct TestFindMac {
             MacTest.expectEq(find.total, 0, "replace-one clears matches")
             MacTest.expect(state.undo(), "replace-one is one undo")
             MacTest.expectEq(line(doc, 0), "foo bar", "replace-one undo")
+        }
+    }
+
+    private static func testFindInSelection() {
+        withDoc("foo bar\nfoo x\nfoo") { doc in
+            let state = EditState(doc: doc)
+            let find = FindController(state: state)
+            find.query = "foo"
+            MacTest.expectEq(find.total, 3, "whole document total")
+
+            state.view.has_selection = true
+            state.view.sel_mode = BRD_SEL_STREAM
+            state.view.sel_row0 = 0
+            state.view.sel_col0 = 0
+            state.view.sel_row1 = 1
+            state.view.sel_col1 = 5
+            state.view.caret_row = 0
+            state.view.caret_col = 0
+            var range = BrdFindRange()
+            range.active = true
+            range.row0 = 0
+            range.col0 = 0
+            range.row1 = 1
+            range.col1 = 5
+            find.setFindRange(range)
+            MacTest.expectEq(find.total, 2, "selection total")
+
+            MacTest.expect(find.next(), "first match in selection")
+            MacTest.expectEq(find.current?.row, 0, "first match row")
+            MacTest.expectEq(find.current?.col, 0, "first match col")
+            MacTest.expect(find.next(), "second match in selection")
+            MacTest.expectEq(find.current?.row, 1, "second match row")
+            MacTest.expect(find.next(), "wrap stays in the selection")
+            MacTest.expectEq(find.current?.row, 0, "wrap returns to the first row")
+            MacTest.expectEq(find.rank, 1, "wrap rank")
+
+            MacTest.expectEq(find.replaceAll(with: "Z"), 2,
+                             "replace-all uses the range")
+            MacTest.expectEq(line(doc, 0), "Z bar", "row 0 replaced")
+            MacTest.expectEq(line(doc, 1), "Z x", "row 1 replaced")
+            MacTest.expectEq(line(doc, 2), "foo", "row 2 is outside the selection")
+            MacTest.expect(state.undo(), "replace-all in selection is one undo")
+
+            find.clearFindRange()
+            MacTest.expectEq(find.total, 3,
+                             "dropping the range searches the whole document")
         }
     }
 }
