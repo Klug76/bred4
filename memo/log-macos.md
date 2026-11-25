@@ -165,3 +165,46 @@ clipboard. Диффы: axis Tab в AUTO — литеральный `\t` (`testAx
 `plan_macos_t5_3_m3_2026-11-25.md`, аудит M2 —
 `audit_macos_t5_3_m2_2026-11-25.md`, срез для следующей сессии —
 `handoff_macos_t5_3_m3_2026-11-25.md`.
+
+## 2026-11-25 — T5.3: аудит M3 и M4 (clipboard на core)
+
+**Аудит M3.** Найден блокер: многобуквенный чанк в BLOCK-прямоугольник
+вставлял только первый символ (core печатает по codepoint'ам, первый
+заменял прямоугольник и снимал блок). Добавлена core-точка входа
+`brd_edit_block_insert` (весь UTF-8 payload: прямоугольник —
+`es_block_replace`, ось — `es_block_axis_insert`); mac `insertText` для
+BLOCK снова чанкует. Заодно block insert/delete коммитят каретку на
+активной строке (`c0 + payload cells` / `c0`), `insertNewline` снимает
+прямоугольник платформенным `dropBlock` (vspace-клетка), а
+`backspace`/`deleteForward` возвращают `false` на BLOCK-no-op.
+CMakeLists восстановлен из `e5cdb67` (M3b перезаписал его LF).
+Новые тесты: block chunk typing, caret после block insert/delete,
+partial-wide backspace/deleteForward. Гейт: 55/55, 164 core-теста,
+monkey, strict perf. Подробности — `audit_macos_t5_3_m3_2026-11-25.md`.
+
+**M4a — бэкенд/env/copy.** Протокол `MacClipboardBackend` (external
+UTF-8 + column), env `clip_get/clip_set` (malloc, `free()` в core),
+P3-декодер (escape→U+FFFD, CR/CRLF→LF), `copy()`/`cut()`/
+`selectedText()` на `brd_edit_copy`; `SystemClipboard` (NSPasteboard +
+`vscode-editor-data`) в `MacSession`; `performCopy/Cut` на core;
+`writePasteboard` удалён; тест-швы получили memory-`DebugClipboard`.
+
+**M4b — paste.** `pasteText` → `brd_edit_paste_bytes`, `paste(plain:)`
+→ `brd_edit_paste`, `performPaste`/`debugPaste` — на core/env. Удалены
+paste-движки (`pasteSegments`, `overwritePasteStream`,
+`pasteCellsFrom`, `extendEof`, `columnPasteText`, `columnInsert`,
+`blockPasteText`, `insertPasteBlock`). Пустой клип без выделения
+возвращает `false` (core — no-op success). Все clipboard/column/block/
+overwrite/vspace-тесты прошли без изменения ожиданий: индент-конверсия
+core на mac-фикстурах не срабатывает.
+
+**M4c — чистка.** Удалены `EditState+Axis.swift` (обе записи CMake,
+CRLF сохранён), clipboard-хелперы `Block.swift` (`BlockSpan`,
+`blockRowSpan`, `blockBuildSpans`, `applySpansRaw`, `blockPasteFull`,
+`blockApplySpans`, `blockSpaces`, `blockDelete`), `pasteRowsBlob`,
+`columnInsertPos`, параметр `forceCell`. `isBlockAxis`/
+`hasBlockSelection` — алиасы в `Block.swift`, ядро — единственный
+источник. **M4 закрыт.** Гейт: `ctest -LE perf` 55/55, `test_edit_state`
+164/164, edit/view/find/session/render/monkey all ok, strict perf
+passed. План — `plan_macos_t5_3_m4_2026-11-25.md`, срез для следующей
+сессии — `handoff_macos_t5_3_m4_2026-11-25.md`.
