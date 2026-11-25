@@ -146,3 +146,6 @@ Dock-pin, сделанный пользователем, лёг на `build/bred
 **Приёмка (Release, живая).** Файл «foo bar foo / foo keep / tail foo», выделены строки 1–2: до включения — 4 совпадения, после Selection — 3; Next 4 раза прошёл 1→2→3→wrap 1 внутри выделения. Replace All с «X» заменил только 3 (строка 3 «tail foo» нетронута), галочка сбросилась после правки; Cmd+Z вернул исходник, Save disabled, Cmd+Q закрыл приложение чисто.
 
 **Тесты.** `test_find_mac` + `testFindInSelection`: в диапазоне total 2, wrap внутри, Replace All заменяет 2 из 3, undo одной записью, снятие range возвращает whole-document total 3; `ctest -LE perf` 55/55.
+## 2026-11-25 — handoff по закрытому блоку поиска/замены
+
+`docs/notes/handoff_mac_search_replace_close_2026-11-25.md`: состояние `c09527a`, список коммитов блока, что появилось в ядре (`brd_find_next`/`brd_find_count` с общим clamp, `BRD_OP_REPLACE_BLOCK` и `is_block`, guard EOL), mac-обвязка (дебаунсы набора и пересборки подсветки, Q1 range-снимок, Cmd+Enter через `performKeyEquivalent`, block-путь замены), числа Release/M2, как повторять проверки и ASan на mac, инварианты и ловушки (направления fill, память payload, ранг и префиксный скан, снимок range, Swift-объекты после layout-правок, B2-молчание), что дальше (B2, A1 win-side, отложенные install/CI).
