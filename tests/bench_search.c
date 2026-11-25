@@ -383,6 +383,89 @@ UBENCH_EX(Search, FindNextFastSparseLog20MB)
     free_doc(doc, pool, file);
 }
 
+/* ── B2: multi-line patterns ────────────────────────────────────────── */
+/* The generator doc repeats one line, so "delta\nalpha" matches at every
+ * line boundary: collect and miss are the worst case for the enumeration.
+ * A navigation press lands on the very next boundary, which is the case
+ * the per-row suffix/prefix design makes cheap. */
+
+UBENCH_EX(Search, MultilineCollect10MB)
+{
+    FloPool *pool;
+    BrdFile *file;
+    BrdDoc *doc = make_doc_lines(DOC_TARGET, &pool, &file);
+    static BrdFindQuery q = { .flags = 0,
+                              .bytes = (const uint8_t *)"delta\nalpha",
+                              .len = 11 };
+    BrdFindMatch *all = NULL;
+    int32_t count = 0, total = 0;
+
+    UBENCH_DO_BENCHMARK() {
+        (void)brd_find_collect_capped(doc, &q, 20000, &all, &count, &total);
+        free(all);
+        all = NULL;
+    }
+    printf("bench: multiline collect stored=%d total=%d\n", count, total);
+
+    free_doc(doc, pool, file);
+}
+
+UBENCH_EX(Search, MultilineNextFast10MB)
+{
+    FloPool *pool;
+    BrdFile *file;
+    BrdDoc *doc = make_doc_lines(DOC_TARGET, &pool, &file);
+    static BrdFindQuery q = { .flags = 0,
+                              .bytes = (const uint8_t *)"delta\nalpha",
+                              .len = 11 };
+    BrdFindMatch hit;
+    int32_t rank;
+    int32_t row = doc->line_count / 2;
+
+    UBENCH_DO_BENCHMARK() {
+        (void)brd_find_next(doc, &q, row, 0, false, &hit, &rank);
+    }
+
+    free_doc(doc, pool, file);
+}
+
+/* The suffix hits on every row, the next line never starts with "zzz":
+ * a full pass with one failed prefix compare per boundary. */
+UBENCH_EX(Search, MultilineMiss10MB)
+{
+    FloPool *pool;
+    BrdFile *file;
+    BrdDoc *doc = make_doc_lines(DOC_TARGET, &pool, &file);
+    static BrdFindQuery q = { .flags = 0,
+                              .bytes = (const uint8_t *)"delta\nzzz", .len = 9 };
+    int32_t total = -1;
+
+    UBENCH_DO_BENCHMARK() {
+        (void)brd_find_count(doc, &q, &total);
+    }
+    printf("bench: multiline miss total=%d\n", total);
+
+    free_doc(doc, pool, file);
+}
+
+UBENCH_EX(Search, MultilineFoldCollect10MB)
+{
+    FloPool *pool;
+    BrdFile *file;
+    BrdDoc *doc = make_doc_lines(DOC_TARGET, &pool, &file);
+    static BrdFindQuery q = { .flags = 0,
+                              .bytes = (const uint8_t *)"DELTA\nalpha",
+                              .len = 11 };
+    int32_t total = -1;
+
+    UBENCH_DO_BENCHMARK() {
+        (void)brd_find_count(doc, &q, &total);
+    }
+    printf("bench: multiline fold total=%d\n", total);
+
+    free_doc(doc, pool, file);
+}
+
 /* ── A0: typing ─────────────────────────────────────────────────────── */
 
 UBENCH_EX(Search, TypingMinified2MB)

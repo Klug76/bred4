@@ -1189,12 +1189,12 @@ UTEST_F(DocFixture, ReplaceSeriesWatermarkUsesFirstQuadRow)
     ASSERT_TRUE(brd_lex_attach(doc, BRD_LANG_JSON));
 
     doc->lex_valid_to = 6;
-    BrdFindMatch m[2] = { { 1, 0, 1 }, { 4, 0, 1 } };
+    BrdFindMatch m[2] = { { 1, 0, 1, 1, 1 }, { 4, 0, 1, 4, 1 } };
     ASSERT_TRUE(brd_doc_replace_matches(doc, m, 2, (const uint8_t *)"y", 1,
                                         0, 0, &ei));
     ASSERT_EQ(1u, doc->lex_valid_to);
 
-    BrdFindMatch bad = { 99, 0, 1 };
+    BrdFindMatch bad = { 99, 0, 1, 99, 1 };
     uint32_t version = doc->content_version;
     doc->lex_valid_to = 6;
     ASSERT_FALSE(brd_doc_replace_matches(doc, &bad, 1, (const uint8_t *)"y", 1,
@@ -3544,7 +3544,8 @@ static bool op_prefix_range_one(BrdDoc *doc)
 
 static bool op_series_one(BrdDoc *doc)
 {
-    BrdFindMatch m = { .row = 0, .col = 1, .len = 1 };
+    BrdFindMatch m = { .row = 0, .col = 1, .len = 1, .end_row = 0,
+                       .end_col = 2 };
     BrdEditInfo ei;
     return brd_doc_replace_matches(doc, &m, 1, (const uint8_t *)"Z", 1,
                                    0, 0, &ei);

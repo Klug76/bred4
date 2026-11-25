@@ -187,10 +187,21 @@ static void mb_insert(BrdTtyApp *a, const uint8_t *bytes, uint32_t len)
     uint32_t room = (uint32_t)sizeof a->mb.buf - 1 - *plen;
     if (len > room) len = room;
     if (!len) return;
-    memmove(buf + *pcur + len, buf + *pcur, *plen - *pcur + 1);
-    memcpy(buf + *pcur, bytes, len);
-    *pcur += len;
-    *plen += len;
+    /* The minibuffer is single-line: a pasted line break or another
+     * control byte has no meaning here (and a '\n' inside a search
+     * pattern would turn it multi-line). Tab stays: it is text. */
+    uint8_t clean[sizeof a->mb.buf];
+    uint32_t n = 0;
+    for (uint32_t i = 0; i < len; i++) {
+        uint8_t b = bytes[i];
+        if ((b < 0x20 && b != '\t') || b == 0x7F) continue;
+        clean[n++] = b;
+    }
+    if (!n) return;
+    memmove(buf + *pcur + n, buf + *pcur, *plen - *pcur + 1);
+    memcpy(buf + *pcur, clean, n);
+    *pcur += n;
+    *plen += n;
     mb_clear_candidates(&a->mb);
 }
 
@@ -702,6 +713,8 @@ static void mb_execute(BrdTtyApp *a)
         one.col = (uint32_t)a->edit[a->pane].view.sel_col0;
         one.len = (uint32_t)(a->edit[a->pane].view.caret_col
                              - a->edit[a->pane].view.sel_col0);
+        one.end_row = one.row;
+        one.end_col = one.col + one.len;
         if (!mb_replace_spans(a, &one, 1)) return;
         if (mb->rlen)
             hist_push(a->prefs.replace, &a->prefs.replace_count,

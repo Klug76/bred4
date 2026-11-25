@@ -472,7 +472,7 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
 
     /* Find spans as screen rects, bucketed by logical line so a frame only
      * touches the matches of the visible rows. A match crossing a wrap
-     * break yields one rect per visual row. */
+     * break or a multi-line match yields one rect per visual row. */
     private func matchRects(state: EditState,
                             doc: UnsafeMutablePointer<BrdDoc>, first: Int,
                             last: Int, gutter: CGFloat,
@@ -482,26 +482,45 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
         guard !findHighlights.isEmpty || currentMatch != nil else {
             return (matches, currentRect)
         }
-        var byRow: [Int32: [BrdFindMatch]] = [:]
-        for hit in findHighlights {
-            byRow[hit.row, default: []].append(hit)
-        }
-        let hScroll = Int(state.view.h_scroll)
 
         func isCurrent(_ hit: BrdFindMatch) -> Bool {
             guard let current = currentMatch else { return false }
             return hit.row == current.row && hit.col == current.col
-                && hit.len == current.len
+                && hit.len == current.len && hit.end_row == current.end_row
+                && hit.end_col == current.end_col
         }
+
+        /* One segment per logical row: a multi-line match owns the rest of
+         * its start row, whole rows in between, and a prefix of its last. */
+        var byRow: [Int32: [(s: UInt32, e: UInt32, cur: Bool)]] = [:]
+        func addHit(_ hit: BrdFindMatch, current: Bool) {
+            let stop = max(hit.end_row, hit.row)
+            var r = hit.row
+            while r <= stop {
+                let s = r == hit.row ? hit.col : 0
+                let e = r == hit.end_row ? hit.end_col : state.lineLength(r)
+                if e > s {
+                    byRow[r, default: []].append((s, e, current))
+                }
+                r += 1
+            }
+        }
+        for hit in findHighlights { addHit(hit, current: isCurrent(hit)) }
+        if let cur = currentMatch,
+           !findHighlights.contains(where: { isCurrent($0) }) {
+            /* The current hit may be outside the highlight cap. */
+            addHit(cur, current: true)
+        }
+        let hScroll = Int(state.view.h_scroll)
 
         if state.wrapEnabled {
             if first >= last { return (matches, currentRect) }
             for v in first..<last {
                 guard let wr = state.wrapRow(v),
-                      let hits = byRow[wr.line] else { continue }
-                for hit in hits {
-                    let s = max(hit.col, wr.start_byte)
-                    let e = min(hit.col + hit.len, wr.end_byte)
+                      let segs = byRow[wr.line] else { continue }
+                for seg in segs {
+                    let s = max(seg.s, wr.start_byte)
+                    let e = min(seg.e, wr.end_byte)
                     if s >= e { continue }
                     let cell0 = Int(state.cellOf(row: wr.line, col: Int32(s)))
                         - Int(wr.start_cell)
@@ -512,58 +531,22 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
                         hScroll: hScroll, viewPxH: pxH,
                         screenRow: v - first, gutter: gutter)
                     matches.append(rect)
-                    if isCurrent(hit) { currentRect = rect }
+                    if seg.cur && currentRect == nil { currentRect = rect }
                 }
             }
         } else {
-            for row in first..<last {
-                guard let hits = byRow[Int32(row)] else { continue }
-                for hit in hits {
-                    let cell0 = Int(brd_grid_cell_of_col(doc, hit.row, hit.col))
-                    let cell1 = Int(brd_grid_cell_of_col(doc, hit.row,
-                                                         hit.col + hit.len))
+            for v in first..<last {
+                guard let segs = byRow[Int32(v)] else { continue }
+                for seg in segs {
+                    let cell0 = Int(brd_grid_cell_of_col(doc, Int32(v), seg.s))
+                    let cell1 = Int(brd_grid_cell_of_col(doc, Int32(v), seg.e))
                     let rect = EditGeometry.selectionRect(
-                        row: row, cell0: cell0, cell1: cell1, metrics: metrics,
+                        row: v, cell0: cell0, cell1: cell1, metrics: metrics,
                         hScroll: hScroll, viewPxH: pxH,
-                        screenRow: row - first, gutter: gutter)
+                        screenRow: v - first, gutter: gutter)
                     matches.append(rect)
-                    if isCurrent(hit) { currentRect = rect }
+                    if seg.cur && currentRect == nil { currentRect = rect }
                 }
-            }
-        }
-        if currentRect == nil, let current = currentMatch {
-            /* The current hit may be outside the highlight cap. */
-            let row = Int(current.row)
-            if state.wrapEnabled {
-                let cell = UInt32(max(0, state.cellOf(row: current.row,
-                                                      col: Int32(current.col))))
-                if let vr = state.visualRow(ofRow: current.row, col: cell),
-                   vr >= first, vr < last, let wr = state.wrapRow(vr) {
-                    let s = max(current.col, wr.start_byte)
-                    let e = min(current.col + current.len, wr.end_byte)
-                    if s < e {
-                        let cell0 = Int(state.cellOf(row: wr.line,
-                                                     col: Int32(s)))
-                            - Int(wr.start_cell)
-                        let cell1 = Int(state.cellOf(row: wr.line,
-                                                     col: Int32(e)))
-                            - Int(wr.start_cell)
-                        currentRect = EditGeometry.selectionRect(
-                            row: vr, cell0: cell0, cell1: cell1,
-                            metrics: metrics, hScroll: hScroll,
-                            viewPxH: pxH, screenRow: vr - first,
-                            gutter: gutter)
-                    }
-                }
-            } else if row >= first, row < last {
-                let cell0 = Int(brd_grid_cell_of_col(doc, current.row,
-                                                     current.col))
-                let cell1 = Int(brd_grid_cell_of_col(doc, current.row,
-                                                     current.col + current.len))
-                currentRect = EditGeometry.selectionRect(
-                    row: row, cell0: cell0, cell1: cell1, metrics: metrics,
-                    hScroll: hScroll, viewPxH: pxH, screenRow: row - first,
-                    gutter: gutter)
             }
         }
         return (matches, currentRect)

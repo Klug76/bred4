@@ -85,12 +85,21 @@ static bool find_next_in(BrdDoc *doc, const char *pat, uint32_t flags,
 static bool hit_is(const BrdFindMatch *m, int32_t row, uint32_t col,
                    uint32_t len)
 {
-    return m->row == row && m->col == col && m->len == len;
+    return m->row == row && m->col == col && m->len == len
+        && m->end_row == row && m->end_col == col + len;
+}
+
+static bool span_is(const BrdFindMatch *m, int32_t row, uint32_t col,
+                    uint32_t len, int32_t end_row, uint32_t end_col)
+{
+    return m->row == row && m->col == col && m->len == len
+        && m->end_row == end_row && m->end_col == end_col;
 }
 
 static bool same_hit(const BrdFindMatch *a, const BrdFindMatch *b)
 {
-    return a->row == b->row && a->col == b->col && a->len == b->len;
+    return a->row == b->row && a->col == b->col && a->len == b->len
+        && a->end_row == b->end_row && a->end_col == b->end_col;
 }
 
 /* ── memmem ──────────────────────────────────────────────────────────── */
@@ -469,8 +478,8 @@ UTEST_F(SearchFixture, FindNextMatchesFullSearch)
                 for (size_t c = 0; c < sizeof cols / sizeof cols[0]; c++) {
                     for (int dir = 0; dir < 2; dir++) {
                         bool backward = dir != 0;
-                        BrdFindMatch full_hit = { 0, 0, 0 };
-                        BrdFindMatch fast_hit = { 0, 0, 0 };
+                        BrdFindMatch full_hit = { 0, 0, 0, 0, 0 };
+                        BrdFindMatch fast_hit = { 0, 0, 0, 0, 0 };
                         BrdFindStats st = { 0, 0 };
                         int32_t rank = -1;
                         bool full = find_in(d, pats[p], flagsets[f], row,
@@ -503,8 +512,8 @@ UTEST_F(SearchFixture, FindNextMatchesFullSearchInRange)
         for (uint32_t col = 0; col <= 9; col++) {
             for (int dir = 0; dir < 2; dir++) {
                 bool backward = dir != 0;
-                BrdFindMatch full_hit = { 0, 0, 0 };
-                BrdFindMatch fast_hit = { 0, 0, 0 };
+                BrdFindMatch full_hit = { 0, 0, 0, 0, 0 };
+                BrdFindMatch fast_hit = { 0, 0, 0, 0, 0 };
                 BrdFindStats st = { 0, 0 };
                 int32_t rank = -1;
                 bool full = brd_find_search(d, &q, row, col, backward,
@@ -567,6 +576,293 @@ UTEST_F(SearchFixture, CollectMatches)
     ASSERT_TRUE(brd_find_collect(d, &none, &all, &count));
     ASSERT_EQ(0, count);
     ASSERT_TRUE(all == NULL);
+}
+
+/* ── multi-line patterns ────────────────────────────────────────────── */
+
+UTEST_F(SearchFixture, MultiLineBasic)
+{
+    BrdDoc *d = load_utf8(utest_fixture, "foo\nbar\nbaz");
+    ASSERT_TRUE(d != NULL);
+
+    BrdFindMatch hit;
+    BrdFindStats st;
+
+    ASSERT_TRUE(find_in(d, "foo\nbar", 0, 0, 0, false, &hit, &st));
+    ASSERT_TRUE(span_is(&hit, 0, 0, 3, 1, 3));
+    ASSERT_EQ(1, st.total);
+    ASSERT_EQ(1, st.rank);
+
+    /* segment 0 is a line suffix, the last one is a line prefix */
+    ASSERT_TRUE(find_in(d, "o\nb", 0, 0, 0, false, &hit, &st));
+    ASSERT_TRUE(span_is(&hit, 0, 2, 1, 1, 1));
+    ASSERT_EQ(1, st.total);
+
+    ASSERT_TRUE(find_in(d, "bar\nbaz", 0, 0, 0, false, &hit, &st));
+    ASSERT_TRUE(span_is(&hit, 1, 0, 3, 2, 3));
+
+    /* the line break is structural: text after it must line up */
+    ASSERT_TRUE(!find_in(d, "foo\nbaz", 0, 0, 0, false, &hit, &st));
+    ASSERT_EQ(0, st.total);
+    ASSERT_TRUE(!find_in(d, "foo\nbar\nbazx", 0, 0, 0, false, &hit, &st));
+    ASSERT_EQ(0, st.total);
+
+    /* backward from the very end lands on the same span */
+    ASSERT_TRUE(find_in(d, "foo\nbar", 0, 99, 0, true, &hit, &st));
+    ASSERT_TRUE(span_is(&hit, 0, 0, 3, 1, 3));
+    ASSERT_EQ(1, st.rank);
+
+    /* a multi-line pattern needs at least two lines of room */
+    ASSERT_TRUE(!find_in(d, "baz\nbaz", 0, 2, 0, false, &hit, &st));
+    ASSERT_EQ(0, st.total);
+}
+
+UTEST_F(SearchFixture, MultiLineEmptySegments)
+{
+    BrdDoc *d = load_utf8(utest_fixture, "a\n\nb");
+    ASSERT_TRUE(d != NULL);
+
+    BrdFindMatch hit;
+    BrdFindStats st;
+
+    /* empty middle segment: the line itself has to be empty */
+    ASSERT_TRUE(find_in(d, "a\n\nb", 0, 0, 0, false, &hit, &st));
+    ASSERT_TRUE(span_is(&hit, 0, 0, 1, 2, 1));
+    ASSERT_EQ(1, st.total);
+
+    /* empty first segment: the match starts at a line break */
+    ASSERT_TRUE(find_in(d, "\nb", 0, 0, 0, false, &hit, &st));
+    ASSERT_TRUE(span_is(&hit, 1, 0, 0, 2, 1));
+    ASSERT_EQ(1, st.total);
+
+    /* empty last segment: the match ends at the next line start */
+    ASSERT_TRUE(find_in(d, "a\n", 0, 0, 0, false, &hit, &st));
+    ASSERT_TRUE(span_is(&hit, 0, 0, 1, 1, 0));
+    ASSERT_EQ(1, st.total);
+
+    /* pure line breaks */
+    ASSERT_TRUE(find_in(d, "\n\n", 0, 0, 0, false, &hit, &st));
+    ASSERT_TRUE(span_is(&hit, 0, 1, 0, 2, 0));
+    ASSERT_EQ(1, st.total);
+}
+
+UTEST_F(SearchFixture, MultiLineBreakEnumeration)
+{
+    BrdDoc *d = load_utf8(utest_fixture, "a\nb\nc");
+    ASSERT_TRUE(d != NULL);
+
+    BrdFindQuery q = { .flags = 0,
+                       .bytes = (const uint8_t *)"\n", .len = 1 };
+    BrdFindMatch *all = NULL;
+    int32_t count = 0;
+    ASSERT_TRUE(brd_find_collect(d, &q, &all, &count));
+    ASSERT_EQ(2, count);
+    ASSERT_TRUE(all && span_is(&all[0], 0, 1, 0, 1, 0)
+                && span_is(&all[1], 1, 1, 0, 2, 0));
+    free(all);
+
+    BrdFindMatch hit;
+    BrdFindStats st;
+    ASSERT_TRUE(find_in(d, "\n", 0, 1, 1, false, &hit, &st));
+    ASSERT_TRUE(span_is(&hit, 1, 1, 0, 2, 0));
+    ASSERT_EQ(2, st.rank);
+}
+
+UTEST_F(SearchFixture, MultiLineFold)
+{
+    BrdDoc *d = load_utf8(utest_fixture, "FOO\nBar");
+    ASSERT_TRUE(d != NULL);
+
+    BrdFindMatch hit;
+    BrdFindStats st;
+
+    ASSERT_TRUE(find_in(d, "foo\nbar", 0, 0, 0, false, &hit, &st));
+    ASSERT_TRUE(span_is(&hit, 0, 0, 3, 1, 3));
+    ASSERT_EQ(1, st.total);
+
+    ASSERT_TRUE(!find_in(d, "foo\nbar", BRD_FIND_MATCH_CASE, 0, 0, false,
+                         &hit, &st));
+    ASSERT_EQ(0, st.total);
+}
+
+UTEST_F(SearchFixture, MultiLineFoldEqualBytes)
+{
+    /* simple fold is per codepoint: U+212A folds to 'k' but takes 3 bytes,
+     * so the matched span is in text bytes, not pattern bytes */
+    BrdDoc *d = load_utf8(utest_fixture, "\xE2\x84\xAA\nx");
+    ASSERT_TRUE(d != NULL);
+
+    BrdFindMatch hit;
+    BrdFindStats st;
+    ASSERT_TRUE(find_in(d, "k\nx", 0, 0, 0, false, &hit, &st));
+    ASSERT_TRUE(span_is(&hit, 0, 0, 3, 1, 1));
+    ASSERT_TRUE(!find_in(d, "k\nx", BRD_FIND_MATCH_CASE, 0, 0, false,
+                         &hit, &st));
+    ASSERT_EQ(0, st.total);
+}
+
+UTEST_F(SearchFixture, MultiLineWholeWord)
+{
+    BrdDoc *d = load_utf8(utest_fixture,
+                          "xfoo\nbar\n foo\nbarx\nfoo\nbar");
+    ASSERT_TRUE(d != NULL);
+
+    BrdFindMatch hit;
+    BrdFindStats st;
+
+    /* row 0: the word before the suffix blocks; row 2: the word after the
+     * last segment (row 3 "barx") blocks; row 4 is the only clean match */
+    ASSERT_TRUE(find_in(d, "foo\nbar", BRD_FIND_WHOLE_WORD, 0, 0, false,
+                        &hit, &st));
+    ASSERT_TRUE(span_is(&hit, 4, 0, 3, 5, 3));
+    ASSERT_EQ(1, st.total);
+
+    /* without whole word all three line pairs qualify */
+    ASSERT_TRUE(find_in(d, "foo\nbar", 0, 0, 0, false, &hit, &st));
+    ASSERT_EQ(3, st.total);
+}
+
+UTEST_F(SearchFixture, MultiLineRespectsEscapes)
+{
+    /* 0xFF becomes a one-byte escape: the line ends with it, so "a" is not
+     * the line suffix */
+    static const uint8_t raw[] = { 'a', 0xFF, '\n', 'b' };
+    BrdDoc *d = load_bytes(utest_fixture, raw, sizeof(raw), BRD_ENC_UTF8);
+    ASSERT_TRUE(d != NULL);
+
+    BrdFindMatch hit;
+    BrdFindStats st;
+    ASSERT_TRUE(!find_in(d, "a\nb", 0, 0, 0, false, &hit, &st));
+    ASSERT_EQ(0, st.total);
+}
+
+UTEST_F(SearchFixture, MultiLineRange)
+{
+    BrdDoc *d = load_utf8(utest_fixture, "foo\nbar\nfoo\nbar");
+    ASSERT_TRUE(d != NULL);
+
+    BrdFindQuery q = { .flags = 0,
+                       .bytes = (const uint8_t *)"foo\nbar", .len = 7,
+                       .range = { .active = true, .row0 = 0, .col0 = 0,
+                                  .row1 = 2, .col1 = 3 } };
+    BrdFindMatch hit;
+    BrdFindStats st;
+
+    ASSERT_TRUE(brd_find_search(d, &q, 0, 0, false, &hit, &st));
+    ASSERT_TRUE(span_is(&hit, 0, 0, 3, 1, 3));
+    ASSERT_EQ(1, st.total);
+
+    /* the second candidate ends past row 1, so it is out of the range */
+    ASSERT_TRUE(!brd_find_search(d, &q, 2, 0, false, &hit, &st));
+    ASSERT_EQ(1, st.total);
+
+    /* a start before the range start excludes the whole match */
+    q.range.col0 = 1;
+    ASSERT_TRUE(!brd_find_search(d, &q, 0, 0, false, &hit, &st));
+    ASSERT_EQ(0, st.total);
+
+    /* the range end cuts the last segment */
+    q.range.col0 = 0;
+    q.range.row1 = 1;
+    q.range.col1 = 2;
+    ASSERT_TRUE(!brd_find_search(d, &q, 0, 0, false, &hit, &st));
+    ASSERT_EQ(0, st.total);
+}
+
+UTEST_F(SearchFixture, MultiLineRangeStartsAfterMatch)
+{
+    /* a match starting later on the range's first row stays inside */
+    BrdDoc *d = load_utf8(utest_fixture, "xxfoo\nbar");
+    ASSERT_TRUE(d != NULL);
+    BrdFindQuery q = { .flags = 0,
+                       .bytes = (const uint8_t *)"foo\nbar", .len = 7,
+                       .range = { .active = true, .row0 = 0, .col0 = 2,
+                                  .row1 = 1, .col1 = 3 } };
+    BrdFindMatch hit;
+    BrdFindStats st;
+    ASSERT_TRUE(brd_find_search(d, &q, 0, 0, false, &hit, &st));
+    ASSERT_TRUE(span_is(&hit, 0, 2, 3, 1, 3));
+    ASSERT_EQ(1, st.total);
+}
+
+UTEST_F(SearchFixture, FindNextMatchesFullSearchMultiLine)
+{
+    BrdDoc *d = load_utf8(utest_fixture, "a\nb\na\nb\n\nab\na\nb");
+    ASSERT_TRUE(d != NULL);
+    static const char *const pats[] = { "a\nb", "\nb", "a\n", "\n",
+                                        "\n\n", "a\nb\nA" };
+    static const uint32_t flagsets[] = { 0, BRD_FIND_MATCH_CASE,
+                                         BRD_FIND_WHOLE_WORD,
+                                         BRD_FIND_MATCH_CASE
+                                             | BRD_FIND_WHOLE_WORD };
+    static const uint32_t cols[] = { 0, 1, 2, 3, 99 };
+
+    for (size_t p = 0; p < sizeof pats / sizeof pats[0]; p++) {
+        for (size_t f = 0; f < sizeof flagsets / sizeof flagsets[0]; f++) {
+            for (int32_t row = -1; row <= d->line_count; row++) {
+                for (size_t c = 0; c < sizeof cols / sizeof cols[0]; c++) {
+                    for (int dir = 0; dir < 2; dir++) {
+                        bool backward = dir != 0;
+                        BrdFindMatch full_hit = { 0, 0, 0, 0, 0 };
+                        BrdFindMatch fast_hit = { 0, 0, 0, 0, 0 };
+                        BrdFindStats st = { 0, 0 };
+                        int32_t rank = -1;
+                        bool full = find_in(d, pats[p], flagsets[f], row,
+                                            cols[c], backward, &full_hit, &st);
+                        bool fast = find_next_in(d, pats[p], flagsets[f], row,
+                                                 cols[c], backward, &fast_hit,
+                                                 &rank);
+                        ASSERT_EQ(full, fast);
+                        if (!fast) continue;
+                        ASSERT_TRUE(same_hit(&full_hit, &fast_hit));
+                        ASSERT_EQ(st.rank, rank);
+                    }
+                }
+            }
+        }
+    }
+}
+
+UTEST_F(SearchFixture, MultiLineCountCollectCapped)
+{
+    BrdDoc *d = load_utf8(utest_fixture, "a\nb\na\nb\na\nb");
+    ASSERT_TRUE(d != NULL);
+    BrdFindQuery q = { .flags = 0,
+                       .bytes = (const uint8_t *)"a\nb", .len = 3 };
+
+    int32_t total = -1;
+    ASSERT_TRUE(brd_find_count(d, &q, &total));
+    ASSERT_EQ(3, total);
+
+    BrdFindMatch *all = NULL;
+    int32_t count = 0, seen = 0;
+    ASSERT_TRUE(brd_find_collect_capped(d, &q, 2, &all, &count, &seen));
+    ASSERT_EQ(2, count);
+    ASSERT_EQ(3, seen);
+    ASSERT_TRUE(all && span_is(&all[0], 0, 0, 1, 1, 1)
+                && span_is(&all[1], 2, 0, 1, 3, 1));
+    free(all);
+}
+
+UTEST_F(SearchFixture, PatternRejectsCarriageReturn)
+{
+    BrdDoc *d = load_utf8(utest_fixture, "a\nb");
+    ASSERT_TRUE(d != NULL);
+    BrdFindQuery q = { .flags = 0,
+                       .bytes = (const uint8_t *)"a\rb", .len = 3 };
+
+    BrdFindMatch hit;
+    BrdFindStats st;
+    ASSERT_TRUE(!brd_find_search(d, &q, 0, 0, false, &hit, &st));
+    ASSERT_EQ(0, st.total);
+
+    int32_t total = -1;
+    ASSERT_TRUE(!brd_find_count(d, &q, &total));
+    ASSERT_EQ(0, total);
+
+    BrdFindMatch *all = NULL;
+    int32_t count = -1;
+    ASSERT_TRUE(!brd_find_collect(d, &q, &all, &count));
 }
 
 /* ── replace-all series ─────────────────────────────────────────────── */
@@ -654,6 +950,31 @@ UTEST_F(SearchFixture, ReplaceRejectsEolBytes)
     ASSERT_TRUE(line_text_eq(d, 0, "foo bar foo"));
     ASSERT_TRUE(!brd_doc_can_undo(d));
 
+    free(all);
+}
+
+UTEST_F(SearchFixture, ReplaceRejectsMultiLineMatch)
+{
+    BrdDoc *d = load_utf8(utest_fixture, "foo\nbar\nfoo");
+    ASSERT_TRUE(d != NULL);
+    BrdFindQuery q = { .flags = 0,
+                       .bytes = (const uint8_t *)"foo\nbar", .len = 7 };
+    BrdFindMatch *all = NULL;
+    int32_t count = 0;
+    ASSERT_TRUE(brd_find_collect(d, &q, &all, &count));
+    ASSERT_EQ(1, count);
+    ASSERT_TRUE(all && span_is(&all[0], 0, 0, 3, 1, 3));
+
+    uint32_t v = d->content_version;
+    BrdEditInfo ei;
+    ASSERT_TRUE(!brd_doc_replace_matches(d, all, count,
+                                         (const uint8_t *)"X", 1, 0, 0, &ei));
+    ASSERT_TRUE(!brd_doc_replace_block(d, all, count,
+                                       (const uint8_t *)"X", 1, 0, 0, &ei));
+    ASSERT_EQ(v, d->content_version);
+    ASSERT_TRUE(line_text_eq(d, 0, "foo"));
+    ASSERT_TRUE(line_text_eq(d, 1, "bar"));
+    ASSERT_TRUE(!brd_doc_can_undo(d));
     free(all);
 }
 

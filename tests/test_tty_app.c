@@ -2495,6 +2495,33 @@ UTEST(TtyApp, FindNextWithoutPattern)
     tty_app_close(&a);
 }
 
+UTEST(TtyApp, FindPromptPasteDropsLineBreaks)
+{
+    FakeOps f;
+    fake_init(&f);
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+
+    app_feed(&a, "abc");
+    app_step(&a);
+    app_feed(&a, "\x1b[13~");   /* F3: opens the find prompt */
+    app_step(&a);
+    ASSERT_EQ(TTY_MB_FIND, a.mb.kind);
+    a.mb.len = 0;
+    a.mb.cur = 0;
+    a.mb.buf[0] = 0;
+
+    /* The minibuffer is single-line: a pasted line break is dropped, a tab
+     * survives (it is searchable text). */
+    tty_minibuf_paste(&a, (const uint8_t *)"a\nb\tc\r", 6);
+    ASSERT_EQ(4u, a.mb.len);
+    ASSERT_TRUE(memcmp(a.mb.buf, "ab\tc", 4) == 0);
+
+    tty_app_close(&a);
+}
+
 UTEST(TtyApp, FindPrefillSelectionAndWord)
 {
     FakeOps f;

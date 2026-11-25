@@ -282,6 +282,8 @@ bool brd_doc_replace_matches(BrdDoc *doc,
     for (int32_t i = 0; i < count; i++) {
         const BrdFindMatch *m = &matches[i];
         if (m->row < 0 || m->row >= doc->line_count) return false;
+        if (m->end_row != m->row || m->end_col != m->col + m->len)
+            return false;
         if (m->row < prev_row) return false;
         if (m->row == prev_row && m->col < prev_end) return false;
         BrdLineBytes lb = brd_doc_line_bytes(doc, m->row);

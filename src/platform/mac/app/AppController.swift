@@ -2,21 +2,24 @@ import Bred4Core
 import AppKit
 
 /* Utility panel: Esc closes it and drops the match highlights. Cmd+Enter
- * writes a visible "\n" into the replacement field — the controller turns
- * it into a line break. Key-equivalent level is used because AppKit maps
- * the chord to insertNewlineIgnoringFieldEditor:, which a single-line
- * field editor silently drops. */
+ * writes a visible "\n" into the query or replacement field — the
+ * controller turns it into a line break. Key-equivalent level is used
+ * because AppKit maps the chord to insertNewlineIgnoringFieldEditor:,
+ * which a single-line field editor silently drops. */
 final class FindPanel: NSPanel {
     var onCancel: (() -> Void)?
-    weak var cmdReturnField: NSTextField?
+    var cmdReturnFields: [NSTextField] = []
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         if event.modifierFlags.contains(.command),
-           event.charactersIgnoringModifiers == "\r",
-           let field = cmdReturnField,
-           let editor = field.currentEditor() as? NSTextView {
-            editor.insertText("\\n", replacementRange: editor.selectedRange())
-            return true
+           event.charactersIgnoringModifiers == "\r" {
+            for field in cmdReturnFields {
+                if let editor = field.currentEditor() as? NSTextView {
+                    editor.insertText("\\n",
+                                      replacementRange: editor.selectedRange())
+                    return true
+                }
+            }
         }
         return super.performKeyEquivalent(with: event)
     }
@@ -657,7 +660,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
             activePane?.refreshAfterFind()
             refreshFindHighlights()
         } else {
-            NSSound.beep()
+            reportReplaceFailure(find.replaceFailure)
         }
     }
 
@@ -667,7 +670,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         guard let find = findController else { return }
         let count = find.replaceAll(with: replaceField?.stringValue ?? "")
         guard count >= 0 else {
-            NSSound.beep()
+            reportReplaceFailure(find.replaceFailure)
             return
         }
         cancelFindRefresh()
@@ -810,6 +813,18 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         updateFindStatus()
     }
 
+    /* Replace is refused for a match spanning lines: the pattern is
+     * search-only until a core op exists. */
+    private func reportReplaceFailure(_ failure: FindController.ReplaceFailure) {
+        switch failure {
+        case .multiLineMatch:
+            findStatus?.stringValue = "Multi-line: search only"
+        case .none, .invalidText, .editFailed:
+            updateFindStatus()
+        }
+        NSSound.beep()
+    }
+
     private func updateFindStatus() {
         findStatus?.stringValue = findController?.status ?? ""
     }
@@ -836,7 +851,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         let findLabel = NSTextField(labelWithString: "Find:")
         let findField = NSTextField(string: findController?.query ?? "")
         findField.delegate = self
-        findField.placeholderString = "Search text"
+        findField.placeholderString = "Search text (\\n = new line)"
         findField.target = self
         findField.action = #selector(findNextAction(_:))
         let status = NSTextField(labelWithString: "")
@@ -854,7 +869,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         let replaceLabel = NSTextField(labelWithString: "Replace:")
         let replaceField = NSTextField(string: "")
         replaceField.placeholderString = "Replace (\\n = new line)"
-        panel.cmdReturnField = replaceField
+        panel.cmdReturnFields = [findField, replaceField]
         replaceField.target = self
         replaceField.action = #selector(replaceAction(_:))
         replaceField.widthAnchor.constraint(greaterThanOrEqualToConstant: 280).isActive = true
