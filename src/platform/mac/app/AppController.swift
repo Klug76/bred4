@@ -38,8 +38,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
     private var findCaseBox: NSButton?
     private var findWordBox: NSButton?
     /* Typing is debounced like the win panel (FIND_LIVE_MS): one pass per
-     * pause instead of one per keystroke. */
+     * pause instead of one per keystroke. The highlight list gets the same
+     * treatment after document edits. */
     private var findQueryTimer: Timer?
+    private var findRefreshTimer: Timer?
     /* Set when the user already answered the save prompt, so the second
      * close path (window close during termination) does not ask again. */
     private var closeConfirmed = false
@@ -139,6 +141,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
             closeSession()
         } else if closing === findPanel {
             cancelFindQuery()
+            cancelFindRefresh()
             clearAllFindHighlights()
         }
     }
@@ -545,6 +548,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
 
     private func makeFindController() {
         cancelFindQuery()
+        cancelFindRefresh()
         clearAllFindHighlights()
         guard let state = activePane?.state else {
             findController = nil
@@ -596,6 +600,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
 
     private func runFind(backward: Bool) {
         flushFindQuery()
+        cancelFindRefresh()
         guard let find = findController else { return }
         guard find.hasQuery else {
             presentFindPanel(replace: false)
@@ -608,6 +613,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
 
     @objc func replaceAction(_ sender: Any?) {
         flushFindQuery()
+        flushFindRefresh()
         guard let find = findController else { return }
         if find.current == nil {
             if find.hasQuery { _ = find.next() } else {
@@ -617,6 +623,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         }
         guard find.current != nil else { return }
         if find.replaceCurrent(with: replaceField?.stringValue ?? "") {
+            cancelFindRefresh()
             activePane?.refreshAfterFind()
             refreshFindHighlights()
         } else {
@@ -626,19 +633,21 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
 
     @objc func replaceAllAction(_ sender: Any?) {
         flushFindQuery()
+        cancelFindRefresh()
         guard let find = findController else { return }
         let count = find.replaceAll(with: replaceField?.stringValue ?? "")
         guard count >= 0 else {
             NSSound.beep()
             return
         }
+        cancelFindRefresh()
         activePane?.refreshAfterFind()
-        find.invalidate()
         refreshFindHighlights()
     }
 
     @objc func findOptionsChanged(_ sender: NSButton) {
         flushFindQuery()
+        cancelFindRefresh()
         findController?.matchCase = findCaseBox?.state == .on
         findController?.wholeWord = findWordBox?.state == .on
         refreshFindHighlights()
@@ -665,6 +674,33 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
     private func cancelFindQuery() {
         findQueryTimer?.invalidate()
         findQueryTimer = nil
+    }
+
+    /* A run of edits recollects the highlight list once, on the pause. */
+    private func scheduleFindRefresh() {
+        guard findController?.hasQuery == true else { return }
+        findRefreshTimer?.invalidate()
+        let timer = Timer(timeInterval: 0.15, repeats: false) { [weak self] _ in
+            guard let self else { return }
+            self.findRefreshTimer = nil
+            self.findController?.invalidate()
+            self.refreshFindHighlights()
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        findRefreshTimer = timer
+    }
+
+    private func cancelFindRefresh() {
+        findRefreshTimer?.invalidate()
+        findRefreshTimer = nil
+    }
+
+    /* Commands that read `current` need the list caught up first. */
+    private func flushFindRefresh() {
+        guard findRefreshTimer != nil else { return }
+        cancelFindRefresh()
+        findController?.invalidate()
+        refreshFindHighlights()
     }
 
     /* A pending keystroke must land before a command reads the query. */
@@ -708,6 +744,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         panel.delegate = self
         panel.onCancel = { [weak self] in
             self?.cancelFindQuery()
+            self?.cancelFindRefresh()
             self?.clearAllFindHighlights()
         }
 
@@ -842,6 +879,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
     private func closeSession() {
         evictTimer?.invalidate()
         evictTimer = nil
+        cancelFindQuery()
+        cancelFindRefresh()
         saveViewState()
         for pane in panes {
             pane.state?.onEdit = nil
@@ -917,8 +956,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         updateTitle()
         if activePane === pane { pane.refreshStatus() }
         if findController?.hasQuery == true {
-            findController?.invalidate()
-            refreshFindHighlights()
+            scheduleFindRefresh()
         }
     }
 
