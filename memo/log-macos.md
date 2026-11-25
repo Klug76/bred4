@@ -237,3 +237,38 @@ copy/cut/paste во второй панели молча не работали. 
 cut через memory-буфер. Гейт: `ctest -LE perf` 55/55 (включая
 `test_hermetic`), 164 core-теста, edit/view/monkey all ok, strict perf
 passed. Аудит — `audit_macos_t5_3_m4_2026-11-25.md`.
+
+## 2026-11-25 — M5: split и wrap-нота на core
+
+**M5a — wrap-нота.** `noteEdit` (`EditState+History.swift`) теперь
+зовёт `brd_edit_wrap_note(core, &ei)` и перевзводит платформенный
+`wrapScanDone`; удалён Swift-порт wrap-ноты из `EditState+Persist.swift`
+(`wrapNoteEdit`/`wrapReconcile`/`applyWrapEdit`/`seriesField`, 112
+строк). `noteEdit` остаётся платформенным мостом для правок через
+doc-API (composition/replace): core не публикует ноты для них, win
+держит тот же шов (`notify_doc_changed`). Новые тесты
+`testCompositionWrap`: composition под wrap растит `totalRows`, cancel
+возвращает прежнее; replace под wrap — рост и undo-восстановление.
+
+**M5b — split.** `EditState.copyViewFrom(_:rows:cells:)` →
+`brd_edit_copy_view_from` (viewport floor+1, win-паритет).
+`AppController.showSplit` копирует вид первой панели после `attach` +
+`adjustSubviews`/`setPosition`, затем `refreshAfterForeignEdit`;
+вторая панель получает caret/selection/scroll/анкоры/reload-анкоры,
+а display-флаги, overwrite и собственный wrap-layout остаются за dst
+(`brd_view_assign(..., keep_display=true)`). Тесты `testSplitCopy`:
+stream-выделение/scroll/анкоры/goal, независимость панелей, BLOCK,
+wrap-вид; monkey split-риг стартует вторую панель с копии вида.
+
+**Гейт.** `ctest -LE perf` 55/55, `test_edit_mac` 41 кейс all ok,
+view/find/session/render/monkey all ok, strict perf passed. M5 закрыт;
+план — `plan_macos_t5_3_m5_2026-11-25.md`, срез —
+`handoff_macos_t5_3_m5_2026-11-25.md`. Код M5 попал в коммит `b1400ab`
+(параллельная сессия аудита M4 закоммитила общее дерево) — содержимое
+проверено; отдельного M5-коммита кода нет.
+
+**Ловушки.** Split-copy звать только после реальной раскладки: до неё
+viewport width=1, clamp обнулит scroll. `brd_edit_wrap_note` работает
+с `view.wrap_state` (mac-layout подходит), но platform `wrapScanDone`
+и core `wrap_scan_idle` независимы. Swift-порт wrap-ноты не
+возвращать; `noteEdit` не удалять.
