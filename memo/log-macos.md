@@ -65,3 +65,6 @@
 **Итог M1.** `EditState+Movement.swift` сжат с 355 до ~170 строк, вся математика движения/кликов — в core; Swift остались обёртки, hit-test, block-ветки и мега-строковые фолбэки `setCaretCell` (P7 до M3). Побочно в ядре закрыт BLOCK h-scroll (`max_scroll_h`), тест `BlockCaretExtendsHorizontalScroll`.
 
 **Дальше.** M2 — правка/undo на core (`text`/`enter`/`tab`/`cmd`), seal через `brd_edit_tick`, P0-снимки для composition/replace; по ритму — отдельный план/аудит среза.
+## 2026-11-25 — handoff T5.3: M0 + M1 закрыты
+
+`docs/notes/handoff_macos_t5_3_2026-11-25.md`: состояние `d3ccd93`, что сделано в M0 (оболочка `UnsafeMutablePointer<BrdEditState>`, computed `view`/anchors/goal, env-трамплины, P0 `brd_edit_sel_snap/_restore`, `set_clip_eol(LF)`) и M1a–c (caret/scroll/finish, движение, мышь на core, hitTest/BrdEditHit, виртуальные часы, `coreViewport`/`wrapViewport`). Инварианты: core-layout снимков (mac-кодек ещё старый — переключить до M2), P7 `setCaretCell` пока Swift (forceCell + мега-строка + отказ), P8 без `finishCaret` после core-клика, viewport cells+1 vs floor, wrap-владение остаётся mac до M6, BLOCK — Swift до M3, `.swift.o` после правок заголовков. Для win: core-фикс `max_scroll_h` учитывает BLOCK-клетку — после pull прогнать `gate.bat`. Осталось M2–M8 + T5.4; проверки и базовые числа — в handoff.
