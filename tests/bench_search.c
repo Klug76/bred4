@@ -305,6 +305,84 @@ UBENCH_EX(Search, WrapLog20MB)
     free_doc(doc, pool, file);
 }
 
+/* ── A2: early-exit navigation (rank exact, total not scanned) ──────── */
+/* A fixed middle start keeps the cost per iteration stable: the fast path
+ * scans the prefix up to the hit, so a rotating start would swing between
+ * milliseconds and the whole document and defeat ubench's confidence. */
+
+UBENCH_EX(Search, FindNextFast10MB)
+{
+    FloPool *pool;
+    BrdFile *file;
+    BrdDoc *doc = make_doc_lines(DOC_TARGET, &pool, &file);
+    static BrdFindQuery q = { .flags = 0,
+                              .bytes = (const uint8_t *)"gamma", .len = 5 };
+    BrdFindMatch hit;
+    int32_t rank;
+    int32_t row = doc->line_count / 2;
+
+    UBENCH_DO_BENCHMARK() {
+        (void)brd_find_next(doc, &q, row, 0, false, &hit, &rank);
+    }
+
+    free_doc(doc, pool, file);
+}
+
+UBENCH_EX(Search, FindPrevFast10MB)
+{
+    FloPool *pool;
+    BrdFile *file;
+    BrdDoc *doc = make_doc_lines(DOC_TARGET, &pool, &file);
+    static BrdFindQuery q = { .flags = 0,
+                              .bytes = (const uint8_t *)"gamma", .len = 5 };
+    BrdFindMatch hit;
+    int32_t rank;
+    int32_t row = doc->line_count / 2;
+
+    UBENCH_DO_BENCHMARK() {
+        (void)brd_find_next(doc, &q, row, 0, true, &hit, &rank);
+    }
+
+    free_doc(doc, pool, file);
+}
+
+UBENCH_EX(Search, FindNextFastLog20MB)
+{
+    FloPool *pool;
+    BrdFile *file;
+    BrdDoc *doc = make_doc_log(20u * 1024u * 1024u, &pool, &file);
+    static BrdFindQuery q = { .flags = 0,
+                              .bytes = (const uint8_t *)"request", .len = 7 };
+    BrdFindMatch hit;
+    int32_t rank;
+    int32_t row = doc->line_count / 2;
+
+    UBENCH_DO_BENCHMARK() {
+        (void)brd_find_next(doc, &q, row, 0, false, &hit, &rank);
+    }
+
+    free_doc(doc, pool, file);
+}
+
+/* Sparse pattern behind the caret: the fast path still scans to the end. */
+UBENCH_EX(Search, FindNextFastSparseLog20MB)
+{
+    FloPool *pool;
+    BrdFile *file;
+    BrdDoc *doc = make_doc_log(20u * 1024u * 1024u, &pool, &file);
+    static BrdFindQuery q = { .flags = 0,
+                              .bytes = (const uint8_t *)"boot:", .len = 5 };
+    BrdFindMatch hit;
+    int32_t rank;
+    int32_t row = doc->line_count / 2;
+
+    UBENCH_DO_BENCHMARK() {
+        (void)brd_find_next(doc, &q, row, 0, false, &hit, &rank);
+    }
+
+    free_doc(doc, pool, file);
+}
+
 /* ── A0: typing ─────────────────────────────────────────────────────── */
 
 UBENCH_EX(Search, TypingMinified2MB)

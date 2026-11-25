@@ -74,10 +74,23 @@ static bool find_in(BrdDoc *doc, const char *pat, uint32_t flags,
     return brd_find_search(doc, &q, from_row, from_col, backward, hit, stats);
 }
 
+static bool find_next_in(BrdDoc *doc, const char *pat, uint32_t flags,
+                         int32_t from_row, uint32_t from_col, bool backward,
+                         BrdFindMatch *hit, int32_t *rank)
+{
+    BrdFindQuery q = { .flags = flags, .bytes = (const uint8_t *)pat, .len = (uint32_t)strlen(pat) };
+    return brd_find_next(doc, &q, from_row, from_col, backward, hit, rank);
+}
+
 static bool hit_is(const BrdFindMatch *m, int32_t row, uint32_t col,
                    uint32_t len)
 {
     return m->row == row && m->col == col && m->len == len;
+}
+
+static bool same_hit(const BrdFindMatch *a, const BrdFindMatch *b)
+{
+    return a->row == b->row && a->col == b->col && a->len == b->len;
 }
 
 /* ── memmem ──────────────────────────────────────────────────────────── */
@@ -436,6 +449,102 @@ UTEST_F(SearchFixture, MultiLineAndStats)
     ASSERT_TRUE(find_in(d, "one", 0, 99, 0, true, &hit, &st));
     ASSERT_TRUE(hit_is(&hit, 3, 4, 3));
     ASSERT_EQ(4, st.rank);
+}
+
+UTEST_F(SearchFixture, FindNextMatchesFullSearch)
+{
+    BrdDoc *d = load_utf8(utest_fixture,
+                          "one two one\none\nnone one two\none");
+    ASSERT_TRUE(d != NULL);
+    static const char *const pats[] = { "one", "o", "two", "zz", "ONE" };
+    static const uint32_t flagsets[] = { 0, BRD_FIND_MATCH_CASE,
+                                         BRD_FIND_WHOLE_WORD,
+                                         BRD_FIND_MATCH_CASE
+                                             | BRD_FIND_WHOLE_WORD };
+    static const uint32_t cols[] = { 0, 1, 2, 3, 4, 7, 99 };
+
+    for (size_t p = 0; p < sizeof pats / sizeof pats[0]; p++) {
+        for (size_t f = 0; f < sizeof flagsets / sizeof flagsets[0]; f++) {
+            for (int32_t row = -1; row <= d->line_count; row++) {
+                for (size_t c = 0; c < sizeof cols / sizeof cols[0]; c++) {
+                    for (int dir = 0; dir < 2; dir++) {
+                        bool backward = dir != 0;
+                        BrdFindMatch full_hit = { 0, 0, 0 };
+                        BrdFindMatch fast_hit = { 0, 0, 0 };
+                        BrdFindStats st = { 0, 0 };
+                        int32_t rank = -1;
+                        bool full = find_in(d, pats[p], flagsets[f], row,
+                                            cols[c], backward, &full_hit, &st);
+                        bool fast = find_next_in(d, pats[p], flagsets[f], row,
+                                                 cols[c], backward, &fast_hit,
+                                                 &rank);
+                        ASSERT_EQ(full, fast);
+                        if (!fast) continue;
+                        ASSERT_TRUE(same_hit(&full_hit, &fast_hit));
+                        ASSERT_EQ(st.rank, rank);
+                    }
+                }
+            }
+        }
+    }
+}
+
+UTEST_F(SearchFixture, FindNextMatchesFullSearchInRange)
+{
+    BrdDoc *d = load_utf8(utest_fixture,
+                          "one two one\none\nnone one two\none");
+    ASSERT_TRUE(d != NULL);
+    BrdFindQuery q = { .flags = 0,
+                       .bytes = (const uint8_t *)"one", .len = 3,
+                       .range = { .active = true, .row0 = 1, .col0 = 0,
+                                  .row1 = 3, .col1 = 2 } };
+
+    for (int32_t row = -1; row <= d->line_count; row++) {
+        for (uint32_t col = 0; col <= 9; col++) {
+            for (int dir = 0; dir < 2; dir++) {
+                bool backward = dir != 0;
+                BrdFindMatch full_hit = { 0, 0, 0 };
+                BrdFindMatch fast_hit = { 0, 0, 0 };
+                BrdFindStats st = { 0, 0 };
+                int32_t rank = -1;
+                bool full = brd_find_search(d, &q, row, col, backward,
+                                            &full_hit, &st);
+                bool fast = brd_find_next(d, &q, row, col, backward,
+                                          &fast_hit, &rank);
+                ASSERT_EQ(full, fast);
+                if (!fast) continue;
+                ASSERT_TRUE(same_hit(&full_hit, &fast_hit));
+                ASSERT_EQ(st.rank, rank);
+            }
+        }
+    }
+
+    int32_t total = -1;
+    ASSERT_TRUE(brd_find_count(d, &q, &total));
+    ASSERT_EQ(3, total);
+}
+
+UTEST_F(SearchFixture, CountMatchesCollect)
+{
+    BrdDoc *d = load_utf8(utest_fixture,
+                          "one two one\none\nnone one two\none");
+    ASSERT_TRUE(d != NULL);
+    BrdFindQuery q = { .flags = 0, .bytes = (const uint8_t *)"one", .len = 3 };
+
+    int32_t total = -1;
+    ASSERT_TRUE(brd_find_count(d, &q, &total));
+    ASSERT_EQ(6, total);
+
+    BrdFindMatch *all = NULL;
+    int32_t count = -1;
+    ASSERT_TRUE(brd_find_collect(d, &q, &all, &count));
+    ASSERT_EQ(count, total);
+    free(all);
+
+    BrdFindQuery none = { .flags = 0, .bytes = (const uint8_t *)"zz", .len = 2 };
+    total = -1;
+    ASSERT_TRUE(brd_find_count(d, &none, &total));
+    ASSERT_EQ(0, total);
 }
 
 UTEST_F(SearchFixture, CollectMatches)

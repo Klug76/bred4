@@ -37,7 +37,7 @@ final class FindController {
 
     var status: String {
         guard hasQuery else { return "" }
-        if total == 0 { return "No results" }
+        if total == 0 { return rank > 0 ? "\(rank) of ?" : "No results" }
         return "\(rank) of \(total)"
     }
 
@@ -58,8 +58,9 @@ final class FindController {
             current = nil
             return false
         }
+        if !matchesFresh { collect() }
         var hit = BrdFindMatch()
-        var stats = BrdFindStats()
+        var rank: Int32 = 0
         let flags = self.flags
         let doc = state.documentPointer
         let fromRow = state.view.caret_row
@@ -73,27 +74,28 @@ final class FindController {
 
         var found = queryBytes.withUnsafeBufferPointer { bp -> Bool in
             var q = BrdFindQuery(flags: flags, bytes: bp.baseAddress, len: UInt32(bp.count), range: BrdFindRange())
-            return brd_find_search(doc, &q, fromRow, fromCol, backward,
-                                   &hit, &stats)
+            return brd_find_next(doc, &q, fromRow, fromCol, backward,
+                                 &hit, &rank)
         }
         if !found {
             let wrapRow = backward ? state.lineCount : 0
             found = queryBytes.withUnsafeBufferPointer { bp -> Bool in
                 var q = BrdFindQuery(flags: flags, bytes: bp.baseAddress, len: UInt32(bp.count), range: BrdFindRange())
-                return brd_find_search(doc, &q, wrapRow, 0, backward,
-                                       &hit, &stats)
+                return brd_find_next(doc, &q, wrapRow, 0, backward,
+                                     &hit, &rank)
             }
         }
-        total = Int(stats.total)
-        rank = Int(stats.rank)
+        self.rank = Int(rank)
         guard found else {
+            /* Both the caret-to-edge and the wrap pass missed: no match. */
+            total = 0
+            rank = 0
             current = nil
             return false
         }
         current = hit
         state.selectMatch(row: hit.row, col: hit.col, len: hit.len,
                           backward: backward)
-        if !matchesFresh { collect() }
         return true
     }
 
