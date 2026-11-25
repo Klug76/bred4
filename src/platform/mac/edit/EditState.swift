@@ -255,7 +255,6 @@ final class EditState {
     }
 
     var wasGroupOpen = false
-    let snapshotBytes = 52
 
     /* Active IME composition: the document byte range that holds the
      * marked text. The text lives in the document so layout, wrap and the
