@@ -67,6 +67,16 @@ bool brd_find_search(BrdDoc *doc, const BrdFindQuery *q,
                      int32_t from_row, uint32_t from_col, bool backward,
                      BrdFindMatch *hit, BrdFindStats *stats);
 
+/* Navigation fast path: same hit and rank as brd_find_search, but the scan
+ * stops as soon as the hit is knowable (forward: at the hit; backward: on
+ * leaving from_row), so the document-wide total is NOT computed. out_rank
+ * (nullable) is 1-based from the range start, like BrdFindStats.rank.
+ * A false result only covers the scanned part; the caller's wrap pass
+ * decides "no matches at all". Pair with brd_find_count for the counter. */
+bool brd_find_next(BrdDoc *doc, const BrdFindQuery *q,
+                   int32_t from_row, uint32_t from_col, bool backward,
+                   BrdFindMatch *hit, int32_t *out_rank);
+
 /* All matches in document order (malloc'd array, caller frees). Used by
  * replace-all after confirmation. False on OOM or an invalid query. */
 bool brd_find_collect(BrdDoc *doc, const BrdFindQuery *q,
@@ -78,3 +88,7 @@ bool brd_find_collect(BrdDoc *doc, const BrdFindQuery *q,
 bool brd_find_collect_capped(BrdDoc *doc, const BrdFindQuery *q, int32_t cap,
                              BrdFindMatch **out_matches, int32_t *out_count,
                              int32_t *out_total);
+
+/* Document-wide total with no match array: one full pass, used by the
+ * deferred counter after brd_find_next and by callers that only need M. */
+bool brd_find_count(BrdDoc *doc, const BrdFindQuery *q, int32_t *out_total);

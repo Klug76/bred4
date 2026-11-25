@@ -387,6 +387,42 @@ static bool search_sink(void *vctx, int32_t row, const BrdFindMatch *m)
     return true;
 }
 
+/* Clamp a navigation anchor into the document and the query range. Both
+ * search entry points share it so their hit and rank never diverge. */
+static void clamp_search_from(BrdDoc *doc, const BrdFindQuery *q,
+                              int32_t *from_row, uint32_t *from_col)
+{
+    if (*from_row < 0) {
+        *from_row = 0;
+        *from_col = 0;
+    }
+    if (*from_row >= doc->line_count) {
+        *from_row = doc->line_count - 1;
+        *from_col = brd_doc_line_len(doc, *from_row);
+    }
+    if (q->range.active) {
+        int32_t r0 = q->range.row0;
+        int32_t r1 = q->range.row1;
+        if (r0 < 0) r0 = 0;
+        if (r1 >= doc->line_count) r1 = doc->line_count - 1;
+        if (*from_row < r0
+            || (*from_row == r0 && *from_col < q->range.col0)) {
+            *from_row = r0;
+            *from_col = q->range.col0;
+        }
+        if (*from_row > r1
+            || (*from_row == r1 && *from_col > q->range.col1)) {
+            *from_row = r1;
+            *from_col = q->range.col1;
+        }
+        if (*from_row < 0) *from_row = 0;
+        if (*from_row >= doc->line_count)
+            *from_row = doc->line_count - 1;
+    }
+    uint32_t line_len = brd_doc_line_len(doc, *from_row);
+    if (*from_col > line_len) *from_col = line_len;
+}
+
 bool brd_find_search(BrdDoc *doc, const BrdFindQuery *q,
                      int32_t from_row, uint32_t from_col, bool backward,
                      BrdFindMatch *hit, BrdFindStats *stats)
@@ -397,35 +433,7 @@ bool brd_find_search(BrdDoc *doc, const BrdFindQuery *q,
     }
     if (!doc || doc->line_count <= 0) return false;
 
-    if (from_row < 0) {
-        from_row = 0;
-        from_col = 0;
-    }
-    if (from_row >= doc->line_count) {
-        from_row = doc->line_count - 1;
-        from_col = brd_doc_line_len(doc, from_row);
-    }
-    if (q->range.active) {
-        int32_t r0 = q->range.row0;
-        int32_t r1 = q->range.row1;
-        if (r0 < 0) r0 = 0;
-        if (r1 >= doc->line_count) r1 = doc->line_count - 1;
-        if (from_row < r0
-            || (from_row == r0 && from_col < q->range.col0)) {
-            from_row = r0;
-            from_col = q->range.col0;
-        }
-        if (from_row > r1
-            || (from_row == r1 && from_col > q->range.col1)) {
-            from_row = r1;
-            from_col = q->range.col1;
-        }
-        if (from_row < 0) from_row = 0;
-        if (from_row >= doc->line_count)
-            from_row = doc->line_count - 1;
-    }
-    uint32_t line_len = brd_doc_line_len(doc, from_row);
-    if (from_col > line_len) from_col = line_len;
+    clamp_search_from(doc, q, &from_row, &from_col);
 
     BrdMatcher m;
     uint8_t *store = NULL;
@@ -442,6 +450,66 @@ bool brd_find_search(BrdDoc *doc, const BrdFindQuery *q,
     }
     if (ctx.found && hit) *hit = ctx.hit;
     return ctx.found;
+}
+
+typedef struct {
+    int32_t      from_row;
+    uint32_t     from_col;
+    bool         backward;
+    int32_t      index;
+    int32_t      rank;
+    bool         found;
+    BrdFindMatch hit;
+} NextCtx;
+
+/* Forward: the first qualifying hit ends the scan. Backward: the last
+ * qualifying hit is known once the scan leaves from_row, so the tail is
+ * skipped. The index still counts from the range start — rank stays exact,
+ * only the document-wide total is left uncomputed. */
+static bool next_sink(void *vctx, int32_t row, const BrdFindMatch *m)
+{
+    NextCtx *c = (NextCtx *)vctx;
+    if (c->backward && row > c->from_row) return false;
+    c->index++;
+    bool qualifies;
+    if (!c->backward)
+        qualifies = row > c->from_row
+                 || (row == c->from_row && m->col >= c->from_col);
+    else
+        qualifies = row < c->from_row
+                 || (row == c->from_row
+                     && (uint64_t)m->col + m->len <= c->from_col);
+    if (qualifies) {
+        c->hit = *m;
+        c->rank = c->index;
+        c->found = true;
+        if (!c->backward) return false;
+    }
+    return true;
+}
+
+bool brd_find_next(BrdDoc *doc, const BrdFindQuery *q,
+                   int32_t from_row, uint32_t from_col, bool backward,
+                   BrdFindMatch *hit, int32_t *out_rank)
+{
+    if (out_rank) *out_rank = 0;
+    if (!doc || doc->line_count <= 0) return false;
+
+    clamp_search_from(doc, q, &from_row, &from_col);
+
+    BrdMatcher m;
+    uint8_t *store = NULL;
+    if (!matcher_init(&m, q, &store)) return false;
+
+    NextCtx ctx = { from_row, from_col, backward, 0, 0, false, { 0, 0, 0 } };
+    scan_doc(doc, &m, next_sink, &ctx);
+
+    matcher_free(&m, store);
+
+    if (!ctx.found) return false;
+    if (hit) *hit = ctx.hit;
+    if (out_rank) *out_rank = ctx.rank;
+    return true;
 }
 
 typedef struct {
@@ -517,4 +585,30 @@ bool brd_find_collect_capped(BrdDoc *doc, const BrdFindQuery *q, int32_t cap,
                              int32_t *out_total)
 {
     return collect_impl(doc, q, cap, out_matches, out_count, out_total);
+}
+
+static bool count_sink(void *vctx, int32_t row, const BrdFindMatch *m)
+{
+    (void)row;
+    (void)m;
+    (*(int32_t *)vctx)++;
+    return true;
+}
+
+bool brd_find_count(BrdDoc *doc, const BrdFindQuery *q, int32_t *out_total)
+{
+    if (out_total) *out_total = 0;
+    if (!doc || doc->line_count <= 0 || !out_total) return false;
+
+    BrdMatcher m;
+    uint8_t *store = NULL;
+    if (!matcher_init(&m, q, &store)) return false;
+
+    int32_t total = 0;
+    (void)scan_doc(doc, &m, count_sink, &total);
+
+    matcher_free(&m, store);
+
+    *out_total = total;
+    return true;
 }
