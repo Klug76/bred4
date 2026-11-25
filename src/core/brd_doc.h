@@ -413,10 +413,11 @@ bool brd_doc_trim_trailing_ws(BrdDoc *doc, int r0, int r1,
  * undo step, one content_version bump, one series notification. Spans
  * must be sorted, non-overlapping and come from brd_find_collect on this
  * document; `rep` must be sanitized internal bytes without EOLs (v1
- * replacement is single-line, so the line count never changes). The caret
- * parameters describe the pane caret; the returned notification carries
- * the caret mapped through the series for redo. False (document and
- * history untouched) on an invalid argument or a failed pre-allocation. */
+ * replacement is single-line, so the line count never changes; a CR or LF
+ * in rep is rejected). The caret parameters describe the pane caret; the
+ * returned notification carries the caret mapped through the series for
+ * redo. False (document and history untouched) on an invalid argument or a
+ * failed pre-allocation. */
 bool brd_doc_replace_matches(BrdDoc *doc,
                              const BrdFindMatch *matches, int32_t count,
                              const uint8_t *rep, uint32_t rep_len,
@@ -426,9 +427,10 @@ bool brd_doc_replace_matches(BrdDoc *doc,
 /* Replace arbitrary same-line spans with per-span bytes as ONE history
  * entry (one undo step, one content_version bump, one series
  * notification). Spans must be sorted by row, non-overlapping on a row,
- * and within the current line bytes. Line count never changes. The caret
- * parameters describe the pane caret before the edit; the returned
- * notification carries the caret mapped through the series for redo. */
+ * and within the current line bytes; new_bytes must not contain EOLs.
+ * Line count never changes. The caret parameters describe the pane caret
+ * before the edit; the returned notification carries the caret mapped
+ * through the series for redo. */
 bool brd_doc_replace_spans(BrdDoc *doc,
                            const BrdReplaceSpan *spans, int32_t count,
                            int caret_row, int caret_col,

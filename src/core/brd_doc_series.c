@@ -269,6 +269,8 @@ bool brd_doc_replace_matches(BrdDoc *doc,
     *ei = (BrdEditInfo){0};
     if (!doc || !matches || count <= 0) return false;
     if (!rep && rep_len) return false;
+    if (rep_len && (memchr(rep, '\n', rep_len) || memchr(rep, '\r', rep_len)))
+        return false;
 #if FLO_DEBUG_MODE > 0
     if (rep_len) text_verify(rep, rep_len, "replace series");
 #endif
@@ -375,6 +377,10 @@ bool brd_doc_replace_spans(BrdDoc *doc,
         if (s->row < prev_row) return false;
         if (s->row == prev_row && s->col < prev_end) return false;
         if (!s->new_bytes && s->new_len) return false;
+        if (s->new_len
+            && (memchr(s->new_bytes, '\n', s->new_len)
+                || memchr(s->new_bytes, '\r', s->new_len)))
+            return false;
         BrdLineBytes lb = brd_doc_line_bytes(doc, s->row);
         if (s->col > lb.len || lb.len - s->col < s->old_len) return false;
         payload_len += (size_t)s->old_len + (size_t)s->new_len;
