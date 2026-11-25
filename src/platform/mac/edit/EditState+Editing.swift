@@ -117,7 +117,6 @@ extension EditState {
             return true
         }
         guard view.has_selection else { return false }
-        blockStarted = false
         var vp = coreViewportNow()
         return brd_edit_move(core, BRD_EDIT_MOVE_CLEAR_SELECTION, false,
                              nowUs(), &vp)
@@ -132,7 +131,6 @@ extension EditState {
      * yields a span across rows. */
     func selectMatch(row: Int32, col: UInt32, endRow: Int32, endCol: UInt32,
                      backward: Bool) {
-        blockStarted = false
         let lastRow = max(0, lineCount - 1)
         let startRow = min(max(0, row), lastRow)
         let stopRow = min(max(startRow, endRow), lastRow)
@@ -225,7 +223,6 @@ extension EditState {
         var step = ei
         brd_view_apply_edit(&core.pointee.view, &step)
         brd_view_apply_edit_point(&core.pointee.view, &step, &anchorRow, &anchorCol)
-        if view.sel_mode != BRD_SEL_BLOCK { blockStarted = false }
         view.caret_affinity = 0
         clampToDocument()
         noteEdit(ei)

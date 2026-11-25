@@ -2101,6 +2101,20 @@ struct TestEditMac {
                            "rectangle Home stays an axis")
         }
 
+        withDoc("    abc\n    def") { doc in
+            let state = EditState(doc: doc)
+            state.beginBlock(row: 0, cell: 6)
+            state.extendBlock(row: 1, cell: 7)
+            MacTest.expect(state.blockHome(), "indented Home")
+            MacTest.expectEq(state.view.blk_c0, Int32(4),
+                             "Home lands on the first non-space cell")
+            MacTest.expectEq(state.view.caret_cell, Int32(4),
+                             "Home caret cell")
+            MacTest.expect(state.blockHome(), "indented Home again")
+            MacTest.expectEq(state.view.blk_c0, Int32(0),
+                             "the second Home goes to the line start")
+        }
+
         withDoc("abc\nde\nfghi") { doc in
             let state = EditState(doc: doc)
             state.beginBlock(row: 0, cell: 1)

@@ -231,7 +231,6 @@ extension EditState {
      * selection (if any) was consumed at composition start. */
     private func deleteMarkedRange(_ range: MarkedTextRange) -> Bool {
         brd_view_clear_selection(&core.pointee.view)
-        blockStarted = false
         setCaret(row: range.row0, col: UInt32(max(0, range.col0)),
                  updateGoal: true)
         if range.row0 == range.row1 && range.col1 <= range.col0 {
