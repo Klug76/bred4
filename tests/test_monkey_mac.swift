@@ -106,10 +106,10 @@ struct TestMonkeyMac {
         }
 
         private func wire(_ pane: EditView, to sibling: EditView) {
-            pane.state?.onEdit = { [weak pane, weak sibling] ei in
+            pane.state?.onDocNote = { [weak pane, weak sibling] note in
                 guard let pane = pane, let sibling = sibling else { return }
                 pane.documentDidChange()
-                sibling.state?.applyForeignEdit(ei.pointee)
+                sibling.state?.applyForeignNote(note)
                 sibling.refreshAfterForeignEdit()
             }
         }
