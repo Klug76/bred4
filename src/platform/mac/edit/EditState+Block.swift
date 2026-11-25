@@ -49,7 +49,6 @@ extension EditState {
         guard !wrapEnabled, let coreCmd = blockCoreMove(cmd) else {
             return false
         }
-        blockStarted = true
         var vp = coreViewportNow()
         return brd_edit_move(core, coreCmd, false, nowUs(), &vp)
     }
@@ -57,7 +56,6 @@ extension EditState {
     @discardableResult
     func blockPage(up: Bool, rows: Int) -> Bool {
         guard !wrapEnabled, rows > 0 else { return false }
-        blockStarted = true
         var vp = coreViewportNow()
         vp.rows = Int32(rows)
         let cmd = up ? BRD_EDIT_MOVE_BLOCK_PAGE_UP
@@ -67,13 +65,11 @@ extension EditState {
 
     @discardableResult
     func beginBlock(row: Int32, cell: Int32) -> Bool {
-        blockStarted = true
         return brd_edit_begin_block(core, row, cell)
     }
 
     @discardableResult
     func extendBlock(row: Int32, cell: Int32) -> Bool {
-        blockStarted = true
         return brd_edit_extend_block(core, row, cell)
     }
 
@@ -81,7 +77,6 @@ extension EditState {
      * when virtual space is on and clamping to the line otherwise. */
     func dropBlock() {
         let wasBlock = view.sel_mode == BRD_SEL_BLOCK
-        blockStarted = false
         guard wasBlock else {
             brd_edit_drop_block(core)
             return
@@ -324,7 +319,6 @@ extension EditState {
             r -= 1
         }
         brd_view_clear_selection(&core.pointee.view)
-        blockStarted = false
         let finalRow = activeRow + (activeRow - r0 + 1)
             * Int32(max(0, rows.count - 1))
         setCaret(row: finalRow, col: caretCol, updateGoal: true)
@@ -363,7 +357,6 @@ extension EditState {
         guard ok else { return false }
 
         brd_view_clear_selection(&core.pointee.view)
-        blockStarted = false
         let row = min(max(0, activeRow), max(0, lineCount - 1))
         if view.vspace && !wrapEnabled {
             _ = setCaretCell(row: row, cell: caretCell,

@@ -25,7 +25,7 @@ extension EditState {
     func move(_ cmd: Move, extend: Bool, visibleRows: Int,
               visibleCells: Int = 0) -> Bool {
         syncWrap(widthCells: visibleCells, visibleRows: visibleRows)
-        if blockStarted || view.sel_mode == BRD_SEL_BLOCK { dropBlock() }
+        if view.sel_mode == BRD_SEL_BLOCK { dropBlock() }
         var vp = coreViewport(rows: visibleRows, cells: visibleCells)
         return brd_edit_move(core, coreMove(cmd), extend, nowUs(), &vp)
     }
@@ -111,7 +111,6 @@ extension EditState {
 
     @discardableResult
     func selectAll() -> Bool {
-        blockStarted = false
         var vp = coreViewport(rows: max(1, viewportRows),
                               cells: max(1, viewportCells))
         return brd_edit_move(core, BRD_EDIT_MOVE_SELECT_ALL, false,

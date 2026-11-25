@@ -61,14 +61,12 @@ extension EditState {
         brd_view_clear_selection(&core.pointee.view)
         if same {
             brd_view_set_block(&core.pointee.view, r0, activeEnd, r1, activeEnd)
-            blockStarted = true
             blockAnchorCell = activeEnd
             _ = setCaretCell(row: activeRow, cell: activeEnd,
                              byteCol: Int32(blockColOfCell(row: activeRow,
                                                            cell: activeEnd)),
                              updateGoal: true, forceCell: true)
         } else {
-            blockStarted = false
             setCaret(row: activeRow,
                      col: blockColOfCell(row: activeRow, cell: activeEnd),
                      updateGoal: true)

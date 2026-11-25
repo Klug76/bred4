@@ -68,7 +68,6 @@ final class EditState {
         get { core.pointee.banchor_cell }
         set { core.pointee.banchor_cell = newValue }
     }
-    var blockStarted = false
     var goalCell: Int32 { brd_edit_goal(core) }
     private var clockBaseUs: UInt64 = 0
 
@@ -110,7 +109,6 @@ final class EditState {
     func applyForeignNote(_ note: UnsafePointer<BrdEditNote>) {
         var vp = coreViewportNow()
         brd_edit_apply_foreign(core, note, &vp)
-        blockStarted = view.sel_mode == BRD_SEL_BLOCK
         if wrapEnabled { wrapScanDone = false }
     }
 
