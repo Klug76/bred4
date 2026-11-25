@@ -118,3 +118,50 @@ Tab = вставка шага» в `testSmartTab`.
 `test_perf_mac_strict` passed (typing 6.09 мс, caret_move 0.02,
 paste_64k 14.02, typing_undo 6.37, lex 215.7). Живая приёмка бандла —
 по разрешению автора, в M8.
+
+## 2026-11-25 — T5.3: аудит M2 и M3 (block/axis на core)
+
+**Аудит M2.** Повторный аудит по коду нашёл четыре дефекта сверх
+исправленного чанка: пошаговый `onEdit` применял цепочку шагов в соседе
+дважды (`brd_view_apply_edit` сам идёт по `next`); `BrdEditNote.wrap`
+не использовался, а core в `es_txn_finish` клал туда только вставку —
+сосед терял удаление выделения; net-запись undo для многострочных
+range-групп инвалидировала только `row0` (вторая строка оставалась с
+устаревшими breaks); `insertText`/`insertTab` возвращали `false` при
+частично применённой правке. Исправлено: fan-out переведён на
+note-модель (`onDocNote` → `applyForeignNote` →
+`brd_edit_apply_foreign`, `onEdit` удалён раньше M5); core отдаёт всю
+цепочку в `wrap` и span-инвалидацию (`es_wrap_rows_ei`) для
+многострочных групп; возвраты считаются по `content_version`. Добавлены
+`testChunkEdits`, sibling-замена чанком, wrap-undo sibling,
+vspace-block-undo. Подробности — `audit_macos_t5_3_m2_2026-11-25.md`.
+
+**M3a — выбор/навигация.** Core получил `BLOCK_PAGE_UP/DOWN`
+(`vp->rows`, тест `EditState.BlockPageMoves`); `beginBlock`/`extendBlock`
+→ `brd_edit_begin_block`/`extend_block`, `dropBlock` — обёртка над
+`brd_edit_drop_block` с сохранением vspace-клетки, `blockMove`/
+`blockPage`/`blockHome`/`blockEnd` → `brd_edit_move`; `blockSetActive`
+удалён (`e5cdb67`).
+
+**M3b — block/axis правка.** `insertText` (включая BLOCK),
+`insertNewline` (ось снимает core), `insertTab` (block/axis по
+indent-mode), `backspace`/`deleteForward`/`deleteSelection` → core;
+удалены `insertBlockText`/`insertBlockTab`/`blockInsert`/
+`blockIndentZone`/`blockOutdentLeft`/`blockPayloadCells` и axis-входы;
+`EditState+Axis.swift` ужат до clipboard-хелперов (`isBlockAxis`,
+`axisRowInsertSpan`, `axisApply`), `blockDelete` оставлен для
+clipboard. Диффы: axis Tab в AUTO — литеральный `\t` (`testAxis`
+обновлён). `d9d3811`.
+
+**M3c — уборка.** `blockStarted` удалён из `EditState` и всех путей,
+`Movement.move` снимает BLOCK по `sel_mode`; `forceCell` остался только
+у `axisApply` (clipboard) — уйдёт в M4. Добавлен Home-по-отступу тест
+(ядро схлопывает BLOCK в ось только для многострочного прямоугольника;
+однострочный Home — обычное движение). `1761e1d`. **M3 закрыт.**
+
+**Проверки.** `ctest -LE perf` 55/55; `test_edit_state` 164/164;
+`test_edit_mac`/`test_view_mac`/`test_find_mac`/`test_session_mac`/
+`test_render_mac`/`test_monkey_mac` all ok; strict perf passed. Планы:
+`plan_macos_t5_3_m3_2026-11-25.md`, аудит M2 —
+`audit_macos_t5_3_m2_2026-11-25.md`, срез для следующей сессии —
+`handoff_macos_t5_3_m3_2026-11-25.md`.
