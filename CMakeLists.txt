@@ -316,7 +316,6 @@ if (BRED4_MAC_SWIFT)
     src/platform/mac/edit/EditState+Editing.swift
     src/platform/mac/edit/EditState+Clipboard.swift
     src/platform/mac/edit/EditState+Block.swift
-    src/platform/mac/edit/EditState+Axis.swift
     src/platform/mac/edit/EditState+History.swift
     src/platform/mac/edit/EditState+Persist.swift
     src/platform/mac/edit/EditState+Composition.swift
@@ -371,7 +370,6 @@ if (BRED4_MAC_SWIFT)
     src/platform/mac/edit/EditState+Editing.swift
     src/platform/mac/edit/EditState+Clipboard.swift
     src/platform/mac/edit/EditState+Block.swift
-    src/platform/mac/edit/EditState+Axis.swift
     src/platform/mac/edit/EditState+History.swift
     src/platform/mac/edit/EditState+Persist.swift
     src/platform/mac/edit/EditState+Composition.swift
