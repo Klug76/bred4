@@ -68,3 +68,53 @@
 ## 2026-11-25 — handoff T5.3: M0 + M1 закрыты
 
 `docs/notes/handoff_macos_t5_3_2026-11-25.md`: состояние `d3ccd93`, что сделано в M0 (оболочка `UnsafeMutablePointer<BrdEditState>`, computed `view`/anchors/goal, env-трамплины, P0 `brd_edit_sel_snap/_restore`, `set_clip_eol(LF)`) и M1a–c (caret/scroll/finish, движение, мышь на core, hitTest/BrdEditHit, виртуальные часы, `coreViewport`/`wrapViewport`). Инварианты: core-layout снимков (mac-кодек ещё старый — переключить до M2), P7 `setCaretCell` пока Swift (forceCell + мега-строка + отказ), P8 без `finishCaret` после core-клика, viewport cells+1 vs floor, wrap-владение остаётся mac до M6, BLOCK — Swift до M3, `.swift.o` после правок заголовков. Для win: core-фикс `max_scroll_h` учитывает BLOCK-клетку — после pull прогнать `gate.bat`. Осталось M2–M8 + T5.4; проверки и базовые числа — в handoff.
+
+## 2026-11-25 — T5.3 M2: правка и undo на core
+
+**M2a — снимки выделения (P0).** `captureSnapshot`/`restoreSelection`
+переведены на `brd_edit_sel_snap`/`brd_edit_sel_restore`; Swift-кодек
+(`Snapshot`, `encodeSnapshot`/`decodeSnapshot`, `snapshotBytes`) удалён.
+Все платформенные группы — composition/replace, block/axis и clipboard
+post-snap — теперь пишут core-layout, который читает `brd_doc_undo`.
+Гейт: `ctest -LE perf` 55/55, `test_edit_mac` и monkey зелёные
+(`23ee137`).
+
+**M2b — правка на core.** `insertText` (stream) → `brd_edit_text`,
+`insertNewline` → `brd_edit_enter`, `insertTab` → `brd_edit_tab`,
+`backspace`/`deleteForward`/`deleteSelection` → `brd_edit_cmd`
+(DELETE_BACK/FWD), `deleteWordBackward/Forward` → DELETE_WORD_*.
+Удалены `insertPlainText`, `insertBytes`, `insertVirtualBytes`,
+`overwriteText`, `overwriteOne`, `autoindentPrefix`, `indentRows` и
+первая перегрузка `replaceSpan` (осталась одна, для replace/find).
+BLOCK/axis-ветки остались Swift до M3: block-текст идёт чанками в
+`blockInsert`, Enter — `axisEnter`/`dropBlock`, Tab — прежний
+`insertBlockTab`. Мост нотификаций: `handleCoreNote` зовёт
+`refreshDirty()`, гасит `wrapScanDone` (core уже смапил правку в
+mac-layout через `view.wrap_state`) и проходит цепочку `note->steps`,
+вызывая `onEdit` по шагу — split-синхронизация и `testSiblingSync`
+живут без изменений; `onEdit` остаётся до M5. Возвраты `insertText` и
+`insertTab` считаются по `content_version` (control-only input и
+no-op outdent дают `false`, как раньше). `coreViewportNow()` поднят в
+`EditState.swift`. `ccc2f5b`.
+
+**Решения автора 25.11.** Tab на mac — семантика ядра: в AUTO-документе
+без отступов вставляется литеральный `\t`, в пробельном — пробелы до
+стопа; intra-tab/vspace — правила core. Word-delete — паритет с win:
+undo не восстанавливает выделение, no-op в начале/конце возвращает
+`true`. Обновлены ожидания `testTypingAndUndo`, `testInputSanitizing`,
+`testVspace`, `testOverwrite` (два кейса), `testWordDelete` и
+key-routing в `test_view_mac`; добавлен кейс «однострочное выделение +
+Tab = вставка шага» в `testSmartTab`.
+
+**M2c — undo/redo.** `undo`/`redo` → `brd_edit_cmd(UNDO/REDO)`;
+`stepHistory`, `noteHistoryStep` и `restoreSelection` удалены.
+Восстановление выделения, dirty и wrap-нота идут через core-нотификацию.
+`EditState+History.swift` 322 → 136 строк, `EditState+Editing.swift`
+551 → 247. `17ea46e`. **M2 закрыт.**
+
+**Проверки.** `./build.sh Debug` без предупреждений; `ctest -LE perf`
+55/55; `test_edit_mac`, `test_view_mac`, `test_find_mac`,
+`test_session_mac`, `test_render_mac`, `test_monkey_mac` all ok;
+`test_perf_mac_strict` passed (typing 6.09 мс, caret_move 0.02,
+paste_64k 14.02, typing_undo 6.37, lex 215.7). Живая приёмка бандла —
+по разрешению автора, в M8.
