@@ -22,15 +22,29 @@ extension EditState {
         let grouped = (view.has_selection || view.overwrite)
             && text.unicodeScalars.count > 1 && hasActionableScalar(text)
         if grouped {
+            /* A range group, like the core's own replace transactions:
+             * the undo net record then covers every touched row. */
             var pre = captureSnapshot()
-            brd_doc_begin_group_pre(doc, &pre)
+            brd_doc_begin_group_range(doc,
+                                      view.has_selection ? view.sel_row0
+                                                         : view.caret_row,
+                                      view.has_selection ? view.sel_col0
+                                                         : view.caret_col,
+                                      view.has_selection ? view.sel_row1
+                                                         : view.caret_row,
+                                      view.has_selection ? view.sel_col1
+                                                         : view.caret_col,
+                                      true, &pre)
         }
         var vp = coreViewportNow()
-        let ok = bytes.withUnsafeBufferPointer {
+        _ = bytes.withUnsafeBufferPointer {
             brd_edit_text(core, $0.baseAddress, UInt32($0.count), nowUs(), &vp)
         }
         if grouped { brd_doc_end_group(doc) }
-        return ok && doc.pointee.content_version != version
+        /* A partially applied chunk (an edit landed, the next one failed)
+         * is still a change: the version, not the command result, is the
+         * authoritative "content moved" flag. */
+        return doc.pointee.content_version != version
     }
 
     private func hasActionableScalar(_ text: String) -> Bool {
@@ -88,8 +102,8 @@ extension EditState {
         if view.sel_mode == BRD_SEL_BLOCK { return insertBlockTab(outdent) }
         let version = doc.pointee.content_version
         var vp = coreViewportNow()
-        let ok = brd_edit_tab(core, outdent, nowUs(), &vp)
-        return ok && doc.pointee.content_version != version
+        _ = brd_edit_tab(core, outdent, nowUs(), &vp)
+        return doc.pointee.content_version != version
     }
 
     private func insertBlockTab(_ outdent: Bool) -> Bool {

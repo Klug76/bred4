@@ -392,7 +392,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
     private func hideSplit() {
         guard panes.count > 1 else { return }
         let second = panes.removeLast()
-        second.state?.onEdit = nil
+        second.state?.onDocNote = nil
         second.detachSession()
         second.removeFromSuperview()
         splitView?.adjustSubviews()
@@ -943,7 +943,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
     private func install(_ fresh: MacSession) {
         saveViewState()
         for pane in panes {
-            pane.state?.onEdit = nil
+            pane.state?.onDocNote = nil
             pane.detachSession()
         }
         session?.close()
@@ -996,7 +996,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         cancelFindRefresh()
         saveViewState()
         for pane in panes {
-            pane.state?.onEdit = nil
+            pane.state?.onDocNote = nil
             pane.detachSession()
         }
         session?.close()
@@ -1040,9 +1040,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         pane.onFocus = { [weak self] focused in
             self?.paneFocused(focused)
         }
-        pane.state?.onEdit = { [weak self, weak pane] ei in
+        pane.state?.onDocNote = { [weak self, weak pane] note in
             guard let self = self, let pane = pane else { return }
-            self.paneEdited(pane, ei: ei)
+            self.paneNoteEdited(pane, note: note)
         }
     }
 
@@ -1058,12 +1058,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
     }
 
     /* Fan an edit out to the split sibling: its caret, selection, anchor
-     * and wrap layout map through the same edit record, then it repaints. */
-    private func paneEdited(_ pane: EditView,
-                            ei: UnsafePointer<BrdEditInfo>) {
+     * and wrap layout map through the note's step chain (the wrap record
+     * covers undo groups), then it repaints. */
+    private func paneNoteEdited(_ pane: EditView,
+                                note: UnsafePointer<BrdEditNote>) {
         pane.documentDidChange()
         for other in panes where other !== pane {
-            other.state?.applyForeignEdit(ei.pointee)
+            other.state?.applyForeignNote(note)
             other.refreshAfterForeignEdit()
         }
         updateTitle()

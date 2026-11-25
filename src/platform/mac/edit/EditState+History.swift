@@ -64,21 +64,11 @@ extension EditState {
         wrapNoteEdit(ei)
         refreshDirty()
         var step = ei
-        withUnsafePointer(to: &step) { onEdit?($0) }
-    }
-
-    /* Sibling-pane fan-out: map this pane's caret, selection and anchor
-     * through an edit made elsewhere, then keep its layout in sync. */
-    func applyForeignEdit(_ ei: BrdEditInfo) {
-        var step = ei
-        brd_view_apply_edit(&core.pointee.view, &step)
-        brd_view_apply_edit_point(&core.pointee.view, &step, &anchorRow, &anchorCol)
-        if wrapEnabled, let wrap = wrapLayout {
-            applyWrapEdit(step, wrap: wrap)
-            wrapReconcile(at: step.row, wrap: wrap)
+        step.next = nil
+        withUnsafeMutablePointer(to: &step) { p in
+            var note = BrdEditNote(steps: p, wrap: p)
+            onDocNote?(&note)
         }
-        if view.sel_mode != BRD_SEL_BLOCK { blockStarted = false }
-        clampToDocument()
     }
 
     func clampToDocument() {

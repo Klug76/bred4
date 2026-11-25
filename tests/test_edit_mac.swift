@@ -744,7 +744,7 @@ struct TestEditMac {
             let dirty = DocumentDirty()
             let a = EditState(doc: doc, dirtyState: dirty)
             let b = EditState(doc: doc, dirtyState: dirty)
-            a.onEdit = { ei in b.applyForeignEdit(ei.pointee) }
+            a.onDocNote = { note in b.applyForeignNote(note) }
 
             b.click(row: 0, cell: 1)
             a.click(row: 0, cell: 0)
@@ -787,6 +787,45 @@ struct TestEditMac {
             _ = a.insertText(String(repeating: "z", count: 20))
             MacTest.expect(b.totalRows > rowsBefore,
                            "sibling wrap layout follows the edit")
+        }
+
+        /* The note's step chain is applied once: a point right of a
+         * replaced selection must not shift twice. */
+        withDoc("abcdef") { doc in
+            let dirty = DocumentDirty()
+            let a = EditState(doc: doc, dirtyState: dirty)
+            let b = EditState(doc: doc, dirtyState: dirty)
+            a.onDocNote = { note in b.applyForeignNote(note) }
+            b.setCaret(row: 0, col: 5, updateGoal: true)
+            a.setCaret(row: 0, col: 1, updateGoal: true)
+            a.shiftClick(row: 0, cell: 2)
+            MacTest.expect(a.insertText("XY"), "sibling replacement chunk")
+            MacTest.expectEq(line(doc, 0), "aXYcdef", "replacement chunk text")
+            MacTest.expectEq(b.view.caret_col, Int32(6),
+                             "sibling maps the chain exactly once")
+        }
+
+        /* Undo of a multi-step group carries a NET wrap record: the
+         * sibling must apply it once, not step by step. */
+        let wide = String(repeating: "a", count: 24) + "\n"
+                 + String(repeating: "b", count: 24)
+        withDoc(wide) { doc in
+            let a = wrapState(doc, rows: 4, cells: 16)
+            let b = wrapState(doc, rows: 4, cells: 16)
+            a.onDocNote = { note in b.applyForeignNote(note) }
+            MacTest.expectEq(b.totalRows, 4, "sibling wrap fixture")
+            a.selectAll()
+            MacTest.expect(a.insertText("x\ny"), "wrap sibling chunk replace")
+            MacTest.expectEq(doc.pointee.line_count, 2,
+                             "wrap sibling chunk lines")
+            MacTest.expectEq(b.totalRows, 2, "sibling wrap follows the chunk")
+            MacTest.expect(a.undo(), "wrap sibling chunk undo")
+            MacTest.expectEq(doc.pointee.line_count, 2,
+                             "wrap sibling undo lines")
+            while a.wrapScanPending { _ = a.wrapScanStep(budget: 0.05) }
+            while b.wrapScanPending { _ = b.wrapScanStep(budget: 0.05) }
+            MacTest.expectEq(b.totalRows, 4,
+                             "sibling wrap applies the undo record")
         }
     }
 
@@ -949,7 +988,7 @@ struct TestEditMac {
             let dirty = DocumentDirty()
             let a = EditState(doc: doc, dirtyState: dirty)
             let b = EditState(doc: doc, dirtyState: dirty)
-            a.onEdit = { ei in b.applyForeignEdit(ei.pointee) }
+            a.onDocNote = { note in b.applyForeignNote(note) }
             b.click(row: 0, cell: 6)
             a.click(row: 0, cell: 2)
             MacTest.expect(a.pasteText("X\nY"), "sibling paste")
@@ -1082,7 +1121,7 @@ struct TestEditMac {
             let dirty = DocumentDirty()
             let a = EditState(doc: doc, dirtyState: dirty)
             let b = EditState(doc: doc, dirtyState: dirty)
-            a.onEdit = { ei in b.applyForeignEdit(ei.pointee) }
+            a.onDocNote = { note in b.applyForeignNote(note) }
             b.click(row: 0, cell: 5)
             a.click(row: 0, cell: 5)
             a.insertNewline()
@@ -1337,7 +1376,7 @@ struct TestEditMac {
             let b = EditState(doc: doc, dirtyState: dirty)
             a.setVspace(true)
             b.setVspace(true)
-            a.onEdit = { ei in b.applyForeignEdit(ei.pointee) }
+            a.onDocNote = { note in b.applyForeignNote(note) }
             b.click(row: 0, cell: 5)
             a.click(row: 0, cell: 0)
             MacTest.expect(a.insertText("X"), "vspace sibling insert")
@@ -1763,6 +1802,23 @@ struct TestEditMac {
             MacTest.expectEq(line(doc, 2), "aX", "plain full row 2")
             MacTest.expectEq(line(doc, 3), "Yef", "plain full row 3")
         }
+
+        withDoc("abcdef") { doc in
+            let state = EditState(doc: doc)
+            state.setVspace(true)
+            state.beginBlock(row: 0, cell: 1)
+            state.extendBlock(row: 0, cell: 4)
+            MacTest.expect(state.deleteSelection(), "vspace block delete")
+            MacTest.expectEq(line(doc, 0), "aef", "vspace block delete text")
+            MacTest.expect(state.undo(), "vspace block delete undo")
+            MacTest.expectEq(line(doc, 0), "abcdef", "vspace block undo text")
+            MacTest.expectEq(state.view.sel_mode, BRD_SEL_BLOCK,
+                             "vspace block undo restores the block")
+            MacTest.expectEq(state.view.blk_c0, Int32(1), "vspace block left")
+            MacTest.expectEq(state.view.blk_c1, Int32(4), "vspace block right")
+            MacTest.expectEq(state.view.caret_cell, Int32(4),
+                             "vspace block undo keeps the active cell")
+        }
     }
 
     /* MARK: - Column clipboard */
@@ -1837,7 +1893,7 @@ struct TestEditMac {
             let dirty = DocumentDirty()
             let a = EditState(doc: doc, dirtyState: dirty)
             let b = EditState(doc: doc, dirtyState: dirty)
-            a.onEdit = { ei in b.applyForeignEdit(ei.pointee) }
+            a.onDocNote = { note in b.applyForeignNote(note) }
             b.click(row: 1, cell: 6)
             a.beginBlock(row: 0, cell: 1)
             a.extendBlock(row: 1, cell: 4)
@@ -1928,7 +1984,7 @@ struct TestEditMac {
             let dirty = DocumentDirty()
             let a = EditState(doc: doc, dirtyState: dirty)
             let b = EditState(doc: doc, dirtyState: dirty)
-            a.onEdit = { ei in b.applyForeignEdit(ei.pointee) }
+            a.onDocNote = { note in b.applyForeignNote(note) }
             b.click(row: 1, cell: 2)
             a.click(row: 0, cell: 1)
             MacTest.expect(a.pasteText("X\nY", column: true),
@@ -2277,8 +2333,8 @@ struct TestEditMac {
             let dirty = DocumentDirty()
             let first = EditState(doc: doc, dirtyState: dirty)
             let second = EditState(doc: doc, dirtyState: dirty)
-            first.onEdit = { [weak second] ei in
-                second?.applyForeignEdit(ei.pointee)
+            first.onDocNote = { [weak second] note in
+                second?.applyForeignNote(note)
             }
             second.beginBlock(row: 0, cell: 1)
             second.extendBlock(row: 0, cell: 3)

@@ -83,13 +83,9 @@ final class EditState {
     var wrapDocId: UInt32 = 0
     var wrapScanDone = true
 
-    /* Fired for every applied edit step. The split sibling maps its caret
-     * and selection through the same BrdEditInfo; the pointer is valid
-     * only for the duration of the call (chain pointers included). */
-    var onEdit: ((UnsafePointer<BrdEditInfo>) -> Void)?
-
     /* Core notifications: the caret moved inside the core machine, or an
-     * edit transaction has to reach the sibling panes. */
+     * edit transaction has to reach the sibling panes. The note (steps +
+     * wrap record) is valid only for the duration of the call. */
     var onCaret: (() -> Void)?
     var onDocNote: ((UnsafePointer<BrdEditNote>) -> Void)?
 
@@ -100,15 +96,22 @@ final class EditState {
     func handleCoreNote(_ note: UnsafePointer<BrdEditNote>) {
         /* The core already mapped the edit into this pane's wrap layout
          * (view.wrap_state); the platform only re-arms the background
-         * scan and fans every step out to the sibling panes. */
+         * scan and hands the whole note to the fan-out. */
         refreshDirty()
         if wrapEnabled { wrapScanDone = false }
-        var step: UnsafePointer<BrdEditInfo>? = note.pointee.steps
-        while let cur = step {
-            onEdit?(cur)
-            step = cur.pointee.next
-        }
         onDocNote?(note)
+    }
+
+    /* Sibling-pane path of an edit notification: the core maps the caret,
+     * selection and anchors through every step (clamping once at the end)
+     * and applies the note's wrap record — the steps themselves are not
+     * valid wrap records for undo groups, whose intermediate rows may be
+     * gone from the final document. */
+    func applyForeignNote(_ note: UnsafePointer<BrdEditNote>) {
+        var vp = coreViewportNow()
+        brd_edit_apply_foreign(core, note, &vp)
+        blockStarted = view.sel_mode == BRD_SEL_BLOCK
+        if wrapEnabled { wrapScanDone = false }
     }
 
     init(doc: UnsafeMutablePointer<BrdDoc>,
