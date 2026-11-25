@@ -19,6 +19,7 @@ struct TestViewMac {
         testOverwriteCaret()
         testSplitPins()
         testClipboardCut()
+        testPersistSource()
         MacTest.finish()
     }
 
@@ -104,6 +105,30 @@ struct TestViewMac {
             }
             MacTest.expect(!brd_lex_row_spans_ready(doc, 1024),
                            "sweep row colliding with the pin was skipped")
+        }
+    }
+
+    /* The MRU capture carries the raw-source anchor (win parity): the
+     * restore lands on it through the file's byte offsets. */
+    private static func testPersistSource() {
+        withView("alpha\nbeta\ngamma") { view, _ in
+            guard let state = view.state else {
+                MacTest.expect(false, "persist source state")
+                return
+            }
+            state.setCaret(row: 2, col: 3, updateGoal: true)
+            guard let persist = view.capturePersist() else {
+                MacTest.expect(false, "persist source capture")
+                return
+            }
+            MacTest.expect((persist.flags & UInt32(BRD_VIEW_HAS_SOURCE)) != 0,
+                           "persist carries the source anchor")
+            state.setCaret(row: 0, col: 0, updateGoal: true)
+            view.restorePersist(persist)
+            MacTest.expectEq(state.view.caret_row, Int32(2),
+                             "source restore row")
+            MacTest.expectEq(state.view.caret_col, Int32(3),
+                             "source restore column")
         }
     }
 
