@@ -7,6 +7,7 @@ import Foundation
 struct TestFindMac {
     static func main() {
         testNavigation()
+        testNavigationRefreshesStaleMatches()
         testCaseAndWord()
         testReplaceOne()
         testReplaceAll()
@@ -83,6 +84,34 @@ struct TestFindMac {
             MacTest.expectEq(state.view.caret_col, Int32(4),
                              "backward caret at the match start")
             MacTest.expectEq(find.status, "4 of 4", "status shows rank and total")
+        }
+    }
+
+    /* Navigation reuses the highlight list while the document is unchanged;
+     * an edit the panel has not seen yet must still refresh it. */
+    private static func testNavigationRefreshesStaleMatches() {
+        withDoc("foo foo foo\nfoo") { doc in
+            let state = EditState(doc: doc)
+            let find = FindController(state: state)
+            find.query = "foo"
+            MacTest.expectEq(find.matches.count, 4, "initial collect")
+            MacTest.expect(find.next(), "first hit")
+            MacTest.expectEq(find.matches.count, 4, "navigation keeps the list")
+            MacTest.expectEq(find.total, 4, "navigation keeps the total")
+
+            var ei = BrdEditInfo()
+            var row: Int32 = 0
+            var col: Int32 = 0
+            let added: [UInt8] = Array("foo ".utf8)
+            let inserted = added.withUnsafeBufferPointer { bp in
+                brd_doc_insert_bytes(doc, 1, 0, bp.baseAddress,
+                                     UInt32(bp.count), &ei, &row, &col)
+            }
+            MacTest.expect(inserted, "fixture edit")
+
+            MacTest.expect(find.next(), "next after an unseen edit")
+            MacTest.expectEq(find.total, 5, "stale list recollects by version")
+            MacTest.expectEq(find.matches.count, 5, "highlights follow the edit")
         }
     }
 
