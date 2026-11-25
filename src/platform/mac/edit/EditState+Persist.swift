@@ -307,6 +307,12 @@ extension EditState {
     }
 
     func applyWrapEdit(_ ei: BrdEditInfo, wrap: OpaquePointer) {
+        if ei.is_block {
+            /* Multi-line replace: line counts change per run; a clean
+             * layout re-measures lazily. */
+            _ = brd_wrap_reset(wrap, lineCount)
+            return
+        }
         if ei.is_series {
             for i in 0..<Int(ei.series_count) {
                 let row = Int32(bitPattern: seriesField(ei, span: i, field: 0))

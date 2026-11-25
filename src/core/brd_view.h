@@ -109,3 +109,15 @@ static inline uint32_t brd_edit_series_u32(const BrdEditInfo *ei, int span,
     return (uint32_t)p[0] | ((uint32_t)p[1] << 8)
          | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
 }
+
+/* Replace-block run accessor (see BrdEditInfo): field is
+ * 0 = row, 1 = old_count, 2 = new_count, 3 = first_col.
+ * Quads are 16 bytes of little-endian u32. */
+static inline uint32_t brd_edit_block_u32(const BrdEditInfo *ei, int run,
+                                          int field)
+{
+    const uint8_t *p = ei->block_runs + (size_t)run * BLOCK_RUN_BYTES
+                     + (size_t)field * BLOCK_FIELD_BYTES;
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8)
+         | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}

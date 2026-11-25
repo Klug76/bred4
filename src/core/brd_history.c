@@ -305,6 +305,16 @@ void brd_history_push_replace_spans(FloPool *pool, BrdHistory *h,
                      payload, len, caret_rb, caret_cb, caret_ra, caret_ca);
 }
 
+void brd_history_push_replace_block(FloPool *pool, BrdHistory *h,
+                                    int row, int col,
+                                    const uint8_t *payload, uint32_t len,
+                                    int caret_rb, int caret_cb,
+                                    int caret_ra, int caret_ca)
+{
+    brd_history_push(pool, h, BRD_OP_REPLACE_BLOCK, row, col,
+                     payload, len, caret_rb, caret_cb, caret_ra, caret_ca);
+}
+
 bool brd_history_undo(BrdHistory *h, BrdUndoOp *out)
 {
     if (h->pos == 0) return false;

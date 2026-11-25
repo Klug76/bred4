@@ -104,12 +104,19 @@ final class FindController {
     @discardableResult
     func replaceCurrent(with text: String) -> Bool {
         guard let hit = current else { return false }
-        guard let replacement = sanitize(text, allowEmpty: true) else {
+        guard let replacement = replacementBytes(text) else {
             return false
         }
-        guard state.replaceSpan(row: hit.row, col: hit.col,
-                                oldLen: hit.len, newBytes: replacement) else {
-            return false
+        if replacement.contains(0x0A) {
+            guard state.replaceMatches([hit], newBytes: replacement) else {
+                return false
+            }
+        } else {
+            guard state.replaceSpan(row: hit.row, col: hit.col,
+                                    oldLen: hit.len,
+                                    newBytes: replacement) else {
+                return false
+            }
         }
         current = nil
         rank = 0
@@ -122,7 +129,7 @@ final class FindController {
     @discardableResult
     func replaceAll(with text: String) -> Int {
         guard hasQuery else { return 0 }
-        guard let replacement = sanitize(text, allowEmpty: true) else {
+        guard let replacement = replacementBytes(text) else {
             return -1
         }
         var raw: UnsafeMutablePointer<BrdFindMatch>?
@@ -217,10 +224,39 @@ final class FindController {
         a.row == b.row && a.col == b.col && a.len == b.len
     }
 
+    /* Replacement text: a literal "\n" (what Cmd+Enter inserts) and a real
+     * LF both stand for a line break; "\\" yields one backslash. CR is
+     * rejected; the result goes through the same external sanitizer. */
+    private func replacementBytes(_ text: String) -> [UInt8]? {
+        let raw = Array(text.utf8)
+        if raw.isEmpty { return [] }
+        var bytes: [UInt8] = []
+        bytes.reserveCapacity(raw.count)
+        var i = 0
+        while i < raw.count {
+            let b = raw[i]
+            if b == 0x5C, i + 1 < raw.count {
+                let next = raw[i + 1]
+                if next == 0x6E { bytes.append(0x0A); i += 2; continue }
+                if next == 0x5C { bytes.append(0x5C); i += 2; continue }
+            }
+            if b == 0x0D { return nil }
+            bytes.append(b)
+            i += 1
+        }
+        var length = 0
+        let out = bytes.withUnsafeBufferPointer {
+            brd_sesc_sanitize_external($0.baseAddress, $0.count, &length)
+        }
+        guard let out else { return nil }
+        defer { free(out) }
+        return Array(UnsafeBufferPointer(start: out, count: length))
+    }
+
     /* External UTF-8 -> internal bytes (escapes are invisible to search
-     * and safe for replacement). A line break cannot be represented: the
-     * v1 replacement is single-line, so it is rejected. Empty text is a
-     * valid deletion for replacement and an absent query otherwise. */
+     * and safe for replacement). A line break cannot be represented in a
+     * query: the search is single-line, so it is rejected. Empty text is
+     * an absent query. */
     private func sanitize(_ text: String, allowEmpty: Bool) -> [UInt8]? {
         let bytes = Array(text.utf8)
         if bytes.isEmpty { return allowEmpty ? [] : nil }

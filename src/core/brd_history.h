@@ -117,6 +117,12 @@ typedef enum {
                                * new_len bytes are stored in span order.
                                * Block edits (delete/typing over a cell
                                * rectangle) use one such op. */
+    BRD_OP_REPLACE_BLOCK = 10,/* multi-line replace-all: consecutive matched
+                               * rows are rebuilt as whole lines in one
+                               * bulk, so the line count changes per run.
+                               * Payload: run quads + old/new line lists
+                               * (see brd_series.h). Undo restores the old
+                               * lines, redo the new ones. */
 } BrdOpType;
 
 typedef struct {
@@ -245,6 +251,14 @@ void brd_history_push_replace_series(FloPool *pool, BrdHistory *h,
                                      int caret_ra, int caret_ca);
 
 void brd_history_push_replace_spans(FloPool *pool, BrdHistory *h,
+                                    int row, int col,
+                                    const uint8_t *payload, uint32_t len,
+                                    int caret_rb, int caret_cb,
+                                    int caret_ra, int caret_ca);
+
+/* Push a BRD_OP_REPLACE_BLOCK. The payload layout is documented at
+ * BrdOpType / brd_series.h. */
+void brd_history_push_replace_block(FloPool *pool, BrdHistory *h,
                                     int row, int col,
                                     const uint8_t *payload, uint32_t len,
                                     int caret_rb, int caret_cb,

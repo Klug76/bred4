@@ -122,6 +122,16 @@ typedef struct BrdEditInfo {
     bool series_undo;           /* spans describe the reverse direction */
     const uint8_t *series;
     int  series_count;
+    /* Multi-line Replace All: rows of consecutive matched lines were
+     * rebuilt as whole lines, so the line count may differ per run. The
+     * runs are LE quads {row, old_count, new_count, first_col} (see
+     * brd_series.h); rows between runs only shift. block_undo describes
+     * the reverse direction (undo). Points inside a rebuilt run land on
+     * (run start, first_col). */
+    bool is_block;
+    bool block_undo;
+    const uint8_t *block_runs;
+    int  block_run_count;
     /* Optional continuation. The platform chains the steps of one
      * transaction (delete selection + insert) so a sibling pane maps a
      * point through every step and clamps against the document only
@@ -423,6 +433,17 @@ bool brd_doc_replace_matches(BrdDoc *doc,
                              const uint8_t *rep, uint32_t rep_len,
                              int caret_row, int caret_col,
                              BrdEditInfo *ei);
+
+/* Multi-line variant: `rep` may carry '\n' (CR is still rejected) and
+ * every match may therefore split its line. Consecutive matched rows are
+ * rebuilt as one run in a single bulk; rows between runs are untouched.
+ * One history entry, byte-exact undo/redo. Matches must be sorted,
+ * non-overlapping and come from brd_find_collect on this document. */
+bool brd_doc_replace_block(BrdDoc *doc,
+                           const BrdFindMatch *matches, int32_t count,
+                           const uint8_t *rep, uint32_t rep_len,
+                           int caret_row, int caret_col,
+                           BrdEditInfo *ei);
 
 /* Replace arbitrary same-line spans with per-span bytes as ONE history
  * entry (one undo step, one content_version bump, one series

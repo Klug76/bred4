@@ -575,4 +575,36 @@ DEFINE_REPLACE_BENCHES(1k, REPLACE_DOC_1K)
 DEFINE_REPLACE_BENCHES(100k, REPLACE_DOC_100K)
 DEFINE_REPLACE_BENCHES(455k, REPLACE_DOC_455K)
 
+/* 100k lines become 200k: one bulk run over every matched row. */
+UBENCH_EX(Replace, AllMultiline100k)
+{
+    FloPool *pool;
+    BrdFile *file;
+    BrdDoc *doc = make_doc_lines(REPLACE_DOC_100K, &pool, &file);
+    static BrdFindQuery q = { .flags = 0,
+                              .bytes = (const uint8_t *)"beta", .len = 4 };
+
+    UBENCH_DO_BENCHMARK() {
+        BrdFindMatch *all = NULL;
+        int32_t count = 0;
+        if (brd_find_collect(doc, &q, &all, &count) && count > 0) {
+            BrdEditInfo ei;
+            if (brd_doc_replace_block(doc, all, count,
+                                      (const uint8_t *)"B\nb", 3, 0, 0,
+                                      &ei)) {
+                BrdEditInfo uei;
+                int nr = 0, nc = 0;
+                bool more = false;
+                BrdGroupRange range;
+                BrdOpSelSnap pre;
+                (void)brd_doc_undo(doc, &uei, &nr, &nc, &more, &range,
+                                   &pre);
+            }
+        }
+        free(all);
+    }
+
+    free_doc(doc, pool, file);
+}
+
 UBENCH_MAIN()

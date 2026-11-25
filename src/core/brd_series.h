@@ -33,6 +33,34 @@ enum {
     SERIES_I_COL_AFTER,
 };
 
+/*
+ * BRD_OP_REPLACE_BLOCK payload (LE):
+ *   u32 run_count,
+ *   run_count quads {row, old_count, new_count, first_col},
+ *   per run, in order: old_count lines, then new_count lines;
+ *   a line is u32 len, len bytes of internal text, u8 BrdEol.
+ * A run is a maximal stretch of consecutive matched rows; forward turns
+ * its old lines into the new ones, undo the reverse. Rows between runs
+ * are not stored at all. first_col is the first match column of the run,
+ * used to place a point that lived inside the rebuilt stretch.
+ */
+
+#define BLOCK_HEADER_BYTES     4
+#define BLOCK_RUN_BYTES        16
+#define BLOCK_FIELD_BYTES      4
+
+#define BLOCK_F_ROW            0
+#define BLOCK_F_OLD_COUNT      4
+#define BLOCK_F_NEW_COUNT      8
+#define BLOCK_F_FIRST_COL      12
+
+enum {
+    BLOCK_I_ROW = 0,
+    BLOCK_I_OLD_COUNT,
+    BLOCK_I_NEW_COUNT,
+    BLOCK_I_FIRST_COL,
+};
+
 static inline uint32_t brd_series_u32(const uint8_t *p)
 {
     return (uint32_t)p[0] | ((uint32_t)p[1] << 8)
