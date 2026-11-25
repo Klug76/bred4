@@ -49,3 +49,10 @@
 **Гейт.** `ctest -LE perf` 55/55, `test_edit_mac` all ok, `test_edit_state` 163/163, `test_perf_mac`/strict зелёные (render_hscroll 10.6/10.8 мс, vscroll 22.4/22.7, typing 6.1/14.4, caret_move 0.01).
 
 **Дальше.** M1b — `move`/`selectAll`/`clearSelection` на core, удаление Swift-математики движения; оракул movement/goal/collapse/vspace/wrap.
+## 2026-11-25 — T5.3 M1b: движение на core
+
+**Правки.** `Move` мапится в `BrdEditMove`; `move` — тонкая обёртка (`syncWrap` + `brd_edit_move` с `coreViewport` и `nowUs`); `selectAll` → `SELECT_ALL`; stream-ветка `clearSelection` → `CLEAR_SELECTION` (BLOCK-ветка остаётся Swift до M3). Удалены `wrapStepHoriz`, `wrapMoveToVisual`, `wordStep`, `collapseSelection` и весь switch движения — `EditState+Movement.swift` сжался с 355 до ~150 строк; `placeCaret` оставлен до M1c.
+
+**Проверка.** Диффов поведения не найдено: `test_edit_mac` all ok (движение/goal/collapse/vspace/wrap), `test_view_mac` all ok, monkey base/block/split all ok, `ctest -LE perf` 55/55.
+
+**Дальше.** M1c — `hitTest` → `BrdEditHit`, stream click/shift/drag на core, `dragEnd` в mouseUp, убрать лишний `finishCaret` после click (P8).
