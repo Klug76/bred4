@@ -166,157 +166,18 @@ extension EditState {
 
     /* MARK: - Selection snapshots (undo/redo) */
 
-    /* Manual little-endian layout inside BrdOpSelSnap.data[52]; the Win32
-     * layer keeps its own struct there, the core only copies bytes. */
-    private struct Snapshot {
-        var hasSelection = false
-        var isBlock = false
-        var selRow0: Int32 = 0
-        var selCol0: Int32 = 0
-        var selRow1: Int32 = 0
-        var selCol1: Int32 = 0
-        var blkR0: Int32 = 0
-        var blkC0: Int32 = 0
-        var blkR1: Int32 = 0
-        var blkC1: Int32 = 0
-        var caretRow: Int32 = 0
-        var caretCol: Int32 = 0
-        var caretCell: Int32 = 0
-        var affinity: UInt8 = 0
-    }
-
+    /* The core owns the snapshot layout: brd_doc_undo decodes the same
+     * bytes, so every platform-recorded group stays restorable. */
     func captureSnapshot() -> BrdOpSelSnap {
-        var s = Snapshot()
-        s.hasSelection = view.has_selection
-        s.isBlock = view.has_selection && view.sel_mode == BRD_SEL_BLOCK
-        s.selRow0 = view.sel_row0
-        s.selCol0 = view.sel_col0
-        s.selRow1 = view.sel_row1
-        s.selCol1 = view.sel_col1
-        s.blkR0 = view.blk_r0
-        s.blkC0 = view.blk_c0
-        s.blkR1 = view.blk_r1
-        s.blkC1 = view.blk_c1
-        s.caretRow = view.caret_row
-        s.caretCol = view.caret_col
-        s.caretCell = view.caret_cell
-        s.affinity = view.caret_affinity
-        return encodeSnapshot(s)
-    }
-
-    private func restoreSelection(_ snap: BrdOpSelSnap) -> Bool {
-        let s = decodeSnapshot(snap)
-        guard s.hasSelection else { return false }
-        let lastRow = max(0, lineCount - 1)
-        if s.isBlock {
-            if wrapEnabled {
-                blockStarted = false
-                brd_view_clear_selection(&core.pointee.view)
-                let row = min(max(0, s.caretRow), lastRow)
-                let col = min(UInt32(max(0, s.caretCol)),
-                              brd_doc_line_len(doc, row))
-                setCaret(row: row, col: col, updateGoal: true)
-                view.caret_affinity = s.affinity
-                return true
-            }
-            let r0 = min(max(0, s.blkR0), lastRow)
-            let r1 = min(max(r0, s.blkR1), lastRow)
-            let c0 = max(0, s.blkC0)
-            let c1 = max(c0, s.blkC1)
-            brd_view_set_block(&core.pointee.view, r0, c0, r1, c1)
-            blockStarted = true
-            let row = min(max(0, s.caretRow), lastRow)
-            let col = min(UInt32(max(0, s.caretCol)),
-                          brd_doc_line_len(doc, row))
-            view.caret_row = row
-            view.caret_col = Int32(col)
-            view.caret_cell = s.caretCell >= 0 ? s.caretCell : -1
-            if view.caret_cell >= 0 {
-                let cells = lineCells(row)
-                view.caret_voff = view.vspace
-                    ? max(0, view.caret_cell - cells) : 0
-            } else {
-                view.caret_voff = 0
-            }
-            view.caret_affinity = s.affinity
-            blockAnchorRow = row == r0 ? r1 : r0
-            blockAnchorCell = view.caret_cell == c0 ? c1 : c0
-            return true
-        }
-        blockStarted = false
-        let row0 = min(max(0, s.selRow0), lastRow)
-        let row1 = min(max(0, s.selRow1), lastRow)
-        let col0 = min(UInt32(max(0, s.selCol0)), brd_doc_line_len(doc, row0))
-        let col1 = min(UInt32(max(0, s.selCol1)), brd_doc_line_len(doc, row1))
-        brd_view_set_stream(&core.pointee.view, row0, Int32(col0), row1, Int32(col1))
-
-        let caretRow = min(max(0, s.caretRow), lastRow)
-        let caretCol = min(UInt32(max(0, s.caretCol)),
-                           brd_doc_line_len(doc, caretRow))
-        view.caret_row = caretRow
-        view.caret_col = Int32(caretCol)
-        view.caret_cell = -1
-        view.caret_voff = 0
-        view.caret_affinity = s.affinity
-        if caretRow == view.sel_row0 && Int32(caretCol) == view.sel_col0 {
-            anchorRow = view.sel_row1
-            anchorCol = view.sel_col1
-        } else {
-            anchorRow = view.sel_row0
-            anchorCol = view.sel_col0
-        }
-        return true
-    }
-
-    private func encodeSnapshot(_ s: Snapshot) -> BrdOpSelSnap {
-        var bytes = [UInt8](repeating: 0, count: snapshotBytes)
-        bytes[0] = (s.hasSelection ? 1 : 0) | (s.isBlock ? 2 : 0)
-        bytes[1] = s.affinity
-        let fields: [Int32] = [s.selRow0, s.selCol0, s.selRow1, s.selCol1,
-                               s.blkR0, s.blkC0, s.blkR1, s.blkC1,
-                               s.caretRow, s.caretCol, s.caretCell]
-        for (i, value) in fields.enumerated() {
-            let u = UInt32(bitPattern: value)
-            let o = 4 + i * 4
-            bytes[o] = UInt8(u & 0xFF)
-            bytes[o + 1] = UInt8((u >> 8) & 0xFF)
-            bytes[o + 2] = UInt8((u >> 16) & 0xFF)
-            bytes[o + 3] = UInt8((u >> 24) & 0xFF)
-        }
         var snap = BrdOpSelSnap()
-        withUnsafeMutableBytes(of: &snap.data) { dst in
-            for i in 0..<snapshotBytes { dst[i] = bytes[i] }
-        }
+        brd_edit_sel_snap(core, &snap)
         return snap
     }
 
-    private func decodeSnapshot(_ snap: BrdOpSelSnap) -> Snapshot {
-        var bytes = [UInt8](repeating: 0, count: snapshotBytes)
-        withUnsafeBytes(of: snap.data) { src in
-            for i in 0..<snapshotBytes { bytes[i] = src[i] }
-        }
-        var s = Snapshot()
-        s.hasSelection = bytes[0] & 1 != 0
-        s.isBlock = bytes[0] & 2 != 0
-        s.affinity = bytes[1]
-        var fields: [Int32] = []
-        for i in 0..<11 {
-            let o = 4 + i * 4
-            let u = UInt32(bytes[o]) | (UInt32(bytes[o + 1]) << 8)
-                  | (UInt32(bytes[o + 2]) << 16) | (UInt32(bytes[o + 3]) << 24)
-            fields.append(Int32(bitPattern: u))
-        }
-        s.selRow0 = fields[0]
-        s.selCol0 = fields[1]
-        s.selRow1 = fields[2]
-        s.selCol1 = fields[3]
-        s.blkR0 = fields[4]
-        s.blkC0 = fields[5]
-        s.blkR1 = fields[6]
-        s.blkC1 = fields[7]
-        s.caretRow = fields[8]
-        s.caretCol = fields[9]
-        s.caretCell = fields[10]
-        return s
+    private func restoreSelection(_ snap: BrdOpSelSnap) -> Bool {
+        var copy = snap
+        guard brd_edit_sel_restore(core, &copy) else { return false }
+        blockStarted = view.sel_mode == BRD_SEL_BLOCK
+        return true
     }
 }
