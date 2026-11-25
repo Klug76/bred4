@@ -85,10 +85,10 @@ final class EditState {
     var viewportRows = 0
     var viewportCells = 0
 
-    var wrapEnabled = false
-    var wrapLayout: OpaquePointer?
-    var wrapDocId: UInt32 = 0
-    var wrapScanDone = true
+    /* The core owns the wrap layout and its scan; these read the same
+     * state the renderer and the tests consume. */
+    var wrapEnabled: Bool { view.wrap && view.wrap_state != nil }
+    var wrapLayout: OpaquePointer? { brd_edit_wrap(core) }
 
     /* Core notifications: the caret moved inside the core machine, or an
      * edit transaction has to reach the sibling panes. The note (steps +
@@ -169,7 +169,6 @@ final class EditState {
     deinit {
         brd_edit_state_close(core)
         core.deallocate()
-        if let wrap = wrapLayout { brd_wrap_destroy(wrap) }
     }
 
     func setFocused(_ on: Bool) {

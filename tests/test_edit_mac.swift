@@ -694,23 +694,29 @@ struct TestEditMac {
             state.click(row: 1, cell: 5)
             state.setScroll(vScroll: 1, hScroll: 0)
             let persist = state.capturePersist()
+            MacTest.expect(persist != nil, "wrap persist captures")
+            guard let persist = persist else { return }
             MacTest.expectEq(persist.caret_row, Int32(0), "persist keeps the logical row")
             MacTest.expectEq(persist.caret_col, Int32(21), "persist keeps the byte caret")
-            MacTest.expectEq(persist.v_scroll, Int32(1), "persist keeps the visual scroll")
+            MacTest.expectEq(persist.v_scroll, Int32(0),
+                             "persist stores the top logical line under wrap")
+            MacTest.expectEq(persist.h_scroll, Int32(0),
+                             "persist drops the wrap h offset")
 
             let restored = wrapState(doc)
             restored.restorePersist(persist)
             restored.finishCaret(rows: 1, cells: 16)
             MacTest.expectEq(restored.view.caret_row, Int32(0), "restore logical row")
             MacTest.expectEq(restored.view.caret_col, Int32(21), "restore caret col")
-            MacTest.expectEq(restored.view.v_scroll, Int32(1), "restore visual scroll")
+            MacTest.expectEq(restored.view.v_scroll, Int32(1),
+                             "wrapped restore pins the caret row")
 
             let plain = EditState(doc: doc)
             plain.restorePersist(persist)
             MacTest.expectEq(plain.view.caret_col, Int32(21),
                              "a non-wrap pane restores the same caret")
-            MacTest.expectEq(plain.view.v_scroll, Int32(1),
-                             "a non-wrap pane restores the same scroll")
+            MacTest.expectEq(plain.view.v_scroll, Int32(0),
+                             "a non-wrap pane restores the logical scroll")
         }
     }
 
@@ -1452,6 +1458,10 @@ struct TestEditMac {
             state.setVspace(true)
             state.click(row: 0, cell: 2)
             let persist = state.capturePersist()
+            guard let persist = persist else {
+                MacTest.expect(false, "vspace persist captures")
+                return
+            }
             let restored = EditState(doc: doc)
             restored.setVspace(true)
             restored.restorePersist(persist)
@@ -1464,6 +1474,10 @@ struct TestEditMac {
             state.setVspace(true)
             state.click(row: 0, cell: 5)
             let persist = state.capturePersist()
+            guard let persist = persist else {
+                MacTest.expect(false, "vspace persist captures")
+                return
+            }
             MacTest.expectEq(persist.caret_cell, Int32(5),
                              "vspace persist cell")
             let restored = EditState(doc: doc)

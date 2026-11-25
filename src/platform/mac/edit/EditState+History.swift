@@ -63,7 +63,6 @@ extension EditState {
     func noteEdit(_ ei: BrdEditInfo) {
         var edit = ei
         brd_edit_wrap_note(core, &edit)
-        if wrapEnabled { wrapScanDone = false }
         var step = ei
         step.next = nil
         withUnsafeMutablePointer(to: &step) { p in

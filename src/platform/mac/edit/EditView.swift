@@ -774,7 +774,13 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
     /* MARK: - View persistence */
 
     func capturePersist() -> BrdViewPersist? {
-        state?.capturePersist()
+        guard let state = state else { return nil }
+        guard let session = session else { return state.capturePersist() }
+        var opts = BrdSaveOpts()
+        opts.encoding = session.encoding
+        opts.eol_override = session.eolPolicy
+        opts.bom = session.bom
+        return state.capturePersist(diskOpts: opts)
     }
 
     func restorePersist(_ persist: BrdViewPersist) {
@@ -851,19 +857,22 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
             return
         }
         var more = false
-        if state.wrapScanPending {
-            let anchor = state.captureWrapTopAnchor()
-            let beforeTotal = state.totalRows
+        let vp0 = viewport()
+        state.syncWrap(widthCells: vp0.cells, visibleRows: vp0.rows)
+        let beforeTotal = state.totalRows
+        let wrapWas = state.wrapScanPending
+        let maxBefore = doc.pointee.max_cells
+        if wrapWas || doc.pointee.max_scan_active {
             _ = state.wrapScanStep()
-            if let anchor = anchor { state.applyWrapTopAnchor(anchor) }
-            if state.totalRows != beforeTotal || !state.wrapScanPending {
-                let vp = viewport()
-                state.clampScroll(rows: vp.rows, cells: vp.cells)
+            if state.totalRows != beforeTotal
+                || state.wrapScanPending != wrapWas
+                || doc.pointee.max_cells != maxBefore {
+                state.clampScroll(rows: vp0.rows, cells: vp0.cells)
                 pullScrollFromState()
                 applyScrollFloats()
                 needsDisplay = true
             }
-            more = more || state.wrapScanPending
+            more = more || state.wrapScanPending || doc.pointee.max_scan_active
         }
         let vp2 = viewport()
         let lines = visibleLineRange(state, rows: vp2.rows)
@@ -911,24 +920,6 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
                 needsDisplay = true
             }
             more = more || brd_diag_pending(doc)
-        }
-        if doc.pointee.max_scan_active {
-            let before = doc.pointee.max_cells
-            let start = ProcessInfo.processInfo.systemUptime
-            while true {
-                var done = false
-                _ = brd_doc_max_cells_scan_step(doc, 64, &done)
-                if done || !doc.pointee.max_scan_active { break }
-                if ProcessInfo.processInfo.systemUptime - start >= 0.002 {
-                    break
-                }
-            }
-            if doc.pointee.max_cells != before {
-                applyScrollFloats()
-                pullScrollFromState()
-                needsDisplay = true
-            }
-            more = more || doc.pointee.max_scan_active
         }
         if !more { stopScanTimer() }
     }
