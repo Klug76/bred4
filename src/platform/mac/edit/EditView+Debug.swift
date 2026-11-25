@@ -230,7 +230,11 @@ extension EditView {
 
     func debugPaste(_ text: String, column: Bool = false) {
         guard let state = state else { return }
-        _ = state.pasteText(text, column: column, forceFull: false)
+        let clip = DebugClipboard()
+        clip.bytes = Array(text.utf8)
+        clip.column = column
+        state.clipboardBackend = clip
+        _ = state.paste(plain: false)
         afterCommand(state)
     }
 

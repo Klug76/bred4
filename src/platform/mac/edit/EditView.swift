@@ -1598,9 +1598,6 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
 
     /* MARK: - Clipboard */
 
-    private static let vscodeType =
-        NSPasteboard.PasteboardType("vscode-editor-data")
-
     private func performCopy() -> Bool {
         guard let state = state, state.canCopy else { return false }
         return state.copy()
@@ -1612,23 +1609,8 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
     }
 
     private func performPaste(forcePlain: Bool = false) -> Bool {
-        let pb = NSPasteboard.general
-        guard let state = state,
-              let text = pb.string(forType: .string) else { return false }
-        var column = false
-        if !forcePlain {
-            let json = pb.string(forType: Self.vscodeType)
-                ?? pb.data(forType: Self.vscodeType).flatMap {
-                    String(data: $0, encoding: .utf8)
-                }
-            if let json = json, let data = json.data(using: .utf8),
-               let obj = try? JSONSerialization.jsonObject(with: data)
-                   as? [String: Any],
-               obj["isBlock"] as? Bool == true {
-                column = true
-            }
-        }
-        return state.pasteText(text, column: column, forceFull: forcePlain)
+        guard let state = state else { return false }
+        return state.paste(plain: forcePlain)
     }
 
     /* MARK: - Menu commands */
