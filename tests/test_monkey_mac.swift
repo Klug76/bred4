@@ -569,7 +569,7 @@ struct TestMonkeyMac {
                 }
                 return false
             }
-            return !state.canUndo && !state.dirty
+            return !state.canUndo
         }
     }
 

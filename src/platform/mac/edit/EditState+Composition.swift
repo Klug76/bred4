@@ -82,12 +82,10 @@ extension EditState {
         closeReplaceGroup()
         if brd_doc_history_pos(doc) > mark && undo() {
             brd_doc_discard_redo(doc)
-            refreshDirty()
             seedTextAnchor(row: range.row0, byte: range.base)
             return true
         }
         let changed = deleteMarkedRange(range)
-        refreshDirty()
         seedTextAnchor(row: range.row0, byte: range.base)
         return changed
     }

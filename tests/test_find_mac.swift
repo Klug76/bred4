@@ -165,7 +165,8 @@ struct TestFindMac {
             MacTest.expectEq(line(doc, 0), "X bar foo", "undo restores one replacement")
             MacTest.expect(state.undo(), "undo the replacement")
             MacTest.expectEq(line(doc, 0), "foo bar foo", "undo restores the fixture")
-            MacTest.expect(!state.dirty, "undo to the load point clears dirty")
+            MacTest.expect(state.dirty,
+                           "undo before the first save keeps dirty (win rule)")
 
             MacTest.expect(find.replaceCurrent(with: "a\rb") == false,
                            "CR replacement is rejected")

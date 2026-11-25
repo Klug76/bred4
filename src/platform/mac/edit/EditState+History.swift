@@ -64,7 +64,6 @@ extension EditState {
         var edit = ei
         brd_edit_wrap_note(core, &edit)
         if wrapEnabled { wrapScanDone = false }
-        refreshDirty()
         var step = ei
         step.next = nil
         withUnsafeMutablePointer(to: &step) { p in
