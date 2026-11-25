@@ -31,3 +31,10 @@
 **Гейт.** `./build.sh Debug` (после удаления `*.swift.o`), `ctest -LE perf` 55/55, `test_edit_state` 162/162. Perf-бюджеты **пропускаются**: в `assets/perf` нет `sample_lang.json` (используется `test_perf_mac` с M9, не коммитился) — долг тест-инфраструктуры, зафиксирован в плане; не регресс M0.
 
 **Дальше.** M1 — caret/движение/скролл/view на core (`brd_edit_set_caret(_cell)`, `move`, `finish_caret`, `goal_sync`, click/drag), с виртуальными часами для seal и двумя viewport-конвенциями (`coreViewport = cells+1`, `wrapViewport = cells`).
+## 2026-11-25 — mac-perf: фикстура sample_lang.json и поиск ассетов
+
+**Проблема.** `test_perf_mac` с M9.8 искал `assets/<name>`, а фикстуры лежат в `assets/perf/`; `sample_lang.json` вообще не коммитился. Тест молча печатал «perf assets not found, skipping» и выходил с успехом — бюджетный гейт на mac не работал.
+
+**Правка.** `asset()` ищет и `perf/`-подкаталог (оба существующих ассета теперь находятся); новый `tools/gen_perf_assets.py` детерминированно генерирует `assets/perf/sample_lang.json` (2964 строки, 264 КБ, pretty-printed JSON, один объект на строку) для `render_vscroll` и `paste_undo`.
+
+**Числа (Debug, strict-бюджеты).** render_hscroll 10.09/12.55 мс (100/250), render_vscroll 23.12/24.33 (100/300), mega_caret 0.02/0.08 (20/100), typing 5.64/6.24 (30/150), caret_move 0.01 (10), typing_undo 5.71 (300), paste_64k 13.39 (150), paste_undo 0.15 (300), lex_scan 203.6 мс (3000); оба перф-теста зелёные.
