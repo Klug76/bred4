@@ -11,6 +11,7 @@ struct TestFindMac {
         testCaseAndWord()
         testReplaceOne()
         testReplaceAll()
+        testReplaceMultiline()
         MacTest.finish()
     }
 
@@ -164,8 +165,8 @@ struct TestFindMac {
             MacTest.expectEq(line(doc, 0), "foo bar foo", "undo restores the fixture")
             MacTest.expect(!state.dirty, "undo to the load point clears dirty")
 
-            MacTest.expect(find.replaceCurrent(with: "a\nb") == false,
-                           "multi-line replacement is rejected")
+            MacTest.expect(find.replaceCurrent(with: "a\rb") == false,
+                           "CR replacement is rejected")
             MacTest.expectEq(line(doc, 0), "foo bar foo",
                              "rejected replacement leaves the text intact")
         }
@@ -184,8 +185,8 @@ struct TestFindMac {
             MacTest.expectEq(line(doc, 0), "foo FOO", "undo restores the first line")
             MacTest.expectEq(line(doc, 1), "foo", "undo restores the second line")
 
-            MacTest.expectEq(find.replaceAll(with: "a\nb"), -1,
-                             "multi-line replace-all is rejected")
+            MacTest.expect(find.replaceAll(with: "a\rb") == -1,
+                           "CR replacement-all is rejected")
             MacTest.expectEq(line(doc, 0), "foo FOO", "rejected replace-all changes nothing")
 
             find.matchCase = true
@@ -193,6 +194,47 @@ struct TestFindMac {
             MacTest.expectEq(find.replaceAll(with: "я"), 1,
                              "replace-all uses sanitized UTF-8")
             MacTest.expectEq(line(doc, 0), "foo я", "cyrillic replacement")
+        }
+    }
+
+    private static func testReplaceMultiline() {
+        withDoc("foo bar foo\nfoo") { doc in
+            let state = EditState(doc: doc)
+            let find = FindController(state: state)
+            find.query = "foo"
+            MacTest.expectEq(find.replaceAll(with: "X\\nY"), 3,
+                             "multi-line replace-all count")
+            MacTest.expectEq(Int(doc.pointee.line_count), 5,
+                             "replace-all grows the line count")
+            MacTest.expectEq(line(doc, 0), "X", "split head")
+            MacTest.expectEq(line(doc, 1), "Y bar X", "split middle")
+            MacTest.expectEq(line(doc, 2), "Y", "split tail")
+            MacTest.expectEq(line(doc, 3), "X", "second row head")
+            MacTest.expectEq(line(doc, 4), "Y", "second row tail")
+            MacTest.expectEq(find.total, 0, "no matches after replace")
+
+            MacTest.expect(state.undo(), "multi-line replace is one undo")
+            MacTest.expectEq(Int(doc.pointee.line_count), 2,
+                             "undo restores the line count")
+            MacTest.expectEq(line(doc, 0), "foo bar foo", "undo row 0")
+            MacTest.expectEq(line(doc, 1), "foo", "undo row 1")
+
+            MacTest.expect(find.replaceAll(with: "a\rb") == -1,
+                           "CR replacement is rejected")
+        }
+
+        withDoc("foo bar") { doc in
+            let state = EditState(doc: doc)
+            let find = FindController(state: state)
+            find.query = "foo"
+            MacTest.expect(find.next(), "replace-one fixture hit")
+            MacTest.expect(find.replaceCurrent(with: "a\\nb"),
+                           "multi-line replace one")
+            MacTest.expectEq(line(doc, 0), "a", "replace-one split head")
+            MacTest.expectEq(line(doc, 1), "b bar", "replace-one split tail")
+            MacTest.expectEq(find.total, 0, "replace-one clears matches")
+            MacTest.expect(state.undo(), "replace-one is one undo")
+            MacTest.expectEq(line(doc, 0), "foo bar", "replace-one undo")
         }
     }
 }

@@ -504,17 +504,30 @@ extension EditState {
         return true
     }
 
-    /* Replace-all is one series history entry; map this pane's caret and
-     * selection through the series before notifying the siblings. */
+    /* Replace-all is one history entry; map this pane's caret and
+     * selection through it before notifying the siblings. A replacement
+     * with a line break goes through the block path (runs of rows). */
     @discardableResult
     func replaceMatches(_ matches: [BrdFindMatch], newBytes: [UInt8]) -> Bool {
         guard !matches.isEmpty else { return false }
+        let multiline = newBytes.contains(0x0A)
         var ei = BrdEditInfo()
         let ok = matches.withUnsafeBufferPointer { mp in
             newBytes.withUnsafeBufferPointer { bp in
-                brd_doc_replace_matches(doc, mp.baseAddress, Int32(mp.count),
-                                         bp.baseAddress, UInt32(bp.count),
-                                         view.caret_row, view.caret_col, &ei)
+                if multiline {
+                    return brd_doc_replace_block(doc, mp.baseAddress,
+                                                 Int32(mp.count),
+                                                 bp.baseAddress,
+                                                 UInt32(bp.count),
+                                                 view.caret_row, view.caret_col,
+                                                 &ei)
+                }
+                return brd_doc_replace_matches(doc, mp.baseAddress,
+                                               Int32(mp.count),
+                                               bp.baseAddress,
+                                               UInt32(bp.count),
+                                               view.caret_row, view.caret_col,
+                                               &ei)
             }
         }
         guard ok else { return false }

@@ -12,6 +12,12 @@ bool apply_replace_series(BrdDoc *doc, const uint8_t *b, uint32_t len,
                           bool forward);
 bool apply_replace_spans(BrdDoc *doc, const uint8_t *b, uint32_t len,
                          bool forward);
+bool apply_replace_block(BrdDoc *doc, const uint8_t *b, uint32_t len,
+                         bool forward);
+/* brd_doc.c internals reused by the replace-block TU. */
+void doc_lines_resize(BrdDoc *doc, int rows);
+void doc_drop_line_deriv(BrdDoc *doc, BrdLine *line);
+void doc_max_cells_rows_shift(BrdDoc *doc, int at, int delta);
 bool activate_line(BrdDoc *doc, int row);
 uint32_t cells_walk(const uint8_t *text, uint32_t len, int tab_size);
 int64_t cells_after_edit(BrdDoc *doc, int row, uint32_t cells_before,

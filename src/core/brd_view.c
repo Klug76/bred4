@@ -127,6 +127,33 @@ static void apply_edit_point(int32_t sr, int32_t sc,
 {
     *nr = sr;
     *nc = sc;
+    if (ei->is_block) {
+        int32_t shift = 0;
+        for (int i = 0; i < ei->block_run_count; i++) {
+            int32_t row = (int32_t)brd_edit_block_u32(ei, i, BLOCK_I_ROW);
+            int32_t old_n =
+                (int32_t)brd_edit_block_u32(ei, i, BLOCK_I_OLD_COUNT);
+            int32_t new_n =
+                (int32_t)brd_edit_block_u32(ei, i, BLOCK_I_NEW_COUNT);
+            int32_t col =
+                (int32_t)brd_edit_block_u32(ei, i, BLOCK_I_FIRST_COL);
+            int32_t start = row + shift;
+            int32_t span  = ei->block_undo ? new_n : old_n;
+            int32_t base  = ei->block_undo ? start : row;
+            if (sr < base) {
+                *nr = sr + (ei->block_undo ? -shift : shift);
+                return;
+            }
+            if (sr < base + span) {
+                *nr = start;
+                *nc = col;
+                return;
+            }
+            shift += new_n - old_n;
+        }
+        *nr = sr + (ei->block_undo ? -shift : shift);
+        return;
+    }
     if (ei->is_series) {
         int lo = series_row_lo(ei, sr);
         int hi = series_row_hi(ei, sr);
@@ -250,6 +277,21 @@ void brd_view_apply_edit_point(BrdView *v, const BrdEditInfo *ei,
 /* Whether a step changes the content of `row` (a pure row shift does not). */
 static bool edit_touches_row(const BrdEditInfo *e, int row)
 {
+    if (e->is_block) {
+        int32_t shift = 0;
+        for (int i = 0; i < e->block_run_count; i++) {
+            int32_t r = (int32_t)brd_edit_block_u32(e, i, BLOCK_I_ROW);
+            int32_t old_n =
+                (int32_t)brd_edit_block_u32(e, i, BLOCK_I_OLD_COUNT);
+            int32_t new_n =
+                (int32_t)brd_edit_block_u32(e, i, BLOCK_I_NEW_COUNT);
+            int32_t start = e->block_undo ? r + shift : r;
+            int32_t span  = e->block_undo ? new_n : old_n;
+            if (row >= start && row < start + span) return true;
+            shift += new_n - old_n;
+        }
+        return false;
+    }
     if (e->is_series) {
         for (int i = 0; i < e->series_count; i++)
             if ((int)brd_edit_series_u32(e, i, 0) == row) return true;

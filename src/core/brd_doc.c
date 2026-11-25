@@ -492,6 +492,22 @@ static void max_cells_rows_shift(BrdDoc *doc, int at, int delta)
         doc->max_scan_row = doc->line_count;
 }
 
+/* Replace-block TU entry points (see brd_doc_internal.h). */
+void doc_lines_resize(BrdDoc *doc, int rows)
+{
+    lines_resize(doc, rows);
+}
+
+void doc_drop_line_deriv(BrdDoc *doc, BrdLine *line)
+{
+    free_deriv(doc, line);
+}
+
+void doc_max_cells_rows_shift(BrdDoc *doc, int at, int delta)
+{
+    max_cells_rows_shift(doc, at, delta);
+}
+
 /* Apply a cells_after_edit result to the row. An unresolved mega-line
  * edit (see cells_after_edit) drops the row-local checkpoint and leaves
  * the scalar stale: cells_bump arms the background pass instead of

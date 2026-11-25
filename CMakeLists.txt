@@ -100,6 +100,7 @@ set(BRED4_CORE_SOURCES
   src/core/brd_history.c
   src/core/brd_doc.c
   src/core/brd_doc_series.c
+  src/core/brd_doc_block.c
   src/core/brd_doc_undo.c
   src/core/brd_save.c
   src/core/brd_snapshot.c

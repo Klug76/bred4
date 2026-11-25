@@ -21,6 +21,17 @@
 - **B0:** `brd_doc_replace_matches` и `brd_doc_replace_spans` отвергают
   CR/LF в `rep`/`new_bytes` (false, документ и история не тронуты).
   Контракт в `brd_doc.h` был и раньше — теперь он проверяется.
+- **B1 (multi-line замена, mac-линия):** `brd_doc_replace_block(doc,
+  matches, count, rep, rep_len, caret_row, caret_col, &ei)` — `rep` может
+  содержать `\n` (CR отвергается). Соседние матч-строки собираются в run и
+  пересобираются одним bulk'ом; строки между run'ами не трогаются; одна
+  undo-запись. Новый op `BRD_OP_REPLACE_BLOCK` (payload — run-квады +
+  старые/новые строки, см. `brd_series.h`). Уведомление —
+  `BrdEditInfo.is_block/block_undo/block_runs/block_run_count`;
+  `brd_view` уже мапит точки, wrap-слой сбрасывает раскладку. Win этот
+  путь пока не вызывает: `\n` в его поле не проходит, но при появлении
+  ввода он готов на уровне ядра (`edit_step_rows` в win учитывает
+  `is_block` консервативной инвалидацией).
 - Внутренний `clamp_search_from` общий для `find_search`/`find_next`:
   если правите зажим якоря, правьте в одном месте, иначе хит и ранг
   разъедутся.
@@ -52,15 +63,19 @@
 - **Replace All:** count и collect одинаковы — 54 мкс / 5.34 мс / 24.4 мс
   на 1k/100k/455k; применение доминирует — 1.30 мс / 126 мс / 573 мс,
   ≈1.2 мкс на матч.
+- **Multi-line Replace All (B1):** 100k матчей → 200k строк + undo —
+  140 мс; payload истории — примерно old+new байт.
 
 ## 4. Что проверить на Windows
 
 - `build.bat Debug` → `test.bat fast` → `gate.bat`; после core-правок
   ещё `build.bat DebugAsan` + `test.bat full Asan`.
-- `test_brd_search` — 30 кейсов; новые: `FindNextMatchesFullSearch`,
+- `test_brd_search` — 33 кейса; новые: `FindNextMatchesFullSearch`,
   `FindNextMatchesFullSearchInRange`, `CountMatchesCollect`,
-  `ReplaceRejectsEolBytes`. `test_find_win32`/`test_edit_win32` должны
-  остаться зелёными: их пути не менялись.
+  `ReplaceRejectsEolBytes`, `ReplaceBlockMultiLine`,
+  `ReplaceBlockKeepsGapRowsAndMapsPoints`, `ReplaceBlockSplitEols`.
+  `test_find_win32`/`test_edit_win32` должны остаться зелёными: их пути
+  не менялись.
 - Живая приёмка: F3/Shift+F3, счётчик, Replace All с подтверждением,
   замена пустой строкой, отказ на `\n`/`\r` в замене.
 - `bench_search` собирается и на win; сценарии A0/A2 платформенно
@@ -81,15 +96,21 @@
   поле поиска дебаунсится 150 мс (аналог `FIND_LIVE_MS`); отложенный ввод
   применяется досрочно перед командами. Не копировать вслепую, но логика
   переносится.
-- **B1/B2** (multi-line замена и паттерн) не начинались: B0 только закрыл
-  дыру, через `replace_matches` multi-line теперь провести нельзя. План —
-  §3 исходного хендоффа.
+- **B1 сделан на mac-линии** (core + mac): новый op, block-уведомление,
+  multi-line Replace All и Replace One; win продолжает вызывать только
+  `brd_doc_replace_matches` (его ввод однострочный). **B2** (паттерн с
+  `\n`) не начинался: `scan_doc` построчный, до реализации в
+  `matcher_init` нужен guard на `\n` в паттерне (сейчас такой паттерн
+  молча не находится). План — §3 исходного хендоффа.
 
 ## 6. Файлы
 
 - `src/core/brd_search.{c,h}` — `brd_find_next`, `brd_find_count`,
   `clamp_search_from`.
-- `src/core/brd_doc_series.c`, `src/core/brd_doc.h` — guard EOL.
-- `tests/test_brd_search.c` — 4 новых кейса (30 всего).
-- `tests/bench_search.c` — сценарии A0/A2 (одна итерация = одно действие).
-- `memo/facts-common.md` — числа, порог, вывод по A3.
+- `src/core/brd_doc_block.c` (новый), `src/core/brd_series.h`,
+  `src/core/brd_doc.h`, `brd_history.{c,h}`, `brd_doc_undo.c` — B1.
+- `src/core/brd_doc_series.c` — guard EOL (B0).
+- `src/core/brd_view.{c,h}`, `brd_edit_state.c` — маппинг `is_block`.
+- `tests/test_brd_search.c` — 7 новых кейсов (33 всего).
+- `tests/bench_search.c` — сценарии A0/A2 и `Replace.AllMultiline100k`.
+- `memo/facts-common.md` — числа, порог, A3/B1.

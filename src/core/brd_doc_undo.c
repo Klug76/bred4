@@ -323,6 +323,36 @@ static bool apply_op(BrdDoc *doc, const BrdUndoOp *op, int dir,
         };
         return true;
     }
+    case BRD_OP_REPLACE_BLOCK: {
+        uint32_t plen = 0;
+        uint8_t *txt = payload_copy(op, &plen);
+        bool ok = txt && apply_replace_block(doc, txt, plen, forward);
+        free(txt);
+        if (!ok) return false;
+        const uint8_t *pp = op->text_handle
+                          ? (const uint8_t *)*op->text_handle : NULL;
+        int run_count = 0;
+        int32_t delta = 0;
+        if (pp) {
+            run_count = (int)brd_series_u32(pp);
+            const uint8_t *q = pp + BLOCK_HEADER_BYTES;
+            for (int i = 0; i < run_count; i++, q += BLOCK_RUN_BYTES) {
+                int32_t old_n = (int32_t)brd_series_u32(q + BLOCK_F_OLD_COUNT);
+                int32_t new_n = (int32_t)brd_series_u32(q + BLOCK_F_NEW_COUNT);
+                delta += forward ? new_n - old_n : old_n - new_n;
+            }
+        }
+        *new_row = forward ? op->caret_row_after : op->caret_row_before;
+        *new_col = forward ? op->caret_col_after : op->caret_col_before;
+        *ei = (BrdEditInfo){
+            .row = op->row, .col = op->col,
+            .delta_rows = delta,
+            .is_block = true, .block_undo = !forward,
+            .block_runs = pp ? pp + BLOCK_HEADER_BYTES : NULL,
+            .block_run_count = run_count,
+        };
+        return true;
+    }
     case BRD_OP_INSERT:
     case BRD_OP_DELETE_FWD:
     case BRD_OP_DELETE_BACK: {

@@ -1527,6 +1527,13 @@ static void es_wrap_note_edit_one(BrdEditState *st, const BrdEditInfo *ei)
     BrdDoc  *doc = v->doc;
     st->wrap_scan_idle = false;
 
+    if (ei->is_block) {
+        /* multi-line replace: the line count changes per run, so the
+         * breaks are re-measured lazily from a clean layout */
+        (void)brd_wrap_reset(w, doc->line_count);
+        return;
+    }
+
     if (ei->is_series) {
         /* replace-all: same line count, per-row in-line spans */
         for (int i = 0; i < ei->series_count; i++) {

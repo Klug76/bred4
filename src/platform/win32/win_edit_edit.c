@@ -106,6 +106,10 @@ static void edit_step_rows(const BrdEditInfo *e, int *first, int *last)
             f = mn;
             l = mx;
         }
+    } else if (e->is_block) {
+        /* Multi-line replace: rows may move, so everything below the
+         * first rebuilt run is a stale cache key. */
+        l = INT_MAX;
     } else if (e->delta_rows != 0) {
         l = INT_MAX;
     }

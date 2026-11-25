@@ -660,6 +660,17 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         scheduleFindQuery()
     }
 
+    /* Cmd+Enter writes a visible "\n" into the replacement field; the
+     * controller turns it into a line break. The field stays single-line. */
+    func control(_ control: NSControl, textView: NSTextView,
+                 doCommandBy commandSelector: Selector) -> Bool {
+        guard control === replaceField,
+              commandSelector == #selector(NSResponder.insertNewline(_:)),
+              NSEvent.modifierFlags.contains(.command) else { return false }
+        textView.insertText("\\n", replacementRange: textView.selectedRange())
+        return true
+    }
+
     private func scheduleFindQuery() {
         findQueryTimer?.invalidate()
         let timer = Timer(timeInterval: 0.15, repeats: false) { [weak self] _ in
@@ -768,7 +779,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
 
         let replaceLabel = NSTextField(labelWithString: "Replace:")
         let replaceField = NSTextField(string: "")
-        replaceField.placeholderString = "Replacement text"
+        replaceField.placeholderString = "Replace (\\n = new line)"
+        replaceField.delegate = self
         replaceField.target = self
         replaceField.action = #selector(replaceAction(_:))
         replaceField.widthAnchor.constraint(greaterThanOrEqualToConstant: 280).isActive = true

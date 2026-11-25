@@ -657,6 +657,139 @@ UTEST_F(SearchFixture, ReplaceRejectsEolBytes)
     free(all);
 }
 
+UTEST_F(SearchFixture, ReplaceBlockMultiLine)
+{
+    BrdDoc *d = load_utf8(utest_fixture, "foo bar foo\nfoo\nuntouched");
+    ASSERT_TRUE(d != NULL);
+    BrdFindQuery q = { .flags = 0, .bytes = (const uint8_t *)"foo", .len = 3 };
+    BrdFindMatch *all = NULL;
+    int32_t count = 0;
+    ASSERT_TRUE(brd_find_collect(d, &q, &all, &count));
+    ASSERT_EQ(3, count);
+
+    uint32_t v = d->content_version;
+    BrdEditInfo ei;
+    ASSERT_TRUE(brd_doc_replace_block(d, all, count,
+                                      (const uint8_t *)"X\nY", 3, 0, 0,
+                                      &ei));
+    ASSERT_EQ(v + 1, d->content_version);
+    ASSERT_TRUE(ei.is_block && !ei.block_undo);
+    ASSERT_EQ(1, ei.block_run_count);
+    ASSERT_EQ(3, ei.delta_rows);
+    ASSERT_EQ(6, d->line_count);
+    ASSERT_TRUE(line_text_eq(d, 0, "X"));
+    ASSERT_TRUE(line_text_eq(d, 1, "Y bar X"));
+    ASSERT_TRUE(line_text_eq(d, 2, "Y"));
+    ASSERT_TRUE(line_text_eq(d, 3, "X"));
+    ASSERT_TRUE(line_text_eq(d, 4, "Y"));
+    ASSERT_TRUE(line_text_eq(d, 5, "untouched"));
+    ASSERT_TRUE((brd_doc_line(d, 5)->flags & BRD_LF_ACTIVE) == 0);
+
+    BrdDocAudit audit;
+    ASSERT_TRUE(brd_doc_validate(d, &audit));
+
+    BrdEditInfo uei;
+    int nr = 0, nc = 0;
+    bool more = false;
+    BrdGroupRange range;
+    BrdOpSelSnap pre;
+    ASSERT_TRUE(brd_doc_undo(d, &uei, &nr, &nc, &more, &range, &pre));
+    ASSERT_TRUE(!more);
+    ASSERT_TRUE(uei.is_block && uei.block_undo);
+    ASSERT_EQ(3, d->line_count);
+    ASSERT_TRUE(line_text_eq(d, 0, "foo bar foo"));
+    ASSERT_TRUE(line_text_eq(d, 1, "foo"));
+    ASSERT_TRUE(line_text_eq(d, 2, "untouched"));
+    ASSERT_TRUE(brd_doc_validate(d, &audit));
+
+    BrdEditInfo rei;
+    ASSERT_TRUE(brd_doc_redo(d, &rei, &nr, &nc, &more, &range, &pre));
+    ASSERT_TRUE(rei.is_block && !rei.block_undo);
+    ASSERT_EQ(6, d->line_count);
+    ASSERT_TRUE(line_text_eq(d, 4, "Y"));
+
+    ASSERT_TRUE(!brd_doc_replace_block(d, all, count,
+                                       (const uint8_t *)"a\rb", 3, 0, 0,
+                                       &ei));
+    free(all);
+}
+
+UTEST_F(SearchFixture, ReplaceBlockKeepsGapRowsAndMapsPoints)
+{
+    BrdDoc *d = load_utf8(utest_fixture, "foo\nkeep1\nkeep2\nfoo");
+    ASSERT_TRUE(d != NULL);
+    BrdFindQuery q = { .flags = 0, .bytes = (const uint8_t *)"foo", .len = 3 };
+    BrdFindMatch *all = NULL;
+    int32_t count = 0;
+    ASSERT_TRUE(brd_find_collect(d, &q, &all, &count));
+    ASSERT_EQ(2, count);
+
+    BrdEditInfo ei;
+    ASSERT_TRUE(brd_doc_replace_block(d, all, count,
+                                      (const uint8_t *)"a\nb", 3, 0, 0,
+                                      &ei));
+    ASSERT_EQ(2, ei.block_run_count);
+    ASSERT_EQ(2, ei.delta_rows);
+    ASSERT_EQ(6, d->line_count);
+    ASSERT_TRUE(line_text_eq(d, 0, "a"));
+    ASSERT_TRUE(line_text_eq(d, 1, "b"));
+    ASSERT_TRUE(line_text_eq(d, 2, "keep1"));
+    ASSERT_TRUE(line_text_eq(d, 3, "keep2"));
+    ASSERT_TRUE(line_text_eq(d, 4, "a"));
+    ASSERT_TRUE(line_text_eq(d, 5, "b"));
+    ASSERT_TRUE((brd_doc_line(d, 2)->flags & BRD_LF_ACTIVE) == 0);
+    ASSERT_TRUE((brd_doc_line(d, 3)->flags & BRD_LF_ACTIVE) == 0);
+
+    BrdView view = { 0 };
+    view.doc = d;
+    int32_t row = 2, col = 3;
+    BrdEditInfo fwd = ei;
+    brd_view_apply_edit_point(&view, &fwd, &row, &col);
+    ASSERT_EQ(3, row);
+    ASSERT_EQ(3, col);
+
+    BrdEditInfo uei;
+    int nr = 0, nc = 0;
+    bool more = false;
+    BrdGroupRange range;
+    BrdOpSelSnap pre;
+    ASSERT_TRUE(brd_doc_undo(d, &uei, &nr, &nc, &more, &range, &pre));
+    ASSERT_EQ(4, d->line_count);
+
+    row = 3;
+    col = 3;
+    BrdEditInfo rev = uei;
+    brd_view_apply_edit_point(&view, &rev, &row, &col);
+    ASSERT_EQ(2, row);
+    ASSERT_EQ(3, col);
+    free(all);
+}
+
+UTEST_F(SearchFixture, ReplaceBlockSplitEols)
+{
+    BrdDoc *d = load_utf8(utest_fixture, "head\nfoo\r\ntail");
+    ASSERT_TRUE(d != NULL);
+    ASSERT_EQ(BRD_EOL_LF, (int)d->paste_eol);
+    BrdFindQuery q = { .flags = 0, .bytes = (const uint8_t *)"foo", .len = 3 };
+    BrdFindMatch *all = NULL;
+    int32_t count = 0;
+    ASSERT_TRUE(brd_find_collect(d, &q, &all, &count));
+    ASSERT_EQ(1, count);
+
+    BrdEditInfo ei;
+    ASSERT_TRUE(brd_doc_replace_block(d, all, count,
+                                      (const uint8_t *)"a\nb", 3, 0, 0,
+                                      &ei));
+    ASSERT_EQ(4, d->line_count);
+    ASSERT_TRUE(line_text_eq(d, 1, "a"));
+    ASSERT_TRUE(line_text_eq(d, 2, "b"));
+    ASSERT_TRUE(line_text_eq(d, 3, "tail"));
+    ASSERT_EQ(BRD_EOL_LF, (int)brd_doc_line(d, 1)->eol);
+    ASSERT_EQ(BRD_EOL_CRLF, (int)brd_doc_line(d, 2)->eol);
+    ASSERT_EQ(BRD_EOL_NONE, (int)brd_doc_line(d, 3)->eol);
+    free(all);
+}
+
 UTEST_F(SearchFixture, ReplaceAllWithEmptyReplacement)
 {
     BrdDoc *d = load_utf8(utest_fixture, "a-b-c\nab-c");
