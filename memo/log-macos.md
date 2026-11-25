@@ -115,3 +115,6 @@ Dock-pin, сделанный пользователем, лёг на `build/bred
 **Правка.** `brd_doc_replace_matches` и `brd_doc_replace_spans` проверяют `rep`/`new_bytes` на CR/LF и возвращают false, не трогая документ и историю: контракт «rep без EOL» в `brd_doc.h` был, проверки не было. Это закрывает путь, где вызов из кода вставил бы `\n` внутрь строки; сегодня спасало только однострочное поле ввода.
 
 **Проверка.** Новый тест `ReplaceRejectsEolBytes` в `test_brd_search` (30/30): `a\nb`, `a\rb` и спан с EOL не меняют текст и `content_version`, undo-записи нет; `ctest -LE perf` 55/55. Многострочная замена (B1) остаётся отдельным этапом — теперь она обязана идти через новый op, а не через этот API.
+## 2026-11-25 — handoff win-линии по fast-path поиска
+
+`docs/notes/handoff_win_search_fastpath_2026-11-25.md`: что приезжает pull'ом (`brd_find_next`/`brd_find_count`, общий `clamp_search_from`, guard EOL в замене), что осталось win-side (A1 — один collect на Replace All вместо count+collect, ~4% времени на 455k), числа A0/A2, что проверить (`test_brd_search` 30 кейсов, `test_find_win32`/`test_edit_win32`, живая приёмка F3/счётчик/Replace All, `bench_search` на win), закрытие A3 числами и семантика «N of ?» для win, список файлов.
