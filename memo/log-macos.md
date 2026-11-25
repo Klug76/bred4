@@ -272,3 +272,50 @@ viewport width=1, clamp обнулит scroll. `brd_edit_wrap_note` работа
 с `view.wrap_state` (mac-layout подходит), но platform `wrapScanDone`
 и core `wrap_scan_idle` независимы. Swift-порт wrap-ноты не
 возвращать; `noteEdit` не удалять.
+
+## 2026-11-25 — M6: dirty, wrap и persist на core
+
+**M6a — dirty.** `EditState.dirty` — computed
+`brd_edit_dirty(doc, savedOnce)`; `DocumentDirty.dirty` и
+`refreshDirty()` удалены, `noteSaved()` ставит `brd_doc_mark_saved`.
+Единственный поведенческий diff: до первого save undo к загруженным
+байтам остаётся dirty (win). После save undo к точке сохранения тоже
+dirty — `content_version` монотонен, `saved_version` не откатывается;
+это совпадает со старым mac (первый вариант плана обещал clean —
+ошибка, исправлено в плане и тестах). `testDirty`/`testFind`
+обновлены, monkey больше не требует clean после undo без save.
+
+**M6b — wrap.** Core владеет раскладкой и сканом: удалены
+`wrapLayout`/`wrapDocId`/`wrapScanDone` и `brd_wrap_destroy` в deinit;
+`wrapEnabled`/`wrapLayout` — computed над `view`/`brd_edit_wrap`;
+`setWrap`/`syncWrap`/`wrapScanStep`/`wrapScanPending` — обёртки
+`brd_edit_set_wrap`/`wrap_sync`/`scan_step` (layout floor, scan
+floor+1); платформенные anchor-хелперы и отдельный max-cells-скан
+удалены (анкор/max ведёт ядро). Оставлен `measureViewport`: core
+меряет лениво на paint, а `totalRows`/скроллбары читают до кадра —
+без него `totalRows` показывал оценки (sibling-fixture 3 вместо 4).
+Все wrap/sibling/block/vspace-тесты прошли без изменения ожиданий.
+
+**M6c — persist.** `capturePersist(diskOpts:)` →
+`brd_edit_capture_persist`, `restorePersist` → core с wrap-viewport
+(floor) + `finishCaret` (floor+1); `EditView.capturePersist` собирает
+`BrdSaveOpts` из сессии — появился `HAS_SOURCE`. Под wrap persist
+хранит логическую строку верха и `h_scroll = 0`, wrapped restore
+прибивает каретку к верху (win-контракт). `testWrapPersistence`
+обновлён, `testPersistSource` (test_view_mac) проверяет source-анкор
+и restore. `goto_line`/reload-анкоры на mac отсутствуют (нет UI) —
+N/A.
+
+**Гейт.** `ctest -LE perf` 55/55, `test_edit_mac` 41 кейс, view/find/
+session/render/monkey all ok, strict perf passed. M6 закрыт; план —
+`plan_macos_t5_3_m6_2026-11-25.md`, срез —
+`handoff_macos_t5_3_m6_2026-11-25.md`. M6b+M6c — один коммит
+`95f8ce9` (файлы пересекаются), M6a — `bbce9f7`.
+
+**Ловушки.** Две конвенции viewport: раскладка `set_wrap`/
+`wrap_sync` — floor, reveal/scan/finish — floor+1. `measureViewport`
+после `syncWrap` не убирать, пока scroll extents читаются до кадра.
+Persist переносить только после wrap (core-restore подменяет
+`view.wrap_state`); `wrap_scan_idle` ядра и платформенный
+`wrapScanDone` больше не сосуществуют. `noteEdit` остаётся мостом
+doc-API-правок.
