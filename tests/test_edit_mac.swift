@@ -1166,7 +1166,7 @@ struct TestEditMac {
             MacTest.expect(state.insertTab(),
                            "tab replaces a one-line selection")
             MacTest.expectEq(line(doc, 0), "a   c",
-                             "one-line selection tab inserts a step")
+                             "one-line selection tab inserts a tab step")
             MacTest.expect(state.undo(), "one-line selection tab undo")
             MacTest.expectEq(line(doc, 0), "abc",
                              "one-line selection tab undo text")
