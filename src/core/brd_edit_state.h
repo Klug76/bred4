@@ -30,10 +30,12 @@ typedef struct {
      * BRED4WM_DOC_CHANGED); the note is valid only during the call */
     void (*on_doc_note)(void *ud, const BrdEditNote *note);
     /* Clipboard backend (win: CF_UNICODETEXT + markers; TTY: OSC 52 /
-     * pbcopy). NULL = no clipboard. get returns malloc'd internal bytes
+     * pbcopy; mac: NSPasteboard). NULL = no clipboard. get returns
+     * malloc'd EXTERNAL bytes (brd_edit_paste_bytes sanitizes them)
      * the caller frees (false = nothing to paste; true with len 0 =
-     * an empty clip) and the column marker flag. set returns false when
-     * packing failed (cut must then keep its selection). */
+     * an empty clip) and the column marker flag. set receives internal
+     * bytes and returns false when packing failed (cut must then keep
+     * its selection). */
     bool (*clip_get)(void *ud, uint8_t **out_bytes, uint32_t *out_len,
                      bool *out_column);
     bool (*clip_set)(void *ud, const uint8_t *bytes, uint32_t len,
