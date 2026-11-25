@@ -71,10 +71,6 @@ extension EditState {
         return hit
     }
 
-    private func coreViewportNow() -> BrdEditViewport {
-        coreViewport(rows: max(1, viewportRows), cells: max(1, viewportCells))
-    }
-
     @discardableResult
     func click(row: Int32, cell: Int32) -> Bool {
         guard var hit = hitTest(scrollRow: row, cell: cell) else {

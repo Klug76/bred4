@@ -212,11 +212,11 @@ struct TestViewMac {
                              "Enter moves the caret down")
 
             view.debugKey(characters: "\t", keyCode: 48)
-            MacTest.expect(line(session, 1).hasPrefix("    "),
-                           "Tab inserts to the stop")
+            MacTest.expectEq(line(session, 1), "\talpha",
+                             "Tab follows the document indent style")
 
             view.debugKey(characters: key(NSLeftArrowFunctionKey), keyCode: 123)
-            MacTest.expectEq(view.debugView().caret_col, Int32(3),
+            MacTest.expectEq(view.debugView().caret_col, Int32(0),
                              "left moves one cluster")
             view.debugKey(characters: key(NSLeftArrowFunctionKey), keyCode: 123,
                           shift: true)
@@ -230,7 +230,7 @@ struct TestViewMac {
             MacTest.expectEq(view.debugView().caret_col, Int32(0),
                              "Home goes to the line start")
             view.debugKey(characters: key(NSEndFunctionKey), keyCode: 119)
-            MacTest.expectEq(view.debugView().caret_col, Int32(9),
+            MacTest.expectEq(view.debugView().caret_col, Int32(6),
                              "End goes to the line end")
             view.debugKey(characters: key(NSUpArrowFunctionKey), keyCode: 126)
             MacTest.expectEq(view.debugView().caret_row, Int32(0),
