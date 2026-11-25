@@ -20,3 +20,14 @@
 **Результат.** Enter — `1 of 2`, выделены строки 1–2 (выделение через разрыв), каретка Ln 2 Col 4; Enter — `2 of 2`, строки 4–5, Ln 5 Col 4; ещё Enter — wrap на `1 of 2`. Все совпадения подсвечены сегментами на обеих строках спана, текущее — синим. Cmd+Opt+F → поле замены, «X», Enter и клик Replace All: статус «Multi-line: search only», документ не изменился (Save disabled, текст `foo/bar/keep/foo/bar`), выделение и подсветка остались. Esc закрыл панель и снял подсветку (выделение осталось), Cmd+Q вышел без промпта, `pgrep -x bred4` пуст.
 
 **Замечание.** Показ панели замены (Cmd+Opt+F) заново применяет запрос и сбрасывает `current`, поэтому первый Enter в поле замены сначала прыгает на первое совпадение и уже потом отказывает — это поведение `presentFindPanel`, не новый дефект.
+## 2026-11-25 — T5.3 M0: mac-состояние переехало в core-оболочку
+
+**План и аудит.** `docs/notes/plan_macos_t5_3_2026-11-25.md` + `audit_plan_macos_t5_3_2026-11-25.md`: mac-слой (`EditState*` 3942 строки, 0 ссылок `brd_edit_*`) переводится на `BrdEditState` срезами M0–M8 по образцу T5.2 win32; инвентарь состояния/операций, карта «файл → ядро», пробелы P0–P6, риски (viewpoint-конвенции, dirty, copy-EOL, IME, сборка). Решения автора: copy-EOL LF, `blockPage` в ядро, dirty по правилу ядра, split копирует вид.
+
+**M0 (оболочка).** Umbrella `bred4core.h` получил `core/brd_edit_state.h`; `EditState` держит `UnsafeMutablePointer<BrdEditState>`, `view` — computed над `core.pointee.view`, 57 адресов `&view` заменены на `&core.pointee.view`; env-трамплины `on_caret`/`on_doc_note` (`@convention(c)` + `Unmanaged.passUnretained`); `setFocused` подключён к become/resign/debug-focus, `set_highlight_brackets(false)` (mac не рисует скобки), `set_clip_eol(BRD_EOL_LF)`. `swap_doc` не нужен: `doc` — `let`, open/new создают новую сессию. OOM-hook (P4) отложен до M8.
+
+**P0.** В ядре открыты `brd_edit_sel_snap`/`brd_edit_sel_restore` над внутренними `sel_snap_of`/`restore_sel_state`: `BrdOpSelSnap` де-факто имеет core-layout (его декодирует undo), а mac-кодек был другим — без этого composition/replace-группы сломали бы block-undo. Новый тест `EditState.SelSnapRoundTrip` (stream/block/no-selection, anchor противоположного угла).
+
+**Гейт.** `./build.sh Debug` (после удаления `*.swift.o`), `ctest -LE perf` 55/55, `test_edit_state` 162/162. Perf-бюджеты **пропускаются**: в `assets/perf` нет `sample_lang.json` (используется `test_perf_mac` с M9, не коммитился) — долг тест-инфраструктуры, зафиксирован в плане; не регресс M0.
+
+**Дальше.** M1 — caret/движение/скролл/view на core (`brd_edit_set_caret(_cell)`, `move`, `finish_caret`, `goal_sync`, click/drag), с виртуальными часами для seal и двумя viewport-конвенциями (`coreViewport = cells+1`, `wrapViewport = cells`).
