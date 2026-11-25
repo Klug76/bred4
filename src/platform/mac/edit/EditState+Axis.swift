@@ -137,41 +137,8 @@ extension EditState {
         return ok
     }
 
-    /* End/Home collapse any BLOCK into a zero-width axis on the active
-     * row's line, keeping the row set (Windows E6). */
-    @discardableResult
-    func blockEnd() -> Bool {
-        guard blockActive else { return false }
-        let row = view.caret_row
-        let cell = lineCells(row)
-        brd_view_clear_selection(&core.pointee.view)
-        brd_view_set_block(&core.pointee.view, view.blk_r0, cell, view.blk_r1, cell)
-        blockStarted = true
-        blockAnchorCell = cell
-        _ = setCaretCell(row: row, cell: cell,
-                         byteCol: Int32(brd_doc_line_len(doc, row)),
-                         updateGoal: true, forceCell: true)
-        return true
-    }
-
-    @discardableResult
-    func blockHome() -> Bool {
-        guard blockActive else { return false }
-        let row = view.caret_row
-        brd_view_clear_selection(&core.pointee.view)
-        brd_view_set_block(&core.pointee.view, view.blk_r0, 0, view.blk_r1, 0)
-        blockStarted = true
-        blockAnchorCell = 0
-        _ = setCaretCell(row: row, cell: 0, byteCol: 0,
-                         updateGoal: true, forceCell: true)
-        return true
-    }
-
-    @discardableResult
-    func axisEnd() -> Bool { blockEnd() }
-
-    @discardableResult
-    func axisHome() -> Bool { blockHome() }
+    /* End/Home live in EditState+Block.swift: the core collapses the
+     * BLOCK into the caret axis. */
 
     private func axisRowCellSpan(row: Int32, cell: Int32,
                                  backspace: Bool) -> BlockSpan? {

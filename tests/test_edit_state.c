@@ -1694,6 +1694,28 @@ UTEST(EditState, BlockDeleteTabSplit)
     es_close(&e);
 }
 
+UTEST(EditState, BlockPageMoves)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, D3));
+    es_install_block(&e, 0, 1, 0, 1);
+    BrdEditViewport vp = { 2, 10 };
+    ES_EXPECT(brd_edit_move(&e.st, BRD_EDIT_MOVE_BLOCK_PAGE_DOWN, false, 0,
+                            &vp));
+    ES_EXPECT(e.st.view.caret_row == 2);
+    ES_EXPECT(e.st.view.blk_r0 == 0 && e.st.view.blk_r1 == 2);
+    ES_EXPECT(e.st.view.blk_c0 == 1 && e.st.view.blk_c1 == 1);
+    ES_EXPECT(brd_edit_move(&e.st, BRD_EDIT_MOVE_BLOCK_PAGE_UP, false, 0,
+                            &vp));
+    ES_EXPECT(e.st.view.caret_row == 0);
+    ES_EXPECT(brd_edit_move(&e.st, BRD_EDIT_MOVE_BLOCK_PAGE_UP, false, 0,
+                            &vp));
+    ES_EXPECT(e.st.view.caret_row == 0);
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
 UTEST(EditState, BlockMoveSeedsAndClamps)
 {
     es_fail = 0;

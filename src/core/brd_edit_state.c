@@ -1082,6 +1082,8 @@ bool brd_edit_move(BrdEditState *st, BrdEditMove cmd, bool extend,
     case BRD_EDIT_MOVE_BLOCK_CHAR_RIGHT:
     case BRD_EDIT_MOVE_BLOCK_LINE_UP:
     case BRD_EDIT_MOVE_BLOCK_LINE_DOWN:
+    case BRD_EDIT_MOVE_BLOCK_PAGE_UP:
+    case BRD_EDIT_MOVE_BLOCK_PAGE_DOWN:
         return es_block_move(st, cmd, extend, now_us, vp);
     default:
         break;
@@ -4853,6 +4855,12 @@ static bool es_block_move(BrdEditState *st, BrdEditMove cmd, bool extend,
     case BRD_EDIT_MOVE_BLOCK_CHAR_RIGHT: cell++; break;
     case BRD_EDIT_MOVE_BLOCK_LINE_UP:    row--; break;
     case BRD_EDIT_MOVE_BLOCK_LINE_DOWN:  row++; break;
+    case BRD_EDIT_MOVE_BLOCK_PAGE_UP:
+        row -= vp->rows > 0 ? vp->rows : 1;
+        break;
+    case BRD_EDIT_MOVE_BLOCK_PAGE_DOWN:
+        row += vp->rows > 0 ? vp->rows : 1;
+        break;
     default: return false;
     }
 

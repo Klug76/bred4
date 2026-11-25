@@ -32,16 +32,13 @@ extension EditState {
         return cl.byte_off + cl.byte_len
     }
 
-    private func blockSetActive(row: Int32, cell: Int32) {
-        let last = max(0, lineCount - 1)
-        let r = min(max(0, row), last)
-        let c = max(0, cell)
-        _ = setCaretCell(row: r, cell: c, byteCol: -1,
-                         updateGoal: true, forceCell: true)
-        brd_view_set_block(&core.pointee.view, blockAnchorRow, blockAnchorCell, r, c)
-        if !view.has_selection {
-            /* A degenerate block is still a cell-first caret. */
-            view.sel_mode = BRD_SEL_NONE
+    private func blockCoreMove(_ cmd: Move) -> BrdEditMove? {
+        switch cmd {
+        case .left: return BRD_EDIT_MOVE_BLOCK_CHAR_LEFT
+        case .right: return BRD_EDIT_MOVE_BLOCK_CHAR_RIGHT
+        case .lineUp: return BRD_EDIT_MOVE_BLOCK_LINE_UP
+        case .lineDown: return BRD_EDIT_MOVE_BLOCK_LINE_DOWN
+        default: return nil
         }
     }
 
@@ -49,55 +46,35 @@ extension EditState {
      * corner by cells/rows. Under wrap the block is unavailable. */
     @discardableResult
     func blockMove(_ cmd: Move) -> Bool {
-        guard !wrapEnabled else { return false }
-        var row = view.caret_row
-        var cell = caretCell()
-        if !blockActive {
-            blockAnchorRow = row
-            blockAnchorCell = cell
+        guard !wrapEnabled, let coreCmd = blockCoreMove(cmd) else {
+            return false
         }
         blockStarted = true
-        switch cmd {
-        case .left: cell -= 1
-        case .right: cell += 1
-        case .lineUp: row -= 1
-        case .lineDown: row += 1
-        default: return false
-        }
-        blockSetActive(row: row, cell: cell)
-        return true
+        var vp = coreViewportNow()
+        return brd_edit_move(core, coreCmd, false, nowUs(), &vp)
     }
 
     @discardableResult
     func blockPage(up: Bool, rows: Int) -> Bool {
         guard !wrapEnabled, rows > 0 else { return false }
-        var row = view.caret_row
-        let cell = caretCell()
-        if !blockActive {
-            blockAnchorRow = row
-            blockAnchorCell = cell
-        }
         blockStarted = true
-        row += up ? -Int32(rows) : Int32(rows)
-        blockSetActive(row: row, cell: cell)
-        return true
+        var vp = coreViewportNow()
+        vp.rows = Int32(rows)
+        let cmd = up ? BRD_EDIT_MOVE_BLOCK_PAGE_UP
+                     : BRD_EDIT_MOVE_BLOCK_PAGE_DOWN
+        return brd_edit_move(core, cmd, false, nowUs(), &vp)
     }
 
     @discardableResult
     func beginBlock(row: Int32, cell: Int32) -> Bool {
-        guard !wrapEnabled else { return false }
-        blockAnchorRow = min(max(0, row), max(0, lineCount - 1))
-        blockAnchorCell = max(0, cell)
         blockStarted = true
-        blockSetActive(row: blockAnchorRow, cell: blockAnchorCell)
-        return true
+        return brd_edit_begin_block(core, row, cell)
     }
 
     @discardableResult
     func extendBlock(row: Int32, cell: Int32) -> Bool {
-        guard blockActive || blockStarted else { return false }
-        blockSetActive(row: row, cell: cell)
-        return true
+        blockStarted = true
+        return brd_edit_extend_block(core, row, cell)
     }
 
     /* Leave BLOCK for a plain caret, keeping the active corner's cell
@@ -105,17 +82,42 @@ extension EditState {
     func dropBlock() {
         let wasBlock = view.sel_mode == BRD_SEL_BLOCK
         blockStarted = false
-        guard wasBlock else { return }
+        guard wasBlock else {
+            brd_edit_drop_block(core)
+            return
+        }
         let row = view.caret_row
         let cell = view.caret_cell >= 0 ? view.caret_cell : caretCell()
-        brd_view_clear_selection(&core.pointee.view)
+        let col = blockColOfCell(row: row, cell: cell)
+        brd_edit_drop_block(core)
         if view.vspace && !wrapEnabled {
-            _ = setCaretCell(row: row, cell: cell, byteCol: -1,
+            _ = setCaretCell(row: row, cell: cell, byteCol: Int32(col),
                              updateGoal: true)
         } else {
-            let col = blockColOfCell(row: row, cell: cell)
             setCaret(row: row, col: col, updateGoal: true)
         }
+    }
+
+    /* End/Home collapse any BLOCK into a zero-width axis on the active
+     * row's line, keeping the row set (Windows E6); the core picks the
+     * target cell (Home: first non-space, then the line start). */
+    @discardableResult
+    func blockEnd() -> Bool { blockCollapse(toEnd: true) }
+
+    @discardableResult
+    func blockHome() -> Bool { blockCollapse(toEnd: false) }
+
+    @discardableResult
+    func axisEnd() -> Bool { blockEnd() }
+
+    @discardableResult
+    func axisHome() -> Bool { blockHome() }
+
+    private func blockCollapse(toEnd: Bool) -> Bool {
+        guard blockActive else { return false }
+        var vp = coreViewportNow()
+        let cmd = toEnd ? BRD_EDIT_MOVE_LINE_END : BRD_EDIT_MOVE_LINE_START
+        return brd_edit_move(core, cmd, false, nowUs(), &vp)
     }
 
     struct BlockSpan {
