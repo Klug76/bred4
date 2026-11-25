@@ -38,3 +38,14 @@
 **Правка.** `asset()` ищет и `perf/`-подкаталог (оба существующих ассета теперь находятся); новый `tools/gen_perf_assets.py` детерминированно генерирует `assets/perf/sample_lang.json` (2964 строки, 264 КБ, pretty-printed JSON, один объект на строку) для `render_vscroll` и `paste_undo`.
 
 **Числа (Debug, strict-бюджеты).** render_hscroll 10.09/12.55 мс (100/250), render_vscroll 23.12/24.33 (100/300), mega_caret 0.02/0.08 (20/100), typing 5.64/6.24 (30/150), caret_move 0.01 (10), typing_undo 5.71 (300), paste_64k 13.39 (150), paste_undo 0.15 (300), lex_scan 203.6 мс (3000); оба перф-теста зелёные.
+## 2026-11-25 — T5.3 M1a: caret/скролл/finish на core
+
+**План/аудит среза.** `plan_macos_t5_3_m1_2026-11-25.md` + `audit_plan_macos_t5_3_m1_2026-11-25.md`: M1 разбит на M1a (view/caret/scroll/finish), M1b (движение), M1c (мышь); аудит нашёл P7 (`forceCell` + мега-строки), P8 (двойной finish), P9 (BLOCK h-scroll в `max_scroll_h`).
+
+**M1a.** `setCaret`/`ensureVisible`/`setScroll`/`clampScroll`/`finishCaret` → core; `anchor*`/`banchor*` — computed над core, `goalCell` — get над `brd_edit_goal`; часы `nowUs()`/`tick()`/`advanceClock(ms:)`, `coreViewport` (`cells+1`) и `wrapViewport`; `on_caret` подключён к repaint/status/blink, seal-таймер зовёт `brd_edit_tick` + прежний `sealUndo`; `debugAdvanceMs` двигает базу часов. Настройки `focused`/`clip_eol` — из M0.
+
+**Находки.** (1) `setCaretCell` оставлен Swift-путём целиком: сверх `forceCell` mac не теряет клетку на устаревшей мега-строке (`testMegaLineCellFallbacks`) и возвращает false для неразрешимой клетки — у core такого контракта нет (ставит EOL). Решение об upstream — в M3. (2) Core-баг: `max_scroll_h` учитывал только vspace-клетку, а `caret_scroll_cell` — ещё и BLOCK, поэтому reveal блока клампился в 0; условие расширено до `vspace || sel_mode == BLOCK`, новый тест `EditState.BlockCaretExtendsHorizontalScroll`; mac post-step в `clampScroll` удалён. (3) Тест `test_view_mac`/scroll прошёл без диффов от core-клампа `set_scroll`.
+
+**Гейт.** `ctest -LE perf` 55/55, `test_edit_mac` all ok, `test_edit_state` 163/163, `test_perf_mac`/strict зелёные (render_hscroll 10.6/10.8 мс, vscroll 22.4/22.7, typing 6.1/14.4, caret_move 0.01).
+
+**Дальше.** M1b — `move`/`selectAll`/`clearSelection` на core, удаление Swift-математики движения; оракул movement/goal/collapse/vspace/wrap.

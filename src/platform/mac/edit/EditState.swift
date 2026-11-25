@@ -52,12 +52,25 @@ final class EditState {
     var dirty: Bool { dirtyState.dirty }
     var sharedDirty: DocumentDirty { dirtyState }
 
-    var anchorRow: Int32 = 0
-    var anchorCol: Int32 = 0
-    var blockAnchorRow: Int32 = 0
-    var blockAnchorCell: Int32 = 0
+    var anchorRow: Int32 {
+        get { core.pointee.anchor_row }
+        set { core.pointee.anchor_row = newValue }
+    }
+    var anchorCol: Int32 {
+        get { core.pointee.anchor_col }
+        set { core.pointee.anchor_col = newValue }
+    }
+    var blockAnchorRow: Int32 {
+        get { core.pointee.banchor_row }
+        set { core.pointee.banchor_row = newValue }
+    }
+    var blockAnchorCell: Int32 {
+        get { core.pointee.banchor_cell }
+        set { core.pointee.banchor_cell = newValue }
+    }
     var blockStarted = false
-    var goalCell: Int32 = 0
+    var goalCell: Int32 { brd_edit_goal(core) }
+    private var clockBaseUs: UInt64 = 0
 
     /* Viewport in cells/rows, refreshed by the view. Movement and the
      * wrap layout read it; the headless tests pass the same values
@@ -112,6 +125,34 @@ final class EditState {
 
     func setFocused(_ on: Bool) {
         brd_edit_set_focus(core, on)
+    }
+
+    /* ── time and viewport ─────────────────────────────────────────────── */
+
+    func nowUs() -> UInt64 {
+        clockBaseUs + DispatchTime.now().uptimeNanoseconds / 1000
+    }
+
+    /* Headless tests advance the base so core seal deadlines and the
+     * platform tick stay on the same virtual clock. */
+    func advanceClock(ms: Int) {
+        clockBaseUs += UInt64(max(0, ms)) * 1000
+    }
+
+    func tick() {
+        brd_edit_tick(core, nowUs())
+    }
+
+    /* Core reveal/scroll convention: cells = floor + 1 (win
+     * visible_cells). The wrap layout takes the floor width instead. */
+    func coreViewport(rows: Int, cells: Int) -> BrdEditViewport {
+        BrdEditViewport(rows: Int32(max(1, rows)),
+                        cells: Int32(max(1, cells + 1)))
+    }
+
+    func wrapViewport(rows: Int, cells: Int) -> BrdEditViewport {
+        BrdEditViewport(rows: Int32(max(1, rows)),
+                        cells: Int32(max(1, cells)))
     }
 
     /* MARK: - Queries */
@@ -243,27 +284,12 @@ final class EditState {
     /* MARK: - Caret */
 
     func goalOfCaret() {
-        if wrapEnabled, let wr = wrapRow(caretVisualRow()) {
-            /* A wrapped row keeps an offset inside its own cell window:
-             * the next row starts a new line of screen columns. */
-            goalCell = max(0, caretCell() - Int32(wr.start_cell))
-        } else {
-            goalCell = caretCell()
-        }
+        brd_edit_goal_sync(core)
     }
 
     @discardableResult
     func setCaret(row: Int32, col: UInt32, updateGoal: Bool) -> Bool {
-        let last = max(0, lineCount - 1)
-        let r = min(max(0, row), last)
-        let len = brd_doc_line_len(doc, r)
-        var c = min(col, len)
-        if c > 0 && c < len { c = brd_doc_join_col(doc, r, c) }
-        view.caret_row = r
-        view.caret_col = Int32(c)
-        view.caret_cell = -1
-        view.caret_voff = 0
-        if updateGoal { goalOfCaret() }
+        brd_edit_set_caret(core, row, Int32(col), updateGoal)
         return true
     }
 
@@ -391,71 +417,30 @@ final class EditState {
 
     /* MARK: - Scrolling */
 
-    /* Windows reveal rules: settle one column short of the last visible
-     * cell so the caret never sits on the edge. With wrap the units are
-     * visual rows and row-local cells. */
+    /* Windows reveal rules live in core: settle one column short of the
+     * last visible cell so the caret never sits on the edge; with wrap the
+     * units are visual rows and row-local cells. */
     func ensureVisible(rows: Int, cells: Int) {
         guard rows > 0, cells > 0 else { return }
-        if wrapEnabled {
-            let visual = caretVisualRow()
-            if visual < Int(view.v_scroll) {
-                view.v_scroll = Int32(visual)
-            } else if visual >= Int(view.v_scroll) + rows {
-                view.v_scroll = Int32(visual - rows + 1)
-            }
-            if let wr = wrapRow(visual) {
-                let local = Int(caretCell()) - Int(wr.start_cell)
-                if local < Int(view.h_scroll) {
-                    view.h_scroll = Int32(max(0, local))
-                } else if local >= Int(view.h_scroll) + cells - 1 {
-                    view.h_scroll = Int32(max(0, local - cells + 2))
-                }
-                let maxH = max(0, wrapWidthCells - cells)
-                view.h_scroll = Int32(min(max(0, Int(view.h_scroll)), maxH))
-            }
-            return
-        }
-        let row = Int(view.caret_row)
-        if row < Int(view.v_scroll) {
-            view.v_scroll = Int32(row)
-        } else if row >= Int(view.v_scroll) + rows {
-            view.v_scroll = Int32(row - rows + 1)
-        }
-        let cell = Int(caretCell())
-        if cell < Int(view.h_scroll) {
-            view.h_scroll = Int32(max(0, cell))
-        } else if cell >= Int(view.h_scroll) + cells - 1 {
-            view.h_scroll = Int32(max(0, cell - cells + 2))
-        }
+        var vp = coreViewport(rows: rows, cells: cells)
+        brd_edit_ensure_caret_visible(core, &vp)
     }
 
     func setScroll(vScroll: Int32, hScroll: Int32) {
-        view.v_scroll = vScroll
-        view.h_scroll = hScroll
+        var vp = coreViewport(rows: max(1, viewportRows),
+                              cells: max(1, viewportCells))
+        brd_edit_set_scroll(core, vScroll, hScroll, &vp)
     }
 
     func clampScroll(rows: Int, cells: Int) {
-        let maxV = EditGeometry.maxScrollV(rows: totalRows, visibleRows: rows)
-        let maxH: Int
-        if wrapEnabled {
-            maxH = max(0, wrapWidthCells - cells)
-        } else {
-            var maxCells = Int(doc.pointee.max_cells)
-            if (view.vspace || view.sel_mode == BRD_SEL_BLOCK)
-                && view.caret_cell >= 0 {
-                maxCells = max(maxCells, Int(view.caret_cell) + 1)
-            }
-            maxH = EditGeometry.maxScrollH(maxCells: maxCells,
-                                           visibleCells: cells)
-        }
-        view.v_scroll = Int32(min(max(0, Int(view.v_scroll)), maxV))
-        view.h_scroll = Int32(min(max(0, Int(view.h_scroll)), maxH))
+        var vp = coreViewport(rows: rows, cells: cells)
+        brd_edit_clamp_scroll(core, &vp)
     }
 
     func finishCaret(rows: Int, cells: Int) {
         syncWrap(widthCells: cells, visibleRows: rows)
-        clampScroll(rows: rows, cells: cells)
-        ensureVisible(rows: rows, cells: cells)
+        var vp = coreViewport(rows: rows, cells: cells)
+        brd_edit_finish_caret(core, &vp, nowUs())
     }
 
     /* MARK: - Dirty flag */

@@ -121,6 +121,7 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
         self.state?.setWrap(wordWrap)
         self.state?.finishCaret(rows: vp.rows, cells: vp.cells)
         self.state?.setFocused(isEditorFocused)
+        self.state?.onCaret = { [weak self] in self?.coreCaretMoved() }
         applyScrollFloats()
         pullScrollFromState()
         updateStatus()
@@ -1740,6 +1741,14 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
         needsDisplay = true
     }
 
+    /* Core notification: the caret moved inside the state machine. */
+    private func coreCaretMoved() {
+        updateStatus()
+        inputContext?.invalidateCharacterCoordinates()
+        restartBlink()
+        needsDisplay = true
+    }
+
     private func restartBlink() {
         blinkTimer?.invalidate()
         caretVisible = true
@@ -1756,6 +1765,7 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
         sealTimer?.invalidate()
         sealTimer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: false) {
             [weak self] _ in
+            self?.state?.tick()
             self?.state?.sealUndo()
         }
     }

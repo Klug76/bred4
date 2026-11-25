@@ -514,7 +514,8 @@ static int32_t max_scroll_h(const BrdEditState *st,
     int32_t content = wrap_on(st)
         ? (int32_t)brd_wrap_width(v->wrap_state)
         : (int32_t)v->doc->max_cells;
-    if (!wrap_on(st) && v->vspace && v->caret_cell >= 0
+    if (!wrap_on(st) && v->caret_cell >= 0
+        && (v->vspace || v->sel_mode == BRD_SEL_BLOCK)
         && content < v->caret_cell + 1)
         content = v->caret_cell + 1;
     int32_t max_h = content - vp->cells;
