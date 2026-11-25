@@ -16,6 +16,22 @@ final class DocumentDirty {
     var dirty = false
 }
 
+/* Core env callbacks carry no context: the owning EditState travels in
+ * `ud` unretained (the state owns the core state, not the reverse). */
+private let macEditOnCaret: @convention(c) (UnsafeMutableRawPointer?) -> Void = {
+    ud in
+    guard let ud else { return }
+    Unmanaged<EditState>.fromOpaque(ud).takeUnretainedValue().handleCoreCaret()
+}
+
+private let macEditOnDocNote: @convention(c) (UnsafeMutableRawPointer?,
+                                              UnsafePointer<BrdEditNote>?) -> Void = {
+    ud, note in
+    guard let ud, let note else { return }
+    Unmanaged<EditState>.fromOpaque(ud).takeUnretainedValue()
+        .handleCoreNote(note)
+}
+
 final class EditState {
     enum Move {
         case left, right, wordLeft, wordRight
@@ -25,7 +41,14 @@ final class EditState {
 
     let doc: UnsafeMutablePointer<BrdDoc>
     private let dirtyState: DocumentDirty
-    var view = BrdView()
+    /* The portable part of the state (caret, selection, scroll, wrap,
+     * goal, anchors) lives in the core BrdEditState; `view` is the same
+     * BrdView the core mutates, not a copy. */
+    let core: UnsafeMutablePointer<BrdEditState>
+    var view: BrdView {
+        get { core.pointee.view }
+        set { core.pointee.view = newValue }
+    }
     var dirty: Bool { dirtyState.dirty }
     var sharedDirty: DocumentDirty { dirtyState }
 
@@ -52,20 +75,43 @@ final class EditState {
      * only for the duration of the call (chain pointers included). */
     var onEdit: ((UnsafePointer<BrdEditInfo>) -> Void)?
 
+    /* Core notifications: the caret moved inside the core machine, or an
+     * edit transaction has to reach the sibling panes. */
+    var onCaret: (() -> Void)?
+    var onDocNote: ((UnsafePointer<BrdEditNote>) -> Void)?
+
+    func handleCoreCaret() {
+        onCaret?()
+    }
+
+    func handleCoreNote(_ note: UnsafePointer<BrdEditNote>) {
+        onDocNote?(note)
+    }
+
     init(doc: UnsafeMutablePointer<BrdDoc>,
          dirtyState: DocumentDirty = DocumentDirty()) {
         self.doc = doc
         self.dirtyState = dirtyState
-        view.doc = doc
-        view.sel_mode = BRD_SEL_NONE
-        view.has_selection = false
-        view.caret_cell = -1
-        view.caret_voff = 0
+        core = UnsafeMutablePointer<BrdEditState>.allocate(capacity: 1)
+        var env = BrdEditEnv()
+        env.ud = Unmanaged.passUnretained(self).toOpaque()
+        env.on_caret = macEditOnCaret
+        env.on_doc_note = macEditOnDocNote
+        brd_edit_state_init(core, doc, &env)
+        brd_edit_set_focus(core, false)
+        brd_edit_set_highlight_brackets(core, false)
+        brd_edit_set_clip_eol(core, BRD_EOL_LF)
         goalOfCaret()
     }
 
     deinit {
+        brd_edit_state_close(core)
+        core.deallocate()
         if let wrap = wrapLayout { brd_wrap_destroy(wrap) }
+    }
+
+    func setFocused(_ on: Bool) {
+        brd_edit_set_focus(core, on)
     }
 
     /* MARK: - Queries */

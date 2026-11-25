@@ -101,7 +101,7 @@ extension EditState {
         guard view.has_selection, view.sel_mode == BRD_SEL_STREAM else { return }
         let row = toStart ? view.sel_row0 : view.sel_row1
         let col = toStart ? view.sel_col0 : view.sel_col1
-        brd_view_clear_selection(&view)
+        brd_view_clear_selection(&core.pointee.view)
         view.caret_affinity = 0
         setCaret(row: row, col: UInt32(max(0, col)), updateGoal: true)
     }
@@ -262,10 +262,10 @@ extension EditState {
             setCaret(row: row, col: col, updateGoal: !vertical)
         }
         if extend {
-            brd_view_set_stream(&view, anchorRow, anchorCol,
+            brd_view_set_stream(&core.pointee.view, anchorRow, anchorCol,
                                 view.caret_row, view.caret_col)
         } else {
-            brd_view_clear_selection(&view)
+            brd_view_clear_selection(&core.pointee.view)
         }
         return true
     }
@@ -302,7 +302,7 @@ extension EditState {
     func click(row: Int32, cell: Int32) -> Bool {
         if blockStarted || view.sel_mode == BRD_SEL_BLOCK { dropBlock() }
         placeCaret(scrollRow: row, cell: cell, updateGoal: true)
-        brd_view_clear_selection(&view)
+        brd_view_clear_selection(&core.pointee.view)
         anchorRow = view.caret_row
         anchorCol = view.caret_col
         return true
@@ -331,7 +331,7 @@ extension EditState {
     @discardableResult
     private func extendSelection(toRow row: Int32, cell: Int32) -> Bool {
         placeCaret(scrollRow: row, cell: cell, updateGoal: true)
-        brd_view_set_stream(&view, anchorRow, anchorCol,
+        brd_view_set_stream(&core.pointee.view, anchorRow, anchorCol,
                             view.caret_row, view.caret_col)
         return true
     }
@@ -348,7 +348,7 @@ extension EditState {
         view.caret_cell = -1
         view.caret_voff = 0
         view.caret_affinity = 0
-        brd_view_set_stream(&view, 0, 0, last, len)
+        brd_view_set_stream(&core.pointee.view, 0, 0, last, len)
         goalOfCaret()
         return true
     }

@@ -11,6 +11,7 @@ extension EditView {
 
     func debugFocus(_ focused: Bool) {
         debugFocusOverride = focused
+        state?.setFocused(isEditorFocused)
         needsDisplay = true
     }
 

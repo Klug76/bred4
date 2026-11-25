@@ -10,6 +10,7 @@
 #include "core/brd_cluster.h"
 #include "core/brd_grid.h"
 #include "core/brd_view.h"
+#include "core/brd_edit_state.h"
 #include "core/brd_search.h"
 #include "core/brd_word.h"
 #include "core/brd_mru.h"

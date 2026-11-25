@@ -72,7 +72,7 @@ extension EditState {
         }
         guard ok else { return false }
         setCaret(row: newRow, col: UInt32(max(0, newCol)), updateGoal: true)
-        brd_view_clear_selection(&view)
+        brd_view_clear_selection(&core.pointee.view)
         noteEdit(ei)
         return true
     }
@@ -94,7 +94,7 @@ extension EditState {
         }
         guard ok else { return false }
         setCaret(row: newRow, col: UInt32(max(0, newCol)), updateGoal: true)
-        brd_view_clear_selection(&view)
+        brd_view_clear_selection(&core.pointee.view)
         noteEdit(ei)
         return true
     }
@@ -222,7 +222,7 @@ extension EditState {
             return false
         }
         setCaret(row: newRow, col: UInt32(max(0, newCol)), updateGoal: true)
-        brd_view_clear_selection(&view)
+        brd_view_clear_selection(&core.pointee.view)
         noteEdit(ei)
 
         if !prefix.isEmpty {
@@ -325,7 +325,7 @@ extension EditState {
             anchorCol = Int32(max(0, min(Int(anchorCol) + delta, len)))
         }
         deltas.withUnsafeBufferPointer {
-            brd_view_shift_rows(&view, r0, r1, $0.baseAddress)
+            brd_view_shift_rows(&core.pointee.view, r0, r1, $0.baseAddress)
         }
         if topAtStart { view.sel_col0 = 0 }
         if caretAtStart { view.caret_col = 0 }
@@ -367,7 +367,7 @@ extension EditState {
         guard brd_doc_backspace(doc, row, col, count, &ei, &newRow, &newCol)
         else { return false }
         setCaret(row: newRow, col: UInt32(max(0, newCol)), updateGoal: true)
-        brd_view_clear_selection(&view)
+        brd_view_clear_selection(&core.pointee.view)
         noteEdit(ei)
         return true
     }
@@ -386,7 +386,7 @@ extension EditState {
         }
         var ei = BrdEditInfo()
         guard brd_doc_delete_fwd(doc, row, col, count, &ei) else { return false }
-        brd_view_clear_selection(&view)
+        brd_view_clear_selection(&core.pointee.view)
         noteEdit(ei)
         return true
     }
@@ -433,7 +433,7 @@ extension EditState {
             return true
         }
         guard view.has_selection else { return false }
-        brd_view_clear_selection(&view)
+        brd_view_clear_selection(&core.pointee.view)
         blockStarted = false
         goalOfCaret()
         return true
@@ -459,7 +459,7 @@ extension EditState {
         view.caret_affinity = 0
         setCaret(row: backward ? startRow : stopRow,
                  col: backward ? start : stop, updateGoal: true)
-        brd_view_set_stream(&view, startRow, Int32(start),
+        brd_view_set_stream(&core.pointee.view, startRow, Int32(start),
                             stopRow, Int32(stop))
     }
 
@@ -473,7 +473,7 @@ extension EditState {
                             UInt32(max(0, view.caret_col)), dir, &span)
         else { return nil }
         dropBlock()
-        brd_view_clear_selection(&view)
+        brd_view_clear_selection(&core.pointee.view)
         let row = Int32(span.row)
         let len = brd_doc_line_len(doc, row)
         let start = min(span.start, len)
@@ -483,7 +483,7 @@ extension EditState {
         anchorCol = Int32(start)
         view.caret_affinity = 0
         setCaret(row: row, col: UInt32(end), updateGoal: true)
-        brd_view_set_stream(&view, row, Int32(start), row, Int32(end))
+        brd_view_set_stream(&core.pointee.view, row, Int32(start), row, Int32(end))
         return span
     }
 
@@ -506,7 +506,7 @@ extension EditState {
         guard ok else { return false }
         view.caret_affinity = 0
         setCaret(row: row, col: col + UInt32(newBytes.count), updateGoal: true)
-        brd_view_clear_selection(&view)
+        brd_view_clear_selection(&core.pointee.view)
         noteEdit(ei)
         return true
     }
@@ -539,8 +539,8 @@ extension EditState {
         }
         guard ok else { return false }
         var step = ei
-        brd_view_apply_edit(&view, &step)
-        brd_view_apply_edit_point(&view, &step, &anchorRow, &anchorCol)
+        brd_view_apply_edit(&core.pointee.view, &step)
+        brd_view_apply_edit_point(&core.pointee.view, &step, &anchorRow, &anchorCol)
         if view.sel_mode != BRD_SEL_BLOCK { blockStarted = false }
         view.caret_affinity = 0
         clampToDocument()

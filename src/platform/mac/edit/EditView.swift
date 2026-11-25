@@ -120,6 +120,7 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
         currentMatch = nil
         self.state?.setWrap(wordWrap)
         self.state?.finishCaret(rows: vp.rows, cells: vp.cells)
+        self.state?.setFocused(isEditorFocused)
         applyScrollFloats()
         pullScrollFromState()
         updateStatus()
@@ -136,6 +137,7 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
         caretVisible = true
         inputContext?.activate()
         if let state = state {
+            state.setFocused(true)
             let vp = viewport()
             state.finishCaret(rows: vp.rows, cells: vp.cells)
             pullScrollFromState()
@@ -150,6 +152,7 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
     override func resignFirstResponder() -> Bool {
         commitComposition()
         inputContext?.deactivate()
+        state?.setFocused(false)
         blinkTimer?.invalidate()
         blinkTimer = nil
         caretVisible = false
@@ -171,7 +174,7 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
 
     var backingScale: CGFloat { window?.backingScaleFactor ?? 2 }
 
-    private var isEditorFocused: Bool {
+    var isEditorFocused: Bool {
         if let focused = debugFocusOverride { return focused }
         return window?.firstResponder === self
     }
