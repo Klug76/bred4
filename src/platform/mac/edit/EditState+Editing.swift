@@ -433,10 +433,11 @@ extension EditState {
             return true
         }
         guard view.has_selection else { return false }
-        brd_view_clear_selection(&core.pointee.view)
         blockStarted = false
-        goalOfCaret()
-        return true
+        var vp = coreViewport(rows: max(1, viewportRows),
+                              cells: max(1, viewportCells))
+        return brd_edit_move(core, BRD_EDIT_MOVE_CLEAR_SELECTION, false,
+                             nowUs(), &vp)
     }
 
     /* MARK: - Find / replace */
