@@ -32,9 +32,29 @@ core-layout. Поведение изменилось осознанно: Tab с�
   `blockInsert`), `insertBlockTab`, `axisEnter`/`dropBlock`, axis
   backspace/delete, `blockDelete`.
 - `handleCoreNote` — мост: `refreshDirty()`, `wrapScanDone = false`,
-  пошаговый `onEdit` по `note->steps`, затем `onDocNote` (пока nil).
-- Возвраты `insertText`/`insertTab` — `ok && content_version
-  изменилась`; `coreViewportNow()` поднят в `EditState.swift`.
+  `onDocNote?(note)` целиком. `noteEdit` платформенных путей
+  синтезирует `BrdEditNote` из одного шага и идёт тем же путём.
+- Возвраты `insertText`/`insertTab` — по `content_version`;
+  `coreViewportNow()` поднят в `EditState.swift`. Чанк с выделением/
+  overwrite (>1 скаляра) открывает range-группу, чтобы undo-запись была
+  одна.
+
+### M2 tail — аудит
+
+- Fan-out переведён на note-модель раньше M5: `onEdit`/
+  `applyForeignEdit` удалены; AppController → `EditState.applyForeignNote`
+  → `brd_edit_apply_foreign` (wrap-нота, цепочка точек, один clamp,
+  goal, brackets). Пошаговый обход дублировал цепочку шагов.
+- **Core-фикс 1.** `es_txn_finish` кладёт в `BrdEditNote.wrap` всю
+  цепочку транзакции: раньше сосед получал вставку без удаления
+  выделения и его wrap-раскладка разъезжалась.
+- **Core-фикс 2.** `es_undo_redo` для многострочных range-групп выдаёт
+  span-инвалидацию `[row0 … row0+span+actual]` (`es_wrap_rows_ei`);
+  net-запись покрывала только `row0`, и вторая строка оставалась с
+  устаревшими breaks после undo.
+- Добавлены `testChunkEdits` (5 кейсов), sibling-регрессии (замена
+  выделения чанком, wrap-undo), vspace-block-undo в `testBlock`;
+  monkey и strict perf зелёные.
 
 ### M2c — undo/redo
 
@@ -55,10 +75,11 @@ core-layout. Поведение изменилось осознанно: Tab с�
   `testVspace`, `testOverwrite` (2 кейса), `testWordDelete` и
   key-routing `test_view_mac`; в `testSmartTab` добавлен кейс
   «однострочное выделение + Tab».
-- **Мост нотификаций.** Core шлёт один `on_doc_note` на транзакцию с
-  цепочкой `steps`; `handleCoreNote` обязан пройти всю цепочку,
-  иначе sibling потеряет шаги составной правки. `onEdit` живёт до M5;
-  `onDocNote` пока никем не заполнен.
+- **Мост нотификаций.** Core шлёт один `on_doc_note` на транзакцию;
+  нота применяется целиком (`brd_edit_apply_foreign`), не по шагам:
+  `brd_view_apply_edit` сам идёт по `next`, а `wrap` несёт цепочку
+  транзакции (или NET-запись undo). Пошаговый fan-out дублировал шаги.
+  `onEdit` больше нет; `onDocNote` заполняет AppController.
 - **P0.** Любой новый платформенный код, пишущий `BrdOpSelSnap`,
   обязан брать `captureSnapshot()` (core-layout). Старый Swift-кодек
   удалён безвозвратно.
@@ -71,9 +92,9 @@ core-layout. Поведение изменилось осознанно: Tab с�
   `wrapScanDone`. Core wrap-API (`brd_edit_set_wrap`/`wrap_sync`/
   `scan_step`) не звать.
 - **Composition/replace.** Остаются на doc-API + `noteEdit`
-  (`wrapNoteEdit` + `refreshDirty` + `onEdit`) + core-снимки. После
-  M2c `cancelMarkedText` зовёт core-undo, который восстанавливает
-  pre-snapshot группы.
+  (`wrapNoteEdit` + `refreshDirty` + синтезированная нота) +
+  core-снимки. После M2c `cancelMarkedText` зовёт core-undo, который
+  восстанавливает pre-snapshot группы.
 - **Возвраты Bool.** `content_version` — признак правки для
   `insertText`/`insertTab`; виртуальный backspace двигает только
   каретку и возвращает core-`true`.
@@ -100,17 +121,17 @@ core-layout. Поведение изменилось осознанно: Tab с�
    декодер internal→String (escape→U+FFFD, EOL→LF); упаковка
    NSPasteboard — за `clip_get/set`. Оракул: clipboard/column/block-paste,
    `debugCopyText`/`debugPaste`.
-3. **M5 — fan-out/split:** `on_doc_note` → AppController → sibling
-   `brd_edit_apply_foreign`; удалить `onEdit`; split →
-   `brd_edit_copy_view_from`; `brd_edit_wrap_note` для
-   composition/replace.
+3. **M5 — split/остатки fan-out:** split → `brd_edit_copy_view_from`;
+   `brd_edit_wrap_note` для composition/replace. Note-модель
+   (`onDocNote` → `brd_edit_apply_foreign`) уже сделана в M2-tail;
+   `onEdit` удалён.
 4. **M6 — persist/dirty/wrap:** capture/restore persist, `HAS_SOURCE`,
    reload-анкоры, `goto_line`; dirty → `brd_edit_dirty(doc, saved_once)`
    + `brd_doc_mark_saved` (win-паритет, diff §3 общего плана); wrap
    toggle/sync/scan → core; `h_scroll` под wrap — 0.
 5. **M7 — find:** `FindController` → `brd_edit_find`/`_live`/`_state`/
    `_hit`/`_clear`; replace остаётся платформенным.
-6. **M8 — уборка:** мёртвые поля (`onEdit`, `wrapLayout`, `wrapDocId`,
+6. **M8 — уборка:** мёртвые поля (`wrapLayout`, `wrapDocId`,
    `wrapScanDone`, `blockStarted` — по мере срезов), OOM-hook,
    Release + strict perf + ASan, живая приёмка.
 
