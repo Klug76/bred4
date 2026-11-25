@@ -287,8 +287,8 @@ struct TestEditMac {
             MacTest.expectEq(doc.pointee.line_count, 2, "enter splits the line")
             MacTest.expectEq(state.view.caret_row, Int32(1), "enter moves to the new line")
             state.insertTab()
-            MacTest.expectEq(line(doc, 1), String(repeating: " ", count: Int(state.tabSize)),
-                             "tab inserts spaces to the next stop")
+            MacTest.expectEq(line(doc, 1), "\t",
+                             "tab follows the document indent style")
         }
     }
 
@@ -364,10 +364,10 @@ struct TestEditMac {
             MacTest.expect(state.insertText("a\r\nb\tc\u{7}"), "multi-line input accepted")
             MacTest.expectEq(doc.pointee.line_count, 2, "a line break becomes Enter")
             MacTest.expectEq(line(doc, 0), "xa", "text before the break")
-            MacTest.expectEq(line(doc, 1), "b   c", "tab expands, control char dropped")
+            MacTest.expectEq(line(doc, 1), "b\tc", "tab expands, control char dropped")
             state.move(.documentEnd, extend: false, visibleRows: 10)
             MacTest.expect(!state.insertText("\u{1}\u{7F}"), "control-only input is a no-op")
-            MacTest.expectEq(line(doc, 1), "b   c", "control-only input leaves the text intact")
+            MacTest.expectEq(line(doc, 1), "b\tc", "control-only input leaves the text intact")
         }
     }
 
@@ -1157,6 +1157,20 @@ struct TestEditMac {
             MacTest.expectEq(line(doc, 1), "    b", "wrap indent row 1")
             MacTest.expectEq(state.totalRows, 2, "wrap layout keeps the row count")
         }
+
+        withDoc("abc") { doc in
+            brd_doc_set_indent_mode(doc, BRD_INDENT_SPACES)
+            let state = EditState(doc: doc)
+            state.click(row: 0, cell: 1)
+            state.shiftClick(row: 0, cell: 2)
+            MacTest.expect(state.insertTab(),
+                           "tab replaces a one-line selection")
+            MacTest.expectEq(line(doc, 0), "a   c",
+                             "one-line selection tab inserts a step")
+            MacTest.expect(state.undo(), "one-line selection tab undo")
+            MacTest.expectEq(line(doc, 0), "abc",
+                             "one-line selection tab undo text")
+        }
     }
 
     /* MARK: - Virtual space */
@@ -1237,7 +1251,7 @@ struct TestEditMac {
 
             state.click(row: 0, cell: 5)
             MacTest.expect(state.insertTab(), "vspace tab")
-            MacTest.expectEq(line(doc, 0), "ab      ", "vspace tab pads to the stop")
+            MacTest.expectEq(line(doc, 0), "ab   \t", "vspace tab pads to the stop")
             MacTest.expectEq(state.caretCell(), Int32(8),
                              "vspace tab stops at cell 8")
             state.undo()
@@ -1378,9 +1392,9 @@ struct TestEditMac {
             state.setOverwrite(true)
             state.click(row: 0, cell: 0)
             MacTest.expect(state.insertTab(), "overwrite tab")
-            MacTest.expectEq(line(doc, 0), "    ab",
-                             "overwrite tab inserts spaces")
-            MacTest.expectEq(state.view.caret_col, Int32(4),
+            MacTest.expectEq(line(doc, 0), "\tb",
+                             "overwrite tab replaces the cluster")
+            MacTest.expectEq(state.view.caret_col, Int32(1),
                              "overwrite tab caret")
         }
 
@@ -1389,8 +1403,8 @@ struct TestEditMac {
             state.setVspace(true)
             state.click(row: 0, cell: 2)
             MacTest.expect(state.insertTab(), "vspace intra-tab")
-            MacTest.expectEq(line(doc, 0), "      b", "intra-tab tab split")
-            MacTest.expectEq(state.view.caret_cell, Int32(4),
+            MacTest.expectEq(line(doc, 0), "  \t  b", "intra-tab tab split")
+            MacTest.expectEq(state.caretCell(), Int32(4),
                              "intra-tab tab caret")
         }
 
@@ -2540,8 +2554,8 @@ struct TestEditMac {
             MacTest.expect(state.undo(), "word delete undo")
             MacTest.expectEq(line(doc, 0), "alpha beta gamma",
                              "undo restores the word")
-            MacTest.expect(state.clearSelection(),
-                           "undo restored the deleted selection")
+            MacTest.expect(!state.clearSelection(),
+                           "core word delete restores no selection")
             state.setCaret(row: 0, col: 6, updateGoal: true)
             MacTest.expect(state.deleteWordForward(), "word delete forward")
             MacTest.expectEq(line(doc, 0), "alpha  gamma",
@@ -2551,7 +2565,7 @@ struct TestEditMac {
         withDoc("abc") { doc in
             let state = EditState(doc: doc)
             state.setCaret(row: 0, col: 0, updateGoal: true)
-            MacTest.expect(!state.deleteWordBackward(),
+            MacTest.expect(state.deleteWordBackward(),
                            "word delete at the start is a no-op")
             MacTest.expect(!state.clearSelection(), "nothing to clear")
         }

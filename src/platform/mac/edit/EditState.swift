@@ -98,6 +98,16 @@ final class EditState {
     }
 
     func handleCoreNote(_ note: UnsafePointer<BrdEditNote>) {
+        /* The core already mapped the edit into this pane's wrap layout
+         * (view.wrap_state); the platform only re-arms the background
+         * scan and fans every step out to the sibling panes. */
+        refreshDirty()
+        if wrapEnabled { wrapScanDone = false }
+        var step: UnsafePointer<BrdEditInfo>? = note.pointee.steps
+        while let cur = step {
+            onEdit?(cur)
+            step = cur.pointee.next
+        }
         onDocNote?(note)
     }
 
@@ -153,6 +163,11 @@ final class EditState {
     func wrapViewport(rows: Int, cells: Int) -> BrdEditViewport {
         BrdEditViewport(rows: Int32(max(1, rows)),
                         cells: Int32(max(1, cells)))
+    }
+
+    /* The viewport of the last layout pass, in the core convention. */
+    func coreViewportNow() -> BrdEditViewport {
+        coreViewport(rows: max(1, viewportRows), cells: max(1, viewportCells))
     }
 
     /* MARK: - Queries */
