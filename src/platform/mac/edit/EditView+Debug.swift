@@ -212,7 +212,8 @@ extension EditView {
     /* MARK: - Clipboard (engine paths, no system pasteboard) */
 
     /* A memory clipboard for the debug seams: the core engine runs its
-     * whole env path without touching NSPasteboard. */
+     * whole env path without touching NSPasteboard. One instance per
+     * pane, so a copied selection stays visible to a later paste. */
     private final class DebugClipboard: MacClipboardBackend {
         var bytes: [UInt8] = []
         var column = false
@@ -226,22 +227,37 @@ extension EditView {
             self.column = column
             return true
         }
+
+        func hasClipboard() -> Bool { !bytes.isEmpty }
+    }
+
+    /* Fixtures call this once: every clipboard path of the pane,
+     * including keyboard commands and menu validation, then stays off
+     * the system pasteboard. */
+    func debugInstallClipboard() {
+        _ = debugClip()
+    }
+
+    private func debugClip() -> DebugClipboard? {
+        guard let state = state else { return nil }
+        if let clip = state.clipboardBackend as? DebugClipboard {
+            return clip
+        }
+        let clip = DebugClipboard()
+        state.clipboardBackend = clip
+        return clip
     }
 
     func debugPaste(_ text: String, column: Bool = false) {
-        guard let state = state else { return }
-        let clip = DebugClipboard()
+        guard let state = state, let clip = debugClip() else { return }
         clip.bytes = Array(text.utf8)
         clip.column = column
-        state.clipboardBackend = clip
         _ = state.paste(plain: false)
         afterCommand(state)
     }
 
     func debugCopyText() -> String? {
-        guard let state = state else { return nil }
-        let clip = DebugClipboard()
-        state.clipboardBackend = clip
+        guard let state = state, let clip = debugClip() else { return nil }
         guard state.copy() else { return nil }
         return String(decoding: clip.bytes, as: UTF8.self)
     }
@@ -249,7 +265,7 @@ extension EditView {
     @discardableResult
     func debugCut() -> Bool {
         guard let state = state else { return false }
-        state.clipboardBackend = DebugClipboard()
+        guard debugClip() != nil else { return false }
         guard state.cut() else { return false }
         afterCommand(state)
         return true

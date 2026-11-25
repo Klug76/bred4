@@ -18,6 +18,7 @@ struct TestViewMac {
         testVirtualTime()
         testOverwriteCaret()
         testSplitPins()
+        testClipboardCut()
         MacTest.finish()
     }
 
@@ -46,6 +47,7 @@ struct TestViewMac {
                             session: session, fontSize: 13,
                             lineNumbers: true, wordWrap: wrap)
         view.attach(session: session)
+        view.debugInstallClipboard()
         view.debugFocus(true)
         view.debugResize(width: 800, height: 600)
         defer {
@@ -490,6 +492,24 @@ struct TestViewMac {
                            "diagnostics settle under virtual time")
             MacTest.expect(brd_diag_count(doc) > 0,
                            "broken JSON reports a diagnostic")
+        }
+    }
+
+    /* The fixture installs a memory clipboard, so cut runs its whole
+     * copy-then-delete path without touching the system pasteboard. */
+    private static func testClipboardCut() {
+        withView("abcd") { view, session in
+            view.debugKey(characters: key(NSRightArrowFunctionKey),
+                          keyCode: 124)
+            view.debugKey(characters: key(NSRightArrowFunctionKey),
+                          keyCode: 124, shift: true)
+            MacTest.expect(view.debugView().has_selection,
+                           "cut fixture selection")
+            MacTest.expect(view.debugCut(), "cut through the memory clipboard")
+            MacTest.expectEq(line(session, 0), "acd",
+                             "cut deletes the selection")
+            MacTest.expect(!view.debugView().has_selection,
+                           "cut clears the selection")
         }
     }
 }

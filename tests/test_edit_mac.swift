@@ -29,6 +29,7 @@ struct TestEditMac {
         testWrapScan()
         testWrapScrollUnits()
         testSiblingSync()
+        testSplitCopy()
         testCopySelection()
         testPasteText()
         testAutoindent()
@@ -41,6 +42,7 @@ struct TestEditMac {
         testColumnClipboard()
         testAxis()
         testComposition()
+        testCompositionWrap()
         testCompositionEdges()
         testCompositionCancel()
         testReplacementRange()
@@ -829,6 +831,87 @@ struct TestEditMac {
         }
     }
 
+    /* Split: the new pane starts with the source pane's portable view,
+     * while its own display flags and wrap layout stay untouched. */
+    private static func testSplitCopy() {
+        withDoc("one\ntwo\nthree\nfour") { doc in
+            let dirty = DocumentDirty()
+            let a = EditState(doc: doc, dirtyState: dirty)
+            let b = EditState(doc: doc, dirtyState: dirty)
+            a.finishCaret(rows: 2, cells: 40)
+            a.click(row: 1, cell: 0)
+            a.shiftClick(row: 2, cell: 2)
+            a.setScroll(vScroll: 1, hScroll: 0)
+            a.setShowInvisibles(true)
+            a.toggleOverwrite()
+            MacTest.expect(a.view.has_selection, "split fixture selection")
+            MacTest.expect(b.copyViewFrom(a, rows: 2, cells: 40),
+                           "split copies the view")
+            MacTest.expectEq(b.view.caret_row, a.view.caret_row,
+                             "split caret row")
+            MacTest.expectEq(b.view.caret_col, a.view.caret_col,
+                             "split caret column")
+            MacTest.expectEq(b.view.v_scroll, Int32(1), "split scroll")
+            MacTest.expectEq(b.view.sel_row0, a.view.sel_row0,
+                             "split selection start row")
+            MacTest.expectEq(b.view.sel_col0, a.view.sel_col0,
+                             "split selection start column")
+            MacTest.expectEq(b.view.sel_row1, a.view.sel_row1,
+                             "split selection end row")
+            MacTest.expectEq(b.view.sel_col1, a.view.sel_col1,
+                             "split selection end column")
+            MacTest.expectEq(b.anchorRow, a.anchorRow, "split anchor row")
+            MacTest.expectEq(b.anchorCol, a.anchorCol, "split anchor column")
+            MacTest.expectEq(b.goalCell, a.goalCell, "split goal cell")
+            MacTest.expect(!b.showInvisibles,
+                           "split keeps the destination display flags")
+            MacTest.expect(!b.overwriteEnabled,
+                           "split keeps the destination overwrite mode")
+
+            _ = a.move(.left, extend: false, visibleRows: 2, visibleCells: 40)
+            MacTest.expect(b.view.has_selection,
+                           "split panes stay independent")
+            MacTest.expectEq(b.view.caret_row, Int32(2),
+                             "sibling move does not touch the copy")
+        }
+
+        withDoc("abcd\nefgh") { doc in
+            let a = EditState(doc: doc)
+            let b = EditState(doc: doc)
+            a.beginBlock(row: 0, cell: 1)
+            a.extendBlock(row: 1, cell: 2)
+            MacTest.expect(b.copyViewFrom(a, rows: 4, cells: 40),
+                           "split copies a block selection")
+            MacTest.expectEq(b.view.sel_mode, BRD_SEL_BLOCK,
+                             "split block mode")
+            MacTest.expectEq(b.view.blk_r0, Int32(0), "split block row 0")
+            MacTest.expectEq(b.view.blk_c0, Int32(1), "split block cell 0")
+            MacTest.expectEq(b.view.blk_r1, Int32(1), "split block row 1")
+            MacTest.expectEq(b.view.blk_c1, Int32(2), "split block cell 1")
+            MacTest.expectEq(b.view.caret_row, a.view.caret_row,
+                             "split block caret row")
+        }
+
+        let text = String(repeating: "a", count: 24) + "\n"
+                 + String(repeating: "b", count: 24)
+        withDoc(text) { doc in
+            let a = wrapState(doc, rows: 2, cells: 16)
+            let b = wrapState(doc, rows: 2, cells: 16)
+            a.click(row: 2, cell: 0)
+            a.setScroll(vScroll: 2, hScroll: 0)
+            MacTest.expect(a.view.v_scroll > 0, "split wrap fixture scroll")
+            MacTest.expect(b.copyViewFrom(a, rows: 2, cells: 16),
+                           "split copies a wrapped view")
+            MacTest.expectEq(b.view.v_scroll, a.view.v_scroll,
+                             "split wrapped scroll")
+            MacTest.expectEq(b.totalRows, a.totalRows,
+                             "split wrapped row count")
+            MacTest.expectEq(b.wrapWidthCells, 16, "split wrap width")
+            MacTest.expect(b.wrapLayout != a.wrapLayout,
+                           "split keeps its own wrap layout")
+        }
+    }
+
     /* MARK: - Clipboard */
 
     private static func testCopySelection() {
@@ -852,6 +935,12 @@ struct TestEditMac {
             state.selectAll()
             MacTest.expectEq(state.selectedText() ?? "", "\tx 你\nz",
                              "copy keeps tabs and wide text")
+        }
+        withDoc("a\r\nb\rc") { doc in
+            let state = EditState(doc: doc)
+            state.selectAll()
+            MacTest.expectEq(state.selectedText() ?? "", "a\nb\nc",
+                             "copy publishes LF for CRLF and CR documents")
         }
     }
 
@@ -914,6 +1003,20 @@ struct TestEditMac {
             MacTest.expectEq(line(doc, 0), "ab1", "CRLF first line")
             MacTest.expectEq(line(doc, 1), "2", "CR line")
             MacTest.expectEq(line(doc, 2), "X", "bare CR line")
+        }
+
+        withDoc("\ta") { doc in
+            brd_doc_set_indent_mode(doc, BRD_INDENT_TABS)
+            let state = EditState(doc: doc)
+            state.click(row: 0, cell: 0)
+            MacTest.expect(state.pasteText("    x"), "indent conversion paste")
+            MacTest.expectEq(line(doc, 0), "\tx\ta",
+                             "the pasted indent adopts the document style")
+            MacTest.expect(state.undo(), "indent conversion undo")
+            MacTest.expectEq(line(doc, 0), "    x\ta",
+                             "undo reverts the conversion")
+            MacTest.expect(state.undo(), "indent conversion paste undo")
+            MacTest.expectEq(line(doc, 0), "\ta", "undo reverts the paste")
         }
 
         withDoc("hello world") { doc in
@@ -2053,6 +2156,10 @@ struct TestEditMac {
             MacTest.expectEq(state.view.blk_r1, Int32(2), "axis bottom")
             MacTest.expectEq(state.view.blk_c0, Int32(1), "axis cell")
             MacTest.expect(!state.canCopy, "zero-width axis is not copyable")
+            MacTest.expect(!state.pasteText(""),
+                           "empty paste on a zero-width axis is a no-op")
+            MacTest.expect(state.isBlockAxis,
+                           "empty paste keeps the axis")
         }
 
         withDoc("abc\ndef\nghi") { doc in
@@ -2441,6 +2548,47 @@ struct TestEditMac {
             MacTest.expect(state.undo(), "same-text undo")
             MacTest.expectEq(line(doc, 0), "xyz",
                              "same-text composition is one record")
+        }
+    }
+
+    /* Platform edits (composition, replace) realign the wrap layout
+     * through the core note instead of the removed Swift port. */
+    private static func testCompositionWrap() {
+        let text = String(repeating: "a", count: 24) + "\n"
+                 + String(repeating: "b", count: 24)
+        withDoc(text) { doc in
+            let state = wrapState(doc, rows: 4, cells: 16)
+            while state.wrapScanPending { _ = state.wrapScanStep(budget: 0.05) }
+            let before = state.totalRows
+            state.setCaret(row: 0, col: 0, updateGoal: true)
+            MacTest.expect(state.setMarkedText(
+                            String(repeating: "x", count: 24)),
+                           "wrap composition starts")
+            while state.wrapScanPending { _ = state.wrapScanStep(budget: 0.05) }
+            MacTest.expect(state.totalRows > before,
+                           "wrap layout follows the composition")
+            MacTest.expect(state.commitMarkedText(""),
+                           "wrap composition cancels")
+            while state.wrapScanPending { _ = state.wrapScanStep(budget: 0.05) }
+            MacTest.expectEq(state.totalRows, before,
+                             "wrap layout restored after the cancel")
+        }
+
+        withDoc(String(repeating: "c", count: 20)) { doc in
+            let state = wrapState(doc, rows: 4, cells: 16)
+            while state.wrapScanPending { _ = state.wrapScanStep(budget: 0.05) }
+            let before = state.totalRows
+            let replacement = Array(String(repeating: "d", count: 40).utf8)
+            MacTest.expect(state.replaceSpan(row: 0, col: 0, oldLen: 10,
+                                             newBytes: replacement),
+                           "wrap replace applies")
+            while state.wrapScanPending { _ = state.wrapScanStep(budget: 0.05) }
+            MacTest.expect(state.totalRows > before,
+                           "wrap layout follows the replace")
+            MacTest.expect(state.undo(), "wrap replace undo")
+            while state.wrapScanPending { _ = state.wrapScanStep(budget: 0.05) }
+            MacTest.expectEq(state.totalRows, before,
+                             "wrap layout restored after the replace undo")
         }
     }
 
