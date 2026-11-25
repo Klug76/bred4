@@ -21,6 +21,7 @@ extension EditView {
         var remaining = max(0, ms)
         while remaining > 0 {
             let step = min(remaining, 15)
+            state?.advanceClock(ms: step)
             stepScans()
             debugSealAccumMs += step
             debugBlinkAccumMs += step
@@ -30,6 +31,7 @@ extension EditView {
             }
             if debugSealAccumMs >= 1500 {
                 debugSealAccumMs = 0
+                state?.tick()
                 state?.sealUndo()
             }
             remaining -= step

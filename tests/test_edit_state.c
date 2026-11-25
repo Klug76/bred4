@@ -3047,6 +3047,25 @@ UTEST(EditState, SelSnapRoundTrip)
     es_close(&e);
 }
 
+UTEST(EditState, BlockCaretExtendsHorizontalScroll)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, "abc"));
+    BrdView *v = &e.st.view;
+    brd_view_set_block(v, 0, 0, 0, 10);
+    v->caret_row = 0;
+    v->caret_col = 3;
+    v->caret_cell = 10;
+    BrdEditViewport vp = { 10, 6 };
+    ES_EXPECT(brd_edit_max_scroll_h(&e.st, &vp) > 0);
+    v->h_scroll = 6;
+    brd_edit_ensure_caret_visible(&e.st, &vp);
+    ES_EXPECT(v->h_scroll > 0);
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
 /* ── T5.2a: find, reload anchors, persist contract ─────────────────── */
 
 UTEST(EditState, FindSelectsAndTracksState)
