@@ -53,7 +53,7 @@ extension EditState {
         brd_doc_undo_seal(doc)
         if !restoreSelection(snap) {
             blockStarted = false
-            brd_view_clear_selection(&view)
+            brd_view_clear_selection(&core.pointee.view)
             setCaret(row: lastRow, col: UInt32(max(0, lastCol)), updateGoal: true)
         }
         goalOfCaret()
@@ -86,7 +86,7 @@ extension EditState {
             view.caret_col = view.sel_col0
             view.caret_cell = -1
             view.caret_voff = 0
-            brd_view_clear_selection(&view)
+            brd_view_clear_selection(&core.pointee.view)
             noteEdit(ei)
         }
         return ok
@@ -111,8 +111,8 @@ extension EditState {
      * through an edit made elsewhere, then keep its layout in sync. */
     func applyForeignEdit(_ ei: BrdEditInfo) {
         var step = ei
-        brd_view_apply_edit(&view, &step)
-        brd_view_apply_edit_point(&view, &step, &anchorRow, &anchorCol)
+        brd_view_apply_edit(&core.pointee.view, &step)
+        brd_view_apply_edit_point(&core.pointee.view, &step, &anchorRow, &anchorCol)
         if wrapEnabled, let wrap = wrapLayout {
             applyWrapEdit(step, wrap: wrap)
             wrapReconcile(at: step.row, wrap: wrap)
@@ -160,7 +160,7 @@ extension EditState {
             let c1 = brd_doc_snap_col(
                 doc, r1,
                 min(UInt32(max(0, view.sel_col1)), brd_doc_line_len(doc, r1)))
-            brd_view_set_stream(&view, r0, Int32(c0), r1, Int32(c1))
+            brd_view_set_stream(&core.pointee.view, r0, Int32(c0), r1, Int32(c1))
         }
     }
 
@@ -211,7 +211,7 @@ extension EditState {
         if s.isBlock {
             if wrapEnabled {
                 blockStarted = false
-                brd_view_clear_selection(&view)
+                brd_view_clear_selection(&core.pointee.view)
                 let row = min(max(0, s.caretRow), lastRow)
                 let col = min(UInt32(max(0, s.caretCol)),
                               brd_doc_line_len(doc, row))
@@ -223,7 +223,7 @@ extension EditState {
             let r1 = min(max(r0, s.blkR1), lastRow)
             let c0 = max(0, s.blkC0)
             let c1 = max(c0, s.blkC1)
-            brd_view_set_block(&view, r0, c0, r1, c1)
+            brd_view_set_block(&core.pointee.view, r0, c0, r1, c1)
             blockStarted = true
             let row = min(max(0, s.caretRow), lastRow)
             let col = min(UInt32(max(0, s.caretCol)),
@@ -248,7 +248,7 @@ extension EditState {
         let row1 = min(max(0, s.selRow1), lastRow)
         let col0 = min(UInt32(max(0, s.selCol0)), brd_doc_line_len(doc, row0))
         let col1 = min(UInt32(max(0, s.selCol1)), brd_doc_line_len(doc, row1))
-        brd_view_set_stream(&view, row0, Int32(col0), row1, Int32(col1))
+        brd_view_set_stream(&core.pointee.view, row0, Int32(col0), row1, Int32(col1))
 
         let caretRow = min(max(0, s.caretRow), lastRow)
         let caretCol = min(UInt32(max(0, s.caretCol)),

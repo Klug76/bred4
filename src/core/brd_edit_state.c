@@ -1486,6 +1486,20 @@ static void restore_sel_state(BrdEditState *st, const BrdOpSelSnap *src)
         ? BRD_WRAP_AFFINITY_END : BRD_WRAP_AFFINITY_START;
 }
 
+void brd_edit_sel_snap(const BrdEditState *st, BrdOpSelSnap *out)
+{
+    if (!out) return;
+    memset(out, 0, sizeof *out);
+    if (st) *out = sel_snap_of(st);
+}
+
+bool brd_edit_sel_restore(BrdEditState *st, const BrdOpSelSnap *snap)
+{
+    if (!st || !es_snap_has_sel(snap)) return false;
+    restore_sel_state(st, snap);
+    return true;
+}
+
 /* ── notifications ──────────────────────────────────────────────────── */
 
 static void notify_doc_note(BrdEditState *st, const BrdEditInfo *steps,

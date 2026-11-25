@@ -58,9 +58,9 @@ extension EditState {
             closeReplaceGroup()
             return false
         }
-        brd_view_clear_selection(&view)
+        brd_view_clear_selection(&core.pointee.view)
         if same {
-            brd_view_set_block(&view, r0, activeEnd, r1, activeEnd)
+            brd_view_set_block(&core.pointee.view, r0, activeEnd, r1, activeEnd)
             blockStarted = true
             blockAnchorCell = activeEnd
             _ = setCaretCell(row: activeRow, cell: activeEnd,
@@ -124,7 +124,7 @@ extension EditState {
             row -= 1
         }
         if ok {
-            brd_view_clear_selection(&view)
+            brd_view_clear_selection(&core.pointee.view)
             blockStarted = false
             let finalRow = activeRow + (activeRow - r0 + 1)
             setCaret(row: finalRow, col: 0, updateGoal: true)
@@ -144,8 +144,8 @@ extension EditState {
         guard blockActive else { return false }
         let row = view.caret_row
         let cell = lineCells(row)
-        brd_view_clear_selection(&view)
-        brd_view_set_block(&view, view.blk_r0, cell, view.blk_r1, cell)
+        brd_view_clear_selection(&core.pointee.view)
+        brd_view_set_block(&core.pointee.view, view.blk_r0, cell, view.blk_r1, cell)
         blockStarted = true
         blockAnchorCell = cell
         _ = setCaretCell(row: row, cell: cell,
@@ -158,8 +158,8 @@ extension EditState {
     func blockHome() -> Bool {
         guard blockActive else { return false }
         let row = view.caret_row
-        brd_view_clear_selection(&view)
-        brd_view_set_block(&view, view.blk_r0, 0, view.blk_r1, 0)
+        brd_view_clear_selection(&core.pointee.view)
+        brd_view_set_block(&core.pointee.view, view.blk_r0, 0, view.blk_r1, 0)
         blockStarted = true
         blockAnchorCell = 0
         _ = setCaretCell(row: row, cell: 0, byteCol: 0,
@@ -212,13 +212,13 @@ extension EditState {
                 if brd_doc_backspace(doc, row, 0, 1, &ei,
                                      &newRow, &newCol) {
                     noteEdit(ei)
-                    brd_view_apply_edit_point(&view, &ei, &mrow, &mcol)
+                    brd_view_apply_edit_point(&core.pointee.view, &ei, &mrow, &mcol)
                 }
             }
             if row == 0 { break }
             row -= 1
         }
-        brd_view_clear_selection(&view)
+        brd_view_clear_selection(&core.pointee.view)
         blockStarted = false
         setCaret(row: max(0, mrow), col: UInt32(max(0, mcol)),
                  updateGoal: true)
@@ -261,20 +261,20 @@ extension EditState {
                                               backspace: false),
                    var ei = applyBlockSpanRaw(span) {
                     noteEdit(ei)
-                    brd_view_apply_edit_point(&view, &ei, &mrow, &mcol)
+                    brd_view_apply_edit_point(&core.pointee.view, &ei, &mrow, &mcol)
                 }
             } else if row < lineCount - 1 {
                 let len = Int32(brd_doc_line_len(doc, row))
                 var ei = BrdEditInfo()
                 if brd_doc_delete_fwd(doc, row, len, 1, &ei) {
                     noteEdit(ei)
-                    brd_view_apply_edit_point(&view, &ei, &mrow, &mcol)
+                    brd_view_apply_edit_point(&core.pointee.view, &ei, &mrow, &mcol)
                 }
             }
             if row == 0 { break }
             row -= 1
         }
-        brd_view_clear_selection(&view)
+        brd_view_clear_selection(&core.pointee.view)
         blockStarted = false
         setCaret(row: max(0, mrow), col: UInt32(max(0, mcol)),
                  updateGoal: true)
@@ -304,8 +304,8 @@ extension EditState {
             closeReplaceGroup()
             return false
         }
-        brd_view_clear_selection(&view)
-        brd_view_set_block(&view, view.blk_r0, target,
+        brd_view_clear_selection(&core.pointee.view)
+        brd_view_set_block(&core.pointee.view, view.blk_r0, target,
                            view.blk_r1, target)
         blockStarted = true
         blockAnchorRow = view.blk_r0
@@ -345,8 +345,8 @@ extension EditState {
             closeReplaceGroup()
             return false
         }
-        brd_view_clear_selection(&view)
-        brd_view_set_block(&view, view.blk_r0, cell, view.blk_r1, cell)
+        brd_view_clear_selection(&core.pointee.view)
+        brd_view_set_block(&core.pointee.view, view.blk_r0, cell, view.blk_r1, cell)
         blockStarted = true
         blockAnchorCell = cell
         _ = setCaretCell(row: activeRow, cell: cell,

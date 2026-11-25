@@ -320,6 +320,14 @@ void brd_doc_mark_saved(BrdDoc *doc);
 void brd_edit_apply_foreign(BrdEditState *st, const BrdEditNote *note,
                             const BrdEditViewport *vp);
 
+/* Selection snapshot for undo groups begun by the platform (IME
+ * composition, replace): the same layout the core edit machine records,
+ * so the core undo path restores it. restore returns false when the
+ * snapshot carries no selection — the caller keeps its own caret
+ * fallback. */
+void brd_edit_sel_snap(const BrdEditState *st, BrdOpSelSnap *out);
+bool brd_edit_sel_restore(BrdEditState *st, const BrdOpSelSnap *snap);
+
 /* ── wrap management (T1.4) ─────────────────────────────────────────── */
 
 #define BRD_EDIT_WRAP_MIN_WIDTH_CELLS 16   /* win WRAP_MIN_WIDTH_CELLS */

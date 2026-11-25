@@ -3000,6 +3000,53 @@ UTEST(EditState, IndentCommandIndentsSelection)
     es_close(&e);
 }
 
+UTEST(EditState, SelSnapRoundTrip)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, "alpha beta\ngamma delta\nomega"));
+
+    BrdView *v = &e.st.view;
+    brd_view_set_stream(v, 0, 6, 1, 5);
+    brd_edit_set_caret(&e.st, 1, 5, true);
+    e.st.anchor_row = 0;
+    e.st.anchor_col = 6;
+    BrdOpSelSnap snap;
+    brd_edit_sel_snap(&e.st, &snap);
+
+    brd_view_clear_selection(v);
+    brd_edit_set_caret(&e.st, 2, 0, true);
+    ES_EXPECT(brd_edit_sel_restore(&e.st, &snap));
+    es_expect_sel(&e, 0, 6, 1, 5);
+    es_expect_caret(&e, 1, 5);
+    ES_EXPECT(e.st.anchor_row == 0 && e.st.anchor_col == 6);
+
+    /* BLOCK survives the roundtrip; the anchor is the corner opposite
+     * the caret (bottom-right caret keeps the top-left anchor). */
+    brd_view_set_block(v, 0, 2, 2, 9);
+    v->caret_row = 2;
+    v->caret_col = 9;
+    v->caret_cell = 9;
+    v->caret_affinity = BRD_WRAP_AFFINITY_END;
+    brd_edit_sel_snap(&e.st, &snap);
+    brd_view_clear_selection(v);
+    brd_edit_set_caret(&e.st, 0, 0, true);
+    ES_EXPECT(brd_edit_sel_restore(&e.st, &snap));
+    ES_EXPECT(v->sel_mode == BRD_SEL_BLOCK);
+    ES_EXPECT(v->blk_r0 == 0 && v->blk_c0 == 2);
+    ES_EXPECT(v->blk_r1 == 2 && v->blk_c1 == 9);
+    es_expect_caret(&e, 2, 9);
+    ES_EXPECT(e.st.banchor_row == 0 && e.st.banchor_cell == 2);
+
+    /* no selection: restore declines, the caller keeps its caret */
+    brd_view_clear_selection(v);
+    brd_edit_sel_snap(&e.st, &snap);
+    ES_EXPECT(!brd_edit_sel_restore(&e.st, &snap));
+
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
 /* ── T5.2a: find, reload anchors, persist contract ─────────────────── */
 
 UTEST(EditState, FindSelectsAndTracksState)

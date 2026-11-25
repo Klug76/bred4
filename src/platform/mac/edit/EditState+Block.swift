@@ -38,7 +38,7 @@ extension EditState {
         let c = max(0, cell)
         _ = setCaretCell(row: r, cell: c, byteCol: -1,
                          updateGoal: true, forceCell: true)
-        brd_view_set_block(&view, blockAnchorRow, blockAnchorCell, r, c)
+        brd_view_set_block(&core.pointee.view, blockAnchorRow, blockAnchorCell, r, c)
         if !view.has_selection {
             /* A degenerate block is still a cell-first caret. */
             view.sel_mode = BRD_SEL_NONE
@@ -108,7 +108,7 @@ extension EditState {
         guard wasBlock else { return }
         let row = view.caret_row
         let cell = view.caret_cell >= 0 ? view.caret_cell : caretCell()
-        brd_view_clear_selection(&view)
+        brd_view_clear_selection(&core.pointee.view)
         if view.vspace && !wrapEnabled {
             _ = setCaretCell(row: row, cell: cell, byteCol: -1,
                              updateGoal: true)
@@ -321,7 +321,7 @@ extension EditState {
             if r == 0 { break }
             r -= 1
         }
-        brd_view_clear_selection(&view)
+        brd_view_clear_selection(&core.pointee.view)
         blockStarted = false
         let finalRow = activeRow + (activeRow - r0 + 1)
             * Int32(max(0, rows.count - 1))
@@ -396,7 +396,7 @@ extension EditState {
         let c1 = max(c0, view.blk_c1 + cellDelta)
         blockAnchorCell = max(0, blockAnchorCell + cellDelta)
         let active = max(0, activeCell + cellDelta)
-        brd_view_set_block(&view, r0, c0, r1, c1)
+        brd_view_set_block(&core.pointee.view, r0, c0, r1, c1)
         blockStarted = true
         _ = setCaretCell(row: activeRow, cell: active,
                          byteCol: Int32(blockColOfCell(row: activeRow,
@@ -467,7 +467,7 @@ extension EditState {
         let c1n = max(c0n, view.blk_c1 - Int32(step))
         blockAnchorCell = max(0, blockAnchorCell - Int32(step))
         let active = max(0, activeCell - Int32(step))
-        brd_view_set_block(&view, view.blk_r0, c0n,
+        brd_view_set_block(&core.pointee.view, view.blk_r0, c0n,
                            view.blk_r1, c1n)
         blockStarted = true
         _ = setCaretCell(row: activeRow, cell: active,
@@ -508,7 +508,7 @@ extension EditState {
         closeReplaceGroup()
         guard ok else { return false }
 
-        brd_view_clear_selection(&view)
+        brd_view_clear_selection(&core.pointee.view)
         blockStarted = false
         let row = min(max(0, activeRow), max(0, lineCount - 1))
         if view.vspace && !wrapEnabled {

@@ -107,7 +107,7 @@ extension EditState {
             if let pos = bytePosition(atByteOffset: start) {
                 setCaret(row: pos.row, col: UInt32(max(0, pos.col)),
                          updateGoal: true)
-                brd_view_clear_selection(&view)
+                brd_view_clear_selection(&core.pointee.view)
             }
             return insertText(text)
         }
@@ -124,7 +124,7 @@ extension EditState {
             return false
         }
         setCaret(row: p0.row, col: UInt32(max(0, p0.col)), updateGoal: true)
-        brd_view_clear_selection(&view)
+        brd_view_clear_selection(&core.pointee.view)
         noteEdit(del)
         _ = composeInsert(text)
         closeReplaceGroup()
@@ -165,7 +165,7 @@ extension EditState {
             guard ok else { return false }
             setCaret(row: newRow, col: UInt32(max(0, newCol)),
                      updateGoal: true)
-            brd_view_clear_selection(&view)
+            brd_view_clear_selection(&core.pointee.view)
             noteEdit(ei)
             return true
         }
@@ -186,7 +186,7 @@ extension EditState {
                                  &ei, &newRow, &newCol) {
                     setCaret(row: newRow, col: UInt32(max(0, newCol)),
                              updateGoal: true)
-                    brd_view_clear_selection(&view)
+                    brd_view_clear_selection(&core.pointee.view)
                     noteEdit(ei)
                     changed = true
                 }
@@ -222,7 +222,7 @@ extension EditState {
         }
         guard ok else { return false }
         setCaret(row: newRow, col: UInt32(max(0, newCol)), updateGoal: true)
-        brd_view_clear_selection(&view)
+        brd_view_clear_selection(&core.pointee.view)
         noteEdit(ei)
         return true
     }
@@ -230,7 +230,7 @@ extension EditState {
     /* Deletes the marked bytes and parks the caret at their start. The
      * selection (if any) was consumed at composition start. */
     private func deleteMarkedRange(_ range: MarkedTextRange) -> Bool {
-        brd_view_clear_selection(&view)
+        brd_view_clear_selection(&core.pointee.view)
         blockStarted = false
         setCaret(row: range.row0, col: UInt32(max(0, range.col0)),
                  updateGoal: true)

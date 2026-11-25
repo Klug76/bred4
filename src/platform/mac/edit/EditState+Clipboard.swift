@@ -446,7 +446,7 @@ extension EditState {
             }
         }
         setCaret(row: finRow, col: finCol, updateGoal: true)
-        brd_view_clear_selection(&view)
+        brd_view_clear_selection(&core.pointee.view)
         return true
     }
 
@@ -553,7 +553,7 @@ extension EditState {
         ei.is_range = true
         ei.split_col = newCol
         setCaret(row: newRow, col: UInt32(max(0, newCol)), updateGoal: true)
-        brd_view_clear_selection(&view)
+        brd_view_clear_selection(&core.pointee.view)
         noteEdit(ei)
         return true
     }
