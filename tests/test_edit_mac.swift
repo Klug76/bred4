@@ -46,6 +46,7 @@ struct TestEditMac {
         testReplacementRange()
         testByteCoordinates()
         testWordDelete()
+        testChunkEdits()
         MacTest.finish()
     }
 
@@ -2562,12 +2563,92 @@ struct TestEditMac {
                              "forward word run removed")
         }
 
+        withDoc("alpha beta") { doc in
+            let state = EditState(doc: doc)
+            state.beginBlock(row: 0, cell: 6)
+            state.extendBlock(row: 0, cell: 10)
+            MacTest.expect(state.deleteWordBackward(),
+                           "word delete drops the block (win parity)")
+            MacTest.expectEq(line(doc, 0), "alpha ",
+                             "block word delete removes the run")
+        }
+
         withDoc("abc") { doc in
             let state = EditState(doc: doc)
             state.setCaret(row: 0, col: 0, updateGoal: true)
             MacTest.expect(state.deleteWordBackward(),
                            "word delete at the start is a no-op")
             MacTest.expect(!state.clearSelection(), "nothing to clear")
+        }
+    }
+
+    /* A whole chunk of typed text must coalesce into one undo record and
+     * keep the pre-edit selection, regardless of how many core commands
+     * the chunk expands to. */
+    private static func testChunkEdits() {
+        withDoc("hello world") { doc in
+            let state = EditState(doc: doc)
+            state.click(row: 0, cell: 0)
+            state.shiftClick(row: 0, cell: 5)
+            MacTest.expect(state.insertText("ABC"), "chunk replaces the selection")
+            MacTest.expectEq(line(doc, 0), "ABC world", "chunk replace text")
+            MacTest.expect(state.undo(), "chunk replace undo")
+            MacTest.expectEq(line(doc, 0), "hello world", "chunk replace restored")
+            MacTest.expect(state.hasSelection, "chunk replace keeps the selection")
+            MacTest.expectEq(state.view.sel_col1, Int32(5),
+                             "chunk replace selection end")
+            MacTest.expect(!state.canUndo, "chunk replace is one record")
+        }
+
+        withDoc("abcdef") { doc in
+            let state = EditState(doc: doc)
+            state.setOverwrite(true)
+            state.click(row: 0, cell: 1)
+            MacTest.expect(state.insertText("XY"), "overwrite chunk")
+            MacTest.expectEq(line(doc, 0), "aXYdef", "overwrite chunk text")
+            MacTest.expect(state.undo(), "overwrite chunk undo")
+            MacTest.expectEq(line(doc, 0), "abcdef", "overwrite chunk restored")
+            MacTest.expect(!state.canUndo, "overwrite chunk is one record")
+        }
+
+        withDoc("ab") { doc in
+            let state = EditState(doc: doc)
+            state.setVspace(true)
+            state.click(row: 0, cell: 5)
+            MacTest.expect(state.insertText("XY"), "vspace chunk")
+            MacTest.expectEq(line(doc, 0), "ab   XY", "vspace chunk pads once")
+            MacTest.expectEq(state.caretCell(), Int32(7), "vspace chunk caret")
+            MacTest.expect(state.undo(), "vspace chunk undo")
+            MacTest.expectEq(line(doc, 0), "ab", "vspace chunk restored")
+            MacTest.expect(!state.canUndo, "vspace chunk is one record")
+        }
+
+        withDoc("one two") { doc in
+            let state = EditState(doc: doc)
+            state.click(row: 0, cell: 4)
+            state.shiftClick(row: 0, cell: 7)
+            MacTest.expect(state.insertText("a\nb"), "selection chunk with break")
+            MacTest.expectEq(line(doc, 0), "one a", "chunk break head")
+            MacTest.expectEq(line(doc, 1), "b", "chunk break tail")
+            MacTest.expect(state.undo(), "chunk break undo")
+            MacTest.expectEq(doc.pointee.line_count, 1, "chunk break undo rows")
+            MacTest.expectEq(line(doc, 0), "one two", "chunk break restored")
+            MacTest.expect(state.hasSelection, "chunk break keeps the selection")
+            MacTest.expect(!state.canUndo, "chunk break is one record")
+        }
+
+        withDoc("abcd") { doc in
+            let state = EditState(doc: doc)
+            state.setOverwrite(true)
+            state.click(row: 0, cell: 0)
+            MacTest.expect(state.insertText("X"), "overwrite step X")
+            MacTest.expect(state.insertText("Y"), "overwrite step Y")
+            MacTest.expectEq(line(doc, 0), "XYcd", "overwrite steps text")
+            MacTest.expect(state.undo(), "overwrite step undo")
+            MacTest.expectEq(line(doc, 0), "Xbcd",
+                             "separate overwrite steps stay separate")
+            MacTest.expect(state.undo(), "overwrite step undo 2")
+            MacTest.expectEq(line(doc, 0), "abcd", "overwrite steps restored")
         }
     }
 }

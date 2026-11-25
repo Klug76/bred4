@@ -14,11 +14,30 @@ extension EditState {
         let bytes = Array(text.utf8)
         guard !bytes.isEmpty else { return false }
         let version = doc.pointee.content_version
+
+        /* The core types a chunk codepoint by codepoint: a selection
+         * replace and consecutive overwrite steps would each become their
+         * own record. The platform commits the chunk as one undo record,
+         * like the replaced-selection and overwrite paths always did. */
+        let grouped = (view.has_selection || view.overwrite)
+            && text.unicodeScalars.count > 1 && hasActionableScalar(text)
+        if grouped {
+            var pre = captureSnapshot()
+            brd_doc_begin_group_pre(doc, &pre)
+        }
         var vp = coreViewportNow()
         let ok = bytes.withUnsafeBufferPointer {
             brd_edit_text(core, $0.baseAddress, UInt32($0.count), nowUs(), &vp)
         }
+        if grouped { brd_doc_end_group(doc) }
         return ok && doc.pointee.content_version != version
+    }
+
+    private func hasActionableScalar(_ text: String) -> Bool {
+        text.unicodeScalars.contains {
+            $0.value == 0x09 || $0.value == 0x0A || $0.value == 0x0D
+                || ($0.value >= 0x20 && $0.value != 0x7F)
+        }
     }
 
     private func insertBlockText(_ text: String) -> Bool {
