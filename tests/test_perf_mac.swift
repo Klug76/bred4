@@ -25,9 +25,12 @@ struct TestPerfMac {
     }
 
     private static func asset(_ name: String) -> String? {
-        for prefix in ["assets/", "../assets/", "../../assets/", "../../../assets/"] {
-            let path = prefix + name
-            if FileManager.default.fileExists(atPath: path) { return path }
+        for sub in ["", "perf/"] {
+            for prefix in ["assets/", "../assets/", "../../assets/",
+                           "../../../assets/"] {
+                let path = prefix + sub + name
+                if FileManager.default.fileExists(atPath: path) { return path }
+            }
         }
         return nil
     }
