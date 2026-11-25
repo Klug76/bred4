@@ -382,7 +382,8 @@ struct TestEditMac {
             state.insertText("d")
             MacTest.expect(state.dirty, "an edit makes the document dirty")
             state.undo()
-            MacTest.expect(!state.dirty, "undo back to the load point clears dirty")
+            MacTest.expect(state.dirty,
+                           "undo before the first save keeps dirty (win rule)")
 
             state.insertText("d")
             state.noteSaved()
@@ -390,7 +391,10 @@ struct TestEditMac {
             state.insertText("e")
             MacTest.expect(state.dirty, "editing after a save is dirty again")
             state.undo()
-            MacTest.expect(state.dirty, "dirty stays set after the first save")
+            MacTest.expect(state.dirty,
+                           "undo past the save stamp stays dirty (win rule)")
+            state.redo()
+            MacTest.expect(state.dirty, "redo past the save stamp is dirty")
         }
     }
 

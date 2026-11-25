@@ -9,11 +9,10 @@ import Foundation
  * Caret columns are byte offsets at cluster boundaries; vertical movement
  * keeps a goal column in CELLS, like the Win32 layer (BrdView.caret_cell
  * stays -1 while virtual space is off). */
-/* Dirty is per document: split panes share one flag and the document's
- * history depth decides the pre-save state. */
+/* Dirty is per document: the core predicate reads the document's saved
+ * marker, so split panes share it; only the save history is mirrored. */
 final class DocumentDirty {
     var savedOnce = false
-    var dirty = false
 }
 
 /* Clipboard backend: external UTF-8 plus the column marker. The system
@@ -58,7 +57,7 @@ final class EditState {
         get { core.pointee.view }
         set { core.pointee.view = newValue }
     }
-    var dirty: Bool { dirtyState.dirty }
+    var dirty: Bool { brd_edit_dirty(doc, dirtyState.savedOnce) }
     var sharedDirty: DocumentDirty { dirtyState }
 
     var anchorRow: Int32 {
@@ -107,10 +106,8 @@ final class EditState {
 
     func handleCoreNote(_ note: UnsafePointer<BrdEditNote>) {
         /* The core already mapped the edit into this pane's wrap layout
-         * (view.wrap_state); the platform only re-arms the background
-         * scan and hands the whole note to the fan-out. */
-        refreshDirty()
-        if wrapEnabled { wrapScanDone = false }
+         * and re-armed its scan; the platform hands the whole note to
+         * the fan-out. */
         onDocNote?(note)
     }
 
@@ -122,7 +119,6 @@ final class EditState {
     func applyForeignNote(_ note: UnsafePointer<BrdEditNote>) {
         var vp = coreViewportNow()
         brd_edit_apply_foreign(core, note, &vp)
-        if wrapEnabled { wrapScanDone = false }
     }
 
     init(doc: UnsafeMutablePointer<BrdDoc>,
@@ -514,16 +510,11 @@ final class EditState {
 
     /* MARK: - Dirty flag */
 
-    /* Windows rule: dirty is a stored flag. Before the first save it
-     * mirrors the history depth (undo back to the load point cleans it);
-     * after it, any edit or history step keeps the document dirty until
-     * the next save. */
+    /* Windows rule: the document's content version against the saved
+     * marker is the predicate. savedOnce only carries the "a save has
+     * happened" fact for the session; the marker itself lives in the doc. */
     func noteSaved() {
         dirtyState.savedOnce = true
-        dirtyState.dirty = false
-    }
-
-    func refreshDirty() {
-        dirtyState.dirty = dirtyState.savedOnce ? true : doc.pointee.hist.pos > 0
+        brd_doc_mark_saved(doc)
     }
 }
