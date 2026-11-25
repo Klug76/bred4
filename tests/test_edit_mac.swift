@@ -1515,6 +1515,10 @@ struct TestEditMac {
             MacTest.expectEq(line(doc, 1), "a", "block delete short row")
             MacTest.expectEq(line(doc, 2), "aef", "block delete row 2")
             MacTest.expect(!state.hasSelection, "block delete clears selection")
+            MacTest.expectEq(state.view.caret_row, Int32(2),
+                             "block delete caret stays on the active row")
+            MacTest.expectEq(state.caretCell(), Int32(1),
+                             "block delete caret lands on the left cell")
             MacTest.expect(state.undo(), "block delete undo")
             MacTest.expectEq(line(doc, 0), "abcdef", "undo restores row 0")
             MacTest.expectEq(line(doc, 1), "ab", "undo restores the short row")
@@ -1530,10 +1534,29 @@ struct TestEditMac {
             MacTest.expectEq(line(doc, 0), "aXef", "block typing row 0")
             MacTest.expectEq(line(doc, 1), "aX", "block typing short row")
             MacTest.expectEq(line(doc, 2), "aXef", "block typing row 2")
+            MacTest.expectEq(state.view.caret_row, Int32(2),
+                             "block typing caret stays on the active row")
+            MacTest.expectEq(state.caretCell(), Int32(2),
+                             "block typing caret follows the payload")
             MacTest.expect(state.undo(), "block typing undo")
             MacTest.expectEq(line(doc, 0), "abcdef", "typing undo row 0")
             MacTest.expectEq(state.view.sel_mode, BRD_SEL_BLOCK,
                              "typing undo restores the block")
+
+            state.beginBlock(row: 0, cell: 1)
+            state.extendBlock(row: 2, cell: 4)
+            MacTest.expect(state.insertText("XY"), "block chunk typing")
+            MacTest.expectEq(line(doc, 0), "aXYef", "chunk row 0")
+            MacTest.expectEq(line(doc, 1), "aXY", "chunk short row")
+            MacTest.expectEq(line(doc, 2), "aXYef", "chunk row 2")
+            MacTest.expectEq(state.view.caret_row, Int32(2),
+                             "chunk caret active row")
+            MacTest.expectEq(state.caretCell(), Int32(3),
+                             "chunk caret after the payload")
+            MacTest.expect(state.undo(), "block chunk undo")
+            MacTest.expectEq(line(doc, 0), "abcdef", "chunk undo row 0")
+            MacTest.expectEq(state.view.sel_mode, BRD_SEL_BLOCK,
+                             "chunk undo restores the block")
         }
 
         withDoc("abcdef\nab") { doc in
@@ -1579,6 +1602,18 @@ struct TestEditMac {
             MacTest.expect(!state.deleteSelection(), "partial wide delete is a no-op")
             MacTest.expectEq(line(doc, 0), "a你b",
                              "partial wide delete keeps the glyph")
+            state.beginBlock(row: 0, cell: 1)
+            state.extendBlock(row: 0, cell: 2)
+            MacTest.expect(!state.backspace(),
+                           "partial wide backspace is a no-op")
+            MacTest.expectEq(line(doc, 0), "a你b",
+                             "partial wide backspace keeps the glyph")
+            state.beginBlock(row: 0, cell: 1)
+            state.extendBlock(row: 0, cell: 2)
+            MacTest.expect(!state.deleteForward(),
+                           "partial wide deleteForward is a no-op")
+            MacTest.expectEq(line(doc, 0), "a你b",
+                             "partial wide deleteForward keeps the glyph")
             state.beginBlock(row: 0, cell: 1)
             state.extendBlock(row: 0, cell: 3)
             MacTest.expect(state.deleteSelection(), "full wide delete")

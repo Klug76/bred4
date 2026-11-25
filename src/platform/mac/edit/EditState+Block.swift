@@ -9,8 +9,7 @@ extension EditState {
     }
 
     func blockIsAxis() -> Bool {
-        blockActive && view.blk_c0 == view.blk_c1
-            && view.blk_r0 < view.blk_r1
+        brd_edit_block_is_axis(core)
     }
 
     /* Cell -> byte column without a whole-line walk (the same midpoint

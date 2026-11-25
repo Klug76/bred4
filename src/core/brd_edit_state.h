@@ -295,6 +295,15 @@ bool brd_edit_text(BrdEditState *st, const uint8_t *utf8, uint32_t len,
 bool brd_edit_codepoint(BrdEditState *st, uint32_t cp, uint64_t now_us,
                         const BrdEditViewport *vp);
 
+/* Type a whole UTF-8 payload into a BLOCK selection: one edit per row
+ * (axis: one insert on every row, the axis advances by the payload). A
+ * platform chunk (IME commit, dictation) must not be split into
+ * codepoints here: the first one replaces the rectangle and clears the
+ * BLOCK, the rest would land as stream text. */
+bool brd_edit_block_insert(BrdEditState *st, const uint8_t *utf8,
+                           uint32_t len, uint64_t now_us,
+                           const BrdEditViewport *vp);
+
 /* Enter/Return (win type_enter / mac insertNewline). */
 bool brd_edit_enter(BrdEditState *st, uint64_t now_us,
                     const BrdEditViewport *vp);
