@@ -624,6 +624,39 @@ UTEST_F(SearchFixture, ReplaceAllSeries)
     free(all);
 }
 
+UTEST_F(SearchFixture, ReplaceRejectsEolBytes)
+{
+    BrdDoc *d = load_utf8(utest_fixture, "foo bar foo");
+    ASSERT_TRUE(d != NULL);
+    BrdFindQuery q = { .flags = 0, .bytes = (const uint8_t *)"foo", .len = 3 };
+    BrdFindMatch *all = NULL;
+    int32_t count = 0;
+    ASSERT_TRUE(brd_find_collect(d, &q, &all, &count));
+    ASSERT_EQ(2, count);
+
+    uint32_t v = d->content_version;
+    BrdEditInfo ei;
+    ASSERT_TRUE(!brd_doc_replace_matches(d, all, count,
+                                         (const uint8_t *)"a\nb", 3, 0, 0,
+                                         &ei));
+    ASSERT_TRUE(!brd_doc_replace_matches(d, all, count,
+                                         (const uint8_t *)"a\rb", 3, 0, 0,
+                                         &ei));
+    ASSERT_EQ(v, d->content_version);
+    ASSERT_TRUE(line_text_eq(d, 0, "foo bar foo"));
+    ASSERT_TRUE(!brd_doc_can_undo(d));
+
+    BrdReplaceSpan span = { .row = 0, .col = 0, .old_len = 3,
+                            .new_bytes = (const uint8_t *)"x\ny",
+                            .new_len = 3 };
+    ASSERT_TRUE(!brd_doc_replace_spans(d, &span, 1, 0, 0, &ei));
+    ASSERT_EQ(v, d->content_version);
+    ASSERT_TRUE(line_text_eq(d, 0, "foo bar foo"));
+    ASSERT_TRUE(!brd_doc_can_undo(d));
+
+    free(all);
+}
+
 UTEST_F(SearchFixture, ReplaceAllWithEmptyReplacement)
 {
     BrdDoc *d = load_utf8(utest_fixture, "a-b-c\nab-c");
