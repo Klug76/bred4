@@ -13,52 +13,20 @@ extension EditState {
 
     @discardableResult
     func undo() -> Bool {
-        guard brd_doc_can_undo(doc) else { return false }
-        return stepHistory(redo: false)
+        var vp = coreViewportNow()
+        return brd_edit_cmd(core, BRD_EDIT_CMD_UNDO, nowUs(), &vp)
     }
 
     @discardableResult
     func redo() -> Bool {
-        guard brd_doc_can_redo(doc) else { return false }
-        return stepHistory(redo: true)
+        var vp = coreViewportNow()
+        return brd_edit_cmd(core, BRD_EDIT_CMD_REDO, nowUs(), &vp)
     }
 
     /* Idle grouping: typing coalesces in the core history until the entry
      * is sealed (Windows arms the same 1.5 s timer on caret moves). */
     func sealUndo() {
         brd_doc_undo_seal(doc)
-    }
-
-    private func stepHistory(redo: Bool) -> Bool {
-        var more = false
-        var range = BrdGroupRange()
-        var snap = BrdOpSelSnap()
-        var lastRow = view.caret_row
-        var lastCol = view.caret_col
-        var applied = false
-        repeat {
-            var ei = BrdEditInfo()
-            var newRow: Int32 = 0
-            var newCol: Int32 = 0
-            let ok = redo
-                ? brd_doc_redo(doc, &ei, &newRow, &newCol, &more, &range, &snap)
-                : brd_doc_undo(doc, &ei, &newRow, &newCol, &more, &range, &snap)
-            if !ok { break }
-            applied = true
-            lastRow = newRow
-            lastCol = newCol
-            noteHistoryStep(ei)
-        } while more
-        guard applied else { return false }
-        brd_doc_undo_seal(doc)
-        if !restoreSelection(snap) {
-            blockStarted = false
-            brd_view_clear_selection(&core.pointee.view)
-            setCaret(row: lastRow, col: UInt32(max(0, lastCol)), updateGoal: true)
-        }
-        goalOfCaret()
-        refreshDirty()
-        return true
     }
 
     /* MARK: - Edit plumbing */
@@ -95,14 +63,6 @@ extension EditState {
     func noteEdit(_ ei: BrdEditInfo) {
         wrapNoteEdit(ei)
         refreshDirty()
-        var step = ei
-        withUnsafePointer(to: &step) { onEdit?($0) }
-    }
-
-    /* Undo/redo steps reach the same wrap update and sibling fan-out but
-     * must not touch the dirty flag until the whole group is applied. */
-    private func noteHistoryStep(_ ei: BrdEditInfo) {
-        wrapNoteEdit(ei)
         var step = ei
         withUnsafePointer(to: &step) { onEdit?($0) }
     }
@@ -172,12 +132,5 @@ extension EditState {
         var snap = BrdOpSelSnap()
         brd_edit_sel_snap(core, &snap)
         return snap
-    }
-
-    private func restoreSelection(_ snap: BrdOpSelSnap) -> Bool {
-        var copy = snap
-        guard brd_edit_sel_restore(core, &copy) else { return false }
-        blockStarted = view.sel_mode == BRD_SEL_BLOCK
-        return true
     }
 }
