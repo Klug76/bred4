@@ -57,6 +57,23 @@ BLOCK/axis больше нет. Перед ним закрыт **аудит M2**
   M4; `setCaretCell` без `forceCell` для остальных путей.
 - Добавлен Home-по-отступу тест (многострочный BLOCK).
 
+### M3 tail — аудит
+
+- **`brd_edit_block_insert`** (core): весь UTF-8 payload в BLOCK одной
+  правкой; прямоугольник — `es_block_replace`, ось —
+  `es_block_axis_insert`. Mac `insertText` для BLOCK снова чанкует
+  (`insertBlockText`): plain-прогоны идут в новую точку входа,
+  `\n`/`\t` внутри чанка — отдельные команды.
+- Block insert/delete коммитят каретку на **активной** строке
+  (`c0 + payload cells` / `c0`), а не на верхней левой клетке.
+- `insertNewline` при BLOCK-прямоугольнике снимает его платформенным
+  `dropBlock` (vspace-клетка/таб), ось — core.
+- `backspace`/`deleteForward` возвращают `false` для BLOCK-no-op
+  (частичный wide); `blockIsAxis` → `brd_edit_block_is_axis`.
+- `CMakeLists.txt` восстановлен из `e5cdb67` (M3b перезаписал его LF).
+- Новые тесты: block chunk typing (2 строки × 2 символа), caret после
+  block insert/delete, partial-wide backspace/deleteForward.
+
 ## 2. Инварианты и ловушки
 
 - **Clipboard до M4.** `BlockSpan`, `blockSpaces`, `blockColOfCell`,
