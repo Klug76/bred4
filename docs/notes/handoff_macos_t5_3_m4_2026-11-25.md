@@ -42,6 +42,23 @@ P3-декодер; Swift-движки вставки/копирования уд
 - `isBlockAxis`/`hasBlockSelection` — алиасы в `Block.swift`;
   `blockIsAxis` берётся из core.
 
+### M4 tail — аудит
+
+- **Блокер:** split-панель создавала `EditState` без бэкенда.
+  `EditState.init(doc:dirtyState:clipboard:)`; `MacSession` передаёт
+  `SystemClipboard()`, `AppController.showSplit` — бэкенд первой панели.
+- Меню Paste: `MacClipboardBackend.hasClipboard()` + `EditState.canPaste`
+  вместо прямого NSPasteboard.
+- Герметичность: `debugInstallClipboard()` ставит один fake на панель
+  (фикстуры view/monkey), швы его переиспользуют; добавлен
+  `testClipboardCut`.
+- `selectedText()` временно снимает `env.clip_set` (буфер не пишется);
+  `emptyPasteNoop` — пустой клип без выделения/на оси даёт `false`;
+  `cut()` — по `content_version`; `clip_get` защищён от OOM/>4 ГиБ;
+  `vscode-editor-data` проверяет `version == 1`.
+- Тесты: индент-конверсия (TABS, две записи undo), CRLF/CR-копия → LF,
+  empty-paste на оси, cut через память.
+
 ## 2. Инварианты и ловушки
 
 - **Герметичность.** Системный бэкенд стоит только у состояний из

@@ -1,16 +1,15 @@
 # Handoff: T5.3 mac — состояние после M4 — 25.11.2026
 
 Сводный срез сессии: M2-аудит, M3 (block/axis) и M4 (clipboard).
-Состояние `main` — `abf57e9`, дерево чистое. **M0–M4 закрыты**, все
-mac-тесты и strict perf зелёные. Дальше — **M5 (split/остатки
-fan-out)**. Аудит плана M4 на момент среза ещё выполняется: если он
-найдёт замечания, правки вносятся в `plan_macos_t5_3_m4_2026-11-25.md`
-и этот файл. Срезовые детали: `handoff_macos_t5_3_2026-11-25.md` (M0/M1),
+Состояние `main` — `abf57e9` плюс хвост аудита M4 (`audit_macos_t5_3_m4_2026-11-25.md`),
+дерево чистое. **M0–M4 закрыты**, все mac-тесты и strict perf зелёные.
+Дальше — **M5 (split/остатки fan-out)**. Срезовые детали:
+`handoff_macos_t5_3_2026-11-25.md` (M0/M1),
 `handoff_macos_t5_3_m2_2026-11-25.md` (M2),
 `handoff_macos_t5_3_m3_2026-11-25.md` (M3),
 `handoff_macos_t5_3_m4_2026-11-25.md` (M4); планы
 `plan_macos_t5_3_2026-11-25.md` и `..._m2/m3/m4_2026-11-25.md`;
-аудиты `audit_macos_t5_3_m2/m3_2026-11-25.md`.
+аудиты `audit_macos_t5_3_m2/m3/m4_2026-11-25.md`.
 
 ## 1. Что закрыто
 
@@ -29,10 +28,16 @@ fan-out)**. Аудит плана M4 на момент среза ещё вып�
   из core.
 - **M4 — clipboard.** `copy`/`cut`/`paste` через core + env
   `clip_get/clip_set`; `SystemClipboard` (NSPasteboard +
-  `vscode-editor-data`) в `MacSession`; P3-декодер; memory-fake для
-  тест-швов. Удалены все paste/copy-движки, `forceCell`,
+  `vscode-editor-data`) в `MacSession` и в split-панели (бэкенд
+  наследуется от первой); P3-декодер; memory-fake для тест-швов.
+  Удалены все paste/copy-движки, `forceCell`,
   `EditState+Axis.swift` (файл целиком) и clipboard-хелперы
-  `Block.swift`.
+  `Block.swift`. Хвост аудита: `EditState.init(clipboard:)`,
+  `canPaste`/`hasClipboard()` для меню, `debugInstallClipboard()` в
+  фикстурах (один fake на панель), `selectedText` не пишет буфер,
+  `emptyPasteNoop` для пустого клипа/оси, `cut` по
+  `content_version`, защита `clip_get` от OOM/размера, проверка
+  версии vscode-JSON.
 
 ## 2. Инварианты и ловушки
 
@@ -52,11 +57,16 @@ fan-out)**. Аудит плана M4 на момент среза ещё вып�
 - **Tab/Home.** Tab — indent-mode ядра (в AUTO без отступов литеральный
   `\t`); Home схлопывает BLOCK в ось только при `blk_r0 < blk_r1`.
   Осознанный core-паритет, тесты обновлены.
-- **Clipboard.** Hermetic: системный бэкенд только у `MacSession`,
-  тест-швы подменяют его `DebugClipboard`; headless `EditState(doc:)` —
-  без бэкенда (copy отдаёт байты, cut вернёт `false`). `clip_get`
-  выделяет `malloc`, core освобождает `free()`. Пустой клип без
-  выделения: core — no-op success, `pasteText` — `false`.
+- **Clipboard.** Hermetic: системный бэкенд у `MacSession` и у
+  split-панели (наследуется от первой); фикстуры view/monkey ставят
+  один `DebugClipboard` через `debugInstallClipboard()`; headless
+  `EditState(doc:)` — без бэкенда (copy отдаёт байты, cut вернёт
+  `false`). `clip_get` выделяет `malloc`, core освобождает `free()`;
+  при OOM/размере >4 ГиБ — `false`. Пустой клип без выделения и на
+  zero-width оси — `false` (`emptyPasteNoop`), с прямоугольником —
+  удаление. `selectedText()` временно снимает `env.clip_set` и буфер не
+  трогает; `cut()` возвращает `content_version`-результат; меню Paste
+  спрашивает `canPaste`/`hasClipboard()`, а не NSPasteboard.
 - **P3.** Stream-копия core несёт EOL документа; декодер публикует LF
   (escape `U+DC00..DCFF` → U+FFFD). Block-строки склеены `clip_eol` = LF
   (M0).

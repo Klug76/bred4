@@ -208,3 +208,32 @@ CRLF сохранён), clipboard-хелперы `Block.swift` (`BlockSpan`,
 164/164, edit/view/find/session/render/monkey all ok, strict perf
 passed. План — `plan_macos_t5_3_m4_2026-11-25.md`, срез для следующей
 сессии — `handoff_macos_t5_3_m4_2026-11-25.md`.
+
+## 2026-11-25 — T5.3 M4: хвост аудита clipboard
+
+**Блокер.** Split-панель создавала `EditState` без clipboard-бэкенда:
+copy/cut/paste во второй панели молча не работали. `EditState.init`
+получил параметр `clipboard`; `MacSession` ставит `SystemClipboard`,
+`AppController.showSplit` делит бэкенд первой панели. Меню Paste
+больше не читает NSPasteboard напрямую — `hasClipboard()`/`canPaste`.
+
+**Герметичность.** Фикстуры view/monkey ставят один memory-`DebugClipboard`
+(`debugInstallClipboard`), швы его переиспользуют (copy→paste делят
+буфер); добавлен `testClipboardCut`. `selectedText` временно снимает
+`env.clip_set` и системный буфер не пишет. `clip_get` защищён от OOM и
+размера >4 ГиБ; `vscode-editor-data` проверяет `version == 1`; контракт
+`clip_get` в заголовке исправлен (external bytes, sanitize в
+`brd_edit_paste_bytes`).
+
+**Контракты.** Пустой клип без выделения и на zero-width оси — `false`
+(`emptyPasteNoop`), с прямоугольником — удаление; `cut()` возвращает
+`content_version`-результат (частичный wide → `false`). Приняты и
+задокументированы: вставка внутрь таба теперь расщепляет таб (core E4),
+`forceFull` = core `plain`, `clip_set(len=0)` не затирает буфер,
+`canCopy` — совещательный.
+
+**Тесты.** Индент-конверсия (`"\ta"` + `BRD_INDENT_TABS`, клип `"    x"`
+→ `"\tx\ta"`, две записи undo), CRLF/CR-копия → LF, empty-paste на оси,
+cut через memory-буфер. Гейт: `ctest -LE perf` 55/55 (включая
+`test_hermetic`), 164 core-теста, edit/view/monkey all ok, strict perf
+passed. Аудит — `audit_macos_t5_3_m4_2026-11-25.md`.
