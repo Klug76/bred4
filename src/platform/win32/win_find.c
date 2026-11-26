@@ -1301,6 +1301,7 @@ bool win_find_init(HWND parent, HINSTANCE inst)
 void win_find_destroy(void)
 {
     cancel_live_timer();
+    cancel_count_timer();
     if (F.typed) remember_find();
     prefs_save();
     if (F.self) DestroyWindow(F.self);
