@@ -439,6 +439,12 @@ bool win_edit_find_state(HWND edit, BrdFindOutcome *out);
 bool win_edit_find_count(HWND edit, const uint8_t *pattern, uint32_t len,
                          uint32_t flags, int32_t *out_count);
 
+/* Collect the matches once; the caller frees *out_matches. Replace All
+ * uses one array for the confirmation count and for the edit itself. */
+bool win_edit_find_collect(HWND edit, const uint8_t *pattern, uint32_t len,
+                           uint32_t flags, BrdFindMatch **out_matches,
+                           int32_t *out_count);
+
 /* Initial pattern suggestion for the widget: a single-line STREAM
  * selection (up to 256 bytes), else the word run under the caret.
  * UTF-16, NUL-terminated; returns the unit count (0 = nothing). The
@@ -461,11 +467,17 @@ bool win_edit_replace_one(HWND edit, const uint8_t *pattern, uint32_t len,
                           uint32_t rep_len, bool wrap, BrdFindOutcome *out);
 
 /* Replace every match as ONE undo step and ONE cross-pane notification;
- * the confirmation is the frame's job (win_edit_find_count supplies the
+ * the confirmation is the frame's job (win_edit_find_collect supplies the
  * number). The pane selection is cleared and the caret stays mapped. */
 bool win_edit_replace_all(HWND edit, const uint8_t *pattern, uint32_t len,
                           uint32_t flags, const uint8_t *rep,
                           uint32_t rep_len, int32_t *out_replaced);
+
+/* Apply matches collected from this pane (win_edit_find_collect, same
+ * document) as ONE undo step. The caller keeps ownership of the array. */
+bool win_edit_replace_matches(HWND edit, const BrdFindMatch *matches,
+                              int32_t count, const uint8_t *rep,
+                              uint32_t rep_len, int32_t *out_replaced);
 
 /* The frame tells the pane whether the find widget is open over it: a
  * bare Esc then leaves the match selection alone and asks the frame
