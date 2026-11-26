@@ -514,6 +514,54 @@ UTEST_F(IoFixture, WriteSuccessClearsOutErr)
     ASSERT_EQ(0u, err);
 }
 
+UTEST_F(IoFixture, ReadWriterHeldFileReturnsSnapshot)
+{
+    WCHAR p[MAX_PATH];
+    ASSERT_TRUE(path_in(utest_fixture->dir, L"shared-writer.txt", p));
+    ASSERT_TRUE(write_all(p, "payload"));
+
+    /* the UnityHub shape: another process holds the file for writing and
+     * permits readers, but not delete */
+    HANDLE hold = CreateFileW(p, GENERIC_WRITE,
+                              FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
+                              OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    ASSERT_TRUE(hold != INVALID_HANDLE_VALUE);
+
+    uint8_t *buf = NULL;
+    size_t len = 0;
+    DWORD err = 0;
+    ASSERT_TRUE(win_file_read_bytes(p, &buf, &len, NULL, &err));
+    ASSERT_EQ(0u, err);
+    ASSERT_EQ(7u, len);
+    ASSERT_TRUE(memcmp(buf, "payload", 7) == 0);
+    free(buf);
+    CloseHandle(hold);
+}
+
+UTEST_F(IoFixture, AtomicSaveFailsWhileWriterHoldsSharedWrite)
+{
+    WCHAR p[MAX_PATH];
+    ASSERT_TRUE(path_in(utest_fixture->dir, L"shared-save.txt", p));
+    ASSERT_TRUE(write_all(p, "old"));
+
+    HANDLE hold = CreateFileW(p, GENERIC_WRITE,
+                              FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
+                              OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    ASSERT_TRUE(hold != INVALID_HANDLE_VALUE);
+
+    DWORD err = 0;
+    ASSERT_FALSE(win_file_write_atomic(p, (const uint8_t *)"new", 3, &err));
+    ASSERT_TRUE(err == ERROR_SHARING_VIOLATION || err == ERROR_ACCESS_DENIED);
+    CloseHandle(hold);
+
+    char buf[64];
+    size_t len = 0;
+    ASSERT_TRUE(read_all(p, buf, sizeof buf, &len));
+    ASSERT_EQ(3u, len);
+    ASSERT_TRUE(memcmp(buf, "old", 3) == 0);
+    ASSERT_EQ(0u, count_spec(utest_fixture->dir, L"*.tmp"));
+}
+
 UTEST_STATE();
 int main(int argc, const char *const argv[])
 {
