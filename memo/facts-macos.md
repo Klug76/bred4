@@ -100,33 +100,147 @@ ctest --test-dir build -LE perf --output-on-failure
 
 - **Git-процесс (пожелание пользователя):** коммиты пушить в origin сразу после создания, в ответах не предлагать и не обсуждать push; сообщения коммитов — на английском (AGENTS.md). Identity: `user.name` = `user.email` = `oleg.bulychov@gmail.com` (глобально на Mac — как в истории репо с Windows).
 
-- **macOS GUI (M9, линия возобновлена):** заморозка из `handoff_state_2026-11-18.md` снята решением автора 18.11 (Mac-сессия). Стек: Swift + AppKit + CoreText (выбор автора; ObjC/SwiftUI/сторонние тулкиты отвергнуты — мотивация в плане). План — `docs/notes/plan_macos_ui_2026-11-18.md` (карта соответствия Win32→macOS, рецепт CoreText-рендера, этапы M9.0–M9.8, риски). Правила линии: весь mac-код только в `src/platform/mac/`, Windows-файлы не трогать, рендер без C-vtable.
+- **mac GUI — линия M9 на общем ядре правки (срез T5.3, 26.11):** весь
+  mac-код живёт в `src/platform/mac/` (`app/`, `edit/`, `render/`, `io/`,
+  `bridging/`, `smoke/`), Windows-файлы не трогаются; стек — Swift + AppKit
+  + CoreText, рендер без C-vtable (`RowSource`/`RowPainter` поверх
+  `brd_grid`/`brd_lex`), бандл `bred4_mac`, тесты `test_*_mac`. Планы:
+  `plan_macos_ui_2026-11-18.md` (M9), `plan_macos_t5_3_2026-11-25.md`
+  (перевод на `BrdEditState`, срезы M0–M8).
 
-- **M9.0.1 — Swift-проводка (выполнено 18.11):** паттерн подтверждён спайком `~/Documents/work/cpp/bred4-spike/` (вне репо, пробные проекты — отдельный каталог уровнем выше): Swift находит `module.modulemap` в `-I` путях, CMake сам транслирует `target_include_directories` в Swift-INCLUDES; AppKit линкуется из консольного таргета. В репо: `enable_language(Swift)` строго при `APPLE AND CMAKE_GENERATOR STREQUAL Ninja` (`BRED4_MAC_SWIFT`); мост `src/platform/mac/bridging/` (module `Bred4Core`, umbrella `bred4core.h`); смок `bred4_mac_smoke`; в ctest не включён. Грабль: глобальные `-Wall -Wextra` CMake протягивал в swiftc — ограничены `$<COMPILE_LANGUAGE:C>`. CI `macos-core` переведён на `-G Ninja`. Локальный `build/` пересоздан под Ninja.
+- **Оболочка EditState.** `EditState` (`edit/EditState.swift`) — оболочка
+  над `BrdEditState`: владеет заимствованным `BrdDoc`, env-трамплинами
+  (`on_caret`, `on_doc_note`, `clip_get/clip_set`), clipboard-бэкендом,
+  viewport-полями и виртуальными часами. Вся правка (каретка/выделение/
+  скролл/wrap/undo/find/persist/BLOCK/clipboard) — в core; расширения —
+  `+Movement`, `+Editing`, `+Clipboard`, `+Block`, `+History`, `+Persist`,
+  `+Composition`, `FindController`. `setCaretCell` с мега-строчным
+  фолбэком остаётся Swift (core на неизмеримой строке ставит EOL) —
+  кандидат T5.4.
 
-- **Декомпозиция EditState (выполнено 18.11):** `EditState.swift` разделён на 8 файлов — core (state, init/deinit, queries, caret-примитивы, scrolling, dirty) + extensions `+Movement`, `+Editing`, `+Clipboard`, `+Block`, `+Axis`, `+History`, `+Persist`. Только перемещение кода: тесты не менялись, `private`-члены для межфайлового доступа стали `internal` (у `view`/`wrapEnabled` — internal setter), `wasGroupOpen`/`snapshotBytes` ушли в stored state. Wrap-layout и wrap-edit reconcile — в `+Persist` (по таблице handoff). Новые файлы — в `bred4_mac` и `bred4_add_test_mac` (CRLF в CMakeLists сохранён). Проверка: построчный мультимножественный дифф с исходником (2695 строк, 779 объявлений), сборка без предупреждений, ctest 40/40. Коммит `120b355`.
+- **Swift↔C импорт:** opaque typedef (`FloPool`) → `OpaquePointer`;
+  `BrdDoc`/`BrdFile` — нормальные типы; C-enum (`BrdEncHint`) — глобальные
+  константы; expression-макросы (`BRD_MAX_FILE_SIZE`) не импортируются
+  (Swift-дубли); `CTRunGetFont` недоступен — шрифт из атрибутов;
+  `CGContextShowGlyphs` игнорирует размер CTFont — `CTFontDrawGlyphs`;
+  владение `raw_buf` в `brd_file_from_mem*` переходит файлу и на отказе;
+  хвостовой EOL → trailing empty line; `max_cells` после prime — верхняя
+  оценка.
 
-- **M9.7 — швы, скрытый view, monkey (выполнено 19.11):** `EditView+Debug.swift` — `mac_edit_debug_*`-швы (фокус без окна, `debugAdvanceMs` = виртуальные scan/blink/seal, ключи без `NSEvent` через общий `handleKey`/`KeyStroke`, клики/драг/колесо/зум в клетках, stream/BLOCK/каретка, wrap/vspace, fake-paste, чтение view/wrap/viewport). `EditView`/`EditView+Debug`/`StatusBarView` компилируются в `bred4_add_test_mac`; `test_view_mac` работает без `NSApplication`/окна. `test_monkey_mac` — Swift-оп-стрим (base/BLOCK/split, env `BRED4_MONKEY_OPS/SEED/CHAIN/TRACE`), инварианты кластерных границ и undo-to-file. Monkey нашёл: overwrite-paste (stream и column) шагал по байтам клипа вместо кластеров документа (резал CJK/эмодзи) — исправлено `brd_doc_col_step`; `clampToDocument` не привязывал точки после чужой правки к границам кластеров и превращал BLOCK в stream — исправлено `brd_doc_snap_col` + BLOCK-клэмп. Добавлены численная сетка (CJK/emoji/h-scroll/escape), hermetic-скан `tests/*.swift`, `bred4_mac_smoke` в ctest; `⌃`+колесо — зум. `ctest -LE perf` — 43/43; monkey 8000/6000 опов на двух seed зелёный; CI `macos-core` собирает Swift-таргеты и гоняет ctest без отдельного job. Коммит `6baa43a`.
+- **Швы и monkey:** `EditView+Debug.swift` — `mac_edit_debug_*` (фокус без
+  окна, `debugAdvanceMs` = виртуальные scan/blink/seal, клавиши без
+  NSEvent, клики/драг/колесо/зум, stream/BLOCK/каретка, wrap/vspace,
+  fake-clipboard `debugInstallClipboard`); тесты идут без
+  NSApplication/окна. `test_monkey_mac` — оп-стрим base/block/split с
+  инвариантами кластерных границ и undo-to-file. `test_hermetic` запрещает
+  в тестах `NSPasteboard`/`NSApp.`/desktop-фокус.
 
-- **M9.6 — ввод/IME (выполнено 19.11):** `EditView` реализует `NSTextInputClient`; marked text — реальный текст документа в одной undo-группе (`EditState+Composition.swift`: `setMarkedText/commitMarkedText/unmarkText/cancelMarkedText`, `composeInsert` низкоуровневыми `brd_doc_*`, потому что команды `EditState` закрывают внешнюю группу; виртуальный паддинг входит в marked-диапазон; BLOCK/stream-выделение обрабатываются на старте). Координаты протокола — байтовые смещения документа с anchor-кэшем (`byteOffset`/`bytePosition`/`substring`). `keyDown`: F8 и Command/Control раньше IME (unmark), при составе всё в `interpretKeyEvents`, без состава прямые Windows-биндинги; dead keys/Option-альтернативы/раскладки — через input context; `Esc` отменяет состав или снимает выделение; `⌥Delete`/`⌥Fn+Delete` — слово; commit-точки в mouseDown/меню/F8/resignFirstResponder/AppController. Рендер: `PaintRow.cellBase` (wrap-продолжения больше не сдвигаются на `start_cell`; глифы/EOL/зигзаги перебазируются) и `markedCell0/1` + подчёркивание в `RowPainter`. Документ — `docs/keys_mac.md`. Тесты: `test_edit_mac` (композиция/координаты/word delete), `test_render_mac` (continuation paint, marked underline); ctest 40/40, clean build. Известное: отмена состава оставляет нетто-нулевую undo-запись; `replacementRange` вне состава игнорируется; клаузул IME не подсвечивается. `NSTextInputContext` активируется в `becomeFirstResponder`/деактивируется в `resignFirstResponder` — без этого Cocoa Text Input не ведёт клиента (dead keys/IME не композируются), `invalidateCharacterCoordinates` после каждой команды. GUI-приёмка 19.11 (`.app com.bred4.accept.m96`): ASCII/кириллица, `⌥E`→`ў` в русской раскладке, Esc, `⌥Delete`, `⌘Z`, `⌘A`/`⌘C`, закрытие с «Don’t Save»; dead keys и IME живьём не проверены (активна RussianWin без dead keys, CUA не переключает input source, IME в системе нет). Коммиты `e858082`, `e348e9e`.
+- **IME/composition:** `EditView` — `NSTextInputClient`; marked text —
+  реальный текст документа в одной undo-группе (`EditState+Composition`:
+  `setMarkedText/commitMarkedText/unmarkText/cancelMarkedText`,
+  низкоуровневые `brd_doc_*`, т.к. core-команды закрывают внешнюю группу;
+  виртуальный паддинг входит в marked-диапазон). Координаты протокола —
+  байтовые смещения документа с anchor-кэшем; `keyDown`: F8 и
+  Command/Control раньше IME, Esc отменяет состав или снимает выделение;
+  `⌥Delete`/`⌥Fn+Delete` — слово; `NSTextInputContext` активируется в
+  `becomeFirstResponder`/деактивируется в `resignFirstResponder`,
+  `invalidateCharacterCoordinates` после команды. Рендер: `PaintRow.cellBase`
+  (wrap-продолжения не сдвигаются на `start_cell`), `markedCell0/1` +
+  подчёркивание. Известное: отмена состава оставляет нетто-нулевую
+  undo-запись; `replacementRange` вне состава игнорируется; клаузулы IME не
+  подсвечиваются; wrap-нота composition/replace — `brd_edit_wrap_note`.
 
-- **M9.5 — подсветка и диагностика (выполнено 18.11):** `MacSession` владеет языковой политикой: `brd_lang_detect` по пути и первым 16 строкам/4096 байтам (binary → NONE), master `syntax`/`diagnostics`/`diag_tips`, per-extension `syntax.<ext>` (0=Off, >0=BrdLang) и `diag.<ext>` (0=default/1=on/2=off), `brd_lex_attach` + `brd_diag_attach_limit` (JSON strict/jsonc/jsonl, CSV-диалекты, лимит 100); Save As пересчитывает язык по новому пути. UI: View → Syntax (Auto/Off/языки), Edit → Next/Previous Problem (F8/⇧F8), Tools → Settings… (⌘,). Рендер: `RowSource` хранит абсолютные byte-offset кластеров и использует `brd_grid_ensure_map_seeded` для wrap; `RowCache` (doc_id/content_version/slice/invis/font/tab/lex_state_id/span_gen) кэширует текст + стиль на кластер, `brd_lex_line_view` в paint не запускает VM; палитра 15 видов спанов в `RowPainter.Theme` light/dark. Сканы: таймер 15 мс — `brd_lex_pin_rows`, `brd_lex_scan_to` 32 КиБ/2 мс, `brd_lex_republish_rows`, `brd_diag_scan_step` 32 КиБ/2 мс; правка → `EditView.documentDidChange` (очистка кэша, перезапуск). Диагностика: зигзаги, квадрат в гуттере, `N err`/`N+ err` в статусе, `EditState.goToDiagnostic` через `brd_diag_next`, tooltip через `brd_diag_message`; валидатор следует detected/manual языку независимо от подсветки (как `diag_policy_apply`), per-type syntax On/Off приоритетнее master, без смены языка/mode lex/diag не переаттачиваются; scan-таймер ремонтирует вытесненные tier-A строки (`lexVisibleMissing`), lex-chunk адаптивный 4..64 КиБ; tooltip учитывает `h_scroll` и клампится по `totalRows`. `settings.ini` v1: секция `[syntax]` (`syntax`, `diagnostics`, `diag_tips`, `syntax.<ext>`, `diag.<ext>`); страница Settings с master-чекбоксами и редактором политики расширения. Тесты: авто-язык/sniff/Save As/INI (`test_session_mac`), F8-навигация (`test_edit_mac`), стили кластеров/continuation-slice/зигзаг/гуттер пиксельно (`test_render_mac`); ctest 40/40, сборка без предупреждений; GUI-приёмка 19.11 (подсветка JSON, зигзаг/гуттер/статус, Syntax Off/Auto, F8, Settings master и per-extension Apply/Remove); аудит 19.11 — 7 фиксов (per-type priority, независимость диагностики, repair вытесненных tier-A строк, adaptive chunk, tooltip clamp), clean build, ctest 40/40; повторная GUI-приёмка 19.11 подтвердила parity (Syntax Off оставляет диагностику). JSON schema lookup и ручной interop с VS Code — backlog. Коммит `7179393`.
+- **Язык и диагностика:** `MacSession` владеет политикой: `brd_lang_detect`
+  (путь + 16 строк/4096 байт, binary→NONE), master
+  `syntax`/`diagnostics`/`diag_tips`, per-extension `syntax.<ext>` (0=Off,
+  >0=BrdLang) и `diag.<ext>` (0=default/1=on/2=off), `brd_lex_attach` +
+  `brd_diag_attach_limit` (JSON strict/jsonc/jsonl, CSV-диалекты, лимит
+  100), Save As пересчитывает язык. F8/⇧F8 → `brd_edit_cmd`
+  `NEXT/PREV_ERROR` (select+reveal+finish); `goToDiagnostic` возвращает
+  Bool. Зигзаги/гуттер/`N err`/tooltip — платформа; scan-таймер 15 мс
+  (`brd_lex_pin_rows`, `brd_lex_scan_to`, `brd_lex_republish_rows`,
+  `brd_diag_scan_step`), lex-chunk адаптивный 4..64 КиБ, repair вытесненных
+  tier-A строк (`lexVisibleMissing`).
 
-- **M9.4d — virtual space, BLOCK, column clipboard, ось (выполнено 18.11):** cell-first каретка (`setCaretCell`, `caret_voff`, bounded `lineCells` с бюджетом 65536), vspace только при выключенном wrap; per-extension настройка `[indent] vspace.<ext>` в settings.ini (version 1, дефолты `brd_indent_defaults`: txt/untitled off, остальные on), View → Virtual Space пишет override и применяет к обеим панелям. Движение/клик/End/Backspace/Delete считают клетки; ввод/paste/Tab материализуют паддинг одной записью, Enter — без паддинга; persist/MRU и sibling сохраняют `caret_voff`. Overwrite: Edit → Overwrite Mode (⌥⌘O), Insert, `OVR` в статусе, замена кластера (таб режется), virtual=insert, overwrite-paste stream/column. BLOCK: клеточный прямоугольник, Option+Shift+стрелки, Alt+drag, Shift+click; copy/delete/typing/Tab (indent zone/outdent left) одной series-записью, undo возвращает блок; copy пишет plain + `vscode-editor-data` (`version:1,isBlock:true,multicursorText`), paste — матрица N==M/1 и full-дубль N≠M, column paste с правой добивкой/EOF/split таба, plain ⌘⇧V, overwrite-paste. Zero-width ось — BLOCK c0==c1: typing/Tab/paste в общую клетку, Backspace/Delete сериями (в т.ч. join всех строк на границах), Enter расщепляет все строки и схлопывает, End/Home дают ось на EOL/0, отрисовка caret-bar на строку. Тесты — `test_edit_mac`, `test_session_mac`, пиксельный axis-bar в `test_render_mac`; GUI-приёмка 18.11 (vspace/OVR/BLOCK/ось/маркер/column/plain/меню). Аудит 18.11: Tab в overwrite вставляет пробелы (virtual pad + intra-tab split), End/Home на любом BLOCK дают ось, BLOCK-снимок под wrap не восстанавливает BLOCK, stream-снимки не возвращают cell, `setVspace(false)` сохраняет cell блока, MRU восстанавливает intra-tab/wide cell, Save As переразрешает vspace, block/axis `insert_block` EI помечаются `is_range`/`split_col`, `maxH` учитывает cell BLOCK, Alt+Shift+Page добавлен, axis-границы обрабатывают все строки, long-line блоки bounded. BLOCK в MRU не сохраняется.
+- **Хром/статус:** гуттер с номерами (ширина = разряды `line_count` ×
+  `digitW` + отступы + правило; по умолчанию ВКЛ), невидимые
+  (`win_edit_glyphs_build`), crosshair, зум 6..72 pt, темы light/dark,
+  статус-бар из 5 частей (`Ln/Col` через `brd_grid_char_col`,
+  `U+XXXX`/`byte 0xNN`, кодировка+BOM, EOL/Mixed, `×N`/`bin`) с AX-value.
+  Настройки — `SettingsStore` (`settings.ini` v1 через `brd_ini_*`:
+  line_numbers/invisibles/crosshair/font_pt/theme/wrap/indent).
 
-- **M9.4c — clipboard, автоиндент, умный Tab (выполнено 18.11):** потоковый clipboard (⌘C/⌘X/⌘V + Ctrl-алиасы, пункты Edit-меню): copy — stream-выделение по логическим строкам через `\n` (табы сохраняются, escape-байты → U+FFFD); cut пишет буфер и только потом удаляет (одна undo-группа); paste — `NSPasteboard.string`, `brd_sesc_sanitize_external`, piece-blob и `brd_doc_insert_block` (одна запись истории, один перенос хвоста), CRLF/CR становятся строками, вставка поверх выделения — одна группа; forward-EI вручную помечается `is_range`/`split_col` для sibling/wrap. Автоиндент Enter (E5): `brd_doc_leading_ws` cap 4096, прогон копируется, только если каретка не внутри него; whitespace-only строка копируется целиком; одна undo-запись (`begin_group_pre`), wrap/sibling получают два EI (split + insert). Умный Tab: по stream-выделению `brd_doc_indent_range` (indent/outdent), Shift+Tab без выделения — outdent строки; `brd_view_shift_rows` + сдвиг anchor, концы на `(r0,0)` прижимаются, no-op без истории. Меню Edit: Cut/Copy/Paste; `validateMenuItem` по выделению/буферу. Тесты — `test_edit_mac` (copy/paste multi-line/CRLF/selection/undo/wrap/sibling, autoindent, smart Tab). Block/overwrite/vspace — волна M9.4d (выполнена 18.11). Живая GUI-приёмка M9.4c пройдена 18.11: copy/cut/paste (включая многострочный внешний буфер и undo одной записью), автоиндент таб/пробелы, Tab/Shift+Tab по выделению и текущей строке, enable-состояния Edit-меню. Найден и исправлен дефект: Shift+Tab приходит в `keyDown` как `NSBackTabCharacter` (0x19), а не 0x09 — добавлен отдельный case.
+- **Файловый контур:** `MacSession` — владелец `pool → file → doc`, пути,
+  кодировки/BOM/EOL, saved-маркера (`brd_doc_mark_saved` только после
+  успешной записи) и `exitReport` пула; `EditView` заимствует сессию
+  (`attach`/`detachSession`), `AppController` владеет сессией/меню/
+  диалогами. File-меню: New ⌘N, Open ⌘O, Open Recent, Save ⌘S, Save As
+  ⇧⌘S, Close ⌘W; dirty-флоу Save/Cancel/Don’t Save, `closeConfirmed` от
+  двойного вопроса. Сохранение — `brd_doc_serialize` (кодировка/BOM файла,
+  `BRD_EOL_NONE`), `Data.write(.atomic)`, статистика замен алертом;
+  заголовок — имя/Untitled, `representedURL`, `isDocumentEdited`. MRU —
+  `MruStore` (`~/Library/Application Support/Bred4/mru.ini`, `brd_mru_*`,
+  Open Recent, touch на open/save). `fs_policy_mac`: чтение — только
+  `DocLoader.swift`, запись — `MacSession.swift`, панели —
+  `AppController.swift`, app state — `MruStore.swift`/`SettingsStore.swift`.
 
-- **M9.4b — wrap, split, find/replace, view-persist (выполнено 18.11):** soft wrap — `EditState` владеет `BrdWrap` (ширина `max(16, cells)`, `syncWrap`/reset по doc_id/версии/line_count/tab, порт `wrap_note_edit`: series/line_prefix/range/split/merge/same-line, фон-скан 64 строки/8192 кластера на шаг, бюджет 2 мс при интервале 15 мс, верхний anchor на время скана); движение по визуальным строкам с affinity END (верхняя строка разрыва) / START (нижняя), goal — экранная колонка внутри строки, клик/Home/End по `start_cell/end_cell`, `cellOf/colOfCellWrapped` через `brd_wrap_byte_cell`/`brd_wrap_cell_col` с fallback на grid. Кадр — по визуальным строкам: `PaintRow` (screenRow/line/isLineStart/endCell/eolMarks/clipEndCell), кластеры за `end_cell` не рисуются, номер только на первой визуальной строке, выделение пересекается с байтовым span'ом каждой визуальной строки, каретка — visual row + локальная клетка, EOL-маркеры `↓`/`←` в невидимых и их включение в выделение. `h_scroll` при wrap ограничен `max(0, wrapWidth - cells)` (обычно 0), `max_cells` — фон-скан 64 строки/2 мс, кламп после публикации. Split — `NSSplitView`, вторая панель со своим `EditState` на тот же `BrdDoc`; `EditState.onEdit` синхронно фан-аутит `BrdEditInfo` в соседа (`brd_view_apply_edit` + `brd_view_apply_edit_point` + wrap), `DocumentDirty` общий на документ, статус — активной панели, View → Split. Find/replace — `FindController` (headless: sanitize, next/prev с wrap, collect с капом 20000, replace span/replace-all одной записью истории) + `FindPanel` (⌘F, ⌘G, ⇧⌘G, ⌥⌘F, Case/Whole Word, Enter=Next), подсветка всех совпадений и текущего, очистка по Esc/закрытию. View-persist — MRU-запись несёт `BrdViewPersist` (caret/affinity/h/v scroll; при wrap v_scroll — визуальная строка), `MruStore.touch(path:view:encoding:)`/`view(for:)`, восстановление при open после sync layout. `settings.ini` v1: ключ `wrap` (default 0). `test_find_mac` (40-й тест), wrap-тесты в `test_edit_mac` (движение/разрывы/правки/скан/единицы скролла/sibling-синхронизация), клип и EOL-маркеры в `test_render_mac`. Живая GUI-приёмка через временный `.app` пройдена 18.11 (wrap/End/Down/Cmd+Down, split + синхронизация печати/Cmd+Z, find 1/3→3/3→replace→0/2, Esc, Cmd+S, восстановление позиции и wrap после перезапуска); CUA в этой сессии доставляет `super`-аккорды, координатные клики по-прежнему смещаются к (0,0). План — `docs/notes/plan_macos_m9_4b_2026-11-18.md`.
+- **Vspace/BLOCK/ось:** cell-first каретка (`setCaretCell`, `caret_voff`,
+  bounded `lineCells` 65536), vspace только при выключенном wrap;
+  per-extension `[indent] vspace.<ext>`, View → Virtual Space. BLOCK —
+  клеточный прямоугольник (Option+Shift+стрелки, Alt+drag, Shift+click),
+  copy/delete/typing/Tab одной series-записью, undo возвращает блок; copy
+  пишет plain + `vscode-editor-data` (`version:1,isBlock:true,multicursorText`),
+  paste N==M/1 и full-дубль N≠M, column paste с добивкой/EOF/split таба,
+  plain ⌘⇧V. Zero-width ось — `blk_c0==blk_c1`; End/Home схлопывают любой
+  BLOCK в ось; Enter расщепляет все строки; отрисовка caret-bar на строку.
+  Overwrite — Edit → Overwrite Mode (⌥⌘O), `OVR` в статусе, замена
+  кластера, virtual=insert, overwrite-paste. BLOCK в MRU не сохраняется.
 
-- **M9.4a — хром и паритет волны 1 (выполнено 18.11):** гуттер с номерами строк (ширина = разряды `line_count` × `metrics.digitW` + отступы + правило; не скроллится, по умолчанию ВКЛ как в Win32), невидимые (`RowSource.fetch(showInvis:)` → `win_edit_glyphs_build`; флаг в `BrdView`, по умолчанию OFF), crosshair (порядок ARCHITECTURE §6), зум 6..72 pt пересозданием `CTFont` (⌘=/⌘-/⌘0, дефолт 13), темы `RowPainter.Theme` light/`Theme.dark()` + View → Appearance System/Light/Dark через `NSApp.appearance`, статус-бар из 5 частей (`Ln/Col` через `brd_grid_char_col`, символ `U+XXXX`/`byte 0xNN`, кодировка+BOM, EOL/Mixed, `×N`/`bin`) с AX-value. Настройки — `SettingsStore` (`settings.ini` version 1 через `brd_ini_*`: line_numbers/invisibles/crosshair/font_pt/theme), пишутся при переключении; FS-политика допускает SettingsStore как app-state. Геометрия: `EditGeometry.gutterWidth/textOrigin`, все rect'ы и hit-test принимают gutter.
+- **Clipboard:** copy/cut/paste — core (`brd_edit_copy/cut/paste_bytes`)
+  через `MacClipboardBackend` (`SystemClipboard`: NSPasteboard +
+  `vscode-editor-data`, `hasClipboard`), P3-декодер escape→U+FFFD и
+  EOL→LF; cut при неудачной упаковке не удаляет; пустой клип без выделения
+  и на оси — no-op `false`; индент-конверсия вставки — core/win-паритет
+  (вторая запись undo); `selectedText()` буфер не пишет.
 
-- **M9.3 — файловый контур (выполнено 18.11):** `MacSession` (`src/platform/mac/app/MacSession.swift`) — владелец `pool → file → doc`, пути, кодировки/BOM/EOL; `EditView` заимствует сессию (`attach`/`detachSession`), `AppController` владеет сессией, меню и диалогами. File-меню: New ⌘N, Open… ⌘O, Open Recent ▸, Save ⌘S, Save As… ⇧⌘S, Close ⌘W; панели — `NSOpenPanel`/`NSSavePanel.runModal`, dirty-флоу — `windowShouldClose`/`applicationShouldTerminate` (Save/Cancel/Don’t Save, `closeConfirmed` от двойного вопроса). Сохранение: `brd_doc_serialize` с кодировкой и BOM файла, `BRD_EOL_NONE` (EOL как есть), `Data.write(.atomic)`, статистика замен — алертом; Save As кодировку не меняет. Заголовок — имя файла/Untitled, `representedURL`, `isDocumentEdited`. MRU — `MruStore` (`~/Library/Application Support/Bred4/mru.ini`, `brd_mru_*`, Open Recent + Clear Menu, touch на open/save). `fs_policy_mac` (`tests/check_fs_policy_mac.cmake`): чтение — только `DocLoader.swift`, запись — `MacSession.swift`, панели — только `AppController.swift`, app state — `MruStore.swift`.
+- **Wrap/split/persist:** раскладка, анкор и скан — core
+  (`brd_edit_set_wrap`/`wrap_sync`/`scan_step`/`wrap_note`); платформа
+  держит `measureViewport` (extents до кадра) и две конвенции viewport
+  (layout floor, reveal/scan floor+1). Split — `NSSplitView`, вторая
+  панель с собственным `BrdEditState` над общим документом, старт с вида
+  первой через `brd_edit_copy_view_from`; fan-out — ноты (`onDocNote` →
+  `brd_edit_apply_foreign`). MRU-persist — `brd_edit_capture_persist`/
+  `restore_persist` (+`HAS_SOURCE`; под wrap логическая строка верха и
+  `h_scroll=0`, wrapped restore пинит каретку к верху).
 
-- **M9.2 — каркас правки (выполнено 18.11):** состояние правки — core `BrdView` (каретка/нормализованное stream-выделение/скролл) + Swift `EditState` (`src/platform/mac/edit/EditState.swift`: якоря выделения, goal-колонка в клетках, dirty, undo-снапшоты); пиксельная раскладка — `EditGeometry.swift` (поля 4 px слева / 3 px сверху как PAD_* в D2D, hit-test, rect'ы каретки/выделения, поля прокрутки 3 строки / 4 клетки). `EditView` — AppKit-шелл: first responder, `keyDown` (стрелки/Cmd/Option, Cmd+Z, Cmd+A, Backspace/Delete/Enter/Tab), мышь (клик → клетка, Shift+клик, drag), таймеры мигания 500 мс и undo-seal 1.5 с. Ввод — `brd_doc_insert_external_bytes`; Backspace/Delete — шаг по кластерам (`brd_doc_col_step`); undo/redo восстанавливает выделение через `BrdOpSelSnap` (ручная LE-упаковка 52 байт). Поля — статические `GridMetrics.padLeftPx/padTopPx`, единый источник для painter'а и hit-test. Меню: AppKit-меню строится кодом (Quit + Edit с Undo/Redo/Select All через responder chain, `NSMenuItemValidation` по `canUndo`/`canRedo`); основные биндинги Cmd+Z/Shift+Cmd+Z/Cmd+A, Windows-алиасы Ctrl+Z/Ctrl+Shift+Z/Ctrl+Y в `keyDown`; буквы сочетаний ищутся по produced character с fallback на ANSI-код клавиши для нелатинских раскладок, Cmd/Ctrl-аккорд в ввод символа не проваливается. Тест `test_edit_mac` (37-й в ctest, headless) + пиксельная проверка overlay в `test_render_mac`. План — `docs/notes/plan_macos_m9_2_2026-11-18.md`.
+- **Find:** `FindController` — навигация `brd_edit_find` (wrap, старт от
+  кэш-хита, select+reveal), `current` — computed `brd_edit_find_hit`,
+  `findClear` при смене query/flags/range; подсветка —
+  `brd_find_collect_capped` (кап 20000, `total` полный), replace —
+  платформенный (`replaceSpan`/`replaceMatches` + P0 +
+  `brd_edit_wrap_note`), replace-all — полный `brd_find_collect`. Набор
+  дебаунсится 150 мс (`AppController`), Find Next/Replace применяют его
+  досрочно; F3 считает `total` полным проходом (win-паритет). Панель — 4
+  строки (Find/Replace/Case/Whole Word/Selection, кнопки); `\n`-соглашение
+  в обоих полях, Cmd+Enter; Find in Selection — `BrdFindRange`, wrap
+  внутри range, сброс на правку/смену панели/Esc; multi-line матч —
+  search-only.
 
-- **M9.1 — walk skeleton (выполнено 18.11):** раскладка mac-исходников: `src/platform/mac/{app,edit,render,io}/` + `bridging/` + `smoke/`; mac-тесты — в общем `tests/` как Swift-файлы (`mac_harness.swift` мини-харнесс + `test_render_mac.swift` через `@main`), CMake-хелпер `bred4_add_test_mac` (Swift-исходники рендера компилируются в тестовый таргет отдельно — Swift-таргеты не делятся типами). Таргеты: `bred4_mac` (с M9.8 — bundle `build/bred4.app`, окно+рендер файла из argv[1]), `test_render_mac` (36-й тест в ctest, headless-безопасен — без NSApplication). Рендер: `GridMetrics` (Menlo 13, cell_w = 12×'M'/12, снап 1/3 px), `RowSource` (brd_grid_ensure_map → brd_grid_slice → win_edit_glyphs_build, буферы с capacity-retry), `RowPainter` (один CTLine на слайс, позиции глифов из карты кластеров, отрисовка `CTFontDrawGlyphs` per-run), `DocLoader` (последовательность win_doc_build_from_mem). PNG-дамп: `BRED4_MAC_PNG=<path> build/test_render_mac` (offscreen CGContext). Проверено PNG: кириллица, CJK, цветные emoji, таб-стопы на сетке.
+- **Гейты mac (T5.3):** Debug `ctest -LE perf` 55/55 + strict perf;
+  Release-дерево `build/Release` (сборка + `ctest -LE perf` + strict
+  perf); ASan — `build/Asan` с `-fsanitize=address` для C-таргетов
+  (`BRED4_ASAN` — MSVC-only); утечки Swift↔C — `leaks --atExit --
+  ./build/test_*_mac`; OOM — `MacLog` (os_log + stderr) через
+  `brd_oom_set_hook`, при закрытии сессии — `flo exit: N live blocks`
+  (ненулевое = утечка пула).
 
-- **Swift↔C импорт (факты для всей линии M9):** opaque typedef (`FloPool`) НЕ импортируется как тип — в Swift это `OpaquePointer` (функции принимают/возвращают его); `BrdDoc`/`BrdFile` (определённые структуры) импортируются нормальными типами. Кейсы C-enum (`BrdEncHint`) импортируются как **глобальные константы** (`BRD_HINT_NONE`), не члены типа. Expression-макросы (`BRD_MAX_FILE_SIZE`, `BRD_DETECT_SLICE`) не импортируются — дублируются Swift-константами. `CTRunGetFont` не экспортирован — шрифт рана брать из `CTRunGetAttributes` → `kCTFontAttributeName`. `CGContextShowGlyphs` рисует CGFont в em-юнитах (размер CTFont игнорирует) — для ручного позиционирования использовать `CTFontDrawGlyphs`. Владение `raw_buf` в `brd_file_from_mem*`: буфер принадлежит файлу и на успехе, и на отказе (внутри `file_from_decoded`); `free` на отказе = double free. Хвостовой EOL файла даёт trailing empty line (test_brd_doc.c:537). `max_cells` после `brd_cells_max_prime` — верхняя оценка (байты+slack), точная приходит фоновым сканом.
-
-- **FindController: набор и навигация (25.11, A0 + фиксы + A2):** `collect()` запоминает `content_version`, и `find()` пересобирает список совпадений только при её смене (правка/undo/redo); сама навигация идёт через `brd_find_next` — ранг точный, total не сканируется, поэтому F3 на 10 МБ 12.3 мс, на 20 МБ логе 23.4 мс (старт из середины), редкий шаблон за кареткой — 44.5 мс. `total` берётся из последнего collect (он есть после набора и после каждой инвалидции), так что счётчик «N of M» остаётся точным и «N of ?» на mac не показывается. Набор дебаунсится 150 мс в `AppController` (как `FIND_LIVE_MS` у win); отложенный ввод применяется досрочно перед Find Next/Previous, Replace, Replace All, сменой Case/Whole Word и показом панели, а Esc, закрытие панели и смена панели его отменяют. Регрессы — `test_find_mac` (правка без `invalidate()` пересобирает список) и эквивалентность `brd_find_next` полному поиску в `test_brd_search`. **Правки документа:** `paneEdited` не пересобирает подсветку на каждую правку — refresh откладывается на 150 мс и схлопывает серию; `Replace` досрочно применяет отложенное, навигация и Replace All таймер отменяют (find сам пересоберёт по `content_version`, replaceAll собирает список сам). До этого каждая правка при открытом find стоила полного collect — 24.9/47 мс на 10/20 МБ. **Multi-line замена (B1):** поле замены принимает `\n` (Cmd+Enter вставляет видимые два символа, реальный LF из буфера тоже), `\\` даёт один `\`, CR отвергается; `FindController` при наличии LF идёт через `brd_doc_replace_block`, Replace One тоже умеет; wrap-раскладка на `is_block` сбрасывается и пересобирается лениво. Cmd+Enter перехватывается в `FindPanel.performKeyEquivalent`, а не делегатом: AppKit мапит аккорд в `insertNewlineIgnoringFieldEditor:` и `control(_:textView:doCommandBy:)` его не видит. **Find in Selection (Q1, 25.11):** чекбокс Selection снимает stream-выделение в `BrdFindRange` (block и пустое отвергаются beep'ом); find/collect/replaceAll идут с range, wrap остаётся внутри (вперёд — row0/col0, назад — row1/col1); правка документа, смена панели и Esc/закрытие сбрасывают снимок и галочку. Панель — 4 строки (500×184): Find, Replace, Case/Whole Word/Selection, кнопки. Живая приёмка 25.11: 4→3 совпадения, Next 1→2→3→1, Replace All только в выделении. **Multi-line поиск (B2, 25.11):** поле поиска принимает `\n` по тому же соглашению, что и поле замены (`\n` → LF, `\\` → `\`, CR отвергается), Cmd+Enter вставляет видимые два символа в оба поля (`FindPanel.cmdReturnFields`). `FindController` получает спан (`row`/`col` + `end_row`/`end_col`), `selectMatch` выделяет все строки, `EditView.matchRects` режет спан на сегменты по строкам (wrap и no-wrap), `same()` сравнивает и конец спана. Replace/Replace All многострочного матча отвергаются с сообщением «Multi-line: search only»; core их тоже не принимает.
+- **Снесено в T5.3 (не возвращать):** Swift-машины правки/движения/BLOCK/
+  оси (`EditState+Axis.swift`, `axisApply`, `forceCell`, `blockStarted`),
+  clipboard- и paste-движки, `onEdit`, Swift-порт wrap-ноты
+  (`wrapNoteEdit`/`wrapApplyEdit`/`seriesField`), платформенные
+  `wrapLayout`/`wrapDocId`/`wrapScanDone`, wrap-anchor хелперы,
+  `DocumentDirty`/`noteSaved`/`refreshDirty`, `selectMatch`, собственная
+  find-навигация (`brd_find_next`-путь), `clampToDocument`,
+  `visualRow(ofRow:col:)`, `debugTotalRows`, `axisEnd`/`axisHome`,
+  `openReplaceGroup`, `blockAnchorRow`/`blockAnchorCell`, `ensureVisible`.
 

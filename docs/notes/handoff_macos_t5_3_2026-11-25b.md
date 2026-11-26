@@ -1,21 +1,24 @@
-# Handoff: T5.3 mac — состояние после M7 — 26.11.2026
+# Handoff: T5.3 mac — состояние после M8 (T5.3 закрыт) — 26.11.2026
 
 Сводный срез сессии: M2-аудит, M3 (block/axis), M4 (clipboard),
-M5 (split/wrap-нота), M6 (dirty/wrap/persist) и M7 (find). Состояние
-`main` — `9c391dd` плюс коммит M7-документов, дерево чистое.
-**M0–M7 закрыты**, все mac-тесты и strict perf зелёные. Дальше —
-**M8 (уборка/приёмка)**. Срезовые детали:
+M5 (split/wrap-нота), M6 (dirty/wrap/persist), M7 (find) и M8
+(уборка/диагностика/гейты). Состояние `main` — после коммита
+M8-документов, дерево чистое. **M0–M8 закрыты**: весь mac-слой правки
+работает на общем `BrdEditState`. Дальше — Windows-прогон `gate.bat`
+(общее ядро менялось), живая приёмка бандла и кандидаты T5.4; итог —
+`handoff_macos_t5_3_final_2026-11-26.md`. Срезовые детали:
 `handoff_macos_t5_3_2026-11-25.md` (M0/M1),
 `handoff_macos_t5_3_m2_2026-11-25.md` (M2),
 `handoff_macos_t5_3_m3_2026-11-25.md` (M3),
 `handoff_macos_t5_3_m4_2026-11-25.md` (M4),
 `handoff_macos_t5_3_m5_2026-11-25.md` (M5),
 `handoff_macos_t5_3_m6_2026-11-25.md` (M6),
-`handoff_macos_t5_3_m7_2026-11-26.md` (M7); планы
+`handoff_macos_t5_3_m7_2026-11-26.md` (M7),
+`handoff_macos_t5_3_final_2026-11-26.md` (итог); планы
 `plan_macos_t5_3_2026-11-25.md`, `..._m2/m3/m4/m5/m6_2026-11-25.md`,
-`plan_macos_t5_3_m7_2026-11-26.md`; аудиты
+`plan_macos_t5_3_m7/m8_2026-11-26.md`; аудиты
 `audit_macos_t5_3_m2/m3/m4_2026-11-25.md`,
-`audit_plan_macos_t5_3_m7_2026-11-26.md`.
+`audit_plan_macos_t5_3_m7/m8_2026-11-26.md`.
 
 ## 1. Что закрыто
 
@@ -52,10 +55,10 @@ M5 (split/wrap-нота), M6 (dirty/wrap/persist) и M7 (find). Состояни
   `testSplitCopy`/`testCompositionWrap`, monkey split-риг стартует с
   копии вида.
 - **M6 — dirty/wrap/persist.** Dirty — computed
-  `brd_edit_dirty(doc, savedOnce)`, `noteSaved` ставит
-  `brd_doc_mark_saved`; до первого save undo к загрузке остаётся
-  dirty (win), после save undo к точке сохранения тоже dirty
-  (`content_version` монотонен). Wrap-раскладка, анкор и скан —
+  `brd_edit_dirty(doc, false)` (маркер в документе ставит
+  `brd_doc_mark_saved` после успешной записи); до первого save undo к
+  загрузке остаётся dirty (win), после save undo к точке сохранения
+  тоже dirty (`content_version` монотонен). Wrap-раскладка, анкор и скан —
   core; платформенные поля удалены, `measureViewport` остался ради
   extents до кадра. Persist/MRU — core capture/restore с `HAS_SOURCE`
   (opts из сессии); под wrap хранится логическая строка верха и
@@ -66,6 +69,13 @@ M5 (split/wrap-нота), M6 (dirty/wrap/persist) и M7 (find). Состояни
   `findClear` — при любой смене query/flags/range. `goToDiagnostic` —
   core-команда `NEXT/PREV_ERROR` (bool, select+reveal+finish);
   replace остаётся платформенным.
+- **M8 — уборка/диагностика/гейты.** `DocumentDirty`/`noteSaved`/
+  `refreshDirty` снесены (dirty — маркер документа), `setVspace` → core,
+  `clampToDocument` удалён, мёртвые члены/алиасы сведены;
+  `MacSession.makePaneState()` (обе панели с бэкендом буфера);
+  `MacLog` — OOM-хук (`brd_oom_set_hook`) и `flo exit: N live blocks`
+  при закрытии сессии (`exitReport`); Release/ASan/`leaks`-гейты;
+  `ARCHITECTURE.md` и факты переписаны, журнал ротирован.
 
 ## 2. Инварианты и ловушки
 
@@ -125,12 +135,18 @@ M5 (split/wrap-нота), M6 (dirty/wrap/persist) и M7 (find). Состояни
   `build/CMakeFiles/**/*.swift.o` после изменений
   `BrdEditState`/`BrdFindMatch`.
 
-## 3. Что осталось (M8)
+## 3. Что осталось (после T5.3)
 
-1. **M8 — уборка и приёмка:** мёртвые поля/функции, `setVspace` →
-   core, OOM-hook на mac (`brd_oom_set_hook`), Release + strict perf +
-   ASan, живая приёмка бандла (только с разрешения автора);
-   пересмотреть `ARCHITECTURE.md` при необходимости.
+1. **Windows-прогон (обязателен):** общее ядро менялось (`max_scroll_h`
+   BLOCK без vspace, wrap-запись undo/redo многострочной группы,
+   wrap-запись ноты транзакции, каретка block delete/replace на активной
+   строке). `MSYS_NO_PATHCONV=1 cmd /c gate.bat`; подозреваемые кейсы —
+   `test_edit_win32` Block*/Axis*/Wrap*Undo*, monkey block/split.
+2. **Живая приёмка бандла** — только с разрешения автора (чек-лист в
+   `handoff_macos_t5_3_final_2026-11-26.md`).
+3. **Кандидаты T5.4:** upstream `setCaretCell`-фолбэка в core, общий
+   clipboard-хелпер P3, `BRED4_ASAN` для не-MSVC, зависимость
+   Swift-`.o` от core-заголовков, `canCopy` в core.
 
 ## 4. Проверки
 
@@ -161,15 +177,20 @@ strict perf: typing ~6.1 мс, caret_move 0.02, paste_64k ~14, lex ~215
   `FindController.swift` (core-навигация, capped collect),
   `EditView.swift` (scan-цикл, persist-opts, `gotoProblem`),
   `EditView+Debug.swift`, `AppController.swift` (`showSplit`),
-  `MacSession.swift`.
+  `MacSession.swift` (`makePaneState`, `exitReport`), `MacLog.swift`
+  (OOM-хук, `flo exit`), `main.swift`.
 - **Удалены безвозвратно:** `EditState+Axis.swift`; block/axis-машина
   правки; clipboard-движки; `forceCell`; `blockStarted`; `onEdit`;
   Swift-порт wrap-ноты (`wrapNoteEdit`/`wrapReconcile`/
   `applyWrapEdit`/`seriesField`); платформенные `wrapLayout`/
   `wrapDocId`/`wrapScanDone` и wrap-anchor хелперы; платформенный
-  `selectMatch` и собственная find-навигация.
+  `selectMatch` и собственная find-навигация; `DocumentDirty`/
+  `savedOnce`/`noteSaved`/`refreshDirty`; `clampToDocument`,
+  `axisEnd`/`axisHome`, `openReplaceGroup`, `blockAnchor*`,
+  `debugTotalRows`, `ensureVisible`, `documentPointer`.
 - **Тесты:** `test_edit_mac`, `test_view_mac`, `test_find_mac`,
   `test_session_mac`, `test_render_mac`, `test_monkey_mac`,
   `test_perf_mac`.
-- **Memo:** `memo/log-macos.md` (записи M2-аудита, M3–M7); факты
-  T5.3 — после M8.
+- **Memo:** `memo/log-macos.md` (M8; M2-аудит…M7 —
+  `archive/memo-log-macos-2026-11-26.md`); факты T5.3 —
+  `memo/facts-macos.md`, `memo/facts-common.md`.
