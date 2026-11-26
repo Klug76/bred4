@@ -111,6 +111,13 @@ bred4/
    fallback на встроенный диалог; путь длиннее `MAX_PATH` отклоняется с тостом.
    Системные диалоги следуют теме Windows, а не `dark_theme` (на Win11 при
    тёмной системе — тёмные), системный preview-pane не управляется приложением.
+5. **Причины файловых ошибок.** `win_file_read_bytes` и write-API отдают
+   Win32-код; `win_file_error_kind` маппит его в общий `BrdFileErrorKind`
+   (`src/core/brd_file_error.h`, без OS-типов и текстов). Win-текст и тост —
+   `Cannot open/save file (<reason>): <brief path>`; код и тег идут в лог.
+   TTY/mac позже дают свои мапперы (`errno`, `NSError`) в тот же enum. Строгий
+   `FILE_SHARE_READ` на чтении — отдельный backlog: файл, открытый другим
+   процессом на запись, сейчас не открывается.
    Save-контролы Encoding/EOL/BOM входят в customize-area: `Advise` до
    `IFileDialogCustomize::Add*`, live-включение BOM по выбранной кодировке через
    `IFileDialogControlEvents` (события приходят на реальный ввод; программные
