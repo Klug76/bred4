@@ -109,6 +109,10 @@ typedef struct {
      * applied hit live in the frame and core state. */
     bool         find_open;             /* widget open over this pane       */
     BrdFindRange find_range;            /* Find in Selection snapshot       */
+    uint64_t     find_query_hash;       /* sanitized pattern                */
+    uint32_t     find_query_flags;
+    bool         find_query_valid;
+    bool         find_flags_valid;
     bool         diag_tooltips;         /* per-type error tooltips */
     HWND         tip;
     TOOLINFOW    tip_ti;

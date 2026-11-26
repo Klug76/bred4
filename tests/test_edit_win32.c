@@ -929,6 +929,31 @@ UTEST(Edit, BlockViaKeyboardCommandsAndTypingDropsIt)
     ASSERT_TRUE(line_is(1, "abZ"));
 }
 
+UTEST(Edit, BlockPageMovesClampAndKeepColumn)
+{
+    ASSERT_TRUE(env_ensure());
+    open_text("l0\nl1\nl2\nl3\nl4\nl5\nl6\nl7\nl8\nl9\n"
+              "l10\nl11\nl12\nl13\nl14\nl15\nl16\nl17\nl18\nl19\n"
+              "l20\nl21\nl22\nl23\nl24\nl25\nl26\nl27\nl28\nl29\n"
+              "l30\nl31\nl32\nl33\nl34\nl35\nl36\nl37\nl38\nl39\n");
+    click_at_cell(0, 2.0f);
+
+    exec(BRED4CMD_BLOCK_PAGE_DOWN, true);
+    BrdView v = cur_view();
+    ASSERT_EQ(BRD_SEL_BLOCK, (int)v.sel_mode);
+    ASSERT_TRUE(v.blk_r1 > 0);
+    ASSERT_EQ(2, v.blk_c0);
+    ASSERT_EQ(2, v.blk_c1);
+
+    for (int i = 0; i < 10; i++) exec(BRED4CMD_BLOCK_PAGE_DOWN, true);
+    v = cur_view();
+    ASSERT_EQ(g_doc->line_count - 1, v.blk_r1);
+
+    for (int i = 0; i < 20; i++) exec(BRED4CMD_BLOCK_PAGE_UP, true);
+    v = cur_view();
+    ASSERT_TRUE(!v.has_selection || v.blk_r1 == 0);
+}
+
 UTEST(Edit, BlockCopyTabsWideShortRows)
 {
     ASSERT_TRUE(env_ensure());

@@ -340,26 +340,31 @@ void ensure_caret_visible(EditState *st)
 
 /* Cells of the pane's current single-line match (the widget's occlusion
  * query needs the same span the core reveal uses). */
-static bool match_cells(EditState *st, int32_t *out_s, int32_t *out_e)
+static bool match_span_cells(EditState *st, int32_t *out_r0, int32_t *out_s,
+                             int32_t *out_r1, int32_t *out_e)
 {
     BrdView *v = &st->core.view;
     if (!v->doc || v->sel_mode != BRD_SEL_STREAM) return false;
-    if (!v->has_selection || v->sel_row0 != v->sel_row1) return false;
-    *out_s = (int32_t)edit_cell_of_col(st, v->sel_row0, (uint32_t)v->sel_col0);
-    *out_e = (int32_t)edit_cell_of_col(st, v->sel_row1, (uint32_t)v->sel_col1);
+    if (!v->has_selection) return false;
+    if (v->sel_row0 > v->sel_row1) return false;
+    *out_r0 = v->sel_row0;
+    *out_r1 = v->sel_row1;
+    *out_s = (int32_t)edit_cell_of_col(st, v->sel_row0,
+                                       (uint32_t)v->sel_col0);
+    *out_e = (int32_t)edit_cell_of_col(st, v->sel_row1,
+                                       (uint32_t)v->sel_col1);
     return true;
 }
 
-/* Client-pixel box of the pane's current single-line match. A match that
- * wraps over several visual rows is expanded to the full width of the
- * intermediate rows: that is where its text is, and the caller only needs
- * a conservative overlap test. */
+/* Client-pixel box of the pane's current match. A match that wraps over
+ * several visual rows or spans several document rows is expanded to the
+ * full width: the caller only needs a conservative overlap test. */
 bool win_edit_match_rect(HWND hwnd, RECT *out)
 {
     EditState *st = (EditState *)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
     if (!st || !out) return false;
-    int32_t a, b;
-    if (!match_cells(st, &a, &b)) return false;
+    int32_t r0, r1, a, b;
+    if (!match_span_cells(st, &r0, &a, &r1, &b)) return false;
 
     /* a backward search puts the anchor at the match end: the box covers
      * the span between the two selection edges, not the anchor/caret */
@@ -374,19 +379,26 @@ bool win_edit_match_rect(HWND hwnd, RECT *out)
     RECT rc;
     GetClientRect(st->self, &rc);
 
+    bool multi = r1 != r0;
     float x0, x1, y0, y1;
     if (!wrap_on(st)) {
-        x0 = pl + (float)(S - v->h_scroll) * cw;
-        x1 = pl + (float)(E - v->h_scroll) * cw;
-        y0 = pt + (float)(v->sel_row0 - v->v_scroll) * lh;
-        y1 = y0 + lh;
+        if (multi) {
+            x0 = pl;
+            x1 = (float)rc.right - pr;
+        } else {
+            x0 = pl + (float)(S - v->h_scroll) * cw;
+            x1 = pl + (float)(E - v->h_scroll) * cw;
+        }
+        y0 = pt + (float)(r0 - v->v_scroll) * lh;
+        y1 = pt + (float)(r1 - v->v_scroll + 1) * lh;
     } else {
-        int32_t last = E > S ? E - 1 : E;
+        int32_t last = multi ? (E > 0 ? E - 1 : E)
+                             : (E > S ? E - 1 : E);
         uint64_t vS = brd_wrap_cell_to_visual(v->wrap_state, v->doc,
-                                             v->sel_row0, (uint32_t)S,
+                                             r0, (uint32_t)S,
                                              BRD_WRAP_AFFINITY_START);
         uint64_t vE = brd_wrap_cell_to_visual(v->wrap_state, v->doc,
-                                             v->sel_row1, (uint32_t)last,
+                                             r1, (uint32_t)last,
                                              BRD_WRAP_AFFINITY_START);
         BrdWrapRow ws, we;
         if (!brd_wrap_visual_to_row(v->wrap_state, v->doc, (int64_t)vS, &ws)
