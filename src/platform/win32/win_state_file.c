@@ -121,7 +121,11 @@ bool win_state_commit(const WinState *st, const WCHAR *tmp, const WCHAR *file,
                       const char *text, size_t len)
 {
     if (!st || !tmp || !file || !text) return false;
-    if (!win_file_write_bytes_direct(tmp, (const uint8_t *)text, len)) {
+    DWORD werr = 0;
+    if (!win_file_write_bytes_direct(tmp, (const uint8_t *)text, len, &werr)) {
+        const char *tag = win_file_error_tag(werr);
+        win_log(WIN_LOG_WARN, "state: write failed: %ls (err %lu/%s)", tmp,
+                (unsigned long)werr, tag ? tag : "other");
         DeleteFileW(tmp);
         return false;
     }

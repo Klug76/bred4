@@ -155,18 +155,28 @@ static bool write_and_commit_meta(const WCHAR *path, BrdEncoding enc,
         /* OOM already went through brd_oom_report; the toast is the user's
          * only signal for any serialize failure */
         win_log(WIN_LOG_ERROR, "%s: serialize failed: %ls", what, path);
-        win_toast_show_path(L"Save failed: ", path);
+        WCHAR msg[WIN_TOAST_TEXT_MAX];
+        win_file_error_message(L"Cannot save file", path,
+                               ERROR_NOT_ENOUGH_MEMORY, msg,
+                               sizeof msg / sizeof msg[0]);
+        win_toast_show(msg);
         return false;
     }
     bool ascii_bytes = !bom
         && enc != BRD_ENC_UTF16_LE && enc != BRD_ENC_UTF16_BE;
     for (size_t i = 0; ascii_bytes && i < len; i++)
         if (bytes[i] >= 0x80) ascii_bytes = false;
-    bool ok = win_file_write_atomic(path, bytes, len);
+    DWORD werr = 0;
+    bool ok = win_file_write_atomic(path, bytes, len, &werr);
     free(bytes);
     if (!ok) {
-        win_log(WIN_LOG_ERROR, "%s failed: %ls", what, path);
-        win_toast_show_path(L"Write failed: ", path);
+        const char *tag = win_file_error_tag(werr);
+        win_log(WIN_LOG_ERROR, "%s failed: %ls (err %lu/%s)", what, path,
+                (unsigned long)werr, tag ? tag : "other");
+        WCHAR msg[WIN_TOAST_TEXT_MAX];
+        win_file_error_message(L"Cannot save file", path, werr, msg,
+                               sizeof msg / sizeof msg[0]);
+        win_toast_show(msg);
         return false;
     }
     LARGE_INTEGER t1;

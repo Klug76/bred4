@@ -178,7 +178,8 @@ UTEST_F(IoFixture, AtomicSaveReplacesContent)
     FILETIME before;
     ASSERT_TRUE(creation_time(p, &before));
 
-    ASSERT_TRUE(win_file_write_atomic(p, (const uint8_t *)"new text", 8));
+    ASSERT_TRUE(win_file_write_atomic(p, (const uint8_t *)"new text", 8,
+                                      NULL));
 
     char buf[64];
     size_t len = 0;
@@ -202,7 +203,7 @@ UTEST_F(IoFixture, AtomicSaveLeavesUserTmpAlone)
     ASSERT_TRUE(write_all(p, "old"));
     ASSERT_TRUE(write_all(user_tmp, "user data"));
 
-    ASSERT_TRUE(win_file_write_atomic(p, (const uint8_t *)"new", 3));
+    ASSERT_TRUE(win_file_write_atomic(p, (const uint8_t *)"new", 3, NULL));
 
     char buf[64];
     size_t len = 0;
@@ -221,7 +222,7 @@ UTEST_F(IoFixture, AtomicSaveCreatesNewFile)
     ASSERT_TRUE(path_in(utest_fixture->dir, L"fresh.txt", p));
     ASSERT_EQ(INVALID_FILE_ATTRIBUTES, GetFileAttributesW(p));
 
-    ASSERT_TRUE(win_file_write_atomic(p, (const uint8_t *)"hello", 5));
+    ASSERT_TRUE(win_file_write_atomic(p, (const uint8_t *)"hello", 5, NULL));
 
     char buf[64];
     size_t len = 0;
@@ -240,7 +241,7 @@ UTEST_F(IoFixture, AtomicSaveKeepsMotwStream)
     if (!stream_write(p, L":Zone.Identifier", motw))
         UTEST_SKIP("volume has no alternate data streams");
 
-    ASSERT_TRUE(win_file_write_atomic(p, (const uint8_t *)"new", 3));
+    ASSERT_TRUE(win_file_write_atomic(p, (const uint8_t *)"new", 3, NULL));
 
     char buf[128];
     size_t len = 0;
@@ -261,7 +262,7 @@ UTEST_F(IoFixture, AtomicSaveKeepsHardLinks)
         UTEST_SKIP("volume has no hard links");
     ASSERT_EQ(2ul, link_count(p));
 
-    ASSERT_TRUE(win_file_write_atomic(p, (const uint8_t *)"new", 3));
+    ASSERT_TRUE(win_file_write_atomic(p, (const uint8_t *)"new", 3, NULL));
 
     char buf[64];
     size_t len = 0;
@@ -287,7 +288,10 @@ UTEST_F(IoFixture, AtomicSaveFailureKeepsOriginal)
     HANDLE hold = CreateFileW(p, GENERIC_READ, 0, NULL, OPEN_EXISTING,
                               FILE_ATTRIBUTE_NORMAL, NULL);
     ASSERT_TRUE(hold != INVALID_HANDLE_VALUE);
-    ASSERT_FALSE(win_file_write_atomic(p, (const uint8_t *)"new text", 8));
+    DWORD err = 0;
+    ASSERT_FALSE(win_file_write_atomic(p, (const uint8_t *)"new text", 8,
+                                       &err));
+    ASSERT_EQ((DWORD)ERROR_SHARING_VIOLATION, err);
     CloseHandle(hold);
 
     char buf[64];
@@ -298,7 +302,8 @@ UTEST_F(IoFixture, AtomicSaveFailureKeepsOriginal)
     ASSERT_EQ(0u, count_spec(utest_fixture->dir, L"*.tmp"));
 
     /* the failed attempt must not poison the next save */
-    ASSERT_TRUE(win_file_write_atomic(p, (const uint8_t *)"new text", 8));
+    ASSERT_TRUE(win_file_write_atomic(p, (const uint8_t *)"new text", 8,
+                                      NULL));
     ASSERT_TRUE(read_all(p, buf, sizeof buf, &len));
     ASSERT_EQ(8u, len);
     ASSERT_TRUE(memcmp(buf, "new text", 8) == 0);
@@ -370,6 +375,143 @@ UTEST(PathBrief, KeepsHeadAndTail)
     win_path_brief(L"C:\\dir\\file.txt", 10, out);
     ASSERT_TRUE(wcslen(out) <= 10);
     ASSERT_TRUE(wcsstr(out, L"txt") != NULL);
+}
+
+UTEST(FileError, TextMapsCommonCodes)
+{
+    WCHAR text[128];
+    win_file_error_text(ERROR_FILE_NOT_FOUND, text, ARRAYSIZE(text));
+    ASSERT_EQ(0, wcscmp(text, L"file not found"));
+    win_file_error_text(ERROR_ACCESS_DENIED, text, ARRAYSIZE(text));
+    ASSERT_EQ(0, wcscmp(text, L"access is denied"));
+    win_file_error_text(ERROR_SHARING_VIOLATION, text, ARRAYSIZE(text));
+    ASSERT_EQ(0, wcscmp(text, L"the file is in use by another program"));
+    win_file_error_text(ERROR_DISK_FULL, text, ARRAYSIZE(text));
+    ASSERT_EQ(0, wcscmp(text, L"the disk is full"));
+    win_file_error_text(ERROR_FILE_TOO_LARGE, text, ARRAYSIZE(text));
+    ASSERT_EQ(0, wcscmp(text, L"the file is too large"));
+
+    ASSERT_EQ(BRD_FILE_ERR_IN_USE,
+              (int)win_file_error_kind(ERROR_SHARING_VIOLATION));
+    ASSERT_EQ(0, strcmp(win_file_error_tag(ERROR_SHARING_VIOLATION),
+                        "in_use"));
+    ASSERT_EQ(BRD_FILE_ERR_OUT_OF_MEMORY,
+              (int)win_file_error_kind(ERROR_NOT_ENOUGH_MEMORY));
+}
+
+UTEST(FileError, UnknownCodeKeepsNumber)
+{
+    WCHAR text[128];
+    win_file_error_text(12345, text, ARRAYSIZE(text));
+    ASSERT_EQ(0, wcscmp(text, L"system error 12345"));
+    ASSERT_EQ(BRD_FILE_ERR_OTHER, (int)win_file_error_kind(12345));
+    ASSERT_TRUE(win_file_error_tag(12345) == NULL);
+}
+
+UTEST(FileError, MessagePutsReasonBeforePath)
+{
+    WCHAR msg[MAX_PATH + 32];
+    win_file_error_message(L"Cannot open file", L"C:\\dir\\file.txt",
+                           ERROR_SHARING_VIOLATION, msg, ARRAYSIZE(msg));
+    ASSERT_EQ(0, wcscmp(msg, L"Cannot open file "
+                             L"(the file is in use by another program): "
+                             L"C:\\dir\\file.txt"));
+}
+
+UTEST(FileError, MessageBriefsLongPath)
+{
+    WCHAR path[MAX_PATH] = L"C:\\";
+    for (int i = 0; i < 12; i++) wcscat(path, L"directory\\");
+    wcscat(path, L"leaf.txt");
+
+    WCHAR msg[80];
+    win_file_error_message(L"Cannot save file", path, ERROR_ACCESS_DENIED,
+                           msg, ARRAYSIZE(msg));
+    ASSERT_TRUE(wcslen(msg) < ARRAYSIZE(msg));
+    ASSERT_TRUE(wcsstr(msg, L"access is denied") != NULL);
+    ASSERT_TRUE(wcsstr(msg, L"leaf.txt") != NULL);
+}
+
+UTEST_F(IoFixture, ReadMissingFileReportsNotFound)
+{
+    WCHAR p[MAX_PATH];
+    ASSERT_TRUE(path_in(utest_fixture->dir, L"missing.txt", p));
+
+    uint8_t *buf = NULL;
+    size_t len = 0;
+    DWORD err = 0;
+    ASSERT_FALSE(win_file_read_bytes(p, &buf, &len, NULL, &err));
+    ASSERT_TRUE(buf == NULL);
+    ASSERT_EQ((DWORD)ERROR_FILE_NOT_FOUND, err);
+    ASSERT_EQ(BRD_FILE_ERR_NOT_FOUND, (int)win_file_error_kind(err));
+}
+
+UTEST_F(IoFixture, ReadLockedFileReportsSharingViolation)
+{
+    WCHAR p[MAX_PATH];
+    ASSERT_TRUE(path_in(utest_fixture->dir, L"locked.txt", p));
+    ASSERT_TRUE(write_all(p, "payload"));
+
+    HANDLE hold = CreateFileW(p, GENERIC_READ, 0, NULL, OPEN_EXISTING,
+                              FILE_ATTRIBUTE_NORMAL, NULL);
+    ASSERT_TRUE(hold != INVALID_HANDLE_VALUE);
+
+    uint8_t *buf = NULL;
+    size_t len = 0;
+    DWORD err = 0;
+    ASSERT_FALSE(win_file_read_bytes(p, &buf, &len, NULL, &err));
+    ASSERT_EQ((DWORD)ERROR_SHARING_VIOLATION, err);
+    ASSERT_EQ(BRD_FILE_ERR_IN_USE, (int)win_file_error_kind(err));
+    CloseHandle(hold);
+}
+
+UTEST_F(IoFixture, DirectWriteLockedFileReportsSharingViolation)
+{
+    WCHAR p[MAX_PATH];
+    ASSERT_TRUE(path_in(utest_fixture->dir, L"locked-direct.txt", p));
+    ASSERT_TRUE(write_all(p, "payload"));
+
+    HANDLE hold = CreateFileW(p, GENERIC_READ, 0, NULL, OPEN_EXISTING,
+                              FILE_ATTRIBUTE_NORMAL, NULL);
+    ASSERT_TRUE(hold != INVALID_HANDLE_VALUE);
+
+    DWORD err = 0;
+    ASSERT_FALSE(win_file_write_bytes_direct(
+        p, (const uint8_t *)"new", 3, &err));
+    ASSERT_EQ((DWORD)ERROR_SHARING_VIOLATION, err);
+    CloseHandle(hold);
+}
+
+UTEST_F(IoFixture, DirectWriteReadOnlyFileReportsAccessDenied)
+{
+    WCHAR p[MAX_PATH];
+    ASSERT_TRUE(path_in(utest_fixture->dir, L"readonly.txt", p));
+    ASSERT_TRUE(write_all(p, "payload"));
+    ASSERT_TRUE(SetFileAttributesW(p, FILE_ATTRIBUTE_READONLY));
+
+    DWORD err = 0;
+    ASSERT_FALSE(win_file_write_bytes_direct(
+        p, (const uint8_t *)"new", 3, &err));
+    ASSERT_EQ((DWORD)ERROR_ACCESS_DENIED, err);
+    ASSERT_EQ(BRD_FILE_ERR_ACCESS_DENIED, (int)win_file_error_kind(err));
+
+    SetFileAttributesW(p, FILE_ATTRIBUTE_NORMAL);
+}
+
+UTEST_F(IoFixture, WriteSuccessClearsOutErr)
+{
+    WCHAR p[MAX_PATH];
+    ASSERT_TRUE(path_in(utest_fixture->dir, L"clears.txt", p));
+    ASSERT_TRUE(write_all(p, "payload"));
+
+    DWORD err = ERROR_ACCESS_DENIED;
+    ASSERT_TRUE(win_file_write_atomic(p, (const uint8_t *)"new", 3, &err));
+    ASSERT_EQ(0u, err);
+
+    err = ERROR_SHARING_VIOLATION;
+    ASSERT_TRUE(win_file_write_bytes_direct(p, (const uint8_t *)"new2", 4,
+                                            &err));
+    ASSERT_EQ(0u, err);
 }
 
 UTEST_STATE();

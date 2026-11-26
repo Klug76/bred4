@@ -9,6 +9,8 @@
  * or a click dismisses the current message.
  */
 
+#define WIN_TOAST_TEXT_MAX (MAX_PATH + 32)
+
 BOOL win_toast_init(HWND parent, HINSTANCE inst);
 
 /* Position the line above the status bar (call from layout). */

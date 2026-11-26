@@ -522,9 +522,13 @@ bool win_recovery_write(BrdDoc *doc, const RecoveryInfo *info,
         { hdr, header_size },
         { snap, snap_len },
     };
-    bool ok = win_file_write_parts_direct(tmp, parts, 2);
+    DWORD werr = 0;
+    bool ok = win_file_write_parts_direct(tmp, parts, 2, &werr);
     free(snap);
     if (!ok) {
+        const char *tag = win_file_error_tag(werr);
+        win_log(WIN_LOG_ERROR, "recovery: write failed: %ls (err %lu/%s)",
+                tmp, (unsigned long)werr, tag ? tag : "other");
         DeleteFileW(tmp);
         return false;
     }

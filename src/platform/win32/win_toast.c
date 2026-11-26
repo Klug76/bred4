@@ -9,7 +9,7 @@
 #define TOAST_CLASS  L"Bred4ToastWnd"
 #define TOAST_TIMER  7     /* app-unique id */
 #define TOAST_QUEUE  3
-#define TOAST_TEXT   (MAX_PATH + 32)   /* lead + the path the app can hold */
+/* ── toast strip window ───────────────────────────────────────────── */
 
 static HWND   g_wnd;
 static HFONT  g_font;
@@ -22,7 +22,7 @@ static bool   g_swipe_on;
 static int    g_swipe_x0;
 
 typedef struct {
-    WCHAR text[TOAST_TEXT];
+    WCHAR text[WIN_TOAST_TEXT_MAX];
     int   path_off;         /* 0 = plain message */
 } ToastMsg;
 
@@ -32,7 +32,7 @@ static bool   g_active;     /* the countdown runs only while the app is active *
 
 #ifdef WIN_TOAST_TEST
 static unsigned g_test_count;
-static WCHAR    g_test_last[TOAST_TEXT];
+static WCHAR    g_test_last[WIN_TOAST_TEXT_MAX];
 static int      g_test_path_off;
 
 void win_toast_test_reset(void)
@@ -218,8 +218,8 @@ static void toast_push(const WCHAR *text, int path_off)
     if (!text || !text[0]) return;
 #ifdef WIN_TOAST_TEST
     g_test_count++;
-    wcsncpy(g_test_last, text, TOAST_TEXT - 1);
-    g_test_last[TOAST_TEXT - 1] = 0;
+    wcsncpy(g_test_last, text, WIN_TOAST_TEXT_MAX - 1);
+    g_test_last[WIN_TOAST_TEXT_MAX - 1] = 0;
     g_test_path_off = path_off;
 #endif
     if (!g_wnd) return;
@@ -230,8 +230,8 @@ static void toast_push(const WCHAR *text, int path_off)
         g_count = TOAST_QUEUE - 1;
     }
     ToastMsg *m = &g_queue[g_count];
-    wcsncpy(m->text, text, TOAST_TEXT - 1);
-    m->text[TOAST_TEXT - 1] = 0;
+    wcsncpy(m->text, text, WIN_TOAST_TEXT_MAX - 1);
+    m->text[WIN_TOAST_TEXT_MAX - 1] = 0;
     m->path_off = path_off;
     g_count++;
     if (g_count == 1) {
@@ -249,11 +249,12 @@ static void toast_push(const WCHAR *text, int path_off)
 void win_toast_show_path(const WCHAR *lead, const WCHAR *path)
 {
     if (!lead || !path || !path[0]) return;
-    WCHAR text[TOAST_TEXT];
+    WCHAR text[WIN_TOAST_TEXT_MAX];
     size_t off = wcslen(lead);
-    if (off > (size_t)TOAST_TEXT - 2) off = (size_t)TOAST_TEXT - 2;
+    if (off > (size_t)WIN_TOAST_TEXT_MAX - 2)
+        off = (size_t)WIN_TOAST_TEXT_MAX - 2;
     wmemcpy(text, lead, off);
-    size_t room = (size_t)TOAST_TEXT - 1 - off;
+    size_t room = (size_t)WIN_TOAST_TEXT_MAX - 1 - off;
     size_t len = wcslen(path);
     if (len > room) len = room;
     wmemcpy(text + off, path, len);

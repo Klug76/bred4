@@ -1,6 +1,7 @@
 #define _CRT_SECURE_NO_WARNINGS
 #include "win_file_io.h"
 #include "win_log.h"
+#include <stdio.h>
 #include <wchar.h>
 
 bool win_file_read_bytes(const WCHAR *path, uint8_t **out, size_t *out_len,
@@ -64,37 +65,70 @@ bool win_file_read_bytes(const WCHAR *path, uint8_t **out, size_t *out_len,
     return true;
 }
 
+static void file_err_set(DWORD *out_err, DWORD err)
+{
+    if (out_err && *out_err == 0)
+        *out_err = err ? err : ERROR_GEN_FAILURE;
+}
+
 static bool write_parts_handle(HANDLE f, const WCHAR *path,
-                               const WinFilePart *parts, size_t count)
+                               const WinFilePart *parts, size_t count,
+                               DWORD *out_err)
 {
     BOOL ok = TRUE;
+    DWORD err = 0;
     for (size_t i = 0; ok && i < count; i++) {
         const uint8_t *p = parts[i].bytes;
         size_t left = parts[i].len;
-        if (left && !p) { ok = FALSE; break; }
+        if (left && !p) {
+            err = ERROR_INVALID_PARAMETER;
+            win_log(WIN_LOG_ERROR, "write failed: %ls (err %lu)",
+                    path, (unsigned long)err);
+            ok = FALSE;
+            break;
+        }
         while (ok && left) {
             DWORD chunk = left > 0x40000000u ? 0x40000000u : (DWORD)left;
             DWORD written = 0;
             ok = WriteFile(f, p, chunk, &written, NULL);
-            if (ok && written != chunk) ok = FALSE;
+            if (ok && written != chunk) {
+                ok = FALSE;
+                err = ERROR_WRITE_FAULT;
+                win_log(WIN_LOG_ERROR, "write failed: %ls (err %lu)",
+                        path, (unsigned long)err);
+            } else if (!ok) {
+                err = GetLastError();
+                win_log(WIN_LOG_ERROR, "write failed: %ls (err %lu)",
+                        path, (unsigned long)err);
+            }
             p += chunk;
             left -= chunk;
         }
     }
     if (ok && !FlushFileBuffers(f)) {
+        err = GetLastError();
         win_log(WIN_LOG_ERROR, "flush failed: %ls (err %lu)",
-                path, GetLastError());
+                path, (unsigned long)err);
         ok = FALSE;
     }
-    if (!ok)
+    if (!ok && err == 0) {
+        err = ERROR_GEN_FAILURE;
         win_log(WIN_LOG_ERROR, "write failed: %ls (err %lu)",
-                path, GetLastError());
+                path, (unsigned long)err);
+    }
+    if (!ok) file_err_set(out_err, err);
     return ok != FALSE;
 }
 
 bool win_file_write_parts_direct(const WCHAR *path, const WinFilePart *parts,
-                                 size_t count)
+                                 size_t count, DWORD *out_err)
 {
+    if (out_err) *out_err = 0;
+    if (!path || !path[0] || (!parts && count)) {
+        file_err_set(out_err, ERROR_INVALID_PARAMETER);
+        return false;
+    }
+
     /* TRUNCATE_EXISTING keeps the file object, so NTFS streams/MOTW of an
      * existing file survive; a NEW name has nothing to truncate — create it */
     HANDLE f = CreateFileW(path, GENERIC_WRITE, FILE_SHARE_READ, NULL,
@@ -103,26 +137,32 @@ bool win_file_write_parts_direct(const WCHAR *path, const WinFilePart *parts,
         f = CreateFileW(path, GENERIC_WRITE, FILE_SHARE_READ, NULL,
                         CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
     if (f == INVALID_HANDLE_VALUE) {
+        DWORD err = GetLastError();
+        file_err_set(out_err, err);
         win_log(WIN_LOG_ERROR, "write open failed: %ls (err %lu)",
-                path, GetLastError());
+                path, (unsigned long)err);
         return false;
     }
-    bool ok = write_parts_handle(f, path, parts, count);
+    bool ok = write_parts_handle(f, path, parts, count, out_err);
     CloseHandle(f);
     return ok;
 }
 
 bool win_file_write_bytes_direct(const WCHAR *path, const uint8_t *bytes,
-                                 size_t len)
+                                 size_t len, DWORD *out_err)
 {
     WinFilePart part = { bytes, len };
-    return win_file_write_parts_direct(path, &part, 1);
+    return win_file_write_parts_direct(path, &part, 1, out_err);
 }
 
 bool win_file_write_atomic(const WCHAR *path, const uint8_t *bytes,
-                           size_t len)
+                           size_t len, DWORD *out_err)
 {
-    if (!path || !path[0]) return false;
+    if (out_err) *out_err = 0;
+    if (!path || !path[0]) {
+        file_err_set(out_err, ERROR_INVALID_PARAMETER);
+        return false;
+    }
 
     DWORD attrs = GetFileAttributesW(path);
     bool exists = attrs != INVALID_FILE_ATTRIBUTES;
@@ -146,7 +186,7 @@ bool win_file_write_atomic(const WCHAR *path, const uint8_t *bytes,
              * keep the old contents, a symlink would be replaced itself */
             win_log(WIN_LOG_INFO, "save: linked target, writing in place: %ls",
                     path);
-            return win_file_write_bytes_direct(path, bytes, len);
+            return win_file_write_bytes_direct(path, bytes, len, out_err);
         }
     }
 
@@ -165,7 +205,7 @@ bool win_file_write_atomic(const WCHAR *path, const uint8_t *bytes,
         if (k <= 0 || k >= MAX_PATH) {
             win_log(WIN_LOG_WARN, "save: no room for a temp name, in place: %ls",
                     path);
-            return win_file_write_bytes_direct(path, bytes, len);
+            return win_file_write_bytes_direct(path, bytes, len, out_err);
         }
         f = CreateFileW(tmp, GENERIC_WRITE, 0, NULL, CREATE_NEW,
                         FILE_ATTRIBUTE_NORMAL, NULL);
@@ -183,14 +223,15 @@ bool win_file_write_atomic(const WCHAR *path, const uint8_t *bytes,
             win_log(WIN_LOG_WARN,
                     "save: temp open failed: %ls (err %lu), writing in place",
                     tmp, tmp_err);
-            return win_file_write_bytes_direct(path, bytes, len);
+            return win_file_write_bytes_direct(path, bytes, len, out_err);
         }
         win_log(WIN_LOG_ERROR, "save: temp open failed: %ls (err %lu)",
-                tmp, tmp_err);
+                tmp, (unsigned long)tmp_err);
+        file_err_set(out_err, tmp_err);
         return false;
     }
     WinFilePart part = { bytes, len };
-    bool ok = write_parts_handle(f, tmp, &part, 1);
+    bool ok = write_parts_handle(f, tmp, &part, 1, out_err);
     CloseHandle(f);
     if (!ok) {
         DeleteFileW(tmp);
@@ -206,7 +247,8 @@ bool win_file_write_atomic(const WCHAR *path, const uint8_t *bytes,
             DWORD err = GetLastError();
             DeleteFileW(tmp);
             win_log(WIN_LOG_ERROR, "replace failed: %ls (err %lu)",
-                    path, err);
+                    path, (unsigned long)err);
+            file_err_set(out_err, err);
             return false;
         }
         return true;
@@ -217,10 +259,152 @@ bool win_file_write_atomic(const WCHAR *path, const uint8_t *bytes,
         DWORD err = GetLastError();
         DeleteFileW(tmp);
         win_log(WIN_LOG_ERROR, "write move failed: %ls (err %lu)",
-                path, err);
+                path, (unsigned long)err);
+        file_err_set(out_err, err);
         return false;
     }
     return true;
+}
+
+BrdFileErrorKind win_file_error_kind(DWORD err)
+{
+    switch (err) {
+    case 0: return BRD_FILE_ERR_NONE;
+    case ERROR_FILE_NOT_FOUND: return BRD_FILE_ERR_NOT_FOUND;
+    case ERROR_PATH_NOT_FOUND:
+    case ERROR_INVALID_DRIVE: return BRD_FILE_ERR_PATH_NOT_FOUND;
+    case ERROR_ACCESS_DENIED:
+    case ERROR_NETWORK_ACCESS_DENIED: return BRD_FILE_ERR_ACCESS_DENIED;
+    case ERROR_CANNOT_MAKE: return BRD_FILE_ERR_CANNOT_CREATE;
+    case ERROR_SHARING_VIOLATION:
+    case ERROR_LOCK_VIOLATION:
+    case ERROR_SHARING_BUFFER_EXCEEDED: return BRD_FILE_ERR_IN_USE;
+    case ERROR_DISK_FULL:
+    case ERROR_HANDLE_DISK_FULL: return BRD_FILE_ERR_DISK_FULL;
+    case ERROR_WRITE_PROTECT: return BRD_FILE_ERR_READ_ONLY;
+    case ERROR_FILE_TOO_LARGE: return BRD_FILE_ERR_TOO_LARGE;
+    case ERROR_INVALID_NAME:
+    case ERROR_BAD_PATHNAME:
+    case ERROR_INVALID_PARAMETER: return BRD_FILE_ERR_BAD_NAME;
+    case ERROR_FILENAME_EXCED_RANGE: return BRD_FILE_ERR_NAME_TOO_LONG;
+    case ERROR_READ_FAULT:
+    case ERROR_CRC:
+    case ERROR_SECTOR_NOT_FOUND: return BRD_FILE_ERR_READ_FAILED;
+    case ERROR_WRITE_FAULT: return BRD_FILE_ERR_WRITE_FAILED;
+    case ERROR_NOT_READY:
+    case ERROR_DEVICE_NOT_CONNECTED: return BRD_FILE_ERR_DEVICE_NOT_READY;
+    case ERROR_BAD_NETPATH:
+    case ERROR_BAD_NET_NAME:
+    case ERROR_UNEXP_NET_ERR:
+    case ERROR_NETNAME_DELETED:
+    case ERROR_NETWORK_UNREACHABLE:
+    case ERROR_HOST_UNREACHABLE: return BRD_FILE_ERR_NETWORK;
+    case ERROR_NOT_ENOUGH_MEMORY:
+    case ERROR_NO_SYSTEM_RESOURCES: return BRD_FILE_ERR_OUT_OF_MEMORY;
+    case ERROR_FILE_EXISTS:
+    case ERROR_ALREADY_EXISTS: return BRD_FILE_ERR_EXISTS;
+    case ERROR_DIRECTORY: return BRD_FILE_ERR_IS_DIRECTORY;
+    default: return BRD_FILE_ERR_OTHER;
+    }
+}
+
+static const WCHAR *file_error_kind_text(BrdFileErrorKind kind)
+{
+    switch (kind) {
+    case BRD_FILE_ERR_NONE:            return L"no error";
+    case BRD_FILE_ERR_NOT_FOUND:       return L"file not found";
+    case BRD_FILE_ERR_PATH_NOT_FOUND:  return L"path not found";
+    case BRD_FILE_ERR_ACCESS_DENIED:   return L"access is denied";
+    case BRD_FILE_ERR_CANNOT_CREATE:   return L"the file could not be created";
+    case BRD_FILE_ERR_IN_USE:          return L"the file is in use by another program";
+    case BRD_FILE_ERR_DISK_FULL:       return L"the disk is full";
+    case BRD_FILE_ERR_READ_ONLY:       return L"the disk or file is write-protected";
+    case BRD_FILE_ERR_TOO_LARGE:       return L"the file is too large";
+    case BRD_FILE_ERR_BAD_NAME:        return L"the file name or path is not valid";
+    case BRD_FILE_ERR_NAME_TOO_LONG:   return L"the file name or path is too long";
+    case BRD_FILE_ERR_READ_FAILED:     return L"the file could not be read";
+    case BRD_FILE_ERR_WRITE_FAILED:    return L"the file could not be written";
+    case BRD_FILE_ERR_DEVICE_NOT_READY:return L"the drive is not ready";
+    case BRD_FILE_ERR_NETWORK:         return L"the network path is unavailable";
+    case BRD_FILE_ERR_OUT_OF_MEMORY:   return L"not enough memory";
+    case BRD_FILE_ERR_EXISTS:          return L"a file with this name already exists";
+    case BRD_FILE_ERR_IS_DIRECTORY:    return L"the path is a directory";
+    case BRD_FILE_ERR_OTHER:
+    default:                           return NULL;
+    }
+}
+
+static const char *file_error_kind_tag(BrdFileErrorKind kind)
+{
+    switch (kind) {
+    case BRD_FILE_ERR_NONE:            return "none";
+    case BRD_FILE_ERR_NOT_FOUND:       return "not_found";
+    case BRD_FILE_ERR_PATH_NOT_FOUND:  return "path_not_found";
+    case BRD_FILE_ERR_ACCESS_DENIED:   return "access_denied";
+    case BRD_FILE_ERR_CANNOT_CREATE:   return "cannot_create";
+    case BRD_FILE_ERR_IN_USE:          return "in_use";
+    case BRD_FILE_ERR_DISK_FULL:       return "disk_full";
+    case BRD_FILE_ERR_READ_ONLY:       return "read_only";
+    case BRD_FILE_ERR_TOO_LARGE:       return "too_large";
+    case BRD_FILE_ERR_BAD_NAME:        return "bad_name";
+    case BRD_FILE_ERR_NAME_TOO_LONG:   return "name_too_long";
+    case BRD_FILE_ERR_READ_FAILED:     return "read_failed";
+    case BRD_FILE_ERR_WRITE_FAILED:    return "write_failed";
+    case BRD_FILE_ERR_DEVICE_NOT_READY:return "device_not_ready";
+    case BRD_FILE_ERR_NETWORK:         return "network";
+    case BRD_FILE_ERR_OUT_OF_MEMORY:   return "out_of_memory";
+    case BRD_FILE_ERR_EXISTS:          return "exists";
+    case BRD_FILE_ERR_IS_DIRECTORY:    return "is_directory";
+    case BRD_FILE_ERR_OTHER:
+    default:                           return NULL;
+    }
+}
+
+void win_file_error_text(DWORD err, WCHAR *out, size_t cap)
+{
+    if (!out || cap == 0) return;
+    const WCHAR *text = file_error_kind_text(win_file_error_kind(err));
+    if (text) {
+        wcsncpy(out, text, cap - 1);
+        out[cap - 1] = 0;
+        return;
+    }
+    swprintf(out, cap, L"system error %lu", (unsigned long)err);
+    out[cap - 1] = 0;
+}
+
+const char *win_file_error_tag(DWORD err)
+{
+    return file_error_kind_tag(win_file_error_kind(err));
+}
+
+static void w_append(WCHAR *dst, size_t cap, size_t *pos, const WCHAR *src)
+{
+    while (src && *src && *pos + 1 < cap) dst[(*pos)++] = *src++;
+    dst[*pos] = 0;
+}
+
+void win_file_error_message(const WCHAR *lead, const WCHAR *path,
+                            DWORD err, WCHAR *out, size_t cap)
+{
+    if (!out || cap == 0) return;
+    out[0] = 0;
+    WCHAR reason[96];
+    win_file_error_text(err, reason, sizeof reason / sizeof reason[0]);
+    size_t o = 0;
+    w_append(out, cap, &o, lead && lead[0] ? lead : L"File error");
+    w_append(out, cap, &o, L" (");
+    w_append(out, cap, &o, reason);
+    w_append(out, cap, &o, L")");
+    if (path && path[0]) {
+        w_append(out, cap, &o, L": ");
+        size_t room = cap > o + 1 ? cap - o - 1 : 0;
+        if (room > 0) {
+            WCHAR brief[MAX_PATH];
+            win_path_brief(path, room, brief);
+            w_append(out, cap, &o, brief);
+        }
+    }
 }
 
 bool win_file_stat_ex(const WCHAR *path, WinFileStat *out)
