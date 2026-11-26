@@ -459,9 +459,13 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
   `drag_to`/`drag_end`, hit `BrdEditHit`); платформа делает пиксельный hit-test,
   capture и автоскролл, отдельных `dragging/drag_block/word_drag` больше нет.
   Поиск и применение попадания (выделение + reveal) — в core
-  (`brd_edit_find`/`_live`/`_state`, `brd_edit_select_match`/
-  `brd_edit_reveal_match`); платформа санитизирует паттерн, логирует, держит
-  виджет/счётчик/prefill и замену на doc-API + sel-snap.
+  (`brd_edit_find`/`_next`/`_live`/`_state`/`_total`, `brd_edit_select_match`/
+  `brd_edit_reveal_match`); шаблон может быть многострочным (спан
+  `BrdFindMatch.end_row/end_col`), быстрая навигация не считает total
+  (`BRD_FIND_TOTAL_UNKNOWN`, досчёт — `brd_edit_find_total`); платформа
+  декодирует escape-конвенцию полей, санитизирует паттерн, логирует, держит
+  виджет/счётчик/prefill, замена — doc-API (многострочная — через
+  `brd_doc_replace_block`).
 - Мульти-каретка (Т14, 2026-11-18): `BLOCK` с `blk_c0 == blk_c1` и
   `blk_r0 < blk_r1` — выровненная ось, по каретке на строку в общей клетке;
   короткие строки виртуальны, X-координата не рассыпается (поведение большой
