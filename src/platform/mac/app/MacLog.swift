@@ -58,12 +58,15 @@ enum MacLog {
         logger.fault("\(line, privacy: .public)")
     }
 
+    /* A clean exit is logged at notice level: info-only entries are not
+     * persisted once the process is gone, so the last line of a run would
+     * be lost exactly when a support report needs it. */
     private static func defaultPoolExit(_ line: String, _ leak: Bool) {
         fputs(line + "\n", stderr)
         if leak {
             logger.fault("\(line, privacy: .public)")
         } else {
-            logger.info("\(line, privacy: .public)")
+            logger.notice("\(line, privacy: .public)")
         }
     }
 }

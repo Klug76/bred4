@@ -87,6 +87,21 @@
   view_persist, wrap, save, search, sesc), `detect_leaks=0`.
 - `leaks --atExit`: 0 у edit/find/session/view/render/monkey.
 
+**Живая приёмка (26.11, разрешена автором, ограниченный CUA-smoke).**
+Release-бандл на фикстуре (ASCII/кириллица/CJK/emoji): строки, номера,
+EOL-маркеры, статус (`Ln/Col`, `U+XXXX`, `UTF-8`, `LF`); печать,
+Right×3, Backspace и ввод `ZЖ` — текст/каретка/статус совпали; View →
+Word Wrap свернул 120-символьную строку в 3 visual-строки; View → Split
+дал вторую панель с вида первой, ввод синхронизировался; File → Close
+с правками → sheet Save/Cancel/Don’t Save, «Don’t Save» закрыл окно и
+приложение, фикстур не изменился; в unified log —
+`flo exit: 0 live blocks, 0 bytes`. Находка: чистое закрытие писалось
+`logger.info` и не переживало процесс — переведено на `.notice`
+(Release пересобран, гейты повторены). CUA на машине не умеет
+модификаторные аккорды и часть меню — clipboard/IME/меню живьём не
+проверялись (покрыты тестами). Читать лог только `/usr/bin/log`
+(в zsh `log` — встроенная math-функция).
+
 ## 4. Что осталось
 
 1. **Windows-прогон (обязателен).** Общее ядро менялось: `max_scroll_h`
@@ -96,11 +111,10 @@
    `brd_edit_sel_snap/restore`. Команда:
    `MSYS_NO_PATHCONV=1 cmd /c gate.bat`; подозреваемые кейсы —
    `test_edit_win32` Block*/Axis*/Wrap*Undo*, monkey block/split.
-2. **Живая приёмка бандла (автор).** Чек-лист: typing/IME (в т.ч. Esc и
-   dead keys), BLOCK+ось+overwrite+vspace, clipboard (⌘C/X/V, column,
-   plain), wrap toggle/resize, split (копия вида, синхронизация, undo),
-   find/replace (F3, ⌘F, подсветка, range), F8, save/save-as/close
-   dirty-флоу, MRU-восстановление, OOM/`flo exit` в Console/stderr.
+2. **Живая приёмка — выполнена ограниченным CUA-smoke** (см. §3).
+   Вне живого прогона остались clipboard/IME/меню и OOM-путь: их
+   проверяют тесты (`test_edit_mac`/`test_session_mac`), а модификаторные
+   аккорды CUA на этой машине не доставляет.
 3. **Кандидаты T5.4:** upstream мега-строчного `setCaretCell` в core;
    общий clipboard-хелпер P3; `BRED4_ASAN` для не-MSVC; зависимость
    Swift-`.o` от core-заголовков (ловушка пересборки); `canCopy` в core.

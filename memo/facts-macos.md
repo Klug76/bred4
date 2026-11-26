@@ -95,6 +95,7 @@ ctest --test-dir build -LE perf --output-on-failure
 - **Swift-тулчейн**: полный **Xcode 16.1** уже установлен (`xcode-select` → `/Applications/Xcode.app`, macOS SDK на месте); Swift **6.0.2** (swiftc из CLT, target `arm64-apple-macosx14.0`). Ночная установка Xcode не требуется.
 
 - **gh (GitHub CLI) 2.104.0**: бинарный install в `~/.local/bin/gh` (brew не использован — на macOS 14 без бутылок тянет сборку из исходников, прецедент uv; релизный zip в `~/.zcode/tmp/gh-dl/`, SHA-256 сверен с официальными checksums). Авторизован: аккаунт Klug76, HTTPS, токен в keyring (scopes: repo, workflow, gist, read:org). В интерактивном терминале — `gh`; в неинтерактивных shell агента — полный путь.
+- **Unified log на этой машине:** в zsh `log` — встроенная math-функция (падает с «too many arguments»), системный лог читать только `/usr/bin/log show|stream`. `MacLog` пишет в subsystem `com.bred4.app`: чистое закрытие сессии — `.notice` (info-записи не переживают процесс), утечка пула — `.fault`; OOM — `.fault` + stderr.
 
 - **Свежее переклонирование в занятый каталог**: `git clone` требует пустой каталог — вынести в `~/.zcode/tmp/bred4-keep/` незакоммиченное, при необходимости очистить каталог, клонировать, вернуть. Для уже склонированного репо вместо переклонирования: `git fetch` + `git reset --hard origin/main` + `git clean -fd` (сносит незакоммиченное — осторожно). Корневой `memo.md` версионируется — при очистке не удалять, вернётся с клоном.
 
