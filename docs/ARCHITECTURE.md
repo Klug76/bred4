@@ -115,9 +115,11 @@ bred4/
    Win32-код; `win_file_error_kind` маппит его в общий `BrdFileErrorKind`
    (`src/core/brd_file_error.h`, без OS-типов и текстов). Win-текст и тост —
    `Cannot open/save file (<reason>): <brief path>`; код и тег идут в лог.
-   TTY/mac позже дают свои мапперы (`errno`, `NSError`) в тот же enum. Строгий
-   `FILE_SHARE_READ` на чтении — отдельный backlog: файл, открытый другим
-   процессом на запись, сейчас не открывается.
+   TTY/mac позже дают свои мапперы (`errno`, `NSError`) в тот же enum.
+   Чтение открывает с `FILE_SHARE_READ|WRITE|DELETE` (снимок живого файла);
+   запись остаётся строгой, поэтому Save на живой файл падает с причиной,
+   не трогая оригинал. POSIX/mac мандаторного шаринга не имеют — там
+   поведение другое.
    Save-контролы Encoding/EOL/BOM входят в customize-area: `Advise` до
    `IFileDialogCustomize::Add*`, live-включение BOM по выбранной кодировке через
    `IFileDialogControlEvents` (события приходят на реальный ввод; программные

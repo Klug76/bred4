@@ -14,6 +14,10 @@ win-локальные. TTY и mac перейдут на тот же enum отд
 (`tty_file_error_kind`, Swift-маппер `NSError -> kind`), не меняя
 win-код.
 
+**Обновление:** share mode чтения сделан отдельным решением —
+`docs/notes/plan_win_share_mode_2026-11-27.md`; раздел «пока share mode
+не трогаем» ниже относится к моменту написания W10.
+
 ## 1. Улика
 
 `C:\Users\admin\AppData\Roaming\UnityHub\logs\cli-log.json`,

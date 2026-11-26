@@ -128,3 +128,16 @@
 **Проверка.** `test.bat fast` 52/52; `gate.bat release` — Debug 53/53 + perf 3/3, Release 53/53 + perf 3/3 (`/WX` чисто, только vendored C4028); `build.bat DebugAsan` + `test.bat full Asan` — 53/53 без отчётов. `core_pure` и `fs_policy` зелёные.
 
 **Приёмка.** Визуально на `C:\Users\admin\AppData\Roaming\UnityHub\logs\cli-log.json` (файл держит UnityHub): ожидается `Cannot open file (the file is in use by another program): <path>` и `err 32/in_use` в логе. Это до отдельного среза share mode; после смягчения `FILE_SHARE_*` файл начнёт открываться, и sharing-ошибку можно будет воспроизвести только holder'ом с `share=0`.
+## 2026-11-27 — Share mode чтения: живой файл открывается, Save падает
+
+**Приёмка W10.** Автор визуально подтвердил на `cli-log.json`: тост показывает причину, всё корректно. Код ошибки — `32/in_use`.
+
+**Share mode.** `win_file_read_bytes` переведён на `GENERIC_READ` + `FILE_SHARE_READ|WRITE|DELETE` — как preview, `win_state_file` и recovery. Файл, который UnityHub держит на запись, теперь открывается снимком. Запись не смягчалась: direct write остаётся `GENERIC_WRITE` + `FILE_SHARE_READ`, atomic save — temp+ReplaceFileW/MoveFileExW. Save на живой файл падает с причиной, оригинал не трогается, temp удаляется.
+
+**Тесты.** `test_file_io_win32` 19 (+2): `ReadWriterHeldFileReturnsSnapshot` (writer с share `READ|WRITE`, чтение `payload` succeed), `AtomicSaveFailsWhileWriterHoldsSharedWrite` (тот же writer, save false, ошибка sharing/access, оригинал `old`, `*.tmp` нет). Reader с `share=0` по-прежнему не открывается — это не лечится share mode. Семантика чтения: размер-снимок; append не мешает; truncate во время чтения даёт short read → `ERROR_READ_FAULT`, частичный документ не открывается.
+
+**Другие таргеты (без правок).** TTY: `open(O_RDONLY)` не имеет `FILE_SHARE_*`; POSIX-шаринг мандаторно не проверяется, файл, который пишут, открывается; read-loop принимает короткий снимок (`len = got`), `session_set_error` показывает `strerror(errno)+код`. mac GUI: `Data(contentsOf:)` — тоже POSIX open без share flags; при ошибке `NSError` теряется (`try?`/`catch { return nil }`), поэтому там остаётся общий alert; проброс `NSError` и общий `BrdFileErrorKind` — отдельный срез mac-линии. TTY/mac save (temp+rename) на POSIX может пройти, пока другой процесс держит старый inode — это другая семантика, не Windows-баг.
+
+**Проверка.** `gate.bat release`: Debug 53/53 + perf 3/3, Release 53/53 + perf 3/3. `build.bat DebugAsan` + `test.bat full Asan`: 53/53 без отчётов. `core_pure`/`fs_policy` зелёные.
+
+**Дальше.** Визуально: open `cli-log.json` должен пройти, правка+Save — упасть с `Cannot save file (the file is in use by another program): <path>`. Отдельные кандидаты: mac `NSError`→kind, TTY единый kind, Save As-подсказка при sharing violation.
