@@ -87,3 +87,14 @@
 ## 2026-11-25 — Handoff для mac: core-хвосты поиска и замены
 
 **Документ.** `docs/notes/handoff_mac_core_search_replace_2026-11-25.md` — два пункта win-backlog переданы мак-линии, т.к. оба core: (A) total/rank на каждый вызов `brd_find_search` (полный проход; live/F3/count/replace-all; старые замеры 92 мс на 10 МБ в Debug) и (B) multi-line replace (серия построчная, `BRD_OP_REPLACE_SERIES` не меняет число строк). Внутри: инвентарь со ссылками, обязательный Release-профиль на 2.3/10/20 МБ с порогом 16–30 мс, порядок «reuse collect → early-exit без total → кеш `(pattern,flags,range,version)` только по результатам», B0 guard от `\n` в rep (контракт `brd_doc.h:415` не проверяется), B1 `BRD_OP_REPLACE_BLOCK` на piece-формате `DELETE_RANGE`/`INSERT_RANGE` одним swap, B2 многострочный паттерн отдельно. Решения автора — §6; win-обвязка — §7 (reuse collect в Replace All — win-only, можно сделать сразу). Код не менялся.
+## 2026-11-26 — Win catch-up 54 коммитов мака и план W9
+
+**Синхронизация.** Fast-forward `5d12e23..1aad0f1` (54 коммита): mac закрыл T5.3 M1–M7, ядро получило спан `BrdFindMatch`, `brd_find_next`/`brd_find_count`, `brd_doc_replace_block`/`BRD_OP_REPLACE_BLOCK`, block-page, `brd_edit_block_insert`, `brd_edit_sel_snap/restore`; tty-минибуфер вычищает LF/CR. Win уже частично адаптирован маком (`win_edit_replace_one` отвергает multi-row, `edit_step_rows` знает `is_block`).
+
+**Проверка.** `build.bat Debug` под `/WX` чисто (только vendored C4028 в `ubench.h`), `test.bat fast` 52/52, `gate.bat` 53/53 + perf 3/3, `build.bat DebugAsan` + `test.bat full Asan` 53/53 без отчётов.
+
+**Регресс.** `Edit.SplitSiblingPartialUndoRedoDelta` упал: mac-правка `es_wrap_rows_ei` кладёт в wrap-запись консервативный span (`delta_rows = span`), а точный Δ строк едет цепочкой `note->steps`. Win-тест B3 читал `note->wrap`; адаптирован — Δ суммируется по steps, sibling caret по-прежнему проверяется через `BRED4WM_DOC_APPLY` (коммит `f40cc05`).
+
+**План W9.** Решения автора: multi-line поиск/замена — полный паритет с mac; F3 — на `brd_find_next` с отложенным `brd_find_count`; `Alt+Shift+PgUp/PgDn` добавляем. План — `docs/notes/plan_win_search_parity_2026-11-26.md`. Аудит нашёл латентный баг: win не зовёт `brd_edit_find_clear` при смене query/flags/range, поэтому старт и ранг могут считаться от чужого хита; закрывается в W9.2. Ctrl+Enter занят replace-one, отдельный аккорд для `\n` не вводим — декодер `\n`/`\\` в поле.
+
+**Дальше.** W9.1 (один collect в Replace All) → W9.2/W9.3 (escape, multi-line, fast path) → W9.4 (block-page) → Release/ASan/приёмка.
