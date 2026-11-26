@@ -12,7 +12,9 @@ bool win_file_read_bytes(const WCHAR *path, uint8_t **out, size_t *out_len,
     if (out_stat) *out_stat = (WinFileStat){ false, 0, { 0, 0 } };
     if (out_err) *out_err = 0;
 
-    HANDLE f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL,
+    HANDLE f = CreateFileW(path, GENERIC_READ,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE
+                           | FILE_SHARE_DELETE, NULL,
                            OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
     if (f == INVALID_HANDLE_VALUE) {
         if (out_err) *out_err = GetLastError();
