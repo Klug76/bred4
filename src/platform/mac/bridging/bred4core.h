@@ -2,6 +2,7 @@
 #define BRED4_BRIDGING_CORE_UMBRELLA_H
 
 #include "core/flo_pool.h"
+#include "core/brd_oom.h"
 #include "core/brd_file.h"
 #include "core/brd_detect.h"
 #include "core/brd_doc.h"

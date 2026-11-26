@@ -1,5 +1,7 @@
 import AppKit
 
+MacLog.installOomHook()
+
 let app = NSApplication.shared
 let controller = AppController()
 app.delegate = controller

@@ -305,6 +305,7 @@ if (BRED4_MAC_SWIFT)
     src/platform/mac/app/main.swift
     src/platform/mac/app/AppController.swift
     src/platform/mac/app/MacSession.swift
+    src/platform/mac/app/MacLog.swift
     src/platform/mac/app/MruStore.swift
     src/platform/mac/app/SettingsStore.swift
     src/platform/mac/app/SettingsWindow.swift
@@ -359,6 +360,7 @@ if (BRED4_MAC_SWIFT)
     tests/mac_harness.swift
     tests/mac_perf.swift
     src/platform/mac/app/MacSession.swift
+    src/platform/mac/app/MacLog.swift
     src/platform/mac/app/MruStore.swift
     src/platform/mac/app/SettingsStore.swift
     src/platform/mac/edit/EditView.swift

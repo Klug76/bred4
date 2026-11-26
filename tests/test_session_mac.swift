@@ -21,6 +21,7 @@ struct TestSessionMac {
         testUtf16Bom(dir)
         testEmptyFile(dir)
         testCloseIdempotent(dir)
+        testCoreDiagnostics(dir)
         testMruStore(dir)
         testSettingsStore(dir)
         testLanguagePolicy(dir)
@@ -563,5 +564,87 @@ struct TestSessionMac {
         session.close()
         session.close()
         MacTest.expect(true, "double close is safe")
+    }
+
+    /* The core diagnostics seams: the OOM hook reaches the swappable sink
+     * and is removed again; the pool exit report is the leak gate (no
+     * stderr parsing). */
+    private static func testCoreDiagnostics(_ dir: URL) {
+        var reports: [(String, String, Int, String?)] = []
+        var exits: [(String, Bool)] = []
+        let oomStore = MacLog.oomSink
+        let exitStore = MacLog.poolExitSink
+        MacLog.oomSink = { reports.append(($0, $1, $2, $3)) }
+        MacLog.poolExitSink = { exits.append(($0, $1)) }
+        MacLog.installOomHook()
+        defer {
+            MacLog.removeOomHook()
+            MacLog.oomSink = oomStore
+            MacLog.poolExitSink = exitStore
+        }
+
+        brd_oom_report("malloc", "test.site", 4096, "detail")
+        MacTest.expectEq(reports.count, 1, "oom hook reaches the sink")
+        if reports.count == 1 {
+            MacTest.expectEq(reports[0].0, "malloc", "oom source")
+            MacTest.expectEq(reports[0].1, "test.site", "oom site")
+            MacTest.expectEq(reports[0].2, 4096, "oom bytes")
+            MacTest.expectEq(reports[0].3, "detail", "oom detail")
+        }
+        brd_oom_report("flo", "pool", 0, nil)
+        MacTest.expectEq(reports.count, 2, "oom without detail reaches the sink")
+        if reports.count == 2 {
+            MacTest.expect(reports[1].3 == nil, "oom detail is nil")
+        }
+        MacTest.expectEq(
+            MacLog.oomLine(source: "malloc", site: "s", bytes: 12,
+                           detail: "d"),
+            "out of memory: malloc s 12 bytes: d", "oom line format")
+        MacTest.expectEq(MacLog.poolExitLine(blocks: 0, bytes: 0),
+                         "flo exit: 0 live blocks, 0 bytes", "clean pool line")
+        MacTest.expectEq(MacLog.poolExitLine(blocks: 2, bytes: 64),
+                         "flo exit: 2 live blocks, 64 bytes - LEAK",
+                         "leak pool line")
+
+        /* Every editing path hands the pool back empty: one session per
+         * operation, closed after the edits; the exit report is the gate. */
+        let cases: [(String, (EditState) -> Void)] = [
+            ("typing", { st in st.insertText("abc\ndef") }),
+            ("undo", { st in st.insertText("abc"); _ = st.undo() }),
+            ("paste", { st in st.pasteText("one\ntwo") }),
+            ("wrap", { st in
+                st.setWrap(true)
+                st.finishCaret(rows: 4, cells: 16)
+            }),
+            ("composition", { st in
+                _ = st.setMarkedText("に")
+                _ = st.commitMarkedText("本")
+            }),
+            ("replace", { st in
+                _ = st.replaceSpan(row: 0, col: 0, oldLen: 3,
+                                   newBytes: Array("x".utf8))
+            }),
+        ]
+        for (index, item) in cases.enumerated() {
+            let file = url(dir, "poolexit-\(index).txt")
+            MacTest.expect(write(Array("abcdef\nxy".utf8), to: file),
+                           "pool exit fixture \(item.0)")
+            guard let session = MacSession.open(path: file.path),
+                  let state = session.state else {
+                MacTest.expect(false, "pool exit open \(item.0)")
+                continue
+            }
+            item.1(state)
+            let before = exits.count
+            session.close()
+            MacTest.expectEq(exits.count, before + 1,
+                             "pool exit report \(item.0)")
+            if exits.count > before {
+                MacTest.expect(!exits[before].1,
+                               "pool exits clean after \(item.0)")
+            }
+            MacTest.expectEq(session.exitReport?.blocks ?? -1, 0,
+                             "pool exit blocks after \(item.0)")
+        }
     }
 }

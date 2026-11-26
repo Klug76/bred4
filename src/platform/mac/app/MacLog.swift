@@ -1,0 +1,77 @@
+import Bred4Core
+import Foundation
+import os
+
+/* The mac diagnostics seam: the core reports out-of-memory events through
+ * brd_oom_set_hook, and a closing session reports what the pool still
+ * holds. Both sinks are swappable so the headless tests capture the
+ * reports; the defaults write stderr (the win/tty convention) and the
+ * unified log. Neither sink touches the filesystem (see the fs policy). */
+enum MacLog {
+    private static let logger = Logger(subsystem: "com.bred4.app",
+                                       category: "core")
+
+    /* Captured by the tests; production keeps the defaults below. */
+    static var oomSink: (String, String, Int, String?) -> Void = {
+        defaultOom($0, $1, $2, $3)
+    }
+    static var poolExitSink: (String, Bool) -> Void = {
+        defaultPoolExit($0, $1)
+    }
+
+    static func oomLine(source: String, site: String, bytes: Int,
+                        detail: String?) -> String {
+        var line = "out of memory: \(source) \(site) \(bytes) bytes"
+        if let detail, !detail.isEmpty { line += ": \(detail)" }
+        return line
+    }
+
+    static func poolExitLine(blocks: Int, bytes: Int) -> String {
+        "flo exit: \(blocks) live blocks, \(bytes) bytes"
+            + (blocks > 0 ? " - LEAK" : "")
+    }
+
+    static func poolExit(blocks: Int, bytes: Int) {
+        poolExitSink(poolExitLine(blocks: blocks, bytes: bytes), blocks > 0)
+    }
+
+    static func installOomHook() { brd_oom_set_hook(macOomHook) }
+    static func removeOomHook() { brd_oom_set_hook(nil) }
+
+    /* The hook runs inside a failed allocation: format and report only;
+     * never call back into the core and never throw. */
+    fileprivate static func reportOOM(source: UnsafePointer<CChar>?,
+                                      site: UnsafePointer<CChar>?,
+                                      bytes: Int,
+                                      detail: UnsafePointer<CChar>?) {
+        oomSink(source.map { String(cString: $0) } ?? "?",
+                site.map { String(cString: $0) } ?? "?",
+                bytes,
+                detail.map { String(cString: $0) })
+    }
+
+    private static func defaultOom(_ source: String, _ site: String,
+                                   _ bytes: Int, _ detail: String?) {
+        let line = oomLine(source: source, site: site, bytes: bytes,
+                           detail: detail)
+        fputs(line + "\n", stderr)
+        logger.fault("\(line, privacy: .public)")
+    }
+
+    private static func defaultPoolExit(_ line: String, _ leak: Bool) {
+        fputs(line + "\n", stderr)
+        if leak {
+            logger.fault("\(line, privacy: .public)")
+        } else {
+            logger.info("\(line, privacy: .public)")
+        }
+    }
+}
+
+private let macOomHook: @convention(c) (UnsafePointer<CChar>?,
+                                        UnsafePointer<CChar>?,
+                                        Int,
+                                        UnsafePointer<CChar>?) -> Void = {
+    source, site, bytes, detail in
+    MacLog.reportOOM(source: source, site: site, bytes: bytes, detail: detail)
+}

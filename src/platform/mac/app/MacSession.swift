@@ -225,13 +225,25 @@ final class MacSession {
         return String(cString: brd_eol_name(doc.pointee.paste_eol))
     }
 
+    /* What the pool still held when the session closed: everything the
+     * document owned must be back by then, so a non-zero report is a leak
+     * (win/tty print the same line). */
+    private(set) var exitReport: (blocks: Int, bytes: Int)?
+
     func close() {
         guard !closed else { return }
         closed = true
         state = nil
         if let doc = doc { brd_doc_close(doc) }
         if let file = file { brd_file_close(file) }
-        if let pool = pool { flo_pool_destroy(pool) }
+        if let pool = pool {
+            var blocks = 0
+            var bytes = 0
+            flo_live_state(pool, &blocks, &bytes)
+            exitReport = (blocks, bytes)
+            MacLog.poolExit(blocks: blocks, bytes: bytes)
+            flo_pool_destroy(pool)
+        }
         doc = nil
         file = nil
         pool = nil
