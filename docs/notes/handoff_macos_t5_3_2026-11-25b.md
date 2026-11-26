@@ -1,18 +1,21 @@
-# Handoff: T5.3 mac — состояние после M6 — 25.11.2026
+# Handoff: T5.3 mac — состояние после M7 — 26.11.2026
 
 Сводный срез сессии: M2-аудит, M3 (block/axis), M4 (clipboard),
-M5 (split/wrap-нота) и M6 (dirty/wrap/persist). Состояние `main` —
-`95f8ce9` плюс коммит M6-документов, дерево чистое. **M0–M6 закрыты**,
-все mac-тесты и strict perf зелёные. Дальше — **M7 (find)**. Срезовые
-детали:
+M5 (split/wrap-нота), M6 (dirty/wrap/persist) и M7 (find). Состояние
+`main` — `9c391dd` плюс коммит M7-документов, дерево чистое.
+**M0–M7 закрыты**, все mac-тесты и strict perf зелёные. Дальше —
+**M8 (уборка/приёмка)**. Срезовые детали:
 `handoff_macos_t5_3_2026-11-25.md` (M0/M1),
 `handoff_macos_t5_3_m2_2026-11-25.md` (M2),
 `handoff_macos_t5_3_m3_2026-11-25.md` (M3),
 `handoff_macos_t5_3_m4_2026-11-25.md` (M4),
 `handoff_macos_t5_3_m5_2026-11-25.md` (M5),
-`handoff_macos_t5_3_m6_2026-11-25.md` (M6); планы
-`plan_macos_t5_3_2026-11-25.md` и `..._m2/m3/m4/m5/m6_2026-11-25.md`;
-аудиты `audit_macos_t5_3_m2/m3/m4_2026-11-25.md`.
+`handoff_macos_t5_3_m6_2026-11-25.md` (M6),
+`handoff_macos_t5_3_m7_2026-11-26.md` (M7); планы
+`plan_macos_t5_3_2026-11-25.md`, `..._m2/m3/m4/m5/m6_2026-11-25.md`,
+`plan_macos_t5_3_m7_2026-11-26.md`; аудиты
+`audit_macos_t5_3_m2/m3/m4_2026-11-25.md`,
+`audit_plan_macos_t5_3_m7_2026-11-26.md`.
 
 ## 1. Что закрыто
 
@@ -57,6 +60,12 @@ M5 (split/wrap-нота) и M6 (dirty/wrap/persist). Состояние `main` �
   extents до кадра. Persist/MRU — core capture/restore с `HAS_SOURCE`
   (opts из сессии); под wrap хранится логическая строка верха и
   `h_scroll = 0`, wrapped restore прибивает каретку к верху.
+- **M7 — find/diagnostics.** `FindController.find` — `brd_edit_find`
+  (edge/wrap-проход удалён), `current` computed из кэш-хита,
+  `collect` — `brd_find_collect_capped` (кап 20000, `total` полный).
+  `findClear` — при любой смене query/flags/range. `goToDiagnostic` —
+  core-команда `NEXT/PREV_ERROR` (bool, select+reveal+finish);
+  replace остаётся платформенным.
 
 ## 2. Инварианты и ловушки
 
@@ -108,19 +117,20 @@ M5 (split/wrap-нота) и M6 (dirty/wrap/persist). Состояние `main` �
   сохраняет dst `wrap_state` — не подменять его указателем src.
 - **P7/P1 закрыты.** `forceCell` и `BLOCK_PAGE` отсутствуют/в core;
   `EditState+Axis.swift` удалён — не возвращать.
+- **Find-кэш.** `brd_edit_find_hit` свеж только по версии документа:
+  смена query/flags/range обязана звать `brd_edit_find_clear`, иначе
+  старт/ранг считаются от чужого хита. `out_count` capped-collect —
+  сохранённые, `out_total` — полное число.
 - **Сборка.** Правка C-заголовков не пересобирает Swift-`.o` — удалять
   `build/CMakeFiles/**/*.swift.o` после изменений
   `BrdEditState`/`BrdFindMatch`.
 
-## 3. Что осталось (M7–M8)
+## 3. Что осталось (M8)
 
-1. **M7 — find (следующий):** `FindController` → `brd_edit_find`/
-   `_live`/`_state`/`_hit`/`_clear`, `selectMatch`/`goToDiagnostic` →
-   core; replace остаётся платформенным (doc-API + P0 + `wrap_note`);
-   подсветка — `brd_find_collect_capped`.
-2. **M8 — уборка:** мёртвые поля/функции, `setVspace` → core,
-   OOM-hook на mac (`brd_oom_set_hook`), Release + strict perf + ASan,
-   живая приёмка бандла (только с разрешения автора).
+1. **M8 — уборка и приёмка:** мёртвые поля/функции, `setVspace` →
+   core, OOM-hook на mac (`brd_oom_set_hook`), Release + strict perf +
+   ASan, живая приёмка бандла (только с разрешения автора);
+   пересмотреть `ARCHITECTURE.md` при необходимости.
 
 ## 4. Проверки
 
@@ -148,16 +158,18 @@ strict perf: typing ~6.1 мс, caret_move 0.02, paste_64k ~14, lex ~215
   `EditState+Clipboard.swift` (бэкенд, P3, copy/cut/paste),
   `EditState+History.swift` (`noteEdit`), `EditState+Composition.swift`,
   `EditState+Persist.swift` (обёртки core, `measureViewport`),
-  `EditView.swift` (scan-цикл, persist-opts),
+  `FindController.swift` (core-навигация, capped collect),
+  `EditView.swift` (scan-цикл, persist-opts, `gotoProblem`),
   `EditView+Debug.swift`, `AppController.swift` (`showSplit`),
   `MacSession.swift`.
 - **Удалены безвозвратно:** `EditState+Axis.swift`; block/axis-машина
   правки; clipboard-движки; `forceCell`; `blockStarted`; `onEdit`;
   Swift-порт wrap-ноты (`wrapNoteEdit`/`wrapReconcile`/
   `applyWrapEdit`/`seriesField`); платформенные `wrapLayout`/
-  `wrapDocId`/`wrapScanDone` и wrap-anchor хелперы.
+  `wrapDocId`/`wrapScanDone` и wrap-anchor хелперы; платформенный
+  `selectMatch` и собственная find-навигация.
 - **Тесты:** `test_edit_mac`, `test_view_mac`, `test_find_mac`,
   `test_session_mac`, `test_render_mac`, `test_monkey_mac`,
   `test_perf_mac`.
-- **Memo:** `memo/log-macos.md` (записи M2-аудита, M3–M6); факты
+- **Memo:** `memo/log-macos.md` (записи M2-аудита, M3–M7); факты
   T5.3 — после M8.
