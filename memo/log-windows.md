@@ -98,3 +98,20 @@
 **План W9.** Решения автора: multi-line поиск/замена — полный паритет с mac; F3 — на `brd_find_next` с отложенным `brd_find_count`; `Alt+Shift+PgUp/PgDn` добавляем. План — `docs/notes/plan_win_search_parity_2026-11-26.md`. Аудит нашёл латентный баг: win не зовёт `brd_edit_find_clear` при смене query/flags/range, поэтому старт и ранг могут считаться от чужого хита; закрывается в W9.2. Ctrl+Enter занят replace-one, отдельный аккорд для `\n` не вводим — декодер `\n`/`\\` в поле.
 
 **Дальше.** W9.1 (один collect в Replace All) → W9.2/W9.3 (escape, multi-line, fast path) → W9.4 (block-page) → Release/ASan/приёмка.
+## 2026-11-27 — W9: win-паритет поиска и замены
+
+**A1.** `do_replace_all` собирает матчи один раз (`win_edit_find_collect`) и применяет тот же массив через `win_edit_replace_matches`; диалог и правка больше не делают два прохода. `win_edit_replace_all`/`win_edit_find_count` остались тонкими обёртками для тестов.
+
+**Core.** `brd_edit_find_next` — навигация с ранним выходом, total не считается (`BRD_FIND_TOTAL_UNKNOWN`); `brd_edit_find_total` досчитывает без массива и кэширует при свежем хите; `brd_edit_find_total_clear` гасит только total (смена флагов, хит остаётся для restart); total валиден по версии документа. `brd_sesc_unescape_ui` — общая escape-конвенция `\n`/`\\`, CR отвергается. Новый тест `EditState.FindNextKeepsTotalPerDocumentVersion` + кейс декодера.
+
+**Win.** `read_text_utf8` декодирует escape-конвенцию для обоих полей. `EditState.find_query_hash` (FNV-1a по санитизированному паттерну) чистит core-кэш при смене паттерна — закрыт латентный баг «старт/ранг от чужого хита» (win не звал `find_clear`); смена флагов сбрасывает только total, поэтому toggle с restart переоценивает тот же матч. F3/Enter идут `win_edit_find_next`, live — полный поиск; счётчик показывает «N of ?» до отложенного `win_edit_find_total` (200 мс; в headless считается сразу), мисс без wrap делает один полный проход, чтобы отличить «No matches» от «No more matches». `win_edit_match_rect` расширен на multi-row спан.
+
+**Multi-line.** `win_edit_replace_matches` при LF в замене идёт через `brd_doc_replace_block` (run'ы, одна undo-запись); Replace All и Replace One поддерживают многострочную замену, многострочный шаблон по-прежнему только поиск — Replace/Replace All дают тост «Multi-line: search only» без правки документа. Тесты: рост строк, undo/redo, Replace One, отказ.
+
+**Block-page.** `Alt+Shift+PgUp/PgDn` → `BRED4CMD_BLOCK_PAGE_UP/DOWN` → core `BRD_EDIT_MOVE_BLOCK_PAGE_*`; кламп по документу и сохранение X-клетки, строка в hotkey-матрице, monkey-наборах и `docs/keys.md`.
+
+**Проверка.** `gate.bat release`: Debug 53/53 + perf 3/3, Release 53/53 + perf 3/3 (`/WX` чисто, только vendored C4028). `build.bat DebugAsan` + `test.bat full Asan` — 53/53 без отчётов. Счётчики: `test_edit_win32` 339 (+1 block-page), `test_find_win32` 45 (+5: query change, multi-line span/replace/reject), `test_edit_state` 165 (+1), `test_brd_sesc` +1.
+
+**Числа (Release/win).** `Search.FindNextFast10MB` 26.5 мс, `FindPrevFast10MB` 25.3, `FindNextFastLog20MB` 35.0, sparse 57.1. Replace: `All1k` 2.3 мс, `All100k` 212 мс, `All455k` 1.01 с, `AllMultiline100k` 248 мс (M2 140 мс — железо медленнее, алгоритм тот же). Скан/count/collect в пределах прежних чисел.
+
+**Дальше.** Живая GUI-приёмка (multi-line Find/Replace, счётчик `N of ?` → точный, Q1-тогл, block-page) — только с разрешения автора. Кандидаты после W9: причина файловой ошибки в тостах (S), IME-позиционирование (S, post-v1), подсветка всех совпадений (M), `brd_edit_block_insert` на win (post-v1). Handoff для mac/tty: `brd_sesc_unescape_ui` и контракт `find_next`/total — в `memo/facts-common.md`.
