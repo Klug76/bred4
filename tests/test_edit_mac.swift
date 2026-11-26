@@ -459,14 +459,15 @@ struct TestEditMac {
                 steps += 1
             }
             MacTest.expect(brd_diag_count(doc) > 0, "diagnostics published")
-            guard let span = state.goToDiagnostic(backward: false) else {
-                MacTest.expect(false, "next problem found")
-                return
-            }
-            MacTest.expectEq(state.view.caret_row, Int32(span.row),
+            var expected = BrdDiagSpan()
+            MacTest.expect(brd_diag_next(doc, 0, 0, 1, &expected),
+                           "diagnostic span available")
+            MacTest.expect(state.goToDiagnostic(backward: false),
+                           "next problem found")
+            MacTest.expectEq(state.view.caret_row, Int32(expected.row),
                              "caret on the error row")
             MacTest.expect(state.view.has_selection, "error span is selected")
-            MacTest.expect(state.goToDiagnostic(backward: true) != nil,
+            MacTest.expect(state.goToDiagnostic(backward: true),
                            "previous problem found")
         }
     }
@@ -485,12 +486,13 @@ struct TestEditMac {
                 _ = brd_diag_scan_step(doc, 65536)
                 steps += 1
             }
-            guard let span = state.goToDiagnostic(backward: false) else {
-                MacTest.expect(false, "wrapped next problem found")
-                return
-            }
+            var expected = BrdDiagSpan()
+            MacTest.expect(brd_diag_next(doc, 0, 0, 1, &expected),
+                           "wrapped diagnostic span available")
+            MacTest.expect(state.goToDiagnostic(backward: false),
+                           "wrapped next problem found")
             MacTest.expect(state.wrapEnabled, "wrap stays on after navigation")
-            MacTest.expectEq(state.view.caret_row, Int32(span.row),
+            MacTest.expectEq(state.view.caret_row, Int32(expected.row),
                              "wrapped caret on the error row")
             MacTest.expect(state.view.has_selection,
                            "wrapped error span is selected")

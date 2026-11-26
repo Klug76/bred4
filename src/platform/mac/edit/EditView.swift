@@ -1053,7 +1053,7 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
     private func gotoProblem(backward: Bool) {
         commitComposition()
         guard let state = state else { return }
-        guard state.goToDiagnostic(backward: backward) != nil else {
+        guard state.goToDiagnostic(backward: backward) else {
             NSSound.beep()
             return
         }
