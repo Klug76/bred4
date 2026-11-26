@@ -93,14 +93,11 @@ extension EditState {
 
     var vspaceEnabled: Bool { view.vspace }
 
+    /* The core drops the virtual cell on the way out and clamps the
+     * scroll; the caller's finishCaret then reveals the new caret. */
     func setVspace(_ on: Bool) {
-        guard view.vspace != on else { return }
-        view.vspace = on
-        if !on && view.caret_cell >= 0
-            && view.sel_mode != BRD_SEL_BLOCK {
-            setCaret(row: view.caret_row,
-                     col: UInt32(max(0, view.caret_col)), updateGoal: true)
-        }
+        var vp = coreViewportNow()
+        brd_edit_set_vspace(core, on, &vp)
     }
 
     /* MARK: - View persistence */

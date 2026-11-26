@@ -1857,7 +1857,8 @@ struct TestEditMac {
             let state = EditState(doc: doc)
             state.beginBlock(row: 0, cell: 0)
             state.extendBlock(row: 0, cell: 10)
-            state.ensureVisible(rows: 10, cells: 5)
+            var vp = state.coreViewport(rows: 10, cells: 5)
+            brd_edit_ensure_caret_visible(state.core, &vp)
             state.clampScroll(rows: 10, cells: 5)
             MacTest.expect(state.view.h_scroll > 0,
                            "block caret scrolls past max_cells")
@@ -2273,7 +2274,7 @@ struct TestEditMac {
             let state = EditState(doc: doc)
             state.beginBlock(row: 0, cell: 1)
             state.extendBlock(row: 2, cell: 1)
-            MacTest.expect(state.axisEnd(), "axis End")
+            MacTest.expect(state.blockEnd(), "axis End")
             MacTest.expectEq(state.view.blk_c0, Int32(4), "axis End cell")
             MacTest.expectEq(state.view.blk_c1, Int32(4), "axis End width")
             MacTest.expectEq(state.view.caret_cell, Int32(4),

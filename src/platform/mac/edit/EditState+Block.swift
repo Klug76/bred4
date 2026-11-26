@@ -8,9 +8,8 @@ extension EditState {
         view.sel_mode == BRD_SEL_BLOCK && view.has_selection
     }
 
-    func blockIsAxis() -> Bool {
-        brd_edit_block_is_axis(core)
-    }
+    /* The rectangle is a zero-width axis (one caret per row). */
+    var isBlockAxis: Bool { brd_edit_block_is_axis(core) }
 
     /* Cell -> byte column without a whole-line walk (the same midpoint
      * rule as brd_grid_col_of_cell, with the bounded scalar deciding the
@@ -101,12 +100,6 @@ extension EditState {
     @discardableResult
     func blockHome() -> Bool { blockCollapse(toEnd: false) }
 
-    @discardableResult
-    func axisEnd() -> Bool { blockEnd() }
-
-    @discardableResult
-    func axisHome() -> Bool { blockHome() }
-
     private func blockCollapse(toEnd: Bool) -> Bool {
         guard blockActive else { return false }
         var vp = coreViewportNow()
@@ -114,6 +107,4 @@ extension EditState {
         return brd_edit_move(core, cmd, false, nowUs(), &vp)
     }
 
-    var isBlockAxis: Bool { blockIsAxis() }
-    var hasBlockSelection: Bool { blockActive }
 }

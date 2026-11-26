@@ -143,7 +143,7 @@ final class FindController {
         var raw: UnsafeMutablePointer<BrdFindMatch>?
         var count: Int32 = 0
         let flags = self.flags
-        let doc = state.documentPointer
+        let doc = state.doc
         let ok = queryBytes.withUnsafeBufferPointer { bp -> Bool in
             var q = BrdFindQuery(flags: flags, bytes: bp.baseAddress, len: UInt32(bp.count), range: range)
             return brd_find_collect(doc, &q, &raw, &count)
@@ -187,7 +187,7 @@ final class FindController {
             matches = []
             total = 0
             rank = 0
-            collectedVersion = state.documentPointer.pointee.content_version
+            collectedVersion = state.doc.pointee.content_version
             collectFresh = true
             return
         }
@@ -195,7 +195,7 @@ final class FindController {
         var count: Int32 = 0
         var totalCount: Int32 = 0
         let flags = self.flags
-        let doc = state.documentPointer
+        let doc = state.doc
         let ok = queryBytes.withUnsafeBufferPointer { bp -> Bool in
             var q = BrdFindQuery(flags: flags, bytes: bp.baseAddress,
                                  len: UInt32(bp.count), range: range)
@@ -225,7 +225,7 @@ final class FindController {
      * all three recollect on change; a navigation press only moves `rank`. */
     private var matchesFresh: Bool {
         collectFresh
-            && collectedVersion == state.documentPointer.pointee.content_version
+            && collectedVersion == state.doc.pointee.content_version
     }
 
     private var flags: UInt32 {

@@ -147,7 +147,7 @@ extension EditState {
      * it clears); a bare caret and a zero-width axis are no-ops. */
     private func emptyPasteNoop() -> Bool {
         if !view.has_selection { return true }
-        return view.sel_mode == BRD_SEL_BLOCK && blockIsAxis()
+        return view.sel_mode == BRD_SEL_BLOCK && isBlockAxis
     }
 
     /* External clipboard text as one core paste transaction: line breaks
