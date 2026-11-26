@@ -7,6 +7,13 @@
 share mode. Пока share mode не трогаем — иначе визуально проверять
 будет нечего.
 
+**Принято 27.11 (уровень 1):** классификатор ошибки — общий
+`BrdFileErrorKind` в core (`src/core/brd_file_error.h`), без текстов и
+OS-типов. Win-таблица маппит `DWORD -> kind`; тексты и тосты пока
+win-локальные. TTY и mac перейдут на тот же enum отдельными срезами
+(`tty_file_error_kind`, Swift-маппер `NSError -> kind`), не меняя
+win-код.
+
 ## 1. Улика
 
 `C:\Users\admin\AppData\Roaming\UnityHub\logs\cli-log.json`,
@@ -92,17 +99,24 @@ share mode. Пока share mode не трогаем — иначе визуал�
 
 ### 4.2. Текст причины
 
+Общий классификатор — `BrdFileErrorKind` в `src/core/brd_file_error.h`
+(чистый enum, без текстов и OS-типов). Win-слой маппит
+`DWORD -> BrdFileErrorKind` (`win_file_error_kind`) и форматирует
+win-текст; TTY/mac позже добавят свои мапперы в тот же enum.
+
 В `win_file_io.c/.h` (рядом с кодами; без нового модуля и без
 зависимости `win_toast` от file IO):
 
 ```c
+BrdFileErrorKind win_file_error_kind(DWORD err);
 void win_file_error_text(DWORD err, WCHAR *out, size_t cap);
 const char *win_file_error_tag(DWORD err);   /* для логов, NULL = other */
 ```
 
-Фиксированная английская таблица, без `FormatMessageW` — иначе текст
-зависел бы от языка ОС и тесты стали бы платформенными. Неизвестный код
-→ `system error <N>`.
+Таблица маппинга `код -> kind`; текст — по kind, с числовым fallback
+для `BRD_FILE_ERR_OTHER`. Фиксированная английская таблица, без
+`FormatMessageW` — иначе текст зависел бы от языка ОС и тесты стали бы
+платформенными. Неизвестный код → `system error <N>`.
 
 Минимальный набор:
 
@@ -250,9 +264,10 @@ W10 даёт наблюдаемость; отдельный план затем:
 ## 9. Решения
 
 - Формат сообщения: `lead (reason): path` — рекомендую.
-- Таблица текстов в `win_file_io`, без нового модуля — рекомендую;
-  если захочется переиспользовать в диалогах, выделить
-  `win_file_error.c`.
+- Общий `BrdFileErrorKind` в core; win-маппер и win-тексты — принято
+  (уровень 1).
+- Таблица текстов в `win_file_io`, без нового модуля — рекомендую; если
+  захочется переиспользовать в диалогах, выделить `win_file_error.c`.
 - Тосты, не диалоги, в этом срезе — по постановке задачи.
 - `WIN_TOAST_TEXT_MAX` вынести в `win_toast.h`, чтобы композитор и
   тост имели один бюджет.
