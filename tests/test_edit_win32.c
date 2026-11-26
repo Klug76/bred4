@@ -58,7 +58,7 @@ static HWND g_edit;
 static HWND g_edit2;   /* second pane in the split tests, NULL otherwise */
 static unsigned g_doc_changed_count;   /* BRED4WM_DOC_CHANGED seen by the parent */
 static unsigned g_escape_requests;     /* BRED4WM_ESCAPE seen by the parent */
-static BrdEditInfo g_last_ei;          /* payload of the last doc-change note */
+static BrdEditInfo g_last_ei;          /* net row delta of the last note chain */
 static bool g_last_ei_valid;
 
 static FloPool  *g_pool;
@@ -179,8 +179,10 @@ static LRESULT CALLBACK parent_proc(HWND w, UINT m, WPARAM wp, LPARAM lp)
         g_doc_changed_count++;
         if (lp) {
             const BrdEditNote *note = (const BrdEditNote *)lp;
-            g_last_ei = note->wrap ? *note->wrap : (BrdEditInfo){0};
-            g_last_ei_valid = note->wrap != NULL;
+            g_last_ei = (BrdEditInfo){0};
+            for (const BrdEditInfo *e = note->steps; e; e = e->next)
+                g_last_ei.delta_rows += e->delta_rows;
+            g_last_ei_valid = note->steps != NULL;
         }
         HWND src = (HWND)wp;
         if (g_edit  && g_edit  != src)
@@ -3313,7 +3315,7 @@ static void note_reset(void)
     g_last_ei_valid = false;
 }
 
-/* B3: the note must describe only the rows that really moved. */
+/* B3: the step chain must describe only the rows that really moved. */
 static bool note_matches_actual(int before_lines, int sibling_before)
 {
     int actual = g_doc->line_count - before_lines;
