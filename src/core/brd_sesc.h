@@ -88,6 +88,13 @@ bool brd_sesc_audit(const uint8_t *p, size_t len, BrdTextAudit *out);
 uint8_t *brd_sesc_sanitize_external(const uint8_t *src, size_t len,
                                     size_t *out_len);
 
+/* Decode the find/replace panel convention: "\n" becomes LF and "\\"
+ * becomes one backslash; any other backslash stays literal. A CR anywhere
+ * makes the text invalid. Returns malloc'd external bytes with two zero
+ * padding bytes; NULL on OOM or a CR. */
+uint8_t *brd_sesc_unescape_ui(const uint8_t *src, size_t len,
+                              size_t *out_len);
+
 /* ── walking internal bytes ──────────────────────────────────────────── */
 /* The internal form is valid UTF-8 by construction, so these are plain
  * UTF-8 walkers; escape sequences are 3-byte sequences whose codepoint

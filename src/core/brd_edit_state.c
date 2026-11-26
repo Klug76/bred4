@@ -5550,6 +5550,39 @@ static bool find_fresh(const BrdEditState *st)
         && st->find_hit_version == st->view.doc->content_version;
 }
 
+static bool find_total_fresh(const BrdEditState *st)
+{
+    return st->view.doc && st->find_total_valid
+        && st->find_total_version == st->view.doc->content_version;
+}
+
+/* Start point of a navigation search: the caret, moved past the current
+ * hit when the caret sits inside it (restart = from its start). */
+static void find_start_point(const BrdEditState *st, bool backward,
+                             bool restart, int32_t *from_row,
+                             uint32_t *from_col)
+{
+    const BrdView *v = &st->view;
+    int32_t row = v->caret_row;
+    uint32_t col = (uint32_t)(v->caret_col < 0 ? 0 : v->caret_col);
+    bool fresh = find_fresh(st);
+    if (fresh && restart) {
+        row = st->find_hit.row;
+        col = st->find_hit.col;
+    } else if (fresh
+               && (row > st->find_hit.row
+                   || (row == st->find_hit.row
+                       && col >= st->find_hit.col))
+               && (row < st->find_hit.end_row
+                   || (row == st->find_hit.end_row
+                       && col <= st->find_hit.end_col))) {
+        row = backward ? st->find_hit.row : st->find_hit.end_row;
+        col = backward ? st->find_hit.col : st->find_hit.end_col;
+    }
+    *from_row = row;
+    *from_col = col;
+}
+
 /* Cells of the current single-line stream selection; reveal and the
  * platform occlusion query agree on this span. */
 static bool es_match_cells(const BrdEditState *st, int32_t *out_s,
@@ -5731,6 +5764,8 @@ static bool es_find_run(BrdEditState *st, const BrdFindQuery *q,
     st->find_hit_version = doc->content_version;
     st->find_total       = stats.total;
     st->find_rank        = stats.rank;
+    st->find_total_version = doc->content_version;
+    st->find_total_valid   = true;
     return true;
 }
 
@@ -5746,25 +5781,95 @@ bool brd_edit_find(BrdEditState *st, const BrdFindQuery *q, bool backward,
     if (!st || !q || !q->bytes || !q->len || !vp || !st->view.doc)
         return false;
 
-    BrdView *v = &st->view;
-    int32_t from_row = v->caret_row;
-    uint32_t from_col = (uint32_t)(v->caret_col < 0 ? 0 : v->caret_col);
-    bool fresh = find_fresh(st);
-    if (fresh && restart) {
-        from_row = st->find_hit.row;
-        from_col = st->find_hit.col;
-    } else if (fresh
-               && (from_row > st->find_hit.row
-                   || (from_row == st->find_hit.row
-                       && from_col >= st->find_hit.col))
-               && (from_row < st->find_hit.end_row
-                   || (from_row == st->find_hit.end_row
-                       && from_col <= st->find_hit.end_col))) {
-        from_row = backward ? st->find_hit.row : st->find_hit.end_row;
-        from_col = backward ? st->find_hit.col : st->find_hit.end_col;
-    }
+    int32_t from_row;
+    uint32_t from_col;
+    find_start_point(st, backward, restart, &from_row, &from_col);
     return es_find_run(st, q, backward, wrap, from_row, from_col,
                        now_us, vp, out);
+}
+
+bool brd_edit_find_next(BrdEditState *st, const BrdFindQuery *q, bool backward,
+                        bool wrap, bool restart, uint64_t now_us,
+                        const BrdEditViewport *vp, BrdEditFind *out)
+{
+    if (out) {
+        out->found = false;
+        out->total = BRD_FIND_TOTAL_UNKNOWN;
+        out->rank  = 0;
+    }
+    if (!st || !q || !q->bytes || !q->len || !vp || !st->view.doc)
+        return false;
+
+    BrdDoc *doc = st->view.doc;
+    int32_t from_row;
+    uint32_t from_col;
+    find_start_point(st, backward, restart, &from_row, &from_col);
+
+    BrdFindMatch hit;
+    memset(&hit, 0, sizeof hit);
+    int32_t rank = 0;
+    bool found = brd_find_next(doc, q, from_row, from_col, backward, &hit,
+                               &rank);
+    if (!found && wrap) {
+        int32_t wrap_row;
+        uint32_t wrap_col = 0;
+        if (q->range.active) {
+            wrap_row = backward ? q->range.row1 : q->range.row0;
+            wrap_col = backward ? q->range.col1 : q->range.col0;
+        } else {
+            wrap_row = backward ? doc->line_count : 0;
+        }
+        found = brd_find_next(doc, q, wrap_row, wrap_col, backward, &hit,
+                              &rank);
+    }
+    if (!found) {
+        if (wrap) {
+            /* Both passes covered the whole range: there is no match left. */
+            st->find_hit_valid     = false;
+            st->find_total         = 0;
+            st->find_total_version = doc->content_version;
+            st->find_total_valid   = true;
+        }
+        if (out) {
+            out->found = false;
+            out->rank  = 0;
+            out->total = wrap ? 0
+                              : (find_total_fresh(st) ? st->find_total
+                                                      : BRD_FIND_TOTAL_UNKNOWN);
+        }
+        return false;
+    }
+
+    brd_edit_select_match(st, &hit, backward, now_us, vp);
+    st->find_hit         = hit;
+    st->find_hit_valid   = true;
+    st->find_hit_version = doc->content_version;
+    st->find_rank        = rank;
+    if (out) {
+        out->found = true;
+        out->rank  = rank;
+        out->total = find_total_fresh(st) ? st->find_total
+                                          : BRD_FIND_TOTAL_UNKNOWN;
+    }
+    return true;
+}
+
+bool brd_edit_find_total(BrdEditState *st, const BrdFindQuery *q,
+                         int32_t *out_total)
+{
+    if (out_total) *out_total = 0;
+    if (!st || !q || !q->bytes || !q->len || !st->view.doc || !out_total)
+        return false;
+
+    int32_t total = 0;
+    if (!brd_find_count(st->view.doc, q, &total)) return false;
+    if (find_fresh(st)) {
+        st->find_total         = total;
+        st->find_total_version = st->view.doc->content_version;
+        st->find_total_valid   = true;
+    }
+    *out_total = total;
+    return true;
 }
 
 bool brd_edit_find_live(BrdEditState *st, const BrdFindQuery *q, bool wrap,
@@ -5803,7 +5908,10 @@ bool brd_edit_find_state(const BrdEditState *st, BrdEditFind *out)
     bool fresh = find_fresh(st);
     if (out) {
         out->found = fresh;
-        out->total = fresh ? st->find_total : 0;
+        out->total = fresh
+                   ? (find_total_fresh(st) ? st->find_total
+                                           : BRD_FIND_TOTAL_UNKNOWN)
+                   : 0;
         out->rank  = fresh ? st->find_rank : 0;
     }
     return fresh;
@@ -5816,7 +5924,15 @@ const BrdFindMatch *brd_edit_find_hit(const BrdEditState *st)
 
 void brd_edit_find_clear(BrdEditState *st)
 {
-    if (st) st->find_hit_valid = false;
+    if (st) {
+        st->find_hit_valid   = false;
+        st->find_total_valid = false;
+    }
+}
+
+void brd_edit_find_total_clear(BrdEditState *st)
+{
+    if (st) st->find_total_valid = false;
 }
 
 /* ── lifecycle ──────────────────────────────────────────────────────── */
@@ -6222,6 +6338,7 @@ void brd_edit_swap_doc(BrdEditState *st, BrdDoc *doc,
     st->banchor_row  = 0;
     st->banchor_cell = 0;
     st->find_hit_valid = false;
+    st->find_total_valid = false;
     st->reload_valid   = false;
     if (vp) clamp_scroll(st, vp);
 }
