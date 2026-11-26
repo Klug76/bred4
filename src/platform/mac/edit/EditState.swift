@@ -184,6 +184,31 @@ final class EditState {
         return brd_edit_copy_view_from(core, source.core, &vp)
     }
 
+    /* MARK: - Find */
+
+    /* One navigation press: the core starts after its cached hit, wraps
+     * on request, selects the match and reveals it. The cached hit is
+     * only query-fresh by document version, so a new query/range must
+     * call findClear first. */
+    @discardableResult
+    func find(_ query: BrdFindQuery, backward: Bool, wrap: Bool,
+              restart: Bool = false) -> BrdEditFind {
+        var q = query
+        var out = BrdEditFind()
+        var vp = coreViewportNow()
+        _ = brd_edit_find(core, &q, backward, wrap, restart, nowUs(), &vp, &out)
+        return out
+    }
+
+    func findHit() -> BrdFindMatch? {
+        guard let hit = brd_edit_find_hit(core) else { return nil }
+        return hit.pointee
+    }
+
+    func findClear() {
+        brd_edit_find_clear(core)
+    }
+
     /* ── time and viewport ─────────────────────────────────────────────── */
 
     func nowUs() -> UInt64 {
