@@ -90,6 +90,8 @@ typedef enum {
     BRED4CMD_BLOCK_CHAR_RIGHT,
     BRED4CMD_BLOCK_LINE_UP,
     BRED4CMD_BLOCK_LINE_DOWN,
+    BRED4CMD_BLOCK_PAGE_UP,        /* Alt+Shift+PgUp/PgDn: block by a page */
+    BRED4CMD_BLOCK_PAGE_DOWN,
     BRED4CMD_LINE_UP,
     BRED4CMD_LINE_DOWN,
     BRED4CMD_PAGE_UP,
@@ -402,7 +404,7 @@ void win_edit_notify_settings_changed(HWND edit);
 
 typedef struct {
     bool    found;
-    int32_t total;   /* matches in the whole document */
+    int32_t total;   /* matches in the whole document; UNKNOWN = not counted */
     int32_t rank;    /* 1-based rank of the hit; 0 = none */
 } BrdFindOutcome;
 
@@ -421,6 +423,25 @@ typedef struct {
 bool win_edit_find(HWND edit, const uint8_t *pattern, uint32_t len,
                    uint32_t flags, bool backward, bool wrap, bool restart,
                    BrdFindOutcome *out);
+
+/* Navigation fast path: the same hit and rank as win_edit_find, but the
+ * document-wide total is returned only when a previous full search already
+ * counted it for this document version; otherwise out->total is
+ * BRD_FIND_TOTAL_UNKNOWN. */
+bool win_edit_find_next(HWND edit, const uint8_t *pattern, uint32_t len,
+                        uint32_t flags, bool backward, bool wrap,
+                        bool restart, BrdFindOutcome *out);
+
+/* Count the current query and cache the total for the pane's current hit. */
+bool win_edit_find_total(HWND edit, const uint8_t *pattern, uint32_t len,
+                         uint32_t flags, int32_t *out_total);
+
+/* Forget the pane's cached hit and total (query/flags change). */
+void win_edit_find_clear(HWND edit);
+
+/* True when the pane's fresh match spans more than one line: search has
+ * a path, replace does not. */
+bool win_edit_find_hit_multiline(HWND edit);
 
 /* Search-as-you-type: forward search anchored at the start of the current
  * STREAM selection (else the caret), or at an explicit document position

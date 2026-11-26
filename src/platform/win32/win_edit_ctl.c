@@ -36,6 +36,8 @@ void win_edit_set_doc(HWND edit, BrdDoc *doc)
     /* per-document input state: nothing may leak into the next file */
     win_edit_lex_quiet_reset();
     st->pending_high  = 0;
+    st->find_query_valid = false;
+    st->find_flags_valid = false;
     brd_edit_drag_end(&st->core);
     st->autoscroll_dir   = 0;
     st->autoscroll_dir_x = 0;
@@ -146,10 +148,17 @@ void win_edit_set_find_range(HWND edit, const BrdFindRange *range)
 {
     EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
     if (!st) return;
+    BrdFindRange next;
     if (range && range->active)
-        st->find_range = *range;
+        next = *range;
     else
-        memset(&st->find_range, 0, sizeof st->find_range);
+        memset(&next, 0, sizeof next);
+
+    if (memcmp(&st->find_range, &next, sizeof next) != 0) {
+        brd_edit_find_clear(&st->core);
+        st->find_query_valid = false;
+    }
+    st->find_range = next;
 }
 
 void win_edit_get_find_range(HWND edit, BrdFindRange *out)

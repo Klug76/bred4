@@ -215,6 +215,7 @@ static void monkey_op_block(MonkeyEnv *m)
     static const WinEditCmd k_block_moves[] = {
         BRED4CMD_BLOCK_CHAR_LEFT, BRED4CMD_BLOCK_CHAR_RIGHT,
         BRED4CMD_BLOCK_LINE_UP,   BRED4CMD_BLOCK_LINE_DOWN,
+        BRED4CMD_BLOCK_PAGE_UP,   BRED4CMD_BLOCK_PAGE_DOWN,
     };
     static const WinEditCmd k_view_keys[] = {
         BRED4CMD_SCROLL_LINE_UP,    BRED4CMD_SCROLL_LINE_DOWN,
@@ -308,6 +309,7 @@ void monkey_op(MonkeyEnv *m)
     static const WinEditCmd k_block_moves[] = {
         BRED4CMD_BLOCK_CHAR_LEFT, BRED4CMD_BLOCK_CHAR_RIGHT,
         BRED4CMD_BLOCK_LINE_UP,   BRED4CMD_BLOCK_LINE_DOWN,
+        BRED4CMD_BLOCK_PAGE_UP,   BRED4CMD_BLOCK_PAGE_DOWN,
     };
 
     int roll = rnd_below(m, 100);

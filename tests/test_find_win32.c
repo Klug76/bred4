@@ -1223,6 +1223,111 @@ UTEST_F(FindFixture, InSelectionClearsOnEdit)
     ASSERT_FALSE(win_find_debug_in_selection(true));
 }
 
+UTEST_F(FindFixture, QueryChangeDoesNotReuseTheOldHit)
+{
+    (void)utest_fixture;
+    open_text("abcdef");
+    win_find_open(g_edit, false);
+    win_find_debug_exec(WIN_FIND_CMD_TOGGLE_WRAP);   /* wrap off */
+
+    win_find_debug_set_text(L"abcd", L"");
+    win_find_debug_exec(WIN_FIND_CMD_NEXT);
+    /* put the caret inside the old hit: its far edge is past "cde" */
+    win_edit_debug_set_selection(g_edit, 0, 2, 0, 2);
+
+    win_find_debug_set_text(L"cde", L"");
+    win_find_debug_exec(WIN_FIND_CMD_NEXT);
+    BrdView v;
+    cur_view_p(g_edit, &v);
+    ASSERT_EQ(2, v.sel_col0);
+    ASSERT_EQ(5, v.sel_col1);
+}
+
+UTEST_F(FindFixture, MultiLinePatternSelectsWholeSpan)
+{
+    (void)utest_fixture;
+    open_text("alpha\nbeta\ngamma");
+    win_find_open(g_edit, false);
+    win_find_debug_set_text(L"alpha\\nbeta", L"");
+    win_find_debug_exec(WIN_FIND_CMD_NEXT);
+
+    WCHAR c[64];
+    win_find_debug_counter(c, 64);
+    ASSERT_TRUE(wcscmp(c, L"1 of 1") == 0);
+
+    BrdView v;
+    cur_view_p(g_edit, &v);
+    ASSERT_EQ(0, v.sel_row0);
+    ASSERT_EQ(0, v.sel_col0);
+    ASSERT_EQ(1, v.sel_row1);
+    ASSERT_EQ(4, v.sel_col1);
+
+    RECT match;
+    ASSERT_TRUE(win_edit_match_rect(g_edit, &match));
+    ASSERT_TRUE(match.bottom - match.top > 1);
+}
+
+UTEST_F(FindFixture, MultiLineReplacementExpandsLines)
+{
+    (void)utest_fixture;
+    open_text("foo foo");
+    win_find_open(g_edit, true);
+    win_find_debug_set_text(L"foo", L"a\\nb");
+
+    win_find_debug_exec(WIN_FIND_CMD_REPLACE_ALL);
+    ASSERT_TRUE(line_is(0, "a"));
+    ASSERT_TRUE(line_is(1, "b a"));
+    ASSERT_TRUE(line_is(2, "b"));
+
+    win_edit_exec_command(g_edit, BRED4CMD_UNDO, false);
+    ASSERT_TRUE(line_is(0, "foo foo"));
+
+    win_edit_exec_command(g_edit, BRED4CMD_REDO, false);
+    ASSERT_TRUE(line_is(0, "a"));
+    ASSERT_TRUE(line_is(2, "b"));
+}
+
+UTEST_F(FindFixture, MultiLineReplacementInReplaceOne)
+{
+    (void)utest_fixture;
+    open_text("foo bar");
+    win_find_open(g_edit, true);
+    win_find_debug_set_text(L"foo", L"a\\nb");
+    win_find_debug_exec(WIN_FIND_CMD_NEXT);
+
+    win_find_debug_exec(WIN_FIND_CMD_REPLACE_ONE);
+    ASSERT_TRUE(line_is(0, "a"));
+    ASSERT_TRUE(line_is(1, "b bar"));
+
+    win_edit_exec_command(g_edit, BRED4CMD_UNDO, false);
+    ASSERT_TRUE(line_is(0, "foo bar"));
+}
+
+UTEST_F(FindFixture, MultiLineMatchIsSearchOnly)
+{
+    (void)utest_fixture;
+    open_text("alpha\nbeta");
+    win_find_open(g_edit, true);
+    win_find_debug_set_text(L"alpha\\nbeta", L"X");
+    win_find_debug_exec(WIN_FIND_CMD_NEXT);
+
+    win_toast_test_reset();
+    win_find_debug_exec(WIN_FIND_CMD_REPLACE_ONE);
+    ASSERT_EQ(1u, win_toast_test_count());
+    ASSERT_TRUE(wcscmp(win_toast_test_last_text(),
+                       L"Multi-line: search only.") == 0);
+    ASSERT_TRUE(line_is(0, "alpha"));
+    ASSERT_TRUE(line_is(1, "beta"));
+
+    win_toast_test_reset();
+    win_find_debug_exec(WIN_FIND_CMD_REPLACE_ALL);
+    ASSERT_EQ(1u, win_toast_test_count());
+    ASSERT_TRUE(wcscmp(win_toast_test_last_text(),
+                       L"Multi-line: search only.") == 0);
+    ASSERT_TRUE(line_is(0, "alpha"));
+    ASSERT_TRUE(line_is(1, "beta"));
+}
+
 UTEST_STATE();
 int main(int argc, const char *const argv[])
 {

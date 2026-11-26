@@ -229,6 +229,8 @@ static BrdEditMove edit_move_of(WinEditCmd cmd)
     case BRED4CMD_BLOCK_CHAR_RIGHT: return BRD_EDIT_MOVE_BLOCK_CHAR_RIGHT;
     case BRED4CMD_BLOCK_LINE_UP:    return BRD_EDIT_MOVE_BLOCK_LINE_UP;
     case BRED4CMD_BLOCK_LINE_DOWN:  return BRD_EDIT_MOVE_BLOCK_LINE_DOWN;
+    case BRED4CMD_BLOCK_PAGE_UP:    return BRD_EDIT_MOVE_BLOCK_PAGE_UP;
+    case BRED4CMD_BLOCK_PAGE_DOWN:  return BRD_EDIT_MOVE_BLOCK_PAGE_DOWN;
     case BRED4CMD_SELECT_ALL:       return BRD_EDIT_MOVE_SELECT_ALL;
     case BRED4CMD_CLEAR_SELECTION:  return BRD_EDIT_MOVE_CLEAR_SELECTION;
     default:                        return BRD_EDIT_MOVE_NONE;
@@ -263,6 +265,8 @@ void edit_exec(EditState *st, WinEditCmd cmd, bool extend)
     case BRED4CMD_BLOCK_CHAR_RIGHT:
     case BRED4CMD_BLOCK_LINE_UP:
     case BRED4CMD_BLOCK_LINE_DOWN:
+    case BRED4CMD_BLOCK_PAGE_UP:
+    case BRED4CMD_BLOCK_PAGE_DOWN:
     case BRED4CMD_SELECT_ALL:
     case BRED4CMD_CLEAR_SELECTION:
         edit_move_cmd(st, cmd, extend);
@@ -437,6 +441,8 @@ static const struct { UINT vk; WORD mods; WinEditCmd cmd; } k_hotkeys[] = {
     { VK_DOWN,  HKMOD_ALT | HKMOD_SHIFT, BRED4CMD_BLOCK_LINE_DOWN },
     { VK_LEFT,  HKMOD_ALT | HKMOD_SHIFT, BRED4CMD_BLOCK_CHAR_LEFT },
     { VK_RIGHT, HKMOD_ALT | HKMOD_SHIFT, BRED4CMD_BLOCK_CHAR_RIGHT },
+    { VK_PRIOR, HKMOD_ALT | HKMOD_SHIFT, BRED4CMD_BLOCK_PAGE_UP },
+    { VK_NEXT,  HKMOD_ALT | HKMOD_SHIFT, BRED4CMD_BLOCK_PAGE_DOWN },
     { VK_UP,    HKMOD_CTRL,          BRED4CMD_SCROLL_LINE_UP },
     { VK_DOWN,  HKMOD_CTRL,          BRED4CMD_SCROLL_LINE_DOWN },
     { VK_PRIOR, HKMOD_ALT,           BRED4CMD_SCROLL_PAGE_UP },
@@ -561,6 +567,47 @@ static uint8_t *find_pattern(const uint8_t *pattern, uint32_t len,
     return pat;
 }
 
+static uint64_t find_query_hash(const uint8_t *pat, uint32_t len)
+{
+    uint64_t h = 1469598103934665603ull;
+    for (uint32_t i = 0; i < len; i++) {
+        h ^= pat[i];
+        h *= 1099511628211ull;
+    }
+    h ^= len;
+    h *= 1099511628211ull;
+    return h;
+}
+
+/* The core find cache keys on the document version only: a new pattern
+ * must drop it, or navigation starts from the edge of a hit that belongs
+ * to a different pattern. */
+static void find_query_sync(EditState *st, const uint8_t *pat, uint32_t len)
+{
+    uint64_t h = find_query_hash(pat, len);
+    if (!st->find_query_valid || st->find_query_hash != h) {
+        brd_edit_find_clear(&st->core);
+        st->find_query_hash = h;
+        st->find_query_valid = true;
+        st->find_flags_valid = false;
+    }
+}
+
+/* New flags invalidate the total, but the hit stays: a restart toggle
+ * re-evaluates the same match at its start. */
+static void find_flags_sync(EditState *st, uint32_t flags)
+{
+    if (!st->find_flags_valid) {
+        st->find_query_flags = flags;
+        st->find_flags_valid = true;
+        return;
+    }
+    if (st->find_query_flags != flags) {
+        brd_edit_find_total_clear(&st->core);
+        st->find_query_flags = flags;
+    }
+}
+
 bool win_edit_find(HWND hwnd, const uint8_t *pattern, uint32_t len,
                    uint32_t flags, bool backward, bool wrap, bool restart,
                    BrdFindOutcome *out)
@@ -576,6 +623,8 @@ bool win_edit_find(HWND hwnd, const uint8_t *pattern, uint32_t len,
     uint32_t plen = 0;
     uint8_t *pat = find_pattern(pattern, len, &plen);
     if (!pat) return false;
+    find_query_sync(st, pat, plen);
+    find_flags_sync(st, flags);
 
     BrdFindQuery q = { flags, pat, plen };
     q.range = st->find_range;
@@ -588,6 +637,76 @@ bool win_edit_find(HWND hwnd, const uint8_t *pattern, uint32_t len,
     if (out) *out = (BrdFindOutcome){ res.found, res.total, res.rank };
     free(pat);
     return found;
+}
+
+bool win_edit_find_next(HWND hwnd, const uint8_t *pattern, uint32_t len,
+                        uint32_t flags, bool backward, bool wrap,
+                        bool restart, BrdFindOutcome *out)
+{
+    EditState *st = (EditState *)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
+    if (out) {
+        out->found = false;
+        out->total = BRD_FIND_TOTAL_UNKNOWN;
+        out->rank  = 0;
+    }
+    if (!st || !st->core.view.doc) return false;
+
+    uint32_t plen = 0;
+    uint8_t *pat = find_pattern(pattern, len, &plen);
+    if (!pat) return false;
+    find_query_sync(st, pat, plen);
+    find_flags_sync(st, flags);
+
+    BrdFindQuery q = { flags, pat, plen };
+    q.range = st->find_range;
+    BrdEditViewport vp = win_edit_viewport(st);
+    BrdEditFind res;
+    bool found = brd_edit_find_next(&st->core, &q, backward, wrap, restart,
+                                    win_edit_now_us(st), &vp, &res);
+    log_find(st, pat, plen, flags, backward, wrap,
+             found ? brd_edit_find_hit(&st->core) : NULL, &res);
+    if (out) *out = (BrdFindOutcome){ res.found, res.total, res.rank };
+    free(pat);
+    return found;
+}
+
+bool win_edit_find_total(HWND hwnd, const uint8_t *pattern, uint32_t len,
+                         uint32_t flags, int32_t *out_total)
+{
+    if (out_total) *out_total = BRD_FIND_TOTAL_UNKNOWN;
+    EditState *st = (EditState *)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
+    if (!st || !st->core.view.doc) return false;
+
+    uint32_t plen = 0;
+    uint8_t *pat = find_pattern(pattern, len, &plen);
+    if (!pat) return false;
+    find_query_sync(st, pat, plen);
+    find_flags_sync(st, flags);
+
+    BrdFindQuery q = { flags, pat, plen };
+    q.range = st->find_range;
+    int32_t total = 0;
+    bool ok = brd_edit_find_total(&st->core, &q, &total);
+    free(pat);
+    if (ok && out_total) *out_total = total;
+    return ok;
+}
+
+void win_edit_find_clear(HWND edit)
+{
+    EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
+    if (!st) return;
+    brd_edit_find_clear(&st->core);
+    st->find_query_valid = false;
+    st->find_flags_valid = false;
+}
+
+bool win_edit_find_hit_multiline(HWND edit)
+{
+    EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
+    if (!st) return false;
+    const BrdFindMatch *hit = brd_edit_find_hit(&st->core);
+    return hit && hit->end_row != hit->row;
 }
 
 bool win_edit_find_live(HWND hwnd, const uint8_t *pattern, uint32_t len,
@@ -605,6 +724,8 @@ bool win_edit_find_live(HWND hwnd, const uint8_t *pattern, uint32_t len,
     uint32_t plen = 0;
     uint8_t *pat = find_pattern(pattern, len, &plen);
     if (!pat) return false;
+    find_query_sync(st, pat, plen);
+    find_flags_sync(st, flags);
 
     BrdFindQuery q = { flags, pat, plen };
     q.range = st->find_range;
@@ -758,6 +879,18 @@ bool win_edit_replace_one(HWND hwnd, const uint8_t *pattern, uint32_t len,
      * would leave the rest of the match behind). */
     if (hp->end_row != hp->row) return false;
     BrdFindMatch hit = *hp;
+
+    if (rep_len && memchr(rep, '\n', rep_len)) {
+        int32_t replaced = 0;
+        if (!win_edit_replace_matches(hwnd, &hit, 1, rep, rep_len,
+                                      &replaced))
+            return false;
+        brd_edit_find_clear(&st->core);
+        (void)win_edit_find(hwnd, pattern, len, flags, false, wrap, false,
+                            out);
+        return true;
+    }
+
     BrdOpSelSnap pre = sel_snap_of(st);
     brd_doc_begin_group_range(doc, hit.row, (int)hit.col,
                               hit.row, (int)(hit.col + hit.len), true, &pre);
@@ -835,10 +968,13 @@ bool win_edit_replace_matches(HWND hwnd, const BrdFindMatch *matches,
 
     int caret_row = st->core.view.caret_row;
     int caret_col = st->core.view.caret_col;
+    bool multiline = rp && memchr(rp, '\n', rlen_sz) != NULL;
     BrdEditInfo ei;
-    bool done = brd_doc_replace_matches(doc, matches, count, rp,
-                                        (uint32_t)rlen_sz,
-                                        caret_row, caret_col, &ei);
+    bool done = multiline
+        ? brd_doc_replace_block(doc, matches, count, rp, (uint32_t)rlen_sz,
+                                caret_row, caret_col, &ei)
+        : brd_doc_replace_matches(doc, matches, count, rp, (uint32_t)rlen_sz,
+                                  caret_row, caret_col, &ei);
     if (!done) {
         free(rp);
         return false;

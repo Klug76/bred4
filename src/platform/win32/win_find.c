@@ -4,9 +4,11 @@
 #include "win_toast.h"
 #include "win_chrome.h"
 #include "core/brd_search.h"
+#include "core/brd_sesc.h"
 #include <uxtheme.h>
 #include <vssym32.h>
 #include <wchar.h>
+#include <string.h>
 
 static WinFindServices g_find_services;
 
@@ -67,6 +69,8 @@ static int svc_dialog(PCWSTR icon, const WCHAR *instruction,
 #define FIND_ALPHA_PCT    75
 #define FIND_LIVE_TIMER   1
 #define FIND_LIVE_MS      150
+#define FIND_COUNT_TIMER  2
+#define FIND_COUNT_MS     200
 /* Small replace-all runs apply silently; a confirmation is only useful
  * when a mistake would touch many matches. */
 #define REPLACE_ALL_CONFIRM_MIN 16
@@ -178,7 +182,15 @@ static uint32_t read_text_utf8(HWND ctl, char *buf, int cap)
     int n = GetWindowTextW(ctl, w, FIND_TEXT_MAX);
     if (n <= 0) return 0;
     int bytes = WideCharToMultiByte(CP_UTF8, 0, w, n, buf, cap, NULL, NULL);
-    return bytes > 0 ? (uint32_t)bytes : 0;
+    if (bytes <= 0) return 0;
+
+    size_t ulen = 0;
+    uint8_t *un = brd_sesc_unescape_ui((const uint8_t *)buf, (size_t)bytes,
+                                       &ulen);
+    if (!un) return 0;
+    memcpy(buf, un, ulen);
+    free(un);
+    return (uint32_t)ulen;
 }
 
 static void set_counter_text(const WCHAR *text)
@@ -189,7 +201,10 @@ static void set_counter_text(const WCHAR *text)
 static void set_counter_match(int rank, int total)
 {
     WCHAR b[64];
-    swprintf(b, 64, L"%d of %d", rank, total);
+    if (total < 0)
+        swprintf(b, 64, L"%d of ?", rank);
+    else
+        swprintf(b, 64, L"%d of %d", rank, total);
     set_counter_text(b);
 }
 
@@ -440,10 +455,43 @@ static void cancel_live_timer(void)
     if (F.self) KillTimer(F.self, FIND_LIVE_TIMER);
 }
 
+static void cancel_count_timer(void)
+{
+    if (F.self) KillTimer(F.self, FIND_COUNT_TIMER);
+}
+
+/* Deferred document-wide count after a fast F3: the navigation already
+ * found the hit, the counter catches up once the keypress is done. */
+static void count_now(void)
+{
+    if (!F.pane) return;
+    char pat[FIND_TEXT_MAX * 4];
+    uint32_t plen = read_text_utf8(F.combo_find, pat, (int)sizeof pat);
+    if (!plen) return;
+    int32_t total = BRD_FIND_TOTAL_UNKNOWN;
+    if (!win_edit_find_total(F.pane, (const uint8_t *)pat, plen, F.flags,
+                             &total)
+        || total < 0)
+        return;
+    BrdFindOutcome o;
+    if (!win_edit_find_state(F.pane, &o) || !o.found) return;
+    set_counter_match(o.rank, total);
+}
+
+static void schedule_count(void)
+{
+    if (!F.self || !F.pane) return;
+    cancel_count_timer();
+    if (!F.headless && SetTimer(F.self, FIND_COUNT_TIMER, FIND_COUNT_MS, NULL))
+        return;
+    count_now();
+}
+
 /* The live path never toasts or writes history: every keystroke would
  * otherwise spam both. The counter is the only feedback. */
 static void live_search_now(int32_t anchor_row, uint32_t anchor_col)
 {
+    cancel_count_timer();
     if (!F.pane) return;
     char pat[FIND_TEXT_MAX * 4];
     uint32_t plen = read_text_utf8(F.combo_find, pat, (int)sizeof pat);
@@ -475,6 +523,7 @@ static void schedule_live_search(void)
 static void do_search(bool backward, bool restart)
 {
     cancel_live_timer();
+    cancel_count_timer();
     if (!F.pane) return;
     char pat[FIND_TEXT_MAX * 4];
     uint32_t plen = read_text_utf8(F.combo_find, pat, (int)sizeof pat);
@@ -485,22 +534,33 @@ static void do_search(bool backward, bool restart)
     remember_find();
 
     BrdFindOutcome o;
-    win_edit_find(F.pane, (const uint8_t *)pat, plen, F.flags, backward,
-                  F.wrap, restart, &o);
+    win_edit_find_next(F.pane, (const uint8_t *)pat, plen, F.flags, backward,
+                       F.wrap, restart, &o);
     if (o.found) {
         set_counter_match(o.rank, o.total);
         find_avoid_occlusion();
-    } else if (o.total == 0) {
-        set_counter_text(L"No results");
-        win_toast_show(L"No matches found.");
+        if (o.total < 0) schedule_count();
     } else {
-        win_toast_show(L"No more matches.");
+        int32_t total = o.total;
+        if (total < 0) {
+            /* A miss without wrap does not tell "no match at all" from
+             * "no more matches"; the rare edge pays one full pass. */
+            win_edit_find_total(F.pane, (const uint8_t *)pat, plen, F.flags,
+                                &total);
+        }
+        if (total == 0) {
+            set_counter_text(L"No results");
+            win_toast_show(L"No matches found.");
+        } else {
+            win_toast_show(L"No more matches.");
+        }
     }
 }
 
 static void do_replace_one(void)
 {
     cancel_live_timer();
+    cancel_count_timer();
     if (!F.pane) return;
     char pat[FIND_TEXT_MAX * 4];
     char rep[FIND_TEXT_MAX * 4];
@@ -517,6 +577,10 @@ static void do_replace_one(void)
                                    F.wrap, &o);
     F.replacing--;
     if (!ok) {
+        if (o.found && win_edit_find_hit_multiline(F.pane)) {
+            win_toast_show(L"Multi-line: search only.");
+            return;
+        }
         if (!o.found && o.total == 0) {
             set_counter_text(L"No results");
             win_toast_show(L"No matches found.");
@@ -538,6 +602,7 @@ static void do_replace_one(void)
 static void do_replace_all(void)
 {
     cancel_live_timer();
+    cancel_count_timer();
     if (!F.pane) return;
     char pat[FIND_TEXT_MAX * 4];
     char rep[FIND_TEXT_MAX * 4];
@@ -556,6 +621,14 @@ static void do_replace_all(void)
         set_counter_text(L"No results");
         win_toast_show(L"No matches found.");
         return;
+    }
+
+    for (int32_t i = 0; i < count; i++) {
+        if (all[i].end_row != all[i].row) {
+            free(all);
+            win_toast_show(L"Multi-line: search only.");
+            return;
+        }
     }
 
     if (count >= REPLACE_ALL_CONFIRM_MIN) {
@@ -872,6 +945,7 @@ static void find_avoid_occlusion(void)
 static void on_toggle(void)
 {
     read_options();
+    cancel_count_timer();
     char pat[FIND_TEXT_MAX * 4];
     if (read_text_utf8(F.combo_find, pat, (int)sizeof pat) > 0)
         do_search(false, true);   /* re-evaluate the current match */
@@ -974,6 +1048,8 @@ static LRESULT CALLBACK find_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         switch (id) {
         case FC_FIND:
             if (code == CBN_EDITCHANGE || code == CBN_SELCHANGE) {
+                cancel_count_timer();
+                if (F.pane) win_edit_find_clear(F.pane);
                 update_action_buttons();
                 if (F.live) {
                     F.typed = true;
@@ -993,6 +1069,7 @@ static LRESULT CALLBACK find_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
             return 0;
         case FC_SEL:
             if (code == BN_CLICKED) {
+                cancel_count_timer();
                 bool on = SendMessageW(F.btn_sel, BM_GETCHECK, 0, 0)
                           == BST_CHECKED;
                 if (on && !sel_range_capture()) {
@@ -1032,6 +1109,11 @@ static LRESULT CALLBACK find_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         if (wp == FIND_LIVE_TIMER) {
             KillTimer(wnd, FIND_LIVE_TIMER);
             live_search_now(-1, 0);
+            return 0;
+        }
+        if (wp == FIND_COUNT_TIMER) {
+            KillTimer(wnd, FIND_COUNT_TIMER);
+            count_now();
             return 0;
         }
         break;
@@ -1255,6 +1337,7 @@ void win_find_layout(HWND parent)
 void win_find_on_doc_changed(void)
 {
     if (!F.inited || F.replacing) return;
+    cancel_count_timer();
     if (F.in_sel) sel_range_clear();
 }
 
@@ -1273,6 +1356,7 @@ void win_find_set_avoid_occlusion(bool on)
 void win_find_set_pane(HWND pane)
 {
     if (!F.inited || !pane) return;
+    cancel_count_timer();
     if (F.open && F.pane && F.pane != pane) {
         win_edit_set_find_open(F.pane, false);
         win_edit_set_find_open(pane, true);
@@ -1293,6 +1377,7 @@ void win_find_set_pane(HWND pane)
 void win_find_open(HWND pane, bool with_replace)
 {
     if (!F.inited) return;
+    cancel_count_timer();
     F.pane = pane;
     prefs_load();
 
@@ -1347,6 +1432,7 @@ void win_find_close(void)
 {
     if (!F.inited || !F.open) return;
     cancel_live_timer();
+    cancel_count_timer();
     sel_range_clear();
     /* the live query was actually searched: keep it for F3 and history */
     if (F.typed) {
