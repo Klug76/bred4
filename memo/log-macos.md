@@ -319,3 +319,46 @@ Persist переносить только после wrap (core-restore подм
 `view.wrap_state`); `wrap_scan_idle` ядра и платформенный
 `wrapScanDone` больше не сосуществуют. `noteEdit` остаётся мостом
 doc-API-правок.
+
+## 2026-11-26 — M7: find и diagnostics на core
+
+**Ритм.** Срез сделан по схеме план → аудит → реализация:
+`plan_macos_t5_3_m7_2026-11-26.md`,
+`audit_plan_macos_t5_3_m7_2026-11-26.md`. Аудит подтвердил границы
+(find/replace разделены, `find_live`/`find_state` — N/A) и дал две
+major-правки: полнота `findClear` и контракт computed `current`.
+
+**M7a — навигация/подсветка.** `EditState.find`/`findHit`/`findClear`
+— обёртки `brd_edit_find`/`_hit`/`_clear`. `FindController.find` целиком
+на core: собственный edge/wrap-проход и `brd_find_next` удалены,
+`current` — computed из кэш-хита, `rank`/`total` из результата.
+`collect` — `brd_find_collect_capped` (кап 20000): `matches` =
+`out_count`, `total` = `out_total`; нулевой результат теперь
+`collectFresh=true` (раньше каждый F3 пересобирал). `findClear` зовётся
+при смене query/flags/range, в `invalidate`, раннем выходе `find` и
+после replace: `find_fresh` ядра различает только версию документа.
+Платформенные `selectMatch`/`same` удалены; `testMultiLinePattern`
+дополнен reveal-проверкой; `bench_search` typing-путь — capped.
+
+**M7b — diagnostics.** `goToDiagnostic` → `brd_edit_cmd`
+`NEXT_ERROR`/`PREV_ERROR`, возвращает `Bool`; ручная установка
+каретки/селекта удалена, core делает select+reveal+finish (win).
+`EditView.gotoProblem` — по bool; тесты читают ожидаемый span
+`brd_diag_next` до команды.
+
+**Принятая стоимость.** `brd_edit_find` считает `total` полным
+проходом (`brd_find_search`), тогда как старый mac звал
+`brd_find_next` (остановка на хите): каждое F3 теперь O(n), win-
+паритет. Тесты perf find не меряют; вернуться, если приёмка покажет
+проблему.
+
+**Гейт.** `ctest -LE perf` 55/55, `test_find_mac` (8 кейсов + reveal),
+`test_edit_mac` 41, view/session/render/monkey all ok, strict perf
+passed. M7 закрыт; срез — `handoff_macos_t5_3_m7_2026-11-26.md`.
+Коммиты: `46bb077` (M7a), `9c391dd` (M7b).
+
+**Ловушки.** `find_clear` обязателен при любом изменении
+query/flags/range — иначе старт/ранг считаются от хита другого
+запроса. `current` не кэшировать: версия документа гасит хит.
+`out_count` capped-collect — сохранённые, `out_total` — полное число.
+`goToDiagnostic` больше не возвращает span.
