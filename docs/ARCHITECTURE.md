@@ -59,12 +59,14 @@ bred4/
                           # меню/тулбар/статусбар/диалоги (меню и контекстное
                           # меню собираются кодом, тулбар — win_toolbar.c,
                           # статусбар — win_statusbar.c)
-    platform/mac/         # Swift GUI-линия (M9): app/ (контроллер, сессии,
-                          # settings), edit/ (EditState+*, EditView),
-                          # render/, io/, bridging/ (module-map к core),
+    platform/mac/         # Swift GUI-линия (M9) на общем ядре правки:
+                          # app/ (AppController, MacSession, MacLog,
+                          # settings), edit/ (оболочка EditState над
+                          # BrdEditState, EditView, FindController),
+                          # render/, io/, bridging/ (umbrella к core),
                           # smoke/
-    platform/tty/         # (план, T1–T6) консольная линия unix/linux:
-                          # termios+ANSI, свой painter поверх grid-модели;
+    platform/tty/         # консольная линия unix/linux (T1–T6 сделано):
+                          # termios+ANSI, painter поверх grid-модели;
                           # roadmap — docs/notes/plan_tty_2026-11-20.md
   tools/                  # gen_lex_tables.py + grammars/<lang>/ (TextMate-исходники,
                           # LICENSE) + gen_width_table.py / gen_fold_table.py
@@ -74,7 +76,41 @@ bred4/
                           # render/, encodings/, bench/, acceptance/
 ```
 
-Слои данных: `BrdFile` (сырые байты) → `BrdDoc` (редактируемые строки) → `EditorView` (снимок состояния панели: скролл, селекция) → рендерер (vtable). Тот же паттерн, что в прототипе.
+Слои данных: `BrdFile` (сырые байты) → `BrdDoc` (редактируемые строки) →
+`BrdEditState` (переносимое состояние панели: каретка, выделение, скролл,
+wrap, undo) → рендерер (vtable). Тот же паттерн, что в прототипе.
+
+### Общее ядро правки и платформенные оболочки
+
+`BrdEditState` (`src/core/brd_edit_state.{c,h}`) — единственный владелец
+состояния панели: каретка, stream/BLOCK-выделение, скролл, soft wrap
+(раскладка `BrdWrap`, фоновый скан), undo-группы и seal, goal-колонка,
+find-хит, reload-анкоры и clipboard-движок через
+`BrdEditEnv.clip_get/set`. Платформа (win32/tty/mac) передаёт геометрию и
+время и держит только свою половину: клавиатуру/мышь как события, рендер,
+пиксельный hit-test, упаковку системного буфера, меню/диалоги, файловый и
+сессионный слой.
+
+- **Viewport.** Две конвенции: раскладка wrap (`brd_edit_set_wrap`/
+  `brd_edit_wrap_sync`/`brd_edit_scan_step`) получает ширину-«пол»
+  (`cells`); reveal/clamp/finish — `cells + 1` (win `visible_cells`).
+- **Правка.** Команды (`brd_edit_text`/`enter`/`tab`/`cmd`/`move`/`paste`/
+  `find`) сами ведут группу истории, армируют undo-seal и публикуют ноту
+  через env `on_doc_note`; правки в обход машины (IME-composition, replace
+  на doc-API) синтезируют ноту платформой и зовут `brd_edit_apply_foreign`
+  у соседних панелей — fan-out только нотами.
+- **Wrap-нота.** `brd_edit_wrap_note` применяет запись правки к раскладке;
+  undo-группа несёт net-запись (`steps`/`wrap`), а не пошаговую.
+- **Persist/dirty.** `brd_edit_capture_persist`/`restore_persist`
+  (`HAS_SOURCE` — сырой байтовый анкор), `brd_edit_dirty` +
+  `brd_doc_mark_saved` (маркер живёт в документе), reload-анкоры и
+  `brd_edit_goto_line`.
+- **Find.** `brd_edit_find`/`find_live`/`find_state`/`find_hit`/
+  `select_match`/`reveal_match`; подсветка и replace-all —
+  `brd_find_collect_capped`/`brd_find_collect`.
+- **Сессии.** `win_session`/`MacSession` владеют документом (пул → файл →
+  doc) и saved-маркером; панели владеют `BrdEditState` над общим документом
+  (split — `brd_edit_copy_view_from`).
 
 ## 2.1 Политика доступа к файловой системе
 
@@ -542,8 +578,14 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
   `-Wall -Wextra` без `-Werror`. `FLO_PAGE_SIZE` равен странице ОС (16 КиБ на
   Apple Silicon, иначе 4 КиБ): guard-страницы и decommit-единицы пула не должны
   делить страницу с живыми данными. CI — `.github/workflows/macos-core.yml`.
-  Планируемая цель — TTY-линия (unix/linux, `src/platform/tty`; машина
-  состояний консолидируется в core, roadmap — `docs/notes/plan_tty_2026-11-20.md`).
+  На macOS с генератором Ninja собирается и Swift-слой (`BRED4_MAC_SWIFT`:
+  бандл `bred4_mac` + набор `test_*_mac`); TTY-линия (`src/platform/tty`)
+  собирается там же (roadmap — `docs/notes/plan_tty_2026-11-20.md`).
+- Гейты mac-линии (T5.3, 26.11): Debug `ctest -LE perf` 55/55 и strict
+  perf; Release-дерево `build/Release` (сборка + `ctest -LE perf` +
+  strict perf); ASan — отдельное дерево `build/Asan` с
+  `-fsanitize=address` для C-таргетов (`BRED4_ASAN` — MSVC-only); утечки
+  Swift↔C — `leaks --atExit -- ./build/test_*_mac`.
 - ctest — 55 записей (2026-11-17): 52 блокирующие (31 core-бинарник, включая
   `test_brd_doc`/`test_brd_doc_stress`; 18 Win32-целей — glyphs/render/edit/matrix/
   monkey/monkey_split/monkey_block/recovery/MRU/prefs/find_store/find/file_io/
