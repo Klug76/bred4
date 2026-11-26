@@ -386,7 +386,7 @@ struct TestEditMac {
                            "undo before the first save keeps dirty (win rule)")
 
             state.insertText("d")
-            state.noteSaved()
+            brd_doc_mark_saved(doc)
             MacTest.expect(!state.dirty, "a save clears dirty")
             state.insertText("e")
             MacTest.expect(state.dirty, "editing after a save is dirty again")
@@ -755,9 +755,8 @@ struct TestEditMac {
      * sibling caret and selection through every edit step. */
     private static func testSiblingSync() {
         withDoc("abcdef") { doc in
-            let dirty = DocumentDirty()
-            let a = EditState(doc: doc, dirtyState: dirty)
-            let b = EditState(doc: doc, dirtyState: dirty)
+            let a = EditState(doc: doc)
+            let b = EditState(doc: doc)
             a.onDocNote = { note in b.applyForeignNote(note) }
 
             b.click(row: 0, cell: 1)
@@ -767,7 +766,7 @@ struct TestEditMac {
             MacTest.expectEq(b.view.caret_col, Int32(3),
                              "sibling caret moved with the insert")
             MacTest.expect(b.dirty, "sibling shares the document dirty flag")
-            b.noteSaved()
+            brd_doc_mark_saved(doc)
             MacTest.expect(!a.dirty, "save in one pane clears both")
 
             a.click(row: 0, cell: 1)
@@ -806,9 +805,8 @@ struct TestEditMac {
         /* The note's step chain is applied once: a point right of a
          * replaced selection must not shift twice. */
         withDoc("abcdef") { doc in
-            let dirty = DocumentDirty()
-            let a = EditState(doc: doc, dirtyState: dirty)
-            let b = EditState(doc: doc, dirtyState: dirty)
+            let a = EditState(doc: doc)
+            let b = EditState(doc: doc)
             a.onDocNote = { note in b.applyForeignNote(note) }
             b.setCaret(row: 0, col: 5, updateGoal: true)
             a.setCaret(row: 0, col: 1, updateGoal: true)
@@ -847,9 +845,8 @@ struct TestEditMac {
      * while its own display flags and wrap layout stay untouched. */
     private static func testSplitCopy() {
         withDoc("one\ntwo\nthree\nfour") { doc in
-            let dirty = DocumentDirty()
-            let a = EditState(doc: doc, dirtyState: dirty)
-            let b = EditState(doc: doc, dirtyState: dirty)
+            let a = EditState(doc: doc)
+            let b = EditState(doc: doc)
             a.finishCaret(rows: 2, cells: 40)
             a.click(row: 1, cell: 0)
             a.shiftClick(row: 2, cell: 2)
@@ -1100,9 +1097,8 @@ struct TestEditMac {
         }
 
         withDoc("abcdef") { doc in
-            let dirty = DocumentDirty()
-            let a = EditState(doc: doc, dirtyState: dirty)
-            let b = EditState(doc: doc, dirtyState: dirty)
+            let a = EditState(doc: doc)
+            let b = EditState(doc: doc)
             a.onDocNote = { note in b.applyForeignNote(note) }
             b.click(row: 0, cell: 6)
             a.click(row: 0, cell: 2)
@@ -1233,9 +1229,8 @@ struct TestEditMac {
         }
 
         withDoc("  abc") { doc in
-            let dirty = DocumentDirty()
-            let a = EditState(doc: doc, dirtyState: dirty)
-            let b = EditState(doc: doc, dirtyState: dirty)
+            let a = EditState(doc: doc)
+            let b = EditState(doc: doc)
             a.onDocNote = { note in b.applyForeignNote(note) }
             b.click(row: 0, cell: 5)
             a.click(row: 0, cell: 5)
@@ -1494,9 +1489,8 @@ struct TestEditMac {
         }
 
         withDoc("ab") { doc in
-            let dirty = DocumentDirty()
-            let a = EditState(doc: doc, dirtyState: dirty)
-            let b = EditState(doc: doc, dirtyState: dirty)
+            let a = EditState(doc: doc)
+            let b = EditState(doc: doc)
             a.setVspace(true)
             b.setVspace(true)
             a.onDocNote = { note in b.applyForeignNote(note) }
@@ -2048,9 +2042,8 @@ struct TestEditMac {
         }
 
         withDoc("abcdef\nabcdef") { doc in
-            let dirty = DocumentDirty()
-            let a = EditState(doc: doc, dirtyState: dirty)
-            let b = EditState(doc: doc, dirtyState: dirty)
+            let a = EditState(doc: doc)
+            let b = EditState(doc: doc)
             a.onDocNote = { note in b.applyForeignNote(note) }
             b.click(row: 1, cell: 6)
             a.beginBlock(row: 0, cell: 1)
@@ -2139,9 +2132,8 @@ struct TestEditMac {
         }
 
         withDoc("ab\ncd") { doc in
-            let dirty = DocumentDirty()
-            let a = EditState(doc: doc, dirtyState: dirty)
-            let b = EditState(doc: doc, dirtyState: dirty)
+            let a = EditState(doc: doc)
+            let b = EditState(doc: doc)
             a.onDocNote = { note in b.applyForeignNote(note) }
             b.click(row: 1, cell: 2)
             a.click(row: 0, cell: 1)
@@ -2506,9 +2498,8 @@ struct TestEditMac {
      * selection. */
     private static func testSiblingBlockMapping() {
         withDoc("abcdef") { doc in
-            let dirty = DocumentDirty()
-            let first = EditState(doc: doc, dirtyState: dirty)
-            let second = EditState(doc: doc, dirtyState: dirty)
+            let first = EditState(doc: doc)
+            let second = EditState(doc: doc)
             first.onDocNote = { [weak second] note in
                 second?.applyForeignNote(note)
             }

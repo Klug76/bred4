@@ -297,9 +297,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
 
     /* MARK: - View actions */
 
-    private var documentDirty: Bool {
-        panes.contains { $0.state?.dirty ?? false }
-    }
+    private var documentDirty: Bool { session?.dirty ?? false }
 
     @objc func toggleLineNumbers(_ sender: Any?) {
         guard let view = view else { return }
@@ -358,13 +356,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
 
     private func showSplit() {
         commitComposition()
-        guard let session = session, let doc = session.doc,
+        guard let session = session,
               let split = splitView, panes.count == 1,
-              let first = panes.first else { return }
-        let state = EditState(doc: doc,
-                              dirtyState: first.state?.sharedDirty
-                                  ?? DocumentDirty(),
-                              clipboard: first.state?.clipboardBackend)
+              let first = panes.first,
+              let state = session.makePaneState() else { return }
         state.setShowInvisibles(settings?.values.invisibles ?? false)
         state.setCrosshair(settings?.values.crosshair ?? false)
         state.setWrap(first.wordWrap)
@@ -548,7 +543,6 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
                       "Check the path and permissions.")
             return false
         }
-        for pane in panes { pane.state?.noteSaved() }
         applyLanguagePolicies(to: session)
         let vspace = settings?.vspace(forPath: session.path) ?? false
         for pane in panes { pane.setVirtualSpace(vspace) }
@@ -974,10 +968,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
             first.attach(session: fresh, state: fresh.state)
             wirePane(first)
         }
-        if panes.count > 1, let doc = fresh.doc {
-            let state = EditState(doc: doc,
-                                  dirtyState: fresh.state?.sharedDirty
-                                      ?? DocumentDirty())
+        if panes.count > 1, let state = fresh.makePaneState() {
             state.setShowInvisibles(invis)
             state.setCrosshair(cross)
             state.setWrap(panes[1].wordWrap)

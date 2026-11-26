@@ -9,12 +9,6 @@ import Foundation
  * Caret columns are byte offsets at cluster boundaries; vertical movement
  * keeps a goal column in CELLS, like the Win32 layer (BrdView.caret_cell
  * stays -1 while virtual space is off). */
-/* Dirty is per document: the core predicate reads the document's saved
- * marker, so split panes share it; only the save history is mirrored. */
-final class DocumentDirty {
-    var savedOnce = false
-}
-
 /* Clipboard backend: external UTF-8 plus the column marker. The system
  * implementation packs NSPasteboard; tests install a memory backend so
  * they never touch the desktop clipboard. */
@@ -48,7 +42,6 @@ final class EditState {
     }
 
     let doc: UnsafeMutablePointer<BrdDoc>
-    private let dirtyState: DocumentDirty
     /* The portable part of the state (caret, selection, scroll, wrap,
      * goal, anchors) lives in the core BrdEditState; `view` is the same
      * BrdView the core mutates, not a copy. */
@@ -57,8 +50,9 @@ final class EditState {
         get { core.pointee.view }
         set { core.pointee.view = newValue }
     }
-    var dirty: Bool { brd_edit_dirty(doc, dirtyState.savedOnce) }
-    var sharedDirty: DocumentDirty { dirtyState }
+    /* The saved marker lives in the document, so every pane over it sees
+     * the same dirty state; mac never keeps a pre-save history mirror. */
+    var dirty: Bool { brd_edit_dirty(doc, false) }
 
     var anchorRow: Int32 {
         get { core.pointee.anchor_row }
@@ -122,10 +116,8 @@ final class EditState {
     }
 
     init(doc: UnsafeMutablePointer<BrdDoc>,
-         dirtyState: DocumentDirty = DocumentDirty(),
          clipboard: MacClipboardBackend? = nil) {
         self.doc = doc
-        self.dirtyState = dirtyState
         self.clipboardBackend = clipboard
         core = UnsafeMutablePointer<BrdEditState>.allocate(capacity: 1)
         var env = BrdEditEnv()
@@ -532,13 +524,4 @@ final class EditState {
         brd_edit_finish_caret(core, &vp, nowUs())
     }
 
-    /* MARK: - Dirty flag */
-
-    /* Windows rule: the document's content version against the saved
-     * marker is the predicate. savedOnce only carries the "a save has
-     * happened" fact for the session; the marker itself lives in the doc. */
-    func noteSaved() {
-        dirtyState.savedOnce = true
-        brd_doc_mark_saved(doc)
-    }
 }

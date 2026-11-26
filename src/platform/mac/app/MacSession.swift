@@ -56,7 +56,9 @@ final class MacSession {
         return MacSession(loaded: loaded, path: path)
     }
 
-    var dirty: Bool { state?.dirty ?? false }
+    /* The saved marker lives in the document, so this answers for every
+     * pane of the session. */
+    var dirty: Bool { doc.map { brd_edit_dirty($0, false) } ?? false }
     var displayName: String {
         path.map { ($0 as NSString).lastPathComponent } ?? "Untitled"
     }
@@ -265,8 +267,17 @@ final class MacSession {
         path = target
         encoding = targetEncoding
         bom = targetBom
-        state?.noteSaved()
+        brd_doc_mark_saved(doc)
         pathDidChange()
         return stats
+    }
+
+    /* A second pane over this session's document: its own view/anchor
+     * state, the session's clipboard backend (stateless) and the shared
+     * document. */
+    func makePaneState() -> EditState? {
+        guard let doc = doc else { return nil }
+        return EditState(doc: doc, clipboard: state?.clipboardBackend
+                                             ?? SystemClipboard())
     }
 }
