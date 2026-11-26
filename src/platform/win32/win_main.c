@@ -405,9 +405,17 @@ static bool doc_load_enc_err(const WCHAR *path, int enc, const char *lang,
     uint8_t *buf = NULL;
     size_t len = 0;
     WinFileStat load_stat = { false, 0, { 0, 0 } };
-    if (!win_file_read_bytes(path, &buf, &len, &load_stat, out_err)) {
-        win_log(WIN_LOG_ERROR, "open failed: %ls", path);
-        win_toast_show_path(L"Cannot open file: ", path);
+    DWORD read_err = 0;
+    if (!win_file_read_bytes(path, &buf, &len, &load_stat,
+                             out_err ? out_err : &read_err)) {
+        DWORD err = out_err ? *out_err : read_err;
+        const char *tag = win_file_error_tag(err);
+        win_log(WIN_LOG_ERROR, "open failed: %ls (err %lu/%s)", path,
+                (unsigned long)err, tag ? tag : "other");
+        WCHAR msg[WIN_TOAST_TEXT_MAX];
+        win_file_error_message(L"Cannot open file", path, err, msg,
+                               sizeof msg / sizeof msg[0]);
+        win_toast_show(msg);
         return false;
     }
 
@@ -430,7 +438,8 @@ static bool doc_load_enc_err(const WCHAR *path, int enc, const char *lang,
     if (status != WIN_DOC_LOAD_OK) {
         if (status == WIN_DOC_LOAD_DECODE) {
             win_log(WIN_LOG_ERROR, "open: decode failed: %ls", path);
-            win_toast_show_path(L"Cannot open file: ", path);
+            win_toast_show_path(
+                L"Cannot decode file (unknown or unsupported encoding): ", path);
         } else {
             size_t need = brd_doc_line_array_bytes(ld.file->line_count);
             if (need > flo_avail(load_pool)) {
@@ -438,12 +447,17 @@ static bool doc_load_enc_err(const WCHAR *path, int enc, const char *lang,
                         "open: line index does not fit the pool: %d lines, "
                         "need %Iu B, avail %Iu B: %ls",
                         ld.file->line_count, need, flo_avail(load_pool), path);
-                win_toast_show(L"File is too large to open: not enough memory "
-                               L"for its line index.");
+                win_toast_show_path(
+                    L"Cannot open file (not enough memory for the line "
+                    L"index): ", path);
             } else {
                 win_log(WIN_LOG_ERROR, "open: document create failed: %ls",
                         path);
-                win_toast_show_path(L"Cannot open file: ", path);
+                WCHAR oom[WIN_TOAST_TEXT_MAX];
+                win_file_error_message(L"Cannot open file", path,
+                                       ERROR_NOT_ENOUGH_MEMORY, oom,
+                                       sizeof oom / sizeof oom[0]);
+                win_toast_show(oom);
             }
             win_doc_loaded_close(&ld);
         }

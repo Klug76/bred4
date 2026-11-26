@@ -4,6 +4,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include "core/brd_file.h"
+#include "core/brd_file_error.h"
 
 /*
  * win_file_io.h — file reads, faithful writes and staleness checks.
@@ -35,15 +36,18 @@ bool win_file_read_bytes(const WCHAR *path, uint8_t **out, size_t *out_len,
 /* Atomic replace of `path`. On any failure the original file is untouched
  * and the temp file is removed. Targets that cannot be replaced (hard
  * links, reparse points) and directories that refuse a temp file fall back
- * to a direct write: the save still happens, atomicity does not. */
+ * to a direct write: the save still happens, atomicity does not.
+ * out_err (may be NULL) receives the Win32 error that prevented the
+ * operation; 0 on success. A failed direct fallback reports its own error,
+ * not the temp-stage error that triggered the fallback. */
 bool win_file_write_atomic(const WCHAR *path, const uint8_t *bytes,
-                           size_t len);
+                           size_t len, DWORD *out_err);
 
 /* Direct single-buffer write into the path's own file object
  * (TRUNCATE_EXISTING, share read-only). NOT atomic: for callers that write
- * their own temp and rename it (recovery, MRU settings). */
+ * their own temp and rename it (recovery, MRU settings). out_err as above. */
 bool win_file_write_bytes_direct(const WCHAR *path, const uint8_t *bytes,
-                                 size_t len);
+                                 size_t len, DWORD *out_err);
 
 /* Same, but the payload is a sequence of buffers — recovery writes its
  * header and the document blob without joining them in memory. */
@@ -53,7 +57,26 @@ typedef struct {
 } WinFilePart;
 
 bool win_file_write_parts_direct(const WCHAR *path, const WinFilePart *parts,
-                                 size_t count);
+                                 size_t count, DWORD *out_err);
+
+/* ── user-facing error taxonomy ─────────────────────────────────────── */
+
+/* Native Win32 code -> portable kind. The enum lives in the core so TTY
+ * and mac can map their errno/NSError to the same categories. */
+BrdFileErrorKind win_file_error_kind(DWORD err);
+
+/* Fixed English reason for the toast, e.g. "the file is in use by another
+ * program". Unmapped codes become "system error <N>". No FormatMessageW:
+ * the text must not depend on the OS UI language. */
+void win_file_error_text(DWORD err, WCHAR *out, size_t cap);
+
+/* Short ASCII token for logs; NULL for an unmapped code. */
+const char *win_file_error_tag(DWORD err);
+
+/* "lead (reason): brief-path" for a toast. The reason goes before the path
+ * so a long path cannot hide it; the path is shortened by win_path_brief. */
+void win_file_error_message(const WCHAR *lead, const WCHAR *path,
+                            DWORD err, WCHAR *out, size_t cap);
 
 WinFileStat win_file_stat(const WCHAR *path);
 
