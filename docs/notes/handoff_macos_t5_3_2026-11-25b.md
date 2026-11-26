@@ -4,9 +4,10 @@
 M5 (split/wrap-нота), M6 (dirty/wrap/persist), M7 (find) и M8
 (уборка/диагностика/гейты). Состояние `main` — после коммита
 M8-документов, дерево чистое. **M0–M8 закрыты**: весь mac-слой правки
-работает на общем `BrdEditState`. Дальше — Windows-прогон `gate.bat`
-(общее ядро менялось), живая приёмка бандла и кандидаты T5.4; итог —
-`handoff_macos_t5_3_final_2026-11-26.md`. Срезовые детали:
+работает на общем `BrdEditState`; живая приёмка пройдена ограниченным
+CUA-smoke (`flo exit: 0 live blocks`, wrap/split/sibling/dirty-флоу).
+Дальше — Windows-прогон `gate.bat` (общее ядро менялось) и кандидаты
+T5.4; итог — `handoff_macos_t5_3_final_2026-11-26.md`. Срезовые детали:
 `handoff_macos_t5_3_2026-11-25.md` (M0/M1),
 `handoff_macos_t5_3_m2_2026-11-25.md` (M2),
 `handoff_macos_t5_3_m3_2026-11-25.md` (M3),
@@ -75,7 +76,9 @@ M8-документов, дерево чистое. **M0–M8 закрыты**: 
   `MacSession.makePaneState()` (обе панели с бэкендом буфера);
   `MacLog` — OOM-хук (`brd_oom_set_hook`) и `flo exit: N live blocks`
   при закрытии сессии (`exitReport`); Release/ASan/`leaks`-гейты;
-  `ARCHITECTURE.md` и факты переписаны, журнал ротирован.
+  `ARCHITECTURE.md` и факты переписаны, журнал ротирован. Живая
+  приёмка (CUA-smoke): wrap/split/синхронизация/dirty-флоу и
+  `flo exit: 0` — ок; чистое закрытие переведено на `.notice`.
 
 ## 2. Инварианты и ловушки
 
