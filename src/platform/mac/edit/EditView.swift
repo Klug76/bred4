@@ -4,10 +4,11 @@ import CoreText
 import CoreGraphics
 import Foundation
 
-/* The edit control: borrows the document from the session and renders it.
- * M9.2 scope: caret, typing over core primitives, mouse placement, stream
- * selection, undo/redo. Wrap, block selection, clipboard and the input
- * method client arrive in later stages. */
+/* The edit control: borrows the document and the pane's core edit state
+ * from the session, feeds AppKit events in and renders rows through the
+ * RowSource/RowPainter pair. The core owns every editing decision; this
+ * class keeps the platform half — key table, NSTextInputClient (IME),
+ * timers, pixel hit-test, geometry, scroll accumulators and test seams. */
 final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
                       NSTextInputClient {
     private(set) var session: MacSession?
@@ -1291,14 +1292,14 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
                            visibleCells: vp.cells)
             }
         case NSHomeFunctionKey:
-            if state.hasBlockSelection {
+            if state.blockActive {
                 state.blockHome()
             } else {
                 state.move(.lineStart, extend: extend, visibleRows: vp.rows,
                            visibleCells: vp.cells)
             }
         case NSEndFunctionKey:
-            if state.hasBlockSelection {
+            if state.blockActive {
                 state.blockEnd()
             } else {
                 state.move(.lineEnd, extend: extend, visibleRows: vp.rows,
@@ -1689,7 +1690,7 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
         needsDisplay = true
     }
 
-    /* Core notification: the caret moved inside the state machine. */
+    /* Core notification: the caret moved inside the core state. */
     private func coreCaretMoved() {
         updateStatus()
         inputContext?.invalidateCharacterCoordinates()

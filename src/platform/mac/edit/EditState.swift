@@ -1,10 +1,11 @@
 import Bred4Core
 import Foundation
 
-/* Editing state machine over the core document: caret, stream selection,
- * scroll offsets, undo/redo. No AppKit here — the view feeds events in and
- * the headless tests drive the same API. Viewport sizes arrive as
- * arguments because the state machine owns no pixels.
+/* The mac platform shell over the core edit state: it owns the document
+ * borrow, the clipboard backend and the platform seams (viewport sizes,
+ * clock, env callbacks), while caret, selection, scroll, wrap, undo,
+ * persist and find live in BrdEditState. No AppKit here — the view feeds
+ * events in and the headless tests drive the same API.
  *
  * Caret columns are byte offsets at cluster boundaries; vertical movement
  * keeps a goal column in CELLS, like the Win32 layer (BrdView.caret_cell
@@ -61,14 +62,6 @@ final class EditState {
     var anchorCol: Int32 {
         get { core.pointee.anchor_col }
         set { core.pointee.anchor_col = newValue }
-    }
-    var blockAnchorRow: Int32 {
-        get { core.pointee.banchor_row }
-        set { core.pointee.banchor_row = newValue }
-    }
-    var blockAnchorCell: Int32 {
-        get { core.pointee.banchor_cell }
-        set { core.pointee.banchor_cell = newValue }
     }
     var goalCell: Int32 { brd_edit_goal(core) }
     private var clockBaseUs: UInt64 = 0
@@ -497,15 +490,6 @@ final class EditState {
     }
 
     /* MARK: - Scrolling */
-
-    /* Windows reveal rules live in core: settle one column short of the
-     * last visible cell so the caret never sits on the edge; with wrap the
-     * units are visual rows and row-local cells. */
-    func ensureVisible(rows: Int, cells: Int) {
-        guard rows > 0, cells > 0 else { return }
-        var vp = coreViewport(rows: rows, cells: cells)
-        brd_edit_ensure_caret_visible(core, &vp)
-    }
 
     func setScroll(vScroll: Int32, hScroll: Int32) {
         var vp = coreViewport(rows: max(1, viewportRows),

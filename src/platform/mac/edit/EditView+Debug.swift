@@ -154,10 +154,6 @@ extension EditView {
         viewport()
     }
 
-    func debugTotalRows() -> Int {
-        state?.totalRows ?? 0
-    }
-
     func debugWrapInfo() -> (width: Int, rows: Int, caretVisual: Int) {
         guard let state = state else { return (0, 0, -1) }
         return (state.wrapWidthCells, state.totalRows,

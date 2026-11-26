@@ -116,7 +116,7 @@ extension EditState {
          * survives under virtual space (the core drop clears it, and an
          * Enter inside a tab must split at the cell). The axis goes to
          * the core, which breaks every row itself. */
-        if view.sel_mode == BRD_SEL_BLOCK && !blockIsAxis() { dropBlock() }
+        if view.sel_mode == BRD_SEL_BLOCK && !isBlockAxis { dropBlock() }
         var vp = coreViewportNow()
         return brd_edit_enter(core, nowUs(), &vp)
     }
@@ -190,8 +190,6 @@ extension EditState {
 
     /* MARK: - Find / replace */
 
-    var documentPointer: UnsafeMutablePointer<BrdDoc> { doc }
-
     /* F8/Shift+F8: the core finds the next diagnostic, drops BLOCK,
      * selects its span and reveals it (win parity). */
     @discardableResult
@@ -258,7 +256,6 @@ extension EditState {
         brd_view_apply_edit(&core.pointee.view, &step)
         brd_view_apply_edit_point(&core.pointee.view, &step, &anchorRow, &anchorCol)
         view.caret_affinity = 0
-        clampToDocument()
         noteEdit(ei)
         return true
     }
