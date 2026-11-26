@@ -921,8 +921,13 @@ Emoji` + `color: color glyph layers drawn`; закрытие по PID, `flo exit
   отдают Win32-код, `win_file_error_kind` маппит его в общий `BrdFileErrorKind`
   (`src/core/brd_file_error.h`), тост — `Cannot open/save file (<reason>):
   <brief path>`, код и тег — в логе. Общий enum готов для TTY/mac; их мапперы —
-  отдельные срезы. Строгий `FILE_SHARE_READ` на чтении (файл, открытый другим
-  процессом на запись, не откроется) — отдельный backlog.
+  отдельные срезы.
+- Share mode чтения — **сделано 27.11**: `win_file_read_bytes` открывает с
+  `FILE_SHARE_READ|WRITE|DELETE`, поэтому файл, который другой процесс пишет
+  (UnityHub log), читается как снимок. Запись оставлена строгой
+  (`GENERIC_WRITE, FILE_SHARE_READ`): Save на живой файл падает с причиной,
+  оригинал не трогается. TTY/POSIX уже не имеют мандаторного шаринга; mac —
+  отдельный срез проброса `NSError`.
 - Recovery: снимок пишется только на завершении сеанса Windows; падение процесса или
   принудительное убийство покрываются, лишь если recovery уже лежит на диске (после
   восстановления или отменённого выключения). Периодический autosave с debounce —
