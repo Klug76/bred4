@@ -3139,6 +3139,58 @@ UTEST(EditState, FindSelectsAndTracksState)
     es_close(&e);
 }
 
+UTEST(EditState, FindNextKeepsTotalPerDocumentVersion)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, "one two one two"));
+    BrdFindQuery q = { .flags = 0, .bytes = (const uint8_t *)"two", .len = 3 };
+    BrdEditFind out;
+
+    ES_EXPECT(brd_edit_find_next(&e.st, &q, false, false, false, 0, vp_std(),
+                                 &out));
+    ES_EXPECT(out.found && out.rank == 1);
+    ES_EXPECT(out.total == BRD_FIND_TOTAL_UNKNOWN);
+
+    int32_t total = -2;
+    ES_EXPECT(brd_edit_find_total(&e.st, &q, &total));
+    ES_EXPECT(total == 2);
+
+    ES_EXPECT(brd_edit_find_next(&e.st, &q, false, false, false, 0, vp_std(),
+                                 &out));
+    ES_EXPECT(out.found && out.rank == 2 && out.total == 2);
+
+    /* a document edit invalidates the cached total */
+    brd_view_clear_selection(&e.st.view);
+    es_install(&e, 0, 0, 0, 0);
+    es_type(&e, "X");
+    es_install(&e, 0, 0, 0, 0);
+    ES_EXPECT(brd_edit_find_next(&e.st, &q, false, false, false, 0, vp_std(),
+                                 &out));
+    ES_EXPECT(out.found && out.rank == 1);
+    ES_EXPECT(out.total == BRD_FIND_TOTAL_UNKNOWN);
+
+    /* explicit clear drops the total as well */
+    ES_EXPECT(brd_edit_find(&e.st, &q, false, false, false, 0, vp_std(),
+                            &out));
+    ES_EXPECT(out.total == 2);
+    brd_edit_find_clear(&e.st);
+    es_install(&e, 0, 0, 0, 0);
+    ES_EXPECT(brd_edit_find_next(&e.st, &q, false, false, false, 0, vp_std(),
+                                 &out));
+    ES_EXPECT(out.found);
+    ES_EXPECT(out.total == BRD_FIND_TOTAL_UNKNOWN);
+
+    /* both passes covered the range: no match means a known zero */
+    BrdFindQuery miss = { .flags = 0, .bytes = (const uint8_t *)"zzz",
+                          .len = 3 };
+    ES_EXPECT(!brd_edit_find_next(&e.st, &miss, false, true, false, 0,
+                                  vp_std(), &out));
+    ES_EXPECT(!out.found && out.total == 0);
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
 UTEST(EditState, FindBackwardPlacesCaretAtStart)
 {
     es_fail = 0;

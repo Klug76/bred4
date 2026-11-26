@@ -542,4 +542,24 @@ UTEST(sesc, SourceToTextFloorsUnit)
     free(d);
 }
 
+UTEST(sesc, UnescapeUiPanelConvention)
+{
+    size_t n = 0;
+    uint8_t *out = brd_sesc_unescape_ui((const uint8_t *)"a\\nb\\\\c\\x", 9, &n);
+    ASSERT_TRUE(out != NULL);
+    const uint8_t want[] = { 'a', '\n', 'b', '\\', 'c', '\\', 'x' };
+    ASSERT_EQ(sizeof want, n);
+    ASSERT_EQ(0, memcmp(out, want, n));
+    free(out);
+
+    out = brd_sesc_unescape_ui((const uint8_t *)"x\ry", 3, &n);
+    ASSERT_TRUE(out == NULL);
+    ASSERT_EQ(0u, n);
+
+    out = brd_sesc_unescape_ui(NULL, 0, &n);
+    ASSERT_TRUE(out != NULL);
+    ASSERT_EQ(0u, n);
+    free(out);
+}
+
 UTEST_MAIN()

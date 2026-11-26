@@ -246,6 +246,40 @@ uint8_t *brd_sesc_sanitize_external(const uint8_t *src, size_t len,
     return dst;
 }
 
+uint8_t *brd_sesc_unescape_ui(const uint8_t *src, size_t len,
+                              size_t *out_len)
+{
+    *out_len = 0;
+    if (!src && len) return NULL;
+    if (len && memchr(src, '\r', len)) return NULL;
+
+    uint8_t *dst = (uint8_t *)brd_malloc(len + 2);
+    if (!dst) {
+        brd_oom_report("malloc", "brd_sesc.unescape_ui", len + 2, NULL);
+        return NULL;
+    }
+    size_t o = 0;
+    for (size_t i = 0; i < len; ) {
+        if (src[i] == '\\' && i + 1 < len) {
+            if (src[i + 1] == 'n') {
+                dst[o++] = '\n';
+                i += 2;
+                continue;
+            }
+            if (src[i + 1] == '\\') {
+                dst[o++] = '\\';
+                i += 2;
+                continue;
+            }
+        }
+        dst[o++] = src[i++];
+    }
+    dst[o]     = 0;
+    dst[o + 1] = 0;
+    *out_len = o;
+    return dst;
+}
+
 static uint32_t cp_utf8_len(uint32_t cp)
 {
     if (cp < 0x80) return 1;

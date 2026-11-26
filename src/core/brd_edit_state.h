@@ -66,11 +66,15 @@ typedef struct {
     bool     seal_armed;
     uint64_t seal_deadline;
     /* Last applied search hit (win find_hit/find_total/find_rank); stale
-     * once the doc version moves on. */
+     * once the doc version moves on. The total is valid only for the
+     * document version it was counted on: a fast navigation keeps it when
+     * the version matches, otherwise it reports BRD_FIND_TOTAL_UNKNOWN. */
     BrdFindMatch find_hit;
     int32_t  find_total, find_rank;
     uint32_t find_hit_version;
+    uint32_t find_total_version;
     bool     find_hit_valid;
+    bool     find_total_valid;
     /* Sticky raw-file anchor of the last reload restore (win
      * ReloadAnchorState): capture uses it while doc/caret stay put. */
     bool     reload_valid;
@@ -495,6 +499,19 @@ bool brd_edit_find(BrdEditState *st, const BrdFindQuery *q, bool backward,
                    bool wrap, bool restart, uint64_t now_us,
                    const BrdEditViewport *vp, BrdEditFind *out);
 
+/* Navigation fast path: the same hit and rank as brd_edit_find, but the
+ * document-wide total is not computed. out->total is the cached total
+ * while its document version is still current, otherwise
+ * BRD_FIND_TOTAL_UNKNOWN. Pair with brd_edit_find_total. */
+bool brd_edit_find_next(BrdEditState *st, const BrdFindQuery *q, bool backward,
+                        bool wrap, bool restart, uint64_t now_us,
+                        const BrdEditViewport *vp, BrdEditFind *out);
+
+/* Document-wide count for the query that produced the current hit; the
+ * total is cached in the state when that hit is still fresh. */
+bool brd_edit_find_total(BrdEditState *st, const BrdFindQuery *q,
+                         int32_t *out_total);
+
 /* Incremental search from an explicit anchor; anchor_row < 0 = the
  * stream selection start or the caret (win_edit_find_live). */
 bool brd_edit_find_live(BrdEditState *st, const BrdFindQuery *q, bool wrap,
@@ -506,9 +523,14 @@ bool brd_edit_find_live(BrdEditState *st, const BrdFindQuery *q, bool wrap,
 bool brd_edit_find_state(const BrdEditState *st, BrdEditFind *out);
 const BrdFindMatch *brd_edit_find_hit(const BrdEditState *st);
 
-/* Forget the cached hit. A successful edit makes it stale by content
- * version anyway; the platform replace-failure path needs it explicitly. */
+/* Forget the cached hit and total. A successful edit makes them stale by
+ * content version anyway; the platform replace-failure and query-change
+ * paths need it explicitly. */
 void brd_edit_find_clear(BrdEditState *st);
+
+/* Forget only the cached total: the search options changed, but the hit
+ * can stay for a restart re-evaluation. */
+void brd_edit_find_total_clear(BrdEditState *st);
 
 /* Reveal the current single-line selection as a search match (win
  * ensure_match_visible): the whole match when it fits, otherwise the

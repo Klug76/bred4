@@ -25,6 +25,10 @@ enum {
     BRD_FIND_WHOLE_WORD = 1u << 1,   /* both neighbours are non-word   */
 };
 
+/* brd_edit_find_state/brd_edit_find_next report this total when the
+ * navigation fast path did not compute the document-wide count. */
+#define BRD_FIND_TOTAL_UNKNOWN (-1)
+
 /* Optional stream range (Find in Selection). The span is half-open:
  * a match must lie entirely inside [row0/col0 .. row1/col1). An active
  * empty or inverted range yields no matches; `active == false` scans the
