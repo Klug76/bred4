@@ -290,6 +290,21 @@ struct TestFindMac {
             MacTest.expectEq(line(doc, 0), "foo", "row 0 untouched")
             MacTest.expectEq(line(doc, 1), "bar", "row 1 untouched")
         }
+
+        /* The core reveals the hit itself, not just the caret: a viewport
+         * scrolled to the end comes back to the spanning match. */
+        withDoc("foo\nbar\nkeep\nkeep\nkeep\nkeep\nkeep\nfoo\nbar") { doc in
+            let state = EditState(doc: doc)
+            let find = FindController(state: state)
+            find.query = "foo\\nbar"
+            state.finishCaret(rows: 2, cells: 20)
+            state.setScroll(vScroll: 7, hScroll: 0)
+            MacTest.expect(find.next(), "reveal fixture hit")
+            let top = Int(state.view.v_scroll)
+            let visual = state.caretVisualRow()
+            MacTest.expect(visual >= top && visual < top + 2,
+                           "find reveals the match")
+        }
     }
 
     private static func testFindInSelection() {

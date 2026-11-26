@@ -154,8 +154,9 @@ static void typing_keystroke(BrdDoc *doc, const char *pattern, unsigned *step)
     (void)brd_find_search(doc, &q, 0, 0, false, &hit, &stats);
 }
 
-/* The mac panel drives typing through brd_find_collect (FindController
- * rebuild -> collect): same pass, plus the match array. */
+/* The mac panel drives typing through the capped collect (FindController
+ * rebuild -> collect): same pass, plus the capped match array and the
+ * full count. */
 static void typing_collect_keystroke(BrdDoc *doc, const char *pattern,
                                      unsigned *step)
 {
@@ -164,7 +165,8 @@ static void typing_collect_keystroke(BrdDoc *doc, const char *pattern,
                        .len = n };
     BrdFindMatch *all = NULL;
     int32_t count = 0;
-    (void)brd_find_collect(doc, &q, &all, &count);
+    int32_t total = 0;
+    (void)brd_find_collect_capped(doc, &q, 20000, &all, &count, &total);
     free(all);
 }
 

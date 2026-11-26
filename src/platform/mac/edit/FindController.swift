@@ -13,7 +13,9 @@ final class FindController {
     private let state: EditState
     private(set) var queryBytes: [UInt8] = []
     private(set) var matches: [BrdFindMatch] = []
-    private(set) var current: BrdFindMatch?
+    /* The core caches the hit and drops it when the document version
+     * moves; a query/range change clears it explicitly. */
+    var current: BrdFindMatch? { state.findHit() }
     private(set) var total = 0
     private(set) var rank = 0
     private var collectedVersion: UInt32 = 0
@@ -48,6 +50,7 @@ final class FindController {
     func clearFindRange(rebuild: Bool = true) {
         guard range.active else { return }
         range = BrdFindRange()
+        state.findClear()
         if rebuild { self.rebuild() }
     }
 
@@ -69,64 +72,20 @@ final class FindController {
 
     @discardableResult
     func find(backward: Bool) -> Bool {
-        guard !queryBytes.isEmpty else {
-            matches = []
-            total = 0
-            rank = 0
-            current = nil
+        guard hasQuery else {
+            state.findClear()
+            collect()
             return false
         }
         if !matchesFresh { collect() }
-        var hit = BrdFindMatch()
-        var rank: Int32 = 0
-        let flags = self.flags
-        let doc = state.documentPointer
-        var fromRow = state.view.caret_row
-        var fromCol = UInt32(max(0, state.view.caret_col))
-        /* The caret sits on the far edge of the current hit; next starts
-         * after the hit, previous before it, like win_edit_find. */
-        if let hit = current,
-           (fromRow > hit.row || (fromRow == hit.row && fromCol >= hit.col)),
-           (fromRow < hit.end_row
-            || (fromRow == hit.end_row && fromCol <= hit.end_col)) {
-            fromRow = backward ? hit.row : hit.end_row
-            fromCol = backward ? hit.col : hit.end_col
+        let result = queryBytes.withUnsafeBufferPointer { bp -> BrdEditFind in
+            let q = BrdFindQuery(flags: flags, bytes: bp.baseAddress,
+                                 len: UInt32(bp.count), range: range)
+            return state.find(q, backward: backward, wrap: true)
         }
-
-        var found = queryBytes.withUnsafeBufferPointer { bp -> Bool in
-            var q = BrdFindQuery(flags: flags, bytes: bp.baseAddress, len: UInt32(bp.count), range: range)
-            return brd_find_next(doc, &q, fromRow, fromCol, backward,
-                                 &hit, &rank)
-        }
-        if !found {
-            let wrapRow: Int32
-            let wrapCol: UInt32
-            if range.active {
-                /* wrap stays inside the captured selection */
-                wrapRow = backward ? range.row1 : range.row0
-                wrapCol = backward ? range.col1 : range.col0
-            } else {
-                wrapRow = backward ? state.lineCount : 0
-                wrapCol = 0
-            }
-            found = queryBytes.withUnsafeBufferPointer { bp -> Bool in
-                var q = BrdFindQuery(flags: flags, bytes: bp.baseAddress, len: UInt32(bp.count), range: range)
-                return brd_find_next(doc, &q, wrapRow, wrapCol, backward,
-                                     &hit, &rank)
-            }
-        }
-        self.rank = Int(rank)
-        guard found else {
-            /* Both the caret-to-edge and the wrap pass missed: no match. */
-            total = 0
-            rank = 0
-            current = nil
-            return false
-        }
-        current = hit
-        state.selectMatch(row: hit.row, col: hit.col, endRow: hit.end_row,
-                          endCol: hit.end_col, backward: backward)
-        return true
+        rank = Int(result.rank)
+        total = Int(result.total)
+        return result.found
     }
 
     /* MARK: - Replace */
@@ -164,7 +123,7 @@ final class FindController {
                 return false
             }
         }
-        current = nil
+        state.findClear()
         rank = 0
         collect()
         return true
@@ -201,7 +160,7 @@ final class FindController {
             replaceFailure = .editFailed
             return 0
         }
-        current = nil
+        state.findClear()
         rank = 0
         collect()
         return hits.count
@@ -212,12 +171,13 @@ final class FindController {
     /* Recollect after a document change; the panel calls it before using
      * `matches` and the view can call it after its own edits. */
     func invalidate() {
+        state.findClear()
         collect()
     }
 
     private func rebuild() {
         queryBytes = sanitize(query, allowEmpty: true) ?? []
-        current = nil
+        state.findClear()
         rank = 0
         collect()
     }
@@ -227,37 +187,38 @@ final class FindController {
             matches = []
             total = 0
             rank = 0
-            current = nil
             collectedVersion = state.documentPointer.pointee.content_version
             collectFresh = true
             return
         }
         var raw: UnsafeMutablePointer<BrdFindMatch>?
         var count: Int32 = 0
+        var totalCount: Int32 = 0
         let flags = self.flags
         let doc = state.documentPointer
         let ok = queryBytes.withUnsafeBufferPointer { bp -> Bool in
-            var q = BrdFindQuery(flags: flags, bytes: bp.baseAddress, len: UInt32(bp.count), range: range)
-            return brd_find_collect(doc, &q, &raw, &count)
+            var q = BrdFindQuery(flags: flags, bytes: bp.baseAddress,
+                                 len: UInt32(bp.count), range: range)
+            return brd_find_collect_capped(doc, &q, Int32(Self.highlightCap),
+                                           &raw, &count, &totalCount)
         }
-        guard ok, let all = raw else {
+        guard ok else {
             matches = []
             total = 0
             collectFresh = false
             return
         }
-        let n = Int(count)
-        let keep = min(n, Self.highlightCap)
-        matches = Array(UnsafeBufferPointer(start: all, count: keep))
-        free(raw)
-        total = n
+        if let all = raw {
+            matches = Array(UnsafeBufferPointer(start: all,
+                                                count: Int(count)))
+            free(all)
+        } else {
+            matches = []
+        }
+        total = Int(totalCount)
         collectedVersion = doc.pointee.content_version
         collectFresh = true
-        if let hit = current,
-           !matches.contains(where: { same($0, hit) }) {
-            current = nil
-            rank = 0
-        }
+        if state.findHit() == nil { rank = 0 }
     }
 
     /* The match list depends on the query, the flags and the document, and
@@ -272,11 +233,6 @@ final class FindController {
         if matchCase { value |= 1 }     /* BRD_FIND_MATCH_CASE */
         if wholeWord { value |= 2 }     /* BRD_FIND_WHOLE_WORD */
         return value
-    }
-
-    private func same(_ a: BrdFindMatch, _ b: BrdFindMatch) -> Bool {
-        a.row == b.row && a.col == b.col && a.len == b.len
-            && a.end_row == b.end_row && a.end_col == b.end_col
     }
 
     /* Query and replacement share one convention: a literal "\n" (what
