@@ -58,9 +58,7 @@ struct TestMonkeyMac {
                 return nil
             }
             if split, let doc = session.doc {
-                let state = EditState(doc: doc,
-                                      dirtyState: session.state?.sharedDirty
-                                          ?? DocumentDirty())
+                let state = EditState(doc: doc)
                 guard let second = Rig.makeView(session: session,
                                                 state: state) else {
                     return nil

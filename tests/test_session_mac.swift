@@ -15,6 +15,7 @@ struct TestSessionMac {
 
         testUtf8RoundTrip(dir)
         testSaveAsAndDirty(dir)
+        testFailedSaveKeepsDirty(dir)
         testSaveAsEncodingOverride(dir)
         testCp1251RoundTrip(dir)
         testUtf16Bom(dir)
@@ -149,6 +150,26 @@ struct TestSessionMac {
 
     /* Save As may switch the target encoding: the bytes follow the choice
      * and the session adopts the new metadata for the next ⌘S. */
+    /* The saved marker is stamped only after a successful write: a save
+     * that failed on disk leaves the document dirty. */
+    private static func testFailedSaveKeepsDirty(_ dir: URL) {
+        let file = url(dir, "failsave.txt")
+        MacTest.expect(write(Array("abc".utf8), to: file), "failsave fixture")
+        guard let session = MacSession.open(path: file.path) else {
+            MacTest.expect(false, "failsave open")
+            return
+        }
+        defer { session.close() }
+        append(session, "d")
+        MacTest.expect(session.dirty, "failsave dirty before the write")
+        let missing = dir.appendingPathComponent("no-such-dir/out.txt")
+        MacTest.expect(session.save(to: missing.path) == nil,
+                       "save into a missing directory fails")
+        MacTest.expect(session.dirty, "a failed save keeps dirty")
+        MacTest.expectEq(session.path ?? "", file.path,
+                         "a failed save keeps the path")
+    }
+
     private static func testSaveAsEncodingOverride(_ dir: URL) {
         let file = url(dir, "encoding-src.txt")
         let utf16 = url(dir, "encoding-utf16.txt")
