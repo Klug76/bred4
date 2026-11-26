@@ -635,12 +635,14 @@ bool win_edit_find_state(HWND edit, BrdFindOutcome *out)
     return fresh;
 }
 
-bool win_edit_find_count(HWND edit, const uint8_t *pattern, uint32_t len,
-                         uint32_t flags, int32_t *out_count)
+bool win_edit_find_collect(HWND hwnd, const uint8_t *pattern, uint32_t len,
+                           uint32_t flags, BrdFindMatch **out_matches,
+                           int32_t *out_count)
 {
-    EditState *st = (EditState *)GetWindowLongPtrW(edit, GWLP_USERDATA);
+    if (out_matches) *out_matches = NULL;
     if (out_count) *out_count = 0;
-    if (!st || !st->core.view.doc) return false;
+    EditState *st = (EditState *)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
+    if (!st || !st->core.view.doc || !out_matches || !out_count) return false;
 
     uint32_t plen = 0;
     uint8_t *pat = find_pattern(pattern, len, &plen);
@@ -648,11 +650,19 @@ bool win_edit_find_count(HWND edit, const uint8_t *pattern, uint32_t len,
 
     BrdFindQuery q = { flags, pat, plen };
     q.range = st->find_range;
+    bool ok = brd_find_collect(st->core.view.doc, &q, out_matches, out_count);
+    free(pat);
+    return ok;
+}
+
+bool win_edit_find_count(HWND edit, const uint8_t *pattern, uint32_t len,
+                         uint32_t flags, int32_t *out_count)
+{
+    if (out_count) *out_count = 0;
     BrdFindMatch *all = NULL;
     int32_t count = 0;
-    bool ok = brd_find_collect(st->core.view.doc, &q, &all, &count);
+    bool ok = win_edit_find_collect(edit, pattern, len, flags, &all, &count);
     free(all);
-    free(pat);
     if (ok && out_count) *out_count = count;
     return ok;
 }
@@ -807,51 +817,30 @@ bool win_edit_replace_one(HWND hwnd, const uint8_t *pattern, uint32_t len,
     return true;
 }
 
-bool win_edit_replace_all(HWND hwnd, const uint8_t *pattern, uint32_t len,
-                          uint32_t flags, const uint8_t *rep,
-                          uint32_t rep_len, int32_t *out_replaced)
+bool win_edit_replace_matches(HWND hwnd, const BrdFindMatch *matches,
+                              int32_t count, const uint8_t *rep,
+                              uint32_t rep_len, int32_t *out_replaced)
 {
-    EditState *st = (EditState *)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
     if (out_replaced) *out_replaced = 0;
-    if (!st || !st->core.view.doc) return false;
+    EditState *st = (EditState *)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
+    if (!st || !st->core.view.doc || !matches || count <= 0) return false;
     BrdDoc *doc = st->core.view.doc;
-
-    uint32_t plen = 0;
-    uint8_t *pat = find_pattern(pattern, len, &plen);
-    if (!pat) return false;
-
-    BrdFindQuery q = { flags, pat, plen };
-    q.range = st->find_range;
-    BrdFindMatch *all = NULL;
-    int32_t count = 0;
-    bool ok = brd_find_collect(doc, &q, &all, &count);
-    if (!ok || count <= 0) {
-        free(all);
-        free(pat);
-        return false;
-    }
 
     uint8_t *rp = NULL;
     size_t rlen_sz = 0;
     if (rep_len > 0) {
         rp = brd_sesc_sanitize_external(rep, rep_len, &rlen_sz);
-        if (!rp) {
-            free(all);
-            free(pat);
-            return false;
-        }
+        if (!rp) return false;
     }
 
     int caret_row = st->core.view.caret_row;
     int caret_col = st->core.view.caret_col;
     BrdEditInfo ei;
-    bool done = brd_doc_replace_matches(doc, all, count, rp,
+    bool done = brd_doc_replace_matches(doc, matches, count, rp,
                                         (uint32_t)rlen_sz,
                                         caret_row, caret_col, &ei);
     if (!done) {
         free(rp);
-        free(all);
-        free(pat);
         return false;
     }
 
@@ -864,13 +853,30 @@ bool win_edit_replace_all(HWND hwnd, const uint8_t *pattern, uint32_t len,
     after_edit(st, cr, cc);
     notify_doc_changed(st, &ei);
 
-    win_log(WIN_LOG_INFO, "replace all: \"%.*s\" -> %d occurrence(s) "
-            "(pane %d)", (int)plen, (const char *)pat, count, st->pane);
+    win_log(WIN_LOG_INFO, "replace all: %d occurrence(s) (pane %d)",
+            count, st->pane);
 
     free(rp);
-    free(all);
-    free(pat);
     if (out_replaced) *out_replaced = count;
     return true;
+}
+
+bool win_edit_replace_all(HWND hwnd, const uint8_t *pattern, uint32_t len,
+                          uint32_t flags, const uint8_t *rep,
+                          uint32_t rep_len, int32_t *out_replaced)
+{
+    if (out_replaced) *out_replaced = 0;
+    BrdFindMatch *all = NULL;
+    int32_t count = 0;
+    if (!win_edit_find_collect(hwnd, pattern, len, flags, &all, &count)
+        || count <= 0) {
+        free(all);
+        return false;
+    }
+
+    bool ok = win_edit_replace_matches(hwnd, all, count, rep, rep_len,
+                                       out_replaced);
+    free(all);
+    return ok;
 }
 

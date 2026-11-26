@@ -547,10 +547,12 @@ static void do_replace_all(void)
     remember_find();
     remember_replace();
 
+    BrdFindMatch *all = NULL;
     int32_t count = 0;
-    if (!win_edit_find_count(F.pane, (const uint8_t *)pat, plen, F.flags,
-                             &count)
+    if (!win_edit_find_collect(F.pane, (const uint8_t *)pat, plen, F.flags,
+                               &all, &count)
         || count == 0) {
+        free(all);
         set_counter_text(L"No results");
         win_toast_show(L"No matches found.");
         return;
@@ -567,17 +569,19 @@ static void do_replace_all(void)
         /* The dialog owns focus while it is open: return it to the widget
          * on both confirm and cancel. */
         find_set_focus(F.combo_find);
-        if (rc != 1)
+        if (rc != 1) {
+            free(all);
             return;
+        }
     }
 
     int32_t replaced = 0;
     F.replacing++;
-    bool replaced_ok = win_edit_replace_all(F.pane, (const uint8_t *)pat,
-                                            plen, F.flags,
-                                            (const uint8_t *)rep, rlen,
-                                            &replaced);
+    bool replaced_ok = win_edit_replace_matches(F.pane, all, count,
+                                                (const uint8_t *)rep, rlen,
+                                                &replaced);
     F.replacing--;
+    free(all);
     if (!replaced_ok)
         return;
 
