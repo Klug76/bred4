@@ -28,6 +28,16 @@
 
 ## 1. Шаги
 
+**Аудит швов (28.11, до реализации) — подтверждено по коду:** stream-paste
+заменяет выделение одной транзакцией (`es_paste_ex` → `es_txn_delete` + вставка,
+один undo-op); удаление выделения — `BRD_EDIT_CMD_DELETE_BACK/FWD` (одна
+операция, block-путь отдельный); undo/redo — `BRD_EDIT_CMD_UNDO/REDO`;
+`brd_edit_text` принимает целый UTF-8 (LF/CRLF → Enter-команды), поэтому
+`OP_INSERT` ограничен одной строкой (многострочность — только через paste);
+`brd_view_set_stream` с равными концами снимает selection (пустых выделений
+в скриптах не бывает); регистрация — `bred4_add_test(test_edit_replay)`
+(`tests/<name>.c` + VMEM_SRC, `bred4_core_test`, `fast;core`).
+
 1. **Spike-проверка семантики (до генератора).** Мини-пробы в тесте/скрипте:
    (a) paste поверх активного selection заменяет его одной операцией;
    (b) входит ли EOL-байт строки в `brd_doc_line_bytes`/selection при пересечении
@@ -46,14 +56,16 @@
      колоночных hunks; иначе переводчик падает обратно на STREAM);
    - `OP_INSERT "<utf8>"` → посимвольно через тот же вход, что GUI (`brd_edit_text`,
      `\n` внутри запрещены переводчиком — многострочность только через paste);
-   - `OP_DELETE_SEL` → core-команда удаления выделения (та же, что Backspace/Delete
-     в GUI);
+   - `OP_DELETE_SEL` → `brd_edit_cmd(BRD_EDIT_CMD_DELETE_FWD)` (с выделением
+     удаляет его одной операцией);
    - `OP_CUT` → `brd_edit_cut` (сведение с env.clip_set — у теста он фейковый);
    - `OP_PASTE "<utf8>"` → `brd_edit_paste_bytes` (column-флаг опционально);
-   - `OP_REPLACE_ALL find repl` → core replace-all (как в T4.5/Alt+A); только там,
-     где дифф — массовый rename;
-   - `OP_UNDO` / `OP_REDO` → `brd_edit_undo/redo`;
+   - `OP_UNDO` / `OP_REDO` → `brd_edit_cmd(BRD_EDIT_CMD_UNDO/REDO)`;
    - `OP_ASSERT` → serialize == expected (после каждого шага).
+   `OP_REPLACE_ALL` из словаря первого среза **убран** (аудит 28.11): единого
+   core-API нет — mac собирает его из `brd_find_collect` + Swift-цикл
+   `replaceMatches`, tty — свой `mb_replace_all`. Rename-hunks переводятся
+   в select+paste (оракул тот же); у replace-all собственных тестов достаточно.
 3. **Корпус** (первая партия, ~4 кейса, 5–15 ревизий на кейс):
    - `src/platform/win32/win_file_io.c` — CRLF + свежие W10-диффы;
    - `src/platform/tty/tty_session.c` — LF + много мелких hunks (аудит A1–A30);

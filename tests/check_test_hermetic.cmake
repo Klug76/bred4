@@ -48,7 +48,14 @@ set(swift_forbidden
     "setAccessibilityFocus")
 
 set(offenders "")
+# Generated corpus text (test_edit_replay_data.c) quotes real history as
+# inert string literals: the tokens it carries are data, not API calls.
+set(data_only "test_edit_replay_data.c")
 foreach(f ${TEST_FILES})
+  get_filename_component(f_name "${f}" NAME)
+  if (f_name IN_LIST data_only)
+    continue()
+  endif()
   file(READ "${f}" content)
   foreach(pat ${forbidden})
     if (content MATCHES "${pat}")
