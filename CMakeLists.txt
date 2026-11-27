@@ -294,6 +294,25 @@ if (BRED4_MAC_SWIFT)
   # whole-module compiles, so run at most one at a time.
   set_property(GLOBAL PROPERTY JOB_POOLS bred4_swift_link=1)
 
+  # swiftc runs without dependency emission, so Ninja never learns that
+  # the Swift objects read the C core headers: an edit there left stale
+  # *.swift.o behind and demanded a manual find-delete. A stamp witness
+  # reruns on any core/bridging header change and wipes the objects,
+  # forcing one clean Swift rebuild; with no header change it is a no-op.
+  file(GLOB BRED4_SWIFT_HEADER_DEPS
+       ${CMAKE_CURRENT_SOURCE_DIR}/src/core/*.h
+       ${CMAKE_CURRENT_SOURCE_DIR}/src/core/lex/*.h
+       ${CMAKE_CURRENT_SOURCE_DIR}/src/core/diag/*.h
+       ${CMAKE_CURRENT_SOURCE_DIR}/src/platform/mac/bridging/*.h
+       ${CMAKE_CURRENT_SOURCE_DIR}/src/platform/mac/bridging/*.modulemap)
+  set(BRED4_SWIFT_STAMP ${CMAKE_BINARY_DIR}/core_headers.stamp)
+  add_custom_command(OUTPUT ${BRED4_SWIFT_STAMP}
+    COMMAND /usr/bin/find ${CMAKE_BINARY_DIR} -name '*.swift.o' -delete
+    COMMAND ${CMAKE_COMMAND} -E touch ${BRED4_SWIFT_STAMP}
+    DEPENDS ${BRED4_SWIFT_HEADER_DEPS}
+    COMMENT "Core headers changed: dropping Swift objects")
+  add_custom_target(bred4_swift_header_witness DEPENDS ${BRED4_SWIFT_STAMP})
+
   set(BRED4_MAC_MIN_MACOS "${CMAKE_OSX_DEPLOYMENT_TARGET}")
   if (NOT BRED4_MAC_MIN_MACOS)
     set(BRED4_MAC_MIN_MACOS "14.0")
@@ -337,6 +356,7 @@ if (BRED4_MAC_SWIFT)
     ${CMAKE_CURRENT_SOURCE_DIR}/src/platform/mac/bridging)
   target_link_libraries(bred4_mac PRIVATE bred4_glyphs)
   set_property(TARGET bred4_mac PROPERTY JOB_POOL_LINK bred4_swift_link)
+  add_dependencies(bred4_mac bred4_swift_header_witness)
 
   set_target_properties(bred4_mac PROPERTIES
     OUTPUT_NAME bred4
@@ -357,6 +377,7 @@ if (BRED4_MAC_SWIFT)
     ${CMAKE_CURRENT_SOURCE_DIR}/src/platform/mac/bridging)
   target_link_libraries(bred4_mac_smoke PRIVATE bred4_core)
   set_property(TARGET bred4_mac_smoke PROPERTY JOB_POOL_LINK bred4_swift_link)
+  add_dependencies(bred4_mac_smoke bred4_swift_header_witness)
 
   set(BRED4_MAC_TEST_SOURCES
     tests/mac_harness.swift
@@ -394,6 +415,7 @@ if (BRED4_MAC_SWIFT)
       ${CMAKE_CURRENT_SOURCE_DIR}/src/platform/mac/bridging)
     target_link_libraries(${name} PRIVATE bred4_glyphs)
     set_property(TARGET ${name} PROPERTY JOB_POOL_LINK bred4_swift_link)
+    add_dependencies(${name} bred4_swift_header_witness)
     add_test(NAME ${name} COMMAND ${name})
     set_tests_properties(${name} PROPERTIES TIMEOUT 120 LABELS "fast;core")
   endfunction()
