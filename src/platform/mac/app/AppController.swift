@@ -78,8 +78,15 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let argPath = CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : nil
-        var session = argPath.flatMap { MacSession.open(path: $0) }
-        let failedPath = argPath != nil && session == nil ? argPath : nil
+        var launchFailure: NSError?
+        var session: MacSession?
+        if let argPath = argPath {
+            do {
+                session = try MacSession.openChecked(path: argPath)
+            } catch {
+                launchFailure = error as NSError
+            }
+        }
         if session == nil { session = MacSession.untitled() }
         guard let session = session else { return }
         self.session = session
@@ -149,9 +156,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         startEvictTimer()
         NSApp.activate(ignoringOtherApps: true)
 
-        if let failedPath = failedPath {
-            showError("Could not open “\((failedPath as NSString).lastPathComponent)”.",
-                      "The file could not be read.")
+        if let failure = launchFailure, let argPath = argPath {
+            showFileError("Could not open",
+                          name: (argPath as NSString).lastPathComponent,
+                          error: failure, writing: false)
         }
     }
 
@@ -212,9 +220,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        guard let opened = MacSession.open(path: url.path) else {
-            showError("Could not open “\(url.lastPathComponent)”.",
-                      "The file could not be read.")
+        let opened: MacSession
+        do {
+            opened = try MacSession.openChecked(path: url.path)
+        } catch {
+            showFileError("Could not open", name: url.lastPathComponent,
+                          error: error, writing: false)
             return
         }
         guard confirmDestructiveAction() else {
@@ -234,11 +245,15 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
 
     @objc func openRecent(_ sender: NSMenuItem) {
         guard let path = sender.representedObject as? String else { return }
-        guard let opened = MacSession.open(path: path) else {
+        let opened: MacSession
+        do {
+            opened = try MacSession.openChecked(path: path)
+        } catch {
             mru?.remove(path: path)
             rebuildRecentMenu()
-            showError("Could not open “\((path as NSString).lastPathComponent)”.",
-                      "The file could not be read.")
+            showFileError("Could not open",
+                          name: (path as NSString).lastPathComponent,
+                          error: error, writing: false)
             return
         }
         guard confirmDestructiveAction() else {
@@ -537,10 +552,14 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
     private func write(_ session: MacSession, to target: String,
                        encoding: BrdEncoding? = nil,
                        bom: Bool? = nil) -> Bool {
-        guard let stats = session.save(to: target, encoding: encoding,
-                                       bom: bom) else {
-            showError("Could not save “\((target as NSString).lastPathComponent)”.",
-                      "Check the path and permissions.")
+        let stats: BrdSaveStats
+        do {
+            stats = try session.saveChecked(to: target, encoding: encoding,
+                                            bom: bom)
+        } catch {
+            showFileError("Could not save",
+                          name: (target as NSString).lastPathComponent,
+                          error: error, writing: true)
             return false
         }
         applyLanguagePolicies(to: session)
@@ -1129,6 +1148,14 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         default:
             return false
         }
+    }
+
+    /* File open/save failure: the lead sentence stays, the informative
+     * line carries the fixed-English reason (Windows toast wording). */
+    private func showFileError(_ lead: String, name: String,
+                               error: Error, writing: Bool) {
+        showError("\(lead) “\(name)”.",
+                  FileErrors.reason(error as NSError, writing: writing))
     }
 
     private func showError(_ message: String, _ informative: String) {

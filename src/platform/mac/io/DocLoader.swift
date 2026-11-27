@@ -17,10 +17,20 @@ enum DocLoader {
     private static let maxFileSize = 256 * 1024 * 1024
     private static let detectSlice = 64 * 1024
 
-    static func load(path: String) -> Loaded? {
-        guard let data = try? Data(contentsOf: URL(fileURLWithPath: path)),
-              data.count <= maxFileSize else { return nil }
-        if data.isEmpty { return createEmpty() }
+    /* Throws the NSError the system gave (classified by FileErrors);
+     * core-side failures map onto POSIX errno so the reason keeps the
+     * same fixed wording. */
+    static func load(path: String) throws -> Loaded {
+        let data = try Data(contentsOf: URL(fileURLWithPath: path))
+        guard data.count <= maxFileSize else {
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(EFBIG))
+        }
+        if data.isEmpty {
+            guard let empty = createEmpty() else {
+                throw NSError(domain: NSPOSIXErrorDomain, code: Int(ENOMEM))
+            }
+            return empty
+        }
 
         let buf = malloc(data.count)!
         data.copyBytes(to: buf.assumingMemoryBound(to: UInt8.self), count: data.count)
@@ -30,19 +40,19 @@ enum DocLoader {
                                      hint(ext: path))
         /* from_mem_enc owns the buffer on success and failure alike. */
         guard let file = brd_file_from_mem_enc(bytes, data.count, pick) else {
-            return nil
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(EIO))
         }
 
         let pool = flo_pool_create(512, posix_vmem_ops())
         guard let pool = pool else {
             brd_file_close(file)
-            return nil
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(ENOMEM))
         }
 
         guard let doc = brd_doc_from_file(file, pool) else {
             brd_file_close(file)
             flo_pool_destroy(pool)
-            return nil
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(EIO))
         }
         brd_cells_max_prime(doc)
         return Loaded(pool: pool, file: file, doc: doc)

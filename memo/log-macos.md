@@ -88,3 +88,13 @@ clipboard/IME/меню живьём не проверялись (покрыты 
 кандидаты T5.4: upstream `setCaretCell`-фолбэка в core, общий
 clipboard-хелпер (P3), `BRED4_ASAN` для не-MSVC, зависимость
 Swift-`.o` от core-заголовков.
+
+## 2026-11-27 — файловые ошибки на mac: NSError → BrdFileErrorKind → причина в alert
+
+**Срез** по handoff win-линии `docs/notes/handoff_mac_file_errors_2026-11-27.md` (W10 + share mode): mac подключает общий классификатор `BrdFileErrorKind` и перестаёт показывать общие alert'ы. Сначала rebase локального `main` поверх origin (6 mac-коммитов закрытия T5.3 поверх 14 win-коммитов, без конфликтов; push f314119..e7736ad), сборка Debug и зелёный базлайн `ctest -LE perf` 55/55.
+
+**Правки.** `bridging/bred4core.h` — `#include "core/brd_file_error.h"`; новый `src/platform/mac/io/FileErrors.swift` — единственное место NSError→`BrdFileErrorKind` (сначала underlying POSIX errno, затем домен самого NSError: NSPOSIX → NSCocoa → OTHER; направление writing влияет на фолбэк EIO/unknown), тексты причин дословно win-тосты из `win_file_io.c`, unknown → `system error <N>` по errno/Cocoa-коду; `DocLoader.load` стал `throws -> Loaded` (core-сбои мапятся на errno: EFBIG/EIO/ENOMEM), `MacSession` получил `openChecked`/`saveChecked` throws с совместимыми обёртками `open`/`save` (тесты не тронуты), `AppController` — 4 точки (аргумент запуска, NSOpenPanel, MRU, write/save) через хелпер `showFileError`: lead не меняется, причина — в `informativeText`.
+
+**Ловушки/нюансы.** Правка umbrella-заголовка → `find build -name '*.swift.o' -delete` перед пересборкой. Константа `NSFileWriteNoSuchFileError` (641) не импортируется в Swift — числовой литерал с именем в комментарии (единственная из таблицы). Политика `fs_policy_mac` не задета: FileErrors без FS-токенов. Ожидание «untitled dirty» в новом тесте было неверным — чистый новый документ не dirty; проверка стала осмысленной (правка до неудачного save).
+
+**Тесты/гейт.** Новый `tests/test_file_errors_mac` (`bred4_add_test_mac`): sweep маппера (posix×17, cocoa×9, underlying-errno-приоритет), missing → NOT_FOUND, каталог → IS_DIRECTORY, save в dir 0555 → ACCESS_DENIED (+path/dirty не тронуты), unknown-домен → OTHER/`system error 12345`; головной тест `flo exit: 0`. Гейт Debug `ctest -LE perf` 56/56; `git ls-files --eol` — без переворотов (Serena — только CRLF-файлы). Дежурное в `facts-macos.md` обновлено (файловый контур, гейты). Живая приёмка alert'ов (§6.4 handoff) — по правилу mac-копии ждёт разрешения автора.

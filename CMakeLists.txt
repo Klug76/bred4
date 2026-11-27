@@ -327,6 +327,7 @@ if (BRED4_MAC_SWIFT)
     src/platform/mac/render/RowCache.swift
     src/platform/mac/render/RowPainter.swift
     src/platform/mac/io/DocLoader.swift
+    src/platform/mac/io/FileErrors.swift
     res/bred4.icns
     tests/posix_vmem.c)
   target_include_directories(bred4_mac PRIVATE
@@ -367,6 +368,7 @@ if (BRED4_MAC_SWIFT)
     src/platform/mac/edit/EditView+Debug.swift
     src/platform/mac/edit/StatusBarView.swift
     src/platform/mac/io/DocLoader.swift
+    src/platform/mac/io/FileErrors.swift
     src/platform/mac/edit/EditState.swift
     src/platform/mac/edit/EditState+Movement.swift
     src/platform/mac/edit/EditState+Editing.swift
@@ -398,6 +400,7 @@ if (BRED4_MAC_SWIFT)
   bred4_add_test_mac(test_render_mac)
   bred4_add_test_mac(test_edit_mac)
   bred4_add_test_mac(test_session_mac)
+  bred4_add_test_mac(test_file_errors_mac)
   bred4_add_test_mac(test_find_mac)
   bred4_add_test_mac(test_view_mac)
   bred4_add_test_mac(test_monkey_mac)

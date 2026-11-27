@@ -4,6 +4,7 @@
 #include "core/flo_pool.h"
 #include "core/brd_oom.h"
 #include "core/brd_file.h"
+#include "core/brd_file_error.h"
 #include "core/brd_detect.h"
 #include "core/brd_doc.h"
 #include "core/brd_save.h"
