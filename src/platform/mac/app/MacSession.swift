@@ -52,8 +52,17 @@ final class MacSession {
     }
 
     static func open(path: String) -> MacSession? {
-        guard let loaded = DocLoader.load(path: path) else { return nil }
-        return MacSession(loaded: loaded, path: path)
+        try? openChecked(path: path)
+    }
+
+    /* Throwing variant for callers that surface the failure reason; the
+     * plain open keeps the optional contract used across tests. */
+    static func openChecked(path: String) throws -> MacSession {
+        let loaded = try DocLoader.load(path: path)
+        guard let session = MacSession(loaded: loaded, path: path) else {
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(ENOMEM))
+        }
+        return session
     }
 
     /* The saved marker lives in the document, so this answers for every
@@ -252,11 +261,14 @@ final class MacSession {
     /* Serialize in the file's own encoding (escapes stay byte-exact) and
      * replace the target atomically; keeps per-line EOLs. Save As may
      * override the encoding/BOM, and a successful write adopts them as
-     * the session's new file metadata. Returns the save stats on success,
-     * nil when serialization or the write failed. */
-    func save(to target: String, encoding newEncoding: BrdEncoding? = nil,
-              bom newBom: Bool? = nil) -> BrdSaveStats? {
-        guard let doc = doc else { return nil }
+     * the session's new file metadata. The throwing variant surfaces the
+     * NSError for the reason; a throw leaves the metadata untouched. */
+    @discardableResult
+    func saveChecked(to target: String, encoding newEncoding: BrdEncoding? = nil,
+                     bom newBom: Bool? = nil) throws -> BrdSaveStats {
+        guard let doc = doc else {
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(EIO))
+        }
         let targetEncoding = newEncoding ?? encoding
         let targetBom = newBom ?? bom
         var opts = BrdSaveOpts()
@@ -267,21 +279,22 @@ final class MacSession {
         var stats = BrdSaveStats()
         stats.unrepr_row0 = -1
         guard let raw = brd_doc_serialize(doc, &opts, &len, &stats) else {
-            return nil
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(EIO))
         }
         let data = Data(bytes: raw, count: len)
         free(raw)
-        do {
-            try data.write(to: URL(fileURLWithPath: target), options: .atomic)
-        } catch {
-            return nil
-        }
+        try data.write(to: URL(fileURLWithPath: target), options: .atomic)
         path = target
         encoding = targetEncoding
         bom = targetBom
         brd_doc_mark_saved(doc)
         pathDidChange()
         return stats
+    }
+
+    func save(to target: String, encoding newEncoding: BrdEncoding? = nil,
+              bom newBom: Bool? = nil) -> BrdSaveStats? {
+        try? saveChecked(to: target, encoding: newEncoding, bom: newBom)
     }
 
     /* A second pane over this session's document: its own view/anchor

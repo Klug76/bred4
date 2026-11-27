@@ -184,6 +184,16 @@ ctest --test-dir build -LE perf --output-on-failure
   Open Recent, touch на open/save). `fs_policy_mac`: чтение — только
   `DocLoader.swift`, запись — `MacSession.swift`, панели —
   `AppController.swift`, app state — `MruStore.swift`/`SettingsStore.swift`.
+  Файловые ошибки (27.11): `MacSession.openChecked`/`saveChecked` отдают
+  `NSError` наверх (`open`/`save` — совместимые обёртки), `AppController`
+  показывает причину через `FileErrors.reason`; маппер `FileErrors.swift` —
+  единственное место NSError→`BrdFileErrorKind` (underlying POSIX errno →
+  NSCocoaErrorDomain → OTHER; направление read/write влияет только на
+  EIO/unknown-фолбэки), тексты причин повторяют win-тосты
+  (`win_file_io.c`), unknown → `system error <N>`; alert: lead не меняется
+  (`Could not open “name”.`), причина — в `informativeText`;
+  `localizedDescription` не использовать (локализация ОС). Литерал 641
+  вместо `NSFileWriteNoSuchFileError` — константа не импортируется в Swift.
 
 - **Vspace/BLOCK/ось:** cell-first каретка (`setCaretCell`, `caret_voff`,
   bounded `lineCells` 65536), vspace только при выключенном wrap;
@@ -227,7 +237,7 @@ ctest --test-dir build -LE perf --output-on-failure
   внутри range, сброс на правку/смену панели/Esc; multi-line матч —
   search-only.
 
-- **Гейты mac (T5.3):** Debug `ctest -LE perf` 55/55 + strict perf;
+- **Гейты mac (T5.3):** Debug `ctest -LE perf` 56/56 + strict perf;
   Release-дерево `build/Release` (сборка + `ctest -LE perf` + strict
   perf); ASan — `build/Asan` с `-fsanitize=address` для C-таргетов
   (`BRED4_ASAN` — MSVC-only); утечки Swift↔C — `leaks --atExit --
