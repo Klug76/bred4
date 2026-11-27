@@ -141,3 +141,10 @@
 **Проверка.** `gate.bat release`: Debug 53/53 + perf 3/3, Release 53/53 + perf 3/3. `build.bat DebugAsan` + `test.bat full Asan`: 53/53 без отчётов. `core_pure`/`fs_policy` зелёные.
 
 **Дальше.** Визуально: open `cli-log.json` должен пройти, правка+Save — упасть с `Cannot save file (the file is in use by another program): <path>`. Отдельные кандидаты: mac `NSError`→kind, TTY единый kind, Save As-подсказка при sharing violation.
+## 2026-11-27 — Save прошёл на cli-log.json: разбор и handoff в mac
+
+**Наблюдение.** Автор сообщил, что Save на `cli-log.json` прошёл, хотя ожидали sharing violation. Проба сразу после: файл существует, 504547 байт (было 503295), новый lastWrite 01:55, и все пробы share — включая `share=None` — OK, то есть **holder в этот момент не держал файл**. UnityHub открывает/закрывает cli-лог на операцию, поэтому между open и save он успел отпустить файл (или holder шарит delete). Гарантия «Save падает» остаётся верной только для writer'а без `FILE_SHARE_DELETE` — именно этот случай покрыт `AtomicSaveFailsWhileWriterHoldsSharedWrite`.
+
+**Доки.** `plan_win_share_mode_2026-11-27.md` дополнен наблюдением; `facts-windows.md` — нюанс про Save. Код не менялся.
+
+**Handoff.** Подготовлен `docs/notes/handoff_mac_file_errors_2026-11-27.md`: mac подключает `core/brd_file_error.h` в bridging, маппит `NSError`→kind (NSCocoaErrorDomain/NSPOSIXErrorDomain), `DocLoader.load`/`MacSession.save` перестают терять ошибку, `AppController` показывает причину по win-формулировкам; POSIX «file in use» не воспроизводится — mac share mode не трогает. TTY остаётся вне среза: `strerror+errno` уже даёт причину, переход на kind — опциональный мини-срез.
