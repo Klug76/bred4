@@ -2892,6 +2892,24 @@ UTEST(EditState, CopyWithoutBytesReportsPackFailure)
     es_close(&e);
 }
 
+UTEST(EditState, CanCopyGates)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, D3));
+    ASSERT_TRUE(!brd_edit_can_copy(&e.st));     /* no selection yet */
+    es_install_sel(&e, 0, 0, 1, 2);
+    ASSERT_TRUE(brd_edit_can_copy(&e.st));      /* stream selection */
+    e.st.view.sel_mode = BRD_SEL_BLOCK;
+    e.st.view.blk_r0 = 0; e.st.view.blk_c0 = 1;
+    e.st.view.blk_r1 = 1; e.st.view.blk_c1 = 1;
+    ASSERT_TRUE(!brd_edit_can_copy(&e.st));     /* zero-width block */
+    e.st.view.blk_c1 = 3;
+    ASSERT_TRUE(brd_edit_can_copy(&e.st));      /* real block rectangle */
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
 UTEST(EditState, VspaceOffResetsVirtualCaret)
 {
     es_fail = 0;

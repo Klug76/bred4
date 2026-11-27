@@ -456,13 +456,7 @@ final class EditState {
         return true
     }
 
-    var canCopy: Bool {
-        guard view.has_selection else { return false }
-        if view.sel_mode == BRD_SEL_BLOCK {
-            return view.blk_c1 > view.blk_c0
-        }
-        return true
-    }
+    var canCopy: Bool { brd_edit_can_copy(core) }
 
     /* Advisory gate for the Paste menu: the backend decides, so a split
      * pane and a test fake answer like the pane's own clipboard. */

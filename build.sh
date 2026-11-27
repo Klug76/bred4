@@ -23,6 +23,24 @@ fi
 
 # shellcheck disable=SC2086
 cmake -S "$root" -B "$dir" $gen -DCMAKE_BUILD_TYPE="$cfg"
+
+# swiftc compiles without dependency emission, so Ninja never learns that
+# the Swift objects read the core headers: an edit there left stale
+# *.swift.o behind (layout mismatch, SIGTRAP in the tests). Wiping them
+# here, before Ninja plans, keeps the compiles and links consistent — a
+# mid-build wipe would race already-planned link edges. Direct
+# `cmake --build` / `ninja` calls bypass this and stay stale-object-prone.
+stamp="$dir/.core_headers.stamp"
+if [ -f "$stamp" ] && find "$root/src/core" "$root/src/platform/mac/bridging" \
+        \( -name '*.h' -o -name '*.modulemap' \) -newer "$stamp" | grep -q .; then
+    n=$(find "$dir" -name '*.swift.o' | wc -l)
+    if [ "$n" -gt 0 ]; then
+        find "$dir" -name '*.swift.o' -delete
+        echo "build.sh: core headers changed, dropped $n Swift objects"
+    fi
+fi
+touch "$stamp"
+
 cmake --build "$dir" --parallel
 
 "$dir/test_core"
