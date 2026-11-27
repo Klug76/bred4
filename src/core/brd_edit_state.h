@@ -450,6 +450,10 @@ void brd_edit_reload_anchor_clear(BrdEditState *st);
 
 /* ── clipboard engine (T1.3) ────────────────────────────────────────── */
 
+/* Advisory gate for Copy/Cut menus: a selection exists, and a block
+ * selection spans at least one column. */
+bool brd_edit_can_copy(const BrdEditState *st);
+
 /* Copy the active selection (stream: each line keeps its own EOL; block:
  * the cell rectangle with the E3/E4 rules, rows joined with clip_eol).
  * Returns malloc'd internal bytes the caller frees; out_column carries

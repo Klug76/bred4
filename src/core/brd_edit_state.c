@@ -4937,6 +4937,14 @@ static bool es_copy_selection(BrdEditState *st, uint8_t **out_bytes,
     return true;
 }
 
+bool brd_edit_can_copy(const BrdEditState *st)
+{
+    if (!st->view.has_selection) return false;
+    if (st->view.sel_mode == BRD_SEL_BLOCK)
+        return st->view.blk_c1 > st->view.blk_c0;
+    return true;
+}
+
 bool brd_edit_copy(BrdEditState *st, uint8_t **out_bytes, uint32_t *out_len,
                    bool *out_column)
 {
