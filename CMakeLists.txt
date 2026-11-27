@@ -239,6 +239,7 @@ if (NOT WIN32)
       src/platform/tty/tty_clip.c
       src/platform/tty/tty_term.c
       src/platform/tty/tty_file_io.c
+      src/platform/tty/tty_file_error.c
       src/platform/tty/tty_theme.c
       src/platform/tty/tty_clip_exec.c
       src/platform/tty/tty_scan.c)

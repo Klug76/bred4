@@ -17,6 +17,7 @@
 #include "platform/tty/tty_app.h"
 #include "platform/tty/tty_paint.h"
 #include "platform/tty/tty_scan.h"
+#include "platform/tty/tty_file_error.h"
 
 /* The BrdLang → BrdDiagLang mapping and mode rules mirror
  * win_session.c (diag_lang_for/diag_mode_for); the JSON schema layer
@@ -143,26 +144,36 @@ static void session_message(BrdTtyApp *a, const char *fmt, ...)
     a->needs_paint = true;
 }
 
-static void session_set_error(BrdTtyApp *a, const char *what,
-                              const char *path, uint32_t err)
+/* Reason text from the portable kind: fixed English phrases (win toast
+ * parity, no strerror — it follows the OS locale) or "system error <N>"
+ * when the code is unmapped. */
+static void file_reason(char *out, size_t cap, uint32_t err, bool writing)
 {
-    char tail[96];
-    snprintf(tail, sizeof tail, " (%s, %u)", strerror((int)err),
-             (unsigned)err);
+    const char *text = tty_file_error_text(tty_file_error_kind(err, writing));
+    if (text) snprintf(out, cap, "%s", text);
+    else snprintf(out, cap, "system error %u", (unsigned)err);
+}
+
+static void session_set_error(BrdTtyApp *a, const char *what,
+                              const char *path, uint32_t err, bool writing)
+{
+    char lead[160];
+    char reason[64];
+    file_reason(reason, sizeof reason, err, writing);
+    snprintf(lead, sizeof lead, "%s (%s)", what, reason);
     size_t cap = a->cur.cols > 0 ? (size_t)a->cur.cols : 80u;
     if (cap > sizeof a->msg - 1) cap = sizeof a->msg - 1;
-    size_t lead = strlen(what) + 2;          /* ": " */
+    size_t leadlen = strlen(lead) + 2;       /* ": " */
     size_t plen = strlen(path);
-    size_t tlen = strlen(tail);
-    if (lead + plen + tlen <= cap) {
-        session_message(a, "%s: %s%s", what, path, tail);
+    if (leadlen + plen <= cap) {
+        session_message(a, "%s: %s", lead, path);
         return;
     }
-    /* keep the tail of the path (the file name) and the reason; the
-     * directory prefix is the part we can afford to drop */
-    size_t room = cap > lead + tlen + 4 ? cap - lead - tlen - 4 : 1;
+    /* the reason sits beside the lead (win toast order), so only the
+     * directory prefix of the path is what we can afford to drop */
+    size_t room = cap > leadlen + 3 ? cap - leadlen - 3 : 1;
     if (room > plen) room = plen;
-    session_message(a, "%s: …%s%s", what, path + plen - room, tail);
+    session_message(a, "%s: …%s", lead, path + plen - room);
 }
 
 /* The session path is absolute: a relative name breaks Open Recent from
@@ -193,7 +204,7 @@ bool tty_session_open_file(BrdTtyApp *a, const char *path)
     TtyFileStat st;
     uint32_t err = 0;
     if (!tty_file_read_bytes(path, &raw, &raw_len, &st, &err)) {
-        session_set_error(a, "Cannot open file", path, err);
+        session_set_error(a, "Cannot open file", path, err, false);
         return false;
     }
     /* from_mem owns raw (and frees it on every failure path). */
@@ -288,7 +299,7 @@ bool tty_session_save(BrdTtyApp *a)
     bool ok = tty_file_write_atomic(s->path, bytes, len, &werr);
     free(bytes);
     if (!ok) {
-        session_set_error(a, "Cannot save file", s->path, werr);
+        session_set_error(a, "Cannot save file", s->path, werr, true);
         return false;
     }
     session_abs_path(s);
@@ -569,8 +580,9 @@ void tty_session_commit_settings(BrdTtyApp *a)
     uint32_t rerr = 0;
     if (!tty_file_read_bytes(path, &bytes, &len, NULL, &rerr)
         && rerr != ENOENT) {
-        session_message(a, "settings: %s (%u)", strerror((int)rerr),
-                  (unsigned)rerr);
+        char reason[64];
+        file_reason(reason, sizeof reason, rerr, false);
+        session_message(a, "settings: %s", reason);
         return;
     }
 
@@ -625,9 +637,11 @@ void tty_session_commit_settings(BrdTtyApp *a)
     }
     tty_file_make_dir(dir);
     uint32_t werr = 0;
-    if (!tty_file_write_atomic(path, (const uint8_t *)out, n, &werr))
-        session_message(a, "settings: %s (%u)", strerror((int)werr),
-                  (unsigned)werr);
+    if (!tty_file_write_atomic(path, (const uint8_t *)out, n, &werr)) {
+        char reason[64];
+        file_reason(reason, sizeof reason, werr, true);
+        session_message(a, "settings: %s", reason);
+    }
     free(out);
 }
 

@@ -4320,6 +4320,7 @@ UTEST(TtyApp, FailedOpenShowsHeldMessage)
     ASSERT_TRUE(a.msg[0] != 0);
     ASSERT_TRUE(a.needs_paint);
     ASSERT_TRUE(strstr(a.msg, "Cannot open file") != NULL);
+    ASSERT_TRUE(strstr(a.msg, "file not found") != NULL);
     app_step(&a);
     ASSERT_TRUE(row_has(&a, a.cur.rows - 1, "br4-missing.txt"));
 
@@ -4370,7 +4371,7 @@ UTEST(TtyApp, LongErrorPathKeepsReason)
     while (n < 220) path[n++] = 'a';
     snprintf(path + n, sizeof path - n, "/long-missing.txt");
     ASSERT_FALSE(tty_app_load(&a, path));
-    ASSERT_TRUE(strstr(a.msg, "No such file or directory") != NULL);
+    ASSERT_TRUE(strstr(a.msg, "file not found") != NULL);
     ASSERT_TRUE(strstr(a.msg, "long-missing.txt") != NULL);
     ASSERT_TRUE(strstr(a.msg, "…") != NULL);
     ASSERT_TRUE(strlen(a.msg) <= (size_t)TTY_COLS);

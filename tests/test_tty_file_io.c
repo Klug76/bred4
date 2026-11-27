@@ -7,7 +7,9 @@
 #include <unistd.h>
 
 #include "core/brd_file.h"
+#include "core/brd_file_error.h"
 #include "platform/tty/tty_file_io.h"
+#include "platform/tty/tty_file_error.h"
 
 /*
  * tty_file_io against real temp files (mkdtemp): the FS-owner contract —
@@ -314,6 +316,54 @@ UTEST(TtyFileIo, ExpandPathTilde)
     ASSERT_FALSE(tty_file_expand_path("~root/x", out, sizeof out));
 
     if (keep[0]) setenv("HOME", keep, 1);
+}
+
+UTEST(TtyFileError, KindMap)
+{
+    ASSERT_EQ(BRD_FILE_ERR_NOT_FOUND, tty_file_error_kind(ENOENT, false));
+    ASSERT_EQ(BRD_FILE_ERR_ACCESS_DENIED, tty_file_error_kind(EACCES, false));
+    ASSERT_EQ(BRD_FILE_ERR_ACCESS_DENIED, tty_file_error_kind(EPERM, true));
+    ASSERT_EQ(BRD_FILE_ERR_IS_DIRECTORY, tty_file_error_kind(EISDIR, false));
+    ASSERT_EQ(BRD_FILE_ERR_PATH_NOT_FOUND, tty_file_error_kind(ENOTDIR, false));
+    ASSERT_EQ(BRD_FILE_ERR_READ_ONLY, tty_file_error_kind(EROFS, true));
+    ASSERT_EQ(BRD_FILE_ERR_DISK_FULL, tty_file_error_kind(ENOSPC, true));
+    ASSERT_EQ(BRD_FILE_ERR_TOO_LARGE, tty_file_error_kind(EFBIG, false));
+    ASSERT_EQ(BRD_FILE_ERR_NAME_TOO_LONG,
+              tty_file_error_kind(ENAMETOOLONG, false));
+    ASSERT_EQ(BRD_FILE_ERR_IN_USE, tty_file_error_kind(EBUSY, false));
+    ASSERT_EQ(BRD_FILE_ERR_IN_USE, tty_file_error_kind(ETXTBSY, true));
+    ASSERT_EQ(BRD_FILE_ERR_EXISTS, tty_file_error_kind(EEXIST, true));
+    ASSERT_EQ(BRD_FILE_ERR_OUT_OF_MEMORY, tty_file_error_kind(ENOMEM, false));
+    ASSERT_EQ(BRD_FILE_ERR_DEVICE_NOT_READY,
+              tty_file_error_kind(ENODEV, false));
+    ASSERT_EQ(BRD_FILE_ERR_NETWORK, tty_file_error_kind(EHOSTUNREACH, false));
+    ASSERT_EQ(BRD_FILE_ERR_READ_FAILED, tty_file_error_kind(EIO, false));
+    ASSERT_EQ(BRD_FILE_ERR_WRITE_FAILED, tty_file_error_kind(EIO, true));
+    ASSERT_EQ(BRD_FILE_ERR_NONE, tty_file_error_kind(0, false));
+    ASSERT_EQ(BRD_FILE_ERR_OTHER, tty_file_error_kind(999999, false));
+}
+
+UTEST(TtyFileError, TextParity)
+{
+    ASSERT_TRUE(strcmp(tty_file_error_text(BRD_FILE_ERR_NOT_FOUND),
+                       "file not found") == 0);
+    ASSERT_TRUE(strcmp(tty_file_error_text(BRD_FILE_ERR_PATH_NOT_FOUND),
+                       "path not found") == 0);
+    ASSERT_TRUE(strcmp(tty_file_error_text(BRD_FILE_ERR_ACCESS_DENIED),
+                       "access is denied") == 0);
+    ASSERT_TRUE(strcmp(tty_file_error_text(BRD_FILE_ERR_IN_USE),
+                       "the file is in use by another program") == 0);
+    ASSERT_TRUE(strcmp(tty_file_error_text(BRD_FILE_ERR_DISK_FULL),
+                       "the disk is full") == 0);
+    ASSERT_TRUE(strcmp(tty_file_error_text(BRD_FILE_ERR_READ_ONLY),
+                       "the disk or file is write-protected") == 0);
+    ASSERT_TRUE(strcmp(tty_file_error_text(BRD_FILE_ERR_READ_FAILED),
+                       "the file could not be read") == 0);
+    ASSERT_TRUE(strcmp(tty_file_error_text(BRD_FILE_ERR_WRITE_FAILED),
+                       "the file could not be written") == 0);
+    ASSERT_TRUE(strcmp(tty_file_error_text(BRD_FILE_ERR_IS_DIRECTORY),
+                       "the path is a directory") == 0);
+    ASSERT_TRUE(tty_file_error_text(BRD_FILE_ERR_OTHER) == NULL);
 }
 
 UTEST_MAIN()
