@@ -79,7 +79,8 @@ static bool find_next_in(BrdDoc *doc, const char *pat, uint32_t flags,
                          BrdFindMatch *hit, int32_t *rank)
 {
     BrdFindQuery q = { .flags = flags, .bytes = (const uint8_t *)pat, .len = (uint32_t)strlen(pat) };
-    return brd_find_next(doc, &q, from_row, from_col, backward, hit, rank);
+    return brd_find_next(doc, &q, from_row, from_col, backward, hit, rank,
+                          NULL);
 }
 
 static bool hit_is(const BrdFindMatch *m, int32_t row, uint32_t col,
@@ -519,7 +520,7 @@ UTEST_F(SearchFixture, FindNextMatchesFullSearchInRange)
                 bool full = brd_find_search(d, &q, row, col, backward,
                                             &full_hit, &st);
                 bool fast = brd_find_next(d, &q, row, col, backward,
-                                          &fast_hit, &rank);
+                                          &fast_hit, &rank, NULL);
                 ASSERT_EQ(full, fast);
                 if (!fast) continue;
                 ASSERT_TRUE(same_hit(&full_hit, &fast_hit));

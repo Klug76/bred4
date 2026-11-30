@@ -75,6 +75,9 @@ typedef struct {
     uint32_t find_total_version;
     bool     find_hit_valid;
     bool     find_total_valid;
+    /* Range-relative count cache keyed by the whole query identity; the
+     * explicit clears below drop it with the hit/total. */
+    BrdFindCountCache find_count_cache;
     /* Sticky raw-file anchor of the last reload restore (win
      * ReloadAnchorState): capture uses it while doc/caret stay put. */
     bool     reload_valid;
@@ -514,9 +517,16 @@ bool brd_edit_find_next(BrdEditState *st, const BrdFindQuery *q, bool backward,
                         const BrdEditViewport *vp, BrdEditFind *out);
 
 /* Document-wide count for the query that produced the current hit; the
- * total is cached in the state when that hit is still fresh. */
+ * total is cached in the state when that hit is still fresh. The cache
+ * key is the whole query identity, so a repeated call skips the scan. */
 bool brd_edit_find_total(BrdEditState *st, const BrdFindQuery *q,
                          int32_t *out_total);
+
+/* Capped collect for the highlight list; the scan also seeds the count
+ * cache with the exact total it produced. */
+bool brd_edit_find_collect(BrdEditState *st, const BrdFindQuery *q,
+                           int32_t cap, BrdFindMatch **out_matches,
+                           int32_t *out_count, int32_t *out_total);
 
 /* Incremental search from an explicit anchor; anchor_row < 0 = the
  * stream selection start or the caret (win_edit_find_live). */

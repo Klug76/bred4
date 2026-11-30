@@ -75,11 +75,15 @@ bool brd_find_search(BrdDoc *doc, const BrdFindQuery *q,
  * stops as soon as the hit is knowable (forward: at the hit; backward: on
  * leaving from_row), so the document-wide total is NOT computed. out_rank
  * (nullable) is 1-based from the range start, like BrdFindStats.rank.
+ * out_total (nullable) receives the exact total only when the scan ran to
+ * the end of the range anyway: a forward miss always does, a backward one
+ * only when the range ended at from_row. It is left untouched otherwise.
  * A false result only covers the scanned part; the caller's wrap pass
  * decides "no matches at all". Pair with brd_find_count for the counter. */
 bool brd_find_next(BrdDoc *doc, const BrdFindQuery *q,
                    int32_t from_row, uint32_t from_col, bool backward,
-                   BrdFindMatch *hit, int32_t *out_rank);
+                   BrdFindMatch *hit, int32_t *out_rank,
+                   int32_t *out_total);
 
 /* All matches in document order (malloc'd array, caller frees). Used by
  * replace-all after confirmation. False on OOM or an invalid query. */
@@ -96,3 +100,36 @@ bool brd_find_collect_capped(BrdDoc *doc, const BrdFindQuery *q, int32_t cap,
 /* Document-wide total with no match array: one full pass, used by the
  * deferred counter after brd_find_next and by callers that only need M. */
 bool brd_find_count(BrdDoc *doc, const BrdFindQuery *q, int32_t *out_total);
+
+/* Counter cache: the range-relative total for one query, kept by the
+ * owner (BrdEditState). The key is the whole query identity — document
+ * instance, content version, flags, range and the pattern bytes — so a
+ * caller that forgets an explicit invalidation still cannot read a stale
+ * count. Pattern bytes are copied (a hash collision would show a wrong
+ * M). Caller-owned, no globals: the house cache style. */
+typedef struct {
+    bool         valid;
+    uint32_t     doc_id;
+    uint32_t     content_version;
+    uint32_t     flags;
+    BrdFindRange range;
+    uint8_t     *pattern;
+    uint32_t     pattern_len;
+    int32_t      total;
+} BrdFindCountCache;
+
+void brd_find_count_cache_clear(BrdFindCountCache *c);
+
+/* Store a total the caller already computed (a collect/search seed). */
+void brd_find_count_cache_store(BrdDoc *doc, const BrdFindQuery *q,
+                                BrdFindCountCache *c, int32_t total);
+
+/* Lookup only: true when the cache holds q's total; never scans. */
+bool brd_find_count_cache_get(const BrdDoc *doc, const BrdFindQuery *q,
+                              const BrdFindCountCache *c,
+                              int32_t *out_total);
+
+/* Get or count: a miss runs brd_find_count and stores the result. False
+ * only when the count failed (invalid query, OOM). c may be NULL. */
+bool brd_find_count_cached(BrdDoc *doc, const BrdFindQuery *q,
+                           BrdFindCountCache *c, int32_t *out_total);

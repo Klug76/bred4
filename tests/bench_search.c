@@ -324,7 +324,7 @@ UBENCH_EX(Search, FindNextFast10MB)
     int32_t row = doc->line_count / 2;
 
     UBENCH_DO_BENCHMARK() {
-        (void)brd_find_next(doc, &q, row, 0, false, &hit, &rank);
+        (void)brd_find_next(doc, &q, row, 0, false, &hit, &rank, NULL);
     }
 
     free_doc(doc, pool, file);
@@ -342,7 +342,7 @@ UBENCH_EX(Search, FindPrevFast10MB)
     int32_t row = doc->line_count / 2;
 
     UBENCH_DO_BENCHMARK() {
-        (void)brd_find_next(doc, &q, row, 0, true, &hit, &rank);
+        (void)brd_find_next(doc, &q, row, 0, true, &hit, &rank, NULL);
     }
 
     free_doc(doc, pool, file);
@@ -360,7 +360,7 @@ UBENCH_EX(Search, FindNextFastLog20MB)
     int32_t row = doc->line_count / 2;
 
     UBENCH_DO_BENCHMARK() {
-        (void)brd_find_next(doc, &q, row, 0, false, &hit, &rank);
+        (void)brd_find_next(doc, &q, row, 0, false, &hit, &rank, NULL);
     }
 
     free_doc(doc, pool, file);
@@ -379,7 +379,7 @@ UBENCH_EX(Search, FindNextFastSparseLog20MB)
     int32_t row = doc->line_count / 2;
 
     UBENCH_DO_BENCHMARK() {
-        (void)brd_find_next(doc, &q, row, 0, false, &hit, &rank);
+        (void)brd_find_next(doc, &q, row, 0, false, &hit, &rank, NULL);
     }
 
     free_doc(doc, pool, file);
@@ -425,7 +425,7 @@ UBENCH_EX(Search, MultilineNextFast10MB)
     int32_t row = doc->line_count / 2;
 
     UBENCH_DO_BENCHMARK() {
-        (void)brd_find_next(doc, &q, row, 0, false, &hit, &rank);
+        (void)brd_find_next(doc, &q, row, 0, false, &hit, &rank, NULL);
     }
 
     free_doc(doc, pool, file);
