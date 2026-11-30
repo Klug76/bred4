@@ -125,8 +125,10 @@ bool brd_edit_move(BrdEditState *st, BrdEditMove cmd, bool extend,
 void brd_edit_set_caret(BrdEditState *st, int row, int col,
                         bool update_goal);
 /* Position by CELL (may sit past EOL with vspace); byte_col >= 0 pins a
- * known byte and skips the cell→byte walk. */
-void brd_edit_set_caret_cell(BrdEditState *st, int row, int32_t cell,
+ * known byte and skips the cell→byte walk. False = refused: a stale
+ * mega-line cell neither the byte column nor the goal window resolves;
+ * the caret is untouched. */
+bool brd_edit_set_caret_cell(BrdEditState *st, int row, int32_t cell,
                              int byte_col, bool update_goal);
 
 /* Go to Line (win parity): caret to the start of `line` (1-based), the
