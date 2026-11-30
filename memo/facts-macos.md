@@ -258,6 +258,18 @@ ctest --test-dir build -LE perf --output-on-failure
   (fast;core); `RecoveryStore` в `state_owners` `check_fs_policy_mac.cmake`.
   Живая приёмка logout/`kAEQuitAll` — за автором.
 
+- **Живая приёмка GUI из агента (30.11).** Запуск `build/bred4.app` напрямую
+  из Bash-инструмента (`Contents/MacOS/bred4 …`) даёт **лишний инстанс через
+  LaunchServices** без env/args (`app<application.com.bred4.app…>`, PPID 1) —
+  он перехватывает keystroke и пишет снимок в реальный
+  `~/Library/Application Support/Bred4/Recovery`. Запускать GUI-приёмку только
+  `open -n --env KEY=V --env … build/bred4.app --args <file>` (один инстанс,
+  env доходит). System Events с AX-кнопками NSAlert: `name/title/description`
+  пустые, `click button N`/`perform action "AXPress"` не срабатывают — Save
+  Over/Don’t Save нажимать вручную; меню (`click menu item "Save" …`) работает.
+  `⌘Q`/`⌘S` через `keystroke` зависят от раскладки (в русской не доходят) —
+  меню надёжнее.
+
 - **Vspace/BLOCK/ось:** cell-first каретка (`setCaretCell`, `caret_voff`,
   bounded `lineCells` 65536), vspace только при выключенном wrap;
   per-extension `[indent] vspace.<ext>`, View → Virtual Space. BLOCK —
