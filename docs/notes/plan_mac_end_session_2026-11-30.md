@@ -1,9 +1,9 @@
 # План: неблокирующий end session + recovery (macOS) — 30.11.2026
 
-Статус: план, реализация **не начата**. Win32 вне scope (делается на
-Windows-машине); core не меняется — используется готовый
-`brd_doc_snapshot`/`brd_doc_from_snapshot`. Документ-основание:
-`docs/mac_end_session.md` (сверен с SDK, см. §2).
+Статус: план работ §13 готов; решения §12 приняты по рекомендациям; реализация
+**не начата**. Win32 вне scope (делается на Windows-машине); core не
+меняется — используется готовый `brd_doc_snapshot`/`brd_doc_from_snapshot`.
+Документ-основание: `docs/mac_end_session.md` (сверен с SDK, см. §2).
 
 ## 1. Проблема
 
@@ -261,3 +261,109 @@ S–M: контейнер + стор, два хука в controller, старт�
 4. `kAEQuitAll` — не считать session end до проверки (рекомендую).
 5. Битый снимок — `.bad` (рекомендую) или удалять.
 6. Debounce 3 с (рекомендую; win-модель пишет только на конце сессии).
+
+## 13. План работ
+
+Рекомендации §12 приняты: openWithRecovery с win-паритетом, пороги
+16/64 MiB, сбой записи на session end не блокирует выход, `kAEQuitAll` пока
+не session end, `.bad`, debounce 3 с. Порядок — по зависимостям: сначала
+headless-фундамент, затем сессия, controller и приёмка. Win32 и core не
+трогаются. Каждый milestone заканчивается сборкой и целевыми тестами;
+M2/M4/M6 — полным `ctest -LE perf`.
+
+### M1. Фундамент: RecoveryStore + QuitPolicy (M)
+
+- Новый `src/platform/mac/io/RecoveryStore.swift`:
+  каталог `Application Support/Bred4/Recovery` + `BRED4_RECOVERY_DIR`;
+  заголовок §4; atomic write (temp+fsync+rename); `newest()`,
+  `newest(forPath:)` (строковое сравнение, без FS), `load(pool:)`,
+  `delete`, `quarantine(.bad)`; лимит `3*BRD_MAX_FILE_SIZE+4096`.
+- Новый `src/platform/mac/io/QuitPolicy.swift`: `currentReason()` из current
+  Apple Event (`CoreServices`), `isSessionEnding` (ReallyLogOut/ShutDown/
+  Restart; QuitAll — нет), шов `BRED4_QUIT_REASON`.
+- `tests/check_fs_policy_mac.cmake`: `RecoveryStore.swift` в `state_owners`
+  с комментарием «только каталог recovery».
+- `CMakeLists.txt`: файлы в `bred4_mac` и `BRED4_MAC_TEST_SOURCES`; новый
+  target `test_recovery_mac` через `bred4_add_test_mac`.
+- Тесты: контейнер round-trip (path/encoding/BOM/EOL/disk/view/body),
+  NoName, atomic replace, битый/truncated/чужой magic/version — reject +
+  `.bad`, `newest()`, env override; классификатор (nil/4 причины/unknown),
+  шов.
+- **Готово, если**: `test_recovery_mac` зелёный, `fs_policy_mac` зелёный,
+  `RecoveryStore` не трогает ничего вне recovery-каталога, путь из заголовка
+  нигде не stat’ится.
+
+### M2. Session: recovered-документ (S)
+
+- `MacSession.swift`: `init?(recovered:)` из `RecoveryStore.load`;
+  `recovered` flag; `dirty` считает `brd_edit_dirty(doc, recovered)`;
+  `brd_doc_mark_loaded` не зовётся; encoding/BOM/EOL/disk — из заголовка;
+  `recoveryInfo(view:)`; `discardRecovery()`.
+- Тесты: восстановленный документ dirty, `has_saved=false`; save → clean и
+  снимок удалён; encoding/BOM/EOL переживают round-trip.
+- **Готово, если**: `test_session_mac` покрывает dirty→save→clean, полный
+  fast-набор зелёный.
+
+### M3. Lifecycle: debounce и удаление (S)
+
+- `AppController.swift`: `recoveryTimer` 3 с из `paneNoteEdited`;
+  `scheduleRecovery`/`flushRecovery`/`discardRecovery`; наблюдатели
+  resign-active и `NSWorkspaceWillPowerOffNotification`;
+  `recoveryWriteInProgress`; пороги 16/64 MiB по `brd_doc_text_bytes`.
+- Удаление: успешный `write`, `install`/reload, ветка «Don’t Save».
+- **Готово, если**: dirty-ввод создаёт файл, undo к saved/save/reload его
+  удаляют; снимок не пишется во время save.
+
+### M4. Restore: openWithRecovery (M)
+
+- `AppController.openWithRecovery(path)` — единая точка для CLI, Open и
+  Recent. Строковый матч recovery по запрошенному пути; `stat`
+  **запрошенного** пути; сравнение с `info.disk`:
+  совпал → Restore/Discard; разошёлся/нет файла → Restore Buffer / Open from
+  Disk / Cancel. Restore идёт с `path = requested`; Open from Disk удаляет
+  recovery после успешного open; Cancel оставляет.
+- No-arg запуск: `newest()` → Restore/Discard; путь из заголовка не
+  stat’ится, после Restore становится save target; нет пути — untitled.
+- Чистый `MacRestorePolicy` для headless (match/changed/missing/no recovery/
+  no-arg/corrupt).
+- Тесты: политика restore + построение recovered-сессии; live CLI/Open/
+  Recent.
+- **Готово, если**: win-паритет диалогов на requested-пути; путь из
+  заголовка не открывается; битый снимок уходит в `.bad`.
+
+### M5. Quit: session end (S)
+
+- `applicationShouldTerminate`: `MacQuitPolicy` → session end + dirty →
+  синхронный `flushRecovery` → `.terminateNow` без диалога; ошибка записи —
+  лог, выход не блокируется. Обычный `⌘Q`/Close — прежний prompt.
+  `windowShouldClose` и `applicationWillTerminate` не меняются.
+- Лог причины в dev (проверить Dock Quit/`kAEQuitAll`).
+- Живая проверка: `BRED4_QUIT_REASON=rlgo` + `⌘Q` → без prompt, снимок
+  остался; реальный logout — вручную.
+- **Готово, если**: обычный `⌘Q` спрашивает как раньше; forced session end
+  выходит молча и оставляет снимок; следующий запуск его восстанавливает.
+
+### M6. Документы и гейты (S)
+
+- `ARCHITECTURE.md` §2.1: «Restore Buffer» — явное действие (класс 2),
+  recovery-владелец mac, no-arg-ограничение.
+- `memo/facts-macos.md`, статус backlog в `PLAN.md`, запись в
+  `memo/log-macos.md`.
+- Гейты: `./build.sh Debug` + `ctest -LE perf`; `./build.sh DebugAsan` +
+  `ctest --test-dir build/DebugAsan -LE perf`; живая приёмка (`kill -9` →
+  Restore, env session end, обычный `⌘Q`).
+- **Готово, если**: все гейты зелёные, приёмка записана, Release не гонялся
+  (только по отдельному указанию).
+
+### Вне scope
+
+Win32-слой и его `gate.bat`; общий core-формат recovery; NSDocument/
+autosave/Versions; Sudden/Automatic Termination; window placement и split
+state; File→Open recovery для чужих путей сверх requested-матча.
+
+### Контрольные точки
+
+После M1 — `test_recovery_mac` + `fs_policy_mac`; после M2/M4 — полный
+`ctest -LE perf`; после M5 — живой env-session-end; после M6 — DebugAsan +
+живая приёмка. При превышении порога стоимости снимка (замер на 16 MiB)
+порог снижается до M1-решения, без изменения архитектуры.
