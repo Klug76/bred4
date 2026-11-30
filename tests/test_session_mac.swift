@@ -23,9 +23,58 @@ struct TestSessionMac {
         testCloseIdempotent(dir)
         testCoreDiagnostics(dir)
         testMruStore(dir)
+        testPathBrief()
         testSettingsStore(dir)
         testLanguagePolicy(dir)
         MacTest.finish()
+    }
+
+    /* MARK: - Path brief */
+
+    /* The Recent menu shows a shortened path (win_path_brief rules with
+     * "…/"): the same-named files from different folders must not look
+     * identical. */
+    private static func testPathBrief() {
+        let short = "/Users/gladiator/Documents/work/cpp/bred4/README.md"
+        MacTest.expectEq(PathBrief.brief(short, maxChars: 65), short,
+                         "brief fits unchanged")
+
+        let long = "/a/b/c/d/e/file.txt"
+        MacTest.expectEq(long.count, 19, "fixture path length")
+        let brief = PathBrief.brief(long, maxChars: 14)
+        MacTest.expectEq(brief, "/a/b…/file.txt", "brief head and tail")
+        MacTest.expectEq(brief.count, 14, "brief exact budget")
+
+        /* the leaf always survives whole */
+        let deep = "/root/one/two/three/four/five/six/seven/file.md"
+        let deepBrief = PathBrief.brief(deep, maxChars: 24)
+        MacTest.expect(deepBrief.hasSuffix("/file.md"), "brief keeps the leaf")
+        MacTest.expect(deepBrief.contains("…/"), "brief marks the cut")
+        MacTest.expectEq(deepBrief.count, 24, "deep brief exact budget")
+
+        /* a leaf longer than the budget keeps its end (and extension) */
+        let fatLeaf = "/x/" + String(repeating: "n", count: 40) + ".txt"
+        let fatBrief = PathBrief.brief(fatLeaf, maxChars: 20)
+        MacTest.expect(fatBrief.hasPrefix("/…/"), "fat leaf keeps the root")
+        MacTest.expect(fatBrief.hasSuffix(".txt"), "fat leaf keeps extension")
+        MacTest.expectEq(fatBrief.count, 20, "fat leaf exact budget")
+
+        /* the tail grows by whole components up to 60% of the space */
+        let comps = "/aa/bb/cc/dd/ee/ff/gg/file.txt"
+        let compsBrief = PathBrief.brief(comps, maxChars: 22)
+        MacTest.expect(!compsBrief.contains("//"), "brief no double slash")
+        MacTest.expect(compsBrief.hasSuffix("file.txt"), "brief whole leaf")
+
+        /* characters, not bytes: Cyrillic counts like ASCII */
+        let cyr = "/данные/проекты/документы/файл.txt"
+        let cyrBrief = PathBrief.brief(cyr, maxChars: 18)
+        MacTest.expectEq(cyrBrief.count, 18, "cyrillic exact budget")
+        MacTest.expect(cyrBrief.hasSuffix("файл.txt") || cyrBrief.contains("файл"),
+                       "cyrillic leaf survives")
+
+        /* tiny budgets fall back to the suffix */
+        MacTest.expectEq(PathBrief.brief(long, maxChars: 3), "txt",
+                         "tiny budget suffix")
     }
 
     /* MARK: - Helpers */

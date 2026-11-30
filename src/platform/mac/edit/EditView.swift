@@ -1061,6 +1061,46 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
         afterCommand(state)
     }
 
+    @objc func nextUndecodable(_ sender: Any?) {
+        gotoUndecodable(backward: false)
+    }
+
+    @objc func previousUndecodable(_ sender: Any?) {
+        gotoUndecodable(backward: true)
+    }
+
+    private func gotoUndecodable(backward: Bool) {
+        commitComposition()
+        guard let state = state else { return }
+        guard state.goToUndecodable(backward: backward) else {
+            NSSound.beep()
+            return
+        }
+        afterCommand(state)
+    }
+
+    @objc func convertIndentToSpaces(_ sender: Any?) {
+        runLineCommand { $0.convertIndent(spaces: true) }
+    }
+
+    @objc func convertIndentToTabs(_ sender: Any?) {
+        runLineCommand { $0.convertIndent(spaces: false) }
+    }
+
+    @objc func trimTrailingWhitespace(_ sender: Any?) {
+        runLineCommand { $0.trimTrailingWhitespace() }
+    }
+
+    private func runLineCommand(_ run: (EditState) -> Bool) {
+        commitComposition()
+        guard let state = state else { return }
+        guard run(state) else {
+            NSSound.beep()
+            return
+        }
+        afterCommand(state)
+    }
+
     /* Tooltip over an error span (or anywhere in the error's gutter row).
      * The mapping mirrors the mouse hit-test, including wrap and h-scroll. */
     func view(_ view: NSView, stringForToolTip tag: NSView.ToolTipTag,
@@ -1671,6 +1711,16 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
         if menuItem.action == #selector(nextProblem(_:))
             || menuItem.action == #selector(previousProblem(_:)) {
             return (session?.diagCount ?? 0) > 0
+        }
+        if menuItem.action == #selector(nextUndecodable(_:))
+            || menuItem.action == #selector(previousUndecodable(_:)) {
+            return (session?.escapeCount ?? 0) > 0
+        }
+        if menuItem.action == #selector(convertIndentToSpaces(_:))
+            || menuItem.action == #selector(convertIndentToTabs(_:))
+            || menuItem.action == #selector(trimTrailingWhitespace(_:)) {
+            guard let doc else { return false }
+            return brd_doc_has_text(doc)
         }
         return true
     }
