@@ -1,10 +1,12 @@
 import Bred4Core
 import Foundation
 
-/* Headless find/replace over the core search: one linear pass answers
- * next/previous, the N-of-M counter and the highlight list, so they can
- * never disagree. The panel is a thin AppKit shell around this class; the
- * tests drive it without NSApplication. */
+/* Headless find/replace over the core search: navigation runs the partial
+ * scan, the N-of-M total comes from the core count cache (seeded by the
+ * highlight collect or one count pass), and the highlight list is a capped
+ * collect — so next/previous never pays a full document pass. The panel is
+ * a thin AppKit shell around this class; the tests drive it without
+ * NSApplication. */
 final class FindController {
     /* Match highlight cap: a pathological query ("e" in a megabyte file)
      * must not turn every frame into a full scan of the list. */
@@ -81,10 +83,17 @@ final class FindController {
         let result = queryBytes.withUnsafeBufferPointer { bp -> BrdEditFind in
             let q = BrdFindQuery(flags: flags, bytes: bp.baseAddress,
                                  len: UInt32(bp.count), range: range)
-            return state.find(q, backward: backward, wrap: true)
+            return state.findNext(q, backward: backward, wrap: true)
         }
         rank = Int(result.rank)
         total = Int(result.total)
+        if total == Int(BRD_FIND_TOTAL_UNKNOWN) {
+            total = queryBytes.withUnsafeBufferPointer { bp -> Int in
+                let q = BrdFindQuery(flags: flags, bytes: bp.baseAddress,
+                                     len: UInt32(bp.count), range: range)
+                return Int(state.findTotal(q) ?? 0)
+            }
+        }
         return result.found
     }
 
@@ -191,32 +200,21 @@ final class FindController {
             collectFresh = true
             return
         }
-        var raw: UnsafeMutablePointer<BrdFindMatch>?
-        var count: Int32 = 0
-        var totalCount: Int32 = 0
-        let flags = self.flags
-        let doc = state.doc
-        let ok = queryBytes.withUnsafeBufferPointer { bp -> Bool in
-            var q = BrdFindQuery(flags: flags, bytes: bp.baseAddress,
+        let collected = queryBytes.withUnsafeBufferPointer {
+            bp -> (matches: [BrdFindMatch], total: Int32)? in
+            let q = BrdFindQuery(flags: flags, bytes: bp.baseAddress,
                                  len: UInt32(bp.count), range: range)
-            return brd_find_collect_capped(doc, &q, Int32(Self.highlightCap),
-                                           &raw, &count, &totalCount)
+            return state.findCollect(q, cap: Int32(Self.highlightCap))
         }
-        guard ok else {
+        guard let collected else {
             matches = []
             total = 0
             collectFresh = false
             return
         }
-        if let all = raw {
-            matches = Array(UnsafeBufferPointer(start: all,
-                                                count: Int(count)))
-            free(all)
-        } else {
-            matches = []
-        }
-        total = Int(totalCount)
-        collectedVersion = doc.pointee.content_version
+        matches = collected.matches
+        total = Int(collected.total)
+        collectedVersion = state.doc.pointee.content_version
         collectFresh = true
         if state.findHit() == nil { rank = 0 }
     }

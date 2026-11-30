@@ -187,6 +187,43 @@ final class EditState {
         return out
     }
 
+    /* Navigation fast path: the partial scan leaves total at
+     * BRD_FIND_TOTAL_UNKNOWN unless the scan completed or the count cache
+     * already holds it; pair with findTotal. */
+    func findNext(_ query: BrdFindQuery, backward: Bool, wrap: Bool,
+                  restart: Bool = false) -> BrdEditFind {
+        var q = query
+        var out = BrdEditFind()
+        var vp = coreViewportNow()
+        _ = brd_edit_find_next(core, &q, backward, wrap, restart, nowUs(),
+                               &vp, &out)
+        return out
+    }
+
+    /* Cached document-wide total: a miss counts once and remembers it. */
+    func findTotal(_ query: BrdFindQuery) -> Int32? {
+        var q = query
+        var total: Int32 = 0
+        guard brd_edit_find_total(core, &q, &total) else { return nil }
+        return total
+    }
+
+    /* Capped collect for the highlight list; the pass also seeds the
+     * count cache with the exact total. */
+    func findCollect(_ query: BrdFindQuery, cap: Int32)
+        -> (matches: [BrdFindMatch], total: Int32)? {
+        var q = query
+        var raw: UnsafeMutablePointer<BrdFindMatch>?
+        var count: Int32 = 0
+        var total: Int32 = 0
+        guard brd_edit_find_collect(core, &q, cap, &raw, &count, &total)
+        else { return nil }
+        defer { free(raw) }
+        guard let raw else { return ([], total) }
+        return (Array(UnsafeBufferPointer(start: raw, count: Int(count))),
+                total)
+    }
+
     func findHit() -> BrdFindMatch? {
         guard let hit = brd_edit_find_hit(core) else { return nil }
         return hit.pointee
