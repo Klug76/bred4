@@ -119,8 +119,9 @@ UTEST_F(DocFixture, PasteStormDelUndoDelUndoCrash6363)
         ASSERT_TRUE(clip_txt != NULL);
         int w = 0;
         for (int i = 0; i < g_segs; i++)
-            w += sprintf(clip_txt + w, "paste-segment %04d %s\r\n",
-                         i, "0123456789abcdef0123456789abcdef");
+            w += snprintf(clip_txt + w, (size_t)(g_segs * 64 + 16 - w),
+                          "paste-segment %04d %s\r\n",
+                          i, "0123456789abcdef0123456789abcdef");
         clip_txt[w] = 0;
         clip_len = w;
     }

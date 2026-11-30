@@ -1753,7 +1753,8 @@ UTEST_F(DocFixture, republish_evicted_row)
     ASSERT_TRUE(text != NULL);
     size_t off = 0;
     for (int i = 0; i < ROWS; i++)
-        off += (size_t)sprintf(text + off, "k%d=1\n", i);
+        off += (size_t)snprintf(text + off, (size_t)ROWS * 8 + 1 - off,
+                                "k%d=1\n", i);
     text[off] = 0;
     ASSERT_TRUE(open_text(utest_fixture, text, BRD_LANG_INI));
     free(text);
@@ -1893,7 +1894,8 @@ UTEST_F(DocFixture, pin_keeps_viewport_rows)
     ASSERT_TRUE(text != NULL);
     size_t off = 0;
     for (int i = 0; i < ROWS; i++)
-        off += (size_t)sprintf(text + off, "k%d=1\n", i);
+        off += (size_t)snprintf(text + off, (size_t)ROWS * 8 + 1 - off,
+                                "k%d=1\n", i);
     text[off] = 0;
     ASSERT_TRUE(open_text(utest_fixture, text, BRD_LANG_INI));
     free(text);
@@ -1916,7 +1918,8 @@ UTEST_F(DocFixture, pin_two_ranges_protect_both)
     ASSERT_TRUE(text != NULL);
     size_t off = 0;
     for (int i = 0; i < ROWS; i++)
-        off += (size_t)sprintf(text + off, "k%d=1\n", i);
+        off += (size_t)snprintf(text + off, (size_t)ROWS * 8 + 1 - off,
+                                "k%d=1\n", i);
     text[off] = 0;
     ASSERT_TRUE(open_text(utest_fixture, text, BRD_LANG_INI));
     free(text);
@@ -1944,7 +1947,8 @@ UTEST_F(DocFixture, pin_clear_restores_eviction)
     ASSERT_TRUE(text != NULL);
     size_t off = 0;
     for (int i = 0; i < ROWS; i++)
-        off += (size_t)sprintf(text + off, "k%d=1\n", i);
+        off += (size_t)snprintf(text + off, (size_t)ROWS * 8 + 1 - off,
+                                "k%d=1\n", i);
     text[off] = 0;
     ASSERT_TRUE(open_text(utest_fixture, text, BRD_LANG_INI));
     free(text);

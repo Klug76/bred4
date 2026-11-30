@@ -1,20 +1,27 @@
 #!/bin/sh
 # build.sh — Unix analogue of build.bat: configure, build, smoke-test.
-# Usage: ./build.sh [Debug|Release]   (Release by default)
+# Usage: ./build.sh [Debug|DebugAsan|Release]   (Release by default)
 # Debug keeps the tree in build/ (clangd reads compile_commands.json there);
 # other configurations get their own directory.
 set -eu
 root=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 
 cfg=${1:-Release}
+asan=""
 case "$cfg" in
 Debug)   dir="$root/build" ;;
+DebugAsan|Asan)
+    cfg=Debug
+    dir="$root/build/DebugAsan"
+    asan="-DBRED4_ASAN=ON"
+    ;;
 Release) dir="$root/build/Release" ;;
 *)
-    echo "usage: $0 [Debug|Release]" >&2
+    echo "usage: $0 [Debug|DebugAsan|Release]" >&2
     exit 2
     ;;
 esac
+orig=${1:-Release}
 
 gen=""
 if command -v ninja >/dev/null 2>&1; then
@@ -22,7 +29,7 @@ if command -v ninja >/dev/null 2>&1; then
 fi
 
 # shellcheck disable=SC2086
-cmake -S "$root" -B "$dir" $gen -DCMAKE_BUILD_TYPE="$cfg"
+cmake -S "$root" -B "$dir" $gen -DCMAKE_BUILD_TYPE="$cfg" $asan
 
 # swiftc compiles without dependency emission, so Ninja never learns that
 # the Swift objects read the core headers: an edit there left stale
@@ -43,5 +50,6 @@ touch "$stamp"
 
 cmake --build "$dir" --parallel
 
-"$dir/test_core"
-echo "build.sh: ok ($cfg in $dir)"
+# LSAN stays off: the core fixtures do not free their pools by design.
+ASAN_OPTIONS=detect_leaks=0 "$dir/test_core"
+echo "build.sh: ok ($orig in $dir)"
