@@ -197,6 +197,18 @@ find-хит, reload-анкоры и clipboard-движок через
    диалога; обычный Quit — прежний Save/Cancel/Don’t Save. `RecoveryStore`
    в allow-list `check_fs_policy_mac.cmake`.
 
+   Список типов файлов один на оба бэкенда — `win_dlg_filters.{h,c}`: пункты
+   `All supported files`, `Text files`, семь групп из `brd_lang_groups` и
+   `All files`; шаблоны собираются из расширений реестра через `brd_lang_exts`,
+   поэтому новый язык попадает в диалоги без второго списка. Стартовый фильтр:
+   Open — `All supported files`, Save — `Text files`. Расширение по умолчанию
+   следует выбранному фильтру (legacy — `lpstrDefExt` + `CDM_SETDEFEXT` по
+   `CDN_TYPECHANGE`; system — `SetDefaultExtension` + `OnTypeChange`), для
+   `Text files`/`All supported files`/`All files` это `txt`. Имя без расширения
+   правит сам диалог, поэтому `OFN_OVERWRITEPROMPT`/`FOS_OVERWRITEPROMPT` видит
+   конечное имя; пост-обработки пути нет. Имена без расширения (`Makefile`,
+   `Dockerfile`) шаблоном не выражаются и видны только в `All files`.
+
 Запрещено: канонизировать, stat'ить или открывать пути, взятые из метаданных
 (recovery-заголовки, маркеры чужих окон), и вообще трогать пользовательские документы
 вне классов 1–2. Для сравнения путей из метаданных используется сохранённая строка и

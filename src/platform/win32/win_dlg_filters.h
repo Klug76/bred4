@@ -1,0 +1,36 @@
+#pragma once
+#include <windows.h>
+#include <stdbool.h>
+#include <stddef.h>
+
+/*
+ * win_dlg_filters.h — the Open/Save file-type list, built once from the
+ * core language registry. Both the legacy common dialogs and the native
+ * IFileDialog backend use it, so the dropdowns and the default extension
+ * stay in one place.
+ */
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct {
+    const WCHAR *label;
+    const WCHAR *spec;      /* semicolon-separated "*.ext" patterns */
+    const WCHAR *def_ext;   /* no dot, e.g. L"txt" */
+} WinDlgFilter;
+
+enum { WIN_DLG_FILTER_MAX = 16 };
+
+/* Stable array; `count` may be NULL. */
+const WinDlgFilter *win_dlg_filters(size_t *count);
+
+/* All supported files for Open, Text files for Save. */
+size_t win_dlg_filter_default_index(bool saving);
+
+/* OPENFILENAME filter: label/spec pairs followed by a second NUL. */
+const WCHAR *win_dlg_filter_legacy_spec(void);
+
+#ifdef __cplusplus
+}
+#endif

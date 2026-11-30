@@ -1,0 +1,106 @@
+#include "platform/win32/win_dlg_filters.h"
+#include "core/lex/brd_lang.h"
+#include "utest.h"
+#include <wchar.h>
+
+static int spec_has(const WCHAR *spec, const char *ext)
+{
+    WCHAR token[64] = { L'*', L'.', 0 };
+    int n = MultiByteToWideChar(CP_UTF8, 0, ext, -1, token + 2, 60);
+    if (n <= 0) return 0;
+    size_t len = wcslen(token);
+    for (const WCHAR *p = spec; (p = wcsstr(p, token)) != NULL; p += len)
+        if (p[len] == L';' || p[len] == 0) return 1;
+    return 0;
+}
+
+static int spec_ok(const WCHAR *spec)
+{
+    size_t len = wcslen(spec);
+    if (len <= 2 || spec[len - 1] == L';') return 0;
+    if (wcschr(spec, L' ') || wcsstr(spec, L";;")) return 0;
+    for (const WCHAR *t = spec; *t;) {
+        if (t[0] != L'*' || t[1] != L'.') return 0;
+        const WCHAR *end = wcschr(t, L';');
+        if (end && end <= t + 2) return 0;
+        if (!end) break;
+        t = end + 1;
+    }
+    return 1;
+}
+
+UTEST(DlgFilters, CoversRegistry)
+{
+    size_t count = 0;
+    const WinDlgFilter *filters = win_dlg_filters(&count);
+    ASSERT_TRUE(filters != NULL);
+    ASSERT_TRUE(count >= 3);
+    ASSERT_TRUE(count <= WIN_DLG_FILTER_MAX);
+    ASSERT_TRUE(wcscmp(filters[0].label, L"All supported files") == 0);
+    ASSERT_TRUE(wcscmp(filters[1].label, L"Text files") == 0);
+    ASSERT_TRUE(wcscmp(filters[count - 1].label, L"All files") == 0);
+    ASSERT_TRUE(wcscmp(filters[count - 1].spec, L"*.*") == 0);
+
+    const WCHAR *all = filters[0].spec;
+    ASSERT_TRUE(wcsstr(all, L"*.*") == NULL);
+    ASSERT_TRUE(spec_has(all, "txt"));
+    ASSERT_TRUE(spec_has(all, "log"));
+    ASSERT_TRUE(spec_has(all, "text"));
+    for (int lang = 1; lang < BRD_LANG_COUNT; lang++) {
+        const char *const *exts = brd_lang_exts((BrdLang)lang);
+        if (!exts) continue;
+        for (size_t i = 0; exts[i]; i++) {
+            if (!spec_has(all, exts[i])) {
+                UTEST_PRINTF("missing .%s\n", exts[i]);
+                ASSERT_TRUE(0);
+            }
+        }
+    }
+}
+
+UTEST(DlgFilters, DefExts)
+{
+    size_t count = 0;
+    const WinDlgFilter *filters = win_dlg_filters(&count);
+    for (size_t i = 0; i < count; i++) {
+        ASSERT_TRUE(filters[i].def_ext != NULL);
+        ASSERT_TRUE(filters[i].def_ext[0] != 0);
+        ASSERT_TRUE(wcschr(filters[i].def_ext, L'.') == NULL);
+    }
+    ASSERT_TRUE(wcscmp(filters[0].def_ext, L"txt") == 0);
+    ASSERT_TRUE(wcscmp(filters[1].def_ext, L"txt") == 0);
+    ASSERT_TRUE(wcscmp(filters[count - 1].def_ext, L"txt") == 0);
+}
+
+UTEST(DlgFilters, LegacySpec)
+{
+    size_t count = 0;
+    const WinDlgFilter *filters = win_dlg_filters(&count);
+    const WCHAR *p = win_dlg_filter_legacy_spec();
+    for (size_t i = 0; i < count; i++) {
+        ASSERT_TRUE(*p != 0);
+        ASSERT_TRUE(wcscmp(p, filters[i].label) == 0);
+        p += wcslen(p) + 1;
+        ASSERT_TRUE(*p != 0);
+        ASSERT_TRUE(wcscmp(p, filters[i].spec) == 0);
+        ASSERT_TRUE(spec_ok(p));
+        p += wcslen(p) + 1;
+    }
+    ASSERT_TRUE(p[0] == 0);
+    ASSERT_TRUE(p[1] == 0);
+}
+
+UTEST(DlgFilters, Defaults)
+{
+    size_t count = 0;
+    const WinDlgFilter *filters = win_dlg_filters(&count);
+    size_t open_index = win_dlg_filter_default_index(false);
+    size_t save_index = win_dlg_filter_default_index(true);
+    ASSERT_TRUE(open_index < count);
+    ASSERT_TRUE(save_index < count);
+    ASSERT_TRUE(wcscmp(filters[open_index].label, L"All supported files") == 0);
+    ASSERT_TRUE(wcscmp(filters[save_index].label, L"Text files") == 0);
+    ASSERT_TRUE(win_dlg_filters(NULL) == filters);
+}
+
+UTEST_MAIN()

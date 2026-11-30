@@ -9,6 +9,7 @@
 #include "win_vmem.h"
 #include "win_doc_load.h"
 #include "win_dlg_system.h"
+#include "win_dlg_filters.h"
 #include "win_toast.h"
 #include "core/brd_detect.h"
 #include "core/brd_doc.h"
@@ -305,11 +306,10 @@ bool win_dlg_open_file(HWND owner, WCHAR *out_path,
     ofn.lStructSize   = sizeof ofn;
     ofn.hwndOwner     = owner;
     ofn.hInstance     = (HINSTANCE)GetModuleHandleW(NULL);
-    ofn.lpstrFilter   = L"All files\0*.*\0"
-                        L"Text\0*.txt;*.md;*.c;*.h;*.cpp;*.json\0";
+    ofn.lpstrFilter   = win_dlg_filter_legacy_spec();
     ofn.lpstrFile     = path;
     ofn.nMaxFile      = MAX_PATH;
-    ofn.nFilterIndex  = 1;
+    ofn.nFilterIndex  = (DWORD)win_dlg_filter_default_index(false) + 1;
     ofn.lpstrInitialDir = initial_dir;
     ofn.lpfnHook      = open_hook;
     ofn.lpTemplateName = MAKEINTRESOURCEW(IDD_OPEN_PREVIEW);

@@ -93,6 +93,9 @@ const char *brd_lang_name(BrdLang lang);
 BrdLang brd_lang_from_name(const char *name);
 /* Menu label ("JSON", "JavaScript", ...); "Plain Text" for NONE. */
 const char *brd_lang_display_name(BrdLang lang);
+/* Lowercase extensions without the dot, NULL-terminated; NULL when the
+ * language is selected by exact file names or first-line sniffing only. */
+const char *const *brd_lang_exts(BrdLang lang);
 
 /* Menu grouping of the selectable languages (BRD_LANG_NONE is not a
  * member: platforms render "Auto"/"Off" above the groups). The order is

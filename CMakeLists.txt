@@ -581,6 +581,7 @@ add_executable(bred4 WIN32
   src/platform/win32/win_prefs.c
   src/platform/win32/win_find_store.c
   src/platform/win32/win_find.c
+  src/platform/win32/win_dlg_filters.c
   src/platform/win32/win_dlg_open.c
   src/platform/win32/win_dlg_save.c
   src/platform/win32/win_dlg_system.cpp
@@ -783,6 +784,16 @@ target_link_libraries(test_file_type_win32 PRIVATE bred4_core_test)
 bred4_warnings_as_errors(test_file_type_win32)
 add_test(NAME test_file_type_win32 COMMAND test_file_type_win32)
 set_tests_properties(test_file_type_win32 PROPERTIES TIMEOUT 30 LABELS "fast;win32")
+
+# Open/Save filters: the shared list built from the language registry and
+# the default extension handed to the dialogs.
+add_executable(test_dlg_filters_win32 tests/test_dlg_filters_win32.c
+  src/platform/win32/win_dlg_filters.c
+)
+target_link_libraries(test_dlg_filters_win32 PRIVATE bred4_core_test)
+bred4_warnings_as_errors(test_dlg_filters_win32)
+add_test(NAME test_dlg_filters_win32 COMMAND test_dlg_filters_win32)
+set_tests_properties(test_dlg_filters_win32 PROPERTIES TIMEOUT 30 LABELS "fast;win32")
 
 # Lex availability notices: one toast per document for the size cap and the
 # scanner limit.
