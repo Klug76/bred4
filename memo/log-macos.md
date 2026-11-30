@@ -27,3 +27,13 @@
 **Focus Other Pane.** View → Focus Other Pane создал split (вторая панель с видом активной) и сфокусировал её; повторный вызов и `Ctrl+W` вернули фокус (статус сменился на `Ln 5, Col 1` — каретка неактивной панели). Скобки в неактивной панели погашены.
 
 **Завершение.** `Cmd+Q` дал штатный dirty-промпт Save / Don’t Save / Cancel; Don’t Save закрыл приложение, unified log: `flo exit: 0 live blocks, 0 bytes`. Файл на диске не менялся. Ошибка CUA `list_windows` после выхода — процесс уже завершён, не отзыв Accessibility.
+
+## 2026-11-30 — план «умного» dirty: id состояния + diskPending
+
+**Проблема.** `brd_edit_dirty` сравнивает монотонный `content_version` с `saved_version`; undo/redo поднимают версию, поэтому после первого сохранения undo к сохранённому тексту не снимает dirty (подтверждено живой приёмкой P1). Исследование VS Code/Vim/Emacs/Scintilla: dirty — это идентичность сохранённого состояния, которую undo восстанавливает, а не сравнение байтов.
+
+**Решение в плане.** `BrdUndoOp.state_id` (id состояния после записи) + монотонный `BrdHistory.state_seq`; текущий id выводится из `hist.pos` (последняя запись или 0), поэтому `brd_doc_undo/redo` не меняются, частичный OOM-undo точен. `BrdDoc.saved_version` заменяется на `saved_state_id`; `brd_doc_mark_saved` штампует id и seal'ит историю; dirty после первого save = `state_id != saved_state_id`, до первого save — прежнее правило `saved_once || content_version > 0` (win/T5.3-паритет, recovery остаётся dirty). Никакой сериализации/хэшей/смены форматов.
+
+**diskPending.** Внешнее изменение с уже показанным тостом — отдельная ось, не часть dirty: mac `lastDiskNotice != session.disk`, win `meta.notified_changed`. Она влияет только на доступность Save (mac validateMenuItem, win меню/тулбар/команда): после undo к saved чистый, но устаревший буфер можно перезаписать/пересоздать через обычный save-конфликт (changed/removed → Save Over); точка в заголовке, quit-промпт и auto-reload остаются по content-dirty, notice не сбрасывается. TTY не меняется (Save всегда доступен).
+
+**Статус.** План сохранён в `docs/notes/plan_smart_dirty_2026-11-30.md`; реализация не начата — пауза по решению автора.
