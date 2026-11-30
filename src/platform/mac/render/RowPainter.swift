@@ -27,6 +27,7 @@ enum RowPainter {
         var crosshair = CGColor(red: 0, green: 0, blue: 0, alpha: 0.05)
         var findMatch = CGColor(red: 1.0, green: 0.93, blue: 0.55, alpha: 1)
         var findCurrent = CGColor(red: 1.0, green: 0.70, blue: 0.25, alpha: 1)
+        var bracket = CGColor(red: 0.80, green: 0.88, blue: 0.98, alpha: 1)
         var error = CGColor(red: 0.804, green: 0.192, blue: 0.192, alpha: 1)
         /* Indexed by BrdLexKind: comment, string, keyword, number, const,
          * type, function, variable, punct, operator, preproc, tag, attr,
@@ -61,6 +62,7 @@ enum RowPainter {
                   crosshair: CGColor(red: 1, green: 1, blue: 1, alpha: 0.06),
                   findMatch: CGColor(red: 0.45, green: 0.40, blue: 0.10, alpha: 1),
                   findCurrent: CGColor(red: 0.68, green: 0.44, blue: 0.12, alpha: 1),
+                  bracket: CGColor(red: 0.220, green: 0.420, blue: 0.620, alpha: 1),
                   error: CGColor(red: 0.957, green: 0.278, blue: 0.278, alpha: 1),
                   syntax: [
                       CGColor(red: 0.416, green: 0.600, blue: 0.333, alpha: 1),
@@ -93,6 +95,7 @@ enum RowPainter {
                      caretBlock: CGRect? = nil,
                      axisCarets: [CGRect] = [],
                      matches: [CGRect] = [], currentMatch: CGRect? = nil,
+                     brackets: [CGRect] = [],
                      gutter: CGFloat = 0,
                      visibleRows: Int = 0, caretLine: Int = -1,
                      caretScreenRow: Int = -1, caretScreenCell: Int = -1,
@@ -137,6 +140,13 @@ enum RowPainter {
                                     height: areaTop))
                 }
             }
+        }
+
+        /* Win32 order: the pair survives the crosshair and stays legible
+         * under the glyphs. */
+        if !brackets.isEmpty {
+            ctx.setFillColor(theme.bracket)
+            for rect in brackets { ctx.fill(rect) }
         }
 
         for row in rows {

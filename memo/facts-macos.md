@@ -170,7 +170,7 @@ ctest --test-dir build -LE perf --output-on-failure
   статус-бар из 5 частей (`Ln/Col` через `brd_grid_char_col`,
   `U+XXXX`/`byte 0xNN`, кодировка+BOM, EOL/Mixed, `×N`/`bin`) с AX-value.
   Настройки — `SettingsStore` (`settings.ini` v1 через `brd_ini_*`:
-  line_numbers/invisibles/crosshair/font_pt/theme/wrap/indent).
+  line_numbers/invisibles/crosshair/highlight_brackets/font_pt/theme/wrap/indent).
 
 - **Файловый контур:** `MacSession` — владелец `pool → file → doc`, пути,
   кодировки/BOM/EOL, saved-маркера (`brd_doc_mark_saved` только после

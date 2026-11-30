@@ -103,6 +103,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
                             wordWrap: values.wrap)
         session.state?.setShowInvisibles(values.invisibles)
         session.state?.setCrosshair(values.crosshair)
+        session.state?.setHighlightBrackets(values.highlightBrackets)
         session.state?.setVspace(settings?.vspace(forPath: session.path) ?? false)
 
         let status = StatusBarView(frame: .zero)
@@ -497,6 +498,16 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         settings?.update { $0.crosshair = on }
     }
 
+    @objc func toggleHighlightBrackets(_ sender: Any?) {
+        guard session != nil else { return }
+        let on = !(settings?.values.highlightBrackets ?? true)
+        for pane in panes {
+            pane.state?.setHighlightBrackets(on)
+            pane.needsDisplay = true
+        }
+        settings?.update { $0.highlightBrackets = on }
+    }
+
     @objc func toggleWordWrap(_ sender: Any?) {
         guard let view = view else { return }
         let on = !view.wordWrap
@@ -524,6 +535,56 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         if panes.count > 1 { hideSplit() } else { showSplit() }
     }
 
+    /* Win32 F6 / tty Ctrl+W: split-off creates the second pane (with the
+     * active view) and focuses it; split-on moves the first responder. */
+    @objc func focusOtherPane(_ sender: Any?) {
+        commitComposition()
+        guard session != nil else { return }
+        if panes.count < 2 {
+            showSplit()
+            return
+        }
+        guard let other = panes.first(where: { $0 !== activePane }) else {
+            return
+        }
+        window?.makeFirstResponder(other)
+    }
+
+    /* Edit → Go to Line…: the win prompt prefilled with the current line,
+     * values clamped to the document; the active pane is the target. */
+    @objc func promptGoToLine(_ sender: Any?) {
+        commitComposition()
+        guard let pane = activePane, let state = pane.state,
+              let doc = session?.doc, brd_doc_has_text(doc) else {
+            NSSound.beep()
+            return
+        }
+        let count = max(1, Int(state.lineCount))
+        var current = min(max(1, Int(state.charColumn().line)), count)
+        while true {
+            let alert = NSAlert()
+            alert.messageText = "Go to Line"
+            alert.informativeText = "Line number (1 - \(count)):"
+            alert.addButton(withTitle: "Go")
+            alert.addButton(withTitle: "Cancel")
+            let field = NSTextField(string: String(current))
+            field.frame = NSRect(x: 0, y: 0, width: 120, height: 24)
+            field.alignment = .right
+            alert.accessoryView = field
+            alert.window.initialFirstResponder = field
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
+            let text = field.stringValue
+                .trimmingCharacters(in: .whitespaces)
+            guard let value = Int(text) else {
+                NSSound.beep()
+                continue
+            }
+            current = min(max(value, 1), count)
+            pane.goToLine(current)
+            return
+        }
+    }
+
     private func showSplit() {
         commitComposition()
         guard let session = session,
@@ -532,6 +593,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
               let state = session.makePaneState() else { return }
         state.setShowInvisibles(settings?.values.invisibles ?? false)
         state.setCrosshair(settings?.values.crosshair ?? false)
+        state.setHighlightBrackets(settings?.values.highlightBrackets ?? true)
         state.setWrap(first.wordWrap)
         state.setVspace(settings?.vspace(forPath: session.path) ?? false)
         let second = EditView(frame: first.frame, session: session,
@@ -1188,10 +1250,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
 
         let invis = settings?.values.invisibles ?? false
         let cross = settings?.values.crosshair ?? false
+        let brackets = settings?.values.highlightBrackets ?? true
         let wrap = view?.wordWrap ?? false
         let vspace = settings?.vspace(forPath: fresh.path) ?? false
         fresh.state?.setShowInvisibles(invis)
         fresh.state?.setCrosshair(cross)
+        fresh.state?.setHighlightBrackets(brackets)
         fresh.state?.setWrap(wrap)
         fresh.state?.setVspace(vspace)
 
@@ -1202,6 +1266,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         if panes.count > 1, let state = fresh.makePaneState() {
             state.setShowInvisibles(invis)
             state.setCrosshair(cross)
+            state.setHighlightBrackets(brackets)
             state.setWrap(panes[1].wordWrap)
             state.setVspace(vspace)
             panes[1].attach(session: fresh, state: state)
@@ -1408,12 +1473,19 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         if item.action == #selector(copyFullPath(_:)) {
             return session?.path != nil
         }
+        if item.action == #selector(promptGoToLine(_:)) {
+            guard let doc = session?.doc else { return false }
+            return brd_doc_has_text(doc)
+        }
         if item.action == #selector(toggleLineNumbers(_:)) {
             item.state = (view?.showLineNumbers ?? true) ? .on : .off
         } else if item.action == #selector(toggleInvisibles(_:)) {
             item.state = (session?.state?.showInvisibles ?? false) ? .on : .off
         } else if item.action == #selector(toggleCrosshair(_:)) {
             item.state = (session?.state?.showCrosshair ?? false) ? .on : .off
+        } else if item.action == #selector(toggleHighlightBrackets(_:)) {
+            item.state = (settings?.values.highlightBrackets ?? true)
+                ? .on : .off
         } else if item.action == #selector(toggleWordWrap(_:)) {
             item.state = (view?.wordWrap ?? false) ? .on : .off
         } else if item.action == #selector(toggleVirtualSpace(_:)) {
@@ -1555,6 +1627,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
                                    keyEquivalent: "")
         crosshair.target = self
         viewMenu.addItem(crosshair)
+        let brackets = NSMenuItem(title: "Highlight Brackets",
+                                  action: #selector(toggleHighlightBrackets(_:)),
+                                  keyEquivalent: "")
+        brackets.target = self
+        viewMenu.addItem(brackets)
         let wrap = NSMenuItem(title: "Word Wrap",
                               action: #selector(toggleWordWrap(_:)),
                               keyEquivalent: "")
@@ -1608,6 +1685,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
                                keyEquivalent: "")
         split.target = self
         viewMenu.addItem(split)
+        let focusOther = NSMenuItem(title: "Focus Other Pane",
+                                    action: #selector(focusOtherPane(_:)),
+                                    keyEquivalent: "w")
+        focusOther.keyEquivalentModifierMask = [.control]
+        focusOther.target = self
+        viewMenu.addItem(focusOther)
         viewMenu.addItem(.separator())
         let zoomIn = NSMenuItem(title: "Zoom In", action: #selector(zoomIn(_:)),
                                 keyEquivalent: "=")
@@ -1693,6 +1776,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
             title: "Trim Trailing Whitespace",
             action: #selector(EditView.trimTrailingWhitespace(_:)),
             keyEquivalent: ""))
+        let deleteLine = NSMenuItem(
+            title: "Delete Line",
+            action: #selector(EditView.deleteLine(_:)),
+            keyEquivalent: "k")
+        deleteLine.keyEquivalentModifierMask = [.command, .shift]
+        editMenu.addItem(deleteLine)
         editMenu.addItem(.separator())
         let find = fileMenuItem("Find…", #selector(showFindPanel(_:)), "f")
         editMenu.addItem(find)
@@ -1705,6 +1794,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         let replace = fileMenuItem("Replace…", #selector(showReplacePanel(_:)), "f")
         replace.keyEquivalentModifierMask = [.command, .option]
         editMenu.addItem(replace)
+        let goToLine = fileMenuItem("Go to Line…",
+                                    #selector(promptGoToLine(_:)), "l")
+        editMenu.addItem(goToLine)
         editMenu.addItem(.separator())
         /* Problem navigation is menu-only: hardware F8/F6-class keys are
          * system actions on macOS (Music, Focus), the events never reach

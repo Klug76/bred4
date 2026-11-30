@@ -380,6 +380,8 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
                                    last: last, gutter: gutter, pxH: pxH)
         let matchRects = findRects.matches
         let currentRect = findRects.current
+        let bracketFills = bracketRects(state: state, doc: doc, first: first,
+                                        last: last, gutter: gutter, pxH: pxH)
 
         var caret: CGRect?
         var caretBlock: CGRect?
@@ -401,6 +403,7 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
                         caretBlock: caretBlock,
                         axisCarets: axisCarets,
                         matches: matchRects, currentMatch: currentRect,
+                        brackets: bracketFills,
                         gutter: gutter,
                         visibleRows: vp.rows,
                         caretLine: Int(state.view.caret_row),
@@ -474,6 +477,64 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
     private static let eolLF: UInt8 = 1
     private static let eolCR: UInt8 = 2
     private static let eolCRLF: UInt8 = 3
+
+    /* One logical-row byte span as screen rects; a span crossing a wrap
+     * break yields one rect per visual row. */
+    private func spanRects(state: EditState,
+                           doc: UnsafeMutablePointer<BrdDoc>,
+                           row: Int32, from: UInt32, to: UInt32,
+                           first: Int, last: Int, gutter: CGFloat,
+                           pxH: CGFloat) -> [CGRect] {
+        guard to > from, first < last else { return [] }
+        let hScroll = Int(state.view.h_scroll)
+        if state.wrapEnabled {
+            var rects: [CGRect] = []
+            for v in first..<last {
+                guard let wr = state.wrapRow(v), wr.line == row else {
+                    continue
+                }
+                let s = max(from, wr.start_byte)
+                let e = min(to, wr.end_byte)
+                if s >= e { continue }
+                let cell0 = Int(state.cellOf(row: row, col: Int32(s)))
+                    - Int(wr.start_cell)
+                let cell1 = Int(state.cellOf(row: row, col: Int32(e)))
+                    - Int(wr.start_cell)
+                rects.append(EditGeometry.selectionRect(
+                    row: v, cell0: cell0, cell1: cell1, metrics: metrics,
+                    hScroll: hScroll, viewPxH: pxH,
+                    screenRow: v - first, gutter: gutter))
+            }
+            return rects
+        }
+        guard Int(row) >= first, Int(row) < last else { return [] }
+        let cell0 = Int(brd_grid_cell_of_col(doc, row, from))
+        let cell1 = Int(brd_grid_cell_of_col(doc, row, to))
+        return [EditGeometry.selectionRect(
+            row: Int(row), cell0: cell0, cell1: cell1, metrics: metrics,
+            hScroll: hScroll, viewPxH: pxH,
+            screenRow: Int(row) - first, gutter: gutter)]
+    }
+
+    /* Matched pair under the caret, one rect per literal; Win32 hides
+     * the pair while a selection exists. */
+    func bracketRects(state: EditState,
+                      doc: UnsafeMutablePointer<BrdDoc>,
+                      first: Int, last: Int, gutter: CGFloat,
+                      pxH: CGFloat) -> [CGRect] {
+        let view = state.view
+        guard view.brk_kind != 0, !view.has_selection else { return [] }
+        let len0 = max(1, Int(view.brk_len0))
+        let len1 = max(1, Int(view.brk_len1))
+        let col0 = UInt32(max(0, view.brk_col0))
+        let col1 = UInt32(max(0, view.brk_col1))
+        return spanRects(state: state, doc: doc, row: view.brk_row0,
+                         from: col0, to: col0 + UInt32(len0),
+                         first: first, last: last, gutter: gutter, pxH: pxH)
+            + spanRects(state: state, doc: doc, row: view.brk_row1,
+                        from: col1, to: col1 + UInt32(len1),
+                        first: first, last: last, gutter: gutter, pxH: pxH)
+    }
 
     /* Find spans as screen rects, bucketed by logical line so a frame only
      * touches the matches of the visible rows. A match crossing a wrap
@@ -850,6 +911,7 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
      * cache must follow the new version. */
     func documentDidChange() {
         syncHighlightsWithDocument()
+        state?.refreshBrackets()
         startScanTimer()
         updateStatus()
         needsDisplay = true
@@ -916,6 +978,7 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
         let repaired = brd_lex_republish_rows(doc, Int32(lines.0),
                                               Int32(lines.1), 128)
         if brd_lex_valid_to(doc) != validBefore || repaired > 0 {
+            state.refreshBrackets()
             needsDisplay = true
         }
         if brd_lex_scan_pending(doc)
@@ -1105,6 +1168,16 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
 
     @objc func trimTrailingWhitespace(_ sender: Any?) {
         runLineCommand { $0.trimTrailingWhitespace() }
+    }
+
+    @objc func deleteLine(_ sender: Any?) {
+        runLineCommand { $0.deleteLine() }
+    }
+
+    /* Controller-side prompt target: the caller parsed and clamped the
+     * 1-based line number. */
+    func goToLine(_ line: Int) {
+        runLineCommand { $0.goToLine(line) }
     }
 
     private func runLineCommand(_ run: (EditState) -> Bool) {
@@ -1734,7 +1807,8 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
         }
         if menuItem.action == #selector(convertIndentToSpaces(_:))
             || menuItem.action == #selector(convertIndentToTabs(_:))
-            || menuItem.action == #selector(trimTrailingWhitespace(_:)) {
+            || menuItem.action == #selector(trimTrailingWhitespace(_:))
+            || menuItem.action == #selector(deleteLine(_:)) {
             guard let doc else { return false }
             return brd_doc_has_text(doc)
         }
@@ -1803,10 +1877,12 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
         performMouseDown(at: convert(event.locationInWindow, from: nil),
-                         flags: event.modifierFlags)
+                         flags: event.modifierFlags,
+                         clickCount: event.clickCount)
     }
 
-    func performMouseDown(at local: NSPoint, flags: NSEvent.ModifierFlags) {
+    func performMouseDown(at local: NSPoint, flags: NSEvent.ModifierFlags,
+                          clickCount: Int = 1) {
         onFocus?(self)
         commitComposition()
         guard let state = state else { return }
@@ -1828,7 +1904,13 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
             }
         } else {
             blockDrag = false
-            state.click(row: p.row, cell: p.cell)
+            if clickCount >= 3 {
+                state.lineClick(row: p.row, cell: p.cell)
+            } else if clickCount == 2 {
+                state.wordClick(row: p.row, cell: p.cell)
+            } else {
+                state.click(row: p.row, cell: p.cell)
+            }
         }
         pullScrollFromState()
         updateStatus()

@@ -10,6 +10,8 @@ struct TestViewMac {
     static func main() {
         testKeyRouting()
         testMouse()
+        testWordLineClicks()
+        testCommandsAndBrackets()
         testDragAutoscroll()
         testReplacementRangeRoute()
         testScrollAndZoom()
@@ -333,6 +335,62 @@ struct TestViewMac {
             MacTest.expect(drag.has_selection, "drag selects")
             MacTest.expectEq(drag.sel_col1, Int32(4), "drag reaches the cell")
             _ = session
+        }
+    }
+
+    /* AppKit delivers the click count; the view maps 2 to a word and 3+
+     * to the logical line. The drag after a word click stays word-wise
+     * because the core owns the drag mode. */
+    private static func testWordLineClicks() {
+        withView("foo bar baz\nsecond line") { view, _ in
+            view.debugClickCell(row: 0, cell: 5, clicks: 2)
+            var v = view.debugView()
+            MacTest.expect(v.has_selection, "double click selects a word")
+            MacTest.expectEq(v.sel_col0, Int32(4), "word start")
+            MacTest.expectEq(v.sel_col1, Int32(7), "word end")
+            MacTest.expectEq(v.caret_col, Int32(7), "word caret")
+            view.debugDragCell(row: 0, cell: 9)
+            v = view.debugView()
+            MacTest.expectEq(v.sel_col1, Int32(11),
+                             "word drag expands by words")
+            view.debugEndDrag()
+
+            view.debugClickCell(row: 0, cell: 2, clicks: 3)
+            v = view.debugView()
+            MacTest.expectEq(v.sel_col0, Int32(0), "line click start")
+            MacTest.expectEq(v.sel_col1, Int32(11), "line click end")
+
+            view.debugClickCell(row: 1, cell: 1, shift: true)
+            MacTest.expect(view.debugView().has_selection,
+                           "shift-click still extends")
+        }
+    }
+
+    /* View-level commands and the bracket overlay geometry: the pair is
+     * painted only for a focused pane without a selection. */
+    private static func testCommandsAndBrackets() {
+        withView("one\ntwo\nthree") { view, session in
+            view.goToLine(3)
+            let v = view.debugView()
+            MacTest.expectEq(v.caret_row, Int32(2), "goToLine row")
+            MacTest.expectEq(v.caret_col, Int32(0), "goToLine column")
+            view.deleteLine(nil)
+            MacTest.expectEq(view.debugLineCount(), Int32(3),
+                             "last line is cleared, not removed")
+            MacTest.expectEq(line(session, 2), "",
+                             "last line content cleared")
+        }
+        withView("x(a)", file: "fixture.cpp") { view, _ in
+            view.debugClickCell(row: 0, cell: 2)
+            let rects = view.debugBracketRects()
+            MacTest.expectEq(rects.count, 2, "pair fills both literals")
+            if rects.count == 2 {
+                MacTest.expect(abs(rects[0].width - view.metrics.cellW) < 0.5,
+                               "bracket fill is one cell wide")
+            }
+            view.debugClickCell(row: 0, cell: 0, shift: true)
+            MacTest.expectEq(view.debugBracketRects().count, 0,
+                             "selection hides the pair")
         }
     }
 

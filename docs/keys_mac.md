@@ -1,7 +1,7 @@
 # Bred4 — комбинации клавиш (macOS)
 
-Актуально на 2026-11-21 (после снятия шорткат F8/⇧F8 — системные
-F-клавиши). Источник истины — обработчики
+Актуально на 2026-11-30 (P1: скобки, двойной/тройной клик, Go to Line,
+Delete Line, Focus Other Pane). Источник истины — обработчики
 `src/platform/mac/edit/EditView.swift` (`keyDown`, `doCommand(by:)`,
 `NSTextInputClient`) и меню `src/platform/mac/app/AppController.swift`;
 этот файл — человекочитаемый снимок. Windows-раскладка — `keys.md`.
@@ -41,6 +41,8 @@ IME-композиция дописывает символы. BLOCK-выделе
 | `⌥Delete` | удалить слово слева |
 | `⌥Fn+Delete` | удалить слово справа |
 | `Insert` (`Fn+Help`) | переключить overwrite-режим (пункт Edit → Overwrite Mode, `⌥⌘O`) |
+| `⌘L` | Go to Line… (1-based номер строки, значения клампятся) |
+| `⇧⌘K` | удалить строку/строки выделения одним undo-шагом |
 
 ## Буфер обмена
 
@@ -83,6 +85,8 @@ IME-композиция дописывает символы. BLOCK-выделе
 | `⌥⇧←/→/↑/↓` | блочное (прямоугольное) выделение; из каретки — ось |
 | `⌥`+drag | блочное выделение мышью |
 | `⇧`+клик | расширить stream/BLOCK до точки |
+| двойной клик | выделить слово; протяжка после него расширяет по словам |
+| тройной клик | выделить всю логическую строку |
 | `Esc` | снять выделение/BLOCK; активный состав при этом отменяется первым |
 
 ## Файл
@@ -136,9 +140,11 @@ PC-раскладки).
 | `⇧⌘L` | номера строк |
 | `⇧⌘I` | невидимые символы |
 | `View → Crosshair` | подсветка строки/колонки |
+| `View → Highlight Brackets` | подсветка парной скобки (default on, persist) |
 | `View → Word Wrap` | перенос строк |
 | `View → Virtual Space` | виртуальное пространство (per-extension) |
 | `View → Split` | вторая панель на тот же документ |
+| `⌃W` | Focus Other Pane; при выключенном split включает его и фокусирует вторую панель |
 | `View → Syntax` | Auto / Off / язык подсветки (подменю групп: Programming, Scripting, Web & Markup, Data & Config, Build & Ops, Shaders, Diffs & VCS) |
 | `View → Appearance` | System / Light / Dark |
 | `⌘,` | app-меню → Settings… |
@@ -158,7 +164,9 @@ PC-раскладки).
 | `Alt+Shift+стрелки` (BLOCK) | `⌥⇧стрелки` |
 | `Ins` (overwrite) | `Insert`/`Fn+Help` или `⌥⌘O` |
 | `Ctrl+F` / `Ctrl+H` / `F3` / `Shift+F3` | `⌘F` / `⌥⌘F` / `⌘G` / `⇧⌘G` |
-| `Ctrl+/`, `F6` (split) | `View → Split` (шортката нет) |
+| `Ctrl+G` (Go to Line) | `⌘L` |
+| `Ctrl+Y` (Delete Line) | `⇧⌘K` (mac `Ctrl+Y` — redo-алиас) |
+| `Ctrl+/`, `F6` (split/focus) | `View → Split`; `View → Focus Other Pane` / `⌃W` |
 | `F8` / `Shift+F8` (проблемы) | `Edit → Next/Previous Problem` (только меню — `F8` занята системой) |
 | `Esc` при пустом выделении закрывает окно | `Esc` окно не закрывает; закрытие — `⌘W` |
 

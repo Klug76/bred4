@@ -74,7 +74,7 @@ extension EditView {
     /* MARK: - Mouse */
 
     func debugClickCell(row: Int, cell: Int, shift: Bool = false,
-                        option: Bool = false) {
+                        option: Bool = false, clicks: Int = 1) {
         let vp = viewport()
         let scale = metrics.scale
         let h = CGFloat(state?.view.h_scroll ?? 0)
@@ -87,7 +87,7 @@ extension EditView {
         if shift { flags.insert(.shift) }
         if option { flags.insert(.option) }
         performMouseDown(at: NSPoint(x: pxX / scale, y: pxY / scale),
-                         flags: flags)
+                         flags: flags, clickCount: clicks)
     }
 
     func debugDragCell(row: Int, cell: Int) {
@@ -138,6 +138,17 @@ extension EditView {
                                      scale: scale, respectBlink: false),
               let rect = paint.rect else { return nil }
         return (rect.minX, rect.width, rect.height, paint.block)
+    }
+
+    /* Bracket fills the next frame would paint (empty when hidden). */
+    func debugBracketRects() -> [CGRect] {
+        guard let state = state else { return [] }
+        let vp = viewport()
+        let first = Int(state.view.v_scroll)
+        let last = min(state.totalRows, first + vp.rows)
+        return bracketRects(state: state, doc: state.doc, first: first,
+                            last: last, gutter: vp.gutter,
+                            pxH: bounds.height * backingScale)
     }
 
     /* MARK: - Selection and view state */
