@@ -954,7 +954,8 @@ Emoji` + `color: color glyph layers drawn`; закрытие по PID, `flo exit
   Disk / Cancel. Recovery — новый FS-владелец: добавить в
   `check_fs_policy_mac.cmake`, без сериализации undo/state id. Сейчас recovery
   есть только у Windows; mac P0 его не добавлял. Оценка: S–M для одного
-  документа (mac односессионный), без fan-out окон.
+  документа (mac односессионный), без fan-out окон. План:
+  `docs/notes/plan_mac_end_session_2026-11-30.md`.
 - Сохранение без прав: сейчас `Write failed: <путь>` и всё, права не повышаются (манифест
   `asInvoker`). Молча повышать права нельзя. Основной вариант — по явному действию
   перезапустить себя через `ShellExecuteExW` с `lpVerb = "runas"` (UAC-диалог) и записать
