@@ -1,6 +1,6 @@
 #include "win_edit_internal.h"
 #include "win_toast.h"
-#include "core/diag/brd_json_dom.h"
+#include "core/brd_clip.h"
 #include "core/brd_oom.h"
 #include "core/brd_sesc.h"
 
@@ -263,121 +263,6 @@ bool win_edit_clipboard_set_text(HWND owner, const WCHAR *text)
     return placed;
 }
 
-typedef struct { uint8_t *p; uint32_t len, cap; } ClipJson;
-
-static bool cj_reserve(ClipJson *b, uint32_t extra)
-{
-    if (b->len + extra <= b->cap) return true;
-    uint32_t cap = b->cap ? b->cap : 128;
-    while (cap < b->len + extra) cap *= 2;
-    uint8_t *p = (uint8_t *)realloc(b->p, cap);
-    if (!p) {
-        brd_oom_report("malloc", "win_edit.clip.json", cap, NULL);
-        return false;
-    }
-    b->p = p;
-    b->cap = cap;
-    return true;
-}
-
-static bool cj_add(ClipJson *b, const void *p, uint32_t n)
-{
-    if (!n) return true;
-    if (!cj_reserve(b, n)) return false;
-    memcpy(b->p + b->len, p, n);
-    b->len += n;
-    return true;
-}
-
-static bool cj_ch(ClipJson *b, char c)
-{
-    return cj_add(b, &c, 1);
-}
-
-static bool cj_cp(ClipJson *b, uint32_t cp)
-{
-    uint8_t u[4];
-    uint32_t n;
-    if (cp < 0x80u) {
-        u[0] = (uint8_t)cp;
-        n = 1;
-    } else if (cp < 0x800u) {
-        u[0] = (uint8_t)(0xC0u | (cp >> 6));
-        u[1] = (uint8_t)(0x80u | (cp & 0x3Fu));
-        n = 2;
-    } else if (cp < 0x10000u) {
-        u[0] = (uint8_t)(0xE0u | (cp >> 12));
-        u[1] = (uint8_t)(0x80u | ((cp >> 6) & 0x3Fu));
-        u[2] = (uint8_t)(0x80u | (cp & 0x3Fu));
-        n = 3;
-    } else {
-        u[0] = (uint8_t)(0xF0u | (cp >> 18));
-        u[1] = (uint8_t)(0x80u | ((cp >> 12) & 0x3Fu));
-        u[2] = (uint8_t)(0x80u | ((cp >> 6) & 0x3Fu));
-        u[3] = (uint8_t)(0x80u | (cp & 0x3Fu));
-        n = 4;
-    }
-    return cj_add(b, u, n);
-}
-
-static bool cj_string(ClipJson *b, const WCHAR *s, size_t units)
-{
-    if (!cj_ch(b, '"')) return false;
-    for (size_t i = 0; i < units; i++) {
-        uint32_t cp = s[i];
-        if (cp >= 0xD800u && cp <= 0xDBFFu && i + 1 < units
-            && s[i + 1] >= 0xDC00u && s[i + 1] <= 0xDFFFu) {
-            cp = 0x10000u + ((cp - 0xD800u) << 10)
-               + (uint32_t)s[++i] - 0xDC00u;
-        } else if (cp >= 0xD800u && cp <= 0xDFFFu) {
-            cp = 0xFFFDu;
-        }
-        if (cp == '"' || cp == '\\') {
-            if (!cj_ch(b, '\\') || !cj_ch(b, (char)cp)) return false;
-        } else if (cp < 0x20u) {
-            char esc[6] = { '\\', 'u', '0', '0', 0, 0 };
-            static const char hex[] = "0123456789abcdef";
-            esc[4] = hex[(cp >> 4) & 0xFu];
-            esc[5] = hex[cp & 0xFu];
-            if (!cj_add(b, esc, 6)) return false;
-        } else if (!cj_cp(b, cp)) {
-            return false;
-        }
-    }
-    return cj_ch(b, '"');
-}
-
-/* vscode-editor-data payload for a block copy: the same lines as the
- * plain text, split by the CRLF terminator clip_units_of produces. */
-static uint8_t *clip_vscode_json(const WCHAR *text, size_t units,
-                                 uint32_t *out_len)
-{
-    ClipJson b = {0};
-    static const char head[] =
-        "{\"version\":1,\"isFromEmptySelection\":false,\"isBlock\":true,"
-        "\"multicursorText\":[";
-    static const char tail[] = "],\"mode\":null}";
-    bool ok = cj_add(&b, head, (uint32_t)(sizeof head - 1));
-    size_t i = 0;
-    uint32_t line = 0;
-    while (ok) {
-        size_t start = i;
-        while (i < units && text[i] != 0x0Du && text[i] != 0x0Au) i++;
-        if (line++) ok = cj_ch(&b, ',');
-        if (ok) ok = cj_string(&b, text + start, i - start);
-        if (!ok || i >= units) break;
-        i += (text[i] == 0x0Du && i + 1 < units && text[i + 1] == 0x0Au)
-             ? 2 : 1;
-    }
-    if (ok) ok = cj_add(&b, tail, (uint32_t)(sizeof tail - 1));
-    if (!ok) {
-        free(b.p);
-        return NULL;
-    }
-    *out_len = b.len;
-    return b.p;
-}
-
 /* The clipboard must be open. Best effort: a failed format write is
  * logged, the plain text stays. */
 static void clip_put_column_formats(const uint8_t *json, uint32_t json_len)
@@ -469,7 +354,8 @@ bool win_edit_clip_set(void *ud, const uint8_t *bytes, uint32_t len,
     clip_preview(w, n, prev);
     uint8_t *json = NULL;
     uint32_t json_len = 0;
-    if (column) json = clip_vscode_json(w, n, &json_len);
+    if (column && !brd_clip_vscode_json(bytes, len, &json, &json_len))
+        json = NULL;   /* best effort: the plain text still lands */
     GlobalUnlock(g);
     if (!OpenClipboard(st->self)) {
         win_log(WIN_LOG_ERROR, "clipboard: open failed (err %lu)",
@@ -514,17 +400,15 @@ uint8_t *win_edit_debug_clip_vscode_json(const uint8_t *bytes, uint32_t len,
                                          uint32_t *out_len)
 {
     *out_len = 0;
-    size_t units = clip_units_of(bytes, len, NULL);
-    WCHAR *w = (WCHAR *)malloc((units + 1) * sizeof(WCHAR));
-    if (!w) return NULL;
-    clip_units_of(bytes, len, w);
-    uint8_t *json = clip_vscode_json(w, units, out_len);
-    free(w);
+    uint8_t *json = NULL;
+    uint32_t n = 0;
+    if (!brd_clip_vscode_json(bytes, len, &json, &n)) return NULL;
+    *out_len = n;
     return json;
 }
 
 /* Clipboard is open. vscode-editor-data is a small JSON object; only
- * version 1 with isBlock true marks a column. */
+ * version 1 with isBlock true marks a column (the core probe). */
 static bool clip_vscode_is_block(void)
 {
     if (!g_cf_vscode) return false;
@@ -534,24 +418,8 @@ static bool clip_vscode_is_block(void)
     if (sz == 0 || sz > 65536) return false;
     const char *src = (const char *)GlobalLock(h);
     if (!src) return false;
-    char *text = (char *)malloc(sz + 1);
-    bool block = false;
-    if (text) {
-        memcpy(text, src, sz);
-        text[sz] = 0;
-        BrdJsonDom *dom = NULL;
-        if (brd_json_dom_parse(text, sz, &dom)) {
-            BrdJsonNode ver = brd_json_member(dom, 0, "version");
-            BrdJsonNode blk = brd_json_member(dom, 0, "isBlock");
-            if (brd_json_type(dom, ver) == BRD_JSON_NUMBER
-                && brd_json_num(dom, ver) == 1.0
-                && brd_json_type(dom, blk) == BRD_JSON_BOOL
-                && brd_json_bool(dom, blk))
-                block = true;
-            brd_json_dom_free(dom);
-        }
-        free(text);
-    }
+    bool block = brd_clip_vscode_is_block((const uint8_t *)src,
+                                          (uint32_t)sz);
     GlobalUnlock(h);
     return block;
 }

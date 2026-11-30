@@ -117,8 +117,8 @@ ctest --test-dir build -LE perf --output-on-failure
   `+Movement`, `+Editing`, `+Clipboard`, `+Block`, `+History`, `+Persist`,
   `+Composition`, `FindController`. `setCaretCell` — мост над core
   `brd_edit_set_caret_cell` (30.11: отказ на неразрешимой клетке переехал
-  в core, контракт «unknown ≠ EOL»; кандидат T5.4 закрыт, из Swift-хвостов
-  T5.4 остались clipboard-хелпер P3 и `BRED4_ASAN` для не-MSVC).
+  в core, контракт «unknown ≠ EOL»); хвосты T5.4 закрыты все: clipboard
+  — core `brd_clip` (30.11), Asan — `BRED4_ASAN` под clang (30.11).
 
 - **Swift↔C импорт:** opaque typedef (`FloPool`) → `OpaquePointer`;
   `BrdDoc`/`BrdFile` — нормальные типы; C-enum (`BrdEncHint`) — глобальные
@@ -210,10 +210,17 @@ ctest --test-dir build -LE perf --output-on-failure
 
 - **Clipboard:** copy/cut/paste — core (`brd_edit_copy/cut/paste_bytes`)
   через `MacClipboardBackend` (`SystemClipboard`: NSPasteboard +
-  `vscode-editor-data`, `hasClipboard`), P3-декодер escape→U+FFFD и
-  EOL→LF; cut при неудачной упаковке не удаляет; пустой клип без выделения
-  и на оси — no-op `false`; индент-конверсия вставки — core/win-паритет
-  (вторая запись undo); `selectedText()` буфер не пишет.
+  `vscode-editor-data`, `hasClipboard`); с 30.11 конверсия
+  internal→external (escape→U+FFFD, EOL→LF), JSON-билдер
+  `vscode-editor-data` и парсер маркера — общие core-функции
+  `brd_clip_external_bytes`/`brd_clip_vscode_json`/`brd_clip_vscode_is_block`
+  (`src/core/brd_clip.{c,h}`, тест `test_brd_clip`; Swift-дубли
+  `externalClipBytes`/`vscodeJSON` удалены, JSON приходит в backend
+  готовым от `brd_clip_vscode_json`); парсер-кап 64 КБ — win-паритет
+  (раньше mac капа не имел); cut при неудачной упаковке не удаляет;
+  пустой клип без выделения и на оси — no-op `false`; индент-конверсия
+  вставки — core/win-паритет (вторая запись undo); `selectedText()`
+  буфер не пишет.
 
 - **Wrap/split/persist:** раскладка, анкор и скан — core
   (`brd_edit_set_wrap`/`wrap_sync`/`scan_step`/`wrap_note`); платформа
