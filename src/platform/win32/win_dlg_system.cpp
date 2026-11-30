@@ -111,7 +111,7 @@ FilterSpecs make_filter_specs()
     if (out.count > WIN_DLG_FILTER_MAX) out.count = WIN_DLG_FILTER_MAX;
     for (size_t i = 0; i < out.count; i++) {
         out.items[i].pszName = filters[i].label;
-        out.items[i].pszSpec = filters[i].spec;
+        out.items[i].pszSpec = filters[i].compact_spec;
     }
     return out;
 }

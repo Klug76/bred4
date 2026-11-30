@@ -23,3 +23,9 @@
 **Наблюдение.** После смены фильтра поле имени сохраняло расширение предыдущего типа (Data & Config + `2.html`, Build & Ops + `2.json`, Shaders + `2.cmake`): расширение подставляется при уходе фокуса на combo (или самим диалогом) и при смене типа не переписывается; `CDN_TYPECHANGE` приходит с `nFilterIndex` предыдущего фильтра.
 
 **Фикс.** `win_dlg_filter_sync_name` (чистая функция в `win_dlg_filters.c`): если расширение имени совпадает с default ext предыдущего фильтра, оно заменяется новым (`All files` — снимается); чужое расширение и пустое имя не трогаются. Legacy-хук после `CDN_TYPECHANGE` ставит 1-мс таймер, по нему читает актуальный combo `cmb1`, синхронизирует имя и `CDM_SETDEFEXT`. Логи: `save-as type change: combo/ofn/name`, `save-as type sync`, `save-as type <label>: name -> name`, `save-as OK: name` (INFO, `bred4_dbg.log`). Тест `DlgFilters.SyncName` (11 случаев). Гейт: Debug 56/56 + perf 3/3. GUI-приёмка — за пользователем.
+
+## 2026-11-30 — native Open/Save: компактные маски
+
+**Причина.** `IFileDialog` сам печатает `Name (patterns)`, поэтому объединённый `All supported` из ~150 расширений превращал выпадашку в стену текста; legacy показывает только подписи и не страдает.
+
+**Фикс.** В `WinDlgFilter` добавлен `compact_spec`; native (`win_dlg_system.cpp`) передаёт его в `COMDLG_FILTERSPEC`, legacy продолжает использовать полный `spec`. Компактные наборы: All supported — 12 основных расширений, группы — 2–8 (`Programming` 8, `Scripting` 6, `Web & Markup` 6, `Data & Config` 7, `Build & Ops` 5, `Shaders` 5, `Diffs & VCS` 2). Редкие расширения в native доступны через `All files`; `def_ext` и синхронизация имени не менялись. Тест `DlgFilters.NativeSpecs`; всего 6 кейсов. Гейт: Debug 56/56 + perf 3/3. GUI-приёмка native Open/Save — за пользователем.

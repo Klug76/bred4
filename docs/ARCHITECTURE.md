@@ -200,7 +200,10 @@ find-хит, reload-анкоры и clipboard-движок через
    Список типов файлов один на оба бэкенда — `win_dlg_filters.{h,c}`: пункты
    `All supported files`, `Text files`, семь групп из `brd_lang_groups` и
    `All files`; шаблоны собираются из расширений реестра через `brd_lang_exts`,
-   поэтому новый язык попадает в диалоги без второго списка. Стартовый фильтр:
+   поэтому новый язык попадает в диалоги без второго списка. Legacy берёт полный
+   `spec`, native — `compact_spec` (до 12 основных расширений на пункт): shell
+   печатает маску рядом с именем, полный список раздувал бы выпадашку; редкие
+   расширения в native доступны через `All files`. Стартовый фильтр:
    Open — `All supported files`, Save — `Text files`. Расширение по умолчанию
    следует выбранному фильтру (legacy — `lpstrDefExt` + `CDM_SETDEFEXT` по
    `CDN_TYPECHANGE`; system — `SetDefaultExtension` + `OnTypeChange`); для
