@@ -413,3 +413,7 @@ Save → штатный changed-конфликт (Cancel/Reload from Disk/Save O
 NSAlert (Don’t Save, Save Over) через System Events не нажимаются (AX-кнопки
 без имён) — эти ветки остаются ручными; реальный logout и `kAEQuitAll` — за
 автором.
+
+Ручной чек-лист для logout/shutdown/restart, Dock Quit, `kAEQuitAll`, fast user
+switching и недоступных автоматизации веток диалогов:
+`docs/notes/checklist_mac_end_session_2026-11-30.md`.
