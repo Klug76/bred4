@@ -581,11 +581,12 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
   На macOS с генератором Ninja собирается и Swift-слой (`BRED4_MAC_SWIFT`:
   бандл `bred4_mac` + набор `test_*_mac`); TTY-линия (`src/platform/tty`)
   собирается там же (roadmap — `docs/notes/plan_tty_2026-11-20.md`).
-- Гейты mac-линии (T5.3, 26.11): Debug `ctest -LE perf` 55/55 и strict
+- Гейты mac-линии (T5.3, 26.11): Debug `ctest -LE perf` и strict
   perf; Release-дерево `build/Release` (сборка + `ctest -LE perf` +
-  strict perf); ASan — отдельное дерево `build/Asan` с
-  `-fsanitize=address` для C-таргетов (`BRED4_ASAN` — MSVC-only); утечки
-  Swift↔C — `leaks --atExit -- ./build/test_*_mac`.
+  strict perf); ASan — `./build.sh DebugAsan` + `ctest --test-dir
+  build/DebugAsan -LE perf` (30.11: `BRED4_ASAN` под clang/gcc, C+tty
+  набор без Swift-таргетов, `ASAN_OPTIONS=detect_leaks=0` через CMake
+  ENVIRONMENT); утечки Swift↔C — `leaks --atExit -- ./build/test_*_mac`.
 - ctest — 55 записей (2026-11-17): 52 блокирующие (31 core-бинарник, включая
   `test_brd_doc`/`test_brd_doc_stress`; 18 Win32-целей — glyphs/render/edit/matrix/
   monkey/monkey_split/monkey_block/recovery/MRU/prefs/find_store/find/file_io/

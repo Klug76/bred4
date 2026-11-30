@@ -12,10 +12,14 @@ project(bred4 C CXX)
 set(BRED4_APP_VERSION "0.1.0" CACHE STRING "macOS bundle short version")
 set(BRED4_APP_BUILD "1" CACHE STRING "macOS bundle build number")
 
+# AddressSanitizer: MSVC and clang/gcc paths. The Asan tree is C + tty
+# tests only, so the Swift targets below are not created there.
+option(BRED4_ASAN "Build with AddressSanitizer" OFF)
+
 # macOS GUI line (M9): the Swift platform layer builds only under the Ninja
 # generator — the only one with Swift support in CMake.
 set(BRED4_MAC_SWIFT OFF)
-if (APPLE AND CMAKE_GENERATOR STREQUAL "Ninja")
+if (APPLE AND CMAKE_GENERATOR STREQUAL "Ninja" AND NOT BRED4_ASAN)
   enable_language(Swift)
   set(BRED4_MAC_SWIFT ON)
   # CMP0157 NEW: the mode flags live in the compilation-mode property, not
@@ -54,16 +58,21 @@ else()
   add_compile_options($<$<COMPILE_LANGUAGE:C>:-Wall> $<$<COMPILE_LANGUAGE:C>:-Wextra>)
 endif()
 
-# AddressSanitizer (MSVC). /RTC1 conflicts with the instrumentation.
-option(BRED4_ASAN "Build with AddressSanitizer" OFF)
+# AddressSanitizer. MSVC: /RTC1 conflicts with the instrumentation. The
+# C/CXX language genexes on clang/gcc keep the instrumented flags off any
+# Swift compile/link (the Swift targets do not exist in the Asan tree, so
+# the genexes are a guard against re-enabling them there later).
 if (BRED4_ASAN)
-  if (NOT MSVC)
-    message(FATAL_ERROR "BRED4_ASAN requires MSVC")
+  if (MSVC)
+    string(REPLACE "/RTC1" "" CMAKE_C_FLAGS_DEBUG "${CMAKE_C_FLAGS_DEBUG}")
+    string(REPLACE "/RTC1" "" CMAKE_CXX_FLAGS_DEBUG "${CMAKE_CXX_FLAGS_DEBUG}")
+    add_compile_options(/fsanitize=address)
+    add_link_options(/fsanitize=address)
+  else()
+    add_compile_options($<$<COMPILE_LANGUAGE:C,CXX>:-fsanitize=address>
+                        $<$<COMPILE_LANGUAGE:C,CXX>:-fno-omit-frame-pointer>)
+    add_link_options($<$<LINK_LANGUAGE:C,CXX>:-fsanitize=address>)
   endif()
-  string(REPLACE "/RTC1" "" CMAKE_C_FLAGS_DEBUG "${CMAKE_C_FLAGS_DEBUG}")
-  string(REPLACE "/RTC1" "" CMAKE_CXX_FLAGS_DEBUG "${CMAKE_CXX_FLAGS_DEBUG}")
-  add_compile_options(/fsanitize=address)
-  add_link_options(/fsanitize=address)
 endif()
 
 # Warnings are errors for our code; bred4_bench (vendored ubench.h) is exempt.
@@ -590,6 +599,16 @@ else()
   set(VMEM_SRC tests/posix_vmem.c)
 endif()
 
+# LeakSanitizer stays off on clang/gcc Asan runs: the core fixtures do
+# not free their pools by design (established mac practice). MSVC ASan
+# has no LSAN, so Windows runs need nothing here.
+function(bred4_asan_test_env name)
+  if (BRED4_ASAN AND NOT MSVC)
+    set_tests_properties(${name} PROPERTIES
+      ENVIRONMENT "ASAN_OPTIONS=detect_leaks=0")
+  endif()
+endfunction()
+
 function(bred4_add_test name)
   add_executable(${name} tests/${name}.c ${VMEM_SRC})
   target_link_libraries(${name} PRIVATE bred4_core_test)
@@ -597,6 +616,7 @@ function(bred4_add_test name)
   bred4_warnings_as_errors(${name})
   add_test(NAME ${name} COMMAND ${name})
   set_tests_properties(${name} PROPERTIES TIMEOUT 120 LABELS "fast;core")
+  bred4_asan_test_env(${name})
 endfunction()
 
 # TTY primitive tests: core + the src/platform/tty object library.
@@ -611,6 +631,7 @@ if (NOT WIN32)
     add_test(NAME ${name} COMMAND ${name})
     set_tests_properties(${name} PROPERTIES TIMEOUT 120
                             LABELS "fast;core;tty")
+    bred4_asan_test_env(${name})
   endfunction()
 
   bred4_add_tty_test(test_tty_decode)
@@ -632,6 +653,7 @@ if (NOT WIN32)
     add_test(NAME ${name} COMMAND ${name})
     set_tests_properties(${name} PROPERTIES TIMEOUT 120
                             LABELS "fast;core;tty")
+    bred4_asan_test_env(${name})
   endfunction()
 
   bred4_add_tty_app_test(test_tty_app)
@@ -668,6 +690,7 @@ bred4_warnings_as_errors(test_brd_doc_stress)
 add_test(NAME test_brd_doc_stress COMMAND test_brd_doc_stress)
 set_tests_properties(test_brd_doc_stress PROPERTIES
   TIMEOUT 300 LABELS "slow;core")
+bred4_asan_test_env(test_brd_doc_stress)
 bred4_add_test(test_brd_eaw)
 bred4_add_test(test_brd_width)
 bred4_add_test(test_brd_cluster)
@@ -702,6 +725,7 @@ target_compile_definitions(test_render_glyphs PRIVATE FLO_DEBUG_MODE=2)
 bred4_warnings_as_errors(test_render_glyphs)
 add_test(NAME test_render_glyphs COMMAND test_render_glyphs)
 set_tests_properties(test_render_glyphs PROPERTIES TIMEOUT 60 LABELS "fast;win32")
+bred4_asan_test_env(test_render_glyphs)
 
 # ── Win32 integration tests (GUI, D2D, clipboard, recovery) ────────────
 
