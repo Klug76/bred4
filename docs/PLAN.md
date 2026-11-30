@@ -989,19 +989,22 @@ Emoji` + `color: color glyph layers drawn`; закрытие по PID, `flo exit
   тестовые
   пробелы закрыты — render vspace/overwrite, collect диалога, perf смены tab
   size на мега-строке. Детали — plan_vspace_tabs, «После E5 — аудит E1–E4».
-- **Cell-first и stale мега-строки (2026-11-19, mac-фикс).** Core
-  `brd_grid_col_of_cell` больше не вызывает unbounded `brd_grid_line_cells`:
-  сначала bounded-счётчик, затем goal-anchored окно; `UINT32_MAX` —
-  «разрешить не удалось», `line_len` — только при доказанном конце
+- **Cell-first и stale мега-строки (2026-11-19, mac-фикс; апстрим
+  `setCaretCell` — 2026-11-30).** Core `brd_grid_col_of_cell` больше не
+  вызывает unbounded `brd_grid_line_cells`: сначала bounded-счётчик,
+  затем goal-anchored окно; `UINT32_MAX` — «разрешить не удалось»,
+  `line_len` — только при доказанном конце
   (`docs/notes/plan_macos_caret_unknown_cells_2026-11-19.md`). Win32:
-  `col_of_cell` уже отдаёт `-1` и вертикальные переходы сохраняют колонку;
-  два прямых вызова в block-axis путях (`win_edit_block.c`) теперь явно
-  клампят отказ к `line_len` вместо приведения к `int`/`uint32_t`.
-  `set_caret_cell` при неизвестном счётчике по-прежнему ставит EOL —
-  Win32 cell-first fallback остаётся backlog. Новый тест
-  `Edit.AxisEnterStaleMegaLineSplitsAtEnd`: Enter по оси на stale
-  мега-строке делит её по концу, не по col 0; core-тесты `col_of_cell_*`
-  выполняются и на Windows.
+  `col_of_cell` уже отдаёт `-1` и вертикальные переходы сохраняют колонку.
+  **`brd_edit_set_caret_cell` (30.11) принял контракт «unknown ≠ конец
+  строки»**: неразрешимая клетка = отказ (false, каретка не тронута),
+  размещение — по byte_col или goal-окну; фолбэки вызывателей — движение
+  сохраняет колонку arms, клик — byte-позицию hit, block finish — кламп
+  `es_block_col_of_cell` (Swift-обёртка сведена к мосту, конец «Win32
+  cell-first fallback» — он был тем же core-кодом). Новый тест
+  `EditState.MegaSetCaretCellRefuses`; осевые клампы к `line_len`
+  (`AxisEnterStaleMegaLineSplitsAtEnd`) остались осознанным поведением
+  правки.
 - Convert indentation — **СДЕЛАНО 2026-11-17** (отдельно от нормализации paste).
   Edit → Convert Indentation → To Spaces / To Tabs; подменю в главном и
   контекстном меню, на пустом документе popup серый. Область — строки

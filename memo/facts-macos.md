@@ -115,9 +115,10 @@ ctest --test-dir build -LE perf --output-on-failure
   viewport-полями и виртуальными часами. Вся правка (каретка/выделение/
   скролл/wrap/undo/find/persist/BLOCK/clipboard) — в core; расширения —
   `+Movement`, `+Editing`, `+Clipboard`, `+Block`, `+History`, `+Persist`,
-  `+Composition`, `FindController`. `setCaretCell` с мега-строчным
-  фолбэком остаётся Swift (core на неизмеримой строке ставит EOL) —
-  кандидат T5.4.
+  `+Composition`, `FindController`. `setCaretCell` — мост над core
+  `brd_edit_set_caret_cell` (30.11: отказ на неразрешимой клетке переехал
+  в core, контракт «unknown ≠ EOL»; кандидат T5.4 закрыт, из Swift-хвостов
+  T5.4 остались clipboard-хелпер P3 и `BRED4_ASAN` для не-MSVC).
 
 - **Swift↔C импорт:** opaque typedef (`FloPool`) → `OpaquePointer`;
   `BrdDoc`/`BrdFile` — нормальные типы; C-enum (`BrdEncHint`) — глобальные
