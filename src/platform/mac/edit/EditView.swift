@@ -592,6 +592,22 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
         needsDisplay = true
     }
 
+    /* A reload installed a fresh state and restored its view anchor; sync
+     * the derived rows/status without revealing the caret, so an inactive
+     * pane keeps its restored scroll (the core reveal already ran for the
+     * focused pane and for wrap). */
+    func settleAfterViewRestore() {
+        guard let doc = doc else { return }
+        knownContentVersion = doc.pointee.content_version
+        rowCache.clear()
+        pullScrollFromState()
+        syncHighlightsWithDocument()
+        updateStatus()
+        restartBlink()
+        startScanTimer()
+        needsDisplay = true
+    }
+
     private func eolMarks(doc: UnsafeMutablePointer<BrdDoc>, row: Int) -> [UInt32] {
         let eol = brd_doc_line(doc, Int32(row)).pointee.eol
         var marks: [UInt32] = []

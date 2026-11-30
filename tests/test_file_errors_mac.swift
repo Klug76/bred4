@@ -63,6 +63,8 @@ struct TestFileErrorsMac {
                    "the file is too large", "posix efbig")
         expectKind(posix(ENAMETOOLONG), false, BRD_FILE_ERR_NAME_TOO_LONG,
                    "the file name or path is too long", "posix enametoolong")
+        expectKind(posix(ELOOP), false, BRD_FILE_ERR_BAD_NAME,
+                   "the file name or path is not valid", "posix eloop")
         expectKind(posix(EBUSY), false, BRD_FILE_ERR_IN_USE,
                    "the file is in use by another program", "posix ebusy")
         expectKind(posix(ETXTBSY), true, BRD_FILE_ERR_IN_USE,

@@ -20,14 +20,16 @@ set(mac_dir "${BRED4_SOURCE_DIR}/src/platform/mac")
 file(GLOB_RECURSE mac_sources "${mac_dir}/*.swift")
 
 set(read_owner  "DocLoader.swift")
-set(write_owner "MacSession.swift")
+set(write_owners "MacSession.swift" "FileWriter.swift")
 set(panel_owner "AppController.swift")
 set(state_owners "MruStore.swift" "SettingsStore.swift")
-set(stat_owner  "FileState.swift")
+set(stat_owners "FileState.swift" "FileWriter.swift")
 
 set(read_tokens  "Data(contentsOf:" "String(contentsOf" "FileHandle("
                  "FileManager." "stat(")
-set(write_tokens ".write(to:" "FileManager.")
+set(write_tokens ".write(to:" "FileManager." "mkstemp(" "fchmod("
+                 "rename(" "unlink(" "fsync(" "listxattr(" "getxattr("
+                 "setxattr(")
 set(panel_tokens "NSOpenPanel" "NSSavePanel")
 
 foreach(src IN LISTS mac_sources)
@@ -38,22 +40,22 @@ foreach(src IN LISTS mac_sources)
     string(FIND "${text}" "${tok}" pos)
     if(NOT pos EQUAL -1
        AND NOT name STREQUAL read_owner
-       AND NOT name STREQUAL stat_owner
+       AND NOT name IN_LIST stat_owners
        AND NOT name IN_LIST state_owners)
       message(FATAL_ERROR
         "${name}: direct filesystem read '${tok}' is outside the policy "
-        "(allowed: ${read_owner}, ${stat_owner}, ${state_owners})")
+        "(allowed: ${read_owner}, ${stat_owners}, ${state_owners})")
     endif()
   endforeach()
 
   foreach(tok IN LISTS write_tokens)
     string(FIND "${text}" "${tok}" pos)
     if(NOT pos EQUAL -1
-       AND NOT name STREQUAL write_owner
+       AND NOT name IN_LIST write_owners
        AND NOT name IN_LIST state_owners)
       message(FATAL_ERROR
         "${name}: direct filesystem write '${tok}' is outside the policy "
-        "(allowed: ${write_owner}, ${state_owners})")
+        "(allowed: ${write_owners}, ${state_owners})")
     endif()
   endforeach()
 

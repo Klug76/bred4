@@ -17,6 +17,9 @@ struct TestSessionMac {
         testFileState(dir)
         testExplicitEncoding(dir)
         testSnapshotBaseline(dir)
+        testReloadAnchor(dir)
+        testSaveConflict(dir)
+        testFileWriterAttributes(dir)
         testSaveAsAndDirty(dir)
         testFailedSaveKeepsDirty(dir)
         testSaveAsEncodingOverride(dir)
@@ -266,6 +269,194 @@ struct TestSessionMac {
                        "baseline matches the path snapshot")
         MacTest.expect(session.diskMatches(MacFileStat.capture(file.path)),
                        "diskMatches accepts the same snapshot")
+    }
+
+    /* Reload keeps the raw-source anchor: after a prefix is inserted the
+     * caret follows the old byte offset, not the old logical row. */
+    private static func testReloadAnchor(_ dir: URL) {
+        let file = url(dir, "reload-anchor.txt")
+        MacTest.expect(write(Array("one\ntwo\nthree\n".utf8), to: file),
+                       "reload fixture")
+        guard let old = MacSession.open(path: file.path) else {
+            MacTest.expect(false, "reload open")
+            return
+        }
+        defer { old.close() }
+        MacTest.expect(old.state?.setCaret(row: 1, col: 1, updateGoal: true)
+                       == true, "reload caret")
+        var opts = BrdSaveOpts()
+        opts.encoding = old.encoding
+        opts.eol_override = old.eolPolicy
+        opts.bom = old.bom
+        guard let view = old.state?.captureReloadView(diskOpts: opts) else {
+            MacTest.expect(false, "reload capture")
+            return
+        }
+        MacTest.expect((view.flags & UInt32(BRD_VIEW_HAS_SOURCE)) != 0,
+                       "reload capture has a source anchor")
+        let srcOff = view.src_off
+
+        MacTest.expect(write(Array("x\none\ntwo\nthree\n".utf8), to: file),
+                       "reload rewrite")
+        guard let fresh = MacSession.open(path: file.path) else {
+            MacTest.expect(false, "reload reopen")
+            return
+        }
+        defer { fresh.close() }
+        fresh.state?.syncWrap(widthCells: 40, visibleRows: 10)
+        fresh.state?.restoreReloadView(view)
+
+        var row: Int32 = -1
+        var col: UInt32 = 0
+        if let brdFile = fresh.doc?.pointee.file,
+           brd_file_source_point(brdFile, Int(srcOff), &row, &col, nil) {
+            MacTest.expectEq(fresh.state?.view.caret_row ?? -999, row,
+                             "reload caret row follows the source offset")
+            MacTest.expectEq(fresh.state?.view.caret_col ?? -999, Int32(col),
+                             "reload caret col follows the source offset")
+        } else {
+            MacTest.expect(false, "reload source point")
+        }
+        MacTest.expect(fresh.state?.view.caret_row != 1
+                       || fresh.state?.view.caret_col != 1,
+                       "reload ignores the old logical row")
+    }
+
+    /* A save over a newer file is refused until the user asks for the
+     * overwrite; a successful overwrite refreshes the baseline. */
+    private static func testSaveConflict(_ dir: URL) {
+        let file = url(dir, "conflict.txt")
+        MacTest.expect(write(Array("one".utf8), to: file), "conflict fixture")
+        guard let session = MacSession.open(path: file.path) else {
+            MacTest.expect(false, "conflict open")
+            return
+        }
+        defer { session.close() }
+        append(session, "x")
+        MacTest.expect(write(Array("external".utf8), to: file),
+                       "conflict external write")
+        do {
+            _ = try session.saveChecked(to: file.path)
+            MacTest.expect(false, "conflict is detected")
+        } catch let conflict as MacSaveConflict {
+            if case .changed = conflict {
+                MacTest.expect(true, "conflict is changed")
+            } else {
+                MacTest.expect(false, "conflict is changed")
+            }
+        } catch {
+            MacTest.expect(false, "conflict is an error")
+        }
+        MacTest.expect(session.dirty, "refused save keeps dirty")
+
+        do {
+            try session.saveChecked(to: file.path, overwrite: true)
+            MacTest.expectEq(text(read(file)), "onex", "overwrite writes the buffer")
+            MacTest.expect(!session.dirty, "overwrite clears dirty")
+            MacTest.expect(session.disk == MacFileStat.capture(file.path),
+                           "overwrite refreshes the baseline")
+        } catch {
+            MacTest.expect(false, "overwrite save")
+        }
+        do {
+            try session.saveChecked(to: file.path)
+            MacTest.expect(true, "second save sees no conflict")
+        } catch {
+            MacTest.expect(false, "second save sees no conflict")
+        }
+
+        /* A removed file is its own conflict; Save Over recreates it. */
+        try? FileManager.default.removeItem(at: file)
+        append(session, "y")
+        do {
+            _ = try session.saveChecked(to: file.path)
+            MacTest.expect(false, "removed file is detected")
+        } catch let conflict as MacSaveConflict {
+            if case .removed = conflict {
+                MacTest.expect(true, "removed file conflict")
+            } else {
+                MacTest.expect(false, "removed file conflict")
+            }
+        } catch {
+            MacTest.expect(false, "removed file conflict")
+        }
+        do {
+            try session.saveChecked(to: file.path, overwrite: true)
+            MacTest.expectEq(text(read(file)), "onexy", "removed file recreated")
+        } catch {
+            MacTest.expect(false, "removed file recreated")
+        }
+
+        /* Save As to a new path is not a conflict even when the original
+         * file changed on disk. */
+        let copy = url(dir, "conflict-copy.txt")
+        MacTest.expect(write(Array("newer".utf8), to: file),
+                       "conflict newer original")
+        do {
+            try session.saveChecked(to: copy.path)
+            MacTest.expectEq(text(read(copy)), "onexy", "save as skips the guard")
+        } catch {
+            MacTest.expect(false, "save as skips the guard")
+        }
+    }
+
+    /* Atomic write keeps the symlink and the existing mode; user xattrs are
+     * copied best-effort. A dangling link is an error, not a replacement. */
+    private static func testFileWriterAttributes(_ dir: URL) {
+        let target = url(dir, "writer-target.txt")
+        let link = url(dir, "writer-link.txt")
+        MacTest.expect(write(Array("old".utf8), to: target), "writer fixture")
+        try? FileManager.default.setAttributes([.posixPermissions: 0o640],
+                                               ofItemAtPath: target.path)
+        _ = target.path.withCString { path in
+            "value".withCString { value in
+                "user.test".withCString { name in
+                    setxattr(path, name, value, 5, 0, 0)
+                }
+            }
+        }
+        try? FileManager.default.removeItem(at: link)
+        do {
+            try FileManager.default.createSymbolicLink(at: link,
+                                                       withDestinationURL: target)
+        } catch {
+            MacTest.expect(false, "writer symlink fixture")
+            return
+        }
+
+        do {
+            try FileWriter.write(Data("new".utf8), to: link.path)
+        } catch {
+            MacTest.expect(false, "writer symlink save")
+            return
+        }
+        let isLink = (try? FileManager.default.destinationOfSymbolicLink(
+            atPath: link.path)) != nil
+        MacTest.expect(isLink, "writer keeps the symlink")
+        MacTest.expectEq(text(read(target)), "new", "writer writes the target")
+        let attrs = try? FileManager.default.attributesOfItem(atPath: target.path)
+        let mode = (attrs?[.posixPermissions] as? NSNumber)?.intValue ?? -1
+        MacTest.expectEq(mode, 0o640, "writer keeps the mode")
+
+        let xlen = target.path.withCString { path in
+            "user.test".withCString { name in
+                getxattr(path, name, nil, 0, 0, 0)
+            }
+        }
+        MacTest.expectEq(xlen, 5, "writer copies user xattrs")
+
+        let dangling = url(dir, "writer-dangling.txt")
+        let gone = url(dir, "writer-gone.txt")
+        try? FileManager.default.removeItem(at: dangling)
+        try? FileManager.default.createSymbolicLink(at: dangling,
+                                                    withDestinationURL: gone)
+        do {
+            try FileWriter.write(Data("x".utf8), to: dangling.path)
+            MacTest.expect(false, "dangling symlink is an error")
+        } catch {
+            MacTest.expectEq(FileErrors.kind(error as NSError, writing: true),
+                             BRD_FILE_ERR_BAD_NAME, "dangling symlink kind")
+        }
     }
 
     private static func testSaveAsAndDirty(_ dir: URL) {
