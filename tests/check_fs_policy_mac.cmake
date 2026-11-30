@@ -23,8 +23,10 @@ set(read_owner  "DocLoader.swift")
 set(write_owner "MacSession.swift")
 set(panel_owner "AppController.swift")
 set(state_owners "MruStore.swift" "SettingsStore.swift")
+set(stat_owner  "FileState.swift")
 
-set(read_tokens  "Data(contentsOf:" "String(contentsOf" "FileHandle(" "FileManager.")
+set(read_tokens  "Data(contentsOf:" "String(contentsOf" "FileHandle("
+                 "FileManager." "stat(")
 set(write_tokens ".write(to:" "FileManager.")
 set(panel_tokens "NSOpenPanel" "NSSavePanel")
 
@@ -36,10 +38,11 @@ foreach(src IN LISTS mac_sources)
     string(FIND "${text}" "${tok}" pos)
     if(NOT pos EQUAL -1
        AND NOT name STREQUAL read_owner
+       AND NOT name STREQUAL stat_owner
        AND NOT name IN_LIST state_owners)
       message(FATAL_ERROR
         "${name}: direct filesystem read '${tok}' is outside the policy "
-        "(allowed: ${read_owner}, ${state_owners})")
+        "(allowed: ${read_owner}, ${stat_owner}, ${state_owners})")
     endif()
   endforeach()
 
