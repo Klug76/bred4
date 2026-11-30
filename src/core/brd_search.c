@@ -697,7 +697,7 @@ static bool next_sink(void *vctx, int32_t row, const BrdFindMatch *m)
 
 bool brd_find_next(BrdDoc *doc, const BrdFindQuery *q,
                    int32_t from_row, uint32_t from_col, bool backward,
-                   BrdFindMatch *hit, int32_t *out_rank)
+                   BrdFindMatch *hit, int32_t *out_rank, int32_t *out_total)
 {
     if (out_rank) *out_rank = 0;
     if (!doc || doc->line_count <= 0) return false;
@@ -709,10 +709,14 @@ bool brd_find_next(BrdDoc *doc, const BrdFindQuery *q,
     if (!matcher_init(&m, q, &store)) return false;
 
     NextCtx ctx = { from_row, from_col, backward, 0, 0, false, { 0, 0, 0, 0, 0 } };
-    scan_any(doc, &m, next_sink, &ctx);
+    /* A completed scan saw every match in the range: index is the exact
+     * total. next_sink stops early for a forward hit and for a backward
+     * scan past from_row, so only the full-range runs count. */
+    bool completed = scan_any(doc, &m, next_sink, &ctx);
 
     matcher_free(&m, store);
 
+    if (completed && out_total) *out_total = ctx.index;
     if (!ctx.found) return false;
     if (hit) *hit = ctx.hit;
     if (out_rank) *out_rank = ctx.rank;
@@ -817,5 +821,77 @@ bool brd_find_count(BrdDoc *doc, const BrdFindQuery *q, int32_t *out_total)
     matcher_free(&m, store);
 
     *out_total = total;
+    return true;
+}
+
+/* ── counter cache ──────────────────────────────────────────────────── */
+
+void brd_find_count_cache_clear(BrdFindCountCache *c)
+{
+    if (!c) return;
+    free(c->pattern);
+    memset(c, 0, sizeof *c);
+}
+
+static bool count_key_matches(const BrdDoc *doc, const BrdFindQuery *q,
+                              const BrdFindCountCache *c)
+{
+    if (!c->valid || !q || !q->bytes) return false;
+    if (c->doc_id != doc->doc_id
+        || c->content_version != doc->content_version
+        || c->flags != q->flags
+        || c->pattern_len != q->len)
+        return false;
+    if (c->range.active != q->range.active
+        || c->range.row0 != q->range.row0
+        || c->range.col0 != q->range.col0
+        || c->range.row1 != q->range.row1
+        || c->range.col1 != q->range.col1)
+        return false;
+    return memcmp(c->pattern, q->bytes, q->len) == 0;
+}
+
+void brd_find_count_cache_store(BrdDoc *doc, const BrdFindQuery *q,
+                                BrdFindCountCache *c, int32_t total)
+{
+    if (!doc || !q || !q->bytes || !q->len || !c) return;
+    uint8_t *copy = (uint8_t *)malloc(q->len);
+    if (!copy) {
+        brd_oom_report("malloc", "brd_search.count_cache", q->len, NULL);
+        /* The fresh total is still valid for the caller; only the cache
+         * entry is lost. */
+        brd_find_count_cache_clear(c);
+        return;
+    }
+    memcpy(copy, q->bytes, q->len);
+    free(c->pattern);
+    c->pattern         = copy;
+    c->pattern_len     = q->len;
+    c->doc_id          = doc->doc_id;
+    c->content_version = doc->content_version;
+    c->flags           = q->flags;
+    c->range           = q->range;
+    c->total           = total;
+    c->valid           = true;
+}
+
+bool brd_find_count_cache_get(const BrdDoc *doc, const BrdFindQuery *q,
+                              const BrdFindCountCache *c,
+                              int32_t *out_total)
+{
+    if (!doc || !c || !count_key_matches(doc, q, c)) return false;
+    if (out_total) *out_total = c->total;
+    return true;
+}
+
+bool brd_find_count_cached(BrdDoc *doc, const BrdFindQuery *q,
+                           BrdFindCountCache *c, int32_t *out_total)
+{
+    if (out_total) *out_total = 0;
+    if (brd_find_count_cache_get(doc, q, c, out_total)) return true;
+    int32_t total = 0;
+    if (!brd_find_count(doc, q, &total)) return false;
+    brd_find_count_cache_store(doc, q, c, total);
+    if (out_total) *out_total = total;
     return true;
 }

@@ -3227,6 +3227,105 @@ UTEST(EditState, FindNextKeepsTotalPerDocumentVersion)
     es_close(&e);
 }
 
+UTEST(EditState, FindTotalCacheTracksQuery)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, "one two one two 2two"));
+    BrdFindQuery q = { .flags = 0, .bytes = (const uint8_t *)"two", .len = 3 };
+    int32_t total = -1;
+    BrdEditFind out;
+
+    /* a full search seeds the count cache */
+    ES_EXPECT(brd_edit_find(&e.st, &q, false, false, false, 0, vp_std(),
+                            &out));
+    ES_EXPECT(out.total == 3);
+    ES_EXPECT(brd_edit_find_total(&e.st, &q, &total) && total == 3);
+
+    /* same length, same prefix: only the byte compare can tell */
+    BrdFindQuery q2 = { .flags = 0, .bytes = (const uint8_t *)"twx", .len = 3 };
+    ES_EXPECT(brd_edit_find_total(&e.st, &q2, &total) && total == 0);
+    ES_EXPECT(brd_edit_find_total(&e.st, &q, &total) && total == 3);
+
+    /* flags are part of the key ("2two" is not a whole word) */
+    BrdFindQuery qu = { .flags = BRD_FIND_WHOLE_WORD,
+                        .bytes = (const uint8_t *)"two", .len = 3 };
+    ES_EXPECT(brd_edit_find_total(&e.st, &qu, &total) && total == 2);
+    ES_EXPECT(brd_edit_find_total(&e.st, &q, &total) && total == 3);
+
+    /* the range is part of the key: one hit inside cols 7..16 */
+    BrdFindQuery qr = q;
+    qr.range.active = true;
+    qr.range.row0 = 0;
+    qr.range.col0 = 7;
+    qr.range.row1 = 0;
+    qr.range.col1 = 16;
+    ES_EXPECT(brd_edit_find_total(&e.st, &qr, &total) && total == 1);
+    ES_EXPECT(brd_edit_find_total(&e.st, &q, &total) && total == 3);
+
+    /* an edit moves the version on: the cache refills from a fresh pass */
+    brd_view_clear_selection(&e.st.view);
+    es_install(&e, 0, 0, 0, 0);
+    es_type(&e, "two ");
+    ES_EXPECT(brd_edit_find_total(&e.st, &q, &total) && total == 4);
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
+UTEST(EditState, FindCollectSeedsCountCache)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, "one two one two"));
+    BrdFindQuery q = { .flags = 0, .bytes = (const uint8_t *)"two", .len = 3 };
+    BrdFindMatch *matches = NULL;
+    int32_t count = 0, total = 0;
+    ES_EXPECT(brd_edit_find_collect(&e.st, &q, 1, &matches, &count, &total));
+    ES_EXPECT(count == 1 && total == 2);
+    free(matches);
+
+    /* the collect pass seeded the cache: the fast path reports M now */
+    BrdEditFind out;
+    ES_EXPECT(brd_edit_find_next(&e.st, &q, false, false, false, 0, vp_std(),
+                                 &out));
+    ES_EXPECT(out.found && out.total == 2);
+    int32_t t2 = 0;
+    ES_EXPECT(brd_edit_find_total(&e.st, &q, &t2) && t2 == 2);
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
+UTEST(EditState, FindNextScanCompletionRules)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, "x two\ntwo\nx"));
+    BrdFindQuery q = { .flags = 0, .bytes = (const uint8_t *)"two", .len = 3 };
+    BrdEditFind out;
+
+    /* a forward miss runs to the range end: the same scan knows M */
+    brd_edit_set_caret(&e.st, 1, 3, true);
+    ES_EXPECT(!brd_edit_find_next(&e.st, &q, false, false, false, 0, vp_std(),
+                                  &out));
+    ES_EXPECT(!out.found && out.total == 2);
+
+    /* a backward miss stops on leaving from_row: the total stays
+     * unknown even though the scan counted the prefix */
+    BrdFindQuery qb = { .flags = 0, .bytes = (const uint8_t *)"tw", .len = 2 };
+    brd_edit_find_clear(&e.st);   /* a new query must clear (platform rule) */
+    brd_edit_set_caret(&e.st, 0, 0, true);
+    ES_EXPECT(!brd_edit_find_next(&e.st, &qb, true, false, false, 0, vp_std(),
+                                  &out));
+    ES_EXPECT(!out.found && out.total == BRD_FIND_TOTAL_UNKNOWN);
+
+    /* the count fills it in, and a repeat is served from the cache */
+    int32_t total = 0;
+    ES_EXPECT(brd_edit_find_total(&e.st, &qb, &total) && total == 2);
+    ES_EXPECT(brd_edit_find_total(&e.st, &qb, &total) && total == 2);
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
 UTEST(EditState, FindBackwardPlacesCaretAtStart)
 {
     es_fail = 0;

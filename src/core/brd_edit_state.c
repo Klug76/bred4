@@ -5777,6 +5777,9 @@ static bool es_find_run(BrdEditState *st, const BrdFindQuery *q,
         out->total = stats.total;
         out->rank  = found ? stats.rank : 0;
     }
+    /* The pass saw every match in the range: seed the counter cache even
+     * on a miss (the total is then 0). */
+    brd_find_count_cache_store(doc, q, &st->find_count_cache, stats.total);
     if (!found) return false;
 
     brd_edit_select_match(st, &hit, backward, now_us, vp);
@@ -5829,8 +5832,9 @@ bool brd_edit_find_next(BrdEditState *st, const BrdFindQuery *q, bool backward,
     BrdFindMatch hit;
     memset(&hit, 0, sizeof hit);
     int32_t rank = 0;
+    int32_t exact = -1;   /* set by a scan that ran to the range end */
     bool found = brd_find_next(doc, q, from_row, from_col, backward, &hit,
-                               &rank);
+                               &rank, &exact);
     if (!found && wrap) {
         int32_t wrap_row;
         uint32_t wrap_col = 0;
@@ -5841,7 +5845,7 @@ bool brd_edit_find_next(BrdEditState *st, const BrdFindQuery *q, bool backward,
             wrap_row = backward ? doc->line_count : 0;
         }
         found = brd_find_next(doc, q, wrap_row, wrap_col, backward, &hit,
-                              &rank);
+                              &rank, NULL);
     }
     if (!found) {
         if (wrap) {
@@ -5850,6 +5854,13 @@ bool brd_edit_find_next(BrdEditState *st, const BrdFindQuery *q, bool backward,
             st->find_total         = 0;
             st->find_total_version = doc->content_version;
             st->find_total_valid   = true;
+            brd_find_count_cache_store(doc, q, &st->find_count_cache, 0);
+        } else if (exact >= 0) {
+            /* the forward miss ran to the range end: the total is exact */
+            st->find_total         = exact;
+            st->find_total_version = doc->content_version;
+            st->find_total_valid   = true;
+            brd_find_count_cache_store(doc, q, &st->find_count_cache, exact);
         }
         if (out) {
             out->found = false;
@@ -5867,10 +5878,14 @@ bool brd_edit_find_next(BrdEditState *st, const BrdFindQuery *q, bool backward,
     st->find_hit_version = doc->content_version;
     st->find_rank        = rank;
     if (out) {
+        int32_t cached = 0;
         out->found = true;
         out->rank  = rank;
         out->total = find_total_fresh(st) ? st->find_total
-                                          : BRD_FIND_TOTAL_UNKNOWN;
+                   : (brd_find_count_cache_get(doc, q, &st->find_count_cache,
+                                               &cached)
+                          ? cached
+                          : BRD_FIND_TOTAL_UNKNOWN);
     }
     return true;
 }
@@ -5883,13 +5898,30 @@ bool brd_edit_find_total(BrdEditState *st, const BrdFindQuery *q,
         return false;
 
     int32_t total = 0;
-    if (!brd_find_count(st->view.doc, q, &total)) return false;
+    if (!brd_find_count_cached(st->view.doc, q, &st->find_count_cache,
+                               &total))
+        return false;
     if (find_fresh(st)) {
         st->find_total         = total;
         st->find_total_version = st->view.doc->content_version;
         st->find_total_valid   = true;
     }
     *out_total = total;
+    return true;
+}
+
+bool brd_edit_find_collect(BrdEditState *st, const BrdFindQuery *q,
+                           int32_t cap, BrdFindMatch **out_matches,
+                           int32_t *out_count, int32_t *out_total)
+{
+    if (out_total) *out_total = 0;
+    if (!st || !q || !st->view.doc) return false;
+    int32_t total = 0;
+    if (!brd_find_collect_capped(st->view.doc, q, cap, out_matches,
+                                 out_count, &total))
+        return false;
+    brd_find_count_cache_store(st->view.doc, q, &st->find_count_cache, total);
+    if (out_total) *out_total = total;
     return true;
 }
 
@@ -5948,12 +5980,16 @@ void brd_edit_find_clear(BrdEditState *st)
     if (st) {
         st->find_hit_valid   = false;
         st->find_total_valid = false;
+        brd_find_count_cache_clear(&st->find_count_cache);
     }
 }
 
 void brd_edit_find_total_clear(BrdEditState *st)
 {
-    if (st) st->find_total_valid = false;
+    if (st) {
+        st->find_total_valid = false;
+        brd_find_count_cache_clear(&st->find_count_cache);
+    }
 }
 
 /* ── lifecycle ──────────────────────────────────────────────────────── */
@@ -5982,6 +6018,7 @@ void brd_edit_state_close(BrdEditState *st)
         st->wrap_layout = NULL;
     }
     st->view.wrap_state = NULL;
+    brd_find_count_cache_clear(&st->find_count_cache);
 }
 
 BrdWrap *brd_edit_wrap(BrdEditState *st)
@@ -6360,6 +6397,7 @@ void brd_edit_swap_doc(BrdEditState *st, BrdDoc *doc,
     st->banchor_cell = 0;
     st->find_hit_valid = false;
     st->find_total_valid = false;
+    brd_find_count_cache_clear(&st->find_count_cache);
     st->reload_valid   = false;
     if (vp) clamp_scroll(st, vp);
 }
