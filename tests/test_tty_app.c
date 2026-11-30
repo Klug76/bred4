@@ -554,6 +554,66 @@ UTEST(TtyApp, SaveRoundTripByteIdentical)
     tty_app_close(&a);
 }
 
+/* The P1 repro: the load stamps the baseline, so undo back to the loaded
+ * text is clean without an intermediate save. */
+UTEST(TtyApp, LoadedBaselineUndoCleans)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    td_write(&td, "doc.txt", "abc\n");
+
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "doc.txt", (char[300]){0},
+                                         300)));
+    ASSERT_FALSE(brd_edit_dirty(a.sess.doc, a.sess.saved_once));
+    app_feed(&a, "X");
+    app_step(&a);
+    ASSERT_TRUE(brd_edit_dirty(a.sess.doc, a.sess.saved_once));
+    app_feed(&a, "\x1a");       /* Ctrl+Z */
+    app_step(&a);
+    ASSERT_FALSE(brd_edit_dirty(a.sess.doc, a.sess.saved_once));
+
+    tty_app_close(&a);
+}
+
+/* Save, type, undo: clean again and Ctrl+Q exits without a prompt. */
+UTEST(TtyApp, SaveUndoCleansAndQuits)
+{
+    FakeOps f;
+    fake_init(&f);
+    TempDir td;
+    ASSERT_TRUE(td_make(&td));
+    td_write(&td, "doc.txt", "abc\n");
+
+    BrdTtyApp a;
+    BrdTtyOps ops = fake_ops(&f);
+    ASSERT_TRUE(tty_app_init(&a, &ops));
+    a.gutter = false;
+    ASSERT_TRUE(tty_app_load(&a, td_path(&td, "doc.txt", (char[300]){0},
+                                         300)));
+    app_feed(&a, "X");
+    app_step(&a);
+    app_feed(&a, "\x13");       /* Ctrl+S */
+    app_step(&a);
+    ASSERT_FALSE(brd_edit_dirty(a.sess.doc, a.sess.saved_once));
+    app_feed(&a, "Y");
+    app_step(&a);
+    ASSERT_TRUE(brd_edit_dirty(a.sess.doc, a.sess.saved_once));
+    app_feed(&a, "\x1a");       /* Ctrl+Z */
+    app_step(&a);
+    ASSERT_FALSE(brd_edit_dirty(a.sess.doc, a.sess.saved_once));
+    app_feed(&a, "\x11");       /* Ctrl+Q */
+    app_step(&a);
+    ASSERT_TRUE(a.quit);
+
+    tty_app_close(&a);
+}
+
 UTEST(TtyApp, SaveWithoutPathErrors)
 {
     FakeOps f;
