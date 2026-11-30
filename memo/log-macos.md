@@ -11,3 +11,19 @@
 **Тесты и гейт.** `test_edit_mac`: word/line click + word-drag, goToLine (clamp/селекция/no-undo), deleteLine (середина, строки выделения, последняя строка только очищается, undo), bracket cache (без языка пары нет, focus/настройка гасят и возвращают). `test_view_mac`: клики 2/3 и drag, goToLine/deleteLine через view, `debugBracketRects` (два литерала, выделение скрывает). `test_render_mac`: заливка `theme.bracket` поверх crosshair. `test_session_mac`: default/persist `highlight_brackets`. Debug `./build.sh Debug` + `ctest --test-dir build -LE perf` — **58/58**. Asan не гонялся: C-код не менялся, Swift-таргеты в Asan-дерево не входят.
 
 **Документы и ограничения.** `keys_mac.md` обновлён (`⌘L`, `⇧⌘K`, `⌃W`, double/triple, View → Highlight Brackets); `facts-macos.md` — список ключей SettingsStore. Живая приёмка не выполнялась: запуск `bred4.app` только с разрешения автора. Известные отличия: Alt+double-click остаётся block, Shift+double-click — extend (win на DBLCLK модификаторы игнорирует); Go to Line — app-modal alert, не sheet; пара скрывается при выделении, как в win (tty рисует поверх).
+
+## 2026-11-30 — живая приёмка P1 (mac): скобки, клики, Go to Line, Delete Line, Focus Other Pane
+
+**Окружение.** Разрешение автора получено; `open -n build/bred4.app --args /tmp/bred4-p1-live/accept.cpp` (PID 20909, файл — C++ из четырёх строк). CUA в этой сборке доставляет модификаторные аккорды (`cmd+l`, `shift+cmd+k`, `cmd+q`) и координатные клики только со `strategy: "event"`: обычный `auto`-клик не двигал каретку (попадал в (0,0) view), `event` — попадает точно. Скриншоты — CUA и `screencapture -x -R` с кропом (PNG показывает light-blue заливку там, где JPEG её скрадывает).
+
+**Скобки.** Каретка на `(` строки 2 (статус `Ln 2, Col 13 U+0028`) — обе скобки пары подсвечены light-blue, в том числе поверх crosshair. View → Highlight Brackets снял заливку, `settings.ini` получил `highlight_brackets=0`; повторное включение вернуло заливку и `=1` (persist проверен). В созданной split-панели пара тоже подсвечивается; после `Ctrl+W` заливка остаётся только в сфокусированной панели.
+
+**Double/triple click.** Двойной клик (strategy event) по `int` строки 2 выделил ровно слово: синий прямоугольник, статус `Ln 2, Col 8` (каретка в конце слова), ввод `Q` заменил всё слово, соседняя панель синхронизировалась. Тройной клик выделил всю логическую строку; `Cmd+Z` вернул исходный текст. Один синтетический `click_count=3` дал лишнюю пустую строку перед `return` — headless-тест `testLineClickReplace` (lineClick + insertText, число строк не меняется) зелёный, то есть это артефакт синтетической последовательности CUA, а не core/mac-логики.
+
+**Go to Line.** Edit → Go to Line… открыл alert (prefill текущей строки), `setValue` + Return перевёл каретку на строку 4 (`Ln 4, Col 1 U+007D`); `Cmd+L` из редактора открыл тот же prompt с prefill `4`. Пункт серый на пустом документе (guard `brd_doc_has_text`).
+
+**Delete Line.** Edit → Delete Line удалил строку 4 (`}`) в обеих панелях, каретка осталась на пустой строке 4, `Cmd+Z` вернул `}`; `Shift+Cmd+K` удалил ту же строку тем же путём и `Cmd+Z` восстановил. Undo после отмены оставляет dirty-флаг (известное поведение core), на диск ничего не писалось.
+
+**Focus Other Pane.** View → Focus Other Pane создал split (вторая панель с видом активной) и сфокусировал её; повторный вызов и `Ctrl+W` вернули фокус (статус сменился на `Ln 5, Col 1` — каретка неактивной панели). Скобки в неактивной панели погашены.
+
+**Завершение.** `Cmd+Q` дал штатный dirty-промпт Save / Don’t Save / Cancel; Don’t Save закрыл приложение, unified log: `flo exit: 0 live blocks, 0 bytes`. Файл на диске не менялся. Ошибка CUA `list_windows` после выхода — процесс уже завершён, не отзыв Accessibility.
