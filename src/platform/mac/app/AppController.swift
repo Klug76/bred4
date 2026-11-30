@@ -276,6 +276,54 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         rebuildRecentMenu()
     }
 
+    /* File → Reload re-reads the path with the session's current encoding;
+     * Reload As passes nil for Auto-detect or an explicit encoding. A
+     * successful reload replaces the session but keeps every pane's source
+     * anchor (caret/scroll) and the active pane. */
+    @objc func reloadDocument(_ sender: Any?) {
+        _ = reloadDocument(encoding: session?.encoding, confirmDirty: true)
+    }
+
+    @objc func reloadAs(_ sender: NSMenuItem) {
+        let tag = Int32(sender.tag)
+        let encoding = tag < 0 ? nil
+            : (brd_enc_is_valid(tag) ? BrdEncoding(UInt32(tag)) : nil)
+        _ = reloadDocument(encoding: encoding, confirmDirty: true)
+    }
+
+    @discardableResult
+    private func reloadDocument(encoding: BrdEncoding?,
+                                confirmDirty: Bool) -> Bool {
+        guard let session = session, let path = session.path else {
+            NSSound.beep()
+            return false
+        }
+        commitComposition()
+        if confirmDirty && documentDirty {
+            guard confirmDestructiveAction() else { return false }
+        }
+        guard let old = self.session, old.path == path else { return false }
+
+        var opts = BrdSaveOpts()
+        opts.encoding = old.encoding
+        opts.eol_override = old.eolPolicy
+        opts.bom = old.bom
+        let views = panes.map { $0.state?.captureReloadView(diskOpts: opts) }
+        let activeIndex = panes.firstIndex { $0 === activePane } ?? 0
+
+        let fresh: MacSession
+        do {
+            fresh = try MacSession.openChecked(path: path, encoding: encoding)
+        } catch {
+            showFileError("Could not reload",
+                          name: (path as NSString).lastPathComponent,
+                          error: error, writing: false)
+            return false
+        }
+        install(fresh, restoreViews: views, activeIndex: activeIndex)
+        return true
+    }
+
     /* The session's language policy: master switches plus the per-file-type
      * overrides, applied to every open pane. */
     private func applyLanguagePolicies(to session: MacSession) {
@@ -559,11 +607,16 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
 
     private func write(_ session: MacSession, to target: String,
                        encoding: BrdEncoding? = nil,
-                       bom: Bool? = nil) -> Bool {
+                       bom: Bool? = nil,
+                       overwrite: Bool = false) -> Bool {
         let stats: BrdSaveStats
         do {
             stats = try session.saveChecked(to: target, encoding: encoding,
-                                            bom: bom)
+                                            bom: bom, overwrite: overwrite)
+        } catch let conflict as MacSaveConflict {
+            return handleSaveConflict(conflict, session: session,
+                                      target: target,
+                                      encoding: encoding, bom: bom)
         } catch {
             showFileError("Could not save",
                           name: (target as NSString).lastPathComponent,
@@ -578,6 +631,49 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         rebuildRecentMenu()
         reportSave(stats, session: session)
         return true
+    }
+
+    /* The user decides which copy wins. Cancel is the default button.
+     * Reload abandons the save and keeps the window open (win behaviour);
+     * Save Over retries with the conflict guard disarmed. */
+    private func handleSaveConflict(_ conflict: MacSaveConflict,
+                                    session: MacSession, target: String,
+                                    encoding: BrdEncoding?,
+                                    bom: Bool?) -> Bool {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        switch conflict {
+        case .removed:
+            alert.messageText = "The file was deleted on disk."
+            alert.informativeText = "Save over to recreate it?"
+            _ = alert.addButton(withTitle: "Cancel")
+            let save = alert.addButton(withTitle: "Save Over")
+            save.hasDestructiveAction = true
+            if alert.runModal() == .alertSecondButtonReturn {
+                return write(session, to: target, encoding: encoding,
+                             bom: bom, overwrite: true)
+            }
+            return false
+        case .changed:
+            alert.messageText = "The file has changed on disk."
+            alert.informativeText = "Choose which copy to keep. "
+                + "Reload from Disk discards your changes."
+            _ = alert.addButton(withTitle: "Cancel")
+            _ = alert.addButton(withTitle: "Reload from Disk")
+            let save = alert.addButton(withTitle: "Save Over")
+            save.hasDestructiveAction = true
+            switch alert.runModal() {
+            case .alertSecondButtonReturn:
+                _ = reloadDocument(encoding: session.encoding,
+                                   confirmDirty: false)
+                return false
+            case .alertThirdButtonReturn:
+                return write(session, to: target, encoding: encoding,
+                             bom: bom, overwrite: true)
+            default:
+                return false
+            }
+        }
     }
 
     /* The save layer replaces characters the target encoding cannot carry;
@@ -972,7 +1068,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
 
     /* MARK: - Session plumbing */
 
-    private func install(_ fresh: MacSession) {
+    /* Replace the document session. `restoreViews` is the reload path:
+     * every pane gets its captured reload anchor; nil keeps the regular
+     * Open behaviour (first pane restores its MRU view). `activeIndex`
+     * keeps the pane the user was editing. */
+    private func install(_ fresh: MacSession,
+                         restoreViews: [BrdViewPersist?]? = nil,
+                         activeIndex: Int? = nil) {
         saveViewState()
         for pane in panes {
             pane.state?.onDocNote = nil
@@ -1003,13 +1105,29 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
             panes[1].attach(session: fresh, state: state)
             wirePane(panes[1])
         }
-        activePane = panes.first
+        if let index = activeIndex, index >= 0, index < panes.count {
+            activePane = panes[index]
+        } else {
+            activePane = panes.first
+        }
         makeFindController()
         closeConfirmed = false
-        if let path = fresh.path {
+
+        if let views = restoreViews {
+            for (index, pane) in panes.enumerated() {
+                guard index < views.count, let persist = views[index],
+                      let state = pane.state else { continue }
+                let vp = pane.viewport()
+                state.syncWrap(widthCells: vp.cells, visibleRows: vp.rows)
+                state.restoreReloadView(persist)
+                pane.settleAfterViewRestore()
+            }
+        } else if let path = fresh.path {
             if let persist = mru?.view(for: path) {
                 view?.restorePersist(persist)
             }
+        }
+        if fresh.path != nil {
             saveViewState()
         }
         rebuildRecentMenu()
@@ -1181,6 +1299,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         if item.action == #selector(saveDocument(_:)) {
             return documentDirty
         }
+        if item.action == #selector(reloadDocument(_:))
+            || item.action == #selector(reloadAs(_:)) {
+            return session?.path != nil
+        }
         if item.action == #selector(copyFullPath(_:)) {
             return session?.path != nil
         }
@@ -1269,6 +1391,35 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         recentItem.submenu = recent
         fileMenu.addItem(recentItem)
         recentMenu = recent
+        fileMenu.addItem(.separator())
+        fileMenu.addItem(fileMenuItem("Reload",
+                                      #selector(reloadDocument(_:)), ""))
+        let reloadAsItem = NSMenuItem(title: "Reload As", action: nil,
+                                      keyEquivalent: "")
+        let reloadAsMenu = NSMenu(title: "Reload As")
+        let autoDetect = NSMenuItem(title: "Auto-detect",
+                                    action: #selector(reloadAs(_:)),
+                                    keyEquivalent: "")
+        autoDetect.tag = -1
+        autoDetect.target = self
+        reloadAsMenu.addItem(autoDetect)
+        reloadAsMenu.addItem(.separator())
+        var encList: UnsafePointer<BrdEncoding>?
+        var encCount = 0
+        brd_enc_list(&encList, &encCount)
+        if let encList = encList {
+            for i in 0..<encCount {
+                let encoding = encList[i]
+                let item = NSMenuItem(
+                    title: String(cString: brd_enc_name(encoding)),
+                    action: #selector(reloadAs(_:)), keyEquivalent: "")
+                item.tag = Int(encoding.rawValue)
+                item.target = self
+                reloadAsMenu.addItem(item)
+            }
+        }
+        reloadAsItem.submenu = reloadAsMenu
+        fileMenu.addItem(reloadAsItem)
         fileMenu.addItem(.separator())
         addFileItem(fileMenu, "Save", #selector(saveDocument(_:)), "s")
         let saveAs = fileMenuItem("Save As…", #selector(saveDocumentAs(_:)), "s")

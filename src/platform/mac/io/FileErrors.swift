@@ -44,6 +44,7 @@ enum FileErrors {
         case ENOSPC: return BRD_FILE_ERR_DISK_FULL
         case EFBIG: return BRD_FILE_ERR_TOO_LARGE
         case ENAMETOOLONG: return BRD_FILE_ERR_NAME_TOO_LONG
+        case ELOOP: return BRD_FILE_ERR_BAD_NAME
         case EBUSY, ETXTBSY: return BRD_FILE_ERR_IN_USE
         case EEXIST: return BRD_FILE_ERR_EXISTS
         case ENOMEM: return BRD_FILE_ERR_OUT_OF_MEMORY

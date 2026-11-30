@@ -125,4 +125,30 @@ extension EditState {
                               cells: max(1, viewportCells))
         _ = brd_edit_restore_persist(core, &p, &vp)
     }
+
+    /* Reload capture: the raw-source anchor survives a re-decode and is
+     * the win oracle for "same place in the file". A failed capture falls
+     * back to the plain persist (logic row/byte caret). */
+    func captureReloadView(diskOpts: BrdSaveOpts? = nil) -> BrdViewPersist? {
+        var p = BrdViewPersist()
+        var sticky = false
+        let ok: Bool
+        if var opts = diskOpts {
+            ok = brd_edit_capture_reload(core, &opts, &p, &sticky)
+        } else {
+            ok = brd_edit_capture_reload(core, nil, &p, &sticky)
+        }
+        guard ok else { return capturePersist(diskOpts: diskOpts) }
+        return p
+    }
+
+    /* Restore after a doc reload. The viewport is the wrap-layout floor
+     * (win_edit_wrap_viewport), not the reveal floor + 1; the caller runs
+     * syncWrap first so the layout is valid for the new document. */
+    func restoreReloadView(_ source: BrdViewPersist) {
+        var p = source
+        var vp = wrapViewport(rows: max(1, viewportRows),
+                              cells: max(1, viewportCells))
+        brd_edit_restore_reload(core, &p, &vp)
+    }
 }

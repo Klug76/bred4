@@ -1,6 +1,11 @@
 import Bred4Core
 import Foundation
 
+enum MacSaveConflict: Error {
+    case changed
+    case removed
+}
+
 /* Document lifetime owner: pool → BrdFile → BrdDoc, the path on disk and
  * the save metadata (encoding, BOM, EOL policy). The edit view borrows the
  * document through the session; file dialogs and prompts live in
@@ -281,9 +286,21 @@ final class MacSession {
      * NSError for the reason; a throw leaves the metadata untouched. */
     @discardableResult
     func saveChecked(to target: String, encoding newEncoding: BrdEncoding? = nil,
-                     bom newBom: Bool? = nil) throws -> BrdSaveStats {
+                     bom newBom: Bool? = nil,
+                     overwrite: Bool = false) throws -> BrdSaveStats {
         guard let doc = doc else {
             throw NSError(domain: NSPOSIXErrorDomain, code: Int(EIO))
+        }
+        if !overwrite, path == target, disk.state == .ok {
+            let current = MacFileStat.capture(target)
+            switch current.state {
+            case .missing:
+                throw MacSaveConflict.removed
+            case .ok where current != disk:
+                throw MacSaveConflict.changed
+            default:
+                break
+            }
         }
         let targetEncoding = newEncoding ?? encoding
         let targetBom = newBom ?? bom
@@ -299,10 +316,11 @@ final class MacSession {
         }
         let data = Data(bytes: raw, count: len)
         free(raw)
-        try data.write(to: URL(fileURLWithPath: target), options: .atomic)
+        try FileWriter.write(data, to: target)
         path = target
         encoding = targetEncoding
         bom = targetBom
+        disk = MacFileStat.capture(target)
         brd_doc_mark_saved(doc)
         pathDidChange()
         return stats
