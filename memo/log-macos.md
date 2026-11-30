@@ -75,3 +75,11 @@
 **Завершение.** Все экземпляры закрыты `⌘Q` без промпта; unified log `com.bred4.app`: `flo exit: 0 live blocks, 0 bytes` для каждой сессии (в reload-пути две строки — закрытие старого pool и финальный выход).
 
 **Не проверено.** `.inaccessible` (нужно менять права каталога) и визуальная точка заголовка; остальные пункты §7 плана пройдены. CUA: координатные клики и модификаторные аккорды — со `strategy: "event"`; активация окна для disk-check — штатным `open -a`.
+
+## 2026-11-30 — разбор docs/mac_end_session.md
+
+**Что полезно.** Причина завершения доступна в `applicationShouldTerminate` из current Apple Event (`kAEQuitReason`), поэтому backlog уточнён: session end определяется по атрибуту, а не по `NSWorkspace`-уведомлениям; `NSWorkspaceWillPowerOffNotification`/`SessionDidResignActive` остаются страховочными триггерами снимка (power-off отменить нельзя, fast user switching процесс не завершает). Подтверждён и текущий баг: `applicationShouldTerminate` показывает модальный dirty-пrompt и на logout, то есть может отменить завершение сессии. Снимок recovery должен лежать заранее: `applicationWillTerminate` не гарантирован.
+
+**Что не берём.** `NSTerminateLater` — запись синхронная; NSDocument/autosave/Versions — не наша модель (молчаливые записи в файл пользователя); «обычный Cmd+Q без диалога» — у нас notepad-модель с явным Save; Sudden/Automatic Termination — в `Info.plist` не объявлены, добавлять только вместе с dirty-счётчиком.
+
+**Правки к документу.** По SDK `kAEQuitReason` принимает `kAEReallyLogOut`/`kAEShutDown`/`kAERestart`/`kAEQuitAll`; `kAEShowRestartDialog`/`kAEShowShutdownDialog` — события к loginwindow, не причины quit. `kAEQuitAll` стоит сверить на практике. Backlog в `docs/PLAN.md` переписан под это; реализация не начиналась.
