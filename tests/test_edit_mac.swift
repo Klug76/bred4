@@ -13,6 +13,7 @@ struct TestEditMac {
         testVerticalGoal()
         testClickMapping()
         testWordLineClicks()
+        testLineClickReplace()
         testGoToLine()
         testDeleteLine()
         testBracketHighlight()
@@ -252,6 +253,23 @@ struct TestEditMac {
             MacTest.expectEq(state.view.sel_row1, Int32(1), "line click row1")
             MacTest.expectEq(state.view.sel_col0, Int32(0), "line click start")
             MacTest.expectEq(state.view.sel_col1, Int32(3), "line click end")
+        }
+    }
+
+    /* A triple-click selection replaced by typing must not move the line
+     * structure: the caret sits wherever the preceding click left it, and
+     * the selection owns only the row bytes. */
+    private static func testLineClickReplace() {
+        withDoc("one\ntwo\nthree") { doc in
+            let state = EditState(doc: doc)
+            state.click(row: 1, cell: 2)
+            state.lineClick(row: 1, cell: 2)
+            state.insertText("Z")
+            MacTest.expectEq(Int(doc.pointee.line_count), 3,
+                             "line replace keeps the line count")
+            MacTest.expectEq(line(doc, 0), "one", "line replace row 0")
+            MacTest.expectEq(line(doc, 1), "Z", "line replace row 1")
+            MacTest.expectEq(line(doc, 2), "three", "line replace row 2")
         }
     }
 
