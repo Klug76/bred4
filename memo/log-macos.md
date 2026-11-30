@@ -89,3 +89,9 @@
 **Что запланировано.** `docs/notes/plan_mac_end_session_2026-11-30.md`: mac-only контейнер вокруг `brd_doc_snapshot` (UTF-8 path, encoding/BOM/EOL, disk baseline, view persist), каталог `Application Support/Bred4/Recovery` с override `BRED4_RECOVERY_DIR`, per-process `rec-<pid>-<unix>.brd`, atomic write, debounce 3 с + resign-active/power-off, стартовый Restore/Discard. Session end — по `kAEQuitReason` (Swift API проверен `swiftc -typecheck`), без диалога, `NSTerminateNow`; обычный `⌘Q` — прежний prompt. Win32 и core не меняются.
 
 **Ключевые ограничения.** Заголовок снимка не stat’ит путь (fs policy): конфликт с диском всплывает при первом Save. v1 — только старт, File→Open recovery — follow-up. Порог автоснимка 16 MiB / forced 64 MiB; сбой записи на session end не блокирует выход. В плане §12 — шесть решений на подтверждение; реализация не начиналась.
+
+## 2026-11-30 — план работ mac end session
+
+**Решения.** §12 принят по рекомендациям: restore — `openWithRecovery` с win-паритетом для CLI/Open/Recent (no-arg — Restore/Discard), автоснимок 16 MiB / forced 64 MiB, сбой записи на session end не блокирует выход, `kAEQuitAll` пока не session end, битый снимок — `.bad`, debounce 3 с.
+
+**План работ.** В `docs/notes/plan_mac_end_session_2026-11-30.md` добавлен §13: M1 `RecoveryStore` + `QuitPolicy` (headless, контейнер/классификатор) → M2 `MacSession` recovered + dirty → M3 lifecycle (debounce, resign/power-off, удаление на save/reload/Don’t Save) → M4 `openWithRecovery` и стартовый restore → M5 `applicationShouldTerminate` по `kAEQuitReason` → M6 документы и гейты. У каждого milestone — файлы, тесты и критерий «готово»; win32 и core вне scope. Реализация не начиналась.
