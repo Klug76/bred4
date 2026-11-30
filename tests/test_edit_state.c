@@ -622,7 +622,7 @@ UTEST(EditState, MegaVerticalKeepsColumn)
     es_close(&e);
 }
 
-UTEST(EditState, MegaSetCaretCellFallsToEol)
+UTEST(EditState, MegaSetCaretCellRefuses)
 {
     es_fail = 0;
     EsEnv e;
@@ -630,9 +630,27 @@ UTEST(EditState, MegaSetCaretCellFallsToEol)
     ASSERT_TRUE(text != NULL);
     ASSERT_TRUE(es_open(&e, text));
     free(text);
+    /* open publishes the exact cells (recompute_max): a tab at the line
+     * end cannot be cheaply re-derived ("tab at/after the edit byte"),
+     * so the count goes genuinely unknown */
+    BrdEditInfo ei;
+    int nr, nc;
+    ASSERT_TRUE(brd_doc_insert_bytes(e.doc, 0, 300000, (const uint8_t *)"\t",
+                                     1, &ei, &nr, &nc));
+    ASSERT_TRUE((brd_doc_line(e.doc, 0)->flags & BRD_LF_CELLS_STALE) != 0);
     es_install(&e, 0, 0, 0, 100);
-    brd_edit_set_caret_cell(&e.st, 0, 5000000, -1, true);
-    es_expect_caret(&e, 0, 300000);
+    /* unknown ≠ past EOL: a far cell without a hint refuses and leaves
+     * the caret where it was */
+    ES_EXPECT(!brd_edit_set_caret_cell(&e.st, 0, 5000000, -1, true));
+    es_expect_caret(&e, 0, 100);
+    /* a known byte column still places, including the line end */
+    ES_EXPECT(brd_edit_set_caret_cell(&e.st, 0, 5000000, 12345, true));
+    es_expect_caret(&e, 0, 12345);
+    ES_EXPECT(brd_edit_set_caret_cell(&e.st, 0, 5000000, 300001, true));
+    es_expect_caret(&e, 0, 300001);
+    /* cell 0 resolves without the count */
+    ES_EXPECT(brd_edit_set_caret_cell(&e.st, 0, 0, -1, true));
+    es_expect_caret(&e, 0, 0);
     ASSERT_EQ(0, es_fail);
     es_close(&e);
 }

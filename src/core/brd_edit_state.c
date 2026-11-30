@@ -440,12 +440,15 @@ void brd_edit_set_caret(BrdEditState *st, int row, int col, bool update_goal)
  * column stays clamped to the line, and caret_voff remembers how far
  * the cell sits beyond the line's own cells. A cell inside the text
  * resolves back to a byte column through col_of_cell (unless the
- * caller supplies one). */
-void brd_edit_set_caret_cell(BrdEditState *st, int row, int32_t cell,
+ * caller supplies one). A stale mega-line count is "unknown", not
+ * "past EOL": a cell the grid cannot resolve refuses the placement
+ * (false, the caret is untouched) instead of parking at the line end;
+ * a known byte column or the goal window still place it. */
+bool brd_edit_set_caret_cell(BrdEditState *st, int row, int32_t cell,
                              int byte_col, bool update_goal)
 {
     BrdView *v = &st->view;
-    if (!v->doc) return;
+    if (!v->doc) return false;
     if (row >= v->doc->line_count) row = v->doc->line_count - 1;
     if (row < 0) row = 0;
     int len = (int)brd_doc_line_len(v->doc, row);
@@ -453,37 +456,36 @@ void brd_edit_set_caret_cell(BrdEditState *st, int row, int32_t cell,
 
     uint32_t cells_u = 0;
     int32_t cells = 0;
-    if (brd_grid_line_cells_bounded(v->doc, row, BRD_GRID_MARK_CELLS,
-                                    &cells_u))
+    bool known = brd_grid_line_cells_bounded(v->doc, row,
+                                             BRD_GRID_MARK_CELLS, &cells_u);
+    if (known)
         cells = (int32_t)cells_u;
-    else if (row == v->caret_row && v->caret_cell >= 0)
-        cells = v->caret_cell - v->caret_voff;
-    else if (byte_col >= 0 && byte_col < len)
-        cells = cell + 1;
-    else
-        cells = cell;
-
+    bool byte_known = byte_col >= 0 && byte_col <= len;
     bool keep_cell = v->vspace && !wrap_on(st);
-    if (cell < cells) {
-        if (!keep_cell) {
-            int col = byte_col;
-            if (col < 0 || col > len) col = col_of_cell(st, row, cell);
-            brd_edit_set_caret(st, row, col < 0 ? len : col, update_goal);
-            return;
-        }
-        if (byte_col < 0 || byte_col > len)
+
+    if (known && cell >= cells) {
+        /* past EOL, proven by the exact count */
+        if (!byte_known) byte_col = len;
+    } else {
+        /* inside the line, or the count is unknown: the byte column or
+         * the goal window must resolve the cell */
+        if (!byte_known) {
             byte_col = col_of_cell(st, row, cell);
-        if (byte_col < 0) byte_col = len;
-    } else if (byte_col < 0 || byte_col > len) {
-        byte_col = len;
+            if (byte_col < 0) return false;
+        }
+        if (!keep_cell) {
+            brd_edit_set_caret(st, row, byte_col, update_goal);
+            return true;
+        }
     }
     v->caret_row  = row;
     v->caret_col  = byte_col;
     v->caret_cell = cell;
-    v->caret_voff = cell > cells ? cell - cells : 0;
+    v->caret_voff = known && cell > cells ? cell - cells : 0;
     v->caret_affinity = BRD_WRAP_AFFINITY_START;
     if (update_goal) goal_of_caret(st);
     bracket_refresh(st);
+    return true;
 }
 
 /* ── scroll ─────────────────────────────────────────────────────────── */
@@ -1376,10 +1378,14 @@ bool brd_edit_move(BrdEditState *st, BrdEditMove cmd, bool extend,
     if (vertical && !bound_jump && !wrap_on(st) && v->vspace)
         vcell = st->goal_cell < 0 ? 0 : st->goal_cell;
 
-    if (vcell >= 0)
-        brd_edit_set_caret_cell(st, row, vcell, -1, !vertical);
-    else
+    if (vcell >= 0) {
+        /* a cell the stale line refuses drops the exact cell but keeps
+         * the arm's resolved column */
+        if (!brd_edit_set_caret_cell(st, row, vcell, -1, !vertical))
+            brd_edit_set_caret(st, row, col, !vertical);
+    } else {
         brd_edit_set_caret(st, row, col, !vertical);
+    }
     if (extend)
         brd_view_set_stream(v, st->anchor_row, st->anchor_col,
                             row, v->caret_col);
@@ -2372,14 +2378,17 @@ static void es_clamp_hit(const BrdEditState *st, const BrdEditHit *hit,
 }
 
 /* Place the caret from a platform hit: the vspace path keeps the clicked
- * cell, the wrap path keeps the row edge affinity. */
+ * cell, the wrap path keeps the row edge affinity. A cell the stale line
+ * refuses falls back to the hit's byte column. */
 static void es_place_hit(BrdEditState *st, const BrdEditHit *hit)
 {
     BrdView *v = &st->view;
-    if (!wrap_on(st) && v->vspace && hit->cell >= 0)
-        brd_edit_set_caret_cell(st, hit->row, hit->cell, -1, true);
-    else
+    if (!wrap_on(st) && v->vspace && hit->cell >= 0) {
+        if (!brd_edit_set_caret_cell(st, hit->row, hit->cell, -1, true))
+            brd_edit_set_caret(st, hit->row, hit->col, true);
+    } else {
         brd_edit_set_caret(st, hit->row, hit->col, true);
+    }
     if (wrap_on(st))
         v->caret_affinity = hit->affinity == BRD_WRAP_AFFINITY_END
             ? BRD_WRAP_AFFINITY_END : BRD_WRAP_AFFINITY_START;
@@ -3889,7 +3898,11 @@ static void es_block_finish(BrdEditState *st, int row, int32_t cell,
     v->caret_cell = -1;
     v->caret_voff = 0;
     if (!wrap_on(st) && v->vspace) {
-        brd_edit_set_caret_cell(st, row, cell, -1, true);
+        /* a cell the stale line refuses lands on the block helper's
+         * clamp (line_len), like the non-vspace branch */
+        if (!brd_edit_set_caret_cell(st, row, cell, -1, true))
+            brd_edit_set_caret(st, row,
+                               es_block_col_of_cell(v->doc, row, cell), true);
     } else {
         brd_edit_set_caret(st, row,
                            es_block_col_of_cell(v->doc, row, cell), true);
