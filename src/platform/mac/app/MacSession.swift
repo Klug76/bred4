@@ -335,18 +335,29 @@ final class MacSession {
         guard let doc = doc else {
             throw NSError(domain: NSPOSIXErrorDomain, code: Int(EIO))
         }
-        if !overwrite, path == target, disk.state == .ok {
-            let current = MacFileStat.capture(target)
-            switch current.state {
-            case .missing:
-                throw MacSaveConflict.removed
-            case .ok where current != disk:
-                throw MacSaveConflict.changed
+        if !overwrite, path == target {
+            switch disk.state {
             case .ok:
-                break
+                let current = MacFileStat.capture(target)
+                switch current.state {
+                case .missing:
+                    throw MacSaveConflict.removed
+                case .ok where current != disk:
+                    throw MacSaveConflict.changed
+                case .ok:
+                    break
+                case .inaccessible:
+                    /* cannot verify the target: ask instead of writing blind */
+                    throw MacSaveConflict.unverified
+                }
+            case .missing:
+                /* The baseline was captured while the file was gone
+                 * (recovered buffer): a reappeared file is a conflict. */
+                if MacFileStat.capture(target).state != .missing {
+                    throw MacSaveConflict.changed
+                }
             case .inaccessible:
-                /* cannot verify the target: ask instead of writing blind */
-                throw MacSaveConflict.unverified
+                break
             }
         }
         let targetEncoding = newEncoding ?? encoding

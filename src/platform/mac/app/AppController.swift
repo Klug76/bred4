@@ -67,6 +67,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
     private var closeConfirmed = false
     private var evictTimer: Timer?
     private var diskCheckInProgress = false
+    private let recovery = RecoveryStore()
+    private var recoveryTimer: Timer?
+    private var recoveryWriteInProgress = false
 
     private var appName: String {
         (Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String)
@@ -80,17 +83,15 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
     func applicationDidFinishLaunching(_ notification: Notification) {
         let argPath = CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : nil
         var launchFailure: NSError?
-        var session: MacSession?
+        let launched: MacSession?
         if let argPath = argPath {
-            do {
-                session = try MacSession.openChecked(path: argPath)
-            } catch {
-                launchFailure = error as NSError
-            }
+            launched = startupSession(requested: argPath, failure: &launchFailure)
+        } else {
+            launched = startupUntitled()
         }
-        if session == nil { session = MacSession.untitled() }
-        guard let session = session else { return }
+        guard let session = launched ?? MacSession.untitled() else { return }
         self.session = session
+        observePowerEvents()
         applyLanguagePolicies(to: session)
 
         let values = settings?.values ?? MacSettings()
@@ -147,7 +148,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
 
         window = win
         makeFindController()
-        if let path = session.path {
+        if let persist = session.recoveryView {
+            view.restorePersist(persist)
+        } else if let path = session.path {
             if let persist = mru?.view(for: path) {
                 view.restorePersist(persist)
             }
@@ -197,6 +200,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         checkDiskOnActivate()
     }
 
+    /* A quick snapshot whenever the app loses focus: the debounce timer may
+     * still be waiting when the system starts a logout. */
+    func applicationDidResignActive(_ notification: Notification) {
+        flushRecovery(force: true)
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         closeSession()
     }
@@ -205,8 +214,21 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         closeConfirmed || confirmDestructiveAction()
     }
 
+    /* Only a quit Apple Event carries kAEQuitReason; loginwindow sets a
+     * logout/shutdown/restart reason there. That path must never show a
+     * modal prompt: it would cancel the session end. */
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        confirmDestructiveAction() ? .terminateNow : .terminateCancel
+        let reason = MacQuitPolicy.currentReason()
+        if let reason = reason {
+            MacLog.event("quit reason: \(MacQuitPolicy.name(reason))"
+                         + " session-ending=\(MacQuitPolicy.isSessionEnding(reason))")
+        }
+        if MacQuitPolicy.isSessionEnding(reason) {
+            if documentDirty { flushRecovery(force: true) }
+            closeConfirmed = true
+            return .terminateNow
+        }
+        return confirmDestructiveAction() ? .terminateNow : .terminateCancel
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
@@ -305,6 +327,252 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         }
     }
 
+    /* MARK: - Recovery */
+
+    private enum RecoveryChoice {
+        case restore
+        case disk
+        case cancel
+    }
+
+    private enum PrepareOutcome {
+        case prepared(MacSession, deleteCandidate: URL?)
+        case cancelled
+        case failed
+    }
+
+    /* Startup with a path: a container for that exact path wins; a
+     * changed/missing disk baseline asks which copy to keep. The header
+     * path is never stat-ed, only the requested one. */
+    private func startupSession(requested: String,
+                                failure: inout NSError?) -> MacSession? {
+        guard let candidate = recovery.newest(forPath: requested) else {
+            return openDisk(requested, failure: &failure)
+        }
+        let current = MacFileStat.capture(requested)
+        let choice = MacRestorePolicy.decide(
+            hasCandidate: true, requested: true,
+            diskMatches: current == candidate.info.disk)
+        switch promptRecovery(diverged: choice == .offerBufferSwap,
+                              allowCancel: true) {
+        case .restore:
+            if let restored = recover(candidate, path: requested) {
+                MacLog.event("recovery: restored "
+                             + PathBrief.brief(requested, maxChars: 60))
+                return restored
+            }
+            return openDisk(requested, failure: &failure)
+        case .disk:
+            guard let disk = openDisk(requested, failure: &failure) else {
+                return nil
+            }
+            _ = recovery.delete(candidate.url)
+            return disk
+        case .cancel:
+            /* "Not now": the container stays for the next launch. */
+            return openDisk(requested, failure: &failure)
+        }
+    }
+
+    /* No-arg launch: the newest container is offered as Restore/Discard.
+     * Its stored path becomes the save target after Restore but is not
+     * stat-ed (it is metadata, fs policy class 3). */
+    private func startupUntitled() -> MacSession? {
+        guard let candidate = recovery.newest() else { return nil }
+        switch promptRecovery(diverged: false, allowCancel: true) {
+        case .restore:
+            let path = candidate.info.path.isEmpty ? nil : candidate.info.path
+            if let restored = recover(candidate, path: path) {
+                MacLog.event("recovery: restored untitled")
+                return restored
+            }
+        case .disk:
+            _ = recovery.delete(candidate.url)
+        case .cancel:
+            break
+        }
+        return nil
+    }
+
+    private func promptRecovery(diverged: Bool,
+                                allowCancel: Bool) -> RecoveryChoice {
+        if window == nil { NSApp.activate(ignoringOtherApps: true) }
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        if diverged {
+            alert.messageText = "The file has changed on disk since the "
+                + "unsaved changes were captured."
+            alert.informativeText = "Choose which copy to keep."
+            alert.addButton(withTitle: "Restore Buffer")
+            alert.addButton(withTitle: "Open from Disk")
+        } else {
+            alert.messageText = "Unsaved changes were recovered."
+            alert.informativeText = "Restore the recovered buffer?"
+            alert.addButton(withTitle: "Restore")
+            alert.addButton(withTitle: "Discard")
+        }
+        if allowCancel {
+            alert.addButton(withTitle: "Cancel")
+        }
+        switch alert.runModal() {
+        case .alertFirstButtonReturn: return .restore
+        case .alertSecondButtonReturn: return .disk
+        default: return .cancel
+        }
+    }
+
+    private func recover(_ candidate: RecoveryStore.Candidate,
+                         path: String?) -> MacSession? {
+        guard let loaded = recovery.load(candidate) else {
+            _ = recovery.quarantine(candidate.url)
+            return nil
+        }
+        return MacSession(recovered: loaded, path: path)
+    }
+
+    /* Open/Recent: decide the recovery question and load the chosen copy
+     * before the dirty prompt, so a cancelled prompt never arms a silent
+     * close. The candidate is deleted only after the user confirmed the
+     * replacement. */
+    private func prepareOpen(path: String, encoding: BrdEncoding?,
+                             name: String) -> PrepareOutcome {
+        guard let candidate = recovery.newest(forPath: path) else {
+            do {
+                return .prepared(
+                    try MacSession.openChecked(path: path, encoding: encoding),
+                    deleteCandidate: nil)
+            } catch {
+                showFileError("Could not open", name: name, error: error,
+                              writing: false)
+                return .failed
+            }
+        }
+        let current = MacFileStat.capture(path)
+        let choice = MacRestorePolicy.decide(
+            hasCandidate: true, requested: true,
+            diskMatches: current == candidate.info.disk)
+        switch promptRecovery(diverged: choice == .offerBufferSwap,
+                              allowCancel: true) {
+        case .cancel:
+            return .cancelled
+        case .restore:
+            if let restored = recover(candidate, path: path) {
+                MacLog.event("recovery: restored "
+                             + PathBrief.brief(path, maxChars: 60))
+                return .prepared(restored, deleteCandidate: nil)
+            }
+            /* The container was quarantined: use the disk copy. */
+            do {
+                return .prepared(
+                    try MacSession.openChecked(path: path, encoding: encoding),
+                    deleteCandidate: nil)
+            } catch {
+                showFileError("Could not open", name: name, error: error,
+                              writing: false)
+                return .failed
+            }
+        case .disk:
+            do {
+                let disk = try MacSession.openChecked(path: path,
+                                                      encoding: encoding)
+                return .prepared(disk, deleteCandidate: candidate.url)
+            } catch {
+                showFileError("Could not open", name: name, error: error,
+                              writing: false)
+                return .failed
+            }
+        }
+    }
+
+    private func openDisk(_ path: String,
+                          failure: inout NSError?) -> MacSession? {
+        do {
+            return try MacSession.openChecked(path: path)
+        } catch {
+            failure = error as NSError
+            return nil
+        }
+    }
+
+    /* The invariant is "a container exists while the document is dirty":
+     * a clean buffer deletes it, a dirty one rewrites it in place. */
+    @discardableResult
+    private func flushRecovery(force: Bool = false) -> Bool {
+        guard !recoveryWriteInProgress,
+              let session = session, let doc = session.doc else { return false }
+        guard documentDirty else {
+            session.discardRecovery(recovery)
+            return true
+        }
+        commitComposition()
+        let bytes = brd_doc_text_bytes(doc)
+        let limit: UInt64 = (force ? 64 : 16) * 1024 * 1024
+        guard bytes <= limit else {
+            MacLog.event("recovery: skipped \(bytes) bytes "
+                         + "(limit \(limit))")
+            return false
+        }
+        let pane = activePane ?? view
+        var persist = pane?.capturePersist() ?? BrdViewPersist()
+        if !brd_view_persist_valid(&persist) {
+            brd_view_persist_init(&persist)
+            persist.flags = BRD_VIEW_HAS_CARET
+        }
+        recoveryWriteInProgress = true
+        defer { recoveryWriteInProgress = false }
+        guard let url = recovery.write(doc: doc,
+                                       info: session.recoveryInfo(view: persist),
+                                       replacing: session.recoveryURL) else {
+            return false
+        }
+        session.noteRecoveryWritten(url)
+        return true
+    }
+
+    private func scheduleRecovery() {
+        recoveryTimer?.invalidate()
+        let timer = Timer(timeInterval: 3.0, repeats: false) { [weak self] _ in
+            guard let self = self else { return }
+            self.recoveryTimer = nil
+            self.flushRecovery()
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        recoveryTimer = timer
+    }
+
+    private func cancelRecoveryTimer() {
+        recoveryTimer?.invalidate()
+        recoveryTimer = nil
+    }
+
+    private func discardRecovery() {
+        cancelRecoveryTimer()
+        session?.discardRecovery(recovery)
+    }
+
+    private func observePowerEvents() {
+        let center = NSWorkspace.shared.notificationCenter
+        center.addObserver(self, selector: #selector(workspaceWillPowerOff(_:)),
+                           name: NSWorkspace.willPowerOffNotification,
+                           object: nil)
+        center.addObserver(self,
+                           selector: #selector(workspaceSessionResigned(_:)),
+                           name: NSWorkspace.sessionDidResignActiveNotification,
+                           object: nil)
+    }
+
+    /* power-off cannot be vetoed: this is the last chance to snapshot. The
+     * quit Apple Event remains the primary session-end signal. */
+    @objc private func workspaceWillPowerOff(_ notification: Notification) {
+        MacLog.event("workspace: power off")
+        flushRecovery(force: true)
+    }
+
+    /* Fast user switching: the process keeps running, no termination. */
+    @objc private func workspaceSessionResigned(_ notification: Notification) {
+        flushRecovery(force: true)
+    }
+
     /* MARK: - File actions */
 
     @objc func newDocument(_ sender: Any?) {
@@ -316,28 +584,27 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         install(fresh)
     }
 
-    /* The file is opened before the dirty prompt: answering "Don't Save"
-     * and then cancelling the panel must not leave the current document
-     * armed for a silent close. */
+    /* The chosen copy is loaded before the dirty prompt: answering "Don't
+     * Save" and then cancelling a later step must not leave the current
+     * document armed for a silent close. */
     @objc func openDocument(_ sender: Any?) {
         let panel = NSOpenPanel()
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        let opened: MacSession
-        do {
-            opened = try MacSession.openChecked(path: url.path)
-        } catch {
-            showFileError("Could not open", name: url.lastPathComponent,
-                          error: error, writing: false)
+        switch prepareOpen(path: url.path, encoding: nil,
+                           name: url.lastPathComponent) {
+        case .cancelled, .failed:
             return
+        case .prepared(let opened, let deleteCandidate):
+            guard confirmDestructiveAction() else {
+                opened.close()
+                return
+            }
+            if let url = deleteCandidate { _ = recovery.delete(url) }
+            install(opened)
         }
-        guard confirmDestructiveAction() else {
-            opened.close()
-            return
-        }
-        install(opened)
     }
 
     @objc func saveDocument(_ sender: Any?) {
@@ -361,24 +628,24 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         let stored = mru?.encoding(for: path) ?? -1
         let encoding: BrdEncoding? = brd_enc_is_valid(Int32(stored))
             ? BrdEncoding(UInt32(stored)) : nil
-        let opened: MacSession
-        do {
-            opened = try MacSession.openChecked(path: path, encoding: encoding)
-        } catch {
+        switch prepareOpen(path: path, encoding: encoding,
+                           name: PathBrief.brief(path, maxChars: 60)) {
+        case .cancelled:
+            return
+        case .failed:
             mru?.remove(path: path)
             rebuildRecentMenu()
-            showFileError("Could not open",
-                          name: PathBrief.brief(path, maxChars: 60),
-                          error: error, writing: false)
             return
+        case .prepared(let opened, let deleteCandidate):
+            MacLog.event("open recent: \(PathBrief.brief(path, maxChars: 60))"
+                         + " enc \(String(cString: brd_enc_name(opened.encoding)))")
+            guard confirmDestructiveAction() else {
+                opened.close()
+                return
+            }
+            if let url = deleteCandidate { _ = recovery.delete(url) }
+            install(opened)
         }
-        MacLog.event("open recent: \(PathBrief.brief(path, maxChars: 60))"
-                     + " enc \(String(cString: brd_enc_name(opened.encoding)))")
-        guard confirmDestructiveAction() else {
-            opened.close()
-            return
-        }
-        install(opened)
     }
 
     @objc func clearRecent(_ sender: Any?) {
@@ -428,8 +695,15 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
             showFileError("Could not reload",
                           name: (path as NSString).lastPathComponent,
                           error: error, writing: false)
+            /* The prompt may have authorized discarding; the document is
+             * still the live one, so dis-arm the close and restore its
+             * container. */
+            closeConfirmed = false
+            flushRecovery(force: true)
             return false
         }
+        cancelRecoveryTimer()
+        old.discardRecovery(recovery)
         install(fresh, restoreViews: views, activeIndex: activeIndex)
         MacLog.event("reload: \(PathBrief.brief(path, maxChars: 60))"
                      + " enc \(String(cString: brd_enc_name(fresh.encoding)))")
@@ -796,6 +1070,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
                           error: error, writing: true)
             return false
         }
+        cancelRecoveryTimer()
+        session.discardRecovery(recovery)
         applyLanguagePolicies(to: session)
         let vspace = settings?.vspace(forPath: session.path) ?? false
         for pane in panes { pane.setVirtualSpace(vspace) }
@@ -1264,6 +1540,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
     private func install(_ fresh: MacSession,
                          restoreViews: [BrdViewPersist?]? = nil,
                          activeIndex: Int? = nil) {
+        cancelRecoveryTimer()
         saveViewState()
         for pane in panes {
             pane.state?.onDocNote = nil
@@ -1314,6 +1591,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
                 state.restoreReloadView(persist)
                 pane.settleAfterViewRestore()
             }
+        } else if let persist = fresh.recoveryView {
+            view?.restorePersist(persist)
         } else if let path = fresh.path {
             if let persist = mru?.view(for: path) {
                 view?.restorePersist(persist)
@@ -1329,6 +1608,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
     }
 
     private func closeSession() {
+        cancelRecoveryTimer()
         evictTimer?.invalidate()
         evictTimer = nil
         cancelFindQuery()
@@ -1407,6 +1687,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
             other.refreshAfterForeignEdit()
         }
         updateTitle()
+        scheduleRecovery()
         if activePane === pane { pane.refreshStatus() }
         if findController?.inSelection == true {
             /* byte columns of the snapshot no longer anchor after an edit */
@@ -1461,6 +1742,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
             closeConfirmed = true
             return true
         case .alertThirdButtonReturn:
+            discardRecovery()
             closeConfirmed = true
             return true
         default:
