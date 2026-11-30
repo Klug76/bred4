@@ -343,6 +343,9 @@ if (BRED4_MAC_SWIFT)
     src/platform/mac/io/FileState.swift
     src/platform/mac/io/FileWriter.swift
     src/platform/mac/io/DiskPolicy.swift
+    src/platform/mac/io/QuitPolicy.swift
+    src/platform/mac/io/RecoveryStore.swift
+    src/platform/mac/io/RestorePolicy.swift
     res/bred4.icns
     tests/posix_vmem.c)
   target_include_directories(bred4_mac PRIVATE
@@ -388,6 +391,9 @@ if (BRED4_MAC_SWIFT)
     src/platform/mac/io/FileState.swift
     src/platform/mac/io/FileWriter.swift
     src/platform/mac/io/DiskPolicy.swift
+    src/platform/mac/io/QuitPolicy.swift
+    src/platform/mac/io/RecoveryStore.swift
+    src/platform/mac/io/RestorePolicy.swift
     src/platform/mac/edit/EditState.swift
     src/platform/mac/edit/EditState+Movement.swift
     src/platform/mac/edit/EditState+Editing.swift
@@ -423,6 +429,7 @@ if (BRED4_MAC_SWIFT)
   bred4_add_test_mac(test_find_mac)
   bred4_add_test_mac(test_view_mac)
   bred4_add_test_mac(test_monkey_mac)
+  bred4_add_test_mac(test_recovery_mac)
   bred4_add_test_mac(test_perf_mac)
 
   # Perf budgets are asserted only in the perf pass (mirrors the Win32

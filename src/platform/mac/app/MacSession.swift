@@ -18,6 +18,14 @@ final class MacSession {
     private(set) var state: EditState?
     private(set) var path: String?
     private(set) var disk: MacFileStat = .inaccessible
+    /* A session restored from a recovery container stays dirty until the
+     * first save, even though its history is empty. */
+    private(set) var recovered = false
+    /* The container this session rewrites; nil until the first snapshot. */
+    private(set) var recoveryURL: URL?
+    /* The pane view captured with the container (applied once the window
+     * has its real geometry). */
+    private(set) var recoveryView: BrdViewPersist?
     /* Snapshot the user was already told about (Keep/Not Now/missing);
      * a newer snapshot asks again. Cleared by a successful save. */
     var lastDiskNotice: MacFileStat?
@@ -58,8 +66,33 @@ final class MacSession {
         applyLanguage()
     }
 
-    static func untitled() -> MacSession? {
-        guard let loaded = DocLoader.createEmpty() else { return nil }
+    /* A restored buffer borrows the snapshot's document and file but takes
+     * the save metadata from the container header. mark_loaded is not
+     * called: the dirty marker must stay set until the first save. */
+    init?(recovered loaded: RecoveryStore.Loaded, path: String?) {
+        pool = loaded.pool
+        file = loaded.file
+        doc = loaded.doc
+        disk = loaded.info.disk
+        self.path = path
+        recovered = true
+        recoveryURL = loaded.url
+        recoveryView = loaded.info.view
+        encoding = loaded.info.encoding
+        bom = loaded.info.bom
+        eolPolicy = loaded.info.eolPolicy
+        guard let doc = doc else {
+            close()
+            return nil
+        }
+        if eolPolicy != BRD_EOL_NONE { doc.pointee.paste_eol = eolPolicy }
+        state = EditState(doc: doc, clipboard: SystemClipboard())
+        autoLanguage = Self.detectLanguage(path: self.path, doc: doc,
+                                           isBinary: file?.pointee.is_binary ?? false)
+        applyLanguage()
+    }
+
+    static func untitled() -> MacSession? {        guard let loaded = DocLoader.createEmpty() else { return nil }
         return MacSession(loaded: loaded, path: nil)
     }
 
@@ -86,8 +119,9 @@ final class MacSession {
     }
 
     /* The saved marker lives in the document, so this answers for every
-     * pane of the session. */
-    var dirty: Bool { doc.map { brd_edit_dirty($0, false) } ?? false }
+     * pane of the session. A recovered buffer has no saved state id yet:
+     * saved_once is the sticky dirty marker Win32 also installs. */
+    var dirty: Bool { doc.map { brd_edit_dirty($0, recovered) } ?? false }
     /* A divergence the user was already told about but never resolved;
      * Save stays available even when the content is clean. */
     var diskPending: Bool {
@@ -343,6 +377,30 @@ final class MacSession {
     func save(to target: String, encoding newEncoding: BrdEncoding? = nil,
               bom newBom: Bool? = nil) -> BrdSaveStats? {
         try? saveChecked(to: target, encoding: newEncoding, bom: newBom)
+    }
+
+    /* The container metadata for the current buffer; the caller supplies
+     * the view captured from the active pane. */
+    func recoveryInfo(view: BrdViewPersist) -> RecoveryStore.Info {
+        var info = RecoveryStore.Info()
+        info.path = path ?? ""
+        info.encoding = encoding
+        info.bom = bom
+        info.eolPolicy = eolPolicy
+        info.disk = disk
+        info.view = view
+        return info
+    }
+
+    /* Deletes this session's container. A failed delete keeps the URL so a
+     * later transition retries instead of leaking the file. */
+    func discardRecovery(_ store: RecoveryStore) {
+        guard let url = recoveryURL else { return }
+        if store.delete(url) { recoveryURL = nil }
+    }
+
+    func noteRecoveryWritten(_ url: URL) {
+        recoveryURL = url
     }
 
     /* A second pane over this session's document: its own view/anchor
