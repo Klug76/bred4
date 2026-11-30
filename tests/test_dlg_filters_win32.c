@@ -90,6 +90,28 @@ UTEST(DlgFilters, LegacySpec)
     ASSERT_TRUE(p[1] == 0);
 }
 
+static size_t spec_tokens(const WCHAR *spec)
+{
+    size_t n = 1;
+    for (; *spec; spec++)
+        if (*spec == L';') n++;
+    return n;
+}
+
+UTEST(DlgFilters, NativeSpecs)
+{
+    size_t count = 0;
+    const WinDlgFilter *f = win_dlg_filters(&count);
+    for (size_t i = 0; i < count; i++) {
+        ASSERT_TRUE(f[i].compact_spec != NULL);
+        ASSERT_TRUE(spec_ok(f[i].compact_spec));
+        ASSERT_TRUE(spec_tokens(f[i].compact_spec) <= 12);
+        ASSERT_TRUE(wcslen(f[i].compact_spec) <= 120);
+    }
+    ASSERT_TRUE(wcslen(f[0].compact_spec) < wcslen(f[0].spec));
+    ASSERT_TRUE(wcscmp(f[count - 1].compact_spec, L"*.*") == 0);
+}
+
 static int sync_ok(const WCHAR *name, const WCHAR *prev, const WCHAR *next,
                    const WCHAR *want)
 {

@@ -16,8 +16,9 @@ extern "C" {
 
 typedef struct {
     const WCHAR *label;
-    const WCHAR *spec;      /* semicolon-separated "*.ext" patterns */
-    const WCHAR *def_ext;   /* no dot, e.g. L"txt"; empty = append none */
+    const WCHAR *spec;         /* full "*.ext" list for the legacy dialog */
+    const WCHAR *compact_spec; /* short list: the shell prints it */
+    const WCHAR *def_ext;      /* no dot, e.g. L"txt"; empty = append none */
 } WinDlgFilter;
 
 enum { WIN_DLG_FILTER_MAX = 16 };

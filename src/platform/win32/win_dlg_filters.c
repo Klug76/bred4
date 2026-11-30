@@ -19,6 +19,27 @@ static WCHAR g_legacy[LEGACY_CAP];
 static size_t g_count;
 static bool g_ready;
 
+static const WCHAR *compact_group_spec(const char *id)
+{
+    static const struct { const char *id; const WCHAR *spec; } table[] = {
+        { "programming", L"*.c;*.h;*.cpp;*.hpp;*.cs;*.js;*.ts;*.swift" },
+        { "scripting",   L"*.py;*.php;*.ps1;*.sh;*.bat;*.cmd" },
+        { "web",         L"*.html;*.htm;*.xml;*.css;*.md;*.svg" },
+        { "data",        L"*.json;*.yaml;*.yml;*.ini;*.conf;*.csv;*.reg" },
+        { "build",       L"*.cmake;*.mk;*.dockerfile;*.service;*.target" },
+        { "shaders",     L"*.hlsl;*.hlsli;*.fx;*.shader;*.compute" },
+        { "vcs",         L"*.diff;*.patch" },
+    };
+    for (size_t i = 0; i < ARRAYSIZE(table); i++)
+        if (strcmp(table[i].id, id) == 0) return table[i].spec;
+    return NULL;
+}
+
+static const WCHAR k_compact_all[] =
+    L"*.txt;*.md;*.json;*.c;*.h;*.cpp;*.cs;*.js;*.ts;*.html;*.css;*.py";
+static const WCHAR k_compact_text[] = L"*.txt;*.log;*.text";
+static const WCHAR k_compact_files[] = L"*.*";
+
 static bool append_w(WCHAR *buf, size_t cap, size_t *len, const WCHAR *s)
 {
     size_t n = wcslen(s);
@@ -109,9 +130,11 @@ static void build(void)
     build_text_spec();
     g_filters[FILTER_ALL_SUPPORTED].label = L"All supported files";
     g_filters[FILTER_ALL_SUPPORTED].spec = g_specs[FILTER_ALL_SUPPORTED];
+    g_filters[FILTER_ALL_SUPPORTED].compact_spec = k_compact_all;
     g_filters[FILTER_ALL_SUPPORTED].def_ext = L"txt";
     g_filters[FILTER_TEXT].label = L"Text files";
     g_filters[FILTER_TEXT].spec = g_specs[FILTER_TEXT];
+    g_filters[FILTER_TEXT].compact_spec = k_compact_text;
     g_filters[FILTER_TEXT].def_ext = L"txt";
     g_count = FILTER_TEXT + 1;
 
@@ -123,8 +146,10 @@ static void build(void)
         WCHAR *label = g_labels[g_count];
         if (!build_group_spec(group, g_specs[g_count], def_ext)) continue;
         if (!widen(group->display, label, LABEL_CAP)) continue;
+        const WCHAR *compact = compact_group_spec(group->name);
         g_filters[g_count].label = label;
         g_filters[g_count].spec = g_specs[g_count];
+        g_filters[g_count].compact_spec = compact ? compact : g_specs[g_count];
         g_filters[g_count].def_ext = def_ext;
         g_count++;
     }
@@ -134,6 +159,7 @@ static void build(void)
     if (g_count < WIN_DLG_FILTER_MAX) {
         g_filters[g_count].label = L"All files";
         g_filters[g_count].spec = L"*.*";
+        g_filters[g_count].compact_spec = k_compact_files;
         g_filters[g_count].def_ext = L"";
         g_count++;
     }
