@@ -1,18 +1,21 @@
 import AppKit
 
-/* Status-bar model: the same five projections as win_statusbar.c, filled
- * by EditView after every caret/selection edit. */
+/* Status-bar model: the same projections as win_statusbar.c plus the
+ * unresolved disk divergence, filled by EditView after every caret/
+ * selection edit. */
 struct StatusInfo {
     var position = ""
     var character = ""
     var encoding = ""
     var eol = ""
     var diagnostics = ""
+    var pending = ""
 }
 
-/* Five-part status line. Parts use the Windows width fractions; text is
- * truncated inside its part. Accessibility exposes the composed line so
- * the status is readable without pixels. */
+/* Six-part status line. Parts use the Windows width fractions; text is
+ * truncated inside its part. The pending part is drawn in the warning
+ * color. Accessibility exposes the composed line so the status is
+ * readable without pixels. */
 final class StatusBarView: NSView {
     static let barHeight: CGFloat = 22
 
@@ -38,7 +41,7 @@ final class StatusBarView: NSView {
 
     private var composed: String {
         let parts = [info.position, info.character, info.encoding, info.eol,
-                     info.diagnostics]
+                     info.diagnostics, info.pending]
         return parts.filter { !$0.isEmpty }.joined(separator: "   ")
     }
 
@@ -49,8 +52,8 @@ final class StatusBarView: NSView {
         NSRect(x: 0, y: 0, width: bounds.width, height: 1).fill()
 
         let parts = [info.position, info.character, info.encoding, info.eol,
-                     info.diagnostics]
-        let fractions: [CGFloat] = [0.20, 0.28, 0.22, 0.15, 0.15]
+                     info.diagnostics, info.pending]
+        let fractions: [CGFloat] = [0.18, 0.24, 0.20, 0.11, 0.13, 0.14]
         let font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
         let style = NSMutableParagraphStyle()
         style.lineBreakMode = .byTruncatingTail
@@ -70,7 +73,11 @@ final class StatusBarView: NSView {
             }
             let textRect = NSRect(x: x + 6, y: textY,
                                   width: max(0, width - 12), height: textHeight)
-            (part as NSString).draw(in: textRect, withAttributes: attrs)
+            var partAttrs = attrs
+            if index == parts.count - 1 && !info.pending.isEmpty {
+                partAttrs[.foregroundColor] = NSColor.systemOrange
+            }
+            (part as NSString).draw(in: textRect, withAttributes: partAttrs)
             x += width
         }
     }

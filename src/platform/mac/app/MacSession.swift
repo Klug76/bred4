@@ -4,6 +4,7 @@ import Foundation
 enum MacSaveConflict: Error {
     case changed
     case removed
+    case unverified
 }
 
 /* Document lifetime owner: pool → BrdFile → BrdDoc, the path on disk and
@@ -50,6 +51,7 @@ final class MacSession {
             close()
             return nil
         }
+        if path != nil { brd_doc_mark_loaded(doc) }
         state = EditState(doc: doc, clipboard: SystemClipboard())
         autoLanguage = Self.detectLanguage(path: self.path, doc: doc,
                                            isBinary: file?.pointee.is_binary ?? false)
@@ -86,6 +88,11 @@ final class MacSession {
     /* The saved marker lives in the document, so this answers for every
      * pane of the session. */
     var dirty: Bool { doc.map { brd_edit_dirty($0, false) } ?? false }
+    /* A divergence the user was already told about but never resolved;
+     * Save stays available even when the content is clean. */
+    var diskPending: Bool {
+        MacDiskPolicy.diskPending(baseline: disk, lastNotice: lastDiskNotice)
+    }
     /* The baseline is the snapshot taken with the loaded bytes; an
      * unknown baseline (untitled, or a hand-built test fixture) never
      * reports a conflict. */
@@ -301,8 +308,11 @@ final class MacSession {
                 throw MacSaveConflict.removed
             case .ok where current != disk:
                 throw MacSaveConflict.changed
-            default:
+            case .ok:
                 break
+            case .inaccessible:
+                /* cannot verify the target: ask instead of writing blind */
+                throw MacSaveConflict.unverified
             }
         }
         let targetEncoding = newEncoding ?? encoding

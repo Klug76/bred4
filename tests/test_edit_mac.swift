@@ -23,6 +23,7 @@ struct TestEditMac {
         testLineBoundaryEdits()
         testInputSanitizing()
         testDirty()
+        testLoadedBaseline()
         testStatusProjection()
         testDiagnostics()
         testDiagnosticsWrap()
@@ -526,10 +527,26 @@ struct TestEditMac {
             state.insertText("e")
             MacTest.expect(state.dirty, "editing after a save is dirty again")
             state.undo()
-            MacTest.expect(state.dirty,
-                           "undo past the save stamp stays dirty (win rule)")
+            MacTest.expect(!state.dirty,
+                           "undo back to the saved state is clean")
             state.redo()
-            MacTest.expect(state.dirty, "redo past the save stamp is dirty")
+            MacTest.expect(state.dirty, "redo past the saved state is dirty")
+        }
+    }
+
+    /* The P1 repro: a pathful load stamps the baseline, so undo back to
+     * the loaded text is clean without an intermediate save. */
+    private static func testLoadedBaseline() {
+        withDoc("abc") { doc in
+            brd_doc_mark_loaded(doc)
+            let state = EditState(doc: doc)
+            MacTest.expect(!state.dirty, "a loaded document is clean")
+            state.move(.documentEnd, extend: false, visibleRows: 10)
+            state.insertText("d")
+            MacTest.expect(state.dirty, "editing after load dirties")
+            state.undo()
+            MacTest.expect(!state.dirty,
+                           "undo back to the loaded text is clean")
         }
     }
 

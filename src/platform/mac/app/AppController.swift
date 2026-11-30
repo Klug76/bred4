@@ -213,6 +213,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         true
     }
 
+    /* Record the snapshot the user was told about; the status segment
+     * shows the unresolved divergence until save/reload. */
+    private func setDiskNotice(_ snapshot: MacFileStat, for session: MacSession) {
+        session.lastDiskNotice = snapshot
+        activePane?.refreshStatus()
+    }
+
     /* Disk-change check on window/app activation. `lastDiskNotice` is set
      * before any alert or reload so a modal loop cannot ask twice; a clean
      * file reloads silently (win AUTO parity), a dirty one asks. */
@@ -225,6 +232,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
               NSApp.modalWindow == nil,
               findPanel?.isKeyWindow != true else { return }
         let current = MacFileStat.capture(path)
+        if current == session.disk, session.lastDiskNotice != nil {
+            /* the disk came back to the baseline: drop the stale notice */
+            session.lastDiskNotice = nil
+            activePane?.refreshStatus()
+        }
         let action = MacDiskPolicy.activation(
             baseline: session.disk,
             current: current,
@@ -235,12 +247,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         case .none:
             return
         case .inaccessible:
-            session.lastDiskNotice = current
+            setDiskNotice(current, for: session)
             MacLog.event("disk check: cannot stat "
                          + PathBrief.brief(path, maxChars: 60))
             return
         case .missing:
-            session.lastDiskNotice = current
+            setDiskNotice(current, for: session)
             MacLog.event("disk check: deleted "
                          + PathBrief.brief(path, maxChars: 60))
             showError("The file was deleted on disk.",
@@ -260,10 +272,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
                 MacLog.event("reload on activate: "
                              + PathBrief.brief(path, maxChars: 60))
             } else {
-                session.lastDiskNotice = current
+                setDiskNotice(current, for: session)
             }
         case .askClean:
-            session.lastDiskNotice = current
+            setDiskNotice(current, for: session)
             let alert = NSAlert()
             alert.alertStyle = .informational
             alert.messageText = "The file has changed on disk."
@@ -276,7 +288,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
                                    confirmDirty: false)
             }
         case .askDirty:
-            session.lastDiskNotice = current
+            setDiskNotice(current, for: session)
             let alert = NSAlert()
             alert.alertStyle = .warning
             alert.messageText = "The file has changed on disk."
@@ -788,6 +800,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         let vspace = settings?.vspace(forPath: session.path) ?? false
         for pane in panes { pane.setVirtualSpace(vspace) }
         updateTitle()
+        activePane?.refreshStatus()
         saveViewState()
         rebuildRecentMenu()
         reportSave(stats, session: session)
@@ -837,6 +850,18 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
             default:
                 return false
             }
+        case .unverified:
+            alert.messageText = "The file could not be checked."
+            alert.informativeText = "Save over to keep this copy, "
+                + "or cancel and try again."
+            _ = alert.addButton(withTitle: "Cancel")
+            let save = alert.addButton(withTitle: "Save Over")
+            save.hasDestructiveAction = true
+            if alert.runModal() == .alertSecondButtonReturn {
+                return write(session, to: target, encoding: encoding,
+                             bom: bom, overwrite: true)
+            }
+            return false
         }
     }
 
@@ -1464,7 +1489,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         if item.action == #selector(saveDocument(_:)) {
-            return documentDirty
+            return MacDiskPolicy.saveEnabled(
+                dirty: documentDirty,
+                pending: session?.diskPending ?? false)
         }
         if item.action == #selector(reloadDocument(_:))
             || item.action == #selector(reloadAs(_:)) {

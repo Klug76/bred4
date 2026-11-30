@@ -327,13 +327,21 @@ bool brd_edit_tab(BrdEditState *st, bool shift, uint64_t now_us,
 /* Platform timer tick: fires the undo seal when its deadline passed. */
 void brd_edit_tick(BrdEditState *st, uint64_t now_us);
 
-/* The "24.10" dirty rule shared by both GUI platforms; the platform
- * session owns the saved_once flag. A completed save stamps the saved
- * marker (brd_doc_mark_saved): clean until the next edit. */
+/* Dirty is state identity: after a save/load it compares the current
+ * history state id with the stamped baseline, so undo/redo back to it is
+ * clean; before the first save/load (untitled, recovery) the sticky
+ * content_version rule stays. The platform owns saved_once. */
 bool brd_edit_dirty(const BrdDoc *doc, bool saved_once);
 
-/* Stamp the saved marker: dirty clears until the next content edit. */
+/* Save baseline: stamp the current state id and seal the history so text
+ * typed right after the save starts a new undo entry and the saved state
+ * stays one undo away. */
 void brd_doc_mark_saved(BrdDoc *doc);
+
+/* Load baseline for a pathful document: stamp the current state id
+ * without sealing (the history is empty). Untitled and recovery keep
+ * has_saved == false and stay sticky until the first save. */
+void brd_doc_mark_loaded(BrdDoc *doc);
 
 /* Sibling-pane path of an edit notification (win BRED4WM_DOC_APPLY):
  * realign the wrap layout, remap caret/selection through the steps,

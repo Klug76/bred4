@@ -1121,6 +1121,13 @@ final class EditView: NSView, NSMenuItemValidation, NSViewToolTipOwner,
                                                 : " \(count) err"
         }
         info.diagnostics = diagnostics
+        if session.diskPending {
+            switch session.lastDiskNotice?.state {
+            case .missing?: info.pending = "file deleted"
+            case .inaccessible?: info.pending = "disk unreadable"
+            default: info.pending = "changed on disk"
+            }
+        }
         onStatusChanged?(info)
     }
 

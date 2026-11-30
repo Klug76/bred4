@@ -703,4 +703,39 @@ UTEST_F(HistFixture, EmptyRangeGroupClearsPendingPre)
     ASSERT_TRUE(snap_is_zero(&h->ops[0].pre_sel));
 }
 
+UTEST_F(HistFixture, StateIdsAreFreshAndTrackTheTopEntry)
+{
+    BrdHistory *h = &utest_fixture->hist;
+    ASSERT_EQ((uint64_t)0, h->state_seq);
+
+    brd_history_push(utest_fixture->pool, h,
+                     BRD_OP_INSERT, 0, 0, (const uint8_t *)"a", 1, 0, 0, 0, 1);
+    uint64_t first = h->ops[0].state_id;
+    ASSERT_TRUE(first != 0);
+    ASSERT_EQ(first, h->state_seq);
+
+    /* coalescing refreshes the id of the entry it grows */
+    brd_history_push(utest_fixture->pool, h,
+                     BRD_OP_INSERT, 0, 1, (const uint8_t *)"b", 1, 0, 1, 0, 2);
+    ASSERT_EQ(1, h->count);
+    ASSERT_TRUE(h->ops[0].state_id > first);
+    uint64_t grown = h->ops[0].state_id;
+
+    /* undo/redo move pos only: the entry keeps its id */
+    BrdUndoOp op;
+    ASSERT_TRUE(brd_history_undo(h, &op));
+    ASSERT_EQ(0, h->pos);
+    ASSERT_EQ(grown, op.state_id);
+    ASSERT_TRUE(brd_history_redo(h, &op));
+    ASSERT_EQ(1, h->pos);
+    ASSERT_EQ(grown, h->ops[0].state_id);
+
+    /* a new branch after undo gets a fresh id, never the old one */
+    ASSERT_TRUE(brd_history_undo(h, &op));
+    brd_history_push(utest_fixture->pool, h,
+                     BRD_OP_INSERT, 0, 0, (const uint8_t *)"c", 1, 0, 0, 0, 1);
+    ASSERT_EQ(1, h->count);
+    ASSERT_TRUE(h->ops[0].state_id > grown);
+}
+
 UTEST_MAIN()

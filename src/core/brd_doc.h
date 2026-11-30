@@ -164,9 +164,10 @@ typedef struct {
     FloPool   *pool;           /* app-level pool                     */
     void     **lines_handle;   /* flo_pool → BrdLine[] (one block)   */
     int        line_count;
-    uint32_t   content_version;  /* bumped by every content change   */
-    uint32_t   saved_version;    /* content_version at the last save */
-    bool       has_saved;        /* a save has stamped saved_version */
+    uint32_t   content_version;  /* bumped by every content change;
+                                  * cache invalidation key, not dirty */
+    uint64_t   saved_state_id;   /* history state at the last save/load */
+    bool       has_saved;        /* a save/load stamped saved_state_id */
     uint32_t   escape_count;     /* live byte escapes in the document */
     int        tab_size;         /* tab stop width in cells (>= 1)      */
     uint8_t    indent_mode;      /* BrdIndentMode                       */
@@ -479,6 +480,9 @@ void brd_doc_begin_group_pre(BrdDoc *doc, const BrdOpSelSnap *pre);
 void brd_doc_end_group(BrdDoc *doc);
 /* Current history position: undoable entries below it, redo above. */
 int brd_doc_history_pos(const BrdDoc *doc);
+/* Id of the current content state: ops[pos-1].state_id, 0 at pos == 0.
+ * Undo/redo move it; the saved/loaded baseline compares against it. */
+uint64_t brd_doc_state_id(const BrdDoc *doc);
 /* Forget the redo tail after the caller undid a canceled transaction;
  * its payloads are freed and the entries can never be redone. Call with
  * no open group. */
