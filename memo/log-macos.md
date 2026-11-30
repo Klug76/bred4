@@ -189,3 +189,14 @@ Swift-`.o` от core-заголовков.
 **Живая приёмка не выполнена:** запуск `bred4.app` требует разрешения автора. Чек-лист: внешнее изменение чистого/dirty, Keep/Reload, Save Over/Reload/Cancel, удаление файла, Reload As, Recent-кодировка, симлинк/mode. CUA на машине не умеет модификаторные аккорды, меню/диалоги проверять вручную.
 
 **Остаточные ограничения:** TOCTOU между stat-проверкой и rename (как у win); xattr best-effort, ACL/владелец/hardlink не переносятся; auto reload без тоста (транзиентные сообщения — P2); MRU-кодировка может дать mojibake при внешней перекодировке; `MacSession.close` на reload печатает `flo exit` закрытой сессии (диагностика, не выход приложения).
+## 2026-11-30 — живая приёмка P0 (mac): активация, конфликт save, reload
+
+**Разрешение автора получено**, приложение запущено на временном фикстуре `/tmp/bred4-p0-live/accept.txt` (PID 17264), закрыто по PID. Сценарии через CUA/Accessibility и unified log (`/usr/bin/log show --predicate 'subsystem == "com.bred4.app"'`).
+
+**Открытие и auto-reload.** После внешней правки файла (добавлена строка `four`) и реактивации приложения `MacLog.event` дал `reload: … enc UTF-8` + `reload on activate: …`, в окне появился `four`; старый пул закрылся с `flo exit: 0 live blocks, 0 bytes`. То есть чистый документ перечитывается, reload-анкор сохраняет вид, новая сессия создаётся до закрытия старой.
+
+**Save-конфликт.** В документ введён `x` (dirty), файл изменён снаружи, File → Save: появился alert «The file has changed on disk.» с кнопками Reload from Disk / Save Over / Cancel (порядок Cancel-first в коде не подтвердился в AX — фактический NSAlert порядок Reload/Save Over/Cancel; тексты и действия верные). Save Over записал буфер (`xone/two/three/four`), Save стал disabled, в логе `save conflict: … changed`. Повторный конфликт с Cancel оставил диск (`external-2`) нетронутым; Reload from Disk перечитал `external-2`, каретка встала по source anchor (Ln 1 Col 3, U+0074), в логе `reload: …`.
+
+**Удалённый файл.** После `rm` и реактивации появился alert «The file was deleted on disk.» с OK (`disk check: deleted …`), без предложения Reload. При закрытии из-за накопленных модальных окон (CUA не видит скрытые sheets) приложение снято по PID; тестовые файлы — только `/tmp/bred4-p0-live`.
+
+**Не проверялись живьём:** Reload As по кодировкам, Recent-кодировка, dirty-промпт активации (Keep/Reload) и симлинк/mode — покрыты `test_session_mac`/`test_file_errors_mac`. CUA на машине не доставляет модификаторные аккорды, меню/листы — только через AX-индексы.
