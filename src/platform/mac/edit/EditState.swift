@@ -10,12 +10,14 @@ import Foundation
  * Caret columns are byte offsets at cluster boundaries; vertical movement
  * keeps a goal column in CELLS, like the Win32 layer (BrdView.caret_cell
  * stays -1 while virtual space is off). */
-/* Clipboard backend: external UTF-8 plus the column marker. The system
- * implementation packs NSPasteboard; tests install a memory backend so
- * they never touch the desktop clipboard. */
+/* Clipboard backend: external UTF-8 plus the column marker (the
+ * vscode-editor-data JSON comes pre-built by the core helper when the
+ * copy is a rectangle). The system implementation packs NSPasteboard;
+ * tests install a memory backend so they never touch the desktop
+ * clipboard. */
 protocol MacClipboardBackend: AnyObject {
     func readClipboard() -> (bytes: [UInt8], column: Bool)?
-    func writeClipboard(_ bytes: [UInt8], column: Bool) -> Bool
+    func writeClipboard(_ bytes: [UInt8], json: [UInt8]?, column: Bool) -> Bool
     func hasClipboard() -> Bool
 }
 

@@ -19,44 +19,33 @@ final class SystemClipboard: MacClipboardBackend {
         NSPasteboard.general.string(forType: .string) != nil
     }
 
-    func writeClipboard(_ bytes: [UInt8], column: Bool) -> Bool {
+    func writeClipboard(_ bytes: [UInt8], json: [UInt8]?,
+                        column: Bool) -> Bool {
         guard let text = String(bytes: bytes, encoding: .utf8) else {
             return false
         }
         let pb = NSPasteboard.general
         pb.clearContents()
         guard pb.setString(text, forType: .string) else { return false }
-        if column, let json = Self.vscodeJSON(text) {
-            _ = pb.setString(json, forType: Self.vscodeType)
+        if column, let json {
+            _ = pb.setString(String(decoding: json, as: UTF8.self),
+                             forType: Self.vscodeType)
         }
         return true
     }
 
+    /* The column marker probe is the shared core one (win parity,
+     * including the 64 KiB cap). */
     private static func isColumn(_ pb: NSPasteboard) -> Bool {
-        let json = pb.string(forType: vscodeType)
-            ?? pb.data(forType: vscodeType).flatMap {
-                String(data: $0, encoding: .utf8)
-            }
-        guard let json, let data = json.data(using: .utf8),
-              let obj = try? JSONSerialization.jsonObject(with: data)
-                  as? [String: Any],
-              let version = obj["version"] as? NSNumber,
-              version.intValue == 1 else { return false }
-        return obj["isBlock"] as? Bool == true
-    }
-
-    private static func vscodeJSON(_ text: String) -> String? {
-        let rows = text.components(separatedBy: "\n")
-        let json: [String: Any] = [
-            "version": 1,
-            "isFromEmptySelection": false,
-            "isBlock": true,
-            "multicursorText": rows,
-            "mode": NSNull(),
-        ]
-        guard let data = try? JSONSerialization.data(withJSONObject: json)
-        else { return nil }
-        return String(data: data, encoding: .utf8)
+        var json = pb.string(forType: vscodeType)
+        if json == nil, let data = pb.data(forType: vscodeType) {
+            json = String(data: data, encoding: .utf8)
+        }
+        guard let json else { return false }
+        let bytes = Array(json.utf8)
+        return bytes.withUnsafeBufferPointer {
+            brd_clip_vscode_is_block($0.baseAddress, UInt32($0.count))
+        }
     }
 }
 
@@ -92,55 +81,48 @@ extension EditState {
         guard brd_edit_copy(core, &bytes, &len, &column) else { return nil }
         guard let bytes else { return "" }
         defer { free(bytes) }
-        return String(decoding: externalClipBytes(bytes, len: Int(len)),
-                      as: UTF8.self)
+        guard let ext = externalClipBytes(bytes, len: Int(len)) else {
+            return nil
+        }
+        return String(decoding: ext, as: UTF8.self)
     }
 
-    /* Env clip_set: internal bytes -> external UTF-8 for the backend.
-     * An empty copy is a successful no-op (the clipboard keeps its old
-     * contents, like the Win32 engine). */
+    /* Env clip_set: internal bytes -> external UTF-8 (and the column JSON)
+     * for the backend. An empty copy is a successful no-op (the clipboard
+     * keeps its old contents, like the Win32 engine). */
     func writeClipboard(_ bytes: UnsafePointer<UInt8>?, len: Int,
                         column: Bool) -> Bool {
         if len == 0 { return true }
-        guard let backend = clipboardBackend else { return false }
-        return backend.writeClipboard(externalClipBytes(bytes, len: len),
-                                      column: column)
+        guard let backend = clipboardBackend,
+              let ext = externalClipBytes(bytes, len: len) else { return false }
+        let json = column ? vscodeClipJson(bytes, len: len) : nil
+        return backend.writeClipboard(ext, json: json, column: column)
     }
 
+    /* Core helper: escapes become U+FFFD, row separators LF. */
     private func externalClipBytes(_ bytes: UnsafePointer<UInt8>?,
-                                   len: Int) -> [UInt8] {
+                                   len: Int) -> [UInt8]? {
         guard let bytes, len > 0 else { return [] }
-        var out = [UInt8]()
-        out.reserveCapacity(len + 8)
-        var off = 0
-        while off < len {
-            let cp = brd_sesc_cp_at(bytes + off, len - off)
-            let n = Int(brd_sesc_seq_len(bytes + off, len - off))
-            let step = n > 0 ? n : 1
-            if cp == 0x0D || cp == 0x0A {
-                /* one line separator: a CRLF pair counts once */
-                if cp == 0x0D && off + step < len
-                    && bytes[off + step] == 0x0A {
-                    off += step + 1
-                } else {
-                    off += step
-                }
-                out.append(0x0A)
-                continue
-            }
-            let scalar = (cp >= 0xDC00 && cp <= 0xDCFF) ? 0xFFFD : cp
-            var scratch = [UInt8](repeating: 0, count: 4)
-            let wrote = scratch.withUnsafeMutableBufferPointer {
-                brd_sesc_put_cp($0.baseAddress, scalar)
-            }
-            if wrote > 0 {
-                out.append(contentsOf: scratch[0..<Int(wrote)])
-            } else {
-                out.append(contentsOf: [0xEF, 0xBF, 0xBD])
-            }
-            off += step
+        var out: UnsafeMutablePointer<UInt8>?
+        var outLen: UInt32 = 0
+        guard brd_clip_external_bytes(bytes, UInt32(len), BRD_EOL_LF,
+                                      &out, &outLen) else { return nil }
+        defer { free(out) }
+        guard let out, outLen > 0 else { return [] }
+        return Array(UnsafeBufferPointer(start: out, count: Int(outLen)))
+    }
+
+    private func vscodeClipJson(_ bytes: UnsafePointer<UInt8>?,
+                                len: Int) -> [UInt8]? {
+        guard let bytes, len > 0 else { return nil }
+        var out: UnsafeMutablePointer<UInt8>?
+        var outLen: UInt32 = 0
+        guard brd_clip_vscode_json(bytes, UInt32(len), &out, &outLen) else {
+            return nil
         }
-        return out
+        defer { free(out) }
+        guard let out, outLen > 0 else { return [] }
+        return Array(UnsafeBufferPointer(start: out, count: Int(outLen)))
     }
 
     /* An empty clip changes nothing unless it covers a rectangle (which

@@ -218,7 +218,8 @@ extension EditView {
             (bytes, column)
         }
 
-        func writeClipboard(_ bytes: [UInt8], column: Bool) -> Bool {
+        func writeClipboard(_ bytes: [UInt8], json: [UInt8]?,
+                            column: Bool) -> Bool {
             self.bytes = bytes
             self.column = column
             return true
