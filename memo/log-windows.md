@@ -29,3 +29,9 @@
 **Причина.** `IFileDialog` сам печатает `Name (patterns)`, поэтому объединённый `All supported` из ~150 расширений превращал выпадашку в стену текста; legacy показывает только подписи и не страдает.
 
 **Фикс.** В `WinDlgFilter` добавлен `compact_spec`; native (`win_dlg_system.cpp`) передаёт его в `COMDLG_FILTERSPEC`, legacy продолжает использовать полный `spec`. Компактные наборы: All supported — 12 основных расширений, группы — 2–8 (`Programming` 8, `Scripting` 6, `Web & Markup` 6, `Data & Config` 7, `Build & Ops` 5, `Shaders` 5, `Diffs & VCS` 2). Редкие расширения в native доступны через `All files`; `def_ext` и синхронизация имени не менялись. Тест `DlgFilters.NativeSpecs`; всего 6 кейсов. Гейт: Debug 56/56 + perf 3/3. GUI-приёмка native Open/Save — за пользователем.
+
+## 2026-11-30 — native Save: синхронизация расширения
+
+**Симптом.** При смене типа в `IFileDialog` поле имени сохраняло расширение предыдущего типа (Programming + `2.html`, Diffs & VCS + `2.c`, All supported + `2.diff`): shell подставляет расширение до смены типа и не переписывает его.
+
+**Фикс.** `FileDialogSink::OnTypeChange` читает текущее имя (`GetFileName`), прогоняет тот же `win_dlg_filter_sync_name` от default ext предыдущего фильтра (`m_last_filter`) к новому и при изменении делает `SetFileName`; затем `SetDefaultExtension`. Логи `system save type` — INFO в `bred4_dbg.log`. Legacy не менялся; правило покрыто тестом `SyncName`. Гейт: Debug 56/56 + perf 3/3. GUI-приёмка native Save — за пользователем.

@@ -213,11 +213,15 @@ find-хит, reload-анкоры и clipboard-движок через
    указывает на предыдущий фильтр. После смены типа поле имени
    синхронизируется (`win_dlg_filter_sync_name`): расширение, совпавшее с
    default ext предыдущего фильтра, заменяется на новое (для `All files`
-   снимается), чужое расширение и пустое имя не трогаются. Имя без
+   снимается), чужое расширение и пустое имя не трогаются. В legacy это
+   делается по таймеру после `CDN_TYPECHANGE`, в system — прямо в
+   `OnTypeChange` (`GetFileName`/`SetFileName` + `SetDefaultExtension`). Имя без
    расширения правит сам диалог, поэтому `OFN_OVERWRITEPROMPT`/
    `FOS_OVERWRITEPROMPT` видит конечное имя; пост-обработки пути нет.
-   Диагностика — INFO-строки `save-as type change/sync/OK` в `bred4_dbg.log`. Имена без расширения (`Makefile`,
-   `Dockerfile`) шаблоном не выражаются и видны только в `All files`.
+   Диагностика — INFO-строки `save-as type change/sync/OK` (legacy) и
+   `system save type` (native) в `bred4_dbg.log`. Имена без расширения
+   (`Makefile`, `Dockerfile`) шаблоном не выражаются и видны только в
+   `All files`.
 
 Запрещено: канонизировать, stat'ить или открывать пути, взятые из метаданных
 (recovery-заголовки, маркеры чужих окон), и вообще трогать пользовательские документы
