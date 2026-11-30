@@ -17,3 +17,9 @@
 **Симптом и причина.** В legacy Save после смены фильтра на Data & Config поле имени получало `.html`. В `CDN_TYPECHANGE` `lpOFN->nFilterIndex` ещё указывает на предыдущий фильтр (Web & Markup → первое расширение `html`), поэтому `CDM_SETDEFEXT` ставил чужое расширение. Теперь индекс читается из combo `cmb1` (`CB_GETCURSEL`), fallback на `nFilterIndex` оставлен.
 
 **All files.** По уточнению автора `All files` не добавляет расширение: `def_ext = L""`; legacy передаёт пустую строку в `CDM_SETDEFEXT`, system — `SetDefaultExtension(L"")` + `OnTypeChange`. Тест `DlgFilters.DefExts` обновлён: пустой `def_ext` допустим только у последнего пункта. Гейт после фикса: Debug 56/56 + perf 3/3. GUI-проверка смены фильтра и `All files` — за пользователем.
+
+## 2026-11-30 — Save As: синхронизация расширения при смене типа
+
+**Наблюдение.** После смены фильтра поле имени сохраняло расширение предыдущего типа (Data & Config + `2.html`, Build & Ops + `2.json`, Shaders + `2.cmake`): расширение подставляется при уходе фокуса на combo (или самим диалогом) и при смене типа не переписывается; `CDN_TYPECHANGE` приходит с `nFilterIndex` предыдущего фильтра.
+
+**Фикс.** `win_dlg_filter_sync_name` (чистая функция в `win_dlg_filters.c`): если расширение имени совпадает с default ext предыдущего фильтра, оно заменяется новым (`All files` — снимается); чужое расширение и пустое имя не трогаются. Legacy-хук после `CDN_TYPECHANGE` ставит 1-мс таймер, по нему читает актуальный combo `cmb1`, синхронизирует имя и `CDM_SETDEFEXT`. Логи: `save-as type change: combo/ofn/name`, `save-as type sync`, `save-as type <label>: name -> name`, `save-as OK: name` (INFO, `bred4_dbg.log`). Тест `DlgFilters.SyncName` (11 случаев). Гейт: Debug 56/56 + perf 3/3. GUI-приёмка — за пользователем.

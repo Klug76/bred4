@@ -31,6 +31,13 @@ size_t win_dlg_filter_default_index(bool saving);
 /* OPENFILENAME filter: label/spec pairs followed by a second NUL. */
 const WCHAR *win_dlg_filter_legacy_spec(void);
 
+/* Rewrites the name's extension when it was produced by the previous
+ * filter's default extension. Returns true and fills `out` when the name
+ * changes; false leaves the name alone. */
+bool win_dlg_filter_sync_name(const WCHAR *name, const WCHAR *prev_ext,
+                              const WCHAR *next_ext, WCHAR *out,
+                              size_t cap);
+
 #ifdef __cplusplus
 }
 #endif

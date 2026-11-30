@@ -90,6 +90,33 @@ UTEST(DlgFilters, LegacySpec)
     ASSERT_TRUE(p[1] == 0);
 }
 
+static int sync_ok(const WCHAR *name, const WCHAR *prev, const WCHAR *next,
+                   const WCHAR *want)
+{
+    WCHAR out[64];
+    int changed = win_dlg_filter_sync_name(name, prev, next, out,
+                                           ARRAYSIZE(out));
+    if (changed != (wcscmp(name, want) != 0)) return 0;
+    if (changed && wcscmp(out, want) != 0) return 0;
+    return 1;
+}
+
+UTEST(DlgFilters, SyncName)
+{
+    ASSERT_TRUE(sync_ok(L"2.json", L"json", L"html", L"2.html"));
+    ASSERT_TRUE(sync_ok(L"2.html", L"json", L"html", L"2.html"));
+    ASSERT_TRUE(sync_ok(L"2", L"txt", L"json", L"2.json"));
+    ASSERT_TRUE(sync_ok(L"2", L"txt", L"", L"2"));
+    ASSERT_TRUE(sync_ok(L"2.json", L"json", L"", L"2"));
+    ASSERT_TRUE(sync_ok(L"notes.md", L"txt", L"html", L"notes.md"));
+    ASSERT_TRUE(sync_ok(L"2.", L"txt", L"json", L"2.json"));
+    ASSERT_TRUE(sync_ok(L"C:\\dir\\2.json", L"json", L"cmake",
+                        L"C:\\dir\\2.cmake"));
+    ASSERT_TRUE(sync_ok(L"C:\\dir\\2.json", L"json", L"", L"C:\\dir\\2"));
+    ASSERT_TRUE(sync_ok(L"", L"json", L"html", L""));
+    ASSERT_TRUE(sync_ok(L".gitignore", L"txt", L"json", L".gitignore"));
+}
+
 UTEST(DlgFilters, Defaults)
 {
     size_t count = 0;

@@ -6,10 +6,12 @@
 #include "win_dlg_filters.h"
 #include "win_toast.h"
 #include "core/brd_file.h"
+#include <commctrl.h>
 #include <commdlg.h>
 #include <dlgs.h>
 #include <uxtheme.h>
 #include <string.h>
+#include <wchar.h>
 
 /*
  * Save As dialog (GetSaveFileName + stc32 template). Extension-conflict
@@ -33,6 +35,11 @@ static BrdEncoding   g_saved_enc;
 static BrdEol        g_saved_eol;
 static bool          g_bom_checked;
 static bool          g_saved_bom;
+
+/* the filter last seen by the type-change sync */
+static size_t        g_last_filter;
+
+#define TIMER_TYPE_SYNC 1u
 
 /* encodings able to carry a BOM: UTF-8 and UTF-16 */
 static bool bom_capable(BrdEncoding e)
@@ -68,6 +75,61 @@ static void sync_controls(HWND hdlg)
     if (!bom_en) g_bom_checked = false;
     SendMessageW(GetDlgItem(hdlg, IDC_S_BOM), BM_SETCHECK,
                  g_bom_checked ? BST_CHECKED : BST_UNCHECKED, 0);
+}
+
+static HWND file_name_ctl(HWND parent)
+{
+    HWND ctl = GetDlgItem(parent, cmb13);
+    return ctl ? ctl : GetDlgItem(parent, edt1);
+}
+
+static HWND file_name_edit(HWND ctl)
+{
+    if (!ctl) return NULL;
+    return (HWND)SendMessageW(ctl, CBEM_GETEDITCONTROL, 0, 0);
+}
+
+static void read_name(HWND ctl, WCHAR *buf, size_t cap)
+{
+    if (!ctl) return;
+    HWND edit = file_name_edit(ctl);
+    GetWindowTextW(edit ? edit : ctl, buf, (int)cap);
+}
+
+static void write_name(HWND ctl, const WCHAR *name)
+{
+    HWND edit = file_name_edit(ctl);
+    SetWindowTextW(edit ? edit : ctl, name);
+}
+
+static void sync_type_name(HWND hdlg)
+{
+    HWND parent = GetParent(hdlg);
+    HWND combo = GetDlgItem(parent, cmb1);
+    int sel = combo ? (int)SendMessageW(combo, CB_GETCURSEL, 0, 0) : -1;
+    size_t count = 0;
+    const WinDlgFilter *filters = win_dlg_filters(&count);
+    if (sel < 0 || (size_t)sel >= count || (size_t)sel == g_last_filter)
+        return;
+
+    const WinDlgFilter *prev = &filters[g_last_filter];
+    const WinDlgFilter *next = &filters[sel];
+    HWND ctl = file_name_ctl(parent);
+    WCHAR name[MAX_PATH] = L"";
+    read_name(ctl, name, ARRAYSIZE(name));
+
+    WCHAR fixed[MAX_PATH];
+    if (ctl && win_dlg_filter_sync_name(name, prev->def_ext,
+                                        next->def_ext, fixed,
+                                        ARRAYSIZE(fixed))) {
+        write_name(ctl, fixed);
+        win_log(WIN_LOG_INFO, "save-as type %ls: '%ls' -> '%ls'",
+                next->label, name, fixed);
+    }
+    win_log(WIN_LOG_INFO, "save-as type sync: %ls (combo %d, ext '%ls')",
+            next->label, sel, next->def_ext);
+    g_last_filter = (size_t)sel;
+    SendMessageW(parent, CDM_SETDEFEXT, 0, (LPARAM)next->def_ext);
 }
 
 static UINT_PTR CALLBACK save_hook(HWND hdlg, UINT msg, WPARAM wp, LPARAM lp)
@@ -109,22 +171,31 @@ static UINT_PTR CALLBACK save_hook(HWND hdlg, UINT msg, WPARAM wp, LPARAM lp)
             g_bom_checked = SendMessageW(GetDlgItem(hdlg, IDC_S_BOM),
                                          BM_GETCHECK, 0, 0) == BST_CHECKED;
             g_saved_bom = g_bom_checked;
+            HWND parent = GetParent(hdlg);
+            WCHAR name[MAX_PATH] = L"";
+            read_name(file_name_ctl(parent), name, ARRAYSIZE(name));
+            win_log(WIN_LOG_INFO, "save-as OK: name '%ls'", name);
         } else if (on->hdr.code == CDN_TYPECHANGE) {
             HWND parent = GetParent(hdlg);
             HWND combo = GetDlgItem(parent, cmb1);
+            WCHAR name[MAX_PATH] = L"";
+            read_name(file_name_ctl(parent), name, ARRAYSIZE(name));
             int index = combo
                             ? (int)SendMessageW(combo, CB_GETCURSEL, 0, 0)
                             : -1;
-            if (index < 0 && on->lpOFN)
-                index = (int)on->lpOFN->nFilterIndex - 1;
-            size_t count = 0;
-            const WinDlgFilter *filters = win_dlg_filters(&count);
-            if (index >= 0 && (size_t)index < count)
-                SendMessageW(parent, CDM_SETDEFEXT, 0,
-                             (LPARAM)filters[index].def_ext);
+            win_log(WIN_LOG_INFO,
+                    "save-as type change: combo %d, ofn %u, name '%ls'",
+                    index, on->lpOFN ? on->lpOFN->nFilterIndex : 0, name);
+            SetTimer(hdlg, TIMER_TYPE_SYNC, 1, NULL);
         }
         return 0;
     }
+    case WM_TIMER:
+        if (wp == TIMER_TYPE_SYNC) {
+            KillTimer(hdlg, TIMER_TYPE_SYNC);
+            sync_type_name(hdlg);
+        }
+        return 0;
     case WM_COMMAND:
         switch (LOWORD(wp)) {
         case IDC_S_ENC_COMBO:
@@ -174,6 +245,7 @@ bool win_dlg_save_as(HWND owner, WCHAR *path, BrdEncoding *out_encoding,
 
     const WinDlgFilter *filters = win_dlg_filters(NULL);
     size_t filter_index = win_dlg_filter_default_index(true);
+    g_last_filter = filter_index;
 
     OPENFILENAMEW ofn;
     memset(&ofn, 0, sizeof ofn);

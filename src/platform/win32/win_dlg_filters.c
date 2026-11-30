@@ -165,3 +165,47 @@ const WCHAR *win_dlg_filter_legacy_spec(void)
     ensure_built();
     return g_legacy;
 }
+
+static void split_ext(const WCHAR *name, size_t *base_len, const WCHAR **ext)
+{
+    const WCHAR *base = name;
+    for (const WCHAR *p = name; *p; p++)
+        if (*p == L'\\' || *p == L'/') base = p + 1;
+    const WCHAR *dot = wcsrchr(base, L'.');
+    if (!dot || !dot[1]) {
+        *base_len = dot ? (size_t)(dot - name) : wcslen(name);
+        *ext = NULL;
+        return;
+    }
+    *base_len = (size_t)(dot - name);
+    *ext = dot + 1;
+}
+
+bool win_dlg_filter_sync_name(const WCHAR *name, const WCHAR *prev_ext,
+                              const WCHAR *next_ext, WCHAR *out, size_t cap)
+{
+    if (!name || !name[0] || !prev_ext || !next_ext || !out || cap == 0)
+        return false;
+
+    size_t base_len = 0;
+    const WCHAR *ext = NULL;
+    split_ext(name, &base_len, &ext);
+
+    bool auto_ext = ext == NULL;
+    if (ext && prev_ext[0] && _wcsicmp(ext, prev_ext) == 0) auto_ext = true;
+    if (!auto_ext) return false;
+    if (ext == NULL && !next_ext[0]) return false;
+
+    size_t ext_len = next_ext[0] ? wcslen(next_ext) + 1 : 0;
+    if (base_len + ext_len + 1 > cap) return false;
+    memcpy(out, name, base_len * sizeof(WCHAR));
+    size_t pos = base_len;
+    if (next_ext[0]) {
+        out[pos++] = L'.';
+        size_t n = wcslen(next_ext);
+        memcpy(out + pos, next_ext, n * sizeof(WCHAR));
+        pos += n;
+    }
+    out[pos] = 0;
+    return wcscmp(out, name) != 0;
+}
