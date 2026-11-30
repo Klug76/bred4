@@ -201,6 +201,34 @@ extension EditState {
                             nowUs(), &vp)
     }
 
+    /* Search → Next/Previous Undecodable (win parity): false means there
+     * is no escaped byte in that direction. */
+    @discardableResult
+    func goToUndecodable(backward: Bool) -> Bool {
+        var vp = coreViewportNow()
+        return brd_edit_cmd(core,
+                            backward ? BRD_EDIT_CMD_PREV_UNDECODABLE
+                                     : BRD_EDIT_CMD_NEXT_UNDECODABLE,
+                            nowUs(), &vp)
+    }
+
+    /* Edit → Convert Indentation / Trim Trailing Whitespace: one core
+     * line-series command over the stream selection, BLOCK or the whole
+     * document (win/tty parity). */
+    @discardableResult
+    func convertIndent(spaces: Bool) -> Bool {
+        var vp = coreViewportNow()
+        return brd_edit_cmd(core, spaces ? BRD_EDIT_CMD_CONVERT_SPACES
+                                         : BRD_EDIT_CMD_CONVERT_TABS,
+                            nowUs(), &vp)
+    }
+
+    @discardableResult
+    func trimTrailingWhitespace() -> Bool {
+        var vp = coreViewportNow()
+        return brd_edit_cmd(core, BRD_EDIT_CMD_TRIM_TRAILING, nowUs(), &vp)
+    }
+
     /* One same-line replacement as its own history entry. The caret lands
      * after the replacement so the next search advances. */
     @discardableResult

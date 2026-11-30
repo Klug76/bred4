@@ -243,6 +243,14 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         _ = saveAs()
     }
 
+    /* File → Copy Full Path (win parity): the document's path only. */
+    @objc func copyFullPath(_ sender: Any?) {
+        guard let path = session?.path else { return }
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.setString(path, forType: .string)
+    }
+
     @objc func openRecent(_ sender: NSMenuItem) {
         guard let path = sender.representedObject as? String else { return }
         let opened: MacSession
@@ -252,7 +260,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
             mru?.remove(path: path)
             rebuildRecentMenu()
             showFileError("Could not open",
-                          name: (path as NSString).lastPathComponent,
+                          name: PathBrief.brief(path, maxChars: 60),
                           error: error, writing: false)
             return
         }
@@ -1173,6 +1181,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         if item.action == #selector(saveDocument(_:)) {
             return documentDirty
         }
+        if item.action == #selector(copyFullPath(_:)) {
+            return session?.path != nil
+        }
         if item.action == #selector(toggleLineNumbers(_:)) {
             item.state = (view?.showLineNumbers ?? true) ? .on : .off
         } else if item.action == #selector(toggleInvisibles(_:)) {
@@ -1263,6 +1274,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
         let saveAs = fileMenuItem("Save As…", #selector(saveDocumentAs(_:)), "s")
         saveAs.keyEquivalentModifierMask = [.command, .shift]
         fileMenu.addItem(saveAs)
+        fileMenu.addItem(fileMenuItem("Copy Full Path",
+                                      #selector(copyFullPath(_:)), ""))
         fileMenu.addItem(.separator())
         fileMenu.addItem(NSMenuItem(title: "Close",
                                     action: #selector(NSWindow.performClose(_:)),
@@ -1410,6 +1423,24 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
                                     action: #selector(EditView.selectAll(_:)),
                                     keyEquivalent: "a"))
         editMenu.addItem(.separator())
+        let convert = NSMenuItem(title: "Convert Indentation", action: nil,
+                                 keyEquivalent: "")
+        let convertMenu = NSMenu(title: "Convert Indentation")
+        convertMenu.addItem(NSMenuItem(
+            title: "To Spaces",
+            action: #selector(EditView.convertIndentToSpaces(_:)),
+            keyEquivalent: ""))
+        convertMenu.addItem(NSMenuItem(
+            title: "To Tabs",
+            action: #selector(EditView.convertIndentToTabs(_:)),
+            keyEquivalent: ""))
+        convert.submenu = convertMenu
+        editMenu.addItem(convert)
+        editMenu.addItem(NSMenuItem(
+            title: "Trim Trailing Whitespace",
+            action: #selector(EditView.trimTrailingWhitespace(_:)),
+            keyEquivalent: ""))
+        editMenu.addItem(.separator())
         let find = fileMenuItem("Find…", #selector(showFindPanel(_:)), "f")
         editMenu.addItem(find)
         let findNext = fileMenuItem("Find Next", #selector(findNextAction(_:)), "g")
@@ -1433,6 +1464,14 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
             title: "Previous Problem",
             action: #selector(EditView.previousProblem(_:)),
             keyEquivalent: ""))
+        editMenu.addItem(NSMenuItem(
+            title: "Next Undecodable Byte",
+            action: #selector(EditView.nextUndecodable(_:)),
+            keyEquivalent: ""))
+        editMenu.addItem(NSMenuItem(
+            title: "Previous Undecodable Byte",
+            action: #selector(EditView.previousUndecodable(_:)),
+            keyEquivalent: ""))
         editItem.submenu = editMenu
 
         NSApp.mainMenu = main
@@ -1451,11 +1490,15 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
             return
         }
         for path in paths {
-            let item = NSMenuItem(title: (path as NSString).lastPathComponent,
+            /* A shortened path, not just the file name: same-named files
+             * from different folders must be distinguishable; the hover
+             * tooltip still shows the full path. */
+            let item = NSMenuItem(title: PathBrief.brief(path, maxChars: 65),
                                   action: #selector(openRecent(_:)),
                                   keyEquivalent: "")
             item.target = self
             item.representedObject = path
+            item.toolTip = path
             menu.addItem(item)
         }
         menu.addItem(.separator())
