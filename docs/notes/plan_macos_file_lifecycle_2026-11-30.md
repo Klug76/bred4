@@ -323,7 +323,13 @@
 
 P0.1–P0.4 реализованы, P0.5 закрыт документами и гейтами. Debug
 `ctest -LE perf` — 58/58, Asan-дерево — 48/48 (Swift-таргеты в Asan не
-входят). Живая приёмка не выполнялась: запуск `bred4.app` требует
-разрешения автора. Остаточные ограничения — §7 (TOCTOU, xattr/ACL/owner/
-hardlink, auto reload без тоста, MRU-кодировка, `flo exit` на reload).
+входят). Живая приёмка 30.11 (CUA, разрешение автора): открытие фикстуры,
+auto reload чистого файла при активации (лог + содержимое), Save при
+внешнем изменении — диалог Reload/Save Over/Cancel, Save Over и Cancel
+проверены по файлу, Reload from Disk перечитал файл с сохранением каретки,
+удаление файла дало alert «The file was deleted on disk.»; приложение
+закрыто по PID. Не проверялись живьём: Reload As по кодировкам, Recent-
+кодировка, dirty-промпт активации (покрыты тестами). Остаточные
+ограничения — §7 (TOCTOU, xattr/ACL/owner/hardlink, auto reload без
+тоста, MRU-кодировка, `flo exit` на reload).
 
