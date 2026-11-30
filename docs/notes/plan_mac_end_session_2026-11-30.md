@@ -63,11 +63,13 @@ Windows-машине); core не меняется — используется �
   синхронный снимок → `NSTerminateNow` без диалога. Сбой записи логируется и
   **не блокирует** выход.
 - **Обычный Quit/Close** — без изменений: Save / Cancel / Don’t Save.
-- **Restore**: только на старте (no arg или arg совпал с path снимка) —
-  Restore/Discard. Путь из заголовка не stat’ится и не открывается до
-  Restore; конфликт с диском всплывёт при первом Save обычным
-  changed/removed-диалогом. File→Open/Recent recovery в v1 не проверяет
-  (follow-up, win-паритет).
+- **Restore — win-паритет через `openWithRecovery(path)`**: CLI, Open и
+  Recent идут одним путём. Запрошенный путь — явное действие пользователя,
+  поэтому его `stat` разрешён; путь из заголовка только сравнивается строкой.
+  stat совпал с сохранённым baseline → Restore/Discard; разошёлся или файла
+  нет → Restore Buffer / Open from Disk / Cancel. Только no-arg запуск
+  (untitled) не имеет запрошенного пути: там Restore/Discard по метаданным,
+  без stat; после клика сохранённый path становится save target.
 - **Восстановленный документ dirty**: `MacSession.recovered = true`,
   `dirty` считает `brd_edit_dirty(doc, true)`; `brd_doc_mark_loaded` не
   зовётся, `has_saved = false`. Первый Save штампует baseline и удаляет
@@ -149,26 +151,27 @@ snapshot blob                 // brd_doc_snapshot
 
 ## 7. Restore при старте
 
-1. `candidate = RecoveryStore.newest()` (самый новый валидный; битые —
-   `.bad`).
-2. Нет кандидата → обычный путь (arg-файл или untitled).
-3. `argPath == nil` → prompt: «Unsaved changes from the last session were
-   found.» Restore / Discard.
-4. `argPath == candidate.path` → тот же prompt; Restore → сессия из снимка,
-   Discard → удалить и открыть диск.
-5. `argPath != candidate.path` → открыть arg, снимок оставить (v1;
-   File→Open его не подхватывает — follow-up).
-6. Restore: `MacSession(recovered:)`, view восстанавливается
-   `EditState+Persist` (active pane), split из текущих настроек; заголовок и
-   dot — dirty; статус обычный.
-7. Снимок не читается/не помещается в пул → `.bad`, лог, обычный путь.
-8. Путь из заголовка **не stat’ится** (fs policy); если файл на диске
-   изменился, первый Save покажет штатный changed/removed-диалог. Для
-   отсутствующего пути — untitled-поведение (Save → Save As). Restore —
-   явное действие пользователя: только после клика сохранённый path
-   становится save target (класс 2), до клика FS по нему нет; это уточнение
-   формулировки policy зафиксировать в ARCHITECTURE §2.1 и в комментарии
-   RecoveryStore/MacSession.
+1. Запрошенный путь (`argPath`, Open, Recent) → `openWithRecovery(path)`:
+   найти recovery с тем же путём (строковое сравнение, без FS); нет —
+   обычный open.
+2. Есть recovery → `stat` **запрошенного** пути (класс 2, явное действие) и
+   сравнить с `info.disk`:
+   - совпал → Restore / Discard;
+   - разошёлся или файла нет → Restore Buffer / Open from Disk / Cancel.
+3. Restore Buffer → сессия из снимка с `path = requested` (не строка из
+   заголовка), encoding/BOM/EOL/disk — из заголовка, view
+   восстанавливается. Open from Disk → обычная загрузка requested; удачный
+   open удаляет recovery. Cancel — снимок остаётся.
+4. No-arg запуск (untitled): `newest()`; Restore/Discard; путь из заголовка
+   не stat’ится, после клика Restore он становится save target; нет пути —
+   untitled.
+5. Снимок не читается/не помещается в пул → `.bad`, лог, обычный путь.
+6. Reload recovery не проверяет: это явный выбор диска.
+7. Мульти-инстанс: каждый процесс пишет свой `rec-<pid>-...`; на старте
+   восстанавливается самый новый валидный, остальные остаются лежать.
+8. Для no-arg restore конфликт с диском всплывёт при первом Save штатным
+   changed/removed-диалогом: до клика Restore FS по пути из заголовка нет.
+   Для requested-path restore конфликт уже разрешён на шаге 2.
 
 Мульти-инстанс: каждый процесс пишет свой `rec-<pid>-...`; на старте
 восстанавливается самый новый валидный, остальные остаются лежать.
@@ -239,17 +242,19 @@ S–M: контейнер + стор, два хука в controller, старт�
   трогается — fs policy соблюдена.
 - **Multi-instance**: «самый новый валидный» может быть не тот экземпляр;
   остальные снимки остаются.
-- **Путь из заголовка** не открывается автоматически; «Open from Disk» как
-  win-опции в prompt нет — конфликт решается при Save. Это осознанное
-  отличие от win из-за fs policy.
+- **Путь из заголовка** не stat’ится. Stat идёт только по запрошенному
+  пользователем пути (CLI/Open/Recent) — это класс 2. Для no-arg restore
+  такого пути нет, поэтому там Restore/Discard, а конфликт решается при
+  Save. Это не API-различие mac/win, а наша fs-policy.
 - **Swift-layout**: новые файлы в двух списках CMake; `build.sh` пересобирает
   Swift; Asan Swift не покрывает.
 - **`kAEQuitAll`** и Dock Quit — проверить логом, не строить на догадке.
 
 ## 12. Решения, которые прошу подтвердить
 
-1. Restore v1 — только старт (no arg или совпавший path), без File→Open
-   (рекомендую; Open-recovery — follow-up).
+1. Restore — win-паритет `openWithRecovery` для CLI/Open/Recent
+   (рекомендую; stat идёт по запрошенному пути, policy соблюдена). Строго
+   launch-only — только если нужна минимальная оценка S.
 2. Порог автоснимка 16 MiB / forced 64 MiB (рекомендую; иначе мерить).
 3. Сбой снимка на session end — выходить всё равно (рекомендую) или
    отменять завершение.
