@@ -1,8 +1,9 @@
 # План: неблокирующий end session + recovery (macOS) — 30.11.2026
 
-Статус: M1–M5 реализованы 30.11 (Debug/DebugAsan и целевые тесты зелёные);
-M6 — документы и живая приёмка (logout и `kAEQuitAll` — за автором). Win32 вне
-scope (делается на Windows-машине); core не меняется — используется готовый
+Статус: M1–M6 реализованы 30.11 (Debug/DebugAsan, целевые тесты и живая
+приёмка recovery/end session зелёные); реальный logout и `kAEQuitAll` — за
+автором. Win32 вне scope (делается на Windows-машине); core не меняется —
+используется готовый
 `brd_doc_snapshot`/`brd_doc_from_snapshot`. Отклонения от плана при реализации
 — §14.
 Документ-основание: `docs/mac_end_session.md` (сверен с SDK, см. §2).
@@ -397,3 +398,18 @@ state; File→Open recovery для чужих путей сверх requested-м
 - `RecoveryStore` нормализует каталог через `realpath` (`/var` →
   `/private/var`) и подметает `.rec-tmp.*` старше суток.
 - Восстановленное представление (view) приоритетнее MRU при старте/install.
+
+### Живая приёмка 30.11
+
+Пройдено: обычный `⌘Q` с dirty → Save/Cancel/Don’t Save (Cancel оставляет окно);
+правка → debounce 3 с → `rec-*.brd` с magic `MCR4`; правка + уход в Finder →
+снимок перезаписан меньше чем за 1 с; `kill -9` → relaunch с путём → Restore →
+dirty → Save → файл записан, снимок удалён; `BRED4_QUIT_REASON=rlgo` + Quit →
+без prompt, в логе `quit reason: logout session-ending=true` и `flo exit: 0`,
+снимок остался; no-arg + Discard → снимок удалён, Untitled; расхождение с
+диском → win-текст «The file has changed on disk since…», Open from Disk →
+снимок удалён, загружена чистая дисковая копия; Restore Buffer → dirty, первый
+Save → штатный changed-конфликт (Cancel/Reload from Disk/Save Over). Кнопки
+NSAlert (Don’t Save, Save Over) через System Events не нажимаются (AX-кнопки
+без имён) — эти ветки остаются ручными; реальный logout и `kAEQuitAll` — за
+автором.
