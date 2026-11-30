@@ -176,11 +176,20 @@ ctest --test-dir build -LE perf --output-on-failure
   кодировки/BOM/EOL, saved-маркера (`brd_doc_mark_saved` только после
   успешной записи) и `exitReport` пула; `EditView` заимствует сессию
   (`attach`/`detachSession`), `AppController` владеет сессией/меню/
-  диалогами. File-меню: New ⌘N, Open ⌘O, Open Recent, Save ⌘S, Save As
-  ⇧⌘S, Copy Full Path (30.11, win parity: путь документа в NSPasteboard,
-  серый без пути), Close ⌘W; dirty-флоу Save/Cancel/Don’t Save,
-  `closeConfirmed` от двойного вопроса. Сохранение — `brd_doc_serialize` (кодировка/BOM файла,
-  `BRD_EOL_NONE`), `Data.write(.atomic)`, статистика замен алертом;
+  диалогами. File-меню: New ⌘N, Open ⌘O, Open Recent, **Reload** (текущая
+  кодировка), **Reload As ▸** (Auto-detect + `brd_enc_list`), Save ⌘S,
+  Save As ⇧⌘S, Copy Full Path (30.11, win parity: путь документа в
+  NSPasteboard, серый без пути), Close ⌘W; dirty-флоу Save/Cancel/Don’t
+  Save, `closeConfirmed` от двойного вопроса. Сохранение —
+  `brd_doc_serialize` (кодировка/BOM файла, `BRD_EOL_NONE`), затем
+  `FileWriter` (POSIX temp+rename в каталоге цели, `fchmod` по mode цели
+  без setuid/setgid, fsync файла и каталога, `realpath` для симлинка,
+  xattr best-effort; ACL/владелец/hardlink не переносятся), статистика
+  замен алертом. Перед записью `MacSession.saveChecked` сверяет текущий
+  stat с baseline (только `target == path`, `overwrite` пропускает) и
+  бросает `MacSaveConflict.changed/.removed`; `AppController` показывает
+  Cancel/Reload from Disk/Save Over или Cancel/Save Over, Reload
+  прерывает save и оставляет окно открытым (win-паритет).
   заголовок — имя/Untitled, `representedURL`, `isDocumentEdited`. MRU —
   `MruStore` (`~/Library/Application Support/Bred4/mru.ini`, `brd_mru_*`,
   Open Recent, touch на open/save); с 30.11 пункты Recent подписаны
@@ -191,16 +200,37 @@ ctest --test-dir build -LE perf --output-on-failure
   Convert Indentation ▸ To Spaces/To Tabs + Trim Trailing Whitespace
   (core `BRD_EDIT_CMD_*`, серые по `brd_doc_has_text`) и Next/Previous
   Undecodable Byte (серые по `session.escapeCount`, иначе beep).
-  `fs_policy_mac`: чтение — только
-  `DocLoader.swift`, запись — `MacSession.swift`, панели —
-  `AppController.swift`, app state — `MruStore.swift`/`SettingsStore.swift`.
+  **Disk state (30.11):** `MacFileStat` (`FileState.swift`: state
+  ok/missing/inaccessible, size, mtime sec/nsec) снимается с того же
+  `FileHandle`/`fstat`, которым прочитаны байты (`DocLoader.load`, один
+  retry при разъехавшихся size/mtime); baseline живёт в `MacSession.disk`
+  и обновляется после save. **Reload:** новая сессия на тот же путь
+  (create-before-close), undo сбрасывается; каждая панель снимает
+  `brd_edit_capture_reload` и восстанавливает `brd_edit_restore_reload`
+  с floor-viewport (`wrapViewport`, как win `win_edit_wrap_viewport`), без
+  `finishCaret` — неактивная панель не reveal'ит каретку; активная панель
+  сохраняется. **Активация:** `windowDidBecomeKey` +
+  `applicationDidBecomeActive` → `MacDiskPolicy` (чистый файл — auto
+  reload, dirty — Reload/Discard vs Keep Changes; missing — alert без
+  Reload; inaccessible — тихо); `lastDiskNotice` (stat-снимок) не даёт
+  спросить дважды, `diskCheckInProgress` + `modalWindow` гасят
+  реентерабельность. **Recent encoding:** `MruStore.encoding(for:)`
+  возвращает последнюю кодировку пути, `openRecent` открывает через
+  `_force` (невалидная/AUTO/−1 → auto); mojibake при внешней
+  перекодировке — осознанный win-паритет. `MacLog.event` — notice в
+  unified log + stderr для reload/конфликтов/фактической кодировки.
+  `fs_policy_mac`: чтение — `DocLoader.swift`, stat — `FileState.swift`
+  (и `FileWriter.swift` для mode/realpath), запись — `MacSession.swift`
+  (и `FileWriter.swift`), панели — `AppController.swift`, app state —
+  `MruStore.swift`/`SettingsStore.swift`.
   Файловые ошибки (27.11): `MacSession.openChecked`/`saveChecked` отдают
   `NSError` наверх (`open`/`save` — совместимые обёртки), `AppController`
   показывает причину через `FileErrors.reason`; маппер `FileErrors.swift` —
   единственное место NSError→`BrdFileErrorKind` (underlying POSIX errno →
   NSCocoaErrorDomain → OTHER; направление read/write влияет только на
   EIO/unknown-фолбэки), тексты причин повторяют win-тосты
-  (`win_file_io.c`), unknown → `system error <N>`; alert: lead не меняется
+  (`win_file_io.c`), unknown → `system error <N>`; `ELOOP` → `BAD_NAME`
+  (dangling symlink на save); alert: lead не меняется
   (`Could not open “name”.`), причина — в `informativeText`;
   `localizedDescription` не использовать (локализация ОС). Литерал 641
   вместо `NSFileWriteNoSuchFileError` — константа не импортируется в Swift.

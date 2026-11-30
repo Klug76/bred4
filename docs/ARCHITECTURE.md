@@ -160,6 +160,25 @@ find-хит, reload-анкоры и clipboard-движок через
    `IFileDialogCustomize::Add*`, live-включение BOM по выбранной кодировке через
    `IFileDialogControlEvents` (события приходят на реальный ввод; программные
    `Set*` их не эмулируют), итоговые значения читаются на `OnFileOk`.
+   **macOS (30.11).** `DocLoader` читает байты и снимает baseline
+   (`FileState.swift`, `fstat` того же `FileHandle`) — path-stat после
+   `Data(contentsOf:)` запрещён: baseline разъезжается с байтами. Явная
+   кодировка (Reload/Reload As/Recent) идёт через `brd_file_from_mem_force`,
+   auto — через детект + `brd_file_from_mem_enc`. Запись — `FileWriter.swift`
+   (temp+rename в каталоге цели, `fchmod` по mode цели без setuid/setgid,
+   fsync файла и каталога, `realpath` для симлинка, xattr best-effort;
+   ACL/владелец/hardlink не переносятся). `MacSession.disk` —
+   baseline, `saveChecked(overwrite:)` бросает `MacSaveConflict`, если
+   цель совпадает с путём и stat разошёлся; `AppController` показывает
+   Cancel/Reload/Save Over. Reload — новая сессия на тот же путь с
+   per-pane `brd_edit_capture_reload`/`restore_reload` (floor-viewport, без
+   `finishCaret`), активная панель сохраняется. Активация окна/приложения —
+   `MacDiskPolicy` (чистый → auto reload, dirty → ask; missing → alert;
+   inaccessible → тихо), `lastDiskNotice` гасит повтор, `MacLog.event`
+   пишет строки в unified log/stderr. MRU хранит кодировку
+   (`MruStore.encoding(for:)`), `openRecent` открывает через `_force`.
+   FS-владельцы mac и статический тест — `check_fs_policy_mac.cmake`
+   (`DocLoader`/`FileState`/`FileWriter`/`MacSession`/state stores).
 
 Запрещено: канонизировать, stat'ить или открывать пути, взятые из метаданных
 (recovery-заголовки, маркеры чужих окон), и вообще трогать пользовательские документы

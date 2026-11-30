@@ -29,6 +29,8 @@ struct TestSessionMac {
         testCloseIdempotent(dir)
         testCoreDiagnostics(dir)
         testMruStore(dir)
+        testMruEncoding(dir)
+        testDiskPolicy()
         testPathBrief()
         testSettingsStore(dir)
         testLanguagePolicy(dir)
@@ -716,6 +718,84 @@ struct TestSessionMac {
             $0 == link.path || $0 == target.path
         }
         MacTest.expectEq(aliases.count, 2, "mru keeps a link and its target apart")
+    }
+
+    private static func testMruEncoding(_ dir: URL) {
+        let file = url(dir, "mru-encoding.ini")
+        guard let store = MruStore(fileURL: file) else {
+            MacTest.expect(false, "mru encoding store")
+            return
+        }
+        var view = BrdViewPersist()
+        brd_view_persist_init(&view)
+        store.touch(path: "/tmp/Encoded.TXT", view: view,
+                    encoding: Int32(BRD_ENC_CP1251.rawValue))
+        MacTest.expectEq(store.encoding(for: "/tmp/encoded.txt") ?? -999,
+                         Int32(BRD_ENC_CP1251.rawValue),
+                         "mru encoding lookup folds the name case")
+        MacTest.expect(store.encoding(for: "/tmp/missing.txt") == nil,
+                       "mru encoding is per path")
+        store.touch(path: "/tmp/NoEncoding.txt", view: view)
+        MacTest.expectEq(store.encoding(for: "/tmp/noencoding.txt") ?? -999, -1,
+                         "mru stores -1 when the caller has no encoding")
+    }
+
+    private static func testDiskPolicy() {
+        let base = MacFileStat(state: .ok, size: 3, mtimeSec: 10,
+                               mtimeNsec: 0)
+        let changed = MacFileStat(state: .ok, size: 4, mtimeSec: 11,
+                                  mtimeNsec: 0)
+        MacTest.expectEq(
+            MacDiskPolicy.activation(baseline: base, current: base,
+                                     dirty: false, mode: .auto,
+                                     lastNotice: nil), .none,
+            "disk policy unchanged")
+        MacTest.expectEq(
+            MacDiskPolicy.activation(baseline: base, current: changed,
+                                     dirty: false, mode: .auto,
+                                     lastNotice: nil), .autoReload,
+            "disk policy clean auto reload")
+        MacTest.expectEq(
+            MacDiskPolicy.activation(baseline: base, current: changed,
+                                     dirty: true, mode: .auto,
+                                     lastNotice: nil), .askDirty,
+            "disk policy dirty auto asks")
+        MacTest.expectEq(
+            MacDiskPolicy.activation(baseline: base, current: changed,
+                                     dirty: false, mode: .ask,
+                                     lastNotice: nil), .askClean,
+            "disk policy clean ask")
+        MacTest.expectEq(
+            MacDiskPolicy.activation(baseline: base, current: changed,
+                                     dirty: true, mode: .ask,
+                                     lastNotice: nil), .askDirty,
+            "disk policy dirty ask")
+        MacTest.expectEq(
+            MacDiskPolicy.activation(baseline: base,
+                                     current: .missing, dirty: false,
+                                     mode: .auto, lastNotice: nil), .missing,
+            "disk policy missing")
+        MacTest.expectEq(
+            MacDiskPolicy.activation(baseline: base,
+                                     current: .inaccessible, dirty: false,
+                                     mode: .auto, lastNotice: nil),
+            .inaccessible, "disk policy inaccessible")
+        MacTest.expectEq(
+            MacDiskPolicy.activation(baseline: base, current: changed,
+                                     dirty: false, mode: .auto,
+                                     lastNotice: changed), .none,
+            "disk policy suppresses the told snapshot")
+        MacTest.expectEq(
+            MacDiskPolicy.activation(baseline: base,
+                                     current: .missing, dirty: false,
+                                     mode: .auto,
+                                     lastNotice: changed), .missing,
+            "disk policy asks for a newer snapshot")
+        MacTest.expectEq(
+            MacDiskPolicy.activation(baseline: .inaccessible,
+                                     current: changed, dirty: false,
+                                     mode: .auto, lastNotice: nil), .none,
+            "disk policy unknown baseline is quiet")
     }
 
     private static func testSettingsStore(_ dir: URL) {

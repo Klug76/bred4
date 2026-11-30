@@ -66,6 +66,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
      * close path (window close during termination) does not ask again. */
     private var closeConfirmed = false
     private var evictTimer: Timer?
+    private var diskCheckInProgress = false
 
     private var appName: String {
         (Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String)
@@ -177,11 +178,22 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
     }
 
     /* A selection made while the panel was open enables Find in Selection
-     * only after the panel becomes key again. */
+     * only after the panel becomes key again. The document window also
+     * checks whether the file changed on disk; app activation covers the
+     * case where the window stayed key. */
     func windowDidBecomeKey(_ notification: Notification) {
-        if let key = notification.object as? NSWindow, key === findPanel {
+        guard let key = notification.object as? NSWindow else { return }
+        if key === findPanel {
             updateFindSelectionToggle()
+            return
         }
+        if key === window {
+            checkDiskOnActivate()
+        }
+    }
+
+    func applicationDidBecomeActive(_ notification: Notification) {
+        checkDiskOnActivate()
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -198,6 +210,86 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         true
+    }
+
+    /* Disk-change check on window/app activation. `lastDiskNotice` is set
+     * before any alert or reload so a modal loop cannot ask twice; a clean
+     * file reloads silently (win AUTO parity), a dirty one asks. */
+    private func checkDiskOnActivate() {
+        guard !diskCheckInProgress,
+              let session = session,
+              let path = session.path,
+              let window = window,
+              window.isKeyWindow,
+              NSApp.modalWindow == nil,
+              findPanel?.isKeyWindow != true else { return }
+        let current = MacFileStat.capture(path)
+        let action = MacDiskPolicy.activation(
+            baseline: session.disk,
+            current: current,
+            dirty: documentDirty,
+            mode: .auto,
+            lastNotice: session.lastDiskNotice)
+        switch action {
+        case .none:
+            return
+        case .inaccessible:
+            session.lastDiskNotice = current
+            MacLog.event("disk check: cannot stat "
+                         + PathBrief.brief(path, maxChars: 60))
+            return
+        case .missing:
+            session.lastDiskNotice = current
+            MacLog.event("disk check: deleted "
+                         + PathBrief.brief(path, maxChars: 60))
+            showError("The file was deleted on disk.",
+                      "Use Save to recreate it or Save As to keep a copy elsewhere.")
+            return
+        case .autoReload, .askClean, .askDirty:
+            break
+        }
+
+        diskCheckInProgress = true
+        defer { diskCheckInProgress = false }
+
+        switch action {
+        case .autoReload:
+            if reloadDocument(encoding: session.encoding,
+                              confirmDirty: false) {
+                MacLog.event("reload on activate: "
+                             + PathBrief.brief(path, maxChars: 60))
+            } else {
+                session.lastDiskNotice = current
+            }
+        case .askClean:
+            session.lastDiskNotice = current
+            let alert = NSAlert()
+            alert.alertStyle = .informational
+            alert.messageText = "The file has changed on disk."
+            alert.informativeText = "Reload it now? "
+                + "The editor has no unsaved changes."
+            _ = alert.addButton(withTitle: "Cancel")
+            _ = alert.addButton(withTitle: "Reload")
+            if alert.runModal() == .alertSecondButtonReturn {
+                _ = reloadDocument(encoding: session.encoding,
+                                   confirmDirty: false)
+            }
+        case .askDirty:
+            session.lastDiskNotice = current
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            alert.messageText = "The file has changed on disk."
+            alert.informativeText = "Reload and discard your unsaved changes?"
+            _ = alert.addButton(withTitle: "Keep Changes")
+            let reload = alert.addButton(withTitle: "Reload and Discard")
+            reload.hasDestructiveAction = true
+            if alert.runModal() == .alertSecondButtonReturn {
+                _ = reloadDocument(encoding: session.encoding,
+                                   confirmDirty: false)
+            }
+        case .none, .inaccessible, .missing:
+            break
+        }
     }
 
     /* MARK: - File actions */
@@ -253,9 +345,12 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
 
     @objc func openRecent(_ sender: NSMenuItem) {
         guard let path = sender.representedObject as? String else { return }
+        let stored = mru?.encoding(for: path) ?? -1
+        let encoding: BrdEncoding? = brd_enc_is_valid(Int32(stored))
+            ? BrdEncoding(UInt32(stored)) : nil
         let opened: MacSession
         do {
-            opened = try MacSession.openChecked(path: path)
+            opened = try MacSession.openChecked(path: path, encoding: encoding)
         } catch {
             mru?.remove(path: path)
             rebuildRecentMenu()
@@ -264,6 +359,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
                           error: error, writing: false)
             return
         }
+        MacLog.event("open recent: \(PathBrief.brief(path, maxChars: 60))"
+                     + " enc \(String(cString: brd_enc_name(opened.encoding)))")
         guard confirmDestructiveAction() else {
             opened.close()
             return
@@ -321,6 +418,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
             return false
         }
         install(fresh, restoreViews: views, activeIndex: activeIndex)
+        MacLog.event("reload: \(PathBrief.brief(path, maxChars: 60))"
+                     + " enc \(String(cString: brd_enc_name(fresh.encoding)))")
         return true
     }
 
@@ -642,6 +741,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate,
                                     bom: Bool?) -> Bool {
         let alert = NSAlert()
         alert.alertStyle = .warning
+        MacLog.event("save conflict: "
+                     + PathBrief.brief(target, maxChars: 60)
+                     + " \(conflict)")
         switch conflict {
         case .removed:
             alert.messageText = "The file was deleted on disk."
