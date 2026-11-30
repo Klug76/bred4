@@ -98,11 +98,18 @@ def c_string(data: bytes, indent: str) -> str:
     if b"\x00" in data:
         raise ValueError("NUL byte in corpus text")
     chunks, cur, width = [], "", 64
+    prev_octal = False
     for token in c_escape_tokens(data):
-        if len(cur) + len(token) > width and cur:
+        # MSVC /WX (C4125) errors on a digit right after an octal escape;
+        # a chunk break ends the literal token, so the digit starts a
+        # fresh one and the bytes survive concatenation unchanged.
+        break_here = (len(cur) + len(token) > width and cur) or \
+            (prev_octal and token.isdigit())
+        if break_here:
             chunks.append(cur)
             cur = ""
         cur += token
+        prev_octal = len(token) == 4 and token[0] == "\\"
     chunks.append(cur)
     if len(chunks) == 1:
         return f'{indent}"{chunks[0]}"'
