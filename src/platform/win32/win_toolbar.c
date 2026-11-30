@@ -258,7 +258,7 @@ void win_toolbar_update_state(void)
 
     BrdDoc *doc = g_session.doc;
     uint32_t bits = 0;
-    if (win_session_dirty(&g_session)) bits |= TB_BIT_SAVE;
+    if (win_session_save_enabled(&g_session)) bits |= TB_BIT_SAVE;
     if (doc && brd_doc_can_undo(doc)) bits |= TB_BIT_UNDO;
     if (doc && brd_doc_can_redo(doc)) bits |= TB_BIT_REDO;
     if (doc && g_active_pane && win_edit_can_copy(g_active_pane))

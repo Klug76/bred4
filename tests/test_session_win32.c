@@ -187,6 +187,24 @@ static bool undo_all(BrdDoc *doc)
     return true;
 }
 
+static bool undo_one(BrdDoc *doc)
+{
+    BrdEditInfo ei;
+    int row = 0, col = 0;
+    bool more = false;
+    memset(&ei, 0, sizeof(ei));
+    return brd_doc_undo(doc, &ei, &row, &col, &more, NULL, NULL);
+}
+
+static bool redo_one(BrdDoc *doc)
+{
+    BrdEditInfo ei;
+    int row = 0, col = 0;
+    bool more = false;
+    memset(&ei, 0, sizeof(ei));
+    return brd_doc_redo(doc, &ei, &row, &col, &more, NULL, NULL);
+}
+
 UTEST_F(SessionFixture, NewIsClean)
 {
     BrdDoc *doc = brd_doc_new(utest_fixture->pool);
@@ -242,7 +260,7 @@ UTEST_F(SessionFixture, SaveCommitsAndSticks)
                                true, BRD_EOL_LF);
     ASSERT_FALSE(win_session_dirty(&utest_fixture->s));
     ASSERT_TRUE(utest_fixture->s.meta.saved_once);
-    ASSERT_FALSE(utest_fixture->s.meta.notified_changed);
+    ASSERT_FALSE(utest_fixture->s.meta.has_notified);
     ASSERT_EQ(0, wcscmp(utest_fixture->s.meta.path, path));
     ASSERT_TRUE(utest_fixture->s.meta.canon[0] != 0);
     ASSERT_EQ(BRD_ENC_CP1251, utest_fixture->s.meta.encoding);
@@ -256,6 +274,13 @@ UTEST_F(SessionFixture, SaveCommitsAndSticks)
         &utest_fixture->s, &utest_fixture->s.meta.disk));
 
     edit_one(doc);
+    ASSERT_TRUE(win_session_note_doc_changed(&utest_fixture->s));
+    ASSERT_TRUE(win_session_dirty(&utest_fixture->s));
+
+    ASSERT_TRUE(undo_one(doc));
+    ASSERT_TRUE(win_session_note_doc_changed(&utest_fixture->s));
+    ASSERT_FALSE(win_session_dirty(&utest_fixture->s));
+    ASSERT_TRUE(redo_one(doc));
     ASSERT_TRUE(win_session_note_doc_changed(&utest_fixture->s));
     ASSERT_TRUE(win_session_dirty(&utest_fixture->s));
 
@@ -298,6 +323,13 @@ UTEST_F(SessionFixture, InstallFileFillsMeta)
 
     WinFileStat cur = win_file_stat(path);
     ASSERT_TRUE(win_session_disk_matches(&utest_fixture->s, &cur));
+
+    edit_one(doc);
+    ASSERT_TRUE(win_session_note_doc_changed(&utest_fixture->s));
+    ASSERT_TRUE(win_session_dirty(&utest_fixture->s));
+    ASSERT_TRUE(undo_one(doc));
+    ASSERT_TRUE(win_session_note_doc_changed(&utest_fixture->s));
+    ASSERT_FALSE(win_session_dirty(&utest_fixture->s));
 
     ASSERT_TRUE(append_all(path, "d"));
     cur = win_file_stat(path);
@@ -952,19 +984,95 @@ UTEST_F(SessionFixture, ActivateActionMatrix)
     ASSERT_EQ(WIN_ACT_TOAST, win_session_activate_action(
         &utest_fixture->s, &cur, WIN_RELOAD_TOAST, false));
 
-    utest_fixture->s.meta.notified_changed = true;
+    ASSERT_FALSE(win_session_disk_pending(&utest_fixture->s));
+    win_session_note_disk_notice(&utest_fixture->s, &cur);
+    ASSERT_TRUE(win_session_disk_pending(&utest_fixture->s));
     ASSERT_EQ(WIN_ACT_NONE, win_session_activate_action(
         &utest_fixture->s, &cur, WIN_RELOAD_ASK, false));
-    utest_fixture->s.meta.notified_changed = false;
+
+    ASSERT_TRUE(append_all(path, "e"));
+    WinFileStat cur2 = win_file_stat(path);
+    ASSERT_EQ(WIN_ACT_ASK_DIRTY, win_session_activate_action(
+        &utest_fixture->s, &cur2, WIN_RELOAD_ASK, false));
+    win_session_note_disk_notice(&utest_fixture->s, &cur2);
+
+    WinFileStat base = utest_fixture->s.meta.disk;
+    ASSERT_EQ(WIN_ACT_NONE, win_session_activate_action(
+        &utest_fixture->s, &base, WIN_RELOAD_ASK, false));
+    ASSERT_FALSE(win_session_disk_pending(&utest_fixture->s));
 
     ASSERT_EQ(WIN_ACT_NONE, win_session_activate_action(
-        &utest_fixture->s, &cur, WIN_RELOAD_ASK, true));
+        &utest_fixture->s, &cur2, WIN_RELOAD_ASK, true));
 
     WinSession empty;
     win_session_init(&empty);
     ASSERT_EQ(WIN_ACT_NONE, win_session_activate_action(
         &empty, &cur, WIN_RELOAD_ASK, false));
     win_session_destroy(&empty);
+}
+
+UTEST_F(SessionFixture, DiskPendingLifecycle)
+{
+    WCHAR path[MAX_PATH];
+    ASSERT_TRUE(path_in(utest_fixture->dir, L"pending.txt", path));
+    ASSERT_TRUE(write_all(path, "abc"));
+
+    BrdFile *file = NULL;
+    BrdDoc *doc = make_doc(utest_fixture->pool, "abc", &file);
+    ASSERT_TRUE(doc != NULL && file != NULL);
+    win_session_install_file(&utest_fixture->s, file, doc, path,
+                             BRD_ENC_UTF8, false, BRD_ENC_AUTO, NULL, NULL);
+
+    ASSERT_FALSE(win_session_disk_pending(&utest_fixture->s));
+    ASSERT_TRUE(append_all(path, "d"));
+    WinFileStat changed = win_file_stat(path);
+    win_session_note_disk_notice(&utest_fixture->s, &changed);
+    ASSERT_TRUE(win_session_disk_pending(&utest_fixture->s));
+    ASSERT_FALSE(win_session_dirty(&utest_fixture->s));
+    ASSERT_TRUE(win_session_save_enabled(&utest_fixture->s));
+
+    win_session_save_committed(&utest_fixture->s, path, BRD_ENC_UTF8,
+                               false, BRD_EOL_NONE);
+    ASSERT_FALSE(win_session_disk_pending(&utest_fixture->s));
+    ASSERT_FALSE(win_session_save_enabled(&utest_fixture->s));
+
+    ASSERT_TRUE(append_all(path, "e"));
+    changed = win_file_stat(path);
+    win_session_note_disk_notice(&utest_fixture->s, &changed);
+    ASSERT_TRUE(win_session_disk_pending(&utest_fixture->s));
+
+    BrdDoc *nd = brd_doc_new(utest_fixture->pool);
+    ASSERT_TRUE(nd != NULL);
+    win_session_install_new(&utest_fixture->s, nd);
+    ASSERT_FALSE(win_session_disk_pending(&utest_fixture->s));
+}
+
+UTEST_F(SessionFixture, SaveConflictClassifies)
+{
+    WCHAR path[MAX_PATH];
+    ASSERT_TRUE(path_in(utest_fixture->dir, L"conflict.txt", path));
+    ASSERT_TRUE(write_all(path, "abc"));
+
+    BrdFile *file = NULL;
+    BrdDoc *doc = make_doc(utest_fixture->pool, "abc", &file);
+    ASSERT_TRUE(doc != NULL && file != NULL);
+    win_session_install_file(&utest_fixture->s, file, doc, path,
+                             BRD_ENC_UTF8, false, BRD_ENC_AUTO, NULL, NULL);
+
+    WinFileStat base = utest_fixture->s.meta.disk;
+    ASSERT_EQ(WIN_SAVE_OK, win_session_save_conflict(
+        &utest_fixture->s, &base));
+
+    ASSERT_TRUE(append_all(path, "d"));
+    WinFileStat changed = win_file_stat(path);
+    ASSERT_EQ(WIN_SAVE_CHANGED, win_session_save_conflict(
+        &utest_fixture->s, &changed));
+
+    ASSERT_TRUE(DeleteFileW(path));
+    WinFileStat gone = win_file_stat(path);
+    ASSERT_FALSE(gone.exists);
+    ASSERT_EQ(WIN_SAVE_REMOVED, win_session_save_conflict(
+        &utest_fixture->s, &gone));
 }
 
 UTEST_STATE();

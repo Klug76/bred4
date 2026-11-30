@@ -235,8 +235,25 @@ bool doc_save(void)
     if (!g_session.meta.path[0]) return save_as_flow();
 
     /* mtime conflict: the user decides with an explicit dialog */
-    WinFileStat cur = win_file_stat(g_session.meta.path);
-    if (!win_session_disk_matches(&g_session, &cur)) {
+    WinFileStat cur;
+    bool known = win_file_stat_ex(g_session.meta.path, &cur);
+    /* a failed stat is not proof the file is gone: keep the changed dialog */
+    WinSaveConflict conflict = known
+        ? win_session_save_conflict(&g_session, &cur)
+        : WIN_SAVE_CHANGED;
+    if (conflict == WIN_SAVE_REMOVED) {
+        win_log(WIN_LOG_INFO, "save conflict: deleted on disk: %ls",
+                g_session.meta.path);
+        static const TASKDIALOG_BUTTON btns[] = {
+            { DLG_BTN_OVERWRITE, L"Save Over" },
+            { IDCANCEL, L"Cancel" },
+        };
+        int rc = dlg_buttons(TD_WARNING_ICON,
+                             L"The file was deleted on disk.",
+                             L"Save over to recreate it?",
+                             btns, (UINT)ARRAYSIZE(btns), IDCANCEL, IDCANCEL);
+        if (rc != DLG_BTN_OVERWRITE) return false;
+    } else if (conflict == WIN_SAVE_CHANGED) {
         static const TASKDIALOG_BUTTON btns[] = {
             { DLG_BTN_RELOAD, L"Reload from Disk" },
             { DLG_BTN_OVERWRITE, L"Save Over" },

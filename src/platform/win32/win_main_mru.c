@@ -187,20 +187,25 @@ void mru_open_entry(size_t idx)
     free(want);
 }
 
-/* notified_changed is set before any UI: TaskDialog pumps messages and can
- * deliver another WM_ACTIVATE, and a prompt must not re-enter itself. */
+/* The notice snapshot is recorded before any UI: TaskDialog pumps messages
+ * and can deliver another WM_ACTIVATE, and a prompt must not re-enter
+ * itself. A return to the baseline clears the notice inside the session. */
 void activate_disk_check(void)
 {
-    if (!g_session.meta.path[0] || g_session.meta.notified_changed
-        || g_dlg_depth > 0)
+    if (!g_session.meta.path[0] || g_dlg_depth > 0)
         return;
 
     WinFileStat cur = win_file_stat(g_session.meta.path);
+    bool had_pending = win_session_disk_pending(&g_session);
     WinActivateAction act = win_session_activate_action(
         &g_session, &cur, win_prefs_get()->reload_on_activate, false);
+    if (act != WIN_ACT_NONE)
+        win_session_note_disk_notice(&g_session, &cur);
+    if (act != WIN_ACT_NONE
+        || had_pending != win_session_disk_pending(&g_session))
+        doc_ui_refresh();
     if (act == WIN_ACT_NONE) return;
 
-    g_session.meta.notified_changed = true;
     win_log(WIN_LOG_INFO, "mtime: changed on disk: %ls", g_session.meta.path);
 
     if (act == WIN_ACT_AUTO_RELOAD) {
