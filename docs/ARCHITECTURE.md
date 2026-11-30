@@ -203,10 +203,13 @@ find-хит, reload-анкоры и clipboard-движок через
    поэтому новый язык попадает в диалоги без второго списка. Стартовый фильтр:
    Open — `All supported files`, Save — `Text files`. Расширение по умолчанию
    следует выбранному фильтру (legacy — `lpstrDefExt` + `CDM_SETDEFEXT` по
-   `CDN_TYPECHANGE`; system — `SetDefaultExtension` + `OnTypeChange`), для
-   `Text files`/`All supported files`/`All files` это `txt`. Имя без расширения
-   правит сам диалог, поэтому `OFN_OVERWRITEPROMPT`/`FOS_OVERWRITEPROMPT` видит
-   конечное имя; пост-обработки пути нет. Имена без расширения (`Makefile`,
+   `CDN_TYPECHANGE`; system — `SetDefaultExtension` + `OnTypeChange`); для
+   `Text files`/`All supported files` это `txt`, для `All files` расширение
+   не добавляется. В legacy индекс типа читается из combo `cmb1`
+   (`CB_GETCURSEL`): в момент `CDN_TYPECHANGE` `lpOFN->nFilterIndex` ещё
+   указывает на предыдущий фильтр. Имя без расширения правит сам диалог,
+   поэтому `OFN_OVERWRITEPROMPT`/`FOS_OVERWRITEPROMPT` видит конечное имя;
+   пост-обработки пути нет. Имена без расширения (`Makefile`,
    `Dockerfile`) шаблоном не выражаются и видны только в `All files`.
 
 Запрещено: канонизировать, stat'ить или открывать пути, взятые из метаданных

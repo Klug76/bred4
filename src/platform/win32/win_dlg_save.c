@@ -7,6 +7,7 @@
 #include "win_toast.h"
 #include "core/brd_file.h"
 #include <commdlg.h>
+#include <dlgs.h>
 #include <uxtheme.h>
 #include <string.h>
 
@@ -108,13 +109,19 @@ static UINT_PTR CALLBACK save_hook(HWND hdlg, UINT msg, WPARAM wp, LPARAM lp)
             g_bom_checked = SendMessageW(GetDlgItem(hdlg, IDC_S_BOM),
                                          BM_GETCHECK, 0, 0) == BST_CHECKED;
             g_saved_bom = g_bom_checked;
-        } else if (on->hdr.code == CDN_TYPECHANGE && on->lpOFN) {
+        } else if (on->hdr.code == CDN_TYPECHANGE) {
+            HWND parent = GetParent(hdlg);
+            HWND combo = GetDlgItem(parent, cmb1);
+            int index = combo
+                            ? (int)SendMessageW(combo, CB_GETCURSEL, 0, 0)
+                            : -1;
+            if (index < 0 && on->lpOFN)
+                index = (int)on->lpOFN->nFilterIndex - 1;
             size_t count = 0;
             const WinDlgFilter *filters = win_dlg_filters(&count);
-            size_t index = on->lpOFN->nFilterIndex;
-            if (index >= 1 && index <= count)
-                SendMessageW(GetParent(hdlg), CDM_SETDEFEXT, 0,
-                             (LPARAM)filters[index - 1].def_ext);
+            if (index >= 0 && (size_t)index < count)
+                SendMessageW(parent, CDM_SETDEFEXT, 0,
+                             (LPARAM)filters[index].def_ext);
         }
         return 0;
     }

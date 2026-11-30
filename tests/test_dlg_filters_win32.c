@@ -64,12 +64,12 @@ UTEST(DlgFilters, DefExts)
     const WinDlgFilter *filters = win_dlg_filters(&count);
     for (size_t i = 0; i < count; i++) {
         ASSERT_TRUE(filters[i].def_ext != NULL);
-        ASSERT_TRUE(filters[i].def_ext[0] != 0);
         ASSERT_TRUE(wcschr(filters[i].def_ext, L'.') == NULL);
+        if (i + 1 < count) ASSERT_TRUE(filters[i].def_ext[0] != 0);
     }
     ASSERT_TRUE(wcscmp(filters[0].def_ext, L"txt") == 0);
     ASSERT_TRUE(wcscmp(filters[1].def_ext, L"txt") == 0);
-    ASSERT_TRUE(wcscmp(filters[count - 1].def_ext, L"txt") == 0);
+    ASSERT_TRUE(filters[count - 1].def_ext[0] == 0);
 }
 
 UTEST(DlgFilters, LegacySpec)

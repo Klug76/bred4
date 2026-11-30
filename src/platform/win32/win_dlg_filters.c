@@ -134,7 +134,7 @@ static void build(void)
     if (g_count < WIN_DLG_FILTER_MAX) {
         g_filters[g_count].label = L"All files";
         g_filters[g_count].spec = L"*.*";
-        g_filters[g_count].def_ext = L"txt";
+        g_filters[g_count].def_ext = L"";
         g_count++;
     }
 
