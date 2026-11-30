@@ -177,12 +177,21 @@ ctest --test-dir build -LE perf --output-on-failure
   успешной записи) и `exitReport` пула; `EditView` заимствует сессию
   (`attach`/`detachSession`), `AppController` владеет сессией/меню/
   диалогами. File-меню: New ⌘N, Open ⌘O, Open Recent, Save ⌘S, Save As
-  ⇧⌘S, Close ⌘W; dirty-флоу Save/Cancel/Don’t Save, `closeConfirmed` от
-  двойного вопроса. Сохранение — `brd_doc_serialize` (кодировка/BOM файла,
+  ⇧⌘S, Copy Full Path (30.11, win parity: путь документа в NSPasteboard,
+  серый без пути), Close ⌘W; dirty-флоу Save/Cancel/Don’t Save,
+  `closeConfirmed` от двойного вопроса. Сохранение — `brd_doc_serialize` (кодировка/BOM файла,
   `BRD_EOL_NONE`), `Data.write(.atomic)`, статистика замен алертом;
   заголовок — имя/Untitled, `representedURL`, `isDocumentEdited`. MRU —
   `MruStore` (`~/Library/Application Support/Bred4/mru.ini`, `brd_mru_*`,
-  Open Recent, touch на open/save). `fs_policy_mac`: чтение — только
+  Open Recent, touch на open/save); с 30.11 пункты Recent подписаны
+  `PathBrief.brief(path, 65)` (win-правила с `…/`: корень + хвост целыми
+  компонентами до 60%, лист целиком, конец листа при переполнении; бюджет
+  в Character'ах), `toolTip` — полный путь, alert открытия тоже с brief;
+  тест `testSessionMac.testPathBrief`. Меню-parity 30.11: Edit →
+  Convert Indentation ▸ To Spaces/To Tabs + Trim Trailing Whitespace
+  (core `BRD_EDIT_CMD_*`, серые по `brd_doc_has_text`) и Next/Previous
+  Undecodable Byte (серые по `session.escapeCount`, иначе beep).
+  `fs_policy_mac`: чтение — только
   `DocLoader.swift`, запись — `MacSession.swift`, панели —
   `AppController.swift`, app state — `MruStore.swift`/`SettingsStore.swift`.
   Файловые ошибки (27.11): `MacSession.openChecked`/`saveChecked` отдают
@@ -232,14 +241,18 @@ ctest --test-dir build -LE perf --output-on-failure
   `restore_persist` (+`HAS_SOURCE`; под wrap логическая строка верха и
   `h_scroll=0`, wrapped restore пинит каретку к верху).
 
-- **Find:** `FindController` — навигация `brd_edit_find` (wrap, старт от
-  кэш-хита, select+reveal), `current` — computed `brd_edit_find_hit`,
-  `findClear` при смене query/flags/range; подсветка —
-  `brd_find_collect_capped` (кап 20000, `total` полный), replace —
-  платформенный (`replaceSpan`/`replaceMatches` + P0 +
+- **Find:** `FindController` — навигация `brd_edit_find_next` (с 30.11:
+  частичный скан, wrap/select+reveal в core) + `brd_edit_find_total` при
+  `BRD_FIND_TOTAL_UNKNOWN` — total из core-кэша `BrdFindCountCache`
+  (ключ — doc/version/flags/range/байты паттерна, сеется collect'ом и
+  полным поиском), поэтому next/prev больше не делают полный проход;
+  `current` — computed `brd_edit_find_hit`, `findClear` при смене
+  query/flags/range (чистит и кэш счёта); подсветка —
+  `brd_edit_find_collect` (capped 20000, `total` полный, сид кэша),
+  replace — платформенный (`replaceSpan`/`replaceMatches` + P0 +
   `brd_edit_wrap_note`), replace-all — полный `brd_find_collect`. Набор
   дебаунсится 150 мс (`AppController`), Find Next/Replace применяют его
-  досрочно; F3 считает `total` полным проходом (win-паритет). Панель — 4
+  досрочно; статус `N of M`. Панель — 4
   строки (Find/Replace/Case/Whole Word/Selection, кнопки); `\n`-соглашение
   в обоих полях, Cmd+Enter; Find in Selection — `BrdFindRange`, wrap
   внутри range, сброс на правку/смену панели/Esc; multi-line матч —

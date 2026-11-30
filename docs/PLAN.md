@@ -1073,8 +1073,11 @@ Emoji` + `color: color glyph layers drawn`; закрытие по PID, `flo exit
 - IME-позиционирование (CJK-ввод): составное окно сейчас висит в углу экрана —
   `WM_IME_*` + `ImmSetCompositionWindow(CFS_RECT)` по прямоугольнику каретки
   (аудит 24.10, `docs/notes/audit_2026-10-24.md`).
-- Аудит 2026-11-04 (`docs/notes/audit_2026-11-04_merged.md`): поиск делает полный
-  проход O(doc) ради total/rank — кэш счётчика по `(pattern, version)` в backlog;
+- Аудит 2026-11-04 (`docs/notes/audit_2026-11-04_merged.md`): поиск делал полный
+  проход O(doc) ради total/rank — **СДЕЛАНО 30.11**: `BrdFindCountCache` в core
+  (ключ — вся идентичность запроса: doc_id, content_version, flags, range, байты
+  паттерна; счёт запоминается и без свежего хита), mac-навигация переведена на
+  `brd_edit_find_next` + кэш, forward-miss отдаёт точный total из того же скана;
   MAX_PATH и IME остаются зафиксированными ограничениями (см. выше и REQUIREMENTS Я1).
 - Отложено по аудиту 24.10: эвикция `BrdDeriv` (строки вне вьюпорта) + сжатие
   `doc->scratch` — согласовать с M6 (wrap меняет модель строк); сигнальные
@@ -1134,13 +1137,13 @@ Emoji` + `color: color glyph layers drawn`; закрытие по PID, `flo exit
   `TtySession.path[4096]` = Linux `PATH_MAX` (macOS 1024) — реально открываемый
   путь не режется; слабости — `snprintf` в `tty_app_install` без guard и
   конфиг-пути `dir[1024]/path[1200]`. mac GUI своего лимита не имеет
-  (Swift String/URL, предел ОС 1024), но Recent показывает только
-  `lastPathComponent` — одноимённые файлы неразличимы. Порядок работ:
+  (Swift String/URL, предел ОС 1024). Порядок работ:
   (1) Windows — явный отказ вместо обрезки на CLI/install/recovery; (2) tty —
   guard длины в `tty_app_install`, расширить конфиг-буферы; (3) при реальной
   потребности — long paths (`longPathAware` + динамические буферы + `\\?\`);
-  (4) mac GUI — сокращённый путь в Recent. Аудит и цифры — `memo/facts-common.md`
-  (24.11).
+  (4) mac GUI — **СДЕЛАНО 30.11**: `PathBrief` (win-правила с `…/`, бюджет
+  65, лист целиком) в Recent-меню + `toolTip` полного пути, alert открытия
+  тоже с brief-путём. Аудит и цифры — `memo/facts-common.md` (24.11).
 
 ## Стратегия тестов (сквозная)
 
