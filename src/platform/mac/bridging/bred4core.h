@@ -7,6 +7,7 @@
 #include "core/brd_file_error.h"
 #include "core/brd_detect.h"
 #include "core/brd_doc.h"
+#include "core/brd_snapshot.h"
 #include "core/brd_save.h"
 #include "core/brd_width.h"
 #include "core/brd_cluster.h"

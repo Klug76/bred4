@@ -22,7 +22,9 @@ file(GLOB_RECURSE mac_sources "${mac_dir}/*.swift")
 set(read_owner  "DocLoader.swift")
 set(write_owners "MacSession.swift" "FileWriter.swift")
 set(panel_owner "AppController.swift")
-set(state_owners "MruStore.swift" "SettingsStore.swift")
+# RecoveryStore touches only the recovery directory; it is the session
+# snapshot owner, not a user-document reader.
+set(state_owners "MruStore.swift" "SettingsStore.swift" "RecoveryStore.swift")
 set(stat_owners "FileState.swift" "FileWriter.swift")
 
 set(read_tokens  "Data(contentsOf:" "String(contentsOf" "FileHandle("
