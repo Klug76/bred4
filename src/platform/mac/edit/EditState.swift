@@ -388,72 +388,13 @@ final class EditState {
         return Int32(min(col, UInt32(Int32.max)))
     }
 
-    /* Known byte column, line start, or the goal-anchored window; nil when
-     * a stale mega-line map cannot resolve the cell. */
-    private func resolvedCol(row r: Int32, cell c: Int32, byteCol: Int32,
-                             len: Int32) -> Int32? {
-        if byteCol >= 0 && byteCol <= len { return byteCol }
-        if c == 0 { return 0 }
-        guard let col = colOfCell(row: r, cell: c) else { return nil }
-        return Int32(min(col, UInt32(Int32.max)))
-    }
-
-    /* Cell-first caret: inside a tab/wide cluster the exact cell is kept
-     * while vspace is on; past EOL it becomes a virtual position. The
-     * stale count of a mega line is unknown, not zero: such a position is
-     * placed from a known byte column or the goal window, never by
-     * pretending the cell is past EOL. */
+    /* Cell-first caret, including the stale mega-line refusals, lives in
+     * core (brd_edit_set_caret_cell): unknown is not "past EOL", a cell
+     * the grid cannot resolve refuses the move. */
     @discardableResult
     func setCaretCell(row: Int32, cell: Int32, byteCol: Int32,
-                              updateGoal: Bool) -> Bool {
-        let last = max(0, lineCount - 1)
-        let r = min(max(0, row), last)
-        let len = Int32(brd_doc_line_len(doc, r))
-        let c = max(0, cell)
-        let knownCells = lineCellsBounded(r)
-        let keepCell = view.vspace && !wrapEnabled
-
-        if let cells = knownCells, c < cells {
-            guard let col = resolvedCol(row: r, cell: c, byteCol: byteCol,
-                                        len: len) else { return false }
-            if !keepCell {
-                return setCaret(row: r, col: UInt32(max(0, col)),
-                                updateGoal: updateGoal)
-            }
-            view.caret_row = r
-            view.caret_col = min(max(0, col), len)
-            view.caret_cell = c
-            view.caret_voff = 0
-            view.caret_affinity = 0
-            if updateGoal { goalOfCaret() }
-            return true
-        }
-
-        if let cells = knownCells {
-            var col = byteCol
-            if col < 0 || col > len { col = len }
-            view.caret_row = r
-            view.caret_col = col
-            view.caret_cell = c
-            view.caret_voff = c > cells ? c - cells : 0
-            view.caret_affinity = 0
-            if updateGoal { goalOfCaret() }
-            return true
-        }
-
-        guard let col = resolvedCol(row: r, cell: c, byteCol: byteCol,
-                                    len: len) else { return false }
-        if !keepCell {
-            return setCaret(row: r, col: UInt32(max(0, col)),
-                            updateGoal: updateGoal)
-        }
-        view.caret_row = r
-        view.caret_col = min(max(0, col), len)
-        view.caret_cell = c
-        view.caret_voff = 0
-        view.caret_affinity = 0
-        if updateGoal { goalOfCaret() }
-        return true
+                      updateGoal: Bool) -> Bool {
+        brd_edit_set_caret_cell(core, row, cell, byteCol, updateGoal)
     }
 
     var canCopy: Bool { brd_edit_can_copy(core) }
