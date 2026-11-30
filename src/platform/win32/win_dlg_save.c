@@ -3,6 +3,7 @@
 #include "dlg_ids.h"
 #include "win_log.h"
 #include "win_dlg_system.h"
+#include "win_dlg_filters.h"
 #include "win_toast.h"
 #include "core/brd_file.h"
 #include <commdlg.h>
@@ -107,6 +108,13 @@ static UINT_PTR CALLBACK save_hook(HWND hdlg, UINT msg, WPARAM wp, LPARAM lp)
             g_bom_checked = SendMessageW(GetDlgItem(hdlg, IDC_S_BOM),
                                          BM_GETCHECK, 0, 0) == BST_CHECKED;
             g_saved_bom = g_bom_checked;
+        } else if (on->hdr.code == CDN_TYPECHANGE && on->lpOFN) {
+            size_t count = 0;
+            const WinDlgFilter *filters = win_dlg_filters(&count);
+            size_t index = on->lpOFN->nFilterIndex;
+            if (index >= 1 && index <= count)
+                SendMessageW(GetParent(hdlg), CDM_SETDEFEXT, 0,
+                             (LPARAM)filters[index - 1].def_ext);
         }
         return 0;
     }
@@ -157,6 +165,9 @@ bool win_dlg_save_as(HWND owner, WCHAR *path, BrdEncoding *out_encoding,
                 "system save-as failed; using the built-in dialog");
     }
 
+    const WinDlgFilter *filters = win_dlg_filters(NULL);
+    size_t filter_index = win_dlg_filter_default_index(true);
+
     OPENFILENAMEW ofn;
     memset(&ofn, 0, sizeof ofn);
     ofn.lStructSize   = sizeof ofn;
@@ -164,9 +175,9 @@ bool win_dlg_save_as(HWND owner, WCHAR *path, BrdEncoding *out_encoding,
     ofn.hInstance     = (HINSTANCE)GetModuleHandleW(NULL);
     ofn.lpstrFile     = path;
     ofn.nMaxFile      = MAX_PATH;
-    ofn.nFilterIndex  = 1;
-    ofn.lpstrDefExt   = L".txt";
-    ofn.lpstrFilter   = L"All files\0*.*\0Text\0*.txt;*.md;*.json\0";
+    ofn.nFilterIndex  = (DWORD)filter_index + 1;
+    ofn.lpstrDefExt   = filters[filter_index].def_ext;
+    ofn.lpstrFilter   = win_dlg_filter_legacy_spec();
     ofn.lpfnHook      = save_hook;
     ofn.lpTemplateName = MAKEINTRESOURCEW(IDD_SAVE_META);
     ofn.Flags = OFN_OVERWRITEPROMPT | OFN_HIDEREADONLY | OFN_EXPLORER

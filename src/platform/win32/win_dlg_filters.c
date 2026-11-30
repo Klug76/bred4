@@ -1,0 +1,167 @@
+#define _CRT_SECURE_NO_WARNINGS
+#include "win_dlg_filters.h"
+#include "core/lex/brd_lang.h"
+#include <string.h>
+#include <wchar.h>
+
+#define SPEC_CAP 2048
+#define LABEL_CAP 48
+#define DEF_CAP 16
+#define LEGACY_CAP 4096
+
+enum { FILTER_ALL_SUPPORTED = 0, FILTER_TEXT = 1 };
+
+static WinDlgFilter g_filters[WIN_DLG_FILTER_MAX];
+static WCHAR g_labels[WIN_DLG_FILTER_MAX][LABEL_CAP];
+static WCHAR g_specs[WIN_DLG_FILTER_MAX][SPEC_CAP];
+static WCHAR g_defs[WIN_DLG_FILTER_MAX][DEF_CAP];
+static WCHAR g_legacy[LEGACY_CAP];
+static size_t g_count;
+static bool g_ready;
+
+static bool append_w(WCHAR *buf, size_t cap, size_t *len, const WCHAR *s)
+{
+    size_t n = wcslen(s);
+    if (*len + n + 1 > cap) return false;
+    memcpy(buf + *len, s, n * sizeof(WCHAR));
+    *len += n;
+    buf[*len] = 0;
+    return true;
+}
+
+static bool append_sz(WCHAR *buf, size_t cap, size_t *len, const WCHAR *s)
+{
+    if (!append_w(buf, cap, len, s)) return false;
+    if (*len + 1 >= cap) return false;
+    (*len)++;
+    buf[*len] = 0;
+    return true;
+}
+
+static bool widen(const char *src, WCHAR *dst, size_t cap)
+{
+    return MultiByteToWideChar(CP_UTF8, 0, src, -1, dst, (int)cap) > 0;
+}
+
+static bool append_ext(WCHAR *buf, size_t cap, size_t *len, const char *ext,
+                       bool first)
+{
+    WCHAR tmp[32];
+    if (!widen(ext, tmp, ARRAYSIZE(tmp))) return false;
+    if (!append_w(buf, cap, len, first ? L"*." : L";*.")) return false;
+    return append_w(buf, cap, len, tmp);
+}
+
+static bool build_group_spec(const BrdLangGroupEntry *group, WCHAR *buf,
+                             WCHAR *def_ext)
+{
+    size_t len = 0;
+    bool first = true;
+    buf[0] = 0;
+    for (int i = 0; i < group->count; i++) {
+        const char *const *exts = brd_lang_exts((BrdLang)group->langs[i]);
+        if (!exts) continue;
+        for (size_t k = 0; exts[k]; k++) {
+            if (first && !widen(exts[k], def_ext, DEF_CAP)) return false;
+            if (!append_ext(buf, SPEC_CAP, &len, exts[k], first)) return false;
+            first = false;
+        }
+    }
+    return !first;
+}
+
+static void build_text_spec(void)
+{
+    static const char *const exts[] = { "txt", "log", "text", NULL };
+    size_t len = 0;
+    g_specs[FILTER_TEXT][0] = 0;
+    for (size_t i = 0; exts[i]; i++)
+        append_ext(g_specs[FILTER_TEXT], SPEC_CAP, &len, exts[i], i == 0);
+}
+
+static void build_all_supported(void)
+{
+    size_t len = 0;
+    WCHAR *all = g_specs[FILTER_ALL_SUPPORTED];
+    all[0] = 0;
+    append_w(all, SPEC_CAP, &len, g_specs[FILTER_TEXT]);
+    for (size_t i = FILTER_TEXT + 1; i < g_count; i++) {
+        if (!g_filters[i].spec) continue;
+        append_w(all, SPEC_CAP, &len, L";");
+        append_w(all, SPEC_CAP, &len, g_filters[i].spec);
+    }
+}
+
+static void build_legacy_spec(void)
+{
+    size_t len = 0;
+    g_legacy[0] = 0;
+    for (size_t i = 0; i < g_count; i++) {
+        if (!append_sz(g_legacy, LEGACY_CAP, &len, g_filters[i].label))
+            break;
+        if (!append_sz(g_legacy, LEGACY_CAP, &len, g_filters[i].spec))
+            break;
+    }
+}
+
+static void build(void)
+{
+    build_text_spec();
+    g_filters[FILTER_ALL_SUPPORTED].label = L"All supported files";
+    g_filters[FILTER_ALL_SUPPORTED].spec = g_specs[FILTER_ALL_SUPPORTED];
+    g_filters[FILTER_ALL_SUPPORTED].def_ext = L"txt";
+    g_filters[FILTER_TEXT].label = L"Text files";
+    g_filters[FILTER_TEXT].spec = g_specs[FILTER_TEXT];
+    g_filters[FILTER_TEXT].def_ext = L"txt";
+    g_count = FILTER_TEXT + 1;
+
+    for (size_t g = 0; g < brd_lang_group_count(); g++) {
+        if (g_count >= WIN_DLG_FILTER_MAX - 1) break;
+        const BrdLangGroupEntry *group = brd_lang_group_at(g);
+        if (!group) continue;
+        WCHAR *def_ext = g_defs[g_count];
+        WCHAR *label = g_labels[g_count];
+        if (!build_group_spec(group, g_specs[g_count], def_ext)) continue;
+        if (!widen(group->display, label, LABEL_CAP)) continue;
+        g_filters[g_count].label = label;
+        g_filters[g_count].spec = g_specs[g_count];
+        g_filters[g_count].def_ext = def_ext;
+        g_count++;
+    }
+
+    build_all_supported();
+
+    if (g_count < WIN_DLG_FILTER_MAX) {
+        g_filters[g_count].label = L"All files";
+        g_filters[g_count].spec = L"*.*";
+        g_filters[g_count].def_ext = L"txt";
+        g_count++;
+    }
+
+    build_legacy_spec();
+}
+
+static void ensure_built(void)
+{
+    if (g_ready) return;
+    build();
+    g_ready = true;
+}
+
+const WinDlgFilter *win_dlg_filters(size_t *count)
+{
+    ensure_built();
+    if (count) *count = g_count;
+    return g_filters;
+}
+
+size_t win_dlg_filter_default_index(bool saving)
+{
+    return saving ? FILTER_TEXT : FILTER_ALL_SUPPORTED;
+}
+
+const WCHAR *win_dlg_filter_legacy_spec(void)
+{
+    ensure_built();
+    return g_legacy;
+}

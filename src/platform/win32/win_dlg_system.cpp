@@ -5,6 +5,7 @@ extern "C" {
 #include "core/brd_file.h"
 }
 #include "win_dlg_system.h"
+#include "win_dlg_filters.h"
 #include "win_log.h"
 
 #include <commdlg.h>
@@ -98,13 +99,32 @@ WinDlgSysResult copy_result(IFileDialog *dialog, WCHAR *out, size_t cap)
     return result;
 }
 
+struct FilterSpecs {
+    COMDLG_FILTERSPEC items[WIN_DLG_FILTER_MAX];
+    size_t count;
+};
+
+FilterSpecs make_filter_specs()
+{
+    FilterSpecs out{};
+    const WinDlgFilter *filters = win_dlg_filters(&out.count);
+    if (out.count > WIN_DLG_FILTER_MAX) out.count = WIN_DLG_FILTER_MAX;
+    for (size_t i = 0; i < out.count; i++) {
+        out.items[i].pszName = filters[i].label;
+        out.items[i].pszSpec = filters[i].spec;
+    }
+    return out;
+}
+
 class FileDialogSink final : public IFileDialogEvents,
                              public IFileDialogControlEvents {
 public:
     FileDialogSink(BrdEncoding *enc, BrdEol *eol, bool *bom,
-                   BrdEncoding initial_enc, bool initial_bom)
+                   BrdEncoding initial_enc, bool initial_bom,
+                   const WinDlgFilter *filters, size_t filter_count)
         : m_enc(enc), m_eol(eol), m_bom(bom),
-          m_initial_enc(initial_enc), m_initial_bom(initial_bom)
+          m_initial_enc(initial_enc), m_initial_bom(initial_bom),
+          m_filters(filters), m_filter_count(filter_count)
     {
     }
     ~FileDialogSink()
@@ -175,7 +195,10 @@ public:
     }
     HRESULT STDMETHODCALLTYPE OnTypeChange(IFileDialog *dialog) override
     {
-        (void)dialog;
+        UINT index = 0;
+        if (m_filters && SUCCEEDED(dialog->GetFileTypeIndex(&index))
+            && index >= 1 && (size_t)index <= m_filter_count)
+            dialog->SetDefaultExtension(m_filters[index - 1].def_ext);
         return S_OK;
     }
     HRESULT STDMETHODCALLTYPE OnOverwrite(
@@ -266,6 +289,8 @@ private:
     bool *m_bom;
     BrdEncoding m_initial_enc;
     bool m_initial_bom;
+    const WinDlgFilter *m_filters;
+    size_t m_filter_count;
 };
 
 class OpenDialogSink final : public IFileDialogEvents,
@@ -455,13 +480,9 @@ extern "C" WinDlgSysResult win_dlg_sys_open(HWND owner, WCHAR *out_path,
     dialog->GetOptions(&options);
     dialog->SetOptions(options | FOS_FILEMUSTEXIST | FOS_PATHMUSTEXIST
                        | FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR);
-    static const COMDLG_FILTERSPEC filters[] = {
-        { L"All files", L"*.*" },
-        { L"Text", L"*.txt;*.md;*.c;*.h;*.cpp;*.json" },
-    };
-    dialog->SetFileTypes(
-        (UINT)(sizeof(filters) / sizeof(filters[0])), filters);
-    dialog->SetFileTypeIndex(1);
+    FilterSpecs specs = make_filter_specs();
+    dialog->SetFileTypes((UINT)specs.count, specs.items);
+    dialog->SetFileTypeIndex((UINT)win_dlg_filter_default_index(false) + 1);
     set_initial_folder(dialog, initial_dir);
 
     OpenDialogSink *sink = new OpenDialogSink(enc);
@@ -537,14 +558,12 @@ extern "C" WinDlgSysResult win_dlg_sys_save(HWND owner, WCHAR *path,
     dialog->GetOptions(&options);
     dialog->SetOptions(options | FOS_OVERWRITEPROMPT | FOS_PATHMUSTEXIST
                        | FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR);
-    static const COMDLG_FILTERSPEC filters[] = {
-        { L"All files", L"*.*" },
-        { L"Text", L"*.txt;*.md;*.json" },
-    };
-    dialog->SetFileTypes(
-        (UINT)(sizeof(filters) / sizeof(filters[0])), filters);
-    dialog->SetFileTypeIndex(1);
-    dialog->SetDefaultExtension(L"txt");
+    FilterSpecs specs = make_filter_specs();
+    size_t filter_index = win_dlg_filter_default_index(true);
+    const WinDlgFilter *filters = win_dlg_filters(nullptr);
+    dialog->SetFileTypes((UINT)specs.count, specs.items);
+    dialog->SetFileTypeIndex((UINT)filter_index + 1);
+    dialog->SetDefaultExtension(filters[filter_index].def_ext);
 
     if (path[0]) {
         WCHAR dir[MAX_PATH];
@@ -566,7 +585,8 @@ extern "C" WinDlgSysResult win_dlg_sys_save(HWND owner, WCHAR *path,
     BrdEol initial_eol = *eol;
     bool initial_bom = *bom && bom_capable(initial_enc);
     FileDialogSink *sink = new FileDialogSink(encoding, eol, bom,
-                                              initial_enc, initial_bom);
+                                              initial_enc, initial_bom,
+                                              filters, specs.count);
     DWORD cookie = 0;
     if (FAILED(dialog->Advise(sink, &cookie))) {
         sink->Release();

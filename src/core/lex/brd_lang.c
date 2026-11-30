@@ -205,6 +205,14 @@ const char *brd_lang_display_name(BrdLang lang)
     return "Plain Text";
 }
 
+const char *const *brd_lang_exts(BrdLang lang)
+{
+    for (size_t i = 0; i < brd_lang_entry_count; i++)
+        if (brd_lang_entries[i].lang == (uint8_t)lang)
+            return brd_lang_entries[i].exts;
+    return NULL;
+}
+
 size_t brd_lang_group_count(void)
 {
     return brd_lang_groups_count;

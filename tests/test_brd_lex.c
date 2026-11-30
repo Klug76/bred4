@@ -343,6 +343,25 @@ UTEST(lex, lang_from_name_and_files)
     EXPECT_STREQ("Plain Text", brd_lang_display_name(BRD_LANG_NONE));
 }
 
+UTEST(lex, lang_exts)
+{
+    const char *const *json = brd_lang_exts(BRD_LANG_JSON);
+    ASSERT_TRUE(json != NULL);
+    int has_json = 0, has_md = 0;
+    for (size_t i = 0; json[i]; i++) {
+        ASSERT_TRUE(json[i][0] != '.');
+        if (strcmp(json[i], "json") == 0) has_json = 1;
+        if (strcmp(json[i], "md") == 0) has_md = 1;
+    }
+    ASSERT_TRUE(has_json);
+    ASSERT_TRUE(!has_md);
+    const char *const *cpp = brd_lang_exts(BRD_LANG_CPP);
+    ASSERT_TRUE(cpp != NULL);
+    ASSERT_STREQ("c", cpp[0]);
+    ASSERT_TRUE(brd_lang_exts(BRD_LANG_WINSCP) == NULL);
+    ASSERT_TRUE(brd_lang_exts(BRD_LANG_NONE) == NULL);
+}
+
 UTEST(lex, lang_menu_groups)
 {
     size_t total = 0;
