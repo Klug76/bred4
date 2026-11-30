@@ -1,8 +1,10 @@
 # План: неблокирующий end session + recovery (macOS) — 30.11.2026
 
-Статус: план работ §13 готов; решения §12 приняты по рекомендациям; реализация
-**не начата**. Win32 вне scope (делается на Windows-машине); core не
-меняется — используется готовый `brd_doc_snapshot`/`brd_doc_from_snapshot`.
+Статус: M1–M5 реализованы 30.11 (Debug/DebugAsan и целевые тесты зелёные);
+M6 — документы и живая приёмка (logout и `kAEQuitAll` — за автором). Win32 вне
+scope (делается на Windows-машине); core не меняется — используется готовый
+`brd_doc_snapshot`/`brd_doc_from_snapshot`. Отклонения от плана при реализации
+— §14.
 Документ-основание: `docs/mac_end_session.md` (сверен с SDK, см. §2).
 
 ## 1. Проблема
@@ -113,6 +115,8 @@ snapshot blob                 // brd_doc_snapshot
 - `src/platform/mac/io/QuitPolicy.swift` — `MacQuitPolicy.reason(from:)`,
   `isSessionEnding(_:)`; тестовый шов `BRED4_QUIT_REASON` (четырёхбуквенный
   код) для живой проверки session-end без logout.
+- `src/platform/mac/io/RestorePolicy.swift` — чистая `MacRestorePolicy.decide`
+  (нет кандидата / совпал baseline / разошёлся / no-arg) для headless-тестов.
 
 Изменения:
 - `MacSession.swift`: `init?(recovered: RecoveryStore.Loaded)`;
@@ -123,7 +127,8 @@ snapshot blob                 // brd_doc_snapshot
 - `AppController.swift`: стартовый restore-prompt; `recoveryTimer` (3 с) из
   `paneNoteEdited`; наблюдатели resign-active и power-off;
   `applicationShouldTerminate` по `MacQuitPolicy`; удаление снимка в
-  `write` (после успешного save), `install`/reload и в ветке «Don’t Save».
+  `write` (после успешного save), reload и в ветке «Don’t Save»; `install`
+  снимок не трогает — восстановленная сессия хранит свой файл.
   `closeSession` снимок не трогает (на session end он должен остаться).
 - `tests/check_fs_policy_mac.cmake`: `RecoveryStore.swift` в `state_owners`.
 - `CMakeLists.txt`: новые файлы в `bred4_mac` и `BRED4_MAC_TEST_SOURCES`;
@@ -162,9 +167,10 @@ snapshot blob                 // brd_doc_snapshot
    заголовка), encoding/BOM/EOL/disk — из заголовка, view
    восстанавливается. Open from Disk → обычная загрузка requested; удачный
    open удаляет recovery. Cancel — снимок остаётся.
-4. No-arg запуск (untitled): `newest()`; Restore/Discard; путь из заголовка
-   не stat’ится, после клика Restore он становится save target; нет пути —
-   untitled.
+4. No-arg запуск (untitled): `newest()`; Restore/Discard/Cancel; путь из
+   заголовка не stat’ится, после клика Restore он становится save target; нет
+   пути — untitled. Cancel на старте = «не сейчас»: снимок остаётся, при
+   requested-пути открывается копия с диска.
 5. Снимок не читается/не помещается в пул → `.bad`, лог, обычный путь.
 6. Reload recovery не проверяет: это явный выбор диска.
 7. Мульти-инстанс: каждый процесс пишет свой `rec-<pid>-...`; на старте
@@ -367,3 +373,27 @@ state; File→Open recovery для чужих путей сверх requested-м
 `ctest -LE perf`; после M5 — живой env-session-end; после M6 — DebugAsan +
 живая приёмка. При превышении порога стоимости снимка (замер на 16 MiB)
 порог снижается до M1-решения, без изменения архитектуры.
+
+## 14. Отклонения при реализации
+
+- `install` снимок не удаляет (иначе удалялся бы только что восстановленный
+  файл): удаление — save/reload/Don’t Save и явные ветки Open from Disk/
+  Discard. Общая загрузка идёт до dirty-промпта, recovery-кандидат удаляется
+  только после подтверждения замены.
+- `applicationShouldTerminate` на session end ставит `closeConfirmed` и
+  коммитит composition перед снимком; неудачный reload после «Don’t Save»
+  снимает `closeConfirmed` и заново пишет снимок.
+- После `brd_doc_from_snapshot` вызывается `brd_cells_max_prime`.
+- `RecoveryStore.write` принимает `replacing:`; сессия хранит `recoveryURL`,
+  поэтому автосейв переписывает восстановленный файл, а не создаёт второй.
+- `brd_snapshot.h` добавлен в bridging-umbrella; новый
+  `RestorePolicy.swift` — в оба списка CMake.
+- Стартовый Restore/Discard — осознанное отличие от win (тот восстанавливает
+  молча с тостом); диалог оставлен как безопасное поведение.
+- `newest(forPath:)` сравнивает строки без FS, регистронезависимо и с
+  предкомпозицией; путь из заголовка принимается только абсолютным.
+- `saveChecked`: baseline `missing` + появившийся файл → `changed`-конфликт
+  (первый Save после restore не перезаписывает вернувшийся файл молча).
+- `RecoveryStore` нормализует каталог через `realpath` (`/var` →
+  `/private/var`) и подметает `.rec-tmp.*` старше суток.
+- Восстановленное представление (view) приоритетнее MRU при старте/install.

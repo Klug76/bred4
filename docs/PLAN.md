@@ -935,26 +935,27 @@ Emoji` + `color: color glyph layers drawn`; закрытие по PID, `flo exit
   неразличимы по заголовку (первая строка/номер); Open/DnD файла, уже открытого в другом
   экземпляре, окно не активирует (только CLI); hardlink'и с разными путями канонизация не
   объединяет; несколько recovery на один путь не дедуплицируются.
-- **macOS: неблокирующий end session (win-модель) — кандидат 30.11.**
-  При logout/shutdown не показывать dirty-диалог: причина читается в
-  `applicationShouldTerminate` из current Apple Event — атрибут
-  `kAEQuitReason` (SDK: значения `kAEReallyLogOut`/`kAEShutDown`/`kAERestart`/
-  `kAEQuitAll`; `kAEShowRestartDialog`/`kAEShowShutdownDialog` — события к
-  loginwindow, не причины; `kAEQuitAll` сверить на практике). Для session end
-  записать dirty-буфер в recovery (атомарно), вернуть `NSTerminateNow` без
-  диалога; сбой записи не блокирует выход (лог). У Cmd+Q атрибута нет —
-  обычный Quit/Close остаётся с Save/Cancel/Don’t Save.
-  `NSWorkspaceWillPowerOffNotification` и
-  `NSWorkspaceSessionDidResignActiveNotification` — только страховочные
-  триггеры снимка (power-off отменить нельзя; fast user switching процесс не
-  завершает), не классификатор quit. `applicationWillTerminate` не
-  гарантирован, `NSTerminateLater` не нужен (запись синхронная): снимок
-  должен лежать заранее (debounce + уход в фон). Восстановление на старте:
-  Restore/Discard, при расхождении с диском — Restore Buffer / Open from
-  Disk / Cancel. Recovery — новый FS-владелец: добавить в
-  `check_fs_policy_mac.cmake`, без сериализации undo/state id. Сейчас recovery
-  есть только у Windows; mac P0 его не добавлял. Оценка: S–M для одного
-  документа (mac односессионный), без fan-out окон. План:
+- **macOS: неблокирующий end session + recovery — сделано 30.11.** Recovery-
+  контейнер вокруг `brd_doc_snapshot` (`RecoveryStore.swift`: UTF-8 path,
+  encoding/BOM/EOL, disk baseline, `BrdViewPersist`; атомарная замена) живёт в
+  `Application Support/Bred4/Recovery` (override `BRED4_RECOVERY_DIR`) и
+  существует, пока документ dirty (debounce 3 с; resign-active/power-off —
+  немедленно; save/reload/Don’t Save удаляют, session end оставляет).
+  `applicationShouldTerminate` читает `kAEQuitReason` (`MacQuitPolicy.swift`):
+  `kAEReallyLogOut`/`kAEShutDown`/`kAERestart` пишут снимок синхронно и
+  возвращают `NSTerminateNow` без диалога (сбой записи не блокирует выход);
+  `kAEQuitAll` пока не считается session end, обычный `⌘Q` — прежний
+  Save/Cancel/Don’t Save. Restore — `openWithRecovery` для CLI/Open/Recent:
+  запрошенный путь stat-ится (класс 2), совпал baseline → Restore/Discard,
+  разошёлся/нет файла → Restore Buffer / Open from Disk / Cancel; no-arg —
+  Restore/Discard по метаданным, путь из заголовка не stat-ится (конфликт при
+  первом Save; baseline `missing` + появившийся файл — changed-конфликт).
+  Политики (`MacRestorePolicy`, `MacQuitPolicy`) — чистые, тест
+  `test_recovery_mac`; `RecoveryStore` — новый FS-владелец в
+  `check_fs_policy_mac.cmake`. Порог автоснимка 16 MiB / forced 64 MiB.
+  Не входит: split/выделение/undo в контейнере, fan-out нескольких recovery,
+  NSDocument/autosave/Versions. Живая приёмка (logout и `kAEQuitAll`) —
+  за автором. План и отклонения:
   `docs/notes/plan_mac_end_session_2026-11-30.md`.
 - Сохранение без прав: сейчас `Write failed: <путь>` и всё, права не повышаются (манифест
   `asInvoker`). Молча повышать права нельзя. Основной вариант — по явному действию

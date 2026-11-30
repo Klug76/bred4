@@ -235,6 +235,29 @@ ctest --test-dir build -LE perf --output-on-failure
   `localizedDescription` не использовать (локализация ОС). Литерал 641
   вместо `NSFileWriteNoSuchFileError` — константа не импортируется в Swift.
 
+- **Recovery и неблокирующий end session (30.11).** `RecoveryStore.swift` —
+  контейнер `rec-<pid>-<unix>.brd` в `Application Support/Bred4/Recovery`
+  (override `BRED4_RECOVERY_DIR`) вокруг `brd_doc_snapshot`: magic `MCR4`,
+  version 1, UTF-8 path (только абсолютный), encoding/BOM/EOL,
+  `MacFileStat`-baseline, `BrdViewPersist`; mkstemp+fsync+rename,
+  битый/чужой — `.bad`, newest по времени заголовка, путь из заголовка не
+  stat’ится. Снимок живёт ⇔ dirty: debounce 3 с (`paneNoteEdited`),
+  немедленно на resign-active/power-off/session end; save/reload/Don’t Save
+  удаляют, `closeSession` — нет. `MacSession(recovered:path:)` —
+  `recovered=true`, `dirty=brd_edit_dirty(doc, true)`, `has_saved=false`,
+  `recoveryURL`/`recoveryView`; кодировка/BOM/EOL/disk из заголовка,
+  `brd_cells_max_prime` после snapshot. `MacQuitPolicy` (`QuitPolicy.swift`)
+  читает `kAEQuitReason` в `applicationShouldTerminate`: `rlgo`/`shut`/`rest`
+  → синхронный flush + `NSTerminateNow` без диалога, `quia` пока обычный
+  quit; шов `BRED4_QUIT_REASON` (4-char code). Обычный `⌘Q`/Close — прежний
+  Save/Cancel/Don’t Save. Restore — `openWithRecovery` для CLI/Open/Recent:
+  stat запрошенного пути (класс 2) vs baseline → Restore/Discard или
+  Restore Buffer/Open from Disk/Cancel; no-arg — Restore/Discard по
+  метаданным (baseline `missing` + появившийся файл → changed на первом
+  Save). Пороги 16 MiB (timer) / 64 MiB (forced). Тест `test_recovery_mac`
+  (fast;core); `RecoveryStore` в `state_owners` `check_fs_policy_mac.cmake`.
+  Живая приёмка logout/`kAEQuitAll` — за автором.
+
 - **Vspace/BLOCK/ось:** cell-first каретка (`setCaretCell`, `caret_voff`,
   bounded `lineCells` 65536), vspace только при выключенном wrap;
   per-extension `[indent] vspace.<ext>`, View → Virtual Space. BLOCK —
@@ -288,7 +311,9 @@ ctest --test-dir build -LE perf --output-on-failure
   внутри range, сброс на правку/смену панели/Esc; multi-line матч —
   search-only.
 
-- **Гейты mac (T5.3):** Debug `ctest -LE perf` 56/56 + strict perf;
+- **Гейты mac (T5.3):** Debug `ctest -LE perf` 59/59 + strict perf;
+  DebugAsan `ctest --test-dir build/DebugAsan -LE perf` 48/48 (Swift-таргетов
+  в Asan-дереве нет);
   Release-дерево `build/Release` (сборка + `ctest -LE perf` + strict
   perf); ASan — `build/Asan` с `-fsanitize=address` для C-таргетов
   (`BRED4_ASAN` — MSVC-only); утечки Swift↔C — `leaks --atExit --
