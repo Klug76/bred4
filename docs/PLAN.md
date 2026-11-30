@@ -935,6 +935,18 @@ Emoji` + `color: color glyph layers drawn`; закрытие по PID, `flo exit
   неразличимы по заголовку (первая строка/номер); Open/DnD файла, уже открытого в другом
   экземпляре, окно не активирует (только CLI); hardlink'и с разными путями канонизация не
   объединяет; несколько recovery на один путь не дедуплицируются.
+- **macOS: неблокирующий end session (win-модель) — кандидат 30.11.** При
+  logout/shutdown не показывать dirty-диалог: по `NSWorkspace.willPowerOffNotification`
+  (и `NSWorkspaceSessionDidResignActiveNotification` для fast user switching) выставить
+  флаг, в `applicationShouldTerminate` записать dirty-буфер в recovery и разрешить
+  завершение; при следующем запуске восстановить снимок (Restore/Discard; конфликт с
+  диском — Restore Buffer / Open from Disk / Cancel). Прямого аналога
+  `WM_QUERYENDSESSION` на macOS нет: причина завершения в `applicationShouldTerminate`
+  не передаётся, порядок notification не гарантирован, система может не ждать — поэтому
+  снимок нужен заранее (debounce + уход в фон), а не только в финальном обработчике.
+  Обычный Quit/Close оставить с текущим Save/Cancel/Don’t Save. Сейчас recovery есть
+  только у Windows; mac P0 его не добавлял. Оценка: S–M для одного документа
+  (mac односессионный), без fan-out окон.
 - Сохранение без прав: сейчас `Write failed: <путь>` и всё, права не повышаются (манифест
   `asInvoker`). Молча повышать права нельзя. Основной вариант — по явному действию
   перезапустить себя через `ShellExecuteExW` с `lpVerb = "runas"` (UAC-диалог) и записать
