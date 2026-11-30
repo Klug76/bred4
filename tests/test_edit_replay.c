@@ -239,6 +239,11 @@ static int re_run_case(const EditReplayCase *c)
             }
         }
         if (!ok) break;
+        /* Each step is its own undo group: caret/selection moves do not
+         * seal history, so same-row contiguous INSERT/DELETE runs from
+         * neighbouring steps would coalesce and the round-trip below
+         * would land on the wrong revision. */
+        brd_doc_undo_seal(e.doc);
         if (!re_check_content(&e, step->expected, "after", c->name, s)) {
             ok = 0;
             break;

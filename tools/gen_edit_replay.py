@@ -11,19 +11,25 @@ Engine conventions the emitter relies on (verified by the spike cases):
     loaded file), so cases only use files with a uniform EOL and steps
     that would introduce a different EOL are skipped;
   - REPLAY_SELECT/CARET with row -1 resolve to EOF against the live doc;
-  - op coordinates are text-line indices, which match doc rows.
+  - op coordinates are text-line indices, which match doc rows;
+  - a single-line replace splits on the common prefix/suffix at a
+    cluster boundary: added text goes through INSERT when it is
+    typing-safe (brd_edit_text drops control bytes and repairs invalid
+    UTF-8), otherwise through CARET+PASTE; removed text is a phrase
+    DELETE_SEL; a removed single line is a CUT (clipboard is faked by
+    the interpreter).
 
 Usage:
   python3 -I tools/gen_edit_replay.py \
-      --file src/platform/tty/tty_session.c --last 8 \
-      --file src/platform/win32/win_file_io.c --last 3 \
+      --file src/platform/tty/tty_session.c --revs 8 \
+      --file src/platform/win32/win_file_io.c --from-sha <sha> \
       --max-hunk-lines 400 --max-steps 12
 """
 import argparse
 import difflib
-import re
 import subprocess
 import sys
+import unicodedata
 
 MAX_OP_TEXT = 1 << 20
 
@@ -126,6 +132,115 @@ class Step:
         self.note = ""
 
 
+def is_typing_safe(text: bytes) -> bool:
+    """INSERT replays through brd_edit_text, which drops control bytes
+    (including tab/CR/LF and DEL) and turns invalid UTF-8 into U+FFFD;
+    only printable valid UTF-8 survives byte-exactly."""
+    try:
+        text.decode("utf-8")
+    except UnicodeDecodeError:
+        return False
+    return all(b >= 0x20 and b != 0x7F for b in text)
+
+
+def _extend_like(cp: int) -> bool:
+    """Grapheme-continuation codepoints (the conservative approximation
+    of the core cluster map): combining marks, ZWJ/ZWNJ, variation
+    selectors."""
+    if cp in (0x200C, 0x200D) or 0xFE00 <= cp <= 0xFE0F:
+        return True
+    return unicodedata.category(chr(cp)) in ("Mn", "Me", "Mc")
+
+
+def _pairing_like(cp: int) -> bool:
+    """Codepoints that pair with a neighbour (regional indicators, Hangul
+    jamo V/T): the split must not land inside such a pair, and pairing
+    needs sequence context the emitter does not track — refuse."""
+    return (0x1F1E6 <= cp <= 0x1F1FF or 0x1160 <= cp <= 0x11FF
+            or 0xD7B0 <= cp <= 0xD7FF)
+
+
+def _cp_at(data: bytes, pos: int, end: int):
+    """Decode the codepoint starting at pos; None on a broken sequence."""
+    b = data[pos]
+    width = 1 if b < 0x80 else 2 if b < 0xE0 else 3 if b < 0xF0 else 4
+    try:
+        return data[pos:pos + width].decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+
+
+def _boundary_ok(line: bytes, p: int) -> bool:
+    """Is byte offset p a cluster boundary in line? brd_edit_set_caret
+    snaps the caret through a merged cluster (join_col), so a CARET or
+    INSERT op with a mid-cluster col would land elsewhere."""
+    if p <= 0 or p >= len(line):
+        return p == 0 or p == len(line)
+    prev = _cp_at(line, 0, 0)
+    # walk codepoints up to the boundary
+    i, prev = 0, None
+    while i < p:
+        cp = _cp_at(line, i, p)
+        if cp is None:
+            return False
+        prev = cp
+        i += len(cp.encode("utf-8"))
+    nxt = _cp_at(line, p, len(line))
+    if nxt is None:
+        return False
+    if _pairing_like(ord(prev)) or _pairing_like(ord(nxt)):
+        return False
+    return not _extend_like(ord(prev)) and not _extend_like(ord(nxt))
+
+
+def split_intra_line(old: bytes, new: bytes):
+    """Common prefix/suffix split of one changed line into
+    (prefix_len, old_mid, new_mid); None when there is no confident
+    split (caller falls back to the whole-line SELECT+PASTE)."""
+    if old == new:
+        return None
+    n = min(len(old), len(new))
+    p = 0
+    while p < n and old[p] == new[p]:
+        p += 1
+    s = 0
+    while s < n - p and old[len(old) - 1 - s] == new[len(new) - 1 - s]:
+        s += 1
+    # byte equality can split a multi-byte codepoint; back off to UTF-8
+    # boundaries before the cluster checks
+    while p > 0 and (old[p] & 0xC0) == 0x80:
+        p -= 1
+    while s > 0 and (old[len(old) - s] & 0xC0) == 0x80:
+        s -= 1
+    if not _boundary_ok(old, p):
+        return None
+    old_mid = old[p:len(old) - s]
+    new_mid = new[p:len(new) - s]
+    if old_mid == new_mid:
+        return None
+    return p, old_mid, new_mid
+
+
+def intra_line_ops(row, old_line, new_line):
+    """Fine-grained ops for a single-line replace; empty list = the
+    whole-line SELECT+PASTE fallback."""
+    split = split_intra_line(old_line, new_line)
+    if split is None:
+        return []
+    p, old_mid, new_mid = split
+    if not old_mid:
+        # typed text: INSERT when brd_edit_text would keep the bytes,
+        # otherwise paste (raw bytes, still byte-exact)
+        kind = "REPLAY_INSERT" if is_typing_safe(new_mid) else "REPLAY_PASTE"
+        return [("REPLAY_CARET", row, p, 0, 0, None),
+                (kind, 0, 0, 0, 0, new_mid)]
+    if not new_mid:
+        return [("REPLAY_SELECT", row, p, row, p + len(old_mid), None),
+                ("REPLAY_DELETE_SEL", 0, 0, 0, 0, None)]
+    return [("REPLAY_SELECT", row, p, row, p + len(old_mid), None),
+            ("REPLAY_PASTE", 0, 0, 0, 0, new_mid)]
+
+
 def translate_step(base_lines, next_lines, max_hunk):
     """Diff two revisions; None = the step is not replayable."""
     eol = first_eol(base_lines)
@@ -148,13 +263,33 @@ def translate_step(base_lines, next_lines, max_hunk):
         # (whatever the running delta is — EOF is EOF).
         at_eof = i2 == len(base_lines)
         if tag == "delete" or (i2 > i1 and j2 > j1):
-            if at_eof:
-                step.ops.append(("REPLAY_SELECT", -1, si1, 0, 0, None))
-            else:
-                step.ops.append(("REPLAY_SELECT", si1, 0, si2, 0, None))
             if tag == "delete":
-                step.ops.append(("REPLAY_DELETE_SEL", 0, 0, 0, 0, None))
+                if at_eof:
+                    step.ops.append(("REPLAY_SELECT", -1, si1, 0, 0, None))
+                else:
+                    step.ops.append(("REPLAY_SELECT", si1, 0, si2, 0, None))
+                # one removed line reads as a line cut; longer runs delete
+                # without the clipboard
+                step.ops.append(
+                    ("REPLAY_CUT" if i2 - i1 == 1 else "REPLAY_DELETE_SEL",
+                     0, 0, 0, 0, None))
+            elif i2 - i1 == 1 and j2 - j1 == 1:
+                fine = intra_line_ops(si1, base_lines[i1], next_lines[j1])
+                if fine:
+                    step.ops.extend(fine)
+                else:
+                    if at_eof:
+                        step.ops.append(("REPLAY_SELECT", -1, si1, 0, 0, None))
+                    else:
+                        step.ops.append(
+                            ("REPLAY_SELECT", si1, 0, si2, 0, None))
+                    step.ops.append(("REPLAY_PASTE", 0, 0, 0, 0,
+                                     b"".join(next_lines[j1:j2])))
             else:
+                if at_eof:
+                    step.ops.append(("REPLAY_SELECT", -1, si1, 0, 0, None))
+                else:
+                    step.ops.append(("REPLAY_SELECT", si1, 0, si2, 0, None))
                 text = b"".join(next_lines[j1:j2])
                 step.ops.append(("REPLAY_PASTE", 0, 0, 0, 0, text))
         elif tag == "insert":
@@ -297,6 +432,13 @@ def main():
         print("no cases generated", file=sys.stderr)
         return 1
     emit(cases, args.out)
+    hist = {}
+    for case in cases:
+        for step, _ in case["steps"]:
+            for op in step.ops:
+                hist[op[0]] = hist.get(op[0], 0) + 1
+    print("ops: " + ", ".join(f"{k[7:].lower()}={v}"
+                              for k, v in sorted(hist.items())))
     print(f"wrote {args.out}: {len(cases)} cases, "
           f"{sum(len(c['steps']) for c in cases)} steps")
     return 0
