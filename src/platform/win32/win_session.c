@@ -374,6 +374,8 @@ void win_session_install_file(WinSession *s, BrdFile *file, BrdDoc *doc,
         s->meta.lang[sizeof(s->meta.lang) - 1] = 0;
     }
     s->meta.disk = disk ? *disk : win_file_stat(s->meta.path);
+    if (s->meta.path[0] && doc)
+        brd_doc_mark_loaded(doc);
     attach_language(s, s->meta.path, s->meta.lang,
                     file && file->is_binary);
 }
@@ -429,7 +431,7 @@ void win_session_save_committed(WinSession *s, const WCHAR *path,
     else
         win_log(WIN_LOG_WARN, "save: disk stat failed, keeping the old "
                 "baseline: %ls", s->meta.path);
-    s->meta.notified_changed = false;
+    s->meta.has_notified = false;
     s->meta.saved_once = true;
     brd_doc_mark_saved(s->doc);
     s->meta.dirty = brd_edit_dirty(s->doc, s->meta.saved_once);
@@ -451,6 +453,23 @@ bool win_session_dirty(const WinSession *s)
     return s->meta.dirty;
 }
 
+bool win_session_disk_pending(const WinSession *s)
+{
+    return s && s->meta.has_notified;
+}
+
+bool win_session_save_enabled(const WinSession *s)
+{
+    return win_session_dirty(s) || win_session_disk_pending(s);
+}
+
+void win_session_note_disk_notice(WinSession *s, const WinFileStat *cur)
+{
+    if (!s || !cur) return;
+    s->meta.notified = *cur;
+    s->meta.has_notified = true;
+}
+
 bool win_session_has_text(const WinSession *s)
 {
     return s && brd_doc_has_text(s->doc);
@@ -461,15 +480,27 @@ bool win_session_disk_matches(const WinSession *s, const WinFileStat *cur)
     return win_file_stat_equal(cur, &s->meta.disk);
 }
 
-WinActivateAction win_session_activate_action(const WinSession *s,
+WinSaveConflict win_session_save_conflict(const WinSession *s,
+                                          const WinFileStat *cur)
+{
+    if (!s || !cur || win_session_disk_matches(s, cur))
+        return WIN_SAVE_OK;
+    return cur->exists ? WIN_SAVE_CHANGED : WIN_SAVE_REMOVED;
+}
+
+WinActivateAction win_session_activate_action(WinSession *s,
                                               const WinFileStat *cur,
                                               WinReloadOnActivate mode,
                                               bool modal_open)
 {
-    if (!s || !cur || !s->meta.path[0] || s->meta.notified_changed
-        || modal_open)
+    if (!s || !cur || !s->meta.path[0] || modal_open)
         return WIN_ACT_NONE;
-    if (win_session_disk_matches(s, cur))
+    if (win_session_disk_matches(s, cur)) {
+        s->meta.has_notified = false;
+        return WIN_ACT_NONE;
+    }
+    if (s->meta.has_notified
+        && win_file_stat_equal(cur, &s->meta.notified))
         return WIN_ACT_NONE;
 
     bool clean = !win_session_dirty(s);

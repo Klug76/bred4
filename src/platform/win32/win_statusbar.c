@@ -27,18 +27,21 @@ int win_statusbar_layout(HWND bar, int width, UINT dpi)
     SendMessageW(bar, WM_SIZE, 0, 0);
 
     /* Edges are 96-dpi base sizes scaled up; on a narrow window the
-     * weighted fallback keeps the two-codepoint cell readable. */
-    static const int base[WIN_STATUS_PARTS] = { 170, 350, 500, 570, 640 };
-    static const int pct[WIN_STATUS_PARTS]  = { 20, 28, 22, 15, 15 };
+     * weighted fallback keeps the two-codepoint cell readable. The pending
+     * part takes the remaining width. */
+    static const int base[WIN_STATUS_PARTS - 1] = { 170, 350, 500, 570, 700 };
+    static const int pct[WIN_STATUS_PARTS - 1]  = { 18, 24, 20, 11, 13 };
     int edges[WIN_STATUS_PARTS];
-    for (int i = 0; i < WIN_STATUS_PARTS; i++)
+    for (int i = 0; i < WIN_STATUS_PARTS - 1; i++)
         edges[i] = MulDiv(base[i], (int)dpi, 96);
-    if (width < edges[WIN_STATUS_PARTS - 1]) {
+    edges[WIN_STATUS_PARTS - 1] = -1;
+    if (width < edges[WIN_STATUS_PARTS - 2]) {
         int acc = 0;
-        for (int i = 0; i < WIN_STATUS_PARTS; i++) {
+        for (int i = 0; i < WIN_STATUS_PARTS - 1; i++) {
             acc += pct[i];
             edges[i] = width * acc / 100;
         }
+        edges[WIN_STATUS_PARTS - 1] = -1;
     }
     SendMessageW(bar, SB_SETPARTS, WIN_STATUS_PARTS, (LPARAM)edges);
     return win_statusbar_height(bar);
@@ -105,6 +108,7 @@ void win_statusbar_set_doc(HWND bar, const WinSession *session)
         SendMessageW(bar, SB_SETTEXTW, 2, (LPARAM)L"");
         SendMessageW(bar, SB_SETTEXTW, 3, (LPARAM)L"");
         SendMessageW(bar, SB_SETTEXTW, 4, (LPARAM)L"");
+        SendMessageW(bar, SB_SETTEXTW, 5, (LPARAM)L"");
         return;
     }
 
@@ -135,4 +139,10 @@ void win_statusbar_set_doc(HWND bar, const WinSession *session)
         wcsncat(diag, e, ARRAYSIZE(diag) - used - 1);
     }
     SendMessageW(bar, SB_SETTEXTW, 4, (LPARAM)diag);
+
+    const WCHAR *pending = L"";
+    if (session->meta.has_notified)
+        pending = session->meta.notified.exists ? L"changed on disk"
+                                                : L"file deleted";
+    SendMessageW(bar, SB_SETTEXTW, 5, (LPARAM)pending);
 }

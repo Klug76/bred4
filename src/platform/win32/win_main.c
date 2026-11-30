@@ -969,7 +969,7 @@ static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
             if (prompt_save_changes()) open_flow();
             break;
         case IDM_FILE_SAVE:
-            if (win_session_dirty(&g_session)) doc_save();
+            if (win_session_save_enabled(&g_session)) doc_save();
             break;
         case IDM_FILE_SAVE_AS:
             save_as_flow();

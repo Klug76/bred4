@@ -5,11 +5,12 @@
 /*
  * win_statusbar.h — the single owner of the main-window status bar.
  *
- * Five parts: Ln/Col, char at caret, encoding/BOM, EOL, diagnostics.
- * The module owns creation, part geometry and every text write.
+ * Six parts: Ln/Col, char at caret, encoding/BOM, EOL, diagnostics,
+ * disk pending. The module owns creation, part geometry and every text
+ * write.
  */
 
-#define WIN_STATUS_PARTS 5
+#define WIN_STATUS_PARTS 6
 
 HWND win_statusbar_create(HWND parent, HINSTANCE inst);
 

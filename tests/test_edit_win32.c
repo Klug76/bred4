@@ -7964,7 +7964,7 @@ UTEST(edit, DebugSeamsMatchMessageInput)
     free(seam);
 }
 
-UTEST(Statusbar, OwnsAllFiveParts)
+UTEST(Statusbar, OwnsAllSixParts)
 {
     ASSERT_TRUE(env_ensure());
     open_text("a\r\nb");
@@ -7992,6 +7992,20 @@ UTEST(Statusbar, OwnsAllFiveParts)
     ASSERT_EQ(0, wcscmp(L"CRLF", buf));
     SendMessageW(bar, SB_GETTEXTW, 4, (LPARAM)buf);
     ASSERT_EQ(0, wcscmp(L"", buf));
+    SendMessageW(bar, SB_GETTEXTW, 5, (LPARAM)buf);
+    ASSERT_EQ(0, wcscmp(L"", buf));
+
+    s.meta.has_notified = true;
+    s.meta.notified.exists = true;
+    win_statusbar_set_doc(bar, &s);
+    SendMessageW(bar, SB_GETTEXTW, 5, (LPARAM)buf);
+    ASSERT_EQ(0, wcscmp(L"changed on disk", buf));
+    s.meta.notified.exists = false;
+    win_statusbar_set_doc(bar, &s);
+    SendMessageW(bar, SB_GETTEXTW, 5, (LPARAM)buf);
+    ASSERT_EQ(0, wcscmp(L"file deleted", buf));
+    s.meta.has_notified = false;
+    win_statusbar_set_doc(bar, &s);
 
     win_statusbar_set_caret(bar, g_edit);
     SendMessageW(bar, SB_GETTEXTW, 0, (LPARAM)buf);

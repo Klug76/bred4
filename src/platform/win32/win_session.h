@@ -24,8 +24,14 @@
  * dirty follows the core rule (brd_edit_dirty): the document state is the
  * history state id compared with the saved baseline, so undo back to it is
  * clean again; untitled and recovery stay sticky until the first save. A
- * save stamps the baseline (brd_doc_mark_saved). The field is written only
- * by this module; callers ask win_session_dirty().
+ * save stamps the baseline (brd_doc_mark_saved), a pathful load stamps it
+ * without sealing (brd_doc_mark_loaded). The field is written only by this
+ * module; callers ask win_session_dirty().
+ *
+ * diskPending is a separate axis: a disk divergence was reported and has
+ * not been resolved by a save or reload. It keeps Save available on a
+ * clean buffer and drives the status-bar notice, but it never makes the
+ * document dirty and adds no quit prompt.
  *
  * One documented exception: the open dialog's preview owns a transient
  * BrdDoc/BrdFile pair outside the session (PreviewDoc in win_dlg_open.c).
@@ -42,7 +48,8 @@ typedef struct {
     char         lang[16];              /* per-file syntax or "" = auto */
     bool         dirty;
     bool         saved_once;            /* dirty becomes sticky after it */
-    bool         notified_changed;      /* activation prompt/toast once per state */
+    WinFileStat  notified;              /* disk state already reported */
+    bool         has_notified;          /* notified is valid */
     WinFileStat  disk;                  /* mtime/size of the loaded file */
 } WinDocMeta;
 
@@ -83,6 +90,15 @@ bool win_session_note_doc_changed(WinSession *s);
 
 bool win_session_dirty(const WinSession *s);
 
+/* A reported disk divergence is still unresolved. */
+bool win_session_disk_pending(const WinSession *s);
+
+/* Save availability: unsaved content or an unresolved disk divergence. */
+bool win_session_save_enabled(const WinSession *s);
+
+/* Records the stat the user has just been told about. */
+void win_session_note_disk_notice(WinSession *s, const WinFileStat *cur);
+
 /* Manual per-file language; BRD_LANG_NONE stores an explicit "off" and
  * re-attaches immediately. The choice is persisted with MRU/recovery. */
 bool win_session_set_language(WinSession *s, BrdLang lang);
@@ -106,8 +122,20 @@ bool win_session_has_text(const WinSession *s);
 /* Compares a fresh stat of the document path with the loaded one. */
 bool win_session_disk_matches(const WinSession *s, const WinFileStat *cur);
 
-/* What the frame should do on activation after a disk-change check. The
- * helper is pure: it neither sets notified_changed nor shows UI. */
+typedef enum {
+    WIN_SAVE_OK = 0,        /* the baseline still describes the disk */
+    WIN_SAVE_CHANGED,       /* the file exists with another stat */
+    WIN_SAVE_REMOVED,       /* the file is gone */
+} WinSaveConflict;
+
+/* Classifies a fresh stat of the save target against the baseline. */
+WinSaveConflict win_session_save_conflict(const WinSession *s,
+                                          const WinFileStat *cur);
+
+/* What the frame should do on activation after a disk-change check. A
+ * return to the baseline clears the recorded notice (self-heal); any other
+ * answer leaves it to the caller, which records the new snapshot with
+ * win_session_note_disk_notice() before showing UI. */
 typedef enum {
     WIN_ACT_NONE = 0,       /* no path, already notified, modal, or unchanged */
     WIN_ACT_TOAST,
@@ -116,7 +144,7 @@ typedef enum {
     WIN_ACT_AUTO_RELOAD,
 } WinActivateAction;
 
-WinActivateAction win_session_activate_action(const WinSession *s,
+WinActivateAction win_session_activate_action(WinSession *s,
                                               const WinFileStat *cur,
                                               WinReloadOnActivate mode,
                                               bool modal_open);

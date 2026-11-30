@@ -368,7 +368,8 @@ void file_menu_update_state(void)
 {
     if (!g_file_menu) return;
     EnableMenuItem(g_file_menu, IDM_FILE_SAVE, MF_BYCOMMAND
-                   | (win_session_dirty(&g_session) ? MF_ENABLED : MF_GRAYED));
+                   | (win_session_save_enabled(&g_session)
+                      ? MF_ENABLED : MF_GRAYED));
     EnableMenuItem(g_file_menu, IDM_RELOAD_MENU, MF_BYCOMMAND
                    | (g_session.meta.path[0] ? MF_ENABLED : MF_GRAYED));
     EnableMenuItem(g_file_menu, IDM_FILE_COPY_PATH, MF_BYCOMMAND
