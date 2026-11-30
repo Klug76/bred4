@@ -1,0 +1,45 @@
+import Foundation
+
+/* What the window should do after a disk check. Pure: no FS, no UI, no
+ * session mutation; the controller logs, prompts and reloads. */
+enum MacReloadMode {
+    case auto
+    case ask
+}
+
+enum MacDiskAction: Equatable {
+    case none
+    case autoReload
+    case askClean
+    case askDirty
+    case missing
+    case inaccessible
+}
+
+enum MacDiskPolicy {
+    /* `lastNotice` is the snapshot the user was already told about (Keep,
+     * Not Now, a missing-file alert, or an unreadable file); the same
+     * snapshot never asks twice, a newer one does. */
+    static func activation(baseline: MacFileStat,
+                           current: MacFileStat,
+                           dirty: Bool,
+                           mode: MacReloadMode,
+                           lastNotice: MacFileStat?) -> MacDiskAction {
+        guard baseline.state == .ok else { return .none }
+        if let lastNotice = lastNotice, lastNotice == current { return .none }
+        if current == baseline { return .none }
+        switch current.state {
+        case .missing:
+            return .missing
+        case .inaccessible:
+            return .inaccessible
+        case .ok:
+            switch mode {
+            case .ask:
+                return dirty ? .askDirty : .askClean
+            case .auto:
+                return dirty ? .askDirty : .autoReload
+            }
+        }
+    }
+}

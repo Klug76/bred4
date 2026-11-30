@@ -35,6 +35,14 @@ enum MacLog {
         poolExitSink(poolExitLine(blocks: blocks, bytes: bytes), blocks > 0)
     }
 
+    /* App-level file-lifecycle lines (reload, conflicts, actual encoding).
+     * Same unified-log level as a clean exit so the last line of a run
+     * survives the process. */
+    static func event(_ line: String) {
+        fputs(line + "\n", stderr)
+        logger.notice("\(line, privacy: .public)")
+    }
+
     static func installOomHook() { brd_oom_set_hook(macOomHook) }
     static func removeOomHook() { brd_oom_set_hook(nil) }
 

@@ -17,6 +17,9 @@ final class MacSession {
     private(set) var state: EditState?
     private(set) var path: String?
     private(set) var disk: MacFileStat = .inaccessible
+    /* Snapshot the user was already told about (Keep/Not Now/missing);
+     * a newer snapshot asks again. Cleared by a successful save. */
+    var lastDiskNotice: MacFileStat?
     private(set) var encoding: BrdEncoding = BRD_ENC_UTF8
     private(set) var bom = false
     private(set) var eolPolicy: BrdEol = BRD_EOL_NONE
@@ -321,6 +324,7 @@ final class MacSession {
         encoding = targetEncoding
         bom = targetBom
         disk = MacFileStat.capture(target)
+        lastDiskNotice = nil
         brd_doc_mark_saved(doc)
         pathDidChange()
         return stats

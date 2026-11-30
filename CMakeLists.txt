@@ -342,6 +342,7 @@ if (BRED4_MAC_SWIFT)
     src/platform/mac/io/FileErrors.swift
     src/platform/mac/io/FileState.swift
     src/platform/mac/io/FileWriter.swift
+    src/platform/mac/io/DiskPolicy.swift
     res/bred4.icns
     tests/posix_vmem.c)
   target_include_directories(bred4_mac PRIVATE
@@ -386,6 +387,7 @@ if (BRED4_MAC_SWIFT)
     src/platform/mac/io/FileErrors.swift
     src/platform/mac/io/FileState.swift
     src/platform/mac/io/FileWriter.swift
+    src/platform/mac/io/DiskPolicy.swift
     src/platform/mac/edit/EditState.swift
     src/platform/mac/edit/EditState+Movement.swift
     src/platform/mac/edit/EditState+Editing.swift

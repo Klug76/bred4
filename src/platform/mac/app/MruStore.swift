@@ -71,6 +71,21 @@ final class MruStore {
         return nil
     }
 
+    /* The encoding last used for this path (or -1/AUTO for entries written
+     * without one); callers validate it before passing it to DocLoader. */
+    func encoding(for path: String) -> Int32? {
+        guard let items = mru.items else { return nil }
+        for index in 0..<Int(mru.count) {
+            guard let stored = items[index].path else { continue }
+            let candidate = String(cString: stored)
+            if candidate.compare(path, options: .caseInsensitive) != .orderedSame {
+                continue
+            }
+            return items[index].encoding
+        }
+        return nil
+    }
+
     func remove(path: String) {
         _ = path.withCString { brd_mru_remove(&mru, $0) }
         save()
