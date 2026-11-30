@@ -11,6 +11,7 @@ final class MacSession {
     private(set) var doc: UnsafeMutablePointer<BrdDoc>?
     private(set) var state: EditState?
     private(set) var path: String?
+    private(set) var disk: MacFileStat = .inaccessible
     private(set) var encoding: BrdEncoding = BRD_ENC_UTF8
     private(set) var bom = false
     private(set) var eolPolicy: BrdEol = BRD_EOL_NONE
@@ -31,6 +32,7 @@ final class MacSession {
         pool = loaded.pool
         file = loaded.file
         doc = loaded.doc
+        disk = loaded.disk
         self.path = path
         if let file = file {
             encoding = file.pointee.encoding
@@ -58,7 +60,15 @@ final class MacSession {
     /* Throwing variant for callers that surface the failure reason; the
      * plain open keeps the optional contract used across tests. */
     static func openChecked(path: String) throws -> MacSession {
-        let loaded = try DocLoader.load(path: path)
+        try openChecked(path: path, encoding: nil)
+    }
+
+    /* Explicit encoding is a user choice (Recent, Reload As): the core
+     * force-decoder treats a foreign BOM as data, like Win32. nil means
+     * auto-detect. */
+    static func openChecked(path: String,
+                            encoding: BrdEncoding?) throws -> MacSession {
+        let loaded = try DocLoader.load(path: path, encoding: encoding)
         guard let session = MacSession(loaded: loaded, path: path) else {
             throw NSError(domain: NSPOSIXErrorDomain, code: Int(ENOMEM))
         }
@@ -68,6 +78,12 @@ final class MacSession {
     /* The saved marker lives in the document, so this answers for every
      * pane of the session. */
     var dirty: Bool { doc.map { brd_edit_dirty($0, false) } ?? false }
+    /* The baseline is the snapshot taken with the loaded bytes; an
+     * unknown baseline (untitled, or a hand-built test fixture) never
+     * reports a conflict. */
+    func diskMatches(_ current: MacFileStat) -> Bool {
+        disk.state == .ok && disk == current
+    }
     var displayName: String {
         path.map { ($0 as NSString).lastPathComponent } ?? "Untitled"
     }

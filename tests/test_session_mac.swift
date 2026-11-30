@@ -14,6 +14,9 @@ struct TestSessionMac {
         defer { try? FileManager.default.removeItem(at: dir) }
 
         testUtf8RoundTrip(dir)
+        testFileState(dir)
+        testExplicitEncoding(dir)
+        testSnapshotBaseline(dir)
         testSaveAsAndDirty(dir)
         testFailedSaveKeepsDirty(dir)
         testSaveAsEncodingOverride(dir)
@@ -172,6 +175,97 @@ struct TestSessionMac {
             MacTest.expectEq(line(doc, 1), "two", "reopened line 1")
             MacTest.expectEq(line(doc, 2), "three", "reopened line 2")
         }
+    }
+
+    /* Disk snapshots and the explicit-vs-auto encoding split. */
+    private static func testFileState(_ dir: URL) {
+        let file = url(dir, "file-state.txt")
+        MacTest.expect(write(Array("abcd".utf8), to: file), "file-state fixture")
+        let first = MacFileStat.capture(file.path)
+        MacTest.expectEq(first.state, .ok, "stat ok")
+        MacTest.expectEq(first.size, 4, "stat size")
+        MacTest.expect(MacFileStat.capture(file.path) == first,
+                       "unchanged stat matches")
+
+        MacTest.expect(write(Array("abcdef".utf8), to: file), "file-state rewrite")
+        let second = MacFileStat.capture(file.path)
+        MacTest.expect(first != second, "rewritten file differs")
+
+        try? FileManager.default.removeItem(at: file)
+        MacTest.expectEq(MacFileStat.capture(file.path).state, .missing,
+                         "removed file is missing")
+        MacTest.expectEq(
+            MacFileStat.capture(dir.appendingPathComponent("nope").path).state,
+            .missing, "uncreated path is missing")
+    }
+
+    private static func testExplicitEncoding(_ dir: URL) {
+        let cp = url(dir, "explicit-cp1251.txt")
+        guard let cpBytes = "Привет".data(using: .windowsCP1251) else {
+            MacTest.expect(false, "cp1251 encoder")
+            return
+        }
+        MacTest.expect(write(Array(cpBytes), to: cp), "cp1251 fixture")
+        do {
+            let session = try MacSession.openChecked(path: cp.path,
+                                                     encoding: BRD_ENC_CP1251)
+            defer { session.close() }
+            MacTest.expectEq(session.encoding, BRD_ENC_CP1251,
+                             "explicit cp1251 adopted")
+            if let doc = session.doc {
+                MacTest.expectEq(line(doc, 0), "Привет",
+                                 "explicit cp1251 text")
+            }
+        } catch {
+            MacTest.expect(false, "explicit cp1251 open")
+        }
+
+        /* Explicit encoding treats a foreign BOM as data (win force
+         * semantics); auto-detection still consumes it. */
+        let bom = url(dir, "bom-force.txt")
+        let bomBytes: [UInt8] = [0xEF, 0xBB, 0xBF] + Array("abc".utf8)
+        MacTest.expect(write(bomBytes, to: bom), "bom fixture")
+        do {
+            let forced = try MacSession.openChecked(path: bom.path,
+                                                    encoding: BRD_ENC_CP1251)
+            defer { forced.close() }
+            MacTest.expectEq(forced.encoding, BRD_ENC_CP1251,
+                             "forced cp1251 keeps the encoding")
+            MacTest.expect(!forced.bom, "foreign BOM is data under force")
+            if let doc = forced.doc {
+                MacTest.expectEq(line(doc, 0), "п»їabc",
+                                 "foreign BOM bytes decoded as cp1251")
+            }
+        } catch {
+            MacTest.expect(false, "forced cp1251 open")
+        }
+        do {
+            let auto = try MacSession.openChecked(path: bom.path)
+            defer { auto.close() }
+            MacTest.expectEq(auto.encoding, BRD_ENC_UTF8, "auto detects bom")
+            MacTest.expect(auto.bom, "auto keeps the bom flag")
+            if let doc = auto.doc {
+                MacTest.expectEq(line(doc, 0), "abc", "bom stripped by auto")
+            }
+        } catch {
+            MacTest.expect(false, "auto bom open")
+        }
+    }
+
+    private static func testSnapshotBaseline(_ dir: URL) {
+        let file = url(dir, "baseline.txt")
+        MacTest.expect(write(Array("abc".utf8), to: file), "baseline fixture")
+        guard let session = MacSession.open(path: file.path) else {
+            MacTest.expect(false, "baseline open")
+            return
+        }
+        defer { session.close() }
+        MacTest.expectEq(session.disk.state, .ok, "baseline state")
+        MacTest.expectEq(session.disk.size, 3, "baseline size")
+        MacTest.expect(session.disk == MacFileStat.capture(file.path),
+                       "baseline matches the path snapshot")
+        MacTest.expect(session.diskMatches(MacFileStat.capture(file.path)),
+                       "diskMatches accepts the same snapshot")
     }
 
     private static func testSaveAsAndDirty(_ dir: URL) {
