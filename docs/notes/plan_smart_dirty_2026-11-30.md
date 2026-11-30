@@ -1,6 +1,9 @@
 # План: «умный» dirty (core) + diskPending — 30.11.2026
 
 Статус: план зафиксирован, реализация **не начата** (пауза по решению автора).
+Аудит 30.11 и решения автора учтены: baseline загрузки, win-снимок stat +
+removed-диалог, mac `.inaccessible` как конфликт, видимый индикатор pending;
+auto-reload с redo-хвостом принят как есть.
 
 ## 1. Проблема
 
@@ -14,6 +17,10 @@ Save/quit-prompt остались.
 UX-последствия ложного dirty: лишний prompt при выходе, Save идентичных
 байтов (меняется mtime, возможен конфликт с внешним изменением), блокировка
 auto-reload на активации, лишние recovery-снимки (win).
+
+Живая приёмка P1 шла без промежуточного Save (open → Delete Line → `⌘Z`),
+поэтому план обязан чинить и pre-first-save случай для открытого с диска
+файла, а не только «после первого сохранения».
 
 ## 2. Что показало исследование открытых редакторов
 
@@ -53,10 +60,13 @@ undo/redo умеет восстановить, а не сравнение сод
 
 - **Модель**: id состояния после каждой записи истории (VS Code-подобная),
   O(1), без хэшей, снимков и изменения форматов.
-- **До первого save поведение не меняется**: undo к исходному тексту
-  остаётся dirty (`saved_once || content_version > 0`). Это уже
-  зафиксированное win-паритетное решение (план T5.3); полный VS Code-вариант
-  для untitled — отдельное продуктовое решение.
+- **Загрузка файла — это saved-baseline**: pathful-документ при
+  open/install получает `has_saved = true` и `saved_state_id = 0`
+  (`brd_doc_mark_loaded`), поэтому open → edit → undo даёт clean — именно
+  P1-repro. Untitled и recovery остаются sticky: до первого save действует
+  `saved_once || content_version > 0` (T5.3-паритет). VS Code-вариант для
+  untitled (undo к пустому новому документу снимает dirty) остаётся
+  отдельным продуктовым решением.
 - **Save seal'ит историю**, чтобы набранное сразу после сохранения не
   коалесцировалось в предсохранённую запись и сохранённое состояние
   оставалось достижимым одним undo.
@@ -82,6 +92,12 @@ undo/redo умеет восстановить, а не сравнение сод
 - Новая функция `uint64_t brd_doc_state_id(const BrdDoc *doc)` рядом с
   `brd_doc_history_pos` (brd_doc.h / brd_doc_undo.c):
   `pos ? ops[pos-1].state_id : 0`.
+- Новая функция `void brd_doc_mark_loaded(BrdDoc *doc)` (brd_doc.h /
+  brd_edit_state.c, рядом с `mark_saved`): `saved_state_id =
+  brd_doc_state_id(doc)`, `has_saved = true`, без seal (история загрузки
+  пуста). Ставит baseline pathful-документам в
+  `win_session_install_file`, `MacSession(loaded:path:)` при `path != nil`
+  и tty-load. Untitled и `win_session_install_recovery` её не зовут.
 
 ### 4.2 Присвоение
 
@@ -124,9 +140,19 @@ return saved_once || doc->content_version > 0;
 1. `saved_state_id = brd_doc_state_id(doc)`;
 2. `has_saved = true`;
 3. `brd_doc_undo_seal(doc)` — seal, чтобы последующая печать была отдельной
-   записью и сохранённое состояние оставалось достижимым.
+   записью и сохранённое состояние оставалось достижимым одним undo.
+
+`brd_doc_mark_loaded(doc)`: `saved_state_id = brd_doc_state_id(doc)`,
+`has_saved = true`; seal не нужен — история пуста. Ставится на pathful-load;
+untitled и recovery её не зовут.
+
+Штамп снимается после успешной записи; при синхронном write это
+эквивалентно VS Code-схеме «id до записи + проверка после». Если запись
+станет асинхронной, id надо снимать до сериализации.
 
 Гарантии:
+- load → edit → undo = clean (pathful-документ; baseline ставит
+  `brd_doc_mark_loaded`); untitled/recovery до первого save остаются dirty;
 - save → edit → undo = clean; redo = dirty;
 - undo ниже сохранения = dirty; redo назад = clean;
 - save → undo ниже → новая правка (redo-хвост с сохранённым состоянием
@@ -167,35 +193,54 @@ return saved_once || doc->content_version > 0;
   && lastDiskNotice != session.disk`. `lastDiskNotice` уже хранит снимок
   stat, о котором сообщили; baseline `session.disk` — последний load/save.
   Сбрасывается успешным save (`MacSession.saveChecked` уже чистит
-  `lastDiskNotice`) и новым reload/install.
-- **Win32**: `diskPending = meta.notified_changed` (флаг ставится до UI при
-  активационном notice, сбрасывается на save/install). Отдельный helper
-  `win_session_disk_pending`/`win_session_needs_save_attention`.
+  `lastDiskNotice`) и новым reload/install. Self-heal: на активации при
+  `current == session.disk` `lastDiskNotice` обнуляется — диск вернулся к
+  baseline, pending больше не нужен.
+- **macOS `.inaccessible`**: «не смогли проверить» — тот же конфликт, что
+  changed: `saveChecked` не должен попадать в `default: break` и писать
+  молча (Cancel / Save Over).
+- **Win32**: вместо bool `notified_changed` — снимок `WinFileStat notified`
+  + `bool has_notified`; `diskPending = has_notified`.
+  `win_session_activate_action` сравнивает `current` с `notified`, поэтому
+  новое изменение после Keep снова спрашивает, а возврат к baseline гасит
+  notice. Notice ставится до UI и сбрасывается на save/install. Helper —
+  `win_session_disk_pending`.
 - **TTY**: не требуется — Save всегда доступен, activation-уведомлений нет;
   save-flow сам проверяет диск.
 
-Применение — **только доступность Save**:
+Применение — **доступность Save + видимый индикатор**:
 - mac `validateMenuItem` для Save: `documentDirty || diskPending`;
 - win меню/тулбар/команда Save (`win_main_menu.c`, `win_toolbar.c`,
-  `win_main.c`): `win_session_dirty(...) || diskPending`.
+  `win_main.c`): `win_session_dirty(...) || diskPending`; гейт команды
+  обязателен, иначе включённый пункт — no-op;
+- статус-бар win/mac: «changed on disk» / «file deleted», пока pending;
+  точка в заголовке остаётся dirty-only.
 
 Поведение:
 - изменённый файл: Save на чистом буфере идёт по обычному save-конфликту
   (Reload from Disk / Save Over / Cancel);
 - удалённый файл: Save доступен, конфликт `removed` → Save Over пересоздаёт
-  файл; текст alert'а «Use Save» становится правдой;
+  файл; на mac текст alert'а «Use Save» становится правдой, на win
+  `doc_save` получает отдельную removed-ветвь («The file was deleted on
+  disk. Save over to recreate it?») — generic changed для этого случая
+  оставляет «Reload from Disk» мёртвой кнопкой;
 - notice не сбрасывается при dirty→clean; активация по-прежнему подавлена
   (не перечитываем молча то, что пользователь уже решил сохранить);
-- `diskPending` не влияет на точку в заголовке, quit-промпт, recovery и
-  auto-reload: quit без промпта (несохранённых правок нет), но сохранить/
-  перечитать можно до выхода;
+- `diskPending` не влияет на точку в заголовке, quit-промпт и recovery:
+  quit без промпта (несохранённых правок нет), но сохранить/перечитать
+  можно до выхода;
 - `diskPending` снимается только save или reload; если диск изменится ещё
-  раз, `lastNotice != current` снова разрешит новый вопрос;
+  раз, новый снимок снова разрешит вопрос (mac: `lastNotice != current`;
+  win: `notified != current`);
+- если диск вернулся к baseline, self-heal гасит notice на активации;
+  до неё pending может быть true — безвредно (Save запишет идентичные
+  байты);
 - toast на чистом документе (win `WIN_RELOAD_TOAST`) тоже даёт pending и
   включает Save — осознанно (пользователь может перезаписать внешнюю
   версию через конфликт-диалог);
-- если диск вернулся к baseline, а notice остался, pending может быть true
-  до save/reload — безвредно (Save запишет идентичные байты);
+- auto-reload clean-буфера с redo-хвостом может молча потерять redo:
+  контент не теряется (он равен saved), решение — принять как есть и
+  документировать; гейт по `can_redo` не вводится;
 - альтернатива «считать diskPending частью dirty» отклонена: она делает
   чистый документ визуально изменённым, добавляет quit-prompt без правок и
   шумит в recovery.
@@ -208,33 +253,46 @@ return saved_once || doc->content_version > 0;
 - `src/core/brd_history.c`: присвоение/обновление id в
   `brd_history_push` (новая запись и все ветки коалесинга).
 - `src/core/brd_doc.h`: `saved_state_id` вместо `saved_version`;
-  декларация `brd_doc_state_id`; обновить комментарии.
+  декларации `brd_doc_state_id`/`brd_doc_mark_loaded`; обновить
+  комментарии.
 - `src/core/brd_doc_undo.c`: реализация `brd_doc_state_id`.
 - `src/core/brd_edit_state.c/.h`: новый dirty-предикат, `mark_saved`
-  (штамп + seal), контрактные комментарии.
+  (штамп + seal), `mark_loaded` (штамп без seal), контрактные комментарии.
 
 ### macOS
 - `AppController.swift`: вычисление `diskPending`; Save в
-  `validateMenuItem` доступен при `dirty || diskPending`; save-flow уже
-  умеет конфликт changed/removed.
+  `validateMenuItem` доступен при `dirty || diskPending`; self-heal
+  `lastDiskNotice` на активации; статус-бар «changed on disk» / «file
+  deleted»; save-flow уже умеет конфликт changed/removed.
 - `DiskPolicy.swift` (опционально): чистый предикат
   `saveEnabled(dirty:diskPending:)`/`diskPending(baseline:lastNotice:)` для
   headless-теста, без UI.
-- `MacSession`: ничего не меняется — notice уже сбрасывается на save/reload.
+- `MacSession.swift`: `brd_doc_mark_loaded` при pathful-load в init;
+  `.inaccessible` в `saveChecked` — конфликт, не `default: break`;
+  `lastDiskNotice` уже чистится на save/reload.
+- `StatusBarView.swift`: сегмент pending.
 
 ### Win32
-- `win_session.h/.c`: helper `win_session_disk_pending` (по
-  `meta.notified_changed`).
+- `win_session.h/.c`: `WinFileStat notified` + `has_notified` вместо bool;
+  helper `win_session_disk_pending`; `win_session_activate_action` сравнивает
+  снимки; `brd_doc_mark_loaded` в `win_session_install_file`.
 - `win_main_menu.c`, `win_toolbar.c`, `win_main.c`: Save enable/command gate
-  учитывает pending; save-flow уже проверяет диск и умеет changed/removed.
+  учитывает pending (три места: меню, тулбар, `IDM_FILE_SAVE`).
+- `win_main_save.c`: removed-ветвь в `doc_save`.
+- `win_main_mru.c`: notice хранит снимок, повторный вопрос для нового stat.
+- `win_statusbar.c`: индикатор pending.
 
 ### TTY
-- Без изменений (Save всегда доступен; activation notice отсутствует).
+- Кода нет: Save всегда доступен, activation notice отсутствует. Поведение
+  меняется через core: `M` в статусе, quit/open/reload-промпты и
+  гранулярность undo после save; pathful-load даёт clean после
+  open→edit→undo.
 
 ### Документы
-- `docs/ARCHITECTURE.md`: dirty = id истории после первого save;
-  content_version остаётся кэш-ключом; diskPending — отдельная ось,
-  влияет только на Save; до первого save прежнее правило.
+- `docs/ARCHITECTURE.md`: dirty = id истории; загруженный файл получает
+  baseline при load (`mark_loaded`), untitled/recovery до первого save —
+  прежнее правило; content_version остаётся кэш-ключом; diskPending —
+  отдельная ось, влияет на Save и статус-индикатор.
 - `src/platform/win32/win_session.h`: убрать «undo does not clean it»;
   описать pending.
 - `src/core/brd_edit_state.h`, `brd_doc.h`.
@@ -254,31 +312,41 @@ Core:
   edit→undo = clean, redo = dirty; undo ниже save = dirty, redo назад =
   clean; seal-сценарий (type, save, type adjacent, undo → clean); новая
   ветка после undo; повторный набор идентичного текста после undo = dirty.
+- `brd_doc_mark_loaded`: load → edit → undo = clean; untitled/recovery
+  остаются sticky; id 0 при pos 0.
 - OOM/partial: частичный undo группы не даёт false clean; полный возврат к
   сохранённому — clean.
 
 Win32:
-- `EditUndoBeforeFirstSaveStaysDirty` — без изменений.
+- `EditUndoBeforeFirstSaveStaysDirty` — без изменений (untitled).
 - `SaveCommitsAndSticks` — undo_all до позиции 0 остаётся dirty; добавить
   `UndoOfPostSaveEditCleans` (note_doc_changed → true, dirty false; redo →
   true).
+- Load-baseline: `install_file` → edit → undo = clean; recovery остаётся
+  sticky (saved_once).
 - Recovery-тесты — без изменений (saved_once).
-- `win_session_disk_pending`: notice → pending; save/install → false.
+- `win_session_disk_pending`: notice → pending; save/install → false; новый
+  снимок после Keep снова даёт notice; возврат к baseline гасит.
+- `doc_save` removed-ветвь: удалённый файл → Save Over пересоздаёт.
 
 macOS:
-- `test_edit_mac.testDirty`: pre-first-save без изменений; post-save undo →
-  clean, redo → dirty; undo ниже save/redo назад.
+- `test_edit_mac.testDirty`: pre-first-save на прямом doc (untitled-подобный)
+  без изменений; post-save undo → clean, redo → dirty; undo ниже
+  save/redo назад.
 - `test_find_mac` (два undo до первого save) — без изменений.
-- `test_session_mac`: `MacSession.dirty` после undo к сохранённому — false;
-  `DiskPolicy`/pending-предикат: lastNotice != baseline → Save enabled;
-  save/reload → pending false.
+- `test_session_mac`: pathful-load → edit → undo = clean; `MacSession.dirty`
+  после undo к сохранённому — false; `DiskPolicy`/pending-предикат:
+  lastNotice != baseline → Save enabled; save/reload → pending false;
+  self-heal при current == baseline; `.inaccessible` → конфликт.
 - Sibling: undo после save делает dirty false в обеих панелях.
 
 TTY:
-- `test_tty_app`: save → edit → undo → clean; (опционально quit без
-  промпта).
+- `test_tty_app`: load → edit → undo → clean; save → edit → undo → clean;
+  quit после undo без промпта.
 
 Живая приёмка mac:
+- открыть файл, править, `⌘Z` (без Save) → точка исчезла, Save серый,
+  quit без промпта (P1-repro);
 - открыть файл, править, Save, править, `⌘Z` → точка исчезла, Save серый,
   quit без промпта; `⇧⌘Z` → dirty; undo ниже save → dirty; redo назад →
   clean; правка сразу после Save и undo → clean;
@@ -303,8 +371,9 @@ win32-тесты. Release — только по отдельному указа�
 
 ## 9. Оценка и риски
 
-S–M: поля в core, одна точка присвоения id, dirty/mark_saved, отдельный
-diskPending для Save, тесты на трёх платформах, документы.
+M: поля в core, одна точка присвоения id, dirty/mark_saved/mark_loaded,
+win-снимок stat + removed-диалог, mac `.inaccessible`-конфликт и индикатор,
+тесты на трёх платформах, документы.
 
 Риски:
 - +8 байт на запись истории (история неограничена, ~4 %); id 64-битные,
@@ -314,9 +383,13 @@ diskPending для Save, тесты на трёх платформах, доку
   dirty может дать false clean;
 - seal на save меняет granularity undo после сохранения (осознанно, иначе
   сохранённое состояние может быть недостижимо);
-- до первого save поведение намеренно прежнее (untitled undo-to-empty
-  остаётся dirty); полный VS Code-вариант — отдельное решение;
-- diskPending влияет только на Save; чистый устаревший буфер не получает
-  точку/quit-prompt. Если понадобится более громкое предупреждение —
-  расширять отдельно, не смешивая с dirty;
+- untitled и recovery до первого save остаются sticky (untitled
+  undo-to-empty остаётся dirty); полный VS Code-вариант — отдельное решение;
+- load-baseline меняет давнее поведение: undo к загруженному тексту теперь
+  clean; это и есть P1-фикс, но затрагивает все три платформы;
+- diskPending влияет только на Save и на статус-индикатор; чистый устаревший
+  буфер не получает точку/quit-prompt. Более громкое предупреждение —
+  отдельно, не смешивая с dirty;
+- auto-reload clean-буфера с redo-хвостом теряет redo — принято и
+  документируется, гейт не вводится;
 - Swift-layout пересборка; Windows-гейт обязателен.
