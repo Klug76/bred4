@@ -182,6 +182,21 @@ find-хит, reload-анкоры и clipboard-движок через
    FS-владельцы mac и статический тест — `check_fs_policy_mac.cmake`
    (`DocLoader`/`FileState`/`FileWriter`/`MacSession`/state stores).
 
+   **Recovery и end session (30.11).** `RecoveryStore.swift` — новый
+   state-владелец `Application Support/Bred4/Recovery` (override
+   `BRED4_RECOVERY_DIR`): контейнер вокруг `brd_doc_snapshot` (UTF-8 path,
+   encoding/BOM/EOL, disk baseline, `BrdViewPersist`), atomic
+   temp+fsync+rename. Снимок живёт, пока документ dirty (debounce 3 с;
+   resign-active/power-off — немедленно); save/reload/Don’t Save его удаляют,
+   session end — оставляет. Restore на старте и в Open/Recent: совпадение
+   baseline с запрошенным путём → Restore/Discard, расхождение/нет файла →
+   Restore Buffer / Open from Disk / Cancel; путь из заголовка не stat’ится
+   (для no-arg restore — только строка, конфликт всплывает при первом Save).
+   `MacQuitPolicy.swift` читает `kAEQuitReason` в `applicationShouldTerminate`:
+   logout/shutdown/restart пишут снимок и возвращают `NSTerminateNow` без
+   диалога; обычный Quit — прежний Save/Cancel/Don’t Save. `RecoveryStore`
+   в allow-list `check_fs_policy_mac.cmake`.
+
 Запрещено: канонизировать, stat'ить или открывать пути, взятые из метаданных
 (recovery-заголовки, маркеры чужих окон), и вообще трогать пользовательские документы
 вне классов 1–2. Для сравнения путей из метаданных используется сохранённая строка и
