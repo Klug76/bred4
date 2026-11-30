@@ -103,8 +103,9 @@ find-хит, reload-анкоры и clipboard-движок через
   undo-группа несёт net-запись (`steps`/`wrap`), а не пошаговую.
 - **Persist/dirty.** `brd_edit_capture_persist`/`restore_persist`
   (`HAS_SOURCE` — сырой байтовый анкор), `brd_edit_dirty` +
-  `brd_doc_mark_saved` (маркер живёт в документе), reload-анкоры и
-  `brd_edit_goto_line`.
+  `brd_doc_mark_saved`/`brd_doc_mark_loaded`: dirty — id состояния истории
+  после save/load, undo/redo назад к нему снова clean; untitled и recovery
+  остаются sticky до первого save. reload-анкоры и `brd_edit_goto_line`.
 - **Find.** `brd_edit_find`/`find_live`/`find_state`/`find_hit`/
   `select_match`/`reveal_match`; подсветка и replace-all —
   `brd_find_collect_capped`/`brd_find_collect`.
@@ -169,14 +170,15 @@ find-хит, reload-анкоры и clipboard-движок через
    fsync файла и каталога, `realpath` для симлинка, xattr best-effort;
    ACL/владелец/hardlink не переносятся). `MacSession.disk` —
    baseline, `saveChecked(overwrite:)` бросает `MacSaveConflict`, если
-   цель совпадает с путём и stat разошёлся; `AppController` показывает
-   Cancel/Reload/Save Over. Reload — новая сессия на тот же путь с
+   цель совпадает с путём и stat разошёлся или не читается; `AppController`
+   показывает Cancel/Reload/Save Over. Reload — новая сессия на тот же путь с
    per-pane `brd_edit_capture_reload`/`restore_reload` (floor-viewport, без
    `finishCaret`), активная панель сохраняется. Активация окна/приложения —
    `MacDiskPolicy` (чистый → auto reload, dirty → ask; missing → alert;
-   inaccessible → тихо), `lastDiskNotice` гасит повтор, `MacLog.event`
-   пишет строки в unified log/stderr. MRU хранит кодировку
-   (`MruStore.encoding(for:)`), `openRecent` открывает через `_force`.
+   inaccessible → тихо), `lastDiskNotice` гасит повтор и даёт `diskPending`
+   (Save доступен на чистом устаревшем буфере), статус-бар показывает
+   расхождение, `MacLog.event` пишет строки в unified log/stderr. MRU хранит
+   кодировку (`MruStore.encoding(for:)`), `openRecent` открывает через `_force`.
    FS-владельцы mac и статический тест — `check_fs_policy_mac.cmake`
    (`DocLoader`/`FileState`/`FileWriter`/`MacSession`/state stores).
 

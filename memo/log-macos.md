@@ -51,3 +51,13 @@
 **Что меняется по платформам.** Win: звёздочка может исчезать на undo, Save в меню/тулбаре/команде по dirty||pending, activation AUTO/ASK теперь видит clean после undo, recovery реже. Mac: `isDocumentEdited`/Save-меню, ⌘S на clean+pending → конфликт, autoReload/askClean вместо askDirty, missing/inaccessible включают Save, Save As снимает pending. TTY: кода нет, поведение — `M`, quit/open/reload-промпты и гранулярность undo после save; при baseline-load ещё и open→edit→undo=clean.
 
 **Тесты.** Добавить: load→edit→undo=clean; seal; pending не делает dirty и не поднимает quit; win activate с новым снимком после Keep; removed на win; inaccessible на mac; clean+redo-tail и auto-reload. Гейты как в плане.
+
+## 2026-11-30 — smart dirty: core + macOS + tty реализованы
+
+**Core.** `BrdUndoOp.state_id` (id состояния после записи) + монотонный `BrdHistory.state_seq`; coalescing обновляет id, undo/redo двигают только `hist.pos`, текущий id — `brd_doc_state_id()`. `BrdDoc.saved_version` заменён на `uint64_t saved_state_id`; `brd_doc_mark_saved` штампует id и seal'ит историю, новый `brd_doc_mark_loaded` ставит baseline pathful-загрузки без seal. `brd_edit_dirty` после save/load сравнивает state id (undo к сохранённому/загруженному снова clean), untitled и recovery остаются sticky по `saved_once || content_version > 0`. Тесты: ids/coalescing/новая ветка, seal (type→save→type→undo=clean), load-baseline; `testDirty` переписан под новое правило.
+
+**macOS.** `MacSession` зовёт `mark_loaded` на pathful-init; `diskPending` через `MacDiskPolicy.diskPending` (`baseline ok && lastNotice != baseline`), Save в `validateMenuItem` по `saveEnabled(dirty:pending:)`; self-heal `lastDiskNotice` при возврате диска к baseline; `.inaccessible` в `saveChecked` бросает `MacSaveConflict.unverified` (Cancel/Save Over); Save As/install снимают pending. Статус-бар — шестая часть «changed on disk»/«file deleted»/«disk unreadable» в systemOrange, refresh после notice/save/install. `test_session_mac`: pending/saveEnabled/save-clears и load→edit→undo=clean.
+
+**TTY.** `mark_loaded` в `tty_session_open_file`; `test_tty_app`: load→edit→undo=clean и save→edit→undo→Ctrl+Q без промпта (кода сверх mark_loaded не менялось).
+
+**Гейты.** mac Debug: 58/58, DebugAsan: 48/48. Windows-часть (снимок stat вместо `notified_changed`, removed-ветвь в `doc_save`, индикатор статус-бара, `mark_loaded` в `win_session_install_file`) не реализована: нужна Windows-машина и `gate.bat` — следующий шаг.
