@@ -12,6 +12,10 @@ struct TestEditMac {
         testEmojiFlagCaret()
         testVerticalGoal()
         testClickMapping()
+        testWordLineClicks()
+        testGoToLine()
+        testDeleteLine()
+        testBracketHighlight()
         testMegaLineCellFallbacks()
         testTypingAndUndo()
         testSelectionReplace()
@@ -220,6 +224,119 @@ struct TestEditMac {
             MacTest.expectEq(state.view.caret_col, Int32(5), "click past EOL clamps to line end")
             state.click(row: 99, cell: 0)
             MacTest.expectEq(state.view.caret_row, Int32(0), "click past the last row clamps")
+        }
+    }
+
+    /* Double/triple click wrappers over the core click kinds: the word
+     * selection anchors at its start and the drag expands by words; the
+     * line click owns the whole logical row. */
+    private static func testWordLineClicks() {
+        withDoc("foo bar baz") { doc in
+            let state = EditState(doc: doc)
+            state.wordClick(row: 0, cell: 5)
+            MacTest.expectEq(state.view.sel_col0, Int32(4), "word click start")
+            MacTest.expectEq(state.view.sel_col1, Int32(7), "word click end")
+            MacTest.expectEq(state.view.caret_col, Int32(7), "word click caret")
+            state.dragTo(row: 0, cell: 9)
+            MacTest.expectEq(state.view.sel_col1, Int32(11),
+                             "word drag forward")
+            state.dragTo(row: 0, cell: 2)
+            MacTest.expectEq(state.view.sel_col0, Int32(0),
+                             "word drag backward")
+            state.dragEnd()
+        }
+        withDoc("abc\ndef") { doc in
+            let state = EditState(doc: doc)
+            state.lineClick(row: 1, cell: 1)
+            MacTest.expectEq(state.view.sel_row0, Int32(1), "line click row0")
+            MacTest.expectEq(state.view.sel_row1, Int32(1), "line click row1")
+            MacTest.expectEq(state.view.sel_col0, Int32(0), "line click start")
+            MacTest.expectEq(state.view.sel_col1, Int32(3), "line click end")
+        }
+    }
+
+    private static func testGoToLine() {
+        withDoc("one\ntwo\nthree") { doc in
+            let state = EditState(doc: doc)
+            state.click(row: 0, cell: 0)
+            state.shiftClick(row: 1, cell: 1)
+            MacTest.expect(state.view.has_selection, "goto fixture selection")
+            MacTest.expect(state.goToLine(2), "goto line 2")
+            MacTest.expectEq(state.view.caret_row, Int32(1), "goto row")
+            MacTest.expectEq(state.view.caret_col, Int32(0), "goto col 0")
+            MacTest.expect(!state.view.has_selection, "goto clears selection")
+            state.goToLine(0)
+            MacTest.expectEq(state.view.caret_row, Int32(0), "goto clamps low")
+            state.goToLine(999)
+            MacTest.expectEq(state.view.caret_row, Int32(2), "goto clamps high")
+            MacTest.expect(!state.canUndo, "goto is not an edit")
+        }
+    }
+
+    private static func testDeleteLine() {
+        withDoc("one\ntwo\nthree") { doc in
+            let state = EditState(doc: doc)
+            state.setCaret(row: 1, col: 1, updateGoal: true)
+            MacTest.expect(state.deleteLine(), "delete middle line")
+            MacTest.expectEq(line(doc, 1), "three", "middle line removed")
+            MacTest.expectEq(Int(doc.pointee.line_count), 2,
+                             "line count after delete")
+            MacTest.expect(state.canUndo, "delete line is undoable")
+            state.undo()
+            MacTest.expectEq(line(doc, 1), "two", "undo restores the line")
+        }
+        withDoc("a\nb\nc") { doc in
+            let state = EditState(doc: doc)
+            state.click(row: 0, cell: 0)
+            state.shiftClick(row: 1, cell: 1)
+            MacTest.expect(state.deleteLine(), "delete selected rows")
+            MacTest.expectEq(Int(doc.pointee.line_count), 1,
+                             "two rows removed")
+            MacTest.expectEq(line(doc, 0), "c", "remaining row after delete")
+        }
+        withDoc("abc\ndef") { doc in
+            let state = EditState(doc: doc)
+            state.setCaret(row: 1, col: 0, updateGoal: true)
+            MacTest.expect(state.deleteLine(), "delete the last line")
+            MacTest.expectEq(line(doc, 1), "",
+                             "last line is cleared, not merged")
+            MacTest.expectEq(Int(doc.pointee.line_count), 2,
+                             "last line still exists")
+        }
+    }
+
+    /* Core owns the pair cache: the mac wrapper only forwards the setting
+     * and focus. A pair is absent without a language, hidden when the
+     * pane is unfocused and rebuilt on refocus. */
+    private static func testBracketHighlight() {
+        withDoc("x(a)") { doc in
+            let state = EditState(doc: doc)
+            state.setFocused(true)
+            state.setHighlightBrackets(true)
+            state.setCaret(row: 0, col: 2, updateGoal: true)
+            MacTest.expectEq(state.view.brk_kind, UInt8(0),
+                             "no pair without a language")
+            guard brd_lex_attach(doc, BRD_LANG_CPP) else {
+                MacTest.expect(false, "bracket lex attach")
+                return
+            }
+            state.refreshBrackets()
+            MacTest.expect(state.view.brk_kind != 0, "pair under the caret")
+            MacTest.expectEq(state.view.brk_row0, Int32(0), "open row")
+            MacTest.expectEq(state.view.brk_col0, Int32(1), "open col")
+            MacTest.expectEq(state.view.brk_col1, Int32(3), "close col")
+            state.setHighlightBrackets(false)
+            MacTest.expectEq(state.view.brk_kind, UInt8(0),
+                             "setting hides the pair")
+            state.setHighlightBrackets(true)
+            MacTest.expect(state.view.brk_kind != 0,
+                           "setting restores the pair")
+            state.setFocused(false)
+            MacTest.expectEq(state.view.brk_kind, UInt8(0),
+                             "unfocused pane hides the pair")
+            state.setFocused(true)
+            MacTest.expect(state.view.brk_kind != 0,
+                           "refocus rebuilds the pair")
         }
     }
 

@@ -229,6 +229,25 @@ extension EditState {
         return brd_edit_cmd(core, BRD_EDIT_CMD_TRIM_TRAILING, nowUs(), &vp)
     }
 
+    /* Ctrl+Y win parity: the caret line, or the rows a stream selection
+     * touches, as one undo step; the last document line is only cleared. */
+    @discardableResult
+    func deleteLine() -> Bool {
+        var vp = coreViewportNow()
+        return brd_edit_cmd(core, BRD_EDIT_CMD_DELETE_LINE, nowUs(), &vp)
+    }
+
+    /* Go to Line (win parity): 1-based and clamped; drops the selection
+     * and BLOCK, puts the caret at byte column 0, reveals it and leaves
+     * no undo record. */
+    @discardableResult
+    func goToLine(_ line: Int) -> Bool {
+        guard doc.pointee.line_count > 0 else { return false }
+        var vp = coreViewportNow()
+        brd_edit_goto_line(core, Int32(clamping: line), nowUs(), &vp)
+        return true
+    }
+
     /* One same-line replacement as its own history entry. The caret lands
      * after the replacement so the next search advances. */
     @discardableResult

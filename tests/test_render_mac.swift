@@ -14,6 +14,7 @@ struct TestRenderMac {
         testSlicing()
         testLoadSequence()
         testOverlayPainting()
+        testBracketFill()
         testWrapRendering()
         testWrapContinuationPaint()
         testContinuationSlice()
@@ -292,6 +293,45 @@ struct TestRenderMac {
         let (pr, _, pb) = grgb(Int(gutter + EditGeometry.padLeft + metrics.cellW * 3.5),
                                Int(EditGeometry.padTop + metrics.lineH * 0.5))
         MacTest.expect(pb > pr, "selection past the gutter")
+    }
+
+    /* The bracket fill is painted above the crosshair, so a pair cell
+     * inside the crosshair band still reads as the bracket colour. */
+    private static func testBracketFill() {
+        let metrics = GridMetrics.make(size: 13, scale: 2)
+        let w = 300, h = 200
+        let pxH = CGFloat(h)
+        guard let ctx = CGContext(data: nil, width: w, height: h,
+                                  bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else {
+            MacTest.expect(false, "bracket context")
+            return
+        }
+        let bracket = EditGeometry.selectionRect(
+            row: 0, cell0: 1, cell1: 2, metrics: metrics,
+            hScroll: 0, viewPxH: pxH, screenRow: 0)
+        RowPainter.draw(ctx: ctx, metrics: metrics, hScroll: 0, rows: [],
+                        theme: RowPainter.Theme(),
+                        viewPxW: CGFloat(w), viewPxH: pxH,
+                        brackets: [bracket],
+                        caretScreenRow: 0, caretScreenCell: 1,
+                        showCrosshair: true)
+        let rep = NSBitmapImageRep(cgImage: ctx.makeImage()!)
+        func rgb(_ x: Int, _ y: Int) -> (CGFloat, CGFloat, CGFloat) {
+            let c = rep.colorAt(x: x, y: y)!.usingColorSpace(.sRGB)!
+            return (c.redComponent, c.greenComponent, c.blueComponent)
+        }
+        let bx = Int(EditGeometry.padLeft + metrics.cellW * 1.5)
+        let by = Int(EditGeometry.padTop + metrics.lineH * 0.5)
+        let (br, bg, bb) = rgb(bx, by)
+        MacTest.expect(bb > 0.9 && bb > br && bb > bg,
+                       "bracket fill survives the crosshair")
+        let (nr, _, nb) = rgb(Int(EditGeometry.padLeft + metrics.cellW * 3.5),
+                              by)
+        MacTest.expect(nr > br && nb > 0.9,
+                       "crosshair outside the pair stays light")
     }
 
     /* A wrapped row stops at its clip cell: the slice margin may carry

@@ -71,13 +71,28 @@ extension EditState {
         return hit
     }
 
-    @discardableResult
-    func click(row: Int32, cell: Int32) -> Bool {
+    private func clickCore(_ kind: BrdEditClick, row: Int32,
+                           cell: Int32) -> Bool {
         guard var hit = hitTest(scrollRow: row, cell: cell) else {
             return false
         }
         var vp = coreViewportNow()
-        return brd_edit_click(core, BRD_EDIT_CLICK, &hit, nowUs(), &vp)
+        return brd_edit_click(core, kind, &hit, nowUs(), &vp)
+    }
+
+    @discardableResult
+    func click(row: Int32, cell: Int32) -> Bool {
+        clickCore(BRD_EDIT_CLICK, row: row, cell: cell)
+    }
+
+    @discardableResult
+    func wordClick(row: Int32, cell: Int32) -> Bool {
+        clickCore(BRD_EDIT_CLICK_WORD, row: row, cell: cell)
+    }
+
+    @discardableResult
+    func lineClick(row: Int32, cell: Int32) -> Bool {
+        clickCore(BRD_EDIT_CLICK_LINE, row: row, cell: cell)
     }
 
     @discardableResult
@@ -85,11 +100,7 @@ extension EditState {
         if view.sel_mode == BRD_SEL_BLOCK {
             return extendBlock(row: row, cell: cell)
         }
-        guard var hit = hitTest(scrollRow: row, cell: cell) else {
-            return false
-        }
-        var vp = coreViewportNow()
-        return brd_edit_click(core, BRD_EDIT_CLICK_EXTEND, &hit, nowUs(), &vp)
+        return clickCore(BRD_EDIT_CLICK_EXTEND, row: row, cell: cell)
     }
 
     @discardableResult

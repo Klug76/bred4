@@ -148,7 +148,6 @@ final class EditState {
         }
         brd_edit_state_init(core, doc, &env)
         brd_edit_set_focus(core, false)
-        brd_edit_set_highlight_brackets(core, false)
         brd_edit_set_clip_eol(core, BRD_EOL_LF)
         goalOfCaret()
     }
@@ -160,6 +159,14 @@ final class EditState {
 
     func setFocused(_ on: Bool) {
         brd_edit_set_focus(core, on)
+    }
+
+    func setHighlightBrackets(_ on: Bool) {
+        brd_edit_set_highlight_brackets(core, on)
+    }
+
+    func refreshBrackets() {
+        brd_edit_refresh_brackets(core)
     }
 
     /* Split: the new pane starts with the source pane's portable view
