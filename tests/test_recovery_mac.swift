@@ -26,6 +26,7 @@ struct TestRecoveryMac {
         testQuitPolicy()
         testRestorePolicy()
         testRecoveredSession(dir)
+        testReappearedFile(dir)
         MacTest.finish()
     }
 
@@ -439,6 +440,52 @@ struct TestRecoveryMac {
         }
         MacTest.expectEq(renamed.path, requested, "requested path wins")
         renamed.close()
+    }
+
+    /* A container captured after the file disappeared still knows the
+     * missing baseline: a file that reappeared is a save conflict, not a
+     * silent overwrite. */
+    private static func testReappearedFile(_ dir: URL) {
+        let work = dir.appendingPathComponent("reappeared")
+        try? FileManager.default.createDirectory(at: work,
+                                                 withIntermediateDirectories: true)
+        let store = RecoveryStore(directory: work.appendingPathComponent("rec"))
+        let target = work.appendingPathComponent("reappeared.txt")
+        guard let source = makeDoc("buffer"), let doc = source.doc else {
+            MacTest.expect(false, "reappeared source")
+            return
+        }
+        var info = self.info(target.path)
+        info.disk = .missing
+        guard let url = store.write(doc: doc, info: info, replacing: nil) else {
+            MacTest.expect(false, "reappeared write")
+            source.close()
+            return
+        }
+        source.close()
+        guard let candidate = store.newest(),
+              let restored = restore(store, candidate, path: target.path) else {
+            MacTest.expect(false, "reappeared restore")
+            return
+        }
+        defer { restored.close() }
+        MacTest.expectEq(restored.disk.state, .missing, "missing baseline")
+
+        MacTest.expect((try? Data("disk".utf8).write(to: target)) != nil,
+                       "reappeared fixture")
+        do {
+            _ = try restored.saveChecked(to: target.path)
+            MacTest.expect(false, "reappeared save must ask")
+        } catch MacSaveConflict.changed {
+            MacTest.expect(true, "reappeared save asks")
+        } catch {
+            MacTest.expect(false, "reappeared save reason")
+        }
+
+        try? FileManager.default.removeItem(at: target)
+        MacTest.expect((try? restored.saveChecked(to: target.path)) != nil,
+                       "missing target is recreated")
+        MacTest.expect(store.delete(url), "reappeared container cleanup")
     }
 
     /* MARK: - Helpers */
