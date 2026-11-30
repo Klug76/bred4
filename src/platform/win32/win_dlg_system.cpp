@@ -121,10 +121,12 @@ class FileDialogSink final : public IFileDialogEvents,
 public:
     FileDialogSink(BrdEncoding *enc, BrdEol *eol, bool *bom,
                    BrdEncoding initial_enc, bool initial_bom,
-                   const WinDlgFilter *filters, size_t filter_count)
+                   const WinDlgFilter *filters, size_t filter_count,
+                   size_t initial_filter)
         : m_enc(enc), m_eol(eol), m_bom(bom),
           m_initial_enc(initial_enc), m_initial_bom(initial_bom),
-          m_filters(filters), m_filter_count(filter_count)
+          m_filters(filters), m_filter_count(filter_count),
+          m_last_filter(initial_filter)
     {
     }
     ~FileDialogSink()
@@ -196,9 +198,29 @@ public:
     HRESULT STDMETHODCALLTYPE OnTypeChange(IFileDialog *dialog) override
     {
         UINT index = 0;
-        if (m_filters && SUCCEEDED(dialog->GetFileTypeIndex(&index))
-            && index >= 1 && (size_t)index <= m_filter_count)
-            dialog->SetDefaultExtension(m_filters[index - 1].def_ext);
+        if (!m_filters || FAILED(dialog->GetFileTypeIndex(&index))
+            || index < 1 || (size_t)index > m_filter_count)
+            return S_OK;
+
+        size_t next = index - 1;
+        size_t prev = m_last_filter < m_filter_count ? m_last_filter : next;
+        PWSTR name = nullptr;
+        if (SUCCEEDED(dialog->GetFileName(&name)) && name && name[0]) {
+            WCHAR fixed[MAX_PATH];
+            if (win_dlg_filter_sync_name(name, m_filters[prev].def_ext,
+                                         m_filters[next].def_ext, fixed,
+                                         ARRAYSIZE(fixed))) {
+                dialog->SetFileName(fixed);
+                win_log(WIN_LOG_INFO,
+                        "system save type %ls: '%ls' -> '%ls'",
+                        m_filters[next].label, name, fixed);
+            }
+        }
+        if (name) CoTaskMemFree(name);
+        dialog->SetDefaultExtension(m_filters[next].def_ext);
+        win_log(WIN_LOG_INFO, "system save type: combo %u, ext '%ls'",
+                index, m_filters[next].def_ext);
+        m_last_filter = next;
         return S_OK;
     }
     HRESULT STDMETHODCALLTYPE OnOverwrite(
@@ -291,6 +313,7 @@ private:
     bool m_initial_bom;
     const WinDlgFilter *m_filters;
     size_t m_filter_count;
+    size_t m_last_filter;
 };
 
 class OpenDialogSink final : public IFileDialogEvents,
@@ -586,7 +609,8 @@ extern "C" WinDlgSysResult win_dlg_sys_save(HWND owner, WCHAR *path,
     bool initial_bom = *bom && bom_capable(initial_enc);
     FileDialogSink *sink = new FileDialogSink(encoding, eol, bom,
                                               initial_enc, initial_bom,
-                                              filters, specs.count);
+                                              filters, specs.count,
+                                              filter_index);
     DWORD cookie = 0;
     if (FAILED(dialog->Advise(sink, &cookie))) {
         sink->Release();
