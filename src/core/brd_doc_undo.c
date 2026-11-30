@@ -33,6 +33,12 @@ int brd_doc_history_pos(const BrdDoc *doc)
     return doc ? doc->hist.pos : 0;
 }
 
+uint64_t brd_doc_state_id(const BrdDoc *doc)
+{
+    if (!doc || doc->hist.pos == 0) return 0;
+    return doc->hist.ops[doc->hist.pos - 1].state_id;
+}
+
 void brd_doc_discard_redo(BrdDoc *doc)
 {
     if (doc) brd_history_discard_redo(doc->pool, &doc->hist);

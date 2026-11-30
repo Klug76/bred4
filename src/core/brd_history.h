@@ -67,11 +67,18 @@
  * a group to its last entry (the one redo completes on) — only commands
  * that keep a selection alive call it. Both are value structs; history
  * stays write-only at edit time (unlike per-traversal relinking).
+ *
+ * State ids: every push assigns the entry an id of the content state
+ * AFTER it (BrdUndoOp.state_id); coalescing refreshes the id of the entry
+ * it merges into. Ids are never reused: a new edit after undo gets a fresh
+ * one. The current state id is ops[pos-1].state_id (0 at pos == 0), so
+ * undo/redo move it without touching the entries. The dirty rule compares
+ * it with the saved/loaded baseline; no content comparison or hashing.
  */
 
 /* Opaque pane state snapshot. Core only copies and zeroes it; the
- * platform encodes/decodes its own view geometry. 52 bytes keeps the
- * current BrdUndoOp footprint (two snapshots plus fields). */
+ * platform encodes/decodes its own view geometry. 52 bytes matches the
+ * platform snapshot layout; the op carries two of them. */
 #define BRD_SEL_SNAP_BYTES 52
 
 typedef struct {
@@ -157,6 +164,8 @@ typedef struct {
                                        * outdent                           */
     uint8_t    prefix_len;           /* BRD_OP_PREFIX_RANGE insert: bytes
                                        * put at col 0 of every row          */
+    uint64_t   state_id;             /* content state AFTER this entry;
+                                      * refreshed when a push coalesces     */
 } BrdUndoOp;
 
 typedef struct {
@@ -164,6 +173,7 @@ typedef struct {
     int        count;       /* total entries (including redo)    */
     int        capacity;
     int        pos;         /* ops[0..pos-1] = undo; [pos..] = redo */
+    uint64_t   state_seq;   /* monotonic state id generator; 0 = none */
     int        last_row;
     int        last_col_end;  /* first col NOT covered by last op */
     BrdOpType  last_type;

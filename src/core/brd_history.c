@@ -186,6 +186,7 @@ void brd_history_push(FloPool     *pool,
                 prev->text_len       += text_len;
                 prev->caret_row_after = caret_ra;
                 prev->caret_col_after = caret_ca;
+                prev->state_id        = ++h->state_seq;
                 if (type == BRD_OP_INSERT)
                     h->last_col_end = col + (int)text_len;
                 return;
@@ -212,6 +213,7 @@ void brd_history_push(FloPool     *pool,
     op->post_sel          = (BrdOpSelSnap){0};
     op->row1              = row;
     op->prefix_insert     = false;
+    op->state_id          = ++h->state_seq;
 
     if (h->group_depth == 0) {
         op->group_start = true;

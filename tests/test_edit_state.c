@@ -1458,17 +1458,66 @@ UTEST(EditState, DirtyHelper)
     es_type(&e, "X");
     ES_EXPECT(brd_edit_dirty(e.doc, false));
     es_cmd(&e, BRD_EDIT_CMD_UNDO);
-    /* win parity: the version bumps on undo too — still dirty */
+    /* untitled before the first save: sticky (win/T5.3 parity) */
     ES_EXPECT(brd_edit_dirty(e.doc, false));
     ES_EXPECT(brd_edit_dirty(e.doc, true));
-    /* a completed save stamps the marker: clean until the next edit */
+
+    /* the save stamps the history top as the baseline */
+    es_install(&e, 0, 0, 0, 3);
+    es_type(&e, "X");
     brd_doc_mark_saved(e.doc);
     ES_EXPECT(!brd_edit_dirty(e.doc, true));
-    es_install(&e, 0, 0, 0, 3);
+
+    /* save → edit → undo = clean; redo = dirty */
+    es_install(&e, 0, 0, 0, 4);
     es_type(&e, "Y");
-    ES_EXPECT(brd_edit_dirty(e.doc, true));    /* even merged into one op */
+    ES_EXPECT(brd_edit_dirty(e.doc, true));
+    es_cmd(&e, BRD_EDIT_CMD_UNDO);
+    ES_EXPECT(!brd_edit_dirty(e.doc, true));
+    es_cmd(&e, BRD_EDIT_CMD_REDO);
+    ES_EXPECT(brd_edit_dirty(e.doc, true));
+
+    /* undo below the saved entry = dirty; redo back = clean */
+    es_cmd(&e, BRD_EDIT_CMD_UNDO);
+    ES_EXPECT(!brd_edit_dirty(e.doc, true));
     es_cmd(&e, BRD_EDIT_CMD_UNDO);
     ES_EXPECT(brd_edit_dirty(e.doc, true));
+    es_cmd(&e, BRD_EDIT_CMD_REDO);
+    ES_EXPECT(!brd_edit_dirty(e.doc, true));
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
+UTEST(EditState, SaveSealKeepsSavedStateOneUndoAway)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, "abc"));
+    es_install(&e, 0, 0, 0, 3);
+    es_type(&e, "XY");
+    brd_doc_mark_saved(e.doc);
+    /* no caret move: without the seal this insert would coalesce into XY */
+    es_type(&e, "Z");
+    ES_EXPECT(brd_edit_dirty(e.doc, true));
+    es_cmd(&e, BRD_EDIT_CMD_UNDO);
+    ES_EXPECT(!brd_edit_dirty(e.doc, true));
+    es_expect_doc(&e, "abcXY");
+    ASSERT_EQ(0, es_fail);
+    es_close(&e);
+}
+
+UTEST(EditState, LoadedBaselineUndoCleans)
+{
+    es_fail = 0;
+    EsEnv e;
+    ASSERT_TRUE(es_open(&e, "abc"));
+    brd_doc_mark_loaded(e.doc);
+    ES_EXPECT(!brd_edit_dirty(e.doc, false));
+    es_install(&e, 0, 0, 0, 3);
+    es_type(&e, "X");
+    ES_EXPECT(brd_edit_dirty(e.doc, false));
+    es_cmd(&e, BRD_EDIT_CMD_UNDO);
+    ES_EXPECT(!brd_edit_dirty(e.doc, false));
     ASSERT_EQ(0, es_fail);
     es_close(&e);
 }

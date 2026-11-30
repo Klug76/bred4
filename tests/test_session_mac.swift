@@ -14,6 +14,8 @@ struct TestSessionMac {
         defer { try? FileManager.default.removeItem(at: dir) }
 
         testUtf8RoundTrip(dir)
+        testLoadBaselineUndoCleans(dir)
+        testDiskPending(dir)
         testFileState(dir)
         testExplicitEncoding(dir)
         testSnapshotBaseline(dir)
@@ -740,6 +742,61 @@ struct TestSessionMac {
                          "mru stores -1 when the caller has no encoding")
     }
 
+    /* The P1 repro at the session level: a pathful load stamps the
+     * baseline, so undo back to the loaded text is clean. */
+    private static func testLoadBaselineUndoCleans(_ dir: URL) {
+        let file = url(dir, "loadbaseline.txt")
+        guard write(Array("abc".utf8), to: file) else {
+            MacTest.expect(false, "load-baseline fixture written")
+            return
+        }
+        guard let session = MacSession.open(path: file.path) else {
+            MacTest.expect(false, "load-baseline open")
+            return
+        }
+        defer { session.close() }
+        MacTest.expect(!session.dirty, "loaded document is clean")
+        session.state?.move(.documentEnd, extend: false, visibleRows: 10)
+        _ = session.state?.insertText("d")
+        MacTest.expect(session.dirty, "edit after load dirties")
+        _ = session.state?.undo()
+        MacTest.expect(!session.dirty,
+                       "undo back to the loaded text is clean (P1)")
+    }
+
+    /* A notified divergence keeps Save available on a clean document and
+     * is cleared by a successful save. */
+    private static func testDiskPending(_ dir: URL) {
+        let file = url(dir, "pending.txt")
+        guard write(Array("abc".utf8), to: file) else {
+            MacTest.expect(false, "pending fixture written")
+            return
+        }
+        guard let session = MacSession.open(path: file.path) else {
+            MacTest.expect(false, "pending open")
+            return
+        }
+        defer { session.close() }
+        MacTest.expect(!session.diskPending, "fresh load has no pending")
+        let baseline = session.disk
+        let changed = MacFileStat(state: .ok, size: 4,
+                                  mtimeSec: baseline.mtimeSec + 1,
+                                  mtimeNsec: baseline.mtimeNsec)
+        session.lastDiskNotice = changed
+        MacTest.expect(session.diskPending, "a notified change is pending")
+        MacTest.expect(MacDiskPolicy.saveEnabled(dirty: session.dirty,
+                                                 pending: session.diskPending),
+                       "pending alone enables Save")
+        session.lastDiskNotice = .missing
+        MacTest.expect(session.diskPending, "a missing notice is pending")
+        session.lastDiskNotice = baseline
+        MacTest.expect(!session.diskPending,
+                       "a notice equal to the baseline is not pending")
+        session.lastDiskNotice = changed
+        MacTest.expect(session.save(to: file.path) != nil, "clean save accepted")
+        MacTest.expect(!session.diskPending, "a successful save clears pending")
+    }
+
     private static func testDiskPolicy() {
         let base = MacFileStat(state: .ok, size: 3, mtimeSec: 10,
                                mtimeNsec: 0)
@@ -796,6 +853,28 @@ struct TestSessionMac {
                                      current: changed, dirty: false,
                                      mode: .auto, lastNotice: nil), .none,
             "disk policy unknown baseline is quiet")
+
+        MacTest.expect(!MacDiskPolicy.diskPending(baseline: base,
+                                                  lastNotice: nil),
+                       "no notice means no pending")
+        MacTest.expect(MacDiskPolicy.diskPending(baseline: base,
+                                                 lastNotice: changed),
+                       "a diverged notice means pending")
+        MacTest.expect(!MacDiskPolicy.diskPending(baseline: base,
+                                                  lastNotice: base),
+                       "a baseline notice means no pending")
+        MacTest.expect(MacDiskPolicy.diskPending(baseline: base,
+                                                 lastNotice: .missing),
+                       "a missing notice means pending")
+        MacTest.expect(!MacDiskPolicy.diskPending(baseline: .inaccessible,
+                                                  lastNotice: changed),
+                       "an unknown baseline never pends")
+        MacTest.expect(!MacDiskPolicy.saveEnabled(dirty: false, pending: false),
+                       "clean and resolved disables Save")
+        MacTest.expect(MacDiskPolicy.saveEnabled(dirty: false, pending: true),
+                       "pending enables Save")
+        MacTest.expect(MacDiskPolicy.saveEnabled(dirty: true, pending: false),
+                       "dirty enables Save")
     }
 
     private static func testSettingsStore(_ dir: URL) {

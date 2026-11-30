@@ -222,6 +222,7 @@ bool tty_session_open_file(BrdTtyApp *a, const char *path)
     brd_cells_max_prime(doc);
 
     tty_app_install(a, file, doc, path);
+    brd_doc_mark_loaded(s->doc);
     session_abs_path(&a->sess);
     /* the persisted view first: the scan primes against the restored
      * viewport, not a default one */

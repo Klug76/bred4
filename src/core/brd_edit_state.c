@@ -3384,21 +3384,30 @@ void brd_edit_tick(BrdEditState *st, uint64_t now_us)
     if (st->view.doc) brd_doc_undo_seal(st->view.doc);
 }
 
-/* win parity: content_version != saved_version is the single dirty
- * predicate (audit 30.10); a save stamps the marker, so clean right
- * after the save and dirty again on the next content change */
+/* Dirty is state identity, not a content comparison: after a save/load a
+ * clean document stays clean until the history state id differs from the
+ * baseline; undo/redo back to it is clean again. Before the first
+ * save/load (untitled, recovery) the sticky content_version rule stays. */
 bool brd_edit_dirty(const BrdDoc *doc, bool saved_once)
 {
     if (!doc) return false;
     if (doc->has_saved)
-        return doc->content_version != doc->saved_version;
+        return brd_doc_state_id(doc) != doc->saved_state_id;
     return saved_once || doc->content_version > 0;
 }
 
 void brd_doc_mark_saved(BrdDoc *doc)
 {
     if (!doc) return;
-    doc->saved_version = doc->content_version;
+    doc->saved_state_id = brd_doc_state_id(doc);
+    doc->has_saved = true;
+    brd_doc_undo_seal(doc);
+}
+
+void brd_doc_mark_loaded(BrdDoc *doc)
+{
+    if (!doc) return;
+    doc->saved_state_id = brd_doc_state_id(doc);
     doc->has_saved = true;
 }
 

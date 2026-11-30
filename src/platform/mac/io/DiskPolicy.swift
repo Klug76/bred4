@@ -42,4 +42,16 @@ enum MacDiskPolicy {
             }
         }
     }
+
+    /* A divergence the user was already told about (Keep/Not Now/missing)
+     * but never resolved: Save stays available even when the content is
+     * clean, so the buffer can be written or reloaded. */
+    static func diskPending(baseline: MacFileStat,
+                            lastNotice: MacFileStat?) -> Bool {
+        baseline.state == .ok && lastNotice != nil && lastNotice != baseline
+    }
+
+    static func saveEnabled(dirty: Bool, pending: Bool) -> Bool {
+        dirty || pending
+    }
 }
