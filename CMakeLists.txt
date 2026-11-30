@@ -105,6 +105,7 @@ set(BRED4_CORE_SOURCES
   src/core/brd_codepages.c
   src/core/brd_detect.c
   src/core/brd_sesc.c
+  src/core/brd_clip.c
   src/core/brd_gap.c
   src/core/brd_history.c
   src/core/brd_doc.c
@@ -691,6 +692,7 @@ add_test(NAME test_brd_doc_stress COMMAND test_brd_doc_stress)
 set_tests_properties(test_brd_doc_stress PROPERTIES
   TIMEOUT 300 LABELS "slow;core")
 bred4_asan_test_env(test_brd_doc_stress)
+bred4_add_test(test_brd_clip)
 bred4_add_test(test_brd_eaw)
 bred4_add_test(test_brd_width)
 bred4_add_test(test_brd_cluster)
