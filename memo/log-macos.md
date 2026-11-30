@@ -61,3 +61,17 @@
 **TTY.** `mark_loaded` в `tty_session_open_file`; `test_tty_app`: load→edit→undo=clean и save→edit→undo→Ctrl+Q без промпта (кода сверх mark_loaded не менялось).
 
 **Гейты.** mac Debug: 58/58, DebugAsan: 48/48. Windows-часть (снимок stat вместо `notified_changed`, removed-ветвь в `doc_save`, индикатор статус-бара, `mark_loaded` в `win_session_install_file`) не реализована: нужна Windows-машина и `gate.bat` — следующий шаг.
+
+## 2026-11-30 — живая приёмка smart dirty (mac)
+
+**P1.** `open` файла → ввод → `⌘Z` без Save: File → Save снова disabled (меню валидируется лениво, состояние читал после открытия меню), `⌘Q` вышел без промпта. Точка в заголовке через AX не экспонируется; косвенный признак — доступность Save и отсутствие промпта.
+
+**Save / undo / redo.** edit → `⌘S`: Save disabled, файл на диске получил `X`; ввод сразу после Save → `⌘Z`: Save disabled; `⇧⌘Z`: enabled; undo ниже сохранения (`⌘Z` дважды): enabled; redo назад: disabled. Этот же прогон проверил seal: соседний ввод после Save не слился с сохранённой записью и undo вернул ровно сохранённое состояние.
+
+**pending changed.** dirty-буфер («Zabc»), внешний `printf >> pending.txt`, активация (`open -a Telegram`, затем `open -b com.bred4.app`): alert «The file has changed on disk» → Keep Changes. Статус-бар: `changed on disk`; после `⌘Z` буфер чистый, но File → Save включён. `⌘S` → конфликт changed (Cancel / Reload from Disk / Save Over); Reload from Disk перечитал внешнюю версию (`abc`, пустая строка, `EXT`), pending снят, Save disabled.
+
+**pending removed.** dirty-буфер, `rm deleted.txt`, активация: alert «The file was deleted on disk… Use Save»; OK → `⌘Z`: статус `file deleted`, Save включён на чистом буфере; `⌘S` → removed-конфликт; Save Over пересоздал файл с `abc`.
+
+**Завершение.** Все экземпляры закрыты `⌘Q` без промпта; unified log `com.bred4.app`: `flo exit: 0 live blocks, 0 bytes` для каждой сессии (в reload-пути две строки — закрытие старого pool и финальный выход).
+
+**Не проверено.** `.inaccessible` (нужно менять права каталога) и визуальная точка заголовка; остальные пункты §7 плана пройдены. CUA: координатные клики и модификаторные аккорды — со `strategy: "event"`; активация окна для disk-check — штатным `open -a`.

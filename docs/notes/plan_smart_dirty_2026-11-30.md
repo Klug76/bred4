@@ -1,8 +1,9 @@
 # План: «умный» dirty (core) + diskPending — 30.11.2026
 
 Статус: core + macOS + tty реализованы 30.11 (Debug 58/58, DebugAsan 48/48);
-win32 (снимок stat, removed-диалог, индикатор, `mark_loaded`) — следующий шаг,
-нужен `gate.bat` на Windows-машине.
+живая приёмка mac пройдена (P1, save/undo/redo, pending changed и removed,
+`flo exit: 0`); win32 (снимок stat, removed-диалог, индикатор, `mark_loaded`) —
+следующий шаг, нужен `gate.bat` на Windows-машине.
 Аудит 30.11 и решения автора учтены: baseline загрузки, win-снимок stat +
 removed-диалог, mac `.inaccessible` как конфликт, видимый индикатор pending;
 auto-reload с redo-хвостом принят как есть.
