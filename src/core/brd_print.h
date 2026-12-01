@@ -1,0 +1,75 @@
+#pragma once
+#include <stdint.h>
+#include <stdbool.h>
+#include "brd_doc.h"
+#include "brd_wrap.h"
+
+/*
+ * brd_print.h — print pagination snapshot of a document.
+ *
+ * The layout owns a private clone of the document's internal bytes
+ * (brd_doc_snapshot → brd_doc_from_snapshot) plus a wrap layout over
+ * that clone, measured to exact rows for the whole document. Pool-side
+ * print callbacks (Paginate/MakePage/MakeDocument) read only the layout
+ * and never touch the source BrdDoc, which the UI thread keeps editing
+ * freely; a content mismatch is detected on the UI thread by comparing
+ * brd_print_content_version with doc->content_version.
+ *
+ * All functions are const after creation and must be called by one
+ * thread at a time (the platform serializes print work; see
+ * docs/notes/design_print_threading_2026-12-01.md).
+ *
+ * PORTING RULE: everything under src/core must compile without any
+ * platform headers.
+ */
+
+typedef struct {
+    uint32_t columns;       /* content width in cells; >= 1         */
+    uint32_t rows_per_page; /* body rows per page (footer excluded); >= 1 */
+    uint32_t tab_size;      /* tab stops in cells; >= 1             */
+} BrdPrintGeom;
+
+/* Immutable print style. The core does not read it; it lives here so
+ * the print pipeline shares one definition of the user-facing toggles. */
+typedef struct {
+    bool monochrome;        /* default true                         */
+    bool page_numbers;      /* default true                         */
+} BrdPrintStyle;
+
+/* 1-based inclusive page range; painter-side field. */
+typedef struct { uint32_t first, last; } BrdPrintPageRange;
+
+typedef struct BrdPrintLayout BrdPrintLayout; /* owns clone + wrap  */
+
+/* Optional hooks for the measure pass; NULL fields or a NULL struct
+ * mean no progress reporting / no cancellation. `cancelled` returning
+ * nonzero aborts creation (NULL layout). `ud` is passed back verbatim
+ * to both hooks. */
+typedef struct {
+    void *ud;
+    void (*progress)(void *ud, uint64_t rows_done);
+    int  (*cancelled)(void *ud);    /* nonzero → abort create     */
+} BrdPrintHooks;
+
+/* Measures the whole document to exact rows before returning; NULL on
+ * invalid args, clone failure, cancellation or measure failure. The
+ * layout never touches the source document afterwards. */
+BrdPrintLayout *brd_print_layout_create(BrdDoc *doc,
+                                        const BrdPrintGeom *g,
+                                        const BrdPrintHooks *hooks);
+
+void     brd_print_layout_destroy(BrdPrintLayout *l);
+
+/* Document content_version captured at creation time. */
+uint32_t brd_print_content_version(const BrdPrintLayout *l);
+
+/* Total wrapped rows; 0 for an empty document (no content bytes). */
+uint64_t brd_print_layout_rows(const BrdPrintLayout *l);
+
+/* ceil(rows / rows_per_page); 0 rows → 0 pages. */
+uint64_t brd_print_page_count(const BrdPrintLayout *l);
+
+/* page is 1-based, index < rows_per_page; false past the end (the last
+ * page holds only ceil-remainder rows). */
+bool     brd_print_row_at(BrdPrintLayout *l, uint64_t page,
+                          uint32_t index, BrdWrapRow *out);

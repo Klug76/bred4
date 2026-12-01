@@ -1,0 +1,420 @@
+/*
+ * tests/test_brd_print.c — print pagination snapshot (brd_print).
+ *
+ * The layout clones the document (brd_doc_snapshot path), wraps it at
+ * print geometry and reports rows by page. These checks pin the page
+ * math, the row mapping (against a reference wrap over the same
+ * content), snapshot isolation from later source edits, the
+ * cancel/progress hooks and the argument contracts. Empty content is
+ * decided by the sum of non-EOL line bytes, so EOL-only documents do
+ * not print.
+ */
+
+#if defined(_WIN32)
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#endif
+#include "utest.h"
+#include "core/flo_pool.h"
+#include "core/brd_print.h"
+#include "core/brd_doc.h"
+#include "core/brd_wrap.h"
+#include "test_vmem.h"
+#include <stdlib.h>
+#include <string.h>
+#include <stdio.h>
+
+struct PrintFixture { FloPool *pool; };
+
+UTEST_F_SETUP(PrintFixture)
+{
+    utest_fixture->pool = flo_pool_create(4, test_vmem_ops());
+    ASSERT_TRUE(utest_fixture->pool != NULL);
+}
+
+UTEST_F_TEARDOWN(PrintFixture)
+{
+    (void)utest_result;
+    size_t live = 0, bytes = 0;
+    flo_live_state(utest_fixture->pool, &live, &bytes);
+    ASSERT_EQ(0, live);
+    ASSERT_EQ(0, bytes);
+    flo_self_test(utest_fixture->pool, false);
+    flo_pool_destroy(utest_fixture->pool);
+}
+
+/* Builds a document whose internal (decoded) bytes are `text`; the
+ * text uses '\n' EOLs. */
+static BrdDoc *doc_from_text(FloPool *pool, const char *text)
+{
+    size_t len = strlen(text);
+    uint8_t *buf = (uint8_t *)malloc(len + 2);
+    if (!buf) return NULL;
+    memcpy(buf, text, len);
+    buf[len] = 0;
+    buf[len + 1] = 0;
+    BrdFile *file = brd_file_from_mem_enc(buf, len, BRD_ENC_UTF8);
+    if (!file) return NULL;   /* from_mem_enc frees buf on failure */
+    BrdDoc *doc = brd_doc_from_file(file, pool);
+    if (!doc) {
+        brd_file_close(file);
+        return NULL;
+    }
+    return doc;
+}
+
+static void close_doc(BrdDoc *doc)
+{
+    if (!doc) return;
+    brd_file_close(doc->file);
+    doc->file = NULL;
+    brd_doc_close(doc);
+}
+
+/* A fully measured reference wrap over the SOURCE document; valid as a
+ * comparison oracle as long as nobody edits the source. */
+static BrdWrap *ref_wrap_make(BrdDoc *doc, uint32_t columns,
+                              uint32_t tab_size)
+{
+    BrdWrap *w = brd_wrap_create();
+    if (!w) return NULL;
+    const int lc = doc->line_count;
+    if (!brd_wrap_reset(w, lc)
+        || !brd_wrap_set_width(w, lc, columns)
+        || !brd_wrap_set_tab_size(w, lc, tab_size)) {
+        brd_wrap_destroy(w);
+        return NULL;
+    }
+    bool done = false;
+    while (!done) {
+        if (!brd_wrap_scan_step(w, doc, 256, 65536, &done)) {
+            brd_wrap_destroy(w);
+            return NULL;
+        }
+    }
+    return w;
+}
+
+static bool ref_row_helper(BrdWrap *w, BrdDoc *doc, uint64_t vrow,
+                           BrdWrapRow *out)
+{
+    if (vrow >= brd_wrap_total_rows(w)) return false;
+    return brd_wrap_visual_to_row(w, doc, (int64_t)vrow, out);
+}
+
+UTEST_F(PrintFixture, EmptyDocZeroPages)
+{
+    BrdDoc *doc = doc_from_text(utest_fixture->pool, "");
+    ASSERT_TRUE(doc != NULL);
+    BrdPrintGeom g = {40, 3, 4};
+    BrdPrintLayout *l = brd_print_layout_create(doc, &g, NULL);
+    ASSERT_TRUE(l != NULL);
+    ASSERT_EQ((uint64_t)0, brd_print_layout_rows(l));
+    ASSERT_EQ((uint64_t)0, brd_print_page_count(l));
+    BrdWrapRow row;
+    ASSERT_FALSE(brd_print_row_at(l, 1, 0, &row));
+    brd_print_layout_destroy(l);
+    close_doc(doc);
+}
+
+UTEST_F(PrintFixture, EolOnlyLinesZeroPages)
+{
+    BrdDoc *doc = doc_from_text(utest_fixture->pool, "\n\n");
+    ASSERT_TRUE(doc != NULL);
+    ASSERT_EQ(3, doc->line_count);
+    BrdPrintGeom g = {40, 3, 4};
+    BrdPrintLayout *l = brd_print_layout_create(doc, &g, NULL);
+    ASSERT_TRUE(l != NULL);
+    ASSERT_EQ((uint64_t)0, brd_print_layout_rows(l));
+    ASSERT_EQ((uint64_t)0, brd_print_page_count(l));
+    brd_print_layout_destroy(l);
+    close_doc(doc);
+}
+
+UTEST_F(PrintFixture, MixedEmptyLinesPrint)
+{
+    BrdDoc *doc = doc_from_text(utest_fixture->pool, "abc\n\n");
+    ASSERT_TRUE(doc != NULL);
+    ASSERT_EQ(3, doc->line_count);
+    BrdPrintGeom g = {40, 3, 4};
+    BrdPrintLayout *l = brd_print_layout_create(doc, &g, NULL);
+    ASSERT_TRUE(l != NULL);
+    ASSERT_EQ((uint64_t)3, brd_print_layout_rows(l));
+    ASSERT_EQ((uint64_t)1, brd_print_page_count(l));
+    brd_print_layout_destroy(l);
+    close_doc(doc);
+}
+
+UTEST_F(PrintFixture, PagesMathExactAndRemainder)
+{
+    BrdDoc *doc = doc_from_text(utest_fixture->pool,
+                                "one\ntwo\nthree\nfour\nfive\nsix\nseven");
+    ASSERT_TRUE(doc != NULL);
+    BrdPrintGeom g = {40, 3, 4};
+    BrdPrintLayout *l = brd_print_layout_create(doc, &g, NULL);
+    ASSERT_TRUE(l != NULL);
+    ASSERT_EQ((uint64_t)7, brd_print_layout_rows(l));
+    ASSERT_EQ((uint64_t)3, brd_print_page_count(l));
+    BrdWrapRow row;
+    ASSERT_TRUE(brd_print_row_at(l, 3, 0, &row));
+    ASSERT_EQ(6, row.line);              /* "seven" alone on page 3 */
+    ASSERT_EQ((uint32_t)0, row.start_byte);
+    ASSERT_FALSE(brd_print_row_at(l, 3, 1, &row));
+    ASSERT_FALSE(brd_print_row_at(l, 4, 0, &row));
+    ASSERT_FALSE(brd_print_row_at(l, 0, 0, &row));
+    brd_print_layout_destroy(l);
+    close_doc(doc);
+}
+
+/* Every (page, index) row of the layout must equal the row at the flat
+ * visual index of a fully measured reference wrap over the same
+ * content. */
+UTEST_F(PrintFixture, RowAtMatchesReferenceWrap)
+{
+    const char *text =
+        "short line\n"
+        "0123456789abcdef0123456789abcdef0123456789\n"
+        "another short\n"
+        "\xD0\x9F\xD1\x80\xD0\xBE\xD0\xB2\xD0\xB5\xD1\x80\xD0\xBA\xD0\xB0 "
+        "\xE4\xBD\xA0\xE5\xA5\xBD 0123456 long line to wrap\n";
+    BrdDoc *doc = doc_from_text(utest_fixture->pool, text);
+    ASSERT_TRUE(doc != NULL);
+    BrdPrintGeom g = {11, 4, 4};
+    BrdPrintLayout *l = brd_print_layout_create(doc, &g, NULL);
+    ASSERT_TRUE(l != NULL);
+
+    BrdWrap *ref = ref_wrap_make(doc, g.columns, g.tab_size);
+    ASSERT_TRUE(ref != NULL);
+    const uint64_t rows = brd_print_layout_rows(l);
+    ASSERT_EQ(brd_wrap_total_rows(ref), rows);
+    ASSERT_TRUE(rows > 0 && rows < 100);
+
+    const uint64_t pages = brd_print_page_count(l);
+    BrdWrapRow row, expect;
+    for (uint64_t p = 1; p <= pages; ++p) {
+        for (uint32_t i = 0; i < g.rows_per_page; ++i) {
+            const uint64_t vrow = (p - 1) * g.rows_per_page + i;
+            const bool have = vrow < rows;
+            ASSERT_EQ(have, brd_print_row_at(l, p, i, &row));
+            if (!have) continue;
+            ASSERT_TRUE(ref_row_helper(ref, doc, vrow, &expect));
+            ASSERT_EQ(expect.line, row.line);
+            ASSERT_EQ(expect.row, row.row);
+            ASSERT_EQ(expect.start_cell, row.start_cell);
+            ASSERT_EQ(expect.end_cell, row.end_cell);
+            ASSERT_EQ(expect.start_byte, row.start_byte);
+            ASSERT_EQ(expect.end_byte, row.end_byte);
+        }
+    }
+    brd_wrap_destroy(ref);
+    brd_print_layout_destroy(l);
+    close_doc(doc);
+}
+
+/* A tab-stop shift must move the wrap breaks: 10 letters + a trailing
+ * tab at width 6 lands the stop at 12 (tab=4) or 16 (tab=8), giving 2
+ * vs 3 rows for that line (ceil(12/6) vs ceil(16/6)). */
+UTEST_F(PrintFixture, TabSizeChangesRowCounts)
+{
+    BrdDoc *doc = doc_from_text(utest_fixture->pool,
+                                "abcdefghij\t\nsecond\nthird\n");
+    ASSERT_TRUE(doc != NULL);
+
+    BrdPrintGeom g4 = {6, 3, 4}, g8 = {6, 3, 8};
+    BrdPrintLayout *l4 = brd_print_layout_create(doc, &g4, NULL);
+    BrdPrintLayout *l8 = brd_print_layout_create(doc, &g8, NULL);
+    ASSERT_TRUE(l4 != NULL && l8 != NULL);
+    /* Oracle: the reference wrap with the same tab size. The tab-stop
+     * shift must move the breaks, so the row counts differ. */
+    BrdWrap *r4 = ref_wrap_make(doc, g4.columns, g4.tab_size);
+    BrdWrap *r8 = ref_wrap_make(doc, g8.columns, g8.tab_size);
+    ASSERT_TRUE(r4 != NULL && r8 != NULL);
+    ASSERT_EQ(brd_wrap_total_rows(r4), brd_print_layout_rows(l4));
+    ASSERT_EQ(brd_wrap_total_rows(r8), brd_print_layout_rows(l8));
+    ASSERT_TRUE(brd_wrap_total_rows(r4) != brd_wrap_total_rows(r8));
+    brd_wrap_destroy(r4);
+    brd_wrap_destroy(r8);
+    brd_print_layout_destroy(l4);
+    brd_print_layout_destroy(l8);
+    close_doc(doc);
+}
+
+/* Edits do not reach the materialized snapshot: two layouts created
+ * before an edit stay byte-identical row to row, the captured version
+ * does not move, and a layout built after the edit sees the new
+ * text. */
+UTEST_F(PrintFixture, SnapshotIsolatedFromSourceEdits)
+{
+    const char *text = "alpha\nbeta\ngamma\ndelta";
+    BrdDoc *doc = doc_from_text(utest_fixture->pool, text);
+    ASSERT_TRUE(doc != NULL);
+    BrdPrintGeom g = {40, 2, 4};
+    BrdPrintLayout *a = brd_print_layout_create(doc, &g, NULL);
+    BrdPrintLayout *b = brd_print_layout_create(doc, &g, NULL);
+    ASSERT_TRUE(a != NULL && b != NULL);
+    const uint32_t v0 = doc->content_version;
+    BrdWrapRow rows_before[4];
+    const uint32_t line_len[4] = {5, 4, 5, 5};   /* alpha/beta/gamma/delta */
+    for (uint32_t i = 0; i < 4; ++i) {
+        ASSERT_TRUE(brd_print_row_at(a, 1 + i / 2, i % 2, &rows_before[i]));
+        ASSERT_EQ(i, (uint32_t)rows_before[i].line);
+        ASSERT_EQ((uint32_t)0, rows_before[i].start_byte);   /* per line */
+        ASSERT_EQ(line_len[i], rows_before[i].end_byte);
+    }
+
+    /* Row 0 grows: "alpha" → a much longer word (same-line replace). */
+    const BrdReplaceSpan span = {0, 0, 5,
+                                 (const uint8_t *)"ALPHASURPRISE", 13};
+    BrdEditInfo ei;
+    ASSERT_TRUE(brd_doc_replace_spans(doc, &span, 1, 0, 0, &ei));
+    ASSERT_EQ(v0 + 1, doc->content_version);
+
+    for (uint32_t i = 0; i < 4; ++i) {
+        BrdWrapRow ra, rb;
+        ASSERT_TRUE(brd_print_row_at(a, 1 + i / 2, i % 2, &ra));
+        ASSERT_TRUE(brd_print_row_at(b, 1 + i / 2, i % 2, &rb));
+        ASSERT_EQ(0, memcmp(&ra, &rb, sizeof ra));
+        ASSERT_EQ(0, memcmp(&rows_before[i], &rb, sizeof rb));
+    }
+    ASSERT_EQ((uint64_t)4, brd_print_layout_rows(a));
+    ASSERT_EQ((uint64_t)2, brd_print_page_count(a));
+    ASSERT_EQ(v0, brd_print_content_version(a));
+    brd_print_layout_destroy(a);
+    brd_print_layout_destroy(b);
+
+    /* Replacement visible only through a layout built after it: row 0
+     * now spans 13 bytes; the other lines keep their lengths. */
+    BrdPrintLayout *c = brd_print_layout_create(doc, &g, NULL);
+    ASSERT_TRUE(c != NULL);
+    BrdWrapRow row;
+    ASSERT_TRUE(brd_print_row_at(c, 1, 0, &row));
+    ASSERT_EQ((uint32_t)13, row.end_byte);
+    ASSERT_TRUE(brd_print_row_at(c, 1, 1, &row));
+    ASSERT_EQ((uint32_t)4, row.end_byte);   /* "beta" unchanged */
+    brd_print_layout_destroy(c);
+    close_doc(doc);
+}
+
+UTEST_F(PrintFixture, ContentVersionMatchesSource)
+{
+    BrdDoc *doc = doc_from_text(utest_fixture->pool, "x\ny");
+    ASSERT_TRUE(doc != NULL);
+    BrdPrintGeom g = {10, 1, 4};
+    BrdPrintLayout *l = brd_print_layout_create(doc, &g, NULL);
+    ASSERT_TRUE(l != NULL);
+    ASSERT_EQ(doc->content_version, brd_print_content_version(l));
+    ASSERT_EQ((uint64_t)2, brd_print_layout_rows(l));
+    ASSERT_EQ((uint64_t)2, brd_print_page_count(l));
+    brd_print_layout_destroy(l);
+    close_doc(doc);
+}
+
+struct HookState {
+    int progress_calls;
+    int cancel_after;   /* cancel when progress_calls >= cancel_after */
+    uint64_t last_rows;
+    bool monotonic;
+};
+
+static void hook_progress(void *ud, uint64_t rows)
+{
+    struct HookState *st = (struct HookState *)ud;
+    if (st->progress_calls > 0 && rows < st->last_rows)
+        st->monotonic = false;
+    st->last_rows = rows;
+    st->progress_calls++;
+}
+
+static int hook_cancel(void *ud)
+{
+    struct HookState *st = (struct HookState *)ud;
+    (void)ud;
+    return st->progress_calls >= st->cancel_after ? 1 : 0;
+}
+
+UTEST_F(PrintFixture, HooksProgressAndCancel)
+{
+    BrdDoc *doc = doc_from_text(utest_fixture->pool,
+                                "one\ntwo\nthree\nfour\nfive\nsix\nseven\n"
+                                "eight\nnine\nten");
+    ASSERT_TRUE(doc != NULL);
+    BrdPrintGeom g = {6, 2, 4};
+
+    struct HookState st = {0, 0, 0, true};
+    BrdPrintHooks hooks;
+    hooks.ud = &st; hooks.progress = hook_progress; hooks.cancelled = NULL;
+    BrdPrintLayout *l = brd_print_layout_create(doc, &g, &hooks);
+    ASSERT_TRUE(l != NULL);
+    ASSERT_TRUE(st.progress_calls >= 1);
+    ASSERT_TRUE(st.monotonic);
+    ASSERT_TRUE(st.last_rows <= brd_print_layout_rows(l));
+    brd_print_layout_destroy(l);
+
+    /* Immediate cancel: the 10-line doc measures in a single scan step,
+     * so the hook has to abort on its first check (before any step). */
+    struct HookState ct = {0, 0, 0, true};
+    BrdPrintHooks chooks;
+    chooks.ud = &ct;
+    chooks.progress = hook_progress;
+    chooks.cancelled = hook_cancel;
+    BrdPrintLayout *lc = brd_print_layout_create(doc, &g, &chooks);
+    ASSERT_TRUE(lc == NULL);
+    close_doc(doc);
+}
+
+UTEST_F(PrintFixture, InvalidArgsNull)
+{
+    BrdDoc *doc = doc_from_text(utest_fixture->pool, "abc");
+    ASSERT_TRUE(doc != NULL);
+    BrdPrintGeom good = {10, 2, 4};
+    ASSERT_TRUE(brd_print_layout_create(NULL, &good, NULL) == NULL);
+    ASSERT_TRUE(brd_print_layout_create(doc, NULL, NULL) == NULL);
+    BrdPrintGeom g;
+    g = good; g.columns = 0;
+    ASSERT_TRUE(brd_print_layout_create(doc, &g, NULL) == NULL);
+    g = good; g.rows_per_page = 0;
+    ASSERT_TRUE(brd_print_layout_create(doc, &g, NULL) == NULL);
+    g = good; g.tab_size = 0;
+    ASSERT_TRUE(brd_print_layout_create(doc, &g, NULL) == NULL);
+    /* The doc state is untouched by the refusals. */
+    BrdPrintLayout *l = brd_print_layout_create(doc, &good, NULL);
+    ASSERT_TRUE(l != NULL);
+    brd_print_layout_destroy(l);
+    brd_print_layout_destroy(NULL);   /* no-op */
+    close_doc(doc);
+}
+
+/* Wide rows at width 6 wrap into 1–2 rows per line: check the page
+ * math across many pages, plus the very first byte offset. */
+UTEST_F(PrintFixture, ModeratePagination)
+{
+    char *text = (char *)malloc(2000 * 40 + 1);
+    ASSERT_TRUE(text != NULL);
+    char *p = text;
+    for (int i = 0; i < 2000; ++i) {
+        p += sprintf_s(p, (size_t)(text + 2000 * 40 - p),
+                       "row %04d tail of the line here\n", i);
+    }
+    *p = 0;
+    BrdDoc *doc = doc_from_text(utest_fixture->pool, text);
+    free(text);
+    ASSERT_TRUE(doc != NULL);
+    BrdPrintGeom g = {20, 17, 4};
+    BrdPrintLayout *l = brd_print_layout_create(doc, &g, NULL);
+    ASSERT_TRUE(l != NULL);
+    const uint64_t rows = brd_print_layout_rows(l);
+    ASSERT_TRUE(rows > 2000);            /* every line > 20 cells */
+    const uint64_t pages = brd_print_page_count(l);
+    ASSERT_EQ((rows + 16) / 17, pages);
+    BrdWrapRow row;
+    ASSERT_TRUE(brd_print_row_at(l, pages, 0, &row));
+    ASSERT_TRUE(brd_print_row_at(l, pages, (uint32_t)((rows - 1) % 17),
+                                 &row));
+    ASSERT_FALSE(brd_print_row_at(l, pages + 1, 0, &row));
+    ASSERT_TRUE(brd_print_row_at(l, 1, 0, &row));
+    ASSERT_EQ((uint32_t)0, row.start_byte);
+    brd_print_layout_destroy(l);
+    close_doc(doc);
+}
+
+UTEST_MAIN();

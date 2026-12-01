@@ -679,10 +679,21 @@ layout/glyph-кода) → WinRT-frontend (печатный TU с per-TU Win10-�
 Win7/нет фабрики → пункты печати неактивны, загрузка exe не страдает —
 импорты WinRT идут через `api-ms-win-core-winrt-*`).
 
-**Срез 1 — core `brd_print`:** `brd_print_layout_create/destroy`,
-`brd_print_page_count/row_at/content_version`; пагинация по клеточным
-метрикам (footer-полоса `line_h + 8 DIP` резервируется всегда); пустой
-документ не печатается; тесты ядра.
+**Срез 1 — СДЕЛАНО 2026-12-01.** `src/core/brd_print.{h,c}` + 
+`tests/test_brd_print.c` (11 кейсов, fast/ctest 56/56). Контракт:
+`brd_print_layout_create(doc, geom, hooks)` — клон документа через
+`brd_doc_snapshot`/`brd_doc_from_snapshot` (иммутабельная материализация,
+пул-колбэки никогда не трогают исходный doc) + wrap-замер всех строк
+через `brd_wrap_scan_step` (caps 256 строк / 65 536 кластеров на шаг,
+хуки прогресса/отмены между шагами); `rows/page_count/row_at`
+(строгие границы, последняя страница — остаток ceil, без clamp'а
+`visual_to_row`); пустота — по Σ `brd_doc_line_len` (не `text_bytes`,
+который включает EOL). Аудит-находка: `brd_doc_close` не освобождает
+`doc->file` — cleanup берёт файл ДО doc_close (use-after-free ловили
+живьём на Debug-CRT: 0xDDDD-заливка). План/аудит:
+`docs/notes/plan_m8_5_print_core_2026-12-01.md`,
+`audit_plan_m8_5_print_core_2026-12-01.md`. Срез 2 (painter A5) —
+command list на реальном engine + accessor байтов клона для painter'а.
 
 **Срез 2 — painter (A5):** command-list target + print mode на реальном
 D2D row/glyph engine (один источник глифов с экраном), PNG-сверка с

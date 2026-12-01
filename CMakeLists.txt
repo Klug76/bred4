@@ -114,6 +114,7 @@ set(BRED4_CORE_SOURCES
   src/core/brd_doc_undo.c
   src/core/brd_save.c
   src/core/brd_snapshot.c
+  src/core/brd_print.c
   src/core/brd_view.c
   src/core/brd_edit_state.c
   src/core/brd_unicode_tables.c
@@ -680,10 +681,11 @@ endif()
 
 bred4_add_test(test_core)
 bred4_add_test(test_flo_pool)
-bred4_add_test(test_brd_file)
-bred4_add_test(test_brd_sesc)
-bred4_add_test(test_brd_codepages)
-bred4_add_test(test_brd_detect)
+  bred4_add_test(test_brd_file)
+  bred4_add_test(test_brd_sesc)
+  bred4_add_test(test_brd_codepages)
+  bred4_add_test(test_brd_detect)
+  bred4_add_test(test_brd_print)
 target_compile_definitions(test_brd_detect PRIVATE
   BRED4_TEST_ASSETS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets")
 bred4_add_test(test_brd_ini)
