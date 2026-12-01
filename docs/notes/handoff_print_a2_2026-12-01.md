@@ -184,7 +184,8 @@ XPS-прогона), `a2_ticket.xml`.
 ## 9. Индекс
 
 - Планы: `plan_print_probes_2026-12-01.md` (v3),
-  `plan_print_probe_a_2026-12-01.md`, `plan_print_probe_a2_2026-12-01.md`.
+  `plan_print_probe_a_2026-12-01.md`, `plan_print_probe_a2_2026-12-01.md`,
+  `plan_print_probe_b_2026-12-01.md` (Probe B — следующий этап).
 - Отчёт: `print_probe_a_2026-12-01.md` (A0–A3, финализирован).
 - Аудиты: `audit_plan_print_probes_2026-12-01.md` (+дополнение),
   `audit_plan_print_probes_2026-12-01_2.md`.
