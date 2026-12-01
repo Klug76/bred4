@@ -65,7 +65,7 @@ WinRT UI (unpackaged/Sparse Package), асинхронная пагинация 
 8. **Переиспользование page renderer не доказано.** План правильно требует
    один источник глифов, но Probe A — отдельный минимальный renderer; он не
    проверит стык с реальным D2D row cache. Нужен отдельный интеграционный
-   шаг (A4 или M8.5.2): command-list target + print mode на реальном
+   шаг (A5 или M8.5.2): command-list target + print mode на реальном
    рендерере, PNG-сверка с экраном, mono/color, без UI-слоёв. Иначе после
    выбора frontend можно упереться в дублирование текстового layout.
 9. **Потоки page source в Probe B не спроектированы.** `Paginate`/`MakePage`
@@ -152,3 +152,59 @@ WinRT UI (unpackaged/Sparse Package), асинхронная пагинация 
 5. Plan v2 сохранить отдельно или обновить черновик; production-документы
    (`ARCHITECTURE.md`, `PLAN.md`, `REQUIREMENTS.md`) не трогать до выбора
    frontend.
+
+## Дополнение после `printing-macos-tty.md` и план v2
+
+**Что подтвердилось.** Заметка подтверждает: пользовательских полей нет,
+граница — imageable area; общая цепочка `Document → Paginator(PageMetrics) →
+PageSpan[] → RenderPage(target, span)`; системный preview на mac; PDF через
+системный print panel. Это совпадает с направлением плана v2.
+
+**Что меняет общую архитектуру.**
+
+1. **Windows B и macOS согласованы, Windows A — исключение.** На mac система
+   сама вызывает `NSView` (`knowsPageRange:`, `rectForPage:`, `drawRect:`) и
+   рисует preview/print. WinRT frontend B делает то же через
+   `IPrintDocumentPageSource`/`IPrintPreviewPageCollection`. Frontend A с
+   собственным preview — Windows-only исключение. Если кросс-платформенная
+   согласованность важна, B архитектурно ближе; но его identity/async риски
+   остаются.
+2. **B&W на macOS не проработан в заметке.** Общий `PrintOptions.monochrome`
+   должен дойти до mac; UI — accessory view `NSPrintPanel` или pre-print
+   диалог. Это handoff-вопрос, но терять опцию нельзя. Для tty B&W
+   естественна, но это не заменяет решение для mac.
+3. **Пагинация на mac через `CTFramesetter`/`CTFrameGetVisibleStringRange` не
+   подходит как источник page breaks.** Это flow-текст; у нас grid и
+   `BrdWrap`. CoreText — только глифы/метрики, разбиение — `brd_print`.
+   Иначе mac-печать разойдётся с экраном, как разошлась бы Windows-печать на
+   `IDWriteTextLayout` по всему документу.
+4. **mac-линия репозитория — Swift/AppKit, не Objective-C `.mm`.** Утверждение
+   заметки про тонкий `.mm`-слой не соответствует текущему `src/platform/mac`;
+   print-адаптер должен быть Swift/AppKit, без введения второго GUI-стека.
+5. **tty-путь `text/plain` не гарантирует совпадение страниц.** Разбивку
+   делает cups-filters; для grid-редактора с tabs/CJK и footer это может
+   разойтись с preview. Свой PDF требует subset/CID/ToUnicode и шрифтов.
+   Поэтому tty-печать — backlog/handoff; она не должна диктовать Windows/mac
+   архитектуру.
+6. **A4 и imageable-only.** План v2 фиксирует A4 по умолчанию и отказ от
+   0.75" полей. Content rect = imageable; footer-полоса `line_h + 8 DIP`
+   резервируется внутри imageable всегда, чтобы page numbers не меняли
+   пагинацию. Это надо подтвердить; при `imageable.h` меньше полосы —
+   отключать номера/предупреждать, не рисовать поверх текста.
+7. **`IPrintBackend` из заметки перегружен.** `ShowSettingsUI()` и
+   `Preview(pages)` не общие: на WinRT/mac preview системный, на A/tty —
+   свой. Нужен общий **page provider** (`page_count`, `page_metrics`,
+   `render_page`) и отдельные frontend/settings адаптеры. Это уже отражено в
+   плане v2.
+8. **Page count/large files кросс-платформенно.** `NSView.knowsPageRange` и
+   WinRT `Paginate` одинаково требуют готового page count; precompute/кэш/
+   прогресс — общая проблема, не только Windows.
+
+**Статус P1 после плана v2.** Пункты 1–4 (геометрия/footer, Page Setup,
+B&W/page numbers fallback для Windows, Print Preview), 8 (реальный page
+renderer) и 10 (пороги A2) отражены в плане v2. Пункты 5 (sparse package
+go/no-go), 6 (порог больших файлов) и 7 (физический принтер) остаются
+открытыми. Пункт 9 (потоки B) переведён в обязательную модель до кода, но
+сама модель ещё не выбрана. Новые P1: **B&W на macOS** и **точность
+tty-разбивки**; новые P2: A4 precedence, footer formula, Swift/AppKit вместо
+`.mm`, перегруженный `IPrintBackend`.
