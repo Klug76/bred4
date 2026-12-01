@@ -1,0 +1,158 @@
+#include "brd_print.h"
+#include "brd_snapshot.h"
+#include "brd_file.h"
+#include <stdlib.h>
+
+/*
+ * brd_print.c — print pagination snapshot (see brd_print.h).
+ *
+ * The layout materializes the document into a private clone
+ * (brd_doc_snapshot → brd_doc_from_snapshot) and wraps around it at the
+ * print geometry, so pool-side print callbacks never touch the editing
+ * document. Measure runs as bounded brd_wrap_scan_step calls with the
+ * caller's cancel/progress hooks between steps; mega-lines are chunked
+ * by the cluster cap. brd_wrap_scan_step returning false is an
+ * out-of-memory signal: creation fails and everything is released.
+ *
+ * Cleanup order note: brd_doc_close frees the BrdDoc struct itself, so
+ * the clone's BrdFile pointer must be taken BEFORE doc_close and the
+ * file closed after (brd_doc_close never touches doc->file).
+ */
+
+/* Measure-step caps: lines per step bounds the per-call cost, the
+ * cluster cap splits mega-lines so cancel/progress fire between
+ * chunks. Internal to the core; the platform only sees the hooks. */
+#define BRD_PRINT_LINES_CAP    256u
+#define BRD_PRINT_CLUSTERS_CAP 65536u
+
+struct BrdPrintLayout {
+    BrdDoc  *clone;      /* owned snapshot clone                 */
+    BrdFile *clone_file; /* owned by the layout: brd_doc_close does
+                          * not free doc->file                   */
+    BrdWrap *wrap;       /* measured over the clone              */
+    uint32_t content_version; /* source version at creation time */
+    uint64_t rows;       /* total wrapped rows; 0 when empty     */
+    uint32_t rows_per_page;
+};
+
+static void create_cleanup(BrdWrap *w, BrdDoc *clone)
+{
+    BrdFile *file = clone->file;   /* read before doc_close frees it */
+    brd_wrap_destroy(w);
+    brd_doc_close(clone);
+    brd_file_close(file);
+}
+
+BrdPrintLayout *brd_print_layout_create(BrdDoc *doc,
+                                        const BrdPrintGeom *g,
+                                        const BrdPrintHooks *hooks)
+{
+    if (!doc || !g || !g->columns || !g->rows_per_page || !g->tab_size)
+        return NULL;
+
+    size_t blob_len = 0;
+    uint8_t *blob = brd_doc_snapshot(doc, &blob_len);
+    if (!blob)
+        return NULL;
+    BrdDoc *clone = brd_doc_from_snapshot(blob, blob_len, doc->pool);
+    free(blob);
+    if (!clone)
+        return NULL;
+    if (clone->line_count < 1) {   /* cannot happen: snapshot requires it */
+        create_cleanup(NULL, clone);
+        return NULL;
+    }
+
+    void *ud = hooks ? hooks->ud : NULL;
+
+    BrdWrap *w = brd_wrap_create();
+    const int lc = clone->line_count;
+    if (!w || !brd_wrap_reset(w, lc)
+        || !brd_wrap_set_width(w, lc, g->columns)
+        || !brd_wrap_set_tab_size(w, lc, g->tab_size)) {
+        create_cleanup(w, clone);
+        return NULL;
+    }
+
+    /* Empty document rule: the sum of non-EOL line bytes decides. The
+     * doc's text_bytes cache counts EOLs too, so "\n" would look
+     * non-empty. */
+    uint64_t content_bytes = 0;
+    for (int i = 0; i < lc; ++i)
+        content_bytes += brd_doc_line_len(clone, i);
+
+    uint64_t rows = 0;
+    if (content_bytes > 0) {
+        bool done = false;
+        while (!done) {
+            if (hooks && hooks->cancelled
+                && hooks->cancelled(ud) != 0) {
+                create_cleanup(w, clone);
+                return NULL;
+            }
+            if (!brd_wrap_scan_step(w, clone, BRD_PRINT_LINES_CAP,
+                                    BRD_PRINT_CLUSTERS_CAP, &done)) {
+                create_cleanup(w, clone);
+                return NULL;
+            }
+            if (hooks && hooks->progress)
+                hooks->progress(ud, brd_wrap_total_rows(w));
+        }
+        rows = brd_wrap_total_rows(w);
+    }
+
+    BrdPrintLayout *l = (BrdPrintLayout *)calloc(1, sizeof *l);
+    if (!l) {
+        create_cleanup(w, clone);
+        return NULL;
+    }
+    l->clone          = clone;
+    l->clone_file     = clone->file;
+    l->wrap           = w;
+    l->content_version = doc->content_version;
+    l->rows           = rows;
+    l->rows_per_page  = g->rows_per_page;
+    return l;
+}
+
+void brd_print_layout_destroy(BrdPrintLayout *l)
+{
+    if (!l)
+        return;
+    brd_wrap_destroy(l->wrap);
+    brd_file_close(l->clone_file);
+    brd_doc_close(l->clone);
+    free(l);
+}
+
+uint32_t brd_print_content_version(const BrdPrintLayout *l)
+{
+    return l ? l->content_version : 0;
+}
+
+uint64_t brd_print_layout_rows(const BrdPrintLayout *l)
+{
+    return l ? l->rows : 0;
+}
+
+uint64_t brd_print_page_count(const BrdPrintLayout *l)
+{
+    if (!l || l->rows == 0)
+        return 0;
+    const uint64_t rpp = l->rows_per_page;
+    return (l->rows + rpp - 1) / rpp;
+}
+
+bool brd_print_row_at(BrdPrintLayout *l, uint64_t page,
+                      uint32_t index, BrdWrapRow *out)
+{
+    if (!l || !out || page == 0 || index >= l->rows_per_page)
+        return false;
+    const uint64_t page_count = brd_print_page_count(l);
+    if (page > page_count)
+        return false;
+    const uint64_t vrow = (page - 1) * (uint64_t)l->rows_per_page + index;
+    if (vrow >= l->rows)
+        return false;   /* the last page is partial: no clamping */
+    return brd_wrap_visual_to_row(l->wrap, l->clone, (int64_t)vrow, out);
+}
