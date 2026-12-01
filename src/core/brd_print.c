@@ -30,6 +30,7 @@ struct BrdPrintLayout {
     BrdFile *clone_file; /* owned by the layout: brd_doc_close does
                           * not free doc->file                   */
     BrdWrap *wrap;       /* measured over the clone              */
+    BrdPrintGeom geom;   /* captured at creation                 */
     uint32_t content_version; /* source version at creation time */
     uint64_t rows;       /* total wrapped rows; 0 when empty     */
     uint32_t rows_per_page;
@@ -109,6 +110,7 @@ BrdPrintLayout *brd_print_layout_create(BrdDoc *doc,
     l->clone          = clone;
     l->clone_file     = clone->file;
     l->wrap           = w;
+    l->geom           = *g;
     l->content_version = doc->content_version;
     l->rows           = rows;
     l->rows_per_page  = g->rows_per_page;
@@ -155,4 +157,18 @@ bool brd_print_row_at(BrdPrintLayout *l, uint64_t page,
     if (vrow >= l->rows)
         return false;   /* the last page is partial: no clamping */
     return brd_wrap_visual_to_row(l->wrap, l->clone, (int64_t)vrow, out);
+}
+
+BrdPrintGeom brd_print_layout_geom(const BrdPrintLayout *l)
+{
+    BrdPrintGeom none = { 0, 0, 0 };
+    return l ? l->geom : none;
+}
+
+BrdLineBytes brd_print_layout_line_bytes(const BrdPrintLayout *l, int line)
+{
+    BrdLineBytes none = { NULL, 0 };
+    if (!l || !l->clone || line < 0 || line >= l->clone->line_count)
+        return none;
+    return brd_doc_line_bytes(l->clone, line);
 }

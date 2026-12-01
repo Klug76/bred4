@@ -37,13 +37,17 @@ static D2D1_COLOR_F as_color(BrdColor c)
 
 /* ── target object ──────────────────────────────────────────────────── */
 
-enum class TargetKind { Hwnd, Wic, D3D };
+enum class TargetKind { Hwnd, Wic, D3D, CmdList };
 
 struct BrdRenderTarget {
     TargetKind kind;
     ID2D1RenderTarget *base;   /* every paint call goes through this */
     bool owns_base;
     ID2D1HwndRenderTarget *hwnd;   /* borrowed view of base */
+
+    /* CmdList kind only: the recording device context (in d2d_ctx) and
+     * its command list; d2d_device is borrowed (the machine owns it). */
+    ID2D1CommandList *cmdlist;
 
     /* D3D kind only. */
     ID3D11Device        *d3d_device;
@@ -1093,6 +1097,11 @@ static void target_free(BrdRenderTarget *t)
         if (t->swap) t->swap->Release();
         if (t->d3d_ctx) t->d3d_ctx->Release();
         if (t->d3d_device) t->d3d_device->Release();
+    } else if (t->kind == TargetKind::CmdList) {
+        if (t->d2d_ctx) t->d2d_ctx->SetTarget(NULL);
+        if (t->cmdlist) t->cmdlist->Release();
+        if (t->d2d_ctx) t->d2d_ctx->Release();
+        /* d2d_device is the print machine's, never released here */
     } else if (t->owns_base && t->base) {
         t->base->Release();
     }
@@ -1334,6 +1343,59 @@ HRESULT brd_d2d_create_hwnd_target(BrdD2DFactory *f, HWND hwnd,
     t->hwnd = target;
     *out = t;
     return S_OK;
+}
+
+HRESULT brd_d2d_cmdlist_target_create(BrdD2DDevice *dev,
+                                      BrdRenderTarget **out)
+{
+    *out = NULL;
+    if (!dev || !out) return E_POINTER;
+    ID2D1DeviceContext *ctx = NULL;
+    HRESULT hr = dev->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE,
+                                          &ctx);
+    if (FAILED(hr))
+        return hr;
+    ID2D1CommandList *cl = NULL;
+    hr = ctx->CreateCommandList(&cl);
+    if (FAILED(hr)) {
+        ctx->Release();
+        return hr;
+    }
+    ctx->SetTarget(cl);
+    /* print pages must be AA-neutral: ClearType fringes would be baked
+     * into every recorded glyph run (same rule as the WIC canvas) */
+    ctx->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+    ctx->SetTextRenderingParams(NULL);
+
+    BrdRenderTarget *t = new (std::nothrow) BrdRenderTarget();
+    if (!t) {
+        cl->Release();
+        ctx->Release();
+        return E_OUTOFMEMORY;
+    }
+    t->kind        = TargetKind::CmdList;
+    t->base        = ctx;    /* ID2D1RenderTarget view of the context */
+    t->d2d_ctx     = ctx;
+    t->cmdlist     = cl;
+    t->d2d_device  = dev;    /* borrowed: owned by the print machine */
+    t->owns_base   = false;
+    *out = t;
+    return S_OK;
+}
+
+HRESULT brd_d2d_cmdlist_target_close(BrdRenderTarget *rt, BrdDCmdList **out)
+{
+    if (out) *out = NULL;
+    if (!rt || !out) return E_POINTER;
+    if (rt->kind != TargetKind::CmdList || !rt->cmdlist)
+        return E_INVALIDARG;
+    HRESULT hr = rt->cmdlist->Close();
+    if (SUCCEEDED(hr)) {
+        *out = rt->cmdlist;   /* ownership moves to the caller */
+        rt->cmdlist = NULL;
+    }
+    brd_d2d_target_release(rt);
+    return hr;
 }
 
 HRESULT brd_d2d_target_resize(BrdRenderTarget *rt, UINT32 w, UINT32 h)

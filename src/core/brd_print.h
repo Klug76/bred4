@@ -73,3 +73,11 @@ uint64_t brd_print_page_count(const BrdPrintLayout *l);
  * page holds only ceil-remainder rows). */
 bool     brd_print_row_at(BrdPrintLayout *l, uint64_t page,
                           uint32_t index, BrdWrapRow *out);
+
+/* Geometry captured at creation time (columns/rows_per_page/tab_size). */
+BrdPrintGeom brd_print_layout_geom(const BrdPrintLayout *l);
+
+/* Line bytes of the private clone (line-relative, no EOL); {NULL, 0}
+ * outside. Painter-side accessor: page rows are built from clone bytes
+ * without touching a BrdDoc. */
+BrdLineBytes brd_print_layout_line_bytes(const BrdPrintLayout *l, int line);
