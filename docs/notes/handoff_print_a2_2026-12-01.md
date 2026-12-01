@@ -1,5 +1,9 @@
 # Handoff: печать — Probe A (A0–A2) и общий контракт — 01.12.2026
 
+> **Заменён**: `handoff_print_m8_5_s1_2026-12-01.md` (Probe B завершён,
+> выбран frontend B, threading-контракт, M8.5 срез 1). Ниже — статус Probe A
+> на момент написания.
+
 Состояние на конец дня: A0, A1 (props и `--nullprops`), A2, A3 — **GO**.
 Probe A живёт **вне репозитория**:
 `E:\cpp\work\print_probe1` (`probe.cpp` + `build_probe.bat`, артефакты в
