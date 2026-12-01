@@ -108,3 +108,45 @@ keys.md не менялся — хоткеи печати в решениях н
 ## 2026-12-01 — handoff печати: решения + M8.5 срез 1
 
 **Handoff** `docs/notes/handoff_print_m8_5_s1_2026-12-01.md` (заменяет `handoff_print_a2_2026-12-01.md` — в старый добавлен указатель): доказанное пробами (коротко), решения автора (frontend B, Print Preview удалён, threading-контракт по design-документу v2), production-документы, срез 1 СДЕЛАНО с находками (use-after-free file в cleanup — критическая аудита; ловушки utest/core-stdio/бэктиков), следующие шаги (срез 2 A5 painter c accessor'ом байтов клона → срез 3 WinRT → гейты/приёмка → mac slice), индекс коммитов/документов/проб.
+## 2026-12-01/02 — M8.5 срез 2: painter A5 (D2D print-машина без WinRT)
+
+**Срез сделан** (коммит `37aefa3`, push): план
+`docs/notes/plan_m8_5_print_painter_2026-12-01.md` + аудит
+`audit_plan_m8_5_print_painter_2026-12-01.md` (14 пунктов против кода;
+правки: mono=NULL-syntax, порядок EndDraw→Close, COM-контракт, поля
+кластера, max_w). Реализация: `win_d2d_print.{h,cpp}` (машина: D3D11
+HW→WARP, SINGLE_THREADED factory1 + device, cmdlist-страницы через общие
+`win_edit_glyphs_build` + `brd_dw_draw_grid_text`, footer `N / M`,
+mono/color, спаны как фронтенд-контракт), bridge `brd_d2d_cmdlist_target_*`
+(kind `CmdList` в `win_d2d_wrap.cpp`, SetTarget+GRAYSCALE), core accessors
+`brd_print_layout_geom/line_bytes` (+`geom` в layout),
+`BrdDisplayCluster.first_cell/cells`, общий `win_edit_fonts.h` (k_base_fonts
+вынесен из рендера), CMake `bred4_print_objs` + exe + `test_print_win32`.
+
+**Печать против фейка через реальный print pipeline**: `CreatePrintControl`
+ожидает `IXpsDocumentPackageTarget` (riid `3b0b6d38…`, GUID MSXPS; трейс в
+`GetPackageTarget`), а не IStream — первая версия фейка дала
+`0x80004002`; фейк собран на XPS-OM (`CLSID_XpsOMObjectFactory` →
+`CreatePackageWriterOnStream` в HGlobal-стрим) — `Close` даёт честный OPC
+(`PK`, 44 928 байт / 3 стр., add+close ~10–14 мс). GUID-константы
+`DocumentTarget.h` не в uuid.lib — включены через `initguid.h`. Cancel —
+через package target (его Cancel ломает job; у print control Cancel нет):
+`CancelStream` делает `E_ABORT` на Write после отмены → Close фейлится,
+машина переиспользуемая.
+
+**Ловушки цикла** (все закрыты): ClearType по умолчанию на D3D-контекстах —
+фринжи забивались в recorded runs и replay (mono-тест 169 «синих» пикселей)
+— GRAYSCALE на запись И replay (рейстеризация текста — в replay);
+дробные page dims → AA-кайма fill-края листа (302 «вне imageable» px) —
+целые листовые размеры в тестах; trailing-пустая строка документа даёт +1
+ряд — тесты сведены без хвостового `\n`; helper-функция не может звать
+ASSERT utest (`utest_result` — локальная) — teardown-проверки только
+макросами; `MSYS_NO_PATHCONV=1 cmd /c` не совмещать с `//c` (баннер и
+молчание); dumpbin — MSVC `14.51.36231` (8.3-имя `1451~1.362` → полная
+версия длиннее).
+
+**Статусы**: тесты печата 12/12, fast 57/57, gate (Debug) 58/58 + perf
+3/3; импорт-аудит: winrt/documenttarget/xpsservices/dxgi-статиков нет
+(WIC/XPS-OM через CoCreate); Release/Asan — по указанию автора в конце
+крупного этапа. Дальше — срез 3 (WinRT frontend `win_print.{h,cpp}`),
+Release/Asan гейты и GUI-приёмка после срезов 2–3.
