@@ -17,6 +17,7 @@
 #include "win_vmem.h"
 #include "win_dlg_open.h"
 #include "win_dlg_save.h"
+#include "win_print.h"
 #include "win_file_type.h"
 #include "win_find.h"
 #include "core/brd_file.h"
@@ -44,6 +45,7 @@ typedef enum {
     IDM_FILE_OPEN,
     IDM_FILE_SAVE,
     IDM_FILE_SAVE_AS,
+    IDM_FILE_PRINT,
     IDM_FILE_COPY_PATH,
     IDM_FILE_EXIT,
     IDM_RELOAD_FIRST,           /* submenu: AUTO first, then the encodings */

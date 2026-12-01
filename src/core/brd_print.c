@@ -1,6 +1,7 @@
 #include "brd_print.h"
 #include "brd_snapshot.h"
 #include "brd_file.h"
+#include "lex/brd_lex.h"
 #include <stdlib.h>
 
 /*
@@ -114,6 +115,11 @@ BrdPrintLayout *brd_print_layout_create(BrdDoc *doc,
     l->content_version = doc->content_version;
     l->rows           = rows;
     l->rows_per_page  = g->rows_per_page;
+    /* Best-effort syntax: the clone gets the source language's lexer and
+     * the platform reads spans through brd_print_layout_doc(). Without a
+     * table (or above the doc cap) pages print unstyled ink, same as the
+     * screen with highlighting off. brd_doc_close frees the lexer. */
+    (void)brd_lex_attach_ex(clone, brd_lex_lang(doc));
     return l;
 }
 
@@ -171,4 +177,9 @@ BrdLineBytes brd_print_layout_line_bytes(const BrdPrintLayout *l, int line)
     if (!l || !l->clone || line < 0 || line >= l->clone->line_count)
         return none;
     return brd_doc_line_bytes(l->clone, line);
+}
+
+BrdDoc *brd_print_layout_doc(const BrdPrintLayout *l)
+{
+    return l ? l->clone : NULL;
 }

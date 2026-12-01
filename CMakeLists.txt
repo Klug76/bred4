@@ -505,12 +505,19 @@ target_compile_definitions(bred4_render_diag_objs PRIVATE
 bred4_warnings_as_errors(bred4_render_diag_objs)
 
 # Print machine (slice 2): D2D command-list pages over the shared glyph
-# engine, no WinRT. The WinRT print frontend (slice 3) is a separate
-# object library; render tests never link print objects.
+# engine, no WinRT. win_print_spans.c gathers the clone's lex spans
+# (pure C). The WinRT print frontend (slice 3) is a separate object
+# library; render tests never link print objects.
 add_library(bred4_print_objs OBJECT
-  src/platform/win32/d2d_com/win_d2d_print.cpp)
+  src/platform/win32/d2d_com/win_d2d_print.cpp
+  src/platform/win32/win_print_spans.c)
 target_include_directories(bred4_print_objs PUBLIC src)
 bred4_warnings_as_errors(bred4_print_objs)
+
+add_library(bred4_print_fe_objs OBJECT
+  src/platform/win32/win_print.cpp)
+target_include_directories(bred4_print_fe_objs PUBLIC src)
+bred4_warnings_as_errors(bred4_print_fe_objs)
 
 # Chrome palette shared by the app and the custom-painted test targets.
 add_library(bred4_chrome_objs OBJECT src/platform/win32/win_chrome.c)
@@ -602,6 +609,7 @@ add_executable(bred4 WIN32
   $<TARGET_OBJECTS:bred4_edit_objs>
   $<TARGET_OBJECTS:bred4_render_objs>
   $<TARGET_OBJECTS:bred4_print_objs>
+  $<TARGET_OBJECTS:bred4_print_fe_objs>
   $<TARGET_OBJECTS:bred4_chrome_objs>
   $<TARGET_OBJECTS:bred4_toast_objs>
   $<TARGET_OBJECTS:bred4_log_objs>

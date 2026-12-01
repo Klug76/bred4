@@ -270,6 +270,8 @@ void build_menus(HINSTANCE inst)
     AppendMenuW(file, MF_STRING, IDM_FILE_SAVE_AS,
                 L"Save &As...\tCtrl+Shift+S");
     AppendMenuW(file, MF_SEPARATOR, 0, NULL);
+    AppendMenuW(file, MF_STRING, IDM_FILE_PRINT, L"&Print...\tCtrl+P");
+    AppendMenuW(file, MF_SEPARATOR, 0, NULL);
     AppendMenuW(file, MF_STRING, IDM_FILE_COPY_PATH, L"Copy Full &Path");
     AppendMenuW(file, MF_SEPARATOR, 0, NULL);
     AppendMenuW(file, MF_STRING, IDM_FILE_EXIT, L"E&xit");
@@ -351,6 +353,7 @@ void build_menus(HINSTANCE inst)
         { FVIRTKEY | FCONTROL,          'O', IDM_FILE_OPEN },
         { FVIRTKEY | FCONTROL,          'S', IDM_FILE_SAVE },
         { FVIRTKEY | FCONTROL | FSHIFT, 'S', IDM_FILE_SAVE_AS },
+        { FVIRTKEY | FCONTROL,          'P', IDM_FILE_PRINT },
         { FVIRTKEY | FCONTROL,          'F', IDM_SEARCH_FIND },
         { FVIRTKEY | FCONTROL,          'H', IDM_SEARCH_REPLACE },
         { FVIRTKEY | FCONTROL,          'G', IDM_SEARCH_GOTO },
@@ -358,7 +361,7 @@ void build_menus(HINSTANCE inst)
         { FVIRTKEY | FSHIFT,            VK_F3, IDM_SEARCH_FIND_PREV },
         { FVIRTKEY | FALT,              VK_RETURN, IDM_TOOLS_SETTINGS_TYPE },
     };
-    g_accel = CreateAcceleratorTableW(acc, 10);
+    g_accel = CreateAcceleratorTableW(acc, 11);
     if (!g_accel)
         win_log(WIN_LOG_ERROR, "menu: accelerator table failed");
     (void)inst;
@@ -372,6 +375,9 @@ void file_menu_update_state(void)
                       ? MF_ENABLED : MF_GRAYED));
     EnableMenuItem(g_file_menu, IDM_RELOAD_MENU, MF_BYCOMMAND
                    | (g_session.meta.path[0] ? MF_ENABLED : MF_GRAYED));
+    EnableMenuItem(g_file_menu, IDM_FILE_PRINT, MF_BYCOMMAND
+                   | ((win_print_available() && win_session_has_text(&g_session))
+                      ? MF_ENABLED : MF_GRAYED));
     EnableMenuItem(g_file_menu, IDM_FILE_COPY_PATH, MF_BYCOMMAND
                    | (g_session.meta.path[0] ? MF_ENABLED : MF_GRAYED));
 }

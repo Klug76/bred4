@@ -60,6 +60,7 @@ struct BrdPrintMachine {
     std::vector<uint16_t>       u16;
     std::vector<BrdDisplayCluster> cl;
     std::vector<BrdGlyphCluster>   draw_cl;
+    std::vector<BrdPrintSpanStyle> row_spans;
 };
 
 BrdPrintMachine *brd_print_machine_create(void)
@@ -180,25 +181,39 @@ int brd_print_machine_set_font(BrdPrintMachine *m, float font_px,
 /* ── row build (shared by paint and the test seam) ──────────────────── */
 
 static void apply_span_styles(BrdDisplayCluster *cl, uint32_t n,
-                              uint32_t slice_start_byte,
+                              uint32_t slice_start_byte, int row_line,
                               const BrdPrintSpanStyle *spans,
-                              uint32_t span_count)
+                              uint32_t span_count,
+                              std::vector<BrdPrintSpanStyle> &scratch)
 {
     for (uint32_t c = 0; c < n; c++)
         cl[c].style = 0;
+    if (!spans || !span_count)
+        return;
+    /* Spans carry their clone line; a page mixes lines, so the row only
+     * sees its own (or unscoped) spans before the binary search below. */
+    scratch.clear();
     for (uint32_t s = 0; s < span_count; s++) {
-        const uint32_t span_end = spans[s].byte_off + spans[s].byte_len;
+        if (spans[s].line < 0 || spans[s].line == row_line)
+            scratch.push_back(spans[s]);
+    }
+    if (scratch.empty())
+        return;
+    const BrdPrintSpanStyle *sub = scratch.data();
+    const uint32_t sub_count = (uint32_t)scratch.size();
+    for (uint32_t s = 0; s < sub_count; s++) {
+        const uint32_t span_end = sub[s].byte_off + sub[s].byte_len;
         uint32_t lo = 0, hi = n;
         while (lo < hi) {
             uint32_t mid = lo + (hi - lo) / 2;
-            if (slice_start_byte + cl[mid].byte_off < spans[s].byte_off)
+            if (slice_start_byte + cl[mid].byte_off < sub[s].byte_off)
                 lo = mid + 1;
             else
                 hi = mid;
         }
         for (uint32_t i = lo;
              i < n && slice_start_byte + cl[i].byte_off < span_end; i++)
-            cl[i].style = spans[s].style;
+            cl[i].style = sub[s].style;
     }
 }
 
@@ -219,8 +234,10 @@ static uint32_t build_row_slice(BrdPrintLayout *l, const BrdWrapRow *row,
                                        out16, out16_cap, out, max);
     if (n == 0)
         return 0;
-    if (spans && span_count)
-        apply_span_styles(out, n, off, spans, span_count);
+    if (spans && span_count) {
+        std::vector<BrdPrintSpanStyle> scratch;
+        apply_span_styles(out, n, off, row->line, spans, span_count, scratch);
+    }
     return n;
 }
 
@@ -249,13 +266,19 @@ static bool row_all_simple(BrdPrintMachine *m, uint32_t n)
     return true;
 }
 
-static bool build_draw_clusters(BrdPrintMachine *m, uint32_t n)
+/* Draw clusters carry row-relative left positions: a wrapped row starts
+ * at line cell `base_cell` (screen renderer: the same "window-relative"
+ * rule), so the glyphs land at origin_x again instead of their absolute
+ * line cells. */
+static bool build_draw_clusters(BrdPrintMachine *m, uint32_t n,
+                                uint32_t base_cell)
 {
     m->draw_cl.resize(n);
     for (uint32_t k = 0; k < n; k++) {
         const BrdDisplayCluster *c = &m->cl[k];
         m->draw_cl[k].text_pos   = c->u16_off;
-        m->draw_cl[k].left       = (float)c->first_cell * m->cell_w;
+        m->draw_cl[k].left       = (float)(c->first_cell - base_cell)
+                                   * m->cell_w;
         m->draw_cl[k].cols       = (UINT16)c->cells;
         m->draw_cl[k].dim        = c->dim != 0;
         m->draw_cl[k].style      = c->style;
@@ -269,10 +292,11 @@ static bool build_draw_clusters(BrdPrintMachine *m, uint32_t n)
 
 static HRESULT draw_body_row(BrdPrintMachine *m, BrdRenderTarget *rt,
                              const BrdPrintPage *p, uint32_t index,
-                             uint32_t n, BrdBrush *ink, BrdBrush *dim,
-                             BrdBrush *const *syn, int syn_count)
+                             uint32_t base_cell, uint32_t n, BrdBrush *ink,
+                             BrdBrush *dim, BrdBrush *const *syn,
+                             int syn_count)
 {
-    if (!build_draw_clusters(m, n))
+    if (!build_draw_clusters(m, n, base_cell))
         return E_OUTOFMEMORY;
     const float top = p->img_t + (float)index * m->line_h;
     const uint32_t u16_len = m->cl[n - 1].u16_off + m->cl[n - 1].u16_len;
@@ -428,9 +452,10 @@ HRESULT brd_print_machine_paint_page(BrdPrintMachine *m, BrdPrintLayout *l,
             }
             if (p->spans && p->span_count)
                 apply_span_styles(m->cl.data(), n, row.start_byte,
-                                  p->spans, p->span_count);
-            hr = draw_body_row(m, rt, p, index, n, br.ink, br.dim,
-                               syn_arg, syn_count);
+                                  (int)row.line, p->spans, p->span_count,
+                                  m->row_spans);
+            hr = draw_body_row(m, rt, p, index, row.start_cell, n,
+                               br.ink, br.dim, syn_arg, syn_count);
             if (FAILED(hr)) {
                 brd_d2d_target_release(rt);
                 return hr;
@@ -648,6 +673,87 @@ void brd_print_bitmap_free(BrdPrintBitmap *b)
         free(b->data);
         b->data = NULL;
     }
+}
+
+/* ── preview (print frontend) ───────────────────────────────────────── */
+
+HRESULT brd_print_machine_preview_texture(BrdPrintMachine *m, UINT32 w,
+                                          UINT32 h, IUnknown **out_surface)
+{
+    if (!m || !out_surface || !w || !h) return E_POINTER;
+    *out_surface = NULL;
+    std::lock_guard<std::mutex> g(m->lock);
+    D3D11_TEXTURE2D_DESC td;
+    memset(&td, 0, sizeof td);
+    td.Width = w;
+    td.Height = h;
+    td.MipLevels = 1;
+    td.ArraySize = 1;
+    td.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    td.SampleDesc.Count = 1;
+    td.Usage = D3D11_USAGE_DEFAULT;
+    td.BindFlags = D3D11_BIND_RENDER_TARGET;
+    ID3D11Texture2D *tex = NULL;
+    HRESULT hr = m->d3d->CreateTexture2D(&td, NULL, &tex);
+    if (FAILED(hr)) {
+        win_log(WIN_LOG_ERROR, "print: preview texture hr=0x%08lX",
+                (unsigned long)hr);
+        return hr;
+    }
+    IDXGISurface *surf = NULL;
+    hr = tex->QueryInterface(__uuidof(IDXGISurface),
+                             reinterpret_cast<void **>(&surf));
+    tex->Release();
+    if (SUCCEEDED(hr))
+        *out_surface = static_cast<IUnknown *>(surf);
+    return hr;
+}
+
+HRESULT brd_print_machine_draw_preview(BrdPrintMachine *m, BrdDCmdList *page,
+                                       IUnknown *surface, float page_w,
+                                       float page_h)
+{
+    if (!m || !page || !surface) return E_POINTER;
+    if (page_w <= 0.0f || page_h <= 0.0f) return E_INVALIDARG;
+    std::lock_guard<std::mutex> g(m->lock);
+    ID2D1DeviceContext *dc = NULL;
+    HRESULT hr = m->dev->CreateDeviceContext(
+        D2D1_DEVICE_CONTEXT_OPTIONS_NONE, &dc);
+    if (FAILED(hr))
+        return hr;
+    /* Rasterization happens in the drawing context, not at record time:
+     * the preview context carries the same AA neutrality as the
+     * recording one. */
+    dc->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+    dc->SetTextRenderingParams(NULL);
+    D2D1_BITMAP_PROPERTIES1 bp = D2D1::BitmapProperties1(
+        D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
+        D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,
+                          D2D1_ALPHA_MODE_PREMULTIPLIED));
+    bp.dpiX = 96.0f;
+    bp.dpiY = 96.0f;
+    ID2D1Bitmap1 *bmp = NULL;
+    hr = dc->CreateBitmapFromDxgiSurface(static_cast<IDXGISurface *>(surface),
+                                         &bp, &bmp);
+    if (SUCCEEDED(hr)) {
+        dc->SetTarget(bmp);
+        dc->BeginDraw();
+        const D2D1_SIZE_F size = bmp->GetSize();
+        const float scale = size.width > 0.0f && page_w > 0.0f
+                                ? size.width / page_w
+                                : 1.0f;
+        dc->SetTransform(D2D1::Matrix3x2F::Scale(scale, scale));
+        dc->DrawImage(static_cast<ID2D1CommandList *>(page));
+        hr = dc->EndDraw();
+        dc->SetTransform(D2D1::Matrix3x2F::Identity());
+        dc->SetTarget(NULL);
+        bmp->Release();
+        if (FAILED(hr))
+            win_log(WIN_LOG_ERROR, "print: preview draw hr=0x%08lX",
+                    (unsigned long)hr);
+    }
+    dc->Release();
+    return hr;
 }
 
 /* ── memory package target (headless jobs / tests) ──────────────────── */

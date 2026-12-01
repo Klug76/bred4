@@ -729,6 +729,33 @@ Threading-контракт — `design_print_threading_2026-12-01.md` §5:
 100 стр. в Probe B). `File → Print` без `File → Print Preview` (пункт
 удалён — preview живёт в системном flyout, решение 01.12).
 
+**Срез 3 — СДЕЛАНО 2026-12-02.** `src/platform/win32/win_print.{h,cpp}`
+(WinRT-frontend, per-TU Win10-дефайны; 5 функций combase резолвятся
+через `GetProcAddress` — в exe ни одного api-ms-win-core-winrt-*/
+combase/runtimeobject-импорта, Win7 грузится как раньше, пункт печати
+серый из `win_print_available()`); `win_print_spans.{h,c}` (pure C:
+lex-спаны клона, whole-line ≤32K раз на страницу + per-slice мега-строки,
+scoping `BrdPrintSpanStyle.line`, painter фильтрует per-row —
+page-массив без scoping смешивал одинаковые line-relative байты разных
+строк); ядро: `brd_print_layout_doc()` + lex attach клона в create
+(best-effort, free в doc_close); машине preview-швы
+(`preview_texture`/`draw_preview`); threading по дизайну §5
+(`PrintJobContext` shared_ptr, стиль атомарно, marshal через
+WS_CHILD-окно + WM_APP-очередь с таймаутом, mismatch 1 Гц-таймером,
+teardown по трём дверям, persist `[print]` на дверях); `File → Print…`
+(Ctrl+P, grey без WinRT/текста), A4-дефолт, тумблеры
+`CreateToggleOption`, диапазоны `CustomPageRanges` (INT32);
+`settings.ini [print]`. Тесты 15 (print) + PrintStyleRoundTrip (prefs);
+fast 57/57, gate 58/58 + perf 3/3. **Побочный фикс срез 2**: wrap-ряды
+рисовали кластеры с абсолютными клетками — второй+ ряды уезжали за
+imageable; draw теперь row-relative (`build_draw_clusters(base_cell)`).
+План/аудит: `docs/notes/plan_m8_5_print_frontend_2026-12-02.md`,
+`audit_plan_m8_5_print_frontend_2026-12-02.md`; факты —
+`memo/facts-windows.md` блок «Print frontend M8.5 срез 3». Остаток
+этапа: `gate.bat release` + `test.bat full Asan` (конец крупного этапа),
+GUI-приёмка печати автором, чек-лист с физическим принтером; mac-слайс
+отдельно.
+
 **Приёмка:** печать на Microsoft Print to PDF (3 и 100 страниц, footer
 `N / M`, векторный текст), отмена из системного UI, смена тумблеров с
 live-обновлением превью, A4 доезжает до PDF, правка во время задачи →
