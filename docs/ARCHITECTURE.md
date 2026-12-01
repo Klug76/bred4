@@ -1016,6 +1016,32 @@ print frontend:  WinRT print UI (B) | NSPrintOperation (mac, отдельный 
                  | CUPS (tty — backlog)
 ```
 
+**Файловая раскладка (решение 01.12):** `win_d2d_wrap.cpp` не расширяется —
+у экранной цели другой lifecycle (swapchain/resize/present/device-loss), её
+мост документирует контракт «pure-C bridge to Direct2D + DirectWrite, no
+SDK types», а print-машине нужны интерфейсы другого SDK-острова; кроме того
+`bred4_render_objs` линкуется в render-тесты, прогоняемые на Win7-VM —
+WinRT-импорты (`api-ms-win-core-winrt-*`) в рендер-целях недопустимы.
+Print — вторые SDK-острова по M8-паттерну («один C++ TU с
+`_WIN32_WINNT=0x0A00`»), каждый со своим pure-C мостом:
+
+```
+src/core/brd_print.{h,c}         ← срез 1: пагинация (C)
+src/platform/win32/d2d_com/
+  win_d2d_print.{h,cpp}          ← срез 2 (A5), стиль win_d2d_wrap.h:
+     print device на задачу, command list painter (склейка с
+     render/win_edit_glyphs — C→C), CreatePrintControl/AddPage/Close,
+     PNG-smoke; БЕЗ WinRT — painter тестируем до появления frontend
+src/platform/win32/
+  win_print.{h,cpp}              ← срез 3, стиль win_dlg_system.cpp:
+     WinRT frontend (IPrintManagerInterop, source/collection, PrintTask,
+     PrintJobContext/threading), пользуется C-ABI win_d2d_print.h
+```
+
+CMake: отдельные object libs (`bred4_print_objs`, `bred4_print_fe_objs`);
+в exe — обе + `bred4_render_objs`; в render-тесты рендер остаётся без
+печати, painter-smoke тест — print_objs + render_objs без WinRT.
+
 - **Core** (`src/core/brd_print.{h,c}`): `BrdPrintGeom` (columns/rows_per_page/
   tab_size), `BrdPrintStyle` (monochrome/page_numbers, default on),
   `BrdPrintPageRange`; `BrdPrintLayout` — снапшот раскладки с собственным
