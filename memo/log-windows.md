@@ -32,3 +32,12 @@
 **Баги пробы, найденные прогоном** (исправлены): потерянный при правке `showAction put_Completed` → `uiFinished` никогда не ставился → проба не выходила (процесс снят штатно `taskkill /PID`); summary вызывался после `g_source.Reset()` (перенесён в `run_session` до Reset); добавлен мягкий fallback-выход через 10 с после `taskFinished` с пометкой FINDING (не зависать, если операция не завершится). Мелочь: `MSYS_NO_PATHCONV=1` + `//PID` — снова двойной слэш не нужен.
 
 Дальше: cancel-прогон `--b0a` (Cancel в диалоге), `--b2` (тумблеры/A4), `--b3` (100 стр.). Визуальные наблюдения диалога (preview-панель? бумага?) — за автором.
+## 2026-12-01 — Probe B0a закрыт: GO по всем веткам, preview через proactive DrawPage
+
+**Preview найден** (прогон 4): система на Win11 23H2 **не вызывает `MakePage`** («Loading preview» висит вечно — скриншот пользователя в прогоне 3). Гипотеза проверена экспериментом: `Paginate` теперь сам рисует все страницы (`InvalidatePreview` → `SetJobPageCount(FinalPageCount)` → D3D11-текстура → `IDXGISurface` → D2D → `previewTarget->DrawPage(page, surface, 96, 96)`) — диалог немедленно показал нашу страницу (рамка/текст/footer `1 / 3`) и счётчик `1 / 3` с навигацией. Контракт для production B: превью кормим сами из `Paginate`; `MakePage` реализуем, но мёртв на 23H2; при каждом repaginate (смена принтера/опций — в прогонах до 3 вызовов) перерисовка обязательна → стоимость на больших документах в B3.
+
+**Cancel-ветка**: `PrintTask.Completed: Canceled (1)`, `MakeDocument` системой не начинался, teardown чистый, rc=0. Итого B0a: Print → Submitted + байт-идентичный векторный PDF (2 прогона), Cancel → Canceled, preview → работает через proactive DrawPage.
+
+**Тайминги** (3 стр.): handler 1.8–14 мс; `Paginate`+proactive-отрисовка 0.6–34 мс (макс — первый вызов, шейдерный прогрев); `CreatePrintControl` 95–160 мс; `AddPage` p50 2.5–5.6 мс (первая до 79); `Close` 0.62–1.35 с. Потоки: task/source/completed — UI/STA; collection/Paginate/MakeDocument — разные thread-pool потоки.
+
+Дальше: `--b2` (тумблеры B&W/Page numbers через `CreateToggleOption` + `DisplayedOptions`, A4 через `put_MediaSize(IsoA4)`), затем `--b3 --pages 100` (стоимость proactive-отрисовки при repaginate — главный вопрос больших документов).
