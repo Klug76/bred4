@@ -257,16 +257,56 @@ renderer — отдельный production-срез после выбора fron
 
 1. Footer-полоса: `line_h + 8 DIP` — подтвердить визуально на A0 или
    изменить; поведение при `imageable.h` меньше полосы.
+   — Подтверждено на A0/A1/B (визуально), осталось за автором.
 2. A4: как задавать стартовое значение в `PrintDlgEx`/`PrintTaskOptions`/
    `NSPrintInfo`, если принтер не поддерживает A4.
+   — Для B закрыто: `put_MediaSize(IsoA4)` до показа UI, доезжает до PDF
+   (Probe B). Для A и mac — открыто.
 3. B&W на macOS: accessory view `NSPrintPanel` или pre-print диалог
    (проверить обновление системного preview при смене).
 4. `File → Print Preview` при системном preview: алиас системного UI или
-   убрать отдельный пункт.
+   убрать отдельный пункт. — **Решено 01.12: пункт удаляется** (решение
+   автора, вместе с выбором B).
 5. Sparse Package: допустимая стоимость регистрации/подписи/поставки
-   (timebox на B0b).
+   (timebox на B0b). — **Закрыто: B0b не потребовался** (unpackaged
+   работает).
 6. Порог большого документа и поведение при смене media/orientation.
+   — Частично: repagination дешёвая (0.4–1.4 мс) при ленивом превью;
+   порог — за планом production.
 7. Реальный принтер: кто/когда прогоняет hardware margins/origin/v3-v4
    (чек-лист тестера).
 8. B3 threading-модель: marshal vs read-only snapshot — выбрать по итогам
-   B0–B2.
+   B0–B2. — **Решено 01.12: snapshot (S) как основа + marshal точечно для
+   control-plane** (см. §12).
+
+## 12. Решение по итогам проб (01.12)
+
+**Frontend — B (WinRT print UI)**, решение автора. Обоснование — отчёт
+Probe B (`print_probe_b_2026-12-01.md`): unpackaged без sparse package
+(поставка не меняется), тумблеры/A4/цвет end-to-end, отмена, 100-стр.
+числа приемлемы (`AddPage` 284 мс total; `Close` 9.8 с — вне UI),
+preview-контракт классический и ленивый.
+
+**`File → Print Preview` — пункт удаляется** (не алиас): preview — часть
+системного print UI (тот же `ShowPrintUIForWindowAsync`).
+
+**Threading-контракт (№8) — snapshot как основа**:
+- до показа UI, на UI-потоке: `brd_print_layout_create` (снапшот,
+  ключ `(content_version, geom)`) + отдельный `ID2D1Device` задачи;
+- pool-колбэки (`Paginate`/`MakePage`/`MakeDocument`) читают только
+  снапшот + print-renderer + иммутабельный `BrdPrintStyle`; `BrdDoc`/lex
+  не трогают;
+- control-plane на UI-потоке: `PrintTaskRequested` (task/опции/тумблеры),
+  `OptionChanged` (флаги стиля + `InvalidatePreview`), правка документа →
+  сверка `content_version` → `Cancel()` + тост, `Completed` → teardown;
+- пересоздание снапшота при смене media/orientation: marshal пул → UI с
+  ожиданием + inline-фолбэк ( Paginate может прийти и на STA), кэш по
+  `(content_version, geom)`;
+- D2D: сериализация внутри печатной задачи (print-мьютекс, как в пробе,
+  или MULTITHREADED factory), экранный device не шарится;
+- lifetime: revoke/release строго после `Completed/Abandoned`;
+  отмена — флаг между `AddPage`.
+
+Следующий шаг — production-документы (§9 шаг 4): `ARCHITECTURE.md` §13,
+`PLAN.md` M8.5, `REQUIREMENTS.md`, `keys.md` — с выбором B, без
+`File → Print Preview`, с threading-контрактом выше.
