@@ -1,7 +1,7 @@
 # Handoff: печать — Probe A (A0–A2) и общий контракт — 01.12.2026
 
-Состояние на конец дня: A0, A1 (props и `--nullprops`), A2 — **GO**;
-A3 (импорт-аудит) не выполнена. Probe A живёт **вне репозитория**:
+Состояние на конец дня: A0, A1 (props и `--nullprops`), A2, A3 — **GO**.
+Probe A живёт **вне репозитория**:
 `E:\cpp\work\print_probe1` (`probe.cpp` + `build_probe.bat`, артефакты в
 `out/`), не коммитится. Production-код и `ARCHITECTURE.md`/`PLAN.md`/
 `REQUIREMENTS.md` не тронуты. Этот handoff заменяет
@@ -133,12 +133,14 @@ print frontend: WinRT print UI (B) | PrintDlgEx + свой preview (A)
 
 ## 6. Следующие шаги
 
-1. **A3** (сейчас next): `dumpbin //imports probe.exe`, список Win8+-only
-   импортов, Win7-safe путь для bred4. Probe собран с `_WIN32_WINNT=0x0A00`;
-   production TU печатной обёртки — Win10-дефайны + runtime-пробы по образцу
-   D3D-бэкенда M8 (фабрика активируется через `CoCreateInstance` по GUID,
-   статических импортов от `documenttarget` быть не должно).
-2. Финализировать отчёт `print_probe_a_2026-12-01.md` (добавить A3).
+1. ~~A3~~ — **выполнена, GO**: Win8+/Win10+-only статических импортов нет,
+   `documenttarget` в импортах отсутствует (фабрика через `CoCreateInstance`
+   по GUID, `CreateDocumentPackageTargetForPrintJob` — метод интерфейса),
+   prntvpt-ординалы 2/4/9 — `PTOpenProvider`/`PTCloseProvider`/
+   `PTConvertDevModeToPrintTicket` (Vista+). Win7-safe путь: per-TU
+   Win10-дефайны + QI/`CoCreateInstance`-пробы по образцу D3D-бэкенда M8.
+   Детали — отчёт, раздел «A3 — импорт-аудит».
+2. Финализировать отчёт `print_probe_a_2026-12-01.md` (добавить A3). — **сделано**.
 3. Выбор frontend по плану v3 §8: печать переносима на mac без второго
    layout/glyph engine; B — только если B0/B2/B3 и поставка приемлемы.
 4. **Probe B** (после отчёта A): B0a unpackaged
@@ -183,7 +185,7 @@ XPS-прогона), `a2_ticket.xml`.
 
 - Планы: `plan_print_probes_2026-12-01.md` (v3),
   `plan_print_probe_a_2026-12-01.md`, `plan_print_probe_a2_2026-12-01.md`.
-- Отчёт: `print_probe_a_2026-12-01.md` (A0–A2; A3 pending).
+- Отчёт: `print_probe_a_2026-12-01.md` (A0–A3, финализирован).
 - Аудиты: `audit_plan_print_probes_2026-12-01.md` (+дополнение),
   `audit_plan_print_probes_2026-12-01_2.md`.
 - Заметки: `win_print.md`, `printing-macos-tty.md`.
