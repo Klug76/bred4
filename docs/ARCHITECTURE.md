@@ -1003,6 +1003,61 @@ realloc) пул сначала переписывает `*(back_ptr) = new_addr`
 - `docs/third_party.md` — MIT VS Code + upstream-авторы; CSV `rainbow_csv`; тема — H4.
 - Рост числа языков → per-language объектники/CMake-опции при необходимости.
 
+## 13. Печать (frontend B; план M8.5)
+
+Слои (v3, решение 2026-12-01 — frontend B):
+
+```
+core:            brd_print + BrdPrintStyle + BrdPrintPageRange (C17, без windows.h)
+                   ↓ plain C (Win32) / Bred4Core bridge (mac)
+page painter:    command list поверх общего D2D row/glyph engine (один источник
+                 глифов с экраном; второго layout/глиф-кода нет)
+print frontend:  WinRT print UI (B) | NSPrintOperation (mac, отдельный этап)
+                 | CUPS (tty — backlog)
+```
+
+- **Core** (`src/core/brd_print.{h,c}`): `BrdPrintGeom` (columns/rows_per_page/
+  tab_size), `BrdPrintStyle` (monochrome/page_numbers, default on),
+  `BrdPrintPageRange`; `BrdPrintLayout` — снапшот раскладки с собственным
+  `BrdWrap`, ключ `(content_version, geom)`; пагинация `page_count =
+  ceil(rows/rows_per_page)`, footer-полоса `line_h + 8 DIP` резервируется
+  всегда (вкл/выкл номеров пагинацию не меняет); пустой документ — не
+  печатается. PageMetrics — платформенный тип (DEVMODE/`PrintPageDescription`
+  /`NSPrintInfo.imageablePageBounds`), core получает только клетки.
+- **Win32-frontend** — печатный TU с per-TU Win10-дефайнами
+  (`_WIN32_WINNT=0x0A00`/`NTDDI_WIN10_RS2`) по образцу `win_d2d_wrap.cpp`;
+  WinRT-импорты через `api-ms-win-core-winrt-*`, задержка не тянет combase
+  на старте; рантайм-гейт: Win7/нет фабрики → пункты печати неактивны.
+  Цепочка: `IPrintManagerInterop::GetForWindow` → `ShowPrintUIForWindowAsync`
+  (`IAsyncOperation<bool>`) → source (`IPrintDocumentSource` +
+  `IPrintDocumentPageSource` + `IPrintPreviewPageCollection`) → preview
+  через `IPrintPreviewDxgiPackageTarget::DrawPage` (лениво, система зовёт
+  `MakePage`), печать — `ID2D1PrintControl` (`CreatePrintControl`/`AddPage`/
+  `Close`) в системный job target. Опции до показа UI: A4 — `put_MediaSize(
+  IsoA4)`; тумблеры `CreateToggleOption` (B&W, page numbers); диапазоны —
+  `PageRangeOptions` (`Allow*`), чтение `CustomPageRanges` (INT32).
+- **Threading-контракт** — `docs/notes/design_print_threading_2026-12-01.md`:
+  data-колбэки системы (Paginate/MakePage/MakeDocument) приходят на
+  thread-pool и читают только `PrintJobContext` (shared_ptr, локальная
+  копия на входе колбэка: снапшот + print-renderer + иммутабельный стиль);
+  `BrdDoc`/lex с пула не трогаются; control-plane (task/опции/OptionChanged/
+  отменa-детект/teardown) — на UI-потоке; единый токен отмены (смена
+  `content_version` → `Cancel()` + тост); teardown по трём дверям
+  (`Completed`/закрытие окна/таймаут); печать в рабочем потоке — `Close`
+  блокирующий (~10 с на 100 стр.), D2D-сериализация локом на страницу
+  (SINGLE_THREADED factory + print-мьютекс).
+- **UI**: `File → Print`; пункт `File → Print Preview` отсутствует (preview —
+  часть системного flyout; удалён решением 01.12). Пустой документ — пункты
+  серые. Job settings (бумага/копии/принтер) не персистятся; `BrdPrintStyle`
+  персистентен (`settings.ini [print]`); A4-default: сохранённый выбор >
+  системный UI > A4.
+- Не в v1: печать выделения, номера строк, пользовательские поля/Page
+  Setup, свой PDF-writer/headless PDF, GDI/EMF как основной путь (только
+  аварийный fallback в backlog), Win7-печать, tty (libcups — backlog).
+- mac: Swift/AppKit slice (`NSPrintOperation`/`NSPrintPanel`, painter поверх
+  RowSource+GridMetrics, `brd_print` через Bred4Core) — отдельный этап;
+  handoff mac без него не начинаем.
+
 ## Открытые вопросы дизайна
 
 - **D1. Бережное сохранение изменённых строк с недекодируемыми байтами.** РЕШЕНО (M1)
