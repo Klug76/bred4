@@ -695,9 +695,21 @@ Win7/нет фабрики → пункты печати неактивны, з�
 `audit_plan_m8_5_print_core_2026-12-01.md`. Срез 2 (painter A5) —
 command list на реальном engine + accessor байтов клона для painter'а.
 
-**Срез 2 — painter (A5):** command-list target + print mode на реальном
-D2D row/glyph engine (один источник глифов с экраном), PNG-сверка с
-экраном, mono/color; без UI-слоёв.
+**Срез 2 — СДЕЛАНО 2026-12-01.** `src/platform/win32/d2d_com/win_d2d_print.{h,cpp}`
+(painter-машина: print device на задачу, command list на страницу,
+footer `N / M`, mono/color, спаны как контракт фронта; per-TU Win10
+дефайны), bridge `brd_d2d_cmdlist_target_*` в `win_d2d_wrap`, core
+accessors `brd_print_layout_geom/line_bytes`, `BrdDisplayCluster`
+получил `first_cell/cells` (painter без doc-доступа), общий
+`render/win_edit_fonts.h`, объектная библиотека `bred4_print_objs` (без
+WinRT) + тест `test_print_win32` (12 кейсов: build-тождество с экранным
+build, escape-политика, footer, partial-страница, determinism replay,
+mono/color, job begin/add/close/cancel против in-memory фейка — XPS-OM
+writer → реальный OPC-пакет; fast 57/57, gate 58/58, импорт-аудит
+WinRT clean). План/аудит/факты:
+`docs/notes/plan_m8_5_print_painter_2026-12-01.md`,
+`audit_plan_m8_5_print_painter_2026-12-01.md`, `memo/facts-windows.md`
+блок «Print painter M8.5 срез 2».
 
 **Срез 3 — WinRT-frontend:** `PrintManagerInterop::GetForWindow` +
 `ShowPrintUIForWindowAsync` (возвращает `IAsyncOperation<bool>`), source
