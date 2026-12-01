@@ -61,3 +61,12 @@
 **Наблюдение для threading-таблицы**: `Paginate`/`MakePage` в фиксированных прогонах приходили и на STA-потоке сессии (12436/1316), и на пуле — не стабильный пул, как в ранних (зависших) прогонах; финальную таблицу собрать в B3.
 
 Дальше: `--b3 --pages 100` — тайминги больших документов; затем отчёт Probe B и решение frontend (A/B) по критериям v3 §8.
+## 2026-12-01 — Probe B3/B4: 100 страниц и импорт-аудит; отчёт Probe B
+
+**B3 — GO** (`--b3 --pages 100`): `MakeDocument` 100/100, `AddPage` total 283.64 мс (p50 2.62 / p95 3.47 / max 12.28 — лучше порога A2), **`Close` 9.77 с** (Probe A: 12.2 с) — блокирующий, вне UI-потока; PDF 100 стр. A4 (331 705 байт), `Submitted`. **Превью ленивое**: `MakePage` ×2 на 100 страниц (только видимые, 7.8–15 мс) — прокрутка к концу не порождает 100 отрисовок. Репагинация дешёвая (0.4–1.4 мс, до 14 раз за сессию в B2).
+
+**B4 — импорт-аудит `probe2.exe`**: WinRT через `api-ms-win-core-winrt-{l1-1-0,string-l1-1-0,error-l1-1-0}` (combase, Win8+; на Win7 отсутствуют), d2d1/DWrite/d3d11/ole32/USER32 + UCRT — набор как в A3; documenttarget/printing DLL в импортах нет. Win7-safe = `/DELAYLOAD` api-ms или GetProcAddress-обёртка (M8-образец); на Win7 печать B гейтится по версии ОС, загрузка не страдает.
+
+**Отчёт Probe B** — `docs/notes/print_probe_b_2026-12-01.md`: матрица B0a/B1/B2/B3/B4 (все GO, B0b не потребовался), контракт (IAsyncOperation<bool>, классический preview, IStringable для OptionId, INT32 в PrintPageRange), дедлок-находка и правило «не логировать под своим локом», threading-наблюдения, тайминги vs Probe A, статус критериев §8 (**B проходит: unpackaged без sparse, тумблеры/A4/цвет end-to-end, числа приемлемы, identity поставку не ломает**) — финальное решение frontend за автором (§9 шаг 4). Отложено на тестера: кастомный диапазон в UI, реальный принтер, Win10 1803–22H2, не-STA комбинации.
+
+Дальше по плану v3 §9: решение frontend (A/B) → правки ARCHITECTURE §13 / PLAN M8.5 / REQUIREMENTS / keys.md → production (core `brd_print`, срез A5, mac slice).
