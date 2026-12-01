@@ -661,6 +661,60 @@ Emoji` + `color: color glyph layers drawn`; закрытие по PID, `flo exit
 
   Handoff этапа — `docs/notes/handoff_m8_d3d_2026-11-19.md`.
 
+## M8.5 — Печать (frontend B; план 2026-12-01)
+
+Печать документа через системный WinRT print UI (frontend B, решение
+автора 01.12 по итогам проб A/B — планы/отчёты
+`docs/notes/plan_print_probes_2026-12-01.md` (§12 — решение, threading),
+`print_probe_a_2026-12-01.md`, `print_probe_b_2026-12-01.md`;
+контракт/тексты — `docs/notes/design_print_threading_2026-12-01.md`,
+архитектура — `docs/ARCHITECTURE.md` §13).
+
+**Слои:** core `brd_print` (C17, без `windows.h`: `BrdPrintGeom`,
+`BrdPrintStyle`, `BrdPrintPageRange`, `BrdPrintLayout` — снапшот с
+собственным `BrdWrap`, ключ `(content_version, geom)`) → painter (Win32 —
+command list поверх общего D2D row/glyph engine, без второго
+layout/glyph-кода) → WinRT-frontend (печатный TU с per-TU Win10-дефайнами
+по образцу `win_d2d_wrap.cpp`; `IPrintManagerInterop` по окну; рантайм-гейт:
+Win7/нет фабрики → пункты печати неактивны, загрузка exe не страдает —
+импорты WinRT идут через `api-ms-win-core-winrt-*`).
+
+**Срез 1 — core `brd_print`:** `brd_print_layout_create/destroy`,
+`brd_print_page_count/row_at/content_version`; пагинация по клеточным
+метрикам (footer-полоса `line_h + 8 DIP` резервируется всегда); пустой
+документ не печатается; тесты ядра.
+
+**Срез 2 — painter (A5):** command-list target + print mode на реальном
+D2D row/glyph engine (один источник глифов с экраном), PNG-сверка с
+экраном, mono/color; без UI-слоёв.
+
+**Срез 3 — WinRT-frontend:** `PrintManagerInterop::GetForWindow` +
+`ShowPrintUIForWindowAsync` (возвращает `IAsyncOperation<bool>`), source
+(`IPrintDocumentSource` + `IPrintDocumentPageSource` +
+`IPrintPreviewPageCollection`; preview через
+`IPrintPreviewDxgiPackageTarget::DrawPage` по ленивым `MakePage`), печать
+через `CreatePrintControl`/`AddPage`/`Close` в системный job target;
+тумблеры B&W/Page numbers (`CreateToggleOption` + `OptionChanged`),
+A4-default (`put_MediaSize(IsoA4)` до показа UI), диапазоны
+(`PageRangeOptions` `Allow*` + чтение `CustomPageRanges`, INT32).
+Threading-контракт — `design_print_threading_2026-12-01.md` §5:
+`PrintJobContext` на shared_ptr (колбэк берёт локальную копию на входе),
+иммутабельный `BrdPrintStyle` (атомарная замена), единый токен отмены
+(системный Cancel + content_version mismatch + teardown), teardown по
+трём дверям (`Completed`/закрытие окна/таймаут), `Close` и `Cancel()` —
+вне UI-потока. Печать в рабочем потоке: `Close` блокирующий (9.8 с на
+100 стр. в Probe B). `File → Print` без `File → Print Preview` (пункт
+удалён — preview живёт в системном flyout, решение 01.12).
+
+**Приёмка:** печать на Microsoft Print to PDF (3 и 100 страниц, footer
+`N / M`, векторный текст), отмена из системного UI, смена тумблеров с
+live-обновлением превью, A4 доезжает до PDF, правка во время задачи →
+`Cancel` + тост, Win7 — пункты печати серые, импорт-аудит exe (WinRT
+только api-ms), полный гейт + Asan. Физический принтер (margins/origin)
+— чек-лист тестера. mac slice — отдельный этап после win32
+(`NSPrintOperation`, симметричный painter; handoff mac без него не
+начинаем).
+
 ## Backlog (после v1)
 
 - ~~**Живая GUI-приёмка этапа памяти (20.11, Windows)**~~ — СДЕЛАНО 20.11
