@@ -277,7 +277,8 @@ renderer — отдельный production-срез после выбора fron
    (чек-лист тестера).
 8. B3 threading-модель: marshal vs read-only snapshot — выбрать по итогам
    B0–B2. — **Решено 01.12: snapshot (S) как основа + marshal точечно для
-   control-plane** (см. §12).
+   control-plane** (см. §12; полный разбор —
+   `design_print_threading_2026-12-01.md`).
 
 ## 12. Решение по итогам проб (01.12)
 
