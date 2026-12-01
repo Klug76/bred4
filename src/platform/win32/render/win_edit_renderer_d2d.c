@@ -2,6 +2,7 @@
 #include "win_edit_renderer.h"
 #include "core/diag/brd_diag.h"
 #include "win_edit_glyphs.h"
+#include "win_edit_fonts.h"
 #include "win_theme.h"
 #include "platform/win32/d2d_com/win_d2d_wrap.h"
 #include "platform/win32/win_log.h"
@@ -46,9 +47,6 @@ enum {
     FONT_COUNT = 4,
 };
 
-static const WCHAR *const k_base_fonts[] = {
-    L"Consolas", L"Cascadia Code", L"Courier New", NULL
-};
 static const WCHAR *const k_cjk_fonts[] = {
     L"Meiryo", L"Yu Gothic", L"MS Gothic", L"Segoe UI", NULL
 };

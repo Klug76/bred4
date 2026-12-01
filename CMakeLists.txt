@@ -504,6 +504,14 @@ target_compile_definitions(bred4_render_diag_objs PRIVATE
   BRED4_RENDER_DIAGNOSTICS)
 bred4_warnings_as_errors(bred4_render_diag_objs)
 
+# Print machine (slice 2): D2D command-list pages over the shared glyph
+# engine, no WinRT. The WinRT print frontend (slice 3) is a separate
+# object library; render tests never link print objects.
+add_library(bred4_print_objs OBJECT
+  src/platform/win32/d2d_com/win_d2d_print.cpp)
+target_include_directories(bred4_print_objs PUBLIC src)
+bred4_warnings_as_errors(bred4_print_objs)
+
 # Chrome palette shared by the app and the custom-painted test targets.
 add_library(bred4_chrome_objs OBJECT src/platform/win32/win_chrome.c)
 target_include_directories(bred4_chrome_objs PUBLIC src)
@@ -593,6 +601,7 @@ add_executable(bred4 WIN32
   src/platform/win32/win_vmem.c
   $<TARGET_OBJECTS:bred4_edit_objs>
   $<TARGET_OBJECTS:bred4_render_objs>
+  $<TARGET_OBJECTS:bred4_print_objs>
   $<TARGET_OBJECTS:bred4_chrome_objs>
   $<TARGET_OBJECTS:bred4_toast_objs>
   $<TARGET_OBJECTS:bred4_log_objs>
@@ -830,6 +839,23 @@ set_tests_properties(test_render_win32_perf test_render_win32_perf_big PROPERTIE
 target_compile_definitions(test_render_win32 PRIVATE WIN_LOG_TEST
                                                       BRED4_RENDER_DIAGNOSTICS
                                                       BRED4_TEST_ASSETS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets")
+
+# Print machine integration (slice 2): pages as command lists over the
+# shared glyph engine, jobs against the in-memory package target; real
+# DWrite/D2D/D3D11, no windows, no dialogs.
+add_executable(test_print_win32 tests/test_print_win32.c ${VMEM_SRC}
+  $<TARGET_OBJECTS:bred4_print_objs>
+  $<TARGET_OBJECTS:bred4_render_objs>
+  $<TARGET_OBJECTS:bred4_log_test_objs>
+)
+target_link_libraries(test_print_win32 PRIVATE
+  bred4_core_test bred4_glyphs_test
+  d2d1 dwrite d3d11 dxgi dxguid windowscodecs ole32 uuid)
+bred4_warnings_as_errors(test_print_win32)
+target_compile_definitions(test_print_win32 PRIVATE WIN_LOG_TEST)
+add_test(NAME test_print_win32 COMMAND test_print_win32)
+set_tests_properties(test_print_win32 PROPERTIES
+  TIMEOUT 120 SKIP_RETURN_CODE 77 LABELS "fast;win32")
 
 # Edit-control integration: real Bred4EditCtrl driven by SendMessage.
 add_executable(test_edit_win32 tests/test_edit_win32.c

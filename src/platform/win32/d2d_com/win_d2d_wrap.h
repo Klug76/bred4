@@ -63,6 +63,11 @@ typedef struct BrdLayoutImpl          BrdTextLayout;
 typedef struct BrdRenderTarget        BrdRenderTarget;
 typedef struct ID2D1SolidColorBrush   BrdBrush;
 
+/* Print-side types: the print machine (win_d2d_print.cpp) owns a D2D
+ * device per print task and hands it here for command-list recording. */
+typedef struct ID2D1Device      BrdD2DDevice;
+typedef struct ID2D1CommandList BrdDCmdList;
+
 typedef struct { float r, g, b, a; } BrdColor;
 
 /* ── factories ──────────────────────────────────────────────────────── */
@@ -143,6 +148,16 @@ HRESULT brd_d2d_create_hwnd_target(BrdD2DFactory *f, HWND hwnd,
                                    BrdRenderTarget **out);
 HRESULT brd_d2d_target_resize(BrdRenderTarget *rt, UINT32 w, UINT32 h);
 void    brd_d2d_target_release(BrdRenderTarget *rt);
+
+/* Command-list record target: the device context draws into the list.
+ * begin/end_draw bracket the recording; end_draw does NOT close the
+ * list. target_close closes the list and releases the target, moving
+ * the closed list to the caller (NULL out and the list discarded on
+ * failure). The device passed here stays owned by its creator. */
+HRESULT brd_d2d_cmdlist_target_create(BrdD2DDevice *dev,
+                                      BrdRenderTarget **out);
+HRESULT brd_d2d_cmdlist_target_close(BrdRenderTarget *rt,
+                                     BrdDCmdList **out);
 
 void    brd_d2d_target_begin_draw(BrdRenderTarget *rt);
 HRESULT brd_d2d_target_end_draw(BrdRenderTarget *rt);

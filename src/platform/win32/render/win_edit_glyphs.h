@@ -5,10 +5,14 @@
 
 /* Display-side cluster: core owns cells/kind/byte offsets; this struct
  * carries the UTF-16 text plus the presentation-only dim and syntax
- * style fields. */
+ * style fields. first_cell/cells repeat the cluster walk's grid math so
+ * consumers without a BrdDoc (print painter) can place clusters on the
+ * same grid as the screen renderer. */
 typedef struct {
     uint32_t byte_off;
     uint32_t u16_off;
+    uint32_t first_cell;
+    uint32_t cells;
     uint16_t u16_len;
     uint8_t  kind;
     uint8_t  dim;
