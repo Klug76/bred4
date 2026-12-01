@@ -2,6 +2,9 @@
 #define WIN_D2D_PRINT_H
 
 #include <windows.h>
+/* WIN32_LEAN_AND_MEAN consumers (UI tests include this chain) leave out
+ * the OLE headers, and the print job takes IUnknown package targets. */
+#include <unknwn.h>
 
 /* The core and glyph builders are plain C headers without extern "C"
  * guards (consumed only from C so far): the bridge sits inside the C
@@ -48,13 +51,16 @@ typedef struct {
 } BrdPrintColors;
 
 /* Lex-span substitute: byte range inside the LINE (clone line bytes,
- * not the row slice) -> printed style. Slice 3 fills it from
- * brd_lex_line_view over the clone; slice-2 tests pass synthetic data.
- * style >= 2 paints with colors.syntax[style-2]. */
+ * not the row slice) -> printed style. Slice 3 fills it from the lex
+ * state on the clone (brd_print_layout_doc); slice-2 tests pass
+ * synthetic data. style >= 2 paints with colors.syntax[style-2]; line
+ * scopes the span to one clone line, negative line applies to every
+ * row of the page. */
 typedef struct {
     uint32_t byte_off, byte_len;
     uint8_t  style;              /* used as is when >= 2           */
-    uint8_t  pad[3];
+    int32_t  line;               /* clone line, < 0 = any line     */
+    uint8_t  pad[2];
 } BrdPrintSpanStyle;
 
 /* Page setup in DIPs (96/inch; A4 = 793.7x1122.5). The frontend derives
@@ -105,6 +111,21 @@ HRESULT brd_print_machine_replay_page(BrdPrintMachine *m,
                                       float page_w, float page_h,
                                       UINT32 scale, BrdPrintBitmap *out);
 void    brd_print_bitmap_free(BrdPrintBitmap *b);     /* NULL-safe */
+
+/* Preview support for the print frontend: a B8G8R8A8 render-target
+ * texture as a DXGI surface (the caller QIs IDXGISurface and hands it
+ * to IPrintPreviewDxgiPackageTarget::DrawPage). */
+HRESULT brd_print_machine_preview_texture(BrdPrintMachine *m,
+                                          UINT32 w, UINT32 h,
+                                          IUnknown **out_surface);
+
+/* Replay a closed page onto a preview surface, scaling page DIPs to fit
+ * the surface; grayscale text AA like replay (the same determinism
+ * rule). */
+HRESULT brd_print_machine_draw_preview(BrdPrintMachine *m,
+                                       BrdDCmdList *page,
+                                       IUnknown *dxgi_surface,
+                                       float page_w, float page_h);
 
 /* Print job: begin (CreatePrintControl) → add_page× → close (blocking).
  * Cancel is non-blocking and makes the following Close fail (probe A2:

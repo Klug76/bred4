@@ -17,6 +17,7 @@
 #define PREF_FONT       0x80u
 #define PREF_FILE_DIALOGS 0x100u
 #define PREF_RENDERER   0x200u
+#define PREF_PRINT      0x400u
 
 static WinState g_state = { L"settings.ini", L"Local\\Bred4Prefs", NULL };
 static bool g_cleanup_done;
@@ -86,6 +87,8 @@ static WinSettings prefs_defaults(void)
         .font_pt = WIN_FONT_PT_DEFAULT,
         .split_permille = WIN_SPLIT_PERMILLE_DEFAULT,
         .find_avoid_occlusion = false,
+        .print_monochrome = true,
+        .print_page_numbers = true,
     };
     return s;
 }
@@ -612,6 +615,24 @@ static bool parse_settings(WinSettings *out, const char *text, size_t len)
             }
             continue;
         }
+        if (strcmp(r.section, "print") == 0) {
+            if (line.key_len == 16
+                && memcmp(line.key, "print_monochrome", 16) == 0) {
+                if (line.value_len != 1) continue;
+                if (line.value[0] == '0')
+                    out->print_monochrome = false;
+                else if (line.value[0] == '1')
+                    out->print_monochrome = true;
+            } else if (line.key_len == 18
+                       && memcmp(line.key, "print_page_numbers", 18) == 0) {
+                if (line.value_len != 1) continue;
+                if (line.value[0] == '0')
+                    out->print_page_numbers = false;
+                else if (line.value[0] == '1')
+                    out->print_page_numbers = true;
+            }
+            continue;
+        }
         if (strcmp(r.section, "settings") != 0) continue;
         if (line.key_len == 18
             && memcmp(line.key, "reload_on_activate", 18) == 0) {
@@ -710,6 +731,11 @@ static char *serialize_settings(const WinSettings *s, size_t *out_len)
                       s->find_avoid_occlusion ? 1 : 0);
     brd_ini_w_key_i32(&w, "system_file_dialogs",
                       s->system_file_dialogs ? 1 : 0);
+    brd_ini_w_section(&w, "print");
+    brd_ini_w_key_i32(&w, "print_monochrome",
+                      s->print_monochrome ? 1 : 0);
+    brd_ini_w_key_i32(&w, "print_page_numbers",
+                      s->print_page_numbers ? 1 : 0);
     if (s->type_count) {
         brd_ini_w_section(&w, "highlight");
         for (uint8_t i = 0; i < s->type_count; i++) {
@@ -857,6 +883,8 @@ bool win_prefs_equal(const WinSettings *a, const WinSettings *b)
         && a->renderer == b->renderer
         && a->system_file_dialogs == b->system_file_dialogs
         && a->font_pt == b->font_pt
+        && a->print_monochrome == b->print_monochrome
+        && a->print_page_numbers == b->print_page_numbers
         && highlight_equal(a, b);
 }
 
@@ -901,7 +929,9 @@ bool win_prefs_effective_equal(const WinSettings *a, const WinSettings *b)
         || a->system_file_dialogs != b->system_file_dialogs
         || a->font_pt != b->font_pt
         || a->split_permille != b->split_permille
-        || a->find_avoid_occlusion != b->find_avoid_occlusion)
+        || a->find_avoid_occlusion != b->find_avoid_occlusion
+        || a->print_monochrome != b->print_monochrome
+        || a->print_page_numbers != b->print_page_numbers)
         return false;
     for (uint8_t i = 0; i < a->type_count; i++) {
         const WinTypeSyntax *x = &a->types[i];
@@ -959,6 +989,10 @@ static bool save_mask(uint32_t mask)
         disk.system_file_dialogs = g_current.system_file_dialogs;
     if (mask & PREF_FONT)
         disk.font_pt = win_font_pt_or_default(g_current.font_pt);
+    if (mask & PREF_PRINT) {
+        disk.print_monochrome = g_current.print_monochrome;
+        disk.print_page_numbers = g_current.print_page_numbers;
+    }
 
     size_t out_len = 0;
     char *out = serialize_settings(&disk, &out_len);
@@ -1002,6 +1036,9 @@ bool win_prefs_set(const WinSettings *values)
         mask |= PREF_FILE_DIALOGS;
     if (v.font_pt != g_loaded_values.font_pt)
         mask |= PREF_FONT;
+    if (v.print_monochrome != g_loaded_values.print_monochrome
+        || v.print_page_numbers != g_loaded_values.print_page_numbers)
+        mask |= PREF_PRINT;
 
     g_current = v;
     if (!mask) return true;

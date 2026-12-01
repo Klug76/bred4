@@ -81,3 +81,9 @@ BrdPrintGeom brd_print_layout_geom(const BrdPrintLayout *l);
  * outside. Painter-side accessor: page rows are built from clone bytes
  * without touching a BrdDoc. */
 BrdLineBytes brd_print_layout_line_bytes(const BrdPrintLayout *l, int line);
+
+/* The private clone as a BrdDoc (syntax spans come from a lexer attached
+ * to it). The clone is const-after-creation by contract: pool callbacks
+ * serialize through the platform, one thread at a time (see the layout
+ * comment). */
+BrdDoc *brd_print_layout_doc(const BrdPrintLayout *l);

@@ -17,10 +17,13 @@
 #include "core/brd_doc.h"
 #include "core/brd_print.h"
 #include "core/brd_wrap.h"
+#include "core/lex/brd_lex.h"
 #include "platform/win32/d2d_com/win_d2d_print.h"
+#include "platform/win32/win_print_spans.h"
 #include "platform/win32/render/win_edit_glyphs.h"
 #include "platform/win32/win_log.h"
 #include "test_vmem.h"
+#include <dxgi.h>
 #include <math.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -498,7 +501,7 @@ UTEST(print, mono_vs_color)
     BrdPrintLayout *l = layout_of(doc, 40, 2);
     ASSERT_TRUE(l != NULL);
 
-    BrdPrintSpanStyle spans[1] = { { 0, 7, 2, { 0, 0, 0 } } };
+    BrdPrintSpanStyle spans[1] = { { 0, 7, 2, -1, { 0, 0 } } };
     BrdPrintColors colors = default_colors();
     BrdColor syn[1] = { { 0.1f, 0.3f, 0.9f, 1.0f } };
     colors.syntax = syn;
@@ -694,6 +697,221 @@ UTEST(print, invalid_args_null)
     brd_print_layout_destroy(l);
     close_doc(doc);
     POOL_LEAK_CHECK(pool, "invalid_args_null");
+}
+
+/* ── slice 3: lex spans on the clone, preview seam ─────────────────── */
+
+/* Pixel whose dominant channel matches `want` (mono_vs_color uses the
+ * same dominance rule). */
+static bool span_pixel_colored(const BrdPrintBitmap *b, uint32_t x,
+                               uint32_t y, const BrdColor *want)
+{
+    const uint8_t *px = b->data + (size_t)y * b->stride + (size_t)x * 4;
+    const float chans[3] = { want->b, want->g, want->r };
+    const int dom = chans[0] >= chans[1] && chans[0] >= chans[2]
+        ? 0 : (chans[1] >= chans[2] ? 1 : 2);
+    const int o1 = (dom + 1) % 3, o2 = (dom + 2) % 3;
+    return px[dom] > 180 && px[dom] > px[o1] + 60 && px[dom] > px[o2] + 60;
+}
+
+UTEST(print, page_spans_from_lex)
+{
+    if (!ensure_machine()) return;
+    FloPool *pool = flo_pool_create(4, test_vmem_ops());
+    BrdDoc *doc = doc_from_text(pool, "int a = 42; // k\nplain text\n");
+    ASSERT_TRUE(doc != NULL);
+    ASSERT_EQ(BRD_LEX_ATTACH_OK, brd_lex_attach_ex(doc, BRD_LANG_CS));
+
+    BrdPrintLayout *l = layout_of(doc, 40, 4);
+    ASSERT_TRUE(l != NULL);
+    BrdDoc *clone = brd_print_layout_doc(l);
+    ASSERT_TRUE(clone != NULL);
+    ASSERT_TRUE(brd_lex_state_id(clone) != 0);
+    ASSERT_EQ(doc->line_count, clone->line_count);
+
+    BrdPrintSpanStyle *spans = NULL;
+    uint32_t n = 0;
+    ASSERT_TRUE(win_print_page_spans(l, 1, &spans, &n));
+    ASSERT_TRUE(n >= 3);   /* keyword/number/comment around `int a = 42;` */
+    bool comment_found = false;
+    uint32_t comment_off = 0, comment_len = 0;
+    for (uint32_t i = 0; i < n; i++) {
+        if (spans[i].style == 2   /* BRD_LEX_K_COMMENT + 1 */
+            && spans[i].line == 0) {
+            comment_found = true;
+            comment_off = spans[i].byte_off;
+            comment_len = spans[i].byte_len;
+        }
+        ASSERT_TRUE(spans[i].style >= 1);
+        ASSERT_TRUE(spans[i].line >= 0);
+    }
+    ASSERT_TRUE(comment_found);
+
+    /* Identity with a direct line_view against the clone. */
+    const BrdLexSpan *raw = NULL;
+    int rn = brd_lex_line_view(clone, 0, 0,
+                               (uint32_t)brd_doc_line_len(clone, 0), &raw,
+                               NULL);
+    bool raw_match = false;
+    for (int i = 0; i < rn; i++)
+        if (raw[i].kind + 1u == 2 && raw[i].start == comment_off
+            && raw[i].end - raw[i].start == comment_len)
+            raw_match = true;
+    ASSERT_TRUE(raw_match);
+    free(spans);
+
+    /* Without a lexer: no spans, plain ink. */
+    FloPool *pool2 = flo_pool_create(4, test_vmem_ops());
+    BrdDoc *plain = doc_from_text(pool2, "x\n");
+    ASSERT_TRUE(plain != NULL);
+    BrdPrintLayout *l2 = layout_of(plain, 40, 4);
+    ASSERT_TRUE(l2 != NULL);
+    spans = NULL;
+    n = 0;
+    ASSERT_FALSE(win_print_page_spans(l2, 1, &spans, &n));
+    ASSERT_TRUE(spans == NULL);
+    ASSERT_EQ(0u, n);
+    ASSERT_TRUE(brd_print_layout_doc(l2) != NULL);
+    brd_print_layout_destroy(l2);
+    close_doc(plain);
+    POOL_LEAK_CHECK(pool2, "page_spans_empty");
+
+    /* Out of range pages report failure. */
+    spans = NULL;
+    n = 123u;
+    ASSERT_FALSE(win_print_page_spans(l, 99, &spans, &n));
+    ASSERT_TRUE(spans == NULL);
+    ASSERT_EQ(0u, n);
+
+    brd_print_layout_destroy(l);
+    close_doc(doc);
+    POOL_LEAK_CHECK(pool, "page_spans_from_lex");
+}
+
+UTEST(print, page_spans_wrapped_row_paint)
+{
+    if (!ensure_machine()) return;
+    FloPool *pool = flo_pool_create(4, test_vmem_ops());
+    /* one long comment wrapping into several rows at columns 24 */
+    BrdDoc *doc = doc_from_text(pool,
+        "// aaaa bbbb cccc dddd eeee ffff gggg hhhh iiii\n");
+    ASSERT_TRUE(doc != NULL);
+    ASSERT_EQ(BRD_LEX_ATTACH_OK, brd_lex_attach_ex(doc, BRD_LANG_CS));
+
+    BrdPrintLayout *l = layout_of(doc, 24, 4);
+    ASSERT_TRUE(l != NULL);
+    BrdPrintSpanStyle *spans = NULL;
+    uint32_t n = 0;
+    ASSERT_TRUE(win_print_page_spans(l, 1, &spans, &n));
+
+    /* Whole-line lexing once: no duplicate spans from the wrap rows. */
+    BrdDoc *clone = brd_print_layout_doc(l);
+    const BrdLexSpan *raw = NULL;
+    int rn = brd_lex_line_view(clone, 0, 0,
+                               (uint32_t)brd_doc_line_len(clone, 0), &raw,
+                               NULL);
+    ASSERT_EQ_MSG((uint32_t)rn, n, "wrapped line lexed once");
+    free(spans);
+
+    /* Both wrap rows paint the comment color. */
+    BrdPrintColors colors = default_colors();
+    BrdColor syn[2] = {
+        { 0.1f, 0.3f, 0.9f, 1.0f },   /* comment -> blue  */
+        { 0.9f, 0.2f, 0.2f, 1.0f },   /* the rest        */
+    };
+    colors.syntax = syn;
+    colors.syntax_count = 2;
+    BrdPrintStyle style = { false, false };
+    BrdPrintPage p = make_page(24, 4, style, colors, NULL, 0);
+    spans = NULL;
+    n = 0;
+    ASSERT_TRUE(win_print_page_spans(l, 1, &spans, &n));
+    p.spans = spans;
+    p.span_count = n;
+    BrdDCmdList *cl = paint_page(l, 1, &p);
+    ASSERT_TRUE(cl != NULL);
+    BrdPrintBitmap bmp;
+    memset(&bmp, 0, sizeof bmp);
+    HRESULT hr = brd_print_machine_replay_page(g_m, cl, p.page_w, p.page_h,
+                                               1, &bmp);
+    ASSERT_EQ_MSG(S_OK, hr, "replay");
+    const float x0 = p.img_l, x1 = p.img_r;
+    /* every printed wrap row of the comment line carries the color; the
+     * trailing empty line's row paints nothing and is not counted */
+    uint32_t printed_rows = 0, rows_with_blue = 0;
+    for (uint32_t row = 0; row < 4; row++) {
+        BrdWrapRow probe;
+        if (!brd_print_row_at(l, 1, row, &probe))
+            break;
+        if (probe.end_byte <= probe.start_byte)
+            continue;
+        printed_rows++;
+        const float y0 = p.img_t + (float)row * g_lh;
+        uint32_t blue = 0;
+        for (uint32_t y = (uint32_t)y0; y < (uint32_t)(y0 + g_lh); y++)
+            for (uint32_t x = (uint32_t)x0; x < (uint32_t)x1; x++)
+                if (span_pixel_colored(&bmp, x, y, &syn[0]))
+                    blue++;
+        if (blue > 10)
+            rows_with_blue++;
+    }
+    ASSERT_TRUE_MSG(printed_rows >= 2, "the sample wraps at columns 24");
+    ASSERT_EQ_MSG(printed_rows, rows_with_blue,
+                  "comment color on every wrap row");
+    brd_print_bitmap_free(&bmp);
+    brd_print_page_release(cl);
+    free(spans);
+    brd_print_layout_destroy(l);
+    close_doc(doc);
+    POOL_LEAK_CHECK(pool, "page_spans_wrapped_row_paint");
+}
+
+UTEST(print, preview_texture_smoke)
+{
+    if (!ensure_machine()) return;
+    FloPool *pool = flo_pool_create(4, test_vmem_ops());
+    BrdDoc *doc = doc_from_text(pool, "one\ntwo\nthree\n");
+    ASSERT_TRUE(doc != NULL);
+    BrdPrintLayout *l = layout_of(doc, 40, 4);
+    ASSERT_TRUE(l != NULL);
+    BrdPrintStyle style = { false, false };
+    BrdPrintPage p = make_page(40, 4, style, default_colors(), NULL, 0);
+    BrdDCmdList *cl = paint_page(l, 1, &p);
+    ASSERT_TRUE(cl != NULL);
+
+    IUnknown *surface = NULL;
+    ASSERT_EQ(S_OK, brd_print_machine_preview_texture(g_m, 120, 160,
+                                                      &surface));
+    ASSERT_TRUE(surface != NULL);
+    IDXGISurface *dxgi = NULL;
+    ASSERT_EQ_MSG(S_OK,
+                  surface->lpVtbl->QueryInterface(
+                      surface, &IID_IDXGISurface, (void **)&dxgi),
+                  "preview target must be a DXGI surface");
+    if (dxgi) dxgi->lpVtbl->Release(dxgi);
+
+    ASSERT_EQ(S_OK, brd_print_machine_draw_preview(g_m, cl, surface,
+                                                   p.page_w, p.page_h));
+    /* a second draw on the same surface (dialog redraws previews) */
+    ASSERT_EQ(S_OK, brd_print_machine_draw_preview(g_m, cl, surface,
+                                                   p.page_w, p.page_h));
+
+    ASSERT_EQ((HRESULT)E_POINTER, brd_print_machine_preview_texture(
+        NULL, 10, 10, &surface));
+    ASSERT_EQ((HRESULT)E_POINTER, brd_print_machine_preview_texture(
+        g_m, 0, 10, &surface));
+    ASSERT_EQ((HRESULT)E_POINTER, brd_print_machine_draw_preview(
+        g_m, NULL, surface, 10, 10));
+    ASSERT_EQ((HRESULT)E_POINTER, brd_print_machine_draw_preview(
+        g_m, cl, NULL, 10, 10));
+    ASSERT_EQ((HRESULT)E_INVALIDARG, brd_print_machine_draw_preview(
+        g_m, cl, surface, 0, 0));
+
+    surface->lpVtbl->Release(surface);
+    brd_print_page_release(cl);
+    brd_print_layout_destroy(l);
+    close_doc(doc);
+    POOL_LEAK_CHECK(pool, "preview_texture_smoke");
 }
 
 UTEST_STATE();

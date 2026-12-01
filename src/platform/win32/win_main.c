@@ -282,6 +282,48 @@ static void copy_full_path(void)
         win_toast_show(L"Could not copy the path.");
 }
 
+static BrdColor theme_color(BrdThemeColor c)
+{
+    BrdColor out = { c.r, c.g, c.b, c.a };
+    return out;
+}
+
+static void print_style_persist(void *ud, const BrdPrintStyle *style)
+{
+    (void)ud;
+    if (!style) return;
+    WinSettings v = *win_prefs_get();
+    v.print_monochrome = style->monochrome;
+    v.print_page_numbers = style->page_numbers;
+    win_prefs_set(&v);
+}
+
+static void print_flow(void)
+{
+    if (!win_session_has_text(&g_session)) return;
+
+    BrdTheme theme;
+    win_theme_init(&theme, g_ui.theme);
+    static BrdColor sync_palette[BRD_THEME_SYNTAX_MAX];
+    for (int i = 0; i < BRD_LEX_SYNTAX_COUNT; i++)
+        sync_palette[i] = theme_color(theme.syntax[i]);
+    BrdPrintColors pc;
+    pc.ink    = theme_color(theme.text);
+    pc.dim    = theme_color(theme.dim);
+    pc.footer = theme_color(theme.dim);
+    pc.syntax = sync_palette;
+    pc.syntax_count = BRD_LEX_SYNTAX_COUNT;
+
+    BrdPrintStyle st;
+    st.monochrome = win_prefs_get()->print_monochrome;
+    st.page_numbers = win_prefs_get()->print_page_numbers;
+
+    /* print pages are measured in 96 dpi DIPs */
+    const float font_px = (float)g_ui.font_pt * 96.0f / 72.0f;
+    win_print_show(g_main, g_session.doc, g_session.meta.path, &pc,
+                   font_px, &st, print_style_persist, NULL);
+}
+
 /* Hidden child carrying the canonical document path: another instance
  * finds it with FindWindowExW + GetWindowTextW (documented cross-process
  * caption read, no SendMessage and no UIPI dependency). */
@@ -973,6 +1015,9 @@ static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
             break;
         case IDM_FILE_SAVE_AS:
             save_as_flow();
+            break;
+        case IDM_FILE_PRINT:
+            print_flow();
             break;
         case IDM_FILE_COPY_PATH:
             copy_full_path();

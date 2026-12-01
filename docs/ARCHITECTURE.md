@@ -1036,7 +1036,14 @@ src/platform/win32/
   win_print.{h,cpp}              ← срез 3, стиль win_dlg_system.cpp:
      WinRT frontend (IPrintManagerInterop, source/collection, PrintTask,
      PrintJobContext/threading), пользуется C-ABI win_d2d_print.h
+  win_print_spans.{h,c}          ← срез 3: lex-спаны клона (pure C,
+     brd_print_layout_doc + brd_lex_line_view; scoping-поле line в
+     BrdPrintSpanStyle) — тестируется headless в test_print_win32
 ```
+
+WinRT-импорты срез 3: нулевые статические (`GetProcAddress` пятачка
+combase-функций в `win_print_available()`), проверка гейта —
+`dumpbin /imports` (Win7 грузится, пункт серый).
 
 CMake: отдельные object libs (`bred4_print_objs`, `bred4_print_fe_objs`);
 в exe — обе + `bred4_render_objs`; в render-тесты рендер остаётся без
