@@ -279,6 +279,23 @@ void dims_from_desc(float pw, float ph, float ix, float iy, float iw,
     }
 }
 
+/* Page geometry of the current job: the same source Paginate uses. */
+bool dims_from_options(IInspectable *options, PageDims *out)
+{
+    if (!options || !out) return false;
+    ComPtr<wgp::IPrintTaskOptionsCore> core;
+    if (FAILED(options->QueryInterface(IID_PPV_ARGS(&core))) || !core)
+        return false;
+    wgp::PrintPageDescription desc;
+    memset(&desc, 0, sizeof desc);
+    if (FAILED(core->GetPageDescription(JOB_PAGE_APPLICATION_DEFINED, &desc)))
+        return false;
+    dims_from_desc(desc.PageSize.Width, desc.PageSize.Height,
+                   desc.ImageableRect.X, desc.ImageableRect.Y,
+                   desc.ImageableRect.Width, desc.ImageableRect.Height, out);
+    return true;
+}
+
 const WCHAR *doc_basename(const WCHAR *path)
 {
     const WCHAR *last = path;
@@ -507,6 +524,9 @@ static std::shared_ptr<LayoutEntry> build_and_publish(
     quant_key(dims, entry->key);
 
     std::lock_guard<std::mutex> guard(ctx->layout_mutex);
+    if (ctx->closed.load(std::memory_order_relaxed)
+        || ctx->cancel.load(std::memory_order_relaxed))
+        return NULL;
     /* LRU: keep the current entry and up to two older geometries */
     ctx->cache.insert(ctx->cache.begin(), entry);
     while (ctx->cache.size() > 3)
@@ -544,7 +564,13 @@ static std::shared_ptr<LayoutEntry> ensure_layout(
     if (GetCurrentThreadId() == ctx->ui_tid) {
         return build_and_publish(ctx, dims);
     }
+    HWND wnd = ctx->msg_wnd.load(std::memory_order_relaxed);
+    if (!wnd) {
+        win_log(WIN_LOG_ERROR, "print: relayout without a message window");
+        return NULL;
+    }
     auto done = std::make_shared<std::promise<bool>>();
+    auto fut = done->get_future();
     std::weak_ptr<PrintJobContext> weak(ctx);
     {
         std::lock_guard<std::mutex> g(ctx->queue_mutex);
@@ -559,17 +585,29 @@ static std::shared_ptr<LayoutEntry> ensure_layout(
             done->set_value(true);
         });
     }
-    if (!PostMessage(ctx->msg_wnd.load(), kPrintDispatch, 0, 0))
+    if (!PostMessage(wnd, kPrintDispatch, 0, 0)) {
         win_log(WIN_LOG_ERROR, "print: dispatch post failed");
-    if (done->get_future().wait_for(std::chrono::milliseconds(1500))
-        != std::future_status::ready) {
-        win_log(WIN_LOG_ERROR, "print: relayout wait timed out");
         return NULL;
     }
-    if (ctx->closed.load(std::memory_order_relaxed))
-        return NULL;
-    std::lock_guard<std::mutex> g(ctx->layout_mutex);
-    return std::atomic_load(&ctx->current);
+    const auto deadline = std::chrono::steady_clock::now()
+        + std::chrono::seconds(30);
+    while (std::chrono::steady_clock::now() < deadline) {
+        if (ctx->closed.load(std::memory_order_relaxed)
+            || ctx->cancel.load(std::memory_order_relaxed))
+            return NULL;
+        if (fut.wait_for(std::chrono::milliseconds(100))
+            == std::future_status::ready) {
+            if (!fut.get())
+                return NULL;
+            if (ctx->closed.load(std::memory_order_relaxed)
+                || ctx->cancel.load(std::memory_order_relaxed))
+                return NULL;
+            std::lock_guard<std::mutex> g(ctx->layout_mutex);
+            return std::atomic_load(&ctx->current);
+        }
+    }
+    win_log(WIN_LOG_ERROR, "print: relayout wait timed out");
+    return NULL;
 }
 
 static void dispatch_queue(const std::shared_ptr<PrintJobContext> &ctx)
@@ -664,8 +702,7 @@ public:
         log_tid("MakeDocument", *ctx);
         if (!doc_package_target) return E_POINTER;
 
-        const std::shared_ptr<LayoutEntry> entry =
-            std::atomic_load(&ctx->current);
+        std::shared_ptr<LayoutEntry> entry = std::atomic_load(&ctx->current);
         const std::shared_ptr<const BrdPrintStyle> style =
             std::atomic_load(&ctx->style);
         if (!entry || !entry->layout || !style)
@@ -675,6 +712,31 @@ public:
                     "print: layout version %u != snapshot %u",
                     entry->version, ctx->snapshot_version);
             return E_ABORT;
+        }
+
+        PageDims dims;
+        if (!dims_from_options(print_task_options, &dims)) {
+            win_log(WIN_LOG_ERROR, "print: page description unavailable");
+            return E_FAIL;
+        }
+        float key[6];
+        quant_key(dims, key);
+        if (!key_eq(entry->key, key)) {
+            std::shared_ptr<LayoutEntry> next = ensure_layout(ctx, dims);
+            if (!next || !next->layout) {
+                win_log(WIN_LOG_ERROR,
+                        "print: relayout for MakeDocument failed");
+                return (ctx->closed.load(std::memory_order_relaxed)
+                        || ctx->cancel.load(std::memory_order_relaxed))
+                    ? E_ABORT : E_FAIL;
+            }
+            entry = next;
+            if (entry->version != ctx->snapshot_version) {
+                win_log(WIN_LOG_ERROR,
+                        "print: relayout version %u != snapshot %u",
+                        entry->version, ctx->snapshot_version);
+                return E_ABORT;
+            }
         }
         const uint64_t count = brd_print_page_count(entry->layout);
         if (!count)
@@ -774,21 +836,7 @@ public:
         log_tid("Paginate", *ctx);
 
         PageDims dims = dims_a4();
-        if (print_task_options) {
-            ComPtr<wgp::IPrintTaskOptionsCore> core;
-            if (SUCCEEDED(print_task_options->QueryInterface(
-                    IID_PPV_ARGS(&core)))) {
-                wgp::PrintPageDescription desc;
-                memset(&desc, 0, sizeof desc);
-                if (SUCCEEDED(core->GetPageDescription(
-                        JOB_PAGE_APPLICATION_DEFINED, &desc))) {
-                    dims_from_desc(desc.PageSize.Width, desc.PageSize.Height,
-                                   desc.ImageableRect.X, desc.ImageableRect.Y,
-                                   desc.ImageableRect.Width,
-                                   desc.ImageableRect.Height, &dims);
-                }
-            }
-        }
+        dims_from_options(print_task_options, &dims);
         const std::shared_ptr<LayoutEntry> entry = ensure_layout(ctx, dims);
         if (!entry || !entry->layout)
             return E_FAIL;

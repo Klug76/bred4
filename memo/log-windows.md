@@ -355,3 +355,8 @@ CreatePrintControl оставлены для триажа.
 **Что сделано**: добавлен `log_tid` (`print: <what> tid=… ui=… is_ui=…`). Вызовы: `GetPreviewPageCollection`, `MakeDocument`, `Paginate`, первый `MakePage` (rate-limit), `SourceRequested`, `OptionChanged`, `Completed`, `ShowUI`, `PrintTaskRequested`, первый `kPrintDispatch`, первый `WM_TIMER`, `teardown`. Логи INFO, чтобы попасть в `bred4_dbg.log`. Обновлены аудит A24, план серии, PLAN M8.5 и факты.
 
 **Проверки**: `build.bat Debug`; `test_print_win32` 16/16; `test.bat fast` 58/58. Ручная проба (flyout, превью, тумблеры, Print, Cancel, закрытие окна) требует запуска `bred4.exe` и разрешения автора; решение по маршалингу — после лога.
+## 2026-12-02 — Шаг 14: ensure_layout и сверка геометрии (A25)
+
+**Что сделано**: `ensure_layout` вместо одного wait 1,5 с — цикл до 30 с с шагом 100 мс, `future` вынесен из цикла, проверяются `closed`/`cancel`, наличие `msg_wnd` и результат `PostMessage`; по таймауту — лог и NULL. `build_and_publish` после создания layout и перед публикацией проверяет `closed/cancel` под `layout_mutex`. Добавлен `dims_from_options` (`IPrintTaskOptionsCore::GetPageDescription` с `JOB_PAGE_APPLICATION_DEFINED`), используется в `Paginate` (A4-fallback) и `MakeDocument`; в `MakeDocument` при расхождении quant-key вызывается relayout из замороженного снапшота, затем перечитывается только `entry` (стиль остаётся снятым один раз), page count/ranges считаются после relayout. Обновлены аудит A25, план, PLAN M8.5, факты.
+
+**Проверки**: `build.bat Debug`; `test_print_win32` 16/16; `test.bat fast` 58/58. Ручная приёмка «большой документ + смена бумаги → сразу Print» — за автором.

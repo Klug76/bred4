@@ -914,6 +914,15 @@ flyout; watchdog: 2 мин idle без задачи + 60 мин backstop на п
 первый `MakePage`), очереди/таймера и teardown. Ручная проба и решение
 по маршалингу — за автором (нужен запуск exe).
 
+**Пост-аудит 02.12, шаг 14 (A25) — СДЕЛАНО.** `ensure_layout` ждёт до
+30 с шагами 100 мс, проверяет `closed/cancel/msg_wnd` и результат
+`PostMessage`, `future` вынесен из цикла; `build_and_publish` не
+публикует layout после teardown. Геометрия читается общим
+`dims_from_options` (`JOB_PAGE_APPLICATION_DEFINED`) в `Paginate` и
+`MakeDocument`; при несовпадении ключа `MakeDocument` делает relayout,
+перечитывает `entry`, стиль остаётся снятым один раз. Debug,
+`test_print_win32` 16/16, fast 58/58.
+
 **Приёмка:** печать на Microsoft Print to PDF (3 и 100 страниц, footer
 `N / M`, векторный текст), отмена из системного UI, смена тумблеров с
 live-обновлением превью, A4 доезжает до PDF, правка до старта job →

@@ -86,6 +86,7 @@ A19 — частично (шаги 8–9); A14 (preview с диапазонам�
 | A22 | P1 | `win_print.cpp:643-699,1545-1548` | при ошибке paint/AddPage job закрывался частичным; пустой `job_pages` создавал пустой job; direct `Close` без Cancel | исправлено (шаг 11, 02.12): ranges/`job_pages` до `begin`, пусто → `E_INVALIDARG`, `page_failed` сильнее успешного `Close`, Cancel перед Close в flyout/direct, `ERROR_PRINT_CANCELLED` |
 | A23 | P1/P2 | `win_print.cpp:949-1087,1283-1286,1386-1405,224` | `add_Completed` после `get_Options`; show только логирует; busy не различает мёртвую сессию; `DestroyWindow` без revoke; 15-мин cap | исправлено (шаг 12, 02.12): early `add_Completed`, `teardown_async` (weak queue), show-failure teardown, `submitted` atomic, stale-busy по `show_action`, 2 мин без задачи + 60 мин backstop |
 | A24 | P2 | `win_print.cpp` control-plane handlers | аффинность потоков не подтверждена логами; маршалинг проектировать нельзя | лог tid добавлен (шаг 13, 02.12): `PrintTaskRequested`/`SourceRequested`/`OptionChanged`/`Completed`/`ShowUI`/`GetPreviewPageCollection`/`MakeDocument`/`Paginate`/`MakePage`/dispatch/timer/teardown; ручная проба за автором |
+| A25 | P2 | `win_print.cpp:519-535,633-638` | `ensure_layout` ждёт 1,5 с и может `PostMessage(NULL)`; `MakeDocument` не сверяет геометрию options | исправлено (шаг 14, 02.12): 30-с цикл с closed/cancel/msg_wnd, hoisted future, `dims_from_options` + `JOB_PAGE_APPLICATION_DEFINED`, relayout в MakeDocument, publish-recheck |
 
 ## Детали
 
