@@ -139,3 +139,10 @@ Print → PDF → процесс вышел код 0; Cancel → 1; `--print` б
 живёт; файл уже открыт в другом экземпляре → печатает новый). fast
 57/57, gate 58/58 + perf 3/3. Документы: REQUIREMENTS Т16, ARCHITECTURE
 §13, PLAN M8.5.
+
+**CLI-опции печати (02.12, в тот же день)**: `--bw`/`--no-bw` и
+`--page-numbers`/`--no-page-numbers` — три-state (−1 = pref), задают
+начальное состояние тумблеров flyout CLI-сеанса; переключение в flyout
+персистится как в GUI. Изменения: парсинг в wWinMain, print_flow
+читает g_cli_print.bw/nums; документы Т16/PLAN/план CLI дополнены.
+fast 57/57. Приёмка — автором.

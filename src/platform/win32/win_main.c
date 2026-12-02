@@ -298,12 +298,15 @@ static void print_style_persist(void *ud, const BrdPrintStyle *style)
     win_prefs_set(&v);
 }
 
-/* CLI print state (--print / --print-exit); read by print_flow and the
- * message-loop return value. */
+/* CLI print state (--print / --print-exit plus the print-option
+ * overrides); read by print_flow and the message-loop return value.
+ * bw/nums are tri-state: -1 unset (the [print] pref wins). */
 static struct {
     WCHAR path[MAX_PATH];
     bool exit_after;
     int exit_code;
+    int bw;     /* -1 unset, 0 off, 1 on (--bw / --no-bw)          */
+    int nums;   /* -1 unset, 0 off, 1 on (--[no-]page-numbers)     */
 } g_cli_print;
 
 /* --print-exit: the print session has run its course (task completed
@@ -337,8 +340,10 @@ static void print_flow(void)
     pc.syntax_count = BRD_LEX_SYNTAX_COUNT;
 
     BrdPrintStyle st;
-    st.monochrome = win_prefs_get()->print_monochrome;
-    st.page_numbers = win_prefs_get()->print_page_numbers;
+    st.monochrome = g_cli_print.bw >= 0 ? g_cli_print.bw != 0
+                                        : win_prefs_get()->print_monochrome;
+    st.page_numbers = g_cli_print.nums >= 0 ? g_cli_print.nums != 0
+                                            : win_prefs_get()->print_page_numbers;
 
     /* print pages are measured in 96 dpi DIPs */
     const float font_px = (float)g_ui.font_pt * 96.0f / 72.0f;
@@ -1708,6 +1713,14 @@ int APIENTRY wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
         for (int i = 1; i < argc; i++) {
             if (_wcsicmp(argv[i], L"--print-exit") == 0) {
                 g_cli_print.exit_after = true;
+            } else if (_wcsicmp(argv[i], L"--bw") == 0) {
+                g_cli_print.bw = 1;
+            } else if (_wcsicmp(argv[i], L"--no-bw") == 0) {
+                g_cli_print.bw = 0;
+            } else if (_wcsicmp(argv[i], L"--page-numbers") == 0) {
+                g_cli_print.nums = 1;
+            } else if (_wcsicmp(argv[i], L"--no-page-numbers") == 0) {
+                g_cli_print.nums = 0;
             } else if (_wcsicmp(argv[i], L"--print") == 0) {
                 if (i + 1 < argc && argv[i + 1][0] != L'-') {
                     wcsncpy(g_cli_print.path, argv[i + 1], MAX_PATH - 1);
