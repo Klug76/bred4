@@ -402,6 +402,18 @@ Debug, `test_print_win32` 16/16, fast 58/58. Ручная приёмка пус�
 **Выход:** нет 15-минутного зависания; нет утечки подписки; повторная
 печать работает; `Completed` любого статуса закрывает сеанс.
 
+**Статус — СДЕЛАНО 2026-12-02.** `add_Completed` регистрируется сразу
+после `CreatePrintTask`; fatal только `CreatePrintTask`/`get_Options`/
+`add_Completed`; optional details/toggle/media/range остаются
+best-effort. `teardown_async` кладёт weak-capture в очередь и проверяет
+`PostMessage`; teardown drain'ит очередь, `submitted` стал atomic,
+show-handler проверяет `Callback.Get`/`put_Completed` и делает teardown
+при неудаче; `s_sess` ставится после подписки, `SetTimer` — только на
+живом окне. Busy-ветка не рвёт живой flyout (stale только `closed`/нет
+`show_action`), watchdog: 2 мин без задачи + 60 мин backstop. Debug,
+`test_print_win32` 16/16, fast 58/58. Ручная приёмка flyout/Cancel —
+за автором.
+
 ## 6. Шаг 13 — аффинность потоков control-plane
 
 ### 6.1. Действия

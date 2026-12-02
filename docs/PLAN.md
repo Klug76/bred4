@@ -896,6 +896,17 @@ flyout не рвётся, а потерянное событие освобож�
 `HRESULT_FROM_WIN32(ERROR_PRINT_CANCELLED)`. Debug,
 `test_print_win32` 16/16, fast 58/58.
 
+**Пост-аудит 02.12, шаг 12 (A23) — СДЕЛАНО.** `add_Completed`
+регистрируется сразу после `CreatePrintTask`; fatal только ошибки
+создания task/options/completion, optional details/toggles/media/range
+остаются best-effort. `teardown_async` (weak-capture в очередь +
+`PostMessage`), teardown drain'ит очередь и чистит окно/подписки,
+`submitted` — atomic; show-handler делает teardown при неудаче и
+проверяет `Callback.Get`/`put_Completed`; `s_sess` ставится после
+подписки, `SetTimer` — только на живом окне. Busy-ветка не рвёт живой
+flyout; watchdog: 2 мин idle без задачи + 60 мин backstop на потерянный
+`Completed`. Debug, `test_print_win32` 16/16, fast 58/58.
+
 **Приёмка:** печать на Microsoft Print to PDF (3 и 100 страниц, footer
 `N / M`, векторный текст), отмена из системного UI, смена тумблеров с
 live-обновлением превью, A4 доезжает до PDF, правка до старта job →
