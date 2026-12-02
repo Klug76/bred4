@@ -71,6 +71,12 @@ static void close_doc(BrdDoc *doc)
     brd_doc_close(doc);
 }
 
+static BrdPrintLayout *make_layout(BrdDoc *doc, const BrdPrintGeom *g,
+                                   const BrdPrintHooks *hooks)
+{
+    return brd_print_layout_create(doc, g, hooks, test_vmem_ops());
+}
+
 /* A fully measured reference wrap over the SOURCE document; valid as a
  * comparison oracle as long as nobody edits the source. */
 static BrdWrap *ref_wrap_make(BrdDoc *doc, uint32_t columns,
@@ -107,7 +113,7 @@ UTEST_F(PrintFixture, EmptyDocZeroPages)
     BrdDoc *doc = doc_from_text(utest_fixture->pool, "");
     ASSERT_TRUE(doc != NULL);
     BrdPrintGeom g = {40, 3, 4};
-    BrdPrintLayout *l = brd_print_layout_create(doc, &g, NULL);
+    BrdPrintLayout *l = make_layout(doc, &g, NULL);
     ASSERT_TRUE(l != NULL);
     ASSERT_EQ((uint64_t)0, brd_print_layout_rows(l));
     ASSERT_EQ((uint64_t)0, brd_print_page_count(l));
@@ -123,7 +129,7 @@ UTEST_F(PrintFixture, EolOnlyLinesZeroPages)
     ASSERT_TRUE(doc != NULL);
     ASSERT_EQ(3, doc->line_count);
     BrdPrintGeom g = {40, 3, 4};
-    BrdPrintLayout *l = brd_print_layout_create(doc, &g, NULL);
+    BrdPrintLayout *l = make_layout(doc, &g, NULL);
     ASSERT_TRUE(l != NULL);
     ASSERT_EQ((uint64_t)0, brd_print_layout_rows(l));
     ASSERT_EQ((uint64_t)0, brd_print_page_count(l));
@@ -137,7 +143,7 @@ UTEST_F(PrintFixture, MixedEmptyLinesPrint)
     ASSERT_TRUE(doc != NULL);
     ASSERT_EQ(3, doc->line_count);
     BrdPrintGeom g = {40, 3, 4};
-    BrdPrintLayout *l = brd_print_layout_create(doc, &g, NULL);
+    BrdPrintLayout *l = make_layout(doc, &g, NULL);
     ASSERT_TRUE(l != NULL);
     ASSERT_EQ((uint64_t)3, brd_print_layout_rows(l));
     ASSERT_EQ((uint64_t)1, brd_print_page_count(l));
@@ -151,7 +157,7 @@ UTEST_F(PrintFixture, PagesMathExactAndRemainder)
                                 "one\ntwo\nthree\nfour\nfive\nsix\nseven");
     ASSERT_TRUE(doc != NULL);
     BrdPrintGeom g = {40, 3, 4};
-    BrdPrintLayout *l = brd_print_layout_create(doc, &g, NULL);
+    BrdPrintLayout *l = make_layout(doc, &g, NULL);
     ASSERT_TRUE(l != NULL);
     ASSERT_EQ((uint64_t)7, brd_print_layout_rows(l));
     ASSERT_EQ((uint64_t)3, brd_print_page_count(l));
@@ -180,7 +186,7 @@ UTEST_F(PrintFixture, RowAtMatchesReferenceWrap)
     BrdDoc *doc = doc_from_text(utest_fixture->pool, text);
     ASSERT_TRUE(doc != NULL);
     BrdPrintGeom g = {11, 4, 4};
-    BrdPrintLayout *l = brd_print_layout_create(doc, &g, NULL);
+    BrdPrintLayout *l = make_layout(doc, &g, NULL);
     ASSERT_TRUE(l != NULL);
 
     BrdWrap *ref = ref_wrap_make(doc, g.columns, g.tab_size);
@@ -221,8 +227,8 @@ UTEST_F(PrintFixture, TabSizeChangesRowCounts)
     ASSERT_TRUE(doc != NULL);
 
     BrdPrintGeom g4 = {6, 3, 4}, g8 = {6, 3, 8};
-    BrdPrintLayout *l4 = brd_print_layout_create(doc, &g4, NULL);
-    BrdPrintLayout *l8 = brd_print_layout_create(doc, &g8, NULL);
+    BrdPrintLayout *l4 = make_layout(doc, &g4, NULL);
+    BrdPrintLayout *l8 = make_layout(doc, &g8, NULL);
     ASSERT_TRUE(l4 != NULL && l8 != NULL);
     /* Oracle: the reference wrap with the same tab size. The tab-stop
      * shift must move the breaks, so the row counts differ. */
@@ -249,8 +255,8 @@ UTEST_F(PrintFixture, SnapshotIsolatedFromSourceEdits)
     BrdDoc *doc = doc_from_text(utest_fixture->pool, text);
     ASSERT_TRUE(doc != NULL);
     BrdPrintGeom g = {40, 2, 4};
-    BrdPrintLayout *a = brd_print_layout_create(doc, &g, NULL);
-    BrdPrintLayout *b = brd_print_layout_create(doc, &g, NULL);
+    BrdPrintLayout *a = make_layout(doc, &g, NULL);
+    BrdPrintLayout *b = make_layout(doc, &g, NULL);
     ASSERT_TRUE(a != NULL && b != NULL);
     const uint32_t v0 = doc->content_version;
     BrdWrapRow rows_before[4];
@@ -284,7 +290,7 @@ UTEST_F(PrintFixture, SnapshotIsolatedFromSourceEdits)
 
     /* Replacement visible only through a layout built after it: row 0
      * now spans 13 bytes; the other lines keep their lengths. */
-    BrdPrintLayout *c = brd_print_layout_create(doc, &g, NULL);
+    BrdPrintLayout *c = make_layout(doc, &g, NULL);
     ASSERT_TRUE(c != NULL);
     BrdWrapRow row;
     ASSERT_TRUE(brd_print_row_at(c, 1, 0, &row));
@@ -295,12 +301,43 @@ UTEST_F(PrintFixture, SnapshotIsolatedFromSourceEdits)
     close_doc(doc);
 }
 
+/* The snapshot storage must not be tied to the source document's pool:
+ * with the old shared pool the layout read freed memory here once the
+ * document pool was destroyed (A1). */
+UTEST_F(PrintFixture, LayoutOutlivesDocumentPool)
+{
+    (void)utest_fixture;
+    FloPool *pool = flo_pool_create(4, test_vmem_ops());
+    ASSERT_TRUE(pool != NULL);
+    BrdDoc *doc = doc_from_text(pool, "alpha\nbeta\ngamma\n");
+    ASSERT_TRUE(doc != NULL);
+    BrdPrintGeom g = {40, 2, 4};
+    BrdPrintLayout *l = make_layout(doc, &g, NULL);
+    ASSERT_TRUE(l != NULL);
+    ASSERT_EQ((uint64_t)4, brd_print_layout_rows(l));   /* trailing EOL row */
+    ASSERT_EQ((uint64_t)2, brd_print_page_count(l));
+
+    close_doc(doc);
+    flo_pool_destroy(pool);
+
+    ASSERT_EQ((uint64_t)4, brd_print_layout_rows(l));
+    ASSERT_EQ((uint64_t)2, brd_print_page_count(l));
+    BrdWrapRow row;
+    ASSERT_TRUE(brd_print_row_at(l, 2, 0, &row));
+    ASSERT_EQ(2, row.line);
+    BrdLineBytes lb = brd_print_layout_line_bytes(l, 0);
+    ASSERT_TRUE(lb.ptr != NULL);
+    ASSERT_EQ(5u, lb.len);
+    ASSERT_EQ(0, memcmp(lb.ptr, "alpha", 5));
+    brd_print_layout_destroy(l);
+}
+
 UTEST_F(PrintFixture, ContentVersionMatchesSource)
 {
     BrdDoc *doc = doc_from_text(utest_fixture->pool, "x\ny");
     ASSERT_TRUE(doc != NULL);
     BrdPrintGeom g = {10, 1, 4};
-    BrdPrintLayout *l = brd_print_layout_create(doc, &g, NULL);
+    BrdPrintLayout *l = make_layout(doc, &g, NULL);
     ASSERT_TRUE(l != NULL);
     ASSERT_EQ(doc->content_version, brd_print_content_version(l));
     ASSERT_EQ((uint64_t)2, brd_print_layout_rows(l));
@@ -343,7 +380,7 @@ UTEST_F(PrintFixture, HooksProgressAndCancel)
     struct HookState st = {0, 0, 0, true};
     BrdPrintHooks hooks;
     hooks.ud = &st; hooks.progress = hook_progress; hooks.cancelled = NULL;
-    BrdPrintLayout *l = brd_print_layout_create(doc, &g, &hooks);
+    BrdPrintLayout *l = make_layout(doc, &g, &hooks);
     ASSERT_TRUE(l != NULL);
     ASSERT_TRUE(st.progress_calls >= 1);
     ASSERT_TRUE(st.monotonic);
@@ -357,7 +394,7 @@ UTEST_F(PrintFixture, HooksProgressAndCancel)
     chooks.ud = &ct;
     chooks.progress = hook_progress;
     chooks.cancelled = hook_cancel;
-    BrdPrintLayout *lc = brd_print_layout_create(doc, &g, &chooks);
+    BrdPrintLayout *lc = make_layout(doc, &g, &chooks);
     ASSERT_TRUE(lc == NULL);
     close_doc(doc);
 }
@@ -367,17 +404,20 @@ UTEST_F(PrintFixture, InvalidArgsNull)
     BrdDoc *doc = doc_from_text(utest_fixture->pool, "abc");
     ASSERT_TRUE(doc != NULL);
     BrdPrintGeom good = {10, 2, 4};
-    ASSERT_TRUE(brd_print_layout_create(NULL, &good, NULL) == NULL);
-    ASSERT_TRUE(brd_print_layout_create(doc, NULL, NULL) == NULL);
+    ASSERT_TRUE(brd_print_layout_create(NULL, &good, NULL,
+                                        test_vmem_ops()) == NULL);
+    ASSERT_TRUE(brd_print_layout_create(doc, NULL, NULL,
+                                        test_vmem_ops()) == NULL);
+    ASSERT_TRUE(brd_print_layout_create(doc, &good, NULL, NULL) == NULL);
     BrdPrintGeom g;
     g = good; g.columns = 0;
-    ASSERT_TRUE(brd_print_layout_create(doc, &g, NULL) == NULL);
+    ASSERT_TRUE(make_layout(doc, &g, NULL) == NULL);
     g = good; g.rows_per_page = 0;
-    ASSERT_TRUE(brd_print_layout_create(doc, &g, NULL) == NULL);
+    ASSERT_TRUE(make_layout(doc, &g, NULL) == NULL);
     g = good; g.tab_size = 0;
-    ASSERT_TRUE(brd_print_layout_create(doc, &g, NULL) == NULL);
+    ASSERT_TRUE(make_layout(doc, &g, NULL) == NULL);
     /* The doc state is untouched by the refusals. */
-    BrdPrintLayout *l = brd_print_layout_create(doc, &good, NULL);
+    BrdPrintLayout *l = make_layout(doc, &good, NULL);
     ASSERT_TRUE(l != NULL);
     brd_print_layout_destroy(l);
     brd_print_layout_destroy(NULL);   /* no-op */
@@ -400,7 +440,7 @@ UTEST_F(PrintFixture, ModeratePagination)
     free(text);
     ASSERT_TRUE(doc != NULL);
     BrdPrintGeom g = {20, 17, 4};
-    BrdPrintLayout *l = brd_print_layout_create(doc, &g, NULL);
+    BrdPrintLayout *l = make_layout(doc, &g, NULL);
     ASSERT_TRUE(l != NULL);
     const uint64_t rows = brd_print_layout_rows(l);
     ASSERT_TRUE(rows > 2000);            /* every line > 20 cells */

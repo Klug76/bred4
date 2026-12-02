@@ -1,6 +1,7 @@
 #pragma once
 #include <stdint.h>
 #include <stdbool.h>
+#include "flo_pool.h"
 #include "brd_doc.h"
 #include "brd_wrap.h"
 
@@ -9,15 +10,19 @@
  *
  * The layout owns a private clone of the document's internal bytes
  * (brd_doc_snapshot → brd_doc_from_snapshot) plus a wrap layout over
- * that clone, measured to exact rows for the whole document. Pool-side
- * print callbacks (Paginate/MakePage/MakeDocument) read only the layout
- * and never touch the source BrdDoc, which the UI thread keeps editing
- * freely; a content mismatch is detected on the UI thread by comparing
- * brd_print_content_version with doc->content_version.
+ * that clone, measured to exact rows for the whole document. The clone
+ * storage is a private FloPool built from the caller's VMemOps, so the
+ * snapshot stays valid after the source document and its pool are gone.
+ * Pool-side print callbacks (Paginate/MakePage/MakeDocument) read only
+ * the layout and never touch the source BrdDoc, which the UI thread
+ * keeps editing freely; a content mismatch is detected on the UI thread
+ * by comparing brd_print_content_version with doc->content_version.
  *
- * All functions are const after creation and must be called by one
- * thread at a time (the platform serializes print work; see
- * docs/notes/design_print_threading_2026-12-01.md).
+ * All functions are const after creation; the use functions must be
+ * called by one thread at a time (the platform serializes print work;
+ * see docs/notes/design_print_threading_2026-12-01.md). Creation and
+ * destruction may run on different threads: the private pool has no
+ * other users.
  *
  * PORTING RULE: everything under src/core must compile without any
  * platform headers.
@@ -53,10 +58,13 @@ typedef struct {
 
 /* Measures the whole document to exact rows before returning; NULL on
  * invalid args, clone failure, cancellation or measure failure. The
- * layout never touches the source document afterwards. */
+ * layout never touches the source document afterwards. vmem supplies
+ * the platform VM primitives for the clone's private FloPool (core
+ * flo_pool.h); it must not be NULL. */
 BrdPrintLayout *brd_print_layout_create(BrdDoc *doc,
                                         const BrdPrintGeom *g,
-                                        const BrdPrintHooks *hooks);
+                                        const BrdPrintHooks *hooks,
+                                        const VMemOps *vmem);
 
 void     brd_print_layout_destroy(BrdPrintLayout *l);
 
