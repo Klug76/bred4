@@ -15,6 +15,11 @@
  * by the cluster cap. brd_wrap_scan_step returning false is an
  * out-of-memory signal: creation fails and everything is released.
  *
+ * The clone's BrdLine array lives in a private FloPool created here from
+ * the caller's VMemOps: the layout stays valid after the source document
+ * and its own pool are destroyed, and the pool can be released on any
+ * thread (no other user).
+ *
  * Cleanup order note: brd_doc_close frees the BrdDoc struct itself, so
  * the clone's BrdFile pointer must be taken BEFORE doc_close and the
  * file closed after (brd_doc_close never touches doc->file).
@@ -31,37 +36,54 @@ struct BrdPrintLayout {
     BrdFile *clone_file; /* owned by the layout: brd_doc_close does
                           * not free doc->file                   */
     BrdWrap *wrap;       /* measured over the clone              */
+    FloPool *own_pool;   /* clone storage; destroyed last        */
     BrdPrintGeom geom;   /* captured at creation                 */
     uint32_t content_version; /* source version at creation time */
     uint64_t rows;       /* total wrapped rows; 0 when empty     */
     uint32_t rows_per_page;
 };
 
-static void create_cleanup(BrdWrap *w, BrdDoc *clone)
+static void create_cleanup(BrdWrap *w, BrdDoc *clone, FloPool *own_pool)
 {
     BrdFile *file = clone->file;   /* read before doc_close frees it */
     brd_wrap_destroy(w);
     brd_doc_close(clone);
     brd_file_close(file);
+    flo_pool_destroy(own_pool);
 }
 
 BrdPrintLayout *brd_print_layout_create(BrdDoc *doc,
                                         const BrdPrintGeom *g,
-                                        const BrdPrintHooks *hooks)
+                                        const BrdPrintHooks *hooks,
+                                        const VMemOps *vmem)
 {
-    if (!doc || !g || !g->columns || !g->rows_per_page || !g->tab_size)
+    if (!doc || !g || !vmem || !g->columns || !g->rows_per_page
+        || !g->tab_size)
         return NULL;
 
     size_t blob_len = 0;
     uint8_t *blob = brd_doc_snapshot(doc, &blob_len);
     if (!blob)
         return NULL;
-    BrdDoc *clone = brd_doc_from_snapshot(blob, blob_len, doc->pool);
-    free(blob);
-    if (!clone)
+
+    /* The clone's only pool consumer is the BrdLine array (history is
+     * empty, gaps/derivs need edits, lex lives on malloc); the extra
+     * megabytes cover block headers and page rounding. */
+    const size_t reserved = brd_doc_line_array_bytes(doc->line_count);
+    const size_t pool_mb = reserved / (1024u * 1024u) + 2u;
+    FloPool *own_pool = flo_pool_create(pool_mb, vmem);
+    if (!own_pool) {
+        free(blob);
         return NULL;
+    }
+    BrdDoc *clone = brd_doc_from_snapshot(blob, blob_len, own_pool);
+    free(blob);
+    if (!clone) {
+        flo_pool_destroy(own_pool);
+        return NULL;
+    }
     if (clone->line_count < 1) {   /* cannot happen: snapshot requires it */
-        create_cleanup(NULL, clone);
+        create_cleanup(NULL, clone, own_pool);
         return NULL;
     }
 
@@ -72,7 +94,7 @@ BrdPrintLayout *brd_print_layout_create(BrdDoc *doc,
     if (!w || !brd_wrap_reset(w, lc)
         || !brd_wrap_set_width(w, lc, g->columns)
         || !brd_wrap_set_tab_size(w, lc, g->tab_size)) {
-        create_cleanup(w, clone);
+        create_cleanup(w, clone, own_pool);
         return NULL;
     }
 
@@ -89,12 +111,12 @@ BrdPrintLayout *brd_print_layout_create(BrdDoc *doc,
         while (!done) {
             if (hooks && hooks->cancelled
                 && hooks->cancelled(ud) != 0) {
-                create_cleanup(w, clone);
+                create_cleanup(w, clone, own_pool);
                 return NULL;
             }
             if (!brd_wrap_scan_step(w, clone, BRD_PRINT_LINES_CAP,
                                     BRD_PRINT_CLUSTERS_CAP, &done)) {
-                create_cleanup(w, clone);
+                create_cleanup(w, clone, own_pool);
                 return NULL;
             }
             if (hooks && hooks->progress)
@@ -105,12 +127,13 @@ BrdPrintLayout *brd_print_layout_create(BrdDoc *doc,
 
     BrdPrintLayout *l = (BrdPrintLayout *)calloc(1, sizeof *l);
     if (!l) {
-        create_cleanup(w, clone);
+        create_cleanup(w, clone, own_pool);
         return NULL;
     }
     l->clone          = clone;
     l->clone_file     = clone->file;
     l->wrap           = w;
+    l->own_pool       = own_pool;
     l->geom           = *g;
     l->content_version = doc->content_version;
     l->rows           = rows;
@@ -130,6 +153,7 @@ void brd_print_layout_destroy(BrdPrintLayout *l)
     brd_wrap_destroy(l->wrap);
     brd_file_close(l->clone_file);
     brd_doc_close(l->clone);
+    flo_pool_destroy(l->own_pool);
     free(l);
 }
 

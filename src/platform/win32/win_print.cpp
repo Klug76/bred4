@@ -20,6 +20,7 @@
 extern "C" {
 #include "platform/win32/win_log.h"
 #include "platform/win32/win_toast.h"
+#include "platform/win32/win_vmem.h"
 }
 
 #include <dxgi.h>
@@ -385,7 +386,7 @@ static std::shared_ptr<LayoutEntry> build_and_publish(
     const BrdPrintHooks hooks = { &hook, layout_progress, NULL };
 
     BrdPrintLayout *layout = brd_print_layout_create(ctx->src_doc, &g,
-                                                     &hooks);
+                                                     &hooks, win_vmem_ops());
     if (!layout) {
         win_log(WIN_LOG_ERROR, "print: layout create failed (%.0fx%.0f)",
                 (double)img_w, (double)img_h);

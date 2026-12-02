@@ -1063,8 +1063,12 @@ CMake: отдельные object libs (`bred4_print_objs`, `bred4_print_fe_objs`
 - **Core** (`src/core/brd_print.{h,c}`): `BrdPrintGeom` (columns/rows_per_page/
   tab_size), `BrdPrintStyle` (monochrome/page_numbers, default on),
   `BrdPrintPageRange`; `BrdPrintLayout` — снапшот раскладки с собственным
-  `BrdWrap`, ключ `(content_version, geom)`; пагинация `page_count =
-  ceil(rows/rows_per_page)`, footer-полоса `line_h + 8 DIP` резервируется
+  `BrdWrap`, ключ `(content_version, geom)`; клон (doc-snapshot) живёт в
+  приватном `FloPool`, созданном по `VMemOps` вызывающего
+  (`brd_print_layout_create(..., vmem)`), поэтому снапшот переживает
+  документ и его пул, а уничтожается с любого потока; пагинация
+  `page_count = ceil(rows/rows_per_page)`, footer-полоса `line_h + 8 DIP`
+  резервируется
   всегда (вкл/выкл номеров пагинацию не меняет); пустой документ — не
   печатается. PageMetrics — платформенный тип (DEVMODE/`PrintPageDescription`
   /`NSPrintInfo.imageablePageBounds`), core получает только клетки.

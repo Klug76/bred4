@@ -681,7 +681,8 @@ Win7/нет фабрики → пункты печати неактивны, з�
 
 **Срез 1 — СДЕЛАНО 2026-12-01.** `src/core/brd_print.{h,c}` + 
 `tests/test_brd_print.c` (11 кейсов, fast/ctest 56/56). Контракт:
-`brd_print_layout_create(doc, geom, hooks)` — клон документа через
+`brd_print_layout_create(doc, geom, hooks)` (с шага 1 пост-аудита —
+`+ vmem`, клон в приватном FloPool, см. ниже) — клон документа через
 `brd_doc_snapshot`/`brd_doc_from_snapshot` (иммутабельная материализация,
 пул-колбэки никогда не трогают исходный doc) + wrap-замер всех строк
 через `brd_wrap_scan_step` (caps 256 строк / 65 536 кластеров на шаг,
@@ -765,6 +766,18 @@ exit 1; `--print-exit` удалён; flyout — только из меню GUI
 этапа: `gate.bat release` + `test.bat full Asan` (конец крупного этапа),
 GUI-приёмка печати автором, чек-лист с физическим принтером; mac-слайс
 отдельно.
+
+**Пост-аудит 02.12, шаг 1 (A1+A7) — СДЕЛАНО.** Снапшот печати больше не
+живёт в пуле документа: `brd_print_layout_create(doc, geom, hooks, vmem)`
+строит клон в приватном `FloPool` layout'а (резерв
+`brd_doc_line_array_bytes` + 2 MB, `VMemOps` вызывающего), который
+уничтожается в `brd_print_layout_destroy`; разрушение с любого потока
+безопасно. Сняты UAF при File → New/Open/Reload (пул документа
+уничтожается, клон — нет) и освобождение блоков общего пула с потока
+печати. Регрессия — `test_brd_print/LayoutOutlivesDocumentPool`.
+План/аудит: `plan_print_fix_pool_2026-12-02.md`,
+`audit_plan_print_fix_pool_2026-12-02.md`; fast 58/58. Остальные находки
+аудита (`audit_print_win32_2026-12-02.md`) — шаги 2+.
 
 **Приёмка:** печать на Microsoft Print to PDF (3 и 100 страниц, footer
 `N / M`, векторный текст), отмена из системного UI, смена тумблеров с

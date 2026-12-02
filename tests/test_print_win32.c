@@ -148,7 +148,7 @@ static BrdPrintColors default_colors(void)
 static BrdPrintLayout *layout_of(BrdDoc *doc, uint32_t columns, uint32_t rpp)
 {
     BrdPrintGeom g = { columns, rpp, 4 };
-    return brd_print_layout_create(doc, &g, NULL);
+    return brd_print_layout_create(doc, &g, NULL, test_vmem_ops());
 }
 
 static BrdDCmdList *paint_page(BrdPrintLayout *l, uint64_t page,

@@ -9,4 +9,13 @@
  *
  *   FloPool *pool = flo_pool_create(64, win_vmem_ops());
  */
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 const VMemOps *win_vmem_ops(void);
+
+#ifdef __cplusplus
+}
+#endif
