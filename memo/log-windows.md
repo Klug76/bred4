@@ -294,3 +294,15 @@ CreatePrintControl оставлены для триажа.
 **Проверки**: полная Debug-сборка; `test_print_win32` 16/16; `test_render_win32`/`test_session_win32`/`test_brd_print` зелёные; `test.bat fast` 58/58. Автотеста A11 нет осознанно (парсинг общего тест-лога был бы хрупким); DebugAsan/TRACE-стресс — в конце серии.
 
 **Дальше**: шаг 8 — P3-гигиена (A14-A19): `0.5f+floorf`/UB, tab_size клона, утечки `rt`/`dc` в catch, broken HR_OK, doc-комментарии, `doc_name`/CLI-мелочи; A14/A15 — в приёмку/бэклог.
+
+## 2026-12-02 — Шаг 8 пост-аудита печати: P3-гигиена (A16-A19), закрытие серии
+
+**Ритм**: план/аудит — `docs/notes/plan_print_fix_p3_2026-12-02.md`, `audit_plan_print_fix_p3_2026-12-02.md`.
+
+**Что сделано**: (A16) геометрия в `build_and_publish` считается в float и клампится до приведения — `0.5f+floorf` no-op и UB при `body_h<0` убраны. (A17) `brd_print_layout_create` выставляет клону `geom.tab_size` через `brd_doc_set_tab_size` до wrap/lex; новый тест `test_brd_print/CloneUsesGeomTabSize` (`"ab\t"`, tab 8 → `end_cell == 8`). (A18) `rt` в paint и `dc`/`render` в replay объявлены до `try`, обнуляются после штатного Release и освобождаются в catch. (A19) удалён неиспользуемый сломанный `HR_OK`; комментарий `win_print_spans.h` (пустая страница = успех с `{NULL,0}`); общий `doc_basename` с `\` и `/` в show/direct; `win_print_available` отклоняет любые `FAILED(RoInitialize)`, не только `RPC_E_CHANGED_MODE`.
+
+**Принято без кода**: `take_value` и значения с `-`, MRU-кодировка в CLI, 5-минутный session-cap, relayout, снимающий новый контент при старом `snapshot_version`; A14 (preview с `CustomPageRanges`) — только приёмка; A15 (нет автотестов на `win_print.cpp`) — бэклог.
+
+**Проверки**: полная Debug-сборка; `test_brd_print` 16/16 (новый кейс), `test_print_win32` 16/16; `test.bat fast` 58/58; **полный `gate.bat` — 59/59 + perf 3/3**. Импорт-аудит exe не изменился (WinRT через GetProcAddress, новый static import — `WINSPOOL.DRV`).
+
+**Итог серии**: шаги 1-8 закрыли 17 из 20 находок полностью (A1-A13, A16-A18, A20), A19 — частично; остаток — A14/A15 и принятые мелочи A19. Release/Asan и GUI-приёмка (flyout, принтер, `--out` с бумагой по умолчанию, повторная печать, Open/Reload во время Close) — по указанию автора.

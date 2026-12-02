@@ -87,6 +87,8 @@ BrdPrintLayout *brd_print_layout_create(BrdDoc *doc,
         return NULL;
     }
 
+    brd_doc_set_tab_size(clone, (int)g->tab_size);
+
     void *ud = hooks ? hooks->ud : NULL;
 
     BrdWrap *w = brd_wrap_create();

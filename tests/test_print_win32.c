@@ -54,13 +54,6 @@ static bool ensure_machine(void)
     return true;
 }
 
-#define HR_OK(expr)                                                     \
-    do {                                                                \
-        HRESULT hr_ = (expr);                                           \
-        ASSERT_EQ_MSG(HRESULT),                                         \
-        (void)hr_;                                                      \
-    } while (0)
-
 static int print_exit_code(int rc)
 {
     return (rc == 0 && g_print_skip) ? 77 : rc;

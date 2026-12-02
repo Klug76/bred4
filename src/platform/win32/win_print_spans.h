@@ -28,8 +28,10 @@ extern "C" {
  */
 
 /* Collect the spans every row of `page` paints. out is heap-allocated
- * (free() by the caller); false with {NULL, 0} on missing lexer (no
- * language attached / above the doc cap), empty page, failure or OOM. */
+ * (free() by the caller). False with {NULL, 0} on a missing lexer (no
+ * language attached / above the doc cap), an out-of-range page, failure
+ * or OOM; a page with no spans (including an empty page) is a successful
+ * {NULL, 0}. */
 bool win_print_page_spans(BrdPrintLayout *l, uint64_t page,
                           BrdPrintSpanStyle **out_spans, uint32_t *out_count);
 

@@ -850,6 +850,18 @@ layout'а, порядок work_mutex → machine-lock), гонка кэшей к
 `test_print_win32` 16/16, `test_render_win32`/`test_session_win32`/
 `test_brd_print` зелёные, fast 58/58.
 
+**Пост-аудит 02.12, шаг 8 (A16-A19) — СДЕЛАНО.** Геометрия печати
+считается в float и клампится до приведения (UB при малом imageable
+снят); клон получает `geom.tab_size` до wrap/lex (тест
+`test_brd_print/CloneUsesGeomTabSize`); `rt`/`dc`/`render` освобождаются
+при C++ exception в paint/replay; удалён сломанный `HR_OK`, поправлены
+комментарий `win_print_spans.h`, `doc_basename` (`\` и `/`) и проверка
+`RoInitialize`. Приняты без кода: `-`-значения CLI, MRU-кодировка,
+5-мин cap, relayout-версия; A14 (preview с диапазонами) — только
+приёмка, A15 (автотесты frontend) — бэклог. План/аудит:
+`plan_print_fix_p3_2026-12-02.md`, `audit_plan_print_fix_p3_2026-12-02.md`.
+**Серия закрыта: `gate.bat` 59/59 + perf 3/3.**
+
 **Приёмка:** печать на Microsoft Print to PDF (3 и 100 страниц, footer
 `N / M`, векторный текст), отмена из системного UI, смена тумблеров с
 live-обновлением превью, A4 доезжает до PDF, правка во время задачи →

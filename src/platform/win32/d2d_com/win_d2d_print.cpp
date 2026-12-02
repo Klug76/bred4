@@ -394,10 +394,10 @@ HRESULT brd_print_machine_paint_page(BrdPrintMachine *m, BrdPrintLayout *l,
     if (page == 0 || page > brd_print_page_count(l)) return E_INVALIDARG;
     if (!m->fmt) return E_UNEXPECTED;
 
+    BrdRenderTarget *rt = NULL;
     try {
         std::lock_guard<std::mutex> g(m->lock);
 
-        BrdRenderTarget *rt = NULL;
         HRESULT hr = brd_d2d_cmdlist_target_create(m->dev, &rt);
         if (FAILED(hr))
             return hr;
@@ -483,6 +483,7 @@ HRESULT brd_print_machine_paint_page(BrdPrintMachine *m, BrdPrintLayout *l,
             return hr;
         }
         hr = brd_d2d_cmdlist_target_close(rt, out_page);
+        rt = NULL;   /* close released the target, success or not */
         if (FAILED(hr)) {
             win_log(WIN_LOG_ERROR, "print: page %llu close hr=0x%08lX",
                     (unsigned long long)page, (unsigned long)hr);
@@ -490,8 +491,10 @@ HRESULT brd_print_machine_paint_page(BrdPrintMachine *m, BrdPrintLayout *l,
         }
         return S_OK;
     } catch (const std::bad_alloc &) {
+        if (rt) brd_d2d_target_release(rt);
         return E_OUTOFMEMORY;
     } catch (...) {
+        if (rt) brd_d2d_target_release(rt);
         return E_FAIL;
     }
 }
@@ -811,9 +814,10 @@ HRESULT brd_print_machine_replay_page(BrdPrintMachine *m, BrdDCmdList *page,
     const UINT32 h = (UINT32)ceilf(page_h * (float)scale);
     if (!w || !h) return E_INVALIDARG;
 
+    ID2D1DeviceContext *dc = NULL;
+    ID2D1Bitmap1 *render = NULL;
     try {
         std::lock_guard<std::mutex> g(m->lock);
-        ID2D1DeviceContext *dc = NULL;
         HRESULT hr = m->dev->CreateDeviceContext(
             D2D1_DEVICE_CONTEXT_OPTIONS_NONE, &dc);
         if (FAILED(hr))
@@ -828,7 +832,6 @@ HRESULT brd_print_machine_replay_page(BrdPrintMachine *m, BrdDCmdList *page,
             D2D1_BITMAP_OPTIONS_TARGET,
             D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,
                               D2D1_ALPHA_MODE_PREMULTIPLIED));
-        ID2D1Bitmap1 *render = NULL;
         hr = dc->CreateBitmap(D2D1::SizeU(w, h), NULL, 0, &target_props,
                               &render);
         if (SUCCEEDED(hr)) {
@@ -844,12 +847,18 @@ HRESULT brd_print_machine_replay_page(BrdPrintMachine *m, BrdDCmdList *page,
             }
             dc->SetTarget(NULL);
             render->Release();
+            render = NULL;
         }
         dc->Release();
+        dc = NULL;
         return hr;
     } catch (const std::bad_alloc &) {
+        if (render) render->Release();
+        if (dc) dc->Release();
         return E_OUTOFMEMORY;
     } catch (...) {
+        if (render) render->Release();
+        if (dc) dc->Release();
         return E_FAIL;
     }
 }

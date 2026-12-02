@@ -7,9 +7,13 @@
 `design_print_threading_2026-12-01.md` и отчётами проб A/B.
 
 Метод: статический разбор кода и контрактов; Debug-сборка и `test.bat
-fast`; импорт-аудит собранного `build/bred4.exe`. Код проекта не
-изменялся. GUI-сценарии (flyout, печать на принтер) не запускались —
-для них указано, что требует приёмки.
+fast`; импорт-аудит собранного `build/bred4.exe`. GUI-сценарии (flyout,
+печать на принтер) не запускались — для них указано, что требует
+приёмки.
+
+Статус на 02.12: шаги 1–8 закрыли A1–A13 (A13 — шаг 2), A16–A20;
+A14 (preview с диапазонами) и A15 (автотесты frontend) остаются
+приёмкой/бэклогом. Подробности — «Статус исправлений» в конце.
 
 ## Краткий вывод
 
@@ -73,10 +77,10 @@ fast`; импорт-аудит собранного `build/bred4.exe`. Код п
 | A13 | P2 | `win_print.cpp:1014`; `win_print.cpp:659-663,695-701` | `preview.Reset()` без `layout_mutex`, читатели — под ним | подтверждено кодом |
 | A14 | P3 | `win_print.cpp:646-647,560-600` | preview при диапазоне: job-page count полный, MakePage трактует job page как документную | риск, план отмечал непроверенность |
 | A15 | P2 | `CMakeLists.txt:517-520,865-876` | `win_print.cpp` не линкуется ни в один тест: lifetime/ticket/CLI-direct без автотестов | подтверждено |
-| A16 | P3 | `win_print.cpp:372-380` | `(uint32_t)(0.5f + floorf(x))` — no-op; `body_h < 0` → float→unsigned UB | подтверждено кодом |
-| A17 | P3 | `brd_print.c:59-66` | клон получает tab_size 4, а не `geom.tab_size`; `end_cell` одиночных строк считается по другому tab | подтверждено кодом; painter не задет |
-| A18 | P3 | `win_d2d_print.cpp:386-485,781-822` | при C++ exception `rt`/`dc` не освобождаются | подтверждено кодом |
-| A19 | P3 | `test_print_win32.c:57-62`; `win_print_spans.h:30-32`; `win_print.cpp:1190-1194,1336-1340`; `win_cli.c:29-39` | сломанный неиспользуемый `HR_OK`; неверный комментарий про пустую страницу; обрезка пути только по `\`; значения с `-` | подтверждено кодом |
+| A16 | P3 | `win_print.cpp:372-380` | `(uint32_t)(0.5f + floorf(x))` — no-op; `body_h < 0` → float→unsigned UB | исправлено (шаг 8, 02.12): float-кламп до cast |
+| A17 | P3 | `brd_print.c:59-66` | клон получает tab_size 4, а не `geom.tab_size`; `end_cell` одиночных строк считается по другому tab | исправлено (шаг 8, 02.12): `brd_doc_set_tab_size(clone)` + тест |
+| A18 | P3 | `win_d2d_print.cpp:386-485,781-822` | при C++ exception `rt`/`dc` не освобождаются | исправлено (шаг 8, 02.12): release в catch |
+| A19 | P3 | `test_print_win32.c:57-62`; `win_print_spans.h:30-32`; `win_print.cpp:1190-1194,1336-1340`; `win_cli.c:29-39` | сломанный неиспользуемый `HR_OK`; неверный комментарий про пустую страницу; обрезка пути только по `\`; значения с `-` | частично (шаг 8, 02.12): HR_OK удалён, комментарий/`doc_basename`/RoInitialize поправлены; остальное принято |
 
 ## Детали
 
@@ -466,8 +470,13 @@ headless-ядро сеанса (без WinRT) с тестовым seam'ом, л�
 | A11 | исправлено (шаг 7, 02.12) | `win_log`: рекурсивная критическая секция (`INIT_ONCE`) вокруг записи/ротации/закрытия, флаг `g_closed` отбрасывает логи после shutdown, crash-filter `fflush` под локом; `g_level` — volatile. План/аудит: `plan_print_fix_shared_state_2026-12-02.md`, `audit_plan_print_fix_shared_state_2026-12-02.md` |
 | A12 | исправлено (шаг 7, 02.12) | `MakeDocument`/`MakePage` держат `work_mutex` на spans+paint; порядок work_mutex → machine-lock, обратного нет; комментарии обновлены |
 | A20 | исправлено (шаг 7, 02.12) | `s_dw_mutex` вокруг `brd_dw_factory_create/release` (refcount + создание/Release) |
-| A13 | частично (шаг 2) | `preview.Reset()` перенесён под `layout_mutex`; остальная гонка `msg_wnd` снята `std::atomic<HWND>` |
-| A14-A19 | открыто | шаг 8 (P3/приёмка) |
+| A13 | исправлено (шаг 2) | `preview.Reset()` перенесён под `layout_mutex`; гонка `msg_wnd` снята `std::atomic<HWND>` |
+| A16 | исправлено (шаг 8, 02.12) | геометрия считается в float и клампится до приведения; UB при малом imageable снят. План/аудит: `plan_print_fix_p3_2026-12-02.md`, `audit_plan_print_fix_p3_2026-12-02.md` |
+| A17 | исправлено (шаг 8, 02.12) | клон получает `geom.tab_size` до wrap/lex; тест `test_brd_print/CloneUsesGeomTabSize` (`"ab\t"`, tab 8 → `end_cell == 8`) |
+| A18 | исправлено (шаг 8, 02.12) | `rt`/`dc`/`render` объявлены до `try` и освобождаются в catch (OOM-путь) |
+| A19 | частично (шаг 8, 02.12) | удалён сломанный `HR_OK`; комментарий `win_print_spans.h` про пустую страницу; `doc_basename` (`\` и `/`); `RoInitialize` проверяет любые FAILED. Приняты без кода: `take_value` и `-`-значения, MRU-кодировка CLI, 5-мин cap, relayout-версия |
+| A14 | открыто | preview с `CustomPageRanges` — только приёмка (поведение системного UI не подтверждено пробой) |
+| A15 | открыто | автотесты frontend/direct — бэклог (headless-ядро сеанса) |
 
 Проверки шага 1: Debug-сборка, `test.bat fast` 58/58, `test_brd_print`
 15/15 (включая новый кейс). Шага 2: Debug-сборка, `test.bat fast` 58/58,
@@ -480,4 +489,5 @@ fast 58/58. Шага 4: Debug (полная сборка exe временно б
 16/16, fast 58/58; ручной `--out`/принтер (размер листа = дефолт
 принтера) — в приёмку. Шага 7: Debug, `test_print_win32` 16/16,
 `test_render_win32`/`test_session_win32`/`test_brd_print` зелёные,
-fast 58/58.
+fast 58/58. Шага 8: полный гейт `gate.bat` — 59/59 + perf 3/3;
+`test_brd_print` 16/16 (новый кейс A17), `test_print_win32` 16/16.
