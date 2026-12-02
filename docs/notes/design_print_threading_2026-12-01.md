@@ -24,7 +24,12 @@
 
 Тайминги: `Paginate` 0.35–1.4 мс, `MakePage` 6–15 мс (лениво, только
 видимые страницы), `MakeDocument` `AddPage` total ~284 мс + блокирующий
-`Close` ~10 с (100 стр.).
+`Close` ~10 с (100 стр.). **Факт прогона 02.12** (`print: … tid …` в
+`bred4_dbg.log`): `PrintTaskRequested`/`SourceRequested`/
+`OptionChanged`/`Completed`/`ShowUI`/dispatch/timer/teardown — UI
+(`is_ui=1`); `GetPreviewPageCollection`/`Paginate`/`MakePage`/
+`MakeDocument` — поток пула (`is_ui=0`). Маршалинг control-plane не
+требуется; `teardown_async` остаётся страховкой.
 
 ## 2. Проблема
 

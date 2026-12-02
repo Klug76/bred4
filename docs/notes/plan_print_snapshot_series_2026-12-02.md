@@ -750,14 +750,30 @@ spans-кейсы (OK/NO_LEXER/ERROR, plain/tabs, NULL out-параметры).
 Импорт-аудит exe чист (combase/WinRT/documenttarget отсутствуют,
 `WINSPOOL.DRV` на месте, добавлен `GetSystemDirectoryW`).
 
-Осталось ручное (нужен запуск `bred4.exe`, только с разрешения автора):
+Ручная GUI-проверка 02.12 (computer use, `bred4.exe`):
 
-1. снапшот-политика: 100 стр., правка во время `MakeDocument`/`Close`,
-   правка + смена бумаги до Print;
-2. жизненный цикл: flyout/премью/тумблеры, закрытие без печати,
-   повторный Ctrl+P, 2-мин idle, потерянный `Completed`;
-3. шаг 13: проба tid по `bred4_dbg.log`, решение по маршалингу;
-4. шаг 14: большой документ + смена бумаги → сразу Print;
-5. direct: ошибка страницы/`--out` через `win_file_write_atomic`;
-6. чек-лист диапазонов `checklist_print_ranges_2026-12-02.md`;
-7. Release/Asan — только по указанию автора.
+1. **Снапшот-политика — ПРОЙДЕНО.** 187-страничный документ,
+   Print на Microsoft Print to PDF; во время `MakeDocument`/`Close`
+   введён маркер `EDITDURINGJOB`. PDF: 187 страниц A4, маркера нет;
+   в логе `document changed during the job; printing the snapshot`,
+   `task completion 3` (`Submitted`), тоста нет.
+2. **Жизненный цикл — ПРОЙДЕНО.** Закрытие flyout без печати дало
+   `task completion 1` (`Canceled`) + teardown; повторный Ctrl+P сразу
+   открыл новый flyout.
+3. **Tid-проба A24 — ПРОЙДЕНО.** Control-plane
+   (`PrintTaskRequested`/`SourceRequested`/`OptionChanged`/`Completed`/
+   `ShowUI`/dispatch/timer/teardown) — UI (`is_ui=1`); data
+   (`GetPreviewPageCollection`/`Paginate`/`MakePage`/`MakeDocument`) —
+   поток пула (`is_ui=0`). Маршалинг не нужен.
+4. **Шаг 14 — ПРОЙДЕНО.** 187-страничный документ, снят «Let the app
+   change my printing preferences», бумага Legal, Print: preview
+   пересчитался на 154 страницы, PDF — 154 страницы, 612×1008 pt
+   (Legal), в логе нет `relayout wait timed out`.
+5. **Direct `--out` — ПРОЙДЕНО.** `bred4 --print ... --printer
+   "Microsoft Print to PDF" --out ...`: exit 0, PDF 4 страницы Letter,
+   `out=52025`, `win_file_write_atomic`.
+6. Осталось: pre-start тост/отмена (в GUI недостижим из-за модального
+   flyout; проверяется только синтетически), системный Cancel во время
+   job, 2-мин idle/60-мин backstop (не ждали), чек-лист диапазонов
+   `checklist_print_ranges_2026-12-02.md`, Release/Asan — по указанию
+   автора.

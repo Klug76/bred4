@@ -375,3 +375,16 @@ CreatePrintControl оставлены для триажа.
 **Сделано**: (10) замороженный снапшот (`ctx->snapshot`, relayout'ы из клона, `content_version` в `LayoutEntry`), `job_started` после `job_begin`, удалён mismatch-блок; (11) ranges/`job_pages` до `begin`, пустой диапазон → `E_INVALIDARG`, `page_failed` сильнее успешного `Close`, Cancel перед Close, `ERROR_PRINT_CANCELLED`; (12) ранний `add_Completed`, `teardown_async` (weak queue, drain), `submitted` atomic, show-failure teardown, busy не рвёт живой flyout, watchdog 2 мин без задачи + 60 мин backstop; (13) `log_tid` в control-plane/data/queue/timer/teardown; (14) `ensure_layout` 30 с с проверкой `closed/cancel/msg_wnd`/`PostMessage`, `dims_from_options` + relayout в `MakeDocument`, стиль один раз; (15a) `BrdPrintSpansResult` (`n == 0` = OK, plain fallback), direct `Seek`/`Read` + `win_file_write_atomic`, preview `Clear(white)`, `FakeXpsTarget::factory_ = nullptr`; (15b) `win_load_system_dll` по полному system32-пути для combase/prntvpt/dbghelp. Документация: T16, ARCHITECTURE §13, design §4/§7, `win_print.h`, PLAN M8.5, аудит A21–A28, план серии.
 
 **Проверки**: финальный `gate.bat` — 59/59 + perf 3/3; `test_print_win32` 16/16 (spans OK/NO_LEXER/ERROR, plain/tabs, NULL out); dumpbin import audit чист. **Остаток**: ручные пробы (снапшот-политика, flyout/watchdog, tid-проба A24, большой документ + бумага, direct-ошибка страницы, чек-лист диапазонов) — только с разрешения автора на запуск exe; Release/Asan — по указанию.
+## 2026-12-02 — GUI-проверка печати (computer use)
+
+**Снапшот-политика — ПРОЙДЕНО.** 8000-строчный тест (187 стр. A4), Ctrl+P → Microsoft Print to PDF; после Save в редактор введён `EDITDURINGJOB` во время `MakeDocument`/`Close`. PDF: 187 страниц, маркера нет; лог: `document changed during the job; printing the snapshot`, `task completion 3` (`Submitted`), тоста нет.
+
+**Жизненный цикл — ПРОЙДЕНО.** Flyout закрыт Cancel без печати → `task completion 1` (`Canceled`) + teardown; повторный Ctrl+P сразу открыл новый flyout (без `session already active`).
+
+**Tid-проба A24 — ПРОЙДЕНО.** Control-plane (`PrintTaskRequested`, `SourceRequested`, `OptionChanged`, `Completed`, `ShowUI`, dispatch/timer/teardown) — UI (`is_ui=1`); data (`GetPreviewPageCollection`, `Paginate`, `MakePage`, `MakeDocument`) — поток пула (`is_ui=0`). Маршалинг не нужен; `teardown_async` остаётся страховкой.
+
+**Бумага/relayout (A25) — ПРОЙДЕНО.** На 187-стр. документе снят «Let the app change my printing preferences», выбран Legal: preview пересчитался на 154 страницы, PDF — 154 страницы 612×1008 pt (Legal), `relayout wait timed out` в логе нет. Для диагностики добавлен DEBUG-лог `print: options page … imageable …` в `dims_from_options`.
+
+**Direct `--out` — ПРОЙДЕНО.** `bred4 --print … --printer "Microsoft Print to PDF" --out …`: exit 0, PDF 4 страницы Letter, `out=52025`, запись через `win_file_write_atomic`.
+
+**Остаток**: pre-start тост/отмена (в GUI недостижим: flyout модальный), системный Cancel во время job, 2-мин idle/60-мин backstop, чек-лист диапазонов, Release/Asan — по указанию автора. Приложение закрыто по PID, `flo exit: 0`.
