@@ -388,3 +388,10 @@ CreatePrintControl оставлены для триажа.
 **Direct `--out` — ПРОЙДЕНО.** `bred4 --print … --printer "Microsoft Print to PDF" --out …`: exit 0, PDF 4 страницы Letter, `out=52025`, запись через `win_file_write_atomic`.
 
 **Остаток**: pre-start тост/отмена (в GUI недостижим: flyout модальный), системный Cancel во время job, 2-мин idle/60-мин backstop, чек-лист диапазонов, Release/Asan — по указанию автора. Приложение закрыто по PID, `flo exit: 0`.
+## 2026-12-03 — Release-гейт и полный Asan после этапа печати
+
+**Сделано**: закрытие этапа M8.5 во всех конфигурациях. `gate.bat release`: Debug-гейт 59/59 + perf 3/3, Release-сборка под `/WX` чистая (только vendored C4028 из `tests/ubench.h`), Release-набор 59/59 + perf 3/3. `build.bat DebugAsan` (тот же C4028), затем `test.bat full Asan` — 59/59 (fast 58, slow `test_brd_doc_stress` 19.3 с); ASan-репортов нет, известный флейк `sample_minified_h_scroll_frames` не проявился.
+
+**Документация**: PLAN M8.5 — Release/Asan отмечены пройденными; в фактах Windows обновлён остаток печати (ручная приёмка: диапазоны, системный Cancel, watchdog, физический принтер).
+
+**Проверки**: оба гейта exit 0; логи — `temp/gate_release.log`, `temp/build_asan.log`, `temp/test_asan.log` (каталог в `.gitignore`).
