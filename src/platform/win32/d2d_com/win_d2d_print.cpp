@@ -43,22 +43,22 @@
 
 struct BrdPrintMachine {
     std::mutex          lock;      /* per-page lock (threading §5.5) */
-    ID2D1Factory1      *fac;
-    ID3D11Device       *d3d;
-    ID2D1Device        *dev;
-    BrdDWFactory       *dw;
-    IWICImagingFactory *wic;
+    ID2D1Factory1      *fac = nullptr;
+    ID3D11Device       *d3d = nullptr;
+    ID2D1Device        *dev = nullptr;
+    BrdDWFactory       *dw = nullptr;
+    IWICImagingFactory *wic = nullptr;
 
-    BrdTextFormat      *fmt;       /* base font of the print pipeline */
+    BrdTextFormat      *fmt = nullptr;   /* base font of the pipeline */
     float               cell_w, line_h, ascent;
 
     /* Job state: begin → add_page× → close/cancel, then re-begin.
      * pkg/job_open sit behind cancel_mutex so Cancel never waits on the
      * page lock held by a blocking Close. */
     std::mutex                  cancel_mutex;
-    IPrintDocumentPackageTarget *pkg;      /* guarded by cancel_mutex */
-    bool                        job_open = false;   /* same guard  */
-    ID2D1PrintControl           *ctl;      /* guarded by `lock`      */
+    IPrintDocumentPackageTarget *pkg = nullptr;   /* cancel_mutex  */
+    bool                        job_open = false; /* same guard    */
+    ID2D1PrintControl           *ctl = nullptr;   /* `lock`        */
 
     /* Row scratch, reused across the page body. */
     std::vector<uint16_t>       u16;
@@ -936,6 +936,7 @@ HRESULT brd_print_machine_draw_preview(BrdPrintMachine *m, BrdDCmdList *page,
     if (SUCCEEDED(hr)) {
         dc->SetTarget(bmp);
         dc->BeginDraw();
+        dc->Clear(D2D1::ColorF(D2D1::ColorF::White));
         const D2D1_SIZE_F size = bmp->GetSize();
         const float scale = size.width > 0.0f && page_w > 0.0f
                                 ? size.width / page_w
@@ -1047,7 +1048,7 @@ class FakeXpsTarget : public IXpsDocumentPackageTarget
 {
 public:
     FakeXpsTarget(IStream *stream, std::atomic<bool> *cancel)
-        : refs_(1), stream_(stream), cancel_(cancel)
+        : refs_(1), stream_(stream), cancel_(cancel), factory_(nullptr)
     {
         if (stream_) stream_->AddRef();
         if (SUCCEEDED(CoCreateInstance(CLSID_XpsOMObjectFactory, NULL,

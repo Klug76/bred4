@@ -572,8 +572,9 @@ relayout, перечитывает только `entry`, `style` остаётс�
 - `win_print_direct` (`1557-1577`): проверять не только
   `fwrite`/`fclose`, но и `output->Seek`/`output->Read` (HRESULT и
   короткие чтения); при любой ошибке `ok = false` и не писать `--out`.
-  `_wremove(out_path)` удаляет частичный файл, но out_path уже
-  перезаписывается по контракту — зафиксировать поведение в комментарии.
+  Запись — через штатный `win_file_write_atomic` (fs policy запрещает
+  прямой `_wremove`/`fwrite` в platform-модулях; атомарная замена
+  удаляет временный файл сама и не оставляет частичный `--out`).
 - Разные сообщения: layout не создан (OOM/ошибка) → отдельный тост/лог
   «Print layout failed»; пустой документ → «Nothing to print» (сейчас
   оба пути дают «Nothing to print», `win_print.cpp:1325-1327`,
@@ -606,9 +607,22 @@ relayout, перечитывает только `entry`, `style` остаётс�
 
 ### 8.4. Документация
 
-- Аудит: A26 «spans guard/retry», A28 «direct I/O, preview, мелочи» —
+- Аудит: A26 «spans guard/enum», A28 «direct I/O, preview, мелочи» —
   статусы после реализации.
 - `PLAN.md` M8.5: статус шага.
+
+**Статус — СДЕЛАНО 2026-12-02.** `win_print_page_spans` возвращает
+`BrdPrintSpansResult` (`OK`/`NO_LEXER`/`ERROR`); out-параметры
+проверяются до записи, `end <= start` отбрасывается, `n == 0` — `OK`,
+`NO_LEXER` — только отсутствие лексера, `ERROR` — невалидные аргументы/
+страница/OOM. Call sites разбирают результат и логируют `ERROR`, но
+печатают plain. Direct проверяет `Seek`/`Read` и пишет `--out` через
+`win_file_write_atomic`; layout-ошибка и пустой документ различаются.
+`draw_preview` делает белый `Clear`; `FakeXpsTarget::factory_`
+инициализирован; `BrdPrintMachine` — explicit nullptr; ветки
+`option_handler` слиты, `<mutex>` включён. Тесты `test_print_win32`
+обновлены (OK/NO_LEXER/ERROR, plain/tabs, NULL out-параметры). Debug,
+`test_print_win32` 16/16, fast 58/58.
 
 ## 9. Шаг 15b — `LoadLibraryEx` для system DLL
 

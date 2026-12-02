@@ -18,6 +18,7 @@
 #include "win_print_spans.h"
 #include "platform/win32/render/win_theme.h"
 extern "C" {
+#include "platform/win32/win_file_io.h"
 #include "platform/win32/win_log.h"
 #include "platform/win32/win_toast.h"
 #include "platform/win32/win_vmem.h"
@@ -52,6 +53,7 @@ extern "C" {
 #include <functional>
 #include <future>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -774,8 +776,10 @@ public:
             BrdDCmdList *cl = NULL;
             {
                 std::lock_guard<std::mutex> g(ctx->work_mutex);
-                if (!win_print_page_spans(entry->layout, page, &spans,
-                                          &span_count)) {
+                const BrdPrintSpansResult sr = win_print_page_spans(
+                    entry->layout, page, &spans, &span_count);
+                if (sr == BRD_PRINT_SPANS_ERROR) {
+                    win_log(WIN_LOG_ERROR, "print: spans page %u", page);
                     spans = NULL;
                     span_count = 0;
                 }
@@ -904,8 +908,10 @@ public:
         BrdDCmdList *cl = NULL;
         {
             std::lock_guard<std::mutex> g(ctx->work_mutex);
-            if (!win_print_page_spans(entry->layout, job_page, &spans,
-                                      &span_count)) {
+            const BrdPrintSpansResult sr = win_print_page_spans(
+                entry->layout, job_page, &spans, &span_count);
+            if (sr == BRD_PRINT_SPANS_ERROR) {
+                win_log(WIN_LOG_ERROR, "print: spans page %u", job_page);
                 spans = NULL;
                 span_count = 0;
             }
@@ -1183,15 +1189,10 @@ static HRESULT on_print_task_requested(
                 if (FAILED(arg->get_OptionId(&id_obj)) || !id_obj)
                     return S_OK;
                 const std::wstring idstr = option_idwstring(id_obj.Get());
-                if (idstr == kToggleMono) {
-                    publish_style(sess, toggle_value(sess->opt_mono, true),
-                                  toggle_value(sess->opt_nums, true));
-                } else if (idstr == kToggleNums) {
-                    publish_style(sess, toggle_value(sess->opt_mono, true),
-                                  toggle_value(sess->opt_nums, true));
-                } else {
+                if (idstr != kToggleMono && idstr != kToggleNums)
                     return S_OK;
-                }
+                publish_style(sess, toggle_value(sess->opt_mono, true),
+                              toggle_value(sess->opt_nums, true));
                 invalidate_preview(sess);
                 return S_OK;
             }).Get();
@@ -1506,9 +1507,13 @@ bool win_print_show(HWND owner, BrdDoc *doc, const WCHAR *doc_name,
     publish_style(ctx, style->monochrome, style->page_numbers);
 
     std::shared_ptr<LayoutEntry> entry = build_and_publish(ctx, dims_a4());
-    if (!entry || brd_print_page_count(entry->layout) == 0) {
-        win_toast_show(L"Nothing to print.");
+    if (!entry) {
+        win_toast_show(L"Print layout failed.");
         return false;   /* ctx dies here, destroying the machine */
+    }
+    if (brd_print_page_count(entry->layout) == 0) {
+        win_toast_show(L"Nothing to print.");
+        return false;
     }
     ctx->snapshot = entry;   /* all relayouts clone this frozen snapshot */
 
@@ -1683,9 +1688,13 @@ bool win_print_direct(BrdDoc *doc, const WCHAR *doc_name,
                 "print: printer geometry unavailable, using A4 (%ls)",
                 printer);
     std::shared_ptr<LayoutEntry> entry = build_and_publish(ctx, dims);
-    if (!entry || brd_print_page_count(entry->layout) == 0) {
-        win_toast_show(L"Nothing to print.");
+    if (!entry) {
+        win_toast_show(L"Print layout failed.");
         return false;   /* ctx dies here, destroying the machine */
+    }
+    if (brd_print_page_count(entry->layout) == 0) {
+        win_toast_show(L"Nothing to print.");
+        return false;
     }
     const uint64_t count = brd_print_page_count(entry->layout);
 
@@ -1725,8 +1734,11 @@ bool win_print_direct(BrdDoc *doc, const WCHAR *doc_name,
                                         && SUCCEEDED(hr); page++) {
             BrdPrintSpanStyle *spans = NULL;
             uint32_t span_count = 0;
-            if (!win_print_page_spans(entry->layout, page, &spans,
-                                      &span_count)) {
+            const BrdPrintSpansResult sr = win_print_page_spans(
+                entry->layout, page, &spans, &span_count);
+            if (sr == BRD_PRINT_SPANS_ERROR) {
+                win_log(WIN_LOG_ERROR, "print: spans page %llu",
+                        (unsigned long long)page);
                 spans = NULL;
                 span_count = 0;
             }
@@ -1770,11 +1782,22 @@ bool win_print_direct(BrdDoc *doc, const WCHAR *doc_name,
         /* read the captured job bytes back out of the HGlobal */
         std::vector<uint8_t> bytes;
         LARGE_INTEGER zero = {};
-        if (SUCCEEDED(output->Seek(zero, STREAM_SEEK_SET, NULL))) {
+        const HRESULT seek_hr = output->Seek(zero, STREAM_SEEK_SET, NULL);
+        if (FAILED(seek_hr)) {
+            win_log(WIN_LOG_ERROR, "print: output seek hr=0x%08lX",
+                    (unsigned long)seek_hr);
+            ok = false;
+        } else {
             uint8_t chunk[65536];
             for (;;) {
                 ULONG got = 0;
                 HRESULT rd = output->Read(chunk, sizeof chunk, &got);
+                if (FAILED(rd)) {
+                    win_log(WIN_LOG_ERROR, "print: output read hr=0x%08lX",
+                            (unsigned long)rd);
+                    ok = false;
+                    break;
+                }
                 if (got)
                     bytes.insert(bytes.end(), chunk, chunk + got);
                 if (rd != S_OK || !got)
@@ -1783,13 +1806,13 @@ bool win_print_direct(BrdDoc *doc, const WCHAR *doc_name,
         }
         out_len = bytes.size();
         if (ok && out_path && out_path[0] && out_len > 0) {
-            FILE *f = NULL;
-            if (_wfopen_s(&f, out_path, L"wb") != 0 || !f) {
-                win_log(WIN_LOG_ERROR, "print: out file open failed");
+            DWORD werr = 0;
+            if (!win_file_write_atomic(out_path, bytes.data(), bytes.size(),
+                                       &werr)) {
+                win_log(WIN_LOG_ERROR,
+                        "print: out file write failed (err %lu)",
+                        (unsigned long)werr);
                 ok = false;
-            } else {
-                fwrite(bytes.data(), 1, bytes.size(), f);
-                fclose(f);
             }
         }
         if (!out_len)
