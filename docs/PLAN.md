@@ -805,6 +805,16 @@ target/scratch. Стресс `test_print_win32/glyph_renderer_threads_isolated`
 `audit_plan_print_fix_threadsafe_glyphs_2026-12-02.md`. Новая находка
 A20 (refcount `s_dw_factory` без синхронизации) — шаг 7.
 
+**Пост-аудит 02.12, шаг 4 (A6) — СДЕЛАНО.** `brd_print_job_cancel` больше
+не берёт page-lock: `pkg`/`job_open` переехали под отдельный
+`cancel_mutex`, Cancel идёт через package target и во время
+блокирующего `Close` (probe A2), `Close` отпускает pkg только после
+возврата. Teardown на UI (правка/замена/выход) не ждёт `Close`.
+План/аудит: `plan_print_fix_cancel_2026-12-02.md`,
+`audit_plan_print_fix_cancel_2026-12-02.md`; `test_print_win32` 16/16,
+fast 58/58. Полная Debug-сборка exe временно блокирована запущенным
+`bred4.exe` (LNK1168), тестовые цели собираются.
+
 **Приёмка:** печать на Microsoft Print to PDF (3 и 100 страниц, footer
 `N / M`, векторный текст), отмена из системного UI, смена тумблеров с
 live-обновлением превью, A4 доезжает до PDF, правка во время задачи →

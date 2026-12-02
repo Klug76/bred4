@@ -153,6 +153,9 @@ HRESULT brd_print_default_ticket(const WCHAR *printer, IStream **out);
 HRESULT brd_print_job_add_page(BrdPrintMachine *m, BrdDCmdList *page,
                                float page_w, float page_h);
 HRESULT brd_print_job_close(BrdPrintMachine *m);      /* blocking */
+
+/* Cancels through the package target without the page/job lock, so it is
+ * safe while another thread sits in the blocking Close. */
 void    brd_print_job_cancel(BrdPrintMachine *m);     /* non-blocking */
 
 /* In-memory IPrintDocumentPackageTarget for headless jobs: streams are

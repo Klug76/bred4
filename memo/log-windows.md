@@ -246,3 +246,15 @@ CreatePrintControl оставлены для триажа.
 **Найдено попутно**: **A20** (P2) — `brd_dw_factory_create/release` мутируют глобальные `s_dw_factory`/`s_dw_factory_refs` без синхронизации; после шага 2 печатная machine может освобождаться на потоке пула. Записано в реестр аудита, фикс — шаг 7.
 
 **Дальше**: шаг 4 — A6 (неблокирующий `brd_print_job_cancel` вне machine-lock).
+
+## 2026-12-02 — Шаг 4 пост-аудита печати: неблокирующий Cancel (A6)
+
+**Ритм**: план/аудит — `docs/notes/plan_print_fix_cancel_2026-12-02.md`, `audit_plan_print_fix_cancel_2026-12-02.md`.
+
+**Что сделано**: в `BrdPrintMachine` указатель `pkg` и флаг `job_open` вынесены под отдельный `cancel_mutex`; `brd_print_job_cancel` больше не берёт page-lock (`m->lock`), а под cancel_mutex зовёт `pkg->Cancel()` только для открытого job. `brd_print_job_begin`/`begin_named` публикуют новый pkg и `job_open = true` в критическом сечении; `brd_print_job_close` после возврата блокирующего `Close` (под m->lock) снимает `job_open` и отпускает pkg под cancel_mutex; `destroy` делает то же для pkg. Порядок локов — `m->lock` → `cancel_mutex` (begin/close), cancel берёт только cancel_mutex — инверсии нет. Контракт зафиксирован в `win_d2d_print.h`.
+
+**Зачем**: A6 — teardown на UI (правка во время задачи, замена документа, закрытие окна) звал cancel, который ждал page-lock, удерживаемый `Close` (~10 с на 100 стр.); UI замирал. Probe A2 подтверждает: Cancel с другого потока во время Close возвращает S_OK за ~0.5 мс и валит job.
+
+**Проверки**: компиляция объектов и `test_print_win32` 16/16 (job_cancel_and_reuse), `test.bat fast` 58/58. Полный линк exe не выполнен: на машине запущен чужой `bred4.exe` (PID 2820, LNK1168) — не закрывал; тестовые цели собраны отдельно. Ручной сценарий «правка во время 100 стр.» — в приёмку.
+
+**Дальше**: шаг 5 — A8 (direct-путь: ошибка `brd_print_default_ticket` = exit 1, не NULL ticket).

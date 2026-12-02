@@ -1099,7 +1099,9 @@ CMake: отдельные object libs (`bred4_print_objs`, `bred4_print_fe_objs`
   блокирующий (~10 с на 100 стр.), D2D-сериализация локом на страницу
   (SINGLE_THREADED factory + print-мьютекс); общий глифовый движок
   (`brd_dw_draw_grid_text`) держит пер-поточное состояние (target и
-  scratch) в `thread_local`, поэтому экран и печать не пересекаются.
+  scratch) в `thread_local`, поэтому экран и печать не пересекаются;
+  Cancel идёт через package target под отдельным cancel-мьютексом и не
+  ждёт блокирующий `Close`.
 - **UI**: `File → Print`; пункт `File → Print Preview` отсутствует (preview —
   часть системного flyout; удалён решением 01.12). Пустой документ — пункты
   серые. Job settings (бумага/копии/принтер) не персистятся; `BrdPrintStyle`
