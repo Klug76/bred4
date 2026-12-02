@@ -126,8 +126,9 @@ struct PageDims {
 };
 
 /* Print job context — the shared_ptr pool callbacks copy at entry
- * (threading contract §5.1). UI-only control-plane fields sit next to
- * the pool-shared ones; they are touched on one thread at a time. */
+ * (threading contract §5.1). Control-plane fields are UI-owned; event
+ * handlers that may run off the UI thread only queue teardown, and
+ * submitted/cancel/closed are atomic. */
 struct PrintJobContext {
     PrintJobContext() = default;
     ~PrintJobContext()
@@ -171,7 +172,7 @@ struct PrintJobContext {
     std::atomic<bool>                            mismatch{ false };
     std::atomic<bool>                            job_started{ false };
     std::atomic<bool>                            revoked{ false };
-    bool                                         submitted = false;
+    std::atomic<bool>                            submitted{ false };
     bool                                         persisted = false;
 
     /* UI-only control plane */
@@ -221,10 +222,12 @@ const float kA4W = (float)(210.0 / 25.4 * 96.0);
 const float kA4H = (float)(297.0 / 25.4 * 96.0);
 const UINT32 kTimerSession = 1;
 const UINT kPrintDispatch = WM_APP + 20;
-/* Idle watchdog: a flyout that keeps sending callbacks is never cut off;
- * a session whose events stopped (lost completion) frees its machine and
- * clones after this many idle milliseconds. */
-const ULONGLONG kSessionIdleMs = 15 * 60 * 1000;
+/* A session without a task (flyout open, Print not pressed) gets a short
+ * idle cap so a closed flyout cannot block the next Ctrl+P. A session
+ * with a task is closed by Completed; the long backstop only covers a
+ * lost completion. */
+const ULONGLONG kNoTaskIdleMs = 2 * 60 * 1000;
+const ULONGLONG kSessionBackstopMs = 60 * 60 * 1000;
 const wchar_t *kToggleMono = L"bred4Monochrome";
 const wchar_t *kToggleNums = L"bred4PageNumbers";
 
@@ -531,15 +534,17 @@ static std::shared_ptr<LayoutEntry> ensure_layout(
         return build_and_publish(ctx, dims);
     }
     auto done = std::make_shared<std::promise<bool>>();
+    std::weak_ptr<PrintJobContext> weak(ctx);
     {
         std::lock_guard<std::mutex> g(ctx->queue_mutex);
-        ctx->queue.push_back([ctx, dims, done]() {
-            if (ctx->closed.load(std::memory_order_relaxed)
-                || ctx->cancel.load(std::memory_order_relaxed)) {
+        ctx->queue.push_back([weak, dims, done]() {
+            auto c = weak.lock();
+            if (!c || c->closed.load(std::memory_order_relaxed)
+                || c->cancel.load(std::memory_order_relaxed)) {
                 done->set_value(false);
                 return;
             }
-            build_and_publish(ctx, dims);
+            build_and_publish(c, dims);
             done->set_value(true);
         });
     }
@@ -958,6 +963,9 @@ static void print_session_teardown(std::shared_ptr<PrintJobContext> ctx,
                                    const char *why,
                                    bool window_being_destroyed);
 
+static void teardown_async(const std::shared_ptr<PrintJobContext> &ctx,
+                           const char *why);
+
 static HRESULT on_print_task_requested(
     const std::shared_ptr<PrintJobContext> &ctx,
     wgp::IPrintTaskRequestedEventArgs *args)
@@ -999,6 +1007,30 @@ static HRESULT on_print_task_requested(
         return FAILED(hr) ? hr : E_FAIL;
     }
 
+    ctx->task_handler = Callback<abi::ITypedEventHandler<
+        wgp::PrintTask *, wgp::PrintTaskCompletedEventArgs *>>(
+        [weak](wgp::IPrintTask *, wgp::IPrintTaskCompletedEventArgs *a)
+            -> HRESULT {
+            auto sess = weak.lock();
+            wgp::PrintTaskCompletion completion = wgp::PrintTaskCompletion_Failed;
+            if (a)
+                a->get_Completion(&completion);
+            win_log(WIN_LOG_INFO, "print: task completion %d",
+                    (int)completion);
+            if (!sess) return S_OK;
+            if (completion == wgp::PrintTaskCompletion_Submitted)
+                sess->submitted.store(true, std::memory_order_relaxed);
+            teardown_async(sess, "task completion");
+            return S_OK;
+        }).Get();
+    if (!ctx->task_handler
+        || FAILED(ctx->task->add_Completed(ctx->task_handler.Get(),
+                                           &ctx->task_token))) {
+        win_log(WIN_LOG_ERROR, "print: add_Completed failed");
+        teardown_async(ctx, "task init failed");
+        return E_FAIL;
+    }
+
     ComPtr<wgp::IPrintTask2> task2;
     if (SUCCEEDED(ctx->task.As(&task2)) && task2)
         task2->put_IsPreviewEnabled(TRUE);
@@ -1007,6 +1039,7 @@ static HRESULT on_print_task_requested(
     if (FAILED(hr) || !ctx->options_core) {
         win_log(WIN_LOG_ERROR, "print: task options hr=0x%08lX",
                 (unsigned long)hr);
+        teardown_async(ctx, "task init failed");
         return FAILED(hr) ? hr : E_FAIL;
     }
 
@@ -1105,25 +1138,6 @@ static HRESULT on_print_task_requested(
                 (unsigned long)hr);
     }
 
-    ctx->task_handler = Callback<abi::ITypedEventHandler<
-        wgp::PrintTask *, wgp::PrintTaskCompletedEventArgs *>>(
-        [weak](wgp::IPrintTask *, wgp::IPrintTaskCompletedEventArgs *a)
-            -> HRESULT {
-            auto sess = weak.lock();
-            wgp::PrintTaskCompletion completion = wgp::PrintTaskCompletion_Failed;
-            if (a)
-                a->get_Completion(&completion);
-            win_log(WIN_LOG_INFO, "print: task completion %d",
-                    (int)completion);
-            if (!sess) return S_OK;
-            if (completion == wgp::PrintTaskCompletion_Submitted)
-                sess->submitted = true;
-            print_session_teardown(sess, "task completion", false);
-            return S_OK;
-        }).Get();
-    if (FAILED(ctx->task->add_Completed(ctx->task_handler.Get(),
-                                        &ctx->task_token)))
-        win_log(WIN_LOG_ERROR, "print: add_Completed failed");
     return S_OK;
 }
 
@@ -1136,12 +1150,26 @@ static void print_session_teardown(std::shared_ptr<PrintJobContext> ctx,
                                    const char *why,
                                    bool window_being_destroyed)
 {
+    if (ctx->closed.load(std::memory_order_relaxed))
+        return;
     win_log(WIN_LOG_INFO, "print: teardown (%s)", why);
     if (s_sess == ctx)
         s_sess = NULL;
     ctx->closed = true;
-    if (!ctx->submitted)
+    if (!ctx->submitted.load(std::memory_order_relaxed))
         ctx->cancel = true;
+    {
+        std::deque<std::function<void ()>> pending;
+        {
+            std::lock_guard<std::mutex> g(ctx->queue_mutex);
+            pending.swap(ctx->queue);
+        }
+        while (!pending.empty()) {
+            std::function<void ()> f = std::move(pending.front());
+            pending.pop_front();
+            f();
+        }
+    }
     persist_style(ctx);
     if (!ctx->revoked) {
         ctx->revoked = true;
@@ -1152,7 +1180,7 @@ static void print_session_teardown(std::shared_ptr<PrintJobContext> ctx,
         if (ctx->task && ctx->task_token.value)
             ctx->task->remove_Completed(ctx->task_token);
     }
-    if (!ctx->submitted)
+    if (!ctx->submitted.load(std::memory_order_relaxed))
         brd_print_job_cancel(ctx->machine);   /* breaks a live job */
     HWND wnd = ctx->msg_wnd.exchange(nullptr);
     if (wnd) {
@@ -1178,13 +1206,45 @@ static void print_session_teardown(std::shared_ptr<PrintJobContext> ctx,
     }
 }
 
+static void teardown_async(const std::shared_ptr<PrintJobContext> &ctx,
+                           const char *why)
+{
+    if (!ctx || ctx->closed.load(std::memory_order_relaxed))
+        return;
+    if (GetCurrentThreadId() == ctx->ui_tid) {
+        print_session_teardown(ctx, why, false);
+        return;
+    }
+    HWND wnd = ctx->msg_wnd.load(std::memory_order_relaxed);
+    if (!wnd) {
+        win_log(WIN_LOG_ERROR, "print: teardown without a message window");
+        return;
+    }
+    std::weak_ptr<PrintJobContext> weak(ctx);
+    {
+        std::lock_guard<std::mutex> g(ctx->queue_mutex);
+        ctx->queue.push_back([weak, why]() {
+            auto c = weak.lock();
+            if (c && !c->closed.load(std::memory_order_relaxed))
+                print_session_teardown(c, why, false);
+        });
+    }
+    if (!PostMessageW(wnd, kPrintDispatch, 0, 0))
+        win_log(WIN_LOG_ERROR, "print: teardown dispatch failed");
+}
+
 static void print_session_tick(const std::shared_ptr<PrintJobContext> &ctx)
 {
     if (ctx->closed.load(std::memory_order_relaxed))
         return;
     const ULONGLONG idle = GetTickCount64()
         - ctx->last_activity.load(std::memory_order_relaxed);
-    if (idle >= kSessionIdleMs) {
+    if (idle >= kSessionBackstopMs) {
+        print_session_teardown(ctx, "session backstop timeout", false);
+        return;
+    }
+    if (!ctx->task && !ctx->job_started.load(std::memory_order_relaxed)
+        && idle >= kNoTaskIdleMs) {
         print_session_teardown(ctx, "session idle timeout", false);
         return;
     }
@@ -1325,8 +1385,15 @@ bool win_print_show(HWND owner, BrdDoc *doc, const WCHAR *doc_name,
         return false;
     }
     if (s_sess) {
-        win_log(WIN_LOG_INFO, "print: session already active");
-        return false;
+        if (s_sess->closed.load(std::memory_order_relaxed)
+            || !s_sess->show_action) {
+            std::shared_ptr<PrintJobContext> stale = s_sess;
+            s_sess = NULL;
+            print_session_teardown(stale, "stale session replaced", false);
+        } else {
+            win_log(WIN_LOG_INFO, "print: session already active");
+            return false;
+        }
     }
     BrdPrintMachine *machine = brd_print_machine_create();
     if (!machine) {
@@ -1427,10 +1494,11 @@ bool win_print_show(HWND owner, BrdDoc *doc, const WCHAR *doc_name,
         DestroyWindow(wnd);
         return false;
     }
+    s_sess = ctx;
 
     ctx->show_handler =
         Callback<abi::IAsyncOperationCompletedHandler<bool>>(
-            [](abi::IAsyncOperation<bool> *op, abi::AsyncStatus status)
+            [weak](abi::IAsyncOperation<bool> *op, abi::AsyncStatus status)
                 -> HRESULT {
                 boolean shown = FALSE;
                 HRESULT op_hr = E_FAIL;
@@ -1439,19 +1507,35 @@ bool win_print_show(HWND owner, BrdDoc *doc, const WCHAR *doc_name,
                 win_log(WIN_LOG_INFO,
                         "print: show ui status %d shown %d (hr 0x%08lX)",
                         (int)status, (int)shown, (unsigned long)op_hr);
+                auto c = weak.lock();
+                if (!c || c->closed.load(std::memory_order_relaxed))
+                    return S_OK;
+                if (status != abi::AsyncStatus::Completed
+                    || FAILED(op_hr) || !shown)
+                    teardown_async(c, "show ui failed");
                 return S_OK;
             }).Get();
+    if (!ctx->show_handler) {
+        win_log(WIN_LOG_ERROR, "print: show handler failed");
+        teardown_async(ctx, "show handler failed");
+        return false;
+    }
     hr = g_interop->ShowPrintUIForWindowAsync(
         owner, IID_PPV_ARGS(&ctx->show_action));
     if (FAILED(hr) || !ctx->show_action) {
         win_log(WIN_LOG_ERROR, "print: ShowPrintUIForWindowAsync hr=0x%08lX",
                 (unsigned long)hr);
-        DestroyWindow(wnd);
+        teardown_async(ctx, "show ui failed");
         return false;
     }
-    ctx->show_action->put_Completed(ctx->show_handler.Get());
-
-    s_sess = ctx;
+    if (FAILED(ctx->show_action->put_Completed(ctx->show_handler.Get()))) {
+        win_log(WIN_LOG_ERROR, "print: put_Completed failed");
+        teardown_async(ctx, "show ui failed");
+        return false;
+    }
+    if (ctx->closed.load(std::memory_order_relaxed)
+        || !ctx->msg_wnd.load(std::memory_order_relaxed))
+        return false;
     SetTimer(wnd, kTimerSession, 1000, NULL);
     win_log(WIN_LOG_INFO, "print: session started (font %.1f DIP, cell %.2f)",
             (double)font_px, (double)cw);
