@@ -296,6 +296,11 @@ bool dims_from_options(IInspectable *options, PageDims *out)
     dims_from_desc(desc.PageSize.Width, desc.PageSize.Height,
                    desc.ImageableRect.X, desc.ImageableRect.Y,
                    desc.ImageableRect.Width, desc.ImageableRect.Height, out);
+    win_log(WIN_LOG_DEBUG,
+            "print: options page %.1fx%.1f imageable %.1fx%.1f",
+            (double)desc.PageSize.Width, (double)desc.PageSize.Height,
+            (double)desc.ImageableRect.Width,
+            (double)desc.ImageableRect.Height);
     return true;
 }
 

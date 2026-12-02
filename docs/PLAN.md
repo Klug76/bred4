@@ -944,9 +944,16 @@ Win7-safe, без поиска в cwd/PATH); `win_log.c` включает helper
 `GetSystemDirectoryW`. Debug, `test_print_win32` 16/16, fast 58/58.
 
 **Итог серии 10–15b — СДЕЛАНО 02.12.** Финальный `gate.bat`: 59/59 +
-perf 3/3. Осталось ручное: снапшот-политика, flyout/watchdog,
-tid-проба (A24), большой документ + бумага, direct-ошибка страницы,
-чек-лист диапазонов; Release/Asan — по указанию автора.
+perf 3/3. Ручная GUI-проверка 02.12: снапшот-политика (187 стр., правка
+во время job не попала в PDF, `printing the snapshot`, `Submitted`);
+закрытие flyout без печати → `Completed(Canceled)` + повторный Ctrl+P
+сразу; tid-проба A24 — control-plane UI, data-путь пул (маршалинг не
+нужен); Legal на 187-страничном документе — preview/PDF 154 страницы
+612×1008 pt, без `relayout wait timed out`; direct `--out` — exit 0,
+PDF 4 страницы Letter, `win_file_write_atomic`. Осталось: pre-start
+тост/отмена (GUI-модалка недостижима, только синтетика), системный
+Cancel во время job, 2-мин idle/60-мин backstop, чек-лист диапазонов;
+Release/Asan — по указанию автора.
 
 **Приёмка:** печать на Microsoft Print to PDF (3 и 100 страниц, footer
 `N / M`, векторный текст), отмена из системного UI, смена тумблеров с

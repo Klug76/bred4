@@ -85,7 +85,7 @@ A19 — частично (шаги 8–9); A14 (preview с диапазонам�
 | A21 | P1 | `win_print.cpp:468,633-638,1051-1056,1152` | `option_handler` ставит `mismatch` и глушит тик; `build_and_publish` клонирует живой `src_doc`, relayout после правки печатает новое содержимое; нет `job_started` | исправлено (шаг 10, 02.12): замороженный `ctx->snapshot`, `content_version` в `LayoutEntry`/поиске, `job_started` перед `job_begin`, mismatch-блок удалён |
 | A22 | P1 | `win_print.cpp:643-699,1545-1548` | при ошибке paint/AddPage job закрывался частичным; пустой `job_pages` создавал пустой job; direct `Close` без Cancel | исправлено (шаг 11, 02.12): ranges/`job_pages` до `begin`, пусто → `E_INVALIDARG`, `page_failed` сильнее успешного `Close`, Cancel перед Close в flyout/direct, `ERROR_PRINT_CANCELLED` |
 | A23 | P1/P2 | `win_print.cpp:949-1087,1283-1286,1386-1405,224` | `add_Completed` после `get_Options`; show только логирует; busy не различает мёртвую сессию; `DestroyWindow` без revoke; 15-мин cap | исправлено (шаг 12, 02.12): early `add_Completed`, `teardown_async` (weak queue), show-failure teardown, `submitted` atomic, stale-busy по `show_action`, 2 мин без задачи + 60 мин backstop |
-| A24 | P2 | `win_print.cpp` control-plane handlers | аффинность потоков не подтверждена логами; маршалинг проектировать нельзя | лог tid добавлен (шаг 13, 02.12): `PrintTaskRequested`/`SourceRequested`/`OptionChanged`/`Completed`/`ShowUI`/`GetPreviewPageCollection`/`MakeDocument`/`Paginate`/`MakePage`/dispatch/timer/teardown; ручная проба за автором |
+| A24 | P2 | `win_print.cpp` control-plane handlers | аффинность потоков не подтверждена логами; маршалинг проектировать нельзя | проверено (шаг 13, 02.12): `PrintTaskRequested`/`SourceRequested`/`OptionChanged`/`Completed`/`ShowUI`/dispatch/timer/teardown — UI (`is_ui=1`); `GetPreviewPageCollection`/`Paginate`/`MakePage`/`MakeDocument` — поток пула (`is_ui=0`); маршалинг не требуется, `teardown_async` остаётся страховкой |
 | A25 | P2 | `win_print.cpp:519-535,633-638` | `ensure_layout` ждёт 1,5 с и может `PostMessage(NULL)`; `MakeDocument` не сверяет геометрию options | исправлено (шаг 14, 02.12): 30-с цикл с closed/cancel/msg_wnd, hoisted future, `dims_from_options` + `JOB_PAGE_APPLICATION_DEFINED`, relayout в MakeDocument, publish-recheck |
 | A26 | P3 | `win_print_spans.c:31-44` | out-параметры пишутся до проверки; `end - start` без guard; `n == 0` смешивает plain и сбой | исправлено (шаг 15a, 02.12): `BrdPrintSpansResult` (`OK`/`NO_LEXER`/`ERROR`), guard до записи, `end <= start` skip, `n == 0` = OK, тесты plain/tabs/NULL |
 | A28 | P3 | `win_print.cpp:1557-1577,1325-1327,1482-1484`; `win_d2d_print.cpp:908-953,1047-1056` | не проверялись Seek/Read/fwrite/fclose; одинаковые тосты для layout/пустого; preview без Clear; `FakeXpsTarget::factory_` uninitialized | исправлено (шаг 15a, 02.12): проверки I/O, `win_file_write_atomic` (fs policy), разные сообщения, белый `Clear`, `factory_ = nullptr`, explicit nullptr, ветки option_handler |
@@ -506,3 +506,15 @@ fast 58/58. Шага 8: полный гейт `gate.bat` — 59/59 + perf 3/3;
 приёмка снапшот-политики — за автором. План серии:
 `docs/notes/plan_print_snapshot_series_2026-12-02.md`; аудит плана:
 `docs/notes/audit_plan_print_snapshot_series_2026-12-02.md`.
+
+**Серия 10–15b и GUI-приёмка 02.12.** Финальный `gate.bat`: 59/59 +
+perf 3/3. GUI-прогон: снапшот-политика (187 стр., правка во время job
+не попала в PDF, `printing the snapshot`, `Submitted`); закрытие
+flyout без печати → `Completed(Canceled)`, повторный Ctrl+P сразу;
+tid-проба A24 — control-plane UI, data-путь пул (маршалинг не нужен);
+Legal на 187-стр. документе — preview/PDF 154 страницы 612×1008 pt,
+без `relayout wait timed out`; direct `--out` — exit 0, PDF 4 стр.
+Letter, `win_file_write_atomic`. Остаток: pre-start тост/отмена
+(GUI-модалка недостижима), системный Cancel во время job, 2-мин idle/
+60-мин backstop, чек-лист диапазонов (A14), A15; Release/Asan — по
+указанию автора.
