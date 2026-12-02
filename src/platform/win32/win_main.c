@@ -1,5 +1,6 @@
 #include "win_main_internal.h"
 #include "win_main_split.h"
+#include "win_cli.h"
 #include "win_dlg_settings.h"
 #include "win_dlg_goto.h"
 #include "win_prefs.h"
@@ -257,6 +258,7 @@ static void dir_name_only(const WCHAR *path, WCHAR out[MAX_PATH])
 
 static void update_title(void)
 {
+    if (!g_main) return;
     WCHAR buf[MAX_PATH + 64];
     WCHAR path[MAX_PATH] = L"NoName";
     if (g_session.meta.path[0]) {
@@ -298,38 +300,11 @@ static void print_style_persist(void *ud, const BrdPrintStyle *style)
     win_prefs_set(&v);
 }
 
-/* CLI print state (--print / --print-exit plus the print-option
- * overrides); read by print_flow and the message-loop return value.
- * bw/nums are tri-state: -1 unset (the [print] pref wins). printer
- * switches to the silent direct path (no flyout); out captures the
- * job output (MS Print to PDF: a real PDF file). */
-static struct {
-    WCHAR path[MAX_PATH];
-    bool exit_after;
-    int exit_code;
-    int bw;     /* -1 unset, 0 off, 1 on (--bw / --no-bw)          */
-    int nums;   /* -1 unset, 0 off, 1 on (--[no-]page-numbers)     */
-    WCHAR printer[MAX_PATH];
-    WCHAR out[MAX_PATH];
-    bool has_pages;          /* --pages A-B (direct path only)          */
-    uint32_t pages_first, pages_last;
-} g_cli_print;
-
-/* --print-exit: the print session has run its course (task completed
- * and the show operation settled, or a teardown door fired); close the
- * app through the normal WM_CLOSE path and remember the exit code. */
-static void cli_print_session_done(void *ud, int submitted)
-{
-    (void)ud;
-    g_cli_print.exit_code = submitted ? 0 : 1;
-    win_log(WIN_LOG_INFO, "print: cli session done, exit code %d",
-            g_cli_print.exit_code);
-    app_close_request();
-}
-
 /* The light palette both print paths use (paper is white: the dark
- * theme's ink is invisible on it — p1.pdf lesson). */
-static void print_build_colors(BrdPrintColors *pc, BrdPrintStyle *st)
+ * theme's ink is invisible on it — p1.pdf lesson). cli (may be NULL)
+ * carries the CLI print overrides; bw/nums are tri-state. */
+static void print_build_colors(BrdPrintColors *pc, BrdPrintStyle *st,
+                               const WinCliOptions *cli)
 {
     BrdTheme theme;
     win_theme_init(&theme, WIN_THEME_LIGHT);
@@ -341,31 +316,106 @@ static void print_build_colors(BrdPrintColors *pc, BrdPrintStyle *st)
     pc->footer = theme_color(theme.dim);
     pc->syntax = sync_palette;
     pc->syntax_count = BRD_LEX_SYNTAX_COUNT;
-    st->monochrome = g_cli_print.bw >= 0 ? g_cli_print.bw != 0
-                                         : win_prefs_get()->print_monochrome;
-    st->page_numbers = g_cli_print.nums >= 0 ? g_cli_print.nums != 0
-                                             : win_prefs_get()->print_page_numbers;
+    const WinSettings *prefs = win_prefs_get();
+    st->monochrome = cli && cli->bw >= 0 ? cli->bw != 0
+                                        : prefs->print_monochrome;
+    st->page_numbers = cli && cli->nums >= 0 ? cli->nums != 0
+                                            : prefs->print_page_numbers;
 }
 
+/* Editor-menu print: the system flyout, prefs style, toggles persist. */
 static void print_flow(void)
 {
     if (!win_session_has_text(&g_session)) return;
 
     BrdPrintColors pc;
     BrdPrintStyle st;
-    print_build_colors(&pc, &st);
+    print_build_colors(&pc, &st, NULL);
 
     /* print pages are measured in 96 dpi DIPs */
     const float font_px = (float)g_ui.font_pt * 96.0f / 72.0f;
-    const bool started = win_print_show(
-        g_main, g_session.doc, g_session.meta.path, &pc, font_px, &st,
-        print_style_persist,
-        g_cli_print.exit_after ? cli_print_session_done : NULL, NULL);
-    if (g_cli_print.exit_after && !started) {
-        /* the session never started: nothing would close the app */
-        g_cli_print.exit_code = 1;
-        app_close_request();
+    win_print_show(g_main, g_session.doc, g_session.meta.path, &pc, font_px,
+                   &st, print_style_persist, NULL);
+}
+
+static void cli_log_issue(const WinCliIssue *issue)
+{
+    switch (issue->kind) {
+    case WIN_CLI_ISSUE_UNKNOWN_FLAG:
+        win_log(WIN_LOG_WARN, "cli: unknown flag %ls", issue->arg);
+        break;
+    case WIN_CLI_ISSUE_EXTRA_ARG:
+        win_log(WIN_LOG_WARN, "cli: unexpected argument %ls", issue->arg);
+        break;
+    case WIN_CLI_ISSUE_MISSING_VALUE:
+        win_log(WIN_LOG_WARN, "cli: %ls without a value", issue->arg);
+        break;
+    case WIN_CLI_ISSUE_BAD_PAGES:
+        win_log(WIN_LOG_WARN, "cli: bad --pages value %ls", issue->arg);
+        break;
+    case WIN_CLI_ISSUE_VALUE_TOO_LONG:
+        win_log(WIN_LOG_WARN, "cli: argument too long");
+        break;
+    case WIN_CLI_ISSUE_PRINT_WITHOUT_PRINTER:
+        win_log(WIN_LOG_WARN, "cli: --print without --printer");
+        break;
+    case WIN_CLI_ISSUE_OUT_WITHOUT_PRINTER:
+        win_log(WIN_LOG_WARN, "cli: --out without --printer");
+        break;
+    case WIN_CLI_ISSUE_PAGES_WITHOUT_PRINTER:
+        win_log(WIN_LOG_WARN, "cli: --pages without --printer");
+        break;
+    case WIN_CLI_ISSUE_OPTION_WITHOUT_PRINT:
+        win_log(WIN_LOG_WARN, "cli: %ls without --print", issue->arg);
+        break;
     }
+}
+
+static void cli_parse_command_line(WinCliParse *out)
+{
+    memset(out, 0, sizeof *out);
+    int argc = 0;
+    LPWSTR *argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    if (!argv) {
+        out->fatal = true;
+        win_log(WIN_LOG_ERROR, "cli: command line parse failed (err %lu)",
+                GetLastError());
+        return;
+    }
+    win_cli_parse(argc, argv, out);
+    for (int i = 0; i < out->issue_count; i++)
+        cli_log_issue(&out->issues[i]);
+    if (out->fatal)
+        win_log(WIN_LOG_ERROR, "cli: invalid print command, exit 1");
+    LocalFree(argv);
+}
+
+/* Headless direct print: no window, no message loop, no recovery/MRU. */
+static int cli_print_direct(const WinCliOptions *cli)
+{
+    win_log(WIN_LOG_INFO, "cli: headless print, path %ls, printer %ls",
+            cli->print_path, cli->printer);
+    win_ui_init(&g_ui, win_prefs_get(), false, false);
+    if (!doc_load_enc(cli->print_path, BRD_ENC_AUTO)) {
+        win_log(WIN_LOG_ERROR, "cli: print load failed");
+        return 1;
+    }
+    if (!win_session_has_text(&g_session)) {
+        win_log(WIN_LOG_ERROR, "cli: nothing to print");
+        return 1;
+    }
+
+    BrdPrintColors pc;
+    BrdPrintStyle st;
+    print_build_colors(&pc, &st, cli);
+    const float font_px = (float)g_ui.font_pt * 96.0f / 72.0f;
+    const BrdPrintPageRange range = { cli->pages_first, cli->pages_last };
+    const bool ok = win_print_direct(
+        g_session.doc, g_session.meta.path, &pc, font_px, &st, cli->printer,
+        cli->out[0] ? cli->out : NULL,
+        cli->has_pages ? &range : NULL);
+    win_log(WIN_LOG_INFO, "cli: headless exit %d", ok ? 0 : 1);
+    return ok ? 0 : 1;
 }
 
 /* Hidden child carrying the canonical document path: another instance
@@ -1356,29 +1406,6 @@ static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         app_close_request();
         return 0;
 
-    case BRED4WM_CLI_PRINT:
-        /* --print: the document is loaded, the window is shown */
-        win_log(WIN_LOG_INFO, "cli: print requested");
-        if (g_cli_print.printer[0]) {
-            BrdPrintColors pc;
-            BrdPrintStyle st;
-            print_build_colors(&pc, &st);
-            const float font_px = (float)g_ui.font_pt * 96.0f / 72.0f;
-            const BrdPrintPageRange range = { g_cli_print.pages_first,
-                                              g_cli_print.pages_last };
-            const bool ok = win_print_direct(
-                g_session.doc, g_session.meta.path, &pc, font_px, &st,
-                g_cli_print.printer, g_cli_print.out[0] ? g_cli_print.out
-                                                        : NULL,
-                g_cli_print.has_pages ? &range : NULL);
-            g_cli_print.exit_code = ok ? 0 : 1;
-            if (g_cli_print.exit_after)
-                app_close_request();
-        } else {
-            print_flow();
-        }
-        return 0;
-
     case BRED4WM_ESCAPE:
         /* bare Esc at the pane level: the open find widget owns the
          * first level, only then does the window close */
@@ -1607,10 +1634,25 @@ int APIENTRY wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
     (void)cmdline;
 
     win_log_init();
-    bool system_dark = win_dark_init();
-    bool high_contrast = win_dark_high_contrast();
     win_session_init(&g_session);
     win_prefs_load();
+    brd_oom_set_hook(app_oom_report);
+
+    WinCliParse cli;
+    cli_parse_command_line(&cli);
+    const WinCliMode cli_mode = win_cli_mode(&cli);
+    if (cli_mode == WIN_CLI_MODE_ERROR) {
+        app_shutdown();
+        return 1;
+    }
+    if (cli_mode == WIN_CLI_MODE_PRINT) {
+        const int code = cli_print_direct(&cli.opts);
+        app_shutdown();
+        return code;
+    }
+
+    bool system_dark = win_dark_init();
+    bool high_contrast = win_dark_high_contrast();
     {
         static const int backend[WIN_RENDER_AUTO + 1] = {
             BRD_RENDER_BACKEND_D2D,
@@ -1634,7 +1676,6 @@ int APIENTRY wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
         .prefs_save         = find_prefs_save,
         .dialog_buttons     = dlg_buttons,
     });
-    brd_oom_set_hook(app_oom_report);
     LARGE_INTEGER pt0;
     QueryPerformanceCounter(&pt0);
 #define PROF_TMARK(name)                                                  \
@@ -1727,119 +1768,13 @@ int APIENTRY wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
 
     SetTimer(g_main, EVICT_TIMER, EVICT_PERIOD_MS, evict_timer_proc);
 
-    /* command line: a file name plus --print/--print-exit; the path is
-     * kept because activation/recovery run before any document exists */
-    WCHAR cli_path[MAX_PATH] = L"";
-    int argc = 0;
-    LPWSTR *argv = CommandLineToArgvW(GetCommandLineW(), &argc);
-    if (argv) {
-        if (argc >= 2 && argv[1][0] && argv[1][0] != L'-') {
-            wcsncpy(cli_path, argv[1], MAX_PATH - 1);
-            cli_path[MAX_PATH - 1] = 0;
-        }
-        for (int i = 1; i < argc; i++) {
-            if (_wcsicmp(argv[i], L"--print-exit") == 0) {
-                g_cli_print.exit_after = true;
-            } else if (_wcsicmp(argv[i], L"--bw") == 0) {
-                g_cli_print.bw = 1;
-            } else if (_wcsicmp(argv[i], L"--no-bw") == 0) {
-                g_cli_print.bw = 0;
-            } else if (_wcsicmp(argv[i], L"--page-numbers") == 0) {
-                g_cli_print.nums = 1;
-            } else if (_wcsicmp(argv[i], L"--no-page-numbers") == 0) {
-                g_cli_print.nums = 0;
-            } else if (_wcsicmp(argv[i], L"--pages") == 0) {
-                /* "A-B", "A" (one page) or "A-" (to the end) */
-                if (i + 1 < argc && argv[i + 1][0] != L'-') {
-                    const WCHAR *v = argv[i + 1];
-                    const WCHAR *dash = wcschr(v, L'-');
-                    const WCHAR *end = v + wcslen(v);
-                    const WCHAR *p = v;
-                    uint32_t a = 0, b = 0;
-                    bool ok = true;
-                    while (p < (dash ? dash : end) && *p >= L'0'
-                           && *p <= L'9')
-                        a = a * 10 + (uint32_t)(*p++ - L'0');
-                    if (p != (dash ? dash : end)) ok = false;
-                    if (ok && dash) {
-                        p = dash + 1;
-                        while (p < end && *p >= L'0' && *p <= L'9')
-                            b = b * 10 + (uint32_t)(*p++ - L'0');
-                        if (p != end) ok = false;
-                        if (!b) b = UINT32_MAX;   /* "A-" = to the end */
-                    } else if (ok) {
-                        b = a;
-                    }
-                    if (ok && a > 0) {
-                        g_cli_print.has_pages = true;
-                        g_cli_print.pages_first = a;
-                        g_cli_print.pages_last = b;
-                        i++;
-                    } else {
-                        win_log(WIN_LOG_WARN,
-                                "cli: bad --pages value %ls, ignored", v);
-                        i++;
-                    }
-                } else {
-                    win_log(WIN_LOG_WARN,
-                            "cli: --pages without a range, ignored");
-                }
-            } else if (_wcsicmp(argv[i], L"--printer") == 0) {
-                if (i + 1 < argc && argv[i + 1][0] != L'-') {
-                    wcsncpy(g_cli_print.printer, argv[i + 1], MAX_PATH - 1);
-                    g_cli_print.printer[MAX_PATH - 1] = 0;
-                    i++;
-                } else {
-                    win_log(WIN_LOG_WARN,
-                            "cli: --printer without a name, ignored");
-                }
-            } else if (_wcsicmp(argv[i], L"--out") == 0) {
-                if (i + 1 < argc && argv[i + 1][0] != L'-') {
-                    wcsncpy(g_cli_print.out, argv[i + 1], MAX_PATH - 1);
-                    g_cli_print.out[MAX_PATH - 1] = 0;
-                    i++;
-                } else {
-                    win_log(WIN_LOG_WARN,
-                            "cli: --out without a file, ignored");
-                }
-            } else if (_wcsicmp(argv[i], L"--print") == 0) {
-                if (i + 1 < argc && argv[i + 1][0] != L'-') {
-                    wcsncpy(g_cli_print.path, argv[i + 1], MAX_PATH - 1);
-                    g_cli_print.path[MAX_PATH - 1] = 0;
-                    i++;   /* the path belongs to --print */
-                } else {
-                    win_log(WIN_LOG_WARN,
-                            "cli: --print without a file path, ignored");
-                }
-            } else if (argv[i][0] == L'-' && argv[i][1] == L'-') {
-                win_log(WIN_LOG_WARN, "cli: unknown flag %ls, ignored",
-                        argv[i]);
-            }
-        }
-        if (g_cli_print.path[0]) {
-            /* --print wins over the plain open-file argument */
-            wcsncpy(cli_path, g_cli_print.path, MAX_PATH - 1);
-            cli_path[MAX_PATH - 1] = 0;
-        }
-        if (g_cli_print.out[0] && !g_cli_print.printer[0])
-            win_log(WIN_LOG_WARN,
-                    "cli: --out without --printer, ignored");
-        if (g_cli_print.has_pages && !g_cli_print.printer[0])
-            win_log(WIN_LOG_WARN,
-                    "cli: --pages without --printer, ignored");
-        LocalFree(argv);
-    }
+    const WCHAR *cli_path = cli.opts.open_path;
 
     bool child_mode = false;
     int restored = 0;
     bool primary_restored = false;
 
-    if (g_cli_print.path[0]) {
-        /* print mode: no forwarding to another instance — it cannot
-         * print on our behalf (no cross-instance IPC) */
-        win_log(WIN_LOG_INFO, "cli: print mode, path %ls%s",
-                cli_path, g_cli_print.exit_after ? " --print-exit" : "");
-    } else if (cli_path[0] && activate_existing(cli_path)) {
+    if (cli_path[0] && activate_existing(cli_path)) {
         win_log(WIN_LOG_INFO, "activate: exiting");
         app_shutdown();
         return 0;
@@ -1952,11 +1887,6 @@ int APIENTRY wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
     if (!child_mode) SetFocus(g_active_pane);
     recovery_toast(restored, primary_restored, child_mode);
 
-    /* CLI print starts inside the message loop: the session's timers
-     * and the system flyout need a running loop */
-    if (g_cli_print.path[0])
-        PostMessageW(g_main, BRED4WM_CLI_PRINT, 0, 0);
-
     MSG msg;
     BOOL got;
     while ((got = GetMessageW(&msg, NULL, 0, 0)) > 0) {
@@ -1971,7 +1901,5 @@ int APIENTRY wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
     win_find_destroy();
     app_shutdown();
     if (got < 0) return 1;          /* GetMessage error: msg is undefined */
-    if (g_cli_print.path[0] && g_cli_print.exit_after)
-        return g_cli_print.exit_code;
     return (int)msg.wParam;
 }

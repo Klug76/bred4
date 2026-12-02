@@ -151,6 +151,27 @@ uint64_t brd_print_page_count(const BrdPrintLayout *l)
     return (l->rows + rpp - 1) / rpp;
 }
 
+bool brd_print_resolve_range(uint64_t page_count,
+                             const BrdPrintPageRange *req,
+                             uint64_t *first, uint64_t *last)
+{
+    if (!first || !last) return false;
+    *first = 0;
+    *last = 0;
+    if (page_count == 0) return false;
+    if (!req || req->last == 0) {
+        *first = 1;
+        *last = page_count;
+        return true;
+    }
+    uint64_t f = req->first < 1 ? 1 : req->first;
+    uint64_t l = req->last > page_count ? page_count : req->last;
+    if (f > page_count || l < f) return false;
+    *first = f;
+    *last = l;
+    return true;
+}
+
 bool brd_print_row_at(BrdPrintLayout *l, uint64_t page,
                       uint32_t index, BrdWrapRow *out)
 {

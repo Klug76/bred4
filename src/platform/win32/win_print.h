@@ -40,19 +40,13 @@ bool win_print_available(void);
  * false (logged) when the session did not start: unavailable, busy,
  * machine/font failure or nothing printable. doc_name is the window
  * title (a plain file name); colors and style come from the caller
- * (current theme + [print] prefs). style_changed fires with the final
+ * (light palette + [print] prefs). style_changed fires with the final
  * published style on every teardown door (task completion, owner close,
- * timeout + mismatch) so toggled options persist. session_done (may be
- * NULL) fires once when the session has run its course: task completed
- * and the show operation settled (checked by the session tick, up to a
- * 1 s late), or on the timeout/mismatch teardown doors; submitted is
- * nonzero for PrintTaskCompletion_Submitted. ud is passed to both
- * callbacks. */
+ * timeout + mismatch) so toggled options persist; ud is passed to it. */
 bool win_print_show(HWND owner, BrdDoc *doc, const WCHAR *doc_name,
                     const BrdPrintColors *colors, float font_px,
                     const BrdPrintStyle *style,
                     void (*style_changed)(void *ud, const BrdPrintStyle *s),
-                    void (*session_done)(void *ud, int submitted),
                     void *ud);
 
 /* Silent direct print to a named installed printer (CLI/automation;

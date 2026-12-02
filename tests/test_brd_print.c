@@ -417,4 +417,59 @@ UTEST_F(PrintFixture, ModeratePagination)
     close_doc(doc);
 }
 
+UTEST(PrintRange, AllPages)
+{
+    uint64_t first = 0, last = 0;
+    ASSERT_TRUE(brd_print_resolve_range(5, NULL, &first, &last));
+    ASSERT_EQ((uint64_t)1, first);
+    ASSERT_EQ((uint64_t)5, last);
+
+    const BrdPrintPageRange whole = { 2, 0 };
+    ASSERT_TRUE(brd_print_resolve_range(5, &whole, &first, &last));
+    ASSERT_EQ((uint64_t)1, first);
+    ASSERT_EQ((uint64_t)5, last);
+
+    ASSERT_TRUE(brd_print_resolve_range(1, NULL, &first, &last));
+    ASSERT_EQ((uint64_t)1, first);
+    ASSERT_EQ((uint64_t)1, last);
+}
+
+UTEST(PrintRange, ClampsToDocument)
+{
+    uint64_t first = 0, last = 0;
+    BrdPrintPageRange r = { 2, 9 };
+    ASSERT_TRUE(brd_print_resolve_range(5, &r, &first, &last));
+    ASSERT_EQ((uint64_t)2, first);
+    ASSERT_EQ((uint64_t)5, last);
+
+    r.first = 0;
+    r.last = 3;
+    ASSERT_TRUE(brd_print_resolve_range(5, &r, &first, &last));
+    ASSERT_EQ((uint64_t)1, first);
+    ASSERT_EQ((uint64_t)3, last);
+
+    r.first = 2;
+    r.last = UINT32_MAX;
+    ASSERT_TRUE(brd_print_resolve_range(5, &r, &first, &last));
+    ASSERT_EQ((uint64_t)2, first);
+    ASSERT_EQ((uint64_t)5, last);
+}
+
+UTEST(PrintRange, EmptyIntersection)
+{
+    uint64_t first = 77, last = 88;
+    BrdPrintPageRange r = { 6, 9 };
+    ASSERT_FALSE(brd_print_resolve_range(5, &r, &first, &last));
+    ASSERT_EQ((uint64_t)0, first);
+    ASSERT_EQ((uint64_t)0, last);
+
+    r.first = 4;
+    r.last = 2;
+    ASSERT_FALSE(brd_print_resolve_range(5, &r, &first, &last));
+
+    ASSERT_FALSE(brd_print_resolve_range(0, NULL, &first, &last));
+    ASSERT_FALSE(brd_print_resolve_range(5, NULL, NULL, &last));
+    ASSERT_FALSE(brd_print_resolve_range(5, NULL, &first, NULL));
+}
+
 UTEST_MAIN();
