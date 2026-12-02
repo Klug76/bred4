@@ -58,7 +58,8 @@ fast`; импорт-аудит собранного `build/bred4.exe`. Код п
 | ID | Приоритет | Где | Суть | Статус |
 |---|---|---|---|---|
 | A1 | P0 | `brd_print.c:59`; `win_main.c:68-75,620`; `win_main_save.c:59`; `brd_doc.c:786-787` | layout-клон живёт в `doc->pool`; замена документа уничтожает этот пул | подтверждено кодом |
-| A2 | P1 | `win_d2d_wrap.cpp:322-326,482,519-522,1511-1545`; `win_d2d_print.cpp:310,347` | печать из пула и экран на UI одновременно используют `g_target` и статические scratch-векторы | подтверждено кодом; нужен race-тест/приёмка |
+| A2 | P1 | `win_d2d_wrap.cpp:322-326,482,519-522,1511-1545`; `win_d2d_print.cpp:310,347` | печать из пула и экран на UI одновременно используют `g_target` и статические scratch-векторы | исправлено (шаг 3, 02.12): thread_local + atomic once-лог |
+| A20 | P2 | `win_d2d_wrap.cpp:854-857,883-912` | глобальные `s_dw_factory`/`s_dw_factory_refs` без синхронизации; с шага 2 machine может освобождаться на потоке пула | открыто (шаг 7) |
 | A3 | P1 | `win_print.cpp:1210-1224,984-1020,1071-1078` | message-окно не уничтожается в teardown; `box` держит контекст (machine + клоны) до выхода | подтверждено кодом |
 | A4 | P1 | `win_print.cpp:959-978,1022-1035,1061-1068,211-217` | нет teardown на `Completed`; после `Submitted` сеанс висит 10 с / 5 мин | подтверждено кодом |
 | A5 | P1 | `win_print.cpp:142,941-943,1028-1033`; `win_session.c:284-294,339-363` | `src_doc` сырой; замена/auto-reload документа освобождает его под таймером | подтверждено кодом |
@@ -457,9 +458,12 @@ headless-ядро сеанса (без WinRT) с тестовым seam'ом, л�
 | A3 | исправлено (шаг 2, 02.12) | teardown уничтожает `Bred4PrintCtl` (box отпускает контекст) и чистит `cache`/`current`; утечка machine и клонов на каждую печать снята. План/аудит: `plan_print_fix_lifetime_2026-12-02.md`, `audit_plan_print_fix_lifetime_2026-12-02.md` |
 | A4 | исправлено (шаг 2, 02.12) | `PrintTask.Completed` вызывает teardown (для `Submitted` — без Cancel, `MakeDocument` дорабатывает `Close`); удалены `ui_done` и 10-секундный show-cap, 5-мин cap остался страховкой. Повторный Ctrl+P работает сразу, ложного тоста на правку после печати нет |
 | A5 | исправлено (шаг 2, 02.12) | замена документа идёт через хук `WinSession` → `win_print_session_abort` до `brd_doc_close`; после teardown `s_sess`/таймер/подписки мертвы, `build_and_publish` отсечён `closed` — `src_doc` не читается после освобождения. Тест шва `test_session_win32/ReplaceHookRunsBeforeClose` |
+| A2 | исправлено (шаг 3, 02.12) | `GridGlyphRenderer::g_target` и пять scratch-векторов `DrawGlyphRun` — `thread_local`; `static bool logged` — atomic. Новый стресс `test_print_win32/glyph_renderer_threads_isolated` (две машины, два потока, эталон на каждую машину). План/аудит: `plan_print_fix_threadsafe_glyphs_2026-12-02.md`, `audit_plan_print_fix_threadsafe_glyphs_2026-12-02.md` |
 | A13 | частично (шаг 2) | `preview.Reset()` перенесён под `layout_mutex`; остальная гонка `msg_wnd` снята `std::atomic<HWND>` |
-| A2, A6, A8-A12, A14-A19 | открыто | шаги 3+ (см. «Рекомендуемый порядок работ») |
+| A6, A8-A12, A14-A20 | открыто | шаги 4+ (см. «Рекомендуемый порядок работ») |
 
 Проверки шага 1: Debug-сборка, `test.bat fast` 58/58, `test_brd_print`
 15/15 (включая новый кейс). Шага 2: Debug-сборка, `test.bat fast` 58/58,
-`test_session_win32` и `test_brd_print` — зелёные.
+`test_session_win32` и `test_brd_print` — зелёные. Шага 3: Debug,
+`test_print_win32` 16/16 (новый кейс стабилен на трёх прогонах),
+fast 58/58.

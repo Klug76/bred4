@@ -794,6 +794,17 @@ mismatch остался для правок того же документа. Т
 `plan_print_fix_lifetime_2026-12-02.md`,
 `audit_plan_print_fix_lifetime_2026-12-02.md`; fast 58/58.
 
+**Пост-аудит 02.12, шаг 3 (A2) — СДЕЛАНО.** Общий глифовый движок
+(`brd_dw_draw_grid_text`) больше не делит пер-поточное состояние:
+`GridGlyphRenderer::g_target` и пять scratch-векторов `DrawGlyphRun` —
+`thread_local`, разовый лог цветных слоёв — atomic; общий инстанс
+рендерера без полей. Экран на UI и печать из пула больше не перетирают
+target/scratch. Стресс `test_print_win32/glyph_renderer_threads_isolated`
+(две машины и два потока, эталон на каждую машину). План/аудит:
+`plan_print_fix_threadsafe_glyphs_2026-12-02.md`,
+`audit_plan_print_fix_threadsafe_glyphs_2026-12-02.md`. Новая находка
+A20 (refcount `s_dw_factory` без синхронизации) — шаг 7.
+
 **Приёмка:** печать на Microsoft Print to PDF (3 и 100 страниц, footer
 `N / M`, векторный текст), отмена из системного UI, смена тумблеров с
 live-обновлением превью, A4 доезжает до PDF, правка во время задачи →
