@@ -815,6 +815,16 @@ A20 (refcount `s_dw_factory` без синхронизации) — шаг 7.
 fast 58/58. Полная Debug-сборка exe временно блокирована запущенным
 `bred4.exe` (LNK1168), тестовые цели собираются.
 
+**Пост-аудит 02.12, шаг 5 (A8) — СДЕЛАНО.** `win_print_direct` при
+ошибке `brd_print_default_ticket` пишет hr, показывает тост и
+завершается до создания package target (CLI exit 1); NULL ticket больше
+не доходит до драйвера. `brd_print_job_begin_named` требует непустой
+ticket (`E_POINTER`), контракт `win_d2d_print.h` обновлён; assert в
+`test_print_win32/invalid_args_null`. План/аудит:
+`plan_print_fix_ticket_2026-12-02.md`,
+`audit_plan_print_fix_ticket_2026-12-02.md`; полная Debug-сборка,
+`test_print_win32` 16/16, fast 58/58.
+
 **Приёмка:** печать на Microsoft Print to PDF (3 и 100 страниц, footer
 `N / M`, векторный текст), отмена из системного UI, смена тумблеров с
 live-обновлением превью, A4 доезжает до PDF, правка во время задачи →

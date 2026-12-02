@@ -65,7 +65,7 @@ fast`; импорт-аудит собранного `build/bred4.exe`. Код п
 | A5 | P1 | `win_print.cpp:142,941-943,1028-1033`; `win_session.c:284-294,339-363` | `src_doc` сырой; замена/auto-reload документа освобождает его под таймером | подтверждено кодом |
 | A6 | P1 | `win_print.cpp:999`; `win_d2d_print.cpp:699-715,717-726` | `Cancel()` ждёт mutex, удерживаемый `Close()` (~10 с) на UI-потоке | исправлено (шаг 4, 02.12): отдельный `cancel_mutex` + `job_open`, page-lock не берётся |
 | A7 | P1 | `win_print.cpp:130-133,399-405`; `brd_print.c:40-46,126-134`; `win_main.c:1594,1608-1611` | `brd_doc_close`/`flo_free` на пуле в общий пул; пул уничтожается без quiesce | подтверждено кодом |
-| A8 | P1 | `win_print.cpp:1370-1376`; `win_d2d_print.h:136-146` | при ошибке ticket печать продолжается с NULL (документированный крэш драйвера) | подтверждено кодом; нужен принтер без ticket-провайдера |
+| A8 | P1 | `win_print.cpp:1370-1376`; `win_d2d_print.h:136-146` | при ошибке ticket печать продолжается с NULL (документированный крэш драйвера) | исправлено (шаг 5, 02.12): direct завершается ошибкой, `_named` требует ticket (`E_POINTER`) |
 | A9 | P2 | `win_print.cpp:221-231,1343` | direct-путь всегда A4, бумага принтера из DEVMODE не читается | подтверждено кодом; проверить на Letter |
 | A10 | P2 | `win_print.cpp:412-453,447-452`; plan §2.3 | таймаут relayout возвращает старую геометрию, `Paginate` отвечает S_OK (план: ошибка) | подтверждено кодом |
 | A11 | P2 | `win_log.c:273-306`; `win_d2d_print.cpp:505,712`; `win_print.cpp:537` | `win_log` без синхронизации вызывается из пула (FILE*/g_size/ротация) | подтверждено кодом |
@@ -460,8 +460,9 @@ headless-ядро сеанса (без WinRT) с тестовым seam'ом, л�
 | A5 | исправлено (шаг 2, 02.12) | замена документа идёт через хук `WinSession` → `win_print_session_abort` до `brd_doc_close`; после teardown `s_sess`/таймер/подписки мертвы, `build_and_publish` отсечён `closed` — `src_doc` не читается после освобождения. Тест шва `test_session_win32/ReplaceHookRunsBeforeClose` |
 | A2 | исправлено (шаг 3, 02.12) | `GridGlyphRenderer::g_target` и пять scratch-векторов `DrawGlyphRun` — `thread_local`; `static bool logged` — atomic. Новый стресс `test_print_win32/glyph_renderer_threads_isolated` (две машины, два потока, эталон на каждую машину). План/аудит: `plan_print_fix_threadsafe_glyphs_2026-12-02.md`, `audit_plan_print_fix_threadsafe_glyphs_2026-12-02.md` |
 | A6 | исправлено (шаг 4, 02.12) | `pkg`/`job_open` под отдельным `cancel_mutex`; `brd_print_job_cancel` не берёт page-lock, поэтому не ждёт блокирующий `Close`; `Close` отпускает pkg только после возврата. План/аудит: `plan_print_fix_cancel_2026-12-02.md`, `audit_plan_print_fix_cancel_2026-12-02.md` |
+| A8 | исправлено (шаг 5, 02.12) | `win_print_direct` при ошибке `brd_print_default_ticket` логирует hr, показывает тост и выходит до package target; `brd_print_job_begin_named` требует непустой ticket (`E_POINTER`); assert в `invalid_args_null`. План/аудит: `plan_print_fix_ticket_2026-12-02.md`, `audit_plan_print_fix_ticket_2026-12-02.md` |
 | A13 | частично (шаг 2) | `preview.Reset()` перенесён под `layout_mutex`; остальная гонка `msg_wnd` снята `std::atomic<HWND>` |
-| A8-A12, A14-A20 | открыто | шаги 5+ (см. «Рекомендуемый порядок работ») |
+| A9-A12, A14-A20 | открыто | шаги 6+ (см. «Рекомендуемый порядок работ») |
 
 Проверки шага 1: Debug-сборка, `test.bat fast` 58/58, `test_brd_print`
 15/15 (включая новый кейс). Шага 2: Debug-сборка, `test.bat fast` 58/58,
@@ -469,4 +470,5 @@ headless-ядро сеанса (без WinRT) с тестовым seam'ом, л�
 `test_print_win32` 16/16 (новый кейс стабилен на трёх прогонах),
 fast 58/58. Шага 4: Debug (полная сборка exe временно блокирована
 запущенным `bred4.exe` — LNK1168; тестовые цели собраны), `test_print_win32`
-16/16, fast 58/58.
+16/16, fast 58/58. Шага 5: полная Debug-сборка (exe освобождён),
+`test_print_win32` 16/16, fast 58/58.

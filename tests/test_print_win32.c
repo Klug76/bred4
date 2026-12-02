@@ -690,6 +690,8 @@ UTEST(print, invalid_args_null)
     ASSERT_EQ((HRESULT)E_POINTER, brd_print_mem_target_create(NULL));
     ASSERT_EQ((HRESULT)E_POINTER, brd_print_mem_target_data(NULL, NULL, NULL));
     ASSERT_EQ((HRESULT)E_POINTER, brd_print_job_begin(g_m, NULL, 300.0f));
+    ASSERT_EQ((HRESULT)E_POINTER, brd_print_job_begin_named(
+        g_m, L"no such printer", L"job", NULL, NULL, 300.0f));
     ASSERT_EQ((HRESULT)E_POINTER, brd_print_job_add_page(g_m, NULL, 1, 1));
 
     brd_print_page_release(NULL);
