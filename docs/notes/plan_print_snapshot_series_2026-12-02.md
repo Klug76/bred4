@@ -4,7 +4,10 @@
 `gate.bat` — 59/59 + perf 3/3. Основание:
 `docs/notes/handoff_print_snapshot_policy_2026-12-02.md`, аудит
 `docs/notes/audit_print_win32_2026-12-02.md`, чек-лист
-`docs/notes/checklist_print_ranges_2026-12-02.md`.
+`docs/notes/checklist_print_ranges_2026-12-02.md`. Аудит плана:
+`docs/notes/audit_plan_print_snapshot_series_2026-12-02.md` — принят с
+правками (заморозка снапшота, `job_started` перед `job_begin`,
+`page_failed`, состояние show/task, `n == 0` — норма).
 
 Ритм прежний: на каждый шаг — план → аудит плана → реализация; после
 шага `build.bat Debug` + `test.bat fast`; в конце серии `gate.bat`.
@@ -41,12 +44,12 @@ Release/Asan — только по явному указанию автора. �
 
 | № | Шаг | Приоритет | Зависит от | Зачем в этом порядке |
 |---|-----|-----------|------------|----------------------|
-| 1 | 10. Снапшот-политика и баг `mismatch` | P1 | — | Решение автора и продуктовое поведение; тик перестаёт быть единственным обработчиком правки |
+| 1 | 10. Снапшот-политика, заморозка снапшота и баг `mismatch` | P1 | — | Решение автора; без заморозки relayout клонирует живой документ и ломает обещание «печатается снапшот» |
 | 2 | 11. Не отправлять усечённое задание | P1 | — | Независимый путь ошибок; после него job всегда либо целый, либо отменён |
 | 3 | 12. Дыры жизненного цикла и watchdog | P1/P2 | 10 | `Completed`/show/teardown должны быть закрыты до лог-пробы аффинности |
 | 4 | 13. Аффинность потоков control-plane | P2 | 12 | Сначала измерение tid; маршалинг — только по факту |
 | 5 | 14. `ensure_layout` и геометрия в `MakeDocument` | P2 | 12 | Нужен стабильный таймер/teardown; правка зависит от `job_started` |
-| 6 | 15a. Spans/direct IO/preview/мелочи | P3 | 11 | Ошибки spans должны валить страницу, а не печатать её без цвета |
+| 6 | 15a. Spans/direct IO/preview/мелочи | P3 | 11 | Spans enum с plain-fallback: `n == 0` — норма, а не ошибка |
 | 7 | 15b. `LoadLibraryEx` для system DLL | P3 | — | Изолированный хелпер и импорт-аудит, не смешивать с логикой печати |
 
 Шаги 10 и 11 можно делать в любом порядке; 12 идёт после 10, потому что
@@ -66,9 +69,16 @@ Release/Asan — только по явному указанию автора. �
 - `option_handler` (`1028-1059`) при расхождении версии ставит
   `mismatch = true` и делает `return S_OK` (`1051-1056`).
 - `print_session_tick` (`1142-1159`) обрабатывает правку только при
-  `!ctx->mismatch` (`1152`). После `option_handler` `mismatch` уже true,
-  поэтому тик никогда не отменяет и не показывает тост — это P1-баг:
-  «тихая отмена» не срабатывает, а job продолжает печать.
+  `!ctx->mismatch` (`1152`). Обычная правка без `OptionChanged` тиком
+  ловится; но после `OptionChanged` с расхождением версии `mismatch`
+  уже true, и тик навсегда перестаёт отменять/тостить — это P1-баг
+  пути «правка + тумблер», а не «тик не работает всегда».
+- `build_and_publish` (`451-487`) клонирует живой `ctx->src_doc`
+  (`468`). `Paginate`/`ensure_layout` после правки строят layout из
+  нового содержимого; ключ `LayoutEntry` (`200-209`) и `quant_key`
+  (`334-344`) содержат только геометрию, без `content_version`.
+  Поэтому обещание «печатается снапшот, снятый при открытии сеанса»
+  сейчас не выполняется, как только нужен relayout.
 - `win_session` хук замены документа (`win_print_session_abort`,
   `1416-1421`) остаётся отдельной дверью и в этой политике не меняется.
 
@@ -76,17 +86,45 @@ Release/Asan — только по явному указанию автора. �
 
 1. В `PrintJobContext` добавить
    `std::atomic<bool> job_started{ false };` рядом с `cancel`/`closed`.
-2. В `MakeDocument` выставить `job_started = true` после проверок
-   `closed/cancel` и `touch_session`, но до загрузки `current`/`style`
-   (то есть на входе в `MakeDocument`, до любых проверок наличия
-   layout/style). Цикл страниц продолжает проверять **только**
-   `cancel`: системный Cancel, teardown, закрытие окна и замена
-   документа по-прежнему останавливают job.
-3. Удалить из `option_handler` весь блок проверки версии/mismatch
+2. **Заморозить снапшот.** Добавить в контекст
+   `std::shared_ptr<LayoutEntry> snapshot;` — первый layout, построенный
+   в `win_print_show` на A4 (он же пиннится, чтобы LRU его не вытеснил).
+   В `build_and_publish` выбирать источник:
+   ```cpp
+   BrdDoc *src = ctx->snapshot
+       ? brd_print_layout_doc(ctx->snapshot->layout)
+       : ctx->src_doc;
+   BrdPrintLayout *layout = brd_print_layout_create(src, &g, &hooks,
+                                                     win_vmem_ops());
+   ```
+   Первый вызов (`snapshot == NULL`) идёт от `src_doc`; в
+   `win_print_show` после успешного `build_and_publish` выполнить
+   `ctx->snapshot = entry;`. Все последующие relayout'ы клонируют
+   неизменяемый клон, а не живой документ. `win_print_direct` relayout'ов
+   не делает, ему заморозка не нужна.
+3. **Версия в ключе.** Добавить `uint32_t version` в `LayoutEntry`;
+   заполнять `brd_print_content_version(layout)`. В `ensure_layout`
+   считать совпадением только `version == ctx->snapshot_version`;
+   в `build_and_publish` после создания проверять версию и при
+   расхождении логировать ERROR и уничтожать entry (не публиковать).
+   Это страховка на случай, если заморозка где-то обойдена.
+4. **Порядок `MakeDocument`:**
+   проверки `closed/cancel` → `doc_package_target` → загрузка
+   `entry`/`style` → проверка `entry->version == snapshot_version`
+   (иначе `E_ABORT`) → чтение options/dims и `ensure_layout` (шаг 14) →
+   перечитывание `entry` → `page_count` → `read_ranges`/`job_pages` →
+   проверка пустого списка (шаг 11) → `job_started = true` → `job_begin`
+   → цикл страниц (проверяет только `cancel`) → `Close`.
+   `job_started` ставится **непосредственно перед** `job_begin`, а не на
+   входе: провал target/layout/style/relayout/ranges не должен глушить
+   предстартовую отмену. Цикл страниц и `Close` по-прежнему проверяют
+   только `cancel` (системный Cancel, teardown, закрытие окна, замена
+   документа).
+5. Удалить из `option_handler` весь блок проверки версии/mismatch
    (`1051-1056`). Публикация стиля и `invalidate_preview` для
    тумблеров остаются: тумблер во время job меняет только preview,
    job печатает стиль, снятый в `MakeDocument` на входе.
-4. `print_session_tick`:
+6. `print_session_tick`:
    ```cpp
    ctx->mismatch = true;
    if (ctx->job_started.load(std::memory_order_relaxed)) {
@@ -97,8 +135,14 @@ Release/Asan — только по явному указанию автора. �
    win_toast_show(L"Document changed. Printing canceled.");
    print_session_teardown(ctx, "document changed", false);
    ```
-5. `job_started` не сбрасывается вручную: живёт до конца контекста;
+7. `job_started` не сбрасывается вручную: живёт до конца контекста;
    повторный Ctrl+P создаёт новый `PrintJobContext`.
+8. **Гонка 1 Гц.** Правка между последним тиком и входом в
+   `MakeDocument` может не дать тоста/отмены: тик ещё не увидел
+   расхождение, а `MakeDocument` уже начал job. Снапшот при этом
+   консистентен (заморожен), поэтому печатать безопасно; окно <1 с
+   принимается и документируется в аудите, cross-thread чтение
+   `src_doc->content_version` с пула не добавляем.
 
 Поведение по дверям — таблица §0 handoff: правка до старта —
 `mismatch` + тост + teardown; после старта — только INFO-лог, job
@@ -116,6 +160,8 @@ cancel.
   тоста «Printing canceled» нет; в логе строка «document changed during
   the job; printing the snapshot»; job завершается `Submitted`.
 - Правка при открытом flyout до Print → прежний тост и отмена.
+- Правка + смена бумаги в flyout до Print → layout строится из
+  замороженного снапшота, не из правленого документа.
 - Системный Cancel во время job → job останавливается (не игнорируется).
 - Повторный Ctrl+P после завершения работает.
 
@@ -128,14 +174,20 @@ cancel.
   отмена + тост; после старта `MakeDocument` правка не отменяет —
   печатается снапшот, изменение только в логе».
 - `docs/PLAN.md` M8.5: статус шага.
-- `docs/ARCHITECTURE.md` §13 (`1090-1105`) и
-  `docs/notes/design_print_threading_2026-12-01.md` §1/§5.2: старый
-  контракт «mismatch → Cancel + тост» заменить на снапшот-политику.
-- Аудит: новый ID A21 «правка после старта job» — статус после
-  реализации.
+- `docs/ARCHITECTURE.md` §13 (`1066`) и
+  `docs/notes/design_print_threading_2026-12-01.md` §4/§5.2: старый
+  контракт «mismatch → Cancel + тост» заменить на снапшот-политику;
+  зафиксировать, что ключ layout'а — `(content_version, geom)`, а
+  relayout'ы строятся из замороженного клона.
+- `src/platform/win32/win_print.h:42-46`: убрать «content mismatch» из
+  списка дверей `style_changed`; после старта job mismatch не делает
+  teardown.
+- Аудит: новый ID A21 «правка после старта job и заморозка снапшота» —
+  статус после реализации.
 
-**Выход:** поведение по таблице §0; fast/gate зелёные; в логе ровно
-одна INFO-строка на правку во время job, без повторных тостов.
+**Выход:** поведение по таблице §0; relayout не читает живой документ;
+fast/gate зелёные; в логе ровно одна INFO-строка на правку во время
+job, без повторных тостов.
 
 ## 4. Шаг 11 — не отправлять усечённое задание
 
@@ -155,19 +207,37 @@ cancel.
 
 ### 4.2. Правки
 
-1. `MakeDocument`: прочитать `ranges` и собрать `job_pages` **до**
-   `brd_print_job_begin`; если `pages.empty()` — `win_log(WIN_LOG_WARN,
-   "print: job has no pages")` и `return E_INVALIDARG` без `begin`.
-2. Ввести `bool canceled = false;`. В ветке `ctx->cancel` вызвать
-   `brd_print_job_cancel` и выставить `canceled = true`; при
-   `FAILED(add_hr)` от paint/AddPage вызвать `Cancel`, только если
-   `!canceled` (без двойного Cancel и двойного лога). `Close`
-   вызывается всегда после цикла; возврат — ошибка `Close`, иначе
-   `add_hr`.
-3. `win_print_direct`: при ошибке страницы вызвать
-   `brd_print_job_cancel(machine)` **до** `brd_print_job_close`;
-   убрать ветку «release the broken job» без Cancel.
-4. Заменить литерал на `HRESULT_FROM_WIN32(ERROR_PRINT_CANCELLED)` в
+1. **Порядок `MakeDocument`** (совместно с шагом 14): options → dims →
+   `ensure_layout` → перечитывание `entry` → `page_count` →
+   `read_ranges`/`job_pages` → проверка пустого списка → `job_started`
+   → `job_begin`. `job_pages` должен строиться по **новому** `entry`,
+   иначе диапазоны у старого конца документа станут пустыми/сдвинутся.
+2. Если `pages.empty()` — `win_log(WIN_LOG_WARN, "print: job has no
+   pages")` и `return E_INVALIDARG` **до** `job_begin` и до
+   `job_started`. Это fatal-ошибка `MakeDocument`: после появления
+   `teardown_async` (шаг 12) поставить teardown, чтобы не ждать
+   60-минутный backstop при потерянном `Completed`; до шага 12 —
+   осознанно полагаться на completion/backstop.
+3. Ввести `bool canceled = false;` и `bool page_failed = false;`.
+   В ветке `ctx->cancel` вызвать `brd_print_job_cancel` и выставить
+   `canceled = true`; при `FAILED(add_hr)` от paint/AddPage —
+   `page_failed = true` и `Cancel`, если
+   `!canceled && !ctx->cancel.load(...)` (teardown мог уже отменить job
+   во время paint/AddPage; двойной Cancel и двойной лог не нужны).
+   `Close` вызывается всегда после цикла. Возврат:
+   `page_failed ? add_hr : (FAILED(hr_close) ? hr_close : add_hr)`.
+   Успешный `Close` **не** делает частичное задание успешным.
+4. `win_print_direct`: ввести `bool page_failed = false;`; при ошибке
+   страницы вызвать `brd_print_job_cancel(machine)` **до**
+   `brd_print_job_close`; убрать ветку «release the broken job» без
+   Cancel. После Close:
+   ```cpp
+   ok = SUCCEEDED(hr) && !page_failed;
+   ```
+   и при `!ok` не писать `--out` (файл не открывать), даже если
+   поздний Cancel проиграл гонку и Close вернул `S_OK`. В лог — факт
+   гонки `Cancel`/`Close`.
+5. Заменить литерал на `HRESULT_FROM_WIN32(ERROR_PRINT_CANCELLED)` в
    `win_d2d_print.cpp` и в комментарии заголовка (SDK: ошибка 63 =
    `0x3F`; проверено).
 
@@ -176,14 +246,17 @@ cancel.
 - `test_print_win32/job_cancel_and_reuse` остаётся: cancel → Close
   падает → машина принимает новый job. Это уже проверяет контракт
   Cancel→Close из probe A2.
-- Добавить в `test_print_win32` кейс на пустой диапазон, если удастся
-  проверить его без frontend-кода: `brd_print_resolve_range` уже
-  тестируется в core; для `job_pages` (static в `win_print.cpp`) шва
-  нет — оставить ручную приёмку через системный UI (диапазон за
-  пределами документа).
-- Опционально (бэклог): фейковый package target, падающий на N-й
-  `AddPage`, чтобы проверить «Close без Cancel не успешен». Mem target
-  уже есть, но production-путь frontend им не покрыт (A15).
+- Добавить в `test_print_win32` кейс на пустой диапазон/`job_pages`,
+  если удастся проверить его без frontend-кода: `brd_print_resolve_range`
+  уже тестируется в core; для `job_pages` (static в `win_print.cpp`)
+  шва нет — либо вынести чистую функцию в тестируемое место, либо
+  оставить ручную приёмку через системный UI (диапазон за пределами
+  документа).
+- Фейковый package target, падающий на N-й `AddPage`, — не бэклог, а
+  желаемый тест P1: он проверяет, что `page_failed` сильнее успешного
+  `Close` и что частичный поток не пишется в `--out`. Если fake
+  требует отдельного шва, добавить test-only фабрику в
+  `win_d2d_print.h`/`test_print_win32.c` (mem target уже есть).
 - Ручная приёмка: direct-печать на принтер с ошибкой страницы (или
   `--out` с заведомо сломанным target) — job отменён, не отправлен
   частичным; пустой `--pages` — exit 1 до `begin`.
@@ -194,11 +267,15 @@ cancel.
   реализации.
 - T16: добавить, что пустой диапазон в flyout — ошибка задания, а не
   пустой job.
+- `docs/notes/checklist_print_ranges_2026-12-02.md` сценарий 5:
+  out-of-range selection теперь даёт `E_INVALIDARG` до `begin`, а не
+  «0 страниц в MakeDocument».
 - `PLAN.md` M8.5: статус шага.
 
-**Выход:** ни один путь ошибки не отправляет частичное задание;
-пустой диапазон — `E_INVALIDARG` без `begin`; direct при ошибке
-страницы делает Cancel→Close.
+**Выход:** ни один путь ошибки не отправляет частичное задание и не
+пишет частичный `--out`; пустой диапазон — `E_INVALIDARG` без `begin`;
+direct при ошибке страницы делает Cancel→Close и возвращает false даже
+при успешном Close.
 
 ## 5. Шаг 12 — дыры жизненного цикла и watchdog
 
@@ -227,56 +304,76 @@ cancel.
    void teardown_async(const std::shared_ptr<PrintJobContext> &ctx,
                        const char *why)
    ```
-   если `GetCurrentThreadId() == ctx->ui_tid` — вызвать teardown сразу;
-   иначе положить задачу в `ctx->queue` под `queue_mutex` и
-   `PostMessage(ctx->msg_wnd, kPrintDispatch, 0, 0)`; при NULL
-   `msg_wnd` — лог и выход (сессия уже без окна).
+   если `ctx->closed` — no-op; если
+   `GetCurrentThreadId() == ctx->ui_tid` — вызвать teardown сразу;
+   иначе положить в `ctx->queue` задачу, захватившую **`weak_ptr`**
+   (не сильный `shared_ptr`, иначе контекст держит сам себя), и
+   `PostMessage(ctx->msg_wnd.load(), kPrintDispatch, 0, 0)`.
+   При NULL `msg_wnd` или неудачном `PostMessage` — лог и выход
+   (weak-capture не даёт цикла; задача доживёт до drain в teardown).
 2. `on_print_task_requested`: создать `task_handler` и вызвать
    `add_Completed` **сразу после** `CreatePrintTask`, до
-   `put_IsPreviewEnabled` и `get_Options`. При любой ошибке после
-   создания task (options, details, toggle, `add_Completed`) —
-   `teardown_async(ctx, "task init failed")` и вернуть ошибку, чтобы
-   не осталась задача без completion и без teardown. `task_handler`
-   сам вызывает `teardown_async`, а не teardown напрямую (на случай
-   не-UI потока — см. шаг 13).
+   `put_IsPreviewEnabled` и `get_Options`. Fatal — только
+   `CreatePrintTask`, `get_Options`, `add_Completed`; при их провале
+   `teardown_async(ctx, "task init failed")` и вернуть ошибку.
+   `put_IsPreviewEnabled`, `put_MediaSize`, page-range options,
+   `PrintTaskOptionDetails`, `CreateToggleOption`, `add_OptionChanged`
+   остаются best-effort: ошибка логируется, печать продолжается с
+   дефолтами (не отключать печать на системах без option-details).
+   `task_handler` сам вызывает `teardown_async`, а не teardown
+   напрямую (на случай не-UI потока — см. шаг 13); `submitted` сделать
+   `std::atomic<bool>`, чтобы запись из handler'а и чтение в UI-teardown
+   не были гонкой.
 3. `show_handler`: захватить `weak_ptr`; при
    `status != abi::Completed || FAILED(op_hr) || !shown` —
    `teardown_async(ctx, "show ui failed")`. Если `ctx->closed` — no-op.
-   После `put_Completed` проверить `ctx->closed`: handler мог
-   выполниться синхронно и уже уничтожить контекст; в этом случае
-   `win_print_show` возвращает false и **не** присваивает `s_sess`.
-4. Busy-ветка `win_print_show`: если `s_sess->task` пуст —
-   `print_session_teardown(s_sess, "stale session replaced", false)` и
-   продолжить новый сеанс; если task есть — лог
-   `session already active` (при желании тост) и `return false`.
-5. После успешного `add_PrintTaskRequested` присвоить `s_sess = ctx`
-   сразу (до show); все последующие отказы (включая ошибку
+   Проверять `Callback.Get()`, `show_action` и результат
+   `put_Completed`: при провале handler не придёт, поэтому сразу
+   teardown, а не ждать backstop.
+4. Порядок `s_sess`: присвоить `s_sess = ctx` после успешного
+   `add_PrintTaskRequested`, до создания show-action. После
+   `put_Completed` проверить `ctx->closed`/`ctx->msg_wnd`: handler мог
+   выполниться синхронно и уже уничтожить окно/контекст; тогда
+   `win_print_show` возвращает false и не вызывает `SetTimer` на
+   уничтоженном окне.
+5. Busy-ветка `win_print_show`: **не** считать пустой `task` признаком
+   мёртвой сессии — это нормальный flyout до нажатия Print. Заменять
+   сессию только если она явно мертва (`s_sess->closed`) или не имеет
+   `show_action` (show не создавался/провалился); иначе лог
+   `session already active` и `return false`. Живой flyout не рвать.
+6. После `add_PrintTaskRequested` все отказы (включая ошибку
    `ShowPrintUIForWindowAsync`) проводить через teardown/revoke, без
    отдельного `DestroyWindow` после teardown. Отказы до подписки
    (`source`, `GetForWindow`) остаются с `DestroyWindow`: подписки ещё
-   нет.
-6. Watchdog: `kNoTaskIdleMs = 2 * 60 * 1000` вместо `kSessionIdleMs`;
+   нет. В `print_session_teardown` добавить ранний `if (ctx->closed)
+   return;`, обменять/выполнить `ctx->queue` при `closed=true`, чтобы
+   разрешить ожидающие promise, и не вызывать `DestroyWindow` повторно.
+7. Watchdog: `kNoTaskIdleMs = 2 * 60 * 1000` вместо `kSessionIdleMs`;
    idle-teardown только при `!ctx->task && !job_started`; при живой
    задаче сессию закрывает `Completed`, owner close или замена
    документа. `last_activity`/`touch_session` остаются.
-   Длинный backstop 60 минут — принято автором 02.12:
+   **Tradeoff:** flyout без задачи, не приславший ни одного callback
+   дольше 2 минут, будет закрыт — это цена устранения 15-минутного
+   зависания; активные действия (preview/тумблеры) обновляют
+   `last_activity`. Длинный backstop 60 минут — принято автором 02.12:
    `kSessionBackstopMs = 60 * 60 * 1000`; при
    `idle >= kSessionBackstopMs` teardown срабатывает независимо от
-   task/job_started (закрывает потерянный `Completed`). Двухминутный
-   idle остаётся только для сессии без задачи; при живой задаче до
-   60 минут сессию закрывает `Completed`, owner close или замена
-   документа.
+   task/job_started (закрывает потерянный `Completed`).
 
 ### 5.3. Приёмка
 
-- Открыть flyout, подождать/полистать — сеанс жив; закрыть без
-  печати — teardown по `Completed(Abandoned)`; повторный Ctrl+P сразу
-  работает.
-- Сессия без задачи (искусственно/после сбоя show) закрывается за
-  2 минуты.
-- В логе нет `session already active` после Cancel.
+- Открыть flyout, полистать/переключить тумблеры — сеанс жив; закрыть
+  без печати — повторный Ctrl+P не должен упираться в
+  `session already active` дольше 2 минут (teardown по idle, если
+  `Completed(Abandoned)` не пришёл).
+- Сессия без задачи и без show-action (искусственно/после сбоя show)
+  закрывается за 2 минуты.
+- В логе нет `session already active` после Cancel (с учётом 2-мин
+  окна).
 - Сбой show (например, закрыть окно во время показа) не оставляет
   подписку и не блокирует повторную печать.
+- Тихий flyout без событий >2 мин закрывается — принятый tradeoff,
+  зафиксировать в логе `session idle timeout`.
 
 ### 5.4. Документация
 
@@ -296,14 +393,18 @@ cancel.
 1. Добавить лог в каждый control-plane handler:
    `GetCurrentThreadId()`, `ctx->ui_tid`, `is_ui` — для
    `PrintTaskRequested`, `SourceRequested`, `OptionChanged`,
-   `Completed`, show-handler. Для сравнения — лог tid в
-   `MakeDocument`/`Paginate`/`MakePage` (ожидается пул).
+   `Completed`, show-handler и `GetPreviewPageCollection`. Для
+   сравнения — лог tid в `MakeDocument`/`Paginate` (ожидается пул);
+   `MakePage` вызывается каждые 6–15 мс, поэтому его tid логировать
+   один раз на сеанс или rate-limit на DEBUG, иначе лог заливается.
+   Также логировать `kPrintDispatch`/`WM_TIMER`, чтобы подтвердить, что
+   очередь control-plane исполняется на UI.
 2. Прогнать вручную: открыть flyout, превью, тумблеры, Print, Cancel,
    закрытие окна; собрать `bred4_dbg.log`. Запуск exe — только с
    разрешения автора.
-3. Если всегда UI — зафиксировать допущение в design §5.1 и, при
-   желании, добавить `assert`/Debug-лог в control-plane; маршалинг не
-   делать.
+3. Если всегда UI — зафиксировать допущение в design §1 (таблица
+   потоков) и, при желании, добавить `assert`/Debug-лог в
+   control-plane; маршалинг не делать.
 4. Если не всегда — отдельный план → аудит маршалинга:
    - UI-only операции (`DestroyWindow`, `SetTimer/KillTimer`,
      `win_prefs_set`, `s_sess`, `task`/`details` ComPtr) — только через
@@ -337,30 +438,43 @@ cancel.
 ### 7.2. Правки
 
 1. `ensure_layout`: вместо одного ожидания — цикл до 30 с с
-   `wait_for(100ms)`; на каждой итерации проверять `closed`/`cancel`;
-   перед `PostMessage` проверять `msg_wnd != NULL` (иначе лог и NULL,
-   без поста в никуда); по таймауту — NULL с логом
+   `wait_for(100ms)`; `future` получить **один раз** до цикла (повторный
+   `get_future()` бросает `future_error`); на каждой итерации проверять
+   `closed`/`cancel`; перед `PostMessage` проверять `msg_wnd != NULL`
+   (иначе лог и NULL, без поста в никуда) и результат `PostMessage`
+   (при неудаче — лог; weak-capture в задаче не даёт цикла, promise
+   разрешится при drain в teardown); по таймауту — NULL с логом
    `print: relayout wait timed out`.
 2. Вынести чтение `PageDims` из options в общий хелпер (сейчас код
    `Paginate` `713-728`); использовать в `Paginate` и `MakeDocument`.
-   В `MakeDocument` после чтения options собрать `quant_key` и
-   сравнить с `entry->key`; при расхождении вызвать
-   `ensure_layout(ctx, dims)`. Если options/`GetPageDescription`
-   недоступны — работать с текущим `entry` (DEBUG-лог), не ломая
-   прямой путь.
-3. После `ensure_layout` перечитать `entry` и `style`; использовать
-   новый `entry` для `page_count`, `dims` и цикла страниц. При NULL —
-   `E_FAIL` (или `E_ABORT`, если `closed/cancel`).
-4. Проверить, что `build_and_publish` из очереди после таймаута не
-   публикует layout для уже закрытого контекста (в лямбде уже есть
-   проверка `closed/cancel`; оставить).
+   В `MakeDocument` для `GetPageDescription` использовать
+   `JOB_PAGE_APPLICATION_DEFINED`, как в `Paginate` (`720-721`), не
+   номер документной страницы. После чтения собрать `quant_key` и
+   сравнить с `entry->key` (плюс `version == snapshot_version`); при
+   расхождении вызвать `ensure_layout(ctx, dims)`. В flyout-пути
+   недоступные options/`GetPageDescription` — `E_FAIL`/`E_ABORT`, **не**
+   работа со старым `entry`: иначе печатается старая бумага (A10).
+3. `style` снимать один раз на входе в `MakeDocument`; после
+   `ensure_layout` перечитывать только `entry` и использовать новый
+   `entry` для `page_count`, `dims` и цикла страниц. При NULL —
+   `E_FAIL` (или `E_ABORT`, если `closed/cancel`). Тумблер во время
+   relayout не должен менять стиль уже начатого job (design §5.2).
+4. `build_and_publish` из очереди после таймаута не должен публиковать
+   layout для закрытого контекста: после создания layout и перед
+   `atomic_store` повторно проверить `closed/cancel` под
+   `layout_mutex`; при закрытом контексте — уничтожить entry.
+5. Снапшот-источник: все relayout'ы строятся из `ctx->snapshot`
+   (замороженный клон шага 10), а не из `src_doc`; в ключ/entry входит
+   `content_version`. Если версия не совпала со `snapshot_version`,
+   `ensure_layout` возвращает NULL.
 
 ### 7.3. Приёмка
 
 - Большой документ, смена бумаги → сразу Print: геометрия совпадает,
   первый `Paginate` не падает по 1,5-с таймауту.
 - В логе нормального большого файла нет `relayout wait timed out`.
-- Повторная печать после смены бумаги использует новый layout.
+- Повторная печать после смены бумаги использует новый layout, но
+  содержимое — замороженный снапшот сеанса, не правки после старта.
 
 ### 7.4. Документация
 
@@ -380,31 +494,40 @@ cancel.
 - `push_span` (`win_print_spans.c:31-32`) вычитает `end - start` без
   защиты: при `end < start` — underflow в `byte_len`. Отбрасывать
   такие спаны до записи.
-- `n == 0` от `brd_lex_line_view` сейчас просто пропускает строку.
+- `n == 0` от `brd_lex_line_view` — **нормальный** результат для
+  plain-текста, пустой и whitespace-строки: `emit()` в
+  `brd_lex_scan_b.h:57-68` выдаёт спаны только для не-plain участков,
+  а `brd_lex_line_view` не различает «нет спанов» и OOM
+  (`brd_lex_b.c:306,316,419`). Поэтому retry/`ERROR` на `n == 0` из
+  первого варианта плана отменён: он пометил бы почти каждую
+  обычную страницу ошибкой и снял бы всю подсветку.
   Принят вариант C: вернуть из `win_print_page_spans` не `bool`, а
   `BrdPrintSpansResult` (`BRD_PRINT_SPANS_OK`,
-  `BRD_PRINT_SPANS_NO_LEXER`, `BRD_PRINT_SPANS_ERROR`).
-  - `NO_LEXER` — документ без лексера/выше лимита: `spans = NULL`,
-    страница печатается plain, без ERROR-лога.
-  - `ERROR` — OOM/сбой lex или `push_span`: ERROR-лог с page/row,
-    `spans = NULL`, страница печатается plain. Текст при этом не
-    теряется (спаны — только подсветка), падение задания из-за
-    косметики отвергнуто.
-  - `n == 0` на непустом слайсе — retry один раз; при повторе `ERROR`.
-    Внутренний буфер `brd_lex_line_view` уже `slice_len + 1`, а
-    `SpanBuf` удваивается, поэтому «удвоение» из внешнего аудита не
-    применимо; повторного вызова и классификации достаточно.
+  `BRD_PRINT_SPANS_NO_LEXER`, `BRD_PRINT_SPANS_ERROR`):
+  - `OK` — страница валидна; `spans` может быть `NULL`/0 (plain,
+    пустая страница) — это не ошибка.
+  - `NO_LEXER` — `!doc->lex`/нет table (язык не подключён или документ
+    выше лимита): `spans = NULL`, plain, без ERROR-лога.
+  - `ERROR` — реально наблюдаемый сбой: `push_span` OOM, `l == NULL`,
+    `page == 0`/out-of-range. ERROR-лог с page/row, `spans = NULL`,
+    страница печатается plain. Текст не теряется (спаны — только
+    подсветка), падение задания из-за косметики отвергнуто.
+  - `n == 0` остаётся `OK`; повторного вызова нет.
 - Вызовы (`MakeDocument:665-669`, `MakePage:794-798`, direct
   `1523-1527`) переключаются с `if (!...)` на разбор результата;
-  `ERROR` не меняет ход печати, только лог. Тест с табами/escape'ами
-  обязателен: подтвердить, что такие строки дают спаны (а не ложный
-  `ERROR`), и что пустая/whitespace-строка не считается сбоем.
+  `ERROR` не меняет ход печати, только лог. Тесты
+  `test_print_win32.c:734,771-782,805,828` обновляются под enum;
+  добавляется регрессия: plain-строка/табы/escape'ы дают `OK` и
+  `n == 0` не считается ошибкой, пустая/whitespace-строка — `OK`,
+  NULL out-параметры не падают.
 
 ### 8.2. Direct I/O
 
-- `win_print_direct` (`1571-1577`): проверять `fwrite` (короткая
-  запись) и `fclose`; при ошибке `ok = false` и удалить частичный
-  файл (`_wremove(out_path)`).
+- `win_print_direct` (`1557-1577`): проверять не только
+  `fwrite`/`fclose`, но и `output->Seek`/`output->Read` (HRESULT и
+  короткие чтения); при любой ошибке `ok = false` и не писать `--out`.
+  `_wremove(out_path)` удаляет частичный файл, но out_path уже
+  перезаписывается по контракту — зафиксировать поведение в комментарии.
 - Разные сообщения: layout не создан (OOM/ошибка) → отдельный тост/лог
   «Print layout failed»; пустой документ → «Nothing to print» (сейчас
   оба пути дают «Nothing to print», `win_print.cpp:1325-1327`,
@@ -413,15 +536,22 @@ cancel.
 ### 8.3. Preview и мелочи
 
 - `brd_print_machine_draw_preview` (`win_d2d_print.cpp:908-953`):
-  `dc->Clear(white)` перед `DrawImage`; при рваном preview — `Flush`
-  до `DrawPage`. Белая заливка страницы в painter (`paint_page`)
-  остаётся обязательной для preview/replay; если её убирать из
-  печати — добавить белый `Clear` в preview/replay и поправить тесты
-  (отдельное решение, не в этом проходе).
+  `dc->Clear(white)` перед `DrawImage` (битмап premultiplied, без
+  очистки поля неопределены). `Flush` не добавляем, пока preview не
+  рвётся: `dc` локален для draw_preview, и `Flush` нужно вызывать до
+  release/return, а не в `DrawPage`. Белая заливка страницы в painter
+  (`paint_page`) остаётся обязательной для preview/replay; если её
+  убирать из печати — отдельное решение с белым `Clear` в
+  preview/replay и правкой тестов.
+- `FakeXpsTarget::factory_` — **реальный** uninitialized-member:
+  user-provided конструктор (`win_d2d_print.cpp:1047-1056`),
+  `new (nothrow) FakeXpsTarget(...)` value-init не применяет,
+  `CoCreateInstance` при ошибке не гарантирует NULL; деструктор и
+  `GetXpsOMFactory` могут разыменовать мусор. Инициализировать
+  `factory_ = nullptr` в списке инициализации.
 - Явные `= nullptr` полям `BrdPrintMachine` (fac/d3d/dev/dw/wic/fmt/
-  pkg/ctl) и **обязательно** `FakeXpsTarget::factory_`: конструктор
-  user-provided, value-init не обнуляет, а `CoCreateInstance` при
-  ошибке не гарантирует NULL.
+  pkg/ctl) — гигиена; `new (std::nothrow) BrdPrintMachine()` уже
+  value-initialized (`win_d2d_print.cpp:118`), это не живой баг.
 - `option_handler`: слить две одинаковые ветки `kToggleMono`/
   `kToggleNums`; включить `<mutex>` явно в `win_print.cpp`.
 - Проверить `fwrite`/`fclose` и удаление частичного файла тестом CLI
@@ -442,17 +572,22 @@ cancel.
   Разместить как `static inline` в новом
   `src/platform/win32/win_dll.h`, чтобы не плодить дубликаты символов
   в object-библиотеках; альтернатива — отдельная static-библиотека,
-  если inline не нравится.
+  если inline не нравится. Проверять возврат `GetSystemDirectoryW`
+  на усечение (буфер `MAX_PATH`); при нехватке — NULL и лог.
 - Три call site: `combase` (`win_print.cpp:1222`), `prntvpt`
-  (`win_d2d_print.cpp:679`), `dbghelp` (`win_log.c:167`).
-- `third_party/darkmodelib/ModuleHelper.h` уже использует SYSTEM32 без
-  фолбэка — чужой код, отметить, не патчить без необходимости.
+  (`win_d2d_print.cpp:679`), `dbghelp` (`win_log.c:167`). В
+  `win_log.c` include/вызов helper'а держать под тем же `_DEBUG`, где
+  нужен dbghelp, иначе Release `/W4 /WX` может дать C4505 на
+  неиспользуемую static-функцию.
+- `third_party/darkmodelib/src/ModuleHelper.h` уже использует SYSTEM32
+  без фолбэка — чужой код, отметить, не патчить без необходимости.
 - Импорт-аудит exe после изменений: `dumpbin //imports` — WinRT/
-  combase по-прежнему не в статических импортах; `WINSPOOL.DRV`
-  остаётся единственным ожидаемым добавлением.
+  combase по-прежнему не в статических импортах; helper добавляет
+  только `GetSystemDirectoryW` в KERNEL32, новых DLL не ожидается
+  (`LoadLibraryExW` и `WINSPOOL.DRV` уже в импортах).
 
 **Выход:** все три загрузки идут по полному system32-пути; import
-audit чистый.
+audit чистый; Release-сборка без C4505.
 
 ## 10. Проверки и гейты
 
@@ -491,12 +626,23 @@ Release/Asan — только по указанию автора (`gate.bat rele
    `Callback<>` agile — не гарантия UI.
 4. **Spans API — принято: вариант C.** `BrdPrintSpansResult`
    (`OK`/`NO_LEXER`/`ERROR`); `ERROR` логируется и печатается plain,
-   страница не падает. Детали — §8.1.
+   страница не падает. `n == 0` — норма, не ошибка. Детали — §8.1.
 5. **Белая заливка.** Убирать из печати только вместе с белым
    `Clear` в preview/replay; иначе поля предпросмотра/тестов станут
    неопределёнными.
-6. **A14/A15** остаются: preview+ranges — приёмка автором;
-   автотесты frontend/direct — бэклог (headless-ядро сеанса).
+6. **Заморозка снапшота — обязательна.** Без неё relayout читает живой
+   `src_doc`, и шаг 14 печатает правки после старта job. Реализуется в
+   шаге 10 (`ctx->snapshot` + `content_version` в ключе).
+7. **Гонка 1 Гц.** Правка в окне <1 с между тиком и `MakeDocument`
+   может не дать тоста/отмены; снапшот консистентен, окно принято и
+   задокументировано.
+8. **Direct: `page_failed` сильнее `Close`.** Успешный Close после
+   позднего Cancel не должен делать частичный `--out` успешным.
+9. **Тесты P1.** Для frontend-состояния (`job_started`, teardown,
+   watchdog) и `job_pages`/`page_failed` нужны тестовые швы; A15 —
+   бэклог, но шаг 11/12 без тестов слаб.
+10. **A14/A15** остаются: preview+ranges — приёмка автором;
+    автотесты frontend/direct — бэклог (headless-ядро сеанса).
 
 ## 12. Вне серии
 
@@ -510,6 +656,17 @@ Release/Asan — только по указанию автора (`gate.bat rele
 ## 13. Фиксация результатов
 
 После каждого шага: обновить статус в этом плане (или в отдельном
-`plan_print_fix_*`), строку аудита (A21–A28), `PLAN.md` M8.5 и
+`plan_print_fix_*`), строку аудита, `PLAN.md` M8.5 и
 `memo/facts-windows.md`; запись в `memo/log-windows.md` — по ритму
 проекта. Коммит/пуш — автоматически после логической правки.
+
+Соответствие ID аудита:
+
+- A21 — снапшот-политика, заморозка снапшота и mismatch-блок (шаг 10);
+- A22 — усечённое задание и пустой диапазон (шаг 11);
+- A23 — жизненный цикл сеанса и watchdog (шаг 12);
+- A24 — аффинность control-plane (шаг 13);
+- A25 — `ensure_layout` и геометрия в `MakeDocument` (шаг 14);
+- A26 — spans guard/enum (шаг 15a);
+- A27 — `LoadLibraryEx` для system DLL (шаг 15b);
+- A28 — direct I/O, preview, мелочи (шаг 15a).
