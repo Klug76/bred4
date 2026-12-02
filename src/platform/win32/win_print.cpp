@@ -148,7 +148,8 @@ struct PrintJobContext {
     std::vector<BrdColor>  syntax_palette;
     std::wstring           doc_name = L"Untitled";
     void (*style_changed)(void *ud, const BrdPrintStyle *s) = NULL;
-    void                  *style_ud = NULL;
+    void (*session_done)(void *ud, int submitted) = NULL;
+    void                  *cb_ud = NULL;
 
     /* pool-shared; layout cache + published style under atomic_load */
     std::mutex                                   layout_mutex;
@@ -188,6 +189,8 @@ struct PrintJobContext {
     EventRegistrationToken task_token = {};
     EventRegistrationToken option_token = {};
     ULONGLONG start_tick = 0;
+    int    completion = -1;    /* last PrintTaskCompletion (UI only)   */
+    bool   done_fired = false; /* session_done called exactly once     */
 };
 
 /* One layout snapshot: the print geometry key is the quantized page +
@@ -807,7 +810,7 @@ void persist_style(const std::shared_ptr<PrintJobContext> &ctx)
     const auto style = std::atomic_load(&ctx->style);
     if (style) {
         ctx->persisted = true;
-        ctx->style_changed(ctx->style_ud, style.get());
+        ctx->style_changed(ctx->cb_ud, style.get());
     }
 }
 
@@ -969,6 +972,7 @@ static HRESULT on_print_task_requested(wgp::IPrintManager *,
             win_log(WIN_LOG_INFO, "print: task completion %d",
                     (int)completion);
             sess->task_done = true;
+            sess->completion = (int)completion;
             if (completion != wgp::PrintTaskCompletion_Submitted)
                 sess->cancel = true;
             persist_style(sess);
@@ -983,12 +987,28 @@ static HRESULT on_print_task_requested(wgp::IPrintManager *,
 
 /* ── teardown / message window ──────────────────────────────────────── */
 
+/* Fires once per session, on the UI thread (never from door (b): the
+ * process is already dying there). */
+static void fire_session_done(const std::shared_ptr<PrintJobContext> &ctx,
+                              int submitted)
+{
+    if (ctx->done_fired || !ctx->session_done)
+        return;
+    ctx->done_fired = true;
+    ctx->session_done(ctx->cb_ud, submitted);
+}
+
 static void print_session_teardown(const std::shared_ptr<PrintJobContext> &ctx,
                                    const char *why)
 {
     win_log(WIN_LOG_INFO, "print: teardown (%s)", why);
     ctx->cancel = true;
     persist_style(ctx);
+    if (why && (strcmp(why, "show cap") == 0
+                || strcmp(why, "document changed") == 0
+                || strcmp(why, "session timeout") == 0))
+        fire_session_done(ctx, ctx->completion
+                          == (int)wgp::PrintTaskCompletion_Submitted);
     if (!ctx->revoked) {
         ctx->revoked = true;
         if (ctx->manager && ctx->requested_token.value)
@@ -1032,7 +1052,14 @@ static void print_session_tick(const std::shared_ptr<PrintJobContext> &ctx)
         ctx->mismatch = true;
         win_toast_show(L"Document changed. Printing canceled.");
         print_session_teardown(ctx, "document changed");
+        return;
     }
+    /* the session has run its course: the task finished and the show
+     * operation settled (probe watchdog condition, up to a tick late) */
+    if (ctx->task_done && ctx->ui_done)
+        fire_session_done(ctx,
+                          ctx->completion
+                              == (int)wgp::PrintTaskCompletion_Submitted);
 }
 
 static void dispatch_queue(const std::shared_ptr<PrintJobContext> &ctx);
@@ -1145,31 +1172,32 @@ bool win_print_available(void)
 
 /* ── session start ──────────────────────────────────────────────────── */
 
-void win_print_show(HWND owner, BrdDoc *doc, const WCHAR *doc_name,
+bool win_print_show(HWND owner, BrdDoc *doc, const WCHAR *doc_name,
                     const BrdPrintColors *colors, float font_px,
                     const BrdPrintStyle *style,
                     void (*style_changed)(void *ud, const BrdPrintStyle *s),
+                    void (*session_done)(void *ud, int submitted),
                     void *ud)
 {
-    if (!owner || !doc || !colors || !style) return;
+    if (!owner || !doc || !colors || !style) return false;
     if (!win_print_available()) {
         win_log(WIN_LOG_INFO, "print: unavailable, print session skipped");
-        return;
+        return false;
     }
     if (s_sess) {
         win_log(WIN_LOG_INFO, "print: session already active");
-        return;
+        return false;
     }
     BrdPrintMachine *machine = brd_print_machine_create();
     if (!machine) {
         win_toast_show(L"Printing needs Direct2D/Direct3D support.");
-        return;
+        return false;
     }
     float cw = 0, lh = 0, asc = 0;
     if (!brd_print_machine_set_font(machine, font_px, &cw, &lh, &asc)) {
         win_log(WIN_LOG_ERROR, "print: machine font failed");
         brd_print_machine_destroy(machine);
-        return;
+        return false;
     }
 
     auto ctx = std::make_shared<PrintJobContext>();
@@ -1194,22 +1222,23 @@ void win_print_show(HWND owner, BrdDoc *doc, const WCHAR *doc_name,
         ctx->doc_name.assign(last, last + wcslen(last));
     }
     ctx->style_changed = style_changed;
-    ctx->style_ud = ud;
+    ctx->session_done = session_done;
+    ctx->cb_ud = ud;
     ctx->start_tick = GetTickCount64();
     publish_style(ctx, style->monochrome, style->page_numbers);
 
     std::shared_ptr<LayoutEntry> entry = build_and_publish(ctx, dims_a4());
     if (!entry || brd_print_page_count(entry->layout) == 0) {
         win_toast_show(L"Nothing to print.");
-        return;   /* ctx dies here, destroying the machine */
+        return false;   /* ctx dies here, destroying the machine */
     }
 
     if (!register_ctl_class((HINSTANCE)GetWindowLongPtrW(owner, GWLP_HINSTANCE))) {
         win_log(WIN_LOG_ERROR, "print: ctl class failed");
-        return;
+        return false;
     }
     auto box = new (std::nothrow) std::shared_ptr<PrintJobContext>(ctx);
-    if (!box) return;
+    if (!box) return false;
     HWND wnd = CreateWindowExW(
         0, L"Bred4PrintCtl", L"", WS_CHILD, 0, 0, 0, 0, owner, NULL,
         (HINSTANCE)GetWindowLongPtrW(owner, GWLP_HINSTANCE), box);
@@ -1217,7 +1246,7 @@ void win_print_show(HWND owner, BrdDoc *doc, const WCHAR *doc_name,
         delete box;
         win_log(WIN_LOG_ERROR, "print: ctl window failed (err %lu)",
                 GetLastError());
-        return;
+        return false;
     }
     /* WM_NCCREATE adopted the box; keep the local copy from being the
      * window's only owner of nothing — box owns one ref that survives
@@ -1229,7 +1258,7 @@ void win_print_show(HWND owner, BrdDoc *doc, const WCHAR *doc_name,
     if (!ctx->source) {
         win_log(WIN_LOG_ERROR, "print: document source failed");
         DestroyWindow(wnd);
-        return;
+        return false;
     }
 
     HRESULT hr = g_interop->GetForWindow(owner, IID_PPV_ARGS(&ctx->manager));
@@ -1237,7 +1266,7 @@ void win_print_show(HWND owner, BrdDoc *doc, const WCHAR *doc_name,
         win_log(WIN_LOG_ERROR, "print: GetForWindow hr=0x%08lX",
                 (unsigned long)hr);
         DestroyWindow(wnd);
-        return;
+        return false;
     }
 
     ctx->requested_handler.Reset();
@@ -1251,7 +1280,7 @@ void win_print_show(HWND owner, BrdDoc *doc, const WCHAR *doc_name,
         win_log(WIN_LOG_ERROR, "print: add_PrintTaskRequested hr=0x%08lX",
                 (unsigned long)hr);
         DestroyWindow(wnd);
-        return;
+        return false;
     }
 
     ctx->show_handler =
@@ -1276,7 +1305,7 @@ void win_print_show(HWND owner, BrdDoc *doc, const WCHAR *doc_name,
         win_log(WIN_LOG_ERROR, "print: ShowPrintUIForWindowAsync hr=0x%08lX",
                 (unsigned long)hr);
         DestroyWindow(wnd);
-        return;
+        return false;
     }
     ctx->show_action->put_Completed(ctx->show_handler.Get());
 
@@ -1284,4 +1313,5 @@ void win_print_show(HWND owner, BrdDoc *doc, const WCHAR *doc_name,
     SetTimer(wnd, kTimerSession, 1000, NULL);
     win_log(WIN_LOG_INFO, "print: session started (font %.1f DIP, cell %.2f)",
             (double)font_px, (double)cw);
+    return true;
 }

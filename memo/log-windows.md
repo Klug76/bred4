@@ -106,3 +106,36 @@ advance 15), u16-текст корректен (337F/32FF/3300/337B, все 2 к
 `GridGlyphRenderer::DrawGlyphRun` (`IDWriteFontFace3::GetFamilyNames` —
 имя фолбэк-шрифта). Временный код из репо удалён, тестовый файл
 восстановлен из HEAD.
+
+
+## 2026-12-02 — CLI-печать: `--print <файл>` + `--print-exit`
+
+**Решение автора**: трёхвариантную опцию палитры (black/light/dark) НЕ
+делаем (dark для бумаги опасна); тумблеры как есть. Взамен — CLI-печать.
+План `docs/notes/plan_m8_5_print_cli_2026-12-02.md` (аудит против кода
+в процессе планирования; PostQuitMessage(0) → CLI-код выхода возвращается
+отдельно; session_done под флагом done_fired — тик мог бы дёрнуть
+дважды).
+
+**Поверхность**: `bred4 --print <файл>` — открыть файл + открыть
+print flyout после показа окна (`BRED4WM_CLI_PRINT` = WM_APP+16,
+постится перед циклом сообщений); `--print-exit` — выйти после сеанса
+(код 0 = PrintTaskCompletion_Submitted, 1 = отмена/срыв/нестарт).
+`--print` перебивает argv[1]-открытие; порядок флагов любой; неизвестные
+`--флаги` — warn + игнор. **Переадресация другому экземпляру
+(`activate_existing`) при `--print` отключена** — IPC-печати между
+экземплярами нет, иначе процесс закрылся бы до печати.
+
+**ABI `win_print_show`**: `void` → `bool` (false = сеанс не начался:
+gate/machine/шрифт/пусто/занят/сбой старта — CLI тогда exit(1) сразу) +
+новый `session_done(ud, submitted)` (общий `ud` со style_changed).
+Fires: тик-условие `task_done && ui_done` (как watchdog пробы B,
+≤1 c), teardown-двери show cap / document changed / session timeout;
+дверь (b) (закрытие окна) — нет. В ctx добавлены `completion` и
+`done_fired`.
+
+**Приёмка флагов — автором** (`--print foo4.txt --print-exit` → flyout →
+Print → PDF → процесс вышел код 0; Cancel → 1; `--print` без exit →
+живёт; файл уже открыт в другом экземпляре → печатает новый). fast
+57/57, gate 58/58 + perf 3/3. Документы: REQUIREMENTS Т16, ARCHITECTURE
+§13, PLAN M8.5.

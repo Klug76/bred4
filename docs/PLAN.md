@@ -751,7 +751,15 @@ fast 57/57, gate 58/58 + perf 3/3. **Побочный фикс срез 2**: wra
 imageable; draw теперь row-relative (`build_draw_clusters(base_cell)`).
 План/аудит: `docs/notes/plan_m8_5_print_frontend_2026-12-02.md`,
 `audit_plan_m8_5_print_frontend_2026-12-02.md`; факты —
-`memo/facts-windows.md` блок «Print frontend M8.5 срез 3». Остаток
+`memo/facts-windows.md` блок «Print frontend M8.5 срез 3». **CLI-печать
+(02.12, решение автора после триажа p1/p2.pdf — трёхвариантную опцию
+палитуры не делаем)**: `bred4 --print <файл>` (открыть файл + открыть
+flyout после показа окна; переадресация другому экземпляру отключена) и
+`--print-exit` (выйти после сеанса; код 0 = Submitted, 1 = отмена/срыв;
+`win_print_show` вернул bool и зовёт `session_done` по тик-условию
+task_done && ui_done и на teardown-дверях). План:
+`docs/notes/plan_m8_5_print_cli_2026-12-02.md`. Приёмка флагов —
+автором. Остаток
 этапа: `gate.bat release` + `test.bat full Asan` (конец крупного этапа),
 GUI-приёмка печати автором, чек-лист с физическим принтером; mac-слайс
 отдельно.
