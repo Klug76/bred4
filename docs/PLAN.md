@@ -783,8 +783,11 @@ wrapped-row paint), CMake (`bred4_core` +, `bred4_print_objs` −),
 bridging-umbrella mac (`brd_print.h`, `brd_print_spans.h`). Span-кейсы —
 `test_brd_print/PageSpansFromLex` (OK/NO_LEXER/ERROR, NULL out,
 plain-with-lexer). Гейт: Debug, `test_brd_print`, `test_print_win32`,
-fast. Трим пустых хвостовых страниц (§9.1 плана) не делался — ждёт
-решения автора.
+fast. Трим пустых хвостовых страниц сделан по решению автора 03.12:
+`brd_print_page_count` вычитает хвостовые страницы, все ряды которых —
+пустые строки (страница с контентом, даже частичная, остаётся);
+тесты `TrailingEmptyRowDropsBlankPage`, `TrailingEmptyRowsKeepPartialPage`,
+`TrailingEmptyPagesDropped`.
 
 **Пост-аудит 02.12, шаг 1 (A1+A7) — СДЕЛАНО.** Снапшот печати больше не
 живёт в пуле документа: `brd_print_layout_create(doc, geom, hooks, vmem)`

@@ -40,6 +40,7 @@ struct BrdPrintLayout {
     BrdPrintGeom geom;   /* captured at creation                 */
     uint32_t content_version; /* source version at creation time */
     uint64_t rows;       /* total wrapped rows; 0 when empty     */
+    uint64_t pages;      /* printable pages after the empty tail  */
     uint32_t rows_per_page;
 };
 
@@ -127,6 +128,25 @@ BrdPrintLayout *brd_print_layout_create(BrdDoc *doc,
         rows = brd_wrap_total_rows(w);
     }
 
+    /* Empty tail pages: a document ending with blank lines must not print
+     * blank sheets. An empty line is exactly one visual row, so the
+     * trailing empty rows are counted on the clone's lines directly (no
+     * wrap walk). A partial last page that already holds content stays. */
+    uint64_t pages = rows
+        ? (rows + g->rows_per_page - 1) / g->rows_per_page : 0;
+    if (pages) {
+        uint64_t empty_tail = 0;
+        for (int i = clone->line_count - 1; i >= 0; --i) {
+            if (brd_doc_line_len(clone, i) != 0)
+                break;
+            empty_tail++;
+        }
+        const uint64_t last_page_rows = rows % g->rows_per_page
+            ? rows % g->rows_per_page : g->rows_per_page;
+        if (empty_tail >= last_page_rows)
+            pages -= 1 + (empty_tail - last_page_rows) / g->rows_per_page;
+    }
+
     BrdPrintLayout *l = (BrdPrintLayout *)calloc(1, sizeof *l);
     if (!l) {
         create_cleanup(w, clone, own_pool);
@@ -139,6 +159,7 @@ BrdPrintLayout *brd_print_layout_create(BrdDoc *doc,
     l->geom           = *g;
     l->content_version = doc->content_version;
     l->rows           = rows;
+    l->pages          = pages;
     l->rows_per_page  = g->rows_per_page;
     /* Best-effort syntax: the clone gets the source language's lexer and
      * the platform reads spans through brd_print_layout_doc(). Without a
@@ -171,10 +192,7 @@ uint64_t brd_print_layout_rows(const BrdPrintLayout *l)
 
 uint64_t brd_print_page_count(const BrdPrintLayout *l)
 {
-    if (!l || l->rows == 0)
-        return 0;
-    const uint64_t rpp = l->rows_per_page;
-    return (l->rows + rpp - 1) / rpp;
+    return l ? l->pages : 0;
 }
 
 bool brd_print_resolve_range(uint64_t page_count,
