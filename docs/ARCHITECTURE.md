@@ -1043,7 +1043,11 @@ src/platform/win32/
 
 WinRT-импорты срез 3: нулевые статические (`GetProcAddress` пятачка
 combase-функций в `win_print_available()`), проверка гейта —
-`dumpbin /imports` (Win7 грузится, пункт серый).
+`dumpbin /imports` (Win7 грузится, пункт серый). CLI: `--print <файл>`
+(сообщение `BRED4WM_CLI_PRINT` после показа окна; переадресация
+другому экземпляру отключена) и `--print-exit` (`session_done` сеанса →
+`WM_CLOSE`, код выхода 0 Submitted / 1 иначе) — план
+`plan_m8_5_print_cli_2026-12-02.md`.
 
 CMake: отдельные object libs (`bred4_print_objs`, `bred4_print_fe_objs`);
 в exe — обе + `bred4_render_objs`; в render-тесты рендер остаётся без

@@ -298,6 +298,26 @@ static void print_style_persist(void *ud, const BrdPrintStyle *style)
     win_prefs_set(&v);
 }
 
+/* CLI print state (--print / --print-exit); read by print_flow and the
+ * message-loop return value. */
+static struct {
+    WCHAR path[MAX_PATH];
+    bool exit_after;
+    int exit_code;
+} g_cli_print;
+
+/* --print-exit: the print session has run its course (task completed
+ * and the show operation settled, or a teardown door fired); close the
+ * app through the normal WM_CLOSE path and remember the exit code. */
+static void cli_print_session_done(void *ud, int submitted)
+{
+    (void)ud;
+    g_cli_print.exit_code = submitted ? 0 : 1;
+    win_log(WIN_LOG_INFO, "print: cli session done, exit code %d",
+            g_cli_print.exit_code);
+    app_close_request();
+}
+
 static void print_flow(void)
 {
     if (!win_session_has_text(&g_session)) return;
@@ -322,8 +342,15 @@ static void print_flow(void)
 
     /* print pages are measured in 96 dpi DIPs */
     const float font_px = (float)g_ui.font_pt * 96.0f / 72.0f;
-    win_print_show(g_main, g_session.doc, g_session.meta.path, &pc,
-                   font_px, &st, print_style_persist, NULL);
+    const bool started = win_print_show(
+        g_main, g_session.doc, g_session.meta.path, &pc, font_px, &st,
+        print_style_persist,
+        g_cli_print.exit_after ? cli_print_session_done : NULL, NULL);
+    if (g_cli_print.exit_after && !started) {
+        /* the session never started: nothing would close the app */
+        g_cli_print.exit_code = 1;
+        app_close_request();
+    }
 }
 
 /* Hidden child carrying the canonical document path: another instance
@@ -1314,6 +1341,12 @@ static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         app_close_request();
         return 0;
 
+    case BRED4WM_CLI_PRINT:
+        /* --print: the document is loaded, the window is shown */
+        win_log(WIN_LOG_INFO, "cli: print requested");
+        print_flow();
+        return 0;
+
     case BRED4WM_ESCAPE:
         /* bare Esc at the pane level: the open find widget owns the
          * first level, only then does the window close */
@@ -1662,14 +1695,36 @@ int APIENTRY wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
 
     SetTimer(g_main, EVICT_TIMER, EVICT_PERIOD_MS, evict_timer_proc);
 
-    /* command line: file names only, the first one wins; the path is
+    /* command line: a file name plus --print/--print-exit; the path is
      * kept because activation/recovery run before any document exists */
     WCHAR cli_path[MAX_PATH] = L"";
     int argc = 0;
     LPWSTR *argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     if (argv) {
-        if (argc >= 2 && argv[1][0]) {
+        if (argc >= 2 && argv[1][0] && argv[1][0] != L'-') {
             wcsncpy(cli_path, argv[1], MAX_PATH - 1);
+            cli_path[MAX_PATH - 1] = 0;
+        }
+        for (int i = 1; i < argc; i++) {
+            if (_wcsicmp(argv[i], L"--print-exit") == 0) {
+                g_cli_print.exit_after = true;
+            } else if (_wcsicmp(argv[i], L"--print") == 0) {
+                if (i + 1 < argc && argv[i + 1][0] != L'-') {
+                    wcsncpy(g_cli_print.path, argv[i + 1], MAX_PATH - 1);
+                    g_cli_print.path[MAX_PATH - 1] = 0;
+                    i++;   /* the path belongs to --print */
+                } else {
+                    win_log(WIN_LOG_WARN,
+                            "cli: --print without a file path, ignored");
+                }
+            } else if (argv[i][0] == L'-' && argv[i][1] == L'-') {
+                win_log(WIN_LOG_WARN, "cli: unknown flag %ls, ignored",
+                        argv[i]);
+            }
+        }
+        if (g_cli_print.path[0]) {
+            /* --print wins over the plain open-file argument */
+            wcsncpy(cli_path, g_cli_print.path, MAX_PATH - 1);
             cli_path[MAX_PATH - 1] = 0;
         }
         LocalFree(argv);
@@ -1679,7 +1734,12 @@ int APIENTRY wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
     int restored = 0;
     bool primary_restored = false;
 
-    if (cli_path[0] && activate_existing(cli_path)) {
+    if (g_cli_print.path[0]) {
+        /* print mode: no forwarding to another instance — it cannot
+         * print on our behalf (no cross-instance IPC) */
+        win_log(WIN_LOG_INFO, "cli: print mode, path %ls%s",
+                cli_path, g_cli_print.exit_after ? " --print-exit" : "");
+    } else if (cli_path[0] && activate_existing(cli_path)) {
         win_log(WIN_LOG_INFO, "activate: exiting");
         app_shutdown();
         return 0;
@@ -1792,6 +1852,11 @@ int APIENTRY wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
     if (!child_mode) SetFocus(g_active_pane);
     recovery_toast(restored, primary_restored, child_mode);
 
+    /* CLI print starts inside the message loop: the session's timers
+     * and the system flyout need a running loop */
+    if (g_cli_print.path[0])
+        PostMessageW(g_main, BRED4WM_CLI_PRINT, 0, 0);
+
     MSG msg;
     BOOL got;
     while ((got = GetMessageW(&msg, NULL, 0, 0)) > 0) {
@@ -1806,5 +1871,7 @@ int APIENTRY wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
     win_find_destroy();
     app_shutdown();
     if (got < 0) return 1;          /* GetMessage error: msg is undefined */
+    if (g_cli_print.path[0] && g_cli_print.exit_after)
+        return g_cli_print.exit_code;
     return (int)msg.wParam;
 }

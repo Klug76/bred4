@@ -80,6 +80,10 @@ HWND win_edit_create(HWND parent, HINSTANCE inst);
  * The frame refreshes the status bar and repaints the sibling panes. */
 #define BRED4WM_DIAG_PUBLISHED (WM_APP + 15)
 
+/* Main window only: `--print` posted after the window is shown — run
+ * the print flow once (win_main.c). */
+#define BRED4WM_CLI_PRINT (WM_APP + 16)
+
 typedef enum {
     BRED4CMD_NONE = 0,
     BRED4CMD_CHAR_LEFT,
