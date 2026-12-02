@@ -302,8 +302,10 @@ static void print_flow(void)
 {
     if (!win_session_has_text(&g_session)) return;
 
+    /* Paper is white: always print with the light palette — the dark
+     * theme's ink (0.83 gray) is invisible on it (p1.pdf lesson). */
     BrdTheme theme;
-    win_theme_init(&theme, g_ui.theme);
+    win_theme_init(&theme, WIN_THEME_LIGHT);
     static BrdColor sync_palette[BRD_THEME_SYNTAX_MAX];
     for (int i = 0; i < BRD_LEX_SYNTAX_COUNT; i++)
         sync_palette[i] = theme_color(theme.syntax[i]);
