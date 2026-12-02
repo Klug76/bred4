@@ -57,14 +57,17 @@ bool win_print_show(HWND owner, BrdDoc *doc, const WCHAR *doc_name,
 
 /* Silent direct print to a named installed printer (CLI/automation;
  * probe A mechanics — no flyout, no dialogs). Same painter: light
- * palette, lex spans, footer per style, all pages at the A4 default
- * geometry. out_path (may be NULL) captures the job output into the
- * file — Microsoft Print to PDF writes a real PDF there. Returns false
- * on failure (logged; the process-wide toast is shown when available). */
+ * palette, lex spans, footer per style (N / M with absolute N, M the
+ * whole document). range (may be NULL = all pages; 1-based inclusive,
+ * clamped to the document). out_path (may be NULL) captures the job
+ * output into the file — Microsoft Print to PDF writes a real PDF
+ * there. Returns false on failure (logged; the process-wide toast is
+ * shown when available). */
 bool win_print_direct(BrdDoc *doc, const WCHAR *doc_name,
                       const BrdPrintColors *colors, float font_px,
                       const BrdPrintStyle *style, const WCHAR *printer,
-                      const WCHAR *out_path);
+                      const WCHAR *out_path,
+                      const BrdPrintPageRange *range);
 
 #ifdef __cplusplus
 }

@@ -311,6 +311,8 @@ static struct {
     int nums;   /* -1 unset, 0 off, 1 on (--[no-]page-numbers)     */
     WCHAR printer[MAX_PATH];
     WCHAR out[MAX_PATH];
+    bool has_pages;          /* --pages A-B (direct path only)          */
+    uint32_t pages_first, pages_last;
 } g_cli_print;
 
 /* --print-exit: the print session has run its course (task completed
@@ -1362,10 +1364,13 @@ static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
             BrdPrintStyle st;
             print_build_colors(&pc, &st);
             const float font_px = (float)g_ui.font_pt * 96.0f / 72.0f;
+            const BrdPrintPageRange range = { g_cli_print.pages_first,
+                                              g_cli_print.pages_last };
             const bool ok = win_print_direct(
                 g_session.doc, g_session.meta.path, &pc, font_px, &st,
                 g_cli_print.printer, g_cli_print.out[0] ? g_cli_print.out
-                                                        : NULL);
+                                                        : NULL,
+                g_cli_print.has_pages ? &range : NULL);
             g_cli_print.exit_code = ok ? 0 : 1;
             if (g_cli_print.exit_after)
                 app_close_request();
@@ -1743,6 +1748,42 @@ int APIENTRY wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
                 g_cli_print.nums = 1;
             } else if (_wcsicmp(argv[i], L"--no-page-numbers") == 0) {
                 g_cli_print.nums = 0;
+            } else if (_wcsicmp(argv[i], L"--pages") == 0) {
+                /* "A-B", "A" (one page) or "A-" (to the end) */
+                if (i + 1 < argc && argv[i + 1][0] != L'-') {
+                    const WCHAR *v = argv[i + 1];
+                    const WCHAR *dash = wcschr(v, L'-');
+                    const WCHAR *end = v + wcslen(v);
+                    const WCHAR *p = v;
+                    uint32_t a = 0, b = 0;
+                    bool ok = true;
+                    while (p < (dash ? dash : end) && *p >= L'0'
+                           && *p <= L'9')
+                        a = a * 10 + (uint32_t)(*p++ - L'0');
+                    if (p != (dash ? dash : end)) ok = false;
+                    if (ok && dash) {
+                        p = dash + 1;
+                        while (p < end && *p >= L'0' && *p <= L'9')
+                            b = b * 10 + (uint32_t)(*p++ - L'0');
+                        if (p != end) ok = false;
+                        if (!b) b = UINT32_MAX;   /* "A-" = to the end */
+                    } else if (ok) {
+                        b = a;
+                    }
+                    if (ok && a > 0) {
+                        g_cli_print.has_pages = true;
+                        g_cli_print.pages_first = a;
+                        g_cli_print.pages_last = b;
+                        i++;
+                    } else {
+                        win_log(WIN_LOG_WARN,
+                                "cli: bad --pages value %ls, ignored", v);
+                        i++;
+                    }
+                } else {
+                    win_log(WIN_LOG_WARN,
+                            "cli: --pages without a range, ignored");
+                }
             } else if (_wcsicmp(argv[i], L"--printer") == 0) {
                 if (i + 1 < argc && argv[i + 1][0] != L'-') {
                     wcsncpy(g_cli_print.printer, argv[i + 1], MAX_PATH - 1);
@@ -1783,6 +1824,9 @@ int APIENTRY wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
         if (g_cli_print.out[0] && !g_cli_print.printer[0])
             win_log(WIN_LOG_WARN,
                     "cli: --out without --printer, ignored");
+        if (g_cli_print.has_pages && !g_cli_print.printer[0])
+            win_log(WIN_LOG_WARN,
+                    "cli: --pages without --printer, ignored");
         LocalFree(argv);
     }
 

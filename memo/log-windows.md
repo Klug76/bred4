@@ -173,3 +173,12 @@ MSVC-либы). Матрица приёмки: 4 PDF в `temp/print_check/`
 (bw/color × nums/nonums) на sample.cpp — все exit=0, футер и цвета
 проверены (pdftotext + рендеры). DBG-логи job target/created/
 CreatePrintControl оставлены для триажа.
+
+**`--pages A-B` + приёмка мультистраничного wrap (02.12)**: диапазон
+для прямого пути ("A-B"/"A"/"A-", `BrdPrintPageRange` в
+`win_print_direct`, кламп + пустой → false; футер абсолютный N/M).
+Приёмка на сгенерённом `temp/wrap_pages.txt` (3 абзаца-строки по
+~5.2 КБ): 6 страниц, футеры 1/6..6/6, стык стр.1→2 без потерь
+(lima297→mike298 через word-wrap границу), `--pages 2-2` → 1 страница
+с футером 2/6. Файлы `temp/print_check/wrap_full.pdf`,
+`wrap_range2.pdf`. fast 57/57.
