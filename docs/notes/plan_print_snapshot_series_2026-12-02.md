@@ -446,6 +446,14 @@ show-handler проверяет `Callback.Get`/`put_Completed` и делает t
 Лог-доказательство по каждому handler; при не-UI — согласованный
 план/фикс, а не «на глаз».
 
+**Статус — ЛОГИРОВАНИЕ СДЕЛАНО 2026-12-02, проба за автором.** Добавлен
+`log_tid` и вызовы в `PrintTaskRequested`, `SourceRequested`,
+`OptionChanged`, `Completed`, `ShowUI`, `GetPreviewPageCollection`,
+`MakeDocument`, `Paginate`, первом `MakePage`, `kPrintDispatch`, первом
+`WM_TIMER` и teardown. Debug, `test_print_win32` 16/16, fast 58/58.
+Ручной прогон flyout/превью/тумблеров/Print/Cancel/закрытия окна и
+вывод по маршалингу — после разрешения автора на запуск exe.
+
 ### 6.3. Документация
 
 - Аудит: A24 «аффинность control-plane» — статус после пробы.

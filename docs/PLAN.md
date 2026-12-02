@@ -907,6 +907,13 @@ flyout не рвётся, а потерянное событие освобож�
 flyout; watchdog: 2 мин idle без задачи + 60 мин backstop на потерянный
 `Completed`. Debug, `test_print_win32` 16/16, fast 58/58.
 
+**Пост-аудит 02.12, шаг 13 (A24) — ЛОГИРОВАНИЕ СДЕЛАНО.** `log_tid`
+пишет `tid/ui/is_ui` для control-plane (`PrintTaskRequested`,
+`SourceRequested`, `OptionChanged`, `Completed`, `ShowUI`,
+`GetPreviewPageCollection`), data-пути (`MakeDocument`, `Paginate`,
+первый `MakePage`), очереди/таймера и teardown. Ручная проба и решение
+по маршалингу — за автором (нужен запуск exe).
+
 **Приёмка:** печать на Microsoft Print to PDF (3 и 100 страниц, footer
 `N / M`, векторный текст), отмена из системного UI, смена тумблеров с
 live-обновлением превью, A4 доезжает до PDF, правка до старта job →

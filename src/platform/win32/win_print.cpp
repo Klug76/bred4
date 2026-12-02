@@ -196,6 +196,9 @@ struct PrintJobContext {
     EventRegistrationToken task_token = {};
     EventRegistrationToken option_token = {};
     std::atomic<ULONGLONG> last_activity{ 0 };
+    std::atomic<bool> make_page_logged{ false };
+    std::atomic<bool> dispatch_logged{ false };
+    std::atomic<bool> timer_logged{ false };
 };
 
 /* One layout snapshot: the print geometry key is the quantized page +
@@ -235,6 +238,14 @@ void touch_session(const std::shared_ptr<PrintJobContext> &ctx)
 {
     if (ctx)
         ctx->last_activity.store(GetTickCount64(), std::memory_order_relaxed);
+}
+
+void log_tid(const char *what, const PrintJobContext &ctx)
+{
+    const DWORD tid = GetCurrentThreadId();
+    win_log(WIN_LOG_INFO, "print: %s tid=%lu ui=%lu is_ui=%d", what,
+            (unsigned long)tid, (unsigned long)ctx.ui_tid,
+            tid == ctx.ui_tid ? 1 : 0);
 }
 
 PageDims dims_a4()
@@ -617,6 +628,7 @@ public:
         if (!ctx) return E_FAIL;
         if (ctx->closed.load(std::memory_order_relaxed)) return E_FAIL;
         touch_session(ctx);
+        log_tid("GetPreviewPageCollection", *ctx);
         if (!doc_package_target || !out_collection) return E_POINTER;
         *out_collection = NULL;
         ComPtr<IPrintPreviewDxgiPackageTarget> preview;
@@ -645,11 +657,11 @@ public:
     {
         auto ctx = ctx_.lock();
         if (!ctx) return E_FAIL;
-        win_log(WIN_LOG_DEBUG, "print: MakeDocument");
         if (ctx->closed.load(std::memory_order_relaxed)
             || ctx->cancel.load(std::memory_order_relaxed))
             return E_ABORT;
         touch_session(ctx);
+        log_tid("MakeDocument", *ctx);
         if (!doc_package_target) return E_POINTER;
 
         const std::shared_ptr<LayoutEntry> entry =
@@ -759,6 +771,7 @@ public:
             || ctx->cancel.load(std::memory_order_relaxed))
             return E_ABORT;
         touch_session(ctx);
+        log_tid("Paginate", *ctx);
 
         PageDims dims = dims_a4();
         if (print_task_options) {
@@ -802,6 +815,8 @@ public:
             || ctx->cancel.load(std::memory_order_relaxed))
             return E_ABORT;
         touch_session(ctx);
+        if (!ctx->make_page_logged.exchange(true))
+            log_tid("MakePage", *ctx);
 
         ComPtr<IPrintPreviewDxgiPackageTarget> preview;
         {
@@ -993,6 +1008,7 @@ static HRESULT on_print_task_requested(
                 if (!c || c->closed.load(std::memory_order_relaxed)
                     || !c->source)
                     return E_FAIL;
+                log_tid("SourceRequested", *c);
                 ComPtr<wgp::IPrintDocumentSource> src;
                 HRESULT hr = c->source.As(&src);
                 if (FAILED(hr))
@@ -1018,6 +1034,7 @@ static HRESULT on_print_task_requested(
             win_log(WIN_LOG_INFO, "print: task completion %d",
                     (int)completion);
             if (!sess) return S_OK;
+            log_tid("Completed", *sess);
             if (completion == wgp::PrintTaskCompletion_Submitted)
                 sess->submitted.store(true, std::memory_order_relaxed);
             teardown_async(sess, "task completion");
@@ -1113,6 +1130,7 @@ static HRESULT on_print_task_requested(
                     || sess->closed.load(std::memory_order_relaxed))
                     return S_OK;
                 touch_session(sess);
+                log_tid("OptionChanged", *sess);
                 ComPtr<IInspectable> id_obj;
                 if (FAILED(arg->get_OptionId(&id_obj)) || !id_obj)
                     return S_OK;
@@ -1152,6 +1170,7 @@ static void print_session_teardown(std::shared_ptr<PrintJobContext> ctx,
 {
     if (ctx->closed.load(std::memory_order_relaxed))
         return;
+    log_tid("teardown", *ctx);
     win_log(WIN_LOG_INFO, "print: teardown (%s)", why);
     if (s_sess == ctx)
         s_sess = NULL;
@@ -1277,8 +1296,11 @@ static LRESULT CALLBACK print_ctl_wndproc(HWND wnd, UINT msg, WPARAM wp,
         return TRUE;
     }
     case kPrintDispatch:
-        if (box && *box)
+        if (box && *box) {
+            if (!(*box)->dispatch_logged.exchange(true))
+                log_tid("dispatch", **box);
             dispatch_queue(*box);
+        }
         return 0;
     case WM_TIMER: {
         if (!box || !*box) return 0;
@@ -1286,8 +1308,11 @@ static LRESULT CALLBACK print_ctl_wndproc(HWND wnd, UINT msg, WPARAM wp,
         if (sess->closed.load(std::memory_order_relaxed)
             || sess->cancel.load(std::memory_order_relaxed))
             return 0;
-        if (wp == kTimerSession)
+        if (wp == kTimerSession) {
+            if (!sess->timer_logged.exchange(true))
+                log_tid("timer", *sess);
             print_session_tick(sess);
+        }
         return 0;
     }
     case WM_DESTROY:
@@ -1484,6 +1509,7 @@ bool win_print_show(HWND owner, BrdDoc *doc, const WCHAR *doc_name,
                 auto c = weak.lock();
                 if (!c || c->closed.load(std::memory_order_relaxed))
                     return E_FAIL;
+                log_tid("PrintTaskRequested", *c);
                 return on_print_task_requested(c, args);
             }).Get();
     hr = ctx->manager->add_PrintTaskRequested(ctx->requested_handler.Get(),
@@ -1510,6 +1536,7 @@ bool win_print_show(HWND owner, BrdDoc *doc, const WCHAR *doc_name,
                 auto c = weak.lock();
                 if (!c || c->closed.load(std::memory_order_relaxed))
                     return S_OK;
+                log_tid("ShowUI", *c);
                 if (status != abi::AsyncStatus::Completed
                     || FAILED(op_hr) || !shown)
                     teardown_async(c, "show ui failed");
