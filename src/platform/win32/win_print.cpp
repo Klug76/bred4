@@ -663,6 +663,14 @@ public:
         if (!count)
             return E_UNEXPECTED;
 
+        const std::vector<std::pair<INT32, INT32>> ranges =
+            read_ranges(print_task_options);
+        const std::vector<UINT32> pages = job_pages(count, ranges);
+        if (pages.empty()) {
+            win_log(WIN_LOG_WARN, "print: job has no pages");
+            return E_INVALIDARG;
+        }
+
         HRESULT hr = brd_print_job_begin(ctx->machine, doc_package_target,
                                          300.0f);
         if (FAILED(hr)) {
@@ -672,12 +680,13 @@ public:
         }
         ctx->job_started.store(true, std::memory_order_relaxed);
 
-        const std::vector<std::pair<INT32, INT32>> ranges =
-            read_ranges(print_task_options);
         HRESULT add_hr = S_OK;
-        for (UINT32 page : job_pages(count, ranges)) {
+        bool canceled = false;
+        bool page_failed = false;
+        for (UINT32 page : pages) {
             if (ctx->cancel.load(std::memory_order_relaxed)) {
                 brd_print_job_cancel(ctx->machine);
+                canceled = true;
                 add_hr = E_ABORT;
                 break;
             }
@@ -702,6 +711,8 @@ public:
             if (FAILED(add_hr) || !cl) {
                 win_log(WIN_LOG_ERROR, "print: paint page %u hr=0x%08lX",
                         page, (unsigned long)add_hr);
+                if (cl) brd_print_page_release(cl);
+                page_failed = true;
                 break;
             }
             add_hr = brd_print_job_add_page(ctx->machine, cl, entry->dims.w,
@@ -710,9 +721,13 @@ public:
             if (FAILED(add_hr)) {
                 win_log(WIN_LOG_ERROR, "print: add page %u hr=0x%08lX",
                         page, (unsigned long)add_hr);
+                page_failed = true;
                 break;
             }
         }
+        if (page_failed && !canceled
+            && !ctx->cancel.load(std::memory_order_relaxed))
+            brd_print_job_cancel(ctx->machine);
         /* Close is blocking (~10 s per 100 pages) and stays here, on the
          * pool thread. After a cancel it fails with the cancel code and
          * the machine is free for the next job (probe A2). */
@@ -720,6 +735,12 @@ public:
         if (FAILED(hr_close))
             win_log(WIN_LOG_INFO, "print: job close hr=0x%08lX",
                     (unsigned long)hr_close);
+        if (page_failed) {
+            if (SUCCEEDED(hr_close))
+                win_log(WIN_LOG_WARN,
+                        "print: close succeeded after a failed page");
+            return FAILED(add_hr) ? add_hr : E_FAIL;
+        }
         return FAILED(hr_close) ? hr_close : add_hr;
     }
 
@@ -1539,6 +1560,7 @@ bool win_print_direct(BrdDoc *doc, const WCHAR *doc_name,
     }
     hr = brd_print_job_begin_named(machine, printer, job.c_str(),
                                    output.Get(), ticket.Get(), 300.0f);
+    bool page_failed = false;
     if (SUCCEEDED(hr)) {
         for (uint64_t page = first_page; page <= last_page
                                         && SUCCEEDED(hr); page++) {
@@ -1557,22 +1579,33 @@ bool win_print_direct(BrdDoc *doc, const WCHAR *doc_name,
             hr = brd_print_machine_paint_page(machine, entry->layout, page,
                                               &p, &cl);
             free(spans);
-            if (SUCCEEDED(hr) && cl) {
+            if (SUCCEEDED(hr) && cl)
                 hr = brd_print_job_add_page(machine, cl, entry->dims.w,
                                             entry->dims.h);
+            if (cl)
                 brd_print_page_release(cl);
-            }
-            if (FAILED(hr))
+            if (FAILED(hr)) {
                 win_log(WIN_LOG_ERROR, "print: direct page %llu hr=0x%08lX",
                         (unsigned long long)page, (unsigned long)hr);
+                page_failed = true;
+                break;
+            }
         }
-        if (SUCCEEDED(hr))
-            hr = brd_print_job_close(machine);
-        else
-            brd_print_job_close(machine);   /* release the broken job */
+        if (page_failed || FAILED(hr))
+            brd_print_job_cancel(machine);
+        const HRESULT hr_close = brd_print_job_close(machine);
+        if (page_failed) {
+            if (SUCCEEDED(hr_close))
+                win_log(WIN_LOG_WARN,
+                        "print: direct close succeeded after a failed page");
+            if (SUCCEEDED(hr))
+                hr = E_FAIL;
+        } else if (SUCCEEDED(hr)) {
+            hr = hr_close;
+        }
     }
 
-    bool ok = SUCCEEDED(hr);
+    bool ok = SUCCEEDED(hr) && !page_failed;
     size_t out_len = 0;
     if (output) {
         /* read the captured job bytes back out of the HGlobal */

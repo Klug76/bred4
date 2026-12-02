@@ -83,6 +83,7 @@ A19 — частично (шаги 8–9); A14 (preview с диапазонам�
 | A18 | P3 | `win_d2d_print.cpp:386-485,781-822` | при C++ exception `rt`/`dc` не освобождаются | исправлено (шаг 8, 02.12): release в catch |
 | A19 | P3 | `test_print_win32.c:57-62`; `win_print_spans.h:30-32`; `win_print.cpp:1190-1194,1336-1340`; `win_cli.c:29-39` | сломанный неиспользуемый `HR_OK`; неверный комментарий про пустую страницу; обрезка пути только по `\`; значения с `-`; MRU-кодировка CLI; 5-мин cap | частично (шаги 8-9, 02.12): HR_OK/комментарий/`doc_basename`/RoInitialize, `--encoding`, idle-cap; остальное принято |
 | A21 | P1 | `win_print.cpp:468,633-638,1051-1056,1152` | `option_handler` ставит `mismatch` и глушит тик; `build_and_publish` клонирует живой `src_doc`, relayout после правки печатает новое содержимое; нет `job_started` | исправлено (шаг 10, 02.12): замороженный `ctx->snapshot`, `content_version` в `LayoutEntry`/поиске, `job_started` перед `job_begin`, mismatch-блок удалён |
+| A22 | P1 | `win_print.cpp:643-699,1545-1548` | при ошибке paint/AddPage job закрывался частичным; пустой `job_pages` создавал пустой job; direct `Close` без Cancel | исправлено (шаг 11, 02.12): ranges/`job_pages` до `begin`, пусто → `E_INVALIDARG`, `page_failed` сильнее успешного `Close`, Cancel перед Close в flyout/direct, `ERROR_PRINT_CANCELLED` |
 
 ## Детали
 

@@ -284,6 +284,15 @@ ARCHITECTURE §13, design §4, `win_print.h`, PLAN M8.5 и аудит A21
 direct при ошибке страницы делает Cancel→Close и возвращает false даже
 при успешном Close.
 
+**Статус — СДЕЛАНО 2026-12-02.** `MakeDocument` читает `ranges`/
+`job_pages` до `begin`, пустой список → `E_INVALIDARG`; `page_failed`
+force-ит провал даже при успешном `Close`; при ошибке paint/AddPage
+делается Cancel (с учётом уже выставленного `ctx->cancel`); direct
+делает Cancel→Close, не пишет `--out` при ошибке страницы; литерал
+`0x8007003F` заменён на `HRESULT_FROM_WIN32(ERROR_PRINT_CANCELLED)`.
+Debug, `test_print_win32` 16/16, fast 58/58. Ручная приёмка пустого
+диапазона/ошибки страницы — за автором.
+
 ## 5. Шаг 12 — дыры жизненного цикла и watchdog
 
 ### 5.1. Текущее состояние
