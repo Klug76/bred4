@@ -161,7 +161,8 @@ struct PrintJobContext {
     std::vector<std::shared_ptr<struct LayoutEntry>> cache;
     std::shared_ptr<struct LayoutEntry>          current;
     std::shared_ptr<const BrdPrintStyle>         style;
-    std::mutex                                   work_mutex;  /* lex scratch */
+    std::mutex                                   work_mutex;  /* layout + lex
+                                                              * scratch      */
     ComPtr<PrintDocumentSource>                  source;
     ComPtr<IPrintPreviewDxgiPackageTarget>       preview;
     std::atomic<bool>                            cancel{ false };
@@ -638,6 +639,7 @@ public:
             }
             BrdPrintSpanStyle *spans = NULL;
             uint32_t span_count = 0;
+            BrdDCmdList *cl = NULL;
             {
                 std::lock_guard<std::mutex> g(ctx->work_mutex);
                 if (!win_print_page_spans(entry->layout, page, &spans,
@@ -645,15 +647,14 @@ public:
                     spans = NULL;
                     span_count = 0;
                 }
+                BrdPrintPage p;
+                fill_page(*ctx, *entry, *style, &p);
+                p.spans = spans;
+                p.span_count = span_count;
+                add_hr = brd_print_machine_paint_page(
+                    ctx->machine, entry->layout, page, &p, &cl);
+                free(spans);
             }
-            BrdPrintPage p;
-            fill_page(*ctx, *entry, *style, &p);
-            p.spans = spans;
-            p.span_count = span_count;
-            BrdDCmdList *cl = NULL;
-            add_hr = brd_print_machine_paint_page(
-                ctx->machine, entry->layout, page, &p, &cl);
-            free(spans);
             if (FAILED(add_hr) || !cl) {
                 win_log(WIN_LOG_ERROR, "print: paint page %u hr=0x%08lX",
                         page, (unsigned long)add_hr);
@@ -765,6 +766,7 @@ public:
 
         BrdPrintSpanStyle *spans = NULL;
         uint32_t span_count = 0;
+        BrdDCmdList *cl = NULL;
         {
             std::lock_guard<std::mutex> g(ctx->work_mutex);
             if (!win_print_page_spans(entry->layout, job_page, &spans,
@@ -772,15 +774,14 @@ public:
                 spans = NULL;
                 span_count = 0;
             }
+            BrdPrintPage p;
+            fill_page(*ctx, *entry, *style, &p);
+            p.spans = spans;
+            p.span_count = span_count;
+            hr = brd_print_machine_paint_page(ctx->machine, entry->layout,
+                                              job_page, &p, &cl);
+            free(spans);
         }
-        BrdPrintPage p;
-        fill_page(*ctx, *entry, *style, &p);
-        p.spans = spans;
-        p.span_count = span_count;
-        BrdDCmdList *cl = NULL;
-        hr = brd_print_machine_paint_page(ctx->machine, entry->layout,
-                                          job_page, &p, &cl);
-        free(spans);
         if (FAILED(hr) || !cl) {
             win_log(WIN_LOG_ERROR, "print: preview paint %u hr=0x%08lX",
                     job_page, (unsigned long)hr);
