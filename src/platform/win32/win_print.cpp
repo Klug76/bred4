@@ -1321,7 +1321,7 @@ bool win_print_show(HWND owner, BrdDoc *doc, const WCHAR *doc_name,
 bool win_print_direct(BrdDoc *doc, const WCHAR *doc_name,
                       const BrdPrintColors *colors, float font_px,
                       const BrdPrintStyle *style, const WCHAR *printer,
-                      const WCHAR *out_path)
+                      const WCHAR *out_path, const BrdPrintPageRange *range)
 {
     if (!doc || !colors || !style || !printer || !printer[0]) return false;
     /* the flyout path gets its apartment from the runtime gate; the
@@ -1377,6 +1377,22 @@ bool win_print_direct(BrdDoc *doc, const WCHAR *doc_name,
     }
     const uint64_t count = brd_print_page_count(entry->layout);
 
+    /* the CLI range (1-based inclusive), clamped; empty result fails */
+    uint64_t first_page = 1, last_page = count;
+    if (range && range->last != 0) {
+        first_page = range->first < 1 ? 1
+            : ((uint64_t)range->first > count ? count : range->first);
+        const uint64_t last_req = (uint64_t)range->last > count
+            ? count : range->last;
+        last_page = last_req < first_page ? first_page : last_req;
+        if (first_page > count || last_page < first_page) {
+            win_toast_show(L"Nothing to print for the page range.");
+            win_log(WIN_LOG_WARN, "print: page range %u-%u empty (%llu pages)",
+                    range->first, range->last, (unsigned long long)count);
+            return false;
+        }
+    }
+
     /* the output stream captures the job bytes (MS Print to PDF: PDF) */
     ComPtr<IStream> output;
     if (out_path && out_path[0]
@@ -1394,7 +1410,8 @@ bool win_print_direct(BrdDoc *doc, const WCHAR *doc_name,
                                            output.Get(), ticket.Get(),
                                            300.0f);
     if (SUCCEEDED(hr)) {
-        for (uint64_t page = 1; page <= count && SUCCEEDED(hr); page++) {
+        for (uint64_t page = first_page; page <= last_page
+                                        && SUCCEEDED(hr); page++) {
             BrdPrintSpanStyle *spans = NULL;
             uint32_t span_count = 0;
             if (!win_print_page_spans(entry->layout, page, &spans,
