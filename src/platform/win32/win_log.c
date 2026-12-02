@@ -147,6 +147,8 @@ static FILE *ensure_file(void)
 }
 
 #ifdef _DEBUG
+#include "win_dll.h"
+
 typedef BOOL (WINAPI *SymInitializeFn)(HANDLE, PCSTR, BOOL);
 typedef DWORD (WINAPI *SymSetOptionsFn)(DWORD);
 typedef BOOL (WINAPI *StackWalk64Fn)(DWORD, HANDLE, HANDLE, LPSTACKFRAME64,
@@ -164,7 +166,7 @@ typedef BOOL (WINAPI *SymGetLineFromAddr64Fn)(HANDLE, DWORD64, PDWORD,
 /* dbghelp is resolved at run time: no import dependency while healthy */
 static void log_crash_stack(const EXCEPTION_POINTERS *ep)
 {
-    HMODULE h = LoadLibraryW(L"dbghelp.dll");
+    HMODULE h = win_load_system_dll(L"dbghelp.dll");
     if (!h) return;
     SymSetOptionsFn sym_options =
         (SymSetOptionsFn)GetProcAddress(h, "SymSetOptions");

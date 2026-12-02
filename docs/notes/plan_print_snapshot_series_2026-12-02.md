@@ -649,6 +649,16 @@ relayout, перечитывает только `entry`, `style` остаётс�
 **Выход:** все три загрузки идут по полному system32-пути; import
 audit чистый; Release-сборка без C4505.
 
+**Статус — СДЕЛАНО 2026-12-02.** Добавлен header-only
+`src/platform/win32/win_dll.h` (`win_load_system_dll`:
+`GetSystemDirectoryW` → полный путь → `LoadLibraryExW(path, NULL, 0)`,
+проверка усечения `MAX_PATH`). Переведены combase (`win_print.cpp`),
+prntvpt (`win_d2d_print.cpp`), dbghelp (`win_log.c`, include под
+`_DEBUG`). Импорт-аудит `bred4.exe`: combase/runtimeobject/
+api-ms-win-core-winrt/documenttarget отсутствуют, `WINSPOOL.DRV` на
+месте, добавлен только `GetSystemDirectoryW`; `LoadLibraryExW` уже был.
+Debug, `test_print_win32` 16/16, fast 58/58.
+
 ## 10. Проверки и гейты
 
 После каждого шага:
