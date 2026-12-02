@@ -772,6 +772,20 @@ ASan-репортов нет). Остаток этапа: GUI-приёмка п�
 spans → M2 CoreText-painter → M3 frontend → M4 диапазоны → M5 гейты →
 M6 приёмка).
 
+**M1 mac-плана (03.12) — СДЕЛАНО.** `BrdPrintSpanStyle`,
+`BrdPrintSpansResult` и сборщик спанов перенесены из
+`src/platform/win32/win_print_spans.{h,c}` в
+`src/core/brd_print_spans.{h,c}` (функция — `brd_print_page_spans`):
+общий источник для win- и mac-painter'ов, core-тест попадает под Asan.
+Обновлены `win_d2d_print.h` (включает core-заголовок, дубли struct/enum
+удалены), `win_print.cpp`, `test_print_win32` (остался только
+wrapped-row paint), CMake (`bred4_core` +, `bred4_print_objs` −),
+bridging-umbrella mac (`brd_print.h`, `brd_print_spans.h`). Span-кейсы —
+`test_brd_print/PageSpansFromLex` (OK/NO_LEXER/ERROR, NULL out,
+plain-with-lexer). Гейт: Debug, `test_brd_print`, `test_print_win32`,
+fast. Трим пустых хвостовых страниц (§9.1 плана) не делался — ждёт
+решения автора.
+
 **Пост-аудит 02.12, шаг 1 (A1+A7) — СДЕЛАНО.** Снапшот печати больше не
 живёт в пуле документа: `brd_print_layout_create(doc, geom, hooks, vmem)`
 строит клон в приватном `FloPool` layout'а (резерв

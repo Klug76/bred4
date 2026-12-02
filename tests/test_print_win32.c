@@ -19,7 +19,6 @@
 #include "core/brd_wrap.h"
 #include "core/lex/brd_lex.h"
 #include "platform/win32/d2d_com/win_d2d_print.h"
-#include "platform/win32/win_print_spans.h"
 #include "platform/win32/render/win_edit_glyphs.h"
 #include "platform/win32/win_log.h"
 #include "test_vmem.h"
@@ -714,109 +713,6 @@ static bool span_pixel_colored(const BrdPrintBitmap *b, uint32_t x,
     return px[dom] > 180 && px[dom] > px[o1] + 60 && px[dom] > px[o2] + 60;
 }
 
-UTEST(print, page_spans_from_lex)
-{
-    if (!ensure_machine()) return;
-    FloPool *pool = flo_pool_create(4, test_vmem_ops());
-    BrdDoc *doc = doc_from_text(pool, "int a = 42; // k\nplain text\n");
-    ASSERT_TRUE(doc != NULL);
-    ASSERT_EQ(BRD_LEX_ATTACH_OK, brd_lex_attach_ex(doc, BRD_LANG_CS));
-
-    BrdPrintLayout *l = layout_of(doc, 40, 4);
-    ASSERT_TRUE(l != NULL);
-    BrdDoc *clone = brd_print_layout_doc(l);
-    ASSERT_TRUE(clone != NULL);
-    ASSERT_TRUE(brd_lex_state_id(clone) != 0);
-    ASSERT_EQ(doc->line_count, clone->line_count);
-
-    BrdPrintSpanStyle *spans = NULL;
-    uint32_t n = 0;
-    ASSERT_EQ((int)BRD_PRINT_SPANS_OK, (int)win_print_page_spans(l, 1,
-                                                                &spans, &n));
-    ASSERT_TRUE(n >= 3);   /* keyword/number/comment around `int a = 42;` */
-    bool comment_found = false;
-    uint32_t comment_off = 0, comment_len = 0;
-    for (uint32_t i = 0; i < n; i++) {
-        if (spans[i].style == 2   /* BRD_LEX_K_COMMENT + 1 */
-            && spans[i].line == 0) {
-            comment_found = true;
-            comment_off = spans[i].byte_off;
-            comment_len = spans[i].byte_len;
-        }
-        ASSERT_TRUE(spans[i].style >= 1);
-        ASSERT_TRUE(spans[i].line >= 0);
-    }
-    ASSERT_TRUE(comment_found);
-
-    /* Identity with a direct line_view against the clone. */
-    const BrdLexSpan *raw = NULL;
-    int rn = brd_lex_line_view(clone, 0, 0,
-                               (uint32_t)brd_doc_line_len(clone, 0), &raw,
-                               NULL);
-    bool raw_match = false;
-    for (int i = 0; i < rn; i++)
-        if (raw[i].kind + 1u == 2 && raw[i].start == comment_off
-            && raw[i].end - raw[i].start == comment_len)
-            raw_match = true;
-    ASSERT_TRUE(raw_match);
-    free(spans);
-
-    /* Without a lexer: no spans, plain ink. */
-    FloPool *pool2 = flo_pool_create(4, test_vmem_ops());
-    BrdDoc *plain = doc_from_text(pool2, "x\n");
-    ASSERT_TRUE(plain != NULL);
-    BrdPrintLayout *l2 = layout_of(plain, 40, 4);
-    ASSERT_TRUE(l2 != NULL);
-    spans = NULL;
-    n = 0;
-    ASSERT_EQ((int)BRD_PRINT_SPANS_NO_LEXER,
-              (int)win_print_page_spans(l2, 1, &spans, &n));
-    ASSERT_TRUE(spans == NULL);
-    ASSERT_EQ(0u, n);
-    ASSERT_TRUE(brd_print_layout_doc(l2) != NULL);
-    brd_print_layout_destroy(l2);
-    close_doc(plain);
-    POOL_LEAK_CHECK(pool2, "page_spans_empty");
-
-    /* Out of range pages report failure. */
-    spans = NULL;
-    n = 123u;
-    ASSERT_EQ((int)BRD_PRINT_SPANS_ERROR,
-              (int)win_print_page_spans(l, 99, &spans, &n));
-    ASSERT_TRUE(spans == NULL);
-    ASSERT_EQ(0u, n);
-
-    /* An empty lex span set on a plain/whitespace line is OK, not an
-     * error; tabs and plain text are the regression here. */
-    FloPool *pool3 = flo_pool_create(4, test_vmem_ops());
-    BrdDoc *plain_lex = doc_from_text(pool3, "plain text\n   \n\t\n");
-    ASSERT_TRUE(plain_lex != NULL);
-    ASSERT_EQ(BRD_LEX_ATTACH_OK, brd_lex_attach_ex(plain_lex, BRD_LANG_CS));
-    BrdPrintLayout *l3 = layout_of(plain_lex, 40, 4);
-    ASSERT_TRUE(l3 != NULL);
-    spans = NULL;
-    n = 123u;
-    ASSERT_EQ((int)BRD_PRINT_SPANS_OK,
-              (int)win_print_page_spans(l3, 1, &spans, &n));
-    ASSERT_TRUE(spans == NULL);
-    ASSERT_EQ(0u, n);
-
-    /* NULL out parameters are an error, not a crash. */
-    uint32_t keep = 123u;
-    ASSERT_EQ((int)BRD_PRINT_SPANS_ERROR,
-              (int)win_print_page_spans(l, 1, NULL, &keep));
-    ASSERT_EQ(123u, keep);
-    ASSERT_EQ((int)BRD_PRINT_SPANS_ERROR,
-              (int)win_print_page_spans(l, 1, &spans, NULL));
-    brd_print_layout_destroy(l3);
-    close_doc(plain_lex);
-    POOL_LEAK_CHECK(pool3, "page_spans_plain");
-
-    brd_print_layout_destroy(l);
-    close_doc(doc);
-    POOL_LEAK_CHECK(pool, "page_spans_from_lex");
-}
-
 UTEST(print, page_spans_wrapped_row_paint)
 {
     if (!ensure_machine()) return;
@@ -831,7 +727,7 @@ UTEST(print, page_spans_wrapped_row_paint)
     ASSERT_TRUE(l != NULL);
     BrdPrintSpanStyle *spans = NULL;
     uint32_t n = 0;
-    ASSERT_EQ((int)BRD_PRINT_SPANS_OK, (int)win_print_page_spans(l, 1,
+    ASSERT_EQ((int)BRD_PRINT_SPANS_OK, (int)brd_print_page_spans(l, 1,
                                                                 &spans, &n));
 
     /* Whole-line lexing once: no duplicate spans from the wrap rows. */
@@ -855,7 +751,7 @@ UTEST(print, page_spans_wrapped_row_paint)
     BrdPrintPage p = make_page(24, 4, style, colors, NULL, 0);
     spans = NULL;
     n = 0;
-    ASSERT_EQ((int)BRD_PRINT_SPANS_OK, (int)win_print_page_spans(l, 1,
+    ASSERT_EQ((int)BRD_PRINT_SPANS_OK, (int)brd_print_page_spans(l, 1,
                                                                 &spans, &n));
     p.spans = spans;
     p.span_count = n;

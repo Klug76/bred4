@@ -115,6 +115,7 @@ set(BRED4_CORE_SOURCES
   src/core/brd_save.c
   src/core/brd_snapshot.c
   src/core/brd_print.c
+  src/core/brd_print_spans.c
   src/core/brd_view.c
   src/core/brd_edit_state.c
   src/core/brd_unicode_tables.c
@@ -505,12 +506,12 @@ target_compile_definitions(bred4_render_diag_objs PRIVATE
 bred4_warnings_as_errors(bred4_render_diag_objs)
 
 # Print machine (slice 2): D2D command-list pages over the shared glyph
-# engine, no WinRT. win_print_spans.c gathers the clone's lex spans
-# (pure C). The WinRT print frontend (slice 3) is a separate object
-# library; render tests never link print objects.
+# engine, no WinRT. Lex spans moved to core (brd_print_spans.c) so the
+# mac painter shares the same collector. The WinRT print frontend
+# (slice 3) is a separate object library; render tests never link print
+# objects.
 add_library(bred4_print_objs OBJECT
-  src/platform/win32/d2d_com/win_d2d_print.cpp
-  src/platform/win32/win_print_spans.c)
+  src/platform/win32/d2d_com/win_d2d_print.cpp)
 target_include_directories(bred4_print_objs PUBLIC src)
 bred4_warnings_as_errors(bred4_print_objs)
 
