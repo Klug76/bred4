@@ -757,7 +757,9 @@ imageable; draw теперь row-relative (`build_draw_clusters(base_cell)`).
 flyout после показа окна; переадресация другому экземпляру отключена) и
 `--print-exit` (выйти после сеанса; код 0 = Submitted, 1 = отмена/срыв;
 `win_print_show` вернул bool и зовёт `session_done` по тик-условию
-task_done && ui_done и на teardown-дверях). План:
+task_done && ui_done и на teardown-дверях) + `--bw`/`--no-bw`,
+`--page-numbers`/`--no-page-numbers` (начальные тумблеры flyout,
+иначе `[print]`). План:
 `docs/notes/plan_m8_5_print_cli_2026-12-02.md`. Приёмка флагов —
 автором. Остаток
 этапа: `gate.bat release` + `test.bat full Asan` (конец крупного этапа),
