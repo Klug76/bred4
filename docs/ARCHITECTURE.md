@@ -1089,8 +1089,10 @@ CMake: отдельные object libs (`bred4_print_objs`, `bred4_print_fe_objs`
   thread-pool и читают только `PrintJobContext` (shared_ptr, локальная
   копия на входе колбэка: снапшот + print-renderer + иммутабельный стиль);
   `BrdDoc`/lex с пула не трогаются; control-plane (task/опции/OptionChanged/
-  отменa-детект/teardown) — на UI-потоке; единый токен отмены (смена
-  `content_version` → `Cancel()` + тост); teardown по дверям
+  отменa-детект/teardown) — на UI-потоке; правка до старта
+  `MakeDocument` → `Cancel()` + тост, после старта job печатается
+  замороженный снапшот сеанса (правка только в логе, без Cancel);
+  teardown по дверям
   (`Completed`/закрытие окна/таймаут/замена документа) уничтожает
   message-окно и кэш layout'ов, для `Submitted` — без Cancel (job
   дорабатывает `Close`); замена документа идёт через хук `WinSession`

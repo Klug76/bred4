@@ -48,7 +48,9 @@ Marshal остаётся точечно для control-plane (см. §5.4).
 Pool-колбэки читают только: снапшот, объекты печатной задачи (отдельный
 `ID2D1Device` + контекст, command lists, `ID2D1PrintControl`), иммутабельный
 `BrdPrintStyle`. `BrdDoc`/lex/`WinSession` пул не трогает. Правка документа
-→ `content_version` mismatch → `Cancel()` + тост (v3 §1).
+до старта `MakeDocument` → `content_version` mismatch → `Cancel()` +
+тост (v3 §1); после старта job снапшот заморожен и печатается
+целиком, правка только логируется (решение автора 02.12).
 
 ## 5. Принятый гибрид: S + control-plane на UI + точечный marshal
 

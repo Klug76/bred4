@@ -145,6 +145,7 @@ struct PrintJobContext {
     BrdDoc                *src_doc = NULL;   /* UI thread only, until
                                               * the session is closed  */
     uint32_t               snapshot_version = 0;
+    std::shared_ptr<struct LayoutEntry> snapshot;   /* frozen at open */
     uint32_t               tab_size = 4;
     float                  cell_w = 0, line_h = 0, ascent = 0;
     float                  font_px = 0;
@@ -168,6 +169,7 @@ struct PrintJobContext {
     std::atomic<bool>                            cancel{ false };
     std::atomic<bool>                            closed{ false };
     std::atomic<bool>                            mismatch{ false };
+    std::atomic<bool>                            job_started{ false };
     std::atomic<bool>                            revoked{ false };
     bool                                         submitted = false;
     bool                                         persisted = false;
@@ -200,6 +202,7 @@ struct PrintJobContext {
 struct LayoutEntry {
     BrdPrintLayout *layout = NULL;
     PageDims dims;
+    uint32_t version = 0;   /* content version of the snapshot */
     float key[6] = { 0, 0, 0, 0, 0, 0 };
 
     ~LayoutEntry()
@@ -465,16 +468,28 @@ static std::shared_ptr<LayoutEntry> build_and_publish(
     QueryPerformanceFrequency(&hook.freq);
     const BrdPrintHooks hooks = { &hook, layout_progress, NULL };
 
-    BrdPrintLayout *layout = brd_print_layout_create(ctx->src_doc, &g,
-                                                     &hooks, win_vmem_ops());
+    BrdDoc *src = ctx->snapshot
+        ? brd_print_layout_doc(ctx->snapshot->layout)
+        : ctx->src_doc;
+    BrdPrintLayout *layout = brd_print_layout_create(src, &g, &hooks,
+                                                     win_vmem_ops());
     if (!layout) {
         win_log(WIN_LOG_ERROR, "print: layout create failed (%.0fx%.0f)",
                 (double)img_w, (double)img_h);
         return NULL;
     }
+    const uint32_t version = brd_print_content_version(layout);
+    if (version != ctx->snapshot_version) {
+        win_log(WIN_LOG_ERROR,
+                "print: layout version %u != snapshot %u",
+                version, ctx->snapshot_version);
+        brd_print_layout_destroy(layout);
+        return NULL;
+    }
     auto entry = std::make_shared<LayoutEntry>();
     entry->layout = layout;
     entry->dims = dims;
+    entry->version = version;
     quant_key(dims, entry->key);
 
     std::lock_guard<std::mutex> guard(ctx->layout_mutex);
@@ -500,10 +515,12 @@ static std::shared_ptr<LayoutEntry> ensure_layout(
     {
         std::lock_guard<std::mutex> g(ctx->layout_mutex);
         std::shared_ptr<LayoutEntry> cur = std::atomic_load(&ctx->current);
-        if (cur && key_eq(cur->key, key))
+        if (cur && cur->version == ctx->snapshot_version
+            && key_eq(cur->key, key))
             return cur;
         for (const auto &e : ctx->cache) {
-            if (e && key_eq(e->key, key)) {
+            if (e && e->version == ctx->snapshot_version
+                && key_eq(e->key, key)) {
                 std::atomic_store(&ctx->current, e);
                 return e;
             }
@@ -636,6 +653,12 @@ public:
             std::atomic_load(&ctx->style);
         if (!entry || !entry->layout || !style)
             return E_UNEXPECTED;
+        if (entry->version != ctx->snapshot_version) {
+            win_log(WIN_LOG_ERROR,
+                    "print: layout version %u != snapshot %u",
+                    entry->version, ctx->snapshot_version);
+            return E_ABORT;
+        }
         const uint64_t count = brd_print_page_count(entry->layout);
         if (!count)
             return E_UNEXPECTED;
@@ -647,6 +670,7 @@ public:
                     (unsigned long)hr);
             return hr;
         }
+        ctx->job_started.store(true, std::memory_order_relaxed);
 
         const std::vector<std::pair<INT32, INT32>> ranges =
             read_ranges(print_task_options);
@@ -1048,12 +1072,6 @@ static HRESULT on_print_task_requested(
                 } else {
                     return S_OK;
                 }
-                if (sess->src_doc
-                    && sess->src_doc->content_version != sess->snapshot_version) {
-                    /* stale document: treat like the mismatch timer */
-                    sess->mismatch = true;
-                    return S_OK;
-                }
                 invalidate_preview(sess);
                 return S_OK;
             }).Get();
@@ -1152,6 +1170,11 @@ static void print_session_tick(const std::shared_ptr<PrintJobContext> &ctx)
     if (!ctx->mismatch && ctx->src_doc
         && ctx->src_doc->content_version != ctx->snapshot_version) {
         ctx->mismatch = true;
+        if (ctx->job_started.load(std::memory_order_relaxed)) {
+            win_log(WIN_LOG_INFO,
+                    "print: document changed during the job; printing the snapshot");
+            return;
+        }
         win_toast_show(L"Document changed. Printing canceled.");
         print_session_teardown(ctx, "document changed", false);
         return;
@@ -1326,6 +1349,7 @@ bool win_print_show(HWND owner, BrdDoc *doc, const WCHAR *doc_name,
         win_toast_show(L"Nothing to print.");
         return false;   /* ctx dies here, destroying the machine */
     }
+    ctx->snapshot = entry;   /* all relayouts clone this frozen snapshot */
 
     if (!register_ctl_class((HINSTANCE)GetWindowLongPtrW(owner, GWLP_HINSTANCE))) {
         win_log(WIN_LOG_ERROR, "print: ctl class failed");

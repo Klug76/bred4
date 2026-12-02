@@ -42,8 +42,10 @@ bool win_print_available(void);
  * title (a plain file name); colors and style come from the caller
  * (light palette + [print] prefs). style_changed fires with the final
  * published style on every teardown door (task completion, owner close,
- * session timeout, content mismatch, document replacement) so toggled
- * options persist; ud is passed to it. */
+ * session timeout, document replacement, pre-start content change) so
+ * toggled options persist; a change after MakeDocument has started the
+ * job prints the frozen snapshot and does not tear down. ud is passed
+ * to it. */
 bool win_print_show(HWND owner, BrdDoc *doc, const WCHAR *doc_name,
                     const BrdPrintColors *colors, float font_px,
                     const BrdPrintStyle *style,
