@@ -253,6 +253,16 @@ void dims_from_desc(float pw, float ph, float ix, float iy, float iw,
     }
 }
 
+const WCHAR *doc_basename(const WCHAR *path)
+{
+    const WCHAR *last = path;
+    if (!path) return last;
+    for (const WCHAR *p = path; *p; p++)
+        if (*p == L'\\' || *p == L'/')
+            last = p + 1;
+    return last;
+}
+
 /* Default page geometry of an installed printer: the sheet comes from the
  * driver's default DEVMODE, the imageable rect from a driver DC — the same
  * source the system flyout reads through GetPageDescription. False keeps
@@ -435,11 +445,10 @@ static std::shared_ptr<LayoutEntry> build_and_publish(
     const float img_w = dims.r - dims.l;
     const float img_h = dims.b - dims.t;
     BrdPrintGeom g;
-    g.columns = (uint32_t)(0.5f + floorf(img_w / ctx->cell_w));
-    if (g.columns < 1) g.columns = 1;
-    const float body_h = img_h - ctx->line_h - 8.0f;
-    g.rows_per_page = (uint32_t)(0.5f + floorf(body_h / ctx->line_h));
-    if (g.rows_per_page < 1) g.rows_per_page = 1;
+    const float cols = floorf(img_w / ctx->cell_w);
+    g.columns = cols >= 1.0f ? (uint32_t)cols : 1u;
+    const float rows = floorf((img_h - ctx->line_h - 8.0f) / ctx->line_h);
+    g.rows_per_page = rows >= 1.0f ? (uint32_t)rows : 1u;
     g.tab_size = ctx->tab_size;
 
     HookState hook = { ctx.get() };
@@ -1223,6 +1232,11 @@ bool win_print_available(void)
                 (unsigned long)hr_init);
         return false;
     }
+    if (FAILED(hr_init)) {
+        win_log(WIN_LOG_ERROR, "print: RoInitialize hr=0x%08lX",
+                (unsigned long)hr_init);
+        return false;
+    }
     const HRESULT hr = g_cb.RoGetActivationFactory(
         WString(RuntimeClass_Windows_Graphics_Printing_PrintManager).get(),
         IID_PPV_ARGS(&g_interop));
@@ -1282,8 +1296,7 @@ bool win_print_show(HWND owner, BrdDoc *doc, const WCHAR *doc_name,
     ctx->colors.syntax = ctx->syntax_palette.empty()
         ? NULL : ctx->syntax_palette.data();
     if (doc_name && doc_name[0]) {
-        const WCHAR *slash = wcsrchr(doc_name, L'\\');
-        const WCHAR *last = slash ? slash + 1 : doc_name;
+        const WCHAR *last = doc_basename(doc_name);
         ctx->doc_name.assign(last, last + wcslen(last));
     }
     ctx->style_changed = style_changed;
@@ -1438,8 +1451,7 @@ bool win_print_direct(BrdDoc *doc, const WCHAR *doc_name,
     ctx->colors.syntax = ctx->syntax_palette.empty()
         ? NULL : ctx->syntax_palette.data();
     if (doc_name && doc_name[0]) {
-        const WCHAR *slash = wcsrchr(doc_name, L'\\');
-        const WCHAR *last = slash ? slash + 1 : doc_name;
+        const WCHAR *last = doc_basename(doc_name);
         ctx->doc_name.assign(last, last + wcslen(last));
     }
     publish_style(ctx, style->monochrome, style->page_numbers);

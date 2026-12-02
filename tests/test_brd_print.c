@@ -245,6 +245,24 @@ UTEST_F(PrintFixture, TabSizeChangesRowCounts)
     close_doc(doc);
 }
 
+/* The clone uses the print tab size for its own cell caches, not the
+ * BrdDoc default. */
+UTEST_F(PrintFixture, CloneUsesGeomTabSize)
+{
+    BrdDoc *doc = doc_from_text(utest_fixture->pool, "ab\t\n");
+    ASSERT_TRUE(doc != NULL);
+    BrdPrintGeom g = {20, 2, 8};
+    BrdPrintLayout *l = make_layout(doc, &g, NULL);
+    ASSERT_TRUE(l != NULL);
+    BrdWrapRow row;
+    ASSERT_TRUE(brd_print_row_at(l, 1, 0, &row));
+    ASSERT_EQ(0, row.line);
+    ASSERT_EQ(0u, row.start_cell);
+    ASSERT_EQ(8u, row.end_cell);   /* "ab" + tab stop at cell 8 */
+    brd_print_layout_destroy(l);
+    close_doc(doc);
+}
+
 /* Edits do not reach the materialized snapshot: two layouts created
  * before an edit stay byte-identical row to row, the captured version
  * does not move, and a layout built after the edit sees the new
