@@ -177,7 +177,7 @@ CreatePrintControl оставлены для триажа.
 **`--pages A-B` + приёмка мультистраничного wrap (02.12)**: диапазон
 для прямого пути ("A-B"/"A"/"A-", `BrdPrintPageRange` в
 `win_print_direct`, кламп + пустой → false; футер абсолютный N/M).
-Приёмка на сгенерённом `temp/wrap_pages.txt` (3 абзаца-строки по
+Приёмка на сгенерённом `assets/acceptance/print_wrap_pages.txt` (3 абзаца-строки по
 ~5.2 КБ): 6 страниц, футеры 1/6..6/6, стык стр.1→2 без потерь
 (lima297→mike298 через word-wrap границу), `--pages 2-2` → 1 страница
 с футером 2/6. Файлы `temp/print_check/wrap_full.pdf`,
