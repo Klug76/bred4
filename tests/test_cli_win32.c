@@ -7,6 +7,7 @@
  */
 
 #include "platform/win32/win_cli.h"
+#include "core/brd_file.h"
 #include "utest.h"
 #include <wchar.h>
 
@@ -43,6 +44,7 @@ UTEST(Cli, Defaults)
     ASSERT_TRUE(!p.opts.has_pages);
     ASSERT_EQ(-1, p.opts.bw);
     ASSERT_EQ(-1, p.opts.nums);
+    ASSERT_EQ(BRD_ENC_AUTO, p.opts.encoding);
 }
 
 UTEST(Cli, PositionalFile)
@@ -154,6 +156,68 @@ UTEST(Cli, StyleFlags)
     WinCliParse r = parse_args(last, 7);
     ASSERT_TRUE(win_cli_mode(&r) == WIN_CLI_MODE_PRINT);
     ASSERT_EQ(0, r.opts.bw);
+}
+
+UTEST(Cli, EncodingFlag)
+{
+    {
+        WCHAR *argv[] = { L"bred4", L"--print", L"a", L"--printer", L"p",
+                          L"--encoding", L"utf-8" };
+        WinCliParse p = parse_args(argv, 7);
+        ASSERT_TRUE(win_cli_mode(&p) == WIN_CLI_MODE_PRINT);
+        ASSERT_EQ(BRD_ENC_UTF8, p.opts.encoding);
+    }
+    {
+        WCHAR *argv[] = { L"bred4", L"--print", L"a", L"--printer", L"p",
+                          L"--encoding", L"Windows_1251" };
+        WinCliParse p = parse_args(argv, 7);
+        ASSERT_EQ(BRD_ENC_CP1251, p.opts.encoding);
+    }
+    {
+        WCHAR *argv[] = { L"bred4", L"--print", L"a", L"--printer", L"p",
+                          L"--encoding", L"CP866" };
+        WinCliParse p = parse_args(argv, 7);
+        ASSERT_EQ(BRD_ENC_CP866, p.opts.encoding);
+    }
+    {
+        WCHAR *argv[] = { L"bred4", L"--print", L"a", L"--printer", L"p",
+                          L"--encoding", L"utf16le" };
+        WinCliParse p = parse_args(argv, 7);
+        ASSERT_EQ(BRD_ENC_UTF16_LE, p.opts.encoding);
+    }
+    {
+        WCHAR *argv[] = { L"bred4", L"--print", L"a", L"--printer", L"p",
+                          L"--encoding", L"auto" };
+        WinCliParse p = parse_args(argv, 7);
+        ASSERT_EQ(BRD_ENC_AUTO, p.opts.encoding);
+    }
+    {
+        WCHAR *argv[] = { L"bred4", L"--print", L"a", L"--printer", L"p",
+                          L"--encoding", L"klingon" };
+        WinCliParse p = parse_args(argv, 7);
+        ASSERT_TRUE(win_cli_mode(&p) == WIN_CLI_MODE_ERROR);
+        ASSERT_TRUE(has_issue(&p, WIN_CLI_ISSUE_BAD_ENCODING));
+    }
+    {
+        WCHAR *argv[] = { L"bred4", L"--print", L"a", L"--printer", L"p",
+                          L"--encoding" };
+        WinCliParse p = parse_args(argv, 6);
+        ASSERT_TRUE(win_cli_mode(&p) == WIN_CLI_MODE_ERROR);
+        ASSERT_TRUE(has_issue(&p, WIN_CLI_ISSUE_MISSING_VALUE));
+    }
+    {
+        WCHAR *argv[] = { L"bred4", L"--encoding", L"utf-8" };
+        WinCliParse p = parse_args(argv, 3);
+        ASSERT_TRUE(win_cli_mode(&p) == WIN_CLI_MODE_ERROR);
+        ASSERT_TRUE(has_issue(&p, WIN_CLI_ISSUE_OPTION_WITHOUT_PRINT));
+    }
+    {
+        WCHAR *argv[] = { L"bred4", L"--print", L"a", L"--printer", L"p",
+                          L"--encoding", L"utf8", L"--encoding", L"cp1251" };
+        WinCliParse p = parse_args(argv, 9);
+        ASSERT_TRUE(win_cli_mode(&p) == WIN_CLI_MODE_PRINT);
+        ASSERT_EQ(BRD_ENC_CP1251, p.opts.encoding);
+    }
 }
 
 UTEST(Cli, RemovedPrintExit)

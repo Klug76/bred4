@@ -361,6 +361,9 @@ static void cli_log_issue(const WinCliIssue *issue)
     case WIN_CLI_ISSUE_BAD_PAGES:
         win_log(WIN_LOG_WARN, "cli: bad --pages value %ls", issue->arg);
         break;
+    case WIN_CLI_ISSUE_BAD_ENCODING:
+        win_log(WIN_LOG_WARN, "cli: bad --encoding value %ls", issue->arg);
+        break;
     case WIN_CLI_ISSUE_VALUE_TOO_LONG:
         win_log(WIN_LOG_WARN, "cli: argument too long");
         break;
@@ -401,10 +404,11 @@ static void cli_parse_command_line(WinCliParse *out)
 /* Headless direct print: no window, no message loop, no recovery/MRU. */
 static int cli_print_direct(const WinCliOptions *cli)
 {
-    win_log(WIN_LOG_INFO, "cli: headless print, path %ls, printer %ls",
-            cli->print_path, cli->printer);
+    win_log(WIN_LOG_INFO,
+            "cli: headless print, path %ls, printer %ls, encoding %d",
+            cli->print_path, cli->printer, cli->encoding);
     win_ui_init(&g_ui, win_prefs_get(), false, false);
-    if (!doc_load_enc(cli->print_path, BRD_ENC_AUTO)) {
+    if (!doc_load_enc(cli->print_path, cli->encoding)) {
         win_log(WIN_LOG_ERROR, "cli: print load failed");
         return 1;
     }

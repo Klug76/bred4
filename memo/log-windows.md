@@ -306,3 +306,13 @@ CreatePrintControl оставлены для триажа.
 **Проверки**: полная Debug-сборка; `test_brd_print` 16/16 (новый кейс), `test_print_win32` 16/16; `test.bat fast` 58/58; **полный `gate.bat` — 59/59 + perf 3/3**. Импорт-аудит exe не изменился (WinRT через GetProcAddress, новый static import — `WINSPOOL.DRV`).
 
 **Итог серии**: шаги 1-8 закрыли 17 из 20 находок полностью (A1-A13, A16-A18, A20), A19 — частично; остаток — A14/A15 и принятые мелочи A19. Release/Asan и GUI-приёмка (flyout, принтер, `--out` с бумагой по умолчанию, повторная печать, Open/Reload во время Close) — по указанию автора.
+
+## 2026-12-02 — Шаг 9 (замечания автора): CLI `--encoding` и idle-cap сеанса
+
+**Ритм**: план/аудит — `docs/notes/plan_print_fix_cli_encoding_idle_2026-12-02.md`, `audit_plan_print_fix_cli_encoding_idle_2026-12-02.md`.
+
+**Что сделано**: (1) CLI получил `--encoding <name>` — явная кодировка входа вместо чтения MRU: `auto` (дефолт), `utf-8`/`utf8`, `utf-16le`, `utf-16be`, `windows-1251`/`cp1251`, `oem-866`/`cp866`, `koi8-r`/`koi8r` (регистр/`-`/`_`/пробел не важны); явная кодировка идёт в `doc_load_enc` → `brd_file_from_mem_force` (как ручной выбор в GUI), неизвестное имя — fatal (`WIN_CLI_ISSUE_BAD_ENCODING`), без `--print` — `OPTION_WITHOUT_PRINT`. (2) Фиксированный 5-минутный session-cap заменён на idle-timeout 15 мин: `last_activity` (`std::atomic<ULONGLONG>`) обновляется в `PrintTaskRequested`, `GetPreviewPageCollection`, `OptionChanged`, `Paginate`, `MakePage`, `MakeDocument`; 1-Гц таймер закрывает сеанс только после 15 мин без событий («session idle timeout»). `start_tick`/`kSessionCapMs` удалены.
+
+**Зачем**: автор указал, что MRU-кодировка — ручной выбор пользователя, и для headless-скриптов явный аргумент предсказуемее (MRU не читаем, как и требует headless-контракт); фиксированные 5 минут обрывали активно используемый flyout, при этом полный отказ от cap оставлял machine/клоны при потерянном completion.
+
+**Проверки**: Debug-сборка; `test_cli_win32` 18/18 (новый `EncodingFlag`), `test_print_win32` 16/16; `test.bat fast` 58/58; `test.bat full` 59/59; `gate.bat` — perf 3/3 (полный набор подтверждён отдельно). Ручная приёмка: `--encoding windows-1251` на cp1251-файле против GUI с ручной кодировкой; idle-сценарий (живой flyout не рвётся, потерянный completion освобождает ресурсы); preview с диапазонами — автор проверяет по чек-листу.

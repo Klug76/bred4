@@ -1,4 +1,5 @@
 #include "win_cli.h"
+#include "core/brd_file.h"
 #include <string.h>
 #include <wchar.h>
 
@@ -36,6 +37,44 @@ static bool take_value(int argc, WCHAR *const *argv, int *i,
     *i = next;
     *value = v;
     return true;
+}
+
+/* Case/separator-insensitive ASCII key of an encoding name. */
+static bool enc_key(const WCHAR *s, char out[16])
+{
+    size_t n = 0;
+    for (; *s; s++) {
+        WCHAR c = *s;
+        if (c == L'-' || c == L'_' || c == L' ') continue;
+        if (c >= L'A' && c <= L'Z') c = (WCHAR)(c - L'A' + L'a');
+        if (c > 0x7F || n == 15) return false;
+        out[n++] = (char)c;
+    }
+    out[n] = 0;
+    return n > 0;
+}
+
+static bool parse_encoding(const WCHAR *s, int *out)
+{
+    static const struct { const char *name; int enc; } names[] = {
+        { "auto",        BRD_ENC_AUTO },
+        { "utf8",        BRD_ENC_UTF8 },
+        { "utf16le",     BRD_ENC_UTF16_LE },
+        { "utf16be",     BRD_ENC_UTF16_BE },
+        { "windows1251", BRD_ENC_CP1251 },
+        { "cp1251",      BRD_ENC_CP1251 },
+        { "oem866",      BRD_ENC_CP866 },
+        { "cp866",       BRD_ENC_CP866 },
+        { "koi8r",       BRD_ENC_KOI8_R },
+    };
+    char key[16];
+    if (!s || !out || !enc_key(s, key)) return false;
+    for (size_t i = 0; i < sizeof names / sizeof names[0]; i++)
+        if (strcmp(key, names[i].name) == 0) {
+            *out = names[i].enc;
+            return true;
+        }
+    return false;
 }
 
 /* "A", "A-B" or "A-"; A >= 1, B >= A and B >= 1. */
@@ -82,12 +121,14 @@ void win_cli_parse(int argc, WCHAR *const *argv, WinCliParse *out)
     memset(out, 0, sizeof *out);
     out->opts.bw = -1;
     out->opts.nums = -1;
+    out->opts.encoding = BRD_ENC_AUTO;
 
     bool end_flags = false;
     bool print_seen = false;
     bool printer_seen = false;
     bool out_seen = false;
     bool pages_seen = false;
+    bool encoding_seen = false;
     bool style_seen = false;
     bool open_seen = false;
     const WCHAR *first_print_opt = NULL;
@@ -142,6 +183,19 @@ void win_cli_parse(int argc, WCHAR *const *argv, WinCliParse *out)
                         push_issue(out, WIN_CLI_ISSUE_BAD_PAGES, v);
                     }
                 }
+            } else if (flag_is(tok, L"--encoding")) {
+                encoding_seen = true;
+                if (!first_print_opt) first_print_opt = tok;
+                const WCHAR *v = NULL;
+                if (!take_value(argc, argv, &i, &v)) {
+                    push_issue(out, WIN_CLI_ISSUE_MISSING_VALUE, tok);
+                } else {
+                    int enc = BRD_ENC_AUTO;
+                    if (parse_encoding(v, &enc))
+                        out->opts.encoding = enc;
+                    else
+                        push_issue(out, WIN_CLI_ISSUE_BAD_ENCODING, v);
+                }
             } else if (flag_is(tok, L"--bw")) {
                 style_seen = true;
                 if (!first_print_opt) first_print_opt = tok;
@@ -173,7 +227,7 @@ void win_cli_parse(int argc, WCHAR *const *argv, WinCliParse *out)
     }
 
     const bool print_ctx = print_seen || printer_seen || out_seen
-                        || pages_seen || style_seen;
+                        || pages_seen || encoding_seen || style_seen;
     if (!print_ctx) return;   /* editor mode: issues stay warnings */
 
     if (!print_seen)
