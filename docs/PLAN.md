@@ -767,7 +767,10 @@ exit 1; `--print-exit` удалён; flyout — только из меню GUI
 автором. `gate.bat release` и `test.bat full Asan` пройдены 03.12:
 Release 59/59 + perf 3/3 (`/WX`-чисто), полный Asan 59/59 (slow 19.3 с,
 ASan-репортов нет). Остаток этапа: GUI-приёмка печати автором, чек-лист
-с физическим принтером; mac-слайс отдельно.
+с физическим принтером; **mac-слайс** — план
+`docs/notes/plan_print_mac_2026-12-03.md` (M0 проба → M1 core lift
+spans → M2 CoreText-painter → M3 frontend → M4 диапазоны → M5 гейты →
+M6 приёмка).
 
 **Пост-аудит 02.12, шаг 1 (A1+A7) — СДЕЛАНО.** Снапшот печати больше не
 живёт в пуле документа: `brd_print_layout_create(doc, geom, hooks, vmem)`
