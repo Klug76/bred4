@@ -1114,7 +1114,8 @@ CMake: отдельные object libs (`bred4_print_objs`, `bred4_print_fe_objs`
   аварийный fallback в backlog), Win7-печать, tty (libcups — backlog).
 - mac: Swift/AppKit slice (`NSPrintOperation`/`NSPrintPanel`, painter поверх
   RowSource+GridMetrics, `brd_print` через Bred4Core) — отдельный этап;
-  handoff mac без него не начинаем.
+  план — `docs/notes/plan_print_mac_2026-12-03.md` (включая перенос
+  print-спанов из win в core и общий `CoreTextGrid`-хелпер).
 
 ## Открытые вопросы дизайна
 
