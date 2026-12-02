@@ -14,6 +14,7 @@
 
 #include "win_d2d_print.h"
 #include "platform/win32/render/win_edit_fonts.h"
+#include "platform/win32/win_dll.h"
 #include "platform/win32/win_log.h"
 
 #include <d2d1.h>
@@ -676,7 +677,7 @@ HRESULT brd_print_default_ticket(const WCHAR *printer, IStream **out)
     static bool tried = false;
     if (!tried) {
         tried = true;
-        HMODULE lib = LoadLibraryW(L"prntvpt.dll");
+        HMODULE lib = win_load_system_dll(L"prntvpt.dll");
         if (lib) {
             open_provider_ex =
                 (HRESULT (WINAPI *)(PCWSTR, DWORD, DWORD, HANDLE *,

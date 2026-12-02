@@ -15,6 +15,7 @@
 #define NTDDI_VERSION 0x0A000007   /* NTDDI_WIN10_RS2 */
 
 #include "win_print.h"
+#include "win_dll.h"
 #include "win_print_spans.h"
 #include "platform/win32/render/win_theme.h"
 extern "C" {
@@ -1397,7 +1398,7 @@ bool win_print_available(void)
     if (state >= 0)
         return state == 1;
     state = 0;
-    HMODULE cb = LoadLibraryW(L"combase.dll");
+    HMODULE cb = win_load_system_dll(L"combase.dll");
     if (!cb) {
         win_log(WIN_LOG_INFO, "print: no combase (pre-Win8), print UI off");
         return false;

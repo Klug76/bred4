@@ -89,6 +89,7 @@ A19 — частично (шаги 8–9); A14 (preview с диапазонам�
 | A25 | P2 | `win_print.cpp:519-535,633-638` | `ensure_layout` ждёт 1,5 с и может `PostMessage(NULL)`; `MakeDocument` не сверяет геометрию options | исправлено (шаг 14, 02.12): 30-с цикл с closed/cancel/msg_wnd, hoisted future, `dims_from_options` + `JOB_PAGE_APPLICATION_DEFINED`, relayout в MakeDocument, publish-recheck |
 | A26 | P3 | `win_print_spans.c:31-44` | out-параметры пишутся до проверки; `end - start` без guard; `n == 0` смешивает plain и сбой | исправлено (шаг 15a, 02.12): `BrdPrintSpansResult` (`OK`/`NO_LEXER`/`ERROR`), guard до записи, `end <= start` skip, `n == 0` = OK, тесты plain/tabs/NULL |
 | A28 | P3 | `win_print.cpp:1557-1577,1325-1327,1482-1484`; `win_d2d_print.cpp:908-953,1047-1056` | не проверялись Seek/Read/fwrite/fclose; одинаковые тосты для layout/пустого; preview без Clear; `FakeXpsTarget::factory_` uninitialized | исправлено (шаг 15a, 02.12): проверки I/O, `win_file_write_atomic` (fs policy), разные сообщения, белый `Clear`, `factory_ = nullptr`, explicit nullptr, ветки option_handler |
+| A27 | P3 | `win_print.cpp:1222`; `win_d2d_print.cpp:679`; `win_log.c:167` | `LoadLibraryW` по bare-имени (поиск в cwd/PATH) для combase/prntvpt/dbghelp | исправлено (шаг 15b, 02.12): header-only `win_load_system_dll` (полный system32-путь, `LoadLibraryExW(...,0)`), импорт-аудит чист |
 
 ## Детали
 

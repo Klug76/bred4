@@ -935,6 +935,14 @@ Call sites логируют `ERROR` и печатают plain. Direct прове
 `BrdPrintMachine` — explicit nullptr; ветки `option_handler` слиты.
 `test_print_win32` 16/16 (plain/tabs/NULL out-параметры), fast 58/58.
 
+**Пост-аудит 02.12, шаг 15b (A27) — СДЕЛАНО.** Header-only
+`win_dll.h`: `win_load_system_dll` грузит combase/prntvpt/dbghelp по
+полному system32-пути (`GetSystemDirectoryW` + `LoadLibraryExW(...,0)`,
+Win7-safe, без поиска в cwd/PATH); `win_log.c` включает helper под
+`_DEBUG`. Импорт-аудит exe чист: WinRT/combase/documenttarget не в
+статических импортах, `WINSPOOL.DRV` на месте, добавлен только
+`GetSystemDirectoryW`. Debug, `test_print_win32` 16/16, fast 58/58.
+
 **Приёмка:** печать на Microsoft Print to PDF (3 и 100 страниц, footer
 `N / M`, векторный текст), отмена из системного UI, смена тумблеров с
 live-обновлением превью, A4 доезжает до PDF, правка до старта job →
