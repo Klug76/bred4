@@ -752,15 +752,15 @@ imageable; draw теперь row-relative (`build_draw_clusters(base_cell)`).
 План/аудит: `docs/notes/plan_m8_5_print_frontend_2026-12-02.md`,
 `audit_plan_m8_5_print_frontend_2026-12-02.md`; факты —
 `memo/facts-windows.md` блок «Print frontend M8.5 срез 3». **CLI-печать
-(02.12, решение автора после триажа p1/p2.pdf — трёхвариантную опцию
-палитуры не делаем)**: `bred4 --print <файл>` (открыть файл + открыть
-flyout после показа окна; переадресация другому экземпляру отключена) и
-`--print-exit` (выйти после сеанса; код 0 = Submitted, 1 = отмена/срыв;
-`win_print_show` вернул bool и зовёт `session_done` по тик-условию
-task_done && ui_done и на teardown-дверях) + `--bw`/`--no-bw`,
-`--page-numbers`/`--no-page-numbers` (начальные тумблеры flyout,
-иначе `[print]`). План:
-`docs/notes/plan_m8_5_print_cli_2026-12-02.md`. Приёмка флагов —
+(02.12; пересмотрено: headless-only)**: `bred4 --print <файл>
+--printer <имя>` — молчаливая прямая печать и выход (окно и message
+loop не создаются, recovery/MRU не трогаются); `--printer` обязателен,
+`--out <файл>` захватывает jobOutputStream (PDF через MS Print to PDF),
+`--pages A|A-B|A-`, `--bw`/`--no-bw`, `--page-numbers`/
+`--no-page-numbers`; bad `--pages` и пустое пересечение диапазона —
+exit 1; `--print-exit` удалён; flyout — только из меню GUI
+(`win_print_show` без `session_done`). Старый план
+`docs/notes/plan_m8_5_print_cli_2026-12-02.md` — исторический. Приёмка —
 автором. Остаток
 этапа: `gate.bat release` + `test.bat full Asan` (конец крупного этапа),
 GUI-приёмка печати автором, чек-лист с физическим принтером; mac-слайс

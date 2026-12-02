@@ -577,6 +577,7 @@ target_link_libraries(bred4_darkmodelib PUBLIC
 
 add_executable(bred4 WIN32
   src/platform/win32/win_main.c
+  src/platform/win32/win_cli.c
   src/platform/win32/win_main_save.c
   src/platform/win32/win_main_menu.c
   src/platform/win32/win_main_mru.c
@@ -803,6 +804,16 @@ target_link_libraries(test_file_type_win32 PRIVATE bred4_core_test)
 bred4_warnings_as_errors(test_file_type_win32)
 add_test(NAME test_file_type_win32 COMMAND test_file_type_win32)
 set_tests_properties(test_file_type_win32 PROPERTIES TIMEOUT 30 LABELS "fast;win32")
+
+# Command line grammar: editor vs headless print, strict print-command
+# validation, pages range syntax. Pure parsing, no windows or log.
+add_executable(test_cli_win32 tests/test_cli_win32.c
+  src/platform/win32/win_cli.c
+)
+target_include_directories(test_cli_win32 PRIVATE src)
+bred4_warnings_as_errors(test_cli_win32)
+add_test(NAME test_cli_win32 COMMAND test_cli_win32)
+set_tests_properties(test_cli_win32 PROPERTIES TIMEOUT 30 LABELS "fast;win32")
 
 # Open/Save filters: the shared list built from the language registry and
 # the default extension handed to the dialogs.

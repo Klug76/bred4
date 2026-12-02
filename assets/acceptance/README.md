@@ -94,7 +94,7 @@ build\bench_lex.exe --profile build\acceptance\bred4_md_10mb_real.md
 
 `print_wrap_pages.txt` — print pagination probe: three long paragraph lines
 (~5 KB of numbered words each) so A4-width word wrap spans several pages
-(6 at 12 pt / print geometry). Used for `--print --printer` acceptance: the
-footer runs `1 / 6`…`6 / 6`, a wrapped word line continues across the page
-boundary without loss (`--pages 2-2` prints exactly page 2 with footer
-`2 / 6`).
+(6 at 12 pt / print geometry). Used for the headless
+`--print <file> --printer <name>` acceptance: the footer runs `1 / 6`…`6 / 6`,
+a wrapped word line continues across the page boundary without loss
+(`--pages 2-2` prints exactly page 2 with footer `2 / 6`).

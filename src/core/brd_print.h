@@ -69,6 +69,14 @@ uint64_t brd_print_layout_rows(const BrdPrintLayout *l);
 /* ceil(rows / rows_per_page); 0 rows → 0 pages. */
 uint64_t brd_print_page_count(const BrdPrintLayout *l);
 
+/* Resolves a requested 1-based inclusive range against page_count.
+ * req == NULL (or req->last == 0) means every page. The result is
+ * clamped to [1, page_count]; false when the intersection is empty
+ * (including page_count == 0) or an output pointer is NULL. */
+bool brd_print_resolve_range(uint64_t page_count,
+                             const BrdPrintPageRange *req,
+                             uint64_t *first, uint64_t *last);
+
 /* page is 1-based, index < rows_per_page; false past the end (the last
  * page holds only ceil-remainder rows). */
 bool     brd_print_row_at(BrdPrintLayout *l, uint64_t page,

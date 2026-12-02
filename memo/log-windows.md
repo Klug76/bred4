@@ -192,3 +192,13 @@ CreatePrintControl оставлены для триажа.
 сравниваются побайтово). После фикса — **Release 58/58 + perf 3/3**,
 **DebugAsan full 58/58**. Артефакт приёмки `print_wrap_pages.txt`
 перенесён из temp в `assets/acceptance/` (описан в acceptance/README).
+
+## 2026-12-02 — CLI-печать: headless-only, win_cli, range-резолвер
+
+**Решение автора**: CLI ценен как headless — flyout-режим CLI и `--print-exit` удалены; печать из меню GUI (flyout) не менялась. `--print <файл>` теперь требует `--printer <имя>` и всегда завершает процесс.
+
+**Реализация**: новый `win_cli.{h,c}` — pure-C разбор (`WinCliOptions`/`WinCliParse`/issues, `win_cli_mode` editor/print/error), `test_cli_win32` (`fast;win32`) на грамматику, strict print-команды, `--`-терминатор, overflow/0/обратный диапазон, `--print-exit` как unknown. `brd_print_resolve_range` в core + тесты в `test_brd_print`: пустое пересечение (`first > count`) — ошибка, `A-B` с `B > count` режется, `A-` до конца. `wWinMain`: parse сразу после log/prefs/session/oom; ERROR → `app_shutdown` + exit 1; PRINT → `cli_print_direct` (`win_ui_init` только для `font_pt` → `doc_load_enc` → `print_build_colors` с CLI-overrides → `win_print_direct` → `app_shutdown`) до dark init, классов, окна и цикла; recovery/MRU/activation в CLI не участвуют. `--out` остаётся jobOutputStream-захватом (PDF без Save As), `--pages` — через резолвер; `--print` без `--printer`, print-only без `--print`, unknown flag в print-команде — exit 1 без окна.
+
+**Удалено**: `g_cli_print`, `cli_print_session_done`, `exit_after`, `BRED4WM_CLI_PRINT` (`win_edit.h`), post-message, ветка выхода из цикла, print-mode спецкейсы startup; `win_print_show` потерял `session_done` и `task_done`/`completion`/`done_fired`-машинерию (`style_changed`/persist для меню остались). `--print-exit` в тестах/скриптах не встречался; temp не трогал. Документы: T16, ARCHITECTURE §13, PLAN M8.5, acceptance README; старый plan-note — исторический.
+
+**Проверки**: Debug build; fast 58/58; gate 59/59 + perf 3/3. Ручная приёмка headless-печати (PDF через `--out`, физический принтер без `--out`, bad pages/пустой диапазон → exit 1, отсутствие окна) — за автором; exe без разрешения не запускался.

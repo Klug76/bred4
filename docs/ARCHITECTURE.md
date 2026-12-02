@@ -1033,6 +1033,8 @@ src/platform/win32/d2d_com/
      render/win_edit_glyphs — C→C), CreatePrintControl/AddPage/Close,
      PNG-smoke; БЕЗ WinRT — painter тестируем до появления frontend
 src/platform/win32/
+  win_cli.{h,c}                  ← разбор командной строки (pure C, без
+     HWND/лога): WinCliOptions + issues наружу; print-команда строгая
   win_print.{h,cpp}              ← срез 3, стиль win_dlg_system.cpp:
      WinRT frontend (IPrintManagerInterop, source/collection, PrintTask,
      PrintJobContext/threading), пользуется C-ABI win_d2d_print.h
@@ -1043,11 +1045,16 @@ src/platform/win32/
 
 WinRT-импорты срез 3: нулевые статические (`GetProcAddress` пятачка
 combase-функций в `win_print_available()`), проверка гейта —
-`dumpbin /imports` (Win7 грузится, пункт серый). CLI: `--print <файл>`
-(сообщение `BRED4WM_CLI_PRINT` после показа окна; переадресация
-другому экземпляру отключена) и `--print-exit` (`session_done` сеанса →
-`WM_CLOSE`, код выхода 0 Submitted / 1 иначе) — план
-`plan_m8_5_print_cli_2026-12-02.md`.
+`dumpbin /imports` (Win7 грузится, пункт серый). CLI — headless batch:
+`--print <файл>` требует `--printer <имя>`; разбор (`win_cli`) идёт
+сразу после prefs, direct-ветка `wWinMain` вызывает `doc_load_enc` →
+`win_print_direct` → exit 0/1 до создания классов, окна и message loop.
+Recovery и MRU не используются; `--out` передаёт jobOutputStream
+(MS Print to PDF пишет PDF), `--pages` резолвится
+`brd_print_resolve_range` (пустое пересечение — ошибка). `--print-exit`
+удалён: CLI-печать всегда завершает процесс. Flyout-печать — только из
+меню GUI (`win_print_show`, без `session_done`). Старый план
+`plan_m8_5_print_cli_2026-12-02.md` — исторический.
 
 CMake: отдельные object libs (`bred4_print_objs`, `bred4_print_fe_objs`);
 в exe — обе + `bred4_render_objs`; в render-тесты рендер остаётся без
