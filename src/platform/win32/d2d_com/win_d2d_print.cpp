@@ -493,6 +493,26 @@ void brd_print_page_release(BrdDCmdList *page)
 
 /* ── job ────────────────────────────────────────────────────────────── */
 
+static HRESULT job_begin_pkg(BrdPrintMachine *m,
+                             IPrintDocumentPackageTarget *pkg, float dpi)
+{
+    const D2D1_PRINT_CONTROL_PROPERTIES props = {
+        D2D1_PRINT_FONT_SUBSET_MODE_DEFAULT,
+        dpi > 0.0f ? dpi : 300.0f,
+        D2D1_COLOR_SPACE_SRGB };
+    ID2D1PrintControl *ctl = NULL;
+    HRESULT hr = m->dev->CreatePrintControl(m->wic, pkg, &props, &ctl);
+    win_log(WIN_LOG_DEBUG, "print: CreatePrintControl hr=0x%08lX",
+            (unsigned long)hr);
+    if (FAILED(hr)) {
+        win_log(WIN_LOG_ERROR, "print: CreatePrintControl hr=0x%08lX",
+                (unsigned long)hr);
+        return hr;
+    }
+    m->ctl = ctl;
+    return S_OK;
+}
+
 HRESULT brd_print_job_begin(BrdPrintMachine *m, IUnknown *package_target,
                             float raster_dpi)
 {
@@ -515,21 +535,155 @@ HRESULT brd_print_job_begin(BrdPrintMachine *m, IUnknown *package_target,
                 (unsigned long)hr);
         return hr;
     }
-    const D2D1_PRINT_CONTROL_PROPERTIES props = {
-        D2D1_PRINT_FONT_SUBSET_MODE_DEFAULT,
-        raster_dpi > 0.0f ? raster_dpi : 300.0f,
-        D2D1_COLOR_SPACE_SRGB };
-    ID2D1PrintControl *ctl = NULL;
-    hr = m->dev->CreatePrintControl(m->wic, pkg, &props, &ctl);
+    hr = job_begin_pkg(m, pkg, raster_dpi);
     if (FAILED(hr)) {
-        win_log(WIN_LOG_ERROR, "print: CreatePrintControl hr=0x%08lX",
-                (unsigned long)hr);
         pkg->Release();
         return hr;
     }
     m->pkg = pkg;
-    m->ctl = ctl;
+    
     return S_OK;
+}
+
+/* The factory coclass CLSID has no lib storage (probe A3) — literal
+ * from DocumentTarget.idl; registered in-proc (XpsDocumentTargetPrint). */
+static const CLSID kPrintDocumentPackageTargetFactory =
+    { 0x348ef17d, 0x6c81, 0x4982,
+      { 0x92, 0xb4, 0xee, 0x18, 0x8a, 0x43, 0x86, 0x7a } };
+
+HRESULT brd_print_job_begin_named(BrdPrintMachine *m, const WCHAR *printer,
+                                  const WCHAR *job_name, IStream *output,
+                                  IStream *ticket, float raster_dpi)
+{
+    if (!m || !printer || !printer[0] || !job_name) return E_POINTER;
+    std::lock_guard<std::mutex> g(m->lock);
+    if (m->ctl) {
+        m->ctl->Release();
+        m->ctl = NULL;
+    }
+    if (m->pkg) {
+        m->pkg->Release();
+        m->pkg = NULL;
+    }
+    IPrintDocumentPackageTargetFactory *fac = NULL;
+    HRESULT hr = CoCreateInstance(kPrintDocumentPackageTargetFactory, NULL,
+                                  CLSCTX_INPROC_SERVER,
+                                  IID_PPV_ARGS(&fac));
+    if (FAILED(hr)) {
+        win_log(WIN_LOG_ERROR,
+                "print: package target factory hr=0x%08lX",
+                (unsigned long)hr);
+        return hr;
+    }
+    win_log(WIN_LOG_DEBUG, "print: job target %ls out=%d ticket=%d",
+            printer, output != NULL, ticket != NULL);
+    IPrintDocumentPackageTarget *pkg = NULL;
+    hr = fac->CreateDocumentPackageTargetForPrintJob(
+        printer, job_name, output, ticket, &pkg);
+    win_log(WIN_LOG_DEBUG, "print: job target created hr=0x%08lX",
+            (unsigned long)hr);
+    fac->Release();
+    if (FAILED(hr)) {
+        win_log(WIN_LOG_ERROR, "print: job target (%ls) hr=0x%08lX",
+                printer, (unsigned long)hr);
+        return hr;
+    }
+    hr = job_begin_pkg(m, pkg, raster_dpi);
+    if (FAILED(hr)) {
+        pkg->Release();
+        return hr;
+    }
+    m->pkg = pkg;
+    return S_OK;
+}
+
+/* ── default print ticket (winspool DEVMODE + prntvpt) ─────────────── */
+
+/* CreateDocumentPackageTargetForPrintJob crashes with a NULL ticket
+ * (observed on MS Print to PDF), so the direct path builds the
+ * printer's default ticket: winspool gives the default DEVMODE and
+ * prntvpt converts it (probe A did the same from the dialog DEVMODE).
+ * prntvpt is resolved at runtime to keep the import table unchanged
+ * (Vista+ in-box either way). NOTE: PTConvertDevModeToPrintTicket takes
+ * FIVE arguments (cbDevmode sits between the provider and the
+ * DEVMODE) — a 4-argument call corrupts the DEVMODE pointer and
+ * crashes winspool inside IsValidDevmodeW. */
+
+HRESULT brd_print_default_ticket(const WCHAR *printer, IStream **out)
+{
+    if (!printer || !printer[0] || !out) return E_POINTER;
+    *out = NULL;
+
+    /* the printer's default DEVMODEW */
+    HANDLE hprinter = NULL;
+    if (!OpenPrinterW(const_cast<LPWSTR>(printer), &hprinter, NULL))
+        return HRESULT_FROM_WIN32(GetLastError());
+    LONG size = DocumentPropertiesW(NULL, hprinter,
+                                    const_cast<LPWSTR>(printer), NULL,
+                                    NULL, 0);
+    DEVMODEW *dm = size > 0 ? (DEVMODEW *)malloc((size_t)size) : NULL;
+    HRESULT hr = dm ? S_OK : E_OUTOFMEMORY;
+    if (SUCCEEDED(hr)
+        && DocumentPropertiesW(NULL, hprinter, const_cast<LPWSTR>(printer),
+                               dm, NULL, DM_OUT_BUFFER) < 0)
+        hr = E_FAIL;
+    ClosePrinter(hprinter);
+    if (FAILED(hr)) {
+        free(dm);
+        return hr;
+    }
+
+    /* PTOpenProviderEx(name, maxVersion, preferredVersion, provider*,
+     * usedVersion*); PTConvertDevModeToPrintTicket(provider, cbDevmode,
+     * devmode, scope, ticketStream); kPTJobScope = 2. */
+    static HRESULT (WINAPI *open_provider_ex)(PCWSTR, DWORD, DWORD,
+                                              HANDLE *, DWORD *) = NULL;
+    static HRESULT (WINAPI *close_provider)(HANDLE) = NULL;
+    static HRESULT (WINAPI *convert_dev_mode)(HANDLE, ULONG,
+                                              const DEVMODEW *, DWORD,
+                                              IStream *) = NULL;
+    static bool tried = false;
+    if (!tried) {
+        tried = true;
+        HMODULE lib = LoadLibraryW(L"prntvpt.dll");
+        if (lib) {
+            open_provider_ex =
+                (HRESULT (WINAPI *)(PCWSTR, DWORD, DWORD, HANDLE *,
+                                    DWORD *))
+                (void *)GetProcAddress(lib, "PTOpenProviderEx");
+            close_provider = (HRESULT (WINAPI *)(HANDLE))
+                (void *)GetProcAddress(lib, "PTCloseProvider");
+            convert_dev_mode =
+                (HRESULT (WINAPI *)(HANDLE, ULONG, const DEVMODEW *,
+                                    DWORD, IStream *))
+                (void *)GetProcAddress(lib,
+                                       "PTConvertDevModeToPrintTicket");
+        }
+    }
+    hr = open_provider_ex && close_provider && convert_dev_mode
+        ? S_OK : E_NOTIMPL;
+    HANDLE provider = NULL;
+    DWORD used = 0;
+    if (SUCCEEDED(hr))
+        hr = open_provider_ex(printer, 1, 1, &provider, &used);
+    if (SUCCEEDED(hr)) {
+        hr = CreateStreamOnHGlobal(NULL, TRUE, out);
+        if (SUCCEEDED(hr)) {
+            hr = convert_dev_mode(provider, (ULONG)size, dm,
+                                  2 /* kPTJobScope */, *out);
+            if (SUCCEEDED(hr)) {
+                LARGE_INTEGER zero = {};
+                (*out)->Seek(zero, STREAM_SEEK_SET, NULL);
+            }
+        }
+        close_provider(provider);
+    }
+    free(dm);
+    if (FAILED(hr) && *out) {
+        (*out)->Release();
+        *out = NULL;
+    }
+    return hr;
 }
 
 HRESULT brd_print_job_add_page(BrdPrintMachine *m, BrdDCmdList *page,

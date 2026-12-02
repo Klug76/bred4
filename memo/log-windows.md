@@ -157,3 +157,19 @@ fast 57/57. Приёмка — автором.
 тумблеров flyout из published style — код + приёмка автора).
 Временный dump-кейс из test_print_win32 удалён, файл восстановлен из
 HEAD; дампы в %TEMP% (lexbw0/1.bmp).
+
+**`--printer` + `--out` — прямая печать (02.12)**: go автора на
+probe-A-механику. `brd_print_job_begin_named` (фабрика CLSID-литерал +
+`CreateDocumentPackageTargetForPrintJob(printer, job, outputStream,
+ticket, …)`) и `win_print_direct` (без flyout; COM STA ensure обязателен
+— прямой путь не проходит гейт с RoInitialize; out-файл из
+jobOutputStream). **Три краша выловлены при приёмке** (запуски
+разрешены автором): NULL-тикет роняет фабричный таргет;
+`PTConvertDevModeToPrintTicket` — ПЯТЬ аргументов (cbDevmode вторым;
+4-арг → IsValidDevmodeW(NULL+0x48)); минимальный psk-XML тикет тоже
+роняет CreatePrintControl — нужен настоящий DEVMODE→ticket от prntvpt
+(резолв в рантайме, импорт-таблица не меняется; winspool — дефолтные
+MSVC-либы). Матрица приёмки: 4 PDF в `temp/print_check/`
+(bw/color × nums/nonums) на sample.cpp — все exit=0, футер и цвета
+проверены (pdftotext + рендеры). DBG-логи job target/created/
+CreatePrintControl оставлены для триажа.

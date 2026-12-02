@@ -164,3 +164,45 @@ IPC-печать в уже запущенном экземпляре, тихая
 переключения тоже уедут в prefs при завершении сеанса — merge-механика, 
 «последняя печать выигрывает», как в GUI). Применяются только 
 совместно с печатью; порядок флагов любой.
+
+## 13. Прямая печать на принтер: `--printer` + `--out` (02.12, go автора)
+
+Flyout (frontend B) имя принтера задать не умеет; прямой путь пробы A:
+`IPrintDocumentPackageTargetFactory::CreateDocumentPackageTargetForPrint
+Job(printer, job, jobOutputStream, NULL-ticket, &target)` (оба потока
+optional по SAL; CLSID-литерал 348ef17d…, CoCreateInstance in-proc —
+импорт-аудит не меняется). `brd_print_job_begin_named(machine, printer,
+job_name, output, dpi)` в machine; `win_print_direct(doc, …, printer,
+out_path)` в win_print.{h,cpp}: та же машина/A4-геометрия/спаны/футер,
+без flyout и session-инфраструктуры. `--out` ловит байты джобы
+(MS Print to PDF → настоящий PDF в файл; без Save As — факт пробы A
+про jobOutputStream). Ограничения v1: page ranges недоступны
+(flyout-only), тикет дефолтный драйвера, imageable = полный лист A4
+(клип hard margins — на драйвере). Exit 0 = Close OK + (при --out)
+непустой файл.
+
+## 14. Результат: 4 приёмочных PDF через настоящий MS Print to PDF
+
+Три краша по пути — все пойманы и исправлены:
+1. **NULL-тикет**: `CreateDocumentPackageTargetForPrintJob` падает без
+   тикета (AV у драйвера-конфига) — в probe всегда был тикет.
+2. **prntvpt ABI**: `PTConvertDevModeToPrintTicket` принимает ПЯТЬ
+   аргументов (`cbDevmode` между провайдером и DEVMODE) — 4-арговый
+   вызов клал мусор в DEVMODE → `IsValidDevmodeW(NULL+0x48)` (AV в
+   winspool). Мой XML-psk тикет тоже не спас (краш уже в
+   `CreatePrintControl` — конфиг драйвера).
+3. **CO_E_NOTINITIALIZED**: прямой путь не проходит гейт
+   (`win_print_available` с RoInitialize) — COM STA не был поднят;
+   ensure `CoInitializeEx(STA)` в `win_print_direct` (S_FALSE/RPC_E_
+   CHANGED_MODE совместимы, не uninit).
+
+Итог: `brd_print_job_begin_named` (фабрика + `CreateDocumentPackage-
+TargetForPrintJob` + дефолт-тикет через winspool DEVMODE → prntvpt
+5-арг, резолв в рантайме) + `win_print_direct` (без flyout; COM-ensure;
+out-файл из jobOutputStream; exit-контракт). Матрица на
+`assets/lex/programming/sample.cpp` (C++) — все exit=0:
+`bw_nums.pdf` (футер `1 / 1` есть, всё чёрное), `bw_nonums.pdf` (футера
+нет), `color_nums.pdf` (синт-цвета + футер), `color_nonums.pdf`
+(цвета, без футера) — файлы в `temp/print_check/`; футер проверен
+pdftotext, цвета — рендер-кропы. В `bred4_dbg.log` — DBG-следы
+(job target / created / CreatePrintControl) для триажа.

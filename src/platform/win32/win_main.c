@@ -300,13 +300,17 @@ static void print_style_persist(void *ud, const BrdPrintStyle *style)
 
 /* CLI print state (--print / --print-exit plus the print-option
  * overrides); read by print_flow and the message-loop return value.
- * bw/nums are tri-state: -1 unset (the [print] pref wins). */
+ * bw/nums are tri-state: -1 unset (the [print] pref wins). printer
+ * switches to the silent direct path (no flyout); out captures the
+ * job output (MS Print to PDF: a real PDF file). */
 static struct {
     WCHAR path[MAX_PATH];
     bool exit_after;
     int exit_code;
     int bw;     /* -1 unset, 0 off, 1 on (--bw / --no-bw)          */
     int nums;   /* -1 unset, 0 off, 1 on (--[no-]page-numbers)     */
+    WCHAR printer[MAX_PATH];
+    WCHAR out[MAX_PATH];
 } g_cli_print;
 
 /* --print-exit: the print session has run its course (task completed
@@ -321,29 +325,33 @@ static void cli_print_session_done(void *ud, int submitted)
     app_close_request();
 }
 
-static void print_flow(void)
+/* The light palette both print paths use (paper is white: the dark
+ * theme's ink is invisible on it — p1.pdf lesson). */
+static void print_build_colors(BrdPrintColors *pc, BrdPrintStyle *st)
 {
-    if (!win_session_has_text(&g_session)) return;
-
-    /* Paper is white: always print with the light palette — the dark
-     * theme's ink (0.83 gray) is invisible on it (p1.pdf lesson). */
     BrdTheme theme;
     win_theme_init(&theme, WIN_THEME_LIGHT);
     static BrdColor sync_palette[BRD_THEME_SYNTAX_MAX];
     for (int i = 0; i < BRD_LEX_SYNTAX_COUNT; i++)
         sync_palette[i] = theme_color(theme.syntax[i]);
-    BrdPrintColors pc;
-    pc.ink    = theme_color(theme.text);
-    pc.dim    = theme_color(theme.dim);
-    pc.footer = theme_color(theme.dim);
-    pc.syntax = sync_palette;
-    pc.syntax_count = BRD_LEX_SYNTAX_COUNT;
+    pc->ink    = theme_color(theme.text);
+    pc->dim    = theme_color(theme.dim);
+    pc->footer = theme_color(theme.dim);
+    pc->syntax = sync_palette;
+    pc->syntax_count = BRD_LEX_SYNTAX_COUNT;
+    st->monochrome = g_cli_print.bw >= 0 ? g_cli_print.bw != 0
+                                         : win_prefs_get()->print_monochrome;
+    st->page_numbers = g_cli_print.nums >= 0 ? g_cli_print.nums != 0
+                                             : win_prefs_get()->print_page_numbers;
+}
 
+static void print_flow(void)
+{
+    if (!win_session_has_text(&g_session)) return;
+
+    BrdPrintColors pc;
     BrdPrintStyle st;
-    st.monochrome = g_cli_print.bw >= 0 ? g_cli_print.bw != 0
-                                        : win_prefs_get()->print_monochrome;
-    st.page_numbers = g_cli_print.nums >= 0 ? g_cli_print.nums != 0
-                                            : win_prefs_get()->print_page_numbers;
+    print_build_colors(&pc, &st);
 
     /* print pages are measured in 96 dpi DIPs */
     const float font_px = (float)g_ui.font_pt * 96.0f / 72.0f;
@@ -1349,7 +1357,21 @@ static LRESULT CALLBACK main_wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
     case BRED4WM_CLI_PRINT:
         /* --print: the document is loaded, the window is shown */
         win_log(WIN_LOG_INFO, "cli: print requested");
-        print_flow();
+        if (g_cli_print.printer[0]) {
+            BrdPrintColors pc;
+            BrdPrintStyle st;
+            print_build_colors(&pc, &st);
+            const float font_px = (float)g_ui.font_pt * 96.0f / 72.0f;
+            const bool ok = win_print_direct(
+                g_session.doc, g_session.meta.path, &pc, font_px, &st,
+                g_cli_print.printer, g_cli_print.out[0] ? g_cli_print.out
+                                                        : NULL);
+            g_cli_print.exit_code = ok ? 0 : 1;
+            if (g_cli_print.exit_after)
+                app_close_request();
+        } else {
+            print_flow();
+        }
         return 0;
 
     case BRED4WM_ESCAPE:
@@ -1721,6 +1743,24 @@ int APIENTRY wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
                 g_cli_print.nums = 1;
             } else if (_wcsicmp(argv[i], L"--no-page-numbers") == 0) {
                 g_cli_print.nums = 0;
+            } else if (_wcsicmp(argv[i], L"--printer") == 0) {
+                if (i + 1 < argc && argv[i + 1][0] != L'-') {
+                    wcsncpy(g_cli_print.printer, argv[i + 1], MAX_PATH - 1);
+                    g_cli_print.printer[MAX_PATH - 1] = 0;
+                    i++;
+                } else {
+                    win_log(WIN_LOG_WARN,
+                            "cli: --printer without a name, ignored");
+                }
+            } else if (_wcsicmp(argv[i], L"--out") == 0) {
+                if (i + 1 < argc && argv[i + 1][0] != L'-') {
+                    wcsncpy(g_cli_print.out, argv[i + 1], MAX_PATH - 1);
+                    g_cli_print.out[MAX_PATH - 1] = 0;
+                    i++;
+                } else {
+                    win_log(WIN_LOG_WARN,
+                            "cli: --out without a file, ignored");
+                }
             } else if (_wcsicmp(argv[i], L"--print") == 0) {
                 if (i + 1 < argc && argv[i + 1][0] != L'-') {
                     wcsncpy(g_cli_print.path, argv[i + 1], MAX_PATH - 1);
@@ -1740,6 +1780,9 @@ int APIENTRY wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmdline, int show)
             wcsncpy(cli_path, g_cli_print.path, MAX_PATH - 1);
             cli_path[MAX_PATH - 1] = 0;
         }
+        if (g_cli_print.out[0] && !g_cli_print.printer[0])
+            win_log(WIN_LOG_WARN,
+                    "cli: --out without --printer, ignored");
         LocalFree(argv);
     }
 
